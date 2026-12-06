@@ -1,8 +1,8 @@
-# Chọn phiên bản SOAP của message factory và kiểm tra Content-Type tương ứng
+# Choosing the Message Factory SOAP Version and Checking the Corresponding Content-Type
 
-## 1. Tình huống thực tế: XML đúng nhưng đối tác vẫn từ chối request
+## 1. Real-world scenario: valid XML, yet the partner still rejects requests
 
-Một nhóm xây dựng dịch vụ tra cứu đơn hàng với **Spring Web Services (Spring-WS)** theo hướng **contract-first**. XSD khai báo `GetOrderRequest` và `GetOrderResponse`, JAXB sinh đúng lớp Java, còn endpoint đã có `@PayloadRoot`. Request từ một SOAP client nội bộ chạy thành công, nhưng đối tác ERP báo lỗi khi tích hợp:
+A team builds an order-lookup service using **Spring Web Services (Spring-WS)** following a **contract-first** approach. The XSD declares `GetOrderRequest` and `GetOrderResponse`, JAXB generates the Java classes properly, and the endpoint already has `@PayloadRoot`. Requests from an internal SOAP client succeed, yet an ERP partner reports an error during integration:
 
 ```text
 HTTP/1.1 415 Unsupported Media Type
@@ -11,68 +11,68 @@ Content-Type: text/plain
 Unsupported SOAP media type
 ```
 
-Ở một lần thử khác, server trả SOAP Fault cho biết phiên bản Envelope không được hỗ trợ. Điều đáng chú ý là dữ liệu nghiệp vụ `orderId` và namespace của `GetOrderRequest` đều đúng. Vấn đề nằm ở **phiên bản giao thức SOAP và các HTTP header truyền tải**, những yếu tố được xác định bởi SOAP binding và cấu hình message factory.
+On another test run, the server returns a SOAP Fault indicating the Envelope version is not supported. Notably, the business data `orderId` and the namespace of `GetOrderRequest` are both correct. The issue lies in the **SOAP protocol version and HTTP transport headers**, which are determined by the SOAP binding and message factory configuration.
 
-Với cùng một operation, hai kiểu request sau có thể mang cùng payload nhưng thuộc hai phiên bản SOAP khác nhau:
+For the exact same operation, the following two request styles can carry the same payload while belonging to two different SOAP versions:
 
-- **SOAP 1.1**: Envelope có namespace `http://schemas.xmlsoap.org/soap/envelope/`, HTTP `Content-Type` thường là `text/xml` và theo SOAP 1.1 HTTP binding có header `SOAPAction`.
-- **SOAP 1.2**: Envelope có namespace `http://www.w3.org/2003/05/soap-envelope`, HTTP `Content-Type` thường là `application/soap+xml`; action có thể xuất hiện dưới dạng tham số `action` của media type theo binding.
+- **SOAP 1.1**: Envelope has namespace `http://schemas.xmlsoap.org/soap/envelope/`, HTTP `Content-Type` is typically `text/xml`, and per the SOAP 1.1 HTTP binding there is a `SOAPAction` header.
+- **SOAP 1.2**: Envelope has namespace `http://www.w3.org/2003/05/soap-envelope`, HTTP `Content-Type` is typically `application/soap+xml`; the action may appear as an `action` parameter on the media type per the binding.
 
-Trong module **SPRING_WEB_SERVICES**, bài học thuộc chương **Cấu hình máy chủ**: chọn chính xác phiên bản SOAP của `SaajSoapMessageFactory`, đối chiếu HTTP `Content-Type` với Envelope và WSDL, cấu hình endpoint/client và kiểm thử trên đường truyền thực tế. Đây là cơ sở để xử lý chính xác SOAP Fault, interceptor, JAXB, XML security, WS-Security, chứng chỉ và khả năng tương thích với hệ thống doanh nghiệp.
+In the **SPRING_WEB_SERVICES** module, this lesson belongs to the **Server Configuration** chapter: selecting the right SOAP version on `SaajSoapMessageFactory`, reconciling HTTP `Content-Type` with Envelope and WSDL, configuring endpoints/clients, and testing over real transport. This is the basis for properly handling SOAP Faults, interceptors, JAXB, XML security, WS-Security, certificates, and enterprise interoperability.
 
-**Sau bài học, bạn có thể:**
+**After this lesson, you will be able to:**
 
-1. Nhận diện SOAP 1.1 và SOAP 1.2 qua namespace, media type, action và Fault.
-2. Cấu hình `SaajSoapMessageFactory` trong Spring-WS cho phiên bản đã thỏa thuận.
-3. Giải thích vì sao `@Endpoint`/JAXB không tự quyết định SOAP version.
-4. Kiểm tra trực tiếp HTTP request/response, bao gồm `Content-Type` có tham số và trường hợp MTOM.
-5. Chẩn đoán mismatch giữa SOAP Envelope, factory, WSDL binding, gateway và SOAP client.
+1. Identify SOAP 1.1 and SOAP 1.2 by namespace, media type, action, and Fault structure.
+2. Configure `SaajSoapMessageFactory` in Spring-WS for the agreed version.
+3. Explain why `@Endpoint`/JAXB do not decide the SOAP version on their own.
+4. Inspect HTTP requests/responses directly, including parameterized `Content-Type` and MTOM cases.
+5. Diagnose mismatches among SOAP Envelope, factory, WSDL binding, gateway, and SOAP client.
 
-## 2. Bốn lớp phải khớp nhau
+## 2. Four layers that must align
 
-Để một request SOAP được xử lý ổn định, cần kiểm tra **bốn góc nhìn**:
+For a SOAP request to be processed reliably, check **four perspectives**:
 
-| Lớp | Thông tin cần đối chiếu | Ví dụ |
+| Layer | Information to reconcile | Example |
 |---|---|---|
-| **Hợp đồng** | WSDL binding công bố SOAP 1.1 hay 1.2, operation và action ra sao? | `soap:binding` hoặc `soap12:binding` |
-| **Thông điệp** | Namespace của `Envelope` và dạng `Fault` có đúng version không? | `http://www.w3.org/2003/05/soap-envelope` |
-| **HTTP transport** | `Content-Type`, tham số `charset`/`action` và SOAPAction có tương thích binding không? | `application/soap+xml; charset=utf-8` |
-| **Spring-WS runtime** | Message factory, dispatcher và client template thực sự đang dùng cấu hình nào? | `SaajSoapMessageFactory#setSoapVersion(SoapVersion.SOAP_12)` |
+| **Contract** | Does the WSDL binding advertise SOAP 1.1 or 1.2, and what are the operation and action? | `soap:binding` or `soap12:binding` |
+| **Message** | Do the `Envelope` namespace and `Fault` format match the version? | `http://www.w3.org/2003/05/soap-envelope` |
+| **HTTP transport** | Are `Content-Type`, `charset`/`action` parameters, and `SOAPAction` compatible with the binding? | `application/soap+xml; charset=utf-8` |
+| **Spring-WS runtime** | Which configuration are the message factory, dispatcher, and client template actually using? | `SaajSoapMessageFactory#setSoapVersion(SoapVersion.SOAP_12)` |
 
 ```mermaid
 flowchart TD
-    W["WSDL: operation và SOAP binding"] --> H["Client phát HTTP Content-Type/action"]
-    W --> E["Client tạo Envelope đúng SOAP version"]
+    W["WSDL: operation and SOAP binding"] --> H["Client emits HTTP Content-Type/action"]
+    W --> E["Client builds Envelope with right SOAP version"]
     H --> T["Servlet / transport"]
     E --> T
-    T --> F["SaajSoapMessageFactory: parse SOAP message"]
-    F --> V["Interceptor: security / schema"]
-    V --> P["@PayloadRoot: chọn payload theo QName"]
+    T --> F["SaajSoapMessageFactory: parses SOAP message"]
+    F --> V["Interceptors: security / schema"]
+    V --> P["@PayloadRoot: selects payload by QName"]
     P --> J["JAXB ↔ application service"]
     J --> R["SOAP response / Fault"]
 ```
 
-Với thông điệp SOAP hợp lệ, `MessageDispatcherServlet` nhận request HTTP rồi sử dụng infrastructure Spring-WS để tạo/đọc message, dispatch tới endpoint và ghi response. Nếu media type hoặc Envelope không tương thích với parser, lỗi có thể xuất hiện **trước khi `@PayloadRoot` được gọi**.
+For a valid SOAP message, `MessageDispatcherServlet` receives the HTTP request and uses Spring-WS infrastructure to create/read the message, dispatch to the endpoint, and write the response. If the media type or Envelope is incompatible with the parser, an error can occur **before `@PayloadRoot` is ever reached**.
 
-**Điều cần phân biệt:** `SaajSoapMessageFactory` lựa chọn representation và phiên bản SOAP cho thông điệp; nó **không thay thế việc công bố WSDL, validate XSD, ánh xạ JAXB hay quyết định quyền nghiệp vụ**. Những trách nhiệm này có các thành phần riêng.
+**Key distinction:** `SaajSoapMessageFactory` chooses the SOAP representation and version for messages; it **does not replace publishing the WSDL, XSD validation, JAXB mapping, or business authorization**. Those responsibilities belong to separate components.
 
-## 3. SOAP 1.1 và SOAP 1.2 khác nhau ở những điểm nào?
+## 3. How do SOAP 1.1 and SOAP 1.2 differ?
 
-### 3.1. Bảng đối chiếu trọng tâm
+### 3.1. Core comparison table
 
-| Tiêu chí | SOAP 1.1 | SOAP 1.2 |
+| Criterion | SOAP 1.1 | SOAP 1.2 |
 |---|---|---|
-| Namespace của Envelope | `http://schemas.xmlsoap.org/soap/envelope/` | `http://www.w3.org/2003/05/soap-envelope` |
-| HTTP media type thông thường | `text/xml` | `application/soap+xml` |
-| HTTP `SOAPAction` | Được định nghĩa trong SOAP 1.1 HTTP binding | Không phải cơ chế action chuẩn tương đương trong SOAP 1.2 HTTP binding |
-| Action ở HTTP layer | `SOAPAction: "urn:example:orders:GetOrder"` | Thường qua `action="urn:example:orders:GetOrder"` trong `Content-Type` |
-| SOAP Fault cơ bản | `Client`, `Server`, `faultstring`, `detail` | `Sender`, `Receiver`, `Reason`, `Detail` |
-| WSDL 1.1 SOAP extension phổ biến | `http://schemas.xmlsoap.org/wsdl/soap/` | `http://schemas.xmlsoap.org/wsdl/soap12/` |
-| Chuyển đổi giữa hai phiên bản | Không tương thích trực tiếp chỉ bằng đổi một HTTP header | Cần thống nhất Envelope, binding, message factory và hành vi Fault |
+| Envelope namespace | `http://schemas.xmlsoap.org/soap/envelope/` | `http://www.w3.org/2003/05/soap-envelope` |
+| Typical HTTP media type | `text/xml` | `application/soap+xml` |
+| HTTP `SOAPAction` | Defined in the SOAP 1.1 HTTP binding | Not the equivalent standard action mechanism in the SOAP 1.2 HTTP binding |
+| Action at HTTP layer | `SOAPAction: "urn:example:orders:GetOrder"` | Typically via `action="urn:example:orders:GetOrder"` in `Content-Type` |
+| Basic SOAP Fault | `Client`, `Server`, `faultstring`, `detail` | `Sender`, `Receiver`, `Reason`, `Detail` |
+| Common WSDL 1.1 SOAP extension | `http://schemas.xmlsoap.org/wsdl/soap/` | `http://schemas.xmlsoap.org/wsdl/soap12/` |
+| Switching between versions | Not directly compatible just by changing one HTTP header | Must align Envelope, binding, message factory, and Fault behavior |
 
-Các giá trị trong bảng mô tả **SOAP qua HTTP không sử dụng đóng gói MIME phức tạp**. Khi dùng MTOM/XOP hoặc SOAP attachments, HTTP `Content-Type` ở lớp ngoài có thể là `multipart/related`; phải kiểm tra media type của root MIME part và các tham số liên quan.
+The values in the table describe **SOAP over HTTP without complex MIME packaging**. When using MTOM/XOP or SOAP attachments, the outer HTTP `Content-Type` can be `multipart/related`; you must inspect the root MIME part's media type and associated parameters.
 
-### 3.2. Envelope SOAP 1.1
+### 3.2. SOAP 1.1 Envelope
 
 ```xml
 <soap11:Envelope
@@ -87,7 +87,7 @@ Các giá trị trong bảng mô tả **SOAP qua HTTP không sử dụng đóng 
 </soap11:Envelope>
 ```
 
-Một HTTP request đơn giản:
+A simple HTTP request:
 
 ```http
 POST /ws HTTP/1.1
@@ -105,9 +105,9 @@ SOAPAction: "urn:example:orders:GetOrder"
 </soap11:Envelope>
 ```
 
-`SOAPAction` ở đây là giá trị **ví dụ**, phải khớp binding và quy ước của đối tác. SOAP 1.1 HTTP binding định nghĩa header này; giá trị có thể là URI, chuỗi rỗng hoặc cách sử dụng cụ thể theo WSDL. Không được tự gán một URI bất kỳ rồi cho rằng mọi client sẽ xử lý giống nhau.
+`SOAPAction` here is an **example** value and must match the binding and partner agreement. The SOAP 1.1 HTTP binding defines this header; the value may be a URI, an empty string, or a specific usage per the WSDL. Never assign an arbitrary URI assuming every client treats it identically.
 
-### 3.3. Envelope SOAP 1.2
+### 3.3. SOAP 1.2 Envelope
 
 ```xml
 <env:Envelope
@@ -122,7 +122,7 @@ SOAPAction: "urn:example:orders:GetOrder"
 </env:Envelope>
 ```
 
-HTTP request cùng payload theo SOAP 1.2:
+HTTP request with the same payload in SOAP 1.2:
 
 ```http
 POST /ws HTTP/1.1
@@ -139,43 +139,43 @@ Content-Type: application/soap+xml; charset=utf-8; action="urn:example:orders:Ge
 </env:Envelope>
 ```
 
-Trong SOAP 1.2, `action` là một **tham số của media type** khi sử dụng theo binding tương ứng; không nên lấy HTTP `SOAPAction` của SOAP 1.1 rồi áp dụng nguyên xi. Một số hệ thống cũ có yêu cầu ngoài chuẩn về header action, nhưng khi đó cần ghi nhận đây là **quy ước liên thông của đối tác**, có kiểm thử riêng.
+In SOAP 1.2, `action` is a **media type parameter** when used per the corresponding binding; do not blindly carry over SOAP 1.1's HTTP `SOAPAction`. Some legacy systems have non-standard action header requirements, in which case document that as a **partner interoperability convention** with dedicated tests.
 
-**Quan trọng:** phần tử nghiệp vụ `{urn:example:orders:v1}GetOrderRequest` có thể giống hệt nhau giữa hai message. SOAP version được xác định ở **Envelope và binding**, không phải ở tên operation hay kiểu Java của request.
+**Important:** the business element `{urn:example:orders:v1}GetOrderRequest` can be identical across both messages. SOAP version is determined by the **Envelope and binding**, not the operation name or the Java request type.
 
-### 3.4. Media type không phải phép so sánh chuỗi tuyệt đối
+### 3.4. Media type matching is not an exact whole-string comparison
 
-Hai dạng sau đều có media type SOAP 1.2:
+Both forms below carry the SOAP 1.2 media type:
 
 ```text
 application/soap+xml
 application/soap+xml; charset=UTF-8; action="urn:example:orders:GetOrder"
 ```
 
-Vì thế, việc viết rule proxy `Content-Type == "application/soap+xml"` theo so sánh cả chuỗi có thể từ chối request hợp lệ mang thêm `charset` hoặc `action`. Cần phân tích **media type và parameters** đúng quy tắc HTTP; tên type/subtype và parameter names không nên bị xem như phân biệt hoa/thường một cách tùy tiện.
+Thus, writing a proxy rule `Content-Type == "application/soap+xml"` as a full-string equality check can reject valid requests carrying `charset` or `action`. Parse **media type and parameters** per HTTP rules; type/subtype and parameter names should not be treated as arbitrarily case-sensitive.
 
-Tương tự, `text/xml; charset=utf-8` vẫn là media type `text/xml`. Tuy nhiên **`text/xml` và `application/soap+xml` không đồng nghĩa**, kể cả payload nghiệp vụ giống nhau.
+Similarly, `text/xml; charset=utf-8` is still media type `text/xml`. However, **`text/xml` and `application/soap+xml` are not equivalent**, even when the business payload is identical.
 
-## 4. `SaajSoapMessageFactory` chọn SOAP version thế nào?
+## 4. How does `SaajSoapMessageFactory` choose the SOAP version?
 
-SAAJ (SOAP with Attachments API for Java) cung cấp các đối tượng `SOAPMessage`, `SOAPPart`, `SOAPEnvelope`, `SOAPHeader`, `SOAPBody`. Spring-WS dùng `SaajSoapMessageFactory` làm cầu nối với API SAAJ; factory tạo và parse message dựa trên SAAJ provider tương thích.
+SAAJ (SOAP with Attachments API for Java) provides `SOAPMessage`, `SOAPPart`, `SOAPEnvelope`, `SOAPHeader`, and `SOAPBody`. Spring-WS uses `SaajSoapMessageFactory` as a bridge to the SAAJ API; the factory creates and parses messages using a compatible SAAJ provider.
 
-Các thành phần cần nhớ:
+Components to remember:
 
-| Thành phần | Vai trò |
+| Component | Role |
 |---|---|
-| `SoapVersion.SOAP_11` / `SoapVersion.SOAP_12` | Hằng xác định phiên bản SOAP mong muốn trong Spring-WS |
-| `SaajSoapMessageFactory` | Implementation message factory của Spring-WS dựa trên SAAJ |
-| `jakarta.xml.soap.MessageFactory` | Factory cấp Jakarta SAAJ mà Spring-WS sử dụng bên dưới |
-| `SaajSoapMessage` | Wrapper Spring-WS cho `SOAPMessage` |
-| `MessageDispatcherServlet` | Điểm tiếp nhận SOAP over HTTP ở phía server |
-| `WebServiceTemplate` | Điều phối request/response SOAP ở phía client |
+| `SoapVersion.SOAP_11` / `SoapVersion.SOAP_12` | Constants specifying the desired SOAP version in Spring-WS |
+| `SaajSoapMessageFactory` | Spring-WS message factory implementation backed by SAAJ |
+| `jakarta.xml.soap.MessageFactory` | Underlying Jakarta SAAJ factory used by Spring-WS |
+| `SaajSoapMessage` | Spring-WS wrapper around `SOAPMessage` |
+| `MessageDispatcherServlet` | Server-side receiver for SOAP over HTTP |
+| `WebServiceTemplate` | Client-side coordinator for SOAP requests/responses |
 
-Trong Spring-WS hiện đại sử dụng Jakarta, SAAJ API thuộc `jakarta.xml.soap.*`. Không dùng lẫn các class `javax.xml.soap.*` từ stack cũ với các dependency Jakarta mới. Việc build thành công không bảo đảm provider runtime đã nhất quán; nên kiểm tra dependency tree khi chuyển phiên bản Spring Boot/Spring-WS.
+In modern Jakarta-based Spring-WS, the SAAJ API lives in `jakarta.xml.soap.*`. Do not mix `javax.xml.soap.*` classes from older stacks with new Jakarta dependencies. A successful compile does not guarantee a consistent runtime provider; inspect the dependency tree when upgrading Spring Boot/Spring-WS.
 
-### 4.1. Cấu hình factory SOAP 1.1
+### 4.1. Configuring a SOAP 1.1 factory
 
-Ví dụ Spring Boot / Spring-WS trong stack Jakarta:
+Spring Boot / Spring-WS example on the Jakarta stack:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -195,11 +195,11 @@ public class SoapServerMessageConfiguration {
 }
 ```
 
-Spring quản lý vòng đời bean, bao gồm việc khởi tạo factory theo cơ chế framework. Nếu tự tạo factory bên ngoài Spring container, cần bảo đảm gọi bước khởi tạo tương ứng (chẳng hạn `afterPropertiesSet()`) trước khi sử dụng theo contract của implementation.
+Spring manages bean lifecycle, including factory initialization via framework callbacks. If instantiating a factory outside a Spring container, ensure the corresponding initialization step (such as `afterPropertiesSet()`) is called before use per the implementation's contract.
 
-### 4.2. Cấu hình factory SOAP 1.2
+### 4.2. Configuring a SOAP 1.2 factory
 
-Nếu đối tác và WSDL đã thống nhất SOAP 1.2, thay lựa chọn version trong cấu hình:
+If partners and the WSDL have agreed on SOAP 1.2, switch the version in configuration:
 
 ```java
 @Bean(name = "messageFactory")
@@ -210,21 +210,21 @@ public SaajSoapMessageFactory messageFactory() {
 }
 ```
 
-Đây là **cấu hình phiên bản thông điệp**, không phải nút tự chuyển toàn bộ contract:
+This is a **message version configuration**, not a switch that transforms the entire contract automatically:
 
-- WSDL binding cần công bố SOAP 1.2.
-- Client phải tạo Envelope namespace SOAP 1.2 và gửi media type phù hợp.
-- Fault và các interceptor dùng API phù hợp phiên bản.
-- Gateway/proxy cần cho phép `application/soap+xml` và các tham số cần thiết.
-- SOAP client của đối tác phải thực sự hỗ trợ SOAP 1.2.
+- The WSDL binding must advertise SOAP 1.2.
+- Clients must generate SOAP 1.2 Envelope namespaces and send the matching media type.
+- Faults and interceptors must use APIs compatible with the version.
+- Gateways/proxies must allow `application/soap+xml` and required parameters.
+- Partner SOAP clients must genuinely support SOAP 1.2.
 
-**Không coi cấu hình này là cơ chế negotiation SOAP 1.1/1.2 tự động.** Một instance `SaajSoapMessageFactory` được đặt SOAP 1.2 thường dùng để làm việc với message SOAP 1.2; nếu muốn đồng thời hỗ trợ hai phiên bản, cần thiết kế rõ ràng ở lớp binding/endpoint/dispatch hoặc dùng kiến trúc được framework hỗ trợ, rồi kiểm thử thật. Không dựa vào hành vi không công bố của provider.
+**Do not treat this setting as automatic SOAP 1.1/1.2 negotiation.** A `SaajSoapMessageFactory` instance set to SOAP 1.2 is normally meant to handle SOAP 1.2 messages; if you need to support both versions concurrently, design cleanly at the binding/endpoint/dispatch layer or use a framework-supported architecture and test thoroughly. Never rely on undocumented provider behavior.
 
-### 4.3. Chỉ định đúng bean mà servlet đang dùng
+### 4.3. Pointing to the exact bean the servlet uses
 
-Với Spring-WS, `MessageDispatcherServlet` cần dùng đúng message factory từ Spring application context. Tên bean `messageFactory` là quy ước phổ biến mà servlet tìm kiếm ở context tương ứng. Tuy nhiên đường đi chính xác còn phụ thuộc cấu hình servlet, context và phiên bản Spring Boot.
+With Spring-WS, `MessageDispatcherServlet` must use the intended message factory from the Spring application context. The bean name `messageFactory` is a common convention the servlet looks up in its context. Still, the exact lookup depends on servlet configuration, context, and Spring Boot version.
 
-Ví dụ nếu dự án chọn cách đăng ký servlet thủ công:
+For example, if the project chooses manual servlet registration:
 
 ```java
 import org.springframework.boot.web.servlet.ServletRegistrationBean;
@@ -247,18 +247,18 @@ public class SoapServletConfiguration {
 }
 ```
 
-Trước khi dùng, cần kiểm tra **Spring Boot auto-configuration** của phiên bản đang chạy có tự đăng ký servlet và message factory hay không. Nếu đã có cấu hình tự động phù hợp, không nên tạo servlet trùng mapping `/ws/*`. Đổi tên bean hoặc khai báo nhiều factory mà không kết nối đúng vào servlet có thể khiến server vẫn sử dụng phiên bản khác với dự kiến.
+Before using this, check whether **Spring Boot auto-configuration** for your active version already registers the servlet and message factory. If suitable auto-configuration is active, do not create a duplicate servlet mapped to `/ws/*`. Renaming the bean or declaring multiple factories without wiring the right one to the servlet can leave the server using a different version than expected.
 
-## 5. Cấu hình WSDL binding phải đồng bộ với factory
+## 5. WSDL binding configuration must align with the factory
 
-Trong contract-first, `SaajSoapMessageFactory` **không sinh ra WSDL**. XSD định nghĩa payload; WSDL xác định operation, message, SOAP binding và địa chỉ truy cập. Có hai cách phổ biến:
+In contract-first, `SaajSoapMessageFactory` **does not generate the WSDL**. XSD defines payloads; WSDL defines operations, messages, SOAP bindings, and access addresses. Two common approaches exist:
 
-1. **WSDL tĩnh:** quản lý một file WSDL đã phê duyệt và công bố qua `SimpleWsdl11Definition`; giữ nguyên binding và action mà đối tác đã ký kết.
-2. **WSDL sinh từ XSD:** dùng `DefaultWsdl11Definition`, cấu hình các quy tắc cần thiết rồi kiểm tra WSDL thực tế sinh ra. Tên phần tử theo convention như `GetOrderRequest`/`GetOrderResponse` có thể tạo operation `GetOrder`.
+1. **Static WSDL:** manage an approved WSDL file and publish it via `SimpleWsdl11Definition`, preserving bindings and actions signed off by partners.
+2. **WSDL generated from XSD:** use `DefaultWsdl11Definition`, configure the needed rules, and inspect the actual generated WSDL. Convention-based element names like `GetOrderRequest`/`GetOrderResponse` can produce the `GetOrder` operation.
 
-### 5.1. WSDL 1.1 extension cho SOAP 1.1
+### 5.1. WSDL 1.1 extension for SOAP 1.1
 
-Đoạn minh họa **phần binding** (không phải WSDL đầy đủ):
+Snippet illustrating the **binding section** (not a complete WSDL):
 
 ```xml
 <wsdl:binding name="OrdersSoap11Binding" type="tns:OrdersPort">
@@ -276,11 +276,11 @@ Trong contract-first, `SaajSoapMessageFactory` **không sinh ra WSDL**. XSD đ�
 </wsdl:binding>
 ```
 
-Đoạn này giả định `xmlns:wsdl="http://schemas.xmlsoap.org/wsdl/"`, `xmlns:soap="http://schemas.xmlsoap.org/wsdl/soap/"` và `tns` là namespace của WSDL đang công bố. `style="document"` và `use="literal"` là cách binding thường gặp khi thiết kế Spring-WS contract-first.
+This assumes `xmlns:wsdl="http://schemas.xmlsoap.org/wsdl/"`, `xmlns:soap="http://schemas.xmlsoap.org/wsdl/soap/"`, and `tns` is the published WSDL's namespace. `style="document"` and `use="literal"` are the standard binding style in contract-first Spring-WS design.
 
-### 5.2. WSDL 1.1 extension cho SOAP 1.2
+### 5.2. WSDL 1.1 extension for SOAP 1.2
 
-Tương tự, với namespace extension của SOAP 1.2:
+Similarly, with the SOAP 1.2 extension namespace:
 
 ```xml
 <wsdl:binding name="OrdersSoap12Binding" type="tns:OrdersPort">
@@ -298,28 +298,28 @@ Tương tự, với namespace extension của SOAP 1.2:
 </wsdl:binding>
 ```
 
-Namespace `soap12` ở đây là `http://schemas.xmlsoap.org/wsdl/soap12/`, không phải namespace SOAP 1.2 của Envelope. WSDL có thể mô tả binding SOAP 1.2 bằng extension này; HTTP media type tương ứng vẫn là `application/soap+xml` trong trường hợp SOAP XML thông thường.
+The `soap12` namespace here is `http://schemas.xmlsoap.org/wsdl/soap12/`, not the SOAP 1.2 Envelope namespace. WSDL describes a SOAP 1.2 binding using this extension; the corresponding HTTP media type for plain SOAP XML remains `application/soap+xml`.
 
-**Sai lầm dễ gặp:** server chuyển sang SOAP 1.2 nhưng WSDL vẫn công bố SOAP 1.1; client sinh stub theo WSDL sẽ tạo Envelope và HTTP headers theo binding cũ. Runtime có thể trả version mismatch dù `@Endpoint` và JAXB đều đúng.
+**Common mistake:** the server switches to SOAP 1.2 while the WSDL still advertises SOAP 1.1; clients generating stubs from the WSDL build Envelopes and HTTP headers for the old binding. Runtime returns version mismatches even though `@Endpoint` and JAXB are both right.
 
-### 5.3. Kiểm tra WSDL cuối cùng thay vì chỉ kiểm tra code cấu hình
+### 5.3. Inspect the final WSDL rather than only configuration code
 
-Trong môi trường có proxy hoặc API gateway, nên tải WSDL từ chính địa chỉ mà đối tác sử dụng và kiểm tra:
+Behind a proxy or API gateway, fetch the WSDL from the exact URL partners use and verify:
 
-- `wsdl:binding` dùng đúng SOAP extension và document/literal policy.
-- `wsdl:operation` có action đúng với thỏa thuận.
-- `wsdl:service/wsdl:port` tham chiếu đúng binding.
-- `soap:address`/`soap12:address` công bố HTTPS host và đường dẫn public đúng.
-- Các `xsd:import`/`xsd:include` có thể truy cập từ phía consumer được phép.
-- Metadata bảo mật và fault contract được trình bày đầy đủ nếu hệ thống yêu cầu.
+- `wsdl:binding` uses the right SOAP extension and document/literal policy.
+- `wsdl:operation` specifies the agreed action.
+- `wsdl:service/wsdl:port` references the right binding.
+- `soap:address`/`soap12:address` publishes the right public HTTPS host and path.
+- Any `xsd:import`/`xsd:include` is reachable by authorized consumers.
+- Security metadata and fault contracts are fully represented if required by the system.
 
-`setTransformWsdlLocations(true)` có thể giúp điều chỉnh địa chỉ trong WSDL theo request, nhưng cần kiểm tra forwarded headers và cấu hình reverse proxy. Nó không tự bảo đảm mọi môi trường có cùng URL hợp lệ.
+`setTransformWsdlLocations(true)` helps adjust addresses in the WSDL based on the request, yet forwarded headers and reverse proxy settings must be verified. It does not automatically guarantee every environment produces valid URLs.
 
-## 6. `Content-Type` và `SOAPAction` ở HTTP layer
+## 6. `Content-Type` and `SOAPAction` at the HTTP layer
 
-### 6.1. Content-Type của request và response
+### 6.1. Request and response Content-Type
 
-Phía client phải gửi HTTP request có content type phù hợp binding và payload đã serialize. Phía server cần trả HTTP response có content type và Envelope nhất quán. Ví dụ:
+The client must send HTTP requests with a content type matching the binding and serialized payload. The server must return HTTP responses with a consistent content type and Envelope. For example:
 
 ```text
 SOAP 1.1 request:  Content-Type: text/xml; charset=utf-8
@@ -329,32 +329,32 @@ SOAP 1.2 request:  Content-Type: application/soap+xml; charset=utf-8
 SOAP 1.2 response: Content-Type: application/soap+xml; charset=utf-8
 ```
 
-Đây là dạng **tham khảo phổ biến**, không phải tuyên bố rằng mọi implementation luôn in đúng thứ tự tham số hoặc cùng dạng chữ hoa/chữ thường. Khi kiểm tra, ưu tiên parse media type và xác nhận phiên bản SOAP; charset thực tế phải khớp cách mã hóa XML.
+These are **common reference formats**, not a claim that every implementation prints parameters in the exact same order or casing. When checking, parse the media type and verify the SOAP version; actual `charset` must match the XML encoding.
 
-**Vì sao kiểm tra cả response?** Server có thể nhận SOAP 1.2 nhưng một proxy hoặc adapter phía sau vẫn tạo response `text/xml`. Client SOAP 1.2 có thể coi đó là sai media type hoặc gặp lỗi parse. Kiểm thử một chiều request chưa đủ cho tích hợp.
+**Why check the response too?** A server might accept SOAP 1.2 while a downstream proxy or adapter still emits a `text/xml` response. A SOAP 1.2 client can treat that as an invalid media type or fail parsing. Testing requests one-way is not enough for integration.
 
-### 6.2. Action không phải tên Java method
+### 6.2. Action is not a Java method name
 
-Ví dụ WSDL operation `GetOrder` được ánh xạ tới `@PayloadRoot(namespace = "...", localPart = "GetOrderRequest")`. Trong Spring-WS, endpoint mapping theo QName payload có thể hoạt động độc lập với giá trị HTTP SOAPAction nếu không cấu hình mapping theo action. Tuy vậy, **hợp đồng WSDL và client vẫn có thể yêu cầu action chính xác**.
+For example, WSDL operation `GetOrder` maps to `@PayloadRoot(namespace = "...", localPart = "GetOrderRequest")`. In Spring-WS, payload-QName endpoint mapping can work independently of HTTP `SOAPAction` if action-based mapping is not configured. Nevertheless, **the WSDL contract and clients may still require an exact action**.
 
-Các điểm cần phân biệt:
+Items to distinguish:
 
 - **WSDL operation name:** `GetOrder`.
-- **QName payload:** `{urn:example:orders:v1}GetOrderRequest`.
-- **SOAPAction 1.1 hoặc SOAP 1.2 action parameter:** URI được thỏa thuận trong binding.
-- **Java method:** tên triển khai, có thể là `getOrder` hoặc tên khác.
+- **Payload QName:** `{urn:example:orders:v1}GetOrderRequest`.
+- **SOAP 1.1 `SOAPAction` or SOAP 1.2 `action` parameter:** URI agreed in the binding.
+- **Java method:** implementation name, which may be `getOrder` or anything else.
 
-Không tự suy ra một trong các giá trị này bằng cách ghép chuỗi rồi cho rằng mọi hệ thống đều đồng ý. Với một số đối tác, action rỗng là hợp lệ; với đối tác khác, thiếu/khác action sẽ bị từ chối.
+Never fabricate one of these values by string concatenation assuming every system agrees. For some partners, an empty action is valid; for others, a missing or mismatched action is rejected.
 
-### 6.3. Content-Type khác Accept
+### 6.3. Content-Type differs from Accept
 
-`Content-Type` mô tả **dữ liệu đang được gửi trong HTTP entity body**. `Accept` mô tả dạng nội dung client mong muốn nhận. Một HTTP request có `Accept: application/soap+xml` nhưng body thực sự là SOAP 1.1 với `Content-Type: text/xml` vẫn phải được đánh giá theo nội dung và binding gửi vào; `Accept` không tự chuyển request thành SOAP 1.2.
+`Content-Type` describes **the data being sent in the HTTP entity body**. `Accept` describes the representation the client wants back. An HTTP request carrying `Accept: application/soap+xml` whose body is actually SOAP 1.1 with `Content-Type: text/xml` must still be evaluated by the incoming content and binding; `Accept` does not convert a request into SOAP 1.2.
 
-Không dùng `Accept` thay thế `Content-Type` khi debug sai phiên bản giao thức.
+Do not substitute `Accept` for `Content-Type` when debugging protocol version mismatches.
 
-## 7. SOAP endpoint vẫn được thiết kế theo payload
+## 7. SOAP endpoints are still designed around payloads
 
-Giả sử hợp đồng XSD có hai phần tử toàn cục:
+Suppose the XSD contract has two global elements:
 
 ```xml
 <xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"
@@ -379,7 +379,7 @@ Giả sử hợp đồng XSD có hai phần tử toàn cục:
 </xs:schema>
 ```
 
-Một endpoint được viết như sau:
+An endpoint is written as follows:
 
 ```java
 import org.springframework.ws.server.endpoint.annotation.Endpoint;
@@ -410,21 +410,21 @@ public class OrderEndpoint {
 }
 ```
 
-`GetOrderRequest`, `GetOrderResponse` là lớp JAXB sinh từ schema; `OrderQueryService` và `OrderContractMapper` là lớp ứng dụng tự triển khai. Đây là khung minh họa, cần bổ sung các thành phần tương ứng để compile.
+`GetOrderRequest` and `GetOrderResponse` are JAXB classes generated from the schema; `OrderQueryService` and `OrderContractMapper` are application-implemented classes. This is an illustrative skeleton requiring the corresponding components to compile.
 
-Đổi `SaajSoapMessageFactory` từ SOAP 1.1 sang SOAP 1.2 **không làm thay đổi `@PayloadRoot` của payload nghiệp vụ** nếu XSD và namespace nghiệp vụ giữ nguyên. Nó làm thay đổi định dạng **SOAP Envelope, transport media type và Fault**. Do đó bài toán version mismatch phải được xử lý ở message factory/WSDL/HTTP, không sửa tùy tiện QName nghiệp vụ.
+Switching `SaajSoapMessageFactory` from SOAP 1.1 to SOAP 1.2 **does not change `@PayloadRoot` for the business payload** if the XSD and business namespace remain unchanged. It changes the **SOAP Envelope format, transport media type, and Fault structure**. Therefore version mismatches must be resolved at the message factory/WSDL/HTTP layer, without arbitrarily altering business QNames.
 
-### 7.1. JAXB và schema validation là lớp riêng
+### 7.1. JAXB and schema validation are separate layers
 
-`Jaxb2Marshaller` ánh xạ payload thành Java object và ngược lại. `PayloadValidatingInterceptor` có thể validate payload theo XSD. Một body đúng SOAP 1.2 nhưng sai thứ tự element theo `xs:sequence` vẫn có thể bị schema validation từ chối.
+`Jaxb2Marshaller` maps payloads to Java objects and back. `PayloadValidatingInterceptor` validates payloads against the XSD. A valid SOAP 1.2 body with elements out of `xs:sequence` order can still be rejected by schema validation.
 
-Ngược lại, một `GetOrderRequest` đúng XSD nhưng được bọc trong SOAP Envelope sai version vẫn có thể thất bại tại message parser trước khi đến JAXB. Đây là hai lỗi độc lập cần test riêng.
+Conversely, an XSD-valid `GetOrderRequest` wrapped in the wrong SOAP Envelope version can fail at the message parser before reaching JAXB. These are two independent failure modes that should be tested separately.
 
-## 8. Cấu hình SOAP client đúng version
+## 8. Configuring a SOAP client with the right version
 
-Một ứng dụng Spring-WS có thể vừa phục vụ SOAP 1.1 inbound, vừa gọi partner SOAP 1.2 outbound. Không nên áp đặt cùng một message factory cho mọi client khi binding khác nhau.
+A Spring-WS application may serve SOAP 1.1 inbound while calling a SOAP 1.2 partner outbound. Do not force one message factory onto every client when bindings differ.
 
-Ví dụ client SOAP 1.2:
+SOAP 1.2 client example:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -458,13 +458,13 @@ public class PartnerSoapClientConfiguration {
 }
 ```
 
-`partnerMarshaller` là bean JAXB do dự án cấu hình để trỏ đến schema/classes của đối tác. Địa chỉ `partner.example.org` là ví dụ; production phải đưa URI, timeout, TLS/truststore, xác thực và WS-Security ra cấu hình môi trường.
+`partnerMarshaller` is a project-configured JAXB bean pointing to the partner's schema/classes. `partner.example.org` is an example; production must externalize URI, timeouts, TLS/truststore, authentication, and WS-Security into environment configuration.
 
-Khi nhiều bean `SaajSoapMessageFactory` cùng tồn tại, cần chỉ rõ factory nào thuộc server và client bằng tên bean hoặc qualifier. Trong dự án thật, nên dùng `@Qualifier` khi có nguy cơ injection mơ hồ. Đối với factory tạo ngoài Spring container, phải bảo đảm lifecycle khởi tạo đúng như quy định của API trước khi sử dụng.
+When multiple `SaajSoapMessageFactory` beans exist, distinguish server and client factories with bean names or qualifiers. In real projects, use `@Qualifier` whenever ambiguous injection could occur. For factories constructed outside a Spring container, ensure lifecycle initialization is invoked per API requirements before use.
 
-### 8.1. Thiết lập SOAP action phía client
+### 8.1. Setting SOAP action on the client side
 
-Spring-WS cung cấp `SoapActionCallback` khi cần đặt action trong quá trình gửi request:
+Spring-WS provides `SoapActionCallback` when an action needs to be set on an outbound request:
 
 ```java
 import org.springframework.ws.soap.client.core.SoapActionCallback;
@@ -476,15 +476,15 @@ Object response = partnerWebServiceTemplate.marshalSendAndReceive(
         request, callback);
 ```
 
-`request` là JAXB request object do client tạo, và template đã được cấu hình. Spring-WS/SAAJ sẽ biểu diễn action theo khả năng và SOAP version đang sử dụng; cần kiểm chứng **HTTP header/media type thực tế** của stack và WSDL đối tác. Không mặc định callback này giải quyết mọi trường hợp SOAP 1.2 action parameter trong mọi provider.
+`request` is a client-constructed JAXB request object, and the template is already configured. Spring-WS/SAAJ represents the action according to its capabilities and active SOAP version; verify the **actual HTTP headers/media type** against your stack and the partner's WSDL. Do not assume this callback handles every SOAP 1.2 `action` parameter edge case across all providers.
 
-Nếu đối tác yêu cầu WS-Addressing `wsa:Action` trong SOAP Header, đó còn là một cơ chế khác. `SOAPAction`/media-type `action` và `wsa:Action` có thể cần khớp theo policy, nhưng không phải cùng một vị trí trên thông điệp.
+If the partner requires WS-Addressing `wsa:Action` in the SOAP Header, that is yet another mechanism. `SOAPAction`/media-type `action` and `wsa:Action` may need to align by policy, yet occupy different parts of the message.
 
-## 9. SOAP Fault, HTTP status và Content-Type khi xảy ra lỗi
+## 9. SOAP Faults, HTTP status, and Content-Type on errors
 
-Khi server gặp request sai version, có thể sinh SOAP Fault liên quan đến `VersionMismatch` theo khả năng parser/runtime; cũng có thể trả lỗi HTTP trực tiếp nếu không parse được thông điệp. **Không có bảo đảm mọi request sai đều được trả về một SOAP Fault đẹp**.
+When the server receives a wrong-version request, it may generate a `VersionMismatch`-related SOAP Fault depending on parser/runtime capabilities; or it may return a direct HTTP error if the message cannot be parsed. **There is no guarantee every malformed request receives a well-formed SOAP Fault.**
 
-### 9.1. SOAP 1.1 Fault minh họa
+### 9.1. Illustrative SOAP 1.1 Fault
 
 ```xml
 <soap11:Envelope
@@ -498,7 +498,7 @@ Khi server gặp request sai version, có thể sinh SOAP Fault liên quan đế
 </soap11:Envelope>
 ```
 
-### 9.2. SOAP 1.2 Fault minh họa
+### 9.2. Illustrative SOAP 1.2 Fault
 
 ```xml
 <env:Envelope xmlns:env="http://www.w3.org/2003/05/soap-envelope">
@@ -508,37 +508,37 @@ Khi server gặp request sai version, có thể sinh SOAP Fault liên quan đế
         <env:Value>env:Sender</env:Value>
       </env:Code>
       <env:Reason>
-        <env:Text xml:lang="vi">Yêu cầu đơn hàng không hợp lệ</env:Text>
+        <env:Text xml:lang="en">Invalid order request</env:Text>
       </env:Reason>
     </env:Fault>
   </env:Body>
 </env:Envelope>
 ```
 
-SOAP 1.1 có `faultcode`/`faultstring`, còn SOAP 1.2 có `Code`/`Reason`; một client chỉ hiểu cấu trúc Fault của phiên bản kia có thể thất bại khi đọc lỗi.
+SOAP 1.1 uses `faultcode`/`faultstring`, whereas SOAP 1.2 uses `Code`/`Reason`; a client expecting only the other version's Fault structure can fail when parsing the error.
 
-Trong thực tế:
+In practice:
 
-| Kết quả HTTP | Cách diễn giải phù hợp |
+| HTTP outcome | Appropriate interpretation |
 |---|---|
-| `200 OK` với SOAP response | Thường là xử lý thành công ở lớp SOAP; vẫn cần kiểm tra outcome nghiệp vụ |
-| `500 Internal Server Error` với SOAP Fault | Có thể là lỗi được biểu diễn bằng SOAP; phải parse Fault theo version |
-| `400 Bad Request` hoặc `415 Unsupported Media Type` | Có thể lỗi transport/media type/Envelope; body có thể là SOAP Fault hoặc văn bản/HTML |
-| Timeout hoặc ngắt kết nối | Không xác định chắc server đã xử lý command hay chưa |
+| `200 OK` with SOAP response | Usually indicates SOAP-layer success; still check business outcome |
+| `500 Internal Server Error` with SOAP Fault | Likely a SOAP-represented error; parse Fault according to version |
+| `400 Bad Request` or `415 Unsupported Media Type` | Likely a transport/media type/Envelope error; body may be a SOAP Fault or plain text/HTML |
+| Timeout or connection reset | Cannot determine with certainty whether the server processed the command |
 
-Không dùng duy nhất HTTP status để phân loại mọi Fault. HTTP mapping cụ thể phụ thuộc SOAP binding, trường hợp lỗi và stack server/client. Client phải xử lý được cả lỗi HTTP không có SOAP Envelope, đặc biệt khi lỗi xuất hiện tại gateway hoặc servlet.
+Do not classify all Faults by HTTP status alone. Exact HTTP mapping depends on SOAP binding, error scenario, and server/client stack. Clients must handle non-SOAP HTTP errors gracefully, especially errors originating at a gateway or servlet.
 
-### 9.3. Fault và schema validation không thay thế nhau
+### 9.3. Faults and schema validation do not replace each other
 
-`SaajSoapMessageFactory` không biết bản ghi `orderId` có tồn tại trong database. Message factory chịu trách nhiệm tạo/đọc SOAP; `PayloadValidatingInterceptor` kiểm tra XSD; application service quyết định nghiệp vụ; exception resolver như `SoapFaultMappingExceptionResolver` ánh xạ lỗi thành SOAP Fault phù hợp.
+`SaajSoapMessageFactory` has no idea whether `orderId` exists in the database. The message factory creates/parses SOAP; `PayloadValidatingInterceptor` checks XSD; application services decide business logic; exception resolvers like `SoapFaultMappingExceptionResolver` map errors into appropriate SOAP Faults.
 
-Một endpoint SOAP 1.2 với XSD hợp lệ vẫn có thể trả Fault `Sender` khi caller không có quyền. Ngược lại, lỗi không hỗ trợ media type có thể chặn request trước khi application xử lý.
+A schema-valid SOAP 1.2 endpoint can still return a `Sender` Fault when the caller lacks permission. Conversely, an unsupported media type can reject the request before the application ever runs.
 
-## 10. Trường hợp ngoại lệ: MTOM, XOP và MIME multipart
+## 10. Exception cases: MTOM, XOP, and MIME multipart
 
-Với payload SOAP không có attachments, bảng media type `text/xml` vs `application/soap+xml` là điểm kiểm tra quan trọng. Nhưng một số hệ thống SOAP truyền file nhị phân bằng **MTOM/XOP** hoặc MIME attachments.
+For SOAP payloads without attachments, the `text/xml` vs. `application/soap+xml` table is a key checkpoint. However, some SOAP systems transfer binaries using **MTOM/XOP** or MIME attachments.
 
-Ví dụ dạng HTTP header của một request MTOM:
+Example HTTP headers of an MTOM request:
 
 ```http
 POST /ws HTTP/1.1
@@ -550,35 +550,35 @@ MIME-Version: 1.0
 Content-Type: application/xop+xml; charset=UTF-8; type="application/soap+xml"
 Content-ID: <root@example.org>
 
-... SOAP Envelope và xop:Include ...
+... SOAP Envelope and xop:Include ...
 --MIME_boundary_01--
 ```
 
-Đây là **định dạng minh họa**; cấu trúc MIME thực tế phải có đủ phần theo MTOM/XOP, references và binary attachment, không thể dùng nguyên đoạn này làm request hoàn chỉnh.
+This is an **illustrative format**; real MIME bodies must include complete MTOM/XOP parts, references, and binary attachments—this snippet cannot be used verbatim as a complete request.
 
-Khi đó HTTP `Content-Type` lớp ngoài là `multipart/related`, không đơn giản là `application/soap+xml`. Muốn kiểm tra đúng phiên bản SOAP phải xét **root MIME part**, `start-info` hoặc các tham số tương ứng cùng với namespace Envelope và binding.
+In this case, the outer HTTP `Content-Type` is `multipart/related`, not simply `application/soap+xml`. To check the SOAP version accurately, inspect the **root MIME part**, `start-info`, or corresponding parameters along with the Envelope namespace and binding.
 
-Một bộ lọc mạng từ chối mọi request có outer `Content-Type != application/soap+xml` có thể chặn MTOM hợp lệ. Ngược lại, cho phép mọi multipart mà không kiểm tra cấu trúc và giới hạn dung lượng cũng không an toàn.
+A network filter rejecting every request with outer `Content-Type != application/soap+xml` can block valid MTOM traffic. Conversely, allowing arbitrary multipart payloads without validating structure and size limits is unsafe.
 
-**Phân biệt:**
+**Distinguish:**
 
-- **Inline base64:** binary nằm trong text của SOAP Body.
-- **SOAP with Attachments:** có các phần MIME bên ngoài SOAP part.
-- **MTOM/XOP:** cơ chế tối ưu hóa binary được quy định theo contract và hỗ trợ của stack; không tự động bật chỉ vì dùng SAAJ `AttachmentPart`.
+- **Inline base64:** binary embedded as text inside the SOAP Body.
+- **SOAP with Attachments:** MIME parts alongside the SOAP part.
+- **MTOM/XOP:** binary optimization governed by contract and stack support; not enabled automatically just by using SAAJ `AttachmentPart`.
 
-Với tài liệu rất lớn, cần kiểm thử heap, streaming thực tế, limit attachment, SOAP signature và khả năng tương thích client. Message factory SAAJ dựa trên cây có thể tiêu thụ nhiều bộ nhớ cho SOAP XML; không nên suy ra việc có attachment đồng nghĩa hoàn toàn không buffer binary.
+For very large documents, test heap usage, real streaming, attachment limits, SOAP signatures, and client compatibility. Tree-based SAAJ message factories can consume substantial memory for SOAP XML; do not assume having an attachment means zero binary buffering.
 
-## 11. Gateway và reverse proxy: những điểm dễ làm thay đổi Content-Type
+## 11. Gateways and reverse proxies: places where Content-Type easily changes
 
-Nhiều dịch vụ SOAP doanh nghiệp được triển khai sau API gateway, load balancer, reverse proxy hoặc Web Application Firewall. Chúng có thể:
+Many enterprise SOAP services run behind an API gateway, load balancer, reverse proxy, or Web Application Firewall. They can:
 
-- Từ chối media type không nằm trong allowlist.
-- Làm mất hoặc viết lại `SOAPAction`/`Content-Type`.
-- Không cho tham số `action` trong `application/soap+xml`.
-- Giới hạn payload/attachment và timeout, khiến lỗi xảy ra trước server.
-- Công bố WSDL với URL HTTP nội bộ thay vì HTTPS public.
+- Reject media types not on an allowlist.
+- Drop or rewrite `SOAPAction`/`Content-Type`.
+- Disallow the `action` parameter in `application/soap+xml`.
+- Enforce payload/attachment size limits and timeouts, failing before the server sees the request.
+- Publish the WSDL with internal HTTP URLs instead of public HTTPS.
 
-Khi debug, cần xác định **request ở mỗi chặng** thay vì chỉ xem log endpoint:
+When debugging, trace the **request at each hop** rather than reading only endpoint logs:
 
 ```mermaid
 flowchart LR
@@ -591,40 +591,40 @@ flowchart LR
     G --> C
 ```
 
-Nếu gateway trả 415, `@Endpoint` sẽ không chạy, nên chỉnh annotation Java có thể không giải quyết gì. Nếu servlet nhận HTTP request nhưng factory báo version mismatch, cần kiểm tra namespace Envelope, factory được wiring và binding. Nếu message đã tới application service, lúc đó mới xem business fault.
+If the gateway returns 415, `@Endpoint` never runs, so tweaking Java annotations solves nothing. If the servlet receives the HTTP request yet the factory reports a version mismatch, inspect the Envelope namespace, wired factory, and binding. Only once the message reaches the application service should you look for business faults.
 
-Logging chỉ nên ghi những trường cần chẩn đoán như method, path, media type đã parse, SOAP version, operation QName, correlation ID, status và thời gian xử lý. **Không** ghi nguyên SOAP Header chứa token, chữ ký, mật khẩu hoặc thông tin cá nhân.
+Logs should record only diagnostic fields such as method, path, parsed media type, SOAP version, operation QName, correlation ID, status, and duration. **Never** log raw SOAP Headers containing tokens, signatures, passwords, or personal data.
 
-## 12. Bảo mật khi thay đổi SOAP version hoặc media type
+## 12. Security when changing SOAP version or media type
 
-Việc dùng đúng `Content-Type` **không chứng minh request an toàn**. Các lớp bảo vệ cần được xác định độc lập:
+Sending the right `Content-Type` **does not prove a request is safe**. Protection layers must be established independently:
 
-| Lớp | Quy tắc cần giữ |
+| Layer | Rules to enforce |
 |---|---|
-| **TLS/mTLS** | Xác minh chứng chỉ, hostname, truststore/keystore và danh tính client |
-| **XML parser security** | Chặn DTD/external entities không cần thiết, giới hạn entity expansion, kích thước và độ sâu |
-| **WS-Security** | Xác minh chữ ký, timestamp, token, encryption theo policy của đối tác |
-| **Authorization** | Đối tác chỉ truy cập đơn hàng hoặc dữ liệu mình có quyền |
-| **XSD validation** | Payload tuân namespace, loại dữ liệu, thứ tự và ràng buộc đã công bố |
-| **Availability** | Giới hạn payload, timeout, attachment count/size và concurrency |
+| **TLS/mTLS** | Verify certificates, hostname, truststore/keystore, and client identity |
+| **XML parser security** | Block unnecessary DTD/external entities; limit entity expansion, size, and depth |
+| **WS-Security** | Verify signatures, timestamps, tokens, and encryption per partner policy |
+| **Authorization** | Partners access only orders or data they are permitted to see |
+| **XSD validation** | Payloads obey published namespaces, data types, element order, and constraints |
+| **Availability** | Enforce payload limits, timeouts, attachment counts/sizes, and concurrency bounds |
 
-`SaajSoapMessageFactory` sử dụng SAAJ provider ở tầng XML; cấu hình an toàn parser phụ thuộc provider và runtime. Không có một thay đổi `setSoapVersion` nào tự bật mọi biện pháp chống XXE hoặc DoS. Cần kiểm thử XML có DTD/external entity bị từ chối và bảo đảm không tải nguồn ngoài trái policy.
+`SaajSoapMessageFactory` delegates to an SAAJ provider at the XML layer; parser hardening depends on the provider and runtime. No single `setSoapVersion` call automatically turns on XXE or DoS defenses. Test that XML with DTDs/external entities is rejected and prevent unauthorized external resource fetching.
 
-Khi SOAP message có `wsse:Security`, `wsu:Timestamp` hoặc XML Signature, việc chuyển SOAP version có thể ảnh hưởng tới Envelope namespace, canonicalization context, security policy và khả năng client ký/xác minh. Phải thử với certificate/key và policy test thực tế; đừng chỉnh trực tiếp Body/Header sau khi ký.
+When SOAP messages include `wsse:Security`, `wsu:Timestamp`, or XML Signatures, changing SOAP versions can affect Envelope namespaces, canonicalization context, security policies, and client signing/verification. Test with real certificates/keys and policies; never mutate Body/Header directly after signing.
 
-**SOAP version và TLS version là hai khái niệm độc lập.** SOAP 1.2 không tự có TLS mạnh hơn SOAP 1.1; cả hai có thể được vận chuyển trên HTTPS theo cấu hình transport.
+**SOAP version and TLS version are independent concepts.** SOAP 1.2 does not inherently provide stronger TLS than SOAP 1.1; both can be carried over HTTPS according to transport configuration.
 
-## 13. Kiểm thử xác nhận phiên bản và Content-Type
+## 13. Testing to verify version and Content-Type
 
-Một bài unit test khởi tạo `SaajSoapMessageFactory` có thể chứng minh factory tạo Envelope đúng version, nhưng **không chứng minh HTTP response có đúng media type**. Để hoàn thành bài toán, nên kiểm tra cả:
+A unit test instantiating `SaajSoapMessageFactory` can prove the factory builds an Envelope of the right version, yet **cannot prove the HTTP response carries the right media type**. To cover the full problem, test at all levels:
 
-1. **Factory-level test:** factory tạo SOAP message với namespace Envelope mong muốn.
-2. **Spring-WS endpoint integration:** `MockWebServiceClient` kiểm tra payload, dispatch, validation và Fault trong Spring context.
-3. **SOAP client unit/integration:** `MockWebServiceServer` kiểm tra request XML và SOAP client xử lý response.
-4. **Live HTTP test:** gọi endpoint qua HTTP hoặc HTTPS thực, quan sát raw `Content-Type`, `SOAPAction` và Envelope.
-5. **Interoperability test:** client của đối tác hoặc tool độc lập lấy WSDL và trao đổi request/response/Fault.
+1. **Factory-level test:** the factory creates SOAP messages with the expected Envelope namespace.
+2. **Spring-WS endpoint integration:** `MockWebServiceClient` checks payloads, dispatch, validation, and Faults within the Spring context.
+3. **SOAP client unit/integration:** `MockWebServiceServer` verifies outbound XML and how the SOAP client handles responses.
+4. **Live HTTP test:** call the endpoint over real HTTP or HTTPS, observing raw `Content-Type`, `SOAPAction`, and Envelope.
+5. **Interoperability test:** a partner client or independent tool consumes the WSDL and exchanges requests/responses/Faults.
 
-### 13.1. Factory-level test với JUnit
+### 13.1. Factory-level test with JUnit
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -651,11 +651,11 @@ class SaajSoapVersionTest {
 }
 ```
 
-Kiểm tra này minh họa cách xác nhận SOAP 1.2 ở cấp message. Nếu đang dùng provider/phiên bản khác, cần xác minh API truy cập QName của `SoapEnvelope` tương ứng. Nó cũng giả định dependencies SAAJ/JUnit đã được cấu hình. Quan trọng hơn, test không đưa HTTP transport vào cuộc: để kiểm tra `Content-Type`, phải dùng test qua HTTP.
+This test shows how to verify SOAP 1.2 at the message level. If using another provider/version, verify the corresponding `SoapEnvelope` QName access API. It also assumes SAAJ/JUnit dependencies are configured. More importantly, it involves no HTTP transport: to verify `Content-Type`, run an HTTP test.
 
-### 13.2. Tạo file XML cho live test
+### 13.2. Creating XML fixtures for live tests
 
-Lưu hai message test độc lập (trong dự án test thật, giữ tại `src/test/resources/soap/`):
+Save two independent test messages (in a real test project, keep them under `src/test/resources/soap/`):
 
 **`get-order-soap11.xml`**
 
@@ -683,9 +683,9 @@ Lưu hai message test độc lập (trong dự án test thật, giữ tại `src
 </env:Envelope>
 ```
 
-### 13.3. Dùng curl để xem HTTP response headers
+### 13.3. Using curl to inspect HTTP response headers
 
-Đối với môi trường test chấp nhận SOAP 1.1:
+For a test environment accepting SOAP 1.1:
 
 ```bash
 curl -i --request POST "http://localhost:8080/ws" \
@@ -694,7 +694,7 @@ curl -i --request POST "http://localhost:8080/ws" \
   --data-binary @get-order-soap11.xml
 ```
 
-Đối với môi trường test đã cấu hình SOAP 1.2:
+For a test environment configured for SOAP 1.2:
 
 ```bash
 curl -i --request POST "http://localhost:8080/ws" \
@@ -702,87 +702,87 @@ curl -i --request POST "http://localhost:8080/ws" \
   --data-binary @get-order-soap12.xml
 ```
 
-`curl -i` hiển thị response headers và body để kiểm tra:
+`curl -i` prints response headers and body so you can verify:
 
 - HTTP status.
-- `Content-Type` response (`text/xml` hay `application/soap+xml`, có thể mang tham số).
-- Namespace SOAP Envelope ở response.
-- SOAP Fault và cấu trúc của Fault khi có lỗi.
-- Thời điểm thực sự dispatch tới endpoint.
+- Response `Content-Type` (`text/xml` or `application/soap+xml`, possibly with parameters).
+- SOAP Envelope namespace in the response.
+- SOAP Fault and Fault structure on errors.
+- Whether dispatch actually reached the endpoint.
 
-Các lệnh dùng HTTP localhost trong môi trường phát triển. Trong production cần HTTPS, chứng chỉ và policy phù hợp. Trên Windows PowerShell, nên gọi đúng chương trình `curl.exe` để tránh nhầm với alias `curl` của PowerShell đời cũ; cách xuống dòng của shell Windows cũng khác Bash.
+Commands use HTTP localhost in development. Production requires HTTPS, certificates, and matching policies. On Windows PowerShell, invoke `curl.exe` explicitly to avoid the legacy PowerShell `curl` alias; Windows shell line-continuation syntax also differs from Bash.
 
-### 13.4. Ma trận negative tests
+### 13.4. Negative test matrix
 
-| Case | `Content-Type` request | Envelope thực tế | Kỳ vọng kiểm tra |
+| Case | Request `Content-Type` | Actual Envelope | Test expectation |
 |---|---|---|---|
-| A | `text/xml` | SOAP 1.1 | Chấp nhận nếu binding/server hỗ trợ SOAP 1.1 |
-| B | `application/soap+xml` | SOAP 1.2 | Chấp nhận nếu binding/server hỗ trợ SOAP 1.2 |
-| C | `text/xml` | SOAP 1.2 | Nhận diện media type và Envelope không nhất quán; không dispatch như một request hợp lệ |
-| D | `application/soap+xml` | SOAP 1.1 | Nhận diện mismatch; phản hồi có thể là HTTP error hoặc SOAP Fault theo stack |
-| E | `application/json` | SOAP XML | Từ chối theo transport/media-type policy |
-| F | `application/soap+xml; charset=UTF-8; action="..."` | SOAP 1.2 | Không bị từ chối chỉ vì có các tham số hợp lệ |
-| G | `text/xml` | XML không có SOAP Envelope | Parse/transport error, không gọi business endpoint |
-| H | `multipart/related; ...` | SOAP MTOM | Đánh giá MIME root part và binding, không so với media type đơn giản |
-| I | `application/soap+xml` | SOAP 1.2 có QName payload sai | Parse Envelope được nhưng endpoint mapping/validation phải từ chối |
+| A | `text/xml` | SOAP 1.1 | Accepted if binding/server supports SOAP 1.1 |
+| B | `application/soap+xml` | SOAP 1.2 | Accepted if binding/server supports SOAP 1.2 |
+| C | `text/xml` | SOAP 1.2 | Media type and Envelope mismatch detected; not dispatched as valid |
+| D | `application/soap+xml` | SOAP 1.1 | Mismatch detected; reply may be HTTP error or SOAP Fault per stack |
+| E | `application/json` | SOAP XML | Rejected per transport/media-type policy |
+| F | `application/soap+xml; charset=UTF-8; action="..."` | SOAP 1.2 | Not rejected merely for carrying valid parameters |
+| G | `text/xml` | XML without SOAP Envelope | Parse/transport error; business endpoint not called |
+| H | `multipart/related; ...` | SOAP MTOM | Evaluate MIME root part and binding, not simple media type match |
+| I | `application/soap+xml` | SOAP 1.2 with wrong payload QName | Envelope parses, yet endpoint mapping/validation must reject |
 
-**Kỳ vọng thực tế cần xác nhận bằng test:** mã HTTP cụ thể và SOAP Fault có/không có body thay đổi theo SAAJ provider, servlet container, proxy và error handler. Đừng viết contract test luôn kỳ vọng 415 cho mọi mismatch nếu chưa có cam kết đó trong hệ thống.
+**Realistic expectations must be verified by tests:** exact HTTP codes and whether a SOAP Fault body is included vary by SAAJ provider, servlet container, proxy, and error handler. Never write contract tests expecting HTTP 415 for every mismatch unless the system guarantees that behavior.
 
-### 13.5. Test qua proxy và client độc lập
+### 13.5. Testing through proxies and independent clients
 
-Sau khi test localhost pass, gọi lại qua endpoint HTTPS công bố cho đối tác. Kiểm tra proxy không làm mất action hay thay media type; WSDL `soap:address` đúng hostname công khai; client .NET/Java khác có thể sinh stub và gọi theo binding công bố.
+Once localhost tests pass, call again via the public HTTPS endpoint provided to partners. Verify the proxy neither drops `action` nor alters media types; WSDL `soap:address` has the right public hostname; and another .NET/Java client can generate stubs and call per the published binding.
 
-Với hệ thống đòi WS-Security, bổ sung test chữ ký, timestamp, certificate trust và replay; việc media type đúng không đủ để bỏ qua những kiểm tra này.
+For systems requiring WS-Security, add tests for signatures, timestamps, certificate trust, and replay; having the right media type does not excuse skipping these checks.
 
-## 14. Chẩn đoán sự cố theo dấu hiệu
+## 14. Diagnosing failures by symptom
 
-| Dấu hiệu | Nguồn lỗi thường gặp | Kiểm tra đầu tiên |
+| Symptom | Common error source | Check first |
 |---|---|---|
-| HTTP 415 trước khi tới endpoint | Gateway/servlet không chấp nhận media type | `Content-Type` thực tế sau proxy, allowlist và multipart case |
-| SOAP VersionMismatch | Namespace Envelope khác version factory hoặc binding | Namespace `Envelope` và `setSoapVersion` |
-| Server nhận SOAP 1.1 dù đã sửa code SOAP 1.2 | Bean message factory khác đang được sử dụng | Bean name `messageFactory`, servlet context và Boot auto-configuration |
-| SOAP 1.2 body đúng nhưng client từ chối | Response vẫn `text/xml` hoặc Fault SOAP 1.1 | Response `Content-Type`/Envelope/Fault trên dây |
-| JAXB báo sai namespace | QName payload/schema sai | `@PayloadRoot`, generated JAXB bindings và XSD |
-| Request sai action nhưng vẫn chạy endpoint | Dispatch dựa trên payload QName | So action với WSDL/client policy, không chỉ dựa vào endpoint chạy |
-| Client cũ lỗi khi server chuyển SOAP 1.1 sang 1.2 | WSDL hoặc client stub chưa được nâng phiên bản | WSDL `binding`, generated client và media type |
-| Proxy trả HTML error nhưng client cố parse SOAP Fault | Lỗi xảy ra trước Spring-WS | Xem raw HTTP response body và status trước unmarshalling |
-| Request MTOM bị báo sai Content-Type | Rule chỉ nhận `text/xml`/`application/soap+xml` ở outer header | Kiểm tra `multipart/related`, MIME root part, `start-info` |
-| Chữ ký XML lỗi sau thay version | Policy, header hoặc canonicalization không phù hợp | Trace thứ tự marshal/sign và WS-Security configuration |
-| Client gọi SOAP 1.2 nhưng WSDL lại là SOAP 1.1 | Chỉ đổi factory, chưa đổi WSDL binding | Đọc WSDL thực tế từ URL đối tác |
+| HTTP 415 before reaching endpoint | Gateway/servlet rejects media type | Actual `Content-Type` after proxy, allowlists, multipart cases |
+| SOAP `VersionMismatch` | Envelope namespace differs from factory version or binding | `Envelope` namespace and `setSoapVersion` |
+| Server still expects SOAP 1.1 after editing code to SOAP 1.2 | A different message factory bean is active | Bean name `messageFactory`, servlet context, and Boot auto-config |
+| SOAP 1.2 body is valid yet client rejects it | Response still uses `text/xml` or SOAP 1.1 Fault | Response `Content-Type`/Envelope/Fault on the wire |
+| JAXB reports wrong namespace | Wrong payload/schema QName | `@PayloadRoot`, generated JAXB bindings, and XSD |
+| Request with wrong action still invokes endpoint | Dispatch relies on payload QName | Compare action against WSDL/client policy, not just endpoint execution |
+| Legacy clients fail after server switches SOAP 1.1 to 1.2 | WSDL or client stubs not upgraded | WSDL `binding`, generated clients, and media type |
+| Proxy returns HTML error yet client tries to parse SOAP Fault | Error happened before Spring-WS | Inspect raw HTTP response body and status before unmarshalling |
+| MTOM request fails with wrong Content-Type | Rule allows only `text/xml`/`application/soap+xml` on outer header | Check `multipart/related`, MIME root part, `start-info` |
+| XML signature fails after version change | Incompatible policy, header, or canonicalization | Trace marshal/sign order and WS-Security configuration |
+| Client calls SOAP 1.2 yet WSDL says SOAP 1.1 | Changed factory only, forgot WSDL binding | Read the actual WSDL from the partner URL |
 
-## 15. Quy trình quyết định và triển khai có thể áp dụng
+## 15. Practical decision and implementation workflow
 
-Khi khởi tạo hoặc nâng cấp một SOAP service:
+When creating or upgrading a SOAP service:
 
-1. **Nhận hợp đồng:** xác định SOAP version, WSDL binding, QName operation, SOAPAction/action, lỗi và security policy của đối tác.
-2. **Đối chiếu XSD/WSDL:** xác nhận payload schema và SOAP binding là hai phần riêng nhưng nhất quán.
-3. **Chọn SAAJ provider và Spring-WS stack phù hợp:** đồng bộ JDK, Spring Boot, Spring-WS, Jakarta SAAJ và JAXB dependencies.
-4. **Cấu hình `SaajSoapMessageFactory`:** chọn `SOAP_11` hoặc `SOAP_12` theo hợp đồng, bảo đảm servlet/client sử dụng đúng bean.
-5. **Công bố WSDL đúng binding:** dùng WSDL tĩnh được review hoặc cấu hình WSDL generation cho phiên bản phù hợp; kiểm tra URL public.
-6. **Cấu hình client riêng nếu cần:** mỗi đối tác có thể yêu cầu SOAP version khác; thiết lập `WebServiceTemplate` và JAXB marshaller tương ứng.
-7. **Kiểm thử HTTP trên dây:** đối chiếu raw `Content-Type`, action, Envelope request và response, SOAP Fault, charset và trường hợp multipart.
-8. **Kiểm thử security và validation:** TLS/mTLS, XML parser limits, XSD, WS-Security signature/timestamp và authorization.
-9. **Kiểm thử liên thông:** dùng client độc lập và môi trường giống production; thử cả lỗi phiên bản và lỗi nghiệp vụ.
-10. **Theo dõi sau triển khai:** log các metadata đủ chẩn đoán nhưng tránh lộ payload nhạy cảm, theo dõi tỉ lệ 400/415/500 và Fault theo operation.
+1. **Receive the contract:** identify SOAP version, WSDL binding, operation QNames, `SOAPAction`/action, faults, and partner security policy.
+2. **Reconcile XSD/WSDL:** ensure payload schema and SOAP binding are distinct yet consistent.
+3. **Choose compatible SAAJ provider and Spring-WS stack:** align JDK, Spring Boot, Spring-WS, Jakarta SAAJ, and JAXB dependencies.
+4. **Configure `SaajSoapMessageFactory`:** select `SOAP_11` or `SOAP_12` per contract and ensure the servlet/client uses that exact bean.
+5. **Publish WSDL with matching binding:** use a reviewed static WSDL or configure WSDL generation for the right version; check the public URL.
+6. **Configure separate clients if needed:** each partner may require a different SOAP version; set up dedicated `WebServiceTemplate` and JAXB marshaller beans.
+7. **Test HTTP on the wire:** verify raw `Content-Type`, action, request and response Envelopes, SOAP Faults, charsets, and multipart cases.
+8. **Test security and validation:** TLS/mTLS, XML parser limits, XSD, WS-Security signatures/timestamps, and authorization.
+9. **Test interoperability:** use an independent client and production-like environment; test both version errors and business errors.
+10. **Monitor post-deployment:** log diagnostic metadata without exposing sensitive payloads; track 400/415/500 and Fault rates per operation.
 
-### Checklist rà soát trước khi cho đối tác tích hợp
+### Pre-partner-integration review checklist
 
-- [ ] WSDL công bố đúng SOAP 1.1/1.2 binding, operation và action.
-- [ ] `SaajSoapMessageFactory` đã được cấu hình `SoapVersion` đúng và servlet thực sự dùng bean đó.
-- [ ] SOAP client outbound có factory riêng nếu đối tác yêu cầu version khác.
-- [ ] SOAP Envelope namespace request/response đúng phiên bản.
-- [ ] HTTP `Content-Type` request/response đúng media type, kể cả parameters `charset`/`action`.
-- [ ] SOAP 1.1 `SOAPAction` hoặc SOAP 1.2 action được xử lý theo binding, không đoán từ Java method.
-- [ ] Gateway chấp nhận đúng media type; trường hợp MTOM được kiểm tra theo MIME root part.
-- [ ] XSD/JAXB mapping, schema validation và Fault handling được kiểm tra độc lập với SOAP version.
-- [ ] XML security, TLS/mTLS, WS-Security và quyền nghiệp vụ hoạt động theo policy.
-- [ ] Có live HTTP test và client liên thông, không chỉ `MockWebServiceClient`.
+- [ ] WSDL publishes the right SOAP 1.1/1.2 binding, operations, and actions.
+- [ ] `SaajSoapMessageFactory` has the right `SoapVersion` configured and the servlet actually uses that bean.
+- [ ] Outbound SOAP clients have dedicated factories if partners require a different version.
+- [ ] Request/response SOAP Envelope namespaces match the version.
+- [ ] Request/response HTTP `Content-Type` matches the media type, including `charset`/`action` parameters.
+- [ ] SOAP 1.1 `SOAPAction` or SOAP 1.2 `action` is handled per binding, not guessed from Java methods.
+- [ ] Gateways accept the right media types; MTOM is checked by MIME root part.
+- [ ] XSD/JAXB mapping, schema validation, and Fault handling are tested independently of SOAP version.
+- [ ] XML security, TLS/mTLS, WS-Security, and business permissions operate per policy.
+- [ ] Live HTTP tests and interoperability client tests exist—not just `MockWebServiceClient`.
 
-## 16. Bài tập thực hành
+## 16. Practice exercises
 
-### Bài tập 1 — Nhận diện phiên bản từ raw request
+### Exercise 1 — Identifying version from raw requests
 
-Cho ba HTTP request:
+Given three HTTP requests:
 
 ```text
 A. Content-Type: text/xml; charset=UTF-8
@@ -796,37 +796,37 @@ C. Content-Type: application/soap+xml
    Envelope xmlns="http://schemas.xmlsoap.org/soap/envelope/"
 ```
 
-Hãy xác định request nào theo SOAP 1.1, SOAP 1.2 và request nào có mismatch. Giải thích vì sao chỉ đọc `orderId` trong SOAP Body là không đủ để xác định version.
+Determine which request follows SOAP 1.1, which follows SOAP 1.2, and which has a mismatch. Explain why reading only `orderId` in the SOAP Body is insufficient to identify the version.
 
-### Bài tập 2 — Cấu hình Spring-WS server
+### Exercise 2 — Configuring a Spring-WS server
 
-Tạo một Spring Boot project với `spring-boot-starter-web-services`, khai báo `GetOrderRequest`/`GetOrderResponse` trong XSD, sinh JAXB và triển khai `@Endpoint`. Cấu hình factory SOAP 1.2, đảm bảo WSDL binding cũng là SOAP 1.2.
+Create a Spring Boot project with `spring-boot-starter-web-services`, declare `GetOrderRequest`/`GetOrderResponse` in an XSD, generate JAXB classes, and implement `@Endpoint`. Configure a SOAP 1.2 factory and ensure the WSDL binding is also SOAP 1.2.
 
-Viết test xác minh:
+Write tests verifying:
 
-- Factory tạo Envelope namespace SOAP 1.2.
-- HTTP response thành công có media type `application/soap+xml` tương ứng.
-- Client gửi SOAP 1.1 bị xử lý theo chính sách mismatch.
-- Request SOAP 1.2 đúng Envelope nhưng sai XSD bị validation từ chối.
+- The factory creates a SOAP 1.2 Envelope namespace.
+- Successful HTTP responses have the corresponding `application/soap+xml` media type.
+- Clients sending SOAP 1.1 are handled per mismatch policy.
+- SOAP 1.2 requests with valid Envelopes yet XSD violations are rejected by validation.
 
-### Bài tập 3 — Tách cấu hình inbound và outbound
+### Exercise 3 — Separating inbound and outbound configurations
 
-Giả sử server công bố SOAP 1.1 cho một đối tác cũ, nhưng ứng dụng phải gọi SOAP 1.2 của một nhà cung cấp mới. Thiết kế hai message factory độc lập, bean names/qualifiers rõ ràng, `WebServiceTemplate` cho outbound và hai bộ test HTTP. Giải thích vì sao không thể đổi toàn bộ application sang `SOAP_12` chỉ vì một đối tác yêu cầu.
+Suppose the server exposes SOAP 1.1 for a legacy partner, while the application must call SOAP 1.2 on a new provider. Design two independent message factories, clear bean names/qualifiers, an outbound `WebServiceTemplate`, and two HTTP test suites. Explain why you cannot switch the entire application to `SOAP_12` just because one partner requires it.
 
-### Bài tập 4 — Chẩn đoán qua gateway
+### Exercise 4 — Diagnosing through a gateway
 
-Gateway trả 415 với request SOAP 1.2 chứa `Content-Type: application/soap+xml; charset=utf-8; action="..."`, nhưng request gửi trực tiếp tới backend thành công. Hãy kiểm tra:
+A gateway returns 415 for a SOAP 1.2 request carrying `Content-Type: application/soap+xml; charset=utf-8; action="..."`, while the same request sent directly to the backend succeeds. Check:
 
-1. Gateway phân tích media type hay so sánh nguyên chuỗi?
-2. Tham số `action`/`charset` có bị whitelist sai không?
-3. Có biến đổi hoặc xóa SOAP headers không?
-4. WSDL public endpoint có đang trỏ đúng đường dẫn qua gateway không?
-5. Có thể ghi metadata gì để chẩn đoán mà không log token/chữ ký hoặc dữ liệu khách hàng?
+1. Does the gateway parse media types or compare the entire string?
+2. Are `action`/`charset` parameters misconfigured in an allowlist?
+3. Are SOAP headers modified or stripped?
+4. Does the public WSDL endpoint point to the right path through the gateway?
+5. Which metadata can be logged for diagnostics without logging tokens/signatures or customer data?
 
-### Bài tập 5 — SOAP Fault và MTOM
+### Exercise 5 — SOAP Faults and MTOM
 
-Tạo một response Fault hợp lệ theo SOAP 1.2, so sánh với Fault SOAP 1.1. Sau đó mô phỏng HTTP request MTOM và giải thích vì sao outer `Content-Type: multipart/related` chưa đủ để kết luận sai phiên bản; cần xác minh thông tin MIME root part và Envelope.
+Produce a valid SOAP 1.2 Fault response and compare it with a SOAP 1.1 Fault. Then simulate an MTOM HTTP request and explain why an outer `Content-Type: multipart/related` is not enough to conclude a version mismatch; you must verify the MIME root part and Envelope.
 
 ---
 
-**Ghi nhớ:** Chọn SOAP 1.1 hay SOAP 1.2 trong Spring Web Services là một **quyết định hợp đồng và vận chuyển**: `SaajSoapMessageFactory`, namespace `Envelope`, HTTP `Content-Type`/action, WSDL binding, response/Fault và SOAP client phải nhất quán. **XSD/JAXB và `@PayloadRoot` xác định payload nghiệp vụ**, trong khi message factory xử lý lớp SOAP. Cần kiểm tra request/response thực sự đi qua HTTP, proxy và security stack để đảm bảo tích hợp doanh nghiệp hoạt động ổn định.
+**Key takeaway:** Choosing SOAP 1.1 or SOAP 1.2 in Spring Web Services is a **contract and transport decision**: `SaajSoapMessageFactory`, `Envelope` namespace, HTTP `Content-Type`/action, WSDL binding, responses/Faults, and SOAP clients must align. **XSD/JAXB and `@PayloadRoot` define the business payload**, while the message factory handles the SOAP layer. Verify actual requests/responses traversing HTTP, proxies, and the security stack to keep enterprise integrations reliable.

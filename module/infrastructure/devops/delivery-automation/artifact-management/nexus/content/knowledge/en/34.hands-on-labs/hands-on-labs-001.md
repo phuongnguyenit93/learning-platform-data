@@ -1,28 +1,28 @@
-# Dựng Nexus bằng container với dữ liệu bền vững
+# Running Nexus in a Container with Persistent Data
 
-Trong bài thực hành này, bạn triển khai Sonatype Nexus Repository bằng Docker Compose, lưu dữ liệu vào Docker named volume và kiểm chứng dữ liệu vẫn còn sau khi xóa rồi tạo lại container. Bạn sẽ đăng nhập lần đầu, tạo một Maven hosted repository để làm dấu kiểm tra, xem volume đang được gắn vào đâu và tạo một bản backup nhất quán.
+In this hands-on lab, you deploy Sonatype Nexus Repository using Docker Compose, store data in a Docker named volume, and verify that the data persists after removing and recreating the container. You will perform the initial login, create a Maven hosted repository as a checkpoint, inspect where the volume is mounted, and create a consistent backup.
 
-Đây là môi trường thực hành một node trên máy cá nhân. Nó phù hợp để học cách đóng gói và quản lý dữ liệu của Nexus; triển khai production cần thiết kế riêng về tài nguyên, TLS, database, blob store, backup, giám sát và tính sẵn sàng.
+This is a single-node lab environment on a personal machine. It is suitable for learning how to package and manage Nexus data; production deployments require dedicated design for resources, TLS, database, blob store, backup, monitoring, and high availability.
 
-## 1. Mục tiêu và điều kiện chuẩn bị
+## 1. Objectives and Prerequisites
 
-Sau bài thực hành, bạn có thể:
+After completing this lab, you will be able to:
 
-- Chạy image chính thức `sonatype/nexus3` bằng Docker Compose.
-- Gắn `/nexus-data` với named volume để cấu hình, database và blob store mặc định tồn tại ngoài vòng đời container.
-- Lấy mật khẩu admin ban đầu và hoàn tất wizard thiết lập.
-- Tạo một repository kiểm tra, sau đó tái tạo container và xác minh repository vẫn còn.
-- Backup dữ liệu của named volume khi Nexus đã dừng an toàn.
+- Run the official `sonatype/nexus3` image using Docker Compose.
+- Mount `/nexus-data` to a named volume so configuration, database, and the default blob store persist beyond the container lifecycle.
+- Retrieve the initial admin password and complete the setup wizard.
+- Create a test repository, then recreate the container and verify that the repository remains intact.
+- Back up named volume data after safely stopping Nexus.
 
-Chuẩn bị Docker Engine hoặc Docker Desktop có hỗ trợ Linux containers, Docker Compose v2 và một trình duyệt. Cổng TCP `8081` trên máy host phải còn trống. Cấp CPU, RAM và dung lượng đĩa theo [System Requirements của Sonatype](https://help.sonatype.com/en/sonatype-nexus-repository-system-requirements.html); Nexus cần thời gian khởi động và không nên chạy trong Docker Desktop với giới hạn bộ nhớ quá thấp.
+Prepare Docker Engine or Docker Desktop with Linux containers support, Docker Compose v2, and a web browser. TCP port `8081` on the host must be available. Allocate CPU, RAM, and disk space according to [Sonatype's System Requirements](https://help.sonatype.com/en/sonatype-nexus-repository-system-requirements.html); Nexus needs time to start up and should not be run in Docker Desktop with an overly low memory limit.
 
-Image `sonatype/nexus3` là image Linux. Từ Nexus Repository 3.91.0, tag mặc định dùng Alpine; Sonatype cũng cung cấp biến thể UBI với hậu tố `-ubi`. Image hiện hỗ trợ `linux/amd64` và `linux/arm64`. Nếu máy đang dùng Windows, hãy bật chế độ Linux containers trong Docker Desktop.
+The `sonatype/nexus3` image is a Linux image. Starting with Nexus Repository 3.91.0, the default tag uses Alpine; Sonatype also provides a UBI variant with the `-ubi` suffix. The image currently supports `linux/amd64` and `linux/arm64`. If you are on Windows, enable Linux containers mode in Docker Desktop.
 
-Chọn một bản Nexus 3 còn được Sonatype hỗ trợ và pin version cụ thể. Ví dụ dưới đây dùng `3.98.3`, một tag thuộc các bản phát hành được Sonatype liệt kê tại thời điểm biên soạn. Trước khi thực hành, hãy kiểm tra [trạng thái hỗ trợ phiên bản](https://help.sonatype.com/en/sonatype-nexus-repository-3-versions-status.html) và tag image tương ứng; tránh dùng `latest` cho môi trường cần tái lập.
+Choose a Nexus 3 release still supported by Sonatype and pin a specific version. The example below uses `3.98.3`, a tag listed among Sonatype's releases at the time of writing. Before practicing, check the [version support status](https://help.sonatype.com/en/sonatype-nexus-repository-3-versions-status.html) and corresponding image tag; avoid using `latest` for reproducible environments.
 
-## 2. Tạo thư mục và cấu hình Compose
+## 2. Create Directory and Compose Configuration
 
-Tạo thư mục riêng cho lab, sau đó tạo hai file `compose.yaml` và `.env` trong đó:
+Create a dedicated directory for the lab, then create two files `compose.yaml` and `.env` inside it:
 
 ```text
 nexus-container-lab/
@@ -31,13 +31,13 @@ nexus-container-lab/
 └── backups/
 ```
 
-Nội dung file `.env`:
+Contents of `.env`:
 
 ```dotenv
 NEXUS_VERSION=3.98.3
 ```
 
-Nội dung file `compose.yaml`:
+Contents of `compose.yaml`:
 
 ```yaml
 services:
@@ -58,26 +58,26 @@ volumes:
     name: nexus-data
 ```
 
-Giải thích cấu hình:
+Configuration explanation:
 
-- `sonatype/nexus3:${NEXUS_VERSION...}` lấy tag từ `.env`. Khi thay version, bạn có thể kiểm tra thay đổi trước khi tạo container mới.
-- `127.0.0.1:8081:8081` chỉ publish giao diện ra loopback của máy host. Máy khác trong mạng không thể truy cập trực tiếp qua binding này.
-- `nexus-data:/nexus-data` gắn named volume vào data directory của Nexus. Đây là cách lưu trữ được Sonatype khuyến nghị cho Docker.
-- `INSTALL4J_ADD_VM_PARAMS` đặt Java preferences dưới `/nexus-data/javaprefs`. Nexus dùng Java preferences để lưu license; đặt thư mục này trong volume giúp license tồn tại qua lần tạo lại container.
-- `stop_grace_period: 2m` cho Nexus thời gian đóng database và hoàn tất shutdown trước khi Docker dừng container.
+- `sonatype/nexus3:${NEXUS_VERSION...}` reads the tag from `.env`. When changing versions, you can inspect the diff before creating the new container.
+- `127.0.0.1:8081:8081` publishes the UI only to the host's loopback interface. Other machines on the network cannot access it directly through this binding.
+- `nexus-data:/nexus-data` mounts the named volume to Nexus's data directory. This is the storage method recommended by Sonatype for Docker.
+- `INSTALL4J_ADD_VM_PARAMS` places Java preferences under `/nexus-data/javaprefs`. Nexus uses Java preferences to store licenses; placing this directory inside the volume ensures the license persists across container recreations.
+- `stop_grace_period: 2m` gives Nexus time to close the database and complete shutdown before Docker terminates the container.
 
-Named volume `nexus-data` được đặt tên tường minh để dễ kiểm tra và backup. Docker quản lý volume bên ngoài filesystem của container, vì vậy việc thay container không làm mất volume.
+The `nexus-data` named volume is explicitly named for easier inspection and backup. Docker manages the volume outside the container filesystem, so replacing the container does not lose the volume.
 
-## 3. Tải image và khởi động Nexus
+## 3. Pull Image and Start Nexus
 
-Mở terminal tại thư mục lab và kiểm tra cấu hình Compose đã được nội suy đúng:
+Open a terminal in the lab directory and verify that the Compose configuration interpolates properly:
 
 ```bash
 docker compose version
 docker compose config
 ```
 
-Nếu cấu hình hợp lệ, tải image và tạo container:
+If the configuration is valid, pull the image and create the container:
 
 ```bash
 docker compose pull
@@ -85,43 +85,43 @@ docker compose up -d
 docker compose ps
 ```
 
-Theo dõi log khởi động:
+Follow the startup logs:
 
 ```bash
 docker compose logs -f --tail=100 nexus
 ```
 
-Lần khởi động đầu có thể mất vài phút. Chờ đến khi log cho thấy ứng dụng đã hoàn tất khởi tạo và giao diện trả lời tại `http://localhost:8081/`. Nhấn `Ctrl+C` chỉ để thoát chế độ theo dõi log; lệnh này không dừng container.
+The first startup may take a few minutes. Wait until the logs indicate that the application has finished initializing and the UI responds at `http://localhost:8081/`. Pressing `Ctrl+C` only exits log following mode; it does not stop the container.
 
-Mở `http://localhost:8081/` trong trình duyệt. Lấy mật khẩu ban đầu từ file trong volume:
+Open `http://localhost:8081/` in a browser. Retrieve the initial password from the file inside the volume:
 
 ```bash
 docker compose exec nexus cat /nexus-data/admin.password
 ```
 
-Tên đăng nhập ban đầu là `admin`. Dùng mật khẩu vừa đọc để đăng nhập. Trong wizard lần đầu:
+The initial username is `admin`. Use the password you just read to sign in. In the first-time setup wizard:
 
-1. Đặt mật khẩu admin mới và lưu mật khẩu trong password manager.
-2. Cấu hình email quản trị nếu lab có SMTP.
-3. Chọn chính sách anonymous access. Với lab này, nên tắt anonymous access để repository yêu cầu xác thực.
-4. Hoàn tất wizard và đăng nhập lại nếu giao diện yêu cầu.
+1. Set a new admin password and save it in a password manager.
+2. Configure an administrator email if the lab has SMTP.
+3. Choose the anonymous access policy. For this lab, disable anonymous access so repositories require authentication.
+4. Complete the wizard and sign in again if prompted by the UI.
 
-File `admin.password` là file tạm để bootstrap; Nexus xóa file sau khi mật khẩu admin được thay đổi. Vì vậy, nếu lệnh `cat` không tìm thấy file sau khi wizard đã hoàn tất thì đó là hành vi bình thường.
+The `admin.password` file is a temporary bootstrap file; Nexus deletes it after the admin password is changed. Therefore, if `cat` cannot find the file after the wizard is complete, that is expected behavior.
 
-## 4. Tạo dữ liệu để kiểm chứng persistence
+## 4. Create Data to Verify Persistence
 
-Trong giao diện Nexus, mở **Settings → Repositories → Create repository** và chọn `maven2 (hosted)`. Tạo repository với cấu hình:
+In the Nexus UI, open **Settings → Repositories → Create repository** and choose `maven2 (hosted)`. Create a repository with the following configuration:
 
-| Trường | Giá trị thực hành |
+| Field | Lab value |
 |---|---|
 | Name | `maven-lab-hosted` |
 | Version Policy | `Release` |
 | Deployment Policy | `Disable redeploy` |
 | Blob Store | Default |
 
-Lưu repository và xác nhận tên `maven-lab-hosted` xuất hiện trong danh sách Repositories. Đây là dấu kiểm tra cấu hình được lưu trong dữ liệu Nexus. Nếu có Maven project mẫu, bạn có thể deploy một component thử nghiệm vào hosted repository này và ghi lại tọa độ để kiểm tra thêm sau khi tái tạo container.
+Save the repository and confirm that `maven-lab-hosted` appears in the Repositories list. This serves as a configuration checkpoint stored in Nexus data. If you have a sample Maven project, you can deploy a test component to this hosted repository and record its coordinates for further verification after recreating the container.
 
-Để có một artifact cụ thể làm dấu kiểm tra, tạo file `persistence-check.pom` trong thư mục lab với nội dung:
+To have a concrete artifact as a checkpoint, create `persistence-check.pom` in the lab directory with the following content:
 
 ```xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -135,67 +135,67 @@ Lưu repository và xác nhận tên `maven-lab-hosted` xuất hiện trong danh
 </project>
 ```
 
-Upload POM theo Maven layout. `curl` sẽ hỏi mật khẩu tương ứng với user `admin`; không đặt mật khẩu trực tiếp trong lệnh:
+Upload the POM following the Maven layout. `curl` will prompt for the `admin` user's password; do not pass the password directly in the command:
 
 ```bash
 curl --user admin --upload-file persistence-check.pom \
   http://127.0.0.1:8081/repository/maven-lab-hosted/lab/acme/persistence-check/1.0.0/persistence-check-1.0.0.pom
 ```
 
-Trong Windows PowerShell, gọi `curl.exe` để tránh alias `curl` của PowerShell:
+In Windows PowerShell, call `curl.exe` to avoid PowerShell's `curl` alias:
 
 ```powershell
 curl.exe --user admin --upload-file .\persistence-check.pom `
   http://127.0.0.1:8081/repository/maven-lab-hosted/lab/acme/persistence-check/1.0.0/persistence-check-1.0.0.pom
 ```
 
-Trong Nexus, mở **Browse → maven-lab-hosted** và xác nhận component `lab.acme:persistence-check:1.0.0` cùng asset POM đã xuất hiện. Ghi lại tọa độ này để kiểm tra sau khi tái tạo container.
+In Nexus, open **Browse → maven-lab-hosted** and confirm that the component `lab.acme:persistence-check:1.0.0` along with its POM asset has appeared. Record these coordinates to verify after recreating the container.
 
-Kiểm tra volume ở terminal:
+Inspect the volume in the terminal:
 
 ```bash
 docker volume inspect nexus-data
 docker inspect nexus --format '{{range .Mounts}}{{println .Name .Destination .RW}}{{end}}'
 ```
 
-Kết quả cần cho thấy volume `nexus-data` được gắn tại `/nexus-data` và mount có quyền đọc/ghi. Nếu không thấy mount này, dừng lab và sửa Compose trước khi tạo dữ liệu quan trọng.
+The output must show that the `nexus-data` volume is mounted at `/nexus-data` with read/write permissions. If you do not see this mount, stop the lab and fix Compose before creating important data.
 
-## 5. Tái tạo container và xác minh dữ liệu còn nguyên
+## 5. Recreate the Container and Verify Data Intactness
 
-Thí nghiệm này chứng minh dữ liệu nằm ngoài container. Từ thư mục lab, chạy:
+This experiment proves that data resides outside the container. From the lab directory, run:
 
 ```bash
-# Dừng và xóa container/network của project; giữ lại named volume
+# Stop and remove project containers/networks; preserve the named volume
 docker compose down
 
-# Tạo container mới và gắn lại named volume cũ
+# Create a new container and reattach the existing named volume
 docker compose up -d
 docker compose ps
 ```
 
-Chờ Nexus khởi động xong rồi mở lại `http://localhost:8081/`. Đăng nhập bằng mật khẩu admin đã đặt ở bước trước và kiểm tra repository `maven-lab-hosted` vẫn tồn tại. Nếu đã deploy component mẫu, hãy kiểm tra component đó và tải lại để so sánh nội dung/checksum.
+Wait for Nexus to finish starting up, then reopen `http://localhost:8081/`. Sign in with the admin password set in the previous step and verify that the `maven-lab-hosted` repository still exists. If you deployed a sample component, check that component and download it again to compare its contents/checksum.
 
-Xác nhận Docker vẫn giữ volume:
+Confirm Docker still retains the volume:
 
 ```bash
 docker volume inspect nexus-data
 ```
 
-**Điểm kiểm tra**
+**Checkpoints**
 
-- Container mới có ID khác container cũ.
-- Volume `nexus-data` vẫn tồn tại và được mount tại `/nexus-data`.
-- Mật khẩu admin đã đổi vẫn có hiệu lực.
-- Repository `maven-lab-hosted` và dữ liệu thử nghiệm vẫn còn.
-- Component `lab.acme:persistence-check:1.0.0` và asset POM vẫn có thể được duyệt hoặc tải xuống.
+- The new container has a different ID from the old container.
+- The `nexus-data` volume still exists and is mounted at `/nexus-data`.
+- The changed admin password remains valid.
+- The `maven-lab-hosted` repository and test data are still present.
+- The `lab.acme:persistence-check:1.0.0` component and POM asset can still be browsed or downloaded.
 
-Nếu repository biến mất sau khi tạo container mới, hãy kiểm tra tên volume thực tế, project Compose, mount đích `/nexus-data` và file `.env`. Hai project Compose khác nhau có thể tạo volume có tên khác nhau nếu không khai báo `name` cố định.
+If the repository disappears after creating the new container, check the actual volume name, Compose project, mount destination `/nexus-data`, and `.env` file. Two different Compose projects can create differently named volumes if a fixed `name` is not declared.
 
-## 6. Tạo backup nhất quán của named volume
+## 6. Create a Consistent Backup of the Named Volume
 
-Named volume giúp dữ liệu tồn tại qua vòng đời container, nhưng không thay thế backup. Với lab một node dùng cấu hình mặc định, database và blob store file-based thường nằm trong `/nexus-data`. Để tạo một bản archive nhất quán, dừng Nexus một cách graceful trước khi đọc volume.
+Named volumes keep data across container lifecycles, but they do not replace backups. For a single-node lab using the default configuration, the database and file-based blob store usually reside in `/nexus-data`. To create a consistent archive, stop Nexus gracefully before reading the volume.
 
-Trên Linux/macOS hoặc shell Bash có Docker CLI:
+On Linux/macOS or a Bash shell with Docker CLI:
 
 ```bash
 mkdir -p backups
@@ -210,7 +210,7 @@ docker run --rm \
 docker compose start nexus
 ```
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ```powershell
 New-Item -ItemType Directory -Force .\backups | Out-Null
@@ -225,35 +225,35 @@ docker run --rm `
 docker compose start nexus
 ```
 
-Kiểm tra file `backups/nexus-data-backup.tgz` tồn tại và có dung lượng hợp lý. Nếu lệnh backup thất bại, kiểm tra nguyên nhân và khởi động lại Nexus bằng `docker compose start nexus` sau khi đã xử lý. Giữ bản backup ở vị trí tách biệt với Docker host hoặc đồng bộ sang hệ thống backup của tổ chức.
+Verify that `backups/nexus-data-backup.tgz` exists and has a reasonable size. If the backup command fails, investigate the cause and restart Nexus with `docker compose start nexus` once resolved. Store backups separately from the Docker host or sync them to your organization's backup system.
 
-Khi diễn tập restore, giải nén vào một named volume mới và khởi chạy một instance kiểm thử bằng đúng version Nexus tương ứng, trên cổng host khác. Xác minh repository, component, người dùng và cấu hình trước khi coi backup là dùng được. Không giải nén đè lên volume đang phục vụ.
+When practicing a restore, extract the archive into a new named volume and launch a test instance using the exact same Nexus version on a different host port. Verify repositories, components, users, and configuration before considering the backup usable. Do not extract over a live serving volume.
 
-Với triển khai dùng PostgreSQL bên ngoài hoặc blob store bên ngoài, archive `nexus-data` không bao gồm toàn bộ dữ liệu. Cần backup database và repository data tương ứng gần cùng thời điểm theo hướng dẫn Backup and Restore của Sonatype. Không sao chép riêng một phần blob store rồi coi đó là bản backup hoàn chỉnh.
+For deployments using an external PostgreSQL database or external blob store, the `nexus-data` archive does not include all data. You must back up the database and corresponding repository data close to the same point in time per Sonatype's Backup and Restore guidelines. Do not copy only part of a blob store and treat it as a complete backup.
 
-## 7. Thử nghiệm bind mount và quyền truy cập
+## 7. Experiment with Bind Mounts and Permissions
 
-Named volume là lựa chọn phù hợp cho bài lab. Khi cần đặt dữ liệu trên một filesystem cụ thể của Linux host, có thể dùng bind mount. Ví dụ:
+A named volume is the appropriate choice for this lab. When data must be placed on a specific filesystem on a Linux host, a bind mount can be used. For example:
 
 ```bash
 mkdir -p ./nexus-data
 sudo chown -R 200 ./nexus-data
 ```
 
-Thay phần `volumes` trong service bằng:
+Replace the `volumes` section in the service with:
 
 ```yaml
     volumes:
       - ./nexus-data:/nexus-data
 ```
 
-Tiến trình Nexus trong image chính thức chạy với UID `200`, vì vậy thư mục host phải cho phép user này ghi dữ liệu. Chỉ thay đổi owner trên thư mục lab đã xác định. Không dùng `chmod -R 777` và không chạy `chown` trên thư mục dùng chung.
+The Nexus process in the official image runs as UID `200`, so the host directory must allow this user to write data. Change ownership only on the designated lab directory. Do not use `chmod -R 777` and do not run `chown` on shared directories.
 
-Trên Docker Desktop với Windows/macOS, quyền và hiệu năng bind mount phụ thuộc lớp chia sẻ filesystem của Docker Desktop. Nếu mục tiêu chỉ là học cách giữ dữ liệu qua vòng đời container, tiếp tục dùng named volume sẽ đơn giản và ổn định hơn.
+On Docker Desktop for Windows/macOS, bind mount permissions and performance depend on Docker Desktop's filesystem sharing layer. If the goal is only to learn how to persist data across container lifecycles, continuing with a named volume is simpler and more reliable.
 
-## 8. Cập nhật image và dọn dẹp lab
+## 8. Update the Image and Clean Up the Lab
 
-Trước khi cập nhật Nexus, tạo backup và đọc release notes cùng hướng dẫn upgrade để xác định đường nâng cấp được hỗ trợ. Cập nhật tag trong `.env`, sau đó tải image mới và tái tạo container:
+Before updating Nexus, create a backup and read the release notes and upgrade guide to determine the supported upgrade path. Update the tag in `.env`, then pull the new image and recreate the container:
 
 ```bash
 docker compose pull
@@ -261,52 +261,52 @@ docker compose up -d
 docker compose logs -f --tail=100 nexus
 ```
 
-Không thay version bằng `latest` một cách tự động và không bỏ qua các bước nâng cấp bắt buộc giữa các version line. Giữ lại bản backup trước nâng cấp cho đến khi đã kiểm tra đăng nhập, repository, component và log sau nâng cấp.
+Do not automatically replace the version with `latest` and do not skip mandatory upgrade steps between version lines. Retain the pre-upgrade backup until you have verified login, repositories, components, and post-upgrade logs.
 
-Khi kết thúc lab, dừng project:
+When finished with the lab, stop the project:
 
 ```bash
 docker compose down
 ```
 
-Lệnh trên giữ named volume để có thể tiếp tục lab sau này. Nếu muốn xóa hoàn toàn dữ liệu lab, cần hiểu rằng lệnh sau sẽ xóa volume và toàn bộ cấu hình, tài khoản, repository cùng artifact trong volume:
+This command preserves the named volume so you can resume the lab later. If you want to completely delete the lab data, understand that the following command deletes the volume along with all configuration, accounts, repositories, and artifacts inside it:
 
 ```bash
 docker compose down --volumes
 ```
 
-Chỉ chạy lệnh xóa volume khi chắc chắn dữ liệu lab không còn cần dùng. Không dùng lệnh này như một bước dọn dẹp thông thường sau mỗi lần dừng container.
+Only run the volume deletion command when you are sure the lab data is no longer needed. Do not use this command as a routine cleanup step after every container stop.
 
-## 9. Xử lý lỗi thường gặp
+## 9. Common Troubleshooting
 
-| Hiện tượng | Kiểm tra | Cách xử lý |
+| Symptom | What to check | Resolution |
 |---|---|---|
-| Cổng `8081` đã được sử dụng | `docker compose ps`, kiểm tra tiến trình đang lắng nghe cổng host. | Dừng dịch vụ chiếm cổng hoặc đổi host port, ví dụ `127.0.0.1:8082:8081`. |
-| Container thoát ngay sau khi tạo | `docker compose ps -a` và `docker compose logs nexus`. | Kiểm tra tài nguyên Docker Desktop, dung lượng đĩa, tag image, kiến trúc CPU và lỗi quyền volume. |
-| Giao diện chưa sẵn sàng | `docker compose logs -f nexus`. | Chờ startup hoàn tất; không restart liên tục trong khi Nexus đang khởi tạo database. |
-| `Permission denied` trên `/nexus-data` | Kiểm tra kiểu volume và owner của bind mount. | Với bind mount Linux, cấp quyền cho UID `200`; với named volume, kiểm tra volume có mount đúng không. |
-| Mất repository sau khi tạo container mới | `docker inspect nexus` và `docker volume inspect nexus-data`. | Xác minh container mới đang mount đúng named volume cũ tại `/nexus-data`. |
-| Không tìm thấy `admin.password` | Kiểm tra wizard đã đổi mật khẩu chưa. | Sau khi đổi mật khẩu, file được xóa; dùng mật khẩu mới đã lưu. |
-| License biến mất sau khi tái tạo container | Kiểm tra `INSTALL4J_ADD_VM_PARAMS` và `/nexus-data/javaprefs`. | Đặt Java preferences dưới data volume và cài lại license theo hướng dẫn Sonatype. |
-| Backup archive quá nhỏ hoặc thiếu repository | Kiểm tra thời điểm dừng container, mount source và blob store/database có nằm ngoài `/nexus-data` không. | Tạo lại backup nhất quán; backup riêng database và storage bên ngoài nếu kiến trúc dùng chúng. |
+| Port `8081` already in use | `docker compose ps`, check processes listening on the host port. | Stop the conflicting service or change the host port, e.g., `127.0.0.1:8082:8081`. |
+| Container exits immediately after creation | `docker compose ps -a` and `docker compose logs nexus`. | Check Docker Desktop resources, disk space, image tag, CPU architecture, and volume permission errors. |
+| UI not ready yet | `docker compose logs -f nexus`. | Wait for startup to complete; do not repeatedly restart while Nexus is initializing the database. |
+| `Permission denied` on `/nexus-data` | Check volume type and bind mount ownership. | For Linux bind mounts, grant ownership to UID `200`; for named volumes, verify the volume mounts properly. |
+| Repositories lost after creating a new container | `docker inspect nexus` and `docker volume inspect nexus-data`. | Verify the new container mounts the exact old named volume at `/nexus-data`. |
+| `admin.password` not found | Check whether the wizard has already changed the password. | After changing the password, the file is deleted; use the new saved password. |
+| License disappears after recreating the container | Check `INSTALL4J_ADD_VM_PARAMS` and `/nexus-data/javaprefs`. | Place Java preferences under the data volume and reinstall the license per Sonatype instructions. |
+| Backup archive too small or missing repositories | Check when the container was stopped, mount source, and whether blob store/database reside outside `/nexus-data`. | Recreate a consistent backup; back up external database and storage separately if the architecture uses them. |
 
-## 10. Bài tập mở rộng và tiêu chí hoàn thành
+## 10. Extension Exercises and Completion Criteria
 
-Thực hiện các thử thách sau sau khi lab cơ bản hoạt động:
+Try the following challenges once the basic lab is working:
 
-1. Đổi host port sang `8082` nhưng giữ container port `8081`; xác nhận URL mới truy cập được.
-2. Tạo thêm một hosted repository snapshot và so sánh cấu hình Version Policy với repository release.
-3. Deploy một component thử nghiệm, tái tạo container và xác minh component vẫn tải được.
-4. Tạo backup, khởi tạo named volume restore riêng và thực hành khôi phục trong một instance cô lập.
-5. Thử dừng Docker Desktop rồi khởi động lại; xác minh container và named volume vẫn ở trạng thái mong đợi.
+1. Change the host port to `8082` while keeping container port `8081`; confirm the new URL is accessible.
+2. Create an additional snapshot hosted repository and compare its Version Policy configuration with the release repository.
+3. Deploy a test component, recreate the container, and verify the component is still downloadable.
+4. Create a backup, initialize a separate restore named volume, and practice restoring in an isolated instance.
+5. Stop and restart Docker Desktop; verify the container and named volume remain in the expected state.
 
-Lab hoàn thành khi bạn có thể chứng minh Nexus đang chạy từ image đã pin version, `/nexus-data` được mount vào named volume, đăng nhập bằng mật khẩu admin do bạn đặt, repository thử nghiệm tồn tại sau khi container được tái tạo và một bản backup dữ liệu đã được tạo thành công.
+The lab is complete when you can demonstrate that Nexus is running from a version-pinned image, `/nexus-data` is mounted to a named volume, you can sign in with your chosen admin password, the test repository persists after container recreation, and a data backup has been created successfully.
 
-## Tài liệu tham khảo
+## References
 
-- [Sonatype: Dockerized Nexus Repository 3](https://github.com/sonatype/docker-nexus3) — image chính thức, cổng 8081, UID 200, `/nexus-data`, named volume và các tham số runtime.
-- [Sonatype: Container Deployment](https://help.sonatype.com/en/cloud-deployments.html) — image Docker chính thức, nền tảng Linux và biến thể Alpine/UBI.
-- [Sonatype: Install Self-Hosted Nexus Repository](https://help.sonatype.com/en/install-nexus-repository.html) — mật khẩu admin ban đầu, post-install checklist và lưu Java preferences/license trên persistent storage.
-- [Sonatype: Backup and Restore](https://help.sonatype.com/en/backup-and-restore.html) — nguyên tắc backup database và repository data.
-- [Sonatype: Prepare a Backup](https://help.sonatype.com/en/prepare-a-backup.html) — backup blob store và database gần cùng thời điểm.
-- [Sonatype: Nexus Repository 3 Versions Status](https://help.sonatype.com/en/sonatype-nexus-repository-3-versions-status.html) — kiểm tra version line còn được hỗ trợ trước khi pin hoặc nâng cấp image.
+- [Sonatype: Dockerized Nexus Repository 3](https://github.com/sonatype/docker-nexus3) — official image, port 8081, UID 200, `/nexus-data`, named volumes, and runtime parameters.
+- [Sonatype: Container Deployment](https://help.sonatype.com/en/cloud-deployments.html) — official Docker image, Linux platform, and Alpine/UBI variants.
+- [Sonatype: Install Self-Hosted Nexus Repository](https://help.sonatype.com/en/install-nexus-repository.html) — initial admin password, post-install checklist, and storing Java preferences/license on persistent storage.
+- [Sonatype: Backup and Restore](https://help.sonatype.com/en/backup-and-restore.html) — principles for backing up the database and repository data.
+- [Sonatype: Prepare a Backup](https://help.sonatype.com/en/prepare-a-backup.html) — backing up the blob store and database close to the same point in time.
+- [Sonatype: Nexus Repository 3 Versions Status](https://help.sonatype.com/en/sonatype-nexus-repository-3-versions-status.html) — checking supported version lines before pinning or upgrading an image.

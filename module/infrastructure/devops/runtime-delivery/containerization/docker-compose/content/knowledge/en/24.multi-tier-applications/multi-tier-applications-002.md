@@ -1,26 +1,26 @@
-# Phân chia network cho dịch vụ công khai và dịch vụ nội bộ trong Docker Compose
+# Separating Networks for Public and Internal Services in Docker Compose
 
 > **Module:** `DEVOPS_DOCKER_COMPOSE`  
-> **Chương:** Ứng dụng nhiều tầng  
-> **Bài học:** Phân chia network cho dịch vụ công khai và dịch vụ nội bộ
+> **Chapter:** Multi-tier Applications  
+> **Lesson:** Separating Networks for Public and Internal Services
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Thiết kế một stack Docker Compose nhiều tầng theo luồng **client → reverse proxy → API → database**, với những service chỉ được nối vào network cần thiết.
-2. Phân biệt **cổng công khai qua `ports`**, **cổng ứng dụng lắng nghe bên trong container**, **`expose`** và **quyền truy cập giữa các container cùng network**.
-3. Khai báo các network `edge`, `app_net` và `data_net`; biết khi nào đặt `internal: true` và hiểu giới hạn của nó.
-4. Giải thích Docker DNS có phạm vi theo network, vì sao một container chỉ ở `edge` không tự phân giải `db`, và vì sao container nối nhiều network có thể liên lạc với service ở từng network đó.
-5. Phân biệt **phân tách topology** với **tường lửa, chính sách network, xác thực, TLS và phân quyền**; tránh kết luận một network nội bộ đương nhiên là vùng bảo mật tuyệt đối.
-6. Dựng lab chạy được gồm Nginx reverse proxy, Python HTTP API, PostgreSQL, secret, named volume, healthcheck và các probe service nằm trên network riêng.
-7. Kiểm chứng đường đi **được phép** và **không được phép** bằng Docker DNS, HTTP, TCP, `docker compose config` và `docker network inspect`.
-8. Điều tra các lỗi thường gặp: host port không mở, service name không phân giải, API kết nối DB sai network, bind `127.0.0.1` bên trong container, healthcheck sai hoặc một service bị nối vào quá nhiều network.
-9. Áp dụng thiết kế vào dev/test/CI: project name riêng, probe dùng một lần, không publish database ra host, giữ dữ liệu bằng volume và dọn môi trường an toàn.
+1. Design a multi-tier Docker Compose stack following the **client → reverse proxy → API → database** flow, with each service attached only to the networks it needs.
+2. Distinguish **ports published via `ports`**, **application ports listening inside containers**, **`expose`**, and **reachability between containers on the same network**.
+3. Declare `edge`, `app_net`, and `data_net` networks; know when to set `internal: true` and understand its limits.
+4. Explain that Docker DNS is scoped per network, why a container only on `edge` does not automatically resolve `db`, and why a multi-homed container can reach services on each of its attached networks.
+5. Distinguish **topology separation** from **firewalls, network policies, authentication, TLS, and authorization**; avoid assuming an internal network is automatically an absolute security boundary.
+6. Stand up a working lab with an Nginx reverse proxy, Python HTTP API, PostgreSQL, a secret, a named volume, healthchecks, and probe services placed on separate networks.
+7. Verify **allowed** and **disallowed** paths using Docker DNS, HTTP, TCP, `docker compose config`, and `docker network inspect`.
+8. Investigate common failures: host port closed, service name failing to resolve, API connecting to DB on the wrong network, binding `127.0.0.1` inside a container, misconfigured healthchecks, or a service attached to too many networks.
+9. Apply the design to dev/test/CI: isolated project names, one-off probes, not publishing the database to the host, keeping data in volumes, and cleaning up safely.
 
-## 1. Bài toán: Không phải container nào cũng nên nhìn thấy mọi tầng
+## 1. The Problem: Not Every Container Should See Every Tier
 
-Một ứng dụng Compose đơn giản đôi khi khai báo tất cả service trong cùng một network mặc định:
+A simple Compose application sometimes leaves all services on the same default network:
 
 ~~~yaml
 services:
@@ -34,69 +34,69 @@ services:
     image: postgres:17-alpine
 ~~~
 
-Nếu không chỉ định network, Compose thường đặt các service vào một **network mặc định của project**. Khi đó gateway, API và database đều là các peer cùng network. Một container ở gateway có thể có đường kết nối TCP trực tiếp tới database nếu DB lắng nghe và không có chính sách khác ngăn cản.
+When no networks are specified, Compose places services on a **default project network**. Gateway, API, and database are then peers on the same network. A gateway container has a direct TCP path to the database if the DB is listening and no other policy blocks it.
 
-Điều đó có thể chưa gây lỗi trong một lab nhỏ, nhưng **không thể hiện rõ kiến trúc nhiều tầng**: thành phần tiếp xúc với request từ người dùng không nhất thiết cần kết nối trực tiếp tới data plane.
+That may not break a tiny lab, but it **fails to express a multi-tier architecture**: the component facing user requests does not need a direct connection to the data plane.
 
-### Mục tiêu của phân tách
+### Goals of Separation
 
-- Reverse proxy nhận HTTP từ người dùng.
-- API nhận request từ reverse proxy và sử dụng database.
-- Database chỉ giao tiếp với các service thuộc tầng dữ liệu theo thiết kế.
-- Các công cụ kiểm thử/chẩn đoán chỉ được nối vào network cần kiểm tra.
-- Host chỉ publish cổng thực sự cần thiết; PostgreSQL không có host port trong cấu hình mặc định.
+- The reverse proxy receives HTTP from users.
+- The API receives requests from the reverse proxy and talks to the database.
+- The database communicates only with data-tier services as designed.
+- Testing/diagnostic tools attach only to the network being inspected.
+- The host publishes only truly needed ports; PostgreSQL has no host port in the default configuration.
 
-Đối với module `DEVOPS_DOCKER_COMPOSE`, việc khai báo **service, network, volume, biến môi trường, secret và healthcheck** phải phối hợp thành một stack có thể dựng lại và chẩn đoán được, chứ không chỉ tách network trên giấy.
+For the `DEVOPS_DOCKER_COMPOSE` module, declarations of **services, networks, volumes, environment variables, secrets, and healthchecks** must fit together into a stack that can be rebuilt and diagnosed—not merely separated on paper.
 
-### Mô hình ba tầng đề xuất
+### Proposed Three-Tier Model
 
 ~~~mermaid
 flowchart LR
-    USER["Client / host"] -->|"HTTP tới published port"| PROXY["proxy<br/>Nginx"]
+    USER["Client / host"] -->|"HTTP to published port"| PROXY["proxy<br/>Nginx"]
     PROXY -->|"HTTP: api:8000"| API["api<br/>Python"]
     API -->|"TCP: db:5432"| DB["db<br/>PostgreSQL"]
     PGDATA[("pg_data<br/>named volume")] --- DB
     SECRET["db_password<br/>Compose secret"] --> DB
 ~~~
 
-Các đường kết nối được thiết kế theo nhu cầu **ứng dụng thực tế**, không phải chỉ theo việc hai container cùng chạy trên một máy.
+Connection paths are designed around **actual application needs**, not simply because two containers run on the same host.
 
-## 2. Tách ba khái niệm thường bị nhầm: listener, network và host port
+## 2. Separating Three Commonly Confused Concepts: Listener, Network, and Host Port
 
-### 2.1. Ứng dụng phải lắng nghe đúng interface bên trong container
+### 2.1. The Application Must Listen on the Right Interface Inside the Container
 
-API trong container thường cần lắng nghe:
+The API inside a container usually needs to listen on:
 
 ~~~python
 ThreadingHTTPServer(("0.0.0.0", 8000), Handler).serve_forever()
 ~~~
 
-`0.0.0.0` tại đây là **mọi interface IPv4 bên trong network namespace của container**, không phải lệnh publish cổng 8000 ra host.
+Here, `0.0.0.0` means **all IPv4 interfaces inside the container's network namespace**, not a command to publish port 8000 to the host.
 
-Nếu ứng dụng chỉ bind:
+If the application only binds:
 
 ~~~python
 ThreadingHTTPServer(("127.0.0.1", 8000), Handler).serve_forever()
 ~~~
 
-nó chỉ nhận kết nối qua loopback **của chính container đó**. Reverse proxy ở container khác sẽ không thể kết nối qua IP Docker network của API, dù chúng đã cùng network.
+it only accepts connections on **that container's own loopback**. A reverse proxy in another container will not be able to reach it via the API's Docker network IP, even when both share a network.
 
-### 2.2. Network xác định tập các peer có đường kết nối trực tiếp
+### 2.2. Networks Determine Which Peers Have a Direct Connection Path
 
-Compose network do Docker Engine quản lý. Những service cùng user-defined network có thể dùng Docker DNS để gọi nhau theo **service name/alias**, ví dụ:
+Compose networks are managed by Docker Engine. Services sharing a user-defined network can use Docker DNS to reach one another by **service name/alias**, for example:
 
 ~~~text
 proxy → api:8000
 api   → db:5432
 ~~~
 
-Một service không được gắn vào network chứa DB thường **không được Docker DNS cấp bản ghi service `db` trong phạm vi network của nó**.
+A service not attached to the network containing the DB generally **does not receive a `db` service record from Docker DNS within its network scope**.
 
-Điều này giới hạn reachability trực tiếp, nhưng **không tương đương** chính sách firewall deny-by-default theo từng cặp service bên trong một network.
+This limits direct reachability, though it is **not equivalent** to a deny-by-default per-service-pair firewall policy within a network.
 
-### 2.3. `ports` publish cổng tới host
+### 2.3. `ports` Publishes Ports to the Host
 
-Ví dụ:
+For example:
 
 ~~~yaml
 services:
@@ -106,19 +106,19 @@ services:
       - "127.0.0.1:8088:80"
 ~~~
 
-Đọc từ trái sang phải:
+Reading left to right:
 
-| Thành phần | Ý nghĩa |
+| Part | Meaning |
 | --- | --- |
-| `127.0.0.1` | Host IP được yêu cầu bind cho published port |
-| `8088` | Port trên host |
-| `80` | Port trong container `proxy` |
+| `127.0.0.1` | Host IP requested to bind for the published port |
+| `8088` | Port on the host |
+| `80` | Port inside the `proxy` container |
 
-Trên máy local, người dùng mở `http://127.0.0.1:8088`, không cần biết tên network `edge` hay IP container.
+On a local machine, the user opens `http://127.0.0.1:8088` without needing to know the `edge` network name or container IPs.
 
-Đây là cách bài lab mô phỏng **đường vào công khai của ứng dụng** mà vẫn giới hạn published port vào host loopback. Ở production, nếu cần client từ Internet, phải có thiết kế TLS, ingress/reverse proxy, firewall, authentication và phương án publish cụ thể; không chỉ thay bừa host IP thành `0.0.0.0`.
+This is how the lab simulates the **application's public entry point** while restricting the published port to host loopback. In production, if Internet clients are expected, you must design TLS, ingress/reverse proxy, firewalls, authentication, and an explicit publishing strategy—never blindly swap the host IP to `0.0.0.0`.
 
-### 2.4. `expose` không cấp hoặc cấm truy cập
+### 2.4. `expose` Neither Grants Nor Denies Access
 
 ~~~yaml
 services:
@@ -127,24 +127,24 @@ services:
       - "8000"
 ~~~
 
-`expose` mô tả cổng dự kiến mở cho kết nối giữa các container. Nó **không publish cổng ra host**, cũng **không phải ACL/tường lửa** giới hạn container nào được truy cập.
+`expose` documents the port intended to be open for inter-container connections. It **does not publish the port to the host**, nor is it an **ACL/firewall** restricting which containers can connect.
 
-Nếu API đang lắng nghe `0.0.0.0:8000` và hai container cùng network, container kia thường vẫn có thể kết nối dù không khai báo `expose`.
+If the API listens on `0.0.0.0:8000` and two containers share a network, the other container can usually connect even without `expose`.
 
-### Bảng đối chiếu nhanh
+### Quick Comparison Table
 
-| Tính năng | Giải quyết câu hỏi | Có thay tường lửa không? |
+| Feature | Question it answers | Replaces a firewall? |
 | --- | --- | --- |
-| App bind `0.0.0.0` / `127.0.0.1` | Tiến trình nhận kết nối trên interface nào **trong container**? | Không |
-| `networks` | Container tham gia nhóm mạng nào? | Không phải policy chi tiết theo service |
-| `ports` | Cổng nào được publish từ container ra host? | Không; có thể tạo đường truy cập mới |
-| `expose` | Metadata về cổng container dự kiến sử dụng | Không |
-| `internal: true` | Một network được cấu hình để hạn chế kết nối ra/vào ngoài phạm vi network theo cơ chế Engine | Không phải ranh giới bảo mật tuyệt đối |
-| App auth/TLS | Ai được dùng API/DB và dữ liệu được bảo vệ thế nào? | Bổ sung lớp bảo vệ ở tầng ứng dụng/giao thức |
+| App binds `0.0.0.0` / `127.0.0.1` | Which interface **inside the container** accepts connections? | No |
+| `networks` | Which network group(s) does the container join? | Not a granular per-service policy |
+| `ports` | Which port is published from the container to the host? | No; can create a new access path |
+| `expose` | Metadata about ports the container intends to use | No |
+| `internal: true` | Configures a network to restrict external connectivity per Engine rules | Not an absolute security boundary |
+| App auth/TLS | Who may use the API/DB and how is data protected? | Adds protection at the application/protocol layer |
 
-## 3. Ba network cho ba vùng: `edge`, `app_net`, `data_net`
+## 3. Three Networks for Three Zones: `edge`, `app_net`, `data_net`
 
-Ta sẽ dùng:
+We will use:
 
 ~~~yaml
 networks:
@@ -155,13 +155,13 @@ networks:
     internal: true
 ~~~
 
-### 3.1. `edge`: nơi có gateway nhận kết nối host
+### 3.1. `edge`: Where the Gateway Receives Host Connections
 
-Service `proxy` được nối vào `edge` và `app_net`. `edge` là một user-defined Docker network thông thường, **không phải tự động là public Internet** chỉ vì tên gọi.
+The `proxy` service connects to `edge` and `app_net`. `edge` is an ordinary user-defined Docker network—it **does not automatically mean public Internet** just because of its name.
 
-Nó có trách nhiệm làm phần mạng cho container gateway, có thể phục vụ thêm một edge probe trong lab. Khả năng client trên host kết nối gateway là nhờ `ports` của proxy.
+It handles networking for the gateway container and can also host an edge probe in the lab. Host clients reach the gateway because of `ports` on `proxy`.
 
-### 3.2. `app_net`: đường nối giữa proxy và API
+### 3.2. `app_net`: The Link Between `proxy` and `api`
 
 ~~~yaml
 services:
@@ -176,9 +176,9 @@ services:
       - data_net
 ~~~
 
-Proxy và API cùng `app_net`, nên proxy gọi `http://api:8000`. Database không tham gia `app_net`, nên proxy không có đường DNS/service trực tiếp từ app_net tới `db`.
+`proxy` and `api` share `app_net`, so `proxy` calls `http://api:8000`. The database is not on `app_net`, so `proxy` has no direct DNS/service path from `app_net` to `db`.
 
-### 3.3. `data_net`: đường nối giữa API và PostgreSQL
+### 3.3. `data_net`: The Link Between `api` and PostgreSQL
 
 ~~~yaml
 services:
@@ -192,36 +192,36 @@ services:
       - data_net
 ~~~
 
-API và DB cùng `data_net`. API gọi `db:5432`. Proxy **không** có `data_net`, vì vậy không cần và không nên gọi database trực tiếp.
+`api` and `db` share `data_net`. `api` calls `db:5432`. `proxy` is **not** on `data_net`, so it neither needs nor should call the database directly.
 
-### 3.4. Quy tắc network attachment
+### 3.4. Network Attachment Matrix
 
 | Service | `edge` | `app_net` | `data_net` |
 | --- | :---: | :---: | :---: |
 | `proxy` | ✓ | ✓ | — |
 | `api` | — | ✓ | ✓ |
 | `db` | — | — | ✓ |
-| `edge-probe` *(profile probe)* | ✓ | — | — |
-| `app-probe` *(profile probe)* | — | ✓ | — |
-| `data-probe` *(profile probe)* | — | — | ✓ |
+| `edge-probe` *(probe profile)* | ✓ | — | — |
+| `app-probe` *(probe profile)* | — | ✓ | — |
+| `data-probe` *(probe profile)* | — | — | ✓ |
 
-Mỗi service production chỉ tham gia **những network cần thiết**. Những service probe được giữ trong một profile tùy chọn, không chạy trong `docker compose up -d` mặc định.
+Each production service joins **only the networks it needs**. Probe services are kept in an optional profile and do not start during a default `docker compose up -d`.
 
-### 3.5. Đường đi không được đồng nhất với một chiều
+### 3.5. Connectivity Paths Are Not Unidirectional
 
-Network Docker bridge thông thường là **mạng peer-to-peer giữa các container gắn cùng network**, không tự tạo quy tắc “proxy chỉ được gọi API, không được gọi ngược lại”.
+Standard Docker bridge networks are **peer-to-peer networks among attached containers**; they do not automatically enforce a rule like "proxy may call API, but API may not call proxy back."
 
-Ví dụ:
+For example:
 
-- `proxy` và `api` đều thuộc `app_net` → về topology, cả hai có đường kết nối trực tiếp với nhau nếu có listener và không bị chính sách khác ngăn.
-- `api` và `db` đều thuộc `data_net` → DB có đường TCP tới API nếu API đang lắng nghe trên interface thích hợp; đó **không có nghĩa** DB được phép gọi một endpoint bảo mật của API khi ứng dụng đã kiểm tra auth.
-- `edge-probe` không thuộc `app_net` → không tự có Docker DNS alias `api` trong phạm vi network của edge probe.
+- `proxy` and `api` are both on `app_net` → topologically, both have a direct path to each other if a listener is open and no other policy blocks it.
+- `api` and `db` are both on `data_net` → `db` has a TCP path to `api` if `api` listens on the corresponding interface; that **does not mean** `db` is authorized to call a protected API endpoint once the application enforces auth.
+- `edge-probe` is not on `app_net` → it does not get the `api` Docker DNS alias within the edge probe's network scope.
 
-**Phân tách network làm giảm tập peer nhìn thấy nhau trực tiếp; nó không tự quy định hướng gọi hoặc quyền nghiệp vụ.**
+**Network separation shrinks the set of peers directly visible to one another; it does not enforce call direction or business permissions.**
 
-## 4. `internal: true` là gì và không phải là gì?
+## 4. What `internal: true` Is and What It Is Not
 
-### 4.1. Mục đích
+### 4.1. Purpose
 
 ~~~yaml
 networks:
@@ -229,43 +229,43 @@ networks:
     internal: true
 ~~~
 
-Với Docker Engine và network driver hỗ trợ tính năng này, `internal: true` tạo network có mức cô lập với các đường kết nối bên ngoài network theo ngữ nghĩa của Engine/driver. Điều đó hữu ích khi DB và service dữ liệu chỉ cần giao tiếp nội bộ.
+When supported by Docker Engine and the network driver, `internal: true` creates a network isolated from external connectivity according to Engine/driver semantics. This is helpful when DB and data services only need internal communication.
 
-Trong lab:
+In the lab:
 
-- `app_net` và `data_net` được đặt `internal: true`.
-- `api` chỉ nối hai network **internal**, nên không được thiết kế có đường egress Internet trực tiếp.
-- `db` chỉ ở `data_net`, không cần host port hoặc egress ngoài.
-- `proxy` có `edge` (network thông thường) để đảm nhận đường vào từ host, và `app_net` để gọi API.
+- `app_net` and `data_net` are set to `internal: true`.
+- `api` attaches only to **internal** networks, so it is designed with no direct Internet egress path.
+- `db` is only on `data_net` and needs neither host ports nor external egress.
+- `proxy` has `edge` (a standard network) to handle ingress from the host, and `app_net` to reach the API.
 
-### 4.2. Không thể suy ra “mọi container thuộc internal network đều không ra Internet”
+### 4.2. You Cannot Conclude "Any Container on an Internal Network Cannot Reach the Internet"
 
-Một container có thể được gắn **nhiều network**. Nếu nó vừa nối `data_net` internal, vừa nối một network khác có đường egress, traffic của container có thể đi qua **network còn lại**.
+A container can be attached to **multiple networks**. If it joins internal `data_net` and also joins another network with egress, container traffic can leave via **that other network**.
 
-Trong lab, `proxy` vừa thuộc `edge` vừa thuộc `app_net`. Nói “proxy ở internal network nên không thể ra ngoài” là không chính xác: proxy còn có `edge`.
+In the lab, `proxy` belongs to both `edge` and `app_net`. Saying "proxy is on an internal network so it cannot reach outside" is inaccurate: `proxy` also has `edge`.
 
-Ngược lại, `db` chỉ có `data_net` internal nên không được thiết kế cần egress Internet. Nếu DB phải tải dữ liệu từ một nguồn ngoài, cần một quy trình được thiết kế riêng thay vì mở tùy tiện network.
+By contrast, `db` only has internal `data_net`, so it is not designed for Internet egress. If a DB ever needs external data, design a dedicated pipeline rather than opening the network indiscriminately.
 
-### 4.3. Không tự có firewall giữa các service cùng internal network
+### 4.3. There Is No Automatic Firewall Between Services on the Same Internal Network
 
-Giả sử `api` và `db` đều ở `data_net`. Dù mạng `data_net` có `internal: true`, một peer thứ ba cũng được gắn vào network này vẫn có thể thử kết nối đến cổng DB.
+Suppose `api` and `db` are both on `data_net`. Even though `data_net` has `internal: true`, a third peer attached to that network can still attempt to connect to the DB port.
 
-Vì vậy:
+Therefore:
 
-- Không đưa service không tin cậy vào `data_net`.
-- PostgreSQL vẫn cần password, role và chính sách `pg_hba.conf` phù hợp.
-- API vẫn cần authentication/authorization; TLS theo yêu cầu threat model.
-- Các yêu cầu cô lập mạnh hơn có thể cần firewall rules, chính sách egress, network policies của nền tảng triển khai, phân tách host hoặc hạ tầng riêng.
+- Do not place untrusted services on `data_net`.
+- PostgreSQL still needs passwords, roles, and an appropriate `pg_hba.conf` policy.
+- The API still needs authentication/authorization, plus TLS as required by your threat model.
+- Stronger isolation may require firewall rules, egress policies, deployment platform network policies, host separation, or dedicated infrastructure.
 
-### 4.4. Không biến network thành cơ chế lưu trữ hoặc secret
+### 4.4. Do Not Confuse Networks with Storage or Secrets Mechanisms
 
-`internal: true` không giữ dữ liệu qua recreate, không làm mật khẩu “an toàn” nếu ai đó có quyền đọc secret, và không ngăn một ứng dụng bị xâm nhập gửi dữ liệu ra ngoài thông qua service khác mà nó vẫn có thể gọi.
+`internal: true` does not persist data across recreates, does not make a password "safe" if someone can read the secret, and does not stop a compromised app from exfiltrating data through another service it can reach.
 
-Một thành phần nằm trên hai network có thể hoạt động như **gateway ở tầng ứng dụng**. Trong lab, API cố ý làm cầu nối nghiệp vụ giữa HTTP phía trước và database phía sau. Đây là kiến trúc đúng, nhưng yêu cầu API kiểm soát dữ liệu/đầu vào nghiêm túc.
+A component spanning two networks can act as an **application-layer gateway**. In the lab, the API intentionally serves as a business bridge between front-facing HTTP and the backend database. That is the right architecture, provided the API strictly validates inputs and data.
 
-## 5. Container nối nhiều network: kết nối được nhưng không phải router tự động
+## 5. Multi-Homed Containers: Connected, Not an Automatic Router
 
-Để proxy chuyển HTTP vào API, proxy cần đường kết nối tới `api`. Để API sử dụng PostgreSQL, API cần đường kết nối tới `db`.
+To let `proxy` forward HTTP to `api`, `proxy` needs a path to `api`. To let `api` use PostgreSQL, `api` needs a path to `db`.
 
 ~~~mermaid
 flowchart TD
@@ -282,27 +282,27 @@ flowchart TD
       DP["data-probe"]
       DB["db"]
     end
-    G -->|"HTTP qua app_net"| API
-    API -->|"TCP qua data_net"| DB
+    G -->|"HTTP over app_net"| API
+    API -->|"TCP over data_net"| DB
 ~~~
 
-Sơ đồ minh họa sự tham gia nhiều network; các nút `proxy` và `api` được vẽ ở vùng chính theo vai trò, không có ý nghĩa chúng chỉ có một network.
+The diagram illustrates multi-network attachment; `proxy` and `api` are placed in their primary zone by role, not because they only belong to one network.
 
-### 5.1. Cơ chế đúng
+### 5.1. The Right Mechanism
 
-- `proxy` dùng **HTTP reverse proxy** để nhận request trên cổng 80 rồi chủ động gửi request mới tới `api:8000`.
-- `api` dùng **TCP client/driver** để mở kết nối mới tới `db:5432`.
-- Đây là các quyết định ở tầng ứng dụng.
+- `proxy` uses an **HTTP reverse proxy** to receive requests on port 80 and initiate new requests to `api:8000`.
+- `api` uses a **TCP client/driver** to open new connections to `db:5432`.
+- These are application-layer decisions.
 
-### 5.2. Điều không được giả định
+### 5.2. What You Must Not Assume
 
-Chỉ gắn `api` vào hai network **không mặc định biến nó thành một router IP** chuyển mọi packet tùy ý giữa `app_net` và `data_net`. Không nên giả định edge probe có thể ping thẳng database qua container API chỉ vì API đa mạng.
+Simply attaching `api` to two networks **does not turn it into an IP router** forwarding arbitrary packets between `app_net` and `data_net`. Do not expect an edge probe to ping the database straight through the API container just because the API is multi-homed.
 
-Ngược lại, **nếu chính ứng dụng API có một endpoint proxy tùy ý hoặc lỗ hổng SSRF**, nó có thể truy cập tài nguyên trong `data_net` thay cho request phía trước. Network topology không chặn rủi ro logic đó.
+Conversely, **if the API application itself exposes an arbitrary proxy endpoint or has an SSRF vulnerability**, it can reach resources on `data_net` on behalf of front-facing requests. Network topology does not block application logic flaws.
 
-### 5.3. Tránh mở rộng network vì “đỡ lỗi DNS”
+### 5.3. Avoid Widening Networks to "Make DNS Errors Go Away"
 
-Nếu Nginx không gọi được `db` và một người đề xuất:
+If Nginx cannot reach `db` and someone suggests:
 
 ~~~yaml
 services:
@@ -313,77 +313,77 @@ services:
       - data_net
 ~~~
 
-đó thường là **điều chỉnh sai mục tiêu**. Gateway không cần quyền kết nối trực tiếp vào database. Hãy kiểm tra vì sao gateway lại cố gọi DB và sửa service graph/application route, thay vì cho mọi tầng cùng network để tránh phải debug.
+that is usually **solving the wrong problem**. A gateway does not need direct database access. Investigate why the gateway was trying to call the DB and fix the service graph/application routes instead of putting every tier on one network to avoid debugging.
 
-## 6. DNS trong Compose: service name có phạm vi network
+## 6. DNS in Compose: Service Names Are Scoped to Networks
 
-Trên user-defined network, Docker cung cấp DNS tích hợp cho service/container có alias phù hợp. Tên `api` có thể được phân giải từ `proxy` do hai bên cùng `app_net`. Tên `db` có thể được phân giải từ `api` do cùng `data_net`.
+On user-defined networks, Docker provides embedded DNS for services/containers with matching aliases. `api` resolves from `proxy` because both share `app_net`. `db` resolves from `api` because both share `data_net`.
 
-### 6.1. Những hostname nào phù hợp?
+### 6.1. Which Hostnames Are Valid?
 
-| Container nguồn | Đích mong muốn | Hostname / cổng | Kỳ vọng theo topology |
+| Source container | Desired target | Hostname / port | Expected by topology |
 | --- | --- | --- | --- |
-| `proxy` | `api` | `api:8000` | Kết nối được qua `app_net` |
-| `api` | `db` | `db:5432` | Kết nối được qua `data_net` |
-| `edge-probe` | `proxy` | `proxy:80` | Kết nối được qua `edge` |
-| `edge-probe` | `api` | `api:8000` | Không có đường service-DNS trực tiếp qua `edge` |
-| `edge-probe` | `db` | `db:5432` | Không có đường service-DNS trực tiếp |
-| `app-probe` | `api` | `api:8000` | Kết nối được |
-| `app-probe` | `db` | `db:5432` | Không có đường service-DNS trực tiếp |
-| `data-probe` | `db` | `db:5432` | Kết nối được |
-| `data-probe` | `api` | `api:8000` | **Kết nối được**, vì API cũng thuộc data_net |
-| `data-probe` | `proxy` | `proxy:80` | Không có đường service-DNS trực tiếp |
+| `proxy` | `api` | `api:8000` | Reachable via `app_net` |
+| `api` | `db` | `db:5432` | Reachable via `data_net` |
+| `edge-probe` | `proxy` | `proxy:80` | Reachable via `edge` |
+| `edge-probe` | `api` | `api:8000` | No direct service-DNS path via `edge` |
+| `edge-probe` | `db` | `db:5432` | No direct service-DNS path |
+| `app-probe` | `api` | `api:8000` | Reachable |
+| `app-probe` | `db` | `db:5432` | No direct service-DNS path |
+| `data-probe` | `db` | `db:5432` | Reachable |
+| `data-probe` | `api` | `api:8000` | **Reachable**, because `api` is also on `data_net` |
+| `data-probe` | `proxy` | `proxy:80` | No direct service-DNS path |
 
-**Điểm dễ bị bỏ qua:** `data-probe` gọi được API là kết quả đúng của việc API đa mạng. Đừng thiết kế bài test giả định API “chỉ nghe phía frontend” nếu nó đang bind `0.0.0.0` trên cả hai network.
+**Easy-to-miss detail:** `data-probe` reaching `api` is the expected consequence of `api` being multi-homed. Do not write tests assuming the API "only listens on the frontend side" if it binds `0.0.0.0` across both networks.
 
-### 6.2. `localhost` trong mỗi container có nghĩa khác nhau
+### 6.2. `localhost` Means Different Things in Each Container
 
-Trong `api`:
-
-~~~text
-127.0.0.1:8000 → API của chính container api
-127.0.0.1:5432 → Không tự là PostgreSQL container db
-db:5432        → PostgreSQL qua Docker network
-~~~
-
-Trong `proxy`:
+Inside `api`:
 
 ~~~text
-127.0.0.1:80   → Nginx trong container proxy
-api:8000       → Python API container qua app_net
+127.0.0.1:8000 → the api container's own API
+127.0.0.1:5432 → NOT the PostgreSQL db container
+db:5432        → PostgreSQL over the Docker network
 ~~~
 
-Trên **host**:
+Inside `proxy`:
 
 ~~~text
-127.0.0.1:8088 → Published port của proxy
+127.0.0.1:80   → Nginx inside the proxy container
+api:8000       → Python API container over app_net
 ~~~
 
-Không dùng host port `8088` cho `proxy → api`. Hai container cùng network cần gọi **cổng container 8000**, không phải host published port.
+On the **host**:
 
-### 6.3. Kết quả DNS thất bại cần được diễn giải cẩn thận
+~~~text
+127.0.0.1:8088 → proxy's published port
+~~~
 
-Khi một service name không tồn tại trong các network mà container tham gia, Docker DNS thường không cung cấp bản ghi nội bộ tương ứng. Tuy nhiên một hostname ngắn cũng có thể được gửi đến resolver bên ngoài, search domain hoặc hạ tầng DNS đặc biệt tùy môi trường.
+Never use host port `8088` for `proxy → api`. Two containers on a shared network must use **container port 8000**, not the host published port.
 
-Do đó:
+### 6.3. Interpret DNS Failures Carefully
 
-- Lỗi phân giải `db` từ edge probe là bằng chứng có ích về network scope trong lab.
-- Nhưng nếu cái tên tình cờ phân giải thành một địa chỉ khác, **đừng coi đó là Docker đã nối hai network**.
-- Đối chiếu thêm `docker network inspect`, IP/alias và thử TCP/HTTP tới **đúng service** với response đặc trưng.
-- Không dựa vào việc DNS lookup thất bại như chính sách bảo mật duy nhất.
+When a service name does not exist on the networks a container has joined, Docker DNS normally provides no internal record for it. However, a short hostname may also be forwarded to an external resolver, search domain, or special DNS infrastructure depending on the environment.
 
-## 7. Thực hành: Stack Nginx → Python API → PostgreSQL
+Therefore:
 
-Bài lab chạy trên Docker Engine hỗ trợ Linux containers hoặc Docker Desktop Linux containers có Compose plugin. Cấu hình cố ý:
+- A failed lookup of `db` from the edge probe is useful evidence of network scope in the lab.
+- But if the name happens to resolve to some other address, **do not conclude Docker bridged the two networks**.
+- Cross-check with `docker network inspect`, IPs/aliases, and test TCP/HTTP to the **actual service** with its characteristic response.
+- Never rely on a failing DNS lookup as your sole security policy.
 
-- Chỉ `proxy` publish một host port, và bind loopback cho lab local.
-- `api` không có `ports`, chỉ nhận HTTP trực tiếp từ các peer cùng network.
-- `db` không publish cổng 5432 ra host.
-- `app_net` và `data_net` có `internal: true`.
-- `db` có named volume, secret và healthcheck; API có healthcheck phụ thuộc TCP reachability tới DB.
-- Ba probe được đặt trong profile `probe`, chạy một lần để quan sát DNS/HTTP/TCP theo từng network.
+## 7. Hands-on: Nginx → Python API → PostgreSQL Stack
 
-### 7.1. Cấu trúc thư mục
+The lab runs on Docker Engine with Linux containers or Docker Desktop Linux containers and the Compose plugin. By design:
+
+- Only `proxy` publishes a host port, bound to loopback for the local lab.
+- `api` has no `ports` and only accepts HTTP directly from peers on shared networks.
+- `db` does not publish port 5432 to the host.
+- `app_net` and `data_net` have `internal: true`.
+- `db` has a named volume, secret, and healthcheck; `api` has a healthcheck testing TCP reachability to `db`.
+- Three probes are placed in the `probe` profile, run one at a time to observe DNS/HTTP/TCP per network.
+
+### 7.1. Directory Structure
 
 ~~~text
 multi-tier-network-lab/
@@ -399,7 +399,7 @@ multi-tier-network-lab/
     └── db_password.txt
 ~~~
 
-Tạo thư mục trên Bash/Zsh:
+Create the directories in Bash/Zsh:
 
 ~~~bash
 mkdir -p multi-tier-network-lab/{nginx,api,secrets}
@@ -407,7 +407,7 @@ cd multi-tier-network-lab
 printf '%s' 'local-lab-password-only' > secrets/db_password.txt
 ~~~
 
-Trên PowerShell:
+In PowerShell:
 
 ~~~powershell
 New-Item -ItemType Directory -Force multi-tier-network-lab\nginx | Out-Null
@@ -421,16 +421,16 @@ Set-Location multi-tier-network-lab
 )
 ~~~
 
-Tệp `.gitignore`:
+The `.gitignore` file:
 
 ~~~gitignore
 secrets/
 .env
 ~~~
 
-Mật khẩu chỉ dành cho lab. Không commit secret thật, không đưa mật khẩu vào Dockerfile/command line hoặc logs. Trong môi trường thật cần secret store/permission/rotation phù hợp.
+The password is for lab use only. Do not commit real secrets, and do not put passwords in Dockerfiles, command lines, or logs. Real environments require an appropriate secret store, permissions, and rotation.
 
-### 7.2. File `api/Dockerfile`
+### 7.2. `api/Dockerfile`
 
 ~~~dockerfile
 FROM python:3.12-alpine
@@ -447,9 +447,9 @@ EXPOSE 8000
 CMD ["python", "-u", "/app/app.py"]
 ~~~
 
-`EXPOSE 8000` không publish cổng ra host. Python chạy bằng user số không phải root; ứng dụng chỉ đọc code, không ghi dữ liệu nghiệp vụ vào lớp ghi container.
+`EXPOSE 8000` does not publish the port to the host. Python runs under a numeric non-root user; the app only reads code and writes no business data to the container writable layer.
 
-Tệp `api/.dockerignore`:
+`api/.dockerignore`:
 
 ~~~dockerignore
 .git
@@ -459,7 +459,7 @@ __pycache__/
 secrets/
 ~~~
 
-### 7.3. File `api/app.py`
+### 7.3. `api/app.py`
 
 ~~~python
 import json
@@ -515,22 +515,22 @@ if __name__ == "__main__":
     ThreadingHTTPServer(("0.0.0.0", 8000), Handler).serve_forever()
 ~~~
 
-Trong code:
+In the code:
 
-- `/live` trả 200 nếu tiến trình HTTP server còn trả lời.
-- `/ready` thử **TCP tới `db:5432`**. Nó giúp minh họa đường app → data, không chứng minh PostgreSQL authentication hoặc SQL query thành công.
-- `/` trả JSON nhận diện API, hữu ích để biết Nginx đang proxy tới đúng service.
-- API bind `0.0.0.0` **bên trong container**.
-- Không có password DB trong image/biến môi trường API, vì lab chỉ kiểm tra TCP reachability. Ứng dụng SQL thật cần credential theo cơ chế được quản lý và driver phù hợp.
+- `/live` returns 200 if the HTTP server process is responding.
+- `/ready` tests **TCP to `db:5432`**. It illustrates the app → data path, without proving PostgreSQL authentication or SQL query success.
+- `/` returns JSON identifying the API, useful for confirming Nginx is proxying to the right service.
+- The API binds `0.0.0.0` **inside the container**.
+- No DB password is stored in the API image or env vars because the lab only checks TCP reachability. A real SQL application needs managed credentials and an appropriate driver.
 
-### 7.4. File `nginx/default.conf`
+### 7.4. `nginx/default.conf`
 
 ~~~nginx
 server {
     listen 80;
     server_name _;
 
-    # Docker embedded DNS; resolve lại khi container API được recreate.
+    # Docker embedded DNS; re-resolves when the API container is recreated.
     resolver 127.0.0.11 valid=5s ipv6=off;
 
     location / {
@@ -544,17 +544,17 @@ server {
 }
 ~~~
 
-Điểm cần hiểu:
+Key points:
 
-- Nginx lắng nghe trên cổng **80 trong container proxy**.
-- `api:8000` là tên service và container port trên `app_net`.
-- `resolver 127.0.0.11` sử dụng DNS tích hợp của Docker Engine trong network user-defined. Dùng biến trong `proxy_pass` giúp Nginx phân giải động lại tên upstream thay vì chỉ dựa vào IP phân giải lúc Nginx khởi động.
-- `$api_backend`, `$host` và `$proxy_add_x_forwarded_for` ở đây là **biến cấu hình Nginx**. Chúng nằm trong **file được bind mount**, không phải biến Compose trong YAML.
-- File được mount read-only; container proxy không cần sửa cấu hình từ bên trong.
+- Nginx listens on port **80 inside the `proxy` container**.
+- `api:8000` is the service name and container port on `app_net`.
+- `resolver 127.0.0.11` uses Docker Engine's embedded DNS in user-defined networks. Using a variable in `proxy_pass` lets Nginx dynamically re-resolve the upstream name instead of sticking to the IP resolved at Nginx startup.
+- `$api_backend`, `$host`, and `$proxy_add_x_forwarded_for` here are **Nginx configuration variables**. They live inside a **bind-mounted file**, not Compose variables in YAML.
+- The file is mounted read-only; the proxy container does not need to modify its config from within.
 
-Giá trị `valid=5s` là thiết lập minh họa cache DNS ngắn cho môi trường test. Với production, cần kiểm tra timeout, keepalive, retry upstream, TLS và hành vi reload theo đặc tính Nginx/image/traffic thật.
+The `valid=5s` value is an illustrative short DNS cache setting for a test environment. For production, verify timeouts, keepalive, upstream retries, TLS, and reload behavior according to your specific Nginx/image/traffic characteristics.
 
-### 7.5. File `compose.yaml` đầy đủ
+### 7.5. Complete `compose.yaml`
 
 ~~~yaml
 name: multi_tier_net_lab
@@ -658,31 +658,31 @@ secrets:
     file: ./secrets/db_password.txt
 ~~~
 
-### 7.6. Đọc cấu hình theo từng tầng
+### 7.6. Reading the Configuration by Tier
 
-| Service | Vai trò | Network | Host port | Dữ liệu/secret |
+| Service | Role | Networks | Host port | Data/secret |
 | --- | --- | --- | --- | --- |
-| `proxy` | Ingress HTTP | `edge` + `app_net` | `127.0.0.1:8088:80` | Bind file Nginx read-only |
-| `api` | Business/API tier | `app_net` + `data_net` | **Không có** | Không nhận secret DB trong demo TCP |
-| `db` | Data tier | Chỉ `data_net` | **Không có** | `pg_data` + `db_password` |
-| `edge-probe` | Probe cạnh proxy | Chỉ `edge` | Không | Không |
-| `app-probe` | Probe cạnh API | Chỉ `app_net` | Không | Không |
-| `data-probe` | Probe cạnh DB | Chỉ `data_net` | Không | Không |
+| `proxy` | HTTP Ingress | `edge` + `app_net` | `127.0.0.1:8088:80` | Read-only Nginx file bind |
+| `api` | Business/API tier | `app_net` + `data_net` | **None** | Receives no DB secret in TCP demo |
+| `db` | Data tier | `data_net` only | **None** | `pg_data` + `db_password` |
+| `edge-probe` | Probe next to proxy | `edge` only | None | None |
+| `app-probe` | Probe next to API | `app_net` only | None | None |
+| `data-probe` | Probe next to DB | `data_net` only | None | None |
 
-Các probe có profile `probe` nên không được chạy trong lần `docker compose up -d` thông thường. Khi gọi `run --rm` cho một probe, nó tạo container một lần và xóa sau khi hoàn thành; project network vẫn được dùng lại.
+The probes belong to the `probe` profile, so they do not run during a normal `docker compose up -d`. When invoking `run --rm` on a probe, Compose creates a one-off container and removes it upon completion; project networks are reused.
 
-### 7.7. Bốn quyết định bảo mật trong file
+### 7.7. Four Security Decisions in the File
 
-1. **Chỉ gateway có `ports`**. Cả API và database không publish cổng trực tiếp ra host.
-2. **Database không gắn `edge` hay `app_net`**. Điều này giảm tập peer có đường network trực tiếp tới PostgreSQL.
-3. **API chỉ nối vào mạng thực sự dùng**. Nó cần app và data, không cần edge.
-4. **Secret DB chỉ cấp cho `db`**. Probe và proxy không được mount secret; một công cụ cần đọc SQL thực sự sẽ phải có cơ chế cấp credential riêng với quyền nhỏ nhất.
+1. **Only the gateway has `ports`**. Neither API nor database publishes ports directly to the host.
+2. **The database is not attached to `edge` or `app_net`**. This reduces the set of peers with a direct network path to PostgreSQL.
+3. **The API joins only the networks it actually uses**. It needs app and data, not edge.
+4. **The DB secret is granted only to `db`**. Probes and proxy do not mount the secret; any tool needing real SQL access must have its own least-privilege credential mechanism.
 
-Đây mới là **mức bảo vệ cơ bản theo thiết kế**. Khi triển khai ứng dụng Internet thật, còn cần TLS, auth, hardening, firewall/ingress policy, secret lifecycle, logging và backup.
+This is only **baseline security by design**. Deploying a real Internet-facing application also requires TLS, auth, hardening, firewall/ingress policies, secret lifecycle management, logging, and backups.
 
-## 8. Khởi động lab và xem Compose model
+## 8. Starting the Lab and Inspecting the Compose Model
 
-### 8.1. Kiểm tra môi trường
+### 8.1. Checking the Environment
 
 ~~~bash
 docker context show
@@ -691,11 +691,11 @@ docker compose config --quiet
 docker compose config
 ~~~
 
-Lệnh `config --quiet` giúp xác nhận YAML và các tham chiếu được Compose xử lý. `config` cho biết model cuối sau interpolation, ví dụ `WEB_PORT`.
+`config --quiet` confirms YAML and references are processed by Compose. `config` shows the final rendered model after interpolation, such as `WEB_PORT`.
 
-**Không in toàn bộ cấu hình vào CI log công khai** nếu project thật có môi trường chứa secret. Ở lab này secret là file nguồn, nhưng vẫn cần quy tắc an toàn khi chuyển sang môi trường thật.
+**Do not print full configurations into public CI logs** if a real project contains sensitive environment values. In this lab the secret is file-backed, yet safe habits still apply when moving to real environments.
 
-### 8.2. Build API và chạy stack lõi
+### 8.2. Building the API and Starting the Core Stack
 
 ~~~bash
 docker compose build api
@@ -703,9 +703,9 @@ docker compose up -d
 docker compose ps
 ~~~
 
-Ba service chính là `db`, `api` và `proxy`. Profile `probe` chưa được bật, nên các probe không được khởi động bởi lệnh `up -d`.
+The three main services are `db`, `api`, and `proxy`. The `probe` profile is not enabled, so probes are not started by `up -d`.
 
-Dùng logs để xem startup và readiness:
+Use logs to observe startup and readiness:
 
 ~~~bash
 docker compose logs --timestamps --tail=50 db
@@ -713,15 +713,15 @@ docker compose logs --timestamps --tail=50 api
 docker compose logs --timestamps --tail=50 proxy
 ~~~
 
-Đợi `db` và `api` healthy. Với Compose plugin hỗ trợ:
+Wait for `db` and `api` to become healthy. On Compose plugins that support it:
 
 ~~~bash
 docker compose up -d --wait
 ~~~
 
-Nếu plugin không hỗ trợ `--wait`, dùng `ps` và một vòng kiểm tra có deadline. Không coi `up -d` trả về thành công là chứng cứ DB/API đã sẵn sàng.
+If your plugin does not support `--wait`, use `ps` and a polling loop with a deadline. Do not treat `up -d` returning successfully as proof that the DB/API are ready.
 
-### 8.3. Gọi API từ host qua gateway
+### 8.3. Calling the API from the Host Through the Gateway
 
 Bash/Zsh:
 
@@ -739,169 +739,169 @@ Invoke-RestMethod http://127.0.0.1:8088/live
 Invoke-RestMethod http://127.0.0.1:8088/ready
 ~~~
 
-Ví dụ response của `/`:
+Example response from `/`:
 
 ~~~json
 {"service": "api", "tiers": ["edge", "app_net", "data_net"]}
 ~~~
 
-Response minh họa của `/ready` khi DB nghe TCP:
+Illustrative response from `/ready` when DB accepts TCP:
 
 ~~~json
 {"service": "api", "ready": true, "dbTcpReachable": true}
 ~~~
 
-Nếu `WEB_PORT` được override trong shell hoặc `.env`, dùng giá trị host port tương ứng. Không dùng `localhost:8000` trên host vì API không có `ports`.
+If `WEB_PORT` was overridden in the shell or `.env`, use the corresponding host port. Do not use `localhost:8000` on the host because the API has no `ports`.
 
-### 8.4. Có thể nhìn thấy API trực tiếp từ host không?
+### 8.4. Is the API Directly Visible from the Host?
 
-Trong lab, API không publish port. Lệnh:
+In the lab, the API publishes no port. Running:
 
 ~~~bash
 curl -i http://127.0.0.1:8000/
 ~~~
 
-**Không được kỳ vọng** gọi được API qua Docker Compose, trừ khi host đang có một ứng dụng khác nghe cổng 8000 hoặc bạn đã cấu hình đường truy cập riêng. Nếu bất ngờ nhận HTTP 200, đừng kết luận API bị expose: kiểm tra tiến trình/port thực tế trên host và model Compose.
+**is not expected** to reach the API via Docker Compose, unless another application on the host happens to listen on port 8000 or you configured a separate access path. If you unexpectedly get HTTP 200, do not assume the API is exposed: inspect the actual host process/port and the Compose model.
 
-Đường duy nhất được bài lab chủ động publish là `127.0.0.1:8088 → proxy:80`.
+The only path intentionally published by the lab is `127.0.0.1:8088 → proxy:80`.
 
-## 9. Kiểm chứng DNS và TCP từ ba vùng network
+## 9. Verifying DNS and TCP from the Three Network Zones
 
-Các lệnh sau giả định stack lõi đã chạy và healthy. Ta **không bật toàn bộ profile probe bằng `up -d`**; thay vào đó gọi từng probe một lần bằng:
+The following commands assume the core stack is running and healthy. We **do not start the entire probe profile with `up -d`**; instead, we run each probe one at a time via:
 
 ~~~bash
 docker compose --profile probe run --rm --no-deps edge-probe ...
 ~~~
 
-Tùy CLI, chỉ định trực tiếp tên service có profile có thể kích hoạt service đó mà không phải bật cả profile; tuy nhiên dùng `--profile probe` tường minh giúp runbook dễ đọc.
+Depending on the CLI, naming a profiled service directly can activate that service without enabling the entire profile; however, passing `--profile probe` explicitly makes the runbook easier to read.
 
-`--no-deps` hợp lý ở đây vì proxy/API/DB đã được khởi động, không cần tự động start dependency trong lúc điều tra. `--rm` dọn probe container khi kết thúc.
+`--no-deps` is appropriate here because `proxy`/`api`/`db` are already running and do not need dependencies auto-started during investigation. `--rm` cleans up the probe container on exit.
 
-### 9.1. Edge probe → proxy: thành công
+### 9.1. Edge Probe → Proxy: Succeeds
 
 ~~~bash
 docker compose --profile probe run --rm --no-deps edge-probe python -c "import urllib.request; print(urllib.request.urlopen('http://proxy:80/live', timeout=5).read().decode())"
 ~~~
 
-Kỳ vọng JSON từ API qua Nginx:
+Expected JSON from the API through Nginx:
 
 ~~~json
 {"service": "api", "live": true}
 ~~~
 
-Điều đó chứng minh chuỗi:
+This proves the chain:
 
 ~~~text
 edge-probe → proxy:80 → api:8000
 ~~~
 
-Edge probe **không cần** nằm trong `app_net` hoặc `data_net`; proxy chủ động làm trung gian HTTP theo thiết kế.
+The edge probe **does not need** to be on `app_net` or `data_net`; `proxy` explicitly acts as the HTTP intermediary by design.
 
-### 9.2. Edge probe → API/DB trực tiếp: không có Docker service path
+### 9.2. Edge Probe → API/DB Directly: No Docker Service Path
 
-Thử phân giải `api`:
+Try resolving `api`:
 
 ~~~bash
 docker compose --profile probe run --rm --no-deps edge-probe python -c "import socket; print(socket.gethostbyname('api'))"
 ~~~
 
-Thử phân giải `db`:
+Try resolving `db`:
 
 ~~~bash
 docker compose --profile probe run --rm --no-deps edge-probe python -c "import socket; print(socket.gethostbyname('db'))"
 ~~~
 
-Trong lab thông thường, cả hai phép thử **thất bại DNS** vì edge probe chỉ thuộc `edge`, còn `api`/`db` không gắn network đó.
+In a normal lab environment, both checks **fail DNS resolution** because `edge-probe` is only on `edge`, and neither `api` nor `db` is attached to that network.
 
-**Các lệnh lỗi ở đây là kết quả mong đợi của bài kiểm tra âm tính**, không phải lý do để chạy `docker compose down`. Nếu tên ngắn `api`/`db` bị DNS ngoài resolve bất ngờ, hãy đối chiếu IP, Docker network inspect và kết quả HTTP/TCP đến service thật trước khi kết luận.
+**Errors here are the expected outcome of negative tests**, not a reason to run `docker compose down`. If short names `api`/`db` unexpectedly resolve via external DNS, verify the IP, `docker network inspect`, and HTTP/TCP reachability to the real service before drawing conclusions.
 
-### 9.3. App probe → API: thành công
+### 9.3. App Probe → API: Succeeds
 
 ~~~bash
 docker compose --profile probe run --rm --no-deps app-probe python -c "import urllib.request; print(urllib.request.urlopen('http://api:8000/ready', timeout=5).read().decode())"
 ~~~
 
-Kỳ vọng:
+Expected:
 
 ~~~json
 {"service": "api", "ready": true, "dbTcpReachable": true}
 ~~~
 
-App probe chỉ cần `app_net` để gọi API. Việc API từ bên trong kiểm tra DB không làm app probe tự có quyền truy cập DB.
+`app-probe` only needs `app_net` to call the API. Having the API check the DB internally does not give `app-probe` direct DB access.
 
-### 9.4. App probe → DB trực tiếp: không được gắn data network
+### 9.4. App Probe → DB Directly: Not Attached to Data Network
 
 ~~~bash
 docker compose --profile probe run --rm --no-deps app-probe python -c "import socket; print(socket.gethostbyname('db'))"
 ~~~
 
-Thông thường lệnh thất bại DNS theo service scope. Đừng “sửa” bằng cách thêm `data_net` cho app probe nếu mục tiêu của probe là chứng minh tầng ứng dụng **không có đường DB trực tiếp**.
+Normally this command fails DNS resolution per service scope. Do not "fix" it by adding `data_net` to `app-probe` if the probe's purpose is to prove the application tier **has no direct DB path**.
 
-Nếu bạn cần chạy SQL integration test thật, hãy thiết kế **một test client có quyền dữ liệu thích hợp** đặt trên `data_net`, thay vì mở toàn bộ `app_net`.
+If you need to run real SQL integration tests, design **a test client with appropriate data privileges** placed on `data_net`, rather than opening up all of `app_net`.
 
-### 9.5. Data probe → DB: thành công ở tầng TCP
+### 9.5. Data Probe → DB: Succeeds at TCP Layer
 
 ~~~bash
 docker compose --profile probe run --rm --no-deps data-probe python -c "import socket; s=socket.create_connection(('db', 5432), timeout=3); print('DB TCP OK'); s.close()"
 ~~~
 
-Kỳ vọng:
+Expected:
 
 ~~~text
 DB TCP OK
 ~~~
 
-Đây mới chỉ chứng minh cổng TCP sẵn sàng, **không chứng minh login PostgreSQL**. Kiểm tra SQL bên trong DB container bằng:
+This only proves the TCP port is open, **not PostgreSQL login**. Verify SQL inside the DB container with:
 
 ~~~bash
 docker compose exec -T db psql -U app -d appdb -c "SELECT current_database(), current_user;"
 ~~~
 
-Lab dựa vào cách image PostgreSQL 17 cấu hình local socket authentication khi khởi tạo mặc định. Nếu môi trường của bạn đã tùy biến auth, cần cung cấp credential qua phương thức được phép.
+The lab relies on how the official PostgreSQL 17 image configures local socket authentication upon default initialization. If your environment customizes auth, supply credentials through an approved method.
 
-### 9.6. Data probe → API: cũng có đường kết nối!
+### 9.6. Data Probe → API: Also Has a Connection Path!
 
 ~~~bash
 docker compose --profile probe run --rm --no-deps data-probe python -c "import urllib.request; print(urllib.request.urlopen('http://api:8000/live', timeout=5).read().decode())"
 ~~~
 
-Dù tên mạng là `data_net`, probe vẫn có thể truy cập API vì **API cũng tham gia `data_net`** và lắng nghe `0.0.0.0:8000`.
+Even though the network is named `data_net`, the probe can reach the API because **`api` also joins `data_net`** and listens on `0.0.0.0:8000`.
 
-Đây là phép thử đặc biệt quan trọng:
+This is an especially important test:
 
-> **Network segmentation theo membership, không mặc nhiên theo chiều dữ liệu một chiều.**
+> **Network segmentation is based on membership, not inherently unidirectional data flow.**
 
-Nếu chính sách yêu cầu DB không thể gọi API, chỉ dùng ba network Compose như ví dụ này **chưa đủ**. Cần thêm firewall/network policy hoặc application-level auth, và xác minh chiều lưu lượng thực tế.
+If policy requires that the DB cannot initiate calls to the API, simply using three Compose networks like this example **is not enough**. You need firewall/network policies or application-level authentication, and must verify actual traffic direction.
 
-### 9.7. Data probe → proxy: không có Docker service path
+### 9.7. Data Probe → Proxy: No Docker Service Path
 
 ~~~bash
 docker compose --profile probe run --rm --no-deps data-probe python -c "import socket; print(socket.gethostbyname('proxy'))"
 ~~~
 
-Trong lab thông thường, lookup `proxy` thất bại theo scope của `data_net`. Cặp service này không chia sẻ network nào.
+In a normal lab environment, looking up `proxy` fails within `data_net`'s scope. These two services share no network.
 
-### 9.8. Bảng ghi nhận kết quả
+### 9.8. Recorded Results Table
 
-| Nguồn chỉ nối một network | `proxy:80` | `api:8000` | `db:5432` |
+| Single-network source | `proxy:80` | `api:8000` | `db:5432` |
 | --- | --- | --- | --- |
-| `edge-probe` | **Được** | Không trực tiếp | Không trực tiếp |
-| `app-probe` | **Được** | **Được** | Không trực tiếp |
-| `data-probe` | Không trực tiếp | **Được** | **Được** |
+| `edge-probe` | **Allowed** | Not direct | Not direct |
+| `app-probe` | **Allowed** | **Allowed** | Not direct |
+| `data-probe` | Not direct | **Allowed** | **Allowed** |
 
-`app-probe` có thể gọi `proxy` vì `proxy` cũng thuộc `app_net` và Nginx lắng nghe trên interface container. Một bài test security không nên kỳ vọng “app probe hoàn toàn không thấy gateway”, vì đó không phải network membership đã khai báo.
+`app-probe` can call `proxy` because `proxy` is also on `app_net` and Nginx listens on the container interface. Security tests should not assume "the app probe cannot see the gateway at all", because that is not the declared network membership.
 
-Bảng mô tả reachability theo topology và listener của lab, không phải tuyên bố **bất kỳ** endpoint nào cũng cho phép mọi phương thức HTTP hoặc truy vấn SQL. Ở hệ thống thật, quyền truy cập ứng dụng phải được kiểm soát riêng.
+This table describes reachability based on topology and lab listeners—not a claim that **every** endpoint permits all HTTP methods or SQL queries. In real systems, application access permissions must be enforced separately.
 
-## 10. Xác minh network ở Docker Engine thay vì đoán IP
+## 10. Verifying Networks in Docker Engine Instead of Guessing IPs
 
-### 10.1. Xem network theo project
+### 10.1. Viewing Networks by Project
 
 ~~~bash
 docker network ls --filter "label=com.docker.compose.project=multi_tier_net_lab"
 ~~~
 
-Với tên project `multi_tier_net_lab`, network thực thường có tên gần như:
+With project name `multi_tier_net_lab`, actual network names will typically look like:
 
 ~~~text
 multi_tier_net_lab_edge
@@ -909,9 +909,9 @@ multi_tier_net_lab_app_net
 multi_tier_net_lab_data_net
 ~~~
 
-Không dựa hoàn toàn vào prefix: nếu thay `-p`, `COMPOSE_PROJECT_NAME` hoặc `networks.<key>.name`, tên thực có thể khác. Lấy đúng tên từ output `docker network ls`.
+Do not rely blindly on prefixes: if `-p`, `COMPOSE_PROJECT_NAME`, or `networks.<key>.name` changes, actual names can differ. Always read exact names from `docker network ls` output.
 
-### 10.2. Inspect từng network
+### 10.2. Inspecting Each Network
 
 ~~~bash
 docker network inspect multi_tier_net_lab_edge
@@ -919,19 +919,19 @@ docker network inspect multi_tier_net_lab_app_net
 docker network inspect multi_tier_net_lab_data_net
 ~~~
 
-Hãy quan sát:
+Observe:
 
-- `Driver`, thường là `bridge` trên Docker Engine local.
-- `Internal`, kỳ vọng `true` cho `app_net` và `data_net`, `false` cho `edge`.
-- `Containers`, danh sách container đang gắn vào network tại thời điểm inspect.
-- `Labels`, có thể gồm metadata Compose project/network.
-- `IPAM` và subnet/IP được cấp phát; **không nên hardcode các IP động này** trong cấu hình ứng dụng.
+- `Driver`, typically `bridge` on local Docker Engine.
+- `Internal`, expected `true` for `app_net` and `data_net`, `false` for `edge`.
+- `Containers`, the list of containers attached to the network at inspection time.
+- `Labels`, which may include Compose project/network metadata.
+- `IPAM` and allocated subnets/IPs; **do not hard-code these dynamic IPs** in application configs.
 
-Nếu các probe được chạy bằng `run --rm` rồi kết thúc, chúng sẽ không còn trong danh sách network members lúc bạn inspect. Đó là hành vi đúng; nếu muốn thấy một probe đang chạy, khởi tạo probe theo cơ chế khác trong lab rồi dọn khi xong.
+If probes were invoked with `run --rm` and exited, they will no longer appear in the network's container list when you inspect. That is expected behavior; if you want to observe a running probe, launch it differently in the lab and clean it up afterward.
 
-### 10.3. Inspect network attachment của một container
+### 10.3. Inspecting a Container's Network Attachments
 
-Lấy ID:
+Get IDs:
 
 ~~~bash
 docker compose ps -q proxy
@@ -939,23 +939,23 @@ docker compose ps -q api
 docker compose ps -q db
 ~~~
 
-Thay `API_CID` bằng ID của container API:
+Replace `API_CID` with the API container ID:
 
 ~~~bash
 docker container inspect API_CID --format '{{json .NetworkSettings.Networks}}'
 ~~~
 
-Kỳ vọng API có **hai network** `app_net` và `data_net`; proxy có `edge` và `app_net`; DB chỉ có `data_net`.
+Expected: `api` has **two networks** (`app_net` and `data_net`), `proxy` has `edge` and `app_net`, and `db` has only `data_net`.
 
-Nên dùng **service names và Docker DNS** thay vì lấy IP từ inspect để gọi từ ứng dụng: sau `up --force-recreate`, IP container có thể thay đổi.
+Use **service names and Docker DNS** instead of grabbing IPs from `inspect` for application calls: after `up --force-recreate`, container IPs can change.
 
-### 10.4. Sơ đồ kiểm tra nhiều lớp
+### 10.4. Multi-Layer Verification Diagram
 
 ~~~text
 docker compose config
         │
         ▼
-Service networks + ports theo khai báo
+Declared service networks + ports
         │
         ▼
 docker network inspect → Internal / Containers
@@ -964,59 +964,59 @@ docker network inspect → Internal / Containers
 docker container inspect → NetworkSettings.Networks
         │
         ▼
-DNS lookup từ từng probe
+DNS lookup from each probe
         │
         ▼
-HTTP/TCP theo đúng service name và container port
+HTTP/TCP to exact service name and container port
         │
         ▼
-Xác thực/SQL và integration test nghiệp vụ nếu cần
+Auth/SQL and business integration tests if needed
 ~~~
 
-Không dùng chỉ `docker compose config --quiet` để kết luận policy đã hoạt động: nó mới kiểm tra model, không thực hiện phép thử network runtime.
+Do not rely solely on `docker compose config --quiet` to conclude policies are enforced: it only validates the model and performs no runtime network checks.
 
-## 11. Healthcheck, depends_on và lỗi đường mạng
+## 11. Healthchecks, `depends_on`, and Network Failures
 
-### 11.1. Chọn healthcheck theo điều kiện cần phục vụ
+### 11.1. Choosing Healthchecks Based on Serving Conditions
 
-Ở lab:
+In the lab:
 
-- `db.healthcheck` dùng `pg_isready -h 127.0.0.1` để biết PostgreSQL có đang chấp nhận kết nối theo công cụ này không.
-- `api.healthcheck` gọi `/ready` qua loopback **của chính API container**; endpoint đó thử TCP tới `db:5432`.
-- `proxy` dùng `depends_on.api.condition: service_healthy` để chờ API khỏe tại lúc khởi tạo.
+- `db.healthcheck` runs `pg_isready -h 127.0.0.1` to check whether PostgreSQL is accepting connections according to that utility.
+- `api.healthcheck` requests `/ready` via **the API container's own loopback**; that endpoint tests TCP to `db:5432`.
+- `proxy` uses `depends_on.api.condition: service_healthy` to wait for the API to be healthy at startup.
 
-Điều này tăng tính tái tạo khi chạy `up` trong lab, nhưng cần nhớ:
+This improves reproducibility on `up` in the lab, but keep in mind:
 
-- `pg_isready` không chứng minh mật khẩu API đúng hoặc bảng/schema đã sẵn sàng.
-- `/ready` demo chỉ kiểm tra TCP, không thực hiện transaction SQL thật.
-- `depends_on` không tự bảo đảm service còn sẵn sàng mãi mãi sau startup.
-- Healthcheck `unhealthy` **không mặc nhiên khiến Docker Engine restart container**.
-- Một vòng lặp restart thường liên quan tiến trình thoát và restart policy, không phải chỉ healthcheck.
+- `pg_isready` does not prove the API's password is correct or that tables/schemas are ready.
+- The demo `/ready` only checks TCP, not an actual SQL transaction.
+- `depends_on` does not guarantee services stay ready forever after startup.
+- An `unhealthy` healthcheck **does not automatically make Docker Engine restart the container**.
+- A restart loop usually involves the process exiting and a restart policy, not the healthcheck alone.
 
-### 11.2. Thử lỗi DB tạm dừng
+### 11.2. Simulating a Temporary DB Outage
 
-Trong lab riêng, sau khi stack đang hoạt động:
+In an isolated lab, once the stack is running:
 
 ~~~bash
 docker compose stop db
 docker compose ps -a
 ~~~
 
-Gọi lại API qua proxy:
+Call the API through the proxy again:
 
 ~~~bash
 curl -i http://127.0.0.1:8088/live
 curl -i http://127.0.0.1:8088/ready
 ~~~
 
-Kỳ vọng khi DB dừng:
+Expected while DB is stopped:
 
-- `/live` vẫn 200 nếu API còn sống.
-- `/ready` trả 503 vì không còn kết nối TCP tới DB.
-- API có thể chuyển `unhealthy` theo healthcheck; Nginx có thể vẫn đang chạy và proxy response theo ứng dụng.
-- Không nhất thiết phải restart API để thấy DB mất kết nối.
+- `/live` stays 200 if the API process is alive.
+- `/ready` returns 503 because TCP to the DB fails.
+- The API may transition to `unhealthy` according to its healthcheck; Nginx may stay running and proxy the application's response.
+- You do not need to restart the API to observe that the DB is unreachable.
 
-Khôi phục:
+Recover:
 
 ~~~bash
 docker compose start db
@@ -1024,65 +1024,65 @@ docker compose ps
 curl -i http://127.0.0.1:8088/ready
 ~~~
 
-Sau khi PostgreSQL ready trở lại, API có cơ sở trả 200. Nếu bạn đã đổi `WEB_PORT`, dùng cổng phù hợp.
+Once PostgreSQL is ready again, the API can return 200. If you changed `WEB_PORT`, use the corresponding port.
 
-### 11.3. Khi API không kết nối DB: kiểm tra đúng tầng
+### 11.3. When the API Cannot Reach the DB: Check the Right Layer
 
-1. `db` có thực sự chạy và healthy không?
-2. `api` có thuộc cùng `data_net` với `db` không?
-3. `api` sử dụng hostname `db` và cổng **5432** hay dùng sai `localhost`?
-4. PostgreSQL lắng nghe trên container interface phù hợp không?
-5. Credential/`pg_hba.conf` có đúng không (nếu đã đi tới bước xác thực)?
-6. Có chính sách firewall/network tùy chỉnh ở Engine/host không?
-7. Có log hoặc metrics cho thời điểm network thay đổi không?
+1. Is `db` actually running and healthy?
+2. Is `api` attached to the same `data_net` as `db`?
+3. Is `api` using hostname `db` and port **5432**, rather than `localhost`?
+4. Is PostgreSQL listening on the appropriate container interface?
+5. Are credentials/`pg_hba.conf` right (if it reached authentication)?
+6. Are there custom firewall/network policies on the Engine/host?
+7. Are there logs or metrics at the time the network changed?
 
-Không “chữa” mọi lỗi bằng cách gắn DB vào `edge` hoặc publish `5432:5432`.
+Never "fix" every error by attaching the DB to `edge` or publishing `5432:5432`.
 
-## 12. Phân tách network khác authentication và firewall
+## 12. Network Separation Is Different from Authentication and Firewalls
 
-### 12.1. Threat model đơn giản
+### 12.1. Simple Threat Model
 
-| Sự cố cần hạn chế | Network topology trong lab giúp gì? | Còn cần gì? |
+| Risk to mitigate | How lab network topology helps | What else is needed |
 | --- | --- | --- |
-| Người dùng host kết nối DB trực tiếp | DB không publish host port | Host/firewall policy, DB auth, quản trị truy cập |
-| Proxy bị xâm nhập rồi gọi DB | Proxy không cùng `data_net` với DB | Giới hạn quyền runtime, cập nhật image, auth, egress policy |
-| API bị xâm nhập | API vốn có đường tới DB; segmentation không ngăn API truy cập DB | Least-privilege DB role, input validation, monitoring, encryption |
-| Container lạ cùng `data_net` | **Không được ngăn bởi tên network** | Không cấp membership, auth, policy theo workload |
-| Nghe lén/đánh cắp dữ liệu ở tầng ứng dụng | Network membership không tự mã hóa lưu lượng | TLS/mTLS khi cần, secret storage, encryption at rest |
-| Data mất sau recreate | Network không liên quan đến persistence | Named volume đúng path, backup/restore |
-| DDoS hoặc quá tải request | Gateway là điểm vào, nhưng không tự rate-limit | Rate limits, load balancer, WAF/IDS khi phù hợp |
-| Gọi HTTP upstream tùy ý qua API | API vẫn nối hai tầng | Chống SSRF, allowlist outbound, quyền dịch vụ |
+| Host user connects directly to DB | DB publishes no host port | Host/firewall policy, DB auth, access governance |
+| Compromised proxy tries to call DB | Proxy is not on `data_net` with DB | Runtime privilege limits, image updates, auth, egress policy |
+| Compromised API | API already has a path to DB; segmentation does not stop API from reaching DB | Least-privilege DB role, input validation, monitoring, encryption |
+| Rogue container on `data_net` | **Not prevented by network name** | Restrict network membership, auth, workload-based policies |
+| Eavesdropping/data theft at application layer | Network membership does not encrypt traffic | TLS/mTLS where needed, secret storage, encryption at rest |
+| Data loss after recreate | Networking is unrelated to persistence | Named volume on the right path, backup/restore |
+| DDoS or request overload | Gateway is the entry point, but does not rate-limit by itself | Rate limits, load balancing, WAF/IDS where appropriate |
+| Arbitrary outbound HTTP via API | API spans two tiers | SSRF protections, outbound allowlists, service permissions |
 
-### 12.2. Cẩn trọng khi publish cổng Docker
+### 12.2. Be Careful When Publishing Docker Ports
 
-Docker Engine có thể cấu hình NAT và firewall rules để publish ports. Trên một số setup, traffic tới Docker published ports có thể không đi qua những quy tắc firewall host theo cách người vận hành kỳ vọng.
+Docker Engine may configure NAT and firewall rules to publish ports. On some setups, traffic to Docker published ports can bypass host firewall rules in ways operators do not expect.
 
-Do đó:
+Therefore:
 
-- Kiểm tra host port thật bằng `docker compose ps` và thông tin binding.
-- Xem chính sách firewall/NAT của Docker Engine và môi trường triển khai.
-- Với Engine sử dụng iptables, cơ chế như chuỗi `DOCKER-USER` có thể liên quan đến việc lọc traffic theo thiết kế, nhưng cần hiểu thứ tự xử lý và địa chỉ/port sau NAT; không copy một rule mù quáng.
-- Trong bài dev local, `127.0.0.1:8088:80` giúp giảm bề mặt publish so với bind mọi interface, nhưng vẫn cần lưu ý khác biệt Docker Engine/phiên bản và những cơ chế tiếp cận từ host/local network đặc thù.
+- Inspect actual host ports via `docker compose ps` and binding info.
+- Review the firewall/NAT policies of Docker Engine and the deployment environment.
+- With Engines using iptables, mechanisms such as the `DOCKER-USER` chain may be relevant for filtering traffic by design, though you must understand evaluation order and post-NAT addresses/ports—never copy a rule blindly.
+- In local dev, `127.0.0.1:8088:80` reduces exposure compared to binding all interfaces, though you still need to account for Engine/version differences and host/LAN access paths.
 
-Nếu cần một ranh giới bảo mật mạnh, dùng firewall/routing, policy, private subnet và kiểm tra reachability thực tế, **không chỉ đặt tên network là `private`**.
+If you need a strong security boundary, use firewalls/routing, policies, private subnets, and verify actual reachability—**not just naming a network `private`**.
 
-### 12.3. `internal` không phải “đường một chiều”
+### 12.3. `internal` Is Not a "One-Way Street"
 
-Docker Compose network trong lab chưa triển khai quy tắc “frontend → backend được, backend → frontend bị chặn”. Trong một network chung, các peer đều có thể thử kết nối theo cơ chế mạng.
+Docker Compose networks in this lab do not enforce "frontend → backend allowed, backend → frontend blocked." Within a shared network, peers can attempt connections according to network rules.
 
-Muốn kiểm soát **hướng và đối tượng** ở độ hạt cao, hãy xem các biện pháp phù hợp với nền tảng chạy: host firewall, policy của orchestrator, service mesh, application authorization hoặc network appliances. Không nhận xét rằng `internal: true` tự động thay toàn bộ các cơ chế đó.
+To control **direction and identity** at fine granularity, use mechanisms suited to your runtime platform: host firewalls, orchestrator policies, service meshes, application authorization, or network appliances. Do not assume `internal: true` replaces all of those.
 
-### 12.4. Đừng cấp quá nhiều network cho tool debug
+### 12.4. Do Not Grant Too Many Networks to Debug Tools
 
-Một công cụ tiện lợi được gắn cả ba network có thể nhìn thấy toàn bộ stack và làm giảm giá trị segmentation. Trong lab, các probe **cố ý được chia ba service**, mỗi probe chỉ một network.
+A convenient debug tool attached to all three networks can see the entire stack and weakens segmentation. In the lab, probes are **intentionally split across three services**, each on a single network.
 
-Ở production, tool chẩn đoán cần thời gian sống giới hạn, quyền nhỏ nhất và kiểm soát ai được chạy. Profile `probe` không phải RBAC: người có quyền Docker/Compose có thể chạy hoặc sửa topology nếu được phép.
+In production, diagnostic tools need bounded lifetimes, least privilege, and access controls over who can run them. The `probe` profile is not RBAC: anyone with Docker/Compose privileges can run or alter the topology if permitted.
 
-## 13. Biến thể kiến trúc và đánh đổi
+## 13. Architectural Variants and Tradeoffs
 
-### 13.1. Hai network thay vì ba
+### 13.1. Two Networks Instead of Three
 
-Mẫu nhỏ hơn:
+Smaller pattern:
 
 ~~~yaml
 services:
@@ -1099,19 +1099,19 @@ networks:
     internal: true
 ~~~
 
-Đây cũng là một thiết kế phổ biến: proxy chia sẻ frontend với API, API chia sẻ backend với DB. Nếu chỉ cần một gateway và không có nhóm edge peers khác, hai network có thể đủ.
+This is also a common design: `proxy` shares `frontend` with `api`, and `api` shares `backend` with `db`. If you only have one gateway and no separate group of edge peers, two networks may suffice.
 
-Lab ba network nhấn mạnh ranh giới **edge** với **app** và **data**. Đừng tạo thêm network chỉ để tăng số lượng; mỗi ranh giới phải có lý do rõ về peer membership và đường traffic.
+The three-network lab emphasizes the boundary between **edge**, **app**, and **data**. Do not create extra networks just for the sake of having more; each boundary should have a clear reason regarding peer membership and traffic paths.
 
-### 13.2. API cần gọi dịch vụ ngoài Internet
+### 13.2. API Needing to Call External Internet Services
 
-Trong lab, API chỉ thuộc hai network internal. Nếu ứng dụng cần gọi OAuth provider, payment API hoặc dịch vụ SaaS bên ngoài, cần thiết kế đường egress riêng.
+In the lab, `api` only belongs to two internal networks. If the app must call an OAuth provider, payment API, or external SaaS service, you need an explicit egress path.
 
-Một hướng là nối API vào network có egress được kiểm soát hoặc dùng egress proxy. Khi làm vậy, **đừng khẳng định API không còn đường Internet chỉ vì nó vẫn có `data_net.internal: true`**: một network khác có thể tạo đường egress.
+One option is attaching `api` to a network with controlled egress or using an egress proxy. If you do that, **do not claim the API has no Internet path just because it is still on `data_net` with `internal: true`**: that other network provides egress.
 
-Cần kết hợp allowlist, TLS, timeout, DNS, secret handling và logging cho các request đi ra.
+Combine allowlists, TLS, timeouts, DNS, secret handling, and logging for outbound requests.
 
-### 13.3. Nhiều API services dùng chung một tầng
+### 13.3. Multiple API/Worker Services Sharing a Tier
 
 ~~~yaml
 services:
@@ -1125,36 +1125,36 @@ services:
     networks: [edge, app_net]
 ~~~
 
-Đây có thể là kiến trúc hợp lý nếu worker thật sự cần trực tiếp đến DB. Nhưng nếu worker chỉ cần nhận job từ queue, có thể phân tách queue network riêng; đừng gắn mọi service với data network nếu không cần.
+This can make sense if `worker` genuinely needs direct DB access. But if `worker` only consumes jobs from a queue, you can separate a queue network instead of attaching every service to the data network unnecessarily.
 
-### 13.4. External network dùng chung nhiều Compose projects
+### 13.4. External Networks Shared Across Multiple Compose Projects
 
-Một project khác có thể gắn vào network `external: true` đã được tạo sẵn. Điều này hữu ích khi cần chia sẻ ingress network giữa các dự án, nhưng làm thay đổi phạm vi peer có thể truy cập nhau.
+Another project can attach to a pre-existing `external: true` network. This is helpful when sharing an ingress network across projects, though it changes the scope of peers that can reach one another.
 
-Nếu tạo một network dùng chung gateway và nhiều project, hãy review:
+If you create a network shared by a gateway and multiple projects, review:
 
-- Ai có quyền attach container vào network?
-- Service alias/hostname có thể bị trùng không?
-- Có service nội bộ nào bị gắn nhầm network shared?
-- Có cần reverse proxy, TLS và auth ở trước mỗi project không?
-- Quy trình tạo/xóa network external thuộc ai?
+- Who has permission to attach containers to the network?
+- Could service aliases/hostnames collide?
+- Could an internal service accidentally be attached to the shared network?
+- Do you need reverse proxy, TLS, and auth in front of each project?
+- Who owns creating and deleting the external network?
 
-**Không externalize `data_net` của DB chỉ để xử lý một lỗi DNS nhanh**, vì điều đó có thể tăng tập container có đường vào data plane.
+**Do not externalize the DB's `data_net` just to quickly fix a DNS issue**, as that expands the set of containers with access to the data plane.
 
-### 13.5. Network ≠ volume ≠ project
+### 13.5. Network ≠ Volume ≠ Project
 
-| Khái niệm | Công dụng | Có tự cung cấp điều gì? |
+| Concept | Purpose | What it does NOT provide automatically |
 | --- | --- | --- |
-| Compose project name | Namespace quản lý resources như service/network/volume | Không phải boundary bảo mật tuyệt đối |
-| User-defined network | Phạm vi kết nối và DNS giữa container members | Không phải RBAC/authorization |
-| Named volume | Dữ liệu bền qua recreate khi tái gắn đúng | Không phải backup hoặc encryption |
-| Secret mount | Cấp dữ liệu nhạy cảm cho service cần dùng | Không quản lý mọi khía cạnh rotation/auth mặc định |
-| Healthcheck | Kiểm tra tín hiệu sẵn sàng/sức khỏe | Không thay integration test |
-| Profiles | Chọn service tùy chọn theo mục đích | Không phải firewall hoặc phân quyền |
+| Compose project name | Resource management namespace (services/networks/volumes) | Not an absolute security boundary |
+| User-defined network | Connectivity scope and DNS among container members | Not RBAC/authorization |
+| Named volume | Data persistence across recreates when reattached properly | Not backups or encryption |
+| Secret mount | Provides sensitive data to services that need it | Does not manage rotation/auth by default |
+| Healthcheck | Checks readiness/health signals | Does not replace integration tests |
+| Profiles | Selectively enables optional services by purpose | Not a firewall or permission boundary |
 
-## 14. Dữ liệu PostgreSQL và network phải được review cùng nhau
+## 14. PostgreSQL Data and Networking Must Be Reviewed Together
 
-Đối với DB, mạng an toàn mà dữ liệu không bền vẫn là một stack lỗi. Lab khai báo:
+For a DB, a secure network without durable data is still a broken stack. The lab declares:
 
 ~~~yaml
 services:
@@ -1169,104 +1169,104 @@ volumes:
   pg_data: {}
 ~~~
 
-### 14.1. Recreate DB không nên xóa dữ liệu
+### 14.1. Recreating the DB Must Not Delete Data
 
-Sau khi ghi một dòng thử nghiệm:
+After writing a test row:
 
 ~~~bash
 docker compose exec -T db psql -U app -d appdb -c "CREATE TABLE IF NOT EXISTS net_lab_marker (id integer PRIMARY KEY, note text NOT NULL);"
 docker compose exec -T db psql -U app -d appdb -c "INSERT INTO net_lab_marker (id, note) VALUES (1, 'before-recreate') ON CONFLICT (id) DO UPDATE SET note=EXCLUDED.note;"
 ~~~
 
-Lưu ID:
+Save the ID:
 
 ~~~bash
 docker compose ps -q db
 ~~~
 
-Tạo lại:
+Recreate:
 
 ~~~bash
 docker compose up -d --force-recreate db
 docker compose ps
 ~~~
 
-Đợi DB healthy và đọc lại:
+Wait for DB healthy and read back:
 
 ~~~bash
 docker compose exec -T db psql -U app -d appdb -c "SELECT id, note FROM net_lab_marker;"
 ~~~
 
-Nếu cùng named volume được gắn lại đúng data directory của PostgreSQL 17, marker có cơ sở còn nguyên.
+When the same named volume is reattached to the proper PostgreSQL 17 data directory, the marker remains intact.
 
-### 14.2. Inspect mount và network sau recreate
+### 14.2. Inspecting Mounts and Networks After Recreate
 
 ~~~bash
 docker compose ps -q db
 ~~~
 
-Thay `DB_CID` bằng ID thực tế:
+Replace `DB_CID` with the actual ID:
 
 ~~~bash
 docker container inspect DB_CID --format '{{json .Mounts}}'
 docker container inspect DB_CID --format '{{json .NetworkSettings.Networks}}'
 ~~~
 
-Kỳ vọng:
+Expected:
 
-- `.Mounts` có named volume `pg_data` tại `/var/lib/postgresql/data`.
-- `.NetworkSettings.Networks` chỉ có `data_net` đối với DB.
-- API vẫn có `app_net` và `data_net`.
+- `.Mounts` shows named volume `pg_data` at `/var/lib/postgresql/data`.
+- `.NetworkSettings.Networks` shows only `data_net` for `db`.
+- `api` still has `app_net` and `data_net`.
 
-Bằng chứng dữ liệu bền và network segmentation nên được ghi **song song** trong test tích hợp để tránh một thay đổi Compose vô tình phá phần còn lại.
+Persistence and network segmentation evidence should be checked **in parallel** during integration tests so a Compose change does not inadvertently break the other requirement.
 
-### 14.3. `down` và `down -v` có tác động hoàn toàn khác
+### 14.3. `down` and `down -v` Have Completely Different Effects
 
 ~~~bash
 docker compose down
 ~~~
 
-Mặc định dừng/xóa container và network do Compose quản lý nhưng **giữ named volumes**. Lần `up` sau với cùng project/volume name có thể gắn lại dữ liệu.
+By default stops/removes Compose-managed containers and networks while **preserving named volumes**. A subsequent `up` with the same project/volume name reattaches the data.
 
 ~~~bash
 docker compose down -v
 ~~~
 
-Lệnh này yêu cầu xóa volume thuộc phạm vi Compose và có thể phá hủy dữ liệu. **Không chạy nếu vẫn muốn giữ PostgreSQL database**. Nếu cần reset lab dùng một lần, hãy xác nhận đúng project/Engine và không còn dữ liệu cần thiết.
+Requests deletion of Compose-scoped volumes and can destroy data. **Do not run if you want to keep the PostgreSQL database.** If resetting a disposable lab, confirm the right project/Engine and that no needed data remains.
 
-## 15. Sự cố thường gặp và đường điều tra
+## 15. Common Issues and Investigation Paths
 
-| Triệu chứng | Nguyên nhân khả dĩ | Bước kiểm tra phù hợp |
+| Symptom | Possible cause | Recommended check |
 | --- | --- | --- |
-| Host gọi `127.0.0.1:8088` không được | Proxy chưa chạy, host port bị chiếm, `WEB_PORT` khác | `docker compose ps`, `config`, logs proxy |
-| Nginx trả 502/504 | API chưa ready, sai upstream name/port, lỗi DNS, API đổi IP | Logs proxy/api, test `api:8000` từ app probe |
-| Proxy gọi `db` được khi không mong đợi | Proxy đã bị gắn `data_net` hoặc có đường ứng dụng/phân giải khác | `.NetworkSettings.Networks`, routing, Docker DNS |
-| API `ready=false` nhưng `live=true` | API còn chạy, DB/TCP chưa reachable | Check DB health, app→data membership, DB listener |
-| API resolve `db` lỗi | Không cùng network `data_net`, service name sai | `docker compose config`, `docker network inspect` |
-| API gọi `localhost:5432` thất bại | `localhost` là API container, không phải DB | Dùng `DB_HOST=db` và container port |
-| App probe tìm `db` không thấy | App probe không có `data_net` theo thiết kế | Đây là negative test bình thường |
-| Data probe gọi `api` thành công | API là member của `data_net` và bind toàn interface | Đây là kết quả đúng; muốn cấm cần policy khác |
-| DB bị truy cập từ service lạ | Service lạ cùng `data_net` hoặc policy ngoài Compose mở đường | Inspect network membership, auth, firewall |
-| Không có Internet egress từ API | API chỉ nối vào các internal networks | Thiết kế egress có kiểm soát khi nghiệp vụ cần |
-| Nginx không gọi upstream sau API recreate | DNS caching/resolution của reverse proxy | Kiểm tra resolver/reload và service DNS |
-| Host port publish ra ngoài rộng hơn dự định | `ports` bind mọi interface hoặc firewall/NAT rules | Review host bindings và policy |
-| DB bị `unhealthy` | PostgreSQL chưa ready, sai probe/PGDATA/secret/permission | `logs db`, `.State.Health.Log`, SQL |
-| Đổi project name, DB “trống” | Named volume mới theo project prefix | `docker volume ls/inspect`, `.Mounts` |
-| DB mất sau cleanup | Dùng `down -v` hoặc xóa volume | Restore backup, review cleanup script |
-| Hai CI jobs đụng port 8088 | Cùng Engine và host published port cố định | Dùng project riêng và tránh host port khi có thể |
-| DNS hoạt động nhưng HTTP 403 | App-level authorization hoặc proxy rule | Xem log ứng dụng, không đổ lỗi cho network |
-| HTTP kết nối được nhưng DB auth lỗi | Network đúng nhưng credentials/role sai | SQL client, secret, DB authentication logs |
+| Host cannot reach `127.0.0.1:8088` | Proxy not running, host port occupied, different `WEB_PORT` | `docker compose ps`, `config`, proxy logs |
+| Nginx returns 502/504 | API not ready, wrong upstream name/port, DNS error, API IP changed | Proxy/api logs, test `api:8000` from `app-probe` |
+| Proxy unexpectedly reaches `db` | Proxy was attached to `data_net` or another app/DNS path exists | `.NetworkSettings.Networks`, routing, Docker DNS |
+| API `ready=false` while `live=true` | API running, DB/TCP unreachable | Check DB health, app→data membership, DB listener |
+| API fails to resolve `db` | Not sharing `data_net`, wrong service name | `docker compose config`, `docker network inspect` |
+| API fails calling `localhost:5432` | `localhost` is the API container, not DB | Use `DB_HOST=db` and container port |
+| `app-probe` cannot find `db` | `app-probe` lacks `data_net` by design | This is an expected negative test |
+| `data-probe` reaches `api` | `api` is a member of `data_net` and binds all interfaces | Expected result; blocking requires another policy |
+| DB accessed by unexpected service | Unexpected service on `data_net` or external policy opening path | Inspect network membership, auth, firewall |
+| No Internet egress from API | API attached only to internal networks | Design controlled egress when business logic needs it |
+| Nginx fails to reach upstream after API recreate | Reverse proxy DNS caching/resolution | Check resolver/reload and service DNS |
+| Host port exposed more broadly than intended | `ports` bound all interfaces or firewall/NAT rules | Review host bindings and policies |
+| DB marked `unhealthy` | PostgreSQL not ready, bad probe/PGDATA/secret/permissions | `logs db`, `.State.Health.Log`, SQL |
+| Project name changed, DB looks "empty" | New named volume created with new project prefix | `docker volume ls/inspect`, `.Mounts` |
+| DB lost after cleanup | `down -v` or volume removal used | Restore backup, review cleanup script |
+| Two CI jobs collide on port 8088 | Same Engine and static host published port | Use unique project and avoid host ports when possible |
+| DNS works but HTTP 403 | App-level authorization or proxy rule | Read app logs; do not blame the network |
+| HTTP connects but DB auth fails | Network is fine, credentials/role are wrong | SQL client, secret, DB auth logs |
 
-### Chuỗi chẩn đoán đề xuất
+### Recommended Diagnostic Chain
 
 ~~~text
-1. Xác định cặp nguồn → đích và cổng cần đi qua
+1. Identify source → target pair and expected port
                       │
                       ▼
 2. docker compose config: service networks, ports, internal
                       │
                       ▼
-3. docker compose ps -a + logs: các service có chạy?
+3. docker compose ps -a + logs: are services running?
                       │
                       ▼
 4. docker network inspect: actual members, Internal, aliases
@@ -1275,47 +1275,47 @@ Lệnh này yêu cầu xóa volume thuộc phạm vi Compose và có thể phá 
 5. docker container inspect: NetworkSettings.Networks
                       │
                       ▼
-6. DNS lookup từ đúng container nguồn
+6. DNS lookup from the exact source container
                       │
                       ▼
-7. TCP/HTTP đến đúng hostname và container port
+7. TCP/HTTP to the exact hostname and container port
                       │
                       ▼
-8. Authentication, SQL/application semantics và health
+8. Authentication, SQL/application semantics, and health
                       │
                       ▼
-9. Sửa đúng tầng và thử lại, không nối tất cả vào một mạng
+9. Fix the right layer and retest—do not put everything on one network
 ~~~
 
-Cách này giúp phân biệt **lỗi network attachment**, **lỗi listener/port**, **lỗi ứng dụng** và **lỗi database** thay vì luôn đổi YAML ở nhiều nơi rồi khó xác định nguyên nhân.
+This distinguishes **network attachment errors**, **listener/port errors**, **application errors**, and **database errors** instead of randomly editing YAML in multiple places and obscuring the root cause.
 
-## 16. CI: kiểm chứng topology như một hợp đồng
+## 16. CI: Verifying Topology as a Contract
 
-Một pipeline kiểm thử tích hợp có thể kiểm tra không chỉ API trả 200 mà còn **service không được gắn sai network**.
+An integration test pipeline can verify not only that the API returns 200, but also that **services are not attached to the wrong networks**.
 
-### 16.1. Những điều cần cố định trong CI
+### 16.1. What to Fix in CI
 
-- Docker context/Engine và Compose plugin version.
-- Project name duy nhất theo job.
-- Image tags/digests đã được kiểm thử.
-- `compose.yaml` cùng thứ tự file `-f` nếu có override CI.
-- Biến nội suy như `WEB_PORT`; tránh host port cố định trong runner dùng chung.
-- File secret cấp cho DB và quyền truy cập của runner.
-- Kiểm tra readiness có timeout, logs/inspect khi lỗi.
-- Chính sách cleanup không xóa nhầm volume khác job.
+- Docker context/Engine and Compose plugin version.
+- Unique project name per job.
+- Tested image tags/digests.
+- `compose.yaml` and `-f` file ordering if CI overrides exist.
+- Interpolated variables like `WEB_PORT`; avoid static host ports on shared runners.
+- Secret files provided to the DB and runner file permissions.
+- Readiness checks with timeouts, plus logs/inspect on failure.
+- Cleanup policies that do not delete another job's volumes.
 
-### 16.2. Quy trình test
+### 16.2. Test Procedure
 
-1. Khởi động project CI với tên riêng, ví dụ `-p net_ci_42`.
-2. Chạy `config --quiet` rồi `up -d --wait` nếu CLI hỗ trợ.
-3. Chạy edge probe: truy cập proxy thành công; không có đường trực tiếp đến DB theo network scope.
-4. Chạy app probe: gọi API thành công; không có direct service path tới DB.
-5. Chạy data probe: TCP tới DB và HTTP tới API thành công; không có direct service path tới proxy.
-6. Chạy SQL integration test hoặc query marker nếu ứng dụng có state.
-7. Nếu test lỗi, lưu output đã khử secret từ `ps`, `logs`, network/container inspect.
-8. Dọn project ở bước `finally`/`always` của CI.
+1. Start the CI project with a dedicated name, e.g. `-p net_ci_42`.
+2. Run `config --quiet`, then `up -d --wait` if the CLI supports it.
+3. Run `edge-probe`: succeeds reaching `proxy`; no direct path to `db` within network scope.
+4. Run `app-probe`: succeeds calling `api`; no direct service path to `db`.
+5. Run `data-probe`: succeeds TCP to `db` and HTTP to `api`; no direct service path to `proxy`.
+6. Run SQL integration tests or query markers if the application holds state.
+7. On failure, save redacted output from `ps`, `logs`, and network/container `inspect`.
+8. Tear down the project in CI's `finally`/`always` step.
 
-### 16.3. Ví dụ lệnh có project name riêng
+### 16.3. Example Commands with Dedicated Project Name
 
 ~~~bash
 docker compose -p net_ci_42 config --quiet
@@ -1325,91 +1325,91 @@ docker compose -p net_ci_42 --profile probe run --rm --no-deps data-probe python
 docker compose -p net_ci_42 down
 ~~~
 
-Đây là mẫu cho runner có Compose plugin hỗ trợ `--wait`. CI thực tế cần thêm kiểm tra âm tính, exit codes, deadline và bước cleanup khi test fail. Các lệnh ở cuối **không phải** script CI toàn diện nếu runner dừng khi một lệnh trả mã non-zero.
+This is a pattern for runners whose Compose plugin supports `--wait`. Real CI also needs negative tests, exit code tracking, deadlines, and guaranteed cleanup on failure. The trailing commands are **not** a complete CI script if the runner aborts as soon as one command exits non-zero.
 
-### 16.4. Host port là tài nguyên chung của Engine
+### 16.4. Host Ports Are a Shared Engine Resource
 
-Dù hai jobs dùng `-p` khác nhau, nếu cả hai có:
+Even if two jobs use different `-p` names, if both declare:
 
 ~~~yaml
 ports:
   - "127.0.0.1:8088:80"
 ~~~
 
-chúng vẫn cạnh tranh cổng 8088 trên cùng host. Có thể:
+they still compete for port 8088 on the same host. Options:
 
-- Dùng `WEB_PORT` khác theo job.
-- Thiết kế file Compose CI không publish host port và dùng client container bên trong network.
-- Dùng runner/Engine riêng cho từng job.
+- Pass a distinct `WEB_PORT` per job.
+- Use a CI Compose override that publishes no host port and runs client tests inside the network.
+- Use an isolated runner/Engine per job.
 
-**Project name không tự tách host TCP port**.
+**Project names do not isolate host TCP ports.**
 
-## 17. Checklist review phân chia network
+## 17. Network Separation Review Checklist
 
-| Câu hỏi | Tiêu chí đạt |
+| Question | Pass criteria |
 | --- | --- |
-| Có sơ đồ client → proxy → API → DB không? | Đường gọi đúng chức năng từng tầng |
-| Service công khai duy nhất là gì? | Chỉ gateway/ingress thật sự cần host port |
-| Proxy có cần data network không? | **Không** trong thiết kế này |
-| API có cần edge network không? | **Không**, proxy làm cầu HTTP |
-| DB có nằm ở edge/app network không? | **Không**, chỉ ở data network |
-| API và DB có network chung không? | Có, `data_net` |
-| Proxy và API có network chung không? | Có, `app_net` |
-| `internal: true` đặt ở đâu? | Theo nhu cầu egress và isolation thực, không theo cảm tính |
-| Có hiểu multi-homed container không? | Biết API thuộc hai network, các peer cùng data_net có thể gọi API |
-| Có service không tin cậy trong data_net? | Tránh attach dư thừa |
-| API/DB có vô tình publish host ports? | Không |
-| Host loopback binding có phù hợp dev local? | Có, và không coi nó là toàn bộ bảo mật |
-| Có dùng Docker service DNS thay IP cứng? | `api`, `db` thay vì IP container |
-| API lắng nghe đúng container interface? | `0.0.0.0:8000` |
-| Có kiểm tra DNS/TCP từ từng vùng? | Ba probe dương và âm theo mô hình |
-| Secrets có cấp đúng service? | `db_password` chỉ cho DB trong lab |
-| Database data mount có đúng target? | `pg_data:/var/lib/postgresql/data` cho PostgreSQL 17 |
-| Healthcheck có kiểm tra điều cần thiết? | `pg_isready`, API ready, SQL test nếu cần |
-| Có backup/restore ngoài volume? | Có kế hoạch khi dữ liệu quan trọng |
-| CI có tách project/ports/secrets? | Có, cleanup theo ownership |
-| Cần kiểm soát hướng traffic sâu hơn? | Dùng firewall/policy/auth phù hợp, không chỉ `internal` |
+| Is there a client → proxy → API → DB diagram? | Call paths match each tier's role |
+| Which service is the sole public entry? | Only the gateway/ingress that truly needs a host port |
+| Does `proxy` need the data network? | **No** in this design |
+| Does `api` need the edge network? | **No**, `proxy` serves as the HTTP bridge |
+| Is `db` on edge or app networks? | **No**, data network only |
+| Do `api` and `db` share a network? | Yes, `data_net` |
+| Do `proxy` and `api` share a network? | Yes, `app_net` |
+| Where is `internal: true` set? | Based on actual egress and isolation needs, not guesswork |
+| Are multi-homed containers understood? | Aware `api` spans two networks and `data_net` peers can call `api` |
+| Are untrusted services kept out of `data_net`? | Avoid extra attachments |
+| Do API/DB accidentally publish host ports? | No |
+| Is host loopback binding right for local dev? | Yes, without mistaking it for complete security |
+| Is Docker service DNS used instead of hardcoded IPs? | `api`, `db` rather than container IPs |
+| Does the API listen on the right container interface? | `0.0.0.0:8000` |
+| Were DNS/TCP tested from each zone? | Positive and negative tests across all three probes per model |
+| Are secrets scoped to the right services? | `db_password` only on `db` in this lab |
+| Is the DB data mount on the right target? | `pg_data:/var/lib/postgresql/data` for PostgreSQL 17 |
+| Do healthchecks test the right conditions? | `pg_isready`, API ready, SQL tests if needed |
+| Are backups/restores planned beyond volumes? | Planned when data is important |
+| Does CI isolate projects/ports/secrets? | Yes, with scoped cleanup |
+| Need deeper traffic-direction control? | Use firewalls/policies/auth, not just `internal` |
 
-## 18. Câu hỏi tự kiểm tra và bài tập
+## 18. Self-Check Questions and Exercises
 
-**Bài 1 — Topology.** Với ba service `proxy`, `api` và `db`, hãy vẽ ba vùng `edge`, `app_net` và `data_net`. Mỗi service phải tham gia những vùng nào để hỗ trợ đúng luồng client → proxy → API → DB mà không kết nối thừa?
+**Exercise 1 — Topology.** Given `proxy`, `api`, and `db`, sketch the three zones `edge`, `app_net`, and `data_net`. Which zones should each service join to support client → proxy → API → DB without unnecessary connections?
 
-**Bài 2 — `ports` so với `expose`.** Giải thích vì sao `expose: ["5432"]` không publish PostgreSQL ra host nhưng cũng không phải firewall giữa các container cùng `data_net`. Trong lab, service nào có `ports` và vì sao?
+**Exercise 2 — `ports` vs `expose`.** Explain why `expose: ["5432"]` neither publishes PostgreSQL to the host nor acts as a firewall between containers on `data_net`. In the lab, which service uses `ports` and why?
 
-**Bài 3 — Bind interface.** API chỉ lắng nghe `127.0.0.1:8000` trong container. Nginx cùng `app_net` có thể kết nối đến `api:8000` không? Cần sửa điều gì?
+**Exercise 3 — Bind interface.** The API listens only on `127.0.0.1:8000` inside its container. Can Nginx on `app_net` connect to `api:8000`? What must be fixed?
 
-**Bài 4 — DNS.** Vì sao `edge-probe` có thể gọi `proxy`, nhưng không tự thấy `db` theo Docker service-DNS? Vì sao việc lookup tên ngắn có thể không phải bằng chứng bảo mật tuyệt đối?
+**Exercise 4 — DNS.** Why can `edge-probe` call `proxy`, yet does not resolve `db` via Docker service DNS? Why is a failed short-name lookup not absolute security proof?
 
-**Bài 5 — Multi-homed API.** API thuộc cả `app_net` và `data_net`. `data-probe` gọi `api:8000` được không? Điều này chứng minh điều gì về chiều lưu lượng của user-defined bridge network?
+**Exercise 5 — Multi-homed API.** `api` joins both `app_net` and `data_net`. Can `data-probe` call `api:8000`? What does this demonstrate about traffic direction on user-defined bridge networks?
 
-**Bài 6 — Internal network.** `data_net.internal: true` có tự chặn mọi egress từ một container còn được gắn network khác không? Nêu một phản ví dụ.
+**Exercise 6 — Internal network.** Does `data_net.internal: true` block all egress from a container that is also attached to another network? Give a counterexample.
 
-**Bài 7 — Bài lab.** Tạo các file ở mục 7, chạy `docker compose config --quiet` và `up -d`. Kiểm tra host `127.0.0.1:8088`, rồi giải thích vì sao `127.0.0.1:8000` không phải cổng API được publish theo cấu hình mẫu.
+**Exercise 7 — Lab.** Create the files from Section 7, run `docker compose config --quiet` and `up -d`. Test `127.0.0.1:8088` on the host, then explain why `127.0.0.1:8000` is not a published API port in the sample configuration.
 
-**Bài 8 — Probe dương.** Dùng edge probe gọi `proxy/live`, app probe gọi `api:8000/ready` và data probe tạo TCP tới `db:5432`. Chỉ ra network và container port của từng phép thử.
+**Exercise 8 — Positive probes.** Use `edge-probe` to call `proxy/live`, `app-probe` to call `api:8000/ready`, and `data-probe` to open TCP to `db:5432`. Identify the network and container port for each test.
 
-**Bài 9 — Probe âm.** Thử phân giải `db` từ edge/app probe, `proxy` từ data probe. Khi một phép tra DNS bất ngờ thành công, những bước kiểm tra nào cần thực hiện trước khi kết luận hai network đã thông nhau?
+**Exercise 9 — Negative probes.** Try resolving `db` from edge/app probes and `proxy` from `data-probe`. If a DNS lookup unexpectedly succeeds, what checks must you run before concluding the two networks are bridged?
 
-**Bài 10 — Network inspect.** Dùng `docker network inspect` và `docker container inspect .NetworkSettings.Networks` để ghi lại membership của proxy/API/DB. Tại sao không nên hardcode IP container vào Nginx hoặc API?
+**Exercise 10 — Network inspect.** Use `docker network inspect` and `docker container inspect .NetworkSettings.Networks` to record memberships for proxy/API/DB. Why shouldn't container IPs be hardcoded into Nginx or the API?
 
-**Bài 11 — Service có quá nhiều network.** Một đồng đội thêm `data_net` cho `proxy` để “debug DB”. Tại sao điều này làm giảm tính phân tách? Đề xuất cách test DB riêng bằng probe có quyền phù hợp.
+**Exercise 11 — Over-networked service.** A teammate adds `data_net` to `proxy` to "debug the DB." Why does this weaken separation? Propose how to test the DB separately using an appropriately authorized probe.
 
-**Bài 12 — Sự cố 502.** Nginx trả 502 sau khi API recreate. Hãy phân biệt lỗi API chưa sẵn sàng, upstream port sai và DNS cache. Cấu hình Nginx trong lab giải quyết phần nào?
+**Exercise 12 — 502 error.** Nginx returns 502 after recreating the API. Distinguish among API not ready, wrong upstream port, and DNS caching. Which part does the lab's Nginx config address?
 
-**Bài 13 — Dependency outage.** Dừng PostgreSQL trong lab, quan sát `/live` và `/ready`. Tại sao API có thể vẫn sống dù readiness fail? `depends_on` có tự reconnect DB cho API không?
+**Exercise 13 — Dependency outage.** Stop PostgreSQL in the lab and observe `/live` and `/ready`. Why can the API stay alive even when readiness fails? Does `depends_on` reconnect the DB for the API?
 
-**Bài 14 — Persistence.** Ghi SQL marker, recreate DB, inspect volume và query lại. Vì sao network segmentation và volume persistence là hai phép kiểm tra độc lập?
+**Exercise 14 — Persistence.** Write a SQL marker, recreate the DB, inspect the volume, and query again. Why are network segmentation and volume persistence independent checks?
 
-**Bài 15 — Security.** Nếu API bị khai thác và có quyền truy cập `db:5432`, việc DB không nằm trên `edge` có đủ bảo vệ dữ liệu không? Nêu các biện pháp DB role, auth, input validation và monitoring.
+**Exercise 15 — Security.** If the API is exploited and has access to `db:5432`, does keeping the DB off `edge` suffice to protect data? List DB role, auth, input validation, and monitoring controls.
 
-**Bài 16 — External network.** Một team muốn nhiều Compose projects cùng sử dụng `data_net` external. Hãy phân tích ảnh hưởng tới membership, DNS và tập peer có thể gọi database; khi nào nên từ chối thiết kế này?
+**Exercise 16 — External network.** A team wants multiple Compose projects to share an external `data_net`. Analyze the impact on membership, DNS, and the set of peers able to reach the DB; when should this design be rejected?
 
-**Bài 17 — CI.** Thiết kế test pipeline có project riêng, xác minh DNS/HTTP/TCP từ từng tầng, timeout, logs và cleanup. Vì sao project khác nhau vẫn có thể xung đột host port 8088?
+**Exercise 17 — CI.** Design a test pipeline with a dedicated project name, verifying DNS/HTTP/TCP per tier, timeouts, logs, and cleanup. Why can different projects still collide on host port 8088?
 
-**Bài 18 — Chọn số tầng.** Khi nào dùng hai network `frontend/backend` là đủ, khi nào ba network `edge/app/data` giúp diễn đạt tốt hơn? Những điều kiện bảo mật nào vẫn cần bất kể số network?
+**Exercise 18 — Choosing tier count.** When are two networks (`frontend/backend`) sufficient, and when do three networks (`edge/app/data`) express boundaries better? Which security controls remain necessary regardless of network count?
 
-**Tiêu chí hoàn thành:** Bạn vẽ được topology ba tầng, khai báo `networks` với membership tối thiểu, biết ai có host `ports`, chứng minh các đường DNS/HTTP/TCP dương và âm bằng probe, đọc network membership thực tế qua `inspect`, và không nhầm `internal: true` với firewall/authorization.
+**Completion criteria:** You can diagram a three-tier topology, declare `networks` with minimal membership, identify who gets host `ports`, prove positive and negative DNS/HTTP/TCP paths with probes, inspect actual network membership, and never confuse `internal: true` with firewalls or authorization.
 
-## Kết luận
+## Conclusion
 
-Trong ứng dụng Docker Compose nhiều tầng, **network nên phản ánh đúng đường giao tiếp thực tế**: gateway nhận HTTP từ host, API xử lý nghiệp vụ, database chỉ nằm trên vùng dữ liệu. Với mô hình `edge` → `app_net` → `data_net`, proxy được nối edge/app, API nối app/data, DB chỉ nối data; chỉ proxy publish host port. `internal: true` hỗ trợ cô lập network theo cơ chế Engine, nhưng **không thay firewall, TLS, auth hoặc chính sách chi tiết giữa các peer**. Container đa mạng vẫn có thể giao tiếp qua từng network mà nó tham gia, vì vậy không được suy ra mạng có hướng một chiều. Cách xác minh đáng tin cậy là **đọc Compose model, inspect membership và thử DNS/HTTP/TCP từ từng network**, rồi kiểm tra tiếp secrets, healthcheck, SQL và named volume. Nhờ vậy stack phát triển hoặc CI nhiều container vừa dễ tái tạo, vừa thể hiện rõ boundary và dễ điều tra sự cố.
+In a multi-tier Docker Compose application, **networks should reflect actual communication paths**: the gateway receives HTTP from the host, the API handles business logic, and the database sits solely on the data zone. With `edge` → `app_net` → `data_net`, `proxy` joins edge/app, `api` joins app/data, `db` joins data only, and only `proxy` publishes a host port. `internal: true` helps isolate networks according to Engine mechanics, but **does not replace firewalls, TLS, auth, or fine-grained peer policies**. Multi-homed containers can communicate over every network they join, so never assume unidirectional traffic. The reliable way to verify is to **read the Compose model, inspect membership, and test DNS/HTTP/TCP from each network**, then check secrets, healthchecks, SQL, and named volumes. Doing so makes multi-container dev or CI stacks reproducible, clear in their boundaries, and straightforward to troubleshoot.

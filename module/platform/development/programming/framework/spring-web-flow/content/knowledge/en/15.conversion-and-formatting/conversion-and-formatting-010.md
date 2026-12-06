@@ -1,49 +1,49 @@
-# Đối chiếu cơ chế conversion cũ với cấu hình Spring hiện hành
+# Comparing Legacy Conversion Mechanisms with Modern Spring Configuration
 
-*Chương: Chuyển đổi và định dạng · Module: SPRING_WEB_FLOW*
+*Chapter: Conversion and Formatting · Module: SPRING_WEB_FLOW*
 
-Trong một flow nhiều bước, dữ liệu từ biểu mẫu thường đến dưới dạng chuỗi HTTP, trong khi mã Java làm việc với các kiểu như LocalDate, BigDecimal, enum hoặc ID miền nghiệp vụ. Spring cần chuyển đổi dữ liệu giữa hai dạng đó khi bind form, đưa dữ liệu vào model và hiển thị giá trị trở lại view. Cấu hình conversion vì vậy ảnh hưởng trực tiếp tới việc người dùng nhập ngày tháng, số tiền, lựa chọn trạng thái và nhận thông báo lỗi.
+In a multi-step flow, form data normally arrives as HTTP strings, while Java code works with types such as LocalDate, BigDecimal, enums, or domain IDs. Spring must convert data between those two representations when binding forms, populating models, and rendering values back to views. Conversion configuration therefore directly affects how users enter dates, monetary amounts, select statuses, and receive error messages.
 
-Các ứng dụng Spring cũ thường dựa vào JavaBeans PropertyEditor, CustomDateEditor và đăng ký editor trong WebDataBinder. Cấu hình Spring hiện hành ưu tiên ConversionService cùng Converter, GenericConverter và Formatter. Spring vẫn hỗ trợ PropertyEditor để tương thích, nhưng ConversionService cung cấp cách tổ chức quy tắc chuyển đổi rõ ràng, có kiểu và dễ dùng chung hơn. Với Spring Web Flow, cần bảo đảm dịch vụ conversion được cấu hình cho cả quá trình bind của flow view; cấu hình riêng cho Spring MVC không tự động chứng minh rằng flow builder cũng đang dùng đúng cùng bộ quy tắc.
+Older Spring applications typically relied on JavaBeans PropertyEditor, CustomDateEditor, and editor registration inside WebDataBinder. Modern Spring configuration favors ConversionService paired with Converter, GenericConverter, and Formatter. Spring still supports PropertyEditor for backward compatibility, yet ConversionService provides a clearer, type-safe, and more easily shared way to organize conversion rules. For Spring Web Flow, ensure the conversion service is configured for flow view binding as well; configuring Spring MVC alone does not automatically prove the flow builder uses the exact same rule set.
 
-Module SPRING_WEB_FLOW hướng tới việc mô hình hóa hành trình web qua state, event, transition và subflow, kết hợp form binding, validation, quản lý scope, Spring MVC, kiểm thử và phục hồi lỗi. Bài học này tập trung vào cách đối chiếu cơ chế conversion cũ với cấu hình hiện hành để dữ liệu đi qua các bước của flow nhất quán, dễ kiểm thử và phù hợp với locale của người dùng.
+The SPRING_WEB_FLOW module focuses on modeling web journeys with states, events, transitions, and subflows, combining form binding, validation, scope management, Spring MVC integration, testing, and error recovery. This lesson focuses on comparing legacy conversion mechanisms with modern configurations so data moves across flow steps consistently, stays easy to test, and matches user locales.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt PropertyEditor với ConversionService, Converter và Formatter.
-- Nhận biết nơi đăng ký conversion trong ứng dụng Spring MVC và Spring Web Flow.
-- Chọn Converter cho chuyển đổi kiểu và Formatter cho định dạng văn bản phụ thuộc locale.
-- Xử lý ngày, số thập phân, enum, giá trị rỗng và lỗi binding.
-- Chuyển dần từ editor cũ sang conversion service mà không làm thay đổi hành vi ngoài ý muốn.
-- Kiểm thử conversion trong unit test, MVC binding và flow execution.
+- Distinguish PropertyEditor from ConversionService, Converter, and Formatter.
+- Identify where conversion is registered in Spring MVC and Spring Web Flow applications.
+- Choose Converter for type conversion and Formatter for locale-dependent text formatting.
+- Handle dates, decimals, enums, blank values, and binding errors.
+- Incrementally migrate from legacy editors to a conversion service without unintended behavior changes.
+- Test conversion in unit tests, MVC binding, and flow execution.
 
-## 1. Conversion xuất hiện ở đâu trong flow?
+## 1. Where Does Conversion Appear in a Flow?
 
-Trình duyệt gửi giá trị form qua HTTP dưới dạng văn bản hoặc các phần dữ liệu request. Khi Spring Web Flow bind form, giá trị đó cần được chuyển thành kiểu Java tương ứng. Ví dụ, chuỗi 15/04/2026 có thể được chuyển thành LocalDate; chuỗi 125000.50 có thể được chuyển thành BigDecimal; chuỗi PAID có thể được chuyển thành enum PaymentStatus.
+The browser sends form values over HTTP as text or request payload fields. When Spring Web Flow binds a form, those values must be converted into matching Java types. For example, the string 15/04/2026 can convert into LocalDate; 125000.50 into BigDecimal; and PAID into enum PaymentStatus.
 
-Chiều ngược lại cũng quan trọng. View cần hiển thị ngày, số tiền và trạng thái theo định dạng dễ đọc. Một ngày có thể được hiển thị theo thứ tự ngày/tháng/năm ở một locale và tháng/ngày/năm ở locale khác. Giá trị nội bộ cần ổn định, còn cách trình bày cần phù hợp với ngôn ngữ và quy ước của người dùng.
+The reverse direction matters just as much. Views must display dates, monetary amounts, and statuses in readable formats. A date may appear in day/month/year order in one locale and month/day/year in another. Internal values must remain stable while presentation adapts to the user's language and conventions.
 
-Một luồng xử lý điển hình:
+A typical processing flow:
 
 ~~~mermaid
 flowchart TD
-    A[Form gửi chuỗi từ trình duyệt] --> B[Spring Web Flow bind dữ liệu]
-    B --> C[ConversionService hoặc PropertyEditor]
-    C --> D[Model object có kiểu Java]
+    A[Form sends strings from browser] --> B[Spring Web Flow binds data]
+    B --> C[ConversionService or PropertyEditor]
+    C --> D[Typed Java model object]
     D --> E[Validation]
-    E --> F{Dữ liệu hợp lệ?}
-    F -->|Không| G[Giữ ở view và hiển thị lỗi]
-    F -->|Có| H[Transition tới state tiếp theo]
-    H --> I[View format giá trị để hiển thị]
+    E --> F{Data valid?}
+    F -->|No| G[Stay on view and display errors]
+    F -->|Yes| H[Transition to next state]
+    H --> I[View formats values for display]
 ~~~
 
-Conversion và validation là hai công việc khác nhau. Conversion trả lời câu hỏi chuỗi đầu vào có thể biểu diễn thành kiểu Java hay không. Validation kiểm tra giá trị đã chuyển đổi có thỏa quy tắc nghiệp vụ hay không. Ví dụ, chuỗi 31/02/2026 có thể thất bại ngay ở bước parse ngày; một ngày hợp lệ như 10/05/2026 vẫn có thể không hợp lệ với quy tắc đặt lịch vì ngày đó đã ở quá khứ.
+Conversion and validation are two distinct tasks. Conversion answers whether an input string can be represented as a target Java type. Validation checks whether the converted value satisfies business rules. For instance, 31/02/2026 fails immediately during date parsing; a valid date such as 10/05/2026 might still fail scheduling rules because it lies in the past.
 
-## 2. Cơ chế cũ: JavaBeans PropertyEditor
+## 2. The Legacy Mechanism: JavaBeans PropertyEditor
 
-PropertyEditor là API của JavaBeans dùng để chuyển đổi giữa văn bản và một giá trị đối tượng. Editor thường được cấu hình cho một kiểu hoặc một thuộc tính cụ thể. Trong ứng dụng Spring MVC truyền thống, WebDataBinder có thể đăng ký editor để bind dữ liệu request.
+PropertyEditor is a JavaBeans API for converting between text and an object value. Editors are typically configured for a specific type or property. In traditional Spring MVC applications, WebDataBinder registers editors to bind request data.
 
-Ví dụ với CustomDateEditor:
+Example with CustomDateEditor:
 
 ~~~java
 @Controller
@@ -63,41 +63,41 @@ public class BookingController {
 }
 ~~~
 
-Đoạn mã đăng ký một editor cho thuộc tính bookingDate. Tham số true cho phép giá trị rỗng được xử lý như null. setLenient(false) yêu cầu ngày phải phù hợp với lịch thay vì tự điều chỉnh ngày không hợp lệ.
+This snippet registers an editor for the bookingDate property. The true flag allows blank strings to be treated as null. setLenient(false) requires calendar-valid dates instead of rolling over invalid dates.
 
-PropertyEditor có một số đặc điểm cần nhớ:
+PropertyEditor has several key characteristics to keep in mind:
 
-- API chuyển đổi chủ yếu dựa trên thao tác setAsText và getAsText.
-- Editor có thể giữ trạng thái của lần chuyển đổi gần nhất, vì vậy không nên chia sẻ một instance mutable giữa nhiều request hoặc thread.
-- Editor thường được đăng ký theo kiểu dữ liệu hoặc theo đường dẫn thuộc tính trong một WebDataBinder.
-- Quy tắc định dạng và parse thường nằm trong lớp editor hoặc cấu hình binder.
-- Việc tái sử dụng editor ở nhiều controller, flow và thành phần có thể cần đăng ký lặp lại.
+- Its conversion API centers on setAsText and getAsText operations.
+- Editors can hold state from the latest conversion, so a mutable instance must never be shared across requests or threads.
+- Editors are normally registered per data type or property path on a WebDataBinder.
+- Formatting and parsing rules typically live inside the editor class or binder setup.
+- Reusing editors across multiple controllers, flows, and components often requires repeated registration.
 
-Trong ví dụ, SimpleDateFormat được tạo mới trong mỗi lần initBinder nên không bị dùng chung giữa các request. Không khai báo một SimpleDateFormat mutable thành static field hoặc singleton rồi dùng đồng thời trong nhiều request.
+In the example, SimpleDateFormat is instantiated fresh on every initBinder invocation so it is never shared between requests. Never declare a mutable SimpleDateFormat as a static field or singleton used concurrently across requests.
 
-### Đăng ký editor theo phạm vi
+### Scoped Editor Registration
 
-Spring hỗ trợ đăng ký editor trong phương thức @InitBinder, thông qua PropertyEditorRegistrar hoặc một WebBindingInitializer. Cách đăng ký quyết định editor áp dụng cho binder nào và phạm vi nào. Một editor chỉ được đăng ký trong controller có thể không được áp dụng cho một flow view được cấu hình bằng cơ chế binding riêng.
+Spring supports registering editors inside @InitBinder methods, via PropertyEditorRegistrar, or through a WebBindingInitializer. Registration determines which binders and scopes an editor applies to. An editor registered only in a controller might not apply to a flow view configured with a separate binding mechanism.
 
-Editor phù hợp khi duy trì một ứng dụng cũ cần tương thích với quy tắc đã tồn tại, hoặc khi có một editor đặc thù mà hệ thống hiện tại chưa thể chuyển đổi ngay. Tuy nhiên, không nên dùng editor như một nơi chứa logic nghiệp vụ, truy vấn database hoặc gọi service. Editor chỉ nên chịu trách nhiệm chuyển đổi và định dạng giá trị.
+Editors make sense when maintaining legacy apps that must stay compatible with existing rules, or when a specialized editor cannot yet be migrated. However, never put business logic, database queries, or service calls inside an editor. Editors should solely handle value conversion and formatting.
 
-## 3. Cơ chế hiện hành: ConversionService
+## 3. The Modern Mechanism: ConversionService
 
-ConversionService là abstraction tập trung của Spring để chuyển một giá trị từ kiểu nguồn sang kiểu đích. Các converter được đăng ký theo cặp kiểu, nhờ đó quy tắc chuyển đổi có thể được tái sử dụng ở nhiều điểm binding.
+ConversionService is Spring's centralized abstraction for converting values from source types to target types. Converters are registered by type pairs so conversion rules can be reused across binding points.
 
-Các abstraction thường gặp:
+Common abstractions:
 
-| Thành phần | Công việc chính | Khi nên dùng |
+| Component | Primary responsibility | When to use |
 |---|---|---|
-| Converter<S,T> | Chuyển một kiểu nguồn S thành kiểu đích T | Chuyển chuỗi sang enum, ID sang kiểu value object |
-| ConverterFactory<S,R> | Tạo converter cho một họ kiểu đích có chung kiểu cơ sở | Họ enum hoặc kiểu có cùng quy tắc chuyển đổi |
-| GenericConverter | Chuyển đổi giữa nhiều cặp kiểu, có thể xét metadata | Quy tắc cần biết kiểu nguồn/đích và thông tin descriptor |
-| Formatter<T> | Parse văn bản thành T và in T thành văn bản, có Locale | Ngày tháng, số hoặc giá trị cần định dạng theo locale |
-| ConversionService | Tra cứu và thực thi converter/formatter đã đăng ký | Dùng chung trong binding và các thành phần Spring |
+| Converter<S,T> | Converts one source type S into target type T | String to enum, ID to value object |
+| ConverterFactory<S,R> | Creates converters for a family of target types sharing a base type | Enum families or types sharing conversion logic |
+| GenericConverter | Converts across multiple type pairs with metadata | Rules needing source/target types and field descriptors |
+| Formatter<T> | Parses text to T and prints T to text with Locale | Dates, numbers, or values formatted per locale |
+| ConversionService | Looks up and executes registered converters/formatters | Shared across binding and Spring components |
 
-Converter không nhận Locale. Nó phù hợp với chuyển đổi kiểu có quy tắc ổn định, ví dụ một chuỗi mã trạng thái thành enum. Formatter nhận Locale khi parse và print, phù hợp với dữ liệu nhập/xuất có quy ước văn bản khác nhau theo vùng.
+Converter does not accept a Locale. It fits deterministic type conversions, such as mapping a status code string to an enum. Formatter receives Locale during parse and print, making it suitable for input/output whose textual conventions vary by region.
 
-Ví dụ converter chuyển chuỗi sang enum:
+Example converter converting string to enum:
 
 ~~~java
 public class StringToPaymentStatusConverter
@@ -114,17 +114,17 @@ public class StringToPaymentStatusConverter
                     source.trim().toUpperCase(Locale.ROOT));
         } catch (IllegalArgumentException ex) {
             throw new IllegalArgumentException(
-                    "Trạng thái thanh toán không được hỗ trợ", ex);
+                    "Unsupported payment status", ex);
         }
     }
 }
 ~~~
 
-Converter này chuẩn hóa mã enum bằng Locale.ROOT, tránh phụ thuộc locale mặc định của máy chủ. Nó không truy vấn database và không lưu trạng thái giữa các lần gọi. Với mã miền cần kiểm tra tồn tại trong database, hãy chuyển đổi chuỗi thành ID hoặc value object trước, sau đó để service xác minh bản ghi và quyền truy cập.
+This converter normalizes enum codes using Locale.ROOT, avoiding dependence on the server's default locale. It performs no database queries and holds no state across calls. For domain codes requiring database existence checks, convert the string into an ID or value object first, then let a service verify the record and access permissions.
 
-### Formatter cho ngày tháng
+### Formatter for Dates
 
-Formatter phù hợp khi cần cả parse lẫn hiển thị theo locale:
+Formatter fits when both locale-aware parsing and rendering are needed:
 
 ~~~java
 public class LocalDateFormatter implements Formatter<LocalDate> {
@@ -139,7 +139,7 @@ public class LocalDateFormatter implements Formatter<LocalDate> {
             return LocalDate.parse(text, formatter);
         } catch (DateTimeParseException ex) {
             ParseException parseException =
-                    new ParseException("Ngày không hợp lệ", 0);
+                    new ParseException("Invalid date", 0);
             parseException.initCause(ex);
             throw parseException;
         }
@@ -154,13 +154,13 @@ public class LocalDateFormatter implements Formatter<LocalDate> {
 }
 ~~~
 
-FormatStyle.SHORT sử dụng quy ước ngày ngắn của locale. Vì vậy, cùng một LocalDate có thể được hiển thị khác nhau theo locale. Khi sản phẩm yêu cầu một định dạng cố định, ví dụ một biểu mẫu nghiệp vụ luôn dùng dd/MM/uuuu, hãy dùng pattern được thống nhất và kiểm thử rõ ràng; đừng giả định định dạng ngắn theo locale luôn giống nhau ở mọi quốc gia.
+FormatStyle.SHORT uses the locale's short date convention. Thus, the exact same LocalDate can render differently by locale. When a product requires a fixed format—for instance, a business form always using dd/MM/uuuu—use an agreed explicit pattern and test it thoroughly; never assume short locale styles are identical across countries.
 
-Với ngày chỉ có ý nghĩa lịch, LocalDate thường phù hợp hơn Date hoặc Instant. Với thời điểm tuyệt đối, hãy dùng Instant hoặc kiểu thời gian có timezone phù hợp và xác định rõ múi giờ hiển thị. Định dạng ngày không được tự ý biến một ngày lịch thành một thời điểm theo timezone.
+For pure calendar dates, LocalDate is usually more appropriate than Date or Instant. For absolute points in time, use Instant or a timezone-aware type and explicitly determine the display time zone. Date formatting must never arbitrarily turn a calendar date into a timezone-bound instant.
 
-## 4. Đăng ký conversion cho Spring MVC
+## 4. Registering Conversion for Spring MVC
 
-Trong ứng dụng Spring MVC cấu hình bằng Java, WebMvcConfigurer cho phép đăng ký converter và formatter trong registry của MVC:
+In Java-configured Spring MVC apps, WebMvcConfigurer lets you register converters and formatters in MVC's registry:
 
 ~~~java
 @Configuration
@@ -177,7 +177,7 @@ public class WebMvcConfig implements WebMvcConfigurer {
 }
 ~~~
 
-Trong cấu hình XML, mvc:annotation-driven có thể nhận conversion-service đã được khai báo:
+In XML configuration, mvc:annotation-driven can reference a declared conversion-service bean:
 
 ~~~xml
 <bean id="conversionService"
@@ -197,15 +197,15 @@ Trong cấu hình XML, mvc:annotation-driven có thể nhận conversion-service
 <mvc:annotation-driven conversion-service="conversionService"/>
 ~~~
 
-Các ví dụ chỉ minh họa hai cách đăng ký. Hãy chọn cách phù hợp với kiểu cấu hình của ứng dụng. Không nên khai báo hai bộ conversion khác nhau cho cùng một quy tắc mà không có chủ đích, vì controller có thể bind một kiểu trong khi flow view lại bind theo kiểu khác.
+These examples illustrate two configuration styles. Pick the one matching your application's configuration model. Never declare two different conversion configurations for the same rule unintentionally, or controllers may bind one way while flow views bind another.
 
-Nếu dùng @InitBinder để đăng ký PropertyEditor cục bộ, editor đó có thể tiếp tục áp dụng cho binder tương ứng. Hãy kiểm tra các editor hiện có khi chuyển đổi vì chúng có thể ảnh hưởng tới thuộc tính được bind. Tránh để hai cơ chế cùng cố chuyển đổi một trường nhưng dùng pattern hoặc quy tắc khác nhau.
+If @InitBinder is used to register a local PropertyEditor, that editor may still apply to its binder. Audit existing editors during migration since they can intercept bound properties. Avoid letting both mechanisms attempt to convert the same field with conflicting patterns or rules.
 
-## 5. Đăng ký conversion cho Spring Web Flow
+## 5. Registering Conversion for Spring Web Flow
 
-Spring Web Flow có flow builder services để cấu hình các dịch vụ dùng khi xây dựng và thực thi flow, trong đó có conversion service cho binding của flow view. Vì thế, đăng ký converter qua WebMvcConfigurer là chưa đủ để kết luận rằng các view state trong Spring Web Flow cũng sử dụng cùng bộ quy tắc.
+Spring Web Flow provides flow builder services to configure services used during flow building and execution, including the conversion service for flow view binding. Consequently, registering a converter via WebMvcConfigurer alone is not enough to conclude that Spring Web Flow view states use the same rule set.
 
-Với namespace XML, có thể khai báo conversion service và gắn nó vào flow builder services của registry:
+With XML namespaces, you can declare a conversion service and attach it to the registry's flow builder services:
 
 ~~~xml
 <bean id="conversionService"
@@ -234,9 +234,9 @@ Với namespace XML, có thể khai báo conversion service và gắn nó vào f
 </webflow:flow-registry>
 ~~~
 
-Tên namespace và cách khai báo bean phải khớp với phiên bản Spring Web Flow và cấu hình XML mà ứng dụng đang dùng. Ý chính cần giữ là registry sử dụng flow builder services đã được gắn conversion service. Nếu flow registry không dùng builder services đó, converter có thể hoạt động trong controller MVC nhưng không hoạt động trong form binding của flow.
+Namespace names and bean declarations must match the Spring Web Flow version and XML setup your application uses. The core requirement is that the registry uses flow builder services configured with the conversion service. If the flow registry does not use those builder services, converters may work in MVC controllers yet fail in flow form binding.
 
-Với Java configuration, tạo flow builder services với conversion service rồi gắn builder services đó vào flow definition registry. API builder cụ thể phụ thuộc phiên bản Spring Web Flow. Về mặt cấu hình, hai thành phần cần cùng tham chiếu tới một instance conversion service đã được đăng ký:
+With Java configuration, build flow builder services with the conversion service and pass those builder services into the flow definition registry. Exact builder APIs depend on your Spring Web Flow version. Architecturally, both subsystems should reference the same registered conversion service instance:
 
 ~~~java
 FormattingConversionService conversionService =
@@ -247,17 +247,17 @@ conversionService.addConverter(
 conversionService.addFormatter(
         new LocalDateFormatter());
 
-// Cấu hình MVC sử dụng conversionService này.
-// Cấu hình FlowBuilderServices cũng nhận cùng instance
-// thông qua setConversionService(conversionService).
-// Gắn FlowBuilderServices vào FlowDefinitionRegistry.
+// Configure MVC to use this conversionService.
+// Configure FlowBuilderServices to also receive the same instance
+// via setConversionService(conversionService).
+// Attach FlowBuilderServices to FlowDefinitionRegistry.
 ~~~
 
-Trong dự án thực tế, nên khai báo conversion service như một bean do Spring quản lý thay vì tự tạo nhiều instance rải rác. Nếu MVC và Web Flow cần cùng quy tắc, hãy bảo đảm cả hai được cấu hình để dùng đúng bean đó. Kiểm tra tên bean và wiring thực tế trong cấu hình của dự án.
+In real projects, declare the conversion service as a Spring-managed bean instead of constructing scattered instances. When MVC and Web Flow need shared rules, ensure both are wired to that exact bean. Verify bean names and actual wiring in your project configuration.
 
-## 6. Binding trong flow view
+## 6. Binding in Flow Views
 
-Flow view có thể khai báo các thuộc tính được phép bind trong binder của view state:
+A flow view can declare bindable properties inside the view state's binder:
 
 ~~~xml
 <view-state id="booking" view="booking/form">
@@ -270,80 +270,80 @@ Flow view có thể khai báo các thuộc tính được phép bind trong binde
 </view-state>
 ~~~
 
-Binder xác định các thuộc tính được phép nhận dữ liệu từ view. Conversion service được cấu hình cho flow builder services chịu trách nhiệm chuyển chuỗi sang kiểu tương ứng khi binding. Ví dụ, bookingDate có thể được chuyển thành LocalDate, paymentStatus thành enum PaymentStatus và amount thành BigDecimal.
+The binder defines which properties may receive data from the view. The conversion service configured on flow builder services handles converting strings to target types during binding. For instance, bookingDate converts to LocalDate, paymentStatus to enum PaymentStatus, and amount to BigDecimal.
 
-Hãy chỉ bind những trường mà người dùng được phép thay đổi. Không bind các thuộc tính như totalPrice, ownerId, paymentApproved hoặc trạng thái hệ thống chỉ vì chúng có mặt trên domain object. Các giá trị đó phải được tính toán hoặc xác định phía server. Giới hạn binding giúp giảm nguy cơ mass assignment và làm rõ hợp đồng dữ liệu giữa view với flow.
+Bind only fields users are permitted to modify. Never bind properties such as totalPrice, ownerId, paymentApproved, or system statuses merely because they exist on the domain object. Those values must be computed or determined server-side. Restricting bindings reduces mass assignment risks and clarifies the data contract between view and flow.
 
-Khi sử dụng các annotation định dạng như DateTimeFormat hoặc NumberFormat, hãy kiểm tra thành phần binding đang xử lý thuộc tính có đọc metadata annotation đó hay không. Không nên giả định mọi binder trong MVC và Web Flow tự động có cấu hình annotation giống nhau nếu flow builder services hoặc view factory đã được tùy chỉnh.
+When using formatting annotations like DateTimeFormat or NumberFormat, verify whether the binding component handling the property reads that annotation metadata. Never assume MVC binders and Web Flow binders automatically share identical annotation support if flow builder services or view factories have been customized.
 
-## 7. Định dạng số, ngày và locale
+## 7. Number, Date, and Locale Formatting
 
-Conversion thường gặp lỗi khi ứng dụng không xác định rõ quy ước văn bản. Số 1,234 có thể được hiểu là một nghìn hai trăm ba mươi tư hoặc một phẩy hai ba bốn tùy locale. Ngày 04/05/2026 có thể là ngày 4 tháng 5 hoặc ngày 5 tháng 4. Không nên dùng locale mặc định của JVM để diễn giải dữ liệu người dùng.
+Conversion bugs frequently happen when an application lacks clear text conventions. The number 1,234 can mean one thousand two hundred thirty-four or one point two three four depending on locale. Date 04/05/2026 can mean May 4 or April 5. Never rely on the JVM's default locale to interpret user input.
 
-Với số tiền, dùng BigDecimal thay cho float hoặc double khi cần tính toán chính xác. Formatter nên xác định rõ quy tắc dấu thập phân, dấu phân nhóm và số chữ số thập phân. Không chuyển tiền thành chuỗi đã định dạng rồi dùng chuỗi đó làm giá trị tính toán nội bộ.
+For monetary amounts, use BigDecimal instead of float or double whenever exact arithmetic is required. Formatters should explicitly govern decimal marks, grouping separators, and fractional digits. Never turn money into formatted strings and use those strings in internal calculations.
 
-Với ngày tháng, xác định loại dữ liệu trước khi chọn formatter:
+For dates and times, determine the semantic type before picking a formatter:
 
-- LocalDate cho ngày lịch không có thời điểm.
-- LocalDateTime cho ngày và giờ không gắn timezone cụ thể.
-- Instant cho một thời điểm tuyệt đối trên timeline.
-- ZonedDateTime hoặc OffsetDateTime khi cần thể hiện múi giờ hoặc độ lệch múi giờ.
+- LocalDate for calendar dates without a time of day.
+- LocalDateTime for date and time without a specific time zone.
+- Instant for an absolute point on the timeline.
+- ZonedDateTime or OffsetDateTime when time zone or UTC offset matters.
 
-Locale điều khiển cách đọc và hiển thị văn bản; timezone điều khiển cách diễn giải thời điểm. Hai khái niệm này không thay thế nhau.
+Locale controls how text is read and rendered; time zone controls how instants are interpreted. These two concepts do not replace each other.
 
-Giá trị rỗng cũng cần có quy tắc nhất quán. Một trường ngày tùy chọn có thể chuyển chuỗi rỗng thành null; một trường bắt buộc cần được validation báo thiếu. Đừng để converter tự thay giá trị rỗng bằng ngày hiện tại hoặc số 0 vì điều đó che giấu việc người dùng chưa nhập dữ liệu.
+Empty values also need consistent rules. An optional date field may convert empty strings to null; a required field should be flagged as missing by validation. Never let converters replace empty strings with today's date or 0, as that hides missing user input.
 
-## 8. Conversion error và validation error
+## 8. Conversion Errors and Validation Errors
 
-Khi parse thất bại, binding có thể tạo lỗi chuyển đổi cho trường tương ứng. Ví dụ người dùng nhập abc vào trường amount; hệ thống không thể chuyển thành BigDecimal. Đây là lỗi binding/conversion. Nếu người dùng nhập 0.00 và quy tắc nghiệp vụ yêu cầu số tiền lớn hơn 0, conversion thành công nhưng validation thất bại.
+When parsing fails, binding can record a conversion error for the corresponding field. For example, a user types abc into the amount field; the system cannot convert it into BigDecimal. That is a binding/conversion error. If the user enters 0.00 and business rules require an amount greater than 0, conversion succeeds while validation fails.
 
-| Tình huống | Lớp xử lý phù hợp | Kết quả mong muốn |
+| Scenario | Appropriate handling layer | Expected outcome |
 |---|---|---|
-| Ngày có định dạng không đọc được | Converter/Formatter hoặc binding error | Giữ ở view và hiển thị lỗi nhập ngày |
-| Trường tùy chọn để trống | Quy tắc xử lý empty/null của binder | Gán null nếu trường cho phép |
-| Số tiền âm | Validator hoặc service nghiệp vụ | Báo số tiền không hợp lệ |
-| Mã trạng thái không tồn tại trong enum | Converter | Báo lựa chọn không được hỗ trợ |
-| ID có định dạng đúng nhưng bản ghi không tồn tại | Service/repository | Báo không tìm thấy dữ liệu |
-| Người dùng không có quyền sửa bản ghi | Authorization/service | Từ chối thao tác theo chính sách bảo mật |
+| Unreadable date format | Converter/Formatter or binding error | Stay on view and display date input error |
+| Optional field left blank | Binder empty/null handling rule | Assign null if the field permits it |
+| Negative monetary amount | Validator or business service | Report invalid amount |
+| Status code missing from enum | Converter | Report unsupported selection |
+| Well-formed ID for non-existent record | Service/repository | Report data not found |
+| User lacks permission to edit record | Authorization/service | Deny operation per security policy |
 
-Không bắt mọi lỗi conversion rồi trả null. Làm vậy khiến dữ liệu sai trông giống dữ liệu bị bỏ trống và có thể làm flow chuyển tiếp với model không đúng. Hãy ném lỗi chuyển đổi phù hợp hoặc để binding framework ghi nhận lỗi, sau đó hiển thị message code có thể dịch.
+Never catch all conversion failures and return null. Doing so makes malformed input look like a blank field and can let the flow advance with a corrupt model. Throw proper conversion exceptions or let the binding framework record errors, then render localizable message codes.
 
-Validation nên chạy sau khi binding đã chuyển đổi các trường thành kiểu Java. Khi có lỗi, flow cần ở lại view state hoặc đi tới nhánh sửa dữ liệu theo thiết kế. Chỉ transition tới bước tiếp theo khi dữ liệu đã chuyển đổi và thỏa các quy tắc cần thiết.
+Validation should run after binding has converted fields to Java types. When errors occur, the flow should stay on the view state or follow a designated correction branch. Transition forward only once data has converted cleanly and passed required rules.
 
-## 9. So sánh trực tiếp cơ chế cũ và hiện hành
+## 9. Direct Comparison Between Legacy and Modern Mechanisms
 
-| Tiêu chí | PropertyEditor và CustomDateEditor | ConversionService và Formatter |
+| Criterion | PropertyEditor and CustomDateEditor | ConversionService and Formatter |
 |---|---|---|
-| Mô hình | Editor chuyển văn bản và đối tượng | Dịch vụ tra cứu converter/formatter theo kiểu |
-| API thường dùng | setAsText, getAsText | Converter, GenericConverter, Formatter |
-| Trạng thái | Editor có thể mutable và giữ trạng thái | Converter/Formatter nên được thiết kế stateless |
-| Locale | Thường phải tự cấu hình hoặc xử lý trong editor | Formatter nhận Locale trực tiếp |
-| Đăng ký | @InitBinder, registrar, binder initializer | FormatterRegistry, ConversionService bean |
-| Tái sử dụng | Có thể cần đăng ký editor tại nhiều binder | Có thể dùng chung ở nhiều thành phần được cấu hình |
-| Kiểm thử | Kiểm thử từng editor và binder | Kiểm thử converter/formatter và integration binding |
-| Tương thích cũ | Phù hợp mã nguồn dựa trên JavaBeans | Hỗ trợ cấu hình mới, vẫn có thể coexist với editor cũ |
+| Model | Editor converting text and objects | Service looking up converters/formatters by type |
+| Common APIs | setAsText, getAsText | Converter, GenericConverter, Formatter |
+| Statefulness | Editors may be mutable and stateful | Converters/Formatters should be designed stateless |
+| Locale | Often configured or handled manually inside editor | Formatter receives Locale directly |
+| Registration | @InitBinder, registrar, binder initializer | FormatterRegistry, ConversionService bean |
+| Reuse | May require registering editor across multiple binders | Easily shared across configured components |
+| Testing | Test individual editors and binders | Test converters/formatters and integration binding |
+| Legacy compatibility | Fits JavaBeans-based codebases | Supports modern config while coexisting with legacy editors |
 
-Không nên xem PropertyEditor là API đã bị loại bỏ hoàn toàn. Spring vẫn hỗ trợ editor trong binding để tương thích với ứng dụng cũ. Điểm khác biệt là ConversionService tạo một nơi đăng ký quy tắc chuyển đổi có kiểu, dễ quản lý và dễ chia sẻ hơn. Khi di chuyển, cần kiểm tra cả quy tắc parse, format, locale, giá trị rỗng và thông báo lỗi để tránh thay đổi hành vi.
+Do not treat PropertyEditor as completely obsolete. Spring still supports editors in binding for compatibility with legacy applications. The difference is that ConversionService centralizes typed conversion rules, making them easier to manage and share. During migration, review parsing, formatting, locale, empty-value handling, and error messages together to avoid unintended behavior shifts.
 
-## 10. Lộ trình chuyển đổi từ editor cũ
+## 10. Migration Roadmap from Legacy Editors
 
-Một cách chuyển đổi an toàn là thực hiện từng kiểu dữ liệu:
+A safe migration proceeds one data type at a time:
 
-1. Tìm các phương thức @InitBinder, PropertyEditorRegistrar, WebBindingInitializer và nơi đăng ký CustomDateEditor.
-2. Ghi lại kiểu nguồn, kiểu đích, thuộc tính áp dụng, pattern, locale, xử lý null và hành vi khi parse lỗi.
-3. Phân loại quy tắc: chuyển kiểu thuần túy dùng Converter; định dạng văn bản có locale dùng Formatter; trường hợp đặc biệt chỉ áp dụng một binder có thể tiếp tục dùng editor cục bộ trong giai đoạn chuyển tiếp.
-4. Viết converter hoặc formatter có thể tái sử dụng, không giữ trạng thái request và không gọi repository.
-5. Đăng ký conversion service cho Spring MVC và cấu hình flow builder services của Spring Web Flow.
-6. Chạy test với dữ liệu hợp lệ, rỗng, sai định dạng, locale khác nhau và giá trị biên.
-7. Chỉ bỏ editor cũ sau khi đã xác nhận mọi binder cần thiết dùng quy tắc mới.
+1. Locate all @InitBinder methods, PropertyEditorRegistrar, WebBindingInitializer, and CustomDateEditor registrations.
+2. Document source types, target types, applicable properties, patterns, locales, null handling, and parse-failure behavior.
+3. Classify rules: pure type conversions use Converter; locale-aware text formatting uses Formatter; special cases tied to a single binder can temporarily stay as local editors during transition.
+4. Write reusable converters or formatters that hold no request state and do not invoke repositories.
+5. Register the conversion service for Spring MVC and configure Spring Web Flow's flow builder services.
+6. Run tests covering valid inputs, blank inputs, invalid formats, multiple locales, and boundary values.
+7. Remove legacy editors only after confirming all required binders use the new rules.
 
-Không thay toàn bộ Date bằng LocalDate trong một lần nếu các phần khác của hệ thống vẫn phụ thuộc Date, timezone hoặc định dạng cũ. Có thể chuyển từng trường và giữ adapter tại ranh giới hệ thống để giảm rủi ro.
+Do not swap every Date for LocalDate in one sweep if other parts of the system still rely on Date, time zones, or legacy formats. Migrate field by field and keep boundary adapters to minimize risk.
 
-## 11. Kiểm thử conversion và form binding
+## 11. Testing Conversion and Form Binding
 
-Converter và Formatter nên được kiểm thử độc lập trước khi kiểm thử toàn bộ flow. Với Converter, kiểm tra đầu vào hợp lệ, khoảng trắng, chuỗi rỗng và giá trị không được hỗ trợ. Với Formatter, kiểm tra cả parse lẫn print theo nhiều locale.
+Converters and Formatters should be tested independently before testing the full flow. For Converters, test valid inputs, whitespace, empty strings, and unsupported values. For Formatters, test both parsing and printing across multiple locales.
 
-Ví dụ kiểm thử Formatter:
+Example Formatter test:
 
 ~~~java
 class LocalDateFormatterTests {
@@ -363,37 +363,37 @@ class LocalDateFormatterTests {
 }
 ~~~
 
-Pattern ngày ngắn phụ thuộc dữ liệu locale và JDK, vì vậy test nên chạy với locale được chỉ định rõ. Nếu ứng dụng yêu cầu pattern cố định, test cần dùng đúng pattern đó thay vì dựa vào FormatStyle.SHORT.
+Short date patterns depend on locale and JDK data, so tests should run with an explicit locale. If the application requires a fixed pattern, tests must assert that exact pattern instead of relying on FormatStyle.SHORT.
 
-Ở cấp Spring MVC, kiểm thử WebDataBinder hoặc MockMvc để xác minh request form thực sự dùng conversion service đã đăng ký. Ở cấp Spring Web Flow, khởi chạy flow execution, gửi event từ view state và xác minh:
+At the Spring MVC layer, test WebDataBinder or MockMvc to verify form requests actually use the registered conversion service. At the Spring Web Flow layer, launch a flow execution, submit events from a view state, and verify:
 
-- Giá trị chuỗi được bind thành đúng kiểu Java.
-- Formatter nhận đúng locale đang hoạt động.
-- Trường không bind không thể ghi đè thuộc tính nhạy cảm.
-- Lỗi conversion giữ người dùng ở bước có thể sửa dữ liệu.
-- Validation được thực hiện trên giá trị đã chuyển đổi.
-- Flow chỉ chuyển tới state tiếp theo khi dữ liệu hợp lệ.
-- Flow builder services đang tham chiếu conversion service dự kiến.
+- String values bind into the expected Java types.
+- Formatters receive the active locale.
+- Unbound fields cannot overwrite sensitive properties.
+- Conversion errors keep the user on a step where they can fix input.
+- Validation executes against converted values.
+- The flow transitions to the next state only when data is valid.
+- Flow builder services reference the intended conversion service.
 
-Một converter unit test thành công không chứng minh flow registry đã được cấu hình đúng. Cần ít nhất một integration test đi qua binder của flow để phát hiện trường hợp MVC dùng converter nhưng Web Flow chưa được wiring.
+A passing converter unit test does not prove the flow registry is configured properly. You need at least one integration test exercising the flow binder to catch cases where MVC uses the converter while Web Flow lacks wiring.
 
-## 12. Lỗi cấu hình thường gặp
+## 12. Common Configuration Pitfalls
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible cause | How to check |
 |---|---|---|
-| MVC bind được nhưng flow view không bind được | Flow builder services chưa dùng conversion service | Kiểm tra flow registry và flow-builder-services |
-| Ngày bị hiểu sai thứ tự | Dùng pattern cố định hoặc locale mặc định không đúng | Kiểm tra Locale và formatter |
-| Số tiền sai dấu thập phân | Quy tắc số của trình duyệt và server không thống nhất | Kiểm tra locale, decimal/grouping separator và BigDecimal |
-| Editor chạy ở controller nhưng không chạy trong flow | Editor được đăng ký cục bộ qua @InitBinder | Đăng ký quy tắc phù hợp cho flow builder services |
-| Chuỗi rỗng trở thành giá trị mặc định sai | Converter tự thay empty bằng 0 hoặc ngày hiện tại | Xác định rõ quy tắc null/empty |
-| Giá trị sai bị bỏ qua | Converter bắt lỗi và trả null | Để binding ghi nhận conversion error |
-| Hai màn hình chuyển đổi khác nhau | MVC và Web Flow dùng hai conversion service hoặc editor khác nhau | Kiểm tra wiring và integration test |
-| Test qua nhưng production lỗi | Khác locale, timezone, JDK hoặc cấu hình bean | Chỉ định môi trường test và kiểm tra cấu hình runtime |
+| MVC binds properly, but flow view fails binding | Flow builder services not wired to conversion service | Check flow registry and flow-builder-services |
+| Day/month interpreted in wrong order | Fixed pattern mismatch or wrong default locale | Inspect Locale and formatter rules |
+| Monetary decimal separator wrong | Browser and server numeric rules disagree | Inspect locale, decimal/grouping separators, and BigDecimal |
+| Editor runs in controller, not in flow | Editor registered locally via @InitBinder | Register matching rules for flow builder services |
+| Blank string turns into wrong default value | Converter substitutes 0 or today for empty input | Define explicit null/empty rules |
+| Invalid input silently ignored | Converter catches errors and returns null | Let binding record conversion errors |
+| Two screens convert differently | MVC and Web Flow use separate conversion services or editors | Inspect wiring and integration tests |
+| Tests pass but production fails | Different locale, time zone, JDK, or bean config | Specify test environments and verify runtime config |
 
-Khi debug, hãy xác định request đang được xử lý bởi Spring MVC binder hay binder của flow view. Sau đó kiểm tra conversion service thực tế mà binder sử dụng, editor cục bộ đã đăng ký, locale hiện hành và message code của lỗi. Điều này giúp tìm đúng lớp gây lỗi thay vì sửa formatter một cách phỏng đoán.
+When debugging, determine whether the request is handled by Spring MVC's binder or a flow view's binder. Then inspect the actual conversion service used by that binder, locally registered editors, the active locale, and error message codes. This pinpoints the failing layer instead of guessing at formatter changes.
 
-## Kết luận
+## Conclusion
 
-PropertyEditor và CustomDateEditor là cơ chế quen thuộc trong ứng dụng Spring cũ, thường được đăng ký theo binder hoặc thuộc tính. ConversionService cùng Converter và Formatter là cách tổ chức hiện hành rõ ràng hơn cho quy tắc chuyển đổi có kiểu và định dạng theo locale. Spring vẫn hỗ trợ editor để tương thích, vì vậy quá trình nâng cấp cần dựa trên hành vi thực tế của từng trường.
+PropertyEditor and CustomDateEditor are familiar mechanisms in older Spring applications, usually registered per binder or property. ConversionService together with Converter and Formatter offers a cleaner modern organization for typed conversions and locale-aware formatting. Spring still supports editors for compatibility, so upgrades should follow each field's observed behavior.
 
-Với Spring Web Flow, hãy cấu hình conversion service cho flow builder services và bảo đảm nó nhất quán với quy tắc mà Spring MVC sử dụng. Kiểm thử cả parse, print, locale, giá trị rỗng, lỗi binding và transition sau validation. Khi conversion được tổ chức đúng, dữ liệu đi qua các state có kiểu rõ ràng, view hiển thị nhất quán và người dùng nhận được lỗi có thể sửa ngay tại bước nhập liệu.
+With Spring Web Flow, configure the conversion service on flow builder services and keep it consistent with the rules used by Spring MVC. Test parsing, printing, locales, empty values, binding errors, and post-validation transitions. When conversion is structured properly, strongly typed data flows across states, views render consistently, and users receive actionable error messages right at the input step.

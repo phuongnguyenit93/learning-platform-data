@@ -1,42 +1,42 @@
-# Phân biệt trường của yêu cầu, phản hồi, biểu diễn và điều khiển truyền
+# Distinguishing Request, Response, Representation, and Transport-Control Fields
 
-Một cuộc trao đổi HTTP không chỉ có URL, method, status code và body. **Các trường HTTP (HTTP header fields)** cung cấp thông tin để client, server và các thành phần trung gian hiểu *đang yêu cầu gì*, *kết quả ra sao*, *nội dung được biểu diễn thế nào* và *thông điệp được truyền hoặc xử lý ra sao*. Khi đọc traffic, một lỗi phổ biến là cố gán mỗi trường vào đúng một nhóm “request”, “response”, “representation” hoặc “transport”. Thực tế, các nhãn này mô tả **những khía cạnh khác nhau và có thể giao nhau**.
+An HTTP exchange consists of more than just URL, method, status code, and body. **HTTP header fields** provide information so clients, servers, and intermediaries understand *what is being requested*, *what the outcome is*, *how the content is represented*, and *how the message is transmitted or processed*. When reading traffic, a common mistake is trying to force each field into exactly one bucket: “request”, “response”, “representation”, or “transport”. In practice, these labels describe **different aspects that can overlap**.
 
-Bài thuộc chương **Trường HTTP** của mô-đun **INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS**, nơi người học tìm hiểu toàn bộ hành trình request–response qua URL, method, status code, header, body, phiên bản HTTP và kết nối. Mục tiêu của bài là phân loại các trường **theo chiều thông điệp và theo chức năng**, để giải thích đúng content negotiation, cache, redirect, xác thực và những lỗi truyền tải xảy ra giữa client–server.
+This lesson belongs to the **HTTP Headers** chapter of the **INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS** module, where learners explore the entire request–response journey across URLs, methods, status codes, headers, bodies, HTTP versions, and connections. The goal is to classify fields **by message direction and by function**, so you can accurately explain content negotiation, caching, redirects, authentication, and transport errors occurring between client and server.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Nhận diện field chủ yếu của request, field chủ yếu của response và field có thể xuất hiện ở cả hai.
-- Phân biệt **metadata của biểu diễn** với **chỉ thị xử lý**, **thông tin định tuyến** và **cơ chế đóng khung/truyền tải**.
-- Giải thích cùng một field có thể mang vai trò khác nhau theo method, status và chiều truyền.
-- Đọc được các ví dụ `Accept`/`Content-Type`, `ETag`/`If-None-Match`, `Location`, `Cache-Control`, `Content-Length`/`Transfer-Encoding` và `Connection`.
-- Hiểu điểm khác nhau giữa HTTP/1.1 và HTTP/2–HTTP/3 khi xử lý các trường có liên quan tới kết nối.
+- Identify fields primarily used in requests, fields primarily used in responses, and fields that can appear in both.
+- Distinguish **representation metadata** from **processing directives**, **routing information**, and **framing/transport mechanisms**.
+- Explain how the same field can carry different roles depending on method, status, and transmission direction.
+- Read examples involving `Accept`/`Content-Type`, `ETag`/`If-None-Match`, `Location`, `Cache-Control`, `Content-Length`/`Transfer-Encoding`, and `Connection`.
+- Understand differences between HTTP/1.1 and HTTP/2–HTTP/3 when handling connection-related fields.
 
-## 1. Hai trục phân loại: chiều thông điệp và mục đích của trường
+## 1. Two Classification Axes: Message Direction and Field Purpose
 
-Hãy đặt hai câu hỏi độc lập cho mỗi field:
+Ask two independent questions for each field:
 
-1. **Nằm ở đâu, do bên nào gửi?** Trong *request* client → server, trong *response* server → client, hay có thể trong cả hai?
-2. **Mang ý nghĩa gì?** Mô tả biểu diễn được gửi/được chọn; diễn đạt mong muốn, điều kiện, quyền truy cập, cache và redirect; hay điều khiển việc đóng khung hoặc kết nối hiện tại?
+1. **Where does it sit, and who sends it?** In a client → server *request*, in a server → client *response*, or potentially in both?
+2. **What does it mean?** Does it describe the representation sent/selected; express preferences, conditions, access rights, caching, and redirects; or control framing or the current connection?
 
-Một bảng tổng quan:
+An overview table:
 
-| Chức năng chính | Field thường thấy trong request | Field thường thấy trong response | Điểm cần nhớ |
+| Primary Function | Common Request Fields | Common Response Fields | Key Point to Remember |
 |---|---|---|---|
-| **Đích và ngữ cảnh** | `Host` (HTTP/1.1), `Origin`, `Referer` | `Location` (điều hướng/chỉ tài nguyên), `Server` | Đích của request khác đích mà response đề xuất |
-| **Thương lượng nội dung** | `Accept`, `Accept-Language`, `Accept-Encoding` | `Vary` | Một bên nêu khả năng/ưu tiên; bên kia chọn biến thể |
-| **Mô tả biểu diễn** | `Content-Type`, `Content-Encoding`, `Content-Language` | Các trường `Content-*` tương ứng, `Content-Location` | Cùng tên có thể mô tả content ở cả hai chiều |
-| **Điều kiện và validator** | `If-None-Match`, `If-Modified-Since`, `If-Match` | `ETag`, `Last-Modified` | Yêu cầu có điều kiện đi cùng metadata của biểu diễn |
-| **Xác thực/phiên** | `Authorization`, `Cookie` | `WWW-Authenticate`, `Set-Cookie` | Một chiều gửi thông tin hiện có, chiều kia thử thách/cập nhật |
-| **Cache và chính sách tái sử dụng** | `Cache-Control` | `Cache-Control`, `Vary`, `Age` | Cùng field name có thể có tác dụng khác tùy phía gửi |
-| **Độ dài và điều khiển truyền** | `Content-Length`, `Expect`, `TE` | `Content-Length`, `Transfer-Encoding` (HTTP/1.1), `Retry-After` | Không phải mọi “điều khiển” đều là hop-by-hop |
-| **Quản lý một kết nối HTTP/1.1** | `Connection`, `Upgrade` | `Connection`, `Upgrade` | Có ý nghĩa với từng chặng kết nối; quy tắc khác ở HTTP/2/3 |
+| **Target and context** | `Host` (HTTP/1.1), `Origin`, `Referer` | `Location` (redirection/resource pointer), `Server` | Request target differs from the target a response suggests |
+| **Content negotiation** | `Accept`, `Accept-Language`, `Accept-Encoding` | `Vary` | One side states capabilities/preferences; the other chooses a variant |
+| **Representation description** | `Content-Type`, `Content-Encoding`, `Content-Language` | Corresponding `Content-*` fields, `Content-Location` | Same name can describe content in either direction |
+| **Conditions and validators** | `If-None-Match`, `If-Modified-Since`, `If-Match` | `ETag`, `Last-Modified` | Conditional requests pair with representation metadata |
+| **Authentication/sessions** | `Authorization`, `Cookie` | `WWW-Authenticate`, `Set-Cookie` | One direction sends existing credentials; the other challenges/updates |
+| **Caching and reuse policy** | `Cache-Control` | `Cache-Control`, `Vary`, `Age` | Same field name can have different effects depending on sender |
+| **Length and transfer control** | `Content-Length`, `Expect`, `TE` | `Content-Length`, `Transfer-Encoding` (HTTP/1.1), `Retry-After` | Not all “control” fields are hop-by-hop |
+| **Managing an HTTP/1.1 connection** | `Connection`, `Upgrade` | `Connection`, `Upgrade` | Meaningful per connection hop; rules differ in HTTP/2/3 |
 
-Các ví dụ trên là **trường thường gặp**, không phải danh sách đầy đủ hay lời khẳng định trường nào cũng bắt buộc. Một số trường (như `Content-Type` và `Cache-Control`) đồng thời nằm ở cột request **và** response. Một số nhóm được đặt theo chức năng, chẳng hạn `ETag` là **validator của biểu diễn đã chọn**, không phải một “field transport”.
+The examples above are **common fields**, not an exhaustive list or a claim that every field is mandatory. Some fields (such as `Content-Type` and `Cache-Control`) appear in both the request **and** response columns. Some groups are organized by function—for example, `ETag` is a **validator of the selected representation**, not a “transport field”.
 
-### 1.1. Nhìn một thông điệp hoàn chỉnh
+### 1.1. Looking at a Complete Message Exchange
 
-Một request HTTP/1.1:
+An HTTP/1.1 request:
 
 ~~~http
 POST /orders HTTP/1.1
@@ -49,7 +49,7 @@ Authorization: Bearer REDACTED_TOKEN
 {"id":7}
 ~~~
 
-Response giả định:
+Hypothetical response:
 
 ~~~http
 HTTP/1.1 201 Created
@@ -61,13 +61,13 @@ Cache-Control: no-store
 {"id":7}
 ~~~
 
-Trong request, `Accept` mô tả **response mong muốn**, còn `Content-Type` mô tả **request body đang gửi**. Trong response, `Content-Type` mô tả **response body thực tế**; `Location` nêu URI tài nguyên được tạo và `Cache-Control` nói về cách lưu trữ/tái sử dụng. Hai thông điệp có body JSON `{"id":7}` dài **8 byte ASCII**, nên `Content-Length: 8` phù hợp ở cả hai phía trong ví dụ.
+In the request, `Accept` describes the **desired response**, whereas `Content-Type` describes the **outgoing request body**. In the response, `Content-Type` describes the **actual response body**; `Location` gives the URI of the created resource, and `Cache-Control` governs storage/reuse. Both messages have the JSON body `{"id":7}` of **8 ASCII bytes**, so `Content-Length: 8` matches on both sides in the example.
 
-## 2. Trường gắn với request: client yêu cầu, đề xuất, cung cấp điều kiện
+## 2. Request-Bound Fields: Client Requests, Preferences, and Conditions
 
-**Request fields** diễn đạt thông tin mà server cần hoặc có thể dùng để xử lý request. Không phải request field nào cũng mô tả request body; nhiều field nói về đích, mong muốn đối với response hoặc điều kiện xử lý.
+**Request fields** convey information that the server needs or can use to process a request. Not every request field describes the request body; many describe the target, preferences for the response, or processing conditions.
 
-### 2.1. Xác định đích và nguồn ngữ cảnh
+### 2.1. Identifying Target and Context Source
 
 ~~~http
 GET /products?limit=10 HTTP/1.1
@@ -77,13 +77,13 @@ Referer: https://app.example/catalog
 
 ~~~
 
-- **`Host`** (HTTP/1.1) nêu authority được nhắm tới, giúp server lựa chọn virtual host. Request HTTP/1.1 hợp lệ phải có đúng một dòng `Host`; nhiều dòng `Host` hoặc giá trị không hợp lệ khiến server phải từ chối bằng `400 Bad Request`.
-- **`Origin`** mô tả origin phát sinh request trong những ngữ cảnh như CORS. Nó **không** quyết định URI đích thay cho `Host` hoặc request target.
-- **`Referer`** có thể mang URI của trang giới thiệu request, phụ thuộc chính sách referrer và ngữ cảnh client. Nó không phải chứng cứ đáng tin về danh tính người dùng.
+- **`Host`** (HTTP/1.1) specifies the target authority, helping the server choose a virtual host. A valid HTTP/1.1 request must have exactly one `Host` line; multiple `Host` lines or invalid values require the server to reject with `400 Bad Request`.
+- **`Origin`** describes the origin that initiated the request in contexts such as CORS. It does **not** determine the target URI in place of `Host` or the request target.
+- **`Referer`** may carry the URI of the referring page, depending on referrer policy and client context. It is not trustworthy proof of user identity.
 
-URL/target và method vẫn là thành phần độc lập của request. Đừng coi `Host` là bản thay thế toàn bộ URL, hoặc coi `Origin` là nơi server phải định tuyến request.
+The URL/target and method remain independent parts of the request. Do not treat `Host` as a replacement for the entire URL, or treat `Origin` as where the server must route the request.
 
-### 2.2. Khả năng và ưu tiên nhận response
+### 2.2. Response Reception Capabilities and Preferences
 
 ~~~http
 GET /guides/42 HTTP/1.1
@@ -94,15 +94,15 @@ Accept-Encoding: gzip, br
 
 ~~~
 
-| Field | Client nói gì? | Server có thể phản hồi ra sao? |
+| Field | What Is the Client Saying? | How Might the Server Respond? |
 |---|---|---|
-| `Accept` | Các media type client chấp nhận hoặc ưu tiên | Chọn `Content-Type` phù hợp, hoặc có thể trả `406 Not Acceptable` |
-| `Accept-Language` | Ngôn ngữ/ưu tiên ngôn ngữ | Chọn `Content-Language` và cân nhắc `Vary` |
-| `Accept-Encoding` | Các content coding client chấp nhận | Gửi `Content-Encoding: gzip` chẳng hạn, hoặc content không mã hóa theo quy tắc |
+| `Accept` | Media types the client accepts or prefers | Select an appropriate `Content-Type`, or possibly return `406 Not Acceptable` |
+| `Accept-Language` | Languages/language preferences | Select `Content-Language` and consider `Vary` |
+| `Accept-Encoding` | Content codings the client accepts | Send `Content-Encoding: gzip`, for instance, or unencoded content per rules |
 
-Các field `Accept*` nói về **điều client mong nhận ở response**. Chúng không mô tả kiểu dữ liệu mà client đang gửi. Field `Content-Type` của *request* mới thể hiện media type của request content.
+The `Accept*` fields speak about **what the client wants to receive in the response**. They do not describe the data type the client is sending. The *request's* `Content-Type` field indicates the media type of the request content.
 
-### 2.3. Xác thực, cookie và điều kiện request
+### 2.3. Authentication, Cookies, and Request Conditions
 
 ~~~http
 GET /private/report HTTP/1.1
@@ -113,23 +113,23 @@ If-None-Match: "report-v6"
 
 ~~~
 
-**`Authorization`** mang credentials cho server đích; **`Cookie`** mang cookie thuộc phạm vi request. **`If-None-Match`** đặt điều kiện theo entity tag: ví dụ client có sẵn biểu diễn `"report-v6"` và muốn kiểm tra có cần tải lại không. Các field này không được coi là “representation body”, dù có thể quyết định server có trả representation hay không.
+**`Authorization`** carries credentials for the target server; **`Cookie`** carries cookies within the request's scope. **`If-None-Match`** sets a condition by entity tag: for instance, the client already has representation `"report-v6"` and wants to check whether it needs to download it again. These fields are not treated as the “representation body”, even though they can decide whether the server returns a representation.
 
-Với request `GET` và điều kiện `If-None-Match` phù hợp, server có thể trả `304 Not Modified` thay vì gửi lại body. Với các method khác, điều kiện không thỏa có thể dẫn đến `412 Precondition Failed` theo quy tắc HTTP. Giá trị của `Authorization` và `Cookie` có thể nhạy cảm; hãy che chúng trong log.
+With a `GET` request and a matching `If-None-Match` condition, the server may return `304 Not Modified` instead of resending the body. With other methods, an unmet condition can result in `412 Precondition Failed` per HTTP rules. `Authorization` and `Cookie` values can be sensitive; mask them in logs.
 
-### 2.4. Điều khiển xử lý request
+### 2.4. Request Processing Control
 
-- **`Range`**: client đề nghị lấy một phần biểu diễn. Khi server chấp nhận range request, response thường mang `206 Partial Content` và metadata như `Content-Range`.
-- **`Expect: 100-continue`**: client có thể yêu cầu server cho biết tín hiệu tiếp tục trước khi gửi content của request; phản hồi tạm `100 Continue` không phải kết quả cuối cùng.
-- **`Cache-Control` trong request**: client nêu các ràng buộc liên quan đến cache, ví dụ `no-cache` đề nghị không sử dụng response đã lưu mà chưa xác thực lại.
+- **`Range`**: the client asks to retrieve part of a representation. When the server honors a range request, the response typically carries `206 Partial Content` and metadata such as `Content-Range`.
+- **`Expect: 100-continue`**: the client may ask the server for a continuation signal before sending the request content; an interim `100 Continue` response is not the final outcome.
+- **`Cache-Control` in a request**: the client states cache constraints, such as `no-cache` asking not to use a stored response without revalidating.
 
-Đây là những **chỉ dẫn xử lý**, không phải tất cả đều “điều khiển kết nối” theo nghĩa hop-by-hop.
+These are **processing instructions**, not all of them “connection controls” in the hop-by-hop sense.
 
-## 3. Trường gắn với response: kết quả, hướng dẫn bước tiếp theo
+## 3. Response-Bound Fields: Outcome and Next-Step Guidance
 
-Response có **status code** cho biết kết quả ở cấp giao thức, còn các trường bổ sung chi tiết: body là gì, request có cần xác thực lại không, tài nguyên chuyển đi đâu, khi nào nên thử lại.
+A response has a **status code** indicating the protocol-level outcome, while fields supply details: what the body is, whether the request needs re-authentication, where the resource moved, or when to retry.
 
-### 3.1. Redirect và tài nguyên vừa tạo
+### 3.1. Redirects and Newly Created Resources
 
 ~~~http
 HTTP/1.1 307 Temporary Redirect
@@ -138,9 +138,9 @@ Content-Length: 0
 
 ~~~
 
-`Location` đi cùng status redirect cho biết URI tham chiếu của đích mới. `307` và `308` giữ method khi tự động chuyển tiếp theo ngữ nghĩa redirect; một số status redirect khác có lịch sử hành vi đổi method của client, vì vậy phải đọc **status code**, không chỉ nhìn `Location`.
+`Location` paired with a redirect status gives the URI reference of the new target. `307` and `308` preserve the method when automatically redirecting per redirect semantics; certain other redirect statuses have historical client behavior that changes the method, so you must read the **status code**, not just look at `Location`.
 
-Response dưới đây cũng có `Location` nhưng **không phải redirect**:
+The response below also has `Location` yet is **not a redirect**:
 
 ~~~http
 HTTP/1.1 201 Created
@@ -149,9 +149,9 @@ Content-Length: 0
 
 ~~~
 
-Ở đây `201` báo tạo tài nguyên thành công, `Location` nhận diện tài nguyên mới. Một trường có thể có ý nghĩa khác khi **status** thay đổi.
+Here `201` reports successful resource creation, and `Location` identifies the new resource. A field can carry a different meaning when the **status** changes.
 
-### 3.2. Thử thách xác thực và cookie
+### 3.2. Authentication Challenges and Cookies
 
 ~~~http
 HTTP/1.1 401 Unauthorized
@@ -160,51 +160,51 @@ Content-Length: 0
 
 ~~~
 
-**`WWW-Authenticate`** mô tả cơ chế/thử thách xác thực dành cho client. Nó đóng vai trò bổ sung cho `Authorization` trong request, nhưng hai tên field **không đồng nhất** và không thể thay thế nhau.
+**`WWW-Authenticate`** describes the authentication scheme/challenge intended for the client. It complements `Authorization` in requests, yet the two field names are **not identical** and cannot substitute for each other.
 
-Server có thể thiết lập phiên bằng:
+The server can establish a session using:
 
 ~~~http
 Set-Cookie: session=REDACTED; Secure; HttpOnly; SameSite=Lax; Path=/
 ~~~
 
-`Set-Cookie` là response field; client sau đó có thể gửi `Cookie` ở các request phù hợp với phạm vi cookie. Hai field có ngữ nghĩa và cú pháp khác nhau; không gộp các dòng `Set-Cookie` bằng dấu phẩy như một danh sách thông thường.
+`Set-Cookie` is a response field; the client may subsequently send `Cookie` in requests matching the cookie's scope. The two fields differ in semantics and syntax; do not combine `Set-Cookie` lines with commas like an ordinary list.
 
-### 3.3. Chính sách và thông tin phục vụ các request sau
+### 3.3. Policies and Information for Subsequent Requests
 
-| Field response | Ý nghĩa thường gặp |
+| Response Field | Typical Meaning |
 |---|---|
-| `Date` | Thời điểm thông điệp được tạo theo cú pháp ngày HTTP |
-| `Server` | Thông tin về phần mềm origin server (nếu server chọn cung cấp) |
-| `Retry-After` | Gợi ý thời gian nên gửi lại sau `503`, `429` hoặc một số redirect |
-| `Vary` | Những request field đã ảnh hưởng tới lựa chọn response, rất quan trọng đối với cache |
-| `ETag`, `Last-Modified` | Validator/metadata giúp client tạo request có điều kiện |
-| `Age` | Độ tuổi ước tính của response trong hệ thống cache, thường do cache trung gian cung cấp |
-| `Cache-Control` | Chính sách lưu trữ, độ tươi và điều kiện tái sử dụng response |
+| `Date` | Time the message was generated in HTTP-date syntax |
+| `Server` | Information about the origin server software (if the server chooses to provide it) |
+| `Retry-After` | Suggested wait time before retrying after `503`, `429`, or certain redirects |
+| `Vary` | Request fields that influenced response selection, critical for caches |
+| `ETag`, `Last-Modified` | Validators/metadata helping clients issue conditional requests |
+| `Age` | Estimated age of the response in a caching system, typically provided by intermediary caches |
+| `Cache-Control` | Storage, freshness, and reuse conditions for the response |
 
-`Retry-After` điều khiển *hành vi thử lại của client*; nó không mô tả cách kết nối TCP được đóng. `Date` là metadata của thông điệp, không phải nội dung JSON hay HTML trong body.
+`Retry-After` guides *client retry behavior*; it does not describe how the TCP connection is closed. `Date` is message metadata, not JSON or HTML content inside the body.
 
-## 4. Trường mô tả biểu diễn: xuất hiện ở cả hai chiều
+## 4. Representation-Describing Fields: Appearing in Both Directions
 
-Một **representation (biểu diễn)** là thông tin về trạng thái tài nguyên tại một thời điểm, thể hiện qua content cùng metadata liên quan. Khi client gửi JSON để tạo tài nguyên, nó gửi một biểu diễn trong request. Khi server trả HTML hoặc JSON, nó gửi một biểu diễn trong response. Vì vậy, những field mô tả biểu diễn **không chỉ thuộc response**.
+A **representation** is information reflecting a resource's state at a point in time, expressed through content together with associated metadata. When a client sends JSON to create a resource, it sends a representation in the request. When a server returns HTML or JSON, it sends a representation in the response. Therefore, representation-describing fields **do not belong solely to responses**.
 
-### 4.1. Những trường metadata thường dùng
+### 4.1. Common Metadata Fields
 
-| Field | Diễn giải | Ví dụ |
+| Field | Interpretation | Example |
 |---|---|---|
-| `Content-Type` | Media type của biểu diễn, có thể có tham số như charset | `application/json`, `text/html; charset=utf-8` |
-| `Content-Encoding` | Các content coding áp dụng lên biểu diễn | `gzip`, `br` |
-| `Content-Language` | Ngôn ngữ dự kiến của biểu diễn | `vi`, `en-US` |
-| `Content-Location` | URI tham chiếu liên quan đến biểu diễn đang gửi | `/articles/7?lang=vi` |
-| `ETag` | Validator của biểu diễn được chọn, thường dùng trong response | `"article-v7"` |
-| `Last-Modified` | Thời điểm biểu diễn được sửa lần cuối theo hiểu biết của origin | `Sun, 29 Nov 2026 09:00:00 GMT` |
-| `Content-Range` | Phạm vi byte được mô tả trong partial response theo ngữ cảnh | `bytes 0-99/1000` |
+| `Content-Type` | Media type of the representation, optionally with parameters like charset | `application/json`, `text/html; charset=utf-8` |
+| `Content-Encoding` | Content codings applied to the representation | `gzip`, `br` |
+| `Content-Language` | Intended audience language of the representation | `vi`, `en-US` |
+| `Content-Location` | URI reference associated with the transmitted representation | `/articles/7?lang=vi` |
+| `ETag` | Validator for the selected representation, commonly used in responses | `"article-v7"` |
+| `Last-Modified` | Time the representation was last modified as known by the origin | `Sun, 29 Nov 2026 09:00:00 GMT` |
+| `Content-Range` | Byte range described in a partial response per context | `bytes 0-99/1000` |
 
-Các field `Content-Type`, `Content-Encoding`, `Content-Language` và `Content-Location` là những ví dụ **representation metadata** theo HTTP Semantics. `ETag` và `Last-Modified` là **validator fields** liên quan đến biểu diễn; `Content-Range` mô tả phạm vi nội dung trong một số response, điển hình `206`. Không đánh đồng tất cả với một loại field duy nhất.
+`Content-Type`, `Content-Encoding`, `Content-Language`, and `Content-Location` are examples of **representation metadata** under HTTP Semantics. `ETag` and `Last-Modified` are **validator fields** associated with a representation; `Content-Range` describes the content range in certain responses, typically `206`. Do not lump them all into a single field category.
 
-### 4.2. `Content-Type` ở request và response
+### 4.2. `Content-Type` in Requests and Responses
 
-Ví dụ client gửi CSV để server nhập dữ liệu:
+Example of a client sending CSV for server import:
 
 ~~~http
 POST /imports HTTP/1.1
@@ -216,9 +216,9 @@ Content-Length: 7
 id,name
 ~~~
 
-Đoạn trên minh họa body là đúng 7 byte ASCII `id,name`, **không tính ký tự xuống dòng hiển thị khi trình bày Markdown**. Nếu thực sự gửi dấu kết thúc dòng trong tệp CSV, `Content-Length` phải cộng đủ số byte đó. Không lấy `7` làm độ dài cố định của mọi tệp CSV; phải đo byte của body thực gửi.
+The snippet above illustrates a body of exactly 7 ASCII bytes `id,name`, **excluding any trailing newline shown for Markdown formatting**. If a real CSV file sends a line terminator, `Content-Length` must include those bytes as well. Do not treat `7` as a fixed length for all CSV files; measure the bytes of the actual outgoing body.
 
-Nếu server trả thông tin kết quả dạng JSON:
+If the server returns a JSON result:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -228,9 +228,9 @@ Content-Length: 11
 {"ok":true}
 ~~~
 
-`Content-Type: text/csv` ở request nói về **content được upload**. `Content-Type: application/json` ở response nói về **content server trả về**. Trong cả hai trường hợp, cùng một field name mang **cùng chức năng mô tả media type**, nhưng nó áp dụng cho **thông điệp hiện tại**.
+`Content-Type: text/csv` in the request describes the **uploaded content**. `Content-Type: application/json` in the response describes the **content returned by the server**. In both cases, the same field name serves the **same media-type description function**, applied to the **current message**.
 
-### 4.3. `Content-Encoding` không thay `Content-Type`
+### 4.3. `Content-Encoding` Does Not Replace `Content-Type`
 
 ~~~http
 HTTP/1.1 200 OK
@@ -239,13 +239,13 @@ Content-Encoding: gzip
 Vary: Accept-Encoding
 ~~~
 
-Ví dụ chỉ thể hiện **các field response**, chưa bao gồm content và cơ chế xác định ranh giới thông điệp. Nó có nghĩa: biểu diễn thuộc loại JSON, nhưng các byte content được mã hóa bằng gzip. Client cần giải mã gzip trước khi diễn giải JSON.
+The example shows **only response fields**, without content or message boundary mechanisms. It means: the representation is JSON, but the content bytes are encoded with gzip. The client must decode gzip before interpreting JSON.
 
-`Content-Encoding` mô tả **content coding của biểu diễn**; `Content-Type` mô tả **media type**. Chúng không mâu thuẫn nhau. `Vary: Accept-Encoding` báo cho cache rằng lựa chọn biến thể nén có thể phụ thuộc request field `Accept-Encoding`.
+`Content-Encoding` describes the **representation's content coding**; `Content-Type` describes its **media type**. They do not conflict. `Vary: Accept-Encoding` informs caches that compressed variant selection may depend on the `Accept-Encoding` request field.
 
-### 4.4. Không có body vẫn có thể có metadata biểu diễn
+### 4.4. Representation Metadata Can Exist Without a Body
 
-Không phải cứ có `Content-Type`, `ETag` hoặc `Content-Length` là response có content:
+Seeing `Content-Type`, `ETag`, or `Content-Length` does not guarantee the response has content:
 
 ~~~http
 HTTP/1.1 304 Not Modified
@@ -255,18 +255,18 @@ Vary: Accept-Language
 
 ~~~
 
-Response `304` **không chứa message content**. Những field trên giúp cập nhật thông tin cho biểu diễn đã được lưu. Response của request `HEAD` cũng không mang response body dù có thể có metadata tương ứng với `GET`.
+A `304` response **contains no message content**. Those fields help update information for an already stored representation. Responses to `HEAD` requests also carry no response body even though they may carry metadata matching `GET`.
 
-`204 No Content` không mang content; `Content-Length` bị cấm trong response `204`. Phải đọc **method và status** trước khi quyết định xử lý body, thay vì suy luận từ sự hiện diện của một field.
+`204 No Content` carries no content; `Content-Length` is forbidden in a `204` response. Read **method and status** before deciding how to process a body, rather than inferring from the presence of a field.
 
-### 4.5. `Content-Location` khác `Location`
+### 4.5. `Content-Location` Differs from `Location`
 
-Hai trường đều có liên quan URI nhưng ngữ nghĩa khác:
+Both fields involve URIs, yet their semantics differ:
 
-- `Location` chủ yếu hướng dẫn **đích redirect** hoặc nhận diện **tài nguyên vừa tạo** theo status.
-- `Content-Location` nêu tham chiếu URI có liên quan đến **biểu diễn được bao trong thông điệp**, theo điều kiện ngữ nghĩa của HTTP.
+- `Location` primarily indicates a **redirect target** or identifies a **newly created resource** depending on status.
+- `Content-Location` provides a URI reference associated with the **representation enclosed in the message**, subject to HTTP semantic conditions.
 
-Ví dụ:
+Example:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -275,18 +275,18 @@ Content-Language: vi
 Content-Location: /guides/7?lang=vi
 ~~~
 
-Đây là những field mô tả một biểu diễn tiếng Việt; không vì thấy `Content-Location` mà tự chuyển hướng client như khi nhận một response redirect có `Location`.
+These fields describe a Vietnamese representation; do not automatically redirect the client upon seeing `Content-Location` as if receiving a redirect response with `Location`.
 
-## 5. Điều khiển truyền tải: đóng khung thông điệp và quản lý kết nối
+## 5. Transport Control: Message Framing and Connection Management
 
-**Điều khiển truyền** có thể nói đến hai lớp dễ nhầm:
+**Transport control** can refer to two easily confused layers:
 
-- **Đóng khung thông điệp HTTP (message framing):** bên nhận biết content bắt đầu/kết thúc ở đâu và bao nhiêu byte thuộc thông điệp hiện tại.
-- **Quản lý một chặng kết nối (connection management):** hai đầu của một kết nối HTTP/1.1 xử lý, duy trì hoặc nâng cấp kết nối như thế nào.
+- **HTTP message framing:** how the recipient knows where content starts/ends and how many bytes belong to the current message.
+- **Connection management on a single hop:** how the two ends of an HTTP/1.1 connection handle, maintain, or upgrade the connection.
 
-Những chỉ thị ở tầng ứng dụng như `Cache-Control` và `Retry-After` cũng *điều khiển hành vi*, nhưng không phải vì thế chúng trở thành các **hop-by-hop connection fields**.
+Application-level directives such as `Cache-Control` and `Retry-After` also *control behavior*, yet that does not make them **hop-by-hop connection fields**.
 
-### 5.1. `Content-Length`: số byte, không phải “loại nội dung”
+### 5.1. `Content-Length`: Byte Count, Not “Content Type”
 
 ~~~http
 HTTP/1.1 200 OK
@@ -296,13 +296,13 @@ Content-Length: 5
 hello
 ~~~
 
-Trong HTTP/1.1 response trên, `Content-Length: 5` phù hợp với 5 byte ASCII của `hello`. Khi content được mã hóa bằng gzip, `Content-Length` (nếu được gửi hợp lệ để xác định độ dài content) tính theo **số byte đã mã hóa**, không phải độ dài chuỗi sau khi giải nén.
+In the HTTP/1.1 response above, `Content-Length: 5` matches the 5 ASCII bytes of `hello`. When content is encoded with gzip, `Content-Length` (when validly sent to determine content length) measures the **number of encoded bytes**, not the uncompressed string length.
 
-Đây là trường về kích thước content/message framing; **không** phải representation metadata cho biết data là JSON hay XML. Sự xuất hiện và cách hiểu `Content-Length` phụ thuộc method/status; ví dụ response `HEAD` không mang content nhưng có thể báo độ dài của content mà `GET` tương ứng sẽ gửi.
+This is a content-size/message-framing field; **not** representation metadata stating whether data is JSON or XML. Whether `Content-Length` appears and how it is interpreted depends on method/status; for example, a `HEAD` response carries no content yet may report the length of content that a corresponding `GET` would send.
 
-### 5.2. `Transfer-Encoding`: cơ chế truyền HTTP/1.1
+### 5.2. `Transfer-Encoding`: An HTTP/1.1 Transfer Mechanism
 
-HTTP/1.1 có thể dùng transfer coding `chunked` để xác định ranh giới content khi chưa biết trước tổng số byte:
+HTTP/1.1 can use `chunked` transfer coding to delimit content when the total byte count is not known in advance:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -315,19 +315,19 @@ hello
 
 ~~~
 
-Về ý tưởng, sau vùng header là một chunk dài 5 byte, dữ liệu `hello`, rồi chunk độ dài 0 đánh dấu kết thúc các chunk; các dòng trên được phân cách theo quy tắc CRLF của HTTP/1.1. Đây là **minh họa dạng văn bản** của chunked encoding. Content logic là `hello`, không bao gồm các dòng kích thước chunk.
+Conceptually, after the header section comes a 5-byte chunk, the data `hello`, and then a 0-length chunk marking the end of chunks; those lines are separated following HTTP/1.1 CRLF rules. This is a **textual illustration** of chunked encoding. The logical content is `hello`, excluding the chunk-size lines.
 
-**`Transfer-Encoding` khác `Content-Encoding`:**
+**`Transfer-Encoding` differs from `Content-Encoding`:**
 
-| Field | Nó nói về điều gì? | Ví dụ |
+| Field | What Does It Describe? | Example |
 |---|---|---|
-| `Content-Encoding` | Cách **mã hóa biểu diễn**; ảnh hưởng đến cách giải mã content | `gzip` |
-| `Transfer-Encoding` | Các **transfer coding** áp dụng khi truyền một thông điệp HTTP/1.1, ví dụ đóng khung chunked | `chunked` |
-| `Content-Length` | Độ dài content theo byte trong các ngữ cảnh hợp lệ | `5` |
+| `Content-Encoding` | How the **representation is encoded**; affects content decoding | `gzip` |
+| `Transfer-Encoding` | **Transfer codings** applied when transmitting an HTTP/1.1 message, e.g., chunked framing | `chunked` |
+| `Content-Length` | Content length in bytes in valid contexts | `5` |
 
-HTTP/2 và HTTP/3 dùng frame/stream để phân định content; **không dùng `Transfer-Encoding: chunked`**. Hai giao thức này vẫn có thể mang `Content-Length` trong những tình huống phù hợp, nhưng ranh giới stream không được xác định bằng dòng chunked HTTP/1.1.
+HTTP/2 and HTTP/3 use frames/streams to delimit content; **they do not use `Transfer-Encoding: chunked`**. Those two protocols can still carry `Content-Length` in appropriate situations, yet stream boundaries are not determined by HTTP/1.1 chunked lines.
 
-### 5.3. Những trường quản lý kết nối HTTP/1.1
+### 5.3. HTTP/1.1 Connection-Management Fields
 
 ~~~http
 GET /items HTTP/1.1
@@ -338,26 +338,26 @@ Accept: application/json
 
 ~~~
 
-`Connection` xác định các tùy chọn hoặc tên field chỉ có ý nghĩa trên **kết nối hiện tại**. Trong ví dụ, `X-Debug-Hop` được nêu rõ là field của chặng kết nối đó; proxy **không được chuyển tiếp** `Connection` hoặc `X-Debug-Hop` như các field end-to-end.
+`Connection` specifies options or field names meaningful only on **the current connection**. In the example, `X-Debug-Hop` is explicitly named as a field of that connection hop; the proxy **must not forward** `Connection` or `X-Debug-Hop` as end-to-end fields.
 
-Một số tên hay gặp trong ngữ cảnh điều khiển kết nối/truyền của HTTP/1.1:
+Common names in HTTP/1.1 connection/transfer control contexts:
 
-| Field | Vai trò và phạm vi |
+| Field | Role and Scope |
 |---|---|
-| `Connection` | Khai báo tùy chọn kết nối và tên field connection-specific |
-| `Keep-Alive` | Tham số liên quan duy trì kết nối trong các triển khai HTTP/1.x; không phải metadata của biểu diễn |
-| `Upgrade` | Đề xuất đổi sang giao thức khác trên kết nối hiện tại khi thỏa điều kiện |
-| `TE` | Cho biết transfer coding/trailer mà client có thể chấp nhận theo ngữ cảnh; khác `Transfer-Encoding` |
-| `Transfer-Encoding` | Mô tả các transfer coding của HTTP/1.1 khi truyền content |
-| `Trailer` | Nêu tên field dự kiến xuất hiện ở trailer trong các ngữ cảnh thích hợp; không tự nó mang content |
+| `Connection` | Declares connection options and connection-specific field names |
+| `Keep-Alive` | Parameters related to maintaining connections in HTTP/1.x implementations; not representation metadata |
+| `Upgrade` | Proposes switching to another protocol on the current connection when conditions are met |
+| `TE` | Indicates transfer codings/trailers the client accepts per context; distinct from `Transfer-Encoding` |
+| `Transfer-Encoding` | Describes HTTP/1.1 transfer codings applied when transmitting content |
+| `Trailer` | Lists field names expected to appear in trailers in appropriate contexts; does not itself carry content |
 
-Không phải mọi field trong bảng là một chỉ thị đồng nhất; cần áp dụng quy tắc riêng cho từng field. `Trailer` nói về **trailer section**, còn `Connection` nói về **một chặng**. Không tự gắn nhãn “hop-by-hop” cho mọi field chỉ vì tên field liên quan đến hoạt động truyền.
+Not every field in this table is a uniform directive; each field's specific rules must be applied. `Trailer` concerns the **trailer section**, whereas `Connection` concerns **one hop**. Do not slap the “hop-by-hop” label onto every field merely because its name relates to transmission.
 
-Trong HTTP/2/HTTP/3, các trường connection-specific kiểu HTTP/1.1 như `Connection`, `Keep-Alive`, `Transfer-Encoding`, `Upgrade` bị cấm trong field block. Một ngoại lệ giới hạn là `TE` trong **request** chỉ có thể mang giá trị `trailers`. Gateway chuyển đổi phiên bản phải xử lý lại các trường và cách đóng khung theo giao thức đích.
+In HTTP/2/HTTP/3, HTTP/1.1 connection-specific fields such as `Connection`, `Keep-Alive`, `Transfer-Encoding`, and `Upgrade` are forbidden in field blocks. A narrow exception is `TE` in a **request**, which may only carry the value `trailers`. Version-translating gateways must reconstruct fields and framing according to the target protocol.
 
-## 6. End-to-end và hop-by-hop: trục phạm vi không trùng với trục request/response
+## 6. End-to-End and Hop-by-Hop: A Scope Axis Distinct from Request/Response
 
-Một hệ thống có thể gồm:
+A system may look like:
 
 ~~~mermaid
 flowchart LR
@@ -367,12 +367,12 @@ flowchart LR
     B --> A
 ~~~
 
-Trong đường đi này:
+Along this path:
 
-- **Field có ngữ nghĩa end-to-end** hướng tới đích xử lý thông điệp hoặc cần giữ ngữ nghĩa qua trung gian, ví dụ `Accept`, `Content-Type`, `Authorization`, `Cache-Control` và `ETag`. Trung gian có thể xử lý/thay đổi trong giới hạn của giao thức và vai trò của mình, nhưng không mặc định bỏ đi chỉ vì đã qua proxy.
-- **Field chỉ dành cho một chặng (hop-by-hop)** phục vụ kết nối hoặc hop hiện tại. HTTP/1.1 sử dụng `Connection` để chỉ định các tên field cần loại trước khi chuyển tiếp.
+- **Fields with end-to-end semantics** are intended for the message-processing target or must retain semantics across intermediaries, such as `Accept`, `Content-Type`, `Authorization`, `Cache-Control`, and `ETag`. Intermediaries may process or transform them within protocol bounds and their role, but do not drop them by default simply for passing through a proxy.
+- **Hop-by-hop fields** serve the current connection or hop. HTTP/1.1 uses `Connection` to identify field names that must be stripped before forwarding.
 
-Tình huống:
+Scenario:
 
 ~~~http
 GET /inventory HTTP/1.1
@@ -384,31 +384,31 @@ Authorization: Bearer REDACTED_TOKEN
 
 ~~~
 
-Trước khi forward, proxy phải loại `Connection` và `X-Proxy-Trace` được nó nêu. `Accept` tiếp tục thể hiện ưu tiên media type của client. `Authorization` cần được xử lý theo chính sách xác thực và ranh giới tin cậy; nó là dữ liệu nhạy cảm, không phải một field hop-by-hop mặc định.
+Before forwarding, the proxy must strip `Connection` and `X-Proxy-Trace` named by it. `Accept` continues to convey the client's media-type preference. `Authorization` must be handled per authentication policy and trust boundaries; it is sensitive data, not a default hop-by-hop field.
 
-**Một field có thể ở request mà vẫn end-to-end** (`Accept`), hoặc ở response mà vẫn end-to-end (`ETag`). Cùng một tên `Connection` có thể xuất hiện ở hai chiều HTTP/1.1, nhưng tác dụng chỉ giới hạn trên kết nối riêng của từng chiều. Vì vậy, không thể suy ra phạm vi chỉ bằng “request hay response”.
+**A field can be in a request and still be end-to-end** (`Accept`), or in a response and still be end-to-end (`ETag`). The same `Connection` name can appear in either direction of HTTP/1.1, yet its effect is limited to each direction's separate connection. Thus, scope cannot be deduced solely from “request vs. response”.
 
-## 7. Các cặp field cần đọc cùng nhau
+## 7. Field Pairs to Read Together
 
-Những cặp sau thường khiến người mới học nhầm **field đầu vào** và **field phản hồi**, hoặc nhầm dữ liệu với lệnh điều khiển.
+The following pairs often cause beginners to confuse **input fields** with **response fields**, or data with control commands.
 
-| Field phía request | Field phía response | Quan hệ thực tế |
+| Request Field | Response Field | Practical Relationship |
 |---|---|---|
-| `Accept` | `Content-Type` | Client nêu loại muốn nhận; server mô tả loại đã gửi |
-| `Accept-Encoding` | `Content-Encoding` | Client nêu content coding chấp nhận; server mô tả coding thực dùng |
-| `Accept-Language` | `Content-Language` | Client ưu tiên ngôn ngữ; server mô tả ngôn ngữ biểu diễn |
-| `If-None-Match` | `ETag` | Client gửi điều kiện theo validator; server có thể xác nhận hoặc gửi biểu diễn mới |
-| `If-Modified-Since` | `Last-Modified` | Client hỏi về thay đổi theo thời điểm; server cung cấp/đối chiếu metadata |
-| `Authorization` | `WWW-Authenticate` | Client cung cấp credentials; server có thể yêu cầu/thử thách xác thực |
-| `Cookie` | `Set-Cookie` | Client gửi cookie sẵn có; server yêu cầu lưu/cập nhật cookie |
-| `Range` | `Content-Range` | Client đề nghị phạm vi; server mô tả phần content được trả nếu đáp ứng theo ngữ nghĩa |
-| `Cache-Control` | `Cache-Control` | Client và server cùng có thể đặt ràng buộc cache, nhưng hiệu lực chỉ thị phụ thuộc chiều và ngữ cảnh |
+| `Accept` | `Content-Type` | Client states desired types; server describes type sent |
+| `Accept-Encoding` | `Content-Encoding` | Client states accepted content codings; server describes coding actually used |
+| `Accept-Language` | `Content-Language` | Client prefers languages; server describes representation language |
+| `If-None-Match` | `ETag` | Client sends condition by validator; server may confirm or send a new representation |
+| `If-Modified-Since` | `Last-Modified` | Client asks about changes since a timestamp; server provides/compares metadata |
+| `Authorization` | `WWW-Authenticate` | Client supplies credentials; server may request/challenge authentication |
+| `Cookie` | `Set-Cookie` | Client sends existing cookies; server asks to store/update cookies |
+| `Range` | `Content-Range` | Client requests a byte range; server describes the returned content portion if honored semantically |
+| `Cache-Control` | `Cache-Control` | Both client and server can place cache constraints, though directive effect depends on direction and context |
 
-Đây là **quan hệ thường gặp**, không phải lời đảm bảo một field trong request luôn sinh đúng một field trong response. Ví dụ, client gửi `Accept-Encoding: gzip` không ép server phải gzip. Client gửi `If-None-Match` không bảo đảm `304` nếu điều kiện không phù hợp hoặc method/status thay đổi.
+These are **common relationships**, not guarantees that one request field always produces one matching response field. For instance, a client sending `Accept-Encoding: gzip` does not force the server to gzip. A client sending `If-None-Match` does not guarantee `304` if the condition does not match or method/status changes.
 
-## 8. Tình huống thực tế: content negotiation và cache
+## 8. Real-World Scenarios: Content Negotiation and Caching
 
-### 8.1. Client yêu cầu bản tiếng Việt
+### 8.1. Client Requests a Vietnamese Version
 
 ~~~http
 GET /manual HTTP/1.1
@@ -419,7 +419,7 @@ Accept-Encoding: gzip
 
 ~~~
 
-Giả sử server chọn bản HTML tiếng Việt được mã hóa bằng gzip:
+Suppose the server selects a gzip-encoded Vietnamese HTML version:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -431,21 +431,21 @@ ETag: "manual-vi-v4-gz"
 Cache-Control: public, max-age=120
 ~~~
 
-Đây là **phần status line và header fields** của response. Để thực sự truyền nội dung, server cần cơ chế đóng khung phù hợp và các byte gzip; đoạn ví dụ chưa bao gồm chúng.
+This is **the status line and header fields** of the response. To actually transmit content, the server needs an appropriate framing mechanism and the gzip bytes; the snippet does not include them.
 
-Phân tích theo nhóm:
+Breakdown by group:
 
-1. **Request:** `Accept`, `Accept-Language` và `Accept-Encoding` mô tả mong muốn của client.
-2. **Response:** `200 OK` cho biết kết quả; các field cho biết biểu diễn nào đã được chọn.
-3. **Biểu diễn:** `Content-Type`, `Content-Language` và `Content-Encoding` mô tả nội dung thực tế.
-4. **Cache:** `Vary` yêu cầu cache xét các request field ảnh hưởng lựa chọn biến thể; `ETag` là validator; `Cache-Control` đặt giới hạn độ tươi và điều kiện lưu.
-5. **Truyền:** Các byte gzip phải được đóng khung theo phiên bản HTTP; `Content-Encoding: gzip` tự nó **không** quy định message framing.
+1. **Request:** `Accept`, `Accept-Language`, and `Accept-Encoding` describe the client's preferences.
+2. **Response:** `200 OK` reports the outcome; fields show which representation was selected.
+3. **Representation:** `Content-Type`, `Content-Language`, and `Content-Encoding` describe the actual content.
+4. **Cache:** `Vary` requires caches to consider the request fields affecting variant selection; `ETag` is the validator; `Cache-Control` sets freshness limits and storage conditions.
+5. **Transport:** the gzip bytes must be framed according to the HTTP version; `Content-Encoding: gzip` alone does **not** define message framing.
 
-Nếu proxy cache bỏ qua `Vary: Accept-Language`, nó có thể trả biểu diễn tiếng Việt cho request vốn cần biến thể khác. Đây là lỗi **lựa chọn response trong cache**, không phải lỗi phân định byte của kết nối.
+If a proxy cache ignores `Vary: Accept-Language`, it may serve the Vietnamese representation to a request needing a different variant. That is a **cache response-selection bug**, not a connection byte-delimitation bug.
 
-### 8.2. Client gửi request có điều kiện
+### 8.2. Client Sends a Conditional Request
 
-Sau khi có validator, client gửi:
+After obtaining the validator, the client sends:
 
 ~~~http
 GET /manual HTTP/1.1
@@ -456,7 +456,7 @@ If-None-Match: "manual-vi-v4-gz"
 
 ~~~
 
-Nếu điều kiện cho `GET` được đánh giá phù hợp, origin có thể trả:
+If the condition for `GET` evaluates as matching, the origin may return:
 
 ~~~http
 HTTP/1.1 304 Not Modified
@@ -466,9 +466,9 @@ Vary: Accept-Language, Accept-Encoding
 
 ~~~
 
-`304` **không mang response body**. Các field response có vai trò xác nhận/cập nhật metadata của bản đã lưu. Sự có mặt của `ETag` không đồng nghĩa server gửi lại biểu diễn. Khi cache tái sử dụng content, nó phải tuân thủ các quy tắc caching và lựa chọn biến thể đã lưu.
+`304` **carries no response body**. The response fields confirm/update metadata for the stored entry. The presence of `ETag` does not mean the server resent the representation. When a cache reuses content, it must obey caching and stored-variant selection rules.
 
-### 8.3. Cache-Control trên request khác trên response thế nào?
+### 8.3. How Cache-Control in a Request Differs from Cache-Control in a Response
 
 ~~~http
 GET /manual HTTP/1.1
@@ -477,13 +477,13 @@ Cache-Control: no-cache
 
 ~~~
 
-Đây là yêu cầu của client đối với cách cache được phép đáp ứng request, thường yêu cầu revalidation trước khi dùng bản lưu. Một response có `Cache-Control: max-age=120` lại mô tả thời gian tươi tối đa mà cache được phép áp dụng theo quy tắc chung.
+This is a client constraint on how caches may satisfy the request, typically requiring revalidation before using a stored copy. A response with `Cache-Control: max-age=120`, by contrast, describes the maximum freshness lifetime caches may apply under general rules.
 
-**`no-cache` không có nghĩa là “cấm lưu”**; `no-store` mới mang chỉ thị không lưu theo ngữ nghĩa và phạm vi của nó. Không thể hiểu các chỉ thị chỉ bằng tên trường `Cache-Control` mà bỏ qua **chiều thông điệp** và các điều kiện caching.
+**`no-cache` does not mean “do not store”**; `no-store` is the directive prohibiting storage within its semantics and scope. You cannot understand directives solely from the `Cache-Control` field name while ignoring **message direction** and caching conditions.
 
-## 9. Tình huống thực tế: redirect và điều khiển hành vi client
+## 9. Real-World Scenario: Redirects and Client Behavior Control
 
-Giả sử client gửi:
+Suppose the client sends:
 
 ~~~http
 GET /old-path HTTP/1.1
@@ -492,7 +492,7 @@ Accept: application/json
 
 ~~~
 
-Server có thể trả:
+The server might return:
 
 ~~~http
 HTTP/1.1 308 Permanent Redirect
@@ -501,12 +501,12 @@ Content-Length: 0
 
 ~~~
 
-- `308` là **status** cho biết redirect vĩnh viễn với ngữ nghĩa giữ method.
-- `Location` là **response field** cung cấp URI mới.
-- `Content-Length: 0` xác định độ dài content là 0 theo cách đóng khung hợp lệ của response HTTP/1.1 này.
-- `Accept` ở request cũ không tự động biến thành `Content-Type` của response redirect.
+- `308` is the **status** indicating a permanent redirect with method-preserving semantics.
+- `Location` is the **response field** supplying the new URI.
+- `Content-Length: 0` specifies content length 0 per valid framing for this HTTP/1.1 response.
+- `Accept` in the old request does not automatically become the `Content-Type` of the redirect response.
 
-Nếu server quá tải, trường `Retry-After` có thể được gửi cùng `503 Service Unavailable`:
+If the server is overloaded, `Retry-After` may be sent with `503 Service Unavailable`:
 
 ~~~http
 HTTP/1.1 503 Service Unavailable
@@ -515,20 +515,20 @@ Content-Length: 0
 
 ~~~
 
-`Retry-After: 120` gợi ý client chờ khoảng 120 giây trước khi thử lại; nó **không điều khiển thời gian sống của kết nối TCP** và không làm cho việc gửi lại các method không idempotent trở nên an toàn một cách tự động.
+`Retry-After: 120` suggests the client wait roughly 120 seconds before retrying; it **does not control TCP connection lifetime** and does not automatically make retrying non-idempotent methods safe.
 
-## 10. HTTP/1.1, HTTP/2 và HTTP/3: phân loại vẫn đúng, cách truyền khác
+## 10. HTTP/1.1, HTTP/2, and HTTP/3: Classification Holds, Wire Transmission Differs
 
-| Khía cạnh | HTTP/1.1 | HTTP/2 và HTTP/3 |
+| Aspect | HTTP/1.1 | HTTP/2 and HTTP/3 |
 |---|---|---|
-| Dòng bắt đầu | Request line hoặc status line dạng văn bản | Pseudo-header như `:method`, `:scheme`, `:authority`, `:path`, `:status` |
-| Header fields | Các dòng `Name: value` kết thúc bằng dòng trống | Field block trong frame, nén theo giao thức |
-| Tên field | So sánh không phân biệt hoa–thường; có thể hiển thị chữ hoa | Phải truyền chữ thường trong field block |
-| Đóng khung content | `Content-Length`, transfer coding `chunked` hoặc quy tắc khác | Frame và stream; không dùng chunked transfer coding |
-| Connection-specific fields | `Connection` và các trường liên quan có ngữ nghĩa theo hop | Các trường connection-specific của HTTP/1.1 bị cấm |
-| Thông tin biểu diễn | `Content-Type`, `Content-Encoding`, `ETag`... | Giữ ngữ nghĩa HTTP tương ứng qua các phiên bản |
+| Start line | Textual request line or status line | Pseudo-headers such as `:method`, `:scheme`, `:authority`, `:path`, `:status` |
+| Header fields | `Name: value` lines ending with a blank line | Field block in frames, compressed per protocol |
+| Field names | Compared case-insensitively; may display uppercase | Must be transmitted in lowercase in field blocks |
+| Content framing | `Content-Length`, `chunked` transfer coding, or other rules | Frames and streams; does not use chunked transfer coding |
+| Connection-specific fields | `Connection` and related fields have hop-level semantics | HTTP/1.1 connection-specific fields are forbidden |
+| Representation info | `Content-Type`, `Content-Encoding`, `ETag`... | Retain corresponding HTTP semantics across versions |
 
-Ví dụ request HTTP/2 ở dạng **field block logic**, không phải byte gói tin thực tế:
+Example HTTP/2 request as a **logical field block**, not actual packet bytes:
 
 ~~~text
 :method: GET
@@ -539,13 +539,13 @@ accept: application/json
 if-none-match: "guide-v3"
 ~~~
 
-`:method` và `:authority` là **pseudo-header** thuộc giao thức HTTP/2/3, không phải trường tùy biến có tên bắt đầu bằng dấu hai chấm. `accept` vẫn thuộc nhóm thông tin **request negotiation**, `if-none-match` vẫn thuộc nhóm **điều kiện request**. Các nhóm ngữ nghĩa được giữ dù biểu diễn trên đường truyền thay đổi.
+`:method` and `:authority` are **pseudo-headers** belonging to HTTP/2/3, not custom fields whose names happen to start with a colon. `accept` still belongs to **request negotiation**, and `if-none-match` still belongs to **request conditions**. Semantic groups remain intact even as wire representation changes.
 
-Khi proxy chuyển HTTP/1.1 ↔ HTTP/2/3, nó phải chuyển đúng thông tin đích/method/status, giữ ngữ nghĩa của representation fields và xử lý lại framing/connection fields theo phiên bản đích; không thể sao chép nguyên văn `Connection` hoặc `Transfer-Encoding` vào HTTP/2/3.
+When a proxy translates HTTP/1.1 ↔ HTTP/2/3, it must translate target/method/status accurately, preserve representation-field semantics, and re-create framing/connection fields according to the target version; it cannot copy `Connection` or `Transfer-Encoding` verbatim into HTTP/2/3.
 
-## 11. Thực hành đọc trường trong Java
+## 11. Practicing Reading Fields in Java
 
-Ứng dụng Java 11+ có thể dùng `java.net.http.HttpRequest` và `HttpHeaders` để tách **field gửi lên**, **field có trong response** và **ý nghĩa cần tự diễn giải**. Ví dụ dưới đây chỉ tạo dữ liệu trong bộ nhớ, không gọi server:
+Java 11+ applications can use `java.net.http.HttpRequest` and `HttpHeaders` to separate **outgoing fields**, **response fields**, and **semantics you must interpret yourself**. The example below only creates in-memory data and calls no server:
 
 ~~~java
 import java.net.URI;
@@ -564,13 +564,13 @@ public class HttpFieldRolesDemo {
             .GET()
             .build();
 
-        // Nhóm request: mong muốn và điều kiện client gửi.
+        // Request group: preferences and conditions sent by the client.
         System.out.println(request.headers()
             .firstValue("accept").orElse("(absent)"));
         System.out.println(request.headers()
             .firstValue("if-none-match").orElse("(absent)"));
 
-        // Các field mô phỏng của response; không có network I/O.
+        // Simulated response fields; no network I/O.
         HttpHeaders responseHeaders = HttpHeaders.of(
             Map.of(
                 "Content-Type", List.of("application/json"),
@@ -579,13 +579,13 @@ public class HttpFieldRolesDemo {
             (name, value) -> true
         );
 
-        // Nhóm representation/validator: nội dung chọn ra và phiên bản.
+        // Representation/validator group: selected content and version.
         String type = responseHeaders
             .firstValue("content-type").orElseThrow();
         String etag = responseHeaders
             .firstValue("etag").orElseThrow();
 
-        // Nhóm chính sách cache: dữ liệu cần parse đúng ngữ pháp.
+        // Cache policy group: data requiring grammar-aware parsing.
         String cache = responseHeaders
             .firstValue("cache-control").orElseThrow();
 
@@ -596,47 +596,47 @@ public class HttpFieldRolesDemo {
 }
 ~~~
 
-`HttpHeaders` cho phép tra cứu tên trường không phân biệt hoa–thường, nhưng API trả chuỗi giá trị **không tự động giải thích mọi ngữ nghĩa**. Ứng dụng vẫn phải parse giá trị của `Cache-Control` theo quy tắc cache, không được hạ chữ của `ETag` hoặc ghép các dòng `Set-Cookie` như một danh sách tùy ý.
+`HttpHeaders` supports case-insensitive field-name lookup, yet an API returning string values **does not automatically interpret all semantics**. Applications must still parse `Cache-Control` according to caching rules, avoid lowercasing `ETag`, and avoid joining `Set-Cookie` lines as an arbitrary list.
 
-Khi code gửi request thực sự, `HttpClient` và server/proxy quản lý framing và phiên bản giao thức. Không tự tạo `Content-Length`, `Connection` hoặc các field bị giới hạn khi không có lý do và không hiểu hợp đồng của client library.
+When writing code that sends actual requests, `HttpClient` and servers/proxies manage framing and protocol versions. Do not manually set `Content-Length`, `Connection`, or restricted fields without reason and without understanding the client library's contract.
 
-## 12. Cách phân tích header khi debug lỗi HTTP
+## 12. How to Analyze Headers When Debugging HTTP Errors
 
-Trước khi kết luận trường nào “sai”, hãy đọc thông điệp theo thứ tự:
+Before concluding a field is “wrong”, read the message in order:
 
-1. **Xác định chiều và ngữ cảnh:** request hay response? URL/request target, method, status là gì?
-2. **Nhóm field theo chức năng:** thông tin đích, ưu tiên client, authentication, metadata của biểu diễn, cache/redirect, framing/kết nối.
-3. **So request với response:** `Accept` đối chiếu `Content-Type`; `Accept-Encoding` đối chiếu `Content-Encoding`; `If-None-Match` đối chiếu `ETag`/status; `Range` đối chiếu `Content-Range`/status.
-4. **Kiểm tra body và điều kiện có body:** `HEAD`, `204` và `304` không mang content như response thông thường; `Content-Length` phải được hiểu theo đúng ngữ cảnh.
-5. **Kiểm tra phiên bản:** `Transfer-Encoding: chunked` chỉ thuộc HTTP/1.1; HTTP/2/3 có pseudo-header và cách đóng khung riêng.
-6. **Kiểm tra trung gian:** proxy có loại connection-specific fields không, có giữ `Vary` và cache metadata không, có thống nhất cách đọc `Content-Length` không?
-7. **Bảo vệ dữ liệu nhạy cảm:** không ghi nguyên `Authorization`, `Cookie`, `Set-Cookie` hoặc credentials vào log/tracing không kiểm soát.
+1. **Identify direction and context:** request or response? What are the URL/request target, method, and status?
+2. **Group fields by function:** target info, client preferences, authentication, representation metadata, cache/redirect, framing/connection.
+3. **Compare request with response:** `Accept` against `Content-Type`; `Accept-Encoding` against `Content-Encoding`; `If-None-Match` against `ETag`/status; `Range` against `Content-Range`/status.
+4. **Check body and body-presence conditions:** `HEAD`, `204`, and `304` do not carry content like ordinary responses; `Content-Length` must be understood in context.
+5. **Check protocol version:** `Transfer-Encoding: chunked` belongs only to HTTP/1.1; HTTP/2/3 have pseudo-headers and their own framing.
+6. **Check intermediaries:** did proxies strip connection-specific fields, preserve `Vary` and cache metadata, and agree on how to read `Content-Length`?
+7. **Protect sensitive data:** do not log raw `Authorization`, `Cookie`, `Set-Cookie`, or credentials into uncontrolled logs/traces.
 
-### 12.1. Những lỗi phân loại thường gặp
+### 12.1. Common Classification Mistakes
 
-| Nhận định sai | Vì sao sai | Cách hiểu đúng |
+| Misconception | Why It Is Wrong | Correct Understanding |
 |---|---|---|
-| “`Content-Type` là response header” | Request cũng có thể gửi content cần mô tả | Field mô tả media type của content trong thông điệp tương ứng |
-| “`Accept` nói request body là JSON” | `Accept` mô tả khả năng/ưu tiên **nhận response** | `Content-Type` mô tả content đang gửi |
-| “`Content-Encoding` và `Transfer-Encoding` đều là nén” | Transfer coding liên quan vận chuyển/đóng khung HTTP/1.1; content coding liên quan biểu diễn | Đọc riêng hai cơ chế và phiên bản HTTP |
-| “Có `ETag` thì chắc chắn response có body” | `304` có thể mang `ETag` mà không có content | Kết hợp method/status với metadata |
-| “`Location` luôn có nghĩa redirect” | `201 Created` có thể mang `Location` | Đọc status để hiểu trường |
-| “`Cache-Control` chỉ xuất hiện ở response” | Client cũng có thể gửi chỉ thị cache trong request | Diễn giải các directive theo chiều request/response |
-| “`Content-Length` luôn là kích thước file gốc” | Nó liên quan số byte content trong thông điệp và các ngoại lệ method/status | Đọc theo framing và content coding thực gửi |
-| “`Connection` gửi tới origin qua mọi proxy” | `Connection` điều khiển từng hop HTTP/1.1 | Trung gian loại nó và các field được nêu trước khi forward |
-| “HTTP/2 dùng `Transfer-Encoding: chunked` giống HTTP/1.1” | HTTP/2 có cơ chế frame/stream riêng | Chỉ dùng ngữ nghĩa truyền tải của phiên bản tương ứng |
+| “`Content-Type` is a response header” | Requests can also send content needing description | Field describes the media type of content in the respective message |
+| “`Accept` says the request body is JSON” | `Accept` describes **response reception** capabilities/preferences | `Content-Type` describes content being sent |
+| “`Content-Encoding` and `Transfer-Encoding` are both compression” | Transfer coding concerns HTTP/1.1 transport/framing; content coding concerns representation | Read both mechanisms and HTTP versions separately |
+| “Presence of `ETag` guarantees the response has a body” | `304` can carry `ETag` with no content | Combine method/status with metadata |
+| “`Location` always means redirect” | `201 Created` can carry `Location` | Read the status to interpret the field |
+| “`Cache-Control` only appears in responses” | Clients can also send cache directives in requests | Interpret directives per request/response direction |
+| “`Content-Length` is always the original file size” | It reflects content bytes in the message and method/status exceptions | Read per actual outgoing framing and content coding |
+| “`Connection` travels to origin through all proxies” | `Connection` controls each HTTP/1.1 hop | Intermediaries strip it and its listed fields before forwarding |
+| “HTTP/2 uses `Transfer-Encoding: chunked` like HTTP/1.1” | HTTP/2 has its own frame/stream mechanism | Use only the transport semantics of the corresponding version |
 
-## 13. Bài tập tự kiểm tra có đáp án
+## 13. Self-Check Exercises with Answers
 
-### Tình huống A — Một field ở cả hai chiều
+### Scenario A — One Field in Both Directions
 
-Client gửi `POST` với `Content-Type: application/json` và server trả `201` có `Content-Type: text/plain`.
+A client sends `POST` with `Content-Type: application/json` and the server returns `201` with `Content-Type: text/plain`.
 
-**Hỏi:** Hai field có cùng chức năng không? Field nào “thuộc” request, field nào “thuộc” response?
+**Question:** Do the two fields share the same function? Which field “belongs” to the request and which “belongs” to the response?
 
-**Đáp:** Chúng có cùng **chức năng mô tả media type của content** nhưng áp dụng lên **hai thông điệp khác nhau**. Field của request nói client gửi JSON; field của response nói server trả text/plain. Không có quy tắc yêu cầu hai phía phải dùng cùng media type.
+**Answer:** They share the same **function of describing content media type**, applied to **two different messages**. The request field states the client sent JSON; the response field states the server returned text/plain. No rule requires both sides to use the same media type.
 
-### Tình huống B — Không có body nhưng có field mô tả biểu diễn
+### Scenario B — No Body Yet Representation Metadata Present
 
 ~~~http
 HTTP/1.1 304 Not Modified
@@ -645,11 +645,11 @@ Vary: Accept-Language
 
 ~~~
 
-**Hỏi:** Có cần đọc JSON body mới sau vùng header không?
+**Question:** Should we read a new JSON body after the header section?
 
-**Đáp:** Không. `304` không mang content. `ETag` và `Vary` phục vụ xác nhận và xử lý cache đối với biểu diễn đã lưu; không phải dấu hiệu chắc chắn có body mới.
+**Answer:** No. `304` carries no content. `ETag` and `Vary` serve cache validation and handling for the stored representation; they do not guarantee a new body.
 
-### Tình huống C — Redirect và URI
+### Scenario C — Redirects and URIs
 
 ~~~http
 HTTP/1.1 201 Created
@@ -658,11 +658,11 @@ Content-Length: 0
 
 ~~~
 
-**Hỏi:** Client bắt buộc hiểu đây là redirect?
+**Question:** Must the client interpret this as a redirect?
 
-**Đáp:** Không. `201` cho biết tài nguyên được tạo thành công; `Location` thường nhận diện tài nguyên vừa tạo. Chỉ xem `Location` cùng status mới biết vai trò.
+**Answer:** No. `201` indicates the resource was created successfully; `Location` typically identifies the newly created resource. Only reading `Location` alongside the status reveals its role.
 
-### Tình huống D — Mã hóa biểu diễn hay chuyển tải?
+### Scenario D — Representation Encoding or Transport?
 
 ~~~http
 HTTP/1.1 200 OK
@@ -672,11 +672,11 @@ Transfer-Encoding: chunked
 
 ~~~
 
-**Hỏi:** Hai field `Content-Encoding` và `Transfer-Encoding` mâu thuẫn nhau không?
+**Question:** Do `Content-Encoding` and `Transfer-Encoding` contradict each other?
 
-**Đáp:** Không, vì chúng tác động lên **hai lớp khác nhau**: `gzip` là content coding của biểu diễn; `chunked` là transfer coding để truyền thông điệp HTTP/1.1. Đoạn ví dụ mới gồm status và header, muốn là response hoàn chỉnh phải có chuỗi chunk đúng cú pháp chứa các byte gzip.
+**Answer:** No, because they operate on **two different layers**: `gzip` is the representation's content coding; `chunked` is the transfer coding used to transmit the HTTP/1.1 message. The snippet only shows status and headers; a complete response requires a syntactically valid chunk sequence carrying the gzip bytes.
 
-### Tình huống E — Proxy bỏ sai field
+### Scenario E — Proxy Stripping the Wrong Field
 
 ~~~http
 GET /x HTTP/1.1
@@ -687,11 +687,11 @@ Accept: application/json
 
 ~~~
 
-**Hỏi:** Proxy bỏ những field nào trước khi chuyển tiếp?
+**Question:** Which fields does the proxy drop before forwarding?
 
-**Đáp:** Proxy phải bỏ `Connection` và `X-Hop-Only` được nêu là connection-specific. `Accept` vẫn diễn đạt mong muốn response của client; không bỏ nó chỉ vì có proxy.
+**Answer:** The proxy must drop `Connection` and `X-Hop-Only`, which is designated as connection-specific. `Accept` still expresses the client's response preference; do not drop it just because a proxy is present.
 
-### Tình huống F — Trường nào cho client, trường nào mô tả dữ liệu?
+### Scenario F — Client Preference vs. Data Description
 
 ~~~http
 GET /books HTTP/1.1
@@ -701,28 +701,28 @@ Accept-Encoding: gzip
 
 ~~~
 
-Server phản hồi có `Content-Language: en` và `Content-Encoding: gzip`.
+The server responds with `Content-Language: en` and `Content-Encoding: gzip`.
 
-**Hỏi:** Có thể nói giao thức truyền thất bại chỉ vì response không dùng tiếng Việt không?
+**Question:** Can we claim transport failed merely because the response is not in Vietnamese?
 
-**Đáp:** Không. `Accept-Language` nêu ưu tiên client, còn `Content-Language` mô tả ngôn ngữ server đã chọn. Cần kiểm tra logic content negotiation và tính sẵn có của biến thể, thay vì kết luận lỗi **truyền tải**. Với `gzip`, client phải giải mã đúng content coding khi có content.
+**Answer:** No. `Accept-Language` states client preference, whereas `Content-Language` describes the language the server chose. Check content negotiation logic and variant availability rather than concluding a **transport** error. With `gzip`, the client must decode the content coding properly when content is present.
 
-## 14. Ghi nhớ và tham chiếu
+## 14. Takeaways and References
 
-Có thể phân loại một field HTTP bằng **ba nhãn cùng lúc**:
+An HTTP field can be classified using **three labels simultaneously**:
 
-1. **Chiều:** request, response, hoặc cả hai.
-2. **Vai trò:** thông tin đích, ưu tiên/điều kiện, metadata của biểu diễn, validator, cache/redirect, hoặc framing/kết nối.
-3. **Phạm vi:** end-to-end hay chỉ một chặng kết nối khi giao thức định nghĩa như vậy.
+1. **Direction:** request, response, or both.
+2. **Role:** target info, preferences/conditions, representation metadata, validator, cache/redirect, or framing/connection.
+3. **Scope:** end-to-end or single connection hop when defined that way by the protocol.
 
-Đừng xếp các nhãn này thành bốn “ngăn kéo” loại trừ nhau. `Content-Type` vừa có thể nằm trong **request** vừa là **representation metadata**; `Cache-Control` có thể nằm ở **cả hai chiều** nhưng điều khiển chính sách cache; `Connection` có thể được gửi trong HTTP/1.1 nhưng chỉ có hiệu lực tại **một hop**. Và dù phân loại đúng, vẫn phải đọc field cùng **URL, method, status, body và phiên bản HTTP** để quyết định hành vi.
+Do not arrange these labels into four mutually exclusive “drawers”. `Content-Type` can be in a **request** while being **representation metadata**; `Cache-Control` can appear in **both directions** while controlling cache policy; `Connection` can be sent in HTTP/1.1 while applying only to **one hop**. And even with accurate classification, always read fields alongside **URL, method, status, body, and HTTP version** to determine behavior.
 
-Nguồn quy phạm để tra cứu:
+Normative sources for reference:
 
-- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110.html): ý nghĩa request/response, representation metadata, validator, conditional request và status code.
-- [RFC 9110 — mục 5: Fields](https://www.rfc-editor.org/rfc/rfc9110.html#section-5): field names, field values và các field section.
-- [RFC 9110 — mục 8.3: Content-Type](https://www.rfc-editor.org/rfc/rfc9110.html#section-8.3), [mục 8.4: Content-Encoding](https://www.rfc-editor.org/rfc/rfc9110.html#section-8.4) và [mục 8.6: Content-Length](https://www.rfc-editor.org/rfc/rfc9110.html#section-8.6).
-- [RFC 9112 — HTTP/1.1](https://www.rfc-editor.org/rfc/rfc9112.html): start-line, `Host`, `Connection` và message framing.
-- [RFC 9113 — HTTP/2](https://www.rfc-editor.org/rfc/rfc9113.html) và [RFC 9114 — HTTP/3](https://www.rfc-editor.org/rfc/rfc9114.html): pseudo-header, field block, luồng dữ liệu và giới hạn connection-specific fields.
-- [RFC 9111 — HTTP Caching](https://www.rfc-editor.org/rfc/rfc9111.html): `Cache-Control`, `Vary`, `Age` và cơ chế tái sử dụng response.
-- [RFC 6265 — HTTP State Management Mechanism](https://www.rfc-editor.org/rfc/rfc6265.html): `Cookie` và `Set-Cookie`; khi triển khai thực tế nên đối chiếu các bản cập nhật mới hơn.
+- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110.html): request/response semantics, representation metadata, validators, conditional requests, and status codes.
+- [RFC 9110 — Section 5: Fields](https://www.rfc-editor.org/rfc/rfc9110.html#section-5): field names, field values, and field sections.
+- [RFC 9110 — Section 8.3: Content-Type](https://www.rfc-editor.org/rfc/rfc9110.html#section-8.3), [Section 8.4: Content-Encoding](https://www.rfc-editor.org/rfc/rfc9110.html#section-8.4), and [Section 8.6: Content-Length](https://www.rfc-editor.org/rfc/rfc9110.html#section-8.6).
+- [RFC 9112 — HTTP/1.1](https://www.rfc-editor.org/rfc/rfc9112.html): start-line, `Host`, `Connection`, and message framing.
+- [RFC 9113 — HTTP/2](https://www.rfc-editor.org/rfc/rfc9113.html) and [RFC 9114 — HTTP/3](https://www.rfc-editor.org/rfc/rfc9114.html): pseudo-headers, field blocks, data streams, and connection-specific field restrictions.
+- [RFC 9111 — HTTP Caching](https://www.rfc-editor.org/rfc/rfc9111.html): `Cache-Control`, `Vary`, `Age`, and response reuse mechanisms.
+- [RFC 6265 — HTTP State Management Mechanism](https://www.rfc-editor.org/rfc/rfc6265.html): `Cookie` and `Set-Cookie`; consult newer updates in real-world implementations.

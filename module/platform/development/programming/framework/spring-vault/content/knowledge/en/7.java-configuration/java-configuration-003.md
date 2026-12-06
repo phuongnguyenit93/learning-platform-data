@@ -1,12 +1,12 @@
-# Cấu hình VaultEndpoint theo môi trường
+# Configuring VaultEndpoint by Environment
 
-Trong module **SPRING_VAULT**, ứng dụng Java kết nối với HashiCorp Vault qua `VaultTemplate` để đọc KV secrets, thực hiện Transit encryption, thao tác PKI và các API liên quan đến token/lease. Trước mọi thao tác đó, ứng dụng cần biết **gửi request đến Vault nào**. Trong chương **Cấu hình Java**, đối tượng `VaultEndpoint` thể hiện lựa chọn này.
+In the **SPRING_VAULT** module, Java applications connect to HashiCorp Vault via `VaultTemplate` to read KV secrets, perform Transit encryption, work with PKI, and call token/lease APIs. Before any of those operations, the application must know **which Vault instance to send requests to**. In the **Java Configuration** chapter, the `VaultEndpoint` object represents this choice.
 
-Bài học hướng dẫn cấu hình một ứng dụng Spring Boot chạy qua ba môi trường **local, staging và production** mà không phải sửa mã nguồn khi đổi địa chỉ Vault. Trọng tâm là cấu hình bên ngoài ứng dụng, kiểm tra URI, TLS và mô hình kết nối đúng khi triển khai với container hoặc Vault HA. Cuối bài có ví dụ dùng `VaultTemplate` để đọc một secret KV v2 và bảng chẩn đoán lỗi thường gặp.
+This lesson guides you through configuring a Spring Boot application to run across three environments—**local, staging, and production**—without modifying source code when switching Vault addresses. The focus is on externalized configuration, URI validation, TLS, and proper connection topology when deploying with containers or Vault HA. At the end, there is an example using `VaultTemplate` to read a KV v2 secret and a common-errors troubleshooting table.
 
-## 1. VaultEndpoint là gì và không phải là gì?
+## 1. What VaultEndpoint Is and Is Not
 
-`VaultEndpoint` thuộc `org.springframework.vault.client`, chứa những phần cơ bản của địa chỉ server: **scheme**, **host** và **port**.
+`VaultEndpoint` belongs to `org.springframework.vault.client` and holds the basic parts of the server address: **scheme**, **host**, and **port**.
 
 ~~~text
 https://vault.staging.example.internal:8200
@@ -14,7 +14,7 @@ https://vault.staging.example.internal:8200
 scheme            host               port
 ~~~
 
-Ví dụ Java tạo endpoint:
+Java example creating an endpoint:
 
 ~~~java
 VaultEndpoint endpoint =
@@ -22,59 +22,59 @@ VaultEndpoint endpoint =
 endpoint.setScheme("https");
 ~~~
 
-Đối với Vault dev server chạy ngay trên máy phát triển:
+For a Vault dev server running directly on a developer machine:
 
 ~~~java
 VaultEndpoint endpoint = VaultEndpoint.create("127.0.0.1", 8200);
 endpoint.setScheme("http");
 ~~~
 
-**Endpoint không chứa token, policy, mount KV hoặc tên secret.** Những thông tin đó do các thành phần khác chịu trách nhiệm.
+**The endpoint does not contain a token, policy, KV mount, or secret name.** Those details are the responsibility of other components.
 
 ~~~mermaid
 flowchart LR
-    A["VAULT_ADDR<br/>cấu hình môi trường"] --> B["VaultEndpoint"]
-    C["ClientAuthentication<br/>danh tính ứng dụng"] --> D["VaultTemplate"]
+    A["VAULT_ADDR<br/>environment config"] --> B["VaultEndpoint"]
+    C["ClientAuthentication<br/>application identity"] --> D["VaultTemplate"]
     B --> D
     D --> E["Vault HTTP API"]
     E --> F["KV / Transit / PKI"]
 ~~~
 
-Đặc biệt cần phân biệt:
+Specifically, distinguish between:
 
-| Khái niệm | Ví dụ | Vai trò |
+| Concept | Example | Role |
 | --- | --- | --- |
-| Base URL của Vault | `https://vault.example.internal:8200` | Địa chỉ của `VaultEndpoint` |
-| API prefix | `/v1` | Phần HTTP API mà client xử lý |
-| Secrets engine mount | `secret` | Tên mount KV |
-| Đường dẫn secret | `demo/app` | Secret bên trong mount |
-| Đường dẫn HTTP của KV v2 | `/v1/secret/data/demo/app` | Request đọc KV v2 thực tế |
+| Vault base URL | `https://vault.example.internal:8200` | Address of `VaultEndpoint` |
+| API prefix | `/v1` | HTTP API prefix handled by the client |
+| Secrets engine mount | `secret` | KV mount name |
+| Secret path | `demo/app` | Secret inside the mount |
+| KV v2 HTTP path | `/v1/secret/data/demo/app` | Actual KV v2 read request path |
 
-Không đưa `/v1` hay `/secret/data/demo/app` vào `VAULT_ADDR`. `VaultEndpoint` cần trỏ tới **base URL**, còn đường dẫn API do Spring Vault xây dựng khi gọi thao tác thích hợp.
+Do not include `/v1` or `/secret/data/demo/app` in `VAULT_ADDR`. `VaultEndpoint` must point to the **base URL**, while Spring Vault constructs the API path when invoking the corresponding operation.
 
-## 2. Vì sao endpoint phải khác nhau theo môi trường?
+## 2. Why Endpoints Must Differ by Environment
 
-Trong thực tế, cùng một bản build thường chạy ở các nơi có DNS, chính sách mạng và cụm Vault khác nhau:
+In practice, the same build artifact often runs in places with different DNS, network policies, and Vault clusters:
 
-| Môi trường | `VAULT_ADDR` minh họa | Yêu cầu chính |
+| Environment | Illustrative `VAULT_ADDR` | Key requirements |
 | --- | --- | --- |
-| Local | `http://127.0.0.1:8200` | Dev server hoặc Vault test; HTTP chỉ cho thực hành cục bộ |
-| Staging | `https://vault.staging.example.internal:8200` | Có TLS, cấu hình mạng và danh tính dành cho staging |
-| Production | `https://vault.prod.example.internal:8200` | TLS đáng tin cậy, endpoint ổn định, policy ít quyền nhất |
+| Local | `http://127.0.0.1:8200` | Dev server or test Vault; HTTP only for local practice |
+| Staging | `https://vault.staging.example.internal:8200` | TLS enabled, staging network config and identity |
+| Production | `https://vault.prod.example.internal:8200` | Trusted TLS, stable endpoint, least-privilege policies |
 
-Tên máy dưới `example.internal` chỉ là **ví dụ**, không phải địa chỉ Vault có thể dùng ngay.
+Hostnames under `example.internal` are **examples only**, not live Vault addresses you can use out of the box.
 
-Không nên hardcode URL trong Java rồi sửa lại mỗi lần deploy. Cấu hình bên ngoài cho phép:
-- Dùng cùng artifact Java trên các môi trường.
-- Không tạo mặc định `localhost` nguy hiểm cho production.
-- Chỉ định một địa chỉ Vault độc lập với token, workload identity và policy.
-- Dễ chuyển sang DNS Service hoặc load balancer khi vận hành Vault HA.
+Do not hardcode URLs in Java and edit them on every deploy. Externalized configuration enables:
+- Using the same Java artifact across environments.
+- Avoiding dangerous `localhost` defaults in production.
+- Specifying the Vault address independently of tokens, workload identity, and policies.
+- Easily switching to a Service DNS name or load balancer when operating Vault HA.
 
-**Đổi endpoint không đồng nghĩa đã đổi identity hay policy.** Ứng dụng vẫn cần phương thức xác thực, quyền đọc và secret tồn tại ở đúng Vault của môi trường đó.
+**Changing the endpoint does not mean you have changed the identity or policy.** The application still needs an authentication method, read permissions, and the secret to exist in that environment's Vault.
 
-## 3. Cấu hình Spring Boot theo profile và biến môi trường
+## 3. Configuring Spring Boot with Profiles and Environment Variables
 
-Ví dụ dùng Spring Boot, Java 17 trở lên, cùng dependency `spring-vault-core`:
+The example uses Spring Boot, Java 17 or later, and the `spring-vault-core` dependency:
 
 ~~~xml
 <dependency>
@@ -83,11 +83,11 @@ Ví dụ dùng Spring Boot, Java 17 trở lên, cùng dependency `spring-vault-c
 </dependency>
 ~~~
 
-Đoạn `pom.xml` giả định dự án đã quản lý phiên bản Spring Vault tương thích bằng dependency management/BOM. Nếu chưa có, hãy khai báo một phiên bản tương thích với Spring Framework của dự án.
+This `pom.xml` snippet assumes the project already manages a compatible Spring Vault version via dependency management/BOM. If not, declare a version compatible with your project's Spring Framework version.
 
-### 3.1. Cấu hình chung: bắt buộc cung cấp VAULT_ADDR
+### 3.1. Shared Configuration: Requiring VAULT_ADDR
 
-Trong `src/main/resources/application.yml`:
+In `src/main/resources/application.yml`:
 
 ~~~yaml
 app:
@@ -95,13 +95,13 @@ app:
     uri: ${VAULT_ADDR}
 ~~~
 
-`app.vault.uri` là **thuộc tính do bài thực hành tự định nghĩa**. Biểu thức `${VAULT_ADDR}` đọc biến môi trường đã cấp cho tiến trình Java; Spring Vault không mặc nhiên yêu cầu thuộc tính `app.vault.uri`.
+`app.vault.uri` is a **custom property defined by this exercise**. The `${VAULT_ADDR}` expression reads the environment variable supplied to the Java process; Spring Vault does not inherently require the `app.vault.uri` property.
 
-Ở staging/production, nếu không có `VAULT_ADDR`, việc lấy `app.vault.uri` sẽ thất bại. Cách này giúp phát hiện lỗi cấu hình ngay trong quá trình khởi động.
+In staging/production, if `VAULT_ADDR` is absent, resolving `app.vault.uri` will fail. This catches configuration errors early during startup.
 
-### 3.2. Profile local: một fallback có giới hạn
+### 3.2. Local Profile: A Scoped Fallback
 
-Trong `src/main/resources/application-local.yml`:
+In `src/main/resources/application-local.yml`:
 
 ~~~yaml
 app:
@@ -109,9 +109,9 @@ app:
     uri: ${VAULT_ADDR:http://127.0.0.1:8200}
 ~~~
 
-Khi bật profile `local`, ứng dụng có thể dùng dev server ở `http://127.0.0.1:8200` nếu `VAULT_ADDR` không được đặt. Khi biến môi trường có mặt, nó vẫn được ưu tiên trong placeholder.
+When the `local` profile is active, the application can fall back to the dev server at `http://127.0.0.1:8200` if `VAULT_ADDR` is not set. When the environment variable is present, it still takes precedence in the placeholder.
 
-Ví dụ Bash:
+Bash example:
 
 ~~~bash
 export SPRING_PROFILES_ACTIVE=local
@@ -119,7 +119,7 @@ export VAULT_ADDR=http://127.0.0.1:8200
 export VAULT_TOKEN=dev-only-token
 ~~~
 
-Ví dụ PowerShell:
+PowerShell example:
 
 ~~~powershell
 $env:SPRING_PROFILES_ACTIVE = "local"
@@ -127,33 +127,33 @@ $env:VAULT_ADDR = "http://127.0.0.1:8200"
 $env:VAULT_TOKEN = "dev-only-token"
 ~~~
 
-`VAULT_TOKEN` chỉ phục vụ code xác thực bằng token tĩnh ở mục sau. Token demo này **không dùng cho production**.
+`VAULT_TOKEN` is only for the static-token authentication code in the next section. This demo token is **never for production**.
 
-### 3.3. Staging và production: cấu hình bắt buộc
+### 3.3. Staging and Production: Mandatory Configuration
 
-Các giá trị deployment mẫu cho staging:
+Sample deployment values for staging:
 
 ~~~text
 SPRING_PROFILES_ACTIVE=staging
 VAULT_ADDR=https://vault.staging.example.internal:8200
 ~~~
 
-Và cho production:
+And for production:
 
 ~~~text
 SPRING_PROFILES_ACTIVE=prod
 VAULT_ADDR=https://vault.prod.example.internal:8200
 ~~~
 
-Cần cấp `VAULT_ADDR` từ Kubernetes Deployment, container runtime, hệ thống triển khai hoặc nguồn cấu hình được quản lý. Không viết token, AppRole SecretID hoặc thông tin xác thực bí mật vào các file YAML trong Git.
+Provide `VAULT_ADDR` from your Kubernetes Deployment, container runtime, deployment platform, or managed configuration source. Never write tokens, AppRole SecretIDs, or secret credentials into YAML files in Git.
 
-Khi có cả `application.yml` và `application-local.yml`, file của profile local có thể ghi đè thuộc tính chung. Các nguồn cấu hình Spring Boot khác có độ ưu tiên cao hơn, ví dụ một số command-line properties, cũng có thể ghi đè giá trị hiệu lực. Vì vậy khi chẩn đoán sự cố, hãy xác định **giá trị thực mà process Java nhận**, không chỉ đọc một file YAML trong repository.
+When both `application.yml` and `application-local.yml` exist, the local profile file can override shared properties. Other Spring Boot configuration sources with higher precedence—such as certain command-line properties—can also override the effective value. Therefore, when diagnosing issues, inspect the **effective value received by the Java process**, not just a single YAML file in the repository.
 
-## 4. Tạo VaultEndpoint từ URI một cách rõ ràng
+## 4. Explicitly Building VaultEndpoint from a URI
 
-Một cách cấu hình Spring Vault là kế thừa `AbstractVaultConfiguration`. Lớp cơ sở cung cấp hạ tầng, bao gồm `VaultTemplate`; ứng dụng phải triển khai `vaultEndpoint()` và `clientAuthentication()`.
+One way to configure Spring Vault is to extend `AbstractVaultConfiguration`. The base class provides the infrastructure, including `VaultTemplate`; the application must implement `vaultEndpoint()` and `clientAuthentication()`.
 
-Tạo `AppVaultConfiguration.java`:
+Create `AppVaultConfiguration.java`:
 
 ~~~java
 package com.example.vault;
@@ -190,7 +190,7 @@ public class AppVaultConfiguration extends AbstractVaultConfiguration {
                 || (!"http".equalsIgnoreCase(scheme)
                     && !"https".equalsIgnoreCase(scheme))) {
             throw new IllegalArgumentException(
-                    "app.vault.uri phải có dạng http(s)://host[:port]");
+                    "app.vault.uri must be in the form http(s)://host[:port]");
         }
 
         String path = uri.getRawPath();
@@ -199,16 +199,16 @@ public class AppVaultConfiguration extends AbstractVaultConfiguration {
                 || uri.getRawQuery() != null
                 || uri.getRawFragment() != null) {
             throw new IllegalArgumentException(
-                    "app.vault.uri chỉ được chứa scheme, host và port");
+                    "app.vault.uri must contain only scheme, host, and port");
         }
 
         boolean local = Arrays.asList(
                 environment.getActiveProfiles()).contains("local");
 
-        // Giới hạn HTTP ở profile local cho bài thực hành.
+        // Restrict HTTP to the local profile for this exercise.
         if (!local && !"https".equalsIgnoreCase(scheme)) {
             throw new IllegalArgumentException(
-                    "Vault endpoint ngoài local phải dùng HTTPS");
+                    "Vault endpoint outside local must use HTTPS");
         }
 
         int port = uri.getPort();
@@ -217,7 +217,7 @@ public class AppVaultConfiguration extends AbstractVaultConfiguration {
         }
         if (port < 1 || port > 65535) {
             throw new IllegalArgumentException(
-                    "Port Vault phải nằm trong khoảng 1..65535");
+                    "Vault port must be in the range 1..65535");
         }
 
         VaultEndpoint endpoint = VaultEndpoint.create(host, port);
@@ -227,54 +227,54 @@ public class AppVaultConfiguration extends AbstractVaultConfiguration {
 
     @Override
     public ClientAuthentication clientAuthentication() {
-        // Chỉ là phương án học tập, cần thay theo workload ở production.
+        // Learning-only option; replace with workload auth in production.
         String token = environment.getRequiredProperty("VAULT_TOKEN");
         if (token.isBlank()) {
             throw new IllegalArgumentException(
-                    "VAULT_TOKEN không được để trống");
+                    "VAULT_TOKEN must not be blank");
         }
         return new TokenAuthentication(token);
     }
 }
 ~~~
 
-**Những điểm cần chú ý:**
+**Key points to note:**
 
-1. `getRequiredProperty("app.vault.uri")` buộc cấu hình phải có giá trị; thiếu biến môi trường trên staging/prod sẽ báo lỗi.
-2. `URI.create(...)` phân tách URL và làm lộ lỗi cấu trúc. Chỉ chấp nhận scheme `http` hoặc `https`, host hợp lệ, không có userinfo, query, fragment hay đường dẫn API.
-3. HTTP chỉ được chấp nhận khi profile chứa `local`. Đây là guard bổ sung của ví dụ; môi trường chạy vẫn phải được cấu hình profile đúng.
-4. Nếu URL không có port, code dùng cổng chuẩn `80` cho HTTP hoặc `443` cho HTTPS. Vault server thường dùng `8200`, vì vậy **nên chỉ định `:8200`** nếu đây là cổng thực tế; `443` phù hợp khi có reverse proxy/ingress phục vụ cổng đó.
-5. `clientAuthentication()` trả về `TokenAuthentication` để dễ học; token tĩnh không tự gia hạn khi hết TTL. Khi dùng Kubernetes auth, AppRole hay hình thức identity theo workload, cần thay chiến lược xác thực và quản lý token/session phù hợp.
-6. Vì `AbstractVaultConfiguration` đã cung cấp cấu hình hạ tầng, không cần tự đăng ký thêm một bean `VaultTemplate` trong ví dụ.
+1. `getRequiredProperty("app.vault.uri")` requires a configured value; missing environment variables in staging/prod will fail fast.
+2. `URI.create(...)` parses the URL and exposes structural errors. Only `http` or `https` schemes, a valid host, and no userinfo, query, fragment, or API path are accepted.
+3. HTTP is only allowed when the active profiles include `local`. This is an additional guard in the example; the runtime environment must still have the right profile configured.
+4. If the URL omits a port, the code defaults to standard port `80` for HTTP or `443` for HTTPS. Vault servers typically listen on `8200`, so **explicitly specify `:8200`** if that is the actual port; `443` applies when a reverse proxy/ingress serves that port.
+5. `clientAuthentication()` returns `TokenAuthentication` for ease of learning; static tokens do not auto-renew when their TTL expires. When using Kubernetes auth, AppRole, or workload identity, replace the authentication strategy and token/session management accordingly.
+6. Because `AbstractVaultConfiguration` already provides the infrastructure configuration, there is no need to register an additional `VaultTemplate` bean in this example.
 
-Nếu ứng dụng đồng thời bật Spring Cloud Vault hoặc cấu hình Vault thủ công khác, cần kiểm tra việc trùng bean/hạ tầng trước khi dùng lớp này.
+If the application also enables Spring Cloud Vault or another manual Vault configuration, check for duplicate bean/infrastructure registrations before using this class.
 
-**Phân biệt phạm vi:** kiểm tra URI chỉ xác nhận cấu trúc địa chỉ; nó không bảo đảm DNS phân giải được, TLS được tin cậy, Vault đang hoạt động hay token có đủ quyền. Các bước đó cần xác minh bằng kết nối thực tế.
+**Distinguishing scope:** URI validation only confirms the address structure; it does not guarantee DNS resolves, TLS is trusted, Vault is running, or the token has sufficient permissions. Those must be verified by making an actual connection.
 
-## 5. Thực hành đọc một secret KV v2 để xác minh endpoint
+## 5. Practice: Reading a KV v2 Secret to Verify the Endpoint
 
-Một endpoint hợp lệ về cú pháp vẫn có thể trỏ sai Vault. Hãy dùng một phép đọc secret có kiểm soát để xác minh đường đi từ ứng dụng tới Vault.
+A syntactically valid endpoint can still point to the wrong Vault. Use a controlled secret read to verify the path from the application to Vault.
 
-### 5.1. Chuẩn bị Vault dev
+### 5.1. Preparing Local Dev Vault
 
-Terminal thứ nhất:
+First terminal:
 
 ~~~bash
 vault server -dev -dev-root-token-id=dev-only-token
 ~~~
 
-Terminal thứ hai (đã đặt biến môi trường như mục 3):
+Second terminal (with environment variables set as in section 3):
 
 ~~~bash
 vault kv put secret/demo/app username=demo_user
 vault kv get secret/demo/app
 ~~~
 
-Giả định dev server có mount `secret` thuộc KV v2. Có thể kiểm tra bằng `vault secrets list -detailed`. Dev server và root token trong ví dụ **chỉ dùng cục bộ**, không triển khai thật.
+Assume the dev server has a KV v2 mount at `secret`. You can verify with `vault secrets list -detailed`. The dev server and root token in the example are **for local use only**, never for real deployment.
 
-### 5.2. Inject VaultTemplate để đọc
+### 5.2. Injecting VaultTemplate to Read
 
-Tạo `VaultConnectionCheck.java`:
+Create `VaultConnectionCheck.java`:
 
 ~~~java
 package com.example.vault;
@@ -310,9 +310,9 @@ public class VaultConnectionCheck {
 }
 ~~~
 
-Phần config tạo hạ tầng kết nối, còn service inject `VaultTemplate` để làm nghiệp vụ. Trong đoạn trên, `"secret"` là KV mount, `"demo/app"` là secret path **tương đối**. Spring Vault tự xử lý đường dẫn HTTP đặc thù KV v2, tương đương request `GET /v1/secret/data/demo/app`. Không chèn `data/` vào `get(...)`.
+The configuration creates the connection infrastructure, while the service injects `VaultTemplate` to perform business work. In the code above, `"secret"` is the KV mount and `"demo/app"` is the **relative** secret path. Spring Vault handles the KV v2-specific HTTP path automatically, equivalent to `GET /v1/secret/data/demo/app`. Do not prepend `data/` in `get(...)`.
 
-Nếu muốn kiểm tra khi khởi động, có thể thêm phương thức bean sau **bên trong lớp `@SpringBootApplication`**:
+If you want to verify at startup, you can add the following bean method **inside the `@SpringBootApplication` class**:
 
 ~~~java
 @Bean
@@ -320,18 +320,18 @@ CommandLineRunner verifyVault(VaultConnectionCheck check) {
     return args -> {
         if (!check.canReadSampleSecret()) {
             throw new IllegalStateException(
-                    "Không đọc được secret mẫu từ Vault");
+                    "Unable to read sample secret from Vault");
         }
-        System.out.println("Kết nối Vault và đọc KV v2 thành công");
+        System.out.println("Connected to Vault and read KV v2 secret successfully");
     };
 }
 ~~~
 
-Đoạn trên cần import `org.springframework.boot.CommandLineRunner` và `org.springframework.context.annotation.Bean`. Không log token, `VaultResponse` hoặc nội dung secret. Việc để một phép đọc thất bại làm dừng startup là lựa chọn trong demo, không phải quy tắc bắt buộc cho mọi service production.
+The snippet requires importing `org.springframework.boot.CommandLineRunner` and `org.springframework.context.annotation.Bean`. Never log tokens, `VaultResponse`, or secret contents. Making a failed read halt startup is a choice for this demo, not a mandatory rule for all production services.
 
-## 6. Đổi môi trường: endpoint, danh tính và policy là ba việc khác nhau
+## 6. Switching Environments: Endpoint, Identity, and Policy Are Three Separate Concerns
 
-Ví dụ một service ở production gọi KV v2 mount `secret`, path `demo/app`. Token của service phải có policy thích hợp, chẳng hạn:
+Suppose a service in production accesses KV v2 mount `secret`, path `demo/app`. The service's token must have an appropriate policy, such as:
 
 ~~~hcl
 path "secret/data/demo/app" {
@@ -339,103 +339,102 @@ path "secret/data/demo/app" {
 }
 ~~~
 
-Một phép đọc trên KV v1 lại có dạng path khác. Vì vậy HTTP 403 có thể xảy ra ngay cả khi `VAULT_ADDR` đúng, DNS hoạt động và token chưa hết hạn.
+A read on KV v1 uses a different path format. Hence, HTTP 403 can occur even when `VAULT_ADDR` is right, DNS works, and the token has not expired.
 
-| Thành phần | Ví dụ | Điều cần cấu hình |
+| Component | Example | What must be configured |
 | --- | --- | --- |
-| Endpoint | `https://vault.prod.example.internal:8200` | `VAULT_ADDR`, DNS, mạng, TLS |
-| Authentication | Token hoặc cơ chế đăng nhập workload | `ClientAuthentication`, Vault auth role, session |
-| Authorization | `read` tại `secret/data/demo/app` | Policy gắn với đúng identity/token |
-| Data | KV v2 ở mount `secret` | Secrets engine, đường dẫn, dữ liệu có tồn tại |
-| Token/lease lifecycle | TTL, renew, revoke | Cơ chế quản lý token và secret động nếu có |
+| Endpoint | `https://vault.prod.example.internal:8200` | `VAULT_ADDR`, DNS, network, TLS |
+| Authentication | Token or workload login mechanism | `ClientAuthentication`, Vault auth role, session |
+| Authorization | `read` at `secret/data/demo/app` | Policy attached to the right identity/token |
+| Data | KV v2 at mount `secret` | Secrets engine, path, and data present |
+| Token/lease lifecycle | TTL, renew, revoke | Token and dynamic secret lifecycle management if applicable |
 
-Một token từ staging thường **không thể mặc nhiên sử dụng** cho Vault production. Dù cùng tên KV mount, secret của mỗi môi trường cũng có thể khác nội dung hoặc không tồn tại. Các API Transit encryption và PKI sau này có những path/policy riêng nhưng vẫn sử dụng endpoint và cơ chế kết nối đã thiết lập.
+A token from staging generally **cannot be used as-is** against a production Vault. Even with the same KV mount name, secrets in each environment may have different contents or not exist. Future Transit encryption and PKI APIs have their own paths/policies while reusing the established endpoint and connection setup.
 
-## 7. TLS, container và Vault HA
+## 7. TLS, Containers, and Vault HA
 
-### 7.1. HTTPS cần chứng chỉ hợp lệ
+### 7.1. HTTPS Requires Valid Certificates
 
-Ở staging và production, dùng HTTPS và kiểm tra đầy đủ chứng chỉ của Vault hoặc load balancer đứng trước Vault. Cần xem:
-- Certificate chain/CA có được JVM hoặc HTTP client tin cậy không.
-- Hostname trong `VAULT_ADDR` có khớp Subject Alternative Name (SAN) trên chứng chỉ không.
-- Chứng chỉ còn hiệu lực và mạng có cho phép kết nối tới cổng đã chọn không.
-- Timeout, proxy hoặc mTLS có được cấu hình đúng trên HTTP client không.
+In staging and production, use HTTPS and fully validate the certificate of Vault or the load balancer in front of Vault. Check:
+- Whether the certificate chain/CA is trusted by the JVM or HTTP client.
+- Whether the hostname in `VAULT_ADDR` matches a Subject Alternative Name (SAN) on the certificate.
+- Whether the certificate is still valid and the network permits connections to the chosen port.
+- Whether timeouts, proxies, or mTLS are properly configured on the HTTP client.
 
-`VaultEndpoint` không tự cấu hình CA trust store, client certificate hoặc private key. Với CA nội bộ, cần cấu hình trust store/JVM hoặc HTTP client tương ứng với thư viện đang dùng. Không tắt hostname verification hoặc chuyển sang HTTP chỉ để vượt lỗi PKIX.
+`VaultEndpoint` does not configure a CA trust store, client certificate, or private key itself. For an internal CA, configure the trust store/JVM or HTTP client according to the library in use. Never disable hostname verification or downgrade to HTTP just to bypass a PKIX error.
 
-### 7.2. localhost trong Docker/Kubernetes
+### 7.2. localhost Inside Docker/Kubernetes
 
-`127.0.0.1` bên trong container thường chỉ **chính container**. Nếu Vault nằm ở một service khác, `http://127.0.0.1:8200` sẽ không truy cập tới service đó.
+`127.0.0.1` inside a container usually refers to **that container itself**. If Vault runs in another service, `http://127.0.0.1:8200` will not reach that service.
 
-Ví dụ địa chỉ theo từng cách chạy:
+Example addresses by runtime setup:
 
-| Nơi chạy Java | Địa chỉ nên cân nhắc | Điều kiện |
+| Where Java runs | Address to consider | Condition |
 | --- | --- | --- |
-| Java và Vault cùng máy local | `http://127.0.0.1:8200` | Vault dev đang chạy trên máy |
-| Docker Compose với service `vault` | `http://vault:8200` | Cùng Docker network; HTTP chỉ cho lab phù hợp |
-| Kubernetes | `https://vault.vault.svc.cluster.local:8200` | Có Service tên `vault`, namespace `vault` và certificate hợp lệ |
-| Production HA | `https://vault.prod.example.internal:8200` | DNS/load balancer được vận hành để truy cập cụm Vault |
+| Java and Vault on the same local host | `http://127.0.0.1:8200` | Local Vault dev server is running |
+| Docker Compose with service `vault` | `http://vault:8200` | Same Docker network; HTTP only for suitable labs |
+| Kubernetes | `https://vault.vault.svc.cluster.local:8200` | Service named `vault` in namespace `vault` with valid certificate |
+| Production HA | `https://vault.prod.example.internal:8200` | Managed DNS/load balancer routing to the Vault cluster |
 
-Các địa chỉ trong bảng là minh họa, không bảo đảm tồn tại trong hạ tầng người học.
+The addresses in this table are illustrative and are not guaranteed to exist in your infrastructure.
 
-### 7.3. Endpoint ổn định cho Vault HA
+### 7.3. Stable Endpoint for Vault HA
 
-Khi chạy Vault HA, thường nên trỏ `VAULT_ADDR` tới một DNS, Service, ingress hoặc load balancer **ổn định** thay vì IP cố định của node active. Vault có cơ chế xử lý request tùy trạng thái node và topology; load balancer, đường dẫn health check và HTTP client phải được thiết kế phù hợp với failover.
+When running Vault HA, you should generally point `VAULT_ADDR` to a **stable** DNS name, Service, ingress, or load balancer rather than the fixed IP of the active node. Vault handles requests based on node state and topology; load balancers, health-check paths, and HTTP clients must be designed to handle failover.
 
-Đừng giả định thay `VAULT_ADDR` trên máy chủ sẽ làm `VaultTemplate` đang chạy cập nhật ngay: ví dụ này tạo cấu hình ở thời điểm khởi động. Muốn áp dụng endpoint mới thường cần restart/redeploy hoặc xây cơ chế refresh/discovery riêng.
+Do not assume changing `VAULT_ADDR` on the host will update an already-running `VaultTemplate` immediately: this example builds configuration at startup. Applying a new endpoint normally requires a restart/redeploy or building a dedicated refresh/discovery mechanism.
 
-Nếu dùng Vault Enterprise namespace, namespace cũng là thành phần cấu hình độc lập với URL gốc; không nên tự nhét tên namespace vào đường dẫn base URL.
+If using Vault Enterprise namespaces, the namespace is also configured independently of the root URL; do not append the namespace name onto the base URL path.
 
-## 8. Chẩn đoán lỗi từ endpoint đến secret
+## 8. Troubleshooting Errors from Endpoint to Secret
 
-| Hiện tượng | Nơi cần kiểm tra | Hướng xử lý |
+| Symptom | Where to check | Resolution |
 | --- | --- | --- |
-| Không resolve được `VAULT_ADDR` | Nguồn cấu hình Spring | Cấp biến cho đúng process, kiểm tra active profile |
-| URI có path `/v1` hoặc thiếu scheme | `app.vault.uri` | Đổi thành base URL `http(s)://host[:port]` |
-| HTTP bị từ chối ngoài local | Guard ở `vaultEndpoint()` | Cấp URL HTTPS có CA hợp lệ |
-| `UnknownHostException` | DNS | Kiểm tra phân giải tên trong đúng container/pod |
-| Connection refused hoặc timeout | Port, routing, firewall, Vault listener | Kiểm tra service và mạng giữa workload với Vault |
-| `SSLHandshakeException` / PKIX | TLS/CA/hostname | Cấu hình trust đúng; không tắt xác minh TLS |
-| HTTP 401 hoặc token không hợp lệ | Authentication/session | Kiểm tra thông tin đăng nhập, TTL, revoke |
-| HTTP 403 | Policy | Kiểm tra quyền của identity thật, đặc biệt `secret/data/...` với KV v2 |
-| HTTP 404 hoặc response rỗng | Mount/path/engine version | Kiểm tra mount, KV_1/KV_2, đường dẫn secret |
-| Vault sealed hoặc unavailable | Trạng thái Vault | Kiểm tra health/readiness và vận hành cụm |
-| Sau deploy mới bắt đầu lỗi | Profile/env/TLS/identity khác môi trường cũ | So sánh effective config của deployment mới |
+| Cannot resolve `VAULT_ADDR` | Spring config sources | Supply variable to the right process; check active profiles |
+| URI has `/v1` path or lacks scheme | `app.vault.uri` | Change to base URL `http(s)://host[:port]` |
+| HTTP rejected outside local | Guard in `vaultEndpoint()` | Supply an HTTPS URL with a valid CA |
+| `UnknownHostException` | DNS | Check name resolution inside the exact container/pod |
+| Connection refused or timed out | Port, routing, firewall, Vault listener | Check the service and network path between workload and Vault |
+| `SSLHandshakeException` / PKIX | TLS/CA/hostname | Configure proper trust; do not disable TLS verification |
+| HTTP 401 or invalid token | Authentication/session | Check login credentials, TTL, and revocation |
+| HTTP 403 | Policy | Check permissions on the actual identity, especially `secret/data/...` for KV v2 |
+| HTTP 404 or empty response | Mount/path/engine version | Check mount, `KV_1`/`KV_2`, and secret path |
+| Vault sealed or unavailable | Vault state | Check health/readiness and cluster operations |
+| Starts failing right after deploy | Profile/env/TLS/identity differs from old environment | Compare the new deployment's effective config |
 
-Chạy `vault status` có thể giúp kiểm tra Vault đang hoạt động, nhưng không chứng minh danh tính ứng dụng được phép đọc secret. Tương tự, CLI dùng root token đọc thành công không thay thế được việc kiểm tra bằng token hoặc role thực của service.
+Running `vault status` helps verify that Vault is up, but it does not prove the application's identity is authorized to read secrets. Similarly, reading via CLI with a root token does not replace testing with the service's real token or role.
 
-Khi lỗi kết nối nhất thời, có thể thiết kế timeout và retry có backoff ở tầng client. Retry vô hạn không sửa được URI sai hoặc policy 403, và có thể khiến startup treo không cần thiết.
+For transient connection errors, you can design client-layer timeouts and retries with backoff. Infinite retries will not fix a malformed URI or a 403 policy error, and can hang startup unnecessarily.
 
-## 9. Kịch bản kiểm thử tích hợp và quan sát
+## 9. Integration Testing and Observability Scenarios
 
-Với lớp cấu hình trên, các tình huống nên xác minh gồm:
+With the configuration class above, recommended scenarios to verify include:
 
-| Kịch bản | Kết quả mong đợi |
+| Scenario | Expected outcome |
 | --- | --- |
-| Profile `local` không có `VAULT_ADDR` | Dùng fallback `http://127.0.0.1:8200` |
-| Local có `VAULT_ADDR` khác | Dùng giá trị biến môi trường |
-| Staging thiếu `VAULT_ADDR` | Báo lỗi cấu hình khi khởi tạo |
-| Staging dùng HTTP | Guard từ chối trước khi gọi Vault |
-| URI chứa `/v1/secret` hoặc query | Validation từ chối |
-| HTTPS với CA không tin cậy | Lỗi TLS đúng nguyên nhân; không bỏ kiểm tra chứng chỉ |
-| Endpoint đúng, policy KV v2 sai | Lỗi quyền 403, không trả secret giả |
-| Endpoint, token, policy và secret đúng | `VaultTemplate` đọc được dữ liệu KV v2 |
-| Deploy vào container với localhost sai | Lỗi mạng; sửa bằng Service/DNS đúng |
-| Chuyển node HA/failover | Đánh giá kết nối lại theo thiết kế mạng/client |
+| `local` profile without `VAULT_ADDR` | Uses fallback `http://127.0.0.1:8200` |
+| Local with an explicit `VAULT_ADDR` | Uses the environment variable value |
+| Staging missing `VAULT_ADDR` | Reports a configuration error during initialization |
+| Staging using HTTP | Guard rejects it before calling Vault |
+| URI containing `/v1/secret` or query | Validation rejects it |
+| HTTPS with untrusted CA | Fails with accurate TLS error; does not skip certificate checks |
+| Right endpoint, wrong KV v2 policy | Fails with 403 permission error; does not return a fake secret |
+| Right endpoint, token, policy, and secret | `VaultTemplate` reads KV v2 data successfully |
+| Deployed in container with wrong localhost | Network error; fix with proper Service/DNS |
+| HA node switch / failover | Evaluate reconnection per network/client design |
 
-Nên dùng một Vault test instance hoặc Testcontainers cho kiểm thử tích hợp; mock `VaultTemplate` chỉ kiểm tra logic service mà không chứng minh DNS, TLS, authentication hay policy vận hành đúng.
+Use a real Vault test instance or Testcontainers for integration tests; mocking `VaultTemplate` only tests service logic and does not prove DNS, TLS, authentication, or policies work in practice.
 
-Giám sát nên có latency, lỗi mạng/TLS, phân nhóm HTTP 4xx/5xx, trạng thái client và lỗi xác thực. Không gắn token, private key PKI, giá trị KV hoặc thông tin bí mật vào log, trace hay nhãn metric.
+Observability should cover latency, network/TLS errors, HTTP 4xx/5xx breakdowns, client status, and authentication failures. Never put tokens, PKI private keys, KV values, or secret data in logs, traces, or metric labels.
 
-## 10. Câu hỏi tự luyện
+## 10. Practice Questions
 
-1. `VaultEndpoint` có chứa đường dẫn `secret/data/demo/app` không? Vì sao?
-2. Khi dùng `application.yml` và `application-local.yml` như ví dụ, môi trường nào được dùng HTTP fallback?
-3. Vì sao code cố dùng HTTPS nhưng vẫn có thể gặp lỗi TLS handshake?
-4. Tại sao `127.0.0.1` chạy được trên laptop nhưng không nhất thiết chạy được trong Kubernetes?
-5. Nếu `VAULT_ADDR` đúng mà KV v2 trả 403, nên kiểm tra gì tiếp theo?
-6. Tại sao một Vault HA cluster thường nên được truy cập qua endpoint ổn định thay vì IP của một node?
-7. Khi token hết TTL, việc đổi `VaultEndpoint` có giải quyết được lỗi xác thực không?
+1. Does `VaultEndpoint` contain the path `secret/data/demo/app`? Why or why not?
+2. When using `application.yml` and `application-local.yml` as in the example, which environment is allowed to use the HTTP fallback?
+3. Why might code using HTTPS still encounter a TLS handshake error?
+4. Why does `127.0.0.1` work on a laptop yet not necessarily work inside Kubernetes?
+5. If `VAULT_ADDR` is right but KV v2 returns 403, what should you inspect next?
+6. Why should a Vault HA cluster usually be accessed through a stable endpoint instead of a single node's IP?
+7. When a token's TTL expires, will changing `VaultEndpoint` fix the authentication error?
 
-**Kết quả mong đợi:** cùng một bản build Java có thể nhận endpoint từ môi trường triển khai, sử dụng HTTP fallback chỉ trong lab local, kiểm tra URI và HTTPS ở staging/production, rồi đọc thành công secret KV v2 qua `VaultTemplate` với danh tính và policy phù hợp. Đó là nền tảng cấu hình để tiếp tục thực hành xác thực workload, vòng đời token/lease, Transit, PKI, xử lý lỗi và giám sát trong Spring Vault.
-
+**Expected outcome:** the same Java build can accept endpoints from its deployment environment, restrict HTTP fallback to local labs, validate URIs and HTTPS in staging/production, and read a KV v2 secret via `VaultTemplate` with the proper identity and policy. That is the configuration foundation for practicing workload authentication, token/lease lifecycles, Transit, PKI, error handling, and observability in Spring Vault.

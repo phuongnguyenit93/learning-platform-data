@@ -1,6 +1,6 @@
-# Proxy authentication, 407 và phân biệt với xác thực tại máy chủ gốc
+# Proxy authentication, 407, and distinguishing from origin server authentication
 
-Một ứng dụng Java gọi `https://api.example.test/v1/orders/812`. Trong mạng doanh nghiệp, lưu lượng phải đi qua một **forward proxy** ở `proxy.example.test:3128`. Client nhận:
+A Java application calls `https://api.example.test/v1/orders/812`. Inside a corporate network, traffic must traverse a **forward proxy** at `proxy.example.test:3128`. The client receives:
 
 ```http
 HTTP/1.1 407 Proxy Authentication Required
@@ -10,9 +10,9 @@ Content-Length: 0
 
 ```
 
-Lỗi này **không đồng nghĩa** access token của Orders API đã hết hạn hay user thiếu quyền trên đơn hàng. Thành phần yêu cầu xác thực có thể chính là **proxy**, trước khi request tới máy chủ gốc (*origin server*).
+This error **does not mean** the Orders API access token expired or the user lacks permissions on the order. The component demanding authentication is likely the **proxy**, before the request ever reaches the origin server.
 
-Sau khi client xác thực hợp lệ với proxy, Orders API vẫn có thể trả:
+Once the client properly authenticates with the proxy, the Orders API can still return:
 
 ```http
 HTTP/1.1 401 Unauthorized
@@ -22,30 +22,30 @@ Content-Length: 0
 
 ```
 
-Đây lại là **challenge của máy chủ gốc/resource API**. Hai lỗi đều có chữ “authentication”, nhưng **bên yêu cầu credential, header và cách xử lý khác nhau**. Gửi Bearer access token của Orders API vào `Proxy-Authorization` hoặc gửi mật khẩu của proxy vào `Authorization` có thể làm lộ bí mật mà vẫn không giải quyết được vấn đề.
+That is a **challenge from the origin server / resource API**. Both errors contain the word “authentication,” yet **the party requesting credentials, headers, and resolution steps differ**. Sending the Orders API Bearer access token in `Proxy-Authorization` or sending the proxy password in `Authorization` can expose secrets without solving the problem.
 
-Bài **“Proxy authentication, 407 và phân biệt với xác thực tại máy chủ gốc”** thuộc chương **Xác thực và phân quyền** trong module `INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS`. Bài theo dõi hành trình HTTP request–response qua **URL, method, status code, headers, body, phiên bản giao thức, kết nối**, đồng thời phân tích cache, redirect, content negotiation và lỗi truyền tải trong môi trường có proxy.
+The lesson **“Proxy authentication, 407, and distinguishing from origin server authentication”** belongs to the **Authentication and Authorization** chapter in the `INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS` module. It traces the HTTP request–response journey across **URL, method, status code, headers, body, protocol versions, and connections**, while analyzing caching, redirects, content negotiation, and transport errors in proxied environments.
 
-Các tên miền `example.test`, tài khoản, token, thông điệp và dữ liệu dưới đây đều là **giả định**, không phải dịch vụ hay thông tin truy cập thật. Những header chứa giá trị `<...>` chỉ là mẫu minh họa.
+All `example.test` domains, accounts, tokens, messages, and data below are **hypothetical**, not real services or live credentials. Headers containing `<...>` are illustrative placeholders.
 
-> **Quy tắc trọng tâm:** **`407 Proxy Authentication Required`** là yêu cầu xác thực của **proxy** đối với client; header challenge là **`Proxy-Authenticate`**, credential đáp lại là **`Proxy-Authorization`**. **`401 Unauthorized`** thuộc HTTP authentication của **origin/protected resource**, sử dụng **`WWW-Authenticate`** và **`Authorization`**. Xác thực với một bên **không** tự tạo quyền truy cập ở bên còn lại.
+> **Core rule:** **`407 Proxy Authentication Required`** is an authentication request from a **proxy** to the client; the challenge header is **`Proxy-Authenticate`**, and the credential reply is **`Proxy-Authorization`**. **`401 Unauthorized`** belongs to HTTP authentication of the **origin/protected resource**, using **`WWW-Authenticate`** and **`Authorization`**. Authenticating with one party **does not** grant access rights at the other.
 
-## 1. Trước hết: ai là client, proxy, origin?
+## 1. First: who is the client, proxy, and origin?
 
-### 1.1. Bốn vị trí thường gặp
+### 1.1. Four common roles
 
-| Thành phần | Vai trò | Có thể yêu cầu loại xác thực nào? |
+| Component | Role | Which authentication might it demand? |
 |---|---|---|
-| **Client** | Browser, ứng dụng Java, cURL, service khác cần lấy tài nguyên | Trình bày credentials phù hợp cho từng bên |
-| **Forward proxy** | Trung gian được client/mạng cấu hình để gửi request ra ngoài | Có thể yêu cầu **407**, kiểm tra `Proxy-Authorization` |
-| **Reverse proxy / API gateway / CDN** | Đầu vào đại diện cho hệ thống origin, route tới backend | Có thể thực hiện xác thực **của ứng dụng** với `401`/`403` hoặc áp dụng policy riêng |
-| **Origin server** | Nơi sở hữu tài nguyên/semantics của URI, ví dụ Orders API | Có thể yêu cầu **401**, kiểm tra `Authorization`/cookie/API credential theo contract |
+| **Client** | Browser, Java app, cURL, or service needing a resource | Presents fitting credentials to each party |
+| **Forward proxy** | Intermediary configured on client/network for outbound requests | Can require **407**, checking `Proxy-Authorization` |
+| **Reverse proxy / API gateway / CDN** | Entry point fronting an origin system, routing to backends | Can enforce **application** authentication with `401`/`403` or custom policies |
+| **Origin server** | Owner of the resource/URI semantics, e.g., Orders API | Can require **401**, checking `Authorization`/cookie/API credentials per contract |
 
-**Tên “proxy” chưa đủ để đoán status.** Khi nói tới `407`, ta chủ yếu nói về **HTTP proxy yêu cầu authentication của chính proxy**. Một reverse proxy có thể phát response 401 thay mặt ứng dụng; không vì sản phẩm có tên “reverse proxy” mà mọi 401 phải đổi thành 407.
+**The word “proxy” alone is not enough to guess the status.** When discussing `407`, we refer primarily to an **HTTP proxy requiring authentication for the proxy itself**. A reverse proxy can return 401 on the application's behalf; never assume every product called “reverse proxy” turns 401 into 407.
 
-### 1.2. Hai chuỗi request khác nhau
+### 1.2. Two different request chains
 
-Không đi qua forward proxy:
+Without a forward proxy:
 
 ```text
 Java Client
@@ -54,58 +54,58 @@ Java Client
     v
 api.example.test (Origin / API Gateway)
     |
-    +-- 401 + WWW-Authenticate (token thiếu/sai)
-    +-- 403 (principal không đủ quyền)
-    +-- 200/204 (yêu cầu hợp lệ và được phép)
+    +-- 401 + WWW-Authenticate (missing/invalid token)
+    +-- 403 (principal lacks permission)
+    +-- 200/204 (valid and permitted request)
 ```
 
-Có forward proxy:
+With a forward proxy:
 
 ```text
 Java Client
     |
-    | Kết nối đến proxy.example.test
+    | Connect to proxy.example.test
     v
 Corporate Forward Proxy
     |
-    +-- 407 + Proxy-Authenticate (chưa xác thực proxy)
+    +-- 407 + Proxy-Authenticate (unauthenticated to proxy)
     |
-    | Sau khi proxy chấp nhận client
+    | After proxy accepts client
     v
 api.example.test (Origin / API Gateway)
     |
-    +-- 401 + WWW-Authenticate (xác thực API)
-    +-- 403 (phân quyền API hoặc policy)
-    +-- 200/204 (thành công)
+    +-- 401 + WWW-Authenticate (API authentication)
+    +-- 403 (API authorization or policy)
+    +-- 200/204 (success)
 ```
 
-Một request có thể cần **cả hai điều kiện**: proxy cho phép đi qua và origin cho phép truy cập tài nguyên. Chúng là hai quyết định độc lập.
+A single request may have to satisfy **both conditions**: the proxy allows outbound transit and the origin permits resource access. They are two independent decisions.
 
-### 1.3. Phân biệt authentication và authorization ở mỗi tầng
+### 1.3. Separating authentication and authorization at each layer
 
 ```text
 Proxy:
-  "Client/process này có được dùng tuyến truy cập mạng của tôi?"
+  "Is this client/process allowed to use my network transit path?"
   -> credential, account, network policy, allowlist, destination policy
 
 Origin:
-  "Principal này có được xem/sửa order 812?"
+  "Is this principal allowed to view/edit order 812?"
   -> API token/session, scope, role, owner, tenant, state
 ```
 
-Proxy có thể chấp nhận account doanh nghiệp `employee-a` nhưng Orders API không biết account đó; API có thể chấp nhận Bearer token `orders:read` nhưng proxy không dùng nó để cấp quyền đi mạng.
+The proxy may accept corporate account `employee-a` unknown to Orders API; the API may accept Bearer token `orders:read` which the proxy does not use to authorize network egress.
 
-### 1.4. Quy tắc ranh giới tin cậy
+### 1.4. Trust boundary rules
 
-Không lấy thông tin “đã được proxy xác thực” làm bằng chứng rằng user có quyền trên mọi object API. Ngược lại, origin không nên cho rằng `Proxy-Authorization` là token của ứng dụng.
+Never treat “authenticated by proxy” as proof the user holds permissions on every API object. Conversely, the origin must never treat `Proxy-Authorization` as an application token.
 
-Một reverse proxy/gateway chuyển trusted user context qua header nội bộ cần **xóa hoặc ghi đè identity headers do client tự khai**, rồi bảo vệ kết nối đến origin. Không tin `X-User-ID: admin` chỉ vì request đã đi qua một proxy.
+A reverse proxy/gateway passing trusted user context via internal headers must **strip or overwrite self-declared client identity headers**, and protect the link to the origin. Never trust `X-User-ID: admin` just because a request traversed a proxy.
 
-## 2. HTTP 407 mang ý nghĩa gì?
+## 2. What does HTTP 407 mean?
 
-Theo HTTP Semantics (RFC 9110), **`407 Proxy Authentication Required`** tương tự khái niệm challenge của 401 nhưng chỉ ra client **cần xác thực để sử dụng proxy** cho request. Proxy tạo response 407 phải gửi **`Proxy-Authenticate`** chứa ít nhất một challenge phù hợp với proxy đó.
+Under HTTP Semantics (RFC 9110), **`407 Proxy Authentication Required`** mirrors the challenge concept of 401, indicating the client **must authenticate to use the proxy** for the request. A proxy returning 407 must send **`Proxy-Authenticate`** containing at least one challenge applicable to that proxy.
 
-### 2.1. Một lần trao đổi 407 đơn giản
+### 2.1. A simple 407 exchange
 
 ```http
 GET http://public.example.test/docs HTTP/1.1
@@ -118,9 +118,9 @@ Content-Length: 0
 
 ```
 
-Các dòng trên là bản ghép **request rồi response** để học cách đọc HTTP/1.1, không phải một thông điệp đơn nhất. Với một **HTTP forward proxy**, client có thể dùng request-target dạng **absolute-form** (bao gồm scheme và authority), nên dòng đầu là `GET http://public.example.test/docs HTTP/1.1`.
+The lines above pair **a request followed by a response** to teach reading HTTP/1.1, not a single message. With an **HTTP forward proxy**, the client can use an **absolute-form** request-target (including scheme and authority), so the first line reads `GET http://public.example.test/docs HTTP/1.1`.
 
-Nếu proxy chấp nhận Basic và môi trường truyền credential an toàn, request tiếp theo có thể chứa:
+If the proxy accepts Basic and the credential-transmission environment is secure, the next request may include:
 
 ```http
 GET http://public.example.test/docs HTTP/1.1
@@ -129,17 +129,17 @@ Proxy-Authorization: Basic <BASE64_USER_COLON_PASSWORD>
 
 ```
 
-Proxy xác minh giá trị `Proxy-Authorization`, rồi mới quyết định có chuyển request tới origin hay không. **Mẫu này không phải lời khuyên truyền Basic password qua một chặng proxy HTTP plaintext**; xem phần TLS và bảo mật phía dưới.
+The proxy verifies `Proxy-Authorization` before deciding whether to forward the request to the origin. **This example does not advocate sending Basic passwords across a plaintext HTTP proxy hop**; see the TLS and security sections below.
 
-### 2.2. 407 không nói origin đã nhận request
+### 2.2. 407 does not mean the origin received the request
 
-Nếu 407 được trả **trước khi proxy chuyển request**, origin có thể **không có access log** cho request đó. Kiểm tra status 407 ở client, proxy logs và đường đi của request trước khi chẩn đoán token ở ứng dụng.
+If 407 is returned **before the proxy forwards the request**, the origin may have **no access log** for that request. Check client status 407, proxy logs, and request routing before diagnosing application tokens.
 
-Một số hệ thống có nhiều proxies hoặc gateway khác nhau; status 407 chỉ xác định **một proxy đã yêu cầu xác thực**, không bảo đảm biết chính xác proxy nào nếu không có thông tin hạ tầng đáng tin.
+Some environments have multiple proxies or gateways; status 407 identifies only that **a proxy requested authentication**, without guaranteeing which exact proxy unless backed by trusted infrastructure telemetry.
 
-### 2.3. Có phải mọi 407 đều mang body?
+### 2.3. Does every 407 carry a body?
 
-Không. Proxy có thể trả:
+No. A proxy may return:
 
 ```http
 HTTP/1.1 407 Proxy Authentication Required
@@ -148,22 +148,22 @@ Content-Length: 0
 
 ```
 
-hoặc HTML/JSON thông tin hỗ trợ theo policy. Client nên dựa trên **status và `Proxy-Authenticate`**, không dựa vào body chứa chữ “proxy login”. `Accept: application/json` của client không đảm bảo proxy trả JSON.
+or HTML/JSON support info per policy. Clients should rely on **status and `Proxy-Authenticate`**, not scanning bodies for “proxy login.” Sending `Accept: application/json` does not force a proxy to return JSON.
 
-### 2.4. Khi nào một proxy dùng 403 thay 407?
+### 2.4. When does a proxy use 403 instead of 407?
 
-Một proxy có thể **đã nhận diện client** nhưng không cho phép truy cập một đích hoặc một method, ví dụ chính sách không cho CONNECT tới port bị cấm. Tùy loại policy và triển khai, proxy có thể từ chối bằng **403 Forbidden** thay vì 407.
+A proxy may **have already identified the client** yet forbid access to a destination or method—for instance, policy blocking CONNECT to a forbidden port. Depending on policy and implementation, the proxy may deny with **403 Forbidden** instead of 407.
 
-**407** yêu cầu client cung cấp credential proxy theo challenge; **403** thể hiện từ chối thực hiện. Không tự giả định mọi 403 từ proxy có thể sửa bằng cách nhập lại mật khẩu.
+**407** asks the client to supply proxy credentials per challenge; **403** expresses refusal to perform. Never assume every proxy 403 can be fixed by re-entering a password.
 
-## 3. Bốn header quan trọng: hai cặp dành cho hai bên nhận
+## 3. Four critical headers: two pairs for two recipients
 
-| Bên yêu cầu xác thực | HTTP status | Header challenge trong response | Header credential trong request |
+| Party demanding auth | HTTP status | Response challenge header | Request credential header |
 |---|---|---|---|
 | **Origin / protected resource** | **`401 Unauthorized`** | **`WWW-Authenticate`** | **`Authorization`** |
 | **HTTP forward proxy** | **`407 Proxy Authentication Required`** | **`Proxy-Authenticate`** | **`Proxy-Authorization`** |
 
-### 3.1. Cặp của origin: WWW-Authenticate và Authorization
+### 3.1. Origin pair: WWW-Authenticate and Authorization
 
 ```http
 HTTP/1.1 401 Unauthorized
@@ -173,7 +173,7 @@ Content-Length: 0
 
 ```
 
-Client đáp lại với credential dành cho origin:
+Client replies with origin credentials:
 
 ```http
 GET /v1/orders/812 HTTP/1.1
@@ -182,9 +182,9 @@ Authorization: Bearer <ACCESS_TOKEN_FOR_ORDERS_API>
 
 ```
 
-Ở đây `Bearer` là authentication scheme. Origin kiểm tra issuer/audience/token purpose, rồi scope/owner/tenant/permission theo API contract.
+Here `Bearer` is the authentication scheme. The origin checks issuer/audience/token purpose, then scope/owner/tenant/permissions per API contract.
 
-### 3.2. Cặp của proxy: Proxy-Authenticate và Proxy-Authorization
+### 3.2. Proxy pair: Proxy-Authenticate and Proxy-Authorization
 
 ```http
 HTTP/1.1 407 Proxy Authentication Required
@@ -194,7 +194,7 @@ Content-Length: 0
 
 ```
 
-Client có thể đáp lại với credential dành cho proxy:
+Client can reply with proxy credentials:
 
 ```http
 CONNECT api.example.test:443 HTTP/1.1
@@ -203,67 +203,67 @@ Proxy-Authorization: Basic <PROXY_ACCOUNT_SECRET_AS_BASE64>
 
 ```
 
-Đây là **request CONNECT tới proxy**, không phải request GET ở Orders API. Mật khẩu của proxy không phải JWT access token và **không được tự chuyển sang `Authorization` gửi origin**.
+This is a **CONNECT request to the proxy**, not a GET request on Orders API. The proxy password is not a JWT access token and **must never be copied into `Authorization` sent to the origin**.
 
-### 3.3. Header chỉ giống tên, không thể hoán đổi
+### 3.3. Similar-looking header names cannot be swapped
 
-Các trường sau là **hai cách xác thực hoàn toàn khác nhau**:
+These fields represent **two completely different authentication contexts**:
 
 ```http
 Authorization: Bearer <ORDERS_ACCESS_TOKEN>
 Proxy-Authorization: Basic <PROXY_ACCOUNT_SECRET_AS_BASE64>
 ```
 
-**Không** xử lý bằng cách:
+**Never** handle failures by:
 
-- Copy `Authorization` sang `Proxy-Authorization` khi gặp 407.
-- Copy `Proxy-Authorization` sang `Authorization` khi gặp 401.
-- Gửi refresh token của OAuth tới proxy để “mở mạng”.
-- Đổi proxy password thành JWT “vì API dùng Bearer”.
-- Gửi cả hai credentials tới host không được phép nhận chúng.
+- Copying `Authorization` to `Proxy-Authorization` upon seeing 407.
+- Copying `Proxy-Authorization` to `Authorization` upon seeing 401.
+- Sending an OAuth refresh token to a proxy to “open the network.”
+- Converting a proxy password into a JWT “because the API uses Bearer.”
+- Sending both credentials to hosts unauthorized to receive them.
 
-### 3.4. Realm không đồng nghĩa permission
+### 3.4. Realm does not mean permission
 
-`realm="corporate-proxy"` là một **realm/protection-space hint** của challenge, **không phải role** `corporate-proxy` hoặc quyền API `orders:write`. Nó có thể giúp xác định phạm vi credential mà proxy chấp nhận, nhưng client còn phải gắn credential với **đúng proxy host/port/scheme và trust policy**.
+`realm="corporate-proxy"` is a **realm/protection-space hint** from the challenge, **not a role** `corporate-proxy` or API permission `orders:write`. It helps scope which credentials the proxy accepts, yet the client must still bind credentials to the **right proxy host/port/scheme and trust policy**.
 
-Tương tự, `realm="orders"` trong Bearer challenge không có nghĩa token tự chứa role `orders`.
+Similarly, `realm="orders"` in a Bearer challenge does not mean the token inherently holds an `orders` role.
 
-### 3.5. Authorization dành cho origin có thể đi qua proxy thế nào?
+### 3.5. How does origin Authorization traverse a proxy?
 
-Với **HTTP không mã hóa** qua forward proxy, client có thể gửi cả `Proxy-Authorization` và `Authorization` trong một request tới proxy. Proxy là trung gian thấy HTTP headers, nên có rủi ro lộ token của origin.
+Over **unencrypted HTTP** through a forward proxy, a client might send both `Proxy-Authorization` and `Authorization` in one request to the proxy. As an intermediary, the proxy sees HTTP headers, creating token-exposure risks.
 
-Với **HTTPS qua CONNECT tunnel**, client thường gửi `Proxy-Authorization` ở request CONNECT tới proxy, sau đó thiết lập TLS tới origin **bên trong tunnel**; origin `Authorization` nằm trong lưu lượng HTTPS được mã hóa tới origin, không mặc định lộ cho proxy không chặn TLS.
+Over **HTTPS via a CONNECT tunnel**, the client sends `Proxy-Authorization` in the CONNECT request to the proxy, then establishes TLS to the origin **inside the tunnel**; origin `Authorization` rides inside encrypted HTTPS traffic to the origin and is not exposed by default unless TLS interception is deployed.
 
-Đây là một khác biệt cốt lõi về **kết nối và ranh giới bảo mật**, được trình bày chi tiết ở phần tiếp theo.
+This is a fundamental difference in **connections and security boundaries**, detailed next.
 
-## 4. HTTPS qua forward proxy: CONNECT, 407 và tunnel
+## 4. HTTPS through a forward proxy: CONNECT, 407, and tunnels
 
-Đây là tình huống thường gặp nhất trong các lỗi 407 của công cụ phát triển. Client cần gọi `https://api.example.test:443`, nhưng mạng yêu cầu đi qua forward proxy `proxy.example.test:3128`. Client sẽ thiết lập **HTTP CONNECT tunnel** đến host/port của đích qua proxy, rồi bắt đầu phiên TLS với origin trên đường hầm đó.
+This is the most common source of 407 errors in developer tooling. The client needs `https://api.example.test:443`, yet network policy routes traffic through forward proxy `proxy.example.test:3128`. The client opens an **HTTP CONNECT tunnel** to the target host/port through the proxy, then runs a TLS session with the origin over that tunnel.
 
-### 4.1. Mô hình kết nối
+### 4.1. Connection model
 
 ```mermaid
 sequenceDiagram
     participant C as Java/cURL Client
     participant P as Corporate Forward Proxy
     participant O as Orders Origin
-    C->>P: CONNECT api.example.test:443 (chưa có proxy credential)
+    C->>P: CONNECT api.example.test:443 (no proxy credential)
     P-->>C: 407 + Proxy-Authenticate
-    Note over C: Chọn credential proxy được cấu hình đáng tin
+    Note over C: Pick trusted configured proxy credential
     C->>P: CONNECT api.example.test:443 + Proxy-Authorization
-    Note over P: Xác minh proxy account + destination policy
+    Note over P: Verify proxy account + destination policy
     P-->>C: 200 Connection Established
-    Note over C,O: TLS handshake đến origin qua tunnel
+    Note over C,O: TLS handshake to origin through tunnel
     C->>O: HTTPS GET /v1/orders/812 + Authorization Bearer
-    Note over O: Xác minh access token, scope, owner, tenant
-    O-->>C: HTTPS 200 hoặc 401/403
+    Note over O: Verify access token, scope, owner, tenant
+    O-->>C: HTTPS 200 or 401/403
 ```
 
-Sơ đồ minh họa một proxy **chuyển tiếp tunnel thông thường**, không thực hiện TLS interception. Nếu tổ chức triển khai TLS interception có kiểm soát thì mô hình trust/chứng chỉ và khả năng quan sát lưu lượng sẽ khác.
+The diagram depicts a standard **tunnel-forwarding proxy** without TLS interception. If an organization deploys controlled TLS interception, trust/certificate models and traffic visibility differ.
 
-### 4.2. Lượt đầu: proxy thách thức client
+### 4.2. First turn: proxy challenges client
 
-Client gửi request **cho proxy**:
+Client sends a request **for the proxy**:
 
 ```http
 CONNECT api.example.test:443 HTTP/1.1
@@ -271,7 +271,7 @@ Host: api.example.test:443
 
 ```
 
-Proxy yêu cầu xác thực:
+Proxy demands authentication:
 
 ```http
 HTTP/1.1 407 Proxy Authentication Required
@@ -281,11 +281,11 @@ Content-Length: 0
 
 ```
 
-Tại thời điểm này **tunnel chưa được thiết lập**. Client chưa thực hiện một HTTP GET bên trong TLS với Orders API; origin có thể chưa thấy request nào. **Không nên dùng `401 invalid_token` trong ứng dụng để mô tả sự kiện này.**
+At this point **no tunnel exists**. The client has not issued any HTTP GET inside TLS to Orders API; the origin may have seen zero requests. **Never log `401 invalid_token` in the application to describe this event.**
 
-### 4.3. Lượt hai: credential của proxy
+### 4.3. Second turn: proxy credentials
 
-Nếu proxy và chính sách client hỗ trợ Basic, client có thể gửi một CONNECT mới:
+If the proxy and client policy allow Basic, the client can send a new CONNECT:
 
 ```http
 CONNECT api.example.test:443 HTTP/1.1
@@ -294,20 +294,20 @@ Proxy-Authorization: Basic <PROXY_USER_PASSWORD_BASE64>
 
 ```
 
-Proxy kiểm tra account/scope cho phép kết nối tới đích, rồi có thể đáp:
+The proxy verifies the account/permissions to reach the destination, then can reply:
 
 ```http
 HTTP/1.1 200 Connection Established
 
 ```
 
-Đây là **response thành công đối với CONNECT**, không phải `200 OK` của `GET /v1/orders/812`. Sau khi chuyển sang chế độ tunnel, các bytes tiếp theo là lưu lượng giao thức được truyền qua tunnel, thường bắt đầu bằng **TLS handshake** tới `api.example.test`.
+This is a **success response for CONNECT**, not `200 OK` for `GET /v1/orders/812`. Once switched to tunnel mode, subsequent bytes are tunneled protocol traffic, typically starting with a **TLS handshake** to `api.example.test`.
 
-Nếu client không có proxy credential hợp lệ hoặc proxy từ chối đích, tunnel **không được mở**. Client phải xử lý 407 hoặc lỗi policy, không gửi origin Bearer token ở tầng CONNECT.
+If the client lacks valid proxy credentials or the proxy blocks the destination, the tunnel **never opens**. The client must handle 407 or policy rejection without placing origin Bearer tokens in CONNECT headers.
 
-### 4.4. Lượt ba: TLS tới origin và HTTP request bên trong tunnel
+### 4.4. Third turn: TLS to origin and HTTP request inside the tunnel
 
-Sau CONNECT thành công, client xác minh certificate/hostname của origin trong TLS handshake. Chỉ sau đó client mới gửi HTTP request tới Orders API:
+After CONNECT succeeds, the client verifies the origin's certificate/hostname during the TLS handshake. Only then does the client send the HTTP request to Orders API:
 
 ```http
 GET /v1/orders/812 HTTP/1.1
@@ -317,7 +317,7 @@ Accept: application/json
 
 ```
 
-Origin có thể trả:
+The origin may return:
 
 ```http
 HTTP/1.1 401 Unauthorized
@@ -327,49 +327,49 @@ Content-Length: 0
 
 ```
 
-Lúc này **proxy authentication đã vượt qua**, nhưng **origin authentication còn thất bại**. Làm mới Bearer token theo OAuth flow được cấp phép có thể hợp lý với GET, nhưng nó **không liên quan** việc nhập proxy password.
+Here **proxy authentication succeeded**, yet **origin authentication failed**. Refreshing the Bearer token per an authorized OAuth flow makes sense for GET, yet has **nothing to do** with re-entering the proxy password.
 
-### 4.5. Phân biệt hai mã 200 trong một kết nối
+### 4.5. Distinguishing two 200 codes on one connection
 
-Trong quy trình HTTPS qua proxy:
+During HTTPS via proxy:
 
-1. **`200` của CONNECT:** proxy đã cho phép tunnel.
-2. **`200` của GET HTTPS:** origin đã xử lý request và trả success.
+1. **`200` for CONNECT:** proxy permitted the tunnel.
+2. **`200` for HTTPS GET:** origin processed the request and returned success.
 
-Client không nên trả body của “200 Connection Established” như JSON nghiệp vụ. Thư viện HTTP thường xử lý CONNECT và chỉ lộ response của request HTTPS cuối cùng; khi debug proxy cần quan sát **cả handshake/tunnel phase** theo công cụ phù hợp.
+Clients must never parse “200 Connection Established” as business JSON. HTTP libraries typically handle CONNECT internally and surface only the final HTTPS response; when debugging proxies, inspect **both handshake/tunnel phases** with appropriate tools.
 
-### 4.6. Proxy biết được gì khi dùng CONNECT?
+### 4.6. What does the proxy know when using CONNECT?
 
-Một forward proxy chỉ chuyển tiếp tunnel thông thường thường biết:
+A standard tunnel-forwarding forward proxy typically sees:
 
-- Client kết nối tới proxy.
-- Đích CONNECT (hostname/port trong request).
-- Thông tin proxy account được trình bày trực tiếp với proxy.
-- Thời điểm, lượng dữ liệu, trạng thái tunnel và một số metadata kết nối.
+- Which client connected to the proxy.
+- The CONNECT target (hostname/port in the request).
+- Proxy account details presented directly to the proxy.
+- Timestamps, byte counts, tunnel status, and connection metadata.
 
-Khi TLS được thiết lập đúng tới origin, **HTTP headers bên trong TLS như `Authorization` và body** không mặc nhiên được proxy nhìn thấy ở dạng plaintext. Tuy nhiên TLS interception, endpoint monitoring, proxy có chức năng giải mã có chính sách, hoặc cấu hình sai có thể thay đổi điều đó.
+When TLS is properly established to the origin, **HTTP headers inside TLS like `Authorization` and bodies** are not visible in plaintext to the proxy by default. However, TLS interception, endpoint monitoring, policy-configured decrypting proxies, or misconfigurations change that.
 
-Đừng tuyên bố “HTTPS proxy không thể đọc gì”; proxy vẫn nắm giữ thông tin CONNECT và metadata, và tổ chức có thể triển khai interception với trust store của client.
+Never claim “an HTTPS proxy cannot see anything”; the proxy still sees CONNECT targets and metadata, and organizations may deploy interception trusted by client trust stores.
 
-### 4.7. CONNECT thất bại khác TLS thất bại
+### 4.7. CONNECT failures differ from TLS failures
 
-| Giai đoạn | Lỗi ví dụ | Có thể kết luận? |
+| Phase | Example error | What can be concluded? |
 |---|---|---|
-| Chưa kết nối được proxy | DNS failure, TCP refused, timeout | Chưa có status HTTP từ proxy |
-| Proxy nhận CONNECT, trả 407 | `Proxy-Authenticate` challenge | Proxy yêu cầu credential |
-| Proxy trả 403 cho CONNECT | Destination/port bị policy cấm | Không mặc nhiên do token API |
-| Proxy trả 200 cho CONNECT | Tunnel được chấp nhận | **Chưa** chứng minh TLS origin thành công |
-| TLS handshake tới origin thất bại | Certificate/hostname verification fail | Chưa có origin HTTP response đáng tin |
-| TLS thành công, origin trả 401 | `WWW-Authenticate: Bearer` | Xác thực origin thất bại |
-| Origin trả 403 | Thiếu quyền object/tenant hoặc policy | Không tự kết luận credential proxy sai |
+| Unable to reach proxy | DNS failure, TCP refused, timeout | No HTTP status from proxy yet |
+| Proxy receives CONNECT, returns 407 | `Proxy-Authenticate` challenge | Proxy requires credentials |
+| Proxy returns 403 for CONNECT | Destination/port blocked by policy | Not implicitly caused by API token |
+| Proxy returns 200 for CONNECT | Tunnel accepted | **Does not yet** prove origin TLS succeeded |
+| TLS handshake to origin fails | Certificate/hostname verification fail | No trusted origin HTTP response yet |
+| TLS succeeds, origin returns 401 | `WWW-Authenticate: Bearer` | Origin authentication failed |
+| Origin returns 403 | Missing object/tenant permission or policy | Do not conclude proxy credentials failed |
 
-Việc phân biệt đúng **giai đoạn** là cách nhanh nhất tránh debug nhầm 407 thành lỗi JWT.
+Distinguishing the exact **phase** is the fastest way to avoid debugging a 407 as a JWT bug.
 
-## 5. HTTP request-target: tại sao thấy URL đầy đủ ở proxy?
+## 5. HTTP request-target: why do full URLs appear at proxies?
 
-HTTP/1.1 hỗ trợ các dạng **request-target** khác nhau. Việc client kết nối trực tiếp origin hay qua forward proxy ảnh hưởng dạng request line mà proxy thấy.
+HTTP/1.1 supports different **request-target** forms. Whether a client connects directly to the origin or via a forward proxy changes the request line seen by the proxy.
 
-### 5.1. Origin-form khi gửi tới origin
+### 5.1. Origin-form when talking to the origin
 
 ```http
 GET /v1/orders/812?view=summary HTTP/1.1
@@ -378,9 +378,9 @@ Authorization: Bearer <ORDERS_TOKEN>
 
 ```
 
-Ở đây request-target là **đường dẫn và query**. Host/authority xác định origin theo HTTP request.
+Here the request-target is **path and query**. Host/authority identifies the origin per HTTP request.
 
-### 5.2. Absolute-form khi gửi request HTTP qua forward proxy
+### 5.2. Absolute-form when sending HTTP requests through a forward proxy
 
 ```http
 GET http://public.example.test/docs?lang=vi HTTP/1.1
@@ -389,9 +389,9 @@ Proxy-Authorization: Basic <PROXY_CREDENTIAL>
 
 ```
 
-Ở đây request-target là **URI đầy đủ**. Nó giúp proxy biết cần chuyển request tới origin nào. Không vì URL có dạng đầy đủ mà request tự được mã hóa; với `http://`, nội dung HTTP có thể đi qua chặng client–proxy dưới dạng plaintext nếu không có TLS bảo vệ chặng đó.
+Here the request-target is the **full URI**. It tells the proxy which origin to forward the request to. Having a full URL does not mean the request is encrypted; with `http://`, HTTP contents cross the client–proxy hop in plaintext unless TLS protects that hop.
 
-### 5.3. Authority-form dành cho CONNECT
+### 5.3. Authority-form for CONNECT
 
 ```http
 CONNECT api.example.test:443 HTTP/1.1
@@ -400,11 +400,11 @@ Proxy-Authorization: Basic <PROXY_CREDENTIAL>
 
 ```
 
-Ở đây request-target là **host:port**, không phải một URL với path của endpoint. Vì vậy một proxy access log ghi `CONNECT api.example.test:443 407` không tự nói GET `/v1/orders/812` đã bị từ chối.
+Here the request-target is **`host:port`**, not a URL with an endpoint path. Thus a proxy access log reading `CONNECT api.example.test:443 407` does not itself indicate GET `/v1/orders/812` was denied.
 
-### 5.4. Dạng OPTIONS * và những nhầm lẫn
+### 5.4. `OPTIONS *` and common confusions
 
-HTTP/1.1 còn có asterisk-form:
+HTTP/1.1 also defines asterisk-form:
 
 ```http
 OPTIONS * HTTP/1.1
@@ -412,36 +412,36 @@ Host: api.example.test
 
 ```
 
-Đây là dạng request-target dành cho OPTIONS cấp server theo semantics HTTP, **không phải lệnh xác thực proxy**. Một CORS preflight `OPTIONS /v1/orders/812` thường dùng resource target, không giống `OPTIONS *`.
+This is a server-wide OPTIONS request-target under HTTP semantics, **not a proxy authentication command**. A CORS preflight `OPTIONS /v1/orders/812` normally uses a resource target, unlike `OPTIONS *`.
 
-### 5.5. Redirect không đồng nghĩa chuyển proxy
+### 5.5. Redirects do not automatically switch proxies
 
-`Location` trong response 3xx chỉ ra đích request tiếp theo theo HTTP semantics. Nó **không tự trao credential proxy cho host mới**. Khi đích thay đổi scheme/host/port, HTTP client cần đánh giá:
+`Location` in a 3xx response names the next request target per HTTP semantics. It **does not grant proxy credentials to a new host**. When the target changes scheme/host/port, HTTP clients must evaluate:
 
-- Có còn dùng cùng proxy theo PAC/NO_PROXY/routing không?
-- Proxy credential áp dụng cho proxy mới không?
-- Origin `Authorization` có được gửi tới destination mới không?
-- Method và body có thể bị thay đổi/replayed theo loại redirect không?
+- Does the same proxy still apply per PAC/`NO_PROXY`/routing?
+- Do proxy credentials apply to the new proxy?
+- Should origin `Authorization` be sent to the new destination?
+- Might method and body change or replay per redirect type?
 
-Không copy một tập headers nguyên vẹn vào mọi hop chỉ vì thư viện đã nhận `Location`.
+Never copy an entire header block unchanged across every hop simply because the library received `Location`.
 
-## 6. Proxy authentication trong HTTP/2 và HTTP/3
+## 6. Proxy authentication in HTTP/2 and HTTP/3
 
-**Ngữ nghĩa authentication** của 407 không thay đổi chỉ vì phiên bản HTTP khác. Thay đổi chủ yếu là **framing, header representation, connection/stream management**.
+The **authentication semantics** of 407 do not change with HTTP version. What changes is **framing, header representation, and connection/stream management**.
 
-| Khía cạnh | HTTP/1.1 | HTTP/2 | HTTP/3 |
+| Aspect | HTTP/1.1 | HTTP/2 | HTTP/3 |
 |---|---|---|---|
 | Status code | `HTTP/1.1 407 Proxy Authentication Required` | `:status: 407` | `:status: 407` |
 | Request method | Request line | `:method` pseudo-header | `:method` pseudo-header |
-| CONNECT target | `CONNECT host:port HTTP/1.1` | `:method: CONNECT` + `:authority: host:port` | CONNECT semantics qua HTTP/3 |
+| CONNECT target | `CONNECT host:port HTTP/1.1` | `:method: CONNECT` + `:authority: host:port` | CONNECT semantics over HTTP/3 |
 | Challenge | `Proxy-Authenticate` header | `proxy-authenticate` header field | `proxy-authenticate` header field |
 | Credential | `Proxy-Authorization` header | `proxy-authorization` header field | `proxy-authorization` header field |
 | Header encoding | Textual HTTP/1.1 fields | HPACK header block | QPACK header block |
-| Dữ liệu tunnel | Bytes sau CONNECT 2xx | DATA frames/stream theo CONNECT | HTTP/3 streams, nếu mode được hỗ trợ |
+| Tunnel data | Bytes after CONNECT 2xx | DATA frames/stream per CONNECT | HTTP/3 streams, if mode supported |
 
-### 6.1. HTTP/2 CONNECT minh họa
+### 6.1. Illustrative HTTP/2 CONNECT
 
-Thông điệp logic trước khi mã hóa header block có thể biểu diễn:
+Logical message before header-block encoding:
 
 ```text
 :method: CONNECT
@@ -449,75 +449,75 @@ Thông điệp logic trước khi mã hóa header block có thể biểu diễn:
 proxy-authorization: Basic <PROXY_CREDENTIAL>
 ```
 
-Proxy có thể trả:
+Proxy may return:
 
 ```text
 :status: 407
 proxy-authenticate: Basic realm="corp-outbound"
 ```
 
-hoặc `:status: 200` khi tunnel thành công. **HTTP/2 không mang reason phrase** như `Proxy Authentication Required` trên wire.
+or `:status: 200` when the tunnel succeeds. **HTTP/2 carries no reason phrase** like `Proxy Authentication Required` on the wire.
 
-Đối với CONNECT truyền thống trong HTTP/2, request **không đơn giản là GET với `:path`/`:scheme` bắt buộc giống request thường**. Dùng thư viện/protocol implementation hỗ trợ CONNECT, không tự xây pseudo-headers sai chuẩn.
+For classic CONNECT in HTTP/2, the request **is not simply a GET with `:path`/`:scheme` mandatory like normal requests**. Use a protocol-compliant library supporting CONNECT rather than hand-crafting invalid pseudo-headers.
 
-### 6.2. HTTP/3 và proxy tunneling
+### 6.2. HTTP/3 and proxy tunneling
 
-Trong HTTP/3, status và field semantics vẫn là HTTP, nhưng streams chạy trên QUIC và header compression dùng QPACK. CONNECT và các mở rộng tunneling trong các trường hợp khác nhau cần client/proxy hỗ trợ đúng protocol/profile; không mặc định một cấu hình HTTP/1.1 proxy đương nhiên hoạt động theo HTTP/3.
+In HTTP/3, statuses and field semantics remain HTTP, while streams run over QUIC and header compression uses QPACK. CONNECT and tunneling extensions across scenarios require matching client/proxy protocol/profile support; never assume an HTTP/1.1 proxy configuration automatically works over HTTP/3.
 
-**HTTP/3 không biến lỗi 407 thành lỗi QUIC**, và một QUIC/TLS connection failure trước HTTP response cũng **không tự bằng 407**.
+**HTTP/3 does not turn a 407 error into a QUIC error**, and a QUIC/TLS connection failure prior to an HTTP response **does not equal 407**.
 
-### 6.3. Kết nối proxy và kết nối origin có thể dùng HTTP versions khác nhau
+### 6.3. Proxy hop and origin hop can use different HTTP versions
 
-Ví dụ:
+Example:
 
 ```text
 Client --HTTP/1.1 CONNECT--> Proxy
-Client ==TLS qua tunnel==> Origin
-Client --HTTP/2 trong TLS--> Origin
+Client ==TLS through tunnel==> Origin
+Client --HTTP/2 inside TLS--> Origin
 ```
 
-Trường hợp này proxy handshake hiển thị HTTP/1.1 407/200, còn request nghiệp vụ có thể sử dụng HTTP/2. **Không suy rằng cả hai chặng phải cùng HTTP version**.
+Here the proxy handshake shows HTTP/1.1 407/200, while business requests inside use HTTP/2. **Never assume both hops must use the same HTTP version.**
 
-### 6.4. Không retry tunnel vô hạn
+### 6.4. Do not retry tunnels infinitely
 
-HTTP/2/3 multiplexing có thể khiến nhiều streams cùng thất bại nếu proxy connection/authentication bị lỗi. Client nên có retry/circuit breaker và credential policy rõ, không biến mỗi request thành một vòng lặp 407 mới làm cạn connection pools.
+HTTP/2/3 multiplexing can cause many streams to fail together when proxy connectivity/authentication breaks. Clients need clear retry/circuit-breaker and credential policies rather than turning every request into a fresh 407 loop exhausting connection pools.
 
-Khi request có body streaming hoặc side effect, một tunnel/connection failure **không chứng minh** origin chưa xử lý thao tác trước đó. Cần idempotency/reconciliation nếu request đã có thể được gửi qua tunnel thành công rồi connection mất.
+When requests carry streaming bodies or side effects, a tunnel/connection failure **does not prove** the origin skipped an earlier operation. Idempotency/reconciliation is required if the request could have traversed an open tunnel before the connection dropped.
 
-## 7. 407, 401, 403, 404, 429, 502, 504 và 511: không chẩn đoán bằng mỗi chữ “auth”
+## 7. 407, 401, 403, 404, 429, 502, 504, and 511: do not diagnose by the word “auth” alone
 
-HTTP status cho biết loại kết quả theo ngữ nghĩa giao thức, nhưng chưa đủ cho biết **tầng mạng nào tạo response**. Việc đọc đồng thời status, challenge header, URI/method, proxy config và logs giúp phân biệt.
+HTTP status indicates protocol-level outcome, yet does not alone prove **which network layer generated the response**. Reading status, challenge header, URI/method, proxy config, and logs together separates them.
 
-| Status | Ý nghĩa ngắn | Header/tín hiệu nổi bật | Có nhất thiết liên quan tài khoản origin? |
+| Status | Brief meaning | Prominent header/signal | Necessarily tied to origin account? |
 |---|---|---|---|
-| **`401 Unauthorized`** | Protected resource cần credential hợp lệ | `WWW-Authenticate` | Thường là HTTP authentication của origin/gateway thay origin |
-| **`407 Proxy Authentication Required`** | Proxy cần xác thực client | `Proxy-Authenticate` | **Không** |
-| **`403 Forbidden`** | Thành phần HTTP hiểu nhưng từ chối thực hiện | Policy message; không bắt buộc auth challenge | **Không**; có thể origin, proxy hoặc WAF |
-| **`404 Not Found`** | Tài nguyên không có/được che giấu | Có thể không có challenge | Có thể do origin policy, không suy là proxy password sai |
-| **`408 Request Timeout`** | Request chưa được nhận đầy đủ trong thời gian giới hạn theo HTTP semantics | Status + source | Không tự chứng minh thiếu credential |
-| **`429 Too Many Requests`** | Rate limit | Có thể `Retry-After` | Có thể do proxy/gateway/origin quota |
-| **`502 Bad Gateway`** | Intermediary nhận lỗi upstream | Gateway logging | Không tự là 407 |
-| **`503 Service Unavailable`** | Dịch vụ tạm không sẵn sàng | Có thể `Retry-After` | Không tự là lỗi credential |
-| **`504 Gateway Timeout`** | Intermediary không nhận upstream kịp | Gateway timeout logs | Không tự chứng minh request chưa xử lý |
-| **`511 Network Authentication Required`** | Cần xác thực để có quyền truy cập mạng | Thường gặp trong captive portal/network access | **Không** giống HTTP proxy 407 |
+| **`401 Unauthorized`** | Protected resource needs valid credential | `WWW-Authenticate` | Usually HTTP authentication of origin/fronting gateway |
+| **`407 Proxy Authentication Required`** | Proxy needs client authentication | `Proxy-Authenticate` | **No** |
+| **`403 Forbidden`** | HTTP component understands yet refuses execution | Policy message; auth challenge optional | **No**; could be origin, proxy, or WAF |
+| **`404 Not Found`** | Resource absent or concealed | Challenge may be absent | May be origin policy; do not assume wrong proxy password |
+| **`408 Request Timeout`** | Full request not received within wait limit per HTTP semantics | Status + source | Does not prove missing credential |
+| **`429 Too Many Requests`** | Rate limit | Optional `Retry-After` | May stem from proxy/gateway/origin quota |
+| **`502 Bad Gateway`** | Intermediary received upstream error | Gateway logging | Not inherently 407 |
+| **`503 Service Unavailable`** | Service temporarily unavailable | Optional `Retry-After` | Not inherently a credential error |
+| **`504 Gateway Timeout`** | Intermediary timed out waiting on upstream | Gateway timeout logs | Does not prove request went unprocessed |
+| **`511 Network Authentication Required`** | Authentication needed for network access | Common in captive portals / network access | **Not** the same as HTTP proxy 407 |
 
-### 7.1. 401 của origin và 407 của proxy có thể xảy ra nối tiếp
+### 7.1. Origin 401 and proxy 407 can occur sequentially
 
-Một hành trình hợp lệ:
+A valid sequence:
 
 ```text
-CONNECT (chưa có proxy credential) -> 407
-CONNECT (có proxy credential)      -> 200, tunnel mở
-TLS tới origin                     -> thành công
-GET với access token hết hạn       -> 401 + WWW-Authenticate Bearer
-GET với access token mới           -> có thể 200 hoặc 403 theo API policy
+CONNECT (no proxy credential) -> 407
+CONNECT (with proxy credential) -> 200, tunnel open
+TLS to origin -> succeeded
+GET with expired access token -> 401 + WWW-Authenticate Bearer
+GET with new access token -> may return 200 or 403 per API policy
 ```
 
-Không lấy số lần 407 đã xử lý để kết luận GET bên trong tunnel đã được thực hiện. **Từng lượt là một request/response khác nhau**.
+Never use how many 407s were handled to infer whether the GET inside the tunnel ran. **Each turn is a distinct request/response.**
 
-### 7.2. 403 sau khi proxy authentication thành công
+### 7.2. 403 after proxy authentication succeeds
 
-Proxy có thể trả 403 vì chính sách:
+A proxy may return 403 by policy:
 
 ```http
 HTTP/1.1 403 Forbidden
@@ -527,73 +527,73 @@ Cache-Control: no-store
 <html><body>Destination not allowed</body></html>
 ```
 
-Nếu account proxy hợp lệ nhưng đích nằm ngoài allowlist, nhập lại password có thể không giúp. Cần xem **destination policy, firewall, port rules và proxy logs**.
+If the proxy account is valid yet the destination falls outside the allowlist, re-entering the password will not help. Inspect **destination policies, firewalls, port rules, and proxy logs**.
 
-Tương tự, một WAF trước Orders API có thể trả 403 ngay cả khi Bearer token origin hợp lệ. Status 403 không cho biết chắc application controller đã đánh giá quyền trên order.
+Likewise, a WAF fronting Orders API may return 403 even when the origin Bearer token is valid. Status 403 does not prove the application controller ever evaluated order permissions.
 
-### 7.3. 511 từ captive portal không phải 407
+### 7.3. 511 from a captive portal is not 407
 
-Một mạng Wi‑Fi khách sạn có thể chặn HTTP request để yêu cầu user đăng nhập/đồng ý điều khoản truy cập mạng. Status **`511 Network Authentication Required`** được định nghĩa cho trường hợp access-network authentication (RFC 6585), **khác HTTP proxy-authentication framework**.
+Hotel Wi‑Fi may intercept HTTP traffic requiring users to sign in or accept network terms. Status **`511 Network Authentication Required`** is defined for access-network authentication (RFC 6585), **distinct from the HTTP proxy-authentication framework**.
 
-Không gửi `Proxy-Authorization` chứa mật khẩu proxy doanh nghiệp đến captive portal. Đánh giá mạng có tin cậy không trước khi gửi tài khoản, đặc biệt khi captive portal dẫn tới trang HTTPS/hostname bất thường.
+Never send `Proxy-Authorization` carrying corporate proxy passwords to a captive portal. Assess network trust before entering accounts, especially if a captive portal redirects to unusual HTTPS pages/hostnames.
 
-### 7.4. 502/504 sau CONNECT cần phân biệt giai đoạn
+### 7.4. 502/504 after CONNECT requires distinguishing phases
 
-- Nếu proxy trả `502` **trước khi tunnel mở**, nó có thể không kết nối được upstream/destination.
-- Nếu CONNECT đã thành công nhưng client mất TLS session hoặc nhận 504 ở một proxy/gateway bên trong đường tới origin, trạng thái request nghiệp vụ phụ thuộc chặng đã đi.
-- Nếu đã gửi `POST` tạo payment mà mất response, **không tự retry mù** chỉ vì status 504.
+- If the proxy returns `502` **before the tunnel opens**, it could not connect upstream/to the destination.
+- If CONNECT succeeded yet the client lost the TLS session or received 504 from an internal proxy/gateway en route to the origin, business-request state depends on how far it traveled.
+- If a payment `POST` was already sent and the response was lost, **never blindly retry** merely because status was 504.
 
-Với request GET idempotent, retry có giới hạn đôi khi hợp lý; với POST/PATCH có side effect cần **idempotency key hoặc tra trạng thái** theo API contract.
+For idempotent GETs, bounded retries can make sense; for side-effecting POST/PATCH, use **idempotency keys or status lookups** per API contract.
 
-### 7.5. 407 không phải 407 “từ JWT”
+### 7.5. 407 is not a “JWT 407”
 
-Bearer token của một protected API có thể bị từ chối với `401 invalid_token` hoặc `403 insufficient_scope`. **OAuth2 bearer authentication theo RFC 6750 không mặc định dùng 407.**
+A protected API's Bearer token gets rejected with `401 invalid_token` or `403 insufficient_scope`. **OAuth 2.0 Bearer authentication (RFC 6750) does not use 407 by default.**
 
-Chỉ khi một proxy được thiết kế để dùng một Bearer-compatible scheme trong **Proxy-Authenticate** thì proxy mới có thể chấp nhận Bearer credentials riêng của nó, theo contract. Không tự lấy access token dành cho Orders API làm token cho proxy.
+Only when a proxy is explicitly designed to advertise a Bearer-compatible scheme in **`Proxy-Authenticate`** may it accept its own Bearer credentials per contract. Never repurpose an Orders API access token as a proxy token.
 
-## 8. Basic, Digest, Negotiate: proxy yêu cầu scheme nào?
+## 8. Basic, Digest, Negotiate: which scheme does the proxy require?
 
-**Challenge** trong `Proxy-Authenticate` có một **authentication scheme** (ví dụ Basic, Digest, Negotiate) và các tham số tùy scheme.
+The **challenge** inside `Proxy-Authenticate` carries an **authentication scheme** (e.g., Basic, Digest, Negotiate) and scheme-dependent parameters.
 
-### 8.1. Basic: Base64 không phải encryption
+### 8.1. Basic: Base64 is not encryption
 
-Proxy có thể thách thức:
+A proxy can challenge with:
 
 ```http
 Proxy-Authenticate: Basic realm="office-network"
 ```
 
-Một Basic credential điển hình có cấu trúc:
+A typical Basic credential structure:
 
 ```text
 username:password
        |
        v
-Base64 encode của user-pass octets theo scheme
+Base64 encode of user-pass octets per scheme
        |
        v
 Proxy-Authorization: Basic <BASE64_RESULT>
 ```
 
-**Base64 chỉ là encoding, không bảo mật mật khẩu.** Ai thấy giá trị Basic có thể decode. Không bao giờ coi `Basic ZGVtbzpwYXNzMTIz` là “đã mã hóa đủ an toàn” chỉ vì trông khác plaintext (chuỗi này tương ứng một credential demo, không được dùng làm mật khẩu thật).
+**Base64 is only encoding, not password protection.** Anyone seeing a Basic value can decode it. Never treat `Basic ZGVtbzpwYXNzMTIz` as “safely encrypted” just because it looks different from plaintext (that string corresponds to a demo credential; never use it as a real password).
 
-Phải bảo vệ **client-to-proxy hop** bằng transport trust thích hợp, ưu tiên proxy hỗ trợ TLS và xác minh chứng chỉ theo kiến trúc, hoặc dùng scheme/protocol doanh nghiệp phù hợp. Việc đích **HTTPS** không tự mã hóa một header Basic gửi tới **HTTP proxy plaintext** trước khi CONNECT.
+Protect the **client-to-proxy hop** with proper transport trust—preferring TLS-enabled proxies with certificate verification per architecture, or an appropriate enterprise scheme/protocol. Having an **HTTPS** destination does not automatically encrypt a Basic header sent to a **plaintext HTTP proxy** prior to CONNECT.
 
-### 8.2. Digest và các cơ chế challenge-response
+### 8.2. Digest and challenge-response mechanisms
 
-Proxy có thể đề nghị Digest:
+A proxy can offer Digest:
 
 ```http
 Proxy-Authenticate: Digest realm="office-network", nonce="<SERVER_NONCE>", algorithm=SHA-256, qop="auth"
 ```
 
-Credential đáp ứng phụ thuộc thuật toán, nonce, method, request target và các quy tắc của scheme. Không gửi một Base64 của user:password để “đáp lại Digest” — **Basic và Digest khác giao thức**.
+The response credential depends on algorithm, nonce, method, request-target, and scheme rules. Never send Base64 of `user:password` to “answer Digest”—**Basic and Digest are different protocols**.
 
-Sử dụng library có hỗ trợ scheme cần thiết thay vì tự triển khai tính toán, nonce count, protection space hoặc replay handling. Một số hệ thống legacy có profile khác; kiểm tra security requirements và tương thích phiên bản.
+Use libraries supporting the needed scheme rather than hand-coding calculations, nonce counts, protection spaces, or replay handling. Some legacy systems use older profiles; verify security requirements and version compatibility.
 
-### 8.3. Negotiate/Kerberos và proxy SSO
+### 8.3. Negotiate/Kerberos and proxy SSO
 
-Mạng doanh nghiệp có thể gửi:
+Enterprise networks often send:
 
 ```http
 HTTP/1.1 407 Proxy Authentication Required
@@ -602,11 +602,11 @@ Content-Length: 0
 
 ```
 
-Tùy hệ thống, client có thể dùng cơ chế **Negotiate/SPNEGO/Kerberos** với principal và service principal name phù hợp. Điều này cần cấu hình hệ điều hành, domain/identity, trust và proxy; không tự suy từ `Negotiate` rằng user/password phải được gửi dưới dạng Basic.
+Depending on the system, clients may use **Negotiate/SPNEGO/Kerberos** with appropriate principals and service principal names. This requires OS, domain/identity, trust, and proxy configuration; never infer from `Negotiate` that username/password should be sent as Basic.
 
-Một số cơ chế enterprise legacy dựa trên **connection-oriented authentication** hoặc nhiều vòng trao đổi. Multiplexing/reuse connection, connection pool và proxy failover có thể ảnh hưởng handshake. Client nên dùng thư viện/platform hỗ trợ scheme và chính sách đó, thay vì copy một challenge token vào mọi request hay mọi origin.
+Some legacy enterprise schemes rely on **connection-oriented authentication** or multi-round exchanges. Multiplexing/connection reuse, pools, and proxy failover can affect handshakes. Use libraries/platforms supporting that scheme and policy rather than copying one challenge token across requests or origins.
 
-### 8.4. Proxy có thể đưa nhiều challenges
+### 8.4. Proxies may offer multiple challenges
 
 ```http
 HTTP/1.1 407 Proxy Authentication Required
@@ -616,167 +616,167 @@ Content-Length: 0
 
 ```
 
-Client cần chọn scheme **được hỗ trợ và được policy cho phép**. Không tự động **downgrade xuống Basic** chỉ vì thấy Basic cũng có mặt nếu đường truyền không bảo mật hoặc tổ chức yêu cầu Negotiate.
+The client must pick a scheme **both supported and permitted by policy**. Never automatically **downgrade to Basic** just because Basic appears when the transport hop is unprotected or policy mandates Negotiate.
 
-### 8.5. Phân tích header đúng grammar
+### 8.5. Parsing headers per grammar
 
-Một challenge có thể chứa nhiều auth-params:
+A challenge can carry multiple auth-params:
 
 ```http
 Proxy-Authenticate: Digest realm="office-network", nonce="abc,def", qop="auth"
 ```
 
-**Dấu phẩy** có thể nằm trong quoted string và còn dùng để phân tách auth-params/challenges. Code `value.split(",")` không phải parser đúng cho mọi authentication header.
+**Commas** can appear inside quoted strings as well as separating auth-params/challenges. `value.split(",")` is not a valid parser for authentication headers.
 
-Khi một response có nhiều trường `Proxy-Authenticate`, thư viện cần duy trì đúng thứ tự/giá trị theo rules, xử lý scheme case-insensitive ở mức tên scheme, và bảo vệ token/parameter values khỏi lỗi parse. Nên dùng HTTP authentication library được bảo trì.
+When a response contains multiple `Proxy-Authenticate` fields, libraries must preserve order/values per rules, treat scheme names case-insensitively, and protect token/parameter values against parsing corruption. Use a maintained HTTP authentication library.
 
-### 8.6. Không phải `Proxy-Authorization` luôn có mặt ở lần đầu
+### 8.6. `Proxy-Authorization` need not always appear on the first turn
 
-Một client có thể bắt đầu bằng request không kèm proxy credentials, nhận 407, rồi gửi request khác với credential đã được chọn. Một số clients có thể **preemptively** gửi proxy credentials cho proxy đã biết và được trust. Cả hai cách cần:
+A client can start without proxy credentials, receive 407, and send another request with the chosen credential. Some clients can **preemptively** send proxy credentials to a known, trusted proxy. Both approaches require:
 
-- Không gửi credentials tới proxy chưa được xác minh.
-- Áp dụng phạm vi host/port/scheme và challenge policy.
-- Không ghi secret vào logs hoặc URL.
-- Giới hạn vòng challenge/retry.
+- Never sending credentials to unverified proxies.
+- Enforcing host/port/scheme scoping and challenge policies.
+- Never logging secrets or putting them in URLs.
+- Limiting challenge/retry rounds.
 
-Preemptive proxy auth không phải cách để vượt qua cơ chế challenge; chỉ hợp lý khi client đã biết rõ proxy và credential scheme.
+Preemptive proxy auth does not bypass challenge mechanics; it makes sense only when the client already knows the proxy and credential scheme.
 
-## 9. Phạm vi Proxy-Authorization, proxy chaining và trust boundary
+## 9. Scope of Proxy-Authorization, proxy chaining, and trust boundaries
 
-### 9.1. Proxy-Authorization thường dành cho proxy tiếp nhận
+### 9.1. Proxy-Authorization normally applies only to the next proxy
 
-Theo HTTP semantics, `Proxy-Authorization` **áp dụng cho proxy nhận request kế tiếp** yêu cầu authentication bằng `Proxy-Authenticate`. Nó **không mặc nhiên là header chuyển tới origin** hay một quyền toàn mạng.
+Per HTTP semantics, `Proxy-Authorization` **applies to the immediate proxy receiving the request** that challenged with `Proxy-Authenticate`. It is **not forwarded to the origin by default** nor a network-wide pass.
 
 ```text
 Client -- Proxy-Authorization P1 --> Forward Proxy P1
                                           |
-                                          | chuyển request sau khi đã
-                                          | xử lý credential của P1
+                                          | forwards request after
+                                          | processing P1 credentials
                                           v
                                        Origin
 ```
 
-Client **không gửi** mật khẩu P1 cho origin chỉ vì origin là destination cuối cùng.
+Clients **must not send** P1's password to the origin just because the origin is the final destination.
 
-### 9.2. Trường hợp nhiều proxies
+### 9.2. Multi-proxy cases
 
 ```text
 Client --> Proxy A --> Proxy B --> Origin
 ```
 
-Trong một số hệ thống có nhiều proxies thuộc cùng administrative domain, cơ chế quản lý credential có thể cần **forward credential theo thỏa thuận chính sách** để vượt qua cả chuỗi. Điều này là **trường hợp đặc biệt có chủ đích**, không phải lời khuyên chuyển nguyên header `Proxy-Authorization` qua mọi intermediary.
+In some systems with multiple proxies in the same administrative domain, credential management may require **policy-governed credential forwarding** to traverse the chain. This is an **explicit special case**, never general advice to forward `Proxy-Authorization` through every intermediary.
 
-Một proxy cần biết:
+A proxy must know:
 
-- Nó đang phục vụ cho client nào và được ủy quyền làm gì.
-- Credential nào **chỉ dành cho nó**.
-- Có được phép chuyển credential tới proxy kế tiếp thuộc cùng trust domain hay không.
-- Khi nào phải loại bỏ header để tránh rò sang origin.
-- Cách audit và redaction thông tin tại từng hop.
+- Which client it serves and what it is authorized to do.
+- Which credentials **belong solely to itself**.
+- Whether forwarding credentials to the next proxy within the same trust domain is permitted.
+- When headers must be stripped to avoid leaking to the origin.
+- How to audit and redact info at each hop.
 
-### 9.3. Proxy A trả 407 và Proxy B trả 407 là hai chuyện khác nhau
+### 9.3. Proxy A returning 407 and Proxy B returning 407 are two different things
 
-Giả sử:
+Suppose:
 
 ```text
 Client -> Proxy A: CONNECT api.example.test:443
 Proxy A -> Client: 407 Basic realm="A"
 
 Client -> Proxy A: CONNECT + Proxy-Authorization A
-Proxy A -> Proxy B: cố mở tuyến mới
+Proxy A -> Proxy B: attempts opening next hop
 Proxy B -> Proxy A: 407 Negotiate realm="B"
 ```
 
-Proxy A có thể cần cấu hình credential/giao thức cho Proxy B theo mạng quản trị; **client không nên tự suy credential A cũng đúng cho B**. Nếu proxy A chuyển 407 của B nguyên vẹn tới client, client vẫn cần biết rõ trust boundary trước khi gửi bất kỳ secret nào.
+Proxy A may need its own managed credential/protocol config for Proxy B; **the client must not assume A's credential works for B**. Even if Proxy A relays B's 407 verbatim to the client, the client must understand the trust boundary before sending any secret.
 
-### 9.4. Connection reuse không biến origin thành proxy
+### 9.4. Connection reuse does not turn an origin into a proxy
 
-HTTP clients có thể tái sử dụng TCP connection hoặc HTTP/2 streams tới proxy. Proxy authentication, đặc biệt với những scheme có tính connection-oriented, có thể chịu ràng buộc session/connection. Nhưng việc tái sử dụng **một proxy connection** không làm `Authorization` tới origin biến thành `Proxy-Authorization`.
+HTTP clients can reuse TCP connections or HTTP/2 streams to a proxy. Proxy authentication—especially connection-oriented schemes—may carry session/connection bindings. Yet reusing **a proxy connection** does not turn origin `Authorization` into `Proxy-Authorization`.
 
-Khi thay proxy giữa các requests (failover, load balancing, PAC change), client phải xem lại **credential scope**; đừng tự động gửi Basic password P1 cho P2.
+When switching proxies between requests (failover, load balancing, PAC change), clients must re-check **credential scope**; never automatically send P1's Basic password to P2.
 
-### 9.5. Reverse proxy và API gateway không phải “forward proxy cần 407”
+### 9.5. Reverse proxies and API gateways are not “forward proxies needing 407”
 
-Trong một kiến trúc:
+In an architecture like:
 
 ```text
 Browser --> Reverse Proxy / WAF --> Orders Service
 ```
 
-reverse proxy có thể kiểm tra user session/access token **thay mặt origin** và trả `401`/`403` cho browser. Nó có thể dùng authentication ở nội bộ giữa gateway và service, nhưng **điều đó không có nghĩa** browser cần gửi `Proxy-Authorization`.
+a reverse proxy can check user sessions/access tokens **on the origin's behalf** and return `401`/`403` to the browser. It may use internal authentication between gateway and service, yet **that does not mean** browsers need to send `Proxy-Authorization`.
 
-**`407` được dùng khi client đang cần xác thực để dùng HTTP proxy như một intermediary**, không phải mã lỗi mặc định cho mọi sản phẩm có chữ “proxy” trong tên.
+**`407` is used when a client must authenticate to use an HTTP proxy as an intermediary**, not a default error code for every product with “proxy” in its name.
 
-### 9.6. Đừng tin identity headers tự khai sau proxy
+### 9.6. Do not trust self-declared identity headers behind proxies
 
-Một client ác ý có thể gửi:
+A malicious client can send:
 
 ```http
 X-Authenticated-User: admin
 X-Tenant-ID: other-tenant
 ```
 
-Nếu gateway chuyển nguyên headers và origin tin ngay, có nguy cơ bypass authorization. Gateway phải **strip/overwrite** các header nhận diện do Internet client tự khai, và origin chỉ tin metadata được tạo qua kênh đã xác thực/được bảo vệ.
+If a gateway forwards headers verbatim and the origin blindly trusts them, authorization can be bypassed. Gateways must **strip/overwrite** identity headers declared by Internet clients, and origins must trust metadata only over authenticated/protected internal channels.
 
-Proxy authentication **không thay thế** principal/resource/tenant authorization của origin.
+Proxy authentication **never replaces** origin principal/resource/tenant authorization.
 
-## 10. TLS ở đâu? Bảo vệ credential proxy khác bảo vệ credential origin
+## 10. Where is TLS? Protecting proxy credentials vs. origin credentials
 
-Đây là điểm dễ gây sai sót: **HTTPS đích không bảo đảm mật khẩu proxy đã được mã hóa trên chặng client–proxy**.
+This is an easy pitfall: **an HTTPS destination does not ensure the proxy password was encrypted on the client–proxy hop**.
 
-### 10.1. HTTP proxy thường: HTTPS tới origin nhưng proxy hop có thể plaintext
+### 10.1. Plain HTTP proxy: HTTPS to origin, yet proxy hop may be plaintext
 
 ```text
 Client -- HTTP plaintext CONNECT / Proxy-Authorization --> HTTP Proxy
 Client ========= TLS through tunnel ====================> HTTPS Origin
 ```
 
-Nếu proxy được cấu hình `http://proxy.example.test:3128`, chặng client–proxy có thể là **HTTP plaintext**, kể cả URL đích là `https://api.example.test`. Khi dùng **Basic proxy authentication**, `Proxy-Authorization` có thể bị đọc bởi bên theo dõi mạng trên chặng ấy.
+If the proxy is configured as `http://proxy.example.test:3128`, the client–proxy hop can be **plaintext HTTP**, even when the target URL is `https://api.example.test`. When using **Basic proxy authentication**, `Proxy-Authorization` can be read by network observers on that hop.
 
-TLS **bên trong tunnel** bảo vệ nội dung request/response với origin (khi xác minh đúng certificate và không có TLS interception). Nhưng nó được thiết lập **sau** request CONNECT/407, nên **không tự bảo vệ Basic credential gửi trong CONNECT**.
+TLS **inside the tunnel** protects request/response content with the origin (given proper certificate verification and no TLS interception). However, it starts **after** the CONNECT/407 exchange, so it **does not automatically protect Basic credentials sent in CONNECT**.
 
-### 10.2. HTTPS proxy: TLS client–proxy và TLS tới origin là hai lớp
+### 10.2. HTTPS proxy: client–proxy TLS and origin TLS are two separate layers
 
-Một HTTP proxy được truy cập qua TLS có thể có URI cấu hình `https://proxy.example.test:8443`:
+An HTTP proxy accessed over TLS may have a config URI like `https://proxy.example.test:8443`:
 
 ```text
 Client == TLS A == > HTTPS Proxy
-        CONNECT + Proxy-Authorization nằm trong TLS A
-        Proxy chấp nhận tunnel
+        CONNECT + Proxy-Authorization inside TLS A
+        Proxy accepts tunnel
 Client == TLS B through proxy == > HTTPS Origin
-        GET + Authorization Bearer nằm trong TLS B
+        GET + Authorization Bearer inside TLS B
 ```
 
-**TLS A** bảo vệ chặng tới proxy và credential proxy. **TLS B** bảo vệ request gốc với origin. Client cần xác minh **chứng chỉ của proxy** và **chứng chỉ của origin** theo trust model.
+**TLS A** protects the proxy hop and proxy credentials. **TLS B** protects origin requests with the origin. The client must verify **the proxy's certificate** and **the origin's certificate** per the trust model.
 
-Không tự giả định mọi HTTP client/JDK/cURL build hỗ trợ HTTPS proxy với cùng cách cấu hình. Nếu proxy chỉ hỗ trợ HTTP plaintext và Basic, cần đánh giá security policy (mạng bảo vệ, phương thức xác thực mạnh hơn hoặc proxy có TLS) thay vì mặc nhiên bỏ qua rủi ro.
+Never assume every HTTP client/JDK/cURL build supports HTTPS proxies identically. If a proxy supports only plaintext HTTP and Basic, evaluate security policy (protected network, stronger auth scheme, or TLS proxy) rather than ignoring the risk.
 
 ### 10.3. TLS interception / enterprise inspection
 
-Một số proxy tổ chức được cấu hình **TLS interception**: proxy kết thúc TLS với client bằng chứng chỉ được tin qua trust store doanh nghiệp, kiểm tra lưu lượng, rồi mở một TLS connection khác tới origin.
+Some enterprise proxies perform **TLS interception**: the proxy terminates TLS with the client using a certificate trusted via an enterprise trust store, inspects traffic, and opens another TLS connection to the origin.
 
-Khi đó proxy có thể thấy origin `Authorization`, headers và body ở lớp HTTP. Đây là kiến trúc security/trust cụ thể, **không phải** giả định mặc định của CONNECT tunneling.
+In that case, the proxy can observe origin `Authorization`, headers, and bodies at the HTTP layer. This is a specific security/trust architecture, **not** the default assumption of CONNECT tunneling.
 
-Nếu ứng dụng phải bảo vệ dữ liệu rất nhạy cảm, cần xem chính sách kiểm tra TLS, retention/logging, certificate trust, loại dữ liệu được phép đi qua mạng doanh nghiệp và yêu cầu compliance. **Không tắt certificate verification** để “sửa” một sự cố 407.
+When apps protect highly sensitive data, evaluate TLS inspection policies, log retention, certificate trust, allowed traffic types, and compliance needs. **Never disable certificate verification** to “fix” a 407 issue.
 
-### 10.4. HSTS không bảo vệ mật khẩu của một HTTP proxy
+### 10.4. HSTS does not protect an HTTP proxy's password
 
-HTTP Strict Transport Security (HSTS) có thể giúp browser dùng HTTPS tới một origin theo chính sách. Nó không tự biến một HTTP proxy plaintext thành HTTPS proxy. Bảo vệ proxy credentials phải xét **chặng client–proxy**, không chỉ scheme của đích trong URL.
+HTTP Strict Transport Security (HSTS) helps browsers enforce HTTPS to origins per policy. It does not convert a plaintext HTTP proxy into an HTTPS proxy. Protecting proxy credentials requires examining the **client–proxy hop**, not just the destination URL scheme.
 
-### 10.5. DNS và destination policy cũng có phạm vi
+### 10.5. DNS and destination policies also have scope
 
-Khi dùng CONNECT, proxy có thể là bên resolve hostname của origin; trong cấu hình khác client có thể resolve trước, hoặc policy có thể dùng hostname/IP từ nhiều nguồn. Cần xác định:
+With CONNECT, the proxy may resolve the origin hostname; in other setups the client resolves first, or policies evaluate hostnames/IPs from multiple sources. Determine:
 
-- DNS cho proxy hostname do client xử lý như thế nào.
-- DNS cho origin do proxy/client xử lý theo giao thức và thư viện nào.
-- Proxy allowlist dựa trên hostname, IP, port hoặc chính sách khác.
-- Có nguy cơ DNS rebinding, sai route hoặc policy inconsistent không.
+- How the client resolves the proxy hostname.
+- How proxy/client resolves the origin per protocol and library.
+- Whether proxy allowlists match by hostname, IP, port, or other rules.
+- Whether DNS rebinding, misrouting, or inconsistent policy risks exist.
 
-Một 407 xảy ra **trước khi kiểm tra permission trên đơn hàng**; một DNS failure trước khi đến proxy **không phải 407**.
+A 407 occurs **before order-permission checks**; a DNS failure before reaching the proxy **is not 407**.
 
-### 10.6. Ngăn credentials rò qua log
+### 10.6. Preventing credentials from leaking into logs
 
-Tuyệt đối tránh ghi nguyên:
+Strictly avoid logging verbatim:
 
 ```http
 Proxy-Authorization: Basic <PROXY_CREDENTIAL>
@@ -784,61 +784,61 @@ Authorization: Bearer <ORDERS_ACCESS_TOKEN>
 Cookie: __Host-session=<SESSION_ID>
 ```
 
-vào access logs, trace, debug bundles, support tickets, terminal transcript hoặc crash dumps. Nên lưu **proxy ID, request ID, destination host/port, status, scheme, thời gian**, cùng metadata có kiểm soát; redact credentials theo chính sách.
+into access logs, traces, debug bundles, support tickets, terminal transcripts, or crash dumps. Store **proxy ID, request ID, destination host/port, status, scheme, timestamp**, and controlled metadata; redact credentials per policy.
 
-Khi bật verbose HTTP logging ở Java/cURL, phải kiểm tra secret masking trước khi chia sẻ kết quả. **Token được Base64-encode vẫn là secret**.
+When enabling verbose HTTP logging in Java/cURL, verify secret masking before sharing output. **Base64-encoded tokens are still secrets.**
 
-## 11. Cấu hình proxy đúng: browser, OS, môi trường, SDK và container
+## 11. Configuring proxies properly: browsers, OS, environment, SDKs, and containers
 
-Một lỗi 407 có thể xuất hiện “bất ngờ” vì một proxy được cấu hình ở **hệ điều hành, biến môi trường, PAC, JVM, service mesh, CI runner hoặc công cụ build**, dù code ứng dụng không đề cập proxy.
+A 407 error can appear “unexpectedly” because a proxy is configured at the **OS, environment variables, PAC, JVM, service mesh, CI runner, or build tool**, even if application code never mentions a proxy.
 
-### 11.1. Các lớp cấu hình phổ biến
+### 11.1. Common configuration layers
 
-| Nguồn cấu hình | Ví dụ | Rủi ro chẩn đoán |
+| Configuration source | Example | Diagnostic pitfall |
 |---|---|---|
-| **Browser / OS proxy settings** | Proxy thủ công hoặc chính sách quản trị | Browser dùng proxy mà terminal chưa chắc dùng |
-| **PAC / WPAD** | Script chọn proxy tùy URL/host | Một endpoint đi proxy A, endpoint khác đi trực tiếp |
-| **Environment variables** | `HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY` hoặc biến chữ thường | Công cụ có quy tắc đọc/ưu tiên khác nhau |
-| **JVM options / ProxySelector** | `http.proxyHost`, `https.proxyHost`, system proxies | Java SDK có thể khác cURL |
-| **CI / container configuration** | Biến môi trường trong job/pod | Development laptop được, CI nhận 407 |
-| **Application HTTP client** | Explicit proxy selector, proxy authentication provider | Có thể override cấu hình OS |
-| **Egress gateway/service mesh** | Tầng outbound policy riêng | 403/407 có thể không đến từ proxy mong đợi |
+| **Browser / OS proxy settings** | Manual proxy or managed policy | Browser uses a proxy that terminals might not |
+| **PAC / WPAD** | Script picking proxy by URL/host | One endpoint routes via proxy A, another direct |
+| **Environment variables** | `HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY`, or lowercase variants | Tools follow differing precedence/parsing rules |
+| **JVM options / ProxySelector** | `http.proxyHost`, `https.proxyHost`, system proxies | Java SDK behavior may differ from cURL |
+| **CI / container configuration** | Env vars in jobs/pods | Works on dev laptop, fails with 407 in CI |
+| **Application HTTP client** | Explicit proxy selector, proxy authentication provider | Can override OS settings |
+| **Egress gateway / service mesh** | Dedicated outbound policy layer | 403/407 may not come from the expected proxy |
 
-Không giả định mọi thư viện hỗ trợ cả `HTTP_PROXY` và `HTTPS_PROXY` giống nhau. Một số xử lý **biến chữ hoa/chữ thường khác nhau**, một số vô hiệu hóa các tên biến nhất định để giảm nguy cơ injection, đặc biệt `HTTP_PROXY` trong môi trường CGI.
+Never assume all libraries treat `HTTP_PROXY` and `HTTPS_PROXY` identically. Some handle **uppercase/lowercase variables differently**, and some ignore specific variable names to mitigate injection risks (notably `HTTP_PROXY` in CGI contexts).
 
-### 11.2. Ý nghĩa của HTTPS_PROXY dễ bị hiểu sai
+### 11.2. `HTTPS_PROXY` semantics are easily misunderstood
 
-Ví dụ:
+Example:
 
 ```text
 HTTPS_PROXY=http://proxy.example.test:3128
 ```
 
-Trong nhiều công cụ, điều đó nghĩa là **HTTPS destinations đi qua một proxy được tiếp cận bằng HTTP**. Nó **không tự đồng nghĩa** chặng client–proxy được TLS bảo vệ. Giá trị proxy URI thường xác định scheme **của proxy endpoint**, không phải scheme của origin.
+In many tools, this means **HTTPS destinations traverse a proxy reached over HTTP**. It **does not mean** the client–proxy hop is TLS-protected. The proxy URI typically specifies the scheme **to reach the proxy endpoint**, not the origin's scheme.
 
-Ngược lại:
+Conversely:
 
 ```text
 HTTPS_PROXY=https://proxy.example.test:8443
 ```
 
-thường nói client kết nối **TLS tới proxy** nếu công cụ hỗ trợ HTTPS proxy. Cần xác minh config thực tế và certificate thay vì suy từ **tên** biến.
+usually means the client connects via **TLS to the proxy** if the tool supports HTTPS proxies. Verify actual config and certificates rather than guessing from variable **names**.
 
-### 11.3. NO_PROXY và bypass
+### 11.3. `NO_PROXY` and bypasses
 
-Một công cụ có thể hỗ trợ `NO_PROXY`/`no_proxy` để chỉ định hosts/domains không cần dùng proxy:
+Tools may support `NO_PROXY`/`no_proxy` to list hosts/domains bypassing the proxy:
 
 ```text
 NO_PROXY=localhost,127.0.0.1,.internal.example.test
 ```
 
-Cú pháp wildcard, port, CIDR và matching rules **khác nhau giữa clients**, nên không copy một giá trị rồi khẳng định mọi Java/cURL/browser đều hiểu giống nhau.
+Wildcards, ports, CIDR syntax, and matching rules **vary across clients**, so never copy one value expecting Java, cURL, and browsers to interpret it identically.
 
-**Không cố ý bypass proxy bảo mật của tổ chức** chỉ để làm mất 407. Nếu dịch vụ nội bộ được phép bypass, hãy cấu hình theo policy. Một 407 biến mất khi đi trực tiếp có thể chỉ cho thấy request **không còn qua proxy**, không chứng minh proxy authentication đã được sửa.
+**Never intentionally bypass an organization's security proxy** just to make 407 disappear. If internal services should bypass, configure per policy. A 407 vanishing under direct routing simply shows the request **left the proxy path**, not that proxy authentication is fixed.
 
-### 11.4. PAC và những trường hợp chỉ lỗi ở một URL
+### 11.4. PAC and single-URL failures
 
-PAC có thể chọn tuyến theo host/scheme:
+A PAC script may route by host/scheme:
 
 ```text
 api-a.example.test -> PROXY proxy-a.example.test:3128
@@ -846,41 +846,41 @@ api-b.example.test -> PROXY proxy-b.example.test:8080
 internal.example.test -> DIRECT
 ```
 
-Đây là sơ đồ đầu ra minh họa, không phải mã PAC. Khi chỉ một endpoint nhận 407:
+This is illustrative output, not PAC code. When only one endpoint hits 407:
 
-1. Xác định proxy **thực sự được chọn** cho URI đó.
-2. Xem proxy và phương thức authentication mà client đã sử dụng.
-3. Kiểm tra account có được phép dùng proxy/đích đó không.
-4. Đối chiếu logs theo request ID và thời gian.
-5. Không tự áp credential proxy A cho proxy B.
+1. Identify which proxy **was actually selected** for that URI.
+2. Check which proxy and authentication method the client used.
+3. Verify the account is allowed to use that proxy/destination.
+4. Correlate logs by request ID and timestamp.
+5. Never reuse proxy A's credentials for proxy B automatically.
 
-### 11.5. Browser và ứng dụng server có thể đi hai đường khác nhau
+### 11.5. Browsers and server apps can take different paths
 
-Browser có thể sử dụng policy proxy do OS quản lý, còn ứng dụng Java chạy trong container lại dùng `ProxySelector` riêng. Vì vậy:
+Browsers may obey OS-managed proxy policies while a containerized Java app uses its own `ProxySelector`. Thus:
 
 ```text
 Browser -> proxy.company -> internet  (407)
 Java container -> direct egress       (connection timeout)
 ```
 
-hoặc ngược lại. **Không suy từ việc browser vào web được rằng Java HttpClient đã xác thực proxy thành công.**
+or vice versa. **Never infer from a working browser request that Java HttpClient authenticated with the proxy.**
 
-### 11.6. Proxy trust và origin trust là hai cấu hình
+### 11.6. Proxy trust and origin trust are separate configurations
 
-Một proxy có certificate riêng và origin có certificate riêng. Nếu library hỗ trợ HTTPS proxy, cần đánh giá trust store/certificate của từng bên, không import bất kỳ CA lạ nào vào trust store toàn cục chỉ để dập một lỗi certificate.
+Proxies have their own certificates and origins have their own certificates. If a library supports HTTPS proxies, configure trust stores/certificates for each party individually rather than importing unfamiliar CAs globally just to silence a certificate error.
 
-Khi cần thay trust config, làm theo chính sách quản trị tin cậy của tổ chức. **Không dùng trust-all SSLContext hoặc `curl --insecure`** để đi qua 407.
+When updating trust configuration, follow your organization's trust governance policy. **Never use trust-all `SSLContext` or `curl --insecure`** to get past 407.
 
-## 12. Trình duyệt, JavaScript fetch và CORS: vì sao không tự đặt Proxy-Authorization?
+## 12. Browsers, JavaScript fetch, and CORS: why not set `Proxy-Authorization` yourself?
 
-Ở browser, việc chọn proxy và xác thực proxy thuộc **network stack/cấu hình browser hoặc hệ điều hành**, không phải một header ứng dụng JavaScript được tự do phát tới bất kỳ đích nào.
+In browsers, proxy selection and proxy authentication belong to the **network stack / browser or OS configuration**, not an application header JavaScript can freely emit to arbitrary destinations.
 
-### 12.1. Proxy-Authorization là header bị hạn chế trong browser
+### 12.1. `Proxy-Authorization` is a forbidden header in browsers
 
-Đoạn sau **không phải một cách hợp lệ để browser JS giải quyết 407**:
+The following is **not a valid way for browser JS to solve 407**:
 
 ```javascript
-// Ví dụ cố ý sai: browser không cho script tự đặt Proxy-Authorization.
+// Intentionally wrong example: browsers forbid scripts from setting Proxy-Authorization.
 fetch("https://api.example.test/v1/orders/812", {
   headers: {
     "Proxy-Authorization": "Basic <PROXY_PASSWORD>"
@@ -888,11 +888,11 @@ fetch("https://api.example.test/v1/orders/812", {
 });
 ```
 
-Trong Fetch/browser security model, các request header names có tiền tố `Proxy-` được dành riêng và bị hạn chế; script không thể tự xử lý proxy authentication như HTTP client cấp thấp. Proxy credentials phải được cung cấp qua cơ chế browser/network configuration được phép.
+In Fetch and the browser security model, header names prefixed with `Proxy-` are reserved and forbidden; scripts cannot manage proxy authentication like low-level HTTP clients. Proxy credentials must be provided via permitted browser/network configuration mechanisms.
 
-### 12.2. Authorization của origin là việc khác
+### 12.2. Origin `Authorization` is a different matter
 
-Browser JS có thể, theo policy và credential model của ứng dụng, gửi Bearer token cho API:
+Browser JS can, per app policy and credential model, send a Bearer token to an API:
 
 ```javascript
 async function readOrder(orderId, accessToken) {
@@ -910,10 +910,10 @@ async function readOrder(orderId, accessToken) {
   );
 
   if (response.status === 401) {
-    throw new Error("Origin authentication chưa hợp lệ");
+    throw new Error("Origin authentication invalid");
   }
   if (response.status === 403) {
-    throw new Error("Không có quyền trên order");
+    throw new Error("No permission on order");
   }
   if (!response.ok) {
     throw new Error("HTTP " + response.status);
@@ -922,20 +922,20 @@ async function readOrder(orderId, accessToken) {
 }
 ```
 
-Đoạn code giả định frontend **đã được cấp** access token hợp lệ đúng audience. Nó **không** giải quyết 407, không cấp token và không mô tả cách lưu token an toàn.
+This snippet assumes the frontend **already received** a valid, audience-matched access token. It **does not** resolve 407, mint tokens, or describe secure token storage.
 
-### 12.3. Một 407 có thể không hiển thị như Response tới JavaScript
+### 12.3. A 407 may not surface as a `Response` to JavaScript
 
-Browser có thể xử lý proxy challenge ở tầng network/browser UI, hoặc request thất bại khiến `fetch` reject như lỗi kết nối, tùy cấu hình và chính sách. Vì thế:
+The browser may handle the proxy challenge in the network stack/browser UI, or fail the request so `fetch` rejects as a network error depending on config and policy. Hence:
 
-- Script có thể **không đọc được trực tiếp** `response.status === 407`.
-- Lỗi `TypeError: Failed to fetch` **không chứng minh** request nhận 401 của origin.
-- Cần xem proxy settings, browser network diagnostics, policy log và đường đi thực.
-- Không tự chuyển sang “refresh Bearer token” khi lỗi gốc là 407.
+- Scripts may **never directly read** `response.status === 407`.
+- `TypeError: Failed to fetch` **does not prove** the request hit an origin 401.
+- Inspect proxy settings, browser network diagnostics, policy logs, and actual routing.
+- Never trigger “refresh Bearer token” when the root error is 407.
 
-### 12.4. CORS preflight không giải quyết proxy authentication
+### 12.4. CORS preflight does not solve proxy authentication
 
-Với `Authorization` header cross-origin, browser thường gửi CORS preflight:
+For cross-origin `Authorization` headers, browsers normally send a CORS preflight:
 
 ```http
 OPTIONS /v1/orders/812 HTTP/1.1
@@ -946,20 +946,20 @@ Access-Control-Request-Headers: authorization
 
 ```
 
-Đây là request thuộc **CORS protocol của browser** để kiểm tra cross-origin policy. Nếu proxy chặn tuyến và trả 407 trước khi tới origin, việc origin cấu hình:
+This request belongs to the **browser CORS protocol** checking cross-origin policy. If a proxy blocks the path with 407 before reaching the origin, configuring:
 
 ```http
 Access-Control-Allow-Origin: https://app.example.test
 Access-Control-Allow-Headers: Authorization
 ```
 
-**không tự làm proxy chấp nhận client**. CORS và proxy authentication hoạt động ở **hai lớp quyết định khác nhau**.
+at the origin **will not make the proxy accept the client**. CORS and proxy authentication operate at **two distinct decision layers**.
 
-### 12.5. Trường hợp 401 của origin bị CORS che
+### 12.5. Origin 401 masked by CORS
 
-Sau khi proxy auth thành công, origin có thể thật sự trả 401 nhưng thiếu CORS headers hợp lệ trên nhánh lỗi. Browser JS có thể chỉ thấy CORS/network error thay vì đọc được `WWW-Authenticate`.
+After proxy auth succeeds, the origin may genuinely return 401 yet lack matching CORS headers on the error path. Browser JS sees only a CORS/network error instead of reading `WWW-Authenticate`.
 
-Để frontend xử lý origin authentication response, server cần áp dụng CORS policy trên cả response lỗi nếu contract yêu cầu; đọc `WWW-Authenticate` cross-origin có thể cần:
+For frontends to handle origin authentication responses, the server must apply CORS policies to error responses as well if required by contract; reading `WWW-Authenticate` cross-origin may need:
 
 ```http
 Access-Control-Allow-Origin: https://app.example.test
@@ -968,25 +968,25 @@ Vary: Origin
 
 ```
 
-**Expose header không cấp quyền**; nó chỉ ảnh hưởng script đọc response. Không được gửi proxy secret vào CORS headers.
+**Exposing a header does not grant permissions**; it only governs script visibility of the response header. Never emit proxy secrets inside CORS headers.
 
-### 12.6. Cookie/session login của origin vẫn không phải proxy login
+### 12.6. Origin cookie/session login is still not proxy login
 
-Một ứng dụng browser sử dụng:
+A browser app using:
 
 ```http
 Cookie: __Host-session=<SESSION_ID>
 ```
 
-để xác thực phiên origin. Session cookie được gửi theo Domain/Path/SameSite/Secure/credentials mode của browser; nó **không** là thông tin đăng nhập forward proxy theo `Proxy-Authorization`.
+authenticates origin sessions. Session cookies are sent per browser Domain/Path/SameSite/Secure/credentials mode; they **are not** forward-proxy login credentials under `Proxy-Authorization`.
 
-Nếu user đã đăng nhập vào website nhưng browser vẫn nhận 407, cần xử lý **proxy login/configuration**, không bắt user đăng nhập ứng dụng lặp đi lặp lại. Ngược lại, vào mạng được rồi mà session hết hạn thì proxy account không thay user login.
+If a user is already logged into the website yet the browser receives 407, resolve **proxy login/configuration**, rather than forcing repeated app logins. Conversely, once network transit succeeds and the app session expires, the proxy account cannot substitute for user login.
 
-## 13. Cache, redirect và content negotiation khi có proxy authentication
+## 13. Caching, redirects, and content negotiation with proxy authentication
 
-### 13.1. Cache không phải nơi lưu proxy password
+### 13.1. Caches are not storage for proxy passwords
 
-Một proxy hoặc gateway có thể có hệ thống cache HTTP, nhưng **proxy authentication credentials là dữ liệu nhạy cảm**. Response 407 thường nên có chính sách không lưu khi chứa thông tin chẩn đoán hoặc khi có nguy cơ cache sai:
+Proxies or gateways may include HTTP caches, yet **proxy authentication credentials are sensitive data**. A 407 response should usually prohibit caching when carrying diagnostic details or risking stale reuse:
 
 ```http
 HTTP/1.1 407 Proxy Authentication Required
@@ -996,18 +996,18 @@ Content-Length: 0
 
 ```
 
-`Cache-Control: no-store` là **chỉ thị cho cache không lưu**, phù hợp để giảm nguy cơ lưu response lỗi nhạy cảm. Không nhất thiết mọi 407 bắt buộc có directive đó; response cacheability vẫn tuân theo HTTP caching rules (RFC 9111) và các chỉ thị thực tế.
+`Cache-Control: no-store` instructs caches **not to store** the response, minimizing risks of caching sensitive error messages. Not every 407 strictly mandates that directive; response cacheability follows HTTP caching rules (RFC 9111) and actual directives.
 
-Tránh:
+Avoid:
 
-- Cache một response 407 rồi phục vụ sai client/tuyến, khiến client nhập credential lặp lại.
-- Lưu nguyên `Proxy-Authorization` vào cache key, access log hoặc telemetry.
-- Giữ credential proxy trong một response body “debug” trả cho origin.
-- Dùng proxy-auth credential của user A cho kết nối/user B khi context khác nhau.
+- Caching a 407 response and serving it to the wrong client/route, prompting endless credential re-entry.
+- Storing raw `Proxy-Authorization` in cache keys, access logs, or telemetry.
+- Echoing proxy credentials in a “debug” response body returned by the origin.
+- Reusing user A's proxy-auth credentials for user B's connection when contexts differ.
 
-### 13.2. Response riêng của origin không được trộn với proxy cache
+### 13.2. Private origin responses must never leak through proxy caches
 
-Giả sử Alice đã qua proxy và origin trả:
+Suppose Alice passes the proxy and the origin returns:
 
 ```http
 HTTP/1.1 200 OK
@@ -1017,11 +1017,11 @@ Cache-Control: private, no-store
 {"orderId":812,"owner":"alice"}
 ```
 
-Một shared cache cấu hình sai có thể trả dữ liệu Alice cho Bob nếu không phân tách theo quyền/principal hoặc không tôn trọng directives.
+A misconfigured shared cache might serve Alice's data to Bob if it fails to isolate by principal/permissions or ignores directives.
 
-Proxy authentication **không thay origin authorization và data isolation**. Với request có `Authorization`, shared cache chịu các hạn chế đặc biệt theo RFC 9111; với custom API key/cookie có thể cần policy riêng. Đừng coi một proxy đã cho client truy cập mạng là đủ để chia sẻ mọi response đã cache.
+Proxy authentication **does not replace origin authorization and data isolation**. For requests carrying `Authorization`, shared caches face special restrictions under RFC 9111; custom API keys/cookies may require dedicated policies. Never assume a proxy permitting network transit makes sharing cached responses safe.
 
-### 13.3. ETag và 304 không cho phép đi vòng proxy hoặc origin
+### 13.3. ETag and 304 do not bypass proxies or origins
 
 ```http
 GET /v1/orders/812 HTTP/1.1
@@ -1031,13 +1031,13 @@ If-None-Match: "order-812-v3"
 
 ```
 
-Một response `304 Not Modified` không chứa response content và chỉ liên quan **conditional request/cache validation**, không tạo quyền authentication. Nếu access token origin đã bị thu hồi hoặc proxy yêu cầu account mới, **ETag khớp không có tác dụng bỏ qua hai chính sách đó**.
+A `304 Not Modified` response contains no response content and pertains only to **conditional requests/cache validation**, granting no authentication rights. If the origin access token was revoked or the proxy demands a fresh account, **a matching ETag never bypasses either policy**.
 
-Một cache nhận response của request có authorization phải tuân thủ cả cache rules và khả năng dùng representation của principal hiện tại.
+A cache handling requests with authorization must obey both cache rules and the current principal's permission to use the representation.
 
-### 13.4. Redirect và phạm vi credentials
+### 13.4. Redirects and credential scope
 
-Giả sử origin trả:
+Suppose the origin returns:
 
 ```http
 HTTP/1.1 302 Found
@@ -1046,19 +1046,19 @@ Content-Length: 0
 
 ```
 
-Client có thể cần:
+The client may need to:
 
-1. Quyết định origin mới có được nhận Bearer token của Orders API không (thường **không** nếu audience/host khác).
-2. Quyết định URI mới có đi qua **cùng proxy** hay proxy khác theo config.
-3. Xác định proxy mới có được nhận proxy credential cũ không.
-4. Kiểm tra URL/scheme/port, redirect count, method và body replay.
-5. Không gửi secret sang `http://` plaintext khi ban đầu dùng HTTPS.
+1. Decide whether the new origin may receive the Orders API Bearer token (usually **no** if audience/host differ).
+2. Decide whether the new URI routes through the **same proxy** or a different one per config.
+3. Determine whether a new proxy may receive the previous proxy credentials.
+4. Check URL/scheme/port, redirect count, method, and body replay.
+5. Never send secrets over plaintext `http://` when starting from HTTPS.
 
-**407 không phải một redirect.** Nó không có nghĩa “chuyển đến trang login origin theo Location” giống một số luồng web. Proxy có thể chủ động trình bày giao diện authentication, nhưng client phải hiểu đó là xác thực của proxy, không tự áp dụng OAuth token refresh của origin.
+**407 is not a redirect.** It does not mean “go to the origin login page via Location” like web login flows. A proxy might present an authentication prompt, yet clients must recognize it as proxy auth and avoid triggering origin OAuth token refresh.
 
-### 13.5. Content negotiation không thay đổi bên xác thực
+### 13.5. Content negotiation does not change who is authenticating
 
-Client gửi:
+Client sends:
 
 ```http
 GET /v1/orders/812 HTTP/1.1
@@ -1069,7 +1069,7 @@ Authorization: Bearer <ORDERS_TOKEN>
 
 ```
 
-Nếu proxy trả:
+If the proxy returns:
 
 ```http
 HTTP/1.1 407 Proxy Authentication Required
@@ -1080,34 +1080,34 @@ Cache-Control: no-store
 <html><body>Proxy login required</body></html>
 ```
 
-client phải đọc **status và Content-Type thực nhận**, không cố parse HTML thành JSON chỉ vì request có `Accept: application/json`.
+the client must inspect **actual received status and Content-Type**, rather than parsing HTML as JSON just because the request included `Accept: application/json`.
 
-Với một origin API, body lỗi có thể là `application/problem+json` theo RFC 9457; proxy/WAF có thể có định dạng khác. Một code path kiểu “bất kỳ 4xx nào cũng là Problem Details” sẽ tạo thêm lỗi parsing che khuất nguyên nhân 407.
+At an origin API, error bodies may be `application/problem+json` per RFC 9457; proxies/WAFs can use different formats. A code path assuming “every 4xx is Problem Details” triggers parsing exceptions that obscure the 407 root cause.
 
-### 13.6. HEAD, 204 và 304 không có response content
+### 13.6. HEAD, 204, and 304 carry no response content
 
-Một HEAD request đi qua proxy có thể bị thách thức 407 trước khi origin nhận HEAD. Nhưng **method HEAD** nói response của request không có content body theo HTTP semantics; client cần dựa vào status/challenge/headers thay vì mong body JSON.
+A HEAD request through a proxy can hit a 407 challenge before the origin ever sees HEAD. Yet the **HEAD method** dictates no response content body under HTTP semantics; clients must rely on status/challenge/headers rather than expecting JSON bodies.
 
-Tương tự, `204 No Content` và `304 Not Modified` không mang content theo semantics. Một proxy trả `200` cho CONNECT cũng không có một JSON “business result” tương ứng để parse; sau CONNECT 2xx là tunnel dữ liệu.
+Likewise, `204 No Content` and `304 Not Modified` carry no content per semantics. A proxy returning `200` for CONNECT has no JSON “business result” to parse either; after CONNECT 2xx follows tunneled data.
 
-### 13.7. Proxy-Authorization là một header nhạy cảm đối với logs và caching
+### 13.7. `Proxy-Authorization` is sensitive to logs and caching
 
-Tránh sao chép hoặc tái sử dụng `Proxy-Authorization` qua tầng:
+Avoid copying or reusing `Proxy-Authorization` across layers:
 
 ```text
 Browser / SDK
    -> Forward Proxy A: Proxy-Authorization A
-   -> Forward Proxy B: chỉ theo policy nếu có quan hệ được tin
-   -> Origin: KHÔNG nhận credential proxy của A/B theo mặc định
+   -> Forward Proxy B: only per policy if a trusted relationship exists
+   -> Origin: MUST NOT receive proxy credentials of A/B by default
 ```
 
-Với dữ liệu diagnosis, lưu account ID không nhạy cảm và request ID thay vì lưu Basic value. Nếu dùng SSO tokens ở proxy, chúng cũng có thể là bearer-like secrets và phải được bảo vệ.
+For diagnostics, record non-sensitive account IDs and request IDs instead of raw Basic values. If proxies use SSO tokens, those too behave as bearer-like secrets and must be protected.
 
-## 14. Java 11 HttpClient: ProxySelector và Authenticator
+## 14. Java 11 HttpClient: `ProxySelector` and `Authenticator`
 
-Java có thể sử dụng `java.net.http.HttpClient` với **ProxySelector** để chọn proxy và **Authenticator** để cung cấp proxy credentials. Mục tiêu ví dụ là **giới hạn credential chỉ cho proxy đã được cấu hình**, không tự gửi password của proxy tới Orders API.
+Java can use `java.net.http.HttpClient` with **`ProxySelector`** to choose proxies and **`Authenticator`** to supply proxy credentials. The example aims to **restrict credentials solely to the configured proxy**, never leaking proxy passwords to Orders API.
 
-### 14.1. Mẫu cấu hình có kiểm tra đúng proxy
+### 14.1. Configuration pattern checking the exact proxy
 
 ```java
 import java.io.IOException;
@@ -1131,15 +1131,15 @@ public final class ProxyAuthenticationHttpClient {
 
         if (proxyUser == null || proxyUser.isBlank()
                 || proxyPassword == null || proxyPassword.isBlank()) {
-            System.err.println("Cần proxy credentials của môi trường test.");
+            System.err.println("Test-environment proxy credentials required.");
             return;
         }
 
         Authenticator proxyAuthenticator = new Authenticator() {
             @Override
             protected PasswordAuthentication getPasswordAuthentication() {
-                // Quan trọng: chỉ cung cấp credentials cho PROXY,
-                // không cung cấp cho HTTP origin khi origin trả 401.
+                // Important: supply credentials ONLY for PROXY,
+                // never to the HTTP origin when origin returns 401.
                 if (getRequestorType() != RequestorType.PROXY) {
                     return null;
                 }
@@ -1147,8 +1147,8 @@ public final class ProxyAuthenticationHttpClient {
                         || getRequestingPort() != PROXY_PORT) {
                     return null;
                 }
-                // Schema Basic chỉ dùng khi policy cho phép và
-                // đường truyền tới proxy được bảo vệ thích hợp.
+                // Use Basic scheme only when policy permits and
+                // the transport hop to proxy is suitably protected.
                 if (!"basic".equalsIgnoreCase(getRequestingScheme())) {
                     return null;
                 }
@@ -1176,14 +1176,14 @@ public final class ProxyAuthenticationHttpClient {
         try {
             HttpResponse<Void> response = client.send(
                     request, HttpResponse.BodyHandlers.discarding());
-            System.out.println("HTTP status (API-level nếu tunnel thành công): "
+            System.out.println("HTTP status (API-level if tunnel succeeded): "
                     + response.statusCode());
             System.out.println("Content-Type: "
                     + response.headers()
                               .firstValue("Content-Type").orElse("(none)"));
         } catch (IOException e) {
-            // Lỗi proxy CONNECT/407 có thể được HttpClient
-            // báo thành I/O exception tùy JDK/challenge/config.
+            // Proxy CONNECT/407 errors may be reported by HttpClient
+            // as I/O exceptions depending on JDK/challenge/config.
             System.err.println("Transport/Proxy error: "
                     + e.getClass().getSimpleName());
         } catch (InterruptedException e) {
@@ -1194,38 +1194,38 @@ public final class ProxyAuthenticationHttpClient {
 }
 ```
 
-**Giới hạn cần đọc kỹ:**
+**Limitations to read carefully:**
 
-1. Đây là ví dụ **cấu hình và trust boundary**, không phải bảo đảm mọi JDK/HTTP proxy đều chấp nhận Basic với CONNECT. Một số bản Java mặc định **vô hiệu hóa Basic cho HTTPS tunneling** qua thuộc tính bảo mật/chính sách JDK như `jdk.http.auth.tunneling.disabledSchemes`.
-2. **Không khuyến nghị tắt chính sách Basic bị vô hiệu hóa** chỉ để qua 407. Thay vào đó nên dùng proxy có TLS/phương thức authentication đáp ứng security policy, hoặc cấu hình approved by organization.
-3. Java built-in `ProxySelector.of` biểu diễn proxy endpoint nhưng không làm proxy hop **tự trở thành HTTPS proxy có TLS**; xác minh khả năng và trust của thư viện/triển khai thực tế.
-4. Callback chỉ trả credential khi `RequestorType.PROXY` **và** host/port/scheme mong đợi. Nếu nhận `401` từ origin, callback trả `null`, tránh lộ password cho origin.
-5. `proxyPassword` vẫn là secret trong Java process; ví dụ đọc environment chỉ để minh họa. Production nên dùng secret manager và không in credentials trong logs/heap dumps.
-6. `HttpClient.send()` thường trả `HttpResponse` khi origin trả 401/403, nhưng lỗi **CONNECT/proxy challenge** có thể được surfacing theo cách khác nhau tùy implementation, scheme và phase. Không tự tin status của mọi 407 đều là `response.statusCode()==407`.
-7. `BodyHandlers.discarding()` tiêu thụ body hữu hạn khi có response, tránh giữ stream lỗi; với streaming handlers cần đóng/hủy đúng cách.
-8. Không có Bearer token origin trong ví dụ. Nếu API yêu cầu token, nó phải được cung cấp riêng qua contract của Orders API, không phải bằng proxy password.
+1. This is an **illustrative configuration and trust-boundary example**, not a guarantee every JDK/HTTP proxy permits Basic on CONNECT. Some Java versions **disable Basic for HTTPS tunneling** by default via JDK security policies like `jdk.http.auth.tunneling.disabledSchemes`.
+2. **Disabling disabled-Basic security policies is not recommended** just to pass 407. Instead, use a TLS-protected proxy / authentication method meeting security policy, or organization-approved configurations.
+3. Java's built-in `ProxySelector.of` specifies the proxy endpoint without **making the proxy hop an HTTPS TLS proxy**; verify actual library/deployment capabilities and trust.
+4. The callback supplies credentials only when `RequestorType.PROXY` **and** expected host/port/scheme match. On origin `401`, it returns `null`, preventing password leaks to the origin.
+5. `proxyPassword` remains a secret in the Java process; reading environment variables is illustrative only. Production should use a secret manager and keep credentials out of logs/heap dumps.
+6. `HttpClient.send()` typically returns an `HttpResponse` on origin 401/403, yet **CONNECT/proxy challenge** errors may surface differently depending on implementation, scheme, and phase. Never rely on `response.statusCode() == 407` catching every 407.
+7. `BodyHandlers.discarding()` consumes finite bodies when responses arrive, avoiding leaked error streams; streaming handlers must close/cancel cleanly.
+8. There is no origin Bearer token in this snippet. If the API requires a token, it must be supplied separately per Orders API contract, never with the proxy password.
 
-### 14.2. Hai Authenticator roles trong Java
+### 14.2. Two `Authenticator` roles in Java
 
-`java.net.Authenticator` có thể nhận yêu cầu cho:
+`java.net.Authenticator` can receive callbacks for:
 
-- **`RequestorType.PROXY`:** proxy authentication, liên quan 407.
-- **`RequestorType.SERVER`:** authentication của HTTP server/origin, liên quan 401.
+- **`RequestorType.PROXY`:** proxy authentication, related to 407.
+- **`RequestorType.SERVER`:** HTTP server/origin authentication, related to 401.
 
-Đừng viết callback luôn trả một `PasswordAuthentication` bất kể requestor type; nó có thể khiến credential proxy được đề nghị cho origin hoặc host ngoài ý muốn.
+Never write a callback returning a `PasswordAuthentication` unconditionally regardless of requestor type; it can leak proxy credentials to origins or unintended hosts.
 
-### 14.3. Vì sao `407` có thể thành IOException trong Java?
+### 14.3. Why can `407` become an `IOException` in Java?
 
-Với HTTPS qua proxy, handshake CONNECT là bước **thiết lập đường truyền** trước request API. Thư viện HTTP có thể tự xử lý proxy challenge trong network stack; khi không mở được tunnel, nó có thể báo một IOException thay vì trả lại một response object của `GET`.
+With HTTPS over a proxy, the CONNECT handshake is the **transport-establishment** step prior to the API request. HTTP libraries may handle proxy challenges inside the network stack; if the tunnel cannot open, they can throw an `IOException` instead of returning a `GET` response object.
 
-Một số thư viện/cấu hình cho phép quan sát 407 qua status trực tiếp, số khác phát một exception với thông tin proxy. Vì vậy **Java API contract và phiên bản client quyết định đường chẩn đoán**, không dùng một nhánh `if (status == 407)` duy nhất làm bảo đảm.
+Some libraries/configurations expose 407 directly via status, while others throw exceptions containing proxy details. Thus **your Java API contract and client version dictate the diagnostic path**, rather than relying solely on `if (status == 407)`.
 
-### 14.4. Không nên tự đính Proxy-Authorization trong request tới origin
+### 14.4. Do not manually attach `Proxy-Authorization` on origin requests
 
-Tránh:
+Avoid:
 
 ```java
-// Cố ý sai: không tự gửi proxy credential như application header.
+// Intentionally wrong: never attach proxy credentials as an application header.
 HttpRequest wrong = HttpRequest.newBuilder()
         .uri(URI.create("https://api.example.test/v1/orders/812"))
         .header("Proxy-Authorization", "Basic <PROXY_SECRET>")
@@ -1233,11 +1233,11 @@ HttpRequest wrong = HttpRequest.newBuilder()
         .build();
 ```
 
-Java `HttpClient` có thể giới hạn một số headers và quản lý proxy authentication nội bộ. Dù framework khác cho phép tạo header này, credential phải được gắn **đúng hop tới proxy**, không nhét bừa vào header list của origin request.
+Java `HttpClient` may restrict certain headers and manages proxy auth internally. Even where another framework allows setting this header, credentials must be scoped **exclusively to the proxy hop**, never injected arbitrarily into origin request headers.
 
-### 14.5. Origin 401 vẫn cần xử lý riêng
+### 14.5. Origin 401 still needs separate handling
 
-Giả sử proxy đã mở tunnel nhưng origin trả:
+Suppose the proxy opened the tunnel yet the origin returns:
 
 ```http
 HTTP/1.1 401 Unauthorized
@@ -1246,13 +1246,13 @@ Content-Length: 0
 
 ```
 
-Khi đó Java client có thể cần một **access token dành cho Orders API** theo OAuth/API contract. Proxy `Authenticator` ở trên không tự cấp token đó. Không lấy proxy account để làm `Authorization: Bearer ...`.
+Then the Java client needs an **Orders API access token** per OAuth/API contract. The proxy `Authenticator` above does not obtain that token. Never repurpose a proxy account as `Authorization: Bearer ...`.
 
-## 15. cURL: xem 407, thử proxy auth và phân biệt origin 401
+## 15. cURL: observing 407, testing proxy auth, and separating origin 401
 
-Các lệnh dùng domain `example.test` minh họa và cú pháp **shell Unix**. Chỉ thực hành với proxy/sandbox được phép. **Không nhập mật khẩu thật trực tiếp vào command line, source code, terminal history hoặc ticket hỗ trợ.**
+Commands use illustrative `example.test` domains and **Unix shell** syntax. Practice only against authorized proxies/sandboxes. **Never put real passwords directly in command lines, source code, terminal history, or support tickets.**
 
-### 15.1. Đi qua một HTTP proxy không gửi credential
+### 15.1. Traversing an HTTP proxy without credentials
 
 ```bash
 curl --http1.1 \
@@ -1263,18 +1263,18 @@ curl --http1.1 \
   https://api.example.test/v1/orders/812
 ```
 
-Đối với HTTPS origin, cURL thường thiết lập **CONNECT tunnel**. Nếu proxy yêu cầu xác thực và client chưa trình bày credential, có thể thấy **407 và Proxy-Authenticate** ở pha CONNECT.
+For HTTPS origins, cURL normally sets up a **CONNECT tunnel**. If the proxy requires authentication and the client sends none, **407 and Proxy-Authenticate** may appear during the CONNECT phase.
 
-Lưu ý:
+Notes:
 
-- `--proxy` chỉ định proxy cụ thể. `--noproxy ""` trong ví dụ nhằm **tránh các bypass rules có thể ảnh hưởng phép thử**; chỉ dùng khi chính sách mạng cho phép đi qua proxy đó.
-- `--max-time 15` giới hạn thời gian toàn lệnh, tránh chờ vô hạn.
-- `-i` yêu cầu in response headers, nhưng cURL có thể hiển thị/ẩn chi tiết CONNECT theo phiên bản và tùy chọn.
-- Không có origin Bearer token trong request ví dụ. Nếu proxy auth thành công, origin có thể trả **401** vì API chưa được xác thực.
+- `--proxy` specifies the proxy explicitly. `--noproxy ""` in this example prevents **bypass rules from skewing the test**; use only when network policy allows traversing that proxy.
+- `--max-time 15` caps total command duration to prevent hanging indefinitely.
+- `-i` requests printing response headers, though cURL may show/hide CONNECT details depending on version and flags.
+- There is no origin Bearer token in this sample request. If proxy auth succeeds, the origin may return **401** because the API call is unauthenticated.
 
-### 15.2. HTTPS proxy được bảo vệ bằng TLS
+### 15.2. TLS-protected HTTPS proxy
 
-Khi công cụ, proxy và chính sách hỗ trợ **HTTPS proxy**:
+When tools, proxies, and policies support **HTTPS proxies**:
 
 ```bash
 curl --http1.1 \
@@ -1286,13 +1286,13 @@ curl --http1.1 \
   https://api.example.test/v1/orders/812
 ```
 
-Tùy môi trường/cURL, khi chỉ đưa username, công cụ có thể **hỏi password tương tác** thay vì nhận password trên command line. Tránh `--proxy-user "user:plaintext-password"` trong terminal dùng chung vì có thể lộ qua history hoặc process diagnostics.
+Depending on environment/cURL, providing only username prompts **interactively for the password** instead of exposing it on the command line. Avoid `--proxy-user "user:plaintext-password"` on shared terminals because it leaks via shell history or process diagnostics.
 
-`--proxy-basic` ở đây chỉ chọn Basic scheme **nếu tổ chức cho phép** và TLS tới proxy được xác minh đúng. Nếu proxy dùng Negotiate/Digest hoặc không hỗ trợ HTTPS proxy, **không cố ép Basic/trust-all**. Dùng phương thức được approved bởi proxy administrator.
+`--proxy-basic` here selects Basic **only if permitted by the organization** and TLS to the proxy is properly verified. If the proxy uses Negotiate/Digest or lacks HTTPS proxy support, **do not force Basic/trust-all**. Use the method approved by your proxy administrator.
 
-### 15.3. Nếu proxy yêu cầu Negotiate hoặc scheme khác
+### 15.3. If the proxy requires Negotiate or another scheme
 
-Một proxy có thể trả:
+A proxy may return:
 
 ```http
 HTTP/1.1 407 Proxy Authentication Required
@@ -1301,13 +1301,13 @@ Content-Length: 0
 
 ```
 
-Khi đó cần cấu hình client để sử dụng cơ chế Negotiate/SPNEGO/Kerberos được hệ điều hành và proxy chấp nhận. cURL có những tùy chọn hỗ trợ tùy build; đừng chuyển username/password sang Basic chỉ vì Basic dễ gõ.
+Configure the client to use Negotiate/SPNEGO/Kerberos accepted by the OS and proxy. cURL supports options depending on build; never switch to Basic username/password simply because Basic is easier to type.
 
-**Scheme do proxy challenge và policy quyết định**, không phải do tên endpoint origin.
+**The scheme is dictated by the proxy challenge and policy**, not the origin endpoint's name.
 
-### 15.4. Proxy credential và origin Bearer credential trong cùng hành trình
+### 15.4. Proxy credentials and origin Bearer credentials in the same journey
 
-Nếu proxy auth đã được thiết lập an toàn, client có thể gửi **access token của origin** trong GET HTTPS:
+Once proxy auth is safely established, the client can send the **origin access token** inside the HTTPS GET:
 
 ```bash
 curl --http1.1 \
@@ -1321,18 +1321,18 @@ curl --http1.1 \
   https://api.example.test/v1/orders/812
 ```
 
-Hai credentials có **đối tượng nhận khác nhau**:
+The two credentials have **different recipients**:
 
-1. `PROXY_USER` và password dùng để xác thực proxy.
-2. `ACCESS_TOKEN` được cấp cho Orders API.
+1. `PROXY_USER` and password authenticate with the proxy.
+2. `ACCESS_TOKEN` was issued for Orders API.
 
-Không copy `ACCESS_TOKEN` vào `--proxy-user`, và không đổi `Authorization: Bearer` thành `Proxy-Authorization: Bearer` khi 407.
+Never copy `ACCESS_TOKEN` into `--proxy-user`, and never rewrite `Authorization: Bearer` as `Proxy-Authorization: Bearer` on 407.
 
-**Cảnh báo:** vì lệnh có Authorization header, không bật trace/verbose rồi chia sẻ đầu ra thô. Các biến môi trường và arguments của process cũng có thể bị lộ tùy hệ điều hành và công cụ; dùng secret manager/interactive credential provider theo threat model.
+**Warning:** because the command includes an Authorization header, never enable trace/verbose flags and share raw output. Environment variables and process arguments can still leak depending on OS/tools; use secret managers or interactive credential providers per your threat model.
 
-### 15.5. Quan sát status của CONNECT và HTTP response cuối
+### 15.5. Observing CONNECT status and final HTTP response
 
-Một số phiên bản cURL hỗ trợ:
+Some cURL versions support:
 
 ```bash
 curl --http1.1 \
@@ -1344,15 +1344,15 @@ curl --http1.1 \
   https://api.example.test/v1/orders/812
 ```
 
-Ý nghĩa tham khảo:
+Reference meanings:
 
-- `%{http_connect}`: status của **CONNECT response từ HTTP proxy**, khi có CONNECT.
-- `%{http_code}`: HTTP response status cuối mà cURL báo cho transfer theo công cụ.
-- `000` trong write-out khi chưa có HTTP response không phải status HTTP do server phát.
+- `%{http_connect}`: status of the **CONNECT response from the HTTP proxy**, when CONNECT occurs.
+- `%{http_code}`: final HTTP response status reported by cURL for the transfer per tool behavior.
+- `000` in write-out when no HTTP response arrived is not a server-emitted HTTP status.
 
-Các biến write-out, hành vi khi CONNECT fail và cách hiển thị có thể khác theo phiên bản/cURL build. **Không chỉ dựa vào một số cuối** khi phân tích 407; kiểm tra cả stderr/exit code, proxy logs và chặng kết nối.
+Write-out variables, CONNECT failure behavior, and output formatting vary by cURL version/build. **Never rely solely on one final number** when diagnosing 407; inspect stderr/exit codes, proxy logs, and connection phases too.
 
-### 15.6. HEAD không có content
+### 15.6. HEAD has no content
 
 ```bash
 curl --http1.1 \
@@ -1363,72 +1363,72 @@ curl --http1.1 \
   https://api.example.test/v1/orders/812
 ```
 
-`-I` yêu cầu HEAD. Nếu origin trả 401, response HEAD **không có content body**; nếu proxy trả 407 trong pha CONNECT thì cũng có thể không có body. **Không lấy thiếu JSON body làm lý do để retry vô hạn**.
+`-I` requests HEAD. If the origin returns 401, the HEAD response **has no content body**; if the proxy returns 407 during CONNECT, it may likewise have no body. **Never treat a missing JSON body as a reason to retry infinitely.**
 
-### 15.7. Kiểm soát certificate của HTTPS proxy
+### 15.7. Verifying the HTTPS proxy's certificate
 
-Với HTTPS proxy dùng private CA được tổ chức phê duyệt, một số công cụ hỗ trợ cấu hình CA riêng cho proxy (ví dụ cURL option về proxy CA certificate). Cần lấy CA từ **nguồn tin cậy** và xác minh đúng certificate/hostname.
+For HTTPS proxies using an organization-approved private CA, some tools support configuring a dedicated proxy CA certificate (e.g., cURL's proxy CA certificate option). Obtain the CA from a **trusted source** and verify certificates/hostnames properly.
 
-Không dùng:
+Never use:
 
 ```bash
-# CỐ Ý KHÔNG KHUYẾN NGHỊ:
+# INTENTIONALLY DISCOURAGED:
 curl --proxy-insecure --insecure ...
 ```
 
-để bỏ xác minh TLS tới proxy/origin. Nếu certificate không hợp lệ, xử lý trust chain/hostname/configuration thay vì tắt kiểm tra.
+to bypass TLS validation to proxies/origins. When certificate errors occur, fix the trust chain/hostname/configuration instead of disabling checks.
 
-### 15.8. Không dùng redirect và retry tự động một cách mù quáng
+### 15.8. Avoid blind auto-redirects and auto-retries
 
-- `-L` follow redirects; phải xét origin và credential forwarding trước khi bật.
-- `--retry N` chỉ áp dụng chính sách retry của cURL cho các lỗi phù hợp, **không tự giải quyết 407** bằng cách lấy proxy password đúng.
-- `--retry-all-errors` có thể nguy hiểm với request có side effect.
-- `-v`/trace có thể lộ `Proxy-Authorization`, `Authorization`, `Cookie` và URL nhạy cảm.
-- Không mặc định chuyển `POST` thành nhiều attempts sau 407/timeout nếu kết quả thao tác nghiệp vụ không rõ.
+- `-L` follows redirects; evaluate origin and credential forwarding before enabling.
+- `--retry N` applies cURL's retry rules to qualifying errors; **it does not fix 407** by fetching the right proxy password.
+- `--retry-all-errors` can be dangerous on requests with side effects.
+- `-v`/traces can expose `Proxy-Authorization`, `Authorization`, `Cookie`, and sensitive URLs.
+- Never turn `POST` into repeated attempts after 407/timeout when business-operation outcomes are uncertain.
 
-### 15.9. PowerShell và các shell khác
+### 15.9. PowerShell and other shells
 
-Lệnh bên trên dùng `$PROXY_USER`, `$ACCESS_TOKEN` và `/dev/null` theo shell Unix. Trong PowerShell, biến môi trường thường truy cập qua `$env:PROXY_USER`; dấu nối dòng và null device cũng khác. Đọc help của bản cURL thực thi và **đừng copy lệnh Unix rồi bỏ qua lỗi trích dẫn**.
+The commands above use `$PROXY_USER`, `$ACCESS_TOKEN`, and `/dev/null` per Unix shells. In PowerShell, environment variables are normally accessed as `$env:PROXY_USER`; line continuations and null devices also differ. Check your cURL build's help and **never copy Unix commands blindly while ignoring quoting errors**.
 
-## 16. Quy trình chẩn đoán 407 không làm lộ credentials
+## 16. Workflow for diagnosing 407 without exposing credentials
 
-Giả sử một API call bị lỗi. Hãy xác định **đã nhận response HTTP ở tầng nào** trước khi sửa token hoặc code ứng dụng.
+Suppose an API call fails. Identify **at which layer an HTTP response was received** before changing tokens or application code.
 
-### 16.1. Quy trình tổng quát
+### 16.1. Overall workflow
 
 ```mermaid
 flowchart TD
-    A["Client báo request thất bại"] --> B{"Có HTTP response status không?"}
-    B -- "Không" --> C["Kiểm tra DNS/TCP/TLS/timeout và proxy routing"]
-    B -- "Có" --> D{"Status và headers là gì?"}
-    D -- "407 + Proxy-Authenticate" --> E["Xác định forward proxy thực; credential/proxy scheme/trust"]
-    D -- "401 + WWW-Authenticate" --> F["Xác thực origin/gateway, token/session đúng audience"]
-    D -- "403" --> G["Kiểm tra proxy/WAF/origin policy và resource authorization"]
-    D -- "429/503/502/504" --> H["Kiểm tra throttling/upstream và retry budget"]
-    D -- "3xx" --> I["Kiểm tra Location, origin, proxy route và credential forwarding"]
-    D -- "2xx" --> J["Phân tích body/content theo API contract"]
-    E --> K{"Proxy CONNECT đã thành công?"}
-    K -- "Không" --> L["Chưa có HTTPS request tới origin"]
-    K -- "Có" --> M["Kiểm tra TLS origin và status API bên trong tunnel"]
+    A["Client reports request failed"] --> B{"HTTP response status present?"}
+    B -- "No" --> C["Check DNS/TCP/TLS/timeout and proxy routing"]
+    B -- "Yes" --> D{"What are status and headers?"}
+    D -- "407 + Proxy-Authenticate" --> E["Identify actual forward proxy; credential/proxy scheme/trust"]
+    D -- "401 + WWW-Authenticate" --> F["Origin/gateway auth, audience-matched token/session"]
+    D -- "403" --> G["Check proxy/WAF/origin policy and resource authorization"]
+    D -- "429/503/502/504" --> H["Check throttling/upstream and retry budget"]
+    D -- "3xx" --> I["Check Location, origin, proxy route, credential forwarding"]
+    D -- "2xx" --> J["Parse body/content per API contract"]
+    E --> K{"Did Proxy CONNECT succeed?"}
+    K -- "No" --> L["No HTTPS request reached origin"]
+    K -- "Yes" --> M["Check origin TLS and API status inside tunnel"]
 ```
 
-**Phải đọc status thực của từng pha**: mã 407 có thể thuộc CONNECT, còn status cuối của application có thể không có nếu tunnel chưa mở.
+**Read the actual status of each phase**: 407 can belong to CONNECT, while the application's final status may not exist if the tunnel never opened.
 
-### 16.2. Bước 1 — Xác định proxy nào đang được dùng
+### 16.2. Step 1 — Identify which proxy is used
 
-Đối chiếu:
+Verify:
 
-1. Request URI thực: scheme, hostname, port và method.
-2. Proxy settings của đúng process/container/JVM.
-3. PAC/NO_PROXY rules, không chỉ biến môi trường hiển thị ở terminal.
-4. Proxy hostname/port đã được resolve và kết nối chưa.
-5. Có proxy chaining/failover hay service mesh egress không.
+1. Exact target URI: scheme, hostname, port, and method.
+2. Proxy settings for the specific process/container/JVM.
+3. PAC/`NO_PROXY` rules, not just env vars visible in your shell.
+4. Whether the proxy hostname/port resolved and connected.
+5. Whether proxy chaining/failover or service mesh egress is active.
 
-Không tự bật direct connection để tránh proxy policy của tổ chức. Nếu request cần đi trực tiếp theo kiến trúc, cấu hình bypass phải được cho phép và kiểm chứng.
+Never enable direct connections solely to evade organizational proxy policies. If a request is meant to go direct by architecture, configure bypasses per approved policy and verify.
 
-### 16.3. Bước 2 — Phân biệt request tới proxy và origin
+### 16.3. Step 2 — Separate requests to the proxy vs. origin
 
-Đọc log có phân quyền:
+Inspect access-controlled logs:
 
 ```text
 proxy_access:
@@ -1441,77 +1441,77 @@ proxy_access:
   request_id=req-10f2
 
 origin_access:
-  [không có request req-10f2]
+  [no request req-10f2]
 ```
 
-Nếu tunnel chưa mở, không nên tìm nguyên nhân trong **OrdersController.java** hoặc làm mới JWT của user.
+If the tunnel never opened, do not hunt for bugs inside **OrdersController.java** or refresh the user's JWT.
 
-### 16.4. Bước 3 — Kiểm tra challenge và authentication scheme
+### 16.4. Step 3 — Check the challenge and authentication scheme
 
-Các câu hỏi:
+Questions to ask:
 
-- `Proxy-Authenticate` yêu cầu **Basic, Digest, Negotiate** hay scheme riêng?
-- Client library có hỗ trợ scheme đó không?
-- Proxy account có còn hiệu lực/được cấp quyền sử dụng proxy không?
-- Có giới hạn host/port/realm hoặc trusted identity provider không?
-- Có authentication loop vì client không lưu/sử dụng credential đúng không?
-- Java JDK có policy disabled schemes cho CONNECT không?
+- Does `Proxy-Authenticate` require **Basic, Digest, Negotiate**, or a custom scheme?
+- Does the client library support that scheme?
+- Is the proxy account still active and permitted to use the proxy?
+- Are there host/port/realm constraints or trusted identity providers?
+- Is there an auth loop because the client fails to cache/apply credentials properly?
+- Does the Java JDK disable schemes on CONNECT by policy?
 
-Không thử ngẫu nhiên hàng chục passwords hoặc tắt policy chỉ để “xác nhận”. Theo nguyên tắc least privilege và security monitoring, điều tra bằng cấu hình và log hợp lệ.
+Never guess dozens of random passwords or disable policies just to “verify.” Follow least privilege and security monitoring using valid configs and logs.
 
-### 16.5. Bước 4 — Đảm bảo credential đến đúng bên
+### 16.5. Step 4 — Ensure credentials reach the right party
 
-| Credential | Được dùng tại đâu | Không đưa vào |
+| Credential | Where it belongs | Where NEVER to put it |
 |---|---|---|
-| Proxy account/password | Proxy được cấu hình, theo scheme của proxy | Origin `Authorization`, URL query, redirect host |
-| Orders API access token | `Authorization: Bearer` tới Orders API đúng audience | `Proxy-Authorization`, proxy login form |
+| Proxy account/password | Configured proxy, per proxy scheme | Origin `Authorization`, URL query, redirect hosts |
+| Orders API access token | `Authorization: Bearer` to audience-matched Orders API | `Proxy-Authorization`, proxy login forms |
 | OAuth refresh token | Authorization server/token endpoint | Orders API, forward proxy |
-| Session cookie origin | Browser/origin theo cookie scope | Proxy auth field, arbitrary origins |
-| Proxy Kerberos ticket | Scheme của service/proxy đúng trust/SPN | Origin không được chỉ định hoặc logs |
+| Origin session cookie | Browser/origin per cookie scope | Proxy auth fields, arbitrary origins |
+| Proxy Kerberos ticket | Trusted proxy/service scheme matching SPN | Unintended origins or logs |
 
-Không vì proxy và origin cùng thuộc tổ chức mà coi chúng là một security principal hoặc có thể dùng chung password/token.
+Never treat proxy and origin as one security principal or share passwords/tokens across them just because both belong to the same organization.
 
-### 16.6. Bước 5 — Kiểm tra TLS ở cả hai chặng
+### 16.6. Step 5 — Verify TLS on both hops
 
-Với HTTPS proxy:
+With an HTTPS proxy:
 
-- TLS client–proxy có hoàn tất với certificate hợp lệ?
-- Proxy có yêu cầu client authentication bổ sung không?
-- Sau CONNECT, TLS tới origin có hoàn tất với certificate/hostname đúng?
-- Có TLS inspection khiến chuỗi tin cậy khác đi không?
+- Did client–proxy TLS finish with a valid certificate?
+- Does the proxy require additional client authentication?
+- After CONNECT, did origin TLS finish with the right certificate/hostname?
+- Is TLS inspection altering the trust chain?
 
-Đừng map một `SSLHandshakeException` thành 407 nếu chưa từng nhận `Proxy-Authenticate`. Ngược lại, một 407 HTTP response hoàn chỉnh không phải lỗi certificate của origin.
+Never map an `SSLHandshakeException` to 407 when no `Proxy-Authenticate` was ever received. Conversely, a complete HTTP 407 response is not an origin certificate error.
 
-### 16.7. Bước 6 — Kiểm tra retry policy
+### 16.7. Step 6 — Check retry policy
 
-Sau 407:
+After 407:
 
-1. Có credential proxy được phép sử dụng và đúng scheme không?
-2. Có thể đáp lại challenge an toàn cho proxy đã xác minh không?
-3. Đã thử authentication lại bao nhiêu lần?
-4. Tunnel đã mở hay vẫn 407?
-5. Request có thể được phát lại an toàn ở pha hiện tại không?
+1. Are permitted proxy credentials available for the right scheme?
+2. Can the challenge be safely answered to the verified proxy?
+3. How many auth retries have already run?
+4. Did the tunnel open or is it still 407?
+5. Is the request safe to replay in its current phase?
 
-**Giới hạn số vòng 407**. Nếu Basic credentials bị từ chối lặp lại, dừng và điều tra account/policy; không tạo một vòng đăng nhập khiến tài khoản bị khóa hoặc hạ tầng quá tải.
+**Cap 407 loops.** If Basic credentials fail repeatedly, stop and inspect account/policy rather than triggering account lockouts or overloading infrastructure.
 
-Sau origin 401, xử lý token của origin riêng. Sau origin 403, không retry cùng credential để lách quyền. Với timeout sau thao tác ghi, cần idempotency/tra trạng thái.
+After origin 401, handle origin tokens separately. After origin 403, never retry with the same credentials to bypass permissions. On timeouts after write operations, apply idempotency/status lookups.
 
-### 16.8. Bước 7 — Phân biệt vấn đề cache/redirect/browser
+### 16.8. Step 7 — Isolate caching, redirect, and browser behaviors
 
-- Browser có đang tự xử lý proxy challenge và che status khỏi JavaScript không?
-- CORS preflight có bị proxy chặn trước request GET thực không?
-- Redirect có đưa request tới proxy/host khác không?
-- CDN có cache response riêng sai cách không?
-- Client có tự follow redirect để nhận 200 HTML login page rồi tưởng là JSON API không?
-- Proxy log có status 407 trong khi origin log không có gì không?
+- Is the browser silently handling proxy challenges and hiding statuses from JavaScript?
+- Did the proxy block a CORS preflight before the real GET left?
+- Did a redirect route the request to a different proxy/host?
+- Did a CDN cache private responses improperly?
+- Did a client auto-follow a redirect to a `200` HTML login page and mistake it for API JSON?
+- Do proxy logs show 407 while origin logs remain empty?
 
-Những câu hỏi trên tránh sửa nhầm authentication code khi lỗi thuộc **network path**.
+Checking these questions prevents editing authentication code when the fault lies in the **network path**.
 
-## 17. Phân tích các trace hoàn chỉnh
+## 17. Analyzing complete traces
 
-Các trace ở đây ghép nhiều **HTTP messages riêng biệt** để minh họa quá trình. Những marker như `[PROXY PHASE]` và `[ORIGIN PHASE]` **không phải HTTP header**, chỉ giúp phân biệt các tầng.
+These traces combine multiple **distinct HTTP messages** to illustrate the flow. Markers like `[PROXY PHASE]` and `[ORIGIN PHASE]` **are not HTTP headers**; they simply label layers.
 
-### 17.1. Trace A — 407 trước CONNECT, origin chưa được gọi
+### 17.1. Trace A — 407 before CONNECT; origin never called
 
 ```text
 [CLIENT -> PROXY]
@@ -1527,9 +1527,9 @@ Content-Length: 0
 [NO ORIGIN HTTP REQUEST]
 ```
 
-**Đọc kết quả:** Proxy yêu cầu client chứng minh quyền dùng proxy. Origin chưa nhận GET. Dùng `Proxy-Authorization` với credential đúng scheme/trust, không làm mới Orders API access token.
+**Reading the result:** The proxy requires the client to prove rights to use the proxy. The origin never received GET. Use `Proxy-Authorization` with credentials matching the permitted scheme/trust; do not refresh Orders API access tokens.
 
-### 17.2. Trace B — CONNECT thành công nhưng origin trả 401
+### 17.2. Trace B — CONNECT succeeds yet origin returns 401
 
 ```text
 [CLIENT -> PROXY]
@@ -1553,9 +1553,9 @@ WWW-Authenticate: Bearer realm="orders", error="invalid_token"
 Content-Length: 0
 ```
 
-**Đọc kết quả:** Proxy đã nhận credential và mở tunnel. Origin nhận GET, nhưng Bearer token không được chấp nhận. **Đừng nhập mật khẩu proxy lần nữa** vì status 401 thuộc authentication của API.
+**Reading the result:** The proxy accepted the credentials and opened the tunnel. The origin received GET, yet rejected the Bearer token. **Do not re-enter the proxy password** because 401 belongs to API authentication.
 
-### 17.3. Trace C — Origin token hợp lệ nhưng không đủ quyền
+### 17.3. Trace C — Valid origin token lacking permission
 
 ```text
 [PROXY AUTH AND CONNECT: SUCCESS]
@@ -1567,7 +1567,7 @@ Host: api.example.test
 Authorization: Bearer <READ_ONLY_ACCESS_TOKEN>
 Content-Type: application/json
 
-{"note":"Giao buổi chiều"}
+{"note":"Deliver in the afternoon"}
 
 [ORIGIN -> CLIENT]
 HTTP/1.1 403 Forbidden
@@ -1576,11 +1576,11 @@ WWW-Authenticate: Bearer realm="orders", error="insufficient_scope",
 Content-Length: 0
 ```
 
-**Lưu ý biểu diễn:** Dòng `scope="orders:write"` được xuống dòng trong trace chỉ để dễ đọc; trên wire cần biểu diễn header theo cú pháp hợp lệ, không tạo một trường header mới bằng leading whitespace tùy tiện.
+**Formatting note:** Wrapping `scope="orders:write"` onto the next line in the trace is solely for readability; on the wire, encode headers per valid syntax rather than creating spurious folded header lines with arbitrary leading whitespace.
 
-**Đọc kết quả:** Xác thực proxy và token có thể đã thành công, nhưng policy không cho PATCH. Gửi lại cùng token hoặc đổi proxy password không tạo `orders:write`.
+**Reading the result:** Both proxy auth and token verification may have succeeded, yet policy forbids PATCH. Resending the same token or changing the proxy password will not create `orders:write`.
 
-### 17.4. Trace D — Proxy từ chối destination, không thách thức lại
+### 17.4. Trace D — Proxy rejects destination without re-challenging
 
 ```text
 [CLIENT -> PROXY]
@@ -1593,9 +1593,9 @@ HTTP/1.1 403 Forbidden
 Content-Length: 0
 ```
 
-**Đọc kết quả:** Proxy credential có thể hợp lệ, nhưng destination/port không được policy cho phép. Đây là vấn đề **authorization ở proxy** (theo cấu hình), không mặc định là 407 hay Orders API 403.
+**Reading the result:** Proxy credentials may be valid, yet the destination/port violates policy. This is **proxy authorization** (per config), not automatically 407 or Orders API 403.
 
-### 17.5. Trace E — Proxy authentication dùng scheme không được client hỗ trợ
+### 17.5. Trace E — Proxy demands a scheme unsupported by the client
 
 ```http
 HTTP/1.1 407 Proxy Authentication Required
@@ -1604,9 +1604,9 @@ Content-Length: 0
 
 ```
 
-Client chỉ biết HTTP Basic hoặc không có Kerberos configuration. Nó không nên gửi mật khẩu doanh nghiệp dạng Basic vì **proxy chưa đề nghị Basic**. Giải pháp là cấu hình client/SSO đúng, hoặc hỏi quản trị viên về phương thức được hỗ trợ. Không tự tải plugin/credential handler từ nguồn không tin cậy.
+The client only speaks HTTP Basic or lacks Kerberos configuration. It must not send corporate passwords in Basic because **the proxy did not offer Basic**. The fix is properly configuring client/SSO or asking administrators which methods are supported. Never download untrusted plugins/credential handlers.
 
-### 17.6. Trace F — Java 11 không thiết lập được HTTPS tunnel
+### 17.6. Trace F — Java 11 fails to establish HTTPS tunnel
 
 ```text
 Client config:
@@ -1622,9 +1622,9 @@ Java:
   No origin HTTP response object
 ```
 
-**Đọc kết quả:** Cần kiểm tra **JDK auth scheme policy** (ví dụ Basic bị disabled cho tunneling), cấu hình proxy, trust và `Authenticator.RequestorType.PROXY`. Đừng tự sửa origin JWT parsing vì GET chưa tới origin. Không khuyến nghị tắt cơ chế bảo vệ của JDK để gửi Basic qua chặng proxy không an toàn.
+**Reading the result:** Check **JDK auth scheme policy** (such as Basic disabled for tunneling), proxy config, trust, and `Authenticator.RequestorType.PROXY`. Do not tweak origin JWT parsing because GET never reached the origin. Disabling JDK security protections to send Basic over an unencrypted proxy hop is not recommended.
 
-### 17.7. Trace G — Browser báo CORS nhưng proxy đã trả 407
+### 17.7. Trace G — Browser reports CORS yet proxy returned 407
 
 ```text
 Browser:
@@ -1632,7 +1632,7 @@ Browser:
         { headers: { Authorization: "Bearer ..." } })
 
 Network:
-  Browser chooses corporate forward proxy
+  Browser selects corporate forward proxy
   Proxy returns 407 before CONNECT tunnel opens
   Browser JS sees network/CORS-style failure
 
@@ -1640,9 +1640,9 @@ Origin:
   no request
 ```
 
-**Đọc kết quả:** Đây không phải bằng chứng browser token thiếu scope hoặc Orders API CORS header sai. Cần xử lý **proxy settings/authentication** ở network/browser layer trước; chỉ sau tunnel thành công mới biết request origin có cần CORS configuration hay không.
+**Reading the result:** This is not proof the browser token lacks scope or Orders API CORS headers are broken. Fix **proxy settings/authentication** at the network/browser layer first; only after the tunnel opens can you tell whether the origin needs CORS configuration.
 
-### 17.8. Trace H — 200 HTML login page sau redirect
+### 17.8. Trace H — 200 HTML login page after redirect
 
 ```text
 Forward Proxy CONNECT -> 200, tunnel established
@@ -1651,9 +1651,9 @@ Client auto-follows /login -> 200 Content-Type: text/html
 SDK tries JSON parse -> error
 ```
 
-**Đọc kết quả:** 200 cuối thuộc **trang login** chứ không phải JSON order. Không quy parser error thành 407. Cần quan sát redirect chain, origin authentication contract và content type; hạn chế auto-follow redirects khi dùng API credentials.
+**Reading the result:** The final 200 belongs to the **login page**, not an order JSON payload. Never blame a parser error on 407. Inspect the redirect chain, origin auth contract, and content type; limit auto-follow redirects when carrying API credentials.
 
-### 17.9. Trace I — Proxy đã mở tunnel nhưng TCP/TLS đứt giữa POST
+### 17.9. Trace I — Proxy opened tunnel yet TCP/TLS dropped mid-POST
 
 ```text
 Proxy CONNECT -> 200
@@ -1663,9 +1663,9 @@ Origin may commit payment
 Connection resets before client receives response
 ```
 
-**Đọc kết quả:** Client **không có HTTP response đủ tin cậy để kết luận operation failed**. Nó không được gán `407` hay `401` cho lỗi này nếu không có status. Dùng idempotency key, reconciliation hoặc tra trạng thái theo API contract trước khi phát lại POST.
+**Reading the result:** The client **lacks a reliable HTTP response to conclude the operation failed**. It must not assign `407` or `401` to this failure when no status arrived. Use idempotency keys, reconciliation, or status lookups per API contract before replaying POST.
 
-### 17.10. Trace J — Proxy chain nhiều tầng
+### 17.10. Trace J — Multi-hop proxy chain
 
 ```text
 Client -> Proxy A:
@@ -1677,50 +1677,50 @@ Origin:
   not reached until all required proxy policies succeed
 ```
 
-**Đọc kết quả:** Không dùng Basic password của Proxy A để vượt qua scheme của Proxy B. Cần trust/credential delegation và routing policy rõ ràng. Vấn đề có thể phải xử lý giữa hai proxies thuộc mạng quản trị, không phải từ Orders API.
+**Reading the result:** Never use Proxy A's Basic password to satisfy Proxy B's scheme. Explicit trust/credential delegation and routing policies are required. The issue likely lies between the two managed network proxies, not Orders API.
 
-## 18. Ma trận kiểm thử proxy authentication
+## 18. Proxy authentication testing matrix
 
-Để test một HTTP client/gateway có proxy, không chỉ xác nhận “gọi API cuối cùng được 200”. Cần đo **status/tầng/challenge/credentials leak, body, redirect, kết nối và retry**.
+When testing a proxied HTTP client/gateway, do not check only “final API call returned 200.” Measure **status, layer, challenge, credential leaks, body, redirects, connections, and retries**.
 
-| Ca kiểm thử | Kết quả mong đợi |
+| Test case | Expected result |
 |---|---|
-| Không có proxy configured, mạng không cho egress trực tiếp | Chẩn đoán routing/timeout đúng, không gán thành 407 nếu không có response |
-| Có proxy, client không gửi credential | Proxy có thể trả **407 + Proxy-Authenticate** |
-| Proxy Basic account sai | Dừng sau số lần challenge giới hạn, không brute-force |
-| Proxy account đúng, destination được phép | CONNECT thành công hoặc proxy chuyển request |
-| Proxy account đúng nhưng destination bị cấm | Có thể 403 policy, không tự refresh token |
-| Client dùng Basic khi proxy chỉ hỗ trợ Negotiate | Không tự downgrade/đoán password; báo scheme mismatch |
-| Proxy đưa nhiều challenges | Client chọn scheme theo policy, parser xử lý nhiều fields đúng |
-| Proxy không gửi Proxy-Authenticate khi 407 | Phát hiện response không đầy đủ theo HTTP semantics |
-| Origin trả 401 Bearer sau CONNECT 200 | Origin authentication được xử lý tách proxy auth |
-| Origin trả 403 insufficient_scope | Không gửi lại Proxy-Authorization để giải quyết quyền API |
-| Origin trả 404 masked resource | Không suy proxy authentication thất bại |
-| Forward proxy trả 407 trên CONNECT HTTPS | Không có origin GET cho tới khi tunnel mở |
-| Proxy 200 CONNECT, TLS origin lỗi | Không map lỗi certificate thành 407 |
-| HTTP proxy plaintext + Basic | Security test cảnh báo exposure credentials trên proxy hop |
-| HTTPS proxy dùng CA được tin | TLS client–proxy và TLS origin đều được xác minh |
-| TLS interception có chính sách | Kiểm chứng trust store, thông tin nhìn thấy/không được log |
-| Java Authenticator gặp SERVER 401 | Không cấp proxy password cho origin |
-| Java Authenticator gặp PROXY 407 từ host khác | Không cấp credentials của proxy đã biết cho host khác |
-| JVM Basic CONNECT scheme bị disabled | Chẩn đoán policy rõ; không tự bypass security default |
-| Browser fetch cố set Proxy-Authorization | Browser không tự gửi forbidden header theo script |
-| Browser có CORS preflight, proxy trả 407 | Không gán preflight failure thành origin 401 |
-| Redirect từ origin sang host khác | Không forward origin Bearer credential hoặc proxy secret sai phạm vi |
-| Request được route qua Proxy A hoặc B bằng PAC | Chọn đúng account/trust context cho từng proxy |
-| NO_PROXY làm request đi trực tiếp | Phát hiện routing thật, không coi 407 biến mất là đã xác thực |
-| Shared cache có response riêng của user | Không trộn dữ liệu/principal, áp cache policy |
-| Proxy/gateway tạo HTML 407 | Client đọc Content-Type, không parse như Problem Details |
-| HEAD bị 401 hoặc CONNECT bị 407 không content | Client không ép parse body JSON |
-| Request GET bị proxy challenge nhiều vòng | Có retry budget, connection cleanup và deadline |
-| POST bị mất response sau CONNECT thành công | Không tự nhân đôi side effect |
-| Proxy authentication headers trong debug logs | Secret redaction bắt buộc |
-| HTTP/2 CONNECT | `:status: 407`, pseudo-headers được parse đúng |
-| HTTP/3 proxy mode không được hỗ trợ | Báo protocol/config mismatch, không giả định là JWT expiry |
+| No proxy configured, network blocks direct egress | Diagnose routing/timeout cleanly; never assign 407 without response |
+| Proxy present, client sends no credential | Proxy may return **407 + Proxy-Authenticate** |
+| Wrong proxy Basic account | Stop after bounded challenge attempts; no brute-force |
+| Valid proxy account, permitted destination | CONNECT succeeds or proxy forwards request |
+| Valid proxy account, forbidden destination | May get 403 policy; do not auto-refresh token |
+| Client tries Basic when proxy only allows Negotiate | Do not downgrade/guess passwords; report scheme mismatch |
+| Proxy offers multiple challenges | Client picks policy-compliant scheme; parser handles multiple fields |
+| Proxy omits `Proxy-Authenticate` on 407 | Detect incomplete response per HTTP semantics |
+| Origin returns 401 Bearer after CONNECT 200 | Handle origin authentication separately from proxy auth |
+| Origin returns 403 `insufficient_scope` | Never resend `Proxy-Authorization` to solve API permissions |
+| Origin returns 404 masked resource | Do not infer proxy authentication failed |
+| Forward proxy returns 407 on HTTPS CONNECT | No origin GET happens until tunnel opens |
+| Proxy 200 CONNECT, origin TLS fails | Never map certificate error to 407 |
+| Plaintext HTTP proxy + Basic | Security test flags credential exposure on proxy hop |
+| HTTPS proxy using trusted CA | Both client–proxy TLS and origin TLS verified |
+| Controlled TLS inspection | Verify trust store and what is visible/redacted from logs |
+| Java `Authenticator` receives `SERVER` 401 | Never supply proxy password to origin |
+| Java `Authenticator` receives `PROXY` 407 from another host | Never supply known proxy's credentials to a different host |
+| JVM Basic CONNECT scheme disabled | Clear policy diagnosis; never disable security defaults |
+| Browser fetch tries setting `Proxy-Authorization` | Browser blocks script from setting forbidden header |
+| Browser runs CORS preflight, proxy returns 407 | Never treat preflight failure as origin 401 |
+| Redirect from origin to another host | Never forward origin Bearer credential or proxy secret out of scope |
+| Request routed to Proxy A or B via PAC | Picks exact account/trust context per proxy |
+| `NO_PROXY` routes directly | Detect real routing; never treat vanished 407 as authenticated |
+| Shared cache holds user-private responses | Never mix data/principals; enforce cache policy |
+| Proxy/gateway returns HTML 407 | Client reads Content-Type, never parses as Problem Details |
+| Bodyless 401 on HEAD or 407 on CONNECT | Client does not force JSON body parsing |
+| GET request loops on proxy challenges | Enforce retry budget, connection cleanup, and deadline |
+| POST loses response after CONNECT succeeded | Never duplicate side effects blindly |
+| Proxy authentication headers in debug logs | Mandatory secret redaction |
+| HTTP/2 CONNECT | `:status: 407` and pseudo-headers parsed accurately |
+| Unsupported HTTP/3 proxy mode | Report protocol/config mismatch; never assume JWT expiry |
 
-### 18.1. Kiểm thử 407 rồi 401 trên cùng logical GET
+### 18.1. Testing 407 followed by 401 on the same logical GET
 
-Ví dụ test harness giả định:
+Hypothetical test harness:
 
 ```text
 Attempt 1: CONNECT -> 407
@@ -1738,9 +1738,9 @@ Assertions:
   response body belongs to correct principal
 ```
 
-**Không coi** hai challenge attempts và hai GET attempts là một request HTTP duy nhất. Retry budget cần định nghĩa rõ tầng/lượt nào được tính và ai sở hữu giới hạn.
+**Never treat** two challenge attempts and two GET attempts as a single HTTP request. Retry budgets must specify which layer/attempt counts and who owns limits.
 
-### 18.2. Kiểm thử proxy credential scope
+### 18.2. Testing proxy credential scope
 
 ```text
 Proxy A = proxy-a.example.test:3128
@@ -1753,35 +1753,35 @@ Expected:
   origin 401 -> must not supply credential A
 ```
 
-Với Java callback, kiểm tra `RequestorType.PROXY`, hostname, port và scheme. Trong hệ thống nhiều tenants/users, credential storage cũng phải tách theo principal và policy.
+In Java callbacks, check `RequestorType.PROXY`, hostname, port, and scheme. In multi-tenant/multi-user systems, isolate credential storage per principal and policy.
 
-### 18.3. Kiểm thử content và body cleanup
+### 18.3. Testing content and body cleanup
 
-Nếu proxy trả HTML 407 hoặc origin trả JSON 401, client phải:
+If a proxy returns HTML 407 or an origin returns JSON 401, the client must:
 
-1. Đọc status trước.
-2. Kiểm tra Content-Type nếu muốn parse body.
-3. Không log toàn bộ response chứa secrets.
-4. Đọc hết, đóng hoặc hủy response stream trong mọi nhánh lỗi.
-5. Không giữ connection pool bị cạn sau nhiều 407.
+1. Read status first.
+2. Check Content-Type before parsing bodies.
+3. Never log entire responses containing secrets.
+4. Drain, close, or cancel response streams across all error branches.
+5. Avoid exhausting the connection pool after repeated 407s.
 
-Đặc biệt, Java `BodyHandlers.ofInputStream()` đòi lifecycle stream rõ ràng; không tự bỏ reference và mong resource được dọn ngay.
+Specifically, Java `BodyHandlers.ofInputStream()` requires explicit stream lifecycle handling; never drop references expecting immediate cleanup.
 
-### 18.4. Kiểm thử HTTP version và phase kết nối
+### 18.4. Testing HTTP versions and connection phases
 
-Test cả:
+Test all of:
 
-- HTTP/1.1 CONNECT 407 trước TLS origin.
-- HTTP/2 `:method: CONNECT` / `:authority` / `:status: 407` khi client/proxy hỗ trợ.
-- Một proxy connection HTTP/1.1 nhưng HTTP/2 bên trong TLS origin.
-- HTTP/3 mode nếu mạng/thư viện hỗ trợ.
-- TLS certificate error tới proxy và certificate error tới origin — phải được phân loại tách biệt.
+- HTTP/1.1 CONNECT 407 before origin TLS.
+- HTTP/2 `:method: CONNECT` / `:authority` / `:status: 407` where client/proxy support it.
+- HTTP/1.1 proxy connection carrying HTTP/2 inside origin TLS.
+- HTTP/3 mode if supported by network/library.
+- TLS certificate errors to proxy vs. origin—classified separately.
 
-Không tự chuyển tất cả exceptions thành `Proxy Authentication Required`; status 407 chỉ là **HTTP response code đã thực sự nhận** hoặc được thư viện xác định từ proxy exchange.
+Never turn all exceptions into `Proxy Authentication Required`; status 407 is strictly an **actually received HTTP response code** or one established by the library from the proxy exchange.
 
-## 19. Bài tập tình huống: xác định đúng bên yêu cầu authentication
+## 19. Scenario exercises: identifying the right authenticating party
 
-### A — CONNECT nhận 407
+### A — CONNECT receives 407
 
 ```http
 HTTP/1.1 407 Proxy Authentication Required
@@ -1790,9 +1790,9 @@ Content-Length: 0
 
 ```
 
-**Hỏi:** Đây có phải Orders API báo access token hết hạn không? Header request nào thuộc proxy?
+**Question:** Is Orders API reporting an expired access token? Which request header belongs to the proxy?
 
-### B — CONNECT thành công, origin nhận Bearer sai
+### B — CONNECT succeeds, origin receives bad Bearer
 
 ```text
 Proxy CONNECT -> 200 Connection Established
@@ -1801,18 +1801,18 @@ GET /v1/orders/812 -> 401
 WWW-Authenticate: Bearer error="invalid_token"
 ```
 
-**Hỏi:** Có nên nhập lại password proxy không? Bên nào đang yêu cầu credentials?
+**Question:** Should the proxy password be re-entered? Which party is requesting credentials?
 
-### C — Có thể cần hai credentials khác nhau
+### C — Two different credentials may be needed
 
 ```text
 Corporate proxy requests Basic.
 Orders API requires OAuth Bearer access token.
 ```
 
-**Hỏi:** Hai credentials có thể tồn tại trong một hành trình không? Có được tráo chúng không?
+**Question:** Can two credentials coexist in one journey? Can they be swapped?
 
-### D — Proxy account hợp lệ nhưng đích bị chặn
+### D — Valid proxy account, blocked destination
 
 ```http
 CONNECT blocked.example.test:25 HTTP/1.1
@@ -1824,50 +1824,50 @@ Content-Length: 0
 
 ```
 
-**Hỏi:** 403 này nhất thiết là thiếu `orders:write` ở API hay policy của proxy?
+**Question:** Does this 403 necessarily mean missing `orders:write` at the API or a proxy policy?
 
-### E — Reverse proxy kiểm tra session
+### E — Reverse proxy validates session
 
 ```text
 Browser -> Reverse Proxy -> Orders Service.
-Reverse Proxy kiểm tra session và trả:
+Reverse Proxy validates session and returns:
 HTTP/1.1 401 Unauthorized
 WWW-Authenticate: Bearer realm="orders"
 ```
 
-**Hỏi:** Có cần đổi status thành 407 vì component là reverse proxy không?
+**Question:** Must the status be changed to 407 because the component is a reverse proxy?
 
-### F — HTTP proxy plaintext, Basic và HTTPS origin
+### F — Plaintext HTTP proxy, Basic, and HTTPS origin
 
 ```text
 Client -> http://proxy.example.test:3128
 CONNECT api.example.test:443
 Proxy-Authorization: Basic <BASE64_CREDENTIAL>
-Sau đó client dùng TLS tới origin.
+Then client uses TLS to origin.
 ```
 
-**Hỏi:** TLS tới origin có mã hóa Basic proxy credential đã gửi trước CONNECT không?
+**Question:** Does TLS to the origin encrypt the Basic proxy credentials sent prior to CONNECT?
 
-### G — HTTPS proxy và HTTPS origin
+### G — HTTPS proxy and HTTPS origin
 
 ```text
 Client == TLS A ==> HTTPS Proxy
-Client == TLS B qua tunnel ==> HTTPS Origin
+Client == TLS B through tunnel ==> HTTPS Origin
 ```
 
-**Hỏi:** Hai phiên TLS bảo vệ những chặng nào?
+**Question:** Which hops do the two TLS sessions protect?
 
-### H — Proxy trả 407, origin không có log
+### H — Proxy returns 407, origin has no log
 
 ```text
-Client nhận 407.
+Client receives 407.
 Proxy log: CONNECT api.example.test:443 407.
-Origin log: không có request.
+Origin log: no request.
 ```
 
-**Hỏi:** Có thể kết luận OrdersController đã kiểm tra JWT và trả 407 không?
+**Question:** Can you conclude `OrdersController` checked the JWT and returned 407?
 
-### I — Proxy trả 407 nhưng thiếu challenge
+### I — Proxy returns 407 missing challenge
 
 ```http
 HTTP/1.1 407 Proxy Authentication Required
@@ -1875,9 +1875,9 @@ Content-Length: 0
 
 ```
 
-**Hỏi:** Header quan trọng nào bị thiếu theo HTTP semantics?
+**Question:** Which crucial header is missing per HTTP semantics?
 
-### J — Proxy hỗ trợ nhiều schemes
+### J — Proxy supports multiple schemes
 
 ```http
 HTTP/1.1 407 Proxy Authentication Required
@@ -1887,9 +1887,9 @@ Content-Length: 0
 
 ```
 
-**Hỏi:** Có được tự chọn Basic ngay cả khi đường tới proxy không được bảo vệ và policy yêu cầu Negotiate không?
+**Question:** Can the client arbitrarily pick Basic even when the proxy hop is unprotected and policy requires Negotiate?
 
-### K — Header proxy bị đặt nhầm cho origin
+### K — Proxy header mistakenly sent to origin
 
 ```http
 GET /v1/orders/812 HTTP/1.1
@@ -1898,9 +1898,9 @@ Authorization: Basic <PROXY_USER_PASSWORD>
 
 ```
 
-**Hỏi:** Điều gì nguy hiểm trong request này?
+**Question:** What is dangerous about this request?
 
-### L — Origin access token gửi trong CONNECT
+### L — Origin access token sent inside CONNECT
 
 ```http
 CONNECT api.example.test:443 HTTP/1.1
@@ -1909,38 +1909,38 @@ Proxy-Authorization: Bearer <ORDERS_ACCESS_TOKEN>
 
 ```
 
-**Hỏi:** Vì sao proxy không tự có quyền chấp nhận token này?
+**Question:** Why is the proxy not authorized to accept this token by default?
 
-### M — Dùng refresh token giải quyết 407
-
-```text
-Proxy trả 407 Basic.
-Client gọi OAuth /token để lấy refresh/access token mới.
-Proxy vẫn trả 407.
-```
-
-**Hỏi:** Client đã nhầm hai hệ thống authentication như thế nào?
-
-### N — Origin có quyền GET nhưng không được PATCH
+### M — Using a refresh token to fix 407
 
 ```text
-Proxy auth thành công.
-GET /orders/812 với Bearer hợp lệ -> 200.
-PATCH /orders/812 cùng token -> 403 insufficient_scope.
+Proxy returns 407 Basic.
+Client calls OAuth /token to get a new refresh/access token.
+Proxy keeps returning 407.
 ```
 
-**Hỏi:** Có cần thay proxy account không?
+**Question:** How did the client confuse the two authentication systems?
 
-### O — cURL có hai tùy chọn username
+### N — Origin permits GET yet denies PATCH
+
+```text
+Proxy auth succeeded.
+GET /orders/812 with valid Bearer -> 200.
+PATCH /orders/812 with same token -> 403 insufficient_scope.
+```
+
+**Question:** Does the proxy account need changing?
+
+### O — cURL has two username flags
 
 ```text
 curl --user <USER> ...
 curl --proxy-user <PROXY_USER> ...
 ```
 
-**Hỏi:** Hai tùy chọn có cùng đối tượng nhận credentials không?
+**Question:** Do these two flags target the same credential recipient?
 
-### P — Java Authenticator trả password cho mọi challenge
+### P — Java Authenticator returns password for every challenge
 
 ```java
 @Override
@@ -1950,9 +1950,9 @@ protected PasswordAuthentication getPasswordAuthentication() {
 }
 ```
 
-**Hỏi:** Vì sao callback này nguy hiểm nếu không kiểm tra RequestorType, host/port và scheme?
+**Question:** Why is this callback dangerous if it does not check `RequestorType`, host/port, and scheme?
 
-### Q — Browser script muốn tự đặt Proxy-Authorization
+### Q — Browser script tries to set `Proxy-Authorization`
 
 ```javascript
 fetch("https://api.example.test/orders", {
@@ -1960,19 +1960,19 @@ fetch("https://api.example.test/orders", {
 });
 ```
 
-**Hỏi:** Đây có phải cách browser JavaScript chuẩn để đăng nhập forward proxy không?
+**Question:** Is this the standard browser JavaScript way to log into a forward proxy?
 
-### R — CORS preflight bị chặn từ proxy
+### R — CORS preflight blocked at proxy
 
 ```text
-Browser muốn GET cross-origin có Authorization.
-Proxy trả 407 trước khi CONNECT tunnel mở.
-Frontend chỉ thấy TypeError: Failed to fetch.
+Browser wants cross-origin GET with Authorization.
+Proxy returns 407 before CONNECT tunnel opens.
+Frontend sees only TypeError: Failed to fetch.
 ```
 
-**Hỏi:** Có thể kết luận origin từ chối CORS vì thiếu Allow-Origin không?
+**Question:** Can you conclude the origin rejected CORS for missing `Allow-Origin`?
 
-### S — Wi-Fi khách sạn trả 511
+### S — Hotel Wi-Fi returns 511
 
 ```http
 HTTP/1.1 511 Network Authentication Required
@@ -1980,20 +1980,20 @@ Content-Length: 0
 
 ```
 
-**Hỏi:** Đây có phải `407 Proxy Authentication Required` không? Có nên gửi credential của corporate proxy?
+**Question:** Is this `407 Proxy Authentication Required`? Should corporate proxy credentials be sent?
 
-### T — POST bị mất response sau khi tunnel đã mở
+### T — POST loses response after tunnel opens
 
 ```text
 CONNECT -> 200.
 TLS origin -> success.
-POST /payments đã được gửi.
-Client timeout trước khi nhận response.
+POST /payments was sent.
+Client times out before receiving response.
 ```
 
-**Hỏi:** Có thể tự retry POST vì “proxy 200 đã thành công” không?
+**Question:** Can POST be retried automatically because “proxy 200 succeeded”?
 
-### U — Redirect tới origin khác
+### U — Redirect to another origin
 
 ```http
 HTTP/1.1 302 Found
@@ -2002,19 +2002,19 @@ Content-Length: 0
 
 ```
 
-**Hỏi:** Có được tự động gửi cả origin Bearer token và proxy password tới Location mới không?
+**Question:** Should both origin Bearer token and proxy password automatically be sent to the new Location?
 
-### V — Proxy A và B thuộc hai mạng khác nhau
+### V — Proxy A and B on two different networks
 
 ```text
-Client được cấp Basic credential cho proxy-a.example.test.
-PAC đổi tuyến sang proxy-b.example.test.
-Proxy B trả 407.
+Client holds Basic credential for proxy-a.example.test.
+PAC switches route to proxy-b.example.test.
+Proxy B returns 407.
 ```
 
-**Hỏi:** Client có thể chuyển nguyên password của proxy A sang proxy B không?
+**Question:** Can the client forward Proxy A's password verbatim to Proxy B?
 
-### W — Request-target ở ba trường hợp
+### W — Request-targets across three cases
 
 ```http
 GET /orders/812 HTTP/1.1
@@ -2022,9 +2022,9 @@ GET http://public.example.test/docs HTTP/1.1
 CONNECT api.example.test:443 HTTP/1.1
 ```
 
-**Hỏi:** Các request-target trên là origin-form, absolute-form hay authority-form?
+**Question:** Which of those request-targets are origin-form, absolute-form, or authority-form?
 
-### X — HTTP/2 CONNECT có dấu hai chấm
+### X — HTTP/2 CONNECT with colons
 
 ```text
 :method: CONNECT
@@ -2035,28 +2035,28 @@ proxy-authorization: Basic <PROXY_SECRET>
 proxy-authenticate: Negotiate
 ```
 
-**Hỏi:** Có cần một status line `HTTP/1.1 407 ...` trong HTTP/2 không?
+**Question:** Is an HTTP/1.1 status line `HTTP/1.1 407 ...` needed in HTTP/2?
 
-### Y — Shared cache lưu response 407
-
-```text
-Proxy/cache được cấu hình lưu 407 theo URL.
-Alice đã cung cấp proxy credential mới nhưng vẫn nhận 407 cũ.
-```
-
-**Hỏi:** Làm mới origin Bearer token có sửa được lỗi cache ở proxy không? Cần kiểm tra gì?
-
-### Z — TLS tới origin thất bại sau CONNECT 200
+### Y — Shared cache stores a 407 response
 
 ```text
-CONNECT thành công -> 200.
-TLS handshake origin -> certificate name mismatch.
-Không có HTTP GET response từ origin.
+Proxy/cache is configured to cache 407 by URL.
+Alice supplied new proxy credentials yet keeps getting stale 407.
 ```
 
-**Hỏi:** Đây có phải 407 hay 401 không? Có nên bỏ qua certificate verification?
+**Question:** Will refreshing the origin Bearer token fix the proxy cache bug? What needs checking?
 
-### AA — 407 với HTML thay vì JSON
+### Z — Origin TLS fails after CONNECT 200
+
+```text
+CONNECT succeeds -> 200.
+Origin TLS handshake -> certificate name mismatch.
+No HTTP GET response from origin.
+```
+
+**Question:** Is this 407 or 401? Should certificate verification be skipped?
+
+### AA — 407 with HTML instead of JSON
 
 ```http
 HTTP/1.1 407 Proxy Authentication Required
@@ -2066,149 +2066,149 @@ Content-Type: text/html
 <html><body>Proxy login</body></html>
 ```
 
-**Hỏi:** Client đã gửi `Accept: application/json` có được parse response như Problem Details không?
+**Question:** Should a client that sent `Accept: application/json` parse this response as Problem Details?
 
-### AB — HEAD qua proxy
-
-```text
-Client gửi HEAD /orders/812.
-Proxy yêu cầu authentication, trả 407 không body.
-```
-
-**Hỏi:** Không có body có phải phản hồi HTTP hỏng cần retry vô hạn không?
-
-### AC — 407 lặp lại hàng nghìn lần
+### AB — HEAD through proxy
 
 ```text
-HTTP client nhận 407.
-Client gửi lại cùng password không đúng scheme 1000 lần.
-Proxy khóa tài khoản và tăng tải.
+Client sends HEAD /orders/812.
+Proxy demands authentication, returns bodyless 407.
 ```
 
-**Hỏi:** Một retry policy an toàn cần điều gì?
+**Question:** Does lacking a body mean a broken HTTP response needing infinite retries?
 
-### AD — 200 Connection Established bị hiểu là API success
+### AC — 407 repeated thousands of times
+
+```text
+HTTP client gets 407.
+Client resends same wrong-scheme password 1000 times.
+Proxy locks account and spikes load.
+```
+
+**Question:** What does a safe retry policy need?
+
+### AD — `200 Connection Established` mistaken for API success
 
 ```http
 HTTP/1.1 200 Connection Established
 
 ```
 
-**Hỏi:** Có được hiểu đó là JSON order 812 đã tải xong không?
+**Question:** Can this be interpreted as “order 812 JSON finished downloading”?
 
-### Đáp án và giải thích
+### Answers and explanations
 
-1. **A:** Không. 407 là proxy yêu cầu xác thực; dùng credential riêng cho proxy qua `Proxy-Authorization` sau khi xác minh proxy và scheme được phép. Không kết luận Bearer token origin đã hết hạn.
-2. **B:** Không. CONNECT đã mở tunnel; `401 + WWW-Authenticate: Bearer` là authentication của origin. Cần kiểm tra access token/API contract, không phải proxy password.
-3. **C:** Có, một hành trình có thể cần cả proxy credential lẫn origin credential. Chúng **không được hoán đổi**, có phạm vi chủ thể/đích khác nhau.
-4. **D:** Đây có thể là **proxy destination/port authorization policy**. Không được suy ra thiếu `orders:write` ở origin khi tunnel bị chặn.
-5. **E:** Không. Reverse proxy kiểm tra authentication của protected resource thay origin thường trả **401/403 theo app contract**. 407 dành cho proxy authentication của HTTP proxy client đang sử dụng.
-6. **F:** Không. Basic đã đi qua chặng client–HTTP-proxy **trước khi TLS tới origin bắt đầu**. HTTPS origin không tự bảo vệ chặng proxy plaintext.
-7. **G:** TLS A bảo vệ client–proxy, TLS B bảo vệ client–origin qua tunnel (trừ khi có interception/trust model khác). Cả hai certificate/trust chain cần được kiểm tra.
-8. **H:** Không. 407 ở CONNECT có thể xảy ra trước GET; origin không có log là phù hợp. Kiểm tra proxy account/challenge/routing.
-9. **I:** Thiếu **`Proxy-Authenticate` challenge**; proxy phát 407 theo HTTP semantics phải có challenge áp dụng.
-10. **J:** Không tự downgrade. Chọn scheme theo security policy và môi trường được bảo vệ; Negotiate có thể yêu cầu Kerberos/SSO. Basic trên chặng proxy plaintext có rủi ro lộ password.
-11. **K:** Credential proxy bị gửi vào **Authorization của origin**, có thể làm lộ password và không xác thực đúng Orders API.
-12. **L:** Orders access token có audience/mục đích cho origin API, không mặc nhiên là proxy credential. Chỉ scheme do proxy định nghĩa và client được cấp hợp lệ mới có thể dùng tại proxy.
-13. **M:** Làm mới OAuth token của origin **không giải quyết** proxy Basic challenge. Cần cung cấp proxy credential đúng scheme/host/trust.
-14. **N:** Không. `403 insufficient_scope` nói principal/token origin thiếu quyền PATCH; proxy auth đã thành công. Cần quy trình cấp quyền origin theo policy.
-15. **O:** Không. Trong cURL, `--user/-u` chủ yếu phục vụ **server/origin authentication** theo scheme được cấu hình; `--proxy-user/-U` dành cho **proxy authentication**.
-16. **P:** Callback có thể đưa mật khẩu proxy cho **origin hoặc host khác** khi gặp 401/407. Phải giới hạn RequestorType.PROXY, host/port/scheme và security policy.
-17. **Q:** Không. Browser không cho script tùy ý tự đặt header `Proxy-Authorization`; network/browser proxy stack xử lý xác thực theo cấu hình được phép.
-18. **R:** Không. Proxy 407 trước khi tunnel mở khiến request origin có thể chưa tới nơi. Kiểm tra proxy config và network path, sau đó mới điều tra CORS origin nếu còn lỗi.
-19. **S:** Không. `511` là **Network Authentication Required** của access network/captive portal, không phải 407 HTTP proxy. Không gửi corporate proxy credentials đến mạng không tin cậy.
-20. **T:** Không. Sau CONNECT/TLS thành công, POST có thể đã được origin xử lý dù client không thấy response. Cần idempotency key hoặc tra trạng thái theo contract.
-21. **U:** Không. Cần kiểm tra new origin, token audience, proxy routing/credential scope, scheme và redirect semantics. Không gửi credentials vào đích tùy ý.
-22. **V:** Không. Credential của proxy A không tự dùng được ở proxy B. Phải xác minh proxy mới và chính sách được phép.
-23. **W:** Lần lượt **origin-form** (`/orders/812`), **absolute-form** (URI đầy đủ cho HTTP proxy), **authority-form** (`CONNECT host:port`).
-24. **X:** Không. HTTP/2 biểu diễn status bằng **`:status: 407`**, không có status line hoặc reason phrase kiểu HTTP/1.1.
-25. **Y:** Refresh origin token không sửa cache proxy sai. Kiểm tra caching `407`, cache key, Cache-Control, proxy authentication state, TTL/invalidation và logs.
-26. **Z:** Không phải 407/401 đã xác nhận. CONNECT đã mở nhưng TLS origin thất bại. **Không tắt certificate verification**; sửa cấu hình hostname/trust/certificate.
-27. **AA:** Không. Content-Type là `text/html`; parse theo loại thực nhận, hoặc xử lý status/challenge. `Accept: application/json` không buộc proxy trả Problem Details.
-28. **AB:** Không. HEAD không có response content theo HTTP semantics; 407 có thể có body rỗng. Đọc status/Proxy-Authenticate và dừng retry theo policy.
-29. **AC:** Giới hạn số challenge rounds, overall deadline, backoff thích hợp, user interaction/credential provider và dừng khi scheme/password không hợp lệ; không brute-force hoặc retry vô hạn.
-30. **AD:** Không. 200 Connection Established **chỉ xác nhận CONNECT tunnel**, chưa có TLS origin + GET/response body của tài nguyên.
+1. **A:** No. 407 is the proxy demanding authentication; supply proxy-specific credentials via `Proxy-Authorization` after verifying proxy and permitted scheme. Do not conclude the origin Bearer token expired.
+2. **B:** No. CONNECT already opened the tunnel; `401 + WWW-Authenticate: Bearer` is origin authentication. Check the access token/API contract, not the proxy password.
+3. **C:** Yes, one journey can require both proxy credentials and origin credentials. They **cannot be swapped**; each targets a distinct subject/destination.
+4. **D:** This is likely a **proxy destination/port authorization policy**. Never infer missing `orders:write` at the origin when the tunnel itself was blocked.
+5. **E:** No. A reverse proxy verifying protected-resource authentication on the origin's behalf normally emits **`401`/`403` per app contract**. 407 is for authenticating to an HTTP proxy used by the client.
+6. **F:** No. Basic traversed the client–HTTP-proxy hop **before origin TLS started**. Origin HTTPS does not protect a plaintext proxy hop.
+7. **G:** TLS A protects client–proxy; TLS B protects client–origin through the tunnel (barring interception/other trust models). Both certificates/trust chains must be verified.
+8. **H:** No. 407 on CONNECT occurs before GET; empty origin logs are expected. Inspect proxy account/challenge/routing.
+9. **I:** Missing **`Proxy-Authenticate` challenge**; under HTTP semantics, a proxy emitting 407 must supply an applicable challenge.
+10. **J:** Never silently downgrade. Pick schemes matching security policy and protected environments; Negotiate may require Kerberos/SSO. Basic on a plaintext proxy hop risks password exposure.
+11. **K:** Proxy credentials were placed in **origin `Authorization`**, risking password exposure while failing to authenticate properly with Orders API.
+12. **L:** Orders access tokens target the origin API's audience/purpose, not proxy credentials by default. Only schemes defined by the proxy with validly issued credentials work at the proxy.
+13. **M:** Refreshing origin OAuth tokens **cannot satisfy** a proxy Basic challenge. Provide proxy credentials matching the proxy's scheme/host/trust.
+14. **N:** No. `403 insufficient_scope` states the origin principal/token lacks PATCH permission; proxy auth already succeeded. Follow the origin's permission-granting flow per policy.
+15. **O:** No. In cURL, `--user`/`-u` handles **server/origin authentication** per configured scheme; `--proxy-user`/`-U` handles **proxy authentication**.
+16. **P:** The callback could leak proxy passwords to **the origin or other hosts** on 401/407. Restrict by `RequestorType.PROXY`, host/port/scheme, and security policy.
+17. **Q:** No. Browsers forbid scripts from arbitrarily setting `Proxy-Authorization`; the network/browser proxy stack handles auth per allowed config.
+18. **R:** No. Proxy 407 before tunnel open means the origin request may never have left. Check proxy config and network path first, then check origin CORS if errors persist.
+19. **S:** No. `511` is **Network Authentication Required** for access networks/captive portals, not HTTP proxy 407. Never send corporate proxy credentials to untrusted networks.
+20. **T:** No. After CONNECT/TLS succeed, POST may have been processed by the origin even though the client saw no response. Use idempotency keys or status lookups per contract.
+21. **U:** No. Verify new origin, token audience, proxy routing/credential scope, scheme, and redirect semantics. Never forward credentials blindly.
+22. **V:** No. Proxy A's credentials do not automatically apply to Proxy B. Verify the new proxy and permitted policy.
+23. **W:** Respectively **origin-form** (`/orders/812`), **absolute-form** (full URI for HTTP proxy), and **authority-form** (`CONNECT host:port`).
+24. **X:** No. HTTP/2 represents status via **`:status: 407`**, with no HTTP/1.1 status line or reason phrase.
+25. **Y:** Refreshing origin tokens will not fix a broken proxy cache. Check `407` caching, cache key, `Cache-Control`, proxy auth state, TTL/invalidation, and logs.
+26. **Z:** Neither 407 nor 401 is confirmed. CONNECT opened yet origin TLS failed. **Never disable certificate verification**; fix hostname/trust/certificate configuration.
+27. **AA:** No. Actual Content-Type is `text/html`; handle according to received type or status/challenge. `Accept: application/json` does not force proxies to return Problem Details.
+28. **AB:** No. HEAD carries no response content under HTTP semantics; 407 may have an empty body. Read status/`Proxy-Authenticate` and stop retrying per policy.
+29. **AC:** Cap challenge rounds, enforce overall deadlines, apply fitting backoff, use user prompts/credential providers, and stop on invalid scheme/password rather than brute-forcing or looping infinitely.
+30. **AD:** No. `200 Connection Established` **confirms only the CONNECT tunnel**, prior to origin TLS and resource GET/response bodies.
 
-## 20. Checklist triển khai và chẩn đoán proxy authentication
+## 20. Checklist for implementing and diagnosing proxy authentication
 
-### Xác định đúng tầng HTTP
+### Identifying the right HTTP layer
 
-1. **Xác định có forward proxy thật hay không:** không tự suy từ tên một reverse proxy/gateway.
-2. **Xác định target URI, method, proxy host/port và route thực:** proxy selector, PAC và NO_PROXY đều có thể ảnh hưởng.
-3. **Phân biệt 407 với 401:** proxy authentication dùng `Proxy-Authenticate`; origin dùng `WWW-Authenticate`.
-4. **Không tráo credential headers:** proxy dùng `Proxy-Authorization`, origin dùng `Authorization`.
-5. **Hiểu 407 có thể xảy ra trước khi origin nhận request:** kiểm tra CONNECT/tunnel phase.
-6. **Đừng nhầm 200 của CONNECT với 200 của API GET:** cần có TLS và request nghiệp vụ riêng.
-7. **Phân loại 403 theo tầng:** proxy destination policy khác origin object permission.
-8. **Phân biệt 407 và 511:** corporate HTTP proxy authentication khác captive portal/network authentication.
-9. **Không gán 502/503/504/TLS failure thành 407:** status và phase kết nối quyết định.
-10. **Kiểm tra request-target:** origin-form, absolute-form và CONNECT authority-form.
+1. **Determine whether a real forward proxy is present:** never infer solely from the name of a reverse proxy/gateway.
+2. **Identify actual target URI, method, proxy host/port, and route:** proxy selectors, PAC, and `NO_PROXY` all affect routing.
+3. **Separate 407 from 401:** proxy authentication uses `Proxy-Authenticate`; origin uses `WWW-Authenticate`.
+4. **Never swap credential headers:** proxy uses `Proxy-Authorization`; origin uses `Authorization`.
+5. **Understand 407 can occur before origin receives requests:** inspect the CONNECT/tunnel phase.
+6. **Do not mistake CONNECT 200 for API GET 200:** separate TLS and business request follow.
+7. **Classify 403 by layer:** proxy destination policies differ from origin object permissions.
+8. **Separate 407 and 511:** corporate HTTP proxy auth differs from captive portal/network authentication.
+9. **Never map 502/503/504/TLS failures to 407:** status and connection phase govern classification.
+10. **Check request-target form:** origin-form, absolute-form, and CONNECT authority-form.
 
-### Bảo vệ credentials đúng phạm vi
+### Scoping credentials properly
 
-11. **Ràng buộc proxy credential với proxy được tin:** host, port, scheme/realm và account scope.
-12. **Không gửi proxy secret tới origin:** `Authorization: Basic <PROXY_SECRET>` là lỗi bảo mật.
-13. **Không gửi origin bearer token tới proxy:** access token có audience/purpose riêng.
-14. **Không gửi refresh token tới proxy:** chỉ dùng ở authorization server/token endpoint theo flow.
-15. **Basic là Base64, không phải encryption:** bảo vệ chặng client–proxy.
-16. **Đánh giá HTTPS proxy nếu cần mã hóa proxy hop:** TLS tới origin không tự bảo vệ Basic trên HTTP proxy.
-17. **Xác minh certificates của cả proxy và origin:** không dùng trust-all hoặc insecure flags.
-18. **Dùng scheme đã được policy cho phép:** Basic/Digest/Negotiate/SSO không thay nhau tùy ý.
-19. **Không downgrade từ Negotiate sang Basic thiếu bảo vệ:** authentication policy là ràng buộc bảo mật.
-20. **Proxy chains cần delegation rõ:** không forward credential xuyên mọi proxy/origin mặc định.
-21. **Redact secrets trong logs:** Proxy-Authorization, Authorization, Cookie, ticket, token, password.
-22. **Không đưa credentials vào URL hoặc source control:** query và process diagnostics có thể lộ secret.
-23. **Gateway phải strip/overwrite identity headers tự khai:** không tin một header do client gửi mà không kiểm chứng.
+11. **Bind proxy credentials to trusted proxies:** host, port, scheme/realm, and account scope.
+12. **Never send proxy secrets to origins:** `Authorization: Basic <PROXY_SECRET>` is a security flaw.
+13. **Never send origin bearer tokens to proxies:** access tokens have their own audience/purpose.
+14. **Never send refresh tokens to proxies:** use only at the authorization server/token endpoint per flow.
+15. **Basic is Base64, not encryption:** protect the client–proxy hop.
+16. **Evaluate HTTPS proxies when encrypting the proxy hop is needed:** origin TLS does not protect Basic over HTTP proxies.
+17. **Verify certificates for both proxy and origin:** never use trust-all or insecure flags.
+18. **Use policy-approved schemes:** Basic/Digest/Negotiate/SSO are not freely interchangeable.
+19. **Never downgrade from Negotiate to unprotected Basic:** authentication policy is a security constraint.
+20. **Proxy chains need explicit delegation:** never forward credentials across all proxies/origins by default.
+21. **Redact secrets in logs:** `Proxy-Authorization`, `Authorization`, `Cookie`, tickets, tokens, passwords.
+22. **Never put credentials in URLs or source control:** queries and process diagnostics leak secrets.
+23. **Gateways must strip/overwrite self-declared identity headers:** never trust unverified client headers.
 
-### Client, kết nối và hành vi browser
+### Clients, connections, and browser behavior
 
-24. **Ở Java, tách RequestorType.PROXY và SERVER:** chỉ cấp proxy password cho đúng proxy.
-25. **Hiểu giới hạn Basic khi CONNECT trên JDK:** không tự vô hiệu hóa security defaults.
-26. **Dùng ProxySelector/Authenticator hoặc HTTP client facility đúng:** không tự nhét Proxy-Authorization vào origin request.
-27. **Browser script không quản lý proxy auth bằng header tùy ý:** proxy login thuộc network/browser configuration.
-28. **CORS không thay proxy authentication:** preflight có thể bị chặn trước origin.
-29. **Đọc Content-Type thực nhận:** proxy 407 HTML không phải origin Problem Details JSON.
-30. **Không ép parse body của HEAD/204/304:** tuân thủ HTTP content semantics.
-31. **Xem HTTP/2/3 status pseudo-header:** không đòi reason phrase HTTP/1.1.
-32. **Biết proxy và origin có thể dùng HTTP versions khác nhau:** HTTP/1.1 CONNECT, origin HTTP/2 qua TLS.
-33. **Giải phóng response body/streams:** nhiều lỗi 407 không được làm cạn connection pool.
+24. **In Java, separate `RequestorType.PROXY` and `SERVER`:** supply proxy passwords only to the exact proxy.
+25. **Understand JDK Basic-on-CONNECT restrictions:** never disable security defaults blindly.
+26. **Use `ProxySelector`/`Authenticator` or proper HTTP client facilities:** never inject `Proxy-Authorization` onto origin requests.
+27. **Browser scripts do not manage proxy auth via custom headers:** proxy login belongs to network/browser config.
+28. **CORS does not replace proxy authentication:** preflight can be blocked before reaching the origin.
+29. **Read actual received Content-Type:** proxy HTML 407 is not origin Problem Details JSON.
+30. **Never force body parsing on HEAD/204/304:** obey HTTP content semantics.
+31. **Inspect HTTP/2/3 status pseudo-headers:** do not expect HTTP/1.1 reason phrases.
+32. **Know proxies and origins can use different HTTP versions:** HTTP/1.1 CONNECT with HTTP/2 origin over TLS.
+33. **Release response bodies/streams:** repeated 407 errors must not exhaust connection pools.
 
-### Caching, redirect, retry và vận hành
+### Caching, redirects, retries, and operations
 
-34. **Chống caching sai response 407 hoặc dữ liệu riêng:** thiết kế Cache-Control, key/isolation và expiry phù hợp.
-35. **ETag/304 không thay authentication hoặc authorization:** cache không cho phép bypass proxy/origin policy.
-36. **Không tự forward credentials qua Location:** kiểm tra host, scheme, port, audience, proxy routing.
-37. **Giới hạn vòng 407:** một credential sai không được gửi lặp hàng nghìn lần.
-38. **Sau 401 origin, xử lý token của origin riêng:** không lặp proxy password.
-39. **Sau 403 origin, kiểm tra quyền:** không retry cùng credential để lách quyền.
-40. **Sau timeout/504 của POST, xét idempotency:** không giả định server chưa xử lý.
-41. **Có overall deadline và retry budget:** không khuếch đại tải giữa client/proxy/gateway.
-42. **Có request ID/trace tương ứng từng tầng:** proxy CONNECT, origin request và downstream.
-43. **Kiểm thử các đường lỗi khác nhau:** proxy 407, origin 401, WAF 403, rate-limit 429 và transport failures.
-44. **Không tắt kiểm tra bảo mật để “qua 407”:** xử lý đúng proxy policy và authentication configuration.
+34. **Prevent mis-caching 407 responses or private data:** design `Cache-Control`, isolation keys, and expiry properly.
+35. **ETag/304 never replaces authentication or authorization:** caches never bypass proxy/origin policies.
+36. **Never auto-forward credentials across `Location`:** check host, scheme, port, audience, and proxy routing.
+37. **Cap 407 rounds:** never resend bad credentials thousands of times.
+38. **On origin 401, handle origin tokens separately:** do not repeat proxy passwords.
+39. **On origin 403, check permissions:** never retry same credentials to bypass rights.
+40. **On timeout/504 after POST, consider idempotency:** never assume the server skipped processing.
+41. **Enforce overall deadlines and retry budgets:** avoid amplifying load across client/proxy/gateway.
+42. **Propagate per-layer request IDs/traces:** proxy CONNECT, origin request, and downstream.
+43. **Test distinct failure paths:** proxy 407, origin 401, WAF 403, rate-limit 429, and transport failures.
+44. **Never disable security checks to “clear 407”:** resolve proxy policy and authentication config properly.
 
-### 20.1. Quy tắc nhớ nhanh
+### 20.1. Quick reference rules
 
 ```text
 HTTP 407 + Proxy-Authenticate:
-    Proxy muốn client xác thực quyền dùng proxy
-    -> Proxy-Authorization đúng scheme/trust, có giới hạn retry
+    Proxy wants client to authenticate for proxy access
+    -> Proxy-Authorization matching scheme/trust, bounded retries
 
 HTTP 401 + WWW-Authenticate:
-    Protected resource/origin muốn credential hợp lệ
-    -> Authorization hoặc cơ chế auth phù hợp API contract
+    Protected resource/origin wants valid credential
+    -> Authorization or fitting auth per API contract
 
 CONNECT 200:
-    Proxy chấp nhận tunnel
-    -> tiếp tục TLS tới origin rồi gửi HTTP request riêng
+    Proxy accepted tunnel
+    -> continue TLS to origin, then send separate HTTP request
 
 HTTP 403:
-    Thành phần từ chối request theo policy
-    -> xác định proxy/WAF/origin trước khi sửa quyền
+    Component denied request per policy
+    -> identify proxy/WAF/origin before modifying permissions
 
-TLS/DNS/timeout trước HTTP response:
-    Có thể không có HTTP status nào
-    -> không tự gán thành 407 hay 401
+TLS/DNS/timeout before HTTP response:
+    May have no HTTP status at all
+    -> never categorize as 407 or 401
 ```
 
-**Kết luận:** **`407 Proxy Authentication Required`** là challenge của **HTTP proxy** và cần xử lý qua **`Proxy-Authenticate`/`Proxy-Authorization`**. **`401 Unauthorized`** là challenge của **origin/protected resource** qua **`WWW-Authenticate`/`Authorization`**. Khi HTTPS đi qua forward proxy, client thường phải vượt qua **CONNECT và proxy authentication** trước, rồi mới thiết lập TLS và gửi Bearer token tới Orders API. Hai tầng có **credentials, trust boundaries, logs và failure modes khác nhau**. Hiểu đúng request-target, status, header, cache, redirect, TLS và HTTP/1.1–3 giúp phân biệt 407 với origin 401/403, tránh làm lộ bí mật hoặc retry sai, và xác định chính xác bên cần được cấu hình để request–response hoạt động an toàn.
+**Conclusion:** **`407 Proxy Authentication Required`** is an **HTTP proxy** challenge handled via **`Proxy-Authenticate`/`Proxy-Authorization`**. **`401 Unauthorized`** is an **origin/protected resource** challenge handled via **`WWW-Authenticate`/`Authorization`**. When HTTPS traverses a forward proxy, clients typically clear **CONNECT and proxy authentication** first before establishing TLS and sending Bearer tokens to Orders API. The two layers have **separate credentials, trust boundaries, logs, and failure modes**. Understanding request-targets, statuses, headers, caching, redirects, TLS, and HTTP/1.1–3 cleanly separates 407 from origin 401/403, prevents leaking secrets or mis-retrying, and pinpoints exactly which party needs configuring for secure request–response flows.

@@ -1,106 +1,106 @@
-# Kiểm soát quyền tệp cấu hình, inventory và thư mục dự án
+# Controlling Permissions on Configuration Files, Inventories, and Project Directories
 
-Một playbook Ansible có thể chạy thành công, dùng Ansible Vault để mã hóa mật khẩu và triển khai cùng một cấu hình trên nhiều máy, nhưng hệ thống vẫn thiếu an toàn nếu **thư mục chứa inventory cho phép người không liên quan sửa host đích**, **private key bị đọc bởi người dùng khác**, hoặc **file cấu hình có chứa credential được triển khai với mode 0644**. Ngược lại, siết quyền quá mức cũng có thể làm Ansible không đọc được inventory, người dùng dịch vụ không mở được file cấu hình hoặc pipeline CI/CD không thể truy cập project.
+An Ansible playbook can run cleanly, use Ansible Vault to encrypt passwords, and deploy identical configuration across many machines, yet the system remains insecure if **the directory holding the inventory lets unrelated users modify target hosts**, **private keys can be read by other users**, or **a credential-bearing config file is deployed with mode 0644**. Conversely, overly restrictive permissions can stop Ansible from reading the inventory, prevent service accounts from opening config files, or block CI/CD pipelines from accessing the project.
 
-Trong chương **Bảo mật** thuộc module **DEVOPS_INFRASTRUCTURE_MANAGEMENT_CONFIGURATION_MANAGEMENT_ANSIBLE**, bài học này tập trung vào việc kiểm soát quyền của ba nhóm tài nguyên:
+Within the **Security** chapter of module **DEVOPS_INFRASTRUCTURE_MANAGEMENT_CONFIGURATION_MANAGEMENT_ANSIBLE**, this lesson focuses on controlling permissions across three resource groups:
 
-1. **Tệp và thư mục trên control node:** repository, inventory, group_vars, host_vars, Vault ciphertext, SSH key, file tạm và artifact.
-2. **Tệp và thư mục trên managed node:** file cấu hình được tạo bởi **copy**, **template** hoặc **file**, các thư mục cha và dữ liệu backup.
-3. **Môi trường chạy tự động hóa:** tài khoản Ansible, **become**, quyền của CI runner hoặc Execution Environment, và cơ chế xác minh sau khi triển khai.
+1. **Files and directories on the control node:** repositories, inventories, `group_vars`, `host_vars`, Vault ciphertexts, SSH keys, temporary files, and artifacts.
+2. **Files and directories on managed nodes:** configuration files created by **copy**, **template**, or **file**, parent directories, and backup files.
+3. **Automation execution environments:** Ansible accounts, **become**, CI runner or Execution Environment permissions, and post-deployment verification mechanisms.
 
-Mục tiêu không phải đặt mọi tệp thành 0600, mà là áp dụng **nguyên tắc đặc quyền tối thiểu**: chỉ đúng người dùng, nhóm, dịch vụ hoặc tiến trình được phép đọc, ghi hoặc thực thi những gì cần thiết.
+The goal is not to set every file to 0600, but to apply the **principle of least privilege**: only the right users, groups, services, or processes may read, write, or execute what is needed.
 
-## 1. Hiểu bản chất quyền trên hệ thống POSIX
+## 1. Understanding POSIX Permissions
 
-Các ví dụ trong bài dùng Linux/POSIX. Nếu quản lý Windows, cần dùng cơ chế ACL của Windows và module phù hợp; không chuyển máy móc các mode POSIX sang NTFS.
+Examples in this lesson use Linux/POSIX. When managing Windows, use Windows ACL mechanisms and appropriate modules; never blindly translate POSIX modes onto NTFS.
 
-Một file hoặc thư mục thường có **owner**, **group** và ba lớp quyền:
+A file or directory typically has an **owner**, a **group**, and three permission classes:
 
-| Lớp | Ký hiệu | Ý nghĩa |
+| Class | Symbol | Meaning |
 | --- | --- | --- |
-| Owner | u | Người sở hữu |
-| Group | g | Thành viên của nhóm được gán |
-| Others | o | Các người dùng còn lại |
+| Owner | u | The owning user |
+| Group | g | Members of the assigned group |
+| Others | o | All remaining users |
 
-Ba quyền cơ bản là **r** (read), **w** (write) và **x** (execute/traverse). Với tệp, **r** cho phép đọc nội dung, **w** cho phép thay đổi nội dung, **x** cho phép thực thi (khi định dạng và cơ chế thực thi phù hợp). Với **thư mục**, ý nghĩa khác:
+The three basic permissions are **r** (read), **w** (write), and **x** (execute/traverse). For files, **r** permits reading contents, **w** permits modifying contents, and **x** permits execution (when the format and execution mechanism allow). For **directories**, the meanings differ:
 
-- **r**: đọc danh sách tên entry trong thư mục.
-- **w**: tạo, xóa hoặc đổi tên entry khi đồng thời có quyền đi vào thư mục và đáp ứng các kiểm soát khác.
-- **x**: đi xuyên (*traverse/search*) thư mục để truy cập entry đã biết tên.
+- **r**: list entry names inside the directory.
+- **w**: create, delete, or rename entries when combined with directory traversal rights and other controls.
+- **x**: pass through (*traverse/search*) the directory to access a known entry name.
 
-Một người có quyền đọc file nhưng không có quyền **x** trên thư mục cha có thể vẫn không mở được file. Ngược lại, quyền ghi vào **thư mục chứa** có thể cho phép thay thế hoặc xóa entry dù bản thân file không có quyền ghi, tùy sticky bit và các kiểm soát khác.
+Someone who has read access to a file but lacks **x** on a parent directory still cannot open the file. Conversely, write access on the **containing directory** can permit replacing or deleting an entry even when the file itself is not writable, depending on sticky bits and other controls.
 
-### Octal mode thường gặp
+### Common octal modes
 
-| Mode | Dạng ký hiệu | Cách dùng điển hình |
+| Mode | Symbolic Form | Typical Use |
 | --- | --- | --- |
-| **0700** | rwx------ | Thư mục cá nhân chứa khóa, artifact nhạy cảm |
-| **0750** | rwxr-x--- | Thư mục service do root quản lý, nhóm service cần traverse |
-| **0755** | rwxr-xr-x | Thư mục chứa dữ liệu công khai cần nhiều tài khoản đi vào |
-| **0600** | rw------- | Private key hoặc file bí mật chỉ owner đọc/ghi |
-| **0640** | rw-r----- | File cấu hình root sở hữu, nhóm dịch vụ cần đọc |
-| **0644** | rw-r--r-- | File không nhạy cảm và được phép mọi người đọc |
-| **0770** | rwxrwx--- | Thư mục nhóm cộng tác được phép cùng ghi, nếu thực sự cần |
+| **0700** | rwx------ | Private directory holding keys or sensitive artifacts |
+| **0750** | rwxr-x--- | Root-managed service directory that the service group needs to traverse |
+| **0755** | rwxr-xr-x | Directory with public data accessible by multiple accounts |
+| **0600** | rw------- | Private key or secret file readable/writable only by owner |
+| **0640** | rw-r----- | Root-owned config file that the service group needs to read |
+| **0644** | rw-r--r-- | Non-sensitive file permitted for all users to read |
+| **0770** | rwxrwx--- | Shared collaboration directory when group write access is truly required |
 
-**Nguyên tắc:** Chọn quyền dựa trên chức năng và dữ liệu. File cấu hình có password không nên vô tình đặt 0644; nhưng file non-secret có thể cần được service account hoặc automation khác đọc, nên 0600 do root sở hữu không phải lúc nào cũng phù hợp.
+**Rule:** Choose permissions based on function and data sensitivity. A config file containing a password must never accidentally be set to 0644; meanwhile, non-secret files may need to be read by service accounts or other automation, so root-owned 0600 is not always right either.
 
-### Phân biệt mode của file và thư mục
+### Distinguishing file and directory modes
 
-Cấu hình ví dụ:
+Example layout:
 
 ~~~text
 /etc/example-app/             root:example-app  0750
 /etc/example-app/app.conf     root:example-app  0640
 ~~~
 
-Với điều kiện tiến trình dịch vụ chạy dưới tài khoản thuộc group **example-app**, nó có thể traverse thư mục và đọc **app.conf**, nhưng không được ghi lại file. Root giữ quyền cập nhật file bằng Ansible khi triển khai. Nếu service thuộc group khác, mode 0640 có thể khiến ứng dụng **Permission denied** ngay sau khi deploy.
+Provided the service process runs under an account belonging to the **example-app** group, it can traverse the directory and read **app.conf**, yet cannot modify the file. Root retains permission to update the file via Ansible during deployment. If the service belongs to a different group, mode 0640 can trigger **Permission denied** immediately after deploy.
 
-**Không đặt quyền x (execute) cho file cấu hình thông thường chỉ để dịch vụ đọc được file.** Đọc file cần r; quyền x là ý nghĩa riêng.
+**Do not grant x (execute) on ordinary config files just so a service can read them.** Reading a file requires r; x carries a separate execution meaning.
 
-## 2. Phân loại dữ liệu trước khi chọn quyền
+## 2. Classifying Data Before Choosing Permissions
 
-Bảng dưới đây là **baseline minh họa**, phải điều chỉnh theo người dùng, filesystem, tổ chức và yêu cầu của ứng dụng:
+The table below is an **illustrative baseline** that must be adjusted for your users, filesystems, organization, and application requirements:
 
-| Tài nguyên | Nơi lưu | Quyền khởi điểm đề xuất | Lưu ý |
+| Resource | Where Stored | Suggested Starting Mode | Notes |
 | --- | --- | --- | --- |
-| Thư mục project private | Control node | 0750 hoặc 0700 | Tùy nhóm cộng tác và runner |
-| Inventory prod | Control node | 0640 hoặc 0600 | Chỉ nhóm vận hành được xem/sửa |
-| group_vars/host_vars | Control node | 0640 hoặc 0600 | Phân biệt non-secret và secret |
-| Vault ciphertext | Control node/repository | Quyền theo phân loại dữ liệu | Vault không thay thế phân quyền |
-| SSH private key | Control node/runner | 0600; thư mục .ssh 0700 | Không commit key vào Git |
-| ansible.cfg không chứa secret | Control node | Quyền phù hợp môi trường | Bảo vệ cả thư mục và nguồn cấu hình |
-| File app.conf chứa credential | Managed node | 0640 hoặc 0600 | Chọn owner/group theo tài khoản dịch vụ |
-| Thư mục /etc/example-app | Managed node | 0750 | Phải cho phép nhóm dịch vụ traverse |
-| File log/artifact chứa secrets | Control node hoặc managed node | Quyền hạn chế, mã hóa và retention | no_log không tự đặt quyền cho artifact |
+| Private project directory | Control node | 0750 or 0700 | Depends on collaboration group and runner |
+| Prod inventory | Control node | 0640 or 0600 | Only operations group may view/edit |
+| group_vars/host_vars | Control node | 0640 or 0600 | Distinguish non-secret from secret vars |
+| Vault ciphertext | Control node/repository | Mode per data classification | Vault does not replace access control |
+| SSH private key | Control node/runner | 0600; `.ssh` dir 0700 | Never commit keys to Git |
+| Non-secret ansible.cfg | Control node | Mode suited to environment | Protect both directory and config origin |
+| Credential-bearing app.conf | Managed node | 0640 or 0600 | Pick owner/group to match service account |
+| `/etc/example-app` directory | Managed node | 0750 | Must permit service group traversal |
+| Secret-bearing logs/artifacts | Control node or managed node | Restricted mode, encryption, retention | `no_log` does not set artifact permissions |
 
-**Không đồng nhất quyền đọc với quyền sửa.** Một thành viên đội vận hành có thể cần đọc inventory để review nhưng không được tự sửa host production; quyền sửa nên theo Git review và quyền filesystem tương ứng trên runner.
+**Do not equate read rights with write rights.** An operations team member may need to read inventory for review without being allowed to edit production hosts directly; write permissions should follow Git review rules and corresponding runner filesystem rights.
 
-### Mô hình đe dọa cần lưu ý
+### Threat model to keep in mind
 
-- **Lộ dữ liệu (confidentiality):** người ngoài nhóm đọc key, Vault password, rendered config hoặc inventory topology.
-- **Sửa trái phép (integrity):** người có quyền ghi project thay playbook, inventory, role hoặc **ansible.cfg** rồi chờ tài khoản CI quyền cao chạy.
-- **Gián đoạn (availability):** mode quá chặt khiến application không đọc được config, Ansible không thể tải file, hoặc backup không được tạo.
-- **Mở rộng quyền qua runner:** người sửa được source dùng bởi pipeline production có thể tác động lớn hơn quyền cá nhân nếu không có review/approval.
+- **Confidentiality breach:** unauthorized parties reading keys, Vault passwords, rendered configs, or inventory topology.
+- **Unauthorized modification (integrity):** someone with project write access altering playbooks, inventories, roles, or **ansible.cfg** and waiting for a privileged CI account to execute them.
+- **Availability disruption:** overly tight modes preventing applications from reading configs, Ansible from loading files, or backups from running.
+- **Privilege escalation via runner:** anyone able to edit source executed by a production pipeline can exert greater impact than their personal permissions allow if reviews/approvals are missing.
 
-Vì vậy, bảo vệ cấu hình hạ tầng là kết hợp **filesystem permissions + Git controls + Ansible privilege model + secret management + kiểm tra thực tế**.
+Therefore, protecting infrastructure configuration combines **filesystem permissions + Git controls + Ansible privilege model + secret management + live verification**.
 
-## 3. Phân biệt control node, runner và managed node
+## 3. Distinguishing Control Node, Runner, and Managed Node
 
-Ansible có các ranh giới thực thi quan trọng:
+Ansible operates across critical execution boundaries:
 
 ~~~mermaid
 flowchart LR
-    A[Git repository và inventory] --> B[Control node / CI runner / EE]
+    A[Git repository and inventory] --> B[Control node / CI runner / EE]
     B -->|SSH/WinRM/API| C[Managed node]
-    B -->|Template/copy| D[File trên managed node]
-    B -->|Logs/artifacts| E[Kho bằng chứng CI]
-    F[Vault/secret manager] -->|Cấp secret lúc chạy| B
+    B -->|Template/copy| D[Files on managed node]
+    B -->|Logs/artifacts| E[CI evidence store]
+    F[Vault/secret manager] -->|Supply secrets at runtime| B
 ~~~
 
-Một task như sau:
+Consider a task like:
 
 ~~~yaml
-- name: Tạo file cấu hình trên host được quản lý
+- name: Create config file on managed host
   ansible.builtin.template:
     src: app.conf.j2
     dest: /etc/example-app/app.conf
@@ -110,19 +110,19 @@ Một task như sau:
   become: true
 ~~~
 
-Module **template** lấy Jinja2 từ project trên control node, render dựa trên biến được cấp, rồi truyền nội dung tới **managed node**. **owner/group/mode** ở đây áp dụng cho file **đích trên managed node**; nó **không sửa quyền của file .j2 trong repository**.
+The **template** module reads Jinja2 from the project on the control node, renders it using supplied variables, and sends the result to the **managed node**. Here **owner/group/mode** apply to the **destination file on the managed node**; they **do not change permissions of the `.j2` file in the repository**.
 
-Nếu muốn kiểm tra hoặc tạo thư mục **trên control node**, cần một play chạy **hosts: localhost** hoặc dùng **delegate_to: localhost** trong task phù hợp. Không suy luận rằng file path **/etc/example-app** luôn chỉ cùng một filesystem khi chạy trong Execution Environment: nó là path thuộc đích mà module đang thao tác.
+To inspect or create a directory **on the control node**, you need a play targeting **hosts: localhost** or **delegate_to: localhost** on the relevant task. Do not assume a path like **/etc/example-app** always refers to the same filesystem when running inside an Execution Environment: it refers to the filesystem of whichever target the module operates on.
 
-### Vì sao cần thiết kế hai bộ quyền?
+### Why design two separate permission sets?
 
-Một template không chứa secrets trên Git có thể chỉ cần nhóm developer đọc, nhưng file đã render ra mật khẩu trên managed node phải được bảo vệ chặt hơn. Ngược lại, một inventory có thể không chứa password nhưng tiết lộ hệ thống sản xuất, địa chỉ nội bộ và nhóm máy quan trọng, nên vẫn cần giới hạn quyền đọc/sửa.
+A secret-free template in Git might be readable by developers, whereas the rendered file containing a password on the managed node must be locked down much tighter. Conversely, an inventory might hold no passwords yet still reveal production systems, internal IPs, and critical host groups, requiring read/write restrictions of its own.
 
-Khi chạy bằng **Ansible Execution Environment**, account trên host, user bên trong container, mount volume và file ownership trên mount đều ảnh hưởng khả năng truy cập; quyền trong container **không tự khắc phục** quyền thiếu trên host hoặc share filesystem.
+When running inside an **Ansible Execution Environment**, the host account, container UID, volume mounts, and mount ownership all affect accessibility; container permissions **do not override** missing permissions on the host or shared filesystems.
 
-## 4. Bảo vệ thư mục dự án và inventory trên control node
+## 4. Protecting Project Directories and Inventories on the Control Node
 
-Giả sử repository mẫu:
+Suppose we have a sample repository:
 
 ~~~text
 ansible-project/
@@ -145,7 +145,7 @@ ansible-project/
     └── audit-config-perms.yml
 ~~~
 
-**Ví dụ host inventory**:
+**Example host inventory**:
 
 ~~~yaml
 # inventories/prod/hosts.yml
@@ -159,7 +159,7 @@ all:
           ansible_user: deploy
 ~~~
 
-**Ví dụ biến không nhạy cảm**:
+**Example non-sensitive variables**:
 
 ~~~yaml
 # inventories/prod/group_vars/app/vars.yml
@@ -168,36 +168,36 @@ app_bind_port: 8443
 app_log_level: warn
 ~~~
 
-**vault.yml** chứa các biến mã hóa bằng Ansible Vault như **vault_app_db_password**. Bài học không cung cấp giá trị plaintext thực; trong môi trường production, phải tạo và mã hóa bằng **ansible-vault** hoặc cấp từ secret manager trước khi đưa vào repository.
+**vault.yml** holds Ansible Vault-encrypted variables such as **vault_app_db_password**. This lesson provides no real plaintext values; in production, create and encrypt with **ansible-vault** or supply from a secret manager before adding to the repository.
 
-IP **192.0.2.21** thuộc dải dành cho ví dụ, không đại diện cho host thật.
+The IP **192.0.2.21** belongs to a documentation range and does not represent a real host.
 
-### Kiểm tra quyền trước khi thay đổi
+### Inspecting permissions before making changes
 
-Trên control node Linux:
+On a Linux control node:
 
 ~~~bash
-# Xem quyền của thư mục project và inventory
+# Inspect project and inventory directory permissions
 ls -ld ansible-project
 ls -ld ansible-project/inventories
 ls -ld ansible-project/inventories/prod
 
-# Xem owner/group/mode của một file
+# Inspect owner/group/mode of a single file
 stat -c '%U:%G %a %n' \
   ansible-project/inventories/prod/hosts.yml
 
-# Xem quyền trên toàn bộ đường dẫn (gồm thư mục cha)
+# Inspect permissions along the entire path (including parent directories)
 namei -l ansible-project/inventories/prod/hosts.yml
 ~~~
 
-**namei -l** giúp chẩn đoán trường hợp file có quyền đọc nhưng một thư mục cha thiếu **x**. Nếu hệ điều hành không cài **namei**, dùng công cụ tương đương; không cài package một cách tùy tiện lên production chỉ để debug.
+**namei -l** diagnoses cases where a file has read permissions yet a parent directory lacks **x**. If your OS lacks **namei**, use an equivalent tool; never install packages casually onto production just to debug.
 
-### Áp dụng quyền vào một project đã được phân quyền
+### Applying permissions to an authorized project
 
-Giả sử tổ chức có nhóm hệ thống **ansible-ops**, account CI là thành viên của nhóm đó và repository nằm ở path riêng không phải shared/public directory:
+Suppose your organization has a system group **ansible-ops**, the CI account is a member of that group, and the repository resides in a private path rather than a shared/public directory:
 
 ~~~bash
-# Lệnh minh họa, thực hiện bởi chủ sở hữu hoặc admin được ủy quyền
+# Illustrative commands, executed by owner or authorized admin
 chgrp ansible-ops ansible-project
 chmod 0750 ansible-project
 
@@ -208,19 +208,19 @@ chgrp ansible-ops ansible-project/inventories/prod/hosts.yml
 chmod 0640 ansible-project/inventories/prod/hosts.yml
 ~~~
 
-Các lệnh trên **giả định group tồn tại và người chạy có quyền chgrp/chmod**. Chúng không cấp quyền đi xuyên **mọi thư mục cha**, nên phải kiểm tra toàn bộ đường dẫn. Với project có subdirectory đa dạng, áp dụng policy theo từng nhóm, **không chạy chmod -R 777** để sửa lỗi Permission denied.
+These commands **assume the group exists and the caller has chgrp/chmod privileges**. They do not grant traversal across **parent directories**, so inspect the whole path. For projects with varied subdirectories, apply policies per category and **never run chmod -R 777** to fix Permission denied errors.
 
-### Quyền file trong Git không giống quyền checkout
+### File permissions in Git differ from checkout permissions
 
-Git chủ yếu theo dõi **nội dung file và bit executable**, không lưu/khôi phục chính xác toàn bộ mode POSIX như 0640 hay 0600 cho mọi file. Một file inventory có quyền 0640 trong thư mục làm việc hôm nay vẫn có thể được checkout với quyền khác trên CI runner, tùy **umask** và hệ thống file.
+Git primarily tracks **file content and the executable bit**, rather than preserving full POSIX modes like 0640 or 0600 on every file. An inventory file with mode 0640 in your working tree today can still be checked out with broader permissions on a CI runner depending on **umask** and filesystem settings.
 
-Vì vậy, chính sách quyền của project trên runner phải được áp dụng bởi quy trình provisioning/checkout/umask và xác minh sau checkout. **Pull request approval** kiểm soát thay đổi nội dung, còn **filesystem permissions** kiểm soát truy cập cục bộ; cần cả hai.
+Therefore, project permissions on runners must be enforced through provisioning, checkout, `umask`, and post-checkout verification. **Pull request approvals** govern content changes, while **filesystem permissions** govern local access; both are necessary.
 
-## 5. Quản lý quyền thư mục: traverse, setgid, umask và ACL
+## 5. Managing Directory Permissions: Traversal, setgid, umask, and ACLs
 
-### Chọn quyền thư mục khác quyền file
+### Choosing directory modes separately from file modes
 
-Cấu trúc phổ biến cho một nhóm vận hành:
+Common layout for an operations group:
 
 ~~~text
 /home/automation/ansible-project/     automation:ansible-ops  0750
@@ -229,88 +229,88 @@ Cấu trúc phổ biến cho một nhóm vận hành:
 /home/automation/ansible-project/inventories/prod/hosts.yml  automation:ansible-ops  0640
 ~~~
 
-Nếu một tài khoản cần đọc inventory, nó phải có quyền traverse trên tất cả thư mục liên quan. Nếu team chỉ cần review thông qua Git server, **không nhất thiết** phải cấp quyền đọc trực tiếp trên filesystem production runner.
+If an account needs to read the inventory, it must have traversal permission on all ancestor directories. If a team only needs to review changes through the Git server, it **does not necessarily** need direct read permissions on the production runner's filesystem.
 
-### Umask đặt mặc định khi tạo file mới
+### Umask sets defaults when creating new files
 
-**umask** là tập bit bị loại khỏi mode mặc định khi process tạo file/thư mục. Ví dụ:
+**umask** defines bits masked out from default permissions when a process creates files or directories. For example:
 
 ~~~bash
 umask 027
 
-# Với các lệnh tạo file thông thường, quyền khởi điểm thường không mở
-# quyền cho others; quyền thực tế còn phụ thuộc chương trình và ACL.
+# For standard file creation commands, initial permissions typically withhold
+# rights from others; exact results still depend on the program and ACLs.
 umask
 ~~~
 
-Umask **027** thường dẫn tới các file thông thường ban đầu có mode tối đa **0640**, thư mục tối đa **0750** trong trường hợp mặc định quen thuộc; nhưng **ứng dụng có thể yêu cầu mode riêng** và default ACL có thể ảnh hưởng kết quả. Không dựa hoàn toàn vào umask để bảo vệ private key hay file chứa secrets.
+Umask **027** typically yields initial maximum modes of **0640** for regular files and **0750** for directories in standard cases; however, **applications can request explicit modes** and default ACLs can alter outcomes. Never rely solely on umask to protect private keys or secret files.
 
-Khi cần mức riêng tư cao hơn cho artifact cục bộ:
+When stricter privacy is needed for local artifacts:
 
 ~~~bash
 umask 077
 ~~~
 
-Tuy nhiên, umask 077 có thể khiến các thành viên nhóm hoặc runner khác không đọc được file cần chia sẻ. Hãy thiết kế policy theo từng quy trình, không áp dụng mù quáng toàn hệ thống.
+However, umask 077 can stop team members or other runners from reading files meant to be shared. Tailor policies per workflow rather than applying them blindly system-wide.
 
-### Thư mục cộng tác và setgid
+### Shared directories and setgid
 
-Trong thư mục dành riêng cho một nhóm được phép cùng ghi, **setgid trên directory** có thể khiến file/thư mục mới kế thừa group của thư mục cha:
+In a directory dedicated to a group authorized for shared writes, **setgid on the directory** makes newly created files and subdirectories inherit the parent directory's group:
 
 ~~~bash
-# Chỉ áp dụng cho thư mục cộng tác có phân quyền đã được phê duyệt
+# Apply only to shared directories with approved authorization
 chmod 2770 /srv/ansible-shared
 ~~~
 
-Mode **2770** gồm bit setgid và quyền **rwx** cho owner/group, không cấp quyền cho others. Nhưng mọi thành viên có quyền ghi ở đây có thể thay entry trong thư mục, nên **không dùng nó cho repository mà CI production thực thi nếu bất kỳ thành viên không được kiểm duyệt nào có thể ghi**.
+Mode **2770** combines the setgid bit with **rwx** for owner/group and no rights for others. Since any member with write access here can replace entries in the directory, **never use this for repositories executed by production CI if any unvetted member can write to it**.
 
-Với yêu cầu quyền tinh hơn, **POSIX ACL** có thể cấp quyền cho user/group cụ thể hoặc tạo default ACL cho file mới. Kiểm tra bằng **getfacl**, **setfacl** khi được phép, đồng thời hiểu ảnh hưởng của ACL mask và filesystem. ACL không thay thế việc kiểm soát chủ thể nào được phép sửa playbook.
+For finer-grained requirements, **POSIX ACLs** can grant access to specific users/groups or set default ACLs for new files. Inspect with **getfacl** and **setfacl** where authorized, keeping in mind ACL masks and filesystem behavior. ACLs do not replace controlling who may modify playbooks.
 
-### Tránh thay đổi quyền đệ quy một cách thiếu kiểm soát
+### Avoid uncontrolled recursive permission changes
 
-Lệnh như:
+A command like:
 
 ~~~bash
 chmod -R 777 ansible-project
 ~~~
 
-là một **anti-pattern**: cho phép mọi người đọc/ghi và có thể làm thay đổi nhiều file không liên quan. Ngay cả **chmod -R 750** cũng có thể đặt execute bit lên file dữ liệu không cần thực thi. Dùng chính sách riêng cho **directory** và **regular file**, áp dụng theo phạm vi rõ ràng và kiểm tra trước khi thay đổi.
+is an **anti-pattern**: it lets everyone read/write and alters unrelated files. Even **chmod -R 750** can accidentally set execute bits on data files that should not be executable. Apply distinct policies for **directories** and **regular files**, scope changes clearly, and verify before applying.
 
-## 6. Khai báo quyền file đích trong Ansible
+## 6. Declaring Destination File Permissions in Ansible
 
-Ansible cung cấp các module chính để quản lý quyền:
+Ansible provides primary modules for managing permissions:
 
-| Module | Công dụng | Thuộc tính liên quan |
+| Module | Purpose | Relevant Parameters |
 | --- | --- | --- |
-| **ansible.builtin.file** | Tạo thư mục, sửa owner/group/mode của file, link | **path, state, owner, group, mode, recurse** |
-| **ansible.builtin.copy** | Chép nội dung hoặc file từ nguồn vào đích | **src/content, dest, owner, group, mode** |
-| **ansible.builtin.template** | Render Jinja2 thành file đích | **src, dest, owner, group, mode, validate** |
-| **ansible.builtin.stat** | Đọc metadata của file đích | **path, follow, get_checksum** |
-| **ansible.builtin.assert** | Xác thực policy và làm job FAIL khi sai | **that, fail_msg** |
-| **ansible.posix.acl** | Quản lý POSIX ACL khi hệ thống hỗ trợ | **path, entity, etype, permissions** |
+| **ansible.builtin.file** | Create directories; update owner/group/mode of files and links | **path, state, owner, group, mode, recurse** |
+| **ansible.builtin.copy** | Copy content or files from source to destination | **src/content, dest, owner, group, mode** |
+| **ansible.builtin.template** | Render Jinja2 into destination file | **src, dest, owner, group, mode, validate** |
+| **ansible.builtin.stat** | Read destination file metadata | **path, follow, get_checksum** |
+| **ansible.builtin.assert** | Enforce policy and FAIL job on mismatch | **that, fail_msg** |
+| **ansible.posix.acl** | Manage POSIX ACLs on supported systems | **path, entity, etype, permissions** |
 
-Khi muốn module thực sự **đặt quyền ổn định**, nên khai báo **owner/group/mode rõ ràng**, thay vì dựa vào quyền file có sẵn hoặc default umask.
+To ensure modules **deterministically enforce permissions**, explicitly declare **owner/group/mode** rather than relying on existing file permissions or default umasks.
 
-### Vì sao phải quote mode trong YAML?
+### Why quote modes in YAML?
 
-Dùng:
+Use:
 
 ~~~yaml
 mode: '0640'
 ~~~
 
-Không nên dựa vào:
+Do not rely on:
 
 ~~~yaml
 mode: 0640
 ~~~
 
-YAML có các quy tắc phân tích số khác nhau giữa phiên bản/parser và ngữ cảnh. Mode dạng **chuỗi có dấu nháy** giúp Ansible hiểu octal theo ý muốn và tránh chuyển thành một số nguyên thập phân ngoài dự kiến. Với một số trường hợp, cú pháp octal như **0o640** có thể được dùng, nhưng cách biểu diễn chuỗi **'0640'** là rõ ràng, dễ review và nhất quán trong playbook.
+YAML parses unquoted numbers differently across parser versions and contexts. Providing mode as a **quoted string** ensures Ansible interprets it as octal as intended rather than converting it unexpectedly into a decimal integer. Octal syntax like **0o640** works in certain contexts, yet quoted **'0640'** is clear, review-friendly, and consistent across playbooks.
 
-### Phân biệt quyền trên file được copy và nguồn trên control node
+### Distinguishing copied target permissions from control node sources
 
 ~~~yaml
-- name: Chép file không chứa secret lên host
+- name: Copy non-secret file to host
   ansible.builtin.copy:
     src: files/app-banner.txt
     dest: /etc/example-app/banner.txt
@@ -320,19 +320,19 @@ YAML có các quy tắc phân tích số khác nhau giữa phiên bản/parser v
   become: true
 ~~~
 
-Mode ở đây áp dụng cho **/etc/example-app/banner.txt** trên managed node. File **files/app-banner.txt** trong repository vẫn có quyền theo filesystem của control node. Nếu file là private key hoặc config chứa secret, 0644 không phù hợp.
+Here mode applies to **/etc/example-app/banner.txt** on the managed node. The **files/app-banner.txt** file in the repository retains its control node filesystem permissions. If the file were a private key or secret-bearing config, 0644 would be inappropriate.
 
-## 7. Ví dụ thực hành: triển khai cấu hình chứa secret với quyền đúng
+## 7. Hands-On Example: Deploying Secret-Bearing Config with Proper Permissions
 
-Giả sử service Linux **example-app** chạy dưới tài khoản có primary/supplementary group **example-app**, và cấu hình được đọc từ **/etc/example-app/app.conf**. Nhóm vận hành muốn:
+Suppose the Linux service **example-app** runs under an account with primary/supplementary group **example-app**, reading config from **/etc/example-app/app.conf**. The operations team wants:
 
-- Chỉ root được chỉnh file.
-- Nhóm dịch vụ có quyền đọc file và traverse thư mục.
-- Người dùng ngoài nhóm không có quyền truy cập.
-- Mật khẩu database được lấy từ biến Vault, không hiển thị ra log/diff.
-- Playbook có thể chạy lại mà không vô tình đổi quyền.
+- Only root able to edit the file.
+- The service group able to read the file and traverse the directory.
+- Users outside the group denied access.
+- The database password sourced from Vault without appearing in logs or diffs.
+- Playbook re-runs to remain idempotent without altering permissions unexpectedly.
 
-### 7.1. File template
+### 7.1. Template file
 
 **roles/app_config/templates/app.conf.j2**:
 
@@ -343,9 +343,9 @@ log_level={{ app_log_level }}
 db_password={{ vault_app_db_password }}
 ~~~
 
-Template có tham chiếu đến secret, dù file source **.j2** không chứa giá trị thực. Sau render, file đích **có password plaintext** theo yêu cầu của ứng dụng; phải kiểm soát cả quyền file, quyền thư mục và bản sao lưu.
+The template references the secret, while the `.j2` source itself holds no real values. After rendering, the destination file **holds the plaintext password** as required by the application; file permissions, directory permissions, and backups must all be controlled.
 
-**Đầu vào có thể được mã hóa bằng Vault** trong group_vars/app/vault.yml. Lệnh tạo file mã hóa ví dụ:
+**Inputs can be encrypted with Vault** inside `group_vars/app/vault.yml`. Example command creating the encrypted file:
 
 ~~~bash
 ansible-vault create \
@@ -353,40 +353,40 @@ ansible-vault create \
   --vault-id prod@prompt
 ~~~
 
-Khi trình soạn thảo được mở, khai báo biến **vault_app_db_password** với giá trị thử phù hợp trong môi trường lab; dùng nguồn secret được quản lý trong production. Không thêm mật khẩu thực vào CLI argument hay source không mã hóa. Nếu dùng Git, bảo đảm file mới được mã hóa trước commit.
+When the editor opens, declare **vault_app_db_password** with an appropriate test value in lab environments; use a managed secret source in production. Never pass real passwords via CLI arguments or unencrypted source files. If using Git, confirm the new file is encrypted before committing.
 
-### 7.2. Playbook quản lý file và thư mục
+### 7.2. Playbook managing file and directory
 
-Tạo **playbooks/harden-app-config.yml**:
+Create **playbooks/harden-app-config.yml**:
 
 ~~~yaml
 ---
-- name: Triển khai cấu hình example-app với quyền được kiểm soát
+- name: Deploy example-app configuration with controlled permissions
   hosts: app
   become: true
   gather_facts: false
 
   tasks:
-    - name: Xác nhận các biến không nhạy cảm đã được nạp
+    - name: Verify non-sensitive variables are loaded
       ansible.builtin.assert:
         that:
           - app_bind_port is integer
           - app_bind_port >= 1
           - app_bind_port <= 65535
           - app_log_level in ['info', 'warn', 'error']
-        fail_msg: Biến cấu hình không hợp lệ.
+        fail_msg: Invalid configuration variables.
 
-    - name: Xác nhận biến bí mật có mặt
+    - name: Verify secret variable is present
       ansible.builtin.assert:
         that:
           - vault_app_db_password is defined
           - vault_app_db_password is string
           - vault_app_db_password | length > 0
         quiet: true
-        fail_msg: Chưa cấp credential hợp lệ.
+        fail_msg: Valid credential not provided.
       no_log: true
 
-    - name: Tạo thư mục cấu hình có quyền traverse cho nhóm dịch vụ
+    - name: Create configuration directory with traversal for service group
       ansible.builtin.file:
         path: /etc/example-app
         state: directory
@@ -394,7 +394,7 @@ Tạo **playbooks/harden-app-config.yml**:
         group: example-app
         mode: '0750'
 
-    - name: Render file cấu hình và giới hạn quyền đọc
+    - name: Render configuration file and restrict read access
       ansible.builtin.template:
         src: ../roles/app_config/templates/app.conf.j2
         dest: /etc/example-app/app.conf
@@ -404,14 +404,14 @@ Tạo **playbooks/harden-app-config.yml**:
       no_log: true
       diff: false
 
-    - name: Đọc metadata của file đích sau khi triển khai
+    - name: Read destination file metadata after deployment
       ansible.builtin.stat:
         path: /etc/example-app/app.conf
         follow: false
         get_checksum: false
       register: deployed_config
 
-    - name: Xác nhận quyền file đúng policy
+    - name: Verify file permissions comply with policy
       ansible.builtin.assert:
         that:
           - deployed_config.stat.exists
@@ -419,96 +419,96 @@ Tạo **playbooks/harden-app-config.yml**:
           - deployed_config.stat.pw_name == 'root'
           - deployed_config.stat.gr_name == 'example-app'
           - deployed_config.stat.mode == '0640'
-        fail_msg: File app.conf chưa đạt owner/group/mode yêu cầu.
+        fail_msg: app.conf lacks required owner/group/mode.
 
-    - name: Đọc metadata của thư mục chứa file
+    - name: Read parent directory metadata
       ansible.builtin.stat:
         path: /etc/example-app
         follow: false
       register: config_dir
 
-    - name: Xác nhận quyền thư mục đúng policy
+    - name: Verify directory permissions comply with policy
       ansible.builtin.assert:
         that:
           - config_dir.stat.isdir
           - config_dir.stat.pw_name == 'root'
           - config_dir.stat.gr_name == 'example-app'
           - config_dir.stat.mode == '0750'
-        fail_msg: Thư mục /etc/example-app chưa đạt quyền truy cập yêu cầu.
+        fail_msg: /etc/example-app lacks required access permissions.
 ~~~
 
-**Điều kiện sử dụng:** group **example-app** và account service tương ứng phải được tạo trước đó. Nếu group không tồn tại, task **file** có thể lỗi; không nên tự thay bằng group không phù hợp chỉ để playbook PASS.
+**Prerequisites:** the **example-app** group and corresponding service account must already exist. If the group is missing, the **file** task will fail; never substitute an inappropriate group just to make the playbook PASS.
 
-Trong project thật, nên đưa task/template vào role **app_config** thay vì dùng đường dẫn template tương đối như ví dụ. Cách đặt đường dẫn trong **playbooks/** ở đây giúp thấy rõ file được đọc từ project; khi chuyển sang role, **src: app.conf.j2** sẽ được phân giải theo thư mục **templates/** của role.
+In real projects, place tasks and templates inside the **app_config** role instead of using relative template paths as in this example. Keeping the path under **playbooks/** here makes clear where the file is read from; inside a role, **src: app.conf.j2** resolves from the role's **templates/** directory.
 
-**Lưu ý về bí mật:** **no_log: true** trên task render giúp che phần lớn kết quả task trong log Ansible, còn **diff: false** ngăn xuất diff của task đó. Chúng **không thay thế** bảo vệ file cuối cùng, temporary files, backup, log ứng dụng hoặc quyền của người có quyền root trên managed node.
+**Secret caveat:** **no_log: true** on the render task hides most task output from Ansible logs, and **diff: false** prevents printing that task's diff. They **do not replace** securing the final file, temporary files, backups, application logs, or limiting root users on managed nodes.
 
-### 7.3. Vì sao file và thư mục cần hai task riêng?
+### 7.3. Why do file and directory need two separate tasks?
 
-**ansible.builtin.file state: directory** tạo thư mục hoặc sửa metadata của thư mục. **ansible.builtin.template** tạo hoặc cập nhật file đích và đặt quyền theo chính sách. Nếu chỉ đặt **mode: '0640'** trên file mà thư mục cha là 0777 do lỗi trước đó, người dùng khác có thể có cơ hội thay thế hoặc thao tác với entry theo quyền directory.
+**ansible.builtin.file state: directory** creates the directory or corrects its metadata. **ansible.builtin.template** creates or updates the target file and sets its policy mode. If you only set **mode: '0640'** on the file while an earlier mistake left the parent directory at 0777, other users might still replace or manipulate entries via directory permissions.
 
-Ngược lại, nếu thư mục bị đặt **0700 root:root**, tiến trình example-app không có quyền traverse, dù file là **0640 root:example-app**. Vì vậy cả hai điều kiện đều cần kiểm tra.
+Conversely, if the directory was left at **0700 root:root**, the example-app process lacks traversal rights even if the file is **0640 root:example-app**. Both conditions must therefore be checked.
 
-### 7.4. Kiểm tra theo phạm vi nhỏ
+### 7.4. Small-scope verification
 
-Trên control node/runner đã chuẩn bị Ansible và quyền truy cập:
+On a control node/runner with Ansible and access configured:
 
 ~~~bash
-# 1. Xác nhận host đích
+# 1. Confirm target hosts
 ansible-playbook -i inventories/prod/hosts.yml \
   playbooks/harden-app-config.yml \
   --list-hosts --vault-id prod@prompt
 
-# 2. Kiểm tra cú pháp
+# 2. Validate syntax
 ansible-playbook -i inventories/prod/hosts.yml \
   playbooks/harden-app-config.yml \
   --syntax-check --vault-id prod@prompt
 
-# 3. Check mode có giới hạn; không coi đây là bằng chứng đã ghi file
+# 3. Limited check mode; do not treat as proof file was written
 ansible-playbook -i inventories/prod/hosts.yml \
   playbooks/harden-app-config.yml \
   --limit app-prod-01 \
   --check --vault-id prod@prompt
 
-# 4. Áp dụng thật khi được phê duyệt
+# 4. Apply for real once approved
 ansible-playbook -i inventories/prod/hosts.yml \
   playbooks/harden-app-config.yml \
   --limit app-prod-01 \
   --vault-id prod@prompt
 ~~~
 
-Tập lệnh giả định đã có host thật, SSH/become credential, group và cấu trúc project. IP trong inventory chỉ là ví dụ; **không chạy lên production nếu chưa có quyền và kế hoạch thay đổi**. Những task **stat/assert** chạy sau task tạo file có thể cần điều chỉnh trong **check mode**: khi file chưa tồn tại, check mode không tạo nó nhưng assert vẫn có thể FAIL. Đó là hạn chế mô phỏng, không phải bằng chứng module tạo file đã lỗi khi áp dụng thật.
+These commands assume real hosts, SSH/become credentials, groups, and project layout exist. Inventory IPs are illustrative only; **never run against production without authorization and a change plan**. The **stat/assert** tasks following file creation may need adjustment under **check mode**: when the file does not yet exist, check mode skips creating it, causing the assertion to FAIL. That is a simulation artifact, not proof that the file module fails during real execution.
 
-Với file chứa password, **không bật --diff một cách tổng quát** nếu chưa kiểm soát mọi task nhạy cảm. Khi cần so sánh trạng thái, chỉ log metadata quyền và kết quả PASS/FAIL, không log nội dung file.
+For files containing passwords, **never enable --diff globally** unless every sensitive task is protected. When comparing states, log only permission metadata and PASS/FAIL status—never file contents.
 
-## 8. Kiểm toán quyền bằng stat và assert mà không đổi cấu hình
+## 8. Auditing Permissions with `stat` and `assert` Without Modifying State
 
-Sau triển khai hoặc trong pipeline định kỳ, nên có **audit playbook chỉ đọc**. Khi cần kiểm tra drift, không nên sửa quyền trước rồi mới báo PASS; nếu task audit tự sửa, đội vận hành không biết host đã từng sai quyền.
+Post-deployment or in scheduled pipelines, maintain a **read-only audit playbook**. When checking for drift, never fix permissions right before reporting PASS; if the audit task auto-remediates, operations never learns that a host drifted out of compliance.
 
-Ví dụ **playbooks/audit-config-perms.yml**:
+Example **playbooks/audit-config-perms.yml**:
 
 ~~~yaml
 ---
-- name: Audit quyền của cấu hình example-app
+- name: Audit example-app configuration permissions
   hosts: app
   become: true
   gather_facts: false
 
   tasks:
-    - name: Đọc metadata thư mục
+    - name: Read directory metadata
       ansible.builtin.stat:
         path: /etc/example-app
         follow: false
       register: directory_state
 
-    - name: Đọc metadata tệp cấu hình
+    - name: Read config file metadata
       ansible.builtin.stat:
         path: /etc/example-app/app.conf
         follow: false
         get_checksum: false
       register: file_state
 
-    - name: So sánh metadata với baseline độc lập
+    - name: Compare metadata against baseline independently
       ansible.builtin.assert:
         that:
           - directory_state.stat.exists
@@ -521,11 +521,11 @@ Ví dụ **playbooks/audit-config-perms.yml**:
           - file_state.stat.mode == '0640'
           - file_state.stat.pw_name == 'root'
           - file_state.stat.gr_name == 'example-app'
-        fail_msg: Phát hiện drift owner/group/mode trên host.
-        success_msg: Quyền config đạt baseline.
+        fail_msg: Detected owner/group/mode drift on host.
+        success_msg: Config permissions match baseline.
 ~~~
 
-Lệnh chạy:
+Run command:
 
 ~~~bash
 ansible-playbook -i inventories/prod/hosts.yml \
@@ -533,14 +533,14 @@ ansible-playbook -i inventories/prod/hosts.yml \
   --limit app-prod-01
 ~~~
 
-Audit này chỉ đọc metadata, nhưng vẫn cần quyền truy cập để **stat** file đích. Nó phù hợp làm **gating check** của CI/CD; một host có quyền sai khiến job trả FAIL. **Không có nghĩa tất cả cơ chế truy cập đã được chứng minh an toàn**: POSIX ACL, symlinks, bind mounts, SELinux/AppArmor, quyền thư mục cha và tài khoản service đều có thể ảnh hưởng kết quả.
+This audit only reads metadata, yet still needs privileges to **stat** target files. It works well as a CI/CD **gating check**; any host with wrong permissions causes the job to FAIL. **It does not prove every access mechanism is secure**: POSIX ACLs, symlinks, bind mounts, SELinux/AppArmor, parent directory modes, and service accounts can all influence access.
 
-### Kiểm tra người dùng ứng dụng có thật sự đọc được file
+### Verifying the application user can actually read the file
 
-Đạt owner/group/mode không hoàn toàn chứng minh service account truy cập được, vì còn group membership, ACL và chính sách MAC (SELinux/AppArmor). Khi áp dụng trên lab, có thể bổ sung kiểm tra **không tiết lộ nội dung** bằng cách chạy một phép thử chỉ trả trạng thái:
+Matching owner/group/mode does not completely prove the service account can read the file, because group membership, ACLs, and MAC policies (SELinux/AppArmor) also apply. In a lab, you can add a check that **reveals no contents** by running a status-only test:
 
 ~~~yaml
-- name: Xác nhận tài khoản service có thể đọc config
+- name: Confirm service account can read config
   ansible.builtin.command:
     argv:
       - /usr/bin/test
@@ -551,96 +551,96 @@ Audit này chỉ đọc metadata, nhưng vẫn cần quyền truy cập để **
   changed_when: false
 ~~~
 
-Task giả định user **example-app** tồn tại và đường dẫn **/usr/bin/test** có trên host. **test -r** dùng quyền truy cập của tiến trình thực thi lệnh, nên có giá trị bổ sung cho phép thử thực tế, nhưng **không thay thế** test dịch vụ ứng dụng (vốn có thể hoạt động dưới sandbox, SELinux domain hoặc filesystem view khác).
+This task assumes the **example-app** user exists and **/usr/bin/test** is present on the host. **test -r** checks effective access of the executing process, adding useful evidence, yet **does not replace** real service testing (since the service may run under a sandbox, SELinux domain, or distinct filesystem view).
 
-Nếu account dịch vụ không được phép shell/login, cần thực hiện kiểm tra bằng cách phù hợp với mô hình security của host, không thay đổi chính sách đăng nhập chỉ để chạy phép thử.
+If the service account is denied shell/login access, run checks compatible with the host's security model—never relax login policies just to run a test.
 
-## 9. Quyền của inventory, ansible.cfg và mã Ansible
+## 9. Permissions on Inventories, `ansible.cfg`, and Ansible Code
 
-### Inventory không nhất thiết chứa password nhưng vẫn nhạy cảm
+### Inventories without passwords are still sensitive
 
-Inventory có thể tiết lộ:
+Inventories can reveal:
 
-- IP nội bộ, tên máy và phân nhóm production.
-- Thông tin kết nối, tên user dùng automation.
-- Mối quan hệ giữa app, database, bastion hoặc service.
-- Biến cấu hình có thể tiết lộ endpoint và chính sách.
+- Internal IPs, hostnames, and production groupings.
+- Connection details and automation usernames.
+- Relationships between apps, databases, bastions, or services.
+- Configuration variables exposing endpoints and policies.
 
-Hơn nữa, **quyền ghi inventory** có thể nguy hiểm hơn quyền đọc: một người thay **ansible_host** có thể hướng playbook đến địa chỉ sai; thay group membership hoặc host vars có thể làm nhiều máy nhận cấu hình không mong muốn. Do đó:
+Moreover, **write access to an inventory** can be even more dangerous than read access: changing **ansible_host** can redirect playbooks to the wrong host; altering group membership or host vars can apply unwanted configurations to many machines. Therefore:
 
-1. Chỉ cho nhóm được phê duyệt sửa inventory production.
-2. Review thay đổi inventory như thay đổi code.
-3. Dùng branch protection/CODEOWNERS và kiểm tra host scope trước deploy.
-4. Kiểm tra **--list-hosts**, giá trị hiệu lực và allowlist trong preflight.
-5. Trên runner, checkout phải thuộc chủ thể tin cậy, không world-writable.
+1. Allow only approved groups to modify production inventories.
+2. Review inventory changes like code changes.
+3. Enforce branch protection/CODEOWNERS and verify host scope before deploy.
+4. Check **--list-hosts**, effective variable values, and allowlists during preflight.
+5. On runners, checkouts must be owned by a trusted identity and never world-writable.
 
-### ansible.cfg cũng cần được kiểm soát tính toàn vẹn
+### `ansible.cfg` integrity must also be protected
 
-Một file **ansible.cfg** có thể ảnh hưởng đường dẫn inventory, collection paths, callback plugin, privilege escalation, remote temporary directory và nhiều hành vi thực thi. Người sửa được file này có thể thay cách Ansible kết nối và chạy code, ngay cả khi playbook chính không thay đổi.
+An **ansible.cfg** file controls inventory paths, collection paths, callback plugins, privilege escalation, remote temporary directories, and many runtime behaviors. Someone able to edit this file can change how Ansible connects and executes code even when the main playbook is untouched.
 
-Vì vậy, **ansible.cfg phải được review và không được cho tài khoản không tin cậy ghi**. Không coi một project world-writable là nơi an toàn để chạy job có credential production.
+Therefore, **ansible.cfg must be code-reviewed and never writable by untrusted accounts**. Never treat a world-writable project directory as a safe place to run jobs holding production credentials.
 
-Ansible có cơ chế tránh tự nạp **ansible.cfg** từ **thư mục làm việc hiện tại nếu thư mục đó world-writable** trong tình huống kiểm tra bảo mật của Ansible, nhưng **không dựa vào cơ chế này để thay thế phân quyền hợp lý**, đặc biệt nếu user chỉ định file cấu hình theo đường dẫn rõ ràng.
+Ansible skips auto-loading **ansible.cfg** from **the current working directory if that directory is world-writable** as a built-in safety check, yet **never rely on that check in place of proper permissions**, especially if a user specifies a config path explicitly.
 
-### Tính toàn vẹn của playbook, role và template
+### Integrity of playbooks, roles, and templates
 
-Bảo vệ repository không chỉ vì file có thể chứa secret. Nếu một người trái phép sửa:
+Protecting repositories is not only about guarding secrets. If an unauthorized party modifies:
 
-- **roles/.../tasks/main.yml**: có thể thêm task chạy với **become**.
-- **templates/app.conf.j2**: có thể thay endpoint, mở cổng hoặc ghi bí mật vào nơi khác.
-- **group_vars/host_vars**: có thể ghi đè biến quan trọng.
-- **ansible.cfg**: có thể thay plugin/connection behavior.
-- **requirements.yml**: có thể đổi collection/dependency được cài trong CI.
+- **roles/.../tasks/main.yml**: they can add tasks running with **become**.
+- **templates/app.conf.j2**: they can swap endpoints, open ports, or write secrets elsewhere.
+- **group_vars/host_vars**: they can override critical variables.
+- **ansible.cfg**: they can alter plugin/connection behavior.
+- **requirements.yml**: they can change collections/dependencies installed in CI.
 
-Các tệp này cần **code review**, nguồn dependency được pin và runner được bảo vệ. File mode 0644 không tự xấu nếu chỉ owner đáng tin có quyền ghi và others chỉ đọc; điều quan trọng hơn là **ai có quyền thay đổi nội dung được thực thi**.
+These files require **code review**, pinned dependency origins, and hardened runners. A file mode of 0644 is not inherently bad if only trusted owners can write and others can only read; what matters more is **who can modify the executed content**.
 
-## 10. Quản lý secrets, Vault, private key và temporary files
+## 10. Managing Secrets, Vault, Private Keys, and Temporary Files
 
-### Vault mã hóa nội dung, không cấp quyền filesystem
+### Vault encrypts contents; it does not enforce filesystem rights
 
-Với Ansible Vault:
+With Ansible Vault:
 
 ~~~bash
-# Chỉnh secret đã mã hóa mà không tạo file plaintext cố định bằng tay
+# Edit encrypted secrets without manually leaving plaintext files around
 ansible-vault edit \
   inventories/prod/group_vars/app/vault.yml \
   --vault-id prod@prompt
 ~~~
 
-Vault giúp bảo vệ nội dung bí mật khi lưu trữ. Tuy nhiên:
+Vault protects secret contents at rest. However:
 
-- Người có khóa Vault và quyền đọc ciphertext có thể giải mã dữ liệu.
-- Người có quyền sửa ciphertext/playbook có thể ảnh hưởng cách secret được sử dụng.
-- Secret được giải mã trong bộ nhớ khi chạy; có thể được render ra file hoặc trả về từ module.
-- Các file tạm của editor, artifact backup, log và stdout phải được quản lý riêng.
+- Anyone holding the Vault key and read access to the ciphertext can decrypt the data.
+- Anyone able to modify the ciphertext/playbook can influence how secrets are used.
+- Secrets are decrypted in memory at runtime and can be rendered to files or returned by modules.
+- Editor temp files, artifact backups, logs, and stdout must be managed separately.
 
-**Không lưu mật khẩu Vault trong thư mục project với mode 0644**, không commit tệp password vào Git và không đưa password vào command-line argument. Với CI, cấp khóa từ secret store/credential manager ở runtime và giới hạn quyền đọc của process.
+**Never save a Vault password inside the project directory with mode 0644**, never commit password files to Git, and never pass passwords as CLI arguments. In CI, supply keys from a secret store/credential manager at runtime and restrict process read rights.
 
-### SSH private key
+### SSH private keys
 
-Private key nên nằm ở nơi được kiểm soát, với quyền thường như:
+Private keys should reside in controlled locations with standard modes such as:
 
 ~~~bash
 chmod 0700 "$HOME/.ssh"
 chmod 0600 "$HOME/.ssh/ansible_deploy"
 ~~~
 
-Đây là ví dụ kiểm soát quyền trên control node Linux. Cần bảo đảm **owner** phù hợp và tất cả thư mục cha cho phép truy cập đúng cách. Trên CI runner dạng ephemeral, nên cấp private key tạm trong phạm vi job được ủy quyền, hạn chế persistence và xóa sau job theo khả năng của nền tảng. Một SSH key có mode 0600 vẫn có thể bị lộ nếu tài khoản chạy job bị chiếm quyền hoặc key bị in vào log.
+This illustrates permission control on a Linux control node. Ensure proper **ownership** and verify all parent directories grant intended traversal. On ephemeral CI runners, issue short-lived private keys scoped to authorized jobs, minimize persistence, and remove them post-job as supported by the platform. An SSH key with mode 0600 can still leak if the job account is compromised or the key is logged.
 
-### Temporary files, become và file backups
+### Temporary files, `become`, and file backups
 
-Một số task cần tạo file tạm hoặc truyền module qua đường kết nối. Khi có tổ hợp **remote_user** và **become_user** đều là tài khoản không đặc quyền, Ansible có thể cần các cơ chế đặc biệt để user thực thi module đọc được dữ liệu tạm. Cần kiểm tra phiên bản Ansible, cơ chế **pipelining**, ACL và cách Ansible quản lý remote temp.
+Certain tasks create temp files or transfer modules over connections. When both **remote_user** and **become_user** are unprivileged accounts, Ansible may require special handling so the module-executing user can read temporary files. Check your Ansible version, **pipelining**, ACLs, and how Ansible manages remote temp paths.
 
-**Không bật các tùy chọn cho phép world-readable temporary files chỉ để né Permission denied**. Nếu buộc phải dùng, cần đánh giá rủi ro và giới hạn dữ liệu nhạy cảm; tốt hơn là sửa phương án privilege escalation, ACL hoặc runner theo chính sách.
+**Never enable options allowing world-readable temporary files merely to bypass Permission denied.** If unavoidable, evaluate the risk and limit sensitive data; it is far better to fix privilege escalation, ACLs, or runner setup per policy.
 
-Các module **template/copy** có thể hỗ trợ tạo backup khi được yêu cầu. Nếu backup chứa credential trước đó, bản backup cũng cần owner/group/mode, retention và chính sách xóa/mã hóa phù hợp. Bật **backup: true** không tự bảo đảm bản sao được bảo vệ theo policy của file mới.
+**template/copy** modules support creating backups when requested. If a backup contains earlier credentials, that backup also requires proper owner/group/mode, retention, and deletion/encryption policies. Setting **backup: true** does not automatically protect copies under the new file's policy.
 
-### no_log và diff
+### `no_log` and `diff`
 
-Ví dụ:
+Example:
 
 ~~~yaml
-- name: Áp dụng một file chứa secret
+- name: Apply a secret-bearing file
   ansible.builtin.template:
     src: app.conf.j2
     dest: /etc/example-app/app.conf
@@ -652,24 +652,24 @@ Ví dụ:
   become: true
 ~~~
 
-**no_log** giúp hạn chế Ansible hiển thị dữ liệu nhạy cảm của task; **diff: false** tránh phát tán nội dung file khi job dùng diff mode. Chúng không xóa nội dung đã được ứng dụng log, không thay file permissions và không bảo vệ mọi plugin/callback tùy chỉnh nếu plugin đó xử lý dữ liệu sai.
+**no_log** restricts Ansible from showing sensitive task output; **diff: false** stops file contents from leaking in diff mode. They do not purge data logged by applications, replace file permissions, or protect against flawed custom plugins/callbacks mishandling data.
 
-## 11. Symlink, ACL, mount và SELinux: vượt ra ngoài mode cơ bản
+## 11. Symlinks, ACLs, Mounts, and SELinux: Beyond Basic Modes
 
-Một file đích có đúng **mode: '0640'** chưa đủ để kết luận an toàn trong mọi tình huống.
+Having **mode: '0640'** on a destination file is not enough to declare safety in every case.
 
-### Symlink và đường dẫn đích
+### Symlinks and target paths
 
-Nếu **/etc/example-app/app.conf** là symlink trỏ đến nơi khác, việc đọc metadata của link hay nội dung đích tùy **follow** và module. Vì vậy, khi file cấu hình bắt buộc là file thông thường, audit nên dùng:
+If **/etc/example-app/app.conf** is a symlink pointing elsewhere, whether `stat` reads link metadata or target contents depends on **follow** and the module. Therefore, when a config file must be a regular file, audits should use:
 
 ~~~yaml
-- name: Kiểm tra file không phải symlink
+- name: Verify file is not a symlink
   ansible.builtin.stat:
     path: /etc/example-app/app.conf
     follow: false
   register: config_link_check
 
-- name: File phải là file thường
+- name: File must be a regular file
   ansible.builtin.assert:
     that:
       - config_link_check.stat.exists
@@ -677,147 +677,147 @@ Nếu **/etc/example-app/app.conf** là symlink trỏ đến nơi khác, việc 
       - not (config_link_check.stat.islnk | default(false))
 ~~~
 
-Kết quả **stat.isreg** không chỉ chứng minh file tồn tại mà còn giúp phát hiện symlink/đích sai loại khi dùng **follow: false**. Tuy nhiên, còn có thể có symlink trên **thư mục cha**; các path quan trọng cần kiểm soát quyền sở hữu và khả năng ghi của toàn bộ chain.
+Checking **stat.isreg** with **follow: false** both confirms existence and catches symlinks or wrong file types. However, symlinks could still exist on **parent directories**; critical paths require controlling ownership and write permissions along the entire chain.
 
-### POSIX ACL
+### POSIX ACLs
 
-ACL cho phép cấp quyền ngoài ba lớp owner/group/others. Một file có mode 0640 vẫn có thể có ACL phức tạp khiến một user cụ thể đọc được hoặc không đọc được theo ACL mask. Để kiểm tra tại máy:
+ACLs can grant rights beyond owner/group/others. A file showing mode 0640 may still carry complex ACLs allowing or denying specific users according to the ACL mask. To inspect locally:
 
 ~~~bash
 getfacl /etc/example-app/app.conf
 getfacl /etc/example-app
 ~~~
 
-Ansible có collection **ansible.posix** với module ACL trên hệ hỗ trợ. Khi dùng, cần bảo đảm collection và công cụ hệ thống cần thiết có trong môi trường thực thi; không tự áp dụng ACL cho toàn bộ hệ thống nếu chưa xác định tác động.
+Ansible includes the **ansible.posix** collection with ACL modules for supported systems. When using them, ensure the collection and required OS tools exist in the execution environment; never apply ACLs broadly without understanding side effects.
 
-### SELinux và AppArmor
+### SELinux and AppArmor
 
-Trên host bật **SELinux** hoặc **AppArmor**, quyền POSIX có thể cho phép đọc nhưng chính sách MAC vẫn từ chối. Một file được tạo sai **SELinux context** cũng có thể khiến service lỗi sau deploy. Ansible **file/template/copy** hỗ trợ các lựa chọn SELinux liên quan trên hệ tương thích, nhưng cần căn cứ policy của OS và ứng dụng thực tế, không đặt context tùy tiện.
+On hosts running **SELinux** or **AppArmor**, POSIX modes may permit access while MAC policies still deny it. A file created with the wrong **SELinux context** can also break a service after deployment. Ansible **file/template/copy** modules support SELinux context parameters on compatible systems, but follow your OS and application policy rather than guessing contexts.
 
-Tương tự, **NFS, CIFS, bind mount, container volumes** và hệ thống file đặc thù có thể có cách ánh xạ owner/UID/GID, ACL hoặc mode khác so với filesystem Linux thông thường. Trên host có container, cần xem cả UID/GID mapping giữa host và container.
+Likewise, **NFS, CIFS, bind mounts, container volumes**, and specialized filesystems can map owner/UID/GID, ACLs, or modes differently from standard Linux filesystems. On container hosts, also inspect UID/GID mapping between host and container.
 
-## 12. Kiểm soát quyền trong CI/CD và Automation Controller
+## 12. Controlling Permissions in CI/CD and Automation Controller
 
-Một playbook chạy từ laptop có thể dùng file quyền riêng của developer, nhưng job CI/CD có thể dùng:
+A playbook run from a laptop relies on the developer's local file modes, whereas CI/CD jobs may use:
 
-- **Ephemeral runner:** checkout project vào thư mục tạm, nhận credentials ngắn hạn.
-- **Self-hosted runner:** có dữ liệu tích lũy giữa nhiều job, cần tách quyền và dọn workspace.
-- **Execution Environment:** container có UID/GID và mount path khác host.
-- **AWX/Automation Controller:** Project, Inventory, Credential, Execution Environment và Job Template có RBAC riêng.
+- **Ephemeral runners:** check out the project into a temporary workspace and receive short-lived credentials.
+- **Self-hosted runners:** accumulate data across jobs, requiring permission isolation and workspace cleanup.
+- **Execution Environments:** containers whose UID/GID and mount paths differ from the host.
+- **AWX/Automation Controller:** separate RBAC on Projects, Inventories, Credentials, Execution Environments, and Job Templates.
 
-### Nguyên tắc ranh giới tin cậy
+### Trust boundary principles
 
-1. **PR job từ mã chưa được tin cậy**: lint, syntax, test bằng dữ liệu giả; không có quyền đọc Vault password/SSH private key production.
-2. **Deploy job sau review/approval**: dùng revision đã được duyệt, runner tin cậy và credential đúng môi trường.
-3. **Inventory/host limit**: cố định hoặc kiểm tra allowlist trước khi apply, tránh cho workflow dùng extra vars tùy ý ghi đè chính sách.
-4. **Workspace**: không dùng một thư mục có thể bị job thấp quyền sửa để chạy job production quyền cao tiếp theo.
-5. **Artifacts/logs**: giới hạn quyền đọc và thời gian lưu, không thu thập full hostvars hoặc file đã render chứa mật khẩu.
-6. **Runtime secrets**: cấp bởi secret store, AWX credential hoặc Vault password source theo job, không build vào image EE.
+1. **PR jobs on untrusted code:** run lint, syntax checks, and synthetic tests; grant zero access to production Vault passwords or SSH private keys.
+2. **Post-review/approval deploy jobs:** use approved revisions, trusted runners, and environment-specific credentials.
+3. **Inventory/host limits:** fix or allowlist targets before applying, preventing workflows from letting arbitrary extra vars override scoping.
+4. **Workspaces:** never share a workspace modifiable by low-privilege jobs with subsequent high-privilege production jobs.
+5. **Artifacts/logs:** restrict read access and retention; never capture full `hostvars` or rendered password-bearing files.
+6. **Runtime secrets:** inject per job via secret stores, AWX credentials, or Vault password sources—never bake them into EE images.
 
-Trong AWX/Controller, quyền **được launch Job Template** không nên đồng nghĩa quyền sửa inventory, project, credentials hoặc approve production. Nếu một người có thể chạy trực tiếp JT production để bỏ qua workflow approval, filesystem permissions của project alone không thể bảo vệ quy trình.
+In AWX/Controller, permission to **launch a Job Template** must not imply permission to edit inventories, projects, credentials, or approve production releases. If someone can run a production JT directly to bypass workflow approvals, project filesystem permissions alone cannot protect the pipeline.
 
-### Preflight trước khi dùng credential production
+### Preflight before using production credentials
 
-Một pipeline thực tế nên xác nhận:
+A production pipeline should verify:
 
-| Kiểm tra | Điều kiện cần |
+| Check | Required Condition |
 | --- | --- |
-| Repository revision | Git SHA đã review, working tree phù hợp policy |
-| Project filesystem | Không world-writable; files/dirs đúng owner/group |
-| Inventory | Đúng môi trường, host list và vars được phê duyệt |
-| SSH/Vault credentials | Chỉ job được phép mới có quyền đọc |
-| Execution Environment | Image/collection đúng bản đã kiểm thử |
-| Remote config policy | Owner/group/mode của từng path quan trọng |
-| Health hậu triển khai | Dịch vụ có thể đọc config và chạy đúng |
-| Audit | Không lộ secrets, có bằng chứng PASS/FAIL |
+| Repository revision | Reviewed Git SHA, clean working tree matching policy |
+| Project filesystem | Not world-writable; files/dirs match owner/group |
+| Inventory | Correct environment, approved host list and vars |
+| SSH/Vault credentials | Readable only by authorized jobs |
+| Execution Environment | Tested and pinned image/collection versions |
+| Remote config policy | Owner/group/mode on every critical path |
+| Post-deploy health | Service can read config and operates normally |
+| Audit | No leaked secrets; PASS/FAIL evidence retained |
 
-**Không coi chmod thành công là deploy thành công.** Một service không đọc được file hoặc phản hồi HTTP lỗi vẫn phải được phát hiện qua hậu kiểm.
+**Never equate chmod success with deployment success.** A service unable to read a file or returning HTTP errors must still be caught by post-checks.
 
-## 13. Sai lầm thường gặp và cách xử lý
+## 13. Common Mistakes and Fixes
 
-| Hiện tượng | Nguyên nhân thường gặp | Hướng xử lý |
+| Symptom | Common Cause | Resolution |
 | --- | --- | --- |
-| Ansible báo Permission denied khi đọc inventory | User chạy job thiếu quyền trên file hoặc thư mục cha | Xem **namei -l**, owner/group, ACL và user runner |
-| File cấu hình có mode 0644 dù chứa password | Module không đặt mode rõ hoặc dùng default không phù hợp | Chỉ định **mode: '0640'** hoặc 0600 phù hợp |
-| Service không đọc được app.conf dù file là 0640 | Service account không thuộc group, thiếu traverse hoặc MAC policy | Kiểm tra group membership, thư mục cha, SELinux/AppArmor |
-| Chạy chmod -R 777 để sửa lỗi | Mở quyền quá rộng, tạo rủi ro sửa/tải code trái phép | Quản lý từng loại path, owner/group và ACL |
-| File YAML dùng mode không quote | Parser có thể hiểu sai số và Ansible đặt quyền ngoài ý muốn | Dùng **mode: '0640'** |
-| Git checkout không giữ mode 0640 | Git không lưu toàn bộ quyền POSIX | Đặt umask/provision quyền trên runner và audit lại |
-| Vault file mã hóa nhưng backup plaintext lộ | Secret được giải mã/render ra file khác | Bảo vệ file đích, backup, logs và artifact |
-| CI fail vì không mở được SSH key | Key owner/mode không khớp runner user | Cấp key theo job và kiểm tra user, mode 0600 |
-| File có quyền hợp lý nhưng vẫn bị deny | ACL mask, SELinux/AppArmor hoặc mount policy | Kiểm tra getfacl, security context và mount |
-| File đích hóa ra là symlink | Path bị thay thế hoặc template xử lý link không như mong muốn | Audit **follow: false**, bảo vệ thư mục cha |
-| Audit PASS dù task trước đã tự sửa drift | Không tách audit với remediation | Chạy playbook audit read-only trước apply |
-| Tài khoản ngoài nhóm sửa được inventory | Project/parent dir có quyền ghi quá rộng | Giảm quyền ghi, branch protection, review |
-| Chỉ có Vault nhưng private key vẫn lộ | Vault không mã hóa key cấp riêng | Secret manager, 0600, runner tách biệt |
-| Ansible no_log nhưng secret vẫn trong log ứng dụng | no_log chỉ hạn chế logging của Ansible task | Phân loại output ở mọi lớp, bảo vệ log |
-| Chạy **--check** PASS nhưng apply thật lỗi | Check mode không mô phỏng hết hoặc path chưa tồn tại | Staging/canary thật, hậu kiểm và rollback |
+| Ansible reports Permission denied reading inventory | Job user lacks rights on file or parent dir | Inspect **namei -l**, owner/group, ACLs, and runner user |
+| Config file gets mode 0644 despite holding passwords | Module lacks explicit mode or inherits defaults | Specify **mode: '0640'** or 0600 explicitly |
+| Service cannot read app.conf even at mode 0640 | Service account not in group, missing dir traversal, or MAC denial | Check group membership, parent dir mode, SELinux/AppArmor |
+| Running chmod -R 777 to fix errors | Opens wide access, risking tampering/code injection | Manage per path type, owner/group, and ACLs |
+| Unquoted mode in YAML | Parser misinterprets octal; Ansible sets wrong bits | Always quote: **mode: '0640'** |
+| Git checkout loses mode 0640 | Git does not store full POSIX permissions | Set runner umask/provisioning permissions and re-audit |
+| Vault file encrypted, yet plaintext backups leak | Secret decrypted/rendered into other files | Secure target files, backups, logs, and artifacts |
+| CI fails unable to open SSH key | Key owner/mode mismatches runner user | Provision keys per job; verify user and mode 0600 |
+| File mode looks right yet access still denied | ACL mask, SELinux/AppArmor, or mount policy | Check `getfacl`, security contexts, and mount flags |
+| Destination turns out to be a symlink | Path replaced or template followed link unexpectedly | Audit with **follow: false**; protect parent directories |
+| Audit PASSes because earlier task auto-fixed drift | Audit and remediation mixed together | Run read-only audit playbook before applying changes |
+| Accounts outside team can edit inventory | Project/parent dir writable too broadly | Tighten write rights, enforce branch protection and reviews |
+| Vault used yet private keys still leak | Vault did not protect separately provisioned keys | Use secret manager, 0600, isolated runners |
+| Ansible uses no_log yet secret appears in app logs | `no_log` only limits Ansible task logging | Classify output at every tier and secure log sinks |
+| **--check** PASSes yet real apply fails | Check mode cannot simulate everything or path absent yet | Real staging/canary test, post-checks, and rollback |
 
-## 14. Quy trình áp dụng và kiểm chứng trước triển khai hàng loạt
+## 14. Rollout and Verification Workflow Before Fleet Deployment
 
-Một quy trình thực tế có thể theo các cổng:
+A practical workflow can follow gated stages:
 
 ~~~mermaid
 flowchart TD
-    A[Review thay đổi quyền và inventory] --> B[Kiểm tra project/runner ACL và Vault]
-    B --> C[Xem host đích, cú pháp và biến hiệu lực]
-    C --> D[Audit quyền hiện có - read only]
-    D --> E{Drift có được hiểu và phê duyệt?}
-    E -- Không --> F[Dừng, điều tra]
-    E -- Có --> G[Check mode trên canary]
-    G --> H[Apply owner/group/mode có giới hạn]
-    H --> I[Audit lại và test service đọc config]
+    A[Review permission and inventory changes] --> B[Verify project/runner ACLs and Vault]
+    B --> C[Check target hosts, syntax, and effective vars]
+    C --> D[Audit existing permissions - read only]
+    D --> E{Drift understood and approved?}
+    E -- No --> F[Halt and investigate]
+    E -- Yes --> G[Check mode on canary]
+    G --> H[Apply scoped owner/group/mode]
+    H --> I[Re-audit and test service reading config]
     I --> J{PASS?}
-    J -- Không --> K[Khoanh vùng, rollback có kiểm soát]
-    J -- Có --> L[Mở rộng theo batch]
-    L --> M[Hậu kiểm và lưu bằng chứng đã lọc secrets]
+    J -- No --> K[Contain and controlled rollback]
+    J -- Yes --> L[Expand in batches]
+    L --> M[Post-check and save secret-free evidence]
 ~~~
 
-Các bước thao tác cần nhớ:
+Operational steps to remember:
 
-- **Phạm vi:** chọn inventory, **--list-hosts**, **--limit**, xác nhận nhóm canary.
-- **Preflight:** kiểm tra các giá trị biến và đường dẫn trước khi dùng quyền **become**.
-- **Audit read-only:** phát hiện quyền cũ đang lệch baseline trước khi sửa.
-- **Preview:** dùng **--check** và có thể **--diff** cho task không nhạy cảm; không giả định check mode xử lý mọi tình huống.
-- **Apply:** khai báo owner/group/mode rõ ràng, không dùng chmod đệ quy không kiểm soát.
-- **Post-check:** dùng **stat/assert**, test quyền đọc dưới service user, kiểm tra service/health.
-- **Bằng chứng:** lưu host, mode, owner, group, revision cấu hình, kết quả PASS/FAIL và thời điểm; **không log plaintext secret**.
-- **Rollback:** biết cấu hình và owner/group/mode trước đó, bản backup an toàn và cách phục hồi service nếu thay quyền gây gián đoạn.
+- **Scope:** select inventory, **--list-hosts**, **--limit**, confirm canary group.
+- **Preflight:** validate variables and paths before escalating with **become**.
+- **Read-only audit:** detect pre-existing drift from baseline before making edits.
+- **Preview:** run **--check** (and **--diff** only for non-sensitive tasks); do not assume check mode handles all cases.
+- **Apply:** declare owner/group/mode explicitly; never run uncontrolled recursive chmod.
+- **Post-check:** run **stat/assert**, test read access as the service user, verify service/health.
+- **Evidence:** retain host, mode, owner, group, config revision, PASS/FAIL result, and timestamp; **never log plaintext secrets**.
+- **Rollback:** know prior config and owner/group/mode, keep secure backups, and know how to restore the service if permission changes cause disruption.
 
-Khi đổi quyền các file quan trọng như SSH config, sudoers, firewall, private keys hoặc config database, cần kế hoạch truy cập khẩn cấp và canary. Thay quyền sai có thể tự khóa đường điều khiển Ansible.
+When changing permissions on critical files like SSH configs, sudoers, firewalls, private keys, or database configs, prepare emergency access and a canary first. Wrong permissions can lock out Ansible's own control path.
 
-## 15. Bài tập thực hành
+## 15. Practice Exercises
 
-**Bài 1 — Giải thích mode.** Phân tích sự khác nhau giữa 0640, 0600, 0750 và 0700. Vì sao file app.conf thường không cần execute bit, còn thư mục /etc/example-app cần traverse bit?
+**Exercise 1 — Explaining modes.** Contrast 0640, 0600, 0750, and 0700. Why does `app.conf` usually not need the execute bit while `/etc/example-app` needs the traverse bit?
 
-**Bài 2 — Permission denied trên thư mục cha.** File **/srv/project/inventories/prod/hosts.yml** có mode 0640 và group ansible-ops, runner là thành viên nhóm đó, nhưng Ansible không đọc được. Xác định các bước dùng **namei -l**, **stat** và **getfacl** để tìm nguyên nhân.
+**Exercise 2 — Permission denied on parent directory.** File **/srv/project/inventories/prod/hosts.yml** has mode 0640 and group `ansible-ops`, and the runner belongs to that group, yet Ansible cannot read it. Outline steps using **namei -l**, **stat**, and **getfacl** to find the cause.
 
-**Bài 3 — Bảo vệ rendered secret.** Một template sử dụng **vault_app_db_password**. Hãy viết task **template** tạo file root:example-app mode 0640, đặt no_log và diff false; mô tả lý do phải kiểm tra cả thư mục cha.
+**Exercise 3 — Protecting rendered secrets.** A template consumes **vault_app_db_password**. Write a **template** task creating a file owned by `root:example-app` with mode 0640, `no_log`, and `diff: false`; explain why the parent directory must also be checked.
 
-**Bài 4 — Audit không sửa.** Viết playbook chỉ dùng **stat** và **assert** để làm FAIL nếu file app.conf có owner/group/mode khác policy, kể cả khi Ansible vẫn có thể đọc file. Tại sao không dùng task file sửa mode ngay trước assert trong job audit?
+**Exercise 4 — Read-only audit.** Write a playbook using only **stat** and **assert** that FAILS if `app.conf` has owner/group/mode differing from policy, even if Ansible itself can still read the file. Why must you not put a `file` task fixing the mode right before `assert` in an audit job?
 
-**Bài 5 — Git và CI.** Một developer đặt inventory mode 0600 trên laptop, nhưng CI checkout vẫn tạo file có quyền rộng hơn. Giải thích lý do và đề xuất quyền project/umask/runner cùng quy tắc branch protection.
+**Exercise 5 — Git and CI.** A developer sets inventory mode 0600 on a laptop, yet CI checkouts still yield broader permissions. Explain why and recommend project/umask/runner permissions plus branch protection rules.
 
-**Bài 6 — Quyền ghi project.** Tài khoản A không được sudo lên production, nhưng có thể sửa **ansible.cfg** và playbook mà CI production sẽ chạy với quyền cao. Phân tích cơ chế leo thang quyền gián tiếp và cách giảm rủi ro bằng review, RBAC và quyền ghi.
+**Exercise 6 — Project write access.** Account A cannot sudo on production, yet can edit **ansible.cfg** and playbooks that production CI runs with high privileges. Analyze this indirect privilege escalation vector and how to mitigate it via code review, RBAC, and write restrictions.
 
-**Bài 7 — Symlink và MAC.** **stat.mode** cho file được báo đúng, nhưng service không đọc được; hoặc đường dẫn config là symlink. Hãy nêu cách kiểm tra follow=false, group membership, ACL, SELinux/AppArmor và thư mục cha.
+**Exercise 7 — Symlinks and MAC.** **stat.mode** reports the expected mode on a file, yet the service cannot read it—or the config path turns out to be a symlink. Describe how to check `follow=false`, group membership, ACLs, SELinux/AppArmor, and parent directories.
 
-**Bài 8 — Vault và backup.** File vault.yml đã được mã hóa, nhưng **template backup: true** tạo bản app.conf cũ chứa mật khẩu dạng rõ. Hãy đề xuất chính sách backup, phân quyền, retention và cách chứng minh không đưa dữ liệu vào log/CI artifact.
+**Exercise 8 — Vault and backups.** `vault.yml` is encrypted, yet **template backup: true** leaves behind an old `app.conf` containing plaintext passwords. Propose policies for backups, permissions, retention, and proving no secret data enters logs or CI artifacts.
 
-**Bài 9 — Kiểm tra trên nhiều host.** Viết kế hoạch triển khai sửa quyền cho 50 host: audit, phân tích drift, canary, check mode, apply theo batch, hậu kiểm bằng stat và health, rồi lưu manifest đã lọc secrets. Nêu điều kiện phải dừng rollout.
+**Exercise 9 — Multi-host rollout.** Draft a rollout plan to remediate permissions across 50 hosts: audit, drift analysis, canary, check mode, batched apply, post-checks via `stat` and health checks, and storing a secret-free manifest. Define rollout stop conditions.
 
-**Bài 10 — Lựa chọn quyền theo dịch vụ.** Nếu service chạy với user **example-app** nhưng không thuộc group được gán cho file, hãy chọn một trong các cách: đổi group file, sửa membership có kiểm soát, ACL cụ thể hoặc chạy service dưới user khác. Giải thích đánh đổi và bước hậu kiểm cần làm.
+**Exercise 10 — Matching service access.** If a service runs as user **example-app** but does not belong to the group assigned to the file, compare options: changing the file's group, updating group membership under change control, applying a targeted ACL, or running the service under a different user. Explain trade-offs and post-checks.
 
-## 16. Ghi nhớ
+## 16. Key Takeaways
 
-- **Quyền file và quyền thư mục là hai lớp khác nhau**: cần đọc file và traverse mọi thư mục cha; quyền ghi thư mục có thể ảnh hưởng tính toàn vẹn của entry.
-- **Đặt owner, group, mode rõ ràng trong Ansible** bằng **file**, **copy** hoặc **template**; dùng mode octal có quote như **'0640'**.
-- **Bảo vệ cả control node và managed node**: mode của file đích không tự bảo vệ inventory, project, private key hoặc log trên runner.
-- **Inventory và code là tài sản cần bảo vệ tính toàn vẹn**, kể cả khi không chứa password. Quyền ghi có thể nguy hiểm như quyền đọc secret.
-- **Vault bảo vệ dữ liệu mã hóa khi lưu**, không tự bảo vệ file sau render, temporary files, backup, stdout hoặc secrets lúc chạy.
-- **Tách audit read-only và remediation**: đo drift bằng **stat/assert** trước khi sửa, rồi xác nhận lại quyền và khả năng service đọc file.
-- **Không sửa Permission denied bằng 777 hoặc world-readable temp**. Xác định đúng owner, group, ACL, umask, interpreter, account runner và chính sách MAC.
-- **Kiểm soát CI/CD, AWX và Execution Environment**: branch review, runner identity, credential scope, inventory limit, mô hình phân quyền và artifact retention.
-- **Canary và hậu kiểm là bắt buộc cho thay đổi quyền quan trọng**: mode đúng trên giấy chưa chứng minh dịch vụ hoạt động đúng.
+- **File permissions and directory permissions are distinct layers:** you need read permission on the file and traversal permission across every parent directory; directory write rights affect entry integrity.
+- **Explicitly set owner, group, and mode in Ansible** via **file**, **copy**, or **template**; quote octal modes like **'0640'**.
+- **Protect both the control node and managed nodes:** target file modes do not protect inventories, project files, private keys, or logs on runners.
+- **Inventories and code are integrity-critical assets**, even without passwords. Write permissions can be as dangerous as reading secrets.
+- **Vault protects encrypted data at rest**, not rendered files, temporary files, backups, stdout, or in-memory runtime secrets.
+- **Separate read-only audits from remediation:** measure drift with **stat/assert** before fixing, then re-verify permissions and service readability.
+- **Never fix Permission denied with 777 or world-readable temp directories.** Identify the actual owner, group, ACLs, umask, interpreter, runner account, and MAC policy.
+- **Control CI/CD, AWX, and Execution Environments:** branch reviews, runner identities, credential scopes, inventory limits, RBAC models, and artifact retention.
+- **Canaries and post-checks are mandatory for critical permission changes:** the right mode on paper does not prove the service works properly.
 
-Kiểm soát quyền tệp cấu hình, inventory và thư mục dự án giúp Ansible duy trì **bí mật, tính toàn vẹn và khả năng vận hành** của hạ tầng ở mọi môi trường. Một chính sách quyền tốt là chính sách được **khai báo rõ, kiểm tra được trên từng host, tương thích với tài khoản dịch vụ và không tạo đường vòng cho người hoặc job không được ủy quyền**.
+Controlling permissions on configuration files, inventories, and project directories keeps infrastructure **confidential, tamper-resistant, and operable** across all environments. A sound permission policy is **explicitly declared, verifiable per host, compatible with service accounts, and free of bypasses for unauthorized users or jobs**.

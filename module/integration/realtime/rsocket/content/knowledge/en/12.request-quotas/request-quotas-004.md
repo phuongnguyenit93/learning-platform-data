@@ -1,150 +1,150 @@
-# Quy trình cấp, gia hạn và sử dụng hạn ngạch
+# Procedures for granting, renewing, and consuming quotas
 
-Trong một luồng RSocket, bên nhận dữ liệu không nhất thiết phải tiêu thụ mọi phần tử ngay khi bên gửi tạo ra. Reactive Streams giải quyết vấn đề này bằng demand: Subscriber cho Publisher biết nó sẵn sàng nhận thêm bao nhiêu phần tử. Có thể xem demand như một hạn ngạch phần tử đang được cấp cho một stream.
+In an RSocket stream, the data receiver does not necessarily consume every item as soon as the sender produces it. Reactive Streams solves this with demand: the Subscriber informs the Publisher how many more items it is ready to receive. Demand can be thought of as an item quota currently granted to a stream.
 
-Khi mở request-stream hoặc request-channel, requester cấp demand ban đầu bằng trường initial request N. Khi đã dùng hết hoặc gần hết phần demand đó, requester gửi REQUEST_N để cấp thêm. Responder chỉ được phát số phần tử trong phạm vi demand còn lại. Cơ chế này tạo thành một chu trình cấp, sử dụng và gia hạn hạn ngạch, giúp điều tiết dữ liệu và giới hạn lượng công việc đang chờ ở phía tiêu thụ.
+When opening a request-stream or request-channel, the requester grants initial demand via the initial request N field. When that demand is exhausted or nearly exhausted, the requester sends REQUEST_N to grant more. The responder may emit items only within the remaining demand. This mechanism forms a cycle of granting, consuming, and renewing quotas, helping regulate data flow and bound queued work on the consumer side.
 
-Hạn ngạch demand ở đây là số phần tử được phép phát theo giao thức. Nó khác với quota nghiệp vụ như 100 request mỗi phút, giới hạn số kết nối của một tenant hoặc giới hạn chi phí API. Một ứng dụng có thể cần cả hai: demand để kiểm soát luồng dữ liệu và rate limit để bảo vệ tài nguyên nghiệp vụ.
+The demand quota here is the number of items allowed to be emitted under the protocol. It differs from business quotas such as 100 requests per minute, per-tenant connection limits, or API cost limits. An application may need both: demand to control data flow and rate limits to protect business resources.
 
-## 1. Demand và hạn ngạch của một stream
+## 1. Demand and the quota of a stream
 
-Trong Reactive Streams, Subscriber nhận một <code>Subscription</code> qua <code>onSubscribe</code>. Subscriber dùng <code>request(n)</code> để yêu cầu thêm tối đa <code>n</code> phần tử. Tham số phải là số dương; gọi với 0 hoặc số âm vi phạm giao thức.
+In Reactive Streams, a Subscriber receives a <code>Subscription</code> through <code>onSubscribe</code>. The Subscriber uses <code>request(n)</code> to request up to <code>n</code> more items. The argument must be positive; calling with 0 or a negative number violates the specification.
 
-Demand là số phần tử mà Subscriber còn quyền nhận theo những yêu cầu đã gửi nhưng chưa được tiêu thụ. Nó không phải số phần tử chắc chắn sẽ được phát: Publisher có thể phát ít hơn, tạm dừng hoặc kết thúc trước khi dùng hết demand.
+Demand is the number of items a Subscriber is still entitled to receive from requests already sent but not yet fulfilled. It is not a guarantee of how many items will definitely be emitted: the Publisher may emit fewer, pause, or terminate before exhausting demand.
 
-Ví dụ:
+Example:
 
 ~~~text
 Requester                               Responder
     |                                      |
-    |--- cấp demand ban đầu: 10 ---------->|
+    |--- grant initial demand: 10 -------->|
     |                                      |
     |<------------- item 1 ----------------|
     |<------------- item 2 ----------------|
     |<------------- item 3 ----------------|
     |                                      |
-    |--- gia hạn thêm: 5 ----------------->|
+    |--- renew with additional: 5 -------->|
     |                                      |
     |<------------- item 4 ----------------|
     |<------------- item 5 ----------------|
     |                                      |
 ~~~
 
-Sau khi cấp 10 phần tử, requester đã cho phép responder phát tối đa 10 phần tử theo demand đó. Nếu responder mới phát 3 phần tử, còn 7 phần tử demand chưa được sử dụng. Khi requester gửi thêm 5, tổng demand còn lại trở thành 12: 7 phần tử cũ cộng 5 phần tử mới.
+After granting 10 items, the requester has permitted the responder to emit at most 10 items under that demand. If the responder has emitted only 3 items, 7 items of unused demand remain. When the requester sends 5 more, total remaining demand becomes 12: the 7 old items plus 5 new items.
 
-Vì vậy, yêu cầu bổ sung là cộng dồn. Nếu còn 7 mà requester gửi thêm 10, demand mới là 17, không phải thay thế 7 bằng 10.
+Therefore, additional requests are cumulative. If 7 remain and the requester sends 10 more, the new demand is 17, rather than replacing 7 with 10.
 
-## 2. Vòng đời cấp, sử dụng và gia hạn hạn ngạch
+## 2. Lifecycle of granting, consuming, and renewing quotas
 
-Một quy trình điều tiết luồng thường có bốn giai đoạn:
+A flow-control cycle typically has four phases:
 
 ~~~text
-       MỞ STREAM
-           |
-           v
-   CẤP DEMAND BAN ĐẦU
-       initial N
-           |
-           v
-      NHẬN PHẦN TỬ
-       tiêu thụ credit
-           |
-           v
-   KIỂM TRA DEMAND CÒN LẠI
-       /           \
-   còn đủ        gần cạn
-     |              |
-     |              v
-     |        GỬI REQUEST_N
-     |              |
-     +<-------------+
-           |
-           v
+        OPEN STREAM
+            |
+            v
+   GRANT INITIAL DEMAND
+        initial N
+            |
+            v
+      RECEIVE ITEMS
+      consume credits
+            |
+            v
+   CHECK REMAINING DEMAND
+       /            \
+   enough         running low
+     |                |
+     |                v
+     |          SEND REQUEST_N
+     |                |
+     +<---------------+
+            |
+            v
    COMPLETE / ERROR / CANCEL
-       dừng cấp thêm
+      stop granting more
 ~~~
 
-**Bước 1 — Cấp demand ban đầu.** Khi requester mở một stream, nó xác định lượng dữ liệu có thể tiếp nhận ngay và gửi số lượng đó trong initial request N. Giá trị này nên dựa trên khả năng xử lý, bộ nhớ và số tác vụ đang chờ của client.
+**Step 1 — Grant initial demand.** When the requester opens a stream, it determines how much data it can accept immediately and sends that amount in initial request N. This value should be based on the client's processing capacity, memory, and pending task count.
 
-**Bước 2 — Sử dụng hạn ngạch.** Mỗi phần tử được responder phát và requester nhận sẽ tiêu thụ một đơn vị demand. Nếu đã cấp 10 và nhận 4, demand còn lại là 6.
+**Step 2 — Consume quota.** Each item emitted by the responder and received by the requester consumes one unit of demand. If 10 were granted and 4 received, remaining demand is 6.
 
-**Bước 3 — Gia hạn.** Khi demand còn lại chạm ngưỡng thấp, requester gửi REQUEST_N với số lượng bổ sung. Việc gia hạn có thể thực hiện từng phần tử hoặc theo lô. Gia hạn theo lô thường giảm số frame điều khiển và giúp responder duy trì luồng dữ liệu ổn định.
+**Step 3 — Renew.** When remaining demand hits a low threshold, the requester sends REQUEST_N with an additional amount. Renewal can be done per item or in batches. Batch renewal typically reduces control frames and helps the responder maintain a steady data stream.
 
-**Bước 4 — Kết thúc.** Khi stream hoàn tất, phát lỗi hoặc bị hủy, không tiếp tục cấp demand cho stream đó. Nếu cần nhận dữ liệu lại sau cancellation hoặc lỗi, ứng dụng thường mở một stream mới theo chính sách của mình.
+**Step 4 — Terminate.** When the stream completes, emits an error, or is canceled, stop granting demand for that stream. If data must be received again after cancellation or error, the application usually opens a new stream according to its policy.
 
-## 3. Initial request N và REQUEST_N trong RSocket
+## 3. Initial request N and REQUEST_N in RSocket
 
-RSocket ánh xạ demand thành các trường của giao thức:
+RSocket maps demand to protocol fields:
 
-| Cơ chế | Frame | Vai trò |
+| Mechanism | Frame | Role |
 | --- | --- | --- |
-| Demand ban đầu | REQUEST_STREAM hoặc REQUEST_CHANNEL | Cấp số phần tử phản hồi ban đầu khi mở tương tác. |
-| Gia hạn demand | REQUEST_N | Cấp thêm số phần tử cho một stream đang hoạt động. |
-| Hủy demand | CANCEL | Dừng việc nhận dữ liệu trên stream tương ứng. |
-| Kết thúc bình thường | PAYLOAD với COMPLETE hoặc tín hiệu hoàn tất tương ứng | Đóng chiều dữ liệu sau khi hoàn thành. |
-| Kết thúc do lỗi | ERROR | Báo lỗi và kết thúc stream hoặc connection tùy phạm vi lỗi. |
+| Initial demand | REQUEST_STREAM or REQUEST_CHANNEL | Grants initial response item count when opening the interaction. |
+| Demand renewal | REQUEST_N | Grants additional items for an active stream. |
+| Demand cancellation | CANCEL | Stops receiving data on the corresponding stream. |
+| Normal completion | PAYLOAD with COMPLETE or corresponding completion signal | Closes the data direction upon completion. |
+| Error termination | ERROR | Reports an error and terminates the stream or connection depending on error scope. |
 
-Initial request N và REQUEST_N là hạn ngạch theo stream. Chúng không phải một ngân sách chung cho toàn bộ connection. Một connection có thể mang nhiều stream, mỗi stream có demand riêng. Do đó, client có thể yêu cầu nhiều phần tử cho stream telemetry quan trọng và ít phần tử hơn cho stream cập nhật giao diện.
+Initial request N and REQUEST_N are per-stream quotas. They are not a shared budget for the entire connection. A connection can carry multiple streams, each with its own demand. Thus, a client can request many items for a critical telemetry stream and fewer items for a UI update stream.
 
-Đối với request-channel, hai phía có thể phát dữ liệu theo hai chiều. Demand cho chiều phản hồi và demand cho chiều request là hai luồng điều tiết riêng; việc cấp demand cho dữ liệu server gửi về không tự động cấp quyền cho client phát thêm dữ liệu lên server.
+For request-channel, both sides can emit data in both directions. Demand for the response direction and demand for the request direction are two separate regulation flows; granting demand for server-sent data does not automatically grant permission for the client to emit more data to the server.
 
-Request-response chỉ có tối đa một phản hồi nên không cần chu trình gia hạn nhiều phần tử như request-stream. Fire-and-forget không có luồng phản hồi nghiệp vụ, vì vậy không sử dụng demand phản hồi theo cách của request-stream.
+Request-response has at most one response, so it does not require a multi-item renewal cycle like request-stream. Fire-and-forget has no business response stream, so it does not use response demand the way request-stream does.
 
-Ở tầng Java, Reactive Streams biểu diễn demand bằng kiểu <code>long</code>. Trên dây, RSocket dùng trường số nguyên theo định dạng giao thức cho REQUEST_N và initial request N; thư viện chịu trách nhiệm ánh xạ demand từ API Java sang các frame hợp lệ. Ứng dụng nên dùng API <code>Subscription.request</code> hoặc Reactor thay vì tự đóng gói byte của frame.
+At the Java layer, Reactive Streams represents demand using the <code>long</code> type. On the wire, RSocket uses integer fields per the protocol format for REQUEST_N and initial request N; the library is responsible for mapping demand from Java APIs to valid frames. Applications should use <code>Subscription.request</code> or Reactor APIs instead of manually packing frame bytes.
 
-## 4. Cách tính demand còn lại
+## 4. Calculating remaining demand
 
-Để quản lý hạn ngạch, có thể dùng công thức:
-
-\[
-\text{demand còn lại} =
-\text{tổng demand đã cấp} -
-\text{số phần tử đã nhận}
-\]
-
-Khi cấp thêm một lượng <code>n</code>:
+To manage the quota, you can use the formula:
 
 \[
-\text{demand mới} =
-\text{demand còn lại} + n
+\text{remaining demand} =
+\text{total granted demand} -
+\text{items received}
 \]
 
-Ví dụ, client đặt cửa sổ demand là 20 phần tử và ngưỡng gia hạn là 5:
+When granting an additional amount <code>n</code>:
 
-| Thời điểm | Demand còn lại trước hành động | Hành động | Demand còn lại sau hành động |
+\[
+\text{new demand} =
+\text{remaining demand} + n
+\]
+
+For example, a client sets a demand window of 20 items and a renewal threshold of 5:
+
+| Moment | Remaining demand before action | Action | Remaining demand after action |
 | --- | ---: | --- | ---: |
-| Mở stream | 0 | Cấp ban đầu 20 | 20 |
-| Nhận 8 phần tử | 20 | Tiêu thụ 8 | 12 |
-| Nhận thêm 7 | 12 | Tiêu thụ 7 | 5 |
-| Chạm ngưỡng | 5 | Cấp thêm 15 | 20 |
-| Nhận thêm 12 | 20 | Tiêu thụ 12 | 8 |
+| Open stream | 0 | Grant initial 20 | 20 |
+| Receive 8 items | 20 | Consume 8 | 12 |
+| Receive 7 more | 12 | Consume 7 | 5 |
+| Hit threshold | 5 | Grant 15 more | 20 |
+| Receive 12 more | 20 | Consume 12 | 8 |
 
-Khi demand còn 5, client cấp thêm 15 để đưa cửa sổ trở lại 20. Nếu client cấp thêm 20 ở thời điểm này, demand sẽ tăng lên 25 và có thể vượt khả năng xử lý dự kiến.
+When demand drops to 5, the client grants 15 more to bring the window back to 20. If the client granted 20 more at this point, demand would rise to 25 and could exceed intended processing capacity.
 
-Trong code, phải tránh demand âm do bộ đếm bị trừ quá số phần tử đã được cấp. Cần bảo đảm mỗi phần tử chỉ được tính tiêu thụ một lần và chỉ gia hạn khi stream còn hoạt động.
+In code, avoid negative demand caused by decrementing counters past the granted item count. Ensure each item is counted as consumed only once and renew only while the stream remains active.
 
-## 5. Chọn kích thước cửa sổ và ngưỡng gia hạn
+## 5. Choosing window size and renewal threshold
 
-Kích thước cửa sổ là số phần tử tối đa mà client cho phép đang được phát theo demand đã cấp nhưng chưa nhận. Cửa sổ lớn giúp giảm tần suất gửi REQUEST_N và có thể cải thiện throughput trên đường truyền có độ trễ cao. Tuy nhiên, cửa sổ quá lớn có thể làm tăng bộ nhớ đệm và số phần tử chờ xử lý.
+Window size is the maximum number of items the client allows to be in-flight under granted but unreceived demand. Larger windows reduce REQUEST_N frequency and can improve throughput over high-latency links. However, overly large windows can increase buffering memory and queued items waiting to be processed.
 
-Ngưỡng gia hạn quyết định khi nào client gửi thêm demand. Nếu chỉ gia hạn khi demand bằng 0, responder có thể phải chờ frame REQUEST_N mới tiếp tục phát. Nếu gia hạn sớm hơn, client có thể duy trì luồng ổn định hơn nhưng cần kiểm soát tổng số phần tử đang chờ.
+The renewal threshold determines when the client sends additional demand. Renewing only when demand hits 0 can force the responder to wait for a REQUEST_N frame before emitting again. Renewing earlier helps the client sustain a steadier flow, though total pending items must still be controlled.
 
-Các yếu tố cần cân nhắc:
+Factors to consider:
 
-- Thời gian trung bình để xử lý một phần tử.
-- Kích thước trung bình của payload.
-- Bộ nhớ dành cho hàng đợi và buffer.
-- Độ trễ round-trip giữa requester và responder.
-- Số stream đồng thời trên một connection.
-- Khả năng điều tiết của nguồn dữ liệu phía server.
+- Average time to process one item.
+- Average payload size.
+- Memory allocated for queues and buffers.
+- Round-trip latency between requester and responder.
+- Number of concurrent streams on a connection.
+- Throttling capability of the server-side data source.
 
-Ví dụ, nếu mỗi payload trung bình 4 KB và ứng dụng cho phép tối đa 500 phần tử đang chờ trên một stream, lượng dữ liệu thô có thể lên tới khoảng 2 MB cho stream đó, chưa tính object overhead, buffer của serializer và dữ liệu trong các scheduler. Nếu có 100 stream cùng cấu hình như vậy, tổng bộ nhớ tiềm năng tăng đáng kể.
+For example, if each payload averages 4 KB and the application allows up to 500 pending items per stream, raw data can reach roughly 2 MB for that stream alone, excluding object overhead, serializer buffers, and data in schedulers. With 100 streams configured the same way, total potential memory grows substantially.
 
-Không có một cửa sổ tối ưu cho mọi ứng dụng. Hãy bắt đầu với giá trị nhỏ, đo throughput, độ trễ và bộ nhớ, sau đó điều chỉnh theo tải thực tế.
+There is no single optimal window for every application. Start with small values, measure throughput, latency, and memory, then tune based on actual load.
 
-## 6. Gia hạn theo lô bằng Reactor
+## 6. Batch renewal with Reactor
 
-Nếu ứng dụng không cần tự quản lý từng lần gọi <code>request(n)</code>, Reactor cung cấp toán tử <code>limitRate</code> để điều tiết lượng demand truyền upstream theo từng lô.
+If the application does not need to manage individual <code>request(n)</code> calls manually, Reactor provides the <code>limitRate</code> operator to regulate upstream demand in batches.
 
 ~~~java
 Flux<PriceUpdate> prices = requester
@@ -154,9 +154,9 @@ Flux<PriceUpdate> prices = requester
     .limitRate(32, 8);
 ~~~
 
-Ví dụ trên giới hạn demand upstream theo lô có high-tide là 32 và low-tide là 8. Khi demand được tiêu thụ tới ngưỡng phù hợp, Reactor yêu cầu thêm phần tử để duy trì cửa sổ. Cần đọc semantics của phiên bản Reactor đang dùng khi chọn tham số, vì toán tử này điều chỉnh demand chứ không giới hạn số request theo giây.
+The example above caps upstream demand in batches with a high tide of 32 and a low tide of 8. When demand is consumed down to the appropriate threshold, Reactor requests more items to maintain the window. Read the semantics of your Reactor version when choosing parameters, as this operator adjusts demand rather than limiting requests per second.
 
-Nếu cần điều khiển trực tiếp, có thể dùng <code>BaseSubscriber</code>. Ví dụ dưới đây cấp ban đầu 20 phần tử và gia hạn khi demand còn 5:
+If direct control is needed, you can use <code>BaseSubscriber</code>. The example below grants 20 items initially and renews when remaining demand reaches 5:
 
 ~~~java
 final class WindowedSubscriber<T> extends BaseSubscriber<T> {
@@ -195,117 +195,117 @@ final class WindowedSubscriber<T> extends BaseSubscriber<T> {
     }
 
     private void process(T value) {
-        // Xử lý một phần tử trước khi tiếp tục.
+        // Process one item before continuing.
     }
 }
 ~~~
 
-Trong ví dụ này, <code>outstanding</code> là demand đã cấp nhưng chưa được sử dụng. Sau mỗi phần tử, bộ đếm giảm một. Khi còn 5 hoặc ít hơn, Subscriber yêu cầu đúng lượng cần thiết để khôi phục cửa sổ về 20.
+In this example, <code>outstanding</code> is the demand granted but not yet consumed. After each item, the counter decreases by one. When 5 or fewer remain, the Subscriber requests the exact amount needed to restore the window to 20.
 
-Đây là ví dụ minh họa cho xử lý tuần tự. Nếu <code>process</code> chỉ đưa công việc vào một executor rồi trả về ngay, demand có thể được gia hạn trước khi công việc thực sự hoàn tất. Khi đó, cần tính cả số tác vụ đang chạy và đang chờ, hoặc dùng pipeline có concurrency và prefetch được giới hạn để cửa sổ demand phản ánh đúng năng lực xử lý.
+This example illustrates sequential processing. If <code>process</code> merely submits work to an executor and returns immediately, demand may be renewed before the work actually finishes. In that case, account for both in-flight and queued tasks, or use a pipeline with bounded concurrency and prefetch so the demand window reflects real processing capacity.
 
-## 7. Cấp hạn ngạch theo khả năng xử lý
+## 7. Granting quotas based on processing capacity
 
-Một cách chọn demand thực tế là gắn nó với số tác vụ mà client có thể xử lý đồng thời. Giả sử client cho phép tối đa 8 tác vụ đang chạy và mỗi tác vụ chiếm một slot. Khi một tác vụ hoàn tất, slot được giải phóng và client có thể cấp thêm một demand.
+A practical way to choose demand is to tie it to how many tasks the client can process concurrently. Suppose the client allows at most 8 running tasks and each task occupies one slot. When a task completes, the slot is freed and the client can grant one more unit of demand.
 
 ~~~text
-Giới hạn xử lý đồng thời: 4
+Concurrency limit: 4
 
-Ban đầu:
+Initially:
   demand = 4
-  đang xử lý = 0
+  processing = 0
 
-Nhận 4 phần tử:
-  demand còn = 0
-  đang xử lý = 4
+Receive 4 items:
+  remaining demand = 0
+  processing = 4
 
-Một tác vụ hoàn tất:
-  đang xử lý = 3
-  cấp thêm demand = 1
+One task completes:
+  processing = 3
+  grant additional demand = 1
 
-Nhận phần tử mới:
-  demand còn = 0
-  đang xử lý = 4
+Receive new item:
+  remaining demand = 0
+  processing = 4
 ~~~
 
-Trong mô hình này, client gia hạn sau khi xử lý xong phần tử thay vì ngay khi nhận được nó. Nhờ vậy, tổng số tác vụ đang chạy không vượt quá giới hạn dự kiến. Nếu xử lý bất đồng bộ, việc cập nhật số slot và yêu cầu thêm demand phải an toàn khi nhiều tác vụ hoàn tất gần như đồng thời.
+In this model, the client renews after finishing an item rather than immediately upon receiving it. As a result, total running tasks do not exceed the intended limit. If processing is asynchronous, updating slot counts and requesting more demand must be thread-safe when multiple tasks complete nearly simultaneously.
 
-Với Reactor, có thể dùng <code>flatMap</code> với concurrency giới hạn:
+With Reactor, you can use <code>flatMap</code> with bounded concurrency:
 
 ~~~java
 Flux<Result> results = source
     .flatMap(this::processAsync, 4);
 ~~~
 
-Tham số concurrency giới hạn số inner Publisher được subscribe đồng thời. Toán tử cũng có prefetch riêng; khi cần kiểm soát bộ nhớ chặt chẽ, hãy xem xét cả concurrency, prefetch và buffer của các nguồn upstream.
+The concurrency parameter limits how many inner Publishers are subscribed concurrently. The operator also has its own prefetch; when tight memory control is needed, review concurrency, prefetch, and upstream source buffers together.
 
-## 8. Khi nào nên dừng cấp hạn ngạch?
+## 8. When should quota granting stop?
 
-Không tiếp tục cấp demand trong các trường hợp:
+Stop granting further demand in the following situations:
 
-- Stream đã nhận <code>onComplete</code>.
-- Stream đã nhận <code>onError</code>.
-- Client đã gọi cancel hoặc dispose subscription.
-- Ứng dụng bắt đầu shutdown và không nhận công việc mới.
-- Tenant hoặc người dùng bị thu hồi quyền sử dụng stream.
-- Bộ nhớ, hàng đợi hoặc số tác vụ đang chạy đã chạm giới hạn vận hành.
+- The stream has received <code>onComplete</code>.
+- The stream has received <code>onError</code>.
+- The client has called cancel or disposed the subscription.
+- The application is shutting down and accepting no new work.
+- The tenant or user has had stream permissions revoked.
+- Memory, queue depth, or running task count has hit operational limits.
 
-Khi cancel, client cần giải phóng tài nguyên liên quan và truyền cancellation tới nguồn nếu có thể. Nếu stream đã kết thúc, việc gọi request thêm không thể mở lại stream cũ. Muốn nhận tiếp dữ liệu, ứng dụng phải tạo tương tác mới.
+Upon cancellation, the client must release associated resources and propagate cancellation to the source if possible. Once a stream has ended, requesting more cannot reopen the old stream. To continue receiving data, the application must create a new interaction.
 
-## 9. Phân biệt demand credits với quota và rate limit nghiệp vụ
+## 9. Distinguishing demand credits from business quotas and rate limits
 
-Từ “hạn ngạch” thường được dùng cho nhiều loại giới hạn. Trong RSocket cần phân biệt rõ:
+The term "quota" is often used for multiple kinds of limits. In RSocket, distinguish them clearly:
 
-| Cơ chế | Đơn vị | Phạm vi | Ví dụ |
+| Mechanism | Unit | Scope | Example |
 | --- | --- | --- | --- |
-| Reactive demand | Số phần tử | Một Subscription hoặc một chiều stream | Cho phép nhận thêm 20 phần tử. |
-| RSocket REQUEST_N | Số phần tử trên giao thức | Một stream ID | Gia hạn demand cho stream đang hoạt động. |
-| Rate limit | Số thao tác trong khoảng thời gian | Người dùng, tenant, route hoặc service | Tối đa 100 request mỗi phút. |
-| Concurrency limit | Số tác vụ đang chạy | Một service, tenant hoặc nhóm tài nguyên | Tối đa 8 tác vụ xử lý đồng thời. |
-| Payload/queue limit | Byte hoặc số phần tử buffer | Connection, stream hoặc process | Hàng đợi tối đa 1.000 phần tử hoặc 16 MB. |
+| Reactive demand | Item count | One Subscription or one stream direction | Allow receiving 20 more items. |
+| RSocket REQUEST_N | Item count at protocol level | One stream ID | Renew demand for an active stream. |
+| Rate limit | Operations per time period | User, tenant, route, or service | At most 100 requests per minute. |
+| Concurrency limit | Active tasks | A service, tenant, or resource group | At most 8 concurrent tasks. |
+| Payload/queue limit | Bytes or buffered items | Connection, stream, or process | Queue holds at most 1,000 items or 16 MB. |
 
-REQUEST_N không ngăn client mở hàng nghìn stream mới, cũng không giới hạn số lần gọi request-response trong một phút. Nếu cần bảo vệ hệ thống khỏi việc tạo quá nhiều stream hoặc gọi route quá nhanh, phải bổ sung quota/rate limiter ở tầng ứng dụng hoặc gateway.
+REQUEST_N does not stop a client from opening thousands of new streams, nor does it limit request-response call frequency per minute. To protect the system from excessive stream creation or overly rapid route calls, add application-layer or gateway quotas/rate limiters.
 
-Ngược lại, rate limiter không thay thế backpressure. Một client có thể tuân thủ 100 request mỗi phút nhưng vẫn mở một stream phát hàng triệu phần tử vào một Subscriber chậm. Demand và rate limit bảo vệ hai khía cạnh khác nhau.
+Conversely, a rate limiter does not replace backpressure. A client can obey 100 requests per minute yet still open a stream emitting millions of items into a slow Subscriber. Demand and rate limits protect two different aspects.
 
-## 10. Xử lý giới hạn, overflow và nhiều stream
+## 10. Handling limits, overflow, and multiple streams
 
-Khi quản lý demand bằng bộ đếm, cần chú ý các trường hợp:
+When managing demand with counters, pay attention to these cases:
 
-- Không gọi <code>request(0)</code> hoặc request số âm.
-- Không cộng demand vượt giới hạn số học của kiểu dữ liệu.
-- Không gia hạn sau khi stream kết thúc hoặc bị cancel.
-- Không dùng một bộ đếm demand chung cho nhiều stream độc lập.
-- Không nhầm số phần tử đã cấp với số phần tử đã nhận hoặc số tác vụ đang xử lý.
-- Không coi demand là số phần tử mà server chắc chắn sẽ gửi.
+- Never call <code>request(0)</code> or request negative numbers.
+- Never add demand beyond the arithmetic limit of the data type.
+- Never renew after the stream has terminated or been canceled.
+- Never share a single demand counter across multiple independent streams.
+- Never confuse granted item counts with received item counts or in-flight task counts.
+- Never treat demand as the number of items the server is guaranteed to send.
 
-Trong Reactive Streams, demand tích lũy thường được xử lý theo hướng bão hòa ở <code>Long.MAX_VALUE</code> thay vì để số học tràn thành số âm. Các thư viện tuân thủ giao thức chịu trách nhiệm xử lý phép cộng demand ở tầng Subscription. Nếu tự xây dựng bộ đếm cho cửa sổ ứng dụng, vẫn cần kiểm tra overflow và cập nhật đồng bộ.
+In Reactive Streams, cumulative demand is typically handled by saturating at <code>Long.MAX_VALUE</code> rather than overflowing into negative numbers. Spec-compliant libraries are responsible for handling demand addition at the Subscription layer. If building custom counters for an application window, still guard against overflow and update synchronously or atomically.
 
-Nếu có nhiều stream, có thể áp dụng hai lớp giới hạn:
+When there are multiple streams, two layers of limits can be applied:
 
-1. Hạn ngạch theo từng stream để điều tiết số phần tử của stream đó.
-2. Hạn ngạch tổng của client hoặc tenant để giới hạn tổng số phần tử và tác vụ trên tất cả stream.
+1. A per-stream quota to regulate that stream's items.
+2. A total client or tenant quota to cap total items and tasks across all streams.
 
-Ví dụ, một client có thể có tối đa 4 stream, mỗi stream có cửa sổ 20 phần tử. Giới hạn tổng cần xét tới 80 phần tử tiềm năng cùng buffer và concurrency; nếu mỗi stream tự dùng hết cửa sổ, tổng tài nguyên phải nằm trong ngân sách của client.
+For example, a client may have at most 4 streams, each with a 20-item window. The total limit must account for 80 potential items plus buffers and concurrency; if every stream uses its full window, total resources must stay within the client's budget.
 
-## 11. Quan sát và kiểm thử hạn ngạch
+## 11. Observing and testing quotas
 
-Để đánh giá chính sách demand, nên quan sát các số liệu:
+To evaluate a demand policy, monitor these metrics:
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| Initial demand | Số phần tử được cấp khi mở stream. |
-| REQUEST_N count | Số lần gia hạn demand. |
-| Requested elements | Tổng số phần tử đã yêu cầu. |
-| Received elements | Tổng số phần tử đã nhận. |
-| Outstanding demand | Demand còn lại tại một thời điểm. |
-| Processing in-flight | Số phần tử đang được xử lý. |
-| Buffer size | Số phần tử hoặc byte đang chờ trong buffer. |
-| Cancelled streams | Số stream bị client hủy. |
+| Initial demand | Number of items granted when opening a stream. |
+| REQUEST_N count | Number of demand renewals. |
+| Requested elements | Total items requested. |
+| Received elements | Total items received. |
+| Outstanding demand | Remaining demand at a point in time. |
+| Processing in-flight | Number of items currently being processed. |
+| Buffer size | Number of items or bytes waiting in buffers. |
+| Cancelled streams | Number of streams canceled by the client. |
 
-Không nên gắn stream ID hoặc user ID có cardinality cao vào metric label nếu hệ thống metrics không được thiết kế cho việc đó. Có thể dùng log hoặc trace có kiểm soát để chẩn đoán một stream cụ thể.
+Avoid attaching high-cardinality stream IDs or user IDs to metric labels if the metrics system is not designed for it. Use controlled logging or tracing to diagnose a specific stream.
 
-Dùng <code>StepVerifier</code> để xác nhận Publisher không phát quá demand:
+Use <code>StepVerifier</code> to verify that a Publisher does not emit past demand:
 
 ~~~java
 StepVerifier.create(Flux.range(1, 5), 0)
@@ -318,35 +318,35 @@ StepVerifier.create(Flux.range(1, 5), 0)
     .verifyComplete();
 ~~~
 
-Một bài kiểm thử đầy đủ nên xác nhận:
+A thorough test suite should verify:
 
-- Stream không phát phần tử trước khi có demand.
-- Initial request N cho phép phát đúng số lượng ban đầu.
-- REQUEST_N bổ sung demand cộng dồn với demand chưa sử dụng.
-- Nhiều lần gia hạn không làm demand vượt cửa sổ ứng dụng dự kiến.
-- Cancel dừng việc phát dữ liệu và giải phóng nguồn.
-- Complete hoặc error ngăn việc cấp thêm demand.
-- Nhiều stream có bộ đếm độc lập và không tiêu thụ nhầm hạn ngạch của nhau.
-- Concurrency và buffer không vượt giới hạn cấu hình khi tải tăng.
+- The stream emits no items before demand exists.
+- Initial request N allows emitting the exact initial amount.
+- REQUEST_N supplements demand cumulatively with unused demand.
+- Multiple renewals do not cause demand to exceed the intended application window.
+- Cancel stops data emission and frees resources.
+- Complete or error prevents granting additional demand.
+- Multiple streams maintain independent counters and do not consume each other's quotas.
+- Concurrency and buffers stay within configured limits under rising load.
 
-## 12. Những lỗi thường gặp
+## 12. Common mistakes
 
-| Hiện tượng | Nguyên nhân có thể có | Cách xử lý |
+| Symptom | Possible cause | Fix |
 | --- | --- | --- |
-| Stream dừng sau vài phần tử | Demand ban đầu đã hết và client không gửi REQUEST_N. | Kiểm tra chính sách gia hạn và trạng thái Subscription. |
-| Server phát quá nhiều phần tử đang chờ | Cửa sổ demand lớn hoặc buffer/concurrency không có giới hạn. | Giảm window, đặt low-watermark và giới hạn buffer. |
-| Demand tăng vượt dự kiến | Gia hạn theo cửa sổ đầy thay vì phần demand còn lại. | Tính số bổ sung bằng window trừ outstanding. |
-| Client chậm dù demand còn lớn | Callback xử lý blocking hoặc downstream scheduler bị nghẽn. | Tối ưu xử lý, chuyển blocking work đúng scheduler và đo queue. |
-| Hạn ngạch bị dùng chung giữa stream | Dùng chung bộ đếm hoặc Subscription. | Quản lý demand theo từng stream; thêm ngân sách tổng riêng nếu cần. |
-| Vẫn có công việc sau khi cancel | Nguồn không truyền cancellation hoặc đã tách khỏi Publisher gốc. | Trả Publisher từ handler và nối cancellation tới nguồn. |
-| Rate limit không ngăn buffer tăng | Nhầm rate limit với demand. | Kết hợp rate limit, backpressure, concurrency và queue limit. |
+| Stream stalls after a few items | Initial demand ran out and client did not send REQUEST_N. | Check renewal policy and Subscription state. |
+| Server emits too many queued items | Large demand window or unbounded buffer/concurrency. | Reduce window, set low-watermark, and bound buffers. |
+| Demand grows beyond expectation | Renewing by full window instead of remaining demand. | Compute addition as window minus outstanding. |
+| Client slows down despite large demand | Blocking processing callback or congested downstream scheduler. | Optimize processing, offload blocking work to an appropriate scheduler, and measure queues. |
+| Quota shared across streams | Shared counter or Subscription. | Manage demand per stream; add a separate total budget if needed. |
+| Work continues after cancel | Source did not propagate cancellation or was detached from original Publisher. | Return the Publisher from the handler and chain cancellation to the source. |
+| Rate limit fails to stop buffer growth | Confusing rate limit with demand. | Combine rate limit, backpressure, concurrency, and queue limits. |
 
-## 13. Ghi nhớ
+## 13. Takeaways
 
-- Demand là số phần tử Subscriber còn quyền nhận; request bổ sung được cộng dồn với demand chưa sử dụng.
-- Initial request N cấp hạn ngạch ban đầu khi mở stream; REQUEST_N gia hạn demand cho stream đang chạy.
-- Mỗi stream có demand riêng; request-channel có điều tiết riêng cho hai chiều dữ liệu.
-- Cửa sổ demand và ngưỡng gia hạn cần dựa trên tốc độ xử lý, độ trễ, kích thước payload và số stream đồng thời.
-- Gia hạn theo lô giảm frame điều khiển; gia hạn theo từng phần tử phù hợp khi cần giới hạn tác vụ đang chạy chặt chẽ.
-- Cancel, complete và error là các điểm dừng cấp demand cho stream.
-- Demand, rate limit, concurrency limit và queue limit là các cơ chế khác nhau; ứng dụng realtime thường cần phối hợp chúng.
+- Demand is the number of items a Subscriber is still entitled to receive; additional requests accumulate onto unused demand.
+- Initial request N grants the initial quota when opening a stream; REQUEST_N renews demand for an active stream.
+- Each stream has its own demand; request-channel has separate throttling for both data directions.
+- Demand windows and renewal thresholds should reflect processing speed, latency, payload size, and concurrent stream count.
+- Batch renewal reduces control frames; per-item renewal fits when strict bounds on active tasks are required.
+- Cancel, complete, and error are stopping points for granting demand on a stream.
+- Demand, rate limits, concurrency limits, and queue limits are distinct mechanisms; realtime applications typically need to coordinate all of them.

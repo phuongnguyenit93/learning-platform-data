@@ -1,156 +1,156 @@
-# Điều tra số liệu trung bình tốt nhưng một vùng hoặc tenant bị ảnh hưởng
+# Investigating Good Aggregate Averages While One Region or Tenant Is Impacted
 
-Dashboard toàn hệ thống có thể hiển thị availability 99,95%, error rate thấp và latency trung bình ổn định trong khi một vùng địa lý hoặc một nhóm tenant đang gặp lỗi nghiêm trọng. Nguyên nhân là số liệu tổng hợp gộp nhiều nhóm có quy mô khác nhau: phần lớn request thành công có thể che khuất một cohort nhỏ nhưng quan trọng đang thất bại. Trong quá trình triển khai phiên bản mới, lỗi định tuyến, cấu hình theo vùng, feature flag theo tenant, data locality hoặc dependency riêng cũng có thể chỉ tác động tới một phân khúc.
+A system-wide dashboard can show 99.95% availability, low error rates, and steady average latency while one geographic region or group of tenants is experiencing severe failures. The reason is that aggregate metrics combine groups of vastly different sizes: the vast majority of successful requests can mask a small yet critical cohort that is failing. During a new release rollout, routing bugs, per-region configurations, per-tenant feature flags, data locality, or isolated dependencies can also impact only one segment.
 
-Bài học này thuộc chương **Sự cố và chẩn đoán** của DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY, module so sánh Recreate, Rolling Update, Blue-Green và Canary theo downtime, tài nguyên và mức rủi ro. Người học sẽ điều tra khi chỉ một region hoặc tenant bị ảnh hưởng dù metric trung bình tốt, phân rã telemetry theo cohort, đối chiếu release và routing, xác định dependency/data locality, khoanh vùng blast radius, chọn hành động giảm tác động và xác minh kết quả sau khắc phục.
+This lesson belongs to the **Incident and Diagnostics** chapter of DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY, the module comparing Recreate, Rolling Update, Blue-Green, and Canary by downtime, resources, and risk level. Learners will investigate when only one region or tenant is affected despite healthy averages, segment telemetry by cohort, cross-check releases and routing, pinpoint dependency/data locality issues, scope blast radius, select mitigation actions, and verify post-remediation outcomes.
 
-## 1. Vì sao số liệu trung bình có thể che giấu sự cố?
+## 1. Why Can Averages Hide Incidents?
 
-Metric tổng hợp trả lời câu hỏi về toàn hệ thống, nhưng không nhất thiết trả lời câu hỏi liệu mọi nhóm người dùng có trải nghiệm tương đương hay không. Một region lớn có thể hoạt động rất tốt và kéo trung bình toàn hệ thống lên, trong khi một region nhỏ bị lỗi gần như hoàn toàn.
+Aggregate metrics answer questions about the overall system, not whether every user group experiences equivalent quality. A large region performing extremely well pulls up the global average, while a small region fails almost completely.
 
-Ví dụ:
+Example:
 
-| Region | Request | Request lỗi | Error rate |
+| Region | Requests | Failed Requests | Error Rate |
 | --- | ---: | ---: | ---: |
-| ap-southeast-1 | 900.000 | 900 | 0,1% |
-| ap-northeast-1 | 90.000 | 180 | 0,2% |
-| eu-west-1 | 10.000 | 4.000 | 40% |
-| **Toàn hệ thống** | **1.000.000** | **5.080** | **0,508%** |
+| ap-southeast-1 | 900,000 | 900 | 0.1% |
+| ap-northeast-1 | 90,000 | 180 | 0.2% |
+| eu-west-1 | 10,000 | 4,000 | 40% |
+| **System-wide** | **1,000,000** | **5,080** | **0.508%** |
 
-Error rate toàn hệ thống khoảng 0,508%, có thể vẫn nằm dưới alert threshold 1%. Tuy nhiên, eu-west-1 có 40% request lỗi. Nếu tenant lớn hoặc giao dịch quan trọng tập trung tại region này, tác động kinh doanh có thể rất nghiêm trọng.
+The global error rate is around 0.508%, potentially staying below a 1% alert threshold. Yet `eu-west-1` has 40% failed requests. If key enterprise tenants or critical transactions reside in that region, business impact can be severe.
 
-### Aggregation làm mất thông tin nào?
+### What Information Does Aggregation Lose?
 
-- Phân bố theo region, zone, tenant hoặc tenant tier.
-- Khác biệt giữa route/API operation.
-- Khác biệt giữa phiên bản ứng dụng.
-- Khác biệt theo dependency, database shard hoặc cache cluster.
-- Khác biệt giữa request mới và request retry.
-- Tác động chỉ xuất hiện ở một loại dữ liệu, account configuration hoặc feature flag.
-- Tail latency bị che khuất bởi latency trung bình.
+- Distribution across regions, zones, tenants, or tenant tiers.
+- Differences across routes/API operations.
+- Differences across application versions.
+- Differences across dependencies, database shards, or cache clusters.
+- Differences between fresh requests and retries.
+- Impacts confined to a single data shape, account configuration, or feature flag.
+- Tail latency hidden behind mean latency.
 
-Metric tổng vẫn hữu ích để biết phạm vi chung, nhưng phải có khả năng drill down theo các chiều phù hợp để phát hiện cohort bị ảnh hưởng.
+Aggregate metrics remain useful for overall scope, yet you must be able to drill down along relevant dimensions to uncover affected cohorts.
 
-## 2. Phân biệt mean, rate, percentile và sample size
+## 2. Distinguishing Mean, Rate, Percentile, and Sample Size
 
-Một dashboard có thể cho thấy nhiều số liệu “trung bình tốt” nhưng mỗi loại số liệu có ý nghĩa khác nhau.
+A dashboard may show several "good average" numbers, each carrying a distinct meaning.
 
-| Số liệu | Nó trả lời câu hỏi nào? | Cạm bẫy khi đọc |
+| Metric | Question It Answers | Reading Pitfalls |
 | --- | --- | --- |
-| Mean latency | Thời gian trung bình của request là bao nhiêu? | Một số request rất chậm có thể bị che bởi nhiều request nhanh |
-| p50 latency | Một nửa request nhanh hơn hoặc bằng mức nào? | Không thể hiện tail của nhóm còn lại |
-| p95/p99 latency | Phần request chậm nhất có trải nghiệm ra sao? | Histogram/bucket và sample size phải đủ tốt |
-| Error rate | Tỷ lệ request lỗi trong nhóm là bao nhiêu? | Mẫu nhỏ có thể dao động lớn; lỗi nghiệp vụ có thể không thành HTTP 5xx |
-| Availability | Tỷ lệ thời gian hoặc request đáp ứng điều kiện availability? | Phụ thuộc định nghĩa SLI và cách tính |
-| Throughput | Bao nhiêu request/operation được hoàn tất? | RPS cao không đồng nghĩa nghiệp vụ thành công |
-| Sample count | Có bao nhiêu quan sát? | Không có count thì khó đánh giá độ tin cậy của tỷ lệ |
+| Mean latency | What is the average request duration? | A handful of very slow requests are masked by many fast ones |
+| p50 latency | At or below what duration do half of requests finish? | Reveals nothing about the slower half's tail |
+| p95/p99 latency | What do the slowest requests experience? | Requires well-sized histogram buckets and sample counts |
+| Error rate | What proportion of requests in the group failed? | Small samples fluctuate wildly; business failures may not emit HTTP 5xx |
+| Availability | What fraction of time or requests met availability criteria? | Depends on SLI definition and calculation method |
+| Throughput | How many requests/operations completed? | High RPS does not prove business success |
+| Sample count | How many observations exist? | Without counts, proportion reliability cannot be judged |
 
-Không kết luận region khỏe chỉ từ mean latency. Cần xem p95/p99, error count, request count, timeout, business success và cửa sổ thời gian.
+Never declare a region healthy from mean latency alone. Inspect p95/p99, error counts, request counts, timeouts, business success, and the time window.
 
-### Rate phải đi cùng denominator
+### Rates Must Accompany Denominators
 
-Một error rate 50% từ 2 request khác với 50% từ 200.000 request. Khi báo cáo theo cohort, luôn hiển thị:
+A 50% error rate across 2 requests differs completely from 50% across 200,000 requests. When reporting by cohort, always display:
 
-- Tổng số request/operation.
-- Số request thành công.
-- Số request lỗi.
+- Total requests/operations.
+- Successful requests.
+- Failed requests.
 - Error rate.
-- Cửa sổ thời gian.
-- Định nghĩa lỗi đang dùng.
+- Time window.
+- Error definition used.
 
-Nếu cohort có mẫu nhỏ, đánh dấu mức tin cậy và tiếp tục thu thập dữ liệu. Không loại bỏ cohort nhỏ chỉ vì mẫu nhỏ; với tenant quan trọng, một vài request thất bại cũng có thể là tín hiệu cần điều tra.
+If a cohort has a small sample, note the confidence level and keep collecting data. Do not dismiss small cohorts merely for being small; for high-value tenants, even a few failed requests warrant investigation.
 
-## 3. Weighted average và Simpson's paradox
+## 3. Weighted Averages and Simpson's Paradox
 
-Khi tổng hợp latency hoặc error rate, cần tính theo đúng trọng số của từng quan sát. Trung bình đơn giản của các regional error rate không tương đương error rate toàn hệ thống.
+When aggregating latency or error rates, weight each group by its observation count. An unweighted average of regional error rates does not equal the system-wide error rate.
 
-Error rate tổng:
+Overall error rate:
 
 \[
 R_{all} = \frac{\sum_i Errors_i}{\sum_i Requests_i}
 \]
 
-Tương đương weighted average:
+Equivalently, the weighted average:
 
 \[
 R_{all} = \sum_i \left(\frac{Requests_i}{Requests_{all}}\right) R_i
 \]
 
-Nếu lấy trung bình không trọng số của ba region trong ví dụ trước:
+Taking an unweighted average of the three regions in the prior example:
 
 \[
-\frac{0,1\% + 0,2\% + 40\%}{3} \approx 13,43\%
+\frac{0.1\% + 0.2\% + 40\%}{3} \approx 13.43\%
 \]
 
-Con số 13,43% không phản ánh error rate request thực tế của toàn hệ thống vì ba region có volume rất khác nhau. Ngược lại, weighted average 0,508% là đúng cho request tổng nhưng che khuất region có error rate 40%.
+The figure 13.43% does not reflect the real system-wide request error rate because the three regions have vastly different volumes. Conversely, the weighted average of 0.508% is accurate for total requests yet hides the region suffering a 40% error rate.
 
-Đây là lý do phải giữ cả hai góc nhìn:
+That is why both views are essential:
 
-- Weighted aggregate để hiểu trải nghiệm của request toàn hệ thống.
-- Segmented metric để phát hiện bất bình đẳng hoặc lỗi tập trung.
+- Weighted aggregates to understand global request experience.
+- Segmented metrics to uncover disparities or localized failures.
 
-Simpson's paradox có thể xuất hiện khi xu hướng trong từng nhóm khác với xu hướng tổng hợp do phân bố mẫu giữa các nhóm thay đổi. Ví dụ, sau deploy traffic chuyển nhiều hơn sang region có latency thấp; mean toàn hệ thống giảm dù latency của một số route trong từng region tăng. Luôn so sánh cùng cohort và cùng loại traffic trước/sau release.
+Simpson's paradox occurs when trends within individual groups reverse in the aggregate due to shifting group proportions. For example, after a deploy, more traffic shifts toward a low-latency region; global mean latency drops even though latency on certain routes actually climbed inside every region. Always compare identical cohorts and identical traffic types before and after a release.
 
-## 4. Chọn chiều phân rã phù hợp
+## 4. Selecting the Right Segmentation Dimensions
 
-Không cần gắn mọi label vào mọi metric. Hãy bắt đầu từ triệu chứng và phân rã theo những chiều có khả năng giải thích khác biệt.
+You do not need every label on every metric. Start from symptoms and segment along dimensions likely to explain differences.
 
-### Các chiều thường hữu ích
+### Commonly Useful Dimensions
 
-| Chiều | Câu hỏi điều tra |
+| Dimension | Investigative Question |
 | --- | --- |
-| Region | Lỗi tập trung ở vùng địa lý nào? |
-| Availability zone | Chỉ một zone hoặc subnet bị ảnh hưởng? |
-| Tenant/tenant tier | Một khách hàng hoặc nhóm khách hàng bị ảnh hưởng? |
-| Route/API operation | Endpoint nào thất bại? |
-| Application version | Lỗi có bắt đầu sau khi một version nhận traffic? |
-| Config revision | Một cấu hình theo vùng/tenant có khác biệt? |
-| Feature flag | Cohort bật feature mới có lỗi không? |
-| Database shard/cluster | Lỗi tập trung theo nơi lưu dữ liệu? |
-| Cache/broker/dependency | Một dependency cụ thể có lỗi hoặc quá tải? |
-| Client type/SDK version | Một loại client gửi request không tương thích? |
-| Request class | Upload, read, write, batch hay background job? |
+| Region | Which geographic region are errors concentrated in? |
+| Availability zone | Is only one zone or subnet affected? |
+| Tenant/tenant tier | Is a single customer or customer tier affected? |
+| Route/API operation | Which endpoint is failing? |
+| Application version | Did errors begin after one version took traffic? |
+| Config revision | Does a regional/tenant configuration differ? |
+| Feature flag | Is the cohort with a new feature enabled failing? |
+| Database shard/cluster | Are errors clustered by data location? |
+| Cache/broker/dependency | Is a specific dependency failing or saturated? |
+| Client type/SDK version | Is one client sending incompatible requests? |
+| Request class | Upload, read, write, batch, or background job? |
 
-### Phân rã theo thứ tự
+### Ordered Segmentation
 
-Một trình tự thực tế:
+A practical sequence:
 
-1. Region hoặc zone để xác định phạm vi địa lý.
-2. Route/operation để xác định chức năng bị lỗi.
-3. Version/config revision để liên kết với release.
-4. Dependency/shard để tìm bottleneck.
-5. Tenant tier/cohort để xác định phạm vi khách hàng.
-6. Request trace cụ thể để tái dựng một trường hợp lỗi.
+1. Region or zone to scope geography.
+2. Route/operation to identify failing functionality.
+3. Version/config revision to correlate with releases.
+4. Dependency/shard to find bottlenecks.
+5. Tenant tier/cohort to scope customer impact.
+6. Specific request traces to reproduce one failing case.
 
-Nếu triệu chứng bắt đầu từ một tenant, có thể đảo thứ tự: tenant → route → region → version/config → dependency.
+If the symptom begins with one tenant, reverse the order: tenant → route → region → version/config → dependency.
 
-## 5. Bảo vệ privacy và cardinality khi phân rã theo tenant
+## 5. Protecting Privacy and Cardinality When Segmenting by Tenant
 
-Tenant ID có thể có cardinality rất cao và có thể là dữ liệu nhạy cảm. Không nên đưa raw tenant ID vào label metric Prometheus cho mọi request nếu số tenant lớn. Điều này làm tăng series, chi phí memory và query, đồng thời có thể để lộ thông tin khách hàng.
+Tenant IDs can have very high cardinality and may constitute sensitive data. Do not attach raw tenant IDs as Prometheus metric labels on every request when tenant counts are large. Doing so inflates series count, memory, and query costs while risking customer data exposure.
 
-Các lựa chọn:
+Alternatives:
 
-- Dùng tenant tier, tenant class hoặc cohort đã được phê duyệt làm metric label.
-- Dùng region, plan, shard group hoặc routing class.
-- Ghi tenant reference đã pseudonymize trong structured logs/traces có access control.
-- Dùng exemplars hoặc trace link để đi từ metric aggregate tới request cụ thể.
-- Truy vấn tenant cụ thể qua hệ thống analytics/log search được bảo vệ.
-- Giới hạn retention và quyền truy cập theo data classification.
+- Use tenant tier, tenant class, or approved cohorts as metric labels.
+- Use region, plan, shard group, or routing class.
+- Record pseudonymized tenant references in access-controlled structured logs/traces.
+- Use exemplars or trace links to drill from aggregate metrics down to specific requests.
+- Query individual tenants via protected analytics/log search systems.
+- Restrict retention and access permissions per data classification.
 
-Không băm tenant ID rồi mặc định coi đó là dữ liệu vô danh. Hash ổn định vẫn có thể liên kết hoạt động của cùng tenant và có thể bị đối chiếu ngược nếu không gian ID dễ đoán. Áp dụng chính sách privacy của tổ chức.
+Do not hash tenant IDs and automatically assume the output is anonymous. Deterministic hashes still link activity for the same tenant and can be reversed if the ID space is predictable. Follow organizational privacy policies.
 
-### Metric và trace có vai trò khác nhau
+### Metrics and Traces Serve Different Roles
 
-- Metric cho biết xu hướng và tỷ lệ ở quy mô lớn.
-- Log cho biết sự kiện cụ thể và context.
-- Trace nối các bước xử lý qua nhiều service.
-- Business event cho biết nghiệp vụ thực sự thành công hay thất bại.
+- Metrics reveal trends and rates at scale.
+- Logs reveal discrete events and context.
+- Traces connect processing steps across services.
+- Business events reveal whether business outcomes actually succeeded or failed.
 
-Không đưa toàn bộ payload hoặc PII vào metric label. Dùng trace/log có kiểm soát để điều tra một tenant cụ thể.
+Never put full payloads or PII in metric labels. Use access-controlled traces/logs to investigate individual tenants.
 
-## 6. Quy trình điều tra khi dashboard tổng thể vẫn xanh
+## 6. Investigation Workflow When Global Dashboards Stay Green
 
-Một quy trình có thể lặp lại:
+A repeatable process:
 
 ~~~text
 Alert / customer report
@@ -183,106 +183,106 @@ Verify business recovery by cohort
 Record evidence and follow-up
 ~~~
 
-### Bước 1 — Xác nhận triệu chứng
+### Step 1 — Confirm Symptoms
 
-Ghi nhận:
+Record:
 
-- Ai báo lỗi: monitoring, support, customer hay internal operator.
-- Tenant/region/route nào được nêu.
-- Thời điểm bắt đầu và thời điểm gần nhất còn hoạt động bình thường.
-- Hành động người dùng đang cố thực hiện.
-- Error code/message hoặc business outcome.
-- Tần suất và tỷ lệ request bị ảnh hưởng.
-- Có ảnh hưởng tới ghi dữ liệu, thanh toán hoặc side effect không.
+- Who reported the issue: monitoring, support, customer, or internal operator.
+- Which tenant/region/route was named.
+- Start time and last known healthy timestamp.
+- Action the user was attempting.
+- Error code/message or business outcome.
+- Frequency and proportion of affected requests.
+- Whether data writes, payments, or side effects are impacted.
 
-Phân biệt “không thể truy cập”, “chậm”, “một thao tác lỗi” và “dữ liệu sai”. Đây là các triệu chứng khác nhau, cần bằng chứng khác nhau.
+Distinguish "unreachable," "slow," "operation fails," and "wrong data." These are distinct symptoms requiring distinct evidence.
 
-### Bước 2 — Xác định blast radius
+### Step 2 — Scope Blast Radius
 
-Xác định:
+Determine:
 
-- Tất cả tenant hay chỉ một tenant/cohort?
-- Một region, một zone hay một shard?
-- Một route hay mọi API?
-- Một version hay mọi version?
-- Request mới, request retry hay background job?
-- Chỉ read hay cả write?
-- Có dữ liệu bị sai hoặc side effect lặp không?
+- All tenants or one tenant/cohort?
+- One region, one zone, or one shard?
+- One route or all APIs?
+- One version or all versions?
+- Fresh requests, retries, or background jobs?
+- Reads only or writes too?
+- Is there corrupted data or duplicate side effects?
 
-Không thu hẹp phạm vi quá sớm dựa trên một ticket. Dùng telemetry để kiểm tra liệu các tenant khác trong cùng region hoặc cùng dependency có gặp triệu chứng tương tự.
+Do not narrow scope prematurely from a single ticket. Use telemetry to check whether other tenants in the same region or on the same dependency share the symptom.
 
-### Bước 3 — So sánh cohort với baseline
+### Step 3 — Compare Cohort Against Baseline
 
-Chọn baseline cùng giờ/ngày hoặc cùng traffic pattern nếu có seasonality. So sánh:
+Pick a baseline at the same time of day/week or matching traffic pattern if seasonality exists. Compare:
 
-- Error count/rate.
+- Error counts/rates.
 - p50/p95/p99 latency.
-- Request volume và business completion.
-- Retry/timeout.
-- Dependency latency/error.
+- Request volume and business completion.
+- Retries/timeouts.
+- Dependency latency/errors.
 - Capacity/saturation.
-- Version/config/route.
+- Versions/configs/routes.
 
-So sánh cùng route và request class để tránh traffic mix khác nhau làm kết luận sai.
+Compare identical routes and request classes so shifting traffic mixes do not mislead conclusions.
 
-## 7. Xác định thời điểm bắt đầu và tương quan với deployment
+## 7. Pinpointing Start Time and Correlating with Deployments
 
-Incident chỉ xảy ra ở một region hoặc tenant có thể liên quan đến một rollout phân phối không đồng đều.
+An incident localized to one region or tenant may trace back to an unevenly distributed rollout.
 
-Đối chiếu timeline:
+Cross-check timelines:
 
 - Release start/end.
-- Thời điểm candidate bắt đầu nhận traffic.
-- Traffic weight theo region/cohort.
-- Image digest hoặc function version.
-- Config/secret revision.
-- Feature flag activation.
-- Database migration hoặc index change.
-- DNS/load balancer/service discovery update.
-- Autoscaling event và node replacement.
+- When the candidate began receiving traffic.
+- Traffic weights by region/cohort.
+- Image digests or function versions.
+- Config/secret revisions.
+- Feature flag activations.
+- Database migrations or index changes.
+- DNS/load balancer/service discovery updates.
+- Autoscaling events and node replacements.
 
-### Những câu hỏi cần đặt ra
+### Questions to Ask
 
-1. Cohort lỗi có nhận phiên bản mới sớm hơn các cohort khác không?
-2. Region đó có route tới một candidate pool riêng không?
-3. Tenant đó có bật feature flag mới hoặc cấu hình riêng không?
-4. Một số instance có config revision khác với phần còn lại?
-5. Lỗi có bắt đầu đúng lúc traffic weight tăng?
-6. Release đã được promote toàn bộ hay vẫn đang Canary?
-7. Có một batch/zone bị thiếu readiness hoặc chạy image cũ?
-8. Rollback đã thực sự chuyển request của cohort đó về version ổn định chưa?
+1. Did the failing cohort receive the new version earlier than other cohorts?
+2. Does that region route to a separate candidate pool?
+3. Did that tenant have a new feature flag or custom override enabled?
+4. Do some instances carry a different config revision from the rest?
+5. Did errors begin right when traffic weight increased?
+6. Was the release fully promoted or still in Canary?
+7. Did a batch/zone lack readiness or keep running an old image?
+8. Did rollback actually move that cohort's requests back to the stable version?
 
-### Không giả định correlation là causation
+### Do Not Assume Correlation Equals Causation
 
-Nếu lỗi xuất hiện sau deploy, release là giả thuyết mạnh nhưng chưa phải bằng chứng. Cần kiểm tra dependency, traffic pattern, data issue, quota, network và thay đổi bên ngoài. Trong lúc điều tra, có thể pause promotion để giữ blast radius ổn định.
+If errors start after a deploy, the release is a strong hypothesis, not proof. Inspect dependencies, traffic patterns, data issues, quotas, networking, and external changes. During investigation, pause promotion to stabilize blast radius.
 
-## 8. Điều tra routing và traffic distribution
+## 8. Investigating Routing and Traffic Distribution
 
-Một region hoặc tenant có thể bị ảnh hưởng vì request được gửi tới backend khác với dự kiến:
+A region or tenant may be impacted because requests reach an unexpected backend:
 
-- Geo-DNS hoặc global load balancer chọn sai region.
-- Weighted routing không áp dụng đồng nhất.
-- Sticky session giữ một cohort trên backend cũ/lỗi.
-- Tenant affinity hoặc shard routing bị lệch.
-- Service discovery cache chưa cập nhật.
-- Một proxy/edge node vẫn dùng config revision cũ.
-- Retry policy chuyển request sang region khác nhưng session/state không tương thích.
+- Geo-DNS or global load balancer selects the wrong region.
+- Weighted routing is not applied uniformly.
+- Sticky sessions keep a cohort on an old/broken backend.
+- Tenant affinity or shard routing is skewed.
+- Service discovery caches have not refreshed.
+- An edge/proxy node still runs an old config revision.
+- Retry policies fail over requests to another region where session/state is incompatible.
 
-### Kiểm tra route thực tế
+### Checking Actual Routing
 
-Đối chiếu:
+Cross-check:
 
-- Client resolver/DNS result.
-- Edge/gateway region và backend target.
-- Request log có backend instance/version.
-- Service mesh route/cluster/endpoint.
-- Tenant-to-region mapping.
-- Database shard/partition mapping.
+- Client resolver/DNS results.
+- Edge/gateway region and backend target.
+- Request logs showing backend instance/version.
+- Service mesh routes/clusters/endpoints.
+- Tenant-to-region mappings.
+- Database shard/partition mappings.
 - Retry/failover history.
 
-Đừng chỉ đọc desired routing configuration. Cần xác minh request thực tế đã đi qua backend nào.
+Do not read only desired routing config. Verify which backend actually served the requests.
 
-### Ví dụ route log
+### Example Route Log
 
 ~~~json
 {
@@ -300,118 +300,118 @@ Một region hoặc tenant có thể bị ảnh hưởng vì request được g�
 }
 ~~~
 
-Ví dụ dùng tenant cohort thay raw tenant ID. Request ID chỉ nên xuất hiện trong log/trace có access control, không dùng làm metric label.
+This example uses `tenant_cohort` instead of raw tenant ID. Request IDs belong in access-controlled logs/traces, never metric labels.
 
-## 9. Điều tra khác biệt cấu hình theo region và tenant
+## 9. Investigating Configuration Differences by Region and Tenant
 
-Một artifact giống nhau không bảo đảm runtime giống nhau. Cấu hình có thể thay đổi theo:
+An identical artifact does not guarantee identical runtime behavior. Config can vary by:
 
 - Region/zone.
-- Tenant tier hoặc tenant-specific override.
+- Tenant tier or tenant-specific overrides.
 - Environment/cluster.
 - Secret/certificate revision.
-- Feature flag.
-- Endpoint của dependency.
-- Quota/rate limit.
+- Feature flags.
+- Dependency endpoints.
+- Quotas/rate limits.
 - Timezone/locale/currency.
-- Network route/firewall.
+- Network routes/firewalls.
 
-### Configuration drift
+### Configuration Drift
 
-Kiểm tra desired revision và observed revision:
+Compare desired vs. observed revisions:
 
-| Thành phần | Cần đối chiếu |
+| Component | What to Compare |
 | --- | --- |
-| Application image | Digest thực tế so với release record |
-| Config | Revision và hash của non-secret config |
-| Secret | Version reference và trạng thái mount/load |
-| Feature flag | Giá trị theo region/tenant/cohort và thời điểm đổi |
-| Certificate | Issuer, expiry, chain và trust store |
-| Endpoint | Host/region/port của dependency |
-| Quota | Limit thực tế theo account/region/tenant |
-| Runtime | OS/runtime/library và startup flags |
+| Application image | Actual digest vs. release record |
+| Config | Revision and hash of non-secret config |
+| Secret | Version reference and mount/load state |
+| Feature flag | Values by region/tenant/cohort and change timestamps |
+| Certificate | Issuer, expiry, chain, and trust store |
+| Endpoint | Dependency host/region/port |
+| Quota | Actual limits by account/region/tenant |
+| Runtime | OS/runtime/libraries and startup flags |
 
-Không dump secret để so sánh. So sánh secret version/reference, metadata và kết quả xác thực truy cập. Nếu cần kiểm tra nội dung, dùng quy trình security được phê duyệt.
+Never dump secrets to compare them. Compare secret versions/references, metadata, and auth outcomes. If content inspection is necessary, use approved security procedures.
 
-### Feature flag chỉ bật cho một tenant
+### Feature Flags Enabled Only for One Tenant
 
-Nếu một tenant là cohort thử nghiệm, kiểm tra:
+If one tenant serves as a test cohort, check:
 
-- Flag key và revision.
+- Flag key and revision.
 - Rule evaluation context.
-- Tenant allowlist/segment.
+- Tenant allowlist/segments.
 - Percentage rollout salt/consistent hashing.
-- Thời điểm flag đổi.
+- When the flag changed.
 - Flag cache TTL/refresh.
-- Fallback khi flag service unavailable.
+- Fallback behavior when the flag service is unavailable.
 
-Một flag có thể bật cho đúng tenant nhưng rule phụ thuộc region/plan khiến một số request đánh giá khác nhau. Ghi kết quả evaluation an toàn trong trace để tái dựng quyết định.
+A flag may be enabled for the right tenant yet have region/plan rules causing inconsistent evaluations across requests. Log safe evaluation results in traces to reconstruct decisions.
 
-## 10. Điều tra dependency và data locality
+## 10. Investigating Dependencies and Data Locality
 
-Một region có thể chạy application khỏe nhưng dependency gần đó lỗi hoặc chậm:
+A region may run healthy application code while a nearby dependency fails or slows down:
 
-- Database primary/replica tại region.
-- Cross-region database call.
-- Cache cluster hoặc Redis shard.
-- Queue/broker partition.
-- Object storage endpoint.
-- DNS resolver hoặc certificate authority path.
-- External payment/identity API.
-- Network peering, NAT, firewall hoặc service mesh egress.
+- Regional database primary/replica.
+- Cross-region database calls.
+- Cache clusters or Redis shards.
+- Queue/broker partitions.
+- Object storage endpoints.
+- DNS resolvers or certificate authority paths.
+- External payment/identity APIs.
+- Network peering, NAT, firewalls, or service mesh egress.
 
-### Kiểm tra latency theo hop
+### Checking Per-Hop Latency
 
-Phân rã thời gian request:
+Break down request time:
 
 \[
 T_{total} = T_{edge} + T_{app} + T_{db} + T_{cache} + T_{external} + T_{queue}
 \]
 
-Đây là mô hình khái niệm; các khoảng thời gian có thể chồng lấp khi xử lý song song. Dùng distributed trace để xem span thực tế, không cộng máy móc các span song song.
+This is a conceptual model; durations may overlap during parallel execution. Inspect actual spans in distributed traces rather than mechanically adding parallel spans.
 
-### Các dấu hiệu theo dependency
+### Dependency-Specific Symptoms
 
-| Triệu chứng | Hướng điều tra |
+| Symptom | Investigation Direction |
 | --- | --- |
-| App latency cao, DB span cao | Connection pool, query plan, lock, replica lag |
-| App latency cao, external span cao | Rate limit, timeout, route/endpoint, provider incident |
-| Cache miss tăng riêng region | Cache cold, key version, eviction hoặc cluster lỗi |
-| Queue age tăng riêng cohort | Consumer lag, partition skew, poison message |
-| TLS handshake lỗi | Certificate, trust chain, clock skew, SNI |
-| Chỉ write lỗi | Primary routing, permission, schema constraint, transaction |
-| Chỉ read lỗi | Replica lag, stale cache, read routing |
-| Cross-region latency tăng | Data locality, routing và replication path |
+| High app latency, high DB span | Connection pools, query plans, locks, replica lag |
+| High app latency, high external span | Rate limits, timeouts, routes/endpoints, provider incidents |
+| Cache misses spike in one region | Cold cache, key version, evictions, or cluster failure |
+| Queue age rises in one cohort | Consumer lag, partition skew, poison messages |
+| TLS handshake failures | Certificates, trust chains, clock skew, SNI |
+| Writes fail only | Primary routing, permissions, schema constraints, transactions |
+| Reads fail only | Replica lag, stale cache, read routing |
+| Cross-region latency rises | Data locality, routing, and replication paths |
 
-### Tenant-to-shard skew
+### Tenant-to-Shard Skew
 
-Một tenant lớn có thể tập trung dữ liệu trên một shard hoặc partition. Khi tenant đó tăng tải, shard riêng có thể quá tải trong khi database cluster trung bình vẫn khỏe. Kiểm tra:
+A large tenant can have its data concentrated on a single shard or partition. When that tenant surges, its dedicated shard saturates while the average database cluster stays healthy. Check:
 
-- Request/operation count theo shard.
-- CPU/IOPS/connection/lock theo shard.
-- Data size và hot key.
-- Query latency theo tenant cohort.
+- Request/operation counts per shard.
+- CPU/IOPS/connections/locks per shard.
+- Data size and hot keys.
+- Query latency per tenant cohort.
 - Partition/consumer lag.
-- Rebalancing hoặc migration gần đây.
+- Recent rebalancing or migrations.
 
-Không chuyển tenant sang shard khác khi chưa hiểu consistency, migration và routing semantics. Hành động đó có thể gây split-brain hoặc dữ liệu không đồng nhất.
+Never move a tenant to another shard without understanding consistency, migration, and routing semantics. Doing so can cause split-brain or inconsistent data.
 
-## 11. Điều tra latency tail và error theo cohort
+## 11. Investigating Tail Latency and Errors by Cohort
 
-Mean latency tốt không chứng minh tail latency tốt. Nếu chỉ một tenant gặp query chậm, p99 toàn hệ thống có thể không thay đổi đáng kể.
+Good mean latency does not prove good tail latency. If only one tenant hits slow queries, system-wide p99 may scarcely move.
 
-Ví dụ:
+Example:
 
-| Cohort | Request | p50 | p95 | p99 |
+| Cohort | Requests | p50 | p95 | p99 |
 | --- | ---: | ---: | ---: | ---: |
-| General tenants | 990.000 | 80 ms | 180 ms | 350 ms |
-| Tenant cohort X | 10.000 | 120 ms | 4.000 ms | 8.000 ms |
+| General tenants | 990,000 | 80 ms | 180 ms | 350 ms |
+| Tenant cohort X | 10,000 | 120 ms | 4,000 ms | 8,000 ms |
 
-Nếu metric tổng được tính từ toàn bộ request, 1% tenant cohort X có thể không đủ ảnh hưởng rõ lên p99 toàn hệ thống tùy cách tổng hợp và phân bố. Nhưng đối với tenant X, p95/p99 đã vượt ngưỡng nghiêm trọng.
+When aggregate metrics cover all requests, 1% from tenant cohort X may barely register on global p99 depending on aggregation and distribution. Yet for tenant X, p95/p99 has severely breached thresholds.
 
-### Histogram aggregation
+### Histogram Aggregation
 
-Để tính percentile đúng trên nhiều instance, cần aggregate histogram buckets rồi mới tính quantile; không lấy trung bình các p95 instance. Ví dụ PromQL với histogram:
+To compute accurate percentiles across multiple instances, aggregate histogram buckets before computing quantiles; never average per-instance p95 values. PromQL histogram example:
 
 ~~~promql
 histogram_quantile(
@@ -422,7 +422,7 @@ histogram_quantile(
 )
 ~~~
 
-Để xem request rate theo region:
+Request rate by region:
 
 ~~~promql
 sum by (region) (
@@ -430,7 +430,7 @@ sum by (region) (
 )
 ~~~
 
-Để xem error ratio theo region:
+Error ratio by region:
 
 ~~~promql
 sum by (region) (
@@ -442,19 +442,19 @@ sum by (region) (
 )
 ~~~
 
-Tên metric/label chỉ là ví dụ. Cần xác minh instrumentation hiện tại, status semantics và cách xử lý zero denominator. Với tenant cụ thể, ưu tiên log/trace analytics hoặc cohort đã được phê duyệt thay raw tenant ID làm label metric.
+Metric/label names are examples. Verify current instrumentation, status semantics, and zero-denominator handling. For specific tenants, prefer log/trace analytics or approved cohorts over raw tenant IDs as metric labels.
 
-## 12. Business metric có thể phát hiện lỗi mà HTTP metric bỏ sót
+## 12. Business Metrics Catch Failures That HTTP Metrics Miss
 
-Một API có thể trả HTTP 200 nhưng nghiệp vụ không hoàn tất:
+An API can return HTTP 200 while the business flow fails:
 
-- Đơn hàng tạo nhưng không có payment intent.
-- Payment authorization thành công nhưng order state không cập nhật.
-- File upload trả accepted nhưng object chưa finalize.
-- User đăng nhập thành công nhưng không đọc được profile.
-- Event được ack nhưng downstream consumer chưa xử lý.
+- Order created without a payment intent.
+- Payment authorization succeeds yet order state fails to update.
+- File upload returns accepted yet object never finalizes.
+- User logs in successfully yet cannot load profile.
+- Event acked yet downstream consumer never processes it.
 
-Vì vậy, cần xác định business SLI:
+Therefore, define business SLIs:
 
 - Checkout completion rate.
 - Payment authorization/capture success.
@@ -462,90 +462,90 @@ Vì vậy, cần xác định business SLI:
 - Login/session establishment success.
 - Data read/write correctness.
 - Job completion rate.
-- Notification delivery/acknowledgement.
+- Notification delivery/acknowledgment.
 
-### Định nghĩa numerator và denominator
+### Defining Numerators and Denominators
 
-Ví dụ checkout completion rate:
+Checkout completion rate example:
 
 \[
 CheckoutSuccessRate =
 \frac{CompletedOrders}{ValidCheckoutAttempts}
 \]
 
-Không dùng tổng số HTTP request làm denominator nếu một checkout có nhiều request. Định nghĩa một business attempt duy nhất và cách loại bỏ test/cancelled flow.
+Do not use total HTTP requests as the denominator if one checkout involves multiple requests. Define a single logical business attempt and how test/cancelled flows are excluded.
 
-### Đối chiếu dữ liệu
+### Data Reconciliation
 
-Khi nghi ngờ lỗi ghi dữ liệu:
+When suspecting data-write bugs:
 
-1. Chọn một số business operation ID có thể truy vết an toàn.
-2. Kiểm tra trạng thái ở service nguồn và dependency.
-3. Đối chiếu event/outbox/queue.
-4. Xác định operation đã commit, pending hay không rõ kết quả.
-5. Tránh chạy lại thao tác tạo side effect khi chưa xác minh.
-6. Ghi reconciliation result và owner.
+1. Pick several safely traceable business operation IDs.
+2. Check state in both the source service and dependencies.
+3. Cross-check events/outbox/queues.
+4. Determine whether operations committed, are pending, or have unknown outcomes.
+5. Avoid re-running side-effecting operations before verification.
+6. Record reconciliation results and owners.
 
-## 13. Correlate deployment strategy với phân khúc lỗi
+## 13. Correlating Deployment Strategy with Segment Failures
 
-Các chiến lược triển khai tạo ra những kiểu phân bố version khác nhau. Điều tra cần hiểu strategy đang dùng.
+Deployment strategies produce distinct version distribution patterns. Investigations must account for the strategy in use.
 
-| Strategy | Mẫu lỗi theo cohort có thể gặp | Bằng chứng cần đối chiếu |
+| Strategy | Cohort Failure Patterns to Expect | Evidence to Cross-Check |
 | --- | --- | --- |
-| Recreate | Region được restart vào thời điểm khác, hoặc một pool chưa phục hồi | Restart timeline, readiness, routing và startup |
-| Rolling Update | Một số Pod/zone đã lên version mới, số khác còn version cũ | Pod/instance version, batch timeline, readiness và error theo version |
-| Blue-Green | Một region/route chuyển sang Green nhưng region khác còn Blue | Backend pool, listener rule, traffic convergence và Green health |
-| Canary | Chỉ cohort/tenant/region được chọn nhận candidate | Cohort rule, traffic weight thực tế, sample size và candidate metrics |
+| Recreate | Regions restarted at different times, or one pool fails to recover | Restart timelines, readiness, routing, and startup |
+| Rolling Update | Some Pods/zones on new version while others remain on old | Pod/instance versions, batch timelines, readiness, and per-version errors |
+| Blue-Green | One region/route shifted to Green while another stays on Blue | Backend pools, listener rules, traffic convergence, and Green health |
+| Canary | Only selected cohorts/tenants/regions receive candidate | Cohort rules, actual traffic weights, sample sizes, and candidate metrics |
 
-### Rolling Update: version skew
+### Rolling Update: Version Skew
 
-Trong rollout, Pod cũ và mới có thể cùng phục vụ. Nếu lỗi chỉ xuất hiện ở request đi qua Pod mới, phân rã theo image digest/version. Nếu lỗi chỉ xuất hiện khi request đi qua cả hai version trong cùng workflow, kiểm tra schema/API/session compatibility.
+During rollouts, old and new Pods serve concurrently. If failures occur only on requests hitting new Pods, segment by image digest/version. If failures occur only when a workflow spans both versions, inspect schema/API/session compatibility.
 
-### Blue-Green: route lệch giữa vùng
+### Blue-Green: Cross-Region Route Drift
 
-Một global router có thể chuyển region A sang Green nhưng region B vẫn tới Blue. Nếu hai version ghi shared state khác nhau, lỗi có thể chỉ xảy ra khi user chuyển vùng hoặc request retry qua region khác.
+A global router may move region A to Green while region B remains on Blue. If the two versions write shared state differently, errors may trigger only when users roam regions or requests fail over across regions.
 
-### Canary: cohort rule sai
+### Canary: Broken Cohort Rules
 
-Canary có thể nhắm tenant tier, region hoặc percentage hash. Kiểm tra cohort membership thực tế và traffic share; không chỉ đọc cấu hình rule. Một lỗi hash/salt hoặc cache flag có thể làm tenant ngoài cohort cũng nhận candidate.
+Canaries may target tenant tiers, regions, or percentage hashes. Verify actual cohort membership and traffic shares rather than merely reading rule configs. A hash/salt bug or stale flag cache can expose unintended tenants to the candidate.
 
-## 14. Dùng distributed tracing để tìm điểm khác biệt
+## 14. Using Distributed Tracing to Spot Differences
 
-Trace giúp nối request từ edge qua gateway, service, database và dependency. Khi điều tra region/tenant, cần giữ các thuộc tính an toàn để phân nhóm:
+Traces connect requests from edge through gateways, services, databases, and dependencies. When investigating regions/tenants, preserve safe grouping attributes:
 
-- region và availability zone.
-- service name và route.
-- release ID/application version.
+- `region` and availability zone.
+- `service_name` and route.
+- `release_id`/application version.
 - config revision.
-- backend pool hoặc target group.
-- tenant cohort hoặc pseudonymous reference khi được phép.
-- dependency name và region.
+- backend pool or target group.
+- tenant cohort or pseudonymous reference when permitted.
+- dependency name and region.
 - error type/status.
 - retry attempt.
 
-### Trace nên trả lời
+### Questions Traces Should Answer
 
-1. Request được nhận ở edge/region nào?
-2. Router chọn backend pool nào?
-3. Backend instance chạy version/config nào?
-4. Span nào chiếm nhiều thời gian?
-5. Dependency nào trả lỗi?
-6. Có retry hoặc failover sang region khác không?
-7. Business operation đã commit chưa?
+1. At which edge/region did the request enter?
+2. Which backend pool did the router select?
+3. Which version/config did the backend instance run?
+4. Which span consumed the most time?
+5. Which dependency returned errors?
+6. Did retries or cross-region failover occur?
+7. Did the business operation commit?
 
-### Trace sampling
+### Trace Sampling
 
-Head-based sampling có thể bỏ qua request lỗi nếu tỷ lệ sampling thấp. Tail-based sampling có thể ưu tiên giữ trace lỗi/chậm nhưng cần pipeline và capacity phù hợp. Trong incident, có thể tăng sampling có kiểm soát cho cohort/route bị ảnh hưởng theo policy, tránh bật trace toàn bộ payload nhạy cảm.
+Head-based sampling can drop error traces when sampling rates are low. Tail-based sampling prioritizes keeping error/slow traces but requires proper pipelines and capacity. During incidents, boost sampling safely for affected cohorts/routes per policy without capturing sensitive payloads.
 
-Không giả định trace thiếu đồng nghĩa request không xảy ra. Dùng request count, log, gateway metrics và business record để kiểm tra sampling gap.
+Do not assume missing traces mean requests never happened. Use request counts, logs, gateway metrics, and business records to spot sampling gaps.
 
-## 15. Khoanh vùng bằng so sánh đối chứng
+## 15. Isolating Through Control-Group Comparison
 
-Chọn cohort bị ảnh hưởng và một cohort tương tự đang hoạt động tốt. So sánh cùng route, cùng khoảng thời gian và mức tải gần nhau.
+Pick the affected cohort and a comparable healthy cohort. Compare identical routes, identical time windows, and similar load levels.
 
-Ví dụ:
+Example:
 
-| Thuộc tính | Cohort lỗi | Cohort đối chứng |
+| Attribute | Failing Cohort | Control Cohort |
 | --- | --- | --- |
 | Region | eu-west-1 | ap-southeast-1 |
 | Route | POST /orders | POST /orders |
@@ -553,86 +553,86 @@ Ví dụ:
 | Config revision | R42 | R42 |
 | Feature flag | checkout-v2 on | checkout-v2 on |
 | DB shard | shard-17 | shard-03 |
-| Error rate | 35% | 0,2% |
+| Error rate | 35% | 0.2% |
 | DB p95 | 2.8 s | 90 ms |
 
-Trong ví dụ, cùng version/config/route nhưng shard khác nhau và DB latency chênh lớn. Đây là bằng chứng hướng điều tra tới data locality/shard, nhưng vẫn cần kiểm tra query mix, tenant size, lock và load.
+Here, versions/configs/routes match yet shards differ and DB latency diverges sharply. This points the investigation toward data locality/shards, though you must still check query mix, tenant sizes, locks, and load.
 
-### Chọn đối chứng phù hợp
+### Picking a Suitable Control
 
-- Cùng route và request class.
-- Cùng version/config nếu đang kiểm tra region.
-- Cùng region nhưng tenant khác nếu đang kiểm tra tenant-specific issue.
-- Cùng tenant nhưng region/backend khác nếu đang kiểm tra locality/routing.
-- Cùng thời điểm hoặc traffic window tương đương.
+- Same route and request class.
+- Same version/config when checking regions.
+- Same region, different tenant when checking tenant-specific issues.
+- Same tenant, different region/backend when checking locality/routing.
+- Same timestamp or equivalent traffic window.
 
-Không so sánh hai cohort khác hoàn toàn về traffic mix rồi kết luận nguyên nhân từ một metric.
+Never compare two cohorts with completely different traffic mixes and conclude root cause from a single metric.
 
-## 16. Quyết định containment theo blast radius
+## 16. Blast-Radius-Based Containment Decisions
 
-Trong incident, ưu tiên giảm tác động và giữ dữ liệu an toàn trước khi tìm root cause đầy đủ.
+During incidents, prioritize shrinking impact and protecting data before completing full root cause analysis.
 
-Các hành động có thể cân nhắc:
+Actions to consider:
 
-- Pause traffic ramp hoặc promotion.
-- Tắt feature flag bị nghi ngờ cho cohort cụ thể.
-- Chuyển traffic khỏi region/zone lỗi nếu failover path đã được kiểm chứng.
-- Route tenant về pool ổn định nếu session/data compatibility cho phép.
-- Giảm concurrency để bảo vệ shared dependency.
-- Tạm dừng consumer/job gây lỗi hoặc retry storm.
-- Tăng capacity cho shard/dependency nếu thiếu tài nguyên đã được xác nhận.
-- Rollback version/config nếu bằng chứng cho thấy regression và rollback an toàn.
-- Bật maintenance/read-only mode nếu nguy cơ ghi sai dữ liệu cao.
+- Pause traffic ramps or promotions.
+- Disable suspect feature flags for the affected cohort.
+- Shift traffic away from a failing region/zone if failover paths are verified.
+- Route the tenant to a stable pool if session/data compatibility permits.
+- Reduce concurrency to protect shared dependencies.
+- Pause failing consumers/jobs or retry storms.
+- Add capacity to saturated shards/dependencies once verified.
+- Roll back version/config if evidence shows regression and rollback is safe.
+- Enable maintenance/read-only mode if risk of corrupt writes is high.
 
-### Chọn hành động theo loại lỗi
+### Choosing Actions by Failure Class
 
-| Bằng chứng | Hành động ban đầu có thể phù hợp |
+| Evidence | Likely Appropriate Initial Action |
 | --- | --- |
-| Candidate lỗi riêng, stable khỏe | Pause/rollback candidate theo cohort |
-| Một region dependency quá tải | Giảm traffic, failover có kiểm soát hoặc scale dependency |
-| Tenant config sai | Khôi phục config revision/flag cho tenant và xác minh |
-| Database shard lỗi | Bảo vệ write, xử lý shard theo runbook data platform |
-| Routing lệch | Sửa route/endpoint và xác minh traffic thực tế |
-| Data correctness không rõ | Ngăn retry/side effect gây thêm lỗi, reconciliation trước |
-| Network partition | Giữ consistency policy, tránh split-brain và failover mù |
+| Candidate fails alone, stable healthy | Pause/roll back candidate per cohort |
+| One region dependency saturated | Shed traffic, controlled failover, or scale dependency |
+| Wrong tenant config | Restore tenant config revision/flag and verify |
+| Database shard failing | Protect writes, follow data platform shard runbook |
+| Routing drift | Fix routes/endpoints and verify live traffic |
+| Unclear data correctness | Halt retries/side effects, reconcile first |
+| Network partition | Enforce consistency policy, avoid split-brain and blind failover |
 
-Không chuyển traffic sang region khác chỉ vì region đó có metric xanh. Kiểm tra capacity, data replication lag, session affinity, write ownership và khả năng xử lý dữ liệu trước failover.
+Never fail over traffic to another region solely because its dashboard is green. Check capacity, replication lag, session affinity, write ownership, and data handling first.
 
-## 17. Rollback theo cohort và giới hạn của rollback
+## 17. Cohort-Level Rollback and Rollback Limits
 
-Rollback có thể là:
+Rollback may involve:
 
-- Chuyển traffic một cohort về version ổn định.
-- Đổi alias/route cho một region.
-- Revert config/feature flag của tenant.
-- Roll back toàn bộ release.
-- Roll-forward một bản sửa tương thích.
+- Moving one cohort's traffic back to stable.
+- Updating an alias/route for one region.
+- Reverting a tenant's config/feature flag.
+- Rolling back the entire release.
+- Rolling forward a compatible fix.
 
-Trước khi rollback, kiểm tra:
+Before rolling back, verify:
 
-- Version cũ có đọc được state do version mới ghi không?
-- Schema migration có backward compatible không?
-- Event mới đã phát tới queue/consumer cũ chưa?
-- Session/token/cache format có tương thích không?
-- Side effect payment/email/shipment đã xảy ra chưa?
-- Traffic có còn tới candidate qua connection cũ hoặc cache route không?
+- Can the old version read state written by the new version?
+- Is the schema migration backward-compatible?
+- Have new events been published to old queues/consumers?
+- Are session/token/cache formats compatible?
+- Have external payment/email/shipment side effects occurred?
+- Will traffic keep hitting the candidate via old connections or cached routes?
 
-Nếu chỉ một tenant bị ảnh hưởng, rollback toàn bộ có thể tạo rủi ro không cần thiết cho các cohort khỏe. Nhưng rollback riêng tenant cũng cần route/feature flag có thể kiểm soát và không làm vỡ shared state.
+If only one tenant is affected, a global rollback can create unnecessary risk for healthy cohorts. However, tenant-specific rollback still requires controllable routes/flags and must not break shared state.
 
-### Sau rollback
+### Post-Rollback
 
-1. Xác minh traffic thực tế về version/config mục tiêu.
-2. Theo dõi error/latency/business metric riêng cohort.
-3. Kiểm tra request in-flight và retry.
-4. Đối soát dữ liệu/side effect.
-5. Giữ telemetry và evidence của candidate để điều tra.
-6. Không xóa candidate/config record trước khi hoàn tất incident review.
+1. Verify actual traffic returned to the target version/config.
+2. Monitor per-cohort error/latency/business metrics.
+3. Inspect in-flight requests and retries.
+4. Reconcile data/side effects.
+5. Preserve candidate telemetry and evidence for investigation.
+6. Do not delete candidate/config records before incident review completes.
 
-## 18. Các truy vấn metric minh họa
+## 18. Illustrative Metric Queries
 
-Các ví dụ sau dùng Prometheus-style metric. Tên metric/label cần thay bằng schema thực tế của hệ thống.
+Examples use Prometheus-style metrics. Replace metric/label names with your system's real schema.
 
-### Error rate theo region
+### Error Rate by Region
 
 ~~~promql
 sum by (region) (
@@ -644,7 +644,7 @@ sum by (region) (
 )
 ~~~
 
-### Error count và request count theo region
+### Error Count and Request Count by Region
 
 ~~~promql
 sum by (region) (
@@ -658,7 +658,7 @@ sum by (region) (
 )
 ~~~
 
-### p95 latency theo region và route
+### p95 Latency by Region and Route
 
 ~~~promql
 histogram_quantile(
@@ -669,7 +669,7 @@ histogram_quantile(
 )
 ~~~
 
-### Request rate theo application version
+### Request Rate by Application Version
 
 ~~~promql
 sum by (region, application_version) (
@@ -677,7 +677,7 @@ sum by (region, application_version) (
 )
 ~~~
 
-### Candidate error ratio
+### Candidate Error Ratio
 
 ~~~promql
 sum(
@@ -689,15 +689,15 @@ sum(
 )
 ~~~
 
-Nếu denominator bằng 0, query có thể trả NaN hoặc không có series. Dashboard cần thể hiện “không có mẫu” thay vì hiển thị 0% lỗi.
+If the denominator is 0, queries may return `NaN` or empty series. Dashboards should display "no data" rather than 0% errors.
 
-### Lưu ý về label
+### Label Notes
 
-Label như region, route, application_version và release_track thường có cardinality có thể kiểm soát. Raw tenant ID, request ID, user ID hoặc order ID có thể tạo cardinality rất lớn. Dùng logs/traces/analytics có kiểm soát cho truy vấn tenant cụ thể.
+Labels like `region`, `route`, `application_version`, and `release_track` typically have manageable cardinality. Raw `tenant_id`, `request_id`, `user_id`, or `order_id` can explode cardinality. Use access-controlled logs/traces/analytics for specific tenant lookups.
 
-## 19. Truy vấn dữ liệu nghiệp vụ để kiểm tra cohort
+## 19. Querying Business Data to Verify Cohorts
 
-Metric HTTP có thể tốt trong khi nghiệp vụ thất bại. Có thể dùng bảng aggregate/warehouse để tính completion rate theo region/tenant cohort.
+HTTP metrics may look clean while business flows fail. Use aggregate/warehouse tables to compute completion rates by region/tenant cohort.
 
 ~~~sql
 SELECT
@@ -715,250 +715,250 @@ GROUP BY region, tenant_tier
 ORDER BY completion_rate ASC;
 ~~~
 
-Truy vấn chỉ là ví dụ; cần xác định trạng thái hợp lệ, loại bỏ test data và bảo đảm mỗi business attempt chỉ được đếm một lần. Không chạy query phân tích nặng trực tiếp trên primary production database trong incident nếu có thể làm tăng tải; ưu tiên replica/warehouse hoặc query có giới hạn.
+This query is an example; define valid statuses, exclude test data, and ensure each business attempt is counted once. Avoid running heavy analytical queries directly on primary production databases during incidents if doing so adds load; prefer replicas/warehouses or bounded queries.
 
-## 20. Dashboard cho sự cố theo region/tenant
+## 20. Dashboard Design for Region/Tenant Incidents
 
-Một dashboard hữu ích nên có các hàng:
+A useful dashboard should include these rows:
 
-### Hàng 1 — Tổng quan
+### Row 1 — Overview
 
 - Overall availability/error rate.
 - Overall p50/p95/p99 latency.
-- Request count và business completion.
-- Active incident và deployment annotation.
+- Request counts and business completion.
+- Active incidents and deployment annotations.
 
-### Hàng 2 — Phân rã region/zone
+### Row 2 — Region/Zone Breakdown
 
-- Error rate và error count theo region.
-- p95/p99 theo region.
-- Traffic share và routing destination.
-- Healthy instance/Pod theo zone.
-- Dependency health và cross-region latency.
+- Error rate and error count by region.
+- p95/p99 by region.
+- Traffic share and routing destination.
+- Healthy instances/Pods by zone.
+- Dependency health and cross-region latency.
 
-### Hàng 3 — Phân rã release
+### Row 3 — Release Breakdown
 
-- Request rate theo version/release track.
-- Candidate/stable error và latency.
-- Config revision/feature flag.
-- Rollout batch, traffic weight và promotion event.
+- Request rate by version/release track.
+- Candidate/stable errors and latency.
+- Config revisions/feature flags.
+- Rollout batches, traffic weights, and promotion events.
 - Autoscaling desired/Ready/serving capacity.
 
-### Hàng 4 — Dependency và business
+### Row 4 — Dependencies and Business
 
-- Database shard latency/connection/lock.
-- Cache hit ratio và error.
+- Database shard latency/connections/locks.
+- Cache hit ratio and errors.
 - Queue lag/oldest age/DLQ.
-- External API rate limit/latency.
-- Business completion theo cohort.
+- External API rate limits/latency.
+- Business completion by cohort.
 - Data reconciliation exceptions.
 
-### Hàng 5 — Điều tra chi tiết
+### Row 5 — Deep Investigation
 
-- Trace links cho lỗi/chậm.
-- Structured logs theo request ID.
-- Tenant cohort lookup có access control.
+- Trace links for errors/slow requests.
+- Structured logs by request ID.
+- Access-controlled tenant cohort lookups.
 - Recent config/routing changes.
-- Incident timeline và operator actions.
+- Incident timeline and operator actions.
 
-## 21. Ví dụ điều tra: một region lỗi sau Canary
+## 21. Investigation Example: One Region Failing After Canary
 
-**Tình huống:** Checkout API v5 nhận 10% traffic Canary. Dashboard tổng thể báo error rate 0,4%, p95 180 ms và không có alert. Support báo khách hàng ở eu-west-1 không tạo được đơn; business completion rate của region giảm mạnh.
+**Scenario:** Checkout API v5 receives 10% Canary traffic. Global dashboard reports 0.4% error rate, 180 ms p95, and zero alerts. Support reports customers in `eu-west-1` cannot place orders; regional business completion rate drops sharply.
 
-### Quan sát ban đầu
+### Initial Observations
 
-| Metric | Toàn hệ thống | eu-west-1 |
+| Metric | System-wide | eu-west-1 |
 | --- | ---: | ---: |
-| Request rate | 20.000 req/s | 400 req/s |
-| Error rate | 0,4% | 28% |
-| p95 latency | 180 ms | 2.400 ms |
-| Checkout completion | 98,8% | 61% |
+| Request rate | 20,000 req/s | 400 req/s |
+| Error rate | 0.4% | 28% |
+| p95 latency | 180 ms | 2,400 ms |
+| Checkout completion | 98.8% | 61% |
 
-### Điều tra
+### Investigation
 
-1. Phân rã theo region xác nhận lỗi tập trung ở eu-west-1.
-2. Phân rã theo version cho thấy request v5 ở region này có error cao hơn v4.
-3. Trace cho thấy span Pricing Service bình thường, nhưng DB lookup tăng từ 40 ms lên 1,8 giây.
-4. Kiểm tra routing cho thấy tenant enterprise trong region dùng shard-17.
-5. Metric shard-17 cho thấy connection pool gần max và lock wait tăng sau một index migration.
-6. Các region khác dùng shard khác nên không bị ảnh hưởng.
-
-### Containment
-
-1. Pause Canary promotion để không mở rộng blast radius.
-2. Giảm candidate traffic tại eu-west-1 nếu routing cho phép.
-3. Bảo vệ shard-17 khỏi query/retry storm.
-4. Kiểm tra migration/index và áp dụng runbook database.
-5. Chỉ route về v4 nếu schema/state vẫn tương thích.
-
-### Xác minh
-
-- Error rate và p95/p99 theo region trở về ngưỡng.
-- Checkout completion được xác nhận qua business record.
-- Queue/retry không còn backlog bất thường.
-- Không có order/payment duplicate.
-- Các region khác không bị ảnh hưởng bởi biện pháp khắc phục.
-
-Ví dụ này cho thấy lỗi được kích hoạt sau Canary nhưng nguyên nhân trực tiếp có thể nằm ở data locality hoặc database capacity. Không nên chỉ rollback code mà bỏ qua trạng thái dependency.
-
-## 22. Ví dụ điều tra: một tenant bị lỗi do cấu hình riêng
-
-**Tình huống:** Chỉ tenant enterprise T-204 không thể xuất báo cáo sau release. Dashboard theo region, service và route vẫn bình thường.
-
-### Hướng điều tra
-
-1. Dùng log/trace có quyền truy cập để xác định tenant reference và request ID.
-2. Xác nhận route export và region.
-3. Đối chiếu application version với tenant hoạt động tốt.
-4. Kiểm tra feature flag và config override của tenant.
-5. Kiểm tra permission, quota và storage prefix.
-6. Xem trace để xác định lỗi ở authorization, query hay object storage.
-7. Kiểm tra dữ liệu/permission của tenant không bị thay đổi ngoài dự kiến.
-
-### Khả năng phát hiện
-
-- Tenant có flag mới bật sớm.
-- Config override thiếu storage region.
-- Role mapping không có permission mới.
-- Tenant vượt quota export.
-- Object storage policy chỉ sai với prefix của tenant.
-
-### Khắc phục
-
-- Khôi phục config/flag revision nếu có regression.
-- Sửa permission/quota theo owner và approval.
-- Chạy lại export bằng operation ID idempotent.
-- Xác minh file và quyền truy cập đầu ra.
-- Theo dõi tenant cohort sau fix.
-
-Không mở rộng quyền hoặc bỏ kiểm tra authorization chỉ để làm export chạy lại. Cần sửa policy đúng scope và ghi evidence.
-
-## 23. Phân biệt lỗi regional, tenant-specific và global
-
-| Loại sự cố | Dấu hiệu | Hướng ưu tiên |
-| --- | --- | --- |
-| Global | Nhiều region/tenant cùng lỗi | Shared dependency, global release, identity/control plane |
-| Regional | Nhiều tenant trong một region lỗi | Network, region capacity, regional dependency, route |
-| Zone-specific | Một AZ/subnet/node pool lỗi | Infrastructure, network path, scheduler |
-| Tenant-specific | Một tenant hoặc nhóm nhỏ lỗi ở nhiều route | Config, permission, quota, data/shard, feature flag |
-| Route-specific | Một API operation lỗi ở nhiều cohort | Code path, schema, dependency riêng của route |
-| Version-specific | Request tới candidate lỗi hơn stable | Artifact, config, compatibility, runtime |
-| Interaction-specific | Chỉ một tổ hợp tenant + region + version lỗi | Cohort rule, routing, data locality và config intersection |
-
-Một sự cố có thể thuộc nhiều nhóm. Ví dụ chỉ một tenant trong một region trên candidate version gặp lỗi; phân rã một chiều có thể không phát hiện. Khi cần, dùng bảng chéo region × version × route hoặc tenant cohort × region × feature flag.
-
-## 24. Thiết kế alert để không bỏ sót cohort nhỏ
-
-Alert chỉ dựa vào overall error rate có thể không phát hiện lỗi cục bộ. Kết hợp:
-
-- Overall SLO alert.
-- Region-level error/latency alert.
-- Critical route-level business alert.
-- Tenant tier/cohort alert.
-- Candidate-vs-stable regression alert.
-- Dependency/shard saturation alert.
-- Minimum traffic/sample threshold.
-- No-data alert cho cohort quan trọng.
-
-### Tránh alert noise
-
-Một cohort có traffic thấp có thể tạo tỷ lệ dao động lớn. Dùng:
-
-- Minimum request count trong cửa sổ.
-- Error count tuyệt đối cùng error ratio.
-- Multi-window burn rate cho SLO.
-- Điều kiện kéo dài đủ lâu.
-- Critical business event alert không phụ thuộc volume.
-- Synthetic probe cho region/route quan trọng.
-
-Không đặt minimum sample quá cao khiến tenant ít traffic không bao giờ được cảnh báo. Có thể dùng synthetic check hoặc business-specific alert cho cohort đó.
-
-### Alert không thay thế điều tra
-
-Alert chỉ phát hiện tín hiệu. Runbook cần chỉ rõ dashboard, chiều phân rã, owner dependency, hành động containment và điều kiện rollback. Alert không nên tự động failover region hoặc rollback toàn bộ nếu chưa có safety guard.
-
-## 25. Runbook điều tra số liệu tổng tốt nhưng cohort lỗi
-
-### Triage ban đầu
-
-1. Ghi incident ID, người báo, thời điểm và triệu chứng.
-2. Xác định region/tenant/route và business operation.
-3. Ghi overall metrics và cohort metrics cùng sample count.
-4. Xác định read/write, latency/error/data correctness.
-5. Đánh giá có side effect hoặc data corruption không.
-
-### Phân rã và tương quan
-
-1. Phân rã theo region/zone.
-2. Phân rã theo route và request class.
-3. Phân rã theo application version/release track.
-4. So sánh config revision và feature flag.
-5. Kiểm tra route/backend thực tế.
-6. Kiểm tra database shard/cache/queue/external dependency.
-7. Dùng trace/log để xác minh một số request lỗi.
-8. So sánh với cohort đối chứng tương đương.
+1. Regional breakdown confirms errors concentrate in `eu-west-1`.
+2. Version breakdown shows v5 requests in that region have higher errors than v4.
+3. Traces show Pricing Service spans are normal, yet DB lookups jumped from 40 ms to 1.8 seconds.
+4. Routing checks show enterprise tenants in the region map to `shard-17`.
+5. `shard-17` metrics show connection pools near max and rising lock waits after an index migration.
+6. Other regions use different shards and remain unaffected.
 
 ### Containment
 
-1. Pause traffic ramp/promotion nếu candidate liên quan.
-2. Chọn cohort nhỏ nhất có thể khoanh vùng an toàn.
-3. Giảm hoặc chuyển traffic theo runbook đã kiểm thử.
-4. Bảo vệ shared dependency và dữ liệu.
-5. Tránh retry/replay mù khi kết quả side effect chưa rõ.
-6. Thông báo service/dependency owner theo incident process.
+1. Pause Canary promotion so blast radius does not expand.
+2. Reduce candidate traffic in `eu-west-1` if routing permits.
+3. Protect `shard-17` from query/retry storms.
+4. Inspect migration/index and follow database runbook.
+5. Route back to v4 only if schema/state remain compatible.
 
-### Recovery verification
+### Verification
 
-1. Kiểm tra error/latency theo cohort.
-2. Kiểm tra business completion và data correctness.
-3. Kiểm tra queue lag, retry, duplicate và reconciliation.
-4. Xác minh routing/version/config thực tế.
-5. Kiểm tra các cohort khác không bị ảnh hưởng.
-6. Duy trì quan sát trong soak window.
-7. Ghi thời điểm phục hồi và evidence.
+- Regional error rate and p95/p99 return within thresholds.
+- Checkout completion confirmed via business records.
+- Queues/retries have no abnormal backlog.
+- Zero duplicate orders/payments.
+- Other regions unaffected by remediation actions.
 
-### Sau incident
+This example shows an incident triggered post-Canary whose direct cause lies in data locality or database capacity. Never merely roll back code while ignoring dependency state.
 
-1. Ghi root cause và contributing factors.
-2. Ghi vì sao aggregate alert/dashboard không phát hiện.
-3. Bổ sung segmentation/SLI/alert còn thiếu.
-4. Bổ sung test theo region/tenant/route.
-5. Kiểm tra deployment gate và rollout strategy.
-6. Giao remediation owner và deadline.
-7. Cập nhật runbook và diễn tập lại.
+## 22. Investigation Example: One Tenant Failing Due to Custom Config
 
-## 26. Những sai lầm thường gặp khi điều tra
+**Scenario:** Only enterprise tenant T-204 cannot export reports after a release. Region, service, and route dashboards remain normal.
 
-| Sai lầm | Hệ quả | Cách làm tốt hơn |
+### Investigation Path
+
+1. Use authorized logs/traces to find the tenant reference and request IDs.
+2. Confirm export route and region.
+3. Compare application version against healthy tenants.
+4. Inspect tenant feature flags and config overrides.
+5. Check permissions, quotas, and storage prefixes.
+6. Inspect traces to see whether failure happens in authorization, query, or object storage.
+7. Verify tenant data/permissions were not unexpectedly modified.
+
+### Likely Findings
+
+- Tenant had a new flag enabled early.
+- Config override lacks storage region.
+- Role mapping lacks a new permission.
+- Tenant exceeded export quota.
+- Object storage policy misconfigured only for that tenant's prefix.
+
+### Remediation
+
+- Restore config/flag revision if regressed.
+- Fix permissions/quotas with owner approval.
+- Re-run export using an idempotent operation ID.
+- Verify output file and access permissions.
+- Monitor the tenant cohort post-fix.
+
+Never broaden permissions or bypass authorization checks just to make exports succeed. Fix policies strictly to scope and record evidence.
+
+## 23. Distinguishing Regional, Tenant-Specific, and Global Failures
+
+| Incident Class | Symptoms | Priority Direction |
 | --- | --- | --- |
-| Chỉ nhìn overall mean | Bỏ sót cohort lỗi | Xem rate, count, percentiles theo segment |
-| Lấy trung bình các regional rate không trọng số | Sai lệch tỷ lệ toàn hệ thống | Tính tổng errors/tổng requests và giữ breakdown |
-| So sánh p95 của từng instance bằng phép average | Percentile sai | Aggregate histogram bucket rồi tính quantile |
-| Không hiển thị sample count | Diễn giải sai cohort ít traffic | Hiển thị numerator/denominator và sample size |
-| Dùng raw tenant ID làm metric label | Cardinality cao và privacy risk | Cohort label; tenant lookup qua logs/traces có kiểm soát |
-| Chỉ đọc desired route config | Không biết request thực tế đi đâu | Đối chiếu gateway/backend log và trace |
-| Cho rằng deploy là root cause duy nhất | Bỏ sót dependency/data locality | Dùng timeline và đối chứng |
-| Rollback toàn hệ thống quá sớm | Tăng blast radius và rủi ro cho cohort khỏe | Pause promotion, khoanh vùng và rollback có kiểm soát |
-| Failover region mù quáng | Split-brain, stale data hoặc quá tải region đích | Kiểm tra replication, write ownership và capacity |
-| Retry/replay khi side effect chưa rõ | Duplicate payment/order/event | Idempotency và reconciliation trước |
-| Chỉ kiểm tra HTTP 5xx | Bỏ sót business failure | Đo business SLI và data correctness |
-| Kết thúc incident khi dashboard tổng xanh | Cohort vẫn có thể lỗi | Xác minh recovery theo cohort bị ảnh hưởng |
+| Global | Multiple regions/tenants fail together | Shared dependencies, global release, identity/control plane |
+| Regional | Many tenants in one region fail | Network, regional capacity, regional dependencies, routes |
+| Zone-specific | One AZ/subnet/node pool fails | Infrastructure, network paths, scheduler |
+| Tenant-specific | One tenant or small group fails across routes | Config, permissions, quotas, data/shards, feature flags |
+| Route-specific | One API operation fails across cohorts | Code paths, schemas, route-specific dependencies |
+| Version-specific | Candidate requests fail more than stable | Artifacts, configs, compatibility, runtime |
+| Interaction-specific | Only a specific tenant + region + version combo fails | Cohort rules, routing, data locality, and config intersection |
 
-## 27. Tiêu chí hoàn thành bài thực hành
+An incident can span multiple classes. For instance, only one tenant in one region on the candidate version fails; single-dimension breakdowns miss it. Use cross-tables like region × version × route or tenant cohort × region × feature flag when needed.
 
-Người học hoàn thành bài khi có thể:
+## 24. Designing Alerts So Small Cohorts Are Not Missed
 
-1. Giải thích vì sao aggregate metric tốt có thể che khuất lỗi regional/tenant.
-2. Phân biệt mean, rate, percentile, sample count và weighted average.
-3. Phân rã telemetry theo region, zone, route, version và dependency.
-4. Điều tra tenant-specific issue mà không tạo metric cardinality/privacy risk.
-5. Đối chiếu deployment, config, feature flag và traffic routing.
-6. Tìm khác biệt dependency, database shard và data locality bằng trace.
-7. Kiểm tra business completion và data correctness ngoài HTTP status.
-8. Chọn cohort đối chứng tương đương và tránh kết luận từ traffic mix khác nhau.
-9. Khoanh vùng blast radius và chọn containment phù hợp.
-10. Đánh giá rollback/failover dựa trên compatibility, state và capacity.
-11. Thiết kế dashboard/alert phát hiện cohort nhỏ nhưng quan trọng.
-12. Thực hiện runbook triage, recovery verification và post-incident remediation.
+Alerts relying solely on overall error rates miss localized failures. Combine:
 
-Số liệu trung bình tốt chỉ mô tả trải nghiệm tổng hợp theo cách tính đã chọn; nó không chứng minh mọi region hay tenant đều khỏe. Điều tra đúng cần giữ numerator/denominator, percentile và sample count, phân rã theo cohort, liên kết request với version/config/route/dependency, rồi xác minh business outcome. Khi quyết định containment hoặc rollback, phải kiểm tra capacity, data locality và compatibility để xử lý đúng phạm vi mà không tạo thêm rủi ro cho các cohort đang hoạt động bình thường.
+- Overall SLO alerts.
+- Region-level error/latency alerts.
+- Critical route-level business alerts.
+- Tenant tier/cohort alerts.
+- Candidate-vs-stable regression alerts.
+- Dependency/shard saturation alerts.
+- Minimum traffic/sample thresholds.
+- No-data alerts for critical cohorts.
+
+### Avoiding Alert Noise
+
+Low-traffic cohorts produce noisy rates. Use:
+
+- Minimum request counts within the window.
+- Absolute error counts alongside error ratios.
+- Multi-window burn rates for SLOs.
+- Sufficiently sustained alert conditions.
+- Critical business event alerts independent of volume.
+- Synthetic probes for critical regions/routes.
+
+Do not set minimum sample thresholds so high that low-traffic tenants never alert. Use synthetic checks or business-specific alerts for those cohorts.
+
+### Alerts Do Not Replace Investigation
+
+Alerts only surface signals. Runbooks must specify dashboards, breakdown dimensions, dependency owners, containment actions, and rollback triggers. Alerts should not blindly auto-failover regions or roll back globally without safety guards.
+
+## 25. Runbook: Investigating Healthy Averages with Cohort Failures
+
+### Initial Triage
+
+1. Record incident ID, reporter, timestamp, and symptoms.
+2. Identify region/tenant/route and business operation.
+3. Record global metrics and cohort metrics with sample counts.
+4. Determine read/write, latency/error/data correctness.
+5. Assess whether side effects or data corruption occurred.
+
+### Segmentation and Correlation
+
+1. Segment by region/zone.
+2. Segment by route and request class.
+3. Segment by application version/release track.
+4. Compare config revisions and feature flags.
+5. Verify actual routes/backends.
+6. Check database shards/caches/queues/external dependencies.
+7. Use traces/logs to verify representative failing requests.
+8. Compare against an equivalent control cohort.
+
+### Containment
+
+1. Pause traffic ramps/promotions if candidate is implicated.
+2. Pick the smallest safely isolatable cohort.
+3. Shed or shift traffic per tested runbook.
+4. Protect shared dependencies and data.
+5. Avoid blind retries/replays while side-effect outcomes remain unclear.
+6. Notify service/dependency owners per incident process.
+
+### Recovery Verification
+
+1. Check errors/latency per cohort.
+2. Check business completion and data correctness.
+3. Check queue lag, retries, duplicates, and reconciliation.
+4. Verify live routing/version/config.
+5. Verify other cohorts remain unharmed.
+6. Observe through a soak window.
+7. Record recovery timestamp and evidence.
+
+### Post-Incident
+
+1. Record root cause and contributing factors.
+2. Document why aggregate alerts/dashboards missed it.
+3. Add missing segmentation/SLIs/alerts.
+4. Add tests by region/tenant/route.
+5. Review deployment gates and rollout strategies.
+6. Assign remediation owners and deadlines.
+7. Update and drill runbooks.
+
+## 26. Common Investigation Mistakes
+
+| Mistake | Consequence | Better Practice |
+| --- | --- | --- |
+| Looking only at overall mean | Misses failing cohorts | Inspect rates, counts, and percentiles per segment |
+| Unweighted averaging of regional rates | Distorts system-wide rates | Divide total errors by total requests and keep breakdowns |
+| Averaging per-instance p95s | Wrong percentiles | Aggregate histogram buckets before computing quantiles |
+| Omitting sample counts | Misinterprets low-traffic cohorts | Show numerator/denominator and sample size |
+| Using raw tenant IDs as metric labels | High cardinality and privacy risk | Cohort labels; tenant lookups via controlled logs/traces |
+| Reading only desired route configs | Unclear where requests actually went | Cross-check gateway/backend logs and traces |
+| Assuming deploy is sole root cause | Misses dependency/data locality issues | Use timelines and control comparisons |
+| Global rollback too early | Widens blast radius to healthy cohorts | Pause promotion, isolate, and roll back cleanly |
+| Blind regional failover | Split-brain, stale data, or target region overload | Check replication, write ownership, and capacity |
+| Retrying/replaying with unclear side effects | Duplicate payments/orders/events | Idempotency and reconciliation first |
+| Checking only HTTP 5xx | Misses business failures | Measure business SLIs and data correctness |
+| Closing incident when global dashboard turns green | Affected cohort may still fail | Verify recovery on the exact affected cohort |
+
+## 27. Lab Completion Criteria
+
+Learners complete this lesson when they can:
+
+1. Explain why healthy aggregate metrics can mask regional/tenant failures.
+2. Distinguish mean, rate, percentile, sample count, and weighted average.
+3. Segment telemetry by region, zone, route, version, and dependency.
+4. Investigate tenant-specific issues without creating metric cardinality/privacy risks.
+5. Cross-check deployments, configs, feature flags, and traffic routing.
+6. Identify dependency, database shard, and data locality differences via traces.
+7. Verify business completion and data correctness beyond HTTP status.
+8. Select equivalent control cohorts and avoid conclusions from differing traffic mixes.
+9. Scope blast radius and select appropriate containment.
+10. Evaluate rollback/failover based on compatibility, state, and capacity.
+11. Design dashboards/alerts that catch small yet critical cohorts.
+12. Execute triage, recovery verification, and post-incident remediation runbooks.
+
+Good aggregate numbers describe only overall experience under a chosen calculation; they do not prove every region or tenant is healthy. Sound diagnostics preserve numerators/denominators, percentiles, and sample counts, segment by cohort, tie requests to versions/configs/routes/dependencies, and verify business outcomes. When deciding on containment or rollback, evaluate capacity, data locality, and compatibility to treat the exact affected scope without risking healthy cohorts.

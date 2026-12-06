@@ -1,45 +1,45 @@
-# Giới hạn khi trộn SqlSession độc lập với phiên do Spring quản lý
+# Limitations When Mixing Standalone SqlSession with Spring-Managed Sessions
 
-Một `SqlSession` được mở bằng `sqlSessionFactory.openSession()` không tự trở thành session mà MyBatis-Spring đang quản lý cho các mapper bean. Nó có executor, local cache và vòng đời riêng. Nhưng điều đó **không bảo đảm nó có một giao dịch JDBC độc lập**.
+A `SqlSession` opened with `sqlSessionFactory.openSession()` does not automatically become the session MyBatis-Spring manages for mapper beans. It has its own executor, local cache, and lifecycle. Yet that **does not guarantee it has an independent JDBC transaction**.
 
-Nếu factory sử dụng `SpringManagedTransactionFactory` và cùng `DataSource` của giao dịch Spring hiện tại, session tự mở có thể lấy chính connection đã được Spring gắn với giao dịch. Khi đó, ứng dụng có hai session khác nhau cùng tác động lên một giao dịch cơ sở dữ liệu, trong khi trạng thái cache và batch của chúng không được hợp nhất.
+If the factory uses `SpringManagedTransactionFactory` and shares the current Spring transaction's `DataSource`, a manually opened session may obtain the exact connection Spring already bound to that transaction. The application then has two distinct sessions operating on one database transaction, while their cache and batch states are not unified.
 
-Ngược lại, nếu session tự mở thực sự dùng connection độc lập, commit của nó có thể tồn tại ngay cả khi giao dịch Spring bên ngoài rollback. Vì vậy, trộn hai kiểu session cần được xem là một thay đổi kiến trúc giao dịch, không chỉ là cách gọi API khác nhau.
+Conversely, if the manually opened session genuinely uses an independent connection, its commit can persist even if the outer Spring transaction rolls back. Consequently, mixing session styles must be treated as a transactional architecture change, not merely an alternative API call.
 
-## 1. Phân biệt ba mức độc lập
+## 1. Distinguishing Three Levels of Independence
 
-| Mức | Câu hỏi cần trả lời |
+| Level | Question to Answer |
 |---|---|
-| Đối tượng session | Có phải cùng một `SqlSession` thực tế không? |
-| Tài nguyên JDBC | Hai session có dùng cùng connection giao dịch không? |
-| Đơn vị commit/rollback | Ai quyết định dữ liệu của từng phần được lưu hay hủy? |
+| Session object | Is it the exact same underlying `SqlSession`? |
+| JDBC resource | Do the two sessions share the same transactional connection? |
+| Commit/rollback unit | Who decides whether each part's data is saved or discarded? |
 
-Hai session khác nhau có thể cùng connection. Hai connection trỏ đến cùng URL cơ sở dữ liệu vẫn có thể thuộc hai giao dịch độc lập. Cùng một thread hoặc cùng một phương thức `@Transactional` cũng không tự chứng minh mọi session đã mở đều có vòng đời như nhau.
+Two distinct sessions can share one connection. Two connections pointing to the same database URL can still belong to two independent transactions. Running on the same thread or inside the same `@Transactional` method also does not prove all opened sessions share the same lifecycle.
 
-Trong bài này:
+In this article:
 
-- **Session do Spring quản lý** là session được mapper/`SqlSessionTemplate` sử dụng qua cơ chế MyBatis-Spring và đồng bộ với giao dịch.
-- **Session tự mở** là session application code trực tiếp lấy bằng `openSession()` và tự giữ, đóng hoặc hoàn tất.
-- **Giao dịch độc lập** chỉ được dùng khi đã xác định tài nguyên và ranh giới commit thực sự độc lập.
+- **Spring-managed session** is the session used by mappers/`SqlSessionTemplate` via MyBatis-Spring and synchronized with the transaction.
+- **Manually opened session** is a session application code retrieves directly via `openSession()` and retains, closes, or completes itself.
+- **Independent transaction** should only be used when resources and commit boundaries are genuinely independent.
 
-Cần giữ riêng ba khái niệm này khi đọc code hoặc phân tích lỗi.
+Keep these three concepts distinct when reading code or analyzing bugs.
 
-## 2. Đường chuẩn khi dùng mapper bean
+## 2. Baseline Path When Using Mapper Beans
 
-Trong cách tích hợp thông thường:
+In standard integration:
 
 ```mermaid
 flowchart LR
-    S[Service giao dịch] --> M[Mapper bean]
+    S[Transactional Service] --> M[Mapper Bean]
     M --> T[SqlSessionTemplate]
-    T --> U[MyBatis-Spring lấy session theo factory]
-    U --> SS[Session gắn với giao dịch]
-    SS --> C[Connection do Spring quản lý]
+    T --> U[MyBatis-Spring gets session for factory]
+    U --> SS[Transaction-Bound Session]
+    SS --> C[Spring-Managed Connection]
 ```
 
-MyBatis-Spring điều phối việc tạo hoặc tái sử dụng session, đăng ký synchronization và giải phóng session đúng thời điểm. Transaction manager quản lý commit/rollback connection.
+MyBatis-Spring coordinates creating or reusing sessions, registering synchronizations, and releasing sessions at the right time. The transaction manager governs committing or rolling back the connection.
 
-Service nên gọi mapper đã được inject:
+Services should invoke injected mappers:
 
 ```java
 @org.springframework.transaction.annotation.Transactional(
@@ -51,11 +51,11 @@ public void updateProduct(long id, String name) {
 }
 ```
 
-Nếu các mapper gắn đúng factory/datasource giao dịch, chúng tham gia đơn vị công việc đã thiết kế mà service không cần tự mở session.
+When mappers are bound to the right transactional factory and data source, they join the designed unit of work without the service opening sessions manually.
 
-## 3. Điều gì thay đổi khi gọi openSession() giữa phương thức?
+## 3. What Changes When Calling openSession() Mid-Method?
 
-Ví dụ cần xem xét lại:
+An example worth reconsidering:
 
 ```java
 @Transactional(transactionManager = "appTransactionManager")
@@ -71,69 +71,69 @@ public void updateProduct(long id, String name) {
 }
 ```
 
-Nhìn vào mã không thể kết luận ngay audit đã commit độc lập hay vẫn thuộc transaction ngoài. Phải kiểm tra:
+Just by reading the snippet, you cannot immediately conclude whether the audit committed independently or remained part of the outer transaction. You must check:
 
-1. Factory của `raw` dùng transaction factory nào?
-2. Nó sử dụng datasource nào, có trùng tài nguyên Spring đang quản lý không?
-3. Connection có được lấy qua cơ chế nhận biết giao dịch Spring không?
-4. Session tự mở có được đăng ký và hoàn tất theo vòng đời nào?
+1. Which transaction factory does `raw`'s factory use?
+2. Which data source does it use, and does it match the Spring-managed resource?
+3. Is the connection acquired through a Spring-transaction-aware mechanism?
+4. Under what lifecycle is the manually opened session registered and completed?
 
-Dù cùng dùng một `SqlSessionFactory`, `openSession()` không phải lời gọi “lấy session đã gắn cho mapper bean”. Nó tạo một session mới. Cơ chế connection của session mới có thể nhận biết giao dịch Spring, nhưng session và executor của nó vẫn tách khỏi session được template quản lý.
+Even when using the same `SqlSessionFactory`, `openSession()` is not a call to "get the session bound to mapper beans." It creates a new session. That new session's connection mechanism may recognize Spring transactions, yet its session and executor remain separate from the session managed by the template.
 
-## 4. Trường hợp A: hai session dùng chung connection Spring
+## 4. Case A: Both Sessions Share the Spring Connection
 
-Giả định:
+Assumptions:
 
-- Giao dịch Spring thực sự đang hoạt động trên luồng hiện tại.
-- Factory sử dụng `SpringManagedTransactionFactory`.
-- Factory và transaction manager dùng đúng cùng datasource giao dịch.
+- A Spring transaction is genuinely active on the current thread.
+- The factory uses `SpringManagedTransactionFactory`.
+- Both the factory and the transaction manager use the exact same transactional data source.
 
-Session tự mở có thể lấy connection đang gắn với transaction qua cơ chế quản lý tài nguyên Spring.
+The manually opened session can obtain the connection already bound to the transaction through Spring's resource management mechanism.
 
 ```mermaid
 flowchart TD
-    TM[Transaction manager] --> C[Connection của giao dịch]
-    A[Session do template quản lý] --> C
-    B[Session tự mở bằng openSession] --> C
-    A --> CA[Local cache và executor A]
-    B --> CB[Local cache và executor B]
+    TM[Transaction Manager] --> C[Transaction Connection]
+    A[Template-Managed Session] --> C
+    B[Session Opened via openSession] --> C
+    A --> CA[Local Cache and Executor A]
+    B --> CB[Local Cache and Executor B]
 ```
 
-Hệ quả quan trọng: chia sẻ connection không làm hai session chia sẻ local cache, hàng đợi batch hoặc toàn bộ trạng thái hoàn tất session.
+Key consequence: sharing a connection does not make two sessions share a local cache, batch queue, or full session completion state.
 
-### 4.1. `raw.commit()` không nhất thiết commit vật lý
+### 4.1. `raw.commit()` Does Not Necessarily Perform a Physical Commit
 
-Khi `SpringManagedTransaction` nhận biết connection đang thuộc giao dịch Spring, nó không tự commit connection thay transaction manager.
+When `SpringManagedTransaction` sees that the connection belongs to a Spring transaction, it does not physically commit the connection in place of the transaction manager.
 
-Vì vậy:
+Therefore:
 
 ```java
 raw.commit();
 ```
 
-có thể hoàn tất phần công việc ở executor/cache của raw session nhưng không tạo một commit JDBC độc lập. Giao dịch ngoài vẫn có thể rollback các DML đã thực thi trên connection đó.
+may complete work at the raw session's executor/cache level without producing an independent JDBC commit. The outer transaction can still roll back DML already executed over that connection.
 
-Tên phương thức `commit` không đủ để suy ra ranh giới dữ liệu bền vững. Cần biết lớp transaction bên dưới có quyền commit connection hay không.
+The method name `commit` is not enough to infer a durable data boundary. You need to know whether the underlying transaction layer has authority to commit the connection.
 
-### 4.2. `raw.rollback()` không tạo vùng rollback riêng
+### 4.2. `raw.rollback()` Does Not Create a Scoped Rollback Region
 
-Với cùng giả định, rollback trên raw session không phải cơ chế “chỉ hủy các SQL do raw session vừa chạy” trên connection chung. Nó có thể xử lý trạng thái executor của raw session nhưng không rollback vật lý connection do Spring quản lý.
+Under the same assumptions, calling rollback on the raw session is not a mechanism to "undo only the SQL just run by the raw session" on the shared connection. It may act on the raw session's executor state without physically rolling back the Spring-managed connection.
 
-Nếu cần hủy toàn bộ giao dịch, hãy truyền lỗi hoặc đánh dấu rollback qua API giao dịch Spring theo hợp đồng. Nếu cần một transaction riêng, phải thiết kế transaction riêng bằng cơ chế phù hợp.
+If the entire transaction must be canceled, propagate an error or mark rollback via Spring's transaction API per contract. If a separate transaction is needed, design a separate transaction using the right mechanism.
 
-### 4.3. `raw.close()` không đồng nghĩa rollback các DML đã chạy
+### 4.3. `raw.close()` Does Not Mean Rolling Back Executed DML
 
-Trong một session thủ công thông thường, người đọc có thể kỳ vọng đóng mà chưa commit sẽ hủy thay đổi. Kỳ vọng đó không được áp dụng máy móc khi connection thực tế thuộc Spring.
+In a typical standalone manual session, a reader might expect closing without committing to discard changes. That expectation must not be applied mechanically when the underlying connection belongs to Spring.
 
-Raw session có thể thực hiện logic đóng/rollback riêng ở mức executor, nhưng `SpringManagedTransaction` vẫn không rollback vật lý connection đang được Spring sở hữu. Nếu giao dịch ngoài sau đó commit, DML đã thực thi bằng raw session trên connection chung vẫn có thể được lưu.
+The raw session may run its own close/rollback logic at the executor level, yet `SpringManagedTransaction` still does not physically roll back the Spring-owned connection. If the outer transaction later commits, DML executed by the raw session on the shared connection can still be persisted.
 
-Điều này còn làm cache cấp hai khó nhất quán: raw session có vòng đời cache riêng, trong khi dữ liệu của nó có thể được commit theo vòng đời connection ngoài. Chẳng hạn, raw session bỏ các thay đổi cache đang chờ khi đóng, nhưng DML trên connection chung lại được transaction ngoài commit.
+This also makes second-level caching hard to keep consistent: the raw session has its own cache lifecycle while its database changes may commit on the outer connection's lifecycle. For instance, the raw session may drop pending cache updates on close while the outer transaction commits the DML on the shared connection.
 
-Không xem những tình huống này là cách tối ưu quản lý tài nguyên; chúng là lý do nên tránh trộn mô hình.
+Do not view these cases as resource optimization tricks; they are reasons to avoid mixing models.
 
-## 5. Local cache không được đồng bộ giữa hai session
+## 5. Local Cache Is Not Synchronized Between Two Sessions
 
-Giả sử mapper có statement đọc bỏ cache cấp hai:
+Suppose a mapper has a read statement bypassing second-level cache:
 
 ```xml
 <select id="findWithoutSecondLevelCache"
@@ -143,129 +143,129 @@ Giả sử mapper có statement đọc bỏ cache cấp hai:
 </select>
 ```
 
-Với local cache phạm vi `SESSION`, kịch bản sau có thể trả dữ liệu cũ:
+With `SESSION`-scoped local caching, the following scenario can return stale data:
 
 ```text
-Session A do Spring quản lý:
-  SELECT product 10 -> giữ name = old trong local cache A
+Spring-managed Session A:
+  SELECT product 10 -> holds name = old in local cache A
 
-Session B tự mở, cùng connection:
+Manually opened Session B, same connection:
   UPDATE product 10 SET name = new
-  Local cache B bị xóa, cache A không bị xóa
+  Local cache B is cleared; cache A is not cleared
 
 Session A:
-  SELECT cùng statement/tham số -> có thể nhận name = old từ cache A
+  SELECT same statement/params -> may receive name = old from cache A
 ```
 
-DML đi qua executor B chỉ tự xóa local cache B. MyBatis không có cơ chế phát hiện rằng session A cũng đang giữ kết quả từ cùng connection hoặc cùng bản ghi.
+DML going through executor B only clears local cache B. MyBatis has no mechanism to detect that session A also holds cached results from the same connection or row.
 
-Đây là một dạng dữ liệu cũ có thể xảy ra ngay trong một giao dịch cơ sở dữ liệu, không cần có tiến trình ngoài hay cache phân tán.
+This is a form of stale data that can occur inside a single database transaction without external processes or distributed caches.
 
-`clearCache()` trên raw session B không xóa cache A. Gọi clear ở nhiều chỗ cũng không giải quyết toàn bộ vấn đề batch, cache cấp hai và quyền hoàn tất. Cách xử lý ưu tiên là đưa cả đọc và ghi qua cùng đường session do Spring quản lý.
+Calling `clearCache()` on raw session B does not clear cache A. Scattering clear calls everywhere also does not solve batching, second-level caching, and completion ownership issues. The preferred fix is to route both reads and writes through the same Spring-managed session path.
 
-## 6. Hàng đợi BATCH của session này không thuộc session kia
+## 6. One Session's BATCH Queue Does Not Belong to the Other
 
-Giả sử mapper bean đang dùng BATCH executor trong transaction Spring:
+Suppose the mapper bean uses a BATCH executor inside a Spring transaction:
 
 ```text
-Session A BATCH:
-  INSERT product 10 -> mới đưa vào hàng đợi, chưa executeBatch
+Session A (BATCH):
+  INSERT product 10 -> queued only, executeBatch not yet called
 
-Session B tự mở:
-  SELECT product 10 -> gửi SQL xuống connection
+Manually opened Session B:
+  SELECT product 10 -> sends SQL to connection
 ```
 
-Một SELECT trong BATCH executor thường làm executor đó flush công việc đang chờ. Nhưng SELECT chạy bằng executor B không tự flush hàng đợi của executor A.
+A SELECT in a BATCH executor usually flushes pending work in that executor. However, a SELECT executed by executor B does not flush executor A's queue.
 
-Vì vậy, B có thể chưa thấy bản ghi 10, dù A và B dùng chung connection. DML của A chưa thực thi thì không có thay đổi trong cơ sở dữ liệu để B đọc.
+As a result, B may not see record 10 even though A and B share a connection. Until A's DML executes, no change exists in the database for B to read.
 
-Tương tự:
+Similarly:
 
-- `raw.flushStatements()` chỉ flush executor của raw session.
-- Flush raw session không điều khiển batch đang chờ trong session của mapper bean.
-- Đóng raw session có thể bỏ batch chưa thực thi của chính nó theo đường đóng/rollback.
-- Commit giao dịch ngoài không tự biến mọi raw session chưa được hoàn tất đúng cách thành session có synchronization đầy đủ.
+- `raw.flushStatements()` flushes only the raw session's executor.
+- Flushing the raw session does not control pending batches inside the mapper bean's session.
+- Closing the raw session can discard its own unexecuted batch along the close/rollback path.
+- Committing the outer transaction does not automatically turn every improperly completed raw session into one with full synchronization.
 
-Một session BATCH được Spring quản lý và một session SIMPLE tự mở không phải cách an toàn để né giới hạn đổi executor trong cùng giao dịch. Việc vượt qua đường kiểm tra của MyBatis-Spring chỉ làm mất bảo vệ, không tạo ra tính nhất quán giữa hai executor.
+Combining a Spring-managed BATCH session with a manually opened SIMPLE session is not a safe way to bypass executor-switching limits in the same transaction. Bypassing MyBatis-Spring's check merely removes protection without creating consistency between the two executors.
 
-## 7. Cache cấp hai có vòng đời riêng theo session
+## 7. Second-Level Cache Has Per-Session Lifecycle
 
-Ngay cả khi hai session tham chiếu cùng cache namespace, mỗi executor có thể quản lý các thay đổi cache đang chờ của nó qua cơ chế cache giao dịch.
+Even if two sessions reference the same cache namespace, each executor can manage its pending cache entries via the transactional cache mechanism.
 
-Một lời gọi `raw.commit()` có thể công bố thay đổi cache theo vòng đời raw session trước khi transaction JDBC ngoài thực sự hoàn tất. Nếu giao dịch ngoài sau đó rollback, cache và dữ liệu có thể không còn khớp theo cách người viết kỳ vọng.
+A `raw.commit()` call may publish cache changes per the raw session's lifecycle before the outer JDBC transaction actually completes. If the outer transaction later rolls back, cache and database can fall out of sync in ways the author did not expect.
 
-Chiều ngược lại cũng có rủi ro: raw session bị đóng theo đường bỏ các thay đổi cache đang chờ nhưng connection chung vẫn được transaction ngoài commit. Kết quả đọc đã cache trước đó có thể không được vô hiệu hóa như dự kiến.
+The reverse risk also exists: closing the raw session may drop pending cache changes while the shared connection is committed by the outer transaction. Previously cached reads may fail to invalidate as expected.
 
-Không nên suy luận rằng dùng chung một cache namespace làm hai session có chung một đơn vị quản lý transaction cache. Cần giữ phiên thực thi SQL và cơ chế hoàn tất cache trong đúng đường tích hợp.
+Do not assume sharing a cache namespace gives two sessions a shared transactional cache unit. Keep SQL execution sessions and cache completion on the same integrated path.
 
-Tắt cache cấp hai có thể loại bỏ một nguồn phức tạp nhưng không sửa quyền commit/rollback, local cache hoặc batch. Nó không biến mô hình trộn session thành một thiết kế nhất quán.
+Disabling second-level caching removes one source of complexity, yet it does not fix commit/rollback authority, local caching, or batching. It does not turn a mixed-session model into a consistent design.
 
-## 8. Trường hợp B: session tự mở thực sự dùng giao dịch riêng
+## 8. Case B: The Manually Opened Session Truly Uses a Separate Transaction
 
-Nếu raw session dùng connection độc lập, ví dụ qua factory/datasource riêng không tham gia transaction Spring hiện tại, vấn đề chuyển sang tính nguyên tử.
+If the raw session uses an independent connection—for instance through a separate factory/data source not participating in the current Spring transaction—the issue shifts to atomicity.
 
 ```text
-Transaction Spring A:
+Spring Transaction A:
   INSERT product
 
-Transaction độc lập B:
+Independent Transaction B:
   INSERT audit
   COMMIT B
 
 Transaction A:
-  phát sinh lỗi
+  error occurs
   ROLLBACK A
 ```
 
-Audit của B có thể còn tồn tại dù sản phẩm của A đã rollback. Nếu nghiệp vụ yêu cầu hai dữ liệu cùng tồn tại hoặc cùng biến mất, thiết kế đã không đáp ứng yêu cầu.
+B's audit record can remain persisted even though A's product rolled back. If business rules require both records to exist together or disappear together, the design fails the requirement.
 
-Không phải mọi factory tự mở đều có hành vi này. Một factory dùng giao dịch JDBC thông thường và pool không nhận biết transaction Spring thường sẽ lấy connection riêng; nhưng datasource proxy hoặc cấu hình khác có thể thay đổi đường lấy connection. Cần xác minh tài nguyên thực tế.
+Not every manually opened factory behaves this way. A factory using plain JDBC transactions and a pool unaware of Spring transactions usually acquires a separate connection; however, proxy data sources or other configurations can alter connection acquisition. Verify the actual resources.
 
-Nếu mong muốn commit độc lập là có chủ đích, hãy thể hiện bằng cơ chế transaction rõ ràng để người bảo trì thấy ngay hậu quả. Không giấu ranh giới commit trong một repository tự mở session.
+If an independent commit is genuinely intentional, express it with an explicit Spring transaction mechanism so maintainers immediately see the consequences. Do not hide a commit boundary inside a repository that manually opens sessions.
 
-## 9. Connection độc lập có thể gây chờ khóa với chính giao dịch ngoài
+## 9. Independent Connections Can Lock-Wait Against the Outer Transaction
 
-Một tình huống khó phát hiện:
+A subtle problem:
 
-1. Giao dịch A cập nhật một hàng và đang giữ khóa.
-2. A gọi đồng bộ một đoạn mã mở giao dịch B trên connection khác.
-3. B muốn cập nhật cùng hàng nên chờ A kết thúc.
-4. A lại đang đợi B trả về mới có thể kết thúc.
+1. Transaction A updates a row and holds a lock.
+2. A synchronously calls code that opens transaction B on another connection.
+3. B attempts to update the same row and waits for A to finish.
+4. A waits for B to return before A can finish.
 
-Ứng dụng có thể chờ đến lock timeout hoặc gặp một dạng bế tắc ở cấp luồng công việc. Không nên chỉ tăng timeout hoặc connection pool mà bỏ qua quan hệ chờ này.
+The application may stall until lock timeout or hit a workflow-level deadlock. Do not simply raise timeouts or connection pool sizes while ignoring this wait dependency.
 
-`REQUIRES_NEW` cũng có thể gặp cùng loại cạnh tranh khóa nếu giao dịch ngoài đang giữ tài nguyên mà giao dịch trong cần. Nó là công cụ tạo ranh giới rõ ràng, không phải cách làm biến mất các hạn chế của cơ sở dữ liệu.
+`REQUIRES_NEW` can encounter the same lock contention if the outer transaction holds resources needed by the inner transaction. It is a tool for explicit boundaries, not a way to make database constraints disappear.
 
-## 10. Dịch exception và quản lý tài nguyên không còn đồng nhất
+## 10. Exception Translation and Resource Management Become Inconsistent
 
-Mapper qua `SqlSessionTemplate` có cơ chế dịch lỗi sang hệ thống exception của Spring khi phù hợp. Raw session không tự có cùng lớp điều phối đó chỉ vì được tạo từ cùng factory.
+Mappers invoked through `SqlSessionTemplate` benefit from exception translation into Spring's hierarchy when applicable. A raw session does not automatically get that same coordination layer merely from sharing the factory.
 
-Tầng service có thể nhận hai hệ exception khác nhau từ hai đường truy cập dữ liệu. Nếu code bắt một kiểu lỗi mà bỏ qua kiểu còn lại, quy tắc rollback và phản hồi nghiệp vụ dễ trở nên không thống nhất.
+The service layer may receive two different exception hierarchies from two data-access paths. If code catches one style and misses the other, rollback behavior and business responses become inconsistent.
 
-Raw session cũng cần được đóng đúng cách. Nếu bị giữ qua nhiều request hoặc task, nó có thể giữ local cache, statement và các tham chiếu tài nguyên lâu hơn dự kiến. Nếu session thoát ra khỏi phạm vi sử dụng mà không được hoàn tất, không nên mặc định Spring sẽ đóng hộ chỉ vì phương thức bên ngoài có annotation.
+Raw sessions must also be closed properly. If retained across requests or tasks, they can hold local caches, statements, and resource references longer than expected. If a session escapes its scope uncompleted, do not assume Spring will close it just because an outer method carries an annotation.
 
-Một `SqlSession` tự mở không có cam kết thread safety như template. Không truyền nó cho `parallelStream`, `CompletableFuture` hoặc nhiều request dùng chung.
+A manually opened `SqlSession` lacks the thread-safety guarantees of the template. Do not pass it to `parallelStream`, `CompletableFuture`, or share it across requests.
 
-## 11. Những cách sửa có vẻ nhanh nhưng không giải quyết gốc vấn đề
+## 11. Quick Fixes That Fail to Solve the Root Cause
 
-| Cách làm | Vì sao không đủ? |
+| Attempted Fix | Why It Is Insufficient |
 |---|---|
-| Gọi `raw.commit()` sau mỗi DML | Có thể không commit vật lý nếu connection thuộc Spring; nếu độc lập lại phá tính nguyên tử |
-| Gọi `raw.rollback()` để hủy riêng raw session | Không tạo rollback theo phạm vi SQL trên connection chung |
-| Thêm `clearCache()` | Chỉ xử lý local cache của session đích, không hợp nhất batch và transaction |
-| Tắt cache cấp hai | Không sửa session lifecycle, local cache hoặc connection ownership |
-| Đổi transaction factory để tự commit được | Có thể làm mapper rời khỏi cơ chế Spring và tạo hai giao dịch ngoài ý muốn |
-| Chuyển sang auto-commit | Có thể hoàn tất dữ liệu sớm, phá đơn vị rollback mong muốn |
-| Dùng raw session để tránh lỗi trộn SIMPLE/BATCH | Bỏ qua bảo vệ nhưng vẫn có hai executor không đồng bộ |
-| Đóng session của mapper/template thủ công | Can thiệp tài nguyên Spring sở hữu; template không cho tự commit/rollback/close |
+| Calling `raw.commit()` after every DML | May not physically commit if connection belongs to Spring; if independent, breaks atomicity |
+| Calling `raw.rollback()` to undo only raw session | Does not create SQL-scoped rollback on a shared connection |
+| Adding `clearCache()` | Affects only the target session's local cache; does not unify batching or transactions |
+| Disabling second-level cache | Does not fix session lifecycle, local cache, or connection ownership |
+| Changing transaction factory to allow manual commit | May detach mappers from Spring mechanisms and create two unintended transactions |
+| Switching to auto-commit | Can finalize data early, breaking the desired rollback unit |
+| Using a raw session to bypass SIMPLE/BATCH restriction | Bypasses safeguard while leaving two unsynchronized executors |
+| Manually closing mapper/template session | Interferes with Spring-owned resources; template forbids manual commit/rollback/close |
 
-Khi xuất hiện nhu cầu mở raw session giữa service Spring, nên xác định nhu cầu thật: API thiếu thao tác, cần batch, cần transaction độc lập hay cần phối hợp JDBC? Mỗi nhu cầu có một đường tích hợp rõ ràng hơn.
+When a temptation arises to open a raw session inside a Spring service, identify the actual need: missing mapper operation, batching, independent transaction, or JDBC coordination? Each need has a cleaner integrated path.
 
-## 12. Các phương án thay thế
+## 12. Alternatives
 
-### 12.1. Đưa thao tác về mapper do Spring quản lý
+### 12.1. Move the Operation to a Spring-Managed Mapper
 
-Nếu mục tiêu chỉ là chạy thêm một statement, bổ sung mapper method và inject mapper phù hợp. Đây thường là cách đơn giản nhất để giữ cùng session và transaction.
+If the goal is simply running another statement, add a mapper method and inject the appropriate mapper. This is usually the simplest way to stay within the same session and transaction.
 
 ```java
 @Transactional(transactionManager = "appTransactionManager")
@@ -275,17 +275,17 @@ public void rename(long id, String name) {
 }
 ```
 
-Mapper scan phải gắn cả hai mapper với đúng template/factory. Cùng annotation ở service không sửa được wiring sai.
+Mapper scanning must bind both mappers to the right template/factory. Having the same annotation on the service will not fix incorrect wiring.
 
-### 12.2. Dùng template BATCH riêng cho cả ca sử dụng
+### 12.2. Use a Dedicated BATCH Template for the Entire Use Case
 
-Nếu cần batch, cấu hình mapper import qua template BATCH và dùng nó nhất quán trong transaction import. Không xen raw session SIMPLE để thực hiện các phần còn lại mà chưa thiết kế điểm flush và đường đọc.
+If batching is needed, configure the import mappers via a BATCH template and use it consistently inside the import transaction. Do not mix in a manually opened SIMPLE session for remaining steps without designing flush points and read paths.
 
-Nếu nghiệp vụ cần một truy vấn trong chính transaction BATCH, mapper truy vấn cũng có thể dùng cùng executor BATCH, với hiểu biết rằng truy vấn có thể làm flush công việc đang chờ.
+If the use case needs a query inside that same BATCH transaction, the query mapper can also use the same BATCH executor, understanding that queries may flush pending work.
 
-### 12.3. Tạo transaction riêng bằng Spring khi nghiệp vụ yêu cầu
+### 12.3. Create an Explicit Separate Spring Transaction When Business Requires It
 
-Một bean riêng có thể biểu đạt giao dịch độc lập:
+A separate bean can express an independent transaction:
 
 ```java
 @org.springframework.stereotype.Service
@@ -307,45 +307,45 @@ public class IndependentAuditService {
 }
 ```
 
-Lời gọi cần đi qua bean proxy, không phải self-invocation. Commit audit độc lập chỉ phù hợp nếu nghiệp vụ chấp nhận audit tồn tại khi giao dịch ngoài thất bại; còn phải xem khóa, khóa ngoại và nhu cầu connection.
+Calls must go through the bean proxy, not self-invocation. Committing an audit independently makes sense only if business rules accept the audit existing when the outer transaction fails; locks, foreign keys, and connection demand must also be considered.
 
-Không chọn `REQUIRES_NEW` mặc định cho mọi audit. Ví dụ audit cần tham chiếu một sản phẩm chưa commit của transaction ngoài có thể không ghi được hoặc phải chờ. Ranh giới phải xuất phát từ yêu cầu dữ liệu.
+Do not pick `REQUIRES_NEW` by default for every audit. For example, an audit referencing an uncommitted product from the outer transaction may fail to insert or block waiting. Boundaries must follow data requirements.
 
-### 12.4. Dùng TransactionTemplate hoặc JdbcTemplate đúng mục đích
+### 12.4. Use TransactionTemplate or JdbcTemplate for Their Intended Purpose
 
-`TransactionTemplate` thể hiện giao dịch bằng mã mà vẫn dùng transaction manager Spring. `JdbcTemplate` cho phép chạy JDBC và phối hợp với cùng datasource giao dịch mà không tự giữ raw session.
+`TransactionTemplate` expresses programmatic transactions while still using Spring's transaction manager. `JdbcTemplate` runs JDBC operations coordinated with the same transactional data source without holding a raw session.
 
-Các công cụ này không thay thế thiết kế tính nguyên tử, nhưng giúp giữ quyền quản lý tài nguyên trong một cơ chế thống nhất.
+These tools do not replace atomicity design, but they keep resource management under one unified mechanism.
 
-## 13. Quy trình rà soát code đang trộn session
+## 13. Process for Reviewing Code That Mixes Sessions
 
-Khi cần sửa một service hiện có:
+When refactoring an existing service:
 
-1. Xác định mọi chỗ `openSession()`, `commit()`, `rollback()`, `close()` và việc lấy connection trực tiếp trong đường gọi.
-2. Ghi lại factory, transaction factory, datasource, template và transaction manager tương ứng.
-3. Xác định từng session dùng connection nào trong lúc transaction hoạt động; không chỉ so sánh URL.
-4. Kiểm tra session nào giữ local cache và session nào có batch chưa flush.
-5. Ghi rõ kết quả mong muốn nếu lỗi xảy ra sau từng thao tác.
-6. Đưa các thao tác thuộc cùng đơn vị công việc về cùng đường mapper/template.
-7. Chỉ giữ transaction độc lập ở nơi nghiệp vụ yêu cầu và biểu đạt nó bằng cấu hình Spring rõ ràng.
+1. Locate all occurrences of `openSession()`, `commit()`, `rollback()`, `close()`, and direct connection acquisition along the call path.
+2. Record each factory, transaction factory, data source, template, and transaction manager involved.
+3. Determine which connection each session uses during an active transaction; do not merely compare URLs.
+4. Check which session holds local cache entries and which has unflushed batch operations.
+5. Document the expected outcome if an error occurs after each operation.
+6. Consolidate operations belonging to the same unit of work onto the Spring-managed mapper/template path.
+7. Retain independent transactions only where business logic requires them and express them explicitly via Spring configuration.
 
-Có thể dùng log MyBatis-Spring và quan sát connection tại datasource để hỗ trợ. Proxy connection của pool có thể làm biểu diễn đối tượng gây nhầm lẫn; nên dùng công cụ quan sát tài nguyên phù hợp thay vì chỉ so sánh chuỗi `toString()`.
+MyBatis-Spring logs and data source connection inspection can help. Pool connection proxies can make object representations misleading; use proper resource inspection tools instead of just comparing `toString()` strings.
 
-## 14. Kiểm thử các ranh giới trước khi kết luận đã sửa xong
+## 14. Testing Boundaries Before Concluding the Fix Is Complete
 
-Những test quan trọng gồm:
+Essential tests include:
 
-| Kịch bản | Điều cần xác minh |
+| Scenario | What to Verify |
 |---|---|
-| Ghi qua mapper bean rồi lỗi ở bước sau | Toàn bộ dữ liệu cần nguyên tử đều rollback |
-| Đọc A, ghi B, đọc A lại | Không còn dữ liệu cũ do local cache của một session ngoài dự kiến |
-| BATCH ghi rồi đọc trong cùng ca sử dụng | Thứ tự flush/đọc đáp ứng nghiệp vụ |
-| Lỗi checked exception | Quy tắc rollback được khai báo đúng |
-| Transaction độc lập được chọn có chủ đích | Dữ liệu tồn tại hoặc rollback đúng phạm vi đã cam kết |
-| Tác nhân ghi khác và cache cấp hai | Invalidation không phụ thuộc một raw session đã đóng sai vòng đời |
+| Write via mapper bean then fail at next step | All data requiring atomicity rolls back |
+| Read A, write B, read A again | No stale data from an unexpected session's local cache |
+| BATCH write then read in the same use case | Flush/read ordering meets business expectations |
+| Checked exception failure | Rollback rules are declared properly |
+| Deliberately chosen independent transaction | Data persists or rolls back within the committed scope |
+| Other writers and second-level cache | Invalidation does not depend on a raw session closed with the wrong lifecycle |
 
-Nếu cần tái hiện lỗi cũ, hãy kiểm thử riêng hai cấu hình: raw session cùng connection Spring và raw session thật sự độc lập. Kết quả rollback có thể hoàn toàn khác nhau dù mã `openSession()` nhìn tương tự.
+If reproducing an old bug, test both setups separately: raw session sharing the Spring connection and raw session truly independent. Rollback outcomes can differ completely even when the `openSession()` code looks identical.
 
-Đọc lại dữ liệu từ transaction/connection mới sau khi lời gọi ngoài đã hoàn tất. Một test `@Transactional` tự rollback có thể che khuất commit thật hoặc làm mọi thao tác tham gia transaction test; phải chủ động kiểm soát điều này.
+Read data back from a fresh transaction/connection after the outer call completes. A self-rolling-back `@Transactional` test can mask real commits or force all operations into the test transaction; control this actively.
 
-Giới hạn lớn nhất của việc trộn session là ứng dụng mất một mô hình quyền sở hữu thống nhất: session có thể độc lập nhưng connection không độc lập, hoặc connection độc lập nhưng nghiệp vụ vẫn tưởng có rollback chung. Giữ thao tác dữ liệu trong đường mapper/template do Spring quản lý, rồi biểu đạt ranh giới transaction bằng cơ chế Spring, giúp loại bỏ phần lớn sự mơ hồ đó.
+The greatest drawback of mixing session styles is losing a unified ownership model: a session may be separate while its connection is shared, or its connection may be separate while business logic assumes a shared rollback. Keeping data operations on Spring-managed mapper/template paths and expressing transaction boundaries with Spring mechanisms eliminates most of that ambiguity.

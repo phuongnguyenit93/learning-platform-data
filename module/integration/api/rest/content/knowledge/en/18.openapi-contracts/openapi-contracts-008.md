@@ -1,43 +1,43 @@
-# allOf, oneOf, anyOf, discriminator và giới hạn công cụ sinh mã
+# `allOf`, `oneOf`, `anyOf`, `discriminator`, and Code Generator Limitations
 
-## 1. Vấn đề: một API, nhiều kiểu payload
+## 1. Problem: One API, Multiple Payload Shapes
 
-Giả sử API bán hàng nhận yêu cầu hoàn tất đơn theo hai cách: khách nhận tại cửa hàng (`PICKUP`) hoặc giao tới địa chỉ (`SHIP`). Cả hai dùng cùng thao tác nghiệp vụ, nhưng `PICKUP` yêu cầu `storeId` còn `SHIP` yêu cầu `addressId`. Nếu chỉ mô tả một object gồm toàn bộ thuộc tính tùy chọn, client có thể gửi `{"kind":"SHIP","storeId":"store-7"}` rồi tưởng rằng hợp lệ dù thiếu địa chỉ.
+Suppose a sales API accepts fulfillment requests in two ways: customer pickup at a store (`PICKUP`) or delivery to an address (`SHIP`). Both serve the same business operation, yet `PICKUP` requires `storeId` while `SHIP` requires `addressId`. If you merely describe a single object with all properties optional, a client could send `{"kind":"SHIP","storeId":"store-7"}` and assume it is valid even though the address is missing.
 
-OpenAPI mô tả các dạng dữ liệu này bằng `allOf`, `oneOf`, `anyOf` và `discriminator`. Chúng có ngữ nghĩa **kiểm tra dữ liệu** khác nhau. Cách một generator biến schema thành Java class, TypeScript union hoặc server stub **không phải lúc nào cũng giữ đúng** những ngữ nghĩa đó.
+OpenAPI describes these data shapes using `allOf`, `oneOf`, `anyOf`, and `discriminator`. They have distinct **data validation** semantics. How a generator turns a schema into Java classes, TypeScript unions, or server stubs **does not always preserve** those exact semantics.
 
-Bài thuộc chương **Hợp đồng OpenAPI** trong học phần `INTEGRATION_API_REST`. Nội dung kết nối thiết kế resource, URI, phương thức và mã trạng thái HTTP với hợp đồng dữ liệu, Java/Spring, bảo mật, kiểm thử và khả năng tương thích SDK. Các ví dụ chính dùng **OpenAPI 3.0.3**; điểm khác với 3.1 được nêu riêng.
+This lesson belongs to the **OpenAPI Contracts** chapter in the `INTEGRATION_API_REST` module. Its content connects resource design, URIs, HTTP methods, and status codes with data contracts, Java/Spring, security, testing, and SDK compatibility. The main examples use **OpenAPI 3.0.3**; differences with 3.1 are noted separately.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt điều kiện **thỏa tất cả**, **thỏa đúng một**, **thỏa ít nhất một** schema.
-2. Thiết kế union có tag `kind`, các subtype loại trừ nhau và mapping tường minh.
-3. Phân biệt **schema validation**, **JSON deserialization** và **business validation**.
-4. Nhận diện lỗi thường gặp của code generator với polymorphism, inheritance, null và thuộc tính lạ.
-5. Kiểm thử hợp đồng trên JSON thực, kiểm tra Spring/Jackson, quyền truy cập và compatibility khi mở rộng biến thể.
+1. Distinguish **satisfy all**, **satisfy exactly one**, and **satisfy at least one** schema conditions.
+2. Design tagged unions with `kind`, mutually exclusive subtypes, and explicit mappings.
+3. Distinguish **schema validation**, **JSON deserialization**, and **business validation**.
+4. Spot common code generator bugs with polymorphism, inheritance, null, and unknown properties.
+5. Test contracts against real JSON, verify Spring/Jackson, check access permissions, and assess compatibility when adding variants.
 
-## 2. Ngữ nghĩa chính xác của ba từ khóa
+## 2. Exact Semantics of the Three Keywords
 
-Coi mỗi schema là **tập hợp những JSON instances được chấp nhận**. Kết quả kết hợp được xác định bằng điều kiện logic, không bằng quy tắc kế thừa của ngôn ngữ lập trình.
+Treat each schema as the **set of accepted JSON instances**. Combination results are determined by logical conditions, not by programming-language inheritance rules.
 
-| Từ khóa | Điều kiện | Cách diễn giải | Nhu cầu tiêu biểu |
+| Keyword | Condition | Interpretation | Typical Use Case |
 | --- | --- | --- | --- |
-| `allOf: [A, B]` | Phải hợp lệ theo **A và B** | Giao các tập | Kết hợp ràng buộc chung/riêng |
-| `oneOf: [A, B]` | Phải hợp lệ theo **chính xác một** | Đúng một nhánh | Hai biến thể loại trừ nhau |
-| `anyOf: [A, B]` | Phải hợp lệ theo **ít nhất một** | Một hoặc nhiều nhánh | Các tiêu chí có thể cùng xuất hiện |
+| `allOf: [A, B]` | Must be valid against **both A and B** | Intersection of sets | Combining shared and specific constraints |
+| `oneOf: [A, B]` | Must be valid against **exactly one** | Strictly one branch | Mutually exclusive variants |
+| `anyOf: [A, B]` | Must be valid against **at least one** | One or more branches | Criteria that may appear together |
 
-| Thỏa A? | Thỏa B? | allOf | oneOf | anyOf |
+| Matches A? | Matches B? | `allOf` | `oneOf` | `anyOf` |
 | --- | --- | --- | --- | --- |
-| Không | Không | Sai | Sai | Sai |
-| Có | Không | Sai | Đúng | Đúng |
-| Không | Có | Sai | Đúng | Đúng |
-| Có | Có | Đúng | **Sai** | Đúng |
+| No | No | Invalid | Invalid | Invalid |
+| Yes | No | Invalid | Valid | Valid |
+| No | Yes | Invalid | Valid | Valid |
+| Yes | Yes | Valid | **Invalid** | Valid |
 
-Một `oneOf` có ba nhánh đòi hỏi **đúng một trong ba**, không phải “tối đa một”. Nếu hai nhánh cùng khớp, dữ liệu **không hợp lệ** dù cả hai đều có thể parse thành object Java. `discriminator` giúp chọn subtype nhưng **không sửa được** các ràng buộc logic thiếu chặt.
+A `oneOf` with three branches requires **exactly one of the three**, not "at most one". If two branches match simultaneously, the payload is **invalid** even if both could parse into a Java object. `discriminator` helps select a subtype, yet **cannot fix** loose logical constraints.
 
-## 3. allOf: kết hợp constraint, không tự động extends
+## 3. `allOf`: Combining Constraints, Not Automatic `extends`
 
-Một schema chung yêu cầu `kind`, và schema `PickupChoice` cần thêm `storeId`:
+A shared schema requires `kind`, and `PickupChoice` also needs `storeId`:
 
 ```yaml
 components:
@@ -58,19 +58,19 @@ components:
             storeId: { type: string, minLength: 1 }
 ```
 
-Instance `{"kind":"PICKUP","storeId":"store-7"}` phải thỏa cả schema base và schema riêng. Các yêu cầu `required` ở hai nơi **cùng có hiệu lực**. Giá trị `enum: [PICKUP]` chỉ hợp lệ khi `kind` đúng `PICKUP`.
+The instance `{"kind":"PICKUP","storeId":"store-7"}` must satisfy both the base schema and the specific schema. `required` rules in both places **apply together**. `enum: [PICKUP]` is only satisfied when `kind` is literally `PICKUP`.
 
-**allOf không có nghĩa tự merge JSON** và cũng không bắt buộc generator tạo class `PickupChoice extends FulfillmentBase`. Một generator có thể chọn kế thừa, interface, flattened model hoặc composition. Đó là chiến lược của công cụ, không phải semantics của OpenAPI. Hai constraint có thể mâu thuẫn và khiến không một instance nào thỏa, ví dụ vừa yêu cầu một trường string vừa yêu cầu trường ấy là number.
+**`allOf` does not automatically merge JSON** and does not require a generator to emit `class PickupChoice extends FulfillmentBase`. A generator may choose inheritance, interfaces, flattened models, or composition. That is a tool strategy, not OpenAPI semantics. Two constraints can conflict so no instance ever satisfies them—for example, requiring the same field to be both a string and a number.
 
-### Bẫy additionalProperties: false
+### The `additionalProperties: false` Trap
 
-Nếu đặt `additionalProperties: false` trong `FulfillmentBase`, khi base chỉ khai báo `kind` thì `storeId` có thể bị coi là thuộc tính lạ **ngay lúc đánh giá schema base**. Từ khóa ấy không tự nhìn qua các nhánh `allOf` để cộng dồn mọi field được khai báo ở nơi khác.
+If you place `additionalProperties: false` inside `FulfillmentBase` when the base only declares `kind`, `storeId` can be rejected as an unknown property **while evaluating the base schema alone**. That keyword does not look across sibling `allOf` branches to collect fields declared elsewhere.
 
-Trong OpenAPI 3.0, nên cân nhắc giữ schema base mở, hoặc mô tả schema phẳng/đặt kiểm soát unknown field ở validator hiểu toàn bộ representation. OpenAPI 3.1/JSON Schema 2020-12 có `unevaluatedProperties` để xử lý một số bài toán composition, nhưng cần kiểm tra công cụ hỗ trợ thực tế.
+In OpenAPI 3.0, consider keeping base schemas open, using flat schemas, or enforcing unknown-field checks in a validator that sees the full representation. OpenAPI 3.1/JSON Schema 2020-12 introduces `unevaluatedProperties` to handle certain composition cases, though real tooling support must be verified.
 
-## 4. oneOf: một trong các lựa chọn hoàn tất đơn
+## 4. `oneOf`: One of Several Fulfillment Options
 
-Endpoint `POST /orders/{id}/fulfillment-requests` có cùng mục đích ở mức resource, nhận một trong hai kiểu:
+The endpoint `POST /orders/{id}/fulfillment-requests` serves the same resource-level purpose and accepts either shape:
 
 ```http
 POST /orders/ord-42/fulfillment-requests HTTP/1.1
@@ -81,13 +81,13 @@ Content-Type: application/json
 {"kind":"PICKUP","storeId":"store-7"}
 ```
 
-Hoặc:
+Or:
 
 ```json
-{"kind":"SHIP","addressId":"addr-81","deliveryNote":"Giao sau 17 giờ"}
+{"kind":"SHIP","addressId":"addr-81","deliveryNote":"Deliver after 5 PM"}
 ```
 
-### OpenAPI 3.0.3 đầy đủ cho union
+### Complete OpenAPI 3.0.3 for a Union
 
 ```yaml
 openapi: 3.0.3
@@ -97,7 +97,7 @@ info:
 paths:
   /orders/{id}/fulfillment-requests:
     post:
-      summary: Chọn cách hoàn tất đơn
+      summary: Choose order fulfillment method
       operationId: createFulfillmentRequest
       parameters:
         - name: id
@@ -112,15 +112,15 @@ paths:
               $ref: '#/components/schemas/FulfillmentChoice'
       responses:
         '201':
-          description: Đã tạo resource yêu cầu
+          description: Request resource created
           headers:
             Location:
               schema: { type: string }
-        '400': { description: JSON sai cú pháp }
-        '401': { description: Chưa xác thực }
-        '403': { description: Không có quyền }
-        '409': { description: Trạng thái đơn không cho phép thao tác }
-        '422': { description: Nội dung không phù hợp schema/nghiệp vụ }
+        '400': { description: Malformed JSON }
+        '401': { description: Unauthenticated }
+        '403': { description: Forbidden }
+        '409': { description: Order state disallows operation }
+        '422': { description: Content fails schema/business rules }
 components:
   schemas:
     FulfillmentChoice:
@@ -159,18 +159,18 @@ components:
             deliveryNote: { type: string, maxLength: 200 }
 ```
 
-**Giải thích sự kết hợp:**
+**Explaining the composition:**
 
-- `FulfillmentChoice.oneOf` yêu cầu request khớp đúng một schema cụ thể.
-- `FulfillmentBase` tái sử dụng điều kiện `kind` bắt buộc.
-- `PickupChoice` và `ShipChoice` ràng buộc tag bằng **enum khác nhau**, nên không thể cùng thỏa dù payload có cả `storeId` và `addressId`.
-- `discriminator.mapping` chỉ rõ wire value `PICKUP/SHIP` tới schema tương ứng, không phụ thuộc tên class do generator đặt.
+- `FulfillmentChoice.oneOf` requires the request to match exactly one concrete schema.
+- `FulfillmentBase` reuses the required `kind` constraint.
+- `PickupChoice` and `ShipChoice` constrain the tag with **distinct enums**, so they can never both match even if a payload contains both `storeId` and `addressId`.
+- `discriminator.mapping` explicitly links wire values `PICKUP`/`SHIP` to their schemas without depending on generator-chosen class names.
 
-**Hạn chế quan trọng:** hai nhánh chưa cấm thuộc tính dư. Payload `{"kind":"PICKUP","storeId":"s1","addressId":"addr-x"}` vẫn có thể hợp lệ theo schema PICKUP, vì không có ràng buộc từ chối `addressId`. Nếu contract muốn loại field lạ, phải bổ sung policy/schema đúng chỗ và kiểm thử thực sự. `oneOf` chỉ giải quyết số nhánh khớp, **không tự thực hiện strict field checking**.
+**Important limitation:** neither branch forbids extra properties yet. `{"kind":"PICKUP","storeId":"s1","addressId":"addr-x"}` can still pass the `PICKUP` schema because nothing rejects `addressId`. If the contract must reject unknown fields, add an appropriate policy/schema and test it for real. `oneOf` only controls how many branches match; it **does not automatically perform strict field checking**.
 
-## 5. anyOf: khi nhiều tiêu chí có thể cùng đúng
+## 5. `anyOf`: When Multiple Criteria May Be True Together
 
-Giả sử một object truy vấn khách hàng được phép chứa email hoặc số điện thoại **hoặc cả hai**:
+Suppose a customer lookup object can contain an email or a phone number **or both**:
 
 ```yaml
 CustomerLookup:
@@ -183,18 +183,18 @@ CustomerLookup:
     - required: [phone]
 ```
 
-| Instance | anyOf hợp lệ? | Lý do |
+| Instance | Valid `anyOf`? | Reason |
 | --- | --- | --- |
-| `{"email":"a@example.test"}` | Có | Thỏa nhánh email |
-| `{"phone":"0900000000"}` | Có | Thỏa nhánh phone |
-| `{"email":"a@example.test","phone":"0900000000"}` | **Có** | Thỏa cả hai, vẫn đạt ít nhất một |
-| `{}` | Không | Không thỏa nhánh nào |
+| `{"email":"a@example.test"}` | Yes | Satisfies email branch |
+| `{"phone":"0900000000"}` | Yes | Satisfies phone branch |
+| `{"email":"a@example.test","phone":"0900000000"}` | **Yes** | Satisfies both, still at least one |
+| `{}` | No | Satisfies neither branch |
 
-Nếu đổi sang `oneOf`, payload có cả email và phone trở thành **không hợp lệ**. Chọn `anyOf` khi nghiệp vụ thực sự cho phép tổ hợp, không phải để “tránh lỗi validator” của một union cần chính xác một nhánh.
+If changed to `oneOf`, a payload containing both email and phone becomes **invalid**. Choose `anyOf` when the business truly allows combinations—never just to "silence validator errors" on a union that actually requires a single branch.
 
-## 6. discriminator là gợi ý phân kiểu, không phải validator thay thế
+## 6. `discriminator` Is a Type-Dispatch Hint, Not a Replacement Validator
 
-Trong ví dụ:
+In the example:
 
 ```yaml
 discriminator:
@@ -204,26 +204,26 @@ discriminator:
     SHIP: '#/components/schemas/ShipChoice'
 ```
 
-`propertyName` xác định trường tag xuất hiện trên wire; `mapping` liên kết giá trị tag với schema. Nên khai báo tag **required**, và ràng buộc đúng giá trị trong từng nhánh bằng `enum` ở OAS 3.0 hoặc cách tương đương.
+`propertyName` identifies the tag field on the wire; `mapping` associates tag values with schemas. Make the tag **required**, and constrain the exact tag value in each branch using `enum` in OAS 3.0 or equivalent.
 
-| Giúp ích | Không tự đảm bảo |
+| Helps With | Does Not Guarantee |
 | --- | --- |
-| Chỉ dẫn deserializer chọn subtype | Dữ liệu thực sự thỏa schema nhánh |
-| Code generator tạo factory/interface/wrapper | Mọi generator sinh cùng kiểu Java/TypeScript |
-| Ổn định tag nghiệp vụ trên wire | Tự cấm unknown tag hoặc field thừa |
-| Ánh xạ tag sang schema cụ thể | Biến instance khớp hai nhánh thành hợp lệ |
+| Guides deserializers to pick a subtype | Data actually satisfies the branch schema |
+| Helps code generators build factories/interfaces/wrappers | All generators produce identical Java/TypeScript types |
+| Stabilizes business tags on the wire | Automatically rejects unknown tags or extra fields |
+| Maps tags to concrete schemas | Makes an instance matching two branches valid |
 
-Một deserializer có thể dispatch ngay khi đọc `kind`, nhưng một schema validator độc lập có thể đánh giá **toàn bộ nhánh**. Cả hai phải cho kết quả phù hợp trên các JSON test cases. Payload `{"kind":"SHIP","storeId":"s1"}` không hợp lệ dù thư viện đã tạo được đối tượng kiểu Ship.
+A deserializer might dispatch immediately upon reading `kind`, whereas a standalone schema validator may evaluate **every branch**. Both must agree on JSON test cases. `{"kind":"SHIP","storeId":"s1"}` is invalid even if a library instantiates a `Ship` object.
 
-### Vì sao mapping tường minh?
+### Why Use an Explicit `mapping`?
 
-Nếu bỏ `mapping`, một số công cụ có thể suy tên schema từ giá trị tag. Việc đổi component name, thay chữ hoa/thường hoặc dùng alias dễ gây lỗi tương thích. Dùng `$ref` tới components có tên và mapping rõ ràng giúp ổn định công cụ; không hứa mọi generator hỗ trợ cùng mức độ.
+If `mapping` is omitted, some tools infer schema names from tag values. Renaming components, changing casing, or aliasing easily breaks compatibility. Using `$ref` to named components with explicit mappings keeps tooling predictable—though never assume every generator supports it equally.
 
-**allOf không tự đăng ký các subtype.** Một base được tham chiếu bởi nhiều schema con không có nghĩa mọi endpoint tự biết các con đó. Khi một operation nhận union, khai báo danh sách nhánh của nó bằng `oneOf` hoặc `anyOf` ở schema request/response thích hợp.
+**`allOf` does not auto-register subtypes.** A base referenced by several child schemas does not tell endpoints about those children. Whenever an operation accepts a union, list its branches explicitly with `oneOf` or `anyOf` in the request/response schema.
 
-## 7. oneOf thất bại vì các nhánh chồng lấn
+## 7. `oneOf` Failing Due to Overlapping Branches
 
-Ví dụ sai về ý định:
+An example that fails its intent:
 
 ```yaml
 Identifier:
@@ -238,29 +238,29 @@ Identifier:
         phone: { type: string }
 ```
 
-Payload `{"email":"a@example.test","phone":"0900000000"}` thỏa **cả hai** vì mỗi nhánh không cấm field còn lại. Vì `oneOf` đòi đúng một, đây là **payload không hợp lệ**. Không thể “chữa” bằng cách gắn thêm `discriminator` mà không thay đổi ràng buộc của các nhánh.
+The payload `{"email":"a@example.test","phone":"0900000000"}` matches **both** branches because neither forbids the other's field. Since `oneOf` demands exactly one, this is an **invalid payload**. You cannot "fix" it by slapping on a `discriminator` without changing branch constraints.
 
-**Cách xử lý tùy nghiệp vụ:** nếu cho phép cả hai, dùng `anyOf`; nếu phải loại trừ, thiết kế tag bắt buộc với enum riêng; hoặc tách các schema phẳng có điều kiện không đồng thời thỏa. Viết test cho instance khớp **0, 1 và 2 nhánh** — ba trường hợp này phát hiện nhiều lỗi hơn chỉ chạy happy path.
+**How to handle it based on business rules:** if both are allowed, use `anyOf`; if they must be mutually exclusive, introduce a required tag with distinct enums, or design flat schemas whose conditions cannot hold simultaneously. Write tests matching **0, 1, and 2 branches**—those three cases uncover far more bugs than testing only happy paths.
 
-## 8. OpenAPI 3.0 và 3.1 không dùng cùng một JSON Schema dialect
+## 8. OpenAPI 3.0 and 3.1 Do Not Use the Same JSON Schema Dialect
 
-Schema Object của OpenAPI 3.0.x chỉ hỗ trợ một tập từ khóa theo quy định OAS 3.0, **không phải toàn bộ JSON Schema mới**. OpenAPI 3.1 đồng bộ sát hơn với JSON Schema 2020-12 và hỗ trợ thêm từ khóa, nhưng parser, validator và generator vẫn có mức tương thích khác nhau.
+OpenAPI 3.0.x's Schema Object supports an OAS-3.0-defined subset of keywords, **not full modern JSON Schema**. OpenAPI 3.1 aligns much closer with JSON Schema 2020-12 and supports additional keywords, though parsers, validators, and generators still vary in compatibility.
 
-| Chủ đề | OpenAPI 3.0.x | OpenAPI 3.1 |
+| Topic | OpenAPI 3.0.x | OpenAPI 3.1 |
 | --- | --- | --- |
-| `allOf/oneOf/anyOf` | Có | Có |
-| `discriminator` | Tính năng của OpenAPI | Vẫn là phần ngữ nghĩa OpenAPI, không phải keyword JSON Schema |
-| Nullable | `nullable: true` khi kết hợp `type` phù hợp | Ví dụ `type: [string, 'null']` |
-| `const`, `if/then/else`, `unevaluatedProperties` | Không nằm trong bộ keyword Schema Object chuẩn 3.0 | Có trong JSON Schema dialect tương ứng |
-| Codegen | Có nhiều tool lâu năm | Phải kiểm chứng từng keyword/version cụ thể |
+| `allOf/oneOf/anyOf` | Yes | Yes |
+| `discriminator` | OpenAPI feature | Still OpenAPI semantics, not a JSON Schema keyword |
+| Nullability | `nullable: true` combined with appropriate `type` | E.g., `type: [string, 'null']` |
+| `const`, `if/then/else`, `unevaluatedProperties` | Not in the standard 3.0 Schema Object keyword set | Available in the corresponding JSON Schema dialect |
+| Codegen | Many mature tools | Must verify each specific keyword and tool version |
 
-Ví dụ trong 3.0 dùng `kind: {type: string, enum: [PICKUP]}`; ở JSON Schema 2020-12 có thể dùng `const: PICKUP`. Không sao chép `nullable`/`type` từ 3.0 sang 3.1 mà không chạy validator. Các trường null, vắng mặt và optional có nghĩa khác nhau, đặc biệt với PATCH và DTO sinh mã.
+For instance, 3.0 uses `kind: {type: string, enum: [PICKUP]}`; JSON Schema 2020-12 can use `const: PICKUP`. Never copy `nullable`/`type` between 3.0 and 3.1 without running validators. Null, missing, and optional fields carry different meanings, especially in PATCH and generated DTOs.
 
-**Quy tắc nâng cấp:** đổi phiên bản OpenAPI không có nghĩa generator tự tương thích. Cần pin và kiểm tra parser, generator, Java/Jackson, TypeScript SDK, schema validator và các JSON test cases trước khi phát hành.
+**Upgrade rule:** bumping the OpenAPI version does not make generators compatible automatically. Pin and test the parser, generator, Java/Jackson, TypeScript SDK, schema validator, and JSON test cases before releasing.
 
-## 9. HTTP contract: schema đúng chưa chắc thao tác hợp lệ
+## 9. HTTP Contract: Valid Schema Does Not Mean Valid Operation
 
-Một request có thể là JSON hợp lệ về cú pháp nhưng không phù hợp schema:
+A request can be syntactically valid JSON yet fail schema rules:
 
 ```http
 POST /orders/ord-42/fulfillment-requests HTTP/1.1
@@ -271,7 +271,7 @@ Authorization: Bearer <access-token>
 {"kind":"SHIP","storeId":"store-7"}
 ```
 
-Payload không khớp `ShipChoice` vì thiếu `addressId`, cũng không khớp `PickupChoice` vì tag không phải `PICKUP`. Nếu API chọn 422 cho lỗi validation:
+This payload fails `ShipChoice` due to missing `addressId`, and fails `PickupChoice` because the tag is not `PICKUP`. If the API chooses 422 for validation errors:
 
 ```http
 HTTP/1.1 422 Unprocessable Content
@@ -280,35 +280,35 @@ Cache-Control: no-store
 
 {
   "type": "https://api.example.test/problems/invalid-fulfillment-choice",
-  "title": "Lựa chọn hoàn tất đơn không hợp lệ",
+  "title": "Invalid fulfillment choice",
   "status": 422,
   "code": "fulfillment.invalid_choice",
   "errors": [
     {
       "pointer": "/addressId",
       "code": "required",
-      "message": "Cần địa chỉ giao hàng khi kind là SHIP"
+      "message": "Delivery address is required when kind is SHIP"
     }
   ]
 }
 ```
 
-`errors` và `code` là extensions riêng của API theo RFC 9457; chuẩn Problem Details không bắt buộc một định dạng lỗi từng trường. Validator `oneOf` đôi khi chỉ trả “không khớp chính xác một schema”; tầng API nên ánh xạ lỗi có ý nghĩa nhưng không rò thông tin nội bộ.
+`errors` and `code` are custom API extensions under RFC 9457; Problem Details does not dictate one per-field error format. A `oneOf` validator sometimes only reports "did not match exactly one schema"; the API layer should map meaningful errors without leaking internal details.
 
-| Tình huống | Status thường phù hợp | Điểm phân biệt |
+| Scenario | Typical Status | Distinguishing Point |
 | --- | --- | --- |
-| JSON sai cú pháp | `400 Bad Request` | Parser không tạo được JSON |
-| Sai `Content-Type` request | `415 Unsupported Media Type` | Không hỗ trợ media type gửi lên |
-| JSON parse được nhưng vi phạm `oneOf`/validation | `422 Unprocessable Content` nếu hợp đồng chọn | Không đạt shape/semantics đã công bố |
-| Đơn đã giao, không thể thay cách nhận | `409 Conflict` | Xung đột trạng thái nghiệp vụ |
-| Caller không được thao tác trên order/address | `403` hoặc `404` theo chính sách | Authorization khác schema |
-| Caller không có thông tin xác thực | `401 Unauthorized` | Xác thực độc lập với polymorphism |
+| Syntactically invalid JSON | `400 Bad Request` | Parser cannot construct JSON |
+| Wrong request `Content-Type` | `415 Unsupported Media Type` | Submitted media type is unsupported |
+| Parseable JSON violating `oneOf`/validation | `422 Unprocessable Content` if chosen by contract | Fails published shape/semantics |
+| Order already shipped, cannot change method | `409 Conflict` | Business state conflict |
+| Caller not allowed to act on order/address | `403` or `404` per policy | Authorization differs from schema |
+| Caller lacks credentials | `401 Unauthorized` | Authentication is independent of polymorphism |
 
-Không bắt buộc mọi API chọn 422 thay vì 400 cho validation. Hãy thống nhất mã lỗi, tài liệu hóa và kiểm thử. Một class cast exception từ generated model **không** nên biến payload do client sai thành 500.
+Every API does not have to use 422 instead of 400 for validation. Standardize error codes, document them, and test them. A `ClassCastException` from a generated model must **never** turn a bad client payload into a 500.
 
-## 10. Java/Spring: kiểu đa hình có kiểm soát
+## 10. Java/Spring: Controlled Polymorphic Types
 
-Java không có union type trực tiếp như TypeScript. Với Java 17+, một cách chủ động biểu diễn hai biến thể là **sealed interface + record** và Jackson polymorphic deserialization.
+Java lacks direct union types like TypeScript. With Java 17+, a clean way to model two variants is a **sealed interface + records** with Jackson polymorphic deserialization.
 
 ```java
 import com.fasterxml.jackson.annotation.JsonSubTypes;
@@ -337,9 +337,9 @@ record ShipChoice(
 ) implements FulfillmentChoice {}
 ```
 
-`@JsonTypeInfo` gắn nhãn subtype khi đọc/ghi JSON; `@JsonSubTypes` khai báo **allowlist**. Record không nhất thiết lưu `kind` là field nghiệp vụ: Jackson có thể dùng metadata type để serialize/deserialize. Nhưng hành vi thực phụ thuộc cấu hình ObjectMapper và version, **phải có round-trip tests** để chứng minh JSON tạo ra đúng tag và có thể đọc lại.
+`@JsonTypeInfo` reads/writes the subtype tag in JSON; `@JsonSubTypes` declares an **allowlist**. Records do not even need to store `kind` as a business field: Jackson can handle type metadata during serialization/deserialization. However, actual behavior depends on `ObjectMapper` settings and library versions—**write round-trip tests** to prove generated JSON keeps the right tag and parses back cleanly.
 
-Controller Spring MVC:
+Spring MVC controller:
 
 ```java
 @RestController
@@ -366,7 +366,7 @@ class FulfillmentController {
 }
 ```
 
-Tầng service cần kiểm tra kiểu, quyền truy cập và trạng thái hiện tại trước khi ghi:
+The service layer must check the variant, access permissions, and current state before writing:
 
 ```java
 void validateForOrder(
@@ -383,82 +383,82 @@ void validateForOrder(
 }
 ```
 
-Các lớp `Order`, `User`, service và helper là abstraction của ví dụ, không phải ứng dụng độc lập có thể chạy ngay. Production cần transaction, validation cho status, bảo vệ side effects và xử lý lỗi có cấu trúc. Một `@Valid` trên DTO **không tự thực hiện đầy đủ** mọi ràng buộc `oneOf`/`anyOf`, đặc biệt khi JSON có field lạ hoặc schema áp điều kiện mà Bean Validation không biểu diễn.
+`Order`, `User`, services, and helpers are example abstractions, not a standalone runnable app. Production needs transactions, status validation, side-effect protection, and structured error handling. A single `@Valid` on a DTO **does not automatically enforce** every `oneOf`/`anyOf` constraint, especially when JSON has extra fields or conditions Bean Validation cannot express.
 
-### Đừng mở Jackson default typing theo tên class từ client
+### Never Enable Client-Supplied Class-Name Default Typing in Jackson
 
-Không cho payload tùy ý chứa tên Java class để Jackson tạo object bất kỳ. Chỉ chấp nhận subtype đã allowlist qua `kind`; kiểm tra quyền cho từng nhánh. Khi thêm `LOCKER` vào API, phải review chính sách, codegen, serialization, validation và client compatibility, không chỉ thêm một `@JsonSubTypes.Type`.
+Never allow payloads to supply arbitrary Java class names for Jackson to instantiate. Accept only allowlisted subtypes via `kind`, and verify permissions for each branch. When adding `LOCKER` to the API, review policy, codegen, serialization, validation, and client compatibility—not just another `@JsonSubTypes.Type`.
 
-## 11. Giới hạn thực tế của công cụ sinh mã
+## 11. Practical Limitations of Code Generators
 
-Các generator như OpenAPI Generator, công cụ tạo SDK TypeScript và plugin sinh Spring server có thể tạo mô hình khác nhau theo **version và cấu hình**. Nên xác minh hành vi phiên bản cụ thể, không khẳng định một cấu trúc class là kết quả chuẩn duy nhất.
+Generators such as OpenAPI Generator, TypeScript SDK generators, and Spring server plugins produce different models depending on **version and configuration**. Verify the exact version you run instead of assuming one class layout is universal.
 
-| Đặc điểm schema | Sự cố thường thấy | Cách phòng tránh |
+| Schema Feature | Common Failure | Prevention |
 | --- | --- | --- |
-| `allOf` dùng để tái sử dụng field | Generator tạo inheritance trong khi domain chỉ cần composition | Review generated DTO và serialization |
-| `oneOf` có nhánh giao nhau | Generator chọn subtype đầu tiên, validator nói không hợp lệ | Đặt enum/tag loại trừ nhau; test overlap |
-| `anyOf` nhiều nhánh đồng thời | SDK chỉ sinh một wrapper khó biểu đạt nhiều tiêu chí | Test thực hoặc thiết kế schema đơn giản hơn |
-| `discriminator.mapping` | Tag trên wire bị đổi theo tên class | Mapping rõ và test tag ổn định |
-| Schema inline trong union | Class sinh tên khó đoán, mất polymorphism | Dùng named components với `$ref` |
-| `required` qua `allOf` | DTO thiếu annotation hoặc áp sai required | Test thiếu từng field thật |
-| Unknown fields | Client/server chấp nhận rộng hoặc bỏ dữ liệu im lặng | Định nghĩa strictness và thực thi thống nhất |
-| Null, missing, nullable | Optional trong generated Java/TS lệch wire contract | Test null, vắng mặt và giá trị có mặt |
-| OpenAPI 3.1 keywords | Validator hiểu nhưng generator bỏ qua `const/unevaluatedProperties` | Pin tool/version; thử keyword sử dụng |
-| Subtype mới | Client cũ không deserialize enum/union lạ | Compatibility test hoặc API version strategy |
+| `allOf` used to share fields | Generator emits inheritance where the domain only needs composition | Review generated DTOs and serialization |
+| `oneOf` with overlapping branches | Generator picks the first subtype while validators reject the payload | Use mutually exclusive enums/tags; test overlap |
+| `anyOf` with multiple concurrent branches | SDK generates an awkward wrapper that struggles with combined criteria | Test in practice or simplify the schema |
+| `discriminator.mapping` | Wire tag gets replaced by class names | Explicit mapping and stable tag tests |
+| Inline schemas inside a union | Unpredictable generated names, broken polymorphism | Use named components via `$ref` |
+| `required` across `allOf` | Generated DTO misses annotations or misapplies requiredness | Test omitting each real field |
+| Unknown fields | Client/server accepts extra properties or silently drops data | Define strictness and enforce consistently |
+| Null, missing, nullable | Optionality in generated Java/TS drifts from wire contract | Test null, absent, and present values |
+| OpenAPI 3.1 keywords | Validator understands them, generator ignores `const`/`unevaluatedProperties` | Pin tools/versions; test every used keyword |
+| New subtype | Legacy client fails to deserialize unknown enum/union tags | Compatibility tests or API versioning strategy |
 
-**Phân biệt ba tiêu chuẩn thành công:**
+**Distinguish three criteria for success:**
 
-1. **OpenAPI document hợp lệ:** khai báo paths, refs, schema và mapping đúng cú pháp.
-2. **JSON instance hợp lệ:** HTTP body thỏa `allOf/oneOf/anyOf` theo validator tương ứng.
-3. **SDK/server chạy đúng:** encode/decode, nhánh unknown, nullability, lỗi HTTP và security tương thích.
+1. **Valid OpenAPI document:** paths, refs, schemas, and mappings are syntactically valid.
+2. **Valid JSON instance:** HTTP bodies satisfy `allOf`/`oneOf`/`anyOf` under the matching validator.
+3. **Working SDK/server:** encoding/decoding, unknown branches, nullability, HTTP errors, and security are compatible.
 
-Ba điều này không suy ra nhau. Spec hợp lệ không chứng minh generator hỗ trợ hết. Mã Java biên dịch không chứng minh dữ liệu JSON qua HTTP đạt schema. Response HTTP 201 cũng không chứng minh server loại bỏ payload sai nhánh.
+None of these automatically implies the others. A valid spec does not prove a generator supports everything. Compiling Java code does not prove HTTP JSON satisfies the schema. An HTTP 201 response does not prove the server rejects invalid branch payloads.
 
-### Thay đổi subtype có phải backward compatible?
+### Is Adding a Subtype Backward Compatible?
 
-Nếu API thêm `LOCKER` và trả `{"kind":"LOCKER", ...}`, SDK cũ chỉ biết PICKUP/SHIP có thể ném exception hoặc parse thành object thiếu trường. Vì vậy thêm nhánh mới trong union response **có thể là breaking change** dù không đổi path, method hay status. Với request union, client cũ có thể không tự gửi tag mới nhưng vẫn phải hiểu lỗi/metadata nếu server thay đổi contract. Cần khảo sát client đang dùng và chính sách hỗ trợ phiên bản.
+If an API adds `LOCKER` and returns `{"kind":"LOCKER", ...}`, an older SDK that only knows `PICKUP`/`SHIP` may throw an exception or parse an object missing fields. Thus, adding a new branch to a response union **can be a breaking change** even without changing paths, methods, or statuses. For request unions, old clients will not send the new tag yet, but they must still handle errors/metadata if server contracts change. Survey active clients and follow a version support policy.
 
-## 12. Thiết kế pipeline kiểm tra hợp đồng
+## 12. Designing a Contract Verification Pipeline
 
-Một luồng kiểm tra tối thiểu trong CI:
+A minimal CI verification flow:
 
 ```mermaid
 flowchart TD
-    A["Sửa openapi.yaml"] --> B["Validate spec, refs, mapping"]
+    A["Edit openapi.yaml"] --> B["Validate spec, refs, mapping"]
     B --> C["Check breaking changes"]
-    C --> D["Generate SDK/server stubs bằng version đã pin"]
+    C --> D["Generate SDK/server stubs with pinned version"]
     D --> E["Compile + JSON round-trip"]
-    E --> F["Validate request/response fixtures theo schema"]
-    F --> G["Integration + authorization tests với server thật"]
-    G --> H["Review diff và publish"]
+    E --> F["Validate request/response fixtures against schema"]
+    F --> G["Integration + authorization tests against real server"]
+    G --> H["Review diff and publish"]
 ```
 
-Pin các phiên bản generator/template, OpenAPI dialect, Java/Jackson, validation library và TypeScript compiler. Không nên nâng toàn bộ lên “latest” tự động rồi cho phát hành vì build xanh. Khi đổi generator, review **diff generated models** và JSON trên wire; sự thay đổi tên property hoặc null/default có thể là breaking change.
+Pin versions of generators/templates, OpenAPI dialect, Java/Jackson, validation libraries, and the TypeScript compiler. Never auto-upgrade everything to "latest" and ship just because the build is green. Whenever changing generators, review the **diff of generated models** and wire JSON; property renames or null/default changes can be breaking.
 
-### Khi công cụ hỗ trợ không đầy đủ
+### When Tooling Support Is Incomplete
 
-Không nhất thiết phải bỏ OpenAPI. Có thể giữ schema làm **nguồn hợp đồng**, viết adapter/DTO thủ công cho phần union khó, và đưa validator độc lập vào test hoặc runtime. Nếu schema phức tạp bất thường, cân nhắc **tách operations** hoặc dùng một tagged object phẳng được mô tả rành mạch. Không nên chọn `anyOf` chỉ vì generator xử lý `oneOf` lỗi, nếu nghiệp vụ vẫn đòi đúng một.
+You do not have to abandon OpenAPI. You can keep the schema as the **contract source**, hand-write adapters/DTOs for tricky unions, and plug a standalone validator into tests or runtime. If a schema grows unusually complex, consider **splitting endpoints** or using a clearly documented flat tagged object. Never pick `anyOf` merely because a generator mishandles `oneOf` if the business still requires exactly one branch.
 
-## 13. Kiểm thử trên wire: cả nhánh hợp lệ lẫn sai
+## 13. Testing on the Wire: Both Valid and Invalid Branches
 
-Ma trận cho ví dụ fulfillment:
+Test matrix for the fulfillment example:
 
-| Fixture / tình huống | Mong đợi |
+| Fixture / Scenario | Expected Outcome |
 | --- | --- |
-| `{"kind":"PICKUP","storeId":"s1"}` | Đúng Pickup, tạo resource nếu có quyền |
-| `{"kind":"SHIP","addressId":"a1"}` | Đúng Ship, serialize/deserialize vẫn giữ kind |
-| Thiếu `kind` | Không hợp lệ |
-| `kind:"UNKNOWN"` | Không tự fallback sang subtype ngẫu nhiên |
-| `SHIP` nhưng thiếu `addressId` | Không hợp lệ |
-| `PICKUP` với `storeId:""` | Không hợp lệ do `minLength` |
-| Extra `addressId` trên PICKUP | Theo chính sách unknown field đã công bố |
-| Null thay cho `storeId` | Không được coi null là string hợp lệ |
-| `anyOf` có cả email và phone | Hợp lệ |
-| `oneOf` cố tình khớp hai nhánh | **Không hợp lệ** |
-| SDK cũ gặp tag mới | Có fallback có chủ đích hoặc phát hiện breaking change |
-| Caller không sở hữu `addressId` | Không được tạo dù schema hợp lệ |
+| `{"kind":"PICKUP","storeId":"s1"}` | Valid Pickup; creates resource if authorized |
+| `{"kind":"SHIP","addressId":"a1"}` | Valid Ship; serialize/deserialize preserves `kind` |
+| Missing `kind` | Invalid |
+| `kind:"UNKNOWN"` | Never falls back to an arbitrary subtype |
+| `SHIP` missing `addressId` | Invalid |
+| `PICKUP` with `storeId:""` | Invalid due to `minLength` |
+| Extra `addressId` on `PICKUP` | Matches published unknown-field policy |
+| `null` instead of `storeId` | Never accepted as a valid string |
+| `anyOf` with both email and phone | Valid |
+| `oneOf` intentionally matching two branches | **Invalid** |
+| Legacy SDK receives a new tag | Intentional fallback or caught as a breaking change |
+| Caller does not own `addressId` | Rejected even though schema is valid |
 
-### Spring MockMvc minh họa
+### Illustrative Spring MockMvc
 
 ```java
 @Test
@@ -484,59 +484,59 @@ void shipWithoutAddressIsRejected() throws Exception {
 }
 ```
 
-Ví dụ giả định fixture cho Order/quyền và `@RestControllerAdvice` ánh xạ lỗi Bean Validation sang 422. Nếu Jackson không deserialize được kiểu và Spring trả 400 theo chính sách, test phải phân biệt **lỗi cú pháp/deserialize** với **dữ liệu đã parse được nhưng không đạt validation**. Ngoài MockMvc, cần một **schema validator test** độc lập để phát hiện trường hợp Java nhận payload nhưng `oneOf` lại không hợp lệ. Với mỗi union, hãy thử JSON khớp 0, 1 và 2 nhánh.
+This example assumes Order/permission fixtures and a `@RestControllerAdvice` mapping Bean Validation errors to 422. If Jackson cannot deserialize a type and Spring returns 400 per policy, tests must distinguish **syntax/deserialization errors** from **parsed payloads that fail validation**. Alongside MockMvc, include a standalone **schema validator test** to catch cases where Java accepts a payload that `oneOf` forbids. For every union, test JSON matching 0, 1, and 2 branches.
 
-## 14. Bảo mật của polymorphic API
+## 14. Security of Polymorphic APIs
 
-- **Subtype allowlist:** không dùng tên class do client cung cấp để tạo object tùy ý; chỉ nhận tag đã công bố.
-- **Mass assignment:** không bind/copy toàn bộ JSON vào entity; chỉ cho sửa field đúng với subtype và quyền.
-- **Object-level authorization:** quyền trên Order khác quyền trên `storeId`/`addressId`; kiểm tra tenant/owner trước khi tạo request.
-- **Domain invariants:** JSON hợp lệ vẫn có thể vi phạm trạng thái đơn, hạn hủy hoặc giới hạn giao hàng; kiểm tra tại thời điểm ghi.
-- **Giới hạn tài nguyên:** chặn body quá lớn, JSON lồng sâu, union có hàng trăm nhánh hoặc validation quá tốn CPU.
-- **Lỗi an toàn:** không lộ Java class names, stack trace, SQL hoặc dữ liệu tenant khác trong Problem Details.
-- **Versioning có chủ đích:** thêm/đổi tag làm thay đổi tập payload/response mà client cũ phải xử lý; đánh giá như thay đổi contract.
+- **Subtype allowlist:** never let client-provided class names instantiate arbitrary objects; accept only published tags.
+- **Mass assignment:** never bind/copy raw JSON wholesale onto entities; only allow fields valid for that subtype and permission level.
+- **Object-level authorization:** permissions on Order differ from permissions on `storeId`/`addressId`; verify tenant/owner before creating the request.
+- **Domain invariants:** valid JSON can still violate order state, cancellation deadlines, or shipping bounds; check at write time.
+- **Resource limits:** block oversized bodies, deeply nested JSON, unions with hundreds of branches, or CPU-heavy validation.
+- **Safe errors:** never expose Java class names, stack traces, SQL, or another tenant's data in Problem Details.
+- **Intentional versioning:** adding/changing tags alters the payload/response set older clients must handle; treat it as a contract change.
 
-Một validator tốt giúp bảo đảm **shape**, không thay thế xác thực, phân quyền và transaction.
+A good validator enforces **shape**; it does not replace authentication, authorization, and transactions.
 
-## 15. Bài thực hành: ba phương thức giao hàng
+## 15. Practice Exercise: Three Delivery Methods
 
-Thiết kế `POST /orders/{id}/delivery-requests` với ba loại:
+Design `POST /orders/{id}/delivery-requests` with three options:
 
-- `PICKUP`: bắt buộc `storeId`.
-- `SHIP`: bắt buộc `addressId`, `deliveryNote` tùy chọn.
-- `LOCKER`: bắt buộc `lockerId`, chỉ hợp lệ trong khu vực được hỗ trợ.
+- `PICKUP`: requires `storeId`.
+- `SHIP`: requires `addressId`, optional `deliveryNote`.
+- `LOCKER`: requires `lockerId`, valid only in supported regions.
 
-**Nhiệm vụ:**
+**Tasks:**
 
-1. Viết `oneOf` gồm ba `$ref`, `discriminator.mapping` tường minh, `kind` required và enum riêng cho mỗi subtype.
-2. Dùng `allOf` cho phần chung nếu có lợi; giải thích vì sao `additionalProperties: false` ở base có thể làm schema con không hợp lệ.
-3. Thiết kế JSON cho ba ca hợp lệ, thiếu tag, thiếu required field, tag unknown và một ca overlap nếu schema không đủ ràng buộc.
-4. So sánh với bộ lọc email/phone dùng `anyOf` cho trường hợp cả hai cùng có.
-5. Tạo Spring/Jackson DTO, controller, lỗi 422/409/403 và test round-trip JSON; phân quyền `lockerId` theo tenant.
-6. Mobile client cũ chỉ hiểu PICKUP/SHIP: phân tích rủi ro khi server phát LOCKER và đề xuất kế hoạch rollout/versioning.
+1. Write a `oneOf` with three `$ref`s, explicit `discriminator.mapping`, required `kind`, and a distinct enum per subtype.
+2. Use `allOf` for shared parts if helpful; explain how `additionalProperties: false` on the base can break child schemas.
+3. Craft JSON for three valid cases, missing tag, missing required field, unknown tag, and an overlapping case if constraints are insufficient.
+4. Contrast with an email/phone filter using `anyOf` when both are supplied.
+5. Create Spring/Jackson DTOs, controller, 422/409/403 errors, and JSON round-trip tests; enforce tenant authorization on `lockerId`.
+6. Legacy mobile clients only understand `PICKUP`/`SHIP`: analyze risks when the server emits `LOCKER` and propose a rollout/versioning plan.
 
-| Tiêu chí chấm (100 điểm) | Điểm |
+| Grading Rubric (100 points) | Points |
 | --- | ---: |
-| Phân biệt allOf/oneOf/anyOf chính xác | 20 |
-| Schema union, tag, mapping và constraints | 25 |
-| Overlap, unknown fields và OAS dialect | 15 |
+| Accurate `allOf`/`oneOf`/`anyOf` distinction | 20 |
+| Union schema, tags, mapping, and constraints | 25 |
+| Overlap, unknown fields, and OAS dialect | 15 |
 | Java/Spring, codegen limits, wire tests | 20 |
-| Bảo mật, versioning, HTTP errors | 15 |
-| Đánh đổi thiết kế resource | 5 |
+| Security, versioning, HTTP errors | 15 |
+| Resource design trade-offs | 5 |
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-Check Questions
 
-1. Vì sao `allOf` không đồng nghĩa Java `extends`?
-2. Một instance khớp hai nhánh trong `oneOf` hợp lệ không? Còn `anyOf`?
-3. `discriminator.mapping` hỗ trợ điều gì, và điều gì nó không bảo đảm?
-4. Vì sao nên có tag required và enum/const khác nhau cho từng subtype?
-5. `additionalProperties: false` ở base của `allOf` có thể làm hỏng schema con như thế nào?
-6. OpenAPI 3.0 và 3.1 khác nhau thế nào về nullability và JSON Schema keywords?
-7. SDK biên dịch thành công có chứng minh mọi payload tuân `oneOf` không?
-8. Nếu Jackson tạo ShipChoice nhưng thiếu `addressId`, server cần làm gì?
-9. Thêm subtype LOCKER có luôn là thay đổi tương thích với client cũ không?
-10. Vì sao cần test union với 0, 1 và 2 nhánh hợp lệ?
-11. Schema hợp lệ có chứng minh caller được quyền dùng `addressId` không?
-12. Khi nào nên tách endpoints thay vì dùng union ngày càng lớn?
+1. Why does `allOf` not equal Java `extends`?
+2. Is an instance matching two branches valid under `oneOf`? What about `anyOf`?
+3. What does `discriminator.mapping` help with, and what does it fail to guarantee?
+4. Why should each subtype have a required tag and distinct `enum`/`const`?
+5. How can `additionalProperties: false` on an `allOf` base break child schemas?
+6. How do OpenAPI 3.0 and 3.1 differ on nullability and JSON Schema keywords?
+7. Does a compiling SDK prove all payloads satisfy `oneOf`?
+8. If Jackson instantiates `ShipChoice` without `addressId`, what must the server do?
+9. Is adding subtype `LOCKER` always compatible with older clients?
+10. Why should unions be tested with 0, 1, and 2 matching branches?
+11. Does a valid schema prove the caller is authorized to use `addressId`?
+12. When should you split endpoints instead of growing a large union?
 
-**Điểm cần nhớ:** `allOf` = **thỏa tất cả**, `oneOf` = **thỏa đúng một**, `anyOf` = **thỏa ít nhất một**. `discriminator` giúp xác định subtype trên wire, không thay thế schema validation. Thiết kế tốt cần nhánh loại trừ nhau, mapping rõ ràng, hiểu giới hạn OAS dialect/codegen và kiểm thử JSON thực, cùng authorization và business rules ở server.
+**Key Takeaways:** `allOf` = **satisfy all**, `oneOf` = **satisfy exactly one**, `anyOf` = **satisfy at least one**. `discriminator` helps identify subtypes on the wire and does not replace schema validation. Good designs feature mutually exclusive branches, explicit mappings, awareness of OAS dialect/codegen limits, real JSON tests, and server-side authorization and business rules.

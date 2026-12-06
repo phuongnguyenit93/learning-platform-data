@@ -1,43 +1,43 @@
-# Đóng gói chứng chỉ CA và xử lý kết nối TLS từ ứng dụng
+# Packaging CA Certificates and Handling TLS Connections from Applications
 
-Ứng dụng chạy trong container vẫn phải xác minh danh tính máy chủ khi kết nối HTTPS, database, message broker hoặc dịch vụ nội bộ. Việc xác minh này dựa trên chuỗi chứng chỉ TLS và tập CA mà runtime hoặc thư viện ứng dụng tin cậy. Một image tối giản có thể thiếu gói chứng chỉ CA; một môi trường doanh nghiệp có thể dùng CA nội bộ hoặc proxy kiểm tra TLS; một ứng dụng Java, Node.js hay Python cũng có thể sử dụng trust store riêng. Vì vậy, ứng dụng có thể chạy bình thường nhưng thất bại khi gọi dịch vụ qua TLS nếu container không có đúng CA hoặc ứng dụng không đọc đúng trust store.
+Applications running in containers still must verify server identity when connecting to HTTPS endpoints, databases, message brokers, or internal services. This verification relies on the TLS certificate chain and the set of CAs trusted by the runtime or application library. A minimal image may lack the CA certificate package; an enterprise environment may use an internal CA or a TLS inspection proxy; a Java, Node.js, or Python application may also use its own trust store. Thus, an application can run normally yet fail when calling services over TLS if the container lacks the right CAs or the application does not read the right trust store.
 
-Để xử lý đúng, cần xác định CA nào ký chứng chỉ máy chủ, cài trust anchor phù hợp vào image hoặc cấu hình trust store của ứng dụng, kiểm tra hostname và chuỗi chứng chỉ, đồng thời quản lý riêng chứng chỉ và khóa riêng dùng cho xác thực client. Không tắt xác minh TLS để né lỗi chứng chỉ.
+To handle this properly, identify which CA signed the server certificate, install the appropriate trust anchor in the image or configure the application's trust store, verify hostnames and certificate chains, and manage client authentication certificates and private keys separately. Never disable TLS verification to bypass certificate errors.
 
-Trong module **DEVOPS_CONTAINERIZATION_FUNDAMENTALS**, người học tìm hiểu cách container đóng gói và cô lập ứng dụng thông qua image, layers, runtime, namespaces và cgroups; đồng thời thực hành xây dựng, phân phối và chạy image, quản lý mạng, lưu trữ, tài nguyên, bảo mật và vòng đời triển khai. Đóng gói CA đúng cách giúp ứng dụng kết nối an toàn và có thể triển khai nhất quán giữa máy phát triển, CI và production.
+In the **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** module, learners explore how containers package and isolate applications through images, layers, runtimes, namespaces, and cgroups, while practicing building, distributing, and running images, managing networking, storage, resources, security, and the deployment lifecycle. Proper CA packaging enables applications to connect securely and deploy consistently across development machines, CI, and production.
 
-## 1. TLS xác minh máy chủ như thế nào?
+## 1. How Does TLS Verify a Server?
 
-Khi ứng dụng kết nối đến một endpoint TLS, máy chủ gửi chứng chỉ leaf (chứng chỉ định danh máy chủ) cùng các chứng chỉ trung gian cần thiết trong chuỗi. Client kiểm tra chữ ký, thời hạn, mục đích sử dụng và tên máy chủ trên chứng chỉ. Chuỗi phải dẫn đến một CA gốc hoặc trust anchor mà client đã tin cậy.
+When an application connects to a TLS endpoint, the server sends its leaf certificate (identifying the server) along with required intermediate certificates in the chain. The client verifies signatures, validity period, key usage, and the server hostname on the certificate. The chain must lead to a root CA or trust anchor already trusted by the client.
 
-Các thành phần chính:
+Key components:
 
-- **Leaf/server certificate:** chứng chỉ định danh hostname hoặc dịch vụ đang kết nối.
-- **Intermediate CA:** CA trung gian ký leaf certificate hoặc CA cấp dưới khác.
-- **Root CA:** CA gốc được cấu hình làm trust anchor trong trust store của client.
-- **Trust store/CA bundle:** tập chứng chỉ CA mà hệ điều hành, runtime hoặc ứng dụng sử dụng để xác minh chuỗi.
+- **Leaf/server certificate:** certificate identifying the hostname or service being connected to.
+- **Intermediate CA:** intermediate CA that signs leaf certificates or subordinate CAs.
+- **Root CA:** root CA configured as a trust anchor in the client's trust store.
+- **Trust store/CA bundle:** set of CA certificates used by the OS, runtime, or application to verify chains.
 
-Sơ đồ chuỗi chứng chỉ:
+Certificate chain diagram:
 
 ~~~mermaid
 flowchart TD
-    A[Root CA được client tin cậy] --> B[Intermediate CA]
-    B --> C[Leaf certificate của api.internal.example]
-    C --> D[Ứng dụng trong container]
-    A -. trust anchor trong trust store .-> D
+    A[Root CA trusted by client] --> B[Intermediate CA]
+    B --> C[Leaf certificate of api.internal.example]
+    C --> D[Application in container]
+    A -. trust anchor in trust store .-> D
 ~~~
 
-Sơ đồ biểu diễn quan hệ chữ ký: intermediate ký leaf, còn root CA ký intermediate. Máy chủ thường gửi leaf và intermediate; client cần có root CA tương ứng trong trust store. Không nên yêu cầu máy chủ gửi root CA như một cách thay thế cho việc quản lý trust anchor ở client.
+The diagram illustrates the signing relationship: the intermediate signs the leaf, and the root CA signs the intermediate. Servers normally send the leaf and intermediate; clients need the corresponding root CA in their trust store. Do not ask the server to send the root CA as a substitute for managing trust anchors on the client.
 
-### 1.1. CA certificate khác server certificate
+### 1.1. CA Certificates vs. Server Certificates
 
-CA certificate xác lập một điểm tin cậy để xác minh các chứng chỉ được CA đó ký. Server certificate xác định một máy chủ cụ thể, chẳng hạn api.internal.example. Đưa server certificate vào trust store như một CA có thể tạo ra cách tin cậy hẹp hoặc sai mục đích, tùy cấu hình. Thực hành thông thường là cài root CA được tổ chức phê duyệt và để máy chủ gửi chuỗi intermediate đầy đủ.
+A CA certificate establishes a trust point for verifying certificates signed by that CA. A server certificate identifies a specific server, such as api.internal.example. Putting a server certificate into a trust store as a CA can create narrow or improper trust depending on configuration. Standard practice is installing the organization-approved root CA and having the server send the full intermediate chain.
 
-Không cài một chứng chỉ bất kỳ chỉ vì nó làm cho kết nối hết lỗi. Trước khi tin cậy CA nội bộ, hãy xác minh nguồn phát hành, fingerprint hoặc chữ ký qua kênh được tổ chức quản lý. Một CA được thêm vào trust store có thể ký chứng chỉ cho nhiều hostname và làm thay đổi phạm vi những máy chủ mà ứng dụng tin cậy.
+Do not install an arbitrary certificate just because it makes connection errors go away. Before trusting an internal CA, verify its issuer, fingerprint, or signature through an organization-managed channel. A CA added to the trust store can sign certificates for many hostnames and alter the scope of servers the application trusts.
 
-### 1.2. Định dạng chứng chỉ
+### 1.2. Certificate Formats
 
-CA bundle trên Linux thường dùng PEM, là một hoặc nhiều chứng chỉ được mã hóa Base64 và đặt giữa các marker:
+CA bundles on Linux commonly use PEM, which consists of one or more Base64-encoded certificates enclosed between markers:
 
 ~~~text
 -----BEGIN CERTIFICATE-----
@@ -45,39 +45,39 @@ MIIF...
 -----END CERTIFICATE-----
 ~~~
 
-Một file PEM có thể chứa nhiều certificate nối tiếp nhau. DER là dạng nhị phân; nếu công cụ yêu cầu PEM thì cần chuyển đổi đúng định dạng trước khi sử dụng. Không đổi tên file DER thành .crt rồi giả định nội dung đã trở thành PEM.
+A single PEM file can contain multiple concatenated certificates. DER is a binary format; if a tool requires PEM, convert to the proper format before using. Never rename a DER file to .crt and assume its contents have become PEM.
 
-Có thể xem thông tin chứng chỉ PEM bằng:
+Inspect a PEM certificate with:
 
 ~~~bash
 openssl x509 -in company-root.crt -noout -subject -issuer -dates -fingerprint -sha256
 ~~~
 
-Nếu file chứa nhiều chứng chỉ, hãy tách hoặc kiểm tra từng certificate theo công cụ phù hợp. Lệnh trên minh họa cho một certificate PEM đơn.
+If the file contains multiple certificates, split or inspect each certificate with appropriate tools. The command above illustrates checking a single PEM certificate.
 
-## 2. Vì sao container có thể thiếu CA?
+## 2. Why Might a Container Lack CAs?
 
-Các image đầy đủ thường có gói CA mặc định, nhưng image tối giản hoặc image tự xây dựng có thể không cài trust bundle. Một số nguyên nhân thường gặp:
+Full images usually include a default CA package, whereas minimal or custom-built images may lack a trust bundle. Common causes include:
 
-- Dùng image nền tối giản như scratch hoặc một biến thể distroless không chứa CA bundle cần thiết.
-- Dùng image runtime mới nhưng chưa cài package ca-certificates.
-- Ứng dụng sử dụng trust store riêng thay vì trust store hệ điều hành.
-- Tổ chức dùng CA nội bộ nhưng chưa đưa root CA vào image hoặc runtime.
-- Container đi qua proxy TLS inspection và client chưa tin cậy CA của proxy.
-- CA đã được cập nhật trên host nhưng không tự động xuất hiện trong filesystem của container.
-- Chứng chỉ máy chủ thiếu intermediate hoặc hostname không khớp; đây không phải lỗi có thể luôn giải quyết bằng cách thêm CA vào container.
+- Using a minimal base image such as scratch or a distroless variant that omits the required CA bundle.
+- Using a fresh runtime image without installing the ca-certificates package.
+- The application uses a dedicated trust store rather than the OS trust store.
+- The organization uses an internal CA that has not been added to the image or runtime.
+- Container traffic traverses a TLS inspection proxy and the client does not yet trust the proxy's CA.
+- CAs were updated on the host, which does not automatically propagate into the container's filesystem.
+- The server certificate is missing an intermediate or has a hostname mismatch; these issues cannot always be solved by adding a CA to the container.
 
-Container có filesystem riêng. Việc cài CA trên host không có nghĩa CA tự động được cài vào mọi image hoặc container. Nếu dùng bind mount trust bundle từ host, cần hiểu rằng container sẽ phụ thuộc cấu hình và vòng đời của host đó; image có thể không còn tái lập giữa các môi trường.
+Containers have their own filesystems. Installing a CA on the host does not mean the CA is automatically installed in every image or container. If bind-mounting a trust bundle from the host, understand that the container becomes dependent on that host's configuration and lifecycle; the image may no longer be reproducible across environments.
 
-## 3. Cài CA hệ thống vào image Linux
+## 3. Installing System CAs into a Linux Image
 
-Nếu ứng dụng dùng trust store mặc định của hệ điều hành, hãy cài package CA và đưa chứng chỉ nội bộ đã được xác minh vào đúng thư mục dành cho CA bổ sung.
+If the application uses the OS default trust store, install the CA package and place verified internal certificates into the proper directory for additional CAs.
 
-### 3.1. Debian và Ubuntu
+### 3.1. Debian and Ubuntu
 
-Trên image Debian/Ubuntu, package ca-certificates cung cấp bundle CA và công cụ cập nhật trust store. Chứng chỉ CA nội bộ dạng PEM thường được đặt dưới /usr/local/share/ca-certificates/ với phần mở rộng .crt, sau đó chạy update-ca-certificates.
+On Debian/Ubuntu images, the ca-certificates package provides the CA bundle and trust store update tool. PEM-formatted internal CA certificates are normally placed under /usr/local/share/ca-certificates/ with a .crt extension, followed by running update-ca-certificates.
 
-Ví dụ Dockerfile:
+Dockerfile example:
 
 ~~~dockerfile
 FROM debian:bookworm-slim
@@ -92,13 +92,13 @@ COPY app /app/app
 ENTRYPOINT ["/app/app"]
 ~~~
 
-Lệnh cập nhật tạo hoặc cập nhật bundle hệ thống, thường có đường dẫn /etc/ssl/certs/ca-certificates.crt, cùng các liên kết chứng chỉ trong /etc/ssl/certs/. Ứng dụng dùng OpenSSL hoặc thư viện dựa trên trust store hệ thống thường có thể sử dụng bundle này theo cấu hình mặc định.
+The update command creates or updates the system bundle, usually at /etc/ssl/certs/ca-certificates.crt, along with certificate links in /etc/ssl/certs/. Applications using OpenSSL or libraries relying on the system trust store can typically use this bundle by default.
 
-Không dùng COPY để đưa private key của CA vào image. Chỉ root CA certificate công khai đã được phê duyệt mới được đưa vào trust store.
+Do not use COPY to put CA private keys into the image. Only approved public root CA certificates should enter the trust store.
 
 ### 3.2. Alpine Linux
 
-Trên Alpine, cài package ca-certificates và dùng update-ca-certificates tương tự:
+On Alpine, install the ca-certificates package and run update-ca-certificates similarly:
 
 ~~~dockerfile
 FROM alpine:3.21
@@ -112,11 +112,11 @@ COPY app /app/app
 ENTRYPOINT ["/app/app"]
 ~~~
 
-Tên package, đường dẫn và hành vi cụ thể cần được kiểm tra theo phiên bản image nền. Không giả định image Alpine tối giản đã có CA bundle chỉ vì nó có OpenSSL hoặc curl.
+Check exact package names, paths, and behavior for your base image version. Do not assume a minimal Alpine image already has a CA bundle just because it includes OpenSSL or curl.
 
-### 3.3. Hệ RHEL và các image tương thích
+### 3.3. RHEL-Based and Compatible Images
 
-Trên các hệ dựa trên RHEL, cơ chế quản lý trust thường dùng update-ca-trust và thư mục anchors:
+On RHEL-based systems, trust management usually uses update-ca-trust and the anchors directory:
 
 ~~~dockerfile
 FROM registry.access.redhat.com/ubi9/ubi-minimal
@@ -126,19 +126,19 @@ COPY company-root.crt /etc/pki/ca-trust/source/anchors/company-root.crt
 RUN update-ca-trust extract
 ~~~
 
-Ví dụ này phụ thuộc package manager và công cụ có trong biến thể image. Một số image tối giản dùng microdnf, một số dùng dnf hoặc công cụ khác. Hãy xác minh trên image nền thực tế trước khi sử dụng.
+This example depends on the package manager and tools present in the image variant. Some minimal images use microdnf, others use dnf or different utilities. Verify on the actual base image before use.
 
-### 3.4. Không sửa trust store bằng cách chép file tùy tiện
+### 3.4. Do Not Modify Trust Stores by Arbitrarily Copying Files
 
-Chỉ copy một file certificate vào một thư mục bất kỳ không đảm bảo thư viện TLS sẽ đọc nó. Cần dùng cơ chế cập nhật trust store của bản phân phối hoặc cấu hình đúng đường dẫn bundle cho ứng dụng.
+Simply copying a certificate file into a random directory does not guarantee TLS libraries will read it. Use the distribution's trust store update mechanism or configure the exact bundle path for the application.
 
-Nếu tự tạo CA bundle, cần giữ định dạng PEM, bảo đảm file chứa đầy đủ certificate cần thiết và đặt quyền đọc phù hợp. Không ghi đè bundle hệ thống bằng một file chỉ có CA nội bộ nếu ứng dụng vẫn cần tin cậy các CA công khai khác. Thường nên bổ sung CA nội bộ qua cơ chế anchors của hệ điều hành để bundle có cả CA công khai lẫn CA được tổ chức phê duyệt.
+If assembling a custom CA bundle, keep PEM format, ensure the file contains all needed certificates, and set appropriate read permissions. Do not overwrite the system bundle with a file containing only internal CAs if the application still needs to trust public CAs. Generally, add internal CAs via the OS anchors mechanism so the bundle includes both public CAs and organization-approved CAs.
 
-## 4. Đóng gói CA trong multi-stage và image tối giản
+## 4. Packaging CAs in Multi-Stage Builds and Minimal Images
 
-Một số runtime image không có package manager hoặc không có công cụ update-ca-certificates. Có thể chuẩn bị CA bundle trong build stage rồi copy bundle đã tạo sang runtime stage, nhưng cần bảo đảm đường dẫn và định dạng tương thích với runtime image cuối.
+Some runtime images lack a package manager or the update-ca-certificates tool. You can prepare the CA bundle in a build stage and copy the generated bundle into the runtime stage, ensuring the path and format are compatible with the final runtime image.
 
-Ví dụ khái quát cho hai stage dùng cùng họ Debian:
+General example for two stages from the same Debian family:
 
 ~~~dockerfile
 FROM debian:bookworm-slim AS trust
@@ -153,49 +153,49 @@ COPY app /app/app
 ENTRYPOINT ["/app/app"]
 ~~~
 
-Ví dụ minh họa việc chuyển bundle đã cập nhật sang stage runtime. Trong thực tế, runtime stage cũng cần các thư viện và package hệ thống mà ứng dụng yêu cầu. Nếu dùng distroless hoặc một nền tảng khác, hãy xác minh đường dẫn CA bundle được runtime hỗ trợ; không mặc định mọi image đều đọc /etc/ssl/certs/ca-certificates.crt.
+This example illustrates transferring an updated bundle to the runtime stage. In practice, the runtime stage also needs whatever libraries and system packages the application requires. If using distroless or another platform, verify the CA bundle path supported by that runtime; do not assume every image reads /etc/ssl/certs/ca-certificates.crt.
 
-Với Java, việc copy CA bundle hệ điều hành chưa chắc thay đổi trust store mà JVM đang dùng. Với Node.js hoặc Python, thư viện TLS cũng có thể có lựa chọn trust store riêng. Hãy kiểm tra runtime cụ thể thay vì chỉ nhìn thấy file CA trong image.
+With Java, copying the OS CA bundle does not necessarily alter the trust store used by the JVM. With Node.js or Python, TLS libraries may also have their own trust store options. Verify the specific runtime rather than merely seeing a CA file inside the image.
 
-### 4.1. Chọn giữa CA trong image và CA mount lúc chạy
+### 4.1. Choosing Between Baked-In CAs and Runtime-Mounted CAs
 
-| Cách cung cấp | Khi phù hợp | Đánh đổi |
+| Provisioning Method | When Suitable | Trade-offs |
 |---|---|---|
-| Cài CA vào image | CA ổn định theo môi trường phát hành và cần image tự chứa trust configuration | Thay đổi CA cần build và phát hành image mới |
-| Mount CA bundle read-only lúc chạy | CA thay đổi theo môi trường hoặc được quản lý ngoài vòng đời image | Deployment phụ thuộc file mount và cấu hình host/orchestrator |
-| Cấu hình trust store riêng của ứng dụng | Ứng dụng cần tập CA độc lập hoặc runtime không dùng trust store hệ thống | Cần duy trì cấu hình riêng cho từng runtime |
+| Bake CA into image | CAs are stable per release environment and self-contained trust config is desired | Changing CAs requires building and releasing a new image |
+| Mount CA bundle read-only at run time | CAs vary by environment or are managed outside image lifecycle | Deployment depends on mounted file and host/orchestrator config |
+| Configure app-specific trust store | App needs an independent CA set or runtime ignores OS trust store | Must maintain separate configuration per runtime |
 
-Nếu dùng mount, hãy mount đúng đường dẫn mà ứng dụng đọc, đặt read-only và quản lý phiên bản bundle. Tránh mount một file rỗng hoặc một bundle thiếu CA công khai làm ứng dụng chỉ tin cậy một tập chứng chỉ ngoài dự kiến.
+If mounting, mount to the exact path the application reads, set read-only, and version-manage the bundle. Avoid mounting an empty file or a bundle missing public CAs that narrows trust unexpectedly.
 
-## 5. Cấu hình CA theo runtime và thư viện ứng dụng
+## 5. Configuring CAs by Runtime and Application Library
 
-Không phải mọi ứng dụng đều sử dụng cùng một trust store. Một container có thể chứa CA hệ thống đúng nhưng vẫn gặp lỗi vì thư viện ứng dụng dùng CA bundle riêng. Trước khi thay đổi, cần xác định runtime, thư viện HTTP/TLS và cấu hình hiện hành.
+Not all applications use the same trust store. A container may have valid system CAs yet still fail because an application library uses its own CA bundle. Before making changes, identify the runtime, HTTP/TLS library, and active configuration.
 
-### 5.1. OpenSSL và curl
+### 5.1. OpenSSL and curl
 
-Các chương trình dùng OpenSSL thường tìm CA theo đường dẫn mặc định được build vào thư viện hoặc theo biến môi trường. Có thể chỉ định bundle khi kiểm tra bằng curl:
+Programs using OpenSSL usually look for CAs at a compiled-in default path or via environment variables. You can specify a bundle when testing with curl:
 
 ~~~bash
 curl --cacert /etc/ssl/certs/ca-certificates.crt https://api.internal.example/health
 ~~~
 
-Một số biến môi trường thường gặp:
+Common environment variables:
 
-- SSL_CERT_FILE: đường dẫn đến CA bundle dạng file trong các thư viện hỗ trợ biến này.
-- SSL_CERT_DIR: thư mục chứa CA certificate theo định dạng và cách lập chỉ mục mà thư viện hỗ trợ.
-- CURL_CA_BUNDLE: bundle CA mà curl có thể dùng theo cấu hình build của nó.
+- SSL_CERT_FILE: path to a file-based CA bundle in libraries supporting this variable.
+- SSL_CERT_DIR: directory containing CA certificates in the format and hashing scheme supported by the library.
+- CURL_CA_BUNDLE: CA bundle that curl may use depending on its build configuration.
 
-Hỗ trợ biến môi trường và thứ tự ưu tiên có thể khác theo phiên bản thư viện hoặc cách build. Kiểm tra tài liệu của runtime và dùng tùy chọn chỉ định CA trực tiếp khi cần chẩn đoán.
+Environment variable support and precedence can vary by library version or build options. Check runtime documentation and pass explicit CA flags when diagnosing issues.
 
-### 5.2. Python và Requests
+### 5.2. Python and Requests
 
-Python có nhiều thư viện TLS. requests thường sử dụng CA bundle của certifi trong nhiều cách cài đặt. Nếu ứng dụng cần CA nội bộ, có thể cấu hình rõ bundle:
+Python has multiple TLS libraries. requests typically uses certifi's CA bundle in many installations. If the application needs internal CAs, configure the bundle explicitly:
 
 ~~~dockerfile
 ENV REQUESTS_CA_BUNDLE=/etc/ssl/certs/ca-certificates.crt
 ~~~
 
-Hoặc chỉ định trong code:
+Or specify in code:
 
 ~~~python
 import requests
@@ -208,70 +208,70 @@ response = requests.get(
 response.raise_for_status()
 ~~~
 
-Nếu dùng verify với một file bundle riêng, file đó phải chứa tất cả CA mà ứng dụng cần tin cậy. Không thay bằng verify=False; tùy chọn đó tắt xác minh chứng chỉ và khiến kết nối dễ bị giả mạo.
+If passing a custom bundle file to verify, that file must contain all CAs the application needs to trust. Never replace it with verify=False; that option disables certificate verification and leaves connections vulnerable to spoofing.
 
 ### 5.3. Node.js
 
-Node.js có cơ chế quản lý CA riêng và hành vi mặc định phụ thuộc phiên bản, bản build và tùy chọn khởi chạy. Có thể bổ sung CA bằng biến:
+Node.js has its own CA management, and default behavior depends on version, build, and startup flags. Additional CAs can be supplied via:
 
 ~~~dockerfile
 ENV NODE_EXTRA_CA_CERTS=/etc/ssl/certs/company-root.pem
 ~~~
 
-File được trỏ đến phải chứa certificate PEM hợp lệ. Biến NODE_EXTRA_CA_CERTS được đọc khi tiến trình Node khởi động; thay đổi biến sau khi process đã chạy không cập nhật trust store của process đó. Nếu ứng dụng truyền tùy chọn ca riêng cho một TLS client, cần kiểm tra cách tùy chọn đó tương tác với CA mặc định và CA bổ sung theo tài liệu phiên bản Node đang dùng.
+The referenced file must contain valid PEM certificates. NODE_EXTRA_CA_CERTS is read when the Node process starts; changing it after the process is running does not update that process's trust store. If the application passes a custom ca option to a TLS client, check how that option interacts with default and extra CAs in the documentation for your Node version.
 
-Không đặt NODE_TLS_REJECT_UNAUTHORIZED=0 để bỏ xác minh TLS trong production. Cách đó làm mất kiểm tra danh tính máy chủ.
+Never set NODE_TLS_REJECT_UNAUTHORIZED=0 to bypass TLS verification in production. That removes server identity verification.
 
-### 5.4. Java và JVM truststore
+### 5.4. Java and JVM Truststore
 
-JVM thường sử dụng truststore Java, phổ biến là cacerts trong thư mục bảo mật của JRE/JDK. Truststore Java có thể độc lập với bundle CA hệ thống. Vì vậy, cài CA vào /etc/ssl/certs chưa chắc đủ cho ứng dụng Java.
+The JVM normally uses a Java truststore, commonly cacerts in the JRE/JDK security directory. The Java truststore can be independent of the system CA bundle. Therefore, installing CAs into /etc/ssl/certs may not suffice for Java applications.
 
-Có thể tạo truststore riêng chứa CA nội bộ:
+You can create a dedicated truststore containing the internal CA:
 
 ~~~bash
 keytool -importcert -noprompt -trustcacerts -alias company-root -file company-root.crt -keystore /opt/app/truststore.p12 -storetype PKCS12 -storepass changeit
 ~~~
 
-Ví dụ tạo một truststore riêng chỉ chứa CA nội bộ và đặt mật khẩu minh họa để lệnh chạy không cần tương tác. Khi cấu hình javax.net.ssl.trustStore trỏ đến truststore riêng, JVM dùng truststore đó cho việc xác minh; nó không tự động hợp nhất với cacerts mặc định. Nếu ứng dụng còn gọi dịch vụ dùng CA công khai, cần đưa các root CA công khai cần thiết vào truststore riêng hoặc cập nhật cacerts mặc định thay vì thay thế nó bằng một truststore chỉ có CA nội bộ.
+This example creates a custom truststore containing only the internal CA with an illustrative password so the command runs non-interactively. When javax.net.ssl.trustStore points to a custom truststore, the JVM uses that truststore for verification; it does not automatically merge with default cacerts. If the application also calls services using public CAs, include required public root CAs in the custom truststore or update the default cacerts rather than replacing it with an internal-only truststore.
 
 ~~~dockerfile
 ENV JAVA_TOOL_OPTIONS="-Djavax.net.ssl.trustStore=/opt/app/truststore.p12 -Djavax.net.ssl.trustStoreType=PKCS12 -Djavax.net.ssl.trustStorePassword=changeit"
 ~~~
 
-Mật khẩu changeit chỉ là giá trị minh họa, cần chọn và quản lý theo chính sách của tổ chức. Truststore chỉ chứa CA công khai có thể được đóng gói trong image nếu tổ chức chấp nhận; cần bảo vệ quyền ghi để process ứng dụng không thể sửa trust anchors. Nếu ứng dụng dùng truststore riêng trong code hoặc HTTP client, hãy kiểm tra cấu hình của client đó.
+The password changeit is an illustrative value only and should be chosen and managed per organizational policy. A truststore containing only public CAs can be packaged in the image if acceptable to the organization; protect write permissions so the application process cannot alter trust anchors. If the application configures its own truststore in code or HTTP clients, inspect that client's configuration.
 
-Có thể kiểm tra alias và certificate trong truststore bằng:
+Check aliases and certificates inside a truststore using:
 
 ~~~bash
 keytool -list -keystore /opt/app/truststore.p12 -storetype PKCS12
 ~~~
 
-### 5.5. Go và các ứng dụng dùng system root pool
+### 5.5. Go and Applications Using the System Root Pool
 
-Trên Linux, nhiều ứng dụng Go dùng system certificate pool khi gọi TLS theo mặc định. Vì vậy, cài CA vào trust store hệ điều hành thường là cách phù hợp. Go cũng có thể hỗ trợ SSL_CERT_FILE và SSL_CERT_DIR để chỉ định nguồn CA trên một số nền tảng.
+On Linux, many Go applications use the system certificate pool by default when making TLS calls. Thus, installing CAs into the OS trust store is usually appropriate. Go can also honor SSL_CERT_FILE and SSL_CERT_DIR to locate CA sources on certain platforms.
 
-Nếu ứng dụng tự tạo tls.Config và gán RootCAs bằng một pool mới, pool đó có thể thay thế hành vi lấy system roots mặc định. Cần kiểm tra code ứng dụng: nếu muốn bổ sung CA nội bộ, hãy khởi tạo system pool rồi thêm certificate vào pool khi nền tảng hỗ trợ, thay vì tạo pool rỗng chỉ chứa một CA nếu ứng dụng còn phải gọi dịch vụ công khai.
+If an application constructs a custom tls.Config and assigns RootCAs to a brand-new pool, that pool can override default system roots behavior. Inspect application code: to supplement internal CAs, load the system pool first and append certificates when supported by the platform, rather than creating an empty pool with only one CA if the application still calls public services.
 
-### 5.6. .NET và các runtime khác
+### 5.6. .NET and Other Runtimes
 
-Ứng dụng .NET trên Linux thường dựa vào trust store của hệ điều hành thông qua nền tảng TLS. Cách cấu hình cụ thể phụ thuộc phiên bản .NET, image nền và handler HTTP đang dùng. Các runtime khác cũng có thể dùng trust store hệ thống hoặc bundle riêng.
+.NET applications on Linux typically rely on the OS trust store through the underlying TLS stack. Exact configuration depends on .NET version, base image, and HTTP handler in use. Other runtimes may also use the system trust store or separate bundles.
 
-Không nên áp dụng một biến môi trường chung cho mọi ngôn ngữ. Hãy xác định thư viện TLS cụ thể, xem tài liệu phiên bản runtime và thử nghiệm bằng đúng binary chạy trong container.
+Do not apply one environment variable blindly across every language. Identify the specific TLS library, check the runtime version documentation, and test using the exact binary running inside the container.
 
-## 6. Kết nối qua proxy TLS inspection
+## 6. Connecting Through a TLS Inspection Proxy
 
-Trong một số mạng doanh nghiệp, proxy trung gian giải mã và mã hóa lại kết nối TLS. Ứng dụng nhìn thấy chứng chỉ được ký bởi CA của tổ chức thay vì CA công khai của website đích. Nếu container không tin cậy CA của proxy, kết nối có thể báo lỗi unknown issuer hoặc certificate verify failed.
+In some corporate networks, an intermediary proxy decrypts and re-encrypts TLS connections. Applications see certificates signed by the organization's CA instead of the destination website's public CA. If the container does not trust the proxy's CA, connections may fail with unknown issuer or certificate verify failed.
 
-Để xử lý:
+To handle this:
 
-1. Xác nhận ứng dụng thực sự đi qua proxy theo cấu hình HTTPS_PROXY hoặc cấu hình client.
-2. Lấy root CA của proxy từ kênh phân phối chính thức của tổ chức.
-3. Xác minh fingerprint và thời hạn CA.
-4. Cài CA vào trust store hệ thống hoặc trust store riêng của runtime.
-5. Kiểm tra NO_PROXY cho các dịch vụ nội bộ không nên đi qua proxy.
-6. Thử kết nối từ chính container và xem chuỗi certificate mà client nhận được.
+1. Confirm the application actually routes through the proxy via HTTPS_PROXY or client configuration.
+2. Obtain the proxy's root CA from the organization's official distribution channel.
+3. Verify the CA fingerprint and expiration date.
+4. Install the CA into the OS trust store or runtime-specific trust store.
+5. Check NO_PROXY for internal services that should bypass the proxy.
+6. Test connecting from inside the container and inspect the certificate chain received by the client.
 
-Ví dụ biến môi trường cho proxy:
+Example proxy environment variables:
 
 ~~~dockerfile
 ENV HTTPS_PROXY=http://proxy.internal.example:8080
@@ -279,153 +279,153 @@ ENV HTTP_PROXY=http://proxy.internal.example:8080
 ENV NO_PROXY=localhost,127.0.0.1,.internal.example
 ~~~
 
-Địa chỉ và danh sách trên chỉ là ví dụ. Không đưa credential proxy vào Dockerfile bằng ENV hoặc ARG. Nếu proxy cần xác thực, cấp credential bằng secret phù hợp lúc chạy và bảo đảm log không in thông tin đó.
+The addresses and list above are illustrative only. Never put proxy credentials into a Dockerfile via ENV or ARG. If the proxy requires authentication, supply credentials through an appropriate runtime secret and ensure logs do not print them.
 
-Proxy TLS inspection thay đổi mô hình tin cậy vì CA của proxy có thể ký chứng chỉ thay mặt nhiều hostname. Chỉ cài CA này khi chính sách bảo mật của tổ chức yêu cầu và đã xác minh nguồn gốc. Không chấp nhận CA không rõ nguồn chỉ để làm cho request thành công.
+TLS inspection proxies change the trust model because the proxy CA can sign certificates on behalf of many hostnames. Install this CA only when required by organizational security policy and after verifying its origin. Never accept a CA of unknown origin solely to make a request succeed.
 
-## 7. Phân biệt trust store với chứng chỉ client trong mTLS
+## 7. Distinguishing Trust Stores from Client Certificates in mTLS
 
-TLS một chiều thường yêu cầu client xác minh chứng chỉ máy chủ. Mutual TLS (mTLS) bổ sung việc máy chủ xác minh chứng chỉ client. Hai chiều xác thực có thể dùng CA khác nhau:
+One-way TLS normally requires the client to verify the server's certificate. Mutual TLS (mTLS) adds server verification of the client's certificate. Both directions may use different CAs:
 
-- Client dùng trust store để xác minh server certificate.
-- Client gửi client certificate và chứng minh quyền sở hữu private key tương ứng khi server yêu cầu.
-- Server có trust store riêng để xác minh client certificate.
+- The client uses its trust store to verify the server certificate.
+- The client sends its client certificate and proves possession of the matching private key when requested by the server.
+- The server has its own trust store to verify client certificates.
 
-Chứng chỉ client và private key không phải CA certificate. Không đưa private key vào image, Dockerfile, build argument, source repository hoặc image layer. Cung cấp chúng lúc chạy thông qua secret manager, Kubernetes Secret hoặc cơ chế quản lý bí mật của nền tảng; mount read-only với quyền file hạn chế.
+Client certificates and private keys are not CA certificates. Never put private keys into the image, Dockerfile, build arguments, source repositories, or image layers. Provide them at run time via a secret manager, Kubernetes Secret, or platform secret mechanism; mount them read-only with restricted file permissions.
 
-Ví dụ ứng dụng cần hai file được mount lúc chạy:
+Example of two files an application expects mounted at run time:
 
 ~~~text
 /run/secrets/client.crt
 /run/secrets/client.key
 ~~~
 
-Ứng dụng được cấu hình đường dẫn đến client certificate và private key. Root CA để xác minh server có thể nằm trong image hoặc trust store được mount riêng. Không gộp client private key vào CA bundle.
+The application is configured with paths to the client certificate and private key. The root CA for verifying the server can reside in the image or a separately mounted trust store. Never merge client private keys into the CA bundle.
 
-## 8. Kiểm tra TLS từ bên trong container
+## 8. Testing TLS from Inside the Container
 
-Khi ứng dụng gặp lỗi TLS, hãy kiểm tra từ đúng image và container vì môi trường host có thể có trust store, DNS, proxy và thư viện khác.
+When an application encounters TLS errors, test from the exact image and container because the host environment may have different trust stores, DNS, proxies, and libraries.
 
-### 8.1. Xác nhận CA bundle có mặt
+### 8.1. Confirm the CA Bundle Exists
 
 ~~~bash
 ls -l /etc/ssl/certs/ca-certificates.crt
 openssl version
 ~~~
 
-Đường dẫn bundle phụ thuộc bản phân phối. Nếu file không tồn tại, kiểm tra package CA và cơ chế trust store của image. Nếu ứng dụng Java hoặc runtime có trust store riêng, kiểm tra cả trust store đó.
+Bundle paths depend on the distribution. If the file does not exist, check the CA package and the image's trust store mechanism. If a Java application or runtime has its own trust store, inspect that trust store as well.
 
-### 8.2. Kiểm tra chuỗi chứng chỉ với OpenSSL
+### 8.2. Verify Certificate Chain with OpenSSL
 
 ~~~bash
 openssl s_client -connect api.internal.example:443 -servername api.internal.example -verify_hostname api.internal.example -CAfile /etc/ssl/certs/ca-certificates.crt -verify_return_error </dev/null
 ~~~
 
-Tùy chọn -servername gửi SNI để máy chủ chọn đúng chứng chỉ cho hostname. -CAfile chỉ định bundle tin cậy và -verify_return_error yêu cầu lỗi xác minh được phản ánh trong kết quả. Hãy xem phần verify return code và thông tin chain.
+The -servername flag sends SNI so the server picks the right certificate for the hostname. -CAfile specifies the trusted bundle, and -verify_return_error ensures verification errors are reflected in the return status. Inspect the verify return code and chain details.
 
-Lệnh này kiểm tra chuỗi theo CA bundle và hostname theo tùy chọn verify_hostname. Một kết nối TLS thành công ở OpenSSL không bảo đảm ứng dụng dùng cùng thư viện hoặc cùng trust store.
+This command checks the chain against the CA bundle and hostname via verify_hostname. A successful OpenSSL TLS connection does not guarantee the application uses the same library or the same trust store.
 
-### 8.3. Kiểm tra bằng curl
+### 8.3. Test with curl
 
 ~~~bash
 curl --verbose --fail https://api.internal.example/health
 ~~~
 
-Nếu cần kiểm tra một CA bundle cụ thể:
+If testing a specific CA bundle:
 
 ~~~bash
 curl --cacert /etc/ssl/certs/ca-certificates.crt --verbose --fail https://api.internal.example/health
 ~~~
 
-Không dùng curl -k hoặc --insecure để kết luận rằng kết nối đã được cấu hình đúng. Các tùy chọn này bỏ qua xác minh chứng chỉ.
+Do not use curl -k or --insecure to conclude that a connection is properly configured. Those flags bypass certificate verification.
 
-### 8.4. Kiểm tra bằng runtime thật
+### 8.4. Test with the Actual Runtime
 
-Sau khi OpenSSL hoặc curl thành công, hãy chạy smoke test bằng chính ứng dụng:
+After OpenSSL or curl succeeds, run a smoke test using the application itself:
 
-- Java: gọi endpoint bằng HTTP client mà ứng dụng sử dụng.
-- Python: thực hiện request bằng Requests hoặc thư viện thực tế.
-- Node.js: chạy request qua client TLS/HTTP trong ứng dụng.
-- Go: chạy binary và xác minh system roots hoặc cấu hình tls.Config.
+- Java: call the endpoint using the HTTP client the application uses.
+- Python: perform a request using Requests or the actual library.
+- Node.js: execute a request through the application's TLS/HTTP client.
+- Go: run the binary and verify system roots or tls.Config settings.
 
-Nếu công cụ dòng lệnh thành công nhưng ứng dụng thất bại, khả năng cao ứng dụng dùng trust store riêng, CA bundle riêng hoặc cấu hình TLS khác. Kiểm tra log ứng dụng và đường dẫn trust store thay vì thay đổi toàn bộ hệ thống một cách tùy tiện.
+If command-line tools succeed while the application fails, the application very likely uses a different trust store, a different CA bundle, or different TLS settings. Inspect application logs and trust store paths instead of changing the whole system arbitrarily.
 
-## 9. Chẩn đoán lỗi TLS thường gặp
+## 9. Diagnosing Common TLS Errors
 
-| Lỗi hoặc triệu chứng | Nguyên nhân có thể | Cách kiểm tra |
+| Error or Symptom | Possible Cause | How to Check |
 |---|---|---|
-| unknown authority hoặc unable to get local issuer certificate | Thiếu root CA, thiếu intermediate hoặc server gửi chain chưa đầy đủ | Xem chain bằng OpenSSL; kiểm tra trust store và cấu hình server |
-| certificate has expired | Leaf hoặc CA đã hết hạn | Kiểm tra thời hạn từng certificate và đồng hồ hệ thống |
-| not yet valid | Đồng hồ container/host sai hoặc chứng chỉ có thời điểm hiệu lực trong tương lai | Kiểm tra thời gian hệ thống và trường validity |
-| hostname mismatch | URL không khớp SAN của certificate | Dùng hostname đúng; kiểm tra DNS và SAN |
-| handshake failure | Không tương thích protocol, cipher, client certificate hoặc chính sách server | Xem log hai phía và cấu hình TLS |
-| Chỉ lỗi khi đi qua proxy | Container chưa tin CA của proxy hoặc cấu hình proxy sai | Kiểm tra proxy, chain và NO_PROXY |
-| curl thành công nhưng ứng dụng lỗi | Ứng dụng dùng CA bundle hoặc trust store khác | Kiểm tra runtime, biến môi trường và code client |
-| Server từ chối client certificate | mTLS thiếu certificate, sai private key hoặc CA phía server không tin cậy | Kiểm tra client cert, key pair và cấu hình server |
+| unknown authority or unable to get local issuer certificate | Missing root CA, missing intermediate, or server sends incomplete chain | Inspect chain with OpenSSL; check trust store and server config |
+| certificate has expired | Leaf or CA has expired | Check validity dates on each certificate and system clock |
+| not yet valid | Container/host clock is wrong or certificate validity starts in the future | Check system time and validity fields |
+| hostname mismatch | URL does not match certificate SAN | Use the correct hostname; check DNS and SANs |
+| handshake failure | Protocol, cipher, client certificate, or server policy mismatch | Check logs on both sides and TLS config |
+| Fails only when going through proxy | Container does not trust proxy CA or proxy config is wrong | Check proxy, chain, and NO_PROXY |
+| curl succeeds but application fails | Application uses a different CA bundle or trust store | Check runtime, environment variables, and client code |
+| Server rejects client certificate | Missing mTLS cert, wrong private key, or server does not trust CA | Check client cert, key pair, and server config |
 
-### 9.1. Lỗi thiếu intermediate certificate
+### 9.1. Missing Intermediate Certificate Error
 
-Nếu máy chủ không gửi intermediate cần thiết, một số client có thể không xây dựng được chuỗi đến root CA. Thêm một intermediate bất kỳ vào trust store của container có thể che lỗi cấu hình server và làm thay đổi phạm vi tin cậy. Cách xử lý ưu tiên là cấu hình máy chủ gửi đầy đủ intermediate chain theo yêu cầu của TLS server.
+If the server fails to send required intermediates, some clients cannot build a chain back to the root CA. Adding an arbitrary intermediate to the container's trust store can mask a server configuration error and alter the trust scope. The preferred fix is configuring the server to send the full intermediate chain as required of a TLS server.
 
-Nếu tổ chức có yêu cầu trust anchor đặc biệt hoặc sử dụng private PKI, hãy làm theo kiến trúc PKI đã được phê duyệt. Không biến mọi intermediate nhận được từ kết nối lỗi thành root CA được tin cậy.
+If the organization has special trust anchor requirements or operates a private PKI, follow the approved PKI architecture. Never turn every intermediate seen in a failed connection into a trusted root CA.
 
-### 9.2. Lỗi hostname và SNI
+### 9.2. Hostname and SNI Errors
 
-Một certificate có thể hợp lệ về chữ ký nhưng không hợp lệ cho hostname ứng dụng đang gọi. Client phải xác minh SAN (Subject Alternative Name) phù hợp với hostname. Khi kết nối bằng IP trong khi certificate chỉ có DNS name, xác minh có thể thất bại.
+A certificate may have a valid signature yet be invalid for the hostname the application is calling. Clients must verify that the SAN (Subject Alternative Name) matches the hostname. Connecting by IP when the certificate only contains DNS names can cause verification to fail.
 
-SNI cho phép client gửi hostname trong TLS handshake để server chọn certificate đúng khi nhiều virtual host dùng chung địa chỉ IP. Dùng URL hostname chính xác và cấu hình DNS đúng; không tắt hostname verification để bỏ qua mismatch.
+SNI allows the client to send the hostname during the TLS handshake so the server selects the right certificate when multiple virtual hosts share an IP address. Use accurate hostname URLs and proper DNS configuration; do not disable hostname verification to skip mismatches.
 
-### 9.3. Đồng hồ hệ thống
+### 9.3. System Clock
 
-Xác minh thời hạn certificate phụ thuộc đồng hồ hệ thống. Container thường dùng đồng hồ kernel của host; nếu host lệch thời gian, nhiều container có thể cùng gặp lỗi not yet valid hoặc expired. Kiểm tra thời gian ở host và trong container trước khi thay đổi certificate.
+Certificate expiration checks depend on the system clock. Containers usually share the host kernel clock; if the host clock drifts, multiple containers can simultaneously encounter not yet valid or expired errors. Check the time on the host and inside the container before replacing certificates.
 
-## 10. Quản lý CA rotation và cập nhật image
+## 10. Managing CA Rotation and Image Updates
 
-CA có thể được thay thế do hết hạn, thay đổi chính sách, sự cố khóa hoặc chuyển đổi hạ tầng PKI. Nếu root CA mới được triển khai, ứng dụng cần tin cậy CA mới trước khi dịch vụ bắt đầu trình chứng chỉ được ký bởi CA đó.
+CAs may be rotated due to expiration, policy changes, key incidents, or PKI infrastructure transitions. When a new root CA is deployed, applications must trust the new CA before services begin presenting certificates signed by it.
 
-Một quy trình rotation an toàn thường gồm:
+A safe rotation process typically includes:
 
-1. Nhận root CA mới từ nguồn chính thức và xác minh fingerprint qua kênh độc lập.
-2. Cập nhật bundle để có cả CA cũ và CA mới trong giai đoạn chuyển tiếp nếu kiến trúc PKI yêu cầu.
-3. Build image mới hoặc cập nhật trust bundle được mount.
-4. Triển khai thử vào môi trường kiểm thử và xác minh kết nối tới endpoint dùng chain mới.
-5. Rollout image/cấu hình mới đến các workload.
-6. Chuyển máy chủ sang certificate chain mới theo kế hoạch.
-7. Xác nhận không còn client cần CA cũ trước khi loại bỏ trust anchor cũ.
-8. Theo dõi lỗi handshake và hoàn tất thu hồi CA cũ theo chính sách.
+1. Obtain the new root CA from the official source and verify its fingerprint through an independent channel.
+2. Update bundles to contain both the old and new CAs during a transition period if required by the PKI architecture.
+3. Build a new image or update the mounted trust bundle.
+4. Deploy to a test environment and verify connectivity to endpoints using the new chain.
+5. Roll out the new image/configuration to workloads.
+6. Switch servers to the new certificate chain as planned.
+7. Confirm no clients still rely on the old CA before removing the old trust anchor.
+8. Monitor handshake errors and complete decommissioning of the old CA per policy.
 
-Không xóa CA cũ quá sớm khi vẫn còn endpoint dùng certificate chain cũ. Cũng không giữ CA đã bị thu hồi hoặc không còn được phép tin cậy vô thời hạn. Việc giữ đồng thời CA cũ và mới chỉ nên là giai đoạn chuyển tiếp có thời hạn và được quản lý.
+Do not remove the old CA too early while endpoints still use the old certificate chain. Nor should a revoked or unauthorized CA remain trusted indefinitely. Keeping both old and new CAs should only be a time-bound, managed transition period.
 
-### 10.1. CA trong image và tính bất biến
+### 10.1. Baked-In CAs and Immutability
 
-Nếu CA được đóng gói trong image, thay đổi CA cần tạo image mới và rollout container mới. Đây là hành vi phù hợp với mô hình image bất biến: mọi replica cùng phiên bản có cùng tập trust anchor.
+If CAs are packaged inside the image, changing a CA requires building a new image and rolling out new containers. This aligns with the immutable image model: every replica of the same version shares the exact same set of trust anchors.
 
-Nếu CA được mount lúc chạy, cần quản lý phiên bản bundle và cơ chế cập nhật. Một số ứng dụng chỉ đọc trust store lúc khởi động; sau khi thay file, có thể cần restart process hoặc container để ứng dụng nạp lại CA.
+If CAs are mounted at run time, manage bundle versions and update mechanisms. Some applications read the trust store only at startup; after replacing the file, restarting the process or container may be required for the application to reload CAs.
 
-### 10.2. Không đưa private key vào image khi rotation
+### 10.2. Never Put Private Keys into Images During Rotation
 
-CA root certificate là dữ liệu công khai dùng để xác minh chữ ký. Private key CA là tài sản cực kỳ nhạy cảm và không bao giờ được đóng gói vào image ứng dụng. Tương tự, private key client dùng cho mTLS cần được cấp qua secret store lúc chạy, có quyền truy cập hạn chế và quy trình rotation riêng.
+A CA root certificate is public data used to verify signatures. A CA private key is an extremely sensitive asset and must never be packaged into an application image. Similarly, client private keys used for mTLS must be supplied via a secret store at run time, with restricted access permissions and a separate rotation process.
 
-## 11. Bảo mật và vận hành
+## 11. Security and Operations
 
-Khi quản lý CA trong container, cần duy trì các nguyên tắc:
+When managing CAs in containers, uphold these principles:
 
-- Chỉ tin cậy CA từ nguồn đã được xác minh và có chủ sở hữu rõ ràng.
-- Giữ hostname verification và certificate chain validation luôn bật.
-- Không dùng verify=False, curl -k, --insecure hoặc NODE_TLS_REJECT_UNAUTHORIZED=0 trong production.
-- Không đưa private key, password, token hoặc credential vào Dockerfile, build args, image layer hay log.
-- Cài CA vào trust store phù hợp với bản phân phối và runtime của ứng dụng.
-- Giữ cả CA công khai và CA nội bộ cần thiết; không ghi đè bundle hệ thống bằng một danh sách thiếu.
-- Đặt quyền trust store chỉ đọc với ứng dụng nếu không cần cập nhật lúc chạy.
-- Ghi nhận fingerprint, thời hạn, nguồn phát hành và ngày rotation của CA.
-- Kiểm tra TLS từ bên trong container và bằng chính thư viện mà ứng dụng sử dụng.
-- Theo dõi lỗi certificate verification sau khi cập nhật image, proxy hoặc PKI.
+- Trust CAs only from verified sources with clear ownership.
+- Keep hostname verification and certificate chain validation always enabled.
+- Never use verify=False, curl -k, --insecure, or NODE_TLS_REJECT_UNAUTHORIZED=0 in production.
+- Never put private keys, passwords, tokens, or credentials in Dockerfiles, build args, image layers, or logs.
+- Install CAs into the trust store matching the application's distribution and runtime.
+- Retain both required public CAs and internal CAs; do not overwrite the system bundle with an incomplete list.
+- Set trust store permissions to read-only for the application if runtime updates are unnecessary.
+- Record CA fingerprints, expiration dates, issuers, and rotation dates.
+- Test TLS from inside the container and using the exact library the application uses.
+- Monitor certificate verification errors after updating images, proxies, or PKI.
 
-## 12. Ví dụ triển khai ứng dụng Java gọi API nội bộ
+## 12. Implementation Example: Java Application Calling an Internal API
 
-Giả sử một ứng dụng Java gọi https://orders-api.internal.example. Endpoint sử dụng certificate do CA nội bộ ký. Image runtime là Debian-based và ứng dụng dùng JVM truststore.
+Suppose a Java application calls https://orders-api.internal.example. The endpoint uses a certificate signed by an internal CA. The runtime image is Debian-based and the application uses the JVM truststore.
 
-Trước tiên, quản trị viên nhận company-root.crt từ PKI nội bộ và xác minh fingerprint. Dockerfile cập nhật cacerts mặc định của JDK để thêm CA nội bộ, rồi chuyển truststore đó sang image JRE cùng artifact ứng dụng:
+First, an administrator retrieves company-root.crt from the internal PKI and verifies its fingerprint. The Dockerfile updates the JDK's default cacerts to add the internal CA, then transfers that truststore to the JRE image alongside the application artifact:
 
 ~~~dockerfile
 FROM eclipse-temurin:21-jdk-jammy AS trust
@@ -440,49 +440,49 @@ USER 10001
 ENTRYPOINT ["java", "-jar", "/app/app.jar"]
 ~~~
 
-Ví dụ dùng cùng họ image Temurin Jammy ở hai stage và cập nhật trực tiếp cacerts mặc định của JDK, nhờ vậy các CA công khai có sẵn được giữ lại cùng CA nội bộ. Đường dẫn JAVA_HOME có thể thay đổi theo image; hãy xác minh đường dẫn truststore trên tag thực tế trước khi dùng. Giá trị changeit là mật khẩu minh họa mặc định thường gặp, cần điều chỉnh theo chính sách tổ chức và bảo vệ quyền ghi của file.
+The example uses the same Temurin Jammy image family across both stages and updates the JDK's default cacerts directly, preserving existing public CAs alongside the internal CA. The JAVA_HOME path may vary by image; verify the truststore path on the actual tag before use. The value changeit is a common illustrative default password that must be adjusted per organizational policy, with write permissions on the file protected.
 
-Sau khi build, chạy container trong môi trường kiểm thử và xác minh:
+After building, run the container in a test environment and verify:
 
 ~~~bash
 docker run --rm example/orders-service:1.0
 ~~~
 
-Kiểm tra kết nối từ ứng dụng, log handshake và xác nhận hostname orders-api.internal.example khớp SAN trên server certificate. Nếu lỗi vẫn xuất hiện, kiểm tra chain mà server gửi, truststore JVM đang nạp và thời hạn certificate. Không tắt xác minh hostname hoặc trust manager để làm cho request chạy qua.
+Check application connectivity, handshake logs, and confirm the hostname orders-api.internal.example matches the SAN on the server certificate. If errors persist, inspect the chain sent by the server, the truststore loaded by the JVM, and certificate validity dates. Never disable hostname verification or trust managers to force requests through.
 
-## 13. Checklist trước khi phát hành image
+## 13. Pre-Release Image Checklist
 
-- Đã xác định ứng dụng dùng trust store hệ điều hành hay trust store riêng của runtime.
-- Root CA được nhận từ nguồn chính thức và fingerprint đã được xác minh.
-- CA certificate đúng định dạng PEM hoặc định dạng mà công cụ yêu cầu.
-- Không đưa private key CA hoặc client private key vào image.
-- CA được cài bằng cơ chế đúng của bản phân phối hoặc được cấu hình rõ cho ứng dụng.
-- Image runtime cuối thực sự chứa bundle/truststore mà ứng dụng đọc.
-- CA công khai cần thiết vẫn được giữ trong bundle.
-- Hostname verification, chain validation và thời hạn certificate vẫn được kiểm tra.
-- Proxy và NO_PROXY được cấu hình theo môi trường.
-- Kết nối được kiểm tra từ container và bằng runtime thật.
-- Có kế hoạch rotation CA, rollout image và loại bỏ CA cũ.
-- Log không ghi token, private key, password hoặc nội dung secret.
+- Determined whether the application uses the OS trust store or a runtime-specific trust store.
+- Root CA obtained from an official source with verified fingerprint.
+- CA certificate is in PEM format or the format required by the tool.
+- No CA private keys or client private keys are included in the image.
+- CA installed via the distribution's proper mechanism or explicitly configured for the application.
+- The final runtime image actually contains the bundle/truststore read by the application.
+- Necessary public CAs remain in the bundle.
+- Hostname verification, chain validation, and certificate expiration remain enforced.
+- Proxy and NO_PROXY configured per environment.
+- Connectivity verified from inside the container and with the real runtime.
+- A plan exists for CA rotation, image rollout, and retiring old CAs.
+- Logs do not print tokens, private keys, passwords, or secret contents.
 
-## 14. Những hiểu lầm thường gặp
+## 14. Common Misconceptions
 
-**“Host đã cài CA nên container cũng tin cậy CA đó.”** Container có filesystem và trust store riêng. CA cần được đóng gói, mount hoặc cấu hình trong runtime của container.
+**"The host already has the CA installed, so the container trusts it too."** Containers have their own filesystems and trust stores. CAs must be packaged, mounted, or configured within the container runtime.
 
-**“Chỉ cần copy file .crt vào bất kỳ thư mục nào.”** Thư viện TLS chỉ đọc các vị trí hoặc bundle được cấu hình. Dùng cơ chế cập nhật trust store của bản phân phối hoặc chỉ định đúng đường dẫn.
+**"Just copy the .crt file into any directory."** TLS libraries only read configured locations or bundles. Use the distribution's trust store update mechanism or specify the exact path.
 
-**“Thêm server certificate vào trust store là cách chuẩn để sửa lỗi.”** Trust anchor thông thường là root CA được phê duyệt. Máy chủ cần gửi chain intermediate đầy đủ; không tùy tiện biến leaf certificate thành CA tin cậy.
+**"Adding the server certificate to the trust store is the standard fix."** Trust anchors are normally approved root CAs. Servers must send the full intermediate chain; never arbitrarily turn a leaf certificate into a trusted CA.
 
-**“Mọi runtime dùng chung CA bundle hệ điều hành.”** Java, Node.js, Python và ứng dụng tự cấu hình TLS có thể dùng trust store hoặc CA bundle riêng.
+**"All runtimes share the OS CA bundle."** Java, Node.js, Python, and custom-configured TLS applications may use separate trust stores or CA bundles.
 
-**“Secret mount và CA certificate là cùng một loại dữ liệu.”** CA public certificate dùng để xác minh chữ ký; private key và credential là bí mật cần quản lý riêng.
+**"Secret mounts and CA certificates are the same type of data."** Public CA certificates are used to verify signatures; private keys and credentials are secrets requiring separate management.
 
-**“Tắt xác minh TLS là giải pháp tương đương cài CA.”** Tắt xác minh loại bỏ khả năng kiểm tra danh tính máy chủ và làm kết nối dễ bị tấn công trung gian.
+**"Disabling TLS verification is equivalent to installing the CA."** Disabling verification removes server identity checks and exposes connections to man-in-the-middle attacks.
 
-**“CA mới được cài là mọi ứng dụng đang chạy sẽ tự nạp lại.”** Một số runtime đọc trust store khi khởi động. Cần restart hoặc reload theo hành vi của ứng dụng và triển khai.
+**"Once a new CA is installed, every running application reloads it automatically."** Some runtimes read the trust store only at startup. Restarts or reloads may be needed depending on application and deployment behavior.
 
-## 15. Nguyên tắc kết luận
+## 15. Concluding Principles
 
-Để kết nối TLS hoạt động an toàn trong container, hãy xác định đúng CA cần tin cậy, xác minh nguồn gốc certificate, cài nó vào trust store mà runtime thực sự sử dụng và kiểm tra toàn bộ chain cùng hostname từ bên trong container. Nếu có proxy TLS inspection, cấu hình CA của proxy theo chính sách tổ chức. Nếu dùng mTLS, quản lý client certificate và private key như secret runtime, tách biệt với CA bundle.
+For TLS connections to work securely in containers, identify the right CAs to trust, verify certificate provenance, install them into the trust store the runtime actually uses, and test the entire chain and hostname from inside the container. If a TLS inspection proxy is present, configure the proxy's CA according to organizational policy. If using mTLS, manage client certificates and private keys as runtime secrets separate from the CA bundle.
 
-CA được đóng gói trong image giúp môi trường chạy nhất quán và có thể truy vết theo phiên bản image. CA mount lúc chạy phù hợp khi trust bundle được quản lý theo môi trường, nhưng cần có quy trình cập nhật và reload. Dù chọn cách nào, xác minh TLS phải luôn được bật, CA phải có nguồn tin cậy và quá trình rotation phải được triển khai có kiểm soát.
+Packaging CAs inside the image ensures a consistent runtime environment traceable by image version. Mounting CAs at run time works when trust bundles are managed per environment, but requires update and reload procedures. Whichever approach is chosen, TLS verification must stay enabled, CAs must come from trusted sources, and rotation must be rolled out cleanly.

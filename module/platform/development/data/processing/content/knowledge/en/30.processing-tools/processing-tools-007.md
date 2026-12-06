@@ -1,38 +1,38 @@
-# Vai trò Apache Kafka và công cụ xử lý sự kiện đi kèm
+# Role of Apache Kafka and Accompanying Event Processing Tools
 
-## 1. Bài toán: dữ liệu đến liên tục thì pipeline hoạt động thế nào?
+## 1. Problem: How Does a Pipeline Operate When Data Arrives Continuously?
 
-Trong module **DATA_PROCESSING**, chúng ta thiết kế pipeline **chuẩn hóa, lọc, biến đổi, join, gom nhóm và tổng hợp** bằng Java Collections và Stream API; đồng thời phân biệt xử lý **batch**, **streaming** và **phân tán**, với các vấn đề về **trạng thái, cửa sổ thời gian, điều tiết tải, lỗi và kiểm chứng kết quả**.
+In the **DATA_PROCESSING** module, we design pipelines for **normalization, filtering, transformation, joining, grouping, and aggregation** using Java Collections and the Stream API, while distinguishing **batch**, **streaming**, and **distributed** processing along with **state, time windows, load throttling, error handling, and result verification**.
 
-Giả sử một hệ thống thương mại điện tử nhận hàng nghìn sự kiện đặt hàng mỗi giây. Hệ thống muốn:
+Suppose an e-commerce platform receives thousands of order events per second. The system wants to:
 
-1. Thu nhận sự kiện từ nhiều dịch vụ mà không buộc bên gửi phải đợi mọi bên nhận xử lý xong.
-2. Cho các nhóm độc lập xử lý sự kiện: kiểm tra gian lận, tính doanh thu, gửi thông báo.
-3. Tính doanh thu theo khu vực, cập nhật thống kê theo từng cửa sổ 5 phút và nối sự kiện với dữ liệu tham chiếu.
-4. Phục hồi sau lỗi, xử lý sự kiện đến trễ, tránh mất dữ liệu hoặc đếm trùng không kiểm soát.
+1. Ingest events from multiple services without forcing senders to wait for every consumer to finish processing.
+2. Allow independent groups to process events: fraud detection, revenue reporting, notifications.
+3. Compute revenue by region, update statistics across 5-minute windows, and join events with reference data.
+4. Recover from failures, handle late events, and prevent data loss or uncontrolled double counting.
 
-**Apache Kafka** giải quyết phần cốt lõi của việc **ghi, lưu giữ và phân phối dòng bản ghi sự kiện**. Để làm các phép toán có trạng thái như **window, join, aggregation**, ta thường kết hợp Kafka với **Kafka Streams, Apache Flink, Spark Structured Streaming** hoặc những công cụ xử lý sự kiện khác. **Kafka Connect** hỗ trợ di chuyển dữ liệu giữa Kafka và các hệ thống bên ngoài.
+**Apache Kafka** solves the core problem of **writing, storing, and distributing streams of event records**. To perform stateful operations such as **windows, joins, and aggregations**, Kafka is commonly paired with **Kafka Streams, Apache Flink, Spark Structured Streaming**, or other stream processing engines. **Kafka Connect** helps move data between Kafka and external systems.
 
-> Kafka là nền tảng truyền và lưu giữ sự kiện theo log phân vùng. Kafka không tự thực hiện phép `groupingBy`, join hoặc tính window chỉ vì sự kiện đã được ghi vào một topic.
+> Kafka is an event streaming platform for storing and distributing events in partitioned logs. Kafka does not automatically execute `groupingBy`, joins, or window calculations merely because events were written to a topic.
 
-## 2. Kafka là gì và chịu trách nhiệm phần nào?
+## 2. What Is Kafka and What Part Does It Own?
 
-Kafka thường được mô tả là một nền tảng **event streaming**. Các khái niệm cần nắm:
+Kafka is commonly described as an **event streaming** platform. Core concepts to understand:
 
-| Khái niệm | Vai trò | Ví dụ |
+| Concept | Role | Example |
 | --- | --- | --- |
-| **Event / record** | Bản ghi có key, value, timestamp và metadata | `key=order-101`, giá trị chứa đơn hàng |
-| **Producer** | Gửi bản ghi tới topic | Dịch vụ order phát `OrderCreated` |
-| **Topic** | Luồng bản ghi được đặt tên theo mục đích | `orders.created` |
-| **Partition** | Phần nhật ký có thứ tự các bản ghi và offset riêng | Topic có 6 partition |
-| **Broker** | Máy chủ Kafka nhận, lưu trữ và phục vụ bản ghi | Một nút Kafka trong cluster |
-| **Consumer** | Đọc bản ghi theo offset | Dịch vụ thống kê |
-| **Consumer group** | Cho nhiều consumer chia phần việc trong cùng group | Nhóm `revenue-reporting` |
-| **Offset** | Vị trí bản ghi trong **một partition** | Partition 2, offset 143 |
-| **Replication** | Lưu các bản sao partition trên nhiều broker theo cấu hình | Bản sao để tăng khả năng sẵn sàng |
-| **Retention / compaction** | Chính sách giữ bản ghi theo thời gian/dung lượng hoặc giữ giá trị mới nhất theo key | Sự kiện gốc giữ 7 ngày, topic trạng thái cấu hình compact |
+| **Event / record** | Record containing key, value, timestamp, and metadata | `key=order-101`, value holding order details |
+| **Producer** | Sends records to a topic | Order service emits `OrderCreated` |
+| **Topic** | Named stream of records grouped by purpose | `orders.created` |
+| **Partition** | Ordered log segment with its own offsets | Topic with 6 partitions |
+| **Broker** | Kafka server receiving, storing, and serving records | One Kafka node in a cluster |
+| **Consumer** | Reads records by offset | Analytics service |
+| **Consumer group** | Lets multiple consumers share work within the same group | `revenue-reporting` group |
+| **Offset** | Position of a record within **a single partition** | Partition 2, offset 143 |
+| **Replication** | Stores partition replicas across brokers per configuration | Replicas for higher availability |
+| **Retention / compaction** | Policy retaining records by time/size or keeping latest value per key | Raw events retained 7 days, state topic configured as compacted |
 
-Một producer **không gửi trực tiếp tới từng consumer**. Producer ghi một lần vào topic; các consumer group khác nhau có thể tự đọc cùng những sự kiện đó với tiến độ riêng, miễn bản ghi vẫn còn theo retention.
+A producer **does not send directly to each consumer**. The producer writes once to a topic; independent consumer groups can read those same events at their own pace, provided records remain within retention.
 
 ```mermaid
 flowchart LR
@@ -40,78 +40,78 @@ flowchart LR
     K --> G1["Group: fraud-check"]
     K --> G2["Group: revenue"]
     K --> G3["Group: notification"]
-    G1 --> F["Kiểm tra gian lận"]
-    G2 --> R["Chuẩn hóa / tổng hợp"]
-    G3 --> N["Gửi thông báo"]
+    G1 --> F["Fraud check"]
+    G2 --> R["Normalize / aggregate"]
+    G3 --> N["Send notification"]
 ```
 
-### 2.1. Khóa bản ghi, partition và thứ tự
+### 2.1. Record Keys, Partitions, and Ordering
 
-Kafka bảo đảm **thứ tự các bản ghi trong cùng một partition** theo thứ tự log. Kafka không bảo đảm một thứ tự toàn cục cho toàn bộ topic có nhiều partition. Với producer cấu hình thông thường, những bản ghi cùng key thường được định tuyến về cùng partition, giúp duy trì thứ tự cho một thực thể như `orderId`, nhưng hành vi này còn phụ thuộc partitioner và các thay đổi cấu hình.
+Kafka guarantees **record order within the same partition** according to log order. Kafka does not guarantee a global order across all partitions of a multi-partition topic. With standard producer configuration, records sharing the same key are routed to the same partition, preserving relative order for an entity like `orderId`, though this behavior also depends on the partitioner and configuration changes.
 
-Ví dụ:
+Examples:
 
-- Dùng `key=orderId` khi mọi cập nhật của **một đơn hàng** cần được đọc theo thứ tự tương đối trong cùng partition.
-- Dùng `key=customerId` khi cần phân nhóm và giữ thứ tự sự kiện theo **khách hàng**.
-- Dùng `key=region` có thể giúp gom theo khu vực, nhưng nếu một khu vực chiếm hầu hết lưu lượng, partition chứa khóa đó có nguy cơ thành **điểm nóng (data skew)**.
+- Use `key=orderId` when all updates for **one order** must be read in relative order within the same partition.
+- Use `key=customerId` when grouping and preserving event order per **customer**.
+- Using `key=region` can group by region, but if one region dominates traffic, that key's partition risks becoming a **hot spot (data skew)**.
 
-Khi đổi số partition hoặc quy tắc phân vùng, đừng mặc định mọi sự kiện mới và cũ của một key luôn nằm trên đúng một partition qua mọi thời điểm; cần xem xét hợp đồng thứ tự và quá trình chuyển đổi.
+When changing partition counts or partitioning rules, never assume old and new events for a key always reside on the exact same partition forever; review ordering contracts and migration steps.
 
-### 2.2. Consumer group không phải broadcast bên trong group
+### 2.2. A Consumer Group Is Not Internal Broadcast
 
-Các consumer **cùng một group** chia việc đọc các partition: tại một thời điểm, một partition thường được một consumer trong group xử lý. Nếu số consumer lớn hơn số partition, một số consumer có thể không được giao partition. **Hai group khác nhau** có thể đọc cùng bản ghi độc lập.
+Consumers **within the same group** split partition reads: at any time, each partition is typically assigned to one consumer in that group. If consumer count exceeds partition count, excess consumers stay idle. **Different groups** can read the same records independently.
 
-Với topic có 6 partition, một consumer group thông thường không thể tăng song song xử lý partition bằng cách thêm 30 consumer cùng group. Khả năng mở rộng còn phụ thuộc tốc độ đọc, tác vụ xử lý và cách phân vùng dữ liệu.
+For a 6-partition topic, a single consumer group normally cannot increase partition parallelism by adding 30 consumers to that same group. Scalability also depends on read speed, processing work, and how data is partitioned.
 
-### 2.3. Offset và lưu giữ dữ liệu
+### 2.3. Offsets and Data Retention
 
-Offset biểu diễn **vị trí đã/đang đọc**, không biểu diễn rằng nghiệp vụ bên ngoài chắc chắn xử lý xong. Kafka có thể giữ bản ghi sau khi consumer đọc; consumer có thể đọc lại khi reset offset nếu dữ liệu vẫn còn.
+An offset represents the **read/committed position**, not a guarantee that downstream external business logic succeeded. Kafka retains records after consumers read them; consumers can re-read by resetting offsets while records remain within retention.
 
-Retention không được coi là lưu trữ vĩnh viễn: bản ghi có thể bị xóa theo cấu hình. Topic được **log compacted** có thể giữ giá trị gần nhất cho từng key thay vì toàn bộ lịch sử. Chính sách cần phù hợp mục tiêu phát lại sự kiện và khôi phục trạng thái.
+Retention should not be treated as permanent storage: records expire per configuration. **Log-compacted** topics retain the latest value per key rather than full history. Policies must match event replay and state recovery requirements.
 
-## 3. Kafka, Kafka Connect và các công cụ xử lý khác đứng ở đâu?
+## 3. Where Do Kafka, Kafka Connect, and Other Processing Tools Fit?
 
 ```mermaid
 flowchart LR
     DB[("Database / CDC")] --> C1["Kafka Connect Source"]
-    API["Ứng dụng phát sự kiện"] --> P["Kafka Producer"]
-    C1 --> T1["Kafka: topic sự kiện gốc"]
+    API["Event-emitting app"] --> P["Kafka Producer"]
+    C1 --> T1["Kafka: raw events topic"]
     P --> T1
     T1 --> S1["Kafka Streams / Flink / Spark"]
-    S1 --> T2["Kafka: topic kết quả"]
+    S1 --> T2["Kafka: processed topic"]
     T2 --> C2["Kafka Connect Sink"]
-    C2 --> DW[("Kho dữ liệu / tìm kiếm")]
-    T2 --> APP["Ứng dụng đọc kết quả"]
+    C2 --> DW[("Data warehouse / search")]
+    T2 --> APP["Result-consuming app"]
 ```
 
-Vai trò các lớp:
+Layer roles:
 
-- **Kafka broker / cluster:** nhận và lưu dòng sự kiện, phục vụ producer/consumer, phân vùng và sao chép dữ liệu.
-- **Kafka Connect:** framework chạy **source connector** lấy dữ liệu từ hệ ngoài đưa vào Kafka và **sink connector** đẩy dữ liệu từ Kafka tới hệ ngoài. Có hỗ trợ các phép biến đổi bản ghi đơn giản (*Single Message Transforms*), nhưng không nên dùng thay engine tính toán join/window phức tạp.
-- **Kafka Streams:** thư viện xử lý stream nhúng trực tiếp trong ứng dụng **Java**, có `KStream`, `KTable`, aggregation, join, window và quản lý state store. Ứng dụng do chúng ta triển khai, mở rộng bằng nhiều instance.
-- **Apache Flink:** engine stream processing độc lập, hướng tới stateful processing, event time, watermark, window, checkpoint và điều phối trên cluster; Kafka có thể là source/sink.
-- **Spark Structured Streaming:** API xử lý streaming dựa trên mô hình DataFrame/Dataset, dùng Spark engine; thích hợp khi hệ sinh thái Spark và pipeline phân tích/SQL đã được dùng, với các quy tắc trigger, state và checkpoint riêng.
-- **ksqlDB (nếu triển khai):** giao diện SQL để xây các phép lọc, biến đổi, join và aggregate trên luồng Kafka; dựa trên Kafka Streams. Khả năng hỗ trợ và vận hành cần xem theo phiên bản/nền tảng đang dùng.
+- **Kafka broker / cluster:** ingests and stores event streams, serves producers/consumers, partitions and replicates data.
+- **Kafka Connect:** framework running **source connectors** to bring external data into Kafka and **sink connectors** to push Kafka data outward. Supports simple record transformations (*Single Message Transforms*), but should not replace a computation engine for complex joins or windows.
+- **Kafka Streams:** stream processing library embedded directly inside a **Java** application, offering `KStream`, `KTable`, aggregations, joins, windows, and managed state stores. Deployed and scaled by running multiple instances of our application.
+- **Apache Flink:** standalone stream processing engine focused on stateful processing, event time, watermarks, windows, checkpoints, and cluster coordination; Kafka can act as source/sink.
+- **Spark Structured Streaming:** streaming API built on the DataFrame/Dataset model using the Spark engine; suitable when Spark and SQL/analytics pipelines are already in place, with its own trigger, state, and checkpoint rules.
+- **ksqlDB (if deployed):** SQL interface to build filters, transformations, joins, and aggregations over Kafka streams; built on Kafka Streams. Support and operations depend on the platform version in use.
 
-Không nên đồng nhất Kafka broker với Kafka Streams: **Kafka Streams là một thư viện xử lý** sử dụng Kafka làm hạ tầng sự kiện và lưu state/changelog, nhưng không phải chức năng tự động chạy mỗi khi tạo topic.
+Never equate Kafka brokers with Kafka Streams: **Kafka Streams is a processing library** using Kafka as event transport and state/changelog storage, not an automatic server feature turned on whenever a topic is created.
 
-## 4. So sánh theo bài toán
+## 4. Comparison by Use Case
 
-| Tiêu chí | Kafka brokers | Kafka Connect | Kafka Streams | Apache Flink | Spark Structured Streaming |
+| Criterion | Kafka Brokers | Kafka Connect | Kafka Streams | Apache Flink | Spark Structured Streaming |
 | --- | --- | --- | --- | --- | --- |
-| Mục đích chính | Ghi, giữ và phân phối sự kiện | Tích hợp hệ thống dữ liệu | Xử lý sự kiện trong ứng dụng Java | Engine xử lý dòng có trạng thái | Engine streaming qua DataFrame/SQL |
-| Lọc/biến đổi từng record | Consumer hoặc công cụ khác xử lý | SMT đơn giản | Có | Có | Có |
-| Group/join/window phức tạp | Không trực tiếp | Không phải mục tiêu chính | Có | Có | Có, tùy phép toán/chế độ |
-| Quản lý state xử lý | Không phải state của phép tính nghiệp vụ | Offset/connector state riêng | State store/changelog | State backend/checkpoint | State store/checkpoint |
-| Tổ chức triển khai | Kafka cluster | Connect worker/connector | Các instance ứng dụng Java | Job trên Flink cluster | Streaming query trên Spark |
-| Nguồn/đích | Producer/consumer Kafka | Nhiều connector tùy hệ sinh thái | Kafka topic là mô hình trung tâm | Kafka và nhiều source/sink | Kafka và nhiều source/sink |
-| Trường hợp điển hình | Event backbone, phát lại trong retention | CDC, đưa dữ liệu tới hệ tìm kiếm/kho dữ liệu | Microservice Java tổng hợp realtime | Stateful streaming, join, event time | Streaming analytics cùng hệ Spark |
+| Primary purpose | Write, retain, and distribute events | Integrate data systems | Event processing inside Java apps | Stateful stream processing engine | Streaming engine via DataFrame/SQL |
+| Per-record filter/transform | Handled by consumers or other tools | Simple SMTs | Yes | Yes | Yes |
+| Complex group/join/window | Not directly | Not its primary goal | Yes | Yes | Yes, depending on operation/mode |
+| Processing state management | Not business computation state | Separate connector/offset state | State stores/changelogs | State backends/checkpoints | State stores/checkpoints |
+| Deployment model | Kafka cluster | Connect workers/connectors | Java application instances | Jobs on Flink cluster | Streaming queries on Spark |
+| Sources/sinks | Kafka producers/consumers | Broad connector ecosystem | Kafka topics as central model | Kafka and many sources/sinks | Kafka and many sources/sinks |
+| Typical use case | Event backbone, replay within retention | CDC, syncing to search/warehouses | Real-time Java microservice aggregations | Stateful streaming, joins, event time | Streaming analytics alongside Spark |
 
-Bảng này nêu **vai trò** chứ không xếp hạng công cụ nào nhanh hơn. Lựa chọn phụ thuộc độ trễ mục tiêu, số lượng sự kiện, yêu cầu state, ngôn ngữ, khả năng vận hành, nguồn/đích và bảo đảm xử lý.
+This table outlines **roles**, not a speed ranking. Selection depends on latency targets, event volume, state needs, language, operational capability, sources/sinks, and processing guarantees.
 
-## 5. Mô hình sự kiện và hợp đồng dữ liệu trước khi xử lý
+## 5. Event Modeling and Data Contracts Before Processing
 
-Giả sử topic `orders.raw` nhận:
+Suppose topic `orders.raw` receives:
 
 ```text
 key:   A001
@@ -124,29 +124,29 @@ key:   A003
 value: A003,HN,250000
 ```
 
-Với ba sự kiện này, phép tổng hợp **doanh thu cộng dồn** theo khu vực cho kết quả:
+With these three events, a **cumulative revenue** aggregation by region yields:
 
-| Khu vực | Số đơn | Doanh thu (VND) |
+| Region | Order Count | Revenue (VND) |
 | --- | ---: | ---: |
 | HN | 2 | 370.000 |
 | HCM | 1 | 80.000 |
-| **Tổng** | **3** | **450.000** |
+| **Total** | **3** | **450.000** |
 
-Ví dụ cố tình dùng CSV ba cột đơn giản để minh họa Kafka Streams. Hệ thống thật cần dữ liệu có schema rõ ràng (JSON Schema, Avro, Protobuf hoặc định dạng phù hợp), **`eventId` duy nhất**, phiên bản schema, timestamp sự kiện, key ổn định và quy tắc xử lý dữ liệu thiếu/lỗi. CSV ví dụ **không** hỗ trợ các trường được đặt trong dấu nháy chứa dấu phẩy.
+The example intentionally uses a simple three-column CSV to illustrate Kafka Streams. Production systems require explicit schemas (JSON Schema, Avro, Protobuf, or equivalent), unique **`eventId`**, schema versioning, event timestamps, stable keys, and rules for missing/malformed data. The example CSV **does not** support quoted fields containing commas.
 
-### Event time và processing time
+### Event Time vs. Processing Time
 
-- **Event time**: thời điểm sự kiện thực sự xảy ra, chẳng hạn đơn hàng được tạo lúc 10:01.
-- **Processing time**: thời điểm worker xử lý sự kiện, có thể là 10:04 do mạng chậm hoặc do pipeline dừng.
-- **Ingestion time**: thời điểm hệ thống nhận sự kiện, có thể khác event time.
+- **Event time**: when the event actually occurred, e.g., an order placed at 10:01.
+- **Processing time**: when the worker processes the event, possibly 10:04 due to network delay or pipeline downtime.
+- **Ingestion time**: when the system received the event, which may differ from event time.
 
-Kafka record có timestamp; ý nghĩa timestamp phụ thuộc cấu hình producer/broker và cách gán. Nếu nghiệp vụ dùng **event time**, hãy bảo đảm producer mang timestamp đúng hoặc processor trích timestamp từ payload bằng cơ chế thích hợp. Không suy ra thời gian nghiệp vụ chỉ từ lúc consumer nhận bản ghi.
+Kafka records carry timestamps; their meaning depends on producer/broker configuration and assignment. If business logic uses **event time**, ensure producers attach accurate timestamps or processors extract timestamps from the payload properly. Never infer business time solely from when a consumer receives a record.
 
-## 6. Ví dụ Kafka Streams: nhóm và cộng doanh thu theo khu vực
+## 6. Kafka Streams Example: Grouping and Summing Revenue by Region
 
-**Kafka Streams** chạy ngay trong ứng dụng Java. Mỗi instance có thể sở hữu một số task tương ứng các partition đầu vào và các bước xử lý. Tạo thêm instance có thể tăng khả năng xử lý đến giới hạn partition, CPU và tài nguyên hạ tầng.
+**Kafka Streams** runs directly inside a Java application. Each instance owns tasks corresponding to input partitions and processing topologies. Adding instances can scale processing up to partition, CPU, and infrastructure limits.
 
-Đoạn mã dưới đây minh họa chương trình **Java 11+** dùng Kafka Streams API. Cần bổ sung dependency `org.apache.kafka:kafka-streams` có phiên bản tương thích với môi trường Kafka. Trước khi chạy cần Kafka cluster truy cập được, topic `orders.raw` và topic `orders.revenue-by-region` có cấu hình phù hợp. Không chạy chỉ bằng JDK thuần.
+The snippet below illustrates a **Java 11+** program using the Kafka Streams API. Add the `org.apache.kafka:kafka-streams` dependency matching your Kafka environment. Before running, ensure an accessible Kafka cluster and properly configured `orders.raw` and `orders.revenue-by-region` topics. It does not run with the pure JDK alone.
 
 ```java
 import java.util.Locale;
@@ -169,7 +169,7 @@ public final class RevenueByRegion {
         if (fields.length != 3
                 || fields[0].trim().isEmpty()
                 || fields[1].trim().isEmpty()) {
-            throw new IllegalArgumentException("Sự kiện không hợp lệ: " + csv);
+            throw new IllegalArgumentException("Invalid event: " + csv);
         }
         String region = fields[1].trim().toUpperCase(Locale.ROOT);
         long amount = Long.parseLong(fields[2].trim());
@@ -223,33 +223,33 @@ public final class RevenueByRegion {
 }
 ```
 
-### Diễn biến xử lý
+### Execution Flow
 
-1. `builder.stream("orders.raw", ...)` lấy dòng sự kiện đầu vào. Các phép `filter`, `mapValues` mô tả bước lọc và chuẩn hóa.
-2. `groupBy((orderId, value) -> regionOf(value), ...)` đổi **khóa nhóm** từ mã đơn sang khu vực. Đổi khóa có thể làm Kafka Streams tạo một **repartition topic nội bộ** để gom bản ghi cùng khu vực.
-3. `aggregate(...)` cập nhật tổng theo khóa và dùng **state store** được quản lý bởi Kafka Streams. Phép `Math.addExact` giúp phát hiện tràn `long`.
-4. `KTable<String, Long>` đại diện **giá trị doanh thu hiện tại** của từng khu vực, có cập nhật theo thời gian. Khi chuyển sang `toStream()`, ứng dụng có thể phát các bản cập nhật như `HN=120000` rồi `HN=370000`, thay vì chỉ phát một kết quả cuối như batch.
-5. Topic kết quả chứa các bản cập nhật theo khóa. Hệ downstream phải hiểu chúng là **giá trị tổng mới**, không phải số tiền cần cộng thêm lần nữa.
+1. `builder.stream("orders.raw", ...)` consumes the input event stream. `filter` and `mapValues` describe filtering and normalization.
+2. `groupBy((orderId, value) -> regionOf(value), ...)` changes the **grouping key** from order ID to region. Changing keys can cause Kafka Streams to create an **internal repartition topic** to co-locate records by region.
+3. `aggregate(...)` updates per-key totals using a **state store** managed by Kafka Streams. `Math.addExact` detects `long` overflow.
+4. `KTable<String, Long>` represents the **current revenue value** per region, updating over time. When converted via `toStream()`, the application can emit updates like `HN=120000` followed by `HN=370000`, rather than a single final batch result.
+5. The output topic carries per-key updates. Downstream systems must interpret them as **new total values**, not increments to add again.
 
-Khi ứng dụng bắt đầu với state rỗng và chỉ nạp ba sự kiện mẫu đúng một lần, state cuối cùng là `HN=370000`, `HCM=80000`. **Nếu phát lại cùng sự kiện vào ứng dụng đang giữ state cũ, doanh thu bị cộng lại**. Việc xử lý trùng lặp sự kiện ở mức nghiệp vụ cần thêm khóa định danh/idempotency hoặc mô hình cập nhật phù hợp; tùy chọn xử lý *exactly once* của Kafka không tự giải quyết mọi lần producer gửi trùng sự kiện nghiệp vụ.
+Starting with empty state and ingesting the three sample events exactly once yields final state `HN=370000`, `HCM=80000`. **Replaying the same events into an application retaining prior state will double-count revenue.** Business-level event deduplication requires identifying keys/idempotency or an appropriate update model; Kafka's *exactly once* processing option does not automatically deduplicate duplicate business events sent by producers.
 
-### Những giới hạn cố ý của ví dụ
+### Intentional Limitations of the Example
 
-- Khi `normalize` ném ngoại lệ với bản ghi lỗi, ứng dụng có thể dừng xử lý thay vì tự động đưa bản ghi vào dead-letter topic. Hệ thống thực tế phải chọn chính sách rõ ràng: fail, bỏ qua có đo lường hoặc đưa sự kiện lỗi sang luồng riêng.
-- Ví dụ chưa xử lý cập nhật/hủy một đơn đã ghi trước. Tổng cộng dồn chỉ đúng khi bản ghi đầu vào là **các khoản cộng hợp lệ**. Với thay đổi giá trị đơn hàng, cần mô hình delta, upsert hoặc cách tính lại tương ứng.
-- `amount` được biểu diễn bằng `long` đơn vị VND; trường hợp số tiền thập phân và các quy tắc làm tròn cần mô hình kiểu số phù hợp.
-- `APPLICATION_ID_CONFIG` xác định danh tính ứng dụng Streams và gắn với state/consumer group; không tùy tiện đổi `application.id` khi muốn tiếp tục một ứng dụng đang chạy.
+- When `normalize` throws on a malformed record, the app may halt instead of routing to a dead-letter topic. Production systems must choose an explicit policy: fail, skip with metrics, or route bad events to a separate stream.
+- The example does not handle updates or cancellations of previously recorded orders. Cumulative sums are only valid when inputs are **valid additive amounts**. For order value changes, a delta, upsert, or recomputation model is needed.
+- `amount` is represented as `long` in VND; decimal currencies and rounding rules require appropriate numeric types.
+- `APPLICATION_ID_CONFIG` defines the Streams application identity and ties to state and consumer groups; never change `application.id` arbitrarily when intending to resume a running application.
 
-## 7. Cửa sổ thời gian và trạng thái: vì sao không chỉ dùng Java Stream API?
+## 7. Time Windows and State: Why Not Just Use Java Stream API?
 
-`java.util.stream.Stream` phù hợp với tập dữ liệu hữu hạn hoặc chuỗi phần tử được tiêu thụ một lần trong một JVM. Nó không cung cấp sẵn cơ chế **lưu state qua nhiều lần xử lý, khôi phục state, event-time window, checkpoint** hay phục hồi của một ứng dụng streaming liên tục.
+`java.util.stream.Stream` suits bounded datasets or single-pass sequences within one JVM. It does not natively provide **persistent state across invocations, state recovery, event-time windows, checkpoints**, or recovery for a continuous streaming application.
 
-Kafka Streams có các phép nhóm theo cửa sổ. Ví dụ đếm số đơn theo khu vực trong các cửa sổ **tumbling 5 phút** với **grace 1 phút**, dùng lại biến `normalized` từ phần trên:
+Kafka Streams provides windowed grouping. For example, counting orders by region in **5-minute tumbling windows** with a **1-minute grace period**, reusing `normalized` from above:
 
 ```java
-// Thêm import java.time.Duration;
-// Thêm import org.apache.kafka.streams.kstream.TimeWindows;
-// Kafka Streams API có TimeWindows.ofSizeAndGrace(...).
+// Add import java.time.Duration;
+// Add import org.apache.kafka.streams.kstream.TimeWindows;
+// Kafka Streams API provides TimeWindows.ofSizeAndGrace(...).
 var ordersPerRegionWindow = normalized
         .groupBy(
                 (orderId, value) -> regionOf(value),
@@ -259,138 +259,138 @@ var ordersPerRegionWindow = normalized
         .count();
 ```
 
-Đây là **đếm bản ghi**, không phải cộng doanh thu. Muốn cộng doanh thu theo window, thay `count()` bằng phép `aggregate` thích hợp. Vì cửa sổ dựa trên timestamp, kết quả phụ thuộc timestamp extractor, cách xử lý sự kiện đến muộn và thời gian tiến triển của stream.
+This is a **record count**, not a revenue sum. To sum revenue per window, replace `count()` with an appropriate `aggregate`. Because windows rely on timestamps, results depend on the timestamp extractor, late-event handling, and how stream time advances.
 
-**Grace** quy định khoảng trễ cho phép đối với cửa sổ trước khi từ chối các bản ghi quá muộn theo cách Kafka Streams xác định *stream-time*. Nó không có nghĩa worker chờ đúng một phút theo đồng hồ rồi mới luôn phát kết quả. Nếu cần **một kết quả cuối cùng cho từng cửa sổ**, phải cân nhắc cơ chế suppress, chi phí giữ state và điều kiện đóng cửa sổ.
+**Grace** defines the allowed lateness interval for a window before rejecting overly late records based on Kafka Streams' *stream-time*. It does not mean workers wait one wall-clock minute before emitting every result. If you need **a single final result per window**, evaluate suppression mechanisms, state retention costs, and window-closing conditions.
 
-### Khác biệt giữa công cụ xử lý sự kiện
+### Differences Across Event Processing Tools
 
-- **Kafka Streams:** dùng record timestamp và *stream-time* để điều khiển các thao tác cửa sổ và grace; quản lý state qua state store và changelog.
-- **Apache Flink:** hỗ trợ khái niệm watermark, event-time timer và checkpoint của trạng thái; phù hợp khi cần điều khiển phức tạp luồng sự kiện đến trễ, join và state.
-- **Spark Structured Streaming:** sử dụng mô hình query/DataFrame, watermark và stateful operators; cần cấu hình checkpoint và hiểu chế độ chạy để đáp ứng SLA.
+- **Kafka Streams:** uses record timestamps and *stream-time* to drive window and grace operations; manages state via state stores and changelogs.
+- **Apache Flink:** supports watermarks, event-time timers, and state checkpoints; well suited for complex late-event, join, and state control.
+- **Spark Structured Streaming:** uses a query/DataFrame model, watermarks, and stateful operators; requires checkpoint configuration and understanding execution modes to meet SLAs.
 
-Không có công cụ nào tự quyết định giúp bạn câu hỏi nghiệp vụ như “sự kiện đến trễ 20 phút có còn được tính vào doanh thu giờ trước hay không?”. Điều đó phải được xác định trong hợp đồng xử lý.
+No tool automatically decides business questions like *"Should an event arriving 20 minutes late still count toward the previous hour's revenue?"* That must be specified in the processing contract.
 
-## 8. Kafka Connect và CDC: khi nào nên dùng?
+## 8. Kafka Connect and CDC: When to Use Them?
 
-Giả sử cơ sở dữ liệu chứa bảng đơn hàng, muốn đồng bộ thay đổi sang topic Kafka. Một **source connector** có thể đưa bản ghi từ hệ nguồn tới Kafka; những bộ connector chuyên dụng theo dõi **Change Data Capture (CDC)** có thể đọc luồng thay đổi theo cơ chế của database.
+Suppose a database holds an orders table and we want to sync changes to a Kafka topic. A **source connector** can ingest records from a source system into Kafka; specialized connectors tracking **Change Data Capture (CDC)** can read database change streams directly.
 
-Một luồng thường thấy:
+A common flow:
 
 ```text
 Database transaction
     -> CDC/source connector
-    -> topic thay đổi đơn hàng
-    -> Kafka Streams / Flink (lọc, chuẩn hóa, join, tổng hợp)
-    -> topic dữ liệu đã xử lý
+    -> order change topic
+    -> Kafka Streams / Flink (filter, normalize, join, aggregate)
+    -> processed data topic
     -> sink connector
-    -> kho dữ liệu / search index
+    -> data warehouse / search index
 ```
 
-**Kafka Connect giúp di chuyển dữ liệu**, cấu hình connector, quản lý tiến độ và chạy các tác vụ tích hợp theo cơ chế connector. Với CDC, cần hiểu một sự kiện là **insert, update, delete hay snapshot record**; không thể mặc định tất cả là “đơn hàng mới” rồi cộng tiền.
+**Kafka Connect helps move data**, configure connectors, track progress, and execute integration tasks per connector mechanics. With CDC, distinguish whether an event is an **insert, update, delete, or snapshot record**; never assume every event is a "new order" and add its amount blindly.
 
-Ví dụ, nếu một bản ghi `order-101` đổi doanh thu từ 120.000 lên 150.000, phép tổng hợp chuẩn phải điều chỉnh **+30.000** (hoặc tính lại giá trị theo mô hình bảng), không được cộng thêm toàn bộ 150.000 như một đơn mới. Việc lựa chọn **event log (các sự kiện thay đổi)** hay **upsert/changelog stream (trạng thái mới nhất)** quyết định cách thiết kế aggregate.
+For instance, if `order-101` changes revenue from 120,000 to 150,000, a proper aggregation must apply **+30,000** (or recompute via table semantics), rather than adding the entire 150,000 as a new order. Choosing between an **event log (change events)** and an **upsert/changelog stream (latest state)** shapes the aggregation design.
 
-Nếu nguồn đã có API và số lượng sự kiện nhỏ, producer tùy biến có thể đơn giản hơn triển khai một Connect cluster. Ngược lại, Connect hữu ích khi có connector phù hợp và cần tích hợp dữ liệu vận hành lâu dài.
+If the source already has an API and event volume is small, a custom producer can be simpler than operating a Connect cluster. Conversely, Connect shines when proven connectors exist and long-term operational data integration is required.
 
-## 9. Truyền sự kiện không đồng nghĩa bảo đảm xử lý nghiệp vụ chính xác một lần
+## 9. Event Delivery Does Not Guarantee Exactly-Once Business Processing
 
-Để hiểu **delivery semantics**, cần phân biệt nhiều ranh giới:
+To understand **delivery semantics**, separate multiple boundaries:
 
-| Ranh giới | Vấn đề có thể xảy ra | Cơ chế cần xem xét |
+| Boundary | Potential Issue | Mechanisms to Consider |
 | --- | --- | --- |
-| Producer → Kafka | Retry gửi lại, ack bị mất, lỗi broker | Idempotent producer, `acks`, retry và giao dịch nếu có nhiều bản ghi cần atomically |
-| Kafka → Consumer | Consumer xử lý xong nhưng chưa commit offset; khi khởi động lại đọc lại | Quản lý commit offset và thao tác idempotent |
-| Processor → Kafka | Vừa ghi kết quả vừa commit vị trí đầu vào | Kafka transactions và processing guarantee khi công cụ hỗ trợ |
-| Processor → DB / HTTP | Ghi thành công nhưng app lỗi trước khi ghi nhận kết quả; retry gây ghi trùng | Idempotency key, upsert, unique constraint, outbox hoặc transaction phù hợp |
-| Window/state | Worker lỗi hoặc đến trễ | State store, changelog, checkpoint, timeout và chính sách late event |
+| Producer → Kafka | Retried sends, lost acks, broker errors | Idempotent producer, `acks`, retries, and transactions for multi-record atomicity |
+| Kafka → Consumer | Consumer finishes processing before committing offset; re-reads on restart | Offset commit management and idempotent operations |
+| Processor → Kafka | Writing outputs and committing input positions together | Kafka transactions and supported processing guarantees |
+| Processor → DB / HTTP | Write succeeds but app crashes before recording progress; retry causes duplicate writes | Idempotency keys, upserts, unique constraints, outbox, or appropriate transactions |
+| Window/state | Worker failure or late arrivals | State stores, changelogs, checkpoints, timeouts, and late-event policies |
 
-### At-most-once, at-least-once, exactly-once
+### At-Most-Once, At-Least-Once, Exactly-Once
 
-- **At-most-once:** có thể mất sự kiện nhưng không chủ đích xử lý lại sau khi xác nhận tiến độ quá sớm.
-- **At-least-once:** ưu tiên không bỏ sót dữ liệu đã được lưu phù hợp; sự kiện có thể được xử lý lại sau lỗi, cần chống trùng.
-- **Exactly-once:** phải hiểu **trong phạm vi nào**. Kafka Streams có tùy chọn `processing.guarantee=exactly_once_v2` giúp phối hợp atomically thao tác ghi vào topic Kafka, cập nhật state và tiến độ offset trong ranh giới hỗ trợ, nếu các điều kiện và cấu hình hạ tầng đáp ứng.
+- **At-most-once:** events may be lost but are not intentionally reprocessed after premature progress commits.
+- **At-least-once:** prioritizes not dropping durably stored data under recovery assumptions; events may be reprocessed after failures, requiring deduplication.
+- **Exactly-once:** always ask **within what scope**. Kafka Streams offers `processing.guarantee=exactly_once_v2` to atomically coordinate writes to Kafka topics, state updates, and offset commits within supported boundaries when infrastructure requirements are met.
 
-**Không được suy ra** từ việc bật `exactly_once_v2` rằng yêu cầu HTTP bên ngoài, gửi email, ghi vào DB ngoài Kafka hoặc hai sự kiện nghiệp vụ bị phát trùng sẽ tự động đạt exactly-once. Các tác dụng phụ ngoài transaction cần thiết kế idempotent và đối soát riêng.
+**Never infer** from enabling `exactly_once_v2` that external HTTP calls, email sends, external DB writes, or business-duplicate producer events automatically become exactly-once. Side effects outside Kafka transactions require dedicated idempotency and reconciliation.
 
-## 10. Partition, consumer lag và điều tiết tải
+## 10. Partitions, Consumer Lag, and Load Throttling
 
-Một streaming pipeline phải cân bằng **tốc độ sự kiện đến** và **khả năng xử lý**.
+A streaming pipeline must balance **incoming event rate** against **processing capacity**.
 
-Giả sử producer gửi 10.000 bản ghi/giây nhưng consumer chỉ xử lý 6.000 bản ghi/giây. Lượng bản ghi chờ sẽ tăng, thường quan sát qua **consumer lag** (chênh lệch vị trí đã có trên log với vị trí consumer đã xử lý/commit theo cách đo). Nếu tốc độ chênh lệch kéo dài và retention không đủ, dữ liệu có nguy cơ quá thời gian lưu trữ trước khi được tiêu thụ.
+Suppose producers send 10,000 records/sec while consumers process 6,000 records/sec. Queued records accumulate, typically observed as **consumer lag** (the gap between latest log offsets and committed/processed offsets). If the imbalance persists longer than retention, data risks expiring before consumption.
 
-Các đòn bẩy chính:
+Primary levers:
 
-1. **Tăng số consumer/task** khi partition và workload cho phép.
-2. **Tối ưu xử lý**: lọc sớm, batch hợp lý, tránh truy vấn DB riêng cho từng bản ghi nếu có thể gom hoặc cache an toàn.
-3. **Giới hạn I/O ngoài Kafka**: connection pool, semaphore và rate limit; nhiều consumer không có nghĩa database cũng chịu được cùng mức song song.
-4. **Điều chỉnh số partition** khi có kế hoạch, đồng thời xem tác động đến khóa, thứ tự, phân phối tải và migration.
-5. **Theo dõi state và shuffle/repartition**: aggregation/window nhiều khóa hoặc join có thể tăng RAM/đĩa/changelog.
-6. **Áp dụng backpressure hoặc pause/resume** ở consumer/tầng xử lý phù hợp; đừng tạo hàng đợi trong RAM không giới hạn.
+1. **Scale consumers/tasks** when partitions and workload permit.
+2. **Optimize processing:** filter early, batch sensibly, avoid per-record DB queries when batching or safe caching works.
+3. **Bound external I/O:** connection pools, semaphores, and rate limits; adding consumers does not mean a database can absorb matching concurrency.
+4. **Adjust partition counts** carefully, evaluating impacts on keys, ordering, load balance, and migrations.
+5. **Monitor state and shuffles/repartitioning:** high-cardinality aggregations/windows or joins can grow RAM, disk, and changelogs.
+6. **Apply backpressure or pause/resume** at the consumer/processing layer; never maintain unbounded in-memory queues.
 
-Chỉ dựa vào lag là chưa đủ: một ứng dụng có thể có lag thấp nhưng ghi kết quả sai, hoặc lag tăng trong một đợt tải ngắn được chấp nhận. Cần đo **throughput, p95/p99 processing latency, số lỗi, số bản ghi từ chối, kích thước state, rebalance và độ đúng của kết quả**.
+Lag alone is insufficient: an app can have low lag while writing wrong results, or experience temporary acceptable lag spikes during traffic bursts. Measure **throughput, p95/p99 processing latency, error counts, rejected counts, state size, rebalances, and result accuracy**.
 
-### Phân vùng dữ liệu và hot key
+### Data Partitioning and Hot Keys
 
-Nếu 80% đơn hàng thuộc khu vực `HN`, phép nhóm theo `region` có thể khiến task giữ trạng thái cho khóa này bận hơn các task khác. Thêm partition không tự phân tán **một khóa duy nhất** qua nhiều task trong một phép tổng hợp theo key. Cần cân nhắc **pre-aggregation, chia khóa tạm (salting) kèm gộp lại**, hoặc chiến lược chia tải phù hợp và kiểm chứng tính kết hợp của hàm gộp.
+If 80% of orders belong to region `HN`, grouping by `region` can overload the task holding that key's state compared to others. Adding partitions does not spread **a single key** across multiple tasks during a key-based aggregation. Consider **pre-aggregation, temporary key salting followed by re-aggregation**, or suitable load-splitting strategies while verifying associativity of the combine function.
 
-## 11. Thiết kế join và xử lý dữ liệu đến trễ
+## 11. Designing Joins and Handling Late Data
 
-Một pipeline có thể cần nối sự kiện đơn hàng với dữ liệu bảng giá, hồ sơ khách hàng hoặc danh sách khu vực:
+A pipeline may join order events with pricing tables, customer profiles, or region lists:
 
-- **Stream–table join:** sự kiện bên trái được bổ sung bằng giá trị hiện tại của bảng bên phải theo khóa. Kết quả phụ thuộc trạng thái bảng tại thời điểm xử lý và ngữ nghĩa cụ thể của công cụ.
-- **Stream–stream join:** hai luồng sự kiện có thể đến khác thời điểm; thường cần **giới hạn thời gian join**, state store và quy tắc sự kiện đến trễ.
-- **Table–table join:** kết quả thay đổi khi một trong hai bảng cập nhật; khác với việc chỉ xử lý các sự kiện append-only.
+- **Stream–table join:** left-side events are enriched with the current right-side table value by key. Results depend on table state at processing time and engine-specific semantics.
+- **Stream–stream join:** two event streams may arrive at different times; typically requires a **join time window**, state stores, and late-event rules.
+- **Table–table join:** outputs update whenever either table changes; unlike processing append-only events.
 
-Trước khi viết mã join, xác định **khóa liên kết**, quy tắc xử lý thiếu phía đối tác, thời gian giữ state, thứ tự cập nhật, dữ liệu trễ và yêu cầu hủy/đính chính. Không thể lấy một lời gọi `join` giống nhau để áp dụng đúng cho mọi cách hiểu của dữ liệu.
+Before writing join code, specify **join keys**, missing-partner rules, state retention duration, update ordering, late data, and cancellation/correction requirements. You cannot apply the exact same `join` call across fundamentally different data interpretations.
 
-## 12. Kiểm chứng pipeline xử lý sự kiện
+## 12. Verifying an Event Processing Pipeline
 
-Để chứng minh pipeline đúng, cần kiểm tra cả **giá trị cuối** và **diễn biến theo thời gian**.
+To prove a pipeline is correct, verify both **final values** and **progression over time**.
 
-### Bộ kiểm thử nhỏ
+### Minimal Test Set
 
-Với topic rỗng và state ứng dụng mới:
+Starting from empty topics and fresh application state:
 
-| Thứ tự | Bản ghi vào | Tổng HN sau xử lý | Tổng HCM sau xử lý |
+| Sequence | Input Record | HN Total After Processing | HCM Total After Processing |
 | --- | --- | ---: | ---: |
-| 1 | `A001,HN,120000` | 120.000 | Chưa có |
+| 1 | `A001,HN,120000` | 120.000 | None yet |
 | 2 | `A002,HCM,80000` | 120.000 | 80.000 |
 | 3 | `A003,HN,250000` | 370.000 | 80.000 |
 
-Với nhiều partition, **không giả định** hai khu vực khác nhau phát bản cập nhật theo một thứ tự thời gian toàn cục. Kiểm chứng trạng thái theo khóa và giá trị cuối sau khi đã xử lý toàn bộ tập dữ liệu kiểm thử.
+With multiple partitions, **do not assume** updates across different regions emit in a global chronological order. Verify per-key state and final totals after the entire test dataset is processed.
 
-Các ca kiểm thử quan trọng:
+Critical test cases:
 
-- **Chuẩn hóa:** `hn`, ` HN ` và `HN` có hợp nhất đúng không?
-- **Schema:** thiếu trường, chuỗi tiền không hợp lệ, `null`, bản ghi vô nghĩa và thay đổi phiên bản.
-- **Trùng lặp:** gửi lại cùng `eventId`, restart giữa xử lý và commit; chính sách chống trùng hoạt động không?
-- **Late events:** một sự kiện có event time thuộc window đã đóng đến sau grace thì được xử lý thế nào?
-- **Lỗi worker/broker:** khi restart hay rebalance, state khôi phục ra sao, output có bị lặp không?
-- **Bùng tải:** consumer lag, queue, state và thông lượng có quay về mức ổn định sau khi hết đợt tải không?
-- **Đối chiếu batch:** tính lại tổng từ tập sự kiện đầu vào đã chốt rồi so sánh với kết quả streaming; phân biệt sự kiện insert/update/delete và bản ghi bị loại.
+- **Normalization:** do `hn`, ` HN `, and `HN` merge properly?
+- **Schema:** missing fields, invalid money strings, `null`, malformed records, and schema evolution.
+- **Duplicates:** re-sending the same `eventId`, restarting between processing and commit; does deduplication hold?
+- **Late events:** how is an event with an event time in a closed window handled after the grace period?
+- **Worker/broker failures:** on restart or rebalance, how is state restored, and are outputs duplicated?
+- **Traffic bursts:** do consumer lag, queues, state, and throughput stabilize after a burst?
+- **Batch reconciliation:** recompute totals from a fixed input event set and compare against streaming results; distinguish insert/update/delete events and filtered records.
 
-Trong môi trường kiểm thử lặp lại, cần kiểm soát **topic, `application.id`, offset và state directory**. Chỉ xóa/reset state ở môi trường thử nghiệm có chủ đích; không xóa offset hoặc state của ứng dụng đang vận hành để “thử chạy lại” khi chưa có phương án khôi phục.
+In repeatable test environments, control **topics, `application.id`, offsets, and state directories**. Only wipe/reset state intentionally in test environments; never delete offsets or state in production to "try re-running" without a recovery plan.
 
-## 13. Khi nào nên chọn công cụ nào?
+## 13. When to Choose Which Tool?
 
-| Tình huống | Hướng đi hợp lý |
+| Situation | Reasonable Direction |
 | --- | --- |
-| Cần lưu và phân phối sự kiện cho nhiều nhóm đọc độc lập | Kafka topic + producer/consumer |
-| Cần CDC hoặc đồng bộ dữ liệu ra kho dữ liệu/search | Kafka Connect với source/sink connector phù hợp |
-| Dịch vụ Java cần lọc, normalize, aggregate, join và window từ Kafka | Kafka Streams |
-| Streaming phức tạp về state, event time, watermark, nhiều phép join và topology lớn | Cân nhắc Apache Flink |
-| Đã có hệ sinh thái Spark và cần DataFrame/SQL streaming analytics | Spark Structured Streaming |
-| Một batch nhỏ có điểm kết thúc, dữ liệu vừa RAM một JVM | Java Collections và Stream API có thể đơn giản hơn |
-| Nguồn dữ liệu liên tục, cần theo dõi state/window/retry | Cần một engine hoặc hạ tầng streaming được thiết kế rõ cho yêu cầu đó |
+| Store and distribute events to multiple independent reader groups | Kafka topics + producers/consumers |
+| CDC or syncing data to data warehouses/search | Kafka Connect with appropriate source/sink connectors |
+| Java service needing filtering, normalization, aggregation, joins, and windows from Kafka | Kafka Streams |
+| Complex stateful streaming with event time, watermarks, multiple joins, and large topologies | Consider Apache Flink |
+| Existing Spark ecosystem needing DataFrame/SQL streaming analytics | Spark Structured Streaming |
+| Small bounded batch where data fits in one JVM's RAM | Java Collections and Stream API can be simpler |
+| Continuous data stream needing state/window/retry tracking | A streaming engine or infrastructure explicitly designed for those needs |
 
-Trước khi quyết định công nghệ, trả lời:
+Before choosing a technology, answer:
 
-1. **Dữ liệu là sự kiện bất biến hay cập nhật trạng thái?** Có insert/update/delete, tombstone hoặc snapshot không?
-2. **Tốc độ và kích thước dữ liệu bao nhiêu?** Có bao nhiêu partition, khóa khác nhau, hot key và giới hạn nguồn/đích?
-3. **Yêu cầu thời gian thế nào?** Độ trễ cho phép, event time, xử lý sự kiện trễ, window và state retention?
-4. **Bảo đảm lỗi đến đâu?** Cần at-least-once hay transaction trong Kafka, có side effect ngoài Kafka không?
-5. **Kiểm chứng ra sao?** Chỉ số lag, số bản ghi thành công/lỗi, đối chiếu tổng hợp, phục hồi sau restart?
-6. **Ai vận hành?** Năng lực triển khai cluster, quản lý schema, giám sát, cập nhật version và incident response?
+1. **Is the data immutable events or state updates?** Are there inserts/updates/deletes, tombstones, or snapshots?
+2. **What are the rate and data size?** Partition count, distinct keys, hot keys, and source/sink limits?
+3. **What are the time requirements?** Latency budget, event time, late-event handling, windows, and state retention?
+4. **What failure guarantees are needed?** At-least-once or Kafka transactions; are there external side effects?
+5. **How will it be verified?** Lag metrics, success/error counts, aggregate reconciliation, restart recovery?
+6. **Who operates it?** Cluster deployment capacity, schema management, monitoring, version upgrades, and incident response?
 
-**Ghi nhớ:** Kafka cung cấp **dòng sự kiện có thể lưu giữ và phát lại trong giới hạn retention**; Kafka Connect hỗ trợ **di chuyển dữ liệu**; Kafka Streams, Flink và Spark Structured Streaming thực hiện **phép biến đổi và tính toán có trạng thái**. Một pipeline DATA_PROCESSING đáng tin cậy phải kết hợp đúng công cụ với thiết kế khóa, thời gian, giới hạn tải, xử lý lỗi và đối chiếu kết quả.
+**Remember:** Kafka provides **event streams retained and replayable within retention limits**; Kafka Connect handles **data movement**; Kafka Streams, Flink, and Spark Structured Streaming execute **stateful transformations and computations**. A reliable DATA_PROCESSING pipeline pairs the right tool with key design, time semantics, load limits, error handling, and result reconciliation.

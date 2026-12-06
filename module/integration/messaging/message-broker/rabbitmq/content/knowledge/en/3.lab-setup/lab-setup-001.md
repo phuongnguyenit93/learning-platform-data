@@ -1,115 +1,115 @@
-# Chọn phiên bản RabbitMQ, Erlang và thư viện client tương thích
+# Choosing Compatible RabbitMQ, Erlang, and Client Versions
 
-**Chương:** Môi trường thực hành  
-**Phạm vi:** Thiết lập bộ phiên bản tương thích để học RabbitMQ với Java và Spring AMQP, làm nền cho các bài về exchange, queue, binding, routing, publisher confirm, consumer acknowledgement, retry, dead-letter, quorum queue, giới hạn tải, bảo mật và vận hành cụm.
+**Chapter:** Lab Environment  
+**Scope:** Establishing a compatible version set for learning RabbitMQ with Java and Spring AMQP, serving as the foundation for lessons on exchanges, queues, bindings, routing, publisher confirms, consumer acknowledgements, retries, dead-lettering, quorum queues, load limiting, security, and cluster operations.
 
-Một lỗi thường gặp khi bắt đầu với RabbitMQ là cài phiên bản broker mới nhất, tự cài Erlang/OTP từ một hướng dẫn cũ, rồi sao chép dependency Java/Spring từ dự án khác. Các thành phần có thể đều khởi động riêng lẻ nhưng không tương thích về runtime, API hoặc giao thức. Cách làm đúng là chọn **một bộ phiên bản có kiểm chứng** và xác nhận bằng một lần gửi–nhận thông điệp thực tế.
+A common mistake when getting started with RabbitMQ is installing the latest broker version, manually installing Erlang/OTP from an old guide, and then copying Java/Spring dependencies from another project. Each component may start individually yet be incompatible at the runtime, API, or protocol level. The right approach is to choose **a verified version set** and confirm it with an actual end-to-end message send-and-receive test.
 
-> **Mốc kiểm tra của bài:** ngày 28/11/2026. Phiên bản và chính sách hỗ trợ thay đổi theo thời gian. Các con số dưới đây là bộ tham chiếu tại mốc này; trước khi cài đặt hoặc nâng cấp trên hệ thống thật, đối chiếu lại tài liệu chính thức được dẫn ở cuối bài.
+> **Lesson verification baseline:** November 28, 2026. Versions and support policies change over time. The figures below serve as a reference set at this baseline; before installing or upgrading on a real system, cross-check the official documentation linked at the end of this lesson.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, người học có thể:
+After completing this lesson, learners will be able to:
 
-- Phân biệt RabbitMQ Server, Erlang/OTP, Java Development Kit (JDK), RabbitMQ Java client và Spring AMQP; biết thành phần nào phải tương thích với thành phần nào.
-- Đọc ma trận RabbitMQ ↔ Erlang/OTP và chọn bản phát hành còn được hỗ trợ.
-- Phân biệt client **AMQP 0.9.1**, client **AMQP 1.0**, client **RabbitMQ Streams**, tránh dùng nhầm thư viện và starter.
-- Chọn phiên bản Java client hoặc Spring Boot/Spring AMQP theo một quy trình có thể lặp lại.
-- Dựng RabbitMQ bằng image Docker có version cố định, kiểm tra phiên bản thực tế, gửi và nhận thông điệp thử.
-- Nhận diện các lỗi do sai phiên bản, sai giao thức, sai topology, quyền truy cập và đường kết nối.
+- Distinguish between RabbitMQ Server, Erlang/OTP, the Java Development Kit (JDK), the RabbitMQ Java client, and Spring AMQP; and identify which components must be compatible with each other.
+- Read the RabbitMQ ↔ Erlang/OTP compatibility matrix and choose a release that is still supported.
+- Distinguish between the **AMQP 0.9.1** client, the **AMQP 1.0** client, and the **RabbitMQ Streams** client, avoiding picking the wrong library or starter.
+- Select Java client or Spring Boot/Spring AMQP versions using a repeatable process.
+- Spin up RabbitMQ using a Docker image with a pinned version, verify the actual versions, and send and receive a test message.
+- Recognize errors caused by mismatched versions, wrong protocols, wrong topology, access permissions, and connection paths.
 
-## 2. Hiểu đúng từng lớp phiên bản
+## 2. Understanding Each Version Layer Correctly
 
 ```mermaid
 flowchart TB
-    subgraph S["Máy chủ / Broker"]
-        R["RabbitMQ Server<br/>ví dụ 4.4.1"]
-        E["Erlang/OTP Runtime<br/>phải nằm trong ma trận RabbitMQ"]
-        R -->|"chạy trên"| E
+    subgraph S["Server / Broker"]
+        R["RabbitMQ Server<br/>e.g. 4.4.1"]
+        E["Erlang/OTP Runtime<br/>must fall within the RabbitMQ matrix"]
+        R -->|"runs on"| E
     end
-    subgraph A["Ứng dụng Java"]
-        B["Spring Boot / Spring AMQP<br/>hoặc Java client trực tiếp"]
-        J["JDK để chạy ứng dụng<br/>ví dụ JDK 21"]
-        B -->|"chạy trên"| J
+    subgraph A["Java Application"]
+        B["Spring Boot / Spring AMQP<br/>or direct Java client"]
+        J["JDK to run the app<br/>e.g. JDK 21"]
+        B -->|"runs on"| J
     end
-    B <-->|"AMQP 0.9.1 hoặc AMQP 1.0<br/>tùy thư viện/protocol"| R
+    B <-->|"AMQP 0.9.1 or AMQP 1.0<br/>depending on library/protocol"| R
 ```
 
-| Thành phần | Công dụng | Quy tắc chọn |
+| Component | Purpose | Selection Rule |
 |---|---|---|
-| **RabbitMQ Server** | Broker quản lý exchange, queue, kết nối, routing và giao thông điệp | Chọn release đang hỗ trợ, phiên bản patch rõ ràng; xem release notes |
-| **Erlang/OTP** | Runtime chạy RabbitMQ Server | Phải thuộc dải Erlang mà **đúng phiên bản RabbitMQ** hỗ trợ |
-| **JDK** | Runtime và compiler cho chương trình Java | Theo yêu cầu của Java client, Spring Boot và các dependency |
-| **RabbitMQ Java client** | Thư viện ứng dụng kết nối broker qua một giao thức | Chọn thư viện phù hợp AMQP 0.9.1/1.0; dùng phiên bản đang hỗ trợ |
-| **Spring AMQP / Spring Rabbit** | Abstraction để gửi/nhận qua Spring | Đi cùng phiên bản Spring Framework và Spring Boot tương thích |
-| **Spring Boot** | Quản lý dependency, cấu hình, lifecycle ứng dụng | Dùng BOM/parent của một release ổn định; chọn đúng starter cho protocol |
-| **Docker image** | Đóng gói RabbitMQ và Erlang chạy trong container | Ưu tiên image version cụ thể; kiểm tra cả bản RabbitMQ và Erlang bên trong |
+| **RabbitMQ Server** | Broker managing exchanges, queues, connections, routing, and message delivery | Choose a supported release with an explicit patch version; review release notes |
+| **Erlang/OTP** | Runtime running RabbitMQ Server | Must belong to the Erlang range supported by **that exact RabbitMQ version** |
+| **JDK** | Runtime and compiler for Java programs | Match the requirements of the Java client, Spring Boot, and dependencies |
+| **RabbitMQ Java client** | Application library connecting to the broker over a protocol | Choose the library matching AMQP 0.9.1/1.0; use a supported version |
+| **Spring AMQP / Spring Rabbit** | Abstraction for sending/receiving via Spring | Pair with compatible Spring Framework and Spring Boot versions |
+| **Spring Boot** | Dependency management, configuration, and application lifecycle | Use the BOM/parent of a stable release; pick the right starter for the protocol |
+| **Docker image** | Packages RabbitMQ and Erlang to run in a container | Prefer a specific versioned image; check both RabbitMQ and Erlang versions inside |
 
-**Hai điều rất dễ nhầm:**
+**Two very common misconceptions:**
 
-1. **Erlang/OTP chạy broker, JDK chạy client Java.** Không cần đặt phiên bản Erlang bằng phiên bản JDK; hai hệ version hoàn toàn khác nhau.
-2. **RabbitMQ Server 4.x không buộc Java client phải có major version 4.x.** Khả năng kết nối phụ thuộc giao thức được hỗ trợ và API/tính năng sử dụng. Ví dụ, RabbitMQ Server 4.4.1 có thể được truy cập bằng Java client AMQP 0.9.1 dòng 5.x.
+1. **Erlang/OTP runs the broker; the JDK runs the Java client.** You do not need to match the Erlang version to the JDK version; the two versioning systems are completely independent.
+2. **RabbitMQ Server 4.x does not require the Java client to have major version 4.x.** Connectivity depends on the supported protocol and the APIs/features used. For example, RabbitMQ Server 4.4.1 can be accessed using the AMQP 0.9.1 Java client 5.x line.
 
-Đọc theo hai chuỗi riêng:
+Read them as two separate chains:
 
 ```text
-Server: RabbitMQ 4.4.1 → Erlang/OTP tương thích (27.x đến 29.x)
+Server: RabbitMQ 4.4.1 → Compatible Erlang/OTP (27.x to 29.x)
 
-Client: Spring Boot 4.2.0 → Spring AMQP do BOM quản lý
-        → RabbitMQ Java client tương ứng → JDK được hỗ trợ
+Client: Spring Boot 4.2.0 → Spring AMQP managed by BOM
+        → Corresponding RabbitMQ Java client → Supported JDK
 ```
 
-Hai chuỗi gặp nhau ở **giao thức kết nối** và những tính năng broker/client cùng hỗ trợ.
+The two chains meet at the **connection protocol** and the features jointly supported by both broker and client.
 
-## 3. Chọn RabbitMQ Server và Erlang/OTP
+## 3. Choosing RabbitMQ Server and Erlang/OTP
 
-### 3.1. Ma trận ví dụ tại ngày 28/11/2026
+### 3.1. Example Matrix as of November 28, 2026
 
-Theo tài liệu [Erlang Version Requirements](https://www.rabbitmq.com/docs/which-erlang) và [RabbitMQ Release Information](https://www.rabbitmq.com/release-information):
+According to the [Erlang Version Requirements](https://www.rabbitmq.com/docs/which-erlang) and [RabbitMQ Release Information](https://www.rabbitmq.com/release-information) documentation:
 
-| RabbitMQ Server | Erlang/OTP tối thiểu | Erlang/OTP tối đa được hỗ trợ | Nhận xét cho phòng lab |
+| RabbitMQ Server | Minimum Erlang/OTP | Maximum Supported Erlang/OTP | Notes for the Lab |
 |---|---|---|---|
-| **4.4.1** | **27.0** | **29.x** | Lựa chọn minh họa ưu tiên cho bài này |
-| **4.3.8** | **27.0** | **29.x** | Phương án hợp lệ khi cần giữ series 4.3 |
-| **4.3.6** | **27.0** | **28.x** | Không tự ghép với Erlang 29 |
-| **4.2.9** | **27.0** | **27.x** | Series cũ; kiểm tra lại tình trạng hỗ trợ trước khi chọn dự án mới |
+| **4.4.1** | **27.0** | **29.x** | Preferred illustrative choice for this lesson |
+| **4.3.8** | **27.0** | **29.x** | Valid option when staying on the 4.3 series |
+| **4.3.6** | **27.0** | **28.x** | Do not pair arbitrarily with Erlang 29 |
+| **4.2.9** | **27.0** | **27.x** | Older series; re-check support status before choosing for new projects |
 
-**Quan trọng:** dải hỗ trợ có thể khác nhau **giữa hai patch trong cùng một series**. Không suy rằng “mọi RabbitMQ 4.x đều chạy được với Erlang mới nhất”. Ví dụ RabbitMQ 4.3.6 chưa hỗ trợ Erlang 29, trong khi 4.3.7 và 4.3.8 đã hỗ trợ theo ma trận ở thời điểm bài viết.
+**Important:** The supported range can differ **between two patches within the same series**. Do not assume that "every RabbitMQ 4.x runs on the latest Erlang." For example, RabbitMQ 4.3.6 did not yet support Erlang 29, whereas 4.3.7 and 4.3.8 added support according to the matrix at the time of writing.
 
-RabbitMQ 4.4.1 được công bố ngày **16/11/2026**. Ở thời điểm bài học, dòng 4.4 nằm trong giai đoạn hỗ trợ cộng đồng. Đối với môi trường triển khai dài hạn, ngoài tính tương thích cần kiểm tra vòng đời hỗ trợ và chính sách cập nhật bảo mật của tổ chức.
+RabbitMQ 4.4.1 was released on **November 16, 2026**. At the time of this lesson, the 4.4 line is in community support. For long-term deployment environments, beyond compatibility you also need to check the support lifecycle and your organization's security update policy.
 
-### 3.2. Tại sao không chọn Erlang tùy ý?
+### 3.2. Why Can't Erlang Be Chosen Arbitrarily?
 
-Erlang/OTP quyết định nhiều thành phần nền của broker: tiến trình đồng thời, kết nối phân tán giữa các node, TLS/crypto và lưu trữ liên quan. Thay đổi ở runtime có thể ảnh hưởng hoạt động của RabbitMQ ngay cả khi API AMQP ở phía ứng dụng không đổi.
+Erlang/OTP governs many foundational parts of the broker: concurrent processes, distributed connections between nodes, TLS/crypto, and related storage. Runtime changes can affect RabbitMQ's behavior even when the AMQP API on the application side stays unchanged.
 
-Cài RabbitMQ 4.4.1 với một Erlang quá cũ có thể khiến node **không khởi động**. Dùng một bản OTP quá mới so với ma trận có thể phát sinh lỗi khó đoán và không nằm trong phạm vi hỗ trợ. Trong cluster, sự không đồng nhất giữa các node còn gây rủi ro khi join và rolling upgrade.
+Installing RabbitMQ 4.4.1 with an Erlang version that is too old can prevent the node from **starting**. Using an OTP version newer than the matrix can cause unpredictable errors and falls outside the supported scope. In a cluster, mismatches across nodes also introduce risks during node joins and rolling upgrades.
 
-**Nguyên tắc:** chọn RabbitMQ trước → mở ma trận tương thích của phiên bản đó → chọn bản patch Erlang mới trong series được hỗ trợ → kiểm tra lại release notes nếu sử dụng TLS, cluster, quorum queue hoặc Khepri.
+**Rule of thumb:** choose RabbitMQ first → open the compatibility matrix for that version → pick the latest Erlang patch within the supported series → re-check the release notes if using TLS, clustering, quorum queues, or Khepri.
 
-### 3.3. Với Docker, cần cài Erlang thủ công không?
+### 3.3. With Docker, Do You Need to Install Erlang Manually?
 
-**Không.** Image RabbitMQ chính thức đã đóng gói Erlang/OTP phù hợp. Trong phòng lab dùng Docker, chỉ cần chọn một image RabbitMQ rõ phiên bản và kiểm tra runtime trong container. Không cài riêng Erlang trên Windows/macOS/Linux host chỉ để phục vụ container này.
+**No.** Official RabbitMQ images already bundle a compatible Erlang/OTP runtime. In a Docker-based lab, simply choose a RabbitMQ image with an explicit version and inspect the runtime inside the container. Do not install Erlang separately on the Windows/macOS/Linux host just for this container.
 
-Với cài đặt **native** bằng package của hệ điều hành, cần kiểm tra chặt hơn: package RabbitMQ, package Erlang, nguồn repository và chính sách nâng cấp của hệ điều hành phải phù hợp. Không kết hợp một bộ package cũ với bản Erlang mới chỉ vì trình quản lý gói cho phép cài.
+For **native** installations via OS packages, stricter checks are required: the RabbitMQ package, Erlang package, repository sources, and OS upgrade policies must align. Never mix an old package set with a new Erlang release merely because the package manager allows installing them.
 
-## 4. Chọn đúng giao thức và thư viện Java
+## 4. Choosing the Right Protocol and Java Library
 
-RabbitMQ hỗ trợ nhiều kiểu giao tiếp. Từ “RabbitMQ client” chưa đủ để xác định dependency.
+RabbitMQ supports multiple communication styles. Saying "RabbitMQ client" alone is not enough to identify the dependency.
 
-| Phạm vi bài thực hành | Giao thức / API | Thư viện chính | Điều cần lưu ý |
+| Lab Scope | Protocol / API | Primary Library | What to Watch Out For |
 |---|---|---|---|
-| Exchange, routing key, queue, binding, `basicPublish`, `basicAck` | **AMQP 0.9.1** | `com.rabbitmq:amqp-client`, dòng 5.x | Phù hợp với phần lớn ví dụ Java client truyền thống |
-| Gửi/nhận qua RabbitTemplate, @RabbitListener với topology AMQP 0.9.1 | **AMQP 0.9.1** | Spring Rabbit (Spring AMQP) | Chọn starter tương ứng với phiên bản Spring Boot |
-| AMQP 1.0, API và settlement theo AMQP 1.0 | **AMQP 1.0** | RabbitMQ AMQP 1.0 Java client hoặc Spring module tương ứng | Khác AMQP 0.9.1; không thay dependency rồi giữ nguyên API cũ |
-| Dữ liệu tuần tự, stream protocol, replay từ offset | **RabbitMQ Stream** | RabbitMQ Stream Java client / Spring Rabbit Stream | Dùng API stream; không giả định cơ chế queue giống AMQP 0.9.1 |
+| Exchanges, routing keys, queues, bindings, `basicPublish`, `basicAck` | **AMQP 0.9.1** | `com.rabbitmq:amqp-client`, 5.x line | Suits most traditional Java client examples |
+| Send/receive via `RabbitTemplate`, `@RabbitListener` with AMQP 0.9.1 topology | **AMQP 0.9.1** | Spring Rabbit (Spring AMQP) | Choose the starter matching your Spring Boot version |
+| AMQP 1.0, AMQP 1.0 APIs and settlement | **AMQP 1.0** | RabbitMQ AMQP 1.0 Java client or corresponding Spring module | Different from AMQP 0.9.1; do not swap the dependency and expect old APIs to work |
+| Sequential data, stream protocol, offset replay | **RabbitMQ Stream** | RabbitMQ Stream Java client / Spring Rabbit Stream | Uses the stream API; do not assume AMQP 0.9.1 queue mechanics |
 
-**Trong lab nhập môn này chọn AMQP 0.9.1** để thống nhất với các bài exchange/queue/binding, publisher confirms và consumer acknowledgements. Khi chuyển sang AMQP 1.0 hoặc Streams ở bài khác, phải chọn lại client/protocol theo mục tiêu bài đó.
+**In this introductory lab we choose AMQP 0.9.1** to stay consistent with the lessons on exchanges/queues/bindings, publisher confirms, and consumer acknowledgements. When moving to AMQP 1.0 or Streams in other lessons, you must re-select the client/protocol according to that lesson's goal.
 
-### 4.1. Java client trực tiếp
+### 4.1. Direct Java Client
 
-Dòng **`com.rabbitmq:amqp-client:5.x`** hỗ trợ JDK 8 trở lên theo trang thư viện chính thức. Tại mốc bài này, trang download chính thức liệt kê **5.36.0**; JDK **21 LTS** là lựa chọn thuận tiện cho lab.
+The **`com.rabbitmq:amqp-client:5.x`** line supports JDK 8 and later according to the official library page. At this lesson's baseline, the official download page lists **5.36.0**; JDK **21 LTS** is a convenient choice for the lab.
 
-Ví dụ dependency Maven cho **dự án Java thuần**:
+Example Maven dependency for a **plain Java project**:
 
 ```xml
 <dependency>
@@ -119,88 +119,88 @@ Ví dụ dependency Maven cho **dự án Java thuần**:
 </dependency>
 ```
 
-Đây là phiên bản minh họa **đã cố định** để dễ tái lập bài thực hành. Khi chuyển sang ứng dụng thực tế, kiểm tra các bản vá và [thời hạn hỗ trợ Java libraries](https://www.rabbitmq.com/client-libraries/java-versions). Không lấy số phiên bản của server (4.4.1) để điền vào chỗ số phiên bản của Java client (5.36.0).
+This is a **pinned** illustrative version so the lab is easy to reproduce. When moving to a real application, check for patches and the [Java libraries support timeline](https://www.rabbitmq.com/client-libraries/java-versions). Do not take the server version number (4.4.1) and put it in place of the Java client version number (5.36.0).
 
-### 4.2. Spring Boot và Spring AMQP
+### 4.2. Spring Boot and Spring AMQP
 
-**Tên starter phụ thuộc phiên bản Spring Boot**, đặc biệt khi cùng tên “AMQP” có thể trỏ đến protocol khác.
+**The starter name depends on the Spring Boot version**, especially when the same word "AMQP" can point to a different protocol.
 
-| Spring Boot | Starter cho RabbitMQ AMQP 0.9.1 | Ghi chú |
+| Spring Boot | Starter for RabbitMQ AMQP 0.9.1 | Notes |
 |---|---|---|
-| **3.5.x** | `org.springframework.boot:spring-boot-starter-amqp` | Dòng 3.5 dùng Spring AMQP 3.2.x do Boot quản lý |
-| **4.0.x / 4.1.x** | `org.springframework.boot:spring-boot-starter-amqp` | Xem tài liệu đúng **minor version** đang sử dụng |
-| **4.2.0** | **`org.springframework.boot:spring-boot-starter-rabbitmq`** | Tên starter dành cho AMQP 0.9.1; `spring-boot-starter-amqp` ở dòng này dành cho **generic AMQP 1.0** |
+| **3.5.x** | `org.springframework.boot:spring-boot-starter-amqp` | The 3.5 line uses Spring AMQP 3.2.x managed by Boot |
+| **4.0.x / 4.1.x** | `org.springframework.boot:spring-boot-starter-amqp` | Check the documentation for the exact **minor version** you are using |
+| **4.2.0** | **`org.springframework.boot:spring-boot-starter-rabbitmq`** | Starter name for AMQP 0.9.1; `spring-boot-starter-amqp` in this line is for **generic AMQP 1.0** |
 
-Spring Boot **4.2.0** được phát hành ngày **19/11/2026**; dependency BOM của nó quản lý **Spring AMQP 4.2.0**. Spring Boot 4.2.0 yêu cầu **Java 17 trở lên**, và JDK 21 là lựa chọn LTS dễ dùng cho lab. Với Spring Boot, nên để parent/BOM quản lý phiên bản `spring-rabbit`, `spring-amqp` và các phụ thuộc bắc cầu; chỉ override khi có lý do cụ thể và đã kiểm tra tương thích.
+Spring Boot **4.2.0** was released on **November 19, 2026**; its dependency BOM manages **Spring AMQP 4.2.0**. Spring Boot 4.2.0 requires **Java 17 or later**, and JDK 21 is an easy-to-use LTS choice for the lab. With Spring Boot, let the parent/BOM manage the versions of `spring-rabbit`, `spring-amqp`, and transitive dependencies; only override them when there is a specific reason and compatibility has been verified.
 
-Không copy nguyên dependency từ tutorial Spring Boot 3.x sang 4.2.0 mà bỏ qua đổi tên starter. Cũng không thêm đồng thời các starter AMQP 0.9.1 và AMQP 1.0 nếu bài chỉ sử dụng `RabbitTemplate` và `@RabbitListener`.
+Do not blindly copy dependencies from a Spring Boot 3.x tutorial into 4.2.0 and miss the starter rename. Also, do not add both the AMQP 0.9.1 and AMQP 1.0 starters at the same time if the lesson only uses `RabbitTemplate` and `@RabbitListener`.
 
-> Xem phần **AMQP** trong [Spring Boot reference](https://docs.spring.io/spring-boot/reference/messaging/amqp.html) cho release hiện tại, hoặc trang reference theo phiên bản (ví dụ [Spring Boot 4.0](https://docs.spring.io/spring-boot/4.0/reference/messaging/amqp.html)) khi dùng bản cũ.
+> See the **AMQP** section in the [Spring Boot reference](https://docs.spring.io/spring-boot/reference/messaging/amqp.html) for the current release, or the version-specific reference page (for example, [Spring Boot 4.0](https://docs.spring.io/spring-boot/4.0/reference/messaging/amqp.html)) when using an older release.
 
-## 5. Hai bộ phiên bản đề xuất cho quá trình học
+## 5. Two Recommended Version Sets for Learning
 
-### Phương án A — Java thuần, tập trung RabbitMQ protocol
+### Option A — Plain Java, Focused on the RabbitMQ Protocol
 
-| Thành phần | Bản chọn |
+| Component | Selected Version |
 |---|---|
 | RabbitMQ Server | **4.4.1** |
-| Hình thức chạy broker | Image `rabbitmq:4.4.1-management` |
-| Erlang/OTP | Runtime có sẵn trong image, kiểm tra sau khởi động; phải phù hợp dải 27–29 |
+| Broker run mode | Image `rabbitmq:4.4.1-management` |
+| Erlang/OTP | Bundled runtime in the image, checked after startup; must fall within the 27–29 range |
 | JDK | **21 LTS** |
 | Java client | **`com.rabbitmq:amqp-client:5.36.0`** |
-| Giao thức | **AMQP 0.9.1** |
+| Protocol | **AMQP 0.9.1** |
 
-Phù hợp khi muốn thấy rõ `ConnectionFactory`, `Connection`, `Channel`, exchange, routing, confirm và acknowledgement của Java client.
+Suitable when you want to clearly observe `ConnectionFactory`, `Connection`, `Channel`, exchanges, routing, confirms, and acknowledgements in the Java client.
 
-### Phương án B — Spring Boot, tập trung tích hợp ứng dụng
+### Option B — Spring Boot, Focused on Application Integration
 
-| Thành phần | Bản chọn |
+| Component | Selected Version |
 |---|---|
 | RabbitMQ Server / Image | **4.4.1 / `rabbitmq:4.4.1-management`** |
-| Erlang/OTP | Runtime kèm image |
+| Erlang/OTP | Runtime bundled with the image |
 | JDK | **21 LTS** |
 | Spring Boot | **4.2.0** |
-| Spring AMQP | **4.2.0** do Spring Boot BOM quản lý |
+| Spring AMQP | **4.2.0** managed by the Spring Boot BOM |
 | Starter | **`spring-boot-starter-rabbitmq`** |
-| Giao thức | **AMQP 0.9.1** |
+| Protocol | **AMQP 0.9.1** |
 
-Phù hợp khi cần học `RabbitTemplate`, `@RabbitListener`, khai báo topology bằng bean và cấu hình kết nối qua `application.yml`.
+Suitable when you need to learn `RabbitTemplate`, `@RabbitListener`, declaring topology via beans, and configuring connections through `application.yml`.
 
-**Nếu dự án đang dùng Spring Boot 3.5.x:** giữ đúng parent/BOM 3.5.x và `spring-boot-starter-amqp`, rồi kiểm tra dependency tree. Không bắt buộc nâng cấp Spring Boot chỉ vì server RabbitMQ mới hơn, miễn tổ hợp phiên bản/protocol/tính năng đã được xác minh.
+**If your project is using Spring Boot 3.5.x:** keep the 3.5.x parent/BOM and `spring-boot-starter-amqp`, then inspect the dependency tree. You are not required to upgrade Spring Boot solely because the RabbitMQ server is newer, provided the version/protocol/feature combination has been verified.
 
-## 6. Quy trình chọn phiên bản cho bất kỳ dự án nào
+## 6. Version Selection Process for Any Project
 
-Thực hiện lần lượt từ yêu cầu nghiệp vụ đến môi trường thực tế:
+Work step by step from business requirements to the actual runtime environment:
 
-1. **Xác định bài học cần giao thức nào.** Các bài exchange, queue, routing key, confirm, `basicAck` trong module này sử dụng AMQP 0.9.1; không chọn nhầm AMQP 1.0/Stream client.
-2. **Xác định kỳ vọng vận hành.** Lab cá nhân một node có yêu cầu khác production có quorum queue, TLS, monitoring, rolling upgrade và SLA.
-3. **Chọn series RabbitMQ còn được hỗ trợ.** Kiểm tra trang release information và chọn bản patch rõ ràng (ví dụ `4.4.1`), đọc release notes để biết thay đổi hoặc tính năng đã bỏ.
-4. **Tra Erlang/OTP theo đúng patch RabbitMQ.** Đừng suy ma trận chỉ từ số major. Nếu dùng Docker official image, ghi lại phiên bản Erlang kèm theo.
-5. **Chọn phiên bản Java/Spring.** Đối chiếu JDK, Spring Framework, Spring Boot, Spring AMQP và Java client. Ưu tiên BOM thay vì ghép thủ công các JAR.
-6. **Kiểm tra tính năng đang dùng.** Một kết nối AMQP thành công không chứng minh mọi plugin, queue type, quorum feature, delayed delivery hay chính sách stream đều có mặt. Đọc tài liệu tính năng của đúng bản broker.
-7. **Khóa và ghi nhận bộ phiên bản.** Lưu trong `pom.xml`/`build.gradle`, Docker Compose và tài liệu lab. Với CI/prod, có thể khóa image bằng digest để tránh image tag được rebuild.
-8. **Chạy một phép thử kết nối và gửi/nhận.** Xem logs khi khởi động, khai báo queue, publish, consume, ack; sau đó mới triển khai logic của bài học.
+1. **Identify which protocol the lesson requires.** Lessons on exchanges, queues, routing keys, confirms, and `basicAck` in this module use AMQP 0.9.1; do not mistakenly pick an AMQP 1.0/Stream client.
+2. **Determine operational expectations.** A single-node personal lab has different requirements from production with quorum queues, TLS, monitoring, rolling upgrades, and SLAs.
+3. **Choose a RabbitMQ series that is still supported.** Check the release information page and pick an explicit patch release (e.g., `4.4.1`), reading the release notes for changes or removed features.
+4. **Look up Erlang/OTP for that exact RabbitMQ patch.** Do not infer the matrix solely from the major version number. If using an official Docker image, record the bundled Erlang version.
+5. **Choose Java/Spring versions.** Cross-check JDK, Spring Framework, Spring Boot, Spring AMQP, and the Java client. Prefer a BOM instead of manually assembling JARs.
+6. **Verify the features you actually use.** A successful AMQP connection does not prove that every plugin, queue type, quorum feature, delayed delivery option, or stream policy is available. Read the feature docs for that exact broker version.
+7. **Lock and document the version set.** Store it in `pom.xml`/`build.gradle`, Docker Compose, and lab notes. For CI/prod, consider pinning images by digest to prevent an image tag from being rebuilt underneath you.
+8. **Run a connection and send/receive test.** Inspect startup logs, declare a queue, publish, consume, and ack; only then implement the lesson's logic.
 
-Mẫu ghi nhận trong tài liệu nhóm:
+Template for team documentation:
 
 ```text
-Lab version set (xác minh ngày 2026-11-28)
+Lab version set (verified 2026-11-28)
 RabbitMQ: 4.4.1
 Container image: rabbitmq:4.4.1-management
-Erlang/OTP: <giá trị thực tế từ rabbitmq-diagnostics>
+Erlang/OTP: <actual value from rabbitmq-diagnostics>
 Java: 21 LTS
 Protocol: AMQP 0.9.1
 Direct client: com.rabbitmq:amqp-client:5.36.0
 Spring option: Spring Boot 4.2.0 / Spring AMQP 4.2.0
 Spring Boot starter: spring-boot-starter-rabbitmq
-OS/Docker: <giá trị do người học ghi lại>
+OS/Docker: <value recorded by the learner>
 ```
 
-Giá trị Erlang/OTP thực tế phải lấy từ container đang chạy; không điền đại một phiên bản trong dải được hỗ trợ.
+The actual Erlang/OTP value must be retrieved from the running container; do not fill in an arbitrary version from the supported range.
 
-## 7. Tạo môi trường RabbitMQ nhất quán bằng Docker Compose
+## 7. Creating a Consistent RabbitMQ Environment with Docker Compose
 
-Với Windows, macOS hoặc Linux, có thể dùng Docker Desktop/Docker Engine và plugin Docker Compose để giữ cùng cấu hình. Nội dung dưới đây có thể lưu thành `compose.yml` trong **thư mục lab riêng của người học**:
+Across Windows, macOS, or Linux, you can use Docker Desktop/Docker Engine and the Docker Compose plugin to keep the exact same configuration. Save the following content as `compose.yml` in **your own lab directory**:
 
 ```yaml
 services:
@@ -221,15 +221,15 @@ volumes:
   rabbitmq-lab-data:
 ```
 
-**Giải thích cấu hình:**
+**Configuration breakdown:**
 
-- `rabbitmq:4.4.1-management` là image có số phiên bản cụ thể và management plugin được bật. Image chính thức chứa Erlang/OTP tương ứng.
-- Cổng `5672` dùng cho AMQP; `15672` dùng cho giao diện quản trị HTTP. Đây là hai mục đích khác nhau.
-- Ánh xạ `127.0.0.1` chỉ mở cổng trên loopback của máy học, giảm nguy cơ người khác trong mạng truy cập lab.
-- `labuser/labpass` là tài khoản **chỉ để thử trên máy cá nhân**; production phải dùng secret phù hợp, TLS và quyền tối thiểu.
-- Named volume giữ dữ liệu broker qua lần tạo lại container (trong giới hạn của môi trường lưu trữ); cần hiểu rằng **đổi biến môi trường user/password sau khi volume đã có dữ liệu thường không thay đổi tài khoản đã được khởi tạo**.
+- `rabbitmq:4.4.1-management` is an image with a specific version tag and the management plugin enabled. The official image bundles the matching Erlang/OTP runtime.
+- Port `5672` is used for AMQP; `15672` is used for the HTTP management UI. These serve two different purposes.
+- Binding to `127.0.0.1` exposes the ports only on the local machine's loopback interface, reducing the risk of others on the network accessing your lab.
+- `labuser/labpass` is an account **solely for local machine testing**; production must use proper secrets, TLS, and least-privilege permissions.
+- The named volume preserves broker data across container recreations (within the limits of the storage environment); keep in mind that **changing user/password environment variables after the volume already has data usually does not modify the already-initialized account**.
 
-Khởi chạy:
+Start it up:
 
 ```shell
 docker compose config
@@ -237,9 +237,9 @@ docker compose up -d
 docker compose ps
 ```
 
-Mở `http://localhost:15672`, đăng nhập `labuser` / `labpass`. Management UI chứng minh HTTP management đã hoạt động, **chưa chứng minh client AMQP kết nối thành công**.
+Open `http://localhost:15672` and sign in with `labuser` / `labpass`. The Management UI proves HTTP management is working, **not yet that an AMQP client can connect successfully**.
 
-Các lệnh kiểm tra broker (chạy trên máy host):
+Broker inspection commands (run on the host machine):
 
 ```shell
 docker exec rabbitmq-lab rabbitmq-diagnostics -q ping
@@ -248,27 +248,27 @@ docker exec rabbitmq-lab rabbitmq-diagnostics -q erlang_version
 docker exec rabbitmq-lab rabbitmq-diagnostics listeners
 ```
 
-Kỳ vọng lệnh `server_version` trả về `4.4.1`. `erlang_version` trả về **phiên bản thực tế** của Erlang/OTP trong image; đối chiếu với dải hỗ trợ. `listeners` giúp xác minh cổng đang lắng nghe. Không cần tự cài Erlang trên host để chạy các lệnh này.
+Expect `server_version` to return `4.4.1`. `erlang_version` returns the **actual version** of Erlang/OTP inside the image; cross-check it against the supported range. `listeners` helps verify which ports are listening. You do not need to install Erlang manually on the host to run these commands.
 
-**Nếu Java ứng dụng chạy ở máy host:** đặt host RabbitMQ là `localhost`, cổng `5672`. **Nếu Java ứng dụng cũng chạy trong cùng mạng Docker Compose:** kết nối tới tên service `rabbitmq` và cổng nội bộ `5672`. `localhost` trong một container ứng dụng không trỏ tới container RabbitMQ.
+**If the Java application runs on the host machine:** set the RabbitMQ host to `localhost` and port `5672`. **If the Java application also runs on the same Docker Compose network:** connect to the service name `rabbitmq` and internal port `5672`. Inside an application container, `localhost` does not point to the RabbitMQ container.
 
-Khi kết thúc lab:
+When finishing the lab:
 
 ```shell
 docker compose down
 ```
 
-Lệnh trên dừng/xóa container và network nhưng **giữ named volume**. Chỉ dùng `docker compose down -v` khi chủ động muốn xóa dữ liệu lab; thao tác đó xóa cả volume của Compose project và không phù hợp nếu đang lưu thông điệp cần giữ.
+This command stops/removes the container and network while **preserving the named volume**. Only use `docker compose down -v` when you intentionally want to wipe lab data; that deletes the Compose project's volume and is inappropriate if you are keeping messages you need.
 
-## 8. Kiểm tra phiên bản và đường truyền bằng Java client
+## 8. Verifying Versions and Connectivity with the Java Client
 
-Sau khi có RabbitMQ chạy, mục tiêu phép thử là xác nhận đủ chuỗi: **JDK → Java client → AMQP port → broker → queue → consumer**.
+Once RabbitMQ is running, the goal of this test is to verify the full chain: **JDK → Java client → AMQP port → broker → queue → consumer**.
 
-### 8.1. Dependency của dự án Java thuần
+### 8.1. Plain Java Project Dependency
 
-Thêm `com.rabbitmq:amqp-client:5.36.0` vào Maven/Gradle theo quy ước dự án. Với Maven, nên đặt `maven.compiler.release` phù hợp JDK được chọn, chẳng hạn `21`, và đảm bảo Maven Compiler Plugin đủ mới để hỗ trợ cấu hình release.
+Add `com.rabbitmq:amqp-client:5.36.0` to Maven/Gradle following your project conventions. With Maven, set `maven.compiler.release` to match your chosen JDK, such as `21`, and ensure the Maven Compiler Plugin is recent enough to support the release configuration.
 
-Trong IDE/terminal, xác nhận:
+In your IDE/terminal, verify:
 
 ```shell
 java -version
@@ -276,11 +276,11 @@ mvn -version
 mvn dependency:tree
 ```
 
-`java -version` là runtime dùng để chạy chương trình. `mvn -version` thể hiện Java mà Maven đang sử dụng; hai giá trị có thể khác nếu `JAVA_HOME` hoặc cấu hình IDE không trùng nhau. `dependency:tree` giúp phát hiện một Java client JAR cũ được kéo theo từ dependency khác.
+`java -version` is the runtime used to execute the program. `mvn -version` shows the Java version Maven is using; the two can differ if `JAVA_HOME` or IDE settings do not match. `dependency:tree` helps catch an older Java client JAR pulled in transitively by another dependency.
 
-### 8.2. Bài kiểm tra gửi–nhận tối thiểu
+### 8.2. Minimal Send–Receive Smoke Test
 
-Đây là chương trình Java độc lập sử dụng **AMQP 0.9.1**. Người học có thể chạy trong một dự án Maven đã khai báo dependency bên trên.
+This is a standalone Java program using **AMQP 0.9.1**. You can run it in a Maven project where the dependency above is declared.
 
 ```java
 import com.rabbitmq.client.Channel;
@@ -305,17 +305,17 @@ public class RabbitVersionSmokeTest {
         try (Connection connection = factory.newConnection();
              Channel channel = connection.createChannel()) {
 
-            // Dùng queue durable để chạy lại lab không cần tạo topology mới.
+            // Use a durable queue so re-running the lab does not require creating new topology.
             channel.queueDeclare(QUEUE, true, false, false, null);
 
             byte[] body = "hello RabbitMQ 4.4.1"
                     .getBytes(StandardCharsets.UTF_8);
 
-            // Kiểm tra broker xác nhận publish; chưa phải xác nhận consumer.
+            // Verify broker confirmation of the publish; not consumer acknowledgement.
             channel.confirmSelect();
             channel.basicPublish(
                     "",                    // default exchange
-                    QUEUE,                 // routing key = tên queue
+                    QUEUE,                 // routing key = queue name
                     MessageProperties.PERSISTENT_TEXT_PLAIN,
                     body
             );
@@ -323,7 +323,7 @@ public class RabbitVersionSmokeTest {
 
             GetResponse delivery = channel.basicGet(QUEUE, false);
             if (delivery == null) {
-                throw new IllegalStateException("Không nhận được thông điệp");
+                throw new IllegalStateException("No message received");
             }
 
             String text = new String(
@@ -336,25 +336,25 @@ public class RabbitVersionSmokeTest {
 }
 ```
 
-**Kết quả mong đợi:**
+**Expected output:**
 
 ```text
 Received: hello RabbitMQ 4.4.1
 ```
 
-Giải thích ba điểm cần quan sát:
+Three key points to observe:
 
-1. `queueDeclare` thành công chứng tỏ client nói chuyện được với broker và user có quyền khai báo queue. Không nên dùng lại tên queue với thuộc tính khác, vì broker có thể trả `PRECONDITION_FAILED`.
-2. `waitForConfirmsOrDie(5000)` kiểm tra publisher confirm, nhưng **không có nghĩa consumer đã xử lý**. Mục tiêu bài này chỉ là kiểm tra khả năng giao tiếp cơ bản và đúng API client.
-3. `basicGet(..., false)` nhận một thông điệp mà chưa tự động ack; sau khi đọc, `basicAck` xác nhận delivery đó. Đây là bài thử một tiến trình, không phải thiết kế consumer production.
+1. A successful `queueDeclare` proves the client can talk to the broker and the user has permission to declare queues. Do not reuse the same queue name with different properties, because the broker can return `PRECONDITION_FAILED`.
+2. `waitForConfirmsOrDie(5000)` checks publisher confirms, which **does not mean a consumer has processed the message**. The goal here is strictly to verify basic communication and the right client API.
+3. `basicGet(..., false)` retrieves one message without auto-ack; after reading it, `basicAck` confirms that delivery. This is a single-process smoke test, not a production consumer design.
 
-Trong trường hợp chạy lab nhiều lần với dữ liệu tồn cũ, queue có thể chứa thông điệp từ lần trước. Có thể dùng tên queue thử khác hoặc chủ động dọn dữ liệu lab theo đúng phạm vi, không suy rằng mọi message nhận được là từ phiên chạy hiện tại. Để bảo đảm so khớp, có thể gắn mã nhận dạng run ID vào payload.
+When re-running the lab multiple times with leftover data, the queue may contain messages from a previous run. You can use a different test queue name or deliberately clean up lab data within scope—never assume every received message comes from the current run. To guarantee matching, you can include a run ID in the payload.
 
-## 9. Kiểm tra Spring Boot và Spring AMQP
+## 9. Verifying Spring Boot and Spring AMQP
 
-### 9.1. Maven cho Spring Boot 4.2.0 (AMQP 0.9.1)
+### 9.1. Maven for Spring Boot 4.2.0 (AMQP 0.9.1)
 
-Ví dụ phần cấu hình chính của `pom.xml`:
+Example core section of `pom.xml`:
 
 ```xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -387,11 +387,11 @@ Ví dụ phần cấu hình chính của `pom.xml`:
 </project>
 ```
 
-Không khai báo thêm phiên bản cho `spring-rabbit` hay `amqp-client` trong dự án mẫu: BOM của Boot sẽ chọn bộ dependency tương ứng. Nếu ứng dụng còn dùng Spring Web/JPA/Security thì thêm các starter cần thiết theo chức năng; không bắt buộc cho phép thử RabbitMQ.
+Do not declare explicit versions for `spring-rabbit` or `amqp-client` in the sample project: Boot's BOM selects the matching dependency set. If the application also uses Spring Web/JPA/Security, add the needed starters for those features; they are not required for the RabbitMQ test.
 
-**Với Spring Boot 3.5.x**, vẫn dùng `spring-boot-starter-amqp` cùng parent 3.5.x. Khi chuyển lên 4.2.0, phải kiểm tra hướng dẫn migration và tên starter mới. Sự đổi tên này rất dễ bị nhầm khi tìm tutorial cũ.
+**With Spring Boot 3.5.x**, continue using `spring-boot-starter-amqp` alongside parent 3.5.x. When upgrading to 4.2.0, check the migration guide and the new starter name. This rename is very easy to miss when looking at older tutorials.
 
-### 9.2. Cấu hình kết nối
+### 9.2. Connection Configuration
 
 ```yaml
 spring:
@@ -403,13 +403,13 @@ spring:
     virtual-host: /
 ```
 
-Đây là cấu hình mẫu cho **lab nội bộ**. Trong ứng dụng thực tế, password nên lấy từ secret hoặc environment variables; không commit secret thật vào repository. Nếu ứng dụng chạy trong Docker Compose cùng broker, đổi `host` thành `rabbitmq`.
+This is a sample configuration for a **local lab**. In real applications, passwords should come from secrets or environment variables; never commit real secrets to the repository. If the application runs in Docker Compose alongside the broker, change `host` to `rabbitmq`.
 
-Khi dùng AMQP 0.9.1 trên Spring Boot 4.2, tiền tố cấu hình vẫn là `spring.rabbitmq.*`. Các module AMQP 1.0 mới trong cùng phiên bản Boot có tiền tố và starter khác; không sao chép lẫn.
+When using AMQP 0.9.1 on Spring Boot 4.2, the configuration prefix remains `spring.rabbitmq.*`. The new AMQP 1.0 modules in the same Boot version use a different prefix and starter; do not mix them up when copying.
 
-### 9.3. Smoke test bằng RabbitTemplate và @RabbitListener
+### 9.3. Smoke Test with RabbitTemplate and @RabbitListener
 
-Trong ứng dụng Spring Boot, định nghĩa một queue và một listener:
+In your Spring Boot application, define a queue and a listener:
 
 ```java
 import org.springframework.amqp.core.Queue;
@@ -436,7 +436,7 @@ class LabReceiver {
 }
 ```
 
-Gửi thử qua `RabbitTemplate` sau khi ứng dụng khởi động:
+Send a test message via `RabbitTemplate` after the application starts:
 
 ```java
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
@@ -454,31 +454,31 @@ class LabSenderConfig {
 }
 ```
 
-Đặt các lớp trên trong package được `@SpringBootApplication` quét, chạy ứng dụng với một broker đang hoạt động. Cấu hình chuẩn tự động khai báo queue từ `Queue` bean thông qua `RabbitAdmin` khi có kết nối phù hợp. Listener sẽ in:
+Place these classes in a package scanned by `@SpringBootApplication` and run the application with a running broker. Standard configuration automatically declares the queue from the `Queue` bean via `RabbitAdmin` when a suitable connection is available. The listener will print:
 
 ```text
 Spring received: hello from Spring AMQP
 ```
 
-Đây chỉ là **smoke test tương thích**. Trong production còn cần chính sách xác nhận, retry, consumer idempotency, xử lý message lỗi và giới hạn đồng thời. Nếu queue chưa khai báo kịp hoặc ứng dụng không có quyền quản lý topology, cần kiểm tra log `RabbitAdmin` và connection thay vì vội kết luận phiên bản Spring không tương thích.
+This is only a **compatibility smoke test**. Production also requires confirmation policies, retries, consumer idempotency, failed-message handling, and concurrency limits. If the queue is not declared in time or the app lacks permission to manage topology, check `RabbitAdmin` and connection logs rather than jumping to the conclusion that the Spring version is incompatible.
 
-## 10. Cách phát hiện và xử lý lỗi tương thích
+## 10. Detecting and Resolving Compatibility Issues
 
-| Triệu chứng | Kiểm tra trước tiên | Hướng khắc phục |
+| Symptom | What to Check First | How to Fix |
 |---|---|---|
-| RabbitMQ node không khởi động | `docker logs rabbitmq-lab`, kết quả `erlang_version`, ma trận chính thức | Dùng image chính thức hoặc thay Erlang sang series được RabbitMQ hỗ trợ |
-| `Connection refused` đến `localhost:5672` | Container đang chạy? Port mapping? `listeners`? Ứng dụng chạy trên host hay container? | Đúng hostname/cổng; với container ứng dụng dùng DNS service `rabbitmq` |
-| Vào được Management UI nhưng client không kết nối được | Port 15672 khác 5672; kiểm tra user, vhost, firewall | Kết nối bằng AMQP tới 5672; kiểm tra credentials/vhost |
-| `ACCESS_REFUSED` hoặc `NOT_ALLOWED` | Tài khoản, quyền configure/write/read và vhost | Cấp quyền phù hợp cho user của lab; không mở quyền quá rộng trong production |
-| `PRECONDITION_FAILED` khi declare queue | Queue cũ có durable, exclusive hoặc arguments khác không? | Đồng bộ topology; ở lab có thể dùng tên queue mới thay vì thay cấu hình queue đang tồn tại |
-| `ClassNotFoundException` / `NoSuchMethodError` | `mvn dependency:tree`; phiên bản JAR của Spring/client | Dùng BOM và bỏ override xung đột; loại dependency cũ bị kéo theo |
-| Không có `RabbitTemplate` bean | Có đúng starter AMQP 0.9.1 cho phiên bản Boot không? | Boot 4.2 dùng `spring-boot-starter-rabbitmq`; kiểm tra module auto-configuration |
-| Code dùng `com.rabbitmq.client.Channel` nhưng dependency lại là AMQP 1.0 | Nhóm artifact và protocol | Chọn `com.rabbitmq:amqp-client`/Spring Rabbit AMQP 0.9.1 |
-| Publish xong không thấy message trong queue | Exchange, routing key, binding, quyền, mandatory returns | Kiểm tra routing; confirm broker nhận publish không khẳng định message được định tuyến |
-| Listener xử lý nhiều lần | Consumer ack, connection reset, requeue/redelivery | Thiết kế idempotency; không quy mọi lần redelivery cho lỗi phiên bản |
-| Đổi password trong `compose.yml` nhưng đăng nhập vẫn sai | Volume đã tồn tại và user được tạo trước đó | Đổi password bằng công cụ quản trị phù hợp hoặc tạo môi trường lab mới có chủ ý |
+| RabbitMQ node fails to start | `docker logs rabbitmq-lab`, `erlang_version` output, official matrix | Use an official image or change Erlang to a series supported by RabbitMQ |
+| `Connection refused` to `localhost:5672` | Is the container running? Port mapping? `listeners`? App running on host or in container? | Use the right hostname/port; from an app container use the `rabbitmq` service DNS name |
+| Can access Management UI, but client cannot connect | Port 15672 differs from 5672; check user, vhost, firewall | Connect via AMQP to 5672; verify credentials/vhost |
+| `ACCESS_REFUSED` or `NOT_ALLOWED` | Account, configure/write/read permissions, and vhost | Grant appropriate permissions to the lab user; avoid overly broad permissions in production |
+| `PRECONDITION_FAILED` when declaring queue | Does an existing queue have different durable, exclusive, or arguments settings? | Align topology; in a lab you can use a new queue name instead of changing an existing queue's config |
+| `ClassNotFoundException` / `NoSuchMethodError` | `mvn dependency:tree`; Spring/client JAR versions | Use the BOM and remove conflicting overrides; exclude old transitive dependencies |
+| Missing `RabbitTemplate` bean | Do you have the right AMQP 0.9.1 starter for your Boot version? | Boot 4.2 uses `spring-boot-starter-rabbitmq`; check auto-configuration modules |
+| Code uses `com.rabbitmq.client.Channel`, but dependency is AMQP 1.0 | Artifact group and protocol | Pick `com.rabbitmq:amqp-client`/Spring Rabbit AMQP 0.9.1 |
+| Published successfully, but message not visible in queue | Exchange, routing key, binding, permissions, mandatory returns | Check routing; broker confirm on publish does not guarantee the message was routed |
+| Listener processes message multiple times | Consumer ack, connection reset, requeue/redelivery | Design for idempotency; do not blame every redelivery on a version bug |
+| Changed password in `compose.yml`, but login still fails | Volume already existed and user was created previously | Change the password via an admin tool or intentionally create a fresh lab environment |
 
-Có thể kiểm tra các chi tiết nền bằng:
+You can inspect underlying details with:
 
 ```shell
 docker logs rabbitmq-lab
@@ -488,112 +488,112 @@ docker exec rabbitmq-lab rabbitmq-diagnostics listeners
 docker exec rabbitmq-lab rabbitmqctl list_users
 ```
 
-Không đưa log chứa thông tin đăng nhập, token hay dữ liệu nhạy cảm vào báo cáo công khai.
+Do not include logs containing credentials, tokens, or sensitive data in public reports.
 
-### 10.1. Có cần client và broker cùng phiên bản không?
+### 10.1. Do Client and Broker Need the Same Version?
 
-Không. Giao thức AMQP xác định khuôn dạng và hành vi truyền thông giữa client và broker; version của hai chương trình không có một bộ số chung. Tuy nhiên, **có thể kết nối thành công mà vẫn không dùng được một tính năng mới**, do feature đó yêu cầu phiên bản broker, plugin, queue type hoặc client API cụ thể.
+No. The AMQP protocol defines the wire format and communication behavior between client and broker; the two programs do not share a single version numbering scheme. However, **you may connect successfully yet still be unable to use a new feature** because that feature requires a specific broker version, plugin, queue type, or client API.
 
-Quy trình kiểm tra phù hợp là:
+A sound verification workflow is:
 
-1. Đối chiếu tài liệu hỗ trợ của cả server và client.
-2. Khởi tạo connection thành công.
-3. Kiểm tra **thực sự** tính năng mà dự án dùng, ví dụ publisher confirm, mandatory return, consumer ack, DLX, quorum queue.
-4. Kiểm tra tình huống broker restart, mất mạng, retry/redelivery và lỗi nghiệp vụ trước khi đưa lên production.
+1. Cross-check the support docs for both server and client.
+2. Establish a connection successfully.
+3. **Actually test** the features your project relies on, such as publisher confirms, mandatory returns, consumer acks, DLX, or quorum queues.
+4. Test broker restarts, network drops, retry/redelivery, and business errors before going to production.
 
-## 11. Lựa chọn phiên bản cho quorum queue, tải lớn và cluster
+## 11. Choosing Versions for Quorum Queues, High Load, and Clusters
 
-**Một-node lab** giúp thực hành queue API, cấu hình và các thao tác cơ bản; nó **không chứng minh khả năng chịu lỗi đa node** của quorum queue. Nếu mục tiêu là kiểm thử quorum queue chịu lỗi một node, phải có cluster đa node phù hợp, cấu hình replication và bài kiểm thử thật.
+A **single-node lab** lets you practice queue APIs, configuration, and basic operations; it **does not prove multi-node fault tolerance** of quorum queues. If the goal is to test a quorum queue surviving a single-node failure, you must have an appropriate multi-node cluster, replication configuration, and real fault tests.
 
-Khi đi xa hơn môi trường lab:
+When going beyond the lab environment:
 
-- **Quorum queue:** kiểm tra tính năng và giới hạn ở đúng phiên bản RabbitMQ; chi phí đĩa, replication, cơ chế leader và số node khác classic queue.
-- **Publisher confirms và acknowledgements:** broker/client đều phải hỗ trợ cơ chế đang dùng; xác nhận publish và xác nhận xử lý delivery là hai thời điểm khác nhau.
-- **Retry, TTL và dead-letter:** kiểm tra semantics của loại queue, routing, policy và cách đếm retry; tránh tạo vòng lặp requeue vô hạn.
-- **Flow control và capacity:** phiên bản mới không loại bỏ giới hạn tài nguyên; phải tính queue depth, ingress/egress, prefetch, bộ nhớ, đĩa và độ trễ.
-- **Bảo mật:** chọn phiên bản không còn lỗ hổng đã biết chưa vá, cấu hình TLS, quyền user/vhost và hạn chế management endpoint.
-- **Cluster:** cố gắng giữ các node trên cùng phiên bản Erlang major, sử dụng đúng đường nâng cấp RabbitMQ và bật các feature flags cần thiết trước rolling upgrade theo hướng dẫn. Không thực hiện rolling upgrade chéo phiên bản một cách tùy ý.
+- **Quorum queues:** check features and limitations for your exact RabbitMQ version; disk cost, replication, leader election, and node count requirements differ from classic queues.
+- **Publisher confirms and acknowledgements:** both broker and client must support the mechanism in use; publish confirmation and delivery processing acknowledgement happen at two different points in time.
+- **Retry, TTL, and dead-lettering:** check queue-type semantics, routing, policies, and retry counting; avoid infinite requeue loops.
+- **Flow control and capacity:** newer versions do not eliminate resource limits; you must account for queue depth, ingress/egress, prefetch, memory, disk, and latency.
+- **Security:** pick a version free of known unpatched vulnerabilities, and configure TLS, user/vhost permissions, and management endpoint restrictions.
+- **Clusters:** keep nodes on the same Erlang major version where possible, follow the supported RabbitMQ upgrade path, and enable required feature flags before rolling upgrades as documented. Do not perform arbitrary cross-version rolling upgrades.
 
-Ví dụ tại mốc bài này, khi nâng cấp RabbitMQ từ một số series cũ lên 4.4, tài liệu RabbitMQ yêu cầu **đi qua series trung gian phù hợp** thay vì nhảy trực tiếp; cần đọc [RabbitMQ Upgrade Guide](https://www.rabbitmq.com/docs/upgrade) theo đúng phiên bản nguồn và đích. Việc một client Java kết nối được tới 4.4 không nói lên rằng một cluster cũ có thể rolling upgrade trực tiếp lên 4.4.
+For example, at this lesson's baseline, when upgrading RabbitMQ from certain older series to 4.4, RabbitMQ documentation requires **stepping through an appropriate intermediate series** rather than jumping directly; consult the [RabbitMQ Upgrade Guide](https://www.rabbitmq.com/docs/upgrade) for your exact source and target versions. The fact that a Java client can connect to 4.4 does not mean an old cluster can rolling-upgrade directly to 4.4.
 
-## 12. Bài thực hành: tự chứng minh bộ phiên bản
+## 12. Hands-On Exercise: Proving Your Version Set
 
-**Bối cảnh:** nhóm học viên cần một môi trường dùng được cho cả ví dụ Java thuần và Spring AMQP, đồng thời đủ ổn định để tiếp tục làm bài queue, exchange và ack.
+**Context:** a team of learners needs an environment that works for both plain Java examples and Spring AMQP while remaining stable enough for upcoming lessons on queues, exchanges, and acks.
 
-### Nhiệm vụ A — Chốt bộ phiên bản
+### Task A — Lock In the Version Set
 
-Điền vào bảng sau:
+Fill in the following table:
 
-| Thành phần | Giá trị thực tế | Nguồn xác minh |
+| Component | Actual Value | Verification Source |
 |---|---|---|
 | RabbitMQ Server | ... | `rabbitmq-diagnostics server_version` |
 | Erlang/OTP | ... | `rabbitmq-diagnostics erlang_version` |
 | Docker image tag | ... | `compose.yml` / image inspect |
-| JDK trên máy phát triển | ... | `java -version` |
-| JDK Maven dùng | ... | `mvn -version` |
-| Java client trực tiếp | ... | `pom.xml` / dependency tree |
+| JDK on dev machine | ... | `java -version` |
+| JDK used by Maven | ... | `mvn -version` |
+| Direct Java client | ... | `pom.xml` / dependency tree |
 | Spring Boot | ... | Parent/BOM |
 | Spring AMQP | ... | Maven dependency tree |
-| Giao thức | ... | API/client đang sử dụng |
+| Protocol | ... | API/client in use |
 
-**Điều kiện đạt:** RabbitMQ ↔ Erlang nằm trong ma trận; JDK đáp ứng yêu cầu ứng dụng; thư viện Java và Spring phù hợp AMQP 0.9.1.
+**Pass criteria:** RabbitMQ ↔ Erlang falls within the compatibility matrix; the JDK meets application requirements; Java and Spring libraries match AMQP 0.9.1.
 
-### Nhiệm vụ B — Khởi động và kiểm tra broker
+### Task B — Start and Inspect the Broker
 
-1. Khởi chạy Compose với RabbitMQ 4.4.1.
-2. Kiểm tra broker khởi động và trả về các phiên bản đã chọn.
-3. Truy cập Management UI, xác nhận listener AMQP.
-4. Nếu port 5672 đã bị chiếm, thử thay **host port** (ví dụ `127.0.0.1:5673:5672`) rồi cập nhật port trong client; không cần đổi broker port bên trong container.
+1. Start Compose with RabbitMQ 4.4.1.
+2. Verify the broker starts and returns the selected versions.
+3. Access the Management UI and verify the AMQP listener.
+4. If port 5672 is already occupied, try changing the **host port** (e.g., `127.0.0.1:5673:5672`) and update the port in the client; you do not need to change the broker port inside the container.
 
-**Điều kiện đạt:** CLI lấy được version, Management UI hoạt động và client có thể kết nối AMQP.
+**Pass criteria:** CLI retrieves versions, the Management UI works, and the client can connect over AMQP.
 
-### Nhiệm vụ C — Java và Spring AMQP
+### Task C — Java and Spring AMQP
 
-1. Chạy `RabbitVersionSmokeTest`, xác nhận một lần publish/consume/ack thành công.
-2. Chạy thử Spring Boot 4.2.0 với starter dành cho RabbitMQ AMQP 0.9.1.
-3. In dependency tree và xác nhận các dependency Spring AMQP được BOM quản lý.
-4. Dừng RabbitMQ, quan sát lỗi kết nối; khởi động lại và thử gửi nhận lại.
+1. Run `RabbitVersionSmokeTest` and verify one successful publish/consume/ack cycle.
+2. Run a Spring Boot 4.2.0 test using the starter for RabbitMQ AMQP 0.9.1.
+3. Print the dependency tree and confirm Spring AMQP dependencies are managed by the BOM.
+4. Stop RabbitMQ and observe the connection error; restart it and test sending/receiving again.
 
-**Điều kiện đạt:** hai ứng dụng kết nối được cùng broker; người học phân biệt lỗi mạng/broker với lỗi dependency/protocol.
+**Pass criteria:** both applications connect to the same broker; learners can distinguish network/broker errors from dependency/protocol errors.
 
-### Nhiệm vụ D — Phân tích tình huống chọn sai
+### Task D — Analyze Misconfiguration Scenarios
 
-Hãy giải thích kết quả mong đợi và hướng xử lý cho từng tình huống:
+Explain the expected outcome and how to fix each scenario:
 
-1. RabbitMQ 4.3.6 nhưng hệ thống cài Erlang 29.x.
-2. Spring Boot 4.2.0 dùng `spring-boot-starter-amqp`, trong khi bài thực hành yêu cầu `RabbitTemplate`/AMQP 0.9.1.
-3. JDK 21 trên terminal nhưng Maven dùng JDK khác.
-4. Client trong container dùng `localhost:5672` để gọi RabbitMQ ở container khác.
-5. RabbitMQ Server đã nâng patch nhưng một dependency Java client bị khóa ở bản cũ và xuất hiện `NoSuchMethodError`.
+1. RabbitMQ 4.3.6 is used, but the system has Erlang 29.x installed.
+2. Spring Boot 4.2.0 uses `spring-boot-starter-amqp`, while the lab requires `RabbitTemplate`/AMQP 0.9.1.
+3. Terminal uses JDK 21, but Maven uses a different JDK.
+4. A client inside a container uses `localhost:5672` to call RabbitMQ in another container.
+5. RabbitMQ Server had a patch upgrade, but a Java client dependency was pinned to an old version and throws `NoSuchMethodError`.
 
-Với mỗi tình huống, nêu rõ **đối tượng sai**, **dấu hiệu kiểm tra**, **cách sửa** và **bằng chứng xác nhận sau sửa**.
+For each scenario, clearly state the **misconfigured element**, **diagnostic check**, **fix**, and **post-fix verification evidence**.
 
-## 13. Checklist trước khi bắt đầu các bài RabbitMQ tiếp theo
+## 13. Pre-Flight Checklist Before Continuing RabbitMQ Lessons
 
-- [ ] Đã ghi chính xác server release/patch, Erlang/OTP và JDK thực tế.
-- [ ] Dải RabbitMQ ↔ Erlang nằm trong ma trận hỗ trợ chính thức.
-- [ ] Đã chọn AMQP 0.9.1, AMQP 1.0 hay Stream theo yêu cầu bài học.
-- [ ] Đã khai báo đúng Java client hoặc Spring Boot starter, tránh dependency xung đột.
-- [ ] Đã khóa phiên bản image và dependency đủ để người khác dựng lại lab.
-- [ ] Đã xác minh cổng 5672, Management UI, username/vhost/permissions.
-- [ ] Đã publish và consume ít nhất một thông điệp thành công.
-- [ ] Đã hiểu publisher confirm khác consumer acknowledgement.
-- [ ] Đã biết cách xem logs, CLI status, dependency tree khi có lỗi.
-- [ ] Đã ghi lại giới hạn của lab một node trước khi thử quorum/cluster.
+- [ ] Recorded exact actual server release/patch, Erlang/OTP, and JDK versions.
+- [ ] Verified RabbitMQ ↔ Erlang falls within the official support matrix.
+- [ ] Selected AMQP 0.9.1, AMQP 1.0, or Stream according to lesson requirements.
+- [ ] Declared the right Java client or Spring Boot starter, avoiding conflicting dependencies.
+- [ ] Pinned image and dependency versions sufficiently for others to reproduce the lab.
+- [ ] Verified port 5672, Management UI, and username/vhost/permissions.
+- [ ] Successfully published and consumed at least one message.
+- [ ] Understood how publisher confirms differ from consumer acknowledgements.
+- [ ] Known how to inspect logs, CLI status, and dependency tree when errors occur.
+- [ ] Noted the limitations of a single-node lab before testing quorum/clusters.
 
-## 14. Tài liệu chính thức để kiểm tra lại phiên bản
+## 14. Official Documentation for Re-Checking Versions
 
-Các liên kết cần mở lại **vào thời điểm thực tế triển khai**, vì ma trận và phiên bản mới sẽ tiếp tục thay đổi:
+Re-open these links **at actual deployment time**, because matrices and newer releases continue to evolve:
 
-1. [RabbitMQ — Release Information](https://www.rabbitmq.com/release-information): phiên bản server, ngày phát hành, vòng đời hỗ trợ.
-2. [RabbitMQ — Erlang Version Requirements](https://www.rabbitmq.com/docs/which-erlang): ma trận RabbitMQ ↔ Erlang/OTP và ghi chú cho từng release.
-3. [RabbitMQ — Installing RabbitMQ](https://www.rabbitmq.com/docs/download): các cách cài và image Docker để bắt đầu.
-4. [Docker Hub — RabbitMQ Official Image](https://hub.docker.com/_/rabbitmq): các tag image `-management`, phiên bản và kiến trúc được hỗ trợ.
-5. [RabbitMQ — Java Client Library](https://www.rabbitmq.com/client-libraries/java-client): thư viện Java AMQP 0.9.1 và phiên bản phát hành.
-6. [RabbitMQ — Java Libraries Support](https://www.rabbitmq.com/client-libraries/java-versions): vòng đời hỗ trợ và dải JDK.
-7. [Spring Boot — AMQP Reference](https://docs.spring.io/spring-boot/reference/messaging/amqp.html): starter và cấu hình theo giao thức ở phiên bản Spring Boot hiện hành.
+1. [RabbitMQ — Release Information](https://www.rabbitmq.com/release-information): server versions, release dates, support lifecycle.
+2. [RabbitMQ — Erlang Version Requirements](https://www.rabbitmq.com/docs/which-erlang): RabbitMQ ↔ Erlang/OTP matrix and per-release notes.
+3. [RabbitMQ — Installing RabbitMQ](https://www.rabbitmq.com/docs/download): installation methods and Docker images to get started.
+4. [Docker Hub — RabbitMQ Official Image](https://hub.docker.com/_/rabbitmq): `-management` image tags, supported versions, and architectures.
+5. [RabbitMQ — Java Client Library](https://www.rabbitmq.com/client-libraries/java-client): Java AMQP 0.9.1 library and released versions.
+6. [RabbitMQ — Java Libraries Support](https://www.rabbitmq.com/client-libraries/java-versions): support lifecycle and JDK ranges.
+7. [Spring Boot — AMQP Reference](https://docs.spring.io/spring-boot/reference/messaging/amqp.html): starters and protocol-specific configuration in the current Spring Boot release.
 8. [Spring Boot — System Requirements](https://docs.spring.io/spring-boot/system-requirements.html): Java, Maven, Gradle, Spring Framework.
-9. [Spring AMQP — Reference](https://docs.spring.io/spring-amqp/reference/): API Spring, @RabbitListener và RabbitTemplate.
-10. [RabbitMQ — Upgrade Guide](https://www.rabbitmq.com/docs/upgrade): đường nâng cấp phiên bản và feature flags.
+9. [Spring AMQP — Reference](https://docs.spring.io/spring-amqp/reference/): Spring APIs, `@RabbitListener`, and `RabbitTemplate`.
+10. [RabbitMQ — Upgrade Guide](https://www.rabbitmq.com/docs/upgrade): version upgrade paths and feature flags.
 
-**Ghi nhớ:** chọn phiên bản cho RabbitMQ là chọn **một tổ hợp có chứng cứ**: server phù hợp Erlang, Java/Spring phù hợp JDK, client dùng đúng giao thức, và bộ phiên bản thực tế được kiểm tra bằng kết nối gửi–nhận. Khi tiêu chí này đạt, các bài tiếp theo về routing, độ tin cậy, giới hạn tải và vận hành cụm mới có nền tảng đáng tin cậy.
+**Remember:** choosing RabbitMQ versions means choosing **an evidence-backed combination**: a server matched with Erlang, Java/Spring matched with the JDK, a client using the right protocol, and the actual version set verified with a send-and-receive connection test. Once those criteria are met, subsequent lessons on routing, reliability, load limiting, and cluster operations stand on a dependable foundation.

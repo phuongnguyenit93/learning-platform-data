@@ -1,21 +1,21 @@
-# Thử lại thao tác đọc và giới hạn số lần thử trong Spring Vault
+# Retrying Read Operations and Bounding Attempts in Spring Vault
 
-## 1. Mục tiêu và bối cảnh
+## 1. Objectives and Context
 
-Trong ứng dụng Java dùng **Spring Vault**, một lời gọi đọc cấu hình có thể thất bại tạm thời khi mạng chập chờn, Vault đang chuyển active node, máy chủ quá tải hoặc hệ thống phía sau phản hồi chậm. Nếu ứng dụng dừng ngay ở lỗi thoáng qua, một sự cố vài trăm mili giây có thể trở thành lỗi nghiệp vụ. Nếu thử lại vô hạn, chính ứng dụng lại tăng tải lên Vault, giữ nghẽn các thread xử lý request và làm sự cố kéo dài hơn.
+In a Java application using **Spring Vault**, a configuration read call can fail temporarily when the network flickers, Vault switches active nodes, the server is overloaded, or a downstream backend responds slowly. If the application gives up immediately on a transient glitch, a few-hundred-millisecond blip becomes a business failure. If it retries indefinitely, the application itself amplifies load on Vault, ties up request threads, and prolongs the outage.
 
-Bài học này tập trung vào **thử lại thao tác đọc có giới hạn** khi sử dụng **VaultOperations/VaultTemplate**, đặc biệt là đọc một bản ghi **KV v2** ổn định. Đây là một phần của khả năng phục hồi của dịch vụ **SPRING_VAULT**, bên cạnh xác thực theo workload, phân quyền ACL, vòng đời token/lease, xử lý lỗi và giám sát.
+This lesson focuses on **bounded retries for read operations** when using **VaultOperations/VaultTemplate**, especially reading a stable **KV v2** entry. This is one piece of **SPRING_VAULT** service resilience, alongside workload authentication, ACL permissions, token/lease lifecycles, error handling, and observability.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt lỗi **có thể thử lại** với lỗi cấu hình, phân quyền hoặc dữ liệu không tồn tại.
-- Đặt **max attempts**, timeout, exponential backoff và jitter; tính số lần gọi tối đa thật sự.
-- Xây dựng Java helper chỉ áp dụng retry cho **một thao tác đọc cụ thể**.
-- Tránh thử lại nhầm một endpoint đọc **có tác dụng phụ** như cấp dynamic database credential.
-- Viết kiểm thử xác nhận số lần thử, quy tắc dừng, phân loại lỗi và hành vi khi hết lượt.
-- Quan sát tỷ lệ retry, độ trễ và tình trạng Vault mà không ghi lộ bí mật.
+- Distinguish **retryable** errors from configuration, permission, or missing-data errors.
+- Configure **max attempts**, timeouts, exponential backoff, and jitter; compute the true maximum call count.
+- Build a Java helper that applies retries only to **a specific read operation**.
+- Avoid accidentally retrying a read endpoint **with side effects**, such as dynamic database credential issuance.
+- Write tests verifying attempt counts, stopping rules, error classification, and exhaustion behavior.
+- Monitor retry rates, latency, and Vault status without leaking secrets.
 
-Ví dụ xuyên suốt là dịch vụ **orders-api** đọc secret cấu hình từ **KV v2**:
+The running example is the **orders-api** service reading a configuration secret from **KV v2**:
 
 ~~~text
 Mount path:       kv-app
@@ -25,67 +25,67 @@ Vault action:     GET
 Runtime policy:   read
 ~~~
 
-Secret chứa các giá trị minh họa; không dùng credential production trong code mẫu, log hoặc test.
+The secret contains illustrative dummy values; never use production credentials in sample code, logs, or tests.
 
-## 2. Vì sao chỉ retry một số thao tác đọc?
+## 2. Why Retry Only Specific Read Operations?
 
-**Retry** có nghĩa là gửi lại **cùng một thao tác** sau một lỗi mà ta cho là tạm thời. Điều này chỉ an toàn khi thao tác có thể thực hiện lại mà không tạo hậu quả không mong muốn.
+**Retry** means re-sending **the exact same operation** after an error believed to be transient. That is safe only when repeating the operation produces no unintended consequences.
 
-Với **KV v2 GET một version cố định hoặc version hiện tại**, lần đọc lại không tự tạo secret/lease mới. Tuy nhiên, giữa hai lần đọc, giá trị “latest” có thể đã thay đổi do writer cập nhật. Nếu nghiệp vụ cần snapshot bất biến, hãy chọn version KV v2 cụ thể và kiểm tra metadata.
+With **KV v2 GET on a fixed version or the current version**, re-reading does not create new secrets or leases. However, between two reads, the "latest" value may have changed due to another writer. If business logic needs an immutable snapshot, select a specific KV v2 version and inspect metadata.
 
-**Không thể đánh đồng tất cả GET hoặc tất cả VaultOperations.read(...) với thao tác đọc thuần túy.** Một ví dụ quan trọng là **database/creds/readonly**: gọi endpoint này có thể **tạo một bộ username/password mới kèm lease**. Nếu timeout xảy ra sau khi Vault đã cấp credential, việc gọi lại có thể cấp thêm một bộ nữa. Vì vậy chiến lược retry phải được lựa chọn theo **semantics của endpoint**, không chỉ theo HTTP verb hay tên phương thức Java.
+**You cannot equate every GET or every `VaultOperations.read(...)` call with a pure read.** A critical counterexample is **database/creds/readonly**: calling this endpoint can **generate a brand-new username/password pair with a lease**. If a timeout happens after Vault issued the credential, calling again can issue another pair. Therefore, retry strategies must be chosen by **endpoint semantics**, not merely HTTP verbs or Java method names.
 
-| Thao tác | Có nên thử lại tự động? | Lý do |
+| Operation | Should Auto-Retry? | Reason |
 | --- | --- | --- |
-| GET KV v2 secret đã tồn tại | Có điều kiện | Thông thường không sinh tài nguyên mới; chỉ retry lỗi tạm thời |
-| GET KV v2 version cụ thể | Có điều kiện | Có tính ổn định tốt hơn khi cần dữ liệu bất biến |
-| GET metadata/health an toàn | Có điều kiện | Chú ý HTTP health status đặc biệt của Vault |
-| GET database/creds/role | **Không áp dụng retry chung** | Có thể phát hành dynamic credential/lease mới |
-| Gọi PKI issue, tạo token, Transit encrypt | Không dùng chính sách retry đọc | Có thể tạo chứng thư/token/ciphertext mới hoặc tác động trạng thái |
-| Unwrap wrapping token | Không retry mù | Token thường chỉ dùng một lần; request trước có thể đã tiêu thụ |
-| Renew/revoke token hoặc lease | Chính sách riêng | Cần xét vòng đời, tính lặp lại và kết quả khi timeout |
+| GET existing KV v2 secret | Conditional | Normally creates no new resources; retry only transient errors |
+| GET specific KV v2 version | Conditional | Better stability when immutable data is required |
+| GET safe metadata/health | Conditional | Watch out for Vault's special health HTTP status codes |
+| GET database/creds/role | **Do not apply generic read retry** | May issue a brand-new dynamic credential/lease |
+| PKI issue, token create, Transit encrypt | Do not use read retry policy | May create new certificates/tokens/ciphertexts or mutate state |
+| Unwrap wrapping token | No blind retry | Token is typically single-use; prior request may have consumed it |
+| Renew/revoke token or lease | Dedicated policy | Must evaluate lifecycle, repeatability, and timeout outcomes |
 
-Trước khi gắn retry vào một client, hãy hỏi: **nếu request thứ nhất đã được Vault thực hiện nhưng response bị mất, request thứ hai có tạo thêm tài nguyên hoặc thay đổi trạng thái không?**
+Before attaching retries to a client, ask: **if Vault already executed the first request and only the response was lost, will the second request create extra resources or mutate state?**
 
-## 3. Phân loại lỗi trước khi retry
+## 3. Classify Errors Before Retrying
 
-Bản thân một exception của Spring Vault chưa đủ để kết luận lỗi có thể phục hồi. Cần xem **HTTP status**, loại lỗi mạng, operation/path cụ thể và trạng thái Vault.
+A Spring Vault exception alone is not enough to conclude an error is recoverable. Inspect the **HTTP status**, network error type, specific operation/path, and Vault state.
 
-| Tình huống | Hành vi khuyến nghị | Giải thích |
+| Scenario | Recommended Behavior | Explanation |
 | --- | --- | --- |
-| **200** và có dữ liệu | Trả kết quả | Không cần retry |
-| KV path không tồn tại; API trả **404** hoặc Spring Vault trả **null** | Dừng theo nghiệp vụ | Không có dữ liệu là tình huống khác với lỗi tạm thời |
-| **400**, **405**, **422** do request sai | Không retry | Cần sửa path, dữ liệu hoặc HTTP method |
-| **401/403** | Không retry cùng token | Có thể là token không hợp lệ, thiếu ACL hoặc authentication thất bại |
-| **412** eventual consistency | Có thể retry theo ngữ cảnh | Vault có trường hợp trả precondition failed khi dữ liệu chưa hội tụ |
-| **429** | Xem chính xác endpoint/nguyên nhân | Có thể liên quan quota hoặc **standby** đối với endpoint health; không tự coi là rate limit chung |
-| **500**, **502**, **503**, **504** | Có thể retry **có giới hạn** cho KV read | Có thể tạm thời; **503** cũng có thể do Vault bị sealed hoặc đang bảo trì |
-| Connect timeout, read timeout hoặc kết nối bị đứt | Có thể retry có giới hạn | Thao tác KV GET có thể gửi lại; cần giới hạn tổng thời gian |
-| Sai CA, TLS trust/hostname verification | Không retry | Không phải sự cố có thể sửa bằng cách chờ vài trăm mili giây |
-| DNS name sai, namespace/mount sai | Không retry mù | Cần sửa cấu hình |
-| Token hết hạn | Xử lý authentication/session riêng | Chỉ đăng nhập lại khi cơ chế/workload được phép; không tự tăng số lần retry đọc |
+| **200** with data | Return result | No retry needed |
+| KV path missing; API returns **404** or Spring Vault returns **null** | Stop per business rules | Missing data differs from a transient failure |
+| **400**, **405**, **422** from invalid request | Do not retry | Must fix path, payload, or HTTP method |
+| **401/403** | Do not retry with same token | May be invalid token, missing ACL, or auth failure |
+| **412** eventual consistency | Contextual retry allowed | Vault may return precondition failed before data converges |
+| **429** | Check exact endpoint/cause | May relate to quota or **standby** on health endpoints; do not treat blindly as generic rate limiting |
+| **500**, **502**, **503**, **504** | **Bounded** retry allowed for KV reads | May be transient; **503** can also mean Vault is sealed or under maintenance |
+| Connect timeout, read timeout, or connection reset | Bounded retry allowed | KV GET is safe to resend; cap total duration |
+| Wrong CA, TLS trust/hostname verification | Do not retry | Not an issue cured by waiting a few hundred milliseconds |
+| Wrong DNS name, wrong namespace/mount | Do not blindly retry | Fix configuration |
+| Expired token | Handle authentication/session separately | Re-login only when mechanism/workload permits; do not bump read retry counts |
 
-### Không coi mọi HTTP 429 là một trường hợp
+### Do Not Treat Every HTTP 429 as the Same Case
 
-Đối với **/sys/health**, mã **429** theo cấu hình mặc định thường có nghĩa node đang ở trạng thái **standby**. Một số endpoint có thể trả 429 do giới hạn quota. Cùng status code nhưng cách xử lý khác nhau: với standby, điều chỉnh routing hoặc active-node discovery; với quota, giảm tốc độ và chỉ retry khi phù hợp.
+On **/sys/health**, status **429** by default usually means the node is in **standby** mode. Other endpoints may return 429 for quota limits. Same status code, different handling: for standby, fix routing or active-node discovery; for quotas, throttle and retry only when appropriate.
 
-Tương tự, **503** có thể là quá tải tạm thời (ứng viên retry) nhưng cũng có thể là **Vault sealed** (retry liên tục sẽ không giúp Vault tự unseal). Hạn chế retry giúp giảm tác hại, nhưng quan sát health và phân loại nguyên nhân vẫn cần thiết.
+Similarly, **503** may represent temporary overload (a retry candidate), yet can also mean **Vault is sealed** (continuous retries will not unseal Vault). Bounding retries limits harm, while health monitoring and root-cause classification remain essential.
 
-### Null khác exception
+### `null` Is Not an Exception
 
-Spring Vault hỗ trợ:
+Spring Vault supports:
 
 ~~~java
 VaultResponse response = vaultOperations.read(
         "kv-app/data/orders/config");
 
 if (response == null) {
-    // Secret/path không tồn tại hoặc không có dữ liệu phù hợp.
-    // Đây là nhánh nghiệp vụ, không phải một exception để retry.
+    // Secret/path does not exist or has no readable data.
+    // This is a business branch, not an exception to retry.
 }
 ~~~
 
-Với **VaultKeyValueOperations**:
+With **VaultKeyValueOperations**:
 
 ~~~java
 import org.springframework.vault.core.VaultKeyValueOperations;
@@ -95,102 +95,102 @@ VaultKeyValueOperations kv =
         vaultOperations.opsForKeyValue("kv-app", KeyValueBackend.KV_2);
 
 VaultResponse response = kv.get("orders/config");
-// response có thể là null nếu secret không tồn tại.
+// response may be null if the secret does not exist.
 ~~~
 
-Một chính sách “nếu response null thì đọc lại 20 lần” thường chỉ tăng tải Vault, che giấu cấu hình sai và làm timeout của người dùng dài hơn.
+A policy like "if response is null, re-read 20 times" merely increases Vault load, hides misconfigurations, and stretches user timeouts.
 
-## 4. Bốn giới hạn bắt buộc của retry
+## 4. Four Mandatory Bounds on Retries
 
-### 4.1 Max attempts: tổng số lần gọi, không phải số lần thử thêm
+### 4.1 Max Attempts: Total Calls, Not Extra Retries
 
-Nếu cấu hình **maxAttempts = 3**, nghĩa là:
+If you configure **maxAttempts = 3**, it means:
 
-1. Lần gọi ban đầu: **attempt 1**.
-2. Nếu lỗi retryable: gọi lại **attempt 2**.
-3. Nếu tiếp tục lỗi retryable: gọi lần cuối **attempt 3**.
-4. Nếu lần ba vẫn lỗi: **dừng và trả lỗi**.
+1. Initial call: **attempt 1**.
+2. If a retryable error occurs: call again as **attempt 2**.
+3. If another retryable error occurs: final call as **attempt 3**.
+4. If the third call still fails: **stop and return the error**.
 
-Vì vậy **maxAttempts = 3 tương đương tối đa 2 lần retry**. Một số thư viện dùng tên **maxRetries** để chỉ *số lần lặp lại ngoài lần gọi ban đầu*; phải đọc contract của thư viện để tránh cấu hình lệch một lần.
+Thus **maxAttempts = 3 equals at most 2 retries**. Some libraries use **maxRetries** to mean *additional attempts beyond the initial call*; read the library contract carefully to avoid off-by-one misconfiguration.
 
-### 4.2 Exponential backoff
+### 4.2 Exponential Backoff
 
-Khoảng chờ tăng theo số lần lỗi:
+Wait intervals grow with consecutive failures:
 
 \[
 d_k = \min(d_{\max}, d_0 \times 2^{k-1})
 \]
 
-Trong đó **d0** là độ trễ ban đầu, **dmax** là trần, **k** là lần chờ (sau attempt thất bại). Ví dụ **d0 = 150 ms**, **dmax = 1.000 ms**:
+Where **d0** is the initial delay, **dmax** is the cap, and **k** is the wait index (after a failed attempt). For example, **d0 = 150 ms**, **dmax = 1,000 ms**:
 
-| Sau attempt | Độ trễ cơ bản trước lần tiếp theo |
+| After Attempt | Base Delay Before Next Attempt |
 | --- | --- |
 | 1 | 150 ms |
 | 2 | 300 ms |
-| 3 | 600 ms (nếu vẫn còn attempt) |
-| 4 trở đi | Tối đa 1.000 ms |
+| 3 | 600 ms (if attempts remain) |
+| 4 onward | At most 1,000 ms |
 
-Với maxAttempts = 3, chỉ thực hiện **hai khoảng chờ đầu tiên**.
+With maxAttempts = 3, only the **first two waits** occur.
 
 ### 4.3 Jitter
 
-Nếu hàng trăm instance cùng lỗi ở một thời điểm rồi chờ chính xác **150 ms**, chúng có thể cùng bắn request vào Vault ở thời điểm tiếp theo. **Jitter** thêm độ ngẫu nhiên vào khoảng chờ để tránh request được đồng bộ.
+If hundreds of instances fail simultaneously and each waits exactly **150 ms**, they will hammer Vault together at the next instant. **Jitter** adds randomness to the wait interval to desynchronize requests.
 
-Ví dụ:
+Example:
 
 ~~~text
 wait = min(baseBackoff, maxBackoff) + random(0..100 ms)
 
-Attempt 1 thất bại -> chờ khoảng 150..249 ms
-Attempt 2 thất bại -> chờ khoảng 300..399 ms
-Attempt 3 thất bại -> dừng
+Attempt 1 fails -> wait roughly 150..249 ms
+Attempt 2 fails -> wait roughly 300..399 ms
+Attempt 3 fails -> stop
 ~~~
 
-Khoảng chờ thực tế phải được cấu hình để phù hợp **latency budget**; ví dụ trên chỉ minh họa chiến lược.
+Actual wait intervals must fit your **latency budget**; the example above merely illustrates the strategy.
 
-### 4.4 Timeout và tổng thời gian chờ
+### 4.4 Timeouts and Total Wait Duration
 
-Retry không thay thế **connect timeout**, **read timeout** hoặc deadline tổng của request.
+Retries do not replace **connect timeout**, **read timeout**, or overall request deadlines.
 
-Nếu mỗi lần gọi Vault có read timeout **1 giây**, maxAttempts = 3 và backoff tối đa khoảng **0,65 giây** cộng lại, độ trễ đầu cuối trong trường hợp xấu có thể tiến gần **3,65 giây**, chưa kể DNS, TLS, kết nối, scheduler và mã ứng dụng. Nếu request HTTP của người dùng chỉ có deadline **2 giây**, chính sách này cần được rút ngắn.
+If each Vault call has a **1-second** read timeout, maxAttempts = 3, and combined backoff up to roughly **0.65 seconds**, worst-case end-to-end latency approaches **3.65 seconds** before even counting DNS, TLS, connect, scheduling, and application code. If the user's HTTP request has a **2-second** deadline, this policy must be shortened.
 
-Thiết kế production nên có:
+Production designs should include:
 
-- Timeout ở HTTP client được Spring Vault sử dụng.
-- Giới hạn tổng số lần thử và khoảng chờ.
-- **Overall deadline** hoặc time budget của nghiệp vụ, truyền xuống các thao tác phụ thuộc.
-- Không cho retry nhiều tầng cùng nhân số lần gọi lên (ví dụ client 3 lần × service 3 lần = tối đa 9 request).
-- **Circuit breaker** hoặc cơ chế giảm tải khi Vault liên tục lỗi, kết hợp concurrency/bulkhead limit nếu thích hợp.
+- Timeouts on the HTTP client used by Spring Vault.
+- Caps on total attempts and wait durations.
+- An **overall deadline** or business time budget propagated into dependent operations.
+- Prevention of multi-layer retry multiplication (e.g., client 3 attempts × service 3 attempts = up to 9 requests).
+- A **circuit breaker** or load-shedding mechanism when Vault fails continuously, paired with concurrency/bulkhead limits where appropriate.
 
-## 5. Luồng quyết định khi một lần đọc thất bại
+## 5. Decision Flow When a Read Fails
 
 ~~~mermaid
 flowchart TD
-    A["Đọc KV secret"] --> B{"Có kết quả?"}
-    B -->|"Có dữ liệu"| C["Trả secret"]
-    B -->|"Không tìm thấy/null"| D["Xử lý secret thiếu theo nghiệp vụ"]
-    B -->|"Exception"| E{"Lỗi tạm thời có thể retry?"}
-    E -->|"Không"| F["Trả lỗi ngay, không retry"]
-    E -->|"Có"| G{"Đã dùng hết attempts hoặc deadline?"}
-    G -->|"Có"| H["Trả lỗi cuối, ghi metric"]
-    G -->|"Chưa"| I["Backoff + jitter"]
+    A["Read KV secret"] --> B{"Outcome?"}
+    B -->|"Has data"| C["Return secret"]
+    B -->|"Not found / null"| D["Handle missing secret per business logic"]
+    B -->|"Exception"| E{"Transient retryable error?"}
+    E -->|"No"| F["Fail immediately, no retry"]
+    E -->|"Yes"| G{"Attempts or deadline exhausted?"}
+    G -->|"Yes"| H["Return final error, record metric"]
+    G -->|"No"| I["Backoff + jitter"]
     I --> A
 ~~~
 
-Hai câu hỏi quan trọng nhất trong vòng lặp:
+The two most important questions inside the loop:
 
-1. **Đây có thực sự là lỗi retryable của thao tác đọc thuần túy không?** Nếu không: dừng.
-2. **Còn thời gian và lượt thử không?** Nếu không: dừng, giữ nguyên nguyên nhân lỗi cuối.
+1. **Is this genuinely a retryable error of a pure read operation?** If not: stop.
+2. **Are time and attempts remaining?** If not: stop, preserving the final failure cause.
 
-Không nên làm mất nguyên nhân gốc bằng exception kiểu “Vault bị lỗi” không có cause; nhưng cũng không ghi body response chứa bí mật vào log công khai.
+Avoid losing the root cause behind a generic "Vault failed" exception with no cause; equally, never log response bodies containing secrets to public logs.
 
-## 6. Ví dụ Java 17: retry giới hạn ba lần cho KV read
+## 6. Java 17 Example: Three-Attempt Bounded Retry for KV Reads
 
-Ví dụ dưới dùng **VaultOperations.read(...)** và chỉ thử lại khi nhận được một số lỗi HTTP tạm thời hoặc lỗi kết nối có thể nhận diện. Mã tự chứa phần retry để thấy rõ bộ đếm và khoảng chờ; hệ thống thực có thể sử dụng **Spring Retry** hoặc **Resilience4j** với cùng chính sách.
+The example below uses **VaultOperations.read(...)** and retries only recognized transient HTTP or connection errors. The code keeps the retry loop self-contained so counters and waits are explicit; real systems can use **Spring Retry** or **Resilience4j** with the same policy.
 
-**Giả định:** Spring Boot/Spring Vault đã tạo bean **VaultOperations** trỏ tới Vault bằng TLS với xác thực workload và policy **read** trên **kv-app/data/orders/config**.
+**Assumptions:** Spring Boot/Spring Vault has already configured a **VaultOperations** bean pointing to Vault over TLS with workload authentication and a **read** policy on **kv-app/data/orders/config**.
 
-### 6.1 Helper điều khiển số lần gọi
+### 6.1 Helper Controlling Attempt Counts
 
 ~~~java
 import java.net.ConnectException;
@@ -226,7 +226,7 @@ public final class BoundedVaultReadRetry {
 
         for (int attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
             try {
-                // null được trả về như một kết quả nghiệp vụ, không retry.
+                // null is returned as a business result without retrying.
                 return readOperation.get();
             } catch (RuntimeException failure) {
                 if (!isRetryable(failure) || attempt == MAX_ATTEMPTS) {
@@ -245,7 +245,7 @@ public final class BoundedVaultReadRetry {
                 } catch (InterruptedException interrupted) {
                     Thread.currentThread().interrupt();
                     throw new IllegalStateException(
-                            "Retry bị hủy do thread bị interrupt",
+                            "Retry cancelled due to thread interruption",
                             interrupted);
                 }
             }
@@ -255,8 +255,8 @@ public final class BoundedVaultReadRetry {
     }
 
     private static boolean isRetryable(Throwable error) {
-        // Spring Vault có thể bọc lỗi HTTP trong VaultException;
-        // chỉ phân loại theo status nếu tìm được exception HTTP.
+        // Spring Vault may wrap HTTP errors inside VaultException;
+        // classify by status only if an HTTP exception is found.
         for (Throwable current = error;
              current != null;
              current = current.getCause()) {
@@ -276,7 +276,7 @@ public final class BoundedVaultReadRetry {
              current = current.getCause()) {
 
             if (current instanceof SSLException) {
-                return false; // TLS/certificate: cần điều tra.
+                return false; // TLS/certificate: needs investigation.
             }
             if (current instanceof SocketTimeoutException
                     || current instanceof ConnectException) {
@@ -284,19 +284,19 @@ public final class BoundedVaultReadRetry {
             }
         }
 
-        // Lỗi không nhận diện: fail closed, không retry mù.
+        // Unrecognized error: fail closed, do not blindly retry.
         return false;
     }
 }
 ~~~
 
-Mã này cố tình **không retry 403, 404, 429 hoặc 412 mặc định**, vì các mã đó cần phân loại theo API và tình huống cụ thể. Chỉ mở thêm nhánh sau khi có chính sách rõ ràng. **isRetryable** kiểm tra exception HTTP trong cause chain; nếu version/adapter Spring Vault đang dùng **không giữ HTTP status trong cause**, hàm trả **false** để tránh retry không kiểm soát. Khi đó cần bổ sung một adapter phân loại dựa trên **exception/status API thực tế của version đang sử dụng**, không parse thông báo lỗi bằng chuỗi mơ hồ.
+This code intentionally **does not retry 403, 404, 429, or 412 by default**, since those codes require API- and scenario-specific classification. Open additional branches only with an explicit policy. **isRetryable** inspects HTTP exceptions in the cause chain; if your Spring Vault version/adapter **does not preserve HTTP status in the cause**, it returns **false** to avoid uncontrolled retries. In that case, add a classification adapter built on **the actual exception/status API of your version**, never parsing error messages with fragile strings.
 
-Với **Spring Vault 4.1+**, **VaultClientResponseException** hỗ trợ **getStatusCode()**; đó là điểm mở rộng thích hợp cho nhánh phân loại HTTP ở version này. Với các version dùng RestTemplate, HTTP exception thường xuất hiện dưới dạng **HttpStatusCodeException** trong nguyên nhân. Việc phân loại lỗi phải được xác minh bằng integration test ở version dự án.
+In **Spring Vault 4.1+**, **VaultClientResponseException** exposes **getStatusCode()**, making it the right extension point for HTTP classification in that version. In versions using RestTemplate, HTTP exceptions typically appear as **HttpStatusCodeException** in the cause chain. Error classification must be verified with integration tests against your project's version.
 
-Lớp trên dùng **Thread.sleep** thông qua **Sleeper** vì đây là ví dụ đọc **blocking**. Không dùng nguyên mẫu này trong event-loop WebFlux; với reactive pipeline, cần **retryWhen** có backoff và thời gian giới hạn, đồng thời giữ quy tắc retry theo từng endpoint.
+The class above uses **Thread.sleep** via **Sleeper** because this is a **blocking** read example. Never use this pattern on a WebFlux event loop; in reactive pipelines, use **retryWhen** with bounded backoff and deadlines while preserving per-endpoint retry rules.
 
-### 6.2 Gắn helper vào service Spring Vault
+### 6.2 Wiring the Helper into a Spring Vault Service
 
 ~~~java
 import org.springframework.stereotype.Service;
@@ -323,46 +323,46 @@ public class OrderConfigurationReader {
 }
 ~~~
 
-Khi đọc KV v2 theo endpoint đầy đủ:
+When reading KV v2 using the full path:
 
-- Nếu lần 1 thành công, kết quả trả ngay và **không có khoảng chờ**.
-- Nếu lần 1 trả **503** được phân loại là retryable, service chờ backoff rồi gọi lại.
-- Nếu lần 2 thành công, service trả dữ liệu và dừng.
-- Nếu lần 3 vẫn lỗi, service **ném nguyên exception lần cuối** cho tầng xử lý lỗi.
-- Nếu secret không tồn tại và Spring Vault trả **null**, vòng lặp kết thúc ngay; caller tự quyết định thiếu cấu hình là lỗi startup hay trạng thái hợp lệ.
+- If attempt 1 succeeds, it returns immediately with **zero waiting**.
+- If attempt 1 returns a retryable **503**, the service waits for backoff and tries again.
+- If attempt 2 succeeds, the service returns the data and stops.
+- If attempt 3 still fails, the service **rethrows the final exception** to the error-handling layer.
+- If the secret does not exist and Spring Vault returns **null**, the loop exits immediately; the caller decides whether missing config is a startup failure or valid state.
 
-Không truyền vào helper này các operation **database/creds**, **PKI issue**, **transit encrypt**, **token create**, **unwrap**, **lease renew/revoke**. Chúng cần chính sách riêng theo semantics và idempotency.
+Never pass **database/creds**, **PKI issue**, **transit encrypt**, **token create**, **unwrap**, or **lease renew/revoke** operations into this helper. Those need separate policies tailored to their semantics and idempotency.
 
-## 7. Cấu hình timeout, giới hạn và trách nhiệm tầng gọi
+## 7. Timeout Configuration, Limits, and Layer Ownership
 
-Một số thư viện hỗ trợ retry ở HTTP client, SDK, framework, service mesh và API gateway. Nếu nhiều tầng đều retry, tác động có thể nhân lên.
+Multiple layers can support retries: HTTP client, SDK, framework, service mesh, and API gateway. When several layers retry independently, traffic multiplies.
 
-Ví dụ:
+Example:
 
 ~~~text
-API gateway         retry 2 lần (3 attempts)
-Service orders-api  retry 2 lần (3 attempts)
-Vault HTTP client   retry 2 lần (3 attempts)
+API gateway         retries 2 times (3 attempts)
+Service orders-api  retries 2 times (3 attempts)
+Vault HTTP client   retries 2 times (3 attempts)
 
-Trường hợp xấu: 3 × 3 × 3 = 27 lời gọi đến Vault
-cho một lần yêu cầu nghiệp vụ.
+Worst case: 3 × 3 × 3 = 27 calls to Vault
+for a single business request.
 ~~~
 
-Vì vậy nên chỉ định **một tầng sở hữu retry** cho từng đường đọc, hoặc bảo đảm các tầng có tổng budget hợp lý. Kiểm tra cấu hình của **Spring Vault HTTP client**, load balancer, proxy và tầng gọi phía trên trước khi kích hoạt policy mới.
+Designate **a single retry owner** per read path, or ensure layers share an overall budget. Inspect configurations of the **Spring Vault HTTP client**, load balancer, proxy, and upstream callers before enabling a new policy.
 
-**Đối với workload startup:** nếu ứng dụng cần secret trước khi nhận traffic, có thể fail startup khi hết retries, để orchestration xử lý restart/readiness theo chính sách. Đừng tự động dùng secret mặc định không an toàn khi Vault không sẵn sàng.
+**For startup workloads:** if the app needs secrets before accepting traffic, fail startup when retries exhaust so orchestration handles restarts/readiness per policy. Never fall back to insecure default secrets when Vault is unavailable.
 
-**Đối với request trực tuyến:** nếu deadline của request gần hết, trả lỗi có kiểm soát. Không nên giữ thread chờ thêm vài lần retry khi client đã hủy request hoặc không còn thời gian hoàn tất công việc.
+**For online requests:** if the request deadline is nearly exhausted, fail cleanly. Do not tie up threads for extra retries when the client has already disconnected or lacks time to finish the work.
 
-**Đối với giá trị cache:** chỉ sử dụng cached secret khi được thiết kế rõ: thời hạn hiệu lực, quyền truy cập, rotation, revoke, consistency và hậu quả nếu giá trị cũ bị dùng. Không mặc định trả “last known good” cho password/token đã bị thu hồi.
+**For cached values:** use cached secrets only under an explicit design covering TTL, access controls, rotation, revocation, consistency, and the impact of stale values. Never fall back to "last known good" for revoked passwords or tokens.
 
-**Đối với token:** retry 403 bằng cùng token thường không có ích. Nếu lỗi đến từ token hết hạn và workload có cơ chế đăng nhập lại, **ClientAuthentication/SessionManager** chịu trách nhiệm khôi phục phiên theo quy tắc hợp lệ; không tự chuyển sang token có quyền rộng hơn. Tránh vô tình tạo vòng lặp “login retry” cộng với “read retry”.
+**For tokens:** retrying 403 with the same token rarely helps. If the error comes from an expired token and the workload supports re-authentication, **ClientAuthentication/SessionManager** is responsible for restoring the session cleanly; never switch to a broader-privilege token. Avoid creating nested "login retry" plus "read retry" loops.
 
-## 8. Kiểm thử đơn vị chính sách retry, không phải chỉ kiểm tra phương thức có chạy
+## 8. Unit Testing the Retry Policy, Not Merely Execution
 
-Vì helper nhận **Supplier** và **Sleeper**, ta có thể giả lập lỗi và kiểm đếm số lần gọi mà không phụ thuộc Vault thật và không phải chờ thực tế.
+Because the helper accepts **Supplier** and **Sleeper**, we can simulate failures and count invocations without a live Vault or real sleeping.
 
-### 8.1 Hai lỗi tạm thời rồi đọc thành công
+### 8.1 Two Transient Failures Then Success
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -392,13 +392,13 @@ class BoundedVaultReadRetryTest {
         });
 
         assertEquals("config-loaded", value);
-        assertEquals(3, calls.get());  // 1 lần đầu + 2 retry
-        assertEquals(2, sleeps.get()); // Không chờ sau khi thành công
+        assertEquals(3, calls.get());  // 1 initial + 2 retries
+        assertEquals(2, sleeps.get()); // No sleep after succeeding
     }
 }
 ~~~
 
-### 8.2 Lỗi 403 không được thử lại
+### 8.2 Error 403 Is Never Retried
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -418,7 +418,7 @@ class BoundedVaultReadPermissionTest {
 
         BoundedVaultReadRetry retry =
                 new BoundedVaultReadRetry(ms -> {
-                    throw new AssertionError("Không được backoff cho 403");
+                    throw new AssertionError("Must not backoff on 403");
                 });
 
         assertThrows(HttpClientErrorException.class, () ->
@@ -433,7 +433,7 @@ class BoundedVaultReadPermissionTest {
 }
 ~~~
 
-### 8.3 Lỗi 503 liên tục dừng sau lần thứ ba
+### 8.3 Persistent 503 Stops After the Third Attempt
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -466,50 +466,50 @@ class BoundedVaultReadExhaustionTest {
 }
 ~~~
 
-Có thể thêm test cho **null**: Supplier trả **null**, kết quả là null với đúng **một lời gọi**, không sleep và không phát sinh exception. Test cho **InterruptedException** cần xác minh thread interrupt flag được khôi phục và vòng lặp không gửi thêm request.
+You can add a test for **null**: Supplier returns **null**, yielding null in exactly **one call**, with zero sleeps and no exception. A test for **InterruptedException** should verify that the thread interrupt flag is restored and the loop sends no more requests.
 
-Những test trên xác nhận *thuật toán kiểm đếm và dừng*. Chúng **không chứng minh** version Spring Vault hiện tại sẽ tạo đúng exception/cause cho mọi HTTP status; điểm đó cần integration test.
+These tests verify the *counting and stopping algorithm*. They **do not prove** your current Spring Vault version produces the exact exception/cause for every HTTP status; that requires integration testing.
 
-## 9. Kiểm thử tích hợp với Vault test
+## 9. Integration Testing Against a Test Vault
 
-Một môi trường thử nghiệm phù hợp gồm Vault test đã initialized/unsealed, KV v2 mount **kv-app**, dữ liệu **orders/config** giả, token workload chỉ có **read** và HTTP client cấu hình TLS/timeouts. Không thử gây lỗi bằng cách seal Vault dùng chung hoặc thay policy production.
+A suitable test environment consists of an initialized/unsealed test Vault, KV v2 mount **kv-app**, dummy **orders/config** data, a **read-only** workload token, and an HTTP client configured with TLS and timeouts. Never induce failures by sealing a shared Vault or altering production policies.
 
-Bộ test tích hợp nên bao gồm:
+The integration suite should cover:
 
-1. **Đọc bình thường:** xác minh KV path đúng, có dữ liệu, thời gian phản hồi nằm trong budget; số request là một.
-2. **Path thiếu:** gọi path KV v2 không tồn tại, xác nhận trả **null** hoặc tình huống not found phù hợp, không có retry.
-3. **Sai quyền:** dùng token không có read permission, xác minh bị từ chối với **403** và không gửi lại bằng chính token đó.
-4. **503 tạm thời:** dùng test proxy/fault injection trước Vault để trả 503 cho hai request đầu rồi chuyển tiếp lần ba; xác nhận tối đa ba lần và kết quả thành công.
-5. **503 liên tục:** proxy luôn trả 503; xác nhận ba lần rồi trả lỗi, không lặp vô hạn.
-6. **Timeout mạng:** proxy làm chậm response vượt read timeout; xác minh timeout và retry có giới hạn, đồng thời đo thời gian thực.
-7. **Không có leak:** kiểm tra log/trace khi lỗi nhiều lần không chứa X-Vault-Token, secret value, credential hoặc response body nhạy cảm.
-8. **Concurrent load:** với nhiều request đồng thời, quan sát jitter, concurrency limit và tổng request Vault để tránh retry storm.
+1. **Normal read:** verify correct KV path, returned data, response time within budget; request count is one.
+2. **Missing path:** call a nonexistent KV v2 path, confirm **null** or corresponding not-found behavior with zero retries.
+3. **Permission denied:** use a token lacking read permission, verify **403** rejection with no retries using the same token.
+4. **Transient 503:** place a test/fault-injection proxy in front of Vault returning 503 for the first two requests then forwarding the third; verify at most three attempts and a successful outcome.
+5. **Persistent 503:** proxy always returns 503; verify three attempts then failure, with no infinite loop.
+6. **Network timeout:** proxy delays response beyond read timeout; verify timeout and bounded retries, measuring actual elapsed time.
+7. **Zero leaks:** inspect logs/traces across repeated failures to confirm no `X-Vault-Token`, secret values, credentials, or sensitive response bodies appear.
+8. **Concurrent load:** under concurrent requests, observe jitter, concurrency caps, and total Vault requests to prevent retry storms.
 
-Khi test không thể tạo lỗi HTTP qua proxy, nên kiểm tra **classification adapter** bằng test riêng với exception thực tế của version Spring Vault thay vì chỉ giả định thông điệp lỗi có số 503.
+When tests cannot inject HTTP errors through a proxy, test the **classification adapter** separately against real exceptions thrown by your Spring Vault version rather than assuming error messages contain "503".
 
-## 10. Giám sát retry và giới hạn tải
+## 10. Monitoring Retries and Load Limits
 
-Để đánh giá retry có hiệu quả hay làm tình hình xấu hơn, ghi metric theo **operation**, **outcome**, **status class**, **attempt count** và **duration**:
+To evaluate whether retries help or worsen incidents, emit metrics by **operation**, **outcome**, **status class**, **attempt count**, and **duration**:
 
-| Metric gợi ý | Trả lời câu hỏi |
+| Suggested Metric | Question Answered |
 | --- | --- |
-| **vault_read_attempts_total** | Có bao nhiêu lời gọi thật sự đến Vault? |
-| **vault_read_retries_total** | Bao nhiêu lần gửi lại sau thất bại? |
-| **vault_read_retry_exhausted_total** | Bao nhiêu lượt không phục hồi trong giới hạn? |
-| **vault_read_latency_seconds** | Độ trễ tổng gồm retry/backoff là bao nhiêu? |
-| **vault_read_failures_total{reason}** | Lỗi do timeout, 403, 404, 5xx hay TLS? |
-| **vault_read_inflight** | Có bao nhiêu lời gọi đang chờ Vault cùng lúc? |
+| **vault_read_attempts_total** | How many actual calls hit Vault? |
+| **vault_read_retries_total** | How many retries occurred after failures? |
+| **vault_read_retry_exhausted_total** | How many operations failed to recover within bounds? |
+| **vault_read_latency_seconds** | What is total latency including retries/backoff? |
+| **vault_read_failures_total{reason}** | Were failures timeouts, 403, 404, 5xx, or TLS? |
+| **vault_read_inflight** | How many concurrent calls are awaiting Vault? |
 
-Tên metric là ví dụ minh họa, cần phù hợp quy chuẩn Micrometer/Prometheus của dự án. Không dùng **secret path đầy đủ**, token, tên người dùng hoặc nội dung secret làm label vì có thể gây lộ thông tin và tăng cardinality.
+Metric names are illustrative and should follow your project's Micrometer/Prometheus conventions. Never use **full secret paths**, tokens, usernames, or secret contents as labels, since that leaks sensitive metadata and blows up cardinality.
 
-Nên phân biệt:
+Distinguish clearly:
 
-- **Một logical request** tới service có thể tương ứng nhiều **physical attempts** gửi Vault.
-- Chỉ tính **retry** cho attempts từ lần 2 trở đi.
-- **Success after retry** vẫn là dấu hiệu Vault/đường mạng có bất ổn; không chỉ nhìn tỷ lệ request cuối thành công.
-- Theo dõi số lượng **403** tăng sau deploy policy/auth, **5xx** tăng khi Vault quá tải, và độ trễ p95/p99 tăng khi retry làm đầy thread pool.
+- **One logical request** to the service may correspond to multiple **physical attempts** sent to Vault.
+- Count **retries** starting from attempt 2 onward.
+- **Success after retry** is still a sign of Vault/network instability; do not look only at final request success rates.
+- Watch for rising **403**s after policy/auth deploys, rising **5xx**s under Vault overload, and rising p95/p99 latency as retries fill thread pools.
 
-Log an toàn có thể ở dạng:
+Safe logging can look like:
 
 ~~~text
 service=orders-api operation=kv-config-read attempt=2
@@ -518,40 +518,40 @@ service=orders-api operation=kv-config-read attempt=3
 outcome=success total_attempts=3
 ~~~
 
-Đừng log **VaultResponse**, header **X-Vault-Token**, bearer token, plaintext KV hoặc mật khẩu trong exception message. Nếu đường dẫn KV là metadata nhạy cảm, chỉ dùng nhãn logic **kv-config-read**.
+Never log **VaultResponse**, **X-Vault-Token** headers, bearer tokens, KV plaintext, or passwords in exception messages. If KV paths are sensitive metadata, use only logical labels such as **kv-config-read**.
 
-## 11. Các sai lầm hay gặp
+## 11. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Retry mọi **Exception** | Lặp vô ích với 403, 404, TLS lỗi và config sai | Chỉ retry lỗi đã phân loại |
-| Đặt **maxAttempts** rất lớn | Làm latency vượt deadline và tăng tải Vault | Giới hạn nhỏ, ví dụ ba attempts cho KV read |
-| Không backoff hoặc jitter | Nhiều instance đồng thời đánh Vault sau lỗi | Exponential backoff có jitter |
-| Retry GET động sinh lease | Có thể tạo nhiều credential ngoài dự kiến | Chọn chính sách theo semantics endpoint |
-| Retry cả trên gateway, SDK và service | Request nhân theo nhiều tầng | Có một tầng chịu trách nhiệm hoặc tổng budget |
-| Retry mãi khi 503 do Vault sealed | Không giúp phục hồi, tạo thêm tải | Xem health và cảnh báo operator |
-| Coi 429 của **/sys/health** là quota | Chẩn đoán sai trạng thái standby | Phân loại theo endpoint |
-| Coi null từ **read()** là lỗi hệ thống | Retry secret không tồn tại | Dùng nhánh dữ liệu thiếu |
-| Nuốt nguyên nhân cuối và trả secret rỗng | Khó chẩn đoán, nguy hiểm về nghiệp vụ | Giữ cause, map lỗi an toàn |
-| Dùng Thread.sleep trên Reactor event loop | Chặn event loop, giảm throughput | Retry phi đồng bộ phù hợp với reactive |
-| Dùng cached secret vô hạn khi Vault lỗi | Có thể dùng token/credential đã bị revoke | Chính sách cache, TTL, rotation và fail-safe |
-| Chỉ kiểm tra unit test retry | Không thấy lỗi adapter exception của Spring Vault | Thêm integration test với Vault và test proxy |
+| Retrying every **Exception** | Pointless loops on 403, 404, TLS failures, and misconfig | Retry only classified errors |
+| Setting a huge **maxAttempts** | Breaches deadlines and amplifies Vault load | Keep caps small, e.g., three attempts for KV reads |
+| Omitting backoff or jitter | Instances hit Vault in lockstep after failures | Exponential backoff with jitter |
+| Retrying dynamic GETs that issue leases | Can create unintended duplicate credentials | Pick policy by endpoint semantics |
+| Retrying at gateway, SDK, and service | Multiplies requests across layers | Assign a single retry owner or shared budget |
+| Retrying 503 endlessly when Vault is sealed | Cannot heal Vault; adds extra load | Check health and alert operators |
+| Treating **/sys/health** 429 as quota | Misdiagnoses standby node state | Classify by endpoint |
+| Treating **null** from **read()** as a system error | Retries nonexistent secrets | Use a dedicated missing-data branch |
+| Swallowing final cause and returning empty secret | Hard to diagnose, dangerous for business logic | Preserve cause, map errors safely |
+| Using `Thread.sleep` on a Reactor event loop | Blocks event loop, tanks throughput | Use non-blocking reactive retry operators |
+| Using cached secrets indefinitely when Vault fails | Risks using revoked tokens/credentials | Enforce cache policies, TTLs, rotation, and fail-safe |
+| Testing retries only with unit tests | Misses Spring Vault exception adapter mismatches | Add integration tests with Vault and test proxy |
 
-## 12. Checklist triển khai
+## 12. Implementation Checklist
 
-1. Xác định đúng **endpoint đọc**; chỉ áp dụng chính sách này cho KV read không tạo tài nguyên mới.
-2. Kiểm tra **VaultOperations.read(...)** hoặc **opsForKeyValue(...)** có thể trả null khi path không tồn tại; không retry null theo mặc định.
-3. Phân loại lỗi mạng và status của **version Spring Vault thực tế**; 400/403/404/TLS config lỗi phải dừng ngay.
-4. Cấu hình **maxAttempts = 3** (một lần đầu và tối đa hai retry), backoff tăng dần, jitter và HTTP timeout.
-5. Tính **tổng độ trễ xấu nhất** với deadline nghiệp vụ; kiểm tra các tầng bên ngoài đã có retry chưa.
-6. Giữ danh tính workload và ACL nguyên tắc tối thiểu; token hết hạn được xử lý bởi authentication/session đúng trách nhiệm.
-7. Dừng khi hết lượt, giữ nguyên exception cuối và trả lỗi an toàn; không log secret/token.
-8. Kiểm thử cả thành công lần đầu, thành công lần ba, 403 không retry, null không retry và lỗi 503 liên tục.
-9. Quan sát attempts, exhausted retries, latency, concurrent load và trạng thái Vault để chỉnh giới hạn dựa trên bằng chứng thực tế.
+1. Identify the exact **read endpoint**; apply this policy only to KV reads that create no new resources.
+2. Remember **VaultOperations.read(...)** or **opsForKeyValue(...)** can return `null` when a path does not exist; do not retry `null` by default.
+3. Classify network errors and statuses for your **actual Spring Vault version**; 400/403/404/TLS config errors must stop immediately.
+4. Configure **maxAttempts = 3** (one initial call plus up to two retries), exponential backoff, jitter, and HTTP timeouts.
+5. Check **worst-case total latency** against business deadlines; check whether outer layers already retry.
+6. Keep workload identity and ACLs least-privilege; expired tokens are handled by the responsible auth/session layer.
+7. Stop when attempts exhaust, preserve the final exception, and return a safe error; never log secrets or tokens.
+8. Test first-attempt success, third-attempt success, non-retried 403, non-retried `null`, and persistent 503.
+9. Monitor attempts, exhausted retries, latency, concurrent load, and Vault status to tune limits from real evidence.
 
-**Điểm cốt lõi:** trong **Spring Vault**, retry có ích khi lỗi đọc là tạm thời **và** việc thực hiện lại an toàn. Một chính sách tốt cần trả lời được ba câu hỏi: **“Có được thử lại không?”, “Còn bao nhiêu lượt?”, “Còn bao nhiêu thời gian?”**. Giới hạn rõ ràng giúp ứng dụng phục hồi sau sự cố ngắn mà vẫn bảo vệ Vault trước retry storm.
+**Core takeaway:** in **Spring Vault**, retries help when a read error is transient **and** repeating the call is safe. A sound policy answers three questions: **"May we retry?", "How many attempts remain?", and "How much time remains?"**. Clear bounds help applications recover from brief blips while protecting Vault from retry storms.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
 - [Spring Vault — Vault Client Access](https://docs.spring.io/spring-vault/reference/vault/vault-client.html).
 - [Spring Vault — VaultOperations API](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/core/VaultOperations.html).

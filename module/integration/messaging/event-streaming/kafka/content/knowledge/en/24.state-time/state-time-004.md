@@ -1,62 +1,62 @@
-# Event time, processing time và stream time
+# Event Time, Processing Time, and Stream Time
 
-Trong một hệ thống event streaming, một sự kiện có thể được tạo ở thiết bị, đến Kafka sau vài giây, rồi được ứng dụng xử lý muộn hơn nữa. Ba thời điểm đó trả lời ba câu hỏi khác nhau: sự việc thực sự xảy ra khi nào, broker nhận dữ liệu khi nào và ứng dụng xử lý khi nào. Kafka Streams còn có khái niệm **stream time** để điều khiển window, join và các phép xử lý phụ thuộc thời gian.
+In an event streaming system, an event can be generated at a device, arrive at Kafka several seconds later, and be processed by an application even later. Those three timestamps answer three different questions: when did the event actually happen, when did the broker receive the data, and when did the application process it. Kafka Streams also has the concept of **stream time** to drive windows, joins, and time-dependent operations.
 
-Nếu dùng nhầm loại thời gian, một báo cáo doanh thu theo giờ có thể xếp giao dịch vào sai giờ; một cảnh báo realtime có thể bị trễ; hoặc một cửa sổ tổng hợp có thể đóng trước khi sự kiện đến muộn được xử lý. Bài này giải thích cách chọn timestamp, cách Kafka lưu timestamp trong record và cách Kafka Streams tiến triển stream time.
+Using the wrong time type can misclassify transactions into the wrong hour in an hourly revenue report, delay real-time alerts, or close an aggregation window before late-arriving events are processed. This lesson explains how to choose timestamps, how Kafka stores timestamps in records, and how Kafka Streams advances stream time.
 
-## 1. Bốn khái niệm thời gian
+## 1. Four Time Concepts
 
-| Khái niệm | Trả lời câu hỏi | Ví dụ |
+| Concept | Answers the Question | Example |
 | --- | --- | --- |
-| **Event time** | Sự kiện thực sự xảy ra lúc nào tại nguồn? | Cảm biến ghi nhận nhiệt độ lúc 10:00:02. |
-| **Ingestion time** | Kafka broker append record vào partition lúc nào? | Broker nhận record và append lúc 10:00:08. |
-| **Processing time** | Ứng dụng xử lý record lúc nào? | Kafka Streams xử lý record lúc 10:00:09. |
-| **Stream time** | Kafka Streams đã quan sát timestamp dữ liệu đến mốc nào? | Task đã xử lý record có timestamp lớn nhất là 10:00:12. |
+| **Event time** | When did the event actually happen at the source? | Sensor records temperature at 10:00:02. |
+| **Ingestion time** | When did the Kafka broker append the record to the partition? | Broker receives and appends record at 10:00:08. |
+| **Processing time** | When did the application process the record? | Kafka Streams processes record at 10:00:09. |
+| **Stream time** | To what timestamp has Kafka Streams observed data so far? | Task has processed a record with a maximum timestamp of 10:00:12. |
 
-Event time, ingestion time và processing time là các mốc thời gian gắn với vòng đời của dữ liệu. Stream time là khái niệm nội bộ của Kafka Streams: thời gian dữ liệu tiến triển trong một task, được tính từ timestamp mà `TimestampExtractor` cung cấp. Không nên xem stream time như đồng hồ thực của máy chủ.
+Event time, ingestion time, and processing time are milestones tied to the data lifecycle. Stream time is an internal Kafka Streams concept: how data time progresses inside a task, computed from timestamps provided by `TimestampExtractor`. Do not treat stream time as the server's real wall clock.
 
 ```mermaid
 flowchart LR
-    A["Nguồn tạo sự kiện"] -->|"Event time"| B["Producer gửi record"]
+    A["Event source"] -->|"Event time"| B["Producer sends record"]
     B --> C["Kafka broker append"]
     C -->|"Ingestion time"| D["Topic partition"]
-    D --> E["Kafka Streams nhận và xử lý"]
-    E -->|"Processing time"| F["Stream task cập nhật stream time"]
+    D --> E["Kafka Streams receives and processes"]
+    E -->|"Processing time"| F["Stream task updates stream time"]
 ```
 
-Ví dụ một cảm biến ghi nhận nhiệt độ lúc 10:00:02 nhưng mất kết nối mạng. Record chỉ đến broker lúc 10:00:08 và ứng dụng đọc được lúc 10:00:09. Event time vẫn là 10:00:02; ingestion time là 10:00:08; processing time là 10:00:09. Nếu báo cáo cần thống kê nhiệt độ tại thời điểm cảm biến đo, phải dùng event time. Nếu muốn đo độ trễ từ broker đến ứng dụng, ingestion time và processing time mới là hai mốc cần so sánh.
+For example, a sensor records temperature at 10:00:02 but loses network connectivity. The record only reaches the broker at 10:00:08 and the application reads it at 10:00:09. Event time remains 10:00:02; ingestion time is 10:00:08; processing time is 10:00:09. If a report needs temperature statistics at the time the sensor measured them, event time must be used. If you want to measure latency from broker to application, ingestion time and processing time are the two points to compare.
 
-## 2. Timestamp trong Kafka record
+## 2. Timestamps in Kafka Records
 
-Từ Kafka 0.10, record có timestamp được lưu cùng dữ liệu. Timestamp này thường được producer gán và broker lưu lại, hoặc broker có thể thay bằng thời điểm append tùy cấu hình. Kafka cung cấp hai kiểu timestamp:
+Since Kafka 0.10, records store a timestamp alongside data. This timestamp is usually assigned by the producer and stored by the broker, or replaced by the broker with the append timestamp depending on configuration. Kafka provides two timestamp types:
 
-- `CreateTime`: timestamp do producer gửi trong record. Đây là mặc định. Nếu ứng dụng không truyền timestamp tường minh, producer thường dùng thời điểm gửi record làm timestamp. Chỉ khi producer đặt timestamp từ thời điểm xảy ra sự kiện thì `CreateTime` mới thực sự mang event time.
-- `LogAppendTime`: broker gán timestamp tại thời điểm append record vào log. Đây là ingestion time ở broker. Broker ghi đè timestamp do producer gửi.
+- `CreateTime`: timestamp sent by the producer in the record. This is the default. If the application does not pass an explicit timestamp, the producer typically uses the send time as the timestamp. Only when the producer sets the timestamp from when the event occurred does `CreateTime` truly represent event time.
+- `LogAppendTime`: broker assigns the timestamp when appending the record to the log. This is ingestion time at the broker. The broker overwrites the timestamp sent by the producer.
 
-Cấu hình broker `log.message.timestamp.type` nhận `CreateTime` hoặc `LogAppendTime`; topic có cấu hình `message.timestamp.type` để ghi đè mặc định broker. [Kafka 4.4 Broker Configs](https://kafka.apache.org/44/configuration/broker-configs/) và [Kafka 4.4 Topic Configs](https://kafka.apache.org/44/configuration/topic-configs/).
+The broker config `log.message.timestamp.type` accepts `CreateTime` or `LogAppendTime`; topics have `message.timestamp.type` to override the broker default. [Kafka 4.4 Broker Configs](https://kafka.apache.org/44/configuration/broker-configs/) and [Kafka 4.4 Topic Configs](https://kafka.apache.org/44/configuration/topic-configs/).
 
-Ví dụ cấu hình mặc định để giữ timestamp từ producer:
+Default configuration example to keep producer timestamps:
 
 ```properties
 # server.properties
 log.message.timestamp.type=CreateTime
 ```
 
-Hoặc đặt riêng cho một topic:
+Or set per topic:
 
 ```properties
 message.timestamp.type=CreateTime
 ```
 
-Nếu muốn timestamp do broker ghi lúc append:
+If you want timestamps assigned by the broker at append time:
 
 ```properties
 message.timestamp.type=LogAppendTime
 ```
 
-### 2.1. Producer phải gửi event time tường minh
+### 2.1. Producers Must Send Explicit Event Time
 
-Giả sử payload chứa `occurredAt`, là thời điểm sự kiện xảy ra tại hệ thống nguồn. Producer nên đặt timestamp của Kafka record bằng giá trị đó, chuyển sang epoch milliseconds UTC:
+Suppose a payload contains `occurredAt`, the time the event occurred at the source system. The producer should set the Kafka record timestamp to that value, converted to UTC epoch milliseconds:
 
 ```java
 Instant occurredAt = event.occurredAt();
@@ -72,23 +72,23 @@ ProducerRecord<String, OrderEvent> record = new ProducerRecord<>(
 producer.send(record);
 ```
 
-Constructor này nhận timestamp theo milliseconds kể từ Unix epoch. Dùng `Instant` giúp biểu diễn một thời điểm tuyệt đối; tránh tự chuyển một giờ địa phương không có timezone thành epoch milliseconds. Nếu broker/topic dùng `LogAppendTime`, broker sẽ thay timestamp record bằng thời gian append, dù payload vẫn có thể giữ `occurredAt` gốc.
+This constructor accepts a timestamp in milliseconds since the Unix epoch. Using `Instant` represents an absolute point in time; avoid manually converting a local time without a timezone into epoch milliseconds. If the broker/topic uses `LogAppendTime`, the broker will replace the record timestamp with the append time, though the payload can still retain the original `occurredAt`.
 
-Không nên giả định timestamp trong Kafka record luôn là event time. Hãy xác định rõ ai tạo timestamp, đồng hồ nguồn có được đồng bộ không, producer có truyền timestamp hay không và topic đang dùng `CreateTime` hay `LogAppendTime`.
+Do not assume a Kafka record timestamp is always event time. Clearly identify who creates the timestamp, whether source clocks are synchronized, whether producers pass timestamps, and whether the topic uses `CreateTime` or `LogAppendTime`.
 
-## 3. Event time và dữ liệu đến không đúng thứ tự
+## 3. Event Time and Out-of-Order Data
 
-Trong hệ thống phân tán, record có thể đến Kafka theo thứ tự khác với thứ tự sự kiện xảy ra. Nguyên nhân thường gặp gồm:
+In distributed systems, records may arrive at Kafka in a different order than the events occurred. Common causes include:
 
-- Thiết bị hoặc ứng dụng nguồn mất mạng rồi gửi bù dữ liệu.
-- Nhiều producer gửi sự kiện từ các vùng địa lý có độ trễ khác nhau.
-- Retry làm một sự kiện được gửi lại sau các sự kiện mới hơn.
-- Đồng hồ trên thiết bị lệch hoặc chưa đồng bộ.
-- Consumer replay dữ liệu lịch sử sau khi ứng dụng đã xử lý các sự kiện mới.
+- Devices or source apps going offline and backfilling data later.
+- Multiple producers sending events from geographic regions with varying latencies.
+- Retries causing an older event to be resent after newer events.
+- Skewed or unsynchronized device clocks.
+- Consumers replaying historical data after the application has already processed newer events.
 
-Kafka bảo đảm thứ tự append trong một partition theo offset. Điều đó không bảo đảm timestamp event time tăng dần theo offset. Một partition có thể chứa record timestamp 10:00:03, tiếp theo 10:00:01 rồi 10:00:05. Đây là dữ liệu đến không đúng thứ tự (out-of-order), dù thứ tự lưu trữ theo offset vẫn rõ ràng.
+Kafka guarantees append order within a partition by offset. That does not guarantee event-time timestamps increase monotonically with offsets. A partition can contain a record with timestamp 10:00:03, followed by 10:00:01, and then 10:00:05. This is out-of-order data, even though log storage order by offset remains well-defined.
 
-Ví dụ:
+Example:
 
 | Record | Event time | Ingestion time | Processing time |
 | --- | --- | --- | --- |
@@ -96,11 +96,11 @@ Ví dụ:
 | B | 10:00:01 | 10:00:09 | 10:00:10 |
 | C | 10:00:08 | 10:00:10 | 10:00:11 |
 
-Record B đến sau A nhưng mô tả sự kiện xảy ra trước A. Nếu tính số sự kiện theo phút bằng processing time, B sẽ bị xếp vào thời điểm 10:00:10. Nếu dùng event time, cả A và B được xếp vào phút 10:00, đúng với thời điểm nguồn phát sinh dữ liệu.
+Record B arrives after A but describes an event that occurred before A. If counting events per minute using processing time, B would be placed at 10:00:10. Using event time, both A and B fall into the 10:00 minute, matching when the source generated the data.
 
-## 4. Processing time
+## 4. Processing Time
 
-Processing time là thời điểm ứng dụng thực sự xử lý record. Trong Kafka Streams, có thể chọn `WallclockTimestampExtractor` để gán timestamp theo đồng hồ hệ thống tại lúc record được xử lý:
+Processing time is when the application actually processes the record. In Kafka Streams, you can choose `WallclockTimestampExtractor` to assign timestamps from the system clock when a record is processed:
 
 ```java
 Properties props = new Properties();
@@ -110,19 +110,19 @@ props.put(
 );
 ```
 
-Khi dùng extractor này, stream processing dựa trên thời điểm xử lý thay vì thời điểm sự kiện xảy ra. Cách này hữu ích khi nghiệp vụ quan tâm đến thời gian hệ thống nhận và xử lý công việc, ví dụ đo tải xử lý hiện tại hoặc tạo thống kê theo thời điểm worker thực thi.
+With this extractor, stream processing relies on processing time rather than event occurrence time. This is useful when business logic cares about when the system receives and processes work—for example, measuring current processing load or building stats by worker execution time.
 
-Processing time có một đặc điểm quan trọng: nếu record nằm trong Kafka nhiều giờ rồi consumer mới đọc, record được gán thời gian xử lý hiện tại. Khi replay cùng dữ liệu vào một thời điểm khác, record sẽ rơi vào cửa sổ khác. Vì vậy, processing-time aggregation thường không tái lập kết quả lịch sử giống event-time aggregation.
+Processing time has an important characteristic: if a record sits in Kafka for hours before a consumer reads it, the record receives the current processing time. Replaying the same data at another time places records into different windows. Therefore, processing-time aggregations generally do not reproduce historical results the way event-time aggregations do.
 
-Processing time cũng không phải ingestion time. `WallclockTimestampExtractor` lấy thời gian khi Streams xử lý record; `LogAppendTime` được broker ghi khi record được append. Hai thời điểm có thể cách nhau lâu nếu consumer bị lag.
+Processing time is also not ingestion time. `WallclockTimestampExtractor` reads the time when Streams processes the record; `LogAppendTime` is recorded by the broker when appending the record. These two timestamps can be far apart if the consumer lags.
 
-## 5. Stream time trong Kafka Streams
+## 5. Stream Time in Kafka Streams
 
-Kafka Streams gán timestamp cho từng record qua interface `TimestampExtractor`. Timestamp đó được dùng để điều khiển các thao tác phụ thuộc thời gian như window và join.
+Kafka Streams assigns a timestamp to each record via the `TimestampExtractor` interface. That timestamp drives time-dependent operations such as windows and joins.
 
-**Stream time là timestamp lớn nhất mà một task đã quan sát trong các record được xử lý**, tính cả record hiện tại. Nó được theo dõi theo từng stream task, không phải một đồng hồ toàn cục chung cho cả ứng dụng. Stream time có thể xem như high-watermark nội bộ của task.
+**Stream time is the maximum timestamp a task has observed across processed records**, including the current record. It is tracked per stream task, not as a global clock shared across the entire application. Stream time can be viewed as a task's internal high-watermark.
 
-Ví dụ task lần lượt xử lý các timestamp:
+For example, a task processes timestamps in sequence:
 
 ```text
 Record A: 10:00:02  -> stream time = 10:00:02
@@ -131,23 +131,23 @@ Record C: 10:00:08  -> stream time = 10:00:08
 Record D: 10:00:05  -> stream time = 10:00:08
 ```
 
-Stream time không lùi khi nhận record có timestamp cũ hơn. Record cũ vẫn có thể được xử lý, nhưng nó không làm stream time giảm xuống. Các window sẽ quyết định có chấp nhận record đến muộn đó hay không dựa trên grace period.
+Stream time never moves backward when receiving a record with an older timestamp. Older records can still be processed, but they do not lower stream time. Windows decide whether to accept such late-arriving records based on their grace period.
 
-### 5.1. Stream time không phải wall-clock time
+### 5.1. Stream Time Is Not Wall-Clock Time
 
-Stream time tiến triển theo record được xử lý. Nếu không có record mới, stream time không tự tăng theo thời gian thực. Nếu task đang chờ dữ liệu hoặc đang idle, các phép toán dựa trên stream time cũng có thể chưa tiến triển.
+Stream time advances according to processed records. If no new records arrive, stream time does not advance on its own with real time. If a task is waiting for data or idle, operations driven by stream time may also pause advancing.
 
-Điều này tạo ra một khác biệt dễ nhầm:
+This creates a common point of confusion:
 
-| Cơ chế | Đồng hồ điều khiển | Khi không có record mới |
+| Mechanism | Driving Clock | When No New Records Arrive |
 | --- | --- | --- |
-| Window theo stream time | Timestamp record sau `TimestampExtractor` | Stream time đứng yên; window chưa tự đóng chỉ vì đồng hồ máy chạy tiếp. |
-| Punctuation `STREAM_TIME` | Stream time của task | Callback không được gọi cho đến khi stream time tiến triển. |
-| Punctuation `WALL_CLOCK_TIME` | Đồng hồ hệ thống | Callback vẫn có thể được gọi theo lịch dù không có record mới. |
+| Stream-time window | Record timestamp from `TimestampExtractor` | Stream time stands still; windows do not close solely because the machine clock advances. |
+| `STREAM_TIME` punctuation | Task's stream time | Callback is not invoked until stream time advances. |
+| `WALL_CLOCK_TIME` punctuation | System clock | Callback can still be invoked on schedule even without new records. |
 
-Kafka Streams Processor API hỗ trợ cả `PunctuationType.STREAM_TIME` và `PunctuationType.WALL_CLOCK_TIME`. Dùng stream-time punctuation cho công việc cần tiến triển theo timestamp dữ liệu; dùng wall-clock punctuation cho tác vụ định kỳ theo đồng hồ máy như phát heartbeat hoặc kiểm tra trạng thái. [Kafka Streams Processor API](https://kafka.apache.org/44/streams/developer-guide/processor-api/) và [ProcessingContext Javadoc](https://kafka.apache.org/44/javadoc/org/apache/kafka/streams/processor/api/ProcessingContext.html).
+The Kafka Streams Processor API supports both `PunctuationType.STREAM_TIME` and `PunctuationType.WALL_CLOCK_TIME`. Use stream-time punctuation for work that should progress with data timestamps; use wall-clock punctuation for periodic wall-clock tasks such as emitting heartbeats or checking status. [Kafka Streams Processor API](https://kafka.apache.org/44/streams/developer-guide/processor-api/) and [ProcessingContext Javadoc](https://kafka.apache.org/44/javadoc/org/apache/kafka/streams/processor/api/ProcessingContext.html).
 
-Ví dụ minh họa cách đăng ký hai loại punctuation trong `Processor#init()`:
+Illustrative example registering both punctuation types in `Processor#init()`:
 
 ```java
 context.schedule(
@@ -163,13 +163,13 @@ context.schedule(
 );
 ```
 
-Callback stream-time chỉ chạy khi record làm stream time tiến triển đến mốc tiếp theo. Callback wall-clock được kích hoạt độc lập với record mới. Tuy vậy, callback vẫn chạy trong runtime của Kafka Streams; nó không phải một scheduler hệ điều hành bên ngoài.
+The stream-time callback only runs when records advance stream time to the next mark. The wall-clock callback triggers independently of new records. However, callbacks still execute within the Kafka Streams runtime; it is not an external OS scheduler.
 
-### 5.2. TimestampExtractor quyết định ý nghĩa stream time
+### 5.2. `TimestampExtractor` Determines the Meaning of Stream Time
 
-Với extractor mặc định `FailOnInvalidTimestamp`, Kafka Streams đọc timestamp đã được lưu trong Kafka record. Do đó, nếu topic dùng `CreateTime` và producer gửi event time, stream time mang semantics event time. Nếu topic dùng `LogAppendTime`, stream time mặc định sẽ tiến triển theo ingestion time.
+With the default extractor `FailOnInvalidTimestamp`, Kafka Streams reads the timestamp stored in the Kafka record. Thus, if the topic uses `CreateTime` and producers send event time, stream time carries event-time semantics. If the topic uses `LogAppendTime`, stream time defaults to advancing with ingestion time.
 
-Nếu muốn dùng event time nằm trong payload, hãy viết extractor để lấy trường đó. Ví dụ dưới đây giả sử deserializer đã chuyển value thành `OrderEvent`:
+If you want to use an event time embedded inside the payload, write an extractor to read that field. The example below assumes the deserializer has converted the value to `OrderEvent`:
 
 ```java
 public record OrderEvent(
@@ -203,7 +203,7 @@ public final class OrderEventTimestampExtractor
 }
 ```
 
-Đăng ký extractor:
+Registering the extractor:
 
 ```java
 props.put(
@@ -212,15 +212,15 @@ props.put(
 );
 ```
 
-`TimestampExtractor` phải stateless. Giá trị timestamp phải là milliseconds kể từ 00:00:00 UTC ngày 1-1-1970. Theo Javadoc Kafka 4.4, trả về timestamp âm làm record bị bỏ qua mà không xử lý; nếu timestamp không hợp lệ là lỗi nghiêm trọng, extractor có thể ném `RuntimeException` để dừng ứng dụng và điều tra. [TimestampExtractor Javadoc](https://kafka.apache.org/44/javadoc/org/apache/kafka/streams/processor/TimestampExtractor.html).
+`TimestampExtractor` must be stateless. Returned timestamps must be milliseconds since 00:00:00 UTC on January 1, 1970. Per Kafka 4.4 Javadoc, returning a negative timestamp causes the record to be skipped without processing; if an invalid timestamp is a severe error, the extractor can throw a `RuntimeException` to stop the application for investigation. [TimestampExtractor Javadoc](https://kafka.apache.org/44/javadoc/org/apache/kafka/streams/processor/TimestampExtractor.html).
 
-Không nên tự động thay timestamp thiếu bằng `System.currentTimeMillis()` nếu ứng dụng đang cần event-time semantics. Việc đó âm thầm trộn event time và processing time, làm kết quả window khó giải thích. Hãy chọn chính sách rõ ràng: từ chối record, chuyển sang dead-letter topic, hoặc dùng một fallback có giám sát và được nghiệp vụ chấp nhận.
+Do not automatically substitute missing timestamps with `System.currentTimeMillis()` when the application requires event-time semantics. Doing so silently mixes event time and processing time, making window results hard to explain. Choose a clear policy: reject the record, route to a dead-letter topic, or use a monitored fallback approved by the business.
 
-## 6. Window và grace period xử lý late event
+## 6. Windows and Grace Periods for Late Events
 
-Window là khoảng thời gian dùng để nhóm record, ví dụ đếm số đơn hàng mỗi 5 phút. Với event-time window, Kafka Streams dựa trên timestamp record đã trích xuất để xác định record thuộc cửa sổ nào.
+A window is a time interval used to group records—for instance, counting orders every 5 minutes. With event-time windows, Kafka Streams uses the extracted record timestamp to determine which window a record belongs to.
 
-Ví dụ tạo tumbling window 5 phút và cho phép record đến muộn trong 2 phút:
+Example creating a 5-minute tumbling window allowing late records for 2 minutes:
 
 ```java
 KTable<Windowed<String>, Long> ordersPerCustomer = events
@@ -235,38 +235,38 @@ KTable<Windowed<String>, Long> ordersPerCustomer = events
     .count();
 ```
 
-Giả sử một cửa sổ có khoảng thời gian `[10:00, 10:05)`, grace period là 2 phút. Cửa sổ tiếp tục nhận out-of-order record cho đến khi stream time đạt `10:07`. Khi `stream_time >= window_end + grace_period`, cửa sổ được đóng; record đến sau mốc đó mà timestamp thuộc cửa sổ cũ sẽ bị loại khỏi phép tính window.
+Suppose a window spans `[10:00, 10:05)` with a 2-minute grace period. The window continues accepting out-of-order records until stream time reaches `10:07`. Once `stream_time >= window_end + grace_period`, the window closes; records arriving after that point whose timestamps fall into the old window are excluded from the window calculation.
 
-Grace period là mức trễ cho phép được tính theo stream time, không phải bộ đếm hai phút theo wall clock kể từ lúc record đầu tiên đến. Nếu stream time đứng yên vì không có record mới, cửa sổ không tự đóng chỉ vì hai phút thực đã trôi qua. Nếu một record có timestamp tương lai làm stream time nhảy vọt, nhiều cửa sổ cũ có thể đóng ngay.
+The grace period is the allowed lateness measured in stream time, not a two-minute wall-clock timer starting when the first record arrives. If stream time stalls due to no new records, the window does not automatically close just because two real minutes elapsed. Conversely, if a record with a future timestamp causes stream time to jump ahead, many older windows can close immediately.
 
-### 6.1. Ví dụ late event
+### 6.1. Late Event Example
 
-Với cửa sổ `[10:00, 10:05)` và grace 2 phút:
+For window `[10:00, 10:05)` and 2-minute grace:
 
-| Tình huống | Stream time trước khi record đến | Timestamp record | Kết quả |
+| Scenario | Stream time before record arrives | Record timestamp | Outcome |
 | --- | --- | --- | --- |
-| Record đến khi stream time là 10:06:30 | 10:06:30 | 10:04:50 | Được chấp nhận vì cửa sổ chưa đóng. |
-| Record đến khi stream time là 10:07:00 | 10:07:00 | 10:04:50 | Đã đến ngưỡng đóng; record bị loại khỏi window. |
-| Record đến khi stream time là 10:08:20 | 10:08:20 | 10:04:50 | Quá grace period; record bị loại khỏi window. |
+| Record arrives when stream time is 10:06:30 | 10:06:30 | 10:04:50 | Accepted because the window is not closed yet. |
+| Record arrives when stream time is 10:07:00 | 10:07:00 | 10:04:50 | Closure threshold reached; record is excluded from the window. |
+| Record arrives when stream time is 10:08:20 | 10:08:20 | 10:04:50 | Past grace period; record is excluded from the window. |
 
-Grace càng dài thì hệ thống chấp nhận dữ liệu đến muộn nhiều hơn, nhưng state window phải được giữ lâu hơn và kết quả cuối cùng có thể được phát muộn hơn. Nếu dùng `Suppressed.untilWindowCloses(...)`, kết quả cuối chỉ được phát khi window đóng; cần cân bằng grace period với yêu cầu latency và bộ nhớ buffer. [Kafka Streams DSL API — Windowing](https://kafka.apache.org/44/streams/developer-guide/dsl-api/) và [Windows Javadoc](https://kafka.apache.org/44/javadoc/org/apache/kafka/streams/kstream/Windows.html).
+A longer grace period accepts more late data, but window state must be retained longer and final results may be emitted later. If using `Suppressed.untilWindowCloses(...)`, final results are only emitted when the window closes; balance grace period against latency and buffer memory requirements. [Kafka Streams DSL API — Windowing](https://kafka.apache.org/44/streams/developer-guide/dsl-api/) and [Windows Javadoc](https://kafka.apache.org/44/javadoc/org/apache/kafka/streams/kstream/Windows.html).
 
-## 7. Chọn semantics theo nghiệp vụ
+## 7. Choosing Semantics by Business Need
 
-| Bài toán | Thời gian nên cân nhắc | Vì sao |
+| Use Case | Time to Consider | Why |
 | --- | --- | --- |
-| Doanh thu theo giờ phát sinh giao dịch | Event time | Giao dịch cần được ghi nhận vào thời điểm nghiệp vụ xảy ra, kể cả khi gửi trễ. |
-| Theo dõi thời điểm broker nhận sự kiện | Ingestion time | Cần đo thời gian từ nguồn đến Kafka hoặc kiểm toán thời điểm broker append. |
-| Đo thời gian xử lý của consumer | Processing time kết hợp ingestion time | So sánh lúc broker nhận với lúc ứng dụng xử lý để đo queue/consumer delay. |
-| Báo cáo telemetry từ thiết bị mất mạng | Event time + grace period | Dữ liệu gửi bù cần được xếp về thời điểm thiết bị đo. |
-| Heartbeat định kỳ dù không có message | Wall-clock punctuation hoặc scheduler bên ngoài | Tác vụ phải chạy theo thời gian thực, không phụ thuộc stream activity. |
-| Tổng hợp theo thời điểm worker thực thi | Processing time | Nghiệp vụ quan tâm tải hoặc hành vi của hệ thống xử lý. |
+| Hourly revenue by transaction time | Event time | Transactions should be recorded at the business occurrence time, even if sent late. |
+| Tracking when the broker received events | Ingestion time | Needed to measure source-to-Kafka latency or audit broker append times. |
+| Measuring consumer processing latency | Processing time combined with ingestion time | Compare broker receive time against app processing time to measure queue/consumer delay. |
+| Telemetry reports from offline devices | Event time + grace period | Backfilled data must be bucketed at the time devices took measurements. |
+| Periodic heartbeats even without messages | Wall-clock punctuation or external scheduler | Task must run in real time, independent of stream activity. |
+| Aggregations by worker execution time | Processing time | Business cares about processing system load or behavior. |
 
-Không có một loại thời gian đúng cho mọi pipeline. Một ứng dụng có thể dùng event time cho window phân tích nhưng vẫn ghi ingestion timestamp để đo độ trễ. Có thể lưu cả ba mốc trong payload/header hoặc metrics để điều tra: `occurredAt`, `brokerTimestamp` và `processedAt`.
+No single time type fits every pipeline. An application can use event time for analytical windows while also recording ingestion timestamps to measure latency. Store all three timestamps in payloads/headers or metrics for investigation: `occurredAt`, `brokerTimestamp`, and `processedAt`.
 
-## 8. Ví dụ cấu hình Kafka Streams dùng event time
+## 8. Example Kafka Streams Configuration Using Event Time
 
-Giả sử topic `orders` chứa `OrderEvent` với trường `occurredAt`. Producer đặt Kafka record timestamp từ trường này, topic dùng `CreateTime`, và Streams sử dụng timestamp mặc định hoặc custom extractor tương ứng.
+Suppose topic `orders` contains `OrderEvent` with field `occurredAt`. Producers set the Kafka record timestamp from this field, the topic uses `CreateTime`, and Streams uses the default or a matching custom extractor.
 
 ```java
 Properties props = new Properties();
@@ -293,53 +293,53 @@ KTable<Windowed<String>, Long> counts = events
     .count();
 ```
 
-Đoạn code giả định `orderEventSerde` đã được cấu hình và các import Kafka Streams cần thiết đã có. Với topic nhiều partition, window aggregation được thực hiện theo key và task; stream time là theo task, vì thế các partition được gán vào những task khác nhau có thể tiến triển thời gian khác nhau.
+The snippet assumes `orderEventSerde` is configured and required Kafka Streams imports are present. For multi-partition topics, windowed aggregations run per key and task; stream time is tracked per task, so partitions assigned to different tasks may advance time differently.
 
-## 9. Những lỗi thời gian thường gặp
+## 9. Common Time Pitfalls
 
-| Triệu chứng | Nguyên nhân có thể | Hướng kiểm tra |
+| Symptom | Possible Cause | Troubleshooting Step |
 | --- | --- | --- |
-| Giao dịch bị xếp vào giờ consumer xử lý | Producer không đặt event timestamp; record dùng timestamp gửi hoặc `LogAppendTime`. | Kiểm tra `ProducerRecord` timestamp và `message.timestamp.type`. |
-| Window đóng quá sớm | Grace period quá ngắn hoặc stream time bị đẩy nhanh bởi timestamp tương lai. | Kiểm tra timestamp extractor, clock nguồn và stream time của task. |
-| Window không đóng dù đã chờ lâu | Không có record mới để stream time tiến triển. | Xem có đang chờ stream-time window đóng trong một luồng idle không; cân nhắc wall-clock punctuation nếu nghiệp vụ cần thời gian thực. |
-| Record cũ bị drop | Timestamp thuộc window đã qua grace period. | Kiểm tra event time, stream time và grace period; xác định tỷ lệ late records. |
-| Replay tạo kết quả khác | Pipeline dùng processing time hoặc dữ liệu đầu vào timestamp thay đổi. | So sánh extractor và record timestamps giữa lần chạy. |
-| Stream time nhảy bất thường | Một record có timestamp tương lai hoặc clock nguồn lệch. | Kiểm tra timestamp đầu vào, đồng bộ NTP và quy tắc validate timestamp. |
-| Timestamp invalid hoặc không có | Producer/serializer không gán timestamp đúng hoặc custom extractor đọc sai field. | Kiểm tra đơn vị milliseconds, timezone và policy xử lý record lỗi. |
+| Transactions placed in consumer processing hour | Producer did not set event timestamp; record uses send time or `LogAppendTime`. | Check `ProducerRecord` timestamp and `message.timestamp.type`. |
+| Windows close too early | Grace period too short or stream time pushed forward by future timestamps. | Inspect timestamp extractor, source clocks, and task stream time. |
+| Windows never close despite long wait | No new records arriving to advance stream time. | Check whether waiting on stream-time window closure in an idle stream; consider wall-clock punctuation if business requires real time. |
+| Old records dropped | Timestamp belongs to a window past its grace period. | Check event time, stream time, and grace period; measure late-record rate. |
+| Replay produces different results | Pipeline uses processing time or input record timestamps changed. | Compare extractor and record timestamps between runs. |
+| Stream time jumps abnormally | A record carries a future timestamp or source clock is skewed. | Inspect input timestamps, NTP sync, and timestamp validation rules. |
+| Invalid or missing timestamp | Producer/serializer assigns incorrect timestamp or custom extractor reads wrong field. | Verify millisecond units, timezone, and invalid-record policy. |
 
-Đặc biệt chú ý đơn vị thời gian. `Instant.toEpochMilli()` trả về milliseconds; nếu producer vô tình gửi epoch seconds, timestamp sẽ nằm gần năm 1970. Nếu gửi microseconds hoặc nanoseconds như milliseconds, timestamp có thể nhảy đến tương lai rất xa và làm stream time tiến triển sai.
+Pay special attention to time units. `Instant.toEpochMilli()` returns milliseconds; if a producer accidentally sends epoch seconds, timestamps will land near the year 1970. If microseconds or nanoseconds are sent as milliseconds, timestamps can jump far into the future and skew stream time progression.
 
-## 10. Checklist thiết kế
+## 10. Design Checklist
 
-Trước khi triển khai pipeline phụ thuộc thời gian, hãy xác nhận:
+Before deploying a time-dependent pipeline, confirm:
 
-1. Event time đến từ nguồn nào và nguồn có đồng bộ đồng hồ không?
-2. Producer có đặt timestamp trong Kafka record không, hay chỉ lưu timestamp trong payload?
-3. Topic/broker dùng `CreateTime` hay `LogAppendTime`?
-4. `TimestampExtractor` mặc định có đủ không, hay cần đọc trường event time trong payload?
-5. Timestamp có ở epoch milliseconds UTC, hợp lệ và nằm trong phạm vi cho phép không?
-6. Độ trễ đến muộn tối đa thường gặp là bao lâu và grace period được chọn dựa trên số liệu nào?
-7. Có cần kết quả cuối cùng sau khi window đóng hay chấp nhận các bản cập nhật liên tục?
-8. Tác vụ định kỳ cần tiến triển theo stream time hay phải chạy theo wall-clock time ngay cả khi stream idle?
-9. Metrics có đo được late records, processing lag và độ lệch timestamp không?
+1. Where does event time originate and are source clocks synchronized?
+2. Does the producer set the Kafka record timestamp, or only store the timestamp inside the payload?
+3. Does the topic/broker use `CreateTime` or `LogAppendTime`?
+4. Is the default `TimestampExtractor` sufficient, or must it read an event-time field from the payload?
+5. Are timestamps in UTC epoch milliseconds, valid, and within acceptable bounds?
+6. What is the typical maximum late arrival delay, and what metrics back the chosen grace period?
+7. Are final results only needed after window close, or are continuous updates acceptable?
+8. Should periodic tasks progress with stream time or run on wall-clock time even when the stream is idle?
+9. Do metrics measure late records, processing lag, and timestamp skew?
 
-## 11. Ghi nhớ
+## 11. Key Takeaways
 
-- Event time là lúc sự kiện xảy ra tại nguồn; ingestion time là lúc broker append record; processing time là lúc ứng dụng xử lý record.
-- Kafka record có timestamp `CreateTime` hoặc `LogAppendTime`. `CreateTime` chỉ đại diện event time nếu producer gửi timestamp nguồn một cách tường minh.
-- Kafka Streams lấy timestamp qua `TimestampExtractor`; extractor quyết định semantics thời gian mà các phép window/join sử dụng.
-- Stream time là timestamp lớn nhất đã quan sát trong từng task. Nó tăng theo record, không tự tăng khi stream idle và không phải wall-clock time.
-- Grace period cho phép nhận out-of-order record đến một mốc stream time xác định; record đến sau khi window đóng sẽ bị loại khỏi window đó.
-- `STREAM_TIME` punctuation phụ thuộc dữ liệu; `WALL_CLOCK_TIME` punctuation phụ thuộc đồng hồ hệ thống và vẫn có thể chạy khi không có record mới.
-- Hãy lưu và quan sát cả event time, ingestion time, processing time nếu cần đo latency và điều tra dữ liệu đến trễ.
+- Event time is when an event occurred at the source; ingestion time is when the broker appended the record; processing time is when the application processed the record.
+- Kafka records carry `CreateTime` or `LogAppendTime` timestamps. `CreateTime` only represents event time if the producer explicitly supplies the source timestamp.
+- Kafka Streams extracts timestamps via `TimestampExtractor`; the extractor determines the time semantics used by windows and joins.
+- Stream time is the highest timestamp observed within each task. It advances with records, does not advance on its own when streams are idle, and is not wall-clock time.
+- Grace periods permit out-of-order records up to a defined stream-time threshold; records arriving after the window closes are excluded from that window.
+- `STREAM_TIME` punctuation depends on data; `WALL_CLOCK_TIME` punctuation depends on the system clock and can fire without new records.
+- Record and monitor event time, ingestion time, and processing time when measuring latency and investigating late-arriving data.
 
-## Tài liệu tham khảo
+## References
 
-- [Apache Kafka 4.4 Streams Core Concepts](https://kafka.apache.org/44/streams/core-concepts/) — event time, processing time, ingestion time và stream time.
-- [Apache Kafka 4.4 Streams Config](https://kafka.apache.org/44/streams/developer-guide/config-streams/) — timestamp extractor mặc định và `WallclockTimestampExtractor`.
-- [Apache Kafka 4.4 Processor API](https://kafka.apache.org/44/streams/developer-guide/processor-api/) — stream-time và wall-clock punctuation.
-- [Apache Kafka 4.4 Streams DSL API](https://kafka.apache.org/44/streams/developer-guide/dsl-api/) — window, grace period và late records.
-- [TimestampExtractor Javadoc](https://kafka.apache.org/44/javadoc/org/apache/kafka/streams/processor/TimestampExtractor.html) — hợp đồng timestamp extractor.
-- [ProcessingContext Javadoc](https://kafka.apache.org/44/javadoc/org/apache/kafka/streams/processor/api/ProcessingContext.html) — `currentStreamTimeMs` và `currentSystemTimeMs`.
+- [Apache Kafka 4.4 Streams Core Concepts](https://kafka.apache.org/44/streams/core-concepts/) — event time, processing time, ingestion time, and stream time.
+- [Apache Kafka 4.4 Streams Config](https://kafka.apache.org/44/streams/developer-guide/config-streams/) — default timestamp extractor and `WallclockTimestampExtractor`.
+- [Apache Kafka 4.4 Processor API](https://kafka.apache.org/44/streams/developer-guide/processor-api/) — stream-time and wall-clock punctuation.
+- [Apache Kafka 4.4 Streams DSL API](https://kafka.apache.org/44/streams/developer-guide/dsl-api/) — windows, grace period, and late records.
+- [TimestampExtractor Javadoc](https://kafka.apache.org/44/javadoc/org/apache/kafka/streams/processor/TimestampExtractor.html) — timestamp extractor contract.
+- [ProcessingContext Javadoc](https://kafka.apache.org/44/javadoc/org/apache/kafka/streams/processor/api/ProcessingContext.html) — `currentStreamTimeMs` and `currentSystemTimeMs`.
 - [Kafka 4.4 Broker Configs](https://kafka.apache.org/44/configuration/broker-configs/) — `log.message.timestamp.type`.
 - [Kafka 4.4 Topic Configs](https://kafka.apache.org/44/configuration/topic-configs/) — `message.timestamp.type`.

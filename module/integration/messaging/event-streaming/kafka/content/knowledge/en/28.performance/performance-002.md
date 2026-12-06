@@ -1,170 +1,170 @@
-# Thiết kế benchmark có tải nền, warmup và phân bố kích thước bản ghi
+# Designing Benchmarks with Background Load, Warmup, and Record-Size Distribution
 
-## Mục tiêu
+## Objectives
 
-Benchmark Kafka chỉ có ý nghĩa khi workload gần với cách hệ thống chạy thật. Một bài đo chỉ gửi record có kích thước cố định vào cluster đang rảnh có thể cho kết quả throughput rất cao, nhưng không phản ánh hệ thống khi consumer đang đọc, replication đang hoạt động, page cache chưa ổn định hoặc nhiều tenant cùng chia sẻ broker.
+A Kafka benchmark is only meaningful when the workload closely matches how the system runs in production. A test that only sends fixed-size records into an idle cluster can report very high throughput, yet fail to reflect the system when consumers are reading, replication is active, page cache is not yet stabilized, or multiple tenants share brokers.
 
-Bài học này hướng dẫn thiết kế benchmark có kiểm soát, gồm ba yếu tố thường bị bỏ qua:
+This lesson guides how to design controlled benchmarks covering three commonly overlooked factors:
 
-- **Tải nền (background load):** mô phỏng traffic vốn đã tồn tại trước khi workload cần đo bắt đầu.
-- **Warmup:** cho client, broker, JVM, connection, cache và state đạt trạng thái ổn định trước khi lấy số đo.
-- **Phân bố kích thước record:** dùng nhiều kích thước và mức compressibility thay vì chỉ một payload cố định.
+- **Background load:** simulates traffic that already exists before the workload under test begins.
+- **Warmup:** gives clients, brokers, JVM, connections, caches, and state time to reach steady state before taking measurements.
+- **Record-size distribution:** uses multiple sizes and compressibility levels instead of a single fixed payload.
 
-Sau bài học này, bạn có thể:
+After this lesson, you can:
 
-- Xác định câu hỏi benchmark, SLO và biến số cần kiểm soát.
-- Tách thời gian warmup, ramp-up, measurement và cooldown.
-- Tạo background load có thể lặp lại và đo được.
-- Thiết kế record-size distribution phản ánh dữ liệu thực tế.
-- Chọn producer/consumer settings và topology phù hợp cho từng thử nghiệm.
-- Đo records/s, MiB/s, latency percentile, consumer lag và broker resource usage.
-- So sánh kết quả giữa các lần chạy mà không bị nhiễu bởi cache, compaction hoặc traffic khác.
-- Viết báo cáo benchmark có cấu hình, dữ liệu, điều kiện và giới hạn rõ ràng.
+- Define benchmark questions, SLOs, and variables to control.
+- Separate warmup, ramp-up, measurement, and cooldown phases.
+- Generate repeatable and measurable background load.
+- Design a record-size distribution reflecting real data.
+- Choose producer/consumer settings and topology suited to each experiment.
+- Measure records/s, MiB/s, latency percentiles, consumer lag, and broker resource usage.
+- Compare results across runs without interference from cache, compaction, or other traffic.
+- Write benchmark reports with clear configurations, data, conditions, and limitations.
 
-## 1. Benchmark phải trả lời một câu hỏi cụ thể
+## 1. A Benchmark Must Answer a Specific Question
 
-Benchmark không phải cuộc thi tìm ra một con số throughput lớn nhất. Trước khi chạy, hãy viết rõ câu hỏi cần trả lời và quyết định đo nào sẽ chứng minh câu trả lời.
+A benchmark is not a contest to find the largest single throughput number. Before running, clearly write down the question to answer and which measurements will prove the answer.
 
-Ví dụ câu hỏi tốt:
+Examples of good questions:
 
-- Cluster 3 broker, replication factor 3 và `acks=all` duy trì được bao nhiêu MiB/s khi p99 produce latency phải dưới 50 ms?
-- Consumer group có 12 partition có theo kịp 40.000 record/s khi payload p95 là 16 KiB không?
-- Compression `lz4` giảm network egress bao nhiêu phần trăm và làm tăng CPU bao nhiêu so với `none`?
-- Khi traffic nền chiếm 40% ngân sách ingress, tenant mới còn throughput và p99 latency bao nhiêu?
-- Tăng producer instance từ 2 lên 4 có tăng throughput hay broker đã bão hòa disk/network?
+- How many MiB/s can a 3-broker cluster with replication factor 3 and `acks=all` sustain when p99 produce latency must stay under 50 ms?
+- Can a consumer group with 12 partitions keep up with 40,000 records/s when p95 payload size is 16 KiB?
+- By what percentage does `lz4` compression reduce network egress and how much CPU does it add compared to `none`?
+- When background traffic consumes 40% of the ingress budget, how much throughput and p99 latency remain for a new tenant?
+- Does increasing producer instances from 2 to 4 raise throughput, or have brokers already saturated disk/network?
 
-Ví dụ câu hỏi chưa đủ rõ: “Kafka xử lý được bao nhiêu message?”. Kết quả phụ thuộc record size, compression, partition count, replication, acknowledgment, producer batching, consumer fetch, workload nền và yêu cầu latency.
+Example of an underspecified question: "How many messages can Kafka handle?" The result depends on record size, compression, partition count, replication, acknowledgement, producer batching, consumer fetch, background workload, and latency requirements.
 
-### 1.1. Xác định loại benchmark
+### 1.1. Identifying Benchmark Type
 
-| Loại benchmark | Đo phần nào? | Kết quả chính |
+| Benchmark Type | What Is Measured? | Primary Outcomes |
 |---|---|---|
-| Producer throughput | Gửi record từ producer tới broker | Records/s, MiB/s, produce latency, throttle time |
-| Consumer throughput | Đọc record từ broker | Records/s, MiB/s, fetch latency, lag drain rate |
-| End-to-end | Từ lúc tạo event tới lúc consumer xử lý xong | End-to-end latency, throughput hoàn tất, lỗi/duplicate |
-| Saturation | Tăng tải tới khi một tài nguyên trở thành bottleneck | Capacity knee, throughput tối đa ổn định, p99 degradation |
-| Scalability | Thay đổi broker/client/partition/concurrency | Hiệu quả tăng trưởng khi thêm tài nguyên |
-| Resilience under load | Đo khi broker/replica/client có sự cố | Recovery time, throughput dip, lag recovery |
+| Producer throughput | Sending records from producer to broker | Records/s, MiB/s, produce latency, throttle time |
+| Consumer throughput | Reading records from broker | Records/s, MiB/s, fetch latency, lag drain rate |
+| End-to-end | From event creation until consumer finishes processing | End-to-end latency, completed throughput, errors/duplicates |
+| Saturation | Increasing load until a resource becomes the bottleneck | Capacity knee, max stable throughput, p99 degradation |
+| Scalability | Varying brokers/clients/partitions/concurrency | Scaling efficiency when adding resources |
+| Resilience under load | Measuring during broker/replica/client failures | Recovery time, throughput dip, lag recovery |
 
-Không gộp các loại benchmark thành một kết luận duy nhất. Producer throughput cao không chứng minh consumer xử lý kịp; consumer fetch nhanh không chứng minh end-to-end latency thấp.
+Do not merge different benchmark types into one conclusion. High producer throughput does not prove consumers can keep up; fast consumer fetch does not prove low end-to-end latency.
 
-### 1.2. Viết giả thuyết và tiêu chí đạt
+### 1.2. Writing Hypotheses and Pass Criteria
 
-Ví dụ:
+Example:
 
 ```text
-Câu hỏi: Với RF=3, acks=all và record-size distribution đã định nghĩa,
-cluster có duy trì 25.000 records/s khi background load chiếm 30% ngân sách
-producer ingress hay không?
+Question: With RF=3, acks=all, and the defined record-size distribution,
+can the cluster sustain 25,000 records/s when background load occupies 30%
+of the producer ingress budget?
 
-Tiêu chí đạt:
-- Throughput hoàn tất >= 25.000 records/s trong measurement window.
+Pass criteria:
+- Completed throughput >= 25,000 records/s during the measurement window.
 - Producer p99 latency < 60 ms.
-- Consumer lag không tăng liên tục trong giai đoạn steady state.
-- Không có record mất; duplicate nằm trong chính sách và được đo.
-- Không có under-replicated partition kéo dài.
-- CPU, disk và network không vượt ngưỡng vận hành đã thống nhất.
+- Consumer lag does not grow continuously during steady state.
+- Zero lost records; duplicates remain within policy and are measured.
+- No prolonged under-replicated partitions.
+- CPU, disk, and network do not exceed agreed operational thresholds.
 ```
 
-Tiêu chí phải định nghĩa trước khi chạy. Nếu sau khi thấy kết quả mới thay ngưỡng để kết luận đạt, benchmark mất giá trị so sánh.
+Criteria must be defined before running. Changing thresholds after seeing results to declare a pass invalidates comparison.
 
-## 2. Xác định workload trước khi cấu hình benchmark
+## 2. Defining the Workload Before Configuring the Benchmark
 
-Kafka lưu record trong partition log. Chi phí của một workload phụ thuộc không chỉ số record mà còn số byte, số partition, key distribution, batch size, replication và cách consumer xử lý.
+Kafka stores records in partition logs. The cost of a workload depends not only on record count, but also on byte volume, partition count, key distribution, batch size, replication, and how consumers process records.
 
-Mô tả workload tối thiểu bằng các thông tin:
+Describe the workload at minimum with:
 
-- Topic count và partition count.
-- Replication factor, `min.insync.replicas` và `acks`.
-- Record rate trung bình, peak rate và thời gian peak.
-- Kích thước record p50/p95/p99 và tỷ lệ record lớn.
-- Key cardinality, key skew và tỷ lệ record không có key.
-- Payload compressibility và serializer/converter.
-- Số producer, consumer group, consumer instance và concurrency.
-- Retention, cleanup policy và consumer isolation level.
-- Mức xử lý downstream: deserialize, validate, DB write, HTTP call hoặc state update.
+- Topic count and partition count.
+- Replication factor, `min.insync.replicas`, and `acks`.
+- Average record rate, peak rate, and peak duration.
+- p50/p95/p99 record sizes and ratio of large records.
+- Key cardinality, key skew, and ratio of keyless records.
+- Payload compressibility and serializer/converter.
+- Number of producers, consumer groups, consumer instances, and concurrency.
+- Retention, cleanup policy, and consumer isolation level.
+- Downstream processing level: deserialize, validate, DB write, HTTP call, or state update.
 
-Nếu production có nhiều loại event, hãy phân nhóm theo luồng nghiệp vụ và benchmark riêng trước khi chạy hỗn hợp. Một topic event nhỏ 500 byte và một topic payload lớn 100 KiB có thể có bottleneck hoàn toàn khác.
+If production has multiple event types, group them by business stream and benchmark separately before running mixed workloads. A 500-byte small-event topic and a 100 KiB large-payload topic can have completely different bottlenecks.
 
-### 2.1. Phân biệt records/s và bytes/s
+### 2.1. Distinguishing records/s and bytes/s
 
-Hai workload cùng 10.000 records/s nhưng record trung bình 500 byte và 20 KiB có lượng dữ liệu khác nhau rất lớn.
+Two workloads both at 10,000 records/s with 500-byte vs. 20 KiB average records produce vastly different data volumes.
 
 \[
 \text{MiB/s} = \frac{\text{records/s} \times \text{average record bytes}}{1024^2}
 \]
 
-Ví dụ:
+Example:
 
-| Workload | Records/s | Record trung bình | Payload rate xấp xỉ |
+| Workload | Records/s | Average Record | Approximate Payload Rate |
 |---|---:|---:|---:|
-| A | 10.000 | 500 B | 4,77 MiB/s |
-| B | 10.000 | 20 KiB | 195,31 MiB/s |
+| A | 10,000 | 500 B | 4.77 MiB/s |
+| B | 10,000 | 20 KiB | 195.31 MiB/s |
 
-Đây là payload rate trước khi xét protocol overhead, headers, compression và replication. Khi báo cáo, ghi cả records/s và MiB/s; nêu rõ byte rate tính theo payload, compressed request hay broker network bytes.
+This is the payload rate before accounting for protocol overhead, headers, compression, and replication. When reporting, record both records/s and MiB/s; specify clearly whether byte rate is measured as payload, compressed requests, or broker network bytes.
 
-### 2.2. Phân biệt payload bytes, wire bytes và disk bytes
+### 2.2. Distinguishing Payload Bytes, Wire Bytes, and Disk Bytes
 
-- **Payload bytes:** kích thước value/key trước khi producer batch/compress.
-- **Wire bytes:** byte thực truyền trên network, có protocol overhead và ảnh hưởng compression.
-- **Log bytes:** byte broker append vào log, phụ thuộc batch/compression và record format.
-- **Replicated bytes:** lượng dữ liệu được truyền tới follower replicas.
+- **Payload bytes:** size of value/key before producer batching/compression.
+- **Wire bytes:** actual bytes transmitted over the network, including protocol overhead and compression effects.
+- **Log bytes:** bytes appended by the broker to the log, depending on batching/compression and record format.
+- **Replicated bytes:** amount of data transferred to follower replicas.
 
-Không lấy payload rate rồi nhân replication factor để khẳng định chính xác disk/network traffic. Compression, batch grouping, headers, protocol, fetch behavior và replication path làm thay đổi số liệu thực tế. Dùng broker/client metrics để đo từng lớp.
+Do not multiply payload rate by the replication factor to claim exact disk/network traffic. Compression, batch grouping, headers, protocol framing, fetch behavior, and the replication path alter actual figures. Use broker/client metrics to measure each layer.
 
-## 3. Thiết kế record-size distribution
+## 3. Designing Record-Size Distribution
 
-Benchmark chỉ dùng một `record-size` cố định rất dễ tạo kết luận sai. Trong production, record thường có kích thước phân bố: nhiều event nhỏ, một số event trung bình và một tỷ lệ nhỏ payload lớn.
+Benchmarks using only a single fixed `record-size` easily lead to wrong conclusions. In production, records typically have a size distribution: many small events, some medium events, and a small fraction of large payloads.
 
-### 3.1. Vì sao kích thước record quan trọng?
+### 3.1. Why Does Record Size Matter?
 
-Record size ảnh hưởng tới:
+Record size affects:
 
-- Số record có thể chứa trong một producer batch.
-- Compression ratio và CPU dùng để nén/giải nén.
-- Số byte truyền qua network và ghi xuống disk.
-- Consumer fetch size, memory pressure và thời gian xử lý từng poll.
-- Request count nếu batch bị chia nhỏ.
-- Tail latency khi một batch chứa record lớn.
-- Khả năng chạm giới hạn `max.request.size`, `message.max.bytes`, `replica.fetch.max.bytes` hoặc `max.partition.fetch.bytes`.
+- How many records fit inside a producer batch.
+- Compression ratio and CPU spent compressing/decompressing.
+- Bytes transmitted over the network and written to disk.
+- Consumer fetch size, memory pressure, and per-poll processing time.
+- Request count if batches are split.
+- Tail latency when a batch contains large records.
+- Risk of hitting `max.request.size`, `message.max.bytes`, `replica.fetch.max.bytes`, or `max.partition.fetch.bytes`.
 
-Một producer gửi 10.000 record 1 KiB có thể gom được nhiều record trong mỗi batch. Producer gửi 10.000 record 256 KiB tạo lượng byte lớn hơn nhiều, batch có thể chỉ chứa một vài record và có thể chạm giới hạn request/message. Hai kết quả không thể so sánh chỉ bằng records/s.
+A producer sending 10,000 1 KiB records can pack many records into each batch. A producer sending 10,000 256 KiB records generates far more bytes, batches may hold only a few records, and requests/messages may hit size limits. Two results cannot be compared by records/s alone.
 
-### 3.2. Xây dựng distribution từ dữ liệu thật
+### 3.2. Building a Distribution from Real Data
 
-Nếu có production telemetry, lấy histogram kích thước record từ producer hoặc pipeline quan sát. Có thể dùng các bucket:
+If production telemetry is available, pull a record size histogram from producers or observability pipelines. Buckets like these can be used:
 
-| Bucket | Khoảng kích thước | Tỷ lệ ví dụ |
+| Bucket | Size Range | Example Share |
 |---|---:|---:|
-| XS | 0,1–0,5 KiB | 20% |
-| S | 0,5–2 KiB | 45% |
+| XS | 0.1–0.5 KiB | 20% |
+| S | 0.5–2 KiB | 45% |
 | M | 2–8 KiB | 25% |
 | L | 8–64 KiB | 8% |
 | XL | 64–256 KiB | 2% |
 
-Đây chỉ là distribution minh họa, không phải mặc định của Kafka hay khuyến nghị cho mọi ứng dụng. Hãy thay tỷ lệ bằng số đo thực tế và giữ cả tail lớn nếu nó xuất hiện trong production.
+This is only an illustrative distribution, not a Kafka default or a recommendation for every application. Replace the shares with real measurements and retain the large tail if it occurs in production.
 
-Nếu không thể lấy payload thật vì PII hoặc bí mật, tạo payload tổng hợp có cùng phân bố byte, cấu trúc JSON/Avro/Protobuf tương đương và entropy gần giống dữ liệu thật. Payload toàn ký tự lặp có thể nén tốt bất thường và làm benchmark đánh giá quá cao năng lực network/disk.
+If real payloads cannot be used due to PII or secrets, generate synthetic payloads with the same byte distribution, equivalent JSON/Avro/Protobuf structure, and similar entropy to real data. Payloads composed purely of repeated characters can compress unrealistically well and cause benchmarks to overestimate network/disk capacity.
 
-### 3.3. Kích thước không đủ; cần mô phỏng compressibility
+### 3.3. Size Is Not Enough; Simulate Compressibility
 
-Hai record cùng 8 KiB có thể có compression ratio rất khác:
+Two 8 KiB records can have very different compression ratios:
 
-- JSON có field name lặp lại thường nén tốt.
-- Chuỗi ngẫu nhiên, UUID hoặc dữ liệu đã nén có thể khó nén.
-- Binary payload có cấu trúc có thể nén tốt hoặc không tùy encoding.
-- Header và key cũng có thể làm thay đổi batch compression.
+- JSON with repeated field names usually compresses well.
+- Random strings, UUIDs, or already-compressed data may compress poorly.
+- Structured binary payloads may compress well or poorly depending on encoding.
+- Headers and keys can also alter batch compression.
 
-Tạo ít nhất hai profile payload:
+Create at least two payload profiles:
 
-1. **Compressible:** cấu trúc lặp lại giống JSON event thực tế.
-2. **Low-compressibility:** byte pattern đa dạng, gần với payload đã mã hóa/nén.
+1. **Compressible:** repetitive structure resembling real JSON events.
+2. **Low-compressibility:** diverse byte patterns close to encrypted/compressed payloads.
 
-Ghi rõ seed và cách sinh payload để mỗi lần chạy có thể tái lập. Không dùng một payload giống hệt nhau cho mọi record nếu production có key, ID và field thay đổi làm compression ratio khác.
+Record the seed and payload generation method so every run is reproducible. Do not reuse an identical payload for every record if production has varying keys, IDs, and fields that alter compression ratio.
 
-### 3.4. Giữ distribution ổn định giữa các lần chạy
+### 3.4. Keeping the Distribution Stable Across Runs
 
-Custom producer nên chọn bucket theo xác suất đã định nghĩa và sinh payload theo seed cố định hoặc seed được ghi vào report. Ví dụ pseudocode:
+A custom producer should choose buckets according to the defined probabilities and generate payloads with a fixed seed or a seed recorded in the report. Example pseudocode:
 
 ```java
 int chooseSize(Random random) {
@@ -177,62 +177,62 @@ int chooseSize(Random random) {
 }
 ```
 
-Pseudocode chỉ minh họa chọn kích thước; custom producer cần sinh value đúng kích thước byte sau serialization, không phải độ dài ký tự Java. Nếu dùng UTF-8, số ký tự có thể khác số byte. Cần đo `serializedKeySize`/`serializedValueSize` hoặc byte array thực tế để xác nhận distribution.
+This pseudocode only illustrates size selection; a custom producer must generate values matching the byte size after serialization, not Java character length. With UTF-8, character count can differ from byte count. Measure `serializedKeySize`/`serializedValueSize` or the actual byte array to verify the distribution.
 
-## 4. Key distribution và partition skew
+## 4. Key Distribution and Partition Skew
 
-Key quyết định partition routing theo partitioner. Nếu benchmark chỉ dùng key ngẫu nhiên, tải có thể phân bố đều hơn production. Nếu production có một số tenant hoặc aggregate rất lớn, key skew có thể khiến một partition leader quá tải trong khi các broker khác còn rảnh.
+Keys determine partition routing via the partitioner. If a benchmark uses only random keys, load may distribute more evenly than in production. If production has a few very large tenants or aggregates, key skew can overload one partition leader while other brokers sit idle.
 
-Hãy thử ít nhất ba profile:
+Test at least three profiles:
 
-| Profile | Cách tạo key | Mục tiêu |
+| Profile | Key Generation Method | Goal |
 |---|---|---|
-| Uniform | Chọn ngẫu nhiên từ tập key lớn | Đo trường hợp phân bố tương đối đều |
-| Realistic skew | Dùng histogram tenant/aggregate lấy từ production | Mô phỏng hotspot thực tế |
-| Hot key | Một key chiếm tỷ lệ cao, ví dụ 10–30% | Kiểm tra partition hotspot và ordering constraint |
+| Uniform | Pick randomly from a large key set | Measure relatively even distribution case |
+| Realistic skew | Use tenant/aggregate histogram from production | Simulate realistic hotspots |
+| Hot key | One key accounts for a high share, e.g., 10–30% | Test partition hotspots and ordering constraints |
 
-Không dùng key random nếu production cần ordering theo `orderId` hoặc `customerId`. Không dùng một key duy nhất nếu mục tiêu là đo throughput phân tán, trừ khi đó là workload cần kiểm thử.
+Do not use random keys if production requires ordering by `orderId` or `customerId`. Do not use a single key if the goal is to measure distributed throughput, unless that is the specific workload being tested.
 
-Ghi partition count, partitioner, key cardinality, null-key ratio và phân bố record theo partition. Sau khi chạy, kiểm tra bytes/records per partition để phát hiện skew.
+Record partition count, partitioner, key cardinality, null-key ratio, and per-partition record distribution. After running, inspect bytes/records per partition to detect skew.
 
-## 5. Tải nền: benchmark trong điều kiện cluster đang bận
+## 5. Background Load: Benchmarking on a Busy Cluster
 
-Tải nền là traffic được duy trì độc lập với workload chính. Nó mô phỏng các producer/consumer vốn đã chạy trên cluster khi một workload mới bắt đầu hoặc khi batch job tăng tải.
+Background load is traffic maintained independently of the primary workload. It simulates producers/consumers already running on the cluster when a new workload starts or when a batch job increases load.
 
-Không nên tạo background load ngẫu nhiên không kiểm soát rồi dùng kết quả để so sánh cấu hình. Tải nền phải có profile, tốc độ mục tiêu, record-size distribution, key distribution, topic và consumer behavior được ghi lại.
+Do not generate uncontrolled random background load and then use the results to compare configurations. Background load must have a documented profile, target rate, record-size distribution, key distribution, topics, and consumer behavior.
 
-### 5.1. Các thành phần của tải nền
+### 5.1. Components of Background Load
 
-Một cluster production thường có đồng thời:
+A production cluster typically runs concurrently:
 
-- Producer realtime ghi vào nhiều topic.
-- Consumer group realtime đọc và commit offset.
-- Analytics consumer đọc lịch sử.
+- Real-time producers writing to multiple topics.
+- Real-time consumer groups reading and committing offsets.
+- Analytics consumers reading historical data.
 - Kafka Connect source/sink tasks.
-- Kafka Streams application ghi changelog/repartition topic.
-- Replication traffic giữa leader/follower.
-- Compaction, retention delete và log segment rolling.
-- Metadata/control-plane requests và health checks.
+- Kafka Streams applications writing changelog/repartition topics.
+- Replication traffic between leaders/followers.
+- Compaction, retention deletion, and log segment rolling.
+- Metadata/control-plane requests and health checks.
 
-Không nhất thiết phải bật tất cả thành phần trong mỗi benchmark. Chọn những thành phần có ảnh hưởng trực tiếp đến câu hỏi cần trả lời. Ví dụ benchmark producer capacity nên có follower replication và consumer fetch tương tự production; benchmark consumer capacity cần có producer traffic ổn định để duy trì input.
+You do not necessarily need to enable every component in every benchmark. Choose those directly affecting the question being answered. For example, a producer capacity benchmark should include follower replication and consumer fetches similar to production; a consumer capacity benchmark needs steady producer traffic to maintain input.
 
-### 5.2. Các mức background load
+### 5.2. Background Load Levels
 
-Có thể định nghĩa background load theo phần trăm ngân sách throughput đã đo trong baseline cluster:
+Background load can be defined as a percentage of the throughput budget measured in the cluster baseline:
 
-| Scenario | Tải nền mục tiêu | Câu hỏi |
+| Scenario | Target Background Load | Question |
 |---|---:|---|
-| Idle baseline | 0% (không có workload ứng dụng khác) | Trần lý tưởng trong cluster rảnh |
-| Low background | 20% | Ảnh hưởng khi traffic thường ngày thấp |
-| Medium background | 40% | Workload mới có chịu được giờ hoạt động bình thường? |
-| High background | 60% | Còn headroom bao nhiêu trước giờ peak? |
-| Near saturation | 75–85% | Điểm gãy latency và throughput ở đâu? |
+| Idle baseline | 0% (no other application workloads) | Ideal ceiling on an idle cluster |
+| Low background | 20% | Impact during low off-peak traffic |
+| Medium background | 40% | Can the new workload withstand normal operating hours? |
+| High background | 60% | How much headroom remains before peak hours? |
+| Near saturation | 75–85% | Where do latency and throughput break down? |
 
-Các phần trăm là mức thử nghiệm minh họa. Hãy tính trên cùng đơn vị và cùng tài nguyên (producer ingress, consumer egress hoặc request-processing capacity). Không cộng producer MiB/s với consumer MiB/s rồi gọi tổng là phần trăm một capacity duy nhất.
+Percentages are illustrative test levels. Calculate them on the same unit and the same resource (producer ingress, consumer egress, or request-processing capacity). Do not add producer MiB/s and consumer MiB/s and call the sum a percentage of a single capacity.
 
-### 5.3. Background load phải chạy độc lập
+### 5.3. Background Load Must Run Independently
 
-Tách client ID, topic và metric của background workload khỏi workload đo chính. Ví dụ:
+Separate client IDs, topics, and metrics of the background workload from the primary test workload. Example:
 
 ```text
 Benchmark producer:  bench-main-producer
@@ -241,43 +241,43 @@ Benchmark consumer: bench-main-consumer
 Background consumer: bench-background-consumer
 ```
 
-Nếu cả hai workload dùng chung client ID, việc đọc throttle/latency theo client sẽ khó phân biệt. Nếu dùng chung topic, hãy ghi rõ partition/key distribution và tránh consumer test vô tình đọc dữ liệu của background producer.
+If both workloads share a client ID, reading per-client throttle/latency becomes difficult to separate. If sharing a topic, document partition/key distribution clearly and prevent test consumers from accidentally reading background producer data.
 
-### 5.4. Cố định profile tải nền
+### 5.4. Fixing the Background Load Profile
 
-Background generator nên chạy theo một rate target cố định (records/s hoặc bytes/s), có cùng record distribution và key skew trong mọi lần chạy. Nếu background producer tự chạy unlimited, tổng tải thay đổi theo hiệu năng broker; như vậy khi so sánh hai cấu hình, workload nền không còn giống nhau.
+The background generator should run at a fixed target rate (records/s or bytes/s) with the same record distribution and key skew across every run. If the background producer runs unlimited, total load fluctuates with broker performance; when comparing two configurations, the background workload is no longer identical.
 
-Ghi lại:
+Record:
 
-- Target và actual records/s, MiB/s.
-- Record-size distribution và compression.
-- Topic/partition count và replication factor.
-- Producer settings và consumer settings.
-- Consumer lag/processing rate của background group.
-- Broker CPU, disk, network và request handler utilization.
+- Target and actual records/s, MiB/s.
+- Record-size distribution and compression.
+- Topic/partition count and replication factor.
+- Producer settings and consumer settings.
+- Consumer lag/processing rate of the background group.
+- Broker CPU, disk, network, and request handler utilization.
 
-Nếu background workload không đạt target rate do quota hoặc broker saturation, đánh dấu run là không đạt điều kiện tải nền. Không dùng kết quả như thể mức background load mục tiêu đã được giữ ổn định.
+If the background workload fails to hit its target rate due to quotas or broker saturation, mark the run as failing the background load condition. Do not treat the result as if the target background load was steadily maintained.
 
-## 6. Warmup: không đo ngay sau khi khởi động
+## 6. Warmup: Do Not Measure Immediately After Startup
 
-Warmup là giai đoạn chạy workload trước khi bắt đầu measurement window. Mục đích là để các thành phần có thời gian đạt trạng thái đại diện cho steady state.
+Warmup is the phase of running workload before the measurement window begins. Its purpose is to allow components to reach a state representative of steady state.
 
-Các yếu tố có thể thay đổi mạnh trong những phút đầu:
+Factors that can fluctuate sharply during the first few minutes:
 
-- JVM JIT compilation và class loading.
-- DNS lookup, TCP connection, TLS handshake và metadata discovery.
-- Producer metadata cache, accumulator/batch formation và compression initialization.
-- Broker page cache, filesystem cache và log segment access.
-- Consumer assignment, fetch session và local processing cache.
-- RocksDB/state store open, block cache và compaction của Kafka Streams.
-- Connection pool của database/downstream service.
-- Replica catch-up và consumer group rebalance sau khi scale client.
+- JVM JIT compilation and class loading.
+- DNS lookup, TCP connections, TLS handshakes, and metadata discovery.
+- Producer metadata cache, accumulator/batch formation, and compression initialization.
+- Broker page cache, filesystem cache, and log segment access.
+- Consumer assignment, fetch sessions, and local processing caches.
+- Kafka Streams RocksDB/state store opening, block cache, and compaction.
+- Database/downstream service connection pools.
+- Replica catch-up and consumer group rebalances after scaling clients.
 
-Nếu đo ngay sau khi start, benchmark có thể báo latency cao bất thường hoặc throughput thấp do startup. Ngược lại, nếu chỉ đo sau khi cache đã warm nhưng production thường xuyên cold-start, kết quả cũng không phản ánh tình huống thật. Cần ghi rõ đang đo cold-start, warm steady-state hay recovery.
+If measured right after startup, benchmarks can report abnormally high latency or low throughput due to startup overhead. Conversely, if measured only after caches are warm while production frequently cold-starts, results also fail to reflect reality. Explicitly record whether you are measuring cold-start, warm steady-state, or recovery.
 
-### 6.1. Chia run thành các giai đoạn
+### 6.1. Splitting a Run into Phases
 
-Một run có thể chia thành:
+A run can be divided into:
 
 ```mermaid
 flowchart LR
@@ -288,153 +288,153 @@ flowchart LR
     E --> F[Correctness and report]
 ```
 
-| Giai đoạn | Mục đích | Có đưa vào kết quả chính? |
+| Phase | Purpose | Included in Primary Results? |
 |---|---|---|
-| Environment check | Xác minh broker/client/topic/config và metrics | Không |
-| Warmup | Làm nóng JVM, connection, cache và pipeline | Không, trừ khi benchmark cold-start |
-| Ramp-up | Tăng tải có kiểm soát tới target | Thường không |
-| Measurement | Đo khi workload và tài nguyên ổn định | Có |
-| Cooldown/drain | Dừng producer, chờ consumer hoàn tất backlog | Không, nhưng dùng để kiểm tra lag/correctness |
-| Report | Tổng hợp metric, lỗi và điều kiện run | Có metadata và kết quả |
+| Environment check | Verify brokers/clients/topics/configs and metrics | No |
+| Warmup | Warm up JVM, connections, caches, and pipeline | No, unless benchmarking cold-start |
+| Ramp-up | Increase load in a controlled way to target | Usually no |
+| Measurement | Measure while workload and resources are stable | Yes |
+| Cooldown/drain | Stop producer, wait for consumers to finish backlog | No, but used to verify lag/correctness |
+| Report | Aggregate metrics, errors, and run conditions | Includes metadata and results |
 
-### 6.2. Warmup theo tiêu chí ổn định
+### 6.2. Stability-Based Warmup Criteria
 
-Không có một thời lượng warmup cố định phù hợp cho mọi cluster. Có thể bắt đầu thử với 5–10 phút cho workload đơn giản, nhưng chỉ chuyển sang measurement khi các tín hiệu đã ổn định:
+There is no fixed warmup duration suitable for every cluster. You can start testing with 5–10 minutes for simple workloads, but move to measurement only when signals have stabilized:
 
-- Producer throughput gần target, không còn tăng dần do batch/cache startup.
-- Producer p95/p99 latency không còn xu hướng giảm mạnh.
-- Broker CPU, disk I/O và network đã đạt plateau tương đối.
-- Consumer group đã hoàn tất assignment và lag không tăng bất thường.
-- Background load đã đạt target rate.
-- Không còn rebalance hoặc restore burst do startup (trừ khi đó là điều đang đo).
+- Producer throughput is near target, no longer rising steadily from batch/cache startup.
+- Producer p95/p99 latency is no longer trending sharply downward.
+- Broker CPU, disk I/O, and network have reached a relative plateau.
+- Consumer group has completed assignment and lag is not growing abnormally.
+- Background load has reached target rate.
+- No ongoing rebalances or startup restore bursts (unless that is what is being measured).
 
-Nếu workload có stateful Kafka Streams, warmup có thể cần lâu hơn vì restore state. Nếu mục tiêu là đo cold-start/recovery, không loại warmup khỏi kết quả; đo riêng thời gian tới khi service đạt SLO.
+If the workload includes stateful Kafka Streams, warmup may take longer due to state restoration. If the goal is measuring cold-start/recovery, do not exclude warmup from results; separately measure the time until the service meets its SLO.
 
-### 6.3. Warmup không được ghi vào measurement window
+### 6.3. Warmup Must Not Be Recorded in the Measurement Window
 
-Tạo marker thời gian rõ ràng khi bắt đầu measurement. Không trộn sample warmup vào histogram latency chính. Nếu dùng Prometheus/Grafana, thêm label hoặc annotation `phase=warmup`, `phase=measure` hoặc ghi timestamp bắt đầu/kết thúc để lọc đúng dữ liệu.
+Create explicit time markers when measurement begins. Do not mix warmup samples into the primary latency histogram. If using Prometheus/Grafana, add labels or annotations `phase=warmup`, `phase=measure` or record start/end timestamps to filter data accurately.
 
-Không reset broker page cache giữa mỗi run trừ khi benchmark cold-cache là mục tiêu cụ thể. Nếu cần so sánh cold và warm cache, chạy hai kịch bản tách biệt và ghi rõ thao tác cache. Việc drop OS cache trên production hoặc cluster dùng chung có thể gây tác động lớn; chỉ thực hiện trong môi trường kiểm thử được kiểm soát.
+Do not reset broker page cache between runs unless cold-cache benchmarking is the specific objective. If comparing cold vs. warm cache, run two separate scenarios and explicitly document cache operations. Dropping OS caches on production or shared clusters can have severe impact; perform this only in controlled test environments.
 
-## 7. Ramp-up và measurement window
+## 7. Ramp-Up and Measurement Window
 
-Ramp-up tránh tạo một spike đột ngột lớn hơn nhiều so với cách workload thực tế tăng tải. Nó cũng giúp tìm capacity knee: điểm mà throughput không tăng tương ứng khi tăng offered load, trong khi latency và queue bắt đầu tăng nhanh.
+Ramp-up avoids creating a sudden spike much larger than how real workloads increase load. It also helps locate the capacity knee: the point where throughput stops scaling proportionally as offered load rises, while latency and queues start climbing rapidly.
 
-Ví dụ ramp-up:
+Example ramp-up:
 
-| Thời gian | Offered load |
+| Time | Offered Load |
 |---|---:|
-| 0–2 phút | 10% target |
-| 2–4 phút | 25% target |
-| 4–6 phút | 50% target |
-| 6–8 phút | 75% target |
-| 8–10 phút | 100% target |
+| 0–2 min | 10% target |
+| 2–4 min | 25% target |
+| 4–6 min | 50% target |
+| 6–8 min | 75% target |
+| 8–10 min | 100% target |
 
-Đây là profile minh họa. Với benchmark burst hoặc cold-start, ramp-up có thể không phù hợp; khi đó ghi rõ mục tiêu là đo spike response.
+This is an illustrative profile. For burst or cold-start benchmarks, ramp-up may not fit; in that case clearly state the objective is measuring spike response.
 
-### 7.1. Chọn thời lượng measurement
+### 7.1. Choosing Measurement Duration
 
-Measurement window phải đủ dài để tránh một vài batch ngẫu nhiên chi phối kết quả. Thử nghiệm ban đầu có thể đo 5–15 phút sau warmup; workload có compaction, segment rolling hoặc stateful processing có thể cần lâu hơn để quan sát chu kỳ vận hành.
+The measurement window must be long enough to prevent a few random batches from skewing results. Initial tests can measure 5–15 minutes after warmup; workloads with compaction, segment rolling, or stateful processing may need longer to observe operational cycles.
 
-Đừng chọn window ngắn đến mức không thấy:
+Do not choose a window so short that it misses:
 
 - Broker log segment rolling.
-- Consumer lag tích lũy rồi drain.
+- Consumer lag accumulation and draining.
 - Compaction/retention background I/O.
-- JVM GC cycle hoặc RocksDB compaction.
-- Replication catch-up và ISR thay đổi.
-- Tác động của batch/job chạy theo chu kỳ.
+- JVM GC cycles or RocksDB compaction.
+- Replication catch-up and ISR changes.
+- Effects of periodic batch/jobs.
 
-### 7.2. Lặp lại và thứ tự run
+### 7.2. Repetition and Run Order
 
-Chạy mỗi scenario nhiều lần (ví dụ ít nhất 3 lần) và báo median cùng min/max hoặc khoảng phân vị giữa các lần. Khi so sánh cấu hình A/B, luân phiên thứ tự chạy hoặc randomize order để tránh một cấu hình luôn được chạy trên cluster đã warm hơn.
+Run each scenario multiple times (e.g., at least 3 times) and report the median along with min/max or quantile range across runs. When comparing configuration A/B, alternate run order or randomize order to avoid one configuration always running on a warmer cluster.
 
-Nếu cluster dùng chung, lên lịch run trong cửa sổ kiểm thử và ghi nhận traffic ngoài dự kiến. Nếu traffic nền không nằm trong kiểm soát, run cần được đánh dấu contaminated thay vì loại bỏ số liệu tùy ý.
+If the cluster is shared, schedule runs within test windows and record unexpected traffic. If background traffic falls out of control, mark the run as contaminated rather than selectively discarding metrics.
 
-## 8. Thiết kế test matrix
+## 8. Designing the Test Matrix
 
-Không nên thay nhiều biến cùng lúc. Bắt đầu từ baseline rồi thay một nhóm biến để xác định nguyên nhân.
+Do not change multiple variables at the same time. Start from a baseline and change one variable group to isolate cause.
 
-### 8.1. Ma trận tải nền và record size
+### 8.1. Background Load and Record-Size Matrix
 
-Ví dụ ma trận cơ bản:
+Example basic matrix:
 
-| Run | Background load | Record distribution | Compression | Mục tiêu |
+| Run | Background Load | Record Distribution | Compression | Objective |
 |---|---:|---|---|---|
-| B0 | 0% | Fixed 1 KiB | none | Baseline kỹ thuật |
-| B1 | 0% | Realistic mixed | lz4 | Ảnh hưởng distribution/compression |
-| B2 | 20% | Realistic mixed | lz4 | Tải nền thấp |
-| B3 | 40% | Realistic mixed | lz4 | Tải nền trung bình |
-| B4 | 60% | Realistic mixed | lz4 | Tải nền cao |
-| B5 | 40% | Realistic mixed, low-compressibility | lz4 | Ảnh hưởng entropy |
-| B6 | 40% | Realistic mixed | zstd | Trade-off CPU/network |
+| B0 | 0% | Fixed 1 KiB | none | Technical baseline |
+| B1 | 0% | Realistic mixed | lz4 | Impact of distribution/compression |
+| B2 | 20% | Realistic mixed | lz4 | Low background load |
+| B3 | 40% | Realistic mixed | lz4 | Medium background load |
+| B4 | 60% | Realistic mixed | lz4 | High background load |
+| B5 | 40% | Realistic mixed, low-compressibility | lz4 | Impact of entropy |
+| B6 | 40% | Realistic mixed | zstd | CPU/network trade-off |
 
-`B0` là baseline để hiểu cluster khi rảnh, không phải số liệu production. Khi so sánh B2–B6, giữ nguyên broker, partition, producer concurrency, consumer workload và thời lượng.
+`B0` is a baseline to understand the idle cluster, not a production figure. When comparing B2–B6, keep brokers, partitions, producer concurrency, consumer workload, and duration constant.
 
-### 8.2. Ma trận producer/consumer
+### 8.2. Producer/Consumer Matrix
 
-| Biến | Giá trị cần thử | Lưu ý |
+| Variable | Values to Test | Notes |
 |---|---|---|
-| Producer count | 1, 2, 4, 8 | Tìm điểm tăng concurrency không còn tăng throughput |
-| `batch.size` | 16, 32, 64, 128 KiB | Tính cả memory per producer và batch fill ratio |
+| Producer count | 1, 2, 4, 8 | Find where raising concurrency stops raising throughput |
+| `batch.size` | 16, 32, 64, 128 KiB | Account for memory per producer and batch fill ratio |
 | `linger.ms` | 0, 5, 10, 20 ms | Latency/throughput trade-off |
-| Compression | none, lz4, zstd, snappy | Dùng cùng payload distribution |
-| `acks` | 1, all | Ghi rõ durability/ISR policy |
-| Partition count | 3, 6, 12, 24 | Kiểm tra leader distribution và parallelism |
-| Consumer concurrency | 1, 3, 6, 12 | Không vượt partition count trong consumer group truyền thống nếu muốn tất cả member active |
+| Compression | none, lz4, zstd, snappy | Use identical payload distribution |
+| `acks` | 1, all | Record durability/ISR policy clearly |
+| Partition count | 3, 6, 12, 24 | Check leader distribution and parallelism |
+| Consumer concurrency | 1, 3, 6, 12 | Do not exceed partition count in traditional consumer groups if all members should be active |
 
-Không chạy toàn bộ Cartesian product nếu số scenario quá lớn. Chọn từng vòng thử nghiệm theo câu hỏi, sau đó mở rộng quanh vùng kết quả đáng chú ý.
+Do not run the entire Cartesian product if the scenario count is too large. Choose each test round based on the question, then expand around notable result regions.
 
-### 8.3. Giữ cố định các yếu tố khác
+### 8.3. Holding Other Factors Constant
 
-Trong một phép so sánh, giữ nguyên:
+Within a comparison, keep constant:
 
-- Kafka broker/client version.
-- Broker count, hardware, JVM và OS.
-- Topic config, partition count, replication factor.
-- Producer/consumer serialization và security protocol.
-- Payload distribution, key distribution và seed.
-- Background workload và measurement duration.
-- Retention/cleanup policy, quota và network path.
+- Kafka broker/client versions.
+- Broker count, hardware, JVM, and OS.
+- Topic configs, partition count, replication factor.
+- Producer/consumer serialization and security protocol.
+- Payload distribution, key distribution, and seed.
+- Background workload and measurement duration.
+- Retention/cleanup policy, quotas, and network path.
 
-Nếu phải thay đổi một yếu tố để tránh lỗi (ví dụ tăng `max.request.size` cho record lớn), ghi rõ đó là một scenario khác; không gộp kết quả với baseline mà không giải thích.
+If a factor must be changed to prevent errors (e.g., increasing `max.request.size` for large records), record it as a separate scenario; do not merge results with the baseline without explanation.
 
-## 9. Topic, partition và replication cho benchmark
+## 9. Topics, Partitions, and Replication for Benchmarks
 
-### 9.1. Partition count
+### 9.1. Partition Count
 
-Partition count ảnh hưởng parallelism, leader placement, file handles, metadata và khả năng phân phối tải. Quá ít partition có thể làm producer/consumer không tận dụng được client concurrency. Quá nhiều partition tăng overhead metadata, open file, recovery và rebalance.
+Partition count affects parallelism, leader placement, file handles, metadata, and load distribution. Too few partitions can prevent producers/consumers from utilizing client concurrency. Too many partitions increase metadata overhead, open files, recovery, and rebalances.
 
-Chọn partition count gần với production trước khi benchmark capacity. Nếu đang tìm partition sizing, chạy một ma trận riêng và theo dõi per-partition throughput/skew.
+Choose a partition count close to production before benchmarking capacity. If performing partition sizing, run a separate matrix and track per-partition throughput/skew.
 
-### 9.2. Replication factor và acknowledgment
+### 9.2. Replication Factor and Acknowledgement
 
-Benchmark với `replication.factor=1` và `acks=1` có thể cho throughput cao nhưng không đại diện cho cluster production có RF=3 và `acks=all`.
+A benchmark with `replication.factor=1` and `acks=1` may deliver high throughput, yet fail to represent a production cluster with RF=3 and `acks=all`.
 
-Ghi rõ:
+Document clearly:
 
 - Replication factor.
 - `min.insync.replicas`.
 - Producer `acks`.
 - `enable.idempotence`.
-- ISR count và under-replicated partitions trong measurement window.
-- Có broker/follower nào bị chậm hoặc restart không.
+- ISR count and under-replicated partitions during the measurement window.
+- Whether any broker/follower slowed down or restarted.
 
-Nếu production cần durability, benchmark chính phải dùng policy durability tương đương. Có thể chạy benchmark RF=1 để đo trần kỹ thuật nhưng phải gắn nhãn riêng.
+If production requires durability, the primary benchmark must use an equivalent durability policy. An RF=1 benchmark may be run to measure the technical ceiling, but it must be labeled separately.
 
-### 9.3. Topic cleanup policy và dữ liệu tồn đọng
+### 9.3. Topic Cleanup Policy and Residual Data
 
-Topic benchmark thường dùng `cleanup.policy=delete` với retention đủ dài cho test. Nếu production dùng compacted topic, cần chạy scenario riêng vì compaction làm thay đổi disk I/O và dữ liệu còn lại. Tránh để retention quá ngắn khiến record bị xóa trước khi consumer hoàn tất hoặc trước khi kiểm tra correctness.
+Benchmark topics typically use `cleanup.policy=delete` with retention long enough for the test. If production uses compacted topics, run a separate scenario because compaction changes disk I/O and remaining data. Avoid retention short enough that records are deleted before consumers finish or before correctness checks complete.
 
-Tạo topic riêng cho từng run hoặc dùng run ID trong key/value để phân biệt dữ liệu. Xóa topic ngay sau khi đo có thể tạo thêm controller/broker load; cleanup sau benchmark nên nằm ngoài measurement window.
+Create a separate topic per run or include a run ID in key/value to distinguish data. Deleting topics immediately after measuring can create additional controller/broker load; post-benchmark cleanup should happen outside the measurement window.
 
-## 10. Producer benchmark
+## 10. Producer Benchmark
 
-Producer benchmark cần đo cả offered load (tốc độ ứng dụng muốn gửi) và achieved throughput (tốc độ broker thực sự chấp nhận). Nếu producer chạy unlimited, throughput có thể chỉ phản ánh giới hạn cao nhất trong điều kiện đó, không phản ánh latency ở một target rate xác định.
+Producer benchmarks must measure both offered load (the rate the application attempts to send) and achieved throughput (the rate brokers actually accept). If a producer runs unlimited, throughput may reflect only the maximum limit under those conditions rather than latency at a defined target rate.
 
-### 10.1. Cấu hình producer
+### 10.1. Producer Configuration
 
-Ví dụ cấu hình baseline:
+Example baseline configuration:
 
 ```properties
 bootstrap.servers=kafka-1:9092,kafka-2:9092,kafka-3:9092
@@ -450,11 +450,11 @@ delivery.timeout.ms=120000
 request.timeout.ms=30000
 ```
 
-Đây là điểm bắt đầu minh họa, không phải cấu hình tối ưu chung. Nếu đổi `batch.size` hoặc `linger.ms`, giữ nguyên distribution và offered load để so sánh. Với idempotence bật, kiểm tra các ràng buộc `acks`, retry và in-flight requests theo version Kafka client.
+This is an illustrative starting point, not a universally optimal configuration. If changing `batch.size` or `linger.ms`, keep distribution and offered load constant to compare. With idempotence enabled, verify `acks`, retry, and in-flight request constraints for your Kafka client version.
 
-### 10.2. Built-in producer performance tool
+### 10.2. Built-in Producer Performance Tool
 
-`kafka-producer-perf-test.sh` hữu ích cho baseline với record size cố định:
+`kafka-producer-perf-test.sh` is useful for fixed-record-size baselines:
 
 ```bash
 bin/kafka-producer-perf-test.sh \
@@ -470,28 +470,28 @@ bin/kafka-producer-perf-test.sh \
     linger.ms=5
 ```
 
-Tool này phù hợp đo fixed-size record và offered rate cơ bản. Nó không tự tạo distribution nhiều kích thước theo histogram, key skew hoặc compressibility giống production. Muốn đo realistic mixed payload, dùng custom producer/harness có seed và log distribution thực tế.
+This tool is suitable for fixed-size records and basic offered rates. It does not automatically generate multi-size histogram distributions, key skew, or production-like compressibility. To measure realistic mixed payloads, use a custom producer/harness with seeds and log actual distributions.
 
-### 10.3. Custom producer phải đo gì?
+### 10.3. What Must a Custom Producer Measure?
 
-- Offered records/s và bytes/s.
-- Successful send callbacks và failed sends.
+- Offered records/s and bytes/s.
+- Successful send callbacks and failed sends.
 - Produce latency p50/p95/p99/p99.9.
 - Throttle time.
-- Batch size/records per request nếu có metrics.
-- Buffer pool wait/available bytes và record queue time.
+- Batch size/records per request if metrics are available.
+- Buffer pool wait/available bytes and record queue time.
 - Retry/error rate.
 - Actual serialized record-size histogram.
 
-Latency producer cần xác định mốc đo: từ lúc gọi `send()` tới callback là ứng dụng quan sát send completion, bao gồm thời gian chờ accumulator/buffer, network và broker response. Nó không nhất thiết bằng thời điểm consumer xử lý xong.
+Producer latency must define measurement boundaries: from calling `send()` to callback is application-observed send completion, which includes accumulator/buffer wait, network, and broker response. It does not necessarily equal the time consumers finish processing.
 
-## 11. Consumer benchmark
+## 11. Consumer Benchmark
 
-Consumer benchmark cần xác định đang đo fetch throughput hay business processing throughput. Consumer đọc record và bỏ qua payload có thể rất nhanh; consumer deserialize, validate, ghi database hoặc gọi service có throughput thấp hơn nhiều.
+Consumer benchmarks must clarify whether they are measuring fetch throughput or business processing throughput. A consumer reading records and discarding payloads can be very fast; a consumer deserializing, validating, writing to a database, or calling services has much lower throughput.
 
-### 11.1. Cấu hình consumer
+### 11.1. Consumer Configuration
 
-Ví dụ:
+Example:
 
 ```properties
 bootstrap.servers=kafka-1:9092,kafka-2:9092,kafka-3:9092
@@ -506,9 +506,9 @@ max.partition.fetch.bytes=1048576
 isolation.level=read_committed
 ```
 
-Giữ `isolation.level` phù hợp với production. Nếu production dùng transactional producer và `read_committed`, benchmark consumer bằng `read_uncommitted` có thể đọc thêm aborted records và cho kết quả khác.
+Keep `isolation.level` aligned with production. If production uses transactional producers and `read_committed`, benchmarking consumers with `read_uncommitted` may read aborted records and yield different results.
 
-### 11.2. Built-in consumer performance tool
+### 11.2. Built-in Consumer Performance Tool
 
 ```bash
 bin/kafka-consumer-perf-test.sh \
@@ -518,25 +518,25 @@ bin/kafka-consumer-perf-test.sh \
   --group bench-consumer-perf
 ```
 
-Kiểm tra `--help` của đúng Kafka distribution vì các tùy chọn output/statistics có thể thay đổi theo phiên bản. Consumer performance tool phù hợp đo tốc độ fetch/consume cơ bản; nó không mô phỏng DB write, HTTP call hoặc business processing.
+Check `--help` for your exact Kafka distribution because output/statistics options can vary by version. The consumer performance tool is suitable for measuring basic fetch/consume speed; it does not simulate DB writes, HTTP calls, or business processing.
 
-### 11.3. Consumer lag và drain test
+### 11.3. Consumer Lag and Drain Test
 
-Chạy producer trong một thời gian cố định rồi dừng producer. Đo thời gian consumer drain hết backlog. Ghi:
+Run the producer for a fixed duration and then stop the producer. Measure how long it takes the consumer to drain the backlog. Record:
 
-- Lag ban đầu khi producer dừng.
-- Consumer records/s và MiB/s.
-- Lag giảm theo thời gian.
-- Thời gian tới khi lag bằng 0 hoặc đạt ngưỡng mục tiêu.
-- Có rebalance, retry hoặc processing error trong lúc drain không.
+- Initial lag when the producer stops.
+- Consumer records/s and MiB/s.
+- Lag reduction over time.
+- Time until lag reaches 0 or the target threshold.
+- Whether rebalances, retries, or processing errors occur during drain.
 
-Một consumer có throughput trung bình cao nhưng lag không giảm có thể đang nhận thêm dữ liệu, bị skew partition hoặc có một partition hotspot. Quan sát lag theo partition, không chỉ tổng group lag.
+A consumer with high average throughput whose lag does not decrease may still be receiving data, experiencing partition skew, or hitting a single partition hotspot. Observe per-partition lag, not just total group lag.
 
-## 12. End-to-end latency và correctness
+## 12. End-to-End Latency and Correctness
 
-End-to-end benchmark đo từ thời điểm event được tạo đến thời điểm business processing hoàn tất. Để đo đúng, event cần timestamp hoặc tracing context; clock giữa producer, broker và consumer phải được đồng bộ đủ tốt.
+End-to-end benchmarks measure from the moment an event is created until business processing completes. To measure accurately, events need timestamps or tracing context; clocks across producers, brokers, and consumers must be sufficiently synchronized.
 
-Ví dụ event envelope:
+Example event envelope:
 
 ```json
 {
@@ -550,96 +550,96 @@ Ví dụ event envelope:
 }
 ```
 
-Ghi thời điểm consumer hoàn tất side effect và tính latency theo cùng clock/time basis. Không dùng timestamp do broker append và business `occurredAt` thay thế nhau nếu mục tiêu khác nhau.
+Record when the consumer completes the side effect and compute latency on the same clock/time basis. Do not interchange broker append timestamps and business `occurredAt` if their measurement goals differ.
 
-### 12.1. Dùng histogram, không chỉ average
+### 12.1. Use Histograms, Not Just Averages
 
-Báo cáo tối thiểu:
+Report at minimum:
 
-- p50: trải nghiệm điển hình.
-- p95: tail latency mà 5% record chậm hơn.
-- p99: tail latency mà 1% record chậm hơn.
-- p99.9 nếu volume đủ lớn để percentile có ý nghĩa.
-- Max latency để tìm outlier, nhưng không dùng max làm chỉ số duy nhất.
+- p50: typical experience.
+- p95: tail latency exceeded by 5% of records.
+- p99: tail latency exceeded by 1% of records.
+- p99.9 if volume is large enough for the percentile to be meaningful.
+- Max latency to spot outliers, but do not use max as the sole metric.
 
-Average có thể đẹp dù một phần nhỏ record bị chậm nhiều. Không tính p99 bằng cách lấy trung bình p99 của từng client/instance; cần merge histogram/sketch tương thích hoặc tính từ raw sample đủ đại diện.
+An average can look good even when a small fraction of records is severely delayed. Do not calculate p99 by averaging the p99 of individual clients/instances; merge compatible histograms/sketches or compute from sufficiently representative raw samples.
 
-### 12.2. Kiểm tra correctness
+### 12.2. Verifying Correctness
 
-Benchmark throughput cao nhưng mất record hoặc tạo duplicate không được xem là thành công. Dùng event ID/sequence để đối chiếu:
+A high-throughput benchmark that loses records or creates duplicates is not a success. Use event IDs/sequences to reconcile:
 
-- Số event đã tạo.
-- Số event broker xác nhận.
-- Số event consumer nhận.
-- Số event business processing thành công.
+- Events generated.
+- Events acknowledged by brokers.
+- Events received by consumers.
+- Events whose business processing succeeded.
 - Duplicate count.
 - Failed/retried/DLT count.
-- Missing ID và sequence gap.
+- Missing IDs and sequence gaps.
 
-Nếu producer và consumer cùng chạy trong measurement window, đợi consumer drain rồi mới kết luận completeness. Nếu dùng transaction, kiểm tra committed/aborted records và `read_committed` semantics.
+If producer and consumer run concurrently in the measurement window, wait for consumers to drain before concluding completeness. When using transactions, check committed/aborted records and `read_committed` semantics.
 
-## 13. Broker và hệ thống cần quan sát
+## 13. Brokers and Systems to Observe
 
-Benchmark phải thu metric từ producer, consumer, broker và host. Nếu chỉ lấy output của perf tool, bạn biết throughput nhưng khó biết bottleneck nằm ở đâu.
+Benchmarks must collect metrics from producers, consumers, brokers, and hosts. If you only take perf tool output, you know throughput but struggle to identify where the bottleneck lies.
 
-| Lớp | Chỉ số cần quan sát | Dùng để phát hiện |
+| Layer | Metrics to Observe | Used to Detect |
 |---|---|---|
-| Producer | record-send-rate, byte-rate, request latency, throttle, buffer wait, retries | Producer bottleneck, quota hoặc buffer pressure |
-| Consumer | records-consumed-rate, bytes-consumed-rate, fetch latency, lag, commit latency | Fetch bottleneck, processing chậm, lag tăng |
+| Producer | `record-send-rate`, `byte-rate`, request latency, throttle, buffer wait, retries | Producer bottlenecks, quotas, or buffer pressure |
+| Consumer | `records-consumed-rate`, `bytes-consumed-rate`, fetch latency, lag, commit latency | Fetch bottlenecks, slow processing, growing lag |
 | Broker request | request handler idle, request queue time, request local/total time | Request processing saturation |
-| Broker network | bytes in/out, network processor idle, connection count | Network saturation hoặc client connection storm |
-| Broker storage | disk utilization, IOPS, await, log flush, page cache | Disk bottleneck hoặc cache miss |
-| Replication | under-replicated partitions, ISR shrink, follower lag | Replication không theo kịp |
-| JVM | heap, GC pause, allocation rate, thread count | GC hoặc CPU pressure |
-| OS | CPU, memory, disk, network, context switch | Host resource contention |
-| Downstream | DB latency/pool wait, HTTP latency/error, queue depth | Consumer processing bottleneck ngoài Kafka |
+| Broker network | bytes in/out, network processor idle, connection count | Network saturation or client connection storms |
+| Broker storage | disk utilization, IOPS, await, log flush, page cache | Disk bottlenecks or cache misses |
+| Replication | under-replicated partitions, ISR shrink, follower lag | Replication falling behind |
+| JVM | heap, GC pauses, allocation rate, thread count | GC or CPU pressure |
+| OS | CPU, memory, disk, network, context switches | Host resource contention |
+| Downstream | DB latency/pool wait, HTTP latency/errors, queue depth | Consumer processing bottlenecks outside Kafka |
 
-### 13.1. Broker metrics quan trọng
+### 13.1. Important Broker Metrics
 
-Tên MBean/metric phụ thuộc version, nhưng nhóm metric thường cần:
+MBean/metric names depend on version, but typical metric groups needed include:
 
 - Request handler idle percent.
 - Network processor idle percent.
-- Request queue time và local/total time theo request type.
-- Bytes in/out và request rate.
+- Request queue time and local/total time by request type.
+- Bytes in/out and request rate.
 - Under-replicated partitions, ISR shrink/expand.
-- Replica fetcher lag và replication bytes in/out.
-- Log flush latency và disk I/O.
-- Active controller/quorum health nếu benchmark liên quan control-plane changes.
+- Replica fetcher lag and replication bytes in/out.
+- Log flush latency and disk I/O.
+- Active controller/quorum health if the benchmark involves control-plane changes.
 
-Đặt timestamp cho metric scrape và measurement window giống nhau để so sánh. Không lấy một ảnh chụp CPU tại cuối run rồi kết luận toàn bộ run không có CPU saturation.
+Align timestamps for metric scrapes and the measurement window for comparison. Do not take a single CPU snapshot at the end of a run and conclude there was no CPU saturation throughout the run.
 
-### 13.2. Kiểm tra broker distribution
+### 13.2. Checking Broker Distribution
 
-Kiểm tra leader distribution trước khi chạy. Nếu một broker giữ phần lớn leader partition, throughput tổng có thể bị giới hạn bởi broker đó dù tổng cluster còn tài nguyên.
+Check leader distribution before running. If one broker holds most partition leaders, total throughput can be capped by that broker even when the overall cluster has spare resources.
 
-Ghi records/bytes per partition và per broker. Nếu một partition có key hotspot, tăng producer count không giải quyết được bottleneck leader partition. Cần xem key distribution, partitioner và thiết kế aggregate.
+Record records/bytes per partition and per broker. If one partition has a key hotspot, increasing producer count will not resolve the leader partition bottleneck. Examine key distribution, partitioner, and aggregate design.
 
-## 14. Tính năng nền có thể làm nhiễu kết quả
+## 14. Background Activities That Can Distort Results
 
-Một số hoạt động broker chạy song song với benchmark:
+Several broker activities run concurrently with benchmarks:
 
-- Log segment rolling và retention deletion.
+- Log segment rolling and retention deletion.
 - Log compaction.
 - Replica fetch/catch-up.
 - Partition reassignment.
 - Leader election.
-- Broker restart và page-cache cold start.
+- Broker restarts and page-cache cold starts.
 - Controller metadata changes.
-- Background backup/snapshot hoặc host maintenance.
+- Background backups/snapshots or host maintenance.
 
-Không nhất thiết phải tắt các hoạt động này nếu production cũng có chúng. Thay vào đó, quyết định benchmark đang đo steady-state thông thường hay một tình huống vận hành cụ thể. Ghi nhận hoạt động nền và loại run khỏi so sánh nếu điều kiện không tương đương.
+You do not necessarily have to disable these activities if production also experiences them. Instead, decide whether the benchmark is measuring normal steady-state or a specific operational scenario. Record background activities and exclude runs from comparison if conditions are not equivalent.
 
-Nếu muốn benchmark compaction, reassignment hoặc broker failure, đó là scenario riêng có mục tiêu và tiêu chí riêng; không gộp vào baseline throughput.
+If you want to benchmark compaction, reassignment, or broker failure, that is a separate scenario with its own goals and criteria; do not mix it into baseline throughput.
 
-## 15. Ví dụ kế hoạch benchmark hoàn chỉnh
+## 15. Example Complete Benchmark Plan
 
-Giả sử cần đánh giá cluster 3 broker cho event pipeline đơn hàng.
+Suppose we need to evaluate a 3-broker cluster for an order event pipeline.
 
 ### 15.1. Environment
 
 ```text
-Kafka version: ghi version thực tế
+Kafka version: record actual version
 Broker: 3
 Replication factor: 3
 min.insync.replicas: 2
@@ -652,151 +652,151 @@ Compression: lz4
 Consumer isolation: read_committed
 ```
 
-Không dùng các giá trị mẫu như cấu hình bắt buộc. Hãy ghi hardware, JVM, disk type, network, broker config, client version, TLS/SASL và quota thực tế của cluster.
+Do not treat sample values as mandatory configurations. Record actual hardware, JVM, disk type, network, broker configs, client versions, TLS/SASL, and quotas for the cluster.
 
 ### 15.2. Workload
 
 ```text
-Main producer target: 20.000 records/s
-Background producer target: 8.000 records/s
-Main consumer: 6 instances, group riêng
-Background consumer: 3 instances, group riêng
+Main producer target: 20,000 records/s
+Background producer target: 8,000 records/s
+Main consumer: 6 instances, dedicated group
+Background consumer: 3 instances, dedicated group
 Record distribution: 20% XS, 45% S, 25% M, 8% L, 2% XL
 Key distribution: realistic tenant/aggregate skew
 Payload profile: compressible JSON-like
-Warmup: tới khi metrics ổn định
-Measurement: 10 phút
-Cooldown: drain consumer lag về 0
-Repeat: ít nhất 3 lần
+Warmup: until metrics stabilize
+Measurement: 10 minutes
+Cooldown: drain consumer lag to 0
+Repeat: at least 3 times
 ```
 
-### 15.3. Trình tự run
+### 15.3. Run Sequence
 
-1. Xác nhận broker health, ISR, disk, network, topic và quota.
-2. Tạo topic benchmark riêng, kiểm tra partition leader distribution.
-3. Khởi động background producer/consumer và đợi đạt target.
-4. Khởi động main producer/consumer.
-5. Warmup tới khi throughput/latency/resource metrics ổn định.
-6. Ramp-up main producer theo profile đã định nghĩa.
-7. Đánh dấu measurement start và đo đủ 10 phút.
-8. Dừng main producer, tiếp tục consumer để drain.
-9. Xác nhận correctness và ghi lại lag cuối.
-10. Dừng background load, lưu metrics và log.
-11. Lặp lại theo cùng cấu hình; đổi scenario tiếp theo sau khi cluster trở về trạng thái nền.
+1. Verify broker health, ISR, disk, network, topics, and quotas.
+2. Create a dedicated benchmark topic; verify partition leader distribution.
+3. Start background producer/consumer and wait until target is reached.
+4. Start main producer/consumer.
+5. Warmup until throughput/latency/resource metrics stabilize.
+6. Ramp-up main producer according to the defined profile.
+7. Mark measurement start and measure for the full 10 minutes.
+8. Stop main producer; keep consumer running to drain.
+9. Verify correctness and record final lag.
+10. Stop background load; save metrics and logs.
+11. Repeat with the same configuration; move to the next scenario after the cluster returns to baseline state.
 
-### 15.4. Báo cáo kết quả
+### 15.4. Results Report
 
-| Chỉ số | Kết quả cần điền |
+| Metric | Result to Fill In |
 |---|---|
-| Main producer records/s | Số đo |
-| Main producer MiB/s | Số đo |
-| Producer p50/p95/p99 | Số đo |
-| Background achieved rate | Số đo |
-| Consumer records/s và MiB/s | Số đo |
-| Consumer lag max/avg theo partition | Số đo |
-| End-to-end p50/p95/p99 | Số đo |
-| Broker CPU/network/disk peak | Số đo |
-| Request handler/network processor idle | Số đo |
-| Under-replicated partitions/ISR events | Số đo |
-| Duplicate/missing/error count | Số đo |
-| Drain time | Số đo |
+| Main producer records/s | Measured |
+| Main producer MiB/s | Measured |
+| Producer p50/p95/p99 | Measured |
+| Background achieved rate | Measured |
+| Consumer records/s and MiB/s | Measured |
+| Consumer lag max/avg per partition | Measured |
+| End-to-end p50/p95/p99 | Measured |
+| Broker CPU/network/disk peak | Measured |
+| Request handler/network processor idle | Measured |
+| Under-replicated partitions/ISR events | Measured |
+| Duplicate/missing/error count | Measured |
+| Drain time | Measured |
 
-Không điền số liệu giả định vào report. Lưu raw output, metrics export, config snapshot và run ID để người khác có thể tái lập.
+Do not put assumed figures into reports. Save raw output, metrics exports, config snapshots, and run IDs so others can reproduce the run.
 
-## 16. Công cụ và harness
+## 16. Tools and Harnesses
 
-### 16.1. Kafka performance tools
+### 16.1. Kafka Performance Tools
 
-- `kafka-producer-perf-test.sh`: baseline producer với record size cố định.
+- `kafka-producer-perf-test.sh`: producer baseline with fixed record size.
 - `kafka-consumer-perf-test.sh`: baseline consumer/fetch throughput.
-- `kafka-topics.sh`: kiểm tra topic, partition và config.
-- `kafka-consumer-groups.sh`: kiểm tra group lag, members và offsets.
-- JMX/Prometheus/Grafana: thu metric broker/client/host.
+- `kafka-topics.sh`: inspect topics, partitions, and configs.
+- `kafka-consumer-groups.sh`: inspect group lag, members, and offsets.
+- JMX/Prometheus/Grafana: collect broker/client/host metrics.
 
-Các perf tool hữu ích để có baseline nhanh nhưng không thay custom harness khi cần payload distribution, key skew, application processing hoặc end-to-end tracing.
+Perf tools are useful for quick baselines, but they do not replace custom harnesses when payload distributions, key skew, application processing, or end-to-end tracing are needed.
 
-### 16.2. Custom Java producer
+### 16.2. Custom Java Producer
 
-Custom producer cần:
+A custom producer should:
 
-- Sinh record size theo histogram mục tiêu.
-- Sinh key theo profile uniform/skew/hot-key.
-- Dùng serializer giống production.
-- Giới hạn offered load theo records/s hoặc bytes/s.
-- Gắn event ID và benchmark run ID.
-- Đo send callback latency bằng histogram.
-- Ghi error/retry/throttle và actual payload bytes.
-- Dùng seed cố định để tái lập distribution.
+- Generate record sizes following the target histogram.
+- Generate keys following uniform/skew/hot-key profiles.
+- Use production-like serializers.
+- Rate-limit offered load by records/s or bytes/s.
+- Attach event IDs and benchmark run IDs.
+- Measure send callback latency using a histogram.
+- Record errors/retries/throttling and actual payload bytes.
+- Use a fixed seed to reproduce distributions.
 
-### 16.3. Custom consumer
+### 16.3. Custom Consumer
 
-Custom consumer nên thực hiện cùng loại deserialize và business work như production. Nếu benchmark chỉ đo fetch, ghi rõ handler bỏ qua payload. Nếu đo end-to-end, ghi timestamp lúc tạo và lúc side effect hoàn tất, kiểm tra duplicate và commit policy.
+A custom consumer should perform the same deserialization and business work as production. If the benchmark measures fetch only, explicitly document that the handler discards payloads. If measuring end-to-end, record creation timestamps and side-effect completion timestamps, verify duplicates, and check commit policies.
 
-Không dùng cùng consumer group cho nhiều scenario nếu committed offsets cũ làm thay đổi điểm bắt đầu. Dùng group ID riêng cho từng run hoặc reset theo quy trình có dry run trong môi trường test.
+Do not reuse the same consumer group across multiple scenarios if old committed offsets change the starting position. Use a dedicated group ID per run or reset offsets via a dry-run procedure in test environments.
 
-## 17. Sai lầm thường gặp
+## 17. Common Mistakes
 
-| Sai lầm | Vì sao sai | Cách sửa |
+| Mistake | Why It Is Wrong | How to Fix |
 |---|---|---|
-| Chỉ đo khi cluster rảnh | Không phản ánh cạnh tranh tài nguyên | Có scenario background load cố định |
-| Đo ngay sau startup | JIT, connection và cache chưa ổn định | Tách warmup khỏi measurement |
-| Chỉ dùng record 1 KiB | Không phản ánh tail record lớn | Dùng histogram size và payload entropy |
-| Payload toàn byte lặp | Compression ratio quá tốt | Dùng compressible và low-compressibility profile |
-| Chỉ báo records/s | Không thấy khác biệt byte volume | Báo thêm MiB/s và record size distribution |
-| Chỉ báo average latency | Tail latency bị che khuất | Báo p50/p95/p99/p99.9 |
-| Chạy producer unlimited | Không biết latency tại target rate | Có offered-rate scenario và saturation scenario riêng |
-| Tắt replication để benchmark production | Throughput không đại diện durability policy | Dùng RF/acks/min ISR như production |
-| Tăng partition và producer cùng lúc | Không xác định yếu tố tạo cải thiện | Thay từng nhóm biến có kiểm soát |
-| Không kiểm tra key skew | Một partition có thể hotspot | Đo per-partition rate và realistic key distribution |
-| Không đợi consumer drain | Bỏ sót record cuối hoặc lag còn tồn | Drain và kiểm tra completeness sau run |
-| Gộp warmup vào histogram | Latency đầu run làm méo kết quả steady-state | Phase marker và measurement window riêng |
-| Background generator tự chạy unlimited | Tải nền thay đổi theo cấu hình đang thử | Đặt target rate độc lập, xác nhận achieved rate |
-| So sánh hai run khác broker/ISR state | Điều kiện không tương đương | Snapshot environment và đánh dấu contaminated run |
+| Measuring only on an idle cluster | Fails to reflect resource contention | Include a fixed background load scenario |
+| Measuring right after startup | JIT, connections, and caches are unstable | Separate warmup from measurement |
+| Using only 1 KiB records | Misses large-record tail effects | Use size histograms and payload entropy |
+| Payloads of all repeated bytes | Unrealistically high compression ratio | Use compressible and low-compressibility profiles |
+| Reporting only records/s | Hides byte volume differences | Report MiB/s and record size distribution too |
+| Reporting only average latency | Tail latency is hidden | Report p50/p95/p99/p99.9 |
+| Running producer unlimited | Latency at target rate is unknown | Have separate offered-rate and saturation scenarios |
+| Disabling replication for production benchmarks | Throughput does not represent durability policy | Use production RF/acks/min ISR |
+| Increasing partitions and producers together | Cannot isolate which factor caused improvement | Change one variable group at a time |
+| Not checking key skew | One partition can hotspot | Measure per-partition rates and realistic key distributions |
+| Not waiting for consumer drain | Misses final records or leaves residual lag | Drain and verify completeness after the run |
+| Mixing warmup into histograms | Startup latencies distort steady-state results | Use phase markers and separate measurement windows |
+| Background generator running unlimited | Background load shifts with tested config | Set an independent target rate and verify achieved rate |
+| Comparing runs with different broker/ISR states | Non-equivalent conditions | Snapshot environment and mark contaminated runs |
 
-## 18. Checklist trước khi chạy benchmark
+## 18. Pre-Benchmark Checklist
 
-- [ ] Câu hỏi benchmark và tiêu chí đạt được viết rõ.
-- [ ] Xác định producer, consumer, end-to-end hay saturation benchmark.
-- [ ] Ghi Kafka version, broker count, hardware và client version.
-- [ ] Ghi topic, partition, RF, min ISR, acks và cleanup policy.
-- [ ] Record-size distribution lấy từ telemetry hoặc được định nghĩa rõ.
-- [ ] Payload compressibility và serializer giống production hoặc có lý do khác biệt.
-- [ ] Key distribution, cardinality, skew và partitioner được ghi lại.
-- [ ] Background load có target rate, client ID, topic và profile độc lập.
-- [ ] Warmup, ramp-up, measurement và cooldown có timestamp riêng.
-- [ ] Measurement chỉ lấy sample trong phase đã định nghĩa.
-- [ ] Producer/consumer settings được snapshot.
-- [ ] Metrics producer, consumer, broker và host đã được thu.
-- [ ] Có histogram latency và per-partition lag.
-- [ ] Có kiểm tra event ID, duplicate, missing và sequence gap.
-- [ ] Có ít nhất vài lần lặp và ghi median/range.
-- [ ] Run contaminated hoặc không đạt background target được đánh dấu rõ.
-- [ ] Raw output, dashboard export và config snapshot được lưu theo run ID.
+- [ ] Benchmark question and pass criteria are clearly written.
+- [ ] Identified whether it is a producer, consumer, end-to-end, or saturation benchmark.
+- [ ] Recorded Kafka version, broker count, hardware, and client versions.
+- [ ] Recorded topic, partitions, RF, min ISR, `acks`, and cleanup policy.
+- [ ] Record-size distribution is taken from telemetry or clearly defined.
+- [ ] Payload compressibility and serializer match production or differences are justified.
+- [ ] Key distribution, cardinality, skew, and partitioner are documented.
+- [ ] Background load has an independent target rate, client ID, topic, and profile.
+- [ ] Warmup, ramp-up, measurement, and cooldown have separate timestamps.
+- [ ] Measurement collects samples only within the defined phase.
+- [ ] Producer/consumer settings are snapshotted.
+- [ ] Producer, consumer, broker, and host metrics are collected.
+- [ ] Latency histograms and per-partition lag are captured.
+- [ ] Event IDs, duplicates, missing records, and sequence gaps are checked.
+- [ ] Multiple repetitions are run and median/range recorded.
+- [ ] Contaminated runs or missed background targets are clearly flagged.
+- [ ] Raw output, dashboard exports, and config snapshots are saved by run ID.
 
-## 19. Câu hỏi tự kiểm tra
+## 19. Self-Check Questions
 
-1. Vì sao benchmark cần một câu hỏi và tiêu chí đạt trước khi chạy?
-2. Records/s khác MiB/s ở điểm nào?
-3. Payload bytes, wire bytes và disk bytes khác nhau như thế nào?
-4. Vì sao record-size distribution quan trọng hơn một fixed record size trong workload thực tế?
-5. Compressibility ảnh hưởng benchmark ra sao?
-6. Key skew có thể làm một broker/partition quá tải như thế nào?
-7. Background load nên được cố định bằng những thông số nào?
-8. Vì sao không nên để background producer chạy unlimited khi so sánh A/B?
-9. Warmup cần chờ những thành phần nào ổn định?
-10. Khi nào warmup phải được tính vào kết quả thay vì loại bỏ?
-11. Ramp-up giúp tìm capacity knee như thế nào?
-12. Vì sao cần tách producer fetch throughput khỏi business processing throughput?
-13. Những metric nào giúp tìm bottleneck broker?
-14. Vì sao cần drain consumer và kiểm tra correctness sau measurement?
-15. Cần ghi metadata nào để benchmark có thể tái lập?
+1. Why does a benchmark need a question and pass criteria before running?
+2. How does records/s differ from MiB/s?
+3. How do payload bytes, wire bytes, and disk bytes differ?
+4. Why is record-size distribution more important than a single fixed record size in realistic workloads?
+5. How does compressibility affect benchmarks?
+6. How can key skew overload a broker/partition?
+7. Which parameters should fix the background load?
+8. Why should a background producer not run unlimited during A/B comparisons?
+9. Which components must stabilize during warmup?
+10. When must warmup be included in results rather than excluded?
+11. How does ramp-up help find the capacity knee?
+12. Why separate producer fetch throughput from business processing throughput?
+13. Which metrics help locate broker bottlenecks?
+14. Why drain consumers and verify correctness after measurement?
+15. What metadata must be recorded so a benchmark is reproducible?
 
-## Tài liệu tham khảo
+## References
 
-- [Apache Kafka — Performance](https://kafka.apache.org/documentation/#performance): nguyên tắc throughput, batching, compression và performance testing.
-- [Apache Kafka — Producer Configs](https://kafka.apache.org/documentation/#producerconfigs): batch size, linger, compression, buffer và request settings.
-- [Apache Kafka — Consumer Configs](https://kafka.apache.org/documentation/#consumerconfigs): fetch size, poll records, isolation và consumer behavior.
-- [Apache Kafka — Monitoring](https://kafka.apache.org/documentation/#monitoring): broker/client metrics và JMX.
-- [Apache Kafka — Basic Operations](https://kafka.apache.org/documentation/#basic_ops): topic, partition, consumer group và các công cụ CLI.
+- [Apache Kafka — Performance](https://kafka.apache.org/documentation/#performance): principles of throughput, batching, compression, and performance testing.
+- [Apache Kafka — Producer Configs](https://kafka.apache.org/documentation/#producerconfigs): batch size, linger, compression, buffer, and request settings.
+- [Apache Kafka — Consumer Configs](https://kafka.apache.org/documentation/#consumerconfigs): fetch size, poll records, isolation, and consumer behavior.
+- [Apache Kafka — Monitoring](https://kafka.apache.org/documentation/#monitoring): broker/client metrics and JMX.
+- [Apache Kafka — Basic Operations](https://kafka.apache.org/documentation/#basic_ops): topics, partitions, consumer groups, and CLI tools.
 
-> Benchmark đáng tin cậy phải giữ workload và điều kiện đo có thể lặp lại. Tải nền mô phỏng cạnh tranh tài nguyên, warmup tách startup khỏi steady-state, còn record-size/key distribution giúp kết quả phản ánh gần hơn dữ liệu production.
+> Reliable benchmarks must keep workloads and measurement conditions repeatable. Background load simulates resource competition, warmup separates startup from steady state, and record-size/key distributions help results reflect production data more closely.

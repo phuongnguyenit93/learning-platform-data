@@ -1,34 +1,34 @@
-# Xử lý tham số INOUT và giá trị trả về trong JDBC
+# Handling INOUT Parameters and Return Values in JDBC
 
-Trong JDBC, `CallableStatement` là giao diện để ứng dụng Java gọi **stored procedure** hoặc **stored function** được cơ sở dữ liệu hỗ trợ. Khác với câu `SELECT` thông thường, một lời gọi routine có thể vừa **nhận đầu vào**, vừa **sửa giá trị một tham số**, vừa **trả giá trị riêng của hàm**. Nếu không phân biệt rõ các cơ chế này, ứng dụng rất dễ đặt sai vị trí tham số, đọc giá trị quá sớm, bỏ sót `NULL` hoặc nhầm kết quả thực thi với kết quả nghiệp vụ.
+In JDBC, `CallableStatement` is the interface that enables Java applications to invoke **stored procedures** or **stored functions** supported by the database. Unlike a regular `SELECT` query, a routine call can simultaneously **accept inputs**, **modify a parameter's value**, and **return a function's own return value**. Without clearly distinguishing these mechanisms, an application can easily misplace parameter indices, read values too early, miss `NULL`, or confuse execution results with business outcomes.
 
-Bài học thuộc chương **Thủ tục lưu trữ** của module **JDBC**. Mục tiêu là sử dụng các API chuẩn `Connection.prepareCall(...)`, `CallableStatement.setXxx(...)`, `registerOutParameter(...)`, `execute()` và `getXxx(...)` để xử lý chính xác tham số `INOUT` và giá trị trả về. Ta cũng sẽ kết hợp `DataSource`, transaction, `ResultSet`, xử lý lỗi và các kiểm tra tương thích driver.
+This lesson belongs to the **Stored Procedures** chapter of the **JDBC** module. The goal is to use the standard APIs `Connection.prepareCall(...)`, `CallableStatement.setXxx(...)`, `registerOutParameter(...)`, `execute()`, and `getXxx(...)` to properly handle `INOUT` parameters and return values. We will also combine `DataSource`, transactions, `ResultSet`, error handling, and driver compatibility checks.
 
-## 1. Phân biệt IN, OUT, INOUT và giá trị RETURN
+## 1. Distinguishing IN, OUT, INOUT, and RETURN Values
 
-Các tham số của stored routine mô tả **chiều dữ liệu** giữa ứng dụng và DBMS.
+Stored routine parameters describe the **direction of data** between the application and the DBMS.
 
-| Hình thức | Ứng dụng Java đưa dữ liệu vào? | Ứng dụng Java đọc dữ liệu ra? | Cách dùng điển hình |
+| Form | Does Java Pass Data In? | Does Java Read Data Out? | Typical Use |
 |---|---|---|---|
-| `IN` | Có, qua `setXxx(index, value)` | Không đọc như một output parameter | Mã khách hàng, số lượng cần xử lý, tiêu chí tra cứu |
-| `OUT` | Không bắt buộc truyền giá trị đầu vào; cần khai báo kiểu đầu ra | Có, qua `registerOutParameter(...)` rồi `getXxx(...)` | Thông báo trạng thái, tổng được tính, mã vừa sinh |
-| `INOUT` | **Có**, phải gán đầu vào | **Có**, phải đăng ký đầu ra rồi đọc lại | Số điểm cần điều chỉnh, bộ đếm hoặc trạng thái cập nhật |
-| Giá trị `RETURN` của **function** | Thường là các tham số `IN` riêng của function | Có, qua vị trí trả về của cú pháp call function hoặc cơ chế riêng của DBMS | Giá trị tính toán, trạng thái/nhãn suy ra |
+| `IN` | Yes, via `setXxx(index, value)` | Not read as an output parameter | Customer ID, quantity to process, lookup criteria |
+| `OUT` | No input value required; output type must be declared | Yes, via `registerOutParameter(...)` then `getXxx(...)` | Status message, computed total, newly generated ID |
+| `INOUT` | **Yes**, input must be bound | **Yes**, output must be registered and read back | Points to adjust, counter, or updated state |
+| `RETURN` value of a **function** | Usually paired with the function's own `IN` parameters | Yes, via the return slot in function call syntax or a DBMS-specific mechanism | Computed value, derived status/label |
 
-**`INOUT` không phải hai tham số riêng biệt.** Nó là **một vị trí tham số** vừa có giá trị trước khi gọi vừa có giá trị sau khi routine chạy. Vì thế, với một `INOUT` ở vị trí 2, ứng dụng phải:
+**`INOUT` is not two separate parameters.** It is **a single parameter position** that holds a value before the call and holds a value after the routine runs. Therefore, for an `INOUT` at position 2, the application must:
 
-1. Đăng ký kiểu đầu ra ở **vị trí 2** bằng `registerOutParameter(2, ...)`.
-2. Gán đầu vào **cũng ở vị trí 2** bằng `setXxx(2, value)`.
-3. Thực thi routine.
-4. Đọc lại kết quả bằng `getXxx(2)`.
+1. Register the output type at **position 2** with `registerOutParameter(2, ...)`.
+2. Bind the input **also at position 2** with `setXxx(2, value)`.
+3. Execute the routine.
+4. Read the result back with `getXxx(2)`.
 
-Giá trị `RETURN` của stored function là khái niệm khác: trong cú pháp escape call của JDBC, nó thường nằm ở **vị trí 1** và các tham số thực sự của function được đánh số tiếp từ **2**.
+The `RETURN` value of a stored function is a different concept: in JDBC's escape call syntax, it typically occupies **position 1**, and the function's actual parameters are numbered starting from **2**.
 
-> **Cẩn thận với tên “return”:** giá trị `boolean` từ `CallableStatement.execute()` **không** phải kết quả của stored function và không phải cờ thành công nghiệp vụ. Nó chỉ cho biết **kết quả đầu tiên có phải `ResultSet` hay không**. Stored routine cũng có thể trả update count và nhiều result set, tách biệt với `INOUT`, `OUT` hay function return.
+> **Be careful with the word "return":** the `boolean` value returned by `CallableStatement.execute()` is **not** the result of a stored function and is not a business-success flag. It only indicates **whether the first result is a `ResultSet`**. Stored routines can also return update counts and multiple result sets, separate from `INOUT`, `OUT`, or function return values.
 
-## 2. Mô hình dữ liệu đi qua lời gọi
+## 2. Data Model Flowing Through a Call
 
-Giả sử routine có hợp đồng sau:
+Suppose a routine has the following contract:
 
 ```text
 adjust_points(
@@ -38,11 +38,11 @@ adjust_points(
 )
 ```
 
-Java truyền `p_customer_id = 42` và `p_points = 80`. Routine cộng thêm 10 vào `p_points`, trả `p_points = 90` và gán `p_message = "Customer 42 updated"`.
+Java passes `p_customer_id = 42` and `p_points = 80`. The routine adds 10 to `p_points`, returns `p_points = 90`, and sets `p_message = "Customer 42 updated"`.
 
 ```mermaid
 sequenceDiagram
-    participant Java as Ứng dụng Java
+    participant Java as Java Application
     participant JDBC as CallableStatement
     participant DB as Stored procedure
     Java->>JDBC: registerOutParameter(2, INTEGER)
@@ -51,22 +51,22 @@ sequenceDiagram
     Java->>JDBC: setInt(2, 80)
     Java->>JDBC: execute()
     JDBC->>DB: CALL adjust_points(42, 80, OUT)
-    DB-->>JDBC: INOUT=90; OUT=thông báo
+    DB-->>JDBC: INOUT=90; OUT=message
     Java->>JDBC: getInt(2); getString(3)
     JDBC-->>Java: 90; "Customer 42 updated"
 ```
 
-Phương thức Java **không** nhận trực tiếp `90` qua giá trị trả về của `execute()`. Kết quả được đọc thông qua tham số đã đăng ký sau khi lời gọi hoàn tất.
+The Java method does **not** directly receive `90` via the return value of `execute()`. Results are read through the registered parameters after the call finishes.
 
-## 3. Chuẩn bị stored procedure minh họa
+## 3. Preparing an Illustrative Stored Procedure
 
-Cú pháp tạo routine **không đồng nhất giữa các hệ quản trị**. Để có ví dụ cụ thể, phần này dùng **MySQL** với một procedure đơn giản chỉ gán tham số, chưa sửa bảng dữ liệu. Trên PostgreSQL, Oracle, SQL Server hoặc H2, cần viết lại câu DDL theo cú pháp, quy tắc `OUT/INOUT` và driver tương ứng.
+Routine creation syntax **is not uniform across DBMSs**. For a concrete example, this section uses **MySQL** with a simple procedure that only assigns parameters without modifying any table data. On PostgreSQL, Oracle, SQL Server, or H2, you must rewrite the DDL according to the corresponding syntax, `OUT/INOUT` rules, and driver.
 
-Trong MySQL command-line client, có thể tạo procedure với phần thay đổi delimiter như sau:
+In the MySQL command-line client, you can create the procedure with a delimiter change as follows:
 
 ```sql
--- DELIMITER là lệnh của MySQL CLI, không phải SQL chuẩn
--- và không được gửi nguyên khối qua Statement.execute(...).
+-- DELIMITER is a MySQL CLI command, not standard SQL,
+-- and must not be sent as a block through Statement.execute(...).
 DELIMITER $$
 
 CREATE PROCEDURE adjust_points(
@@ -82,29 +82,29 @@ END$$
 DELIMITER ;
 ```
 
-Nếu chạy DDL bằng công cụ quản trị cơ sở dữ liệu, hãy dùng cơ chế thực thi script của chính công cụ đó. Với `Statement.execute(...)` trực tiếp từ JDBC, chỉ gửi **câu `CREATE PROCEDURE` hợp lệ** theo driver/DBMS; không gửi `DELIMITER` như câu SQL. Quyền tạo routine và cách truy cập routine phụ thuộc cấu hình máy chủ.
+If running DDL through a database administration tool, use that tool's script execution mechanism. With `Statement.execute(...)` directly from JDBC, send only a **valid `CREATE PROCEDURE` statement** per the driver/DBMS; do not send `DELIMITER` as a SQL statement. Routine creation privileges and access rules depend on server configuration.
 
-**Hợp đồng của ví dụ:**
+**Example contract:**
 
-| Vị trí | Tên | Chiều | Kiểu SQL | Ý nghĩa |
+| Position | Name | Direction | SQL Type | Meaning |
 |---|---|---|---|---|
-| 1 | `p_customer_id` | `IN` | `BIGINT` | Định danh được đưa vào |
-| 2 | `p_points` | `INOUT` | `INT` | Điểm ban đầu, sau đó nhận điểm mới |
-| 3 | `p_message` | `OUT` | `VARCHAR(80)` | Thông báo trả về |
+| 1 | `p_customer_id` | `IN` | `BIGINT` | Identifier passed in |
+| 2 | `p_points` | `INOUT` | `INT` | Initial points, then receives updated points |
+| 3 | `p_message` | `OUT` | `VARCHAR(80)` | Returned message |
 
-Vì procedure minh họa chỉ làm phép tính và gán biến, **không có thay đổi bảng cần commit**. Một procedure khác có `INSERT`, `UPDATE` hoặc `DELETE` sẽ có tác động dữ liệu và cần chính sách transaction thích hợp; phần sau trình bày riêng.
+Because the illustrative procedure only performs arithmetic and variable assignment, **there are no table changes to commit**. Another procedure containing `INSERT`, `UPDATE`, or `DELETE` will have data effects and require an appropriate transaction policy; a later section covers that separately.
 
-## 4. Gọi procedure bằng `CallableStatement`
+## 4. Calling the Procedure Using `CallableStatement`
 
-`Connection.prepareCall(...)` tạo câu lệnh gọi routine. JDBC cung cấp cú pháp **escape** có dạng:
+`Connection.prepareCall(...)` creates a statement to invoke a routine. JDBC provides an **escape** syntax of the form:
 
 ```java
 String callSql = "{call adjust_points(?, ?, ?)}";
 ```
 
-Dấu `?` là placeholder cho tham số. Nó tương tự cơ chế bind tham số ở `PreparedStatement`, nhưng `CallableStatement` còn có khả năng **đăng ký và đọc output parameter**.
+The `?` marks are parameter placeholders. This resembles parameter binding in `PreparedStatement`, except `CallableStatement` also supports **registering and reading output parameters**.
 
-Ví dụ hoàn chỉnh với `DataSource` đã được ứng dụng cấu hình:
+Complete example with an application-configured `DataSource`:
 
 ```java
 import java.sql.CallableStatement;
@@ -125,17 +125,17 @@ public final class PointsProcedureCaller {
              CallableStatement call =
                      connection.prepareCall(callSql)) {
 
-            // Vị trí 2 được dùng theo cả hai chiều.
+            // Position 2 is used in both directions.
             call.registerOutParameter(2, Types.INTEGER);
             call.registerOutParameter(3, Types.VARCHAR);
 
-            // Dữ liệu gửi vào procedure:
+            // Data sent into the procedure:
             call.setLong(1, 42L); // IN p_customer_id
-            call.setInt(2, 80);   // INOUT p_points: giá trị ban đầu
+            call.setInt(2, 80);   // INOUT p_points: initial value
 
             call.execute();
 
-            // Dữ liệu nhận về sau khi procedure đã thực thi:
+            // Data received back after the procedure has executed:
             int updatedPoints = call.getInt(2);
             String message = call.getString(3);
 
@@ -146,24 +146,24 @@ public final class PointsProcedureCaller {
 }
 ```
 
-Khi dùng driver có hỗ trợ đúng hợp đồng routine, ví dụ cho kết quả trên. Một số driver/DBMS có yêu cầu riêng về cách nhận output, khả năng gọi routine hoặc quyền đọc metadata; hãy kiểm tra với **đúng phiên bản** đang triển khai.
+When using a driver that supports this routine contract properly, the example yields the output above. Some drivers/DBMSs have specific requirements regarding output retrieval, routine invocation, or metadata access; verify against the **exact version** you are deploying.
 
-### Thứ tự triển khai nên theo
+### Recommended implementation sequence
 
-1. **Xác định hợp đồng của routine**: tên, chiều (`IN/OUT/INOUT`), vị trí và kiểu SQL thực tế.
-2. **Tạo `CallableStatement`** từ một `Connection` hợp lệ.
-3. **Đăng ký** tất cả `OUT` và `INOUT` bằng `registerOutParameter(...)` trước khi thực thi.
-4. **Bind đầu vào** cho tất cả `IN` và `INOUT` bằng `setXxx(...)`.
-5. **Thực thi** bằng `execute()` (thường phù hợp nếu routine có thể có nhiều dạng kết quả).
-6. **Xử lý các result set và update count nếu có**, trước khi đọc output parameter để tăng tính tương thích.
-7. **Đọc** các vị trí `OUT/INOUT` bằng `getXxx(...)`, kiểm tra giá trị `NULL` nếu có.
-8. **Đóng** `CallableStatement` và `Connection` bằng `try-with-resources`; commit/rollback nếu routine thay đổi dữ liệu và transaction do ứng dụng quản lý.
+1. **Determine the routine contract**: name, directions (`IN/OUT/INOUT`), positions, and actual SQL types.
+2. **Create `CallableStatement`** from a valid `Connection`.
+3. **Register** all `OUT` and `INOUT` parameters with `registerOutParameter(...)` before execution.
+4. **Bind inputs** for all `IN` and `INOUT` parameters with `setXxx(...)`.
+5. **Execute** with `execute()` (typically appropriate if the routine may produce multiple result types).
+6. **Process any result sets and update counts** before reading output parameters to maximize compatibility.
+7. **Read** `OUT/INOUT` positions using `getXxx(...)`, checking for `NULL` where applicable.
+8. **Close** `CallableStatement` and `Connection` via `try-with-resources`; commit/roll back if the routine modifies data and the transaction is managed by the application.
 
-Việc đăng ký output và gán input đều phải xảy ra **trước `execute()`**; chỉ có thể biết giá trị đầu ra sau khi routine đã chạy. Trong ví dụ, `registerOutParameter(2, ...)` và `setInt(2, ...)` dùng chung chỉ số `2` vì đây là **INOUT**.
+Both output registration and input binding must occur **before `execute()`**; output values are only known after the routine runs. In the example, `registerOutParameter(2, ...)` and `setInt(2, ...)` share index `2` because it is an **INOUT** parameter.
 
-## 5. Giá trị trả về của stored function: vị trí `1`
+## 5. Return Value of a Stored Function: Position `1`
 
-Giả sử muốn tính hạng thành viên từ điểm, routine hợp lý là một **function** trả về một `VARCHAR`. Với MySQL, ví dụ DDL một biểu thức:
+Suppose you want to compute a membership tier from points; a reasonable routine is a **function** returning a `VARCHAR`. In MySQL, an expression-style DDL example:
 
 ```sql
 CREATE FUNCTION points_tier(p_points INT)
@@ -172,9 +172,9 @@ DETERMINISTIC
 RETURN IF(p_points >= 100, 'GOLD', 'STANDARD');
 ```
 
-Lưu ý cú pháp `CREATE FUNCTION`, yêu cầu quyền và giới hạn routine khác nhau giữa DBMS; mẫu trên mang tính **MySQL**, không phải một câu DDL chuẩn có thể dùng nguyên văn với mọi driver.
+Note that `CREATE FUNCTION` syntax, privilege requirements, and routine restrictions differ across DBMSs; the sample above is **MySQL-specific**, not a universal DDL statement usable verbatim across all drivers.
 
-Theo JDBC escape syntax, có thể gọi stored function qua `CallableStatement` như sau **nếu driver hỗ trợ dạng function-return này**:
+Per JDBC escape syntax, a stored function can be called via `CallableStatement` as follows **if the driver supports this function-return form**:
 
 ```java
 import java.sql.CallableStatement;
@@ -195,10 +195,10 @@ public final class PointsFunctionCaller {
              CallableStatement call =
                      connection.prepareCall(callSql)) {
 
-            // Dấu ? đầu tiên dành cho giá trị RETURN của function.
+            // The first ? is reserved for the function's RETURN value.
             call.registerOutParameter(1, Types.VARCHAR);
 
-            // Tham số p_points của function ở vị trí thứ hai.
+            // The function's p_points parameter is at the second position.
             call.setInt(2, points);
 
             call.execute();
@@ -208,21 +208,21 @@ public final class PointsFunctionCaller {
 }
 ```
 
-`getTier(dataSource, 120)` được kỳ vọng trả về `"GOLD"`; `getTier(dataSource, 80)` trả về `"STANDARD"` theo logic function mẫu.
+`getTier(dataSource, 120)` is expected to return `"GOLD"`; `getTier(dataSource, 80)` returns `"STANDARD"` according to the sample function logic.
 
-### Ba điểm rất dễ nhầm
+### Three easily confused items
 
-| Biểu thức | Đây là kết quả gì? | Cách đọc |
+| Expression | What Result Is This? | How to Read |
 |---|---|---|
-| `call.execute()` | `boolean` cho biết kết quả đầu tiên có là `ResultSet` hay không. | Không phải business return value. |
-| `call.getString(1)` sau khi gọi `{? = call points_tier(?)}` | Giá trị trả về của function đã đăng ký `OUT` tại vị trí 1. | Đọc như một output parameter của JDBC. |
-| `call.getInt(2)` sau khi gọi `{call adjust_points(?, ?, ?)}` | Giá trị mới của tham số `INOUT` ở vị trí 2. | Đọc cùng vị trí đã được bind đầu vào. |
+| `call.execute()` | `boolean` indicating whether the first result is a `ResultSet`. | Not a business return value. |
+| `call.getString(1)` after calling `{? = call points_tier(?)}` | The function's return value registered as `OUT` at position 1. | Read like a JDBC output parameter. |
+| `call.getInt(2)` after calling `{call adjust_points(?, ?, ?)}` | The new value of the `INOUT` parameter at position 2. | Read at the same position where input was bound. |
 
-Một số hệ quản trị phân biệt rõ procedure và function ở cấp ngôn ngữ SQL; có driver yêu cầu cách gọi function bằng `SELECT function_name(?)` thay vì JDBC escape function. Một số sản phẩm còn hỗ trợ **return status** riêng cho procedure, không đồng nghĩa với `OUT` hay function `RETURN`. Do đó, hãy kiểm tra đặc tả routine và driver trước khi suy từ tên gọi.
+Some DBMSs clearly separate procedures and functions at the SQL language level; some drivers require calling functions via `SELECT function_name(?)` instead of the JDBC function escape. Some products also support a separate **return status** for procedures, which is not synonymous with `OUT` or a function `RETURN`. Therefore, verify the routine specification and driver documentation before inferring behavior from the name.
 
-## 6. Chỉ số tham số, kiểu dữ liệu và tính tương thích
+## 6. Parameter Indices, Data Types, and Compatibility
 
-Một lỗi phổ biến là đếm vị trí sai do nhầm function return với tham số đầu vào. Mỗi `?` trong chuỗi call tương ứng một vị trí JDBC, đánh số **từ 1**.
+A common error is miscounting positions by confusing the function return slot with an input parameter. Every `?` in the call string corresponds to a JDBC position, numbered **starting from 1**.
 
 ```text
 {call adjust_points(?, ?, ?)}
@@ -237,29 +237,29 @@ Một lỗi phổ biến là đếm vị trí sai do nhầm function return vớ
   2 = IN points
 ```
 
-Khi gọi API:
+When calling the API:
 
 ```java
 call.registerOutParameter(2, java.sql.Types.INTEGER);
 call.setInt(2, 80);
 ```
 
-`java.sql.Types.INTEGER` mô tả **kiểu SQL** của tham số đầu ra. `setInt` mô tả giá trị Java đưa vào theo kiểu tương ứng. Lựa chọn `getInt`, `getLong`, `getBigDecimal` hoặc `getString` phải phù hợp với kiểu được DBMS công bố và có thể bị giới hạn bởi các phép chuyển kiểu driver hỗ trợ.
+`java.sql.Types.INTEGER` describes the **SQL type** of the output parameter. `setInt` describes the Java value passed in for the corresponding type. Choosing `getInt`, `getLong`, `getBigDecimal`, or `getString` must match the type declared by the DBMS and may be constrained by conversions supported by the driver.
 
-| Kiểu đầu ra SQL thường gặp | Đăng ký đầu ra | Phương thức đọc thường dùng | Lưu ý |
+| Common SQL Output Type | Output Registration | Common Getter Method | Notes |
 |---|---|---|---|
-| `INTEGER` / `INT` | `Types.INTEGER` | `getInt(index)` hoặc `getObject(...)` | `getInt` trả 0 khi SQL `NULL`; cần `wasNull()`. |
-| `BIGINT` | `Types.BIGINT` | `getLong(index)` | Không ép giá trị ngoài phạm vi `int`. |
-| `VARCHAR` | `Types.VARCHAR` | `getString(index)` | Có thể trả `null`. |
-| `DECIMAL` / `NUMERIC` | `Types.DECIMAL` / `Types.NUMERIC` | `getBigDecimal(index)` | Phù hợp tiền/số thập phân; kiểm tra precision/scale. |
-| `DATE` | `Types.DATE` | `getDate(index)` hoặc `getObject` với `LocalDate` khi được hỗ trợ | Kiểu Java thời gian hiện đại phụ thuộc driver/JDBC. |
-| `TIMESTAMP` | `Types.TIMESTAMP` | `getTimestamp(index)` hoặc kiểu `java.time` phù hợp | Xác định rõ ngữ nghĩa múi giờ. |
+| `INTEGER` / `INT` | `Types.INTEGER` | `getInt(index)` or `getObject(...)` | `getInt` returns 0 on SQL `NULL`; requires `wasNull()`. |
+| `BIGINT` | `Types.BIGINT` | `getLong(index)` | Do not narrow values beyond `int` range. |
+| `VARCHAR` | `Types.VARCHAR` | `getString(index)` | May return `null`. |
+| `DECIMAL` / `NUMERIC` | `Types.DECIMAL` / `Types.NUMERIC` | `getBigDecimal(index)` | Suitable for money/decimals; check precision/scale. |
+| `DATE` | `Types.DATE` | `getDate(index)` or `getObject` with `LocalDate` when supported | Modern Java time types depend on driver/JDBC. |
+| `TIMESTAMP` | `Types.TIMESTAMP` | `getTimestamp(index)` or appropriate `java.time` type | Clarify timezone semantics explicitly. |
 
-Ở driver JDBC 4.2 trở lên, một số overload dùng `SQLType` hoặc `getObject(index, Class<T>)` có thể hữu ích, nhưng tính hỗ trợ không đồng nhất. Với portable code, bắt đầu từ `java.sql.Types` và getter được driver tài liệu hóa là cách dễ kiểm chứng.
+On JDBC 4.2+ drivers, overloads accepting `SQLType` or `getObject(index, Class<T>)` can be helpful, though support is not uniform. For portable code, starting with `java.sql.Types` and driver-documented getters is easy to verify.
 
-### `OUT` và `INOUT` mang kiểu `NULL`
+### `OUT` and `INOUT` carrying `NULL`
 
-Không phải getter nào cũng trả đối tượng có thể là `null`. Với `getInt` và `getLong`, nếu giá trị SQL là `NULL`, JDBC trả giá trị mặc định của primitive, ví dụ `0`; cần gọi **`wasNull()` ngay sau getter** để phân biệt.
+Not every getter returns a nullable reference type. With `getInt` and `getLong`, if the SQL value is `NULL`, JDBC returns the primitive default, e.g. `0`; you must call **`wasNull()` immediately after the getter** to distinguish it.
 
 ```java
 call.execute();
@@ -271,7 +271,7 @@ String message = call.getString(3);
 boolean messageIsNull = call.wasNull();
 
 if (pointsIsNull) {
-    System.out.println("Procedure trả points = SQL NULL");
+    System.out.println("Procedure returned points = SQL NULL");
 } else {
     System.out.println("Points = " + points);
 }
@@ -283,23 +283,23 @@ if (messageIsNull) {
 }
 ```
 
-`wasNull()` phản ánh **giá trị được đọc gần nhất** bởi một getter; nếu gọi nhiều getter liên tiếp rồi kiểm tra một lần, ứng dụng có thể đang kiểm tra sai tham số. Với `String`, `getString` trả `null` khi SQL `NULL`, nhưng kiểm tra `wasNull()` vẫn cho thấy quy tắc chung.
+`wasNull()` reflects the **most recently read value** by a getter; if you invoke multiple getters consecutively and check once afterward, you may end up checking the wrong parameter. For `String`, `getString` returns `null` on SQL `NULL`, though checking `wasNull()` still illustrates the general rule.
 
-Nếu đầu vào của `INOUT` phải mang `NULL`, ứng dụng có thể bind như sau:
+If an `INOUT` input must carry `NULL`, the application can bind it as follows:
 
 ```java
 call.registerOutParameter(2, Types.INTEGER);
-call.setNull(2, Types.INTEGER);  // Giá trị IN ban đầu là SQL NULL.
+call.setNull(2, Types.INTEGER);  // Initial IN value is SQL NULL.
 call.execute();
 int result = call.getInt(2);
 boolean resultIsNull = call.wasNull();
 ```
 
-Ví dụ procedure `adjust_points` dùng `COALESCE(p_points, 0)`, nên nhận `NULL` rồi trả `10`. Với routine khác, `NULL` có thể giữ nguyên hoặc dẫn tới lỗi theo logic bên trong. **Đừng tự thay `NULL` thành 0 ở Java** nếu nghiệp vụ phân biệt “chưa có điểm” với “điểm bằng không”.
+The sample procedure `adjust_points` uses `COALESCE(p_points, 0)`, so it accepts `NULL` and returns `10`. In another routine, `NULL` might remain `NULL` or trigger an error depending on internal logic. **Do not substitute `NULL` with 0 in Java** if the business logic distinguishes "no points yet" from "zero points."
 
-### Output kiểu thập phân và `scale`
+### Decimal outputs and `scale`
 
-Một số routine có tham số `INOUT` dạng `DECIMAL(12, 2)`. Khi cần khai báo số chữ số phần thập phân, JDBC có overload:
+Some routines have `INOUT` parameters of type `DECIMAL(12, 2)`. When declaring the number of fractional digits, JDBC provides the overload:
 
 ```java
 call.registerOutParameter(2, Types.DECIMAL, 2);
@@ -308,80 +308,80 @@ call.execute();
 java.math.BigDecimal adjusted = call.getBigDecimal(2);
 ```
 
-`scale = 2` có nghĩa là hai chữ số sau dấu thập phân trong ngữ cảnh loại SQL numeric phù hợp. Cần đối chiếu precision, scale của routine và hành vi chuyển đổi thực tế của driver; không dùng `double` cho giá trị tiền nếu cần độ chính xác thập phân.
+`scale = 2` means two digits after the decimal point in the context of an appropriate numeric SQL type. Check the routine's precision, scale, and the driver's actual conversion behavior; never use `double` for monetary values requiring decimal precision.
 
-## 7. Procedure trả nhiều dạng kết quả: xử lý trước khi đọc INOUT
+## 7. Procedures Returning Multiple Result Types: Process Before Reading INOUT
 
-Một stored procedure có thể thực thi câu `SELECT` để phát ra **`ResultSet`**, đồng thời chạy `UPDATE` để tạo update count và gán tham số `OUT/INOUT`. Khi ấy:
+A stored procedure can execute a `SELECT` statement to emit a **`ResultSet`**, while also running `UPDATE` to produce an update count and setting `OUT/INOUT` parameters. In that case:
 
-- `CallableStatement.execute()` có thể trả `true` nếu kết quả đầu tiên là `ResultSet`.
-- `CallableStatement.getResultSet()` cho phép đọc kết quả hiện tại khi kết quả đó là result set.
-- `CallableStatement.getUpdateCount()` trả số dòng của kết quả cập nhật hiện tại hoặc `-1` khi không có update count hiện tại.
-- `CallableStatement.getMoreResults()` chuyển sang kết quả tiếp theo.
-- **Để tương thích tối đa, nên xử lý các result set và update count trước khi đọc output parameter**, theo quy tắc JDBC về thứ tự kết quả.
+- `CallableStatement.execute()` may return `true` if the first result is a `ResultSet`.
+- `CallableStatement.getResultSet()` reads the current result when that result is a result set.
+- `CallableStatement.getUpdateCount()` returns the row count of the current update result, or `-1` when there is no current update count.
+- `CallableStatement.getMoreResults()` moves to the next result.
+- **For maximum compatibility, process result sets and update counts before reading output parameters**, following JDBC's result-ordering rules.
 
-Mẫu tổng quát sau dành cho routine **có thể** trả nhiều kết quả. Hàm này chỉ minh họa xử lý result set; ứng dụng cần chọn tên cột và quy tắc đọc phù hợp với routine thực tế:
+The general pattern below is for routines that **may** return multiple results. It only demonstrates result set handling; the application must choose column names and reading rules matching the actual routine:
 
 ```java
 import java.sql.CallableStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 
-// call đã được prepare, register và bind trước khi gọi:
+// call has already been prepared, registered, and bound beforehand:
 boolean hasResultSet = call.execute();
 
 while (true) {
     if (hasResultSet) {
         try (ResultSet rs = call.getResultSet()) {
             while (rs.next()) {
-                // Đọc đúng các cột do routine công bố.
-                // Ví dụ: System.out.println(rs.getObject(1));
+                // Read exact columns published by the routine.
+                // Example: System.out.println(rs.getObject(1));
             }
         }
     } else {
         int updateCount = call.getUpdateCount();
         if (updateCount == -1) {
-            // Không còn ResultSet hoặc update count.
+            // No more ResultSet or update count.
             break;
         }
-        // Nếu cần, ghi nhận updateCount theo nghiệp vụ.
+        // If needed, record updateCount per business logic.
     }
 
     hasResultSet = call.getMoreResults();
 }
 
-// Sau khi xử lý các kết quả trung gian:
+// After processing intermediate results:
 int finalPoints = call.getInt(2);
 boolean pointsIsNull = call.wasNull();
 String finalMessage = call.getString(3);
 ```
 
-**Lưu ý:** Đoạn trên giả định routine có `INOUT` ở 2 và `OUT` ở 3 như `adjust_points`, nhưng routine đó **không phát ResultSet** trong DDL mẫu. Để kiểm chứng nhiều result set thực tế, cần tạo một procedure khác thực sự chứa `SELECT`. Không phải mọi DBMS/driver đều cho procedure phát đồng thời mọi loại kết quả theo cùng cách.
+**Note:** The snippet above assumes a routine with `INOUT` at 2 and `OUT` at 3 like `adjust_points`, though that routine **does not emit a ResultSet** in the sample DDL. To verify multiple result sets in practice, create a separate procedure that actually contains `SELECT`. Not all DBMSs/drivers allow a procedure to emit every kind of result simultaneously in the same manner.
 
-Đừng xử lý `execute() == false` như một lỗi: `false` chỉ có nghĩa kết quả đầu tiên **không phải** `ResultSet`, có thể là update count hoặc không có kết quả dạng đó. Tương tự, đừng nhầm `getUpdateCount()` với một tham số `OUT` có tên “affected_rows”.
+Do not treat `execute() == false` as an error: `false` only means the first result is **not** a `ResultSet`; it could be an update count or no such result. Similarly, do not confuse `getUpdateCount()` with an `OUT` parameter named "affected_rows."
 
-## 8. Giá trị trả về từ procedure khác function return như thế nào?
+## 8. How Do Procedure Return Values Differ from Function Return Values?
 
-Một số DBMS có cơ chế procedure trả **mã trạng thái** riêng của nhà cung cấp. Ví dụ SQL Server hỗ trợ số nguyên `RETURN` trong stored procedure; cách gọi và đăng ký giá trị đó là quy ước của SQL Server và JDBC driver tương ứng. Trong khi đó, nhiều DBMS chỉ dùng `OUT` để trả thông tin từ procedure.
+Some DBMSs have a vendor-specific mechanism for procedures to return a **status code**. For example, SQL Server supports an integer `RETURN` in stored procedures; how to call and register that value is defined by SQL Server and its JDBC driver conventions. Meanwhile, many DBMSs only use `OUT` parameters to return values from procedures.
 
-Bảng khái quát:
+Summary table:
 
-| Cơ chế | Khái niệm | Truy xuất từ Java |
+| Mechanism | Concept | Retrieval from Java |
 |---|---|---|
-| Procedure `OUT` | Một tham số chỉ trả dữ liệu | `registerOutParameter(index, sqlType)`, rồi `getXxx(index)` |
-| Procedure `INOUT` | Tham số vừa nhận input vừa trả output | `registerOutParameter` và `setXxx` **cùng index**, rồi `getXxx` |
-| Stored function `RETURN` | Giá trị kết quả của hàm | Thường `{? = call function(?)}`, đăng ký vị trí 1 nếu driver hỗ trợ; hoặc `SELECT function(?)` theo DBMS |
-| Procedure return status riêng | Cơ chế do DBMS quy định, không phổ quát cho mọi procedure | Tra tài liệu JDBC driver, không suy từ `INOUT` |
-| Result set từ `SELECT` trong routine | Tập hàng, có metadata và cursor | `execute()`, `getResultSet()`, `ResultSet.next()` |
-| Update count từ routine | Số hàng được thao tác SQL tác động theo driver | `getUpdateCount()` hoặc cơ chế update count tương ứng |
+| Procedure `OUT` | A parameter that only returns data | `registerOutParameter(index, sqlType)`, then `getXxx(index)` |
+| Procedure `INOUT` | Parameter that both receives input and returns output | `registerOutParameter` and `setXxx` at the **same index**, then `getXxx` |
+| Stored function `RETURN` | The return value of the function | Usually `{? = call function(?)}`, registered at position 1 if driver supports it; or `SELECT function(?)` per DBMS |
+| Vendor-specific procedure return status | DBMS-defined mechanism, not universal across procedures | Consult JDBC driver documentation; do not infer from `INOUT` |
+| Result set from `SELECT` in routine | Row set with metadata and cursor | `execute()`, `getResultSet()`, `ResultSet.next()` |
+| Update count from routine | Row count affected by a SQL operation as reported by the driver | `getUpdateCount()` or corresponding update-count mechanism |
 
-Nếu nghiệp vụ cần **mã lỗi có thể đọc được ở mọi hệ quản trị**, có thể thiết kế routine dùng một tham số `OUT p_status_code INTEGER` với hợp đồng rõ ràng. Không nên mặc định procedure ở mọi DBMS đều có return code hay có cùng ý nghĩa của `RETURN`.
+If the business logic requires an **error code readable across any DBMS**, design the routine to use an `OUT p_status_code INTEGER` parameter with an explicit contract. Do not assume procedures in every DBMS have a return code or share the same `RETURN` semantics.
 
-## 9. Kiểm soát giao dịch khi routine thay đổi dữ liệu
+## 9. Controlling Transactions When a Routine Modifies Data
 
-`CallableStatement` vẫn chạy trên một `Connection` JDBC. Nếu routine sửa dữ liệu bằng `INSERT`/`UPDATE`/`DELETE`, những thay đổi đó cần được đánh giá theo **transaction của kết nối**, cú pháp routine và quy tắc DBMS.
+`CallableStatement` still runs on a JDBC `Connection`. If a routine modifies data with `INSERT`/`UPDATE`/`DELETE`, those changes must be evaluated under the **connection's transaction**, routine syntax, and DBMS rules.
 
-Ví dụ giả định có một procedure `update_customer_points(?, ?, ?)` được ứng dụng/DBA định nghĩa để **vừa sửa bảng điểm**, vừa trả `INOUT` và `OUT`. Trường hợp này có tác động dữ liệu, khác với procedure `adjust_points` ở phần 3.
+Suppose a procedure `update_customer_points(?, ?, ?)` is defined by the application/DBA to **both update a points table** and return `INOUT` and `OUT`. This case has data side effects, unlike `adjust_points` in Section 3.
 
 ```java
 import java.sql.CallableStatement;
@@ -389,7 +389,7 @@ import java.sql.Connection;
 import java.sql.SQLException;
 import java.sql.Types;
 
-// dataSource đã được ứng dụng cấu hình.
+// dataSource is already configured by the application.
 try (Connection connection = dataSource.getConnection()) {
     connection.setAutoCommit(false);
 
@@ -408,20 +408,20 @@ try (Connection connection = dataSource.getConnection()) {
 
             call.execute();
 
-            // Nếu routine trả ResultSet/update count, xử lý theo mục 7.
+            // If the routine returns a ResultSet/update count, handle per Section 7.
             updatedPoints = call.getInt(2);
             if (call.wasNull()) {
-                throw new SQLException("Procedure không trả điểm mới");
+                throw new SQLException("Procedure did not return new points");
             }
 
             message = call.getString(3);
             if (message == null) {
-                throw new SQLException("Procedure không trả thông báo");
+                throw new SQLException("Procedure did not return a message");
             }
 
-            // Kiểm tra điều kiện nghiệp vụ trước khi commit.
+            // Validate business invariants before committing.
             if (updatedPoints < 0) {
-                throw new SQLException("Số điểm không hợp lệ");
+                throw new SQLException("Invalid points value");
             }
         }
 
@@ -437,45 +437,45 @@ try (Connection connection = dataSource.getConnection()) {
 }
 ```
 
-Ví dụ trên **không cung cấp DDL** của `update_customer_points`; nó thể hiện cách gọi một routine có hợp đồng đã được triển khai và được phép sửa dữ liệu. Khi dùng trên DBMS thực tế, phải xác nhận routine không tự kết thúc transaction ngoài ý muốn và có hỗ trợ tham gia transaction của `Connection` như kỳ vọng.
+The example above **does not provide DDL** for `update_customer_points`; it demonstrates how to call a deployed routine whose contract allows modifying data. When used on a real DBMS, verify that the routine does not unexpectedly terminate the transaction and supports participating in the `Connection`'s transaction as expected.
 
-**Những điều cần lưu ý:**
+**Important considerations:**
 
-- Mặc định auto-commit có thể bật trên kết nối mới theo JDBC. Muốn kết hợp lời gọi routine với các câu SQL khác trong một đơn vị atomic, cần tắt auto-commit từ trước thao tác ghi đầu tiên, nếu DBMS/driver hỗ trợ.
-- Việc routine có tham số `INOUT` **không đồng nghĩa** routine có thay đổi bảng. Routine có thể chỉ tính toán và trả biến, như ví dụ `adjust_points`.
-- Nếu routine tự chạy DDL, commit, rollback hoặc có quy tắc transaction đặc biệt, phạm vi mà ứng dụng có thể rollback phụ thuộc DBMS. Không nên suy rằng `Connection.rollback()` luôn hoàn tác được mọi thứ do routine làm.
-- `execute()` thành công nghĩa là lời gọi ở cấp JDBC hoàn tất bình thường; thông báo `OUT p_status` có thể cho biết **nghiệp vụ từ chối**. Ứng dụng cần kiểm tra mã trạng thái nghiệp vụ trước khi commit.
-- Nếu `commit()` ném `SQLException` do mất kết nối, kết quả commit đôi khi **không xác định**. Dùng khóa yêu cầu duy nhất, idempotency và đối soát nếu nghiệp vụ cần retry; không tự động giả định chưa có thay đổi nào được xác nhận.
+- By default, auto-commit may be enabled on a new connection per JDBC. To combine a routine call with other SQL statements in an atomic unit, disable auto-commit before the first write operation, if supported by the DBMS/driver.
+- Having an `INOUT` parameter does **not** imply the routine modifies tables. A routine may only compute and return variables, as in `adjust_points`.
+- If a routine executes DDL, commits, rolls back, or follows special transaction rules, the scope that the application can roll back depends on the DBMS. Do not assume `Connection.rollback()` always undoes everything done by the routine.
+- `execute()` succeeding means the JDBC-level call completed normally; an `OUT p_status` message may still indicate a **business rejection**. The application must inspect the business status code before committing.
+- If `commit()` throws a `SQLException` due to a lost connection, the commit outcome may be **indeterminate**. Use unique request keys, idempotency, and reconciliation if business logic requires retries; never automatically assume no changes were persisted.
 
-## 10. Lỗi thường gặp khi xử lý INOUT và RETURN
+## 10. Common Mistakes When Handling INOUT and RETURN
 
-| Sai lầm | Hậu quả | Cách xử lý |
+| Mistake | Consequence | How to Fix |
 |---|---|---|
-| Chỉ gọi `setInt(2, 80)` cho tham số `INOUT` | JDBC không được khai báo cách đọc output; getter có thể lỗi hoặc không có kết quả. | Đăng ký `registerOutParameter(2, Types.INTEGER)` trước `execute()`. |
-| Chỉ gọi `registerOutParameter(2, ...)` mà không bind input `INOUT` | Routine không nhận giá trị đầu vào bắt buộc hoặc driver báo thiếu tham số. | Gán input bằng `setXxx(2, value)` hoặc `setNull(2, sqlType)`. |
-| Dùng index 1 cho return của function nhưng vẫn bind input ở index 1 | Đặt sai vị trí, giá trị hoặc kiểu tham số không khớp. | Với `{? = call f(?)}`, output ở 1, input bắt đầu ở 2. |
-| Xem `execute() == false` là “routine chạy lỗi” | Một lời gọi không trả `ResultSet` có thể chạy hoàn toàn thành công. | Kiểm tra exception và output/status nghiệp vụ thay vì boolean. |
-| Gọi `getInt` rồi dùng 0 như giá trị chắc chắn | SQL `NULL` bị biểu diễn bằng 0. | Gọi `wasNull()` ngay sau getter. |
-| Nhầm output parameter với `ResultSet` | Bỏ sót tập hàng hoặc đọc OUT sai trình tự ở driver nhạy thứ tự. | Dùng `getResultSet()/getMoreResults()` khi routine có kết quả trung gian. |
-| Đăng ký `Types.VARCHAR` cho output thực sự là `DECIMAL` | Driver có thể chuyển kiểu khó lường hoặc ném lỗi. | Đối chiếu kiểu SQL được định nghĩa, dùng `Types` phù hợp. |
-| Ghép chuỗi đầu vào người dùng vào câu `CALL` | Dễ lỗi SQL injection hoặc cú pháp. | Chỉ bind **giá trị** bằng placeholder `?` và `setXxx`. |
-| Xem procedure trả status tốt là transaction đã commit | OUT status và trạng thái transaction là hai cơ chế riêng. | Với transaction thủ công, vẫn phải `commit()` sau kiểm tra. |
-| Retry ngay khi xảy ra lỗi commit do mất kết nối | Có nguy cơ thực hiện nghiệp vụ hai lần. | Thiết kế idempotency, mã yêu cầu duy nhất, đối soát. |
-| Giữ một `CallableStatement` chung cho nhiều thread | Giá trị bind và output của các lời gọi có thể xung đột; JDBC statement thường không được thiết kế để chia sẻ đồng thời. | Mỗi luồng nghiệp vụ dùng statement và kết nối thích hợp theo quy tắc pool/driver. |
+| Calling only `setInt(2, 80)` for an `INOUT` parameter | JDBC has no output declaration; getter may fail or yield no result. | Register `registerOutParameter(2, Types.INTEGER)` before `execute()`. |
+| Calling only `registerOutParameter(2, ...)` without binding `INOUT` input | Routine does not receive required input value or driver reports missing parameter. | Bind input via `setXxx(2, value)` or `setNull(2, sqlType)`. |
+| Using index 1 for a function return while still binding input at index 1 | Wrong positions; parameter values or types mismatch. | For `{? = call f(?)}`, output is at 1 and inputs start at 2. |
+| Treating `execute() == false` as "routine failed" | A call returning no `ResultSet` can succeed completely. | Check exceptions, outputs, and business status instead of the boolean. |
+| Calling `getInt` and treating 0 as a guaranteed value | SQL `NULL` is represented as 0. | Call `wasNull()` immediately after the getter. |
+| Confusing output parameters with `ResultSet` | Missing row sets or reading OUT in the wrong order on order-sensitive drivers. | Use `getResultSet()/getMoreResults()` when the routine has intermediate results. |
+| Registering `Types.VARCHAR` for an output that is actually `DECIMAL` | Driver may perform unpredictable conversions or throw an error. | Check the defined SQL type and use the matching `Types` constant. |
+| Concatenating user input into the `CALL` string | SQL injection or syntax errors. | Only bind **values** via `?` placeholders and `setXxx`. |
+| Treating a good procedure status as a committed transaction | OUT status and transaction state are two separate mechanisms. | With manual transactions, still call `commit()` after validation. |
+| Immediately retrying after a connection-loss commit error | Risk of executing the business operation twice. | Design for idempotency, unique request IDs, and reconciliation. |
+| Sharing a single `CallableStatement` across multiple threads | Bound values and outputs from concurrent calls collide; JDBC statements are generally not designed for concurrent sharing. | Each business thread should use its own statement and connection per pool/driver rules. |
 
-### Lỗi ở DBMS và lỗi ở nghiệp vụ
+### DBMS errors vs. business errors
 
-Nên phân biệt:
+Distinguish three categories:
 
-1. **Lỗi kỹ thuật:** `SQLException` do thiếu routine, sai signature, không có quyền gọi, kiểu tham số không khớp, kết nối hỏng hoặc constraint vi phạm.
-2. **Lỗi nghiệp vụ:** procedure thực thi thành công về kỹ thuật nhưng trả `OUT p_status_code = 2` với ý nghĩa “không đủ điểm” theo hợp đồng đã định nghĩa.
-3. **Lỗi trạng thái transaction:** routine hoặc SQL đã chạy nhưng `commit()` không thành công hoặc phản hồi bị mất; không tự suy ra đã rollback.
+1. **Technical errors:** `SQLException` caused by a missing routine, wrong signature, missing execution privilege, mismatched parameter type, broken connection, or constraint violation.
+2. **Business errors:** the procedure executes cleanly from a technical standpoint but returns `OUT p_status_code = 2` meaning "insufficient points" per the defined contract.
+3. **Transaction-state errors:** the routine or SQL ran, but `commit()` failed or its response was lost; do not assume a rollback occurred.
 
-Với `SQLException`, có thể khai thác `getSQLState()`, `getErrorCode()` và chuỗi ngoại lệ liên quan để tìm nguyên nhân. Mã lỗi cụ thể phụ thuộc driver/DBMS. Không nên bắt mọi `SQLException` rồi trả một status “thất bại” chung mà quên rollback khi đang quản lý transaction.
+With `SQLException`, you can inspect `getSQLState()`, `getErrorCode()`, and the chained exceptions to diagnose the cause. Specific error codes depend on the driver/DBMS. Do not catch all `SQLException`s and return a generic "failed" status while forgetting to roll back when managing a transaction.
 
-## 11. Quy tắc an toàn với routine và placeholder
+## 11. Safety Rules with Routines and Placeholders
 
-`CallableStatement` vẫn có lợi ích của SQL tham số hóa đối với **giá trị**:
+`CallableStatement` retains the benefits of parameterized SQL for **values**:
 
 ```java
 String sql = "{call adjust_points(?, ?, ?)}";
@@ -483,107 +483,107 @@ String sql = "{call adjust_points(?, ?, ?)}";
 try (CallableStatement call = connection.prepareCall(sql)) {
     call.registerOutParameter(2, Types.INTEGER);
     call.registerOutParameter(3, Types.VARCHAR);
-    call.setLong(1, customerId); // Không ghép customerId vào chuỗi SQL.
+    call.setLong(1, customerId); // Do not concatenate customerId into the SQL string.
     call.setInt(2, currentPoints);
     call.execute();
 }
 ```
 
-Tuy nhiên, placeholder `?` **không đại diện cho tên procedure hoặc tên schema**. Nếu ứng dụng cho người dùng chọn routine động, phải dùng **allowlist** tên routine được phép gọi, không nối trực tiếp tên tự do từ request vào SQL.
+However, `?` placeholders **cannot represent a procedure name or schema name**. If the application lets users choose a routine dynamically, use an **allowlist** of permitted routine names instead of concatenating arbitrary names from the request into SQL.
 
-Stored routine chạy dưới các quy tắc quyền của DBMS. Ngoài quyền `EXECUTE`, cần đánh giá quyền truy cập dữ liệu bên trong routine, cơ chế definer/invoker và bảo vệ dữ liệu trả về theo DBMS. Bản thân việc SQL nằm trong stored procedure không đồng nghĩa mọi input bên trong procedure đều được xử lý an toàn; routine tự ghép dynamic SQL cũng có thể có lỗ hổng.
+Stored routines execute under the DBMS's privilege rules. Beyond the `EXECUTE` privilege, evaluate data access privileges inside the routine, definer/invoker semantics, and protection of returned data per DBMS. Placing SQL inside a stored procedure does not automatically make all inputs inside the procedure safe; a routine that concatenates dynamic SQL itself can still be vulnerable.
 
-## 12. Tương thích giữa các hệ CSDL
+## 12. Compatibility Across Database Systems
 
-JDBC cố gắng chuẩn hóa API phía Java, nhưng **định nghĩa, lời gọi và kết quả stored routine** khác nhau giữa hệ quản trị.
+JDBC standardizes the Java-side API, but **stored routine definitions, invocation forms, and results** vary across database management systems.
 
-| Hệ quản trị | Điều cần kiểm tra trước khi triển khai |
+| DBMS | What to Verify Before Deployment |
 |---|---|
-| **MySQL** | Cú pháp `CREATE PROCEDURE` với `IN/OUT/INOUT`, `CREATE FUNCTION`, metadata quyền gọi routine, cách driver xử lý OUT và function return. |
-| **PostgreSQL** | Khác biệt giữa `CALL` procedure và `SELECT` function; ánh xạ các tham số output/INOUT tùy phiên bản PostgreSQL JDBC, chế độ escape call và routine signature. |
-| **SQL Server** | Procedure có thể có `OUTPUT` parameter và return status; driver cần được gọi theo cú pháp phù hợp, nhiều update count/result set có thể cùng xuất hiện. |
-| **Oracle Database** | Procedure/function trong schema hoặc package, tham số `OUT/IN OUT`, `REF CURSOR` và các loại dữ liệu riêng; driver có thể yêu cầu mapping đặc biệt. |
-| **Các driver khác** | Hỗ trợ `CallableStatement`, output parameter theo tên hay chỉ số, kiểu SQL, nhiều result set và routine metadata có thể khác. |
+| **MySQL** | `CREATE PROCEDURE` syntax with `IN/OUT/INOUT`, `CREATE FUNCTION`, routine execution privilege metadata, how the driver handles OUT and function returns. |
+| **PostgreSQL** | Difference between `CALL` procedures and `SELECT` functions; output/INOUT parameter mapping depending on PostgreSQL JDBC version, escape call mode, and routine signatures. |
+| **SQL Server** | Procedures may have `OUTPUT` parameters and a return status; the driver must be called with compatible syntax, and multiple update counts/result sets can appear together. |
+| **Oracle Database** | Procedures/functions in schemas or packages, `OUT/IN OUT` parameters, `REF CURSOR`, and proprietary data types; the driver may require special mappings. |
+| **Other drivers** | Support for `CallableStatement`, named vs. positional output parameters, SQL types, multiple result sets, and routine metadata may differ. |
 
-Một số driver hỗ trợ `registerOutParameter("p_points", Types.INTEGER)` và `getInt("p_points")`, nhưng khả năng truy cập bằng **tên** không đồng đều. Dùng **chỉ số vị trí** dựa trên hợp đồng routine thường dễ kiểm chứng hơn khi cần chạy trên nhiều driver.
+Some drivers support `registerOutParameter("p_points", Types.INTEGER)` and `getInt("p_points")`, but access by **name** is not uniformly supported. Using **positional indices** based on the routine contract is generally easier to verify when running across multiple drivers.
 
-Nếu không chắc thông tin về signature, có thể tham khảo tài liệu DBMS, đọc định nghĩa routine do DBA cung cấp, hoặc sử dụng `DatabaseMetaData.getProcedureColumns(...)` / `getFunctionColumns(...)` nếu driver hỗ trợ. Metadata không phải lúc nào cũng đầy đủ hoặc chính xác, nhất là với tên được overload, package, quyền truy cập hoặc kiểu riêng.
+If unsure about signature details, consult DBMS documentation, read the routine definition provided by the DBA, or use `DatabaseMetaData.getProcedureColumns(...)` / `getFunctionColumns(...)` if supported by the driver. Metadata is not always complete or accurate, especially with overloaded names, packages, access privileges, or custom types.
 
-**Không giả định** chuỗi `{call ...}` sẽ làm việc giống hệt ở tất cả DBMS. Đây là cú pháp escape của JDBC; driver chịu trách nhiệm diễn dịch lời gọi và một số hệ có tùy chọn cấu hình ảnh hưởng cách diễn dịch procedure/function.
+**Do not assume** a `{call ...}` string works identically on every DBMS. It is a JDBC escape syntax; the driver is responsible for interpreting the call, and some systems have configuration options affecting how procedures/functions are translated.
 
-## 13. Thực hành từng bước
+## 13. Step-by-Step Practice
 
-Nên làm trên cơ sở dữ liệu kiểm thử, với routine đơn giản có hợp đồng rõ ràng. Các thao tác tạo procedure cần được thực hiện bằng tài khoản được cấp quyền phù hợp.
+Work against a test database using simple routines with clear contracts. Procedure creation must be performed by an account granted the appropriate privileges.
 
-### Bài 1 — Đọc INOUT sau khi đã bind đầu vào
+### Exercise 1 — Reading INOUT after binding input
 
-Tạo `adjust_points` theo ví dụ MySQL ở phần 3, gọi với `customerId = 42` và `points = 80`. Kỳ vọng tham số `INOUT` trả `90` và tham số `OUT` trả thông báo.
+Create `adjust_points` following the MySQL example in Section 3, and call it with `customerId = 42` and `points = 80`. Expect the `INOUT` parameter to return `90` and the `OUT` parameter to return the message.
 
-Thử thay `setInt(2, 80)` bằng `setInt(2, 95)`; nếu routine cộng 10, kết quả `INOUT` tương ứng phải là `105`. Sau đó cố tình bỏ `registerOutParameter(2, ...)` và ghi nhận lỗi/hành vi của driver, rồi khôi phục mã đúng.
+Try changing `setInt(2, 80)` to `setInt(2, 95)`; if the routine adds 10, the corresponding `INOUT` result must be `105`. Then intentionally omit `registerOutParameter(2, ...)`, note the error/driver behavior, and restore the correct code.
 
-### Bài 2 — Trả về của function
+### Exercise 2 — Function return value
 
-Tạo `points_tier`, gọi bằng `{? = call points_tier(?)}`. Thử `p_points = 99` và `p_points = 100`; kỳ vọng `STANDARD` và `GOLD`.
+Create `points_tier` and call it via `{? = call points_tier(?)}`. Test `p_points = 99` and `p_points = 100`; expect `STANDARD` and `GOLD`.
 
-Nhìn lại hai vị trí placeholder: vì sao phải `registerOutParameter(1, Types.VARCHAR)` và `setInt(2, points)`? Nếu driver không hỗ trợ escape function, kiểm tra cách `SELECT points_tier(?)` theo tài liệu của DBMS; so sánh cách đọc kết quả qua `ResultSet`.
+Review the two placeholder positions: why must you call `registerOutParameter(1, Types.VARCHAR)` and `setInt(2, points)`? If your driver does not support function escape syntax, check how `SELECT points_tier(?)` works per your DBMS docs, and compare reading the result via `ResultSet`.
 
-### Bài 3 — Phân biệt `NULL` với 0
+### Exercise 3 — Distinguishing `NULL` from 0
 
-Gọi procedure với `INOUT p_points = NULL` bằng `setNull(2, Types.INTEGER)`. Procedure mẫu dùng `COALESCE` nên kỳ vọng trả `10`. Sau đó thay routine thử nghiệm bằng routine chủ động trả `NULL`, đọc bằng `getInt` và `wasNull` để thấy vì sao chỉ kiểm tra `points == 0` là chưa đủ.
+Call the procedure with `INOUT p_points = NULL` using `setNull(2, Types.INTEGER)`. Because the sample procedure uses `COALESCE`, it is expected to return `10`. Then replace the test routine with one that intentionally returns `NULL`, and read it using `getInt` and `wasNull` to see why checking `points == 0` alone is insufficient.
 
-### Bài 4 — Một procedure có nhiều kết quả
+### Exercise 4 — A procedure with multiple results
 
-Tạo procedure thử nghiệm phát một `SELECT`, cập nhật một bản ghi trong bảng kiểm thử và gán tham số `OUT`. Chạy `execute()`, lặp `getResultSet()`, `getUpdateCount()`, `getMoreResults()` như phần 7, sau đó mới đọc `OUT`. Ghi nhận thứ tự result set/update count và các khác biệt khi đổi driver.
+Create a test procedure that emits a `SELECT`, updates a record in a test table, and sets an `OUT` parameter. Run `execute()`, loop through `getResultSet()`, `getUpdateCount()`, and `getMoreResults()` as in Section 7, and then read `OUT`. Note the order of result sets/update counts and any differences when switching drivers.
 
-### Bài 5 — Transaction và lỗi
+### Exercise 5 — Transactions and errors
 
-Tạo một procedure viết vào bảng kiểm thử rồi trả status. Gọi qua kết nối đã `setAutoCommit(false)`; thử rollback thay vì commit và kiểm tra xem bảng có trở về trạng thái cũ trên DBMS đang dùng không. Thử trường hợp procedure trả status từ chối nghiệp vụ nhưng không ném `SQLException`, kiểm chứng logic ứng dụng **không** commit nhầm.
+Create a procedure that writes to a test table and returns a status. Call it over a connection with `setAutoCommit(false)`; test rolling back instead of committing and verify whether the table reverts to its previous state on your DBMS. Test the case where the procedure returns a business-rejection status without throwing `SQLException`, verifying that application logic **does not** commit by mistake.
 
-### Bài 6 — Kiểm chứng signature và driver
+### Exercise 6 — Verifying signatures and drivers
 
-Dựa trên metadata, tài liệu hoặc định nghĩa routine, lập bảng gồm tên, vị trí, chiều, SQL type và cách bind/đọc. Cố tình dùng sai `Types` hoặc sai index trên môi trường thử nghiệm để nhận diện lỗi. Không suy đoán loại `INOUT` chỉ từ tên biến hay giá trị muốn nhận về.
+Using metadata, documentation, or the routine definition, build a table listing parameter names, positions, directions, SQL types, and bind/read calls. Intentionally use the wrong `Types` constant or wrong index in a test environment to recognize the errors. Never guess an `INOUT` type solely from a variable name or the expected return value.
 
-## 14. Câu hỏi tự kiểm tra
+## 14. Self-Check Questions
 
-**1. Với `INOUT` ở vị trí 2, tại sao cần cả `setInt(2, ...)` lẫn `registerOutParameter(2, Types.INTEGER)`?**
+**1. For an `INOUT` parameter at position 2, why are both `setInt(2, ...)` and `registerOutParameter(2, Types.INTEGER)` needed?**
 
-Vì đó là **một tham số hai chiều**: routine phải có giá trị đầu vào để xử lý và JDBC cần biết kiểu đầu ra để ứng dụng đọc kết quả sau khi thực thi.
+Because it is **a bidirectional parameter**: the routine needs an input value to process, and JDBC needs to know the output type so the application can read the result after execution.
 
-**2. Vì sao không thể dựa vào `execute() == true` để khẳng định procedure đã thành công?**
+**2. Why can't you rely on `execute() == true` to conclude that a procedure succeeded?**
 
-`execute()` trả `true` khi kết quả đầu tiên là `ResultSet`, không phản ánh tình trạng nghiệp vụ. Lời gọi trả `false` vẫn có thể đã chạy thành công. Kiểm tra ngoại lệ, output status và transaction theo hợp đồng routine.
+`execute()` returns `true` when the first result is a `ResultSet`, which does not reflect business status. A call returning `false` can still have run successfully. Check exceptions, output status, and transaction state per the routine contract.
 
-**3. Trong `{? = call points_tier(?)}`, đâu là vị trí của giá trị RETURN?**
+**3. In `{? = call points_tier(?)}`, where is the RETURN value positioned?**
 
-Vị trí **1**. Tham số `IN` của function là vị trí **2**.
+Position **1**. The function's `IN` parameter is at position **2**.
 
-**4. Nếu `getInt(2)` trả 0, có chắc stored procedure trả số 0 không?**
+**4. If `getInt(2)` returns 0, is it certain that the stored procedure returned the number 0?**
 
-Không. Giá trị SQL `NULL` cũng được getter primitive biểu diễn bằng 0. Phải gọi `wasNull()` ngay sau `getInt(2)`.
+No. A SQL `NULL` value is also represented by 0 in primitive getters. You must call `wasNull()` immediately after `getInt(2)`.
 
-**5. OUT parameter và `ResultSet` khác gì nhau?**
+**5. How do an OUT parameter and a `ResultSet` differ?**
 
-`OUT` là giá trị của một tham số đã đăng ký; `ResultSet` là tập hàng do một kết quả truy vấn của routine tạo ra. Chúng có API và vòng đời riêng.
+`OUT` is the value of a registered parameter; `ResultSet` is a row set produced by a query result from the routine. They have separate APIs and lifecycles.
 
-**6. Nếu procedure có cập nhật bảng và trả status “OK”, có cần gọi `commit()` không?**
+**6. If a procedure updates a table and returns status "OK", do you still need to call `commit()`?**
 
-Nếu ứng dụng tắt auto-commit và DBMS cho phép routine tham gia transaction của kết nối, vẫn phải commit sau khi kiểm tra mọi điều kiện. Status của routine không thay `Connection.commit()`.
+If the application disabled auto-commit and the DBMS lets the routine participate in the connection's transaction, you still must commit after checking all conditions. A routine status does not replace `Connection.commit()`.
 
-**7. Nếu `commit()` lỗi do mất mạng, có thể lập tức gọi lại routine cộng điểm không?**
+**7. If `commit()` fails due to a network drop, can you immediately re-invoke the point-adding routine?**
 
-Không nên tự động gọi lại khi chưa biết giao dịch đã được xác nhận hay chưa. Cần cơ chế idempotency/đối soát để tránh cộng điểm hai lần.
+Do not automatically retry before knowing whether the transaction was already persisted. An idempotency/reconciliation mechanism is needed to avoid adding points twice.
 
-## 15. Checklist áp dụng trong DAO/repository
+## 15. Checklist for Use in DAOs/Repositories
 
-Trước khi đưa lời gọi routine vào lớp truy cập dữ liệu, hãy xác nhận:
+Before placing a routine call into a data-access layer, verify:
 
-- **Hợp đồng routine:** đã biết chính xác nó là procedure hay function, các tham số `IN/OUT/INOUT`, thứ tự, SQL type và điều kiện `NULL`?
-- **Đầu vào hai chiều:** mọi `INOUT` đều được **bind input** và **register output** trên đúng một index trước `execute()`?
-- **Function return:** giá trị `RETURN` được đăng ký ở đúng vị trí (thường `1` trong escape function syntax) và gọi theo cách driver hỗ trợ?
-- **Kết quả phụ:** nếu routine phát `ResultSet` hoặc update count, có xử lý chúng trước khi lấy output để tăng tính tương thích?
-- **Kiểu dữ liệu:** dùng `Types`, `setXxx`, `getXxx` phù hợp; primitive output đã được kiểm tra `wasNull()` khi cần?
-- **An toàn:** dữ liệu bind bằng `?`; tên routine động nếu có phải được allowlist; quyền gọi routine và dynamic SQL bên trong đã được kiểm tra?
-- **Giao dịch:** routine có thay đổi dữ liệu không, có commit ngầm không, trạng thái nghiệp vụ ra sao, và `Connection.commit()/rollback()` do tầng nào chịu trách nhiệm?
-- **Tương thích:** đã kiểm tra với DBMS, JDBC driver và phiên bản triển khai thật, không chỉ dựa vào chữ ký routine từ một hệ khác?
+- **Routine contract:** do you know whether it is a procedure or function, along with every `IN/OUT/INOUT` parameter, its order, SQL type, and `NULL` behavior?
+- **Bidirectional inputs:** is every `INOUT` both **bound as input** and **registered as output** at the same index before `execute()`?
+- **Function return:** is the `RETURN` value registered at the right position (usually `1` in function escape syntax) and called in a driver-supported way?
+- **Auxiliary results:** if the routine emits a `ResultSet` or update count, are they consumed before reading outputs for maximum compatibility?
+- **Data types:** are the proper `Types`, `setXxx`, and `getXxx` used, and are primitive outputs checked with `wasNull()` when needed?
+- **Security:** are data values bound with `?`, any dynamic routine names allowlisted, and execution privileges and internal dynamic SQL reviewed?
+- **Transactions:** does the routine modify data or implicitly commit, how is business status handled, and which layer owns `Connection.commit()/rollback()`?
+- **Compatibility:** has it been tested against the actual target DBMS, JDBC driver, and version rather than relying on a signature from another system?
 
-**Ghi nhớ:** `INOUT` vừa nhận giá trị ban đầu vừa trả giá trị mới **trên cùng một vị trí tham số**. Với JDBC, hãy `registerOutParameter(index, sqlType)`, `setXxx(index, input)`, thực thi qua `CallableStatement` rồi `getXxx(index)` và kiểm tra `NULL`. Giá trị `RETURN` của function là kết quả riêng và thường được đọc qua vị trí trả về trong cú pháp `{? = call ...}`; `ResultSet`, update count và `execute()` có ngữ nghĩa khác. Tất cả vẫn phải tuân thủ kiểu SQL, hợp đồng của routine, khả năng của driver và ranh giới transaction của `Connection`.
+**Key Takeaways:** `INOUT` both accepts an initial value and returns a new value **at the same parameter position**. With JDBC, call `registerOutParameter(index, sqlType)`, `setXxx(index, input)`, execute via `CallableStatement`, and then call `getXxx(index)` while checking for `NULL`. A function's `RETURN` value is a separate result and is usually read through the return slot in `{? = call ...}`; `ResultSet`, update counts, and `execute()` have distinct semantics. Everything must still respect SQL types, the routine contract, driver capabilities, and the `Connection`'s transaction boundaries.

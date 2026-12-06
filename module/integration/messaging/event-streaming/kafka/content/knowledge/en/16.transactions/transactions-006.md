@@ -1,38 +1,38 @@
-# `isolation.level=read_committed` và `read_uncommitted`
+# `isolation.level=read_committed` and `read_uncommitted`
 
-## Mục tiêu
+## Objectives
 
-Kafka producer có thể ghi nhiều record trong một transaction rồi commit hoặc abort toàn bộ transaction. Consumer cần quyết định có đọc những record thuộc transaction chưa kết thúc hoặc đã bị abort hay không. Cấu hình `isolation.level` điều khiển ranh giới dữ liệu mà consumer nhìn thấy.
+A Kafka producer can write multiple records within a transaction and then commit or abort the entire transaction. Consumers need to decide whether to read records belonging to unfinished or aborted transactions. The `isolation.level` configuration controls the data boundary a consumer observes.
 
-`read_uncommitted` cho phép consumer đọc record đã được append và replicate tới mức broker cho phép, kể cả record thuộc transaction đang mở hoặc transaction sau đó bị abort. `read_committed` chỉ trả record không thuộc transaction hoặc thuộc transaction đã commit; record thuộc transaction đang mở bị giữ lại và record thuộc transaction đã abort bị bỏ qua.
+`read_uncommitted` allows consumers to read records already appended and replicated to the level the broker permits, including records belonging to open transactions or transactions later aborted. `read_committed` only returns non-transactional records or records belonging to committed transactions; records in open transactions are held back and records in aborted transactions are skipped.
 
-Sau bài học này, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt `read_uncommitted` và `read_committed` khi đọc dữ liệu transactional.
-- Giải thích High Watermark (HW), Last Stable Offset (LSO) và ảnh hưởng của transaction đang mở.
-- Hiểu vì sao offset consumer có thể có khoảng trống khi đọc committed records.
-- Cấu hình `isolation.level` trong Java Kafka Consumer và Spring Kafka.
-- Thiết kế luồng consume-transform-produce với transactional offset commit.
-- Nhận biết giới hạn của Kafka transaction đối với database và side effect bên ngoài.
-- Kiểm chứng hành vi commit/abort bằng producer và consumer trong lab.
+- Distinguish `read_uncommitted` and `read_committed` when reading transactional data.
+- Explain High Watermark (HW), Last Stable Offset (LSO), and the impact of open transactions.
+- Understand why consumer offsets may have gaps when reading committed records.
+- Configure `isolation.level` in Java Kafka Consumer and Spring Kafka.
+- Design a consume-transform-produce flow with transactional offset commits.
+- Recognize the limits of Kafka transactions for databases and external side effects.
+- Verify commit/abort behavior using producers and consumers in a lab.
 
-## 1. Vì sao consumer cần isolation level?
+## 1. Why do consumers need an isolation level?
 
-Một producer transactional có thể ghi nhiều record vào một hoặc nhiều partition. Các record được append vào log trước khi transaction kết thúc, nhưng trạng thái cuối cùng của transaction chưa được xác định. Producer sau đó có thể commit transaction để công bố các record, hoặc abort để hủy hiệu lực của chúng.
+A transactional producer can write multiple records to one or more partitions. Records are appended to the log before the transaction ends, while the transaction's final outcome is not yet decided. The producer may later commit the transaction to publish the records, or abort to invalidate them.
 
-Consumer cần một chính sách nhất quán:
+Consumers need a consistent policy:
 
-- Có thể đọc mọi record đã append, kể cả record trong transaction chưa hoàn tất hay không?
-- Hay chỉ đọc dữ liệu đã được transaction commit?
+- Can every appended record be read, including records in unfinished transactions?
+- Or should only data committed by a transaction be read?
 
-Kafka cung cấp hai chế độ:
+Kafka provides two modes:
 
-| `isolation.level` | Consumer nhìn thấy gì? | Khi nào dùng? |
+| `isolation.level` | What does the consumer see? | When to use? |
 |---|---|---|
-| `read_uncommitted` | Record non-transactional và record transactional đã append, kể cả transaction đang mở hoặc đã abort | Luồng không phụ thuộc transactional visibility, telemetry hoặc workload chấp nhận đọc dữ liệu có thể bị abort |
-| `read_committed` | Record non-transactional và record thuộc transaction đã commit; bỏ qua record transactional đã abort, chờ transaction đang mở | Consumer đọc topic có transactional producer, đặc biệt luồng exactly-once Kafka-to-Kafka |
+| `read_uncommitted` | Appended non-transactional and transactional records, including open or aborted transactions | Flows not dependent on transactional visibility, telemetry, or workloads accepting data that may abort |
+| `read_committed` | Non-transactional records and records from committed transactions; skips aborted transactional records, waits for open transactions | Consumers reading topics with transactional producers, especially Kafka-to-Kafka exactly-once flows |
 
-Giá trị mặc định của Kafka consumer là `read_uncommitted`. Nếu ứng dụng cần chỉ nhìn thấy output của transaction đã commit, phải cấu hình `read_committed` một cách tường minh.
+The default for Kafka consumers is `read_uncommitted`. If an application must only see output from committed transactions, `read_committed` must be configured explicitly.
 
 ```mermaid
 flowchart LR
@@ -40,46 +40,46 @@ flowchart LR
     P -->|Commit / Abort| C[Transaction coordinator]
     L --> U[Consumer read_uncommitted]
     L --> R[Consumer read_committed]
-    U -->|Có thể thấy open và aborted records| A[Application]
-    R -->|Chỉ thấy committed transactional records| B[Application]
+    U -->|May see open and aborted records| A[Application]
+    R -->|Only sees committed transactional records| B[Application]
 ```
 
-`isolation.level` là chính sách đọc ở consumer. Nó không tự biến producer thường thành transactional producer, không tạo transaction và không thay thế việc producer gọi `commitTransaction()` hoặc `abortTransaction()`.
+`isolation.level` is a consumer-side read policy. It does not turn a regular producer into a transactional producer, does not create transactions, and does not replace the producer calling `commitTransaction()` or `abortTransaction()`.
 
-## 2. `read_uncommitted`: đọc record đã append
+## 2. `read_uncommitted`: reading appended records
 
-Với `read_uncommitted`, consumer không lọc theo kết quả transaction. Khi record đã nằm trong phạm vi đọc của partition, consumer có thể nhận record dù transaction chứa nó chưa commit hoặc cuối cùng bị abort.
+With `read_uncommitted`, the consumer does not filter by transaction outcome. Once a record falls within the readable range of a partition, the consumer can receive it even if its transaction has not committed or ultimately aborts.
 
-Ví dụ producer bắt đầu transaction và gửi hai record:
+For example, a producer starts a transaction and sends two records:
 
 ```text
 beginTransaction()
   send(order-created)
   send(order-audited)
-  // Transaction vẫn đang mở
+  // Transaction is still open
 ```
 
-Consumer `read_uncommitted` có thể đọc hai record này trước khi producer quyết định commit hay abort. Nếu producer sau đó abort, ứng dụng consumer đã nhận dữ liệu đó và không có cơ chế Kafka tự thu hồi side effect đã thực hiện.
+A `read_uncommitted` consumer can read these two records before the producer decides to commit or abort. If the producer later aborts, the consumer application has already received that data and Kafka has no mechanism to automatically retract side effects already performed.
 
-Điều này có thể tạo ra kết quả sai:
+This can produce incorrect outcomes:
 
-1. Producer mở transaction để ghi `PaymentCaptured` và `AccountBalanceUpdated`.
-2. Consumer `read_uncommitted` nhận `PaymentCaptured` và gửi thông báo thanh toán thành công.
-3. Producer gặp lỗi và abort transaction.
-4. Output transactional không được commit, nhưng email/thông báo đã gửi không thể tự thu hồi.
+1. The producer opens a transaction to write `PaymentCaptured` and `AccountBalanceUpdated`.
+2. A `read_uncommitted` consumer receives `PaymentCaptured` and sends a payment-success notification.
+3. The producer hits an error and aborts the transaction.
+4. Transactional output is not committed, yet the sent email/notification cannot be recalled automatically.
 
-Với consumer chỉ đọc topic không có transactional producer, hai chế độ thường cho kết quả giống nhau. Khác biệt chỉ xuất hiện khi topic có record transactional.
+For consumers reading topics with no transactional producers, the two modes generally yield the same results. Differences appear only when a topic contains transactional records.
 
-## 3. `read_committed`: chỉ đọc dữ liệu đã commit
+## 3. `read_committed`: reading only committed data
 
-Với `read_committed`, consumer chỉ nhận:
+With `read_committed`, the consumer only receives:
 
-- Record không thuộc transaction khi record nằm trong phạm vi đọc ổn định của partition.
-- Record thuộc transaction đã commit.
+- Non-transactional records once they fall within the partition's stable read range.
+- Records belonging to committed transactions.
 
-Consumer bỏ qua record thuộc transaction đã abort. Record thuộc transaction đang mở chưa được trả về cho ứng dụng cho đến khi transaction có kết quả commit hoặc abort.
+The consumer skips records belonging to aborted transactions. Records belonging to open transactions are not returned to the application until the transaction resolves to commit or abort.
 
-Ví dụ:
+Example:
 
 ```text
 Transaction T1: begin
@@ -95,24 +95,24 @@ Transaction T2: ABORT
 offset 14: inventory-snapshot (non-transactional)
 ```
 
-Consumer `read_uncommitted` có thể nhận record tại offset 10, 11, 12, 13 và 14 (khi các offset nằm trong giới hạn fetch đã replicate). Consumer `read_committed` nhận record 10, 11 và 14; record 12, 13 bị bỏ qua vì transaction T2 abort.
+A `read_uncommitted` consumer can receive records at offsets 10, 11, 12, 13, and 14 (once those offsets are within the replicated fetch limit). A `read_committed` consumer receives records 10, 11, and 14; records 12 and 13 are skipped because transaction T2 aborted.
 
-Consumer `read_committed` không nhận control record commit/abort như record nghiệp vụ thông thường. Kafka dùng các marker này để xác định trạng thái transaction và lọc dữ liệu trước khi trả record cho ứng dụng.
+A `read_committed` consumer does not receive commit/abort control records as normal business records. Kafka uses those markers internally to determine transaction status and filter data before returning records to the application.
 
-### 3.1. `read_committed` không có nghĩa là chờ mọi record trong cluster
+### 3.1. `read_committed` does not mean waiting for every record in the cluster
 
-Isolation được áp dụng theo từng partition log. Consumer có thể tiếp tục đọc partition khác nếu partition đó có dữ liệu ổn định. Nhưng trong một partition, transaction chưa kết thúc có thể chặn việc đọc các offset phía sau nó, kể cả record phía sau không thuộc transaction.
+Isolation is applied per partition log. A consumer can continue reading other partitions if those partitions have stable data. Within a single partition, however, an unfinished transaction can block reading subsequent offsets, even if later records do not belong to a transaction.
 
-Điều này là hệ quả của việc Kafka giữ thứ tự log trong partition và dùng Last Stable Offset làm giới hạn đọc cho consumer committed.
+This is a consequence of Kafka preserving log order within a partition and using the Last Stable Offset as the read limit for committed consumers.
 
-## 4. High Watermark và Last Stable Offset
+## 4. High Watermark and Last Stable Offset
 
-Để hiểu `read_committed`, cần phân biệt hai offset:
+To understand `read_committed`, distinguish two offsets:
 
-- **High Watermark (HW):** ranh giới dữ liệu đã được replicate tới các replica cần thiết theo trạng thái partition; consumer thông thường không đọc vượt quá HW.
-- **Last Stable Offset (LSO):** ranh giới ổn định cho consumer `read_committed`; consumer không đọc các record ở offset bằng hoặc lớn hơn LSO khi còn transaction mở đứng trước.
+- **High Watermark (HW):** the boundary of data replicated to required replicas according to partition state; normal consumers do not read beyond HW.
+- **Last Stable Offset (LSO):** the stability boundary for `read_committed` consumers; consumers do not read records at offsets equal to or greater than LSO when an earlier open transaction exists.
 
-Khi không có transaction đang mở, LSO thường tiến tới HW. Khi một transaction còn mở, LSO dừng tại vị trí đầu tiên mà consumer committed chưa thể xác nhận trạng thái transaction.
+When there is no open transaction, LSO usually advances to HW. When a transaction remains open, LSO stops at the first position where a committed consumer cannot yet confirm transaction status.
 
 ```mermaid
 flowchart LR
@@ -127,83 +127,83 @@ flowchart LR
     HW[HW = 15] -. read_uncommitted may read below HW .-> O14
 ```
 
-Ví dụ HW bằng 15 và LSO bằng 12:
+Example with HW equal to 15 and LSO equal to 12:
 
-- Consumer `read_uncommitted` có thể đọc các record có offset nhỏ hơn HW, bao gồm record trong transaction mở.
-- Consumer `read_committed` chỉ đọc tới offset nhỏ hơn LSO; các record từ offset 12 trở đi chưa được trả về.
-- Khi transaction commit hoặc abort, LSO có thể tiến lên và consumer tiếp tục đọc.
+- A `read_uncommitted` consumer can read records with offsets below HW, including records in open transactions.
+- A `read_committed` consumer only reads up to offsets below LSO; records from offset 12 onward are not yet returned.
+- Once the transaction commits or aborts, LSO can advance and the consumer resumes reading.
 
-LSO không phải offset cuối cùng đã commit toàn topic. Nó là ranh giới đọc ổn định của một partition và có thể khác nhau giữa các partition.
+LSO is not the last committed offset across an entire topic. It is the stable read boundary of a single partition and can differ across partitions.
 
-### 4.1. Transaction mở làm tăng độ trễ đọc
+### 4.1. Open transactions increase read latency
 
-Nếu producer mở transaction quá lâu, `read_committed` consumer có thể thấy dữ liệu mới đến chậm dù broker đã nhận các record phía sau. Khi transaction kết thúc, LSO tiến lên và consumer tiếp tục.
+If a producer leaves a transaction open too long, a `read_committed` consumer may observe new data arriving slowly even though the broker has already received subsequent records. Once the transaction ends, LSO advances and the consumer continues.
 
-Nguyên nhân thường gặp:
+Common causes:
 
-- Ứng dụng mở transaction rồi thực hiện công việc lâu trước khi commit.
-- Producer bị treo hoặc mất kết nối giữa transaction.
-- Transaction chứa quá nhiều record hoặc nhiều partition.
-- Transaction coordinator đang phục hồi sau sự cố.
-- `transaction.timeout.ms` đặt quá dài làm transaction mở tồn tại lâu hơn khi producer không hoàn tất.
+- The application opens a transaction and performs lengthy work before committing.
+- The producer hangs or loses connection mid-transaction.
+- The transaction contains too many records or spans too many partitions.
+- The transaction coordinator is recovering after a failure.
+- `transaction.timeout.ms` is set too high, keeping open transactions alive longer when producers fail to finish.
 
-Hãy giữ transaction ngắn, chỉ bao quanh các thao tác Kafka cần tính nguyên tử. Không thực hiện HTTP request hoặc công việc CPU dài trong lúc transaction đang mở nếu có thể hoàn thành trước hoặc thiết kế lại.
+Keep transactions short, wrapping only the Kafka operations requiring atomicity. Do not execute HTTP requests or long CPU-bound work while a transaction is open if it can be completed beforehand or redesigned.
 
-## 5. Offset có thể có khoảng trống khi đọc committed
+## 5. Offsets can have gaps when reading committed records
 
-Kafka offset là vị trí trong partition log, không phải bộ đếm số lượng record mà ứng dụng chắc chắn nhìn thấy. Control record và record thuộc transaction bị abort có thể chiếm offset nhưng không được trả về cho `read_committed` consumer.
+A Kafka offset is a position in a partition log, not a counter of records guaranteed to be seen by the application. Control records and records belonging to aborted transactions can occupy offsets without being returned to a `read_committed` consumer.
 
-Ví dụ:
+Example:
 
-| Offset | Nội dung | Transaction | `read_uncommitted` | `read_committed` |
+| Offset | Content | Transaction | `read_uncommitted` | `read_committed` |
 |---:|---|---|---|---|
-| 20 | `order-created` | T1 commit | Nhận | Nhận |
-| 21 | `order-audited` | T1 commit | Nhận | Nhận |
-| 22 | `payment-requested` | T2 abort | Nhận | Bỏ qua |
-| 23 | `payment-authorized` | T2 abort | Nhận | Bỏ qua |
-| 24 | `inventory-updated` | Non-transactional | Nhận | Nhận |
+| 20 | `order-created` | T1 commit | Received | Received |
+| 21 | `order-audited` | T1 commit | Received | Received |
+| 22 | `payment-requested` | T2 abort | Received | Skipped |
+| 23 | `payment-authorized` | T2 abort | Received | Skipped |
+| 24 | `inventory-updated` | Non-transactional | Received | Received |
 
-Consumer `read_committed` có thể nhận offset 20, 21, rồi 24. Khoảng trống 22 và 23 không có nghĩa consumer bị mất record do lỗi. Đây là kết quả đúng của isolation.
+A `read_committed` consumer may receive offsets 20, 21, and then 24. The gap at 22 and 23 does not mean the consumer lost records due to an error. It is the expected result of isolation.
 
-Khi commit offset, ứng dụng lưu **vị trí tiếp theo cần đọc**, thường là `record.offset() + 1` cho record đã xử lý. Không tự suy luận rằng offset tiếp theo phải bằng offset hiện tại cộng một record được trả về, vì có thể có khoảng trống do aborted transaction hoặc control record.
+When committing offsets, the application stores the **next position to read**, typically `record.offset() + 1` for processed records. Do not infer that the next offset must equal the current offset plus one returned record, because gaps can exist from aborted transactions or control records.
 
-Các dashboard lag cũng cần được diễn giải theo isolation level. Với `read_committed`, consumer có thể chưa đọc tới HW vì LSO còn thấp. Lag tạm thời tăng không nhất thiết là consumer chậm; cần kiểm tra transaction đang mở và LSO của partition.
+Lag dashboards must also be interpreted by isolation level. With `read_committed`, a consumer may not yet have read up to HW because LSO is still lower. Temporarily increasing lag does not necessarily mean a slow consumer; check open transactions and the partition's LSO.
 
-## 6. So sánh hai chế độ theo tình huống
+## 6. Comparing the two modes by scenario
 
-| Tình huống | `read_uncommitted` | `read_committed` |
+| Scenario | `read_uncommitted` | `read_committed` |
 |---|---|---|
-| Topic chỉ có record non-transactional | Đọc record | Đọc record tương tự |
-| Transaction đã commit | Đọc record | Đọc record |
-| Transaction đang mở | Có thể đọc record đã append | Chờ LSO tiến qua transaction |
-| Transaction abort | Có thể đã đọc record trước khi abort | Không trả các record của transaction đó |
-| Transaction mở chặn offset phía sau | Có thể tiếp tục đọc dưới HW | Dừng tại LSO trong partition đó |
-| Latency | Có thể thấp hơn vì không chờ transaction kết thúc | Có thể cao hơn khi transaction mở lâu |
-| Phù hợp với output transactional | Có nguy cơ nhìn thấy dữ liệu bị abort | Phù hợp khi chỉ xử lý dữ liệu đã commit |
+| Topic has only non-transactional records | Reads records | Reads records similarly |
+| Committed transaction | Reads records | Reads records |
+| Open transaction | May read appended records | Waits for LSO to advance past the transaction |
+| Aborted transaction | May have read records before abort | Does not return that transaction's records |
+| Open transaction blocking later offsets | Can continue reading below HW | Stops at LSO in that partition |
+| Latency | Potentially lower since it does not wait for transaction end | Potentially higher when transactions stay open long |
+| Suitability for transactional output | Risks seeing aborted data | Suitable when processing only committed data |
 
-### 6.1. Chọn `read_committed` khi nào?
+### 6.1. When to choose `read_committed`?
 
-Nên dùng `read_committed` khi:
+Use `read_committed` when:
 
-- Consumer đọc output từ producer có `transactional.id`.
-- Consumer là một mắt xích trong pipeline consume-transform-produce có exactly-once semantics.
-- Ứng dụng không được phép xử lý dữ liệu thuộc transaction đã abort.
-- Consumer tạo side effect từ event transactional và cần chỉ phản ứng với kết quả đã commit.
+- Consumers read output from producers configured with `transactional.id`.
+- The consumer is a stage in a consume-transform-produce pipeline with exactly-once semantics.
+- The application must never process data belonging to aborted transactions.
+- Consumers trigger side effects from transactional events and must react only to committed outcomes.
 
-### 6.2. Khi nào `read_uncommitted` có thể phù hợp?
+### 6.2. When might `read_uncommitted` be suitable?
 
-Có thể giữ `read_uncommitted` khi:
+You can keep `read_uncommitted` when:
 
-- Topic không dùng transaction và yêu cầu latency thấp.
-- Ứng dụng chấp nhận nhìn thấy dữ liệu tạm thời hoặc dữ liệu có thể bị abort.
-- Công cụ quan sát cần thấy các record đã append để debug transaction.
-- Luồng xử lý không tạo side effect không thể đảo ngược từ record chưa commit.
+- The topic does not use transactions and requires low latency.
+- The application tolerates seeing provisional data or data that may be aborted.
+- Observability tooling needs to inspect appended records to debug transactions.
+- The processing flow produces no irreversible side effects from uncommitted records.
 
-Không chọn `read_uncommitted` chỉ vì muốn giảm vài mili giây latency nếu dữ liệu transactional có ý nghĩa nghiệp vụ quan trọng.
+Do not choose `read_uncommitted` merely to shave off a few milliseconds of latency if transactional data carries critical business meaning.
 
-## 7. Cấu hình Java Kafka Consumer
+## 7. Configuring Java Kafka Consumer
 
-Đặt isolation level bằng `ConsumerConfig.ISOLATION_LEVEL_CONFIG`:
+Set the isolation level using `ConsumerConfig.ISOLATION_LEVEL_CONFIG`:
 
 ```java
 import java.time.Duration;
@@ -242,19 +242,19 @@ try (KafkaConsumer<String, String> consumer = new KafkaConsumer<>(props)) {
 }
 ```
 
-Ví dụ này minh họa consumer chỉ đọc committed records và commit offset sau khi xử lý toàn bộ batch thành công. Trong ứng dụng thực tế, hãy xử lý lỗi theo từng partition/record và chỉ commit offset đã xử lý an toàn. `read_committed` không tự bảo đảm side effect với database được commit cùng Kafka offset.
+This example illustrates a consumer reading only committed records and committing offsets after processing the whole batch successfully. In a real application, handle errors per partition/record and commit only safely processed offsets. `read_committed` does not automatically guarantee that database side effects commit together with Kafka offsets.
 
-Đổi sang `read_uncommitted`:
+Switch to `read_uncommitted`:
 
 ```java
 props.put(ConsumerConfig.ISOLATION_LEVEL_CONFIG, "read_uncommitted");
 ```
 
-Nếu bỏ cấu hình, consumer dùng giá trị mặc định của Kafka client là `read_uncommitted`.
+If omitted, the consumer uses the Kafka client default of `read_uncommitted`.
 
-## 8. Cấu hình Spring Boot và Spring Kafka
+## 8. Configuring Spring Boot and Spring Kafka
 
-Với Spring Boot, cấu hình consumer property trong `application.yml`:
+With Spring Boot, configure the consumer property in `application.yml`:
 
 ```yaml
 spring:
@@ -267,13 +267,13 @@ spring:
         isolation.level: read_committed
 ```
 
-Hoặc đặt property trực tiếp:
+Or set the property directly:
 
 ```properties
 spring.kafka.consumer.properties.isolation.level=read_committed
 ```
 
-Listener có thể giữ cấu trúc thông thường:
+Listeners can keep their regular structure:
 
 ```java
 @KafkaListener(topics = "orders.events", groupId = "orders-projection")
@@ -282,11 +282,11 @@ public void onOrderEvent(ConsumerRecord<String, String> record) {
 }
 ```
 
-`isolation.level` được áp dụng cho Kafka consumer mà listener container tạo. Nó không tự bật transaction cho `KafkaTemplate` hoặc producer. Nếu ứng dụng vừa consume vừa produce transactional, cần cấu hình cả producer transaction manager/factory và consumer isolation/offset handling theo mô hình xử lý đã chọn.
+`isolation.level` applies to the Kafka consumer created by the listener container. It does not automatically enable transactions for `KafkaTemplate` or producers. If an application both consumes and produces transactionally, configure both the producer transaction manager/factory and consumer isolation/offset handling according to the chosen processing model.
 
-## 9. Kết hợp `read_committed` với consume-transform-produce
+## 9. Combining `read_committed` with consume-transform-produce
 
-Một luồng Kafka-to-Kafka có thể đọc input, tạo output và commit input offsets trong cùng transaction. Mục tiêu là bảo đảm output và tiến độ consumer cùng commit hoặc cùng abort.
+A Kafka-to-Kafka flow can read input, produce output, and commit input offsets in the same transaction. The goal is to ensure output and consumer progress commit together or abort together.
 
 ```mermaid
 sequenceDiagram
@@ -300,22 +300,22 @@ sequenceDiagram
     C->>P: sendOffsetsToTransaction(offsets, groupMetadata)
     P->>K: Commit transaction
     K-->>P: Transaction committed
-    Note over C,K: Output records và input offsets cùng được commit
-    Note over C: Consumer downstream dùng read_committed
+    Note over C,K: Output records and input offsets committed together
+    Note over C: Downstream consumer uses read_committed
 ```
 
-Các bước:
+Steps:
 
-1. Consumer đọc input với `enable.auto.commit=false`.
-2. Producer được cấu hình `transactional.id` và gọi `initTransactions()`.
-3. Consumer poll input records.
-4. Producer gọi `beginTransaction()`.
-5. Ứng dụng xử lý input và gửi output bằng producer transactional.
-6. Gọi `sendOffsetsToTransaction()` để đưa offset input vào transaction.
-7. Gọi `commitTransaction()` để commit output records và input offsets cùng nhau.
-8. Nếu xử lý thất bại, gọi `abortTransaction()`; output transaction bị abort và input offsets không được commit.
+1. Consumer reads input with `enable.auto.commit=false`.
+2. Producer is configured with `transactional.id` and calls `initTransactions()`.
+3. Consumer polls input records.
+4. Producer calls `beginTransaction()`.
+5. Application processes input and sends output using the transactional producer.
+6. Call `sendOffsetsToTransaction()` to include input offsets in the transaction.
+7. Call `commitTransaction()` to commit output records and input offsets together.
+8. If processing fails, call `abortTransaction()`; transactional output is aborted and input offsets are not committed.
 
-### 9.1. Ví dụ Java rút gọn
+### 9.1. Concise Java example
 
 ```java
 Properties consumerProps = new Properties();
@@ -362,8 +362,8 @@ try (KafkaConsumer<String, String> consumer =
 
             Map<TopicPartition, OffsetAndMetadata> offsets = new HashMap<>();
             for (TopicPartition partition : records.partitions()) {
-                // position() là vị trí tiếp theo của consumer sau poll;
-                // nó tính cả các offset bị bỏ qua do aborted/control records.
+                // position() is the consumer's next position after poll;
+                // it accounts for offsets skipped due to aborted/control records.
                 offsets.put(partition,
                         new OffsetAndMetadata(consumer.position(partition)));
             }
@@ -378,41 +378,41 @@ try (KafkaConsumer<String, String> consumer =
 }
 ```
 
-Đây là skeleton minh họa cho batch tuần tự: mọi record trong batch được xử lý xong trước khi offset tương ứng được đưa vào transaction. Nếu xử lý song song, phải tính contiguous completed offset theo từng partition; không commit offset lớn nhất khi record trước đó còn pending. Cần bổ sung imports, xử lý `WakeupException`, lỗi fencing, transaction timeout và retry phù hợp trong ứng dụng thật.
+This is an illustrative skeleton for sequential batches: every record in the batch finishes processing before the corresponding offset is included in the transaction. If processing in parallel, compute the contiguous completed offset per partition; do not commit the highest offset while earlier records are still pending. Add imports, `WakeupException` handling, fencing errors, transaction timeouts, and appropriate retries in a real application.
 
-`transactional.id` phải duy nhất giữa các producer instance đang hoạt động. Một instance khởi động lại có thể dùng lại ID logical của nó để Kafka fence producer cũ; không dùng cùng một ID cho nhiều replica đang chạy đồng thời.
+`transactional.id` must be unique among active producer instances. A restarting instance can reuse its logical ID so Kafka fences the old producer; do not assign the same ID to multiple replicas running concurrently.
 
-### 9.2. Vì sao consumer đầu ra cần `read_committed`?
+### 9.2. Why do output consumers need `read_committed`?
 
-Transaction đảm bảo record output và input offsets được commit cùng nhau. Nếu consumer downstream dùng `read_uncommitted`, nó vẫn có thể nhìn thấy record output của transaction trước khi transaction hoàn tất hoặc record sau đó bị abort. Để downstream chỉ xử lý output đã commit, consumer phải dùng `read_committed`.
+Transactions ensure output records and input offsets commit together. If a downstream consumer uses `read_uncommitted`, it can still see output records from a transaction before it finishes or records that are later aborted. For downstream consumers to process only committed output, consumers must use `read_committed`.
 
-Exactly-once Kafka-to-Kafka là đặc tính của toàn pipeline: transactional producer, transactional offset commit và downstream consumer đọc committed. Chỉ đặt `isolation.level=read_committed` không tự tạo exactly-once processing.
+Kafka-to-Kafka exactly-once is a property of the entire pipeline: transactional producer, transactional offset commit, and downstream consumers reading committed data. Simply setting `isolation.level=read_committed` does not create exactly-once processing on its own.
 
-## 10. Giới hạn: Kafka transaction không bao phủ database tùy ý
+## 10. Limitation: Kafka transactions do not cover arbitrary databases
 
-Kafka transaction có thể nguyên tử hóa các ghi Kafka và consumer offsets được gửi vào transaction. Nó không tự bao gồm thao tác JDBC, gọi REST API, gửi email hoặc cập nhật hệ thống ngoài Kafka.
+Kafka transactions can make Kafka writes and consumer offsets sent into the transaction atomic. They do not automatically cover JDBC operations, REST API calls, sending emails, or updating systems outside Kafka.
 
-Ví dụ:
+Example:
 
-1. Consumer đọc `OrderCreated`.
-2. Ứng dụng cập nhật PostgreSQL thành công.
-3. Producer transaction ghi `OrderIndexed` nhưng transaction bị abort.
-4. Input offset không commit nên record được đọc lại.
-5. PostgreSQL có thể nhận cập nhật lần nữa.
+1. Consumer reads `OrderCreated`.
+2. Application updates PostgreSQL successfully.
+3. Producer transaction writes `OrderIndexed`, yet the transaction aborts.
+4. Input offset does not commit, so the record is re-read.
+5. PostgreSQL may receive the update a second time.
 
-Để bảo vệ side effect database, cần một thiết kế như inbox/deduplication theo event ID, outbox, transaction coordinator ở tầng ứng dụng hoặc mô hình saga phù hợp. Không gọi đây là exactly-once end-to-end chỉ vì producer dùng transaction.
+To protect database side effects, you need a design such as inbox/deduplication by event ID, outbox, an application-layer transaction coordinator, or an appropriate saga pattern. Do not call this end-to-end exactly-once merely because the producer uses transactions.
 
-| Phạm vi | Kafka transaction bảo vệ? | Cơ chế bổ sung |
+| Scope | Protected by Kafka transaction? | Additional mechanism |
 |---|---|---|
-| Ghi nhiều Kafka partition | Có | Transactional producer |
-| Ghi output và commit input consumer offsets | Có | `sendOffsetsToTransaction()` |
-| Consumer downstream tránh thấy output abort | Cần `read_committed` | Cấu hình isolation cho downstream |
-| Ghi PostgreSQL cùng Kafka output | Không tự động | Outbox/inbox, idempotency, transaction orchestration |
-| Gọi REST API hoặc gửi email | Không | Idempotency key, deduplication, retry/reconciliation |
+| Writing multiple Kafka partitions | Yes | Transactional producer |
+| Writing output and committing input consumer offsets | Yes | `sendOffsetsToTransaction()` |
+| Downstream consumer avoiding aborted output | Requires `read_committed` | Configure isolation for downstream |
+| Writing PostgreSQL alongside Kafka output | Not automatically | Outbox/inbox, idempotency, transaction orchestration |
+| Calling REST APIs or sending emails | No | Idempotency key, deduplication, retry/reconciliation |
 
-## 11. Kiểm tra isolation level bằng Kafka CLI
+## 11. Verifying isolation level with Kafka CLI
 
-Consumer console có thể đặt isolation level bằng consumer property:
+The console consumer can set the isolation level via consumer property:
 
 ```bash
 bin/kafka-console-consumer.sh --bootstrap-server localhost:9092 \
@@ -421,7 +421,7 @@ bin/kafka-console-consumer.sh --bootstrap-server localhost:9092 \
   --consumer-property isolation.level=read_committed
 ```
 
-Đổi sang:
+Switch to:
 
 ```bash
 bin/kafka-console-consumer.sh --bootstrap-server localhost:9092 \
@@ -430,15 +430,15 @@ bin/kafka-console-consumer.sh --bootstrap-server localhost:9092 \
   --consumer-property isolation.level=read_uncommitted
 ```
 
-Console consumer mặc định có thể không hiển thị khác biệt nếu topic không có transactional records. Cần dùng producer transactional để tạo một transaction commit và một transaction abort mới quan sát rõ semantics.
+The default console consumer may show no difference if the topic contains no transactional records. Use a transactional producer to create one committed transaction and one aborted transaction to clearly observe the semantics.
 
-## 12. Thực hành: quan sát committed và aborted records
+## 12. Hands-on: observing committed and aborted records
 
-Thực hiện trên Kafka lab có broker hỗ trợ transactions. Tạo topic `isolation-lab` với ít nhất một partition.
+Run this on a Kafka lab with brokers supporting transactions. Create a topic `isolation-lab` with at least one partition.
 
-### 12.1. Chuẩn bị transactional producer
+### 12.1. Prepare the transactional producer
 
-Tạo Java producer với `transactional.id` duy nhất, gọi `initTransactions()`. Gửi hai record trong transaction thứ nhất rồi commit. Gửi hai record khác trong transaction thứ hai rồi abort.
+Create a Java producer with a unique `transactional.id` and call `initTransactions()`. Send two records in the first transaction and commit. Send two other records in the second transaction and abort.
 
 ```java
 producer.initTransactions();
@@ -456,103 +456,103 @@ producer.abortTransaction();
 producer.send(new ProducerRecord<>("isolation-lab", "plain-record"));
 ```
 
-Các lệnh gửi cuối cùng ngoài transaction tạo record non-transactional. Đóng producer sau khi hoàn tất.
+The last send outside a transaction creates a non-transactional record. Close the producer when finished.
 
-### 12.2. Đọc với `read_uncommitted`
+### 12.2. Reading with `read_uncommitted`
 
-Chạy console consumer với `isolation.level=read_uncommitted`. Quan sát các giá trị `committed-1`, `committed-2`, `aborted-1`, `aborted-2` và `plain-record` trong log nếu chúng nằm trong phạm vi đọc.
+Run a console consumer with `isolation.level=read_uncommitted`. Observe the values `committed-1`, `committed-2`, `aborted-1`, `aborted-2`, and `plain-record` in the log once they fall within the readable range.
 
-### 12.3. Đọc với `read_committed`
+### 12.3. Reading with `read_committed`
 
-Chạy console consumer mới với `isolation.level=read_committed`. Consumer chỉ nhận `committed-1`, `committed-2` và `plain-record`; các giá trị thuộc transaction abort không được trả về.
+Run a new console consumer with `isolation.level=read_committed`. The consumer receives only `committed-1`, `committed-2`, and `plain-record`; values belonging to the aborted transaction are not returned.
 
-Nếu consumer đang chạy đồng thời với transaction mở, có thể quan sát consumer committed dừng ở LSO. Sau khi transaction commit hoặc abort, consumer tiếp tục đọc.
+If the consumer is running concurrently with an open transaction, you can observe the committed consumer stopping at LSO. Once the transaction commits or aborts, the consumer resumes reading.
 
-### 12.4. Kết quả cần ghi nhận
+### 12.4. Results to record
 
-| Record | Kết quả transaction | `read_uncommitted` | `read_committed` |
+| Record | Transaction outcome | `read_uncommitted` | `read_committed` |
 |---|---|---|---|
-| committed-1 | Commit | Nhận | Nhận |
-| committed-2 | Commit | Nhận | Nhận |
-| aborted-1 | Abort | Nhận | Bỏ qua |
-| aborted-2 | Abort | Nhận | Bỏ qua |
-| plain-record | Không transactional | Nhận | Nhận |
+| committed-1 | Commit | Received | Received |
+| committed-2 | Commit | Received | Received |
+| aborted-1 | Abort | Received | Skipped |
+| aborted-2 | Abort | Received | Skipped |
+| plain-record | Non-transactional | Received | Received |
 
-Ghi lại offset thực tế của từng record. Có thể thấy consumer committed nhảy qua offset của aborted records. Đây là hành vi đúng, không phải lỗi mất record.
+Record the actual offset of each record. You can see the committed consumer jump over offsets of aborted records. This is expected behavior, not a lost-record bug.
 
-## 13. Monitoring và troubleshooting
+## 13. Monitoring and troubleshooting
 
-Khi `read_committed` consumer có vẻ bị chậm, cần kiểm tra transaction state chứ không chỉ nhìn consumer CPU.
+When a `read_committed` consumer appears slow, check transaction state rather than looking only at consumer CPU.
 
-| Hiện tượng | Nguyên nhân có thể | Hướng kiểm tra |
+| Symptom | Possible cause | What to check |
 |---|---|---|
-| Consumer không thấy record mới dù broker đã nhận | Record thuộc transaction đang mở, LSO chưa tiến | Kiểm tra producer transaction lifecycle và transaction coordinator |
-| Consumer `read_uncommitted` thấy record nhưng committed không thấy | Record thuộc transaction chưa commit hoặc đã abort | Kiểm tra commit/abort marker và trạng thái transaction |
-| Offset có khoảng trống | Aborted records hoặc control records không được trả về | Đối chiếu transaction state; không suy luận mất record từ offset gap |
-| Consumer lag tăng nhưng CPU thấp | LSO thấp do transaction mở lâu | Kiểm tra thời gian mở transaction, transaction timeout và producer logs |
-| Transaction liên tục abort | Producer lỗi, fencing, timeout hoặc coordinator instability | Kiểm tra `transactional.id`, producer epoch, coordinator và exception |
-| Consumer downstream xử lý record đã abort | Consumer đang dùng `read_uncommitted` | Đổi sang `read_committed` và kiểm thử pipeline |
-| Transactional producer bị fenced | Hai instance dùng trùng `transactional.id` hoặc producer epoch cũ | Bảo đảm ID duy nhất cho từng instance đang hoạt động |
+| Consumer does not see new records even though broker received them | Records belong to an open transaction, LSO has not advanced | Check producer transaction lifecycle and transaction coordinator |
+| `read_uncommitted` consumer sees records that committed consumer does not | Records belong to an uncommitted or aborted transaction | Check commit/abort markers and transaction status |
+| Offsets have gaps | Aborted records or control records are not returned | Correlate transaction state; do not infer lost records from offset gaps |
+| Consumer lag increases while CPU is low | Low LSO due to long-running open transaction | Check open transaction duration, transaction timeout, and producer logs |
+| Transactions abort repeatedly | Producer error, fencing, timeout, or coordinator instability | Check `transactional.id`, producer epoch, coordinator, and exceptions |
+| Downstream consumer processes aborted records | Consumer is using `read_uncommitted` | Switch to `read_committed` and test the pipeline |
+| Transactional producer gets fenced | Two instances share `transactional.id` or stale producer epoch | Ensure unique ID per active instance |
 
-Các chỉ số nên theo dõi:
+Metrics to monitor:
 
 - Transaction commit/abort rate.
-- Transaction duration và số transaction timeout.
-- Producer request latency và error rate.
-- Consumer lag cùng LSO/HW theo partition nếu metric/CLI phiên bản cung cấp.
-- Số record đang chờ xử lý và tuổi của transaction mở.
-- Coordinator availability và lỗi producer fencing.
+- Transaction duration and number of transaction timeouts.
+- Producer request latency and error rate.
+- Consumer lag along with LSO/HW per partition if metrics/CLI for your version expose them.
+- Number of pending records and age of open transactions.
+- Coordinator availability and producer fencing errors.
 
-Không để transaction mở trong lúc ứng dụng chờ user input hoặc gọi dịch vụ bên ngoài có latency không giới hạn. Giữ transaction ngắn và có timeout phù hợp.
+Do not keep a transaction open while the application waits for user input or calls external services with unbounded latency. Keep transactions short with suitable timeouts.
 
-## 14. Các sai lầm thường gặp
+## 14. Common misconceptions
 
-| Sai lầm | Hậu quả | Cách khắc phục |
+| Misconception | Consequence | Fix |
 |---|---|---|
-| Nghĩ `read_committed` là mặc định | Consumer có thể đọc record thuộc transaction abort | Cấu hình tường minh cho consumer đọc transactional output |
-| Nghĩ `read_committed` tự bật transaction | Producer thường vẫn ghi non-transactional | Cấu hình producer transactional và quản lý transaction lifecycle |
-| Dùng `read_uncommitted` cho side effect quan trọng | Có thể xử lý record rồi transaction bị abort | Dùng `read_committed` |
-| Nghĩ offset phải liên tiếp | Hiểu nhầm aborted/control offsets là mất record | Theo dõi offset như vị trí log, chấp nhận gap |
-| Đổ mọi lag cho consumer chậm | Transaction mở có thể giữ LSO phía sau HW | Kiểm tra transaction duration và LSO |
-| Gọi Kafka transaction là exactly-once end-to-end | Database/API ngoài Kafka không được bao phủ | Dùng inbox/outbox và idempotency ở hệ thống đích |
-| Dùng chung `transactional.id` cho nhiều pod | Producer mới fence producer cũ, transaction lỗi | Tạo transactional ID duy nhất cho mỗi producer instance |
-| Mở transaction quá lâu | Consumer committed bị chặn đọc dữ liệu phía sau | Thu nhỏ transaction batch và tránh I/O chậm trong transaction |
+| Thinking `read_committed` is the default | Consumers may read records from aborted transactions | Explicitly configure for consumers reading transactional output |
+| Thinking `read_committed` automatically enables transactions | Regular producers still write non-transactionally | Configure a transactional producer and manage the transaction lifecycle |
+| Using `read_uncommitted` for critical side effects | May process a record before its transaction aborts | Use `read_committed` |
+| Thinking offsets must be contiguous | Mistaking aborted/control offsets for lost records | Treat offsets as log positions and expect gaps |
+| Blaming all lag on a slow consumer | An open transaction may hold LSO behind HW | Check transaction duration and LSO |
+| Calling Kafka transactions end-to-end exactly-once | Databases/APIs outside Kafka are not covered | Use inbox/outbox and idempotency at target systems |
+| Sharing `transactional.id` across multiple pods | New producers fence old ones, transactions fail | Assign a unique transactional ID per producer instance |
+| Keeping transactions open too long | Committed consumers are blocked from reading later data | Shrink transaction batches and avoid slow I/O inside transactions |
 
-## 15. Checklist cấu hình production
+## 15. Production configuration checklist
 
-- [ ] Đã xác định topic có transactional producer hay không.
-- [ ] Consumer đọc transactional output dùng `isolation.level=read_committed`.
-- [ ] Producer transactional gọi `initTransactions`, `beginTransaction`, `commitTransaction`/`abortTransaction` đúng lifecycle.
-- [ ] `transactional.id` duy nhất giữa các producer instance đang hoạt động.
-- [ ] Consumer tắt auto commit khi offset cần đưa vào Kafka transaction.
-- [ ] Consume-transform-produce dùng `sendOffsetsToTransaction()` với group metadata đúng.
-- [ ] Consumer downstream cũng dùng `read_committed`.
-- [ ] Transaction ngắn và có timeout phù hợp.
-- [ ] Theo dõi transaction duration, commit/abort rate, LSO/HW và consumer lag.
-- [ ] Database/API side effect có inbox/outbox hoặc idempotency riêng.
-- [ ] Đã thử nghiệm cả commit và abort trong lab.
+- [ ] Identified whether topics have transactional producers.
+- [ ] Consumers reading transactional output use `isolation.level=read_committed`.
+- [ ] Transactional producers call `initTransactions`, `beginTransaction`, `commitTransaction`/`abortTransaction` following the proper lifecycle.
+- [ ] `transactional.id` is unique across active producer instances.
+- [ ] Consumers disable auto commit when offsets must be included in a Kafka transaction.
+- [ ] Consume-transform-produce uses `sendOffsetsToTransaction()` with proper group metadata.
+- [ ] Downstream consumers also use `read_committed`.
+- [ ] Transactions are short with appropriate timeouts.
+- [ ] Transaction duration, commit/abort rate, LSO/HW, and consumer lag are monitored.
+- [ ] Database/API side effects have separate inbox/outbox or idempotency.
+- [ ] Both commit and abort paths have been tested in the lab.
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-check questions
 
-1. `read_uncommitted` có thể nhìn thấy những record nào trong transaction?
-2. `read_committed` xử lý record của transaction abort như thế nào?
-3. Vì sao consumer committed có thể bị chặn tại LSO dù HW đã tiến lên?
-4. LSO khác HW ở điểm nào?
-5. Vì sao offset của record trả về có thể nhảy từ 21 lên 24?
-6. Khi topic không có transactional producer, hai isolation level thường khác nhau không?
-7. `read_committed` có tự tạo exactly-once processing không? Vì sao?
-8. Làm thế nào commit output records và input offsets trong cùng Kafka transaction?
-9. Vì sao downstream consumer của transactional output cũng cần `read_committed`?
-10. Kafka transaction có bao gồm thao tác ghi PostgreSQL hoặc gọi REST API không?
-11. Vì sao không được dùng chung `transactional.id` cho nhiều producer instance đang hoạt động?
-12. Khi committed consumer lag tăng nhưng CPU thấp, cần kiểm tra thông tin transaction nào?
+1. Which records inside a transaction can `read_uncommitted` see?
+2. How does `read_committed` handle records of an aborted transaction?
+3. Why can a committed consumer be blocked at LSO even when HW has advanced?
+4. How does LSO differ from HW?
+5. Why can returned record offsets jump from 21 to 24?
+6. When a topic has no transactional producers, do the two isolation levels normally differ?
+7. Does `read_committed` create exactly-once processing on its own? Why?
+8. How do you commit output records and input offsets in the same Kafka transaction?
+9. Why do downstream consumers of transactional output also need `read_committed`?
+10. Do Kafka transactions cover PostgreSQL writes or REST API calls?
+11. Why must active producer instances not share the same `transactional.id`?
+12. When committed consumer lag increases while CPU is low, what transaction details should you inspect?
 
-## Tài liệu tham khảo
+## References
 
-- [Apache Kafka — Consumer Configurations](https://kafka.apache.org/documentation/#consumerconfigs): `isolation.level`, `read_committed` và `read_uncommitted`.
-- [Apache Kafka — Design: Message Delivery Semantics](https://kafka.apache.org/documentation/#semantics): at-least-once, at-most-once và exactly-once semantics.
-- [Apache Kafka — Transactions](https://kafka.apache.org/documentation/#transactions): transactional producer, transaction coordinator và consume-transform-produce.
-- [Apache Kafka — Producer Configurations](https://kafka.apache.org/documentation/#producerconfigs): `transactional.id`, idempotence và transaction timeout.
-- [Spring for Apache Kafka — Transactions](https://docs.spring.io/spring-kafka/reference/kafka/transactions.html): transactional producer factory, transaction manager và listener integration.
+- [Apache Kafka — Consumer Configurations](https://kafka.apache.org/documentation/#consumerconfigs): `isolation.level`, `read_committed`, and `read_uncommitted`.
+- [Apache Kafka — Design: Message Delivery Semantics](https://kafka.apache.org/documentation/#semantics): at-least-once, at-most-once, and exactly-once semantics.
+- [Apache Kafka — Transactions](https://kafka.apache.org/documentation/#transactions): transactional producer, transaction coordinator, and consume-transform-produce.
+- [Apache Kafka — Producer Configurations](https://kafka.apache.org/documentation/#producerconfigs): `transactional.id`, idempotence, and transaction timeout.
+- [Spring for Apache Kafka — Transactions](https://docs.spring.io/spring-kafka/reference/kafka/transactions.html): transactional producer factory, transaction manager, and listener integration.
 
-> `read_committed` bảo đảm consumer chỉ nhìn thấy transactional records đã commit theo Kafka transaction protocol. Nó là một phần của thiết kế exactly-once Kafka-to-Kafka, không thay thế idempotency hoặc transaction ở database và hệ thống bên ngoài.
+> `read_committed` ensures consumers only see transactional records committed according to the Kafka transaction protocol. It is part of a Kafka-to-Kafka exactly-once design and does not replace idempotency or transactions in databases and external systems.

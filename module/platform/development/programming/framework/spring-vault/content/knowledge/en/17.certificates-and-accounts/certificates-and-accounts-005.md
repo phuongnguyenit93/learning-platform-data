@@ -1,125 +1,125 @@
-# UserPasswordAuthentication với userpass trong Spring Vault
+# UserPasswordAuthentication with userpass in Spring Vault
 
-## 1. Tổng quan: tài khoản userpass trong Spring Vault
+## 1. Overview: userpass Accounts in Spring Vault
 
-**Spring Vault** là thư viện giúp ứng dụng Java gọi HashiCorp Vault qua `VaultTemplate` để đọc KV secrets, sử dụng Transit encryption, PKI và các secrets engine khác. Trước khi gọi những API này, ứng dụng phải xác thực và có **Vault token** với policy cho phép thao tác tương ứng.
+**Spring Vault** is a library that enables Java applications to call HashiCorp Vault via `VaultTemplate` to read KV secrets, use Transit encryption, PKI, and other secrets engines. Before calling those APIs, the application must authenticate and obtain a **Vault token** with a policy authorizing the corresponding operations.
 
-Trong chương **Chứng thư và tài khoản**, chủ đề **UserPasswordAuthentication với userpass** giải thích cách sử dụng username/password để đăng nhập Vault và cách Spring Vault quản lý token được cấp sau khi login. `userpass` là phương thức xác thực có sẵn của Vault: tên người dùng và mật khẩu được quản lý **trong chính Vault**, khác với LDAP/SSO hoặc xác thực bằng chứng thư.
+In the **Certificates and Accounts** chapter, the topic **UserPasswordAuthentication with userpass** explains how to use a username/password to log in to Vault and how Spring Vault manages the token issued after login. `userpass` is a built-in Vault authentication method: usernames and passwords are managed **inside Vault itself**, unlike LDAP/SSO or certificate-based authentication.
 
-> **Lưu ý tên lớp:** Tiêu đề chủ đề ghi `UserPasswordAuthentication`. Trong Javadoc Spring Vault 3.2 và 4.x, tên lớp Java có thể import để sử dụng là **`UsernamePasswordAuthentication`** và lớp options là **`UsernamePasswordAuthenticationOptions`**. Tài liệu tham khảo Spring Vault đôi khi hiển thị dạng gọi `UserPasswordAuthentication` trong ví dụ; khi viết mã, hãy theo tên lớp tồn tại ở version thực tế. Các ví dụ của bài dùng `UsernamePasswordAuthentication`.
+> **Class name note:** The topic title says `UserPasswordAuthentication`. In the Spring Vault 3.2 and 4.x Javadocs, the actual importable Java class name is **`UsernamePasswordAuthentication`** and the options class is **`UsernamePasswordAuthenticationOptions`**. Spring Vault reference docs occasionally mention `UserPasswordAuthentication` in prose/examples; when writing code, follow the class name present in your actual version. The examples in this lesson use `UsernamePasswordAuthentication`.
 
-Mục tiêu sau bài học:
+Goals after this lesson:
 
-- Hiểu luồng `username + password → Vault userpass login → Vault token → VaultTemplate`.
-- Bật `userpass`, tạo tài khoản, cấp chính sách đọc KV v2 với quyền tối thiểu.
-- Cấu hình `UsernamePasswordAuthenticationOptions` và `UsernamePasswordAuthentication` trong ứng dụng Java.
-- Phân biệt mật khẩu, token, TTL/renewal và lỗi phân quyền.
-- Xử lý xoay vòng password, user lockout, lỗi 403 và giám sát.
-- Biết khi nào nên chuyển sang Kubernetes/JWT, AppRole hoặc certificate authentication.
+- Understand the flow `username + password → Vault userpass login → Vault token → VaultTemplate`.
+- Enable `userpass`, create an account, and grant a least-privilege policy to read KV v2.
+- Configure `UsernamePasswordAuthenticationOptions` and `UsernamePasswordAuthentication` in a Java application.
+- Distinguish passwords, tokens, TTL/renewal, and authorization errors.
+- Handle password rotation, user lockout, 403 errors, and monitoring.
+- Know when to move to Kubernetes/JWT, AppRole, or certificate authentication.
 
-## 2. Phân biệt userpass, Vault token và policy
+## 2. Distinguishing userpass, Vault Tokens, and Policies
 
 ```mermaid
 sequenceDiagram
-    participant J as Ứng dụng Java
+    participant J as Java Application
     participant A as Spring Vault ClientAuthentication
     participant V as Vault userpass auth
     participant T as Vault token/session
     participant K as KV v2 secrets engine
     J->>A: username + password
     A->>V: POST /v1/auth/userpass/login/{username}
-    V->>V: Kiểm tra credential và policy của user
+    V->>V: Verify credentials and user policies
     V-->>A: auth.client_token + TTL + policies
-    A->>T: Lưu token cho session
-    J->>K: VaultTemplate đọc kv/team/demo
+    A->>T: Store token for session
+    J->>K: VaultTemplate reads kv/team/demo
     T->>K: X-Vault-Token
-    K-->>J: Secret khi policy cho phép
+    K-->>J: Secret when policy permits
 ```
 
-| Thành phần | Vai trò | Ví dụ |
+| Component | Role | Example |
 | --- | --- | --- |
-| **Auth method** `userpass` | Xác minh username/password và phát hành Vault token | `auth/userpass` |
-| Username | Định danh tài khoản trong Vault userpass | `lab-reader` |
-| Password | Credential dùng cho đăng nhập; phải được bảo vệ | Giá trị bí mật thử nghiệm |
-| **Vault token** | Credential dùng cho **các request sau login** | `auth.client_token` |
-| Vault policy | Quyền được gắn lên token và kiểm tra khi gọi API | `read` trên `kv/data/team/demo` |
-| `VaultTemplate` | Client Java thao tác với KV, Transit, PKI qua token đã có | `opsForKeyValue("kv", KV_2)` |
+| **Auth method** `userpass` | Verifies username/password and issues a Vault token | `auth/userpass` |
+| Username | Account identifier in Vault userpass | `lab-reader` |
+| Password | Credential used for login; must be protected | Test secret value |
+| **Vault token** | Credential used for **post-login requests** | `auth.client_token` |
+| Vault policy | Permissions attached to the token and checked on API calls | `read` on `kv/data/team/demo` |
+| `VaultTemplate` | Java client interacting with KV, Transit, PKI using the obtained token | `opsForKeyValue("kv", KV_2)` |
 
-Một lần đăng nhập thành công chỉ chứng minh Vault chấp nhận credential. Nó **không đồng nghĩa** token có quyền đọc mọi secret. Nếu policy không cấp `read` trên path KV v2, request đến KV vẫn nhận **403 permission denied** dù userpass login thành công.
+A successful login only proves Vault accepted the credentials. It **does not mean** the token has permission to read every secret. If the policy does not grant `read` on the KV v2 path, KV requests still receive **403 permission denied** even though userpass login succeeded.
 
-### Đường dẫn xác thực khác đường dẫn secret
+### Authentication Paths Differ from Secret Paths
 
-Giả sử:
+Suppose:
 
 - Auth mount: `userpass`.
 - KV v2 secrets mount: `kv`.
-- Secret path tương đối trong KV: `team/demo`.
+- Relative secret path within KV: `team/demo`.
 
-Khi đó:
+Then:
 
-| Nghiệp vụ | Đường dẫn Vault HTTP API |
+| Operation | Vault HTTP API Path |
 | --- | --- |
 | Userpass login | `POST /v1/auth/userpass/login/lab-reader` |
-| Quản trị userpass user | `POST /v1/auth/userpass/users/lab-reader` |
-| Đọc KV v2 secret | `GET /v1/kv/data/team/demo` |
-| Đọc metadata KV v2 | `GET /v1/kv/metadata/team/demo` |
+| Manage userpass user | `POST /v1/auth/userpass/users/lab-reader` |
+| Read KV v2 secret | `GET /v1/kv/data/team/demo` |
+| Read KV v2 metadata | `GET /v1/kv/metadata/team/demo` |
 
-Trong `UsernamePasswordAuthenticationOptions.path("userpass")`, tham số là **tên auth mount**, không phải `auth/userpass/login` và cũng không phải mount `kv`. Nếu người quản trị enable userpass ở `auth/human-login`, options phải dùng `path("human-login")`.
+In `UsernamePasswordAuthenticationOptions.path("userpass")`, the argument is the **auth mount name**, not `auth/userpass/login` and not the `kv` mount. If an administrator enabled userpass at `auth/human-login`, the options must use `path("human-login")`.
 
-## 3. Phạm vi ứng dụng và lựa chọn cơ chế xác thực
+## 3. Applicability and Choosing an Authentication Mechanism
 
-`userpass` là phương thức đơn giản, thích hợp cho **người dùng tương tác, môi trường lab, công cụ nội bộ** hoặc hệ thống có quy trình quản trị mật khẩu rõ ràng. Nó không đồng bộ username/password từ hệ thống danh tính bên ngoài: tài khoản được quản trị qua API `auth/userpass/users/`.
+`userpass` is a simple method suitable for **interactive users, lab environments, internal tools**, or systems with explicit password management workflows. It does not synchronize usernames/passwords from an external identity provider: accounts are managed through the `auth/userpass/users/` API.
 
-| Tình huống | Phương thức cần cân nhắc | Lý do |
+| Scenario | Method to Consider | Reason |
 | --- | --- | --- |
-| Nhà phát triển thử đăng nhập Vault | `userpass` | Minh họa login, token, policy, TTL rất rõ |
-| Công cụ người dùng có quản lý tài khoản tại Vault | `userpass` | Có thể phù hợp nếu kiểm soát mật khẩu và audit tốt |
-| Ứng dụng Java tự động chạy trên Kubernetes | Kubernetes auth / JWT auth | Dùng workload identity, tránh phân phối password cố định |
-| Service backend trên máy chủ/CI | AppRole hoặc auth theo nền tảng | Phù hợp với danh tính của ứng dụng, có cơ chế cấp secret riêng |
-| Tổ chức có LDAP/SSO | LDAP, OIDC/JWT... | Dùng nguồn danh tính tập trung |
-| Workload có chứng thư TLS riêng | Vault cert auth | Xác thực dựa trên certificate/private key, khác userpass |
-| Phát hành chứng thư ứng dụng | PKI secrets engine | Quản lý vòng đời certificate, không phải userpass login |
+| Developer testing Vault login | `userpass` | Demonstrates login, token, policy, and TTL very clearly |
+| User-facing tool managing accounts in Vault | `userpass` | Can fit if password controls and auditing are strong |
+| Automated Java application running on Kubernetes | Kubernetes auth / JWT auth | Uses workload identity, avoiding static password distribution |
+| Backend service on VMs/CI | AppRole or platform auth | Fits application identity, with dedicated secret delivery mechanisms |
+| Organization with LDAP/SSO | LDAP, OIDC/JWT... | Uses centralized identity source |
+| Workload with its own TLS certificate | Vault cert auth | Authenticates via certificate/private key, distinct from userpass |
+| Issuing application certificates | PKI secrets engine | Manages certificate lifecycle, not userpass login |
 
-Với hệ thống production chạy nền, thường nên ưu tiên cơ chế **workload authentication** đã được hạ tầng hỗ trợ. Sử dụng password tĩnh lâu dài đặt ra trách nhiệm cấp phát, bảo quản, đổi và thu hồi credential.
+For background production systems, you should generally prefer **workload authentication** mechanisms supported by your infrastructure. Using long-lived static passwords introduces operational overhead for provisioning, storing, rotating, and revoking credentials.
 
-## 4. Thực hành dựng môi trường Vault lab
+## 4. Hands-On: Setting Up a Vault Lab Environment
 
-Các lệnh sau chỉ dùng trên Vault thử nghiệm. Cần có Vault CLI kết nối đúng `VAULT_ADDR` và danh tính quản trị được phép enable auth method, tạo policy, tạo tài khoản và secret. Trước khi thao tác, kiểm tra liệu mount đã tồn tại để tránh xung đột.
+The following commands are strictly for a test Vault. You need the Vault CLI pointed at the right `VAULT_ADDR` and an admin identity allowed to enable auth methods, create policies, accounts, and secrets. Before acting, check whether mounts already exist to avoid conflicts.
 
 ### 4.1. Enable `userpass`
 
 ```bash
 vault auth list
 
-# Chỉ thực hiện nếu auth mount này chưa tồn tại.
+# Run only if this auth mount does not already exist.
 vault auth enable userpass
 
 vault auth list
 ```
 
-Mount mặc định là `auth/userpass`. Có thể tạo mount khác bằng:
+The default mount is `auth/userpass`. Another mount can be created with:
 
 ```bash
-# Cú pháp tham khảo cho một môi trường lab riêng.
+# Reference syntax for a dedicated lab environment.
 vault auth enable -path=human-login userpass
 ```
 
-Trong các phần thực hành chính, ta tiếp tục sử dụng **mount mặc định** `userpass`. Không cần enable hai mount để hoàn thành bài.
+In the main exercises below, we continue using the **default mount** `userpass`. You do not need to enable two mounts to complete the lesson.
 
-### 4.2. Tạo KV v2 secret bằng dữ liệu giả
+### 4.2. Create a KV v2 Secret with Dummy Data
 
 ```bash
-# Bỏ qua nếu kv/ đã tồn tại và là KV v2.
+# Skip if kv/ already exists as KV v2.
 vault secrets enable -path=kv -version=2 kv
 
 vault kv put -mount=kv team/demo greeting="hello-from-vault"
 ```
 
-`vault kv put -mount=kv team/demo` ghi data vào Vault KV v2; endpoint API thực tế chứa `kv/data/team/demo`. Giá trị `greeting` là dữ liệu minh họa, không phải khóa API hay password thật.
+`vault kv put -mount=kv team/demo` writes data to Vault KV v2; the underlying API endpoint is `kv/data/team/demo`. The `greeting` value is illustrative dummy data, not a real API key or password.
 
-### 4.3. Policy chỉ đọc một secret
+### 4.3. Policy to Read Only One Secret
 
-Tạo file cấu hình chính sách `lab-reader.hcl`:
+Create the policy file `lab-reader.hcl`:
 
 ```hcl
 path "kv/data/team/demo" {
@@ -127,20 +127,20 @@ path "kv/data/team/demo" {
 }
 ```
 
-Áp dụng bằng Vault CLI:
+Apply it with the Vault CLI:
 
 ```bash
 vault policy write lab-reader lab-reader.hcl
 ```
 
-Trong KV v2, policy đọc dữ liệu phải trỏ vào `data/`. Đường dẫn `kv/team/demo` thiếu `data/` sẽ không khớp endpoint đọc thực tế. Policy trên **không** cấp quyền đọc mọi secret, cập nhật, xóa hoặc quản lý tài khoản.
+In KV v2, data read policies must point to `data/`. A path `kv/team/demo` missing `data/` will not match the actual read endpoint. The policy above does **not** grant permission to read other secrets, update, delete, or manage accounts.
 
-### 4.4. Tạo tài khoản userpass
+### 4.4. Create a userpass Account
 
 ```bash
-# LAB_PASSWORD phải là password demo đã được cấp qua kênh bảo vệ.
-# Cú pháp minh họa; cách đưa password bằng command arguments
-# có thể để lộ cho process inspection/audit shell, tránh ở production.
+# LAB_PASSWORD must be a demo password supplied via a secure channel.
+# Illustrative syntax; passing passwords via command arguments
+# can expose them to process inspection/shell audit logs — avoid in production.
 vault write auth/userpass/users/lab-reader \
   password="$LAB_PASSWORD" \
   token_policies="lab-reader" \
@@ -148,31 +148,31 @@ vault write auth/userpass/users/lab-reader \
   token_max_ttl="1h"
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `password`: mật khẩu của tài khoản được quản lý trong userpass auth method.
-- `token_policies`: danh sách policy sẽ gắn lên token khi login.
-- `token_ttl`: TTL mong muốn của token cấp mới.
-- `token_max_ttl`: giới hạn lifetime của token thông thường khi xem xét renewal.
+- `password`: password for the account managed inside the userpass auth method.
+- `token_policies`: list of policies attached to tokens issued at login.
+- `token_ttl`: desired initial TTL of newly issued tokens.
+- `token_max_ttl`: lifetime cap for standard tokens when considering renewal.
 
-Vault có thể giới hạn TTL thực tế dựa trên auth mount và server. Token tạo qua login còn có `renewable`/loại token và các giới hạn khác. Các tham số này **không** làm password tự hết hạn sau 15 phút.
+Vault may cap actual TTLs based on the auth mount and server configuration. Tokens created at login also have `renewable`/token type attributes and other limits. These parameters **do not** expire the password itself after 15 minutes.
 
-Tùy Vault API, có thể cung cấp password hash chuẩn **bcrypt** bằng `password_hash` thay cho `password` khi tạo/cập nhật user; không được gửi đồng thời cả hai. Tài khoản userpass không tự tra cứu password từ LDAP/AD.
+Depending on the Vault API, you can supply a **bcrypt** password hash via `password_hash` instead of `password` when creating/updating a user; do not send both simultaneously. Userpass accounts do not automatically look up passwords from LDAP/AD.
 
-### 4.5. Kiểm tra login
+### 4.5. Test Login
 
 ```bash
-# CLI hỏi password tương tác nếu không chỉ định password=...
+# The CLI prompts interactively for the password if password=... is omitted.
 vault login -method=userpass username=lab-reader
 ```
 
-Đăng nhập hợp lệ sẽ nhận Vault token và hiển thị thông tin token/session. Không dán Vault token ra tài liệu, log hoặc ticket. Lưu ý `vault login` có thể ghi token vào token helper của CLI; khi kiểm tra quyền cần chắc chắn các lệnh tiếp theo đang dùng **token lab-reader**, không dùng token quản trị cũ.
+A valid login returns a Vault token and displays token/session metadata. Never paste Vault tokens into docs, logs, or tickets. Note that `vault login` may write the token to the CLI's token helper; when testing permissions, ensure subsequent commands use the **`lab-reader` token** rather than an older admin token.
 
-## 5. HTTP API minh họa
+## 5. Illustrative HTTP API
 
-### 5.1. Login với username/password
+### 5.1. Login with Username/Password
 
-Đường dẫn API của Vault khi auth mount ở vị trí mặc định:
+The Vault API path when the auth mount is at its default location:
 
 ```http
 POST /v1/auth/userpass/login/lab-reader
@@ -183,9 +183,9 @@ Content-Type: application/json
 }
 ```
 
-Endpoint **login** không yêu cầu sẵn header `X-Vault-Token`. Vault xác minh username và password nhận được, sau đó mới cấp token cho các request Vault tiếp theo.
+The **login** endpoint does not require an existing `X-Vault-Token` header. Vault validates the submitted username and password and then issues a token for subsequent Vault requests.
 
-Response rút gọn, đã che token:
+Abbreviated response with the token redacted:
 
 ```json
 {
@@ -202,50 +202,50 @@ Response rút gọn, đã che token:
 }
 ```
 
-| Field | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| `auth.client_token` | Vault token được cấp, cần bảo vệ như secret |
-| `auth.policies` | Các policy gắn với token |
-| `auth.lease_duration` | TTL ban đầu của **Vault token**, tính bằng giây |
-| `auth.renewable` | Token có thể được đề nghị renew nếu Vault cho phép |
-| `auth.metadata.username` | Tài khoản liên quan đến lần xác thực |
-| `auth.token_type` | Loại token, ảnh hưởng cách vận hành vòng đời |
+| `auth.client_token` | Issued Vault token; must be protected like a secret |
+| `auth.policies` | Policies attached to the token |
+| `auth.lease_duration` | Initial TTL of the **Vault token**, in seconds |
+| `auth.renewable` | Whether renewal of the token can be requested if Vault allows |
+| `auth.metadata.username` | Account associated with this authentication event |
+| `auth.token_type` | Token type, affecting lifecycle operations |
 
-Không lưu toàn bộ response auth trong application log. Với Vault thật, dùng HTTPS/TLS và kiểm tra chứng thư server. Không gửi password qua HTTP plaintext.
+Never store the full auth response in application logs. For real Vault instances, use HTTPS/TLS and verify the server certificate. Never send passwords over plaintext HTTP.
 
-### 5.2. Endpoint quản lý tài khoản
+### 5.2. Account Management Endpoints
 
-| Hành động | API | Ai cần quyền? |
+| Action | API | Who Needs Permission? |
 | --- | --- | --- |
-| Tạo/cập nhật user | `POST /v1/auth/userpass/users/{username}` | Danh tính quản trị theo policy |
-| Đổi password | `POST /v1/auth/userpass/users/{username}/password` | Danh tính có quyền cập nhật đường dẫn tương ứng |
-| Đổi policies cho user | `POST /v1/auth/userpass/users/{username}/policies` | Danh tính được phép quản trị user |
-| Xem thông tin user | `GET /v1/auth/userpass/users/{username}` | Danh tính có quyền đọc cấu hình |
-| Xóa user | `DELETE /v1/auth/userpass/users/{username}` | Danh tính có quyền xóa cấu hình |
-| Đăng nhập | `POST /v1/auth/userpass/login/{username}` | Người cung cấp credential hợp lệ |
+| Create/update user | `POST /v1/auth/userpass/users/{username}` | Admin identity authorized by policy |
+| Change password | `POST /v1/auth/userpass/users/{username}/password` | Identity authorized to update that path |
+| Change user policies | `POST /v1/auth/userpass/users/{username}/policies` | Identity authorized to administer users |
+| Inspect user info | `GET /v1/auth/userpass/users/{username}` | Identity authorized to read configuration |
+| Delete user | `DELETE /v1/auth/userpass/users/{username}` | Identity authorized to delete configuration |
+| Log in | `POST /v1/auth/userpass/login/{username}` | Caller supplying valid credentials |
 
-**Đổi password và xóa user không nên được coi là bằng chứng mọi Vault token cấp trước đó đã bị thu hồi ngay.** Khi có sự cố credential, phải xử lý cả token đã phát hành, tuân theo phạm vi quyền revoke và kết quả audit.
+**Changing a password or deleting a user must not be treated as proof that all previously issued Vault tokens were immediately revoked.** During a credential incident, you must also address issued tokens in accordance with revocation permissions and audit findings.
 
-Vault userpass chuyển tên tài khoản về chữ thường khi xử lý; tổ chức nên thống nhất username dạng chữ thường để tránh nhập nhằng.
+Vault userpass normalizes account names to lowercase when processing; organizations should standardize on lowercase usernames to avoid ambiguity.
 
 ## 6. Spring Vault: `UsernamePasswordAuthentication`
 
-### 6.1. Các đối tượng quan trọng
+### 6.1. Key Objects
 
-`UsernamePasswordAuthentication` là một implementation của `ClientAuthentication`. Nó dùng `UsernamePasswordAuthenticationOptions` cùng Vault client để gọi endpoint login. Kết quả đăng nhập được xử lý bởi cơ chế session; `VaultTemplate` có thể sử dụng Vault token đó cho các request KV, Transit hoặc PKI.
+`UsernamePasswordAuthentication` is an implementation of `ClientAuthentication`. It uses `UsernamePasswordAuthenticationOptions` together with a Vault client to invoke the login endpoint. The login result is managed by the session mechanism; `VaultTemplate` can then use that Vault token for KV, Transit, or PKI requests.
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 | --- | --- |
-| `ClientAuthentication` | Cung cấp phương thức đăng nhập và nhận Vault token |
-| `UsernamePasswordAuthenticationOptions` | Cấu hình mount path, username, password |
-| `UsernamePasswordAuthentication` | Gọi userpass login |
-| `SessionManager` | Cung cấp token đang có hiệu lực cho request |
-| `LifecycleAwareSessionManager` | Có thể renew/re-login theo lifecycle của token |
-| `VaultTemplate` | Client API để dùng token và thao tác secret engines |
+| `ClientAuthentication` | Provides the login mechanism to obtain a Vault token |
+| `UsernamePasswordAuthenticationOptions` | Configures mount path, username, and password |
+| `UsernamePasswordAuthentication` | Invokes userpass login |
+| `SessionManager` | Supplies an active valid token for requests |
+| `LifecycleAwareSessionManager` | Can renew/re-login according to token lifecycle |
+| `VaultTemplate` | Client API to use the token and interact with secrets engines |
 
-### 6.2. Java configuration với API thực tế
+### 6.2. Java Configuration Using the Actual API
 
-Ví dụ dưới đây dùng `AbstractVaultConfiguration`, `VaultClient` và class thực tế của Spring Vault. Mật khẩu được lấy từ biến môi trường **chỉ để minh họa** việc cấu hình bên ngoài source code; production cần xem xét secret file/credential provider an toàn hơn.
+The example below uses `AbstractVaultConfiguration`, `VaultClient`, and real Spring Vault classes. The password is read from an environment variable **purely to illustrate** externalizing configuration from source code; production deployments should consider safer secret files or credential providers.
 
 ```java
 import java.net.URI;
@@ -288,19 +288,19 @@ public class UserpassVaultConfig extends AbstractVaultConfiguration {
 }
 ```
 
-Điểm cần nhớ:
+Points to remember:
 
-1. `path("userpass")` chỉ định **auth mount**; không truyền `auth/userpass/login`.
-2. `username` và `password` chỉ được dùng ở bước login; session manager sử dụng **Vault token** sau đó.
-3. `vaultClient()` do cấu hình Spring Vault cung cấp; constructor có dạng `UsernamePasswordAuthentication(options, vaultClient())` trong API mới. Các version cũ có overload nhận `RestOperations`, còn từ Spring Vault 4.1 overload này bị deprecate.
-4. `VaultEndpoint` cần dùng URL thực tế và TLS/CA hợp lệ. Chỉ chạy demo với cấu hình mạng lab; không tắt TLS verification để “sửa” lỗi handshake.
-5. Nếu password thay đổi sau khi ứng dụng tạo bean, `UsernamePasswordAuthenticationOptions` trong ví dụ vẫn giữ **chuỗi password cũ**. Phải có cơ chế làm mới credential/bean hoặc restart có kiểm soát trước khi re-login.
+1. `path("userpass")` specifies the **auth mount**; do not pass `auth/userpass/login`.
+2. `username` and `password` are only used at login; the session manager uses the **Vault token** afterward.
+3. `vaultClient()` is provided by Spring Vault configuration; the constructor takes the form `UsernamePasswordAuthentication(options, vaultClient())` in newer APIs. Older versions have an overload accepting `RestOperations`, which is deprecated starting in Spring Vault 4.1.
+4. `VaultEndpoint` must use a real URL with valid TLS/CA. Run demos only in lab network setups; never disable TLS verification to "fix" handshake errors.
+5. If the password changes after the application creates its beans, `UsernamePasswordAuthenticationOptions` in this example still holds the **old password string**. You need a mechanism to refresh credentials/beans or perform a controlled restart before re-login.
 
-Lỗi thường gặp là dùng tên lớp `UserPasswordAuthentication` như tiêu đề trong lệnh `import`. Khi build với Spring Vault hiện hành, hãy import `org.springframework.vault.authentication.UsernamePasswordAuthentication`. Đây cũng là lý do cần đối chiếu Javadoc đi cùng phiên bản dependency thực tế thay vì sao chép code từ bài blog.
+A common mistake is using the class name `UserPasswordAuthentication` from the topic title in an `import` statement. When building with current Spring Vault versions, import `org.springframework.vault.authentication.UsernamePasswordAuthentication`. This is also why you should check the Javadoc matching your exact dependency version rather than copying code from blog posts.
 
-### 6.3. Đọc KV v2 bằng `VaultTemplate`
+### 6.3. Reading KV v2 with `VaultTemplate`
 
-Với policy `lab-reader` ở phần trước, có thể tạo service:
+With the `lab-reader` policy from earlier, you can create a service:
 
 ```java
 import org.springframework.stereotype.Service;
@@ -335,11 +335,11 @@ public class LabSecretReader {
 }
 ```
 
-Code đọc KV không cần tự xây URL `/v1/kv/data/...` hoặc gửi username/password trong request. `opsForKeyValue("kv", KV_2)` xây đường dẫn KV v2 phù hợp; session manager cung cấp token. Thực hành chỉ đọc chuỗi `greeting` vô hại, không trả password/API key thật qua HTTP response hoặc log.
+The KV reading code does not need to construct `/v1/kv/data/...` URLs manually or send username/password in requests. `opsForKeyValue("kv", KV_2)` builds the proper KV v2 path; the session manager supplies the token. Only read the harmless `greeting` string during practice—never return real passwords/API keys in HTTP responses or logs.
 
-### 6.4. Khi dùng Spring Cloud Vault
+### 6.4. When Using Spring Cloud Vault
 
-Ứng dụng dùng **Spring Cloud Vault** có thể để framework cấu hình userpass từ properties, chẳng hạn:
+Applications using **Spring Cloud Vault** can let the framework configure userpass from properties, for example:
 
 ```yaml
 spring:
@@ -351,120 +351,120 @@ spring:
       password: <password-from-secret-config>
 ```
 
-Đây là cấu hình minh họa; Spring Cloud Vault cần dependency và tên property phù hợp với release của ứng dụng. Không trộn lẫn cấu hình auto-config và `ClientAuthentication` tùy chỉnh mà chưa xác định bean nào được sử dụng. Đừng commit username/password thật vào `application.yml`; ví dụ trên thể hiện vị trí cấu hình, không phải cơ chế lưu trữ secret an toàn.
+This is illustrative configuration; Spring Cloud Vault requires dependencies and property names matching the application's release. Do not mix auto-configuration with a custom `ClientAuthentication` bean without clarifying which bean takes precedence. Never commit real usernames/passwords into `application.yml`; the snippet above shows property placement, not a secure secret storage mechanism.
 
-## 7. Vòng đời Vault token, TTL và password rotation
+## 7. Vault Token Lifecycle, TTL, and Password Rotation
 
-Mật khẩu userpass và Vault token là hai loại credential riêng:
+A userpass password and a Vault token are two separate credentials:
 
-- **Mật khẩu**: dùng để xác thực mỗi khi login/re-login, tồn tại cho đến khi được đổi hoặc vô hiệu hóa.
-- **Vault token**: phát hành sau khi login; có policy, TTL, loại token và khả năng gia hạn. Khi token còn hợp lệ, ứng dụng gọi Vault bằng token mà không phải gửi lại password cho mỗi lần đọc secret.
+- **Password**: used to authenticate on each login/re-login, persisting until changed or disabled.
+- **Vault token**: issued after login; carries policies, TTL, token type, and renewability. While the token is valid, the application calls Vault with the token without resending the password on every secret read.
 
 ```mermaid
 flowchart TD
-    A["Username + password hợp lệ"] --> B["Userpass login"]
+    A["Valid username + password"] --> B["Userpass login"]
     B --> C["Vault token V1"]
-    C --> D{"V1 còn khả năng renew?"}
-    D -->|Có| E["Renew V1 theo giới hạn Vault"]
+    C --> D{"Is V1 still renewable?"}
+    D -->|Yes| E["Renew V1 within Vault limits"]
     E --> D
-    D -->|Không| F["Re-login với password hiện tại"]
+    D -->|No| F["Re-login with current password"]
     F --> G["Vault token V2"]
-    F --> H{"Password ứng dụng đã cũ?"}
-    H -->|Có| I["Login thất bại, cần cập nhật credential"]
+    F --> H{"Is app's password stale?"}
+    H -->|Yes| I["Login fails, credential update needed"]
 ```
 
-Giả sử `token_ttl=15m`, `token_max_ttl=1h` cho token thông thường, không cấu hình periodic token:
+Suppose `token_ttl=15m`, `token_max_ttl=1h` for a standard token without periodic token configuration:
 
-- Token mới được cấp với TTL theo role/account và các giới hạn của Vault.
-- Nếu `renewable=true` và còn trong giới hạn, session manager có thể gia hạn token.
-- Khi V1 không còn renew được hoặc hết lifetime, ứng dụng cần login mới để có V2.
-- **Renewal** của Vault token không cần gửi lại username/password trong trường hợp thông thường; **re-login** cần password đang hợp lệ.
+- A new token is issued with TTL per the role/account and Vault limits.
+- If `renewable=true` and within limits, the session manager can renew the token.
+- When V1 can no longer be renewed or reaches max lifetime, the application must log in anew to get V2.
+- **Renewal** of a Vault token normally does not require resending username/password; **re-login** requires a currently valid password.
 
-`LifecycleAwareSessionManager` hỗ trợ vòng đời trên nhưng không thể sửa password đã bị đổi trong Vault. Nếu ứng dụng chỉ đọc credential một lần khi startup, lần re-login sau khi mật khẩu bị rotate sẽ thất bại cho đến khi cấu hình được làm mới.
+`LifecycleAwareSessionManager` manages this lifecycle, but it cannot fix a password that was already changed in Vault. If an application reads credentials only once at startup, the next re-login after password rotation will fail until configuration is refreshed.
 
-### Khi tài khoản hoặc mật khẩu bị lộ
+### When an Account or Password Is Compromised
 
-Một token do userpass cấp có thời gian sống **độc lập** với việc người quản trị đổi password. Đổi password hoặc xóa user có thể chặn đăng nhập mới nhưng không bảo đảm mọi token được cấp trước đó bị revoke ngay. Quy trình ứng phó cần:
+A token issued by userpass has a lifetime **independent** of an administrator changing the password. Changing the password or deleting the user blocks new logins, but does not guarantee all previously issued tokens are revoked immediately. Incident response must:
 
-1. Xác định Vault token/accessor/phiên liên quan thông qua audit và cơ chế quản lý token.
-2. Thu hồi token liên quan theo quyền, phạm vi và quy trình vận hành được phép.
-3. Xoay vòng password, cập nhật cấu hình các client hợp lệ.
-4. Kiểm tra những KV/Transit/PKI operations đã được token đó thực hiện.
-5. Giảm quyền và TTL nếu phát hiện credential được dùng vượt phạm vi dự kiến.
+1. Identify affected Vault tokens/accessors/sessions via audits and token management tools.
+2. Revoke affected tokens according to authorized scope and operational procedures.
+3. Rotate the password and update legitimate clients' configurations.
+4. Audit which KV/Transit/PKI operations were performed by that token.
+5. Tighten permissions and TTLs if credentials were used beyond intended scope.
 
-Không gán root token cho Spring Vault để tránh lỗi 403; cần sửa policy theo quyền tối thiểu.
+Never assign a root token to Spring Vault just to avoid 403 errors; fix the policy following least privilege instead.
 
-## 8. User lockout, lỗi đăng nhập và lỗi phân quyền
+## 8. User Lockout, Login Errors, and Authorization Errors
 
-Vault có cơ chế khóa user tạm thời khi nhiều lần xác thực sai liên tiếp. Theo tài liệu HashiCorp, user lockout được hỗ trợ cho `userpass` từ Vault 1.13; một số giá trị mặc định là **5 lần sai**, **khóa 15 phút**, **reset bộ đếm sau 15 phút**, có thể điều chỉnh theo auth mount hoặc phiên bản.
+Vault provides temporary user lockout after consecutive failed authentication attempts. According to HashiCorp documentation, user lockout is supported for `userpass` since Vault 1.13; default values are **5 failed attempts**, **15-minute lockout duration**, and **15-minute counter reset**, tunable per auth mount or version.
 
-Do đó, app không nên retry login với password sai theo vòng lặp nhanh và vô hạn. Khi có lỗi credential, cần backoff hợp lý, đánh dấu lỗi cấu hình và cảnh báo; tránh vô tình kích hoạt lockout.
+Accordingly, an application should never retry login with a wrong password in a fast, unbounded loop. On credential errors, apply proper backoff, flag a configuration error, and alert; avoid accidentally triggering lockout.
 
-| Triệu chứng | Nguyên nhân có thể | Kiểm tra/xử lý |
+| Symptom | Possible Cause | Check / Remediation |
 | --- | --- | --- |
-| HTTP 403 ngay ở `/auth/userpass/login` | Password sai, user không tồn tại, user bị lockout | Đối chiếu user, password và audit; hạn chế retry |
-| Login 404/unsupported path | `userpass` chưa enable hoặc `path` sai | Kiểm tra `vault auth list` |
-| Login thành công, đọc KV trả 403 | Token thiếu `read` ở `kv/data/team/demo` | Xem token policies và HCL path KV v2 |
-| Login thành công, đọc KV trả null/404 | Secret path sai, secret không tồn tại | Dùng Vault CLI trong lab kiểm tra secret/path |
-| Java SSL handshake thất bại | Vault certificate không được tin cậy hoặc sai hostname | Sửa truststore/CA/endpoint, không bỏ kiểm tra TLS |
-| App chạy lâu rồi login lại thất bại | Mật khẩu đã rotate, bean còn giữ password cũ | Nạp mới credential và kiểm tra re-login |
-| Token hết TTL hoặc renewal thất bại | TTL/max TTL, token revoke, token không renewable | Lookup token, kiểm tra policy/session/renewal |
-| Compile báo thiếu `UserPasswordAuthentication` | Dùng tên class từ tiêu đề thay vì Javadoc | Dùng `UsernamePasswordAuthentication` |
-| Userpass login trả token nhưng không dùng được Transit/PKI | Token chỉ có policy đọc KV | Cấp policy chính xác theo endpoint Transit/PKI nếu nghiệp vụ cần |
+| HTTP 403 directly at `/auth/userpass/login` | Wrong password, user does not exist, user locked out | Verify user, password, and audit logs; limit retries |
+| Login 404/unsupported path | `userpass` not enabled or wrong `path` | Check `vault auth list` |
+| Login succeeds, KV read returns 403 | Token lacks `read` on `kv/data/team/demo` | Inspect token policies and KV v2 HCL path |
+| Login succeeds, KV read returns null/404 | Wrong secret path, secret does not exist | Use Vault CLI in lab to verify secret/path |
+| Java SSL handshake fails | Vault certificate untrusted or hostname mismatch | Fix truststore/CA/endpoint; do not disable TLS verification |
+| App runs fine for a while, then re-login fails | Password was rotated; bean still holds old password | Reload credentials and verify re-login |
+| Token hits TTL or renewal fails | TTL/max TTL reached, token revoked, non-renewable token | Look up token, inspect policy/session/renewal |
+| Compile error missing `UserPasswordAuthentication` | Used class name from title instead of Javadoc | Use `UsernamePasswordAuthentication` |
+| Userpass login returns token but Transit/PKI fails | Token only has KV read policy | Grant exact policies for Transit/PKI endpoints if needed |
 
-Trong Java, có thể phân biệt `VaultLoginException` ở giai đoạn xác thực với các lỗi `VaultException`/HTTP khi đang gọi secrets engine. Khi ghi log cần sử dụng status, endpoint đã được kiểm soát, correlation ID và loại lỗi; không log password, raw token hay nội dung secret.
+In Java, you can distinguish `VaultLoginException` during authentication from `VaultException`/HTTP errors when calling secrets engines. When logging, include status, sanitized endpoint, correlation ID, and error type; never log passwords, raw tokens, or secret contents.
 
-### 403 không phải lúc nào cũng do sai mật khẩu
+### 403 Does Not Always Mean Wrong Password
 
-Một phương pháp chẩn đoán:
+A diagnostic breakdown:
 
-- Nếu **`POST /auth/userpass/login/...`** trả 403: tập trung vào username, password, lockout và tình trạng auth method.
-- Nếu login đã thành công nhưng **`GET /kv/data/...`** trả 403: tập trung vào Vault token, policy và path secrets engine.
-- Nếu token dùng được trước đó nhưng các request mới bị từ chối: xem TTL, revoke, rotation và session manager.
-- Nếu HTTPS handshake lỗi: kiểm tra TLS độc lập với username/password.
+- If **`POST /auth/userpass/login/...`** returns 403: focus on username, password, lockout, and auth method state.
+- If login succeeded but **`GET /kv/data/...`** returns 403: focus on Vault token, policy, and secrets engine path.
+- If a previously working token starts getting rejected: inspect TTL, revocation, rotation, and session manager state.
+- If HTTPS handshake fails: check TLS independently of username/password.
 
-Dùng Vault audit device để hỗ trợ phân tích ai đăng nhập, thời gian và request path. Audit cấu hình đúng sẽ giúp giám sát mà không cần gửi password và token ra application log.
+Use a Vault audit device to help trace who logged in, when, and which request paths were called. Properly configured auditing provides visibility without sending passwords and tokens to application logs.
 
-## 9. Kiểm thử tích hợp
+## 9. Integration Testing
 
-Dùng Vault dev/test tách biệt production, secret `kv/team/demo` có dữ liệu giả, tài khoản `lab-reader` chỉ có policy `lab-reader`. Nên tạo môi trường độc lập cho các test liên quan xoay vòng password và lockout để tránh ảnh hưởng các test khác.
+Use a dev/test Vault isolated from production, a `kv/team/demo` secret with dummy data, and a `lab-reader` account granted only the `lab-reader` policy. Use an isolated environment for tests involving password rotation and lockout so they do not interfere with other tests.
 
-| Trường hợp | Thiết lập/hành động | Kỳ vọng |
+| Test Case | Setup / Action | Expected Outcome |
 | --- | --- | --- |
-| Đăng nhập hợp lệ | Username/password đúng, auth mount đúng | Có Vault token, đọc `team/demo` thành công |
-| Password sai | Gửi một lần password không đúng | Không có token mới |
-| Sai user | Username không tồn tại | Login thất bại |
-| Sai auth mount | `path("unknown")` | Vault báo không có endpoint phù hợp |
-| Hạn chế policy | Token chỉ `read` một path, thử path khác | Login thành công; path ngoài phạm vi bị 403 |
-| Sai KV backend | Chọn KV v1 khi engine thực tế KV v2 | Request lỗi/sai path; sửa sang `KeyValueBackend.KV_2` |
-| Token TTL | Đăng nhập, theo dõi TTL/renewable | TTL phản ánh Vault; không bị chi phối bởi Java password |
-| Token không renew được | Đặt max TTL thấp ở lab | Client cần login mới sau giới hạn |
-| Đổi password | Rotate ở Vault, cập nhật client | Login với password mới được, password cũ bị từ chối |
-| App giữ password cũ | Vault đã rotate, Java chưa reload credential | Re-login sau đó thất bại; có cảnh báo rõ |
-| Kiểm tra SSL | Truststore không hợp lệ | Kết nối bị từ chối; sửa truststore thì kết nối được |
-| Kiểm soát lockout | Số lần thử sai giới hạn trong lab | Không tạo retry vô hạn; có cảnh báo |
+| Valid login | Correct username/password, correct auth mount | Obtains Vault token, reads `team/demo` successfully |
+| Wrong password | Submit one incorrect password | No new token issued |
+| Wrong user | Nonexistent username | Login fails |
+| Wrong auth mount | `path("unknown")` | Vault reports no matching endpoint |
+| Policy restriction | Token only has `read` on one path; try another path | Login succeeds; out-of-scope path returns 403 |
+| Wrong KV backend | Choose KV v1 when engine is actually KV v2 | Request fails/wrong path; switch to `KeyValueBackend.KV_2` |
+| Token TTL | Log in, inspect TTL/renewable | TTL reflects Vault config; not governed by Java password |
+| Non-renewable token | Set low max TTL in lab | Client must re-login after limit |
+| Password change | Rotate in Vault, update client | Login succeeds with new password, old password rejected |
+| App keeps stale password | Vault rotated, Java has not reloaded credential | Subsequent re-login fails; clear alert emitted |
+| SSL verification | Invalid truststore | Connection rejected; succeeds once truststore is fixed |
+| Lockout control | Limited failed attempts in lab | No unbounded retry loop; clear alert emitted |
 
-**Bài tập tự thực hành:**
+**Self-practice exercises:**
 
-1. Enable auth `userpass` và tạo một người dùng `lab-reader` trong Vault lab.
-2. Viết policy chỉ đọc `kv/data/team/demo`; tạo secret thử nghiệm dưới KV v2.
-3. Cấu hình `UsernamePasswordAuthenticationOptions.builder().path("userpass")` trong Java.
-4. Sử dụng `VaultTemplate` đọc `greeting` và xác minh giá trị.
-5. Cố ý thử đọc path khác và lý giải vì sao login đúng nhưng request KV trả 403.
-6. Rotate password trong môi trường test và kiểm tra phiên đăng nhập sau khi token cũ không còn khả dụng.
-7. So sánh userpass với Kubernetes/JWT auth cho một service Java chạy trong Pod.
+1. Enable `userpass` auth and create a `lab-reader` user in your lab Vault.
+2. Write a policy granting read-only access to `kv/data/team/demo`; create a test secret under KV v2.
+3. Configure `UsernamePasswordAuthenticationOptions.builder().path("userpass")` in Java.
+4. Use `VaultTemplate` to read `greeting` and verify its value.
+5. Intentionally attempt to read another path and explain why login succeeds while the KV request returns 403.
+6. Rotate the password in the test environment and inspect login behavior once the old token is no longer usable.
+7. Compare userpass against Kubernetes/JWT auth for a Java service running inside a Pod.
 
-## 10. Kiến thức cần nhớ
+## 10. Key Takeaways
 
-- `userpass` quản lý username/password trong Vault, dùng endpoint `auth/userpass/login/{username}` để phát hành token.
-- Tên Java class chính xác theo Javadoc Spring Vault là **`UsernamePasswordAuthentication`** và **`UsernamePasswordAuthenticationOptions`**, dù tên bài dùng `UserPasswordAuthentication`.
-- `VaultTemplate` gọi Vault bằng Vault token do session manager cung cấp. Username/password không được gửi kèm từng request KV.
-- Auth mount và secrets mount tách biệt; quyền đọc KV v2 cần chính xác path `kv/data/...`.
-- Mật khẩu không có `lease_duration` như Vault token; TTL, renewal, re-login và password rotation là các vòng đời cần theo dõi riêng.
-- Không retry login liên tục khi password sai vì Vault có cơ chế user lockout.
-- Với workload chạy tự động, nên đánh giá Kubernetes/JWT, AppRole hoặc certificate auth trước khi quyết định dùng mật khẩu tĩnh.
+- `userpass` manages usernames/passwords inside Vault, using the `auth/userpass/login/{username}` endpoint to issue tokens.
+- The exact Java class names in the Spring Vault Javadoc are **`UsernamePasswordAuthentication`** and **`UsernamePasswordAuthenticationOptions`**, even though the topic title uses `UserPasswordAuthentication`.
+- `VaultTemplate` calls Vault with the Vault token supplied by the session manager. Username/password are not sent with every KV request.
+- Auth mounts and secrets mounts are separate; reading KV v2 requires the exact `kv/data/...` policy path.
+- Passwords do not have a `lease_duration` like Vault tokens; TTL, renewal, re-login, and password rotation are distinct lifecycles to track separately.
+- Never retry logins in a tight loop on wrong passwords because Vault enforces user lockout.
+- For automated workloads, evaluate Kubernetes/JWT, AppRole, or certificate auth before choosing static passwords.
 
-## Tài liệu tham khảo
+## References
 
 - [HashiCorp Vault — Userpass auth method](https://developer.hashicorp.com/vault/docs/auth/userpass)
 - [HashiCorp Vault — Userpass HTTP API](https://developer.hashicorp.com/vault/api-docs/auth/userpass)

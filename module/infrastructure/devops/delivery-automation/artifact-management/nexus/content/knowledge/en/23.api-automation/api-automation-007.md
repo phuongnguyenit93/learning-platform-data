@@ -1,31 +1,31 @@
-# Tạo hoặc cập nhật repository bằng API có kiểm tra trạng thái hiện tại
+# Creating or Updating Repositories via API After Inspecting Current State
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Một Nexus Repository thường có nhiều repository phục vụ các team và pipeline khác nhau: Maven hosted cho release nội bộ, Maven proxy cho upstream, npm group cho consumer, Docker hosted cho image đã phê duyệt, Raw hosted cho bundle phát hành. Khi môi trường dev, staging và production cần cấu hình giống nhau, thao tác tạo repository thủ công dễ gây lệch tên, Blob Store, remote URL, member order, deployment policy hoặc cleanup policy.
+A single Nexus Repository instance often hosts many repositories serving different teams and pipelines: Maven hosted for internal releases, Maven proxy for upstreams, npm group for consumers, Docker hosted for approved images, and Raw hosted for release bundles. When dev, staging, and production environments need identical configurations, manual repository creation easily causes drift in names, Blob Stores, remote URLs, member order, deployment policies, or cleanup policies.
 
-Nexus Repository cung cấp REST API để đọc và quản lý cấu hình repository. Một automation tốt phải **đọc trạng thái hiện tại trước**, so sánh với cấu hình mong muốn, chỉ tạo/cập nhật khi cần và xác minh lại sau thay đổi. Đây là cách giảm thao tác lặp, tránh tạo repository trùng và giữ thay đổi có thể audit.
+Nexus Repository provides a REST API to read and manage repository configurations. Well-designed automation must **read the current state first**, compare it against the desired configuration, create or update only when needed, and verify again after changes. This reduces repetitive work, prevents duplicate repositories, and keeps changes auditable.
 
-Bài thuộc chương **API và tự động hóa** trong module vận hành Sonatype Nexus Repository để quản lý và phân phối artifact trong build/release. Sau bài học, bạn có thể:
+This lesson belongs to the **API and Automation** chapter in the module on operating Sonatype Nexus Repository to manage and distribute artifacts in build/release pipelines. After this lesson, you will be able to:
 
-- Tìm OpenAPI/Swagger chính xác từ Nexus instance đang vận hành.
-- Phân biệt endpoint liệt kê repository, đọc cấu hình chi tiết, tạo, cập nhật và xóa.
-- Viết quy trình GET → compare → POST/PUT → GET verify có tính idempotent.
-- Tạo Maven hosted bằng REST API và hiểu khác nhau giữa POST create với PUT update.
-- Tránh ghi đè field cấu hình ngoài phạm vi automation quản lý.
-- Xử lý race condition, HTTP status, timeout và response không rõ kết quả.
-- Upload/download component qua API riêng và phân biệt với repository configuration API.
-- Duyệt component/asset nhiều trang bằng continuationToken.
-- Dùng health endpoint, audit evidence và least-privilege service account trong CI/CD.
-- Kiểm thử drift, rollback và destructive operation có phê duyệt.
+- Locate the exact OpenAPI/Swagger spec from a running Nexus instance.
+- Distinguish endpoints for listing repositories, reading full configuration, creating, updating, and deleting.
+- Build an idempotent `GET → compare → POST/PUT → GET verify` workflow.
+- Create a Maven hosted repository via REST API and understand the difference between `POST` create and `PUT` update.
+- Avoid overwriting configuration fields outside the scope managed by automation.
+- Handle race conditions, HTTP statuses, timeouts, and ambiguous responses.
+- Upload/download components through separate APIs and distinguish them from the repository configuration API.
+- Paginate multi-page component/asset listings using `continuationToken`.
+- Use health endpoints, audit evidence, and least-privilege service accounts in CI/CD.
+- Test drift, rollbacks, and approved destructive operations.
 
-> **Phạm vi:** Nexus Repository 3.x Self-Hosted và REST API hiện hành. Endpoint, payload, privilege, response code và tính năng tùy phiên bản/edition. Luôn lấy OpenAPI từ chính instance tại /service/rest/swagger.json hoặc API tab của UI; không copy payload của một format sang format khác. Các hostname, repository và credential trong ví dụ là giả định.
+> **Scope:** Nexus Repository 3.x Self-Hosted and current REST API. Endpoints, payloads, privileges, response codes, and features vary by version/edition. Always pull OpenAPI from the instance itself at `/service/rest/swagger.json` or the UI API tab; never copy one format's payload onto another format. Hostnames, repositories, and credentials in examples are fictional.
 
-## 1. Tư duy desired state và idempotency
+## 1. Desired State and Idempotency Mindset
 
-Automation quản lý repository nên mô tả **desired state**: repository nào phải tồn tại, format/type, trạng thái online, Blob Store, remote URL, member list, write policy và các setting cần thiết. Job đọc actual state trước khi quyết định hành động.
+Repository management automation should declare a **desired state**: which repositories must exist, format/type, online status, Blob Store, remote URL, member list, write policy, and required settings. The job reads the actual state before deciding what action to take.
 
-Một thao tác idempotent có thể chạy lặp lại mà không tạo thêm side effect ngoài ý muốn. Nếu repository đã tồn tại và cấu hình đã đúng, chạy lại job không tạo repository mới hoặc gửi update vô ích. Nếu repository thiếu, job tạo nó. Nếu repository tồn tại nhưng lệch một field thuộc phạm vi quản lý, job cập nhật có kiểm soát và đọc lại để xác minh.
+An idempotent operation can run repeatedly without causing unintended side effects. If a repository already exists with matching configuration, re-running the job creates no new repository and sends no unnecessary updates. If a repository is missing, the job creates it. If a repository exists but drifts on a field within management scope, the job performs a controlled update and reads back to verify.
 
 ~~~mermaid
 flowchart TD
@@ -47,92 +47,92 @@ flowchart TD
     Noop --> Done
 ~~~
 
-### 1.1. Tách ba loại trạng thái
+### 1.1. Separating Three Kinds of State
 
-| Trạng thái | Ví dụ | Cách xử lý |
+| State | Example | How to Handle |
 |---|---|---|
-| **Desired state** | maven-internal phải là hosted, online, Blob Store default, write policy allow_once | Lưu trong Git/IaC đã review |
-| **Actual state** | Nexus API trả repository đang có | Đọc bằng identity có quyền |
-| **Managed fields** | Các field automation được phép quản lý | So sánh/update đúng phạm vi |
+| **Desired state** | `maven-internal` must be hosted, online, Blob Store `default`, write policy `allow_once` | Stored in reviewed Git/IaC |
+| **Actual state** | Existing repository returned by Nexus API | Read using an authorized identity |
+| **Managed fields** | Fields automation is permitted to manage | Compared/updated strictly within scope |
 
-Không so sánh raw JSON trực tiếp nếu response chứa field read-only, metadata, default hoặc field vắng mặt tùy version. Chuẩn hóa JSON, chỉ chọn managed fields, chuẩn hóa kiểu/case theo schema và phân biệt null, empty list với field bị bỏ qua.
+Do not compare raw JSON directly if responses contain read-only fields, metadata, defaults, or fields omitted depending on version. Normalize JSON, select only managed fields, standardize types/casing per schema, and distinguish `null`, empty lists, and omitted fields.
 
-### 1.2. POST và PUT có ý nghĩa khác nhau
+### 1.2. `POST` and `PUT` Have Different Meanings
 
-- POST /repositories/{format}/{type} tạo repository mới. Đây không phải thao tác idempotent; chạy lại có thể báo conflict vì tên đã tồn tại.
-- PUT /repositories/{format}/{type}/{repositoryName} cập nhật cấu hình repository đã tồn tại. Dùng GET trước khi PUT để lấy full configuration theo schema và giữ các field ngoài phạm vi thay đổi.
-- GET đọc trạng thái không tạo side effect.
-- DELETE xóa repository; đây là thao tác phá hủy, cần kiểm tra phụ thuộc và phê duyệt riêng.
+- `POST /repositories/{format}/{type}` creates a new repository. It is not idempotent; re-running may fail with a conflict because the name already exists.
+- `PUT /repositories/{format}/{type}/{repositoryName}` updates an existing repository's configuration. Run `GET` before `PUT` to retrieve the full configuration per schema and preserve out-of-scope fields.
+- `GET` reads state without side effects.
+- `DELETE` deletes a repository; this is a destructive operation requiring dependency checks and explicit approval.
 
-Sonatype cung cấp generic endpoints và format/type-specific endpoints cho create/get/update; chi tiết field khác nhau theo format và loại repository. (https://help.sonatype.com/en/repositories-api.html)
+Sonatype provides generic endpoints alongside format/type-specific endpoints for create/get/update; exact fields differ by format and repository type. (https://help.sonatype.com/en/repositories-api.html)
 
-## 2. Khám phá API của đúng Nexus instance
+## 2. Discovering the Exact Nexus Instance's API
 
-### 2.1. OpenAPI là nguồn schema chuẩn
+### 2.1. OpenAPI Is the Authoritative Schema Source
 
-Nexus công bố OpenAPI document tại:
+Nexus publishes its OpenAPI document at:
 
 ~~~text
 https://nexus.example.org/service/rest/swagger.json
 ~~~
 
-Swagger UI có thể mở từ API tab của Nexus One UI hoặc Settings → System → API trong Classic UI. Tài liệu chính thức cho biết API sử dụng OpenAPI Specification (OAS). Một số API chỉ hoạt động khi identity có privilege tương ứng. (Sonatype: https://help.sonatype.com/en/automation.html; https://help.sonatype.com/en/api-reference.html)
+Swagger UI can be opened from the API tab in Nexus One UI or **Settings → System → API** in Classic UI. Official docs note the API uses the OpenAPI Specification (OAS). Certain APIs work only when the identity holds corresponding privileges. (Sonatype: https://help.sonatype.com/en/automation.html; https://help.sonatype.com/en/api-reference.html)
 
-Trước khi viết automation:
+Before writing automation:
 
-1. Ghi nhận Nexus version/build và edition.
-2. Mở Swagger/OpenAPI của chính instance.
-3. Tìm endpoint theo format và type.
-4. Đọc request schema, required fields, enums, response code và privilege.
-5. Thử request đọc bằng service account phù hợp.
-6. Lưu schema/version làm reference cho pipeline.
-7. Không giả định endpoint ở tài liệu mới nhất tồn tại trên Nexus cũ.
+1. Record Nexus version/build and edition.
+2. Open the instance's own Swagger/OpenAPI spec.
+3. Find endpoints by format and type.
+4. Read request schemas, required fields, enums, response codes, and privileges.
+5. Test a read request with an appropriate service account.
+6. Save the schema/version as a pipeline reference.
+7. Never assume endpoints in the latest online docs exist on older Nexus builds.
 
-### 2.2. Quy ước URL
+### 2.2. URL Conventions
 
-Các endpoint API thường có prefix:
+API endpoints typically share the prefix:
 
 ~~~text
 https://nexus.example.org/service/rest/v1/
 ~~~
 
-| Mục đích | Endpoint |
+| Purpose | Endpoint |
 |---|---|
-| Liệt kê repository user được browse | GET /service/rest/v1/repositories |
-| Lấy thông tin giới hạn theo name | GET /service/rest/v1/repositories/{repositoryName} |
-| Lấy cấu hình đầy đủ theo format/type/name | GET /service/rest/v1/repositories/{format}/{type}/{repositoryName} |
-| Tạo Maven hosted | POST /service/rest/v1/repositories/maven/hosted |
-| Đọc Maven hosted đầy đủ | GET /service/rest/v1/repositories/maven/hosted/{repositoryName} |
-| Cập nhật Maven hosted | PUT /service/rest/v1/repositories/maven/hosted/{repositoryName} |
-| Xóa repository | DELETE /service/rest/v1/repositories/{repositoryName} |
+| List repositories user can browse | `GET /service/rest/v1/repositories` |
+| Get limited details by name | `GET /service/rest/v1/repositories/{repositoryName}` |
+| Get full config by format/type/name | `GET /service/rest/v1/repositories/{format}/{type}/{repositoryName}` |
+| Create Maven hosted | `POST /service/rest/v1/repositories/maven/hosted` |
+| Read full Maven hosted | `GET /service/rest/v1/repositories/maven/hosted/{repositoryName}` |
+| Update Maven hosted | `PUT /service/rest/v1/repositories/maven/hosted/{repositoryName}` |
+| Delete repository | `DELETE /service/rest/v1/repositories/{repositoryName}` |
 
-Các format/type khác có endpoint riêng. Ví dụ Maven API dùng path family maven; response list có thể trả format label maven2. Dùng đúng path trong Swagger, không tự suy ra endpoint bằng cách ghép chuỗi từ format label. (Sonatype: https://help.sonatype.com/en/repositories-api.html)
+Other formats/types have their own endpoints. For instance, the Maven API uses the `maven` path family, whereas list responses may return the format label `maven2`. Use the exact paths from Swagger rather than synthesizing endpoints by concatenating strings from format labels. (Sonatype: https://help.sonatype.com/en/repositories-api.html)
 
-### 2.3. Liệt kê repository không giống đọc full configuration
+### 2.3. Listing Repositories Is Not Reading Full Configuration
 
-GET /service/rest/v1/repositories chỉ trả danh sách repository mà authenticated user có browse permission; kết quả không phân trang và các trường format-specific bị giới hạn. GET /service/rest/v1/repositorySettings trả settings chi tiết cho nhiều repository; endpoint format/type-specific trả cấu hình đầy đủ cho một repository. API scripts phải kiểm tra field có tồn tại trước khi truy cập, vì proxy có remoteUrl, group có memberlist và field tùy format có thể vắng mặt. (Sonatype: https://help.sonatype.com/en/repositories-api.html)
+`GET /service/rest/v1/repositories` returns only repositories the authenticated user has browse permission for; results are unpaginated and format-specific fields are limited. `GET /service/rest/v1/repositorySettings` returns detailed settings for multiple repositories; format/type-specific endpoints return full configuration for a single repository. API scripts must check whether fields exist before accessing them, as proxies have `remoteUrl`, groups have member lists, and format-dependent fields may be absent. (Sonatype: https://help.sonatype.com/en/repositories-api.html)
 
-Điểm này ảnh hưởng đến idempotency: nếu danh sách tổng quát không thấy repository, có thể identity không có browse permission hoặc repository name không đúng. Không tự động POST create ngay khi GET list không trả kết quả; dùng endpoint chi tiết với đúng identity/permission hoặc xử lý lỗi truy cập trước.
+This impacts idempotency: if a repository does not appear in the generic list, the identity may lack browse permissions or the repository name may be wrong. Never trigger `POST` create automatically just because `GET` list omitted it; use the detail endpoint with the right identity/permissions or handle access errors first.
 
-## 3. Xác thực và quyền cho automation
+## 3. Authentication and Permissions for Automation
 
-### 3.1. Dùng service account riêng
+### 3.1. Use a Dedicated Service Account
 
-Tạo service identity cho job quản lý repository, ví dụ ci-nexus-configurator. Chỉ cấp quyền cần cho nhiệm vụ:
+Create a service identity for repository management jobs, e.g., `ci-nexus-configurator`. Grant only permissions needed for its duties:
 
-- Đọc danh sách/cấu hình repository cần quản lý.
-- Tạo repository theo format/type được phép.
-- Cập nhật repository cụ thể theo policy.
-- Không cấp quyền upload/delete content nếu job chỉ quản lý cấu hình.
-- Không cấp nx-all hoặc quyền Security Admin cho automation thông thường.
+- Read lists/configurations of managed repositories.
+- Create repositories of permitted formats/types.
+- Update specific repositories per policy.
+- Do not grant content upload/delete permissions if the job manages configuration only.
+- Do not grant `nx-all` or Security Admin permissions to routine automation.
 
-Tách identity quản lý cấu hình khỏi identity publish artifact. Nếu token cấu hình bị lộ, phạm vi ảnh hưởng sẽ nhỏ hơn khi nó không có quyền xóa dữ liệu hoặc publish package.
+Separate configuration management identities from artifact publishing identities. If a configuration token leaks, blast radius is smaller when it cannot delete data or publish packages.
 
-### 3.2. Basic authentication và token
+### 3.2. Basic Authentication and Tokens
 
-REST API được bảo vệ bằng cơ chế authentication của Nexus instance. Nhiều ví dụ Sonatype minh họa HTTP Basic; deployment có thể dùng user token/service credential hoặc cơ chế auth đã cấu hình. Lấy thông tin từ administrator/security policy của instance.
+The REST API is protected by your Nexus instance's authentication mechanism. Many Sonatype examples show HTTP Basic; deployments may use user tokens/service credentials or configured auth schemes. Obtain exact details from your instance administrator or security policy.
 
-Ví dụ curl với credential lấy từ secret store:
+`curl` example with credentials from a secret store:
 
 ~~~bash
 export NEXUS_URL="https://nexus.example.org"
@@ -145,29 +145,29 @@ curl --fail --silent --show-error \
   "$NEXUS_URL/service/rest/v1/repositories"
 ~~~
 
-Ví dụ dùng biến môi trường để minh họa; production cần bảo đảm credential không bị ghi vào shell history, process inspection, trace log hoặc debug output. Dùng secret store của CI, masking và runner ephemeral; không commit token vào Git hoặc đặt token trong URL/query string.
+Environment variables are used here for illustration; production pipelines must ensure credentials never enter shell history, process inspection, trace logs, or debug output. Use CI secret stores, masking, and ephemeral runners; never commit tokens to Git or place tokens in URLs/query strings.
 
-### 3.3. HTTP status cần diễn giải đúng
+### 3.3. Interpreting HTTP Statuses Correctly
 
-| Status | Ý nghĩa thường gặp | Hành động |
+| Status | Common Meaning | Action |
 |---|---|---|
-| 200 OK | GET hoặc PUT thành công và có response body | Parse body, xác minh schema |
-| 201 Created | POST tạo resource thành công (tùy endpoint) | GET lại resource |
-| 204 No Content | Operation thành công, không có body; thường thấy ở upload/delete một số API | Xác minh hậu điều kiện bằng GET |
-| 400 Bad Request | JSON, enum hoặc field không hợp lệ | So request schema với Swagger |
-| 401 Unauthorized | Credential thiếu/sai/hết hạn | Kiểm tra auth/secret |
-| 403 Forbidden | Identity không đủ privilege | Kiểm tra role và action |
-| 404 Not Found | Resource/route không tồn tại hoặc URL sai | Kiểm tra endpoint/version/name/encoding |
-| 409 Conflict | Resource đã tồn tại hoặc trạng thái xung đột | GET lại và so desired state |
-| 5xx | Nexus/proxy/server gặp lỗi | Lưu request ID/log, retry có kiểm soát |
+| `200 OK` | `GET` or `PUT` succeeded with response body | Parse body, verify schema |
+| `201 Created` | `POST` resource creation succeeded (endpoint-dependent) | `GET` resource again |
+| `204 No Content` | Operation succeeded with no body; common on some upload/delete/update APIs | Verify postcondition via `GET` |
+| `400 Bad Request` | Invalid JSON, enum, or field | Compare request schema with Swagger |
+| `401 Unauthorized` | Missing/wrong/expired credentials | Check auth/secret |
+| `403 Forbidden` | Identity lacks privilege | Check roles and actions |
+| `404 Not Found` | Nonexistent resource/route or bad URL | Check endpoint/version/name/encoding |
+| `409 Conflict` | Resource already exists or conflicting state | Re-`GET` and compare with desired state |
+| `5xx` | Nexus/proxy/server error | Save request ID/logs, controlled retry |
 
-Response code chính xác tùy endpoint và phiên bản; dùng OpenAPI instance để xác định. Không coi mọi 409 là lỗi nghiêm trọng: có thể job khác đã tạo repository cùng lúc. Chỉ bỏ qua conflict sau khi GET lại và xác nhận cấu hình đúng.
+Exact response codes vary by endpoint and version; verify via your instance OpenAPI spec. Do not treat every `409` as a fatal failure: another job may have created the repository concurrently. Ignore the conflict only after re-`GET`ting and confirming the configuration matches.
 
-## 4. Quy trình idempotent: GET → compare → POST/PUT → verify
+## 4. Idempotent Workflow: `GET → compare → POST/PUT → verify`
 
-### 4.1. Preflight trước khi tạo
+### 4.1. Pre-Creation Preflight
 
-Ví dụ desired state của Maven hosted:
+Example Maven hosted desired state:
 
 ~~~text
 format:       maven
@@ -180,13 +180,13 @@ layout:       STRICT
 version:      MIXED
 ~~~
 
-Đây chỉ là desired state mẫu. Blob Store, policy và format settings phải phù hợp với instance và môi trường.
+This is only a sample desired state. Blob Stores, policies, and format settings must fit your instance and environment.
 
-Kiểm tra Nexus reachable, API version hỗ trợ endpoint, service account có quyền đọc cấu hình, Blob Store/policy đã tồn tại, repository name theo quy ước, cấu hình đã review và request body hợp lệ theo Swagger.
+Verify Nexus is reachable, the API version supports the endpoint, the service account can read config, the Blob Store/policies already exist, the repository name follows conventions, the config is reviewed, and the request body conforms to Swagger.
 
-### 4.2. GET theo format/type/name
+### 4.2. `GET` by Format/Type/Name
 
-Với Maven hosted tên maven-internal:
+For Maven hosted named `maven-internal`:
 
 ~~~bash
 curl --silent --show-error \
@@ -195,11 +195,11 @@ curl --silent --show-error \
   "$NEXUS_URL/service/rest/v1/repositories/maven/hosted/maven-internal"
 ~~~
 
-Kết quả trả full config theo schema Maven hosted. Nếu repository không tồn tại, endpoint có thể trả 404. Tuy nhiên 404 cũng có thể do path sai, version không hỗ trợ route hoặc reverse proxy rewrite sai; kiểm tra route trong Swagger và quyền truy cập trước khi coi đó là trạng thái absent.
+This returns full config matching the Maven hosted schema. If the repository does not exist, the endpoint may return `404`. However, `404` can also result from a wrong path, unsupported route on that version, or reverse proxy rewrite misconfiguration; verify the route in Swagger and permissions before treating `404` as absent.
 
-### 4.3. Không tồn tại: POST create
+### 4.3. Absent: `POST` Create
 
-Ví dụ Maven hosted request body theo schema tài liệu Sonatype:
+Example Maven hosted request body per Sonatype documentation schema:
 
 ~~~json
 {
@@ -224,7 +224,7 @@ Ví dụ Maven hosted request body theo schema tài liệu Sonatype:
 }
 ~~~
 
-Gọi endpoint:
+Call the endpoint:
 
 ~~~bash
 curl --fail --show-error \
@@ -236,33 +236,33 @@ curl --fail --show-error \
   "$NEXUS_URL/service/rest/v1/repositories/maven/hosted"
 ~~~
 
-Ví dụ payload Maven hosted dùng để minh họa. Mỗi format/type có required fields, enum và nested settings riêng; tạo npm/Docker/Raw repository phải dùng schema tương ứng. writePolicy chấp nhận cách viết hoa/thường theo tài liệu ví dụ, nhưng các enum khác phải dùng đúng giá trị API trả về. (Sonatype: https://help.sonatype.com/en/repositories-api.html)
+The Maven hosted payload is illustrative. Each format/type has its own required fields, enums, and nested settings; creating npm/Docker/Raw repositories requires their respective schemas. `writePolicy` accepts case variations in documented examples, while other enums must match the exact values returned by the API. (Sonatype: https://help.sonatype.com/en/repositories-api.html)
 
-### 4.4. Đã tồn tại và khớp: NO-OP
+### 4.4. Exists and Matches: NO-OP
 
-Nếu repository hiện tại có toàn bộ managed fields bằng desired state, job ghi nhận NO-OP và kết thúc thành công. Không cần gửi PUT mỗi lần chạy.
+If the existing repository has all managed fields equal to the desired state, the job logs NO-OP and exits successfully. Do not send a `PUT` on every run.
 
-Điều này giúp giảm side effect, tránh reset field server-managed/default khác phiên bản, làm change log thể hiện thay đổi có ý nghĩa và cho phép chạy pipeline thường xuyên để phát hiện drift.
+This reduces side effects, avoids resetting version-specific server-managed/default fields, keeps changelogs focused on meaningful changes, and allows pipelines to run frequently for drift detection.
 
-### 4.5. Đã tồn tại nhưng lệch: PUT update
+### 4.5. Exists but Drifted: `PUT` Update
 
-Endpoint Maven hosted:
+Maven hosted endpoint:
 
 ~~~text
 PUT /service/rest/v1/repositories/maven/hosted/maven-internal
 ~~~
 
-Trước khi PUT:
+Before `PUT`:
 
-1. GET full config hiện tại.
-2. Giữ mọi field cần thiết theo schema.
-3. Thay đúng managed fields trong object.
-4. Không đưa response metadata/read-only fields vào nếu schema không nhận.
-5. Xem diff JSON đã chuẩn hóa.
-6. Nếu thay đổi ảnh hưởng storage, write policy, online status hoặc client compatibility, yêu cầu review/approval.
-7. PUT, rồi GET lại để xác minh.
+1. `GET` current full configuration.
+2. Preserve all fields required by the schema.
+3. Update only the managed fields inside the object.
+4. Strip response metadata/read-only fields if not accepted by the schema.
+5. Inspect the normalized JSON diff.
+6. Require review/approval if the change affects storage, write policy, online status, or client compatibility.
+7. `PUT`, then `GET` again to verify.
 
-Ví dụ curl:
+`curl` example:
 
 ~~~bash
 curl --fail --show-error \
@@ -274,25 +274,25 @@ curl --fail --show-error \
   "$NEXUS_URL/service/rest/v1/repositories/maven/hosted/maven-internal"
 ~~~
 
-Không giả định PUT chỉ patch các field xuất hiện trong body. Kiểm tra contract endpoint. Nếu PUT cần full configuration, gửi object đầy đủ đã merge với current state; nếu schema có semantics riêng, tuân theo OpenAPI đúng version.
+Do not assume `PUT` patches only fields present in the body. Check the endpoint contract. When `PUT` requires full configuration, send the full object merged with current state; if the schema specifies different semantics, follow your version's OpenAPI spec.
 
-### 4.6. Race condition khi nhiều job chạy cùng lúc
+### 4.6. Race Conditions When Multiple Jobs Run Concurrently
 
-Hai pipeline có thể cùng GET và thấy repository chưa tồn tại. Pipeline A POST thành công; pipeline B POST sau đó nhận conflict. Cách xử lý:
+Two pipelines may both `GET` and observe the repository does not exist. Pipeline A's `POST` succeeds; Pipeline B's `POST` shortly thereafter receives a conflict. Handling:
 
-1. B nhận conflict.
-2. B GET lại repository chi tiết.
-3. B normalize và so managed fields với desired state.
-4. Nếu khớp, B coi như success/no-op.
-5. Nếu khác, B báo drift/conflict và dừng để review; không tự ghi đè thay đổi của A.
+1. B receives conflict.
+2. B re-`GET`s the detailed repository config.
+3. B normalizes and compares managed fields with desired state.
+4. If matching, B treats it as success/no-op.
+5. If different, B reports drift/conflict and stops for review; never blindly overwrite A's changes.
 
-Có thể dùng pipeline concurrency lock theo repository name để giảm race, nhưng lock không thay thế bước GET lại sau conflict.
+A pipeline concurrency lock keyed by repository name can reduce races, though locks do not replace re-`GET`ting after a conflict.
 
-## 5. Không ghi đè cấu hình ngoài phạm vi automation quản lý
+## 5. Avoiding Overwriting Out-of-Scope Configuration
 
-Repository config có nhiều field: storage, component, format-specific, proxy, group member list, cleanup và policy. Automation chỉ sở hữu online và remoteUrl không được tự ý reset các setting khác.
+Repository configs contain many fields: storage, component, format-specific, proxy, group member list, cleanup, and policies. Automation that owns only `online` and `remoteUrl` must not arbitrarily reset unrelated settings.
 
-### 5.1. Managed-fields allowlist
+### 5.1. Managed-Fields Allowlist
 
 ~~~yaml
 repository: maven-central-proxy
@@ -306,9 +306,9 @@ managedFields:
 owner: platform-artifact-team
 ~~~
 
-Đây là desired-state file nội bộ minh họa; không phải payload API Nexus. Allowlist phải do owner duyệt. Nếu field nested vắng mặt trong response, script cần phân biệt chưa cấu hình và API không trả field trong version/format này.
+This is an illustrative internal desired-state file, not a Nexus API payload. The allowlist must be approved by the owner. If nested fields are absent in a response, scripts should distinguish unconfigured values from fields omitted in that version/format.
 
-### 5.2. JSON merge trong code
+### 5.2. JSON Merge in Code
 
 ~~~text
 current = GET repository configuration
@@ -333,25 +333,25 @@ verify = GET repository configuration
 assert all managed fields == desired
 ~~~
 
-Không serialize response rồi gửi lại toàn bộ nếu response chứa password redaction, read-only fields hoặc cấu trúc không được PUT chấp nhận. Xây normalize/merge theo endpoint/schema đã pin và test trên staging.
+Never serialize a `GET` response and resend it verbatim if it contains redacted passwords, read-only fields, or structures rejected by `PUT`. Build normalization/merge logic against the pinned endpoint/schema and test on staging.
 
-### 5.3. Drift: sửa tự động hay chỉ báo?
+### 5.3. Drift: Auto-Remediate or Alert Only?
 
-| Field drift | Hành vi gợi ý |
+| Drifted Field | Recommended Behavior |
 |---|---|
-| online bị tắt ngoài change | Báo owner; auto-restore chỉ khi policy cho phép |
-| remoteUrl proxy thay đổi | Yêu cầu review vì thay nguồn artifact |
-| memberNames group khác | Review thứ tự và quyền trước khi cập nhật |
-| blobStoreName khác | Dừng và yêu cầu operator; có thể ảnh hưởng dữ liệu |
-| writePolicy mở từ immutable sang redeploy | Block hoặc cần approval |
-| cleanup.policyNames khác | Review vì có thể xóa artifact |
-| Field UI default mới sau upgrade | So schema/version; không reset mù quáng |
+| `online` disabled outside a change | Alert owner; auto-restore only if policy permits |
+| Proxy `remoteUrl` changed | Require review because artifact source changed |
+| Group `memberNames` differ | Review ordering and permissions before updating |
+| `blobStoreName` differs | Stop and involve operator; may impact stored data |
+| `writePolicy` widened from immutable to redeploy | Block or require approval |
+| `cleanup.policyNames` differs | Review because it can delete artifacts |
+| New UI default field after upgrade | Check schema/version; never blindly reset |
 
-## 6. Tạo proxy và group repository
+## 6. Creating Proxy and Group Repositories
 
-### 6.1. Proxy repository
+### 6.1. Proxy Repositories
 
-Proxy repository cần remote URL và field tùy format. Ví dụ Maven proxy:
+Proxy repositories require a remote URL and format-dependent fields. Maven proxy example:
 
 ~~~text
 POST /service/rest/v1/repositories/maven/proxy
@@ -359,13 +359,13 @@ GET  /service/rest/v1/repositories/maven/proxy/maven-central-proxy
 PUT  /service/rest/v1/repositories/maven/proxy/maven-central-proxy
 ~~~
 
-Payload proxy Maven có phần storage, proxy, negative cache, HTTP client và Maven format settings theo schema. Không dùng payload Maven hosted ở phần trên để tạo proxy.
+Maven proxy payloads include `storage`, `proxy`, `negativeCache`, `httpClient`, and Maven format settings per schema. Never use the Maven hosted payload above to create a proxy.
 
-Sau create/update, GET lại và xác minh name, online, format/type, remoteUrl, Blob Store, cache settings, authentication/TLS và trạng thái proxy nếu được hỗ trợ.
+After create/update, re-`GET` and verify `name`, `online`, format/type, `remoteUrl`, Blob Store, cache settings, authentication/TLS, and proxy status where supported.
 
-### 6.2. Group repository
+### 6.2. Group Repositories
 
-Group chứa danh sách member theo thứ tự. Ví dụ:
+Groups hold an ordered list of members. Example:
 
 ~~~text
 POST /service/rest/v1/repositories/maven/group
@@ -373,9 +373,9 @@ GET  /service/rest/v1/repositories/maven/group/maven-public
 PUT  /service/rest/v1/repositories/maven/group/maven-public
 ~~~
 
-Khi cập nhật memberNames, thứ tự có thể ảnh hưởng resolve nội dung trùng coordinate. Trước PUT, đọc cấu hình hiện tại, xác định member cần thêm/bỏ và giữ thứ tự có chủ đích. Không tự sort alphabet nếu thứ tự đã phản ánh ưu tiên.
+When updating `memberNames`, ordering can affect resolution of overlapping coordinates. Before `PUT`, read the current config, identify members to add/remove, and preserve intentional ordering. Never alphabetically sort a member list that encodes priority.
 
-Group phải tham chiếu member đã tồn tại. Automation nên tạo theo dependency order:
+Groups must reference existing members. Automation should create in dependency order:
 
 ~~~text
 1. Create hosted/proxy members
@@ -385,23 +385,23 @@ Group phải tham chiếu member đã tồn tại. Automation nên tạo theo de
 5. Run consumer smoke test through group URL
 ~~~
 
-### 6.3. Docker repository
+### 6.3. Docker Repositories
 
-Docker hosted/proxy/group có thêm connector/HTTP port, repository connector hoặc routing-specific settings phụ thuộc deployment mode và version. Dùng Swagger schema của instance; không áp payload Maven. Tài liệu API ghi tên Docker repository cần lowercase khi dùng path-based routing. Sau create, kiểm tra connector/port, reverse proxy routing, TLS và Docker client login/pull/push. (Sonatype: https://help.sonatype.com/en/repositories-api.html)
+Docker hosted/proxy/group repositories add connector/HTTP port, repository connector, or routing-specific settings depending on deployment mode and version. Use your instance's Swagger schema; do not apply Maven payloads. API documentation notes Docker repository names must be lowercase when using path-based routing. After creation, verify connector/port, reverse proxy routing, TLS, and Docker client login/pull/push. (Sonatype: https://help.sonatype.com/en/repositories-api.html)
 
-## 7. Upload component là API khác quản lý repository
+## 7. Uploading Components Is a Different API from Repository Management
 
-Repository API tạo/cập nhật cấu hình. Component API upload package content. Không nhầm hai nhiệm vụ.
+The Repository API creates/updates configuration. The Component API uploads package content. Never confuse these two responsibilities.
 
-### 7.1. Upload component
+### 7.1. Component Upload
 
-Endpoint chung:
+Generic endpoint:
 
 ~~~text
 POST /service/rest/v1/components?repository=<repositoryName>
 ~~~
 
-Request thường là multipart/form-data; field phụ thuộc repository format. Ví dụ Maven upload nhiều asset:
+Requests are typically `multipart/form-data`, with fields depending on repository format. Multi-asset Maven upload example:
 
 ~~~bash
 curl --fail --show-error \
@@ -417,36 +417,36 @@ curl --fail --show-error \
   "$NEXUS_URL/service/rest/v1/components?repository=maven-releases"
 ~~~
 
-Tài liệu Sonatype mô tả endpoint có thể trả 204 No Content khi upload thành công; field cần thiết khác nhau theo format. Một số format không hỗ trợ component upload theo cách này hoặc có CLI/protocol riêng. Kiểm tra Components API và schema của instance. (https://help.sonatype.com/en/components-api.html)
+Sonatype documentation notes the endpoint may return `204 No Content` on success; required fields differ by format. Some formats do not support component uploads this way or use dedicated CLIs/protocols. Verify the Components API and your instance's schema. (https://help.sonatype.com/en/components-api.html)
 
-### 7.2. Upload Raw và package format riêng
+### 7.2. Raw Uploads and Format-Specific Packages
 
-Raw file upload có thể dùng HTTP PUT tới repository path, không phải multipart Maven component form. Từng format có upload flow riêng; ví dụ PyPI dùng Twine và Cargo dùng cargo publish. Chọn client/API theo format triển khai.
+Raw file uploads can use HTTP `PUT` to the repository path instead of a Maven multipart component form. Each format has its own upload flow—for example, PyPI uses Twine and Cargo uses `cargo publish`. Choose the client/API matching the deployed format.
 
-### 7.3. Idempotency cho artifact upload
+### 7.3. Idempotency for Artifact Uploads
 
-Component upload thường tạo nội dung và không nên gọi lại mù quáng sau timeout. Trước retry:
+Component uploads create content and must not be blindly retried after timeouts. Before retrying:
 
-1. Tìm component theo repository/coordinates/version.
-2. Đọc asset path/checksum.
-3. So với artifact local.
-4. Nếu tồn tại và checksum đúng, ghi nhận upload thành công.
-5. Nếu tồn tại nhưng checksum khác, block và điều tra; không overwrite release.
-6. Nếu không tồn tại, retry theo giới hạn và backoff.
+1. Search for the component by repository/coordinates/version.
+2. Read asset paths/checksums.
+3. Compare against the local artifact.
+4. If present with matching checksum, record the upload as successful.
+5. If present with a different checksum, block and investigate; never overwrite a release.
+6. If absent, retry within bounds and backoff.
 
-Không suy ra component upload idempotent chỉ vì repository create automation đã idempotent.
+Do not assume component uploads are idempotent merely because repository creation automation is idempotent.
 
-## 8. Liệt kê components/assets và pagination
+## 8. Listing Components/Assets and Pagination
 
-### 8.1. List components
+### 8.1. Listing Components
 
-Ví dụ endpoint:
+Example endpoint:
 
 ~~~text
 GET /service/rest/v1/components?repository=maven-central
 ~~~
 
-Response có items và có thể có continuationToken. Tài liệu Sonatype nêu từ Nexus 3.74.0, assets/components API có page size mặc định 50 và không configurable. Khi token khác null, gửi tiếp đúng query ban đầu cộng continuationToken; lặp đến khi token null. (https://help.sonatype.com/en/pagination.html)
+Responses include `items` and potentially `continuationToken`. Sonatype documentation states that as of Nexus 3.74.0, the assets/components APIs have a default non-configurable page size of 50. When the token is non-null, send the exact initial query plus `continuationToken`; loop until the token is null. (https://help.sonatype.com/en/pagination.html)
 
 ~~~mermaid
 flowchart TD
@@ -458,9 +458,9 @@ flowchart TD
     More -->|No| Complete["Pagination complete"]
 ~~~
 
-### 8.2. Ví dụ shell pagination
+### 8.2. Shell Pagination Example
 
-Pseudocode minh họa, dùng jq để parse JSON:
+Illustrative pseudocode using `jq` to parse JSON:
 
 ~~~bash
 next=""
@@ -486,32 +486,32 @@ while :; do
 done
 ~~~
 
-Đây là ví dụ shell. Trong job thực tế, ghi item vào file/database thay vì chỉ stdout; bảo vệ token và xử lý lỗi curl/jq; giữ nguyên mọi filter trong các trang tiếp theo. Token là opaque cursor, không tự tạo hoặc sửa.
+This is a shell example. In production jobs, write items to a file/database instead of stdout only; protect tokens, handle `curl`/`jq` errors, and preserve all filters across subsequent pages. The token is an opaque cursor; never fabricate or modify it.
 
-### 8.3. Phân biệt endpoint có và không có pagination
+### 8.3. Distinguishing Paginated vs. Non-Paginated Endpoints
 
-Không phải endpoint nào cũng dùng continuationToken. Generic repository list endpoint được Sonatype mô tả là không paginated; assets/components/search APIs có pagination tùy API. Đọc schema response của endpoint cụ thể thay vì giả định mọi array cần token.
+Not all endpoints use `continuationToken`. The generic repository list endpoint is documented by Sonatype as unpaginated; assets/components/search APIs paginate depending on the API. Read the exact endpoint's response schema rather than assuming every array requires a token.
 
-## 9. Kiểm tra trạng thái sau thay đổi
+## 9. Verifying State After Changes
 
-### 9.1. GET lại cấu hình repository
+### 9.1. Re-`GET`ting Repository Configuration
 
-Sau POST/PUT, đọc lại full config theo đúng format/type/name. So sánh managed fields với desired state; kiểm tra cả field quan trọng không bị đổi ngoài ý muốn.
+After `POST`/`PUT`, read back the full configuration by exact format/type/name. Compare managed fields against desired state; also check critical fields to ensure nothing changed unintentionally.
 
-Postcondition tối thiểu:
+Minimum postconditions:
 
-- Repository name/format/type đúng.
-- online đúng trạng thái mong muốn.
-- Blob Store đúng.
-- Hosted write policy đúng.
-- Proxy remote URL và cache settings đúng.
-- Group member order đúng.
-- Format-specific settings đúng.
-- Không có field ngoài scope bị mất/đổi.
+- Repository name/format/type match.
+- `online` matches desired status.
+- Blob Store matches.
+- Hosted write policy matches.
+- Proxy remote URL and cache settings match.
+- Group member order matches.
+- Format-specific settings match.
+- No out-of-scope fields were lost or altered.
 
-### 9.2. Health endpoints
+### 9.2. Health Endpoints
 
-Nexus API Reference hiện liệt kê:
+The current Nexus API Reference lists:
 
 ~~~text
 GET /service/rest/v1/status
@@ -519,50 +519,50 @@ GET /service/rest/v1/status/writable
 GET /service/rest/v1/status/check
 ~~~
 
-- /status: kiểm tra server phản hồi read request.
-- /status/writable: kiểm tra server phản hồi read và write request.
-- /status/check: trả kết quả system status checks.
+- `/status`: checks whether the server responds to read requests.
+- `/status/writable`: checks whether the server responds to read and write requests.
+- `/status/check`: returns system status check results.
 
-Dùng endpoint phù hợp với mục đích; writable check không thay thế thử repository endpoint. Health check chung pass không chứng minh proxy upstream hoặc publisher role hoạt động. (Sonatype: https://help.sonatype.com/en/api-reference.html)
+Use the endpoint matching your purpose; a writable check does not replace testing a repository endpoint. Passing a general health check does not prove proxy upstreams or publisher roles work. (Sonatype: https://help.sonatype.com/en/api-reference.html)
 
-### 9.3. Consumer smoke test
+### 9.3. Consumer Smoke Test
 
-Cuối cùng, dùng identity consumer riêng:
+Finally, use a separate consumer identity:
 
-- Maven: resolve một coordinate từ group.
-- npm: npm view hoặc cài package test qua registry URL.
-- PyPI: pip index versions hoặc cài package thử.
-- Docker: pull image theo tag/digest.
-- Raw: GET file path và kiểm checksum.
+- Maven: resolve a coordinate through the group.
+- npm: run `npm view` or install a test package through the registry URL.
+- PyPI: run `pip index versions` or install a test package.
+- Docker: pull an image by tag/digest.
+- Raw: `GET` a file path and verify its checksum.
 
-Dùng publisher/admin identity để đọc lại không chứng minh consumer role có quyền. Dùng test artifact/coordinate an toàn, tránh upload/xóa release production chỉ để kiểm thử.
+Reading back with a publisher/admin identity does not prove consumer roles work. Use safe test artifacts/coordinates; avoid uploading or deleting production releases solely for testing.
 
-## 10. Xử lý URL, encoding và thay đổi version
+## 10. URL Handling, Encoding, and Version Changes
 
-Nexus Repository 3.81.0 chuyển sang Jetty 12 với quy tắc parse URL nghiêm hơn; request không đúng chuẩn có thể nhận 404 dù một số phiên bản trước từng chấp nhận. Sonatype nhắc RFC 3986: dấu ngoặc kép trong query parameter phải percent-encode %22; thông thường nên gửi giá trị không có dấu quote, ví dụ repository=maven-releases. (https://help.sonatype.com/en/automation.html)
+Nexus Repository 3.81.0 migrated to Jetty 12 with stricter URL parsing rules; non-compliant requests may receive `404` even if accepted by earlier versions. Sonatype highlights RFC 3986: double quotes in query parameters must be percent-encoded as `%22`; normally send unquoted values, e.g., `repository=maven-releases`. (https://help.sonatype.com/en/automation.html)
 
-Quy tắc:
+Rules:
 
-- Dùng URL encode cho query/path segment theo RFC 3986.
-- Không thêm dấu quote không cần thiết quanh parameter.
-- Dùng --data-urlencode trong curl cho query data.
-- Không nối raw user input vào URL.
-- Xác định base URL và context path nếu Nexus sau reverse proxy.
-- Không giả định API path có dấu slash thừa hoặc rewrite giống mọi ingress.
+- URL-encode query/path segments per RFC 3986.
+- Do not add unnecessary quotes around parameters.
+- Use `--data-urlencode` in `curl` for query data.
+- Never concatenate raw user input into URLs.
+- Identify the base URL and context path if Nexus sits behind a reverse proxy.
+- Do not assume extra slashes or uniform ingress rewrites in API paths.
 
-Một 404 sau upgrade có thể đến từ URL encoding/route, không nhất thiết repository bị xóa. Kiểm tra Swagger, access log và request URL thực.
+A `404` after an upgrade may stem from URL encoding/routing rather than repository deletion. Check Swagger, access logs, and the actual request URL.
 
-## 11. Delete và các thao tác phá hủy
+## 11. Deletes and Destructive Operations
 
-Repository management API có endpoint DELETE repository name; Component API có DELETE component ID; repository browse có endpoint delete folder tree trong API reference. Đây là thao tác có tác động dữ liệu, không phải cách đồng bộ drift thông thường.
+The repository management API has a `DELETE` repository endpoint; the Component API has `DELETE` component ID; repository browse includes folder-tree deletion in the API reference. These are data-impacting operations, not routine drift synchronization mechanisms.
 
-Chỉ cho phép delete automation khi resource được khai báo rõ dưới dạng retirement/decommission, owner xác nhận không còn consumer/dependency, có change ticket/approval, backup/recovery plan, script xác nhận target environment và repository name, dry-run diff và audit record.
+Permit automated deletion only when resources are explicitly declared for retirement/decommissioning, owners confirm no consumers/dependencies remain, a change ticket/approval exists, a backup/recovery plan exists, scripts verify target environment and repository name, dry-run diffs are reviewed, and audit records are saved.
 
-Không dùng quy tắc “repository không có trong file desired thì xóa ngay”. File cấu hình có thể thiếu do nhầm branch, lỗi merge hoặc scope không đầy đủ.
+Never apply a rule such as "if a repository is absent from the desired file, delete it immediately." Config files can omit entries due to wrong branches, merge mistakes, or partial scopes.
 
-## 12. Thiết kế pipeline IaC và change control
+## 12. IaC Pipeline Design and Change Control
 
-### 12.1. Workflow khuyến nghị
+### 12.1. Recommended Workflow
 
 ~~~mermaid
 flowchart TD
@@ -580,117 +580,117 @@ flowchart TD
     Smoke -->|Fail| Stop
 ~~~
 
-### 12.2. Plan trước Apply
+### 12.2. Plan Before Apply
 
-Automation nên có hai pha:
+Automation should run in two phases:
 
-- **Plan:** GET actual state, normalize, so managed fields, hiển thị create/update/no-op/drift/destructive changes. Không mutate.
-- **Apply:** chỉ thực hiện change đã được review/approved, GET lại sau đó và lưu evidence.
+- **Plan:** `GET` actual state, normalize, compare managed fields, display create/update/no-op/drift/destructive changes. No mutations.
+- **Apply:** execute only reviewed/approved changes, re-`GET` afterward, and retain evidence.
 
-Plan output nêu repository name, format/type, field before/after, API endpoint/method, owner, environment và ảnh hưởng consumer.
+Plan output should show repository name, format/type, before/after fields, API endpoint/method, owner, environment, and consumer impact.
 
-### 12.3. Retry có kiểm soát
+### 12.3. Controlled Retries
 
-- Retry GET với exponential backoff cho lỗi mạng tạm thời.
-- POST create timeout: GET resource trước khi quyết định POST lại.
-- PUT timeout: GET full config và so desired state trước retry.
-- 401/403/400: không retry vô hạn; xử lý credential/schema/permission.
-- 409: GET lại để phân biệt concurrent create với conflict thật.
-- 5xx: lưu request/time/correlation ID, retry có giới hạn sau khi kiểm tra trạng thái.
+- Retry `GET` with exponential backoff on transient network errors.
+- `POST` create timeout: `GET` resource before deciding to `POST` again.
+- `PUT` timeout: `GET` full config and compare against desired state before retrying.
+- `401`/`403`/`400`: do not retry indefinitely; fix credentials/schema/permissions.
+- `409`: re-`GET` to distinguish concurrent creation from true conflicts.
+- `5xx`: save request/time/correlation ID, retry within bounds after checking state.
 
-Không retry POST/PUT mù quáng khi chưa biết server đã commit thay đổi hay chưa.
+Never blindly retry `POST`/`PUT` without knowing whether the server already committed the change.
 
-## 13. Lỗi thường gặp và cách xử lý
+## 13. Common Errors and Troubleshooting
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| GET list không thấy repository | User không có browse permission hoặc endpoint chỉ trả repository user được browse | Kiểm identity/privilege; GET format/type/name |
-| GET full config 404 | Sai format/type/name, endpoint không hỗ trợ hoặc URL encode sai | Xem Swagger của instance và actual URL |
-| POST create 400 | Payload thiếu field/enum sai/schema khác version | Dùng Swagger và schema hiện hành |
-| POST create 409 | Repository cùng tên đã tồn tại hoặc job khác vừa tạo | GET lại, so desired state |
-| PUT update 400 | Thiếu required fields hoặc gửi read-only/field không hợp lệ | GET config, merge managed fields, validate schema |
-| PUT thành công nhưng setting bị reset | PUT body không giữ field ngoài scope | Khôi phục config snapshot, sửa merge logic |
-| 401 | Credential thiếu/sai/hết hạn hoặc scheme không đúng | Kiểm secret và auth mechanism |
-| 403 | Thiếu privilege create/read/update/content upload | Cấp đúng role; tách config admin và publisher |
-| Upload component trả 400 | Multipart field sai format hoặc asset metadata thiếu | Components API schema của format |
-| Upload timeout, không rõ kết quả | Server có thể đã nhận component | Search/list component và so checksum trước retry |
-| GET components chỉ có 50 items | Pagination continuationToken chưa xử lý | Lặp tới token null |
-| Query API trả 404 sau upgrade | URL không tuân RFC 3986/quote encoding | Dùng data-urlencode, bỏ quote hoặc encode đúng |
-| Proxy online nhưng smoke test fail | Route/remote auth/egress hoặc consumer permission | Kiểm repository status, outbound logs, consumer identity |
-| Delete nhầm repository | Thiếu allowlist/approval | Dừng delete, recovery; bổ sung dry-run/approval |
+| `GET` list omits repository | User lacks browse permission or endpoint returns only browsable repos | Check identity/privileges; `GET` by format/type/name |
+| `GET` full config returns `404` | Wrong format/type/name, unsupported endpoint, or bad URL encoding | Check instance Swagger and actual URL |
+| `POST` create returns `400` | Missing field/bad enum/version schema mismatch | Use Swagger and current schema |
+| `POST` create returns `409` | Repository with same name exists or another job just created it | Re-`GET` and compare desired state |
+| `PUT` update returns `400` | Missing required fields or read-only/invalid fields sent | `GET` config, merge managed fields, validate schema |
+| `PUT` succeeds, but settings reset | `PUT` body omitted out-of-scope fields | Restore config snapshot, fix merge logic |
+| `401` | Missing/invalid/expired credentials or wrong scheme | Check secret and auth mechanism |
+| `403` | Missing create/read/update/content upload privilege | Assign proper role; separate config admin and publisher |
+| Component upload returns `400` | Wrong multipart fields for format or missing asset metadata | Check format's Components API schema |
+| Upload times out, outcome unknown | Server may have already received component | Search/list component and compare checksum before retrying |
+| `GET` components returns only 50 items | `continuationToken` pagination unhandled | Loop until token is null |
+| API query returns `404` after upgrade | URL violates RFC 3986/quote encoding | Use `--data-urlencode`, omit quotes or encode properly |
+| Proxy online, but smoke test fails | Routing/remote auth/egress or consumer permissions | Check repo status, outbound logs, consumer identity |
+| Wrong repository deleted | Missing allowlist/approval | Halt deletion, recover; add dry-run/approval gates |
 
-### 13.1. Debug theo thứ tự
+### 13.1. Step-by-Step Debugging Order
 
-1. Kiểm tra exact method, URL và query.
-2. Kiểm tra HTTP status và response body.
-3. Kiểm tra Nexus version và Swagger.
-4. Kiểm tra authentication và privilege.
-5. Kiểm tra request JSON/multipart.
-6. GET actual state để biết mutation đã commit chưa.
-7. Kiểm tra Nexus logs và audit.
-8. Retry chỉ sau khi xác định operation an toàn.
+1. Verify exact method, URL, and query.
+2. Check HTTP status and response body.
+3. Check Nexus version and Swagger.
+4. Check authentication and privileges.
+5. Inspect JSON/multipart request payload.
+6. `GET` actual state to verify whether mutation committed.
+7. Check Nexus logs and audit records.
+8. Retry only after confirming the operation is safe.
 
-## 14. Bài tập thực hành
+## 14. Practice Exercises
 
-### Bài 1 — Tạo Maven hosted idempotent
+### Exercise 1 — Idempotent Maven Hosted Creation
 
-Dùng Nexus staging:
+Using Nexus staging:
 
-1. GET maven/hosted/maven-internal.
-2. Nếu 404 theo route hợp lệ, POST payload đã review.
-3. Nếu đã tồn tại, so name, online, Blob Store, write policy và Maven format settings.
-4. Nếu khớp, trả NO-OP.
-5. Nếu lệch managed fields, merge và PUT.
-6. GET lại xác minh.
+1. `GET maven/hosted/maven-internal`.
+2. If `404` on a valid route, `POST` the reviewed payload.
+3. If it already exists, compare `name`, `online`, Blob Store, write policy, and Maven format settings.
+4. If matching, return NO-OP.
+5. If managed fields drifted, merge and `PUT`.
+6. Re-`GET` to verify.
 
-Chạy pipeline lần thứ hai. Kết quả mong đợi là NO-OP, không gửi POST và không đổi field ngoài scope.
+Run the pipeline a second time. Expected outcome is NO-OP, with no `POST` sent and no out-of-scope fields modified.
 
-### Bài 2 — Race condition create
+### Exercise 2 — Concurrent Creation Race Condition
 
-Mô phỏng hai job đồng thời tạo cùng maven-internal. Job nhận conflict phải GET lại; nếu actual state khớp thì coi thành công, nếu khác thì dừng và báo drift.
+Simulate two concurrent jobs creating `maven-internal`. The job receiving a conflict must re-`GET`; if actual state matches, treat as success; if different, halt and report drift.
 
-### Bài 3 — Group member order
+### Exercise 3 — Group Member Ordering
 
-Tạo Maven group gồm hosted nội bộ và proxy. Thêm member mới bằng PUT nhưng giữ thứ tự đã phê duyệt. Kiểm tra consumer resolve dependency qua group và job không tự sort member list.
+Create a Maven group combining internal hosted and proxy repos. Add a new member via `PUT` while preserving approved ordering. Verify consumers resolve dependencies through the group and the job does not sort the member list.
 
-### Bài 4 — Pagination components
+### Exercise 4 — Component Pagination
 
-Liệt kê tất cả components của repository có hơn 50 kết quả. Dùng continuationToken theo từng page, lưu component ID/path/checksum và xác nhận không bỏ sót hoặc lặp trang.
+List all components of a repository containing over 50 results. Follow `continuationToken` page by page, record component ID/path/checksum, and confirm no skipped or duplicated pages.
 
-### Bài 5 — Component upload timeout
+### Exercise 5 — Component Upload Timeout
 
-Upload component Maven test qua Components API rồi giả lập mất kết nối sau request. Trước retry, tìm lại coordinates/version và so asset checksum. Phân loại upload đã thành công, chưa có component hoặc conflict cần review.
+Upload a test Maven component via the Components API and simulate a dropped connection after the request. Before retrying, look up coordinates/version and compare asset checksums. Classify whether the upload succeeded, is absent, or needs conflict review.
 
-### Bài 6 — Plan/Apply và delete guard
+### Exercise 6 — Plan/Apply and Delete Guard
 
-Viết desired state có repository create/update/no-op. Thêm repository được đánh dấu retire nhưng mặc định chỉ plan. Yêu cầu approval riêng trước DELETE; chứng minh file desired state thiếu repository không tự kích hoạt xóa.
+Write a desired state containing create/update/no-op repositories. Add a repository marked for retirement, defaulting to plan-only. Require explicit approval before `DELETE`; demonstrate that removing a repository from the desired-state file does not automatically trigger deletion.
 
-## 15. Checklist nghiệm thu
+## 15. Acceptance Checklist
 
-- [ ] Đã ghi Nexus version/edition và dùng Swagger/OpenAPI của đúng instance.
-- [ ] API URL, context path và reverse proxy rewrite đã xác minh.
-- [ ] Service account riêng, privilege tối thiểu; không dùng nx-all/admin cho pipeline thường.
-- [ ] Secret lấy từ vault/CI secret store, không lưu Git/log/URL.
-- [ ] Desired state, managed fields, owner và environment được review.
-- [ ] GET full config trước POST/PUT; không chỉ dựa generic list.
-- [ ] Generic repository list chỉ hiển thị repository user có browse permission và không paginated.
-- [ ] POST chỉ chạy khi resource absent đã xác nhận; 409 phải GET lại.
-- [ ] PUT merge đủ schema/current fields; không làm mất field ngoài scope.
-- [ ] Read-back xác minh postconditions sau mọi mutation.
-- [ ] Proxy/group/hosted dùng đúng endpoint và request schema riêng.
-- [ ] Component upload dùng Components API/client phù hợp format, khác Repository API.
-- [ ] Upload timeout được kiểm actual component/checksum trước retry.
-- [ ] Pagination dùng continuationToken tới khi null; giữ nguyên filters.
-- [ ] URL query/path được encode RFC 3986; lưu ý Nexus 3.81.0/Jetty 12.
-- [ ] Health endpoint dùng đúng mục đích và có consumer smoke test.
-- [ ] DELETE có dry-run, owner, approval và recovery plan.
-- [ ] CI lưu desired-state commit, normalized diff, API status, read-back và audit evidence.
-- [ ] Có negative test cho 401/403/400/409/timeout/drift và pagination.
+- [ ] Recorded Nexus version/edition and used the exact instance's Swagger/OpenAPI.
+- [ ] API URL, context path, and reverse proxy rewrites verified.
+- [ ] Dedicated service account with least privilege; no `nx-all`/admin for routine pipelines.
+- [ ] Secrets pulled from vault/CI secret store, never saved in Git/logs/URLs.
+- [ ] Desired state, managed fields, owner, and environment reviewed.
+- [ ] `GET` full config before `POST`/`PUT`; never rely solely on generic list.
+- [ ] Generic repository list shows only browsable repositories and is unpaginated.
+- [ ] `POST` runs only after confirming resource absence; `409` triggers re-`GET`.
+- [ ] `PUT` merges full schema/current fields without dropping out-of-scope fields.
+- [ ] Read-back verifies postconditions after every mutation.
+- [ ] Proxy/group/hosted use dedicated endpoints and schemas.
+- [ ] Component uploads use format-appropriate Components API/clients, separate from Repository API.
+- [ ] Upload timeouts verify actual component/checksum before retrying.
+- [ ] Pagination follows `continuationToken` until `null` with constant filters.
+- [ ] URL queries/paths follow RFC 3986 encoding; accounting for Nexus 3.81.0/Jetty 12.
+- [ ] Health endpoints used appropriately with consumer smoke tests.
+- [ ] `DELETE` guarded by dry-run, owner, approval, and recovery plan.
+- [ ] CI stores desired-state commit, normalized diff, API status, read-back, and audit evidence.
+- [ ] Negative tests cover `401`/`403`/`400`/`409`/timeouts/drift and pagination.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-1. [Sonatype — Automation](https://help.sonatype.com/en/automation.html): REST API/OpenAPI, Swagger UI và URL parsing sau Nexus 3.81.0.
-2. [Sonatype — Nexus Repository API Reference](https://help.sonatype.com/en/api-reference.html): API endpoint, schema và chức năng hiện có.
-3. [Sonatype — Repositories API](https://help.sonatype.com/en/repositories-api.html): generic list, full format/type config, create/get/update repository.
-4. [Sonatype — Components API](https://help.sonatype.com/en/components-api.html): list/get/upload/delete components và multipart fields theo format.
-5. [Sonatype — Pagination](https://help.sonatype.com/en/pagination.html): continuationToken và page size assets/components từ Nexus 3.74.0.
+1. [Sonatype — Automation](https://help.sonatype.com/en/automation.html): REST API/OpenAPI, Swagger UI, and URL parsing after Nexus 3.81.0.
+2. [Sonatype — Nexus Repository API Reference](https://help.sonatype.com/en/api-reference.html): currently available API endpoints, schemas, and functions.
+3. [Sonatype — Repositories API](https://help.sonatype.com/en/repositories-api.html): generic list, full format/type config, creating/getting/updating repositories.
+4. [Sonatype — Components API](https://help.sonatype.com/en/components-api.html): listing/getting/uploading/deleting components and format-specific multipart fields.
+5. [Sonatype — Pagination](https://help.sonatype.com/en/pagination.html): `continuationToken` and assets/components page size starting in Nexus 3.74.0.

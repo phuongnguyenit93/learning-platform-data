@@ -1,25 +1,25 @@
-# Kiểm tra đăng nhập, gia hạn, hết hạn và thu hồi token
+# Testing Token Login, Renewal, Expiration, and Revocation
 
-## 1. Vì sao phải kiểm thử toàn bộ vòng đời Vault token?
+## 1. Why Test the Full Vault Token Lifecycle?
 
-Một ứng dụng Spring Boot tích hợp **HashiCorp Vault** có thể đăng nhập bằng Kubernetes ServiceAccount, AppRole hoặc JWT, nhận **Vault authentication token**, rồi gọi `VaultTemplate`/`VaultOperations` để đọc KV secret, mã hóa Transit, lấy dynamic database credential hoặc thao tác PKI. Lúc khởi động, mọi thứ có thể hoạt động tốt; nhưng sau vài phút hoặc vài giờ, token hết hạn, renewal thất bại hoặc token bị thu hồi. Nếu chỉ kiểm thử “đọc secret thành công”, chúng ta chưa biết ứng dụng sẽ phản ứng thế nào khi quyền truy cập thay đổi.
+A Spring Boot application integrated with **HashiCorp Vault** may authenticate via Kubernetes ServiceAccount, AppRole, or JWT, receive a **Vault authentication token**, and then invoke `VaultTemplate`/`VaultOperations` to read KV secrets, encrypt via Transit, fetch dynamic database credentials, or interact with PKI. At startup everything may work fine; yet hours or minutes later, tokens expire, renewals fail, or tokens are revoked. If we only test "reading a secret succeeds", we do not know how the application reacts when access changes.
 
-Bài học thuộc chương **Kiểm thử** của module **SPRING_VAULT**, tập trung vào **kiểm tra đăng nhập, gia hạn, hết hạn và thu hồi token** trong môi trường test tách biệt. Mục tiêu không chỉ là kiểm tra một HTTP status, mà là chứng minh ứng dụng:
+This lesson belongs to the **Testing** chapter of the **SPRING_VAULT** module and focuses on **testing token login, renewal, expiration, and revocation** in an isolated test environment. The goal is not merely checking an HTTP status code, but proving the application:
 
-- Đăng nhập bằng **đúng danh tính workload**, nhận token có policy và TTL phù hợp.
-- Gia hạn token khi **được phép**, đọc lại TTL thực tế, không giả định token luôn renewable.
-- Phát hiện token **hết hạn** và tránh tiếp tục sử dụng token cũ.
-- Xác minh token **đã revoke** không còn dùng được; không nhầm sự tự động đăng nhập lại của Spring Vault với token cũ vẫn hợp lệ.
-- Xử lý lỗi `403` do token không hợp lệ **khác** lỗi policy thiếu quyền.
-- Bảo đảm mọi test cô lập, có cleanup, không để lộ Vault token, SecretID hoặc private key vào log.
+- Logs in with the **exact workload identity**, receiving a token with the expected policies and TTL.
+- Renews the token when **permitted**, reads back the actual TTL, and does not assume tokens are always renewable.
+- Detects **expired** tokens and avoids continuing to use stale tokens.
+- Verifies **revoked** tokens can no longer be used; does not mistake Spring Vault's automatic re-login for the old token still being valid.
+- Handles `403` errors from invalid tokens **distinctly** from missing-policy errors.
+- Keeps all tests isolated with cleanup, never leaking Vault tokens, SecretIDs, or private keys into logs.
 
-**Lưu ý:** đây là kiểm thử **Vault auth token**. TTL của **Database dynamic secret lease**, **PKI certificate**, **response wrapping token** và **KV version** là các khái niệm riêng; không thể lấy kết quả test token để kết luận lease/secret đã hết hạn hoặc bị thu hồi.
+**Note:** this tests **Vault auth tokens**. TTLs of **Database dynamic secret leases**, **PKI certificates**, **response wrapping tokens**, and **KV versions** are separate concepts; you cannot use token test results to conclude that leases/secrets have expired or been revoked.
 
-## 2. Khái niệm cần nắm trước khi kiểm thử
+## 2. Concepts to Grasp Before Testing
 
-### 2.1. Phân biệt auth method, Vault token và quyền truy cập
+### 2.1. Distinguishing auth methods, Vault tokens, and access permissions
 
-Một workload cần chứng thực với Vault qua một **auth method**. Ví dụ AppRole dùng `role_id` và `secret_id`; Kubernetes auth dùng JWT của ServiceAccount. Khi đăng nhập thành công, Vault thường trả về `auth.client_token`, các thông tin như `auth.lease_duration`, `auth.renewable`, policy và metadata.
+A workload authenticates to Vault through an **auth method**. For example, AppRole uses `role_id` and `secret_id`; Kubernetes auth uses a ServiceAccount JWT. On successful login, Vault typically returns `auth.client_token` along with `auth.lease_duration`, `auth.renewable`, policies, and metadata.
 
 ~~~json
 {
@@ -33,46 +33,46 @@ Một workload cần chứng thực với Vault qua một **auth method**. Ví d
 }
 ~~~
 
-Đây là ví dụ rút gọn, **không phải token thật**. `lease_duration` trong phần `auth` của phản hồi login liên quan tới vòng đời token được cấp. Trái lại, `lease_id` của dynamic database credential là lease của **một bí mật động**, có thể có thời hạn khác.
+This is an abbreviated example, **not a real token**. `lease_duration` inside `auth` of a login response pertains to the issued token's lifecycle. In contrast, a dynamic database credential's `lease_id` tracks the lease of **a dynamic secret**, which can have a different duration.
 
-Token là bearer credential: ai có giá trị token hợp lệ có thể sử dụng quyền gắn với token đó. Vì vậy test phải giữ token kín, tuyệt đối không ghi `client_token`, `secret_id` hoặc header `X-Vault-Token` vào log, assertion message, report hay trace.
+A token is a bearer credential: anyone holding a valid token value can exercise the permissions attached to it. Therefore, tests must keep tokens confidential—never log `client_token`, `secret_id`, or the `X-Vault-Token` header in logs, assertion messages, reports, or traces.
 
-### 2.2. Trạng thái token và chuyển đổi quan sát được
+### 2.2. Token states and observable transitions
 
 ~~~mermaid
 stateDiagram-v2
     [*] --> Unauthenticated
-    Unauthenticated --> Active: Workload login thành công
-    Unauthenticated --> Rejected: Login sai danh tính hoặc auth role
-    Active --> Renewed: Renew được chấp nhận
-    Renewed --> Active: Tiếp tục gọi Vault
-    Active --> Expired: TTL kết thúc
-    Renewed --> Expired: Hết hiệu lực khi không thể renew
-    Active --> Revoked: Revoke token
-    Renewed --> Revoked: Revoke token
-    Expired --> Unauthenticated: Xác thực lại theo cơ chế được phép
-    Revoked --> Unauthenticated: Xác thực lại theo cơ chế được phép
-    Rejected --> Unauthenticated: Sửa danh tính/cấu hình
+    Unauthenticated --> Active: Workload login succeeds
+    Unauthenticated --> Rejected: Invalid identity or auth role
+    Active --> Renewed: Renewal accepted
+    Renewed --> Active: Continue calling Vault
+    Active --> Expired: TTL elapses
+    Renewed --> Expired: Expires when unrenewable
+    Active --> Revoked: Token revoked
+    Renewed --> Revoked: Token revoked
+    Expired --> Unauthenticated: Re-authenticate if permitted
+    Revoked --> Unauthenticated: Re-authenticate if permitted
+    Rejected --> Unauthenticated: Fix identity/configuration
 ~~~
 
-`Active`, `Expired` và `Revoked` là **nhãn giải thích trong bài**, không phải status enum bắt buộc trong API Vault. Sau khi token hết hạn hoặc bị revoke, các API gọi bằng **chính token đó** sẽ không còn được phép; ứng dụng có thể **đăng nhập lại để nhận token mới** nếu thông tin xác thực workload vẫn hợp lệ.
+`Active`, `Expired`, and `Revoked` are **explanatory labels in this lesson**, not required status enums in the Vault API. Once a token expires or is revoked, API calls made with **that exact token** are no longer permitted; the application may **log in again to obtain a new token** if workload credentials remain valid.
 
-### 2.3. Service token, batch token và quyền renew
+### 2.3. Service tokens, batch tokens, and renewability
 
-Để kiểm thử renewal, hãy chọn **service token** có `renewable=true` và cấu hình TTL rõ ràng. **Batch token** có đặc điểm vòng đời khác, chẳng hạn không được gia hạn như service token; không sử dụng batch token để kết luận lỗi của chương trình renew. Token có thể không renewable hoặc bị chặn bởi TTL tối đa, explicit max TTL, policy, auth method hay trạng thái parent.
+To test renewal, choose a **service token** with `renewable=true` and an explicit TTL configuration. **Batch tokens** have different lifecycle properties—for example, they are not renewed like service tokens; do not use a batch token and conclude renewal code is broken. A token may be non-renewable or bounded by max TTL, explicit max TTL, policies, auth method, or parent state.
 
-**Không được giả định token gia hạn được vô hạn:** một lời gọi renew có thể thành công và trả TTL ngắn hơn `increment` mong muốn. Với một số loại token periodic/renewable, quy tắc và giới hạn thời hạn khác nhau; test phải đọc metadata thực tế từ Vault và dùng đúng loại token đang đánh giá.
+**Never assume a token can be renewed indefinitely:** a renew call can succeed and return a TTL shorter than the requested `increment`. Certain periodic/renewable tokens follow distinct rules and duration caps; tests must inspect actual metadata returned by Vault and use the exact token type under evaluation.
 
-## 3. Môi trường kiểm thử an toàn, có thể tái lập
+## 3. A Safe, Reproducible Test Environment
 
-### 3.1. Kiến trúc fixture
+### 3.1. Fixture architecture
 
-Để tránh phá hỏng các token thật, nên dùng **Vault test riêng** (ví dụ Vault container do test harness quản lý) với KV v2, một AppRole dành riêng cho test và các policy tối thiểu. Có thể chạy Vault ở dev mode **chỉ trong môi trường cô lập**, với địa chỉ chỉ phục vụ test; dev root token không bao giờ dùng ngoài test.
+To avoid corrupting real tokens, use a **dedicated test Vault** (such as a test-harness-managed Vault container) with KV v2, a test-only AppRole, and least-privilege policies. Vault can run in dev mode **strictly in an isolated environment** on a test-only address; dev root tokens are never used outside tests.
 
 ~~~text
 JUnit 5 / Spring Boot Test
           |
-          | HTTPS nếu môi trường hỗ trợ và phù hợp
+          | HTTPS when supported and appropriate in the environment
           v
     Vault test instance
       |-- auth/approle: orders-test
@@ -84,65 +84,65 @@ JUnit 5 / Spring Boot Test
 Test verify: login -> lookup -> read -> renew -> expire/revoke
 ~~~
 
-Tách vai trò test:
+Separate test roles:
 
-- **Fixture administrator:** chỉ dùng trong setup/teardown để tạo mount, policy, AppRole, token test và thu hồi những gì test tạo.
-- **Workload under test:** đăng nhập qua AppRole/Kubernetes/JWT như service thật, chỉ được đọc đúng một secret.
-- **HTTP probe:** gọi Vault bằng **token cụ thể** để kiểm tra token đó còn hợp lệ hay không; không tự login thay token.
-- **Spring Vault client:** kiểm thử hành vi session manager của ứng dụng, có thể tự renew hoặc xác thực lại tùy cấu hình.
+- **Fixture administrator:** used only during setup/teardown to create mounts, policies, AppRoles, test tokens, and clean up what tests created.
+- **Workload under test:** logs in via AppRole/Kubernetes/JWT like a real service, authorized only to read one exact secret.
+- **HTTP probe:** calls Vault using a **specific token** to check whether that token is still valid; never logs in automatically on the token's behalf.
+- **Spring Vault client:** tests the application's session manager behavior, which may auto-renew or re-authenticate depending on configuration.
 
-Không dùng root token để thực hiện toàn bộ test rồi kết luận một workload có đủ quyền. Root token có đặc điểm quyền và TTL không đại diện cho token ứng dụng.
+Never use the root token for the entire test and conclude a workload has proper permissions. Root tokens have permissions and TTL properties that do not represent application tokens.
 
-### 3.2. Ví dụ provisioning trong Vault test
+### 3.2. Provisioning example in test Vault
 
-Giả sử Vault test đã khởi động và người chạy fixture có quyền quản trị:
+Assume the test Vault is running and the fixture runner holds administrative permissions:
 
 ~~~bash
-# Trong môi trường test cô lập. Chỉ enable nếu mount chưa tồn tại.
+# In an isolated test environment. Enable only if mount does not yet exist.
 vault secrets enable -path=secret -version=2 kv
 
-# Secret vô hại dành cho bài test.
+# Harmless secret dedicated to this test.
 vault kv put -mount=secret orders/config \
   testFlag=enabled
 
-# Tạo policy HCL cho workload đọc đúng một path.
+# Create HCL policy allowing the workload to read one exact path.
 vault policy write orders-test-read - <<'HCL'
 path "secret/data/orders/config" {
   capabilities = ["read"]
 }
 HCL
 
-# AppRole auth method dành cho fixture.
+# AppRole auth method for fixtures.
 vault auth enable approle
 
-# Token của AppRole được cấp TTL ngắn để kiểm thử.
+# AppRole tokens issued with short TTLs for testing.
 vault write auth/approle/role/orders-test \
   token_policies=orders-test-read \
   token_type=service \
   token_ttl=30s \
   token_max_ttl=2m
 
-# Đọc role_id và phát hành secret_id cho test;
-# tuyệt đối không đẩy output này lên CI log công khai.
+# Read role_id and generate secret_id for the test;
+# never push this output to public CI logs.
 vault read auth/approle/role/orders-test/role-id
 vault write -f auth/approle/role/orders-test/secret-id
 ~~~
 
-Lệnh giả định mount/auth path chưa được dùng; fixture thực cần idempotency hoặc mỗi test run có namespace/mount riêng. Nếu sử dụng policy `default` của Vault, service token thường có quyền self-lookup/renew/revoke phù hợp; nếu tắt default policy phải **cấp quyền cụ thể** cho các endpoint self cần test. AppRole SecretID cần quản lý đúng `secret_id_ttl` và `secret_id_num_uses` nếu thiết lập giới hạn sử dụng.
+Commands assume mounts/auth paths are unused; real fixtures need idempotency or a per-run namespace/mount. When Vault's `default` policy is attached, service tokens usually get appropriate self-lookup/renew/revoke permissions; if disabling the default policy, **explicitly grant permissions** for the self endpoints under test. AppRole SecretIDs must also respect `secret_id_ttl` and `secret_id_num_uses` if usage limits are configured.
 
-Để test token **hết hạn**, có thể cấp riêng một **service token ngắn và không renewable** trong fixture, với TTL/explicit max TTL nhỏ được Vault chấp nhận. Không dựa vào root token không hết hạn hoặc service token được Spring Vault tự renew để kiểm thử expiry.
+To test token **expiration**, fixtures can issue a dedicated **short-lived, non-renewable service token** with a short TTL/explicit max TTL accepted by Vault. Do not rely on a non-expiring root token or a service token that Spring Vault auto-renews when testing expiry.
 
-### 3.3. Nguyên tắc cô lập và cleanup
+### 3.3. Isolation and cleanup principles
 
-Mỗi test cần có một mã chạy riêng (test run ID), và token test nên được thu hồi khi kết thúc, kể cả assertion thất bại. Với các token được tạo từ parent, việc revoke parent có thể ảnh hưởng token con; vì vậy **không dùng chung parent bị thu hồi giữa các test song song**. Nếu thử revoke parent-child chain, phải tạo cây token riêng cho đúng test.
+Each test needs a distinct run ID, and test tokens should be revoked upon completion even if assertions fail. With child tokens created under a parent, revoking the parent can affect child tokens; therefore **never share a revocable parent token across parallel tests**. If testing parent-child revocation cascades, build an isolated token tree dedicated to that test.
 
-Một fixture nên thực hiện cleanup trong `finally`, JUnit `@AfterEach` hoặc khi container dừng; bảo đảm lỗi cleanup không che mất nguyên nhân test chính. Không để token tồn tại lâu hơn TTL cần thiết và không bỏ quên AppRole SecretID đã cấp.
+Fixtures should perform cleanup in `finally`, JUnit `@AfterEach`, or container shutdown; ensure cleanup errors do not mask the primary test failure. Never leave tokens alive longer than needed and do not orphan issued AppRole SecretIDs.
 
-## 4. Kịch bản A: đăng nhập và kiểm tra quyền của token mới
+## 4. Scenario A: Login and Verifying Permissions of a New Token
 
-### 4.1. Đăng nhập bằng AppRole
+### 4.1. Logging in with AppRole
 
-Ví dụ HTTP:
+HTTP example:
 
 ~~~http
 POST /v1/auth/approle/login
@@ -154,16 +154,16 @@ Content-Type: application/json
 }
 ~~~
 
-Khi thành công, phải kiểm tra phản hồi **không chỉ có HTTP 200** mà còn có `auth.client_token` khác rỗng, TTL dương và chính sách phù hợp với role. Không tin một client token lấy từ environment cũ hoặc cache cũ là kết quả của lần login test này.
+On success, verify the response **not only returns HTTP 200**, but also contains a non-empty `auth.client_token`, positive TTL, and policies matching the role. Never mistake a client token read from an old environment variable or stale cache for the result of this test login.
 
-### 4.2. Lookup token của chính mình
+### 4.2. Looking up your own token
 
 ~~~http
 GET /v1/auth/token/lookup-self
 X-Vault-Token: <NEW_WORKLOAD_TOKEN>
 ~~~
 
-Dữ liệu rút gọn có thể có:
+Abbreviated data may look like:
 
 ~~~json
 {
@@ -177,31 +177,31 @@ Dữ liệu rút gọn có thể có:
 }
 ~~~
 
-**Không log response lookup-self nguyên vẹn**, vì `id` có thể chứa giá trị token. Để kiểm tra, chương trình chỉ nên trích các trường an toàn cần thiết, ví dụ `ttl` và tập policy, rồi đưa assertion không in toàn bộ đối tượng.
+**Never log the raw lookup-self response**, as `id` can contain the token value. For checks, extract only safe required fields such as `ttl` and policy set, and write assertions that do not print the entire object.
 
-Sau đó dùng token vừa cấp để đọc `secret/data/orders/config`. Kiểm tra **đọc được path được phép** và **bị từ chối ở path khác** (nếu tồn tại), để chứng minh policy áp dụng đúng. Một token có thể còn thời hạn nhưng thiếu quyền đọc path nào đó; đây là **authorization failure**, không phải token đã hết hạn.
+Then use the newly issued token to read `secret/data/orders/config`. Verify **allowed paths can be read** and **other paths are denied** (if present) to prove the policy applies accurately. A token can still be unexpired yet lack permission to read a path; that is an **authorization failure**, not an expired token.
 
-### 4.3. Trường hợp đăng nhập âm tính
+### 4.3. Negative login cases
 
-Các test bổ sung:
+Additional tests:
 
-| Đầu vào | Kỳ vọng |
+| Input | Expectation |
 | --- | --- |
-| `role_id` sai | Không có client token hợp lệ được cấp |
-| `secret_id` sai/hết TTL/hết số lần dùng | Login thất bại |
-| Đúng thông tin nhưng auth mount sai | Không đăng nhập được qua mount đó |
-| Token được cấp nhưng policy không có `read` trên KV path | Login thành công; đọc KV bị từ chối |
-| Vault không sẵn sàng | Lỗi hạ tầng; không đánh đồng với sai credential |
+| Wrong `role_id` | No valid client token issued |
+| Wrong/expired/exhausted `secret_id` | Login fails |
+| Valid credentials against wrong auth mount | Cannot log in through that mount |
+| Token issued but policy lacks `read` on KV path | Login succeeds; KV read is denied |
+| Vault unavailable | Infrastructure error; do not conflate with bad credentials |
 
-Mã HTTP cụ thể có thể thay đổi theo auth method, Vault version, proxy và lỗi đầu vào; test nên xác minh **hợp đồng**: không nhận token khi login thất bại, và không truy cập được tài nguyên khi thiếu quyền.
+Exact HTTP status codes can vary by auth method, Vault version, proxies, and input errors; tests should assert the **contract**: no token received on login failure, and no resource access when lacking permissions.
 
-## 5. Kịch bản B: gia hạn token trước khi hết hạn
+## 5. Scenario B: Renewing a Token Before Expiration
 
-### 5.1. Gia hạn là gì?
+### 5.1. What is renewal?
 
-**Renewal** làm Vault đánh giá điều kiện gia hạn và có thể kéo dài TTL của **cùng token**. Nó không phải một lần login mới và thường không thay đổi quyền của token. Khả năng renew phụ thuộc token, auth method, TTL tối đa và policy.
+**Renewal** prompts Vault to evaluate renewal eligibility and potentially extend the TTL of **the same token**. It is not a fresh login and usually does not alter the token's policies. Renewability depends on the token, auth method, max TTL, and policies.
 
-Cách gọi self-renew:
+Calling self-renew:
 
 ~~~http
 POST /v1/auth/token/renew-self
@@ -213,7 +213,7 @@ Content-Type: application/json
 }
 ~~~
 
-Ví dụ phản hồi rút gọn:
+Abbreviated example response:
 
 ~~~json
 {
@@ -225,44 +225,44 @@ Ví dụ phản hồi rút gọn:
 }
 ~~~
 
-Đây là giá trị minh họa. Vault có thể trả TTL thực tế **ngắn hơn 60 giây**, hoặc từ chối renewal. Với service token được phép renew, `auth.client_token` thường vẫn là cùng token, không phải token mới.
+These are illustrative values. Vault may return an actual TTL **shorter than 60 seconds**, or reject renewal. For a renewable service token, `auth.client_token` normally stays the same token, not a brand-new one.
 
-### 5.2. Những assertion đáng tin
+### 5.2. Reliable assertions
 
-Một bài test renewal nên:
+A renewal test should:
 
-1. Cấp token service `renewable=true` với TTL ngắn nhưng có khoảng thời gian đủ để gửi request.
-2. Gọi `lookup-self` ngay trước renew để ghi nhận `ttl`, `renewable` và danh tính token.
-3. Gọi `renew-self` với increment hợp lệ.
-4. Kiểm tra phản hồi hợp lệ, danh tính token giữ nguyên và TTL thực tế dương, trong giới hạn cấu hình.
-5. Gọi lookup-self và đọc KV bằng **chính token đó** để xác nhận vẫn có quyền sau renew.
-6. Nếu cần chứng minh renew kéo dài lifetime, chọn điểm kiểm tra sau **thời hạn lẽ ra token cũ đã hết**, nhưng trước TTL mới thực tế; phải đo TTL từ response, không tự lấy increment làm cam kết.
+1. Issue a `renewable=true` service token with a short TTL yet enough headroom to send requests.
+2. Call `lookup-self` right before renewing to record `ttl`, `renewable`, and token identity.
+3. Call `renew-self` with a valid increment.
+4. Check the response is valid, token identity remains unchanged, and actual TTL is positive within configured bounds.
+5. Call `lookup-self` and read KV using **that exact token** to confirm permissions remain intact post-renewal.
+6. When proving renewal extended lifetime, check at a time **after the original token would have expired**, yet before the new actual TTL; read TTL from the response rather than assuming `increment` is guaranteed.
 
-**Không chỉ assert `ttlAfter > ttlBefore` trong mọi test:** thời gian mạng, granularity của TTL, max TTL và cơ chế periodic token có thể làm giá trị không tăng như dự kiến dù API thực hiện đúng hợp đồng. Tốt hơn là kiểm chứng renewal được chấp nhận, TTL hợp lệ và token tiếp tục dùng được theo cửa sổ thời gian có chủ đích.
+**Do not assert `ttlAfter > ttlBefore` unconditionally in every test:** network latency, TTL granularity, max TTL, and periodic token mechanics can keep the number from increasing as expected even when the API honors its contract. Prefer verifying that renewal was accepted, the TTL is valid, and the token remains usable across an intentional time window.
 
-### 5.3. Renewal thất bại là một phần bắt buộc
+### 5.3. Failed renewal is mandatory to test
 
-Cần có test cho token:
+Include tests for tokens that are:
 
 - `renewable=false`.
-- Đã hết hạn hoặc đã bị revoke.
-- Đạt giới hạn thời hạn tối đa nên không thể kéo dài theo mong muốn.
-- Không có quyền endpoint renew-self (ví dụ token test bỏ default policy và không cấp quyền thay thế).
-- Có sự cố mạng hoặc Vault tạm thời không sẵn sàng.
+- Already expired or revoked.
+- At max TTL limit and unable to extend as requested.
+- Lacking `renew-self` endpoint permission (e.g., test token omitted default policy without an explicit replacement grant).
+- Experiencing network failures or temporary Vault unavailability.
 
-Với các lỗi này, **không bao giờ** kết luận “renew thành công” chỉ vì request đã gửi; trạng thái mới phải dựa trên response Vault và lookup theo token cụ thể.
+For these failures, **never** conclude "renewal succeeded" just because the request was sent; new state must rely on Vault's response and a lookup of the specific token.
 
-## 6. Kịch bản C: token hết hạn tự nhiên
+## 6. Scenario C: Natural Token Expiration
 
-### 6.1. Thiết kế test expiry ổn định
+### 6.1. Designing stable expiry tests
 
-Nếu dùng auth client tự động renew token, token có thể **không bao giờ hết hạn trong thời gian test**. Vì vậy kịch bản expiry riêng phải sử dụng token test **không renewable** hoặc vô hiệu hóa renewal cho phép quan sát chính token.
+If using an auth client that automatically renews tokens, the token might **never expire during the test**. Dedicated expiry scenarios must therefore use a **non-renewable** test token or disable renewal so the exact token can be observed.
 
-Ví dụ fixture quản trị tạo token test:
+Administrative fixture example creating a test token:
 
 ~~~bash
-# Chỉ dùng trong Vault test riêng biệt.
-# Token được xuất ra stdout: xử lý qua kênh kín, không đẩy vào CI log.
+# Only for use in an isolated test Vault.
+# Token is printed to stdout: handle via secure channel, never push to CI logs.
 vault token create \
   -policy=orders-test-read \
   -ttl=10s \
@@ -270,34 +270,34 @@ vault token create \
   -renewable=false
 ~~~
 
-TTL cuối cùng còn phụ thuộc cấu hình Vault. Bài test phải đọc TTL được Vault trả về để biết thời gian hợp lệ thực tế; nếu môi trường không cho TTL ngắn như yêu cầu, cần điều chỉnh fixture hoặc bỏ qua test theo lý do rõ ràng, không giả định thời hạn chắc chắn bằng 10 giây.
+The resulting TTL also depends on Vault configuration. Tests must read the TTL returned by Vault to know the real validity window; if the environment disallows a short TTL as requested, adjust fixtures or skip with a clear reason instead of assuming lifetime is guaranteed to be 10 seconds.
 
-### 6.2. Quan sát expiry từ cùng token
+### 6.2. Observing expiry on the exact same token
 
 ~~~mermaid
 sequenceDiagram
     autonumber
     participant Test as JUnit test
     participant Vault as Vault
-    Test->>Vault: Tạo token không renewable, TTL ngắn
-    Vault-->>Test: T + TTL thực tế
-    Test->>Vault: GET lookup-self với T
-    Vault-->>Test: Đang hợp lệ
-    Test->>Vault: GET KV với T
-    Vault-->>Test: Secret test
-    Note over Test,Vault: Chờ có giới hạn, Vault quyết định expiry
-    Test->>Vault: GET lookup-self với T
-    Vault-->>Test: Token không còn hợp lệ
-    Test->>Vault: GET KV với T
-    Vault-->>Test: Truy cập bị từ chối
+    Test->>Vault: Create non-renewable token, short TTL
+    Vault-->>Test: T + actual TTL
+    Test->>Vault: GET lookup-self with T
+    Vault-->>Test: Currently valid
+    Test->>Vault: GET KV with T
+    Vault-->>Test: Test secret
+    Note over Test,Vault: Bounded wait; Vault enforces expiry
+    Test->>Vault: GET lookup-self with T
+    Vault-->>Test: Token no longer valid
+    Test->>Vault: GET KV with T
+    Vault-->>Test: Access denied
 ~~~
 
-Đừng dùng một `Thread.sleep(10000)` rồi khẳng định hết hạn: thời gian nhận token, độ lệch và scheduling khiến test dễ flaky. Dùng **polling có timeout hữu hạn** (ví dụ Awaitility) và kiểm tra trạng thái trên Vault thật. Trước khi polling phải xác nhận token ban đầu thực sự hợp lệ và `renewable=false` để tránh false positive.
+Do not use a single `Thread.sleep(10000)` and assert expiration: token acquisition delay, clock skew, and scheduling make such tests flaky. Use **polling with a finite timeout** (e.g., Awaitility) and check state against a real Vault. Before polling, confirm the token is initially valid and `renewable=false` to avoid false positives.
 
-Ví dụ phác thảo:
+Sketch example:
 
 ~~~java
-// Fixture tạo token không renewable và bảo đảm TTL thực tế ngắn.
+// Fixture creates a non-renewable token and ensures a short actual TTL.
 String token = testFixture.createShortNonRenewableServiceToken();
 
 assertThat(tokenProbe.canReadKv(token)).isTrue();
@@ -310,19 +310,19 @@ await()
 assertThat(tokenProbe.canReadKv(token)).isFalse();
 ~~~
 
-`testFixture` và `tokenProbe` là fixture do dự án xây dựng; `await()` thuộc thư viện Awaitility, không phải API Spring Vault. Cần triển khai `canReadKv()` để phân biệt đúng lỗi HTTP do token hết hiệu lực với lỗi đường truyền/proxy; **mất kết nối không chứng minh token đã hết hạn**.
+`testFixture` and `tokenProbe` are project-defined test helpers; `await()` comes from Awaitility, not Spring Vault. Implement `canReadKv()` to distinguish HTTP failures caused by invalid tokens from transport/proxy failures; **a dropped connection does not prove a token expired**.
 
-### 6.3. Hết hạn không làm ứng dụng tự có token mới
+### 6.3. Expiration does not automatically mint a new token
 
-Token hết hạn làm request dùng token cũ bị từ chối. Nếu Spring Vault được cấu hình `LifecycleAwareSessionManager` và một `ClientAuthentication` còn hợp lệ, ứng dụng có thể **đăng nhập lại**. Token mới là một credential khác và phải được kiểm tra riêng.
+Token expiration causes requests using the old token to be rejected. If Spring Vault is configured with `LifecycleAwareSessionManager` and a still-valid `ClientAuthentication`, the application can **re-authenticate**. The new token is a distinct credential and must be verified separately.
 
-Nếu AppRole SecretID đã hết hạn hoặc hết số lần dùng, **đăng nhập lại có thể thất bại** dù Vault đang khỏe mạnh. Vì vậy test session recovery cần xem cả vòng đời nguồn authentication, không chỉ TTL token.
+If an AppRole SecretID has expired or exhausted its use count, **re-authentication can fail** even while Vault is healthy. Session recovery tests must therefore consider the lifecycle of the authentication source as well, not just the token's TTL.
 
-## 7. Kịch bản D: thu hồi token theo yêu cầu
+## 7. Scenario D: On-Demand Token Revocation
 
 ### 7.1. Revoke-self
 
-Một workload có quyền tương ứng có thể chủ động revoke **chính token đang dùng**:
+An appropriately authorized workload can proactively revoke **the exact token it is using**:
 
 ~~~http
 POST /v1/auth/token/revoke-self
@@ -332,58 +332,58 @@ Content-Type: application/json
 {}
 ~~~
 
-Vault có thể trả response thành công **không có JSON body**; không nên bắt buộc response chứa một trường `revoked=true` không được API cam kết.
+Vault may return a success response **with no JSON body**; do not require a `revoked=true` field not promised by the API.
 
-Sau khi revoke thành công:
+After successful revocation:
 
-1. Gọi `lookup-self` bằng **đúng token vừa revoke** phải không còn cho thấy token hợp lệ.
-2. Gọi KV bằng **cùng token** phải bị từ chối.
-3. Test xác nhận token khác vẫn hợp lệ nếu nó không phải token bị thu hồi hoặc descendant của token đó.
-4. Ghi trạng thái nghiệp vụ `REVOKED` khi có bằng chứng, không chỉ vì lệnh revoke được khởi tạo.
+1. Calling `lookup-self` with **the exact revoked token** must no longer report a valid token.
+2. Calling KV with **the same token** must be rejected.
+3. Verify other tokens remain valid if they are not the revoked token or its descendants.
+4. Record business state `REVOKED` only upon verified evidence, not merely because the revoke call was initiated.
 
-### 7.2. Revoke bởi quản trị viên
+### 7.2. Administrative revocation
 
-Trong tình huống incident hoặc cleanup, admin có quyền có thể gọi endpoint `auth/token/revoke` với token ID. Lệnh CLI minh họa:
+During incidents or cleanup, an authorized admin can call `auth/token/revoke` with a token ID. Illustrative CLI command:
 
 ~~~bash
-# Không dùng token thật trong command line ở môi trường nhạy cảm:
-# shell history và process inspection có thể làm lộ bearer credential.
+# Never pass real tokens on the command line in sensitive environments:
+# shell history and process inspection can expose bearer credentials.
 vault token revoke "<DISPOSABLE_TOKEN_ID>"
 ~~~
 
-Nên dùng fixture/helper bảo vệ token và cấp quyền tối thiểu trong test. Không tự động chạy revoke trên root/admin token đang dùng bởi các test khác.
+Use fixture/helper wrappers that protect tokens and grant minimal permissions in tests. Never accidentally revoke a root/admin token shared by other tests.
 
-### 7.3. Parent-child và phạm vi ảnh hưởng
+### 7.3. Parent-child relationships and blast radius
 
-Vault có mô hình **cây token** đối với một số loại service token. Revoke parent có thể ảnh hưởng token con và các lease liên quan. Khi kiểm thử hành vi này, phải dùng một cây token **riêng** và xác minh từng token liên quan; không revoke một parent dùng chung giữa nhiều test hoặc workload.
+Vault maintains a **token tree** model for certain service tokens. Revoking a parent can affect child tokens and associated leases. When testing this behavior, use an **isolated** token tree and inspect each affected token; never revoke a parent shared across multiple tests or workloads.
 
-**Đừng đồng nhất revoke Vault auth token với revoke mọi loại secret độc lập:** dynamic secret có lease, token con và các đối tượng do Vault quản lý có quan hệ lifecycle theo quy tắc riêng. Một chứng thư X.509 đã cấp không mặc nhiên bị thu hồi theo PKI chỉ vì token đã gọi API cấp chứng thư bị revoke; phải có quy trình revoke certificate riêng.
+**Do not equate revoking a Vault auth token with revoking every independent secret type:** leased dynamic secrets, child tokens, and Vault-managed objects follow their own lifecycle rules. An already-issued X.509 certificate is not automatically revoked in PKI merely because the token that called the issue API was revoked; certificate revocation requires its own process.
 
-## 8. Điểm dễ sai: SessionManager có thể che mất token đã hết hiệu lực
+## 8. Common Trap: SessionManager Can Mask an Invalidated Token
 
-Đây là điểm quan trọng nhất của các bài test vòng đời token trong Spring Vault.
+This is the single most important nuance in Spring Vault token lifecycle tests.
 
-### 8.1. Hai câu hỏi khác nhau
+### 8.1. Two distinct questions
 
-**Câu hỏi A:** “Token T tôi vừa revoke/hết hạn còn dùng được không?” Cần gọi Vault bằng **đúng T**, không tự thay token giữa các request.
+**Question A:** "Is token T that I just revoked/expired still accepted?" You must call Vault with **exact token T**, without swapping tokens between requests.
 
-**Câu hỏi B:** “Ứng dụng Spring Vault có tiếp tục truy cập Vault được sau khi token hiện tại hết hạn/revoke không?” Có thể **có**, nếu client/session manager thực hiện reauthentication thành công.
+**Question B:** "Can the Spring Vault application continue accessing Vault after its current token expires/is revoked?" Possibly **yes**, if the client/session manager performs re-authentication successfully.
 
-Một test chỉ gọi `vaultOperations.read("secret/data/orders/config")` sau khi đã revoke một token rồi thấy thành công **không chứng minh token đó vẫn còn hợp lệ**. Spring Vault có thể đang dùng token khác được cấp sau khi login lại, hoặc một token được cache ở một session manager khác.
+A test that merely calls `vaultOperations.read("secret/data/orders/config")` after revoking a token and sees success **does not prove that old token is still valid**. Spring Vault may be using a brand-new token obtained via re-login, or a cached token from another session manager.
 
-### 8.2. Tách “raw token probe” và “application client”
+### 8.2. Separating a "raw token probe" from the "application client"
 
-| Thành phần test | Token được chọn thế nào? | Dùng để chứng minh |
+| Test Component | How is the token chosen? | Used to prove |
 | --- | --- | --- |
-| **HTTP probe có header cố định** | Mỗi request truyền đúng T | Lookup, renew, expiry, revoke của **token T** |
-| **Spring Vault client có SessionManager** | Client lấy token từ session lifecycle | Application recovery, login/renew tự động và hiệu ứng cấu hình |
-| **Fixture admin** | Token quản trị test riêng | Setup/teardown, tạo role/token và cleanup |
+| **Fixed-header HTTP probe** | Every request passes exact token T | Lookup, renew, expiry, and revocation of **token T** |
+| **Spring Vault client with SessionManager** | Client obtains tokens via session lifecycle | Application recovery, auto login/renewal, and config effects |
+| **Fixture admin** | Dedicated test admin token | Setup/teardown, creating roles/tokens, and cleanup |
 
-Có thể dùng `RestClient` (Spring Framework 6.1+) làm HTTP probe với token được truyền tường minh, không cấu hình auto-login. Với Spring Framework phiên bản khác, sử dụng `RestTemplate` hoặc HTTP client phù hợp.
+You can use `RestClient` (Spring Framework 6.1+) as an HTTP probe passing explicit tokens without auto-login configured. On other Spring Framework versions, use `RestTemplate` or an equivalent HTTP client.
 
-## 9. Ví dụ Java: kiểm tra một token cụ thể qua HTTP
+## 9. Java Example: Inspecting a Specific Token over HTTP
 
-Mẫu Java 17+ dưới đây dùng `RestClient` để gọi các endpoint token trực tiếp. Nó **bổ trợ cho Spring Vault**, không thay thế `VaultOperations` trong ứng dụng. Mục đích là giữ token đang test cố định, tránh session manager tự đổi token khi xác minh lỗi.
+The Java 17+ sample below uses `RestClient` to call token endpoints directly. It **complements Spring Vault**, rather than replacing `VaultOperations` in applications. Its purpose is keeping the token under test fixed, preventing a session manager from silently replacing the token during failure verification.
 
 ~~~java
 package com.example.vault.testing;
@@ -458,18 +458,18 @@ public final class VaultTokenProbe {
 }
 ~~~
 
-Mã minh họa yêu cầu Jackson và Spring Framework có `RestClient`. Trong môi trường TLS thực tế, phải cấu hình HTTP client của probe với truststore/hostname verification phù hợp; không tắt xác minh TLS để “cho test chạy”. Nếu dùng Vault Enterprise namespace, phải truyền namespace đã xác định theo đúng môi trường vào request. `roleId`, `secretId` và token phải được bảo vệ trong test process.
+This sample requires Jackson and a Spring Framework version with `RestClient`. In real TLS environments, configure the probe's HTTP client with the right truststore and hostname verification; never disable TLS verification "just to make tests pass". If using Vault Enterprise namespaces, send the environment's configured namespace header on requests. Protect `roleId`, `secretId`, and tokens inside the test process.
 
-**Hợp đồng của probe:**
+**Probe contract:**
 
-- Lấy token ở `loginAppRole()` từ `response.path("auth").path("client_token").asText()` và xác nhận không rỗng.
-- `lookupSelf()` trả metadata trong `response.path("data")`.
-- `renewSelf()` trả dữ liệu `auth` khi renewal thành công.
-- `revokeSelf()` có thể thành công mà không có body.
-- Với token không hợp lệ hoặc policy thiếu quyền, `RestClient` thường ném `RestClientResponseException` khi nhận 4xx/5xx.
-- Một HTTP timeout/network error **không phải bằng chứng expiry hoặc revoke**. Test helper phải phân loại riêng lỗi I/O và HTTP từ Vault.
+- Extract the token in `loginAppRole()` from `response.path("auth").path("client_token").asText()` and assert it is non-blank.
+- `lookupSelf()` returns metadata inside `response.path("data")`.
+- `renewSelf()` returns `auth` data when renewal succeeds.
+- `revokeSelf()` can succeed with no response body.
+- For invalid tokens or missing policy permissions, `RestClient` normally throws `RestClientResponseException` on 4xx/5xx responses.
+- An HTTP timeout/network error **is not proof of expiry or revocation**. Test helpers must separate I/O errors from HTTP responses returned by Vault.
 
-### 9.1. Ví dụ test login → renew → revoke
+### 9.1. Sample test: login → renew → revoke
 
 ~~~java
 @Test
@@ -508,173 +508,173 @@ void appRoleTokenCanRenewThenCannotBeUsedAfterRevoke() {
 }
 ~~~
 
-Đây là **test skeleton**, phụ thuộc fixture `probe` và `fixture` cung cấp AppRole, policy cùng secret test. `assertThat` và `assertThatThrownBy` thuộc AssertJ; `@Test` thuộc JUnit 5. Nếu role test hoặc token đang không renewable, phải dùng fixture chuyên cho renewal trước khi chạy. Để cleanup, nên thu hồi token còn sống trong `finally`/fixture teardown; ví dụ cố ý không in token trong assertion.
+This is a **test skeleton**, relying on `probe` and `fixture` providing the AppRole, policy, and test secret. `assertThat` and `assertThatThrownBy` come from AssertJ; `@Test` comes from JUnit 5. If the test role or token is non-renewable, use a renewal-dedicated fixture before running. For cleanup, revoke surviving tokens in `finally`/fixture teardown; note the example intentionally avoids printing the token in assertions.
 
-Để test “sau revoke bị từ chối” chặt chẽ hơn, helper có thể phân loại 403/permission denied từ Vault so với lỗi network và khẳng định endpoint nhận được request; không chỉ bắt một exception bất kỳ.
+To tighten "rejected after revoke", helpers can classify 403/permission denied from Vault vs. network errors and confirm the endpoint actually received the request rather than catching any arbitrary exception.
 
-## 10. Kiểm thử Spring Vault SessionManager trong ứng dụng
+## 10. Testing Spring Vault SessionManager in an Application
 
-### 10.1. Cấu hình đúng workload authentication
+### 10.1. Configuring workload authentication properly
 
-Một ứng dụng có thể dùng `ClientAuthentication` tương ứng auth method và `SessionManager` để nhận/cung cấp token. Với các cấu hình hỗ trợ lifecycle, `LifecycleAwareSessionManager` có thể quản lý renewal hoặc xác thực lại theo chính sách. Hành vi cụ thể phụ thuộc Spring Vault/Spring Cloud Vault version, loại token và auth method.
+An application can use a `ClientAuthentication` matching its auth method and a `SessionManager` to acquire/supply tokens. With lifecycle-aware configurations, `LifecycleAwareSessionManager` can handle renewal or re-authentication according to policy. Exact behavior depends on the Spring Vault/Spring Cloud Vault version, token type, and auth method.
 
-Trong test ứng dụng, nên có các scenario tách biệt:
+In application tests, include distinct scenarios:
 
-1. **Startup login:** chưa có token; gọi Vault lần đầu khiến client đăng nhập bằng đúng workload identity rồi đọc KV thành công.
-2. **Token renewal:** token renewable; client duy trì phiên qua khoảng thời gian đủ để renewal xảy ra, kiểm tra metric/event thật thay vì chỉ suy ra từ read thành công.
-3. **Expiry khi không renew:** client không renewal hoặc token không renewable; khi token cũ hết hạn, kiểm tra khả năng đăng nhập lại nếu nguồn auth còn hợp lệ.
-4. **Revoke token ngoài ứng dụng:** fixture admin revoke token hiện tại; kiểm tra client xử lý như cấu hình (reauth, báo lỗi, circuit breaker), không che giấu sự cố nếu đăng nhập lại thất bại.
-5. **Nguồn auth không còn hợp lệ:** AppRole SecretID hết hạn/hết use, Kubernetes JWT không hợp lệ hoặc auth role bị ràng buộc sai; reauth phải thất bại và ứng dụng không được fallback sang root token.
+1. **Startup login:** no token yet; the first Vault call causes the client to log in with the right workload identity and read KV successfully.
+2. **Token renewal:** renewable token; client maintains its session long enough for renewal to trigger—inspect real metrics/events rather than inferring from a successful read.
+3. **Expiry without renewal:** client disables renewal or token is non-renewable; when the old token expires, verify re-login succeeds if the auth source remains valid.
+4. **External token revocation:** fixture admin revokes the active token; verify the client reacts as configured (reauth, error, circuit breaker) without hiding failures if re-login fails.
+5. **Invalidated auth source:** AppRole SecretID expired/exhausted, invalid Kubernetes JWT, or misbound auth role; reauth must fail and the application must never fall back to a root token.
 
-Khi kiểm tra token cũ, dùng probe cố định. Khi kiểm tra hành vi ứng dụng, quan sát **thời điểm client được cấp token mới**, metric token renewal/reauth và API call sau đó. Không khẳng định chỉ một lời gọi `VaultOperations.read()` thành công chứng minh một cơ chế session cụ thể đã xảy ra.
+When checking the old token, use the fixed probe. When checking application behavior, observe **when the client obtains a new token**, token renewal/reauth metrics, and subsequent API calls. Never claim a single passing `VaultOperations.read()` proves a specific session mechanism occurred.
 
-### 10.2. Cẩn trọng với Spring Cloud Vault bootstrap
+### 10.2. Watch out for Spring Cloud Vault bootstrap
 
-Spring Cloud Vault có thể đọc secret **trong bootstrap/config import** trước khi business bean được tạo. Nếu token hết hạn hoặc Vault không sẵn sàng, lỗi có thể xuất hiện ngay lúc application context khởi tạo, khác với lỗi runtime. Cần test cả bootstrap và runtime theo đúng version/cách cấu hình.
+Spring Cloud Vault may read secrets **during bootstrap/config import** before business beans are instantiated. If a token is expired or Vault is unavailable, failures can occur during application context initialization rather than at runtime. Test both bootstrap and runtime according to your version and configuration style.
 
-Không để test token TTL quá ngắn khiến context khởi tạo chậm một chút là hỏng; với phép kiểm thử expiry hãy cấp token chuyên dụng cho probe. Với phép kiểm thử session recovery hãy dùng TTL đủ dài, đưa ra điều kiện thời gian quan sát và assert các sự kiện đã xác minh.
+Do not set test token TTLs so short that slow context startup breaks tests; for expiry checks, issue a dedicated token for the probe. For session recovery checks, use an adequately long TTL, define an observation time window, and assert verified events.
 
-## 11. Ma trận kiểm thử lỗi và kết quả kỳ vọng
+## 11. Error Testing Matrix and Expected Outcomes
 
-| Trường hợp | Điều phải quan sát | Không được kết luận nhầm |
+| Case | What to Observe | Common Misinterpretation |
 | --- | --- | --- |
-| Login hợp lệ | Có token, TTL/policy phù hợp, KV read thành công | Root token cũng đọc được nên workload chắc có quyền |
-| Login sai SecretID | Không được cấp token mới | Mọi lỗi mạng đều là sai SecretID |
-| Token hợp lệ nhưng thiếu policy | Lookup-self còn hợp lệ; path KV bị từ chối | Token hết hạn |
-| Token renewable | Renew được chấp nhận, TTL theo phản hồi và token vẫn dùng được | Increment mong muốn chính là TTL thực tế |
-| Token nonrenewable | Renew không tạo ra lifetime mới | Vault luôn lỗi cùng mã HTTP |
-| Token đã hết TTL | Probe dùng token cũ bị từ chối sau thời hạn Vault ghi nhận | SessionManager không thể đăng nhập lại |
-| Token bị revoke | Probe với đúng token cũ không còn được phép | Kết nối TLS còn mở chứng minh token còn hợp lệ |
-| Revoke parent token | Các token con/lease có quan hệ bị ảnh hưởng theo semantics Vault | Mọi token độc lập đều bị revoke |
-| Timeout khi renew | Chưa xác định renewal có được xử lý hay không | Renewal chắc chắn thất bại hoặc thành công |
-| Vault 5xx khi login | Lỗi hạ tầng, có retry/backoff hữu hạn | Sửa policy sẽ chữa được lỗi server |
-| Session reauth thành công | Client ứng dụng nhận token hợp lệ mới | Token cũ đã hết hạn/revoke vẫn dùng được |
-| Vault bị gián đoạn khi startup | Bootstrap xử lý lỗi theo chính sách | Mọi lỗi đều do config KV thiếu |
+| Valid login | Token received, matching TTL/policies, KV read succeeds | Root token can also read so workload must have permissions |
+| Wrong SecretID on login | No new token issued | Every network error means wrong SecretID |
+| Valid token lacking policy | Lookup-self still succeeds; KV path denied | Token expired |
+| Renewable token | Renewal accepted, TTL per response, token stays usable | Requested increment equals guaranteed actual TTL |
+| Non-renewable token | Renewal yields no new lifetime | Vault always fails with the exact same HTTP code |
+| Token past TTL | Probe with old token denied past Vault-recorded lifetime | SessionManager cannot re-authenticate |
+| Revoked token | Probe with exact old token no longer permitted | Open TLS connection proves token is still valid |
+| Parent token revoked | Related child tokens/leases affected per Vault semantics | Every independent token is revoked |
+| Timeout during renew | Unclear whether Vault processed renewal | Renewal definitely failed or succeeded |
+| Vault 5xx on login | Infrastructure error, bounded retry/backoff | Fixing policy will cure server errors |
+| Successful session reauth | App client holds a valid new token | Old expired/revoked token still works |
+| Vault disrupted at startup | Bootstrap handles failure per policy | All startup errors mean missing KV config |
 
-Không assert các chuỗi thông báo lỗi chính xác nếu chúng không phải hợp đồng ổn định. Có thể xác minh mã HTTP hoặc nhóm trạng thái, nhưng phải lưu ý proxy và các phiên bản Vault.
+Do not assert exact error message strings unless they are a guaranteed stable contract. You can check HTTP status codes or status classes, accounting for proxies and Vault versions.
 
-## 12. Kiểm thử thời gian và lỗi mạng không bị flaky
+## 12. Keeping Timing and Network Fault Tests Non-Flaky
 
-### 12.1. Tránh phụ thuộc đồng hồ máy test
+### 12.1. Avoid relying on the test runner's wall clock
 
-TTL được Vault quản lý. Kết quả `lookup-self.data.ttl` là số giây còn lại tại thời điểm lookup, không phải một mốc tuyệt đối không đổi. Test nên:
+TTLs are managed by Vault. `lookup-self.data.ttl` returns seconds remaining at lookup time, not an immutable timestamp. Tests should:
 
-- Poll trạng thái token **từ Vault** với timeout hữu hạn.
-- Đo thời gian chờ bằng clock đơn điệu `System.nanoTime()` hoặc công cụ hỗ trợ, không so đồng hồ tường tại máy test với `creation_time` rồi quyết định chính xác từng mili giây.
-- Không dùng `Thread.sleep()` duy nhất làm điều kiện chứng minh expiry.
-- Tránh chạy test renewal và test expiry dùng **cùng token** trong hai luồng; một test có thể renew token trong lúc test kia chờ hết hạn.
-- Giới hạn TTL test, dọn token cuối test, không để suite kéo dài bất thường.
+- Poll token status **from Vault** with a finite timeout.
+- Measure elapsed wait using a monotonic clock (`System.nanoTime()` or test utilities), rather than comparing test machine wall-clock time against `creation_time` to millisecond precision.
+- Never rely on a single `Thread.sleep()` as proof of expiration.
+- Avoid running renewal tests and expiry tests against **the same token** in two threads; one test can renew the token while the other waits for expiry.
+- Keep test TTLs bounded, clean up tokens at test end, and prevent suite runtimes from ballooning.
 
 ### 12.2. Fault injection
 
-Trong integration test cô lập, có thể mô phỏng:
+In isolated integration tests, you can simulate:
 
-- **DNS/network failure** khi login, lookup, renew hoặc revoke.
-- **HTTP 503/429** tại proxy kiểm thử, để xác minh retry có backoff và giới hạn.
-- **Timeout sau khi Vault nhận renewal**; không thể kết luận renewal thất bại chỉ vì Java không nhận response.
-- **Lỗi kết nối sau khi gửi revoke-self**; token có thể đã bị revoke, cần dùng probe/admin để đối soát.
-- **Vault restart**: phân biệt môi trường dev (có thể mất trạng thái do storage không bền) với môi trường test có storage bền vững. Không dùng hành vi mất token do dev restart để kết luận Vault production cũng làm vậy.
-- **Ngắt kết nối đang hoạt động**: kiểm tra request sau khi revoke/expiry, không khẳng định mọi request đã được Vault chấp nhận trước đó sẽ bị hủy ngay.
+- **DNS/network failure** during login, lookup, renew, or revoke.
+- **HTTP 503/429** at a test proxy to verify bounded retries with backoff.
+- **Timeout after Vault accepts renewal**; do not conclude renewal failed solely because Java lost the response.
+- **Connection drop after sending revoke-self**; the token may already be revoked—use probe/admin to reconcile.
+- **Vault restart**: distinguish dev environments (which may lose state due to non-persistent storage) from test environments with durable storage. Never use token loss on a dev restart to assume production Vault behaves identically.
+- **Disconnecting active sessions**: verify requests *after* revocation/expiry, without claiming every request Vault already accepted earlier gets aborted mid-flight.
 
-### 12.3. Retry riêng cho từng thao tác
+### 12.3. Tailored retry rules per operation
 
-Không thiết kế “retry mọi 4xx”:
+Never design a blanket "retry all 4xx":
 
-- Login sai role/SecretID hoặc 403 do policy: sửa thông tin/quyền; retry cùng input thường không giúp ích.
-- Renew bị từ chối do nonrenewable/max TTL: chuyển sang reauth hoặc báo lỗi theo policy ứng dụng, không retry vô hạn.
-- Lookup token đã revoke: không retry để khôi phục token.
-- Lỗi mạng/503: backoff+jitter, retry budget và deadline, nhưng phải **đối soát trường hợp response bị mất**.
-- Revoke sau timeout: cần xác định token còn hợp lệ hay đã thu hồi trước khi coi thao tác thất bại; không phục hồi tự động bằng token cũ.
+- Wrong role/SecretID on login or 403 from policy: fix credentials/permissions; retrying identical input rarely helps.
+- Renewal rejected due to non-renewable/max TTL: switch to reauth or report an error per app policy; never retry infinitely.
+- Lookup of a revoked token: do not retry expecting the token to revive.
+- Network/503 errors: backoff + jitter, retry budget, and deadline, while **reconciling lost-response cases**.
+- Revoke after timeout: verify whether the token is still valid or already revoked before treating the operation as failed; never silently resume using the old token.
 
-## 13. Audit, metrics và an toàn thông tin trong kiểm thử
+## 13. Auditing, Metrics, and Information Security in Tests
 
-Các test vòng đời token dễ làm lộ bearer credential qua assertion, CI output hoặc tool ghi HTTP traffic. Khuyến nghị:
+Token lifecycle tests can easily leak bearer credentials via assertions, CI output, or HTTP traffic recorders. Recommendations:
 
-1. **Tắt log raw HTTP body/header:** nhất là `X-Vault-Token`, `auth.client_token`, `secret_id` và response lookup-self chứa token ID.
-2. **Đừng dùng token làm test name, correlation ID hoặc metric label.** Sử dụng mã ngẫu nhiên test run không liên quan tới secret.
-3. **Bảo vệ artifact CI:** báo cáo test chỉ lưu status, thời gian và mã lỗi đã chuẩn hóa; không lưu toàn bộ fixture configuration.
-4. **Chặn quyền quá rộng:** fixture admin chỉ dùng setup/cleanup; workload test chỉ có policy cần thiết.
-5. **Dọn fixture:** revoke token còn sống, SecretID và các lease/secret test phát sinh; dừng Vault test environment.
-6. **Quan sát qua audit Vault:** khi bật, xác minh xử lý dữ liệu nhạy cảm đúng cách và kiểm soát quyền xem log. Không đưa audit log chứa thông tin nhạy cảm vào output công khai.
+1. **Disable raw HTTP body/header logging:** especially `X-Vault-Token`, `auth.client_token`, `secret_id`, and `lookup-self` responses containing token IDs.
+2. **Never use tokens as test names, correlation IDs, or metric labels.** Use random non-secret test run IDs.
+3. **Protect CI artifacts:** test reports store only status, duration, and normalized error codes; never dump full fixture configs.
+4. **Prevent overly broad privileges:** fixture admin strictly for setup/cleanup; workload tests hold only required policies.
+5. **Clean up fixtures:** revoke surviving tokens, SecretIDs, and test leases/secrets; stop the test Vault environment.
+6. **Inspect via Vault audit logs:** when enabled, verify sensitive fields are handled properly and restrict access to audit logs. Never expose audit logs containing sensitive data in public output.
 
-Những metric gợi ý:
+Suggested metrics:
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| `vault_login_attempt_total` | Số lần workload login theo kết quả |
-| `vault_token_renew_success_total` | Số lần renew xác nhận thành công |
-| `vault_token_renew_failure_total` | Số lần renew thất bại |
-| `vault_token_reauth_total` | Số lần session đăng nhập lại |
-| `vault_token_ttl_seconds_remaining` | TTL còn lại của token đang sử dụng |
-| `vault_auth_forbidden_total` | Lỗi gọi API do auth/policy |
-| `vault_token_lifecycle_latency_seconds` | Độ trễ login/lookup/renew/revoke |
+| `vault_login_attempt_total` | Count of workload login attempts by outcome |
+| `vault_token_renew_success_total` | Count of confirmed successful renewals |
+| `vault_token_renew_failure_total` | Count of failed renewals |
+| `vault_token_reauth_total` | Count of session re-authentications |
+| `vault_token_ttl_seconds_remaining` | Remaining TTL of the active token |
+| `vault_auth_forbidden_total` | API failures due to auth/policy |
+| `vault_token_lifecycle_latency_seconds` | Latency of login/lookup/renew/revoke |
 
-Đây là **metric ứng dụng có thể tự instrument**, không phải danh sách tên mặc định của Spring Vault hay Vault. Không đưa token ID/accessor, username riêng của mỗi credential hoặc payload secret vào labels. TTL cần được đọc/thu thập theo quyền hợp lệ, không tạo thêm hàng loạt request chỉ để lấy metrics.
+These are **application metrics you can instrument yourself**, not a default list built into Spring Vault or Vault. Never place token IDs/accessors, per-credential usernames, or secret payloads into metric labels. Read/collect TTLs strictly under valid permissions without flooding Vault with extra requests solely for metrics.
 
-## 14. Kế hoạch kiểm thử tối thiểu cho CI
+## 14. Minimum CI Test Plan
 
-Một pipeline CI có thể tổ chức theo thứ tự:
+A CI pipeline can be ordered as follows:
 
-| Nhóm | Môi trường | Điều kiện PASS |
+| Group | Environment | PASS Condition |
 | --- | --- | --- |
-| Unit test response mapper | Không cần Vault thật | Phân tích auth/lookup/renew response và exception đúng |
-| Integration login | Vault test + AppRole test | Login hợp lệ nhận token, login sai không có token |
-| Authorization | Vault test + KV v2 | Đúng policy read được, thiếu policy bị từ chối |
-| Renewal | Service token renewable | Renew được xác nhận và token tiếp tục hợp lệ |
-| Expiry | Token test TTL ngắn, nonrenewable | Token cũ bị từ chối sau TTL theo polling hữu hạn |
-| Revoke | Token riêng cho từng test | Revoke xong probe của token cũ bị từ chối |
-| Session recovery | Spring Vault + auth method test | Client ứng dụng hoạt động theo chính sách reauth/renew |
-| Failure injection | Vault/proxy test | Có backoff, timeout, lỗi được phân loại đúng |
-| Cleanup | Fixture admin | Không còn token/lease test ngoài phạm vi cho phép |
+| Response mapper unit tests | No real Vault needed | Parses auth/lookup/renew responses and exceptions properly |
+| Integration login | Test Vault + test AppRole | Valid login returns token; invalid login returns none |
+| Authorization | Test Vault + KV v2 | Matching policy reads successfully; missing policy is denied |
+| Renewal | Renewable service token | Renewal confirmed and token stays valid |
+| Expiration | Short-TTL, non-renewable test token | Old token denied past TTL via bounded polling |
+| Revocation | Dedicated token per test | After revoke, probe with old token is denied |
+| Session recovery | Spring Vault + test auth method | App client follows configured reauth/renew policy |
+| Failure injection | Test Vault/proxy | Backoff, timeouts, and error classification behave properly |
+| Cleanup | Fixture admin | No test tokens/leases remain outside allowed scope |
 
-**Không chạy các test lifecycle mang tính phá hủy song song với cùng một token hoặc cùng parent token.** Nếu cần tăng tốc suite, phát hành token và role/SecretID tách riêng từng test, tránh chia sẻ trạng thái khiến kết quả phụ thuộc thứ tự chạy.
+**Do not run destructive lifecycle tests in parallel against the same token or shared parent token.** To speed up suites, issue separate tokens and roles/SecretIDs per test, avoiding shared state that introduces execution-order dependencies.
 
-### 14.1. Các assertion nên có
+### 14.1. Essential assertions
 
-Ví dụ các điều kiện test tránh “false positive”:
+Examples of checks that prevent false positives:
 
-- Token được dùng cho lookup/renew/revoke phải **chính là token vừa phát hành cho test**.
-- Token mới và token cũ được định danh trong bộ nhớ test, nhưng không được đưa vào log.
-- Trước expiry/revoke, phải có ít nhất một thao tác **thành công bằng token cũ** để khẳng định fixture hợp lệ.
-- Sau expiry/revoke, phải có bằng chứng **HTTP từ Vault** token cũ không còn dùng được; không coi lỗi DNS/connection là token đã mất hiệu lực.
-- Login thành công không đủ: phải kiểm tra **policy thực sự cho/không cho** truy cập đúng KV path.
-- Renew thành công không đủ: phải đọc TTL thật và kiểm chứng token còn hợp lệ, không giả định increment luôn được đáp ứng.
-- Reauthentication thành công không đủ: phải chứng minh token dùng sau recovery **khác token cũ** khi tình huống bắt buộc như vậy.
+- The token used for lookup/renew/revoke must be **the exact token newly issued for that test**.
+- New and old tokens are tracked in test memory, never printed to logs.
+- Before expiry/revocation, at least one operation must **succeed with the old token** to confirm the fixture is valid.
+- After expiry/revocation, obtain **HTTP evidence from Vault** that the old token is no longer accepted; never treat DNS/connection failures as token invalidation.
+- Successful login is not enough: verify **policies actually permit/deny** access on the exact KV path.
+- Successful renewal is not enough: read actual TTL and verify the token remains valid rather than assuming the requested increment was granted.
+- Successful re-authentication is not enough: prove the post-recovery token **differs from the old token** when the scenario requires rotation.
 
-## 15. Bài thực hành: hoàn chỉnh một suite token lifecycle
+## 15. Hands-On Exercise: Completing a Token Lifecycle Suite
 
-**Tình huống:** ứng dụng `orders-api` chạy trên Kubernetes, dùng Spring Vault để đọc `secret/data/orders/config`. Nhóm phát triển muốn chứng minh ứng dụng không bị gián đoạn khi token tới hạn cần renew, đồng thời vẫn chặn một token đã bị thu hồi.
+**Scenario:** `orders-api` runs on Kubernetes and uses Spring Vault to read `secret/data/orders/config`. The development team wants to prove the application suffers no interruption when tokens require renewal, while still blocking revoked tokens.
 
-Thực hành trong Vault test:
+Practice in test Vault:
 
-1. Tạo KV v2 mount, secret test, policy read-only và AppRole test như mẫu. Nếu hệ thống có Kubernetes auth test tương ứng, thực hiện thêm một test đăng nhập bằng JWT của ServiceAccount test.
-2. Dùng probe đăng nhập và kiểm tra `auth.client_token`, TTL, policies, rồi đọc KV với **đúng token vừa nhận**.
-3. Cấp token renewable có TTL ngắn; gọi `renew-self`, đọc lại TTL và xác minh cùng token còn hợp lệ.
-4. Cấp token **không renewable**, xác nhận đọc KV được lúc đầu, chờ theo polling hữu hạn rồi xác nhận token cũ hết hiệu lực.
-5. Cấp token riêng cho revoke; gọi `revoke-self`, rồi xác minh lookup và KV read bằng token đó bị từ chối.
-6. Dùng một client Spring Vault có session manager thích hợp; kiểm tra hành vi renew/reauth, đồng thời dùng probe xác minh token cũ không trở lại hợp lệ.
-7. Cố ý dùng token thiếu KV policy để chứng minh lỗi permission không phải token expiry.
-8. Mô phỏng Vault 503 và timeout khi renew/revoke; xác minh trạng thái chưa chắc chắn không bị báo thành công.
-9. Ghi lại metrics login, renew, reauth và lỗi auth; kiểm tra không có token/SecretID trong CI logs hoặc test reports.
-10. Cleanup mọi token test, role test và môi trường Vault cô lập theo đúng ownership.
+1. Create a KV v2 mount, test secret, read-only policy, and test AppRole as shown. If your environment has Kubernetes auth configured for testing, also add a login test using a test ServiceAccount JWT.
+2. Use the probe to log in, inspect `auth.client_token`, TTL, and policies, then read KV with **that exact token**.
+3. Issue a short-TTL renewable token; call `renew-self`, read back TTL, and verify the same token remains valid.
+4. Issue a **non-renewable** token, confirm KV reads work initially, wait via bounded polling, and confirm the old token expires.
+5. Issue a dedicated token for revocation; call `revoke-self`, then verify both lookup and KV reads with that token are denied.
+6. Configure a Spring Vault client with an appropriate session manager; test renew/reauth behavior while using the probe to confirm the old token never becomes valid again.
+7. Deliberately test a token lacking the KV policy to prove permission errors are distinct from token expiration.
+8. Simulate Vault 503s and timeouts during renew/revoke; verify uncertain states are never reported as successes.
+9. Record metrics for login, renew, reauth, and auth failures; verify zero tokens/SecretIDs appear in CI logs or test reports.
+10. Clean up all test tokens, test roles, and the isolated Vault environment per ownership rules.
 
-**Câu hỏi tự kiểm tra:**
+**Self-check questions:**
 
-1. Vault auth token và dynamic database credential lease khác nhau như thế nào?
-2. Tại sao một token còn TTL vẫn có thể bị từ chối khi đọc KV?
-3. Vì sao dùng root token để test AppRole workload là sai mục tiêu?
-4. Vì sao renewal increment 60 giây không bảo đảm TTL cuối cùng đúng 60 giây?
-5. Cần cấu hình loại token nào để test expiry mà không bị auto-renew che lấp?
-6. Vì sao `VaultOperations.read()` vẫn thành công sau revoke chưa chứng minh token cũ còn sống?
-7. Tại sao timeout trong revoke không thể được coi ngay là revoke thất bại?
-8. Tại sao cần polling có timeout thay vì một lệnh sleep cố định?
-9. Revoke parent token có thể ảnh hưởng gì tới token con?
-10. Những trường dữ liệu nào phải loại bỏ khỏi log, trace và assertions?
+1. How does a Vault auth token differ from a dynamic database credential lease?
+2. Why can an unexpired token still be rejected when reading KV?
+3. Why is using the root token to test an AppRole workload off-target?
+4. Why does requesting a 60-second renewal increment not guarantee a final TTL of exactly 60 seconds?
+5. What kind of token must be configured to test expiry without auto-renewal masking it?
+6. Why does `VaultOperations.read()` succeeding after revocation not prove the old token is still alive?
+7. Why can a timeout during revocation not immediately be assumed as a failed revocation?
+8. Why is bounded polling needed instead of a single fixed sleep?
+9. What effect can revoking a parent token have on child tokens?
+10. Which data fields must be excluded from logs, traces, and assertions?
 
-## 16. Kết luận
+## 16. Conclusion
 
-Kiểm thử **đăng nhập, gia hạn, hết hạn và thu hồi Vault token** cần kiểm chứng toàn bộ vòng đời danh tính workload, chứ không dừng ở một lần đọc secret thành công. Test login phải xác minh token, policy và quyền thực tế; test renew phải xem trạng thái/TTL Vault xác nhận; test expiry/revoke phải dùng **đúng token cũ**, có bằng chứng từ Vault và phân biệt với lỗi hạ tầng.
+Testing **Vault token login, renewal, expiration, and revocation** requires verifying the entire workload identity lifecycle rather than stopping at a single passing secret read. Login tests must verify the token, policies, and real permissions; renewal tests must confirm Vault-reported state/TTL; expiry/revocation tests must use the **exact old token**, capture Vault evidence, and distinguish lifecycle errors from infrastructure failures.
 
-Với **Spring Vault**, việc `ClientAuthentication` và `SessionManager` có thể cấp hoặc làm mới token khiến test cần phân tách **token probe cố định** và **application client có vòng đời tự động**. Kết hợp Vault test cô lập, timeout/polling hữu hạn, fault injection, audit bảo mật và cleanup chặt chẽ sẽ tạo một suite tích hợp đáng tin cậy cho KV, token/lease và các workload dùng Transit, PKI hay database secrets.
+With **Spring Vault**, because `ClientAuthentication` and `SessionManager` automatically acquire or refresh tokens, tests should separate a **fixed token probe** from the **lifecycle-managed application client**. Combining an isolated test Vault, bounded polling/timeouts, fault injection, security-conscious auditing, and strict cleanup yields a reliable integration suite for KV, tokens/leases, and workloads using Transit, PKI, or database secrets.
 
-**Tài liệu tham khảo:** [HashiCorp Vault Token API](https://developer.hashicorp.com/vault/api-docs/auth/token), [HashiCorp AppRole auth](https://developer.hashicorp.com/vault/docs/auth/approle) và [Spring Vault Reference](https://docs.spring.io/spring-vault/reference/). Khi triển khai, đối chiếu quyền endpoint self, token types, lifetime limits và APIs với phiên bản Vault/Spring Vault đang sử dụng.
+**References:** [HashiCorp Vault Token API](https://developer.hashicorp.com/vault/api-docs/auth/token), [HashiCorp AppRole auth](https://developer.hashicorp.com/vault/docs/auth/approle), and [Spring Vault Reference](https://docs.spring.io/spring-vault/reference/). When implementing, cross-check self-endpoint permissions, token types, lifetime limits, and APIs against your exact Vault and Spring Vault versions.

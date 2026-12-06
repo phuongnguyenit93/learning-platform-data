@@ -1,32 +1,32 @@
-# Executor và cơ chế điều phối truy vấn hoặc cập nhật
+# Executor and the Coordination Mechanism for Queries and Updates
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Khi một phương thức Mapper được gọi, MyBatis cần quyết định có dùng kết quả trong cache hay không, có tái sử dụng statement hay không, khi nào gửi các lệnh batch xuống JDBC và khi nào hoàn tất giao dịch. Thành phần điều phối những công việc này là **Executor**.
+When a Mapper method is invoked, MyBatis must decide whether to use cached results, whether to reuse statements, when to send batch commands down to JDBC, and when to complete transactions. The component coordinating these tasks is the **Executor**.
 
-Trong chương **Kiến trúc** của module **MYBATIS**, hiểu Executor giúp bạn chủ động viết SQL và giải thích cách tham số, kết quả, tài nguyên và giao dịch phối hợp với nhau. Kiến thức này là nền tảng để sử dụng Mapper, `SqlSession`, `resultMap`, SQL động, `TypeHandler`, cache, batch và tích hợp Spring Boot có kiểm soát.
+In the **Architecture** chapter of the **MYBATIS** module, understanding the Executor helps you write SQL explicitly and explain how parameters, results, resources, and transactions coordinate together. This knowledge is the foundation for using Mappers, `SqlSession`, `resultMap`, dynamic SQL, `TypeHandler`, caching, batching, and Spring Boot integration in a controlled way.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Theo dõi lời gọi Mapper từ `SqlSession` đến JDBC và ngược lại.
-- Phân biệt Executor với các handler xử lý statement, tham số và kết quả.
-- Lựa chọn giữa `SIMPLE`, `REUSE` và `BATCH` dựa trên hành vi thực thi.
-- Giải thích tác động của truy vấn, cập nhật, flush, commit và rollback.
-- Nhận diện lỗi thường gặp khi kiểm thử hoặc tối ưu luồng truy cập dữ liệu.
+- Trace a Mapper call from `SqlSession` down to JDBC and back.
+- Distinguish the Executor from handlers that process statements, parameters, and results.
+- Choose among `SIMPLE`, `REUSE`, and `BATCH` based on execution behavior.
+- Explain the effects of queries, updates, flush, commit, and rollback.
+- Recognize common mistakes when testing or tuning data access flows.
 
-## 1. Executor nằm ở đâu trong kiến trúc MyBatis?
+## 1. Where Does the Executor Sit in the MyBatis Architecture?
 
-Executor là abstraction nội bộ được `SqlSession` sử dụng để điều phối truy vấn và cập nhật. Trong cách dùng thông thường, ứng dụng gọi Mapper hoặc `SqlSession`; ứng dụng không cần tự tạo Executor.
+Executor is an internal abstraction used by `SqlSession` to coordinate queries and updates. In standard usage, the application calls Mappers or `SqlSession`; it does not need to instantiate an Executor itself.
 
 ```mermaid
 flowchart TD
-    A[Service của ứng dụng] --> B[Mapper proxy]
+    A[Application Service] --> B[Mapper proxy]
     B --> C[SqlSession]
     C --> D[Executor]
     D --> E[StatementHandler]
     E --> F[ParameterHandler]
     E --> G[JDBC Statement]
-    G --> H[Cơ sở dữ liệu]
+    G --> H[Database]
     H --> G
     G --> I[ResultSetHandler]
     I --> D
@@ -34,45 +34,45 @@ flowchart TD
     C --> A
 ```
 
-Sơ đồ thể hiện quan hệ trách nhiệm chính, không phải mọi lời gọi phương thức nội bộ. Khi có cache hoặc batch, lời gọi Mapper có thể chưa tạo ra lượt thực thi SQL tại DB ngay lúc đó.
+The diagram shows the main responsibility relationships, not every internal method call. When caching or batching is active, a Mapper call may not immediately produce a SQL execution at the DB at that moment.
 
-| Thành phần | Trách nhiệm chính |
+| Component | Main Responsibility |
 | --- | --- |
-| Mapper proxy | Chuyển lời gọi phương thức Java thành thao tác mapped statement |
-| `SqlSession` | Cung cấp API truy vấn, cập nhật, flush và quản lý vòng đời sử dụng |
-| `MappedStatement` | Mô tả câu lệnh: ID, loại lệnh, cách tạo SQL, ánh xạ và tùy chọn |
-| `Executor` | Điều phối cache, chiến lược statement, batch và thao tác giao dịch |
-| `StatementHandler` | Chuẩn bị và thực thi JDBC statement theo loại câu lệnh |
-| `ParameterHandler` | Bind giá trị tham số vào statement |
-| `ResultSetHandler` | Đọc và ánh xạ kết quả JDBC sang kết quả Java |
-| `TypeHandler` | Chuyển đổi giữa giá trị Java và kiểu JDBC khi bind hoặc đọc |
+| Mapper proxy | Translates Java method calls into mapped statement operations |
+| `SqlSession` | Provides query, update, flush APIs, and manages usage lifecycle |
+| `MappedStatement` | Describes the statement: ID, command type, SQL generation, mappings, and options |
+| `Executor` | Coordinates caching, statement strategy, batching, and transaction operations |
+| `StatementHandler` | Prepares and executes the JDBC statement according to command type |
+| `ParameterHandler` | Binds parameter values into the statement |
+| `ResultSetHandler` | Reads and maps JDBC results into Java results |
+| `TypeHandler` | Converts between Java values and JDBC types when binding or reading |
 
-Executor không tự viết lại SQL để sửa JOIN sai, không tự quyết định quy tắc nghiệp vụ và không thay thế bộ tối ưu truy vấn của DB. Chọn chiến lược Executor là thay đổi cách MyBatis tổ chức việc thực thi SQL đã khai báo.
+The Executor does not rewrite SQL to fix a wrong JOIN, does not decide business rules, and does not replace the DB's query optimizer. Selecting an Executor strategy changes how MyBatis organizes execution of the declared SQL.
 
-## 2. Những đối tượng mà Executor phối hợp
+## 2. Objects Coordinated by the Executor
 
-### 2.1. MappedStatement: định danh và chính sách câu lệnh
+### 2.1. MappedStatement: Statement Identifier and Policy
 
-Với Mapper XML, namespace kết hợp ID của câu lệnh tạo thành định danh mapped statement:
+With Mapper XML, namespace combined with statement ID forms the mapped statement identifier:
 
 ```text
 example.inventory.StockMapper.findById
 example.inventory.StockMapper.decreaseStock
 ```
 
-`MappedStatement` chứa thông tin cần để thực thi: loại thao tác, nguồn tạo SQL, ánh xạ kết quả, lựa chọn statement và chính sách như `useCache` hoặc `flushCache`.
+`MappedStatement` contains info needed for execution: operation type, SQL generation source, result mappings, statement options, and policies such as `useCache` or `flushCache`.
 
-Mapped statement không đồng nghĩa với một `PreparedStatement` tồn tại suốt đời ứng dụng. Metadata có thể dùng lại qua nhiều session, còn tài nguyên JDBC có vòng đời khác.
+A mapped statement is not equivalent to a `PreparedStatement` living for the entire lifetime of the application. Metadata can be reused across many sessions, whereas JDBC resources have a different lifecycle.
 
-### 2.2. BoundSql: SQL cụ thể của một lần gọi
+### 2.2. BoundSql: Concrete SQL of a Single Call
 
-Sau khi xử lý SQL động theo đầu vào, MyBatis có `BoundSql` mô tả SQL cụ thể, parameter mappings và thông tin bổ sung cần cho việc bind.
+After processing dynamic SQL against the input, MyBatis has a `BoundSql` describing the concrete SQL, parameter mappings, and additional info needed for binding.
 
 ```sql
 SELECT id, stock FROM product WHERE id = ?
 ```
 
-Đầu vào khác nhau có thể tạo hình dạng SQL khác nhau:
+Different inputs can produce different SQL shapes:
 
 ```sql
 SELECT id, stock FROM product WHERE stock >= ?
@@ -80,100 +80,100 @@ SELECT id, stock FROM product WHERE stock >= ?
 SELECT id, stock FROM product WHERE stock >= ? AND id > ?
 ```
 
-Sự khác nhau này ảnh hưởng khóa cache, khả năng tái sử dụng statement và cách gom batch. Chỉ nhìn tên phương thức Mapper chưa đủ để khẳng định hai lần gọi có cùng hành vi thực thi.
+This difference affects cache keys, statement reuse potential, and batch grouping. Looking solely at the Mapper method name is not enough to assert two calls have identical execution behavior.
 
-### 2.3. Transaction: tài nguyên giao dịch phía dưới
+### 2.3. Transaction: Underlying Transaction Resource
 
-Executor phối hợp abstraction `Transaction` để lấy connection, commit, rollback và đóng tài nguyên theo cơ chế được cấu hình.
+Executor coordinates with the `Transaction` abstraction to obtain connections, commit, rollback, and close resources according to the configured mechanism.
 
-Cần phân biệt:
+Distinguish:
 
-- **Executor:** chiến lược điều phối thực thi của MyBatis.
-- **Connection:** kết nối JDBC mang trạng thái giao dịch ở tầng driver/DB.
-- **Transaction manager:** thành phần quản lý ranh giới giao dịch, có thể thuộc cơ chế MyBatis trực tiếp hoặc thuộc Spring khi tích hợp.
+- **Executor:** MyBatis's execution coordination strategy.
+- **Connection:** JDBC connection carrying transaction state at the driver/DB layer.
+- **Transaction manager:** component managing transaction boundaries, belonging either to direct MyBatis mechanisms or to Spring when integrated.
 
-Executor không tạo giao dịch phân tán chỉ vì nhiều Mapper cùng được gọi. Những câu lệnh cần nguyên tử phải thực sự tham gia cùng tài nguyên và ranh giới giao dịch phù hợp.
+Executor does not create a distributed transaction simply because multiple Mappers are called. Statements needing atomicity must actually participate in the same resource and appropriate transaction boundary.
 
-## 3. Luồng truy vấn: khi nào Executor chạm tới DB?
+## 3. Query Flow: When Does the Executor Touch the DB?
 
-Xét lời gọi:
+Consider the call:
 
 ```java
 ProductStock product = mapper.findById(101L);
 ```
 
-Với truy vấn danh sách/đối tượng thông thường, luồng xử lý có thể hình dung như sau:
+For an ordinary list/object query, the processing flow can be pictured as follows:
 
-1. Mapper và `SqlSession` xác định mapped statement, đầu vào và kiểu kết quả.
-2. MyBatis tạo SQL cụ thể cùng thông tin bind tham số.
-3. Executor kiểm tra những điều kiện cache liên quan.
-4. Nếu chưa có kết quả phù hợp, Executor giao việc thực thi cho `StatementHandler`.
-5. `ParameterHandler` bind dữ liệu; JDBC thực thi SQL.
-6. `ResultSetHandler` đọc kết quả và thực hiện ánh xạ.
-7. Kết quả được trả về; việc lưu cache được áp dụng theo chính sách tương ứng.
+1. The Mapper and `SqlSession` determine the mapped statement, input, and result type.
+2. MyBatis produces concrete SQL along with parameter binding info.
+3. The Executor checks relevant cache conditions.
+4. If no suitable cached result exists, the Executor delegates execution to `StatementHandler`.
+5. `ParameterHandler` binds data; JDBC executes the SQL.
+6. `ResultSetHandler` reads results and performs mapping.
+7. Results are returned; caching is applied per the corresponding policy.
 
 ```mermaid
 flowchart TD
-    A[Truy vấn qua SqlSession] --> B{Cache cấp hai có áp dụng và có kết quả?}
-    B -- Có --> R[Trả kết quả]
-    B -- Không --> C{Cache cục bộ có kết quả?}
-    C -- Có --> R
-    C -- Không --> D[Chọn hoặc chuẩn bị statement]
-    D --> E[Bind tham số]
-    E --> F[Thực thi JDBC]
-    F --> G[Ánh xạ kết quả]
-    G --> H[Xử lý cache theo chính sách]
+    A[Query via SqlSession] --> B{Second-level cache applies and has result?}
+    B -- Yes --> R[Return result]
+    B -- No --> C{Local cache has result?}
+    C -- Yes --> R
+    C -- No --> D[Select or prepare statement]
+    D --> E[Bind parameters]
+    E --> F[Execute JDBC]
+    F --> G[Map results]
+    G --> H[Process cache per policy]
     H --> R
 ```
 
-Sơ đồ áp dụng cho đường truy vấn thông thường, không bao quát mọi nhánh như cursor, stored procedure, result handler tùy chỉnh hoặc truy vấn lồng nhau. Những nhánh đó có điều kiện cache và vòng đời tài nguyên riêng.
+The diagram applies to the standard query path and does not cover every branch such as cursors, stored procedures, custom result handlers, or nested queries. Those branches have their own cache conditions and resource lifecycles.
 
-### 3.1. Khóa cache chứa nhiều thông tin hơn tên phương thức
+### 3.1. Cache Keys Contain More Information Than the Method Name
 
-Khóa cache của truy vấn thông thường kết hợp những dữ liệu như:
+The cache key of an ordinary query combines data such as:
 
-- ID mapped statement.
-- Offset và giới hạn của `RowBounds`.
-- SQL cụ thể sau khi xử lý SQL động.
-- Giá trị đầu vào có liên quan đến việc bind.
-- ID môi trường khi có cấu hình môi trường tương ứng.
+- Mapped statement ID.
+- `RowBounds` offset and limit.
+- Concrete SQL after dynamic SQL processing.
+- Input values relevant to binding.
+- Environment ID when an environment is configured.
 
-Do đó, `findById(101L)` và `findById(102L)` không dùng chung kết quả chỉ vì gọi cùng phương thức. Ngược lại, hai đầu vào tạo cùng SQL và cùng các giá trị có ý nghĩa với truy vấn có thể tạo cùng khóa cache dù là hai đối tượng Java khác nhau.
+Therefore, `findById(101L)` and `findById(102L)` do not share results just because they call the same method. Conversely, two inputs producing the same SQL and the same query-relevant values can yield the same cache key even if they are two different Java objects.
 
-### 3.2. Cache hit thay đổi cách đọc log
+### 3.2. Cache Hits Change How Logs Read
 
-Nếu gọi cùng truy vấn hai lần trong một session và kết quả lần đầu còn trong cache cục bộ, lần hai có thể không tạo lượt truy cập JDBC mới:
+If the same query is called twice within one session and the first result remains in the local cache, the second call may not generate a new JDBC round-trip:
 
 ```text
-Mapper được gọi 2 lần
-SQL tại DB chỉ thực thi 1 lần
+Mapper called 2 times
+SQL executed at DB only 1 time
 ```
 
-Số lần gọi Mapper không luôn bằng số lần thực thi SQL. Khi đo hiệu năng hoặc kiểm thử số truy vấn, cần xác định bạn đang đo ở tầng nào.
+Mapper call counts do not always equal SQL execution counts. When measuring performance or testing query counts, determine which layer you are measuring.
 
-### 3.3. Ánh xạ có thể kéo theo truy vấn khác
+### 3.3. Mapping Can Trigger Additional Queries
 
-Ánh xạ liên kết bằng nested select có thể kích hoạt thêm truy vấn khi tạo hoặc truy cập đối tượng liên quan, tùy cấu hình tải dữ liệu. Executor tham gia điều phối nhưng không tự gộp chúng thành JOIN.
+Association mapping via nested selects can trigger extra queries when constructing or accessing related objects, depending on loading configuration. The Executor participates in coordination, yet does not automatically merge them into a JOIN.
 
-Vì vậy, chọn `REUSE` hoặc `BATCH` không tự giải quyết N+1. Cần xem thiết kế SQL và ánh xạ để giảm số lần truy vấn khi cần.
+Hence, choosing `REUSE` or `BATCH` does not automatically solve N+1. SQL and mapping design must be examined to reduce query counts when needed.
 
-## 4. BaseExecutor và CachingExecutor
+## 4. BaseExecutor and CachingExecutor
 
-### 4.1. Phần dùng chung trong BaseExecutor
+### 4.1. Shared Logic in BaseExecutor
 
-`BaseExecutor` là lớp nền cho `SimpleExecutor`, `ReuseExecutor` và `BatchExecutor`. Nó tập trung những hành vi chung:
+`BaseExecutor` is the base class for `SimpleExecutor`, `ReuseExecutor`, and `BatchExecutor`. It centralizes shared behaviors:
 
-- Quản lý cache cục bộ và trạng thái phục vụ truy vấn.
-- Điều phối một số tình huống tải liên kết và truy vấn lồng nhau.
-- Quản lý tham chiếu giao dịch và trạng thái đóng.
-- Cung cấp khung xử lý query, update, flush, commit và rollback.
-- Giao phần thực thi cụ thể cho từng chiến lược.
+- Managing local cache and query-serving state.
+- Coordinating certain association-loading and nested-query scenarios.
+- Managing transaction reference and closed state.
+- Providing the processing skeleton for query, update, flush, commit, and rollback.
+- Delegating concrete execution to each strategy.
 
-Cách phân chia này cho phép những quy tắc chung được dùng lại, trong khi chiến lược sử dụng statement có thể thay đổi.
+This separation allows common rules to be reused while the statement-usage strategy can vary.
 
-### 4.2. CachingExecutor là lớp bọc cho cache cấp hai
+### 4.2. CachingExecutor Is the Wrapper for Second-Level Cache
 
-Khi cơ chế cache tương ứng được bật, `CachingExecutor` có thể bọc Executor thực thi bên trong:
+When the corresponding cache mechanism is enabled, `CachingExecutor` can wrap the inner execution Executor:
 
 ```text
 SqlSession
@@ -182,96 +182,96 @@ SqlSession
             → JDBC
 ```
 
-`CachingExecutor` phối hợp cache cấp hai với vòng đời giao dịch. Executor bên trong vẫn chịu trách nhiệm chiến lược statement và cache cục bộ.
+`CachingExecutor` coordinates second-level caching with the transaction lifecycle. The inner Executor remains responsible for statement strategy and local cache.
 
-Chỉ có lớp bọc này không có nghĩa mọi truy vấn đều được cache cấp hai. Namespace cần cấu hình cache phù hợp, statement phải cho phép dùng cache và đường gọi phải thỏa điều kiện áp dụng.
+Having this wrapper alone does not mean every query uses the second-level cache. The namespace needs proper cache configuration, the statement must allow caching, and the call path must satisfy application conditions.
 
-### 4.3. Hai cấp cache không có cùng phạm vi
+### 4.3. Two Cache Levels Do Not Have the Same Scope
 
-| Thuộc tính | Cache cục bộ, thường gọi cấp một | Cache cấp hai |
+| Attribute | Local cache, often called first-level | Second-level cache |
 | --- | --- | --- |
-| Nơi gắn về mặt kiến trúc | Executor/session | Cache theo namespace hoặc quan hệ tham chiếu cache |
-| Chia sẻ giữa session | Không chia sẻ như cache cấp hai | Có thể, sau các bước hoàn tất phù hợp |
-| Vai trò | Tránh truy vấn lặp và hỗ trợ xử lý kết quả trong cùng ngữ cảnh | Tái sử dụng kết quả giữa các session |
-| Chính sách liên quan | `localCacheScope`, clear, update, commit, rollback | `cacheEnabled`, cấu hình cache, `useCache`, `flushCache` |
+| Architectural attachment | Executor/session | Namespace cache or cache-reference relationship |
+| Shared across sessions | Not shared like second-level cache | Possible, after appropriate completion steps |
+| Role | Avoids repeated queries and aids result processing within the same context | Reuses results across sessions |
+| Related policies | `localCacheScope`, clear, update, commit, rollback | `cacheEnabled`, cache configuration, `useCache`, `flushCache` |
 
-Với `localCacheScope=SESSION`, cache cục bộ có thể sống qua nhiều truy vấn cho đến khi được xóa theo quy tắc. Với `STATEMENT`, dữ liệu cache cục bộ được dọn khi lời gọi truy vấn ở mức ngoài cùng hoàn tất; MyBatis vẫn có thể cần trạng thái tạm trong quá trình xử lý một cây truy vấn.
+With `localCacheScope=SESSION`, local cache can live across multiple queries until cleared by rules. With `STATEMENT`, local cache data is cleared when the outermost query call completes; MyBatis may still need temporary state while processing a query tree.
 
-Đặt `useCache="false"` trên select chủ yếu liên quan việc sử dụng cache cấp hai của câu lệnh. Không dùng thuộc tính này như cách duy nhất để vô hiệu hóa cache cục bộ.
+Setting `useCache="false"` on a select mainly relates to the statement's second-level cache usage. Do not use this attribute as the sole way to disable local cache.
 
-## 5. Ba chiến lược Executor
+## 5. Three Executor Strategies
 
-### 5.1. SIMPLE: tạo statement cho từng lượt thực thi
+### 5.1. SIMPLE: Creating a Statement for Each Execution
 
-`SimpleExecutor` chuẩn bị statement cho mỗi lượt thực thi cần tới JDBC. Sau thao tác thông thường, statement được đóng theo luồng xử lý; kết quả dạng cursor có vòng đời riêng cần được đóng đúng cách.
+`SimpleExecutor` prepares a statement for each execution needing JDBC. After normal operations, the statement is closed per the processing flow; cursor results have their own lifecycle and must be closed properly.
 
 ```text
 update A → prepare → bind → execute → close
 update B → prepare → bind → execute → close
 ```
 
-`SIMPLE` là lựa chọn mặc định phổ biến, dễ hiểu khi lần theo log và phù hợp nhiều luồng CRUD.
+`SIMPLE` is the common default choice, easy to follow in logs and well-suited to many CRUD flows.
 
-`SIMPLE` không đồng nghĩa mỗi lệnh tự commit. Thời điểm commit phụ thuộc giao dịch và auto-commit, không phụ thuộc riêng tên Executor.
+`SIMPLE` does not mean each command auto-commits. Commit timing depends on the transaction and auto-commit setting, not solely on the Executor name.
 
-### 5.2. REUSE: tái sử dụng statement trong phạm vi Executor
+### 5.2. REUSE: Reusing Statements Within Executor Scope
 
-`ReuseExecutor` giữ các statement có thể tái sử dụng dựa trên SQL cụ thể trong ngữ cảnh Executor đó:
-
-```text
-SQL A → prepare statement A → bind bộ tham số 1 → execute
-SQL A → dùng lại statement A → bind bộ tham số 2 → execute
-SQL B → prepare statement B → bind tham số → execute
-```
-
-Các thao tác vẫn thực thi theo từng lần gọi. `REUSE` không gom nhiều cập nhật thành JDBC batch.
-
-Khả năng dùng lại có các giới hạn:
-
-- Phạm vi gắn với Executor/session; không phải kho statement dùng chung toàn ứng dụng.
-- SQL động tạo chuỗi SQL khác nhau sẽ ảnh hưởng khả năng dùng lại.
-- Flush hoặc kết thúc giao dịch/vòng đời có thể đóng các statement đang giữ.
-- Tái sử dụng statement không bảo đảm DB bỏ qua mọi bước phân tích hoặc lập kế hoạch; còn phụ thuộc driver, DB và cấu hình.
-
-Nếu kết quả nằm trong cache, truy vấn có thể không cần dùng lại statement nào. Cache kết quả và tái sử dụng tài nguyên thực thi là hai cơ chế khác nhau.
-
-### 5.3. BATCH: tích lũy cập nhật để thực thi theo lô
-
-`BatchExecutor` bind tham số rồi dùng cơ chế batch JDBC cho những thao tác cập nhật phù hợp. Lời gọi Mapper có thể mới thêm lệnh vào batch, chưa thực hiện `executeBatch()`:
+`ReuseExecutor` retains reusable statements keyed by concrete SQL within that Executor's context:
 
 ```text
-update với bộ tham số 1 → addBatch
-update với bộ tham số 2 → addBatch
-update với bộ tham số 3 → addBatch
-flush → executeBatch → nhận kết quả JDBC
+SQL A → prepare statement A → bind parameter set 1 → execute
+SQL A → reuse statement A   → bind parameter set 2 → execute
+SQL B → prepare statement B → bind parameters       → execute
 ```
 
-`BATCH` không biến nhiều select thành truy vấn tổng hợp và không tự viết SQL dạng `INSERT ... VALUES (...), (...)`. Nó sử dụng batch JDBC; driver có thể có cơ chế tối ưu riêng.
+Operations still execute per call. `REUSE` does not group multiple updates into a JDBC batch.
 
-Việc gom nhóm dựa trên SQL cụ thể và mapped statement đang được tích lũy. Những lời gọi liên tiếp cùng statement, cùng hình dạng SQL thường có điều kiện gom thuận lợi hơn:
+Reuse capability has limits:
+
+- Scope is bound to the Executor/session; not an application-wide statement store.
+- Dynamic SQL generating different SQL strings affects reusability.
+- Flushing or ending the transaction/lifecycle can close held statements.
+- Reusing a statement does not guarantee the DB skips all parsing or planning steps; this also depends on driver, DB, and configuration.
+
+If results are served from cache, a query may not need to reuse any statement. Result caching and execution-resource reuse are two different mechanisms.
+
+### 5.3. BATCH: Accumulating Updates for Batch Execution
+
+`BatchExecutor` binds parameters and uses JDBC batching for eligible update operations. A Mapper call may only append the command to the batch without executing `executeBatch()` yet:
 
 ```text
-A → A → A       thường gom thành một nhóm tương ứng
-A → B → A       có thể tạo ba nhóm theo thứ tự tích lũy
+update with parameter set 1 → addBatch
+update with parameter set 2 → addBatch
+update with parameter set 3 → addBatch
+flush → executeBatch → receive JDBC results
 ```
 
-Không hiểu đây là cơ chế gom mọi SQL giống nhau trên toàn session bất kể vị trí. Sắp xếp lại đầu vào có thể tăng cơ hội gom nhóm, nhưng chỉ được làm khi thứ tự không mang ý nghĩa nghiệp vụ.
+`BATCH` does not turn multiple selects into an aggregate query and does not rewrite SQL into `INSERT ... VALUES (...), (...)`. It uses JDBC batching; drivers may apply their own optimizations.
 
-### 5.4. Bảng so sánh
+Grouping is based on the concrete SQL and mapped statement being accumulated. Consecutive calls with the same statement and same SQL shape generally have favorable grouping conditions:
 
-| Tiêu chí | SIMPLE | REUSE | BATCH |
+```text
+A → A → A       typically groups into one corresponding batch
+A → B → A       may form three groups per accumulation order
+```
+
+Do not think of this as a mechanism that groups every identical SQL across the entire session regardless of position. Reordering input can increase grouping opportunities, but should only be done when ordering carries no business meaning.
+
+### 5.4. Comparison Table
+
+| Criterion | SIMPLE | REUSE | BATCH |
 | --- | --- | --- | --- |
-| Statement | Chuẩn bị cho từng lượt thực thi | Có thể dùng lại theo SQL trong Executor | Giữ statement và nhóm batch phù hợp |
-| Cập nhật tại JDBC | Theo từng lần gọi | Theo từng lần gọi | Có thể chờ đến flush |
-| Số dòng từ lời gọi update | Thông thường có kết quả ngay | Thông thường có kết quả ngay | Chưa phải số dòng thực tế từng lệnh |
-| Trọng tâm | Luồng thực thi đơn giản | Giảm tạo lại statement phù hợp | Tổ chức nhiều thao tác ghi theo lô |
-| Điểm cần chú ý | Ranh giới giao dịch vẫn phải đúng | Không phải cache kết quả | Lỗi và số dòng có thể xuất hiện lúc flush |
+| Statement | Prepared for each execution | Reusable by SQL within Executor | Keeps statement and eligible batch groups |
+| Updates at JDBC | Per call | Per call | May wait until flush |
+| Row count from update call | Normally available immediately | Normally available immediately | Not yet actual per-command row count |
+| Primary focus | Simple execution flow | Reducing repeated statement creation where eligible | Organizing multiple writes in batches |
+| Watch out | Transaction boundaries must still be right | Not a result cache | Errors and row counts may surface at flush |
 
-Không có lựa chọn luôn nhanh nhất. Hình dạng SQL, số thao tác, độ trễ mạng, driver, chỉ mục, contention và chi phí commit đều ảnh hưởng kết quả.
+There is no universally fastest choice. SQL shape, operation count, network latency, driver, indexes, contention, and commit overhead all affect outcomes.
 
-## 6. Luồng cập nhật và việc vô hiệu hóa cache
+## 6. Update Flow and Cache Invalidation
 
-Xét thao tác trừ tồn kho:
+Consider a stock-decrement operation:
 
 ```sql
 UPDATE product
@@ -279,78 +279,78 @@ SET stock = stock - ?
 WHERE id = ? AND stock >= ?
 ```
 
-Luồng thường gồm:
+The flow typically includes:
 
-1. `SqlSession` xác định mapped statement cập nhật.
-2. Executor xử lý vô hiệu hóa cache theo phạm vi tương ứng.
-3. Chiến lược cụ thể thực thi ngay hoặc thêm thao tác vào batch.
-4. Tầng gọi nhận kết quả tức thời hoặc chờ kết quả batch.
-5. Giao dịch được commit hoặc rollback tại ranh giới đã thiết kế.
+1. `SqlSession` identifies the update mapped statement.
+2. Executor handles cache invalidation for the corresponding scopes.
+3. The concrete strategy executes immediately or adds the operation to a batch.
+4. The caller receives an immediate result or waits for batch results.
+5. The transaction is committed or rolled back at the designed boundary.
 
-Ở lớp nền, gọi update làm xóa cache cục bộ. Với cache cấp hai, việc làm mất hiệu lực gắn với chính sách statement/cache; các mapped statement insert, update và delete thường có `flushCache` mặc định phù hợp cho thao tác ghi.
+Underneath, calling an update clears the local cache. For second-level cache, invalidation follows statement/cache policy; insert, update, and delete mapped statements usually have default `flushCache` appropriate for write operations.
 
-Cần lưu ý:
+Note:
 
-- Cache cục bộ có thể bị xóa trước khi biết số dòng bị cập nhật. Update tác động `0` dòng không có nghĩa cache cục bộ chắc chắn được giữ lại.
-- Cache cấp hai không theo dõi mọi bảng trong toàn DB. Namespace khác truy vấn cùng dữ liệu cần thiết kế cache phối hợp thích hợp.
-- Ứng dụng khác hoặc câu JDBC ngoài cơ chế cache MyBatis có thể sửa dữ liệu mà cache không tự biết.
+- Local cache can be cleared before knowing the updated row count. An update affecting `0` rows does not mean local cache is definitely preserved.
+- Second-level cache does not track every table across the whole DB. Other namespaces querying the same data need properly coordinated cache design.
+- Other applications or JDBC statements outside MyBatis's cache mechanism can modify data without the cache knowing automatically.
 
-Cache không thay thế tính nhất quán của giao dịch hay chiến lược vô hiệu hóa dữ liệu ở cấp ứng dụng.
+Caching does not replace transaction consistency or application-level data invalidation strategies.
 
-## 7. Flush, commit và rollback
+## 7. Flush, Commit, and Rollback
 
-### 7.1. Flush batch gửi lệnh chờ tới JDBC
+### 7.1. Batch Flush Sends Pending Commands to JDBC
 
-Với `BATCH`, `flushStatements()` thực thi các nhóm cập nhật đang chờ và trả về danh sách `BatchResult`:
+With `BATCH`, `flushStatements()` executes pending update groups and returns a `BatchResult` list:
 
 ```java
 List<BatchResult> results = session.flushStatements();
 ```
 
-Sau flush, DB có thể đã thực thi lệnh, giữ khóa hoặc phát hiện vi phạm ràng buộc. Nếu giao dịch chưa commit và DB hỗ trợ rollback các thay đổi đó, chúng vẫn thuộc phần việc có thể rollback.
+After flush, the DB may have executed the commands, acquired locks, or detected constraint violations. If the transaction has not committed and the DB supports rolling back those changes, they still belong to work that can be rolled back.
 
-**Flush không đồng nghĩa commit.** Flush sau mỗi nhóm dữ liệu có thể giới hạn lượng lệnh chờ, nhưng không làm các nhóm tự trở thành giao dịch độc lập.
+**Flush does not mean commit.** Flushing after each data chunk can limit pending commands, yet does not turn chunks into independent transactions.
 
-### 7.2. Query có thể làm batch thực thi sớm
+### 7.2. Queries Can Trigger Early Batch Execution
 
-Khi select thực sự đi vào đường truy vấn DB của `BatchExecutor`, batch đang chờ sẽ được flush trước khi truy vấn thực thi. Xen kẽ ghi và đọc có thể phá vỡ dự định tích lũy một batch lớn:
+When a select genuinely enters `BatchExecutor`'s DB query path, pending batches are flushed before the query executes. Interleaving writes and reads can defeat the intention of accumulating a large batch:
 
 ```text
-xếp update A
-xếp update B
-select cần truy cập DB
-    → flush A và B
-    → thực thi select
+queue update A
+queue update B
+select needing DB access
+    → flush A and B
+    → execute select
 ```
 
-Cần giữ điều kiện “thực sự đi vào đường truy vấn DB”: trả kết quả từ cache hoặc một đường xử lý khác không nên bị suy luận máy móc là đã chạy `executeBatch()`.
+Keep the condition "genuinely enters the DB query path": returning a result from cache or another path must not be mechanically assumed to have run `executeBatch()`.
 
-Đọc lại trong cùng giao dịch có thể thấy thay đổi của chính giao dịch sau khi lệnh đã thực thi. Điều này không chứng minh dữ liệu đã commit để giao dịch khác quan sát.
+Re-reading within the same transaction can see that transaction's own changes after statements have executed. This does not prove data is committed for other transactions to observe.
 
-### 7.3. Commit phối hợp flush và giao dịch
+### 7.3. Commit Coordinates Flush and Transaction
 
-Khi dùng MyBatis trực tiếp với giao dịch JDBC do session quản lý, commit bao gồm xử lý thao tác chờ cần thực thi rồi hoàn tất giao dịch theo cơ chế cấu hình.
+When using MyBatis directly with session-managed JDBC transactions, commit includes processing pending operations needing execution and then completing the transaction per the configured mechanism.
 
-Nếu flush thất bại, không thể coi commit thành công. Ứng dụng phải xử lý lỗi và rollback đúng ranh giới giao dịch.
+If flush fails, commit cannot be considered successful. The application must handle the error and roll back at the proper transaction boundary.
 
-Cache cấp hai có cơ chế đệm thay đổi theo vòng đời giao dịch. Kết quả thu thập để cache không nhất thiết lập tức xuất hiện cho session khác. Ngoài commit tường minh, cách đóng session và kết thúc session chỉ đọc cũng có thể tham gia hoàn tất trạng thái cache theo cơ chế sử dụng. Không dùng cache làm bằng chứng rằng giao dịch ghi đã commit tại DB.
+Second-level cache has a mechanism to buffer changes per transaction lifecycle. Collected cacheable entries do not necessarily appear immediately to other sessions. Beyond explicit commit, closing a session and finishing a read-only session can also participate in finalizing cache state depending on usage. Do not use cache as proof that a write transaction committed at the DB.
 
-### 7.4. Rollback hủy phần việc chưa commit
+### 7.4. Rollback Discards Uncommitted Work
 
-Cần phân biệt:
+Distinguish:
 
-- Lệnh vẫn trong batch chưa thực thi: hủy phần việc chờ theo luồng rollback.
-- Lệnh đã flush xuống DB nhưng chưa commit: rollback giao dịch để hủy thay đổi nếu chúng thuộc phạm vi có thể rollback.
+- Commands still in the batch not yet executed: pending work is discarded along the rollback flow.
+- Commands already flushed to the DB but uncommitted: rolling back the transaction reverts changes if they fall within rollbackable scope.
 
-Một batch thất bại có thể đã thực thi thành công vài lệnh trước khi driver báo lỗi. Vì vậy, “batch ném ngoại lệ” không đồng nghĩa “không lệnh nào chạy”. Tính nguyên tử cần giao dịch, khả năng DB và rollback đúng cách.
+A failed batch may already have executed several commands successfully before the driver reported an error. Thus, "batch threw an exception" does not mean "no command ran." Atomicity requires transactions, DB support, and proper rollback.
 
-Với auto-commit, bạn không có cùng bảo đảm rollback cho chuỗi cập nhật như khi chúng nằm trong một giao dịch tường minh. Không dùng auto-commit cho ví dụ cần tất cả hoặc không gì cả.
+With auto-commit, you do not have the same rollback guarantee for a sequence of updates as when they are inside an explicit transaction. Do not use auto-commit for examples requiring all-or-nothing semantics.
 
-## 8. Ví dụ: cập nhật tồn kho cần biết số dòng ngay
+## 8. Example: Stock Update Needing Immediate Row Count
 
-### 8.1. Mô hình và Mapper
+### 8.1. Model and Mapper
 
-Ví dụ dùng bảng tối giản; ID được cấp từ bên ngoài:
+The example uses a minimal table; IDs are supplied externally:
 
 ```sql
 CREATE TABLE product (
@@ -361,7 +361,7 @@ CREATE TABLE product (
 INSERT INTO product (id, stock) VALUES (101, 10);
 ```
 
-Đối tượng kết quả:
+Result object:
 
 ```java
 package example.inventory;
@@ -391,7 +391,7 @@ public class ProductStock {
 }
 ```
 
-Interface Mapper:
+Mapper interface:
 
 ```java
 package example.inventory;
@@ -408,7 +408,7 @@ public interface StockMapper {
 }
 ```
 
-Mapper XML tương ứng:
+Corresponding Mapper XML:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8" ?>
@@ -436,11 +436,11 @@ Mapper XML tương ứng:
 </mapper>
 ```
 
-Giả định Mapper đã đăng ký và `SqlSessionFactory` đã kết nối DB. Không khai báo cache cấp hai trong XML này để dễ quan sát cache cục bộ và cập nhật.
+Assume the Mapper is registered and `SqlSessionFactory` is connected to the DB. No second-level cache is declared in this XML so local cache and updates can be observed easily.
 
-### 8.2. Dùng SIMPLE và giao dịch tường minh
+### 8.2. Using SIMPLE and Explicit Transactions
 
-Phương thức sau đặt trong service dùng MyBatis trực tiếp. Các kiểu session được import từ `org.apache.ibatis.session`, còn `StockMapper` thuộc package ở trên:
+The following method lives in a service using MyBatis directly. Session types are imported from `org.apache.ibatis.session`, and `StockMapper` belongs to the package above:
 
 ```java
 public void reserve(
@@ -448,7 +448,7 @@ public void reserve(
         long productId,
         int quantity) {
     if (quantity <= 0) {
-        throw new IllegalArgumentException("Số lượng phải lớn hơn 0");
+        throw new IllegalArgumentException("Quantity must be greater than 0");
     }
 
     try (SqlSession session = factory.openSession(ExecutorType.SIMPLE, false)) {
@@ -458,11 +458,11 @@ public void reserve(
 
             if (affected != 1) {
                 throw new IllegalStateException(
-                    "Sản phẩm không tồn tại hoặc không đủ tồn kho"
+                    "Product does not exist or insufficient stock"
                 );
             }
 
-            // Các thao tác ghi liên quan phải dùng cùng giao dịch này.
+            // Related write operations must share this same transaction.
             session.commit();
         } catch (RuntimeException ex) {
             session.rollback();
@@ -472,19 +472,19 @@ public void reserve(
 }
 ```
 
-`false` ở `openSession` lựa chọn không auto-commit trong ví dụ. Kiểm tra số lượng dương là cần thiết: số âm có thể khiến phép trừ trong SQL làm tăng tồn kho trái ý định.
+`false` in `openSession` selects non-auto-commit in the example. Checking for a positive quantity is necessary: a negative number could cause subtraction in SQL to increase stock unintentionally.
 
-Với `SIMPLE`, lời gọi update có kết quả để kiểm tra ngay. Điều kiện `stock >= quantity` được kiểm tra trong lệnh cập nhật tại DB, giảm rủi ro của việc đọc tồn kho rồi tính giá trị mới ở Java trước khi ghi.
+With `SIMPLE`, the update call has an immediate result to inspect. The `stock >= quantity` condition is checked inside the DB update statement, reducing the risk of reading stock and computing the new value in Java before writing.
 
-Đây là mẫu giải thích luồng cơ bản. Trong mã hạ tầng hoàn chỉnh, nếu rollback cũng lỗi, cần giữ được nguyên nhân ban đầu cùng thông tin lỗi rollback để chẩn đoán.
+This pattern illustrates the basic flow. In complete infrastructure code, if rollback also fails, preserve the original cause alongside the rollback error details for diagnostics.
 
-## 9. Cùng Mapper nhưng dùng BATCH: hợp đồng kết quả thay đổi
+## 9. Same Mapper with BATCH: Result Contract Changes
 
-Không lấy mã phần trước rồi chỉ thay `SIMPLE` bằng `BATCH` và tiếp tục kiểm tra `affected != 1` ngay sau mỗi lời gọi.
+Do not take the previous section's code, simply replace `SIMPLE` with `BATCH`, and keep checking `affected != 1` right after each call.
 
-Với `BATCH`, giá trị `int` trả về tức thời từ update là giá trị phục vụ cơ chế batch của MyBatis, chưa phải số dòng thực tế. Số dòng phải lấy từ kết quả sau flush.
+With `BATCH`, the immediate `int` returned from update is a value serving MyBatis's batch mechanism, not the actual row count. Row counts must be obtained from results after flush.
 
-Ví dụ dưới đây giữ một đơn vị cho từng sản phẩm. Nó yêu cầu driver trả số dòng chính xác; nếu driver báo không xác định, ví dụ chủ động thất bại để không khẳng định sai rằng đủ hàng:
+The example below reserves one unit for each product. It requires the driver to return exact row counts; if the driver reports unknown, the example intentionally fails so it does not falsely assert stock was sufficient:
 
 ```java
 import java.sql.Statement;
@@ -494,16 +494,16 @@ import org.apache.ibatis.session.ExecutorType;
 import org.apache.ibatis.session.SqlSession;
 import org.apache.ibatis.session.SqlSessionFactory;
 
-// Phương thức đặt trong service dùng MyBatis trực tiếp.
+// Method placed in a service using MyBatis directly.
 public void reserveOneEach(
         SqlSessionFactory factory,
         List<Long> productIds) {
     if (productIds == null || productIds.isEmpty()) {
-        throw new IllegalArgumentException("Danh sách phải có dữ liệu");
+        throw new IllegalArgumentException("List must contain data");
     }
     for (Long id : productIds) {
         if (id == null) {
-            throw new IllegalArgumentException("ID không được null");
+            throw new IllegalArgumentException("ID must not be null");
         }
     }
 
@@ -513,7 +513,7 @@ public void reserveOneEach(
 
             for (Long id : productIds) {
                 mapper.decreaseStock(id, 1);
-                // Chưa kết luận số dòng tác động ở đây.
+                // Do not draw conclusions on affected row count here.
             }
 
             List<BatchResult> results = session.flushStatements();
@@ -521,12 +521,12 @@ public void reserveOneEach(
                 for (int count : result.getUpdateCounts()) {
                     if (count == Statement.SUCCESS_NO_INFO) {
                         throw new IllegalStateException(
-                            "Driver không cung cấp số dòng chính xác"
+                            "Driver did not provide exact row counts"
                         );
                     }
                     if (count != 1) {
                         throw new IllegalStateException(
-                            "Có sản phẩm không cập nhật đúng một dòng"
+                            "A product did not update exactly one row"
                         );
                     }
                 }
@@ -541,104 +541,104 @@ public void reserveOneEach(
 }
 ```
 
-Các phương thức minh họa được đặt trong lớp Java thích hợp, với `StockMapper` cùng package hoặc được import. Bài không bao gồm cấu hình tạo factory hay mã khởi động ứng dụng.
+The illustrative methods belong in an appropriate Java class, with `StockMapper` in the same package or imported. The lesson does not include factory-building configuration or application startup code.
 
-Cần đọc đúng kết quả batch:
+Read batch results accurately:
 
-- `BatchResult` đại diện một nhóm thực thi, không nhất thiết một lời gọi Mapper.
-- Update counts cho biết kết quả các lệnh trong nhóm theo thông tin driver trả về.
-- `Statement.SUCCESS_NO_INFO` nghĩa thực thi thành công nhưng không cung cấp số dòng; không tương đương `1`.
-- `Statement.EXECUTE_FAILED`, nếu xuất hiện trong thông tin batch liên quan, không phải số dòng cập nhật thành công. Nhiều lỗi được báo bằng ngoại lệ lúc flush.
-- Nếu ID lặp, ví dụ trừ một đơn vị cho mỗi lần xuất hiện. Muốn mỗi sản phẩm chỉ xuất hiện một lần phải kiểm tra hoặc chuẩn hóa đầu vào theo nghiệp vụ.
+- `BatchResult` represents one execution group, not necessarily one Mapper call.
+- Update counts report the outcomes of commands in the group as returned by the driver.
+- `Statement.SUCCESS_NO_INFO` means execution succeeded without providing row count; it is not equivalent to `1`.
+- `Statement.EXECUTE_FAILED`, if it appears in related batch information, is not a successful update row count. Many errors are reported via exceptions at flush time.
+- If IDs repeat, the example deducts one unit per occurrence. To allow each product to appear only once, validate or normalize input per business rules.
 
-Với bài toán cần quyết định ngay sau mỗi cập nhật có điều kiện, `SIMPLE` thường dễ kiểm soát hơn. `BATCH` phù hợp khi chấp nhận kiểm tra theo lô và đã kiểm thử driver trên DB đích.
+For problems needing an immediate decision after each conditional update, `SIMPLE` is usually easier to control. `BATCH` fits when batch-level checking is acceptable and the driver has been verified against the target DB.
 
-Với dữ liệu lớn, có thể flush định kỳ để giảm lượng tham số và statement chờ giữ trong bộ nhớ. Nhưng giao dịch rất dài vẫn có thể giữ khóa và tài nguyên DB lâu dù chia nhiều lần flush. Nếu chia cả commit, phải chấp nhận các nhóm đã commit không bị hủy bởi lỗi nhóm sau.
+With large datasets, periodic flushing can reduce pending parameters and statements held in memory. Yet very long transactions can still hold locks and DB resources for a long time even with multiple flushes. If also splitting commits, you must accept that already-committed groups are not reverted by a failure in a later group.
 
-## 10. Executor trong ứng dụng tích hợp Spring
+## 10. Executor in Spring-Integrated Applications
 
-Khi dùng MyBatis với Spring, Mapper thường hoạt động thông qua `SqlSessionTemplate` và tài nguyên giao dịch được Spring quản lý.
+When using MyBatis with Spring, Mappers normally operate via `SqlSessionTemplate` and transaction resources are managed by Spring.
 
-Các nguyên tắc quan trọng:
+Key principles:
 
-1. Đặt ranh giới giao dịch ở tầng nghiệp vụ phù hợp qua cơ chế giao dịch của Spring.
-2. Để Spring quản lý commit, rollback và giải phóng tài nguyên trong ngữ cảnh đó.
-3. Không tự mở session ở giữa một luồng rồi mặc nhiên coi session mới thuộc cùng giao dịch với Mapper do Spring quản lý.
-4. Không tùy tiện đổi loại Executor trong cùng giao dịch đã có session gắn với loại khác; cấu hình và phạm vi sử dụng phải nhất quán.
+1. Place transaction boundaries at the appropriate business layer via Spring's transaction mechanism.
+2. Let Spring manage commit, rollback, and resource release within that context.
+3. Do not manually open a session mid-flow and assume the new session shares the same transaction as Spring-managed Mappers.
+4. Do not arbitrarily change Executor type within an active transaction that already has a session bound to a different type; configuration and usage scope must stay consistent.
 
-Ví dụ ý tưởng cho service có Mapper được inject:
+Conceptual example for a service with an injected Mapper:
 
 ```java
 @Transactional
 public void reserve(long productId, int quantity) {
     if (quantity <= 0) {
-        throw new IllegalArgumentException("Số lượng phải lớn hơn 0");
+        throw new IllegalArgumentException("Quantity must be greater than 0");
     }
     int affected = stockMapper.decreaseStock(productId, quantity);
     if (affected != 1) {
-        throw new IllegalStateException("Không đủ hàng hoặc không có sản phẩm");
+        throw new IllegalStateException("Insufficient stock or product not found");
     }
 }
 ```
 
-`@Transactional` ở đây thuộc cơ chế giao dịch của Spring. Ví dụ giả định lời gọi thực sự đi qua cơ chế giao dịch đã cấu hình và Mapper dùng chiến lược cho phép nhận số dòng ngay. Nếu dùng `BATCH`, vẫn phải xử lý kết quả sau flush.
+`@Transactional` here belongs to Spring's transaction mechanism. The example assumes the call genuinely goes through the configured transaction mechanism and the Mapper uses a strategy that returns row counts immediately. If using `BATCH`, results still must be handled after flush.
 
-Tự gọi phương thức trong cùng đối tượng hoặc cấu hình transaction manager không đúng có thể khiến giao dịch khác dự định. Chỉ đánh giá đúng hành vi Executor khi biết tài nguyên thực sự tham gia giao dịch nào.
+Self-invocation within the same object or misconfigured transaction managers can result in different transactions than intended. Executor behavior can only be evaluated accurately when you know which resources actually participate in which transaction.
 
-## 11. Quan sát và kiểm thử hành vi Executor
+## 11. Observing and Testing Executor Behavior
 
-### 11.1. Phân biệt các tầng số liệu
+### 11.1. Distinguishing Metric Layers
 
-| Số liệu | Câu hỏi được trả lời |
+| Metric | Question Answered |
 | --- | --- |
-| Số lần gọi Mapper | Nghiệp vụ yêu cầu thao tác bao nhiêu lần? |
-| Số lần tạo statement | Có tái sử dụng tài nguyên JDBC không? |
-| Số lần thực thi JDBC | Bao nhiêu truy vấn, cập nhật hoặc batch thực sự được gửi? |
-| Thời gian DB xử lý | DB tốn bao lâu để thực thi SQL? |
-| Thời gian toàn giao dịch | Bao gồm chờ connection, khóa, mạng, ánh xạ và commit là bao lâu? |
+| Mapper call count | How many times did business logic request an operation? |
+| Statement creation count | Are JDBC resources being reused? |
+| JDBC execution count | How many queries, updates, or batches were actually sent? |
+| DB processing time | How long did the DB take to execute SQL? |
+| Total transaction duration | How long did waiting for connection, locks, network, mapping, and commit take? |
 
-Tổng thời gian một lần chạy không đủ để kết luận `REUSE` hoặc `BATCH` tốt hơn. Cache nóng, dữ liệu, contention và cách driver xử lý batch đều có thể làm kết quả lệch.
+Total runtime of a single run is not enough to conclude `REUSE` or `BATCH` is better. Warm caches, data, contention, and how the driver handles batching can all skew results.
 
-### 11.2. Các tình huống kiểm thử có ý nghĩa
+### 11.2. Meaningful Test Scenarios
 
-**Truy vấn lặp:** gọi `findById` hai lần cùng ID trong một session; quan sát SQL khi cache cục bộ còn hiệu lực. Sau đó clear cache hoặc dùng session khác để so sánh.
+**Repeated query:** call `findById` twice with the same ID in one session; observe SQL while local cache is active. Then clear cache or use another session to compare.
 
-**Cập nhật giữa hai lần đọc:** truy vấn tồn kho, cập nhật, rồi truy vấn lại trong cùng session. Kiểm tra việc xóa cache cục bộ và dữ liệu sau thay đổi.
+**Update between two reads:** query stock, update, then query again in the same session. Check local cache clearing and data after the change.
 
-**Batch lỗi:** chuẩn bị nhiều lệnh ghi, tạo lỗi ràng buộc, flush rồi rollback. Kiểm tra dữ liệu qua giao dịch độc lập sau rollback, thay vì chỉ nhìn đối tượng đang giữ trong bộ nhớ.
+**Failed batch:** queue multiple writes, trigger a constraint error, flush, and rollback. Check data through an independent transaction after rollback rather than only looking at in-memory objects.
 
-**Batch xen select:** xếp cập nhật rồi thực hiện select cần tới DB. Quan sát lúc batch được flush và phân biệt với thời điểm commit.
+**Batch interleaved with select:** queue updates then run a select requiring DB access. Observe when the batch flushes and distinguish it from commit time.
 
-**So sánh SIMPLE và REUSE:** dùng nhiều giá trị tham số với cùng hình dạng SQL, đồng thời kiểm soát cache kết quả để cache hit không che mất khác biệt về statement.
+**Comparing SIMPLE and REUSE:** use multiple parameter values with the same SQL shape while controlling result caching so cache hits do not mask statement differences.
 
-Kiểm thử SQL, số dòng, rollback và batch nên chạy trên DB/driver phù hợp môi trường đích. Mock Mapper không kiểm tra được `executeBatch()` thực sự diễn ra thế nào.
+Testing SQL, row counts, rollback, and batching should run on a DB/driver matching the target environment. Mocking Mappers cannot test how `executeBatch()` actually behaves.
 
-### 11.3. Cẩn thận khi đếm lời gọi bằng plugin
+### 11.3. Caution When Counting Calls with Plugins
 
-MyBatis cho phép plugin chặn các điểm mở rộng, trong đó có một số phương thức Executor. Nhưng lời gọi nội bộ giữa phương thức trên cùng đối tượng có thể không đi qua proxy plugin theo cách bạn dự đoán.
+MyBatis allows plugins to intercept extension points, including certain Executor methods. However, internal calls between methods on the same object may not pass through the plugin proxy the way you expect.
 
-Log plugin ở một phương thức không tự chứng minh mọi nhánh nội bộ hoặc mọi lượt JDBC đều được quan sát. Muốn đếm thực thi SQL, cần chọn đúng tầng, có thể kết hợp log JDBC hoặc số liệu DB.
+Plugin logging on one method does not automatically prove every internal branch or every JDBC round-trip was observed. To count SQL executions, pick the right layer, potentially combining JDBC logging or DB metrics.
 
-## 12. Những ngộ nhận cần tránh
+## 12. Misconceptions to Avoid
 
-| Ngộ nhận | Cách hiểu đúng |
+| Misconception | Correct Understanding |
 | --- | --- |
-| Mỗi lời gọi Mapper đều thực thi SQL ngay | Cache có thể trả kết quả; BATCH có thể trì hoãn cập nhật |
-| REUSE dùng lại kết quả truy vấn | REUSE tập trung tái sử dụng statement |
-| BATCH gom select thành một truy vấn | BATCH chủ yếu tổ chức cập nhật qua batch JDBC |
-| Giá trị int từ update luôn là số dòng | Với BATCH, cần kết quả sau flush |
-| Flush nghĩa dữ liệu đã commit | Flush thực thi việc chờ; commit hoàn tất giao dịch |
-| Batch lỗi thì chưa ghi dòng nào | Một phần có thể đã thực thi; cần rollback đúng giao dịch |
-| useCache=false tắt mọi cấp cache | Không thay thế chính sách cache cục bộ |
-| Update tự làm mọi namespace nhất quán | Phạm vi cache và các nguồn ghi khác vẫn cần được thiết kế |
-| Đổi Executor sửa được SQL chậm hoặc N+1 | Cần xử lý SQL, kế hoạch thực thi và cách tải liên kết |
-| Session dùng chung tùy ý giữa thread | SqlSession thông thường không được chia sẻ theo cách đó |
+| Every Mapper call executes SQL immediately | Cache may return results; BATCH may defer updates |
+| REUSE reuses query results | REUSE focuses on reusing statements |
+| BATCH combines selects into one query | BATCH primarily organizes updates via JDBC batching |
+| The int return from update is always row count | With BATCH, check results after flush |
+| Flush means data is committed | Flush executes pending work; commit completes the transaction |
+| If a batch fails, zero rows were written | Some statements may have executed; proper transaction rollback is needed |
+| useCache=false disables every cache level | Does not replace local cache policy |
+| An update automatically keeps all namespaces consistent | Cache scope and other write sources still require design |
+| Changing Executor fixes slow SQL or N+1 | Must address SQL, execution plans, and association loading |
+| Sessions can be shared freely across threads | Ordinary SqlSessions must not be shared that way |
 
-## 13. Bài tập tự kiểm tra
+## 13. Self-Check Exercises
 
-### Bài 1 — Theo dõi truy vấn
+### Exercise 1 — Tracing Queries
 
-Với `SIMPLE`, cache cục bộ theo session và không có cache cấp hai:
+With `SIMPLE`, session-scoped local cache, and no second-level cache:
 
 ```text
 findById(101)
@@ -648,24 +648,24 @@ findById(101)
 commit
 ```
 
-Giải thích lần nào có thể dùng cache, vì sao update ảnh hưởng lần đọc sau và vì sao commit vẫn riêng với thực thi SQL.
+Explain which calls can use cache, why the update affects the subsequent read, and why commit remains distinct from SQL execution.
 
-**Hướng trả lời:** lần đọc thứ hai có thể dùng cache cục bộ. Update xóa cache cục bộ, nên lần đọc tiếp theo cần lấy dữ liệu phù hợp sau cập nhật. Các thay đổi vẫn cần commit; đọc được thay đổi của chính giao dịch chưa chứng minh giao dịch khác đã thấy chúng.
+**Answer guide:** The second read can use local cache. The update clears local cache, so the next read must fetch appropriate post-update data. Changes still require commit; reading the transaction's own changes does not prove other transactions can see them yet.
 
-### Bài 2 — Chọn chiến lược theo hợp đồng
+### Exercise 2 — Choosing a Strategy by Contract
 
-Một chức năng cần trừ tồn kho rồi quyết định ngay có ghi đơn hàng hay không. Chức năng khác nhập nhiều dòng và chỉ cần xác nhận cả lô trước commit. Chọn chiến lược xuất phát và nêu thông tin cần đo trước khi tối ưu.
+One feature must deduct stock and immediately decide whether to record an order. Another feature imports many rows and only needs to confirm the entire batch before commit. Choose a starting strategy and list what metrics should be measured before optimizing.
 
-**Hướng trả lời:** chức năng đầu có thể bắt đầu với `SIMPLE` để kiểm tra số dòng ngay. Chức năng nhập có thể đánh giá `BATCH`, kiểm tra driver, kích thước lô, thời điểm flush, lỗi từng phần và ranh giới giao dịch. Không chọn chỉ theo số lượng dòng.
+**Answer guide:** The first feature can start with `SIMPLE` to inspect row counts immediately. The import feature can evaluate `BATCH`, checking driver behavior, batch size, flush timing, partial failures, and transaction boundaries. Do not choose based solely on row count.
 
-### Bài 3 — Phát hiện nhầm lẫn giao dịch
+### Exercise 3 — Spotting Transaction Confusion
 
-Chương trình flush sau mỗi 500 lệnh, lỗi ở lệnh 1.200 và muốn giữ 1.000 lệnh đầu. Có thể kết luận đã lưu bền 1.000 lệnh đầu chỉ từ hai lần flush không?
+A program flushes after every 500 commands, fails at command 1,200, and wants to keep the first 1,000 commands. Can we conclude the first 1,000 commands are durably saved solely from the two flushes?
 
-**Hướng trả lời:** không. Nếu tất cả thuộc một giao dịch chưa commit, flush không tạo các mốc lưu bền độc lập. Muốn giữ nhóm trước sau lỗi nhóm sau phải thiết kế commit theo nhóm và chấp nhận tính nguyên tử tương ứng.
+**Answer guide:** No. If all belong to one uncommitted transaction, flush does not create independent durable checkpoints. To preserve earlier groups when a later group fails, design per-group commits and accept the corresponding atomicity semantics.
 
-## 14. Điểm cần ghi nhớ
+## 14. Key Takeaways
 
-Executor điều phối cache, statement, batch và phối hợp giao dịch trong MyBatis. Nó giao công việc chi tiết cho các handler; SQL và quy tắc nghiệp vụ vẫn do ứng dụng quyết định.
+The Executor coordinates caching, statements, batching, and transaction integration in MyBatis. It delegates detailed work to handlers; SQL and business rules remain up to the application.
 
-Khi phân tích một thao tác, hãy xác định **loại Executor, SQL cụ thể, trạng thái cache và ranh giới giao dịch thực tế**. Với `BATCH`, thêm câu hỏi: **việc chờ đã được flush chưa, và số dòng thực tế được xác nhận ở đâu?** Những câu hỏi này nối hành vi trong Java với điều xảy ra tại JDBC và DB.
+When analyzing an operation, identify **the Executor type, concrete SQL, cache state, and actual transaction boundary**. With `BATCH`, add the questions: **has pending work been flushed yet, and where are actual row counts verified?** These questions connect Java behavior with what happens at JDBC and the DB.

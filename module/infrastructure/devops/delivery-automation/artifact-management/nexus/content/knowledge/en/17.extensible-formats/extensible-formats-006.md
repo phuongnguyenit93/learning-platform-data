@@ -1,68 +1,68 @@
-# Đánh giá Conan, Conda, Composer và RubyGems theo hệ sinh thái
+# Evaluating Conan, Conda, Composer, and RubyGems by Ecosystem
 
-> **Chương:** Định dạng mở rộng
-> **Học phần:** DEVOPS_DELIVERY_AUTOMATION_ARTIFACT_MANAGEMENT_NEXUS
-> **Phạm vi:** Đánh giá mô hình package, metadata, client, khả năng tương thích Nexus, bảo mật và CI/CD cho Conan, Conda, Composer và RubyGems.
+> **Chapter:** Extensible Formats
+> **Module:** DEVOPS_DELIVERY_AUTOMATION_ARTIFACT_MANAGEMENT_NEXUS
+> **Scope:** Evaluating package models, metadata, clients, Nexus compatibility, security, and CI/CD for Conan, Conda, Composer, and RubyGems.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
-1. Mô tả package model và luồng phân phối của bốn hệ sinh thái.
-2. Phân biệt package identity, metadata, dependency resolution và platform variants.
-3. Đánh giá native format support của Nexus theo đúng version, edition và repository type.
-4. Chọn hosted/proxy/group hoặc service chuyên dụng phù hợp với từng client.
-5. Thiết kế publish, consume, cache, xác thực, integrity và backup.
-6. Lập PoC và ma trận quyết định dựa trên kiểm thử end-to-end.
+After this lesson, you will be able to:
+1. Describe the package models and distribution workflows of all four ecosystems.
+2. Distinguish package identity, metadata, dependency resolution, and platform variants.
+3. Evaluate Nexus native format support for the exact version, edition, and repository types.
+4. Select hosted/proxy/group or dedicated services suited to each client.
+5. Design publishing, consumption, caching, authentication, integrity, and backups.
+6. Build PoCs and decision matrices grounded in end-to-end testing.
 
-## 2. Bốn hệ sinh thái giải quyết bốn bài toán khác nhau
+## 2. Four Ecosystems Solving Four Different Problems
 
-Conan, Conda, Composer và RubyGems đều quản lý dependency nhưng không dùng chung giao thức hay đơn vị artifact.
+Conan, Conda, Composer, and RubyGems all manage dependencies, yet they do not share protocols or artifact units.
 
-| Hệ sinh thái | Đối tượng chính | Định danh package | Metadata/resolve | Client |
+| Ecosystem | Primary Objects | Package Identity | Metadata/Resolve | Client |
 | --- | --- | --- | --- | --- |
-| **Conan** | C/C++ recipe và binary package | Recipe reference, revision, package ID/revision | Recipe, settings, options, compiler/architecture | conan CLI |
-| **Conda** | Python, native library, môi trường khoa học dữ liệu | Name, version, build string, platform/subdir | Channel, repodata và package metadata | conda, mamba, micromamba |
-| **Composer** | PHP library/application | vendor/package và version constraint | composer.json, repository metadata, dist/source, lockfile | composer CLI |
-| **RubyGems** | Ruby library/gem | Gem name, version, platform | Gem specification, index/compact index, gem archive | gem, bundle |
+| **Conan** | C/C++ recipes and binary packages | Recipe reference, revision, package ID/revision | Recipe, settings, options, compiler/architecture | conan CLI |
+| **Conda** | Python, native libraries, data science environments | Name, version, build string, platform/subdir | Channel, repodata, and package metadata | conda, mamba, micromamba |
+| **Composer** | PHP libraries/applications | vendor/package and version constraints | composer.json, repository metadata, dist/source, lockfile | composer CLI |
+| **RubyGems** | Ruby libraries/gems | Gem name, version, platform | Gem specification, index/compact index, gem archive | gem, bundle |
 
-### 2.1. Đặc tính cần lưu ý
+### 2.1. Characteristics to Note
 
-- **Conan:** Cùng recipe/version có thể sinh nhiều binary cho GCC/Clang/MSVC, Linux/Windows, x86_64/ARM64, Debug/Release và options khác nhau. Chỉ lưu recipe chưa đáp ứng consumer cần binary.
-- **Conda:** Channel có subdir theo platform và metadata để solver tìm package. Lưu file package mà không cập nhật repodata có thể khiến client không tìm thấy.
-- **Composer:** Client đọc metadata repository rồi tải dist archive hoặc source VCS. composer.lock khóa version/reference đã resolve.
-- **RubyGems:** Client cần gem payload cùng specifications/index và API tương thích. HTTP endpoint phục vụ file tĩnh không đương nhiên là gem server.
+- **Conan:** The same recipe/version can yield multiple binaries for GCC/Clang/MSVC, Linux/Windows, x86_64/ARM64, Debug/Release, and different options. Storing only the recipe does not satisfy consumers needing binaries.
+- **Conda:** Channels have platform subdirectories and metadata for the solver to locate packages. Storing package files without updating repodata can leave clients unable to find them.
+- **Composer:** Clients read repository metadata and download dist archives or VCS sources. `composer.lock` locks resolved versions/references.
+- **RubyGems:** Clients require gem payloads alongside specifications/index and compatible APIs. An HTTP endpoint serving static files is not automatically a gem server.
 
-**Hệ quả:** Không suy luận Nexus hỗ trợ đủ hosted/proxy/group cho một format chỉ vì hỗ trợ Maven/npm/Docker. Xác minh native format và từng repository type trong phiên bản/edition đang triển khai.
+**Implication:** Do not assume Nexus supports full hosted/proxy/group for a format just because it supports Maven/npm/Docker. Verify native formats and each repository type in the deployed version/edition.
 
-## 3. Native format và generic file storage
+## 3. Native Formats vs. Generic File Storage
 
-| Mức hỗ trợ | Ý nghĩa | Bằng chứng cần có |
+| Support Level | Meaning | Required Evidence |
 | --- | --- | --- |
-| **Native hosted** | Nexus hiểu format, publish/consume theo protocol | Repository format/type, client publish và download thành công |
-| **Native proxy** | Nexus hiểu request, cache metadata/nội dung từ remote | Remote URL, cache behavior và upstream test |
-| **Native group** | Nexus hợp nhất repository cùng format | Member config, resolution test, metadata behavior |
-| **Generic/raw hosted** | Lưu file theo đường dẫn, không hiểu package semantics | Upload/download file; metadata do hệ thống khác quản lý |
-| **Dịch vụ package bên ngoài** | Service chuyên dụng cung cấp protocol | API contract, auth, consistency, cache và owner |
+| **Native hosted** | Nexus understands the format and publishes/consumes via protocol | Repository format/type, successful client publish and download |
+| **Native proxy** | Nexus understands requests and caches metadata/content from remote | Remote URL, cache behavior, and upstream test |
+| **Native group** | Nexus aggregates repositories of the same format | Member config, resolution test, metadata behavior |
+| **Generic/raw hosted** | Stores files by path without understanding package semantics | File upload/download; metadata managed by an external system |
+| **External package service** | Dedicated service provides the protocol | API contract, auth, consistency, cache, and owner |
 
-Generic/raw hosted không tự tạo package index, dependency solver, revision API, upload protocol hoặc metadata refresh. Nếu dùng generic storage, phải xác định ai sinh metadata, ai cập nhật index và client nào tiêu thụ package.
+Generic/raw hosted does not automatically generate package indexes, dependency solvers, revision APIs, upload protocols, or metadata refreshes. If using generic storage, define who generates metadata, who updates indexes, and which clients consume packages.
 
-### 3.1. Khung xác minh Nexus
+### 3.1. Nexus Verification Framework
 
-Với từng ecosystem, kiểm tra:
-1. Native format có được bản Nexus hiện tại hỗ trợ không?
-2. Hosted, proxy và group có sẵn không? Có giới hạn edition/license?
-3. Client version nào tương thích? Endpoint/authentication scheme là gì?
-4. Metadata/index/repodata được tạo và cache như thế nào?
-5. Publish có tạo revision/version metadata tự động không?
-6. Có RBAC, routing, immutability và cleanup phù hợp không?
-7. Backup/restore gồm cả payload và metadata không?
-8. Sonatype support có bao gồm format/plugin/API đang định dùng không?
+For each ecosystem, check:
+1. Is the native format supported in the current Nexus version?
+2. Are hosted, proxy, and group available? Are there edition/license limits?
+3. Which client versions are compatible? What are the endpoint/authentication schemes?
+4. How are metadata/indexes/repodata generated and cached?
+5. Does publishing automatically create revision/version metadata?
+6. Are appropriate RBAC, routing, immutability, and cleanup available?
+7. Does backup/restore include both payloads and metadata?
+8. Does Sonatype support cover the planned format/plugin/API?
 
-Không gọi generic repository là Conan hosted hoặc RubyGems proxy nếu nó không implement protocol tương ứng.
+Do not label a generic repository as Conan hosted or RubyGems proxy if it does not implement the corresponding protocol.
 
-## 4. Conan: recipe, revision và binary compatibility
+## 4. Conan: Recipes, Revisions, and Binary Compatibility
 
-Conan quản lý dependency C/C++ bằng recipe và binary package. Reference khái quát:
+Conan manages C/C++ dependencies using recipes and binary packages. General reference format:
 
 ```text
 name/version@user/channel
@@ -70,16 +70,16 @@ zlib/1.3.1
 company-compression/2.4.0@acme/stable
 ```
 
-- **Recipe:** mô tả cách lấy source, build, package và dependency.
-- **Recipe revision (RREV):** định danh revision của recipe.
-- **Package ID:** biến thể binary theo settings/options/dependency configuration.
-- **Package revision (PREV):** định danh revision của binary package.
+- **Recipe:** describes how to fetch sources, build, package, and declare dependencies.
+- **Recipe revision (RREV):** identifies a revision of the recipe.
+- **Package ID:** binary variant determined by settings/options/dependency configuration.
+- **Package revision (PREV):** identifies a revision of a binary package.
 
-Một project có thể yêu cầu đúng recipe nhưng binary không có cho compiler/profile hiện tại. Conan có thể cần build từ source hoặc tải binary tương thích.
+A project may require an exact recipe while no binary exists for the current compiler/profile. Conan may need to build from source or download a compatible binary.
 
-### 4.1. Profile ảnh hưởng kết quả
+### 4.1. Profiles Affect Outcomes
 
-Profile mô tả build/host environment:
+Profiles describe build/host environments:
 
 ```ini
 [settings]
@@ -91,11 +91,11 @@ compiler.libcxx=libstdc++11
 build_type=Release
 ```
 
-Ví dụ minh họa; giá trị hợp lệ phụ thuộc Conan version/toolchain. Runner Linux/GCC và Windows/MSVC có thể cần binary khác nhau dù cùng package name/version.
+Illustrative example; valid values depend on Conan version/toolchain. Linux/GCC and Windows/MSVC runners may need different binaries for the exact same package name/version.
 
-### 4.2. Remote và workflow client
+### 4.2. Remotes and Client Workflow
 
-Lệnh khái quát cho Conan 2:
+General commands for Conan 2:
 
 ```bash
 conan --version
@@ -106,36 +106,36 @@ conan install . -pr:h=profiles/linux-gcc13 -pr:b=default
 conan upload "company-compression/2.4.0@acme/stable" --remote=company-conan --all
 ```
 
-Cú pháp và tùy chọn upload/auth thay đổi theo Conan 2.x; kiểm tra CLI version thực tế. Không đặt token trong history hoặc log. Remote cần hỗ trợ recipe/revision và binary package semantics để resolve/upload hoạt động.
+Upload/auth syntax and options vary across Conan 2.x; verify your actual CLI version. Never leave tokens in history or logs. The remote must support recipe/revision and binary package semantics for resolution/upload to work.
 
-### 4.3. Nexus và Conan
+### 4.3. Nexus and Conan
 
-Nếu Nexus version/edition không có native Conan format, raw hosted có thể lưu export/archive nhưng không tự cung cấp:
-- Conan remote API và authentication flow;
-- Recipe revisions, package IDs và package revisions;
-- Tìm kiếm binary theo profile/settings/options;
-- Publish semantics tương thích lệnh upload của Conan;
-- Metadata để client resolve dependency graph.
+If a Nexus version/edition lacks native Conan format support, raw hosted can store exports/archives, but does not automatically provide:
+- Conan remote API and authentication flows;
+- Recipe revisions, package IDs, and package revisions;
+- Binary lookups by profile/settings/options;
+- Publish semantics compatible with Conan upload commands;
+- Metadata for clients to resolve dependency graphs.
 
-Khi đó, đánh giá Conan server/repository service tương thích Conan 2 hoặc nền tảng có native support. Nexus generic có thể giữ release bundle/export bổ trợ, còn consumer cần remote Conan thực sự.
+In that case, evaluate a Conan 2-compatible server/repository service or a platform with native support. Nexus generic can retain supplementary release bundles/exports, while consumers require a true Conan remote.
 
-### 4.4. Tiêu chí PoC Conan
+### 4.4. Conan PoC Criteria
 
-| Tiêu chí | Test |
+| Criterion | Test |
 | --- | --- |
-| Recipe/RREV | Publish hai recipe revisions và resolve đúng revision |
-| Package ID/PREV | Publish binary Linux/Windows, pull theo profile |
-| Remote auth | Read identity không upload được |
-| Search/list | Tìm reference, version và revision |
-| Binary cache | So sánh warm cache/cold cache |
-| Immutability | Kiểm tra upload lại reference release |
-| Backup/restore | Restore rồi install bằng client sạch |
+| Recipe/RREV | Publish two recipe revisions and resolve the right revision |
+| Package ID/PREV | Publish Linux/Windows binaries, pull by profile |
+| Remote auth | Read identity cannot upload |
+| Search/list | Search reference, version, and revision |
+| Binary cache | Compare warm cache vs. cold cache |
+| Immutability | Test re-uploading a release reference |
+| Backup/restore | Restore and install using a clean client |
 
-**Đánh giá:** Conan phù hợp với C/C++ cần quản lý binary theo compiler/platform. Chỉ chọn Nexus làm remote chính khi native format/protocol được xác nhận đầy đủ.
+**Assessment:** Conan suits C/C++ workflows requiring binary management per compiler/platform. Only choose Nexus as the primary remote when full native format/protocol support is confirmed.
 
-## 5. Conda: channel, subdir và repodata
+## 5. Conda: Channels, Subdirs, and Repodata
 
-Conda package thường là archive có tên, version, build string, dependencies và platform. Channel có cấu trúc:
+Conda packages are typically archives with name, version, build string, dependencies, and platform. Channel structure:
 
 ```text
 acme-channel/
@@ -147,13 +147,13 @@ acme-channel/
 └── noarch/
 ```
 
-Metadata channel, ví dụ repodata.json hoặc định dạng tương ứng phiên bản Conda, mô tả package cho solver. Package có thể là .conda hoặc archive cũ .tar.bz2.
+Channel metadata, such as `repodata.json` or formats matching the Conda version, describes packages for the solver. Packages may be `.conda` or legacy `.tar.bz2` archives.
 
-**Channel không chỉ là thư mục chứa file.** Upload package mà không cập nhật index có thể khiến solver không tìm thấy hoặc chọn sai package.
+**A channel is not merely a directory of files.** Uploading packages without updating the index can prevent the solver from finding them or cause it to pick the wrong package.
 
-### 5.1. Channel priority và platform
+### 5.1. Channel Priority and Platforms
 
-Conda solver xét package name/version/build, dependencies, platform/subdir, channel priority và constraints từ environment. Ví dụ:
+The Conda solver evaluates package name/version/build, dependencies, platform/subdir, channel priority, and environment constraints. Example:
 
 ```yaml
 channels:
@@ -166,11 +166,11 @@ dependencies:
   - zlib
 ```
 
-Strict channel priority có semantics riêng của Conda, không tương đương member order của Nexus group. Client có thể chọn package khác khi channel order hoặc subdir thay đổi.
+Strict channel priority carries Conda-specific semantics, which are not equivalent to Nexus group member order. Clients may select different packages when channel order or subdirs change.
 
-### 5.2. Build và publish
+### 5.2. Build and Publish
 
-Ví dụ conda-build:
+Example `conda-build`:
 
 ```bash
 conda --version
@@ -180,37 +180,37 @@ conda build recipe/
 conda build recipe/ --output
 ```
 
-Publish package cần channel server hỗ trợ upload và metadata refresh. Công cụ upload phụ thuộc server. Công cụ upload dành cho Anaconda Cloud không phải lệnh generic cho mọi endpoint Nexus. Với channel tự host, dùng API/client mà channel server công bố.
+Publishing packages requires a channel server supporting uploads and metadata refreshes. Upload tools depend on the server. Upload tools built for Anaconda Cloud are not generic commands for arbitrary Nexus endpoints. For self-hosted channels, use the API/client published by the channel server.
 
-### 5.3. Nexus và Conda
+### 5.3. Nexus and Conda
 
-Nếu Nexus không có native Conda repository, generic hosted lưu .conda hoặc repodata.json không tự bảo đảm:
-- Upload cập nhật metadata và subdir index;
-- Repodata patching/package removal hoạt động;
-- Proxy cache giữ metadata/package đồng bộ;
-- Client auth và upload API tương thích Conda tooling;
-- Channel priority và solver behavior được bảo toàn.
+If Nexus lacks a native Conda repository, generic hosted storing `.conda` or `repodata.json` does not automatically guarantee:
+- Uploads update metadata and subdir indexes;
+- Repodata patching/package removal works;
+- Proxy caches keep metadata/packages synchronized;
+- Client auth and upload APIs match Conda tooling;
+- Channel priority and solver behavior are preserved.
 
-Có thể dùng channel server chuyên dụng hoặc dịch vụ quản lý Conda channel. Nexus generic/raw có thể lưu environment snapshot hoặc release bundle, nhưng không thay thế channel server nếu thiếu lớp metadata/API riêng.
+You can use a dedicated channel server or Conda channel management service. Nexus generic/raw can store environment snapshots or release bundles, but cannot replace a channel server if a dedicated metadata/API layer is missing.
 
-### 5.4. Tiêu chí PoC Conda
+### 5.4. Conda PoC Criteria
 
-| Tiêu chí | Test |
+| Criterion | Test |
 | --- | --- |
-| Channel/subdir | Resolve trên Linux-64, Win-64 và noarch |
-| Repodata generation | Upload rồi query index |
-| Metadata refresh | Thêm version mới, kiểm tra client sạch |
-| Channel priority | Cùng package ở hai channel |
-| Integrity | Hash package khớp metadata |
-| Publish | CI upload bằng service identity |
-| Retention | Cleanup không làm hỏng index |
-| Offline | Resolve từ channel nội bộ khi upstream mất |
+| Channel/subdir | Resolve on Linux-64, Win-64, and noarch |
+| Repodata generation | Upload then query index |
+| Metadata refresh | Add new version, verify with clean client |
+| Channel priority | Same package in two channels |
+| Integrity | Package hash matches metadata |
+| Publish | CI uploads via service identity |
+| Retention | Cleanup does not corrupt index |
+| Offline | Resolve from internal channel when upstream is down |
 
-**Đánh giá:** Conda cần channel server hiểu platform layout và metadata. Raw file storage chỉ phù hợp bundle/backup nếu client workflow được quản lý riêng.
+**Assessment:** Conda requires a channel server that understands platform layouts and metadata. Raw file storage only suits bundles/backups when client workflows are managed separately.
 
-## 6. Composer: PHP package, repository metadata và lockfile
+## 6. Composer: PHP Packages, Repository Metadata, and Lockfiles
 
-Composer quản lý PHP package theo tên dạng:
+Composer manages PHP packages named as:
 
 ```text
 vendor/package
@@ -218,15 +218,15 @@ acme/http-client
 symfony/console
 ```
 
-composer.json mô tả package, version/source, yêu cầu PHP/extensions và dependencies. composer.lock ghi version/reference đã resolve để cài đặt có thể tái lập.
+`composer.json` describes the package, version/source, PHP/extension requirements, and dependencies. `composer.lock` records resolved versions/references for reproducible installs.
 
-Nguồn package có thể là Packagist, repository Composer, VCS, artifact archive hoặc path repository.
+Package sources can be Packagist, Composer repositories, VCS, artifact archives, or path repositories.
 
-### 6.1. Metadata, dist và source
+### 6.1. Metadata, Dist, and Source
 
-Composer repository thường cung cấp metadata, ví dụ packages/provider files hoặc metadata theo schema Composer. Metadata trỏ đến dist archive hoặc source VCS cùng dependencies/version constraints.
+Composer repositories typically serve metadata such as packages/provider files or metadata following the Composer schema. Metadata points to dist archives or VCS sources along with dependencies/version constraints.
 
-Ví dụ:
+Example:
 
 ```json
 {
@@ -242,9 +242,9 @@ Ví dụ:
 }
 ```
 
-Composer có quy tắc repository priority và canonical repository. Một repository canonical có thể ngăn package cùng tên tiếp tục được tìm ở repository thấp hơn khi package không có trong nguồn canonical, tùy version/configuration. Cần test để chống dependency confusion.
+Composer enforces repository priority and canonical repository rules. A canonical repository can stop same-named packages from falling through to lower-priority repositories when absent from the canonical source, depending on version/configuration. Test this to defend against dependency confusion.
 
-### 6.2. Client workflow
+### 6.2. Client Workflow
 
 ```bash
 composer --version
@@ -253,38 +253,38 @@ composer update --no-interaction
 composer install --no-interaction --prefer-dist
 ```
 
-- composer update resolve lại constraints và thường thay đổi lockfile.
-- composer install sử dụng lockfile để cài version đã khóa.
-- composer validate kiểm tra cấu trúc metadata.
-- --prefer-dist ưu tiên archive khi repository cung cấp; không bảo đảm package nào cũng có dist.
+- `composer update` re-resolves constraints and usually modifies the lockfile.
+- `composer install` uses the lockfile to install locked versions.
+- `composer validate` checks metadata structure.
+- `--prefer-dist` prefers archives when provided by the repository; it does not guarantee every package has a dist.
 
-Trong CI release/production, commit lockfile và dùng install thay vì resolve lại constraints chưa khóa.
+In release/production CI, commit the lockfile and run `install` instead of re-resolving unlocked constraints.
 
-### 6.3. Nexus và Composer
+### 6.3. Nexus and Composer
 
-Nếu Nexus không có native Composer format, generic hosted có thể lưu ZIP/tarball nhưng không tự sinh metadata Composer; không tự biến Git repository thành Composer repository; client vẫn cần metadata endpoint và dist URLs tương thích. Auth và cache metadata/archive phải nhất quán.
+If Nexus lacks native Composer format support, generic hosted can store ZIPs/tarballs but does not automatically generate Composer metadata, does not turn Git repositories into Composer repositories, and clients still require compatible metadata endpoints and dist URLs. Auth and metadata/archive caching must remain consistent.
 
-Có thể dùng private Composer repository service hoặc công cụ tạo metadata như Satis, hoặc dịch vụ chuyên dụng. Nexus generic/raw có thể lưu archive nhưng phải xác định ai sinh metadata, ai vận hành endpoint và ai cập nhật package index.
+You can use a private Composer repository service, a metadata generator like Satis, or a dedicated service. Nexus generic/raw can store archives, provided you define who generates metadata, operates the endpoint, and updates the package index.
 
-### 6.4. Tiêu chí PoC Composer
+### 6.4. Composer PoC Criteria
 
-| Tiêu chí | Test |
+| Criterion | Test |
 | --- | --- |
-| Metadata | Composer đọc packages/provider metadata |
-| Canonical/priority | Package nội bộ không fallback public trái policy |
-| Dist archive | URL archive tải được bằng read identity |
-| VCS source | Clone source hoạt động nếu policy cho phép |
-| Lockfile | Install dùng đúng version/reference |
-| Auth | Token không lộ trong logs |
-| Cache | Metadata mới không stale |
-| Publish | Release package và update metadata |
-| Backup | Restore metadata và dist cùng tham chiếu |
+| Metadata | Composer reads packages/provider metadata |
+| Canonical/priority | Internal packages do not fall back to public against policy |
+| Dist archive | Archive URL downloads via read identity |
+| VCS source | Source cloning works if permitted by policy |
+| Lockfile | Install uses exact locked versions/references |
+| Auth | Tokens do not leak into logs |
+| Cache | New metadata is not stale |
+| Publish | Release package and update metadata |
+| Backup | Restore metadata and dist together with intact references |
 
-**Đánh giá:** Composer phù hợp PHP projects cần private package repository và lockfile reproducibility. Lưu archive trên Nexus không tự tạo Composer registry đầy đủ.
+**Assessment:** Composer suits PHP projects requiring private package repositories and lockfile reproducibility. Storing archives in Nexus alone does not build a full Composer registry.
 
-## 7. RubyGems: gem, specifications và index
+## 7. RubyGems: Gems, Specifications, and Indexes
 
-RubyGems phân phối library/application dạng .gem. Metadata chứa tên, version, platform, dependencies và yêu cầu Ruby/RubyGems.
+RubyGems distributes libraries/applications as `.gem` files. Metadata contains name, version, platform, dependencies, and Ruby/RubyGems requirements.
 
 ```text
 acme-logging-2.4.1.gem
@@ -292,13 +292,13 @@ rails-7.x.gem
 nokogiri-<version>-<platform>.gem
 ```
 
-Bundler dùng Gemfile và Gemfile.lock để resolve dependency graph. Project có thể trỏ RubyGems.org hoặc private gem server.
+Bundler uses `Gemfile` and `Gemfile.lock` to resolve the dependency graph. Projects can point to RubyGems.org or a private gem server.
 
-### 7.1. Gem server protocol
+### 7.1. Gem Server Protocol
 
-RubyGems client cần endpoint/index theo protocol, không chỉ file .gem. Gem server có thể cung cấp gem payload, specifications/compact index, API upload/push, dependency metadata và authentication.
+RubyGems clients require protocol endpoints/indexes, not just `.gem` files. A gem server provides gem payloads, specifications/compact indexes, upload/push APIs, dependency metadata, and authentication.
 
-Ví dụ Gemfile:
+Example Gemfile:
 
 ```ruby
 source "https://gems.example.internal" do
@@ -306,9 +306,9 @@ source "https://gems.example.internal" do
 end
 ```
 
-Với nhiều source, Bundler có source scoping và cảnh báo về dependency lấy từ nhiều nguồn. Khai báo source rõ ràng để gem nội bộ không fallback tới RubyGems.org ngoài policy.
+With multiple sources, Bundler performs source scoping and warns about dependencies pulled from multiple sources. Declare sources explicitly so internal gems do not fall back to RubyGems.org against policy.
 
-### 7.2. Build, publish và install
+### 7.2. Build, Publish, and Install
 
 ```bash
 ruby --version
@@ -319,128 +319,128 @@ gem install acme-logging --source https://gems.example.internal
 gem push acme-logging-2.4.1.gem --host https://gems.example.internal
 ```
 
-gem push chỉ hoạt động nếu server hỗ trợ API upload RubyGems và credential theo cơ chế server. Raw hosted URL của Nexus không tự trở thành RubyGems push endpoint. Bundler production thường dùng bundle install theo Gemfile.lock.
+`gem push` only works if the server supports the RubyGems upload API and server-compatible credentials. A Nexus Raw hosted URL does not automatically act as a RubyGems push endpoint. Production Bundler workflows typically run `bundle install` against `Gemfile.lock`.
 
-### 7.3. Nexus và RubyGems
+### 7.3. Nexus and RubyGems
 
-Nếu Nexus không có native RubyGems repository, generic hosted có thể lưu file .gem nhưng không cung cấp gem index/specifications hoặc push API. Cân nhắc private gem server tương thích RubyGems; Nexus generic/raw chỉ lưu archive khi kiến trúc cần.
+If Nexus lacks a native RubyGems repository, generic hosted can store `.gem` files but does not provide gem indexes/specifications or push APIs. Consider a RubyGems-compatible private gem server; Nexus generic/raw stores archives only when the architecture calls for it.
 
-Nếu dùng adapter, chỉ rõ path/package naming/release manifest, ai sinh và refresh index, ai xử lý upload/auth API, lockfile/integrity, cache, cleanup và backup.
+If using an adapter, specify paths/package naming/release manifests, who generates and refreshes indexes, who handles upload/auth APIs, lockfiles/integrity, caching, cleanup, and backups.
 
-### 7.4. Tiêu chí PoC RubyGems
+### 7.4. RubyGems PoC Criteria
 
-| Tiêu chí | Test |
+| Criterion | Test |
 | --- | --- |
-| Gem download | gem install tải đúng package |
-| Specification/index | Remote list và Bundler resolve được version |
-| Upload API | gem push publish vào private source |
-| Auth | Read/push token riêng |
-| Platform variants | Resolve đúng gem cho platform |
-| Lockfile | bundle install tái lập |
-| Source isolation | Gem nội bộ không fallback public |
-| Integrity | Hash .gem khớp release record |
-| Metadata refresh | Version mới xuất hiện |
-| Restore | Restore index cùng payload |
+| Gem download | `gem install` fetches the exact package |
+| Specification/index | Remote list and Bundler resolve versions |
+| Upload API | `gem push` publishes to the private source |
+| Auth | Separate read/push tokens |
+| Platform variants | Correct platform gem resolved |
+| Lockfile | `bundle install` is reproducible |
+| Source isolation | Internal gems do not fall back to public |
+| Integrity | `.gem` hash matches release record |
+| Metadata refresh | New versions appear |
+| Restore | Restore index alongside payloads |
 
-**Đánh giá:** RubyGems cần private gem server có index và upload API tương thích. File hosting đơn thuần không đáp ứng toàn bộ protocol.
+**Assessment:** RubyGems requires a private gem server with compatible indexes and upload APIs. Plain file hosting does not satisfy the full protocol.
 
-## 8. So sánh tổng hợp
+## 8. Comprehensive Comparison
 
-| Tiêu chí | Conan | Conda | Composer | RubyGems |
+| Criterion | Conan | Conda | Composer | RubyGems |
 | --- | --- | --- | --- | --- |
-| Đơn vị cần giữ | Recipe + binary revisions | Archive + channel metadata/subdir | Metadata + dist/source | Gem + specs/index/API |
-| Platform sensitivity | Rất cao | Cao | Phụ thuộc PHP/extensions | Có platform gems |
-| Metadata trọng yếu | RREV, package ID, PREV | Repodata/channel index | packages/provider metadata | Specs/compact index |
-| Reproducibility | Profile, recipe/revisions | Environment lock/spec và build string | composer.lock | Gemfile.lock |
+| Units to preserve | Recipe + binary revisions | Archive + channel metadata/subdir | Metadata + dist/source | Gem + specs/index/API |
+| Platform sensitivity | Very high | High | Depends on PHP/extensions | Has platform gems |
+| Critical metadata | RREV, package ID, PREV | Repodata/channel index | packages/provider metadata | Specs/compact index |
+| Reproducibility | Profile, recipe/revisions | Environment lock/spec and build string | composer.lock | Gemfile.lock |
 | Publish | Conan remote API | Channel server/upload tooling | Composer repository publisher | RubyGems push API |
 | Raw fallback | Bundle/export | Channel snapshot/archive | ZIP/dist archive | Gem archive |
 
-### 8.1. Ma trận quyết định với Nexus
+### 8.1. Decision Matrix with Nexus
 
-Đây là khung xác minh, không phải cam kết tính năng cho mọi Nexus version/edition:
+This is a verification framework, not a feature guarantee across every Nexus version/edition:
 
-| Ecosystem | Native capability cần chứng minh | Nếu thiếu | Điều kiện quyết định |
+| Ecosystem | Native Capability to Prove | If Missing | Decision Condition |
 | --- | --- | --- | --- |
-| Conan | Remote API, recipe/binary revisions, auth | Conan-compatible service; Nexus giữ bundle phụ trợ | Client cài binary đúng profile |
-| Conda | Channel, subdir, repodata, upload/index refresh | Conda channel server; Nexus giữ snapshot/archive | Solver hoạt động nội bộ, metadata nhất quán |
-| Composer | Metadata, dist/source, auth, publish | Private Composer repository service; Nexus lưu archive | Install/publish end-to-end |
-| RubyGems | Index/specs, push API, auth | RubyGems-compatible server; Nexus lưu gem archive | Bundler/gem client hoạt động end-to-end |
+| Conan | Remote API, recipe/binary revisions, auth | Conan-compatible service; Nexus keeps auxiliary bundles | Client installs binaries matching profile |
+| Conda | Channel, subdir, repodata, upload/index refresh | Conda channel server; Nexus keeps snapshots/archives | Solver works internally, metadata consistent |
+| Composer | Metadata, dist/source, auth, publish | Private Composer repository service; Nexus stores archives | End-to-end install/publish |
+| RubyGems | Index/specs, push API, auth | RubyGems-compatible server; Nexus stores gem archives | End-to-end Bundler/gem client operation |
 
-Đừng chọn generic/raw chỉ để có URL nội bộ. Nếu developer vẫn resolve dependency từ Internet hoặc phải dùng registry ngoài để tìm metadata, mục tiêu kiểm soát nguồn chưa đạt.
+Do not pick generic/raw solely to have an internal URL. If developers still resolve dependencies from the Internet or rely on external registries for metadata, source governance has not been achieved.
 
-## 9. Quy trình lựa chọn repository
+## 9. Repository Selection Workflow
 
-### Bước 1 — Thu thập nhu cầu
+### Step 1 — Gather Requirements
 
-Ghi rõ ngôn ngữ/runtime, package public/nội bộ/đối tác, platform variants, yêu cầu offline, nhu cầu publish, retention, rollback, owner và quyền.
+Document languages/runtimes, public/internal/partner packages, platform variants, offline requirements, publish needs, retention, rollback, owners, and permissions.
 
-### Bước 2 — Xác nhận client workflow
+### Step 2 — Validate Client Workflows
 
-Dùng consumer sạch đại diện: Conan version/profile/remote; Conda/mamba version/environment; Composer version/lockfile; Ruby/Bundler/RubyGems version/Gemfile.lock. Kiểm tra resolve, install và publish bằng credential thật trong lab.
+Use representative clean consumers: Conan version/profile/remote; Conda/mamba version/environment; Composer version/lockfile; Ruby/Bundler/RubyGems version/Gemfile.lock. Test resolution, installation, and publishing using real credentials in a lab.
 
-### Bước 3 — Xác minh native support
+### Step 3 — Verify Native Support
 
-1. Tìm format/repository type được hỗ trợ trên đúng bản cài.
-2. Kiểm tra hosted/proxy/group và edition/license.
-3. Xác minh API, auth và metadata behavior.
-4. Đọc giới hạn cache, routing, size và concurrency.
-5. Xác nhận phạm vi Sonatype support cho cấu hình đề xuất.
+1. Check supported formats/repository types on the exact installed release.
+2. Check hosted/proxy/group and edition/license.
+3. Verify API, auth, and metadata behavior.
+4. Review cache, routing, size, and concurrency limits.
+5. Confirm Sonatype support coverage for the proposed configuration.
 
-Nếu native support thiếu, tiến hành PoC với service chuyên dụng/adapter trước khi dùng raw storage.
+If native support is missing, run a PoC with a dedicated service/adapter before falling back to raw storage.
 
-### Bước 4 — Thiết kế nguồn và quyền
+### Step 4 — Design Sources and Permissions
 
-Tách hosted/private service để publish, proxy để cache upstream nếu native format hỗ trợ, group để đọc hợp nhất nếu có, generic bundle để lưu export/archive. Tách read, publish và admin identities.
+Separate hosted/private services for publishing, proxies for upstream caching when supported natively, groups for unified reads if available, and generic bundles for exports/archives. Separate read, publish, and admin identities.
 
-### Bước 5 — Test collision và fallback
+### Step 5 — Test Collisions and Fallbacks
 
-Kiểm tra package chỉ có nội bộ, chỉ có public, trùng name/version nhưng digest khác, metadata mới sau cache và package bị thu hồi nhưng local cache còn. Chứng minh package nội bộ không fallback public ngoài policy.
+Test internal-only packages, public-only packages, colliding name/version with differing digests, updated metadata after caching, and yanked/revoked packages still in local caches. Prove internal packages do not fall back to public against policy.
 
-### Bước 6 — Backup và restore
+### Step 6 — Backup and Restore
 
-Backup payload, metadata/index/repodata/specifications, repository config, permissions và release record. Sau restore, dùng client sạch để resolve/install thực tế. Chỉ kiểm tra blob tồn tại là chưa đủ; metadata phải trỏ đúng payload.
+Back up payloads, metadata/indexes/repodata/specifications, repository configs, permissions, and release records. After restoring, run actual resolution/installation from a clean client. Checking that blobs exist is insufficient; metadata must point to the exact payloads.
 
-## 10. Bảo mật xuyên hệ sinh thái
+## 10. Cross-Ecosystem Security
 
-### 10.1. Namespace và nguồn tin cậy
+### 10.1. Namespaces and Trusted Sources
 
-- Dành namespace nội bộ rõ ràng, owner được xác định.
-- Ngăn package nội bộ fallback public ngoài policy.
-- Cấu hình source priority/canonical policy theo client; member order chỉ có ý nghĩa trong native group tương ứng.
-- Review package name, version, upstream source, maintainer và provenance.
-- Tách endpoint/team cho package nhạy cảm hoặc yêu cầu license khác nhau.
+- Reserve clear internal namespaces with designated owners.
+- Prevent internal packages from falling back to public against policy.
+- Configure source priority/canonical policies on clients; member order only applies within corresponding native groups.
+- Review package names, versions, upstream sources, maintainers, and provenance.
+- Separate endpoints/teams for sensitive packages or distinct license requirements.
 
-### 10.2. Credential và quyền
+### 10.2. Credentials and Permissions
 
-| Vai trò | Quyền phù hợp |
+| Role | Appropriate Permissions |
 | --- | --- |
-| Developer/CI consumer | Read repository/group cần thiết |
-| Build publisher | Upload vào hosted/private service của team |
-| Scanner | Read package và ghi scan evidence ở hệ thống scan |
-| Repository administrator | Quản lý remote, members, role, retention |
-| Production deploy | Read artifact/version đã phê duyệt |
+| Developer/CI consumer | Read required repositories/groups |
+| Build publisher | Upload to team's hosted/private service |
+| Scanner | Read packages and record scan evidence in scanning system |
+| Repository administrator | Manage remotes, members, roles, retention |
+| Production deploy | Read approved artifacts/versions |
 
-Không chia sẻ admin token cho build job. Dùng credential ngắn hạn, secret manager và audit log.
+Never share admin tokens with build jobs. Use short-lived credentials, secret managers, and audit logs.
 
-### 10.3. Integrity, signature và provenance
+### 10.3. Integrity, Signatures, and Provenance
 
-- Tính SHA-256/SHA-512 trên artifact cuối và lưu baseline độc lập.
-- Xác minh checksum từ nguồn đáng tin; checksum tải cùng endpoint không tự xác thực publisher.
-- Ký artifact/manifest theo ecosystem và trust policy khi cần.
-- Lưu SBOM/provenance gắn với digest/revision cụ thể.
-- Không coi lockfile, package signature hoặc repository cache là bằng chứng duy nhất về an toàn.
+- Compute SHA-256/SHA-512 on final artifacts and store an independent baseline.
+- Verify checksums from trusted sources; checksums fetched from the same endpoint do not authenticate the publisher.
+- Sign artifacts/manifests per ecosystem and trust policy when required.
+- Retain SBOMs/provenance bound to exact digests/revisions.
+- Do not treat lockfiles, package signatures, or repository caches as sole proof of safety.
 
-Conan revisions, Conda package metadata, Composer lockfile và RubyGems specifications giải quyết các phần khác nhau; không một digest nào thay thế toàn bộ trust chain.
+Conan revisions, Conda package metadata, Composer lockfiles, and RubyGems specifications solve different parts of the problem; no single digest replaces the entire trust chain.
 
-### 10.4. License và vulnerability
+### 10.4. Licenses and Vulnerabilities
 
-Scan cần tính transitive dependencies, platform variants và package đã build: Conan có dependency graph/binary theo profile; Conda có package build/subdir/native library; Composer có PHP packages/platform requirements/extensions; RubyGems có gem dependency/Ruby version/platform. Xác định severity/license policy, exception owner/expiry và chu kỳ re-scan khi CVE database thay đổi.
+Scanning must account for transitive dependencies, platform variants, and built packages: Conan has dependency graphs/binaries by profile; Conda has package builds/subdirs/native libraries; Composer has PHP packages/platform requirements/extensions; RubyGems has gem dependencies/Ruby versions/platforms. Define severity/license policies, exception owners/expirations, and re-scan schedules when CVE databases update.
 
-## 11. CI/CD end-to-end
+## 11. End-to-End CI/CD
 
 ```mermaid
 flowchart TD
-    SRC["Source + lock/recipe/environment"] --> RES["Resolve qua endpoint nội bộ"]
+    SRC["Source + lock/recipe/environment"] --> RES["Resolve via internal endpoint"]
     RES --> BUILD["Build/package"]
     BUILD --> TEST["Unit/integration/platform tests"]
     TEST --> META["Validate metadata + dependency graph"]
@@ -448,164 +448,164 @@ flowchart TD
     SEC --> HASH["Hash/sign/provenance"]
     HASH --> GATE{"Release policy PASS?"}
     GATE -->|"No"| STOP["Stop + retain evidence"]
-    GATE -->|"Yes"| PUB["Publish vào hosted/private service"]
-    PUB --> READ["Download lại bằng read identity"]
+    GATE -->|"Yes"| PUB["Publish to hosted/private service"]
+    PUB --> READ["Re-download using read identity"]
     READ --> VERIFY["Verify bytes, metadata, source"]
     VERIFY --> DEPLOY["Deploy approved version"]
 ```
 
-### 11.1. Build once
+### 11.1. Build Once
 
-Nếu build và publish chạy ở job khác nhau, truyền cùng immutable candidate hoặc áp dụng reproducible build và xác minh digest. Không build lại ngẫu nhiên sau scan/ký rồi publish output khác.
+If build and publish run in separate jobs, pass the same immutable candidate or enforce reproducible builds and verify digests. Never arbitrarily rebuild after scanning/signing and publish a different output.
 
-### 11.2. Tách endpoint và credential
+### 11.2. Separating Endpoints and Credentials
 
-- Resolve dependencies dùng read endpoint.
-- Publish dùng hosted/private service với write identity.
-- Consumer production dùng read-only identity.
-- Metadata/channel/index do repository service owner quản lý.
-- Không đưa write token vào archive, image hoặc logs.
+- Resolve dependencies using the read endpoint.
+- Publish using the hosted/private service with a write identity.
+- Production consumers use read-only identities.
+- Metadata/channels/indexes are managed by the repository service owner.
+- Never embed write tokens inside archives, images, or logs.
 
-### 11.3. Kiểm tra sau publish
+### 11.3. Post-Publish Verification
 
-Dùng client sạch và read-only identity: Conan kiểm tra recipe/revision và binary profile; Conda kiểm tra channel index/subdir/platform; Composer kiểm tra metadata/dist/source; RubyGems kiểm tra gem payload/specifications/index. So version/reference/digest và chạy install/resolve thực tế. HTTP upload thành công không chứng minh consumer cài được package.
+Use a clean client and a read-only identity: Conan checks recipes/revisions and binary profiles; Conda checks channel indexes/subdirs/platforms; Composer checks metadata/dist/source; RubyGems checks gem payloads/specifications/indexes. Compare versions/references/digests and run real install/resolve tests. HTTP upload success does not prove consumers can install the package.
 
-## 12. Lỗi thường gặp
+## 12. Common Errors
 
-| Triệu chứng | Hệ sinh thái | Điều tra |
+| Symptom | Ecosystem | Investigation |
 | --- | --- | --- |
-| Recipe có nhưng thiếu binary phù hợp | Conan | Profile/settings/options, package ID, RREV/PREV |
-| Tải nhầm compiler/architecture | Conan | Host/build profile, toolchain |
-| Package upload nhưng solver không tìm thấy | Conda | Repodata/subdir, channel layout, refresh |
-| Linux resolve được nhưng Windows không | Conda | win-64, noarch và platform constraints |
-| Composer không tìm thấy package | Composer | Repository metadata/provider, canonical priority, auth |
-| Lockfile trỏ URL cũ | Composer | composer.lock, dist/source reference, cache |
-| Gem archive tồn tại nhưng install không tìm thấy | RubyGems | Specifications/index, endpoint protocol |
-| gem push trả 404/405 | RubyGems | Server có hỗ trợ RubyGems upload API không |
-| Public package được chọn thay nội bộ | Tất cả | Namespace, source priority, canonical/routing policy |
-| Upload thành công nhưng resolve thất bại | Tất cả | Metadata/index có tham chiếu đúng payload không |
-| Local chạy nhưng CI sạch thất bại | Tất cả | Local cache, credential, config, endpoint |
-| Restore blob xong nhưng package không cài | Tất cả | Metadata/index/repodata/specs có restore đồng bộ không |
+| Recipe exists but matching binary missing | Conan | Profile/settings/options, package ID, RREV/PREV |
+| Wrong compiler/architecture downloaded | Conan | Host/build profile, toolchain |
+| Package uploaded but solver cannot find it | Conda | Repodata/subdir, channel layout, refresh |
+| Linux resolves but Windows fails | Conda | `win-64`, `noarch`, and platform constraints |
+| Composer cannot find package | Composer | Repository metadata/provider, canonical priority, auth |
+| Lockfile points to old URL | Composer | `composer.lock`, dist/source reference, cache |
+| Gem archive exists but install fails to find it | RubyGems | Specifications/index, endpoint protocol |
+| `gem push` returns 404/405 | RubyGems | Does the server support the RubyGems upload API? |
+| Public package chosen over internal | All | Namespace, source priority, canonical/routing policy |
+| Upload succeeds but resolution fails | All | Does metadata/index reference the right payload? |
+| Local works but clean CI fails | All | Local cache, credentials, config, endpoint |
+| Blobs restored but packages fail to install | All | Were metadata/index/repodata/specs restored consistently? |
 
-### 12.1. Quy trình điều tra
+### 12.1. Investigation Workflow
 
-1. Ghi ecosystem, client version, package reference/version/platform và build ID.
-2. Xác nhận endpoint client thực sự gọi.
-3. Kiểm tra metadata/index và package có được liệt kê không.
-4. Kiểm tra payload tồn tại và digest khớp metadata.
-5. Kiểm tra credential, role, routing, source priority và upstream.
-6. Dùng cache sạch để tách lỗi server khỏi local cache.
-7. Nếu native support không có, xác định protocol service chịu trách nhiệm; không chỉnh raw path tùy ý.
-8. Lưu bằng chứng trước khi invalidate cache hoặc rebuild index.
+1. Record the ecosystem, client version, package reference/version/platform, and build ID.
+2. Confirm the exact endpoint the client calls.
+3. Check whether metadata/index exists and lists the package.
+4. Confirm the payload exists and its digest matches metadata.
+5. Check credentials, roles, routing, source priority, and upstreams.
+6. Use a clean cache to isolate server issues from local caches.
+7. If native support is absent, identify the responsible protocol service; do not modify raw paths arbitrarily.
+8. Save evidence before invalidating caches or rebuilding indexes.
 
-## 13. Bài thực hành: ma trận đánh giá
+## 13. Hands-On Exercise: Evaluation Matrix
 
-### Điều kiện
+### Prerequisites
 
-- Có quyền đọc Nexus lab và version/edition đang triển khai.
-- Có sample project cho từng ecosystem.
-- Có client đúng version và runner/cache sạch.
-- Không dùng package/credential production để tạo collision.
-- Có thể tạo repository/service lab hoặc nhờ administrator hỗ trợ PoC.
+- Read access to the Nexus lab and knowledge of the deployed version/edition.
+- Sample projects for each ecosystem.
+- Clients at the right versions and clean runners/caches.
+- Never use production packages/credentials to test collisions.
+- Ability to create lab repositories/services or administrator support for the PoC.
 
-### Bước A — Khảo sát native support
+### Step A — Survey Native Support
 
-| Format | Native support? | Hosted | Proxy | Group | Version/edition/giới hạn | Bằng chứng |
+| Format | Native Support? | Hosted | Proxy | Group | Version/Edition/Limitations | Evidence |
 | --- | --- | --- | --- | --- | --- | --- |
-| Conan | Chưa xác nhận | Chưa xác nhận | Chưa xác nhận | Chưa xác nhận | Điền | Tài liệu/Sonatype support |
-| Conda | Chưa xác nhận | Chưa xác nhận | Chưa xác nhận | Chưa xác nhận | Điền | Tài liệu/Sonatype support |
-| Composer | Chưa xác nhận | Chưa xác nhận | Chưa xác nhận | Chưa xác nhận | Điền | Tài liệu/Sonatype support |
-| RubyGems | Chưa xác nhận | Chưa xác nhận | Chưa xác nhận | Chưa xác nhận | Điền | Tài liệu/Sonatype support |
+| Conan | Unconfirmed | Unconfirmed | Unconfirmed | Unconfirmed | Fill in | Docs/Sonatype support |
+| Conda | Unconfirmed | Unconfirmed | Unconfirmed | Unconfirmed | Fill in | Docs/Sonatype support |
+| Composer | Unconfirmed | Unconfirmed | Unconfirmed | Unconfirmed | Fill in | Docs/Sonatype support |
+| RubyGems | Unconfirmed | Unconfirmed | Unconfirmed | Unconfirmed | Fill in | Docs/Sonatype support |
 
-Không chuyển “Chưa xác nhận” thành “Có” chỉ vì upload file thành công vào generic repository.
+Do not change "Unconfirmed" to "Yes" just because a file uploaded successfully to a generic repository.
 
-### Bước B — Kiểm thử client
+### Step B — Client Testing
 
-Với mỗi ecosystem, cấu hình endpoint nội bộ; resolve package public được phép; resolve package nội bộ; publish package lab bằng write identity; download/install lại bằng read identity sạch; so metadata/version/digest; thử credential sai và package không tồn tại.
+For each ecosystem, configure the internal endpoint; resolve an allowed public package; resolve an internal package; publish a lab package with a write identity; re-download/install with a clean read identity; compare metadata/version/digest; and test invalid credentials and non-existent packages.
 
-### Bước C — Collision và cache
+### Step C — Collisions and Caching
 
-Tạo cùng package name/version ở hai nguồn lab với bytes khác nhau. Chứng minh nguồn nội bộ được ưu tiên hoặc nguồn public bị block theo policy. Thay metadata upstream, quan sát cache, lockfile/repodata/index và thử client cache sạch.
+Create the same package name/version in two lab sources with different bytes. Prove the internal source takes precedence or the public source is blocked by policy. Change upstream metadata, observe caches, lockfiles/repodata/indexes, and test with a clean client cache.
 
-### Bước D — Backup/restore
+### Step D — Backup/Restore
 
-Backup metadata và payload; restore vào lab; query bằng đúng client; resolve dependency và download archive/binary; so digest với release record.
+Back up metadata and payloads; restore to the lab; query using the exact client; resolve dependencies and download archives/binaries; compare digests against release records.
 
-### Phiếu quyết định
+### Decision Sheet
 
-| Tiêu chí | Trọng số gợi ý | Conan | Conda | Composer | RubyGems |
+| Criterion | Suggested Weight | Conan | Conda | Composer | RubyGems |
 | --- | ---: | --- | --- | --- | --- |
-| Native protocol/client support | 25% | Điền | Điền | Điền | Điền |
-| Metadata/revision correctness | 20% | Điền | Điền | Điền | Điền |
-| Security/source isolation | 20% | Điền | Điền | Điền | Điền |
-| Publish/CI integration | 15% | Điền | Điền | Điền | Điền |
-| Cache/performance | 10% | Điền | Điền | Điền | Điền |
-| Backup/restore/supportability | 10% | Điền | Điền | Điền | Điền |
+| Native protocol/client support | 25% | Fill in | Fill in | Fill in | Fill in |
+| Metadata/revision correctness | 20% | Fill in | Fill in | Fill in | Fill in |
+| Security/source isolation | 20% | Fill in | Fill in | Fill in | Fill in |
+| Publish/CI integration | 15% | Fill in | Fill in | Fill in | Fill in |
+| Cache/performance | 10% | Fill in | Fill in | Fill in | Fill in |
+| Backup/restore/supportability | 10% | Fill in | Fill in | Fill in | Fill in |
 
-Trọng số chỉ là gợi ý workshop; điều chỉnh theo platform coverage, release cadence, compliance và chi phí vận hành.
+Weights are only workshop suggestions; adjust for platform coverage, release cadence, compliance, and operational cost.
 
-## 14. Khuyến nghị lựa chọn
+## 14. Selection Recommendations
 
-### 14.1. Chọn native repository khi
+### 14.1. Choose Native Repositories When
 
-Client dùng endpoint trực tiếp mà không cần adapter không hỗ trợ; metadata/index tự cập nhật đúng; publish/auth/cache hoạt động end-to-end; hỗ trợ version/edition rõ ràng; backup/restore đã kiểm tra.
+Clients use the endpoint directly without unsupported adapters; metadata/indexes update properly automatically; publish/auth/cache work end-to-end; version/edition support is clear; and backup/restore has been tested.
 
-### 14.2. Dùng service chuyên dụng khi
+### 14.2. Use a Dedicated Service When
 
-- Conan cần recipe revisions và binary IDs;
-- Conda cần channel/subdir/repodata generation;
-- Composer cần metadata provider và dist/source management;
-- RubyGems cần specs/index và push API.
+- Conan needs recipe revisions and binary IDs;
+- Conda needs channel/subdir/repodata generation;
+- Composer needs metadata providers and dist/source management;
+- RubyGems needs specs/indexes and push APIs.
 
-Nexus vẫn có thể quản lý ecosystem mà nó hỗ trợ native, trong khi service chuyên dụng quản lý format khác. Multi-registry có owner rõ ràng thường dễ vận hành hơn việc ép mọi định dạng vào generic repository rồi tự duy trì protocol.
+Nexus can still manage ecosystems it natively supports while dedicated services manage other formats. Multi-registry setups with clear owners are usually easier to operate than forcing every format into generic repositories and maintaining custom protocols.
 
-### 14.3. Generic/raw phù hợp khi
+### 14.3. Generic/Raw Fits When
 
-- Lưu release bundle/export snapshot;
-- Lưu archive backup;
-- Phân phối toolchain offline theo manifest riêng;
-- Lưu build report, checksum, SBOM, provenance;
-- Consumer tải qua HTTP file URL hoặc quy trình riêng được tài liệu hóa.
+- Storing release bundles/export snapshots;
+- Storing archive backups;
+- Distributing offline toolchains per custom manifests;
+- Storing build reports, checksums, SBOMs, and provenance;
+- Consumers download via HTTP file URLs or documented custom workflows.
 
-Generic/raw không thay thế native package registry nếu thiếu metadata/index/API cần thiết.
+Generic/raw does not replace native package registries when required metadata/indexes/APIs are missing.
 
-## 15. Checklist vận hành
+## 15. Operations Checklist
 
-- [ ] Đã ghi ecosystem, client version và package reference thực tế.
-- [ ] Đã xác minh native format trên đúng Nexus version/edition.
-- [ ] Đã phân biệt native hosted/proxy/group với generic/raw storage.
-- [ ] Endpoint/auth được client ecosystem hỗ trợ.
-- [ ] Metadata/index/repodata/specifications được cập nhật và cache đúng.
-- [ ] Package nội bộ không fallback public ngoài policy.
-- [ ] Version/revision/platform/subdir đúng theo ecosystem.
-- [ ] Publish và consume dùng identity riêng, quyền tối thiểu.
-- [ ] Lockfile/environment/recipe/profile lưu cùng release evidence.
-- [ ] Checksum/signature/provenance gắn với artifact cuối.
-- [ ] SCA/license/secret scan và exception policy được áp dụng.
-- [ ] CI build once, publish đúng candidate và readback bằng consumer identity.
-- [ ] Backup payload cùng metadata/index/config.
-- [ ] Restore được kiểm tra bằng client sạch và resolve/install thực tế.
-- [ ] Có owner/support responsibility cho adapter/service khi native support thiếu.
-- [ ] Không tuyên bố generic repository là native format nếu chưa chứng minh protocol.
+- [ ] Recorded actual ecosystems, client versions, and package references.
+- [ ] Verified native formats on the exact Nexus version/edition.
+- [ ] Distinguished native hosted/proxy/group from generic/raw storage.
+- [ ] Endpoints/auth are supported by ecosystem clients.
+- [ ] Metadata/indexes/repodata/specifications update and cache properly.
+- [ ] Internal packages do not fall back to public against policy.
+- [ ] Versions/revisions/platforms/subdirs match each ecosystem.
+- [ ] Publish and consume use separate least-privilege identities.
+- [ ] Lockfiles/environments/recipes/profiles retained alongside release evidence.
+- [ ] Checksums/signatures/provenance bound to final artifacts.
+- [ ] SCA/license/secret scans and exception policies applied.
+- [ ] CI builds once, publishes the exact candidate, and reads back with a consumer identity.
+- [ ] Back up payloads alongside metadata/indexes/configs.
+- [ ] Restores tested with clean clients and real resolution/installation.
+- [ ] Owners/support responsibilities assigned for adapters/services where native support is missing.
+- [ ] Never claim a generic repository is a native format without proving protocol compliance.
 
-## 16. Tài liệu tham khảo
+## 16. References
 
-Đối chiếu tài liệu của đúng phiên bản công cụ và Nexus đang triển khai:
+Cross-check documentation for the exact versions of tools and Nexus being deployed:
 
-1. [Conan 2 — Revisions](https://docs.conan.io/2/tutorial/versioning/revisions.html): recipe revision, package ID và package revision.
-2. [Conan 2 — Remotes](https://docs.conan.io/2/reference/commands/remote.html): remote, authentication và quản lý nguồn.
-3. [Conan 2 — Upload](https://docs.conan.io/2/reference/commands/upload.html): publish recipe và binary.
-4. [Conda — Custom channels](https://docs.conda.io/projects/conda/en/latest/user-guide/tasks/create-custom-channels.html): channel layout và metadata.
-5. [Conda — Channels](https://docs.conda.io/projects/conda/en/latest/user-guide/concepts/channels.html): channel priority và nguồn package.
-6. [Composer — Repositories](https://getcomposer.org/doc/05-repositories.md): Composer metadata và source.
+1. [Conan 2 — Revisions](https://docs.conan.io/2/tutorial/versioning/revisions.html): recipe revisions, package IDs, and package revisions.
+2. [Conan 2 — Remotes](https://docs.conan.io/2/reference/commands/remote.html): remotes, authentication, and source management.
+3. [Conan 2 — Upload](https://docs.conan.io/2/reference/commands/upload.html): publishing recipes and binaries.
+4. [Conda — Custom channels](https://docs.conda.io/projects/conda/en/latest/user-guide/tasks/create-custom-channels.html): channel layout and metadata.
+5. [Conda — Channels](https://docs.conda.io/projects/conda/en/latest/user-guide/concepts/channels.html): channel priority and package sources.
+6. [Composer — Repositories](https://getcomposer.org/doc/05-repositories.md): Composer metadata and sources.
 7. [Composer — Private packages](https://getcomposer.org/doc/articles/handling-private-packages.md): auth/private package sources.
-8. [Composer — Basic usage](https://getcomposer.org/doc/01-basic-usage.md): composer.json, composer.lock, install/update.
-9. [RubyGems Guides](https://guides.rubygems.org/): gem build, server, install và push.
-10. [Bundler — Gemfile](https://bundler.io/man/gemfile.5.html): source, dependencies và Gemfile.lock.
-11. [Sonatype Nexus Repository Help](https://help.sonatype.com/en/): format, repository types, version/edition và giới hạn của bản cài.
+8. [Composer — Basic usage](https://getcomposer.org/doc/01-basic-usage.md): `composer.json`, `composer.lock`, install/update.
+9. [RubyGems Guides](https://guides.rubygems.org/): gem build, server, install, and push.
+10. [Bundler — Gemfile](https://bundler.io/man/gemfile.5.html): sources, dependencies, and `Gemfile.lock`.
+11. [Sonatype Nexus Repository Help](https://help.sonatype.com/en/): formats, repository types, versions/editions, and installation limits.
 
-## 17. Tổng kết
+## 17. Summary
 
-Conan, Conda, Composer và RubyGems đều quản lý dependency nhưng **metadata, package identity và giao thức phân phối khác nhau**. Conan cần recipe cùng binary theo profile; Conda cần channel metadata và subdir; Composer cần repository metadata cùng dist/source; RubyGems cần gem payload cùng specifications/index và API tương thích. Quyết định repository phải dựa trên client workflow end-to-end, không dựa vào việc Nexus lưu được file có phần mở rộng tương ứng.
+Conan, Conda, Composer, and RubyGems all manage dependencies, yet **their metadata, package identities, and distribution protocols differ**. Conan needs recipes plus binaries by profile; Conda needs channel metadata and subdirs; Composer needs repository metadata plus dist/source; RubyGems needs gem payloads plus specifications/indexes and compatible APIs. Repository decisions must be grounded in end-to-end client workflows, not merely whether Nexus can store a file with the matching extension.
 
-Khi đánh giá Nexus, xác minh native format, hosted/proxy/group, auth, metadata, cache, publish và restore theo đúng version/edition. Nếu native support thiếu, chọn service chuyên dụng hoặc adapter có owner rõ ràng; Nexus generic/raw chỉ nên giữ bundle/archive khi có quy trình metadata và consumer riêng. PoC đạt yêu cầu phải chứng minh developer/CI resolve, publish, download lại và tái lập dependency graph từ nguồn nội bộ được kiểm soát.
+When evaluating Nexus, verify native formats, hosted/proxy/group, auth, metadata, caching, publishing, and restore for the exact version/edition. Where native support is missing, choose a dedicated service or an adapter with a clear owner; Nexus generic/raw should only hold bundles/archives when custom metadata and consumer workflows exist. A successful PoC must prove developers/CI can resolve, publish, re-download, and reproduce dependency graphs from controlled internal sources.

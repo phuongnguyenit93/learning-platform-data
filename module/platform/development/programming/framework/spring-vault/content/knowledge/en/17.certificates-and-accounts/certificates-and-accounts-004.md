@@ -1,86 +1,86 @@
-# Thay chứng thư đầu vào và thời điểm cần đăng nhập lại
+# Rotating Input Certificates and When Re-Authentication Is Required
 
-## 1. Bối cảnh: chứng thư nào đang được thay?
+## 1. Context: Which Certificate Is Being Replaced?
 
-Trong chương **Chứng thư và tài khoản** của module **SPRING_VAULT**, ứng dụng Java dùng Spring Vault để kết nối HashiCorp Vault qua `VaultTemplate`. Một mô hình xác thực phổ biến cho máy hoặc workload là **TLS certificate authentication**: ứng dụng gửi chứng thư X.509 và chứng minh đang sở hữu private key tương ứng trong phiên TLS; Vault kiểm tra chứng thư với cấu hình của auth method `cert` rồi cấp **Vault client token**. Những request KV, Transit hoặc PKI tiếp theo được phân quyền bằng Vault token này.
+In the **Certificates and Accounts** chapter of the **SPRING_VAULT** module, Java applications use Spring Vault to connect to HashiCorp Vault via `VaultTemplate`. A common authentication model for machines or workloads is **TLS certificate authentication**: the application presents an X.509 certificate and proves possession of the corresponding private key during the TLS session; Vault validates the certificate against the `cert` auth method configuration and issues a **Vault client token**. Subsequent KV, Transit, or PKI requests are authorized by this Vault token.
 
-Khi thay chứng thư, câu hỏi quan trọng không chỉ là “file chứng thư mới đã xuất hiện chưa?” mà còn là **TLS client của JVM đã dùng chứng thư mới chưa, Vault role đã tin chứng thư mới chưa và Vault session cũ có cần đăng nhập lại không?**
+When replacing a certificate, the critical question is not merely "has the new certificate file appeared?" but also **is the JVM's TLS client actually using the new certificate, does the Vault role already trust the new certificate, and does the old Vault session need to re-authenticate?**
 
-Trước hết phải xác định đúng loại chứng thư:
+First, identify the exact type of certificate:
 
-| Chứng thư / dữ liệu | Vai trò | Thay đổi ảnh hưởng tới điều gì? | Có cần login lại Vault? |
+| Certificate / Artifact | Role | What Does a Change Affect? | Is Vault Re-Login Required? |
 |---|---|---|---|
-| **Client certificate + private key** của ứng dụng để gọi Vault `auth/cert/login` | Chứng minh danh tính workload khi xác thực Vault bằng TLS certificate auth | TLS handshake, việc Vault nhận diện chứng thư, khả năng gia hạn Vault token theo certificate binding | **Có khi chuyển hẳn sang danh tính/chứng thư mới**: cần tạo session bằng chứng thư mới; token cũ có thể còn sống tạm thời, nhưng renew có thể bị từ chối. |
-| **CA/truststore** để ứng dụng xác minh chứng thư TLS *server* của Vault | Xác minh đầu bên kia đúng là Vault | TLS handshake và kết nối HTTPS đến Vault | **Không mặc nhiên**; cần cập nhật truststore/SSLContext và kết nối. Login lại chỉ khi session Vault token đã mất hiệu lực hoặc cần chủ động đổi session. |
-| **Chứng thư cấp bởi Vault PKI** cho HTTPS/mTLS giữa ứng dụng và một hệ thống khác | Danh tính hoặc mã hóa cho dịch vụ đích | TLS client/server của **hệ thống sử dụng chứng thư đó** | **Không mặc nhiên**; PKI certificate rotation và Vault authentication là hai cơ chế riêng, trừ khi dùng chính chứng thư ấy để xác thực Vault. |
-| **Vault client token** nhận sau cert login | Dùng để gọi KV, Transit, PKI theo policy | TTL, renewal, revocation và Vault ACL | Token có thể `renew` hoặc cần đăng nhập lại tùy trạng thái; thay file chứng thư không tự cấp token mới. |
+| Application **client certificate + private key** for calling Vault `auth/cert/login` | Proves workload identity when authenticating to Vault via TLS certificate auth | TLS handshake, Vault's certificate identification, Vault token renewal under certificate binding | **Yes when switching to the new identity/certificate**: a session must be created using the new certificate; the old token may remain alive temporarily, but renewal may be rejected. |
+| **CA/truststore** for the application to verify Vault's *server* TLS certificate | Verifies the remote endpoint is genuinely Vault | TLS handshake and HTTPS connection to Vault | **Not by default**; update the truststore/SSLContext and connections. Re-login only if the Vault token session has expired or needs to be proactively rotated. |
+| **Certificate issued by Vault PKI** for HTTPS/mTLS between the application and another system | Identity or encryption for the target service | TLS client/server of **the system using that certificate** | **Not by default**; PKI certificate rotation and Vault authentication are separate mechanisms, unless that same certificate is used to authenticate to Vault. |
+| **Vault client token** obtained after cert login | Used to call KV, Transit, PKI according to policy | TTL, renewal, revocation, and Vault ACLs | The token may `renew` or require re-login depending on state; replacing a certificate file does not automatically issue a new token. |
 
-Trong bài này, **“chứng thư đầu vào”** chủ yếu là **client certificate + private key dùng để xác thực vào Vault**; hai trường hợp CA/truststore và Vault PKI được đối chiếu để tránh áp dụng sai quy trình.
+In this lesson, **"input certificate"** primarily refers to the **client certificate + private key used to authenticate to Vault**; CA/truststore and Vault PKI cases are contrasted to prevent applying the wrong procedure.
 
-## 2. Mối quan hệ giữa TLS certificate và Vault session
+## 2. Relationship Between TLS Certificates and Vault Sessions
 
-Đối với `cert` auth method, có **hai lớp** xác thực liên quan nhưng độc lập:
+For the `cert` auth method, there are **two related but independent** verification layers:
 
-1. **TLS handshake:** ứng dụng phải tin chứng thư máy chủ Vault; khi Vault yêu cầu, ứng dụng có thể gửi client certificate và chứng minh sở hữu private key. Chứng thư phải còn hạn và có mục đích phù hợp, thường là Extended Key Usage `ClientAuth`.
-2. **Vault auth login:** client gọi `POST /v1/auth/cert/login` qua kết nối TLS đã chứa chứng thư client. Vault so khớp certificate chain và các giới hạn của role (ví dụ SAN, CA, CRL/OCSP); khi thành công, Vault trả về một **Vault client token**, thời gian sống, quyền và khả năng renew.
+1. **TLS handshake:** the application must trust Vault's server certificate; when requested by Vault, the application can send its client certificate and prove private key possession. The certificate must be unexpired and have an appropriate purpose, typically Extended Key Usage `ClientAuth`.
+2. **Vault auth login:** the client calls `POST /v1/auth/cert/login` over the TLS connection carrying the client certificate. Vault matches the certificate chain and role constraints (e.g. SAN, CA, CRL/OCSP); on success, Vault returns a **Vault client token**, lifetime, policies, and renewability.
 
-Sau đó, request của `VaultTemplate` dùng token của session:
+Thereafter, `VaultTemplate` requests use the session's token:
 
 ~~~mermaid
 sequenceDiagram
-    participant A as Ứng dụng Java
-    participant T as TLS client / KeyStore
+    participant A as Java Application
+    participant T as TLS Client / KeyStore
     participant V as Vault cert auth
     participant S as Vault KV / Transit / PKI
-    A->>T: Khởi tạo SSLContext từ client cert A
-    T->>V: TLS handshake, trình chứng thư A
+    A->>T: Initialize SSLContext from client cert A
+    T->>V: TLS handshake, present cert A
     A->>V: POST /v1/auth/cert/login
     V-->>A: Vault token V1 + TTL + policy
-    A->>S: VaultTemplate request với token V1
-    S-->>A: Kết quả theo ACL
-    Note over A,T: Thay file client cert A bằng B trên disk
-    Note over A,V: V1 không tự trở thành token của B
-    A->>T: Tạo TLS client mới thực sự dùng cert B
-    T->>V: TLS handshake, chứng thư B
-    A->>V: POST /v1/auth/cert/login bằng B
+    A->>S: VaultTemplate request with token V1
+    S-->>A: Result per ACL
+    Note over A,T: Replace client cert A with B on disk
+    Note over A,V: V1 does not automatically become B's token
+    A->>T: Create a new TLS client actually using cert B
+    T->>V: TLS handshake, cert B
+    A->>V: POST /v1/auth/cert/login using B
     V-->>A: Vault token V2
-    A->>S: Request tiếp theo dùng V2
+    A->>S: Subsequent requests use V2
 ~~~
 
-**Không có quy tắc “thay certificate đồng nghĩa token cũ lập tức hết hạn”.** Token V1 được Vault phát hành có TTL và trạng thái thu hồi riêng. Ngay cả khi chứng thư A hết hạn hoặc bị thay, V1 có thể vẫn được chấp nhận cho những request sử dụng token cho đến khi hết TTL hoặc bị Vault revoke; việc renew có thể chịu thêm kiểm tra danh tính certificate. Vì vậy, khi cần chấm dứt quyền truy cập của V1 ngay, quản trị viên cần **thu hồi token/token tree** tương ứng chứ không chỉ thay chứng thư.
+**There is no rule that "replacing a certificate immediately expires the old token."** Token V1 issued by Vault has its own TTL and revocation state. Even after certificate A expires or is replaced, V1 may continue to be accepted for token-authenticated requests until its TTL expires or Vault revokes it; renewal may undergo additional certificate identity checks. Therefore, when V1's access must be terminated immediately, administrators must **revoke the corresponding token/token tree** rather than merely replacing the certificate.
 
-### Certificate binding khi renew
+### Certificate Binding During Renewal
 
-Vault `cert` auth method có cấu hình `disable_binding` (mặc định `false`). Theo mặc định, khi renew token từ certificate authentication, Vault có thể yêu cầu danh tính của chứng thư TLS hiện được trình phải phù hợp với danh tính tại lần login ban đầu. Nếu đổi từ cert A sang cert B, **renew của token V1 có thể bị Vault từ chối**, ngay cả khi B được cấp từ cùng CA và được phép login.
+Vault's `cert` auth method has a `disable_binding` setting (default `false`). By default, when renewing a token from certificate authentication, Vault may require the identity of the currently presented TLS certificate to match the identity from the initial login. If you switch from cert A to cert B, **renewal of token V1 may be rejected by Vault**, even if B was issued by the same CA and is allowed to log in.
 
-Giải pháp vận hành là **login mới bằng B**, lấy token V2 rồi chuyển ứng dụng sang V2. Không nên bật `disable_binding=true` chỉ để tránh phải đăng nhập lại, vì làm suy yếu ràng buộc danh tính được thiết kế trong cert auth.
+The operational solution is to **perform a fresh login with B**, obtain token V2, and switch the application to V2. Do not set `disable_binding=true` just to avoid re-authenticating, as that weakens the identity binding designed into cert auth.
 
-## 3. Khi nào cần đăng nhập lại?
+## 3. When Is Re-Authentication Required?
 
-| Sự kiện | Điều cần làm | Thời điểm login lại |
+| Event | Action Required | When to Re-Authenticate |
 |---|---|---|
-| Thay **client certificate A → B** và B là credential mới dùng để xác thực Vault | Nạp B vào TLS client đang hoạt động, đóng kết nối cũ khi cần, xác minh role Vault chấp nhận B | **Ngay trong đợt chuyển đổi**, trước khi rút A; không chờ đến lúc token V1 hết hạn. |
-| Chỉ thay **server TLS certificate** của Vault, CA vẫn được tin cậy | Kiểm tra chain/SAN và mở TLS connection mới | Không bắt buộc login lại nếu V1 còn hợp lệ. |
-| Thay **CA/truststore** xác minh Vault server | Nạp trust anchors mới vào JVM TLS client; kiểm tra TLS kết nối mới | Không tự động login lại; chỉ login mới nếu token cần cấp lại hoặc session không còn hợp lệ. |
-| Vault token còn hạn, `renew-self` thành công với credential hiện tại | Session manager tiếp tục sử dụng token | Chưa cần login lại. |
-| Vault token gần max TTL, không renewable, bị revoke hoặc renew thất bại vì binding | Session manager cần nhận token khác từ auth method | Login lại bằng **chứng thư đang hoạt động và được Vault tin cậy**. |
-| Pod/process bị restart, session token chỉ nằm trong memory | Tạo TLS client và SessionManager mới khi boot | Login lại lúc ứng dụng cần lấy Vault token lần đầu. |
-| Chứng thư client bị thu hồi vì lộ private key | Ngừng dùng cert/key cũ, sửa Vault cert role/CRL/OCSP theo quy trình và revoke các token bị ảnh hưởng | Login lại bằng chứng thư thay thế **sau khi** credential mới đã được cho phép. Không giữ token cũ. |
-| Cấp chứng thư từ Vault PKI cho mTLS ở một upstream khác | Phát hành mới/reload certificate tại upstream client hoặc server | Không cần login lại vào Vault, trừ khi vừa thay credential dùng cho Vault auth. |
+| Replace **client certificate A → B** and B is the new credential for Vault auth | Load B into the active TLS client, close old connections as needed, verify Vault role accepts B | **During the cutover**, before retiring A; do not wait for token V1 to expire. |
+| Replace only Vault's **server TLS certificate**, CA remains trusted | Verify chain/SAN and open a new TLS connection | Re-login is not required if V1 is still valid. |
+| Replace **CA/truststore** verifying Vault server | Load new trust anchors into JVM TLS client; verify new TLS connection | Does not automatically re-login; only login anew if the token needs re-issuance or the session is invalid. |
+| Vault token still valid, `renew-self` succeeds with current credential | Session manager keeps using the token | Re-login not yet needed. |
+| Vault token nears max TTL, is non-renewable, is revoked, or renewal fails due to binding | Session manager needs another token from the auth method | Re-login using an **active certificate trusted by Vault**. |
+| Pod/process restarts and session token was only in memory | Construct new TLS client and SessionManager on boot | Re-login when the application first needs a Vault token. |
+| Client certificate revoked due to private key compromise | Stop using old cert/key, update Vault cert role/CRL/OCSP per procedure, and revoke affected tokens | Re-login with replacement certificate **after** the new credential is authorized. Do not keep old tokens. |
+| Issue certificate from Vault PKI for mTLS on another upstream | Re-issue/reload certificate on the upstream client or server | No Vault re-login needed, unless the credential used for Vault auth itself was changed. |
 
-> **Quy tắc trọng tâm:** Có hai công việc khác nhau: **(1) chuyển TLS client sang chứng thư B** và **(2) chuyển Vault session sang token được phát hành qua B**. Một công việc thành công không chứng minh công việc còn lại đã hoàn tất.
+> **Core rule:** There are two distinct tasks: **(1) switching the TLS client to certificate B** and **(2) switching the Vault session to a token issued via B**. Succeeding at one does not prove the other has completed.
 
-## 4. Cấu hình chứng thư để Vault chấp nhận login
+## 4. Configuring Certificates So Vault Accepts Login
 
-Giả sử Vault auth method `cert` đã được mount tại `auth/cert`, role `payments-client` cấp policy `payments-kv-read`. Ứng dụng Java có chứng thư A với DNS SAN `payments.internal`, ký bởi CA dành cho client authentication.
+Suppose Vault's `cert` auth method is mounted at `auth/cert`, and role `payments-client` grants policy `payments-kv-read`. The Java application has certificate A with DNS SAN `payments.internal`, signed by a CA dedicated to client authentication.
 
-Một ví dụ cấu hình phía Vault **chỉ dùng trong môi trường lab hoặc sau khi đã có phê duyệt quản trị**:
+An example Vault configuration **for lab environments or after administrative approval**:
 
 ~~~bash
-# Bật auth method nếu chưa có trong môi trường thử nghiệm:
+# Enable the auth method if not already present in the test environment:
 vault auth enable cert
 
-# Đăng ký CA và ràng buộc DNS SAN đúng workload:
+# Register the CA and constrain the DNS SAN to the workload:
 vault write auth/cert/certs/payments-client \
   certificate=@client-auth-ca.pem \
   allowed_dns_sans=payments.internal \
@@ -89,9 +89,9 @@ vault write auth/cert/certs/payments-client \
   token_max_ttl=1h
 ~~~
 
-Lệnh trên giả định chứng thư client A và B cùng do CA này ký và cùng có SAN `payments.internal`. Nếu role Vault ghim một chứng thư cụ thể (self-signed hoặc exact certificate), phải đăng ký/đổi trust configuration để **B được chấp nhận trước khi vô hiệu hóa A**. Khi xoay cả issuing CA, phải chuẩn bị giai đoạn chấp nhận CA cũ và mới theo cơ chế role/trust phù hợp và kiểm chứng login của từng credential.
+The command above assumes client certificates A and B are both signed by this CA and share the SAN `payments.internal`. If the Vault role pins a specific certificate (self-signed or exact certificate), you must register/update the trust configuration so **B is accepted before disabling A**. When rotating the issuing CA itself, prepare an overlap window accepting both old and new CAs using an appropriate role/trust mechanism and verify login with each credential.
 
-Không dùng một CA chung quá rộng mà không ràng buộc tên/các extension thích hợp: bất kỳ certificate nào được CA tin cậy ký và đáp ứng điều kiện role đều có thể nhận policy tương ứng. Policy Vault `payments-kv-read` cũng phải tuân thủ ít quyền nhất, ví dụ:
+Never use a broad shared CA without appropriate name/extension constraints: any certificate signed by the trusted CA that satisfies the role conditions can receive the corresponding policies. The Vault policy `payments-kv-read` must also follow least privilege, for example:
 
 ~~~hcl
 path "kv-app/data/payments/config" {
@@ -99,11 +99,11 @@ path "kv-app/data/payments/config" {
 }
 ~~~
 
-Vault `cert` auth yêu cầu cấu hình TLS listener cho phép client certificates (không tắt client cert processing). Nếu đứng sau load balancer/reverse proxy chấm dứt TLS, phải hiểu rõ cách Vault nhận và xác minh danh tính chứng thư được proxy chuyển tiếp; **không được tin vào header do client Internet tự gửi**.
+Vault `cert` auth requires the TLS listener configuration to allow client certificates (not disabling client cert processing). If sitting behind a load balancer/reverse proxy that terminates TLS, clearly understand how Vault receives and verifies the certificate identity forwarded by the proxy; **never trust headers sent directly by Internet clients**.
 
-## 5. Spring Cloud Vault: keystore, truststore và session lifecycle
+## 5. Spring Cloud Vault: Keystore, Truststore, and Session Lifecycle
 
-Với ứng dụng Spring Boot dùng Spring Cloud Vault, cấu hình tham khảo:
+For a Spring Boot application using Spring Cloud Vault, a reference configuration is:
 
 ~~~yaml
 spring:
@@ -127,27 +127,27 @@ spring:
           expiry-threshold: 20s
 ~~~
 
-**Chú thích theo phiên bản:** `spring.cloud.vault.ssl.role` dùng chọn cert auth role khi login và có trong các bản Spring Cloud Vault mới (thuộc dòng 5.x); nếu đang chạy phiên bản khác, phải tra property appendix đúng release. Bản không hỗ trợ `role` thường để Vault tự tìm role khớp chứng thư. Các cấu hình `ssl.*` ở đây dành cho **kết nối Spring Cloud Vault đến Vault**, không phải `server.ssl.*` của HTTP server Spring Boot.
+**Version note:** `spring.cloud.vault.ssl.role` selects the cert auth role at login and is available in recent Spring Cloud Vault releases (in the 5.x line); if running another version, check the property appendix for your exact release. Versions without `role` typically let Vault match the certificate against roles automatically. The `ssl.*` properties here apply to **Spring Cloud Vault's connection to Vault**, not Spring Boot's HTTP server `server.ssl.*`.
 
-Các thành phần:
+Components:
 
-| Cấu hình | Mục đích |
+| Setting | Purpose |
 |---|---|
-| `authentication: CERT` | Chọn xác thực Vault bằng TLS client certificate. |
-| `ssl.key-store` | Nơi lưu **chứng thư client + private key**; không được chỉ chứa public certificate. |
-| `ssl.trust-store` | CA/chứng thư dùng để **tin Vault HTTPS server**; khác với key-store. |
-| `ssl.cert-auth-path` | Đường dẫn mount auth method, ví dụ `cert` tương ứng `auth/cert/login`. |
-| `ssl.role` (nếu phiên bản hỗ trợ) | Chọn cert auth role cụ thể tại login, ví dụ `payments-client`. |
-| `session.lifecycle.enabled` | Cho phép Spring Cloud Vault quản lý renew/re-login cho Vault token thay vì giữ token tĩnh. |
-| `refresh-before-expiry`, `expiry-threshold` | Điều chỉnh thời điểm refresh TTL và ngưỡng coi token sắp hết hạn. |
+| `authentication: CERT` | Selects Vault authentication via TLS client certificate. |
+| `ssl.key-store` | Location of **client certificate + private key**; must not contain only a public certificate. |
+| `ssl.trust-store` | CA/certificate used to **trust Vault's HTTPS server**; distinct from the key-store. |
+| `ssl.cert-auth-path` | Auth method mount path, e.g. `cert` corresponding to `auth/cert/login`. |
+| `ssl.role` (if supported by version) | Selects a specific cert auth role at login, e.g. `payments-client`. |
+| `session.lifecycle.enabled` | Allows Spring Cloud Vault to manage Vault token renewal/re-login instead of keeping a static token. |
+| `refresh-before-expiry`, `expiry-threshold` | Adjusts when TTL refresh triggers and the threshold before considering a token nearly expired. |
 
-Trong Spring Vault Core, cấu hình qua `AbstractVaultConfiguration` có thể tạo `ClientCertificateAuthentication` từ `ClientCertificateAuthenticationOptions`; vẫn phải cấu hình HTTP client/SSLContext với client certificate và truststore. Với Spring Cloud Vault có auto-configuration, tránh tự tạo thêm SessionManager cạnh tranh nếu không có lý do rõ ràng.
+In Spring Vault Core, configuration via `AbstractVaultConfiguration` can construct `ClientCertificateAuthentication` from `ClientCertificateAuthenticationOptions`; the HTTP client/SSLContext must still be configured with the client certificate and truststore. With Spring Cloud Vault auto-configuration, avoid creating a competing `SessionManager` bean unless there is a clear reason.
 
-**Điều quan trọng nhất khi rotate:** cấu hình `file:/run/.../client-auth.p12` chỉ là đường dẫn. JVM/HTTP client có thể đã đọc KeyStore và tạo `SSLContext`/**KeyManager** từ khi khởi động. **Thay file trên filesystem không chứng minh SSLContext đang sử dụng file mới.** Không mặc định Spring Cloud Vault sẽ hot-reload private key, client certificate, truststore và mọi connection pool chỉ vì Secret volume đã thay đổi.
+**Most critical point during rotation:** `file:/run/.../client-auth.p12` is only a path. The JVM/HTTP client may have read the KeyStore and built `SSLContext`/**KeyManager** at startup. **Replacing the file on the filesystem does not prove SSLContext is using the new file.** Do not assume Spring Cloud Vault hot-reloads private keys, client certificates, truststores, and all connection pools just because a Secret volume changed.
 
-## 6. Một ví dụ Java đọc secret qua VaultTemplate
+## 6. A Java Example Reading a Secret via VaultTemplate
 
-Service sau đọc một khóa KV v2 để minh họa hành vi ứng dụng **sau khi đã login**. Spring Cloud Vault cung cấp `VaultTemplate` và session manager; code nghiệp vụ không tự gọi cert login:
+The following service reads a KV v2 key to illustrate application behavior **after login**. Spring Cloud Vault provides `VaultTemplate` and the session manager; business code does not invoke cert login directly:
 
 ~~~java
 import java.util.Map;
@@ -176,44 +176,44 @@ public class PaymentSettingsReader {
 }
 ~~~
 
-Ví dụ trên không trực tiếp thực hiện certificate rotation. Để kiểm tra **chứng thư B thực sự được dùng cho lần login mới**, cần xác minh TLS client và session lifecycle ở tầng cấu hình, sau đó dùng một request `VaultTemplate` như trên để kiểm tra quyền và khả năng truy cập KV. Đọc KV thành công bằng một token V1 còn hạn **chưa đủ** để kết luận chuyển đổi certificate đã hoàn tất.
+The example above does not perform certificate rotation directly. To verify that **certificate B is actually used for a new login**, inspect the TLS client and session lifecycle at the configuration layer, then use a `VaultTemplate` request like the one above to verify KV permissions and access. Reading KV successfully using a still-valid token V1 is **not sufficient** to conclude the certificate cutover is complete.
 
-## 7. Quy trình thay chứng thư đầu vào không gián đoạn
+## 7. Zero-Downtime Input Certificate Rotation Procedure
 
-Giả sử muốn chuyển từ certificate **A** sang **B** cho nhiều Pod đang chạy. Quy trình triển khai:
+Suppose you want to transition from certificate **A** to **B** across multiple running Pods. Deployment procedure:
 
-1. **Kiểm kê:** xác định hostname Vault, TLS termination, auth mount, cert role, Vault policy, identity của ứng dụng, nơi chứa KeyStore/truststore, từng Deployment và TTL của Vault token. Phân biệt client-auth certificate với chứng thư PKI đang cấp cho downstream.
-2. **Chuẩn bị B:** cấp cert có private key tương ứng, thời hạn hợp lệ, EKU cho client authentication và SAN/extension được Vault role chấp nhận. Không tái sử dụng private key A nếu quy trình yêu cầu thay cả khóa.
-3. **Cho Vault tin B trước:** nếu dùng pinned cert hoặc CA mới, cập nhật role/chain/trust configuration để B có thể login. Với CA-based role và cùng CA, vẫn phải đối chiếu `allowed_dns_sans`, CN/URI và revocation policy.
-4. **Kiểm tra B một cách độc lập:** dùng một workload/canary hoặc môi trường thử nghiệm với TLS client B để gọi `auth/cert/login` và đọc đúng path được phép. Không xem việc Vault chấp nhận một cert ở TLS handshake là bằng chứng role auth đã cấp đúng policy.
-5. **Phân phối atomically:** tạo KeyStore PKCS12 mới và mount Secret/file an toàn, tránh để các bản nửa chừng hoặc file chứa private key bị người không có quyền đọc. Không commit key hoặc password vào Git.
-6. **Làm mới TLS client:** nếu ứng dụng **không có cơ chế hot-reload được thiết kế và kiểm thử**, dùng **rolling restart** từng Pod để Spring khởi tạo HTTP client/SSLContext từ file B và login lại. Nếu có reload động, phải thay KeyManager/TrustManager/SSLContext theo contract của HTTP client, đóng hoặc tái tạo pooled TLS connections và thiết lập session mới bằng B.
-7. **Chuyển session sang B:** xác minh có một lần `auth/cert/login` thành công bằng B; Vault token V2 phải có role/policies đúng. Mỗi Pod phải dùng phiên mới thay vì tiếp tục dựa vào token V1 của cert A.
-8. **Rút A:** sau khi toàn bộ replica đã hoạt động bằng B, loại A khỏi nơi phân phối, cập nhật CRL/OCSP hoặc role khi phù hợp. Nếu chính sách yêu cầu vô hiệu hóa quyền truy cập ngay, **revoke Vault token cũ** và đánh giá các dynamic leases liên quan.
-9. **Giám sát và hoàn tất:** kiểm tra tỷ lệ lỗi TLS, login/renew, `VaultTemplate` đọc KV, restart và readiness. Ghi nhận certificate serial/fingerprint, thời điểm triển khai và kết quả; không ghi private key hay Vault token.
+1. **Inventory:** identify the Vault hostname, TLS termination, auth mount, cert role, Vault policy, application identity, KeyStore/truststore locations, each Deployment, and Vault token TTL. Distinguish the client-auth certificate from PKI certificates issued for downstream services.
+2. **Prepare B:** issue a cert with matching private key, valid dates, EKU for client authentication, and SANs/extensions accepted by the Vault role. Do not reuse private key A if your policy requires rotating the key as well.
+3. **Make Vault trust B first:** if using a pinned cert or a new CA, update the role/chain/trust configuration so B can log in. Even with a CA-based role and the same CA, double-check `allowed_dns_sans`, CN/URI, and revocation policy.
+4. **Test B independently:** use a canary workload or test environment with TLS client B to call `auth/cert/login` and read an authorized path. Do not treat Vault accepting a cert in the TLS handshake as proof that the auth role grants the right policies.
+5. **Distribute atomically:** create the new PKCS12 KeyStore and mount the Secret/file safely, avoiding partial writes or overly broad read permissions on private key files. Never commit keys or passwords to Git.
+6. **Refresh the TLS client:** if the application **lacks a designed and tested hot-reload mechanism**, perform a **rolling restart** of Pods so Spring builds a fresh HTTP client/SSLContext from file B and logs in anew. If dynamic reload exists, swap KeyManager/TrustManager/SSLContext per the HTTP client contract, close or recreate pooled TLS connections, and establish a new session using B.
+7. **Switch sessions to B:** verify a successful `auth/cert/login` using B; token V2 must have the expected roles/policies. Every Pod must use the new session rather than continuing on token V1 from cert A.
+8. **Retire A:** once all replicas operate using B, remove A from distribution and update CRL/OCSP or the role as appropriate. If policy requires revoking old access immediately, **revoke old Vault tokens** and evaluate any related dynamic leases.
+9. **Monitor and wrap up:** check TLS error rates, login/renew metrics, `VaultTemplate` KV reads, restarts, and readiness. Record certificate serial/fingerprint, deployment timestamp, and outcome; never log private keys or Vault tokens.
 
 ~~~mermaid
 flowchart TD
-    A[Chuẩn bị cert B và private key] --> B[Đăng ký trust và role cho B tại Vault]
-    B --> C[Canary login bằng B]
-    C --> D{Đã được cấp token và policy đúng?}
-    D -- Không --> E[Kiểm tra CA, SAN, EKU, TLS, role, CRL]
+    A[Prepare cert B and private key] --> B[Register trust and role for B in Vault]
+    B --> C[Canary login with B]
+    C --> D{Token and expected policies issued?}
+    D -- No --> E[Check CA, SAN, EKU, TLS, role, CRL]
     E --> C
-    D -- Có --> F[Đưa KeyStore B tới Pod]
-    F --> G[Reload SSLContext + session hoặc rolling restart]
-    G --> H[Pod login mới bằng B, nhận V2]
-    H --> I{Mọi replica đọc secret thành công?}
-    I -- Không --> J[Giữ A trong giai đoạn overlap, xử lý lỗi]
+    D -- Yes --> F[Deliver KeyStore B to Pods]
+    F --> G[Reload SSLContext + session or rolling restart]
+    G --> H[Pod logs in anew with B, receives V2]
+    H --> I{All replicas read secrets successfully?}
+    I -- No --> J[Keep A during overlap, troubleshoot error]
     J --> G
-    I -- Có --> K[Ngừng tin A, xử lý token/lease cũ]
-    K --> L[Giám sát và đóng đợt rotation]
+    I -- Yes --> K[Stop trusting A, handle old tokens/leases]
+    K --> L[Monitor and close rotation window]
 ~~~
 
-### Vì sao rolling restart thường đáng tin cậy?
+### Why Is a Rolling Restart Often More Reliable?
 
-Trên Kubernetes, thay một `Secret` đang được mount thành volume có thể làm file trên disk được cập nhật sau một khoảng thời gian, nhưng **không tự xây lại JVM TLS client**. Nếu dùng Secret qua environment variable, Pod cũng phải restart để nhận giá trị mới. Với Spring Cloud Vault không có cơ chế hot-reload riêng được chứng minh, rolling update từng Pod tạo **một TLS client mới + một Vault session mới** ở thời điểm startup, dễ xác minh hơn.
+On Kubernetes, updating a mounted `Secret` volume eventually updates the file on disk, but **does not automatically rebuild the JVM TLS client**. When using a Secret via environment variables, Pods must also restart to pick up new values. In Spring Cloud Vault without a proven custom hot-reload mechanism, rolling Pods creates **a fresh TLS client + a fresh Vault session** at startup, which is much easier to verify.
 
-Ví dụ thao tác trên **Deployment thử nghiệm** sau khi Secret được cập nhật:
+Example operation on a **test Deployment** after the Secret is updated:
 
 ~~~bash
 kubectl -n payments rollout restart deployment/payments-api
@@ -221,11 +221,11 @@ kubectl -n payments rollout status deployment/payments-api
 kubectl -n payments get pods -l app=payments-api
 ~~~
 
-Với production, cấu hình `maxUnavailable`/`maxSurge`, readiness và dependency Vault phù hợp để giữ khả năng phục vụ. Không đưa password KeyStore lên command line hoặc log của rollout.
+In production, configure `maxUnavailable`/`maxSurge`, readiness probes, and Vault dependencies appropriately to preserve availability. Never pass KeyStore passwords on the command line or in rollout logs.
 
-## 8. Kiểm tra chứng thư trước khi đưa vào ứng dụng
+## 8. Inspecting a Certificate Before Deploying to the Application
 
-Để kiểm tra những trường thông thường của certificate **công khai** (không in private key):
+To inspect standard fields of a **public** certificate (without printing the private key):
 
 ~~~bash
 openssl x509 -in client-B.pem -noout \
@@ -234,12 +234,12 @@ openssl x509 -in client-B.pem -noout \
 openssl x509 -in client-B.pem -noout -text
 ~~~
 
-Kiểm tra `NotBefore`/`NotAfter`, DNS/URI SAN, `Extended Key Usage: TLS Web Client Authentication`, certificate chain và serial. Đối chiếu cert B với policy Vault role. Dòng `-text` có thể chứa thông tin danh tính và các extension, vì vậy chỉ dùng ở môi trường vận hành được phép; không copy toàn bộ output vào log công khai.
+Verify `NotBefore`/`NotAfter`, DNS/URI SANs, `Extended Key Usage: TLS Web Client Authentication`, certificate chain, and serial. Cross-check cert B against the Vault role policy. The `-text` output can contain identity details and extensions, so run it only in authorized operational environments; do not copy the full output into public logs.
 
-Nếu KeyStore là PKCS12:
+If the KeyStore is PKCS12:
 
 ~~~bash
-# Chỉ là minh họa tạo keystore trong lab, không dùng private key thật trong repo.
+# Illustrative lab keystore creation only; never put real private keys in repos.
 openssl pkcs12 -export \
   -in client-B.pem \
   -inkey client-B.key \
@@ -247,17 +247,17 @@ openssl pkcs12 -export \
   -name vault-client \
   -out client-auth-B.p12
 
-# Lệnh yêu cầu mật khẩu tương tác; không truyền password qua argv.
+# Command prompts interactively for password; do not pass passwords via argv.
 keytool -list -v -storetype PKCS12 -keystore client-auth-B.p12
 ~~~
 
-Xác minh KeyStore có **PrivateKeyEntry** (không phải chỉ `trustedCertEntry`), alias được KeyManager chọn đúng, chain đầy đủ và password triển khai khớp. Một PKCS12 có chứng thư công khai nhưng thiếu private key **không thể dùng để chứng minh danh tính client khi TLS handshake**.
+Verify the KeyStore contains a **PrivateKeyEntry** (not only `trustedCertEntry`), the alias selected by KeyManager matches, the chain is complete, and the deployment password matches. A PKCS12 containing a public certificate without a private key **cannot prove client identity during a TLS handshake**.
 
-Thao tác login thử từ môi trường cô lập:
+Test login from an isolated environment:
 
 ~~~bash
-# Vault trả về client_token trong response; không dùng output này
-# làm log chung hoặc commit vào hệ thống lưu trữ.
+# Vault returns client_token in the response; do not send this output
+# to shared logs or commit it to storage systems.
 curl --request POST \
   --cacert vault-server-ca.pem \
   --cert client-B.pem \
@@ -267,53 +267,53 @@ curl --request POST \
   "$VAULT_ADDR/v1/auth/cert/login"
 ~~~
 
-`--cacert` ở đây dùng xác minh **server TLS certificate của Vault**; `--cert`/`--key` là **client credential** để đăng nhập Vault. Cần kiểm tra Vault token nhận được chỉ trong môi trường lab được bảo vệ; tránh đưa response có token vào terminal history, artifact build hoặc dashboard công khai. Trong vận hành thực tế có thể dùng công cụ kiểm thử redaction để chỉ xuất trạng thái, role và policy cần thiết.
+`--cacert` here verifies **Vault's server TLS certificate**; `--cert`/`--key` are the **client credentials** to log in to Vault. Inspect the returned Vault token only in a protected lab environment; avoid capturing responses containing tokens in terminal history, build artifacts, or public dashboards. In real operations, use a redacting test helper to output only status, role, and policies.
 
-## 9. Vai trò của LifecycleAwareSessionManager
+## 9. Role of LifecycleAwareSessionManager
 
-Spring Vault cung cấp `LifecycleAwareSessionManager` giúp quản lý `LoginToken` sau khi thực hiện auth login:
+Spring Vault provides `LifecycleAwareSessionManager` to manage `LoginToken` after authentication login:
 
-- **Renew**: khi token còn renewable và chưa chạm giới hạn lifetime, session manager có thể gia hạn, thường **không login lại**.
-- **Re-login**: khi không thể tiếp tục dùng session token (TTL chạm giới hạn, token không renewable, bị revoke hoặc renew thất bại), session manager sử dụng `ClientAuthentication` để lấy token mới.
-- **Shutdown**: lifecycle manager có thể revoke những `LoginToken` do nó quản lý khi đóng session; nếu Pod bị kill đột ngột thì không chắc revoke đã chạy.
+- **Renew**: while the token is renewable and has not hit its lifetime limit, the session manager can renew it, usually **without logging in again**.
+- **Re-login**: when the session token can no longer be used (TTL hits limit, non-renewable token, revoked, or renewal fails), the session manager calls `ClientAuthentication` to obtain a new token.
+- **Shutdown**: the lifecycle manager can revoke `LoginToken` instances it manages upon session closure; if a Pod is killed abruptly, revocation is not guaranteed to run.
 
-Không nên dựa vào `LifecycleAwareSessionManager` để quyết định thời điểm **thay TLS certificate A → B**. Nó quản lý **Vault token**, không mặc nhiên theo dõi thay đổi file KeyStore, tạo `SSLContext` mới, tắt socket cũ và chuyển ngay sang danh tính mới.
+Do not rely on `LifecycleAwareSessionManager` to decide when to **switch TLS certificate A → B**. It manages the **Vault token**, and does not automatically watch KeyStore file changes, build a new `SSLContext`, close old sockets, and switch immediately to a new identity.
 
-Nếu cần hot-reload không restart, thiết kế và kiểm thử một cơ chế cấp lại TLS client + session đồng bộ. Không giả định đổi một trường cấu hình hoặc gọi `renew` sẽ buộc login bằng cert B. Trước khi hủy token cũ, tính đến tác động đối với secret leases: Vault có thể revoke lease phụ thuộc token khi token bị thu hồi/hết hạn. Nếu đang dùng dynamic secrets, cần cơ chế renew/reissue riêng như `SecretLeaseContainer` hoặc luồng lấy lại credential theo lifecycle ứng dụng.
+If zero-restart hot-reload is required, design and test a synchronized TLS client + session recreation mechanism. Do not assume changing one configuration field or calling `renew` will force a login using cert B. Before discarding the old token, consider the impact on secret leases: Vault may revoke leases tied to a token when that token is revoked or expires. If using dynamic secrets, implement dedicated renewal/re-issuance handling such as `SecretLeaseContainer` or application lifecycle credential refresh.
 
-## 10. Các lỗi thường gặp và cách chẩn đoán
+## 10. Common Errors and Diagnostics
 
-| Hiện tượng | Nguyên nhân khả dĩ | Hướng kiểm tra |
+| Symptom | Possible Cause | Verification Steps |
 |---|---|---|
-| `SSLHandshakeException`, `bad_certificate` hoặc `certificate_unknown` | Certificate B thiếu EKU, private key không khớp, client cert không được gửi, trust/chain sai, TLS termination cấu hình sai | Xem handshake ở môi trường test, KeyStore entry, chứng thư client và server, truststore và Vault TLS listener. |
-| `PKIX path building failed` | JVM không tin chain chứng thư TLS server Vault | Cập nhật **truststore**/SSLContext; không sửa nhầm cert auth role. |
-| `auth/cert/login` trả `400/403` | Cert handshake đã có nhưng không khớp CA, SAN/role, CRL/OCSP hoặc auth path | So khớp cấu hình Vault `auth/cert/certs/<role>` và log/audit được phép. |
-| Chứng thư B đã nằm trên disk nhưng login vẫn hiện danh tính A | JVM/HTTP connection pool/KeyManager đang dùng SSLContext cũ | Rolling restart hoặc cơ chế reload TLS client đã kiểm thử; kiểm tra serial/fingerprint từ phía Vault audit. |
-| V1 renew thất bại ngay sau đổi cert A → B | Certificate binding giữ danh tính từ lần login cũ, token max TTL, hoặc token bị revoke | Đăng nhập mới bằng B, dùng V2; không vô hiệu hóa binding để che lỗi. |
-| Đọc KV bằng `VaultTemplate` vẫn thành công dù B login chưa được | Ứng dụng còn dùng V1 hợp lệ | Xác minh sự kiện login của **B** và token/session mới, không chỉ nhìn một request đọc thành công. |
-| Sau restart, tất cả Pod không thể login | Role chưa tin B, KeyStore/password sai, secret volume chưa sẵn sàng, Vault outage | Dừng rollout, giữ replica A đang hoạt động nếu an toàn và khôi phục trust/config. |
-| `403 permission denied` ở `kv-app/data/...` sau login thành công | Token V2 thiếu policy phù hợp hoặc path KV v2 không đúng | So sánh policy/role/token metadata; không tự retry login liên tục như lỗi mạng. |
-| Đã revoke cert A nhưng token V1 vẫn dùng được | Revocation chứng thư và revocation Vault token là hai cơ chế khác nhau | Tìm và thu hồi token liên quan theo quy trình; điều chỉnh TTL để giới hạn thời gian rủi ro. |
+| `SSLHandshakeException`, `bad_certificate`, or `certificate_unknown` | Certificate B missing EKU, mismatched private key, client cert not sent, wrong trust/chain, misconfigured TLS termination | Inspect handshake in test env, KeyStore entry, client and server certs, truststore, and Vault TLS listener. |
+| `PKIX path building failed` | JVM does not trust Vault server's TLS certificate chain | Update **truststore**/SSLContext; do not mistakenly edit the cert auth role. |
+| `auth/cert/login` returns `400/403` | Cert handshake succeeded but failed CA, SAN/role, CRL/OCSP, or auth path check | Compare Vault config `auth/cert/certs/<role>` with permitted logs/audits. |
+| Certificate B is on disk, yet login still shows identity A | JVM/HTTP connection pool/KeyManager is still using the old SSLContext | Rolling restart or tested TLS client reload mechanism; inspect serial/fingerprint from Vault audit. |
+| V1 renewal fails right after switching cert A → B | Certificate binding retains identity from initial login, token max TTL reached, or token revoked | Perform a fresh login with B and use V2; do not disable binding to mask errors. |
+| `VaultTemplate` KV read succeeds even though B cannot log in | Application is still using valid V1 | Verify a login event for **B** and new token/session, not just a single successful read request. |
+| After restart, all Pods fail to log in | Role does not trust B yet, wrong KeyStore/password, secret volume not ready, or Vault outage | Pause rollout, keep healthy A replicas if safe, and restore trust/config. |
+| `403 permission denied` at `kv-app/data/...` after successful login | Token V2 lacks policy or KV v2 path is wrong | Compare policy/role/token metadata; do not blindly retry login like a network error. |
+| Cert A revoked, yet token V1 still works | Certificate revocation and Vault token revocation are two separate mechanisms | Locate and revoke related tokens per procedure; tune TTLs to bound exposure windows. |
 
-Các lỗi authentication, authorization và network có thể cùng xuất hiện sau rollout. Khi chẩn đoán, ghi **phase** rõ ràng: TLS handshake → `auth/cert/login` → Vault token renew → `VaultTemplate` request. Không log private key, password, header `X-Vault-Token` hoặc raw body login.
+Authentication, authorization, and network errors can appear together after a rollout. When diagnosing, explicitly isolate the **phase**: TLS handshake → `auth/cert/login` → Vault token renew → `VaultTemplate` request. Never log private keys, passwords, `X-Vault-Token` headers, or raw login bodies.
 
-## 11. Giám sát và kiểm thử tích hợp
+## 11. Monitoring and Integration Testing
 
-Hãy dùng Vault lab, client certificate A/B tự cấp cho kiểm thử, auth role giới hạn path và Spring Boot app có `VaultTemplate`. Tối thiểu kiểm tra:
+Use a lab Vault, self-issued test client certificates A/B, a path-restricted auth role, and a Spring Boot app with `VaultTemplate`. At minimum, verify:
 
-| Test case | Thực hiện | Kết quả kỳ vọng |
+| Test Case | Execution | Expected Result |
 |---|---|---|
-| Login ban đầu | App khởi động với KeyStore chứa A | Vault cert login trả token V1; đọc đúng KV v2 path có quyền. |
-| B được Vault chấp nhận | Cấp B cùng CA/SAN; login độc lập trước khi cập nhật app | B lấy được token với role/policy dự định, không được thêm quyền. |
-| Thay file khi app đang chạy | Thay file PKCS12 trên volume **mà chưa reload SSLContext** | Không tự kết luận app đã dùng B; phân tích TLS/login chứng minh có thể vẫn dùng A. |
-| Rolling restart với B | Đổi Secret/volume rồi restart canary/Pod | Pod mới login qua B và `VaultTemplate` đọc được KV. |
-| Renew ở đúng identity | Tạo token V1 bằng A, đổi TLS credential sang B và thử renew theo cấu hình mặc định | Quan sát binding có thể làm renew V1 thất bại; login B thành công và nhận V2. |
-| Thử certificate hết hạn/không tin cậy | Dùng chứng thư test hết hạn, sai SAN hoặc CA không đăng ký | Login/handshake bị từ chối đúng tầng; không xuất token. |
-| Thay Vault server CA | Chuyển sang certificate server có CA mới trong lab | App cần truststore mới; client cert auth role không phải nơi sửa trust phía client. |
-| Quyền KV sau login | Đổi policy role test để bỏ `read` | Login vẫn có thể thành công nhưng KV `403`; phân biệt lỗi ACL với lỗi certificate. |
-| Thu hồi V1 khi ngừng dùng A | Revoke token cũ bằng quy trình admin trên lab | Request dùng V1 bị từ chối; luồng dùng V2 tiếp tục làm việc. |
+| Initial login | App starts with KeyStore containing A | Vault cert login returns token V1; reads authorized KV v2 path. |
+| B accepted by Vault | Issue B with matching CA/SAN; log in independently before updating app | B obtains token with expected role/policies, no extra privileges. |
+| File replacement while running | Replace PKCS12 file on volume **without reloading SSLContext** | Do not assume app uses B; TLS/login inspection proves it may still use A. |
+| Rolling restart with B | Update Secret/volume then restart canary/Pod | New Pod logs in via B and `VaultTemplate` reads KV. |
+| Renewal under binding | Obtain token V1 with A, swap TLS credential to B, and attempt renewal under default config | Observe binding can cause V1 renewal to fail; login with B succeeds and issues V2. |
+| Expired/untrusted certificate | Use expired test cert, wrong SAN, or unregistered CA | Login/handshake rejected at the appropriate layer; no token issued. |
+| Vault server CA rotation | Switch server certificate to a new CA in lab | App needs a new truststore; client cert auth role is not where server trust is fixed. |
+| KV permissions after login | Modify test role policy to drop `read` | Login may still succeed, while KV returns `403`; distinguish ACL errors from certificate errors. |
+| Revoke V1 when retiring A | Revoke old token via admin procedure in lab | Requests using V1 are denied; V2 flow keeps working. |
 
-Một kiểm thử tích hợp Java cho hành vi **đọc secret sau login** (không tự kiểm chứng rotation) có thể viết như sau:
+A Java integration test for **reading a secret after login** (which does not by itself verify rotation) can be written as:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -336,40 +336,40 @@ class VaultCertificateAuthenticationIT {
 }
 ~~~
 
-Test này yêu cầu một Vault server và cert auth role đã được cấu hình; nếu chưa có server/KeyStore phù hợp, nó sẽ fail ngay ở khâu setup. Với kiểm thử **rotation**, cần test orchestration tái tạo HTTP client và session, thực hiện login B rồi quan sát role và identity từ audit/metadata redacted; không thể chỉ mock `VaultTemplate` hay chỉ assert một lần đọc KV bằng V1.
+This test requires a configured Vault server and cert auth role; without a proper server/KeyStore, it fails at setup. For **rotation** testing, test orchestration must recreate the HTTP client and session, execute login B, and observe the role and identity from redacted audit/metadata; you cannot simply mock `VaultTemplate` or assert a single KV read using V1.
 
-### Gợi ý metric/alert cho production
+### Suggested Production Metrics / Alerts
 
-- Thời điểm chứng thư client A/B hết hạn, số ngày còn lại, số replica đã chạy chứng thư mới (chỉ dùng serial/fingerprint trong phạm vi giám sát được phép).
-- Tỷ lệ thành công/thất bại của TLS handshake, `auth/cert/login`, `auth/token/renew-self` và các request KV/Transit/PKI.
-- Số lần re-login không mong muốn, TTL Vault token tổng hợp, lỗi `403` sau login và độ trễ Vault.
-- Readiness của Pod, tỷ lệ restart hoặc rollout failure. Không ép liveness phụ thuộc trực tiếp vào Vault uptime để tránh restart dây chuyền khi Vault tạm gián đoạn.
-- Audit trail actor/role/cert serial cùng thời điểm chuyển A → B, nhưng **không** gắn token, private key hoặc raw secret lên nhãn metric.
+- Expiration timestamps of client certificates A/B, days remaining, count of replicas running the new certificate (using only serial/fingerprint within authorized monitoring bounds).
+- Success/failure rates for TLS handshakes, `auth/cert/login`, `auth/token/renew-self`, and KV/Transit/PKI requests.
+- Unexpected re-login counts, aggregated Vault token TTLs, post-login `403` errors, and Vault latency.
+- Pod readiness, restart rate, or rollout failures. Do not tie liveness directly to Vault uptime to avoid cascading restarts during transient Vault disruptions.
+- Audit trail of actor/role/cert serial alongside the A → B transition time, **without** attaching tokens, private keys, or raw secrets to metric labels.
 
-## 12. Checklist trước khi tuyên bố thay chứng thư thành công
+## 12. Checklist Before Declaring Certificate Rotation Complete
 
-- [ ] Xác định chính xác chứng thư client auth, Vault server CA hay cert PKI downstream đang được thay.
-- [ ] Certificate B còn hạn, có private key khớp, EKU/SAN thích hợp và chain hợp lệ.
-- [ ] Vault cert auth role tin certificate B, giới hạn identity và gắn policy ít quyền nhất.
-- [ ] Keystore/truststore mới được phân phối an toàn và JVM TLS client **thực sự nạp lại** chúng.
-- [ ] Một phiên `auth/cert/login` bằng B đã thành công; token V2 có đúng policies/TTL.
-- [ ] `VaultTemplate` thực hiện được các thao tác cần thiết **bằng V2** trên từng replica.
-- [ ] Token/lease phụ thuộc session A được xử lý theo yêu cầu vận hành và bảo mật.
-- [ ] Chứng thư A được loại bỏ hoặc revoke **sau khi** B hoạt động ổn định; không kéo dài khoảng overlap ngoài kế hoạch.
-- [ ] Các thông số lỗi, audit, readiness và cảnh báo được kiểm tra trong vòng rotation thực.
+- [ ] Identify accurately whether client auth cert, Vault server CA, or downstream PKI cert is being rotated.
+- [ ] Certificate B is valid, has a matching private key, proper EKU/SAN, and a valid chain.
+- [ ] Vault cert auth role trusts certificate B, constrains identity, and attaches a least-privilege policy.
+- [ ] New keystore/truststore is distributed securely and the JVM TLS client **actually reloads** it.
+- [ ] An `auth/cert/login` session using B has succeeded; token V2 carries expected policies/TTL.
+- [ ] `VaultTemplate` performs required operations **using V2** on every replica.
+- [ ] Tokens/leases tied to session A are handled per operational and security requirements.
+- [ ] Certificate A is removed or revoked **after** B runs stably; do not extend the overlap window unnecessarily.
+- [ ] Error metrics, audits, readiness, and alerts are checked throughout the actual rotation window.
 
-## 13. Tổng kết
+## 13. Summary
 
-Trong SPRING_VAULT, thay chứng thư đầu vào dùng cho Vault `cert` authentication đòi hỏi **Vault tin chứng thư mới**, **Spring Vault dùng đúng KeyStore/TLS context mới** và **ứng dụng tạo một Vault session mới bằng chứng thư đó**. Vault token vẫn có lifecycle độc lập: nó có thể renew khi còn hợp lệ, hoặc cần re-login khi chạm giới hạn, bị revoke hay không còn đáp ứng certificate binding. Thay truststore server hoặc chứng thư PKI của hệ thống khác có cơ chế riêng, không mặc nhiên yêu cầu đăng nhập lại Vault.
+In SPRING_VAULT, rotating an input certificate used for Vault `cert` authentication requires **Vault trusting the new certificate**, **Spring Vault using the new KeyStore/TLS context**, and **the application establishing a new Vault session with that certificate**. The Vault token retains an independent lifecycle: it can renew while valid, or require re-login when hitting limits, being revoked, or failing certificate binding. Rotating the server truststore or another system's PKI certificate follows a separate mechanism and does not inherently require re-authenticating to Vault.
 
-Trong hệ thống Java/Kubernetes, quy trình đáng tin cậy thường là chuẩn bị B, kiểm chứng login B, rolling restart các Pod không có hot-reload TLS được xác minh, xác nhận nhận token V2 và đọc được secret, sau cùng loại A và xử lý token/lease cũ. Việc phân biệt tầng TLS, chứng thư và Vault session giúp tránh cả lỗi gián đoạn lẫn lỗ hổng quyền truy cập tồn tại sau rotation.
+In Java/Kubernetes systems, the reliable workflow is to prepare B, verify login with B, rolling-restart Pods lacking verified TLS hot-reload, confirm receipt of token V2 and secret reads, and finally retire A and handle old tokens/leases. Separating the TLS layer, certificate layer, and Vault session layer prevents both outages and lingering access gaps after rotation.
 
-## Tài liệu tham khảo
+## References
 
 - HashiCorp Vault — [TLS Certificate Auth Method](https://developer.hashicorp.com/vault/docs/auth/cert).
-- HashiCorp Vault — [TLS Certificate Auth HTTP API](https://developer.hashicorp.com/vault/api-docs/auth/cert), gồm `auth/cert/login` và `disable_binding`.
+- HashiCorp Vault — [TLS Certificate Auth HTTP API](https://developer.hashicorp.com/vault/api-docs/auth/cert), including `auth/cert/login` and `disable_binding`.
 - Spring Cloud Vault — [TLS Certificate Authentication](https://docs.spring.io/spring-cloud-vault/reference/authentication.html).
 - Spring Cloud Vault — [Common application properties](https://docs.spring.io/spring-cloud-vault/reference/appendix.html).
 - Spring Vault — [Authentication methods and Token Lifecycle](https://docs.spring.io/spring-vault/reference/vault/authentication.html).
 - Spring Vault — [Credential Rotation](https://docs.spring.io/spring-vault/reference/vault/credential-rotation.html).
-- Spring Cloud Vault — [SSL Bundles](https://docs.spring.io/spring-cloud-vault/reference/ssl-bundles.html), dành cho chứng thư PKI quản lý bởi Vault được ứng dụng khác sử dụng.
+- Spring Cloud Vault — [SSL Bundles](https://docs.spring.io/spring-cloud-vault/reference/ssl-bundles.html), for Vault-managed PKI certificates consumed by applications.

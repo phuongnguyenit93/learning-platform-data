@@ -1,31 +1,31 @@
-# Phân biệt môi trường ứng dụng với workspace của Terraform CLI
+# Distinguishing Application Environments from Terraform CLI Workspaces
 
-## Environment và workspace không phải cùng một khái niệm
+## Environments and workspaces are not the same concept
 
-Trong vận hành hạ tầng, **môi trường ứng dụng (environment)** thường mô tả một phạm vi triển khai có mục đích và chính sách riêng, chẳng hạn `dev`, `staging` hoặc `production`. Mỗi môi trường có thể có tài khoản cloud, mạng, dữ liệu, cấu hình, quyền truy cập, lịch phát hành và yêu cầu bảo vệ khác nhau.
+In infrastructure operations, an **application environment** typically describes a deployment scope with its own purpose and policies, such as `dev`, `staging`, or `production`. Each environment may have different cloud accounts, networks, data, configurations, access permissions, release schedules, and protection requirements.
 
-**Terraform CLI workspace** là một cơ chế của Terraform để duy trì nhiều state độc lập từ cùng một thư mục cấu hình và cùng một backend hỗ trợ workspace. Khi chuyển workspace, Terraform đọc một state khác nhưng vẫn dùng cùng mã HCL trong working directory. Workspace giúp một cấu hình tạo nhiều bản state; bản thân nó không định nghĩa đầy đủ một môi trường ứng dụng.
+A **Terraform CLI workspace** is a Terraform mechanism for maintaining multiple independent states from the same configuration directory and the same workspace-supporting backend. When switching workspaces, Terraform reads a different state while still using the same HCL code in the working directory. Workspaces allow a single configuration to produce multiple state instances; by themselves, they do not fully define an application environment.
 
-Trong module **DEVOPS_INFRASTRUCTURE_MANAGEMENT_INFRASTRUCTURE_AS_CODE_TERRAFORM**, cần phân biệt hai khái niệm để chọn đúng ranh giới triển khai. Một workspace có thể đại diện cho một môi trường trong một số trường hợp đơn giản, nhưng việc đổi workspace không tự tạo tài khoản cloud riêng, credential riêng, quyền truy cập riêng, pipeline riêng hay chính sách vận hành riêng.
+In the **DEVOPS_INFRASTRUCTURE_MANAGEMENT_INFRASTRUCTURE_AS_CODE_TERRAFORM** module, it is important to distinguish between these two concepts to choose the right deployment boundary. A workspace can represent an environment in certain simple scenarios, but switching workspaces does not automatically create separate cloud accounts, separate credentials, separate access permissions, separate pipelines, or separate operational policies.
 
-## Environment mô tả phạm vi vận hành của ứng dụng
+## Environments describe the operational scope of an application
 
-Environment là cách tổ chức hệ thống theo mục tiêu sử dụng và mức độ ổn định. Một dự án có thể có các môi trường như:
+An environment is a way of organizing a system by intended use and stability level. A project may have environments such as:
 
-| Environment | Mục đích | Đặc điểm thường gặp |
+| Environment | Purpose | Common characteristics |
 |---|---|---|
-| `dev` | Phát triển tính năng và thử nghiệm | Thay đổi thường xuyên, dữ liệu có thể tạo lại, quyền nhóm phát triển |
-| `test` | Kiểm thử chức năng và tích hợp | Cấu hình gần production hơn, dữ liệu kiểm thử được quản lý |
-| `staging` | Diễn tập phát hành và xác nhận trước production | Mô phỏng production, kiểm tra migration và rollout |
-| `production` | Phục vụ người dùng thật | Quyền hạn chế, dữ liệu quan trọng, quy trình phê duyệt và giám sát chặt chẽ |
+| `dev` | Feature development and experimentation | Frequent changes, reproducible data, development team access |
+| `test` | Functional and integration testing | Configuration closer to production, managed test data |
+| `staging` | Release rehearsal and pre-production validation | Mirrors production, tests migrations and rollouts |
+| `production` | Serving real users | Restricted permissions, critical data, strict approval workflows and monitoring |
 
-Đây là các phạm vi vận hành. Chúng có thể được triển khai bằng những root configuration, backend, workspace hoặc tài khoản cloud khác nhau. Terraform CLI không bắt buộc mỗi environment phải tương ứng với một workspace.
+These are operational scopes. They can be deployed using different root configurations, backends, workspaces, or cloud accounts. The Terraform CLI does not require each environment to correspond to a workspace.
 
-Environment thường quyết định nhiều thứ ngoài state: account/project, region, VPC, domain, secrets, quota, policy, dữ liệu, endpoint dịch vụ và người được phép apply. Vì vậy, khi thiết kế triển khai, hãy mô tả environment theo ranh giới trách nhiệm và rủi ro thực tế thay vì chỉ dựa vào tên workspace.
+An environment typically determines many things beyond state: account/project, region, VPC, domain, secrets, quotas, policies, data, service endpoints, and who is authorized to apply. Therefore, when designing deployments, describe environments based on real-world responsibility boundaries and risks rather than relying solely on workspace names.
 
-## Terraform CLI workspace quản lý state riêng cho cùng cấu hình
+## Terraform CLI workspaces manage separate states for the same configuration
 
-Khi khởi tạo một root module, Terraform có workspace mặc định tên `default`. Có thể tạo các workspace khác để cùng thư mục cấu hình làm việc với các state độc lập:
+When initializing a root module, Terraform starts with a default workspace named `default`. Additional workspaces can be created so the same configuration directory operates on independent states:
 
 ```bash
 terraform workspace list
@@ -35,38 +35,38 @@ terraform workspace new staging
 terraform workspace select dev
 ```
 
-Mỗi workspace có state riêng. Khi đang chọn workspace `dev`, `terraform plan` và `terraform apply` làm việc với state của `dev`; khi chuyển sang `staging`, các lệnh đó dùng state của `staging`.
+Each workspace has its own state. When the `dev` workspace is selected, `terraform plan` and `terraform apply` operate on the `dev` state; when switching to `staging`, those commands use the `staging` state.
 
-Các workspace cùng dùng một bộ tệp HCL trong working directory. Chúng cũng dùng cùng backend configuration và thường cùng provider configuration về mặt cấu trúc. Các biểu thức có thể đọc tên workspace qua `terraform.workspace` để điều chỉnh một số giá trị theo workspace.
+Workspaces share the same set of HCL files in the working directory. They also share the same backend configuration and usually the same provider configuration in terms of structure. Expressions can read the workspace name via `terraform.workspace` to adjust certain values per workspace.
 
-Sơ đồ khái niệm:
+Conceptual diagram:
 
 ```mermaid
 flowchart TD
   CONFIG[Same root module / HCL]
-  BACKEND[Backend hỗ trợ workspaces]
+  BACKEND[Backend supporting workspaces]
   CONFIG --> BACKEND
   BACKEND --> DEV[State: dev]
   BACKEND --> STG[State: staging]
   BACKEND --> PROD[State: production]
 ```
 
-Workspace tách state, nhưng không nhân bản thư mục cấu hình. Khi sửa một resource trong HCL, thay đổi đó áp dụng cho mọi workspace khi lần lượt chạy plan/apply ở từng workspace. Một thay đổi tưởng như dành cho `dev` vẫn có thể ảnh hưởng `production` nếu người vận hành chọn nhầm workspace hoặc chạy cùng mã mới trong workspace production.
+Workspaces separate state, but they do not duplicate the configuration directory. When a resource in HCL is modified, that change applies to every workspace when plan/apply is run sequentially in each workspace. A change seemingly intended for `dev` can still affect `production` if an operator selects the wrong workspace or runs the same updated code in the production workspace.
 
-## Các lệnh quản lý workspace
+## Workspace management commands
 
-Một số lệnh CLI thường dùng:
+Commonly used CLI commands:
 
-| Lệnh | Tác dụng |
+| Command | Effect |
 |---|---|
-| `terraform workspace list` | Liệt kê workspace có trong backend hiện tại; workspace đang chọn được đánh dấu `*` |
-| `terraform workspace show` | Hiển thị workspace hiện tại |
-| `terraform workspace new NAME` | Tạo workspace mới và chuyển sang workspace đó |
-| `terraform workspace select NAME` | Chuyển sang workspace đã tồn tại |
-| `terraform workspace delete NAME` | Xóa workspace không còn được sử dụng và đáp ứng điều kiện xóa |
-| `terraform workspace delete -force NAME` | Bỏ qua kiểm tra state khi xóa; có thể làm mất binding và để tài nguyên thật trở thành orphan |
+| `terraform workspace list` | Lists workspaces in the current backend; the active workspace is marked with `*` |
+| `terraform workspace show` | Displays the current workspace |
+| `terraform workspace new NAME` | Creates a new workspace and switches to it |
+| `terraform workspace select NAME` | Switches to an existing workspace |
+| `terraform workspace delete NAME` | Deletes a workspace that is no longer in use and meets deletion conditions |
+| `terraform workspace delete -force NAME` | Bypasses state checks on deletion; may lose bindings and leave real resources orphaned |
 
-Ví dụ tạo và chọn workspace:
+Example of creating and selecting workspaces:
 
 ```bash
 terraform workspace new qa
@@ -75,27 +75,27 @@ terraform workspace select production
 terraform workspace list
 ```
 
-`terraform workspace new` vừa tạo vừa chọn workspace mới. `terraform workspace select` chỉ chuyển sang workspace đã có; nếu tên không tồn tại, lệnh báo lỗi thay vì tự tạo.
+`terraform workspace new` both creates and selects the new workspace. `terraform workspace select` only switches to an existing workspace; if the name does not exist, the command returns an error instead of creating it automatically.
 
-Không xóa workspace chỉ để dọn danh sách nếu state của nó còn quản lý tài nguyên. Xóa workspace có thể loại bỏ state mà Terraform dùng để quản lý các đối tượng đó; nếu dùng `-force`, tài nguyên thật có thể vẫn tồn tại nhưng Terraform không còn binding để quản lý. Trước khi xóa, cần xác nhận tài nguyên đã được hủy hoặc đã được chuyển giao theo quy trình có kiểm soát. Workspace `default` không thể xóa.
+Do not delete a workspace just to clean up the list if its state still manages resources. Deleting a workspace can remove the state Terraform uses to manage those objects; using `-force` can leave real resources existing while Terraform no longer has bindings to manage them. Before deleting, confirm that resources have been destroyed or transferred through a controlled process. The `default` workspace cannot be deleted.
 
-## Tách state không đồng nghĩa với cô lập environment
+## Separating state does not mean isolating environments
 
-Workspace cung cấp state riêng, nhưng các workspace trong cùng root module vẫn chia sẻ nhiều yếu tố:
+Workspaces provide separate state, but workspaces within the same root module still share many elements:
 
-- Cùng mã HCL và cấu trúc module trong working directory.
-- Cùng backend configuration; chỉ vị trí hoặc định danh state thay đổi theo quy tắc workspace của backend.
-- Cùng provider requirements và cấu trúc provider configuration.
-- Cùng quy trình và phần lớn biến đầu vào, trừ các giá trị được thay đổi theo workspace hoặc file biến.
-- Cùng môi trường thực thi và danh tính credential của tiến trình Terraform, trừ khi pipeline chủ động thay đổi chúng.
+- The same HCL code and module structure in the working directory.
+- The same backend configuration; only the state location or identifier changes according to the backend's workspace rules.
+- The same provider requirements and provider configuration structure.
+- The same workflow and most input variables, except values varied by workspace or variable files.
+- The same execution environment and credential identity of the Terraform process, unless the pipeline actively changes them.
 
-Điều đó có nghĩa workspace không tự tạo ranh giới bảo mật. Người có quyền thao tác backend và credential phù hợp có thể có khả năng truy cập nhiều state. Backend có thể hỗ trợ policy theo object hoặc prefix, nhưng quyền đó phải được thiết kế và kiểm tra riêng; chỉ tạo workspace không tự thiết lập IAM policy.
+This means workspaces do not automatically create a security boundary. Someone with access to the backend and appropriate credentials may be able to access multiple states. A backend may support object-level or prefix-level policies, but those permissions must be designed and verified separately; merely creating a workspace does not establish IAM policies.
 
-Ví dụ, nếu một runner dùng cùng IAM role có quyền triển khai cả tài khoản development và production, chọn workspace `dev` không làm role đó mất quyền production. Nếu HCL dùng cùng provider credential và chỉ đổi state, thao tác nhầm workspace vẫn có thể thay đổi sai môi trường hoặc quản lý nhầm tài nguyên.
+For example, if a runner uses the same IAM role with permissions to deploy to both development and production accounts, selecting the `dev` workspace does not strip that role of production permissions. If HCL uses the same provider credentials and only changes the state, operating in the wrong workspace can still modify the wrong environment or manage the wrong resources.
 
-## Dùng terraform.workspace khi nào?
+## When should terraform.workspace be used?
 
-Biến đặc biệt `terraform.workspace` trả về tên workspace đang được chọn. Có thể dùng nó để chọn cấu hình nhỏ, ổn định và đã biết trước:
+The special variable `terraform.workspace` returns the name of the currently selected workspace. It can be used to select small, stable, and pre-defined configurations:
 
 ```hcl
 locals {
@@ -143,15 +143,15 @@ resource "aws_instance" "application" {
 }
 ```
 
-Trong ví dụ, mỗi workspace chọn một bộ tham số đã khai báo. Nếu workspace có tên không nằm trong map, biểu thức truy cập sẽ lỗi thay vì âm thầm dùng cấu hình của môi trường khác. Đây là hành vi fail closed hữu ích, nhưng cần bảo đảm pipeline chỉ chọn tên workspace hợp lệ.
+In this example, each workspace selects a declared set of parameters. If a workspace name is not present in the map, the lookup expression fails instead of silently falling back to another environment's configuration. This is a useful fail-closed behavior, though the pipeline must ensure only valid workspace names are selected.
 
-Có thể dùng `terraform.workspace` cho khác biệt nhỏ như số lượng instance, kích thước máy hoặc tag environment khi các môi trường thực sự dùng chung cấu trúc triển khai và chính sách. Không nên biến root module thành một tập lớn điều kiện `terraform.workspace == ...` làm mỗi workspace có một kiến trúc hoàn toàn khác.
+`terraform.workspace` can be used for minor differences such as instance counts, machine sizes, or environment tags when environments genuinely share deployment structure and policies. Avoid turning the root module into a sprawling set of `terraform.workspace == ...` conditionals that give each workspace a completely different architecture.
 
-## Kết hợp workspace với variable files
+## Combining workspaces with variable files
 
-Workspace chọn state; variable file cung cấp giá trị đầu vào. Hai cơ chế có thể dùng cùng nhau nhưng không thay thế nhau.
+Workspaces select state; variable files supply input values. The two mechanisms can be used together but do not replace each other.
 
-Ví dụ cấu hình biến:
+Example variable configuration:
 
 ```hcl
 variable "environment" {
@@ -183,7 +183,7 @@ instance_type = "t3.large"
 replica_count = 3
 ```
 
-Có thể chọn workspace và file biến một cách tường minh:
+Workspaces and variable files can be selected explicitly:
 
 ```bash
 terraform workspace select dev
@@ -195,28 +195,28 @@ terraform workspace select production
 terraform plan -var-file="environments/production.tfvars"
 ```
 
-`dev.tfvars` và `production.tfvars` không tự được nạp chỉ vì nằm trong thư mục `environments`. Phải truyền bằng `-var-file` hoặc dùng tên file thuộc quy tắc auto-load của Terraform. Pipeline cần ghép đúng workspace với đúng variable file; workspace `production` đi cùng file `dev.tfvars` là một cấu hình không nhất quán dù state vẫn tách biệt.
+`dev.tfvars` and `production.tfvars` are not automatically loaded just because they reside in the `environments` directory. They must be passed with `-var-file` or use filenames covered by Terraform's auto-load rules. Pipelines must pair the right workspace with the right variable file; using the `production` workspace with `dev.tfvars` produces an inconsistent configuration even though the states remain separate.
 
-Không nên dùng đồng thời nhiều nguồn biến có giá trị xung đột mà không quy định rõ thứ tự ưu tiên. Hãy chọn một cách cấp biến nhất quán cho local development và CI/CD, rồi hiển thị hoặc ghi nhận tên workspace cùng file biến trong log không nhạy cảm.
+Avoid using multiple variable sources with conflicting values simultaneously without clearly defining precedence. Choose one consistent approach for supplying variables in local development and CI/CD, and log or display the workspace name alongside the variable file in non-sensitive logs.
 
-## Khi nào workspace phù hợp?
+## When are workspaces appropriate?
 
-Terraform CLI workspaces thường phù hợp khi nhiều state có cùng cấu trúc, cùng quyền sở hữu, cùng chính sách truy cập và vòng đời gần giống nhau.
+Terraform CLI workspaces are generally appropriate when multiple states share the same structure, ownership, access policies, and similar lifecycles.
 
-Một số trường hợp:
+Some use cases:
 
-- Tạo các môi trường review hoặc preview ngắn hạn từ cùng một root module.
-- Duy trì nhiều bản triển khai thử nghiệm có cùng cấu trúc và cùng nhóm vận hành.
-- Tách state cho các bản sandbox độc lập nhưng dùng chung backend, provider và quy trình.
-- Học tập hoặc thử nghiệm cấu hình trong các state riêng mà không cần root configuration khác nhau.
+- Creating short-lived review or preview environments from the same root module.
+- Maintaining multiple test deployments with identical structure and the same operations team.
+- Separating state for independent sandboxes that share the same backend, providers, and workflows.
+- Learning or testing configurations in separate states without needing different root configurations.
 
-Ví dụ một nhóm tạo workspace `pr-142` để kiểm tra một thay đổi, sau đó hủy tài nguyên và xóa workspace sau khi xác nhận state đã rỗng. Cách này phù hợp nếu quyền truy cập và backend của các preview giống nhau, đồng thời pipeline quản lý rõ việc tạo và dọn workspace.
+For example, a team creates a `pr-142` workspace to test a change, then destroys the resources and deletes the workspace after confirming the state is empty. This approach works well if permissions and backends for previews are identical and the pipeline clearly manages workspace creation and cleanup.
 
-## Khi nào nên dùng root configuration hoặc backend riêng?
+## When should separate root configurations or backends be used?
 
-Nếu các môi trường có yêu cầu khác nhau về quyền, credential, tài khoản, lịch phát hành hoặc vòng đời, hãy cân nhắc root configuration riêng cho từng môi trường. Các root configuration vẫn có thể gọi chung child module để tránh sao chép logic triển khai.
+If environments have different requirements for permissions, credentials, accounts, release schedules, or lifecycles, consider separate root configurations per environment. Those root configurations can still invoke shared child modules to avoid duplicating deployment logic.
 
-Ví dụ cấu trúc:
+Example structure:
 
 ```text
 live/
@@ -240,32 +240,32 @@ modules/
     └── outputs.tf
 ```
 
-Mỗi thư mục `live/<environment>` là một root configuration riêng, có thể khai báo backend key, provider role, biến và quy trình CI/CD riêng. Cả ba có thể gọi `../../modules/application` để tái sử dụng logic chung.
+Each `live/<environment>` directory is a separate root configuration that can declare its own backend key, provider role, variables, and CI/CD workflow. All three can call `../../modules/application` to reuse shared logic.
 
-Mô hình này phù hợp khi production cần credential hoặc account riêng, quyền apply hạn chế, backend riêng, phê duyệt riêng hoặc lịch phát hành khác dev. Nó cũng giúp giảm nguy cơ một thay đổi hoặc thao tác chọn nhầm workspace tác động đến state production trong cùng working directory.
+This model fits when production needs separate credentials or accounts, restricted apply permissions, a dedicated backend, separate approvals, or a different release cadence from dev. It also reduces the risk of a single change or mistaken workspace selection impacting production state within the same working directory.
 
-Đổi lại, nhiều root configuration cần quản lý version module, cấu hình lặp lại ở mức composition và quy trình phát hành đồng bộ. Có thể dùng module chung và chuẩn hóa các root configuration để giữ phần lặp nhỏ, nhưng mỗi state vẫn có ranh giới rõ.
+In return, multiple root configurations require managing module versions, repeated composition-level configuration, and synchronized release processes. Shared modules and standardized root configurations can keep duplication small while maintaining clear boundaries around each state.
 
-## Bảng lựa chọn workspace hay root configuration riêng
+## Comparison table: workspaces vs. separate root configurations
 
-| Tiêu chí | CLI workspace | Root configuration/backend riêng |
+| Criterion | CLI workspace | Separate root configuration/backend |
 |---|---|---|
-| Cấu trúc hạ tầng | Gần như giống nhau | Có thể khác đáng kể |
-| Mã HCL | Cùng working directory và cấu hình | Có thể dùng chung module nhưng composition riêng |
-| State | Tách theo workspace trong backend | Tách theo backend/key/root configuration |
-| Credential và provider | Thường dùng cùng cấu hình thực thi; có thể thay đổi có chủ đích nhưng phải kiểm soát | Dễ cấu hình danh tính, account và role riêng |
-| Quyền truy cập | Không tự tạo ranh giới bảo mật | Dễ gắn quyền và backend theo môi trường |
-| Vòng đời | Thường do cùng nhóm/quy trình quản lý | Có thể có lịch phát hành, phê duyệt và ownership riêng |
-| Độ phức tạp | Ít thư mục và ít cấu hình lặp | Nhiều root config hơn, cần chuẩn hóa module và pipeline |
-| Phù hợp | Preview, sandbox, các bản triển khai tương tự | Production hoặc môi trường có yêu cầu cô lập rõ ràng |
+| Infrastructure structure | Nearly identical | Can differ significantly |
+| HCL code | Same working directory and configuration | Can share modules with separate composition |
+| State | Separated by workspace within the backend | Separated by backend/key/root configuration |
+| Credentials and providers | Usually share execution config; can be intentionally changed with controls | Easy to configure separate identities, accounts, and roles |
+| Access permissions | Does not create a security boundary by itself | Easy to bind permissions and backends per environment |
+| Lifecycle | Usually managed by the same team/workflow | Can have independent release schedules, approvals, and ownership |
+| Complexity | Fewer directories and less repeated config | More root configs, requires standardizing modules and pipelines |
+| Best suited for | Previews, sandboxes, similar deployments | Production or environments with clear isolation requirements |
 
-Không có quy tắc rằng mọi dự án phải chọn một cách duy nhất. Một tổ chức có thể dùng root configuration riêng cho dev/staging/production và dùng workspace trong từng root module cho preview ngắn hạn, miễn là ranh giới state và quyền sở hữu được xác định rõ.
+There is no rule forcing every project to pick a single approach. An organization can use separate root configurations for dev/staging/production and use workspaces within each root module for short-lived previews, as long as state boundaries and ownership are clearly defined.
 
-## Workspace và backend lưu state
+## Workspaces and state backends
 
-Workspace tạo state riêng theo cơ chế mà backend hỗ trợ. Với local backend, Terraform lưu state workspace trong cấu trúc thư mục làm việc. Với remote backend, vị trí state có thể phụ thuộc vào workspace name và các thuộc tính như workspace prefix hoặc key theo quy tắc riêng của backend.
+Workspaces create separate states according to the mechanism supported by the backend. With the local backend, Terraform stores workspace states within the working directory structure. With a remote backend, the state location may depend on the workspace name and attributes such as workspace prefix or key according to the backend's rules.
 
-Ví dụ S3 backend có thể khai báo:
+For example, an S3 backend can declare:
 
 ```hcl
 terraform {
@@ -280,25 +280,25 @@ terraform {
 }
 ```
 
-Workspace `default` và các workspace khác có quy tắc lưu key khác nhau theo backend. Không nên tự suy ra đường dẫn state chính xác nếu chưa kiểm tra tài liệu backend và cấu hình đang dùng. Đặc biệt, khi di chuyển backend hoặc đổi `workspace_key_prefix`, phải xác minh tất cả workspace cần bảo toàn.
+The `default` workspace and named workspaces follow different key-storage rules depending on the backend. Do not assume the exact state path without checking the backend documentation and active configuration. In particular, when migrating backends or changing `workspace_key_prefix`, verify all workspaces that need to be preserved.
 
-State locking có thể hoạt động trên từng state theo backend hỗ trợ. Việc có lock cho workspace hiện tại không có nghĩa các workspace khác đã được bảo vệ khỏi mọi thao tác đồng thời hoặc đã có quyền truy cập phù hợp. Cần cấu hình quyền backend và locking theo tài liệu của dịch vụ lưu state.
+State locking can operate per state as supported by the backend. Having a lock for the current workspace does not mean other workspaces are protected from all concurrent operations or have appropriate access controls. Configure backend permissions and locking according to the state storage service's documentation.
 
-## Quy trình làm việc an toàn với workspace
+## Safe workflow with workspaces
 
-Một quy trình local hoặc CI/CD nên chọn workspace một cách tường minh:
+A local or CI/CD workflow should select workspaces explicitly:
 
-1. Chạy `terraform init` với backend configuration đã được xác minh.
-2. Chạy `terraform workspace list` để xem các workspace có sẵn.
-3. Chạy `terraform workspace show` để xác nhận workspace hiện tại.
-4. Chọn workspace mong muốn bằng `terraform workspace select NAME`; nếu tạo mới, dùng `terraform workspace new NAME` theo quy trình được phép.
-5. Cấp đúng variable file hoặc biến môi trường cho workspace đó.
-6. Chạy `terraform validate` và `terraform plan`.
-7. Review plan, xác nhận địa chỉ resource, account, region và hành động create/update/replace/destroy.
-8. Chỉ apply saved plan đã được phê duyệt trên đúng backend và workspace.
-9. Sau khi hoàn tất, ghi nhận workspace và kết quả triển khai; với preview, hủy tài nguyên trước khi xóa workspace.
+1. Run `terraform init` with a verified backend configuration.
+2. Run `terraform workspace list` to view available workspaces.
+3. Run `terraform workspace show` to confirm the current workspace.
+4. Select the target workspace with `terraform workspace select NAME`; if creating a new one, use `terraform workspace new NAME` under an authorized workflow.
+5. Supply the matching variable file or environment variables for that workspace.
+6. Run `terraform validate` and `terraform plan`.
+7. Review the plan, confirming resource addresses, account, region, and create/update/replace/destroy actions.
+8. Only apply an approved saved plan against the right backend and workspace.
+9. After completion, record the workspace and deployment outcome; for previews, destroy resources before deleting the workspace.
 
-Ví dụ chuỗi kiểm tra cho staging:
+Example verification sequence for staging:
 
 ```bash
 terraform init
@@ -309,32 +309,32 @@ terraform validate
 terraform plan -var-file="environments/staging.tfvars" -out=staging.tfplan
 ```
 
-Sau khi review và phê duyệt:
+After review and approval:
 
 ```bash
 terraform apply staging.tfplan
 ```
 
-Nếu pipeline dùng biến môi trường `TF_WORKSPACE` để chọn workspace, hãy kiểm tra giá trị biến đó trong job và vẫn xác nhận bằng `terraform workspace show`. Một biến môi trường được kế thừa ngoài ý muốn có thể khiến job chạy trên workspace khác với dự kiến.
+If a pipeline uses the `TF_WORKSPACE` environment variable to select a workspace, inspect that variable's value in the job and still verify with `terraform workspace show`. An unintended inherited environment variable can cause a job to run against a different workspace than expected.
 
-Không nên dùng một job production tự động tạo workspace mới chỉ vì workspace được chọn không tồn tại. Với môi trường quan trọng, workspace hoặc root configuration nên được chuẩn bị theo quy trình có review để tránh typo tạo state mới rồi đề xuất tạo lại toàn bộ hạ tầng.
+Do not let a production job automatically create a new workspace merely because the selected workspace does not exist. For critical environments, workspaces or root configurations should be prepared through a reviewed process to prevent a typo from creating a new empty state and proposing to recreate all infrastructure.
 
-## Những nhầm lẫn thường gặp
+## Common misconceptions
 
-**Coi workspace là một environment hoàn chỉnh.** Workspace chỉ tách state. Account, credential, network, quyền và pipeline phải được cấu hình riêng nếu yêu cầu môi trường đòi hỏi.
+**Treating a workspace as a complete environment.** Workspaces only separate state. Accounts, credentials, networks, permissions, and pipelines must be configured separately when environment requirements demand them.
 
-**Nghĩ mỗi workspace có một bản HCL riêng.** Các workspace trong cùng working directory dùng chung cấu hình. Sửa HCL sẽ ảnh hưởng đến kế hoạch của mọi workspace khi chạy ở từng state.
+**Assuming each workspace has its own copy of HCL.** Workspaces in the same working directory share configuration. Editing HCL affects the plans for every workspace when run against each state.
 
-**Chọn workspace là đủ để chọn variable file.** Workspace không tự nạp `dev.tfvars` hoặc `production.tfvars` theo tên. Cần truyền `-var-file` hoặc dùng cơ chế auto-load rõ ràng.
+**Thinking selecting a workspace is enough to select the variable file.** Workspaces do not automatically load `dev.tfvars` or `production.tfvars` by name. Pass `-var-file` or use an explicit auto-load mechanism.
 
-**Dùng workspace để cô lập production khỏi developer.** Workspace không tự cấp quyền truy cập riêng. Cần backend IAM, credential, root configuration và pipeline có ranh giới phù hợp.
+**Using workspaces to isolate production from developers.** Workspaces do not grant separate access permissions on their own. Proper boundaries require backend IAM, credentials, root configurations, and pipelines.
 
-**Xóa workspace là đã hủy tài nguyên.** Xóa state workspace không nhất thiết xóa đối tượng thật. Hãy destroy tài nguyên hoặc chuyển giao binding trước khi xóa workspace; tránh `-force` nếu chưa có kế hoạch xử lý orphan.
+**Assuming deleting a workspace destroys its resources.** Deleting a workspace state does not necessarily delete real objects. Destroy resources or transfer bindings before deleting a workspace; avoid `-force` unless you have a plan to handle orphans.
 
-**Cho rằng workspace luôn được backend lưu theo một đường dẫn giống nhau.** Quy tắc key/prefix khác nhau theo backend. Kiểm tra tài liệu backend và cấu hình thực tế.
+**Assuming all backends store workspaces under the same path format.** Key and prefix rules vary by backend. Check the backend documentation and actual configuration.
 
-**Cho rằng workspace của Terraform CLI giống workspace trên Terraform Cloud.** Terraform Cloud/HCP Terraform workspace là đơn vị quản lý run, biến, quyền, VCS và state ở nền tảng đó. Khái niệm này rộng hơn cơ chế chọn state cục bộ của Terraform CLI; cần đọc đúng ngữ cảnh khi gặp thuật ngữ workspace.
+**Assuming Terraform CLI workspaces are the same as Terraform Cloud workspaces.** A Terraform Cloud/HCP Terraform workspace is the unit that manages runs, variables, permissions, VCS, and state on that platform. That concept is broader than the Terraform CLI's local state-selection mechanism; interpret the term workspace according to context.
 
-## Kết luận
+## Conclusion
 
-Environment mô tả phạm vi vận hành như dev, staging và production, bao gồm tài khoản, quyền, dữ liệu, cấu hình và quy trình phát hành. Terraform CLI workspace tạo nhiều state độc lập cho cùng một root module và cùng cấu hình; nó không tự tạo môi trường ứng dụng hoặc ranh giới bảo mật. Dùng workspace khi các bản triển khai có cấu trúc, quyền sở hữu và vòng đời tương tự; dùng root configuration/backend riêng khi cần tách credential, quyền apply, tài khoản, lịch phát hành hoặc rủi ro production. Luôn xác nhận workspace, backend và variable file trước plan/apply, đồng thời xử lý state và tài nguyên đúng cách trước khi xóa workspace.
+An environment describes an operational scope such as dev, staging, and production, encompassing accounts, permissions, data, configurations, and release processes. A Terraform CLI workspace creates multiple independent states for the same root module and configuration; it does not automatically create an application environment or a security boundary. Use workspaces when deployments share structure, ownership, and lifecycle; use separate root configurations/backends when you need to isolate credentials, apply permissions, accounts, release schedules, or production risk. Always verify the workspace, backend, and variable file before plan/apply, and handle state and resources properly before deleting a workspace.

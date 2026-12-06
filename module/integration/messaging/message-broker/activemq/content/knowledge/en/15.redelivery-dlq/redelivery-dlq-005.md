@@ -1,174 +1,174 @@
-# Phân biệt lỗi tạm thời, lỗi vĩnh viễn và poison message
+# Distinguishing Transient Errors, Permanent Errors, and Poison Messages
 
-> **Chương:** Gửi lại và DLQ  
-> **Phạm vi:** Consumer Java/JMS xử lý message qua Apache ActiveMQ Artemis và ActiveMQ Classic.  
-> **Mục tiêu:** Phân loại lỗi theo **khả năng phục hồi bằng retry**, nhận diện *poison message*, quyết định **retry / xử lý thành công theo idempotency / quarantine / DLQ**, cấu hình broker phù hợp và kiểm chứng bằng message ID cùng trạng thái giao lại.
+> **Chapter:** Redelivery and DLQ  
+> **Scope:** Java/JMS consumers processing messages via Apache ActiveMQ Artemis and ActiveMQ Classic.  
+> **Goal:** Classify failures by **recoverability via retry**, identify *poison messages*, choose between **retry / idempotent success / quarantine / DLQ**, configure the broker appropriately, and verify using message IDs and redelivery states.
 
-## 1. Cùng là exception, nhưng không phải lỗi nào cũng nên retry
+## 1. All Exceptions Look Alike, Yet Not Every Error Should Be Retried
 
-Một consumer nhận ba thông điệp của queue `orders.tasks`:
+A consumer receives three messages from queue `orders.tasks`:
 
-| Message | Điều đã xảy ra | Có nên thử lại nguyên trạng? |
+| Message | What happened | Should it be retried as-is? |
 | --- | --- | --- |
-| **M1:** đơn hàng hợp lệ, API thanh toán trả HTTP 503 vì bảo trì | Dịch vụ phụ thuộc tạm thời không khả dụng | **Có**, giới hạn số lần, có backoff, kết hợp circuit breaker |
-| **M2:** payload thiếu `orderId` bắt buộc, schema version hợp lệ | Nội dung message vi phạm hợp đồng | **Không**, phải sửa producer hoặc dữ liệu; đưa vào nơi cách ly để điều tra |
-| **M3:** nội dung hợp lệ nhưng cứ xử lý là ném exception | Có thể là bug trong handler, dữ liệu edge case, quyền truy cập hoặc một dependency hỏng kéo dài | **Chưa kết luận từ một exception**; xác minh tính lặp lại và nguyên nhân, giới hạn retry rồi cách ly nếu không tiến triển |
+| **M1:** valid order, payment API returns HTTP 503 due to maintenance | Dependent service temporarily unavailable | **Yes**, bounded attempts, backoff, combined with circuit breaker |
+| **M2:** payload missing required `orderId`, schema version valid | Message content violates contract | **No**, producer or data must be fixed; move to quarantine for investigation |
+| **M3:** valid content yet every attempt throws an exception | Could be a handler bug, edge-case data, permissions, or a prolonged dependency outage | **Do not conclude from a single exception**; verify repeatability and cause, cap retries then isolate if no progress |
 
-Nếu consumer gọi `session.rollback()` vô hạn cho cả ba, M2 sẽ được giao lại liên tục mà không thể tự thay đổi. Nó chiếm CPU, log, I/O, có thể chặn những message sau và làm queue/DLQ tăng.
+If the consumer calls `session.rollback()` infinitely for all three, M2 will be redelivered endlessly without ever changing. It burns CPU, logs, I/O, can block subsequent messages, and bloats queues/DLQs.
 
-Nếu consumer ngược lại **ACK tất cả khi gặp lỗi**, M1 có thể mất luôn, dù chỉ cần chờ API hoạt động lại là xử lý được.
+Conversely, if the consumer **ACKs everything on error**, M1 may be lost completely, even though simply waiting for the API to recover would let it succeed.
 
-**Nguyên tắc:** Quyết định retry phụ thuộc **loại thất bại, nguyên nhân, khả năng tác nhân thay đổi theo thời gian và hậu quả nếu chạy lại**, không phụ thuộc đơn giản vào việc exception có phải checked hay unchecked.
+**Principle:** The retry decision depends on **failure type, root cause, whether external conditions can change over time, and consequences of re-execution**—not simply whether an exception is checked or unchecked.
 
 ```mermaid
 flowchart TD
-    A[Consumer nhận message] --> V{Parse + validate}
-    V -->|Payload/schema sai vĩnh viễn| Q[Quarantine an toàn rồi ACK/commit bản gốc]
-    V -->|Hợp lệ| P[Thực thi nghiệp vụ]
-    P -->|Thành công| C[Commit/ACK]
-    P -->|Đã xử lý theo idempotency| C
-    P -->|Lỗi có khả năng tự phục hồi| R{Còn retry budget?}
-    R -->|Có| B[Rollback/recover; backoff và redelivery]
+    A[Consumer receives message] --> V{Parse + validate}
+    V -->|Permanent payload/schema error| Q[Quarantine safely then ACK/commit original]
+    V -->|Valid| P[Execute business logic]
+    P -->|Success| C[Commit/ACK]
+    P -->|Already processed via idempotency| C
+    P -->|Potentially self-recovering error| R{Retry budget left?}
+    R -->|Yes| B[Rollback/recover; backoff and redelivery]
     B --> A
-    R -->|Không| D[DLQ, điều tra và phục hồi có kiểm soát]
-    P -->|Lỗi cấu hình/quyền/bug chưa rõ| U[Tạm ngừng/circuit breaker, điều tra]
+    R -->|No| D[DLQ, investigate and recover safely]
+    P -->|Config/permission/unclear bug| U[Pause/circuit breaker, investigate]
     U --> R
 ```
 
-Sơ đồ là mô hình quyết định; **quarantine thủ công** và **DLQ tự động của broker** là hai đường xử lý có thể dùng riêng hoặc kết hợp, không nên lẫn tên và ý nghĩa.
+This diagram is a decision model; **manual quarantine** and **broker automatic DLQ** are two processing paths that can be used separately or together—do not confuse their names and meanings.
 
-## 2. Ba khái niệm: transient, permanent, poison
+## 2. Three Concepts: Transient, Permanent, Poison
 
-### 2.1. Lỗi tạm thời (*transient error*)
+### 2.1. Transient Error
 
-Lỗi tạm thời là lỗi **có khả năng biến mất nếu thử lại sau khi điều kiện bên ngoài thay đổi**, với điều kiện việc thử lại an toàn cho nghiệp vụ.
+A transient error is one that **is likely to disappear if retried after external conditions change**, provided retrying is safe for business state.
 
-Ví dụ:
+Examples:
 
-- TCP connection đến DB bị reset, DB failover ngắn; service discovery chưa cập nhật.
-- HTTP `429 Too Many Requests`: phải tôn trọng giới hạn tốc độ và `Retry-After` nếu có.
-- HTTP `502`/`503`/`504` do dịch vụ phụ thuộc đang quá tải hoặc triển khai.
-- Deadlock/serialization conflict mà transaction có thể chạy lại an toàn.
-- Rate limit nội bộ, mất khóa phân tán trong khoảng ngắn, replica chưa đồng bộ.
+- TCP connection to DB reset, brief DB failover; stale service discovery.
+- HTTP `429 Too Many Requests`: respect rate limits and `Retry-After` if present.
+- HTTP `502`/`503`/`504` due to overloaded or deploying dependency.
+- Deadlock/serialization conflict where the transaction can safely re-run.
+- Internal rate limits, brief distributed lock loss, laggy replica sync.
 
-**Không phải mọi lỗi timeout đều an toàn để retry ngay.** Nếu một request thanh toán đã thành công tại đích nhưng client mất response, trạng thái nghiệp vụ là **không xác định**, không phải “chưa thực hiện”. Trước khi gửi lại phải dùng **idempotency key** hoặc truy vấn trạng thái giao dịch.
+**Not every timeout error is safe to retry immediately.** If a payment request succeeded at the target yet the client lost the response, business state is **unknown**, not "not executed." Before resending, use an **idempotency key** or query transaction status.
 
-### 2.2. Lỗi vĩnh viễn (*permanent / non-retryable error*)
+### 2.2. Permanent / Non-Retryable Error
 
-Lỗi vĩnh viễn là lỗi **không biến mất chỉ bằng việc phát lại nguyên message trong cùng điều kiện**. Ví dụ:
+A permanent error is one that **will not go away merely by redelivering the exact same message under the same conditions**. Examples:
 
-- JSON sai cú pháp, body không đúng kiểu, thiếu trường bắt buộc.
-- `schemaVersion` chưa được consumer hỗ trợ, dù đó có thể chỉ là **không tương thích phiên bản tạm thời** trong quá trình rollout.
-- ID/enum/đơn vị không hợp lệ theo contract; tổng số tiền âm khi nghiệp vụ cấm.
-- Tài nguyên đích đã bị xóa vĩnh viễn hoặc yêu cầu đã hết thời hạn kinh doanh.
-- Lỗi xác thực/ủy quyền do cấu hình sai **kéo dài**; retry dồn dập sẽ không sửa được quyền.
+- Malformed JSON, wrong body type, missing required fields.
+- `schemaVersion` not yet supported by the consumer, though that could be a **temporary version mismatch** during rollout.
+- Invalid ID/enum/unit per contract; negative total amount when prohibited by business rules.
+- Target resource permanently deleted or request past its business deadline.
+- **Persistent** authentication/authorization misconfiguration; rapid retries will not fix permissions.
 
-**Từ “vĩnh viễn” phải hiểu trong bối cảnh.** HTTP 403 có thể do token sai và chỉ sửa được bằng cấu hình, chứ không đồng nghĩa payload sai; nếu triển khai token mới vào ngày mai, message có thể xử lý được. Điều đúng là **không retry nóng ở từng message**, mà sửa điều kiện/phiên bản rồi khôi phục có kiểm soát.
+**"Permanent" must be understood in context.** HTTP 403 may stem from a bad token fixed via config rather than bad payload; once a new token is deployed tomorrow, the message can be processed. The right action is **not hot-retrying per message**, but fixing the condition/version and then recovering in a controlled way.
 
-### 2.3. *Poison message* là gì?
+### 2.3. What Is a *Poison Message*?
 
-*Poison message* là message **liên tục khiến pipeline xử lý thất bại** và có nguy cơ bị giao đi giao lại, làm nghẽn hệ thống, tiêu hao retry budget hoặc ảnh hưởng các message khác.
+A *poison message* is a message that **repeatedly causes the processing pipeline to fail** and risks continuous redelivery, clogging the system, draining the retry budget, or impacting other messages.
 
-Poison là một **trạng thái/triệu chứng vận hành**, không nhất thiết là một loại exception độc lập:
+Poison is an **operational state/symptom**, not necessarily a distinct exception class:
 
-- Payload lỗi schema cố định → poison vì mỗi lần parse đều thất bại.
-- Payload hợp lệ nhưng kích hoạt bug handler (ví dụ case ngày nhuận) → poison cho phiên bản code hiện tại.
-- Phụ thuộc bị chặn với mọi message → cả loạt message có thể thất bại; **không nhất thiết** mọi message đều là dữ liệu độc.
-- Một message luôn tranh chấp khóa, bị rollback tới giới hạn → poison theo hành vi quan sát, dù dữ liệu không sai.
+- Fixed schema error in payload → poison because parsing fails every time.
+- Valid payload triggering a handler bug (e.g., leap-day edge case) → poison for the current code version.
+- Dependency blocked for all messages → an entire batch may fail; **not every message** necessarily has corrupt data.
+- A message always hitting lock contention and rolling back to the limit → poison by observed behavior, even though data is valid.
 
-Trên **ActiveMQ Classic**, thuật ngữ *poison ACK* còn có nghĩa **một loại tín hiệu ở cấp client/broker** khi chính sách redelivery đã hết giới hạn, khiến broker áp dụng xử lý dead letter. **Poison ACK của Classic không đồng nghĩa ứng dụng đã xác định JSON của message bị hỏng**.
+In **ActiveMQ Classic**, *poison ACK* also refers to **a client/broker-level signal** when redelivery policy is exhausted, causing the broker to apply dead-letter handling. **Classic's Poison ACK does not mean the application determined the message's JSON is malformed.**
 
-Đặc biệt, “đã retry 5 lần” là **dấu hiệu vượt ngưỡng xử lý**, không phải bằng chứng loại lỗi. DLQ phải giữ reason, stack trace đã lọc và metadata để điều tra nguyên nhân thực sự.
+In particular, "retried 5 times" is a **sign of threshold exhaustion**, not proof of error type. The DLQ must retain the reason, sanitized stack trace, and metadata to investigate the true cause.
 
-## 3. Ma trận phân loại lỗi ngay tại consumer
+## 3. Error Classification Matrix at the Consumer
 
-| Triệu chứng | Phân loại ban đầu | Hành động khuyến nghị | Cần xác minh |
+| Symptom | Initial classification | Recommended action | Needs verification |
 | --- | --- | --- | --- |
-| HTTP 503, DB connection reset | Tạm thời | Retry có backoff, giới hạn số lần | Downstream health, idempotency |
-| HTTP 429 | Tạm thời, có throttle | Retry theo `Retry-After` hoặc lịch được kiểm soát | Giới hạn theo tenant/API; không tạo retry storm |
-| DB deadlock/serialization failure | Có thể tạm thời | Rollback transaction, retry có jitter | Có thể lặp do cùng thứ tự khóa |
-| Payload JSON sai cú pháp | Vĩnh viễn với raw payload này | Quarantine, không retry nóng | Raw bytes, content type, version, producer |
-| Sai `schemaVersion` | Không tương thích hiện tại | Quarantine/route consumer phù hợp | Kế hoạch rollout, consumer còn đọc bản cũ? |
-| `orderId` không tồn tại | Phụ thuộc nghiệp vụ | Có thể retry chờ eventual consistency hoặc reject | ID sẽ xuất hiện sau hay thực sự sai? |
-| HTTP 400 do tham số không hợp lệ | Thường vĩnh viễn | Cách ly + sửa producer | Mapping payload → request |
-| HTTP 401/403 | Thường lỗi cấu hình/quyền | Ngừng nóng, cảnh báo vận hành | Token hết hạn hay quyền vĩnh viễn? |
-| Duplicate key DB khi `eventId` đã xử lý | **Có thể là thành công idempotent** | Xác minh bản ghi đã hoàn tất, rồi ACK | Không nuốt duplicate của *khác* event |
-| Timeout sau lệnh charge tiền | Kết quả **không xác định** | Query theo idempotency key, reconcile | Không charge lần hai |
-| `NullPointerException` lặp đúng một event | Poison/bug có thể sửa | Retry rất hạn chế, quarantine, sửa code | Stack trace, schema và phiên bản deploy |
-| Broker/consumer bị restart | Sự cố hạ tầng | Cho phép redelivery theo transaction | Không trùng side effect |
-| Body vượt giới hạn an toàn | Vĩnh viễn đối với consumer hiện tại | Quarantine/quy trình riêng | Có cần thiết kế large message? |
-| Hết disk của broker hoặc DB | Sự cố diện rộng | Alert, backpressure, giảm ingress | Đừng đẩy mọi message vào DLQ chỉ vì outage |
+| HTTP 503, DB connection reset | Transient | Retry with backoff, bounded attempts | Downstream health, idempotency |
+| HTTP 429 | Transient, throttled | Retry per `Retry-After` or controlled schedule | Per-tenant/API limits; avoid retry storm |
+| DB deadlock/serialization failure | Potentially transient | Roll back transaction, retry with jitter | May repeat under identical lock ordering |
+| Malformed JSON payload | Permanent for this raw payload | Quarantine, do not hot-retry | Raw bytes, content type, version, producer |
+| Unsupported `schemaVersion` | Currently incompatible | Quarantine/route to compatible consumer | Rollout plan, consumers still on old version? |
+| Non-existent `orderId` | Business dependency | May retry awaiting eventual consistency or reject | Will ID appear later or is it genuinely invalid? |
+| HTTP 400 due to invalid parameters | Usually permanent | Isolate + fix producer | Payload → request mapping |
+| HTTP 401/403 | Usually config/permission error | Stop hot retries, alert operations | Expired token or permanent permission issue? |
+| DB duplicate key when `eventId` already processed | **Possibly idempotent success** | Verify completed record, then ACK | Do not swallow duplicates from a *different* event |
+| Timeout after payment charge call | Result **unknown** | Query by idempotency key, reconcile | Do not charge twice |
+| `NullPointerException` repeating on one event | Poison/fixable bug | Very limited retry, quarantine, fix code | Stack trace, schema, deployed version |
+| Broker/consumer restarted | Infrastructure event | Allow redelivery per transaction | No duplicate side effects |
+| Body exceeds safe size limit | Permanent for current consumer | Quarantine/separate workflow | Need a large-message design? |
+| Broker or DB disk full | Widespread outage | Alert, backpressure, reduce ingress | Do not dump all messages to DLQ just due to outage |
 
-### 3.1. Chia lỗi theo *phạm vi*
+### 3.1. Classifying Failures by *Scope*
 
-Cùng một lỗi có thể thuộc những cấp khác nhau:
+A single error type can occur at different scopes:
 
-- **Per-message:** chỉ `eventId=42` thất bại; những event khác xử lý bình thường.
-- **Per-tenant / per-destination:** mọi message tenant A bị 403; các tenant khác vẫn ổn.
-- **Per-dependency:** toàn bộ consumer đều không truy cập được DB.
-- **Per-deployment:** code mới không hiểu schema v2; nhiều queue cùng bị tác động.
+- **Per-message:** only `eventId=42` fails; other events process normally.
+- **Per-tenant / per-destination:** all messages for tenant A return 403; other tenants succeed.
+- **Per-dependency:** no consumer can reach the DB.
+- **Per-deployment:** new code fails to parse schema v2; multiple queues affected.
 
-Nếu mọi message thất bại do DB down, tự động đưa **tất cả** vào DLQ sau 3 lần retry có thể biến một outage tạm thời thành khối lượng re-drive khổng lồ. Cần kết hợp **circuit breaker / pause consumer** và ngưỡng cảnh báo, không chỉ dựa vào per-message delivery count.
+If all messages fail because the DB is down, automatically dumping **everything** into the DLQ after 3 retries can turn a temporary outage into a massive redrive job. Combine **circuit breaker / consumer pause** and alert thresholds rather than relying solely on per-message delivery counts.
 
-## 4. Quy trình quyết định có kiểm soát
+## 4. Controlled Decision Workflow
 
-### 4.1. Phân loại theo stage, không theo tên exception chung chung
+### 4.1. Classify by Stage, Not Generic Exception Names
 
-Một pipeline khả thi:
+A workable pipeline:
 
 ```text
-Nhận message
+Receive message
    |
-   +--> Kiểm tra type/size/schema
-   |      +--> Sai dữ liệu không tự sửa --> quarantine + ACK atomically (khi có thể)
+   +--> Check type/size/schema
+   |      +--> Unrecoverable bad data --> quarantine + ACK atomically (when possible)
    |
-   +--> Kiểm tra eventId đã xử lý?
-   |      +--> Đã hoàn tất -> ACK như thành công idempotent
+   +--> Check if eventId already processed?
+   |      +--> Already completed -> ACK as idempotent success
    |
-   +--> Gọi nghiệp vụ / downstream
-          +--> Thành công -> commit JMS (sau side effect)
-          +--> Trạng thái không chắc chắn -> reconcile bằng eventId/idempotency key
+   +--> Execute business logic / downstream
+          +--> Success -> commit JMS (after side effects)
+          +--> Uncertain state -> reconcile via eventId/idempotency key
           +--> Transient -> rollback/recover, backoff, deadline
-          +--> Bug/cấu hình -> alert, circuit-break, quarantine nếu không tiến triển
+          +--> Bug/config -> alert, circuit-break, quarantine if no progress
 ```
 
-**Không retry một thao tác không idempotent một cách mù quáng.** Ví dụ gửi tiền: `SocketTimeoutException` có thể xuất hiện **sau khi** server đã ghi nhận thanh toán. Dù dùng JMS transaction, transaction local của broker không tự bao gồm transaction phía dịch vụ ngoài.
+**Never blindly retry a non-idempotent operation.** For example, when charging money: `SocketTimeoutException` can occur **after** the server already recorded the payment. Even with a JMS transaction, the broker's local transaction does not include external service transactions.
 
-### 4.2. Retry budget không chỉ là một số nguyên
+### 4.2. Retry Budget Is Not Just a Single Integer
 
-Mỗi loại lỗi cần những giới hạn riêng:
+Each failure class needs distinct bounds:
 
-- **Số lần:** tối đa N attempts/delivery theo broker, lưu ý mỗi sản phẩm định nghĩa cách đếm khác nhau.
-- **Thời gian:** deadline cuối cùng từ khi event phát, ví dụ không retry sau 15 phút vì đơn hàng đã bị hủy.
-- **Khoảng cách:** backoff tăng dần, tối đa một ngưỡng; thêm jitter để tránh tất cả consumer retry đồng loạt.
-- **Áp lực hệ thống:** giới hạn số message đang retry, concurrency cho dependency; tránh retry storm.
-- **Ngữ nghĩa nghiệp vụ:** khi hết deadline, event có thể cần cảnh báo/đối soát chứ không chỉ bỏ vào DLQ.
+- **Attempt count:** max N attempts/deliveries per broker, noting that products define counting differently.
+- **Time:** absolute deadline from event emission, e.g., stop retrying after 15 minutes because the order is canceled.
+- **Spacing:** exponential backoff up to a cap; add jitter to avoid all consumers retrying simultaneously.
+- **System pressure:** cap retrying messages and downstream concurrency; prevent retry storms.
+- **Business semantics:** when the deadline expires, the event may require alerting/reconciliation rather than merely dropping into a DLQ.
 
-Một dãy delay minh họa:
+Illustrative delay sequence:
 
 \[
 d_k = \min(d_{\max}, d_0 \times r^{k-1})
 \]
 
-Với `d0=2s`, hệ số `r=2`, `dmax=30s`: các lần trì hoãn khoảng 2, 4, 8, 16, 30 giây. Dãy này chưa có jitter và là mô hình **minh họa**, không bảo đảm tham số của mọi provider đều cho chuỗi y hệt (lần đầu giao không phải redelivery).
+With `d0=2s`, factor `r=2`, `dmax=30s`: delays are roughly 2, 4, 8, 16, 30 seconds. This sequence excludes jitter and is an **illustrative** model, not a guarantee that every provider's parameters yield the exact sequence (the initial delivery is not a redelivery).
 
-**Tránh `Thread.sleep(...)` trong listener JMS để giả lập retry**. Thread bị giữ, transaction/ack chưa hoàn tất, message inflight và concurrency bị chiếm; ưu tiên redelivery delay do broker/provider hoặc retry queue/scheduled message được thiết kế có kiểm soát.
+**Avoid `Thread.sleep(...)` inside a JMS listener to simulate retries.** Threads remain blocked, transactions/acks stay open, in-flight messages and concurrency slots are held; prefer broker/provider redelivery delay or a purpose-built retry queue/scheduled message.
 
-### 4.3. Ba kết cục khác nhau
+### 4.3. Three Distinct Outcomes
 
-| Kết cục | Có ACK/commit bản gốc? | Có giữ message để khôi phục? | Tình huống |
+| Outcome | Original ACKed/committed? | Message retained for recovery? | Scenario |
 | --- | --- | --- | --- |
-| **Retry** | **Không**; rollback/recover theo chế độ | Message còn trong hệ thống | Lỗi tạm thời |
-| **Quarantine chủ động** | **Có**, nhưng chỉ sau khi bản sao lỗi đã được gửi và commit an toàn | Queue cách ly với reason, event ID | Invalid JSON/schema không thể tự sửa |
-| **Broker tự chuyển DLQ** | Broker áp dụng policy sau giới hạn giao lại | DLQ nếu đã cấu hình đúng | Exhausted redelivery sau rollback liên tiếp |
+| **Retry** | **No**; rollback/recover per mode | Message remains in system | Transient error |
+| **Active quarantine** | **Yes**, but only after error copy is safely sent and committed | Quarantine queue with reason, event ID | Unfixable invalid JSON/schema |
+| **Broker auto-DLQ** | Broker applies policy after redelivery limit | DLQ if configured properly | Exhausted redelivery after consecutive rollbacks |
 
-Quarantine do ứng dụng tự gửi **không tự là Dead Letter Queue gốc của broker**. Đặt tên riêng giúp phân biệt lý do và quy trình khôi phục.
+Application-sent quarantine **is not automatically the broker's native Dead Letter Queue**. Distinct naming helps separate causes and recovery procedures.
 
-## 5. Cơ chế ACK/rollback quyết định redelivery
+## 5. ACK/Rollback Mechanics Determine Redelivery
 
-### 5.1. Với `SESSION_TRANSACTED`
+### 5.1. With `SESSION_TRANSACTED`
 
-JMS consumer dùng session transacted:
+JMS consumer using a transacted session:
 
 ```java
 Session session = connection.createSession(
@@ -176,30 +176,30 @@ Session session = connection.createSession(
 Message message = consumer.receive(5_000);
 
 try {
-    process(message);    // xử lý nghiệp vụ
-    session.commit();    // ACK phần nhận trong JMS transaction
+    process(message);    // business processing
+    session.commit();    // ACK receive within JMS transaction
 } catch (TransientProcessingException ex) {
-    session.rollback();  // message chưa commit đủ điều kiện redelivery
+    session.rollback();  // uncommitted message becomes eligible for redelivery
 }
 ```
 
-Các biến `consumer`, `process` và exception trong đoạn này là minh họa; ví dụ hoàn chỉnh ở phần 8. **Rollback không có nghĩa chắc chắn message sẽ được trả ngay lập tức**: provider/broker áp dụng delay, số lần giao lại và giới hạn DLQ.
+The `consumer`, `process`, and exception variables here are illustrative; a complete example is in Section 8. **Rollback does not guarantee immediate redelivery**: the provider/broker applies delays, delivery counts, and DLQ limits.
 
-Trong một **JMS local transaction**, gửi bản sao lỗi vào queue quarantine **và** xác nhận message gốc có thể nằm trong một lần `session.commit()` nếu dùng **cùng session, cùng broker**. Điều này giúp tránh cửa sổ “đã xóa gốc nhưng chưa gửi được bản lỗi”. Transaction đó **không** bao gồm DB hoặc HTTP API bên ngoài.
+Inside a **JMS local transaction**, sending an error copy to the quarantine queue **and** acknowledging the original message can happen in one `session.commit()` if using **the same session and same broker**. This avoids the window of "deleted original but failed to send error copy." That transaction **does not** span external DBs or HTTP APIs.
 
-### 5.2. Với `CLIENT_ACKNOWLEDGE`
+### 5.2. With `CLIENT_ACKNOWLEDGE`
 
-Ở `CLIENT_ACKNOWLEDGE` chuẩn, `Message.acknowledge()` có thể ACK **tất cả message đã tiêu thụ trong session**, không chỉ message hiện tại. Khi cần rollback một delivery chưa ACK, `session.recover()` yêu cầu provider redeliver các message chưa được xác nhận theo hợp đồng JMS.
+In standard `CLIENT_ACKNOWLEDGE`, `Message.acknowledge()` can ACK **all consumed messages in the session**, not only the current one. When needing to roll back an unacknowledged delivery, `session.recover()` asks the provider to redeliver unacknowledged messages per the JMS contract.
 
-Vì vậy không viết một handler giữ nhiều message chưa xử lý rồi ACK riêng “message tốt” nếu tất cả dùng **một session CLIENT_ACKNOWLEDGE**. Phân tách một session cho mỗi worker hoặc dùng transaction thích hợp.
+Therefore, never write a handler that holds multiple unprocessed messages and tries to ACK only "good messages" if all share **a single CLIENT_ACKNOWLEDGE session**. Dedicate one session per worker or use appropriate transactions.
 
-### 5.3. Với `AUTO_ACKNOWLEDGE`
+### 5.3. With `AUTO_ACKNOWLEDGE`
 
-Trong synchronous `receive()`, message có thể được JMS auto-ack **ngay khi receive trả về thành công**, trước khi code parse JSON, gọi DB và phân loại lỗi. Nếu catch exception và chỉ log, message đã không còn được broker redeliver do lỗi đó.
+In synchronous `receive()`, the message can be JMS auto-acked **as soon as receive returns successfully**, before code parses JSON, calls the DB, or classifies errors. Catching an exception and logging only means the message will no longer be broker-redelivered for that error.
 
-Trong asynchronous `MessageListener`, việc callback trả về thành công ảnh hưởng auto-ack theo contract JMS; nhưng vẫn không nên coi auto-ack là cơ chế chắc chắn bảo vệ side effect bên ngoài. Với consumer cần phân loại retry/quarantine có kiểm soát, ưu tiên **transaction/ack mode được hiểu rõ**.
+In asynchronous `MessageListener`, returning cleanly from the callback governs auto-ack under the JMS contract; still, auto-ack should not be relied upon to safeguard external side effects. For consumers requiring controlled retry/quarantine classification, prefer **explicitly understood transaction/ack modes**.
 
-### 5.4. Delivery count và cờ redelivery
+### 5.4. Delivery Count and Redelivery Flag
 
 ```java
 boolean redelivered = message.getJMSRedelivered();
@@ -207,20 +207,20 @@ int deliveryCount = message.propertyExists("JMSXDeliveryCount")
         ? message.getIntProperty("JMSXDeliveryCount") : -1;
 ```
 
-- `JMSRedelivered` là gợi ý message đã được giao trước đó, **không** xác nhận nghiệp vụ đã thành công.
-- `JMSXDeliveryCount` (nếu provider cung cấp) thường đếm cả **lần giao đầu tiên**. Cần xác minh behavior khi failover, persistence, consumer close và broker restart.
-- Một message **được producer gửi lại thành message mới** có thể có `JMSMessageID`/delivery count mới dù cùng `eventId`; không dùng delivery count để chống trùng nghiệp vụ.
-- Không mặc định `deliveryCount >= 5` đồng nghĩa message **chắc chắn** poison về payload.
+- `JMSRedelivered` is a hint that the message was delivered before, **not** confirmation that business work succeeded.
+- `JMSXDeliveryCount` (when supplied by the provider) usually includes **the initial delivery**. Verify behavior across failover, persistence, consumer close, and broker restart.
+- A message **republished by the producer as a new message** can have a new `JMSMessageID`/delivery count despite sharing the same `eventId`; never use delivery count for business deduplication.
+- Do not assume `deliveryCount >= 5` means the message **definitely** has a poison payload.
 
-Trong hệ nhiều nguồn, có thể ghi thêm `failureCategory` và `lastFailureCode` ở bản quarantine, chứ không nên cố sửa mọi property trực tiếp trên message đang được consumer nhận: JMS message đã nhận thường ở chế độ read-only.
+In multi-source systems, attach `failureCategory` and `lastFailureCode` on the quarantined copy rather than trying to mutate properties directly on the received message: received JMS messages are normally read-only.
 
-## 6. Cấu hình Apache ActiveMQ Artemis: broker redelivery và DLQ
+## 6. Apache ActiveMQ Artemis Configuration: Broker Redelivery and DLQ
 
-Artemis cho phép đặt policy theo **address setting** trong `broker.xml`. Để thử riêng, tạo ba địa chỉ ANYCAST: queue nguồn, DLQ tự động của broker, queue quarantine do ứng dụng gửi vào.
+Artemis allows setting policies via **address settings** in `broker.xml`. To test independently, create three ANYCAST addresses: source queue, broker auto-DLQ, and application-sent quarantine queue.
 
-### 6.1. Khai báo địa chỉ/queue
+### 6.1. Address/Queue Declarations
 
-Fragment bên trong `<addresses>` của Artemis `broker.xml`:
+Fragment inside `<addresses>` of Artemis `broker.xml`:
 
 ```xml
 <address name="lab.errors.in">
@@ -242,17 +242,17 @@ Fragment bên trong `<addresses>` của Artemis `broker.xml`:
 </address>
 ```
 
-Ở đây:
+Here:
 
-- `lab.errors.in`: nhận sự kiện nghiệp vụ.
-- `lab.errors.dlq`: đích broker chuyển message khi vượt giới hạn delivery.
-- `lab.errors.quarantine`: ứng dụng chủ động chuyển payload lỗi cố định kèm chẩn đoán, không đợi broker retry hết lượt.
+- `lab.errors.in`: receives business events.
+- `lab.errors.dlq`: destination where the broker moves messages exceeding delivery limits.
+- `lab.errors.quarantine`: application proactively routes permanently broken payloads along with diagnostics without waiting for broker retries to exhaust.
 
-Không sử dụng tên queue production cho bài lab. Nếu broker bật bảo mật, tạo quyền `send/consume` tương ứng; quyền send sang quarantine không đồng nghĩa có quyền browse/delete DLQ.
+Do not use production queue names for the lab. If broker security is enabled, create matching `send/consume` permissions; permission to send to quarantine does not imply permission to browse/delete the DLQ.
 
-### 6.2. Cấu hình retry/DLQ
+### 6.2. Retry/DLQ Settings
 
-Fragment đặt trong `<address-settings>`, không phải toàn bộ `broker.xml`:
+Fragment placed inside `<address-settings>`, not the entire `broker.xml`:
 
 ```xml
 <address-setting match="lab.errors.in">
@@ -265,59 +265,59 @@ Fragment đặt trong `<address-settings>`, không phải toàn bộ `broker.xml
 </address-setting>
 ```
 
-Ý nghĩa:
+Meaning:
 
-| Thuộc tính | Vai trò | Cẩn trọng |
+| Property | Role | Caution |
 | --- | --- | --- |
-| `dead-letter-address` | Địa chỉ nhận message bị dead-letter từ nguồn | Địa chỉ/queue đích phải được provision và route hợp lệ |
-| `max-delivery-attempts` | Giới hạn số lần broker thử giao message trước khi chuyển dead-letter | Kiểm chứng cách đếm first delivery và thời điểm chuyển ở đúng bản Artemis |
-| `redelivery-delay` | Trì hoãn giao lại sau rollback/cancel | Không phải trì hoãn lần gửi ban đầu |
-| `redelivery-delay-multiplier` | Hệ số backoff trên các lần retry | Không tự thêm random jitter nếu không cấu hình tương ứng |
-| `max-redelivery-delay` | Giới hạn mức delay tối đa | Không phải tổng deadline nghiệp vụ |
+| `dead-letter-address` | Address receiving dead-lettered messages from source | Target address/queue must be provisioned and routed properly |
+| `max-delivery-attempts` | Limit on broker delivery attempts before moving to dead-letter | Verify initial delivery counting and move timing on your exact Artemis version |
+| `redelivery-delay` | Redelivery delay after rollback/cancel | Does not delay initial send |
+| `redelivery-delay-multiplier` | Backoff multiplier across retries | Does not automatically add random jitter unless configured |
+| `max-redelivery-delay` | Upper cap on delay growth | Not the total business deadline |
 
-**Đừng để `max-delivery-attempts=-1` (thử lại không giới hạn) cho queue dễ có poison message** nếu không có cơ chế circuit-break, ngừng retry hoặc cảnh báo bù trừ. Mặc định và ý nghĩa âm/dương cần đối chiếu theo bản Artemis đang chạy.
+**Do not leave `max-delivery-attempts=-1` (unlimited retries) on queues prone to poison messages** without circuit-breaking, retry stopping, or compensating alerts. Verify defaults and negative/positive semantics against your running Artemis version.
 
-Artemis thực hiện việc chuyển message đã hết lượt sang **dead-letter address**; message sau đó được route vào queue ở địa chỉ ấy. Đừng nhầm `dead-letter-address` với một tên queue bất kỳ được “di chuyển” không cần routing.
+Artemis routes exhausted messages to a **dead-letter address**; the message is then routed into queues bound to that address. Do not confuse `dead-letter-address` with an arbitrary queue name "moved to" without routing.
 
-### 6.3. Diễn tiến của một transient error
+### 6.3. Progression of a Transient Error
 
 ```text
 Producer -> lab.errors.in: M1
                          |
                    Delivery #1 -> DB timeout -> rollback
                          |
-                   Đợi redelivery-delay
+                   Wait redelivery-delay
                          |
                    Delivery #2 -> DB timeout -> rollback
                          |
                    Delivery #3 -> DB OK -> session.commit()
                          |
-                   Kết thúc: không vào DLQ
+                   Done: does not enter DLQ
 ```
 
-Đây là kết quả mong muốn **nếu** dependency phục hồi, worker còn retry budget và logic nghiệp vụ an toàn để chạy lại.
+This is the desired outcome **if** the dependency recovers, the worker still has retry budget, and business logic is safe to re-run.
 
-### 6.4. Khi broker chuyển sang DLQ
+### 6.4. When the Broker Moves to DLQ
 
 ```text
 Producer -> lab.errors.in: M2
   -> delivery #1: rollback
   -> delivery #2: rollback
   -> ...
-  -> vượt chính sách max-delivery-attempts
-  -> broker chuyển M2 tới lab.errors.dlq
-  -> cảnh báo / phân tích / sửa lỗi / re-drive có kiểm soát
+  -> exceeds max-delivery-attempts policy
+  -> broker moves M2 to lab.errors.dlq
+  -> alert / investigate / fix / controlled re-drive
 ```
 
-Không dùng đồ thị queue-depth đơn lẻ để kết luận message bị “mất”: sau khi dead-letter, **queue nguồn giảm nhưng queue DLQ tăng**. Phải theo dõi cả hai.
+Do not look at a single queue-depth chart and conclude messages were "lost": after dead-lettering, **the source queue drops while the DLQ rises**. Monitor both.
 
-## 7. ActiveMQ Classic: chính sách redelivery và dead-letter khác Artemis
+## 7. ActiveMQ Classic: Redelivery and Dead-Letter Policy Differ from Artemis
 
-ActiveMQ Classic truyền thống thường cho client `RedeliveryPolicy` xác định số lần và khoảng cách giao lại. Khi giới hạn redelivery được dùng hết, **Classic client có thể gửi poison ACK**, broker áp dụng `deadLetterStrategy` để xử lý message.
+ActiveMQ Classic traditionally lets client `RedeliveryPolicy` specify retry count and spacing. When redelivery limits are exhausted, **the Classic client can send a poison ACK**, and the broker applies `deadLetterStrategy` to handle the message.
 
-### 7.1. Cấu hình redelivery trên Classic Java client
+### 7.1. Configuring Redelivery on a Classic Java Client
 
-Ví dụ Java `javax.jms`, client Classic 5.x:
+Java `javax.jms` example, Classic 5.x client:
 
 ```java
 import org.apache.activemq.ActiveMQConnectionFactory;
@@ -334,15 +334,15 @@ policy.setBackOffMultiplier(2.0);
 policy.setMaximumRedeliveries(4);
 ```
 
-**Quan trọng:**
+**Important:**
 
-- `maximumRedeliveries=4` là cấu hình **số lần giao lại** sau delivery đầu tiên trong chính sách Classic client; không bê giá trị đó sang Artemis `max-delivery-attempts` rồi tuyên bố tương đương.
-- Đây là ví dụ **client policy**, không phải mọi đường nhận message của broker đều tự tuân theo nó. Với client khác OpenWire hoặc ứng dụng trên Artemis Core, phải cấu hình chính sách tương ứng.
-- Thực tế retry còn chịu transaction, rollback, consumer prefetch và các cơ chế của Classic. Cần đo thời gian redelivery, kiểm tra poison ACK và DLQ trên phiên bản cụ thể.
+- `maximumRedeliveries=4` configures **redelivery count** after the first delivery in Classic client policy; do not copy that value into Artemis `max-delivery-attempts` and assume equivalence.
+- This is a **client policy** example; not every message consumption path on the broker obeys it automatically. Non-OpenWire clients or applications on Artemis Core require their corresponding policy configuration.
+- Actual retry behavior also depends on transactions, rollbacks, consumer prefetch, and Classic mechanisms. Measure redelivery timing, check poison ACK, and inspect the DLQ on your specific version.
 
-### 7.2. Cấu hình DLQ ở Classic broker
+### 7.2. Configuring DLQ on a Classic Broker
 
-Fragment `activemq.xml` bên trong `destinationPolicy`, theo cấu trúc policy của Classic:
+`activemq.xml` fragment inside `destinationPolicy`, following Classic policy structure:
 
 ```xml
 <destinationPolicy>
@@ -360,32 +360,32 @@ Fragment `activemq.xml` bên trong `destinationPolicy`, theo cấu trúc policy 
 </destinationPolicy>
 ```
 
-Với `individualDeadLetterStrategy`, một queue kiểu `lab.errors.in` thường được dead-letter tới `DLQ.lab.errors.in` theo prefix trên. Cách đặt tên và bảo mật cần kiểm tra với policy thực tế; Classic cũng có shared DLQ, khác mô hình `dead-letter-address` của Artemis.
+With `individualDeadLetterStrategy`, a queue like `lab.errors.in` is typically dead-lettered to `DLQ.lab.errors.in` using the prefix above. Verify naming and security against active policies; Classic also has a shared DLQ, differing from Artemis's `dead-letter-address` model.
 
-**Không dùng đồng thời hai mảnh XML của Artemis và Classic trên cùng broker.** Cấu hình và điểm chịu trách nhiệm retry là khác nhau:
+**Never place both Artemis and Classic XML fragments into the same broker.** Configuration and retry ownership differ:
 
-| Khía cạnh | Artemis | Classic |
+| Aspect | Artemis | Classic |
 | --- | --- | --- |
-| Cấu hình backoff/DLQ điển hình | `address-setting` trên broker | `RedeliveryPolicy` client và `deadLetterStrategy` broker |
-| Giới hạn lần giao | `max-delivery-attempts` | `maximumRedeliveries` của Classic client |
-| Cơ chế dead-letter | Broker chuyển vào `dead-letter-address` | Client có thể gửi `poison ACK`, broker áp dụng chiến lược DLQ |
-| Hệ quả chuyển client | Tập trung kiểm tra broker policy + client behavior | Một client mới có thể không áp dụng RedeliveryPolicy như Classic client cũ |
+| Typical backoff/DLQ config | Broker `address-setting` | Client `RedeliveryPolicy` and broker `deadLetterStrategy` |
+| Delivery limit | `max-delivery-attempts` | Classic client `maximumRedeliveries` |
+| Dead-letter mechanism | Broker routes to `dead-letter-address` | Client can send `poison ACK`, broker applies DLQ strategy |
+| Impact of changing client | Focus on verifying broker policy + client behavior | A new client might not apply `RedeliveryPolicy` like legacy Classic clients |
 
-Trong cả hai hệ, lỗi dạng invalid payload **không nên chờ đủ mọi lần retry** nếu consumer đã xác định chắc chắn là không thể tự phục hồi và có đường quarantine an toàn.
+In both systems, invalid-payload errors **should not wait through every retry** if the consumer can definitively determine they are unrecoverable and has a safe quarantine path.
 
-## 8. Ví dụ Java/JMS: phân loại, rollback transient và quarantine permanent
+## 8. Java/JMS Example: Classify, Roll Back Transient, and Quarantine Permanent
 
-Ví dụ dưới chạy với **Apache ActiveMQ Artemis**, JMS 2.0 namespace `javax.jms`. Mục đích là kiểm chứng ba kết cục khác nhau trong một queue:
+The following example runs against **Apache ActiveMQ Artemis**, JMS 2.0 `javax.jms` namespace. It verifies three distinct outcomes in one queue:
 
-- `good`: message hợp lệ, xử lý thành công và commit.
-- `flaky`: mô phỏng lỗi DB thoáng qua hai lần đầu; rollback rồi xử lý thành công ở lần sau.
-- `invalid`: JSON sai cú pháp; gửi bản sao lỗi vào `lab.errors.quarantine` và ACK bản gốc **trong cùng local JMS transaction**.
+- `good`: valid message, processed successfully and committed.
+- `flaky`: simulates a transient DB error on the first two attempts; rolls back and succeeds on the next.
+- `invalid`: malformed JSON; sends an error copy to `lab.errors.quarantine` and ACKs the original **in the same local JMS transaction**.
 
-Ví dụ không gọi DB thật, tránh khiến người học nhầm rằng transaction JMS bao trùm các side effect ngoài broker.
+The example does not hit a real DB, avoiding the false impression that a JMS transaction covers external side effects.
 
-### 8.1. Dependency và điều kiện
+### 8.1. Dependencies and Prerequisites
 
-Maven Java 17, ví dụ Artemis 2.50.0 cùng Jackson:
+Maven Java 17, e.g., Artemis 2.50.0 with Jackson:
 
 ```xml
 <properties>
@@ -406,9 +406,9 @@ Maven Java 17, ví dụ Artemis 2.50.0 cùng Jackson:
 </dependencies>
 ```
 
-Broker cần Core acceptor tại `tcp://localhost:61616` và các queue/policy phần 6. Ví dụ dùng `javax.jms`; với `jakarta.jms` đổi cả client artifact/import. Trong broker lab nên chỉ có **một consumer** trên queue nguồn, và không có test/production khác sử dụng các queue `lab.errors.*`.
+The broker needs a Core acceptor at `tcp://localhost:61616` and the queues/policy from Section 6. The example uses `javax.jms`; for `jakarta.jms`, update both client artifact and imports. On the lab broker, run only **one consumer** on the source queue, with no other tests or production traffic using `lab.errors.*`.
 
-### 8.2. Mã thử nghiệm có chủ đích
+### 8.2. Purposeful Test Code
 
 ```java
 import com.fasterxml.jackson.databind.JsonNode;
@@ -485,8 +485,8 @@ public final class PoisonClassificationProbe {
                 ? factory.createConnection()
                 : factory.createConnection(user, password)) {
 
-            // Cùng một Session JMS giao dịch:
-            // nhận/ACK bản gốc và gửi bản quarantine có thể commit atomically.
+            // Same transacted JMS Session:
+            // receiving/ACKing original and sending quarantine commit atomically.
             Session tx = connection.createSession(
                     true, Session.SESSION_TRANSACTED);
 
@@ -499,8 +499,8 @@ public final class PoisonClassificationProbe {
                     tx.createProducer(quarantine);
             quarantineProducer.setDeliveryMode(DeliveryMode.PERSISTENT);
 
-            // Run ID riêng; selector hạn chế nhận đúng message của lần thử.
-            // Không thay cho việc dùng queue lab độc lập với worker khác.
+            // Dedicated run ID; selector limits consumption to this run's messages.
+            // Does not substitute for an isolated lab queue without other workers.
             seed(tx, seedProducer, runId, "good",
                     "{\"eventType\":\"OrderCreated\"}");
             seed(tx, seedProducer, runId, "flaky",
@@ -536,7 +536,7 @@ public final class PoisonClassificationProbe {
                     String body = ((TextMessage) message).getText();
                     validatePayload(body);
 
-                    // Đây là giả lập dependency thất bại, KHÔNG phải DB thật.
+                    // Simulates dependency failure, NOT a real DB.
                     if ("flaky".equals(kind) && transientFailures < 2) {
                         transientFailures++;
                         throw new TransientProcessingException(
@@ -547,14 +547,14 @@ public final class PoisonClassificationProbe {
                             "SUCCESS %s, deliveryCount=%d%n",
                             eventId, deliveryCount);
 
-                    // Trong production: dùng idempotency key và xử lý DB
-                    // trước khi commit JMS, có tính đến cửa sổ lỗi hai hệ.
+                    // In production: use idempotency key and process DB
+                    // before JMS commit, accounting for two-system failure windows.
                     tx.commit();
                     completed.add(kind);
 
                 } catch (PermanentPayloadException permanent) {
-                    // Chuyển invalid message sang quarantine trước ACK gốc.
-                    // Cùng một local JMS transaction (cùng broker).
+                    // Move invalid message to quarantine before ACKing original.
+                    // Same local JMS transaction (same broker).
                     try {
                         String originalBody =
                                 message instanceof TextMessage
@@ -571,7 +571,7 @@ public final class PoisonClassificationProbe {
                                 "failureCode", permanent.getMessage());
 
                         quarantineProducer.send(parked);
-                        tx.commit();   // Atomic: gửi bản sao + ACK bản gốc.
+                        tx.commit();   // Atomic: send copy + ACK original.
                         completed.add(kind);
                         System.out.println(
                                 "QUARANTINE " + eventId + " / " +
@@ -586,7 +586,7 @@ public final class PoisonClassificationProbe {
                             "RETRY %s, deliveryCount=%d, reason=%s%n",
                             eventId, deliveryCount,
                             transientFailure.getMessage());
-                    tx.rollback();    // Broker quyết định delay/redelivery.
+                    tx.rollback();    // Broker determines delay/redelivery.
 
                 } catch (Exception unexpected) {
                     tx.rollback();
@@ -595,9 +595,9 @@ public final class PoisonClassificationProbe {
             }
 
             require(completed.equals(Set.of("good", "flaky", "invalid")),
-                    "Không hoàn tất đủ các trường hợp: " + completed);
+                    "Did not complete all cases: " + completed);
 
-            // Browser chỉ quan sát quarantine, KHÔNG consume bản lỗi.
+            // Browser only inspects quarantine, DOES NOT consume error record.
             javax.jms.QueueBrowser browser =
                     tx.createBrowser(quarantine,
                             "labRunId = '" + runId + "'");
@@ -614,17 +614,17 @@ public final class PoisonClassificationProbe {
                 browser.close();
             }
 
-            // Browser không làm thay đổi JMS transaction phần nhận.
+            // Browser does not alter the receiving JMS transaction.
             tx.commit();
             require(parkedCount == 1,
-                    "Cần đúng một quarantine record: " + parkedCount);
+                    "Expected exactly one quarantine record: " + parkedCount);
             System.out.println("PASS: success + transient + permanent");
         }
     }
 }
 ```
 
-**Kết quả mong đợi trong lab** (thứ tự khác nhau tùy dispatch/delay):
+**Expected result in the lab** (ordering varies with dispatch/delay):
 
 ```text
 SUCCESS ...:good, deliveryCount=1
@@ -636,18 +636,18 @@ PARKED ...:invalid
 PASS: success + transient + permanent
 ```
 
-Có thể có một số dòng `deliveryCount` khác kỳ vọng ở trạng thái đặc biệt; ứng dụng **không dùng count để đưa ra quyết định nghiệp vụ**, chỉ in để quan sát. Nếu quá 45 giây không thành công, kiểm tra broker policy, quyền consume/send, DLQ, selector và lịch redelivery.
+Some `deliveryCount` lines may differ under special states; the application **does not use count for business decisions**, only printing it for observation. If it fails to finish within 45 seconds, inspect broker policy, consume/send permissions, DLQ, selector, and redelivery schedule.
 
-**Quan trọng về atomicity:** Ứng dụng dùng **cùng JMS transacted Session** cho việc nhận bản gốc và gửi bản quarantine. Nếu `tx.commit()` thành công, hai thao tác JMS này được commit cùng nhau trên broker. Nếu handler làm thay đổi **database bên ngoài**, local JMS transaction không bảo đảm atomicity với DB; phải có idempotency/inbox/outbox hoặc cơ chế phối hợp khác.
+**Important on atomicity:** The application uses **the same transacted JMS Session** to receive the original and send the quarantine copy. If `tx.commit()` succeeds, both JMS operations commit together on the broker. If the handler modifies an **external database**, a local JMS transaction does not guarantee atomicity with the DB; you need idempotency/inbox/outbox or another coordination pattern.
 
-**Quan trọng về dữ liệu:** Code lab copy nguyên body lỗi để điều tra. Production phải đặt hạn mức payload, quyền truy cập quarantine, retention và cách xử lý PII. Không log toàn bộ raw message hay stack trace chứa credential. Bản quarantine nên có `reasonCode` có kiểm soát, `eventId`, thời điểm, nguồn message, schema version và runbook re-drive.
+**Important on data:** The lab code copies the raw failing body for investigation. Production must enforce payload size limits, quarantine access controls, retention, and PII handling. Never log full raw messages or stack traces containing credentials. Quarantine records should include a controlled `reasonCode`, `eventId`, timestamp, message source, schema version, and redrive runbook.
 
-### 8.3. Cách làm bài thử DLQ tự động riêng
+### 8.3. How to Test Automatic Broker DLQ Separately
 
-Demo phần 8 xử lý lỗi permanent **trước khi** hết retry, nên không có lý do để `lab.errors.dlq` tăng. Để thử **broker auto-DLQ**, tạo một ca độc lập, ví dụ message hợp lệ nhưng handler luôn trả lỗi tạm thời:
+The Section 8 demo handles permanent errors **before** retries run out, so `lab.errors.dlq` has no reason to grow. To test **broker auto-DLQ**, create an isolated case—for example, a valid message where the handler always returns a transient error:
 
 ```java
-// Một session transacted và consumer của lab.errors.in:
+// A transacted session and consumer on lab.errors.in:
 Message m = consumer.receive(5_000);
 if (m != null && "alwaysFail".equals(
         m.getStringProperty("kind"))) {
@@ -655,81 +655,81 @@ if (m != null && "alwaysFail".equals(
 }
 ```
 
-Lặp lại theo chính sách redelivery đã cấu hình, giới hạn thời gian kiểm thử và quan sát queue nguồn giảm, `lab.errors.dlq` tăng sau khi vượt `max-delivery-attempts`. Không gọi `session.commit()` trong nhánh lỗi; không gửi bản quarantine thủ công cho cùng message khi đang thử DLQ, để dễ phân biệt hai cơ chế.
+Repeat per the configured redelivery policy within a bounded test window and observe the source queue drain while `lab.errors.dlq` increments once `max-delivery-attempts` is exceeded. Never call `session.commit()` on the error branch, and do not manually send a quarantine copy for the same message while testing DLQ so the two mechanisms stay clearly separated.
 
-Trong lab thực, dùng message có `eventId`/`labRunId` riêng và broker metrics để xác minh message nào đã chuyển; đừng chỉ đo message count tổng của DLQ cũ.
+In a real lab, use messages with distinct `eventId`/`labRunId` and broker metrics to verify which message moved; do not just measure total count of a pre-existing DLQ.
 
-## 9. DLQ không phải nơi kết thúc vòng đời nghiệp vụ
+## 9. DLQ Is Not the End of the Business Lifecycle
 
-Một message nằm trong DLQ được **cách ly khỏi luồng xử lý chính**, nhưng nghiệp vụ chưa tự động hoàn tất. Cần runbook rõ:
+A message in the DLQ is **isolated from the main processing path**, yet the business workflow has not automatically finished. A clear runbook is needed:
 
-1. **Phát hiện:** cảnh báo queue DLQ tăng, số message quá tuổi, tần suất poison ACK/rollback, lỗi theo tenant/schema version.
-2. **Khoanh vùng:** đối chiếu `eventId`, `JMSMessageID`, `JMSXDeliveryCount` (nếu hỗ trợ), queue nguồn, code lỗi, consumer version, thời điểm lỗi đầu tiên/cuối cùng.
-3. **Phân loại lại:** payload sai thật, bug consumer, outage kéo dài hay kết quả ngoài DB không chắc chắn?
-4. **Sửa nguyên nhân:** sửa producer/schema, deploy handler, cấp quyền đúng hoặc khôi phục dependency.
-5. **Re-drive có kiểm soát:** chọn message đủ điều kiện, rate limit, idempotency, dấu vết operator/ticket, không đẩy ồ ạt vào queue chính.
-6. **Xác nhận kết quả:** ACK/commit đã hoàn tất, DLQ giảm, không trùng side effect; ghi kết luận RCA.
-7. **Retention:** đặt thời hạn giữ lỗi và quy tắc xử lý dữ liệu nhạy cảm, tránh DLQ tăng vô hạn thành rủi ro storage.
+1. **Detect:** alert on DLQ growth, aged messages, poison ACK/rollback rate, errors by tenant/schema version.
+2. **Isolate:** correlate `eventId`, `JMSMessageID`, `JMSXDeliveryCount` (if supported), source queue, error code, consumer version, and first/last failure timestamps.
+3. **Reclassify:** truly bad payload, consumer bug, prolonged outage, or uncertain external DB state?
+4. **Fix root cause:** fix producer/schema, deploy handler, grant proper permissions, or restore dependency.
+5. **Controlled re-drive:** select eligible messages, rate-limit, enforce idempotency, log operator/ticket trail; never flood the main queue.
+6. **Verify outcome:** ACK/commit complete, DLQ drops, no duplicate side effects; record RCA conclusions.
+7. **Retention:** set error retention windows and sensitive-data handling rules so the DLQ does not grow indefinitely into a storage hazard.
 
-**Đừng tự động re-drive toàn bộ DLQ cứ mỗi phút.** Nếu lỗi chưa sửa, message sẽ quay lại DLQ, tạo vòng lặp và tăng tải broker.
+**Never automatically re-drive the entire DLQ every minute.** If the error is unfixed, messages cycle back into the DLQ, creating a loop and adding broker load.
 
-### 9.1. Giữ đủ thông tin nhưng không làm rò dữ liệu
+### 9.1. Keep Enough Information Without Leaking Data
 
-Bản quarantine/DLQ nên có, trong giới hạn chính sách dữ liệu:
+Quarantine/DLQ records should include, within data-policy limits:
 
-| Metadata | Lý do |
+| Metadata | Reason |
 | --- | --- |
-| `originalDestination` | Biết message xuất phát từ queue/address nào |
-| `eventId` / business key | Đối chiếu producer, DB, consumer |
-| `failureCategory` / `failureCode` | Tập hợp theo nguyên nhân, phân loại retry |
-| `schemaVersion` và consumer version | Xác định lỗi tương thích triển khai |
-| `firstFailureAt` / `lastFailureAt` | Biết duration outage và lịch xử lý |
-| Delivery count được broker cung cấp | Phân biệt retry và khả năng giao trùng |
-| Payload hoặc tham chiếu lưu an toàn | Cho phép sửa/re-drive với quyền phù hợp |
+| `originalDestination` | Know which queue/address the message came from |
+| `eventId` / business key | Correlate producer, DB, and consumer |
+| `failureCategory` / `failureCode` | Aggregate by root cause, classify retryability |
+| `schemaVersion` and consumer version | Identify deployment compatibility errors |
+| `firstFailureAt` / `lastFailureAt` | Know outage duration and processing timeline |
+| Broker-provided delivery count | Distinguish retries and potential duplicate deliveries |
+| Payload or secure reference | Enable repair/re-drive with appropriate permissions |
 
-Không đặt stack trace dài vào JMS property không giới hạn; message/properties quá lớn có thể gây lỗi khác. Với raw payload nhạy cảm, lưu an toàn trong kho được phân quyền và dùng reference/correlation ID thay vì nhân bản tràn lan.
+Do not stuff unbounded stack traces into JMS properties; oversized messages/properties can cause other failures. For sensitive raw payloads, store securely in an access-controlled store and use a reference/correlation ID rather than replicating raw data everywhere.
 
-## 10. Quan sát đúng: không nhầm outage với poison
+## 10. Proper Observability: Do Not Confuse Outage with Poison
 
-### 10.1. Bốn nhóm metric nên nhìn cùng nhau
+### 10.1. Four Metric Groups to View Together
 
-| Nhóm | Metric / tín hiệu | Cách diễn giải |
+| Group | Metric / signal | Interpretation |
 | --- | --- | --- |
-| **Queue nguồn** | message count, delivering/inflight, age of oldest, enqueue/dequeue | Queue tăng do chậm xử lý hay do rollback liên tục? |
-| **Redelivery** | count và delay thực tế, phân bố `JMSXDeliveryCount`, rollback rate | Nhiều message mới lỗi hay chỉ một số ID quay vòng? |
-| **DLQ/quarantine** | số mới vào theo `failureCode`, queue depth và tuổi | Phần không tự phục hồi có tăng không? |
-| **Dependency/consumer** | HTTP 429/503, DB latency, exception theo handler version, CPU, thread pool | Lỗi per-message hay outage diện rộng? |
+| **Source queue** | message count, delivering/inflight, age of oldest, enqueue/dequeue | Is queue growing due to slow processing or continuous rollbacks? |
+| **Redelivery** | actual count and delay, `JMSXDeliveryCount` distribution, rollback rate | Are many new messages failing or only a few IDs looping? |
+| **DLQ/quarantine** | ingress count by `failureCode`, queue depth, and age | Is unrecoverable failure volume increasing? |
+| **Dependency/consumer** | HTTP 429/503, DB latency, exceptions by handler version, CPU, thread pool | Per-message error or widespread outage? |
 
-Nếu **đa số message** cùng lỗi `DB_CONNECTION_REFUSED`, ưu tiên sửa DB hoặc tạm dừng ingestion có kiểm soát. Nếu chỉ **một `eventId`** lặp lại `VALIDATION_ERROR`, đó là ứng viên poison rõ ràng.
+If **most messages** fail with `DB_CONNECTION_REFUSED`, prioritize fixing the DB or pausing ingestion in a controlled way. If only **one `eventId`** repeats `VALIDATION_ERROR`, that is a clear poison candidate.
 
-### 10.2. Sự khác biệt giữa mất, trùng và cách ly
+### 10.2. Distinguishing Loss, Duplicates, and Isolation
 
-- **Mất thật:** broker/handler không còn message hoặc side effect cần thiết, cũng không còn ở DLQ/quarantine/backup.
-- **Giao trùng:** message nhận lại sau rollback/ACK không chắc chắn hoặc producer retry; cần idempotency.
-- **Cách ly:** message vẫn tồn tại trong DLQ/quarantine, chưa phải xử lý nghiệp vụ thành công.
-- **Bị chặn bởi retry:** queue chính còn message, có thể đang inflight hoặc scheduled redelivery; không vội kết luận producer ngừng phát.
+- **True loss:** neither broker nor handler holds the message or required side effect, nor is it in DLQ/quarantine/backup.
+- **Duplicate delivery:** message received again after uncertain rollback/ACK or producer retry; requires idempotency.
+- **Isolation:** message still exists in DLQ/quarantine; business processing has not succeeded.
+- **Blocked by retries:** main queue still holds the message, possibly in-flight or scheduled for redelivery; do not jump to concluding the producer stopped publishing.
 
-Từ góc độ SLA, cả “kẹt trong DLQ” và “re-drive mãi không xong” đều là **nợ xử lý nghiệp vụ** cần xử lý có người chịu trách nhiệm.
+From an SLA standpoint, both "stuck in DLQ" and "re-driving endlessly" represent **unfinished business debt** requiring accountable resolution.
 
-## 11. Khi nào không nên gọi lỗi là poison?
+## 11. When Should Failures Not Be Called Poison?
 
-Một hệ thống có năm consumer và mọi message đều gặp HTTP 503 lúc DB deploy:
+A system has five consumers and every message hits HTTP 503 during a DB deployment:
 
-- Đây là **outage dependency**; nếu định nghĩa mỗi message là poison sau ba lần rollback, sẽ đưa hàng nghìn event tốt vào DLQ.
-- Giải pháp tốt hơn có thể là **điều chỉnh concurrency**, giảm áp lực ingress, pause/restart listener theo health check, circuit breaker và retry khi dependency phục hồi.
-- Broker retry budget vẫn cần để ngăn vòng lặp vô hạn, nhưng phải cân nhắc **thời gian outage dự kiến** và khả năng giữ backlog.
+- This is a **dependency outage**; defining every message as poison after three rollbacks will send thousands of valid events to the DLQ.
+- Better remedies include **tuning concurrency**, reducing ingress pressure, pausing/restarting listeners via health checks, circuit breaking, and retrying once the dependency recovers.
+- A broker retry budget is still necessary to prevent infinite loops, but it should reflect **expected outage duration** and backlog capacity.
 
-Ngược lại, một message đơn lẻ chứa `{"amount":"NaN"}` gây parse fail mỗi lần:
+Conversely, a single message containing `{"amount":"NaN"}` fails parsing every time:
 
-- Thay đổi delay từ 2 giây thành 20 giây chỉ làm lỗi lặp chậm hơn.
-- Quarantine chủ động có lý do, sửa producer/data rồi re-drive là hướng phù hợp.
-- Nếu không có đường quarantine atomic, dựa vào giới hạn broker redelivery và DLQ vẫn tốt hơn ACK rồi làm mất bản lỗi.
+- Changing the delay from 2 seconds to 20 seconds only makes the failure repeat more slowly.
+- Active quarantine with a reason code, fixing the producer/data, and then re-driving is the right path.
+- Without an atomic quarantine path, relying on bounded broker redelivery and DLQ is still better than ACKing and dropping the failed record.
 
-**Vì vậy không suy từ ngoại lệ “dữ liệu” hay “hạ tầng” theo tên class Java.** Ví dụ `IllegalArgumentException` có thể do code bug; `SQLException` có thể biểu thị vi phạm ràng buộc vĩnh viễn hoặc deadlock thoáng qua. Phải xác định **mã lỗi** và **ngữ cảnh**.
+**Therefore, do not classify errors as "data" vs. "infrastructure" solely from Java exception class names.** For example, `IllegalArgumentException` may be a code bug; `SQLException` may indicate a permanent constraint violation or a transient deadlock. Inspect **error codes** and **context**.
 
-## 12. Những bẫy kỹ thuật cần tránh
+## 12. Technical Pitfalls to Avoid
 
-### Bẫy 1: Catch exception rồi return dưới AUTO_ACK
+### Pitfall 1: Catching Exceptions and Returning Normally Under AUTO_ACK
 
 ```java
 consumer.setMessageListener(message -> {
@@ -737,134 +737,134 @@ consumer.setMessageListener(message -> {
         process(message);
     } catch (Exception ex) {
         log(ex);
-        // Trả về bình thường có thể khiến message được auto-ack.
+        // Returning normally may cause the message to be auto-acked.
     }
 });
 ```
 
-Đây là **đoạn phản ví dụ**, không phải cách làm khuyến nghị. Với listener AUTO_ACK, return thành công dù xử lý lỗi có thể làm mất cơ hội redelivery. Chọn transaction và quản lý lỗi rõ ràng.
+This is an **anti-example**, not a recommended pattern. With an `AUTO_ACK` listener, returning cleanly despite a failure can forfeit redelivery. Use explicit transactions and error handling.
 
-### Bẫy 2: Thử lại liên tục, không delay
+### Pitfall 2: Retrying Continuously with No Delay
 
-Một poison message có thể ngốn CPU và log rất nhanh. Retry phải có **giới hạn, backoff, quan sát và nơi cách ly**; đặc biệt khi lỗi hàng loạt cần circuit-breaker thay vì tăng retry per-message.
+A single poison message can burn CPU and flood logs very quickly. Retries must have **limits, backoff, observability, and isolation**; especially during mass failures, use a circuit breaker rather than raising per-message retries.
 
-### Bẫy 3: ACK rồi mới gửi bản sao vào quarantine
+### Pitfall 3: ACKing Before Sending the Copy to Quarantine
 
 ```text
-ACK gốc thành công
+Original ACK succeeds
    |
-   X  Quarantine broker hoặc network lỗi
+   X  Quarantine broker or network fails
    |
-Không còn bản gốc để phát lại; bản sao lỗi cũng chưa được lưu.
+No original left to replay; error copy never saved either.
 ```
 
-Nếu cùng broker JMS, dùng **cùng session transacted** để gửi quarantine + xác nhận gốc trong một commit. Nếu hai broker hoặc có hệ lưu ngoài JMS, cần thiết kế reliability khác; không có atomicity mặc định.
+Within the same JMS broker, use **the same transacted session** to send to quarantine and acknowledge the original in one commit. Across two brokers or an external store, design another reliability mechanism; atomicity is not automatic.
 
-### Bẫy 4: Tin rằng `JMSRedelivered=false` nghĩa là chưa xử lý
+### Pitfall 4: Believing `JMSRedelivered=false` Means Unprocessed
 
-Producer retry có thể tạo một message **mới** (delivery count 1) dù business event đã được xử lý; consumer failover có thể giao lại message sau khi side effect commit. Chống trùng bằng **business event ID**, không bằng chỉ một JMS header.
+Producer retries can produce a **new** message (delivery count 1) even if the business event was already processed; consumer failover can redeliver a message after side effects committed. Deduplicate using the **business event ID**, never just a JMS header.
 
-### Bẫy 5: Sử dụng `PRE_ACKNOWLEDGE` cho tác vụ phải retry
+### Pitfall 5: Using `PRE_ACKNOWLEDGE` for Work Requiring Retry
 
-Chế độ **Artemis PRE_ACKNOWLEDGE** xác nhận phía broker trước delivery; rollback sau lỗi handler không thể bảo đảm redelivery như kỳ vọng. Không chọn mode này cho những tác vụ cần at-least-once; tách riêng vấn đề ACK mode khỏi việc phân loại lỗi.
+**Artemis `PRE_ACKNOWLEDGE`** mode acknowledges on the broker before delivery; rolling back after a handler failure cannot guarantee expected redelivery. Do not pick this mode for workloads requiring at-least-once semantics; keep ACK mode selection aligned with error handling.
 
-### Bẫy 6: Dựa vào thứ tự tuyệt đối khi có redelivery
+### Pitfall 6: Relying on Strict Ordering Across Redeliveries
 
-Rollback và redelivery delay có thể khiến message sau được xử lý trước message đang retry. Nếu nghiệp vụ yêu cầu thứ tự theo `orderId`, thiết kế message group/partition, giới hạn concurrency hoặc dùng cơ chế giữ thứ tự riêng. Không hứa rằng “message nào gửi trước sẽ luôn commit trước” khi có DLQ và retry.
+Rollbacks and redelivery delays can let later messages be processed ahead of a retrying message. If business rules require ordering by `orderId`, design message groups/partitions, limit concurrency, or add dedicated ordering checks. Never promise "messages sent first will always commit first" when retries and DLQs are active.
 
-### Bẫy 7: Dùng dữ liệu DLQ để kết luận lỗi mãi mãi
+### Pitfall 7: Using DLQ Presence to Conclude Permanent Failure
 
-DLQ là một cơ chế **giới hạn tác động lỗi**, không phải bộ phân loại ngữ nghĩa hoàn hảo. Một message ở DLQ vì đã hết retry có thể xử lý được ngay sau khi dependency phục hồi. Điều tra trước khi xóa hoặc sửa.
+The DLQ is a **blast-radius containment** mechanism, not a perfect semantic classifier. A message in the DLQ due to exhausted retries may succeed immediately once a dependency recovers. Investigate before deleting or modifying.
 
-### Bẫy 8: Cấu hình giống nhau nhưng client/broker khác nhau
+### Pitfall 8: Using Identical Numbers Across Different Clients/Brokers
 
-Classic `maximumRedeliveries` và Artemis `max-delivery-attempts` **khác phạm vi điều khiển và cách đếm**; broker Classic có thể nhận poison ACK từ client, Artemis thường đặt limit ở broker address settings. Kiểm thử trên **đúng client, broker, giao thức và phiên bản** thay vì copy số.
+Classic `maximumRedeliveries` and Artemis `max-delivery-attempts` **differ in control boundary and counting**; Classic brokers may receive poison ACKs from clients, whereas Artemis typically enforces limits in broker address settings. Test on the **exact client, broker, protocol, and version** rather than copying numbers.
 
-## 13. Ma trận kiểm thử chấp nhận
+## 13. Acceptance Test Matrix
 
-| Ca | Cách gây lỗi | Kỳ vọng |
+| Case | How failure is induced | Expected behavior |
 | --- | --- | --- |
-| T1: Success | Payload hợp lệ, downstream OK | Một lần xử lý, commit/ACK |
-| T2: Transient phục hồi | Hai lần timeout rồi thành công | Rollback hai lần; redelivery sau delay; không vào DLQ |
-| T3: Invalid JSON | Body sai cú pháp cố định | Quarantine + ACK gốc **cùng JMS transaction**; không retry nóng |
-| T4: Always fail | Handler luôn rollback | Broker chuyển vào DLQ sau ngưỡng, không kẹt queue nguồn mãi |
-| T5: Outage diện rộng | DB down trên mọi consumer | Circuit-break/pause/backpressure, không tự động vứt tất cả sang DLQ ngay |
-| T6: Unknown result | Downstream charge thành công nhưng client timeout | Reconcile theo idempotency key; không charge trùng |
-| T7: Lỗi quarantine | Quarantine send/commit thất bại | Bản gốc **không** bị ACK thành công đơn lẻ; có thể retry |
-| T8: Consumer crash | Crash sau DB commit, trước JMS commit | Message có thể redeliver; idempotency ngăn side effect trùng |
-| T9: DLQ re-drive | Sửa consumer rồi đưa lại một event có `eventId` cũ | Xử lý có kiểm soát, không nhân bản side effect |
-| T10: Mixed tenant | Chỉ tenant A bị 403, tenant B OK | Lỗi được khoanh theo tenant, không chặn toàn bộ queue nếu có thể |
-| T11: TTL/expiry | Message hết hạn trước lần retry | Xử lý theo expiry/retention policy; không nhầm expired với poison |
-| T12: Sai cấu hình broker | Không có DLQ address hoặc thiếu quyền send | Cảnh báo/kiểm thử cấu hình; không báo thành công giả |
+| T1: Success | Valid payload, downstream OK | Processed once, commit/ACK |
+| T2: Transient recovery | Two timeouts then success | Roll back twice; redelivery after delay; no DLQ |
+| T3: Invalid JSON | Permanently malformed body | Quarantine + ACK original **in same JMS transaction**; no hot retry |
+| T4: Always fail | Handler always rolls back | Broker moves to DLQ after threshold; does not clog source queue forever |
+| T5: Widespread outage | DB down across all consumers | Circuit-break/pause/backpressure; do not dump everything to DLQ immediately |
+| T6: Unknown result | Downstream charge succeeded yet client timed out | Reconcile by idempotency key; no double charge |
+| T7: Quarantine failure | Quarantine send/commit fails | Original **is not** ACKed independently; eligible for retry |
+| T8: Consumer crash | Crash after DB commit, before JMS commit | Message may redeliver; idempotency prevents duplicate side effects |
+| T9: DLQ re-drive | Fix consumer then replay an event with old `eventId` | Controlled processing, no duplicated side effects |
+| T10: Mixed tenant | Only tenant A gets 403, tenant B OK | Failure isolated per tenant without blocking entire queue where possible |
+| T11: TTL/expiry | Message expires before retry | Handled per expiry/retention policy; do not confuse expired with poison |
+| T12: Broker misconfig | Missing DLQ address or send permission | Alert/config test fails visibly; no silent false success |
 
-### 13.1. Cách đối chiếu bằng ID
+### 13.1. How to Correlate by ID
 
-Ghi vào test fixture và log đã lọc:
+Record in test fixtures and sanitized logs:
 
 ```text
 eventId
 JMSMessageID
 JMSRedelivered
-JMSXDeliveryCount (nếu có)
+JMSXDeliveryCount (if present)
 eventType / schemaVersion
 firstFailureAt / lastFailureAt
 failureCategory / failureCode
 source queue, quarantine queue, DLQ
-DB/business state trước và sau
+DB/business state before and after
 ```
 
-**Kết luận dựa trên business ID**, không chỉ đếm log: cùng `eventId` có thể xuất hiện qua nhiều JMSMessageID sau producer retry; một JMSMessageID có thể được giao lại nhiều lần.
+**Draw conclusions from the business ID**, not merely log counts: the same `eventId` may appear under multiple `JMSMessageID`s after producer retries, and one `JMSMessageID` may be redelivered multiple times.
 
-### 13.2. Kiểm thử thời điểm broker lỗi
+### 13.2. Testing Broker Failure Timing
 
-Trong lab riêng, đặt lỗi đúng các cửa sổ:
+In a dedicated lab, inject faults right at these windows:
 
-1. Sau khi broker giao message nhưng **trước DB commit**.
-2. Sau DB commit nhưng **trước JMS commit**.
-3. Sau khi đã gửi quarantine trong transaction nhưng **trước JMS commit**.
-4. Giữa thời điểm client gửi commit và nhận phản hồi commit.
+1. After broker delivery but **before DB commit**.
+2. After DB commit but **before JMS commit**.
+3. After sending to quarantine inside the transaction but **before JMS commit**.
+4. Between the client sending commit and receiving the commit response.
 
-Với trường hợp 4, kết quả commit có thể **không xác định** từ phía client. Khi chạy lại phải tra cứu business ID và destination/quarantine, không giả định “commit ném exception thì chắc chắn chưa commit”.
+In case 4, the commit result is **unknown** from the client's perspective. On recovery, check the business ID and destination/quarantine rather than assuming "commit threw an exception so it definitely did not commit."
 
-## 14. Checklist đưa vào production
+## 14. Production Readiness Checklist
 
-- [ ] Có bảng phân loại **transient / permanent / unknown-result / poison** theo mã lỗi và nghiệp vụ, không chỉ theo loại exception.
-- [ ] Không retry nóng payload sai schema/JSON; có cách ly và reason code.
-- [ ] Retry có số lần, delay/backoff, jitter/giới hạn concurrency và deadline phù hợp SLA.
-- [ ] Dùng transaction/ack semantics rõ ràng; không ACK mất message khi xử lý thất bại.
-- [ ] Cùng broker JMS: quarantine send và ACK gốc trong **một local JMS transaction** nếu yêu cầu tránh mất bản lỗi.
-- [ ] Có idempotency key cho downstream có side effect; biết cách reconcile khi timeout kết quả không rõ.
-- [ ] Artemis: provision đúng `dead-letter-address`, `max-delivery-attempts` và destination DLQ.
-- [ ] Classic: cấu hình/kiểm thử `RedeliveryPolicy` của client cùng `deadLetterStrategy` broker.
-- [ ] Có cơ chế bảo vệ outage diện rộng (circuit breaker/pause), không làm DLQ phình vì dependency down.
-- [ ] Theo dõi pending, delivering, redelivery, tuổi message, DLQ/quarantine theo reason.
-- [ ] Có quyền truy cập, retention và runbook re-drive DLQ/quarantine an toàn.
-- [ ] Test các cửa sổ crash trước/sau DB/JMS commit và chính sách failover.
-- [ ] Kiểm tra semantics của **đúng** Classic/Artemis client/broker version, không copy policy giữa hai sản phẩm.
+- [ ] Classification table for **transient / permanent / unknown-result / poison** based on error codes and business context, not exception class alone.
+- [ ] No hot-retrying schema/JSON errors; quarantine and reason codes in place.
+- [ ] Retries have bounded attempts, delay/backoff, jitter/concurrency limits, and SLA-aligned deadlines.
+- [ ] Clear transaction/ack semantics; never ACK-drop messages on failure.
+- [ ] Same JMS broker: quarantine send and original ACK in **one local JMS transaction** where preventing loss of failed messages is required.
+- [ ] Idempotency keys for downstream side effects; reconciliation plan for uncertain timeout outcomes.
+- [ ] Artemis: properly provisioned `dead-letter-address`, `max-delivery-attempts`, and DLQ destination.
+- [ ] Classic: configured/tested client `RedeliveryPolicy` alongside broker `deadLetterStrategy`.
+- [ ] Widespread-outage protection (circuit breaker/pause) so dependency downtime does not flood the DLQ.
+- [ ] Monitoring for pending, delivering, redeliveries, message age, and DLQ/quarantine by reason.
+- [ ] Access control, retention, and safe DLQ/quarantine re-drive runbook.
+- [ ] Crash-window tests before/after DB/JMS commits and failover policy tests.
+- [ ] Semantics verified on the **exact** Classic/Artemis client/broker version rather than copying policies between products.
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-Check Questions
 
-1. Một `SQLException` luôn có nên retry không? Nêu hai SQL error class có cách xử lý khác nhau.
-2. Vì sao HTTP 503 thường được retry có giới hạn, nhưng HTTP 400 do payload sai thường phải quarantine?
-3. Poison message có bắt buộc là JSON sai cú pháp không? Một bug consumer có thể tạo poison message như thế nào?
-4. Tại sao `maximumRedeliveries=4` của Classic không tương đương trực tiếp `max-delivery-attempts=4` của Artemis?
-5. Trong JMS transacted session, cách nào chuyển invalid payload vào queue quarantine mà tránh mất bản lỗi nếu commit thất bại?
-6. Nếu DB đã ghi thanh toán thành công nhưng JMS commit lỗi, làm sao tránh charge trùng?
-7. Tại sao nên dùng circuit breaker/pause khi toàn bộ message thất bại vì DB down, thay vì rollback vô hạn?
-8. Khi queue nguồn giảm và DLQ tăng, có thể kết luận message đã được xử lý nghiệp vụ không?
-9. `JMSXDeliveryCount` và `JMSRedelivered` có đủ để xác định một business event chưa từng được xử lý không?
-10. Tại sao không nên tự động re-drive toàn bộ DLQ mỗi phút?
+1. Should an `SQLException` always be retried? Name two SQL error classes handled differently.
+2. Why is HTTP 503 usually retried with limits, whereas HTTP 400 from a malformed payload is usually quarantined?
+3. Must a poison message have malformed JSON? How can a consumer bug create a poison message?
+4. Why is Classic `maximumRedeliveries=4` not directly equivalent to Artemis `max-delivery-attempts=4`?
+5. In a transacted JMS session, how do you move an invalid payload to a quarantine queue without losing the failed message if commit fails?
+6. If the DB already recorded a payment successfully yet JMS commit fails, how do you prevent double charging?
+7. Why use a circuit breaker/pause when all messages fail due to a DB outage instead of rolling back forever?
+8. When the source queue drops and the DLQ rises, can you conclude the messages were processed by business logic?
+9. Are `JMSXDeliveryCount` and `JMSRedelivered` sufficient to determine that a business event has never been processed?
+10. Why should you not automatically re-drive the entire DLQ every minute?
 
-**Gợi ý:** (1) deadlock có thể retry, dữ liệu vi phạm constraint thường không; (2) điều kiện bên ngoài có thể phục hồi, payload không tự thay đổi; (3) không, bug có thể khiến một dữ liệu hợp lệ thất bại lặp; (4) khác nơi cấu hình và cách đếm; (5) gửi quarantine + ACK bản gốc trong cùng JMS local transaction; (6) idempotency/reconciliation theo event ID; (7) giảm retry storm; (8) không, có thể chỉ được cách ly; (9) không; (10) gây vòng lặp poison/DLQ và tăng tải.
+**Hints:** (1) Deadlocks may be retried, data constraint violations usually should not; (2) external conditions can recover, whereas a broken payload will not fix itself; (3) no, a bug can make valid data fail repeatedly; (4) different configuration locations and counting rules; (5) send to quarantine + ACK original in the same JMS local transaction; (6) idempotency/reconciliation by event ID; (7) reduces retry storms; (8) no, they may only have been isolated; (9) no; (10) causes poison/DLQ loops and increases load.
 
-## 16. Tài liệu tham khảo
+## 16. References
 
-- [Apache ActiveMQ Artemis — Undelivered Messages](https://artemis.apache.org/components/artemis/documentation/latest/undelivered-messages.html): redelivery delay, backoff, dead-letter address và max delivery attempts.
-- [Apache ActiveMQ Artemis — Address Model](https://artemis.apache.org/components/artemis/documentation/latest/address-model.html): address/queue/routing khi cấu hình DLQ.
-- [Apache ActiveMQ Artemis — Configuration](https://artemis.apache.org/components/artemis/documentation/latest/configuration-index.html): vị trí `address-settings` và cấu hình broker.
-- [Apache ActiveMQ Classic — Message Redelivery and DLQ Handling](https://activemq.apache.org/components/classic/documentation/message-redelivery-and-dlq-handling): chính sách Classic client, poison ACK và DLQ.
-- [Apache ActiveMQ Classic — Redelivery Policy](https://activemq.apache.org/components/classic/documentation/redelivery-policy): các tùy chọn client redelivery.
-- [Java EE 7 JMS `Session` API](https://docs.oracle.com/javaee/7/api/javax/jms/Session.html): `commit()`, `rollback()`, `recover()` và ACK mode.
-- [Jakarta Messaging Specification](https://jakarta.ee/specifications/messaging/): hợp đồng giao nhận/ack/transaction theo chuẩn, độc lập provider.
+- [Apache ActiveMQ Artemis — Undelivered Messages](https://artemis.apache.org/components/artemis/documentation/latest/undelivered-messages.html): redelivery delay, backoff, dead-letter address, and max delivery attempts.
+- [Apache ActiveMQ Artemis — Address Model](https://artemis.apache.org/components/artemis/documentation/latest/address-model.html): address/queue/routing when configuring DLQs.
+- [Apache ActiveMQ Artemis — Configuration](https://artemis.apache.org/components/artemis/documentation/latest/configuration-index.html): location of `address-settings` and broker settings.
+- [Apache ActiveMQ Classic — Message Redelivery and DLQ Handling](https://activemq.apache.org/components/classic/documentation/message-redelivery-and-dlq-handling): Classic client policy, poison ACK, and DLQ.
+- [Apache ActiveMQ Classic — Redelivery Policy](https://activemq.apache.org/components/classic/documentation/redelivery-policy): client redelivery options.
+- [Java EE 7 JMS `Session` API](https://docs.oracle.com/javaee/7/api/javax/jms/Session.html): `commit()`, `rollback()`, `recover()`, and ACK modes.
+- [Jakarta Messaging Specification](https://jakarta.ee/specifications/messaging/): standard delivery/ack/transaction contract, provider-independent.
 
-> **Kết luận:** *Transient error* có thể hết khi điều kiện ngoài thay đổi; *permanent error* không sửa được bằng việc retry nguyên message; *poison message* là message lặp lại gây lỗi và tiêu hao pipeline, đôi khi bắt nguồn từ bug hoặc outage chứ không phải dữ liệu hỏng. Thiết kế đúng cần **phân loại có căn cứ**, **retry có giới hạn**, **quarantine/DLQ có thể điều tra** và **idempotency để bảo vệ nghiệp vụ trước redelivery**.
+> **Conclusion:** *Transient errors* may clear when external conditions change; *permanent errors* cannot be fixed by retrying the same message; a *poison message* is one that repeatedly fails and drains the pipeline, sometimes caused by a bug or outage rather than corrupt data. Good design requires **evidence-based classification**, **bounded retries**, **investigatable quarantine/DLQ**, and **idempotency to protect business state against redeliveries**.

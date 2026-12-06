@@ -1,22 +1,22 @@
-# Giảm bế tắc bằng thứ tự truy cập nhất quán trong khóa bi quan JPA
+# Reducing Deadlocks with Consistent Access Ordering in JPA Pessimistic Locking
 
-Khi sử dụng **khóa bi quan** (*pessimistic locking*) trong Jakarta Persistence (JPA), ứng dụng yêu cầu cơ sở dữ liệu ngăn một số thao tác cạnh tranh trên những bản ghi đang được xử lý. Cơ chế này thường hữu ích khi nhiều transaction đồng thời muốn sửa cùng một tập dữ liệu, nhưng cũng có thể tạo **bế tắc** (*deadlock*): transaction A chờ khóa do B giữ, trong khi B lại chờ khóa do A giữ.
+When using **pessimistic locking** in Jakarta Persistence (JPA), an application asks the database to prevent certain competing operations on records currently being processed. This mechanism is useful when multiple concurrent transactions want to modify the same dataset, yet it can also create **deadlocks**: transaction A waits for a lock held by B, while B waits for a lock held by A.
 
-Một trong những nguyên tắc thực tiễn quan trọng nhất để **giảm khả năng deadlock** là:
+One of the most important practical principles for **reducing deadlock probability** is:
 
-> **Nếu các giao dịch phải lấy nhiều khóa, hãy quy định một thứ tự khóa toàn cục và buộc mọi luồng nghiệp vụ lấy khóa theo đúng thứ tự đó, bất kể thứ tự dữ liệu do người dùng truyền vào.**
+> **If transactions must acquire multiple locks, define a global lock order and require every business flow to acquire locks in that exact order, regardless of the data order passed in by the user.**
 
-Ví dụ, khi chuyển tiền giữa tài khoản #10 và #20, luôn khóa **tài khoản có ID nhỏ hơn trước**, rồi khóa tài khoản có ID lớn hơn. Dù giao dịch chuyển từ #10 sang #20 hay từ #20 sang #10, chúng đều cố lấy khóa #10 trước và #20 sau.
+For example, when transferring money between accounts #10 and #20, always lock **the account with the smaller ID first**, then lock the account with the larger ID. Whether transferring from #10 to #20 or from #20 to #10, both attempt to lock #10 first and #20 second.
 
-Bài học nằm trong chương **Khóa bi quan** của module **Data Persistence Relational Access ORM JPA**. Nội dung giải thích cách deadlock hình thành, cách chuẩn hóa thứ tự truy cập, thiết kế code JPA dùng `LockModeType.PESSIMISTIC_WRITE`, giao dịch Spring/JTA, xử lý timeout và deadlock victim, nhiều bảng/aggregate, tác động của flush và query optimizer, kiểm thử đồng thời và giới hạn của phương pháp.
+This lesson belongs to the **Pessimistic Locking** chapter of the **Data Persistence Relational Access ORM JPA** module. It explains how deadlocks form, how to standardize access ordering, designing JPA code with `LockModeType.PESSIMISTIC_WRITE`, Spring/JTA transactions, handling timeouts and deadlock victims, multiple tables/aggregates, impacts of flush and query optimizers, concurrent testing, and the limits of the technique.
 
-**Điểm cần nhớ trước tiên:** Thứ tự truy cập nhất quán giúp *loại bỏ một nguyên nhân deadlock phổ biến* là **đảo ngược thứ tự lấy khóa cùng các tài nguyên**. Nó **không** bảo đảm database không còn bất kỳ deadlock nào, bởi provider, SQL optimizer, foreign keys, indexes, triggers và những transaction khác có thể lấy thêm khóa theo một trình tự ngoài tầm kiểm soát trực tiếp của ứng dụng.
+**First point to remember:** Consistent access ordering helps *eliminate one common deadlock cause*—**inverting lock acquisition order across the same resources**. It **does not** guarantee the database will have zero deadlocks, because providers, SQL optimizers, foreign keys, indexes, triggers, and other transactions may acquire additional locks in an order outside direct application control.
 
 ---
 
-## 1. Khóa bi quan và nhu cầu lấy nhiều khóa
+## 1. Pessimistic locking and the need to acquire multiple locks
 
-Một entity có thể được đọc rồi chỉnh sửa trong một transaction:
+An entity can be read and modified inside a transaction:
 
 ```java
 Account account = em.find(
@@ -28,26 +28,26 @@ Account account = em.find(
 account.withdraw(amount);
 ```
 
-`LockModeType.PESSIMISTIC_WRITE` yêu cầu khóa phù hợp nhằm bảo vệ việc đọc/ghi entity trong transaction trước các giao dịch cạnh tranh. Với nhiều DBMS, SQL phía dưới có thể tương tự `SELECT ... FOR UPDATE` hoặc cơ chế khóa tương ứng.
+`LockModeType.PESSIMISTIC_WRITE` requests an appropriate lock to protect reading/writing the entity inside the transaction against competing transactions. On many DBMSs, underlying SQL may resemble `SELECT ... FOR UPDATE` or an equivalent locking mechanism.
 
-Nếu nghiệp vụ chỉ sửa **một bản ghi**, việc chờ khóa thường là một chiều: B chờ A giải phóng khóa trên cùng record.
+If business logic modifies **only one record**, lock waiting is usually one-directional: B waits for A to release the lock on that same record.
 
-Nhưng nghiệp vụ thực tế thường có **nhiều bản ghi**:
+However, real business operations often involve **multiple records**:
 
-- Chuyển tiền: khóa tài khoản gửi và nhận.
-- Chuyển tồn kho: khóa kho nguồn và kho đích.
-- Chuyển chỗ ngồi: khóa hai ghế.
-- Chuyển trách nhiệm: khóa hai nhóm hoặc hai đơn vị.
-- Chuyển đơn hàng: khóa order cùng allocation record.
-- Cập nhật quan hệ cha–con: có thể chạm tới parent, children, join table hoặc các ràng buộc liên quan.
+- Money transfer: lock source and destination accounts.
+- Inventory transfer: lock source and destination warehouses.
+- Seat swap: lock two seats.
+- Reassignment: lock two teams or two units.
+- Order update: lock the order alongside its allocation record.
+- Parent–child updates: may touch parent, children, join tables, or related constraints.
 
-Khi cần hai khóa trở lên, **thứ tự lấy khóa** trở thành một phần của thiết kế tương tranh.
+When two or more locks are needed, **lock acquisition order** becomes part of concurrency design.
 
-### 1.1. Khóa được giữ trong phạm vi giao dịch
+### 1.1. Locks are held within transaction scope
 
-Trong một giao dịch bình thường, database giữ những khóa giao dịch cần thiết cho tới khi transaction kết thúc theo quy tắc isolation và loại khóa.
+In a normal transaction, the database holds necessary transaction locks until the transaction ends per isolation rules and lock types.
 
-Sơ đồ đơn giản:
+Simple diagram:
 
 ```text
 BEGIN
@@ -68,24 +68,24 @@ FLUSH / COMMIT
 Database releases transaction locks
 ```
 
-Đóng Java variable hoặc cho object ra khỏi scope **không tự giải phóng** khóa database. Việc giải phóng phụ thuộc transaction/DBMS. Vì vậy, một transaction có thao tác mạng chậm sau khi đã khóa dữ liệu có thể làm các transaction khác chờ lâu.
+Closing a Java variable or letting an object go out of scope **does not automatically release** database locks. Release depends on the transaction/DBMS. Thus, a transaction performing slow network calls after locking data can force other transactions to wait long.
 
-### 1.2. Khóa bi quan không phải mutex Java
+### 1.2. Pessimistic locking is not a Java mutex
 
-Một `synchronized` block hoặc `ReentrantLock` chỉ điều phối các thread thuộc phạm vi JVM/process tương ứng. Trong hệ thống nhiều instance, database lock có thể điều phối nhiều application nodes cùng truy cập một database.
+A `synchronized` block or `ReentrantLock` only coordinates threads within the corresponding JVM/process. In multi-instance systems, database locks can coordinate multiple application nodes accessing the same database.
 
-Ngược lại, khóa bi quan không thay thế mọi cơ chế đồng bộ trong Java, và không bảo vệ những tài nguyên bên ngoài database nếu chúng không tham gia cùng giao dịch.
+Conversely, pessimistic locking does not replace all Java synchronization mechanisms, nor does it protect resources outside the database unless they participate in the same transaction.
 
-## 2. Bế tắc (deadlock) là gì?
+## 2. What is a deadlock?
 
-Deadlock xảy ra khi một tập giao dịch **chờ lẫn nhau theo vòng kín** và không giao dịch nào trong vòng có thể tiến lên để giải phóng tài nguyên mà giao dịch khác cần.
+A deadlock occurs when a set of transactions **wait on each other in a closed cycle** and no transaction in the cycle can advance to release the resource needed by another.
 
-Ví dụ:
+Example:
 
-- Transaction A đang giữ khóa tài khoản #10.
-- Transaction B đang giữ khóa tài khoản #20.
-- A đòi khóa #20, phải chờ B.
-- B đòi khóa #10, phải chờ A.
+- Transaction A holds a lock on account #10.
+- Transaction B holds a lock on account #20.
+- A requests lock #20 and must wait for B.
+- B requests lock #10 and must wait for A.
 
 ```text
                WAIT-FOR GRAPH
@@ -111,11 +111,11 @@ Ví dụ:
                      A → B → A
 ```
 
-Đây là một **vòng chờ**. Database thường có cơ chế phát hiện/giải quyết deadlock (chẳng hạn chọn một transaction làm *deadlock victim* và rollback nó), nhưng chi tiết phụ thuộc hệ quản trị.
+This is a **wait cycle**. Databases typically have deadlock detection/resolution (such as picking one transaction as a *deadlock victim* and rolling it back), though details depend on the DBMS.
 
-### 2.1. Deadlock khác lock wait thông thường
+### 2.1. Deadlock vs ordinary lock wait
 
-**Chờ khóa đơn giản:**
+**Simple lock wait:**
 
 ```text
 A holds #10
@@ -124,7 +124,7 @@ A commits
 B obtains #10
 ```
 
-B có thể tiếp tục ngay khi A kết thúc. Không có vòng chờ.
+B can continue immediately once A finishes. There is no wait cycle.
 
 **Deadlock:**
 
@@ -133,40 +133,40 @@ A holds #10, waits #20
 B holds #20, waits #10
 ```
 
-Không có giao dịch nào tự giải phóng khóa đang giữ trước khi lấy được khóa tiếp theo. Cần cơ chế phá vòng.
+Neither transaction voluntarily releases its held lock before acquiring the next lock. A cycle-breaking mechanism is needed.
 
-### 2.2. Deadlock khác timeout
+### 2.2. Deadlock vs timeout
 
-**Lock timeout** nghĩa là một thao tác chờ khóa vượt thời gian chờ được áp dụng. Nó có thể xảy ra dù **không có vòng chờ**.
+**Lock timeout** means an operation waiting for a lock exceeded the enforced wait limit. It can happen even with **no wait cycle**.
 
-**Deadlock detection** nhận diện vòng phụ thuộc giữa các transaction. Database có thể chủ động rollback một bên mà không cần chờ hết timeout.
+**Deadlock detection** identifies dependency cycles between transactions. The database can proactively roll back one side without waiting for the full timeout to expire.
 
-| Tình huống | Có vòng chờ? | Kết quả khả dĩ |
-| --- | --- | --- |
-| B chờ A đang sửa một record | Không | B tiếp tục sau khi A commit hoặc timeout |
-| A chờ B, B chờ A | Có | Database phát hiện deadlock, chọn victim |
-| A chạy truy vấn rất chậm nhưng không chờ B | Không nhất thiết | Query timeout, không nhất thiết deadlock |
-| Nhiều transactions tranh một hot row theo cùng thứ tự | Không tự tạo vòng hai khóa | Lock contention, latency cao |
+| Situation | Wait cycle? | Possible outcome |
+|---|---|---|
+| B waits for A editing one record | No | B continues after A commits, or times out |
+| A waits for B, B waits for A | Yes | Database detects deadlock, picks victim |
+| A runs a very slow query without waiting on B | Not necessarily | Query timeout, not necessarily deadlock |
+| Many transactions contend on one hot row in the same order | Does not by itself create a two-lock cycle | Lock contention, high latency |
 
-**Giảm deadlock không đồng nghĩa loại bỏ lock contention hoặc timeout.**
+**Reducing deadlocks does not mean eliminating lock contention or timeouts.**
 
-## 3. Mẫu ABBA: nguyên nhân dễ gặp nhất
+## 3. The ABBA pattern: the most common cause
 
-Giả sử có hai tài khoản:
+Suppose there are two accounts:
 
 ```text
 Account#10: balance = 1,000
 Account#20: balance =   500
 ```
 
-Hai giao dịch:
+Two transactions:
 
-- A chuyển 100 từ #10 sang #20.
-- B chuyển 50 từ #20 sang #10.
+- A transfers 100 from #10 to #20.
+- B transfers 50 from #20 to #10.
 
-Một cách cài đặt dễ gây deadlock là **luôn khóa tài khoản nguồn trước, đích sau**.
+An implementation prone to deadlocks is **always locking the source account first and destination second**.
 
-### 3.1. Code có rủi ro
+### 3.1. Risky code
 
 ```java
 @Transactional
@@ -189,103 +189,103 @@ public void transfer(long fromId, long toId, BigDecimal amount) {
 }
 ```
 
-Ý đồ nghiệp vụ rõ, nhưng thứ tự phụ thuộc vào **vai trò nguồn/đích** của request.
+Business intent is clear, yet lock order depends on the request's **source/destination roles**.
 
-Giao dịch A:
+Transaction A:
 
 ```text
 lock #10
 lock #20
 ```
 
-Giao dịch B:
+Transaction B:
 
 ```text
 lock #20
 lock #10
 ```
 
-Nếu hai giao dịch xen kẽ đúng thời điểm, vòng chờ xuất hiện.
+If the two transactions interleave at the right moment, a wait cycle forms.
 
-### 3.2. Timeline cụ thể
+### 3.2. Detailed timeline
 
-| Thời điểm | Transaction A: 10 → 20 | Transaction B: 20 → 10 |
+| Time | Transaction A: 10 → 20 | Transaction B: 20 → 10 |
 | --- | --- | --- |
-| t1 | Khóa #10 | |
-| t2 | | Khóa #20 |
-| t3 | Chờ khóa #20 do B giữ | |
-| t4 | | Chờ khóa #10 do A giữ |
-| t5 | **Vòng chờ A ↔ B** | **Vòng chờ B ↔ A** |
-| t6 | Database có thể chọn một victim | Transaction còn lại tiếp tục sau khi khóa được giải phóng |
+| t1 | Locks #10 | |
+| t2 | | Locks #20 |
+| t3 | Waits for #20 held by B | |
+| t4 | | Waits for #10 held by A |
+| t5 | **Wait cycle A ↔ B** | **Wait cycle B ↔ A** |
+| t6 | Database may pick a victim | Remaining transaction proceeds after lock release |
 
-Kết quả cuối có thể đúng sau khi một bên rollback, nhưng request bị lỗi, latency tăng và retry có thể gây tải bổ sung.
+The final state can remain consistent after one side rolls back, yet requests fail, latency rises, and retries add extra load.
 
-### 3.3. Tại sao nghiệp vụ đúng vẫn deadlock?
+### 3.3. Why can valid business logic still deadlock?
 
-Cả A và B đều có thể kiểm tra số dư và cập nhật hai tài khoản đúng nếu chạy tuần tự. Deadlock không nhất thiết chứng minh thuật toán debit/credit sai về toán học. Nó là **lỗi phối hợp thứ tự tài nguyên** khi chạy đồng thời.
+Both A and B check balances and update both accounts accurately if run sequentially. A deadlock does not necessarily prove the debit/credit math is wrong. It is a **resource ordering coordination bug** under concurrent execution.
 
-Vì vậy cần tách:
+Therefore, separate:
 
-1. **Invariant nghiệp vụ:** tổng số tiền, số dư không âm, không ghi chuyển tiền hai lần.
-2. **Chiến lược khóa:** những record nào phải khóa, theo thứ tự nào.
-3. **Transaction policy:** khi nào begin, commit, rollback và retry.
-4. **Hiệu năng:** giảm thời gian giữ khóa, tránh hot rows và query không cần thiết.
+1. **Business invariants:** total balance conservation, non-negative balances, no duplicate transfers.
+2. **Locking strategy:** which records must be locked, and in what order.
+3. **Transaction policy:** when to begin, commit, roll back, and retry.
+4. **Performance:** shortening lock hold times, avoiding hot rows and unnecessary queries.
 
-## 4. Nguyên tắc khóa theo thứ tự toàn cục
+## 4. Principle of locking in global order
 
-Với một nhóm tài nguyên cùng loại và một khóa định danh có thứ tự toàn phần, ví dụ Account ID tăng dần, mọi transaction phải:
+Given a group of resources of the same type and an identifier with a total order—such as ascending Account ID—every transaction must:
 
-1. Xác định **tập ID cần thao tác**.
-2. Chuẩn hóa và loại trùng ID.
-3. Sắp xếp theo **một quy tắc chung**.
-4. Lấy khóa theo thứ tự ấy.
-5. Chỉ sau khi lấy đủ khóa, kiểm tra điều kiện nghiệp vụ và cập nhật state.
-6. Kết thúc transaction sớm nhất có thể.
+1. Determine the **set of IDs to operate on**.
+2. Normalize and deduplicate IDs.
+3. Sort by a **shared rule**.
+4. Acquire locks in that order.
+5. Only after acquiring all locks, check business conditions and update state.
+6. End the transaction as early as possible.
 
-Với hai tài khoản:
+For two accounts:
 
 ```text
 firstId  = min(fromId, toId)
 secondId = max(fromId, toId)
 ```
 
-Cả hai giao dịch A và B đều thực hiện:
+Both transactions A and B execute:
 
 ```text
 lock #10
 lock #20
 ```
 
-### 4.1. Vì sao loại được vòng ABBA?
+### 4.1. Why does this eliminate the ABBA cycle?
 
-Nếu A đã giữ khóa #10, B muốn khóa #10 phải chờ **trước khi có cơ hội lấy #20**.
+If A already holds lock #10, B wanting #10 must wait **before having a chance to acquire #20**.
 
 ```text
 A: lock #10 -> lock #20 -> commit
 B: wait #10 -> lock #10 -> lock #20 -> commit
 ```
 
-Trong trình tự này, B không giữ #20 để A phải chờ, nên **vòng A↔B trên hai tài khoản đó không hình thành**.
+In this sequence, B does not hold #20 for A to wait on, so **the A↔B cycle on those two accounts cannot form**.
 
-### 4.2. Thứ tự toàn cục không nhất thiết là ID tăng dần
+### 4.2. Global order does not have to be ascending ID
 
-Có thể chọn:
+You can pick:
 
-- ID tăng dần.
-- ID giảm dần.
-- Loại tài nguyên rồi ID.
+- Ascending ID.
+- Descending ID.
+- Resource type then ID.
 - Tenant ID, aggregate type, aggregate ID.
-- Partition ID rồi record ID.
+- Partition ID then record ID.
 
-Điều quan trọng là **mọi code path tuân thủ cùng một quy tắc đã định nghĩa**, chứ không phải chiều tăng hay giảm.
+What matters is that **all code paths follow the exact same defined rule**, not whether it is ascending or descending.
 
-### 4.3. “Toàn cục” quan trọng hơn “nhất quán trong một method”
+### 4.3. "Global" matters more than "consistent within one method"
 
-Nếu method A sắp ID tăng dần nhưng method B trong module khác luôn khóa nguồn trước, hệ thống vẫn có thể tạo ABBA.
+If method A sorts IDs ascending while method B in another module still locks source first, the system can still create ABBA.
 
-Tương tự, nếu Java service dùng quy tắc tăng dần nhưng một stored procedure, scheduler hoặc job ETL khóa theo quy tắc ngược, deadlock vẫn có thể xảy ra.
+Likewise, if the Java service uses ascending order while a stored procedure, scheduler, or ETL job locks in reverse order, deadlocks can still happen.
 
-Quy tắc cần được chia sẻ giữa:
+The rule must be shared across:
 
 - API requests.
 - Scheduled jobs.
@@ -293,13 +293,13 @@ Quy tắc cần được chia sẻ giữa:
 - Batch processing.
 - Native SQL/JDBC paths.
 - Stored procedures.
-- Dịch vụ khác cùng ghi vào database.
+- Other services writing to the same database.
 
-## 5. Mô hình JPA: hai tài khoản và giao dịch chuyển tiền
+## 5. JPA model: two accounts and a transfer
 
-Để tập trung vào khóa bi quan, ví dụ dùng một entity đơn giản.
+To focus on pessimistic locking, the example uses a simple entity.
 
-### 5.1. Entity Account
+### 5.1. Account entity
 
 ```java
 package com.example.banking;
@@ -380,11 +380,11 @@ public class Account {
 }
 ```
 
-`@Version` có thể kết hợp với khóa bi quan để hỗ trợ kiểm soát phiên bản theo JPA, nhưng **mục tiêu bài học không phải bắt exception khóa lạc quan**. Bài này tập trung vào **thứ tự lấy PESSIMISTIC_WRITE locks**. Ngay cả khi entity có `@Version`, các vòng chờ khóa vật lý vẫn có thể xảy ra nếu thứ tự lấy khóa không thống nhất.
+`@Version` can be combined with pessimistic locking to support version control per JPA, yet **the goal of this lesson is not catching optimistic lock exceptions**. This lesson focuses on **ordering `PESSIMISTIC_WRITE` locks**. Even when an entity has `@Version`, physical lock wait cycles can still happen if lock acquisition order is inconsistent.
 
-### 5.2. DDL minh họa
+### 5.2. Illustrative DDL
 
-Ví dụ PostgreSQL:
+PostgreSQL example:
 
 ```sql
 CREATE TABLE accounts (
@@ -397,16 +397,16 @@ CREATE TABLE accounts (
 );
 ```
 
-Giả sử hai tài khoản đều dùng cùng một currency:
+Suppose both accounts share the same currency:
 
 ```text
 Account#10, USD, 1000.00
 Account#20, USD,  500.00
 ```
 
-Trong thực tế còn cần sổ cái, định danh lệnh chuyển tiền, trạng thái và đối soát. Những phần đó sẽ được thảo luận sau; ví dụ cơ bản chỉ mô tả khóa hai Account.
+Production systems also need a ledger, transfer request IDs, statuses, and reconciliation. Those are discussed later; the basic example focuses purely on locking two Accounts.
 
-## 6. Cách sai: khóa theo thứ tự nguồn → đích
+## 6. Wrong way: locking in source → destination order
 
 ```java
 public void transfer(
@@ -432,20 +432,20 @@ public void transfer(
 }
 ```
 
-Từ khóa `PESSIMISTIC_WRITE` đã đúng mục tiêu bảo vệ các tài khoản, nhưng **cách chọn thứ tự bằng vai trò from/to** có rủi ro.
+Using `PESSIMISTIC_WRITE` fits the goal of protecting the accounts, yet **choosing lock order by `from`/`to` role** is risky.
 
-### 6.1. Hai request cùng chạy
+### 6.1. Two concurrent requests
 
 ```text
 transfer(10, 20, 100)
 transfer(20, 10,  50)
 ```
 
-Bản thân hai transfer không xung đột về **thứ tự business arguments**, nhưng xung đột về **thứ tự khóa**.
+The two transfers do not conflict in terms of **business argument ordering**, yet they conflict in **lock ordering**.
 
-### 6.2. Không chữa bằng sleep()
+### 6.2. Do not fix with sleep()
 
-Một phương án không đáng tin:
+An unreliable approach:
 
 ```java
 Account from = lock(fromId);
@@ -453,17 +453,17 @@ Thread.sleep(50);
 Account to = lock(toId);
 ```
 
-Sleep có thể làm **tăng** thời gian giữ khóa đầu tiên và mở rộng cửa sổ deadlock. Nó không tạo ra quy tắc thứ tự chung.
+Sleeping can **increase** how long the first lock is held and widen the deadlock window. It does not establish a shared ordering rule.
 
-### 6.3. Không chữa bằng tăng lock timeout
+### 6.3. Do not fix by raising lock timeout
 
-Tăng lock timeout có thể khiến các request chờ lâu hơn; nó không loại bỏ vòng chờ. Database deadlock detector vẫn có thể phải rollback victim.
+Increasing lock timeout can make requests wait longer; it does not eliminate the wait cycle. The database deadlock detector will still have to roll back a victim.
 
-**Sửa thứ tự** là biện pháp cấu trúc đúng cho ABBA. Timeout/retry là cơ chế phục hồi bổ sung.
+**Fixing the order** is the right structural remedy for ABBA. Timeout/retry are complementary recovery mechanisms.
 
-## 7. Cách đúng: chuẩn hóa thứ tự ID trước khi lấy khóa
+## 7. Right way: normalize ID order before acquiring locks
 
-Một transaction chuyển tiền giữa hai tài khoản có thể khóa theo ID tăng dần:
+A transfer transaction between two accounts can lock in ascending ID order:
 
 ```java
 long firstId = Math.min(fromId, toId);
@@ -482,7 +482,7 @@ Account second = em.find(
 );
 ```
 
-Sau khi lấy đủ hai khóa, mới ánh xạ lại vai trò:
+Only after acquiring both locks, map back to roles:
 
 ```java
 Account from =
@@ -492,34 +492,34 @@ Account to =
     toId == firstId ? first : second;
 ```
 
-Sau đó:
+Then:
 
 ```java
 from.debit(amount);
 to.credit(amount);
 ```
 
-**Thứ tự khóa phụ thuộc ID, không phụ thuộc vai trò nguồn/đích.**
+**Lock order depends on IDs, not source/destination roles.**
 
-### 7.1. Tách rõ “thứ tự khóa” và “hướng chuyển tiền”
+### 7.1. Clearly separate "lock order" from "transfer direction"
 
-Một transfer là quan hệ có hướng:
+A transfer is a directed relationship:
 
 ```text
 from -> to
 ```
 
-Nhưng thứ tự khóa là quy tắc kỹ thuật:
+Lock order, however, is a technical rule:
 
 ```text
 min(ID) -> max(ID)
 ```
 
-Không được đảo hướng nghiệp vụ chỉ vì sắp khóa. Chuyển từ #20 sang #10 vẫn phải debit #20 và credit #10, dù khóa #10 trước.
+Never reverse business direction just because you sorted the locks. Transferring from #20 to #10 must still debit #20 and credit #10, even though #10 is locked first.
 
-### 7.2. Xử lý self-transfer
+### 7.2. Handling self-transfer
 
-Nếu `fromId == toId`, hai ID thực ra là cùng một entity. Hãy xác định business rule trước khi lấy khóa:
+If `fromId == toId`, both IDs refer to the exact same entity. Check the business rule before acquiring locks:
 
 ```java
 if (fromId == toId) {
@@ -529,11 +529,11 @@ if (fromId == toId) {
 }
 ```
 
-Không nên lấy hai lần cùng một khóa rồi giả định đó là hai resources khác nhau. Một số nghiệp vụ có thể cho phép chuyển nội bộ cùng tài khoản, nhưng khi ấy cần một nhánh logic riêng, không áp dụng phép debit/credit không có ý nghĩa.
+Do not lock the same entity twice assuming they are two separate resources. Some domains might allow internal same-account transfers, in which case use a dedicated branch rather than meaningless debit/credit pairs.
 
-### 7.3. Xử lý ID không tồn tại
+### 7.3. Handling non-existent IDs
 
-`em.find(...)` có thể trả `null` nếu không có entity, không phải mọi tình huống đều tạo khóa trên một entity hợp lệ.
+`em.find(...)` can return `null` if the entity does not exist; not every lookup locks a valid entity.
 
 ```java
 if (first == null || second == null) {
@@ -543,11 +543,11 @@ if (first == null || second == null) {
 }
 ```
 
-Trong transaction, việc một row bị xóa/thay đổi cùng thời điểm còn phụ thuộc isolation/locking semantics của DBMS. Phải có chính sách lỗi phù hợp; không được tiếp tục thao tác trên null.
+Inside a transaction, concurrent row deletion/modification also depends on DBMS isolation/locking semantics. Handle errors cleanly; never proceed on `null`.
 
-## 8. Service Java SE resource-local hoàn chỉnh
+## 8. Complete resource-local Java SE service
 
-Đoạn code dưới đây minh họa một đơn vị công việc được quản lý bằng `EntityManagerFactory` và `EntityTransaction`. Mỗi lời gọi tạo transaction riêng, khóa hai tài khoản theo ID rồi mới sửa số dư.
+The snippet below illustrates a unit of work managed with `EntityManagerFactory` and `EntityTransaction`. Each invocation creates its own transaction, locks both accounts by ID, and then updates balances.
 
 ```java
 package com.example.banking;
@@ -600,7 +600,7 @@ public final class BankTransferService {
                 long secondId =
                     Math.max(fromId, toId);
 
-                // Thứ tự khóa luôn tăng dần ID.
+                // Lock order is always ascending ID.
                 Account first = em.find(
                     Account.class,
                     firstId,
@@ -635,11 +635,11 @@ public final class BankTransferService {
                 from.debit(amount);
                 to.credit(amount);
 
-                // Đồng bộ thay đổi trong transaction.
+                // Sync changes within transaction.
                 em.flush();
 
-                // Release transaction locks khi DB kết thúc
-                // transaction theo semantics tương ứng.
+                // Transaction locks released when DB finishes
+                // transaction per matching semantics.
                 tx.commit();
 
             } catch (RuntimeException ex) {
@@ -660,26 +660,26 @@ public final class BankTransferService {
 }
 ```
 
-### 8.1. Các thuộc tính quan trọng
+### 8.1. Key properties
 
-1. Input được xác thực trước khi mở transaction.
-2. Không khóa theo `fromId` trước rồi `toId` sau.
-3. Hai lời gọi `em.find(..., PESSIMISTIC_WRITE)` diễn ra **tuần tự** theo ID.
-4. Vai trò debit/credit được xác định **sau khi** lấy khóa.
-5. Không thực hiện network call giữa các lần lấy khóa.
-6. `flush()` và `commit()` nằm trong khối có rollback khi lỗi.
-7. EntityManager được đóng trong `finally`.
+1. Input is validated before opening the transaction.
+2. Does not lock `fromId` first and `toId` second.
+3. Both `em.find(..., PESSIMISTIC_WRITE)` calls happen **sequentially** by ID.
+4. Debit/credit roles are resolved **after** acquiring locks.
+5. No network calls happen between lock acquisitions.
+6. `flush()` and `commit()` sit inside a block that rolls back on error.
+7. `EntityManager` is closed in `finally`.
 
-### 8.2. Vì sao không gọi em.flush() giữa hai lần khóa?
+### 8.2. Why not call em.flush() between the two locks?
 
-Giả sử persistence context đã chứa những thay đổi pending từ trước. Flush hoặc auto-flush có thể thực hiện SQL DML và lấy thêm khóa **trước khi ứng dụng hoàn tất thứ tự khóa dự kiến**.
+Suppose the persistence context already contained prior pending changes. A flush or auto-flush could execute SQL DML and acquire extra locks **before the application completes the intended lock order**.
 
-Một thiết kế tốt là:
+A clean design is:
 
 ```text
 Begin transaction
     |
-Lock tất cả resources theo thứ tự
+Lock all resources in order
     |
 Validate state
     |
@@ -688,24 +688,24 @@ Apply changes
 Flush / commit
 ```
 
-Đừng thay đổi nhiều entity rồi mới bắt đầu “khóa theo thứ tự” sau đó; lúc ấy transaction có thể đã có khóa từ SQL trước.
+Do not modify multiple entities and only then try to "lock in order" afterward; by then the transaction may already hold locks from earlier SQL.
 
-### 8.3. Cần kiểm soát số dư và tính idempotent riêng
+### 8.3. Balance controls and idempotency must be handled separately
 
-Code ví dụ đảm bảo một transaction chuyển giữa hai tài khoản theo cách nhất quán trong phạm vi state đang quản lý. Nó **không tự giải quyết**:
+This sample code ensures a consistent transfer between two accounts within its managed state. It **does not solve**:
 
-- Yêu cầu chuyển tiền bị gửi lặp do client retry.
-- Cùng một business transfer được chạy hai lần ở hai request.
-- Vấn đề phí, tỷ giá, rounding.
-- Ledger postings và audit.
-- External payment gateway.
-- Quy định pháp lý/đối soát.
+- Duplicate transfer requests from client retries.
+- The same business transfer executed twice across two requests.
+- Fees, exchange rates, or rounding.
+- Ledger postings and auditing.
+- External payment gateways.
+- Regulatory/reconciliation rules.
 
-Một hệ thống tài chính thực tế phải có **transfer request ID duy nhất** và ledger/constraint phù hợp để chống chuyển tiền lặp. Thứ tự khóa chỉ là một phần của bảo đảm dữ liệu.
+A real financial system must have a **unique transfer request ID** and appropriate ledger/constraints to prevent duplicate transfers. Lock ordering is only one part of data protection.
 
-## 9. Vì sao khóa tuần tự tốt hơn một query IN có ORDER BY?
+## 9. Why is sequential locking better than an IN query with ORDER BY?
 
-Một cách tưởng như tương đương:
+A seemingly equivalent approach:
 
 ```jpql
 SELECT a
@@ -714,34 +714,34 @@ WHERE a.id IN :ids
 ORDER BY a.id ASC
 ```
 
-rồi:
+with:
 
 ```java
 query.setLockMode(LockModeType.PESSIMISTIC_WRITE);
 ```
 
-Câu query có `ORDER BY a.id`, nhưng cần phân biệt:
+The query has `ORDER BY a.id`, yet you must distinguish:
 
-- **Thứ tự các hàng trả về** cho ứng dụng.
-- **Thứ tự database thực sự giành các khóa** khi thực thi plan.
+- **The order rows are returned** to the application.
+- **The order the database actually acquires locks** while executing the plan.
 
-Hai điều này **không nhất thiết giống nhau**.
+These two **are not necessarily identical**.
 
-### 9.1. ORDER BY không phải một lock-order guarantee portable
+### 9.1. ORDER BY is not a portable lock-order guarantee
 
-Database optimizer có thể:
+The database optimizer can:
 
-- Duyệt index/heap theo một thứ tự khác.
-- Thu thập/khóa rows rồi mới sort kết quả.
-- Chọn kế hoạch khác tùy statistics/parameters.
-- Thêm khóa ở các index/foreign key liên quan.
-- Thực hiện SQL lock clause theo cách riêng của DBMS/provider.
+- Scan an index/heap in a different order.
+- Collect/lock rows before sorting the output.
+- Pick a different plan depending on statistics/parameters.
+- Take additional locks on related indexes/foreign keys.
+- Apply the SQL locking clause in a DBMS/provider-specific way.
 
-Do đó **JPQL ORDER BY không bảo đảm vật lý lock acquisition order** cho một bulk locking query trên mọi DBMS.
+Thus **JPQL `ORDER BY` does not guarantee physical lock acquisition order** for a bulk locking query across all DBMSs.
 
-### 9.2. Lấy khóa từng ID theo thứ tự đã sắp
+### 9.2. Acquiring locks one ID at a time in sorted order
 
-Cách điều khiển từ ứng dụng:
+Application-controlled approach:
 
 ```java
 for (Long id : sortedIds) {
@@ -750,47 +750,47 @@ for (Long id : sortedIds) {
         id,
         LockModeType.PESSIMISTIC_WRITE
     );
-    // Lưu lại account đã khóa.
+    // Keep reference to locked account.
 }
 ```
 
-Mỗi lời gọi một ID đưa ra một thứ tự yêu cầu rõ ràng hơn. Với mô hình/DBMS phù hợp, nó giảm rủi ro đảo thứ tự khóa root entities so với một query tập hợp.
+One call per ID issues a clearer request sequence. For suitable models/DBMSs, it reduces the risk of inverting root entity lock order compared to a set-based query.
 
-**Nhưng cũng không phải bảo đảm tuyệt đối:** provider có thể dùng execution strategy riêng, database vẫn có những khóa phụ, triggers, constraints, index locks hoặc lock escalation. Phải kiểm chứng trên hệ quản trị đích.
+**Still not an absolute guarantee:** the provider can use its own execution strategy, and the database still has secondary locks, triggers, constraints, index locks, or lock escalation. Verify on the target DBMS.
 
-### 9.3. Khi nào batch locking query phù hợp?
+### 9.3. When is a batch locking query appropriate?
 
-Một query IN với `ORDER BY` có thể giảm round-trips đáng kể khi cần hàng nghìn rows. Nếu buộc phải tối ưu theo cách đó:
+An `IN` query with `ORDER BY` can cut round trips drastically when thousands of rows are needed. If you must optimize that way:
 
-- Hiểu chính xác SQL do provider tạo.
-- Kiểm tra query plan/lock acquisition behavior của DBMS.
-- Đo deadlock rate thực tế.
-- Có quy trình rollback/retry.
-- Không dùng danh sách đầu vào ngẫu nhiên làm thứ tự ngầm.
+- Know the exact SQL generated by the provider.
+- Inspect the DBMS query plan/lock acquisition behavior.
+- Measure actual deadlock rates.
+- Have a rollback/retry mechanism.
+- Never use an arbitrary input list order as an implicit order.
 
-Đây là một **trade-off giữa kiểm soát thứ tự và chi phí round-trip**, không nên quyết định chỉ bằng việc query trả rows đã sort.
+This is a **trade-off between order control and round-trip cost**, not a choice to make just because the query returns sorted rows.
 
-## 10. Khóa N tài nguyên theo thứ tự nhất quán
+## 10. Locking N resources in a consistent order
 
-Ví dụ xử lý một batch gồm nhiều tài khoản:
+Example processing a batch of multiple accounts:
 
 ```text
 Input IDs: [40, 10, 30, 10, 20]
 ```
 
-Cần:
+Steps needed:
 
-1. Loại ID null/invalid theo contract.
-2. Loại trùng.
-3. Sắp xếp.
-4. Khóa từng ID theo thứ tự.
+1. Reject null/invalid IDs per contract.
+2. Deduplicate.
+3. Sort.
+4. Lock each ID in order.
 
 ```text
 Normalized IDs: [10, 20, 30, 40]
 Lock sequence:   10 → 20 → 30 → 40
 ```
 
-### 10.1. Helper Java
+### 10.1. Java helper
 
 ```java
 import jakarta.persistence.*;
@@ -836,42 +836,42 @@ public final class OrderedAccountLocker {
 }
 ```
 
-Cần các classes Account/EntityManager đã được định nghĩa. Helper **không begin/commit transaction**: caller phải sở hữu một transaction đang hoạt động phù hợp, để tất cả locks cùng sống tới cuối đơn vị công việc.
+Assumes `Account`/`EntityManager` classes are defined. The helper **does not begin/commit transactions**: the caller must own an active transaction so all locks live together until the end of the unit of work.
 
-### 10.2. Vì sao distinct() cần thiết?
+### 10.2. Why is distinct() necessary?
 
-Nếu input chứa ID lặp, khóa cùng record thêm lần nữa thường không đem lại lợi ích, nhưng có thể:
+If input contains duplicate IDs, locking the same record again usually brings no benefit, while it can:
 
-- Làm code khó theo dõi.
-- Làm sai logic nghiệp vụ nếu “mỗi phần tử input” lại bị hiểu thành một resource duy nhất.
-- Tăng số thao tác/provider calls.
+- Make code harder to follow.
+- Break business logic if "each input item" is treated as a unique resource.
+- Increase operations/provider calls.
 
-**Loại trùng khóa** không đồng nghĩa **loại trùng nghiệp vụ**. Nếu một lệnh batch có hai dòng cùng account ID và mỗi dòng mang một giá trị cần áp dụng, phải cộng/tổng hợp/chỉ định ngữ nghĩa business riêng, không tự bỏ bớt những giao dịch hợp lệ.
+**Deduplicating locks** does not mean **deduplicating business lines**. If a batch command has two lines with the same account ID and each carries an amount to apply, aggregate/sum/apply business semantics separately rather than silently dropping valid entries.
 
-### 10.3. Vì sao sorted() phải ổn định?
+### 10.3. Why must sorted() be deterministic?
 
-Với `Long`, comparator tự nhiên tạo thứ tự rõ. Với composite key hoặc UUID, phải quy định comparator ổn định và giống nhau giữa tất cả services.
+For `Long`, natural ordering gives a clear order. For composite keys or UUIDs, define one stable comparator shared across all services.
 
-Không dựa vào:
+Do not rely on:
 
-- Thứ tự HashMap/HashSet iteration.
-- Thứ tự JSON array từ client.
-- Thứ tự database tự trả khi không có ORDER BY.
-- Thứ tự “dòng được chọn trước” theo tình huống nghiệp vụ.
+- `HashMap`/`HashSet` iteration order.
+- Client JSON array order.
+- Database return order without `ORDER BY`.
+- "Whichever row was selected first" per business case.
 
-### 10.4. Nếu có nhiều tenant?
+### 10.4. What if there are multiple tenants?
 
-Một ID có thể chỉ duy nhất trong phạm vi tenant. Khóa tài nguyên cần được xác định bằng **định danh đủ đầy**:
+An ID may only be unique within a tenant. Resources must be identified by a **complete identifier**:
 
 ```text
 (tenantId, accountId)
 ```
 
-Quy tắc có thể là sort theo tenantId, sau đó accountId. Quan trọng hơn: truy vấn và authorization phải lọc đúng tenant; sắp thứ tự không thay thế kiểm tra phân quyền hoặc chống truy cập chéo tenant.
+The rule can sort by `tenantId`, then `accountId`. More importantly, queries and authorization must filter the tenant properly; sorting does not replace permission checks or prevent cross-tenant access.
 
-## 11. Thứ tự toàn cục khi có nhiều loại entity
+## 11. Global ordering across multiple entity types
 
-Nghiệp vụ chuyển kho có thể cần:
+An inventory transfer workflow may touch:
 
 - `Warehouse`.
 - `InventoryBalance`.
@@ -879,9 +879,9 @@ Nghiệp vụ chuyển kho có thể cần:
 - `Order`.
 - `AuditLog`.
 
-Chỉ sort IDs trong từng loại entity chưa đủ nếu các use cases lấy **khóa khác loại theo thứ tự ngược**.
+Sorting IDs within each entity type is not enough if different use cases **lock different types in opposite order**.
 
-Ví dụ:
+Example:
 
 ```text
 Transaction A:
@@ -893,11 +893,11 @@ Transaction B:
   lock Warehouse#1
 ```
 
-Dù mỗi loại có duy nhất một ID, vẫn có vòng ABBA vì **thứ tự giữa các loại** không thống nhất.
+Even with only one ID per type, an ABBA cycle occurs because **cross-type order** is inconsistent.
 
-### 11.1. Quy định thứ tự theo loại, rồi theo ID
+### 11.1. Define order by type, then by ID
 
-Một chính sách ví dụ:
+An example policy:
 
 ```text
 1. Warehouse (sorted by warehouseId)
@@ -906,42 +906,42 @@ Một chính sách ví dụ:
 4. Reservation (sorted by reservationId)
 ```
 
-Mọi transaction có thể chạm tới những resource này cần tuân theo thứ tự tương thích.
+Every transaction touching these resources must follow a compatible order.
 
-Lưu ý: bảng chính sách trên là một **quy ước thiết kế của ví dụ**, không phải thứ tự do JPA quy định. Hệ thống thực tế phải tự xác định các nhóm tài nguyên và đường đi update.
+Note: the policy table above is an **example design convention**, not an order mandated by JPA. A real system must identify its own resource groups and update paths.
 
-### 11.2. Tài nguyên nhiều khóa composite
+### 11.2. Resources with composite keys
 
-Nếu một inventory balance được định danh bằng:
+If an inventory balance is identified by:
 
 ```text
 (warehouseId, productId)
 ```
 
-thì thứ tự nhất quán là:
+then consistent ordering is:
 
 ```text
 compare warehouseId, then productId
 ```
 
-Không dùng kiểu so sánh bất ổn như `key.toString()` nếu representation khác nhau giữa các service/language.
+Do not use unstable comparisons like `key.toString()` if representations differ across services or languages.
 
-### 11.3. Tránh khóa vòng ngược do workflow tầng cao
+### 11.3. Avoiding reverse-order cycles from higher-level workflows
 
-Giả sử `OrderConfirmationService` khóa Order rồi Inventory, nhưng `InventoryAdjustmentService` khóa Inventory rồi Order. Hai giao dịch đối nghịch có thể tạo deadlock.
+Suppose `OrderConfirmationService` locks Order then Inventory, while `InventoryAdjustmentService` locks Inventory then Order. Two opposing transactions can deadlock.
 
-Khắc phục không chỉ là sửa một method. Cần thống nhất:
+Fixing this is not just editing one method. Align:
 
-- Quy tắc cấp ứng dụng.
-- Các query trong repository.
-- Stored procedures và triggers.
+- Application-level conventions.
+- Repository queries.
+- Stored procedures and triggers.
 - Batch jobs.
-- Thời điểm flush.
-- Thứ tự tạo/cập nhật các bản ghi bổ sung.
+- Flush timing.
+- Creation/update order of auxiliary records.
 
-## 12. Không giữ khóa trong lúc làm việc ngoài database
+## 12. Do not hold locks while doing non-database work
 
-Một lỗi phổ biến:
+A common mistake:
 
 ```text
 BEGIN
@@ -952,9 +952,9 @@ Call notification service (800 ms)
 UPDATE + COMMIT
 ```
 
-Trong 1,3 giây gọi mạng, khóa đầu tiên vẫn có thể được giữ và các transaction khác phải chờ.
+During the 1.3 seconds of network calls, the first lock remains held and other transactions must wait.
 
-### 12.1. Di chuyển công việc chuẩn bị ra trước khi khóa
+### 12.1. Move preparatory work before locking
 
 ```text
 Validate input
@@ -969,46 +969,46 @@ COMMIT
 Send notification asynchronously after commit
 ```
 
-Những kiểm tra phụ thuộc vào dữ liệu **có thể thay đổi** (ví dụ available balance) vẫn phải được xác nhận **sau khi khóa** chứ không chỉ dựa vào snapshot trước đó.
+Checks depending on **mutable data** (such as available balance) must still be verified **after locking** rather than relying solely on a prior snapshot.
 
-### 12.2. Ngoại tác không rollback theo database
+### 12.2. Side effects do not roll back with the database
 
-Nếu gọi payment gateway hoặc gửi email bên trong transaction rồi deadlock victim bị rollback, external side effect có thể đã xảy ra.
+If you call a payment gateway or send an email inside a transaction and a deadlock victim rolls back, the external side effect has already happened.
 
-Các giải pháp có thể gồm:
+Possible solutions include:
 
 - Transactional outbox.
-- Idempotency key.
-- Workflow trạng thái/pending.
-- Saga khi cần điều phối nhiều hệ thống.
+- Idempotency keys.
+- Pending/stateful workflows.
+- Sagas when coordinating multiple systems.
 
-**Giảm deadlock bằng thứ tự khóa không bảo vệ ứng dụng khỏi side effect bị lặp hoặc không thể rollback.**
+**Reducing deadlocks via lock ordering does not protect the application from duplicate or non-rollbackable side effects.**
 
-### 12.3. Thời gian giữ khóa
+### 12.3. Lock hold duration
 
-Từ khi lấy khóa đầu tiên tới khi commit/rollback, tránh:
+From acquiring the first lock until commit/rollback, avoid:
 
-- Network I/O dài.
-- File I/O không cần thiết.
-- Vòng lặp tính toán nặng.
-- Đợi tương tác người dùng.
-- Sleep/backoff.
-- Rendering/serialization response.
-- Đọc dữ liệu không cần thiết.
+- Long network I/O.
+- Unnecessary file I/O.
+- Heavy computation loops.
+- Waiting on user interaction.
+- Sleeping/backing off.
+- Response rendering/serialization.
+- Reading unnecessary data.
 
-**Lấy khóa càng muộn khi còn an toàn và kết thúc transaction càng sớm khi hoàn tất công việc** là một nguyên tắc bổ sung cho thứ tự khóa.
+**Acquire locks as late as safely possible and end transactions as soon as work is done**—a rule complementary to lock ordering.
 
-## 13. Auto-flush có thể làm lệch thứ tự dự kiến
+## 13. Auto-flush can disrupt the intended order
 
-JPA persistence context có cơ chế dirty checking. Ở `FlushModeType.AUTO`, một số thao tác query có thể khiến provider tự flush các thay đổi pending khi cần.
+The JPA persistence context performs dirty checking. Under `FlushModeType.AUTO`, certain query operations can cause the provider to auto-flush pending changes when needed.
 
-Ví dụ:
+Example:
 
 ```java
 Account a = em.find(Account.class, 20L);
 a.credit(amount);
 
-// Sau đó mới cố lock #10 và #20 theo thứ tự.
+// Later attempt to lock #10 and #20 in order.
 Account first = em.find(
     Account.class,
     10L,
@@ -1016,11 +1016,11 @@ Account first = em.find(
 );
 ```
 
-Nếu transaction đã thực hiện DML cho #20 trước khi lấy khóa #10, chiến lược “luôn khóa #10 trước” **không còn được thực hiện trên toàn bộ các khóa đã lấy**.
+If the transaction already executed DML for #20 before acquiring lock #10, the "always lock #10 first" strategy **is no longer upheld across all acquired locks**.
 
-### 13.1. Quy tắc “lock before mutate”
+### 13.1. "Lock before mutate" rule
 
-Khi dùng thứ tự khóa rõ ràng, nên:
+When using explicit lock ordering:
 
 ```text
 Determine IDs
@@ -1038,32 +1038,32 @@ Flush once as needed
 Commit
 ```
 
-Không sửa các entities trong cùng lock domain trước khi khóa đủ những resources mà thao tác sẽ phụ thuộc.
+Do not mutate entities in the same lock domain before acquiring all locks the operation depends on.
 
-### 13.2. Flush order vẫn có thể khác thứ tự Java setters
+### 13.2. Flush order can still differ from Java setter order
 
-Ngay cả khi gọi:
+Even if you call:
 
 ```java
 account10.debit(...);
 account20.credit(...);
 ```
 
-provider có thể batch hoặc sắp xếp SQL UPDATE theo cơ chế riêng. Việc thay đổi Java objects theo một thứ tự **không phải bảo đảm thứ tự JDBC statements**.
+the provider may batch or reorder SQL UPDATEs under its own rules. Modifying Java objects in a given order **is not a guarantee of JDBC statement order**.
 
-Lấy khóa **trước khi mutate**, theo global order, giúp kiểm soát thứ tự khóa trên các row chính hơn là cố đoán provider flush order.
+Acquiring locks **before mutating**, in global order, controls lock order on main rows better than trying to guess provider flush order.
 
-### 13.3. Query chính nó có thể kích hoạt SQL phụ
+### 13.3. Queries themselves can trigger secondary SQL
 
-Đọc entity có EAGER relationships, triggers hay database constraints có thể đụng thêm rows/indexes. Điều này giải thích vì sao các nguyên tắc thứ tự ở application chỉ **giảm**, chứ không thể loại bỏ deadlock ở mọi mức.
+Loading entities with `EAGER` relationships, triggers, or database constraints can touch extra rows/indexes. This explains why application-level ordering rules only **reduce**, rather than eliminate, deadlocks at every layer.
 
-## 14. Vì sao không thể hứa “zero deadlock”?
+## 14. Why can't you promise "zero deadlocks"?
 
-Ngay cả khi mọi code path do team sở hữu đều cố sắp khóa theo ID tăng dần, deadlock vẫn có thể xuất hiện do những nguồn khóa khác.
+Even if every code path owned by your team sorts locks in ascending ID order, deadlocks can still happen due to other lock sources.
 
-### 14.1. SQL optimizer và kế hoạch truy vấn
+### 14.1. SQL optimizer and query plans
 
-Một câu:
+A statement:
 
 ```sql
 UPDATE accounts
@@ -1071,39 +1071,39 @@ SET balance = ...
 WHERE id IN (10, 20);
 ```
 
-không có nghĩa database lấy tất cả row/index locks theo thứ tự `10 → 20`. Execution plan có thể thay đổi theo statistics/indexes.
+does not guarantee the database takes all row/index locks in `10 → 20` order. Execution plans can vary with statistics/indexes.
 
-### 14.2. Index và secondary structures
+### 14.2. Indexes and secondary structures
 
-UPDATE một cột được index có thể cần khóa hoặc cập nhật nhiều cấu trúc index. Hai transaction đang làm việc với các rows khác nhau vẫn có thể tranh chấp ở index pages hoặc các cấu trúc metadata tùy DBMS.
+Updating an indexed column may require locking or updating multiple index structures. Two transactions operating on different rows can still contend on index pages or metadata structures depending on the DBMS.
 
-### 14.3. Foreign keys và constraints
+### 14.3. Foreign keys and constraints
 
-INSERT/UPDATE bảng child có thể phải kiểm tra FK tới parent. Những khóa liên quan tới ràng buộc có thể tham gia wait-for graph ngoài các entity được code Java khóa trực tiếp.
+INSERT/UPDATE on a child table may check FKs pointing to a parent. Constraint-related locks can enter the wait-for graph outside the entities directly locked by Java code.
 
-### 14.4. Triggers và stored procedures
+### 14.4. Triggers and stored procedures
 
-Một trigger tự cập nhật bảng khác có thể lấy khóa theo thứ tự không tương thích với application. Thứ tự khóa toàn cục phải tính đến những writer ở phía database.
+A trigger updating another table can acquire locks in an order incompatible with the application. Global lock order must account for database-side writers.
 
 ### 14.5. Lock escalation
 
-Một số DBMS có thể nâng phạm vi khóa từ nhiều row/page lên cấp lớn hơn tùy tải. Điều này tạo contention mới mà thứ tự ID không diễn tả đầy đủ.
+Some DBMSs escalate locks from many row/page locks to coarser granularity under load. This introduces new contention not captured by ID ordering.
 
 ### 14.6. Range/predicate locks
 
-Ở những isolation levels/DBMS nhất định, truy vấn theo khoảng hoặc điều kiện có thể lấy thêm locks để bảo vệ range/predicate. Thứ tự các entity IDs không đủ mô tả toàn bộ tài nguyên đó.
+At certain isolation levels/DBMSs, range or conditional queries acquire extra locks protecting ranges/predicates. Entity ID order does not describe all such resources.
 
 ### 14.7. Concurrent DDL/maintenance
 
-Schema migrations, index maintenance hoặc thao tác quản trị có thể tạo những loại khóa không được một transfer service tính đến.
+Schema migrations, index maintenance, or administrative tasks can take locks unaccounted for by a transfer service.
 
-### 14.8. Vì sao vẫn nên làm?
+### 14.8. Why still do it?
 
-Vì **ABBA do đảo thứ tự khóa** là một nguyên nhân deadlock phổ biến, dễ hiểu và dễ sửa. Global order loại bỏ một nguồn vòng chờ cụ thể trên các resources đã được kiểm soát. Những deadlock còn lại được xử lý bằng quan sát DBMS, transaction rollback và thiết kế bổ sung.
+Because **ABBA from reversed lock order** is a common, understandable, and easily fixable deadlock cause. Global ordering removes a specific class of wait cycles across controlled resources. Remaining deadlocks are handled via DBMS observability, transaction rollback, and complementary design.
 
-## 15. PESSIMISTIC_READ, PESSIMISTIC_WRITE và PESSIMISTIC_FORCE_INCREMENT
+## 15. PESSIMISTIC_READ, PESSIMISTIC_WRITE, and PESSIMISTIC_FORCE_INCREMENT
 
-JPA có các lock modes bi quan:
+JPA provides pessimistic lock modes:
 
 ```java
 LockModeType.PESSIMISTIC_READ
@@ -1113,9 +1113,9 @@ LockModeType.PESSIMISTIC_FORCE_INCREMENT
 
 ### 15.1. PESSIMISTIC_READ
 
-Yêu cầu bảo vệ việc đọc entity theo semantics của pessimistic read lock. Chi tiết lock vật lý và khả năng coexist với các locks khác phụ thuộc DBMS/provider.
+Requests protecting entity reads under pessimistic read-lock semantics. Physical lock details and coexistence with other locks depend on the DBMS/provider.
 
-Ví dụ:
+Example:
 
 ```java
 Account account = em.find(
@@ -1127,7 +1127,7 @@ Account account = em.find(
 
 ### 15.2. PESSIMISTIC_WRITE
 
-Yêu cầu khóa để bảo vệ thao tác đọc/ghi với ý định cập nhật:
+Requests a lock protecting read/write operations intending to update:
 
 ```java
 Account account = em.find(
@@ -1137,11 +1137,11 @@ Account account = em.find(
 );
 ```
 
-Đây là mode chính trong ví dụ chuyển tiền.
+This is the main mode in the money-transfer example.
 
 ### 15.3. PESSIMISTIC_FORCE_INCREMENT
 
-Tương tự yêu cầu khóa bi quan với ý định cập nhật và thêm semantics **force increment version** khi entity có version phù hợp.
+Similarly requests a pessimistic lock with update intent and adds **force version increment** semantics when the entity is suitably versioned.
 
 ```java
 Account account = em.find(
@@ -1151,17 +1151,17 @@ Account account = em.find(
 );
 ```
 
-Đừng dùng force-increment chỉ để chống deadlock; nó có thể tạo thêm writes/version changes. Chọn mode theo mục tiêu bảo vệ dữ liệu, sau đó quản lý thứ tự khóa.
+Do not use force-increment merely to prevent deadlocks; it can generate extra writes/version changes. Choose the mode by data protection goal, then manage lock ordering.
 
-### 15.4. Lock mode không thay thế global order
+### 15.4. Lock mode does not replace global order
 
-Dù dùng `PESSIMISTIC_READ` hay `PESSIMISTIC_WRITE`, nếu transaction A lấy resource X rồi Y trong khi B lấy Y rồi X, một số kết hợp khóa hoặc chuyển đổi khóa (*lock upgrade*) vẫn có thể dẫn tới deadlock.
+Whether using `PESSIMISTIC_READ` or `PESSIMISTIC_WRITE`, if transaction A takes X then Y while B takes Y then X, certain lock combinations or *lock upgrades* can still deadlock.
 
-Thứ tự và loại khóa là **hai chiều thiết kế khác nhau**.
+Order and lock mode are **two separate design dimensions**.
 
-## 16. Lock upgrade và chiến lược đọc trước, ghi sau
+## 16. Lock upgrades and the read-first, write-later strategy
 
-Một tình huống:
+A scenario:
 
 ```text
 Transaction A:
@@ -1175,45 +1175,45 @@ Transaction B:
   later request write-lock #10
 ```
 
-Hai transaction cùng giữ shared/read locks có thể gây vòng chờ khi cùng cố nâng lên write/exclusive lock, tùy DBMS và semantics lock.
+Two transactions both holding shared/read locks can create a wait cycle when both try to upgrade to write/exclusive locks, depending on DBMS and lock semantics.
 
-### 16.1. Khóa phù hợp từ đầu
+### 16.1. Lock appropriately from the start
 
-Nếu đã biết nghiệp vụ sẽ sửa các rows, thường nên lấy `PESSIMISTIC_WRITE` theo thứ tự nhất quán ngay từ giai đoạn khóa, thay vì lấy read locks rồi nâng cấp hàng loạt sau đó.
+If you know the workflow will modify the rows, usually acquire `PESSIMISTIC_WRITE` in consistent order right during the locking phase, instead of taking read locks and upgrading in bulk later.
 
-### 16.2. Không dùng write lock quá rộng
+### 16.2. Do not use write locks overly broadly
 
-Điều ngược lại cũng quan trọng: không khóa ghi toàn bộ danh sách entity chỉ vì muốn đọc. Write locks có thể giảm concurrency.
+The opposite is also important: never write-lock an entire entity list just to read it. Write locks reduce concurrency.
 
-Quyết định:
+Decision guide:
 
-- Chỉ đọc nhất quán → xem isolation và read lock.
-- Sẽ cập nhật → cân nhắc write lock phù hợp.
-- Cần kiểm tra rồi cập nhật nhiều rows → lấy những locks thực sự bảo vệ invariant, theo thứ tự chung.
+- Consistent read-only → look at isolation and read locks.
+- Will update → consider appropriate write locks.
+- Need to check then update multiple rows → lock only resources truly protecting the invariant, in a shared order.
 
-## 17. Thứ tự khóa khi tạo mới và khi xóa
+## 17. Lock ordering when creating and deleting
 
-Không phải mọi tài nguyên cần khóa đã tồn tại sẵn.
+Not every resource involved in locking already exists.
 
-Ví dụ nghiệp vụ tạo Reservation mới có thể:
+For example, creating a new Reservation may:
 
-1. Khóa Product.
-2. Kiểm tra tồn.
+1. Lock Product.
+2. Check stock.
 3. Insert Reservation.
 4. Update Inventory.
-5. Ghi Audit.
+5. Insert Audit.
 
-INSERT và DELETE có thể lấy thêm khóa ở indexes/FKs ngay cả khi app chưa `find(..., PESSIMISTIC_WRITE)` được một row mới.
+`INSERT` and `DELETE` can take extra locks on indexes/FKs even though the app could not `find(..., PESSIMISTIC_WRITE)` a non-existent row.
 
-### 17.1. Quy tắc với entity đã tồn tại
+### 17.1. Rule for existing entities
 
-Nếu có root entities cần bảo vệ, lấy khóa theo thứ tự quy định **trước khi** tạo/xóa child entities phụ thuộc, nếu semantics cho phép.
+When root entities need protection, lock them in the defined order **before** creating/deleting dependent child entities, where semantics permit.
 
-### 17.2. Quy tắc cho thao tác DML bổ sung
+### 17.2. Rule for additional DML operations
 
-Thiết kế thứ tự toàn cục nên bao gồm cả những bảng mà DML thực sự sẽ tác động. Không chỉ đếm explicit pessimistic lock API calls.
+Global ordering design should encompass all tables touched by actual DML—not only explicit pessimistic lock API calls.
 
-Ví dụ:
+Example:
 
 ```text
 1. Lock Warehouse
@@ -1224,7 +1224,7 @@ Ví dụ:
 6. Commit
 ```
 
-Nếu một batch job lại:
+If a batch job instead does:
 
 ```text
 Insert Audit
@@ -1232,57 +1232,57 @@ Lock InventoryBalance
 Lock Warehouse
 ```
 
-và Audit insert gây khóa FK/index phụ thuộc, có thể tạo nguồn contention/vòng chờ khác.
+and the Audit insert takes dependent FK/index locks, it can introduce another source of contention/wait cycles.
 
-### 17.3. Không thể locking một hàng chưa tồn tại bằng find()
+### 17.3. You cannot lock a non-existent row with find()
 
-`em.find(Entity.class, id, PESSIMISTIC_WRITE)` trả `null` khi entity không tồn tại. Trong một số use cases, cần bảo vệ việc **không tồn tại** (ví dụ “chỉ tạo một reservation duy nhất”). Row lock trên record chưa có không đủ.
+`em.find(Entity.class, id, PESSIMISTIC_WRITE)` returns `null` when the entity does not exist. In some use cases, you need to protect **non-existence** (e.g., "create at most one reservation"). Row-locking a non-existent record does not suffice.
 
-Cần thêm:
+Additional tools needed:
 
-- Unique constraint.
-- Isolation/range locking phù hợp.
-- Lock một aggregate/root hiện có.
-- Atomic INSERT với xử lý conflict.
-- Advisory lock DBMS-specific nếu thực sự phù hợp.
+- Unique constraints.
+- Appropriate isolation/range locking.
+- Locking an existing aggregate/root.
+- Atomic `INSERT` with conflict handling.
+- DBMS-specific advisory locks if truly appropriate.
 
-Thứ tự khóa giải quyết một lớp vấn đề; tính duy nhất khi insert là một bài toán riêng.
+Lock ordering solves one class of problems; uniqueness on insert is a separate problem.
 
-## 18. Lock timeout và deadlock handling trong JPA
+## 18. Lock timeout and deadlock handling in JPA
 
-Pessimistic locking có thể ném các ngoại lệ như:
+Pessimistic locking can throw exceptions such as:
 
 - `jakarta.persistence.PessimisticLockException`.
 - `jakarta.persistence.LockTimeoutException`.
-- `jakarta.persistence.PersistenceException` hoặc ngoại lệ do framework/provider bọc.
-- Một `RollbackException` khi transaction fail ở commit.
+- `jakarta.persistence.PersistenceException` or framework/provider-wrapped exceptions.
+- `RollbackException` if a transaction fails at commit.
 
 ### 18.1. PessimisticLockException
 
-Theo contract JPA, `PessimisticLockException` liên quan tới trường hợp pessimistic locking failure dẫn đến **transaction-level rollback**.
+Under the JPA contract, `PessimisticLockException` pertains to pessimistic locking failures causing a **transaction-level rollback**.
 
-Không tiếp tục commit transaction đã lỗi theo kiểu này.
+Never continue and commit a transaction that failed in this way.
 
 ### 18.2. LockTimeoutException
 
-`LockTimeoutException` mô tả trường hợp lock failure áp ở **statement-level rollback** theo JPA. Nó có thể không tự đánh dấu toàn bộ transaction rollback-only theo semantics tương ứng.
+`LockTimeoutException` describes a lock failure resulting in a **statement-level rollback** in JPA. It may not automatically mark the entire transaction rollback-only per matching semantics.
 
-Tuy nhiên, không được suy:
+However, never conclude:
 
-> “Cứ bắt LockTimeoutException là có thể tiếp tục mọi workflow trong cùng transaction.”
+> "Just catch `LockTimeoutException` and you can continue any workflow in the same transaction."
 
-Vì:
+Because:
 
-- Hệ quản trị và provider có thể áp trạng thái transaction khác theo lỗi thực tế.
-- Đơn vị công việc có thể đã có state/locks khác và không còn phù hợp business invariant.
-- Framework transaction rules có thể đánh dấu rollback nếu exception lan ra khỏi interceptor.
-- Một số lỗi vendor được bọc khác với ngoại lệ JPA được kỳ vọng.
+- The DBMS and provider may set a different transaction state based on the actual error.
+- The unit of work may already hold other state/locks and no longer preserve business invariants.
+- Framework transaction rules may mark rollback if an exception escapes an interceptor.
+- Some vendor errors are wrapped differently from the expected JPA exception.
 
-**Chính sách an toàn cho nghiệp vụ chuyển tiền nhiều hàng là rollback toàn bộ attempt thất bại rồi quyết định retry trong transaction mới.**
+**The safe policy for multi-row money transfers is rolling back the entire failed attempt and deciding whether to retry in a new transaction.**
 
 ### 18.3. Lock timeout hint
 
-JPA có hint chuẩn dạng:
+JPA provides the standard hint:
 
 ```java
 Map<String, Object> properties = Map.of(
@@ -1298,34 +1298,34 @@ Account account = em.find(
 );
 ```
 
-Giá trị thường được biểu diễn bằng **milli-giây** theo contract JPA hint, nhưng **hỗ trợ áp dụng chính xác hoặc bỏ qua hint phụ thuộc provider/DBMS**. Không nên coi `1000` là thời gian chờ tuyệt đối luôn đúng trong mọi môi trường.
+Values are normally expressed in **milliseconds** per the JPA hint contract, though **exact enforcement or ignoring the hint depends on the provider/DBMS**. Do not treat `1000` as an absolute wait guarantee across all environments.
 
-Đoạn ví dụ cần `java.util.Map` và Jakarta Persistence imports, và caller phải có transaction phù hợp.
+The snippet requires `java.util.Map` and Jakarta Persistence imports, and the caller must have an appropriate transaction.
 
-### 18.4. Timeout không thay thế thứ tự khóa
+### 18.4. Timeouts do not replace lock ordering
 
-Nếu deadlock vẫn tồn tại, tăng timeout chỉ làm độ trễ hoặc thời gian chờ của một số trường hợp tăng. Phải ưu tiên sửa lock order và giảm lock hold time.
+If deadlocks persist, raising timeouts only increases latency or wait duration in certain scenarios. Prioritize fixing lock order and reducing lock hold times.
 
-## 19. Xử lý deadlock victim và retry
+## 19. Handling deadlock victims and retries
 
-Ngay cả khi đã áp global order, vẫn cần chính sách phục hồi vì:
+Even with global ordering applied, a recovery policy is still needed because:
 
-- DBMS có thể còn khóa phụ.
-- Stored procedure/trigger có thể dùng thứ tự khác.
-- Query optimizer có thể đổi execution plan.
-- Có thể có nhiều use cases chưa tuân thủ cùng chính sách.
+- The DBMS may still take auxiliary locks.
+- Stored procedures/triggers may use another order.
+- The query optimizer may change execution plans.
+- Multiple use cases might not yet comply with the same policy.
 
-Khi database chọn một deadlock victim, **transaction của victim bị rollback hoặc không còn có thể commit** theo quy tắc database/driver. Ứng dụng cần nhận diện lỗi, rollback/để transaction manager xử lý, rồi cân nhắc retry.
+When the database picks a deadlock victim, **the victim's transaction is rolled back or uncommittable** per database/driver rules. The application must detect the error, roll back / let the transaction manager handle it, and then consider retrying.
 
-### 19.1. Retry toàn bộ đơn vị công việc
+### 19.1. Retry the entire unit of work
 
-Không chỉ retry:
+Do not retry only:
 
 ```java
 em.find(Account.class, secondId, PESSIMISTIC_WRITE);
 ```
 
-ngay trong transaction đã lỗi. Phải retry:
+inside the failed transaction. Retry as:
 
 ```text
 New transaction
@@ -1336,27 +1336,27 @@ New transaction
   -> Flush/commit
 ```
 
-### 19.2. Không đồng nhất mọi ngoại lệ khóa là deadlock
+### 19.2. Do not equate every lock exception with deadlock
 
-`PessimisticLockException`, `LockTimeoutException` và một số vendor exceptions có semantics khác nhau. Một deadlock có thể được bọc trong `PersistenceException` hay Spring `DataAccessException`. Cần phân loại **theo provider/driver/DBMS cụ thể**, có kiểm thử, không chỉ dựa vào một tên class.
+`PessimisticLockException`, `LockTimeoutException`, and vendor exceptions have distinct semantics. A deadlock may be wrapped in `PersistenceException` or Spring `DataAccessException`. Classify **for the specific provider/driver/DBMS**, verified with tests, rather than relying on one class name.
 
-### 19.3. Không retry vô hạn
+### 19.3. Do not retry infinitely
 
-Một policy có thể cho tối đa vài attempts, với backoff/jitter ngoài transaction. Nhưng nếu hot row liên tục bị tranh chấp, nhiều retries có thể làm hệ thống nghẽn thêm.
+A policy may allow a few attempts with external backoff/jitter. Still, if a hot row is continuously contended, excessive retries can worsen congestion.
 
-### 19.4. Idempotency trước retry chuyển tiền
+### 19.4. Idempotency before retrying transfers
 
-Đây là điểm quan trọng nhất trong nghiệp vụ tài chính:
+This is the most critical point in financial workflows:
 
-Nếu client không chắc request đầu tiên đã commit hay chưa do mất kết nối đúng lúc phản hồi, retry mà không có **idempotency key** có thể chuyển tiền hai lần.
+If the client is unsure whether the first request committed due to a lost connection right at response time, retrying without an **idempotency key** can transfer money twice.
 
-Mỗi business transfer nên có một request/transfer ID duy nhất được bảo vệ bởi DB constraint và quản lý cùng transaction/ledger.
+Every business transfer should carry a unique request/transfer ID protected by a DB constraint and managed alongside the transaction/ledger.
 
-Deadlock victim thường rollback, nhưng một cơ chế retry tổng quát không nên nhầm trường hợp **đã chắc rollback** với trường hợp **commit outcome không xác định**.
+Deadlock victims typically roll back, yet a general retry mechanism must not confuse **known rollback** with **unknown commit outcome**.
 
-## 20. Spring @Transactional: khóa theo thứ tự
+## 20. Spring @Transactional: ordered locking
 
-Trong Spring Data JPA, ví dụ service:
+In Spring Data JPA, an example service:
 
 ```java
 package com.example.banking;
@@ -1427,49 +1427,49 @@ public class TransferApplicationService {
 }
 ```
 
-Transaction interceptor quản lý commit/rollback khi method được gọi đúng qua Spring proxy và transaction manager.
+The transaction interceptor manages commit/rollback when the method is invoked properly through the Spring proxy and transaction manager.
 
-### 20.1. Vì sao không gọi getTransaction()?
+### 20.1. Why not call getTransaction()?
 
-Với EntityManager do Spring/container quản lý, không tự:
+With a Spring/container-managed `EntityManager`, do not call:
 
 ```java
 em.getTransaction().begin();
 ```
 
-để thay thế transaction manager. Dùng `@Transactional` hoặc cơ chế transaction programmatic phù hợp.
+to replace the transaction manager. Use `@Transactional` or appropriate programmatic transactions.
 
-### 20.2. Lỗi có thể xuất hiện sau khi method trả về
+### 20.2. Errors can appear after the method returns
 
-JPA provider có thể phát SQL UPDATE/flush khi commit. Do đó deadlock hoặc lỗi constraint có thể xuất hiện **khi transaction interceptor kết thúc invocation**, không nhất thiết tại `find` hoặc setters.
+The JPA provider may emit SQL UPDATE/flush at commit time. Therefore, deadlocks or constraint violations can occur **when the transaction interceptor completes the invocation**, not necessarily at `find` or setters.
 
-Nếu cần retry, coordinator phải bao **toàn bộ lời gọi có commit**, không chỉ try/catch một dòng repository.
+If retries are needed, the coordinator must wrap **the entire transactional call including commit**, not just try/catch one repository line.
 
-### 20.3. Self-invocation và proxy
+### 20.3. Self-invocation and proxies
 
-Trong Spring proxy-based transaction mode, gọi `this.transfer(...)` trong cùng bean có thể bypass transaction interceptor. Khi đó lock calls có thể xảy ra ngoài transaction mong muốn và thất bại hoặc không giữ khóa đúng phạm vi.
+In Spring proxy-based transaction mode, calling `this.transfer(...)` within the same bean can bypass the transaction interceptor. Lock calls can then happen outside the intended transaction and fail or fail to hold locks properly.
 
-Cần bảo đảm method transactional được gọi qua proxy hoặc dùng transaction management tương ứng.
+Ensure transactional methods are invoked via proxies or use appropriate transaction management.
 
-## 21. Spring retry: một transaction mới cho mỗi attempt
+## 21. Spring retry: a new transaction per attempt
 
-Một cấu trúc rõ:
+A clean structure:
 
 ```text
-TransferRetryCoordinator (không có outer transaction)
+TransferRetryCoordinator (no outer transaction)
      |
      +-- attempt 1
      |      TransferTransactionalWorker.transferOnce()
      |      begin -> lock -> mutate -> commit/rollback
      |
-     +-- attempt 2 (chỉ nếu retryable)
+     +-- attempt 2 (only if retryable)
             TransferTransactionalWorker.transferOnce()
             begin -> lock -> mutate -> commit/rollback
 ```
 
-**Không** đặt một `@Transactional` bao toàn bộ vòng retry rồi tiếp tục sau deadlock victim; transaction đã rollback hoặc rollback-only.
+**Do not** wrap the entire retry loop in one `@Transactional` and try to continue after a deadlock victim; the transaction is already rolled back or rollback-only.
 
-### 21.1. Worker thực thi một attempt
+### 21.1. Worker executing one attempt
 
 ```java
 @Service
@@ -1516,9 +1516,9 @@ public class TransferTransactionalWorker {
 }
 ```
 
-Đây là fragment minh họa ranh giới transaction; service thật còn phải validate input, currencies, authorization và idempotency. Trong ví dụ, biểu thức chọn `to` dựa trên `secondId == toId` tương đương chọn tài khoản còn lại vì đã kiểm tra hai IDs khác nhau ở tầng caller.
+This fragment illustrates transaction boundaries; a real service also validates inputs, currencies, authorization, and idempotency. In the example, picking `to` via `secondId == toId` is equivalent to picking the remaining account since caller checks already ensure the two IDs differ.
 
-### 21.2. Coordinator quyết định retry
+### 21.2. Coordinator deciding retries
 
 ```java
 @Service
@@ -1555,29 +1555,29 @@ public class TransferRetryCoordinator {
                         || attempt == maxAttempts) {
                     throw ex;
                 }
-                // Attempt sau dùng transaction mới.
+                // Next attempt uses a new transaction.
             }
         }
     }
 }
 ```
 
-`DatabaseFailureClassifier` ở đây là một interface/service do ứng dụng tự xây cho **đúng DBMS/driver/provider**; không có một classifier portable hoàn chỉnh chỉ dựa vào các exception classes chuẩn.
+`DatabaseFailureClassifier` here is an application-built interface/service tailored to the **exact DBMS/driver/provider**; there is no complete portable classifier relying solely on standard exception classes.
 
-### 21.3. Điều kiện để ví dụ đúng về transaction
+### 21.3. Conditions for the example's transaction handling to be valid
 
-- Coordinator không chạy trong một outer transaction làm mọi attempts cùng tham gia.
-- Worker được gọi qua một Spring bean/proxy khác.
-- Mỗi `transferOnce` kết thúc transaction trước khi trả control.
-- Classifier không coi mọi lỗi database là deadlock.
-- Có chính sách idempotency cho business transfer.
-- Sau deadlock, không tái sử dụng entity/proxy từ attempt cũ.
+- The coordinator must not run inside an outer transaction that all attempts share.
+- The worker must be invoked through a separate Spring bean/proxy.
+- Each `transferOnce` must finish its transaction before returning control.
+- The classifier must not treat every database error as a deadlock.
+- An idempotency policy must exist for business transfers.
+- After a deadlock, never reuse entities/proxies from the failed attempt.
 
-Nếu có outer transaction, cần thiết kế propagation/transaction boundary rõ; `REQUIRES_NEW` không phải giải pháp miễn phí vì nó có thể tạo các commit độc lập với workflow bên ngoài.
+If an outer transaction exists, design propagation/transaction boundaries carefully; `REQUIRES_NEW` is not free because it can create commits independent of the outer workflow.
 
-## 22. Java SE và Spring đều cần rollback khi có lỗi
+## 22. Both Java SE and Spring require rollback on error
 
-Một lỗi pessimistic lock có thể làm transaction không thể commit, tùy ngoại lệ và DBMS. Dù một `LockTimeoutException` theo semantics JPA có thể chỉ rollback statement, một business transfer nhiều account thường **nên rollback toàn bộ attempt** để tránh state không nhất quán.
+A pessimistic lock error can leave a transaction uncommittable depending on exception and DBMS. Even though `LockTimeoutException` under JPA semantics may only roll back a statement, a multi-account business transfer **should usually roll back the entire attempt** to prevent inconsistent state.
 
 ### 22.1. Resource-local
 
@@ -1594,36 +1594,36 @@ try {
 }
 ```
 
-Đây là mẫu tối giản; production code cần bảo toàn exception gốc nếu rollback tiếp tục lỗi và đóng EntityManager.
+This is a minimal pattern; production code should preserve the original exception if rollback also fails, and close the `EntityManager`.
 
 ### 22.2. Spring/JTA
 
-Để exception đi qua transaction interceptor và được rollback theo chính sách phù hợp. Không catch rồi trả success trong transaction đã lỗi.
+Let exceptions propagate out of the transaction interceptor to roll back per the configured policy. Do not catch and return success inside a failed transaction.
 
-### 22.3. Không dùng clear() để giải phóng locks
+### 22.3. Do not use clear() to release locks
 
-`EntityManager.clear()` detach entities và có thể làm mất pending changes, nhưng không tự commit/rollback transaction. Nó **không phải API giải phóng database locks** của một transaction chưa kết thúc.
+`EntityManager.clear()` detaches entities and can discard pending changes, yet does not commit/roll back the transaction. It **is not an API for releasing database locks** on an unfinished transaction.
 
-## 23. Thứ tự khóa trong truy vấn theo business priority
+## 23. Lock ordering in queries with business priorities
 
-Một câu hỏi thường gặp:
+A frequent question:
 
-> “Nghiệp vụ muốn xử lý đơn ưu tiên cao trước. Có cần lấy khóa theo priority thay vì ID không?”
+> "Business rules want high-priority orders processed first. Must we acquire locks by priority instead of by ID?"
 
-**Thứ tự xử lý nghiệp vụ** và **thứ tự cấp phát khóa** không nhất thiết phải giống nhau.
+**Business processing order** and **lock acquisition order** do not need to be the same.
 
-Một batch có thể:
+A batch can:
 
-1. Thu thập các orders cần thao tác.
-2. Khóa các orders theo ID tăng dần.
-3. Khi đã có đủ locks, xử lý chúng theo business priority.
+1. Gather the orders to process.
+2. Lock the orders in ascending ID order.
+3. Once all locks are held, process them in business priority order.
 4. Commit.
 
-Nhưng cần đảm bảo khi xử lý theo priority **không phát sinh thêm các yêu cầu khóa quan trọng theo thứ tự trái ngược**.
+However, ensure priority processing **does not issue additional major lock requests in a conflicting reverse order**.
 
-### 23.1. Không để business order ngầm quyết định lock order
+### 23.1. Do not let business order implicitly dictate lock order
 
-Ví dụ:
+Example:
 
 ```java
 for (Order order : ordersSortedByPriority) {
@@ -1631,11 +1631,11 @@ for (Order order : ordersSortedByPriority) {
 }
 ```
 
-Priority có thể thay đổi giữa requests, và hai batches có thể có thứ tự khác nhau. Nó không bảo đảm một order toàn cục theo ID.
+Priorities can change between requests, and two batches can have different orders. This does not ensure a global ID-based order.
 
-### 23.2. Lock all rồi xử lý
+### 23.2. Lock all then process
 
-Một cách rõ:
+A clean way:
 
 ```java
 List<Long> ids = ordersToProcess.stream()
@@ -1652,20 +1652,20 @@ for (Long id : ids) {
     );
 }
 
-// Sau đó mới xử lý theo thứ tự business phù hợp.
+// Then process in the appropriate business order.
 ```
 
-Nếu xử lý phát sinh một child entity mới cần khóa, phải đưa nó vào chiến lược global ordering nếu có thể hoặc tái cấu trúc transaction.
+If processing introduces a new child entity needing a lock, integrate it into the global ordering strategy if possible or restructure the transaction.
 
-## 24. Một ví dụ khác: chuyển tồn kho giữa hai kho
+## 24. Another example: moving inventory between two warehouses
 
-Mô hình:
+Model:
 
 ```text
 InventoryBalance(warehouseId, productId, quantity)
 ```
 
-Một lệnh:
+A command:
 
 ```text
 moveStock(sourceWarehouse=7,
@@ -1674,11 +1674,11 @@ moveStock(sourceWarehouse=7,
           quantity=5)
 ```
 
-Nếu code khóa kho nguồn trước đích, các lệnh đối nghịch 7→2 và 2→7 có thể tạo ABBA.
+If code locks source warehouse before destination, opposing commands `7→2` and `2→7` can form ABBA.
 
-### 24.1. Sắp composite key
+### 24.1. Sorting composite keys
 
-Định nghĩa key:
+Define key:
 
 ```java
 public record InventoryKey(
@@ -1700,80 +1700,80 @@ public record InventoryKey(
 }
 ```
 
-Có hai keys:
+Given two keys:
 
 ```text
 (2,101)
 (7,101)
 ```
 
-Luôn khóa:
+Always lock:
 
 ```text
 (2,101) -> (7,101)
 ```
 
-bất kể direction chuyển tồn.
+regardless of transfer direction.
 
-### 24.2. Khóa theo composite ID
+### 24.2. Locking by composite ID
 
-Khi entity `InventoryBalance` dùng `@EmbeddedId InventoryKey`, có thể `em.find(InventoryBalance.class, key, PESSIMISTIC_WRITE)` theo thứ tự `Comparable`. Việc entity/ID mapping cụ thể cần được định nghĩa riêng; ví dụ này tập trung vào so sánh khóa.
+When `InventoryBalance` uses `@EmbeddedId InventoryKey`, you can call `em.find(InventoryBalance.class, key, PESSIMISTIC_WRITE)` in `Comparable` order. Exact entity/ID mappings must be defined separately; this example focuses on key comparison.
 
-### 24.3. Không bỏ qua kiểm tra invariants
+### 24.3. Do not skip invariant checks
 
-Sau khi khóa hai balances, cần:
+After locking both balances:
 
-- Kiểm tra nguồn còn đủ quantity.
-- Kiểm tra hai keys khác nhau.
-- Xác nhận product/tenant hợp lệ.
-- Trừ nguồn và cộng đích trong cùng transaction.
-- Có constraint ngăn quantity âm.
-- Ghi movement record theo idempotency/business contract.
+- Verify source has sufficient quantity.
+- Verify the two keys differ.
+- Validate product/tenant.
+- Subtract from source and add to target in the same transaction.
+- Enforce constraints preventing negative quantities.
+- Record movement entries per idempotency/business contracts.
 
-Thứ tự khóa giảm deadlock; nó không thay thế các checks này.
+Lock ordering reduces deadlocks; it does not replace these checks.
 
-## 25. Hạn chế số lượng khóa và kích thước transaction
+## 25. Limiting lock count and transaction size
 
-Một transaction batch khóa 10.000 entities theo ID tăng dần có thể tránh một số vòng ABBA nhưng:
+A batch transaction locking 10,000 entities in ascending ID order avoids certain ABBA cycles, yet:
 
-- Giữ rất nhiều row locks.
-- Tăng thời gian chờ của transactions khác.
-- Có thể gây lock escalation.
-- Làm connection/transaction sống lâu.
-- Tăng phạm vi rollback nếu một bước cuối lỗi.
+- Holds massive numbers of row locks.
+- Increases wait times for other transactions.
+- Can trigger lock escalation.
+- Keeps connections/transactions open long.
+- Widens rollback scope if a late step fails.
 
-### 25.1. Chia batch khi nghiệp vụ cho phép
+### 25.1. Split batches when business rules permit
 
-Nếu các records độc lập và không cần atomicity toàn batch, có thể chia thành các đơn vị nhỏ với idempotency/commit rõ.
+If records are independent and do not require whole-batch atomicity, split into smaller units with clear idempotency/commits.
 
-**Không chia batch tùy tiện** nếu nghiệp vụ yêu cầu tất cả 10.000 rows được cập nhật nguyên tử. Khi đó phải cân nhắc kiến trúc khác hoặc kiểm soát throughput.
+**Never split batches arbitrarily** if business rules demand all 10,000 rows update atomically. In that case, consider another architecture or throttle throughput.
 
-### 25.2. Chọn phạm vi khóa tối thiểu
+### 25.2. Choose minimal lock scope
 
-Khóa những rows thực sự liên quan tới invariant. Không đọc rồi PESSIMISTIC_WRITE toàn bộ danh sách chỉ để sửa một phần nhỏ.
+Lock only rows genuinely involved in the invariant. Do not read and `PESSIMISTIC_WRITE` an entire list just to edit a small subset.
 
-### 25.3. Tối ưu indexes và truy vấn
+### 25.3. Optimize indexes and queries
 
-Một query thiếu index có thể quét nhiều rows/tables và tăng số locks. Tạo index phù hợp với filter có thể giảm thời gian xử lý, nhưng không phải mọi index đều làm mọi UPDATE nhanh hơn: index thêm cũng cần maintenance.
+An unindexed query can scan many rows/tables and inflate lock counts. Creating indexes aligned with filters reduces execution time, though not every index speeds up every UPDATE: extra indexes also incur maintenance overhead.
 
-## 26. Quan sát deadlock từ database
+## 26. Observing deadlocks from the database
 
-Khi deadlock xuất hiện, cần dữ liệu thực tế để tìm vòng chờ. Chỉ nhìn stack trace Java thường không đủ.
+When deadlocks occur, real data is needed to identify the wait cycle. Looking only at a Java stack trace is rarely enough.
 
-Các nguồn thông tin tùy DBMS:
+Information sources depending on the DBMS:
 
-- Deadlock graph hoặc deadlock diagnostics.
+- Deadlock graphs or deadlock diagnostics.
 - Transaction/connection IDs.
-- SQL statements đang chạy.
-- Các bảng/index/lock resources liên quan.
+- Running SQL statements.
+- Involved tables/indexes/lock resources.
 - Lock wait events.
-- Query plan.
+- Query plans.
 - Lock timeout/deadlock counters.
 - Application trace/request/transfer IDs.
 
-### 26.1. Mô tả một incident
+### 26.1. Describing an incident
 
-Giả sử có log:
+Suppose logs show:
 
 ```text
 T1: UPDATE accounts id=10
@@ -1782,60 +1782,60 @@ T1: waiting on id=20
 T2: waiting on id=10
 ```
 
-Đây là dấu hiệu một vòng ABBA rõ.
+This clearly indicates an ABBA cycle.
 
-Nhưng nếu log chỉ thấy:
+However, if logs only show:
 
 ```text
 T1: UPDATE inventory_balance ...
 T2: INSERT reservation ...
 ```
 
-phải kiểm tra locks thực sự (FK/index/trigger) trước khi kết luận thứ tự nào sai.
+inspect actual locks (FKs/indexes/triggers) before concluding which ordering is wrong.
 
-### 26.2. Đừng suy thứ tự lock từ Java source mà không kiểm chứng
+### 26.2. Do not guess lock order from Java source without verification
 
-JPA provider có thể flush theo thứ tự không trùng Java property access. SQL optimizer có thể lấy khóa ngoài thứ tự kết quả. Khi vấn đề khó, phải dùng thông tin database để xác nhận wait-for graph.
+The JPA provider can flush in an order differing from Java property access. The SQL optimizer can take locks outside result-set order. For hard issues, use database telemetry to confirm the wait-for graph.
 
-### 26.3. Nên lưu những metrics nào?
+### 26.3. Which metrics should be recorded?
 
-- Deadlocks theo phút/giờ.
+- Deadlocks per minute/hour.
 - Lock wait time.
-- Số request bị rollback vì deadlock victim.
-- Retry attempts và success-after-retry.
-- Độ dài transaction.
-- Top SQL statements liên quan.
+- Requests rolled back as deadlock victims.
+- Retry attempts and success-after-retry.
+- Transaction duration.
+- Top related SQL statements.
 - Hot entities/indexes.
-- Latency p95/p99 của các endpoints cập nhật.
+- p95/p99 latency of write endpoints.
 
-Một thay đổi lock order nên được đánh giá bằng **độ giảm deadlocks và hiệu năng thực tế**, không chỉ bằng việc code “trông đã sắp xếp”.
+A lock-order change should be evaluated by **actual deadlock reduction and performance**, not merely because the code "looks sorted."
 
-## 27. Kiểm thử deadlock đồng thời bằng hai transaction
+## 27. Testing deadlocks concurrently with two transactions
 
-Một unit test mock `EntityManager` không chứng minh SQL locks và vòng chờ thực tế. Cần **integration test với DBMS mục tiêu**.
+A unit test mocking `EntityManager` does not prove real SQL locks and wait cycles. You need **integration tests on the target DBMS**.
 
-### 27.1. Hai tests khác nhau
+### 27.1. Two distinct tests
 
-**Test A — Reproduce ABBA (lấy khóa sai thứ tự):**
+**Test A — Reproduce ABBA (wrong lock order):**
 
-- Transaction A khóa #10.
-- Transaction B khóa #20.
-- A yêu cầu #20.
-- B yêu cầu #10.
-- Database có thể phát hiện deadlock hoặc có timeout phù hợp.
+- Transaction A locks #10.
+- Transaction B locks #20.
+- A requests #20.
+- B requests #10.
+- Database may detect a deadlock or hit configured timeouts.
 
-**Test B — Consistent ordering (lấy khóa theo thứ tự):**
+**Test B — Consistent ordering (ordered locks):**
 
-- Transaction A yêu cầu #10 trước rồi #20.
-- Transaction B cũng yêu cầu #10 trước rồi #20.
-- B có thể phải chờ A ở #10, nhưng không tự giữ #20 theo trình tự ngược.
-- Cả hai có thể hoàn tất tuần tự nếu không có lỗi khác.
+- Transaction A requests #10 first, then #20.
+- Transaction B also requests #10 first, then #20.
+- B may wait for A at #10, without holding #20 in reverse order.
+- Both complete sequentially if no other errors occur.
 
-### 27.2. Vì sao test sai thứ tự cần thận trọng?
+### 27.2. Why must out-of-order tests be cautious?
 
-Một test cố tình tạo deadlock có thể **treo** hoặc chạy lâu nếu không có timeout/cleanup phù hợp. Nó chỉ nên chạy trong môi trường test có kiểm soát, không trên database production.
+A test deliberately inducing a deadlock can **hang** or run long without proper timeouts/cleanup. Run it only in controlled test environments, never against production databases.
 
-### 27.3. Mã giả điều phối hai luồng
+### 27.3. Pseudocode coordinating two threads
 
 ```text
 Thread A:
@@ -1855,31 +1855,31 @@ Thread B:
   txB.commit()
 ```
 
-Đây là mã giả nhằm giải thích lịch trình ABBA. Trong test thật, dùng hai EntityManager/connections độc lập, synchronization primitives có timeout và cleanup transaction trong `finally`.
+This pseudocode explains the ABBA schedule. In real tests, use two independent EntityManagers/connections, timed synchronization primitives, and transaction cleanup in `finally`.
 
-### 27.4. Test thứ tự chuẩn hóa
+### 27.4. Testing standardized ordering
 
-Không nên dùng hai barriers đặt **sau khi mỗi thread đã lấy khóa thứ nhất** nếu cả hai cùng cố khóa #10: B phải chờ ngay ở #10 nên không tới barrier, dẫn tới test tự treo dù code đúng.
+Do not place two barriers **after each thread acquires its first lock** if both try to lock #10: B must wait right at #10 and never reaches its barrier, causing the test itself to hang even though the code is correct.
 
-Thay vào đó:
+Instead:
 
-1. Cho A bắt đầu và giữ #10.
-2. Cho B bắt đầu và xác nhận B đang cố lấy #10, chưa giữ #20.
-3. Cho A lấy #20 rồi commit.
-4. Xác nhận B tiếp tục, khóa #10 rồi #20, sau đó commit.
-5. Kiểm tra số dư cuối và số lượng transfers đã ghi.
+1. Let A start and hold #10.
+2. Let B start and verify B is attempting #10 without holding #20.
+3. Let A lock #20 and commit.
+4. Verify B proceeds, locks #10 then #20, and commits.
+5. Check final balances and recorded transfer count.
 
-Đây là một tình huống kiểm thử **không tạo artificial synchronization deadlock** trong test harness.
+This test scenario avoids **artificial synchronization deadlocks** in the test harness.
 
-### 27.5. Test trên DB thật thay vì in-memory giả lập
+### 27.5. Test on a real DB instead of an in-memory simulator
 
-Lock semantics phụ thuộc DBMS và isolation, nên một in-memory database khác vendor không phải bằng chứng rằng PostgreSQL/Oracle/SQL Server/MySQL production sẽ xử lý giống vậy.
+Lock semantics depend on DBMS and isolation, so a different-vendor in-memory database does not prove how production PostgreSQL/Oracle/SQL Server/MySQL behaves.
 
-Nếu dự án dùng Testcontainers, chọn DBMS/version phù hợp production, cài migrations và cấu hình timeout đủ an toàn.
+If using Testcontainers, pick the DBMS/version matching production, apply migrations, and configure safe timeouts.
 
-### 27.6. Hậu điều kiện
+### 27.6. Postconditions
 
-Sau hai giao dịch chuyển tiền thành công:
+After two successful transfers:
 
 ```text
 Initial:
@@ -1898,20 +1898,20 @@ Expected:
   Total=1500
 ```
 
-Với nghiệp vụ thực tế phải kiểm tra thêm ledger entries và idempotency. Không chỉ kiểm tra “test không ném deadlock exception”.
+In real business workflows, also check ledger entries and idempotency—not just "the test threw no deadlock exception."
 
-## 28. Kiểm thử tính nhất quán của global order
+## 28. Testing consistency of global ordering
 
-Ngoài test concurrency, có thể kiểm tra các invariants của chính helper khóa.
+In addition to concurrency tests, test invariants of the lock helper itself.
 
-### 28.1. Hai hướng phải cho một thứ tự
+### 28.1. Both directions yield one order
 
 ```text
 input (10,20) -> [10,20]
 input (20,10) -> [10,20]
 ```
 
-### 28.2. N ID với duplicates
+### 28.2. N IDs with duplicates
 
 ```text
 input [9,3,9,1] -> [1,3,9]
@@ -1924,122 +1924,122 @@ input [(7,2),(3,9),(3,1)] ->
       [(3,1),(3,9),(7,2)]
 ```
 
-### 28.4. Bảo đảm đủ tập tài nguyên
+### 28.4. Ensure the full resource set is covered
 
-Nếu transaction cần tài khoản #10, #20 và FeeAccount#99, quy tắc khóa phải bao gồm FeeAccount hoặc một global resource order bao quát nó. Chỉ kiểm tra hai tài khoản nguồn/đích là chưa đủ nếu fee posting được ghi trong cùng transaction.
+If a transaction touches accounts #10, #20, and `FeeAccount#99`, the locking rule must include `FeeAccount` or a global resource order covering it. Checking only source/destination accounts is insufficient if a fee posting is written in the same transaction.
 
-### 28.5. Không lấy khóa trong method phụ theo thứ tự bất ngờ
+### 28.5. Do not acquire locks in helper methods in unexpected orders
 
-Nếu `transfer()` khóa #10 và #20 xong, nhưng `calculateFeeAndSave()` lại khóa bảng khác theo thứ tự gây ABBA với batch job, global order có thể bị vi phạm ở đường đi sâu hơn.
+If `transfer()` locks #10 and #20, yet `calculateFeeAndSave()` locks another table in an order creating ABBA with a batch job, global order can be violated deeper down the call stack.
 
-Cần xác định tất cả repositories/services tham gia transaction.
+Identify all repositories/services participating in the transaction.
 
-## 29. Các hiểu nhầm và sai lầm thường gặp
+## 29. Common misconceptions and mistakes
 
-### Sai lầm 1 — Khóa nguồn rồi đích vì thuận business flow
+### Mistake 1 — Locking source then destination because it matches business flow
 
-Hai request ngược chiều tạo ABBA.
+Opposing requests create ABBA.
 
-**Cách đúng:** Chuẩn hóa thứ tự khóa theo ID hoặc global comparator trước.
+**Right way:** Normalize lock order by ID or global comparator first.
 
-### Sai lầm 2 — Nghĩ PESSIMISTIC_WRITE tự loại deadlock
+### Mistake 2 — Thinking PESSIMISTIC_WRITE automatically eliminates deadlocks
 
-`PESSIMISTIC_WRITE` giúp quản lý tranh chấp dữ liệu nhưng vẫn có thể deadlock khi lấy nhiều khóa theo thứ tự ngược.
+`PESSIMISTIC_WRITE` coordinates data contention yet can still deadlock when acquiring multiple locks in opposite order.
 
-### Sai lầm 3 — Chỉ sắp thứ tự trong một repository method
+### Mistake 3 — Sorting inside only one repository method
 
-Nếu workflow khác đảo thứ tự, vẫn có vòng chờ.
+If another workflow reverses the order, wait cycles still occur.
 
-**Cách đúng:** quy ước toàn cục cho mọi writer liên quan.
+**Right way:** a global convention across all relevant writers.
 
-### Sai lầm 4 — Dùng HashSet iteration để quyết định thứ tự khóa
+### Mistake 4 — Using HashSet iteration to decide lock order
 
-`HashSet` không bảo đảm thứ tự tăng dần. Dùng comparator/sort rõ ràng.
+`HashSet` guarantees no ascending order. Use an explicit comparator/sort.
 
-### Sai lầm 5 — Dùng ORDER BY trong query IN và khẳng định database sẽ khóa theo thứ tự đó
+### Mistake 5 — Using ORDER BY in an IN query and claiming the DB locks in that order
 
-`ORDER BY` quy định thứ tự kết quả, không phải một bảo đảm lock acquisition order portable.
+`ORDER BY` specifies output order, not a portable lock acquisition order guarantee.
 
-### Sai lầm 6 — Sửa entity trước rồi mới lấy khóa
+### Mistake 6 — Mutating entities first and locking later
 
-Pending changes/auto-flush có thể đã lấy khóa theo thứ tự khác.
+Pending changes/auto-flush may have already locked rows in another order.
 
-### Sai lầm 7 — Cho rằng setter order quyết định flush SQL order
+### Mistake 7 — Assuming setter order dictates flush SQL order
 
-JPA provider có thể batch/reorder DML.
+The JPA provider can batch/reorder DML.
 
-### Sai lầm 8 — Dùng sleep để tránh deadlock
+### Mistake 8 — Using sleep to avoid deadlocks
 
-Sleep trong transaction kéo dài lock hold time, không loại bỏ vòng chờ.
+Sleeping inside a transaction lengthens lock hold time without removing wait cycles.
 
-### Sai lầm 9 — Tăng lock timeout để sửa vòng ABBA
+### Mistake 9 — Raising lock timeout to fix an ABBA cycle
 
-Timeout chỉ là cơ chế kết thúc chờ, không sửa cấu trúc vòng.
+Timeouts only end waits; they do not fix structural cycles.
 
-### Sai lầm 10 — Catch deadlock rồi tiếp tục trong transaction cũ
+### Mistake 10 — Catching deadlock and continuing in the old transaction
 
-Transaction deadlock victim có thể đã bị rollback/rollback-only. Phải kết thúc attempt và retry trong transaction mới nếu an toàn.
+The victim transaction may already be rolled back or rollback-only. Finish the attempt and retry in a new transaction if safe.
 
-### Sai lầm 11 — Retry mọi lỗi lock không phân biệt
+### Mistake 11 — Retrying all lock errors indiscriminately
 
-Deadlock, lock timeout và lỗi constraint có nguyên nhân/semantics khác nhau.
+Deadlocks, lock timeouts, and constraint violations have different causes and semantics.
 
-### Sai lầm 12 — Retry chuyển tiền thiếu idempotency key
+### Mistake 12 — Retrying money transfers without an idempotency key
 
-Nếu outcome commit chưa rõ, cùng lệnh có thể được thực hiện hai lần.
+If commit outcome is unclear, the same command may execute twice.
 
-### Sai lầm 13 — Lấy khóa trước khi gọi external API
+### Mistake 13 — Acquiring locks before calling an external API
 
-Network delay làm tăng thời gian giữ khóa và contention.
+Network delays prolong lock holding and contention.
 
-### Sai lầm 14 — Chỉ khóa hai root entities, bỏ qua FK/trigger/ledger locks
+### Mistake 14 — Locking only two root entities, ignoring FK/trigger/ledger locks
 
-Những khóa bổ sung có thể tạo vòng chờ khác.
+Auxiliary locks can create other wait cycles.
 
-### Sai lầm 15 — Cho rằng quy tắc ID tăng dần bảo đảm zero deadlocks
+### Mistake 15 — Assuming ascending ID order guarantees zero deadlocks
 
-Query optimizer, indexes, triggers, range locks và nhiều code paths khác vẫn có thể tạo deadlock.
+Query optimizers, indexes, triggers, range locks, and other code paths can still deadlock.
 
-### Sai lầm 16 — Khóa tất cả rows để chắc chắn an toàn
+### Mistake 16 — Locking all rows "just to be safe"
 
-Khóa quá rộng tăng contention và lock escalation; cần đúng scope.
+Over-broad locking increases contention and lock escalation; use proper scope.
 
-### Sai lầm 17 — Gọi em.clear() để giải phóng database locks
+### Mistake 17 — Calling em.clear() to release database locks
 
-`clear()` chỉ detach state của persistence context, không kết thúc transaction.
+`clear()` only detaches persistence context state; it does not end the transaction.
 
-### Sai lầm 18 — Gọi @Transactional method qua this.method()
+### Mistake 18 — Calling @Transactional methods via this.method()
 
-Spring proxy-based transaction interceptor có thể không chạy, làm boundary khác mong muốn.
+Spring proxy-based transaction interceptors may not run, altering boundaries unexpectedly.
 
-### Sai lầm 19 — Dùng một EntityManager từ nhiều threads
+### Mistake 19 — Using one EntityManager from multiple threads
 
-`EntityManager` không được thiết kế để share tùy tiện giữa concurrent threads; transaction và lock state có thể bị rối. Mỗi đơn vị công việc cần context phù hợp.
+`EntityManager` is not designed to be shared across concurrent threads; transaction and lock state can break. Each unit of work needs its own context.
 
-### Sai lầm 20 — Chỉ unit test bằng mock để chứng minh hết deadlock
+### Mistake 20 — Relying solely on mock unit tests to prove deadlocks are gone
 
-Mock không mô phỏng DB lock manager/execution plans. Cần integration tests và quan sát deadlock metrics thật.
+Mocks do not simulate DB lock managers or execution plans. Integration tests and real deadlock metrics are required.
 
-## 30. Bài tập thực hành
+## 30. Practice exercises
 
-### Bài 1 — Nhận diện ABBA
+### Exercise 1 — Identifying ABBA
 
-A giữ khóa #5 rồi chờ #9; B giữ #9 rồi chờ #5.
+A holds lock #5 and waits on #9; B holds #9 and waits on #5.
 
-**Đáp án:** Có vòng chờ A↔B. Nếu quy tắc chung là khóa ID tăng dần, cả hai phải xin #5 trước #9.
+**Answer:** There is an A↔B wait cycle. With a shared ascending-ID locking rule, both must request #5 before #9.
 
-### Bài 2 — Hai hướng chuyển tiền
+### Exercise 2 — Bidirectional transfers
 
 ```text
 transfer(30, 10, 100)
 transfer(10, 30, 50)
 ```
 
-**Đáp án:** Cả hai khóa #10 rồi #30. Vai trò debit/credit vẫn giữ nguyên theo request.
+**Answer:** Both lock #10 then #30. Debit/credit roles still follow each request's direction.
 
-### Bài 3 — HashSet
+### Exercise 3 — HashSet
 
-Code dùng:
+Code uses:
 
 ```java
 for (Long id : new HashSet<>(ids)) {
@@ -2047,229 +2047,229 @@ for (Long id : new HashSet<>(ids)) {
 }
 ```
 
-**Đáp án:** Không có thứ tự ổn định được bảo đảm. Dùng `distinct().sorted()` hoặc `TreeSet` với comparator rõ.
+**Answer:** No stable order is guaranteed. Use `distinct().sorted()` or `TreeSet` with an explicit comparator.
 
-### Bài 4 — ORDER BY trong JPQL
+### Exercise 4 — ORDER BY in JPQL
 
-Query `SELECT a FROM Account a WHERE a.id IN :ids ORDER BY a.id` dùng `PESSIMISTIC_WRITE`.
+Query `SELECT a FROM Account a WHERE a.id IN :ids ORDER BY a.id` uses `PESSIMISTIC_WRITE`.
 
-**Câu hỏi:** Có bảo đảm database cấp khóa theo thứ tự ID?
+**Question:** Does this guarantee the database grants locks in ID order?
 
-**Đáp án:** Không portable. SQL optimizer và locking strategy có thể khác. Nếu cần kiểm soát order rõ, có thể khóa từng ID theo thứ tự, rồi đo DBMS thực tế.
+**Answer:** Not portable. SQL optimizers and locking strategies vary. When explicit order control is needed, lock each ID sequentially in order and test on the actual DBMS.
 
-### Bài 5 — Mutation trước lock
+### Exercise 5 — Mutating before locking
 
-Code sửa Account#20 rồi mới cố lấy khóa #10 và #20.
+Code updates `Account#20` and then tries to lock `#10` and `#20`.
 
-**Đáp án:** Auto-flush/DML có thể đã đụng #20 trước. Để kiểm soát global order, lấy đủ locks trước khi mutate những records thuộc lock domain.
+**Answer:** Auto-flush/DML may have already touched `#20` first. To maintain global order, acquire all required locks before mutating records in the lock domain.
 
-### Bài 6 — N tài khoản
+### Exercise 6 — N accounts
 
-IDs đầu vào `[8,3,8,2,5]`.
+Input IDs `[8,3,8,2,5]`.
 
-**Đáp án:** Chuẩn hóa thành `[2,3,5,8]` trước khi lấy khóa.
+**Answer:** Normalize to `[2,3,5,8]` before acquiring locks.
 
-### Bài 7 — Composite keys
+### Exercise 7 — Composite keys
 
 `(warehouseId, productId)`. Input: `(3,5)`, `(2,8)`, `(3,1)`.
 
-**Đáp án:** Nếu so thứ tự từ warehouse rồi product, khóa `(2,8)`, `(3,1)`, `(3,5)`.
+**Answer:** Ordering by warehouse then product locks `(2,8)`, `(3,1)`, `(3,5)`.
 
-### Bài 8 — Hai entity types
+### Exercise 8 — Two entity types
 
-Workflow A khóa Order rồi Inventory. Workflow B khóa Inventory rồi Order.
+Workflow A locks Order then Inventory. Workflow B locks Inventory then Order.
 
-**Đáp án:** Có nguy cơ ABBA dù các IDs được sort trong từng loại. Cần global ordering giữa types.
+**Answer:** ABBA risk exists even if IDs are sorted within each type. Global ordering across types is needed.
 
-### Bài 9 — Lock wait nhưng không deadlock
+### Exercise 9 — Lock wait without deadlock
 
-B đợi A nhả #10; A không đợi B.
+B waits for A to release #10; A does not wait for B.
 
-**Đáp án:** Đây là lock contention/wait, chưa phải vòng chờ deadlock. B có thể tiếp tục hoặc timeout.
+**Answer:** This is lock contention/waiting, not a deadlock cycle. B may proceed or time out.
 
-### Bài 10 — Deadlock victim
+### Exercise 10 — Deadlock victim
 
-Database rollback transaction A vì deadlock.
+The database rolls back transaction A due to deadlock.
 
-**Đáp án:** Không retry trong A đã lỗi. Rollback/đóng context phù hợp, bắt đầu transaction mới, kiểm tra lại tất cả business rules và idempotency.
+**Answer:** Do not retry inside failed A. Roll back/close context properly, start a new transaction, recheck all business rules and idempotency.
 
-### Bài 11 — LockTimeoutException
+### Exercise 11 — LockTimeoutException
 
-Một statement không lấy được khóa trong thời gian chờ.
+A statement fails to acquire a lock within the wait limit.
 
-**Đáp án:** Phân biệt statement-level timeout với transaction-level failure. Dù JPA có semantics khác nhau, một workflow multi-account thường nên rollback attempt và xử lý ở ranh giới transaction.
+**Answer:** Distinguish statement-level timeout from transaction-level failure. Despite different JPA semantics, a multi-account workflow should usually roll back the attempt and handle retries at the transaction boundary.
 
-### Bài 12 — Network call sau khóa thứ nhất
+### Exercise 12 — Network call after first lock
 
-Một method lock Account#10 rồi gọi dịch vụ tỷ giá trước khi lock #20.
+A method locks `Account#10` and calls an exchange-rate service before locking `#20`.
 
-**Đáp án:** Tính toán/lấy tỷ giá cần thiết nên chuẩn bị trước nếu có thể; sau đó lấy locks theo thứ tự và xác nhận dữ liệu mutable trong transaction.
+**Answer:** Necessary exchange-rate lookups/computations should happen beforehand when possible; then acquire locks in order and validate mutable data inside the transaction.
 
-### Bài 13 — Hai collection dữ liệu
+### Exercise 13 — Two data collections
 
-Một batch update vừa khóa Parent vừa xóa Child, trong khi job khác xử lý Child rồi Parent.
+A batch job locks Parent and deletes Child, while another job processes Child then Parent.
 
-**Đáp án:** Có thể tạo vòng khóa ngoài danh sách root IDs. Cần đánh giá cả FK/index/trigger và thống nhất order liên loại.
+**Answer:** Can create wait cycles outside root ID lists. Evaluate FK/index/trigger locks too and standardize cross-type order.
 
-### Bài 14 — Chuyển 100 tài khoản
+### Exercise 14 — Transferring across 100 accounts
 
-Cần xử lý 100 tài khoản trong một transaction.
+100 accounts must be processed in one transaction.
 
-**Đáp án:** Sort keys và khóa theo order nếu phải atomic. Đồng thời đánh giá độ dài transaction, số round-trips, lock escalation và khả năng chia batch nếu nghiệp vụ cho phép.
+**Answer:** Sort keys and lock in order if atomicity is required. Also evaluate transaction length, round trips, lock escalation, and whether business rules allow batch splitting.
 
-### Bài 15 — Test deadlock
+### Exercise 15 — Testing deadlock
 
-Hai threads cố tình tạo ABBA bằng barriers.
+Two threads intentionally create ABBA using barriers.
 
-**Đáp án:** Dùng DB thật, EntityManager/transaction riêng, timeout và cleanup. Không chạy test cố ý deadlock trên production.
+**Answer:** Use a real DB, separate EntityManagers/transactions, timeouts, and cleanup. Never run intentional deadlock tests in production.
 
-### Bài 16 — Test thứ tự chuẩn
+### Exercise 16 — Testing standard order
 
-Hai threads cùng khóa #10 trước #20.
+Two threads both lock `#10` before `#20`.
 
-**Đáp án:** Không đặt barrier bắt cả hai cùng “đã lấy khóa thứ nhất” vì thread B đang chờ #10. Test phải điều phối đúng trạng thái chờ và cho A commit để B tiếp tục.
+**Answer:** Do not use a barrier requiring both to have "acquired the first lock," because thread B waits on `#10`. The test must coordinate the waiting state properly and let A commit so B can proceed.
 
-### Bài 17 — Side effect
+### Exercise 17 — Side effects
 
-Một transfer ghi DB rồi gửi email trước commit, sau đó deadlock.
+A transfer updates the DB and sends an email before commit, then hits a deadlock.
 
-**Đáp án:** Email không rollback. Dùng outbox và idempotency khi gửi thông báo.
+**Answer:** The email does not roll back. Use an outbox and idempotency when sending notifications.
 
-### Bài 18 — Cập nhật cùng account nhưng không dùng khóa bi quan
+### Exercise 18 — Updating the same account without pessimistic locks
 
-Một transaction dùng managed entity `@Version`, transaction khác PESSIMISTIC_WRITE.
+One transaction uses a `@Version` managed entity, another uses `PESSIMISTIC_WRITE`.
 
-**Gợi ý:** Không có nghĩa mọi writer hoàn toàn bị serial theo ý định nếu các code paths không có transaction/version policy tương thích. Cần xét dirty checking/SQL locking/optimistic conflicts và business invariants.
+**Hint:** Writers are not necessarily fully serialized as intended if code paths lack compatible transaction/version policies. Consider dirty checking/SQL locking/optimistic conflicts and business invariants.
 
-### Bài 19 — Index không phù hợp
+### Exercise 19 — Unsuitable index
 
-Một query locking quét nhiều rows vì thiếu index.
+A locking query scans many rows due to a missing index.
 
-**Đáp án:** Có thể tăng lock footprint và latency. Đánh giá query plan, indexes và lock scope thay vì chỉ chỉnh timeout.
+**Answer:** Can inflate lock footprint and latency. Examine query plan, indexes, and lock scope rather than only tweaking timeouts.
 
-### Bài 20 — Metrics sau thay đổi
+### Exercise 20 — Metrics after change
 
-Sau khi sửa global order, deadlock count giảm nhưng p99 latency vẫn cao.
+After enforcing global order, deadlock count drops yet p99 latency stays high.
 
-**Giải thích:** Có thể vòng chờ đã giảm nhưng hot-row contention vẫn lớn. Cần đo lock waits, transaction duration, index performance và throughput.
+**Explanation:** Wait cycles decreased, yet hot-row contention remains high. Measure lock waits, transaction duration, index performance, and throughput.
 
-## 31. Câu hỏi tự kiểm tra
+## 31. Self-check questions
 
-**1. Deadlock là gì?**
+**1. What is a deadlock?**
 
-Một vòng phụ thuộc giữa các transaction đang chờ tài nguyên nhau giữ, khiến chúng không thể tự tiến lên.
+A circular dependency among transactions waiting on resources held by each other so none can advance on its own.
 
-**2. Deadlock khác lock wait đơn giản ở đâu?**
+**2. How does a deadlock differ from a simple lock wait?**
 
-Lock wait đơn giản không cần vòng chờ; deadlock có chu trình A→B→A hoặc dài hơn.
+A simple lock wait has no cycle; a deadlock has a cycle A→B→A or longer.
 
-**3. Mẫu ABBA là gì?**
+**3. What is the ABBA pattern?**
 
-A lấy khóa X rồi muốn Y, B lấy Y rồi muốn X.
+A acquires X then wants Y; B acquires Y then wants X.
 
-**4. Biện pháp chính trong bài học là gì?**
+**4. What is the main mitigation in this lesson?**
 
-Mọi transaction lấy nhiều khóa theo cùng một thứ tự toàn cục.
+Every transaction acquires multiple locks in the exact same global order.
 
-**5. Vì sao phải khóa theo ID thay vì nguồn/đích?**
+**5. Why lock by ID instead of source/destination?**
 
-Hai giao dịch chuyển tiền ngược chiều có thể đảo thứ tự nguồn/đích nhưng ID order vẫn giống nhau.
+Opposing transfers reverse source/destination order, whereas ID order stays identical.
 
-**6. Phải làm gì trước khi khóa N resources?**
+**6. What must be done before locking N resources?**
 
-Xác định tập keys, loại trùng và sắp xếp bằng comparator thống nhất.
+Identify the key set, deduplicate, and sort using a consistent comparator.
 
-**7. Việc sort Java IDs có đủ bảo đảm database tuyệt đối không deadlock?**
+**7. Does sorting Java IDs guarantee the database will never deadlock?**
 
-Không. Còn nhiều khóa phụ, query plan và code paths khác.
+No. Auxiliary locks, query plans, and other code paths still exist.
 
-**8. ORDER BY ở query IN có đảm bảo thứ tự cấp locks không?**
+**8. Does ORDER BY in an IN query guarantee lock acquisition order?**
 
-Không portable; ORDER BY chủ yếu quy định thứ tự kết quả.
+Not portably; `ORDER BY` primarily governs result ordering.
 
-**9. Vì sao lấy khóa từng ID có lợi?**
+**9. Why is locking one ID at a time helpful?**
 
-Nó biểu đạt thứ tự yêu cầu khóa trên các root entities rõ ràng hơn.
+It expresses lock request order on root entities more explicitly.
 
-**10. Vì sao không mutate trước khi acquire all locks?**
+**10. Why not mutate before acquiring all locks?**
 
-Auto-flush và DML có thể lấy khóa theo thứ tự khác.
+Auto-flush and DML can acquire locks in a different order.
 
-**11. Setter order có quyết định thứ tự SQL UPDATE không?**
+**11. Does setter order determine SQL UPDATE order?**
 
-Không bắt buộc; provider có thể batch hoặc reorder.
+Not necessarily; the provider may batch or reorder statements.
 
-**12. Khóa bi quan nào thường được dùng khi sẽ cập nhật entity?**
+**12. Which pessimistic lock mode is typically used when updating entities?**
 
 `LockModeType.PESSIMISTIC_WRITE`.
 
-**13. PESSIMISTIC_WRITE có tự ngăn mọi deadlock không?**
+**13. Does PESSIMISTIC_WRITE automatically prevent all deadlocks?**
 
-Không. Vẫn có thể deadlock khi lấy nhiều resources theo thứ tự ngược hoặc do khóa phụ.
+No. Deadlocks can still occur when locking multiple resources in reverse order or via auxiliary locks.
 
-**14. LockTimeoutException và PessimisticLockException có cùng transaction semantics không?**
+**14. Do LockTimeoutException and PessimisticLockException have the same transaction semantics?**
 
-Theo JPA, chúng phân biệt statement-level với transaction-level rollback; nhưng xử lý thực tế cần xét provider/DBMS và business atomicity.
+Under JPA, they distinguish statement-level vs transaction-level rollback; in practice, consider provider/DBMS behavior and business atomicity.
 
-**15. Khi deadlock victim bị rollback, có nên tiếp tục transaction cũ không?**
+**15. When a deadlock victim is rolled back, should you continue the old transaction?**
 
-Không. Phải kết thúc attempt và chỉ retry trong transaction mới nếu an toàn.
+No. End the attempt and only retry in a new transaction if safe.
 
-**16. Vì sao retry phải có idempotency trong transfer?**
+**16. Why do transfer retries require idempotency?**
 
-Để tránh ghi giao dịch chuyển tiền lặp khi request/commit outcome không rõ hoặc client retry.
+To avoid recording duplicate transfers when request/commit outcome is uncertain or the client retries.
 
-**17. Có nên gọi external API khi đang giữ nhiều database locks không?**
+**17. Should you call external APIs while holding multiple database locks?**
 
-Nên tránh nếu có thể; kéo dài thời gian giữ khóa và side effects ngoài DB không rollback.
+Avoid if possible; it extends lock duration and external side effects do not roll back.
 
-**18. Thứ tự khóa liên loại nên được định nghĩa như thế nào?**
+**18. How should cross-type lock order be defined?**
 
-Một quy tắc toàn cục cho entity types và keys, nhất quán ở tất cả code paths.
+A global rule across entity types and keys, consistent across all code paths.
 
-**19. Global ordering có loại bỏ lock contention trên hot row không?**
+**19. Does global ordering eliminate hot-row lock contention?**
 
-Không. Nó giảm một loại deadlock, không làm biến mất việc nhiều transaction chờ cùng một row.
+No. It reduces one class of deadlocks; it does not eliminate multiple transactions waiting on the same row.
 
-**20. Vì sao FK và triggers có thể làm deadlock dù root IDs đã sort?**
+**20. Why can FKs and triggers cause deadlocks even when root IDs are sorted?**
 
-Chúng có thể lấy khóa ở những bảng/index khác với thứ tự ngoài kiểm soát trực tiếp của code root.
+They can lock other tables/indexes in orders beyond direct control of root-entity code.
 
-**21. Có nên tăng lock timeout làm biện pháp chính để chữa ABBA không?**
+**21. Should you raise lock timeout as the primary fix for ABBA?**
 
-Không. Cần sửa thứ tự khóa và giảm transaction duration.
+No. Fix lock ordering and reduce transaction duration.
 
-**22. Unit test mock có chứng minh hết deadlock không?**
+**22. Do mock unit tests prove deadlocks are eliminated?**
 
-Không. Cần integration tests với DBMS/driver/provider thật.
+No. Integration tests with a real DBMS/driver/provider are required.
 
-**23. Khi kiểm thử global order, vì sao không chặn hai threads ở barrier sau khi cả hai đã khóa #10?**
+**23. When testing global order, why not block two threads at a barrier after both lock #10?**
 
-Vì một thread phải chờ #10; barrier như vậy có thể tự tạo test deadlock.
+Because one thread must wait on `#10`; such a barrier causes a test deadlock itself.
 
-**24. Có nên dùng em.clear() để nhả khóa DB không?**
+**24. Should you use em.clear() to release DB locks?**
 
-Không. Database locks liên quan transaction, không phải chỉ managed objects.
+No. Database locks are tied to transactions, not just managed objects.
 
-**25. Khi nào nên chia batch?**
+**25. When should batches be split?**
 
-Khi các phần việc có thể commit độc lập theo domain contract và việc chia giúp giảm lock hold time/footprint.
+When pieces can commit independently per the domain contract and splitting reduces lock hold time/footprint.
 
-**26. Thứ tự xử lý nghiệp vụ có phải là thứ tự khóa không?**
+**26. Is business processing order the same as lock order?**
 
-Không nhất thiết. Có thể khóa theo global order trước, sau đó xử lý nghiệp vụ theo priority mà không phá lock ordering.
+Not necessarily. You can lock in global order first and then process in business priority order without breaking lock ordering.
 
-**27. Nếu hai transfer lần lượt 10→20 và 20→10, lock order đúng theo ID tăng dần là gì?**
+**27. For two transfers 10→20 and 20→10, what is the right ascending-ID lock order?**
 
-Cả hai khóa #10 rồi #20.
+Both lock `#10` then `#20`.
 
-**28. Một câu nói chuẩn xác nhất về lợi ích của kỹ thuật là gì?**
+**28. What is the most accurate statement of this technique's benefit?**
 
-Global lock ordering **giảm nguy cơ deadlock do đảo thứ tự khóa**, nhưng không đảm bảo loại bỏ mọi deadlock hoặc timeout.
+Global lock ordering **reduces deadlock risk caused by inverted lock order**, yet does not guarantee eliminating all deadlocks or timeouts.
 
-## 32. Tình huống tổng hợp: chuyển tiền an toàn dưới tải đồng thời
+## 32. Synthesis scenario: safe money transfers under concurrent load
 
-Một yêu cầu chuyển tiền thực tế có thể mang:
+A realistic transfer request may carry:
 
 ```java
 public record TransferCommand(
@@ -2281,21 +2281,21 @@ public record TransferCommand(
 ) {}
 ```
 
-Ngoài thứ tự khóa, workflow cần:
+Beyond lock ordering, the workflow needs:
 
-- Xác thực caller có quyền sử dụng account nguồn.
-- Kiểm tra `requestId` duy nhất và idempotent.
-- Không cho chuyển cùng account nếu hợp đồng không hỗ trợ.
-- Kiểm tra currency và amount.
-- Khóa cả hai accounts theo global order.
-- Xác nhận số dư mới nhất.
-- Debit/Credit trong cùng transaction.
-- Ghi ledger rows tương ứng trong cùng transaction.
-- Ghi outbox event.
-- Commit và trả kết quả.
-- Retry deadlock victim có giới hạn và không tạo transfer trùng.
+- Verify caller authorization on the source account.
+- Enforce unique and idempotent `requestId`.
+- Disallow same-account transfer if unsupported by contract.
+- Validate currency and amount.
+- Lock both accounts in global order.
+- Verify latest balances.
+- Debit/credit within the same transaction.
+- Write matching ledger rows in the same transaction.
+- Write outbox event.
+- Commit and return result.
+- Bounded retries for deadlock victims without creating duplicate transfers.
 
-### 32.1. Luồng đề xuất
+### 32.1. Proposed flow
 
 ```text
 HTTP / Message TransferCommand
@@ -2347,46 +2347,46 @@ FLUSH / COMMIT
              only when safe
 ```
 
-### 32.2. Điểm khó: idempotency record cũng là một lock resource
+### 32.2. Tricky point: the idempotency record is also a lock resource
 
-Nếu `requestId` được ghi vào bảng idempotency trước hoặc sau account locks, tất cả code paths xử lý cùng command và các jobs liên quan phải áp một lock order hợp lý trên tài nguyên này nữa.
+If `requestId` is written to an idempotency table before or after account locks, all code paths handling the same command and related jobs must enforce a sensible lock order on that resource too.
 
-Không được chỉ tối ưu account lock order mà bỏ qua ledger/outbox/idempotency insert khi deadlock graph thực tế cho thấy chúng là một phần vòng chờ.
+Do not optimize only account lock order while ignoring ledger/outbox/idempotency inserts when actual deadlock graphs show them in the cycle.
 
-### 32.3. Khi có ledger và nhiều bảng
+### 32.3. With a ledger and multiple tables
 
-Sắp các account IDs có thể loại ABBA ở tài khoản, nhưng ledger insert có thể gây tranh index/FK; cần quan sát DBMS và giữ transaction ngắn.
+Sorting account IDs removes ABBA on accounts, yet ledger inserts can contend on indexes/FKs; monitor the DBMS and keep transactions short.
 
-Nếu request duy nhất phải tạo ledger entry có khóa unique, hãy khai báo unique constraint cho `requestId`/business key phù hợp. Idempotency không nên chỉ dựa vào SELECT “chưa thấy row” trước INSERT vì hai transaction có thể cùng thấy chưa có.
+If a unique request must create a ledger entry with a unique key, declare a unique constraint on `requestId`/business key. Idempotency should not rely only on `SELECT` "not found yet" before `INSERT`, because two transactions can both see it missing.
 
-### 32.4. Hậu điều kiện
+### 32.4. Postconditions
 
-Sau các transfer được commit:
+After transfers commit:
 
-- Tổng số dư hai tài khoản được bảo toàn theo rule tiền tệ (không xét phí).
-- Không số dư âm khi điều kiện không cho phép.
-- Một business request không bị ghi nhận hai lần.
-- Ledger tương ứng đúng.
-- Outbox chỉ chứa event của transaction commit.
-- Transactions bị rollback không để lại partial updates.
-- Các khóa được lấy theo global order ở những paths có thể kiểm soát.
-- Deadlock rate và lock wait latency nằm trong ngưỡng vận hành.
+- Sum of both account balances is conserved per currency rules (excluding fees).
+- No negative balances when disallowed.
+- One business request is never recorded twice.
+- Ledger entries match accurately.
+- Outbox contains only events from committed transactions.
+- Rolled-back transactions leave no partial updates.
+- Locks are acquired in global order on controllable paths.
+- Deadlock rate and lock wait latency stay within operational thresholds.
 
-## 33. Tổng kết
+## 33. Summary
 
-**Bế tắc khi dùng khóa bi quan** thường xuất hiện vì những transaction cùng cần nhiều tài nguyên nhưng **lấy khóa theo thứ tự không thống nhất**. Mẫu dễ gặp là hai giao dịch chuyển tiền ngược chiều: một bên khóa tài khoản nguồn trước, bên kia cũng khóa nguồn của nó trước, tạo thứ tự **A→B và B→A**.
+**Deadlocks when using pessimistic locks** often arise when transactions need multiple resources yet **acquire locks in inconsistent orders**. The classic example is two opposing money transfers: each locks its source account first, creating **`A→B` and `B→A`** orderings.
 
-Giải pháp cấu trúc:
+Structural solution:
 
-1. **Xác định toàn bộ các tài nguyên cần khóa** trong một đơn vị công việc.
-2. **Định nghĩa thứ tự khóa toàn cục** theo type/key/ID; với hai Account IDs là `min(id)` rồi `max(id)`.
-3. **Chuẩn hóa, loại trùng và sắp xếp keys** trước khi bắt đầu lấy khóa.
-4. **Lấy khóa tuần tự theo thứ tự**, ví dụ `em.find(Entity.class, id, PESSIMISTIC_WRITE)` cho từng ID.
-5. **Chỉ mutate sau khi lấy đủ khóa**, tránh auto-flush hoặc DML sớm phá trình tự.
-6. **Giữ transaction ngắn**, không gọi mạng hoặc ngủ trong lúc đang giữ khóa.
-7. **Áp chính sách ở mọi writer**, không chỉ một service method.
-8. **Rollback và retry có kiểm soát** khi thực sự gặp deadlock victim, trong transaction mới và có idempotency cho các nghiệp vụ dễ bị lặp.
-9. **Đo deadlock graph và thực thi SQL thật** vì FK, indexes, triggers, isolation, optimizer và lock escalation vẫn có thể tạo vòng chờ khác.
-10. **Kiểm thử trên DBMS thật** với lịch trình đồng thời có timeout, không dựa vào mock hay số query đơn giản.
+1. **Identify all resources needing locks** in a unit of work.
+2. **Define a global lock order** by type/key/ID; for two Account IDs, `min(id)` then `max(id)`.
+3. **Normalize, deduplicate, and sort keys** before acquiring locks.
+4. **Acquire locks sequentially in order**, e.g., `em.find(Entity.class, id, PESSIMISTIC_WRITE)` per ID.
+5. **Mutate only after acquiring all locks**, avoiding early auto-flush or DML that breaks the sequence.
+6. **Keep transactions short**, never making network calls or sleeping while holding locks.
+7. **Apply the policy across every writer**, not just one service method.
+8. **Roll back and retry with bounds** when hitting an actual deadlock victim, in a new transaction with idempotency for repeatable operations.
+9. **Inspect real deadlock graphs and executed SQL** because FKs, indexes, triggers, isolation, optimizers, and lock escalation can still form other wait cycles.
+10. **Test on a real DBMS** with timed concurrent schedules rather than mocks or simple query counts.
 
-Kết luận quan trọng nhất: **thứ tự truy cập nhất quán là một kỹ thuật giảm deadlock hiệu quả, chứ không phải chứng nhận hệ thống “không bao giờ deadlock”.** Sự an toàn tổng thể cần cả transaction boundaries, invariant nghiệp vụ, DB constraints, chiến lược retry, idempotency và quan sát thực tế trên hệ quản trị đang vận hành.
+Most important conclusion: **consistent access ordering is an effective deadlock-reduction technique, not a certificate that the system "never deadlocks."** Overall safety also requires proper transaction boundaries, business invariants, DB constraints, retry strategies, idempotency, and real-world monitoring on the operating DBMS.

@@ -1,60 +1,60 @@
-# Áp dụng validation để phát hiện giá trị đầu vào không hợp lệ
+# Applying validation to Catch Invalid Input Values
 
-Biến đầu vào (input variable) là giao diện để người sử dụng cung cấp dữ liệu cho một cấu hình hoặc module Terraform. Thay vì ghi cố định tên môi trường, vùng triển khai, kích thước máy chủ hay danh sách thẻ vào resource, người viết module khai báo biến và sử dụng giá trị qua biểu thức `var.<tên>`. Cách tổ chức này giúp cùng một cấu hình có thể triển khai ở nhiều môi trường, đồng thời làm rõ dữ liệu nào người gọi phải cung cấp và dữ liệu nào được module đặt mặc định.
+Input variables are the interface through which users supply data to a Terraform configuration or module. Instead of hardcoding environment names, deployment regions, server sizes, or tag lists directly into resources, module authors declare variables and consume their values via `var.<name>` expressions. This organization enables deploying the same configuration across multiple environments while clarifying which data callers must supply and which data the module defaults.
 
-Trong quản lý hạ tầng bằng Terraform và HCL, thiết kế biến cần đi cùng kiểu dữ liệu, mô tả, giá trị mặc định và điều kiện hợp lệ. Một giao diện biến tốt giúp phát hiện đầu vào sai sớm, giới hạn những cấu hình không mong muốn và làm cho plan dễ review trước khi thay đổi hạ tầng.
+In infrastructure management with Terraform and HCL, variable design must pair data types, descriptions, default values, and validation rules. A well-designed variable interface catches invalid inputs early, restricts undesirable configurations, and makes plans easier to review before changing infrastructure.
 
-## 1. Khai báo input variable
+## 1. Declaring Input Variables
 
-Một biến đầu vào được khai báo bằng block `variable`:
+An input variable is declared with a `variable` block:
 
 ```hcl
 variable "environment" {
   type        = string
-  description = "Môi trường triển khai ứng dụng"
+  description = "Application deployment environment"
   default     = "development"
 }
 ```
 
-Tên biến là `environment`; trong phần còn lại của cấu hình, giá trị được truy cập bằng `var.environment`. Block `variable` có thể nằm trong bất kỳ file `.tf` nào thuộc cùng module. Tách khai báo vào `variables.tf` là quy ước tổ chức phổ biến, giúp người đọc tìm giao diện đầu vào nhanh hơn; Terraform không yêu cầu file phải có tên đó.
+The variable name is `environment`; throughout the rest of the configuration, its value is accessed via `var.environment`. A `variable` block can reside in any `.tf` file belonging to the same module. Separating declarations into `variables.tf` is a common organizational convention that helps readers locate the input interface faster; Terraform does not require the file to have that name.
 
-Các thuộc tính thường dùng trong block biến:
+Commonly used attributes in a variable block:
 
-| Thuộc tính | Mục đích |
+| Attribute | Purpose |
 |---|---|
-| `type` | Ràng buộc kiểu dữ liệu của giá trị đầu vào |
-| `description` | Giải thích ý nghĩa, đơn vị, định dạng và phạm vi giá trị |
-| `default` | Giá trị dùng khi người gọi không cung cấp biến |
-| `validation` | Đặt điều kiện kiểm tra giá trị |
-| `sensitive` | Đánh dấu giá trị nhạy cảm để hạn chế hiển thị thông thường |
-| `nullable` | Quy định biến có chấp nhận giá trị `null` hay không |
+| `type` | Constrains the data type of the input value |
+| `description` | Explains the meaning, unit, format, and value range |
+| `default` | Value used when the caller does not provide the variable |
+| `validation` | Sets conditions to check the value |
+| `sensitive` | Marks sensitive values to restrict ordinary display |
+| `nullable` | Specifies whether the variable accepts `null` |
 
-`description` nên đủ cụ thể để người gọi biết cần truyền gì. Với giá trị số, hãy ghi đơn vị; với chuỗi, hãy mô tả định dạng; với danh sách, hãy nói rõ thứ tự có ý nghĩa hay không. Tên biến nên theo quy ước nhất quán, thường dùng `snake_case`.
+`description` should be specific enough for callers to know what to pass. For numeric values, state the unit; for strings, describe the format; for lists, state whether order is meaningful. Variable names should follow a consistent convention, typically `snake_case`.
 
-## 2. Biến bắt buộc và giá trị mặc định
+## 2. Required Variables and Default Values
 
-Nếu một biến không khai báo `default`, người gọi module phải cung cấp giá trị. Đây là cách phù hợp cho những thông tin thiết yếu mà module không thể tự quyết định an toàn, chẳng hạn ID ảnh máy, tên dự án hoặc dải mạng cần triển khai.
+If a variable does not declare a `default`, the module caller must provide a value. This is suitable for essential information that the module cannot safely decide on its own, such as a machine image ID, project name, or network CIDR to deploy into.
 
 ```hcl
 variable "image_id" {
   type        = string
-  description = "ID image dùng để tạo máy chủ"
+  description = "Image ID used to create servers"
 }
 ```
 
-Nếu không có giá trị cho `image_id`, Terraform sẽ báo thiếu biến khi cần đánh giá cấu hình. Biến có `default` cho phép người gọi bỏ qua đầu vào đó:
+If no value is provided for `image_id`, Terraform reports a missing variable when it needs to evaluate the configuration. A variable with `default` allows the caller to omit that input:
 
 ```hcl
 variable "instance_type" {
   type        = string
-  description = "Loại máy chủ mặc định cho môi trường development"
+  description = "Default server type for the development environment"
   default     = "t3.micro"
 }
 ```
 
-Khi người gọi không cung cấp `instance_type`, Terraform dùng `t3.micro`. Nếu người gọi truyền giá trị khác, giá trị được cung cấp sẽ thay thế mặc định. `default` trong variable block là giá trị đầu vào do người viết module chọn; nó khác với mặc định của một đối số trong schema provider hoặc hành vi mặc định của dịch vụ đích.
+When the caller does not supply `instance_type`, Terraform uses `t3.micro`. If the caller passes another value, the supplied value replaces the default. `default` in a variable block is an input value chosen by the module author; it differs from the default of an argument in a provider schema or the default behavior of the target service.
 
-Giá trị `default` phải được xác định tĩnh trong khai báo biến. Không dùng biến khác, resource hoặc output để tính giá trị mặc định. Nếu một giá trị phụ thuộc vào đầu vào khác, hãy tính nó bằng `locals`:
+The `default` value must be statically determined in the variable declaration. Do not reference other variables, resources, or outputs to compute a default value. If a value depends on another input, compute it with `locals`:
 
 ```hcl
 variable "project_name" {
@@ -66,81 +66,81 @@ locals {
 }
 ```
 
-Một mặc định tốt nên an toàn, dễ hiểu và phù hợp với trường hợp phổ biến. Không đặt mặc định cho thông tin nhạy cảm hoặc giá trị phụ thuộc môi trường nếu việc tự chọn có thể tạo tài nguyên sai tài khoản, sai vùng hay sai cấu hình bảo mật.
+A good default should be safe, easy to understand, and appropriate for common cases. Do not set defaults for sensitive information or environment-dependent values if choosing automatically could create resources in the wrong account, wrong region, or with an insecure configuration.
 
-## 3. Các kiểu dữ liệu cơ bản
+## 3. Basic Data Types
 
-Terraform dùng kiểu dữ liệu để kiểm tra và chuyển đổi đầu vào trước khi biểu thức sử dụng chúng. Các kiểu cơ bản gồm:
+Terraform uses data types to validate and convert inputs before expressions use them. Basic types include:
 
-| Kiểu | Mô tả | Ví dụ |
+| Type | Description | Example |
 |---|---|---|
-| `string` | Chuỗi ký tự | `"production"` |
-| `number` | Số nguyên hoặc số thực | `3`, `0.75` |
-| `bool` | Giá trị logic | `true`, `false` |
+| `string` | Character string | `"production"` |
+| `number` | Integer or floating-point number | `3`, `0.75` |
+| `bool` | Boolean value | `true`, `false` |
 
-Ví dụ khai báo:
+Declaration examples:
 
 ```hcl
 variable "region" {
   type        = string
-  description = "AWS region triển khai"
+  description = "AWS deployment region"
 }
 
 variable "replica_count" {
   type        = number
-  description = "Số lượng bản sao cần tạo"
+  description = "Number of replicas to create"
   default     = 2
 }
 
 variable "enable_monitoring" {
   type        = bool
-  description = "Có bật giám sát nâng cao hay không"
+  description = "Whether enhanced monitoring is enabled"
   default     = true
 }
 ```
 
-Kiểu dữ liệu giúp Terraform phát hiện trường hợp truyền nhầm, chẳng hạn đưa chuỗi vào biến số hoặc truyền một object vào biến boolean. Terraform có thể thực hiện một số chuyển đổi kiểu tương thích, ví dụ chuyển một giá trị số thành chuỗi trong ngữ cảnh phù hợp; tuy nhiên, không nên dựa vào chuyển đổi ngầm để thay thế việc khai báo đúng kiểu và kiểm tra dữ liệu.
+Data types help Terraform catch mistakes, such as passing a string to a numeric variable or passing an object to a boolean variable. Terraform can perform some compatible type conversions, such as converting a number to a string in an appropriate context; however, do not rely on implicit conversions as a substitute for declaring exact types and validating data.
 
-## 4. Kiểu collection: list, set và map
+## 4. Collection Types: list, set, and map
 
-Collection chứa nhiều phần tử. Kiểu phần tử được đặt trong ngoặc của type constraint:
+Collections contain multiple elements. The element type is placed inside the parentheses of the type constraint:
 
 ```hcl
 variable "availability_zones" {
   type        = list(string)
-  description = "Danh sách Availability Zone theo thứ tự ưu tiên"
+  description = "List of Availability Zones in priority order"
 }
 
 variable "allowed_ports" {
   type        = set(number)
-  description = "Tập các cổng mạng được phép"
+  description = "Set of allowed network ports"
   default     = [80, 443]
 }
 
 variable "common_tags" {
   type        = map(string)
-  description = "Các thẻ key-value dùng chung"
+  description = "Shared key-value tags"
   default     = {}
 }
 ```
 
-Ba kiểu thường dùng có đặc điểm khác nhau:
+The three commonly used types have different characteristics:
 
-| Kiểu | Đặc điểm | Dùng khi |
+| Type | Characteristics | Use When |
 |---|---|---|
-| `list(T)` | Có thứ tự, cho phép phần tử trùng lặp | Thứ tự phần tử có ý nghĩa hoặc cần truy cập theo chỉ số |
-| `set(T)` | Không có thứ tự ổn định và loại bỏ phần tử trùng lặp | Chỉ cần tập giá trị duy nhất |
-| `map(T)` | Ánh xạ khóa chuỗi tới các giá trị cùng kiểu | Cần tra cứu theo tên, chẳng hạn tags hoặc cấu hình theo vùng |
+| `list(T)` | Ordered, allows duplicate elements | Element order matters or index access is needed |
+| `set(T)` | No stable order and removes duplicates | Only a set of unique values is needed |
+| `map(T)` | Maps string keys to values of the same type | Lookup by name is needed, such as tags or per-region config |
 
-Có thể truy cập phần tử list bằng chỉ số, ví dụ `var.availability_zones[0]`; map được truy cập bằng khóa, ví dụ `var.common_tags["Owner"]`. Không nên dựa vào thứ tự hiển thị của set. Nếu thứ tự triển khai quan trọng, hãy chọn list.
+List elements can be accessed by index, such as `var.availability_zones[0]`; maps are accessed by key, such as `var.common_tags["Owner"]`. Do not rely on the display order of a set. If deployment order matters, choose `list`.
 
-Khi cung cấp giá trị collection, tất cả phần tử cần phù hợp với kiểu `T`. Ví dụ `list(string)` là danh sách các chuỗi; `map(number)` là ánh xạ các khóa chuỗi tới giá trị số.
+When providing a collection value, all elements must match type `T`. For example, `list(string)` is a list of strings; `map(number)` maps string keys to numeric values.
 
-## 5. Kiểu cấu trúc: object và tuple
+## 5. Structural Types: object and tuple
 
-Kiểu cấu trúc mô tả các trường hoặc vị trí có kiểu khác nhau. `object` xác định tên thuộc tính và kiểu tương ứng; `tuple` xác định kiểu của từng phần tử theo vị trí.
+Structural types describe fields or positions that have different types. `object` specifies attribute names and corresponding types; `tuple` specifies the type of each element by position.
 
-Ví dụ object mô tả cấu hình máy chủ:
+Example of an object describing a server configuration:
 
 ```hcl
 variable "server" {
@@ -151,11 +151,11 @@ variable "server" {
     monitoring    = bool
   })
 
-  description = "Cấu hình máy chủ ứng dụng"
+  description = "Application server configuration"
 }
 ```
 
-Giá trị truyền vào phải có các thuộc tính được khai báo và các giá trị tương thích kiểu:
+Passed values must have the declared attributes and type-compatible values:
 
 ```hcl
 server = {
@@ -166,21 +166,21 @@ server = {
 }
 ```
 
-Sau đó cấu hình có thể tham chiếu `var.server.name`, `var.server.disk_size_gb` hoặc thuộc tính khác. Object phù hợp khi các giá trị có tên và ý nghĩa riêng, giúp lời gọi module tự mô tả.
+The configuration can then reference `var.server.name`, `var.server.disk_size_gb`, or other attributes. Objects fit well when values have distinct names and meanings, making module calls self-describing.
 
-Tuple phù hợp với cấu trúc cố định theo vị trí:
+Tuples fit fixed positional structures:
 
 ```hcl
 variable "health_check" {
   type        = tuple([string, number, bool])
-  description = "Đường dẫn, chu kỳ kiểm tra và cờ bật kiểm tra"
+  description = "Path, check interval, and check enabled flag"
   default     = ["/health", 30, true]
 }
 ```
 
-Trong tuple trên, phần tử thứ nhất là string, phần tử thứ hai là number và phần tử thứ ba là bool. Khi đọc, có thể dùng `var.health_check[0]`, `var.health_check[1]` và `var.health_check[2]`. Vì ý nghĩa phụ thuộc vị trí, tuple thường kém dễ đọc hơn object khi có nhiều trường.
+In the tuple above, the first element is a string, the second is a number, and the third is a bool. When reading, you can use `var.health_check[0]`, `var.health_check[1]`, and `var.health_check[2]`. Because meaning depends on position, tuples are usually less readable than objects when there are many fields.
 
-Object type cũng hỗ trợ thuộc tính tùy chọn bằng `optional()` trong các phiên bản Terraform hỗ trợ tính năng này. Ví dụ:
+Object types also support optional attributes via `optional()` in Terraform versions that support this feature. For example:
 
 ```hcl
 variable "service" {
@@ -192,18 +192,18 @@ variable "service" {
 }
 ```
 
-Ở đây `name` là bắt buộc; `port` và `annotations` có thể được bỏ qua và nhận giá trị mặc định. Cần đặt ràng buộc phiên bản Terraform tương ứng trong `required_version` nếu module sử dụng tính năng này.
+Here `name` is required; `port` and `annotations` can be omitted and receive default values. Set a matching Terraform version constraint in `required_version` if the module uses this feature.
 
-## 6. Kiểu `any` và lựa chọn type constraint
+## 6. The `any` Type and Choosing a Type Constraint
 
-`any` là một placeholder trong type constraint để Terraform suy ra kiểu phù hợp từ giá trị thực tế. Nó không phải một kiểu dữ liệu động mà người viết nên dùng cho mọi biến. `any` có thể hữu ích khi module chỉ chuyển tiếp một giá trị tới một nơi chấp nhận cấu trúc linh hoạt mà không cần đọc hoặc biến đổi các phần tử bên trong.
+`any` is a placeholder in a type constraint for Terraform to infer a suitable type from the actual value. It is not a dynamic data type that authors should use for every variable. `any` can be useful when a module only forwards a value to a destination accepting flexible structures without reading or transforming the elements inside.
 
-Ví dụ:
+Example:
 
 ```hcl
 variable "document" {
   type        = any
-  description = "Dữ liệu cấu hình được chuyển tiếp nguyên dạng"
+  description = "Configuration data forwarded as-is"
 }
 
 output "encoded_document" {
@@ -211,13 +211,13 @@ output "encoded_document" {
 }
 ```
 
-Nếu module cần truy cập `var.document.name`, kiểm tra các thuộc tính hoặc áp dụng logic theo từng trường, nên khai báo `object({...})` với kiểu cụ thể. Kiểu rõ ràng giúp Terraform báo lỗi sớm và giúp người gọi hiểu giao diện cần truyền.
+If the module needs to access `var.document.name`, validate attributes, or apply per-field logic, declare `object({...})` with explicit types. Clear types help Terraform report errors early and help callers understand the required interface.
 
-Khi lựa chọn kiểu, hãy tự hỏi module cần biết điều gì về dữ liệu. Nếu chỉ cần một chuỗi thì dùng `string`; nếu cần tập khóa và giá trị thì dùng `map(T)`; nếu cần một cấu trúc có các trường xác định thì dùng `object`; chỉ dùng `any` khi thật sự cần tính linh hoạt đó.
+When choosing a type, ask what the module needs to know about the data. If it only needs a string, use `string`; if it needs a key-value collection, use `map(T)`; if it needs a structure with defined fields, use `object`; only use `any` when that flexibility is genuinely needed.
 
-## 7. Cung cấp biến cho root module và child module
+## 7. Supplying Variables to Root Modules and Child Modules
 
-Root module là module tại thư mục nơi người vận hành chạy Terraform. Giá trị đầu vào của root module có thể được cung cấp qua file biến, tham số dòng lệnh, biến môi trường hoặc cơ chế của pipeline. Ví dụ file `terraform.tfvars`:
+The root module is the module in the directory where the operator runs Terraform. Root module input values can be supplied through variable files, command-line flags, environment variables, or pipeline mechanisms. Example `terraform.tfvars` file:
 
 ```hcl
 region      = "ap-southeast-1"
@@ -225,15 +225,15 @@ environment = "development"
 replica_count = 2
 ```
 
-Một file biến có thể được truyền rõ ràng bằng `-var-file`:
+A variable file can be passed explicitly with `-var-file`:
 
 ```bash
 terraform plan -var-file="development.tfvars"
 ```
 
-Biến môi trường theo quy ước `TF_VAR_<tên_biến>` cũng có thể cấp giá trị, ví dụ `TF_VAR_region`. Không nên ghi secret trực tiếp trong file biến được commit hoặc trong lệnh có thể lưu vào lịch sử shell.
+Environment variables following the `TF_VAR_<variable_name>` convention can also supply values, such as `TF_VAR_region`. Do not write secrets directly in committed variable files or in commands that may be saved in shell history.
 
-Với child module, root module truyền giá trị qua các đối số của block `module`:
+For child modules, the root module passes values through the arguments of the `module` block:
 
 ```hcl
 module "application" {
@@ -245,106 +245,106 @@ module "application" {
 }
 ```
 
-Các tên `name`, `region` và `environment` phải khớp với biến mà child module khai báo. Biến trong child module không tự động kế thừa biến cùng tên từ root module; root module phải truyền giá trị rõ ràng. Điều này tạo ra giao diện module có thể đọc, kiểm thử và tái sử dụng độc lập.
+The names `name`, `region`, and `environment` must match the variables declared by the child module. Variables in a child module do not automatically inherit variables of the same name from the root module; the root module must pass values explicitly. This creates a module interface that can be read, tested, and reused independently.
 
-## 8. Kiểm tra giá trị bằng block `validation`
+## 8. Checking Values with `validation` Blocks
 
-Khai báo đúng kiểu chưa đủ để bảo đảm giá trị phù hợp với yêu cầu nghiệp vụ. Ví dụ, `string` vẫn có thể là chuỗi rỗng, tên môi trường không hợp lệ hoặc CIDR sai định dạng. Block `validation` đặt điều kiện cho giá trị biến và thông báo lỗi khi điều kiện không đạt.
+Declaring the right type is not enough to ensure a value satisfies business requirements. For example, a `string` can still be an empty string, an invalid environment name, or a malformed CIDR. A `validation` block sets conditions on the variable value and reports an error when the condition fails.
 
 ```hcl
 variable "environment" {
   type        = string
-  description = "Môi trường triển khai"
+  description = "Deployment environment"
 
   validation {
     condition     = contains(["development", "staging", "production"], var.environment)
-    error_message = "environment phải là development, staging hoặc production."
+    error_message = "environment must be development, staging, or production."
   }
 }
 ```
 
-`condition` phải trả về giá trị boolean. Nếu điều kiện là `false`, Terraform báo lỗi kèm `error_message`. Thông báo nên nêu rõ giá trị mong đợi hoặc cách sửa để người gọi có thể xử lý mà không phải đoán.
+`condition` must return a boolean value. If the condition is `false`, Terraform reports an error with `error_message`. The message should state the expected values or how to fix it so callers can resolve the issue without guessing.
 
-### Kiểm tra chuỗi
+### Validating Strings
 
-Có thể kiểm tra chuỗi không rỗng, độ dài và định dạng:
+You can validate non-empty strings, length, and format:
 
 ```hcl
 variable "project_name" {
   type        = string
-  description = "Tên dự án dùng làm tiền tố tài nguyên"
+  description = "Project name used as a resource prefix"
 
   validation {
     condition     = length(trimspace(var.project_name)) >= 3
-    error_message = "project_name phải có ít nhất 3 ký tự không tính khoảng trắng ở hai đầu."
+    error_message = "project_name must have at least 3 characters excluding leading and trailing whitespace."
   }
 
   validation {
     condition     = can(regex("^[a-z][a-z0-9-]{2,19}$", var.project_name))
-    error_message = "project_name phải dài 3 đến 20 ký tự, bắt đầu bằng chữ thường và chỉ chứa chữ thường, số hoặc dấu gạch ngang."
+    error_message = "project_name must be 3 to 20 characters, start with a lowercase letter, and contain only lowercase letters, numbers, or hyphens."
   }
 }
 ```
 
-`trimspace()` loại bỏ khoảng trắng ở đầu và cuối trước khi tính độ dài. `regex()` kiểm tra biểu thức chính quy; `can()` biến lỗi đánh giá biểu thức thành kết quả boolean để điều kiện validation có thể báo lỗi thân thiện.
+`trimspace()` removes leading and trailing whitespace before measuring length. `regex()` checks a regular expression; `can()` converts expression evaluation errors into a boolean result so the validation condition can report a friendly error.
 
-### Kiểm tra số
+### Validating Numbers
 
 ```hcl
 variable "replica_count" {
   type        = number
-  description = "Số bản sao của dịch vụ"
+  description = "Number of service replicas"
   default     = 2
 
   validation {
     condition     = var.replica_count >= 1 && var.replica_count <= 10
-    error_message = "replica_count phải nằm trong khoảng từ 1 đến 10."
+    error_message = "replica_count must be between 1 and 10."
   }
 }
 ```
 
-Điều kiện có thể kết hợp nhiều phép so sánh bằng `&&` hoặc `||`. Nếu cần số nguyên, có thể kiểm tra thêm `var.replica_count == floor(var.replica_count)`.
+Conditions can combine multiple comparisons with `&&` or `||`. If an integer is required, you can also check `var.replica_count == floor(var.replica_count)`.
 
-### Kiểm tra collection
+### Validating Collections
 
 ```hcl
 variable "availability_zones" {
   type        = list(string)
-  description = "Các Availability Zone sử dụng cho hệ thống"
+  description = "Availability Zones used for the system"
 
   validation {
     condition     = length(var.availability_zones) >= 2
-    error_message = "Cần cung cấp ít nhất hai Availability Zone."
+    error_message = "At least two Availability Zones must be provided."
   }
 
   validation {
     condition     = length(var.availability_zones) == length(toset(var.availability_zones))
-    error_message = "availability_zones không được chứa phần tử trùng lặp."
+    error_message = "availability_zones must not contain duplicate elements."
   }
 }
 ```
 
-Với `list`, có thể kiểm tra số lượng phần tử, phần tử trùng lặp hoặc tập giá trị được phép. Nếu thứ tự không có ý nghĩa và trùng lặp không được phép, cân nhắc khai báo kiểu `set(string)` ngay từ đầu.
+For `list`, you can check element count, duplicate elements, or allowed value sets. If order does not matter and duplicates are disallowed, consider declaring `set(string)` from the start.
 
-### Kiểm tra định dạng mạng
+### Validating Network Formats
 
 ```hcl
 variable "network_cidr" {
   type        = string
-  description = "Dải CIDR IPv4 của mạng"
+  description = "IPv4 CIDR range of the network"
 
   validation {
     condition     = can(cidrnetmask(var.network_cidr))
-    error_message = "network_cidr phải là một dải CIDR IPv4 hợp lệ."
+    error_message = "network_cidr must be a valid IPv4 CIDR range."
   }
 }
 ```
 
-`cidrnetmask()` chuyển CIDR IPv4 thành subnet mask; `can()` giúp điều kiện trả về `false` khi chuỗi không phải CIDR IPv4 hợp lệ. Kiểm tra cú pháp không thay thế việc xác minh dải mạng có phù hợp với kiến trúc, không chồng lấn với mạng khác và được nền tảng đích hỗ trợ hay không.
+`cidrnetmask()` converts an IPv4 CIDR into a subnet mask; `can()` makes the condition return `false` when the string is not a valid IPv4 CIDR. Syntax validation does not replace verifying whether the network range fits the architecture, does not overlap with other networks, and is supported by the target platform.
 
-## 9. Kết hợp kiểu dữ liệu và validation cho object
+## 9. Combining Data Types and Validation for Objects
 
-Với cấu hình nhiều thuộc tính có quan hệ với nhau, object giúp gom chúng thành một đầu vào có cấu trúc. Validation có thể kiểm tra thuộc tính hoặc quan hệ giữa các trường trong object:
+For configurations with multiple related attributes, objects group them into a structured input. Validation can check attributes or relationships between fields inside the object:
 
 ```hcl
 variable "service" {
@@ -355,87 +355,87 @@ variable "service" {
     max_replicas = number
   })
 
-  description = "Cấu hình triển khai dịch vụ"
+  description = "Service deployment configuration"
 
   validation {
     condition     = var.service.port >= 1 && var.service.port <= 65535
-    error_message = "service.port phải nằm trong khoảng cổng TCP/UDP hợp lệ từ 1 đến 65535."
+    error_message = "service.port must be within the valid TCP/UDP port range from 1 to 65535."
   }
 
   validation {
     condition     = var.service.min_replicas >= 1 && var.service.max_replicas >= var.service.min_replicas
-    error_message = "max_replicas phải lớn hơn hoặc bằng min_replicas và min_replicas phải ít nhất là 1."
+    error_message = "max_replicas must be greater than or equal to min_replicas, and min_replicas must be at least 1."
   }
 }
 ```
 
-Khi validation chứa nhiều điều kiện, nên tách thành nhiều block nếu chúng kiểm tra các quy tắc độc lập. Cách này giúp thông báo lỗi chỉ rõ vấn đề. Với các biểu thức có thể phát sinh lỗi như truy cập thuộc tính tùy chọn hoặc phân tích chuỗi, dùng `can()` hoặc `try()` phù hợp để tránh lỗi đánh giá ngoài ý muốn.
+When validation covers multiple conditions, split them into separate blocks if they test independent rules. This lets error messages pinpoint the issue. For expressions that might fail, such as accessing optional attributes or parsing strings, use `can()` or `try()` appropriately to avoid unexpected evaluation errors.
 
-## 10. Phân biệt validation của biến với các điều kiện khác
+## 10. Distinguishing Variable Validation from Other Checks
 
-Terraform có nhiều cơ chế kiểm tra, mỗi cơ chế gắn với một giai đoạn và đối tượng khác nhau:
+Terraform has multiple checking mechanisms, each tied to a different stage and target:
 
-| Cơ chế | Phạm vi | Mục đích |
+| Mechanism | Scope | Purpose |
 |---|---|---|
-| `variable` `validation` | Giá trị đầu vào của module | Từ chối dữ liệu đầu vào không hợp lệ |
-| `precondition` | Resource, data source hoặc output hỗ trợ điều kiện | Kiểm tra giả định trước khi thực hiện hoặc công bố giá trị |
-| `postcondition` | Resource hoặc data source hỗ trợ điều kiện | Kiểm tra thuộc tính sau khi đọc hoặc tạo đối tượng |
-| `check` block | Điều kiện cần giám sát trong cấu hình | Đánh giá assertion; cảnh báo khi điều kiện không đạt thay vì chặn plan/apply như validation |
+| `variable` `validation` | Module input values | Reject invalid input data |
+| `precondition` | Resources, data sources, or outputs supporting conditions | Verify assumptions before executing or exposing values |
+| `postcondition` | Resources or data sources supporting conditions | Verify attributes after reading or creating an object |
+| `check` block | Conditions to monitor in the configuration | Evaluate assertions; warns when failing instead of blocking plan/apply like validation |
 
-Ví dụ, biến `network_cidr` có thể xác minh chuỗi là CIDR hợp lệ. Nhưng nếu subnet phải nằm bên trong một VPC cụ thể, điều kiện đó có thể phụ thuộc vào thuộc tính của resource hoặc data source. Khi đó, precondition có thể phù hợp hơn vì nó kiểm tra quan hệ tại nơi resource được khai báo.
+For example, the `network_cidr` variable can verify that the string is a valid CIDR. However, if a subnet must reside inside a specific VPC, that condition may depend on attributes of a resource or data source. In that case, a precondition may be more suitable because it checks the relationship where the resource is declared.
 
-Không nên dùng validation của biến để cố kiểm tra trạng thái bên ngoài mà biến không đại diện. Hãy đặt quy tắc ở lớp có đủ thông tin và có ý nghĩa đúng với thời điểm kiểm tra.
+Do not use variable validation to try checking external state that the variable does not represent. Place each rule at the layer that has sufficient information and makes sense at check time.
 
-## 11. `sensitive`, `nullable` và dữ liệu đầu vào an toàn
+## 11. `sensitive`, `nullable`, and Safe Input Data
 
-Biến chứa token, mật khẩu hoặc dữ liệu không nên hiển thị công khai có thể được đánh dấu `sensitive = true`:
+Variables containing tokens, passwords, or data that should not be displayed publicly can be marked `sensitive = true`:
 
 ```hcl
 variable "database_password" {
   type        = string
-  description = "Mật khẩu tài khoản ứng dụng kết nối database"
+  description = "Password for the application database account"
   sensitive   = true
 }
 ```
 
-Terraform sẽ hạn chế hiển thị giá trị nhạy cảm trong một số đầu ra CLI và thông báo. Tuy nhiên, `sensitive` không mã hóa giá trị và không tự ngăn giá trị được lưu trong state hoặc plan. Vì vậy, cần bảo vệ backend, file state, plan artifact và log; cấp secret từ secret manager hoặc danh tính workload; không commit bí mật trong `.tfvars`.
+Terraform will restrict displaying sensitive values in certain CLI outputs and messages. However, `sensitive` does not encrypt values and does not prevent them from being stored in state or plans. Therefore, protect the backend, state files, plan artifacts, and logs; supply secrets from a secret manager or workload identity; and do not commit secrets in `.tfvars`.
 
-Thuộc tính `nullable` kiểm soát biến có chấp nhận `null` hay không. Mặc định biến cho phép `null`. Có thể đặt `nullable = false` để yêu cầu giá trị không-null:
+The `nullable` attribute controls whether a variable accepts `null`. By default, variables allow `null`. You can set `nullable = false` to require a non-null value:
 
 ```hcl
 variable "deployment_region" {
   type        = string
-  description = "Region triển khai, không được để null"
+  description = "Deployment region, cannot be null"
   nullable    = false
 }
 ```
 
-`nullable = false` chỉ ngăn giá trị null; nó không tự ngăn chuỗi rỗng hoặc chuỗi chỉ chứa khoảng trắng. Nếu những giá trị đó không hợp lệ, cần thêm validation như `length(trimspace(var.deployment_region)) > 0`.
+`nullable = false` only prevents `null`; it does not automatically reject empty strings or whitespace-only strings. If those values are invalid, add a validation such as `length(trimspace(var.deployment_region)) > 0`.
 
-Với secret, nên tránh đặt default. Biến bắt buộc giúp người vận hành hoặc pipeline cấp bí mật từ nguồn được kiểm soát. Không in biến nhạy cảm bằng output để tiện debug; nếu cần xác minh, chỉ kiểm tra sự hiện diện hoặc trạng thái đã được che giấu.
+For secrets, avoid setting defaults. Required variables ensure operators or pipelines supply secrets from controlled sources. Do not print sensitive variables via outputs for debugging convenience; if verification is needed, check only presence or masked status.
 
-## 12. Ví dụ hoàn chỉnh: module triển khai dịch vụ
+## 12. Complete Example: Service Deployment Module
 
-Ví dụ dưới đây kết hợp biến cơ bản, collection, object, giá trị mặc định và validation. File `variables.tf`:
+The example below combines basic variables, collections, objects, default values, and validation. File `variables.tf`:
 
 ```hcl
 variable "project_name" {
   type        = string
-  description = "Tên dự án dùng làm tiền tố tài nguyên"
+  description = "Project name used as a resource prefix"
 
   validation {
     condition     = can(regex("^[a-z][a-z0-9-]{2,19}$", var.project_name))
-    error_message = "project_name phải dài 3 đến 20 ký tự, bắt đầu bằng chữ thường và chỉ chứa chữ thường, số hoặc dấu gạch ngang."
+    error_message = "project_name must be 3 to 20 characters, start with a lowercase letter, and contain only lowercase letters, numbers, or hyphens."
   }
 }
 
 variable "environment" {
   type        = string
-  description = "Môi trường triển khai"
+  description = "Deployment environment"
 
   validation {
     condition     = contains(["development", "staging", "production"], var.environment)
-    error_message = "environment phải là development, staging hoặc production."
+    error_message = "environment must be development, staging, or production."
   }
 }
 
@@ -446,27 +446,27 @@ variable "service_config" {
     monitoring   = optional(bool, true)
   })
 
-  description = "Cấu hình cổng và số bản sao của dịch vụ"
+  description = "Service port and replica count configuration"
 
   validation {
     condition     = var.service_config.port >= 1 && var.service_config.port <= 65535
-    error_message = "service_config.port phải nằm trong khoảng từ 1 đến 65535."
+    error_message = "service_config.port must be between 1 and 65535."
   }
 
   validation {
     condition     = var.service_config.replica_count >= 1 && var.service_config.replica_count <= 10
-    error_message = "service_config.replica_count phải nằm trong khoảng từ 1 đến 10."
+    error_message = "service_config.replica_count must be between 1 and 10."
   }
 }
 
 variable "tags" {
   type        = map(string)
-  description = "Các thẻ gắn với tài nguyên"
+  description = "Tags attached to resources"
   default     = {}
 }
 ```
 
-File `main.tf` có thể sử dụng các biến như sau:
+File `main.tf` can use the variables as follows:
 
 ```hcl
 locals {
@@ -480,7 +480,7 @@ locals {
 }
 
 output "service_summary" {
-  description = "Tóm tắt cấu hình dịch vụ đã chuẩn hóa"
+  description = "Normalized service configuration summary"
   value = {
     name           = local.service_name
     port           = var.service_config.port
@@ -491,7 +491,7 @@ output "service_summary" {
 }
 ```
 
-Một file biến `development.tfvars`:
+A `development.tfvars` variable file:
 
 ```hcl
 project_name = "catalog"
@@ -507,37 +507,37 @@ tags = {
 }
 ```
 
-Trong ví dụ, `monitoring` được bỏ qua nên nhận giá trị mặc định `true`; `tags` được cung cấp một phần và được ghép với các thẻ chuẩn trong `locals`. Nếu `replica_count` là `0` hoặc `environment` là `test`, validation sẽ báo lỗi trước khi triển khai. Khi dùng ví dụ trong module thực tế, cần đặt `required_version` tương thích với thuộc tính object `optional()`.
+In this example, `monitoring` is omitted and receives the default value `true`; `tags` is partially provided and merged with standard tags in `locals`. If `replica_count` is `0` or `environment` is `test`, validation reports an error before deployment. When using this example in a real module, set `required_version` compatible with object `optional()` attributes.
 
-## 13. Kiểm tra và sử dụng biến trong quy trình làm việc
+## 13. Testing and Using Variables in the Workflow
 
-Một quy trình kiểm tra đầu vào cơ bản có thể thực hiện như sau:
+A basic input verification workflow can be performed as follows:
 
 ```bash
-# Chuẩn hóa định dạng HCL
+# Standardize HCL formatting
 terraform fmt -recursive
 
-# Kiểm tra cú pháp và cấu trúc cấu hình
+# Check configuration syntax and structure
 terraform validate
 
-# Lập kế hoạch với bộ giá trị của môi trường development
+# Plan with the development environment variable set
 terraform plan -var-file="development.tfvars"
 ```
 
-`terraform validate` kiểm tra tính hợp lệ của cấu hình trong ngữ cảnh đã khởi tạo. Khi giá trị biến được cung cấp, các điều kiện validation được đánh giá khi Terraform có đủ thông tin; một số biểu thức phụ thuộc giá trị chỉ biết sau apply có thể được kiểm tra muộn hơn. `terraform plan` cho thấy giá trị đầu vào tác động ra sao tới resource và giúp review thay đổi trước khi apply.
+`terraform validate` checks configuration validity within an initialized context. When variable values are supplied, validation conditions are evaluated once Terraform has enough information; some expressions depending on values only known after apply may be checked later. `terraform plan` shows how input values affect resources and lets you review changes before applying.
 
-Khi kiểm thử module, nên có trường hợp hợp lệ và không hợp lệ cho từng quy tắc quan trọng. Kiểm tra giá trị biên như số nhỏ nhất, lớn nhất, chuỗi rỗng, phần tử trùng lặp và cấu trúc object thiếu thuộc tính. Có thể dùng Terraform test hoặc các pipeline kiểm thử module để tự động hóa những trường hợp này; thông báo lỗi cần đủ rõ để người dùng biết cách sửa đầu vào.
+When testing a module, include both valid and invalid cases for each key rule. Test boundary values such as minimum and maximum numbers, empty strings, duplicate elements, and object structures missing attributes. You can use Terraform tests or module testing pipelines to automate these cases; error messages must be clear enough for users to know how to fix their inputs.
 
-## 14. Lỗi thường gặp và cách xử lý
+## 14. Common Errors and Resolutions
 
-| Lỗi hoặc tình huống | Nguyên nhân thường gặp | Cách xử lý |
+| Error or Situation | Common Cause | Resolution |
 |---|---|---|
-| No value for required variable | Biến không có default và không được cấp giá trị | Truyền biến qua file biến, CLI, môi trường hoặc lời gọi module |
-| Invalid value for input variable | Giá trị không phù hợp kiểu hoặc validation không đạt | Đọc thông báo lỗi, kiểm tra type constraint và điều kiện |
-| Incorrect attribute value type | Giá trị collection hoặc object có phần tử sai kiểu | Kiểm tra cấu trúc và kiểu của từng trường, phần tử |
-| Giá trị chuỗi rỗng vẫn được chấp nhận | Chỉ khai báo `nullable = false` | Thêm validation kiểm tra `trimspace()` và độ dài |
-| Child module thiếu biến | Root module chưa truyền đối số cần thiết | Bổ sung giá trị trong block `module` hoặc khai báo default phù hợp trong child module |
-| Biến nhạy cảm xuất hiện trong log/state | Chỉ đánh dấu sensitive nhưng chưa bảo vệ nơi lưu trữ và log | Dùng secret manager, giới hạn quyền và bảo vệ state/plan |
-| Validation khó hiểu hoặc báo sai | Điều kiện phức tạp, lỗi hàm chưa được xử lý | Tách quy tắc thành nhiều block và dùng `can()`/`try()` khi phù hợp |
+| No value for required variable | Variable has no default and was not supplied a value | Pass the variable via variable file, CLI, environment, or module call |
+| Invalid value for input variable | Value does not match type or failed validation | Read the error message, check type constraints and conditions |
+| Incorrect attribute value type | Collection or object value has an element with the wrong type | Check the structure and type of each field or element |
+| Empty string value is still accepted | Only `nullable = false` was declared | Add a validation checking `trimspace()` and length |
+| Child module missing variable | Root module did not pass the required argument | Add the value in the `module` block or declare a suitable default in the child module |
+| Sensitive variable appears in logs/state | Marked sensitive without protecting storage and logs | Use a secret manager, restrict permissions, and protect state/plans |
+| Validation is confusing or fails unexpectedly | Complex condition with unhandled function errors | Split rules into multiple blocks and use `can()`/`try()` where appropriate |
 
-Khi thiết kế giao diện module, hãy chọn kiểu cụ thể nhất có thể, dùng default cho những lựa chọn thực sự có giá trị chuẩn, giữ đầu vào cốt lõi ở trạng thái bắt buộc và viết validation cho quy tắc nghiệp vụ. Mô tả biến phải nói rõ ý nghĩa và giới hạn; secret cần được cấp từ nguồn an toàn; mọi thay đổi đầu vào nên được kiểm tra qua plan. Các thực hành này giúp Terraform triển khai hạ tầng nhất quán và giảm lỗi do cấu hình sai.
+When designing a module interface, choose the most specific types possible, use defaults for choices that truly have standard values, keep core inputs required, and write validations for business rules. Variable descriptions must clearly state meanings and limits; secrets must come from secure sources; all input changes should be inspected through a plan. These practices help Terraform deploy infrastructure consistently and reduce misconfiguration errors.

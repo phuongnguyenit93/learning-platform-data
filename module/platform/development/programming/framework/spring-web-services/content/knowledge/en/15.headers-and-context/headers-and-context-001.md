@@ -1,27 +1,27 @@
-# SOAP header nghiệp vụ và dữ liệu định tuyến, bảo mật
+# Business SOAP Headers and Routing, Security Data
 
-Một dịch vụ SOAP theo hướng **contract-first** không chỉ có nội dung nghiệp vụ trong `soap:Body`. Thông điệp còn có thể mang `soap:Header` chứa **mã tương quan**, **định danh yêu cầu**, **thông tin nguồn gọi**, **chỉ dẫn định tuyến**, hoặc **dữ liệu bảo mật** như WS-Security UsernameToken, Timestamp và XML Signature. Khi tích hợp các hệ thống doanh nghiệp, việc không phân biệt rõ những loại dữ liệu này có thể gây lỗi định tuyến, mất khả năng truy vết, chấp nhận nhầm quyền truy cập hoặc làm chữ ký XML không còn hợp lệ.
+A **contract-first** SOAP service does not only have business content in `soap:Body`. Messages can also carry `soap:Header` containing **correlation IDs**, **request identifiers**, **caller source information**, **routing directives**, or **security data** such as WS-Security UsernameToken, Timestamp, and XML Signature. When integrating enterprise systems, failing to clearly distinguish between these types of data can cause routing errors, loss of traceability, improper access grants, or invalidated XML signatures.
 
-Bài học thuộc chương **Header và ngữ cảnh** của module **SPRING_WEB_SERVICES**. Mục tiêu là hiểu từ giao thức SOAP, hợp đồng XSD/WSDL tới cách khai báo/đọc/ghi header trong Spring Web Services (Spring-WS), chuyển thông tin sang **ngữ cảnh xử lý an toàn**, và kiểm thử hành vi của SOAP client/endpoint. Các nội dung liên quan JAXB/OXM, SOAP Fault, interceptor, XML security, WS-Security và chứng chỉ được đặt đúng vai trò để bảo đảm tích hợp ổn định.
+This lesson belongs to the **Headers and Context** chapter of the **SPRING_WEB_SERVICES** module. The goal is to understand everything from the SOAP protocol and XSD/WSDL contracts to declaring/reading/writing headers in Spring Web Services (Spring-WS), transferring information into a **verified processing context**, and testing SOAP client/endpoint behavior. Related topics such as JAXB/OXM, SOAP Fault, interceptors, XML security, WS-Security, and certificates are placed in their proper roles to ensure stable integration.
 
-**Tư tưởng trung tâm:** `soap:Header` là **vùng mở rộng của thông điệp SOAP**, không phải một bản ghi đã được xác thực. **Header nghiệp vụ**, **header định tuyến** và **header bảo mật** có thể cùng tồn tại nhưng khác namespace, mục đích, quy tắc tin cậy và người chịu trách nhiệm xử lý.
+**Central idea:** `soap:Header` is an **extensibility area of a SOAP message**, not a pre-authenticated record. **Business headers**, **routing headers**, and **security headers** can coexist, but they differ in namespace, purpose, trust rules, and responsible handlers.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt SOAP Envelope, Header, Body, HTTP headers và thông tin ngữ cảnh chỉ tồn tại bên trong server.
-- Đọc QName của các **header blocks** và giải thích `mustUnderstand`, `actor`, `role`, `relay` trong SOAP 1.1 và SOAP 1.2.
-- Thiết kế header nghiệp vụ có XSD rõ ràng, liên hệ với `wsdl:message` và `soap:header` của WSDL 1.1.
-- Nhận diện WS-Addressing `To`, `Action`, `MessageID`, `ReplyTo`, `RelatesTo` và phân biệt chúng với SOAPAction hay `@PayloadRoot`.
-- Phân biệt `wsse:Security`, token, timestamp, signature và bảo mật TLS/HTTP; tránh coi trường tenant/caller do client gửi như bằng chứng danh tính.
-- Dùng Spring-WS để đọc header trong endpoint, viết header từ `WebServiceTemplate` và tổ chức interceptor/context mà không lẫn trạng thái giữa các request.
-- Xác định lỗi phải chuyển thành SOAP Fault, đặc biệt khi có header `mustUnderstand` mà node nhận không xử lý được.
-- Lập ma trận test header, QName, bảo mật, tương quan và khả năng tương thích.
+- Distinguish between SOAP Envelope, Header, Body, HTTP headers, and context information that only exists inside the server.
+- Read the QName of **header blocks** and explain `mustUnderstand`, `actor`, `role`, and `relay` in SOAP 1.1 and SOAP 1.2.
+- Design business headers with a clear XSD, linking them to `wsdl:message` and `soap:header` in WSDL 1.1.
+- Identify WS-Addressing `To`, `Action`, `MessageID`, `ReplyTo`, and `RelatesTo`, and distinguish them from SOAPAction or `@PayloadRoot`.
+- Distinguish `wsse:Security`, tokens, timestamps, signatures, and TLS/HTTP security; avoid treating client-sent tenant/caller fields as proof of identity.
+- Use Spring-WS to read headers in an endpoint, write headers from `WebServiceTemplate`, and organize interceptors/context without mixing state across requests.
+- Determine when errors must be converted into a SOAP Fault, especially when a `mustUnderstand` header cannot be processed by the receiving node.
+- Build a test matrix covering headers, QNames, security, correlation, and interoperability.
 
-## 2. Cấu trúc SOAP Envelope: Header đứng ở đâu?
+## 2. SOAP Envelope Structure: Where Does the Header Sit?
 
-SOAP 1.1 sử dụng namespace `http://schemas.xmlsoap.org/soap/envelope/`. Một Envelope có thể chứa một `Header` tùy chọn, sau đó là một `Body` bắt buộc.
+SOAP 1.1 uses the namespace `http://schemas.xmlsoap.org/soap/envelope/`. An Envelope can contain an optional `Header`, followed by a mandatory `Body`.
 
 ```xml
 <soap:Envelope
@@ -42,58 +42,58 @@ SOAP 1.1 sử dụng namespace `http://schemas.xmlsoap.org/soap/envelope/`. Mộ
 </soap:Envelope>
 ```
 
-Ở đây, `ctx:ClientContext` là một **header block**: phần tử con trực tiếp của `soap:Header`. Còn `ctx:correlationId` và `ctx:sourceSystem` là phần tử con **bên trong header block**.
+Here, `ctx:ClientContext` is a **header block**: a direct child element of `soap:Header`. Meanwhile, `ctx:correlationId` and `ctx:sourceSystem` are child elements **inside the header block**.
 
-Một thông điệp có thể mang nhiều header blocks độc lập:
+A message can carry multiple independent header blocks:
 
 ```text
 SOAP Envelope
 ├── SOAP Header
-│   ├── ctx:ClientContext        (nghiệp vụ / quan sát)
-│   ├── wsa:Action               (WS-Addressing, nếu dùng)
-│   ├── wsa:MessageID            (WS-Addressing, nếu dùng)
-│   └── wsse:Security            (WS-Security, nếu dùng)
+│   ├── ctx:ClientContext        (business / observability)
+│   ├── wsa:Action               (WS-Addressing, if used)
+│   ├── wsa:MessageID            (WS-Addressing, if used)
+│   └── wsse:Security            (WS-Security, if used)
 └── SOAP Body
     └── ord:GetOrderStatusRequest
 ```
 
-**SOAP Header khác SOAP Body.** Đối với endpoint Spring-WS định tuyến bằng `@PayloadRoot`, thông thường QName của **phần tử payload đầu tiên trong Body** dùng để tìm handler. Chỉ vì SOAP Header có `ctx:ClientContext` hoặc `wsa:Action` không có nghĩa `@PayloadRoot` sẽ tự chuyển sang sử dụng chúng.
+**SOAP Header is distinct from SOAP Body.** For a Spring-WS endpoint routing with `@PayloadRoot`, the QName of the **first payload element inside the Body** is normally used to locate the handler. Just because the SOAP Header has `ctx:ClientContext` or `wsa:Action` does not mean `@PayloadRoot` will automatically switch to using them.
 
-### Phân biệt các lớp “header”
+### Distinguishing the Layers of "Headers"
 
-| Tên | Nằm ở đâu? | Ví dụ | Ai xử lý? |
+| Name | Where is it located? | Example | Who processes it? |
 |---|---|---|---|
-| **HTTP header** | HTTP request/response, ngoài XML Envelope | `Authorization`, `Content-Type`, `SOAPAction` | Transport, gateway, HTTP security |
-| **SOAP header block** | Bên trong `soap:Header` | `ctx:ClientContext` | SOAP node, endpoint/interceptor |
-| **WS-Addressing header** | SOAP Header theo chuẩn WS-Addressing | `wsa:Action`, `wsa:MessageID` | Hạ tầng WS-Addressing / ứng dụng |
-| **WS-Security header** | `wsse:Security` trong SOAP Header | `wsu:Timestamp`, `ds:Signature` | Security engine/interceptor |
-| **Application request context** | Bộ nhớ xử lý bên trong server | Caller đã xác thực, correlation ID đã chuẩn hóa | Framework và business code |
-| **SOAP Body payload** | Trong `soap:Body` | `ord:GetOrderStatusRequest` | JAXB/OXM, schema validator, endpoint |
+| **HTTP header** | HTTP request/response, outside the XML Envelope | `Authorization`, `Content-Type`, `SOAPAction` | Transport, gateway, HTTP security |
+| **SOAP header block** | Inside `soap:Header` | `ctx:ClientContext` | SOAP node, endpoint/interceptor |
+| **WS-Addressing header** | SOAP Header per the WS-Addressing standard | `wsa:Action`, `wsa:MessageID` | WS-Addressing infrastructure / application |
+| **WS-Security header** | `wsse:Security` inside SOAP Header | `wsu:Timestamp`, `ds:Signature` | Security engine/interceptor |
+| **Application request context** | Processing memory inside the server | Authenticated caller, normalized correlation ID | Framework and business code |
+| **SOAP Body payload** | Inside `soap:Body` | `ord:GetOrderStatusRequest` | JAXB/OXM, schema validator, endpoint |
 
-Không dùng từ “header” chung chung trong đặc tả tích hợp: hãy ghi rõ **HTTP header** hay **SOAP header block**, namespace nào, mức độ bắt buộc, ai kiểm chứng và điều kiện phản hồi lỗi.
+Do not use the generic term "header" in integration specifications: explicitly state **HTTP header** or **SOAP header block**, which namespace it belongs to, whether it is required, who validates it, and the error response conditions.
 
-## 3. Header blocks cũng được định danh bằng QName
+## 3. Header Blocks Are Also Identified by QName
 
-Giống phần tử nghiệp vụ, tên header được xác định bằng **namespace URI + local name**, không phải prefix.
+Just like business elements, a header's name is identified by **namespace URI + local name**, not by its prefix.
 
-Hai header sau có cùng expanded QName:
+The following two headers have the same expanded QName:
 
 ```xml
 <a:ClientContext xmlns:a="urn:example:orders:header:v1"/>
 <b:ClientContext xmlns:b="urn:example:orders:header:v1"/>
 ```
 
-QName ở cả hai là:
+The QName in both cases is:
 
 ```text
 {urn:example:orders:header:v1}ClientContext
 ```
 
-Nếu đổi URI `urn:example:orders:header:v1` thành `urn:example:orders:header:v2` thì đã đổi QName dù vẫn viết `a:ClientContext`. Spring-WS nên kiểm tra QName của header bằng `javax.xml.namespace.QName` hoặc XML parser namespace-aware, không so chuỗi prefix `a`/`b`.
+If you change the URI `urn:example:orders:header:v1` to `urn:example:orders:header:v2`, you have changed the QName even if you still write `a:ClientContext`. Spring-WS should check header QNames using `javax.xml.namespace.QName` or a namespace-aware XML parser, rather than comparing prefix strings `a`/`b`.
 
-**SOAP Header có thể chứa nhiều namespace** trong cùng thông điệp: header nghiệp vụ `urn:example:orders:header:v1`, body `urn:example:orders:body:v1`, WS-Addressing và WS-Security theo chuẩn riêng. Đây là thiết kế bình thường, không phải “sai namespace”.
+**A SOAP Header can contain multiple namespaces** within the same message: business header `urn:example:orders:header:v1`, body `urn:example:orders:body:v1`, and WS-Addressing and WS-Security in their own standards. This is normal design, not a "wrong namespace".
 
-### Default namespace và lỗi thường gặp
+### Default Namespace and Common Mistakes
 
 ```xml
 <soap:Header xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/">
@@ -103,7 +103,7 @@ Nếu đổi URI `urn:example:orders:header:v1` thành `urn:example:orders:heade
 </soap:Header>
 ```
 
-Phần tử `ClientContext` và `correlationId` đều thuộc default namespace `urn:example:orders:header:v1`, tương đương cách ghi có prefix `ctx`. Nhưng:
+Both `ClientContext` and `correlationId` belong to the default namespace `urn:example:orders:header:v1`, equivalent to writing them with the `ctx` prefix. However, in:
 
 ```xml
 <soap:Header
@@ -115,29 +115,29 @@ Phần tử `ClientContext` và `correlationId` đều thuộc default namespace
 </soap:Header>
 ```
 
-thì `correlationId` **không namespace** (không có default namespace), dù root đúng QName. Nếu XSD yêu cầu các phần tử con `qualified`, header sẽ không hợp lệ.
+`correlationId` has **no namespace** (no default namespace), even though the root has the right QName. If the XSD requires child elements to be `qualified`, the header will be invalid.
 
-Một lỗi nguy hiểm hơn là đặt default namespace SOAP lên cả phần tử nghiệp vụ: header `ClientContext` có thể vô tình trở thành phần tử thuộc SOAP Envelope namespace. Luôn inspect QName thực tế thay vì đoán từ tên thẻ.
+A more dangerous mistake is placing the SOAP default namespace over business elements as well: the `ClientContext` header could accidentally become an element in the SOAP Envelope namespace. Always inspect the actual QName instead of guessing from the tag name.
 
-## 4. Thiết kế header nghiệp vụ: cần truyền gì và không nên truyền gì?
+## 4. Designing Business Headers: What to Send and What Not to Send?
 
-Header nghiệp vụ phù hợp với **metadata của lần trao đổi**, khi thông tin đó không phải phần chính của hành động nghiệp vụ. Ví dụ với dịch vụ tra cứu đơn hàng:
+Business headers are suited for **exchange metadata** when that information is not the core part of the business action. For example, with an order status lookup service:
 
-| Trường | Ý nghĩa | Chính sách tham khảo |
+| Field | Meaning | Reference Policy |
 |---|---|---|
-| `correlationId` | Kết nối log/request giữa các hệ thống | Sinh/chuẩn hóa nếu thiếu; giới hạn độ dài và ký tự |
-| `sourceSystem` | Hệ thống tự khai báo nguồn gửi | Hữu ích để quan sát; không dùng độc lập để cấp quyền |
-| `tenantHint` | Gợi ý tenant cho định tuyến nghiệp vụ | Phải đối chiếu với danh tính đã xác thực |
-| `locale` | Ngôn ngữ ưa thích cho thông điệp người dùng | Ràng buộc tập giá trị, không đưa thẳng vào XPath/SQL |
-| `idempotencyKey` | Định danh chống lặp khi thao tác có side effect | Cần unique constraint/store và chính sách retry |
-| `businessProcessId` | Định danh luồng quy trình liên hệ nhiều operation | Không tự thay thế WS-Addressing MessageID |
-| `deadline` | Yêu cầu thời hạn xử lý từ phía client | Server đặt trần/giới hạn đáng tin, không bỏ qua timeout nội bộ |
+| `correlationId` | Correlates logs/requests across systems | Generate/normalize if missing; limit length and characters |
+| `sourceSystem` | Self-declared sending system | Useful for observability; do not use alone to grant permissions |
+| `tenantHint` | Tenant hint for business routing | Must be cross-checked against the authenticated identity |
+| `locale` | Preferred language for user messages | Constrain to allowed values, do not pass directly into XPath/SQL |
+| `idempotencyKey` | Deduplication identifier for operations with side effects | Requires a unique constraint/store and retry policy |
+| `businessProcessId` | Process flow identifier linking multiple operations | Does not automatically replace WS-Addressing MessageID |
+| `deadline` | Client-requested processing deadline | Server enforces a trusted ceiling/limit, does not ignore internal timeouts |
 
-Không phải mọi metadata đều cần ở SOAP Header. Nếu một trường trực tiếp quyết định **nghĩa của operation** hoặc bắt buộc để nghiệp vụ xử lý, đưa vào SOAP Body cũng có thể hợp lý. Quyết định dựa trên thiết kế contract, khả năng sinh client và sự rõ ràng đối với đối tác.
+Not all metadata needs to live in the SOAP Header. If a field directly determines the **semantics of the operation** or is mandatory for business processing, putting it in the SOAP Body can also be reasonable. Base the decision on contract design, client generation capabilities, and clarity for partners.
 
-### Tránh đặt credential tùy ý trong header nghiệp vụ
+### Avoid Putting Arbitrary Credentials in Business Headers
 
-Không tự tạo:
+Do not invent:
 
 ```xml
 <ctx:ClientContext>
@@ -146,13 +146,13 @@ Không tự tạo:
 </ctx:ClientContext>
 ```
 
-rồi mặc định coi đó là sự thật. Bất kỳ client nào tự soạn XML đều có thể điền các giá trị này nếu không có cơ chế xác thực và kiểm tra toàn vẹn. Danh tính, role/permission và tenant đáng tin phải được **xác minh ở tầng security** (TLS/mTLS, HTTP auth, WS-Security hoặc cơ chế được hai bên phê duyệt), rồi mới đưa vào business context.
+and treat it as truth by default. Any client crafting XML can fill in these values if there is no authentication and integrity verification mechanism. Trusted identity, roles/permissions, and tenant must be **verified at the security layer** (TLS/mTLS, HTTP auth, WS-Security, or a mutually approved mechanism) before being placed into the business context.
 
-`correlationId` cũng là dữ liệu do phía gửi cung cấp; cần giới hạn độ dài, định dạng, tránh newline/log injection và không để nó trở thành khóa truy cập dữ liệu nhạy cảm.
+`correlationId` is also sender-supplied data; you should restrict its length and format, prevent newline/log injection, and never let it become an access key to sensitive data.
 
-## 5. XSD contract-first cho SOAP header và body
+## 5. Contract-First XSD for SOAP Header and Body
 
-Để mô tả header rõ ràng, có thể định nghĩa một **global element** trong XSD riêng, bên cạnh XSD nghiệp vụ của Body. Ví dụ `order-header-v1.xsd`:
+To describe a header clearly, you can define a **global element** in a separate XSD alongside the business XSD for the Body. For example, `order-header-v1.xsd`:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -183,9 +183,9 @@ rồi mặc định coi đó là sự thật. Bất kỳ client nào tự soạn
                             type="xs:string"
                             minOccurs="0"/>
             </xs:sequence>
-            <!-- Cho phép thuộc tính từ namespace SOAP,
-                 chẳng hạn soap:mustUnderstand, nếu có.
-                 Không thay thế việc xử lý protocol. -->
+            <!-- Allow attributes from the SOAP namespace,
+                 such as soap:mustUnderstand, if present.
+                 Does not replace protocol processing. -->
             <xs:anyAttribute namespace="##other"
                              processContents="lax"/>
         </xs:complexType>
@@ -193,7 +193,7 @@ rồi mặc định coi đó là sự thật. Bất kỳ client nào tự soạn
 </xs:schema>
 ```
 
-Và `order-body-v1.xsd`:
+And `order-body-v1.xsd`:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -222,22 +222,22 @@ Và `order-body-v1.xsd`:
 </xs:schema>
 ```
 
-Trong ví dụ này:
+In this example:
 
-- SOAP Header dùng `{urn:example:orders:header:v1}ClientContext`.
-- SOAP Body request dùng `{urn:example:orders:body:v1}GetOrderStatusRequest`.
-- Hai namespace được **cố ý tách rời** để versioning chính sách metadata không mặc nhiên đổi toàn bộ payload nghiệp vụ.
-- `xs:sequence` yêu cầu các child trong `ClientContext` theo thứ tự đã khai báo.
-- `processContents="lax"` trên `xs:anyAttribute` cho phép một số thuộc tính SOAP ngoài namespace header khi có cấu hình tương ứng; nó **không có nghĩa** bỏ qua yêu cầu mustUnderstand hoặc tùy tiện chấp nhận mọi header khác.
-- `idempotencyKey` trong header có thể hữu ích cho operation ghi dữ liệu; đối với `GetOrderStatus` chỉ là minh họa cấu trúc dùng chung, không nên suy ra operation tra cứu cần cơ chế ghi chống lặp.
+- The SOAP Header uses `{urn:example:orders:header:v1}ClientContext`.
+- The SOAP Body request uses `{urn:example:orders:body:v1}GetOrderStatusRequest`.
+- The two namespaces are **deliberately separated** so that versioning metadata policies does not automatically change the entire business payload.
+- `xs:sequence` requires child elements inside `ClientContext` to follow the declared order.
+- `processContents="lax"` on `xs:anyAttribute` allows certain SOAP attributes outside the header namespace when configured accordingly; it **does not mean** skipping mustUnderstand requirements or arbitrarily accepting any other header.
+- `idempotencyKey` in the header can be useful for write operations; for `GetOrderStatus` it only illustrates a shared structure, and you should not infer that a lookup operation needs deduplication for writes.
 
-**Cảnh báo validation:** `PayloadValidatingInterceptor` của Spring-WS tập trung vào **payload của SOAP Body**. Việc nó kiểm XSD Body không tự chứng minh `ClientContext` trong SOAP Header đã đúng schema. Header cần được parse/validate tường minh qua component phụ trách, hoặc giải pháp validation được cấu hình riêng.
+**Validation warning:** Spring-WS's `PayloadValidatingInterceptor` focuses on the **SOAP Body payload**. Passing XSD validation on the Body does not prove that `ClientContext` in the SOAP Header is schema-valid. The header must be explicitly parsed/validated by its responsible component or a separately configured validation solution.
 
-## 6. WSDL 1.1 khai báo SOAP Header ở đâu?
+## 6. Where Does WSDL 1.1 Declare SOAP Headers?
 
-Trong WSDL 1.1, đầu tiên phải có các `wsdl:message` và `wsdl:part` trỏ đến **global element** tương ứng trong XSD. SOAP header được gắn với input/output ở **lớp binding**, thường bằng phần tử `soap:header`.
+In WSDL 1.1, you must first have `wsdl:message` and `wsdl:part` pointing to the corresponding **global element** in the XSD. The SOAP header is attached to input/output at the **binding layer**, typically via the `soap:header` element.
 
-Một WSDL 1.1 **minh họa** đủ các thành phần chính (đường dẫn XSD phải được công bố/truy cập đúng từ URL WSDL):
+An **illustrative** WSDL 1.1 with all key parts (the XSD paths must be published/accessible properly from the WSDL URL):
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -316,7 +316,7 @@ Một WSDL 1.1 **minh họa** đủ các thành phần chính (đường dẫn X
 </wsdl:definitions>
 ```
 
-Đường truy vết:
+Traceability path:
 
 ```text
 wsdl:binding / wsdl:operation / wsdl:input
@@ -332,20 +332,20 @@ wsdl:binding / wsdl:operation / wsdl:input
     -> XSD element ctx:ClientContext
 ```
 
-**Quan trọng:**
+**Important:**
 
-1. `soap:header` nằm ở **binding**; `wsdl:portType` vẫn mô tả operation request–response với một input và một output. Một SOAP header không tạo ra operation mới.
-2. Header message có thể được khai báo **riêng** với message của Body, như ví dụ này. WSDL cho phép binding header tham chiếu message/part tương ứng.
-3. `wsdl:part/@element` trỏ đến **global element**, không phải chỉ tên `xs:complexType`.
-4. `soap:header` là mô tả đóng gói trên wire, **không tự kiểm tra** chữ ký, token, quyền truy cập hay phát sinh SOAP Fault.
-5. WSDL 1.1 không diễn đạt đầy đủ mọi ràng buộc “header này bắt buộc để được cấp quyền” hoặc WS-SecurityPolicy. Cần tài liệu contract và policy bảo mật đi kèm, cùng test interoperability.
-6. Nếu WSDL có import XSD tương đối nhưng server không công bố hai tệp XSD đó, công cụ sinh client có thể thất bại dù endpoint chạy được.
+1. `soap:header` resides in the **binding**; `wsdl:portType` still describes a request–response operation with one input and one output. A SOAP header does not create a new operation.
+2. Header messages can be declared **separately** from the Body message, as shown in this example. WSDL allows the binding header to reference the corresponding message/part.
+3. `wsdl:part/@element` points to a **global element**, not merely an `xs:complexType` name.
+4. `soap:header` is a wire-level packaging description; it **does not automatically verify** signatures, tokens, permissions, or generate SOAP Faults.
+5. WSDL 1.1 cannot fully express every constraint such as "this header is required for authorization" or WS-SecurityPolicy. Accompanying contract documentation, security policies, and interoperability tests are needed.
+6. If the WSDL has relative XSD imports but the server does not publish those two XSD files, client generation tools can fail even when the endpoint runs properly.
 
-Nếu hợp đồng tích hợp rất chặt về `soap:header`, fault và WS-Policy, việc duy trì **WSDL tĩnh** do nhóm sở hữu thường dễ kiểm soát hơn so với chỉ sinh WSDL từ quy ước Request/Response của XSD. Hãy luôn kiểm tra WSDL thực sự được công bố.
+If the integration contract is strict about `soap:header`, faults, and WS-Policy, maintaining a **static WSDL** owned by the team is often easier to control than solely generating WSDL from XSD Request/Response conventions. Always inspect the actual published WSDL.
 
-## 7. `mustUnderstand`: yêu cầu xử lý chứ không phải “có thể bỏ qua”
+## 7. `mustUnderstand`: Required Processing Rather Than "Can Be Ignored"
 
-`mustUnderstand` là một thuộc tính SOAP protocol trên **header block**, dùng để yêu cầu node SOAP được nhắm tới phải hiểu và xử lý phần header theo nghĩa của nó. Giá trị đó không tự biến nội dung header thành đáng tin hay hợp lệ.
+`mustUnderstand` is a SOAP protocol attribute on a **header block**, used to require the targeted SOAP node to understand and process the header according to its semantics. That value does not by itself make the header content trusted or valid.
 
 SOAP 1.1:
 
@@ -359,39 +359,39 @@ SOAP 1.1:
 </ctx:ClientContext>
 ```
 
-Nếu node nhận là đích xử lý header block này mà **không hiểu/không thể xử lý theo yêu cầu**, nó cần tuân thủ quy tắc xử lý `MustUnderstand` của SOAP, thường bằng một SOAP Fault tương ứng, thay vì lặng lẽ bỏ qua rồi tiếp tục xử lý như thành công.
+If the receiving node is the intended processor of this header block and **does not understand or cannot process it as required**, it must follow SOAP's `MustUnderstand` processing rules, typically returning a corresponding SOAP Fault instead of silently ignoring it and continuing as if successful.
 
-### Những điều `mustUnderstand` không nói lên
+### What `mustUnderstand` Does Not Guarantee
 
-- Không chứng minh `sourceSystem` đã được xác thực.
-- Không tự kích hoạt Spring-WS parser XSD cho header.
-- Không tự yêu cầu hệ thống ký/mã hóa header.
-- Không tự làm header hiện diện trong mọi request hoặc được sinh đúng bởi client.
-- Không tự định nghĩa behavior nghiệp vụ khi field bên trong sai.
-- Không cho phép server tùy ý bỏ qua header nhắm tới mình với `mustUnderstand="1"`.
+- Does not prove `sourceSystem` is authenticated.
+- Does not automatically trigger a Spring-WS XSD parser for the header.
+- Does not automatically require the system to sign/encrypt the header.
+- Does not automatically ensure the header is present in every request or generated properly by the client.
+- Does not define business behavior when inner fields are invalid.
+- Does not allow the server to arbitrarily ignore a header targeted at it with `mustUnderstand="1"`.
 
-Một header **không có mustUnderstand** vẫn có thể là **bắt buộc theo contract nghiệp vụ**. Khi đó ứng dụng phải xác minh sự hiện diện và nội dung của nó, rồi trả lỗi theo quy ước khi thiếu/sai. Ngược lại, `mustUnderstand="1"` nhấn mạnh nghĩa vụ xử lý theo SOAP protocol, không thay thế chính sách truy cập của ứng dụng.
+A header **without mustUnderstand** can still be **mandatory under the business contract**. In that case, the application must verify its presence and content, then return an error per policy when missing or invalid. Conversely, `mustUnderstand="1"` emphasizes the processing obligation under the SOAP protocol; it does not replace application access policies.
 
-### SOAP 1.1 và SOAP 1.2 khác nhau
+### Differences Between SOAP 1.1 and SOAP 1.2
 
-| Khía cạnh | SOAP 1.1 | SOAP 1.2 |
+| Aspect | SOAP 1.1 | SOAP 1.2 |
 |---|---|---|
 | Envelope namespace | `http://schemas.xmlsoap.org/soap/envelope/` | `http://www.w3.org/2003/05/soap-envelope` |
-| Thuộc tính định tuyến vai trò | `soap:actor` | `env:role` |
-| Xử lý bắt buộc | `soap:mustUnderstand="1"` | `env:mustUnderstand="true"` hoặc `"1"` |
-| Header forwarding | Quy tắc SOAP 1.1 | Có thêm `env:relay` cho header được định tuyến phù hợp |
-| Fault khi không hiểu header bắt buộc | `MustUnderstand` theo SOAP 1.1 | `env:MustUnderstand` theo SOAP 1.2 |
-| Cấu trúc Fault | `faultcode`, `faultstring`, `detail` | `Code`, `Reason`, `Detail` |
+| Role routing attribute | `soap:actor` | `env:role` |
+| Mandatory processing | `soap:mustUnderstand="1"` | `env:mustUnderstand="true"` or `"1"` |
+| Header forwarding | SOAP 1.1 rules | Adds `env:relay` for appropriately routed headers |
+| Fault when mandatory header not understood | `MustUnderstand` per SOAP 1.1 | `env:MustUnderstand` per SOAP 1.2 |
+| Fault structure | `faultcode`, `faultstring`, `detail` | `Code`, `Reason`, `Detail` |
 
-Trong SOAP 1.1, giá trị `mustUnderstand` được biểu diễn theo quy tắc boolean của SOAP 1.1 (`0`/`1`). Trong SOAP 1.2, biểu diễn thuộc tính tuân theo kiểu boolean tương ứng, và `role`/`relay` thay đổi cách xử lý header tại các node.
+In SOAP 1.1, the `mustUnderstand` value is represented per SOAP 1.1 boolean rules (`0`/`1`). In SOAP 1.2, attribute representation follows the corresponding boolean type, and `role`/`relay` govern how headers are handled across nodes.
 
-Không dùng `soap:actor` của SOAP 1.1 như một thuộc tính thay thế trực tiếp cho `env:role` của SOAP 1.2 khi chưa thay toàn bộ Envelope/binding tương ứng.
+Do not use SOAP 1.1's `soap:actor` as a drop-in replacement for SOAP 1.2's `env:role` without switching the entire Envelope/binding accordingly.
 
-## 8. `actor`, `role` và trung gian SOAP
+## 8. `actor`, `role`, and SOAP Intermediaries
 
-Một thông điệp có thể đi qua nhiều SOAP nodes: gateway, relay, intermediary, rồi tới dịch vụ nghiệp vụ. Header blocks có thể được **nhắm tới một vai trò/node nhất định**, không mặc nhiên dành cho mọi node trong đường đi.
+A message may pass through multiple SOAP nodes: gateways, relays, intermediaries, and then to the business service. Header blocks can be **targeted at a specific role/node**, rather than automatically intended for every node along the path.
 
-Ví dụ SOAP 1.1:
+SOAP 1.1 example:
 
 ```xml
 <ctx:AuditHint
@@ -403,43 +403,43 @@ Ví dụ SOAP 1.1:
 </ctx:AuditHint>
 ```
 
-Giá trị `http://schemas.xmlsoap.org/soap/actor/next` chỉ một actor chuẩn cho node tiếp theo phù hợp SOAP 1.1. Trong SOAP 1.2, vai trò có thể được biểu diễn bằng `env:role`, với các URI chuẩn như `http://www.w3.org/2003/05/soap-envelope/role/next` và `.../ultimateReceiver`.
+The value `http://schemas.xmlsoap.org/soap/actor/next` indicates a standard actor for the next SOAP 1.1-compliant node. In SOAP 1.2, roles can be expressed with `env:role`, using standard URIs such as `http://www.w3.org/2003/05/soap-envelope/role/next` and `.../ultimateReceiver`.
 
 ```mermaid
 flowchart LR
     A["SOAP client"] --> G["SOAP gateway / intermediary"]
     G --> S["SOAP service / ultimate receiver"]
-    G --> H["Header cho vai trò next"]
-    S --> B["Header cho ultimate receiver"]
+    G --> H["Header for role next"]
+    S --> B["Header for ultimate receiver"]
 ```
 
-Sơ đồ chỉ minh họa vai trò xử lý header. Một HTTP reverse proxy không tự động trở thành SOAP intermediary hiểu các role; nếu gateway chỉ chuyển byte qua mạng, không nên giả định nó xử lý `mustUnderstand`. Muốn xử lý SOAP headers, gateway phải được thiết kế như một SOAP node với behavior phù hợp.
+The diagram only illustrates header processing roles. An HTTP reverse proxy does not automatically become a SOAP intermediary that understands roles; if a gateway merely forwards bytes over the network, do not assume it processes `mustUnderstand`. To process SOAP headers, a gateway must be designed as a SOAP node with appropriate behavior.
 
-### Không tự ý xóa hoặc chuyển tiếp header đã ký
+### Do Not Arbitrarily Remove or Forward Signed Headers
 
-Một intermediary có thể có nghĩa vụ xử lý/loại bỏ/chuyển tiếp header theo SOAP processing model và role/relay. Nhưng trong môi trường **WS-Security**, việc xóa hoặc thay đổi một header nằm trong vùng được ký có thể làm chữ ký không còn hợp lệ.
+An intermediary may have an obligation to process/remove/forward headers according to the SOAP processing model and role/relay. However, in a **WS-Security** environment, removing or modifying a header within a signed scope can invalidate the signature.
 
-Vì thế, thiết kế gateway phải xác định: node nào xác minh chữ ký, node nào là người nhận cuối cùng, header nào được phép biến đổi, và khi cần có cơ chế kiểm chứng/ký lại trong ranh giới tin cậy. Không mặc định “đổi prefix là tương đương” thì **chữ ký XML cũng luôn còn hợp lệ**.
+Therefore, gateway design must establish: which node verifies the signature, which node is the ultimate receiver, which headers may be transformed, and when needed, provide verification/re-signing mechanisms within a trust boundary. Do not assume that "changing a prefix is equivalent" means **XML signatures will always remain valid**.
 
-## 9. Dữ liệu định tuyến: `@PayloadRoot`, SOAPAction và WS-Addressing
+## 9. Routing Data: `@PayloadRoot`, SOAPAction, and WS-Addressing
 
-Có ba loại chỉ dẫn thường bị gộp làm một:
+Three types of directives are often conflated:
 
-| Thông tin | Vị trí | Ý nghĩa điển hình |
+| Information | Location | Typical Meaning |
 |---|---|---|
-| QName của Body payload | Trong `soap:Body` | Chọn loại yêu cầu nghiệp vụ |
-| `SOAPAction` | HTTP header cho SOAP 1.1 HTTP binding | Mô tả ý định của request theo binding, có thể được gateway/framework sử dụng |
-| `wsa:Action` | SOAP Header theo WS-Addressing | Định danh action ngữ nghĩa trong cơ chế WS-Addressing |
-| `wsa:To` | SOAP Header | Địa chỉ đích logic |
-| `wsa:MessageID` | SOAP Header | Định danh message |
-| `wsa:ReplyTo` | SOAP Header | Endpoint nhận phản hồi theo mô hình addressing |
-| `wsa:RelatesTo` | SOAP Header | Liên hệ response với message trước đó |
+| Body payload QName | Inside `soap:Body` | Selects the business request type |
+| `SOAPAction` | HTTP header for SOAP 1.1 HTTP binding | Describes request intent per binding; may be used by gateways/frameworks |
+| `wsa:Action` | SOAP Header per WS-Addressing | Semantic action identifier in the WS-Addressing model |
+| `wsa:To` | SOAP Header | Logical destination address |
+| `wsa:MessageID` | SOAP Header | Message identifier |
+| `wsa:ReplyTo` | SOAP Header | Endpoint receiving the reply in the addressing model |
+| `wsa:RelatesTo` | SOAP Header | Correlates a response to a prior message |
 
-**Không có một luật chung rằng tất cả các giá trị này phải bằng tên Java method hoặc local name của Body.** Contract, binding và policy quyết định cách sử dụng; một số hệ thống có thể kiểm tính nhất quán giữa SOAPAction và WS-Addressing Action.
+**There is no universal rule that all these values must equal the Java method name or the Body local name.** Contract, binding, and policy determine how they are used; some systems may check consistency between SOAPAction and WS-Addressing Action.
 
-### SOAPAction nằm ở HTTP, không phải mặc định trong `soap:Header`
+### SOAPAction Lives in HTTP, Not by Default in `soap:Header`
 
-Ví dụ SOAP 1.1:
+SOAP 1.1 example:
 
 ```http
 POST /ws/orders HTTP/1.1
@@ -447,14 +447,14 @@ Host: api.example.org
 Content-Type: text/xml; charset=utf-8
 SOAPAction: "urn:example:orders:GetOrderStatus"
 
-[SOAP 1.1 Envelope chứa GetOrderStatusRequest]
+[SOAP 1.1 Envelope containing GetOrderStatusRequest]
 ```
 
-`SOAPAction` không phải `ctx:ClientContext` và cũng không phải `wsa:Action`. Trong Spring-WS, `@PayloadRoot` mapping theo QName Body; một cấu hình khác có thể dùng ánh xạ theo SOAPAction. Vì vậy, không thể nói “Spring-WS luôn định tuyến chỉ bằng SOAPAction” hay “SOAPAction không bao giờ được dùng”.
+`SOAPAction` is neither `ctx:ClientContext` nor `wsa:Action`. In Spring-WS, `@PayloadRoot` maps by Body QName; another configuration may map by SOAPAction. Therefore, you cannot claim "Spring-WS always routes solely by SOAPAction" or "SOAPAction is never used".
 
-### WS-Addressing khi hệ thống tích hợp yêu cầu
+### WS-Addressing When Required by Integration Systems
 
-Ví dụ các header blocks theo WS-Addressing 1.0:
+Example of WS-Addressing 1.0 header blocks:
 
 ```xml
 <soap:Header
@@ -472,30 +472,30 @@ Ví dụ các header blocks theo WS-Addressing 1.0:
 </soap:Header>
 ```
 
-Ở đây các URI/nội dung là ví dụ. `ReplyTo` dạng anonymous thể hiện kiểu trả lời qua kênh tương ứng trong nhiều trường hợp; **không phải mọi hệ thống đều hỗ trợ callback tới URL tùy ý từ ReplyTo**. Việc cho client tùy ý chỉ định URL callback có thể tạo rủi ro SSRF hoặc gửi dữ liệu ra đích không tin cậy, nên phải có allowlist/chính sách xác minh.
+Here the URIs/content are examples. An anonymous `ReplyTo` represents returning replies via the corresponding back-channel in many cases; **not every system supports callbacks to arbitrary URLs from ReplyTo**. Letting clients specify arbitrary callback URLs can introduce SSRF risks or send data to untrusted destinations, so an allowlist/verification policy is required.
 
-Nếu dịch vụ **không dùng WS-Addressing**, không nên tự thêm các header `wsa:*` chỉ để “tăng khả năng định tuyến”. Một SOAP client phải tuân thủ WSDL/binding/policy do đối tác công bố.
+If the service **does not use WS-Addressing**, do not arbitrarily add `wsa:*` headers just to "improve routing capability". A SOAP client must adhere to the WSDL/binding/policy published by the partner.
 
-### `MessageID`, `correlationId` và `idempotencyKey` không đồng nhất
+### `MessageID`, `correlationId`, and `idempotencyKey` Are Not Identical
 
-- **WS-Addressing MessageID:** định danh một SOAP message trong mô hình addressing; response có thể dùng `RelatesTo` để trỏ lại.
-- **Business correlationId:** gom nhiều request, log và sự kiện của một quy trình.
-- **Idempotency key:** giúp server nhận diện retry cùng một thao tác có side effect để ngăn xử lý lặp.
+- **WS-Addressing MessageID:** identifies a single SOAP message in the addressing model; a response may use `RelatesTo` to reference it.
+- **Business correlationId:** groups multiple requests, logs, and events belonging to a workflow.
+- **Idempotency key:** helps the server recognize retries of the same operation with side effects to prevent duplicate processing.
 
-Ví dụ một chuỗi retry có thể tạo SOAP message mới với `MessageID` mới nhưng **giữ nguyên idempotency key** để không tạo hai đơn. Không dùng `MessageID` thay idempotency key nếu contract chưa quy định và chưa có data store kiểm soát trùng lặp.
+For example, a retry sequence might create a new SOAP message with a new `MessageID` while **keeping the same idempotency key** so two orders are not created. Do not use `MessageID` in place of an idempotency key unless the contract specifies it and a deduplication data store is in place.
 
-## 10. WS-Security: header bảo mật và phạm vi tin cậy
+## 10. WS-Security: Security Headers and Trust Boundaries
 
-WS-Security đặt nhiều cấu trúc bảo mật vào một hoặc nhiều `wsse:Security` header blocks. Các thành phần thường gặp:
+WS-Security places multiple security structures inside one or more `wsse:Security` header blocks. Common components include:
 
-- **UsernameToken**: thông tin xác thực theo policy; password text/digest và khả năng chống replay phải được đánh giá cùng TLS.
-- **Timestamp**: thời điểm tạo/hết hạn; cần giới hạn clock skew và replay theo chính sách.
-- **BinarySecurityToken** hoặc tham chiếu chứng chỉ: mang/nhận diện token/chứng chỉ trong cơ chế cụ thể.
-- **XML Signature**: chứng minh toàn vẹn và nguồn gốc của các phần tử được ký theo khóa/chính sách.
-- **XML Encryption**: bảo vệ nội dung được mã hóa tại tầng thông điệp.
-- **SecurityTokenReference**: tham chiếu token dùng cho xác minh.
+- **UsernameToken**: authentication credentials per policy; password text/digest and replay protection must be evaluated alongside TLS.
+- **Timestamp**: creation/expiration time; requires clock skew limits and replay controls per policy.
+- **BinarySecurityToken** or certificate reference: carries/identifies tokens/certificates in specific mechanisms.
+- **XML Signature**: proves integrity and origin of signed elements per keys/policy.
+- **XML Encryption**: protects encrypted content at the message layer.
+- **SecurityTokenReference**: references the token used for verification.
 
-Một header rút gọn theo hình dạng WS-Security (giá trị và thành phần cố tình lược bỏ; **không phải thông điệp đã được ký hoặc chứng thực**):
+An abbreviated header showing the WS-Security shape (values and elements intentionally omitted; **not a signed or verified message**):
 
 ```xml
 <wsse:Security
@@ -507,33 +507,33 @@ Một header rút gọn theo hình dạng WS-Security (giá trị và thành ph�
         <wsu:Created>2026-11-27T00:00:00Z</wsu:Created>
         <wsu:Expires>2026-11-27T00:05:00Z</wsu:Expires>
     </wsu:Timestamp>
-    <!-- Chữ ký / token đúng chuẩn được tạo và kiểm bởi thư viện WS-Security. -->
+    <!-- Standard signatures / tokens are generated and verified by a WS-Security library. -->
 </wsse:Security>
 ```
 
-Ví dụ trên **không đủ** để đạt một policy đòi Signature hoặc UsernameToken. Không nên tự ghép XML Signature từ string hoặc coi một `wsu:Timestamp` tự có là đã xác thực. Phải dùng thư viện hỗ trợ WS-Security và kiểm thử liên thông với đối tác.
+The example above is **insufficient** to satisfy a policy requiring Signature or UsernameToken. Do not manually concatenate XML Signatures from strings or treat a standalone `wsu:Timestamp` as authenticated. Use a WS-Security-capable library and run interoperability tests with partners.
 
-### Ba tầng bảo mật khác nhau
+### Three Distinct Security Layers
 
-| Tầng | Mục tiêu | Ví dụ |
+| Layer | Objective | Example |
 |---|---|---|
-| Transport | Bảo vệ kết nối và xác thực certificate tại kênh | HTTPS/TLS, mutual TLS |
-| HTTP access control | Quyền truy cập URL/operation ở tầng HTTP | Spring Security Basic/OAuth2, gateway policy |
-| SOAP message | Xác minh token, thời hạn, chữ ký, mã hóa message | Spring-WS Security / Apache WSS4J |
+| Transport | Protect the connection and authenticate certificates at the channel level | HTTPS/TLS, mutual TLS |
+| HTTP access control | Access permissions for URLs/operations at the HTTP layer | Spring Security Basic/OAuth2, gateway policy |
+| SOAP message | Verify tokens, expiration, signatures, message encryption | Spring-WS Security / Apache WSS4J |
 
-TLS không bảo đảm rằng một SOAP header business `tenantHint` là đúng; WS-Security signature cũng không tự cho phép caller truy cập mọi tenant. Phải **xác minh danh tính và quyền truy cập nghiệp vụ**.
+TLS does not guarantee that a business SOAP header `tenantHint` is truthful; a WS-Security signature also does not automatically grant a caller access to every tenant. Both **identity and business authorization must be verified**.
 
-### Ký header nào?
+### Which Headers Should Be Signed?
 
-Nếu `ClientContext` chứa thông tin được dùng trong quyết định bảo mật hoặc chống lặp, cần thống nhất chính sách toàn vẹn và nguồn tin cậy. Có thể yêu cầu ký Body, Timestamp, WS-Addressing headers và những header nghiệp vụ quan trọng theo policy của đối tác. Nếu chỉ Body được ký nhưng `tenantHint`/`Action` không được bảo vệ, hệ thống phải xem xét nguy cơ kẻ trung gian chỉnh sửa metadata.
+If `ClientContext` contains information used in security decisions or deduplication, you must agree on an integrity policy and source of trust. You may require signing the Body, Timestamp, WS-Addressing headers, and critical business headers per the partner's policy. If only the Body is signed while `tenantHint`/`Action` remain unprotected, the system must account for the risk of intermediaries tampering with metadata.
 
-**Không tự kết luận “có chữ ký SOAP là mọi header đã được ký”**. Chữ ký bao phủ các tham chiếu/parts cụ thể. Khi xác minh, dùng WSS4J và kiểm tra các thành phần **bắt buộc phải được ký** theo policy, chống signature wrapping và xử lý đúng XML ID/canonicalization.
+**Do not assume "having a SOAP signature means every header is signed."** A signature covers specific references/parts. When verifying, use WSS4J and check which elements are **required to be signed** by policy, guard against signature wrapping, and handle XML IDs/canonicalization properly.
 
-## 11. Spring-WS đọc header trong endpoint như thế nào?
+## 11. How Does Spring-WS Read Headers in an Endpoint?
 
-Trong Spring-WS, `@Endpoint` nhận payload XML thông qua `@RequestPayload`. Với SOAP Header, có thể sử dụng `@SoapHeader` để yêu cầu framework cung cấp một `SoapHeaderElement` theo QName.
+In Spring-WS, `@Endpoint` receives the XML payload via `@RequestPayload`. For SOAP Headers, `@SoapHeader` can be used to request the framework to supply a `SoapHeaderElement` by QName.
 
-Ví dụ endpoint ở mức cấu trúc:
+Structural endpoint example:
 
 ```java
 import org.springframework.ws.server.endpoint.annotation.Endpoint;
@@ -580,20 +580,20 @@ public class OrderEndpoint {
 }
 ```
 
-Các lớp `OrderService`, `ClientContextReader`, `ClientContext` và JAXB request/response được ứng dụng định nghĩa; đoạn code này thể hiện **điểm tích hợp**, chưa phải một endpoint standalone. Trong triển khai thật, cần kiểm tra hành vi khi header bị thiếu và cách argument resolver của Spring-WS/version cụ thể xử lý tình huống đó. `ClientContextReader` phải parse theo namespace, kiểm schema/quy tắc field và không tự xác thực `sourceSystem` thành danh tính.
+The classes `OrderService`, `ClientContextReader`, `ClientContext`, and the JAXB request/response types are application-defined; this snippet shows the **integration point**, not a standalone endpoint. In a real implementation, you must verify the behavior when the header is missing and how your specific Spring-WS version's argument resolver handles that case. `ClientContextReader` must parse with namespace awareness, enforce schema/field rules, and never self-authenticate `sourceSystem` as an identity.
 
-Phân biệt:
+Distinguish:
 
-- `@PayloadRoot` chọn method từ **QName của Body payload**.
-- `@SoapHeader` truy xuất **header block** theo QName do annotation chỉ định.
-- `@ResponsePayload` đưa response nghiệp vụ vào Body.
-- Security interceptor/HTTP layer xử lý **định danh đáng tin** và kiểm chữ ký/token; endpoint không tự coi header text là credential hợp lệ.
+- `@PayloadRoot` selects the method from the **Body payload QName**.
+- `@SoapHeader` retrieves the **header block** matching the QName specified in the annotation.
+- `@ResponsePayload` places the business response into the Body.
+- Security interceptors/HTTP layers handle **trusted identity** and verify signatures/tokens; the endpoint must not treat plain header text as valid credentials.
 
-Nếu header có thể vắng mặt hợp lệ, hãy thiết kế đường xử lý rõ ràng và test thay vì giả định `@SoapHeader` luôn trả null. Một cách khác là đọc `SoapMessage`/`MessageContext` bằng API SOAP Header và tự quyết định khi không tìm thấy phần tử.
+If a header can validly be absent, design a clear handling path and test it rather than assuming `@SoapHeader` always passes null. An alternative is reading `SoapMessage`/`MessageContext` via the SOAP Header API and deciding explicitly when the element is not found.
 
-### Phương án đọc thủ công qua `MessageContext`
+### Manual Lookup via `MessageContext`
 
-Khi cần kiểm tra nhiều header hoặc xử lý điều kiện có/không có header, một interceptor có thể duyệt trực tiếp `SoapHeader`:
+When you need to inspect multiple headers or handle presence/absence conditionally, an interceptor can iterate over `SoapHeader` directly:
 
 ```java
 import java.util.Iterator;
@@ -627,34 +627,34 @@ public final class HeaderLookup {
 }
 ```
 
-Đây là helper tìm **phần tử header**; nó chưa validate nội dung hoặc bảo đảm đúng số lượng, chưa xét actor/role và mustUnderstand. Nếu contract chỉ cho phép một header `ClientContext`, nên từ chối tình huống nhiều header trùng QName; không lấy phần tử đầu tiên rồi bỏ qua những phần tử còn lại.
+This is a helper to find the **header element**; it does not yet validate the content or enforce cardinality, nor does it account for actor/role and mustUnderstand. If the contract allows only one `ClientContext` header, reject cases with multiple headers sharing the same QName; do not take the first element and silently ignore the rest.
 
-`javax.xml.namespace.QName` vẫn thuộc JDK ngay cả khi ứng dụng dùng JAXB Jakarta. Nếu dùng Spring-WS với transport không có SOAP, không được cast message sang `SoapMessage` mà không xác minh loại message.
+`javax.xml.namespace.QName` remains part of the JDK even when the application uses Jakarta JAXB. If using Spring-WS with a non-SOAP transport, do not cast the message to `SoapMessage` without verifying the message type.
 
-## 12. Ngữ cảnh server: chuyển từ header thô sang dữ liệu đã kiểm chứng
+## 12. Server Context: Converting Raw Headers into Verified Data
 
-Một thiết kế tốt chia **dữ liệu nhận được** thành ba nhóm rõ ràng:
+A sound design separates **received data** into three clear categories:
 
-1. **Raw header data:** XML bên client gửi, chưa được tin cậy.
-2. **Validated business metadata:** đã kiểm QName/schema/format/range và chính sách header nghiệp vụ.
-3. **Authenticated security context:** danh tính/role/tenant/claim được một thành phần bảo mật xác minh theo policy.
+1. **Raw header data:** XML sent by the client, untrusted.
+2. **Validated business metadata:** checked for QName/schema/format/ranges and business header policies.
+3. **Authenticated security context:** identity/role/tenant/claims verified by a security component according to policy.
 
-Ví dụ luồng:
+Flow example:
 
 ```mermaid
 flowchart TD
     A["SOAP Header: ctx:ClientContext"] --> B["Parse & validate schema / format"]
-    C["WS-Security / HTTP auth / mTLS"] --> D["Xác thực danh tính và quyền"]
-    B --> E["Metadata đã chuẩn hóa"]
-    D --> F["Caller identity đáng tin"]
-    E --> G{"Tenant hint khớp caller?"}
+    C["WS-Security / HTTP auth / mTLS"] --> D["Authenticate identity and permissions"]
+    B --> E["Normalized metadata"]
+    D --> F["Trusted caller identity"]
+    E --> G{"Does tenant hint match caller?"}
     F --> G
-    G -- "Không" --> H["Reject / SOAP Fault theo policy"]
-    G -- "Có" --> I["RequestContext nội bộ"]
-    I --> J["@Endpoint và business service"]
+    G -- "No" --> H["Reject / SOAP Fault per policy"]
+    G -- "Yes" --> I["Internal RequestContext"]
+    I --> J["@Endpoint and business service"]
 ```
 
-Một ngữ cảnh nội bộ có thể là immutable record:
+An internal context can be an immutable record:
 
 ```java
 public record VerifiedRequestContext(
@@ -665,11 +665,11 @@ public record VerifiedRequestContext(
 ) {}
 ```
 
-Đây là cấu trúc dữ liệu ứng dụng. `authenticatedCaller` và `tenantId` phải do security/authorization layer xác lập, không đơn giản sao chép từ `sourceSystem` và `tenantHint` do client tự khai báo.
+This is an application data structure. `authenticatedCaller` and `tenantId` must be established by the security/authorization layer, not simply copied from client-declared `sourceSystem` and `tenantHint`.
 
-### Cơ chế lưu context trong Spring-WS
+### Mechanisms for Storing Context in Spring-WS
 
-Có thể truyền `VerifiedRequestContext` trực tiếp qua method parameters/service calls, hoặc sử dụng **MessageContext property** nếu cần chuyển giữa các thành phần tham gia cùng lần dispatch. Với `MessageContext`, một interceptor có thể gắn object:
+You can pass `VerifiedRequestContext` directly via method parameters/service calls, or use a **MessageContext property** if it needs to be shared among components participating in the same dispatch. With `MessageContext`, an interceptor can attach the object:
 
 ```java
 messageContext.setProperty(
@@ -678,23 +678,23 @@ messageContext.setProperty(
 );
 ```
 
-Một thành phần phía sau lấy bằng key tương ứng, kiểm tra type trước khi dùng. Đây là dữ liệu **gắn với MessageContext của lượt xử lý**; không phải một field `currentRequestContext` trong interceptor singleton.
+A downstream component retrieves it using the corresponding key and checks its type before use. This data is **scoped to the MessageContext of the current invocation**; it is not a `currentRequestContext` field on a singleton interceptor.
 
-Nếu dùng request-scoped bean hoặc ThreadLocal, phải xác nhận transport và lifecycle cụ thể:
+If using a request-scoped bean or ThreadLocal, you must verify the specific transport and lifecycle:
 
-- **Servlet HTTP request scope** không mặc nhiên tồn tại trong SOAP/JMS hoặc worker async.
-- **ThreadLocal** có thể bị giữ lại trong thread pool nếu thiếu `remove()` trong `finally`.
-- **Async processing** không tự truyền context từ servlet thread sang worker.
-- **Multiple replicas** không chia sẻ memory; dữ liệu cần bền vững phải lưu ở DB/queue/storage phù hợp.
-- **Thông tin nhạy cảm** không được giữ lâu trong cache/log sau khi request kết thúc.
+- **Servlet HTTP request scope** does not automatically exist in SOAP/JMS or async workers.
+- **ThreadLocal** can leak across thread pools if `remove()` is missing in a `finally` block.
+- **Async processing** does not automatically propagate context from the servlet thread to workers.
+- **Multiple replicas** do not share memory; persistent state must be stored in an appropriate DB/queue/storage.
+- **Sensitive data** must not be retained in caches or logs after the request completes.
 
-Nguyên tắc thuận tiện nhất cho endpoint đơn giản vẫn là **truyền giá trị đã kiểm chứng một cách tường minh**.
+The cleanest rule for simple endpoints remains **passing verified values explicitly**.
 
-## 13. Client Spring-WS ghi SOAP Header như thế nào?
+## 13. How Does a Spring-WS Client Write SOAP Headers?
 
-Với `WebServiceTemplate`, `WebServiceMessageCallback` cho phép chỉnh request SOAP trước khi gửi. Có thể dùng JAXB/Spring OXM để marshal **global element của header** vào `SoapHeader`, thay vì nối chuỗi XML chứa dữ liệu do user cung cấp.
+With `WebServiceTemplate`, `WebServiceMessageCallback` lets you modify the SOAP request before sending. You can use JAXB/Spring OXM to marshal the **header's global element** into `SoapHeader`, rather than concatenating XML strings containing user-supplied data.
 
-Ví dụ giả định có `Jaxb2Marshaller` cho package header, và `clientContextRoot` là JAXB object có `@XmlRootElement` hoặc `JAXBElement<T>` của global element `ClientContext`:
+Example assuming a `Jaxb2Marshaller` configured for the header package, and `clientContextRoot` is a JAXB object with `@XmlRootElement` or a `JAXBElement<T>` for the `ClientContext` global element:
 
 ```java
 import org.springframework.oxm.jaxb.Jaxb2Marshaller;
@@ -729,7 +729,7 @@ public final class OrdersSoapClient {
                     "urn:example:orders:GetOrderStatus"
                 );
 
-                // clientContextRoot có QName ClientContext.
+                // clientContextRoot has QName ClientContext.
                 headerMarshaller.marshal(
                     clientContextRoot,
                     soap.getSoapHeader().getResult()
@@ -740,32 +740,32 @@ public final class OrdersSoapClient {
 }
 ```
 
-**Giả định quan trọng:** `template` đã được cấu hình marshaller/unmarshaller cho Body, `headerMarshaller` đã có JAXB metadata phù hợp, message factory dùng SOAP 1.1 theo WSDL ví dụ và `clientContextRoot` là JAXB root hợp lệ. `Object` trong chữ ký chỉ để dễ nhìn luồng; code thực nên dùng các kiểu JAXB đã sinh và xử lý response/Fault rõ ràng.
+**Key assumptions:** `template` is configured with a marshaller/unmarshaller for the Body, `headerMarshaller` has the appropriate JAXB metadata, the message factory uses SOAP 1.1 per the example WSDL, and `clientContextRoot` is a valid JAXB root. `Object` in the signature is only for readability; production code should use generated JAXB types and explicitly handle responses/Faults.
 
-Mỗi lần gọi phải tạo **header context riêng** (hoặc object immutable không bị sửa trong lúc marshal). Không giữ một `ClientContext` mutable trong field singleton rồi liên tục thay `correlationId` trước mỗi lời gọi — hai thread có thể trộn thông tin. `Jaxb2Marshaller` có thể dùng chung sau cấu hình nếu các adapter/listener của nó an toàn đồng thời.
+Each invocation must create its **own header context** (or an immutable object not modified during marshaling). Do not hold a mutable `ClientContext` in a singleton field and repeatedly swap `correlationId` before each call — concurrent threads can mix data. `Jaxb2Marshaller` can be shared once configured if its adapters/listeners are thread-safe.
 
-### Nếu phải đặt `mustUnderstand`
+### If `mustUnderstand` Must Be Set
 
-`mustUnderstand` là thuộc tính SOAP trên **header block**, không phải trường nghiệp vụ trong `ClientContext`. Tùy API và kiểu thông điệp SOAP, có thể truy xuất `SoapHeaderElement` và gọi phương thức thiết lập mustUnderstand tương ứng, hoặc tạo cấu trúc header được framework/WS-Security interceptor quản lý. Không tự tạo attribute `mustUnderstand` không namespace: thuộc tính phải thuộc **SOAP Envelope namespace** đúng phiên bản.
+`mustUnderstand` is a SOAP attribute on the **header block**, not a business field inside `ClientContext`. Depending on the API and SOAP message type, you can obtain the `SoapHeaderElement` and invoke the corresponding mustUnderstand setter, or construct a header structure managed by the framework/WS-Security interceptor. Do not create an un-namespaced `mustUnderstand` attribute: the attribute must belong to the version-appropriate **SOAP Envelope namespace**.
 
-Ví dụ mã ý tưởng khi header block đã được tạo bởi SOAP API:
+Conceptual snippet when the header block has already been created via the SOAP API:
 
 ```java
-SoapHeaderElement headerElement = /* phần tử đã tạo qua SoapHeader */;
+SoapHeaderElement headerElement = /* element created via SoapHeader */;
 headerElement.setMustUnderstand(true);
 ```
 
-Nếu dùng JAXB marshal trực tiếp cả header root vào `SoapHeader`, cách lấy `SoapHeaderElement` tương ứng và gán thuộc tính phụ thuộc message API/implementation; cần test output thật, không giả định sample này là method hoàn chỉnh.
+When marshaling the header root directly into `SoapHeader` via JAXB, how you retrieve the corresponding `SoapHeaderElement` and set the attribute depends on the message API/implementation; test the actual output rather than assuming this snippet is a complete method.
 
-### Chọn SOAPAction đúng contract
+### Choosing SOAPAction According to the Contract
 
-`SOAPAction` là HTTP header ở SOAP 1.1 HTTP binding. `soap.setSoapAction(...)` là API Spring-WS áp dụng cho `SoapMessage`; không tự ghép nó bằng cách thêm `<SOAPAction>` bên trong SOAP Header. Khi dùng SOAP 1.2, cách biểu diễn action/Content-Type khác, nên phải tuân theo binding được công bố.
+`SOAPAction` is an HTTP header in the SOAP 1.1 HTTP binding. `soap.setSoapAction(...)` is the Spring-WS API applied to `SoapMessage`; do not assemble it manually by adding `<SOAPAction>` inside the SOAP Header. When using SOAP 1.2, action/Content-Type representation differs, so follow the published binding.
 
-## 14. Phía server tạo SOAP response header
+## 14. Creating SOAP Response Headers on the Server
 
-Nếu contract yêu cầu response cũng phải có metadata tương quan, server có thể thêm một header block `ServerContext` hoặc `ClientContextResponse` đã được định nghĩa riêng trong XSD/WSDL.
+If the contract requires responses to also carry correlation metadata, the server can add a `ServerContext` or `ClientContextResponse` header block defined separately in the XSD/WSDL.
 
-Ví dụ SOAP response 1.1:
+SOAP 1.1 response example:
 
 ```xml
 <soap:Envelope
@@ -787,55 +787,55 @@ Ví dụ SOAP response 1.1:
 </soap:Envelope>
 ```
 
-`ServerContext` ở đây là **ví dụ minh họa thêm**, chưa có trong XSD/WSDL mục 5–6. Muốn coi đây là contract thực, cần khai báo global element tương ứng, message và `soap:header` ở response binding, rồi kiểm thử client có đọc được hay không.
+`ServerContext` here is an **additional illustrative example**, not yet included in the XSD/WSDL from sections 5–6. To make it part of a real contract, declare its global element, message, and `soap:header` in the response binding, and test that clients can read it.
 
-Một endpoint/interceptor có thể dùng `MessageContext.getResponse()` để truy cập message response và thêm header bằng API SOAP/JAXB. Cần phân biệt:
+An endpoint/interceptor can use `MessageContext.getResponse()` to access the response message and add headers via the SOAP/JAXB API. Distinguish:
 
-- **Response Header** có thể chứa correlation ID, thông tin server hoặc WS-Addressing `RelatesTo`.
-- **Response Body** chứa dữ liệu `GetOrderStatusResponse` hoặc `soap:Fault`.
-- **HTTP response headers** như caching/security headers không tự xuất hiện trong SOAP Header.
-- **WS-Security outbound** có thể ký/mã hóa phần tương ứng; nên để interceptor bảo mật thực hiện đúng thứ tự đã cấu hình.
+- **Response Header** may contain correlation ID, server metadata, or WS-Addressing `RelatesTo`.
+- **Response Body** contains `GetOrderStatusResponse` data or `soap:Fault`.
+- **HTTP response headers** such as caching/security headers do not automatically appear inside the SOAP Header.
+- **Outbound WS-Security** may sign/encrypt the corresponding parts; let the security interceptor execute in the configured order.
 
-Nếu một response không được tạo vì lỗi xảy ra trước SOAP dispatcher (TLS handshake, HTTP auth, proxy), ứng dụng có thể không có cơ hội tạo SOAP response header. Không bắt buộc mọi lỗi ngoài mạng đều mang `correlationId` trong SOAP XML.
+If no response is generated because an error occurs before the SOAP dispatcher (TLS handshake, HTTP auth, proxy), the application may not have an opportunity to create a SOAP response header. Do not expect every network-layer error to carry `correlationId` in SOAP XML.
 
-## 15. Xử lý header thiếu, trùng, sai namespace và bị giả mạo
+## 15. Handling Missing, Duplicate, Wrong-Namespace, and Spoofed Headers
 
-Một parser header chỉ đọc được XML chưa đủ để bảo đảm contract. Cần chính sách cho các trường hợp:
+A header parser that merely reads XML is not enough to enforce the contract. You need policies for these cases:
 
-| Trường hợp | Ví dụ | Xử lý gợi ý |
+| Case | Example | Recommended Handling |
 |---|---|---|
-| Header nghiệp vụ cần thiết bị thiếu | Không có `ctx:ClientContext` | Từ chối theo contract hoặc sinh fallback nếu contract cho phép |
-| Header không bắt buộc bị thiếu | Không có `correlationId` | Server tạo ID mới và ghi nhận nguồn |
-| Trùng header block cùng QName | Hai `ctx:ClientContext` | Từ chối nếu contract yêu cầu một; tránh chọn ngẫu nhiên |
-| Header namespace sai | `ctx:ClientContext` trỏ sang `/v2` | Không coi là header `v1` |
-| Child namespace sai | `<correlationId>` không namespace khi XSD yêu cầu qualified | Header validation fail |
-| Field quá dài hoặc chứa ký tự điều khiển | Correlation ID vượt giới hạn | Từ chối/chuẩn hóa an toàn, không đưa thẳng vào log |
-| `tenantHint` không khớp caller | Client khai tenant khác | Từ chối authorization; không tin header thô |
-| `mustUnderstand="1"` với header node không hiểu | Header bắt buộc nhắm tới node | Theo SOAP processing model: MustUnderstand Fault |
-| `wsa:To`/`ReplyTo` bất thường | Đích khác policy hoặc URL nội bộ | Từ chối hoặc bỏ theo chính sách; tránh SSRF |
-| WS-Security timestamp hết hạn | Request replay/cũ | Reject theo policy và giới hạn clock skew |
-| Signature thiếu header bắt buộc | Metadata quan trọng không được ký | Từ chối theo signed-parts policy |
-| SOAP version không khớp | Envelope 1.2 tới binding 1.1 | Protocol-level error, không “sửa” bằng đổi prefix |
-| SOAPAction khác Action | HTTP action và `wsa:Action` không tương thích | Kiểm tra theo WSDL/WS-A policy; không suy luận mù |
+| Required business header missing | No `ctx:ClientContext` | Reject per contract or generate fallback if contract allows |
+| Optional header missing | No `correlationId` | Server generates a new ID and records the source |
+| Duplicate header blocks with same QName | Two `ctx:ClientContext` elements | Reject if contract expects one; avoid picking arbitrarily |
+| Wrong header namespace | `ctx:ClientContext` pointing to `/v2` | Do not treat as a `v1` header |
+| Wrong child namespace | Un-namespaced `<correlationId>` when XSD requires qualified | Header validation fails |
+| Field too long or contains control chars | Correlation ID exceeds limit | Reject/safely sanitize; do not log verbatim |
+| `tenantHint` mismatches caller | Client declares a different tenant | Reject authorization; do not trust raw header |
+| `mustUnderstand="1"` for unsupported header | Mandatory header targeted at node | Follow SOAP processing model: MustUnderstand Fault |
+| Unusual `wsa:To`/`ReplyTo` | Destination violates policy or internal URL | Reject or ignore per policy; prevent SSRF |
+| Expired WS-Security timestamp | Replay/stale request | Reject per policy and clock skew tolerance |
+| Signature missing required header | Critical metadata unsigned | Reject per signed-parts policy |
+| SOAP version mismatch | Envelope 1.2 sent to 1.1 binding | Protocol-level error; do not "fix" by swapping prefixes |
+| SOAPAction differs from Action | HTTP action and `wsa:Action` mismatch | Validate per WSDL/WS-A policy; do not guess blindly |
 
-**Quy tắc sai namespace:** QName so theo **namespace URI + local name**, phân biệt chữ hoa/thường, dấu `/` cuối hoặc `urn:...:v1` so với `urn:...:v2`. Prefix khác nhưng URI/local name giống nhau thì vẫn là cùng header QName.
+**Namespace matching rule:** QNames compare **namespace URI + local name**, case-sensitively, distinguishing trailing `/` or `urn:...:v1` vs `urn:...:v2`. Different prefixes with the same URI and local name still represent the same header QName.
 
-### Khi nào trả SOAP Fault?
+### When to Return a SOAP Fault?
 
-Cần phân loại:
+Classify errors properly:
 
-- **MustUnderstand Fault**: node nhận được nhắm xử lý header bắt buộc nhưng không hiểu cách xử lý theo SOAP.
-- **SOAP protocol error**: Envelope version, cấu trúc Header/Body hoặc encoding không đúng.
-- **Header contract validation error**: thiếu/sai cấu trúc `ClientContext`; có thể ánh xạ sang client/sender Fault theo chính sách.
-- **Security Fault**: token/signature/timestamp không hợp lệ hoặc vi phạm WS-SecurityPolicy.
-- **Business Fault**: truy vấn đơn hàng không tồn tại, không đủ quyền theo domain, hoặc trạng thái nghiệp vụ khác được contract quy định.
-- **Transport error**: TLS/mTLS, DNS, timeout, HTTP authentication bị chặn trước SOAP processing, có thể không có SOAP Fault.
+- **MustUnderstand Fault**: the receiving node is targeted to process a mandatory header but does not understand how to process it per SOAP.
+- **SOAP protocol error**: invalid Envelope version, Header/Body structure, or encoding.
+- **Header contract validation error**: missing/malformed `ClientContext`; can be mapped to a client/sender Fault per policy.
+- **Security Fault**: invalid token/signature/timestamp or WS-SecurityPolicy violation.
+- **Business Fault**: queried order does not exist, insufficient domain permissions, or other contract-defined business states.
+- **Transport error**: TLS/mTLS, DNS, timeout, or HTTP authentication blocked before SOAP processing; may not produce a SOAP Fault.
 
-`@EnableWs` hay `@PayloadRoot` không tự làm mọi loại lỗi trên có cùng một XML Fault detail. Hãy xác định fault mapping và khả năng client xử lý lỗi ở từng tầng.
+Neither `@EnableWs` nor `@PayloadRoot` automatically gives all these error types the same XML Fault detail. Define fault mapping and client error handling at each layer.
 
-## 16. SOAP Fault và `mustUnderstand` ở hai phiên bản
+## 16. SOAP Fault and `mustUnderstand` Across Versions
 
-Một ví dụ SOAP 1.1 MustUnderstand Fault được rút gọn:
+An abbreviated SOAP 1.1 MustUnderstand Fault example:
 
 ```xml
 <soap:Envelope
@@ -849,9 +849,9 @@ Một ví dụ SOAP 1.1 MustUnderstand Fault được rút gọn:
 </soap:Envelope>
 ```
 
-Phần này minh họa **hình dạng lỗi giao thức**, không khẳng định mọi Spring-WS message factory/interceptor sẽ sinh chính xác câu chữ trên. SOAP 1.1 có `faultcode`/`faultstring`; SOAP 1.2 dùng các phần tử `Code`, `Reason` và có thể chỉ rõ header chưa được hiểu theo cấu trúc chuẩn.
+This illustrates the **protocol fault shape**, without claiming every Spring-WS message factory/interceptor emits this exact wording. SOAP 1.1 uses `faultcode`/`faultstring`; SOAP 1.2 uses `Code`, `Reason`, and may identify the un-understood header in a standard structure.
 
-Đối với lỗi business header, hệ thống có thể cần Fault detail theo XSD:
+For business header errors, the system may need a Fault detail per XSD:
 
 ```xml
 <soap:Envelope
@@ -871,22 +871,22 @@ Phần này minh họa **hình dạng lỗi giao thức**, không khẳng địn
 </soap:Envelope>
 ```
 
-`err:HeaderValidationFault` là **ví dụ contract riêng** chưa được khai báo trong XSD/WSDL mẫu. Muốn công bố, cần định nghĩa element, WSDL fault nếu phù hợp mô hình operation, và triển khai Fault detail. Không nhét token, raw credential, nội dung khóa hoặc stack trace vào `faultstring`/`detail`.
+`err:HeaderValidationFault` is a **custom contract example** not yet declared in the sample XSD/WSDL. To publish it, define the element, add a WSDL fault if appropriate for the operation model, and implement the Fault detail. Do not place tokens, raw credentials, key material, or stack traces into `faultstring`/`detail`.
 
-Với WS-Security, lỗi xác minh có thể phát sinh **trước endpoint nghiệp vụ** và được security interceptor xử lý khác business exception. Một phần lỗi security có thể được che thông tin chi tiết để tránh lộ cấu hình xác thực.
+With WS-Security, verification errors may occur **before the business endpoint** and be handled differently by the security interceptor than business exceptions. Some security error details may be masked to avoid leaking authentication configuration.
 
-## 17. Interceptor Spring-WS: nơi kiểm tra và lưu ngữ cảnh
+## 17. Spring-WS Interceptors: Where to Validate and Store Context
 
-Spring-WS hỗ trợ `EndpointInterceptor` với các callback liên quan request, response, fault và hoàn tất. Một interceptor có thể:
+Spring-WS supports `EndpointInterceptor` with callbacks for request, response, fault, and completion. An interceptor can:
 
-- Đọc SOAP Header, kiểm sự hiện diện và QName.
-- Kiểm kiểu, giới hạn và XSD của header nghiệp vụ.
-- Đối chiếu metadata với danh tính đã được xác thực.
-- Lưu `VerifiedRequestContext` vào `MessageContext` của lời gọi.
-- Gắn correlation ID an toàn vào log/response khi phù hợp.
-- Trả lỗi theo policy nếu metadata không hợp lệ.
+- Read the SOAP Header, checking presence and QName.
+- Check types, limits, and XSD of the business header.
+- Cross-check metadata against the authenticated identity.
+- Store `VerifiedRequestContext` in the invocation's `MessageContext`.
+- Safely attach the correlation ID to logs/responses when appropriate.
+- Return an error per policy if metadata is invalid.
 
-Phác thảo interceptor **stateless**:
+Sketch of a **stateless** interceptor:
 
 ```java
 import org.springframework.ws.context.MessageContext;
@@ -936,16 +936,16 @@ public final class BusinessHeaderInterceptor
             MessageContext context,
             Object endpoint,
             Exception ex) {
-        // Cleanup các tài nguyên phát sinh cho lượt này, nếu có.
+        // Clean up any resources allocated for this invocation, if any.
     }
 }
 ```
 
-`ClientContextValidator`, `VerifiedRequestContext` và `HeaderLookup` là thành phần do ứng dụng xây dựng; mã này **chưa hiện thực** việc xác minh danh tính hoặc cách dựng SOAP Fault. Một interceptor production cần xác định đúng phương thức interface và cách xử lý exception theo phiên bản Spring-WS đang dùng.
+`ClientContextValidator`, `VerifiedRequestContext`, and `HeaderLookup` are application-built components; this code **does not yet implement** identity verification or SOAP Fault construction. A production interceptor must verify the exact interface methods and exception handling for the Spring-WS version in use.
 
-**Không lưu** `private String currentCorrelationId` hoặc `private ClientContext lastHeader` trong interceptor singleton. Nhiều request đồng thời sẽ ghi đè nhau. Nếu need cache, key phải có tenant/version rõ ràng, không cache SOAP message mutable và dùng cấu trúc concurrent phù hợp.
+**Do not store** `private String currentCorrelationId` or `private ClientContext lastHeader` on a singleton interceptor. Concurrent requests will overwrite one another. If caching is needed, keys must include tenant/version clearly, never cache mutable SOAP messages, and use thread-safe structures.
 
-### Đăng ký interceptor qua `WsConfigurer`
+### Registering Interceptors via `WsConfigurer`
 
 ```java
 import java.util.List;
@@ -971,95 +971,95 @@ public class SoapInterceptorConfiguration implements WsConfigurer {
 }
 ```
 
-Ví dụ giả định `BusinessHeaderInterceptor` đã được khai báo thành bean ở một cấu hình độc lập hoặc qua component registration phù hợp. Không tạo vòng phụ thuộc giữa configuration class và bean do chính class đó khai báo.
+This example assumes `BusinessHeaderInterceptor` is already declared as a bean in an independent configuration or via appropriate component registration. Avoid circular dependencies between a configuration class and beans declared by that same class.
 
-**Thứ tự interceptor có ý nghĩa:** việc xác minh WS-Security, kiểm header nghiệp vụ và validation cần tuân theo chính sách cụ thể. Không để handler tin `tenantHint` trước khi có caller identity đã được security layer xác lập. Mặt khác, một số lỗi không match endpoint/HTTP security/TLS có thể xảy ra **trước** khi các endpoint interceptors này được gọi. Do đó, không dựa vào chúng như hàng rào bảo mật duy nhất trước mọi SOAP request.
+**Interceptor ordering matters:** WS-Security verification, business header checking, and validation must follow a concrete policy order. Do not let handlers trust `tenantHint` before the security layer has established the caller identity. On the other hand, some errors such as unmatched endpoints, HTTP security, or TLS failures can occur **before** these endpoint interceptors are invoked. Therefore, do not rely on them as the sole security barrier in front of all SOAP requests.
 
-## 18. Kiểm thử header, context và bảo mật
+## 18. Testing Headers, Context, and Security
 
-Một bộ test nên bao phủ **XML/SOAP**, **ngữ cảnh**, **security** và **transport**.
+A test suite should cover **XML/SOAP**, **context**, **security**, and **transport**.
 
-| Mã | Tình huống | Kỳ vọng |
+| Code | Scenario | Expected Outcome |
 |---|---|---|
-| H01 | `ctx` đổi prefix thành `h` nhưng URI/local name giữ nguyên | Header được nhận như cùng QName |
-| H02 | Body đúng, header ClientContext thiếu | Reject hoặc fallback đúng policy |
-| H03 | Hai header ClientContext cùng QName | Không xử lý tùy tiện header đầu tiên |
-| H04 | Header root đúng, child không namespace | Header validation từ chối |
-| H05 | correlationId quá dài | Không chấp nhận/log nguyên văn |
-| H06 | tenantHint khác tenant đã xác thực | Từ chối authorization |
-| H07 | SourceSystem giả mạo nhưng không chứng thực | Không được cấp quyền dựa trên giá trị tự khai |
-| H08 | Header `mustUnderstand="1"` mà node nhận không hỗ trợ | Phản hồi theo MustUnderstand SOAP processing |
-| H09 | Header tùy chọn không có | Vẫn xử lý nếu contract cho phép |
-| H10 | WS-Addressing Action/To sai theo policy | Từ chối/route theo policy, không bỏ qua xung đột |
-| H11 | Signature không bao phủ header cần bảo vệ | Từ chối khi signed-parts policy yêu cầu |
-| H12 | Timestamp hết hạn / replay | Từ chối theo chính sách bảo mật |
-| H13 | SOAP 1.2 Envelope gửi tới service chỉ hỗ trợ SOAP 1.1 | Lỗi version/binding, không coi là sai business header |
-| H14 | Hai request đồng thời có correlationId riêng | Không lẫn header, log, response hoặc context |
-| H15 | WSDL tham chiếu header XSD bị 404 | Test công bố contract thất bại |
-| H16 | Client dùng prefix khác trong response header | Client đọc đúng bằng QName |
+| H01 | `ctx` prefix changed to `h` while keeping URI/local name | Header recognized as the same QName |
+| H02 | Valid Body, missing ClientContext header | Reject or fallback per policy |
+| H03 | Two ClientContext headers with same QName | Do not arbitrarily process only the first header |
+| H04 | Valid header root, un-namespaced child | Header validation rejects |
+| H05 | correlationId exceeds max length | Rejected/not logged verbatim |
+| H06 | tenantHint differs from authenticated tenant | Authorization rejected |
+| H07 | Spoofed SourceSystem without authentication | Permissions never granted based on self-declared value |
+| H08 | Header `mustUnderstand="1"` unsupported by receiving node | Responds per MustUnderstand SOAP processing |
+| H09 | Optional header omitted | Still processed if contract allows |
+| H10 | WS-Addressing Action/To violates policy | Rejected/routed per policy; conflict not ignored |
+| H11 | Signature omits required protected header | Rejected when signed-parts policy requires it |
+| H12 | Expired / replayed Timestamp | Rejected per security policy |
+| H13 | SOAP 1.2 Envelope sent to SOAP 1.1-only service | Version/binding error, not treated as bad business header |
+| H14 | Two concurrent requests with distinct correlationIds | No cross-mixing of headers, logs, responses, or context |
+| H15 | WSDL referencing header XSD returns 404 | Contract publication test fails |
+| H16 | Client uses different prefix in response header | Client reads properly by QName |
 
-### Kiểm thử Spring-WS
+### Spring-WS Testing
 
-- **`MockWebServiceClient`**: gửi một SOAP Envelope chứa Header/Body hoặc tạo message theo helper phù hợp; kiểm xem endpoint/interceptor nhận `ClientContext` và trả SOAP response/Fault đúng. Matcher chỉ kiểm payload Body không đủ để xác nhận header đã được xử lý.
-- **`MockWebServiceServer`**: giả lập SOAP server cho `WebServiceTemplate`; dùng matcher tùy biến đọc `SoapMessage.getSoapHeader()` để assert QName và trường bắt buộc, thay vì chỉ so Body.
-- **JAXB unit test**: marshal/unmarshal global header element, assert namespace/local name, thứ tự và constraint theo XSD.
-- **Security integration test**: dùng certificate/test keys riêng trong môi trường test, kiểm UsernameToken, Timestamp, signed parts, replay; không dùng private key production.
-- **HTTP/TLS integration test**: kiểm header HTTP, SOAPAction, SOAP version, mTLS, proxy và URL WSDL/XSD công khai.
-- **Concurrency test**: gửi request A/B với correlationId và tenant khác nhau, xác minh log, MessageContext, response/Fault không chứa metadata chéo.
+- **`MockWebServiceClient`**: send a SOAP Envelope containing Header/Body or construct messages via appropriate helpers; verify the endpoint/interceptor receives `ClientContext` and returns the expected SOAP response/Fault. Matchers that only check the Body payload are insufficient to prove headers were processed.
+- **`MockWebServiceServer`**: mock the SOAP server for `WebServiceTemplate`; use custom matchers reading `SoapMessage.getSoapHeader()` to assert QNames and required fields rather than matching only the Body.
+- **JAXB unit tests**: marshal/unmarshal global header elements, asserting namespace/local name, element order, and XSD constraints.
+- **Security integration tests**: use dedicated test certificates/keys in the test environment to test UsernameToken, Timestamp, signed parts, and replay; never use production private keys.
+- **HTTP/TLS integration tests**: verify HTTP headers, SOAPAction, SOAP version, mTLS, proxy behavior, and published WSDL/XSD URLs.
+- **Concurrency tests**: send requests A/B with different correlationIds and tenants, verifying logs, MessageContext, and responses/Faults contain no cross-request metadata.
 
-**Lưu ý:** một test mock chỉ xác nhận method endpoint trả kết quả không chứng minh WS-Security signature được kiểm tra thật, truststore đúng hay header behavior qua proxy. Kiểm thử liên thông với client/server độc lập là phần cần thiết khi tích hợp doanh nghiệp.
+**Note:** a mock test that merely asserts an endpoint method returns a result does not prove WS-Security signatures are truly verified, truststores are correct, or headers behave properly through a proxy. Interoperability testing with independent clients/servers is essential for enterprise integrations.
 
-### Ví dụ ma trận định tuyến tổng hợp
+### Example Combined Routing Matrix
 
-| Body QName | Header ClientContext | SOAPAction | Kết quả |
+| Body QName | Header ClientContext | SOAPAction | Outcome |
 |---|---|---|---|
-| Đúng `GetOrderStatusRequest` | Đúng, đủ metadata | Đúng binding | Kỳ vọng xử lý thành công |
-| Đúng | Prefix header đổi, URI giữ | Đúng | Vẫn xử lý nếu contract/QName giữ nguyên |
-| Đúng | URI header đổi sang version khác | Đúng | Header contract không khớp; reject/policy |
-| Đúng | Thiếu header bắt buộc | Đúng | Reject/fallback theo contract |
-| Sai `GetOrderStatusRequest` URI | Header đúng | Đúng | `@PayloadRoot` thường không match |
-| Đúng | Header đúng nhưng chữ ký sai | Đúng | Security layer từ chối |
-| Đúng | Header đúng | SOAPAction khác | Tùy mapping strategy/policy; phải test |
+| Valid `GetOrderStatusRequest` | Valid, complete metadata | Matches binding | Expected to succeed |
+| Valid | Header prefix changed, URI unchanged | Matches | Still processed if contract/QName preserved |
+| Valid | Header URI changed to another version | Matches | Header contract mismatch; reject/policy |
+| Valid | Missing required header | Matches | Reject/fallback per contract |
+| Wrong `GetOrderStatusRequest` URI | Valid header | Matches | `@PayloadRoot` normally does not match |
+| Valid | Valid header, invalid signature | Matches | Security layer rejects |
+| Valid | Valid header | Different SOAPAction | Depends on mapping strategy/policy; must test |
 
-Không kết luận rằng SOAPAction “đúng” sẽ khắc phục Body QName sai; cũng không kết luận header QName đúng đồng nghĩa thông điệp hợp lệ khi credential/chữ ký sai.
+Do not conclude that a "valid" SOAPAction fixes a wrong Body QName; likewise, do not conclude a valid header QName means the message is valid when credentials/signatures fail.
 
-## 19. Các lỗi thường gặp và quy trình chẩn đoán
+## 19. Common Errors and Diagnostic Workflow
 
-| Triệu chứng | Nguyên nhân khả dĩ | Bước kiểm tra |
+| Symptom | Possible Cause | Verification Step |
 |---|---|---|
-| Endpoint nhận Body nhưng không thấy ClientContext | Header QName sai hoặc chưa có header | Inspect QName của các phần tử trực tiếp trong SOAP Header |
-| Spring-WS báo unexpected element trong header | Package JAXB namespace sai hoặc header XSD cũ | So `@XmlSchema`/`@XmlRootElement` và global element XSD |
-| Payload validation pass nhưng ClientContext sai | Chỉ bật `PayloadValidatingInterceptor` cho Body | Bổ sung validation riêng cho Header |
-| Client có token nhưng vẫn bị 401 | HTTP/mTLS/authentication khác WS-Security | Xác định tầng lỗi đầu tiên |
-| MustUnderstand Fault | Header bắt buộc không được node đích hiểu/xử lý | Kiểm role/actor, policy và SOAP version |
-| SOAPAction và wsa:Action xung đột | Client dùng config binding khác nhau | So WSDL/WS-A policy và header thực tế |
-| Response A chứa correlationId B | Singleton interceptor/endpoint giữ mutable field | Chuyển state vào MessageContext/request-local |
-| Chữ ký lỗi sau khi gateway chỉnh XML | Biến đổi signed parts/namespace/canonicalization | Kiểm signature verification và đường qua gateway |
-| Client sinh mã không hiểu header | WSDL thiếu `soap:header` hoặc XSD import không tải được | Kiểm binding message/part, URL schema |
-| SourceSystem đổi được quyền | Tin giá trị tự khai làm danh tính | Đối chiếu với caller identity đã xác thực |
-| Retry tạo đơn trùng | Chỉ gửi idempotencyKey nhưng không có atomic dedup | Unique key, transaction, chính sách idempotency |
-| Không có response SOAP khi lỗi TLS | Request bị chặn trước SOAP engine | Kiểm TLS/proxy/HTTP logs, không tìm SOAP Fault |
-| Header response hợp lệ nhưng Body sai | Gộp kiểm thử Header với Body | Validate XSD cho từng phần và toàn Envelope |
-| SOAP 1.2 Header sai attribute `actor` | Dùng SOAP 1.1 conventions trên SOAP 1.2 | Kiểm role/relay/version |
+| Endpoint receives Body but cannot see ClientContext | Wrong header QName or header absent | Inspect QNames of direct children of SOAP Header |
+| Spring-WS reports unexpected element in header | Wrong JAXB package namespace or stale header XSD | Compare `@XmlSchema`/`@XmlRootElement` and XSD global element |
+| Payload validation passes but ClientContext is invalid | `PayloadValidatingInterceptor` enabled only for Body | Add separate validation for Header |
+| Client sends token but still gets 401 | HTTP/mTLS/auth differs from WS-Security | Identify the first failing layer |
+| MustUnderstand Fault | Required header not understood/processed by target node | Check role/actor, policy, and SOAP version |
+| SOAPAction and wsa:Action conflict | Client uses mismatched binding config | Compare WSDL/WS-A policy with actual headers |
+| Response A contains correlationId B | Singleton interceptor/endpoint holds mutable field | Move state to MessageContext/request-local |
+| Signature fails after gateway rewrites XML | Modified signed parts/namespaces/canonicalization | Inspect signature verification and gateway path |
+| Generated client fails to understand header | WSDL lacks `soap:header` or XSD import fails to load | Check binding message/part and schema URLs |
+| SourceSystem escalates privileges | Trusting self-declared value as identity | Cross-check against authenticated caller identity |
+| Retry creates duplicate order | Sending idempotencyKey without atomic dedup | Unique key, transaction, idempotency policy |
+| No SOAP response on TLS error | Request blocked before SOAP engine | Check TLS/proxy/HTTP logs instead of looking for SOAP Fault |
+| Response header valid but Body wrong | Conflating Header tests with Body tests | Validate XSD for each part and the full Envelope |
+| SOAP 1.2 Header has invalid `actor` attribute | Using SOAP 1.1 conventions on SOAP 1.2 | Check role/relay/version |
 
-Một quy trình debug có thể tái sử dụng:
+A reusable debugging workflow:
 
-1. Kiểm tra **transport**: HTTP path, TLS/mTLS, authentication, Content-Type, SOAP version.
-2. Parse SOAP Envelope theo namespace, liệt kê **expanded QName của các header blocks** và phần tử Body đầu tiên.
-3. Xác nhận `mustUnderstand`, actor/role và node thực sự chịu trách nhiệm xử lý từng header.
-4. Truy WSDL: `wsdl:binding` → `soap:header` → `wsdl:message` → `wsdl:part/@element` → XSD global element.
-5. So XSD/JAXB header; kiểm child QName, sequence, kiểu và giới hạn dữ liệu.
-6. Kiểm WS-Addressing Action/To/MessageID cùng policy nếu hệ thống dùng.
-7. Xác minh WS-Security signature, Timestamp, token và authorization **trước khi tin metadata**.
-8. Kiểm request-local context, response Header/Body và Fault; đối chiếu correlation ID giữa các lớp.
-9. Chạy lại bằng hai request khác nhau để phát hiện state leak; không chỉ dựa vào một request thành công.
-10. Thử bằng client độc lập tiêu thụ WSDL/XSD đã công bố, kiểm lỗi xuất bản contract.
+1. Check **transport**: HTTP path, TLS/mTLS, authentication, Content-Type, SOAP version.
+2. Parse the SOAP Envelope with namespace awareness; list **expanded QNames of header blocks** and the first Body element.
+3. Confirm `mustUnderstand`, actor/role, and which node is actually responsible for processing each header.
+4. Trace WSDL: `wsdl:binding` → `soap:header` → `wsdl:message` → `wsdl:part/@element` → XSD global element.
+5. Compare XSD/JAXB for the header; check child QNames, sequence, types, and data limits.
+6. Check WS-Addressing Action/To/MessageID against policy if the system uses it.
+7. Verify WS-Security signature, Timestamp, tokens, and authorization **before trusting metadata**.
+8. Inspect request-local context, response Header/Body, and Faults; cross-check correlation IDs across layers.
+9. Re-run with two distinct requests to catch state leaks; do not rely on a single successful request.
+10. Test with an independent client consuming the published WSDL/XSD to catch contract publication issues.
 
-## 20. Bài thực hành: phân loại header và xác định mức độ tin cậy
+## 20. Hands-on Exercise: Classifying Headers and Determining Trust Levels
 
-Một hệ thống đơn hàng cung cấp `GetOrderStatus` và `CreateOrder`. Đối tác gửi SOAP 1.1 tới `/ws/orders`; Body của mỗi operation có global element từ XSD. Có chính sách yêu cầu `ClientContext` chứa correlation ID; với `CreateOrder` phải có idempotency key; dịch vụ dùng WS-Security signature để xác thực caller và bảo vệ các phần tử bắt buộc.
+An order system provides `GetOrderStatus` and `CreateOrder`. Partners send SOAP 1.1 requests to `/ws/orders`; each operation's Body has a global element from XSD. Policy requires `ClientContext` containing a correlation ID; `CreateOrder` requires an idempotency key; the service uses WS-Security signatures to authenticate the caller and protect required elements.
 
-Cho SOAP request minh họa:
+Given this illustrative SOAP request:
 
 ```xml
 <soap:Envelope
@@ -1076,7 +1076,7 @@ Cho SOAP request minh họa:
         </ctx:ClientContext>
         <wsa:Action>urn:example:orders:CreateOrder</wsa:Action>
         <wsa:MessageID>urn:uuid:5ae5b2f1-7788-4c40-aefa-000000000002</wsa:MessageID>
-        <!-- wsse:Security được lược bỏ trong bài tập. -->
+        <!-- wsse:Security is omitted in this exercise. -->
     </soap:Header>
     <soap:Body>
         <ord:CreateOrderRequest>
@@ -1086,46 +1086,46 @@ Cho SOAP request minh họa:
 </soap:Envelope>
 ```
 
-`CreateOrderRequest`, `CreateOrder`, `ServerContext` và WS-Security policy ở bài tập này mở rộng ngoài XSD/WSDL mẫu mục 5–6, nên đây là **payload thực hành riêng**, không phải XML đã được khẳng định hợp lệ với hai schema mẫu trước.
+`CreateOrderRequest`, `CreateOrder`, `ServerContext`, and the WS-Security policy in this exercise extend beyond the sample XSD/WSDL in sections 5–6, so this is a **standalone exercise payload**, not XML claimed to be valid against the two earlier sample schemas.
 
-### Câu hỏi
+### Questions
 
-1. Có bao nhiêu SOAP header blocks được thể hiện rõ trong `soap:Header` của bài tập? Các child nào chỉ là nội dung của một block?
-2. Expanded QName của `ClientContext` là gì?
-3. Đổi prefix `ctx` thành `h` và giữ URI có đổi QName không?
-4. `sourceSystem=partner-portal` và `tenantHint=tenant-A` đã đủ chứng minh caller được phép truy cập tenant-A chưa?
-5. Khi retry `CreateOrder` sau timeout, nên giữ nguyên `idempotencyKey` hay tạo mới? Có thể dùng `MessageID` thay thế trực tiếp không?
-6. Vì sao `@PayloadRoot` thông thường dựa vào `CreateOrderRequest` trong Body, không dựa vào `ctx:ClientContext`?
-7. Nếu header đặt `soap:mustUnderstand="1"` nhưng node nhận không biết xử lý, cần phản hồi theo cơ chế nào?
-8. Nếu WS-Security chữ ký chỉ bao phủ Body, một kẻ trung gian thay `tenantHint` có thể gây rủi ro gì?
-9. Khi client gửi SOAP 1.2, cần thay đổi những quy ước protocol nào?
-10. Nếu response chứa correlation ID của request khác, kiểm tra các loại shared state nào trong endpoint/interceptor?
+1. How many explicit SOAP header blocks appear in `soap:Header` in this exercise? Which children are merely content inside a single block?
+2. What is the expanded QName of `ClientContext`?
+3. Does changing the `ctx` prefix to `h` while keeping the URI change the QName?
+4. Are `sourceSystem=partner-portal` and `tenantHint=tenant-A` sufficient to prove the caller is authorized to access `tenant-A`?
+5. When retrying `CreateOrder` after a timeout, should `idempotencyKey` stay the same or be regenerated? Can `MessageID` be used directly as a replacement?
+6. Why does `@PayloadRoot` normally rely on `CreateOrderRequest` in the Body rather than `ctx:ClientContext`?
+7. If a header has `soap:mustUnderstand="1"` but the receiving node does not know how to process it, how must it respond?
+8. If the WS-Security signature only covers the Body, what risk arises if an intermediary alters `tenantHint`?
+9. When a client sends SOAP 1.2, which protocol conventions must change?
+10. If a response contains another request's correlation ID, which types of shared state in endpoints/interceptors should be checked?
 
-### Đáp án tham khảo
+### Reference Answers
 
-1. Có **ba header blocks được thể hiện rõ**: `ctx:ClientContext`, `wsa:Action` và `wsa:MessageID`. `ctx:correlationId`, `ctx:sourceSystem`, `ctx:tenantHint`, `ctx:idempotencyKey` là child của `ClientContext`, không phải các header blocks trực tiếp. `wsse:Security` chỉ là comment nên không tính.
+1. There are **three explicit header blocks**: `ctx:ClientContext`, `wsa:Action`, and `wsa:MessageID`. `ctx:correlationId`, `ctx:sourceSystem`, `ctx:tenantHint`, and `ctx:idempotencyKey` are children of `ClientContext`, not direct header blocks. `wsse:Security` is only a comment and does not count.
 2. `{urn:example:orders:header:v1}ClientContext`.
-3. Không, nếu namespace URI/local name giữ nguyên và binding logic không nhầm prefix.
-4. Chưa. Phải có danh tính đã xác thực, tenant authorization và kiểm toàn vẹn/chữ ký theo policy.
-5. Giữ idempotency key cho cùng một thao tác retry; WS-Addressing MessageID có mục đích khác, chỉ dùng thay thế khi contract định nghĩa rõ và cơ chế xử lý trùng đáp ứng được.
-6. `@PayloadRoot` mapping theo QName của phần tử nghiệp vụ trực tiếp trong SOAP Body. Header là nguồn metadata riêng; các mapping strategy khác có thể có nhưng không được giả định mặc định.
-7. SOAP `MustUnderstand` Fault theo đúng version và actor/role của node xử lý.
-8. Nếu header quan trọng không được ký hay bảo vệ và ứng dụng tin nó, có thể xảy ra tampering, chọn sai tenant hoặc vượt qua kiểm tra logic; phải đối chiếu với security context và signed-parts policy.
-9. Envelope namespace, Content-Type/action, role/relay và cấu trúc Fault phải phù hợp SOAP 1.2; không chỉ đổi prefix XML.
-10. Field mutable trên singleton endpoint/interceptor, shared JAXB DTO, context/cache thiếu tenant, ThreadLocal không cleanup, callback và async context propagation.
+3. No, provided the namespace URI/local name stay the same and binding logic does not confuse prefixes.
+4. No. Authenticated identity, tenant authorization, and integrity/signature checks per policy are required.
+5. Keep the same idempotency key for a retry of the same operation; WS-Addressing MessageID serves a different purpose and should only replace it if the contract explicitly defines it and deduplication handling supports it.
+6. `@PayloadRoot` maps by the QName of the direct business element inside the SOAP Body. Headers are a separate metadata source; other mapping strategies may exist, but should not be assumed by default.
+7. A SOAP `MustUnderstand` Fault matching the SOAP version and actor/role of the processing node.
+8. If a critical header is unsigned/unprotected and the application trusts it, tampering, wrong tenant selection, or logic bypass can occur; it must be cross-checked against the security context and signed-parts policy.
+9. Envelope namespace, Content-Type/action, role/relay, and Fault structure must match SOAP 1.2; not merely changing XML prefixes.
+10. Mutable fields on singleton endpoints/interceptors, shared JAXB DTOs, context/caches missing tenant keys, ThreadLocals without cleanup, callbacks, and async context propagation.
 
-### Thử nghiệm mở rộng
+### Extended Experiments
 
-Xây dựng ba trường hợp tự động:
+Build three automated test cases:
 
-- **Cùng QName, khác prefix:** gửi `ClientContext` với prefix `ctx` rồi `h`, xác minh cùng quy tắc parse và validation.
-- **Sai security context:** gửi `tenantHint` khác caller được xác thực, xác minh không gọi business service và không rò thông tin nhạy cảm trong Fault.
-- **Hai request đồng thời:** gửi hai correlation ID khác nhau; xác minh response, Fault, log và context **không trao đổi dữ liệu chéo**.
+- **Same QName, different prefix:** send `ClientContext` with prefix `ctx` then `h`, verifying identical parsing and validation rules.
+- **Invalid security context:** send `tenantHint` differing from the authenticated caller, verifying the business service is not invoked and no sensitive details leak in the Fault.
+- **Two concurrent requests:** send two distinct correlation IDs; verify responses, Faults, logs, and contexts **do not cross-contaminate data**.
 
-Kết quả mong đợi không chỉ là HTTP 200. Phải đối chiếu SOAP Header/Body, QName, header validation, security policy và idempotency ở data store.
+Expected results must go beyond HTTP 200. Verify SOAP Header/Body, QNames, header validation, security policies, and idempotency in the data store.
 
-## 21. Tổng kết
+## 21. Summary
 
-SOAP Header là vùng mở rộng có cấu trúc của thông điệp SOAP. **Header nghiệp vụ** mang metadata như correlation ID và idempotency key; **WS-Addressing** mang thông tin action, đích và liên hệ message; **WS-Security** mang dữ liệu xác thực, chữ ký, timestamp và mã hóa. Các header blocks được nhận diện bằng **QName**, có thể dùng `mustUnderstand` và actor/role để xác định trách nhiệm xử lý, nhưng **không tự trở nên đáng tin** chỉ vì chúng nằm trong SOAP Envelope.
+The SOAP Header is the structured extensibility region of a SOAP message. **Business headers** carry metadata such as correlation IDs and idempotency keys; **WS-Addressing** carries action, destination, and message correlation info; **WS-Security** carries authentication data, signatures, timestamps, and encryption. Header blocks are identified by **QName**, may use `mustUnderstand` and actor/role to designate processing responsibility, yet **do not become trustworthy** merely by sitting inside a SOAP Envelope.
 
-Trong Spring Web Services theo hướng **contract-first**, hãy khai báo global element header bằng XSD, nối qua `soap:header` trong WSDL khi cần, xử lý qua endpoint/interceptor và chuyển dữ liệu từ header thô thành **context đã kiểm chứng của từng request**. Phân biệt Header với Body, SOAPAction với `wsa:Action`, và metadata client tự khai với identity đã xác thực. Cùng với XML parsing an toàn, WS-Security/TLS và bộ kiểm thử liên thông, cách tổ chức này giúp dịch vụ SOAP xử lý định tuyến, bảo mật và thông tin nghiệp vụ ổn định giữa các hệ thống doanh nghiệp.
+In **contract-first** Spring Web Services, declare global header elements in XSD, bind them via `soap:header` in WSDL when needed, process them through endpoints/interceptors, and convert raw header data into a **per-request verified context**. Distinguish Header from Body, SOAPAction from `wsa:Action`, and self-declared client metadata from authenticated identity. Combined with safe XML parsing, WS-Security/TLS, and an interoperability test suite, this structure enables SOAP services to handle routing, security, and business context reliably across enterprise systems.

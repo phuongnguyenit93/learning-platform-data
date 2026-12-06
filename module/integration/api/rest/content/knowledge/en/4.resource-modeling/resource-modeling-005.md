@@ -1,79 +1,79 @@
-# Quan hệ sở hữu, tham chiếu và liên kết giữa tài nguyên
+# Ownership, References, and Links Between Resources
 
-## 1. Mục tiêu và bối cảnh
+## 1. Objectives and Context
 
-Một REST API thường bắt đầu bằng các tài nguyên như đơn hàng, khách hàng, sản phẩm và dòng hàng. Phần khó xuất hiện khi phải trả lời: dòng hàng có thể sống độc lập với đơn hàng không, sản phẩm có bị xóa khi xóa dòng hàng không, khách hàng được nhúng vào đơn hàng hay chỉ được tham chiếu, và client nên đi theo đường dẫn nào để lấy dữ liệu liên quan?
+A REST API often starts with resources like orders, customers, products, and line items. The hard part emerges when answering: can a line item live independently of an order, is a product deleted when a line item is deleted, is a customer embedded in an order or only referenced, and which path should a client follow to fetch related data?
 
-Trong phạm vi **INTEGRATION_API_REST**, bài học này giúp bạn:
+Within the scope of **INTEGRATION_API_REST**, this lesson helps you:
 
-- Phân biệt quan hệ sở hữu theo vòng đời, quan hệ tham chiếu và liên kết để điều hướng.
-- Chọn URI, biểu diễn JSON và thao tác HTTP phù hợp với ý nghĩa của từng quan hệ.
-- Nêu rõ ràng buộc khi tạo, đổi, bỏ liên kết hoặc xóa tài nguyên.
-- Áp dụng các quyết định đó vào hợp đồng API và lớp xử lý Java/Spring.
-- Xác định những tình huống cần kiểm thử để tránh liên kết sai, xóa nhầm hoặc lộ dữ liệu.
+- Distinguish lifecycle ownership, reference relationships, and navigational links.
+- Choose URIs, JSON representations, and HTTP operations suited to each relationship's meaning.
+- Specify constraints when creating, changing, unlinking, or deleting resources.
+- Apply those decisions to API contracts and Java/Spring handler layers.
+- Identify test scenarios to prevent broken links, accidental deletions, or data leaks.
 
-Bài học giả định bạn đã biết tài nguyên, URI và các phương thức HTTP cơ bản. Các URI, kiểu JSON và quy tắc nghiệp vụ dưới đây là một thiết kế minh họa; chúng không phải định dạng bắt buộc cho mọi REST API.
+The lesson assumes familiarity with resources, URIs, and basic HTTP methods. The URIs, JSON shapes, and business rules below are an illustrative design; they are not mandatory formats for every REST API.
 
-## 2. Ba khái niệm cần tách biệt
+## 2. Three Concepts to Keep Separate
 
-| Khái niệm | Câu hỏi chính | Ví dụ |
+| Concept | Core question | Example |
 | --- | --- | --- |
-| Sở hữu theo vòng đời | Tài nguyên nào kiểm soát việc tồn tại và thay đổi của tài nguyên khác? | Đơn hàng chứa các dòng hàng chỉ có ý nghĩa trong đơn đó |
-| Tham chiếu | Tài nguyên nào cần nhận diện hoặc sử dụng một tài nguyên độc lập khác? | Dòng hàng tham chiếu sản phẩm trong danh mục |
-| Liên kết | Client tìm hoặc thao tác với tài nguyên liên quan bằng cách nào? | Phản hồi dòng hàng chứa đường dẫn đến sản phẩm |
+| Lifecycle ownership | Which resource controls the existence and changes of another? | An order contains line items that only make sense within that order |
+| Reference | Which resource needs to identify or use another independent resource? | A line item references a product in the catalog |
+| Link | How does a client locate or act on related resources? | A line item response includes a path to the product |
 
-Ba khái niệm này có thể cùng xuất hiện trong một quan hệ. Một dòng hàng thuộc đơn hàng về vòng đời và vẫn có thể cung cấp liên kết đến đơn hàng. Một đơn hàng tham chiếu khách hàng và cũng có thể chứa liên kết để client đọc khách hàng đó.
+All three concepts can appear in the same relationship. A line item belongs to an order by lifecycle and can still provide a link to the order. An order references a customer and can also contain a link for the client to read that customer.
 
-**Liên kết không tự xác định quyền sở hữu.** Việc phản hồi chứa URL của một sản phẩm không có nghĩa đơn hàng được phép sửa hoặc xóa sản phẩm ấy.
+**A link does not grant ownership.** Including a product's URL in a response does not mean the order is allowed to edit or delete that product.
 
-Từ “sở hữu” trong bài nói về vòng đời và ràng buộc miền nghiệp vụ. Người tạo bản ghi, người được giao xử lý, chủ tài khoản và người có quyền quản trị là những khái niệm khác. Một người dùng tạo đơn hàng không có nghĩa tài nguyên người dùng sở hữu vòng đời của toàn bộ đơn hàng đó.
+The word "ownership" in this lesson refers to lifecycle and domain constraints. Record creator, assignee, account holder, and administrator are separate concepts. Just because a user created an order does not mean the user resource owns the entire lifecycle of that order.
 
-### 2.1. Số lượng không quyết định vòng đời
+### 2.1. Cardinality Does Not Determine Lifecycle
 
-Quan hệ một-nhiều hay nhiều-nhiều chỉ mô tả số lượng đầu mối:
+One-to-many or many-to-many describes only endpoint counts:
 
-- Một đơn hàng có nhiều dòng hàng.
-- Một khách hàng có nhiều đơn hàng.
-- Một người dùng tham gia nhiều dự án, và một dự án có nhiều người dùng.
+- An order has many line items.
+- A customer has many orders.
+- A user participates in many projects, and a project has many users.
 
-Hai quan hệ đầu đều là một-nhiều, nhưng ý nghĩa khác nhau. Dòng hàng phụ thuộc đơn hàng; đơn hàng có lịch sử riêng và không nhất thiết bị xóa khi khách hàng bị xóa.
+The first two are both one-to-many, yet their meanings differ. Line items depend on the order; orders have their own history and do not necessarily get deleted when a customer is deleted.
 
-Vì vậy, chỉ thấy khóa ngoại hoặc quan hệ `@OneToMany` trong Java chưa đủ để kết luận cách thiết kế API.
+Therefore, seeing a foreign key or `@OneToMany` annotation in Java is insufficient to determine API design.
 
-## 3. Xác định quan hệ từ quy tắc nghiệp vụ
+## 3. Identifying Relationships from Business Rules
 
-Xét một hệ thống bán hàng với các quy tắc minh họa sau:
+Consider a sales system with these illustrative rules:
 
-1. Đơn hàng nháp cho phép thêm, sửa và xóa dòng hàng.
-2. Mỗi dòng hàng thuộc đúng một đơn hàng và không được chuyển sang đơn khác.
-3. Dòng hàng không có ý nghĩa độc lập khi đơn hàng nháp bị xóa.
-4. Sản phẩm là tài nguyên dùng chung, tồn tại độc lập với các đơn hàng.
-5. Khách hàng tồn tại độc lập; một đơn nháp có thể chưa gắn khách hàng, nhưng phải có khách hàng trước khi xác nhận.
-6. Khi xác nhận đơn, hệ thống chốt thông tin cần thiết như tên hàng, đơn giá và địa chỉ giao hàng theo hợp đồng nghiệp vụ.
-7. Đơn đã xác nhận không được xóa qua API minh họa; việc hủy đơn là chuyển trạng thái riêng.
+1. Draft orders allow adding, editing, and deleting line items.
+2. Each line item belongs to exactly one order and cannot be moved to another order.
+3. Line items have no independent meaning when a draft order is deleted.
+4. Products are shared resources existing independently of orders.
+5. Customers exist independently; a draft order may lack a customer initially, but must have one before confirmation.
+6. Upon order confirmation, the system locks required details such as item name, unit price, and shipping address per the business contract.
+7. Confirmed orders cannot be deleted through the illustrative API; cancelling an order is a separate state transition.
 
-Bảng thiết kế tương ứng:
+Corresponding design table:
 
-| Quan hệ | Số lượng | Ý nghĩa vòng đời | Hành vi khi thay đổi |
+| Relationship | Cardinality | Lifecycle meaning | Behavior on change |
 | --- | --- | --- | --- |
-| Đơn hàng → dòng hàng | Một-nhiều | Đơn hàng sở hữu dòng hàng | Xóa đơn nháp làm các dòng hàng của đơn đó không còn khả dụng |
-| Dòng hàng → sản phẩm | Nhiều-một | Tham chiếu tài nguyên độc lập | Xóa dòng hàng không xóa sản phẩm |
-| Đơn hàng → khách hàng | Nhiều-một, tùy chọn khi nháp | Tham chiếu tài nguyên độc lập | Bỏ liên kết không xóa khách hàng |
-| Đơn hàng → địa chỉ giao hàng đã chốt | Một-một | Giá trị được lưu trong đơn | Sửa địa chỉ hồ sơ khách hàng không tự sửa lịch sử đơn |
+| Order → line items | One-to-many | Order owns line items | Deleting a draft order renders its line items unavailable |
+| Line item → product | Many-to-one | References independent resource | Deleting a line item does not delete the product |
+| Order → customer | Many-to-one, optional while draft | References independent resource | Unlinking does not delete the customer |
+| Order → locked shipping address | One-to-one | Value stored inside the order | Editing the customer's profile address does not alter order history |
 
-Trước khi chọn URI, hãy trả lời các câu hỏi sau cho từng quan hệ:
+Before picking URIs, answer these questions for each relationship:
 
-- Tài nguyên con có thể được tạo hoặc đọc độc lập không?
-- Tài nguyên đó có thể có nhiều cha hoặc đổi cha không?
-- Khi cha bị xóa, con phải bị xóa, được giữ lại, hay chặn thao tác xóa?
-- Ai được phép thay đổi quan hệ và trong trạng thái nghiệp vụ nào?
-- Cần giữ trạng thái hiện tại của tài nguyên liên quan hay trạng thái tại thời điểm giao dịch?
+- Can the child resource be created or read independently?
+- Can that resource have multiple parents or change parents?
+- When the parent is deleted, must the child be deleted, retained, or block the deletion?
+- Who is allowed to change the relationship and in which business states?
+- Must we preserve the related resource's current state or its state at transaction time?
 
-Những câu trả lời này tạo ra hợp đồng API. Không nên để lựa chọn mặc định của ORM quyết định thay nghiệp vụ.
+These answers produce the API contract. Do not let ORM defaults decide domain behavior.
 
-### 3.1. Giá trị nhúng khác với tài nguyên được tham chiếu
+### 3.1. Embedded Values Differ from Referenced Resources
 
-Địa chỉ giao hàng có thể được biểu diễn như một giá trị bên trong đơn:
+A shipping address can be represented as a value inside the order:
 
 ~~~json
 {
@@ -85,15 +85,15 @@ Những câu trả lời này tạo ra hợp đồng API. Không nên để lự
 }
 ~~~
 
-Nếu địa chỉ này không có định danh, URI hoặc vòng đời riêng trong API, bạn không cần biến nó thành một tài nguyên độc lập chỉ vì cơ sở dữ liệu lưu ở bảng khác.
+If this address has no separate identifier, URI, or lifecycle in the API, you do not need to turn it into an independent resource merely because the database stores it in another table.
 
-Ngược lại, `/customers/cus-42` có định danh và vòng đời riêng. Đơn hàng tham chiếu khách hàng đó nhưng vẫn có thể giữ một bản chụp địa chỉ giao hàng. Bản chụp và tham chiếu giải quyết hai nhu cầu khác nhau.
+Conversely, `/customers/cus-42` has its own identifier and lifecycle. The order references that customer while still holding a snapshot of the shipping address. Snapshots and references solve two distinct needs.
 
-## 4. Thiết kế URI theo ý nghĩa của quan hệ
+## 4. Designing URIs Around Relationship Semantics
 
-### 4.1. URI lồng nhau cho tài nguyên phụ thuộc
+### 4.1. Nested URIs for Dependent Resources
 
-Với dòng hàng chỉ tồn tại trong một đơn hàng, có thể dùng:
+For line items that exist only inside an order, you can use:
 
 ~~~http
 GET    /orders/ord-1042/items
@@ -103,19 +103,19 @@ PATCH  /orders/ord-1042/items/oi-7
 DELETE /orders/ord-1042/items/oi-7
 ~~~
 
-Trong thiết kế này, URI chuẩn của dòng hàng là:
+In this design, the canonical URI of a line item is:
 
 ~~~text
 /orders/ord-1042/items/oi-7
 ~~~
 
-Đường dẫn thể hiện phạm vi nghiệp vụ và cung cấp đủ đầu mối để kiểm tra dòng hàng thuộc đúng đơn hàng.
+The path expresses business scope and provides enough context to verify the line item belongs to the right order.
 
-Điều đó không có nghĩa đường dẫn tự thực thi được ràng buộc. Server phải kiểm tra cặp `orderId` và `itemId`, đồng thời kiểm tra quyền truy cập đơn hàng.
+That does not mean the path enforces constraints automatically. The server must check the `(orderId, itemId)` pair and verify access permissions on the order.
 
-### 4.2. URI độc lập cho tài nguyên được chia sẻ
+### 4.2. Independent URIs for Shared Resources
 
-Sản phẩm và khách hàng có URI riêng:
+Products and customers have their own URIs:
 
 ~~~http
 GET /products/prod-8
@@ -123,48 +123,48 @@ GET /customers/cus-42
 GET /orders/ord-1042
 ~~~
 
-Nếu muốn liệt kê đơn hàng theo khách hàng, có thể chọn một trong các dạng truy vấn:
+To list orders by customer, choose one of these query forms:
 
 ~~~http
 GET /orders?customerId=cus-42
 ~~~
 
-hoặc:
+or:
 
 ~~~http
 GET /customers/cus-42/orders
 ~~~
 
-Dạng thứ hai có thể biểu diễn một tập hợp có quan hệ với khách hàng. Nó **không tự cam kết** rằng xóa khách hàng sẽ xóa các đơn hàng đó. Chính sách vòng đời vẫn cần được mô tả riêng.
+The second form can represent a collection related to the customer. It **does not imply** that deleting the customer deletes those orders. Lifecycle policies must still be documented separately.
 
-Trong ví dụ của bài, API chọn `/orders?customerId=cus-42` để lọc và dùng `/orders/{orderId}` làm URI chuẩn của mỗi đơn hàng.
+In this lesson's example, the API chooses `/orders?customerId=cus-42` for filtering and uses `/orders/{orderId}` as each order's canonical URI.
 
-### 4.3. Chọn một URI chuẩn và tránh chuỗi cha không cần thiết
+### 4.3. Choose One Canonical URI and Avoid Unnecessary Parent Chains
 
-Không cần đẩy toàn bộ chuỗi tổ chức vào URI:
+Do not push an entire organizational hierarchy into the URI:
 
 ~~~text
 /companies/co-1/branches/br-2/customers/cus-42/orders/ord-1042/items/oi-7/product
 ~~~
 
-Mỗi cấp bổ sung làm tăng số quan hệ phải kiểm tra và có thể khiến định danh bị phụ thuộc vào các quan hệ có thể thay đổi.
+Each extra level increases the number of relationships to validate and can make identity depend on mutable relationships.
 
-Nếu một tài nguyên có thể chuyển cha, URI độc lập như `/tasks/{taskId}` thường phù hợp hơn việc dùng cha hiện tại làm một phần định danh chuẩn. Quan hệ với cha khi đó có thể nằm trong dữ liệu hoặc một endpoint quản lý quan hệ.
+If a resource can move between parents, an independent URI like `/tasks/{taskId}` is usually better than making the current parent part of the canonical identifier. The parent relationship can live in the payload or a relationship endpoint.
 
-Nếu API cung cấp nhiều đường dẫn đến cùng một tài nguyên, cần thống nhất:
+If the API provides multiple paths to the same resource, standardize:
 
-- URI nào xuất hiện trong `self` và `Location`.
-- Các đường dẫn có áp dụng cùng quyền và cùng quy tắc cập nhật hay không.
-- Cách tránh việc client coi hai URI là hai tài nguyên khác nhau.
-- Chính sách cache, chuyển hướng hoặc ngừng hỗ trợ đường dẫn cũ nếu có.
+- Which URI appears in `self` and `Location`.
+- Whether all paths enforce the same permissions and update rules.
+- How to prevent clients from treating two URIs as two separate resources.
+- Policies for caching, redirects, or deprecating old paths if any.
 
-Một thiết kế đơn giản nên bắt đầu với một URI chuẩn cho mỗi tài nguyên.
+A clean design should start with one canonical URI per resource.
 
-## 5. Biểu diễn quan hệ trong JSON
+## 5. Representing Relationships in JSON
 
-Có ba lựa chọn phổ biến: chỉ trả tham chiếu, nhúng dữ liệu, hoặc cung cấp liên kết. Có thể kết hợp chúng theo nhu cầu đọc.
+Three common options exist: return references only, embed data, or provide links. These can be combined based on read needs.
 
-### 5.1. Tham chiếu bằng định danh
+### 5.1. Reference by Identifier
 
 ~~~json
 {
@@ -174,11 +174,11 @@ Có ba lựa chọn phổ biến: chỉ trả tham chiếu, nhúng dữ liệu, 
 }
 ~~~
 
-Ưu điểm là gọn và dễ gửi khi tạo hoặc cập nhật. Đổi lại, client cần biết endpoint tương ứng nếu muốn đọc chi tiết khách hàng.
+The advantage is compactness and ease of sending on create or update. The trade-off is that clients need to know the corresponding endpoint if they want to fetch customer details.
 
-Định danh không phải bằng chứng quyền truy cập. Khi nhận `customerId`, server phải xác minh khách hàng đó tồn tại và được phép liên kết với đơn hàng trong phạm vi người gọi.
+An identifier is not proof of authorization. Upon receiving `customerId`, the server must verify that the customer exists and is permitted to be linked to the order within the caller's scope.
 
-### 5.2. Nhúng một phần dữ liệu liên quan
+### 5.2. Embedding Partial Related Data
 
 ~~~json
 {
@@ -191,18 +191,18 @@ Có ba lựa chọn phổ biến: chỉ trả tham chiếu, nhúng dữ liệu, 
 }
 ~~~
 
-Cách này giảm số request cho màn hình cần tên khách hàng. Hợp đồng cần nói rõ:
+This reduces request count for screens needing the customer's name. The contract must state clearly:
 
-- Đây là dữ liệu hiện tại hay bản chụp tại một thời điểm.
-- Đây là bản tóm tắt hay toàn bộ tài nguyên khách hàng.
-- Client có được cập nhật qua đối tượng nhúng hay chỉ được đọc.
-- Khi dữ liệu khách hàng thay đổi, phản hồi đơn hàng và cache của nó được cập nhật như thế nào.
+- Whether this is live data or a point-in-time snapshot.
+- Whether this is a summary or the full customer resource.
+- Whether clients may update via the embedded object or only read it.
+- How order responses and caches update when customer data changes.
 
-Không nên để client gửi lại toàn bộ phản hồi rồi vô tình cập nhật khách hàng qua đơn hàng. Tách DTO đầu vào và đầu ra giúp giới hạn rõ các trường có thể ghi.
+Do not let clients send back the full response and accidentally update the customer through the order. Separating input and output DTOs restricts which fields are writable.
 
-### 5.3. Liên kết đến tài nguyên liên quan
+### 5.3. Links to Related Resources
 
-Ví dụ một biểu diễn đơn hàng:
+Example order representation:
 
 ~~~json
 {
@@ -223,26 +223,26 @@ Ví dụ một biểu diễn đơn hàng:
 }
 ~~~
 
-Các URI bắt đầu bằng `/` là tham chiếu tương đối theo gốc của API. Khi triển khai dưới một base path hoặc qua gateway, server và client cần dùng quy tắc phân giải URI nhất quán.
+URIs starting with `/` are references relative to the API root. When deployed under a base path or behind a gateway, server and clients must apply consistent URI resolution rules.
 
-Trường `links` cùng cấu trúc `href` ở đây là **quy ước JSON do API lựa chọn**. HTTP không tự định nghĩa ý nghĩa của cấu trúc này. API cần mô tả rõ hoặc chọn một định dạng hypermedia có quy ước tương ứng.
+The `links` field and `href` structure here are a **JSON convention chosen by the API**. HTTP does not inherently define meaning for this structure. The API must document it clearly or adopt a hypermedia format with matching conventions.
 
-Một liên kết đọc đến khách hàng không mô tả đầy đủ quyền sửa khách hàng. Muốn client khám phá thao tác có thể thực hiện theo trạng thái hiện tại, hợp đồng còn phải mô tả phương thức, dữ liệu đầu vào và điều kiện của thao tác đó.
+A read link to a customer does not fully describe permission to edit the customer. To let clients discover actions valid in the current state, the contract must also describe methods, input payloads, and preconditions for those actions.
 
-### 5.4. Chọn biểu diễn theo nhu cầu
+### 5.4. Choosing Representations Based on Needs
 
-| Cách biểu diễn | Phù hợp khi | Điều cần kiểm soát |
+| Representation | Suits when | What to control |
 | --- | --- | --- |
-| Chỉ định danh | Ghi dữ liệu hoặc phản hồi cần gọn | Client cần quy tắc tìm tài nguyên liên quan |
-| Tóm tắt nhúng | Màn hình cần vài trường để hiển thị | Tính hiện thời, kích thước và quyền đọc các trường |
-| Liên kết | Client cần điều hướng qua quan hệ | Ý nghĩa quan hệ và cách phân giải URI |
-| Nhúng đầy đủ | Dữ liệu nhỏ, giới hạn rõ, nhu cầu đọc cụ thể | Đệ quy, dữ liệu nhạy cảm, chi phí và cache |
+| Identifier only | Writing data or keeping responses compact | Clients need rules to locate related resources |
+| Embedded summary | Screens need a few display fields | Freshness, size, and read permissions per field |
+| Links | Clients navigate across relationships | Relationship semantics and URI resolution rules |
+| Full embed | Small, bounded data with specific read needs | Recursion, sensitive fields, query cost, and caching |
 
-Nhúng tài nguyên không làm thay đổi vòng đời của nó. Sản phẩm vẫn độc lập với dòng hàng dù phản hồi dòng hàng chứa tên sản phẩm.
+Embedding a resource does not change its lifecycle. Products remain independent of line items even if a line item response includes the product name.
 
-## 6. Tham chiếu hiện tại và bản chụp lịch sử
+## 6. Live References vs. Historical Snapshots
 
-Dòng hàng có thể lưu cả định danh sản phẩm và thông tin đã chốt:
+A line item can store both the product identifier and finalized information:
 
 ~~~json
 {
@@ -268,22 +268,22 @@ Dòng hàng có thể lưu cả định danh sản phẩm và thông tin đã ch
 }
 ~~~
 
-Trong hợp đồng minh họa:
+In the illustrative contract:
 
-- `productId` nhận diện sản phẩm liên quan.
-- `productSnapshot` là thông tin sản phẩm tại lúc xác nhận đơn.
-- `unitPrice` là đơn giá đã chốt, không tự thay đổi theo giá danh mục.
-- Liên kết `product` dùng để truy cập tài nguyên hiện tại nếu người gọi có quyền và sản phẩm còn khả dụng.
+- `productId` identifies the related product.
+- `productSnapshot` is the product info at order confirmation time.
+- `unitPrice` is the finalized unit price, unaffected by later catalog price changes.
+- The `product` link accesses the current resource if the caller has permission and the product remains available.
 
-API cần định nghĩa dữ liệu trước lúc xác nhận đơn: có thể là giá tạm tính, giá đã báo hoặc chưa có snapshot. Đừng dùng cùng một trường với ý nghĩa thay đổi ngầm giữa các trạng thái.
+The API must define pre-confirmation data: whether it is an estimated price, quoted price, or absent snapshot. Never reuse the same field with silently shifting meanings across states.
 
-Nếu sản phẩm ngừng bán hoặc không còn khả dụng qua API, bản chụp vẫn giúp giải thích đơn hàng cũ. Khi đó cần chọn chính sách rõ cho tham chiếu, chẳng hạn giữ sản phẩm ở trạng thái ngừng hoạt động hoặc cho phép liên kết không còn truy cập được nhưng vẫn giữ thông tin lịch sử.
+If a product is discontinued or no longer accessible via the API, the snapshot still explains past orders. Choose a clear policy for the reference, such as keeping the product in a deactivated state or allowing the link to become inaccessible while retaining historical info.
 
-Không giả định mọi liên kết trả về đều có thể truy cập mãi mãi. Tài nguyên, trạng thái và quyền của người dùng đều có thể thay đổi sau thời điểm nhận phản hồi.
+Never assume every returned link remains accessible forever. Resources, states, and user permissions can all change after a response is received.
 
-## 7. Tạo và cập nhật quan hệ
+## 7. Creating and Updating Relationships
 
-### 7.1. Tạo tài nguyên con thuộc sở hữu
+### 7.1. Creating an Owned Sub-resource
 
 ~~~http
 POST /orders/ord-1042/items
@@ -295,15 +295,15 @@ Content-Type: application/json
 }
 ~~~
 
-Server cần kiểm tra:
+The server must check:
 
-1. Người gọi được phép sửa đơn `ord-1042`.
-2. Đơn đang ở trạng thái cho phép thêm dòng hàng.
-3. Sản phẩm tồn tại, khả dụng và được phép sử dụng trong phạm vi đơn hàng.
-4. Số lượng hợp lệ và các ràng buộc nghiệp vụ khác được thỏa mãn.
-5. Dòng hàng được gắn với chính đơn trong URI; client không được thay cha qua body.
+1. The caller is permitted to edit order `ord-1042`.
+2. The order is in a state that permits adding line items.
+3. The product exists, is available, and is eligible for use within the order's scope.
+4. Quantity is valid and other business constraints are satisfied.
+5. The line item is attached to the exact order in the URI; the client cannot override the parent via the body.
 
-Phản hồi khi tạo thành công:
+Response on successful creation:
 
 ~~~http
 HTTP/1.1 201 Created
@@ -322,11 +322,11 @@ Content-Type: application/json
 }
 ~~~
 
-`POST` tạo dòng hàng không mặc nhiên idempotent. Nếu client gửi lại khi mất phản hồi, có thể phát sinh hai dòng hàng. Với luồng cần chống tạo trùng, thiết kế cơ chế khử trùng request hoặc hợp đồng idempotency riêng; ràng buộc quan hệ không tự giải quyết việc gửi lại.
+`POST` to create a line item is not inherently idempotent. If the client retries after losing a response, two line items could be created. For flows needing duplicate prevention, design request deduplication or a dedicated idempotency contract; relationship constraints do not solve retries on their own.
 
-### 7.2. Đặt một quan hệ tham chiếu đơn
+### 7.2. Setting a Singular Reference Relationship
 
-Có thể mô hình hóa khách hàng của đơn hàng thành một tài nguyên quan hệ:
+An order's customer can be modeled as a relationship resource:
 
 ~~~http
 PUT /orders/ord-1042/customer
@@ -337,35 +337,35 @@ Content-Type: application/json
 }
 ~~~
 
-Ở đây, endpoint đại diện cho **quan hệ khách hàng của đơn hàng**, không phải tài nguyên khách hàng. Request thay thế toàn bộ trạng thái của quan hệ đơn này.
+Here, the endpoint represents the **order's customer relationship**, not the customer resource itself. The request replaces the entire state of this singular relationship.
 
-Theo hợp đồng minh họa:
+Per the illustrative contract:
 
-- Khi quan hệ chưa có và được tạo thành công, trả `201 Created` cùng `Location: /orders/ord-1042/customer`.
-- Khi thay thế một quan hệ đã có, trả `204 No Content`; cũng có thể thiết kế `200 OK` nếu cần trả biểu diễn.
-- Gửi lại cùng một `PUT` có cùng hiệu ứng mong muốn đối với quan hệ, dù mã phản hồi lần đầu và lần sau có thể khác.
-- Chỉ đơn nháp được đổi khách hàng.
-- Endpoint không sửa tên, email hoặc địa chỉ hồ sơ của khách hàng.
+- When no relationship exists yet and creation succeeds, return `201 Created` with `Location: /orders/ord-1042/customer`.
+- When replacing an existing relationship, return `204 No Content`; `200 OK` can also be designed if returning a representation is needed.
+- Resending the same `PUT` has the same intended effect on the relationship, even if the first and subsequent status codes differ.
+- Only draft orders can change customers.
+- The endpoint does not edit the customer's profile name, email, or address.
 
-Nếu đổi khách hàng kéo theo tính lại giá, địa chỉ mặc định hoặc điều kiện thanh toán, phải mô tả các tác động này. Tính idempotent không có nghĩa là bỏ qua tác động nghiệp vụ; nó yêu cầu tránh lặp các tác động ngoài ý muốn khi cùng yêu cầu được gửi lại.
+If changing the customer triggers recalculating prices, default addresses, or payment terms, document those side effects. Idempotency does not mean skipping business side effects; it requires avoiding repeated unintended effects when the exact same request is resent.
 
-Một lựa chọn khác là cập nhật `customerId` qua `PATCH /orders/{orderId}`. Nếu hỗ trợ cả hai cách, chúng phải đi qua cùng quy tắc nghiệp vụ và cơ chế kiểm soát đồng thời.
+Another option is updating `customerId` via `PATCH /orders/{orderId}`. If both ways are supported, both must enforce the same business rules and concurrency control mechanisms.
 
-### 7.3. Bỏ liên kết khác với xóa tài nguyên đích
+### 7.3. Unlinking Differs from Deleting the Target Resource
 
 ~~~http
 DELETE /orders/ord-1042/customer
 ~~~
 
-Trong ví dụ này, thao tác chỉ bỏ quan hệ khách hàng của đơn nháp. Nó không xóa `/customers/cus-42`.
+In this example, the operation only removes the customer relationship from the draft order. It does not delete `/customers/cus-42`.
 
-API có thể quy định trả `204 No Content` khi đơn tồn tại và quan hệ vốn đã trống. Nếu chọn phản hồi khác cho quan hệ không tồn tại, cần mô tả nhất quán. Tính idempotent của `DELETE` nói về hiệu ứng mong muốn, không bắt buộc mọi lần gọi phải có cùng mã phản hồi.
+The API may specify returning `204 No Content` when the order exists and the relationship is already empty. If a different response is chosen for an absent relationship, document it consistently. `DELETE` idempotency describes the intended effect, not requiring identical status codes on every call.
 
-Với đơn đã xác nhận, việc bỏ khách hàng vi phạm quy tắc trạng thái, nên API minh họa trả `409 Conflict`.
+For confirmed orders, removing the customer violates state rules, so the illustrative API returns `409 Conflict`.
 
-### 7.4. Phân biệt trường bị bỏ qua và giá trị null
+### 7.4. Distinguishing Omitted Fields from `null` Values
 
-Đối với cập nhật một phần, phải xác định rõ định dạng patch. Ví dụ dùng JSON Merge Patch:
+For partial updates, specify the patch format clearly. Example using JSON Merge Patch:
 
 ~~~http
 PATCH /orders/ord-1042
@@ -376,17 +376,17 @@ Content-Type: application/merge-patch+json
 }
 ~~~
 
-Với JSON Merge Patch, `null` yêu cầu loại bỏ thành viên tương ứng khỏi biểu diễn đích. API có thể ánh xạ việc đó thành bỏ quan hệ khách hàng nếu quy tắc nghiệp vụ cho phép. Không gửi trường `customerId` thì giữ nguyên quan hệ.
+In JSON Merge Patch, `null` requests removing the corresponding member from the target representation. The API can map that to unlinking the customer if business rules permit. Omitting `customerId` leaves the relationship untouched.
 
-Nếu dùng `application/json` với một DTO cập nhật tự thiết kế, không được mặc nhiên suy ra cùng ngữ nghĩa. Phải tài liệu hóa cách phân biệt “không được gửi”, “gửi null” và “gửi định danh mới”.
+If using `application/json` with a custom update DTO, do not assume the same semantics by default. Document how "not sent", "sent as null", and "sent with new identifier" are distinguished.
 
-JSON Merge Patch cũng thay thế cả mảng khi mảng được gửi lên; nó không tự hiểu rằng từng phần tử của `items` là một tài nguyên cần được đối chiếu theo ID. Với tập dòng hàng, endpoint cho từng dòng thường làm rõ ý định hơn.
+JSON Merge Patch also replaces entire arrays whenever an array is sent; it does not understand that each element of `items` is a resource matched by ID. For line-item collections, per-line endpoints usually express intent more clearly.
 
-## 8. Quan hệ nhiều-nhiều có thuộc tính riêng
+## 8. Many-to-Many Relationships with Their Own Attributes
 
-Xét người dùng và dự án. Một người có thể tham gia nhiều dự án; mỗi lần tham gia có vai trò, thời điểm bắt đầu và trạng thái riêng.
+Consider users and projects. A user can join many projects; each participation has its own role, start time, and status.
 
-Khi quan hệ có dữ liệu và vòng đời đáng kể, có thể đưa nó thành tài nguyên:
+When a relationship carries significant data and lifecycle, promote it to a resource:
 
 ~~~http
 POST   /projects/prj-1/memberships
@@ -414,54 +414,54 @@ DELETE /projects/prj-1/memberships/mem-9
 }
 ~~~
 
-Ở mô hình này:
+In this model:
 
-- Dự án sở hữu tài nguyên thành viên theo vòng đời đã chọn.
-- Thành viên tham chiếu một người dùng độc lập.
-- Xóa thành viên không xóa người dùng.
-- Nếu chỉ cho phép một thành viên đang hoạt động cho mỗi cặp dự án/người dùng, server phải thực thi ràng buộc đó.
-- Nếu cần lưu lịch sử tham gia lại, phải xác định tái kích hoạt thành viên cũ hay tạo một lần tham gia mới.
+- The project owns the membership resource per the chosen lifecycle.
+- Membership references an independent user.
+- Deleting the membership does not delete the user.
+- If only one active membership is allowed per `(project, user)` pair, the server must enforce that constraint.
+- If re-joining history must be kept, decide whether to reactivate the old membership or create a new one.
 
-Không cần thêm ID quan hệ trong mọi trường hợp. Với quan hệ chỉ cần có/không và một cặp định danh đã xác định duy nhất quan hệ, có thể dùng:
+A separate relationship ID is not needed in every case. For presence-only relationships uniquely identified by the pair of IDs, you can use:
 
 ~~~http
 PUT    /projects/prj-1/members/usr-3
 DELETE /projects/prj-1/members/usr-3
 ~~~
 
-Hai thiết kế phục vụ hai hợp đồng khác nhau. Hãy chọn theo định danh, dữ liệu và lịch sử của quan hệ, thay vì chỉ phản chiếu bảng nối trong cơ sở dữ liệu.
+The two designs serve different contracts. Choose based on relationship identity, attributes, and history rather than simply mirroring a database join table.
 
-## 9. Xóa tài nguyên và tính toàn vẹn của quan hệ
+## 9. Resource Deletion and Relationship Integrity
 
-Cần phân biệt ít nhất ba thao tác:
+Distinguish at least three operations:
 
-| Thao tác | Tác động được thiết kế trong ví dụ |
+| Operation | Effect designed in the example |
 | --- | --- |
-| Xóa dòng hàng của đơn nháp | Dòng hàng không còn khả dụng; sản phẩm vẫn tồn tại |
-| Bỏ khách hàng khỏi đơn nháp | Quan hệ bị bỏ; khách hàng và đơn hàng vẫn tồn tại |
-| Xóa khách hàng đang được đơn tham chiếu | Phụ thuộc chính sách đã công bố; không suy ra từ hai thao tác trên |
+| Delete a draft order's line item | Line item becomes unavailable; product continues existing |
+| Unlink customer from a draft order | Relationship removed; both customer and order continue existing |
+| Delete a customer referenced by orders | Depends on published policy; not inferred from the two operations above |
 
-Một số chính sách phổ biến cho tài nguyên đích đang được tham chiếu:
+Common policies for a referenced target resource:
 
-| Chính sách | Khi phù hợp | Hệ quả phải nêu rõ |
+| Policy | When appropriate | Consequence to state clearly |
 | --- | --- | --- |
-| Chặn xóa | Tham chiếu cần luôn hợp lệ | Client phải xử lý các quan hệ trước; có thể trả `409 Conflict` |
-| Vô hiệu hóa | Cần ngừng sử dụng mới nhưng vẫn đọc lịch sử | Tách rõ “không hoạt động” với “không tồn tại” |
-| Bỏ tham chiếu | Quan hệ thực sự tùy chọn | Dữ liệu còn lại phải tự giải thích được |
-| Giữ bản chụp | Giao dịch cần thông tin tại thời điểm xảy ra | Bản chụp không phải dữ liệu hiện tại của tài nguyên đích |
-| Xóa lan truyền | Con phụ thuộc thật sự và chính sách cho phép | Không được lan sang tài nguyên dùng chung ngoài phạm vi sở hữu |
+| Block deletion | References must always remain valid | Clients must resolve relationships first; can return `409 Conflict` |
+| Deactivate | Need to stop new usage while keeping history readable | Separate "inactive" from "non-existent" |
+| Nullify reference | Relationship is genuinely optional | Remaining data must stay self-explanatory |
+| Keep snapshot | Transactions require point-in-time info | Snapshot is not the target resource's live data |
+| Cascade delete | Child is truly dependent and policy allows | Must never cascade into shared resources outside ownership scope |
 
-Các chính sách có thể kết hợp. Ví dụ vô hiệu hóa sản phẩm và giữ snapshot trong đơn hàng.
+Policies can be combined. For example, deactivate the product while keeping snapshots inside orders.
 
-Đối với đơn nháp và dòng hàng, “xóa lan truyền” ở hợp đồng API có nghĩa sau thao tác xóa thành công, các dòng hàng của đơn đó không còn khả dụng theo quy tắc đã công bố. Nó không bắt buộc cơ sở dữ liệu phải xóa vật lý mọi hàng ngay lập tức.
+For draft orders and line items, "cascade delete" in an API contract means that after deletion succeeds, the order's line items are no longer accessible per published rules. It does not force the database to physically delete every row immediately.
 
-Đừng suy ra cascade từ URI lồng nhau, và đừng suy ra quyền xóa API từ `CascadeType.REMOVE` hoặc `orphanRemoval`. Các cấu hình lưu trữ phải phục vụ chính sách nghiệp vụ đã chọn.
+Never infer cascades from nested URIs, and never infer API deletion authority from `CascadeType.REMOVE` or `orphanRemoval`. Storage configurations must serve the chosen domain policy.
 
-## 10. Phân quyền, trạng thái và cập nhật đồng thời
+## 10. Authorization, State, and Concurrent Updates
 
-### 10.1. Kiểm tra cả tài nguyên nguồn lẫn tài nguyên đích
+### 10.1. Validate Both Source and Target Resources
 
-Với request:
+For the request:
 
 ~~~http
 PUT /orders/ord-1042/customer
@@ -471,39 +471,39 @@ PUT /orders/ord-1042/customer
 }
 ~~~
 
-Chỉ kiểm tra quyền sửa đơn là chưa đủ. Server còn phải xác minh `cus-99` được phép liên kết trong phạm vi đơn và người gọi.
+Checking only permission to edit the order is insufficient. The server must also verify `cus-99` is allowed to be linked within the order and caller's scope.
 
-Trong hệ thống nhiều tổ chức, một định danh hợp lệ của tổ chức khác vẫn có thể là một tham chiếu không được phép. Không lấy tenant hoặc tổ chức có thẩm quyền trực tiếp từ một trường do client tùy ý gửi.
+In multi-organization systems, a valid identifier belonging to another organization is still an unauthorized reference. Never take the authoritative tenant or organization directly from an arbitrary client-sent field.
 
-Endpoint lồng nhau cũng cần chống trường hợp:
+Nested endpoints must also guard against:
 
 ~~~http
 DELETE /orders/ord-1042/items/oi-from-another-order
 ~~~
 
-Server phải tìm dòng hàng theo cả cha và con trong phạm vi được phép, không chỉ gọi `findById(itemId)` rồi xóa.
+The server must locate the line item by both parent and child within the allowed scope, rather than calling `findById(itemId)` and deleting blindly.
 
-### 10.2. Thay quan hệ phải tôn trọng trạng thái nghiệp vụ
+### 10.2. Relationship Changes Must Respect Business State
 
-Giữa lúc client đọc đơn nháp và gửi cập nhật, một request khác có thể đã xác nhận đơn.
+Between reading a draft order and sending an update, another request may have confirmed the order.
 
-Do đó, kiểm tra trạng thái cần diễn ra trong thao tác ghi có kiểm soát đồng thời. Có thể dùng khóa, phiên bản lạc quan hoặc cập nhật có điều kiện, tùy kiến trúc. Chỉ kiểm tra ở giao diện hoặc controller trước khi ghi không đảm bảo được bất biến.
+Therefore, state checks must happen inside a concurrency-controlled write operation. Locks, optimistic versioning, or conditional updates can be used depending on the architecture. Checking only in the UI or controller before writing does not protect invariants.
 
-Nếu API dùng điều kiện HTTP như `If-Match`, cần trả và kiểm tra validator theo đúng tài nguyên được nhắm tới. ETag của `/orders/ord-1042` không tự trở thành ETag của `/orders/ord-1042/customer`.
+If the API uses HTTP preconditions such as `If-Match`, validators must be issued and checked for the exact target resource. The ETag of `/orders/ord-1042` does not automatically become the ETag of `/orders/ord-1042/customer`.
 
-Khi điều kiện `If-Match` không thỏa mãn, dùng `412 Precondition Failed`. Xung đột với trạng thái nghiệp vụ như “đơn đã xác nhận” có thể dùng `409 Conflict`. Hai trường hợp cần được phân biệt trong hợp đồng lỗi.
+When `If-Match` fails, return `412 Precondition Failed`. Business state conflicts like "order already confirmed" can use `409 Conflict`. Both cases must be distinguished in the error contract.
 
-### 10.3. Giữ bất biến trong một lần thay đổi
+### 10.3. Preserving Invariants Within a Single Change
 
-Trong cùng một cơ sở dữ liệu, việc kiểm tra và ghi quan hệ thường cần một giao dịch, kết hợp cơ chế chống tranh chấp phù hợp. Giao dịch đơn thuần không thay thế khóa, phiên bản hoặc ràng buộc duy nhất khi có các request đồng thời.
+Within one database, checking and writing relationships typically requires a transaction combined with proper anti-race mechanisms. Transactions alone do not replace locks, versioning, or uniqueness constraints under concurrent requests.
 
-Ví dụ với thành viên dự án, kiểm tra “chưa có thành viên” rồi insert ở hai request song song vẫn có thể tạo trùng. Một ràng buộc duy nhất phù hợp với quy tắc miền giúp chặn lỗi ở nơi lưu trữ.
+For project memberships, checking "no membership yet" and inserting in two parallel requests can still create duplicates. A uniqueness constraint aligned with domain rules prevents bad writes at storage level.
 
-Nếu tài nguyên đích do dịch vụ khác quản lý, không thể mặc nhiên có giao dịch ACID bao trùm hai dịch vụ. Phải xác định cách xác minh tham chiếu, xử lý trạng thái thay đổi và khôi phục khi một bước thất bại.
+If the target resource is managed by another service, an ACID transaction spanning both services cannot be assumed. Define how references are verified, how state changes are handled, and how failures are recovered.
 
-## 11. Ví dụ ánh xạ vào Java/Spring
+## 11. Java/Spring Mapping Example
 
-Đoạn mã sau minh họa ranh giới HTTP để gắn hoặc bỏ khách hàng của đơn hàng. Đây là phần khung của lớp API; lớp `OrderRelationshipService` và ánh xạ lỗi phải được triển khai theo nghiệp vụ và cơ chế lưu trữ cụ thể.
+The snippet below illustrates the HTTP boundary for linking or unlinking an order's customer. This is an API-layer skeleton; `OrderRelationshipService` and error mapping must be implemented for specific business rules and persistence mechanisms.
 
 ~~~java
 import java.net.URI;
@@ -579,52 +579,52 @@ public class OrderCustomerController {
 }
 ~~~
 
-Ví dụ giả định dự án đã cấu hình Spring Web, Spring Security và Jakarta Bean Validation phù hợp; request đã đi qua bước xác thực. `Authentication` cung cấp đầu mối nhận diện người gọi, còn quy tắc quyền cụ thể phải được kiểm tra trong luồng nghiệp vụ.
+The example assumes the project configures Spring Web, Spring Security, and Jakarta Bean Validation properly, and requests arrive authenticated. `Authentication` identifies the caller, while concrete permission rules must be checked in the business flow.
 
-`@NotBlank` chỉ kiểm tra hình dạng dữ liệu. Nó không xác minh khách hàng có tồn tại, cùng tổ chức hoặc được phép gắn vào đơn.
+`@NotBlank` validates only data shape. It does not verify that the customer exists, belongs to the same organization, or may be attached to the order.
 
-Trách nhiệm của `setCustomer` gồm:
+Responsibilities of `setCustomer` include:
 
-1. Xác định phạm vi truy cập từ danh tính đã xác thực.
-2. Tìm đơn trong phạm vi đó và kiểm tra quyền sửa.
-3. Kiểm tra đơn còn ở trạng thái nháp.
-4. Tìm khách hàng được phép liên kết, kiểm tra khả dụng.
-5. Thay quan hệ và các dữ liệu phụ thuộc theo chính sách đã công bố.
-6. Bảo vệ toàn bộ thay đổi khỏi tranh chấp và trả đúng việc quan hệ vừa được tạo hay đã tồn tại.
+1. Resolving access scope from the authenticated identity.
+2. Locating the order within that scope and checking edit permission.
+3. Checking that the order is still in draft state.
+4. Locating the eligible customer and verifying availability.
+5. Updating the relationship and dependent data per published policy.
+6. Protecting the entire change from race conditions and accurately reporting whether the relationship was newly created or already existed.
 
-`removeCustomer` thực hiện quy trình tương tự, nhưng chỉ bỏ liên kết. Nó không gọi thao tác xóa khách hàng.
+`removeCustomer` follows a similar flow, but only removes the link. It does not invoke customer deletion.
 
-Ví dụ cố ý không bind body vào JPA entity. Nếu nhận một đồ thị entity và bật cascade tùy tiện, một request “đổi khách hàng của đơn” có thể kéo theo cập nhật ngoài ý muốn trên tài nguyên khách hàng.
+The example intentionally avoids binding the request body to a JPA entity. Accepting an entity graph with loose cascades could allow an "update order customer" request to unintentionally modify the customer resource.
 
-### 11.1. Hợp đồng lỗi cho quan hệ
+### 11.1. Error Contract for Relationships
 
-| Tình huống | Lựa chọn trong API minh họa |
+| Scenario | Choice in the illustrative API |
 | --- | --- |
-| Body thiếu `customerId` hoặc chứa chuỗi trống | `400 Bad Request` |
-| Người gọi chưa xác thực | `401 Unauthorized` |
-| Không được phép thực hiện thao tác | `403 Forbidden`, hoặc `404` nếu chính sách che giấu sự tồn tại yêu cầu |
-| Không tìm thấy đơn hoặc khách hàng trong phạm vi được phép | `404 Not Found` |
-| Đơn đã xác nhận nên không thể đổi quan hệ | `409 Conflict` |
-| Không thỏa mãn điều kiện `If-Match` nếu endpoint hỗ trợ | `412 Precondition Failed` |
+| Body missing `customerId` or blank string | `400 Bad Request` |
+| Unauthenticated caller | `401 Unauthorized` |
+| Not permitted to perform operation | `403 Forbidden`, or `404` if existence-hiding policy requires |
+| Order or customer not found within allowed scope | `404 Not Found` |
+| Order confirmed so relationship cannot change | `409 Conflict` |
+| Fails `If-Match` precondition if endpoint supports it | `412 Precondition Failed` |
 
-Đây là các lựa chọn hợp đồng, không phải một ánh xạ duy nhất cho mọi API. Cần mô tả phân biệt lỗi cú pháp, tham chiếu không hợp lệ và xung đột nghiệp vụ, đồng thời giữ nhất quán giữa các endpoint.
+These are contract choices, not the single mapping for every API. Distinguish syntax errors, invalid references, and business conflicts clearly while maintaining consistency across endpoints.
 
-Phản hồi lỗi nên có mã lỗi ổn định để client xử lý, chẳng hạn `ORDER_CUSTOMER_CHANGE_NOT_ALLOWED`, thay vì buộc client phân tích thông báo tiếng Việt. Không đưa chi tiết về tài nguyên ngoài quyền truy cập vào thông báo lỗi.
+Error responses should carry stable error codes for client handling, such as `ORDER_CUSTOMER_CHANGE_NOT_ALLOWED`, instead of forcing clients to parse localized messages. Do not leak details of unauthorized resources in error messages.
 
-## 12. Ghi rõ quan hệ trong OpenAPI và tài liệu
+## 12. Documenting Relationships in OpenAPI and Documentation
 
-Một trường `customerId: string` chưa đủ mô tả quan hệ. Hợp đồng tối thiểu cần nêu:
+A `customerId: string` field alone does not sufficiently describe a relationship. At minimum, the contract must specify:
 
-- Tham chiếu đến loại tài nguyên nào và định dạng định danh.
-- Khi nào quan hệ bắt buộc, tùy chọn hoặc bất biến.
-- Ý nghĩa của việc bỏ trường hoặc gửi `null` theo từng loại request.
-- Endpoint dùng để đọc, thay hoặc bỏ quan hệ.
-- Hành vi khi tài nguyên đích không tồn tại, không khả dụng hoặc không được phép truy cập.
-- Hành vi xóa và ảnh hưởng đến dữ liệu lịch sử.
-- Dữ liệu nhúng là hiện tại, bản tóm tắt hay bản chụp.
-- URI chuẩn và các quan hệ liên kết mà client có thể sử dụng.
+- Which resource type is referenced and its identifier format.
+- When the relationship is required, optional, or immutable.
+- Meaning of omitting the field or sending `null` per request type.
+- Endpoints used to read, replace, or remove the relationship.
+- Behavior when the target resource does not exist, is unavailable, or is unauthorized.
+- Deletion behavior and impact on historical data.
+- Whether embedded data is live, a summary, or a snapshot.
+- Canonical URIs and link relations clients can use.
 
-Ví dụ một phần khai báo schema OpenAPI; đoạn này cần được đặt trong một tài liệu OpenAPI hoàn chỉnh:
+Example excerpt of OpenAPI schema declarations; this snippet belongs inside a complete OpenAPI document:
 
 ~~~yaml
 components:
@@ -639,9 +639,9 @@ components:
           type: string
           minLength: 1
           description: >-
-            Định danh khách hàng được phép liên kết với đơn hàng.
-            Chỉ thay đổi khi đơn còn ở trạng thái DRAFT.
-            Request này không cập nhật dữ liệu hồ sơ khách hàng.
+            Identifier of the customer permitted to be linked to the order.
+            Editable only while the order is in DRAFT state.
+            This request does not update customer profile data.
           example: cus-42
 
     OrderRelationshipLinks:
@@ -651,8 +651,8 @@ components:
         customer:
           type: object
           description: >-
-            Liên kết đọc tài nguyên khách hàng hiện được tham chiếu.
-            Không có trường này khi đơn chưa gắn khách hàng.
+            Link to read the currently referenced customer resource.
+            Omitted when the order has no linked customer yet.
           required:
             - href
           properties:
@@ -662,88 +662,88 @@ components:
               example: /customers/cus-42
 ~~~
 
-Nếu schema khai báo `additionalProperties: false`, bộ xử lý đầu vào cũng cần có chính sách từ chối trường lạ tương ứng. Khai báo trong tài liệu không tự cấu hình hành vi deserialize của Spring/Jackson.
+If the schema declares `additionalProperties: false`, input handling must enforce a matching policy rejecting unknown properties. Documentation declarations alone do not configure Spring/Jackson deserialization behavior.
 
-Trong OpenAPI, `$ref` trỏ đến một thành phần mô tả như schema dùng lại. Nó không tự kiểm tra rằng giá trị `cus-42` tồn tại ở runtime và không thay thế khóa ngoại hay kiểm tra nghiệp vụ.
+In OpenAPI, `$ref` points to a reusable schema component. It does not check at runtime that `cus-42` exists and does not replace foreign keys or business validation.
 
-Tương tự, OpenAPI Link Object mô tả quan hệ giữa các operation trong tài liệu. Nó không tự thêm trường `links` vào phản hồi JSON của server.
+Similarly, an OpenAPI Link Object documents relationships between operations in the specification. It does not automatically inject a `links` field into JSON server responses.
 
-## 13. Các bẫy khi triển khai biểu diễn quan hệ
+## 13. Pitfalls When Implementing Relationship Representations
 
-### 13.1. Serialize trực tiếp đồ thị hai chiều
+### 13.1. Serializing Bidirectional Graphs Directly
 
-Nếu `Order` chứa danh sách `OrderItem` và mỗi `OrderItem` lại chứa `Order`, serialize trực tiếp có thể gây vòng lặp, phản hồi quá lớn hoặc truy vấn ngoài dự kiến.
+If `Order` holds a list of `OrderItem` and each `OrderItem` holds `Order`, direct serialization can cause infinite recursion, bloated payloads, or unintended queries.
 
-Thiết kế DTO theo nhu cầu của tài nguyên đang trả về:
+Design DTOs around the resource being returned:
 
-- Đơn hàng trả thông tin đơn và liên kết đến dòng hàng.
-- Dòng hàng trả định danh sản phẩm, dữ liệu cần hiển thị và liên kết liên quan.
-- Tránh nhúng ngược toàn bộ đơn hàng trong mỗi dòng hàng.
+- Orders return order info and links to line items.
+- Line items return product IDs, display data, and relevant links.
+- Avoid embedding the entire parent order inside every line item.
 
-Quy tắc này cũng giúp tránh lộ trường nội bộ hoặc dữ liệu nhạy cảm của khách hàng.
+This rule also helps avoid leaking internal fields or sensitive customer data.
 
-### 13.2. Nhúng một tập hợp không giới hạn
+### 13.2. Embedding Unbounded Collections
 
-Một đơn có ít dòng hàng có thể trả kèm toàn bộ dòng. Một dự án có hàng chục nghìn thành viên cần endpoint tập hợp riêng với phân trang.
+An order with a few line items might return all lines inline. A project with tens of thousands of members needs a dedicated collection endpoint with pagination.
 
-Nếu nhúng một phần tập hợp, phải nói rõ đó chỉ là phần đã lấy và cung cấp cách lấy tiếp. Không trả mười phần tử trong `members` rồi để client hiểu đó là toàn bộ thành viên.
+If embedding a partial collection, state clearly that it is only a fetched slice and provide how to retrieve the rest. Never return ten elements in `members` and let clients mistake them for all members.
 
-### 13.3. Quên chi phí truy vấn và cache
+### 13.3. Forgetting Query and Caching Costs
 
-Nhúng khách hàng hoặc sản phẩm có thể tạo truy vấn N+1 nếu mỗi phần tử lại tải một tài nguyên liên quan. DTO gọn vẫn cần chiến lược truy vấn phù hợp, chẳng hạn lấy theo lô hoặc projection.
+Embedding customers or products can cause N+1 queries if each element fetches a related resource separately. Even compact DTOs need appropriate query strategies such as batch loading or projections.
 
-Nếu phản hồi đơn hàng chứa tên hiện tại của khách hàng, thay đổi tên có thể làm biểu diễn đơn hàng thay đổi. Validator và cache phải xét các dữ liệu tham gia biểu diễn, hoặc API phải công bố một chính sách làm mới phù hợp.
+If an order response contains the customer's current name, renaming the customer changes the order representation. Validators and caches must account for all data participating in the representation, or the API must publish an appropriate freshness policy.
 
-Nếu phản hồi chỉ chứa `customerId` và liên kết ổn định, thay đổi tên khách hàng không nhất thiết làm biểu diễn đó thay đổi. Dù chọn cách nào, vẫn phải tách cache theo phạm vi xác thực và quyền xem dữ liệu phù hợp.
+If the response contains only `customerId` and a stable link, renaming the customer does not necessarily alter that representation. Either way, caches must remain isolated by appropriate authentication and authorization scopes.
 
-### 13.4. Đồng bộ hai chiều bằng hai lần cập nhật từ client
+### 13.4. Bidirectional Synchronization via Two Client Updates
 
-Không nên yêu cầu client vừa cập nhật `order.customerId`, vừa cập nhật danh sách `customer.orderIds` để duy trì cùng một quan hệ. Nếu một request thất bại, hai biểu diễn sẽ mâu thuẫn.
+Do not require clients to update both `order.customerId` and `customer.orderIds` to maintain the same relationship. If one request fails, the two representations will contradict each other.
 
-Hãy chọn một thao tác có thẩm quyền thay đổi quan hệ. Các tập hợp nhìn từ phía ngược lại được server suy ra hoặc đồng bộ theo cơ chế đã thiết kế.
+Choose one authoritative operation to change the relationship. Reverse-side views are derived or synchronized by the server according to its designed mechanism.
 
-## 14. Tình huống tự kiểm tra khi thiết kế
+## 14. Design Self-Check Scenarios
 
-Các tình huống sau là đầu vào để xây dựng kiểm thử API; bài học không giả định mã khung phía trên đã thực thi chúng.
+The scenarios below serve as inputs for designing API tests; the lesson does not assume the skeleton code above implements them.
 
-| Tình huống | Kết quả cần xác minh |
+| Scenario | Outcome to verify |
 | --- | --- |
-| Thêm dòng hàng hợp lệ vào đơn nháp | Tạo đúng một tài nguyên con cho mỗi request được chấp nhận; trả URI chuẩn |
-| Dùng item của đơn khác trong URI hiện tại | Không đọc, sửa hoặc xóa được item đó |
-| Bỏ khách hàng của đơn nháp | Đơn và khách hàng vẫn tồn tại; quan hệ trống |
-| Gửi lại cùng một PUT gắn khách hàng | Quan hệ cuối cùng giống nhau, không tạo thêm khách hàng hoặc tác động nghiệp vụ bị lặp |
-| Đổi khách hàng của đơn đã xác nhận | Thất bại theo hợp đồng; dữ liệu không bị thay một phần |
-| Gắn khách hàng ngoài phạm vi tổ chức | Bị từ chối mà không lộ dữ liệu không được phép |
-| Xóa dòng hàng | Sản phẩm dùng chung vẫn tồn tại |
-| Xóa đơn nháp | Không còn truy cập các dòng hàng của đơn theo chính sách xóa |
-| Cập nhật giá hoặc tên sản phẩm sau khi đơn đã chốt | Bản chụp và đơn giá của đơn cũ giữ đúng giá trị đã chốt |
-| Hai request tạo cùng quan hệ thành viên | Không vi phạm ràng buộc duy nhất đã chọn |
-| Có cập nhật đồng thời với xác nhận đơn | Không làm lọt thay đổi bị cấm sau khi xác nhận |
-| Phản hồi có liên kết đến tài nguyên hạn chế quyền | Gọi liên kết vẫn phải qua kiểm tra quyền độc lập |
-| Tập hợp có nhiều phần tử | Phân trang không bị nhầm thành toàn bộ tập hợp |
-| Thay đổi dữ liệu đang được nhúng | Cache và validator tuân theo chính sách biểu diễn đã công bố |
+| Add valid line item to draft order | Creates exactly one sub-resource per accepted request; returns canonical URI |
+| Use another order's item in current URI | Cannot read, edit, or delete that item |
+| Unlink customer from draft order | Order and customer still exist; relationship is empty |
+| Repeat same PUT linking customer | Final relationship is identical; no duplicate customers or repeated business side effects |
+| Change customer on confirmed order | Fails per contract; no partial data change |
+| Link customer outside organization scope | Rejected without leaking unauthorized data |
+| Delete line item | Shared product still exists |
+| Delete draft order | Order's line items become inaccessible per deletion policy |
+| Update product price or name after order is locked | Old order's snapshot and unit price retain finalized values |
+| Two requests create the same membership | Does not violate chosen uniqueness constraint |
+| Update concurrent with order confirmation | No forbidden edits slip through after confirmation |
+| Response contains link to restricted resource | Following the link still passes independent permission checks |
+| Collection with many items | Pagination is not mistaken for the full collection |
+| Embedded data changes | Caches and validators obey published representation policy |
 
-Không chỉ kiểm tra mã HTTP. Cần kiểm tra cả trạng thái sau thao tác: tài nguyên nào còn tồn tại, quan hệ nào đã thay đổi và dữ liệu độc lập nào phải được giữ nguyên.
+Do not check only HTTP status codes. Verify post-operation state: which resources remain, which relationships changed, and which independent data stayed untouched.
 
-## 15. Bài tập thiết kế
+## 15. Design Exercise
 
-Thiết kế một API dự án với người dùng, công việc, bình luận và thành viên. Giả sử:
+Design a project API with users, tasks, comments, and memberships. Assume:
 
-- Người dùng tồn tại độc lập với dự án.
-- Công việc có thể chuyển từ dự án này sang dự án khác.
-- Bình luận chỉ tồn tại trong một công việc theo chính sách đã chọn.
-- Thành viên dự án có vai trò và trạng thái riêng.
+- Users exist independently of projects.
+- Tasks can move from one project to another.
+- Comments exist only within a single task per the chosen policy.
+- Project memberships have their own roles and statuses.
 
-Hãy viết:
+Write:
 
-1. Bảng quan hệ, bao gồm số lượng, vòng đời và quy tắc xóa.
-2. URI chuẩn của từng tài nguyên, đặc biệt là công việc có thể chuyển dự án.
-3. Một phản hồi công việc có người được giao, liên kết bình luận và liên kết dự án.
-4. Hợp đồng thay người được giao và bỏ người được giao.
-5. Điều kiện để chuyển công việc sang dự án khác.
-6. Cách xử lý nếu người được giao không còn là thành viên của dự án đích.
-7. Các tình huống kiểm thử để ngăn việc sửa tài nguyên con qua sai cha.
+1. A relationship table including cardinality, lifecycle, and deletion rules.
+2. Canonical URIs for each resource, especially movable tasks.
+3. A task response with assignee, comment link, and project link.
+4. Contracts for changing assignee and unassigning.
+5. Conditions for moving a task to another project.
+6. Handling when the current assignee is no longer a member of the target project.
+7. Test scenarios to prevent editing sub-resources through the wrong parent.
 
-Một hướng giải thích hợp là dùng `/tasks/{taskId}` làm URI chuẩn cho công việc, dùng quan hệ hoặc trường cập nhật để chuyển dự án, và kiểm tra lại điều kiện của người được giao trong cùng luồng thay đổi. Bình luận có thể dùng `/tasks/{taskId}/comments/{commentId}` nếu vòng đời thực sự phụ thuộc công việc.
+A sensible direction is using `/tasks/{taskId}` as the canonical URI for tasks, using a relationship or update field to move projects, and re-validating assignee eligibility in the same change flow. Comments can use `/tasks/{taskId}/comments/{commentId}` if their lifecycle truly depends on the task.
 
-Điểm cần giải thích là vì sao mỗi URI và thao tác phản ánh đúng vòng đời, quyền truy cập và bất biến nghiệp vụ. Chất lượng mô hình quan hệ thể hiện ở việc client hiểu được tác động của thao tác, còn server giữ được các ràng buộc đó khi dữ liệu và trạng thái thay đổi.
+What must be explained is why each URI and operation accurately reflects lifecycle, access permissions, and business invariants. Relationship model quality shows when clients understand an operation's impact and the server preserves constraints as data and state change.

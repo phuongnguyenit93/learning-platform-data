@@ -1,6 +1,6 @@
-# Tham số lặp, tham số rỗng và quy ước diễn giải của ứng dụng
+# Repeated Parameters, Empty Parameters, and Application Interpretation Conventions
 
-Hãy so sánh bốn URL:
+Compare four URLs:
 
 ~~~text
 https://api.example.com/books
@@ -9,28 +9,28 @@ https://api.example.com/books?tag=java&tag=http
 https://api.example.com/books?tag=
 ~~~
 
-Chúng có cùng **path** là **/books**, nhưng phần **query** khác nhau. URL thứ ba chứa **hai lần cùng một tên tham số**; URL cuối có tham số **tag với giá trị rỗng**. Liệu backend phải lấy tag đầu tiên, tag cuối cùng, cả hai, hay báo lỗi? **HTTP và cú pháp URI không quyết định thay ứng dụng**. Muốn client và server hiểu giống nhau, API cần quy định rõ cách diễn giải.
+They share the same **path** **/books**, yet their **query** parts differ. The third URL contains **the same parameter name twice**; the last has parameter **tag with an empty value**. Should the backend pick the first tag, the last tag, both, or return an error? **HTTP and URI syntax do not decide on the application's behalf**. For client and server to agree, the API must explicitly define its interpretation rules.
 
-Bài học thuộc chương **Địa chỉ và URL** của module **INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS**. Ta sẽ theo dõi query từ URL qua HTTP request target, parser, router, business logic và HTTP response, đồng thời xem xét cache, redirect, content negotiation, lỗi xác thực và bảo mật.
+This lesson belongs to the **Addresses and URLs** chapter of the **INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS** module. We will trace queries from the URL through the HTTP request target, parser, router, business logic, and HTTP response, while also examining caches, redirects, content negotiation, validation errors, and security.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **tham số không xuất hiện**, **tham số xuất hiện không có dấu =**, **tham số có giá trị rỗng** và **tham số xuất hiện nhiều lần**.
-- Giải thích tại sao **key=value** và dấu **&** là quy ước phổ biến của ứng dụng, không phải cấu trúc tham số bắt buộc của RFC 3986.
-- Hiểu sự khác nhau giữa **first value**, **last value**, **all values**, **từ chối trùng**, quy ước danh sách cách nhau bởi dấu phẩy và cú pháp có dấu ngoặc.
-- Biết tách raw query trước khi decode để giữ nguyên dữ liệu chứa **&**, **=**, **+**, Unicode.
-- Dùng Java, Spring Web và URLSearchParams đúng phạm vi khi xử lý query.
-- Xử lý sự không nhất quán giữa client, gateway, cache và backend, đặc biệt với **HTTP Parameter Pollution (HPP)**.
+- Distinguish **absent parameter**, **parameter without an = sign**, **parameter with an empty value**, and **parameter appearing multiple times**.
+- Explain why **key=value** and **&** are common application conventions rather than mandatory parameter structures in RFC 3986.
+- Understand the differences among **first value**, **last value**, **all values**, **rejecting duplicates**, comma-separated list conventions, and bracketed syntax.
+- Split raw queries before decoding so data containing **&**, **=**, **+**, and Unicode stays intact.
+- Use Java, Spring Web, and URLSearchParams within their exact scopes when handling queries.
+- Handle inconsistencies across client, gateway, cache, and backend, especially with **HTTP Parameter Pollution (HPP)**.
 
-## 1. Phân biệt path, query và tham số query
+## 1. Distinguishing path, query, and query parameters
 
-Một URL HTTP(S) có cấu trúc cơ bản:
+An HTTP(S) URL has the basic structure:
 
 ~~~text
 scheme://authority/path?query#fragment
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~text
 https://api.example.com:8443/search?q=http&tag=java&tag=network#results
@@ -42,13 +42,13 @@ query     = q=http&tag=java&tag=network
 fragment  = results
 ~~~
 
-| Thành phần | Giá trị ví dụ | Vai trò |
+| Component | Example value | Role |
 |---|---|---|
-| **Path** | **/search** | Định danh mục tiêu trong không gian route |
-| **Query** | **q=http&tag=java&tag=network** | Chuỗi thông tin bổ sung của target URI |
-| **Fragment** | **results** | Tham chiếu ở client, không gửi trong HTTP request target |
+| **Path** | **/search** | Identifies the target in routing space |
+| **Query** | **q=http&tag=java&tag=network** | Additional information string of the target URI |
+| **Fragment** | **results** | Client-side reference, not sent in HTTP request target |
 
-Ở nhiều API, query được parse thành các cặp:
+In many APIs, the query is parsed into pairs:
 
 ~~~text
 q   = http
@@ -56,59 +56,59 @@ tag = java
 tag = network
 ~~~
 
-Tuy nhiên, **cú pháp URI chỉ định nghĩa thành phần query là chuỗi ký tự**, không định nghĩa một map tham số duy nhất cho mọi ứng dụng. Một API có thể dùng cấu trúc khác với key=value; dấu **&**, **=**, dấu **;**, dấu **,**, cặp **[]** hoặc cách hiểu thứ tự đều cần được quy định bởi từng hệ thống.
+However, **URI syntax only defines the query component as a character string**, not a single universal parameter map for every application. An API may use a structure other than key=value; **&**, **=**, **;**, **,**, **[]**, or order sensitivity must all be defined by each system.
 
-### Tham số query không phải path variable
+### Query parameters are not path variables
 
 ~~~text
 GET /books/42?lang=vi&include=author HTTP/1.1
 ~~~
 
-Một router có thể trích **42** từ route template **/books/{bookId}**; đó là **path variable**. **lang=vi** và **include=author** thường được diễn giải là các **query parameters**.
+A router may extract **42** from the route template **/books/{bookId}**; that is a **path variable**. **lang=vi** and **include=author** are typically interpreted as **query parameters**.
 
-Đưa **bookId=42** vào query không tự động thay thế **/books/42** nếu server chỉ định nghĩa route theo path. **Đọc URL phải phân biệt phần nào là cú pháp của target, phần nào do ứng dụng tự định nghĩa**.
+Putting **bookId=42** into the query does not automatically substitute for **/books/42** if the server only defines a path-based route. **When reading URLs, distinguish target syntax from application-defined conventions.**
 
-## 2. Bốn trạng thái: vắng mặt, không có dấu =, rỗng, có giá trị
+## 2. Four states: absent, no = sign, empty, and with value
 
-Đây là nguồn lỗi rất thường gặp khi tích hợp API.
+This is a very frequent source of bugs in API integration.
 
-| Raw query hoặc URL | Hình thức | Điều có thể quan sát ở mức cú pháp |
+| Raw query or URL | Form | Syntactic observation |
 |---|---|---|
-| **/search** | Tham số q không xuất hiện | Không có thành phần query |
-| **/search?** | Query xuất hiện nhưng rỗng | Có query rỗng; không có cặp key=value |
-| **/search?q** | Có tên q nhưng không có dấu **=** | Cờ/bare key theo quy ước ứng dụng |
-| **/search?q=** | Có q với chuỗi rỗng sau dấu **=** | Key có value rỗng |
-| **/search?q=java** | Có q với giá trị | Value là java |
-| **/search?q=java&q=** | q lặp và một value rỗng | Hai lần xuất hiện q |
+| **/search** | Parameter q does not appear | No query component |
+| **/search?** | Query present yet empty | Has empty query; no key=value pairs |
+| **/search?q** | Name q present without **=** | Flag/bare key per application convention |
+| **/search?q=** | q with empty string after **=** | Key has empty value |
+| **/search?q=java** | q with value | Value is java |
+| **/search?q=java&q=** | q repeated and one empty value | Two occurrences of q |
 
-**Vắng mặt** nghĩa là không có biểu diễn của tham số theo quy ước parser đang dùng. **Giá trị rỗng** là một giá trị có độ dài 0. **Bare key** là một cấu trúc trong raw query không có dấu **=**; nhiều form-style parser chuyển cả **q** và **q=** thành giá trị rỗng, nên có thể làm mất khác biệt này.
+**Absent** means no representation of the parameter per the active parser convention. **Empty value** is a zero-length value. **Bare key** is a raw-query structure without **=**; many form-style parsers convert both **q** and **q=** into empty values, erasing that distinction.
 
-### 2.1. Không có query và query rỗng
+### 2.1. No query vs. empty query
 
 ~~~text
 https://example.com/search
 https://example.com/search?
 ~~~
 
-Theo mô hình URI, hai chuỗi khác nhau: URL thứ nhất **không có** thành phần query, URL thứ hai có query **rỗng**. Ứng dụng thường xử lý giống nhau nhưng không thể mặc định điều đó cho **cache key, ký request, chuẩn hóa URL hay so sánh raw URI**.
+Under the URI model, the two strings differ: the first has **no** query component, while the second has an **empty** query. Applications often treat them alike, yet you cannot assume so for **cache keys, request signing, URL normalization, or raw URI comparisons**.
 
-### 2.2. Bare key và dấu = tường minh
+### 2.2. Bare key vs. explicit =
 
 ~~~text
 ?debug
 ?debug=
 ~~~
 
-Một API có thể chọn:
+An API might choose to:
 
-- **debug** biểu thị cờ được bật, còn **debug=** biểu thị giá trị rỗng;
-- cả hai đều có nghĩa **debug=true**;
-- cả hai đều có nghĩa chuỗi rỗng;
-- chỉ nhận **debug=true|false**, từ chối hai cách viết trên.
+- treat **debug** as an enabled flag, and **debug=** as an empty value;
+- treat both as **debug=true**;
+- treat both as an empty string;
+- accept only **debug=true|false**, rejecting both forms above.
 
-Không có lựa chọn nào là cách hiểu duy nhất do HTTP bắt buộc. Nếu API cần phân biệt **bare** và **empty**, cần giữ cấu trúc raw query hoặc sử dụng parser bảo toàn trạng thái **có/không có dấu =**.
+No single choice is mandated by HTTP. If an API needs to distinguish **bare** from **empty**, it must preserve raw query structure or use a parser that retains **presence/absence of =**.
 
-### 2.3. Thiếu, rỗng và chuỗi "null" khác nhau
+### 2.3. Missing, empty, and the string "null" differ
 
 ~~~text
 /search
@@ -116,11 +116,11 @@ Không có lựa chọn nào là cách hiểu duy nhất do HTTP bắt buộc. N
 /search?q=null
 ~~~
 
-**q=null** chứa bốn ký tự **n**, **u**, **l**, **l** — không tự động là null của Java, JSON hoặc cơ sở dữ liệu. Tùy hợp đồng API, server có thể map các trạng thái thành **null**, giá trị mặc định, chuỗi rỗng hoặc lỗi validation. Không để tính năng chuyển đổi kiểu của framework âm thầm quyết định hợp đồng nghiệp vụ.
+**q=null** contains the four characters **n**, **u**, **l**, **l** — it is not automatically Java, JSON, or database null. Depending on the API contract, the server can map these states to **null**, a default value, an empty string, or a validation error. Do not let a framework's type conversion silently decide business contracts.
 
-### 2.4. Tên tham số rỗng và các cặp rỗng
+### 2.4. Empty parameter names and empty segments
 
-Các chuỗi như:
+Strings such as:
 
 ~~~text
 ?=value
@@ -129,66 +129,66 @@ Các chuỗi như:
 ?&
 ~~~
 
-có thể hợp lệ ở lớp cú pháp URI nhưng **cách parse các cặp rỗng phụ thuộc ứng dụng**. Parser có thể giữ tên rỗng, bỏ các phần trống hoặc từ chối. Không nên mặc định rằng mọi backend đều chuẩn hóa chúng như nhau.
+can be valid at the URI syntax layer, yet **how empty segments are parsed depends on the application**. A parser may keep empty names, skip empty segments, or reject them. Do not assume every backend normalizes them identically.
 
-## 3. Một tên tham số có thể xuất hiện nhiều lần
+## 3. A parameter name can appear multiple times
 
-Ví dụ:
+Example:
 
 ~~~text
 /books?tag=java&tag=http&tag=network
 ~~~
 
-Một parser hỗ trợ multivalue có thể trả:
+A parser supporting multivalue parameters may return:
 
 ~~~text
 tag -> ["java", "http", "network"]
 ~~~
 
-Nhưng không phải API nào cũng chọn cách này. Có bốn chính sách phổ biến:
+Not every API makes this choice. Four common policies exist:
 
-| Chính sách | Query **?tag=java&tag=http** | Trường hợp sử dụng |
+| Policy | Query **?tag=java&tag=http** | Use case |
 |---|---|---|
-| **First wins** | **tag=java** | Một số parser/handler chỉ lấy giá trị đầu |
-| **Last wins** | **tag=http** | Một số cách chuyển sang map một giá trị |
-| **Collect all** | **["java","http"]** | Bộ lọc có nhiều lựa chọn |
-| **Reject duplicates** | Request không hợp lệ | Tham số phải xuất hiện tối đa một lần |
+| **First wins** | **tag=java** | Some parsers/handlers take only the first value |
+| **Last wins** | **tag=http** | Some single-value map conversions |
+| **Collect all** | **["java","http"]** | Multi-select filters |
+| **Reject duplicates** | Invalid request | Parameter must appear at most once |
 
-Không có quy tắc HTTP thống nhất yêu cầu mọi parser phải chọn **first**, **last** hay **all**. Việc một thư viện cụ thể lấy giá trị đầu cũng không có nghĩa gateway, framework khác hoặc cache sẽ làm tương tự.
+There is no uniform HTTP rule requiring every parser to pick **first**, **last**, or **all**. That one specific library picks the first value does not mean a gateway, another framework, or a cache does the same.
 
-### 3.1. Có phải thứ tự tham số lặp là quan trọng?
+### 3.1. Does the order of repeated parameters matter?
 
-Hai query:
+Two queries:
 
 ~~~text
 ?tag=java&tag=http
 ?tag=http&tag=java
 ~~~
 
-là hai chuỗi query khác nhau. Với bộ lọc tập hợp **OR** không xét thứ tự, server có thể cho cùng kết quả. Với thao tác áp dụng bộ lọc theo thứ tự, ưu tiên giá trị đầu/cuối hoặc quy tắc chữ ký, chúng có thể khác nhau.
+are two distinct query strings. For an order-independent **OR** set filter, the server may return the same result. For ordered filter application, first/last value precedence, or signature rules, they can differ.
 
-**Không tự ý sort hoặc loại bỏ tham số trùng** khi ký request, tính cache key hoặc chuyển tiếp qua proxy, trừ khi hợp đồng API xác định phép chuẩn hóa đó an toàn.
+**Do not arbitrarily sort or remove duplicate parameters** when signing requests, computing cache keys, or forwarding through proxies, unless the API contract defines that normalization as safe.
 
-### 3.2. Giá trị trùng có cần khử trùng lặp?
+### 3.2. Should duplicate values be deduplicated?
 
 ~~~text
 ?tag=java&tag=java
 ~~~
 
-Đây là hai lần xuất hiện tên **tag** dù value giống nhau. Server có thể khử trùng lặp trong logic lọc, giữ hai phần tử khi xử lý danh sách hoặc từ chối duplicate keys. Cần quy định rõ **thứ tự**, **trùng tên** và **trùng giá trị** là ba vấn đề riêng.
+This is two occurrences of **tag** even though the values match. The server can deduplicate inside filtering logic, retain two elements in list handling, or reject duplicate keys. **Ordering**, **duplicate keys**, and **duplicate values** should each be explicitly specified.
 
-### 3.3. Một lần xuất hiện không giống hai lần xuất hiện
+### 3.3. One occurrence is not like two occurrences
 
 ~~~text
 ?sort=price
 ?sort=price&sort=createdAt
 ~~~
 
-API có thể cho phép danh sách nhiều khóa sắp xếp theo thứ tự. Khi đó chuỗi thứ hai có ý nghĩa “sắp theo price rồi createdAt”, khác hoàn toàn với cách dùng **last wins**. Thiết kế client và server phải bảo toàn đúng danh sách.
+An API may allow an ordered list of multiple sort keys. Then the second string means “sort by price then createdAt,” completely different from **last wins**. Both client and server designs must preserve the list faithfully.
 
-## 4. Nhiều cách biểu diễn danh sách, không có phép đồng nhất mặc định
+## 4. Many ways to represent lists, with no default equivalence
 
-Một danh sách hai tag có thể được biểu diễn theo nhiều quy ước:
+A list of two tags can be represented under several conventions:
 
 ~~~text
 A. ?tag=java&tag=http
@@ -198,44 +198,44 @@ D. ?tag[0]=java&tag[1]=http
 E. ?tags=%5B%22java%22%2C%22http%22%5D
 ~~~
 
-| Cách viết | Quy ước có thể dùng | Điều phải làm rõ |
+| Notation | Possible convention | What must be clarified |
 |---|---|---|
-| **A** | Cùng key xuất hiện nhiều lần | Giữ tất cả giá trị, thứ tự, duplicates |
-| **B** | Danh sách cách nhau bằng dấu phẩy | Giá trị thật chứa dấu phẩy sẽ escape thế nào |
-| **C** | Tên key có dấu ngoặc vuông | Parser/framework có hiểu **[]** đặc biệt không |
-| **D** | Chỉ số trong tên key | Kiểu chỉ số, chỉ số thiếu, trùng index |
-| **E** | JSON string được encode thành query value | Ai parse JSON, giới hạn kích thước, schema |
+| **A** | Same key repeated multiple times | Keeping all values, order, duplicates |
+| **B** | Comma-separated list | How literal commas inside values are escaped |
+| **C** | Key name with square brackets | Whether parser/framework treats **[]** specially |
+| **D** | Index inside key name | Index format, missing indices, duplicate indices |
+| **E** | JSON string encoded as query value | Who parses JSON, size limit, schema |
 
-Các dấu ngoặc trong **tag[]** hoặc **tag[0]** không tự có ngữ nghĩa mảng theo RFC 3986. Với parser không hỗ trợ quy ước đó, tên key đơn giản là **tag[]** hoặc **tag[0]**; dấu ngoặc có thể được percent-encode trên đường truyền mà không đổi tên key sau decode phù hợp.
+Brackets in **tag[]** or **tag[0]** do not carry native array semantics in RFC 3986. For a parser without that convention, the key name is simply **tag[]** or **tag[0]**; brackets may be percent-encoded on the wire without changing the key name after proper decoding.
 
-**Hãy ghi rõ một cách biểu diễn chuẩn trong API contract**, thay vì viết backend “hỗ trợ mọi kiểu” một cách tùy tiện. Hỗ trợ đồng thời nhiều định dạng có thể tạo ambiguity, đặc biệt khi kết hợp cache hoặc chữ ký request.
+**Document one standard representation in the API contract**, rather than coding a backend to “accept every style” haphazardly. Supporting multiple formats simultaneously can create ambiguity, especially when combined with caching or request signing.
 
-### Có cần dùng query để truyền mọi danh sách lớn?
+### Must every large list go in the query?
 
-Không. URL có giới hạn thực tế phụ thuộc client, server, proxy và hạ tầng, dù HTTP không đưa ra một giới hạn độ dài URL phổ quát cho mọi hệ thống. Nếu biểu thức lọc quá lớn hoặc phức tạp, API có thể thiết kế một request body với method phù hợp. Tuy nhiên, **POST có body không làm query biến mất**: một POST vẫn có thể có query trong target URI.
+No. URLs have practical limits depending on client, server, proxy, and infrastructure, even though HTTP sets no universal URL length limit for all systems. If a filter expression is too large or complex, the API can design a request body with an appropriate method. Still, **POST with a body does not forbid a query**: a POST can still carry a query in its target URI.
 
-## 5. Chuẩn hóa hợp đồng API: ví dụ danh sách sách
+## 5. Formalizing an API contract: book listing example
 
-Giả sử ta thiết kế endpoint:
+Suppose we design the endpoint:
 
 ~~~text
 GET /v1/books
 ~~~
 
-Một hợp đồng ví dụ có thể là:
+An example contract might be:
 
-| Tham số | Số lần xuất hiện | Khi thiếu | Khi rỗng | Ngữ nghĩa |
+| Parameter | Occurrences | When absent | When empty | Semantics |
 |---|---|---|---|---|
-| **tag** | 0..n | Không lọc theo tag | **400** nếu bất kỳ tag nào rỗng | OR giữa các tag; khử trùng lặp trong ứng dụng |
-| **q** | 0..1 | Không lọc theo từ khóa | **400** nếu q rỗng | Tìm kiếm theo từ khóa UTF-8 |
-| **page** | 0..1 | Mặc định **1** | **400** | Số nguyên dương, bắt đầu từ 1 |
-| **size** | 0..1 | Mặc định **20** | **400** | Số nguyên từ 1 đến 100 |
-| **sort** | 0..n | Mặc định theo ID | **400** | Áp dụng các khóa theo thứ tự xuất hiện |
-| **includeOutOfStock** | 0..1 | **false** | **400** | Chỉ nhận **true** hoặc **false** |
+| **tag** | 0..n | Do not filter by tag | **400** if any tag is empty | OR across tags; deduplicate in application |
+| **q** | 0..1 | Do not filter by keyword | **400** if q is empty | Search by UTF-8 keyword |
+| **page** | 0..1 | Default **1** | **400** | Positive integer starting at 1 |
+| **size** | 0..1 | Default **20** | **400** | Integer from 1 to 100 |
+| **sort** | 0..n | Default by ID | **400** | Apply keys in order of appearance |
+| **includeOutOfStock** | 0..1 | **false** | **400** | Accepts only **true** or **false** |
 
-**Đây là hợp đồng minh họa của ứng dụng, không phải quy tắc HTTP bắt buộc.** Ta cố tình chọn chính sách cụ thể để hai phía không phải đoán.
+**This is an illustrative application contract, not a mandatory HTTP rule.** Concrete policies are chosen deliberately so neither side has to guess.
 
-### Request hợp lệ
+### Valid request
 
 ~~~http
 GET /v1/books?tag=java&tag=http&page=2&size=10 HTTP/1.1
@@ -243,7 +243,7 @@ Host: api.example.com
 Accept: application/json
 ~~~
 
-Theo hợp đồng trên, server lọc tag **java OR http**, phân trang 2 với kích thước 10. Một response minh họa:
+Under the contract above, the server filters **java OR http**, page 2 with size 10. An illustrative response:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -253,9 +253,9 @@ Cache-Control: private, max-age=30
 {"page":2,"size":10,"items":[{"id":42,"title":"HTTP"}]}
 ~~~
 
-Response chỉ là ví dụ, không nói HTTP tự quy định nội dung **items**. Header Cache-Control được chọn theo chính sách của ứng dụng; dữ liệu cá nhân/quyền truy cập có thể cần chế độ cache khác.
+The response is illustrative only; HTTP does not mandate an **items** payload structure. The Cache-Control header is chosen per application policy; personal/access-controlled data may require different cache settings.
 
-### Request không hợp lệ theo hợp đồng ví dụ
+### Invalid request under the example contract
 
 ~~~http
 GET /v1/books?page=&tag=java&tag= HTTP/1.1
@@ -263,7 +263,7 @@ Host: api.example.com
 Accept: application/json
 ~~~
 
-Ứng dụng có thể trả:
+The application can return:
 
 ~~~http
 HTTP/1.1 400 Bad Request
@@ -272,89 +272,89 @@ Content-Type: application/json
 {"error":"INVALID_QUERY","fields":["page","tag"]}
 ~~~
 
-Mã **400** là lựa chọn minh họa cho validation ở đây. Một API khác có thể sử dụng các status code khác phù hợp với hợp đồng và ngữ nghĩa HTTP, ví dụ **422 Unprocessable Content** cho một số lỗi nội dung; không có status “tham số rỗng” được RFC tự động gán.
+Code **400** is an illustrative validation choice here. Another API may use other status codes matching its contract and HTTP semantics, such as **422 Unprocessable Content** for certain content errors; there is no “empty parameter” status automatically assigned by the RFC.
 
-### Checklist để mô tả tham số
+### Checklist for documenting parameters
 
-Với mỗi query parameter, nên có:
+For each query parameter, specify:
 
-1. Tên phân biệt chữ hoa/thường thế nào?
-2. Có được lặp không? Nếu lặp thì giữ **first**, **last**, **all** hay từ chối?
-3. Thứ tự và giá trị trùng có mang ý nghĩa không?
-4. Thiếu tham số được xử lý khác **param=** thế nào?
-5. **param** không có dấu **=** có được nhận không?
-6. Kiểu dữ liệu, giới hạn độ dài, giới hạn số giá trị, giá trị hợp lệ là gì?
-7. Dùng UTF-8, percent-encoding và form encoding theo quy tắc nào?
-8. Tham số có ảnh hưởng đến cache, chữ ký, redirect và quyền truy cập không?
+1. How is the name case-sensitive?
+2. Can it repeat? If repeated, keep **first**, **last**, **all**, or reject?
+3. Do ordering and duplicate values carry meaning?
+4. How is an absent parameter handled differently from **param=**?
+5. Is **param** without **=** accepted?
+6. What are the data type, length limit, value count limit, and valid values?
+7. Which UTF-8, percent-encoding, and form-encoding rules apply?
+8. Does the parameter affect caching, signatures, redirects, or authorization?
 
-**Văn bản hợp đồng API chính là nơi quyết định ngữ nghĩa**, thay vì để một thư viện parser ngầm quyết định.
+**The API contract document is where semantics are decided**, rather than letting a parser library decide implicitly.
 
-## 6. Trước khi decode: giữ raw query và ranh giới tham số
+## 6. Before decoding: preserve raw query and parameter boundaries
 
-Ví dụ raw query:
+Example raw query:
 
 ~~~text
 q=a%26b&tag=C%2B%2B&tag=java&empty=&debug
 ~~~
 
-Theo quy ước **&** ngăn cặp và **=** phân tách key/value, kết quả mong muốn:
+Under the convention where **&** separates pairs and **=** separates key/value, the desired result is:
 
 ~~~text
 q     = "a&b"
 tag   = "C++"
 tag   = "java"
-empty = ""       (có dấu =)
-debug           (không có dấu =)
+empty = ""       (has =)
+debug           (no =)
 ~~~
 
-### 6.1. Không decode toàn raw query trước khi tách
+### 6.1. Do not decode the entire raw query before splitting
 
-Nếu giải mã thẳng:
+If decoded directly:
 
 ~~~text
 q=a&b&tag=C++&tag=java&empty=&debug
 ~~~
 
-rồi tách theo dấu **&**, parser có thể nhầm **&** vốn là dữ liệu của q thành dấu phân cách một cặp khác.
+and then split on **&**, a parser can mistake the **&** inside q's data for the delimiter of another pair.
 
-Trình tự phù hợp cho một parser form-style có chủ đích:
+Appropriate sequence for an intentional form-style parser:
 
-1. Lấy **raw query** từ URI đã parse.
-2. Tách các phần bằng dấu **& thô**.
-3. Trong từng phần, tìm dấu **= thô đầu tiên**, ghi nhận có hay không có dấu này.
-4. Decode **từng key và value** theo quy ước cụ thể.
-5. Giữ một **danh sách cặp có thứ tự**, không lập tức biến thành map một giá trị.
-6. Áp dụng chính sách riêng cho duplicate keys, bare keys, chuỗi rỗng, Unicode và validation.
+1. Get the **raw query** from the parsed URI.
+2. Split parts on **raw &**.
+3. In each part, find the **first raw =**, recording whether it is present.
+4. Decode **each key and value** according to the specific convention.
+5. Keep an **ordered list of pairs**, rather than collapsing into a single-value map immediately.
+6. Apply dedicated policies for duplicate keys, bare keys, empty strings, Unicode, and validation.
 
-### 6.2. Dấu + trong form encoding
+### 6.2. The + sign in form encoding
 
-Trong **application/x-www-form-urlencoded**, dấu **+** thô thường biểu diễn dấu cách. Dữ liệu dấu cộng thật cần dùng **%2B**.
+In **application/x-www-form-urlencoded**, raw **+** normally represents a space. A literal plus sign in data requires **%2B**.
 
 ~~~text
 q=C%2B%2B+and+Java  ->  "C++ and Java"
 ~~~
 
-Trong cú pháp URI chung, dấu **+** không tự động có nghĩa là dấu cách. Phải dùng decoder theo đúng hợp đồng ứng dụng, không trộn form decoder với URI decoder tùy ý.
+In general URI syntax, **+** does not automatically mean space. You must use a decoder matching the application contract rather than mixing form decoders and URI decoders arbitrarily.
 
-### 6.3. Dấu = trong value
+### 6.3. = inside values
 
 ~~~text
 q=a%3Db
 ~~~
 
-Sau decode, value có thể là **a=b**. Nếu quy ước cho phép dấu **=** thô xuất hiện trong value, một parser thường tách tại **dấu = đầu tiên**; các dấu còn lại thuộc value. Nhưng API có thể chọn chính sách khác. Không tách bằng một phép split làm mất số lượng cặp hoặc cắt value thành nhiều mảnh không chủ đích.
+After decoding, the value can be **a=b**. If the convention allows raw **=** inside values, a parser normally splits at the **first =**; remaining equals signs belong to the value. However, an API may choose another policy. Do not use a split that drops pair counts or slices values into unintended pieces.
 
-### 6.4. Những chuỗi trống giữa dấu &
+### 6.4. Empty segments between & signs
 
 ~~~text
 ?x=1&&y=2&
 ~~~
 
-Một parser bảo toàn raw structure có thể lưu cả các phần tử rỗng. Parser khác có thể bỏ qua chúng. Hợp đồng API cần xác định có chấp nhận những dạng này không; nếu dùng chúng trong chữ ký hoặc kiểm tra an ninh, phải thống nhất cách canonicalize giữa gateway và backend.
+A parser preserving raw structure may retain empty elements, while another parser skips them. The API contract should define whether such forms are accepted; if used in signatures or security checks, align canonicalization between gateway and backend.
 
-## 7. Java: parse query thành danh sách, không làm mất tham số lặp
+## 7. Java: parse queries into a list without losing repeated parameters
 
-**java.net.URI** phân biệt query thô và query đã decode:
+**java.net.URI** distinguishes raw queries from decoded queries:
 
 ~~~java
 import java.net.URI;
@@ -377,11 +377,11 @@ public class RawQueryDemo {
 }
 ~~~
 
-Ở ví dụ không có percent escapes, raw query và decoded query trông giống nhau. Nhưng với **q=a%26b**, **getQuery()** có thể trả **q=a&b**; nếu split chuỗi đó bằng **&** để tạo parameter map, ta sẽ làm sai dữ liệu. **getQuery() không có nghĩa là “đã parse thành cặp tham số”.**
+In an example with no percent escapes, raw query and decoded query look alike. Yet with **q=a%26b**, **getQuery()** may return **q=a&b**; splitting that string on **&** to build a parameter map corrupts the data. **getQuery() does not mean “already parsed into parameter pairs.”**
 
-### 7.1. Một parser nhỏ để minh họa hợp đồng form-style
+### 7.1. A small parser illustrating a form-style contract
 
-Ví dụ sau viết cho **Java 11+**, giữ **thứ tự**, **duplicate keys** và thông tin **có/không có dấu =**. Đây là ví dụ minh họa parser đơn giản cho query theo quy ước được mô tả, không phải thư viện bảo mật đầy đủ cho mọi URI.
+The following example is written for **Java 11+**, preserving **order**, **duplicate keys**, and **presence/absence of =**. This is a simple illustrative parser for the described query convention, not a complete security library for all URIs.
 
 ~~~java
 import java.net.URI;
@@ -446,7 +446,7 @@ public class RepeatedQueryDemo {
 }
 ~~~
 
-Đầu ra:
+Output:
 
 ~~~text
 tag = java (hasEquals=true)
@@ -456,17 +456,17 @@ debug =  (hasEquals=false)
 q = a&b (hasEquals=true)
 ~~~
 
-**Điểm quan trọng:**
+**Key points:**
 
-- **split("&", -1)** tách theo ký tự ampersand thô, giữ cả phần rỗng nếu xuất hiện.
-- **indexOf('=')** ghi nhận dấu bằng đầu tiên để phân biệt **debug** và **debug=**.
-- **URLDecoder** giải mã từng key/value theo form encoding UTF-8, không giải mã cả URI trước.
-- **List<Pair>** giữ hai lần xuất hiện **tag**; nếu chuyển ngay sang **Map<String,String>**, ít nhất một giá trị có thể bị mất.
-- Query không có và query rỗng đều tạo danh sách rỗng trong parser này, nhưng **URI.getRawQuery()** cho phép phân biệt giá trị **null** và chuỗi **""** trước khi parse.
+- **split("&", -1)** splits on raw ampersands, keeping empty segments if present.
+- **indexOf('=')** checks for the first equals sign to distinguish **debug** from **debug=**.
+- **URLDecoder** decodes each key/value per UTF-8 form encoding, without decoding the whole URI first.
+- **List<Pair>** keeps both occurrences of **tag**; converting immediately to **Map<String,String>** loses at least one value.
+- Missing query and empty query both produce an empty list in this parser, though **URI.getRawQuery()** lets you distinguish **null** from **""** before parsing.
 
-Trong sản phẩm thực tế, ưu tiên parser của HTTP framework có hỗ trợ giới hạn kích thước, xử lý lỗi percent-encoding/UTF-8, số lượng tham số và chính sách trùng. Với API yêu cầu phân biệt chính xác **bare** và **empty**, cần đảm bảo parser đang dùng giữ thông tin này.
+In production, prefer your HTTP framework's parser with support for size limits, malformed percent-encoding/UTF-8 handling, parameter counts, and duplicate policies. For APIs requiring exact distinction between **bare** and **empty**, verify that the parser in use preserves this information.
 
-### 7.2. Không encode cả URL bằng URLEncoder
+### 7.2. Do not encode the entire URL with URLEncoder
 
 ~~~java
 import java.net.URI;
@@ -493,11 +493,11 @@ public class QueryBuildDemo {
 }
 ~~~
 
-Chỉ **giá trị** được encode theo form-style trong ví dụ. Các ký tự **?**, **&**, **=** dùng làm cú pháp được giữ đúng chỗ. Nếu truyền một query value đã percent-encode vào một URI component builder định quote lại dữ liệu raw, dấu **%** có thể thành **%25**, gây double-encoding.
+Only **values** are encoded form-style in the example. Syntax characters **?**, **&**, and **=** remain in place. If you pass an already percent-encoded query value into a URI component builder expecting to quote raw data, **%** can become **%25**, causing double-encoding.
 
-### 7.3. getParameter và getParameterValues trong Servlet
+### 7.3. getParameter and getParameterValues in Servlet
 
-Với ứng dụng dựa trên Servlet API, cách đọc raw query và query parameters có thể khác:
+In Servlet-API-based applications, reading raw queries vs. query parameters can differ:
 
 ~~~java
 import jakarta.servlet.http.HttpServletRequest;
@@ -508,22 +508,22 @@ public class ServletQueryExample {
         String[] tags = request.getParameterValues("tag");
         String oneTag = request.getParameter("tag");
 
-        // rawQuery: dữ liệu query chưa được parser tham số
-        // tags: có thể chứa nhiều giá trị của cùng key
-        // oneTag: chỉ cung cấp một giá trị
+        // rawQuery: query data before parameter parsing
+        // tags: can contain multiple values for the same key
+        // oneTag: provides only a single value
     }
 }
 ~~~
 
-**getParameterValues("tag")** là cách phù hợp hơn nếu hợp đồng cho phép tag lặp. Khi cần phân biệt **bare key** với **key=** hoặc kiểm tra raw query phục vụ chữ ký, chỉ xem parameter map có thể không đủ.
+**getParameterValues("tag")** is more appropriate when the contract allows **tag** to repeat. When you need to distinguish a **bare key** from **key=** or inspect the raw query for signing, looking only at the parameter map may not suffice.
 
-Một số Servlet/framework có thể kết hợp **query parameters** với **form parameters trong request body** trong API parameter chung, tùy loại request và cấu hình. Nếu cần phân biệt nguồn dữ liệu, phải xác định rõ ranh giới **URI query** và **body** thay vì dựa vào tên phương thức getParameter.
+Some Servlets/frameworks may combine **query parameters** with **form parameters in the request body** in a shared parameter API depending on request type and configuration. When you need to distinguish data sources, explicitly separate **URI query** and **body** boundaries rather than relying on the `getParameter` method name.
 
-## 8. Spring Web: nhận một giá trị và nhiều giá trị
+## 8. Spring Web: receiving single values and multiple values
 
-Trong Spring MVC, **@RequestParam** thường được dùng để bind request parameters. Với một request GET, chúng thường đến từ query string.
+In Spring MVC, **@RequestParam** is typically used to bind request parameters. For a GET request, these usually come from the query string.
 
-Ví dụ:
+Example:
 
 ~~~java
 import java.util.List;
@@ -549,7 +549,7 @@ public class BookQueryController {
 }
 ~~~
 
-Với request:
+For the request:
 
 ~~~http
 GET /books?tag=java&tag=http&page=2 HTTP/1.1
@@ -557,9 +557,9 @@ Host: localhost:8080
 Accept: application/json
 ~~~
 
-Spring có thể bind nhiều giá trị **tag** vào một **List<String>** theo các cơ chế binding của framework. Khả năng chuyển một chuỗi phân cách bằng dấu phẩy thành danh sách có thể còn phụ thuộc conversion service và phiên bản/cấu hình; muốn hợp đồng **chỉ chấp nhận repeated keys**, hãy kiểm tra và ràng buộc rõ hành vi ở API.
+Spring can bind multiple **tag** values into a **List<String>** through the framework's binding mechanisms. Whether a comma-separated string is also split into a list may depend on the conversion service and version/configuration; if the contract **only accepts repeated keys**, test and constrain API behavior explicitly.
 
-### 8.1. MultiValueMap cho cấu trúc nhiều giá trị
+### 8.1. MultiValueMap for multi-value structures
 
 ~~~java
 import java.util.List;
@@ -586,27 +586,27 @@ public class BookFilterController {
 }
 ~~~
 
-**MultiValueMap** thể hiện rõ một key có thể đi với nhiều values, tránh làm mất dữ liệu khi chuyển thẳng sang **Map<String,String>**. Nhưng ngay cả MultiValueMap cũng có thể **không bảo toàn** ranh giới raw **?debug** so với **?debug=**, tùy parser.
+**MultiValueMap** clearly represents that one key can map to multiple values, avoiding data loss from converting directly to **Map<String,String>**. Yet even MultiValueMap may **not preserve** the raw boundary of **?debug** vs. **?debug=**, depending on the parser.
 
-### 8.2. Required, defaultValue và chuỗi rỗng
+### 8.2. Required, defaultValue, and empty strings
 
-Các thuộc tính của **@RequestParam** như **required**, **defaultValue** và các bộ chuyển đổi kiểu có thể ảnh hưởng cách framework xử lý tham số thiếu hoặc rỗng. Ví dụ **defaultValue** của Spring có thể được áp dụng khi tham số **không xuất hiện hoặc có giá trị rỗng**, chứ không nhất thiết chỉ khi thiếu.
+**@RequestParam** attributes such as **required**, **defaultValue**, and type converters can affect how the framework handles missing or empty parameters. For instance, Spring's **defaultValue** may apply when the parameter is **absent or has an empty value**, not necessarily only when absent.
 
-Nếu nghiệp vụ cần phân biệt:
+If business logic needs to distinguish:
 
 ~~~text
-?search     -> cờ không có dấu bằng
-?search=    -> giá trị rỗng có dấu bằng
-không có search -> không được yêu cầu tìm kiếm
+?search       -> flag without equals sign
+?search=      -> empty value with equals sign
+no search     -> search not requested
 ~~~
 
-thì annotation/parameter binding thông thường có thể không đủ. Cần đọc raw query hoặc xây bộ phân tích thích hợp, rồi xác thực các trạng thái theo contract.
+standard annotation/parameter binding may be insufficient. Read the raw query or build an appropriate parser, then validate states against the contract.
 
-**Không nên dùng defaultValue để vô tình hợp nhất mọi trạng thái** nếu API đã cam kết chúng khác nhau.
+**Do not use defaultValue to accidentally merge all states** if the API has committed to treating them differently.
 
-## 9. Browser: URLSearchParams và những giới hạn của nó
+## 9. Browser: URLSearchParams and its limitations
 
-Trên web, **URLSearchParams** hỗ trợ repeated parameters:
+On the web, **URLSearchParams** supports repeated parameters:
 
 ~~~javascript
 const url = new URL(
@@ -617,7 +617,7 @@ console.log(url.searchParams.getAll("tag"));
 // ["java", "http"]
 
 console.log(url.searchParams.get("tag"));
-// "java" (giá trị đầu tiên)
+// "java" (first value)
 
 console.log(url.searchParams.has("empty"));
 // true
@@ -629,7 +629,7 @@ console.log(url.searchParams.has("missing"));
 // false
 ~~~
 
-### append và set không giống nhau
+### append and set are not the same
 
 ~~~javascript
 const params = new URLSearchParams();
@@ -644,9 +644,9 @@ console.log(params.getAll("tag"));
 // ["network"]
 ~~~
 
-**append** thêm một lần xuất hiện mới; **set** đặt giá trị của key và loại bỏ các lần xuất hiện trùng theo hành vi của API. Nếu một bộ lọc yêu cầu giữ tất cả tags, dùng **set** trong vòng lặp là một lỗi thường gặp.
+**append** adds a new occurrence; **set** sets the key's value and removes duplicate occurrences per API behavior. If a filter needs to keep all tags, calling **set** inside a loop is a common bug.
 
-### Bare key và empty value có thể bị hợp nhất
+### Bare key and empty value may be merged
 
 ~~~javascript
 const params = new URLSearchParams("debug&empty=&tag=java");
@@ -657,9 +657,9 @@ console.log(params.toString());
 // debug=&empty=&tag=java
 ~~~
 
-**URLSearchParams** parse **debug** và **debug=** thành value rỗng như nhau trong ví dụ, nên khi serialize lại nó có thể viết **debug=**. Nếu chữ ký request hoặc hợp đồng API cần giữ chính xác dấu **=** ban đầu, không nên cho URL đi qua một bộ serialize có thể mất thông tin đó.
+**URLSearchParams** parses both **debug** and **debug=** as empty values in this example, so when serialized back it writes **debug=**. If request signing or the API contract needs to preserve the exact original **=** sign, do not pass the URL through a serializer that loses that detail.
 
-### UTF-8 và encoding
+### UTF-8 and encoding
 
 ~~~javascript
 const params = new URLSearchParams();
@@ -669,17 +669,17 @@ console.log(params.toString());
 // tag=C%2B%2B&q=c%C3%A0+ph%C3%AA
 ~~~
 
-Dấu cách thành **+** theo quy ước form-urlencoded của URLSearchParams. Không suy ra mọi API luôn chấp nhận **+** tương đương **%20**; hợp đồng encoding có thể quy định khác.
+Spaces become **+** per URLSearchParams's form-urlencoded convention. Do not assume every API accepts **+** as equivalent to **%20**; the encoding contract may specify otherwise.
 
-## 10. Query trong HTTP/1.1, HTTP/2 và HTTP/3
+## 10. Queries in HTTP/1.1, HTTP/2, and HTTP/3
 
-Với:
+With:
 
 ~~~text
 https://api.example.com:8443/books?tag=java&tag=http&debug#results
 ~~~
 
-một HTTP/1.1 GET trực tiếp origin có thể là:
+an HTTP/1.1 GET directly to the origin can be:
 
 ~~~http
 GET /books?tag=java&tag=http&debug HTTP/1.1
@@ -687,9 +687,9 @@ Host: api.example.com:8443
 Accept: application/json
 ~~~
 
-Trong **origin-form**, request target chứa **path và nguyên thành phần query**; fragment **#results** không được gửi. Header **Host** mang authority tương ứng. **GET** là method, **Accept** là header, không phải query parameter.
+In **origin-form**, the request target holds the **path and the entire query component**; fragment **#results** is not sent. The **Host** header carries the matching authority. **GET** is the method and **Accept** is a header, not query parameters.
 
-HTTP/2 dùng pseudo-header:
+HTTP/2 uses pseudo-headers:
 
 ~~~http
 :method: GET
@@ -699,9 +699,9 @@ HTTP/2 dùng pseudo-header:
 accept: application/json
 ~~~
 
-HTTP/3 sử dụng ngữ nghĩa pseudo-header tương tự. **Đổi phiên bản HTTP không đưa ra một quy tắc mới rằng tag lặp phải lấy đầu/cuối**; quyết định này vẫn thuộc parser/hợp đồng ứng dụng.
+HTTP/3 uses similar pseudo-header semantics. **Changing HTTP versions does not introduce a new rule that repeated tags must pick first or last**; that decision remains with the parser/application contract.
 
-### Query có thể có ở POST hoặc các method khác
+### Queries can appear on POST or other methods
 
 ~~~http
 POST /books/search?view=compact HTTP/1.1
@@ -711,39 +711,39 @@ Content-Type: application/x-www-form-urlencoded
 tag=java&tag=http&q=C%2B%2B
 ~~~
 
-Trong ví dụ, **view=compact** thuộc query của **target URI**, còn **tag=...&q=...** xuất hiện trong **request body** dạng form-urlencoded. Framework có thể cung cấp các API truy cập parameter được gộp từ các nguồn này; ứng dụng phải xác định rõ nơi nào được quyền cung cấp **tag** và xử lý thế nào nếu cùng tên xuất hiện ở cả query và body.
+In the example, **view=compact** belongs to the **target URI**'s query, while **tag=...&q=...** appears in the form-urlencoded **request body**. A framework may provide APIs accessing parameters merged from both sources; the application must define clearly which source is authorized to supply **tag** and how to handle the same name appearing in both query and body.
 
-**Không có quy tắc GET = query và POST = body.** Query và body là hai bộ phận độc lập của request, và method quy định ngữ nghĩa thao tác.
+**There is no rule that GET = query and POST = body.** Query and body are two independent parts of a request, and the method defines operation semantics.
 
-## 11. Query, cache và sự khác biệt giữa các cách serialize
+## 11. Query, caching, and differences between serialization forms
 
-HTTP cache có thể lưu hoặc tái sử dụng response theo quy tắc HTTP caching. Khóa cache chính thường gắn với **method** và **target URI**; một số request header có thể tham gia chọn biến thể theo **Vary**.
+HTTP caches can store or reuse responses per HTTP caching rules. The primary cache key is normally tied to **method** and **target URI**; certain request headers may participate in variant selection via **Vary**.
 
-Hai target:
+Two targets:
 
 ~~~text
 GET /books?tag=java&tag=http
 GET /books?tag=http&tag=java
 ~~~
 
-có raw query khác nhau. Dù API lọc theo tập hợp tag và có thể cho cùng body, cache **không được tự suy rằng hai chuỗi này tương đương theo nghiệp vụ**. Một phép chuẩn hóa tùy tiện ở CDN/gateway có thể làm sai cache key hoặc làm mất thứ tự tham số quan trọng.
+have different raw queries. Even if the API filters by tag set and returns the same body, a cache **must not automatically assume the two strings are business-equivalent**. Arbitrary normalization at a CDN/gateway can corrupt cache keys or lose significant parameter ordering.
 
-### Các cặp cần thận trọng
+### Pairs to handle with care
 
-| URL hoặc query 1 | URL hoặc query 2 | Có thể khác nhau ở đâu |
+| URL or query 1 | URL or query 2 | Where they can differ |
 |---|---|---|
-| **/books** | **/books?** | Không có query và query rỗng |
-| **?debug** | **?debug=** | Bare key và key có giá trị rỗng |
-| **?tag=java** | **?tag=java&tag=java** | Số lần xuất hiện |
-| **?tag=java&tag=http** | **?tag=http&tag=java** | Thứ tự |
-| **?q=C%2B%2B** | **?q=C++** | Dấu cộng literal so với form decoding |
-| **?q=a%26b** | **?q=a&b** | Dữ liệu ampersand so với dấu phân cách |
+| **/books** | **/books?** | Absent query vs. empty query |
+| **?debug** | **?debug=** | Bare key vs. key with empty value |
+| **?tag=java** | **?tag=java&tag=java** | Number of occurrences |
+| **?tag=java&tag=http** | **?tag=http&tag=java** | Order |
+| **?q=C%2B%2B** | **?q=C++** | Literal plus vs. form decoding |
+| **?q=a%26b** | **?q=a&b** | Literal ampersand data vs. delimiter |
 
-**Một ứng dụng có thể chủ động chuẩn hóa** các dạng này nếu đã thiết kế ngữ nghĩa tương ứng, nhưng cần thực hiện nhất quán giữa client, application, cache, ký request và các tầng proxy. Không dùng quy tắc “chỉ path mới quan trọng cho cache”.
+**An application can intentionally normalize** these forms if it has designed matching semantics, yet it must do so consistently across client, application, cache, request signing, and proxy layers. Do not follow a rule like “only path matters for caching.”
 
-### Query không mặc nhiên làm response không cache được
+### A query does not make a response uncacheable by default
 
-URL có query vẫn có thể có response được cache theo quy định và header phù hợp:
+A URL with a query can still have a cacheable response per rules and appropriate headers:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -753,28 +753,28 @@ Cache-Control: public, max-age=60
 {"items":[]}
 ~~~
 
-Ví dụ chỉ minh họa cú pháp; trong hệ thống có quyền truy cập cá nhân, việc dùng **public** có thể không phù hợp. Khả năng cache phụ thuộc method, status, cache directives, Authorization, Vary và ngữ cảnh. **Không đánh đồng query lặp với chỉ thị cấm cache**.
+The example illustrates syntax only; in systems with per-user permissions, **public** may be inappropriate. Cacheability depends on method, status, cache directives, Authorization, Vary, and context. **Do not equate repeated queries with a no-cache directive**.
 
-### Origin và CORS không xét query
+### Origin and CORS do not inspect the query
 
-Trong mô hình same-origin của trình duyệt, origin dựa trên **scheme, hostname và effective port**. Hai URL khác query vẫn có thể cùng origin:
+In the browser same-origin model, origin relies on **scheme, hostname, and effective port**. Two URLs with different queries can still share the same origin:
 
 ~~~text
 https://api.example.com/books?tag=java
 https://api.example.com/books?tag=http
 ~~~
 
-Nhưng **cùng origin không có nghĩa cùng target URI**. CORS và cache là hai cơ chế khác nhau: một cơ chế xem quyền truy cập liên origin, cơ chế kia xử lý tái sử dụng HTTP response.
+Yet **same origin does not mean same target URI**. CORS and caching are two distinct mechanisms: one governs cross-origin access permissions, the other handles HTTP response reuse.
 
-## 12. Redirect và reference chỉ thay query
+## 12. Redirects and query-only references
 
-Trong HTTP redirect, header **Location** có thể chứa URI reference tương đối. Ví dụ client đang gọi:
+In HTTP redirects, the **Location** header can contain a relative URI reference. Suppose a client calls:
 
 ~~~text
 https://api.example.com/books?tag=java&tag=http
 ~~~
 
-và nhận:
+and receives:
 
 ~~~http
 HTTP/1.1 307 Temporary Redirect
@@ -782,35 +782,35 @@ Location: ?page=2
 Content-Length: 0
 ~~~
 
-Khi resolve **?page=2** theo request URI, URL đích sẽ là:
+When resolving **?page=2** against the request URI, the target URL becomes:
 
 ~~~text
 https://api.example.com/books?page=2
 ~~~
 
-**Query mới thay thế query cũ** trong phép resolve này; không có thao tác tự gộp thêm **tag=java&tag=http**. Nếu muốn giữ tag, server cần chỉ định Location thể hiện chúng, ví dụ:
+**The new query replaces the old query** in this resolution; there is no automatic merging of **tag=java&tag=http**. If the server wants to keep the tags, it must specify a Location expressing them, e.g.:
 
 ~~~http
 Location: ?tag=java&tag=http&page=2
 ~~~
 
-Trong ví dụ này, các tham số lặp thuộc query của **URL mới**. Client theo redirect sẽ gửi một HTTP request tiếp theo nếu chính sách của nó cho phép. **307/308** giữ nguyên method khi redirect; **301/302/303** có các ngữ nghĩa khác về cách xử lý method.
+In this example, the repeated parameters belong to the **new URL**'s query. A client following redirects will send a subsequent HTTP request if permitted by its policy. **307/308** preserve the method during redirect; **301/302/303** have different semantics regarding method handling.
 
-### Không tự merge query vào Location bằng phép nối chuỗi
+### Do not manually merge queries into Location via string concatenation
 
-Những hành vi tưởng tiện lợi như nối **"&" + oldQuery** vào Location có thể:
+Seemingly convenient behavior like appending **"&" + oldQuery** onto Location can:
 
-- tạo duplicate keys không mong muốn;
-- vô tình giữ lại token hoặc bộ lọc không được phép;
-- phá hỏng dấu **?**, **#** hoặc encoding;
-- khiến redirect sang origin khác nhận dữ liệu cũ;
-- tạo chữ ký/canonical URI khác.
+- create unwanted duplicate keys;
+- accidentally retain tokens or disallowed filters;
+- break **?**, **#**, or encoding;
+- send old data to a different origin during cross-origin redirects;
+- produce a different signature/canonical URI.
 
-Hãy **resolve Location**, parse URL cuối cùng rồi áp dụng chính sách redirect, thay vì kết hợp các chuỗi query bằng một quy tắc không thuộc hợp đồng.
+Instead, **resolve Location**, parse the resulting URL, and apply redirect policy rather than combining query strings with an out-of-contract rule.
 
-## 13. Query và lựa chọn representation của response
+## 13. Query and response representation selection
 
-Query thường tác động đến kết quả truy vấn hoặc cách trình bày dữ liệu, nhưng **không thay thế HTTP headers** như **Accept**, **Accept-Language**, **If-None-Match**.
+Queries often affect query results or data presentation, yet **do not replace HTTP headers** like **Accept**, **Accept-Language**, or **If-None-Match**.
 
 ~~~http
 GET /books?tag=java&tag=http&include=author HTTP/1.1
@@ -819,18 +819,18 @@ Accept: application/json
 Accept-Language: vi
 ~~~
 
-Trong ví dụ:
+In the example:
 
-- **tag** xuất hiện hai lần, có thể được API diễn giải thành nhiều bộ lọc.
-- **include=author** có thể điều khiển phần dữ liệu mở rộng.
-- **Accept: application/json** là mong muốn về định dạng representation.
-- **Accept-Language: vi** đề xuất ngôn ngữ ưu tiên.
+- **tag** appears twice, possibly interpreted by the API as multiple filters.
+- **include=author** may control expanded payload data.
+- **Accept: application/json** states preference for representation format.
+- **Accept-Language: vi** suggests preferred language.
 
-Server có thể xét cả URL, method, headers và trạng thái dữ liệu để quyết định status/representation. Không có quy tắc “query lặp → Content-Type dạng array” hoặc “query rỗng → luôn trả 404”.
+The server can consider URL, method, headers, and data state to decide status/representation. There is no rule like “repeated query → array Content-Type” or “empty query → always 404.”
 
-### Giá trị query ảnh hưởng ETag và conditional request thế nào?
+### How do query values affect ETag and conditional requests?
 
-Nếu hai query trả hai representation khác nhau, các validator như **ETag** cần tuân theo ngữ nghĩa tài nguyên/representation tương ứng. Một client có thể gửi:
+If two queries return two different representations, validators like **ETag** must align with the corresponding resource/representation semantics. A client can send:
 
 ~~~http
 GET /books?tag=java HTTP/1.1
@@ -838,47 +838,47 @@ Host: api.example.com
 If-None-Match: "books-java-v3"
 ~~~
 
-Server có thể trả **304 Not Modified** nếu điều kiện hợp lệ theo representation hiện tại. Nếu đổi query thành **tag=http**, client không nên mặc định dùng validator hoặc cache entry của query cũ như thể cùng target URI.
+The server may return **304 Not Modified** if the precondition holds for the current representation. If the query changes to **tag=http**, the client should not reuse the validator or cache entry of the old query as if it were the same target URI.
 
-## 14. Bảo mật: HTTP Parameter Pollution (HPP)
+## 14. Security: HTTP Parameter Pollution (HPP)
 
-**HTTP Parameter Pollution** là tên gọi cho những rủi ro khi request chứa tham số trùng hoặc biểu diễn không rõ ràng mà các thành phần hệ thống **diễn giải khác nhau**.
+**HTTP Parameter Pollution** is the name for risks arising when a request contains duplicate or ambiguous parameters that different system components **interpret differently**.
 
-Ví dụ:
+Example:
 
 ~~~text
 GET /action?mode=read&mode=write
 ~~~
 
-Giả sử một gateway chỉ kiểm tra giá trị **đầu tiên** (**mode=read**), còn backend lại dùng **giá trị cuối cùng** (**mode=write**). Hai tầng đã không thống nhất ý nghĩa request. Đây là lỗi thiết kế và xác thực, không phải “HTTP cho phép mode=write” hay một quy tắc chuẩn nào.
+Suppose a gateway only checks the **first** value (**mode=read**), while the backend uses the **last** value (**mode=write**). The two layers disagreed on the request's meaning. This is a design and validation flaw, not “HTTP permitting mode=write” or any standard rule.
 
-### Những kiểu không nhất quán cần kiểm tra
+### Inconsistencies to check for
 
-1. **First vs last:** một tầng lấy giá trị đầu, tầng khác lấy cuối.
-2. **Single vs multi:** gateway chỉ nhìn một giá trị, backend dùng toàn bộ danh sách.
-3. **Bare vs empty:** một tầng xem **flag** là true, tầng khác xem giá trị rỗng là false.
-4. **Tên tham số viết hoa:** một tầng so **Role** và **role** như nhau, tầng khác phân biệt.
-5. **Dấu phân cách:** một tầng chỉ hiểu **&**, tầng khác còn hiểu một cú pháp phân cách khác.
-6. **Percent decoding:** một tầng giải mã **%26** trước khi parse, tầng khác parse trước khi decode.
-7. **Query vs form body:** middleware kiểm tra query nhưng framework bind giá trị từ form body có cùng key.
-8. **Chuẩn hóa proxy/cache:** CDN loại bỏ hoặc sắp xếp duplicate keys, còn backend cần thứ tự.
+1. **First vs. last:** one layer reads the first value, another reads the last.
+2. **Single vs. multi:** gateway inspects one value, backend uses the full list.
+3. **Bare vs. empty:** one layer treats **flag** as true, another treats empty value as false.
+4. **Parameter name casing:** one layer compares **Role** and **role** identically, another distinguishes them.
+5. **Delimiters:** one layer recognizes only **&**, another recognizes an additional separator syntax.
+6. **Percent decoding:** one layer decodes **%26** before parsing, another parses before decoding.
+7. **Query vs. form body:** middleware inspects the query while the framework binds a value with the same key from the form body.
+8. **Proxy/cache normalization:** CDN drops or sorts duplicate keys, while the backend relies on order.
 
-Các tình huống này có thể làm sai validation, authorization, caching, routing hoặc tính chữ ký. Không nên khắc phục bằng cách chỉ “xóa duplicate keys ở một lớp” mà không xác định hành vi của toàn chuỗi xử lý.
+These scenarios can break validation, authorization, caching, routing, or signature verification. Do not fix them merely by “stripping duplicate keys at one layer” without verifying behavior across the entire processing chain.
 
-### Chính sách an toàn cho tham số nhạy cảm
+### Safe policy for sensitive parameters
 
-Với tham số **id**, **role**, **redirectUrl**, **amount** hoặc giá trị điều khiển nghiệp vụ:
+For **id**, **role**, **redirectUrl**, **amount**, or business-control values:
 
-- Nếu API chỉ cho phép một giá trị, **từ chối mọi lần lặp** thay vì tùy tiện lấy first/last.
-- Parse query theo **một quy ước rõ ràng** trước khi thực hiện validation.
-- Kiểm tra **đích đã parse** tại điểm sẽ thực sự được backend dùng.
-- Đảm bảo gateway, application, cache và thành phần ký request có cùng quy tắc canonicalization.
-- Đặt giới hạn số tham số, số lần lặp một key và tổng chiều dài query.
-- Không dùng dữ liệu đã decode nhiều lần để vượt qua bước kiểm tra trước.
+- If the API allows only one value, **reject any repetition** instead of arbitrarily taking first or last.
+- Parse queries using **one explicit convention** before performing validation.
+- Validate the **parsed target** at the exact point the backend will actually use it.
+- Ensure gateway, application, cache, and request-signing components share the same canonicalization rules.
+- Enforce limits on parameter count, repetitions per key, and total query length.
+- Do not use multi-decoded data to bypass an earlier check.
 
-Nếu cần một danh sách thật, hãy **công khai danh sách được cho phép** và cách xử lý duplicates; không chuyển một giá trị đáng lẽ đơn thành list chỉ vì parser hỗ trợ.
+If a true list is needed, **publish the allowed list format** and duplicate handling; do not turn what should be a single value into a list merely because the parser supports it.
 
-### Query rỗng vẫn có thể nguy hiểm nếu chuyển kiểu không rõ ràng
+### Empty queries can still be dangerous with unclear type conversion
 
 ~~~text
 ?limit=
@@ -886,32 +886,32 @@ Nếu cần một danh sách thật, hãy **công khai danh sách được cho p
 ?limit
 ~~~
 
-Ba hình thức này không tương đương một cách tự động. Một codebase có thể chuyển chuỗi rỗng thành 0; một codebase khác dùng default 100; một chỗ có thể bỏ qua. Với những tham số hạn mức, phân quyền hoặc số lượng hàng trả về, sự khác biệt có thể ảnh hưởng đáng kể đến ứng dụng.
+These three forms are not automatically equivalent. One codebase may convert an empty string to 0; another uses a default of 100; another ignores it. For quota, authorization, or row-limit parameters, this difference can significantly impact the application.
 
-**Hãy validate trạng thái trước khi convert kiểu**, hoặc dùng một parser đã có hợp đồng chuyển đổi đúng như dự kiến.
+**Validate the state before type conversion**, or use a parser whose conversion contract matches intent.
 
-## 15. Phân biệt lỗi URL, lỗi HTTP và lỗi ứng dụng
+## 15. Distinguishing URL errors, HTTP errors, and application errors
 
-Nếu API trả kết quả sai, không nên đổ lỗi cho DNS hoặc TLS trước khi kiểm tra request target. Hãy phân biệt:
+If an API returns the wrong result, do not blame DNS or TLS before inspecting the request target. Distinguish:
 
-| Triệu chứng | Tầng có thể liên quan | Cần kiểm tra |
+| Symptom | Possibly related layer | What to check |
 |---|---|---|
-| Không phân giải hostname | DNS | Tên host, resolver, môi trường mạng |
-| Connection refused/timeout | TCP/QUIC và port | Endpoint có lắng nghe đúng cổng không |
-| TLS handshake thất bại | HTTPS/TLS | Chứng chỉ, scheme/port, cấu hình bảo mật |
-| HTTP **404** | HTTP routing/ứng dụng | Path, route và logic tài nguyên |
-| HTTP **400** | HTTP request/validation | Raw query, duplicate keys, rỗng, kiểu dữ liệu |
-| HTTP **422** | Validation theo hợp đồng ứng dụng | Dữ liệu đã parse nhưng không xử lý được theo quy tắc |
-| HTTP **414 URI Too Long** | Giới hạn request target | Query quá dài hoặc quá nhiều dữ liệu |
-| Trả bộ lọc sai | Query parser/business logic | First/last/all, tham số lặp và encoding |
-| Redirect mất bộ lọc | URI reference resolution | Location query có thay query cũ không |
-| Cache trả sai dữ liệu | Cache canonicalization | Query order, duplicates, Vary, cache directives |
+| Hostname resolution fails | DNS | Hostname, resolver, network environment |
+| Connection refused/timeout | TCP/QUIC and port | Is the endpoint listening on the right port |
+| TLS handshake fails | HTTPS/TLS | Certificate, scheme/port, security config |
+| HTTP **404** | HTTP routing/application | Path, route, and resource logic |
+| HTTP **400** | HTTP request/validation | Raw query, duplicate keys, empty values, data types |
+| HTTP **422** | Application-contract validation | Parsed data that fails business rules |
+| HTTP **414 URI Too Long** | Request target limits | Query too long or too much payload in URI |
+| Wrong filter returned | Query parser/business logic | First/last/all, repeated parameters, and encoding |
+| Redirect loses filters | URI reference resolution | Does Location query replace old query |
+| Cache returns stale/wrong data | Cache canonicalization | Query order, duplicates, Vary, cache directives |
 
-**Không có một mã HTTP riêng cho “tag lặp không hợp lệ”**. API chọn mã phù hợp với ngữ nghĩa và contract, rồi cung cấp response body hữu ích để client sửa request.
+**There is no dedicated HTTP status code for “invalid repeated tag.”** The API selects a code matching semantics and contract, then provides a helpful response body for the client to fix the request.
 
-### Cách quan sát bằng curl
+### How to observe with curl
 
-Các lệnh minh họa có thể chạy trên môi trường phù hợp:
+Illustrative commands runnable in an appropriate environment:
 
 ~~~bash
 curl -v 'https://example.com/books?tag=java&tag=http'
@@ -920,28 +920,28 @@ curl -v 'https://example.com/books?tag'
 curl -v 'https://example.com/books?q=a%26b'
 ~~~
 
-Kết quả HTTP thực tế phụ thuộc server và không được dùng để suy ra quy tắc của API khác. Tham số **-v** hỗ trợ kiểm tra request/response và thông tin kết nối; không chia sẻ output chứa token, cookie hoặc dữ liệu nhạy cảm. Trên PowerShell có thể gọi **curl.exe** để tránh nhầm với alias của shell.
+Actual HTTP results depend on the server and must not be used to infer another API's rules. The **-v** flag helps inspect request/response and connection details; do not share output containing tokens, cookies, or sensitive data. On PowerShell, use **curl.exe** to avoid colliding with the shell alias.
 
-### Quy trình debug query một cách nhất quán
+### Consistent query debugging workflow
 
-1. **Lấy URL thực sự được gửi**, không chỉ URL mà code “dự định” tạo.
-2. Parse URI để kiểm tra path, **raw query** và fragment.
-3. Ghi lại số lần xuất hiện từng key, **thứ tự**, trạng thái bare/empty/missing.
-4. So sánh quy ước encode/decode: UTF-8, **%26**, **%3D**, **%2B**, **+**, duplicate values.
-5. So với **API contract**: required, default, value type, multiplicity, error policy.
-6. Kiểm tra proxy/gateway và framework có diễn giải khác nhau không.
-7. Nếu có HTTP response, đọc status, headers, body và log phù hợp.
-8. Nếu có redirect/cache/chữ ký, xác minh target URI cuối cùng và canonicalization.
+1. **Capture the URL actually sent**, not just the URL the code “intended” to build.
+2. Parse the URI to check path, **raw query**, and fragment.
+3. Record occurrences of each key, **order**, and bare/empty/missing states.
+4. Compare encode/decode conventions: UTF-8, **%26**, **%3D**, **%2B**, **+**, duplicate values.
+5. Check against the **API contract**: required, default, value type, multiplicity, error policy.
+6. Check whether proxy/gateway and framework interpret parameters differently.
+7. If an HTTP response exists, read status, headers, body, and relevant logs.
+8. If redirects, caches, or signatures are involved, verify the final target URI and canonicalization.
 
-### Bảo vệ thông tin nhạy cảm
+### Protecting sensitive information
 
-**Tham số query không phải nơi lý tưởng để đặt mật khẩu hoặc access token**; URL có thể xuất hiện trong access log, lịch sử trình duyệt, giám sát hoặc được chia sẻ. Encode giá trị không làm nó bí mật. **Path cũng có thể bị log**, nên chuyển bí mật từ query sang path không phải giải pháp. Dùng HTTPS cùng cơ chế xác thực, header và chính sách lưu log phù hợp.
+**Query parameters are not an ideal place for passwords or access tokens**; URLs can appear in access logs, browser history, monitoring, or be shared. Encoding values does not make them secret. **Paths can also be logged**, so moving secrets from query to path is not a solution. Use HTTPS together with proper authentication, headers, and logging policies.
 
-## 16. Bài tập thực hành có đáp án
+## 16. Practice exercises with answers
 
-### Bài 1 — Nhận diện trạng thái tham số
+### Exercise 1 — Identifying parameter states
 
-Phân loại bốn raw URL:
+Classify four raw URLs:
 
 ~~~text
 A. /search
@@ -950,175 +950,173 @@ C. /search?q=
 D. /search?q=java
 ~~~
 
-**Đáp án:** A: q không xuất hiện; B: q xuất hiện nhưng không có dấu **=**; C: q có giá trị rỗng tường minh; D: q có giá trị **java**. Nhiều parser hợp nhất B và C, nhưng chuỗi raw không giống nhau.
+**Answer:** A: q absent; B: q present without **=**; C: q has explicit empty value; D: q has value **java**. Many parsers merge B and C, yet the raw strings differ.
 
-### Bài 2 — Có query hay không?
+### Exercise 2 — Query present or absent?
 
-**/books** và **/books?** có phải cùng một chuỗi target URI không?
+Are **/books** and **/books?** the exact same target URI string?
 
-**Đáp án:** **Không.** URL đầu không có thành phần query; URL sau có query rỗng. Ứng dụng có thể xử lý giống nhau, nhưng không được suy ra raw URL tương đương trong mọi hợp đồng và chữ ký.
+**Answer:** **No.** The first URL has no query component; the second has an empty query. Applications may handle them identically, yet raw URLs must not be assumed equivalent in every contract or signature.
 
-### Bài 3 — Query lặp
+### Exercise 3 — Repeated query
 
-Nếu một parser dùng chính sách **collect all**, **?tag=java&tag=http** cho kết quả gì?
+If a parser uses the **collect all** policy, what does **?tag=java&tag=http** produce?
 
-**Đáp án:** Danh sách **["java","http"]** cho key **tag**, không phải một chuỗi duy nhất hoặc hai key khác tên.
+**Answer:** A list **["java","http"]** for key **tag**, rather than a single string or two differently named keys.
 
-### Bài 4 — First wins, last wins
+### Exercise 4 — First wins, last wins
 
-Với **?mode=read&mode=write**, first-wins và last-wins khác nhau ra sao?
+For **?mode=read&mode=write**, how do first-wins and last-wins differ?
 
-**Đáp án:** First-wins chọn **read**; last-wins chọn **write**. Không có quy tắc chung của HTTP bắt buộc chọn một trong hai. Tham số nghiệp vụ phải định nghĩa rõ, tốt nhất từ chối duplicate nếu chỉ chấp nhận một giá trị.
+**Answer:** First-wins picks **read**; last-wins picks **write**. There is no universal HTTP rule forcing either choice. Business parameters must specify clearly, ideally rejecting duplicates if only one value is permitted.
 
-### Bài 5 — Thứ tự tham số
+### Exercise 5 — Parameter order
 
-Hai query **?sort=price&sort=date** và **?sort=date&sort=price** có bắt buộc tương đương không?
+Must **?sort=price&sort=date** and **?sort=date&sort=price** always be equivalent?
 
-**Đáp án:** **Không.** Nếu API áp dụng nhiều khóa sắp xếp theo thứ tự, chúng có thể khác nhau. Không tự sort query trước khi hiểu hợp đồng.
+**Answer:** **No.** If the API applies multiple sort keys in sequence, they can differ. Do not sort queries automatically before understanding the contract.
 
-### Bài 6 — Các biểu diễn danh sách
+### Exercise 6 — List representations
 
-Có thể chắc chắn **?tag=java&tag=http** giống **?tag=java,http** không?
+Can you be certain **?tag=java&tag=http** is the same as **?tag=java,http**?
 
-**Đáp án:** **Không.** Một dạng dùng key lặp, dạng kia dùng value chứa dấu phẩy. Server chỉ xem tương đương nếu API contract định nghĩa vậy.
+**Answer:** **No.** One form uses repeated keys, the other uses a comma-containing value. The server treats them as equivalent only if the API contract defines so.
 
-### Bài 7 — Dấu ngoặc vuông
+### Exercise 7 — Square brackets
 
-**?tag[]=java&tag[]=http** có bắt buộc được hiểu là mảng bởi mọi HTTP server không?
+Is **?tag[]=java&tag[]=http** guaranteed to be parsed as an array by every HTTP server?
 
-**Đáp án:** **Không.** Theo URI chung, dấu ngoặc trong tên key không tự làm nó thành mảng; đây là quy ước của một số framework/ứng dụng.
+**Answer:** **No.** In general URIs, brackets in a key name do not make it an array; that is a convention of certain frameworks/applications.
 
-### Bài 8 — Encode ký tự ampersand
+### Exercise 8 — Encoding the ampersand character
 
-Muốn một tham số **q** có value **a&b**, raw query nên là **q=a&b** hay **q=a%26b** nếu parser dùng **&** để tách cặp?
+To give parameter **q** the value **a&b**, should the raw query be **q=a&b** or **q=a%26b** if the parser splits pairs on **&**?
 
-**Đáp án:** **q=a%26b**. **%26** là dấu ampersand thuộc dữ liệu value. Cần tách query raw trước khi decode.
+**Answer:** **q=a%26b**. **%26** is an ampersand belonging to the value data. Split the raw query before decoding.
 
-### Bài 9 — Dấu cộng trong form
+### Exercise 9 — Plus sign in forms
 
-Muốn truyền đúng value **C++** bằng form encoding, dùng **tag=C++** hay **tag=C%2B%2B**?
+To pass the exact value **C++** using form encoding, use **tag=C++** or **tag=C%2B%2B**?
 
-**Đáp án:** **tag=C%2B%2B** vì dấu **+** thô thường được form decoder hiểu là dấu cách.
+**Answer:** **tag=C%2B%2B** because raw **+** signs are typically interpreted by form decoders as spaces.
 
-### Bài 10 — Bare và empty trong URLSearchParams
+### Exercise 10 — Bare and empty in URLSearchParams
 
-Với **new URLSearchParams("debug&empty=")**, các giá trị **get("debug")** và **get("empty")** thường là gì?
+With **new URLSearchParams("debug&empty=")**, what are the typical values of **get("debug")** and **get("empty")**?
 
-**Đáp án:** Cả hai thường là chuỗi rỗng **""**. Parser này không giữ khác biệt có/không có dấu **=** trong cách truy cập giá trị thông thường.
+**Answer:** Both are typically the empty string **""**. This parser does not preserve the presence/absence of **=** in standard value-access methods.
 
-### Bài 11 — append và set
+### Exercise 11 — append vs. set
 
-Trên URLSearchParams, gọi **append("tag","java")** rồi **append("tag","http")** có giống gọi **set("tag","java")** rồi **set("tag","http")** không?
+On URLSearchParams, is calling **append("tag","java")** then **append("tag","http")** the same as calling **set("tag","java")** then **set("tag","http")**?
 
-**Đáp án:** **Không.** append giữ hai lần xuất hiện; set lần sau thay giá trị key và loại bỏ các bản trùng, kết quả chỉ còn **http**.
+**Answer:** **No.** `append` retains two occurrences; the second `set` replaces the key's value and removes duplicates, leaving only **http**.
 
-### Bài 12 — Java getRawQuery
+### Exercise 12 — Java getRawQuery
 
-Với URI **https://example.com/search?q=a%26b**, vì sao không lấy **getQuery()** rồi split theo **&**?
+With URI **https://example.com/search?q=a%26b**, why shouldn't you call **getQuery()** and split on **&**?
 
-**Đáp án:** getQuery trả chuỗi decoded **q=a&b**; dấu **&** lúc này vốn là dữ liệu q. Cần split raw query rồi decode từng value.
+**Answer:** `getQuery` returns the decoded string **q=a&b**; that **&** was originally q's data. Split the raw query and then decode each value.
 
-### Bài 13 — POST và query
+### Exercise 13 — POST and query
 
-Trong request **POST /search?view=compact** có body **tag=java&tag=http**, **view** thuộc query hay body?
+In request **POST /search?view=compact** with body **tag=java&tag=http**, does **view** belong to the query or the body?
 
-**Đáp án:** **view=compact** thuộc target URI query; **tag=...** trong ví dụ thuộc request body form-urlencoded. Framework có thể gộp khi đọc parameters, nhưng hai nguồn dữ liệu vốn khác nhau.
+**Answer:** **view=compact** belongs to the target URI query; **tag=...** in the example belongs to the form-urlencoded request body. A framework might merge them when reading parameters, yet the two data sources are distinct.
 
-### Bài 14 — Cache key
+### Exercise 14 — Cache key
 
-Một cache được phép gộp mọi **/books?tag=X** thành một entry chỉ vì path giống nhau không?
+Should a cache merge every **/books?tag=X** into a single entry just because the path matches?
 
-**Đáp án:** **Không nên.** Target URI có cả query; dữ liệu có thể khác nhau theo tag. Phải tuân thủ cache semantics và mọi phép canonicalization hợp lệ.
+**Answer:** **No.** The target URI includes the query; data can differ by tag. Follow caching semantics and any valid canonicalization rules.
 
-### Bài 15 — Redirect chỉ có query
+### Exercise 15 — Query-only redirect
 
-Client gọi **https://example.com/books?tag=java&tag=http**, server trả **Location: ?page=2**. URL đích sau resolve là gì?
+Client calls **https://example.com/books?tag=java&tag=http**, server returns **Location: ?page=2**. What is the resolved target URL?
 
-**Đáp án:** **https://example.com/books?page=2**. Query mới thay query cũ, không tự giữ hai tag.
+**Answer:** **https://example.com/books?page=2**. The new query replaces the old query without automatically retaining the two tags.
 
-### Bài 16 — Duplicate key và authorization
+### Exercise 16 — Duplicate keys and authorization
 
-Gateway dùng giá trị **đầu tiên** của **mode**, backend dùng giá trị **cuối cùng**. Vì sao đây là thiết kế có rủi ro?
+A gateway uses the **first** value of **mode**, while the backend uses the **last** value. Why is this a risky design?
 
-**Đáp án:** Hai tầng kiểm tra và thực thi các ý nghĩa khác nhau của cùng request, có thể dẫn tới bypass validation/authorization. Cần thống nhất parser hoặc từ chối duplicate cho key chỉ cho phép một giá trị.
+**Answer:** Two layers inspect and execute different meanings of the same request, potentially enabling validation/authorization bypasses. Align parsers or reject duplicates for keys allowing only one value.
 
-### Bài 17 — Missing và default
+### Exercise 17 — Missing and default
 
-API định nghĩa **page** mặc định là 1 khi thiếu, nhưng **page=** là lỗi 400. Framework tự gán default cho cả hai trường hợp có đáp ứng hợp đồng không?
+An API defines **page** defaulting to 1 when missing, but **page=** as a 400 error. Does a framework automatically applying the default to both cases satisfy the contract?
 
-**Đáp án:** **Không.** Nếu framework hợp nhất missing và empty thành cùng default, ứng dụng cần bổ sung validation hoặc parse dữ liệu raw để tuân thủ hợp đồng đã công bố.
+**Answer:** **No.** If the framework merges missing and empty into the same default, the application needs extra validation or raw parsing to honor the published contract.
 
-### Bài 18 — Tên tham số phân biệt chữ hoa
+### Exercise 18 — Case-sensitive parameter names
 
-**?Tag=java&tag=http** có mặc nhiên là hai lần xuất hiện của một key không?
+Is **?Tag=java&tag=http** automatically two occurrences of the same key?
 
-**Đáp án:** **Không.** Raw names khác nhau. Hợp đồng API quyết định có chuẩn hóa chữ hoa/thường không; không nên để gateway và backend dùng hai quy tắc khác nhau.
+**Answer:** **No.** The raw names differ. The API contract determines whether case normalization applies; gateway and backend must not use different rules.
 
-### Bài 19 — Giá trị rỗng trong danh sách
+### Exercise 19 — Empty value in a list
 
-Hợp đồng minh họa yêu cầu mọi **tag** không rỗng. **?tag=java&tag=** hợp lệ không?
+The illustrative contract requires every **tag** to be non-empty. Is **?tag=java&tag=** valid?
 
-**Đáp án:** **Không**, theo hợp đồng minh họa, vì một phần tử tag có giá trị rỗng; server nên trả lỗi validation như 400 thay vì âm thầm bỏ qua phần tử sai.
+**Answer:** **No**, under the illustrative contract, because one tag item has an empty value; the server should return a validation error such as 400 rather than silently ignoring the invalid item.
 
-### Bài 20 — Viết HTTP request target
+### Exercise 20 — Writing the HTTP request target
 
-URL người dùng mở:
+URL opened by user:
 
 ~~~text
 https://api.example.com:8443/books?tag=java&tag=http&empty=#intro
 ~~~
 
-Hãy viết GET request line và Host header của HTTP/1.1 khi gọi origin server.
+Write the GET request line and Host header for HTTP/1.1 when calling the origin server.
 
-**Đáp án:**
+**Answer:**
 
 ~~~http
 GET /books?tag=java&tag=http&empty= HTTP/1.1
 Host: api.example.com:8443
 ~~~
 
-Fragment **#intro** không xuất hiện trong request target; query chứa hai lần **tag** và một **empty=**.
+Fragment **#intro** does not appear in the request target; the query contains two **tag** entries and one **empty=**.
 
-## 17. Tổng kết và quy tắc thực hành
+## 17. Summary and practical rules
 
 ~~~text
 Raw URL: /books?tag=java&tag=http&empty=&debug
               |        |         |       |
-              +--------+         |       +-- Bare key, không có dấu =
-                  tag lặp         +---------- Value rỗng, có dấu =
+              +--------+         |       +-- Bare key, no = sign
+                  repeated tag   +---------- Empty value, with = sign
 
-HTTP target URI -> Raw query -> Tách cặp theo cú pháp đã thống nhất
+HTTP target URI -> Raw query -> Split pairs per agreed syntax
                                     |
                                     v
-                              Decode từng key/value
+                              Decode each key/value
                                     |
                                     v
-                        Giữ danh sách + thứ tự + trạng thái
+                        Preserve list + order + state
                                     |
                                     v
-                      Áp dụng contract và validation
+                      Apply contract and validation
 ~~~
 
-**Tham số lặp, tham số rỗng và bare parameter không có ngữ nghĩa đồng nhất ở mọi ứng dụng.** RFC định nghĩa cú pháp query trong URI; cách tách thành key/value, chọn first/last/all, xử lý dấu **=**, dấu **+**, duplicate keys và defaults phụ thuộc API contract và các thư viện liên quan.
+**Repeated parameters, empty parameters, and bare parameters do not have uniform semantics across all applications.** RFCs define query syntax in URIs; how to split into key/value, choose first/last/all, handle **=**, **+**, duplicate keys, and defaults depends on the API contract and relevant libraries.
 
-Ba việc quan trọng nhất khi xây HTTP client-server:
+Three most important practices when building HTTP clients and servers:
 
-1. **Định nghĩa hợp đồng rõ ràng:** multiplicity, required/optional, empty/missing, duplicate policy, order, validation, kiểu dữ liệu và encoding.
-2. **Giữ thông tin trước khi diễn giải:** parse raw URI, tách query đúng quy ước, decode từng key/value, và chỉ sau đó mới tạo cấu trúc dữ liệu nghiệp vụ.
-3. **Đảm bảo các tầng đồng thuận:** client, gateway, framework, cache, redirect và chữ ký request phải cùng hiểu một target URI. Nếu có tham số điều khiển nghiệp vụ chỉ được phép xuất hiện một lần, từ chối duplicate thường an toàn và rõ ràng hơn việc tùy tiện chọn first/last.
+1. **Define an explicit contract:** multiplicity, required/optional, empty/missing, duplicate policy, ordering, validation, data types, and encoding.
+2. **Preserve details before interpreting:** parse raw URI, split query per convention, decode each key/value, and only then construct business data structures.
+3. **Ensure all layers agree:** client, gateway, framework, cache, redirects, and request signing must interpret the target URI identically. If a business-control parameter is allowed at most once, rejecting duplicates is usually safer and clearer than arbitrarily picking first or last.
 
-Khi chẩn đoán lỗi HTTP, hãy kiểm tra **raw request target** trước rồi mới phân tích status, headers, body, redirect hoặc cache. Điều này giúp phân biệt lỗi parsing và URL với lỗi DNS/TLS, method hay business logic.
+When diagnosing HTTP errors, inspect the **raw request target** first before analyzing status, headers, body, redirects, or caches. This separates parsing and URL issues from DNS/TLS, method, or business logic errors.
 
-### Tài liệu tham khảo
+### References
 
-- [RFC 3986 — Uniform Resource Identifier: Generic Syntax](https://www.rfc-editor.org/rfc/rfc3986): thành phần query, percent-encoding và sự khác biệt giữa cấu trúc URI với quy ước ứng dụng.
-- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110): target URI, method, status, redirection và Location.
-- [RFC 9112 — HTTP/1.1](https://www.rfc-editor.org/rfc/rfc9112): request target và Host.
-- [RFC 9113 — HTTP/2](https://www.rfc-editor.org/rfc/rfc9113): pseudo-header **:path**.
-- [RFC 9111 — HTTP Caching](https://www.rfc-editor.org/rfc/rfc9111): primary cache key, Vary và cache semantics.
-- [WHATWG URL Standard](https://url.spec.whatwg.org/): URLSearchParams, application/x-www-form-urlencoded và URL serialization.
-- [Java SE API — URI](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/net/URI.html), [URLEncoder](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/net/URLEncoder.html) và [URLDecoder](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/net/URLDecoder.html): các thao tác phân tích URI và form values.
-- [Jakarta Servlet API — HttpServletRequest](https://jakarta.ee/specifications/servlet/): raw query và getParameterValues.
-- [Spring Framework — @RequestParam](https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-controller/ann-methods/requestparam.html): request parameter binding trong Spring MVC.
-
-
+- [RFC 3986 — Uniform Resource Identifier (URI): Generic Syntax](https://www.rfc-editor.org/rfc/rfc3986): query component, percent-encoding, and the difference between URI structure and application conventions.
+- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110): target URI, method, status, redirection, and Location.
+- [RFC 9112 — HTTP/1.1](https://www.rfc-editor.org/rfc/rfc9112): request target and Host.
+- [RFC 9113 — HTTP/2](https://www.rfc-editor.org/rfc/rfc9113): **:path** pseudo-header.
+- [RFC 9111 — HTTP Caching](https://www.rfc-editor.org/rfc/rfc9111): primary cache key, Vary, and cache semantics.
+- [WHATWG URL Standard](https://url.spec.whatwg.org/): URLSearchParams, application/x-www-form-urlencoded, and URL serialization.
+- [Java SE API — URI](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/net/URI.html), [URLEncoder](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/net/URLEncoder.html), and [URLDecoder](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/net/URLDecoder.html): URI parsing and form value operations.
+- [Jakarta Servlet API — HttpServletRequest](https://jakarta.ee/specifications/servlet/): raw query and getParameterValues.
+- [Spring Framework — @RequestParam](https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-controller/ann-methods/requestparam.html): request parameter binding in Spring MVC.

@@ -1,14 +1,14 @@
-# Báo lỗi theo trường mà không sao chép toàn bộ dữ liệu nhạy cảm
+# Reporting Field-Level Errors Without Copying Sensitive Data
 
-Khi Jackson không thể đọc một property, thông tin hữu ích nhất thường là **trường nào sai, lỗi thuộc loại nào và parser phát hiện ở vị trí nào**. Để điều tra lỗi, ứng dụng không cần sao chép toàn bộ request JSON vào log hoặc response. Payload có thể chứa mật khẩu, token, số tài khoản, thông tin cá nhân hoặc dữ liệu nghiệp vụ mà người vận hành không cần nhìn thấy.
+When Jackson fails to read a property, the most useful information is usually **which field failed, what kind of error occurred, and where the parser detected it**. To investigate errors, an application does not need to copy the entire JSON request into logs or responses. Payloads may contain passwords, tokens, account numbers, personal information, or business data that operators do not need to see.
 
-Jackson cung cấp các thông tin có thể dùng để mô tả lỗi theo ngữ cảnh: JsonMappingException có mapping path, JsonLocation có line/column và offset, còn DeserializationContext cho phép tạo lỗi gắn với kiểu đích. Ứng dụng có thể kết hợp những thông tin đó với mã lỗi ổn định và một đường dẫn trường đã được lọc.
+Jackson provides details that can describe errors in context: `JsonMappingException` carries a mapping path, `JsonLocation` carries line/column and offsets, and `DeserializationContext` lets you build errors tied to the target type. The application can combine this information with stable error codes and a filtered field path.
 
-Mục tiêu là tạo ra log và response đủ để tìm lỗi, nhưng không đưa giá trị nhạy cảm hoặc toàn bộ nội dung đầu vào vào nơi lưu trữ rộng hơn.
+The goal is producing logs and responses sufficient for troubleshooting without spreading sensitive values or full input contents into broader storage systems.
 
-## 1. Vì sao không nên log toàn bộ JSON khi có lỗi?
+## 1. Why avoid logging the entire JSON on errors?
 
-Giả sử API nhận một request thanh toán:
+Suppose an API receives a payment request:
 
 ~~~json
 {
@@ -23,9 +23,9 @@ Giả sử API nhận một request thanh toán:
 }
 ~~~
 
-Lỗi thực sự chỉ nằm ở trường amount: API mong đợi một JSON number nhưng nhận string. Nếu log toàn bộ request để chẩn đoán, hệ thống còn lưu cả số thẻ, security code và địa chỉ.
+The actual error lies solely in the `amount` field: the API expects a JSON number but received a string. If the entire request is logged for diagnosis, the system also records the card number, security code, and address.
 
-Một log như sau đã đủ hữu ích hơn:
+A log entry like the following is already much more useful:
 
 ~~~text
 event=JSON_MAPPING_FAILED
@@ -36,37 +36,37 @@ line=6
 column=13
 ~~~
 
-Log này cho biết request nào thất bại, field nào sai, loại lỗi và vị trí gần lỗi. Nó không cần chứa giá trị amount, càng không cần chứa các field khác.
+This log tells you which request failed, which field was wrong, the error type, and the approximate position. It does not need the `amount` value, let alone any of the other fields.
 
-Những rủi ro khi sao chép payload vào log hoặc thông báo lỗi:
+Risks of copying payloads into logs or error messages:
 
-- **Lộ dữ liệu nhạy cảm**: log thường được gửi đến nhiều hệ thống và có nhiều người truy cập hơn dữ liệu nghiệp vụ.
-- **Tạo thêm bản sao dữ liệu**: request body có thể xuất hiện trong application log, reverse proxy, tracing, APM và hệ thống tập trung.
-- **Khó kiểm soát thời gian lưu trữ**: log có thể được giữ lâu hơn dữ liệu gốc.
-- **Tăng kích thước log**: payload lớn làm tăng chi phí lưu trữ và gây khó tìm kiếm.
-- **Lộ dữ liệu qua exception**: một số exception chuyển đổi kiểu có thể giữ lại giá trị đầu vào trong object hoặc message.
+- **Exposing sensitive data**: logs often flow to many systems and are accessible to more people than operational business data.
+- **Creating extra data copies**: request bodies can end up in application logs, reverse proxies, tracing, APM, and centralized log stores.
+- **Harder retention control**: logs may be retained longer than the original data.
+- **Inflating log volume**: large payloads increase storage costs and hinder searching.
+- **Data leakage via exceptions**: some type-conversion exceptions retain the rejected input value inside the exception object or message.
 
-Hãy thiết kế thông tin lỗi dựa trên những gì người vận hành cần biết, thay vì ghi lại toàn bộ request theo thói quen.
+Design error reporting around what operators actually need to know, rather than recording full requests out of habit.
 
-## 2. Những thông tin Jackson có thể cung cấp
+## 2. Information Jackson can provide
 
 ### 2.1. Mapping path
 
-JsonMappingException giữ đường dẫn Jackson đã đi qua khi ánh xạ dữ liệu. Các thành phần đường dẫn có thể là:
-- Tên property.
-- Index của phần tử trong array/list.
-- Đối tượng hoặc kiểu chứa property đó.
+`JsonMappingException` records the path Jackson traversed while mapping data. Path elements can include:
+- Property names.
+- Element indices in arrays/lists.
+- Containing objects or types.
 
-Các API thường dùng:
+Commonly used APIs:
 
-| API | Thông tin |
+| API | Information |
 |---|---|
-| getPath() | Danh sách các phần tử path |
-| getPathReference() | Chuỗi mô tả path để chẩn đoán |
-| getLocation() | Vị trí trong nguồn JSON |
-| getOriginalMessage() | Thông điệp gốc của lỗi |
+| getPath() | List of path elements |
+| getPathReference() | String describing the path for diagnostics |
+| getLocation() | Location in the JSON source |
+| getOriginalMessage() | Original error message |
 
-Ví dụ, với JSON:
+For example, with JSON:
 
 ~~~json
 {
@@ -79,61 +79,61 @@ Ví dụ, với JSON:
 }
 ~~~
 
-Path có thể chỉ đến property order, collection items, phần tử index 1 và property quantity.
+The path can point to property `order`, collection `items`, element index `1`, and property `quantity`.
 
-Path giúp xác định trường gây lỗi mà không cần log các giá trị của object.
+Paths pinpoint the failing field without logging the object's values.
 
 ### 2.2. JsonLocation
 
-JsonLocation có thể cung cấp:
+`JsonLocation` can provide:
 - Line number.
 - Column number.
 - Byte offset.
 - Character offset.
 - Source reference.
 
-Line, column và offset thường hữu ích để tìm vị trí parser phát hiện vấn đề. Nhưng không nên mặc nhiên ghi mọi trường của JsonLocation. Đặc biệt, source reference có thể mô tả nguồn hoặc chứa nội dung đầu vào tùy loại parser và cấu hình.
+Line, column, and offsets are usually useful for locating where the parser spotted an issue. However, do not log every field of `JsonLocation` blindly. In particular, source references may describe the source or include input content depending on the parser type and configuration.
 
-Để log an toàn, thường chỉ cần lấy các số line, column và offset nếu có. Không gọi location.toString() hoặc in source reference khi chưa hiểu nó chứa gì.
+For safe logging, usually extract only the numeric line, column, and offset values if available. Do not call `location.toString()` or print the source reference without knowing what it holds.
 
-### 2.3. Exception có thể giữ giá trị đầu vào
+### 2.3. Exceptions can retain input values
 
-Một số exception chuyển đổi, chẳng hạn InvalidFormatException, có method getValue() để truy xuất giá trị không chuyển đổi được. Đây là thông tin hữu ích khi debug cục bộ, nhưng có thể chứa dữ liệu nhạy cảm.
+Some conversion exceptions, such as `InvalidFormatException`, have a `getValue()` method exposing the unconvertible value. While helpful in a local debugger, it can contain sensitive data.
 
-Không nên log trực tiếp:
+Avoid logging directly:
 
 ~~~java
 logger.warn("Invalid value: {}", exception.getValue());
 ~~~
 
-Cũng không nên mặc định log toàn bộ exception.getMessage() hoặc exception.toString(). Message do Jackson hoặc custom deserializer tạo có thể chứa tên field, giá trị bị từ chối, source description hoặc thông tin khác mà ứng dụng không muốn phát tán.
+Also avoid logging the full `exception.getMessage()` or `exception.toString()` by default. Messages generated by Jackson or custom deserializers may contain field names, rejected values, source descriptions, or other details the application does not wish to broadcast.
 
-Hãy ghi mã lỗi và metadata do ứng dụng kiểm soát. Nếu cần điều tra sâu hơn, sử dụng một kênh debug được giới hạn quyền và có chính sách lưu trữ phù hợp.
+Log error codes and application-controlled metadata. If deeper investigation is needed, use an access-restricted debugging channel with appropriate retention policies.
 
-## 3. Phân biệt field path với giá trị field
+## 3. Distinguishing field paths from field values
 
-Một thông báo lỗi tốt nên mô tả điều kiện mong đợi, không cần lặp lại dữ liệu đã gửi.
+A good error message describes expected conditions without repeating submitted data.
 
-Ví dụ:
+Example:
 
 ~~~text
 Property 'quantity' must be a positive integer
 ~~~
 
-Thông báo này hữu ích vì nêu:
-- Tên property.
-- Kiểu dữ liệu mong đợi.
-- Điều kiện cơ bản của representation.
+This message is useful because it states:
+- The property name.
+- The expected data type.
+- Basic representation requirements.
 
-Thông báo sau kém an toàn hơn:
+The following message is less safe:
 
 ~~~text
 Cannot parse quantity value 'customer-secret-123' as integer
 ~~~
 
-Nó đưa chính giá trị đầu vào vào message. Nếu message được ghi log, gửi cho client hoặc lưu trong error tracking, dữ liệu đã bị sao chép.
+It embeds the actual input value in the message. If that message is logged, sent to clients, or stored in error tracking, the data has been copied.
 
-Trong custom deserializer, nên viết message tĩnh hoặc dùng tên field đã được kiểm soát:
+In custom deserializers, write static messages or use controlled field names:
 
 ~~~java
 if (token != JsonToken.VALUE_NUMBER_INT) {
@@ -144,11 +144,11 @@ if (token != JsonToken.VALUE_NUMBER_INT) {
 }
 ~~~
 
-Không nối parser.getText(), node.toString() hoặc raw request vào message. Khi cần biểu diễn field path, hãy cân nhắc lọc tên property trước khi đưa vào log.
+Do not concatenate `parser.getText()`, `node.toString()`, or raw request content into messages. When representing field paths, consider filtering property names before logging.
 
-## 4. Tạo mapping exception mà không đưa giá trị nhạy cảm vào message
+## 4. Creating mapping exceptions without putting sensitive values in messages
 
-JsonMappingException.from(parser, message) tạo lỗi có thể gắn location của parser hiện tại:
+`JsonMappingException.from(parser, message)` creates an error attached to the parser's current location:
 
 ~~~java
 throw JsonMappingException.from(
@@ -157,9 +157,9 @@ throw JsonMappingException.from(
 );
 ~~~
 
-Cách này thường phù hợp khi custom deserializer phát hiện token sai kiểu.
+This is generally suitable when a custom deserializer encounters a token of the wrong type.
 
-Có thể dùng DeserializationContext.reportInputMismatch() để báo input không phù hợp với kiểu đích:
+You can use `DeserializationContext.reportInputMismatch()` to report input incompatible with the target type:
 
 ~~~java
 return context.reportInputMismatch(
@@ -169,7 +169,7 @@ return context.reportInputMismatch(
 );
 ~~~
 
-Hoặc dùng handleUnexpectedToken() khi token hiện tại không đúng loại mà deserializer mong đợi:
+Or use `handleUnexpectedToken()` when the current token is not the kind expected by the deserializer:
 
 ~~~java
 if (!parser.hasToken(JsonToken.START_OBJECT)) {
@@ -180,9 +180,9 @@ if (!parser.hasToken(JsonToken.START_OBJECT)) {
 }
 ~~~
 
-Các API này giúp Jackson tạo lỗi theo ngữ cảnh data binding. Dù vậy, ứng dụng vẫn phải kiểm soát message mình truyền vào. Không đưa raw value hoặc toàn bộ JSON vào message chỉ để làm lỗi dễ đọc hơn.
+These APIs allow Jackson to build errors with data-binding context. Still, the application must control the message text it passes in. Do not put raw values or full JSON into messages just to make errors read more nicely.
 
-### 4.1. Ví dụ deserializer kiểm tra kiểu và báo lỗi an toàn
+### 4.1. Example deserializer validating types and reporting errors safely
 
 ~~~java
 public class PaymentRequestDeserializer
@@ -254,13 +254,13 @@ public class PaymentRequestDeserializer
 }
 ~~~
 
-Ví dụ tập trung vào message an toàn: lỗi chỉ nêu field và kiểu mong đợi. Trong deserializer production, cần bổ sung chính sách rõ ràng cho unknown property, null, duplicate property và EOF; ví dụ rút gọn này bỏ qua unknown field để tập trung vào cách tạo lỗi.
+This example focuses on safe messages: errors mention only the field and expected type. In a production deserializer, add explicit policies for unknown properties, nulls, duplicate properties, and EOF; this simplified example skips unknown fields to focus on error creation.
 
-## 5. Không dùng getPathReference() một cách mù quáng
+## 5. Do not use getPathReference() blindly
 
-getPathReference() thuận tiện để đọc trong log, nhưng path có thể chứa tên property đến từ dữ liệu đầu vào, đặc biệt với map key hoặc cấu trúc JSON động.
+`getPathReference()` is convenient to read in logs, yet the path can include property names coming from input data, especially with map keys or dynamic JSON structures.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -272,12 +272,13 @@ Ví dụ:
 }
 ~~~
 
-Nếu path được tạo từ key động, ghi nguyên chuỗi path có thể làm lộ dữ liệu hoặc identifier không cần thiết.
+If the path is constructed from dynamic keys, logging the raw path string could expose sensitive data or unnecessary identifiers.
 
-Một cách an toàn hơn là duyệt getPath() rồi chỉ ghi những field name nằm trong allowlist. Với key không nằm trong allowlist, thay bằng nhãn chung như <field>. Index của array có thể giữ lại nếu hệ thống cần biết phần tử nào gây lỗi.
-## 6. Lọc mapping path bằng allowlist
+A safer approach is traversing `getPath()` and logging only field names present in an allowlist. Replace keys not in the allowlist with a generic placeholder such as `<field>`. Array indices can be kept if the system needs to know which element failed.
 
-Nếu ứng dụng chỉ có một schema đã biết, hãy cho phép log tên những field không nhạy cảm. Những tên khác được thay bằng nhãn chung. Cách này đặc biệt hữu ích khi path có thể chứa map key do client gửi.
+## 6. Filtering mapping paths with an allowlist
+
+If the application has a known schema, allow logging only non-sensitive field names. Other names are replaced with a generic label. This is particularly helpful when paths can contain client-supplied map keys.
 
 ~~~java
 import com.fasterxml.jackson.databind.JsonMappingException;
@@ -328,18 +329,18 @@ public final class SafeJsonPath {
 }
 ~~~
 
-Ví dụ:
-- Path nội bộ: $.order.items[2].quantity.
-- Path đã lọc: $.order.items[2].quantity.
-- Nếu một map key chứa customer identifier không nằm trong allowlist, path đã lọc chỉ hiển thị $.<field>.
+Examples:
+- Internal path: `$.order.items[2].quantity`.
+- Filtered path: `$.order.items[2].quantity`.
+- If a map key contains a customer identifier outside the allowlist, the filtered path displays only `$.<field>`.
 
-Không đưa reference.getFrom() vào log vì đó có thể là object chứa dữ liệu nghiệp vụ. Không dùng reference.toString() nếu chưa kiểm soát cách nó định dạng field hoặc object.
+Do not log `reference.getFrom()` because it may be an object containing business data. Do not call `reference.toString()` unless you control how it formats fields or objects.
 
-### 6.1. Có nên giữ array index?
+### 6.1. Should array indices be preserved?
 
-Index thường không phải dữ liệu nhạy cảm và rất hữu ích để tìm phần tử lỗi. Tuy nhiên, nó vẫn có thể tiết lộ số lượng phần tử hoặc vị trí của một bản ghi. Nếu thông tin đó nhạy cảm trong hệ thống, thay index bằng nhãn chung như [item].
+Indices are generally not sensitive data and are very helpful for locating failing elements. However, they can still reveal element counts or a record's position. If that information is sensitive in your system, replace indices with a generic label like `[item]`.
 
-Có thể giới hạn index được ghi để log không chứa giá trị bất thường:
+You can bound logged indices so logs do not record abnormal values:
 
 ~~~java
 private static void appendIndex(StringBuilder path, int index) {
@@ -351,18 +352,18 @@ private static void appendIndex(StringBuilder path, int index) {
 }
 ~~~
 
-Chọn chính sách theo schema và threat model. Mục tiêu là giữ đủ ngữ cảnh mà không để key động hoặc identifier đi vào log.
+Choose the policy based on schema and threat model. The objective is keeping sufficient context without letting dynamic keys or identifiers enter logs.
 
-## 7. Ghi log exception mà không ghi payload
+## 7. Logging exceptions without logging payloads
 
-Một handler có thể ghi:
+A handler can log:
 - Correlation/request ID.
-- Mã lỗi do ứng dụng định nghĩa.
-- Path đã lọc.
-- Loại exception.
-- Line, column và offset số nếu có.
+- Application-defined error code.
+- Filtered path.
+- Exception type.
+- Numeric line, column, and offset if available.
 
-Ví dụ:
+Example:
 
 ~~~java
 public void logMappingFailure(
@@ -390,13 +391,13 @@ public void logMappingFailure(
 }
 ~~~
 
-Điểm quan trọng là không truyền chính exception làm tham số cuối cho logger trong log thường ngày. Nhiều logging framework sẽ in stack trace cùng message của exception. Message có thể chứa giá trị đầu vào hoặc source detail.
+Crucially, do not pass the exception object itself as the last argument to the logger in routine request logs. Many logging frameworks print the stack trace along with the exception's message. That message can contain input values or source details.
 
-Nếu cần stack trace để điều tra lỗi lập trình, hãy cân nhắc một log channel hạn chế quyền và bảo đảm exception message/cause không chứa dữ liệu nhạy cảm. Đối với lỗi dữ liệu client gửi sai, một event có mã lỗi, path đã lọc và location thường đủ để phân tích.
+If stack traces are needed to investigate programming bugs, use an access-restricted log channel and verify that exception messages/causes do not contain sensitive data. For client-submitted data errors, an event carrying an error code, filtered path, and location is usually enough for analysis.
 
-### 7.1. Xử lý parse error
+### 7.1. Handling parse errors
 
-Lỗi cú pháp có thể không có mapping path. Khi đó chỉ ghi loại lỗi và vị trí số:
+Syntax errors may not have a mapping path. In that case, log only the error type and numeric position:
 
 ~~~java
 public void logParseFailure(
@@ -416,7 +417,7 @@ public void logParseFailure(
 }
 ~~~
 
-Các helper chỉ trả về số hoặc null:
+Helpers returning only numbers or `null`:
 
 ~~~java
 private static Integer safeLine(JsonLocation location) {
@@ -438,13 +439,13 @@ private static Long safeByteOffset(JsonLocation location) {
 }
 ~~~
 
-Không log location.toString() hoặc location.getSourceRef(). Chỉ lấy các trường số cần thiết.
+Do not log `location.toString()` or `location.getSourceRef()`. Extract only the required numeric fields.
 
-## 8. Tắt việc đưa source vào JsonLocation
+## 8. Disabling source inclusion in JsonLocation
 
-Tùy phiên bản Jackson Core, location có thể giữ tham chiếu đến nguồn đầu vào. Khi source là một buffer hoặc một chuỗi JSON, thông tin này có thể làm exception hiển thị một phần nội dung đầu vào.
+Depending on the Jackson Core version, `location` may hold a reference to the input source. When the source is a buffer or a JSON string, this detail can cause exceptions to display a snippet of the input content.
 
-Có thể tắt tính năng include source trong location khi tạo JsonFactory:
+You can disable including the source in locations when building `JsonFactory`:
 
 ~~~java
 import com.fasterxml.jackson.core.JsonFactory;
@@ -458,13 +459,13 @@ JsonFactory factory = JsonFactory.builder()
 ObjectMapper mapper = new ObjectMapper(factory);
 ~~~
 
-Tên API và khả năng cấu hình phụ thuộc phiên bản jackson-core. Ở các phiên bản cũ hơn, có thể gặp cấu hình tương ứng trên JsonFactory.Feature.INCLUDE_SOURCE_IN_LOCATION. Hãy kiểm tra phiên bản dependency thực tế của dự án trước khi chọn cú pháp.
+Exact API names and configurability depend on the `jackson-core` version. On older versions, you may see the corresponding setting on `JsonFactory.Feature.INCLUDE_SOURCE_IN_LOCATION`. Check your project's actual dependency version before choosing the syntax.
 
-Tắt source inclusion giúp giảm nguy cơ source reference bị đưa vào thông tin location hoặc exception. Nó không thay thế việc kiểm soát log: custom deserializer vẫn có thể tự đưa raw value vào message, và middleware HTTP vẫn có thể ghi request body.
+Disabling source inclusion reduces the risk of source references appearing in location details or exceptions. It does not replace log controls: custom deserializers can still place raw values into messages, and HTTP middleware can still log request bodies.
 
-### 8.1. Không ghi source reference
+### 8.1. Never log source references
 
-Ngay cả khi source inclusion đã tắt, hãy giữ nguyên nguyên tắc không truy cập source reference trong code log:
+Even when source inclusion is disabled, keep the rule of never accessing source references in logging code:
 
 ~~~java
 JsonLocation location = exception.getLocation();
@@ -473,12 +474,12 @@ if (location != null) {
     int line = location.getLineNr();
     int column = location.getColumnNr();
 
-    // Ghi line và column nếu có.
-    // Không ghi location.getSourceRef().
+    // Log line and column if available.
+    // Do not log location.getSourceRef().
 }
 ~~~
 
-Tránh các cách sau trong log production:
+Avoid these patterns in production logs:
 
 ~~~java
 logger.warn("Location: {}", exception.getLocation());
@@ -486,27 +487,27 @@ logger.warn("Source: {}", exception.getLocation().getSourceRef());
 logger.warn("Mapping failed: {}", exception);
 ~~~
 
-Các biểu thức này có thể gọi toString() trên object chứa source detail hoặc exception message.
+These expressions may invoke `toString()` on objects holding source details or exception messages.
 
-## 9. Chuẩn hóa lỗi trả về client
+## 9. Standardizing errors returned to clients
 
-Log nội bộ và response API phục vụ hai mục đích khác nhau.
+Internal logs and API responses serve two different purposes.
 
-Log nội bộ có thể chứa:
+Internal logs can contain:
 - Request ID.
 - Error code.
 - Safe field path.
 - Line/column.
 - Exception class.
-- Thông tin tracing không nhạy cảm.
+- Non-sensitive tracing metadata.
 
-Response cho client chỉ nên chứa thông tin cần thiết để sửa request:
-- Mã lỗi ổn định.
-- Field path đã được lọc.
-- Message tĩnh, dễ hiểu.
-- Correlation ID để liên hệ support.
+Client responses should contain only what is needed to fix the request:
+- Stable error code.
+- Filtered field path.
+- Static, clear message.
+- Correlation ID for contacting support.
 
-Ví dụ response:
+Response example:
 
 ~~~json
 {
@@ -517,15 +518,15 @@ Ví dụ response:
 }
 ~~~
 
-Không trả:
-- Stack trace.
-- Class name hoặc package nội bộ.
-- Raw JSON request.
-- Giá trị sai mà client vừa gửi.
-- Source reference hoặc buffer nội bộ.
-- SQL, token, file path hoặc chi tiết hạ tầng không cần thiết.
+Do not return:
+- Stack traces.
+- Internal class or package names.
+- Raw JSON requests.
+- Invalid values just submitted by the client.
+- Source references or internal buffers.
+- SQL, tokens, file paths, or unnecessary infrastructure details.
 
-### 9.1. DTO lỗi có cấu trúc
+### 9.1. Structured error DTO
 
 ~~~java
 public record ApiFieldError(
@@ -537,7 +538,7 @@ public record ApiFieldError(
 }
 ~~~
 
-Trong exception handler:
+In the exception handler:
 
 ~~~java
 @ExceptionHandler(JsonMappingException.class)
@@ -560,37 +561,38 @@ public ResponseEntity<ApiFieldError> handleMapping(
 }
 ~~~
 
-Ví dụ này dùng message chung để không phải chuyển nguyên văn exception message ra ngoài. Trong ứng dụng thật, nên dùng mã lỗi cụ thể theo loại lỗi đã xác định trong deserializer hoặc exception mapper.
+This example uses a generic message so it does not forward the raw exception message externally. In a real application, use specific error codes based on the error category identified in the deserializer or exception mapper.
 
-Không nên lấy request ID từ header không tin cậy rồi dùng trực tiếp nếu hệ thống yêu cầu định dạng ID cụ thể. Có thể tạo correlation ID ở gateway/server và dùng giá trị đã được xác thực, chuẩn hóa.
+Do not take a request ID directly from an untrusted header if the system expects a specific ID format. Generate correlation IDs at the gateway/server and use validated, normalized values.
 
-## 10. Phân loại lỗi bằng mã ổn định
+## 10. Classifying errors using stable codes
 
-Thay vì dựa vào message của Jackson, ứng dụng có thể ánh xạ exception sang mã lỗi do mình định nghĩa.
+Instead of relying on Jackson messages, the application can map exceptions to its own defined error codes.
 
-| Nguyên nhân | Mã lỗi API gợi ý | Message công khai |
+| Cause | Suggested API error code | Public message |
 |---|---|---|
-| Token sai kiểu | INVALID_FIELD_TYPE | Field has an invalid type |
-| Property bắt buộc thiếu | REQUIRED_FIELD_MISSING | Required field is missing |
-| Null không được phép | NULL_NOT_ALLOWED | Field must not be null |
-| Giá trị ngoài range | VALUE_OUT_OF_RANGE | Field is outside the allowed range |
-| JSON sai cú pháp | MALFORMED_JSON | Request body is not valid JSON |
-| Type discriminator không biết | UNKNOWN_TYPE | Field contains an unsupported type |
-| Lỗi mapping không phân loại được | INVALID_REQUEST | Request body cannot be mapped |
+| Token wrong type | `INVALID_FIELD_TYPE` | Field has an invalid type |
+| Required property missing | `REQUIRED_FIELD_MISSING` | Required field is missing |
+| Null disallowed | `NULL_NOT_ALLOWED` | Field must not be null |
+| Value out of range | `VALUE_OUT_OF_RANGE` | Field is outside the allowed range |
+| Invalid JSON syntax | `MALFORMED_JSON` | Request body is not valid JSON |
+| Unknown type discriminator | `UNKNOWN_TYPE` | Field contains an unsupported type |
+| Unclassified mapping error | `INVALID_REQUEST` | Request body cannot be mapped |
 
-Mã lỗi ổn định giúp client và monitoring không phụ thuộc vào message có thể thay đổi giữa các phiên bản Jackson.
+Stable error codes prevent clients and monitoring from depending on messages that can change across Jackson versions.
 
-Không nên phân loại mọi JsonMappingException thành một mã duy nhất nếu ứng dụng có thể nhận diện nguyên nhân cụ thể. Ngược lại, cũng không nên cố phân tích chuỗi message của Jackson bằng regex để tạo mã lỗi vì format message không phải contract ổn định.
-## 11. InvalidFormatException và các lỗi có giá trị bị từ chối
+Do not collapse every `JsonMappingException` into a single code if the application can distinguish specific causes. Conversely, do not try to parse Jackson's message strings with regex to derive error codes, as message formats are not a stable contract.
 
-Một số lỗi mapping được biểu diễn bằng subclass cụ thể. Chẳng hạn InvalidFormatException có thể cung cấp:
-- Kiểu Java đích.
-- Giá trị gây lỗi qua getValue().
-- Thông tin location và path kế thừa từ JsonMappingException.
+## 11. InvalidFormatException and errors holding rejected values
 
-Đây là thông tin rất hữu ích trong debugger hoặc test. Tuy nhiên, getValue() có thể là mật khẩu, token, số tài khoản hoặc nội dung riêng tư.
+Some mapping errors are represented by specific subclasses. For example, `InvalidFormatException` can provide:
+- Target Java type.
+- Failing value via `getValue()`.
+- Location and path inherited from `JsonMappingException`.
 
-Có thể phân loại exception mà không đọc giá trị:
+This information is very helpful in a debugger or test. However, `getValue()` may be a password, token, account number, or private content.
+
+You can classify the exception without reading the value:
 
 ~~~java
 catch (InvalidFormatException exception) {
@@ -610,22 +612,22 @@ catch (InvalidFormatException exception) {
 }
 ~~~
 
-Ví dụ trên không ghi getValue(), exception message hay toàn bộ exception. Nếu ứng dụng cần biết kiểu token thực tế, có thể lưu loại token do parser cung cấp tại thời điểm phát hiện lỗi, nhưng không lưu text value.
+The example above does not log `getValue()`, the exception message, or the whole exception. If the application needs to know the actual token kind, record the token type reported by the parser when the error occurred, without saving the text value.
 
-Không nên ghi giá trị bị từ chối chỉ vì exception có API cho phép truy cập nó. Quyền truy cập trong code không đồng nghĩa với việc dữ liệu đó phù hợp để ghi log.
+Do not log the rejected value simply because an exception API grants access to it. Access in code does not mean that data is safe to log.
 
-## 12. Validation sau khi deserialize cũng cần lọc dữ liệu
+## 12. Post-deserialization validation also needs data filtering
 
-Sau khi Jackson tạo object, ứng dụng có thể dùng Jakarta Bean Validation. ConstraintViolation có:
+After Jackson creates the object, the application may run Jakarta Bean Validation. `ConstraintViolation` carries:
 - Property path.
 - Message.
 - Message template.
 - Root bean.
 - Invalid value.
 
-Không nên log toàn bộ ConstraintViolation hoặc gọi getInvalidValue() trong log thông thường. Invalid value có thể chứa dữ liệu nhạy cảm.
+Do not log the entire `ConstraintViolation` or call `getInvalidValue()` in routine logs. The invalid value may contain sensitive data.
 
-Ví dụ chỉ lấy path và template đã được ứng dụng kiểm soát:
+Example capturing only controlled paths and templates:
 
 ~~~java
 for (ConstraintViolation<?> violation : violations) {
@@ -638,9 +640,9 @@ for (ConstraintViolation<?> violation : violations) {
 }
 ~~~
 
-Hàm safeValidationPath() nên áp dụng allowlist tương tự mapping path. Message template thường ổn định hơn message đã interpolate, nhưng custom constraint có thể tự nhúng giá trị vào template/message. Hãy dùng template do ứng dụng định nghĩa và không chứa rejected value.
+`safeValidationPath()` should apply an allowlist similar to the mapping path. Message templates are generally safer than interpolated messages, though custom constraints can still embed values into templates/messages. Use application-defined templates that exclude rejected values.
 
-Response cho client có thể dùng message chung:
+Client responses can use a generic message:
 
 ~~~json
 {
@@ -651,34 +653,34 @@ Response cho client có thể dùng message chung:
 }
 ~~~
 
-Không trả object ConstraintViolation trực tiếp qua API vì nó có thể chứa root bean, invalid value và metadata nội bộ.
+Do not return `ConstraintViolation` objects directly through the API, as they can contain root beans, invalid values, and internal metadata.
 
-## 13. Không để tầng HTTP ghi request body ngoài ý muốn
+## 13. Preventing the HTTP layer from logging request bodies unintentionally
 
-Ngay cả khi exception handler không ghi payload, request body vẫn có thể bị ghi ở tầng khác:
-- HTTP access log mở rộng.
-- Reverse proxy hoặc API gateway.
-- Servlet filter tự cache body.
+Even when exception handlers do not log payloads, request bodies can still be logged at other layers:
+- Verbose HTTP access logs.
+- Reverse proxies or API gateways.
+- Servlet filters that cache bodies.
 - Request/response logging middleware.
 - Distributed tracing instrumentation.
-- APM agent hoặc công cụ quan sát hệ thống.
+- APM agents or observability tools.
 
-Hãy kiểm tra các thành phần này khi thiết kế logging cho API có dữ liệu nhạy cảm. Nếu cần log request, chỉ ghi metadata như method, route template, status, duration, content length và request ID. Không bật body logging toàn cục cho endpoint nhận thông tin xác thực hoặc thanh toán.
+Audit these components when designing logging for APIs handling sensitive data. If request logging is needed, log only metadata such as method, route template, status, duration, content length, and request ID. Do not enable global body logging for endpoints receiving authentication or payment data.
 
-Nếu cần debug một request cụ thể, dùng cơ chế opt-in có kiểm soát:
-- Quyền truy cập hạn chế.
-- Thời gian bật ngắn.
-- Dữ liệu đã mask hoặc synthetic.
-- Không ghi secret hoặc token.
-- Có giới hạn kích thước và thời gian lưu trữ.
+If debugging a specific request is required, use controlled opt-in mechanisms:
+- Restricted access permissions.
+- Short activation windows.
+- Masked or synthetic data.
+- Never log secrets or tokens.
+- Bounded size and retention periods.
 
-Không nên thêm một filter sao chép toàn bộ InputStream chỉ để tạo thông báo lỗi chi tiết. Điều đó làm tăng bộ nhớ, độ trễ và số bản sao của dữ liệu nhạy cảm.
+Do not add a filter that copies the entire `InputStream` just to craft detailed error messages. That increases memory usage, latency, and copies of sensitive data.
 
-## 14. Masking và redaction khi thật sự cần một phần giá trị
+## 14. Masking and redaction when part of a value is truly needed
 
-Có trường hợp người vận hành cần một dấu hiệu về định dạng dữ liệu, ví dụ biết mã tài khoản có đúng độ dài hay không. Khi đó chỉ nên tạo một representation đã mask, theo quy tắc riêng cho từng loại dữ liệu.
+Sometimes operators need a clue about data format—such as checking whether an account number has the expected length. In those cases, create a masked representation following per-data-type rules.
 
-Ví dụ, với một mã tham chiếu không bí mật:
+For example, for a non-secret reference code:
 
 ~~~java
 static String safeReference(String value) {
@@ -690,20 +692,20 @@ static String safeReference(String value) {
 }
 ~~~
 
-Không dùng một hàm mask chung cho mọi dữ liệu. Với số thẻ, token, mật khẩu và số định danh, chính sách có thể yêu cầu không ghi bất kỳ phần nào. Với một ID nghiệp vụ công khai, có thể cho phép log toàn bộ.
+Do not use a single generic masking function for all data. For card numbers, tokens, passwords, and national IDs, policy may forbid logging any portion. For a public business ID, logging the entire value might be permitted.
 
-Một số nguyên tắc:
-- Mặc định loại bỏ giá trị.
-- Chỉ mask khi có nhu cầu vận hành cụ thể.
-- Không mask bằng cách chỉ xóa vài ký tự nếu phần còn lại vẫn đủ để nhận diện người dùng.
-- Không ghi raw value vào exception trước rồi mới mask khi log; dữ liệu có thể đã xuất hiện trong stack trace hoặc error tracking.
-- Kiểm thử redaction với dữ liệu thật giả lập và các dạng input bất thường.
+Guidelines:
+- Omit values by default.
+- Mask only when a concrete operational need exists.
+- Do not mask by removing just a few characters if the remaining part still identifies a user.
+- Never put raw values into exceptions and then mask them later at log time; data may already appear in stack traces or error tracking.
+- Test redaction against realistic mock data and unusual input formats.
 
-## 15. Kiểm thử để bảo đảm lỗi không làm lộ payload
+## 15. Testing to ensure errors do not leak payloads
 
-Test nên kiểm tra cả hành vi từ chối dữ liệu và nội dung response/log.
+Tests should verify both rejection behavior and the contents of responses/logs.
 
-### 15.1. Response không chứa giá trị nhạy cảm
+### 15.1. Response does not contain sensitive values
 
 ~~~java
 @Test
@@ -731,11 +733,11 @@ void errorResponseDoesNotEchoRejectedValue() throws Exception {
 }
 ~~~
 
-Ví dụ dùng Spring MockMvc và Java text block. Nếu project không dùng Spring, có thể test trực tiếp exception mapper hoặc hàm tạo ApiFieldError.
+This example uses Spring `MockMvc` and Java text blocks. If the project does not use Spring, test the exception mapper or `ApiFieldError` factory function directly.
 
-### 15.2. Log không chứa raw value
+### 15.2. Logs do not contain raw values
 
-Có thể dùng test appender của logging framework để thu log phát ra trong test:
+Use the logging framework's test appender to capture logs emitted during tests:
 
 ~~~java
 @Test
@@ -754,9 +756,9 @@ void mappingFailureLogDoesNotContainRejectedValue() {
 }
 ~~~
 
-Test appender là helper phụ thuộc logging framework của project. Điều cần kiểm tra là log thực tế, không chỉ kiểm tra một hàm sanitize riêng lẻ.
+The test appender is a helper tied to the project's logging framework. Verify the actual emitted logs, not just a standalone sanitization helper.
 
-### 15.3. Path động được thay thế
+### 15.3. Dynamic paths are replaced
 
 ~~~java
 @Test
@@ -773,40 +775,40 @@ void redactsDynamicMapKeysFromPath() {
 }
 ~~~
 
-Test này giúp ngăn việc thay đổi schema hoặc thêm map key động vô tình đưa identifier vào log.
+This test prevents schema changes or dynamic map keys from accidentally leaking identifiers into logs.
 
-## 16. Những lỗi triển khai thường gặp
+## 16. Common implementation mistakes
 
-| Cách làm | Rủi ro | Cách xử lý |
+| Practice | Risk | Remedy |
 |---|---|---|
-| Log toàn bộ request body khi parse thất bại | Lộ mọi field, kể cả field không liên quan | Ghi request ID, mã lỗi, path đã lọc và location |
-| Log exception object trực tiếp | Stack trace/message có thể chứa dữ liệu đầu vào | Ghi exception class và metadata đã kiểm soát |
-| Log InvalidFormatException.getValue() | Ghi raw value bị từ chối | Chỉ ghi target type và safe path |
-| Gọi JsonLocation.toString() | Có thể hiển thị source reference | Chỉ lấy line/column/offset |
-| Gọi getSourceRef() | Có thể truy cập buffer/source | Không ghi source reference |
-| Dùng getPathReference() cho map key tùy ý | Path có thể chứa identifier hoặc key nhạy cảm | Duyệt path và dùng allowlist |
-| Trả exception message nguyên văn cho client | Lộ class, source hoặc giá trị | Dùng error code và message tĩnh |
-| Log ConstraintViolation trực tiếp | Có thể chứa invalid value/root bean | Ghi safe path và constraint code |
-| Chỉ mask ở log sink | Raw value đã có thể nằm trong exception/tracing | Không đưa raw value vào message ngay từ đầu |
-| Bật body logging toàn cục | Nhiều endpoint cùng lộ dữ liệu | Tắt body logging; cấu hình theo route và chính sách |
-| Dùng regex trên exception message | Message không phải contract ổn định | Phân loại bằng exception type hoặc mã lỗi do ứng dụng tạo |
+| Logging the full request body when parsing fails | Exposes all fields, including unrelated ones | Log request ID, error code, filtered path, and location |
+| Logging the exception object directly | Stack trace/message may hold input data | Log exception class and controlled metadata |
+| Logging `InvalidFormatException.getValue()` | Records the rejected raw value | Log only target type and safe path |
+| Calling `JsonLocation.toString()` | May display source reference | Extract only line/column/offset |
+| Calling `getSourceRef()` | May access buffer/source | Never log source references |
+| Using `getPathReference()` for arbitrary map keys | Path may contain identifiers or sensitive keys | Traverse path and apply an allowlist |
+| Returning verbatim exception messages to clients | Leaks classes, sources, or values | Use error codes and static messages |
+| Logging `ConstraintViolation` directly | May contain invalid value/root bean | Log safe path and constraint code |
+| Masking only at the log sink | Raw value may already live in exceptions/tracing | Never embed raw values in messages in the first place |
+| Enabling body logging globally | Multiple endpoints leak data | Disable body logging; configure per route and policy |
+| Using regex on exception messages | Messages are not a stable contract | Classify by exception type or application error codes |
 
-## 17. Quy trình báo lỗi an toàn theo trường
+## 17. Workflow for safe field-level error reporting
 
-Khi thiết kế một endpoint dùng Jackson, có thể áp dụng trình tự:
+When designing a Jackson-backed endpoint, apply this sequence:
 
-1. Xác định field nào nhạy cảm và field nào được phép xuất hiện trong log.
-2. Tạo mã lỗi ổn định cho các loại lỗi đầu vào.
-3. Trong custom deserializer, tạo message chỉ nêu field và điều kiện mong đợi.
-4. Không nối raw value, JSON tree hoặc request body vào exception message.
-5. Khi bắt JsonMappingException, lấy path và lọc bằng allowlist.
-6. Khi lấy JsonLocation, chỉ lấy line, column và offset số.
-7. Không ghi source reference, getValue(), exception message hoặc exception object nếu chưa kiểm soát nội dung.
-8. Ánh xạ lỗi thành response DTO có mã lỗi và message tĩnh.
-9. Kiểm tra HTTP middleware, proxy, tracing và APM để chắc chắn không có body logging ngoài ý muốn.
-10. Viết test xác nhận response, log và path đều không chứa dữ liệu nhạy cảm.
+1. Identify which fields are sensitive and which are allowed in logs.
+2. Define stable error codes for input failure categories.
+3. In custom deserializers, craft messages naming only the field and expected conditions.
+4. Never concatenate raw values, JSON trees, or request bodies into exception messages.
+5. When catching `JsonMappingException`, extract the path and filter it with an allowlist.
+6. When reading `JsonLocation`, extract only numeric line, column, and offset.
+7. Never log source references, `getValue()`, exception messages, or exception objects unless their contents are controlled.
+8. Map errors to response DTOs containing error codes and static messages.
+9. Audit HTTP middleware, proxies, tracing, and APM to ensure no unintended body logging occurs.
+10. Write tests confirming responses, logs, and paths do not contain sensitive data.
 
-Một event lỗi điển hình có thể trông như sau:
+A typical error event may look like:
 
 ~~~json
 {
@@ -820,21 +822,21 @@ Một event lỗi điển hình có thể trông như sau:
 }
 ~~~
 
-Đây là metadata được tạo có chủ đích. Nó không cần chứa request body, giá trị bị từ chối hay source reference.
+This is intentionally constructed metadata. It requires no request body, rejected value, or source reference.
 
-## 18. Những điểm cần nhớ
+## 18. Key points to remember
 
-- Báo lỗi theo field bằng mapping path, error code và location; không cần sao chép toàn bộ JSON.
-- JsonMappingException.getPath() cho phép xây dựng đường dẫn có chọn lọc.
-- getPathReference() tiện đọc nhưng cần thận trọng với map key và tên property động.
-- JsonLocation có line, column và offset; tránh ghi source reference hoặc gọi toString() một cách mù quáng.
-- InvalidFormatException.getValue() có thể chứa raw input và không nên log mặc định.
-- Không log exception object hoặc message nếu chưa biết chắc chúng không chứa dữ liệu đầu vào.
-- Dùng message tĩnh trong custom deserializer và không nối parser.getText() vào lỗi.
-- Dùng allowlist để lọc field path, thay key động bằng nhãn chung.
-- Tắt INCLUDE_SOURCE_IN_LOCATION nếu phiên bản Jackson hỗ trợ và ứng dụng không cần source reference.
-- Response API nên dùng mã lỗi ổn định, field đã lọc và message công khai; không trả stack trace.
-- Kiểm tra cả HTTP middleware, proxy, tracing và APM.
-- Kiểm thử log và response để chứng minh rejected value không bị echo.
+- Report field-level errors using mapping path, error code, and location; there is no need to copy the entire JSON.
+- `JsonMappingException.getPath()` lets you construct selective paths.
+- `getPathReference()` is readable, but be cautious with map keys and dynamic property names.
+- `JsonLocation` has line, column, and offsets; avoid logging source references or calling `toString()` blindly.
+- `InvalidFormatException.getValue()` may hold raw input and should not be logged by default.
+- Never log exception objects or messages unless certain they hold no input data.
+- Use static messages in custom deserializers and do not append `parser.getText()` to errors.
+- Use allowlists to filter field paths, replacing dynamic keys with generic labels.
+- Disable `INCLUDE_SOURCE_IN_LOCATION` if your Jackson version supports it and the application does not need source references.
+- API responses should use stable error codes, filtered fields, and public messages; never return stack traces.
+- Audit HTTP middleware, proxies, tracing, and APM as well.
+- Test logs and responses to prove rejected values are not echoed.
 
-Báo lỗi theo trường giúp người gửi biết cần sửa property nào, còn người vận hành có thể tìm request và vị trí lỗi mà không cần lưu lại toàn bộ dữ liệu nhạy cảm. Hãy giữ thông tin chẩn đoán ở dạng metadata có kiểm soát: mã lỗi, path đã lọc, location số và request ID. Cách làm này vừa hỗ trợ điều tra vừa hạn chế việc nhân bản dữ liệu riêng tư trong log và hệ thống quan sát.
+Field-level error reporting tells senders which property to fix and helps operators trace requests and error positions without storing full sensitive payloads. Keep diagnostic details as controlled metadata: error codes, filtered paths, numeric locations, and request IDs. This supports troubleshooting while limiting duplication of private data across logs and observability systems.

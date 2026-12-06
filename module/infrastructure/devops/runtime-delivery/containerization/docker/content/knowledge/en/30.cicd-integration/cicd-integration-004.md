@@ -1,47 +1,47 @@
-# Cấp quyền registry và bí mật dựng theo phạm vi tối thiểu
+# Least-Privilege Registry Permissions and Build-Time Secrets
 
-## 1. Bài toán: một pipeline cần những quyền nào, trong bao lâu?
+## 1. Problem: Which Permissions Does a Pipeline Need, and for How Long?
 
-Một pipeline Docker thường đi qua các bước: checkout nguồn, lấy base images, kiểm thử, build ứng dụng, pull dependencies riêng tư, push image và triển khai. Nếu toàn bộ pipeline được cấp **một tài khoản registry admin kèm mật khẩu dài hạn**, mọi bước — kể cả bước chạy mã từ pull request chưa tin cậy — đều có thể trở thành đường lộ credentials hoặc sửa/xóa artifacts của ứng dụng khác. Nếu Dockerfile có `ARG TOKEN` hay `COPY .env` để download package riêng tư, bí mật còn có thể đi vào image layers, build metadata, logs hoặc cache được chia sẻ.
+A Docker pipeline typically passes through: source checkout, pulling base images, testing, building the app, pulling private dependencies, pushing the image, and deploying. If the entire pipeline is given **one registry admin account with a long-lived password**, every step—even a job running code from an untrusted pull request—can become a credential-leak vector or modify/delete artifacts belonging to other applications. If the Dockerfile uses `ARG TOKEN` or `COPY .env` to download private packages, secrets can also end up in image layers, build metadata, logs, or shared caches.
 
-Nguyên tắc **least privilege (đặc quyền tối thiểu)** là: **đúng danh tính → đúng tài nguyên → đúng hành động → đúng môi trường → đúng thời gian**. Đối với Docker CI/CD, điều này có hai mặt riêng nhưng liên quan:
+The principle of **least privilege** is: **right identity → right resource → right action → right environment → right duration**. For Docker CI/CD, this has two distinct yet connected sides:
 
-1. **Registry authorization:** Ai được pull, push, tag, overwrite, delete hoặc quản trị images trong repository/namespace nào? Job chỉ cần đọc không được cầm token ghi; production runtime không được mặc nhiên có token push.
-2. **Build-time secret access:** Một bước `RUN` nào cần private package credential/SSH agent? Bí mật tồn tại trong khoảng thời gian nào, được chuyển theo kênh nào, có lưu vào image/cache/logs không? Build image public không cần nhìn thấy secret private deployment.
+1. **Registry authorization:** Who may pull, push, tag, overwrite, delete, or administer images in which repository/namespace? A job that only reads must never hold a write token; production runtime must never hold a push token by default.
+2. **Build-time secret access:** Which `RUN` step needs a private package credential or SSH agent? How long does the secret exist, over which channel is it passed, and is it persisted in the image, cache, or logs? Building a public image does not require seeing private deployment secrets.
 
-Ví dụ một tổ chức có registry `registry.example.com/team/api`:
+Example for an organization with registry `registry.example.com/team/api`:
 
-- Job pull request chỉ cần pull base image có quyền và chạy tests; không được push `team/api`.
-- Job build trên protected branch được push **chỉ** vào `team/api` (và có thể vào cache repo riêng), không được xóa mọi repo hoặc quản lý registry.
-- Job ký/promotion artifact cần quyền được phân chia theo chính sách; không nhất thiết là cùng identity với job build.
-- Staging và production deployments chỉ cần **pull** digest đã phê duyệt; secrets runtime được cấp theo workload/environment, **khác** secrets phục vụ Docker build.
-- Người/automation quản trị registry (retention, deletion, users, policy) phải có tài khoản và quy trình riêng.
+- Pull request jobs only pull approved base images and run tests; they cannot push to `team/api`.
+- Build jobs on protected branches may push **only** to `team/api` (and optionally a dedicated cache repo), never delete arbitrary repos or manage the registry.
+- Signing/promotion jobs require separated permissions per policy; not necessarily the same identity as the build job.
+- Staging and production deployments only need to **pull** approved digests; runtime secrets are delivered per workload/environment and are **distinct** from Docker build secrets.
+- Registry administrators (retention, deletion, users, policy) must use separate accounts and workflows.
 
-Một thông điệp cốt lõi: **Docker login thành công không chứng minh token có đúng phạm vi quyền**, và **Docker build thành công không chứng minh bí mật không bị lưu lại trong image**. Cần thiết kế policy và có bằng chứng kiểm chứng cho cả hai.
+A core takeaway: **A successful `docker login` does not prove a token has properly scoped permissions**, and **a successful `docker build` does not prove secrets were kept out of the image**. Both policies and verification evidence are required.
 
-### 1.1. Mục tiêu học tập
+### 1.1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt authentication (xác thực danh tính) với authorization (cấp quyền trên repository và hành động).
-2. Thiết kế ma trận scope theo job, branch/tag, environment và image repository: `pull`, `push`, quản lý tags, delete, robot account.
-3. Giải thích token ngắn hạn, workload identity/OIDC federation, trust boundary và vì sao không dùng tài khoản registry admin toàn pipeline.
-4. Dùng `docker login --password-stdin`, `DOCKER_CONFIG` hoặc credential store đúng cách, không đưa password lên CLI arguments/logs.
-5. Tách **build-time secret**, **runtime secret**, **registry pull credential**, **signing key** và **cache credential**.
-6. Sử dụng BuildKit `RUN --mount=type=secret`, `--secret` và `RUN --mount=type=ssh` với đúng phạm vi/UID/mode.
-7. Giải thích vì sao `ARG`, `ENV`, `COPY`, một bước `RUN rm` hoặc `.dockerignore` đơn lẻ **không** là hệ thống quản lý bí mật an toàn.
-8. Nhận diện nguy cơ từ layer/history/provenance, external cache export, debug logs, build outputs, remote builders và supply-chain.
-9. Thực hiện lab dùng **dummy token** để chứng minh secret chỉ hiện trong một `RUN` và không hiện ở runtime image.
-10. Thiết kế CI/CD gate: untrusted pull request không nhận publishing secrets; protected release build push theo digest; deployment chỉ pull.
-11. Tạo checklist rotation, revocation, audit và incident response khi token bị lộ hoặc image chứa bí mật.
+1. Distinguish authentication (verifying identity) from authorization (granting permissions on repositories and actions).
+2. Design a scope matrix across job, branch/tag, environment, and image repository: `pull`, `push`, tag management, delete, robot account.
+3. Explain short-lived tokens, workload identity/OIDC federation, trust boundaries, and why a pipeline-wide registry admin account is dangerous.
+4. Use `docker login --password-stdin`, `DOCKER_CONFIG`, or credential stores properly without exposing passwords in CLI arguments/logs.
+5. Separate **build-time secrets**, **runtime secrets**, **registry pull credentials**, **signing keys**, and **cache credentials**.
+6. Use BuildKit `RUN --mount=type=secret`, `--secret`, and `RUN --mount=type=ssh` with appropriate target/UID/mode.
+7. Explain why `ARG`, `ENV`, `COPY`, a subsequent `RUN rm`, or `.dockerignore` alone **is not** a secure secret management system.
+8. Identify exposure risks from layers/history/provenance, external cache exports, debug logs, build outputs, remote builders, and the supply chain.
+9. Complete a lab using a **dummy token** to prove a secret appears only inside one `RUN` step and is absent from the runtime image.
+10. Design CI/CD gates: untrusted pull requests receive no publishing secrets; protected release builds push by digest; deployments are pull-only.
+11. Build checklists for rotation, revocation, auditing, and incident response when tokens leak or images contain secrets.
 
-Bài thuộc chương **Tích hợp CI/CD** của module `DEVOPS_RUNTIME_DELIVERY_CONTAINERIZATION_DOCKER`. Kiến thức Docker Engine, Dockerfile, BuildKit/Buildx, image/registry, Compose/Swarm và kiểm soát tài nguyên được sử dụng để xây pipeline **có thể truy vết artifact, ít quyền, không rò secret và phục hồi được khi lỗi**.
+This lesson belongs to the **CI/CD Integration** chapter of module `DEVOPS_RUNTIME_DELIVERY_CONTAINERIZATION_DOCKER`. Knowledge of Docker Engine, Dockerfiles, BuildKit/Buildx, images/registries, Compose/Swarm, and resource controls is applied to build pipelines that are **artifact-traceable, least-privileged, leak-free, and recoverable on failure**.
 
-> **Ranh giới thực hành:** Mọi hostname registry, token, repository và tài khoản bên dưới là **placeholder** trừ khi ghi là lab dummy. Không paste credentials thật vào chat, ticket, Dockerfile hoặc lịch sử shell. Chỉ chạy lab trên Docker Engine/CI được phép; không đổi RBAC registry thật, không xoay token thật hoặc push image ra ngoài khi chưa được owner phê duyệt. Các lệnh trong tài liệu chưa được thực thi trên host khi viết.
+> **Practice Boundary:** All registry hostnames, tokens, repositories, and accounts below are **placeholders** unless marked as lab dummies. Never paste real credentials into chat, tickets, Dockerfiles, or shell history. Run labs only on authorized Docker Engines/CI; never alter real registry RBAC, rotate live tokens, or push images externally without owner approval. Commands in this document were not executed on a host at authoring time.
 
-## 2. Mô hình đe dọa: bí mật có thể rò ở những chặng nào?
+## 2. Threat Model: Where Can Secrets Leak?
 
-### 2.1. Theo luồng dữ liệu của pipeline
+### 2.1. Along the Pipeline Data Flow
 
 ```mermaid
 flowchart TD
@@ -57,63 +57,63 @@ flowchart TD
     Image --> Registry
 ```
 
-Bí mật có thể tiếp xúc với nhiều điểm:
+Secrets can touch many surfaces:
 
-| Chỗ có thể lộ | Cách lộ phổ biến | Hướng kiểm soát |
+| Exposure Point | Common Leak Vector | Control Direction |
 | --- | --- | --- |
-| Pull request source/script | Mã từ nhánh không tin cậy in/tải token lên máy chủ ngoài | Không cấp token nhạy cảm cho PR untrusted; chia job/trust level |
-| CI environment | Token tồn tại toàn job, subprocess hoặc log `env` thấy được | Job-scoped variables, masking bổ trợ, thời hạn ngắn |
-| Docker CLI flags | `docker login -p ...` lưu trong process args/history | `--password-stdin` hoặc login action đã review |
-| Docker client config | `~/.docker/config.json` chứa auth material/credential-store refs | Isolated `DOCKER_CONFIG`, credential helper, cleanup, runner ephemeral |
-| Build context | `.env`, SSH keys, backup files vô tình được gửi | Context nhỏ, `.dockerignore`, tách secret khỏi workspace |
-| Dockerfile `ARG/ENV` | Metadata, image history/provenance hoặc logs ghi token | Không dùng ARG/ENV cho secret |
-| Image layers | `COPY key` rồi `RUN rm key` vẫn còn dữ liệu ở layer trước | Không bao giờ COPY credentials vào image |
-| `RUN` output/cache | Script in token hoặc ghi vào output được commit | Secret mount, không echo/copy, kiểm tra outputs |
-| External build cache | Xuất layers/cache record sang registry/bucket có quyền rộng | Cache repo ACL, policy export và review nội dung |
-| Remote BuildKit | Builder ngoài máy runner được cấp secret hoặc truy cập private deps | Tin cậy builder/operator, mã hóa transport, access/audit |
-| Image registry | Push vào repo công khai/nhầm namespace, tag bị ghi đè | Scoped push, repo visibility/retention, immutable release tags |
-| Deployment runtime | Production pod/service chứa token push thay vì pull-only | Deploy credentials riêng, chỉ pull, secrets runtime riêng |
+| Pull request source/scripts | Untrusted branch code prints or exfiltrates tokens externally | Never grant sensitive tokens to untrusted PRs; separate jobs/trust levels |
+| CI environment | Token lives for entire job; visible to subprocesses or `env` dumps | Job-scoped variables, supplemental masking, short lifetimes |
+| Docker CLI flags | `docker login -p ...` recorded in process args/history | `--password-stdin` or reviewed login actions |
+| Docker client config | `~/.docker/config.json` stores auth material/credential-store refs | Isolated `DOCKER_CONFIG`, credential helpers, cleanup, ephemeral runners |
+| Build context | `.env`, SSH keys, backup files accidentally sent | Minimal context, `.dockerignore`, keep secrets outside workspace |
+| Dockerfile `ARG/ENV` | Metadata, image history/provenance, or logs record tokens | Never use ARG/ENV for secrets |
+| Image layers | `COPY key` followed by `RUN rm key` leaves data in prior layer | Never COPY credentials into an image |
+| `RUN` outputs/cache | Script prints token or writes it to committed outputs | Secret mounts, no echo/copy, inspect outputs |
+| External build cache | Exporting layers/cache records to broadly readable registry/bucket | Cache repo ACLs, export policies, content review |
+| Remote BuildKit | Off-runner builder gets secrets or private dep access | Trusted builder/operator, encrypted transport, access/audit |
+| Image registry | Pushed to public/wrong namespace, tag overwritten | Scoped push, repo visibility/retention, immutable release tags |
+| Deployment runtime | Production pod/service holds push token instead of pull-only | Separate deploy pull-only identity, separate runtime secrets |
 
-**Nguyên tắc:** Một secret chỉ nên tồn tại nơi **thực sự cần xử lý nó**, không ở toàn bộ pipeline. Giới hạn scope authorization không thay thế việc giới hạn thời gian/lifetime và ngược lại.
+**Principle:** A secret should exist only where it is **genuinely required for processing**, never across the entire pipeline. Scoping authorization does not replace bounding lifetime, and vice versa.
 
-### 2.2. Ai là đối tượng cần phòng ngừa?
+### 2.2. Who Are the Threat Actors to Defend Against?
 
-Cần xét ít nhất các nhóm:
+Consider at least these categories:
 
-- **Untrusted contributor/PR:** sửa Dockerfile, build scripts, dependencies hoặc CI config ở nhánh chưa được duyệt để cố đọc secret/SSH agent.
-- **Compromised dependency:** package install script trong `RUN` có thể đọc bí mật nếu được mount ở đúng step hoặc gián tiếp qua env.
-- **Compromised runner/builder:** agent có quyền cao, logs/artifacts hoặc cache bị truy cập bởi bên không hợp lệ.
-- **Overprivileged automation token:** token có push/delete/admin cho nhiều repos; một lần lộ ảnh hưởng toàn registry.
-- **Misconfigured deployment:** workload runtime cầm build credentials hoặc registry push token không cần thiết.
-- **Insider error:** vô tình đẩy image vào namespace public, log header Authorization, hoặc dùng chung token giữa môi trường.
+- **Untrusted contributor/PR:** modifies Dockerfile, build scripts, dependencies, or CI config on an unapproved branch to read secrets/SSH agents.
+- **Compromised dependency:** a package install script inside `RUN` can read secrets mounted in that step or indirectly via environment variables.
+- **Compromised runner/builder:** an overly privileged agent whose logs/artifacts or caches are accessible to unauthorized parties.
+- **Overprivileged automation token:** a token with push/delete/admin across many repos; one leak compromises the entire registry.
+- **Misconfigured deployment:** a runtime workload carrying build credentials or registry push tokens unnecessarily.
+- **Insider error:** accidentally pushing an image to a public namespace, logging an Authorization header, or sharing one token across environments.
 
-Không có một cờ Docker duy nhất chặn hết các đường trên; cần **quyền registry + pipeline trust gates + secret mounts + artifact controls + audit**.
+No single Docker flag blocks all these paths; combine **registry permissions + pipeline trust gates + secret mounts + artifact controls + auditing**.
 
-## 3. Authentication khác authorization: registry token nói lên điều gì?
+## 3. Authentication vs. Authorization: What Does a Registry Token Say?
 
-### 3.1. Authentication: xác định client là ai
+### 3.1. Authentication: Identifying the Client
 
-Docker CLI có thể dùng credential của:
+The Docker CLI can authenticate with credentials from:
 
-- Tài khoản người dùng (thường cần tránh trong automation dài hạn).
-- Service/robot account được cấp cho CI job.
-- Registry token có TTL/scope hạn chế.
-- Credential được cấp tạm qua workload identity/OIDC federation và registry/cloud STS.
-- Registry/cloud-specific helpers sinh token mà CLI dùng được.
+- A human user account (usually avoided in long-lived automation).
+- A service/robot account provisioned for a CI job.
+- A registry token with restricted TTL/scope.
+- Ephemeral credentials minted via workload identity/OIDC federation and registry/cloud STS.
+- Registry/cloud-specific credential helpers generating CLI-compatible tokens.
 
-`docker login` tạo/ghi thông tin xác thực registry cho Docker client, không phải “đăng nhập quyền root vào toàn cluster” theo nghĩa mọi registry. Scope, expiry và rights quyết định bởi registry/IAM.
+`docker login` configures/stores registry authentication for the Docker client; it is not "logging in with cluster-wide root" across registries. Scope, expiry, and rights are enforced by the registry/IAM provider.
 
-### 3.2. Authorization: thao tác nào được phép trên object nào?
+### 3.2. Authorization: Which Action Is Allowed on Which Object?
 
-Trong mô hình registry token service kiểu OCI/Docker Registry, các khái niệm thường gặp là:
+In OCI/Docker Registry token models, common concepts include:
 
-- Repository name, ví dụ `team/api`, `team/base` hoặc `team/build-cache`.
-- Hành động **pull** (download manifests/blobs), **push** (upload blobs/manifests).
-- Có thể có delete, tag management, package administration, namespace/team management tùy nhà cung cấp; **không** mặc định tất cả dùng cùng tên action.
-- Scope theo repository/project/namespace, không phải chỉ hostname registry.
-- Expiration/TTL và audience/issuer constraints với token system hỗ trợ.
+- Repository name, e.g., `team/api`, `team/base`, or `team/build-cache`.
+- Actions **pull** (download manifests/blobs) and **push** (upload blobs/manifests).
+- Possibly delete, tag management, package administration, or namespace/team management depending on provider; **do not** assume uniform action names across vendors.
+- Scoping by repository/project/namespace, not merely registry hostname.
+- Expiration/TTL and audience/issuer constraints where supported.
 
-Ví dụ **cú pháp khái niệm** của một token service có thể ghi:
+**Conceptual syntax** of a token claim might look like:
 
 ```text
 resource: repository:team/api
@@ -122,82 +122,82 @@ expiry:   2026-12-01T00:00:00Z
 audience: registry.example.com
 ```
 
-Đây là **mô hình minh họa**, không phải token thật hoặc cấu hình copy dùng được cho mọi registry. Một số sản phẩm cấp RBAC theo project, service accounts, IAM roles hoặc repository policies khác. Đừng tự giả định token có scope `pull,push` thì được `delete` hoặc đổi visibility; kiểm tra policy thực tế của provider.
+This is an **illustrative model**, not a real token or copy-paste config for every registry. Products vary—RBAC may apply per project, service account, IAM role, or repository policy. Never assume `pull,push` permits `delete` or changing visibility; check the provider's actual policy.
 
-### 3.3. Registry hosting credentials không phải image signing identity
+### 3.3. Registry Hosting Credentials Are Not Image Signing Identity
 
-Registry token trả lời “job có thể push blob/manifest vào namespace không?”. Nó **không tự chứng minh** image an toàn hoặc đến từ builder tin cậy. Trong chuỗi cung ứng cần kết hợp:
+A registry token answers "can this job push blobs/manifests to this namespace?". It **does not prove** the image is safe or built by a trusted builder. Supply-chain trust requires combining:
 
-- Git revision/code review và protected branch.
-- Build attestations/provenance từ CI đáng tin.
-- Kết quả test, vulnerability scan, SBOM theo policy.
-- Image digest bất biến cho release promotion/verification.
-- Artifact signing/verification qua cơ chế được duyệt nếu có yêu cầu.
-- Registry namespace/retention/immutability và audit logs.
+- Git revision/code review and protected branches.
+- Build attestations/provenance from trusted CI.
+- Test results, vulnerability scans, and SBOMs per policy.
+- Immutable image digests for release promotion/verification.
+- Artifact signing/verification via approved mechanisms when required.
+- Registry namespace/retention/immutability policies and audit logs.
 
-Một actor có quyền push vào đúng repository vẫn có thể push image độc hại nếu account bị lộ. Vì vậy **least privilege giảm phạm vi tổn thất**, không thay code signing, CI integrity hoặc approval.
+An actor authorized to push to a repository can still push a malicious image if that account is compromised. Thus **least privilege reduces blast radius**; it does not replace code signing, CI integrity, or approvals.
 
-### 3.4. Tag không phải chứng cứ quyền và nội dung
+### 3.4. Tags Are Proof of Neither Permissions nor Content
 
-Image tag như `api:stable` là một tên có thể bị di chuyển sang digest khác nếu registry cho phép overwrite. Khi job build push `registry.example.com/team/api:stable`:
+An image tag such as `api:stable` is a name that can be moved to a different digest if the registry allows overwrites. When a build job pushes `registry.example.com/team/api:stable`:
 
-- Job cần quyền push phù hợp, có thể được phép cập nhật tag.
-- Người triển khai nên tham chiếu approved digest theo release policy.
-- Quyền push không nên được cấp cho mọi branches chỉ vì cùng dùng tag.
-- Nếu registry hỗ trợ immutable tag policy, có thể dùng để bảo vệ versioned release tags.
-- Rollback phải lưu digest cũ và khả năng pull, không phụ thuộc tag mutable.
+- The job needs appropriate push rights and may be able to update the tag.
+- Deployers should reference the approved digest per release policy.
+- Push rights should not be granted to every branch merely because they share a tag naming convention.
+- If the registry supports immutable tag policies, use them to protect versioned release tags.
+- Rollbacks must retain the old digest and pull capability rather than relying on mutable tags.
 
-### 3.5. Không dùng registry admin credentials làm đường tắt
+### 3.5. Never Use Registry Admin Credentials as a Shortcut
 
-Một tài khoản admin thường có khả năng rộng: thay project settings, cấp users, xóa repos, thay policies hoặc xem nhiều namespaces. Dùng admin token để chạy `docker pull`/`docker push` trên mọi CI job mở rộng blast radius cực lớn.
+An admin account typically carries broad powers: modifying project settings, adding users, deleting repos, changing policies, or viewing many namespaces. Using an admin token for `docker pull`/`docker push` across every CI job creates an enormous blast radius.
 
-Nếu một job build chỉ cần push `team/api`, hãy cấp identity có `pull/push` trên repository đó và cache repo nếu thực sự dùng; không cấp toàn bộ registry. Một job deploy chỉ cần pull digest `team/api`, tránh cấp push/delete. Việc một số registry cần quyền pull để push layers/reuse blobs phải được test đúng provider; nguyên tắc vẫn là **quyền nhỏ nhất đủ để hoàn thành thao tác**, không cố cắt thành quá nhỏ đến mức build không chạy rồi bật admin.
+If a build job only needs to push `team/api`, grant an identity scoped to `pull/push` on that repository (and the cache repo if actually used); never grant registry-wide rights. A deploy job needs only to pull digests from `team/api`, avoiding push/delete. Where a registry requires pull rights during push to reuse layers/blobs, test against the real provider; the rule remains **the smallest permissions needed to complete the operation**, not shrinking permissions until builds break and then flipping on admin.
 
-## 4. Ma trận least privilege theo nguồn mã, job và môi trường
+## 4. Least-Privilege Matrix by Source, Job, and Environment
 
-### 4.1. Ma trận tham khảo
+### 4.1. Reference Matrix
 
-| Chủ thể/job | Nguồn kích hoạt tin cậy | Registry permission | Build/deploy secrets | Chú ý |
+| Actor/Job | Trigger Trust | Registry Permission | Build/Deploy Secrets | Notes |
 | --- | --- | --- | --- | --- |
-| PR từ fork/untrusted branch | Code chưa review | Pull public/base hoặc pull private chỉ khi có cơ chế an toàn đã duyệt | **Không** cấp push token, release signing key hay production secrets | Có thể build/test không secrets; giảm runner privilege |
-| CI test trên protected main | Commit đã merge qua review | Pull base/dependency images | Chỉ test credentials tối thiểu nếu bắt buộc, không prod secrets | Token sống trong job cần thiết |
-| Image build/publish | Protected branch/tag + workflow được duyệt | Pull base + push **team/api** | Build-time private package token read-only, job-scoped | Không cấp delete/admin các repos khác |
-| Build cache publish | Trusted build jobs | Pull/push **team/api-buildcache** riêng | Không cần production runtime secrets | Cache ACL và poisoning protection |
-| SBOM/scan | Approved image digest | Pull-only | Scanner access read-only, database/config riêng | Không cần image push trừ khi chính scanner xuất artifact theo policy |
-| Signing/attestation | Protected release gate | Thường không cần quyền push image nếu artifact store riêng; tùy hệ thống | Signing identity/key chỉ cấp tại bước ký | Dùng keyless/workload identity theo hệ thống nếu phù hợp |
-| Staging deployment | Approved digest | Pull-only repo service | Staging secrets, không prod credentials | Staging boundaries tách production |
-| Production deployment | Approved release + approval | Pull-only repo service | Prod secrets cấp cho runtime, không builder | Deploy identity và runtime identity nên tách |
-| Registry administrator | Thao tác vận hành được duyệt | Admin/retention/role management khi cần | Management credentials riêng | Không được dùng trong build scripts thường ngày |
+| PR from fork/untrusted branch | Unreviewed code | Pull public/base, or private pull only via reviewed safe mechanism | **None**: no push token, release signing key, or prod secrets | Can build/test secret-free; reduce runner privileges |
+| CI tests on protected `main` | Merged commit past review | Pull base/dependency images | Minimal test credentials only if mandatory; no prod secrets | Token lives only for the job |
+| Image build/publish | Protected branch/tag + approved workflow | Pull base + push **team/api** | Read-only private package token, job-scoped | No delete/admin on other repos |
+| Build cache publish | Trusted build jobs | Pull/push dedicated **team/api-buildcache** | No production runtime secrets | Cache ACLs and poisoning protection |
+| SBOM/scan | Approved image digest | Pull-only | Read-only scanner access, separate DB/config | No image push unless scanner publishes artifacts per policy |
+| Signing/attestation | Protected release gate | Often no image push needed if separate artifact store; system-dependent | Signing identity/key granted only at signing step | Use keyless/workload identity when supported |
+| Staging deployment | Approved digest | Pull-only on service repo | Staging secrets, no prod credentials | Staging boundaries isolated from production |
+| Production deployment | Approved release + approval | Pull-only on service repo | Prod secrets delivered to runtime, not builder | Separate deploy identity and runtime identity |
+| Registry administrator | Approved ops task | Admin/retention/role management as needed | Separate management credentials | Never used in routine build scripts |
 
-Đây là thiết kế mẫu cho một service; thực tế có thể chia thêm pipeline theo tổ chức, registry, trust domain hoặc cách CI phát hành. Điểm cốt lõi là **trách nhiệm khác nhau → danh tính/quyền khác nhau**, không phải mỗi bước buộc có tên account khác nếu hạ tầng hỗ trợ identity ngắn hạn phân tách hiệu quả.
+This is a template for a single service; organizations may partition pipelines further by team, registry, trust domain, or release model. The core idea is **distinct responsibilities → distinct identities/permissions**, not necessarily distinct static account names per step if ephemeral workload identities cleanly separate scopes.
 
-### 4.2. Không cấp publishing secrets cho PR chạy mã chưa tin cậy
+### 4.2. Never Grant Publishing Secrets to Untrusted PR Code
 
-Một PR có thể thay `Dockerfile`:
+A PR can edit `Dockerfile`:
 
 ```dockerfile
 FROM alpine:3.21
 RUN echo "testing"
 ```
 
-Nhưng một contributor độc hại cũng có thể thay script build sao cho nó đọc variables/secret mounts hoặc gửi dữ liệu ra network. Nếu PR untrusted nhận registry push token, người sửa PR có thể:
+Yet a malicious contributor can also alter build scripts to read variables/secret mounts or exfiltrate data over the network. If an untrusted PR receives a registry push token, the PR author can:
 
-- Push image khác vào release repository.
-- Lạm dụng token cho repositories ngoài scope nếu quyền rộng.
-- Tìm cách xuất credentials qua logs/network.
-- Ghi poisoning cache artifacts nếu cùng cache namespace với protected branch.
+- Push a different image into the release repository.
+- Abuse the token against out-of-scope repositories if permissions are broad.
+- Exfiltrate credentials via logs or network calls.
+- Poison build cache artifacts if sharing a cache namespace with protected branches.
 
-Do đó:
+Therefore:
 
-- Tách workflow **PR test không có privileged secrets** với workflow **publish sau protected branch/approval**.
-- Cấu hình CI token permissions mặc định nhỏ nhất, chỉ tăng ở job cần.
-- Không để PR code có thể tự đổi workflow hoặc artifact cần publish rồi được dùng trong privileged workflow mà không có validation/approval.
-- Với sự kiện trigger kiểu `pull_request_target`, đặc biệt thận trọng khi checkout và thực thi mã PR dưới credentials có quyền cao: đây là trust-boundary nguy hiểm nếu làm sai.
-- Không coi secret masking là hàng rào chống một script có quyền đọc token.
+- Separate **secret-free PR test workflows** from **publish workflows running after protected branch/approval**.
+- Default CI token permissions to minimal, elevating only in the specific job that needs it.
+- Never allow PR code to modify a workflow or build an artifact later consumed directly by a privileged workflow without validation/approval.
+- Treat triggers like `pull_request_target` with extreme caution when checking out and executing PR code under privileged credentials: it is a dangerous trust boundary if mishandled.
+- Never treat log secret masking as a barrier against a script permitted to read the token.
 
-### 4.3. Environment boundary quan trọng như repository boundary
+### 4.3. Environment Boundaries Matter as Much as Repository Boundaries
 
-Token có quyền pull/push trong `staging` không nên được dùng để thay đổi production release. Một số tổ chức dùng registry repositories khác nhau theo môi trường:
+A token authorized to pull/push in `staging` must not be able to alter production releases. Some organizations use separate registry repositories per environment:
 
 ```text
 registry.example.com/team/api-ci
@@ -206,48 +206,48 @@ registry.example.com/team/api-prod
 registry.example.com/team/api-buildcache
 ```
 
-Một tổ chức khác dùng **cùng content-addressed image digest** và chỉ tách quyền deploy theo môi trường. Cả hai đều có thể phù hợp nếu bảo đảm:
+Others use the **same content-addressed image digest** and separate only deployment permissions per environment. Both can work if they ensure:
 
-- Chỉ approved workflow có thể chuyển artifact sang production.
-- Production không rebuild source tùy ý khi deploy; triển khai artifact đã test.
-- Registry có quyền riêng cho publish/promotion/deploy và audit.
-- Staging tokens không cấp prod admin/push hoặc prod runtime secrets.
-- Tags/digests/retention có policy bảo vệ rollback.
+- Only approved workflows promote an artifact to production.
+- Production does not arbitrarily rebuild from source at deploy time; it deploys the tested artifact.
+- Registry permissions for publish, promotion, and deploy are separated and audited.
+- Staging tokens grant neither prod admin/push nor prod runtime secrets.
+- Tags/digests/retention policies protect rollback capability.
 
-Không bắt buộc copy image sang mọi registry để “tách” môi trường; cần hiểu threat model, nơi đặt policy và artifact provenance.
+Copying images across separate registries is not mandatory purely for "separation"; understand your threat model, policy enforcement points, and artifact provenance.
 
-### 4.4. Đối tượng nào thực sự cần secret nào?
+### 4.4. Which Principal Actually Needs Which Secret?
 
-| Secret/credential | Dùng để | Cấp ở đâu | Không nên cấp ở đâu |
+| Secret/Credential | Purpose | Where to Provide | Where Never to Provide |
 | --- | --- | --- | --- |
-| Registry pull token | Pull base/runtime image private | Builder hoặc deploy node cần pull | Mọi PR untrusted nếu chưa có cơ chế an toàn |
-| Registry push token | Push image/cache vào repo chỉ định | Protected publishing job | Runtime containers, PR untrusted, test jobs |
-| Private package token | Download npm/Maven/PyPI packages | BuildKit RUN cần download, read-only | Final image, ARG/ENV, mọi build steps |
-| SSH agent/key | Clone private repo dependency khi cần | BuildKit SSH mount trong RUN cụ thể | Dockerfile COPY và image layer, toàn CI runner không cần |
-| Runtime database password | App truy cập DB sau deploy | Secret manager/runtime secret mount | Docker build stage, registry login |
-| Image signing key/identity | Ký attestation/image artifact | Trusted release signing step | Untrusted PR, Dockerfile RUN |
-| Cloud deploy identity | Triển khai vào environment | Deployment job được phê duyệt | Build unit test, npm install, Docker image |
+| Registry pull token | Pull private base/runtime images | Builder or deploy node needing pull | Untrusted PRs lacking safe isolation |
+| Registry push token | Push images/cache to designated repo | Protected publishing job | Runtime containers, untrusted PRs, test jobs |
+| Private package token | Download npm/Maven/PyPI packages | BuildKit `RUN` needing download, read-only | Final image, `ARG`/`ENV`, unrelated build steps |
+| SSH agent/key | Clone private repo dependency when needed | BuildKit SSH mount in specific `RUN` | Dockerfile `COPY` and image layers, unrelated CI runners |
+| Runtime DB password | App accesses DB after deploy | Secret manager/runtime secret mount | Docker build stage, registry login |
+| Image signing key/identity | Sign image attestation/artifact | Trusted release signing step | Untrusted PRs, Dockerfile `RUN` |
+| Cloud deploy identity | Deploy to target environment | Approved deployment job | Unit tests, `npm install`, Docker image |
 
-**Quyền ở một hệ thống không tự chuyển sang hệ thống khác.** Một job build có quyền pull base image không cần DB password; một service runtime cần DB password không có lý do nhận registry push token.
+**Authority in one system does not imply need in another.** A build job pulling a base image does not need the DB password; a runtime service needing the DB password has no reason to hold a registry push token.
 
-## 5. Docker registry login: đưa credential vào Docker CLI mà không phát tán nó
+## 5. Docker Registry Login: Passing Credentials to Docker CLI Without Spreading Them
 
-### 5.1. `docker login` chỉ nên tồn tại ở job thực sự cần registry
+### 5.1. `docker login` Should Exist Only in Jobs That Need Registry Access
 
-Cách minh họa **không an toàn**:
+Illustrative **insecure** usage:
 
 ```bash
-# KHÔNG DÙNG: mật khẩu/token nằm trong CLI argument, history và có thể bị log.
+# DO NOT USE: password/token appears in CLI arguments, history, and potentially logs.
 docker login registry.example.com -u ci-bot -p super-secret-value
 ```
 
-Dòng này chỉ là ví dụ cần tránh, **không có mật khẩu hợp lệ**. Một số hệ thống ghi lại command arguments trong logs/process listings; shell history, `set -x` và CI debug logs còn có thể lộ nội dung.
+This line is purely an anti-pattern example, **not a valid password**. Systems can capture command arguments in logs and process listings; shell history, `set -x`, and CI debug logs can also leak it.
 
-Đúng hơn, CLI có tùy chọn `--password-stdin`:
+Prefer the CLI `--password-stdin` flag:
 
 ```bash
-# REGISTRY_USER và REGISTRY_TOKEN phải được CI secret store cấp.
-# Tắt shell tracing trước khi thao tác với bí mật.
+# REGISTRY_USER and REGISTRY_TOKEN must come from the CI secret store.
+# Disable shell tracing before handling secrets.
 set +x
 
 printf '%s' "$REGISTRY_TOKEN" |
@@ -256,30 +256,30 @@ printf '%s' "$REGISTRY_TOKEN" |
     --password-stdin
 ```
 
-Giải thích:
+Explanation:
 
-- Secret được đưa qua stdin thay vì một `-p TOKEN` argument.
-- `printf` tránh newline bất ngờ và không in token ra terminal nếu pipe được dùng đúng.
-- **Không bảo đảm chống lộ nếu job bị compromise**, biến môi trường bị dump hoặc shell tracing bật. Secret masking là một lớp phòng vệ, không đủ khi một script có quyền đọc.
-- CI runner nên ngắn hạn/ephemeral, secrets chỉ inject vào job cần thiết và tokens TTL ngắn.
-- Không hard-code credential trong script, workflow file, Dockerfile, command example hay Docker build context.
+- The secret is passed via stdin rather than a `-p TOKEN` argument.
+- `printf` avoids unexpected trailing newlines and does not print the token to the terminal when piped properly.
+- **This does not protect against a compromised job**, dumped environment variables, or enabled shell tracing. Secret masking is defense in depth, insufficient if a script is allowed to read the secret.
+- CI runners should be ephemeral, secrets injected only into required jobs, and tokens short-lived.
+- Never hardcode credentials in scripts, workflow files, Dockerfiles, command examples, or Docker build contexts.
 
-### 5.2. Docker lưu trạng thái đăng nhập ở đâu?
+### 5.2. Where Does Docker Store Login State?
 
-Docker CLI thường dùng `~/.docker/config.json` (hoặc thư mục do `DOCKER_CONFIG` trỏ tới) để lưu Docker client configuration. Registry credentials có thể được xử lý bằng:
+Docker CLI normally uses `~/.docker/config.json` (or the directory referenced by `DOCKER_CONFIG`) for client configuration. Registry credentials may be handled via:
 
-- **Credential helper/credential store** như helper OS hoặc registry-specific, nếu được cấu hình và hỗ trợ.
-- **Inline auth entry** trong config (có thể ở dạng Base64 encoding), **không phải mã hóa bí mật**.
-- Helper/token integration với cloud IAM và cơ chế authentication của nhà cung cấp.
+- **Credential helpers/stores** such as OS keychains or registry-specific helpers when configured and supported.
+- **Inline auth entries** in the config (often Base64-encoded), **not secret encryption**.
+- Helper/token integrations with cloud IAM and provider authentication mechanisms.
 
-`config.json` không phải file an toàn công khai; quyền đọc file này có thể cho phép sử dụng auth material. Không upload `~/.docker` thành CI artifact, không `cat config.json` vào logs, không mount toàn bộ Docker config vào container app và không commit file vào repository.
+`config.json` is not a public file; read access to it can allow using the auth material. Never upload `~/.docker` as a CI artifact, never `cat config.json` into logs, never mount the entire Docker config into an application container, and never commit it to a repository.
 
-### 5.3. Tách Docker client configuration theo job
+### 5.3. Isolate Docker Client Configuration per Job
 
-Trong CI runner dùng chung, mặc định login có thể ghi credential vào home directory được các jobs sau sử dụng. Cách quản trị tốt là dùng **ephemeral runner** hoặc một thư mục Docker config riêng dành cho publishing job:
+On shared CI runners, a default login can write credentials into a home directory reused by subsequent jobs. Good practice uses **ephemeral runners** or a dedicated Docker config directory scoped to the publishing job:
 
 ```bash
-# POSIX shell, chỉ chạy trong job/host được phép.
+# POSIX shell, run only in an authorized job/host.
 umask 077
 CI_DOCKER_CONFIG="$(mktemp -d)"
 export DOCKER_CONFIG="$CI_DOCKER_CONFIG"
@@ -290,71 +290,71 @@ printf '%s' "$REGISTRY_TOKEN" |
     --username "$REGISTRY_USER" \
     --password-stdin
 
-# Chỉ sau khi push/pull cần thiết đã hoàn tất:
+# Only after necessary push/pull operations complete:
 docker logout registry.example.com
 unset REGISTRY_TOKEN
 
-# Với một thư mục config mới tạo có thể chỉ có config.json,
-# xác nhận nội dung thư mục trước khi xóa dọn nó theo runner policy.
+# A newly created config directory may contain only config.json;
+# verify directory contents before cleaning it up per runner policy.
 ```
 
-Các lệnh minh họa có thể làm đăng nhập thật nếu bạn cấp variables thật; **không chạy trong môi trường production nếu chưa có quyền**. Dùng `docker logout` để xóa entry từ Docker client config **không tương đương revoke token ở registry/IAM**. Thư mục Docker config tạm phải được runner/job cleanup an toàn, không chia sẻ sang PR jobs; nếu dùng credential helper, review nơi helper lưu data và cleanup của nó.
+These commands can perform a real login if real variables are supplied; **never run in production without authorization**. Calling `docker logout` removes the entry from the Docker client config and **is not equivalent to revoking the token at the registry/IAM**. Clean up temporary Docker config directories securely per runner policy without sharing across PR jobs; if using a credential helper, review where the helper stores state and how it cleans up.
 
-Nếu chưa có registry token, **không tự thay thế bằng password tài khoản admin** chỉ vì login thất bại. Cần xem scope/TTL/issuer của identity trong CI.
+If a registry token is missing, **never substitute an admin account password** just because login failed. Inspect the CI identity's scope, TTL, and issuer.
 
-### 5.4. Docker CLI credentials và Docker daemon access là hai quyền khác nhau
+### 5.4. Docker CLI Credentials and Docker Daemon Access Are Distinct Privileges
 
-`docker login` cung cấp xác thực để client/builder truy cập registry. Nó **không cấp** quyền quản trị Docker daemon theo nghĩa mở `/var/run/docker.sock`.
+`docker login` supplies authentication for the client/builder to access a registry. It **does not grant** Docker daemon administrative rights in the sense of opening `/var/run/docker.sock`.
 
-Ngược lại, tài khoản có quyền truy cập Docker daemon socket (đặc biệt rootful daemon) có khả năng tạo privileged containers, mount host paths, inspect runtime, điều khiển images và nhiều thao tác nhạy cảm. Việc token registry chỉ có `pull` không giúp bảo vệ host nếu runner được phép gọi Docker daemon đầy quyền và nhận mã từ PR không tin cậy.
+Conversely, an account able to access the Docker daemon socket (especially a rootful daemon) can spawn privileged containers, mount host paths, inspect runtime containers, control images, and perform sensitive operations. Having a pull-only registry token does not protect the host if a runner can call a full-privilege Docker daemon while executing untrusted PR code.
 
-Vì vậy pipeline isolation phải kiểm soát **cả Docker/BuildKit engine privileges** và registry token privileges:
+Therefore pipeline isolation must control **both Docker/BuildKit engine privileges** and registry token privileges:
 
-- Tránh bind host Docker socket vào container chạy code PR untrusted.
-- Sử dụng runner/job isolation, ephemeral builders và admission/policy khi phù hợp.
-- Bảo vệ Docker context và API endpoints.
-- Đừng nhầm rootless Docker với việc một user có quyền toàn bộ workspace/registry; đánh giá đúng threat model.
-- Với remote Docker daemon/Buildx builder, kiểm soát ai có quyền kết nối và ai vận hành builder đó.
+- Avoid bind-mounting the host Docker socket into containers running untrusted PR code.
+- Use runner/job isolation, ephemeral builders, and admission/policy controls where appropriate.
+- Protect Docker contexts and API endpoints.
+- Do not confuse rootless Docker with isolating a single user's entire workspace/registry; evaluate the exact threat model.
+- For remote Docker daemons/Buildx builders, control who can connect and who operates the builder.
 
-### 5.5. Credential expiry, logout, revoke và audit khác nhau
+### 5.5. Expiry, Logout, Revocation, and Auditing Differ
 
-| Hành động | Tác dụng | Không tự bảo đảm |
+| Action | Effect | Does Not Guarantee |
 | --- | --- | --- |
-| `docker logout` | Xóa auth entry khỏi Docker client config theo cơ chế CLI/helper | Token bị vô hiệu hóa tại registry/IAM |
-| Xóa `DOCKER_CONFIG` tạm | Giảm credential state tồn tại trên runner (theo cleanup policy) | Token không tồn tại trong logs/backup đã lộ |
-| Token TTL ngắn | Giới hạn thời gian có thể lạm dụng | Token không thể bị dùng trong thời gian còn hiệu lực |
-| Revoke/rotate ở IdP/registry | Vô hiệu hóa hoặc thay token theo provider semantics | Image độc hại đã push sẽ tự biến mất |
-| Audit login/push/delete | Truy vết ai làm gì, repo và thời điểm | Phòng ngừa tuyệt đối các hành động sai |
-| Immutable tags + signing policy | Giảm nguy cơ silently overwrite release | Không thể có malicious artifacts từ trusted but compromised job |
+| `docker logout` | Removes auth entry from Docker client config per CLI/helper behavior | Token invalidation at registry/IAM |
+| Deleting temporary `DOCKER_CONFIG` | Reduces leftover credential state on runner (per cleanup policy) | Token absent from leaked logs/backups |
+| Short token TTL | Limits abuse window | Token unusable while still valid |
+| Revoke/rotate at IdP/registry | Disables or replaces token per provider semantics | Maliciously pushed images disappearing automatically |
+| Audit login/push/delete | Traces actor, repo, and timestamp | Absolute prevention of misuse |
+| Immutable tags + signing policy | Reduces risk of silent release overwrites | Protection against malicious artifacts from a trusted but compromised job |
 
-Không dùng “đã logout” làm kết luận duy nhất khi incident xảy ra. Nếu token bị lộ, phải **revoke ở nguồn cấp, đánh giá artifacts/registry actions và xử lý hậu quả**.
+Never treat "already logged out" as a sufficient conclusion during an incident. When a token leaks, **revoke it at the issuer, audit registry actions/artifacts, and remediate**.
 
-## 6. BuildKit secrets: cấp cho đúng một bước `RUN` thay vì đóng vào image
+## 6. BuildKit Secrets: Scoping to a Single `RUN` Step Instead of Baking into the Image
 
-### 6.1. Vì sao `ARG`/`ENV` không nên mang secret?
+### 6.1. Why `ARG`/`ENV` Must Not Carry Secrets
 
-Một Dockerfile dễ gặp:
+A common Dockerfile mistake:
 
 ```dockerfile
-# KHÔNG DÙNG ĐỂ CHUYỂN TOKEN THẬT.
+# DO NOT USE TO PASS REAL TOKENS.
 FROM alpine:3.21
 ARG PRIVATE_TOKEN
 ENV PRIVATE_TOKEN=$PRIVATE_TOKEN
 RUN echo "Install private deps using token..."
 ```
 
-Vấn đề:
+Problems:
 
-- `ARG`/`ENV` có semantics build metadata khác nhau và **không được thiết kế cho secrets**; `ENV` còn trở thành image runtime environment nếu vẫn tồn tại trong final image.
-- Values có thể xuất hiện trong image config/history, CI build logs, provenance/attestations hoặc quá trình debug.
-- `RUN` command/script có thể vô tình in credentials, ghi cache hoặc artifacts.
-- Một `RUN unset PRIVATE_TOKEN` ở layer sau không hoàn tác dữ liệu metadata/layers trước đó.
+- `ARG` and `ENV` have build metadata semantics and **were not designed for secrets**; `ENV` also persists in the container runtime environment if kept in the final image.
+- Values can appear in image config/history, CI build logs, provenance/attestations, or debugging outputs.
+- `RUN` commands/scripts can accidentally print credentials or write them into caches or artifacts.
+- A subsequent `RUN unset PRIVATE_TOKEN` layer does not erase data from prior metadata or layers.
 
-Dockerfile `ARG` phù hợp với **tham số không nhạy cảm** như `BUILD_PROFILE` hoặc `VERSION`. Build-time secrets nên dùng cơ chế BuildKit secret mounts hoặc SSH mounts.
+Dockerfile `ARG` suits **non-sensitive parameters** like `BUILD_PROFILE` or `VERSION`. Build-time secrets should use BuildKit secret mounts or SSH mounts.
 
-### 6.2. `RUN --mount=type=secret` có vòng đời ngắn
+### 6.2. `RUN --mount=type=secret` Is Short-Lived
 
-Dockerfile frontend hỗ trợ:
+The Dockerfile frontend supports:
 
 ```dockerfile
 # syntax=docker/dockerfile:1
@@ -365,19 +365,19 @@ RUN --mount=type=secret,id=build_token,required=true \
     && printf 'artifact\n' > /artifact.txt
 ```
 
-Ở lệnh này:
+In this command:
 
-1. BuildKit nhận secret có ID `build_token` từ build invocation/secret provider.
-2. Secret hiện tại target mặc định `/run/secrets/build_token` **trong đúng RUN step**, không phải một `COPY` vào image layer.
-3. `required=true` khiến bước build lỗi nếu secret không được cung cấp theo semantics của frontend.
-4. Khi `RUN` kết thúc, mount không trở thành file trong image stage sau đó hoặc final image **nếu Dockerfile không cố tình chép secret ra chỗ khác**.
-5. Output `artifact.txt` được tạo từ một chuỗi public; secret chỉ được kiểm tra tồn tại, không được đọc ra stdout hoặc lưu vào artifact.
+1. BuildKit retrieves the secret with ID `build_token` from the build invocation/secret provider.
+2. The secret appears at the default target `/run/secrets/build_token` **strictly inside that `RUN` step**, not as a `COPY` into an image layer.
+3. `required=true` fails the build step if the secret is not provided per frontend semantics.
+4. Once `RUN` finishes, the mount does not persist as a file in later stages or the final image **provided the Dockerfile does not copy the secret elsewhere**.
+5. `/artifact.txt` is written from a public string; the secret is checked only for presence, never echoed to stdout or saved into the artifact.
 
-**Cảnh báo:** Một lệnh trong `RUN` có thể cố tình `cp /run/secrets/build_token /artifact.txt` hoặc gửi token ra ngoài network. Secret mount **không bảo vệ chống chính mã đang được cấp secret**. Vì vậy chỉ mount khi Dockerfile/build scripts/dependencies đã được review và job thuộc trust boundary thích hợp.
+**Warning:** A command inside `RUN` could deliberately `cp /run/secrets/build_token /artifact.txt` or send the token over the network. A secret mount **does not protect against the very code granted the secret**. Only mount secrets when the Dockerfile, build scripts, and dependencies are reviewed and inside an appropriate trust boundary.
 
-### 6.3. Cấp secret từ file trên client/CI runner
+### 6.3. Supplying a Secret from a File on the Client/CI Runner
 
-Ví dụ cú pháp:
+Syntax example:
 
 ```bash
 docker build \
@@ -387,17 +387,17 @@ docker build \
   .
 ```
 
-`./lab-token.txt` là file giả lập phải được tạo **trước trong lab**, không phải file tồn tại mặc định. `--secret` chuyển dữ liệu secret qua cơ chế BuildKit thay vì package nó như một path của build context. Điều này đặc biệt quan trọng khi `.dockerignore` loại file secret khỏi context: **file bị ignore có thể vẫn được cấp có chủ đích qua secret mount** nếu CLI có quyền đọc file đó.
+`./lab-token.txt` is a dummy file that must be created **beforehand in the lab**, not a default file. `--secret` transfers secret data via BuildKit's secret channel rather than packaging it as a build context path. This is especially important when `.dockerignore` excludes the secret file from the context: **an ignored file can still be intentionally passed via a secret mount** if the CLI has read access to it.
 
-Không dùng `--secret` trên classic builder không hỗ trợ; kiểm tra Docker Engine/Buildx/Dockerfile frontend version. CI có thể cấp secret qua secret provider hoặc môi trường, nhưng scope và leak risk của chính CI environment vẫn cần quản trị.
+Do not use `--secret` on an unsupported classic builder; verify Docker Engine/Buildx/Dockerfile frontend versions. CI can supply secrets via a secret provider or environment, though the CI environment's own scope and leak risks must still be managed.
 
-### 6.4. Cấp secret từ environment variable
+### 6.4. Supplying a Secret from an Environment Variable
 
-Với Docker CLI/Buildx version hỗ trợ, có thể chỉ định:
+With a supporting Docker CLI/Buildx version:
 
 ```bash
-# CI inject BUILD_TOKEN qua secret manager; không echo token ra logs.
-# Ví dụ ở đây sử dụng biến BUILD_TOKEN, không phải giá trị thật.
+# CI injects BUILD_TOKEN via secret manager; never echo token to logs.
+# This example uses variable BUILD_TOKEN, not a real value.
 docker buildx build \
   --secret id=build_token,env=BUILD_TOKEN \
   -t local/secret-mount-demo:env \
@@ -405,13 +405,13 @@ docker buildx build \
   .
 ```
 
-`env=BUILD_TOKEN` yêu cầu lấy nội dung từ biến môi trường của **client/build invocation**, không khiến `ENV BUILD_TOKEN` xuất hiện trong Dockerfile/final image. Khi dùng `--load`, builder driver/format và platform hỗ trợ có thể khác nhau. Trên CI, một số tools còn dùng secrets provider riêng để tránh đưa value vào environment lâu hơn cần thiết.
+`env=BUILD_TOKEN` reads the value from the **client/build invocation environment**, without injecting `ENV BUILD_TOKEN` into the Dockerfile or final image. With `--load`, builder drivers/formats and platform support vary. In CI, some tools use dedicated secret providers to avoid holding values in environment variables longer than needed.
 
-Nếu dùng cú pháp shorthand `--secret id=NAME`, nguồn biến/file mặc định có thể khác theo CLI version. Để giảm nhập nhằng, **khai báo rõ `src=...` hoặc `env=...`** trong workflow được kiểm chứng.
+If using shorthand `--secret id=NAME`, default env/file resolution can vary by CLI version. To avoid ambiguity, **explicitly specify `src=...` or `env=...`** in verified workflows.
 
-### 6.5. Đặt secret mount đúng target, UID/GID và mode
+### 6.5. Configuring Secret Mount Target, UID/GID, and Mode
 
-Một số công cụ muốn đọc config tại đường dẫn cố định, ví dụ npm đọc `.npmrc`. Với BuildKit frontend hỗ trợ:
+Some tools expect configuration at fixed paths, such as npm reading `.npmrc`. With a supporting BuildKit frontend:
 
 ```dockerfile
 # syntax=docker/dockerfile:1
@@ -426,21 +426,21 @@ COPY src/ ./src/
 RUN npm run build
 ```
 
-Đây là **đoạn minh họa** cho repo thật có `package-lock.json`/`src` và script `build`; không tự chạy nếu các file ấy không tồn tại. File `npmrc` do CI cấp cần chứa credentials với scope read-only của private packages, không dùng npm publish/admin token.
+This is an **illustrative snippet** for a real repo with `package-lock.json`/`src` and a `build` script; it will not run without those files. The `npmrc` file supplied by CI must contain read-only credentials scoped to private packages, never an npm publish/admin token.
 
-Quan trọng:
+Important:
 
-- Nếu bước `npm ci` chạy dưới user non-root, `/root/.npmrc` thường không đọc được. Có thể mount tại user home riêng, thiết lập `uid`/`gid`/`mode` đúng mức hỗ trợ của frontend, hoặc chạy bước install bằng build user có quyền rồi đặt final runtime user non-root.
-- **Không** `chmod 777` secret mount hay `COPY` nó sang working directory.
-- Package lifecycle scripts được chạy trong `npm ci` **có thể đọc secret mount** vì cùng RUN step. Chỉ dùng với trusted dependencies, lockfile/registry policy và phân quyền scoped.
-- Không ghi token vào npm logs/cache hoặc output artifacts; verify package manager behavior và redaction.
-- `.npmrc` của developer có thể chứa token; tránh copy vô tình vào context/image qua `COPY . .`.
+- If `npm ci` runs as a non-root user, `/root/.npmrc` is usually unreadable. Mount under the user's home, configure `uid`/`gid`/`mode` as supported by the frontend, or run the install step as an appropriately scoped build user before switching to a non-root final runtime user.
+- **Never** `chmod 777` a secret mount or `COPY` it into the working directory.
+- Package lifecycle scripts executed by `npm ci` **can read the secret mount** because they run in the same `RUN` step. Use only with trusted dependencies, lockfile/registry policies, and scoped permissions.
+- Never record tokens in npm logs/caches or output artifacts; verify package manager behavior and redaction.
+- A developer's `.npmrc` may contain tokens; prevent accidental copying into context/images via `COPY . .`.
 
-Một mẫu khác là Maven settings mount chỉ tại bước dependency fetch, không copy settings.xml vào final runtime image.
+Another pattern is mounting Maven settings solely during dependency fetch without copying `settings.xml` into the final runtime image.
 
-### 6.6. Secrets cho từng step, không chỉ từng Dockerfile
+### 6.6. Secrets Scoped per Step, Not Even per Dockerfile
 
-Xét Dockerfile:
+Consider this Dockerfile:
 
 ```dockerfile
 # syntax=docker/dockerfile:1
@@ -455,38 +455,38 @@ RUN --mount=type=secret,id=private_repo_token,required=true \
 RUN echo "Package artifact after secret mount has ended"
 ```
 
-Chỉ bước `RUN` thứ hai nhìn thấy secret mount. Nhưng code ở bước đó vẫn có thể truy cập dữ liệu mạng/đầu ra theo policy, vì vậy cần hạn chế cả **script/dependency được thực thi** trong bước dùng secret.
+Only the second `RUN` step sees the secret mount. However, code in that step can still access network/output paths allowed by policy, so restrict both the **scripts and dependencies executed** in steps receiving secrets.
 
-Không cấp token “đọc toàn registry” chỉ vì một bước cần download đúng một module. Nếu package registry hỗ trợ fine-grained token, cấp read-only đúng package/project; token registry image push tách riêng với package token.
+Never grant a "read entire registry" token simply because one step downloads a single module. Where the package registry supports fine-grained tokens, grant read-only access to the exact package/project; keep image-push registry tokens separate from package tokens.
 
-### 6.7. Secret mount và reproducibility/cache key
+### 6.7. Secret Mounts and Reproducibility / Cache Keys
 
-BuildKit thường **không dùng nội dung secret làm thành phần cache key**. Điều này có lợi vì tránh coi secret content như build input public, nhưng cũng có hệ quả:
+BuildKit typically **excludes secret contents from the cache key**. This is helpful because it avoids treating secret content as a public build input, but has consequences:
 
-- Thay token mà các inputs công khai không đổi có thể vẫn cache-hit bước download.
-- Nếu nội dung dependency private thay đổi sau cùng một mutable URL/tag, output có thể cũ dù token mới cho phép lấy bản khác.
-- Cần pin dependency version/content digest/lockfile và xác nhận provenance.
-- Khi thực sự cần invalidate cache vì thay đổi nguồn phụ thuộc, dùng **non-secret** cache-bust value/version hoặc rebuild chính xác stage theo policy; không đưa token vào `ARG CACHEBUST`.
-- Không kết luận một bước đã thực sự dùng token mới chỉ vì build pass nếu nó được cache-hit; muốn test credential availability, dùng lab có `--no-cache` có kiểm soát.
+- Rotating a token while public inputs remain unchanged can still cache-hit the download step.
+- If a private dependency behind a mutable URL/tag changed, output may stay stale even if a new token allows fetching the new version.
+- Pin dependency versions/content digests/lockfiles and verify provenance.
+- When cache invalidation is genuinely needed due to dependency-source changes, use a **managed non-secret** cache-bust value/version or rebuild the specific stage per policy; never put a token into `ARG CACHEBUST`.
+- Never assume a step actually used a new token just because the build passed if that step hit cache; test credential validity in a controlled lab with `--no-cache`.
 
-Bí mật được giữ khỏi cache key **không có nghĩa** cache outputs tự an toàn. Nếu script chép token vào artifact, cache layer vẫn có thể chứa bí mật; phải review output/behavior của RUN step.
+Keeping secrets out of cache keys **does not mean** cache outputs are automatically safe. If a script copies a token into an artifact, the cached layer can still hold the secret; review `RUN` outputs and behavior.
 
-## 7. SSH, private Git context và sự khác nhau giữa ba loại auth
+## 7. SSH, Private Git Contexts, and Three Distinct Auth Types
 
-### 7.1. `RUN --mount=type=ssh` cấp SSH agent cho một RUN step
+### 7.1. `RUN --mount=type=ssh` Provides an SSH Agent to One `RUN` Step
 
-Ví dụ BuildKit:
+BuildKit example:
 
 ```dockerfile
 # syntax=docker/dockerfile:1
 FROM alpine:3.21
 
-# Ví dụ lược giản: image thực phải có openssh/git và known_hosts đã xác minh.
+# Simplified example: a real image needs openssh/git and verified known_hosts.
 RUN --mount=type=ssh,required=true \
     echo "SSH agent would be available to trusted fetch command here"
 ```
 
-Với lệnh build được cho phép:
+With an authorized build command:
 
 ```bash
 docker buildx build \
@@ -495,55 +495,55 @@ docker buildx build \
   .
 ```
 
-`--ssh` thường forward một SSH agent socket/identity vào **RUN step cần thiết**; khác với việc `COPY ~/.ssh/id_ed25519` vào image. Tùy Buildx/frontend, `--ssh default` dựa vào SSH agent local (`SSH_AUTH_SOCK`) hoặc một provider đã cấu hình.
+`--ssh` forwards an SSH agent socket/identity into the **required `RUN` step**, unlike `COPY ~/.ssh/id_ed25519` into the image. Depending on Buildx/frontend, `--ssh default` uses the local SSH agent (`SSH_AUTH_SOCK`) or a configured provider.
 
-**Không dùng mẫu tối giản để clone thật** vì nó chưa cài Git/OpenSSH, chưa có `known_hosts`/server host-key verification và chưa chỉ định repository. Với workflow thật:
+**Do not use this minimal snippet for real cloning** because it lacks Git/OpenSSH, `known_hosts`/host-key verification, and a repository URL. In real workflows:
 
-- Chỉ forward agent chứa identity đọc-only repo cần thiết.
-- Kiểm tra remote host key qua `known_hosts` được quản trị; không đặt `StrictHostKeyChecking=no` để vượt cảnh báo.
-- Không cấp agent có quyền publish/admin hoặc private key host cho untrusted build steps.
-- Không copy private key vào image, build context hay `RUN` output.
-- Nếu private repo cung cấp token HTTPS read-only, cân nhắc secret mount phù hợp; không nhất thiết phải dùng SSH.
+- Forward only an agent holding a read-only identity for the required repository.
+- Verify remote host keys via managed `known_hosts`; never set `StrictHostKeyChecking=no` to silence warnings.
+- Never forward an agent holding publish/admin privileges or host private keys to untrusted build steps.
+- Never copy private keys into the image, build context, or `RUN` outputs.
+- If the private repo offers read-only HTTPS tokens, consider an appropriate secret mount instead; SSH is not always necessary.
 
-### 7.2. Private Git build context khác lệnh Git chạy trong `RUN`
+### 7.2. Private Git Build Context Differs from `git` Inside `RUN`
 
-Hai tình huống:
+Two distinct situations:
 
-1. **Builder cần fetch Git repository làm build context:** Fetch diễn ra *trước* Dockerfile RUN, nên secret mounts trong một RUN không giải quyết trực tiếp credentials của Git context fetch.
-2. **Dockerfile RUN tự gọi `git clone` private dependency:** Auth cần có trong **RUN step** đó, có thể dùng `--mount=type=ssh` hoặc `--mount=type=secret`.
+1. **Builder fetches a Git repository as the build context:** Fetching occurs *before* Dockerfile `RUN`, so secret mounts inside `RUN` do not authenticate the Git context fetch.
+2. **Dockerfile `RUN` invokes `git clone` for a private dependency:** Auth is needed inside that **RUN step**, via `--mount=type=ssh` or `--mount=type=secret`.
 
-BuildKit có các cơ chế secret IDs dành cho Git HTTP authentication của **remote contexts** như `GIT_AUTH_TOKEN`/`GIT_AUTH_HEADER` trong workflows/version hỗ trợ. Khai báo theo tài liệu phiên bản và host policy; đừng để remote Git URL có token trong query string, có thể lộ qua build logs, caches hoặc process metadata.
+BuildKit supports secret IDs for Git HTTP authentication of **remote contexts** such as `GIT_AUTH_TOKEN`/`GIT_AUTH_HEADER` in supported workflows/versions. Configure them according to your version's docs and host policy; never embed tokens in remote Git URL query strings, which can leak via build logs, caches, or process metadata.
 
-### 7.3. Registry login khác BuildKit secret và runtime secret
+### 7.3. Registry Login vs. BuildKit Secrets vs. Runtime Secrets
 
-| Cơ chế | Giai đoạn dùng | Đối tượng phục vụ | Có tự nằm trong final image? |
+| Mechanism | Stage Used | Who Consumes It | Persists in Final Image by Default? |
 | --- | --- | --- | --- |
-| `docker login`/registry credentials | Pull base, push result/cache, build context auth tùy provider | Docker client/builder/registry authorization | Không mặc định, nhưng có thể rò do config/mount sai |
-| `RUN --mount=type=secret` | Một BuildKit RUN step | Download private package, config tạm | Không mặc định nếu script không chép bí mật |
-| `RUN --mount=type=ssh` | Một BuildKit RUN step | Git/SSH access qua agent | Không mặc định nếu script không ghi key/token |
-| Swarm/Compose/runtime secret | Khi ứng dụng/container chạy | DB/API credentials, TLS material | Không nên bake vào image |
-| Signing identity/key | Release signing/attestation stage | Xác thực nguồn gốc artifact | Không thuộc ứng dụng runtime |
+| `docker login`/registry credentials | Pull base, push image/cache, provider-specific context auth | Docker client/builder/registry auth | No by default, though misconfigured configs/mounts can leak |
+| `RUN --mount=type=secret` | Single BuildKit `RUN` step | Private package downloads, temporary configs | No by default unless script copies the secret |
+| `RUN --mount=type=ssh` | Single BuildKit `RUN` step | Git/SSH access via agent | No by default unless script writes keys/tokens |
+| Swarm/Compose/runtime secrets | Container runtime | DB/API credentials, TLS material | Should never be baked into image |
+| Signing identity/key | Release signing/attestation stage | Artifact provenance verification | Does not belong in app runtime |
 
-**Tuyệt đối không** dùng production DB password để thay cho Docker registry pull token, hoặc dùng credential có quyền push registry để cấp cho container đang phục vụ HTTP.
+**Never** substitute a production DB password for a Docker registry pull token, or give a credential with registry push rights to an HTTP-serving container.
 
-### 7.4. Credential có thể đi qua remote builders
+### 7.4. Credentials Can Traverse Remote Builders
 
-Một Docker client có thể nói chuyện với Buildx builder trên host khác. Khi cấp registry auth hoặc BuildKit secret, **builder là một trust boundary riêng**:
+A Docker client can talk to a Buildx builder on a separate host. When supplying registry auth or BuildKit secrets, **the builder is its own trust boundary**:
 
-- Ai vận hành builder, ai có quyền root/inspect tiến trình/cache trên builder?
-- Network transport giữa client và builder có xác thực/mã hóa phù hợp không?
-- Có cô lập build jobs/tenants và không dùng builder shared cho untrusted code cùng secrets?
-- Secret/session có được cấp đúng build invocation và lifetime không?
-- Cache outputs có được export sang repository/bucket mà user khác đọc được không?
-- Logs/attestations/telemetry có leak token hoặc private URLs không?
+- Who operates the builder, and who has root or permission to inspect processes/cache on it?
+- Is network transport between client and builder properly authenticated and encrypted?
+- Are build jobs/tenants isolated, avoiding shared builders for untrusted code alongside secrets?
+- Are secrets/sessions scoped strictly to the single build invocation and lifetime?
+- Can cache outputs be exported to a repository/bucket readable by other users?
+- Do logs, attestations, or telemetry leak tokens or private URLs?
 
-Không nghĩ “secret không nằm trong final image” đồng nghĩa hoàn toàn không ai vận hành remote builder có thể thấy nó trong **khoảng RUN đang xử lý**. Chọn builder tin cậy, giảm quyền và dùng short-lived credentials.
+"Secret is absent from the final image" does not mean remote builder operators cannot observe it during the **`RUN` step executing it**. Use trusted builders, minimize privileges, and use short-lived credentials.
 
-## 8. Những nguồn lộ bí mật sau build: layers, cache, attestation và logs
+## 8. Post-Build Secret Leaks: Layers, Cache, Attestations, and Logs
 
-### 8.1. Xóa file ở layer sau không xóa layer trước
+### 8.1. Deleting a File in a Later Layer Does Not Erase Prior Layers
 
-Ví dụ **cấm sử dụng với secret thật**:
+Example **prohibited with real secrets**:
 
 ```dockerfile
 FROM alpine:3.21
@@ -551,25 +551,25 @@ COPY credentials.txt /root/credentials.txt
 RUN rm /root/credentials.txt
 ```
 
-Mặc dù container ở final filesystem có thể không thấy `/root/credentials.txt`, dữ liệu đã nằm trong layer của instruction `COPY`. Một người có quyền pull/inspect image layers có thể truy lại. Điều tương tự có thể xảy ra khi secret xuất hiện trong build outputs rồi bị xóa ở stage khác nhưng layer/cache cũ vẫn còn.
+Although a container's final filesystem may not show `/root/credentials.txt`, the bytes remain inside the `COPY` instruction's layer. Anyone able to pull or inspect image layers can recover them. The same happens when a secret enters build outputs and is deleted in another stage while earlier layers/caches persist.
 
-Cần **không tạo layer chứa secret từ đầu**, thay vì giả định cleanup phía sau đủ.
+You must **avoid creating a layer containing the secret in the first place**, rather than assuming later cleanup suffices.
 
-### 8.2. Multi-stage không tự miễn nhiễm với leak
+### 8.2. Multi-Stage Builds Do Not Automatically Prevent Leaks
 
-Multi-stage build giúp final image chứa đúng runtime artifact thay vì toàn bộ toolchain. Tuy nhiên:
+Multi-stage builds keep only the runtime artifact out of the final image rather than the full toolchain. However:
 
-- Một build stage bị lộ secret qua `COPY/ARG/RUN` vẫn có thể để lại dấu vết ở build cache, exported cache hoặc logs.
-- Nếu final stage `COPY --from=build /work .` quá rộng, có thể vô tình copy file credential vào runtime image.
-- Build cache export mode/driver khác nhau có thể bao gồm nhiều intermediate records hơn người học tưởng; phải review sharing policy.
-- Một private dependency có thể chứa dữ liệu nhạy cảm dù không phải credential; artifact publishing policy cần kiểm soát.
-- Chỉ có `USER nonroot` ở final image không sửa được việc token đã bị bake vào image layer trước đó.
+- A build stage exposed to a secret via `COPY/ARG/RUN` can still leave traces in build cache, exported cache, or logs.
+- A broad `COPY --from=build /work .` in the final stage can accidentally copy a credential file into the runtime image.
+- Different build cache export modes/drivers can include more intermediate records than expected; review sharing policies.
+- A private dependency might carry sensitive data even if it is not a credential; artifact publishing policies must control it.
+- Setting `USER nonroot` in the final image does nothing to remove a token baked into an earlier image layer.
 
-Quy tắc: **giữ secret ngoài layers trong tất cả stages**, chỉ mount khi cần, kiểm tra artifact paths và không export cache sang repo có quyền đọc không tương xứng.
+Rule: **keep secrets out of layers in every stage**, mount only when required, verify artifact paths, and never export cache to a repo with overly broad read permissions.
 
-### 8.3. Registry-backed build cache cũng cần RBAC riêng
+### 8.3. Registry-Backed Build Cache Also Requires Dedicated RBAC
 
-Ví dụ **cú pháp Buildx định hướng**:
+**Conceptual Buildx syntax** example:
 
 ```bash
 docker buildx build \
@@ -580,75 +580,75 @@ docker buildx build \
   .
 ```
 
-Lệnh không chạy nguyên văn vì registry/name/tag là placeholders. Cần hiểu:
+Do not run verbatim because registry/name/tag are placeholders. Understand:
 
-- `--cache-from` đòi quyền **pull** trên cache repository.
-- `--cache-to` đòi quyền **push** trên cache repository và builder/driver có support.
-- `--push` đòi quyền trên image repository đích, có thể khác cache repo.
-- `mode=max` có thể export nhiều intermediate build records; **không dùng mặc định với private build artifacts hoặc stage có rủi ro** khi chưa review.
-- PR untrusted chỉ nên đọc cache được tin cậy khi policy cho phép; không để PR overwrite cache dùng bởi protected release.
-- Release cache cần retention/immutability hoặc integrity controls phù hợp để giảm cache poisoning.
+- `--cache-from` requires **pull** permission on the cache repository.
+- `--cache-to` requires **push** permission on the cache repository plus builder/driver support.
+- `--push` requires permission on the target image repository, which may differ from the cache repo.
+- `mode=max` can export many intermediate build records; **do not default to it for private build artifacts or risky stages** without review.
+- Untrusted PRs should only read trusted caches when policy permits; never let PRs overwrite caches consumed by protected releases.
+- Release caches require appropriate retention/immutability or integrity controls to mitigate cache poisoning.
 
-Dù BuildKit secret mount không được lưu mặc định trong layer, **output từ lệnh sử dụng secret vẫn có thể mang dữ liệu riêng tư**; cache repository phải được coi là artifact store cần quản trị.
+Even though a BuildKit secret mount is not saved in layers by default, **outputs from a command using a secret can still contain private data**; treat the cache repository as a governed artifact store.
 
-### 8.4. Build provenance, SBOM và image history không phải nơi chứa token
+### 8.4. Build Provenance, SBOMs, and Image History Must Not Hold Tokens
 
-Khi dùng BuildKit/Buildx, image builds có thể tạo provenance attestations/SBOM hoặc ghi build metadata. Cần:
+When using BuildKit/Buildx, image builds may produce provenance attestations, SBOMs, or build metadata. Ensure:
 
-- Không truyền secrets qua `ARG`/`ENV` để tránh xuất hiện trong những nơi có thể ghi thông tin build.
-- Dùng secret mount/SSH agent và chỉ ghi metadata **không nhạy cảm**.
-- Kiểm tra tính riêng tư của repo/registry và retention của attestations.
-- Pin Git commit, base image digest, dependency lockfiles và image digest phát hành.
-- Không in token, private Git URLs có credentials hoặc secret mount contents trong logs.
-- Nếu muốn chứng minh không lộ secret, cần kiểm tra image config/history/layers và artifact/supply-chain scanning với giới hạn quan sát; **một lệnh grep không thể chứng minh tuyệt đối không có bí mật nào**.
+- Secrets are never passed via `ARG`/`ENV` so they cannot appear anywhere build info is recorded.
+- Secret mounts/SSH agents are used, and only **non-sensitive** metadata is recorded.
+- Repo/registry privacy and attestation retention are verified.
+- Git commits, base image digests, dependency lockfiles, and release image digests are pinned.
+- Tokens, credential-embedded private Git URLs, or secret mount contents are never printed in logs.
+- Proving zero secret leakage requires inspecting image config/history/layers and artifact/supply-chain scanning within observation limits; **a single `grep` cannot prove total absence of secrets**.
 
-### 8.5. Masking, redaction và logging policies
+### 8.5. Masking, Redaction, and Logging Policies
 
-CI có thể mask những giá trị đã đăng ký như secrets, nhưng có những tình huống mask không đủ:
+CI can mask registered secret values, yet masking fails when:
 
-- Token được encode, split hoặc transform rồi log.
-- Một custom script gửi token qua HTTP trước khi CI mask.
-- Bước debug bật `set -x` và in shell-expanded variables.
-- Dockerfile `RUN cat /run/secrets/...` làm dữ liệu xuất hiện trong build logs.
-- Package manager hoặc tool bên ngoài in full URL chứa credentials.
-- Artifact uploads/coverage reports chứa files từ workspace/build context.
+- A token is encoded, split, or transformed before being logged.
+- A custom script sends a token over HTTP before CI masking applies.
+- A debug step enables `set -x` and prints shell-expanded variables.
+- Dockerfile `RUN cat /run/secrets/...` prints data to build logs.
+- A package manager or external tool prints full URLs containing credentials.
+- Uploaded artifacts or coverage reports include files from the workspace/build context.
 
-Cần kết hợp controls: secret injection tối thiểu, trusted code, disabled tracing tại step nhạy cảm, output redaction, CI log access/retention và DLP/security scanning nếu chính sách yêu cầu.
+Combine controls: minimal secret injection, trusted code, disabled tracing during sensitive steps, output redaction, restricted CI log access/retention, and DLP/security scanning per policy.
 
-### 8.6. Kiểm tra một artifact là chuỗi các chứng cứ, không phải phép đo đơn
+### 8.6. Verifying an Artifact Is a Chain of Evidence, Not a Single Check
 
-Một release review có thể kiểm tra:
+A release review can verify:
 
-1. Image digest/manifest và source revision từ job được bảo vệ.
-2. Dockerfile không dùng `ARG/ENV/COPY` để đưa credential vào image.
-3. Secret mounts chỉ hiện ở RUN steps cần auth; không copy ra output.
-4. Image config/history không có plaintext token hay private values dễ thấy.
-5. No unexpected files/layers trong final runtime image.
-6. External cache export và provenance không rò build secrets.
-7. Logs và artifacts đã redact/giới hạn quyền.
-8. Registry repo, image visibility, signatures/attestations và pull/push audit.
-9. Kiểm thử runtime với pull-only/deploy identity không cần build credentials.
-10. Token expiry, revocation và secrets rotation có chứng cứ.
+1. Image digest/manifest and source revision from a protected job.
+2. Dockerfile does not use `ARG/ENV/COPY` to embed credentials.
+3. Secret mounts appear only on `RUN` steps requiring auth and are never copied to outputs.
+4. Image config/history contain no obvious plaintext tokens or private values.
+5. No unexpected files/layers exist in the final runtime image.
+6. External cache exports and provenance leak no build secrets.
+7. Logs and artifacts are redacted and access-controlled.
+8. Registry repo, image visibility, signatures/attestations, and pull/push audits are intact.
+9. Runtime tested under a pull-only/deploy identity needing no build credentials.
+10. Token expiry, revocation, and secret rotation have recorded evidence.
 
-Sự thật kỹ thuật quan trọng: **secrets ở BuildKit mount không phải lớp phòng vệ nếu process được cấp chúng bị tấn công**. Việc xác minh phải xem cả source code/build steps/dependency trust, không chỉ Dockerfile syntax.
+Crucial technical truth: **BuildKit secret mounts are not a defense if the process receiving them is compromised**. Verification must cover source code, build steps, and dependency trust—not just Dockerfile syntax.
 
-## 9. Lab an toàn với dummy build secret: token có xuất hiện trong image không?
+## 9. Safe Lab with a Dummy Build Secret: Does the Token Appear in the Image?
 
-Lab này không login registry thật và không cần private dependencies. Nó giúp kiểm chứng rằng **secret mount có thể được cấp vào một RUN step nhưng không trở thành file runtime** nếu build script không cố tình lưu lại bí mật. Đồng thời, một negative test cho thấy `required=true` ngăn build thiếu secret.
+This lab requires no real registry login and no private dependencies. It verifies that a **secret mount can be passed to a `RUN` step without becoming a runtime file** if the build script does not intentionally save it. A negative test also shows `required=true` blocks builds missing the secret.
 
-### 9.1. Điều kiện và giới hạn
+### 9.1. Prerequisites and Boundaries
 
-- Docker Engine/BuildKit có hỗ trợ Dockerfile `RUN --mount=type=secret`; có quyền build image trong môi trường lab.
-- Image `alpine:3.21` đã có hoặc có thể pull từ registry được cho phép.
-- Dùng **thư mục mới** để tránh ghi đè file có sẵn; chọn tên khác nếu `ci-secret-lab` đã tồn tại.
-- Secret trong lab là **chuỗi dummy không có giá trị xác thực**, không dùng production token, private key hoặc mật khẩu thật.
-- Không chạy trên runner dùng chung hoặc builder không đáng tin nếu chưa có quyền.
-- Không mount Docker socket vào build stage, không dùng privileged container, không có external push hoặc token rotation.
-- Đối với `docker buildx build` với driver không tự load image vào local store, cần tùy chọn output phù hợp; lab sử dụng `docker build` thông thường để giảm phụ thuộc.
+- Docker Engine/BuildKit supporting Dockerfile `RUN --mount=type=secret`, with permission to build images in a lab environment.
+- Image `alpine:3.21` already available or pullable from an authorized registry.
+- Use a **new directory** to avoid overwriting existing files; pick another name if `ci-secret-lab` already exists.
+- The lab secret is a **dummy string with no authentication value**; never use a production token, private key, or real password.
+- Do not run on a shared runner or untrusted builder without authorization.
+- No Docker socket mount in the build stage, no privileged containers, no external push, and no token rotation.
+- For `docker buildx build` with drivers that do not auto-load images into the local store, add the appropriate output option; the lab uses plain `docker build` to minimize dependencies.
 
-### 9.2. Tạo thư mục và một dummy token có mode hạn chế
+### 9.2. Create the Directory and a Restricted-Mode Dummy Token
 
-POSIX shell trên host lab:
+POSIX shell on the lab host:
 
 ```bash
 mkdir ci-secret-lab
@@ -658,11 +658,11 @@ umask 077
 printf 'DUMMY_TOKEN_FOR_LEARNING_ONLY_2026\n' > .lab-build-token
 ```
 
-Vì `umask 077`, file mới thường chỉ có quyền đọc/ghi cho owner. Nếu command `mkdir` không thành công do thư mục đã tồn tại, **không tiếp tục các lệnh ghi đè**; chuyển sang tên khác rồi thực hiện trong thư mục mới.
+With `umask 077`, the new file normally grants read/write permission only to its owner. If `mkdir` fails because the directory exists, **do not proceed to overwrite files**; choose another name and work in the fresh directory.
 
-Đây chỉ là **test file**, không cần đăng ký ở registry hoặc cloud IAM. Nó sẽ được cấp qua BuildKit secret input, không được đưa vào Docker build context.
+This is only a **test file**, requiring no registration in any registry or cloud IAM. It will be supplied via BuildKit secret input, not included in the Docker build context.
 
-### 9.3. Tạo `.dockerignore`
+### 9.3. Create `.dockerignore`
 
 ```dockerignore
 .lab-build-token
@@ -673,9 +673,9 @@ Vì `umask 077`, file mới thường chỉ có quyền đọc/ghi cho owner. N�
 .git
 ```
 
-Ý định: file dummy bị loại khỏi **local build context**. Nhưng khi người học chủ động cấp `--secret id=lab_token,src=./.lab-build-token`, BuildKit có thể dùng nội dung đó làm temporary secret mount. Đây là hai kênh khác nhau: **build context** và **secret session input**.
+Intent: the dummy file is excluded from the **ordinary build context**. When you explicitly pass `--secret id=lab_token,src=./.lab-build-token`, BuildKit uses its contents as a temporary secret mount. These are two separate channels: **build context** and **secret session input**.
 
-### 9.4. Dockerfile có hai stages và một secret mount
+### 9.4. Two-Stage Dockerfile with a Secret Mount
 
 ```dockerfile
 # syntax=docker/dockerfile:1
@@ -692,16 +692,16 @@ USER 10001:10001
 CMD ["cat", "/app/result.txt"]
 ```
 
-Giải thích:
+Explanation:
 
-- `RUN` sẽ **thất bại nếu thiếu secret** vì `required=true`.
-- `test -s` chỉ kiểm tra file secret có tồn tại và không rỗng. Nó **không in token** vào logs và không sao chép token vào output.
-- Artifact `/work/result.txt` chỉ chứa một dòng public. Final stage chỉ copy artifact, không copy `/run/secrets/*`.
-- `USER 10001:10001` đặt default non-root cho lệnh runtime; Alpine không cần tên user để chạy `cat` với numeric UID.
-- Lab không thêm SSH credentials, private registry access hay network egress vào RUN step.
-- Secret mount là bằng chứng về **cơ chế trao bí mật**; nó không tự chứng nhận mọi Dockerfile khác cũng an toàn.
+- `RUN` will **fail if the secret is missing** because `required=true`.
+- `test -s` only checks that the secret file exists and is non-empty. It **does not print the token** to logs and does not copy it into outputs.
+- `/work/result.txt` contains only a public string. The final stage copies only that artifact, never `/run/secrets/*`.
+- `USER 10001:10001` sets a non-root default for runtime; Alpine needs no username entry to run `cat` with a numeric UID.
+- The lab adds no SSH credentials, private registry access, or network egress to the `RUN` step.
+- The secret mount demonstrates the **secret-passing mechanism**; it does not certify other Dockerfiles as safe.
 
-### 9.5. Build khi đã cấp dummy secret
+### 9.5. Build with the Dummy Secret Supplied
 
 ```bash
 docker build \
@@ -713,21 +713,21 @@ docker build \
 docker run --rm local/ci-secret-lab:1
 ```
 
-Output ứng dụng mong đợi:
+Expected application output:
 
 ```text
 artifact created in trusted build step
 ```
 
-Không có dòng nào chứa nội dung `DUMMY_TOKEN_FOR_LEARNING_ONLY_2026` trong output dự kiến. Nếu build lỗi vì Dockerfile frontend/BuildKit support, hãy kiểm tra `docker version`, Dockerfile syntax và BuildKit settings; **không đổi thành `ARG TOKEN` để làm “bài test đi qua”**.
+No line in the expected output should contain `DUMMY_TOKEN_FOR_LEARNING_ONLY_2026`. If the build fails due to Dockerfile frontend/BuildKit support, check `docker version`, Dockerfile syntax, and BuildKit settings; **do not switch to `ARG TOKEN` just to "make the test pass"**.
 
-### 9.6. Negative test: không cấp secret
+### 9.6. Negative Test: Omit the Secret
 
-Sau lần build thành công, thử lần build **không cung cấp `--secret`**:
+After the successful build, try building **without providing `--secret`**:
 
 ```bash
-# --no-cache chỉ được dùng để chắc chắn bước RUN được thực hiện
-# trong negative test này, không phải phương pháp xử lý mọi lỗi.
+# --no-cache is used here solely to ensure the RUN step executes
+# in this negative test, not as a general fix-all.
 docker build \
   --no-cache \
   --progress=plain \
@@ -735,11 +735,11 @@ docker build \
   .
 ```
 
-Kỳ vọng build **thất bại tại RUN cần secret** với lỗi liên quan required secret not found, và tag `local/ci-secret-lab:negative` không đại diện cho image thành công từ lần thử này. Kết quả cụ thể phụ thuộc BuildKit version. Một failure đúng yêu cầu là **PASS của negative security test**, không phải lỗi cần dùng privileged để vượt qua.
+Expect the build to **fail at the secret-requiring `RUN`** with an error indicating the required secret was not found, and tag `local/ci-secret-lab:negative` will not represent a successful image from this attempt. Exact output depends on BuildKit version. The expected failure is a **PASS for the negative security test**, not an error to bypass with privileged flags.
 
-Nếu build bất ngờ thành công, kiểm tra xem có thực sự đang dùng Dockerfile vừa tạo, BuildKit frontend có hỗ trợ `required=true` hay source secret được inject ngầm bởi CI/secret provider không. Không gắn PASS chỉ vì lệnh trả mã 0 khi kỳ vọng lệnh phải bị từ chối.
+If the build unexpectedly succeeds, check whether you used the newly created Dockerfile, whether your BuildKit frontend supports `required=true`, or whether a CI/secret provider implicitly injected a source secret. Never mark PASS simply because a command returned 0 when rejection was expected.
 
-### 9.7. Kiểm tra final image và runtime view
+### 9.7. Inspect Final Image and Runtime View
 
 ```bash
 docker image inspect --format \
@@ -753,47 +753,47 @@ docker run --rm --entrypoint sh \
   -c 'test ! -e /run/secrets/lab_token && echo "PASS: build secret not mounted at runtime"'
 ```
 
-Kỳ vọng:
+Expected:
 
-- Image có default UID `10001:10001`.
-- `docker image history` không in **giá trị** dummy token, dù có thể thấy Dockerfile RUN instruction và secret **ID**.
-- Runtime image không có secret mount `/run/secrets/lab_token`.
-- Final artifact `/app/result.txt` có dòng public.
+- Image has default UID `10001:10001`.
+- `docker image history` does not print the dummy token **value**, though it may show the Dockerfile `RUN` instruction and secret **ID**.
+- Runtime image has no `/run/secrets/lab_token` mount.
+- Final artifact `/app/result.txt` contains the public line.
 
-**Giới hạn phép kiểm:** Một lệnh `test ! -e` và `docker history` không chứng minh tuyệt đối toàn bộ image/cache/attestations/logs không chứa secret. Trong lab này, Dockerfile đã được viết để không copy secret nên kết quả giúp minh họa cơ chế; với ứng dụng thật vẫn cần review scripts/dependencies và kiểm soát output/caches.
+**Scope limit of check:** A single `test ! -e` and `docker history` do not prove with absolute certainty that every part of the image, cache, attestations, and logs is secret-free. In this lab, the Dockerfile was written not to copy the secret, illustrating the mechanism; real applications still require reviewing scripts/dependencies and controlling outputs/caches.
 
-### 9.8. Dọn lab không đụng tài nguyên người khác
+### 9.8. Clean Up the Lab Without Touching Anyone Else's Resources
 
-Trong **đúng thư mục lab** đã tạo, sau khi không cần dummy file:
+Inside the **exact lab directory** you created, once the dummy file is no longer needed:
 
 ```bash
-# Chỉ xóa dummy file do chính bạn tạo trong ci-secret-lab.
+# Remove only the dummy file you created inside ci-secret-lab.
 rm -f -- .lab-build-token
 ```
 
-Lệnh xóa này không revoke bất kỳ credential thật nào, vì file chỉ là dummy. Image lab có thể tiếp tục tồn tại trong local Docker images/build cache; nếu cần gỡ thì chỉ gỡ image cụ thể sau khi xác nhận không workload khác dùng. **Không chạy `docker system prune -a --volumes` hoặc xóa rộng thư mục Docker Root Dir** chỉ để dọn lab.
+This does not revoke any real credential because the file is a dummy. The lab image may remain in local Docker images/build cache; if removing it, remove only the specific image after confirming no other workload uses it. **Never run `docker system prune -a --volumes` or delete broad Docker Root Dir contents** just to clean up a lab.
 
-### 9.9. Tiêu chí đánh giá lab
+### 9.9. Lab Evaluation Criteria
 
-| Kiểm chứng | Kỳ vọng | Nếu khác thì sao? |
+| Check | Expected | If Different |
 | --- | --- | --- |
-| Build có `--secret` | Thành công | Xem BuildKit frontend, ID, file source và permissions |
-| Build thiếu secret/`--no-cache` | Thất bại theo required=true | Xác nhận Dockerfile, cache/frontend, injection ngầm |
-| Artifact runtime | Chỉ chứa chuỗi public | Sửa `RUN` để không chép secret vào output |
-| `/run/secrets/lab_token` ở runtime | Không tồn tại | Kiểm tra mount do runtime khác cấp hoặc image bị sửa |
-| `docker history` | Không có giá trị dummy token | Điều tra Dockerfile/logs/cache/metadata, không chỉ xóa layer sau |
-| `.dockerignore` | Loại file dummy khỏi context | Kiểm tra đúng context root và Dockerfile-specific ignore rules |
-| Quyền runtime | UID không phải root | Kiểm tra image `Config.User` và runtime overrides |
+| Build with `--secret` | Succeeds | Check BuildKit frontend, ID, source file, and permissions |
+| Build missing secret/`--no-cache` | Fails due to `required=true` | Verify Dockerfile, cache/frontend, implicit injection |
+| Runtime artifact | Contains only public string | Fix `RUN` so secret is never copied to output |
+| `/run/secrets/lab_token` at runtime | Does not exist | Check external runtime mounts or modified image |
+| `docker history` | Contains no dummy token value | Audit Dockerfile/logs/cache/metadata; don't just delete a later layer |
+| `.dockerignore` | Excludes dummy file from context | Check context root and Dockerfile-specific ignore rules |
+| Runtime privileges | Non-root UID | Check image `Config.User` and runtime overrides |
 
-Kết luận kỹ thuật từ lab phải có **kết quả thực thi của người học trên môi trường được phép**. Output trong tài liệu chỉ là kỳ vọng dựa trên Dockerfile mẫu; worker không thực thi lab khi viết.
+Technical conclusions from the lab must be based on **your own execution results in an authorized environment**. Output shown here reflects expected behavior from the sample Dockerfile; it was not executed at authoring time.
 
-## 10. Thiết kế một pipeline CI/CD theo ranh giới tin cậy
+## 10. Designing a CI/CD Pipeline Along Trust Boundaries
 
-### 10.1. Tách giai đoạn build/test/publish/deploy
+### 10.1. Separating Build, Test, Publish, and Deploy Stages
 
 ```mermaid
 flowchart LR
-    PR["PR untrusted"] --> PRTest["Build & test\nno publish secret"]
+    PR["Untrusted PR"] --> PRTest["Build & test\nno publish secret"]
     Main["Protected main\nreviewed commit"] --> CI["Test / scan"]
     CI --> Build["BuildKit image\nscoped private deps"]
     Build --> Release["Push team/api\nscoped write token"]
@@ -803,35 +803,35 @@ flowchart LR
     ProdSecret["Runtime secret manager"] --> Deploy
 ```
 
-**Một workflow file duy nhất không đồng nghĩa mọi jobs chung trust level.** Tách job triggers, job permissions, environments, service accounts, artifact promotion và approval cho từng chặng.
+**A single workflow file does not mean every job shares one trust level.** Separate triggers, job permissions, environments, service accounts, artifact promotion, and approvals per stage.
 
-### 10.2. Bước PR: build/test không cần publishing credential
+### 10.2. PR Stage: Build and Test Without Publishing Credentials
 
-PR workflow nên:
+A PR workflow should:
 
-- Chỉ nhận source commit của PR trong môi trường isolate.
-- Không có production/staging registry push token, signing key hay cloud deploy credentials.
-- Nếu cần private base image cho tests, dùng phương án broker/isolate đã review để không cho PR code đọc token có quyền rộng; có thể dùng prebuilt/sanitized base image trong trusted context.
-- Không dùng privileged self-hosted runner có Docker socket và secrets của production cho untrusted PR.
-- Đảm bảo checkout, script/toolchain dependencies và GitHub/CI Actions versions được quản trị.
-- Không coi một “PR build green” là artifact được phép deploy.
+- Check out only the PR source commit in an isolated environment.
+- Hold no production/staging registry push tokens, signing keys, or cloud deploy credentials.
+- If tests need a private base image, use a reviewed broker/isolation pattern so PR code cannot read broad tokens, or use a prebuilt/sanitized base image from a trusted context.
+- Never run untrusted PRs on a privileged self-hosted runner with a Docker socket and production secrets.
+- Manage checkouts, scripts/toolchain dependencies, and GitHub/CI Actions versions.
+- Never treat a "green PR build" as an artifact ready to deploy.
 
-### 10.3. Bước publish: chỉ chạy từ protected branch/tag
+### 10.3. Publish Stage: Run Only from Protected Branches/Tags
 
-Job publish phải kiểm tra:
+The publish job must enforce:
 
-- Trigger là merged commit hoặc release tag được kiểm soát bởi branch protection/rulesets.
-- Workflow definition đã được review; không lấy job script hoặc workflow từ untrusted artifact mà không validation.
-- CI identity có quyền push đúng image repository và cache repository, TTL ngắn.
-- Private dependency token chỉ read-only và dùng trong BuildKit secret mount.
-- Build/test/scan xác định rõ commit, Dockerfile, platform và dependencies.
-- Tag gắn commit SHA/version immutable nếu có; **ghi digest trả về từ build/push**.
-- Không push file debug, private assets hoặc secret-containing intermediate images.
-- Signing/attestation step dùng identity được giới hạn riêng theo release policy.
+- Trigger is a merged commit or release tag governed by branch protection/rulesets.
+- Workflow definition is reviewed; never consume job scripts or workflows from untrusted artifacts without validation.
+- CI identity has push permission strictly to the target image repository and cache repository, with short TTL.
+- Private dependency tokens are read-only and used via BuildKit secret mounts.
+- Build/test/scan explicitly identify commit, Dockerfile, platform, and dependencies.
+- Tags include commit SHA/immutable version if used; **record the digest returned from build/push**.
+- Never push debug files, private assets, or secret-containing intermediate images.
+- Signing/attestation steps use a separately scoped identity per release policy.
 
-### 10.4. Ví dụ workflow GitHub Actions cho GHCR: publish từ main
+### 10.4. Sample GitHub Actions Workflow for GHCR: Publishing from `main`
 
-Ví dụ sau dùng **`GITHUB_TOKEN` do GitHub Actions cấp tự động**, không dùng registry admin PAT dài hạn. Nó giả định repository có Dockerfile hợp lệ và đã bật quyền publish packages phù hợp. Các version action minh họa; production nên **pin actions bằng commit SHA đã duyệt**, review nguồn và cập nhật theo policy.
+This example uses the **`GITHUB_TOKEN` automatically issued by GitHub Actions** instead of a long-lived registry admin PAT. It assumes the repository has a valid Dockerfile and appropriate package publishing permissions enabled. Action versions are illustrative; production should **pin reviewed commit SHAs**, audit sources, and update per policy.
 
 ```yaml
 name: Build reviewed commit image
@@ -871,24 +871,24 @@ jobs:
           tags: ${{ env.IMAGE }}:${{ github.sha }}
 ```
 
-Diễn giải:
+Explanation:
 
-- Job **chỉ nhận sự kiện push vào main**, không chạy publishing credentials với PR trigger trực tiếp. Điều kiện quan trọng là main phải được bảo vệ khỏi commit chưa review.
-- Workflow mặc định `contents: read`, chỉ job `publish` được cấp `packages: write` ngoài quyền đọc source.
-- `GITHUB_TOKEN` có vòng đời gắn workflow/job và quyền theo GitHub permissions; nó **không mặc nhiên hẹp đến đúng một image name trên mọi tổ chức**. GHCR package/repository visibility và permissions vẫn phải được kiểm tra, có thể cần policy hẹp hơn ở namespace/organization.
-- Ghép image name dạng lowercase bằng Bash vì OCI registry names thường cần lowercase. Ví dụ này dành cho GitHub-hosted Bash runner; môi trường khác cần normalize theo shell tương ứng.
-- Tag `github.sha` gắn với commit nhưng vẫn là **tag mutable nếu registry cho ghi đè**; ghi digest thực tế do Buildx push trả về cho release ledger.
-- Nếu Dockerfile cần private package, phải **bổ sung BuildKit secret input riêng** với read-only credential, không thay bằng `ARG PRIVATE_TOKEN`. Ví dụ này không truyền build-time secret.
-- Pipeline production cần tests/scans trước publish và kiểm soát concurrency/release approvals; đây là **mẫu tập trung vào cấp quyền registry**, không phải complete supply-chain policy.
+- The job **triggers only on pushes to `main`**, never running publishing credentials directly on PR triggers. Crucially, `main` must be protected against unreviewed commits.
+- Workflow defaults to `contents: read`; only the `publish` job receives `packages: write` in addition to source read access.
+- `GITHUB_TOKEN` is scoped to the workflow/job lifecycle and GitHub permissions; it **is not automatically narrowed to a single image name in all organization configurations**. Check GHCR package/repository visibility and permissions; narrower org/namespace policies may still be needed.
+- Lowercasing the image name in Bash is required because OCI registry names must normally be lowercase. This applies to GitHub-hosted Bash runners; other environments must normalize via their shell.
+- The `github.sha` tag ties to the commit yet remains a **mutable tag if the registry allows overwrites**; record the actual digest returned by Buildx push in your release ledger.
+- If the Dockerfile needs private packages, **add a separate BuildKit secret input** with a read-only credential rather than `ARG PRIVATE_TOKEN`. This example passes no build-time secrets.
+- Production pipelines need pre-publish tests/scans, concurrency controls, and release approvals; this **sample focuses on registry permission scoping**, not a complete supply-chain policy.
 
-**Lưu ý bảo mật GitHub Actions:** Những đoạn biểu thức `${{ ... }}` trong nguồn ví dụ khi được tạo ra dưới dạng Markdown thực tế là biểu thức GitHub Actions. Secrets không được đưa vào PR untrusted chỉ bằng việc thêm chúng vào file YAML; phải xét đúng loại event và GitHub trust boundary, đặc biệt `pull_request_target`.
+**GitHub Actions Security Note:** `${{ ... }}` expressions in the Markdown example represent real GitHub Actions expression syntax. Secrets are not withheld from untrusted PRs merely by listing them in YAML; evaluate the exact event type and GitHub trust boundaries, especially `pull_request_target`.
 
-### 10.5. Nếu cần private package token trong protected publish job
+### 10.5. When a Private Package Token Is Needed in a Protected Publish Job
 
-Một cách Buildx trực tiếp từ CI (dùng một môi trường đã inject token):
+Direct Buildx CLI approach in CI (with an injected env variable):
 
 ```bash
-# Chỉ trong trusted publishing job; CI cấp biến PRIVATE_PKG_READ_TOKEN.
+# Only inside a trusted publishing job; CI supplies PRIVATE_PKG_READ_TOKEN.
 set +x
 docker buildx build \
   --secret id=private_pkg_token,env=PRIVATE_PKG_READ_TOKEN \
@@ -897,7 +897,7 @@ docker buildx build \
   .
 ```
 
-Dockerfile dùng:
+Dockerfile usage:
 
 ```dockerfile
 # syntax=docker/dockerfile:1
@@ -906,26 +906,26 @@ RUN --mount=type=secret,id=private_pkg_token,required=true \
     test -s /run/secrets/private_pkg_token
 ```
 
-Các đoạn này là **skeleton**; không tự thực hiện download package hay push hoàn chỉnh, và image/reference/token là placeholders. Trong workflow thật, bổ sung bước download từ repository đúng quyền read-only, kiểm soát artifact output và kiểm chứng không ghi token vào layer/cache/logs.
+These snippets are **skeletons**; they do not perform a full package download or push, and image/reference/token values are placeholders. In real workflows, add the download step against a read-only-scoped repository, control artifact outputs, and verify tokens never enter layers, caches, or logs.
 
-Đối với GitHub Actions, có thể dùng cơ chế `secrets`/`secret-envs`/`secret-files` của Buildx action tùy phiên bản và nội dung nguồn; đảm bảo secret IDs khớp Dockerfile mount và input chỉ được truyền trong **trusted job**.
+In GitHub Actions, you can pass secrets via `secrets`/`secret-envs`/`secret-files` on the Buildx action depending on version and source; verify secret IDs match Dockerfile mounts and pass inputs **only in trusted jobs**.
 
-### 10.6. OIDC federation: giảm nhu cầu token dài hạn
+### 10.6. OIDC Federation: Reducing Long-Lived Tokens
 
-Một số registry/cloud providers hỗ trợ GitHub Actions/GitLab/other CI runner lấy **short-lived registry credentials** bằng OIDC workload identity. Quy trình khái niệm:
+Several registries and cloud providers let GitHub Actions/GitLab/other CI runners obtain **short-lived registry credentials** via OIDC workload identity. Conceptual flow:
 
-1. CI job được chạy trên branch/environment đã được tin cậy.
-2. CI phát hành OIDC token mô tả job identity/claims.
-3. Cloud IdP hoặc credential broker xác minh issuer, audience và claims (repo, ref, environment, workflow).
-4. Broker cấp short-lived access token chỉ có pull/push trên repository đã chọn.
-5. CI dùng token này để login/push, sau đó token hết hạn hoặc được revoke khi cần.
-6. Audit gắn credential với run ID/source revision, không gắn với tài khoản người dùng cá nhân.
+1. The CI job runs on a trusted branch/environment.
+2. CI mints an OIDC token describing job identity/claims.
+3. The cloud IdP or credential broker verifies issuer, audience, and claims (repo, ref, environment, workflow).
+4. The broker issues a short-lived access token scoped solely to pull/push on the selected repository.
+5. CI uses the token to log in/push, after which the token expires or can be revoked.
+6. Audits tie credentials to the run ID and source revision rather than a personal user account.
 
-OIDC token **không phải registry password phổ dụng**; cần cấu hình trust ở cloud/registry và đổi lấy credential qua bước được provider hỗ trợ. Chỉ cấp CI permission `id-token: write` cho **job thực sự cần OIDC**, không mở mặc định cho mọi job.
+An OIDC token **is not a universal registry password**; configure trust in the cloud/registry and exchange it via a provider-supported step. Grant CI permission `id-token: write` **only to jobs that truly use OIDC**, never globally by default.
 
-### 10.7. Release ledger và digest của artifact
+### 10.7. Release Ledger and Artifact Digest
 
-Sau publish, ghi:
+After publishing, record:
 
 ```text
 source_commit: <COMMIT_SHA>
@@ -939,27 +939,27 @@ sbom/provenance: <APPROVED_REFERENCE>
 approver: <RELEASE_OWNER_OR_POLICY>
 ```
 
-Dữ liệu ở bảng trên là placeholders. Registry **manifest/index digest** là định danh content-addressed được phân phối; `docker image inspect .Id` thường là **image config digest cục bộ** và không được tự đồng nhất với registry manifest digest. Với multi-platform images, phải hiểu digest của index/manifest phù hợp để pin artifacts cho các platforms.
+Values above are placeholders. The registry **manifest/index digest** is the distributed content-addressed identifier; `docker image inspect .Id` is typically the **local image config digest** and must not be equated with the registry manifest digest. For multi-platform images, record the appropriate index/manifest digests to pin artifacts across platforms.
 
-Không publish production chỉ vì có tag `latest`; promotion nên dựa vào **digest/attestation của build đã được kiểm thử**.
+Never publish to production just because a `latest` tag exists; promotion should rely on the **digest/attestation of a tested build**.
 
-## 11. Deployment: registry pull-only và runtime secrets riêng build secrets
+## 11. Deployment: Pull-Only Registry Access and Runtime Secrets Separate from Build Secrets
 
-### 11.1. Deploy job cần những quyền nào?
+### 11.1. Which Permissions Does a Deploy Job Need?
 
-Một deployment với image đã build có thể chỉ cần:
+Deploying an already-built image may require only:
 
-- Quyền đọc release metadata/digest đã phê duyệt.
-- Quyền điều khiển **môi trường triển khai** (Swarm manager, Docker host hoặc orchestrator API) theo RBAC được ủy quyền.
-- Registry credential **pull-only** hoặc cơ chế image pull identity của node.
-- Runtime secrets manager access cho **đúng workload** được deploy, không lấy build-time package token.
-- Read-only observability/health/smoke-test permissions sau rollout.
+- Read access to approved release metadata/digests.
+- Control over the **deployment environment** (Swarm manager, Docker host, or orchestrator API) per authorized RBAC.
+- A **pull-only** registry credential or node-level image pull identity.
+- Runtime secret manager access for the **exact deployed workload**, never build-time package tokens.
+- Read-only observability/health/smoke-test permissions after rollout.
 
-**Phân tách:** Deploy API permission có thể rất mạnh đối với môi trường. Ngay cả khi registry token chỉ pull, một job có quyền Docker daemon production toàn phần vẫn cần review, approval và audit. Least privilege phải được áp dụng cho **cả deploy controller**, không chỉ registry.
+**Separation:** Deploy API permissions can be very powerful over the target environment. Even with a pull-only registry token, a job with full production Docker daemon access still requires review, approval, and auditing. Least privilege applies to the **deploy controller as well**, not just the registry.
 
-### 11.2. Compose triển khai image đã phát hành, không build lại tùy ý
+### 11.2. Compose Deploys Released Images Rather Than Rebuilding Arbitrarily
 
-Mẫu Compose runtime:
+Runtime Compose template:
 
 ```yaml
 services:
@@ -976,43 +976,43 @@ services:
       - /tmp
 ```
 
-Đây là ví dụ minh họa, **không chạy nguyên văn**: digest placeholder chưa hợp lệ và ứng dụng có thể cần network, secrets, user, writable volume, ports hoặc healthcheck phù hợp. Ý chính:
+This is an illustrative example, **do not run verbatim**: the placeholder digest is invalid, and the application may need specific networks, secrets, users, writable volumes, ports, or healthchecks. Key points:
 
-- Source code/BuildKit token **không nằm trong runtime Compose spec**.
-- Deploy bằng image digest đã được kiểm thử thay vì tag mutable.
-- Host/node có quyền pull-only theo registry policy.
-- Runtime permissions (non-root, mounts, security context) được kiểm chứng riêng.
-- Thay image digest tạo yêu cầu rollout/recreate; `docker compose restart` không tự đổi image bytes.
-- Compose `build:` nên vắng mặt trong deploy definition nếu kiến trúc yêu cầu chỉ dùng artifact đã phát hành; không cho production tự build lại.
+- Source code and BuildKit tokens **do not belong in runtime Compose specs**.
+- Deploy by tested image digest instead of a mutable tag.
+- The host/node holds pull-only registry permissions per policy.
+- Runtime permissions (non-root, mounts, security context) are verified independently.
+- Changing the image digest triggers rollout/recreation; `docker compose restart` does not automatically update image bytes.
+- Compose `build:` should be absent from deployment specs when architecture mandates deploying only pre-released artifacts; never let production rebuild from source on the fly.
 
-### 11.3. Swarm service và truyền registry auth
+### 11.3. Swarm Services and Passing Registry Auth
 
-Trong Swarm, manager định nghĩa service, workers có thể phải pull image trên từng Docker Engine. Một số workflow sử dụng:
+In Swarm, the manager defines the service while worker nodes may need to pull the image onto each Docker Engine. Some workflows use:
 
 ```bash
-# Chỉ minh họa, yêu cầu manager có quyền và registry auth phù hợp.
+# Illustrative only; requires manager privileges and proper registry auth.
 docker service create \
   --name api \
   --with-registry-auth \
   registry.example.com/team/api@sha256:REPLACE_WITH_REAL_DIGEST
 ```
 
-`--with-registry-auth` có thể chuyển registry authentication material từ client sang Swarm để nodes đủ quyền pull image theo cơ chế Swarm; đây là **đường truyền credential vào cluster state/control plane**, không phải cờ vô hại. Với credential có quyền push hoặc admin, rủi ro lan rộng; nếu dùng phải là **pull-only scoped credential**, TTL/rotation và bảo mật manager state phù hợp. Đừng in tokens/stack env vào logs.
+`--with-registry-auth` transfers registry authentication material from the client into Swarm so nodes can pull the image per Swarm mechanics; this is a **channel sending credentials into cluster state/control plane**, not a harmless flag. With a push or admin credential, exposure widens; if used, supply a **pull-only scoped credential** with appropriate TTL/rotation and secured manager state. Never print tokens or stack env to logs.
 
-Một lựa chọn khác tùy hạ tầng là cấp image-pull identity trực tiếp cho từng node qua cơ chế registry/credential helper hoặc platform policy được hỗ trợ. Phải hiểu cách credential được giữ/luân chuyển và phiên bản Engine.
+An alternative, depending on infrastructure, is provisioning image-pull identity directly on each node via supported registry/credential helpers or platform policy. Understand how credentials are retained/rotated and Engine versions.
 
-### 11.4. Runtime secrets không phải GitHub/CI build secrets
+### 11.4. Runtime Secrets Are Not GitHub/CI Build Secrets
 
-Ví dụ app cần một file mật khẩu database runtime:
+For an application needing a runtime database password file:
 
-- Tạo/rotate secret ở runtime secret manager hoặc Swarm secrets theo quy trình.
-- Chỉ service có nhu cầu được mount secret.
-- App process đọc file tại runtime, không ghi secrets ra stdout.
-- Build pipeline **không** cần và không được nhận DB password production.
-- Có plan rotation/restart rollout khi secret thay đổi.
-- Không gửi runtime secrets qua `ARG` hoặc `COPY`.
+- Create/rotate the secret in a runtime secret manager or Swarm secrets per procedure.
+- Mount the secret only into the service that needs it.
+- The app process reads the file at runtime without logging secrets to stdout.
+- The build pipeline **neither needs nor receives** the production DB password.
+- Have a rotation/restart rollout plan when the secret changes.
+- Never deliver runtime secrets via `ARG` or `COPY`.
 
-Ví dụ khai báo Compose conceptual:
+Conceptual Compose declaration:
 
 ```yaml
 services:
@@ -1026,11 +1026,11 @@ secrets:
     external: true
 ```
 
-Cơ chế cấp secret external cụ thể **phụ thuộc Compose implementation/orchestrator**. Đây là bản khai báo mô hình, không tự tạo hay bảo vệ secret nếu nhà cung cấp chưa cấu hình. Không copy file plaintext production vào source để “làm Compose có secret”.
+Exact external secret delivery **depends on the Compose implementation/orchestrator**. This is a model declaration and does not create or secure the secret if the provider is unconfigured. Never copy plaintext production secret files into source just to "give Compose a secret".
 
-### 11.5. Production không cần biết token push đã dùng trong CI
+### 11.5. Production Needs No Knowledge of the CI Push Token
 
-Một pipeline chuẩn kết thúc với:
+A clean pipeline ends with:
 
 ```text
 Build step:
@@ -1045,61 +1045,61 @@ Deploy step:
   rollout and smoke test
 ```
 
-Nếu production container phải mang token push để ứng dụng khởi động, đó là tín hiệu thiết kế sai trừ khi ứng dụng thật sự là một **registry publisher** được phê duyệt và có chính sách riêng. Service HTTP thông thường không cần quyền publish images.
+If a production container must carry a push token to start, that signals a design flaw unless the app is explicitly an authorized **registry publisher** with its own policy. Ordinary HTTP services need no image-publishing permissions.
 
-## 12. Runbook chẩn đoán: đăng nhập được nhưng pull/push/build vẫn thất bại
+## 12. Diagnostic Runbook: Logged In Yet Pull/Push/Build Still Fails
 
-Một lỗi `unauthorized` hoặc `permission denied` không tự nói rõ credential sai, quyền repo sai hay secret bị mount sai. Bước đầu tiên là **xác định thao tác nào thất bại**: registry authentication, repository authorization, build-time download, image push, cache export hay deploy-time pull.
+An `unauthorized` or `permission denied` error does not by itself clarify whether credentials are wrong, repository scope is wrong, or a secret mount failed. First **identify which operation failed**: registry authentication, repository authorization, build-time download, image push, cache export, or deploy-time pull.
 
-### 12.1. Ma trận lỗi phổ biến
+### 12.1. Common Failure Matrix
 
-| Triệu chứng | Nguồn lỗi có thể | Bằng chứng và cách xử lý đúng |
+| Symptom | Possible Cause | Evidence and Correct Remediation |
 | --- | --- | --- |
-| `docker login` thất bại | Token hết hạn, username sai, registry host/CA/proxy/network không phù hợp | Xác nhận issuer, audience, TTL, hostname/CA; không in token; xin scoped token đúng |
-| `docker login` thành công nhưng `pull` bị từ chối | Có danh tính nhưng không có `pull` trên đúng repository/tag | Kiểm tra repository path và quyền pull, registry audit; không cấp admin |
-| `pull` được nhưng `push` báo `denied: requested access to the resource is denied` | Pull-only token hoặc namespace/tag policy | Review push permission đúng repo, protected tags, quota và audit |
-| `insufficient_scope` | Registry token thiếu action/repo scope | Xem repo/action thực tế của request và IAM policy; cấp tối thiểu scope còn thiếu |
-| `403 Forbidden` sau khi đã xác thực | Có thể thiếu quyền ở repository/tag, organization policy chặn, hoặc provider dùng cơ chế từ chối khác | So provider-specific registry audit và scope; không tự kết luận chỉ từ HTTP code hoặc nâng thành admin |
-| `401 Unauthorized` lúc request `/v2/` | Có thể là bước auth challenge bình thường hoặc thiếu auth sau challenge | Xem luồng authentication đầy đủ, không kết luận chỉ từ một status 401 |
-| CI push vào `team/api` nhưng chỉ có quyền `team/web` | Repository name/tag sai | Đối chiếu fully qualified image reference và scope; không mở quyền namespace toàn tổ chức |
-| Image push thành công nhưng cache export bị từ chối | Cache repo có auth riêng | Kiểm tra `--cache-to ref` và quyền push `team/api-buildcache` |
-| `--cache-from` không dùng được | Cache repo pull bị chặn, manifest không tồn tại hoặc driver unsupported | Xác nhận quyền pull cache, cache tag/ref và Buildx driver |
-| BuildKit báo `missing required secret` | `--secret` không truyền, secret ID sai hoặc source file không tồn tại | Đối chiếu `id=...` trong Dockerfile và CLI; kiểm tra existence/permissions của file dummy |
-| `RUN` báo `permission denied` khi đọc secret mount | RUN user không có quyền đọc target, UID/GID/mode sai | Xem `USER` và `target/uid/gid/mode`; không chmod secret thành world-readable |
-| `RUN npm ci` 401 dù secret mount tồn tại | Token sai scope/TTL, npm registry mapping, config path/home không khớp | Kiểm tra tool đang đọc config đúng user/path và token chỉ read-only đúng package |
-| Git private fetch thất bại trước Dockerfile RUN | Credentials thuộc remote Git **context fetch**, không phải RUN mount | Cấu hình Git context auth/SSH theo BuildKit source provider |
-| `RUN git clone` báo host key verification failed | Host key chưa trusted hoặc không đúng | Dùng known_hosts xác thực, không tắt `StrictHostKeyChecking` |
-| Job PR không có secret | CI cố ý không cấp token cho untrusted event | Xây PR test không cần secrets hoặc dùng trusted broker, không tự chuyển sang privileged trigger |
-| Login có hiệu lực ở host shell nhưng builder remote bị từ chối | Docker context/Buildx driver, credential forwarding, transport, registry CA khác | Kiểm tra selected builder, session auth, network policy và quyền builder |
-| Registry push hết hạn giữa build dài | Credential TTL ngắn hơn window cần publish, token renew path thiếu | Refresh qua provider theo policy trước push, tách build và publish; không tăng TTL vô hạn |
-| `docker history` thấy token | Secret đã xuất hiện trong command/ARG/ENV/layer metadata | Dừng publish, revoke, điều tra history/layers/cache/logs; rebuild sạch |
-| Token không xuất hiện trong history nhưng image nghi có bí mật | Có thể nằm trong file/layer/output/attestation | Review layer/artifacts/cache/provenance; không coi history grep là bằng chứng đủ |
-| Deploy fail khi workers pull image | Pull-only identity chưa tới đúng node, image digest/tag sai, registry/network error | Kiểm tra workers auth và image manifest/platform, Swarm auth transport nếu dùng |
-| Release pipeline bị cache poisoning | Untrusted branch có quyền ghi cùng cache ref với protected build | Tách cache repo/refs/quyền, verify rebuild/artifact provenance và invalidate cache nghi ngờ |
-| Build qua nhưng runtime fail do thiếu DB secret | Runtime secret manager/config không được cấp | Sửa deploy secrets, **không** bake DB token vào Dockerfile |
-| Job có `DOCKER_CONFIG` riêng nhưng vẫn leak | Script log config, uploads home directory, shared credential helper hoặc retained runner state | Review artifact collection, helper, cleanup, runner isolation và log access |
-| Token vừa revoke nhưng node vẫn pull được image | Node có image/cache local hoặc credential refresh/session tồn tại theo provider | Kiểm tra runtime pull path và registry audit; không dùng local cached image làm bằng chứng token còn hiệu lực |
+| `docker login` fails | Expired token, wrong username, registry host/CA/proxy/network mismatch | Confirm issuer, audience, TTL, hostname/CA; never print token; request scoped token |
+| `docker login` succeeds yet `pull` denied | Authenticated identity lacks `pull` on target repository/tag | Check repository path, pull rights, and registry audit; do not grant admin |
+| `pull` works yet `push` says `denied: requested access to the resource is denied` | Pull-only token or namespace/tag policy | Review push permission on exact repo, protected tags, quotas, and audit |
+| `insufficient_scope` | Registry token lacks required action/repo scope | Inspect requested repo/action and IAM policy; add minimal missing scope |
+| `403 Forbidden` after authentication | Missing repository/tag rights, org policy block, or provider-specific denial | Check provider-specific registry audit and scope; do not guess solely from HTTP code or escalate to admin |
+| `401 Unauthorized` requesting `/v2/` | May be normal auth challenge or missing auth after challenge | Inspect full auth flow; do not conclude from a single 401 status |
+| CI pushes `team/api` while scoped to `team/web` | Wrong repository name/tag | Compare fully qualified image ref against scope; do not open org-wide namespace |
+| Image push succeeds yet cache export denied | Cache repo has separate auth | Check `--cache-to ref` and push rights on `team/api-buildcache` |
+| `--cache-from` fails | Cache repo pull blocked, missing manifest, or unsupported driver | Verify cache pull rights, cache tag/ref, and Buildx driver |
+| BuildKit reports `missing required secret` | `--secret` omitted, wrong secret ID, or missing source file | Match `id=...` across Dockerfile and CLI; verify dummy file existence/permissions |
+| `RUN` gets `permission denied` reading secret mount | `RUN` user lacks read rights on target; wrong UID/GID/mode | Check `USER` and `target/uid/gid/mode`; never chmod secret world-readable |
+| `RUN npm ci` returns 401 despite secret mount | Wrong token scope/TTL, npm registry mapping, config path/home mismatch | Verify tool reads config for active user/path and token is read-only for package |
+| Private Git fetch fails before Dockerfile `RUN` | Credentials belong to remote Git **context fetch**, not `RUN` mount | Configure Git context auth/SSH per BuildKit source provider |
+| `RUN git clone` reports host key verification failed | Untrusted or mismatched host key | Supply verified `known_hosts`; never disable `StrictHostKeyChecking` |
+| PR job has no secret | CI intentionally withholds tokens from untrusted events | Design secret-free PR tests or use a trusted broker; never switch to a privileged trigger |
+| Host shell logged in yet remote builder denied | Different Docker context/Buildx driver, credential forwarding, transport, or registry CA | Check selected builder, session auth, network policy, and builder permissions |
+| Registry push expires mid-build | Credential TTL shorter than publish window; no refresh path | Mint/refresh via provider per policy before push; split build and publish instead of endless TTL |
+| `docker history` shows token | Secret leaked via command/`ARG`/`ENV`/layer metadata | Halt publish, revoke, audit history/layers/cache/logs; rebuild cleanly |
+| Token absent from history yet image suspected of holding secret | Secret may be in file/layer/output/attestation | Audit layers/artifacts/cache/provenance; never treat `history` grep as full proof |
+| Deploy fails when Swarm workers pull image | Pull-only identity absent on nodes, wrong digest/tag, registry/network error | Check worker auth, image manifest/platform, and Swarm auth transport if used |
+| Release pipeline hit by cache poisoning | Untrusted branch allowed to write same cache ref as protected build | Split cache repos/refs/permissions, verify rebuilds/provenance, invalidate suspect cache |
+| Build passes yet runtime fails missing DB secret | Runtime secret manager/config not supplied | Fix deploy secrets; **never** bake DB tokens into Dockerfile |
+| Job uses isolated `DOCKER_CONFIG` yet still leaks | Script logs config, uploads home dir, shared credential helper, or persistent runner state | Audit artifact collection, helpers, cleanup, runner isolation, and log access |
+| Token revoked yet node still pulls image | Node has local image/cache or provider session refresh window | Inspect runtime pull path and registry audit; never treat cached pulls as token validity |
 
-### 12.2. Trình tự sáu bước tránh cấp quyền quá rộng
+### 12.2. Six-Step Sequence to Avoid Over-Privilege
 
-**Bước 1 — Xác định identity và trust level.** Đây là job PR, protected main, release hay deploy? Runner do ai vận hành? Docker context/Buildx builder nào được dùng? Có PR-supplied scripts không? **Không** bắt đầu bằng yêu cầu admin token.
+**Step 1 — Identify identity and trust level.** Is this a PR, protected `main`, release, or deploy job? Who operates the runner? Which Docker context/Buildx builder is selected? Are PR-supplied scripts running? **Never** start by asking for an admin token.
 
-**Bước 2 — Xác định thao tác và tài nguyên.** Ví dụ "push manifest vào `registry.example.com/team/api:COMMIT_SHA`" khác "pull base image `team/base@sha256:...`", và khác "push BuildKit cache `team/api-buildcache:main`". Ghi hostname/repository/action chính xác, **không ghi token**.
+**Step 2 — Identify exact operation and resource.** For example, "push manifest to `registry.example.com/team/api:COMMIT_SHA`" differs from "pull base image `team/base@sha256:...`", and differs from "push BuildKit cache `team/api-buildcache:main`". Record exact hostname/repository/action, **never record the token**.
 
-**Bước 3 — Kiểm tra token đã được phát hành đúng nơi chưa.** Secret store/credential broker có inject token tới đúng trusted job? Token còn hạn và đúng issuer/audience/repository scope không? Ghi run ID/policy ID, không log raw token hay decode JWT payload từ token thật vào ticket.
+**Step 3 — Verify token issuance.** Did the secret store/credential broker inject the token into the intended trusted job? Is the token unexpired with matching issuer/audience/repository scope? Record run ID/policy ID; never log raw tokens or paste decoded real JWT payloads into tickets.
 
-**Bước 4 — Kiểm tra cách token được chuyển.** Đối với registry: Docker login helper/config và credential session. Đối với BuildKit `RUN`: secret id, target, RUN user và source mode. Với remote Git context: credential fetch. Với runtime: node pull identity hoặc Swarm auth transport. **Không** sửa sai tầng.
+**Step 4 — Verify token transport.** For registry: Docker login helper/config and credential session. For BuildKit `RUN`: secret ID, target, `RUN` user, and source mode. For remote Git context: context fetch credentials. For runtime: node pull identity or Swarm auth transport. **Do not** patch the wrong layer.
 
-**Bước 5 — Thử lại bằng quyền tối thiểu.** Sau khi sửa đúng scope/config, test thao tác **được phép** (ví dụ push vào test repo được duyệt), đồng thời kiểm chứng thao tác **không được phép** vẫn bị chặn theo policy. Không thử push/delete vào production repo chỉ để chứng minh token có quá nhiều quyền.
+**Step 5 — Retry with minimal scope.** After fixing scope/config, test the **permitted** operation (e.g., pushing to an approved test repo) and confirm **unauthorized** operations remain blocked by policy. Never attempt to push/delete in a production repo just to prove a token is overprivileged.
 
-**Bước 6 — Ghi bằng chứng và phòng ngừa.** Lưu release/job IDs, action, repository, TTL/policy, builder identity, image digest, error reason, remediation và audit logs đã redaction. Không tiếp tục phát hành nếu có dấu hiệu credential đã bị lộ.
+**Step 6 — Record evidence and prevent recurrence.** Store release/job IDs, action, repository, TTL/policy, builder identity, image digest, error reason, remediation, and redacted audit logs. Halt release if any sign of credential exposure appears.
 
-### 12.3. Không debug bằng cách bật in toàn bộ môi trường
+### 12.3. Never Debug by Dumping the Entire Environment
 
-Những lệnh/hành động cần tránh trên job có secrets:
+Commands/actions to avoid in jobs holding real secrets:
 
 ```bash
-# KHÔNG chạy trong job chứa credentials thật:
+# NEVER run in jobs containing real credentials:
 env
 printenv
 set -x
@@ -1107,139 +1107,139 @@ cat "$HOME/.docker/config.json"
 cat /run/secrets/private_pkg_token
 ```
 
-Đặc biệt, dòng cuối chỉ là **mẫu cấm**, không có file thực tế trong bài. Chỉ cần xác nhận đường dẫn secret tồn tại/quyền đúng bằng các phép test **không đọc nội dung ra logs**, rồi kiểm tra authorization qua thao tác được phép trên tài nguyên test.
+In particular, the last line is purely a **prohibited example**; no such file exists in this lesson. Verify secret path existence and permissions with checks **that do not print contents to logs**, then test authorization via an allowed action on a test resource.
 
-Một cách ghi evidence tương đối an toàn (vẫn cần quyền xem Docker config và lọc output):
+A relatively safe way to record environment evidence (still requiring authorization to view Docker config and filter output):
 
 ```bash
 docker context show
 docker version
 docker buildx ls
 
-# Hướng dẫn kiểm tra build frontend thay vì in token:
+# Check build frontend help instead of printing tokens:
 docker build --help
 docker buildx build --help
 ```
 
-Ngay cả Docker/CI metadata cũng có thể có tên tổ chức/repo nhạy cảm; chỉ chia sẻ theo phạm vi được ủy quyền. Không cung cấp toàn bộ `docker info`, registry policies hoặc build logs ra kênh công khai nếu chứa private endpoints.
+Even Docker/CI metadata can reveal sensitive org/repo names; share only within authorized channels. Never post full `docker info`, registry policies, or build logs publicly if they contain private endpoints.
 
-### 12.4. Kiểm tra token đã đủ quyền mà không yêu cầu các quyền thừa
+### 12.4. Verify a Token Has Enough Rights Without Demanding Excess Rights
 
-Ví dụ publish service image: token có `pull,push` đúng `team/api`, không có `delete`. Nếu registry provider yêu cầu quyền cụ thể như repository create, package write hay token exchange, cần điều chỉnh **theo tính năng thực của provider**. Không dùng admin role làm chuẩn so sánh cuối cùng.
+For publishing a service image: a token with `pull,push` on `team/api` needs no `delete`. If a registry provider requires specific rights such as repository creation, package write, or token exchange, adjust **based on actual provider behavior**. Never use an admin role as the baseline.
 
-Có thể xây policy tests với mock registry hoặc test repo:
+Build policy tests against a mock registry or test repo:
 
-- Positive: pull đúng repo và push một image lab tag mới theo CI test.
-- Negative: token không push được sang repo khác.
-- Negative: pull-only deploy identity không push được.
-- Negative: PR job không có publishing secret.
-- Negative: BuildKit RUN `required=true` thiếu secret sẽ fail.
-- Positive: App runtime có runtime secret cần thiết, nhưng không có registry publishing credential.
+- Positive: pull from the target repo and push a new lab CI test tag.
+- Negative: token cannot push to a different repo.
+- Negative: pull-only deploy identity cannot push.
+- Negative: PR job lacks publishing secrets.
+- Negative: BuildKit `RUN` with `required=true` fails when the secret is missing.
+- Positive: App runtime receives its needed runtime secret but holds no registry publishing credential.
 
-Các negative tests phải được thực hiện **trong môi trường test được cấp phép**, không thử vượt authorization trên repository của đội khác.
+Execute negative tests **only in an authorized test environment**—never probe authorization on another team's repository.
 
-## 13. Rotation, revocation, incident response và chính sách duy trì quyền tối thiểu
+## 13. Rotation, Revocation, Incident Response, and Sustaining Least Privilege
 
-### 13.1. Vòng đời credential tốt
+### 13.1. Sound Credential Lifecycle
 
 ```mermaid
 flowchart LR
-    Request["Job bắt đầu\nidentity được xác thực"] --> Grant["Broker/registry cấp token\nrepo/action scope + TTL"]
-    Grant --> Use["Một job/step tin cậy\npull/push hoặc build secret"]
-    Use --> Verify["Ghi digest / audit\nkhông ghi token"]
-    Verify --> Expire["Token hết hạn/revoke\nrunner cleanup"]
-    Expire --> Review["Đối chiếu policy\nvà sử dụng thực tế"]
+    Request["Job starts\nidentity authenticated"] --> Grant["Broker/registry mints token\nrepo/action scope + TTL"]
+    Grant --> Use["One trusted job/step\npull/push or build secret"]
+    Use --> Verify["Record digest / audit\nnever log token"]
+    Verify --> Expire["Token expires/revoked\nrunner cleaned up"]
+    Expire --> Review["Reconcile policy\nvs. actual usage"]
 ```
 
-Đối với credentials dài hạn bắt buộc tồn tại (do giới hạn nhà cung cấp), cần service account riêng với rotation schedule, secret store, ownership, revocation plan và alert khi không dùng trong thời gian dài. Tránh PAT cá nhân có quyền trên nhiều projects và không có thời hạn hết hạn.
+Where long-lived credentials are unavoidable (due to provider limits), use a dedicated service account with a rotation schedule, secret store, owner, revocation plan, and alerts for unused dormancy. Avoid personal PATs spanning many projects with no expiration.
 
-### 13.2. Token hết hạn ngắn nhưng pipeline chạy lâu
+### 13.2. Short-Lived Tokens When Pipelines Run Long
 
-Nếu Docker build cần 40 phút còn token chỉ tồn tại 15 phút, cần phân biệt **token dùng lúc nào**:
+If a Docker build takes 40 minutes while a token lasts 15 minutes, distinguish **when each token is needed**:
 
-- Build-time private dependency access cần credential còn hiệu lực khi fetch package.
-- Registry push token chỉ cần còn hiệu lực lúc push/export cache.
-- Remote builders/registry session có thể cần refresh riêng.
-- Đặt bước mint token **gần thời điểm cần** hoặc dùng credential helper có cơ chế refresh được phê duyệt.
-- Tách build/test khỏi publish để không giữ push token suốt toàn bộ thời gian test.
-- Không nâng TTL lên vài tháng chỉ vì job lâu; tối ưu pipeline/broker flow phù hợp.
+- Build-time private dependency access needs credentials only while fetching packages.
+- Registry push tokens need validity only during push/cache export.
+- Remote builders/registry sessions may require independent refresh.
+- Mint tokens **just before use** or use an approved refreshing credential helper.
+- Separate build/test from publish so a push token is not held throughout test execution.
+- Never extend TTLs to months merely because jobs are slow; optimize the pipeline/broker flow.
 
-Thời lượng 15 phút/40 phút ở đây là ví dụ, không phải chuẩn tất cả IdP/registry.
+The 15-minute/40-minute figures are illustrative, not universal across IdPs/registries.
 
-### 13.3. Khi nghi token bị lộ, ưu tiên containment
+### 13.3. When Suspecting Token Exposure, Prioritize Containment
 
-Quy trình theo mức độ nghiêm trọng:
+Severity-ordered response:
 
-1. **Ngăn tiếp tục sử dụng:** revoke/disable compromised token hoặc credentials ở issuer/registry; nếu job đang chạy, stop hoặc isolate job theo incident policy.
-2. **Giảm blast radius:** xem token có pull-only hay push/delete/admin, repos/scopes nào và thời gian còn hiệu lực.
-3. **Bảo toàn evidence có kiểm soát:** CI run IDs, logs đã redact, registry access/push/delete audit, image manifests/digests, builder/cache artifacts.
-4. **Kiểm tra integrity artifacts:** có image mới bị push, tag bị overwrite, cache bị đầu độc, signatures/attestations bất thường không?
-5. **Khôi phục:** rotate credentials ở secret manager, rebuild artifacts từ trusted source/runner/builder, pin digest và redeploy nếu cần.
-6. **Giải quyết nguyên nhân:** sửa pipeline trust separation, secret mount/ARG/ENV/COPY leak, log retention, repo RBAC, network isolation.
-7. **Xác minh:** token cũ bị từ chối ở hệ thống cấp quyền theo policy; job mới chỉ dùng token mới đủ scope; releases đã được kiểm thử lại.
-8. **Báo cáo:** timeline, impact, owner, audit trail, approvals và cải tiến kiểm soát.
+1. **Stop further use:** revoke/disable compromised tokens or credentials at the issuer/registry; if a job is running, stop or isolate it per incident policy.
+2. **Assess blast radius:** check whether the token was pull-only or push/delete/admin, which repos/scopes it covered, and its remaining validity.
+3. **Preserve controlled evidence:** CI run IDs, redacted logs, registry access/push/delete audits, image manifests/digests, builder/cache artifacts.
+4. **Verify artifact integrity:** were new images pushed, tags overwritten, caches poisoned, or unexpected signatures/attestations added?
+5. **Recover:** rotate credentials in the secret manager, rebuild artifacts from trusted source/runners/builders, pin digests, and redeploy if needed.
+6. **Remediate root cause:** fix pipeline trust separation, secret mount/ARG/ENV/COPY leaks, log retention, repo RBAC, and network isolation.
+7. **Verify:** confirm old tokens are rejected by policy; confirm new jobs use properly scoped new tokens; re-test releases.
+8. **Report:** timeline, impact, owners, audit trail, approvals, and control improvements.
 
-Nếu credential đã nằm trong public image layer, xóa tag không bảo đảm những bản image/layer đã pull/cache ở nơi khác biến mất. Phải coi token đã lộ, **revoke ngay** và điều tra nơi artifact được phân phối.
+If a credential entered a public image layer, deleting the tag does not erase copies already pulled/cached elsewhere. Treat the token as compromised, **revoke immediately**, and investigate where the artifact spread.
 
-### 13.4. Với build cache bị nghi không đáng tin
+### 13.4. Suspected Untrusted Build Cache
 
-Nếu một PR untrusted được phép push cache cùng key/ref với release workflow, cache có thể không còn là đầu vào đáng tin. Biện pháp:
+If an untrusted PR was allowed to push cache under the same key/ref as a release workflow, that cache is no longer a trusted input. Actions:
 
-- Cách ly cache namespace/ref theo trust level; release chỉ import cache từ nguồn approved.
-- Thu hẹp quyền push tới protected publishing identity.
-- Khi phát hiện cache compromise, invalidate/rebuild từ trusted inputs và kiểm chứng artifact/signatures.
-- Review provenance/attestations và source revision; không chỉ đổi một tag `cache:main` rồi tin hoàn toàn.
-- Bảo vệ cache registry against unauthorized delete/overwrite theo provider policy.
+- Isolate cache namespaces/refs by trust tier; releases import only from approved sources.
+- Restrict push permissions to protected publishing identities.
+- When cache compromise is detected, invalidate/rebuild cleanly from trusted inputs and verify artifacts/signatures.
+- Audit provenance/attestations and source revisions rather than simply renaming a `cache:main` tag and trusting it again.
+- Protect cache repositories against unauthorized deletion/overwriting per provider policy.
 
-Một build reproducible không chỉ cần khóa dependency: còn cần bảo vệ builder, cache, source checkout, toolchain và registry identity.
+Reproducible, trustworthy builds require protecting not only dependencies, but also builders, caches, source checkouts, toolchains, and registry identities.
 
-### 13.5. Audit: dấu hiệu quyền vượt mức cần thiết
+### 13.5. Auditing for Excessive Privileges
 
-Những câu hỏi nên hỏi định kỳ:
+Questions to ask periodically:
 
-| Kiểm tra | Dấu hiệu rủi ro | Biện pháp |
+| Check | Risk Signal | Remediation |
 | --- | --- | --- |
-| Token dùng cho PR | PR untrusted có push secret | Xóa credential khỏi job/event và cách ly runner |
-| Token dùng cho test | Test chỉ pull nhưng token có write/admin | Giảm repository scope hoặc đổi identity |
-| Registry repository | CI job push được namespace khác | Cấp quyền theo package/repository cụ thể |
-| TTL | Token tồn tại nhiều tháng không lý do | Short-lived/OIDC/rotation |
-| User identity | Job dùng PAT cá nhân của kỹ sư cũ | Service/workload identity có owner rõ |
-| Cache push | PR được overwrite trusted cache | Trust-split cache refs/RBAC |
-| Docker config | Config/auth entry nằm trên shared runner giữa jobs | Ephemeral config/runner + credential helper |
-| Build output | Secret có trong layers/history/provenance | Revoke, rebuild từ trusted context, scan |
-| Deployment | Runtime app có registry push token | Thay bằng pull-only node identity |
-| Registry operations | Push/delete ngoài lịch hoặc nơi không đúng | Audit/alert, protected tags, approval |
-| Rollback | Chỉ có mutable tag, không có digest | Release ledger/digest pin và retention |
-| Signing | Build/test job có key release không cần | Tách signing job/identity và approvals |
+| Token used by PRs | Untrusted PR holds push secret | Remove credentials from job/event and isolate runner |
+| Token used by tests | Tests only pull yet token has write/admin | Narrow repository scope or swap identity |
+| Registry repository | CI job can push to other namespaces | Scope permissions to exact package/repository |
+| TTL | Token valid for months without cause | Short-lived/OIDC/rotation |
+| User identity | Job uses former engineer's personal PAT | Workload/service identity with clear owner |
+| Cache push | PR can overwrite trusted cache | Trust-split cache refs/RBAC |
+| Docker config | Config/auth entry left on shared runner between jobs | Ephemeral config/runner + credential helper |
+| Build output | Secret found in layers/history/provenance | Revoke, rebuild from trusted context, scan |
+| Deployment | Runtime app holds registry push token | Replace with pull-only node identity |
+| Registry operations | Off-schedule or out-of-scope push/delete | Audit/alerts, protected tags, approvals |
+| Rollback | Only mutable tags exist, no digests | Release ledger/digest pinning and retention |
+| Signing | Build/test job holds release key unnecessarily | Separate signing job/identity and approvals |
 
-### 13.6. Runtime và secret assurance không kết thúc ở một job PASS
+### 13.6. Runtime and Secret Assurance Does Not End with One Passing Job
 
-Một job publish có thể PASS hôm nay, nhưng policy sẽ bị suy yếu nếu tổ chức:
+A publish job may pass today, yet policy degrades if the organization:
 
-- Thay branch protection cho phép push trực tiếp lên main.
-- Thêm untrusted workflow artifact vào job có quyền `packages: write`.
-- Chuyển runner sang shared self-hosted machine có Docker socket mà không isolation.
-- Mở cache repository thành public hoặc cho PR push.
-- Sao chép private package token vào `ENV` do build pipeline workaround.
-- Chuyển production deploy từ digest sang mutable tag.
-- Cho app runtime quyền registry push vì deploy pull lỗi.
-- Ngừng registry audit/credential rotation.
+- Relaxes branch protection to allow direct pushes to `main`.
+- Feeds untrusted workflow artifacts into a job with `packages: write`.
+- Moves runners to a shared self-hosted machine with an unisolated Docker socket.
+- Opens a cache repository publicly or allows PR pushes.
+- Copies a private package token into `ENV` as a build workaround.
+- Switches production deploys from digests to mutable tags.
+- Grants app runtime registry push rights to work around deploy pull failures.
+- Stops registry auditing or credential rotation.
 
-Cần quản trị thay đổi IAM/pipeline, periodic review và kiểm chứng lại khi cập nhật CI tool, Docker/BuildKit/Buildx version, registry provider hoặc trust boundary.
+Enforce IAM/pipeline change management, periodic reviews, and re-verification whenever CI tools, Docker/BuildKit/Buildx versions, registry providers, or trust boundaries change.
 
-## 14. Tình huống thực hành: chọn quyền đúng thay vì cấp admin
+## 14. Practice Scenarios: Choosing Scoped Permissions Instead of Admin
 
-### 14.1. Tình huống A — PR muốn chạy Docker build từ nhánh contributor
+### 14.1. Scenario A — A PR Wants to Run `docker build` from a Contributor Branch
 
-Một contributor gửi PR sửa Dockerfile và `package.json`. Job PR định dùng tài khoản `registry-admin` để pull private base image rồi chạy `npm ci` trên hosted runner.
+A contributor opens a PR editing `Dockerfile` and `package.json`. The PR job plans to use `registry-admin` to pull a private base image and run `npm ci` on a hosted runner.
 
-**Yêu cầu:** Phân loại trust level của source và nguy cơ npm lifecycle scripts. Nêu phương án test không có publishing credentials, dùng prebuilt/sanitized base hoặc credential broker được duyệt cho private pull. Vì sao masking secrets không bảo vệ được nếu PR script có quyền chạy `curl`?
+**Task:** Classify source trust level and npm lifecycle-script risks. Propose a test design without publishing credentials, using a prebuilt/sanitized base or an approved credential broker for private pulls. Why does secret masking fail if the PR script can run `curl`?
 
-**Điểm cần đạt:** Không cấp push/delete/admin hoặc production secrets cho PR chưa review; CI job và Docker/BuildKit runner isolation cũng phải được thiết kế.
+**Key takeaway:** Never grant push/delete/admin or production secrets to unreviewed PRs; isolate both the CI job and Docker/BuildKit runner.
 
-### 14.2. Tình huống B — Build cần download private npm package
+### 14.2. Scenario B — Build Needs to Download a Private npm Package
 
-Ứng dụng dùng private npm dependency, package registry yêu cầu token. Developer đề xuất:
+An application uses a private npm dependency requiring a registry token. A developer proposes:
 
 ```dockerfile
 ARG NPM_TOKEN
@@ -1247,27 +1247,27 @@ RUN npm config set //registry.example.com/:_authToken=$NPM_TOKEN \
     && npm ci
 ```
 
-**Yêu cầu:** Đánh giá đường lộ qua ARG/history/config/cache/logs. Thiết kế `RUN --mount=type=secret,id=npmrc,target=...` đúng user/mode, cấp read-only token chỉ package scope và lock dependencies. Những file nào tuyệt đối không được COPY vào final stage?
+**Task:** Assess exposure via ARG/history/config/cache/logs. Design `RUN --mount=type=secret,id=npmrc,target=...` with the right user/mode, a read-only token scoped to packages, and locked dependencies. Which files must never be `COPY`ed into the final stage?
 
-**Điểm cần đạt:** Secret mount bảo vệ file khỏi tự động commit nhưng không ngăn package install scripts độc hại đọc nó; cần dependency trust.
+**Key takeaway:** Secret mounts prevent automatic layer commits, but do not stop malicious package install scripts from reading the mount; dependency trust is still required.
 
-### 14.3. Tình huống C — Test job có thể xóa images của team khác
+### 14.3. Scenario C — A Test Job Can Delete Another Team's Images
 
-Một service account cho CI test có quyền pull toàn registry và admin project; job thực sự chỉ đọc image `team/base@sha256:...`.
+A CI test service account has registry-wide pull and project-admin permissions; the job actually reads only `team/base@sha256:...`.
 
-**Yêu cầu:** Đề xuất scope nhỏ nhất và cách kiểm chứng bằng policy test. Việc “pipeline hiện chưa gọi API delete” có phải bảo đảm account không thể gây hại nếu bị lộ không?
+**Task:** Propose minimal scope and policy-test verification. Does "the pipeline doesn't currently call the delete API" guarantee the account cannot cause harm if leaked?
 
-**Điểm cần đạt:** Hạ quyền trong IAM/registry, không chỉ sửa script; job cần pull-only trên tài nguyên bắt buộc.
+**Key takeaway:** Reduce privileges in IAM/registry rather than only editing scripts; grant pull-only solely on required resources.
 
-### 14.4. Tình huống D — `docker login` thành công nhưng push bị denied
+### 14.4. Scenario D — `docker login` Succeeds Yet Push Is Denied
 
-Một token được tạo cho `team/api` với scope pull-only. CLI login trả thành công; `docker push registry.example.com/team/api:SHA` báo `denied`.
+A token created for `team/api` has pull-only scope. CLI login succeeds; `docker push registry.example.com/team/api:SHA` fails with `denied`.
 
-**Yêu cầu:** Tách authentication và authorization, xác định action thiếu, repo path, registry tag policy. Làm sao sửa bằng scoped push permission cho **trusted publisher**, không thay token thành admin? Vì sao không cấp push cho production runtime?
+**Task:** Separate authentication from authorization, identify the missing action, repository path, and registry tag policy. How do you fix it with scoped push permission for a **trusted publisher** without turning the token into admin? Why withhold push from production runtime?
 
-### 14.5. Tình huống E — BuildKit cache xuất sang namespace public
+### 14.5. Scenario E — BuildKit Cache Exported to a Public Namespace
 
-Pipeline build image riêng tư và dùng:
+A pipeline builds a private image and runs:
 
 ```bash
 docker buildx build \
@@ -1275,199 +1275,199 @@ docker buildx build \
   ...
 ```
 
-**Yêu cầu:** Những intermediate records/outputs nào có thể bị export? Tại sao `mode=max` cần xem xét dù BuildKit secret mounts không tự đi vào layer? Cần sửa cache ref/ACL/trust level và kiểm tra artifacts/logs thế nào?
+**Task:** Which intermediate records/outputs could be exported? Why must `mode=max` be scrutinized even when BuildKit secret mounts do not enter layers automatically? How should cache refs/ACLs/trust levels be fixed and artifacts/logs inspected?
 
-### 14.6. Tình huống F — Quay vòng token nhưng build vẫn cache-hit
+### 14.6. Scenario F — Token Rotated Yet Build Still Cache-Hits
 
-Package registry đã rotate token. Lệnh `docker build` vẫn pass và log cho thấy bước download dùng cache, trong khi build mới từ scratch lỗi authentication.
+The package registry rotated its token. `docker build` still passes and logs show the download step using cache, whereas a fresh build fails authentication.
 
-**Yêu cầu:** Vì sao nội dung secret thường không vào BuildKit cache key? Làm sao pin package version, xác nhận token mới còn hợp lệ trong test có cache disabled một lần, không dùng `ARG SECRET` để ép cache bust? Ghi evidence nào?
+**Task:** Why are secret contents normally excluded from BuildKit cache keys? How do you pin package versions and run a one-time uncached check confirming the new token works without putting `ARG SECRET` as a cache-buster? What evidence should be recorded?
 
-### 14.7. Tình huống G — `RUN` không đọc được secret dưới user non-root
+### 14.7. Scenario G — `RUN` Cannot Read Secret Under Non-Root User
 
-Dockerfile đổi `USER 10001:10001` rồi cố đọc secret mặc định ở `/run/secrets/npmrc` có owner root/mode hạn chế. Job in `Permission denied`.
+A Dockerfile switches to `USER 10001:10001` and tries to read the default `/run/secrets/npmrc` owned by root with restricted mode. The job logs `Permission denied`.
 
-**Yêu cầu:** Thử xác minh `USER`, mount target và ownership/mode, cấu hình `uid/gid/mode` theo hỗ trợ của frontend. Tại sao không nên dùng `chmod 777` hay cho cả RUN stage chạy root mặc định nếu chỉ cần read-only secret cho một user?
+**Task:** Verify `USER`, mount target, and ownership/mode, configuring `uid/gid/mode` as supported by the frontend. Why avoid `chmod 777` or running the entire `RUN` stage as root when only one user needs read-only access?
 
-### 14.8. Tình huống H — Production service nhận token push trong secret manager
+### 14.8. Scenario H — Production Service Holds a Push Token in Secret Manager
 
-Để pull image private lúc deploy, engineer đặt `REGISTRY_PUSH_TOKEN` vào runtime environment của HTTP application. Nó có quyền push/delete trên cả namespace.
+To pull private images at deploy time, an engineer puts `REGISTRY_PUSH_TOKEN` (with namespace-wide push/delete rights) into the HTTP app's runtime environment.
 
-**Yêu cầu:** Phân biệt image-pull identity của deployment/node với application runtime secret. Thiết kế pull-only scoped credential cấp cho runtime image pull, loại credential khỏi HTTP process và audit image repository. Nếu dùng Swarm `--with-registry-auth` thì phải lưu ý gì?
+**Task:** Distinguish deployment/node image-pull identity from application runtime secrets. Design a pull-only scoped credential for runtime image pulls, remove the credential from the HTTP process, and audit the image repository. If using Swarm `--with-registry-auth`, what caveats apply?
 
-### 14.9. Tình huống I — Build dùng Git private context chứ không phải `RUN git clone`
+### 14.9. Scenario I — Build Uses a Private Git Context Rather Than `RUN git clone`
 
-Pipeline chạy Buildx với remote Git context, nhưng Dockerfile thêm:
+A pipeline runs Buildx against a remote Git context, and the Dockerfile adds:
 
 ```dockerfile
 RUN --mount=type=ssh echo "ssh available"
 ```
 
-Build vẫn fail trước bước RUN khi fetching context.
+The build still fails before `RUN` while fetching the context.
 
-**Yêu cầu:** Vì sao RUN SSH mount không giúp bước preflight Git context? Cần xác định cơ chế auth của Git remote context, identity/known_hosts/token scope và trust builder, không đưa private SSH key vào Dockerfile.
+**Task:** Why does a `RUN` SSH mount not help preflight Git context fetching? Identify remote Git context auth mechanisms, identities/`known_hosts`/token scopes, and builder trust without embedding private SSH keys in the Dockerfile.
 
-### 14.10. Tình huống J — Người dùng tưởng `docker logout` đã revoke credential
+### 14.10. Scenario J — Engineer Assumes `docker logout` Revoked a Credential
 
-Trong incident, engineer chạy `docker logout registry.example.com` trên runner rồi tuyên bố token bị vô hiệu hóa. Token là PAT có hạn sáu tháng và đã lộ trong log công khai.
+During an incident, an engineer runs `docker logout registry.example.com` on a runner and declares the token invalidated. The token is a six-month PAT leaked in public logs.
 
-**Yêu cầu:** Phân biệt xóa Docker client auth state với revoke tại issuer. Lập thứ tự containment: revoke token, đóng quyền truy cập logs, audit registry changes, kiểm tra images/tags, rotate credentials và rebuild artifacts nếu cần.
+**Task:** Distinguish clearing Docker client auth state from revoking at the issuer. Lay out containment order: revoke token, restrict log access, audit registry changes, inspect images/tags, rotate credentials, and rebuild artifacts if necessary.
 
-### 14.11. Tình huống K — GHCR publishing workflow chạy trên `pull_request_target`
+### 14.11. Scenario K — GHCR Publishing Workflow Triggered by `pull_request_target`
 
-Một job có `packages: write` chạy khi có PR; nó checkout mã PR rồi gọi `docker buildx build` với token và push image.
+A job with `packages: write` triggers on PRs; it checks out the PR code and invokes `docker buildx build` with the token, pushing an image.
 
-**Yêu cầu:** Xác định ranh giới tin cậy bị vượt. Vì sao event `pull_request_target` đặc biệt nguy hiểm khi thực thi untrusted PR code dưới privileged context? Đề xuất PR workflow không secrets, publish job chỉ lấy reviewed main commit và phê duyệt workflow/action permissions.
+**Task:** Identify the violated trust boundary. Why is `pull_request_target` particularly dangerous when executing untrusted PR code inside a privileged context? Propose a secret-free PR workflow and a publish job operating strictly on reviewed `main` commits with scoped permissions.
 
-### 14.12. Tình huống L — OIDC issuer trust quá rộng
+### 14.12. Scenario L — Overly Broad OIDC Issuer Trust
 
-Một cloud credential broker tin mọi OIDC token từ cùng CI provider, không hạn chế repository, branch hay environment. Nó cấp token push vào production registry.
+A cloud credential broker trusts every OIDC token from the same CI provider without restricting repository, branch, or environment, issuing production registry push tokens.
 
-**Yêu cầu:** Viết trust policy ở mức khái niệm gồm issuer, audience, repository, protected ref/environment, workflow identity và TTL. Vì sao short-lived credential vẫn có blast radius lớn nếu claims policy cho phép người ngoài mượn identity?
+**Task:** Draft a conceptual trust policy specifying issuer, audience, repository, protected ref/environment, workflow identity, and TTL. Why does a short-lived credential still carry a huge blast radius if the claims policy allows outsiders to assume the identity?
 
-### 14.13. Tình huống M — Image digest được pin nhưng builder bị compromise
+### 14.13. Scenario M — Image Digest Pinned Yet Builder Compromised
 
-Release pipeline push image có digest D1, lưu SBOM và provenance, nhưng builder dùng shared Docker socket và cho phép PR code thực thi privileged commands trên cùng host.
+The release pipeline pushes digest D1 with SBOM and provenance, yet the builder uses a shared Docker socket where PR code runs privileged commands on the same host.
 
-**Yêu cầu:** Vì sao digest chỉ chứng minh định danh bytes, không tự chứng minh bytes được tạo trong môi trường tin cậy? Đề xuất isolated runners/builders, protected workflows, artifact attestations/signing policy, cache trust separation và audit.
+**Task:** Why does a digest prove only byte identity, not that those bytes came from a trusted environment? Propose isolated runners/builders, protected workflows, artifact attestation/signing policy, cache trust separation, and auditing.
 
-### 14.14. Tình huống N — Deploy pull-only nhưng rollback bằng tag bị sai
+### 14.14. Scenario N — Pull-Only Deploy Yet Tag-Based Rollback Breaks
 
-Production deploy `registry.example.com/team/api:stable`. Tag này vừa được cập nhật thành digest D2, trong khi rollback yêu cầu D1. Team chỉ có quyền pull, không có release ledger.
+Production deploys `registry.example.com/team/api:stable`. That tag was updated to digest D2 while rollback needs D1. The team has only pull rights and no release ledger.
 
-**Yêu cầu:** Vì sao quyền pull-only không giải quyết artifact identity? Ghi digest, build commit, signature/provenance, registry retention/immutability thế nào để rollback chính xác D1? Nếu D1 đã bị registry xóa, phải có backup/retention policy nào?
+**Task:** Why does pull-only permission not solve artifact identity? How should digests, build commits, signatures/provenance, and registry retention/immutability be recorded so D1 can be rolled back accurately? If D1 was deleted by the registry, what backup/retention policy is required?
 
-### 14.15. Tình huống O — Một token package được dùng cho cả staging và production
+### 14.15. Scenario O — Single Package Token Shared Across Staging and Production
 
-Build pipeline có một package token đọc được mọi private dependencies của nhiều đội, sống một năm, được cấp vào mọi branch để tiết kiệm cấu hình.
+A build pipeline uses one year-long package token able to read all private dependencies across multiple teams, injected into every branch to save configuration effort.
 
-**Yêu cầu:** Tách quyền theo team/package, trust level và build job; giảm TTL, dùng federation/rotation nếu provider hỗ trợ. Hãy đánh giá chi phí vận hành của việc sinh token so với blast radius khi có một dependency script độc hại.
+**Task:** Split permissions by team/package, trust tier, and build job; shorten TTLs and use federation/rotation if supported. Weigh token-issuance overhead against the blast radius of one malicious dependency script.
 
-## 15. Câu hỏi, bảng quyết định và checklist trước khi phát hành
+## 15. Questions, Decision Tables, and Pre-Release Checklists
 
-### 15.1. Câu hỏi tự kiểm tra
+### 15.1. Self-Check Questions
 
-1. Least privilege trong CI/CD Docker có những chiều nào: tài nguyên, hành động, thời gian, danh tính và môi trường?
-2. Registry authentication khác registry authorization ở chỗ nào?
-3. Vì sao `docker login` thành công chưa bảo đảm `docker push` thành công?
-4. Token có `pull,push` một repository có đồng nghĩa có quyền `delete` hoặc admin namespace không?
-5. Vì sao PR untrusted không được nhận publishing secrets?
-6. Protected branch giúp gì nếu self-hosted runner vẫn dùng chung Docker socket với PR code?
-7. Job nào thường cần registry pull-only, job nào cần scoped push?
-8. Build cache repository có cần tách quyền khỏi image repository không?
-9. Tại sao image digest không tự chứng minh builder/CI pipeline tin cậy?
-10. Vì sao `docker login -p TOKEN` không phù hợp với automation có secrets?
-11. `--password-stdin` tránh lộ ở đâu và **không** chặn những đường lộ nào?
-12. `DOCKER_CONFIG` giúp cô lập credentials như thế nào?
-13. Docker credential helper khác inline Base64 auth entry trong config ở đâu?
-14. `docker logout` có đồng nghĩa token đã bị revoke từ issuer không?
-15. Vì sao Docker daemon access và registry token là hai loại quyền riêng?
-16. Dùng `ARG TOKEN`/`ENV TOKEN` trong Dockerfile có nguy cơ gì?
-17. `RUN --mount=type=secret` khác `COPY .env` về thời điểm và layer visibility thế nào?
-18. Nếu code trong RUN cố tình chép secret ra file output, BuildKit có tự ngăn không?
-19. `required=true` trong secret mount giúp test điều gì?
-20. Vì sao secret nội dung không được dùng làm cache key có thể dẫn đến cache-hit cũ?
-21. `--secret id=...,src=...` khác `--secret id=...,env=...` ở nguồn secret nào?
-22. Tại sao `.dockerignore` không thay thế BuildKit secret mount?
-23. `RUN --mount=type=ssh` cần những kiểm soát host key/agent scope nào?
-24. Secret để fetch remote Git context khác RUN-time Git secret ở đâu?
-25. Một `npm ci` có thể làm lộ secret mount dù Dockerfile chỉ mount trong một RUN không?
-26. Buildx cache export `mode=max` tăng rủi ro gì cho intermediate outputs?
-27. Multi-stage build có tự loại bỏ mọi bí mật khỏi BuildKit cache/attestations không?
-28. GHCR `GITHUB_TOKEN` và `packages: write` giúp hạn chế gì, có luôn là per-image scope hoàn hảo không?
-29. OIDC federation có cần broker/registry kiểm tra repository/ref/audience claims không?
-30. Vì sao job release chỉ nên mint token push gần thời điểm publish?
-31. Deploy bằng registry digest khác deploy bằng mutable tag như thế nào?
-32. Production app có cần giữ CI registry push token sau deploy không?
-33. Swarm `--with-registry-auth` làm thay đổi đường đi của registry credential thế nào?
-34. Khi gặp `401` hoặc `insufficient_scope`, phải tìm lỗi auth hay quyền repo nào?
-35. Vì sao masking CI logs không thay thế việc không cấp secret cho untrusted code?
-36. Khi token bị lộ trong public image layer, `RUN rm` hoặc xóa tag có đủ không?
-37. Chứng cứ gì giúp khẳng định artifact đã được push bởi trusted job với đúng revision?
-38. Tại sao cần test cả positive authorization và negative authorization trong một **test repo được phép**?
-39. Khi image/caches được chia sẻ giữa PR và release, làm sao ngăn cache poisoning?
-40. Những điều kiện nào khiến đánh dấu pipeline PASS vẫn chưa đủ để kết luận production an toàn?
+1. What dimensions does least privilege cover in Docker CI/CD: resources, actions, duration, identity, and environment?
+2. How does registry authentication differ from registry authorization?
+3. Why does a successful `docker login` not guarantee `docker push` will succeed?
+4. Does a token with `pull,push` on one repository imply `delete` or namespace admin permissions?
+5. Why must untrusted PRs never receive publishing secrets?
+6. How much does a protected branch help if a self-hosted runner shares a Docker socket with PR code?
+7. Which jobs typically need registry pull-only access, and which need scoped push?
+8. Should build cache repository permissions be separated from image repository permissions?
+9. Why does an image digest not by itself prove a trusted builder/CI pipeline?
+10. Why is `docker login -p TOKEN` unsuitable for automation handling secrets?
+11. Which exposure vectors does `--password-stdin` avoid, and which does it **not** prevent?
+12. How does `DOCKER_CONFIG` help isolate credentials?
+13. How does a Docker credential helper differ from an inline Base64 auth entry in config?
+14. Does `docker logout` revoke the token at the issuer?
+15. Why are Docker daemon access and registry tokens two distinct privilege classes?
+16. What risks arise from using `ARG TOKEN` / `ENV TOKEN` in a Dockerfile?
+17. How does `RUN --mount=type=secret` differ from `COPY .env` in lifetime and layer visibility?
+18. If code inside `RUN` intentionally copies a secret into an output file, does BuildKit stop it?
+19. What does `required=true` on a secret mount test?
+20. Why can excluding secret content from cache keys lead to stale cache hits?
+21. How do `--secret id=...,src=...` and `--secret id=...,env=...` differ in secret source?
+22. Why does `.dockerignore` not replace BuildKit secret mounts?
+23. Which host-key and agent-scope controls does `RUN --mount=type=ssh` require?
+24. How does a secret for fetching a remote Git context differ from a `RUN`-time Git secret?
+25. Can `npm ci` expose a secret mount even if the Dockerfile mounts it in only one `RUN`?
+26. What risk does Buildx cache export `mode=max` increase for intermediate outputs?
+27. Do multi-stage builds automatically scrub all secrets from BuildKit caches/attestations?
+28. What do GHCR `GITHUB_TOKEN` and `packages: write` restrict, and are they always a perfect per-image scope?
+29. Must an OIDC federation broker/registry verify repository/ref/audience claims?
+30. Why should a release job mint push tokens close to publish time?
+31. How does deploying by registry digest differ from deploying by a mutable tag?
+32. Should a production application retain the CI registry push token after deployment?
+33. How does Swarm `--with-registry-auth` alter the path of registry credentials?
+34. When encountering `401` or `insufficient_scope`, should you suspect auth failure or missing repo permissions?
+35. Why does CI log masking not substitute for withholding secrets from untrusted code?
+36. When a token leaks into a public image layer, are `RUN rm` or deleting the tag sufficient?
+37. What evidence confirms an artifact was pushed by a trusted job from the right revision?
+38. Why test both positive and negative authorization in an **authorized test repo**?
+39. When images/caches are shared between PRs and releases, how do you prevent cache poisoning?
+40. Under what conditions is a passing pipeline still insufficient to conclude production is safe?
 
-### 15.2. Checklist thiết kế quyền registry
+### 15.2. Registry Permission Design Checklist
 
-- [ ] Phân loại workloads: PR test, CI main, publisher, cache publisher, scanner, signer, staging deploy, production deploy.
-- [ ] Mỗi job có identity/service account/credential rõ, owner và review cycle.
-- [ ] Scope **repository/project/package cụ thể**, không cấp toàn registry theo mặc định.
-- [ ] Chỉ cấp `pull` cho jobs/deploy nodes cần đọc; chỉ cấp `push` ở protected publisher.
-- [ ] Delete/admin/visibility/retention management thuộc account và approval workflow riêng.
-- [ ] Có phân vùng staging/production hoặc artifact promotion policy bảo vệ release.
-- [ ] Cache repo có read/write policy riêng, không cho untrusted PR overwrite trusted release cache.
-- [ ] Token có TTL ngắn nhất thực tế, audience/issuer phù hợp, revocation/rotation plan.
-- [ ] Ưu tiên workload identity/OIDC federation khi provider hỗ trợ và trust claims đủ hẹp.
-- [ ] Không dùng user PAT/admin token cá nhân trên shared runner nếu có lựa chọn an toàn hơn.
-- [ ] Registry có image digest ledger, tag immutability/retention và audit events khi cần.
-- [ ] Định kỳ kiểm tra không job nào còn quyền do workflow cũ không dùng tới.
+- [ ] Classify workloads: PR test, CI main, publisher, cache publisher, scanner, signer, staging deploy, production deploy.
+- [ ] Every job has an explicit identity/service account/credential, owner, and review cycle.
+- [ ] Scope **specific repositories/projects/packages**, never registry-wide by default.
+- [ ] Grant `pull` only to reading jobs/deploy nodes; grant `push` only to protected publishers.
+- [ ] Keep delete/admin/visibility/retention management on separate accounts and approval workflows.
+- [ ] Enforce staging/production separation or an artifact promotion policy protecting releases.
+- [ ] Configure separate read/write policies for cache repos; prevent untrusted PRs from overwriting trusted release caches.
+- [ ] Use the shortest practical token TTLs, proper audience/issuer, and a revocation/rotation plan.
+- [ ] Prefer workload identity/OIDC federation when supported by the provider with tight trust claims.
+- [ ] Avoid personal user PATs/admin tokens on shared runners whenever safer options exist.
+- [ ] Maintain an image digest ledger, tag immutability/retention, and audit events in the registry.
+- [ ] Periodically audit to ensure no job retains permissions from retired workflows.
 
-### 15.3. Checklist cấp build-time secret
+### 15.3. Build-Time Secret Checklist
 
-- [ ] Secret phân biệt với image registry pull/push token và runtime secret.
-- [ ] Chỉ trusted build job nhận secret đúng package/repository read-only scope.
-- [ ] Dùng `RUN --mount=type=secret`/`--secret` hoặc `RUN --mount=type=ssh` khi phù hợp.
-- [ ] Secret ID, path, UID/GID, mode và `required=true` được kiểm chứng theo Dockerfile frontend.
-- [ ] Không dùng `ARG`/`ENV`/`COPY` để đưa credential thật vào image.
-- [ ] `.dockerignore` loại secret files và context root nhỏ, không expose home/workspace rộng.
-- [ ] Không copy secret file, CI Docker config hoặc SSH private keys vào layer/artifact.
-- [ ] Các commands trong RUN không in/dump token ra stdout, logs hoặc cache output.
-- [ ] Dependencies và lifecycle scripts chạy cùng RUN có secret được đánh giá đáng tin.
-- [ ] Secrets có thời hạn tồn tại ngắn, chỉ cấp ở bước thật sự dùng.
-- [ ] BuildKit cache/provenance/SBOM export được review về quyền đọc và dữ liệu riêng tư.
-- [ ] Không share untrusted builder/runner với privileged token hoặc Docker socket.
-- [ ] Tránh `set -x` và debug trace ở secret handling; dùng redaction policy bổ trợ.
-- [ ] Đối với remote Git context, auth được cấp ở đúng bước fetch chứ không giả định RUN mount đã đủ.
-- [ ] Có negative test thiếu secret phải fail và positive build được cấp đúng secret phải pass.
+- [ ] Separate build secrets from image registry pull/push tokens and runtime secrets.
+- [ ] Grant only trusted build jobs secrets with read-only scope to the exact packages/repos.
+- [ ] Use `RUN --mount=type=secret`/`--secret` or `RUN --mount=type=ssh` where appropriate.
+- [ ] Verify secret ID, path, UID/GID, mode, and `required=true` with your Dockerfile frontend.
+- [ ] Never use `ARG`/`ENV`/`COPY` to place real credentials into an image.
+- [ ] Have `.dockerignore` exclude secret files and keep the context root small without exposing broad home/workspace paths.
+- [ ] Never copy secret files, CI Docker configs, or SSH private keys into layers/artifacts.
+- [ ] Ensure `RUN` commands never print/dump tokens to stdout, logs, or cache outputs.
+- [ ] Evaluate dependencies and lifecycle scripts running in `RUN` steps with secret access as trusted.
+- [ ] Keep secret lifetimes short, mounting them strictly in steps that use them.
+- [ ] Review BuildKit cache/provenance/SBOM exports for read permissions and private data exposure.
+- [ ] Never share an untrusted builder/runner with privileged tokens or the Docker socket.
+- [ ] Avoid `set -x` and debug tracing around secret handling; use redaction policies as defense in depth.
+- [ ] For remote Git contexts, supply auth at context fetch rather than assuming a `RUN` mount suffices.
+- [ ] Include both a negative test (missing secret must fail) and a positive test (valid secret passes).
 
-### 15.4. Checklist CI/CD và release promotion
+### 15.4. CI/CD and Release Promotion Checklist
 
-- [ ] PR untrusted chỉ có read-only/test permissions và không được nhận production secrets.
-- [ ] Publishing job chỉ chạy từ protected branch/tag/approved environment.
-- [ ] CI workflow/actions đã review, pin versions/commit hashes theo supply-chain policy.
-- [ ] Mỗi job có permissions tối thiểu, không cấp `id-token: write` khi không dùng OIDC.
-- [ ] Docker login qua `--password-stdin`/approved login action; không lộ token trong arguments.
-- [ ] `DOCKER_CONFIG`/helper/runner cleanup không làm credential tồn tại giữa jobs.
-- [ ] Docker Engine/Buildx remote builder và network paths được tin cậy, kiểm soát quyền.
-- [ ] Chỉ publish image đã build/test/scan ở đúng revision và target platforms.
-- [ ] Push token và private package token là hai credentials riêng, có scopes khác nhau.
-- [ ] Image release gắn immutable digest, nguồn commit, CI run, SBOM/provenance nếu áp dụng.
-- [ ] Signing/attestation identity nằm ở protected step, không ở PR/untrusted job.
-- [ ] Cache namespace, cache drivers và registry permissions không cho PR poison release.
-- [ ] Image push và cache push được audit, đặc biệt khi tags bị overwrite hoặc delete.
-- [ ] Có policy retention/rollback và đã kiểm chứng workers/deploy nodes pull được image.
-- [ ] Production deploy chỉ pull digest approved, runtime secrets tách build secrets.
+- [ ] Untrusted PRs hold only read-only/test permissions and never receive production secrets.
+- [ ] Publishing jobs trigger only from protected branches/tags/approved environments.
+- [ ] CI workflows/actions are reviewed and pinned by version/commit hash per supply-chain policy.
+- [ ] Each job has minimal permissions; never grant `id-token: write` if OIDC is unused.
+- [ ] Docker login uses `--password-stdin` or an approved login action; no tokens in CLI arguments.
+- [ ] `DOCKER_CONFIG`/helper/runner cleanup prevents credentials persisting across jobs.
+- [ ] Docker Engine/Buildx remote builders and network paths are trusted and access-controlled.
+- [ ] Publish only images built/tested/scanned at the exact revision and target platforms.
+- [ ] Push tokens and private package tokens are separate credentials with distinct scopes.
+- [ ] Released images record immutable digests, source commits, CI runs, and SBOM/provenance if applicable.
+- [ ] Signing/attestation identity lives in a protected step, never in PR/untrusted jobs.
+- [ ] Cache namespaces, drivers, and registry permissions prevent PRs from poisoning releases.
+- [ ] Image pushes and cache pushes are audited, especially tag overwrites and deletions.
+- [ ] Retention/rollback policies exist and worker/deploy nodes are verified able to pull images.
+- [ ] Production deploys pull only approved digests, keeping runtime secrets separate from build secrets.
 
-### 15.5. Checklist xử lý lỗi và incident
+### 15.5. Troubleshooting and Incident Checklist
 
-- [ ] Xác định thất bại ở registry login, repo scope, BuildKit mount, private dependency, cache hay runtime pull.
-- [ ] Ghi CI job/runner/builder identity, repository path, action, timestamp và policy ID, không ghi token.
-- [ ] Kiểm tra token expiration/issuer/audience/ref/env claims, đúng scope theo mục đích.
-- [ ] Không nâng lên admin hoặc mở toàn repository namespace chỉ vì một lỗi `denied`.
-- [ ] Kiểm tra permission của secret RUN user và mount target, không chmod world-readable.
-- [ ] Với `401`, phân biệt registry challenge bình thường và auth failure sau challenge.
-- [ ] Với `insufficient_scope`, kiểm tra repo/action thay vì đoán credentials không đúng.
-- [ ] Khi lỗi chỉ xuất hiện trên remote builder, xác minh session auth, trust/network/CA.
-- [ ] Có evidence xác minh BuildKit secret không nằm trong final image/config/logs theo giới hạn test.
-- [ ] Nếu credential bị lộ, revoke ở issuer/registry, audit push/delete, kiểm tra artifacts và rebuild từ trusted source.
-- [ ] Kiểm tra lại cả positive/negative authorization tests trong môi trường được cấp phép.
-- [ ] Đóng incident bằng change record, rollback/recovery plan, CI policy remediation và rotation schedule.
+- [ ] Pinpoint failure at registry login, repo scope, BuildKit mount, private dependency, cache, or runtime pull.
+- [ ] Record CI job/runner/builder identity, repository path, action, timestamp, and policy ID—never the token.
+- [ ] Verify token expiration, issuer, audience, ref, and env claims against intended scope.
+- [ ] Never escalate to admin or open an entire repository namespace just to bypass a `denied` error.
+- [ ] Check permissions of the `RUN` user and secret mount target without chmodding world-readable.
+- [ ] For `401`, distinguish an initial registry auth challenge from a post-challenge auth failure.
+- [ ] For `insufficient_scope`, inspect the requested repo/action rather than guessing credentials are invalid.
+- [ ] When failures occur only on a remote builder, inspect session auth, trust, network, and CAs.
+- [ ] Collect evidence verifying BuildKit secrets are absent from final image/config/logs within test limits.
+- [ ] If a credential leaks, revoke at the issuer/registry, audit pushes/deletions, inspect artifacts, and rebuild from trusted source.
+- [ ] Re-run both positive and negative authorization tests in an authorized test environment.
+- [ ] Close the incident with a change record, rollback/recovery plan, CI policy remediation, and rotation schedule.
 
-### 15.6. Bảng quyết định cuối
+### 15.6. Final Decision Table
 
-| Nhu cầu thật | Chọn quyền/cơ chế | Tránh dùng |
+| Actual Need | Recommended Permission/Mechanism | Avoid |
 | --- | --- | --- |
-| PR chỉ build public base image | Public pull/isolated build, no secrets | Admin/PAT, push token, production runner |
-| Build private base image | Scoped pull credential qua trusted broker/helper | Toàn registry admin token trong PR |
-| Cài private npm/Maven dependency | Read-only package token trong BuildKit secret mount | `ARG`/`ENV`/`COPY credentials` |
-| Git private clone trong RUN | Scoped SSH agent/secret + known_hosts | Private SSH key COPY vào image |
-| Fetch private Git build context | Context-fetch auth được BuildKit/provider hỗ trợ | RUN SSH mount không liên quan fetch |
-| Push release image | Scoped repository push từ trusted publisher | Push quyền toàn tổ chức |
-| Export/import registry build cache | Cache repo riêng với ACL và trust refs | PR ghi đè cache protected release |
-| Ký hoặc attest release | Protected signing identity/workload federation | Signing key cấp mọi build jobs |
-| Deploy image tới staging/prod | Pull-only node/deploy identity + approved digest | Registry push token trong app runtime |
-| Cấp runtime DB password | Runtime secret manager/Swarm/Compose secrets | Dockerfile ARG hoặc image layer |
-| Token bị lộ | Revoke/rotate, kiểm toán artifacts, rebuild/redeploy nếu cần | Chỉ `docker logout` hoặc xóa tag |
+| PR builds only public base image | Public pull/isolated build, no secrets | Admin/PAT, push token, production runner |
+| Build private base image | Scoped pull credential via trusted broker/helper | Registry-wide admin token in PR |
+| Install private npm/Maven dependency | Read-only package token in BuildKit secret mount | `ARG`/`ENV`/`COPY` credentials |
+| Private Git clone inside `RUN` | Scoped SSH agent/secret + `known_hosts` | `COPY`ing private SSH key into image |
+| Fetch private Git build context | Context-fetch auth supported by BuildKit/provider | Unrelated `RUN` SSH mount |
+| Push release image | Scoped repository push from trusted publisher | Organization-wide push rights |
+| Export/import registry build cache | Dedicated cache repo with ACLs and trust refs | PRs overwriting protected release cache |
+| Sign or attest release | Protected signing identity/workload federation | Signing key exposed to all build jobs |
+| Deploy image to staging/prod | Pull-only node/deploy identity + approved digest | Registry push token in app runtime |
+| Deliver runtime DB password | Runtime secret manager/Swarm/Compose secrets | Dockerfile `ARG` or image layers |
+| Token exposed | Revoke/rotate, audit artifacts, rebuild/redeploy if needed | Relying solely on `docker logout` or deleting a tag |
 
-**Ghi nhớ:** Đối với Docker CI/CD, **registry credentials** quyết định job có thể đọc/ghi **repository nào**, còn **BuildKit secret/SSH mounts** quyết định một **bước build** được nhìn bí mật nào trong thời gian nào. Hãy tách quyền theo PR/test/publish/deploy, dùng token ngắn hạn với scope đúng, tránh `ARG/ENV/COPY` cho secrets, bảo vệ runner/builder và cache, phát hành image theo **digest được kiểm chứng**, rồi chỉ cấp **pull-only** cho môi trường triển khai. Điều quan trọng nhất không phải làm pipeline “login được”, mà là **chứng minh mọi job chỉ có quyền tối thiểu để hoàn thành việc của nó và không để bí mật ở lại trong artifacts sau build**.
+**Takeaway:** In Docker CI/CD, **registry credentials** govern which **repositories** a job may read/write, whereas **BuildKit secret/SSH mounts** govern which secrets a **build step** sees and for how long. Separate privileges across PR/test/publish/deploy, use short-lived properly scoped tokens, keep secrets out of `ARG/ENV/COPY`, protect runners/builders and caches, release images by **verified digests**, and grant **pull-only** access to deployment environments. Success is not merely making the pipeline "log in", but **proving every job holds only the minimum permissions needed to do its work and leaves no secrets inside build artifacts**.

@@ -1,34 +1,34 @@
-# Saga, xử lý bù và tài nguyên theo dõi tiến trình
+# Sagas, Compensation, and Operation Progress Resources
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vì sao một REST API thực hiện nghiệp vụ qua nhiều dịch vụ cần cơ chế **nhất quán cuối cùng** thay vì giả định có một transaction ACID chung.
-- Thiết kế **Saga** gồm những giao dịch cục bộ và hành động **compensation**; nhận biết trường hợp không thể hoàn tác hoàn toàn.
-- Phân biệt **orchestration** và **choreography** về trách nhiệm điều phối, theo dõi và xử lý lỗi.
-- Thiết kế tài nguyên REST theo dõi tiến trình qua `202 Accepted`, `Location`, `GET /api/operations/{id}` và trạng thái kết thúc.
-- Áp dụng Java/Spring, transactional outbox, idempotency, retry, timeout và optimistic locking để hạn chế mất sự kiện, xử lý trùng và chuyển trạng thái sai.
-- Kiểm thử failure injection, bù từng phần, crash/restart và quyền truy cập tài nguyên theo dõi.
+- Explain why a REST API orchestrating business logic across multiple services requires **eventual consistency** instead of assuming a single shared ACID transaction.
+- Design a **Saga** composed of local transactions and **compensation** actions, and recognize cases that cannot be completely undone.
+- Distinguish **orchestration** from **choreography** in terms of coordination responsibility, progress tracking, and error handling.
+- Design REST progress-tracking resources using `202 Accepted`, `Location`, `GET /api/operations/{id}`, and terminal states.
+- Apply Java/Spring, transactional outboxes, idempotency, retries, timeouts, and optimistic locking to prevent lost events, duplicate execution, and invalid state transitions.
+- Test fault injection, partial compensation, crash/restart recovery, and access control on progress resources.
 
-## 1. Tình huống: tạo đơn hàng là quy trình nhiều bước
+## 1. Scenario: Order Creation Is a Multi-Step Workflow
 
-Giả sử một API đặt hàng có những bước:
+Suppose an order API executes these steps:
 
-1. **Order Service** tạo bản ghi đơn ở trạng thái `PENDING`.
-2. **Inventory Service** giữ trước số lượng hàng, trả `reservationId`.
-3. **Payment Service** cấp phép thanh toán (authorize), trả `authorizationId`.
-4. **Shipping Service** tạo yêu cầu giao hàng.
-5. Order Service xác nhận đơn `CONFIRMED`.
+1. **Order Service** creates an order record in `PENDING` status.
+2. **Inventory Service** reserves stock and returns `reservationId`.
+3. **Payment Service** authorizes payment and returns `authorizationId`.
+4. **Shipping Service** creates a shipment request.
+5. Order Service marks the order `CONFIRMED`.
 
-Mỗi service có database riêng. Nếu inventory giữ chỗ thành công nhưng payment từ chối, rollback transaction của Order Service **không tự động** nhả tồn kho ở Inventory Service. Nếu payment đã authorize nhưng kết nối tới Shipping Service bị ngắt, hệ thống phải xác minh vận đơn đã được tạo chưa.
+Each service owns its own database. If Inventory reserves stock successfully yet Payment declines, rolling back Order Service's transaction **does not automatically** release stock in Inventory Service. If Payment authorized the charge and the connection to Shipping Service drops, the system must verify whether a shipment was already created.
 
-Một transaction `@Transactional` trong Spring thường chỉ quản lý những tài nguyên tham gia cùng transaction manager. **Nó không biến các HTTP call tới service khác thành transaction ACID phân tán.** Khi chọn nhiều service và dữ liệu độc lập, đội phát triển phải thiết kế đường phục hồi ngay từ đầu.
+Spring's `@Transactional` normally manages only resources participating in the same transaction manager. **It does not turn HTTP calls to other services into a distributed ACID transaction.** When spanning independent services and datastores, engineering teams must design recovery paths upfront.
 
-### Vì sao không chỉ gọi tuần tự rồi trả `201`?
+### Why Not Just Call Sequentially and Return `201`?
 
 ```java
-// Mẫu dễ lỗi nếu coi toàn bộ chuỗi là nguyên tử.
+// Error-prone pattern if treating the entire chain as atomic.
 orderRepository.save(pendingOrder);
 inventoryClient.reserve(orderId, items);
 paymentClient.authorize(orderId, amount);
@@ -36,62 +36,62 @@ shippingClient.createShipment(orderId);
 return ResponseEntity.status(201).body(orderId);
 ```
 
-Nếu controller mất kết nối sau khi authorize thành công, phía client thấy lỗi nhưng **side effect đã xảy ra**. Gọi lại chuỗi mà thiếu idempotency có thể tạo đơn, giữ tồn kho hoặc authorize thanh toán lần hai. Nếu process chết giữa hai bước, không có điểm tiếp tục được lưu bền vững thì không thể biết cần làm gì.
+If the controller loses connectivity right after payment authorization succeeds, the client sees an error even though **side effects already happened**. Retrying the sequence without idempotency can create duplicate orders, reservations, or payment authorizations. If the process crashes mid-chain without durably saved progress, there is no way to know how to resume.
 
-## 2. Saga là gì?
+## 2. What Is a Saga?
 
-**Saga** là chuỗi các giao dịch cục bộ `T1, T2, ..., Tn`. Mỗi bước commit trong phạm vi tài nguyên của nó và phát kết quả để kích hoạt bước tiếp. Nếu bước sau thất bại, Saga thực hiện những hành động nghiệp vụ bù `Ck, ..., C1` cho các bước đã thành công, thường theo thứ tự ngược chiều.
+A **Saga** is a sequence of local transactions `T1, T2, ..., Tn`. Each step commits within its own resource boundary and emits an outcome triggering the next step. If a later step fails, the Saga executes compensating business actions `Ck, ..., C1` for previously committed steps, typically in reverse order.
 
 ```mermaid
 flowchart LR
-    A["T1: Tạo đơn PENDING"] --> B["T2: Giữ tồn kho"]
-    B --> C["T3: Authorize thanh toán"]
-    C --> D["T4: Tạo vận đơn"]
-    D --> E["Xác nhận đơn"]
-    C -. "Payment từ chối" .-> F["C2: Nhả tồn kho"]
-    F --> G["C1: Đánh dấu đơn CANCELLED"]
+    A["T1: Create PENDING order"] --> B["T2: Reserve inventory"]
+    B --> C["T3: Authorize payment"]
+    C --> D["T4: Create shipment"]
+    D --> E["Confirm order"]
+    C -. "Payment declined" .-> F["C2: Release inventory"]
+    F --> G["C1: Mark order CANCELLED"]
 ```
 
-Saga mang lại **nhất quán nghiệp vụ cuối cùng**, không phải rollback tức thì và cũng không bảo đảm isolation như một transaction trong database. Trong lúc Saga chạy, đơn có thể `PENDING`, kho đã giữ hàng nhưng payment chưa xong. Hợp đồng API và UI phải biểu diễn được trạng thái trung gian này.
+Sagas provide **eventual business consistency**, not instant rollback and not the isolation of a single database transaction. While a Saga is running, the order is `PENDING`, stock is reserved, and payment is still pending. Both the API contract and UI must model these intermediate states.
 
-| Thuộc tính | Transaction ACID cục bộ | Saga |
+| Property | Local ACID Transaction | Saga |
 | --- | --- | --- |
-| Phạm vi commit | Một DB/resource tham gia transaction | Nhiều giao dịch cục bộ commit riêng |
-| Khi lỗi sau một bước | Rollback phần chưa commit | Compensation hoặc xử lý vận hành |
-| Nhất quán nhìn từ client | Một giao dịch tương đối nguyên tử | Có trạng thái trung gian, kết quả đến sau |
-| Isolation | Do DB/transaction level đảm bảo | Phải thiết kế chống race và oversell |
-| Crash/restart | DB quản lý transaction đang mở | Cần state, event và quy trình resume bền vững |
+| Commit scope | One DB / participating resources | Multiple independent local commits |
+| Failure after an earlier step | Rolls back uncommitted work | Compensation or operational remediation |
+| Client-observed consistency | Relatively atomic operation | Exposes intermediate states; final outcome arrives later |
+| Isolation | Guaranteed by DB/isolation level | Must explicitly guard against races and oversells |
+| Crash/restart | Managed by DB for open transactions | Requires durable state, events, and resume logic |
 
-Saga phù hợp với đặt hàng, đặt vé, provisioning, workflow phê duyệt và quy trình nhiều phút. Nó **không bắt buộc** cho nghiệp vụ có thể hoàn tất bằng một transaction duy nhất trên cùng database.
+Sagas suit order checkout, ticketing, provisioning, approval workflows, and multi-minute processes. They are **unnecessary** when a business action can complete in a single transaction on one database.
 
-## 3. Thiết kế bước tiến và bước bù
+## 3. Designing Forward Steps and Compensating Steps
 
-Mỗi bước nên có **kết quả có thể nhận diện**, định nghĩa bù và yêu cầu idempotency rõ ràng:
+Each step needs **an identifiable outcome**, a compensation definition, and explicit idempotency rules:
 
-| Bước tiến | Kết quả cần lưu | Compensation | Giới hạn |
+| Forward Step | Result to Persist | Compensation | Limitations |
 | --- | --- | --- | --- |
-| `T1: createPendingOrder` | `orderId`, trạng thái `PENDING` | `C1: cancelPendingOrder` | Đổi trạng thái, giữ audit, không xóa sạch lịch sử |
-| `T2: reserveInventory` | `reservationId` | `C2: releaseReservation` | Reservation có thể đã tự hết hạn |
-| `T3: authorizePayment` | `authorizationId` | `C3: voidAuthorization` | Nếu đã capture tiền, phải refund/đối soát |
-| `T4: createShipment` | `shipmentId` | `C4: cancelShipment` | Có thể không hủy được khi đã bàn giao hàng |
-| `T5: confirmOrder` | Đơn `CONFIRMED` | Có thể cần quy trình hủy/trả hàng riêng | Bước thành công cuối không phải lúc nào đảo ngược được |
+| `T1: createPendingOrder` | `orderId`, `PENDING` status | `C1: cancelPendingOrder` | Updates status, keeps audit trail; never hard-deletes history |
+| `T2: reserveInventory` | `reservationId` | `C2: releaseReservation` | Reservation may already have expired |
+| `T3: authorizePayment` | `authorizationId` | `C3: voidAuthorization` | If already captured, requires refund/reconciliation |
+| `T4: createShipment` | `shipmentId` | `C4: cancelShipment` | Cannot cancel once handed off to carrier |
+| `T5: confirmOrder` | Order `CONFIRMED` | May require a separate return/cancellation flow | Final success steps are not always reversible |
 
-Nếu `T4` chắc chắn thất bại sau khi `T2` và `T3` thành công, một đường bù thường là `C3 → C2 → C1`. Nếu `T4` có thể đã tạo vận đơn nhưng response bị mất, trước tiên phải xác minh kết quả để biết có cần `C4` không. **Timeout không đồng nghĩa với “chưa làm gì”.**
+If `T4` definitely fails after `T2` and `T3` succeeded, the compensation chain is `C3 → C2 → C1`. If `T4` might have created the shipment before the response dropped, verify the outcome first to see whether `C4` is needed. **Timeouts never mean "nothing happened."**
 
-### Compensation không giống rollback dữ liệu
+### Compensation Is Not Data Rollback
 
-- `voidAuthorization` hủy một authorization **chưa capture**. Nếu tiền đã capture, một khoản **refund** thường là giao dịch mới, có thể mất thời gian và phí.
-- `releaseReservation` phải idempotent. Không được tăng tồn kho lần hai nếu reservation đã được giải phóng.
-- Email đã gửi, hàng đã giao, chuyển tiền đã settlement hoặc notification đã xem có thể **không thu hồi được**. Phải có nghiệp vụ khắc phục hoặc xử lý thủ công.
-- Compensation cũng có thể timeout, chạy lặp hoặc thất bại. Saga phải ghi tiến độ bù và tiếp tục retry an toàn; không đánh dấu `COMPENSATED` chỉ vì đã **gửi** lệnh bù.
+- `voidAuthorization` cancels an **uncaptured** authorization. Once funds are captured, a **refund** is a new transaction with its own latency and fees.
+- `releaseReservation` must be idempotent. Releasing an already released reservation must never increment stock a second time.
+- Sent emails, delivered parcels, settled bank transfers, and viewed notifications may be **irreversible**. Provide business remediation or manual handling workflows.
+- Compensations themselves can time out, run repeatedly, or fail. The Saga must persist compensation progress and retry safely; never mark `COMPENSATED` simply because a compensation command was **sent**.
 
-Nên xác định **pivot point**: sau mốc đó, bù theo flow cũ không còn hợp lệ. Ví dụ sau khi kiện hàng được hãng vận chuyển nhận, “hủy vận đơn” có thể phải thay bằng quy trình trả hàng.
+Identify the **pivot point**: past that point, unwinding via the prior compensation path is no longer valid. For example, once a carrier picks up a parcel, "cancel shipment" must switch to a return workflow.
 
-## 4. Orchestration và choreography
+## 4. Orchestration vs Choreography
 
-### Orchestration: bộ điều phối giữ tiến trình
+### Orchestration: A Coordinator Drives Progress
 
-**Saga orchestrator** giữ trạng thái workflow, gửi command tới các service, nhận kết quả và quyết định bước tiếp hoặc bước bù:
+A **Saga orchestrator** maintains workflow state, sends commands to services, receives results, and decides the next forward or compensating step:
 
 ```mermaid
 flowchart TD
@@ -104,56 +104,56 @@ flowchart TD
     O -->|"Persist state + outbox"| DB[("Saga database")]
 ```
 
-Orchestration phù hợp khi cần luồng rõ ràng, có nhiều nhánh lỗi, timeout, hủy, reconciliation và endpoint theo dõi. Orchestrator cũng là thành phần phải vận hành tin cậy: trạng thái phải lưu bền vững và không để nhiều worker xử lý cùng một bước đồng thời.
+Orchestration fits flows needing clear control, complex error branches, timeouts, cancellation, reconciliation, and status endpoints. The orchestrator itself must be reliable: state must persist durably, and concurrent workers must never execute the same step simultaneously.
 
-### Choreography: các service phản ứng theo event
+### Choreography: Services React to Events
 
-Không có bộ điều phối trung tâm quyết định toàn bộ flow. Inventory nghe `OrderPending`, giữ hàng rồi phát `InventoryReserved`; Payment nghe event đó và phát `PaymentAuthorized`; Shipping phản ứng sau đó. Khi lỗi, các service phát failure event kích hoạt hành động bù.
+No central coordinator dictates the flow. Inventory listens for `OrderPending`, reserves stock, and emits `InventoryReserved`; Payment reacts and emits `PaymentAuthorized`; Shipping reacts next. On failure, services emit failure events triggering compensation.
 
-**Ưu điểm:** ít phụ thuộc trực tiếp vào một orchestrator, hữu ích với luồng sự kiện tương đối đơn giản. **Đánh đổi:** khó nhìn trạng thái tổng thể, dễ hình thành phụ thuộc/chu trình event ẩn, khó xác định ai chịu trách nhiệm khi nhiều compensation thất bại.
+**Strengths:** less direct coupling to a central orchestrator; works well for relatively straightforward event pipelines. **Trade-offs:** harder to inspect overall progress, easy to introduce hidden cyclic dependencies, and unclear ownership when multiple compensations fail.
 
-Với choreography, một **progress projector** vẫn có thể tổng hợp event theo `operationId` để phục vụ `GET /api/operations/{id}`. Event có thể trùng, đến muộn hoặc đảo thứ tự; projector cần version/sequence và lưu trạng thái bền vững.
+Even with choreography, a **progress projector** can aggregate events by `operationId` to serve `GET /api/operations/{id}`. Since events can duplicate, arrive late, or reorder, the projector needs versions/sequences and durable storage.
 
-| Tiêu chí | Orchestration | Choreography |
+| Criterion | Orchestration | Choreography |
 | --- | --- | --- |
-| Ai quyết định bước tiếp | Orchestrator | Handler tại các service |
-| Theo dõi tiến trình | Thường tập trung, dễ quan sát | Cần correlation và projection |
-| Xử lý nhánh lỗi phức tạp | State machine rõ | Logic phân tán qua nhiều handler |
-| Coupling | Orchestrator biết hợp đồng các bước | Các service phụ thuộc event semantics |
-| Phù hợp | Order/payment/shipping có nhiều nhánh | Pipeline event tương đối đơn giản |
+| Who decides next step | Orchestrator | Handlers in each service |
+| Progress tracking | Centralized, easy to observe | Requires correlation and projection |
+| Complex error branching | Explicit state machine | Logic spread across many handlers |
+| Coupling | Orchestrator knows step contracts | Services depend on event semantics |
+| Best suited for | Multi-branch order/payment/shipping flows | Relatively linear event pipelines |
 
-Không có lựa chọn đúng cho mọi hệ thống. Phần thực hành dùng **orchestration** để thấy rõ đường bù và trạng thái API; các nguyên tắc outbox, idempotency và tracking cũng áp dụng cho choreography.
+Neither option fits every system. The hands-on examples use **orchestration** to keep compensation paths and API states clear; the same outbox, idempotency, and tracking principles apply to choreography.
 
-## 5. State machine: Saga khác trạng thái đơn hàng
+## 5. State Machines: Saga Status vs Order Status
 
-Hãy phân biệt ba lớp:
+Separate three layers:
 
-- **Order status**: `PENDING`, `CONFIRMED`, `CANCELLED`... — trạng thái tài nguyên nghiệp vụ.
-- **Operation/Saga status**: `PENDING`, `RUNNING`, `COMPENSATING`, `SUCCEEDED`, `COMPENSATED`, `NEEDS_ATTENTION` — trạng thái một yêu cầu thực thi.
-- **Step status**: `NOT_STARTED`, `IN_PROGRESS`, `SUCCEEDED`, `FAILED`, `COMPENSATING`, `COMPENSATED`, `UNKNOWN` khi kết quả downstream chưa xác minh.
+- **Order status**: `PENDING`, `CONFIRMED`, `CANCELLED`... — the business resource's state.
+- **Operation/Saga status**: `PENDING`, `RUNNING`, `COMPENSATING`, `SUCCEEDED`, `COMPENSATED`, `NEEDS_ATTENTION` — the execution state of one workflow request.
+- **Step status**: `NOT_STARTED`, `IN_PROGRESS`, `SUCCEEDED`, `FAILED`, `COMPENSATING`, `COMPENSATED`, `UNKNOWN` when downstream outcomes remain unverified.
 
 ```mermaid
 stateDiagram-v2
-    [*] --> PENDING: Đã ghi yêu cầu
-    PENDING --> RUNNING: Worker claim
-    RUNNING --> SUCCEEDED: Các bước thành công
-    RUNNING --> COMPENSATING: Lỗi chắc chắn / hủy hợp lệ
-    COMPENSATING --> COMPENSATED: Mọi bước bù hoàn tất
-    RUNNING --> NEEDS_ATTENTION: Kết quả mơ hồ
-    COMPENSATING --> NEEDS_ATTENTION: Bù quá hạn
-    NEEDS_ATTENTION --> RUNNING: Đối soát rồi tiếp tục
-    NEEDS_ATTENTION --> COMPENSATING: Đối soát rồi bù
+    [*] --> PENDING: Request persisted
+    PENDING --> RUNNING: Worker claims
+    RUNNING --> SUCCEEDED: All steps succeeded
+    RUNNING --> COMPENSATING: Deterministic failure / valid cancel
+    COMPENSATING --> COMPENSATED: All compensations completed
+    RUNNING --> NEEDS_ATTENTION: Ambiguous outcome
+    COMPENSATING --> NEEDS_ATTENTION: Compensation budget exceeded
+    NEEDS_ATTENTION --> RUNNING: Reconciled, resume forward
+    NEEDS_ATTENTION --> COMPENSATING: Reconciled, compensate
     SUCCEEDED --> [*]
     COMPENSATED --> [*]
 ```
 
-`NEEDS_ATTENTION` trong ví dụ **chưa phải kết quả nghiệp vụ cuối cùng**. Nó biểu thị Saga cần đối soát hoặc xử lý thủ công. Nếu hệ thống định nghĩa trạng thái terminal `FAILED`, cần ghi rõ side effect còn tồn tại và cách phục hồi; đừng gọi `COMPENSATED` khi bước bù vẫn chưa hoàn thành.
+`NEEDS_ATTENTION` here is **not a final business outcome**. It signals the Saga needs reconciliation or manual intervention. If your system defines a terminal `FAILED` state, explicitly document any remaining side effects and recovery procedures; never mark `COMPENSATED` while compensations remain incomplete.
 
-Khi trả `202`, phải bảo đảm `GET /api/operations/{id}` có đường đọc nhất quán. Nếu đọc ngay từ replica chậm đồng bộ rồi trả `404`, client không thể theo dõi dù server đã tiếp nhận operation. Có thể đọc từ primary hoặc bảo đảm cơ chế read-your-write tương ứng.
+When returning `202`, ensure `GET /api/operations/{id}` uses a consistent read path. Reading immediately from a lagging replica and returning `404` prevents clients from tracking an operation the server just accepted. Read from the primary or enforce equivalent read-your-writes guarantees.
 
-## 6. Thiết kế tài nguyên REST để theo dõi tiến trình
+## 6. Designing REST Resources to Track Progress
 
-### 6.1. Nhận lệnh tạo đơn
+### 6.1. Accepting the Order Command
 
 ```http
 POST /api/orders HTTP/1.1
@@ -168,9 +168,9 @@ Idempotency-Key: 2ca243f8-6bc8-4a73-ac2a-af0b5a273250
 }
 ```
 
-Ví dụ rút gọn giả định địa chỉ giao hàng và danh tính người mua được lấy từ hồ sơ đã xác thực ở backend; chúng không phải thông tin mà client có thể tự nhận quyền tùy ý.
+This simplified example assumes shipping address and buyer identity come from the authenticated backend profile—never arbitrary client-supplied privilege data.
 
-Sau khi đã **commit operation cùng công việc/outbox bền vững**:
+Once **the operation and durable work/outbox have committed**:
 
 ```http
 HTTP/1.1 202 Accepted
@@ -188,18 +188,18 @@ Cache-Control: no-store
 }
 ```
 
-`202` nghĩa là **đã nhận để xử lý**, không bảo đảm kết quả thành công. Chỉ đẩy task vào queue RAM rồi trả `202` có thể làm mất công việc khi process chết. Nếu thiết kế cho phép tạo sẵn order resource `PENDING` bằng `201`, phải nêu rõ semantics và khi nào resource đó được đọc.
+`202` means **accepted for processing**, with no guarantee of success. Pushing tasks only to an in-memory queue before returning `202` loses work on process crashes. If the design immediately creates a `PENDING` order resource with `201`, define its semantics and read visibility explicitly.
 
-**Idempotency-Key** bảo vệ client khi timeout sau lúc server đã nhận lệnh:
+**Idempotency-Key** protects clients when timeouts occur after the server accepted the command:
 
-- Cùng tenant/principal, operation, key và **cùng payload nghiệp vụ** phải trả lại **cùng operation**.
-- Cùng key nhưng payload khác phải nhận lỗi xung đột, ví dụ `409 Conflict` theo hợp đồng.
-- Backend cần scope/TTL của key, payload fingerprint được chuẩn hóa và unique constraint **bền vững**.
-- Client dùng lại đúng key cho **cùng một ý định**; không đổi key sau mỗi lần retry.
+- Same tenant/principal, operation, key, and **same business payload** must return the **same operation**.
+- Same key with a different payload must return a conflict error, e.g., `409 Conflict` per contract.
+- The backend needs key scope/TTL, a canonicalized payload fingerprint, and a **durable** unique constraint.
+- Clients reuse the same key for the **same intent**—never minting a new key on retry.
 
-Header đơn lẻ không bảo đảm idempotency: server phải xử lý race khi hai request cùng key đến đồng thời.
+A header alone does not guarantee idempotency: the server must handle races when two requests with the same key arrive simultaneously.
 
-### 6.2. Tra cứu khi đang chạy
+### 6.2. Polling While Running
 
 ```http
 GET /api/operations/op-8a91 HTTP/1.1
@@ -226,9 +226,9 @@ Cache-Control: private, no-store
 }
 ```
 
-`GET` phải là thao tác đọc **không kích hoạt lại payment**. `200 OK` kèm field `RUNNING` là hợp lệ: mã HTTP mô tả việc **đọc operation thành công**, còn trường `status` mô tả **tiến trình nghiệp vụ**.
+`GET` must be a pure read **that never re-triggers payment**. `200 OK` with `RUNNING` is completely valid: the HTTP status reports that **reading the operation succeeded**, while `status` reports **business progress**.
 
-### 6.3. Thành công hoặc đã bù hoàn tất
+### 6.3. Succeeded or Fully Compensated
 
 ```http
 HTTP/1.1 200 OK
@@ -246,9 +246,9 @@ Cache-Control: private, no-store
 }
 ```
 
-Frontend có thể điều hướng tới `GET /api/orders/ord-508`. Nếu resource order đã tồn tại từ đầu ở `PENDING`, API vẫn phải mô tả rõ thời điểm chuyển sang `CONFIRMED`.
+The frontend can navigate to `GET /api/orders/ord-508`. If the order resource existed from the start as `PENDING`, the API must still clarify when it transitions to `CONFIRMED`.
 
-Nếu payment từ chối và mọi bước bù thành công:
+If payment declined and all compensations succeeded:
 
 ```json
 {
@@ -257,15 +257,15 @@ Nếu payment từ chối và mọi bước bù thành công:
   "completedAt": "2026-11-18T13:00:06Z",
   "failure": {
     "code": "PAYMENT_DECLINED",
-    "message": "Không thể xác nhận thanh toán.",
+    "message": "Unable to authorize payment.",
     "retryable": false
   }
 }
 ```
 
-Khi operation tồn tại và được đọc thành công, `GET` vẫn trả `200` dù **kết quả nghiệp vụ thất bại**. Đừng trả `500` mỗi lần người dùng xem tiến trình thất bại hợp lệ.
+When the operation exists and is read successfully, `GET` still returns `200` even though the **business outcome failed**. Never return `500` every time a user polls a legitimately failed workflow.
 
-Khi kết quả chưa được đối soát:
+When the outcome has not yet been reconciled:
 
 ```json
 {
@@ -273,18 +273,18 @@ Khi kết quả chưa được đối soát:
   "status": "NEEDS_ATTENTION",
   "failure": {
     "code": "PAYMENT_STATUS_UNKNOWN",
-    "message": "Đang đối soát trạng thái thanh toán.",
+    "message": "Reconciling payment status.",
     "retryable": false
   },
   "pollAfterSeconds": 10
 }
 ```
 
-Không để lộ stack trace, payment credential hay message nội bộ nhạy cảm. `retryable` trong response là **gợi ý client có thể tạo lại ý định hay không**, không đại diện cho retry kỹ thuật của worker. Khi trạng thái còn không chắc chắn, thường không nên để client tự tạo đơn mới.
+Never expose stack traces, payment credentials, or sensitive internal messages. `retryable` in the response is **guidance on whether the client can safely submit a new intent**, not the worker's technical retry policy. While an outcome remains uncertain, clients typically should not create a new order.
 
-### 6.4. Polling, hủy và thời gian lưu tài nguyên
+### 6.4. Polling, Cancellation, and Resource Retention
 
-Frontend có thể polling theo thời gian server gợi ý; dừng khi operation kết thúc hoặc người dùng rời màn hình:
+Frontends poll at server-suggested intervals, stopping when the operation settles or the user navigates away:
 
 ```javascript
 async function readUntilSettled(url, token, signal) {
@@ -307,15 +307,15 @@ async function readUntilSettled(url, token, signal) {
 }
 ```
 
-Mẫu minh họa cần bổ sung trong production: hủy cả timeout giữa các lượt poll khi `signal` abort, deadline tổng, backoff với lỗi mạng, điều chỉnh khi tab bị ẩn và không poll quá nhanh. Có thể dùng Server-Sent Events/WebSocket để giảm độ trễ, nhưng vẫn nên giữ `GET` bền vững để phục hồi sau mất kết nối.
+For production, enhance this sketch to cancel sleep timers when `signal` aborts, enforce an overall deadline, apply backoff on network errors, slow down when tabs are hidden, and avoid excessive polling. Server-Sent Events or WebSockets can cut latency, yet keep durable `GET` endpoints for recovery after disconnects.
 
-Nếu hỗ trợ hủy, dùng hợp đồng **yêu cầu hủy bất đồng bộ** như `POST /api/operations/{id}/cancellation` và trả `202` khi chấp nhận yêu cầu. Hủy có thể chạy compensation và **không chắc** thành công nếu bước irreversible đã xảy ra. Theo policy, thao tác hủy không hợp lệ có thể trả `409`; không nên xem `DELETE /operations/{id}` như thao tác xóa lịch sử và tự đảo ngược giao dịch bên ngoài.
+If cancellation is supported, use an **asynchronous cancellation command** like `POST /api/operations/{id}/cancellation` returning `202` once accepted. Cancellation may trigger compensation and is **not guaranteed** to succeed past irreversible steps. Reject invalid cancellations with `409` per policy; do not abuse `DELETE /operations/{id}` to mean deleting history and magically undoing external transactions.
 
-Operation resource cần retention policy: sau thời hạn có thể `404` hoặc `410 Gone` theo hợp đồng. Mọi `GET`, lệnh hủy và truy cập kết quả đều phải phân quyền theo tenant/chủ sở hữu; `404` đôi khi được dùng thay `403` để không lộ sự tồn tại. Với polling dày, cân nhắc `ETag`/conditional GET và rate limit.
+Operation resources need a retention policy: after expiration, return `404` or `410 Gone` per contract. All `GET`s, cancellations, and result accesses must enforce tenant/owner authorization; `404` is often preferred over `403` to hide existence. For frequent polling, consider `ETag`/conditional GETs and rate limiting.
 
-## 7. Lưu tiến trình bền vững: transactional outbox và idempotency
+## 7. Durable Progress Persistence: Transactional Outbox and Idempotency
 
-Một nguyên tắc nền tảng là **ghi quyết định nhận lệnh và tín hiệu công việc trong cùng transaction cục bộ**. Ví dụ:
+A foundational principle is **persisting command acceptance and work signals in the same local transaction**:
 
 ```text
 BEGIN DB TRANSACTION
@@ -328,9 +328,9 @@ COMMIT
 Outbox publisher -> broker/worker -> Saga orchestrator
 ```
 
-Nếu server chết **sau commit, trước publish**, outbox vẫn còn để publisher tiếp tục. Nếu publisher đã gửi message nhưng chết trước khi đánh dấu `published`, cùng event có thể phát lại. Transactional outbox giải quyết việc ghi dữ liệu và ý định phát sự kiện **nguyên tử trong một DB**, nhưng thường đem lại **at-least-once delivery** tới consumer, không tự bảo đảm exactly-once business effect xuyên nhiều service.
+If the server crashes **after commit and before publish**, the outbox retains the work for the publisher to pick up. If the publisher sends the message and dies before marking `published`, the event may redeliver. Transactional outbox guarantees **atomic local DB persistence of data and event intent**, typically yielding **at-least-once delivery** to consumers—not automatic cross-service exactly-once effects.
 
-Một lược đồ PostgreSQL minh họa:
+Illustrative PostgreSQL schema:
 
 ```sql
 CREATE TABLE api_operation (
@@ -370,11 +370,11 @@ CREATE TABLE outbox_event (
 );
 ```
 
-Đây là lược đồ định hướng. Production còn cần index cho dequeue, claim/lease, retention, phân vùng dữ liệu, kiểm soát truy cập và bảo vệ payload. Không đưa raw thẻ thanh toán, access token, bí mật đăng nhập vào outbox hoặc operation log.
+This is a directional schema. Production also needs indexes for dequeuing, claim/lease columns, retention, partitioning, access controls, and payload protection. Never store raw payment cards, access tokens, or login secrets in the outbox or operation logs.
 
-### Chống hai worker cùng chuyển một bước
+### Preventing Two Workers from Advancing the Same Step
 
-Hai worker có thể cùng nhận event `ORDER_SAGA_REQUESTED`. Hãy dùng row lock, claim/lease hoặc optimistic locking:
+Two workers might both receive `ORDER_SAGA_REQUESTED`. Use row locks, leases, or optimistic locking:
 
 ```sql
 UPDATE api_operation
@@ -386,15 +386,15 @@ WHERE id = :operation_id
   AND version = :expected_version;
 ```
 
-Chỉ worker thấy **1 row updated** mới được phép bắt đầu từ `PENDING`. Nhưng một CAS lúc khởi đầu **chưa đủ**: khi worker chết trong `RUNNING`, cần lease/heartbeat hoặc scheduler phục hồi; từng step transition cũng phải kiểm tra trạng thái hiện tại/version. Event đến muộn không được chuyển Saga đã bù xong trở lại `SUCCEEDED`.
+Only the worker observing **1 row updated** may start from `PENDING`. However, an initial CAS **is not enough**: if a worker crashes while `RUNNING`, you need leases/heartbeats or recovery schedulers; each step transition must also check current state and version. Late events must never flip a compensated Saga back to `SUCCEEDED`.
 
-### Idempotency ở ba ranh giới
+### Idempotency at Three Boundaries
 
-1. **HTTP client → Order API:** cùng yêu cầu và `Idempotency-Key` trả cùng operation, không tạo đơn mới.
-2. **Orchestrator → Inventory/Payment/Shipping:** mỗi step gửi command có khóa ổn định, retry cùng khóa để không thực hiện side effect lần hai.
-3. **Event consumer → Saga state:** message trùng/đảo thứ tự không làm chuyển state hai lần hoặc phát command mới.
+1. **HTTP client → Order API:** same request and `Idempotency-Key` returns the same operation without creating a new order.
+2. **Orchestrator → Inventory/Payment/Shipping:** each step sends commands with a stable key so retries never execute side effects twice.
+3. **Event consumer → Saga state:** duplicate or out-of-order messages never apply a transition twice or emit duplicate commands.
 
-Ví dụ các command key lưu bền vững:
+Example durable command keys:
 
 ```text
 op-8a91:reserve-inventory
@@ -404,11 +404,11 @@ op-8a91:void-payment
 op-8a91:release-reservation
 ```
 
-Downstream phải ghi command key hoặc external reference với ràng buộc unique, kiểm tra payload và trả lại kết quả cũ khi lặp. Riêng provider bên ngoài cần dùng đúng contract idempotency của họ, gồm phạm vi và thời hạn lưu khóa; không giả định hai nhà cung cấp hỗ trợ hoàn toàn giống nhau.
+Downstream services must persist command keys or external references with unique constraints, verify payloads, and replay stored results on duplicates. External providers require following their exact idempotency contract, including key scope and retention—never assume two providers behave identically.
 
-## 8. Java/Spring: nhận lệnh nhanh, điều phối ở worker
+## 8. Java/Spring: Fast Command Acceptance, Worker Orchestration
 
-Một controller Spring Boot có thể trả `202` sau khi application service đã lưu operation và outbox:
+A Spring Boot controller can return `202` right after the application service saves the operation and outbox:
 
 ```java
 import java.net.URI;
@@ -470,11 +470,11 @@ class OrderWorkflowController {
 }
 ```
 
-Đây là **khung code minh họa**, không phải source độc lập có thể compile ngay: `OrderWorkflowService` và `TenantResolver` là các thành phần ứng dụng cần triển khai; `statusUrl` là đường dẫn tương đối do server xây dựng. Spring Security phải xác thực token/session và suy ra tenant từ identity **đã kiểm chứng**, không lấy tenant tùy ý từ request body. Trường hợp `404/403`, `409` khi dùng lại key với payload khác hoặc `422` khi validation nghiệp vụ thất bại cần handler trả Problem Details (RFC 9457) theo hợp đồng.
+This is an **illustrative code skeleton**, not standalone compilable source: `OrderWorkflowService` and `TenantResolver` are application components to implement, and `statusUrl` is a server-constructed relative path. Spring Security must validate tokens/sessions and derive tenant from **verified identity**, never trusting arbitrary request-body tenants. Map `404/403`, `409` on key reuse with altered payload, and `422` on business validation failures to Problem Details (RFC 9457) per contract.
 
-### Transaction nhận lệnh và outbox
+### Command Acceptance + Outbox Transaction
 
-Application service có thể triển khai như sau:
+The application service can look like:
 
 ```java
 @Transactional
@@ -485,8 +485,8 @@ public OperationView accept(
     String fingerprint = canonicalRequestSha256(request);
     UUID proposedId = UUID.randomUUID();
 
-    // Repository dùng INSERT ... ON CONFLICT DO NOTHING
-    // với UNIQUE (tenant_id, actor_id, operation_kind, idempotency_key).
+    // Repository uses INSERT ... ON CONFLICT DO NOTHING
+    // on UNIQUE (tenant_id, actor_id, operation_kind, idempotency_key).
     int inserted = operationRepository.insertIfAbsent(
         proposedId, tenantId, actorId, "CREATE_ORDER",
         key, fingerprint, "PENDING");
@@ -510,16 +510,16 @@ public OperationView accept(
 }
 ```
 
-Đây là **mã minh họa phần service**, các repository/kiểu/helper phải được triển khai. `insertIfAbsent` phải dựa trên unique constraint thật để chống race, không chỉ “SELECT rồi INSERT” thiếu lock. Outbox và operation phải dùng **cùng transaction**; nếu enqueue thất bại, toàn bộ thao tác nhận lệnh rollback. Với PostgreSQL `READ COMMITTED`, cần kiểm thử cạnh tranh cùng key và cách transaction xử lý conflict; không gán mặc định lỗi unique thành `500`.
+This is **illustrative service code** requiring repository, type, and helper implementations. `insertIfAbsent` must rely on a real unique constraint rather than an unlocked `SELECT` then `INSERT`. Outbox and operation must share the **same transaction**; if `enqueue` fails, acceptance rolls back entirely. Under PostgreSQL `READ COMMITTED`, test concurrent calls with the same key and conflict handling—never map unique violations blindly to `500`.
 
-Fingerprint cần được chuẩn hóa theo ngữ nghĩa dữ liệu (ví dụ thứ tự field JSON không làm khác payload), kèm quy tắc TTL/scope của key. Hash **không thay thế** validate input hay authorization.
+Compute fingerprints from semantically canonicalized data (so JSON key ordering does not alter hashes) alongside key TTL and scope rules. Hashing **does not replace** input validation or authorization.
 
-### Worker không giữ transaction DB xuyên HTTP call
+### Workers Must Not Hold DB Transactions Across HTTP Calls
 
-Sai lầm dễ gặp:
+Common mistake:
 
 ```java
-// TRÁNH: DB transaction mở trong suốt các lời gọi mạng.
+// AVOID: holding a DB transaction open across network calls.
 @Transactional
 void executeSaga() {
     inventoryClient.reserve(...);
@@ -529,97 +529,97 @@ void executeSaga() {
 }
 ```
 
-DB transaction dài giữ lock/connection, có thể rollback dữ liệu local nhưng không hoàn tác các side effect đã xảy ra ở downstream. Thay vào đó, chia thành các transaction **ngắn** để claim step, ghi kết quả, phát command/event bền vững và xử lý response:
+Long DB transactions tie up locks and connections, and rolling back local data will not undo downstream side effects. Instead, break execution into **short** transactions to claim steps, save outcomes, emit durable commands/events, and record responses:
 
 ```text
-claim(operation, expectedStep/version)         # DB transaction ngắn
-send reserveInventory(stableCommandKey)        # HTTP/event ngoài DB transaction
+claim(operation, expectedStep/version)         # short DB transaction
+send reserveInventory(stableCommandKey)        # HTTP/event outside DB TX
 persist reservationId, step=SUCCEEDED          # DB transaction + outbox
 
-claim(nextStep/version)                         # DB transaction ngắn
-send authorizePayment(stableCommandKey)        # HTTP/event ngoài DB transaction
+claim(nextStep/version)                        # short DB transaction
+send authorizePayment(stableCommandKey)        # HTTP/event outside DB TX
 persist authorizationId, step=SUCCEEDED        # DB transaction + outbox
 
 claim(nextStep/version)
 send createShipment(stableCommandKey)
 persist shipmentId, step=SUCCEEDED
-mark order CONFIRMED + saga SUCCEEDED          # Theo transaction owner thực tế
+mark order CONFIRMED + saga SUCCEEDED          # per actual state owner
 ```
 
-Nếu worker chết **sau khi gửi command, trước khi lưu kết quả**, database local không biết side effect đã hoàn thành. Phải **gửi lại cùng idempotency key** hoặc **tra cứu external reference** để xác minh; không sinh key mới rồi mặc nhiên làm lại giao dịch. Với provider không hỗ trợ query/idempotency, bài toán phục hồi có thể cần đối soát thủ công và nghiệp vụ chấp nhận trạng thái không chắc chắn.
+If the worker dies **after sending a command and before saving the result**, the local DB does not know whether the side effect ran. **Resend with the same idempotency key** or **look up the external reference** to verify—never generate a new key and blindly repeat the transaction. For providers lacking query or idempotency APIs, recovery may require manual reconciliation and business acceptance of indeterminate states.
 
-Nếu payment trả `DECLINED` rõ ràng, Saga có thể bắt đầu bù. Nếu payment **timeout** và không biết provider đã authorize chưa, Saga giữ `UNKNOWN` hoặc `NEEDS_ATTENTION` cho tới khi đối soát; không tự suy luận phải hủy kho ngay rồi bỏ qua giao dịch payment có thể tồn tại.
+If Payment explicitly returns `DECLINED`, the Saga can start compensating. If Payment **times out** and you do not know whether it authorized, keep the Saga in `UNKNOWN` or `NEEDS_ATTENTION` until reconciled—never assume it is safe to release inventory and ignore a potentially live authorization.
 
-## 9. Retry, timeout, compensation và đối soát
+## 9. Retries, Timeouts, Compensation, and Reconciliation
 
-### Phân biệt lỗi tạm thời, lỗi nghiệp vụ và kết quả mơ hồ
+### Distinguishing Transient Errors, Business Errors, and Ambiguous Outcomes
 
-| Kịch bản | Xử lý phù hợp |
+| Scenario | Appropriate Handling |
 | --- | --- |
-| Inventory trả rõ `OUT_OF_STOCK` | Dừng luồng tiến; bù các bước đã commit; báo kết quả nghiệp vụ |
-| Payment trả `DECLINED` | Không retry mù; nhả inventory và hủy đơn |
-| Payment trả `503`, có idempotency contract | Retry **cùng key**, backoff có jitter trong giới hạn |
-| Payment timeout sau khi gửi request | Truy vấn trạng thái theo key/external reference hoặc retry idempotent; chưa biết outcome |
-| Bù inventory tạm thời thất bại | Giữ `COMPENSATING`, retry bù với key ổn định |
-| Vận đơn đã giao hãng hoặc bù vượt chính sách retry | `NEEDS_ATTENTION`, alert và đối soát theo quy trình |
+| Inventory clearly returns `OUT_OF_STOCK` | Halt forward flow; compensate committed steps; report business error |
+| Payment returns `DECLINED` | Do not blindly retry; release inventory and cancel order |
+| Payment returns `503` with idempotency contract | Retry with **same key**, jittered backoff within budget |
+| Payment times out after sending request | Query status by key/external reference or retry idempotently; outcome unknown |
+| Inventory compensation fails transiently | Keep `COMPENSATING`; retry compensation with stable key |
+| Carrier picked up parcel or compensation exceeded retry policy | `NEEDS_ATTENTION`, alert, and reconcile per runbook |
 
-**Retry cần ngân sách:** tổng deadline, số lần thử, exponential backoff + jitter, timeout kết nối/response và giới hạn concurrency. Không retry vô hạn khi lỗi do validation hoặc payment declined. Vận hành nên có **reconciliation job** định kỳ tìm Saga `RUNNING`/`COMPENSATING` quá hạn, tra cứu tình trạng bên ngoài và đưa quy trình về trạng thái phù hợp.
+**Retries require budgets:** overall deadlines, max attempts, exponential backoff + jitter, connect/read timeouts, and concurrency caps. Never retry endlessly on validation or `DECLINED` errors. Run a periodic **reconciliation job** to find stale `RUNNING`/`COMPENSATING` Sagas, query external systems, and drive workflows to safe states.
 
-### Race giữa hoàn tất và yêu cầu hủy
+### Race Between Completion and Cancellation Request
 
-Giả sử user yêu cầu hủy khi `CreateShipment` đã được gửi. Quy trình cần khóa/version:
+Suppose a user requests cancellation right as `CreateShipment` is sent. Enforce locking/versioning:
 
-1. Ghi `CANCELLATION_REQUESTED` bền vững.
-2. Nếu shipment chưa tạo, dừng bước tiếp theo và chạy compensation.
-3. Nếu shipment đã tạo nhưng còn hủy được, gửi `CancelShipment` với key ổn định và chờ xác nhận.
-4. Nếu hàng đã giao hãng, dùng quy trình trả hàng hoặc từ chối yêu cầu hủy theo hợp đồng; không tự ghi `CANCELLED`.
+1. Durably persist `CANCELLATION_REQUESTED`.
+2. If shipment has not been created yet, stop the next step and run compensation.
+3. If shipment was created and is still cancellable, send `CancelShipment` with a stable key and await confirmation.
+4. If the carrier already picked up the parcel, switch to a return workflow or reject cancellation per contract; never mark `CANCELLED` falsely.
 
-Client nhìn thấy trạng thái trung gian; `cancel` không phải phép đảo ngược tức thì. Event đến muộn chỉ được chấp nhận khi phù hợp bước và version hiện tại. Audit log nên ghi actor, operationId, commandId, correlationId, thời điểm và state transition.
+Clients observe intermediate states; `cancel` is not an instant undo. Accept late events only when they match the current step and version. Audit logs should capture actor, `operationId`, `commandId`, `correlationId`, timestamp, and state transition.
 
-## 10. Bảo mật và quan sát tài nguyên tiến trình
+## 10. Security and Observability for Progress Resources
 
-Operation URL có thể chứa trạng thái thanh toán, dữ liệu đơn hàng hoặc chi tiết quy trình. Do đó:
+Operation URLs can reveal payment states, order details, or workflow steps. Therefore:
 
-- **Xác thực và phân quyền theo object/tenant** ở mọi `GET /api/operations/{id}`, yêu cầu hủy và truy cập kết quả; UUID khó đoán không phải phân quyền.
-- Không đưa raw access token, chi tiết thẻ, PII không cần thiết, provider secret hay stack trace vào response hoặc outbox.
-- Sử dụng `Cache-Control: private, no-store` khi dữ liệu nhạy cảm; theo dõi cache ở gateway/browser.
-- Giới hạn polling và hủy lặp theo principal/operation; khi rate-limit trả `429` và hướng dẫn retry.
-- Truyền trace/correlation ID xuyên service để điều tra, nhưng không coi chúng là idempotency key.
+- **Enforce object/tenant authn and authz** on every `GET /api/operations/{id}`, cancellation request, and result lookup; hard-to-guess UUIDs are not authorization.
+- Keep raw access tokens, card details, unnecessary PII, provider secrets, and stack traces out of responses and outboxes.
+- Set `Cache-Control: private, no-store` for sensitive data; verify gateway and browser caching behavior.
+- Rate-limit polling and repeated cancellations per principal/operation; return `429` with retry guidance when throttled.
+- Propagate trace/correlation IDs across services for investigation, never treating them as idempotency keys.
 
-Những metric nên đo:
+Metrics to track:
 
-| Metric | Ý nghĩa vận hành |
+| Metric | Operational Meaning |
 | --- | --- |
-| Saga started/succeeded/compensated/needs-attention | Tỷ lệ thành công, thất bại và quy trình cần người xử lý |
-| Saga duration `p50/p95/p99` | Người dùng chờ bao lâu để có kết quả cuối |
-| In-flight Saga theo trạng thái | Có bao nhiêu luồng kẹt `RUNNING`/`COMPENSATING` |
-| Step latency/timeout/retry count | Bước nào kéo chậm hoặc tạo retry storm |
-| Compensation attempts/oldest pending | Có hàng, tiền, shipment nào chưa bù xong |
-| Outbox lag, publish failure, consumer redelivery | Đường sự kiện có chậm hoặc trùng |
-| Operation GET/polling rate và unauthorized access | UI có poll quá nhanh, có truy cập vượt quyền |
+| Saga started/succeeded/compensated/needs-attention | Success, failure, and manual-intervention rates |
+| Saga duration `p50/p95/p99` | How long users wait for a final outcome |
+| In-flight Sagas by state | How many flows are stuck in `RUNNING`/`COMPENSATING` |
+| Step latency/timeout/retry count | Which steps slow down or trigger retry storms |
+| Compensation attempts / oldest pending | Unreconciled inventory, funds, or shipments |
+| Outbox lag, publish failures, consumer redeliveries | Event pipeline delays or duplicates |
+| Operation GET/polling rate and unauthorized attempts | Over-aggressive UI polling or privilege probing |
 
-`202` trả ngay không chứng minh quy trình sẽ hoàn thành. Hệ thống cần cảnh báo **Saga chưa terminal quá lâu**, bảng điều khiển đối soát và thao tác vận hành có audit để tiếp tục/bù an toàn.
+Returning `202` immediately does not prove workflows complete. Alert on **Sagas non-terminal past SLA**, provide reconciliation dashboards, and enforce audited operator actions for safe resume or compensation.
 
-## 11. Kiểm thử theo điểm lỗi
+## 11. Failure-Point Testing
 
-### 11.1. Ma trận failure injection
+### 11.1. Fault-Injection Matrix
 
-| Điểm lỗi | Điều cần xác nhận |
+| Failure Point | Behavior to Verify |
 | --- | --- |
-| Inventory từ chối | Không authorize payment, không confirm order |
-| Payment declined sau khi reserve | Nhả đúng reservation và hủy order, không tạo side effect trùng |
-| Shipping thất bại sau authorize | Void payment, nhả inventory, hủy đơn |
-| Payment timeout nhưng provider đã authorize | Reconcile/retry cùng key, không authorize lần hai |
-| Crash sau commit outbox nhưng trước publish | Publisher khôi phục và gửi event |
-| Event `InventoryReserved` đến trùng | Không chuyển hai lần, không phát hai command payment khác nhau |
-| Crash sau call downstream nhưng trước persist | Resume qua external reference/idempotency key |
-| Compensation thất bại dài hạn | Trạng thái `COMPENSATING`/`NEEDS_ATTENTION`, alert, không công bố bù thành công |
-| Hai `POST` cùng idempotency key | Một operation và outbox entry; payload khác gây conflict |
-| Tenant B truy cập operation tenant A | Từ chối theo chính sách, không lộ dữ liệu |
+| Inventory rejects | Payment never authorized; order never confirmed |
+| Payment declined after reserve | Exact reservation released and order cancelled; no duplicate side effects |
+| Shipping fails after authorize | Payment voided, inventory released, order cancelled |
+| Payment times out yet provider authorized | Reconcile/retry with same key; never authorized twice |
+| Crash after outbox commit before publish | Publisher recovers and emits event |
+| Duplicate `InventoryReserved` event | Never transitions twice; never sends two distinct payment commands |
+| Crash after downstream call before persisting | Resumes via external reference/idempotency key |
+| Persistent compensation failure | Enters `COMPENSATING`/`NEEDS_ATTENTION`, alerts, never claims compensated |
+| Two `POST`s with same idempotency key | One operation and outbox entry; different payload conflicts |
+| Tenant B accesses Tenant A's operation | Rejected per policy; zero data leaked |
 
-### 11.2. MockMvc: xác nhận hợp đồng `202` và `Location`
+### 11.2. MockMvc: Verifying `202` and `Location` Contract
 
-Với controller bên trên và Spring Security Test:
+With the controller above and Spring Security Test:
 
 ```java
 import static org.mockito.ArgumentMatchers.*;
@@ -656,33 +656,33 @@ void createOrderReturnsTrackingResource() throws Exception {
 }
 ```
 
-Đây là **mẫu test**, cần bổ sung `@Test`, biến `mockMvc`, `workflow` mock, `TenantResolver` test setup, security filter chain và import từ codebase thực tế. `with(jwt())` chỉ phù hợp cấu hình Resource Server/JWT tương ứng. Nếu ứng dụng bảo vệ request bằng session cookie và CSRF, phải thêm token kiểm thử hợp lệ; không tắt CSRF chỉ để test pass.
+This is a **test snippet** needing `@Test`, `mockMvc`, mocked `workflow`, `TenantResolver` setup, security filter chain, and project imports. `with(jwt())` fits JWT Resource Server configs. If protecting endpoints with session cookies and CSRF, include valid CSRF tokens in tests rather than disabling CSRF to force tests green.
 
-Test controller chỉ kiểm tra HTTP contract. Integration test cần database thực và fake downstream có chủ đích:
+Controller tests cover only the HTTP contract. Integration tests need a real database and controllable fake downstreams:
 
-1. Gửi hai `POST` cùng key đồng thời; unique constraint và transaction cho ra một operation/outbox.
-2. Gây crash **sau commit**, **sau gửi command**, **sau nhận response**; restart worker và xác minh trạng thái có thể phục hồi.
-3. Gửi event trùng và đảo thứ tự; assert state version/command key ngăn side effect lặp.
-4. Gọi `GET` nhiều lần; assert không sinh command mới và chỉ actor có quyền đọc được.
-5. Mô phỏng compensation thất bại dài hạn; kiểm tra alert, reconciliation và `NEEDS_ATTENTION`.
+1. Send two concurrent `POST`s with the same key; unique constraints and transactions produce one operation/outbox.
+2. Crash **after commit**, **after sending a command**, and **after receiving a response**; restart workers and prove state recovers.
+3. Deliver duplicate and out-of-order events; assert state versions/command keys prevent repeated side effects.
+4. Poll `GET` repeatedly; assert no new commands are triggered and only authorized actors can read.
+5. Simulate long-running compensation failures; verify alerts, reconciliation, and `NEEDS_ATTENTION`.
 
-Nên dùng clock kiểm soát được, fake downstream hoặc latch thay vì chỉ `Thread.sleep()` để tạo race. Đảm bảo test kiểm tra **side effect ở downstream**, không chỉ số message nhận được.
+Use controllable clocks, fake downstreams, or latches instead of `Thread.sleep()` to construct races. Verify **actual downstream side effects**, not merely message counts.
 
-## 12. Bài tập thực hành
+## 12. Hands-on Exercises
 
-**Bài 1 — Thiết kế Saga.** Một API cần giữ tồn kho, authorize payment, tạo vận đơn và confirm order. Vẽ state machine, liệt kê command, kết quả, external reference và compensation từng bước. Đánh dấu mốc mà vận đơn không còn hủy được.
+**Exercise 1 — Design a Saga.** An API must reserve inventory, authorize payment, create a shipment, and confirm the order. Draw the state machine, listing commands, outcomes, external references, and compensations per step. Mark the pivot point after which the shipment can no longer be cancelled.
 
-**Bài 2 — Hợp đồng REST.** Viết HTTP request/response cho `POST /api/orders` với `Idempotency-Key`, phản hồi `202 + Location`; `GET /api/operations/{id}` đang `RUNNING`; kết quả `SUCCEEDED` có link order; và `COMPENSATED` với `PAYMENT_DECLINED`. Dự đoán điều gì xảy ra khi gửi lại cùng key/payload hoặc khác payload.
+**Exercise 2 — REST Contract.** Write HTTP requests/responses for `POST /api/orders` with `Idempotency-Key`, `202 + Location`; `GET /api/operations/{id}` while `RUNNING`; `SUCCEEDED` with an order link; and `COMPENSATED` with `PAYMENT_DECLINED`. Predict what happens when retrying with matching vs altered payloads.
 
-**Bài 3 — Timeout mơ hồ.** Payment Provider đã authorize 500.000 VND, nhưng response bị mất. Saga chưa ghi `authorizationId`. Đề xuất cách phục hồi qua command key và truy vấn đối soát; giải thích vì sao **không được tự tạo authorization mới** hoặc công bố đơn hủy sạch khi chưa rõ trạng thái payment.
+**Exercise 3 — Ambiguous Timeout.** Payment Provider authorized 500,000 VND, but the response dropped. The Saga did not record `authorizationId`. Propose recovery via command keys and reconciliation lookups; explain why you **must not create a fresh authorization** or declare a clean cancellation while payment status is unknown.
 
-**Bài 4 — Crash/restart.** Dùng Spring Boot, PostgreSQL, outbox và fake payment service có idempotency. Tạo tình huống worker chết ngay sau gửi authorize, trước lưu state. Sau restart, chứng minh chỉ một side effect thanh toán tồn tại, Saga tiếp tục và client vẫn tra cứu `GET /api/operations/{id}`.
+**Exercise 4 — Crash/Restart.** Using Spring Boot, PostgreSQL, an outbox, and an idempotent fake payment service, kill the worker right after sending authorize and before saving state. Restart and prove only one payment side effect exists, the Saga resumes, and clients can still inspect `GET /api/operations/{id}`.
 
-**Bài 5 — Race tồn kho.** Hai Saga cùng đặt một sản phẩm chỉ còn 1 chiếc. Cả hai operation được tạo trước khi Inventory trả lời. Thiết kế reserve nguyên tử (conditional update/lock), giải thích vì sao Saga không tự bảo đảm isolation và Saga nào phải bù hoặc thất bại nghiệp vụ.
+**Exercise 5 — Inventory Race.** Two Sagas concurrently order a product with only 1 unit left. Both operations are created before Inventory responds. Design atomic reservation (conditional update/locks), explain why Sagas do not automatically provide isolation, and determine which Saga must compensate or fail cleanly.
 
-**Tiêu chí tự đánh giá:** Thiết kế phải có bước tiến, bước bù, kết quả chưa rõ, tài nguyên theo dõi và đường phục hồi khi worker chết. Một yêu cầu đã nhận `202` cần luôn có cách theo dõi/đối soát; retry hoặc event trùng không được tạo side effect ngoài ý định.
+**Self-assessment criteria:** Designs must cover forward steps, compensations, uncertain outcomes, tracking resources, and worker-crash recovery. Any request given `202` must remain trackable/reconcilable; retries and duplicate events must never produce unintended side effects.
 
-## Tài liệu tham khảo
+## References
 
 - [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110)
 - [RFC 9457 — Problem Details for HTTP APIs](https://www.rfc-editor.org/rfc/rfc9457)

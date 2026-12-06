@@ -1,24 +1,24 @@
-# Định danh, mã nghiệp vụ và giá trị hiển thị có thể thay đổi
+# Identifiers, Business Codes, and Mutable Display Values
 
-## 1. Vì sao không nên dùng tên hiển thị làm khóa của API?
+## 1. Why Should Display Names Never Be Used as API Keys?
 
-Một doanh nghiệp bán hàng có sản phẩm “Bình giữ nhiệt 500 ml”, mã hàng `SKU-BINH-500` và một ID trong hệ thống danh mục là `prod_01J8X4M8`. Sau khi đổi thương hiệu, tên sản phẩm thành “Bình giữ nhiệt Urban 500 ml”; bộ phận kho cũng thay mã SKU theo quy ước mới. Nếu hệ thống đơn hàng liên kết đến sản phẩm chỉ bằng tên hoặc mã có thể đổi, những đơn hàng cũ, sự kiện tích hợp và dữ liệu báo cáo có nguy cơ không còn tìm đúng sản phẩm.
+A retail company sells an “Insulated Bottle 500 ml”, product code `SKU-BINH-500`, and catalog ID `prod_01J8X4M8`. After rebranding, the product name becomes “Urban Insulated Bottle 500 ml”; the warehouse team also changes the SKU under a new convention. If the order system links to products solely by name or mutable code, legacy orders, integration events, and reports risk failing to resolve the right product.
 
-Đây là vấn đề **ngữ nghĩa trường dữ liệu**, không chỉ là vấn đề chọn kiểu `string` hay tạo URI. Ba giá trị có thể cùng “nhận diện” một sản phẩm trong hội thoại, nhưng chúng phục vụ mục đích khác nhau:
+This is a **field semantics** issue, not just picking `string` or crafting a URI. Three values may all “identify” a product in conversation, yet they serve distinct purposes:
 
-- **Định danh tài nguyên (resource identifier):** để hệ thống tham chiếu đến đúng một thực thể theo một phạm vi danh tính đã công bố.
-- **Mã nghiệp vụ (business code):** để con người hoặc quy trình nghiệp vụ nhận biết, đối chiếu, nhập liệu và tra cứu; mã có thể có quy tắc riêng về thay đổi, duy nhất và tái sử dụng.
-- **Giá trị hiển thị (display value):** để UI hoặc tài liệu mô tả thực thể theo ngôn ngữ, ngữ cảnh và thời điểm; thường có thể thay đổi mà thực thể vẫn là thực thể ấy.
+- **Resource identifier:** lets systems reference the exact same entity within a published identity scope.
+- **Business code:** lets humans or business processes recognize, reconcile, enter, and look up entities; codes can have their own rules for mutability, uniqueness, and reuse.
+- **Display value:** describes the entity in UI or documents by language, context, and time; typically mutable while the entity stays the same entity.
 
-Bài học thuộc chương **Ngữ nghĩa của trường dữ liệu và các trường hợp biên** trong module `INTEGRATION_API_FUNDAMENTALS`. Khi thiết kế API như hợp đồng giao tiếp giữa các hệ thống, nhóm tích hợp phải nói rõ định danh nào bền vững, mã nào được dùng đối soát, giá trị nào chỉ để hiển thị và các trường hợp đổi tên, đổi mã, gộp hồ sơ, xóa hoặc di chuyển dữ liệu.
+This lesson belongs to the **Data Field Semantics and Edge Cases** chapter in module `INTEGRATION_API_FUNDAMENTALS`. When designing an API as a communication contract between systems, integration teams must specify which identifiers are durable, which codes are used for reconciliation, which values are display-only, and how renames, code changes, merges, deletions, and data migrations behave.
 
-**Kết quả học tập:** Bạn có thể phân biệt ba nhóm trường, thiết kế schema/URI không phụ thuộc nhãn hiển thị, xác định quy tắc duy nhất và thay đổi mã, giữ đúng quan hệ qua nhiều hệ thống, và kiểm thử bảo mật, tương thích, cache lẫn dữ liệu lịch sử.
+**Learning outcomes:** You will be able to distinguish the three field categories, design schemas/URIs independent of display labels, define uniqueness and code-change rules, maintain referential integrity across systems, and test security, compatibility, caching, and historical data.
 
-## 2. Ba vai trò khác nhau của một trường dữ liệu
+## 2. Three Distinct Roles of a Data Field
 
-### 2.1. Định danh: trả lời “đây có phải cùng một thực thể không?”
+### 2.1. Identifier: Answers “Is This the Same Entity?”
 
-Một **định danh** là giá trị được hệ thống hoặc hợp đồng dùng để nhận diện một đối tượng trong phạm vi xác định. Ví dụ `productId` có thể là khóa công khai ổn định của sản phẩm trong Catalog API.
+An **identifier** is a value used by a system or contract to denote an object within a defined scope. For example, `productId` can be a product's stable public key in the Catalog API.
 
 ```json
 {
@@ -28,50 +28,50 @@ Một **định danh** là giá trị được hệ thống hoặc hợp đồng
 }
 ```
 
-Các request như `GET /v1/products/prod_01J8X4M8` và các sự kiện như `ProductUpdated` có thể sử dụng `productId` để tham chiếu cùng đối tượng sau khi `sku` hay `displayName` thay đổi.
+Requests like `GET /v1/products/prod_01J8X4M8` and events like `ProductUpdated` can use `productId` to refer to the same object even after `sku` or `displayName` changes.
 
-**Ổn định là cam kết hợp đồng**, không phải một thuộc tính thần kỳ của kiểu dữ liệu. Một khóa chỉ bền vững nếu hệ thống có chính sách không gán lại tùy tiện, quản lý các trường hợp hợp nhất/tách thực thể và duy trì cách ánh xạ trong thời hạn đã công bố.
+**Stability is a contract commitment**, not a magical property of a data type. A key is durable only if the system commits not to reassign it arbitrarily, manages entity merges/splits, and maintains mappings for the published lifetime.
 
-### 2.2. Mã nghiệp vụ: trả lời “quy trình này gọi/tra cứu đối tượng bằng mã nào?”
+### 2.2. Business Code: Answers “Which Code Does This Process Use to Refer/Look Up?”
 
-Mã nghiệp vụ như SKU, số đơn hàng, mã khách, mã hợp đồng, mã hóa đơn hoặc mã kho thường được dùng trong màn hình, chứng từ, trao đổi với đối tác và đối soát.
+Business codes such as SKUs, order numbers, customer codes, contract numbers, invoice numbers, or warehouse codes are widely used in screens, documents, partner exchanges, and reconciliation.
 
-Các mã này **không nhất thiết có cùng vòng đời**:
+These codes **do not necessarily share the same lifecycle**:
 
-- Mã số hóa đơn chịu quy tắc ghi nhận và lưu trữ có thể cần bất biến theo chính sách.
-- SKU có thể đổi khi điều chỉnh cấu trúc danh mục, thương hiệu hoặc hệ thống kho.
-- Số đơn hàng có thể duy nhất theo một doanh nghiệp, một năm hoặc một kênh tùy hợp đồng.
-- Mã khách từ CRM A có thể trùng với mã của CRM B mà không chỉ cùng một người.
+- Invoice numbers governed by accounting and retention rules may have to remain immutable by policy.
+- SKUs may change when adjusting catalog structure, branding, or warehouse systems.
+- Order numbers may be unique per company, per year, or per channel depending on the contract.
+- Customer codes from CRM A can collide with codes from CRM B without referring to the same person.
 
-Vì thế, **không mặc định mã nghiệp vụ luôn thay đổi được, cũng không mặc định luôn bất biến**. Cần xác định quyền sửa, phạm vi duy nhất, lịch sử thay đổi, thời gian hiệu lực và chính sách tái sử dụng riêng cho từng loại mã.
+Therefore, **never assume business codes are always mutable, nor always immutable**. Define edit permissions, uniqueness scope, change history, effective windows, and reuse policies separately for each code type.
 
-### 2.3. Giá trị hiển thị: trả lời “người dùng sẽ nhìn thấy gì?”
+### 2.3. Display Value: Answers “What Will the User See?”
 
-`displayName`, `label`, `title`, `description` hoặc `shortName` là những giá trị phục vụ trình bày. Chúng có thể đổi do:
+`displayName`, `label`, `title`, `description`, or `shortName` are presentation values. They can change due to:
 
-- Chỉnh lỗi chính tả, đổi thương hiệu, đổi tên tổ chức.
-- Dịch thuật hoặc bản địa hóa, ví dụ tiếng Việt so với tiếng Anh.
-- Thay đổi ngữ cảnh: tên rút gọn trên điện thoại khác tên đầy đủ trên chứng từ.
-- Quy tắc riêng tư: tên được ẩn hoặc rút gọn theo quyền người xem.
+- Typo fixes, rebranding, or organization renames.
+- Translation or localization, e.g., Vietnamese vs. English.
+- Context differences: short mobile labels vs. full document titles.
+- Privacy rules: names masked or truncated based on viewer permissions.
 
-Giá trị hiển thị **không nên là khóa để cập nhật dữ liệu, ghép quan hệ hoặc chống trùng giao dịch**. Nếu hai sản phẩm có cùng tên “Áo thun trắng”, đó không phải bằng chứng chúng là một sản phẩm. Ngược lại, tên khác nhau cũng không chứng minh chúng là hai thực thể khác nhau.
+Display values **should never serve as keys to update data, join relationships, or deduplicate transactions**. Two products named “White T-Shirt” do not prove they are the same product. Conversely, differing names do not prove two records are different entities.
 
-### 2.4. So sánh nhanh
+### 2.4. Quick Comparison
 
-| Tiêu chí | Định danh tài nguyên | Mã nghiệp vụ | Giá trị hiển thị |
+| Criterion | Resource Identifier | Business Code | Display Value |
 |---|---|---|---|
-| Mục đích chính | Tham chiếu thực thể một cách nhất quán | Nhập liệu, tra cứu, chứng từ, đối soát | Trình bày, nhận biết bằng ngôn ngữ |
-| Ví dụ | `productId = "prod_01J8X4M8"` | `sku = "SKU-BINH-500"` | `displayName = "Bình giữ nhiệt"` |
-| Phạm vi duy nhất | Phải được công bố: toàn hệ thống, tenant hay miền | Do chính sách nghiệp vụ quyết định | Thường không yêu cầu duy nhất |
-| Khả năng thay đổi | Nên ổn định trong phạm vi cam kết | Phụ thuộc loại mã và chính sách | Thường thay đổi được |
-| Có thể tái sử dụng? | Thường không tái cấp cùng ID cho thực thể khác | Chỉ khi hợp đồng nghiệp vụ cho phép, có xử lý lịch sử | Có thể trùng và tái sử dụng |
-| Dùng làm foreign key/sự kiện? | Thường nên dùng | Chỉ khi có cam kết phù hợp và cơ chế đổi mã | Không nên |
-| Dùng hiển thị cho người? | Có thể nhưng thường không thân thiện | Thường phù hợp | Phù hợp nhất |
-| Có nên xuất hiện trong URL? | Thường phù hợp | Có thể dùng cho lookup với quy tắc rõ | Chỉ khi có cơ chế slug/redirect riêng |
+| Primary purpose | Reference an entity consistently | Data entry, lookup, documents, reconciliation | Presentation, human recognition |
+| Example | `productId = "prod_01J8X4M8"` | `sku = "SKU-BINH-500"` | `displayName = "Bình giữ nhiệt"` |
+| Uniqueness scope | Must be published: global, tenant, or domain | Determined by business policy | Usually not required to be unique |
+| Mutability | Should stay stable within committed scope | Depends on code type and policy | Frequently mutable |
+| Reusable? | Usually never reissued to another entity | Only if business contract permits, with history handling | Can duplicate and be reused |
+| Use as foreign key / in events? | Usually recommended | Only with clear guarantees and code-change mechanisms | Not recommended |
+| Display to humans? | Possible, though often unfriendly | Usually suitable | Best suited |
+| Include in URLs? | Usually suitable | Can be used for lookups with clear rules | Only with dedicated slug/redirect handling |
 
-## 3. Tên trường giống nhau không bảo đảm cùng ý nghĩa
+## 3. Same Field Name Does Not Guarantee Same Meaning
 
-Hai hệ thống có thể cùng có trường `id` nhưng **định danh các đối tượng khác nhau**. Ví dụ:
+Two systems might both have an `id` field that **identifies different objects**. Example:
 
 ```json
 {
@@ -90,27 +90,27 @@ Hai hệ thống có thể cùng có trường `id` nhưng **định danh các �
 }
 ```
 
-`externalId = "000845"` là định danh của thực thể **trong không gian tên WMS-A**, không tự là cùng khóa với `"845"` từ Marketplace B. Nếu hệ thống nào đó chuyển cả hai sang số nguyên 845, nó có thể tạo ánh xạ sai.
+`externalId = "000845"` identifies an entity **within the WMS-A namespace**, and is not automatically the same key as `"845"` from Marketplace B. If a system converts both to integer `845`, it can create false mappings.
 
-Các câu hỏi cần trả lời cho mỗi trường:
+Questions every field contract should answer:
 
-1. **Nó định danh cái gì?** Sản phẩm, biến thể sản phẩm, gói hàng hay một dòng chứng từ?
-2. **Ai phát hành?** Catalog, OMS, ERP, đối tác vận chuyển?
-3. **Phạm vi duy nhất ở đâu?** Toàn cầu, trong tenant, trong cửa hàng, theo năm hay theo loại nghiệp vụ?
-4. **Nó có thay đổi không?** Nếu có, ai được sửa và có giữ alias không?
-5. **Giá trị cũ còn hiệu lực không?** Dùng để tra cứu, đối soát hay chỉ được lưu lịch sử?
-6. **Có thể bị xóa/tái cấp không?** Quy tắc xử lý dữ liệu tham chiếu cũ ra sao?
-7. **Client được làm gì?** Đọc, tìm kiếm, sửa, dùng để tạo quan hệ hay chỉ hiển thị?
+1. **What does it identify?** A product, product variant, package, or document line?
+2. **Who issues it?** Catalog, OMS, ERP, or shipping partner?
+3. **Where is it unique?** Globally, per tenant, per store, per year, or per business type?
+4. **Can it change?** If so, who may edit it and are aliases kept?
+5. **Do old values remain valid?** For lookup, reconciliation, or historical display only?
+6. **Can it be deleted/reissued?** How are legacy references handled?
+7. **What may clients do with it?** Read, search, update, link relationships, or display only?
 
-Một trường `code` không có câu trả lời cho các câu hỏi này là **một hợp đồng chưa đủ chặt**, dù JSON Schema có khai báo `"type":"string"`.
+A `code` field lacking answers to these questions is **an underspecified contract**, even if JSON Schema declares `"type":"string"`.
 
-## 4. Định danh bền vững và lựa chọn kiểu dữ liệu
+## 4. Durable Identifiers and Data Type Choices
 
-### 4.1. ID opaque: client không đoán cấu trúc nội bộ
+### 4.1. Opaque IDs: Clients Must Not Parse Internal Structure
 
-Một API có thể dùng UUID, ULID, chuỗi có tiền tố như `ord_...` hoặc khóa số tự tăng. Tuy nhiên, với client, ID nên được xem là **opaque identifier**: giá trị cần được lưu và truyền đúng, không phân tích ngày tạo, vùng máy chủ, số tenant hoặc vị trí database từ nội dung ID.
+An API may use UUIDs, ULIDs, prefixed strings like `ord_...`, or auto-incrementing numeric keys. To clients, however, IDs should be treated as **opaque identifiers**: store and transmit them verbatim without parsing creation dates, server regions, tenant numbers, or database shards from ID contents.
 
-Ví dụ:
+Example:
 
 ```http
 GET /v1/orders/ord_01JABCD HTTP/1.1
@@ -118,13 +118,13 @@ Host: api.example.test
 Accept: application/json
 ```
 
-Client không nên sinh `ord_01JABCE` để tìm đơn tiếp theo, hoặc suy ra đơn số 101 phải đến sau đơn 100 chỉ từ ID. Nếu hệ thống muốn hỗ trợ phân trang, dùng cursor và liên kết đã công bố; **không cộng trừ giá trị ID**.
+Clients must not construct `ord_01JABCE` to fetch the next order, or deduce that order 101 must follow order 100 from the ID alone. For pagination, use published cursors and links; **never add to or subtract from ID values**.
 
-### 4.2. Khi ID là số, cẩn thận giới hạn của client
+### 4.2. When IDs Are Numeric, Watch Client Precision Limits
 
-Số nguyên 64-bit có thể vượt vùng biểu diễn nguyên chính xác của JavaScript Number (giá trị nguyên an toàn tối đa là `2^53 - 1`). Ví dụ một ID số rất lớn trong JSON có nguy cơ bị làm tròn nếu client parse như number.
+64-bit integers can exceed JavaScript `Number`'s exact integer range (max safe integer `2^53 - 1`). A very large numeric ID in JSON risks rounding if a client parses it as `number`.
 
-Nếu API phục vụ nhiều ngôn ngữ và ID không dùng để tính toán, **định danh dạng string thường an toàn hơn**:
+If an API serves multiple languages and the ID is not used for arithmetic, **string identifiers are generally safer**:
 
 ```json
 {
@@ -132,11 +132,11 @@ Nếu API phục vụ nhiều ngôn ngữ và ID không dùng để tính toán,
 }
 ```
 
-`"9223372036854775807"` được truyền đúng dưới dạng chuỗi. Điều này khác với một số lượng `quantity` hoặc giá trị đo lường thực sự cần phép toán số học. Không dùng `number` chỉ vì ID nhìn giống toàn chữ số.
+`"9223372036854775807"` transmits intact as a string. This differs from a `quantity` or measurement that genuinely needs arithmetic. Never use `number` merely because an ID consists solely of digits.
 
-### 4.3. Số 0 ở đầu, chữ hoa/thường và Unicode
+### 4.3. Leading Zeros, Case Sensitivity, and Unicode
 
-Các mã sau là **ba chuỗi khác nhau** nếu hợp đồng không có quy tắc chuẩn hóa:
+The codes below are **three distinct strings** unless the contract defines normalization rules:
 
 ```text
 000845
@@ -145,19 +145,19 @@ SKU-AbC
 SKU-ABC
 ```
 
-Mất số 0 ở đầu có thể phá mã khách, mã bưu chính hoặc khóa của đối tác. Đặc biệt không chuyển ID/mã nghiệp vụ sang số rồi định dạng lại nếu chúng không có ngữ nghĩa số lượng.
+Stripping leading zeros breaks customer codes, postal codes, and partner keys. Never convert IDs or business codes to numbers and reformat them when they have no numeric quantity semantics.
 
-Với mã có chữ cái hoặc Unicode, phải công bố **phân biệt hoa/thường hay không**, có trim khoảng trắng không, giới hạn tập ký tự và có chuẩn hóa Unicode hay không. Hai chuỗi trông giống nhau trên giao diện có thể được biểu diễn bởi các chuỗi Unicode khác nhau. Không tự áp dụng case-folding hay Unicode normalization tại một hệ thống trong khi hệ thống khác so sánh chuỗi thô, vì có thể gây trùng hoặc không tìm thấy bản ghi.
+For alphabetic or Unicode codes, publish **case sensitivity**, whitespace trimming, allowed character sets, and Unicode normalization. Two visually identical strings can have different Unicode sequences. Never apply case-folding or Unicode normalization in one system while another compares raw strings, as this creates collisions or failed lookups.
 
-### 4.4. ID bí mật không đồng nghĩa quyền truy cập
+### 4.4. Secret-Looking IDs Are Not Access Control
 
-Một ID khó đoán giúp giảm nguy cơ dò đoán đơn giản, nhưng **không phải cơ chế phân quyền**. Với `GET /v1/orders/{orderId}`, server vẫn phải kiểm tra caller có quyền với đơn hàng cụ thể hay không. Đừng đặt token, số định danh nhạy cảm hoặc thông tin cá nhân vào URI chỉ để dễ định tuyến.
+Hard-to-guess IDs deter simple enumeration, yet **are not an authorization mechanism**. For `GET /v1/orders/{orderId}`, the server must still verify the caller has permission for that specific order. Never place tokens, sensitive national IDs, or personal data in URIs solely for routing convenience.
 
-## 5. Mã nghiệp vụ có vòng đời và phạm vi duy nhất riêng
+## 5. Business Codes Have Separate Lifecycles and Uniqueness Scopes
 
-### 5.1. Tránh tuyên bố “duy nhất” mà không nói trong phạm vi nào
+### 5.1. Never Claim “Unique” Without Stating the Scope
 
-`orderNumber = "000123"` có thể duy nhất **trong một cửa hàng và năm**, nhưng không duy nhất toàn tập đoàn. Khi tích hợp:
+`orderNumber = "000123"` may be unique **within one store and fiscal year**, yet not across the entire enterprise. In integration payloads:
 
 ```json
 {
@@ -168,17 +168,17 @@ Một ID khó đoán giúp giảm nguy cơ dò đoán đơn giản, nhưng **kh�
 }
 ```
 
-Một khóa tra cứu nghiệp vụ có thể là tổ hợp:
+A business lookup key may be the tuple:
 
 ```text
 (storeId, fiscalYear, orderNumber)
 ```
 
-Nếu client chỉ gửi `GET /orders/by-number/000123` mà server có nhiều đơn trùng số trong các cửa hàng, request là **mơ hồ**. Endpoint cần bổ sung phạm vi hoặc trả lỗi có ngữ nghĩa rõ, không chọn ngẫu nhiên một đơn.
+If a client sends `GET /orders/by-number/000123` while the server holds multiple orders sharing that number across stores, the request is **ambiguous**. The endpoint must require scope parameters or return a clear semantic error, never picking a random order.
 
-### 5.2. Mã có thể được phát sinh trước hoặc sau khi tạo
+### 5.2. Codes May Be Generated Before or After Creation
 
-Một đối tượng có thể có `resourceId` ngay khi được ghi nhận, trong khi mã nghiệp vụ chính thức được cấp sau khi duyệt:
+An entity can receive a `resourceId` immediately upon creation while its official business code is assigned only upon approval:
 
 ```json
 {
@@ -188,43 +188,43 @@ Một đối tượng có thể có `resourceId` ngay khi được ghi nhận, t
 }
 ```
 
-Khi hóa đơn được phát hành, `invoiceNumber` mới có giá trị theo quy tắc đánh số. Điều này không có nghĩa `invoiceId` đã đổi. Với loại chứng từ có quy định pháp lý, việc sửa hoặc tái cấp số sau phát hành có thể bị hạn chế; **chính sách phải được xác nhận theo miền nghiệp vụ và quy định áp dụng**, không suy ra từ tên `invoiceNumber`.
+Once the invoice is finalized, `invoiceNumber` gets populated per numbering rules. That does not mean `invoiceId` changed. For legally regulated documents, editing or reissuing numbers after issuance may be restricted; **policies must be confirmed against business rules and regulations**, not inferred from the name `invoiceNumber`.
 
-### 5.3. Mã có thể đổi theo chính sách
+### 5.3. Codes May Change by Policy
 
-Ví dụ Catalog thay `sku`:
+For example, Catalog updates `sku`:
 
 ```text
 productId: prod_01J8X4M8
-SKU cũ:   SKU-BINH-500
-SKU mới:   SKU-URBAN-500
+Old SKU:   SKU-BINH-500
+New SKU:   SKU-URBAN-500
 ```
 
-Nếu `sku` được phép đổi, API cần làm rõ:
+If `sku` may change, the API must clarify:
 
-- Ai có quyền yêu cầu đổi và điều kiện đổi là gì?
-- Mã cũ có được giữ làm alias để tìm sản phẩm không, trong bao lâu?
-- Có được cấp mã cũ cho sản phẩm khác không? Nếu có, cách tránh làm sai tra cứu lịch sử?
-- Những sự kiện nào được phát tới OMS, WMS, Search và đối tác?
-- Cache và index tra cứu mã được làm mới như thế nào?
-- Đơn hàng lịch sử lưu SKU tại thời điểm đặt đơn như dữ liệu snapshot hay luôn hiển thị SKU hiện hành?
+- Who is authorized to request changes and under what conditions?
+- Is the old code kept as a lookup alias, and for how long?
+- Can the old code be reissued to another product? If so, how are historical lookups protected?
+- Which events are emitted to OMS, WMS, Search, and partners?
+- How are lookup caches and indexes refreshed?
+- Do historical orders store the purchase-time SKU as a snapshot, or always display the current SKU?
 
-Đổi mã là một **biến cố nghiệp vụ** nếu đối tác đã tham chiếu mã đó, không nên chỉ là sửa chuỗi âm thầm trong database.
+Changing a code is a **business event** once partners reference it, not merely a silent database string update.
 
-## 6. Tên hiển thị không phải danh tính, kể cả khi trông “duy nhất”
+## 6. Display Names Are Never Identity, Even When They Look “Unique”
 
-### 6.1. Một tên có thể chỉ nhiều thực thể
+### 6.1. One Name Can Refer to Many Entities
 
-Hai khách hàng cùng tên “Nguyễn An”; hai sản phẩm cùng tên “Áo thun trắng”; hai địa điểm cùng tên “Kho trung tâm”. Không dùng tên hiển thị để xác định đối tượng trong lệnh ghi:
+Two customers named “Nguyễn An”; two products named “White T-Shirt”; two sites named “Central Warehouse”. Never use display names to identify targets in write commands:
 
 ```json
 {
-  "productName": "Áo thun trắng",
+  "productName": "White T-Shirt",
   "quantity": 1
 }
 ```
 
-Yêu cầu trên không đủ xác định biến thể sản phẩm, màu hoặc size nếu có nhiều kết quả. Hợp đồng tạo đơn nên dùng ID biến thể hoặc tài nguyên được chọn chính xác:
+That request cannot identify the product variant, color, or size when multiple matches exist. Order creation contracts should require the verified variant or resource ID:
 
 ```json
 {
@@ -233,11 +233,11 @@ Yêu cầu trên không đủ xác định biến thể sản phẩm, màu hoặ
 }
 ```
 
-Tên hiển thị có thể được gửi bổ sung như thông tin để người dùng kiểm tra nhưng **không thay thế khóa tham chiếu có thẩm quyền**.
+Display names can be sent alongside as informational confirmation for users, yet **never replace authoritative reference keys**.
 
-### 6.2. Một thực thể có nhiều tên theo ngữ cảnh
+### 6.2. One Entity Can Have Multiple Names by Context
 
-Ví dụ:
+Example:
 
 ```json
 {
@@ -246,34 +246,34 @@ Ví dụ:
     "vi-VN": "Bình giữ nhiệt 500 ml",
     "en-US": "Insulated bottle 500 ml"
   },
-  "shortLabel": "Bình 500 ml"
+  "shortLabel": "Bottle 500 ml"
 }
 ```
 
-Một API khác có thể dùng `Accept-Language` để trả một `displayName` đã được địa phương hóa. Nếu biểu diễn phụ thuộc header chọn ngôn ngữ, chính sách cache như `Vary: Accept-Language` phải được xét phù hợp. Tên hiển thị có thể không có đủ mọi ngôn ngữ; contract cần quy định fallback.
+Another API might use `Accept-Language` to return a single localized `displayName`. When representations vary by language header, apply caching rules like `Vary: Accept-Language` appropriately. Translations may not cover every language; the contract should define fallbacks.
 
-Client không nên đặt logic nghiệp vụ như “nếu tên sản phẩm chứa chữ ‘Bình’ thì áp thuế X”. Dùng loại sản phẩm, mã phân loại hoặc thuộc tính nghiệp vụ được định nghĩa rõ cho quyết định đó.
+Clients must never encode business logic like “if product name contains ‘Bottle’, apply tax X”. Use product types, classification codes, or explicit business attributes for such decisions.
 
-### 6.3. Display name là dữ liệu chưa tin cậy
+### 6.3. Display Names Are Untrusted Data
 
-Tên do người dùng nhập có thể chứa dấu nháy, ký tự HTML, chữ Unicode hoặc ký tự xuống dòng. UI phải **escape/encode đúng ngữ cảnh** khi hiển thị để tránh XSS hoặc sai định dạng tài liệu; backend cũng cần validation độ dài và quy tắc được công bố. Không cấm bừa ký tự hợp lệ chỉ để tránh lỗi frontend; hãy tách việc lưu dữ liệu và việc hiển thị an toàn.
+User-entered names can contain quotes, HTML characters, Unicode, or newlines. UIs must **escape/encode properly for the rendering context** to avoid XSS or malformed documents; backends also need length validation and published rules. Never arbitrarily ban valid characters solely to patch frontend bugs; separate safe storage from safe rendering.
 
-## 7. URI nên dùng ID, business code hay slug?
+## 7. Should URIs Use IDs, Business Codes, or Slugs?
 
-Giả sử cần công bố trang chi tiết sản phẩm.
+Suppose you are exposing a product detail endpoint.
 
-| URI | Ưu điểm | Đánh đổi |
+| URI | Advantages | Trade-offs |
 |---|---|---|
-| `/v1/products/prod_01J8X4M8` | Ổn định khi đổi tên/SKU; rõ thực thể | Ít thân thiện với con người. |
-| `/v1/products/by-sku/SKU-BINH-500` | Thuận tiện cho tích hợp kho hoặc người nhập mã | Cần quy tắc duy nhất, encode, alias và thay đổi SKU. |
-| `/v1/products/binh-giu-nhiet-500ml` | Dễ đọc trên trang web | Dễ đổi khi tên đổi, dễ trùng slug, cần redirect/alias. |
-| `/v1/products/prod_01J8X4M8-binh-giu-nhiet` | Có ID ổn định và slug mô tả | Server phải xác định phần nào của path là ID, phần nào là slug có thể đổi. |
+| `/v1/products/prod_01J8X4M8` | Stable across name/SKU changes; unambiguous entity | Less human-friendly. |
+| `/v1/products/by-sku/SKU-BINH-500` | Convenient for warehouse integrations or manual entry | Needs uniqueness, encoding, aliases, and SKU-change handling. |
+| `/v1/products/binh-giu-nhiet-500ml` | Readable on web pages | Changes when name changes, collides easily, needs redirects/aliases. |
+| `/v1/products/prod_01J8X4M8-binh-giu-nhiet` | Combines stable ID with descriptive slug | Server must define which path part is the ID and which slug part may change. |
 
-Không có quy định HTTP bắt buộc URI phải dùng một dạng. Điều quan trọng là **bảo đảm cách nhận diện đúng thực thể, ổn định hoặc có chiến lược tiến hóa**, và tránh để client phụ thuộc vào tên hiển thị.
+HTTP does not mandate one URI style. What matters is **reliably identifying the right entity, maintaining stability or an evolution strategy**, and keeping clients independent of display names.
 
-### 7.1. Tách endpoint canonical và endpoint tra cứu
+### 7.1. Separate Canonical Endpoints from Lookup Endpoints
 
-Một thiết kế minh họa:
+Illustrative design:
 
 ```http
 GET /v1/products/prod_01J8X4M8 HTTP/1.1
@@ -290,14 +290,14 @@ ETag: "product-prod_01J8X4M8-v6"
 {
   "id": "prod_01J8X4M8",
   "sku": "SKU-URBAN-500",
-  "displayName": "Bình giữ nhiệt Urban 500 ml",
+  "displayName": "Urban Insulated Bottle 500 ml",
   "_links": {
     "self": {"href": "/v1/products/prod_01J8X4M8"}
   }
 }
 ```
 
-Một endpoint tra cứu mã nghiệp vụ:
+A business-code lookup endpoint:
 
 ```http
 GET /v1/products/by-sku/SKU-URBAN-500 HTTP/1.1
@@ -305,11 +305,11 @@ Host: api.example.test
 Accept: application/json
 ```
 
-có thể trả representation hoặc `303 See Other` dẫn đến URI canonical theo hợp đồng. Lợi ích là **client tìm bằng mã, nhưng lưu tham chiếu bằng ID**.
+can return the representation or `303 See Other` pointing to the canonical URI per contract. The benefit is that **clients look up by code, yet store references by ID**.
 
-### 7.2. Khi slug hoặc mã trong URI đổi
+### 7.2. When Slugs or Codes in URIs Change
 
-Với URI chỉ phục vụ đọc và đã được công bố lâu dài, server có thể duy trì alias hoặc redirect có kiểm soát sang URI mới:
+For read-only URIs published long-term, the server may maintain aliases or controlled redirects to the new URI:
 
 ```http
 HTTP/1.1 308 Permanent Redirect
@@ -317,64 +317,64 @@ Location: /v1/products/prod_01J8X4M8
 Cache-Control: public, max-age=300
 ```
 
-**Không áp dụng redirect vĩnh viễn một cách máy móc**: `308` giữ nguyên method, có hệ quả nếu áp dụng lên POST/PATCH; có thể bị cache và cần phân quyền. Khi mục tiêu chỉ là hướng client đọc một tài nguyên khác bằng GET, `303 See Other` có ngữ nghĩa khác và có thể phù hợp hơn. Với API chỉ dùng URI canonical, có thể tránh phải dựa vào slug cho tương tác ghi.
+**Do not apply permanent redirects mechanically**: `308` preserves the HTTP method, which has consequences for POST/PATCH; redirects may also be cached and require authorization checks. When the goal is solely directing a client to read another resource via GET, `303 See Other` carries different semantics and can fit better. For APIs using canonical URIs exclusively, write interactions avoid slug dependencies altogether.
 
-### 7.3. Encode mã nghiệp vụ khi ở path hoặc query
+### 7.3. Percent-Encode Business Codes in Paths or Queries
 
-Mã có dấu `/`, `#`, `?`, khoảng trắng hay Unicode cần được percent-encode đúng vị trí. Không tự nối chuỗi rồi giả định mọi proxy/backend diễn giải giống nhau:
+Codes containing `/`, `#`, `?`, spaces, or Unicode must be percent-encoded at the proper positions. Never concatenate raw strings and assume every proxy/backend decodes identically:
 
 ```text
 Business code: ACME/2026#17
-Path segment (minh họa): ACME%2F2026%2317
+Path segment (illustrative): ACME%2F2026%2317
 ```
 
-Nếu hệ thống có các proxy giải mã `%2F` khác nhau, mã chứa slash trong **path segment** có thể bị diễn giải thành nhiều segment. Khi cho phép những ký tự này, có thể thiết kế **query parameter** để tra cứu, với quy tắc encode và phân quyền rõ ràng, thay vì chấp nhận một API mơ hồ. Không dùng URL chứa thông tin cá nhân nhạy cảm nếu có cách định danh an toàn hơn.
+If proxies decode `%2F` differently, a code containing a slash in a **path segment** can be split into multiple segments. When such characters are permitted, consider **query parameters** for lookup with explicit encoding and authorization rules, rather than an ambiguous path API. Avoid putting sensitive personal info in URLs when safer identifiers exist.
 
-## 8. Các trạng thái đổi tên, đổi mã, gộp và tách thực thể
+## 8. Renaming, Re-coding, Merging, and Splitting Entities
 
-### 8.1. Đổi tên không tạo ra thực thể mới
+### 8.1. Renaming Does Not Create a New Entity
 
-Một sản phẩm đổi `displayName`; `productId` thường giữ nguyên. Client phải cập nhật biểu diễn hiển thị khi nhận version/event mới, chứ không tạo một hàng mới vì tên khác.
+A product updates `displayName`; `productId` stays unchanged. Clients must update display representations upon receiving a new version/event, rather than creating a new row because the name differs.
 
-### 8.2. Đổi mã không nhất thiết đổi ID
+### 8.2. Changing a Code Does Not Require Changing the ID
 
-`sku` có thể đổi theo chính sách, còn ID bền vững. Nếu các hệ thống ngoài đã dùng SKU như khóa, cần **lộ trình chuyển đổi**: phát sự kiện đổi mã, duy trì alias, cập nhật mapping và kiểm tra đồng bộ.
+`sku` can change per policy while the ID stays durable. If external systems used SKU as a key, plan a **migration path**: emit code-change events, keep aliases, update mappings, and verify sync.
 
-### 8.3. Gộp hai hồ sơ cần có ánh xạ danh tính rõ
+### 8.3. Merging Two Profiles Requires Explicit Identity Mapping
 
-Giả sử CRM phát hiện hai hồ sơ khách trùng và quyết định gộp:
+Suppose a CRM identifies two duplicate customer profiles and merges them:
 
 ```text
 customerId c_17  +  customerId c_92  ->  canonical customerId c_17
 ```
 
-Không được đơn giản xóa `c_92` rồi để tất cả đơn, ticket và hóa đơn cũ thành tham chiếu vô hiệu. Cần chính sách về:
+Never simply delete `c_92` and leave legacy orders, tickets, and invoices dangling. Define policies for:
 
-- ID nào trở thành **canonical** và ID nào là alias/tombstone.
-- Có trả redirect, `404`, `410` hay một response cho biết đã được hợp nhất không (tùy bảo mật và contract)?
-- Các quan hệ lịch sử giữ ID cũ hay được di chuyển? Có audit giải thích việc gộp không?
-- Việc gộp có đúng về pháp lý và quyền riêng tư không? Không phải mọi hồ sơ giống tên đều được phép gộp.
-- Event `CustomerMerged` có những trường và version nào để consumer không thực hiện gộp trùng?
+- Which ID becomes **canonical** and which becomes an alias/tombstone.
+- Whether to return a redirect, `404`, `410`, or a merged-entity response (depending on security and contract).
+- Whether historical links retain the old ID or migrate, and whether an audit record explains the merge.
+- Whether merging complies with legal and privacy rules—not every pair of matching names should be merged.
+- Which fields and version numbers `CustomerMerged` events carry so consumers do not re-apply merges.
 
-**Gộp thực thể là quyết định nghiệp vụ**, không phải một phép so sánh tên hoặc email tự động.
+**Entity merging is a business decision**, not an automatic name or email comparison.
 
-### 8.4. Tách một thực thể thành nhiều thực thể
+### 8.4. Splitting One Entity into Multiple Entities
 
-Một “sản phẩm” trước đây có ID duy nhất nhưng sau này tách thành nhiều biến thể hoặc nhiều SKU. Không thể luôn bảo tồn quan hệ một–một của ID cũ. Hợp đồng cần nêu ID cũ đại diện cho thực thể cha hay thực thể đã ngừng sử dụng, và client cần chọn biến thể mới bằng cách nào.
+A “product” previously sharing one ID later splits into multiple variants or SKUs. A one-to-one mapping of the old ID cannot always be preserved. The contract must state whether the old ID represents a parent entity or a retired entity, and how clients select new variants.
 
-### 8.5. Xóa mềm và tái sử dụng mã
+### 8.5. Soft Deletion and Code Reuse
 
-Một mã bị xóa khỏi hệ thống hiện tại có thể vẫn xuất hiện trong đơn hàng, hóa đơn, báo cáo hoặc event cũ. Nếu tái cấp mã đó cho thực thể mới, những consumer xử lý sự kiện chậm có thể gán nhầm dữ liệu.
+A code deleted from active records may still appear in historical orders, invoices, reports, or old events. If that code is reissued to a new entity, late-processing consumers can misattribute data.
 
-Vì vậy, với business code từng được dùng làm tham chiếu, chính sách **không tái sử dụng** hoặc **tái sử dụng có phân biệt thời điểm/phạm vi** cần được định nghĩa rõ. ID canonical của hai thực thể khác nhau không được đánh đồng chỉ vì chúng từng chia sẻ một mã ở các giai đoạn khác nhau.
+Hence, for business codes used as references, define **no reuse** or **time/scope-qualified reuse** explicitly. Canonical IDs of two distinct entities must never be equated merely because they shared a code in different periods.
 
-## 9. Dữ liệu hiện tại và dữ liệu lịch sử có thể khác nhau có chủ đích
+## 9. Current Data and Historical Data Can Intentionally Differ
 
-Một đơn hàng được chốt ngày 01/11/2026, khi sản phẩm có tên `"Bình giữ nhiệt 500 ml"` và SKU `"SKU-BINH-500"`. Ngày 27/11/2026 Catalog đổi tên và SKU.
+An order is finalized on 2026-11-01 when the product is named `"Insulated Bottle 500 ml"` with SKU `"SKU-BINH-500"`. On 2026-11-27, Catalog changes the name and SKU.
 
-Nếu xem đơn cũ, người dùng nên thấy tên/SKU mới hay tên/SKU lúc mua? Không có câu trả lời chung: **phụ thuộc mục đích nghiệp vụ**.
+When viewing the old order, should users see the new name/SKU or the purchase-time name/SKU? There is no single answer: **it depends on business requirements**.
 
-Một representation có thể phân biệt hai nguồn thông tin:
+A representation can separate both sources of truth:
 
 ```json
 {
@@ -392,17 +392,17 @@ Một representation có thể phân biệt hai nguồn thông tin:
 }
 ```
 
-`productId` dùng để liên kết tới thực thể hiện tại; `skuAtPurchase` và `nameAtPurchase` là **snapshot lịch sử**. Nếu muốn hiển thị dữ liệu Catalog mới, API có thể cung cấp link đến `GET /v1/products/{id}` hoặc một `currentProductSummary` có độ mới được công bố.
+`productId` links to the current entity, while `skuAtPurchase` and `nameAtPurchase` are **historical snapshots**. If the UI also wants current catalog details, the API can link to `GET /v1/products/{id}` or expose a `currentProductSummary` with documented freshness.
 
-Việc tên đơn hàng khác tên Catalog hôm nay **không mặc nhiên là lỗi đồng bộ**. Hai giá trị trả lời hai câu hỏi khác nhau: “đã mua gì vào thời điểm đó?” và “hiện nay Catalog gọi sản phẩm này là gì?”.
+An order name differing from today's catalog name **is not automatically a sync bug**. The two values answer different questions: “what was purchased at that time?” and “what does Catalog currently call this product?”
 
-Đặc biệt với số tiền, thuế, hợp đồng và chứng từ, không tự cập nhật các snapshot lịch sử chỉ vì nhãn sản phẩm hiện hành thay đổi.
+Especially for prices, taxes, contracts, and legal documents, never automatically update historical snapshots merely because current product labels changed.
 
-## 10. Mô hình schema rõ ngữ nghĩa: định danh không phải một string chung chung
+## 10. Semantically Clear Schemas: An Identifier Is Not Just Any String
 
-JSON Schema và OpenAPI có thể kiểm tra **kiểu, giới hạn và cấu trúc**, nhưng không tự xác lập mọi ngữ nghĩa nghiệp vụ. Hợp đồng cần có cả tên trường, mô tả, ví dụ và quy tắc vòng đời.
+JSON Schema and OpenAPI validate **types, limits, and structure**, yet cannot establish all business semantics on their own. The contract needs field names, descriptions, examples, and lifecycle rules.
 
-Ví dụ JSON Schema 2020-12 cho representation sản phẩm:
+Example JSON Schema 2020-12 for a product representation:
 
 ```json
 {
@@ -448,26 +448,26 @@ Ví dụ JSON Schema 2020-12 cho representation sản phẩm:
 }
 ```
 
-Đây là **schema minh họa** cho một API giả định. Các cam kết “ổn định”, “duy nhất theo tenant” và “chỉ được đổi qua workflow” nằm trong `description`; JSON Schema không thể chỉ bằng `type` mà chứng minh chúng đúng ở database hoặc toàn hệ thống.
+This is an **illustrative schema** for a hypothetical API. Commitments like “stable”, “unique within tenant”, and “only changed via workflow” live in `description`; JSON Schema cannot enforce them across the database or system solely via `type`.
 
-### 10.1. Các hợp đồng request nên tách riêng
+### 10.1. Separate Request Schemas
 
-**Không** sử dụng nguyên schema ProductResponse như schema PATCH/POST rồi cho client sửa cả `id` hay `status`. Có thể tách:
+**Do not** reuse `ProductResponse` wholesale as a PATCH/POST schema allowing clients to edit `id` or `status`. Separate them:
 
-- `CreateProductRequest`: các input cần thiết; có thể để server cấp ID và mã.
-- `UpdateProductDisplayRequest`: những trường hiển thị được phép chỉnh.
-- `ChangeSkuRequest`: yêu cầu đổi mã có kiểm tra quyền, trùng mã và audit.
-- `ProductResponse`: ID canonical, mã hiện tại, nhãn và liên kết chỉ đọc.
+- `CreateProductRequest`: required inputs; server may assign ID and codes.
+- `UpdateProductDisplayRequest`: editable presentation fields.
+- `ChangeSkuRequest`: code-change request checking authorization, uniqueness, and auditing.
+- `ProductResponse`: canonical ID, current code, labels, and read-only links.
 
-Một vài trường có thể có tên giống nhau giữa các schema, nhưng **quyền ghi và ý nghĩa của trạng thái thiếu/null** phải được công bố theo từng thao tác.
+Fields may share names across schemas, yet **write permissions and missing/`null` semantics** must be published per operation.
 
-### 10.2. Không dùng `format` hoặc `pattern` như cam kết nghiệp vụ duy nhất
+### 10.2. Do Not Treat `format` or `pattern` as a Uniqueness Guarantee
 
-Một pattern như `^[A-Z0-9-]+$` có thể bảo vệ cú pháp SKU, nhưng **không xác minh mã còn khả dụng hoặc có được phép tái cấp**. Kiểm tra uniqueness phải diễn ra tại nguồn có thẩm quyền, trong ranh giới giao dịch phù hợp để chống hai request đồng thời tạo cùng mã.
+A pattern like `^[A-Z0-9-]+$` protects SKU syntax, yet **does not verify availability or reuse eligibility**. Uniqueness checks must execute at the authoritative source within an appropriate transaction boundary to stop concurrent duplicate creations.
 
-### 10.3. Định danh bên ngoài là tổ hợp namespace và giá trị
+### 10.3. External Identifiers Combine Namespace and Value
 
-Khi lưu mapping, ưu tiên mô hình:
+When storing mappings, prefer this model:
 
 ```json
 {
@@ -478,11 +478,11 @@ Khi lưu mapping, ưu tiên mô hình:
 }
 ```
 
-Khóa mapping có thể là `(system, tenantId, externalId)`. Không dùng một trường `externalId` đơn lẻ trên toàn doanh nghiệp nếu có khả năng xung đột giữa hệ thống nguồn.
+The mapping key can be `(system, tenantId, externalId)`. Never rely on a single global `externalId` across the enterprise if source systems can collide.
 
-## 11. Tra cứu theo mã nghiệp vụ: thiết kế API tránh mơ hồ
+## 11. Looking Up by Business Code: Designing Unambiguous APIs
 
-Một API có thể hỗ trợ **lookup** theo mã cho tiện tích hợp, nhưng nên trả kết quả có ID canonical:
+An API can offer **lookup** by business code for integration convenience, returning results containing the canonical ID:
 
 ```http
 GET /v1/products?sku=SKU-URBAN-500 HTTP/1.1
@@ -507,23 +507,23 @@ Cache-Control: private, no-store
 }
 ```
 
-Nếu SKU chỉ duy nhất trong một tenant, query phải được ràng buộc với tenant đã xác thực hoặc có tham số/phạm vi được quyền sử dụng. Một mã không khớp cũng phải có hành vi rõ: danh sách rỗng hay `404` theo endpoint/contract. Nếu mã đang là alias cũ, response có thể cung cấp `matchedBy: "legacySku"` hoặc trạng thái deprecation theo một schema được định nghĩa.
+If SKU is unique only within a tenant, queries must bind to the authenticated tenant or authorized scope parameters. Missing matches must also have clear behavior: empty list vs. `404` per endpoint contract. If a code matched via a legacy alias, the response may include `matchedBy: "legacySku"` or deprecation status under a defined schema.
 
-### 11.1. Không dùng tên hiển thị để định vị duy nhất
+### 11.1. Never Use Display Names for Unique Identification
 
-`GET /v1/products?name=Áo%20thun%20trắng` nên được coi là **tìm kiếm**, thường trả danh sách với thứ tự và phân trang, không phải phép xác định duy nhất. Các thao tác ghi cần ID/URI tài nguyên đã được xác minh sau khi chọn.
+`GET /v1/products?name=White%20T-Shirt` should be treated as a **search**, typically returning a sorted, paginated list rather than a unique match. Write operations require the verified resource ID/URI selected afterward.
 
-### 11.2. Mã đã đổi và URL cũ
+### 11.2. Changed Codes and Old URLs
 
-Nếu mã cũ không còn hợp lệ, có thể công bố alias trong một khoảng chuyển đổi. Tuy nhiên, nếu mã cũ **được cấp lại** cho một sản phẩm khác, alias sẽ mơ hồ. Phải chọn chính sách nhất quán thay vì “ưu tiên mã mới” hoặc “chọn bản ghi gần nhất” một cách âm thầm. Những hệ thống có yêu cầu đối soát nghiêm ngặt có thể cần tra cứu mã kèm **ngày hiệu lực và namespace**.
+When an old code is retired, an alias can be supported during a transition period. However, if the old code is **reissued** to another product, the alias becomes ambiguous. Pick a consistent policy rather than silently “preferring the newest” or “picking the latest record”. Systems requiring strict reconciliation may need code lookups qualified by **effective date and namespace**.
 
-### 11.3. Không giả định lookup từ cache là quyết định ghi
+### 11.3. Do Not Mistake Cached Lookups for Write Decisions
 
-Một search index có thể cập nhật chậm. Client tìm SKU rồi nhận `productId` từ cache; khi tạo đơn, OMS vẫn phải xác nhận sản phẩm/biến thể còn hợp lệ với hệ thống có thẩm quyền theo quy tắc nghiệp vụ. Search giúp định vị, không tự trở thành nguồn quyết định giá hoặc tồn kho.
+A search index may lag behind updates. A client looks up a SKU and gets `productId` from cache; when placing an order, OMS must still verify product/variant eligibility against the authoritative system per business rules. Search locates candidates; it is not the pricing or inventory authority.
 
-## 12. Sự kiện đổi mã và cách đồng bộ qua nhiều hệ thống
+## 12. Code-Change Events and Multi-System Synchronization
 
-Khi mã hoặc nhãn thay đổi, consumer nên nhận được **ID ổn định** để gắn thay đổi với đúng thực thể. Ví dụ một sự kiện minh họa:
+When codes or labels change, consumers should receive the **stable ID** to correlate updates to the right entity. Illustrative event:
 
 ```json
 {
@@ -537,7 +537,7 @@ Khi mã hoặc nhãn thay đổi, consumer nên nhận được **ID ổn địn
 }
 ```
 
-Client không nên dùng `oldSku` làm khóa để tìm sản phẩm hiện tại nếu đã có `productId`. Các hệ thống nhận sự kiện nên cập nhật **bản sao mã** hoặc mapping liên quan theo ID, nhưng không tùy ý đổi ID của sản phẩm.
+Clients should not use `oldSku` as the key to look up the current product when `productId` is available. Consuming systems should update their **code copy** or related mapping by ID, never arbitrarily altering the product ID.
 
 ```mermaid
 sequenceDiagram
@@ -545,60 +545,60 @@ sequenceDiagram
     participant B as Event Broker
     participant W as WMS
     participant O as OMS
-    C->>C: Đổi SKU, giữ nguyên productId
+    C->>C: Change SKU, keep productId unchanged
     C->>B: ProductSkuChanged(productId, oldSku, newSku, version=12)
-    B-->>W: Chuyển sự kiện
-    B-->>O: Chuyển sự kiện
-    W->>W: Cập nhật mapping theo productId
-    O->>O: Cập nhật reference hiện hành; giữ snapshot đơn cũ
-    B-->>O: Phát lại sự kiện trùng
-    O->>O: Bỏ qua eventId/version đã áp dụng
+    B-->>W: Deliver event
+    B-->>O: Deliver event
+    W->>W: Update mapping by productId
+    O->>O: Update current reference; keep old order snapshots
+    B-->>O: Redeliver duplicate event
+    O->>O: Ignore already-applied eventId/version
 ```
 
-### Những cam kết đồng bộ cần có
+### Synchronization Commitments Needed
 
-| Nội dung | Câu hỏi hợp đồng |
+| Aspect | Contract Question |
 |---|---|
-| **Nguồn có thẩm quyền** | Ai được quyền quyết định mã chính thức và phát sự kiện? |
-| **Định danh sự kiện** | `eventId` có duy nhất và xử lý trùng như thế nào? |
-| **Định danh thực thể** | `productId` có ổn định và không tái cấp không? |
-| **Thứ tự** | Nếu `version=13` đến trước `version=12`, consumer xử lý thế nào? |
-| **Thời điểm hiệu lực** | `occurredAt` hay `effectiveAt` quyết định mã dùng cho chứng từ nào? |
-| **Đồng bộ trễ** | Client biết bản sao mã được cập nhật lần cuối khi nào? |
-| **Replay/đối soát** | Mất sự kiện thì consumer tra cứu nguồn gốc bằng cách nào? |
-| **Bảo mật** | Event có chứa dữ liệu riêng tư hoặc mã không được chia sẻ ra ngoài không? |
+| **Authoritative source** | Who is authorized to set official codes and emit events? |
+| **Event identity** | Is `eventId` unique and how are duplicates handled? |
+| **Entity identity** | Is `productId` stable and non-reusable? |
+| **Ordering** | If `version=13` arrives before `version=12`, how do consumers handle it? |
+| **Effective time** | Does `occurredAt` or `effectiveAt` govern which code applies to a document? |
+| **Sync lag** | How do clients know when their local code copy was last updated? |
+| **Replay/reconciliation** | If events are lost, how do consumers query the authoritative source? |
+| **Security** | Do events contain private data or codes that must not be shared externally? |
 
-Một event cũng có thể đến trễ hoặc bị phát lại khi consumer xử lý xong nhưng mất ACK. Thiết kế cần idempotency, kiểm soát phiên bản và khả năng tra cứu nguồn, không giả định delivery “đúng một lần” chỉ từ việc dùng message broker.
+Events can also arrive late or be redelivered when a consumer finishes processing yet loses the ACK. Design for idempotency, version checks, and source reconciliation rather than assuming “exactly-once” delivery solely from using a message broker.
 
-## 13. Thay đổi định danh và code ảnh hưởng cache, URI và phiên bản ra sao?
+## 13. How Identifier and Code Changes Affect Caching, URIs, and Versioning
 
-### 13.1. Cache theo ID có lợi ích ổn định
+### 13.1. Caching by ID Provides Stability
 
-URI `/v1/products/prod_01J8X4M8` có thể giữ nguyên khi `displayName` và `sku` đổi. Khi representation thay đổi, ETag mới hoặc chính sách cache giúp client nhận nội dung mới mà không phải thay URI. Nếu lookup theo SKU hoặc slug, hệ thống còn phải xử lý **cache key cũ**, alias và redirect.
+The URI `/v1/products/prod_01J8X4M8` stays unchanged when `displayName` and `sku` update. When the representation changes, a new ETag or cache policy lets clients fetch fresh content without changing URIs. For SKU or slug lookups, systems must also manage **stale cache keys**, aliases, and redirects.
 
-### 13.2. Đổi tên không cần phát hành API version mới nếu hợp đồng cho phép
+### 13.2. Renames Do Not Require a New API Version When Permitted by Contract
 
-Khi `displayName` thay đổi từ “Bình giữ nhiệt” sang “Bình giữ nhiệt Urban”, schema vẫn có `displayName: string`. Nếu hợp đồng cho phép giá trị thay đổi, đây là thay đổi dữ liệu thông thường. Nhưng nếu client **hard-code** một tên làm điều kiện nghiệp vụ, nó sẽ bị lỗi dù schema không đổi. Đây là ví dụ **phụ thuộc ngầm** cần được loại bỏ.
+When `displayName` changes from “Insulated Bottle” to “Urban Insulated Bottle”, the schema still has `displayName: string`. When permitted by contract, this is a normal data update. Yet if a client **hardcoded** a product name in business logic, it breaks despite an unchanged schema. That is an **implicit dependency** that must be eliminated.
 
-### 13.3. Đổi ý nghĩa trường mới là thay đổi hợp đồng
+### 13.3. Changing Field Meaning Is a Contract Change
 
-Nếu `sku` trước đây là mã tồn kho của từng biến thể nhưng sau nâng cấp lại là mã chung của cả họ sản phẩm, đó là **đổi ngữ nghĩa**, có thể phá vỡ API ngay khi vẫn dùng `string`. Cần giới thiệu trường mới (ví dụ `variantSku`), phiên bản hợp đồng hoặc kế hoạch chuyển đổi rõ, thay vì âm thầm tái định nghĩa.
+If `sku` previously identified each variant's stock code and after an upgrade identifies an entire product family, that is a **semantic change** that can break integrations even while remaining `string`. Introduce a new field (e.g., `variantSku`), a new contract version, or an explicit migration plan instead of silently redefining fields.
 
-### 13.4. Một số alias cần ngày hết hiệu lực
+### 13.4. Aliases May Need Expiration Dates
 
-Khi duy trì mã cũ như alias, phải công bố khoảng thời gian hỗ trợ, mức độ nhất quán tra cứu và hậu quả khi hết hạn. Không đưa ra redirect vĩnh viễn rồi tái sử dụng cùng mã cho đối tượng khác nếu có nguy cơ client lưu nhầm quan hệ.
+When retaining old codes as aliases, publish the support window, lookup consistency guarantees, and post-expiration behavior. Never issue permanent redirects and then reuse the same code for another object if clients might save stale links.
 
-## 14. Tên, email và số điện thoại có phải định danh người dùng không?
+## 14. Are Names, Emails, and Phone Numbers User Identifiers?
 
-Những giá trị như email, số điện thoại, tên đăng nhập và tên thật **có thể là dấu hiệu dùng để tìm tài khoản**, nhưng không nên mặc định chúng là khóa định danh bất biến.
+Values like emails, phone numbers, usernames, and real names **can serve as lookup hints for finding an account**, yet must not be assumed immutable identity keys.
 
-- **Email** có thể đổi, được tái cấp hoặc thuộc địa chỉ chung; việc có cùng email không luôn bảo đảm cùng một người qua thời gian.
-- **Số điện thoại** có thể thay, dùng chung, chuyển chủ; còn cần quy tắc chuẩn hóa số và vùng quốc gia.
-- **Username** có thể đổi khi người dùng đổi thương hiệu hoặc chính sách hiển thị.
-- **Tên hiển thị** có thể trùng và có yêu cầu riêng tư/bản địa hóa.
-- **External identity subject** từ nhà cung cấp danh tính có phạm vi issuer và vòng đời riêng; không nên so sánh `sub` một mình giữa các issuer khác nhau.
+- **Email** can change, be recycled, or belong to a shared inbox; sharing an email over time does not guarantee the same person.
+- **Phone number** can change, be shared, or transfer owners; also requires country-code and formatting normalization.
+- **Username** can change when users rebrand or change display preferences.
+- **Display name** can duplicate and has privacy/localization considerations.
+- **External identity subject** from an identity provider has its own issuer scope and lifecycle; never compare `sub` alone across different issuers.
 
-Một user resource có thể là:
+A user resource might look like:
 
 ```json
 {
@@ -616,13 +616,13 @@ Một user resource có thể là:
 }
 ```
 
-`userId` là ID nội bộ mà API công bố theo cam kết. Email và username phục vụ đăng nhập/liên hệ nhưng có quy tắc riêng về thay đổi, xác minh và tái sử dụng. Với dữ liệu từ OAuth/OIDC, không suy ra quyền truy cập từ tên hiển thị hoặc email do một hệ thống không đáng tin tự khai.
+`userId` is the internal ID published by the API under stability commitments. Email and username serve login/contact purposes with their own rules for changes, verification, and reuse. With OAuth/OIDC data, never infer access privileges from a display name or unverified email claimed by an untrusted system.
 
-**Bảo mật:** Không dùng đường dẫn `/users/{email}` nếu không cần, vì email trong URI có thể xuất hiện trong log và lịch sử trình duyệt. Khi đổi email, cần xác minh quyền sở hữu và không để thay đổi profile trở thành cách chiếm đoạt tài khoản.
+**Security:** Avoid `/users/{email}` paths when unnecessary, as emails in URIs end up in logs and browser history. When changing emails, verify ownership and ensure profile updates cannot become account-takeover vectors.
 
-## 15. ID, business code, idempotency key và correlation ID là bốn thứ khác nhau
+## 15. IDs, Business Codes, Idempotency Keys, and Correlation IDs Are Four Different Things
 
-Trong cùng một request tạo đơn có thể có nhiều định danh:
+One order creation request can involve multiple identifiers:
 
 ```http
 POST /v1/orders HTTP/1.1
@@ -638,7 +638,7 @@ traceparent: 00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01
 }
 ```
 
-Server có thể trả:
+The server might return:
 
 ```http
 HTTP/1.1 201 Created
@@ -653,38 +653,38 @@ Content-Type: application/json
 }
 ```
 
-| Giá trị | Vai trò | Quy tắc sử dụng |
+| Value | Role | Usage Rules |
 |---|---|---|
-| `id = ord_01JABCD` | Định danh tài nguyên đơn hàng | Dùng tham chiếu, cập nhật, liên kết sự kiện và truy vấn canonical. |
-| `orderNumber = 000123` | Mã nghiệp vụ phục vụ khách và chứng từ | Tra cứu theo phạm vi, chính sách đổi/tái sử dụng đã thỏa thuận. |
-| `clientReference` | Mã tham chiếu do client/đối tác cung cấp | Phải biết namespace; không tự coi là ID canonical hoặc duy nhất toàn cầu. |
-| `Idempotency-Key` | Nhận diện **một ý định ghi** xuyên các lần retry | Do API quy định phạm vi, TTL, so khớp payload và xử lý trùng. |
-| `traceparent` / correlation ID | Liên kết dữ liệu quan sát qua nhiều hop | Dùng chẩn đoán, **không** thay quyền truy cập hoặc idempotency. |
+| `id = ord_01JABCD` | Order resource identifier | Use for references, updates, event links, and canonical queries. |
+| `orderNumber = 000123` | Business code for customers and documents | Look up by agreed scope, change policy, and reuse rules. |
+| `clientReference` | Client/partner-supplied reference | Must know namespace; never assume globally unique or canonical ID. |
+| `Idempotency-Key` | Identifies **one write intent** across retries | API defines scope, TTL, payload matching, and duplicate handling. |
+| `traceparent` / correlation ID | Links observability telemetry across hops | Use for diagnostics; **never** substitute for authorization or idempotency. |
 
-Các định danh phục vụ các mục đích khác nhau; **không dùng trace ID làm khóa chống trùng chỉ vì nó là một chuỗi có vẻ duy nhất**. Một retry có thể tạo trace mới nhưng phải giữ idempotency key nếu vẫn là cùng ý định nghiệp vụ.
+Each identifier serves a distinct purpose; **never use a trace ID as a deduplication key merely because it looks unique**. A retry can generate a new trace ID while needing the exact same idempotency key for the same business intent.
 
-Khi client mất response `201` sau khi server commit, nó có thể không biết `orderId`; vì vậy cần key hoặc client request ID đã lưu **trước lần gửi đầu** để tra cứu và phục hồi. Nếu mỗi lần retry sinh `clientReference` mới hoặc idempotency key mới, nguy cơ tạo đơn trùng tăng lên.
+When a client loses a `201` response after server commit, it may not know `orderId`; thus it needs a key or client request ID persisted **before the first attempt** to look up and recover. Generating a new `clientReference` or `Idempotency-Key` on every retry increases the risk of duplicate orders.
 
-## 16. Lỗi và phản hồi API khi mã thay đổi hoặc không còn hợp lệ
+## 16. Errors and API Responses When Codes Change or Become Invalid
 
-Mỗi loại lookup/operation cần mã lỗi nhất quán. Không có một status duy nhất đúng cho mọi trường hợp; phải gắn với ngữ nghĩa endpoint.
+Each lookup/operation needs consistent error codes. No single status code fits every case; align responses with endpoint semantics.
 
-| Trường hợp | Response khả dĩ | Điều cần mô tả |
+| Case | Possible Response | What Must Be Documented |
 |---|---|---|
-| GET theo ID không tồn tại | `404 Not Found` | Có thể ẩn sự tồn tại theo chính sách quyền. |
-| GET theo ID đã xóa vĩnh viễn và biết rõ lịch sử | `410 Gone` nếu phù hợp | Không phải mọi API bắt buộc tiết lộ đã từng tồn tại. |
-| GET theo business code không tìm thấy | `200` với danh sách rỗng hoặc `404` tùy dạng endpoint | Phân biệt search collection và lookup một kết quả. |
-| Business code trùng trong phạm vi yêu cầu duy nhất | `409 Conflict` | Ràng buộc nguồn có thẩm quyền, tránh race condition. |
-| Gửi code sai cú pháp | `400` hoặc `422` theo chính sách | Validation không tự đổi thành một mã “gần đúng”. |
-| Gửi code có phạm vi mơ hồ | `400`/`409` theo hợp đồng | Không chọn ngẫu nhiên một thực thể. |
-| PATCH đổi code với `If-Match` cũ | `412 Precondition Failed` | Client đọc lại phiên bản trước khi quyết định. |
-| Không đủ quyền sửa mã | `403 Forbidden` | ID có thể biết nhưng không cấp quyền thay mã. |
-| Alias dẫn tới URI canonical | `303` hoặc redirect phù hợp cho lookup đọc theo hợp đồng | Không redirect lệnh ghi tùy tiện. |
-| Hệ thống downstream chưa đồng bộ mã mới | Phản ánh độ trễ hoặc trạng thái chưa xác định | Không đổi ID/sự thật nghiệp vụ chỉ vì bản sao còn cũ. |
+| GET by nonexistent ID | `404 Not Found` | May conceal existence per authorization policy. |
+| GET by permanently deleted ID with known history | `410 Gone` if appropriate | Not every API is required to reveal prior existence. |
+| GET by business code not found | `200` with empty list or `404` depending on endpoint style | Distinguish collection search from single-resource lookup. |
+| Duplicate business code within uniqueness scope | `409 Conflict` | Authoritative constraint, preventing race conditions. |
+| Syntactically invalid code | `400` or `422` per policy | Validation never coerces to a “close” code. |
+| Ambiguous-scope code | `400`/`409` per contract | Never pick an entity arbitrarily. |
+| PATCH code change with stale `If-Match` | `412 Precondition Failed` | Client reloads latest version before deciding. |
+| Insufficient permission to change code | `403 Forbidden` | ID may be readable while code modification is denied. |
+| Alias pointing to canonical URI | `303` or appropriate read-lookup redirect per contract | Never redirect write commands arbitrarily. |
+| Downstream system not yet synced to new code | Reflect lag or undetermined state | Never alter authoritative ID/business truth due to stale replicas. |
 
-Với lỗi JSON, có thể dùng `application/problem+json` (RFC 9457), kèm mã lỗi ứng dụng và thông tin sửa request phù hợp. Không tiết lộ mã khách, dữ liệu cá nhân hoặc mapping nội bộ của tenant khác trong phản hồi lỗi.
+For JSON errors, `application/problem+json` (RFC 9457) can include application error codes and actionable guidance. Never leak other tenants' codes, personal data, or internal mappings in error responses.
 
-Ví dụ mã đã tồn tại:
+Example already-used code error:
 
 ```http
 HTTP/1.1 409 Conflict
@@ -699,25 +699,24 @@ Cache-Control: no-store
 }
 ```
 
-Không nên trả một bản ghi của tenant khác để giải thích mã đang trùng, trừ khi caller có quyền xem thông tin đó.
+Never return another tenant's record to explain why a code collided unless the caller is authorized to view that data.
 
-## 17. Thiết kế một quy trình đổi mã nghiệp vụ có thể kiểm chứng
+## 17. Designing a Verifiable Business-Code Change Workflow
 
-Giả sử người quản lý cần đổi SKU từ `SKU-BINH-500` sang `SKU-URBAN-500` mà không làm hỏng đơn lịch sử.
+Suppose a manager needs to change SKU from `SKU-BINH-500` to `SKU-URBAN-500` without corrupting historical orders.
 
-Một quy trình minh họa:
+An illustrative workflow:
 
-1. **Xác minh danh tính và quyền:** người gọi có quyền đổi SKU trong catalog/tenant đó.
-2. **Định danh bằng ID canonical:** request nhắm tới `productId`, không phải tên/SKU cũ.
-3. **Kiểm tra phiên bản:** client dùng `If-Match` hoặc điều kiện khác để tránh sửa trên dữ liệu stale.
-4. **Kiểm tra mã mới:** cú pháp, uniqueness theo phạm vi và quy tắc không tái cấp.
-5. **Commit thay đổi và lịch sử:** nguồn có thẩm quyền cập nhật SKU mới, lưu phiên bản/bản ghi audit và alias (nếu chính sách cho phép).
-6. **Phát thay đổi:** dùng event/outbox hoặc cơ chế đồng bộ đáng tin, gắn `productId` và version để downstream cập nhật.
-7. **Đối soát:** kiểm tra mapping WMS/OMS và index tìm kiếm, cảnh báo dữ liệu lệch kéo dài.
-8. **Không sửa snapshot chứng từ tùy tiện:** giữ SKU/tên tại thời điểm mua nếu hợp đồng lịch sử yêu cầu.
-9. **Cung cấp cách tra cứu:** client tìm theo mã cũ trong thời hạn chuyển đổi, nhưng nên lưu ID canonical.
+1. **Verify identity and permissions:** caller is authorized to modify SKUs within that catalog/tenant.
+2. **Identify by canonical ID:** request targets `productId`, not the old name or old SKU.
+3. **Verify version:** client sends `If-Match` or equivalent condition to avoid updating stale data.
+4. **Validate new code:** syntax, scoped uniqueness, and non-reuse rules.
+5. **Commit change and history:** authoritative source updates the SKU, saves version/audit record and alias (if policy allows).
+6. **Emit change:** use event/outbox or reliable sync carrying `productId` and version so downstream systems update.
+7. **Reconcile:** verify WMS/OMS mappings and search indexes; alert on persistent drift.
+8. **Preserve document snapshots:** retain purchase-time SKU/name if historical contracts require it.
 
-Ví dụ request đổi mã bằng tài nguyên yêu cầu:
+Example code-change request using a request resource:
 
 ```http
 POST /v1/products/prod_01J8X4M8/sku-change-requests HTTP/1.1
@@ -732,106 +731,106 @@ Idempotency-Key: change-sku-prod-01J8X4M8-req-17
 }
 ```
 
-Nếu cần duyệt hoặc đồng bộ bất đồng bộ, server có thể trả `202 Accepted` và URI tài nguyên theo dõi theo **quy ước hợp đồng**; nếu đổi trực tiếp qua PATCH có điều kiện thì cần mô tả trạng thái thành công và validator mới. Không tự kết luận mọi thay đổi SKU đều cần POST: chọn thao tác dựa trên vòng đời nghiệp vụ và yêu cầu audit/approval.
+If approval or async sync is needed, the server can return `202 Accepted` with a tracking URI per **contract conventions**; if updating directly via conditional PATCH, document success status and the new validator. Do not assume every SKU change requires POST: choose the operation based on business lifecycle and audit/approval needs.
 
 ```mermaid
 flowchart LR
-    A[Người dùng yêu cầu đổi SKU] --> B[Catalog kiểm tra quyền và tính duy nhất]
-    B --> C{Hợp lệ?}
-    C -- Không --> D[Trả lỗi, không thay đổi]
-    C -- Có --> E[Commit SKU mới + audit + version]
-    E --> F[Phát sự kiện theo productId]
-    F --> G[OMS giữ snapshot cũ, cập nhật tham chiếu hiện tại]
-    F --> H[WMS cập nhật mapping]
-    F --> I[Search index cập nhật dữ liệu đọc]
-    G --> J[Đối soát độ trễ và xung đột]
+    A[User requests SKU change] --> B[Catalog checks permissions and uniqueness]
+    B --> C{Valid?}
+    C -- No --> D[Return error, no change]
+    C -- Yes --> E[Commit new SKU + audit + version]
+    E --> F[Publish event by productId]
+    F --> G[OMS keeps old snapshot, updates current ref]
+    F --> H[WMS updates mapping]
+    F --> I[Search index updates read data]
+    G --> J[Reconcile lag and conflicts]
     H --> J
     I --> J
 ```
 
-## 18. Checklist kiểm thử hợp đồng
+## 18. Contract Testing Checklist
 
-Đừng chỉ kiểm tra response JSON có đủ `id`, `sku` và `displayName`. Kiểm thử phải xác nhận **danh tính liên tục**, tính duy nhất, quyền và trạng thái trong hệ thống nguồn khi dữ liệu thay đổi.
+Do not check only that a JSON response contains `id`, `sku`, and `displayName`. Tests must verify **identity continuity**, uniqueness, authorization, and source-system state as data mutates.
 
-| Tình huống | Điều cần chứng minh |
+| Scenario | What to Prove |
 |---|---|
-| Đổi `displayName` | `productId` và quan hệ đơn hàng không đổi; UI hiện tên mới theo cache policy. |
-| Đổi SKU | ID không đổi, SKU mới hợp lệ, SKU cũ theo alias policy, sự kiện đúng version. |
-| Hai sản phẩm cùng tên | Tìm kiếm có thể trả hai kết quả; lệnh ghi yêu cầu ID chính xác. |
-| Hai hệ thống ngoài cùng `externalId` | Mapping theo `system/tenant` không làm lẫn dữ liệu. |
-| Mã có số 0 đầu | `000845` không bị parse thành số 845; round-trip giữ nguyên chuỗi. |
-| ID số vượt `2^53 - 1` | Client không làm tròn nếu hợp đồng dùng string. |
-| Mã hoa/thường, Unicode, khoảng trắng | Chuẩn hóa/so sánh theo quy tắc hợp đồng; không tạo trùng ngoài ý muốn. |
-| SKU mới bị hai request đồng thời cùng xin | Chỉ một request thành công trong phạm vi uniqueness. |
-| Mã cũ được tra cứu khi đã đổi | Lookup/alias trả đúng thực thể hoặc trạng thái hết hiệu lực theo hợp đồng. |
-| Mã từng dùng bị tái cấp | Dữ liệu lịch sử không được gắn nhầm thực thể mới. |
-| Gộp hai customer | Canonical ID, alias, đơn cũ, audit và quyền được xử lý nhất quán. |
-| Bản sao downstream chậm | Không mất mapping; client biết độ mới và có cách đối soát. |
-| User khác tenant biết `productId` | Không đọc/ghi dữ liệu trái quyền nếu thuộc tính bị hạn chế. |
-| URL có mã chứa `/` hoặc `#` | Encoding và routing không đổi tài nguyên ngoài ý muốn. |
-| Response `201` bị mất | Retry cùng idempotency key không tạo thực thể trùng; có thể tra cứu kết quả. |
-| Đổi mã khi `If-Match` cũ | Từ chối theo precondition, không ghi đè version mới. |
-| Event đổi mã phát lại/sai thứ tự | Consumer xử lý trùng và version, không đưa mã về trạng thái cũ. |
-| Tên bản địa hóa | API/UI trả đúng ngôn ngữ hoặc fallback, không dùng nhãn làm khóa. |
-| Lược đồ đổi ý nghĩa `sku` | Version/contract tests bắt client có thể bị ảnh hưởng. |
+| `displayName` changed | `productId` and order links stay intact; UI reflects new name per cache policy. |
+| SKU changed | ID stays unchanged, new SKU valid, old SKU follows alias policy, event carries correct version. |
+| Two products share a name | Search can return both; write commands require exact ID. |
+| Two external systems share an `externalId` | Mapping by `system/tenant` prevents cross-contamination. |
+| Code with leading zeros | `000845` is not parsed as number `845`; round-trip preserves string intact. |
+| Numeric ID exceeding `2^53 - 1` | Clients do not round when contract uses string. |
+| Case, Unicode, whitespace in codes | Normalized/compared per contract; no unintended duplicates. |
+| Two concurrent requests claim the same new SKU | Only one succeeds within the uniqueness scope. |
+| Lookup by old code after change | Lookup/alias returns right entity or expired status per contract. |
+| Previously used code reissued | Historical records are never misattributed to the new entity. |
+| Merging two customers | Canonical ID, aliases, old orders, audits, and permissions stay consistent. |
+| Slow downstream replica | Mappings are not lost; clients see freshness and can reconcile. |
+| User from another tenant knows `productId` | Cannot read/write unauthorized data if attributes are tenant-scoped. |
+| URL contains code with `/` or `#` | Encoding and routing do not alter target resource unexpectedly. |
+| `201` response lost | Retrying with same idempotency key does not duplicate entity; result is retrievable. |
+| Code change with stale `If-Match` | Rejected by precondition; newer version not overwritten. |
+| Code-change event replayed/out-of-order | Consumer deduplicates and checks version; does not revert code to old state. |
+| Localized names | API/UI returns right language or fallback; labels never used as keys. |
+| Schema changes meaning of `sku` | Versioning/contract tests catch impacted clients. |
 
-### 18.1. Kiểm tra khi tích hợp qua HTTP
+### 18.1. Testing over HTTP
 
 ```bash
-# Truy xuất bằng định danh canonical
+# Retrieve by canonical identifier
 curl -i -H 'Accept: application/json' \
   'https://api.example.test/v1/products/prod_01J8X4M8'
 
-# Tra cứu mã nghiệp vụ trong đúng phạm vi API đã công bố
+# Look up business code within published API scope
 curl -i -H 'Accept: application/json' \
   'https://api.example.test/v1/products?sku=SKU-URBAN-500'
 ```
 
-`example.test` là miền ví dụ, không phải API đang hoạt động. Trong môi trường thật, bổ sung xác thực theo chính sách và đối chiếu log/trace. Không cần dùng dữ liệu cá nhân thật để thử các trường hợp mã trùng hay ID khó đoán.
+`example.test` is an illustrative domain, not a live API. In real environments, include authentication per policy and correlate logs/traces. There is no need to use real personal data to test duplicate codes or unguessable IDs.
 
-## 19. Bài tập tình huống: đồng bộ danh mục với kho và marketplace
+## 19. Case Study: Syncing Catalog with Warehouse and Marketplace
 
-Doanh nghiệp có Catalog, WMS và Marketplace:
+A business operates Catalog, WMS, and Marketplace:
 
-- Catalog phát hành `productId` ổn định như `prod_01J8X4M8`.
-- WMS dùng `externalId = "000845"` trong namespace `WMS-SEA`.
-- Marketplace dùng `externalId = "845"` trong namespace `MP-VN`.
-- Catalog có SKU hiện tại `SKU-BINH-500` và tên hiển thị tiếng Việt `Bình giữ nhiệt 500 ml`.
-- Bộ phận sản phẩm muốn đổi SKU thành `SKU-URBAN-500` và đổi tên hiển thị thành `Bình giữ nhiệt Urban 500 ml`.
-- Một số đơn cũ đã được ghi khi SKU cũ còn hiệu lực.
-- Một nhân viên đề nghị dùng `displayName` làm khóa đồng bộ vì người mua dễ đọc.
-- Một service khác đề nghị chuyển toàn bộ `externalId` sang số nguyên để “đỡ tốn dung lượng”.
+- Catalog issues stable `productId` values like `prod_01J8X4M8`.
+- WMS uses `externalId = "000845"` in namespace `WMS-SEA`.
+- Marketplace uses `externalId = "845"` in namespace `MP-VN`.
+- Catalog currently has SKU `SKU-BINH-500` and Vietnamese display name `Bình giữ nhiệt 500 ml`.
+- The product team wants to change SKU to `SKU-URBAN-500` and display name to `Bình giữ nhiệt Urban 500 ml`.
+- Some old orders were recorded while the old SKU was active.
+- One team member proposes using `displayName` as the sync key because buyers can read it easily.
+- Another service proposes converting all `externalId`s to integers to “save space”.
 
-**Câu hỏi:**
+**Questions:**
 
-1. Chỉ ra định danh canonical, mã nghiệp vụ, external references và giá trị hiển thị; chúng có cùng phạm vi duy nhất không?
-2. Vì sao hai đề nghị dùng `displayName` và ép `externalId` thành số đều nguy hiểm?
-3. Thiết kế một representation ProductResponse và schema mapping giữa Catalog với WMS/Marketplace.
-4. Khi đổi SKU, sự kiện nên chứa những trường nào để downstream cập nhật đúng sản phẩm?
-5. Đơn lịch sử nên giữ SKU/tên lúc mua, dùng tên hiện tại, hay cả hai? Giải thích theo yêu cầu nghiệp vụ.
-6. Khi một event cũ `version=11` đến sau `version=12`, consumer nên làm gì?
-7. Nếu hai người cùng xin SKU mới giống nhau, cơ chế nào bảo đảm tính duy nhất?
-8. Nếu một ngày Catalog phải gộp hai product ID, API nên làm gì với URI và mapping cũ?
-9. Những kiểm thử bảo mật nào cần có khi tra cứu sản phẩm theo mã từ hai tenant khác nhau?
+1. Identify the canonical identifier, business code, external references, and display value; do they share the same uniqueness scope?
+2. Why are both proposals—using `displayName` and casting `externalId` to integers—dangerous?
+3. Design a `ProductResponse` representation and mapping schema between Catalog and WMS/Marketplace.
+4. When changing SKU, which fields should the event carry so downstream systems update the right product?
+5. Should historical orders preserve purchase-time SKU/name, use current name, or both? Explain based on business requirements.
+6. When an older event `version=11` arrives after `version=12`, what should the consumer do?
+7. If two users concurrently request the same new SKU, what mechanism guarantees uniqueness?
+8. If one day Catalog must merge two product IDs, what should the API do with old URIs and mappings?
+9. What security tests are needed when looking up products by code across two different tenants?
 
-**Gợi ý giải quyết:**
+**Suggested Solutions:**
 
-- **(1)** `productId` là định danh Catalog; `sku` là mã hàng nghiệp vụ; `displayName` là nhãn; external references phải gắn `system`/`tenant`. Mỗi trường có phạm vi và vòng đời riêng.
-- **(2)** Tên có thể trùng, đổi và dịch; `"000845"` chuyển thành số 845 làm mất số 0 và có thể tạo xung đột với mã ở namespace khác.
-- **(3)** Dùng `id`/`productId` canonical, `sku`, `displayName`, và danh sách `externalReferences: [{system, tenantId, externalId}]`. Schema mô tả uniqueness và vòng đời trong hợp đồng; backend thực thi các ràng buộc.
-- **(4)** Event gồm `eventId`, `productId`, `version`, `oldSku`, `newSku`, thời điểm và nguồn phát; consumer xử lý trùng và thứ tự.
-- **(5)** Lưu snapshot `skuAtPurchase` và `nameAtPurchase` để bảo vệ lịch sử; có thể hiển thị thêm tên hiện tại theo nhu cầu rõ ràng.
-- **(6)** Không dùng event cũ ghi đè version mới; bỏ qua hoặc đối soát theo chính sách ordering/version.
-- **(7)** Unique constraint hoặc cơ chế transaction phù hợp tại nguồn có thẩm quyền, kết hợp lỗi `409` và kiểm tra điều kiện đồng thời.
-- **(8)** Quy định canonical ID, alias/tombstone/redirect, audit và di chuyển quan hệ theo đúng nghiệp vụ; không gộp chỉ vì tên giống nhau.
-- **(9)** Kiểm tra quyền theo tenant trên cả lookup và canonical URI; không dùng ID khó đoán làm bằng chứng quyền và không làm rò mapping đối tác khác.
+- **(1)** `productId` is the Catalog identifier; `sku` is the business product code; `displayName` is a label; external references must include `system`/`tenant`. Each has its own scope and lifecycle.
+- **(2)** Names can duplicate, change, and be localized; casting `"000845"` to `845` strips leading zeros and can collide with codes from other namespaces.
+- **(3)** Use canonical `id`/`productId`, `sku`, `displayName`, and a list `externalReferences: [{system, tenantId, externalId}]`. Schemas document uniqueness and lifecycle in the contract; backends enforce constraints.
+- **(4)** Event includes `eventId`, `productId`, `version`, `oldSku`, `newSku`, timestamp, and issuer; consumers handle duplicates and ordering.
+- **(5)** Store snapshot `skuAtPurchase` and `nameAtPurchase` to protect history; optionally display current name alongside for clear UI needs.
+- **(6)** Never overwrite newer versions with old events; ignore or reconcile per ordering/version policy.
+- **(7)** Unique constraint or suitable transaction at the authoritative source, combined with `409` errors and concurrency condition checks.
+- **(8)** Define canonical ID, alias/tombstone/redirect, audit, and relationship migration per business rules; never merge solely by matching names.
+- **(9)** Enforce tenant authorization on both lookups and canonical URIs; never treat unguessable IDs as proof of permission or leak another partner's mappings.
 
-**Bài tập mở rộng:** Lập ma trận gồm `tên trường – mục đích – nguồn phát hành – phạm vi duy nhất – có thể thay đổi – có thể tái sử dụng – cách đồng bộ – cách kiểm thử` cho `productId`, `sku`, `displayName`, `externalId`, `orderNumber` và `idempotencyKey`.
+**Extension exercise:** Build a matrix of `field name – purpose – issuer – uniqueness scope – mutability – reusability – sync mechanism – testing approach` for `productId`, `sku`, `displayName`, `externalId`, `orderNumber`, and `idempotencyKey`.
 
-## 20. Ghi nhớ
+## 20. Takeaways
 
-**Định danh, mã nghiệp vụ và nhãn hiển thị không thể thay thế nhau chỉ vì đều có kiểu `string`.** Định danh dùng để giữ quan hệ tham chiếu ổn định; mã nghiệp vụ có chính sách duy nhất, hiệu lực và khả năng đổi riêng; tên/nhãn phục vụ người dùng, có thể trùng, đổi hoặc được bản địa hóa.
+**Identifiers, business codes, and display labels cannot substitute for one another merely because all are typed as `string`.** Identifiers keep reference relationships stable; business codes have dedicated uniqueness, validity, and change policies; names/labels serve users and may duplicate, change, or be localized.
 
-Một API tích hợp bền vững cần công bố **định danh gì, do ai cấp, duy nhất trong phạm vi nào, có đổi/tái dùng được không và điều gì xảy ra với tham chiếu cũ**. Khi tích hợp nhiều hệ thống, lưu external ID kèm namespace, giữ snapshot lịch sử khi cần, xử lý sự kiện đổi mã có version, bảo vệ phân quyền và tránh giả định timeout nghĩa request chưa được thực hiện. Thiết kế những quy tắc này trong hợp đồng schema, URI và luồng lỗi sẽ giảm phụ thuộc ngầm và giúp các hệ thống tiến hóa độc lập mà không làm sai dữ liệu.
+A durable integration API must publish **what each identifier denotes, who issues it, where it is unique, whether it can change/be reused, and what happens to legacy references**. When integrating multiple systems, store external IDs with namespaces, retain historical snapshots when required, handle versioned code-change events, enforce authorization, and never assume a timeout means a request was not executed. Embedding these rules in schemas, URIs, and error flows eliminates implicit dependencies and allows systems to evolve independently without corrupting data.
 
-**Tài liệu tham khảo:** [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110) (định danh tài nguyên, method, status và validator); [RFC 3986 — URI Generic Syntax](https://www.rfc-editor.org/rfc/rfc3986) (URI, percent-encoding và URI reference); [RFC 9111 — HTTP Caching](https://www.rfc-editor.org/rfc/rfc9111); [JSON Schema Draft 2020-12](https://json-schema.org/draft/2020-12) (cấu trúc và ràng buộc schema); [OpenAPI Specification](https://spec.openapis.org/oas/latest.html) (mô tả hợp đồng HTTP); [RFC 9457 — Problem Details for HTTP APIs](https://www.rfc-editor.org/rfc/rfc9457) (biểu diễn lỗi).
+**References:** [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110) (resource identification, methods, statuses, and validators); [RFC 3986 — URI Generic Syntax](https://www.rfc-editor.org/rfc/rfc3986) (URIs, percent-encoding, and URI references); [RFC 9111 — HTTP Caching](https://www.rfc-editor.org/rfc/rfc9111); [JSON Schema Draft 2020-12](https://json-schema.org/draft/2020-12) (schema structure and constraints); [OpenAPI Specification](https://spec.openapis.org/oas/latest.html) (HTTP contract description); [RFC 9457 — Problem Details for HTTP APIs](https://www.rfc-editor.org/rfc/rfc9457) (error representation).

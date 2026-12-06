@@ -1,34 +1,34 @@
-# Độ trễ bản sao và ảnh hưởng tới đường đọc
+# Replica Lag and Its Impact on the Read Path
 
-Một API Java vừa xác nhận đơn hàng bằng một transaction thành công trên PostgreSQL primary. Ngay sau đó, giao diện gọi API lấy trạng thái đơn, nhưng kết quả lại là PENDING thay vì CONFIRMED. Người dùng nghĩ giao dịch đã bị rollback, trong khi database gốc vẫn lưu CONFIRMED. Điều gì đã xảy ra?
+A Java API has just confirmed an order with a successful transaction on the PostgreSQL primary. Immediately afterward, the UI calls the API to fetch the order status, yet the result is `PENDING` instead of `CONFIRMED`. The user thinks the transaction was rolled back, whereas the source database still stores `CONFIRMED`. What happened?
 
-Một nguyên nhân thường gặp là **đường đọc đã được điều hướng tới read replica đang chậm hơn primary**. Bản sao có thể chưa nhận, chưa ghi bền vững hoặc chưa áp dụng transaction vừa commit. Do đó, việc primary xác nhận commit và việc một câu SELECT trên replica nhìn thấy commit **là hai sự kiện khác nhau**.
+A common cause is that **the read path was routed to a read replica lagging behind the primary**. The copy may not yet have received, durably written, or applied the just-committed transaction. Thus, the primary confirming a commit and a `SELECT` on a replica observing that commit **are two distinct events**.
 
-Bài thuộc chương **Nền tảng phân tán** của module **DATA_PERSISTENCE_FUNDAMENTALS**. Người học kết hợp kiến thức về persistence Java, giao dịch, cô lập, kết nối, độ bền, lỗi và tối ưu truy vấn để thiết kế đường đọc có bảo đảm nhất quán phù hợp, đồng thời khai thác replica đúng mục đích.
+This lesson belongs to the **Distributed Foundations** chapter of the **DATA_PERSISTENCE_FUNDAMENTALS** module. Learners combine knowledge of Java persistence, transactions, isolation, connections, durability, failures, and query optimization to design read paths with appropriate consistency guarantees while using replicas for their proper purpose.
 
-> **Thông điệp cốt lõi:** replica giảm tải và có thể tăng khả năng phục vụ lượt đọc, nhưng không tự làm mọi truy vấn nhìn thấy dữ liệu mới nhất. Mọi đường đọc phải có hợp đồng về **độ mới cần thiết**, **nguồn đọc phù hợp** và **cách xử lý khi replica tụt lại**.
+> **Core message:** replicas offload work and can increase read serving capacity, but they do not automatically make every query see the latest data. Every read path must have a contract specifying **required freshness**, **appropriate read source**, and **how to handle a lagging replica**.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, you will be able to:
 
-- Phân biệt primary, replica, replication bất đồng bộ và replication đồng bộ.
-- Giải thích độ trễ nhận, ghi/flush và replay log, cũng như thời điểm transaction xuất hiện trong kết quả SELECT.
-- Phân tích stale read, read-your-writes, monotonic reads và ảnh hưởng đến các thao tác đọc sau ghi.
-- Xác định yêu cầu nhất quán theo từng use case thay vì gửi mọi SELECT đến replica.
-- Hiểu ý nghĩa và giới hạn của các số liệu PostgreSQL như pg_stat_replication, replay LSN và thời điểm replay transaction.
-- Thiết kế primary/replica routing trong Java/Spring mà không nhầm annotation readOnly với chỉ thị chọn database.
-- Đề xuất các cách bảo đảm đọc sau ghi: đọc primary, session affinity, watermark/LSN và fallback khi timeout.
-- Nhận diện rủi ro failover, dữ liệu không nằm trên replica được promote, transaction snapshot cũ và replica query conflict.
-- Kiểm thử sự cố replication lag, quan sát metric, xác định SLO và đưa ra chính sách vận hành phù hợp.
+- Distinguish primary, replica, asynchronous replication, and synchronous replication.
+- Explain log receive, write/flush, and replay lag, as well as when a transaction becomes visible to `SELECT` results.
+- Analyze stale reads, read-your-writes, monotonic reads, and impacts on post-write reads.
+- Define consistency requirements per use case rather than sending every `SELECT` to a replica.
+- Understand the meaning and limits of PostgreSQL metrics such as `pg_stat_replication`, replay LSN, and transaction replay timestamps.
+- Design primary/replica routing in Java/Spring without mistaking the `readOnly` annotation for a database selection directive.
+- Propose ways to guarantee read-after-write: reading primary, session affinity, watermarks/LSNs, and timeout fallbacks.
+- Identify failover risks, missing data on promoted replicas, stale transaction snapshots, and replica query conflicts.
+- Test replication lag scenarios, observe metrics, define SLOs, and establish appropriate operational policies.
 
-## 2. Primary và read replica có trách nhiệm khác nhau
+## 2. Primary and Read Replicas Have Different Responsibilities
 
-Trong một hệ thống cơ sở dữ liệu có replication:
+In a replicated database system:
 
-- **Primary (leader/writer):** nơi ứng dụng được phép thực hiện các ghi có thẩm quyền trong một giai đoạn hoạt động. Transaction trên primary có thể tạo log để đồng bộ sang các node khác.
-- **Replica (standby/follower):** nhận thay đổi từ primary theo cơ chế của hệ quản trị. Replica có thể được dùng để phục vụ SELECT, hỗ trợ failover hoặc duy trì bản sao ở vị trí địa lý khác.
-- **Replication lag:** độ lệch giữa tiến độ/điểm dữ liệu mà primary đã có và tiến độ tương ứng ở replica; cần chỉ rõ đang đo độ lệch nào.
+- **Primary (leader/writer):** where the application is permitted to perform authoritative writes during an operational epoch. Transactions on the primary generate logs to synchronize with other nodes.
+- **Replica (standby/follower):** receives changes from the primary via the DBMS mechanism. Replicas can serve `SELECT`s, support failover, or maintain copies in different geographic locations.
+- **Replication lag:** the gap between the progress/data point the primary has reached and the corresponding progress on a replica; always specify which lag is being measured.
 
 ~~~mermaid
 flowchart LR
@@ -36,40 +36,40 @@ flowchart LR
     P -->|WAL streaming| R1[("Replica A")]
     P -->|WAL streaming| R2[("Replica B")]
     B["GET order"] --> LB{"Read routing"}
-    LB -->|Cho phép stale| R1
-    LB -->|Cần mới nhất| P
+    LB -->|Stale allowed| R1
+    LB -->|Latest required| P
 ~~~
 
-Việc một node là replica **không đồng nghĩa** nó luôn chỉ chậm đúng một khoảng thời gian cố định. Có lúc lag gần bằng không, có lúc tăng lên vì tải ghi đột biến, mạng trễ, thiếu tài nguyên hoặc một truy vấn standby giữ snapshot quá lâu.
+A node being a replica **does not mean** it always lags by one fixed interval. Sometimes lag is near zero; other times it spikes due to write bursts, network latency, resource contention, or a standby query holding a snapshot too long.
 
-### 2.1. Vì sao hệ thống dùng read replica?
+### 2.1. Why Do Systems Use Read Replicas?
 
-| Mục đích | Lợi ích kỳ vọng | Giới hạn phải đánh giá |
+| Purpose | Expected benefit | Limits to evaluate |
 |---|---|---|
-| Giảm tải đọc trên primary | Tách nhiều SELECT khỏi node xử lý ghi | SELECT trên replica có thể cũ |
-| Đọc gần người dùng ở vùng địa lý khác | Giảm một phần độ trễ mạng | Cross-region replication thường có độ trễ và đường failover riêng |
-| Tách workload báo cáo | Giảm ảnh hưởng truy vấn dài tới primary | Long-running query có thể xung đột với replay hoặc làm tăng bloat tùy cấu hình |
-| Khả năng phục hồi khi primary hỏng | Một replica có thể được promote | Không phải replica nào cũng chứa mọi commit đã ACK trên primary |
-| Thực hiện sao lưu hoặc tác vụ bảo trì phù hợp | Phân tải tác vụ chuyên biệt | Phải xác minh giới hạn DBMS và chính sách vận hành |
+| Reduce read load on primary | Offload many `SELECT`s from the write-handling node | `SELECT`s on replicas can be stale |
+| Read closer to users in other regions | Reduce part of network latency | Cross-region replication often has latency and distinct failover paths |
+| Isolate reporting workloads | Reduce impact of long queries on primary | Long-running queries can conflict with replay or increase bloat depending on configuration |
+| Recoverability when primary fails | A replica can be promoted | Not every replica holds every commit acknowledged on the primary |
+| Run backups or suitable maintenance tasks | Offload specialized tasks | Verify DBMS limits and operational policies |
 
-Read replica không phải luôn nhanh hơn primary: nếu bản sao yếu hơn, mạng xa hơn hoặc query chạy trên dữ liệu/index không phù hợp, độ trễ SELECT có thể cao hơn. Nó cũng không tạo backup lịch sử để chống xóa nhầm: lệnh xóa có thể được sao chép sang các bản sao.
+Read replicas are not always faster than the primary: if the replica is weaker, network-distant, or running queries poorly matched to data/indexes, `SELECT` latency can be higher. They also do not provide historical backups against accidental deletion: delete commands replicate to copies too.
 
-### 2.2. Replica khác cache ở đâu?
+### 2.2. How Replicas Differ from Application Caches
 
-| Thuộc tính | Read replica | Cache ứng dụng |
+| Property | Read replica | Application cache |
 |---|---|---|
-| Dữ liệu | Thường là bản sao DB được đồng bộ qua log hay giao thức replication | Tập kết quả, object hoặc projection theo cache key |
-| Tiến độ | Log receive/write/flush/replay, hoặc cơ chế DBMS khác | TTL, refresh, invalidation và version của entry |
-| Truy vấn | SQL có thể lọc, JOIN, aggregate theo khả năng replica | GET theo key hoặc data structure của cache |
-| Ghi | Read-only standby thường không nhận giao dịch ghi nghiệp vụ | Một số cache cho phép SET/DEL theo chính sách ứng dụng |
-| Rủi ro stale | Replica chưa replay commit | Entry chưa refresh/invalidate, hoặc cache loader ghi lại dữ liệu cũ |
-| Bằng chứng mới | LSN/watermark, replication progress, nguồn đọc | Version/generation và giao thức bảo đảm freshness |
+| Data | Typically a DB copy synced via logs or replication protocols | Result sets, objects, or projections by cache key |
+| Progress | Log receive/write/flush/replay, or other DBMS mechanisms | TTL, refresh, invalidation, and entry versioning |
+| Queries | SQL supporting filters, JOINs, aggregations per replica capability | Key GETs or cache data structures |
+| Writes | Read-only standbys normally do not accept business write transactions | Some caches permit SET/DEL per application policy |
+| Stale risk | Replica has not replayed commit | Entry not refreshed/invalidated, or cache loader writes back old data |
+| Freshness proof | LSN/watermark, replication progress, read source | Version/generation and freshness enforcement protocol |
 
-Một API có thể đọc từ cache **đặt trên read replica**, tạo thành hai lớp bất đồng bộ. Khi dữ liệu cũ xuất hiện, phải xác định nó cũ ở tầng nào thay vì quy tất cả cho database.
+An API might read from a cache **backed by a read replica**, creating two asynchronous layers. When stale data appears, identify which layer is stale rather than blaming the database for everything.
 
-## 3. Dòng thời gian: COMMIT ở primary đến SELECT ở replica
+## 3. Timeline: From COMMIT on Primary to SELECT on Replica
 
-Giả sử Order O7 ban đầu có trạng thái PENDING.
+Suppose Order `O7` starts with status `PENDING`.
 
 ~~~mermaid
 sequenceDiagram
@@ -80,144 +80,144 @@ sequenceDiagram
     W->>P: UPDATE O7 = CONFIRMED
     W->>P: COMMIT
     P-->>W: COMMIT OK
-    Note over P,R: WAL đang truyền / chờ replay
+    Note over P,R: WAL in transit / awaiting replay
     U->>R: SELECT status O7
     R-->>U: PENDING
-    P-->>R: WAL chứa COMMIT
+    P-->>R: WAL containing COMMIT
     R->>R: Replay transaction
-    U->>R: SELECT status O7 lần mới
+    U->>R: New SELECT status O7
     R-->>U: CONFIRMED
 ~~~
 
-Sau khi database gốc xác nhận transaction, một lần đọc trên standby có thể trả trạng thái trước đó vì commit record chưa được replay. Đây là **stale read do replica lag**, không phải chứng cứ cho thấy COMMIT trên primary thất bại.
+After the source database confirms the transaction, a read on a standby can return the prior state because the commit record has not yet been replayed. This is a **stale read due to replica lag**, not evidence that `COMMIT` on the primary failed.
 
-### 3.1. Một transaction không xuất hiện một phần như một transaction đã commit
+### 3.1. A Transaction Does Not Appear Partially as a Committed Transaction
 
-Trên PostgreSQL physical standby dùng hot standby queries, các thay đổi được replay theo ngữ nghĩa transaction. Một truy vấn bình thường không nên nhìn thấy “một nửa transaction đã commit” chỉ vì các WAL record đang đến từng đợt. Bản sao có thể **chưa thấy commit mới**, nhưng snapshot truy vấn tuân thủ quy tắc nhất quán của PostgreSQL.
+On a PostgreSQL physical standby using hot standby queries, changes replay with transactional semantics. A normal query should not observe "half of a committed transaction" merely because WAL records arrive in chunks. The replica may **not yet see the new commit**, yet query snapshots obey PostgreSQL consistency rules.
 
-Điều này quan trọng: replica lag thường khiến ta thấy **phiên bản cũ nhất quán trong snapshot**, không nhất thiết một bản ghi bị ghi một nửa. Tuy nhiên dữ liệu từ **hai dịch vụ hoặc hai replica khác nhau** có thể thuộc các thời điểm logic khác nhau; một API tổng hợp nhiều nguồn vẫn có thể tạo kết quả không nhất quán ở cấp nghiệp vụ.
+This matters: replica lag typically exposes **a consistent older snapshot version**, not a half-written record. However, data from **two services or two different replicas** can reflect different logical points in time; an API aggregating multiple sources can still yield business-level inconsistencies.
 
-### 3.2. Ba mốc WAL khác nhau
+### 3.2. Three Distinct WAL Milestones
 
-Với mô hình PostgreSQL streaming replication, cần phân biệt:
+In PostgreSQL streaming replication, distinguish:
 
-1. **Received/written:** standby đã nhận WAL và ghi dữ liệu theo tầng của nó.
-2. **Flushed:** standby đã flush WAL vào storage theo contract hệ điều hành/thiết bị.
-3. **Replayed/applied:** standby đã áp dụng WAL để các transaction đã commit có thể xuất hiện trong snapshot của các truy vấn mới.
+1. **Received/written:** the standby has received WAL and written it at its layer.
+2. **Flushed:** the standby has flushed WAL to storage per OS/device contract.
+3. **Replayed/applied:** the standby has applied WAL so committed transactions can appear in snapshots of new queries.
 
-**Đã nhận WAL chưa đồng nghĩa truy vấn đọc được thay đổi.** **Đã flush WAL cũng chưa nhất thiết đồng nghĩa đã replay xong.** Đường đọc phụ thuộc tiến độ replay cùng snapshot thực tế của câu SELECT.
+**Having received WAL does not mean queries can read the changes.** **Having flushed WAL does not necessarily mean replay is complete either.** The read path depends on replay progress together with the `SELECT` statement's actual snapshot.
 
 ~~~text
 Primary WAL          Standby receive/write       Standby flush       Standby replay
 LSN: 0/5000         LSN: 0/4F00                LSN: 0/4E00        LSN: 0/4C00
      |                      |                          |                    |
-     +-- khoảng cách truyền-+-- khoảng cách flush ----+-- khoảng cách apply-+
+     +-- transfer gap ------+----- flush gap ----------+---- apply gap -----+
 ~~~
 
-Các con số LSN chỉ minh họa thứ tự tiến độ, không phải số đo thời gian. LSN thể hiện **vị trí log**, vì vậy hiệu hai LSN đo lượng byte WAL tương đối chứ không trực tiếp đo “replica chậm bao nhiêu giây”.
+The LSN numbers illustrate progress ordering only, not time measurements. An LSN represents a **log position**, so the difference between two LSNs measures relative WAL bytes rather than directly measuring "how many seconds behind the replica is."
 
-## 4. Các kiểu nhất quán đọc cần phân biệt
+## 4. Read Consistency Models to Distinguish
 
-### 4.1. Eventual consistency
+### 4.1. Eventual Consistency
 
-Nếu quá trình sao chép còn hoạt động và hệ thống không có lỗi vĩnh viễn, replica cuối cùng có thể bắt kịp primary. Ứng dụng chấp nhận dữ liệu có thể cũ trong một khoảng thời gian không xác định hoặc có giới hạn theo hợp đồng.
+If replication remains active and the system suffers no permanent failure, replicas can eventually catch up to the primary. The application accepts that data may be stale for an unbounded or contractually bounded duration.
 
-Hợp lý cho: trang danh sách mang tính khám phá, báo cáo chấp nhận lag, tìm kiếm hoặc recommendation. Không nên mặc định hợp lý cho xác nhận thanh toán, phân quyền nhạy cảm hoặc thao tác trừ tồn kho.
+Reasonable for: discovery listings, lag-tolerant reports, search, or recommendations. Should not be the default for payment confirmation, sensitive authorization checks, or inventory deductions.
 
-### 4.2. Read-your-writes
+### 4.2. Read-Your-Writes
 
-Một actor đã ghi và nhận xác nhận commit, thì **những lần đọc tiếp theo của actor ấy** cần thấy ít nhất tác động của chính lần ghi đó.
+Once an actor writes and receives commit confirmation, **subsequent reads by that same actor** must see at least the effect of that write.
 
 ~~~text
 POST /orders/O7/confirm -> 200 OK
-GET  /orders/O7          -> PENDING (vi phạm mong đợi read-your-writes)
+GET  /orders/O7          -> PENDING (violates read-your-writes expectation)
 ~~~
 
-Một luồng UX thực tế thường mong rằng sau khi nhấn “Xác nhận”, trạng thái sẽ không quay lại PENDING. Nếu GET được định tuyến tới replica không có mốc đảm bảo, ứng dụng chưa cung cấp read-your-writes.
+Real UX flows typically expect that after clicking "Confirm," status will not revert to `PENDING`. If `GET` routes to a replica with no freshness guarantee, the application does not provide read-your-writes.
 
-Cách giải quyết đơn giản: cho đường GET ngay sau hành động ghi đọc **primary**, hoặc trả lại representation từ kết quả authoritative đã commit và giữ routing phù hợp ở các lượt đọc tiếp theo.
+Simple fix: route `GET`s immediately following writes to the **primary**, or return the authoritative committed representation directly and maintain proper routing on subsequent reads.
 
-### 4.3. Monotonic reads
+### 4.3. Monotonic Reads
 
-Một actor đã đọc trạng thái CONFIRMED, thì lần đọc tiếp theo không nên tự nhiên thấy PENDING **nếu nghiệp vụ không có một transition ngược hợp lệ**.
+Once an actor has read state `CONFIRMED`, a subsequent read should not revert to `PENDING` **unless the domain has a valid backward transition**.
 
-Ví dụ:
+Example:
 
 ~~~text
-GET qua Replica A -> CONFIRMED (đã replay v12)
-GET qua Replica B -> PENDING   (mới replay v11)
+GET via Replica A -> CONFIRMED (replayed v12)
+GET via Replica B -> PENDING   (only replayed v11)
 ~~~
 
-Load balancer chuyển giữa hai replica với tiến độ khác nhau gây **đọc lùi thời gian**. Session affinity, watermark tối thiểu hoặc routing primary có thể giảm hiện tượng này. Chỉ “sticky tới một replica” không đủ nếu replica ấy được reset/rewind hoặc có failover làm mất tiến độ; phải hiểu topology và điều kiện vận hành.
+Load balancing between two replicas at different progress points causes **reading backward in time**. Session affinity, minimum watermarks, or primary routing can reduce this effect. Simply being "sticky to one replica" is insufficient if that replica is reset/rewound or fails over losing progress; understand topology and operational conditions.
 
-### 4.4. Causal consistency và thứ tự phụ thuộc
+### 4.4. Causal Consistency and Dependency Ordering
 
-Một service vừa tạo order, sau đó phát event và service khác tạo invoice. API tổng hợp order và invoice có thể đọc các bản sao ở những mốc khác nhau: invoice xuất hiện nhưng truy vấn order trên một replica cũ vẫn trả “không tồn tại”.
+One service creates an order, emits an event, and another service creates an invoice. An API aggregating order and invoice might read copies at different milestones: the invoice appears while querying the order on a lagging replica still returns "not found."
 
-Cần làm rõ **quan hệ nhân quả** giữa các bước và contract của API tổng hợp, không suy một transaction local trên mỗi service tạo snapshot chung cho toàn bộ hệ thống.
+Clarify **causal dependencies** between steps and the aggregate API's contract; never assume local transactions on separate services produce a shared global snapshot.
 
-### 4.5. Linearizable hoặc latest-read contract
+### 4.5. Linearizable or Latest-Read Contract
 
-Nếu nghiệp vụ yêu cầu “mọi SELECT bắt đầu sau khi write được xác nhận phải thấy write đó” theo một giao thức nhất quán mạnh, chỉ dùng read replica bất đồng bộ **không đủ**. Đọc primary cũng cần xét isolation level, transaction snapshot đang mở, leader/failover fencing và các điều kiện hệ thống cụ thể.
+If business rules require that "every `SELECT` starting after a write is acknowledged sees that write" under a strong consistency protocol, relying on asynchronous read replicas **is not enough**. Reading from the primary also requires considering isolation levels, open transaction snapshots, leader/failover fencing, and specific system guarantees.
 
-Bảng gợi ý:
+Suggested mapping:
 
-| Hợp đồng | Ví dụ | Đường đọc khởi đầu |
+| Contract | Example | Starting read path |
 |---|---|---|
-| Có thể stale vài giây/phút | Danh sách tin tức, dashboard không realtime | Replica với SLO lag |
-| Read-your-writes | Trạng thái đơn sau POST/PUT | Primary hoặc replica đã qua watermark của commit |
-| Không đọc lùi trạng thái | Lịch sử giao dịch của cùng người dùng | Routing gắn với tiến độ tối thiểu của phiên |
-| Quyết định phải dựa trên trạng thái hiện hành | Reserve inventory, kiểm tra số dư trước ghi | Giao dịch/UPDATE có điều kiện trên nguồn authoritative |
-| Báo cáo nhiều truy vấn cùng snapshot | Chốt số liệu theo một thời điểm | Transaction read-only đúng mức isolation trên cùng DB/snapshot được hỗ trợ |
-| Đọc xuyên nhiều hệ thống cùng thời điểm | Order + payment + inventory | Không có sẵn từ một local transaction; cần orchestration và consistency contract rõ |
+| Tolerates seconds/minutes of staleness | News feeds, non-realtime dashboards | Replica with lag SLO |
+| Read-your-writes | Order status right after POST/PUT | Primary or replica past commit watermark |
+| No backward state reads | Transaction history for the same user | Routing bound to session minimum progress |
+| Decisions must use current state | Reserve inventory, check balance before writing | Transaction/conditional `UPDATE` on authoritative source |
+| Multi-query report at one point in time | Closing numbers as of a timestamp | Read-only transaction at appropriate isolation on a single DB/supported snapshot |
+| Cross-system consistent read | Order + payment + inventory | Not provided by one local transaction; needs orchestration and clear consistency contract |
 
-## 5. Những nguyên nhân tạo ra replica lag
+## 5. Causes of Replica Lag
 
-Lag không chỉ đến từ tốc độ mạng. Một danh sách chẩn đoán hữu ích:
+Lag does not come from network speed alone. Useful diagnostic checklist:
 
-| Nhóm nguyên nhân | Biểu hiện | Ví dụ |
+| Cause group | Symptom | Example |
 |---|---|---|
-| Ghi trên primary tăng đột biến | WAL sinh nhanh hơn standby xử lý | Batch INSERT/UPDATE lớn |
-| Mạng truyền WAL | Receiver tiến độ chậm, reconnect hoặc mất packet | Cross-region RTT/packet loss |
-| I/O trên standby | Nhận WAL nhưng flush/replay chậm | Storage bão hòa |
-| CPU hoặc tài nguyên standby | Replay không bắt kịp | Node replica cấu hình yếu |
-| Query dài trên hot standby | Replay có thể phải chờ hoặc hủy query theo chính sách | Báo cáo giữ snapshot cũ |
-| Maintenance/checkpoint | Tăng tải I/O và latency | Checkpoint, VACUUM hoặc workload phụ trợ |
-| Replication slot/stream lỗi | Không truyền được WAL mới | Network partition, slot/cấu hình sai |
-| Sự cố topology | Replica đã ngừng theo primary hiện tại | Failover, timeline thay đổi |
-| Transaction dài hoặc thay đổi log lớn | Replay có lượng công việc lớn | Thao tác DDL/DML gây áp lực |
-| Resource contention khác | Query người dùng tranh CPU/I/O với replay | Analytics chạy trực tiếp trên standby |
+| Write spikes on primary | WAL generated faster than standby processes | Large batch `INSERT`/`UPDATE` |
+| WAL network transit | Slow receiver progress, reconnects, packet drops | Cross-region RTT/packet loss |
+| Standby I/O | Receives WAL but flushes/replays slowly | Saturated storage |
+| Standby CPU or resources | Replay cannot keep pace | Under-provisioned replica node |
+| Long queries on hot standby | Replay waits or cancels queries per policy | Reports holding old snapshots |
+| Maintenance/checkpoints | Increased I/O load and latency | Checkpoints, `VACUUM`, or auxiliary workloads |
+| Replication slot/stream error | New WAL fails to transmit | Network partition, misconfigured slot |
+| Topology incident | Replica stopped following current primary | Failover, timeline divergence |
+| Long transactions or heavy log changes | Large replay workload | Heavy DDL/DML operations |
+| Other resource contention | User queries compete for CPU/I/O with replay | Analytics running directly on standby |
 
-Không phải mọi nguyên nhân đều sửa bằng tăng phần cứng. Một query báo cáo giữ tài nguyên quá lâu có thể cần giới hạn thời gian hoặc được chuyển sang data warehouse thích hợp; một ứng dụng chọn nhầm replica cho đọc sau ghi cần **sửa routing/contract**, không chỉ giảm lag trung bình.
+Not every cause is fixed by adding hardware. A reporting query holding resources too long may need timeouts or moving to a dedicated data warehouse; an application picking a replica for post-write reads needs **routing/contract fixes**, not just lower average lag.
 
-## 6. Đường đọc bị ảnh hưởng thế nào?
+## 6. How Is the Read Path Affected?
 
-### 6.1. Hiển thị sai trạng thái ngay sau thao tác
+### 6.1. Showing Stale Status Right After an Action
 
-Người dùng hủy đơn, API trả thành công, nhưng trang chi tiết vẫn hiển thị trạng thái cũ. Nếu frontend tự động retry hành động hủy vì tin rằng chưa thành công, có thể tạo tác động nghiệp vụ trùng.
+A user cancels an order, the API returns success, yet the detail page still shows the old status. If the frontend automatically retries the cancel action believing it failed, duplicate business effects can occur.
 
-**Khắc phục:** response của command trả trạng thái đã commit, GET sau ghi dùng nguồn đáp ứng read-your-writes, và request lặp có idempotency.
+**Fix:** command responses return committed state, post-write `GET`s use a source satisfying read-your-writes, and repeated requests are idempotent.
 
-### 6.2. Không tìm thấy record vừa được tạo
+### 6.2. Record Just Created Not Found
 
 ~~~text
 POST /orders -> 201 Created, id=O7
-GET  /orders/O7 trên replica -> 404 Not Found
+GET  /orders/O7 on replica -> 404 Not Found
 ~~~
 
-Không nên kết luận O7 chưa tồn tại chỉ từ một lần 404 trên replica. Có thể cần giữ đường đọc primary trong thời gian ngắn hoặc phản hồi trạng thái “chưa đồng bộ” theo contract. Cache một kết quả 404 từ replica quá lâu càng làm lỗi kéo dài.
+Do not conclude `O7` does not exist solely from a 404 on a replica. Keep reads on the primary for a short window or return a "syncing" state per contract. Caching a 404 from a replica for too long prolongs the error.
 
-### 6.3. Đọc version cũ rồi gửi cập nhật cạnh tranh
+### 6.3. Reading an Old Version and Sending Competing Updates
 
-Một form lấy order version 8 từ replica trong khi primary đã ở version 9. Người dùng chỉnh sửa, gửi expectedVersion=8. Nếu persistence dùng optimistic locking, UPDATE trên primary không ảnh hưởng hàng nào và application trả conflict.
+A form loads order version 8 from a replica while the primary is already at version 9. The user edits and submits `expectedVersion=8`. If persistence uses optimistic locking, the primary `UPDATE` affects zero rows and the application returns a conflict.
 
-Đây là một cơ chế an toàn **phát hiện dữ liệu đọc đã cũ**, nhưng có thể làm trải nghiệm người dùng khó chịu. Đừng bỏ điều kiện version để “sửa” lỗi: điều đó dễ gây lost update. Cần chọn nguồn đọc và thông báo refresh thích hợp.
+This is a safe mechanism **catching stale reads**, though it hurts user experience. Never remove version checks to "fix" the error: that invites lost updates. Choose an appropriate read source and provide clear refresh prompts.
 
-### 6.4. Quyết định nghiệp vụ sai do đọc replica
+### 6.4. Wrong Business Decisions Made from Replica Reads
 
-Nếu application đọc tồn kho trên replica thấy available=10 nhưng primary còn 1, rồi xác nhận bán 10 hàng mà không kiểm tra trên primary, nó phá invariant. Tương tự với kiểm tra số dư, hạn mức, quota hoặc quyền truy cập đã bị thu hồi.
+If the application reads inventory on a replica showing `available=10` while the primary holds `1`, and confirms selling 10 units without checking on the primary, it breaks the invariant. Same for balance checks, quotas, limits, or revoked permissions.
 
-Với bất biến quan trọng, hãy thực thi kiểm tra và ghi trong **cùng transaction trên nguồn authoritative** hoặc bằng UPDATE nguyên tử có điều kiện:
+For critical invariants, enforce checks and writes inside **the same transaction on the authoritative source** or via atomic conditional `UPDATE`:
 
 ~~~sql
 UPDATE inventory
@@ -228,21 +228,21 @@ WHERE tenant_id = :tenantId
 RETURNING available;
 ~~~
 
-Nếu UPDATE trả 0 hàng, chưa giữ được số lượng yêu cầu. Một lượt đọc sớm trên replica chỉ nên phục vụ hiển thị/gợi ý theo contract, không phải quyết định cuối.
+If `UPDATE` returns 0 rows, the requested quantity was not reserved. An earlier replica read should only serve display/advisory hints per contract, never final decisions.
 
-### 6.5. API tổng hợp nhiều bảng hoặc nhiều dịch vụ
+### 6.5. APIs Aggregating Multiple Tables or Services
 
-Một báo cáo có thể truy vấn tổng đơn hàng trên replica A và doanh thu trên replica B: hai kết quả thuộc hai tiến độ khác nhau. Kể cả cùng replica, nếu dùng READ COMMITTED và nhiều câu SELECT riêng, mỗi câu có thể bắt đầu snapshot khác nhau.
+A report might query total orders on replica A and revenue on replica B: the two results come from different progress points. Even on the same replica, under `READ COMMITTED` with separate `SELECT`s, each query can start a new snapshot.
 
-Nếu cần một báo cáo cùng thời điểm, hãy dùng **cùng snapshot trong transaction** với isolation phù hợp trên một nguồn dữ liệu; đối với nhiều database, cần thiết kế snapshot logic hoặc cơ chế tổng hợp chuyên dụng. “Cùng gọi read replica” không tự đồng nghĩa “cùng một snapshot”.
+If a point-in-time report is needed, use **the same snapshot inside a transaction** with suitable isolation on one data source; across multiple databases, design logical snapshots or dedicated aggregation pipelines. "Both hit a read replica" does not mean "same snapshot."
 
-## 7. Quan sát replication lag ở PostgreSQL
+## 7. Observing Replication Lag in PostgreSQL
 
-Một kỹ sư không nên kết luận “replica luôn chậm 1 giây” chỉ từ một biểu đồ. Trước hết phải biết metric đo điều gì: từ lúc primary sinh WAL đến standby **nhận**, **flush**, hay **replay**; theo số byte WAL hay thời gian; và trong trạng thái đang có giao dịch mới hay hệ thống đang idle.
+An engineer should not conclude "the replica always lags 1 second" from one chart. First know what the metric measures: from primary generating WAL to standby **receiving**, **flushing**, or **replaying**; in WAL bytes or time; and whether transactions are actively flowing or the system is idle.
 
-### 7.1. Trên primary: xem tiến độ từng standby
+### 7.1. On Primary: Inspecting Each Standby's Progress
 
-PostgreSQL cung cấp view pg_stat_replication cho các kết nối WAL sender:
+PostgreSQL provides `pg_stat_replication` for WAL sender connections:
 
 ~~~sql
 SELECT
@@ -261,22 +261,22 @@ FROM pg_stat_replication
 ORDER BY application_name;
 ~~~
 
-Ý nghĩa khái quát:
+General interpretation:
 
-| Trường | Cách hiểu | Không nên suy ra |
+| Field | How to read it | What not to infer |
 |---|---|---|
-| sent_lsn | Vị trí WAL primary đã gửi tới standby | Standby đã nhận hoặc replay toàn bộ |
-| write_lsn | Standby báo vị trí WAL đã ghi | WAL đã được flush bền vững hay áp dụng |
-| flush_lsn | Standby báo vị trí đã flush | Query đã nhìn thấy mọi commit tới vị trí ấy |
-| replay_lsn | Standby báo vị trí đã replay | Mọi transaction SELECT đang mở đều tự đổi snapshot |
-| write_lag | Thời gian đo liên quan đến mốc standby ghi WAL | Tuổi dữ liệu stale chính xác của mọi câu SELECT |
-| flush_lag | Thời gian đo liên quan đến mốc standby flush WAL | Thời gian phục hồi của toàn cụm |
-| replay_lag | Thời gian đo liên quan tới mốc standby replay | Độ trễ tuyệt đối hiện tại khi hệ thống idle |
-| sync_state | Vai trò đồng bộ của standby theo topology hiện hành | Chắc chắn mọi replica đều được chờ tại commit |
+| `sent_lsn` | WAL position primary has sent to standby | Standby has received or replayed all of it |
+| `write_lsn` | Standby-reported WAL write position | WAL is durably flushed or applied |
+| `flush_lsn` | Standby-reported WAL flush position | Queries already see all commits up to that position |
+| `replay_lsn` | Standby-reported WAL replay position | Open `SELECT` transactions automatically update their snapshots |
+| `write_lag` | Measured time related to standby writing WAL | Exact stale age of every `SELECT` |
+| `flush_lag` | Measured time related to standby flushing WAL | Recovery time for the whole cluster |
+| `replay_lag` | Measured time related to standby replaying WAL | Absolute live delay when the system is idle |
+| `sync_state` | Standby sync role in current topology | Every replica is waited on at commit |
 
-Các cột lag thời gian trong pg_stat_replication mô tả thời gian gần đây để WAL đạt những mốc tương ứng khi primary đang xử lý commit; chúng không phải bộ đo độc lập “những thay đổi còn thiếu từ primary tới replica mất bao nhiêu giây” trong mọi trạng thái. Chúng có thể NULL và không nên dùng như timestamp freshness tuyệt đối.
+Time-lag columns in `pg_stat_replication` describe recent durations for WAL to reach those milestones while the primary processes commits; they are not standalone gauges telling you "how many seconds missing primary changes will take to reach the replica" in every state. They can be `NULL` and should not be used as absolute freshness timestamps.
 
-Để thấy độ lệch WAL theo byte, có thể quan sát:
+To view WAL gap in bytes:
 
 ~~~sql
 SELECT
@@ -293,11 +293,11 @@ FROM pg_stat_replication
 WHERE replay_lsn IS NOT NULL;
 ~~~
 
-Đây là **độ chênh vị trí log xấp xỉ**, không phải số giây lag hay lượng dữ liệu bảng chưa cập nhật. LSN tăng theo lượng WAL sinh ra; một transaction lớn có thể tạo nhiều byte, còn hệ thống idle có thể rất ít byte. Việc đọc số này cũng là ảnh chụp ở một thời điểm và có thể thay đổi ngay sau SELECT.
+This is an **approximate log position gap**, not lag in seconds or un-updated table data volume. LSN advances with generated WAL volume; one large transaction creates many bytes while an idle system generates very few. Reading this value is also a point-in-time snapshot that can change right after the `SELECT`.
 
-### 7.2. Trên standby: nhận WAL và replay WAL
+### 7.2. On Standby: Receiving WAL and Replaying WAL
 
-Trên node đang ở recovery, có thể dùng:
+On a node in recovery, you can query:
 
 ~~~sql
 SELECT
@@ -307,7 +307,7 @@ SELECT
     pg_last_xact_replay_timestamp() AS last_replayed_commit_time;
 ~~~
 
-Và quan sát chênh lệch tiến độ cục bộ:
+And inspect local progress gap:
 
 ~~~sql
 SELECT
@@ -317,103 +317,103 @@ SELECT
     ) AS received_not_yet_replayed_bytes;
 ~~~
 
-Nếu receiver đang bắt kịp mạng nhưng replay chậm, hiệu giữa receive và replay có thể tăng. Nếu kết nối replication bị đứt, receive có thể đứng yên trong khi primary tiếp tục sinh WAL; phải quan sát cả primary và trạng thái WAL receiver.
+If the receiver keeps up over the network while replay is slow, the gap between receive and replay grows. If the replication connection breaks, receive stalls while the primary continues generating WAL; observe both the primary and WAL receiver state.
 
-**Không hiểu nhầm timestamp:** pg_last_xact_replay_timestamp() cho thời điểm commit/abort của transaction cuối được replay theo semantics PostgreSQL. Nếu không có transaction mới trong một giờ, lấy clock_timestamp() trừ timestamp ấy sẽ ra một giờ dù replica có thể hoàn toàn bắt kịp primary. Giá trị NULL cũng có thể xuất hiện khi chưa replay transaction nào. Sai lệch đồng hồ giữa các máy và workload idle khiến chênh lệch timestamp này không phải số đo lag phổ quát.
+**Do not misinterpret the timestamp:** `pg_last_xact_replay_timestamp()` reports the commit/abort timestamp of the last replayed transaction per PostgreSQL semantics. If no new transactions arrive for an hour, `clock_timestamp()` minus that timestamp equals one hour even if the replica is completely caught up with the primary. `NULL` can also appear if no transaction has been replayed yet. Clock skew across hosts and idle workloads make this timestamp delta unreliable as a universal lag metric.
 
-### 7.3. Phân biệt “lag bằng 0” với “đọc được điều mình cần”
+### 7.3. Distinguishing "Zero Lag" from "Reading What You Need"
 
-Ngay cả khi biểu đồ replay_lag rất thấp, một GET bắt đầu tại đúng cửa sổ trước lúc commit được replay vẫn có thể trả dữ liệu cũ. Và nếu một transaction REPEATABLE READ đã tạo snapshot trước khi commit được replay, bản snapshot đang giữ có thể tiếp tục không thấy thay đổi dù replay đã tiến tới WAL mới.
+Even when `replay_lag` charts look tiny, a `GET` starting in the exact window right before a commit replays can still return old data. And if a `REPEATABLE READ` transaction opened its snapshot before replay, that snapshot continues hiding the change even after replay advances to new WAL.
 
-Vì vậy metric replication là **tín hiệu vận hành**, không tự thay thế bằng chứng nhất quán của từng request. Use case cần read-your-writes phải dựa trên nguồn đọc/điểm tiến độ phù hợp với **commit cụ thể**, không chỉ một ngưỡng lag trung bình.
+Thus replication metrics are **operational signals**, not per-request consistency proofs. Use cases requiring read-your-writes must rely on a read source or progress marker tied to the **specific commit**, not an average lag threshold.
 
-### 7.4. Quyền và chi phí giám sát
+### 7.4. Permissions and Monitoring Cost
 
-Một số view và thông tin session cần quyền phù hợp. Chỉ cấp quyền quan sát cần thiết, không cho phép API public tùy ý đọc chi tiết replication, địa chỉ hạ tầng hoặc cấu hình nhạy cảm. Query giám sát nên chạy theo chu kỳ và được phân tải phù hợp; không yêu cầu mỗi request người dùng chạy toàn bộ pg_stat_replication.
+Some views and session details require elevated privileges. Grant only necessary monitoring permissions and never let public APIs freely query replication topology, infrastructure addresses, or sensitive settings. Run monitoring queries periodically and offload appropriately; do not run full `pg_stat_replication` checks on every user request.
 
-## 8. Replication lag và transaction snapshot: hai nguyên nhân stale khác nhau
+## 8. Replication Lag and Transaction Snapshots: Two Distinct Causes of Staleness
 
-Giả sử standby đã replay version 9 của một order. Nhưng một transaction đọc lâu đã bắt đầu ở thời điểm chỉ có version 8.
+Suppose the standby already replayed version 9 of an order, yet a long-running read transaction began when only version 8 existed.
 
 ~~~text
-T1 trên standby: BEGIN ISOLATION LEVEL REPEATABLE READ
+T1 on standby: BEGIN ISOLATION LEVEL REPEATABLE READ
 T1: SELECT order -> version 8
 
-Standby nhận và replay COMMIT version 9
+Standby receives and replays COMMIT version 9
 
-T1: SELECT order lần nữa -> vẫn có thể version 8 trong snapshot cũ
+T1: SELECT order again -> still sees version 8 in old snapshot
 T1: COMMIT
 
-T2 trên standby: BEGIN; SELECT -> version 9
+T2 on standby: BEGIN; SELECT -> version 9
 ~~~
 
-Ở PostgreSQL, REPEATABLE READ giữ snapshot ổn định trong transaction. Vì vậy:
+In PostgreSQL, `REPEATABLE READ` holds a stable snapshot across the transaction. Therefore:
 
-1. **Replay đã hoàn tất** là điều kiện cần để một giao dịch vừa commit xuất hiện trên standby.
-2. **SELECT được thực hiện trong snapshot mới phù hợp** cũng cần thiết khi yêu cầu đọc thay đổi đó.
-3. Không thể chỉ “chờ replica bắt kịp” trong một transaction giữ snapshot cũ rồi kỳ vọng SELECT kế tiếp tự nhìn thấy phiên bản mới.
+1. **Completed replay** is a necessary condition for a committed transaction to appear on the standby.
+2. **Executing `SELECT` in a suitably fresh snapshot** is also required to observe that change.
+3. You cannot simply "wait for the replica to catch up" inside a transaction holding an old snapshot and expect the next `SELECT` to automatically see the new version.
 
-Với READ COMMITTED, các statement mới thường dùng snapshot mới; tuy nhiên nếu câu SELECT bắt đầu trước mốc replay hoặc dùng connection tới node khác, vẫn có thể đọc stale. Cần xét cả database routing, thời điểm snapshot và chính sách isolation.
+Under `READ COMMITTED`, new statements generally take new snapshots; however, if the `SELECT` began before replay or runs on a connection to another node, stale reads still happen. Account for database routing, snapshot timing, and isolation policy together.
 
-### 8.1. Read-only transaction không đồng nghĩa latest-read
+### 8.1. Read-Only Transactions Do Not Mean Latest-Read
 
-Một transaction được đánh dấu read-only chỉ là giao dịch không dự kiến ghi theo contract/framework/DB. Nó không hứa dữ liệu mới nhất. Nếu mở trên một standby trễ 10 giây, tất cả SELECT trong đó có thể đọc dữ liệu theo tiến độ standby.
+A transaction marked read-only simply declares no writes are expected per contract/framework/DB. It does not promise the latest data. If opened on a standby lagging by 10 seconds, every `SELECT` inside sees data as of that standby's progress.
 
-Tương tự, annotation readOnly trong Spring không tự tạo một snapshot có thể nhìn mọi commit trên primary.
+Likewise, Spring's `readOnly` annotation does not create a snapshot seeing every primary commit.
 
-### 8.2. Long-running query có thể làm replay bị ảnh hưởng
+### 8.2. Long-Running Queries Can Impact Replay
 
-Trên PostgreSQL hot standby, replay WAL có thể xung đột với các query đang chạy vì cần thu hồi phiên bản hàng hoặc lock metadata. Tùy cấu hình như max_standby_streaming_delay, standby có thể **chờ** để giữ query hoặc **hủy query** nhằm cho replay tiếp tục.
+On a PostgreSQL hot standby, WAL replay can conflict with active queries because it needs to reclaim row versions or acquire metadata locks. Depending on settings like `max_standby_streaming_delay`, the standby may **wait** to preserve queries or **cancel queries** so replay can proceed.
 
-Tăng giới hạn chờ có thể giúp báo cáo lâu hoàn thành nhưng làm dữ liệu trên replica stale thêm. Bật hot_standby_feedback có thể giúp giảm một số xung đột cleanup nhưng khiến primary giữ phiên bản row lâu hơn, tăng nguy cơ bloat. Đây là đánh đổi giữa freshness, throughput truy vấn và tài nguyên của primary; cần đo trên workload thực.
+Increasing wait limits helps long reports finish at the cost of staler replica data. Enabling `hot_standby_feedback` reduces some cleanup conflicts yet forces the primary to retain older row versions longer, raising bloat risk. This is a trade-off among freshness, query throughput, and primary resources; measure it on real workloads.
 
-## 9. Chọn đường đọc theo hợp đồng nghiệp vụ
+## 9. Choosing a Read Path by Business Contract
 
-Có bốn chiến lược khởi đầu phổ biến:
+Four common starting strategies:
 
-### 9.1. Đọc primary cho các luồng cần đúng ngay sau ghi
+### 9.1. Read Primary for Flows Needing Immediate Post-Write Accuracy
 
-Một request thay đổi trạng thái đơn rồi hiển thị trang chi tiết có thể dùng primary cho GET sau ghi. Cách này đơn giản, rõ trách nhiệm và không yêu cầu xây một giao thức đồng bộ replay phức tạp.
+A request changing order status and then rendering the detail page can read from the primary for the post-write `GET`. This is simple, clarifies ownership, and avoids building complex replay synchronization protocols.
 
-Hạn chế: tăng tải và kết nối đọc trên primary. Nếu tất cả SELECT đều bị ép về primary, read replica giảm bớt giá trị. Hãy áp dụng cho đúng các luồng cần freshness cao.
+Drawback: adds read load and connections on the primary. If every `SELECT` is forced onto the primary, read replicas lose value. Apply this selectively to high-freshness flows.
 
-### 9.2. Đọc replica cho những truy vấn chấp nhận stale
+### 9.2. Read Replicas for Stale-Tolerant Queries
 
-Danh sách sản phẩm hoặc báo cáo gần thời gian thực có thể đọc replica nếu contract quy định độ trễ được chấp nhận và hệ thống có cảnh báo khi vượt ngưỡng.
+Product catalogs or near-real-time reports can read replicas when the contract defines acceptable lag and alerts trigger above thresholds.
 
-Nếu replica tụt lại quá lâu, có thể:
+If a replica falls too far behind, you can:
 
-- Đổi nguồn đọc về primary nếu primary còn năng lực và dữ liệu phải tương đối mới.
-- Trả kết quả với timestamp/as-of marker nếu người dùng chấp nhận.
-- Tạm ngưng chức năng báo cáo hoặc trả 503 thay vì công bố dữ liệu sai.
-- Chuyển query sang replica khác đã đủ mới nếu có.
+- Switch reads back to the primary if capacity allows and data must stay relatively fresh.
+- Return results with a timestamp/as-of marker if users accept it.
+- Pause reporting features or return `503` rather than publishing misleading numbers.
+- Fail over reads to another replica that is sufficiently fresh, if available.
 
-Không có phương án mặc định đúng cho mọi sản phẩm. Chọn theo nghiệp vụ và khả năng chịu tải.
+No default fits every product. Choose based on business impact and load capacity.
 
-### 9.3. Session stickiness sau write
+### 9.3. Session Stickiness After Write
 
-Sau khi actor ghi thành công, lưu một cờ “đọc primary” trong một khoảng thời gian ở session/request context. Ví dụ trong vài giây sau POST, các GET liên quan đến cùng actor được đưa tới primary.
+After an actor writes successfully, store a "read primary" flag for a time window in session/request context. For example, for a few seconds after `POST`, `GET`s for that actor route to the primary.
 
-Lợi ích là đơn giản và cải thiện UX. Nhưng đây thường là **heuristic theo thời gian**, không phải bảo đảm chặt: nếu replication lag lâu hơn khoảng stickiness, lần đọc chuyển lại replica vẫn có thể stale. Nếu người dùng đổi thiết bị/instance và token không được chia sẻ, cờ có thể biến mất.
+The benefit is simplicity and better UX. Yet it is a **time-based heuristic**, not a strict guarantee: if replication lag exceeds the stickiness window, switching back to replicas can still serve stale data. If the user switches devices/instances without shared tokens, the flag disappears.
 
-Nếu yêu cầu read-your-writes thực sự là điều kiện bắt buộc, cần cách ràng buộc tiến độ mạnh hơn hoặc tiếp tục đọc primary.
+If read-your-writes is a hard requirement, use stronger progress binding or keep reading primary.
 
-### 9.4. Watermark/version và đợi replica bắt kịp
+### 9.4. Watermarks/Versions and Waiting for Replicas to Catch Up
 
-Trong một số hệ, client nhận **token mô tả tiến độ commit cần quan sát**, rồi yêu cầu read service chỉ trả từ replica đã đạt token đó. Nếu chưa bắt kịp sau một giới hạn chờ, fallback primary hoặc trả lỗi có kiểm soát.
+In some systems, the client receives a **token describing the commit progress to observe**, and asks the read service to serve only from a replica that reached that token. If it has not caught up within a deadline, fall back to primary or return a controlled error.
 
-Có hai nhóm token:
+Two token categories:
 
-- **Business version** của một entity, ví dụ order version=12. Đọc replica thấy version=11 là stale; ứng dụng có thể chuyển primary. Token này thích hợp khi yêu cầu có phạm vi một object và version tăng đơn điệu đúng cách.
-- **WAL/replication position** (ví dụ PostgreSQL LSN) cho một commit đã xác định. Hữu ích với yêu cầu đọc nhiều hàng/bảng có liên hệ với commit trong cùng cụm; cần quản lý timeline, failover và thời điểm snapshot.
+- **Business version** of an entity, e.g., `order version=12`. Reading `version=11` from a replica is stale; the application can route to primary. Useful when scoped to one object with properly monotonic versions.
+- **WAL/replication position** (such as PostgreSQL LSN) for a confirmed commit. Useful when reads span multiple rows/tables tied to a commit in the same cluster; requires managing timelines, failovers, and snapshot timing.
 
-Chiến lược watermark đòi hỏi triển khai cẩn thận hơn, nhưng cho phép bảo vệ freshness theo một mốc cụ thể thay vì hy vọng replica chỉ trễ dưới vài giây.
+Watermark strategies require more careful implementation, yet protect freshness against a concrete milestone rather than hoping replicas only lag a few seconds.
 
-## 10. Java: phân tách dịch vụ ghi primary và dịch vụ đọc
+## 10. Java: Separating Primary Write Services and Read Services
 
-Trong Spring, có thể khai báo hai DataSource riêng: một hướng tới primary, một hướng tới replica. Tầng ứng dụng chọn một trong hai theo hợp đồng của use case.
+In Spring, declare two separate `DataSource`s: one pointing to the primary, one to the replica. The application layer selects between them based on the use-case contract.
 
-Ví dụ có hai JdbcTemplate được cấu hình và phân biệt bằng qualifier:
+Example configuring two `JdbcTemplate` beans distinguished by qualifier:
 
 ~~~java
 @Service
@@ -459,11 +459,11 @@ public class OrderReadService {
 public record OrderView(UUID id, String status, long version) {}
 ~~~
 
-Method readFresh và readEventually cho người gọi thấy rõ mục đích. Đoạn code minh họa chưa xử lý EmptyResultDataAccessException, replica unavailable hoặc retry policy; trong triển khai thật phải ánh xạ not found đúng với nguồn đọc, tránh trả 404 từ replica stale cho một record vừa tạo.
+`readFresh` and `readEventually` make caller intent explicit. This illustrative snippet omits `EmptyResultDataAccessException`, replica unavailability, and retry policies; production code must map "not found" accurately per read source, avoiding returning 404 from a stale replica for a newly created record.
 
-**Chú ý:** hai JdbcTemplate có thể dùng hai connection pool và hai database endpoint; cùng nằm trong một service Java **không** làm chúng trở thành một transaction.
+**Note:** two `JdbcTemplate`s can use separate connection pools and database endpoints; coexisting in one Java service **does not** place them in one transaction.
 
-### 10.1. Đường ghi trong một transaction primary
+### 10.1. Write Path Inside a Primary Transaction
 
 ~~~java
 @Service
@@ -510,43 +510,43 @@ public class ConfirmOrderService {
 }
 ~~~
 
-Ví dụ chỉ dùng một DataSource primary trong transaction. Với lời gọi đi qua Spring proxy và transaction mới được tạo, proxy sẽ commit trước khi return bình thường tới caller; nhưng nếu method **tham gia transaction ngoài**, nó chưa tự commit khi return. Nếu commit thất bại hoặc mất ACK, caller có thể nhận exception mặc dù body đã chạy; phải có idempotency/reconciliation tương ứng.
+This example uses a single primary `DataSource` in a transaction. When invoked through a Spring proxy creating a new transaction, the proxy commits before normal return to the caller; however, if the method **joins an outer transaction**, it has not yet committed upon return. If commit fails or the ACK is lost, the caller may get an exception even though the body ran; provide matching idempotency/reconciliation.
 
-Nếu một UPDATE ở primary yêu cầu trạng thái hiện hành, cần tính đến concurrency và invariant. Khi dùng read replica để prefill form, hãy đưa expectedVersion và dùng optimistic locking khi ghi để tránh ghi đè những cập nhật đã xảy ra trên primary.
+If a primary `UPDATE` relies on current state, account for concurrency and invariants. When prefilling a form from a read replica, carry `expectedVersion` and use optimistic locking on write to avoid overwriting updates that happened on the primary.
 
-### 10.2. Không suy routing từ @Transactional(readOnly=true)
+### 10.2. Do Not Infer Routing from `@Transactional(readOnly=true)`
 
 ~~~java
 @Transactional(readOnly = true)
 public OrderView find(UUID id) {
-    // readOnly là hint/transaction setting, không tự chọn replica.
+    // readOnly is a transaction hint/setting, it does not auto-select a replica.
     ...
 }
 ~~~
 
-Annotation readOnly **không tự biết** JDBC URL nào là replica. Nếu hệ thống dùng AbstractRoutingDataSource, phải xác định routing key trước khi connection được lấy, xử lý proxy/propagation đúng và đảm bảo transaction manager tương ứng.
+The `readOnly` annotation **does not know** which JDBC URL is a replica. If using `AbstractRoutingDataSource`, resolve the routing key before connection acquisition, handle proxies/propagation properly, and match the transaction manager.
 
-Ngoài ra, với một transaction đã được mở ở primary, method lồng nhau readOnly=true không nên tự ý chuyển sang replica giữa transaction mà application tưởng đang có cùng snapshot. Hãy thiết kế và kiểm thử rõ việc chọn DataSource **ở ranh giới transaction**, không ẩn việc chuyển node trong từng DAO call.
+Moreover, inside an already-open primary transaction, a nested `readOnly=true` method must not silently switch to a replica mid-transaction where the application expects one snapshot. Explicitly design and test `DataSource` selection **at transaction boundaries**, rather than hiding node switching inside individual DAO calls.
 
-### 10.3. Context routing và tác vụ bất đồng bộ
+### 10.3. Context Routing and Async Workloads
 
-Nếu dùng ThreadLocal để ghi lại “đọc primary sau write”, phải clear ở cuối request trong finally hoặc cơ chế tương đương. Thread pool tái sử dụng thread, nếu không clear có thể rò chính sách routing giữa hai request; tác vụ @Async có thể chạy trên thread khác và **không tự nhận context**.
+If using a `ThreadLocal` to record "read primary after write," clear it at request end in a `finally` block or equivalent. Thread pools reuse threads; failing to clear leaks routing policies across requests, and `@Async` tasks run on different threads that **do not inherit the context automatically**.
 
-Phương án token tường minh trong request/session thường dễ kiểm soát hơn đối với hệ thống đa instance, nhưng phải bảo vệ token khỏi giả mạo nếu nó làm thay đổi quyền hoặc tiêu thụ tài nguyên đặc biệt.
+Explicit tokens in requests/sessions are often easier to manage in multi-instance systems, though tokens must be tamper-protected if they alter privileges or consume privileged resources.
 
-## 11. Đọc sau ghi bằng watermark PostgreSQL: thiết kế đúng thời điểm
+## 11. Read-After-Write with PostgreSQL Watermarks: Timing It Right
 
-PostgreSQL cung cấp các LSN giúp so sánh tiến độ WAL. Một quy trình minh họa để một request GET chỉ dùng standby đã bắt kịp một mốc:
+PostgreSQL provides LSNs to compare WAL progress. An illustrative flow so a `GET` request only uses a standby that has caught up to a milestone:
 
-1. Thực thi transaction ghi trên primary và **nhận kết quả COMMIT**.
-2. Sau khi commit xong, lấy mốc WAL trên **chính primary hiện hành**, ví dụ một câu SELECT pg_current_wal_lsn() trên kết nối mới hoặc sau khi transaction đã kết thúc. Mốc này ở hoặc sau bản ghi COMMIT của thao tác vừa xong. Không lấy một LSN trước khi COMMIT rồi mặc định đó là commit position.
-3. Client/đường đọc giữ mốc dưới dạng token gắn với epoch/timeline hợp lệ của primary hiện tại, với kiểm soát tính tin cậy của token.
-4. Trên standby được chọn, kiểm tra pg_last_wal_replay_lsn() đã đạt **ít nhất** mốc yêu cầu chưa.
-5. Khi đạt mốc, mở **snapshot/transaction mới** trên chính standby đã xác nhận, rồi thực hiện SELECT.
-6. Nếu không đạt trước deadline, fallback primary hoặc trả trạng thái cần thử lại theo contract; không đợi vô hạn.
-7. Nếu leader đã failover hoặc timeline đổi, **không so LSN từ timeline cũ như một token toàn cục**. Xác minh topology và dùng cơ chế điều phối thích hợp.
+1. Execute the write transaction on the primary and **receive the `COMMIT` confirmation**.
+2. After commit finishes, query the WAL position on the **current primary itself**, e.g., `SELECT pg_current_wal_lsn()` on a new connection or after the transaction ends. This position is at or after the `COMMIT` record of the completed write. Never capture an LSN before `COMMIT` and assume it is the commit position.
+3. The client/read path carries the position as a token bound to the current primary's valid epoch/timeline, with token integrity controls.
+4. On the chosen standby, verify whether `pg_last_wal_replay_lsn()` has reached **at least** the required position.
+5. Once reached, open a **new snapshot/transaction** on that verified standby and run the `SELECT`.
+6. If not reached before the deadline, fall back to primary or return a retryable status per contract; never wait indefinitely.
+7. If leadership failed over or the timeline changed, **do not compare an LSN from an old timeline as a global token**. Verify topology and use appropriate coordination.
 
-Ví dụ phần kiểm tra trên standby:
+Example check on the standby:
 
 ~~~sql
 SELECT
@@ -555,11 +555,11 @@ SELECT
         AS reached_required_position;
 ~~~
 
-Cú pháp tham số :requiredLsn chỉ mô tả placeholder do tầng Java/SQL library bind. Mốc requiredLsn phải được cấp từ nguồn đáng tin cậy và xác thực kiểu pg_lsn hợp lệ.
+The `:requiredLsn` parameter syntax merely depicts a bind placeholder from a Java/SQL library. `requiredLsn` must come from a trusted source and be validated as a proper `pg_lsn` type.
 
-**Giới hạn quan trọng:** mốc lấy sau commit có thể bao gồm WAL của những transaction khác xảy ra giữa commit và lần lấy mốc, nên yêu cầu standby replay xa hơn mức tối thiểu cần thiết. Điều đó là bảo thủ nhưng không làm nó thành bằng chứng cho các commit ở database khác. Nếu request cần nhiều hệ thống, một LSN của PostgreSQL không đủ.
+**Important limitation:** a post-commit position may include WAL from other transactions occurring between commit and the LSN query, requiring the standby to replay slightly further than strictly necessary. That is conservative, yet does not prove commits in other databases. If a request spans multiple systems, one PostgreSQL LSN is not enough.
 
-### 11.1. Pseudocode với deadline và fallback
+### 11.1. Pseudocode with Deadline and Fallback
 
 ~~~java
 public OrderView readAtLeastVersion(
@@ -567,7 +567,7 @@ public OrderView readAtLeastVersion(
         UUID orderId,
         long minVersion) {
 
-    // Mỗi lần thử query replica phải có scope/snapshot phù hợp.
+    // Each replica query attempt must use a fresh scope/snapshot.
     for (int attempt = 0; attempt < 3; attempt++) {
         try {
             OrderView view = replicaReader.find(tenantId, orderId);
@@ -575,165 +575,165 @@ public OrderView readAtLeastVersion(
                 return view;
             }
         } catch (ReplicaUnavailableException ex) {
-            // Metric + có thể fallback ngay, theo policy.
+            // Metric + may fall back immediately, per policy.
             break;
         }
 
-        // Backoff nhỏ và deadline tổng, không block vô hạn.
+        // Small backoff and total deadline, no unbounded blocking.
     }
 
     return primaryReader.findRequired(tenantId, orderId);
 }
 ~~~
 
-Đây là pseudocode ứng dụng, không phải implementation Java hoàn chỉnh; ReplicaUnavailableException và các reader cần được định nghĩa theo ứng dụng. Đối với cùng một aggregate, version so sánh được khi mọi writer tăng version đúng quy tắc.
+This is application pseudocode, not a complete Java implementation; `ReplicaUnavailableException` and readers must be defined per application. For a single aggregate, versions are comparable when every writer increments versions consistently.
 
-Nếu đang đọc **hai đơn hàng khác nhau hoặc dữ liệu tổng hợp**, version của order O7 không chứng minh replica đã có toàn bộ những thay đổi liên quan tới một transaction khác. Khi ấy cần giao thức tiến độ thích hợp hoặc đọc primary.
+If reading **two different orders or aggregated data**, the version of order `O7` does not prove the replica holds changes from other transactions. In that case, use a proper progress protocol or read the primary.
 
-### 11.2. LSN threshold chưa đủ nếu snapshot cũ
+### 11.2. LSN Threshold Is Insufficient with an Old Snapshot
 
-Giả sử standby đã replay tới requiredLsn nhưng GET chạy trong transaction REPEATABLE READ có snapshot tạo **trước** mốc replay. Câu SELECT vẫn có thể không thấy commit cần thiết. Vì vậy không chỉ cần “replica đạt mốc” mà còn cần **đọc bằng snapshot đủ mới** trên cùng replica.
+Suppose the standby already replayed up to `requiredLsn`, yet `GET` executes inside a `REPEATABLE READ` transaction whose snapshot was taken **before** replay reached that point. `SELECT` can still miss the commit. Thus you need both **"replica reached milestone"** and **"read with a fresh enough snapshot"** on that same replica.
 
-Đây là lỗi tinh vi trong những hệ thống tái sử dụng transaction dài hoặc connection có state không được reset.
+This is a subtle bug in architectures reusing long transactions or connections with unreset state.
 
-## 12. Synchronous replication có xóa hết stale reads không?
+## 12. Does Synchronous Replication Eliminate All Stale Reads?
 
-Không nên suy “bật replication đồng bộ = mọi read replica luôn có dữ liệu mới nhất”. Cần xác định **standby nào được chờ** và **mốc nào được chờ** tại thời điểm COMMIT.
+Do not infer "synchronous replication enabled = every read replica always has the latest data." Clarify **which standbys are waited on** and **which milestone is waited for** at `COMMIT` time.
 
-Ở PostgreSQL, các chế độ synchronous_commit thường gặp có ý nghĩa khái quát sau:
+In PostgreSQL, common `synchronous_commit` modes have these general meanings:
 
-| Chế độ | Mốc chờ cục bộ và/hoặc standby | Ý nghĩa với đường đọc |
+| Mode | Local and/or standby wait milestone | Read-path implication |
 |---|---|---|
-| off | Có thể ACK trước khi WAL commit được flush cục bộ | Không dùng ACK làm bảo đảm durability cục bộ mạnh |
-| local | Chờ WAL commit được flush trên primary | Replica vẫn có thể trễ |
-| on | Chờ flush local và, khi cấu hình synchronous standby có hiệu lực, chờ WAL flush ở standby được chọn | Standby được chờ đã flush, nhưng chưa chắc đã **replay** để SELECT nhìn thấy |
-| remote_write | Với synchronous standby tương ứng, chờ standby ghi WAL tới OS | Chưa phải remote durable flush, cũng chưa bảo đảm read visibility |
-| remote_apply | Khi có synchronous standby được cấu hình phù hợp, chờ standby apply transaction | Có thể giúp standby được chờ thấy commit trong snapshot mới, nhưng không bảo đảm mọi replica khác đã apply |
+| `off` | May ACK before commit WAL flushes locally | Do not treat ACK as strong local durability |
+| `local` | Waits for commit WAL flush on primary | Replicas can still lag |
+| `on` | Waits for local flush and, when sync standbys are configured, waits for WAL flush on selected standbys | Waited-on standby has flushed, not necessarily **replayed** for `SELECT` visibility |
+| `remote_write` | With sync standbys, waits for standby to write WAL to OS | Neither remote durable flush nor read visibility guaranteed |
+| `remote_apply` | With matching sync standbys configured, waits for standby to apply transaction | Helps the waited-on standby see the commit in new snapshots, though other replicas may not have applied yet |
 
-Các chế độ liên quan standby chỉ tạo bảo đảm từ xa khi **synchronous replication thực sự được cấu hình**, node đang tham gia đúng vai trò và điều kiện chờ được đáp ứng. Một tên cấu hình không tự chứng minh có standby sẵn sàng ở mọi thời điểm.
+Standby-related modes provide remote guarantees only when **synchronous replication is truly configured**, nodes participate in the right roles, and wait conditions are met. A parameter value alone does not prove a standby is available at every instant.
 
-### 12.1. Đồng bộ với một replica không đồng nghĩa mọi replica đồng bộ
+### 12.1. Syncing with One Replica Does Not Sync All Replicas
 
-Giả sử primary có ba replica A, B, C, nhưng chính sách commit chỉ cần một standby phù hợp xác nhận. Tại thời điểm primary ACK:
+Suppose the primary has three replicas A, B, and C, while commit policy only requires one eligible standby to confirm. When the primary ACKs:
 
-- Replica A đã đạt mốc yêu cầu.
-- Replica B và C có thể vẫn trễ.
-- Load balancer có thể đưa GET tới B.
+- Replica A has reached the required point.
+- Replicas B and C may still lag.
+- Load balancers can route `GET` to B.
 
-**Kết quả:** GET vẫn thấy dữ liệu cũ dù giao dịch đã hoàn tất theo chính sách synchronous commit. Nếu cần đọc từ replica có bảo đảm, routing phải biết **đúng node đã đạt mốc** hoặc kiểm tra tiến độ.
+**Result:** `GET` still sees stale data even though the transaction completed under synchronous commit policy. To guarantee fresh replica reads, routing must target **the exact node that reached the milestone** or verify progress.
 
-### 12.2. remote_apply không phải snapshot toàn hệ thống
+### 12.2. `remote_apply` Is Not a System-Wide Snapshot
 
-Ngay cả khi standby A đã apply commit trước ACK, một transaction SELECT trên A đã giữ snapshot từ trước có thể tiếp tục thấy bản cũ theo isolation level. Dữ liệu trong cache, replica B hoặc database của dịch vụ khác vẫn có thể cũ.
+Even when standby A applied the commit before ACK, a `SELECT` transaction on A holding an older snapshot can keep seeing old values per its isolation level. Caches, replica B, or another service's database can also still be stale.
 
-Synchronous replication chủ yếu là lựa chọn **độ bền/độ sẵn sàng và mốc xác nhận replication**; yêu cầu đọc cuối cùng vẫn cần routing và snapshot chính xác.
+Synchronous replication is primarily a **durability/availability and replication-ACK milestone** choice; read requirements still demand exact routing and snapshots.
 
-### 12.3. Đánh đổi latency và availability
+### 12.3. Latency and Availability Trade-offs
 
-Khi primary phải chờ remote flush/apply, latency commit bị ảnh hưởng bởi mạng, storage và replay. Nếu standby bắt buộc bị gián đoạn, commit có thể phải chờ, làm giảm availability ghi theo chính sách. Đây không chỉ là quyết định tối ưu đọc mà còn liên quan tới RPO, RTO và độ sẵn sàng của hệ thống.
+When the primary waits for remote flush/apply, commit latency depends on network, storage, and replay. If required standbys suffer outages, commits may stall, lowering write availability per policy. This is not merely a read optimization decision—it impacts RPO, RTO, and system availability.
 
-## 13. Failover: replica trở thành primary có thể thay đổi câu trả lời
+## 13. Failover: Promoting a Replica Can Change the Answer
 
-Một failure scenario:
+A failure scenario:
 
 ~~~text
-T1 COMMIT order=CONFIRMED trên primary P
-P trả ACK thành công
-Standby S còn trễ, chưa replay T1
-P mất vĩnh viễn
-S được promote làm primary mới
-GET order trên S -> vẫn có thể PENDING
+T1 COMMIT order=CONFIRMED on primary P
+P returns ACK success
+Standby S is lagging, has not replayed T1
+P fails permanently
+S is promoted to new primary
+GET order on S -> may still see PENDING
 ~~~
 
-Với asynchronous replication, nếu replica được promote chưa có transaction, một commit từng được primary ACK có thể **không tồn tại trên primary mới**. Đây là rủi ro mất dữ liệu qua failover, khác với tình huống replica chỉ tạm thời chưa replay rồi sẽ bắt kịp.
+With asynchronous replication, if the promoted replica lacks the transaction, a commit previously acknowledged by the primary may **not exist on the new primary**. This is failover data loss, distinct from a replica temporarily trailing before catching up.
 
-### 13.1. Phân biệt lag tạm thời và data loss sau failover
+### 13.1. Distinguishing Temporary Lag from Post-Failover Data Loss
 
-| Hiện tượng | Replica còn kết nối primary cũ | Replica được promote thành primary mới |
+| Symptom | Replica still connected to old primary | Replica promoted to new primary |
 |---|---|---|
-| Chưa nhận một commit | Có thể bắt kịp nếu WAL còn và liên kết phục hồi | Nếu nguồn WAL không còn, commit có thể không xuất hiện |
-| Đọc PENDING sau khi primary trả CONFIRMED | Thường là stale read | Có thể phản ánh dữ liệu đã mất trong quá trình failover |
-| Cách khắc phục | Chờ replay hoặc đọc primary cũ | Cần kiểm tra RPO, log recovery, đối soát và nguồn authoritative mới |
-| Watermark từ primary cũ | Có thể so với standby cùng timeline hợp lệ | Không tự dùng lại giữa các timeline/leader epoch |
+| Missing a commit | May catch up if WAL exists and link heals | If WAL source is gone, commit may never appear |
+| Reading `PENDING` after primary returned `CONFIRMED` | Usually a stale read | May reflect data lost during failover |
+| Remediation | Wait for replay or read old primary | Check RPO, log recovery, reconcile against new authoritative source |
+| Watermark from old primary | Comparable against standbys on valid shared timeline | Do not reuse across timelines/leader epochs |
 
-Không nên đưa logic “không thấy trên replica thì tạo lại” vào application một cách mù quáng. Sau failover, có thể cần đối soát theo business key và hợp đồng durability của cluster.
+Never put blind "if missing on replica, recreate it" logic into the application. Post-failover, reconcile by business key and cluster durability contracts.
 
-### 13.2. Fencing và ngăn hai primary cùng ghi
+### 13.2. Fencing and Preventing Two Primaries from Writing
 
-Trong một topology mới promote standby, hệ thống phải bảo đảm primary cũ không tiếp tục nhận ghi như một leader độc lập nếu nó hoạt động trở lại. Đây là vấn đề **split-brain** và fencing trong failover orchestration.
+In a topology promoting a standby, the system must prevent the old primary from continuing to accept writes as an independent leader if it recovers. This is the **split-brain** and fencing concern in failover orchestration.
 
-Ứng dụng cần dùng endpoint/driver/pool được cấu hình để chuyển sang primary hiện hành và xử lý kết nối cũ phù hợp. Connection đang mở tới node cũ có thể lỗi hoặc còn nhìn dữ liệu không còn là nguồn chuẩn. Không chỉ đổi DNS rồi giả định mọi connection pool lập tức dùng leader mới.
+Applications must use endpoints/drivers/pools configured to switch to the current primary and dispose of stale connections. Existing connections to the old node may fail or see data that is no longer authoritative. Never just flip DNS and assume all connection pools immediately use the new leader.
 
-### 13.3. RPO và RTO
+### 13.3. RPO and RTO
 
-- **RPO:** mức mất dữ liệu chấp nhận khi phải khôi phục sau sự cố. Replication bất đồng bộ có thể có RPO khác 0, tùy tình huống và chính sách.
-- **RTO:** thời gian chấp nhận để dịch vụ phục hồi sau lỗi. Tăng yêu cầu đồng bộ và cơ chế xác nhận có thể ảnh hưởng latency, failover, availability.
-- **Replica lag:** là một tín hiệu rủi ro liên quan RPO, nhưng **không đồng nghĩa RPO chính thức**. Cần tính đến miền lỗi, độ bền WAL, cách chọn replica promote, lưu trữ log và kịch bản thảm họa.
+- **RPO:** acceptable data loss during incident recovery. Asynchronous replication can have non-zero RPO depending on scenarios and policies.
+- **RTO:** acceptable service recovery duration after failure. Stricter sync requirements and confirmation mechanisms can affect latency, failover, and availability.
+- **Replica lag:** an RPO risk indicator, though **not identical to formal RPO**. Account for failure domains, WAL durability, promotion selection criteria, log archiving, and disaster scenarios.
 
-Một SLO đọc sau ghi không thể được thiết kế tách rời topology và các giới hạn failover mà hệ thống cam kết.
+A read-after-write SLO cannot be designed in isolation from topology and committed failover bounds.
 
-## 14. Fallback khi replica quá chậm hoặc không sẵn sàng
+## 14. Fallbacks When Replicas Are Too Slow or Unavailable
 
-Đọc primary khi cần dữ liệu mới không chỉ là một if đơn giản. Nếu mọi request đều fallback primary cùng lúc, hệ thống có thể làm primary quá tải, khiến cả đường ghi bị chậm.
+Reading primary whenever fresh data is needed is not just a simple `if`. If all requests fall back to the primary simultaneously, they can overload it and slow down the write path too.
 
-### 14.1. Chính sách theo use case
+### 14.1. Policies by Use Case
 
-| Use case | Khi replica lag vượt ngưỡng | Khi primary cũng quá tải |
+| Use case | When replica lag exceeds threshold | When primary is also overloaded |
 |---|---|---|
-| Trang catalog cho phép stale | Có thể trả stale kèm mốc cập nhật, hoặc chuyển replica tốt hơn | Tiếp tục stale trong giới hạn hoặc trả lỗi phù hợp |
-| GET order ngay sau POST | Fallback primary hoặc chờ ngắn theo watermark | Trả trạng thái đang đồng bộ/503 theo contract, không tự báo dữ liệu sai |
-| Kiểm tra tồn kho trước xác nhận | Thực hiện UPDATE có điều kiện tại authoritative DB | Không xác nhận bán hàng khi không thể bảo vệ invariant |
-| Dashboard báo cáo | Hiển thị thời điểm dữ liệu, đợi/bỏ qua một số phần theo policy | Giới hạn truy vấn, tách report job hoặc trả lỗi |
-| Kiểm tra quyền bị thu hồi | Không tin replica/cache stale | Fail-closed hoặc cơ chế kiểm tra quyền có bảo đảm riêng |
-| Đối soát trạng thái sau COMMIT timeout | Đọc nguồn authoritative/leader hiện tại, không từ stale replica | Giữ trạng thái UNKNOWN và kiểm tra lại, không retry bằng ID mới |
+| Stale-tolerant catalog page | Serve stale with update timestamp, or switch to a healthier replica | Continue bounded stale reads or return appropriate error |
+| `GET` order right after `POST` | Fall back to primary or wait briefly by watermark | Return syncing state/`503` per contract; never fabricate wrong data |
+| Inventory check before confirming | Run conditional `UPDATE` on authoritative DB | Reject sales confirmation when invariant cannot be protected |
+| Reporting dashboard | Show data as-of timestamp, defer/skip parts per policy | Throttle queries, offload to report jobs, or return error |
+| Revoked permission check | Never trust stale replicas/caches | Fail closed or use an authorization mechanism with dedicated guarantees |
+| Status reconciliation after `COMMIT` timeout | Read authoritative/current leader, not a stale replica | Keep `UNKNOWN` state and re-check; never retry with a new ID |
 
-### 14.2. Chống fallback storm
+### 14.2. Preventing Fallback Storms
 
-Một thiết kế thực tế có thể kết hợp:
+Practical designs combine:
 
-- Deadline và giới hạn thời gian chờ replay cho mỗi request.
-- Giới hạn concurrency, retry budget, backoff có jitter.
-- Circuit breaker riêng cho các replica lỗi.
-- Rate limit/bulkhead bảo vệ primary.
-- Chia mức ưu tiên: giao dịch cần đúng được ưu tiên hơn truy vấn báo cáo lớn.
-- Cache/response stale chỉ cho các use case được phép.
-- Queue hoặc workflow bất đồng bộ cho những request không bắt buộc trả kết quả tức thời.
+- Per-request deadlines and maximum replay wait bounds.
+- Concurrency limits, retry budgets, and jittered backoff.
+- Dedicated circuit breakers for failing replicas.
+- Rate limits/bulkheads protecting the primary.
+- Prioritization: critical transactions preempt heavy reporting queries.
+- Stale caches/responses only where permitted by use case.
+- Queues or async workflows for requests not requiring immediate replies.
 
-Nếu primary có 100 connection khả dụng và 500 request đồng loạt fallback, việc đọc chính xác có thể biến thành một cuộc khủng hoảng tài nguyên. Định tuyến phải được đo và điều tiết theo năng lực thật.
+If the primary has 100 available connections and 500 requests fall back simultaneously, ensuring fresh reads can trigger a resource crisis. Bound and throttle routing against real capacity.
 
-### 14.3. Không “sửa” stale bằng cách retry SELECT vô hạn
+### 14.3. Do Not "Fix" Staleness by Retrying SELECT Forever
 
-Một vòng GET replica liên tục không có deadline có thể giữ thread, connection và tải DB, đặc biệt khi replica bị mất kết nối hoặc stopped replay. Cần định nghĩa rõ:
+An unbounded `GET` loop on a replica ties up threads, connections, and DB load, especially when the replica is disconnected or replay stopped. Define explicitly:
 
-1. Chờ trong bao lâu?
-2. Chờ phiên bản hoặc LSN nào?
-3. Đọc trên replica nào?
-4. Nếu hết deadline, được fallback primary hay phải báo UNKNOWN?
-5. Có được đọc một phiên bản cũ hơn trong mọi tình huống không?
+1. How long to wait?
+2. Which version or LSN to wait for?
+3. Which replica to read?
+4. When the deadline expires, fall back to primary or return `UNKNOWN`?
+5. Is an older version ever permitted in any circumstance?
 
-Nếu không trả lời được những câu này, retry SELECT chỉ che lỗi thiết kế consistency.
+If these questions go unanswered, retrying `SELECT` merely hides a consistency design flaw.
 
-## 15. Logging, tracing và SLO cho đường đọc
+## 15. Logging, Tracing, and Read-Path SLOs
 
-Các chỉ số cần phân biệt **chất lượng đường đọc** với **tiến độ replication**.
+Metrics must separate **read-path quality** from **replication progress**.
 
-| Metric | Ý nghĩa | Tác dụng |
+| Metric | Meaning | Purpose |
 |---|---|---|
-| Replica receive/flush/replay LSN | Tiến độ WAL theo mốc | Phát hiện nghẽn mạng, flush, replay |
-| WAL gap theo byte | Khoảng cách tương đối giữa các mốc | Phát hiện backlog lớn, không coi là lag tính bằng giây |
-| Replication streaming state | Có đang kết nối đúng primary không? | Chẩn đoán disconnect/reconnect |
-| Read latency p50/p95/p99 mỗi endpoint | Độ trễ từ góc nhìn người dùng | Tránh chọn replica chậm hơn primary |
-| Read-your-writes violations | GET sau write không thấy phiên bản vừa commit | Đo trực tiếp lỗi hợp đồng |
-| Stale version mismatch | Version đọc từ replica thấp hơn marker yêu cầu | Đo freshness theo object |
-| Time to catch up | Từ mốc commit đến replica đạt watermark | Đo mốc ứng dụng thực sự cần |
-| Primary fallback rate | Bao nhiêu lượt đọc phải rời replica | Theo dõi bão fallback và chi phí |
-| Standby query cancellations | Số query bị hủy vì xung đột recovery | Xem cân bằng replay và báo cáo |
-| Oldest transaction/query age | Query giữ snapshot lâu | Tìm truy vấn làm ảnh hưởng replay |
-| Failover duration và RPO observed | Khả năng phục hồi theo kịch bản | Đối chiếu hợp đồng availability/durability |
+| Replica receive/flush/replay LSN | WAL progress by milestone | Spot network, flush, or replay bottlenecks |
+| WAL gap in bytes | Relative distance between positions | Detect large backlogs; do not treat as seconds of lag |
+| Replication streaming state | Connected to the right primary? | Diagnose disconnects/reconnects |
+| Read latency p50/p95/p99 per endpoint | Latency from user perspective | Avoid routing to replicas slower than primary |
+| Read-your-writes violations | Post-write `GET` misses committed version | Directly measure contract failures |
+| Stale version mismatch | Version read from replica is below required marker | Measure per-object freshness |
+| Time to catch up | From commit to replica reaching watermark | Measure what the application actually waits for |
+| Primary fallback rate | How many reads leave replicas | Watch for fallback storms and overhead |
+| Standby query cancellations | Queries canceled due to recovery conflicts | Balance replay and reporting |
+| Oldest transaction/query age | Queries holding old snapshots | Find queries blocking replay |
+| Failover duration and observed RPO | Recovery performance in scenarios | Verify availability/durability contracts |
 
-### 15.1. Trace một read-after-write
+### 15.1. Tracing a Read-After-Write
 
-Một trace hữu ích:
+A useful trace:
 
 ~~~text
 requestId = R1
@@ -750,123 +750,123 @@ followupRead:
     returnedVersion = 12
 ~~~
 
-Không ghi số thẻ, mật khẩu, token kết nối hoặc toàn bộ payload nhạy cảm vào log. Metadata như endpoint alias, version, requestId, source role và stale decision thường đủ để chẩn đoán.
+Never log card numbers, passwords, connection tokens, or full sensitive payloads. Metadata like endpoint alias, version, `requestId`, source role, and stale decision usually suffices for diagnosis.
 
-### 15.2. SLO phải mô tả điều người dùng cảm nhận
+### 15.2. SLOs Must Describe User-Perceived Behavior
 
-Một SLO như “replay_lag trung bình dưới 2 giây” không đủ đảm bảo GET ngay sau POST không stale. Một yêu cầu cụ thể hơn:
+An SLO like "average `replay_lag` under 2 seconds" does not guarantee `GET` right after `POST` is fresh. A concrete requirement:
 
-- 100% request đọc trạng thái giao dịch của chính actor sau write phải đáp ứng read-your-writes theo giao thức routing đã công bố.
-- Phần lớn lượt đọc catalog có tuổi dữ liệu dưới ngưỡng freshness chấp nhận.
-- Báo cáo hiển thị as-of timestamp và có cảnh báo nếu chậm quá ngưỡng.
-- Tất cả luồng reserve tồn kho quyết định trên transaction authoritative, không dựa riêng vào replica.
+- 100% of reads checking an actor's own transaction status right after write satisfy read-your-writes per published routing protocol.
+- Most catalog reads have data age below the accepted freshness threshold.
+- Reports display an as-of timestamp and alert when stale beyond threshold.
+- All inventory-reservation flows decide inside authoritative transactions, never solely from replicas.
 
-Giữ mục tiêu freshness và mục tiêu latency/availability ở cùng một bảng đánh giá, vì tăng độ nhất quán có thể làm chậm commit hoặc giảm khả năng phục vụ khi replica lỗi.
+Evaluate freshness targets alongside latency/availability targets, since stronger consistency can slow commits or reduce availability when replicas fail.
 
-## 16. Kiểm thử replication lag một cách có kiểm soát
+## 16. Testing Replication Lag Under Controlled Conditions
 
-Không thể chứng minh read-your-writes bằng unit test chỉ mock repository. Cần dựng topology thật hoặc môi trường tích hợp phù hợp với DBMS đang dùng.
+Unit tests mocking repositories cannot prove read-your-writes. Build real topologies or integration environments matching the DBMS in use.
 
-### 16.1. Kịch bản 1: commit ở primary, standby chưa replay
+### 16.1. Scenario 1: Commit on Primary, Standby Not Replayed Yet
 
-Trên staging với PostgreSQL streaming standby, có thể tạm **pause WAL replay trên standby** bằng công cụ/quyền quản trị phù hợp, sau đó:
+On staging with a PostgreSQL streaming standby, temporarily **pause WAL replay on the standby** using authorized admin tools, then:
 
-1. Xác nhận standby ở trạng thái recovery.
-2. Tạm dừng replay trong môi trường thử nghiệm, không phải production.
-3. COMMIT update Order O7 version 12 ở primary.
-4. Query bằng kết nối mới trên standby, kiểm tra vẫn thấy version trước đó.
-5. Ghi nhận replay LSN và thời gian.
-6. Cho standby replay tiếp và đợi tới marker đã chọn.
-7. Query bằng snapshot mới, kiểm tra thấy version 12.
-8. Xác minh hệ thống đã hoàn nguyên thiết lập và workload bình thường.
+1. Verify the standby is in recovery mode.
+2. Pause replay in the test environment, never production.
+3. `COMMIT` an update to Order `O7` version 12 on primary.
+4. Query with a new connection on the standby and verify it still returns the prior version.
+5. Record replay LSN and timestamp.
+6. Resume standby replay and wait until the chosen marker is reached.
+7. Query with a fresh snapshot and verify version 12 appears.
+8. Verify settings and normal workloads are restored.
 
-Lệnh PostgreSQL hỗ trợ thao tác pause/resume trong môi trường được phép:
+PostgreSQL commands supporting pause/resume in permitted environments:
 
 ~~~sql
--- Chỉ chạy trên standby thử nghiệm theo runbook phù hợp:
+-- Run ONLY on test standbys per approved runbook:
 SELECT pg_wal_replay_pause();
 -- ... test query ...
 SELECT pg_wal_replay_resume();
 ~~~
 
-Một số môi trường quản lý database không cấp quyền dùng các hàm này. Nếu không được phép, có thể mô phỏng chậm replication bằng network fault injection hoặc một topology kiểm thử riêng, nhưng phải xác minh mốc ngắt thực sự tạo lag.
+Some managed databases restrict these functions. If disallowed, simulate slow replication via network fault injection or a dedicated test topology, verifying that the injected fault genuinely creates lag.
 
-**Không làm trên production:** pause replay có thể khiến dữ liệu đọc cũ, tăng backlog WAL và tác động tới RPO/availability.
+**Never do this on production:** pausing replay stales reads, builds WAL backlog, and threatens RPO/availability.
 
-### 16.2. Kịch bản 2: đọc lùi giữa hai replica
+### 16.2. Scenario 2: Reading Backward Across Two Replicas
 
 ~~~text
-Replica A đã replay version 12
-Replica B mới replay version 11
+Replica A replayed version 12
+Replica B replayed version 11
 
-GET O7 qua A -> version 12
-GET O7 qua B -> version 11
+GET O7 via A -> version 12
+GET O7 via B -> version 11
 ~~~
 
-Kiểm tra middleware:
+Verify middleware:
 
-- Không vi phạm monotonic reads nếu use case yêu cầu.
-- Khi đã nhận minVersion=12, GET tại B phải đợi, chọn node khác, fallback primary hoặc trả kết quả có kiểm soát.
-- Việc đổi endpoint qua DNS/pool không làm mất thông tin session consistency.
-- Không dùng nhầm replica có timeline từ leader cũ sau failover.
+- Does not violate monotonic reads if required by the use case.
+- Given `minVersion=12`, `GET` on B waits, picks another node, falls back to primary, or returns a controlled response.
+- DNS/pool endpoint switches do not drop session consistency markers.
+- Does not mistakenly use a replica on an old leader's timeline after failover.
 
-### 16.3. Kịch bản 3: snapshot được mở quá sớm
+### 16.3. Scenario 3: Snapshot Opened Too Early
 
-Mở transaction REPEATABLE READ trên standby, thực hiện SELECT trước khi commit mới được replay. Đợi WAL bắt kịp, rồi SELECT lại trong **cùng transaction**; so với SELECT trong **transaction mới**.
+Open a `REPEATABLE READ` transaction on the standby and run `SELECT` before the new commit replays. Wait for WAL to catch up, then run `SELECT` again inside the **same transaction**; compare against `SELECT` in a **new transaction**.
 
-Dùng test này để chứng minh rằng replay progress đạt watermark không tự thay đổi snapshot đã tạo. Đây là điểm dễ sai trong những kiến trúc dùng một transaction read-only để chạy nhiều thao tác.
+Use this test to prove that replay reaching a watermark does not alter an already-open snapshot—a common pitfall in designs wrapping multiple operations in one read-only transaction.
 
-### 16.4. Kịch bản 4: failover và dữ liệu đã ACK
+### 16.4. Scenario 4: Failover and Acknowledged Data
 
-Trong môi trường fault injection được quản lý, thực hiện một commit trên primary, làm replica trễ và mô phỏng mất primary. Nếu hệ thống promote một replica chưa có commit đó, cần biết rõ:
+In managed fault injection, commit on primary, delay the replica, and simulate primary loss. If the system promotes a replica missing that commit, verify clearly:
 
-- Dữ liệu nào xuất hiện trên leader mới.
-- RPO thực tế đã đạt hay vi phạm mục tiêu.
-- Application nhận biết leader mới bằng cách nào.
-- Kết nối cũ có bị loại khỏi pool không.
-- Idempotency và reconciliation xử lý yêu cầu đã ACK nhưng không còn trên replica mới thế nào.
+- Which data appears on the new leader.
+- Whether actual RPO met or breached targets.
+- How the application discovers the new leader.
+- Whether stale connections are evicted from pools.
+- How idempotency and reconciliation handle requests acknowledged previously yet absent on the new replica.
 
-Không tự tạo sự cố mất dữ liệu trên production chỉ để kiểm thử khả năng phục hồi.
+Never induce real data loss in production merely to test recovery.
 
-### 16.5. Ma trận kiểm thử
+### 16.5. Testing Matrix
 
-| Trường hợp | Điều cần assert |
+| Case | What to assert |
 |---|---|
-| Replica đuổi kịp primary | GET qua replica mới thấy record sau replay |
-| GET ngay sau POST khi lag cao | Không trả sai hợp đồng read-your-writes |
-| Hai replica khác tiến độ | Không đọc lùi nếu đã hứa monotonic reads |
-| Read-only transaction giữ snapshot cũ | Không nhầm replay tiến lên với snapshot tự cập nhật |
-| Replica unavailable | Fallback có deadline, không gây storm |
-| Replica query bị hủy do recovery conflict | Lỗi được phân loại, không retry vô hạn |
-| Commit timeout | Đọc đối soát authoritative, không tạo request nghiệp vụ mới |
-| Failover timeline thay đổi | Không so LSN mù quáng giữa các leader epoch |
-| Read từ cache nằm trước replica | Có thể xác định stale nằm ở cache hay replica |
-| Kiểm tra quyền/tồn kho | Không quyết định cuối cùng từ dữ liệu stale |
+| Replica catches up to primary | `GET` on replica sees record post-replay |
+| `GET` right after `POST` under high lag | Read-your-writes contract is upheld |
+| Two replicas at different progress | No backward reads when monotonic reads are promised |
+| Read-only transaction holding old snapshot | Replay progress is not confused with auto-updating snapshots |
+| Replica unavailable | Fallback obeys deadline with no storm |
+| Replica query canceled due to recovery conflict | Error classified properly, no infinite retries |
+| Commit timeout | Authoritative reconciliation, no duplicate business requests |
+| Failover timeline change | No blind LSN comparisons across leader epochs |
+| Cache sitting in front of replica | Staleness can be attributed to cache vs. replica |
+| Permission/inventory checks | Final decisions never rely on stale data |
 
-**Chú ý với bài test pause replay:** nếu primary đang chờ chính standby đó theo chế độ remote_apply, một COMMIT có thể phải chờ cho tới lúc standby resume replay. Để tái hiện tình huống “primary đã ACK, standby chưa apply”, phải chọn cấu hình kiểm thử thực sự cho phép primary commit trước replay, chẳng hạn một standby bất đồng bộ hoặc chính sách không chờ remote apply. Không kết luận test bị treo là lỗi ứng dụng khi chính cấu hình replication khiến COMMIT phải đợi.
+**Note on pause-replay tests:** if the primary waits for that exact standby under `remote_apply`, `COMMIT` may block until the standby resumes replay. To reproduce "primary ACKed, standby not yet applied," choose a test config where the primary commits before replay—such as an async standby or a policy not waiting for remote apply. Do not mistake a blocked test for an application bug when replication config itself forces `COMMIT` to wait.
 
-## 17. Case study: hành trình đặt hàng, đọc và hủy đơn
+## 17. Case Study: Order Placement, Reading, and Cancellation Journey
 
-### 17.1. Bối cảnh
+### 17.1. Context
 
-Một hệ thống thương mại điện tử có:
+An e-commerce system has:
 
-- PostgreSQL primary lưu orders, order_items và outbox.
-- Hai PostgreSQL read replica phục vụ phần lớn GET.
-- Redis cache bản tóm tắt sản phẩm.
-- Java Order Service dùng Spring JdbcTemplate và connection pool riêng cho primary/replica.
-- API POST /orders xác nhận ghi đơn sau local transaction.
-- API GET /orders/{id} có thể được gọi ngay khi POST trả kết quả.
+- PostgreSQL primary storing `orders`, `order_items`, and `outbox`.
+- Two PostgreSQL read replicas serving most `GET`s.
+- Redis cache for product summaries.
+- Java Order Service using Spring `JdbcTemplate` with separate primary/replica pools.
+- `POST /orders` confirming creation after a local transaction.
+- `GET /orders/{id}` potentially called right as `POST` returns.
 
-Yêu cầu:
+Requirements:
 
-1. Sau khi POST trả 201, chính người dùng đó phải đọc thấy đơn vừa tạo.
-2. Danh sách đơn cũ có thể trễ một ít để giảm tải.
-3. Khi hủy đơn, không được dùng trạng thái stale để bỏ qua optimistic version hoặc xác nhận hoàn tiền sai.
-4. Khi replica hỏng, primary vẫn cần giữ đủ năng lực cho lệnh ghi.
-5. Khi failover, phải biết rõ mức RPO và xử lý được thao tác kết quả chưa rõ.
+1. After `POST` returns 201, that same user must read the newly created order.
+2. Older order lists can lag slightly to offload traffic.
+3. When canceling an order, never use stale state to bypass optimistic versioning or wrongly confirm refunds.
+4. When replicas fail, the primary must retain enough capacity for writes.
+5. During failover, RPO must be known and indeterminate outcomes reconciled.
 
-### 17.2. Thiết kế đường ghi
+### 17.2. Write Path Design
 
 ~~~text
 POST /orders (requestKey=R)
@@ -874,184 +874,184 @@ POST /orders (requestKey=R)
     v
 Application Service
     |
-    +-- BEGIN transaction ở primary
-    +-- INSERT requestKey R (UNIQUE theo tenant)
+    +-- BEGIN transaction on primary
+    +-- INSERT requestKey R (UNIQUE per tenant)
     +-- INSERT orders, order_items
     +-- INSERT outbox event
-    +-- COMMIT theo policy durability
+    +-- COMMIT per durability policy
     |
     v
-HTTP 201 + orderId + trạng thái/phiên bản authoritative
+HTTP 201 + orderId + authoritative status/version
 ~~~
 
-Không sử dụng replica để xác định requestKey R có tồn tại trong luồng tạo đơn cần idempotency: replica có thể chưa replay một attempt đã commit, khiến service tạo thêm tác động không mong muốn nếu đổi key hoặc bỏ qua unique constraint trên primary.
+Never use a replica to check if `requestKey R` exists in an idempotent order-creation flow: a lagging replica may miss an already-committed attempt, leading the service to create unintended side effects if it generates a new key or skips primary unique constraints.
 
-Nếu COMMIT gặp lỗi mạng và kết quả chưa rõ, client giữ cùng requestKey R. API đối soát tại leader authoritative và dùng UNIQUE/transaction để bảo vệ replay. Không tin một lần not found trên replica trễ là bằng chứng chưa tạo đơn.
+If `COMMIT` hits a network error leaving the outcome unknown, the client keeps the same `requestKey R`. The API reconciles on the authoritative leader using `UNIQUE`/transactions to guard replays. Never treat a not-found on a lagging replica as proof the order was never created.
 
-### 17.3. Thiết kế đường đọc
+### 17.3. Read Path Design
 
 ~~~mermaid
 flowchart TD
-    A["GET /orders/O7"] --> B{"Nguồn đọc cần mới tới mức nào?"}
-    B -->|Đọc sau write / cần latest| P["Đọc primary"]
-    B -->|Cho phép eventual| R["Chọn replica đủ khỏe"]
-    B -->|Có token minVersion| V{"Replica đạt phiên bản yêu cầu?"}
-    V -->|Có| Q["SELECT với snapshot mới trên replica đó"]
-    V -->|Chưa| W["Đợi ngắn có deadline"]
+    A["GET /orders/O7"] --> B{"How fresh must the read be?"}
+    B -->|Post-write / latest needed| P["Read primary"]
+    B -->|Eventual allowed| R["Pick healthy replica"]
+    B -->|Has minVersion token| V{"Replica reached required version?"}
+    V -->|Yes| Q["SELECT with fresh snapshot on that replica"]
+    V -->|No| W["Wait briefly with deadline"]
     W --> V
-    W -->|Hết deadline| P
-    R --> S["Trả dữ liệu kèm as-of khi phù hợp"]
-    P --> T["Trả kết quả authoritative"]
-    Q --> U["Trả kết quả >= phiên bản yêu cầu"]
+    W -->|Deadline expired| P
+    R --> S["Return data with as-of when appropriate"]
+    P --> T["Return authoritative result"]
+    Q --> U["Return result >= required version"]
 ~~~
 
-Một implementation cần có điểm dừng rõ cho vòng đợi trong sơ đồ; nó không phải polling vô hạn. Từ “đủ khỏe” phải được định nghĩa bằng availability, tải và replication progress nếu use case yêu cầu.
+An implementation needs an explicit stop condition on the wait loop; it is not infinite polling. "Healthy" must be defined by availability, load, and replication progress when required by the use case.
 
-### 17.4. Đường hủy đơn
+### 17.4. Cancellation Path
 
 ~~~text
-Client GET order v11 từ replica
-Client gửi cancel(orderId, expectedVersion=11)
-Primary đã có order v12 do một thao tác khác
+Client GET order v11 from replica
+Client sends cancel(orderId, expectedVersion=11)
+Primary already has order v12 from another operation
 UPDATE ... WHERE version=11 -> 0 rows
-Application trả CONFLICT hoặc trạng thái nghiệp vụ chính xác
+Application returns CONFLICT or exact business status
 ~~~
 
-Đừng bỏ điều kiện version để tạo “trải nghiệm nhanh”. Nếu API GET phục vụ dữ liệu stale được chấp nhận, UI phải chuẩn bị tình huống write conflict và cho người dùng tải lại dữ liệu. Nếu hủy đơn là thao tác quan trọng, transaction trên primary mới quyết định được phép hủy hay không.
+Never drop version checks for a "faster experience." When `GET` is allowed to serve stale data, the UI must expect write conflicts and prompt users to refresh. If order cancellation is critical, the primary transaction decides whether cancellation is permitted.
 
-### 17.5. Quy trình xử lý khi replica lag tăng
+### 17.5. Playbook When Replica Lag Spikes
 
-1. Mức lag vượt ngưỡng cảnh báo: đánh dấu replica degraded trong read routing.
-2. Đường đọc eventually consistent có thể chuyển replica khác hoặc trả dữ liệu stale có nhãn, tùy hợp đồng.
-3. Đường đọc theo minVersion chờ trong deadline nhỏ rồi fallback primary có giới hạn.
-4. Đường ghi vẫn dùng primary, với transaction idempotent.
-5. On-call kiểm tra WAL receive/flush/replay, long query, I/O, network và topology.
-6. Nếu phục hồi thất bại, thực hiện failover theo runbook và đối chiếu RPO/RTO.
+1. Lag crosses warning threshold: mark the replica degraded in read routing.
+2. Eventually consistent reads can fail over to another replica or return labeled stale data, per contract.
+3. `minVersion` reads wait briefly within a tight deadline, then perform bounded primary fallback.
+4. Writes continue hitting the primary with idempotent transactions.
+5. On-call inspects WAL receive/flush/replay, long queries, I/O, network, and topology.
+6. If recovery fails, execute failover runbook and reconcile RPO/RTO.
 
-Đây là xử lý **trên cả ứng dụng và hạ tầng**. Chỉ sửa một câu SQL không giải quyết được policy data freshness, và chỉ thêm replica không giải quyết được giao thức read-your-writes.
+This spans **both application and infrastructure**. Tweaking one SQL query cannot fix a data-freshness policy, and adding replicas cannot fix a read-your-writes protocol.
 
-## 18. Những hiểu lầm và anti-pattern
+## 18. Misconceptions and Anti-Patterns
 
-| Nhận định | Vì sao không đúng | Cách thiết kế phù hợp |
+| Claim | Why it is wrong | Proper design |
 |---|---|---|
-| “COMMIT OK thì mọi replica đã thấy dữ liệu.” | ACK primary và replay của từng standby là các mốc khác | Đọc primary hoặc kiểm tra tiến độ |
-| “Replica đã receive WAL thì SELECT thấy commit.” | Còn flush/replay và snapshot của câu đọc | Theo dõi replay LSN, mở snapshot mới |
-| “Lag trung bình 20 ms đủ đảm bảo read-your-writes.” | Một request vẫn có thể rơi vào cửa sổ stale | Routing theo commit/version token |
-| “@Transactional(readOnly=true) sẽ tự đưa SQL sang replica.” | Đây là transaction hint, không phải cấu hình endpoint | Explicit routing và test |
-| “Read replica luôn nhanh hơn primary.” | Node replica có thể yếu, xa hoặc đang replay quá tải | Benchmark per-endpoint, tách workload |
-| “Đọc qua replica để kiểm tra tồn kho trước khi trừ là đủ.” | Dữ liệu có thể cũ; invariant có thể bị phá | UPDATE nguyên tử trên authoritative DB |
-| “Chỉ cần sleep 1 giây sau INSERT.” | Lag không có mức cố định | Watermark/deadline hoặc primary |
-| “Replay LSN bắt kịp thì transaction đang mở phải thấy dữ liệu mới.” | REPEATABLE READ giữ snapshot cũ | Tạo snapshot mới sau replay |
-| “Một replica sync là mọi replica sync.” | Synchronous standbys chỉ là tập được chọn theo policy | Route đúng standby đạt mốc |
-| “Standby không thấy order nên primary chắc rollback.” | Replica có thể chậm hoặc failover mất commit | Đối soát nguồn authoritative |
-| “Lấy pg_last_xact_replay_timestamp trừ giờ hiện tại là lag tuyệt đối.” | Hệ thống idle vẫn làm hiệu này tăng | Kết hợp tiến độ WAL và workload |
-| “Thêm nhiều replica luôn tăng khả năng chịu tải.” | Query và replay tranh CPU/I/O, nhiều pool tạo thêm chi phí | Capacity planning và đo thực tế |
-| “Synchronous replication thay thế backup.” | DELETE nhầm có thể sao chép đồng bộ | Backup lịch sử và diễn tập restore |
-| “LSN vẫn so được nguyên xi sau mọi failover.” | Timeline và leader epoch có thể đổi | Reset/đối chiếu token theo topology |
+| "COMMIT OK means every replica sees the data." | Primary ACK and each standby's replay are separate milestones | Read primary or verify progress |
+| "Once a replica receives WAL, SELECT sees the commit." | Flush/replay and query snapshot still matter | Monitor replay LSN, open a fresh snapshot |
+| "20 ms average lag guarantees read-your-writes." | Individual requests still hit stale windows | Route by commit/version token |
+| "`@Transactional(readOnly=true)` auto-routes SQL to replicas." | It is a transaction hint, not endpoint config | Explicit routing and testing |
+| "Read replicas are always faster than the primary." | Replicas may be smaller, distant, or replay-overloaded | Per-endpoint benchmarking, isolate workloads |
+| "Reading inventory on a replica before deducting is enough." | Data may be stale; invariants can break | Atomic `UPDATE` on authoritative DB |
+| "Just sleep 1 second after INSERT." | Lag has no fixed upper bound | Watermarks/deadlines or primary reads |
+| "When replay LSN catches up, open transactions must see new data." | `REPEATABLE READ` holds old snapshots | Open a new transaction after replay |
+| "One sync standby means every standby is in sync." | Sync standbys are a policy-selected subset | Route to the exact standby reaching the milestone |
+| "Standby doesn't see the order, so primary rolled back." | Replica may lag or failover lost a commit | Reconcile against authoritative source |
+| "Wall clock minus `pg_last_xact_replay_timestamp` is exact lag." | Idle systems still grow that difference | Combine WAL progress and workload context |
+| "Adding replicas always increases read capacity." | Queries and replay contend for CPU/I/O; extra pools add cost | Capacity planning and real measurement |
+| "Synchronous replication replaces backups." | Accidental `DELETE`s replicate synchronously too | Historical backups and restore drills |
+| "LSNs remain directly comparable across any failover." | Timelines and leader epochs can change | Reset/validate tokens by topology |
 
-## 19. Bài tập tự kiểm tra
+## 19. Self-Check Exercises
 
-### Bài A — Đơn vừa tạo nhưng GET trả 404
+### Exercise A — Newly Created Order Returns 404 on GET
 
-Client POST /orders nhận 201 và orderId O7. Ngay sau đó, GET qua replica trả 404.
+A client `POST /orders` receives 201 and `orderId O7`. Immediately afterward, `GET` via a replica returns 404.
 
-**Hỏi:** Có thể kết luận đơn chưa được ghi không? Thay đổi nào ở API giúp người dùng không gặp lỗi này?
+**Question:** Can you conclude the order was not written? What API changes prevent users from hitting this error?
 
-**Gợi ý:** Không. Replica có thể chưa replay INSERT. Dùng primary cho GET sau ghi, hoặc trả trạng thái đã commit từ POST, hoặc yêu cầu replica đạt watermark/version trước khi trả 404. Không negative-cache 404 từ replica quá lâu.
+**Hint:** No. The replica may not have replayed the `INSERT` yet. Use the primary for post-write `GET`s, return committed state directly from `POST`, or require the replica to reach the watermark/version before returning 404. Avoid long negative-caching of 404s from replicas.
 
-### Bài B — Hai replica trả kết quả đi lùi
+### Exercise B — Two Replicas Return Backward Results
 
-GET lần đầu tới Replica A thấy order v12. GET lần sau tới Replica B thấy order v11.
+First `GET` hits Replica A and sees order v12. Next `GET` hits Replica B and sees order v11.
 
-**Hỏi:** Tính chất nhất quán nào bị vi phạm? Khắc phục bằng cách nào?
+**Question:** Which consistency property was violated? How do you fix it?
 
-**Gợi ý:** Monotonic reads bị vi phạm đối với phiên đọc liên tục của actor. Dùng minVersion token để chỉ chọn replica đã đạt ít nhất v12, hoặc đọc primary. Session affinity là một lựa chọn nhưng phải xử lý failover và trạng thái phiên.
+**Hint:** Monotonic reads were violated for the actor's continuous read session. Carry a `minVersion` token to pick only replicas at v12 or higher, or read primary. Session affinity is an option, provided failover and session state are handled.
 
-### Bài C — WAL nhận xong nhưng GET vẫn cũ
+### Exercise C — WAL Received but GET Still Stale
 
-Standby pg_last_wal_receive_lsn() đã vượt mốc commit, còn pg_last_wal_replay_lsn() vẫn nhỏ hơn mốc.
+A standby's `pg_last_wal_receive_lsn()` passed the commit mark, while `pg_last_wal_replay_lsn()` remains below it.
 
-**Hỏi:** Có thể trả kết quả từ standby để đảm bảo read-your-writes chưa?
+**Question:** Can the standby serve results satisfying read-your-writes yet?
 
-**Gợi ý:** Chưa. WAL được nhận không chứng minh đã apply; cần replay đạt mốc và SELECT trong snapshot mới. Nếu hết deadline, fallback primary.
+**Hint:** Not yet. Receiving WAL does not prove it is applied; replay must pass the mark and `SELECT` must run in a fresh snapshot. If the deadline expires, fall back to primary.
 
-### Bài D — Transaction REPEATABLE READ giữ snapshot
+### Exercise D — REPEATABLE READ Transaction Holds Snapshot
 
-Một transaction read-only trên standby đọc order v6. Sau đó standby replay đến v7, nhưng SELECT tiếp theo trong cùng transaction vẫn trả v6.
+A read-only transaction on a standby reads order v6. Later the standby replays up to v7, yet the next `SELECT` in the same transaction still returns v6.
 
-**Hỏi:** Có phải replay đã thất bại?
+**Question:** Did replay fail?
 
-**Gợi ý:** Không nhất thiết. Snapshot REPEATABLE READ được giữ ổn định. Kiểm tra bằng một transaction mới sau khi replay đạt mốc.
+**Hint:** Not necessarily. `REPEATABLE READ` snapshots remain fixed. Verify using a new transaction after replay reaches the milestone.
 
-### Bài E — Hứa hẹn “đồng bộ” chưa đủ
+### Exercise E — "Synchronous" Promise Isn't Enough
 
-Primary chờ Replica A flush WAL nhưng GET được load balance tới Replica B chưa apply.
+The primary waits for Replica A to flush WAL, while `GET` is load-balanced to Replica B which has not applied yet.
 
-**Hỏi:** Cấu hình synchronous commit có bảo đảm GET thấy ghi mới không?
+**Question:** Does synchronous commit configuration guarantee `GET` sees the new write?
 
-**Gợi ý:** Không. A flush chưa chắc apply, còn B không nhất thiết là standby được chờ. Phải xác định đúng mốc và đúng replica, hoặc đọc primary.
+**Hint:** No. A flushing does not mean applied, and B is not necessarily a waited-on standby. Target the exact milestone and replica, or read primary.
 
-### Bài F — Đo lag lúc hệ thống không có ghi
+### Exercise F — Measuring Lag When Idle
 
-Primary không có transaction mới trong một giờ. Replica đã bắt kịp toàn bộ WAL. pg_last_xact_replay_timestamp() vẫn là thời điểm cách đây một giờ.
+The primary receives no new transactions for an hour. The replica caught up on all WAL. `pg_last_xact_replay_timestamp()` still shows one hour ago.
 
-**Hỏi:** Có thể nói replica lag một giờ không?
+**Question:** Can you say the replica is one hour behind?
 
-**Gợi ý:** Không. Timestamp mô tả transaction replay cuối; hệ thống idle có thể không tạo transaction mới để cập nhật nó. Cần quan sát LSN và tiến độ replication.
+**Hint:** No. That timestamp reflects the last replayed transaction; idle systems generate no new transactions to advance it. Inspect LSNs and replication progress instead.
 
-### Bài G — Xác nhận bán dựa trên replica
+### Exercise G — Confirming Sales Based on a Replica
 
-Replica báo available=8 trong khi primary còn 1. Hai request muốn mua 1 món cùng lúc.
+A replica reports `available=8` while the primary holds 1. Two concurrent requests each try to buy 1 unit.
 
-**Hỏi:** Có thể xác nhận hai đơn chỉ bằng kiểm tra ở replica không?
+**Question:** Is checking the replica sufficient to confirm both orders?
 
-**Gợi ý:** Không. Đường ghi phải bảo vệ bất biến bằng UPDATE giảm tồn có điều kiện trên nguồn authoritative cùng transaction phù hợp. Replica chỉ nên làm nguồn gợi ý nếu chấp nhận stale.
+**Hint:** No. The write path must protect invariants with a conditional inventory-decrement `UPDATE` on the authoritative source inside an appropriate transaction. Replicas are only advisory when staleness is acceptable.
 
-### Bài H — Failover làm mất commit đã ACK
+### Exercise H — Failover Loses Acknowledged Commits
 
-Primary P đã ACK transaction T, standby S chưa có WAL T. P mất vĩnh viễn và S được promote.
+Primary P ACKed transaction T while standby S lacked WAL for T. P dies permanently and S is promoted.
 
-**Hỏi:** Vì sao đọc primary mới không thấy T? Cần đánh giá yếu tố vận hành nào?
+**Question:** Why does reading the new primary miss T? Which operational factors need evaluation?
 
-**Gợi ý:** Với asynchronous replication, S có thể chưa có commit đã được ACK ở P; đây có thể là mất dữ liệu sau failover. Xem RPO, cách chọn standby, WAL lưu trữ, replication policy, fencing và reconciliation.
+**Hint:** Under async replication, S may lack commits ACKed by P; this is post-failover data loss. Inspect RPO, standby selection, WAL archiving, replication policy, fencing, and reconciliation.
 
-### Bài I — Read-only annotation
+### Exercise I — Read-Only Annotation
 
-Một service khai báo @Transactional(readOnly=true), nhưng connection thực tế lấy từ primaryJdbcTemplate.
+A service declares `@Transactional(readOnly=true)`, yet connections actually come from `primaryJdbcTemplate`.
 
-**Hỏi:** Có tự chuyển sang replica không? Điều gì nên được kiểm thử?
+**Question:** Does it automatically switch to a replica? What should be tested?
 
-**Gợi ý:** Không. Annotation không thay JDBC endpoint. Cần cấu hình routing/DataSource/transaction manager cụ thể và kiểm tra thời điểm mượn connection, propagation và scope transaction.
+**Hint:** No. The annotation does not change JDBC endpoints. Configure explicit routing/`DataSource`/transaction managers and test connection acquisition timing, propagation, and transaction scopes.
 
-### Bài J — Fallback storm
+### Exercise J — Fallback Storm
 
-Replica bị ngắt. Tất cả GET đồng loạt chuyển primary, khiến primary hết connection và đường ghi timeout.
+A replica disconnects. All `GET`s immediately fall back to the primary, exhausting primary connections and timing out writes.
 
-**Hỏi:** Tăng maximumPoolSize có giải quyết gốc rễ không?
+**Question:** Does increasing `maximumPoolSize` fix the root cause?
 
-**Gợi ý:** Không nhất thiết. Cần bulkhead, giới hạn fallback, priority, cache stale cho use case chấp nhận, circuit breaker và capacity planning trên toàn bộ instance.
+**Hint:** Not necessarily. Apply bulkheads, fallback caps, prioritization, stale caches for tolerant use cases, circuit breakers, and cluster-wide capacity planning.
 
-## 20. Checklist đưa đường đọc replica vào production
+## 20. Checklist for Deploying Replica Read Paths to Production
 
-- [ ] Xác định primary và replica trong topology hiện hành; biết cách leader thay đổi khi failover.
-- [ ] Biết cơ chế replication là bất đồng bộ hay đồng bộ và **mốc** được chờ khi ACK.
-- [ ] Không đồng nhất received/flush WAL với replay và khả năng SELECT nhìn thấy commit.
-- [ ] Đã phân loại use case chấp nhận eventual consistency và use case yêu cầu read-your-writes.
-- [ ] Đã xác định những đọc phải đến nguồn authoritative để giữ bất biến.
-- [ ] Có chính sách routing rõ: explicit DataSource, transaction manager và lựa chọn theo request.
-- [ ] Không mặc định @Transactional(readOnly=true) tự chọn replica hoặc bảo đảm snapshot mới nhất.
-- [ ] Với read-after-write, có primary routing, version token hoặc WAL watermark đúng topology.
-- [ ] Nếu đợi watermark, có deadline, fallback, cùng replica và snapshot đủ mới.
-- [ ] Không so token LSN một cách mù quáng qua failover/timeline.
-- [ ] Đã xét monotonic reads khi load balance giữa nhiều replica tiến độ khác nhau.
-- [ ] Không dùng một lần not found trên replica để kết luận nghiệp vụ chưa commit.
-- [ ] Đã xác định retry/idempotency khi write ACK mất hoặc commit outcome chưa rõ.
-- [ ] Có metric WAL receive/flush/replay, query latency, replication state và route fallback.
-- [ ] Không diễn giải pg_last_xact_replay_timestamp như lag thời gian tuyệt đối khi cluster idle.
-- [ ] Có chính sách xử lý replica query conflict, long-running snapshot và replay backlog.
-- [ ] Fallback sang primary có giới hạn concurrency để tránh làm nghẽn đường ghi.
-- [ ] Failover runbook bao gồm fencing, connection pool reset, RPO/RTO và reconciliation.
-- [ ] Có test read-after-write, monotonic reads, stale 404, snapshot cũ và lỗi replica.
-- [ ] Đã kiểm thử workload/độ trễ trong môi trường gần production, không chỉ unit test.
+- [ ] Identify primary and replicas in current topology; know how leadership shifts on failover.
+- [ ] Know whether replication is async or sync and **which milestone** is waited on at ACK.
+- [ ] Never equate received/flushed WAL with replay and `SELECT` visibility.
+- [ ] Classify use cases into eventual-consistency-tolerant vs. read-your-writes-required.
+- [ ] Identify reads that must hit the authoritative source to uphold invariants.
+- [ ] Establish clear routing policies: explicit `DataSource`s, transaction managers, and per-request choices.
+- [ ] Never assume `@Transactional(readOnly=true)` picks replicas or guarantees latest snapshots.
+- [ ] For read-after-write, implement primary routing, version tokens, or topology-aware WAL watermarks.
+- [ ] When waiting on watermarks, enforce deadlines, fallbacks, replica pinning, and fresh snapshots.
+- [ ] Never blindly compare LSN tokens across failovers/timelines.
+- [ ] Account for monotonic reads when load-balancing across replicas at different progress points.
+- [ ] Never use a single replica "not found" to conclude a business action did not commit.
+- [ ] Define retry/idempotency for lost write ACKs or uncertain commit outcomes.
+- [ ] Monitor WAL receive/flush/replay, query latency, replication state, and route fallbacks.
+- [ ] Never interpret `pg_last_xact_replay_timestamp` as absolute time lag when idle.
+- [ ] Establish policies for replica query conflicts, long-running snapshots, and replay backlogs.
+- [ ] Bound primary fallbacks with concurrency limits to protect the write path.
+- [ ] Ensure failover runbooks cover fencing, connection pool resets, RPO/RTO, and reconciliation.
+- [ ] Test read-after-write, monotonic reads, stale 404s, stale snapshots, and replica outages.
+- [ ] Test workloads and latency in production-like environments, not unit tests alone.
 
-**Ghi nhớ:** một replica có thể rất hữu ích cho quy mô đọc nhưng nó phản ánh **một tiến độ riêng** của dữ liệu. Độ trễ bản sao không chỉ là số giây hiển thị trên dashboard: nó quyết định liệu một SELECT có quan sát được commit mà API vừa xác nhận hay không. Thiết kế persistence Java đáng tin cần tách rõ quyền ghi authoritative, hợp đồng đọc theo use case, tiến độ replay, snapshot, failover và cơ chế fallback có giới hạn.
+**Remember:** a replica can greatly aid read scaling, yet it reflects **its own data progress**. Replica lag is not just a number of seconds on a dashboard: it determines whether a `SELECT` observes a commit the API just confirmed. Reliable Java persistence separates authoritative write ownership, per-use-case read contracts, replay progress, snapshots, failover, and bounded fallback mechanisms.

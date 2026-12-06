@@ -1,34 +1,34 @@
-# Cân nhắc API tổng hợp và nguy cơ phụ thuộc vào nhiều dịch vụ phía sau
+# Designing Aggregated APIs and the Risks of Multi-Service Dependencies
 
-Một ứng dụng thương mại cần hiển thị chi tiết đơn hàng: mã đơn, khách hàng, trạng thái thanh toán, tình hình giữ hàng và dự kiến giao. Thông tin này có thể nằm trong **bốn hệ thống khác nhau**. Nếu client gọi từng dịch vụ, nó phải biết nhiều API, nhiều quyền, nhiều loại lỗi và tự ghép dữ liệu. Một giải pháp thường xuất hiện là tạo **API tổng hợp (aggregation/composition API)**: client gọi một endpoint, backend tổng hợp gọi các nguồn phía sau rồi trả về một representation thống nhất.
+An e-commerce app needs to display order details: order ID, customer, payment status, inventory reservation status, and estimated delivery time. This information may reside across **four different systems**. If the client calls each service individually, it must know multiple APIs, multiple permissions, multiple error types, and join the data itself. A common solution is building an **aggregation/composition API**: the client calls one endpoint, and the aggregating backend calls the downstream sources and returns a unified representation.
 
-Giải pháp ấy làm trải nghiệm tích hợp có vẻ đơn giản hơn, nhưng **không xóa đi các phụ thuộc — nó chuyển chúng về một ranh giới mới**. Nếu Orders trả nhanh nhưng Payment timeout, API tổng hợp nên trả gì? Nếu Inventory vừa cập nhật mà Delivery vẫn đang dùng bản chụp cũ, representation có còn đáng tin không? Nếu một dịch vụ chỉ hoạt động 99,9% thời gian, điều gì xảy ra khi endpoint buộc cả bốn dịch vụ cùng thành công? Nếu một client gửi 100 request/giây, số request phía sau sẽ tăng bao nhiêu?
+That solution makes the integration experience look simpler, yet **it does not eliminate dependencies—it moves them behind a new boundary**. If Orders responds fast while Payment times out, what should the aggregated API return? If Inventory just updated while Delivery still uses a stale snapshot, is the representation still trustworthy? If one service operates at 99.9% availability, what happens when the endpoint requires all four services to succeed together? If a client sends 100 requests/second, how much does backend traffic increase?
 
-Đây là bài học **“Cân nhắc API tổng hợp và nguy cơ phụ thuộc vào nhiều dịch vụ phía sau”** thuộc chương **Thiết kế API tại ranh giới nhiều hệ thống** của module `INTEGRATION_API_FUNDAMENTALS`. Module này xây nền tảng thiết kế API như **hợp đồng giao tiếp giữa các hệ thống**: từ request–response, HTTP và dữ liệu trao đổi đến lỗi, phiên bản, khả năng tương thích, bảo mật, độ tin cậy và hiệu năng. Vì vậy, bài không dừng ở việc ghép JSON; chúng ta xem cách **đưa ra quyết định kiến trúc và công bố một hợp đồng có thể vận hành**.
+This is the lesson **"Designing Aggregated APIs and the Risks of Multi-Service Dependencies"** in the **Designing APIs at Multi-System Boundaries** chapter of module `INTEGRATION_API_FUNDAMENTALS`. This module builds the foundation of designing APIs as **communication contracts between systems**: from request–response, HTTP, and exchange data to errors, versioning, compatibility, security, reliability, and performance. Therefore, this lesson goes beyond assembling JSON; we examine how to **make architectural decisions and publish an operable contract**.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt API tổng hợp với API Gateway, Backend for Frontend (BFF), orchestration và mô hình read model/materialized view.
-2. Đánh giá khi nào một endpoint tổng hợp thực sự hữu ích cho nhu cầu client.
-3. Ước lượng tác động của **fan-out**, thời gian chờ, độ sẵn sàng và sự cố tương quan.
-4. Thiết kế quy tắc trả dữ liệu khi một hoặc nhiều dịch vụ phía sau lỗi hoặc chậm.
-5. Giải quyết câu hỏi nhất quán dữ liệu, nguồn có thẩm quyền và freshness.
-6. Xác định ranh giới xác thực, phân quyền, tenant, PII và logging khi API gom dữ liệu.
-7. Xây deadline, concurrency limit, cache, batching, retry budget và observability phù hợp.
-8. Viết hợp đồng, ma trận kiểm thử và runbook cho một endpoint tổng hợp nhiều dịch vụ.
+1. Distinguish aggregated APIs from API Gateways, Backends for Frontends (BFF), orchestration, and read model/materialized view patterns.
+2. Evaluate when an aggregated endpoint genuinely serves client needs.
+3. Estimate the impact of **fan-out**, latency, availability, and correlated failures.
+4. Design data-return rules when one or more downstream services fail or slow down.
+5. Resolve questions of data consistency, authoritative sources, and freshness.
+6. Define boundaries for authentication, authorization, tenants, PII, and logging when an API aggregates data.
+7. Establish appropriate deadlines, concurrency limits, caches, batching, retry budgets, and observability.
+8. Write contracts, test matrices, and runbooks for an endpoint aggregating multiple services.
 
-## 1. Một API tổng hợp giải quyết vấn đề gì?
+## 1. What Problem Does an Aggregated API Solve?
 
-Giả sử client cần trang “Chi tiết đơn hàng”. Dữ liệu đang phân tán:
+Suppose a client needs an "Order Details" page. The data is scattered:
 
-| Hệ thống | Dữ liệu có thẩm quyền | Endpoint giả định |
+| System | Authoritative data | Hypothetical endpoint |
 | --- | --- | --- |
-| Orders | Mã đơn, dòng hàng, trạng thái đơn | `GET /orders/{id}` |
-| Payments | Thanh toán, hoàn tiền | `GET /payments?orderId={id}` |
-| Inventory | Reservation theo SKU | `GET /reservations?orderId={id}` |
-| Delivery | Hãng vận chuyển, ETA | `GET /deliveries?orderId={id}` |
+| Orders | Order ID, line items, order status | `GET /orders/{id}` |
+| Payments | Payments, refunds | `GET /payments?orderId={id}` |
+| Inventory | Reservations by SKU | `GET /reservations?orderId={id}` |
+| Delivery | Carrier, ETA | `GET /deliveries?orderId={id}` |
 
-Không có API tổng hợp, client có thể gọi bốn endpoint. Khi có API tổng hợp:
+Without an aggregated API, the client might call four endpoints. With an aggregated API:
 
 ~~~http
 GET /v1/order-summaries/ord_517 HTTP/1.1
@@ -49,15 +49,15 @@ Content-Type: application/json
 }
 ~~~
 
-Client chỉ cần hiểu **một representation phục vụ mục tiêu cụ thể**. Backend tổng hợp chịu trách nhiệm trao đổi với các dịch vụ, ánh xạ dữ liệu, xử lý khác biệt schema, timeouts và quyền.
+The client only needs to understand **one purpose-built representation**. The aggregating backend handles communicating with the services, mapping data, resolving schema differences, timeouts, and permissions.
 
-### Nhưng đừng nhầm với sao chép dữ liệu
+### Do Not Confuse Aggregation with Data Replication
 
-Một API tổng hợp có thể **gọi các dịch vụ khi nhận request**, **đọc các cache**, **đọc một read model đã dựng trước**, hoặc kết hợp. Những chiến lược này có tính chất độ trễ và nhất quán khác nhau. Tên “aggregation” tự nó chưa cho biết dữ liệu đến từ đâu hoặc mới đến mức nào.
+An aggregated API may **call services per request**, **read caches**, **read a prebuilt read model**, or combine these approaches. Each strategy carries different latency and consistency characteristics. The word "aggregation" alone does not specify where the data comes from or how fresh it is.
 
-## 2. Kiến trúc: trước và sau khi tổng hợp
+## 2. Architecture: Before and After Aggregation
 
-### Client gọi trực tiếp nhiều dịch vụ
+### Client Calls Multiple Services Directly
 
 ~~~mermaid
 flowchart LR
@@ -67,9 +67,9 @@ flowchart LR
     C --> D["Delivery API"]
 ~~~
 
-Ưu điểm: client có thể gọi riêng nguồn cần thiết, kiểm soát retry/cache từng phần. Nhược điểm: client bị ràng buộc với nhiều hợp đồng, nhiều điểm xác thực và phải xử lý state của từng nguồn.
+Pros: the client can call only the sources it needs and independently control partial retries/caching. Cons: the client is coupled to multiple contracts, multiple auth points, and must handle each source's states.
 
-### API tổng hợp đứng giữa
+### Aggregated API Sitting in the Middle
 
 ~~~mermaid
 flowchart LR
@@ -80,69 +80,69 @@ flowchart LR
     A --> D["Delivery"]
 ~~~
 
-Ưu điểm: đơn giản giao diện client, tập trung chính sách mapping, cache và kiểm soát phụ thuộc. Nhược điểm: một request ngoài có thể kích hoạt nhiều request trong, làm latency và failure domain phức tạp hơn.
+Pros: simplifies the client interface, centralizes mapping policies, caching, and dependency control. Cons: one external request can trigger multiple internal requests, making latency and failure domains more complex.
 
-**API tổng hợp là một sự đánh đổi về vị trí đặt độ phức tạp**, không phải phép biến đổi tự động khiến toàn hệ thống có ít lỗi hơn.
+**An aggregated API is a trade-off about where complexity lives**, not a magical transformation that reduces total system errors.
 
-## 3. Phân biệt aggregation, composition và orchestration
+## 3. Distinguishing Aggregation, Composition, and Orchestration
 
-Các thuật ngữ thường chồng lấn, nhưng hữu ích nếu phân theo trách nhiệm:
+Terms often overlap, but separating them by responsibility is useful:
 
-| Khái niệm | Ý nghĩa thường dùng | Ví dụ |
+| Concept | Common meaning | Example |
 | --- | --- | --- |
-| **Aggregation** | Gom thông tin từ nhiều nguồn thành một representation | Trang tổng quan đơn hàng |
-| **Composition** | Kết hợp khả năng/dữ liệu của nhiều service để tạo API hướng use case | API profile gồm account, preferences và entitlements |
-| **Orchestration** | Điều phối nhiều bước có quan hệ điều kiện, có thể có side effects | Xác nhận đơn → giữ hàng → thu tiền |
-| **API Gateway** | Entry point: định tuyến, xác thực, rate limit, policy | Route `/v1/orders` tới Orders |
-| **BFF** | Backend tối ưu cho một loại client | Mobile BFF trả payload nhỏ |
-| **Read model/materialized view** | Dữ liệu tổng hợp được cập nhật trước khi có request đọc | Dashboard đọc projection từ events |
+| **Aggregation** | Combining data from multiple sources into one representation | Order overview page |
+| **Composition** | Combining capabilities/data from multiple services into a use-case-oriented API | Profile API combining account, preferences, and entitlements |
+| **Orchestration** | Coordinating multi-step conditional workflows, potentially with side effects | Confirm order → reserve stock → capture payment |
+| **API Gateway** | Entry point: routing, authentication, rate limiting, edge policies | Route `/v1/orders` to Orders |
+| **BFF** | Backend optimized for one client category | Mobile BFF returning lean payloads |
+| **Read model/materialized view** | Aggregated data updated prior to read requests | Dashboard reading an event-driven projection |
 
-Một endpoint chỉ trả dữ liệu đọc từ nhiều nguồn thường là aggregation. Một endpoint kích hoạt **chuỗi lệnh ghi xuyên nhiều dịch vụ** đã bước sang orchestration, đòi hỏi idempotency, workflow state, compensation và đối soát khác với read-only composition.
+An endpoint that only returns read data from multiple sources is typically aggregation. An endpoint triggering a **chain of write commands across multiple services** enters orchestration, demanding idempotency, workflow state, compensation, and reconciliation unlike read-only composition.
 
-### Không biến gateway thành nơi chứa mọi nghiệp vụ
+### Do Not Turn the Gateway into a Catch-All for Business Logic
 
-Gateway có thể thực hiện định tuyến và policy chung; đặt logic ghép domain phức tạp vào cấu hình gateway dễ làm khó test, rollback và phân quyền. Khi aggregation thực sự có semantics nghiệp vụ, nên có **component/service sở hữu rõ ràng** thay vì giấu logic đó trong routing rules.
+A gateway can handle routing and shared policies; placing complex domain-joining logic inside gateway configurations makes testing, rollback, and authorization hard. Whenever aggregation carries real business semantics, give it a **clearly owned component/service** rather than hiding that logic in routing rules.
 
-## 4. Khi nào API tổng hợp đáng xây?
+## 4. When Is an Aggregated API Worth Building?
 
-Các tín hiệu có lợi:
+Positive signals:
 
-- **Use case rõ ràng:** một màn hình hoặc workflow thường xuyên cần đúng tập dữ liệu tương tự.
-- **Nhiều client cùng phải tự ghép dữ liệu:** chuyển mapping thành một hợp đồng giúp giảm lặp.
-- **Network round trips tốn kém:** mobile/đối tác ở xa hưởng lợi khi giảm số lời gọi ngoài.
-- **Nguồn nội bộ không nên lộ trực tiếp:** client chỉ được xem business projection đã kiểm duyệt.
-- **Cần kiểm soát truy cập dữ liệu tập trung:** một service áp policy theo use case.
-- **Có thể tối ưu cache/batching bên trong:** giảm fan-out thay vì chỉ dịch chuyển fan-out.
-- **Hợp đồng dữ liệu được tổ chức theo mục tiêu:** endpoint có semantics và version rõ.
+- **Clear use case:** a screen or workflow consistently needs the exact same set of data.
+- **Multiple clients duplicate joining logic:** turning the mapping into one contract eliminates duplication.
+- **Network round trips are costly:** mobile or distant partners benefit from fewer external calls.
+- **Internal sources should not be exposed directly:** clients should see only a vetted business projection.
+- **Centralized access control is needed:** a single service enforces use-case-level policies.
+- **Internal caching/batching can optimize traffic:** reducing fan-out rather than merely shifting it.
+- **Data contracts are organized by purpose:** the endpoint has clear semantics and versioning.
 
-Ví dụ: một dashboard B2B mỗi lần mở cần order status, payment status và ETA. Client không có lý do trực tiếp biết tên service nội bộ hoặc join IDs riêng của từng domain.
+For example: every time a B2B dashboard opens, it needs order status, payment status, and ETA. Clients have no reason to know internal service names or each domain's join IDs directly.
 
-### Khi nào nên cân nhắc phương án khác?
+### When to Consider Other Options
 
-Nếu client chỉ thỉnh thoảng cần Payment, việc bắt **mọi request** chờ Payment có thể khiến endpoint chậm và dễ lỗi hơn. Nếu dữ liệu cần real-time consistency mà các nguồn không cung cấp ảnh chụp nhất quán, aggregation trực tiếp không tự giải được vấn đề. Nếu request đòi 100 product details, vòng lặp gọi từng product API có thể gây fan-out cực lớn.
+If clients only rarely need Payment info, forcing **every request** to wait on Payment makes the endpoint slower and more fragile. If the data requires real-time consistency while sources offer no consistent snapshot, live aggregation cannot solve it on its own. If a request asks for 100 product details, looping over individual product API calls triggers massive fan-out.
 
-**Câu hỏi đúng không phải “có nên dùng aggregation không?” mà là “use case nào đáng đổi nhiều phụ thuộc thành một hợp đồng tổng hợp?”**
+**The right question is not "should we use aggregation?" but "which use case justifies trading multiple dependencies for a single aggregated contract?"**
 
-## 5. Định nghĩa ranh giới sản phẩm trước khi viết endpoint
+## 5. Define Product Boundaries Before Writing the Endpoint
 
-Một API tổng hợp tốt cần làm rõ:
+A solid aggregated API clarifies:
 
-1. **Ai dùng?** Mobile, partner ERP, dashboard nội bộ hay batch system.
-2. **Dùng để quyết định gì?** Hiển thị trạng thái, đối soát, vận hành hay tính tiền.
-3. **Dữ liệu nào thiết yếu?** Thiếu nó thì response không còn giá trị.
-4. **Dữ liệu nào bổ trợ?** Có thể vắng mặt, cũ hoặc thay bằng placeholder có nhãn.
-5. **Yêu cầu freshness?** Real-time, vài giây, vài phút hay snapshot theo kỳ.
-6. **Latency budget?** Người dùng chờ bao lâu; p95/p99 mong muốn.
-7. **Độ sẵn sàng tối thiểu?** Có thể trả partial không?
-8. **Quyền và vùng dữ liệu?** Những tenant/roles nào được nhìn field nào.
-9. **Khi lỗi phải làm gì?** Retry, stale cache, degrade, hay fail closed.
-10. **Ai chịu trách nhiệm hợp đồng?** Chủ sở hữu API tổng hợp có điều phối các service nguồn không?
+1. **Who uses it?** Mobile, partner ERP, internal dashboard, or batch system.
+2. **What decision does it support?** Status display, reconciliation, operations, or billing.
+3. **Which data is essential?** Without it, the response has no value.
+4. **Which data is supplemental?** Can be absent, stale, or replaced with a labeled placeholder.
+5. **Freshness requirements?** Real-time, seconds, minutes, or periodic snapshot.
+6. **Latency budget?** How long users wait; target p95/p99.
+7. **Minimum availability?** Are partial responses allowed?
+8. **Permissions and data scopes?** Which tenants/roles see which fields.
+9. **What to do on failure?** Retry, stale cache, degrade, or fail closed.
+10. **Who owns the contract?** Does the aggregated API owner coordinate with source services?
 
-Nếu endpoint dùng cho **hiển thị**, một ETA cũ có nhãn có thể chấp nhận được. Nếu dùng cho **quyết định hoàn tiền**, payment state cũ có thể dẫn tới mất tiền; khi ấy phải kiểm tra lại nguồn có thẩm quyền trước hành động.
+If an endpoint is for **display**, a labeled stale ETA may be acceptable. If it drives **refund decisions**, stale payment state can cause financial loss; in that case, re-verify against the authoritative source before acting.
 
-## 6. Fan-out: một request có thể thành nhiều request
+## 6. Fan-Out: One Request Can Become Many Requests
 
-Gọi một endpoint không có nghĩa hệ thống chỉ thực hiện một phép gọi.
+Calling one endpoint does not mean the system executes only one call.
 
 ~~~text
 Client → GET /order-summaries/{id}
@@ -151,34 +151,34 @@ Client → GET /order-summaries/{id}
             ├─ Inventory GET
             └─ Delivery GET
 
-1 request từ client → 4 requests tới upstream
+1 client request → 4 upstream requests
 ~~~
 
-Nếu có 300 requests/giây tới aggregation và mỗi request gọi cả bốn upstream, **tổng số lời gọi outbound trung bình** khoảng:
+At 300 requests/second to the aggregator, with each request calling all four upstreams, the **average total outbound call volume** is roughly:
 
 ~~~text
-300 × 4 = 1.200 upstream calls/s
+300 × 4 = 1,200 upstream calls/s
 ~~~
 
-Trong đó mỗi upstream nhận khoảng 300 calls/s nếu không cache hoặc batching. Con số có thể còn tăng vì retry, fan-out động, event lookups hoặc cache miss.
+Each upstream receives about 300 calls/s without caching or batching. That number can climb further due to retries, dynamic fan-out, event lookups, or cache misses.
 
-### Fan-out trở nên nguy hiểm khi nằm trong vòng lặp
+### Fan-Out Becomes Dangerous Inside Loops
 
 ~~~text
 GET /customer-dashboards/{customerId}
-→ Lấy 100 orders
-→ Với mỗi order gọi Payment + Delivery
+→ Fetch 100 orders
+→ For each order, call Payment + Delivery
 
-1 + 100 × 2 = 201 upstream calls cho một request
+1 + 100 × 2 = 201 upstream calls for one request
 ~~~
 
-Đây là dạng **N+1 request problem**. Dù client chỉ thấy một endpoint, hệ thống phía sau có thể tạo hàng trăm lời gọi và đẩy tải tới Payments/Delivery.
+This is the **N+1 request problem**. Even though the client sees one endpoint, the backend generates hundreds of calls and pushes heavy load onto Payments/Delivery.
 
-**Không dùng “giảm số request ở client” làm chỉ số duy nhất; hãy đo tổng số request, thời gian chờ, kích thước body và tài nguyên của toàn chuỗi.**
+**Do not use "fewer client requests" as the sole metric; measure total requests, wait times, payload sizes, and resource usage across the entire chain.**
 
-## 7. Độ trễ tuần tự: tổng các chặng có thể vượt deadline
+## 7. Sequential Latency: The Sum of Hops Can Exceed the Deadline
 
-Nếu tổng hợp gọi lần lượt:
+If the aggregator calls sequentially:
 
 ~~~mermaid
 sequenceDiagram
@@ -200,22 +200,22 @@ sequenceDiagram
     A-->>C: JSON response
 ~~~
 
-Chỉ tính các chặng upstream, thời gian tuần tự xấp xỉ:
+Counting upstream hops alone, sequential time is roughly:
 
 ~~~text
 T_upstreams ≈ 40 + 120 + 90 + 160 = 410 ms
 T_client = T_gateway + T_aggregator + T_upstreams + T_network/serialize
 ~~~
 
-Đây là minh họa, không phải đo lường thực. Latency bao gồm pool acquisition, DNS/TLS khi cần, network, deserialization và có thể đổi khi queueing.
+This is illustrative, not a live benchmark. Actual latency includes pool acquisition, DNS/TLS when needed, network transit, deserialization, and shifts under queueing.
 
-### Không cộng p99 của từng dịch vụ rồi gọi là p99 của chuỗi
+### Do Not Sum Individual Service p99s and Call It the Chain's p99
 
-Phân vị của tổng biến ngẫu nhiên **không bằng tổng các phân vị** nói chung; mức phụ thuộc/tương quan giữa các chặng ảnh hưởng mạnh. Muốn biết p95/p99 thật, cần đo từ client với dữ liệu, concurrency và retry thực tế. Tính tổng số trung bình cũng không thay được kiểm chứng tail latency.
+Quantiles of a sum of random variables **do not equal the sum of quantiles** in general; dependence/correlation between hops heavily influences the result. To know real p95/p99, measure from the client with realistic data, concurrency, and retries. Summing averages also cannot substitute for tail-latency verification.
 
-## 8. Gọi song song: giảm critical path nhưng không loại bỏ tail latency
+## 8. Parallel Calls: Shrinking the Critical Path Without Eliminating Tail Latency
 
-Nếu sau khi lấy `orderId`, cả Payment, Inventory và Delivery không phụ thuộc nhau, có thể gọi song song:
+If Payment, Inventory, and Delivery are independent after fetching `orderId`, they can run in parallel:
 
 ~~~mermaid
 sequenceDiagram
@@ -241,90 +241,91 @@ sequenceDiagram
     A-->>C: Compose and return
 ~~~
 
-Nếu upstream mất lần lượt 120, 90 và 160 ms, phần song song thường gần **chặng chậm nhất** cộng overhead:
+If upstreams take 120, 90, and 160 ms respectively, the parallel phase approximates the **slowest leg** plus overhead:
 
 ~~~text
 T_parallel ≈ max(120, 90, 160) + overhead
            ≈ 160 ms + overhead
 ~~~
 
-Nhưng:
+However:
 
-- Chặng chậm nhất quyết định critical path khi phải chờ tất cả.
-- Concurrency cao có thể làm tăng queueing tại downstream.
-- 100 request tổng hợp cùng lúc có thể tạo 300 request con gần đồng thời.
-- Một upstream treo vẫn có thể kéo toàn response tới timeout.
-- Không phải mọi lời gọi đều độc lập: có thể cần order để lấy payment IDs.
-- Đọc đồng thời nhiều hệ thống không tạo ra **snapshot giao dịch chung**.
+- The slowest leg dictates the critical path when waiting for all results.
+- High concurrency can increase queueing downstream.
+- 100 concurrent aggregate requests generate 300 nearly simultaneous child requests.
+- A single hanging upstream can drag the entire response to timeout.
+- Not every call is independent: you might need the order first to obtain payment IDs.
+- Reading multiple systems concurrently does not yield a **shared transactional snapshot**.
 
-**Parallelize khi phụ thuộc cho phép, có giới hạn concurrency và kế hoạch xử lý timeout/partial failure.**
+**Parallelize when dependencies allow, with concurrency limits and a plan for timeouts/partial failures.**
 
-## 9. Độ sẵn sàng của chuỗi phụ thuộc
+## 9. Availability of a Dependency Chain
 
-Giả sử endpoint chỉ trả thành công khi **cả bốn** dịch vụ đều thành công. Một phép tính sàng lọc, với **giả định độc lập** và mỗi dịch vụ có xác suất thành công 99,9% trong cùng cửa sổ:
+Suppose an endpoint succeeds only when **all four** services succeed. As a rough screening calculation, assuming **independence** and a 99.9% within-deadline success probability for each service in the same window:
 
 ~~~text
 P(all succeed) = 0.999^4 ≈ 0.996006
                ≈ 99.6006%
 ~~~
 
-Đây là **mô hình minh họa**, không phải công thức luôn đúng cho hệ thống thật. Các giả định cần chú ý:
+This is an **illustrative model**, not a universal formula for real systems. Watch the underlying assumptions:
 
-- Xác suất phải là xác suất **thành công của request trong deadline** đã định, không đơn thuần uptime của trang status.
-- Các dịch vụ có thể gặp **sự cố tương quan** do chung DB, region, network, DNS, identity provider hoặc một deployment.
-- Retry/cache/fallback có thể thay xác suất outcome.
-- Một request có thể chỉ gọi subset upstream dựa trên dữ liệu.
-- Performance và timeout có thể làm fail dù upstream được đánh dấu “available”.
+- Probability must represent **request success within the defined deadline**, not merely status-page uptime.
+- Services can suffer **correlated failures** due to shared DBs, regions, networks, DNS, identity providers, or deployments.
+- Retries/caching/fallbacks alter outcome probabilities.
+- A request may call only a subset of upstreams based on data.
+- Slow performance and timeouts can cause failures even while an upstream reports "available."
 
-Nếu tất cả phụ thuộc cùng vào một vùng mạng, sự cố có thể làm **nhiều dịch vụ lỗi đồng thời**; phép nhân độc lập khi đó không phù hợp.
+If all dependencies share one network zone, an outage can fail **multiple services simultaneously**; multiplying independent probabilities no longer applies.
 
-### Bài học thiết kế
+### Design Lesson
 
-**Càng nhiều phụ thuộc bắt buộc trên critical path, càng khó đạt SLO cao**, trừ khi có cơ chế cô lập lỗi, cache, khả năng trả kết quả tối thiểu hoặc điều chỉnh contract.
+**The more mandatory dependencies sit on the critical path, the harder it is to achieve a high SLO**, unless you isolate failures, cache, support minimal/degraded results, or adjust the contract.
 
-## 10. Trước tiên phải phân loại field bắt buộc và field bổ trợ
+## 10. Classify Mandatory Fields vs. Supplemental Fields First
 
-Một endpoint `GET /order-summaries/{id}` có thể gồm:
+An endpoint `GET /order-summaries/{id}` may include:
 
-| Thành phần | Vai trò | Nếu nguồn lỗi |
+| Component | Role | If source fails |
 | --- | --- | --- |
-| `orderId`, `orderStatus` | Cốt lõi, từ Orders | Không thể xác định order; không trả summary giả |
-| `payment.state` | Thiết yếu nếu mục tiêu là thanh toán | Fail hoặc trả trạng thái không xác nhận rõ, tùy use case |
-| `inventory.state` | Quan trọng cho xác nhận giao hàng | Có thể yêu cầu fail closed khi ra quyết định |
-| `delivery.eta` | Bổ trợ cho hiển thị | Có thể trả unavailable hoặc cache cũ có nhãn |
-| `loyalty.points` | Bổ trợ không thiết yếu | Có thể bỏ qua hoặc hiện “chưa có” |
-| `audit.lastCheckedAt` | Metadata chất lượng | Nên phản ánh thời điểm dữ liệu được thu thập |
+| `orderId`, `orderStatus` | Core, from Orders | Cannot identify order; never return a fake summary |
+| `payment.state` | Essential if goal is payment decisions | Fail or return explicit unconfirmed state, depending on use case |
+| `inventory.state` | Critical for shipping confirmation | May require failing closed when making decisions |
+| `delivery.eta` | Supplemental for display | May return unavailable or labeled stale cache |
+| `loyalty.points` | Non-essential supplement | Can be omitted or shown as "unavailable" |
+| `audit.lastCheckedAt` | Quality metadata | Should reflect when data was actually gathered |
 
-### Không áp một chính sách partial success cho mọi field
+### Do Not Apply One Partial-Success Policy to Every Field
 
-Đối với màn hình customer support, ETA chưa có có thể không cản trở hiển thị thông tin đơn. Đối với quyết định cho phép vận chuyển hoặc hoàn tiền, inventory/payment chưa xác minh có thể **bắt buộc dừng**. Đây là quyết định nghiệp vụ; schema không tự xác định.
+For a customer support screen, a missing ETA might not block viewing order info. For approving shipment or issuing a refund, unverified inventory/payment state may **mandate halting**. This is a business decision; schemas do not determine it automatically.
 
-Một thiết kế tốt mô tả **quality-of-service theo field hoặc nhóm dữ liệu**, không chỉ “API trả 200 thì mọi thứ đều đúng”.
-## 11. Thiết kế hợp đồng khi một dịch vụ phía sau thất bại
+Good design documents **per-field or per-group quality of service**, rather than assuming "API returns 200 so everything is accurate."
 
-Giả sử Orders, Payments và Inventory trả thành công nhưng Delivery bị timeout. Có ít nhất ba phương án:
+## 11. Designing the Contract When a Downstream Service Fails
 
-**Phương án A — tất cả hoặc không có gì (all-or-nothing).** Toàn endpoint thất bại vì hợp đồng hứa đầy đủ tất cả thành phần. Client nhận một error có nguyên nhân tổng quát và request ID, không nhận representation trông như đầy đủ.
+Suppose Orders, Payments, and Inventory succeed, while Delivery times out. There are at least three options:
 
-**Phương án B — partial success rõ ràng.** Client nhận order/payment/inventory, kèm trạng thái Delivery không khả dụng. Contract phải định nghĩa trường thiếu là **unknown**, không phải “không có giao hàng”.
+**Option A — all-or-nothing.** The entire endpoint fails because the contract promises all components completely. The client receives an error with a general cause and request ID, not a misleadingly complete-looking representation.
 
-**Phương án C — fallback có kiểm soát.** API dùng ETA từ cache với `staleAt`/`observedAt`, nếu policy cho phép. Client thấy dữ liệu cũ và mức chất lượng của nó.
+**Option B — explicit partial success.** The client receives order/payment/inventory alongside an unavailable status for Delivery. The contract must define the missing section as **unknown**, not "no delivery exists."
 
-### Ma trận quyết định
+**Option C — controlled fallback.** The API serves a cached ETA with `staleAt`/`observedAt` if policy allows. The client sees stale data along with its quality level.
 
-| Use case | Payment lỗi | ETA lỗi | Gợi ý chính sách |
+### Decision Matrix
+
+| Use case | Payment fails | ETA fails | Suggested policy |
 | --- | --- | --- | --- |
-| Dashboard read-only | Hiển thị “không xác định” có nhãn, nếu an toàn | Có thể bỏ qua hoặc stale | Partial response |
-| Hoàn tiền | Không được kết luận chưa thanh toán | Không ảnh hưởng quyết định chính | Fail closed cho payment state |
-| Giao hàng | Phải xác minh trạng thái hàng/tồn kho | Có thể chờ hoặc degrade tùy hoạt động | Đánh giá invariant nghiệp vụ |
-| Báo cáo đối soát | Không thể tự loại khỏi thống kê như bằng 0 | Có thể ghi gap | Job/snapshot/reconciliation |
-| Trang thông tin công khai | Có thể không hiển thị payment | ETA tùy chọn | Minimize sensitive fields |
+| Read-only dashboard | Show labeled "unknown" if safe | Can omit or serve stale | Partial response |
+| Refund | Never conclude unpaid | Does not affect main decision | Fail closed on payment state |
+| Fulfillment | Must verify stock/payment conditions | Can wait or degrade per operation | Evaluate business invariants |
+| Reconciliation report | Cannot exclude from totals as zero | Can record a gap | Job/snapshot/reconciliation |
+| Public info page | May omit payment details | Optional ETA | Minimize sensitive fields |
 
-Không có một status code duy nhất thay được quyết định về **ý nghĩa thiếu dữ liệu**.
+No single status code substitutes for deciding **what missing data means**.
 
-## 12. Biểu diễn dữ liệu một phần mà client không suy diễn sai
+## 12. Representing Partial Data Without Misleading Clients
 
-Một response tổng hợp có thể định nghĩa từng `section` với trạng thái riêng:
+An aggregated response can give each `section` its own status:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -356,52 +357,52 @@ Cache-Control: private, no-store
 }
 ~~~
 
-Đây là **một hợp đồng minh họa được chủ động thiết kế**, không phải định dạng chuẩn chung cho mọi API.
+This is an **intentionally designed illustrative contract**, not a universal standard format for all APIs.
 
-Ưu điểm của envelope:
+Pros of the envelope:
 
-- Client phân biệt `unavailable` với “resource không có”.
-- Có thể hiển thị một phần mà không tính sai tổng.
-- Có chỗ cho `observedAt` và `reasonCode` ổn định.
-- Dễ kiểm thử, log và theo dõi tỷ lệ partial.
+- Clients distinguish `unavailable` from "no resource exists."
+- Partial display works without miscalculating totals.
+- Provides a home for `observedAt` and stable `reasonCode`.
+- Easy to test, log, and monitor partial-response rates.
 
-Nhược điểm:
+Cons:
 
-- Representation phức tạp hơn một object phẳng.
-- SDK/consumer phải xử lý thêm trạng thái.
-- Có thể lan truyền mô hình tình trạng upstream vào public contract.
-- Nếu không có quy tắc bắt buộc, client vẫn có thể bỏ qua `completeness` và hiểu sai.
+- More complex representation than a flat object.
+- SDKs/consumers must handle extra state checks.
+- Can leak upstream health models into the public contract.
+- Without strict rules, clients might still ignore `completeness` and misinterpret data.
 
-### Không coi `null` là lời giải đủ
+### Do Not Treat `null` as a Sufficient Answer
 
-`delivery: null` có thể nghĩa “chưa giao”, “không có delivery” hoặc “không đọc được”. Hãy mô tả rõ **absence/null/unknown/not-applicable**; nếu không, aggregation vô tình làm mất khác biệt nghiệp vụ.
+`delivery: null` could mean "not yet shipped," "no delivery applicable," or "could not read." Explicitly model **absence/null/unknown/not-applicable**; otherwise, aggregation accidentally erases business distinctions.
 
-## 13. Chọn HTTP status khi aggregation chỉ thành công một phần
+## 13. Choosing HTTP Status Codes When Aggregation Only Partially Succeeds
 
-Một số nguyên tắc:
+Some guiding principles:
 
-- **`200 OK` với body nêu rõ partial** có thể hợp lý khi endpoint định nghĩa rằng mục tiêu là trả “best-effort overview” và phần cốt lõi vẫn có giá trị.
-- **`502 Bad Gateway`** thường phù hợp khi API hoạt động như gateway/proxy và nhận phản hồi không hợp lệ từ upstream, theo HTTP semantics.
-- **`503 Service Unavailable`** phù hợp khi dịch vụ tổng hợp tạm không phục vụ được request.
-- **`504 Gateway Timeout`** phù hợp khi thành phần đóng vai trò gateway/proxy không nhận phản hồi kịp từ upstream.
-- **`404 Not Found`** có thể áp dụng nếu tài nguyên tổng hợp thực sự không tồn tại/được che giấu ở nguồn cốt lõi theo policy.
-- **`403 Forbidden`** khi caller không đủ quyền; không nên che bằng “partial” khiến dữ liệu ngoài quyền bị lộ.
-- **`429 Too Many Requests`** khi đã vượt rate limit của API theo chính sách.
-- **`202 Accepted`** khi request chỉ được nhận để xử lý bất đồng bộ, **không phải** cách thông báo một GET đã ghép được một nửa dữ liệu.
+- **`200 OK` with a body explicitly marked partial** makes sense when the endpoint's contract is a "best-effort overview" and the core portion remains valuable.
+- **`502 Bad Gateway`** is typically appropriate when the API acts as a gateway/proxy and receives an invalid response from upstream, per HTTP semantics.
+- **`503 Service Unavailable`** fits when the aggregating service is temporarily unable to serve the request.
+- **`504 Gateway Timeout`** fits when a component acting as a gateway/proxy fails to receive a timely upstream response.
+- **`404 Not Found`** applies if the aggregated resource truly does not exist or is hidden at the core source per policy.
+- **`403 Forbidden`** applies when the caller lacks permission; never mask it as "partial" if doing so leaks unauthorized data.
+- **`429 Too Many Requests`** applies when API rate limits are exceeded per policy.
+- **`202 Accepted`** applies when a request is accepted for asynchronous processing—**never** as a way to say a GET assembled half its data.
 
-### Không mặc định `206 Partial Content` cho lỗi aggregation
+### Do Not Default to `206 Partial Content` for Aggregation Errors
 
-`206 Partial Content` thuộc cơ chế HTTP **range request**, dùng để trả một phần representation theo `Range` và `Content-Range` thích hợp. Nó **không phải** status chung để nói Payments timeout nhưng Orders thành công.
+`206 Partial Content` belongs to HTTP **range requests**, returning partial representations matching `Range` and `Content-Range` headers. It is **not** a generic status code for "Payments timed out while Orders succeeded."
 
-`207 Multi-Status` xuất phát từ WebDAV và có semantics riêng; không nên sử dụng tùy tiện chỉ để gom các kết quả HTTP nhiều upstream. Nếu có contract dựa trên `207`, phải mô tả đầy đủ và bảo đảm client/tooling hỗ trợ.
+`207 Multi-Status` originates from WebDAV with specific semantics; avoid using it casually just to bundle multiple HTTP upstream results. If a contract relies on `207`, document it thoroughly and verify client/tooling support.
 
-### Không phản ánh nguyên xi mã lỗi của mọi upstream
+### Do Not Mirror Every Upstream Error Code Verbatim
 
-Payment trả `404` vì internal payment record chưa tạo không đồng nghĩa **order summary** không tồn tại. API tổng hợp phải **dịch lỗi theo ngữ nghĩa tài nguyên công khai**. Bản đồ lỗi cần mô tả nguyên nhân nào là data-not-found hợp lệ, nguyên nhân nào là dependency failure.
+Payments returning `404` because an internal payment record has not been created yet does not mean the **order summary** does not exist. The aggregated API must **translate errors according to public resource semantics**. An error map should define which causes are valid data-not-found vs. dependency failures.
 
-## 14. Tài nguyên không tồn tại khác nguồn không khả dụng
+## 14. Resource Not Found Differs from Source Unavailable
 
-Ví dụ Payments trả:
+For example, Payments returns:
 
 ~~~http
 HTTP/1.1 404 Not Found
@@ -410,17 +411,17 @@ Content-Type: application/problem+json
 {"type":"https://payments.internal/problems/not-found","status":404}
 ~~~
 
-Một số cách diễn giải:
+Possible interpretations:
 
-1. Order chưa bao giờ có payment → `payment.availability="not_applicable"` hoặc trạng thái nghiệp vụ phù hợp.
-2. Payment record đang được tạo bất đồng bộ → `payment.availability="pending"`.
-3. Aggregator dùng sai payment ID → lỗi mapping/integration, không phải khách “chưa thanh toán”.
-4. Caller/internal identity không được phép đọc payment nên nguồn che bằng `404` → vấn đề authorization, không được biến thành “unpaid”.
-5. Payment service down nhưng proxy trả `404` sai → cần sửa vận hành/contract upstream.
+1. The order never had a payment → `payment.availability="not_applicable"` or appropriate business state.
+2. The payment record is being created asynchronously → `payment.availability="pending"`.
+3. The aggregator used the wrong payment ID → mapping/integration bug, not "customer unpaid."
+4. The caller/internal identity lacks permission to read the payment so the source masked it with `404` → authorization issue, never turn into "unpaid."
+5. Payment service is down and a proxy wrongly returned `404` → fix operations/upstream contract.
 
-**Không dùng status upstream đơn lẻ làm business truth**. Đối chiếu nguồn cốt lõi, quyền, correlation ID và trạng thái workflow trước khi quyết định output.
+**Never treat a single upstream status as business truth.** Cross-check the core source, permissions, correlation IDs, and workflow state before deciding the output.
 
-### Lỗi body dành cho client
+### Client-Facing Error Body
 
 ~~~http
 HTTP/1.1 503 Service Unavailable
@@ -430,18 +431,18 @@ X-Request-Id: req_aggr_820
 
 {
   "type": "https://api.example.com/problems/summary-temporarily-unavailable",
-  "title": "Không thể tạo bản tổng hợp tại thời điểm này",
+  "title": "Unable to build order summary at this time",
   "status": 503,
   "code": "SUMMARY_UNAVAILABLE",
   "requestId": "req_aggr_820"
 }
 ~~~
 
-`code` và `requestId` là **extension ứng dụng** trong Problem Details. Không trả URL nội bộ, access token hoặc stack trace của Payments/Inventory cho caller bên ngoài.
+`code` and `requestId` are **application extensions** within Problem Details. Never expose internal URLs, access tokens, or Payments/Inventory stack traces to external callers.
 
-## 15. Cùng một response không có nghĩa cùng một thời điểm
+## 15. Same Response Does Not Mean Same Point in Time
 
-Aggregation thực hiện nhiều GET song song:
+Aggregation executes multiple parallel GETs:
 
 ~~~text
 10:00:00.050 Orders: status=confirmed, version=7
@@ -450,9 +451,9 @@ Aggregation thực hiện nhiều GET song song:
 10:00:00.230 Delivery: state=in_transit, version=3
 ~~~
 
-Các nguồn có thể thay đổi **trong lúc aggregator đang đọc**. Một response có thể kết hợp những trạng thái **chưa từng cùng tồn tại tại đúng một thời điểm**.
+Sources can mutate **while the aggregator is reading**. A single response can combine states that **never coexisted at any single instant**.
 
-Ví dụ Orders vừa chuyển sang `cancelled` sau khi aggregator đọc; Payments hoàn tiền được ghi trước khi aggregator gọi; Inventory reservation giải phóng ở một thời điểm khác. Response ghép có thể biểu hiện:
+For example, Orders transitions to `cancelled` right after the aggregator reads it; Payments records a refund just before the aggregator calls it; Inventory releases the reservation at yet another moment. The combined response could look like:
 
 ~~~json
 {
@@ -462,41 +463,41 @@ Ví dụ Orders vừa chuyển sang `cancelled` sau khi aggregator đọc; Payme
 }
 ~~~
 
-Nó trông mâu thuẫn nhưng có thể chỉ phản ánh **nhiều snapshot khác thời điểm**, hoặc một workflow lỗi cần điều tra.
+It looks contradictory, yet may simply reflect **multiple snapshots from different instants**, or a workflow bug worth investigating.
 
-### Các mức bảo đảm cần phân biệt
+### Consistency Levels to Distinguish
 
-- **Best-effort current reads:** dữ liệu được lấy gần hiện tại, không có global snapshot.
-- **Per-source consistency:** mỗi nguồn đảm bảo representation riêng theo ETag/version của nó.
-- **Bounded staleness:** cho phép dữ liệu chậm tối đa theo điều kiện đã công bố.
-- **Read model có watermark:** projection được tính đến một mốc sự kiện/sequence được xác định.
-- **Globally consistent snapshot:** chỉ có nếu kiến trúc thật sự hỗ trợ cơ chế snapshot/transaction theo phạm vi nhiều nguồn; không tự suy từ việc gọi song song.
+- **Best-effort current reads:** data fetched near-current without a global snapshot.
+- **Per-source consistency:** each source guarantees its own representation via its ETag/version.
+- **Bounded staleness:** data may lag up to a published limit.
+- **Watermarked read model:** projection computed up to a defined event/sequence watermark.
+- **Globally consistent snapshot:** exists only if the architecture genuinely supports multi-source snapshot/transaction protocols; never infer it from parallel calls.
 
-**Hợp đồng phải nói đúng mức bảo đảm thực tế.** Một JSON object đơn lẻ không tự tạo atomicity xuyên nhiều hệ thống.
+**The contract must state the real guarantee level.** A single JSON object does not create atomicity across multiple systems.
 
-## 16. Nguồn có thẩm quyền và quy tắc giải quyết bất đồng
+## 16. Authoritative Sources and Disagreement Resolution Rules
 
-Một field có thể có ở nhiều nơi. Ví dụ `paymentStatus` xuất hiện trong Orders cache, Payments source và Analytics projection. Nên ghi rõ:
+One field may appear in multiple places. For instance, `paymentStatus` shows up in an Orders cache, the Payments source, and an Analytics projection. Specify clearly:
 
-| Trường | Nguồn có thẩm quyền | Bản sao/độ trễ được phép |
+| Field | Authoritative source | Allowed copies/lag |
 | --- | --- | --- |
-| Order lifecycle | Orders | Search index/ERP có thể trễ |
-| Payment ledger state | Payments/Ledger | Orders chỉ lưu summary tham chiếu |
-| Inventory reservation | Inventory | Orders có thể lưu reservation ID |
-| Delivery tracking | Delivery/Carrier adapter | Dashboard cache để hiển thị |
-| Partner-visible entitlement | Authorization policy | Không tin header caller tự đặt |
+| Order lifecycle | Orders | Search index/ERP may lag |
+| Payment ledger state | Payments/Ledger | Orders only stores a reference summary |
+| Inventory reservation | Inventory | Orders may store reservation ID |
+| Delivery tracking | Delivery/Carrier adapter | Dashboard cache for display |
+| Partner-visible entitlement | Authorization policy | Never trust caller-supplied headers |
 
-### Không chọn nguồn “trả trước” làm sự thật
+### Do Not Pick Whichever Source "Responds First" as Truth
 
-Nếu Payments trả chậm 250 ms còn Orders cache trả nhanh 20 ms, dùng Orders cache để trả `paid` chỉ an toàn khi **hợp đồng cho phép freshness đó**. Khi quyết định hoàn tiền, trạng thái ledger có thể phải được xác minh theo nguồn authoritative.
+If Payments takes 250 ms while the Orders cache responds in 20 ms, using the Orders cache to return `paid` is safe only when **the contract allows that freshness**. When approving a refund, ledger state may need direct verification from the authoritative source.
 
-### Đối soát khác phân tích lỗi HTTP
+### Reconciliation Differs from HTTP Error Parsing
 
-Một response Payments `503` không chứng minh thanh toán `failed`. Nó chỉ cho biết **không lấy được trạng thái từ nguồn**, nên business state phải là unknown/pending verification theo chính sách, không tự chuyển sang thất bại nghiệp vụ.
+A Payments `503` response does not prove a payment is `failed`. It only means **status could not be fetched from the source**, so business state must be unknown/pending verification per policy—never auto-converted to a business failure.
 
-## 17. Thiết kế định danh và phép nối dữ liệu liên hệ
+## 17. Designing Identifiers and Relational Joins
 
-Aggregator thường phải nối theo ID:
+Aggregators often join by ID:
 
 ~~~text
 Order ord_517
@@ -505,22 +506,22 @@ Order ord_517
   deliveryId      = del_29
 ~~~
 
-Không phải hệ thống nào cũng dùng `orderId` làm khóa tìm kiếm trực tiếp. Cần thỏa thuận:
+Not every system uses `orderId` as a direct lookup key. Agree on:
 
-- Có one-to-one hay one-to-many giữa order và payments?
-- Một order có thể có nhiều refunds?
-- Một order có thể tách nhiều kiện giao?
-- Một reservation có thể gắn nhiều dòng hàng không?
-- Identifier có unique toàn cầu hay chỉ trong tenant?
-- Null ID nghĩa chưa tạo, không áp dụng, hay bị thiếu dữ liệu?
-- Khi record source đã bị xóa, aggregator phải biểu diễn thế nào?
-- ID nội bộ nào không được công khai?
+- Is the relationship one-to-one or one-to-many between order and payments?
+- Can one order have multiple refunds?
+- Can one order split into multiple shipments?
+- Can one reservation span multiple line items?
+- Are identifiers globally unique or tenant-scoped?
+- Does a null ID mean not yet created, not applicable, or missing data?
+- When a source record is deleted, how must the aggregator represent it?
+- Which internal IDs must stay private?
 
-### Mối quan hệ one-to-many
+### One-to-Many Relationships
 
-Một order có thể có hai lần capture và một refund. Nếu aggregator chọn `payments[0]` theo thứ tự phản hồi không được bảo đảm rồi kết luận “paid”, đó là bug nghiệp vụ.
+An order may have two captures and one refund. If the aggregator blindly picks `payments[0]` in arbitrary response order and concludes "paid," that is a business bug.
 
-Một schema rõ hơn:
+A clearer schema:
 
 ~~~json
 {
@@ -534,78 +535,78 @@ Một schema rõ hơn:
 }
 ~~~
 
-Các con số ở đây minh họa. Quy tắc net amount, currency, partial refund và trạng thái settled phải được Payments/Ledger định nghĩa; không tự cộng những dòng event không cùng scope hoặc đơn vị.
+These numbers are illustrative. Rules for net amounts, currencies, partial refunds, and settled states must be defined by Payments/Ledger; never sum event lines across mismatched scopes or units.
 
-## 18. API tổng hợp không nên trở thành database join qua mạng
+## 18. Aggregated APIs Should Not Become Network Database Joins
 
-Một cách thiết kế gây vấn đề:
+A problematic design pattern:
 
 ~~~text
 GET /customer-dashboards/{id}
   → GET 50 orders
-  → cho mỗi order:
+  → for each order:
       GET customer
       GET payment
       GET delivery
       GET inventory
-  → merge thành 50 rows
+  → merge into 50 rows
 ~~~
 
-Nếu mỗi order có bốn lời gọi, riêng bước thứ hai tạo khoảng 200 upstream requests. Lặp qua mạng thay cho join cục bộ có thể làm:
+With four calls per order, the second step alone fires roughly 200 upstream requests. Looping over the network instead of local joins causes:
 
-- Tail latency cao, connection pool cạn.
-- Cache misses và retry tăng tải.
-- Thiếu snapshot consistency trên 50 orders.
-- Gặp lỗi một phần khó map vào từng row.
-- Tăng số log/traces/charges.
-- Tạo rủi ro cascading failure khi Payments chậm.
+- High tail latency and connection pool exhaustion.
+- Cache misses and retries amplifying load.
+- Lack of snapshot consistency across the 50 orders.
+- Difficulty mapping partial failures per row.
+- Inflated log/trace/billing volumes.
+- Cascading failure risk when Payments slows down.
 
-### Các lựa chọn giảm số lời gọi
+### Options to Reduce Call Volume
 
-- **Bulk endpoint:** `POST /internal/payments/batch-lookup` nếu provider hỗ trợ và đúng semantics.
-- **Query by collection:** lấy payments cho một tập order IDs với giới hạn.
-- **Dataloader-style batching:** gộp lookup theo request và scope.
-- **Read model/projection:** dựng summary trước từ domain events.
-- **Client selection:** chỉ yêu cầu sections cần hiển thị.
-- **Pagination:** không trả cả 10.000 orders trong một response.
+- **Bulk endpoints:** `POST /internal/payments/batch-lookup` if the provider supports it with clear semantics.
+- **Collection queries:** fetch payments for a bounded set of order IDs.
+- **Dataloader-style batching:** coalesce lookups per request and scope.
+- **Read models/projections:** pre-build summaries from domain events.
+- **Client selection:** request only the sections actually displayed.
+- **Pagination:** never return 10,000 orders in one response.
 
-Không tự thiết kế một batch GET có request body nếu hạ tầng không hỗ trợ rõ; có thể dùng POST cho query operation theo hợp đồng cụ thể và cần chú ý cache/idempotency semantics.
+Do not invent a batch GET with a request body unless your infrastructure explicitly supports it; using POST for query operations under a clear contract is fine, provided cache and idempotency semantics are addressed.
 
-## 19. Cache giúp giảm phụ thuộc nhưng phải mang semantics rõ ràng
+## 19. Caching Reduces Dependencies but Requires Explicit Semantics
 
-Một cách giảm fan-out là cache một số sections:
+One way to shrink fan-out is caching selected sections:
 
 ~~~text
-GET order → fresh từ Orders
-GET payment → fresh từ Payments
-GET delivery ETA → cache 30 giây
-GET loyalty points → cache 5 phút
+GET order → fresh from Orders
+GET payment → fresh from Payments
+GET delivery ETA → cache 30 seconds
+GET loyalty points → cache 5 minutes
 ~~~
 
-Cache có thể cải thiện latency và giảm load, nhưng thêm câu hỏi:
+Caching improves latency and cuts load, yet raises questions:
 
-- Cache key có bao gồm tenant, principal/entitlements, locale, API version và query params liên quan không?
-- TTL có phù hợp tính nhạy cảm của field?
-- Có cơ chế invalidation khi state quan trọng đổi không?
-- Data stale có được phép dùng để ra quyết định tài chính không?
-- Có thừa hưởng field-level authorization khi cache entry được chia sẻ không?
-- Cache stampede có làm upstream sụp khi entry hết hạn đồng loạt không?
-- Response có `Cache-Control`, `Vary` và ETag đúng representation không?
-- Có thể trả stale-while-revalidate theo chính sách đã công bố không?
+- Does the cache key include tenant, principal/entitlements, locale, API version, and relevant query params?
+- Does the TTL match field sensitivity?
+- Is there invalidation when critical states change?
+- May stale data ever drive financial decisions?
+- Does shared caching preserve field-level authorization?
+- Can cache stampedes crash upstreams when entries expire together?
+- Do responses set `Cache-Control`, `Vary`, and ETags matching the representation?
+- Can `stale-while-revalidate` be served per published policy?
 
-### Cảnh báo về cached `null`
+### Warning About Cached `null`
 
-Nếu Payments lỗi lúc cache miss, không nên lưu `payment.state=null` quá lâu như một kết luận nghiệp vụ. Cần phân biệt **negative cache cho resource thật sự không tồn tại** với **lỗi không lấy được nguồn**; TTL và invalidation khác nhau.
+If Payments fails during a cache miss, never store `payment.state=null` for long as a business conclusion. Distinguish **negative caching for genuinely non-existent resources** from **failures reaching the source**; TTLs and invalidation differ.
 
-### Security của cache
+### Cache Security
 
-Nếu org_a và org_b có chung `orderId` dạng nội bộ hoặc cache key không chứa tenant, response có thể rò dữ liệu giữa tổ chức. Cache là **một ranh giới dữ liệu có phân quyền**, không chỉ là tối ưu hiệu năng.
+If `org_a` and `org_b` collide on an internal `orderId` or cache keys omit tenant scope, responses can leak data across organizations. A cache is an **authorized data boundary**, not merely a performance optimization.
 
-## 20. Tổng hợp dữ liệu lớn: phân trang và giới hạn payload
+## 20. Aggregating Large Datasets: Pagination and Payload Limits
 
-Một endpoint trả dashboard 1.000 đơn, mỗi đơn có payment transactions và tracking events, có thể tạo response rất lớn.
+An endpoint returning a dashboard of 1,000 orders, each with payment transactions and tracking events, can produce huge responses.
 
-Một contract phù hợp có thể:
+A suitable contract:
 
 ~~~http
 GET /v1/customer-order-overviews/cus_104?limit=50&cursor=opaque_1 HTTP/1.1
@@ -627,44 +628,45 @@ Accept: application/json
 }
 ~~~
 
-### Nhiều nguồn có pagination khác nhau
+### Multiple Sources with Different Pagination Models
 
-Nếu Orders dùng cursor còn Delivery dùng offset và Payments có nhiều transactions, aggregator không thể tự “lấy trang 1 mỗi nơi rồi zip theo index” mà bảo đảm dữ liệu đúng. Cần **source-of-truth ordering**, join keys, snapshot marker hoặc một read model.
+If Orders uses cursors while Delivery uses offsets and Payments has multiple transactions, the aggregator cannot simply "fetch page 1 everywhere and zip by index" while guaranteeing correctness. You need **source-of-truth ordering**, join keys, snapshot markers, or a read model.
 
-Các quyết định phải công bố:
+Decisions to publish:
 
-- Query dựa trên tập nguồn nào (ví dụ Orders là driving collection)?
-- Sort/filter mặc định và tie-breaker là gì?
-- Cursor opaque gắn với tenant, filter, sort và version không?
-- Khi dữ liệu thay đổi giữa hai trang, có thể lặp/mất item không?
-- Khi một section của một row bị lỗi, toàn trang hay chỉ row đó partial?
-- Giới hạn tối đa page size, nested expansion, timeout và cost.
-- Nếu muốn đầy đủ và nhất quán qua nhiều trang, có snapshot/export job không?
+- Which source defines the driving collection (e.g., Orders)?
+- What are the default sort/filter and tie-breaker?
+- Is the opaque cursor bound to tenant, filter, sort, and version?
+- When data mutates between pages, can items repeat or drop?
+- When one section of a row fails, does the whole page fail or only that row turn partial?
+- Maximum limits on page size, nested expansions, timeouts, and cost.
+- If cross-page completeness and consistency are required, is there a snapshot/export job?
 
-**Aggregation trên collection thường khó hơn aggregation một resource**, do fan-out tăng cùng số hàng và vấn đề nhất quán ở ranh giới trang.
-## 21. Xác thực tại aggregator không đủ cho phân quyền dữ liệu
+**Collection aggregation is typically harder than single-resource aggregation**, because fan-out scales with row count alongside page-boundary consistency issues.
 
-Client gọi tổng hợp qua một credential:
+## 21. Authentication at the Aggregator Is Not Enough for Data Authorization
+
+Clients call the aggregator with one credential:
 
 ~~~http
 GET /v1/order-summaries/ord_517 HTTP/1.1
 Authorization: Bearer <client-access-token>
 ~~~
 
-Nhưng aggregator có thể dùng **service-to-service credentials** để gọi Payments, Inventory và Delivery. Nó có khả năng đọc rộng hơn client. Đây là nguy cơ **confused deputy**: một thành phần có quyền cao thực hiện truy xuất hộ caller mà không kiểm tra caller có thật sự được phép xem dữ liệu đó không.
+Yet the aggregator may use **service-to-service credentials** to call Payments, Inventory, and Delivery, holding broader read privileges than the client. This creates a **confused deputy** risk: a privileged component fetches data on a caller's behalf without verifying whether the caller is actually authorized to view that data.
 
-Một chuỗi kiểm soát:
+A control chain:
 
-1. Gateway/aggregator xác thực token đúng issuer, audience, hạn và binding nếu có.
-2. Xác định principal, tenant và phạm vi quyền từ **ngữ cảnh tin cậy**.
-3. Kiểm tra caller có quyền xem chính order `ord_517` không.
-4. Với từng section nhạy cảm, kiểm tra **field/object-level authorization**.
-5. Backend gọi upstream bằng danh tính service và truyền claims/delegation đúng chính sách.
-6. Không trả mọi dữ liệu mà service token đọc được cho client.
-7. Áp output filtering/redaction và kiểm soát cache theo principal/scope.
-8. Audit ai yêu cầu dữ liệu, section nào được cấp và lý do từ chối theo mức phù hợp.
+1. Gateway/aggregator validates token issuer, audience, expiration, and binding if applicable.
+2. Determine principal, tenant, and permission scopes from a **trusted context**.
+3. Verify the caller is authorized to view order `ord_517` itself.
+4. For each sensitive section, verify **field/object-level authorization**.
+5. Backend calls upstreams with service identity and passes claims/delegation per policy.
+6. Never return everything the service token can read to the client.
+7. Apply output filtering/redaction and scope caches by principal/scope.
+8. Audit who requested data, which sections were granted, and denial reasons at an appropriate level.
 
-### Không dùng tenant ID do client tự gửi làm bằng chứng quyền
+### Never Trust Client-Supplied Tenant IDs as Proof of Authority
 
 ~~~http
 GET /v1/order-summaries/ord_517 HTTP/1.1
@@ -672,58 +674,58 @@ X-Tenant-Id: org_b
 Authorization: Bearer <token-of-org_a>
 ~~~
 
-Nếu aggregator tin `X-Tenant-Id: org_b` và gọi Payments với service token quyền rộng, org_a có thể thấy dữ liệu org_b. Tenant phải được xác định từ **token/authorization context đã xác minh**, không từ một header tùy ý.
+If the aggregator trusts `X-Tenant-Id: org_b` and calls Payments with a broad service token, `org_a` can view `org_b`'s data. Tenants must come from the **verified token/authorization context**, never an arbitrary header.
 
-### Không tùy tiện forward bearer token
+### Do Not Blindly Forward Bearer Tokens
 
-Forward trực tiếp client token tới upstream có thể sai audience/scope hoặc làm rò token qua logs; dùng delegation/token exchange hoặc trusted propagation theo kiến trúc IAM. Nhưng nếu dùng service token, vẫn phải **duy trì quyền của principal gốc** trong quyết định trả dữ liệu.
+Forwarding client tokens directly upstream can mismatch audience/scope or leak tokens in logs; use delegation/token exchange or trusted propagation per your IAM architecture. Even when using service tokens, **preserve the original principal's permissions** when deciding what data to return.
 
-## 22. Lỗi quyền trên một section không phải chỉ là “dịch vụ chậm”
+## 22. Permission Errors on One Section Are Not Just "Slow Service"
 
-Giả sử caller được xem order nhưng không được xem thông tin payment. API tổng hợp phải quyết định ngay từ thiết kế:
+Suppose a caller can view the order but not payment information. The aggregated API must decide upfront:
 
-- **Omit** payment section theo hợp đồng về projection/quyền.
-- **Đánh dấu restricted** nếu việc tiết lộ rằng section tồn tại đã được cho phép.
-- **Từ chối toàn request** nếu mục tiêu endpoint bắt buộc có quyền với payment.
-- **Tạo endpoint/projection khác** cho nhóm quyền khác, nếu phù hợp.
+- **Omit** the payment section per projection/permission contract.
+- **Mark as restricted** if disclosing the section's existence is allowed.
+- **Reject the entire request** if the endpoint's purpose requires payment access.
+- **Expose separate endpoints/projections** for different permission tiers, if suitable.
 
-Không tự chọn `payment.availability="unavailable"` với `reasonCode="UPSTREAM_TIMEOUT"` khi sự thật là quyền bị từ chối; như vậy gây sai nhận định vận hành và có thể làm client retry vô ích.
+Never return `payment.availability="unavailable"` with `reasonCode="UPSTREAM_TIMEOUT"` when the real cause is denied permission; that misleads operations and triggers pointless client retries.
 
-Ngược lại, một error quá chi tiết như “Payment pay_881 thuộc tenant org_b” có thể làm lộ metadata. **Thông tin nào được tiết lộ về lỗi quyền cũng cần review**.
+Conversely, overly detailed errors like "Payment pay_881 belongs to tenant org_b" leak metadata. **What is disclosed about authorization failures also requires review.**
 
-### Thử nghiệm phân quyền theo hai tenant
+### Cross-Tenant Authorization Test Cases
 
 | Principal | Order | Payment | Expected |
 | --- | --- | --- | --- |
-| Reader org_a | Order org_a | Payment org_a, được cấp | Thấy projection phù hợp |
-| Reader org_a | Order org_b | Payment org_b | Bị từ chối/che giấu, không lộ dữ liệu |
-| Reader org_a không có payment scope | Order org_a | Payment org_a | Không thấy field ngoài quyền |
-| Admin org_a | Order org_b | Payment org_b | Không tự vượt tenant chỉ vì role admin org_a |
+| Reader org_a | Order org_a | Payment org_a, granted | Sees appropriate projection |
+| Reader org_a | Order org_b | Payment org_b | Denied/hidden without leaking data |
+| Reader org_a without payment scope | Order org_a | Payment org_a | Unauthorized fields omitted |
+| Admin org_a | Order org_b | Payment org_b | Never crosses tenants just for being org_a admin |
 
-Mỗi test cần xác minh **không có dữ liệu nhạy cảm trong body, headers, cache hoặc logs**, không chỉ HTTP status.
+Every test must verify **no sensitive data leaks in bodies, headers, caches, or logs**, not just the HTTP status.
 
-## 23. Deadline của toàn request phải được chia theo đường phụ thuộc
+## 23. Overall Request Deadlines Must Be Budgeted Across the Dependency Path
 
-Client đặt deadline 1.000 ms cho một lời gọi summary. Nếu aggregator dành 900 ms chờ Orders rồi cho Payments một timeout 900 ms khác, tổng có thể vượt thời hạn client rất xa.
+Suppose a client sets a 1,000 ms deadline for a summary call. If the aggregator spends 900 ms waiting on Orders and then gives Payments another 900 ms timeout, total latency far exceeds the client's budget.
 
-Một chiến lược:
+One strategy:
 
 ~~~text
 Client deadline: 1000 ms
 Gateway/network budget: 100 ms
 Aggregator processing + serialization: 100 ms
-Upstream time budget còn lại: 800 ms
+Remaining upstream time budget: 800 ms
 
-Orders: tối đa 200 ms
-Payment/Inventory/Delivery: chạy song song trong khoảng còn lại
+Orders: max 200 ms
+Payment/Inventory/Delivery: run in parallel within remaining budget
 Return/cancel before client deadline
 ~~~
 
-Những số trên **chỉ minh họa**. Deadline phù hợp phụ thuộc mạng, tỉ lệ lỗi, phân phối latency và contract SLO.
+These numbers are **illustrative only**. Appropriate deadlines depend on network conditions, error rates, latency distributions, and contract SLOs.
 
-### Truyền deadline, không reset tùy ý
+### Propagate Deadlines Instead of Resetting Them Arbitrarily
 
-Một SDK hoặc service có thể truyền deadline còn lại qua ngữ cảnh request. Tại mỗi bước:
+An SDK or service can propagate remaining deadlines through the request context. At each step:
 
 ~~~text
 remaining = min(local_cap, parent_deadline - now)
@@ -731,106 +733,107 @@ if remaining <= 0:
     stop starting new work
 ~~~
 
-Đây là **pseudocode**, không phải API chuẩn của một thư viện. Khi client hủy request, aggregator nên cancel những upstream calls không còn cần thiết nếu giao thức/driver hỗ trợ; không để công việc vô ích tiếp tục ăn pool.
+This is **pseudocode**, not a standard library API. When the client cancels a request, the aggregator should cancel unnecessary upstream calls if the protocol/driver supports it; avoid letting wasted work tie up connection pools.
 
-### Tính cả thời gian chờ pool và queue
+### Account for Pool Wait and Queueing Time
 
-Một upstream timeout 300 ms thường được hiểu sai nếu HTTP client dành 500 ms chờ connection pool rồi mới tính read timeout 300 ms. Cần đo và ràng buộc **connection acquisition, connect, TLS, read và total call** theo thư viện sử dụng.
+A 300 ms upstream timeout is frequently misunderstood when an HTTP client spends 500 ms waiting for a connection pool before starting the 300 ms read timeout. Measure and bound **connection acquisition, connect, TLS, read, and total call duration** per your HTTP client library.
 
-## 24. Retry có thể nhân fan-out và gây sập dây chuyền
+## 24. Retries Can Multiply Fan-Out and Cause Cascading Failures
 
-Giả sử client retry aggregation 3 lần. Mỗi request aggregation gọi 4 upstream. Bản thân aggregator lại retry mỗi upstream tối đa 2 lần:
+Suppose the client retries the aggregation endpoint 3 times. Each aggregation request calls 4 upstreams. The aggregator itself retries each upstream up to 2 times:
 
 ~~~text
-Một logical client request
-→ tối đa 3 aggregate attempts
-→ 4 upstreams mỗi attempt
-→ tối đa 2 upstream attempts mỗi source
+One logical client request
+→ up to 3 aggregate attempts
+→ 4 upstreams per attempt
+→ up to 2 upstream attempts per source
 
 3 × 4 × 2 = 24 outbound attempts
 ~~~
 
-Đây là **upper bound sàng lọc của mô hình đơn giản**, không phải mọi request đều tạo 24 calls. Nhưng nó minh họa **retry amplification**.
+This is a **rough upper bound for a simplified model**, not every request creates 24 calls. Yet it illustrates **retry amplification**.
 
-Nếu upstream đang quá tải, retry ngay có thể làm tình hình xấu thêm.
+If an upstream is already overloaded, immediate retries worsen the outage.
 
-### Thiết kế retry budget
+### Designing a Retry Budget
 
-- Chỉ retry lỗi có khả năng tạm thời theo contract.
-- Dùng backoff với jitter và cap.
-- Tôn trọng `Retry-After` khi hợp lệ, nhưng không vượt total deadline vô hạn.
-- Hạn chế số tầng được phép retry; tránh client, gateway, aggregator và SDK cùng retry độc lập.
-- Áp retry budget theo request/tenant/upstream.
-- Không retry một source khi dữ liệu chỉ bổ trợ và fallback đã đủ dùng.
-- Với thao tác ghi, chỉ retry khi có idempotency/reconciliation an toàn.
-- Dùng metrics retry attempts và request amplification.
+- Retry only errors likely to be transient per contract.
+- Use backoff with jitter and caps.
+- Honor `Retry-After` when valid, without extending past the total deadline indefinitely.
+- Limit which layers are allowed to retry; avoid independent retries across client, gateway, aggregator, and SDK simultaneously.
+- Enforce retry budgets per request/tenant/upstream.
+- Skip retrying a source when data is purely supplemental and fallback suffices.
+- For write operations, retry only with safe idempotency/reconciliation.
+- Track metrics for retry attempts and request amplification.
 
-### Hedged requests cũng có giá
+### Hedged Requests Also Have a Cost
 
-Gửi bản sao request tới một replica khác để giảm tail latency có thể hữu ích cho read-only/idempotent calls khi hạ tầng và provider cho phép. Nhưng hedging **nhân tải**, có thể làm cả hai replica chậm, và không an toàn cho non-idempotent writes. Không dùng nó như mặc định cho mọi upstream.
+Sending a duplicate request to another replica to reduce tail latency can help read-only/idempotent calls when infrastructure and providers permit. However, hedging **multiplies load**, risking slowing down both replicas, and is unsafe for non-idempotent writes. Do not enable it by default for every upstream.
 
-## 25. Circuit breaker, bulkhead và fallback: ba cơ chế khác nhau
+## 25. Circuit Breaker, Bulkhead, and Fallback: Three Distinct Mechanisms
 
-| Cơ chế | Mục tiêu | Ví dụ |
+| Mechanism | Goal | Example |
 | --- | --- | --- |
-| **Circuit breaker** | Ngừng/giảm gọi một dependency đang lỗi theo policy, kiểm tra phục hồi có kiểm soát | Payments liên tục timeout, tạm fail fast |
-| **Bulkhead** | Cô lập tài nguyên để lỗi/tải một dependency không chiếm hết capacity | Pool riêng và max concurrency cho Delivery |
-| **Fallback** | Trả một giá trị/representation thay thế **được phép về nghiệp vụ** | ETA cache cũ có thời điểm và nhãn stale |
-| **Timeout/deadline** | Chặn chờ vô hạn | Mỗi call chỉ dùng budget còn lại |
-| **Load shedding** | Từ chối bớt tải trước khi toàn hệ thống sụp | Trả `503`/`429` theo policy |
+| **Circuit breaker** | Stop/reduce calls to a failing dependency per policy, probing recovery carefully | Payments keeps timing out; fail fast temporarily |
+| **Bulkhead** | Isolate resources so one dependency's load/failure cannot exhaust all capacity | Separate pool and max concurrency for Delivery |
+| **Fallback** | Return a **business-permitted** alternative value/representation | Cached ETA with timestamp and stale label |
+| **Timeout/deadline** | Prevent unbounded waiting | Each call uses only remaining budget |
+| **Load shedding** | Reject excess load before total system collapse | Return `503`/`429` per policy |
 
-### Circuit breaker không biến lỗi thành dữ liệu đúng
+### Circuit Breakers Do Not Turn Errors into Valid Data
 
-Khi Payments bị mở circuit, không nên tự trả `payment.state="unpaid"`. Đó là suy luận sai. Có thể trả `unavailable` nếu contract cho phép hoặc thất bại toàn endpoint nếu payment state bắt buộc.
+When the Payments circuit opens, never default to `payment.state="unpaid"`. That is a false inference. Return `unavailable` if the contract permits, or fail the whole endpoint if payment state is mandatory.
 
-### Bulkhead giúp tránh cascading failure
+### Bulkheads Prevent Cascading Failures
 
-Nếu Delivery luôn mất 3 giây và aggregator có 100 worker threads chung, request đồng thời có thể chiếm hết threads khiến **Orders-only** flows cũng chậm. Giới hạn concurrent Delivery calls và phân tách tài nguyên có thể giữ các use case cốt lõi hoạt động.
+If Delivery starts taking 3 seconds and the aggregator shares 100 worker threads across everything, concurrent requests can tie up all threads, slowing down **Orders-only** flows too. Capping concurrent Delivery calls and isolating pools keeps core use cases running.
 
-### Circuit threshold cần được đo
+### Circuit Thresholds Must Be Measured
 
-Không có ngưỡng universal như “5 lỗi thì luôn mở 30 giây”. Chọn cửa sổ quan sát, tối thiểu request, probe capacity và thời gian mở phù hợp load/SLO. Một circuit breaker sai cấu hình có thể làm dependency đã phục hồi vẫn bị chặn quá lâu.
-## 26. Backpressure và quota tại API tổng hợp
+There is no universal threshold like "always open for 30 seconds after 5 errors." Tune observation windows, minimum request volume, probe capacity, and open durations to match load and SLOs. A misconfigured circuit breaker can block an already-recovered dependency for too long.
 
-Với fan-out, inbound rate limit nên phản ánh **chi phí downstream**, không chỉ số HTTP requests từ client.
+## 26. Backpressure and Quotas at the Aggregated API
 
-Một endpoint:
+With fan-out, inbound rate limits should reflect **downstream cost**, not just raw HTTP request counts from clients.
+
+Consider endpoints:
 
 ~~~text
-GET /order-summaries/{id}             → chi phí nhỏ, 4 upstream calls
-GET /customer-overviews?limit=100     → chi phí lớn, có thể 100+ lookups
-POST /rebuild-customer-view           → job tốn tài nguyên
+GET /order-summaries/{id}             → low cost, 4 upstream calls
+GET /customer-overviews?limit=100     → high cost, potentially 100+ lookups
+POST /rebuild-customer-view           → resource-heavy job
 ~~~
 
-Nếu ba operation có cùng quota 1.000 requests/phút, một partner có thể chiếm capacity bằng operation nặng dù không vượt giới hạn số request.
+If all three share a flat quota of 1,000 requests/minute, a partner can saturate capacity using heavy operations without tripping the request count limit.
 
-### Một số guardrails
+### Guardrails to Consider
 
-- Page size và nested expansion limit.
-- Concurrency limit theo tenant, operation và upstream.
-- Cost units cho các query lớn nếu phù hợp.
-- Queue/bulkhead và bounded waiting.
-- Quota riêng cho live reads và backfill/rebuild.
-- Cache/batching để giảm chi phí trung bình.
-- Trả lỗi `429` hoặc `503` với thông tin retry phù hợp, không tràn tài nguyên.
+- Page size and nested expansion limits.
+- Concurrency limits per tenant, operation, and upstream.
+- Cost units for large queries where appropriate.
+- Queues/bulkheads with bounded waiting.
+- Separate quotas for live reads vs. backfills/rebuilds.
+- Caching/batching to cut average cost.
+- Return `429` or `503` with appropriate retry guidance rather than exhausting resources.
 
-**Giới hạn chi phí phải được đo và kiểm thử**, không chỉ ghi con số mong muốn trong OpenAPI.
+**Cost limits must be measured and tested**, not merely written down as wishful numbers in OpenAPI.
 
-## 27. Backend for Frontend và GraphQL: lựa chọn tùy kiểu client
+## 27. Backend for Frontend and GraphQL: Client-Driven Options
 
 ### BFF
 
-Một mobile BFF có thể trả payload gọn:
+A mobile BFF can return a lean payload:
 
 ~~~json
 {
   "orderId": "ord_517",
-  "headline": "Đang giao",
+  "headline": "In transit",
   "eta": "2026-12-02T10:00:00Z"
 }
 ~~~
 
-Trong khi partner ERP cần:
+Whereas a partner ERP needs:
 
 ~~~json
 {
@@ -842,11 +845,11 @@ Trong khi partner ERP cần:
 }
 ~~~
 
-Tách BFF có thể giảm overfetching và tránh client-specific logic tích tụ trong một universal aggregator. Tuy nhiên nhiều BFF có thể lặp mapping/auth policies nếu không tổ chức tốt.
+Splitting BFFs reduces overfetching and keeps client-specific logic out of a universal aggregator. However, multiple BFFs risk duplicating mapping/auth policies if poorly structured.
 
 ### GraphQL
 
-Một query có thể chọn field:
+A query can select specific fields:
 
 ~~~graphql
 query {
@@ -859,15 +862,15 @@ query {
 }
 ~~~
 
-GraphQL giúp client chọn shape nhưng **không tự giải quyết N+1, latency, authorization, cost limits hoặc consistency**. Resolver gọi từng source mà không batching có thể gây fan-out lớn hơn REST endpoint được thiết kế có chủ đích. Cần dataloader/batching, field-level auth, query complexity và deadline controls.
+GraphQL lets clients pick shapes, yet **does not automatically solve N+1, latency, authorization, cost limits, or consistency**. Unbatched resolvers calling per-record sources can trigger worse fan-out than a purpose-built REST endpoint. You still need dataloaders/batching, field-level auth, query complexity limits, and deadline controls.
 
-### Không có lựa chọn miễn phí
+### No Free Lunch
 
-REST aggregation, BFF và GraphQL đều là cách đặt ranh giới phục vụ client; đánh giá theo **query patterns, security, caching, SDK, vận hành và domain ownership**, không theo xu hướng công nghệ.
+REST aggregation, BFFs, and GraphQL are all ways of placing client-facing boundaries; choose based on **query patterns, security, caching, SDKs, operations, and domain ownership**, not tech trends.
 
-## 28. Materialized read model: chuyển fan-out khỏi critical path
+## 28. Materialized Read Models: Moving Fan-Out Off the Critical Path
 
-Thay vì GET gọi trực tiếp bốn dịch vụ, một projection worker có thể nhận events để xây `OrderSummaryReadModel`:
+Instead of having GET call four services live, a projection worker can consume events to build `OrderSummaryReadModel`:
 
 ~~~mermaid
 flowchart LR
@@ -881,52 +884,52 @@ flowchart LR
     A --> M
 ~~~
 
-### Lợi ích
+### Benefits
 
-- Read path thường chỉ truy vấn một datastore.
-- Tail latency bớt phụ thuộc vào trực tiếp các upstream lúc nhận request.
-- Dễ tối ưu query/pagination/index cho dashboard.
-- Batching và precomputation giảm cost khi client đọc nhiều lần.
+- Read paths typically query a single datastore.
+- Tail latency depends far less on live upstream health at request time.
+- Easier to optimize queries/pagination/indexes for dashboards.
+- Batching and precomputation cut costs for read-heavy clients.
 
-### Chi phí
+### Costs
 
-- **Eventual consistency:** projection có thể trễ nguồn.
-- **Event loss/replay:** cần outbox, checkpoint, dedup và recovery.
-- **Ordering:** cần resource version/sequence và reconciliation.
-- **Schema evolution:** event types/fields có thể thay đổi.
-- **Backfill:** dựng lại projection từ snapshot/change feed.
-- **Authorization:** projection chứa dữ liệu từ nhiều domain và tenant, cần kiểm soát.
-- **Storage/operations:** phát sinh datastore và pipeline phải quản trị.
+- **Eventual consistency:** projections can lag behind sources.
+- **Event loss/replay:** requires outboxes, checkpoints, dedup, and recovery.
+- **Ordering:** requires resource versions/sequences and reconciliation.
+- **Schema evolution:** event types/fields can change.
+- **Backfills:** rebuilding projections from snapshots/change feeds.
+- **Authorization:** projections combine multi-domain, multi-tenant data and need strict access control.
+- **Storage/operations:** adds another datastore and pipeline to maintain.
 
-### Watermark và freshness
+### Watermarks and Freshness
 
-Nếu endpoint đọc projection, công bố `asOf` hoặc `sourceWatermarks` khi có thể, để client hiểu trạng thái cập nhật. Không báo “real-time” nếu read model có lag.
+When an endpoint reads from a projection, expose `asOf` or `sourceWatermarks` where feasible so clients understand update currency. Never claim "real-time" if the read model lags.
 
-## 29. Khi endpoint tổng hợp có ghi dữ liệu: đừng nhầm với transaction phân tán
+## 29. When an Aggregated Endpoint Writes Data: Do Not Mistake It for a Distributed Transaction
 
-Một yêu cầu “Xác nhận đơn” có thể kéo theo:
+A "Confirm Order" request might trigger:
 
 ~~~text
-1. Orders chuyển pending → confirming
-2. Inventory giữ hàng
-3. Payments capture
-4. Delivery tạo vận đơn
-5. Orders chuyển confirmed
+1. Orders transitions pending → confirming
+2. Inventory reserves stock
+3. Payments captures funds
+4. Delivery creates shipment
+5. Orders transitions to confirmed
 ~~~
 
-Nếu bước 3 thành công nhưng bước 4 thất bại, không thể chỉ trả `500` rồi giả sử toàn bộ transaction rollback. Các hệ thống có thể đã commit độc lập.
+If step 3 succeeds and step 4 fails, you cannot simply return `500` and assume the entire transaction rolled back. Individual systems may have committed independently.
 
-### Cần workflow/orchestration rõ
+### Requires Explicit Workflow/Orchestration
 
-- State machine/job ID ghi tiến độ.
-- Idempotency key cho cùng ý định.
-- Outbox/event delivery bền vững.
-- Retry từng bước có budget và loại lỗi rõ.
-- Compensation khả thi (release reservation, refund) **không đồng nghĩa undo tuyệt đối**.
-- Reconciliation để phát hiện state lệch giữa các service.
-- Tách HTTP acknowledgment khỏi business completion.
+- State machine/job ID tracking progress.
+- Idempotency key for the same intent.
+- Durable outbox/event delivery.
+- Per-step retries with explicit budgets and error classifications.
+- Feasible compensations (release reservation, refund) **which do not mean absolute undo**.
+- Reconciliation to detect cross-service state drift.
+- Separating HTTP acknowledgment from business completion.
 
-Một API có thể trả:
+An API can return:
 
 ~~~http
 HTTP/1.1 202 Accepted
@@ -939,11 +942,11 @@ Content-Type: application/json
 }
 ~~~
 
-`202` chỉ chấp nhận job; client theo dõi terminal result. Nếu contract nói đồng bộ, cần đủ bảo đảm để trả success mà không tạo kết quả mập mờ. **Aggregation đọc và orchestration ghi có hồ sơ rủi ro rất khác**, không nên dùng chung một kiểu error-handling sơ sài.
+`202` only acknowledges the job; the client tracks the terminal outcome. If the contract promises synchronous execution, ensure enough guarantees to report success without creating ambiguous outcomes. **Read aggregation and write orchestration have vastly different risk profiles** and must not share naive error handling.
 
-## 30. Trích đoạn OpenAPI cho API tổng hợp có partial metadata
+## 30. OpenAPI Excerpt for an Aggregated API with Partial Metadata
 
-Một mô tả OpenAPI 3.1 rút gọn:
+An abbreviated OpenAPI 3.1 specification:
 
 ~~~yaml
 openapi: 3.1.0
@@ -999,11 +1002,11 @@ paths:
   /v1/order-summaries/{orderId}:
     get:
       operationId: getOrderSummary
-      summary: Đọc bản tổng hợp đơn hàng
+      summary: Read aggregated order summary
       description: >
-        Dữ liệu được tổng hợp từ nhiều nguồn.
-        Một response 200 có thể partial nếu core order vẫn hợp lệ.
-        Trường availability phải được kiểm tra trước khi dùng data.
+        Data is aggregated from multiple sources.
+        A 200 response may be partial if the core order remains valid.
+        The availability field must be checked before reading data.
       security:
         - bearerAuth: []
       parameters:
@@ -1014,37 +1017,38 @@ paths:
             type: string
       responses:
         '200':
-          description: Summary hoàn chỉnh hoặc một phần theo hợp đồng
+          description: Complete or partial summary per contract
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/OrderSummary'
         '401':
-          description: Không có credential hợp lệ
+          description: Missing valid credentials
         '403':
-          description: Không đủ quyền
+          description: Insufficient permissions
         '404':
-          description: Không có hoặc không công bố order
+          description: Order missing or not disclosed
         '429':
-          description: Vượt rate limit
+          description: Rate limit exceeded
         '502':
-          description: Lỗi giao tiếp upstream
+          description: Upstream communication error
         '503':
-          description: Tạm không phục vụ được
+          description: Temporarily unavailable
         '504':
-          description: Timeout upstream qua gateway
+          description: Upstream timeout via gateway
 ~~~
 
-Trích đoạn này **chỉ minh họa**, chưa có tất cả sections, field-level auth, Problem Details, scopes, cache/ETag, retry policy, freshness SLA và schema của các error responses. Mỗi provider phải đồng bộ mô tả với runtime và hoàn thiện contract tests.
+This excerpt is **illustrative only**, omitting remaining sections, field-level auth, Problem Details, scopes, caching/ETag, retry policies, freshness SLAs, and error response schemas. Each provider must keep specs synchronized with runtime behavior and complete contract tests.
 
-### OpenAPI không tự bảo đảm “partial đúng”
+### OpenAPI Alone Does Not Guarantee "Accurate Partial Data"
 
-Schema có thể kiểm tra `availability` là enum hợp lệ, nhưng không tự xác minh `payment.data` tương ứng một payment đã thực sự được xử lý, hoặc `observedAt` phản ánh freshness đã hứa. Cần test nghiệp vụ, source integration và observability.
-## 31. Observability: phải nhìn được từng nhánh của fan-out
+A schema can verify that `availability` is a valid enum value, but it cannot verify that `payment.data` reflects an actually processed payment or that `observedAt` honors promised freshness. Business, source-integration, and observability tests are required.
 
-Một request tổng hợp có thể kết thúc `200` dù một section không lấy được dữ liệu. Vì thế chỉ đo **HTTP success rate của endpoint tổng hợp** sẽ che giấu upstream failure và chất lượng response.
+## 31. Observability: Inspect Every Branch of the Fan-Out
 
-### Tracing xuyên nhiều hop
+An aggregated request can return `200` even when one section failed to load. Measuring only the **HTTP success rate of the aggregated endpoint** hides upstream failures and response degradation.
+
+### Multi-Hop Tracing
 
 ~~~mermaid
 flowchart TD
@@ -1056,130 +1060,130 @@ flowchart TD
     A --> G["Span: compose partial body"]
 ~~~
 
-Một trace hữu ích cho phép xác định:
+A useful trace lets you determine:
 
-- Nhánh nào được gọi, gọi mấy lần?
-- Thời gian chờ connection pool, network, upstream processing từng nhánh?
-- Có retry, hedging, circuit open hay cache hit không?
-- Lỗi là upstream HTTP error, transport exception hay business state?
-- Dữ liệu cuối thuộc version/time nào?
-- Caller nhận response hoàn chỉnh, partial hay error?
-- Trạng thái authorization nào làm section bị ẩn?
+- Which branches ran, and how many times?
+- Connection pool wait, network transit, and upstream processing time per branch?
+- Any retries, hedging, open circuits, or cache hits?
+- Was an error an upstream HTTP error, transport exception, or business state?
+- Which version/timestamp did the final data belong to?
+- Did the caller receive a complete, partial, or error response?
+- Which authorization state hid a section?
 
-### Metrics theo hai cấp
+### Two-Tier Metrics
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| `aggregate_requests_total` | Tổng request vào endpoint |
-| `aggregate_success_full_ratio` | Tỷ lệ response đầy đủ |
-| `aggregate_partial_ratio` | Tỷ lệ response thiếu một số section |
-| `aggregate_failed_ratio` | Tỷ lệ endpoint thất bại |
-| `aggregate_latency_p95/p99` | Latency từ góc nhìn aggregator/client |
-| `fanout_calls_per_request` | Số outbound calls cho một request |
-| `upstream_latency_by_dependency` | Độ trễ theo upstream |
-| `upstream_timeout_rate` | Tỷ lệ timeout và retry |
+| `aggregate_requests_total` | Total inbound requests to endpoint |
+| `aggregate_success_full_ratio` | Ratio of complete responses |
+| `aggregate_partial_ratio` | Ratio of responses missing some sections |
+| `aggregate_failed_ratio` | Endpoint failure ratio |
+| `aggregate_latency_p95/p99` | Latency from aggregator/client perspective |
+| `fanout_calls_per_request` | Outbound calls per request |
+| `upstream_latency_by_dependency` | Latency broken down by upstream |
+| `upstream_timeout_rate` | Timeout and retry rates |
 | `retry_amplification_ratio` | Outbound attempts / logical source calls |
-| `circuit_open_time` | Bao lâu dependency bị ngắt bởi circuit |
-| `bulkhead_rejections` | Số lời gọi bị chặn bởi concurrency cap |
-| `cache_hit_ratio/stale_ratio` | Mức dùng cache và dữ liệu cũ |
-| `source_freshness_lag` | Tuổi dữ liệu so với mốc có thẩm quyền |
-| `authorization_denials` | Từ chối theo policy và loại operation |
+| `circuit_open_time` | Duration dependency was tripped by circuit breaker |
+| `bulkhead_rejections` | Calls rejected by concurrency caps |
+| `cache_hit_ratio/stale_ratio` | Cache utilization and stale-data serving rates |
+| `source_freshness_lag` | Age of data relative to authoritative source |
+| `authorization_denials` | Denials by policy and operation type |
 
-**Một tỷ lệ `200` cao với `partial_ratio` tăng mạnh vẫn là suy giảm chất lượng** nếu người dùng kỳ vọng bản đầy đủ.
+**A high `200` rate alongside rising `partial_ratio` is still a quality degradation** if users expect complete responses.
 
-### Log phải hạn chế dữ liệu nhạy cảm
+### Logs Must Restrict Sensitive Data
 
-Không log toàn bộ JSON từ Payments, token, signed URL, số thẻ hoặc PII. Trace IDs, route template, upstream logical name và code lỗi đã phân loại thường đủ để chẩn đoán. Tránh đưa `orderId` hoặc email vào mọi nhãn metrics vì cardinality cao và rủi ro riêng tư.
+Do not log full JSON payloads from Payments, tokens, signed URLs, card numbers, or PII. Trace IDs, route templates, logical upstream names, and categorized error codes are usually enough for diagnosis. Avoid putting `orderId` or email addresses into metric labels due to high cardinality and privacy risks.
 
-## 32. SLO của endpoint tổng hợp không thể chỉ copy SLO các upstream
+## 32. Aggregated Endpoint SLOs Cannot Simply Copy Upstream SLOs
 
-Một SLO có thể là:
+An SLO might look like:
 
 ~~~text
 GET /v1/order-summaries/{id}
-- 99.5% request có core order và response đúng contract
-- p95 latency <= 450 ms ở mức tải mục tiêu
-- 99% request hiển thị complete sections khi các nguồn sẵn sàng
-- PII/tenant isolation: không có truy cập trái phép được chấp nhận
+- 99.5% of requests have core order and contract-compliant response
+- p95 latency <= 450 ms at target load
+- 99% of requests show complete sections when sources are healthy
+- PII/tenant isolation: zero unauthorized access tolerated
 ~~~
 
-Tất cả con số trên chỉ là **ví dụ mục tiêu**, không phải benchmark chung. Để thiết kế SLO thật cần biết use case và phân phối tải.
+All numbers above are **target examples**, not universal benchmarks. Real SLO design requires knowing the use case and load distribution.
 
-### Phải định nghĩa denominator và điều kiện đo
+### Define Denominators and Measurement Conditions
 
-- Chỉ tính request đã xác thực hợp lệ hay cả `401`?
-- `404` cho order không tồn tại có được tính là hành vi API đúng không?
-- `200 partial` có được tính success cho availability SLI không?
-- Có phân biệt partial do thiếu quyền và partial do timeout?
-- Latency đo từ client, gateway hay service?
-- Có loại trừ traffic test và health check không?
-- Bắt đầu tính từ request đến hay từ lúc lấy được connection pool?
-- Deadline đã được client đặt hay do server áp?
-- Có SLI riêng cho freshness/section availability không?
+- Count only valid authenticated requests or also `401`?
+- Does `404` for a non-existent order count as correct API behavior?
+- Does `200 partial` count as success for the availability SLI?
+- Do we distinguish partial due to missing permissions vs. partial due to timeout?
+- Is latency measured at the client, gateway, or service?
+- Are test traffic and health checks excluded?
+- Does timing start at request arrival or connection pool acquisition?
+- Is the deadline set by the client or enforced by the server?
+- Are there separate SLIs for freshness/section availability?
 
-Một SLO chỉ nói “API uptime 99,9%” không diễn đạt chất lượng của một response được ghép từ nhiều nguồn.
+An SLO stating only "API uptime 99.9%" fails to express the quality of a response assembled from multiple sources.
 
-### Capacity model cần xét tải bùng nổ
+### Capacity Models Must Account for Burst Load
 
-Ví dụ:
+Example:
 
 ~~~text
 Q = 200 requests/s
-Fan-out trung bình F = 4
+Average fan-out F = 4
 Outbound calls/s ≈ Q × F = 800
 
-Nếu retry rate làm tăng trung bình 1.2 attempts/call:
+If retry rate adds an average of 1.2 attempts/call:
 Outbound attempts/s ≈ 800 × 1.2 = 960
 ~~~
 
-Mô hình này giả định không cache, không batching và mỗi lời gọi cùng chi phí. Thực tế phải đo **distribution của F, upstream mix, peak concurrency, cache miss và retries**, không chỉ giá trị trung bình.
+This model assumes no caching, no batching, and equal cost per call. In practice, measure the **distribution of F, upstream mix, peak concurrency, cache misses, and retries**, not just averages.
 
-## 33. Ma trận kiểm thử lỗi nhiều nguồn
+## 33. Multi-Source Failure Test Matrix
 
-Một endpoint tổng hợp cần unit, integration, contract và E2E/fault tests với **những mục tiêu khác nhau**.
+An aggregated endpoint needs unit, integration, contract, and E2E/fault tests targeting **distinct goals**.
 
-| Tình huống | Bằng chứng cần có |
+| Scenario | Required Evidence |
 | --- | --- |
-| Orders thành công, tất cả optional sources thành công | `completeness=complete`, schema đúng |
-| Orders 404 theo quyền/nghiệp vụ | Status public đúng, không gọi lộ nguồn khác |
-| Orders timeout | Fail theo policy, không tạo summary giả |
-| Payments 503 (field bắt buộc) | Không diễn giải là unpaid, có lỗi/fallback đúng |
-| Delivery timeout (field bổ trợ) | Partial và `reasonCode` đúng |
-| Delivery cache stale | Tuổi dữ liệu/`observedAt` rõ, không che stale |
-| Payment 404 khi chưa có record | Business state chính xác, không mặc định unpaid vô căn cứ |
-| Upstream trả body JSON sai schema | Phân loại bad upstream response |
-| Một upstream trả `401/403` | Không forward credential sai hoặc lộ metadata |
-| Caller org_a yêu cầu order org_b | Không có cross-tenant leakage |
-| Aggregator service token có quyền rộng | Field-level auth vẫn chặn caller trái quyền |
-| One-to-many payment/refund | Không chọn record ngẫu nhiên |
-| 100 rows gây N+1 | Fanout bounded/batched, p99 trong budget |
-| Upstream chậm hơn deadline | Cancel/fail fast, không giữ pool vô hạn |
-| Upstream 429 với Retry-After | Retry budget/backoff hợp lệ |
-| Client và aggregator đều retry | Không tạo amplification vượt trần |
-| Circuit open/close | Fail fast và hồi phục có kiểm soát |
-| Cache key thiếu tenant | Test phát hiện trước release |
-| Event read model lag | Response nêu freshness, reconciliation |
-| Schema thêm optional field | SDK/consumer cũ còn hoạt động |
-| Request bị hủy | Không chạy outbound không cần thiết vô hạn |
-| Một upstream chiếm hết pool | Bulkhead giữ route khác hoạt động |
-| Gateway trả 504 | SDK không suy ngược trạng thái nghiệp vụ |
+| Orders succeeds, all optional sources succeed | `completeness=complete`, valid schema |
+| Orders 404 due to permissions/business state | Accurate public status, no calls leaking other sources |
+| Orders times out | Fails per policy, no fabricated summary |
+| Payments 503 (mandatory field) | Never interpreted as unpaid; accurate error/fallback |
+| Delivery timeout (supplemental field) | Partial with accurate `reasonCode` |
+| Delivery cache stale | Data age/`observedAt` accurate, staleness not hidden |
+| Payment 404 when no record yet | Accurate business state, not baselessly defaulted to unpaid |
+| Upstream returns schema-invalid JSON body | Classified as bad upstream response |
+| An upstream returns `401/403` | No bad credential forwarding or metadata leak |
+| Caller org_a requests order org_b | Zero cross-tenant leakage |
+| Aggregator service token has broad permissions | Field-level auth still blocks unauthorized caller |
+| One-to-many payments/refunds | Does not pick an arbitrary record |
+| 100 rows triggering N+1 | Fan-out bounded/batched, p99 within budget |
+| Upstream slower than deadline | Cancels/fails fast, does not hold pool indefinitely |
+| Upstream 429 with Retry-After | Retry budget/backoff respected |
+| Both client and aggregator retry | Does not amplify beyond cap |
+| Circuit opens/closes | Fails fast and recovers controllably |
+| Cache key missing tenant | Caught by tests before release |
+| Event read model lags | Response states freshness, reconciliation exists |
+| Schema adds optional field | Older SDKs/consumers keep working |
+| Client cancels request | Does not leave outbound work running indefinitely |
+| One upstream saturates pool | Bulkhead keeps other routes operational |
+| Gateway returns 504 | SDK does not infer wrong business state |
 
-### Unit vs integration vs contract vs E2E
+### Unit vs. Integration vs. Contract vs. E2E
 
 - **Unit:** data mapping, status classification, deadline slicing, fallback decisions, authorization policy logic.
-- **Integration:** HTTP client tới upstream fake/real test service, timeout/cancel, connection pools, cache tenant key, DB/read-model.
-- **Contract:** status/headers/schema, `completeness`/`availability` và error semantics như provider đã công bố, SDK cũ với enum/fields mới.
-- **E2E/fault:** đi qua gateway–aggregator–source với tài nguyên test, delay một upstream và xác minh client + business outcome.
+- **Integration:** HTTP clients against fake/real test upstreams, timeouts/cancellations, connection pools, tenant cache keys, DB/read models.
+- **Contract:** statuses/headers/schemas, `completeness`/`availability` and error semantics as published, older SDKs with new enums/fields.
+- **E2E/fault:** full path through gateway–aggregator–sources with test resources, delaying one upstream and verifying client + business outcomes.
 
-**Không chỉ chạy happy path của bốn upstream.** Sự khác biệt của aggregation nằm nhiều nhất ở cách nó ứng xử khi một nhánh không bình thường.
+**Do not run only the four-upstream happy path.** Aggregation's true behavior shows up most clearly when one branch behaves abnormally.
 
-## 34. API tổng hợp phải giữ khả năng tương thích theo thời gian
+## 34. Aggregated APIs Must Maintain Compatibility Over Time
 
-Aggregator có thể che việc tách/gộp internal services, đây là lợi ích. Nhưng nếu public representation phơi bày quá nhiều chi tiết nội bộ, mọi thay đổi service source sẽ thành breaking change.
+An aggregator can hide internal service splits/merges, which is a benefit. Yet if the public representation leaks too many internal details, every source service change becomes a breaking change.
 
-### Một hợp đồng công khai nên hướng nghiệp vụ
+### Keep Public Contracts Business-Oriented
 
-Thay vì:
+Instead of:
 
 ~~~json
 {
@@ -1188,7 +1192,7 @@ Thay vì:
 }
 ~~~
 
-nên có các field với semantics được công bố:
+use fields with published semantics:
 
 ~~~json
 {
@@ -1197,86 +1201,87 @@ nên có các field với semantics được công bố:
 }
 ~~~
 
-Mapping từ code nội bộ tới domain vocabulary của API tổng hợp cần **owner**, version, tests và giải thích các trạng thái unknown.
+Mappings from internal codes to the aggregated API's domain vocabulary need an **owner**, versions, tests, and clear handling of unknown states.
 
-### Những thay đổi có rủi ro
+### Risky Changes
 
-- Thêm enum state mới từ upstream.
-- Field trước đây luôn có nay có thể null/absent.
-- Đổi currency units hoặc timestamp timezone.
-- Đổi Payment source nhưng mapping không tương đương.
-- Trả thêm PII hoặc field nhạy cảm.
-- Đổi default sections làm payload lớn.
-- Chuyển từ live lookup sang read model với freshness khác.
-- Chuyển partial policy từ all-or-nothing sang best-effort.
+- New enum states introduced upstream.
+- Previously non-null fields becoming nullable/absent.
+- Changing currency units or timestamp timezones.
+- Switching Payment sources with non-equivalent mappings.
+- Adding PII or sensitive fields.
+- Changing default sections in ways that bloat payloads.
+- Switching from live lookup to a read model with different freshness.
+- Switching partial policy from all-or-nothing to best-effort.
 
-Schema diff có thể báo không breaking khi chỉ thêm optional field, nhưng một SDK cũ có thể strict-deserialize hoặc enum switch lỗi. Cần **provider contract test + consumer compatibility test**, không chỉ tự kiểm chứng OpenAPI mới.
+A schema diff may report non-breaking when only an optional field is added, yet an older SDK can fail on strict deserialization or closed enum switches. Run **provider contract tests + consumer compatibility tests**, not just OpenAPI validation.
 
-## 35. Rollout, rollback và quản trị phụ thuộc
+## 35. Rollout, Rollback, and Dependency Governance
 
-Aggregation thường nằm giữa client và nhiều service triển khai độc lập. Một kế hoạch thay đổi cần tính:
+Aggregation sits between clients and multiple independently deployed services. A change plan must account for:
 
-1. **Contract owner:** ai phê duyệt public schema, partial/error policy và version.
-2. **Source owners:** ai sở hữu SLA, schema, rate limits và thông báo breaking changes của từng upstream.
-3. **Consumer inventory:** SDK/partner nào phụ thuộc endpoint.
-4. **Feature flags:** có thể bật/tắt section mới theo tenant/capability.
-5. **Canary:** triển khai trước cho một nhóm request, kiểm tra error/latency/partial rate.
-6. **Fallback boundaries:** khi phải rollback, dữ liệu đã tạo hoặc projection còn tương thích không.
-7. **Operational playbook:** upstream failure, circuit open, cache stale và data mismatch xử lý ra sao.
-8. **Deprecation:** khi xóa section cũ, có migration guide và thời hạn cho consumer.
-9. **Capacity agreement:** upstream có biết aggregator sẽ tăng fan-out/traffic không.
-10. **Data governance:** dữ liệu ghép từ các miền quyền khác nhau được lưu/log trong bao lâu.
+1. **Contract owner:** who approves public schemas, partial/error policies, and versions.
+2. **Source owners:** who owns SLAs, schemas, rate limits, and breaking-change notices for each upstream.
+3. **Consumer inventory:** which SDKs/partners depend on the endpoint.
+4. **Feature flags:** ability to toggle new sections per tenant/capability.
+5. **Canary:** roll out to a small subset of requests first, watching error/latency/partial rates.
+6. **Fallback boundaries:** on rollback, whether created data or projections remain compatible.
+7. **Operational playbook:** how to handle upstream failures, open circuits, stale caches, and data mismatches.
+8. **Deprecation:** when removing old sections, provide migration guides and timelines for consumers.
+9. **Capacity agreement:** whether upstreams are aware the aggregator will increase fan-out/traffic.
+10. **Data governance:** how long aggregated data from disparate permission domains may be stored/logged.
 
-### Một rollout nhỏ không hoàn toàn an toàn nếu dữ liệu chung
+### A Small Rollout Is Not Fully Safe If Data Is Shared
 
-Dù chỉ canary 5% traffic, read model hoặc cache dùng chung có thể chứa kết quả mới cho 100% clients. Feature flag cần xét **cache key, schema version và quyền**, tránh một nhóm client vô tình nhận representation chưa hỗ trợ.
+Even at a 5% traffic canary, a shared read model or cache can store new payloads served to 100% of clients. Feature flags must isolate **cache keys, schema versions, and permissions** so client cohorts do not accidentally receive unsupported representations.
 
-### Rollback không xóa side effects
+### Rollbacks Do Not Erase Side Effects
 
-Nếu aggregation là read-only, rollback thường dễ hơn orchestration ghi. Nếu endpoint mới đã bắt đầu thu tiền/giữ hàng, rollback code không tự đảo giao dịch; cần recovery và reconciliation có hợp đồng.
-## 36. Khung quyết định: live aggregation, read model hay client tự gọi?
+If aggregation is read-only, rollbacks are easier than write orchestration. If a new endpoint starts capturing money or reserving stock, rolling back code does not automatically undo transactions; recovery and reconciliation must follow contracts.
 
-Khi đề xuất một endpoint tổng hợp mới, nên ghi lại một **Architecture Decision Record (ADR)** ngắn dựa trên nhu cầu thực.
+## 36. Decision Framework: Live Aggregation, Read Model, or Direct Client Calls?
 
-### Câu hỏi trước khi lựa chọn
+When proposing a new aggregated endpoint, write a brief **Architecture Decision Record (ADR)** grounded in actual requirements.
 
-1. Có bao nhiêu client cần cùng projection?
-2. Các source calls có phụ thuộc nhau hay có thể song song?
-3. Field nào bắt buộc, field nào optional?
-4. P95/p99 và availability mục tiêu là gì?
-5. Số upstream calls trên mỗi request/page là bao nhiêu?
-6. Data freshness và consistency cần tới mức nào?
-7. Caller có quyền xem toàn bộ sections hay mỗi section có scope riêng?
-8. Có thể batch/caching không, và cache key có an toàn theo tenant không?
-9. Có cần thực thi side effects xuyên nguồn hay chỉ đọc?
-10. Consumer có cần chạy offline, backfill, export hoặc snapshot?
-11. Đội nào sở hữu SLO và xử lý incident khi upstream lỗi?
-12. Chi phí của projection worker, event pipeline và datastore có đáng đổi lấy read latency không?
+### Questions Before Choosing
 
-### Bảng lựa chọn sơ bộ
+1. How many clients need the exact same projection?
+2. Are source calls sequential/dependent or parallelizable?
+3. Which fields are mandatory vs. optional?
+4. What are the target p95/p99 latency and availability?
+5. How many upstream calls occur per request/page?
+6. What level of data freshness and consistency is required?
+7. Does the caller have permission for all sections, or does each section have distinct scopes?
+8. Is batching/caching viable, and are cache keys tenant-safe?
+9. Does it trigger cross-source side effects or only reads?
+10. Do consumers need offline access, backfills, exports, or snapshots?
+11. Which team owns the SLO and handles incidents when upstreams fail?
+12. Are the costs of projection workers, event pipelines, and datastores worth the read-latency gains?
 
-| Điều kiện nổi bật | Hướng cân nhắc | Trade-off |
+### Preliminary Selection Table
+
+| Dominant Condition | Option to Consider | Trade-off |
 | --- | --- | --- |
-| Một màn hình thường cần 3–4 nguồn, traffic vừa phải | Live aggregation | Nhanh phát triển nhưng phụ thuộc availability/latency |
-| Nhiều mobile clients với nhu cầu payload rất khác | BFF theo loại client | Giảm overfetch, thêm chi phí quản trị BFF |
-| Client cần tự chọn nested fields | GraphQL + batching/cost controls | Linh hoạt, dễ N+1 và auth phức tạp |
-| Dashboard đọc lớn và thường xuyên, chấp nhận lag vài giây | Event-driven read model | Read path nhanh, phải quản trị projection/consistency |
-| Export hàng triệu records với snapshot thống nhất | Async export job | Cần job state, retention và kết quả có thể tải |
-| Giao dịch ghi qua nhiều hệ thống | Orchestration/saga | Cần idempotency, compensation, reconciliation |
-| Dữ liệu đơn giản, ít client, source APIs ổn định | Client gọi trực tiếp có kiểm soát | Đỡ thêm hop, client phải hiểu nhiều contract |
-| Payment/Inventory bắt buộc chính xác trước quyết định | Authoritative query hoặc workflow riêng | Có thể chậm hơn, đổi lại bảo toàn correctness |
+| One screen regularly needs 3–4 sources at moderate traffic | Live aggregation | Fast to build, coupled to upstream availability/latency |
+| Multiple mobile clients with very different payload needs | Client-specific BFFs | Cuts overfetching, adds BFF maintenance overhead |
+| Clients need arbitrary nested field selection | GraphQL + batching/cost controls | Flexible, prone to N+1 and complex auth |
+| Large, frequent dashboard reads tolerating seconds of lag | Event-driven read model | Fast read path, must manage projection/consistency |
+| Millions-of-records export with consistent snapshot | Async export job | Requires job state, retention, downloadable artifacts |
+| Multi-system write transactions | Orchestration/saga | Needs idempotency, compensation, reconciliation |
+| Simple data, few clients, stable source APIs | Controlled direct client calls | Fewer hops, clients must understand multiple contracts |
+| Payment/Inventory must be exact before acting | Authoritative query or dedicated workflow | Potentially slower, preserves correctness |
 
-Không có hàng nào là mệnh lệnh tuyệt đối. Một hệ thống có thể kết hợp **read model cho dashboard**, **live authoritative read cho quyết định tiền**, và **async job cho báo cáo lớn**.
+No row is an absolute mandate. A system may combine a **read model for dashboards**, **live authoritative reads for monetary decisions**, and **async jobs for large reports**.
 
-### Ghi rõ điều *không* được bảo đảm
+### Explicitly Document What Is *Not* Guaranteed
 
-Ví dụ ADR phải nói “dashboard cho phép Delivery ETA trễ tối đa X phút, nhưng không dùng response tổng hợp này để duyệt hoàn tiền”. Câu đó quan trọng hơn việc vẽ thêm một microservice box trên sơ đồ.
+For example, the ADR should state: "The dashboard permits Delivery ETA lag up to X minutes, and this aggregated response must never be used to approve refunds." That sentence matters more than drawing another microservice box on a diagram.
 
-## 37. Case study: trang tổng quan đơn hàng gặp cascading failure
+## 37. Case Study: Order Overview Page Suffers Cascading Failure
 
-**Bối cảnh:** Đối tác ERP dùng `GET /v1/order-summaries/{id}`. Ban đầu mỗi request gọi tuần tự Orders (40 ms), Payments (90 ms), Inventory (70 ms) và Delivery (150 ms). Tải trung bình 100 req/s.
+**Context:** An ERP partner calls `GET /v1/order-summaries/{id}`. Initially each request sequentially calls Orders (40 ms), Payments (90 ms), Inventory (70 ms), and Delivery (150 ms) at an average load of 100 req/s.
 
-### Thiết kế ban đầu
+### Initial Design
 
 ~~~mermaid
 flowchart LR
@@ -1287,38 +1292,38 @@ flowchart LR
     A --> D["Delivery"]
 ~~~
 
-Ở mức sàng lọc:
+Baseline numbers:
 
 ~~~text
-Thời gian upstream tuần tự: 40 + 90 + 70 + 150 = 350 ms
-Fan-out mỗi request: 4
-Outbound calls bình thường: ~400 calls/s
+Sequential upstream time: 40 + 90 + 70 + 150 = 350 ms
+Fan-out per request: 4
+Normal outbound calls: ~400 calls/s
 ~~~
 
-Sau một đợt tải tăng, Delivery chậm lên khoảng 2 giây. Aggregator không có giới hạn concurrency riêng, cùng một thread pool phục vụ mọi requests. Client không nhận phản hồi trong 1 giây nên retry, gateway cũng có retry policy riêng. Queue dài, connection pool cạn. Kể cả khi Orders và Payments khỏe, **endpoint tổng hợp và một số endpoint chia sẻ tài nguyên đều lỗi**.
+During a traffic spike, Delivery slows down to around 2 seconds. The aggregator has no per-dependency concurrency limit, sharing a single thread pool for all requests. Clients receive no response within 1 second and retry, while the gateway also applies its own retry policy. Queues grow and connection pools saturate. Even though Orders and Payments are healthy, **both the aggregated endpoint and unrelated endpoints sharing the pool fail**.
 
-### Năm vấn đề gốc
+### Five Root Causes
 
-1. **Phụ thuộc bắt buộc không cần thiết:** ETA của Delivery được chờ như payment status, dù chỉ là dữ liệu bổ trợ.
-2. **Gọi tuần tự:** chặng chậm nhất cộng thêm toàn bộ các chặng trước.
-3. **Retry amplification:** client, gateway và aggregator có thể nhân outbound attempts.
-4. **Thiếu bulkhead:** Delivery chậm chiếm tài nguyên phục vụ request khác.
-5. **Thiếu observability của section:** dashboard chỉ thấy tăng `504`, không chỉ ra Delivery là nguồn gây ra.
+1. **Unnecessary mandatory dependency:** Delivery ETA was awaited just like payment status, despite being supplemental data.
+2. **Sequential calls:** the slowest leg added directly onto all preceding legs.
+3. **Retry amplification:** client, gateway, and aggregator multiplied outbound attempts.
+4. **Missing bulkheads:** slow Delivery calls starved threads serving other requests.
+5. **Lack of per-section observability:** dashboards only showed spiking `504`s without pinpointing Delivery as the culprit.
 
-### Thiết kế cải tiến
+### Improved Design
 
-- Orders là **core dependency**: không có order hợp lệ thì không có summary.
-- Payment là dependency **bắt buộc trong màn hình quyết định thanh toán**, nhưng có thể được ẩn/đánh dấu unknown ở read-only dashboard theo contract riêng.
-- Delivery ETA là **optional** cho dashboard; timeout ngắn với fallback cache có `observedAt`.
-- Sau Orders, gọi Payments/Inventory/Delivery song song trong **total deadline**.
-- Áp max concurrency và pool riêng cho Delivery.
-- Bỏ retry trùng tầng, giới hạn attempt budget; client chỉ retry theo contract.
-- Dùng `completeness` và section `availability` để client biết partial.
-- Đo fan-out, retry amplification, p95/p99, partial ratio và freshness.
-- Với danh sách nhiều đơn, áp batching/read model thay vì N+1 lookups.
-- Kiểm thử Delivery timeout, cache stale, payment state unknown và quyền tenant.
+- Orders is a **core dependency**: without a valid order, there is no summary.
+- Payment is **mandatory on payment-decision screens**, though it may be masked/marked unknown on read-only dashboards under a dedicated contract.
+- Delivery ETA is **optional** for dashboards; short timeout with cached fallback carrying `observedAt`.
+- After Orders, call Payments/Inventory/Delivery in parallel within the **total deadline**.
+- Enforce max concurrency and an isolated pool for Delivery.
+- Remove duplicate retry layers and cap attempt budgets; clients retry only per contract.
+- Use `completeness` and section `availability` so clients recognize partial data.
+- Instrument fan-out, retry amplification, p95/p99, partial ratio, and freshness.
+- For multi-order lists, use batching/read models rather than N+1 lookups.
+- Test Delivery timeouts, stale caches, unknown payment states, and tenant permissions.
 
-### Response khi Delivery không kịp
+### Response When Delivery Misses the Deadline
 
 ~~~http
 HTTP/1.1 200 OK
@@ -1341,181 +1346,181 @@ Cache-Control: private, no-store
 }
 ~~~
 
-Response này hợp lệ **chỉ vì hợp đồng mới của read-only dashboard công bố partial responses**. Một endpoint “payment clearance” không được mặc định dùng chính sách degrade như vậy.
+This response is valid **only because the updated read-only dashboard contract explicitly declares partial responses**. A "payment clearance" endpoint must never adopt this degradation policy by default.
 
-### Kết quả mong đợi khi thử lại
+### Expected Results Under Re-Testing
 
-- Delay của Delivery không kéo hết request vượt deadline.
-- Orders core và Payments vẫn hoạt động khi Delivery circuit open.
-- Số outbound attempts nằm trong budget.
-- Partial metadata đúng khi ETA thiếu.
-- Không có PII/tenant leakage qua cache fallback.
-- Upstream traffic và tail latency được đo trước/sau dưới cùng profile tải.
-- Consumer cũ được thử với representation mới trước rollout.
+- Delivery delays do not push every request past its deadline.
+- Core Orders and Payments stay functional when the Delivery circuit opens.
+- Outbound attempts remain within budget.
+- Partial metadata accurately reflects missing ETAs.
+- No PII/tenant leaks via cache fallbacks.
+- Upstream traffic and tail latency are measured before/after under the same load profile.
+- Existing consumers are tested against the updated representation prior to rollout.
 
-**Bài học:** API tổng hợp chỉ đơn giản hóa client khi thiết kế còn giữ được độ tin cậy và ý nghĩa dữ liệu; nếu không, nó trở thành điểm tập trung lỗi và tải.
+**Lesson:** An aggregated API simplifies life for clients only when its design preserves reliability and data meaning; otherwise, it becomes a concentration point for failures and load.
 
-## 38. Những ngộ nhận thường gặp
+## 38. Common Misconceptions
 
-| Ngộ nhận | Vì sao sai | Hướng sửa |
+| Misconception | Why it is wrong | Correction |
 | --- | --- | --- |
-| “Một API gọi một lần thì nhanh hơn” | Bên trong có thể fan-out tuần tự/N+1 | Đo latency tổng và outbound calls |
-| “Aggregation giảm số kết nối trong hệ thống” | Chỉ giảm số request từ client | Batching/cache/read model |
-| “Song song mọi thứ là tối ưu” | Có phụ thuộc dữ liệu và tải đồng thời | Xác định DAG + concurrency limits |
-| “P99 tổng bằng max p99 upstream” | Tail correlation và queueing ảnh hưởng | Đo end-to-end p99 |
-| “99,9% × 4 luôn là availability thật” | Các lỗi có thể tương quan, deadline khác nhau | Mô hình theo dữ kiện thực |
-| “Một upstream lỗi thì luôn trả 500” | Dữ liệu bổ trợ có thể degrade | Phân loại core/optional |
-| “Một upstream lỗi vẫn luôn trả 200” | Core correctness có thể bị phá | Fail closed khi cần |
-| “Partial response nên dùng 206” | `206` dành cho HTTP ranges | Chọn status/body đúng contract |
-| “Không có payment data nghĩa unpaid” | Có thể upstream timeout/forbidden | Unknown/unavailable khác business state |
-| “Client không cần biết section bị thiếu” | Dễ ra quyết định sai | `availability`/`completeness` |
-| “Gọi nhiều GET song song cho snapshot nhất quán” | Mỗi nguồn ở thời điểm khác | Freshness/version/watermark semantics |
-| “Dịch vụ trả nhanh nhất là source of truth” | Cache có thể stale | Xác định authoritative owner |
-| “Mọi order có một payment” | Có thể nhiều capture/refund | Data cardinality và join keys rõ |
-| “Proxy service token có quyền nên user được xem” | Confused deputy/BOLA | Object/field-level auth theo caller |
-| “Cache chỉ cần orderId” | Thiếu tenant/scope/version gây lộ | Safe cache key + privacy |
-| “Retry càng nhiều càng đáng tin” | Retry storm/amplification | Budget, backoff, single retry layer |
-| “Timeout upstream 500 ms là total 500 ms” | Pool wait/serialization/network cộng thêm | Propagate total deadline |
-| “Circuit breaker trả dữ liệu thay thế tự do” | Fallback sai có thể làm mất tiền | Business-safe fallback |
-| “Mọi endpoint mới cần qua gateway nhưng không cần quota” | Heavy fan-out ảnh hưởng shared pool | Cost/concurrency controls |
-| “GraphQL tự giải quyết N+1” | Resolver vẫn có thể gọi từng record | Batching/query complexity |
-| “Read model luôn trả dữ liệu mới nhất” | Event pipeline có lag/gap | Watermarks, reconciliation |
-| “Orchestration giống join dữ liệu” | Có side effect và partial commit | Saga/job/idempotency |
-| “OpenAPI pass tức partial semantics đúng” | Schema không xác minh source truth | Contract + business tests |
-| “GET summary 200 nghĩa mọi upstream đều khỏe” | Có thể partial/cache | Section metrics và response flags |
-| “Rollback image đảo được thanh toán” | Side effects ở system khác đã commit | Recovery/reconciliation |
+| "One API call is always faster" | Internally it can do sequential/N+1 fan-out | Measure total latency and outbound calls |
+| "Aggregation reduces total system connections" | It only reduces client-side requests | Use batching/caching/read models |
+| "Parallelizing everything is optimal" | Data dependencies and concurrent load spikes exist | Map DAG + concurrency limits |
+| "Total p99 equals max upstream p99" | Tail correlation and queueing affect sums | Measure end-to-end p99 |
+| "99.9%^4 is always the real availability" | Failures correlate and deadlines vary | Model with real empirical data |
+| "Any upstream error must return 500" | Supplemental data can degrade | Separate core vs. optional |
+| "Any upstream error can still return 200" | Core correctness could break | Fail closed when required |
+| "Partial responses should use 206" | `206` is for HTTP byte ranges | Pick status/body per contract |
+| "Missing payment data means unpaid" | Could be upstream timeout/forbidden | Unknown/unavailable ≠ business state |
+| "Clients don't need to know a section failed" | Leads to bad decisions | Expose `availability`/`completeness` |
+| "Parallel GETs yield a consistent snapshot" | Each source reflects a different instant | Define freshness/version/watermark semantics |
+| "Fastest-responding service is source of truth" | Caches can be stale | Define authoritative owners |
+| "Every order has one payment" | Multiple captures/refunds may exist | Explicit cardinality and join keys |
+| "Service token has access so user can view" | Confused deputy/BOLA | Enforce caller object/field-level auth |
+| "Cache key only needs orderId" | Missing tenant/scope/version causes leaks | Safe cache keys + privacy |
+| "More retries mean higher reliability" | Retry storms/amplification | Budgets, backoff, single retry layer |
+| "500 ms upstream timeout means 500 ms total" | Pool wait/serialization/network add up | Propagate total deadline |
+| "Circuit breakers can return arbitrary fallback data" | Bad fallbacks lose money | Business-safe fallbacks only |
+| "New endpoints through gateway need no quota" | Heavy fan-out hits shared pools | Cost/concurrency controls |
+| "GraphQL solves N+1 automatically" | Resolvers still run per-record calls | Batching/query complexity limits |
+| "Read models always return latest data" | Event pipelines have lag/gaps | Watermarks and reconciliation |
+| "Orchestration is just joining data" | Involves side effects and partial commits | Sagas/jobs/idempotency |
+| "OpenAPI passing means partial semantics are right" | Schemas don't check source truth | Contract + business tests |
+| "GET summary 200 means all upstreams are healthy" | May be partial/cached | Section metrics and response flags |
+| "Code rollback reverses payments" | External side effects already committed | Recovery/reconciliation |
 
-## 39. Checklist thiết kế một API tổng hợp
+## 39. Checklist for Designing an Aggregated API
 
-### Hợp đồng và nghiệp vụ
+### Contract and Business Logic
 
-- [ ] Use case/client mục tiêu rõ, không tạo endpoint chỉ để giấu tên microservices.
-- [ ] Dữ liệu có source-of-truth/owner và phép nối identity được xác định.
-- [ ] Đã phân loại **core vs optional sections** theo từng use case.
-- [ ] Missing, unknown, not-applicable, restricted và stale không bị gộp tùy ý.
-- [ ] HTTP status, `completeness`, `availability` và Problem Details có semantics công khai.
-- [ ] Không dùng `206 Partial Content` chỉ vì một upstream thất bại.
-- [ ] Không dịch mù `404`/`403`/`500` từ upstream thành cùng mã public.
-- [ ] Freshness/consistency level, `asOf`/version/watermark được nêu rõ nếu cần.
-- [ ] Không dùng read-only summary cache cho hành động tài chính cần nguồn authoritative.
-- [ ] Representation phù hợp client, có versioning và SDK/consumer compatibility.
+- [ ] Target use case/client is clear; not created merely to hide microservice names.
+- [ ] Data sources of truth/owners and identity joins are defined.
+- [ ] **Core vs. optional sections** are classified per use case.
+- [ ] Missing, unknown, not-applicable, restricted, and stale are never conflated.
+- [ ] HTTP statuses, `completeness`, `availability`, and Problem Details have public semantics.
+- [ ] `206 Partial Content` is not misused just because an upstream failed.
+- [ ] Upstream `404`/`403`/`500` are never blindly mapped to the same public code.
+- [ ] Freshness/consistency level, `asOf`/version/watermarks are documented where needed.
+- [ ] Read-only summary caches are not used for financial actions requiring authoritative sources.
+- [ ] Representations fit clients, with versioning and SDK/consumer compatibility.
 
-### Độ tin cậy, hiệu năng và bảo mật
+### Reliability, Performance, and Security
 
-- [ ] Fan-out count theo request và theo page có giới hạn/được đo.
-- [ ] Tránh N+1, ưu tiên batching hoặc read model nếu traffic/volume lớn.
-- [ ] Gọi song song chỉ khi dependency DAG cho phép.
-- [ ] Total deadline được truyền xuống, không reset qua từng hop.
-- [ ] Có per-upstream cap, concurrency limit, cancellation và bulkhead.
-- [ ] Retry budget, backoff, jitter và `Retry-After` không tạo amplification mất kiểm soát.
-- [ ] Circuit breaker có policy phục hồi đo được.
-- [ ] Cache key và `Vary` tách tenant, principal/scope, query và version khi cần.
-- [ ] Cache/stale fallback chỉ dùng khi an toàn về nghiệp vụ.
-- [ ] Caller authn, tenant isolation và per-field authz được kiểm tra.
-- [ ] Aggregator không làm confused deputy bằng service token quyền rộng.
-- [ ] Log/trace không chứa token, payment secrets hoặc PII không cần thiết.
-- [ ] SLO bao gồm latency, full/partial quality, freshness và tải downstream.
+- [ ] Fan-out counts per request and per page are bounded/measured.
+- [ ] N+1 is avoided; prefer batching or read models for high traffic/volume.
+- [ ] Parallel calls run only where the dependency DAG permits.
+- [ ] Total deadlines propagate downstream instead of resetting per hop.
+- [ ] Per-upstream caps, concurrency limits, cancellation, and bulkheads exist.
+- [ ] Retry budgets, backoff, jitter, and `Retry-After` prevent uncontrolled amplification.
+- [ ] Circuit breakers have measurable recovery policies.
+- [ ] Cache keys and `Vary` isolate tenant, principal/scope, query, and version where needed.
+- [ ] Cache/stale fallbacks are used only when business-safe.
+- [ ] Caller authn, tenant isolation, and per-field authz are enforced.
+- [ ] Aggregator never acts as a confused deputy using broad service tokens.
+- [ ] Logs/traces exclude tokens, payment secrets, and unnecessary PII.
+- [ ] SLOs cover latency, full/partial quality, freshness, and downstream load.
 
-### Kiểm thử và vận hành
+### Testing and Operations
 
-- [ ] Có test Orders source lỗi hoặc không tìm thấy.
-- [ ] Có test mỗi optional/mandatory upstream timeout, invalid body và permission error.
-- [ ] Có negative cross-tenant và restricted-field tests.
-- [ ] Có test cache stale, wrong tenant key và invalidation.
-- [ ] Có test nhiều payments/refunds và sort/pagination đúng.
-- [ ] Có test retry storm, circuit, bulkhead và cancel khi client rời request.
-- [ ] Có provider/consumer contracts và SDK cũ khi representation thay đổi.
-- [ ] Có load/capacity test cho fan-out và p95/p99 theo workload thật.
-- [ ] Metrics/trace theo từng upstream và partial response.
-- [ ] Có runbook upstream outage và recovery/reconciliation.
-- [ ] Rollout có canary, feature flags, ownership và rollback/data migration plan.
+- [ ] Tests cover core Orders source failure or not-found.
+- [ ] Tests cover timeout, invalid body, and permission errors for every optional/mandatory upstream.
+- [ ] Negative cross-tenant and restricted-field tests exist.
+- [ ] Tests cover stale cache, wrong tenant cache keys, and invalidation.
+- [ ] Tests cover multiple payments/refunds and accurate sorting/pagination.
+- [ ] Tests cover retry storms, circuits, bulkheads, and client disconnect cancellation.
+- [ ] Provider/consumer contract tests and old-SDK compatibility checks run on changes.
+- [ ] Load/capacity tests verify fan-out and p95/p99 under realistic workloads.
+- [ ] Metrics/traces break down per upstream and partial responses.
+- [ ] Runbooks exist for upstream outages and recovery/reconciliation.
+- [ ] Rollouts include canaries, feature flags, clear ownership, and rollback/data migration plans.
 
-## 40. Tự luyện theo tình huống
+## 40. Scenario Self-Check Exercises
 
-**Tình huống A — Bốn upstream bắt buộc.** Mỗi upstream có xác suất thành công 99,9% trong deadline và giả sử độc lập. Availability gần đúng của endpoint khi cần cả bốn là bao nhiêu?
+**Scenario A — Four mandatory upstreams.** Each upstream has a 99.9% success probability within the deadline, assuming independence. What is the approximate availability of the endpoint when all four are required?
 
-**Gợi ý:** `0.999^4 ≈ 99.6006%`. Giả định độc lập và cùng thước đo là rất quan trọng; đừng diễn giải là dự báo SLA thực.
+**Hint:** `0.999^4 ≈ 99.6006%`. Independence and identical measurement definitions are critical assumptions; do not treat this as a real SLA forecast.
 
-**Tình huống B — Độ trễ.** Orders 40 ms, Payments 120 ms, Inventory 90 ms, Delivery 160 ms. So sánh tuần tự và song song sau khi đã có order IDs.
+**Scenario B — Latency.** Orders 40 ms, Payments 120 ms, Inventory 90 ms, Delivery 160 ms. Compare sequential vs. parallel execution after obtaining order IDs.
 
-**Gợi ý:** Tuần tự upstream khoảng 410 ms; song song độc lập gần 160 ms cộng overhead. Client latency phải đo thực.
+**Hint:** Sequential upstream time is roughly 410 ms; independent parallel calls take close to 160 ms plus overhead. Real client latency must be measured.
 
-**Tình huống C — N+1.** Dashboard trả 100 orders và với mỗi order gọi Payment, Delivery. Có bao nhiêu lời gọi sơ bộ?
+**Scenario C — N+1.** A dashboard returns 100 orders and calls Payment and Delivery for each order. Roughly how many calls are made?
 
-**Gợi ý:** Khoảng `1 + 100 × 2 = 201` outbound calls nếu một lần lấy collection, không cache/batch.
+**Hint:** Around `1 + 100 × 2 = 201` outbound calls for one collection fetch without caching/batching.
 
-**Tình huống D — Một dependency chậm.** Delivery timeout nhưng client chỉ muốn hiển thị ETA. Có nhất thiết trả `503` không?
+**Scenario D — One slow dependency.** Delivery times out, yet the client only wants to display an ETA. Must it return `503`?
 
-**Gợi ý:** Không; nếu ETA optional và contract cho phép partial/stale, có thể trả `200` với metadata rõ. Không áp cho mọi use case.
+**Hint:** No; if ETA is optional and the contract allows partial/stale data, `200` with explicit metadata can work. Do not generalize to every use case.
 
-**Tình huống E — Payment không đọc được.** API trả `payment.state="unpaid"` vì Payments `503`. Vấn đề?
+**Scenario E — Unreadable payment.** The API returns `payment.state="unpaid"` because Payments returned `503`. What is the problem?
 
-**Gợi ý:** Lỗi infrastructure bị biến thành business state; phải trả unknown/unavailable hoặc fail closed theo mục tiêu.
+**Hint:** An infrastructure error was turned into a business state; return unknown/unavailable or fail closed depending on the goal.
 
-**Tình huống F — API dùng `206` cho một section lỗi.** Phù hợp HTTP không?
+**Scenario F — API uses `206` for a failed section.** Is this HTTP-compliant?
 
-**Gợi ý:** `206 Partial Content` dành cho Range responses; cần chọn mô hình partial riêng có hợp đồng.
+**Hint:** `206 Partial Content` is reserved for Range responses; choose a dedicated contract-defined partial model instead.
 
-**Tình huống G — Response mâu thuẫn.** Order confirmed nhưng Payment refunded và Inventory released. Có chắc ba service đều lỗi?
+**Scenario G — Contradictory response.** Order confirmed while Payment refunded and Inventory released. Are all three services definitely broken?
 
-**Gợi ý:** Không. Các nguồn có thể được đọc ở nhiều mốc; cần version/freshness, workflow và reconciliation.
+**Hint:** No. Sources may have been read at different instants; check versioning/freshness, workflow logic, and reconciliation.
 
-**Tình huống H — Tenant header.** org_a gửi `X-Tenant-Id: org_b`, aggregator dùng service token gọi Payment org_b. Rủi ro?
+**Scenario H — Tenant header.** `org_a` sends `X-Tenant-Id: org_b`, and the aggregator calls Payment for `org_b` using its service token. What is the risk?
 
-**Gợi ý:** Confused deputy/BOLA. Tenant phải từ identity context tin cậy, field-level authz và cache isolation.
+**Hint:** Confused deputy/BOLA. Tenant must come from a trusted identity context, alongside field-level authz and cache isolation.
 
-**Tình huống I — Cache chia sẻ.** Cache key chỉ là `ord_517`, trong khi IDs có thể trùng giữa tenants. Cách sửa?
+**Scenario I — Shared cache.** The cache key is only `ord_517`, while IDs can collide across tenants. How to fix it?
 
-**Gợi ý:** Key phải bao gồm scope/tenant và các yếu tố ảnh hưởng representation, hoặc không cache khi không an toàn.
+**Hint:** Keys must include scope/tenant and all factors affecting the representation, or skip caching when unsafe.
 
-**Tình huống J — Retry nhiều tầng.** Client thử 3 lần, aggregator gọi 4 nguồn, mỗi nguồn 2 attempts. Upper bound sơ bộ?
+**Scenario J — Multi-layer retries.** Client retries 3 times, aggregator calls 4 sources with 2 attempts each. What is the rough upper bound?
 
-**Gợi ý:** 24 outbound attempts cho một logical client request trong mô hình đó; đặt budget và tránh retry storm.
+**Hint:** 24 outbound attempts per logical client request in that model; enforce budgets and avoid retry storms.
 
-**Tình huống K — Pool cạn.** Delivery chậm chiếm mọi workers làm Orders-only API cũng lỗi. Cơ chế gì?
+**Scenario K — Pool exhaustion.** Slow Delivery consumes all workers, breaking Orders-only APIs too. Which mechanism helps?
 
-**Gợi ý:** Bulkhead/concurrency cap, cancellation và load shedding, không chỉ tăng timeout.
+**Hint:** Bulkheads/concurrency caps, cancellation, and load shedding—not simply raising timeouts.
 
-**Tình huống L — GraphQL.** Một query chọn 100 orders và mỗi resolver payment gọi một GET. GraphQL đã giải N+1 chưa?
+**Scenario L — GraphQL.** A query selects 100 orders and each payment resolver fires a GET. Did GraphQL eliminate N+1?
 
-**Gợi ý:** Chưa. Cần batching/dataloader, query cost controls và giới hạn pagination.
+**Hint:** No. You still need batching/dataloaders, query cost controls, and pagination limits.
 
-**Tình huống M — Read model.** Projection không cập nhật 5 phút. Có thể vẫn trả HTTP `200` không?
+**Scenario M — Read model.** A projection stops updating for 5 minutes. Can HTTP `200` still be returned?
 
-**Gợi ý:** Tùy contract freshness; cần nêu `asOf`/lag, có thể degrade/fail nếu vượt ngưỡng cho use case.
+**Hint:** Depends on the freshness contract; expose `asOf`/lag, and degrade or fail if staleness exceeds thresholds for the use case.
 
-**Tình huống N — Ghi xuyên dịch vụ.** Payments capture xong nhưng Delivery tạo vận đơn thất bại. Rollback HTTP request có hoàn lại tiền không?
+**Scenario N — Cross-service writes.** Payments capture succeeds, then Delivery shipment creation fails. Does rolling back the HTTP request refund the payment?
 
-**Gợi ý:** Không tự động. Cần saga/job, compensation, idempotency và đối soát.
+**Hint:** Not automatically. Requires sagas/jobs, compensation, idempotency, and reconciliation.
 
-**Tình huống O — Payment 404.** Aggregator hiểu là order chưa thanh toán. Có luôn đúng không?
+**Scenario O — Payment 404.** The aggregator interprets it as an unpaid order. Is that always right?
 
-**Gợi ý:** Không. Có thể record chưa tạo, sai ID, quyền bị ẩn hoặc upstream bug; cần business mapping theo nguồn có thẩm quyền.
+**Hint:** No. The record might not exist yet, ID might be wrong, permissions might hide it, or an upstream bug occurred; map business state from authoritative sources.
 
-**Tình huống P — List pagination.** Aggregator lấy trang đầu của Orders, Payments và Delivery rồi zip theo index. Rủi ro?
+**Scenario P — List pagination.** The aggregator fetches page 1 of Orders, Payments, and Delivery and zips by index. What is the risk?
 
-**Gợi ý:** Sai khóa liên hệ và thứ tự, đặc biệt one-to-many; cần join theo IDs và scope/filter nhất quán.
+**Hint:** Mismatched join keys and ordering, especially for one-to-many; join by IDs under consistent scopes/filters.
 
-**Tình huống Q — API reference hợp lệ.** OpenAPI khai `completeness=partial` nhưng backend trả `payment.data` như chắc chắn paid khi timeout. Test schema pass. Còn thiếu?
+**Scenario Q — Valid API spec.** OpenAPI declares `completeness=partial`, yet the backend returns `payment.data` as definitively paid during a timeout. Schema tests pass. What is missing?
 
-**Gợi ý:** Business/contract scenario tests cho partial/error semantics và source truth.
+**Hint:** Business/contract scenario tests covering partial/error semantics and source truth.
 
-**Tình huống R — Canary 5%.** Một cache được chia sẻ giữa canary và client cũ; payload mới đi vào cache key cũ. Có an toàn không?
+**Scenario R — 5% Canary.** A cache is shared between canary and older clients; the new payload populates the old cache key. Is this safe?
 
-**Gợi ý:** Không mặc định. Cần tách representation/version/tenant/scope và kiểm thử compatibility.
+**Hint:** Not by default. Separate representation/version/tenant/scope and test compatibility.
 
-**Tình huống S — Dashboard 200 nhưng partial tăng.** Có nên coi SLO không đổi?
+**Scenario S — Dashboard returns 200 while partial rate climbs.** Should the SLO be considered unaffected?
 
-**Gợi ý:** Không; cần quality SLI/partial rate riêng vì `200` không đồng nghĩa đầy đủ.
+**Hint:** No; track a separate quality SLI/partial rate because `200` does not guarantee completeness.
 
-**Tình huống T — Chọn kiến trúc.** Một dashboard đọc 10.000 orders thường xuyên, cho phép lag vài giây và cần phân trang lớn. Live fan-out hay read model?
+**Scenario T — Architecture choice.** A dashboard frequently reads 10,000 orders, tolerates a few seconds of lag, and needs deep pagination. Live fan-out or read model?
 
-**Gợi ý:** Read model thường đáng cân nhắc để giảm read-path fan-out; đánh đổi event pipeline, checkpoint, freshness và reconciliation.
+**Hint:** A read model is worth considering to eliminate read-path fan-out; weigh the trade-offs of event pipelines, checkpoints, freshness, and reconciliation.
 
-## Ghi nhớ
+## Remember
 
-**API tổng hợp là cách chuyển nhiều hợp đồng nội bộ thành một hợp đồng phục vụ use case của client.** Nó có thể giảm network round trips, đơn giản hóa client và tập trung mapping/chính sách, nhưng **tăng sự phụ thuộc của một request vào nhiều upstream**. Fan-out, N+1, tail latency, sự cố tương quan và retry amplification phải được đo thực tế, không đánh giá chỉ từ số endpoint phía ngoài.
+**An aggregated API turns multiple internal contracts into a single client-oriented contract.** It can reduce network round trips, simplify clients, and centralize mappings/policies, yet it **increases a single request's exposure to multiple upstreams**. Fan-out, N+1 queries, tail latency, correlated outages, and retry amplification must be measured empirically rather than judged solely by external endpoint count.
 
-Thiết kế có trách nhiệm bắt đầu từ **nguồn có thẩm quyền, trường bắt buộc và trường bổ trợ, mức freshness và quyền truy cập**. Khi upstream thất bại, phân biệt **business state với data unavailable**, trả partial có cấu trúc chỉ khi mục tiêu cho phép; không dùng `206` tùy tiện, không biến `503` của Payments thành “unpaid”, và không tin JSON ghép là snapshot nguyên tử của các hệ thống.
+Responsible design starts with **authoritative sources, mandatory vs. supplemental fields, freshness levels, and access control**. When upstreams fail, distinguish **business states from unavailable data**, returning structured partials only when the goal permits; avoid misusing `206`, turning a Payments `503` into "unpaid," or assuming assembled JSON forms an atomic cross-system snapshot.
 
-Hãy bảo vệ request bằng **total deadline, bounded concurrency, batching, cache theo tenant, retry budget, circuit breaker, bulkhead và observability theo từng nhánh**. Với dashboard tải lớn có thể cần read model; với thao tác ghi xuyên dịch vụ cần orchestration/saga và reconciliation, không chỉ một aggregator. **Thiết kế API tại ranh giới nhiều hệ thống tốt không che giấu rủi ro, mà biến các rủi ro đó thành hợp đồng rõ ràng, kiểm thử được và vận hành an toàn.**
+Protect requests using **total deadlines, bounded concurrency, batching, tenant-scoped caching, retry budgets, circuit breakers, bulkheads, and per-branch observability**. High-volume dashboards may require read models; cross-service writes demand orchestration/sagas and reconciliation rather than simple aggregation. **Good cross-system API design does not hide risks—it turns those risks into explicit, testable, safely operable contracts.**

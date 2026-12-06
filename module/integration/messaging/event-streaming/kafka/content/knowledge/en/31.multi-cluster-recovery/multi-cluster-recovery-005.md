@@ -1,28 +1,28 @@
-# Đặt tên topic đích, lọc dữ liệu và tránh vòng lặp sao chép
+# Target Topic Naming, Data Filtering, and Replication Loop Prevention
 
-Khi sao chép dữ liệu giữa nhiều Kafka cluster, cùng một tên topic có thể tồn tại độc lập ở nhiều nơi. Nếu không phân biệt topic gốc và topic được mirror, dữ liệu từ hai cluster có thể ghi đè về mặt ngữ nghĩa, bị nhân bản lặp lại hoặc đi vòng qua nhiều cluster. Một thiết kế multi-cluster cần xác định rõ **tên topic ở cluster đích, phạm vi topic được phép sao chép và cách nhận diện dữ liệu đã đi qua replication flow**.
+When replicating data across multiple Kafka clusters, the same topic name can exist independently in multiple places. Without distinguishing original topics from mirrored topics, data from two clusters can semantically overwrite each other, be duplicated repeatedly, or cycle endlessly across clusters. A multi-cluster design must clearly specify **target cluster topic names, the scope of topics permitted for replication, and how to identify data that has already traversed a replication flow**.
 
-Kafka MirrorMaker 2 (MM2) thực hiện geo-replication thông qua Kafka Connect source/connector tasks. MM2 có thể sao chép record, topic configuration, consumer group checkpoints/offsets và ACL theo cấu hình. Việc sao chép giữa cluster khác với replication factor của partition bên trong một cluster: MM2 tạo luồng consume từ source và produce sang target, có độ trễ và offset riêng.
+Kafka MirrorMaker 2 (MM2) performs geo-replication through Kafka Connect source/connector tasks. MM2 can copy records, topic configurations, consumer group checkpoints/offsets, and ACLs as configured. Cross-cluster replication differs from partition replication factor within a single cluster: MM2 establishes a consume flow from the source and produces to the target, with its own latency and independent offsets.
 
-## 1. Vì sao cần quy ước tên topic đích?
+## 1. Why Do We Need a Target Topic Naming Convention?
 
-Giả sử hai cluster `west` và `east` đều có topic `orders`:
+Suppose two clusters `west` and `east` both have an `orders` topic:
 
-- `west.orders` chứa event được tạo tại vùng West.
-- `east.orders` chứa event được tạo tại vùng East.
-- Một cluster tổng hợp nhận dữ liệu từ cả hai vùng.
+- `west.orders` contains events created in the West region.
+- `east.orders` contains events created in the East region.
+- An aggregation cluster receives data from both regions.
 
-Nếu target chỉ có một topic tên `orders`, dữ liệu từ hai nguồn có thể trộn vào cùng topic-partition. Khi đó consumer khó xác định nguồn gốc, ownership, thứ tự và cách xử lý khi hai vùng cùng phát event cho một entity.
+If the target only had a single topic named `orders`, data from both sources could mix into the same topic-partition. Consumers would then struggle to determine origin, ownership, ordering, and how to handle concurrent events for the same entity from both regions.
 
-Tên remote topic nên biểu diễn nguồn tạo ra bản sao. Với replication policy mặc định, MM2 thêm cluster alias của source vào trước tên topic:
+Remote topic names should represent the origin that produced the copy. With the default replication policy, MM2 prepends the source cluster alias before the topic name:
 
-| Source cluster | Topic nguồn | Topic trên target |
+| Source cluster | Source topic | Topic on target |
 |---|---|---|
 | `west` | `orders` | `west.orders` |
 | `east` | `orders` | `east.orders` |
 | `west` | `payments.v1` | `west.payments.v1` |
 
-Nhờ đó, topic local `orders` trên target có thể cùng tồn tại với `west.orders` và `east.orders`. Consumer chọn đúng luồng theo nguồn và chính sách nghiệp vụ.
+As a result, a local `orders` topic on the target can coexist with `west.orders` and `east.orders`. Consumers choose the right stream based on origin and business policy.
 
 ```mermaid
 flowchart LR
@@ -41,18 +41,18 @@ flowchart LR
     E -->|MM2 east to central| ER
 ```
 
-Tên topic là một phần của contract giữa producer, consumer, ACL, schema và hệ thống replay. Hãy quyết định naming policy trước khi bật replication; đổi policy sau này có thể tạo remote topic mới thay vì đổi tên topic cũ.
+A topic name is part of the contract between producers, consumers, ACLs, schemas, and replay systems. Decide the naming policy before enabling replication; changing the policy later can create new remote topics instead of renaming existing ones.
 
-## 2. `ReplicationPolicy` trong MirrorMaker 2
+## 2. `ReplicationPolicy` in MirrorMaker 2
 
-MM2 sử dụng `ReplicationPolicy` để ánh xạ tên topic nguồn sang tên topic remote trên target. API có hai implementation thường gặp:
+MM2 uses `ReplicationPolicy` to map source topic names to remote topic names on the target. The API has two commonly used implementations:
 
-| Policy | Cách đặt tên | Khi sử dụng |
+| Policy | Naming behavior | When to use |
 |---|---|---|
-| `DefaultReplicationPolicy` | Thêm source cluster alias và separator trước tên topic | Lựa chọn mặc định, giúp nhận diện nguồn và hỗ trợ topology nhiều cluster |
-| `IdentityReplicationPolicy` | Giữ nguyên tên topic nguồn | Chỉ dùng khi kiến trúc chủ động quản lý collision, ownership và loop bằng quy tắc riêng |
+| `DefaultReplicationPolicy` | Prepends source cluster alias and separator before topic name | Default choice; helps identify origin and supports multi-cluster topologies |
+| `IdentityReplicationPolicy` | Keeps the source topic name unchanged | Use only when the architecture actively manages collisions, ownership, and loops with separate rules |
 
-Ví dụ default policy:
+Default policy example:
 
 ```text
 source alias = west
@@ -61,32 +61,32 @@ separator = .
 remote topic = west.orders
 ```
 
-Có thể đổi separator:
+You can change the separator:
 
 ```properties
 replication.policy.class=org.apache.kafka.connect.mirror.DefaultReplicationPolicy
 replication.policy.separator=_
 ```
 
-Khi đó topic remote sẽ có dạng `west_orders`. Separator là quy ước tên, không phải dấu phân cách trong regex tự động được escape. Nếu dùng dấu `.` trong regex, cần escape thành `\.` vì dấu chấm trong regex có nghĩa là khớp một ký tự bất kỳ.
+Remote topics will then take the form `west_orders`. The separator is a naming convention, not an automatically escaped delimiter in regex. If using `.` in regex, escape it as `\.` because an unescaped dot in regex matches any character.
 
-### Vai trò của các method trong policy
+### Role of Policy Methods
 
-`ReplicationPolicy` không chỉ tạo tên remote. API còn xác định nguồn của topic, tên topic upstream và các topic nội bộ:
+`ReplicationPolicy` does more than format remote names. The API also identifies a topic's origin, upstream topic name, and internal topics:
 
-- `formatRemoteTopic(sourceClusterAlias, topic)`: tạo tên remote.
-- `topicSource(topic)`: trả cluster alias nguồn nếu topic là remote topic.
-- `upstreamTopic(topic)`: trả tên topic ở cluster upstream trực tiếp.
-- `originalTopic(topic)`: tìm tên topic ban đầu qua nhiều hop replication.
-- `isInternalTopic(topic)` và `isMM2InternalTopic(topic)`: nhận diện topic nội bộ cần xử lý riêng.
+- `formatRemoteTopic(sourceClusterAlias, topic)`: builds the remote name.
+- `topicSource(topic)`: returns the source cluster alias if the topic is a remote topic.
+- `upstreamTopic(topic)`: returns the topic name on the immediate upstream cluster.
+- `originalTopic(topic)`: finds the original topic name across multiple replication hops.
+- `isInternalTopic(topic)` and `isMM2InternalTopic(topic)`: identifies internal topics needing special handling.
 
-Các method nhận diện này giúp MM2 phân biệt topic local với topic đã được mirror. Khi triển khai custom policy, phải giữ semantics nhận diện remote topic và internal topic; chỉ đổi chuỗi tên mà không cập nhật logic nhận diện có thể làm sai loop prevention hoặc khiến internal topic bị sao chép.
+These detection methods allow MM2 to distinguish local topics from already-mirrored topics. When implementing a custom policy, you must preserve remote and internal topic detection semantics; changing only the formatting string without updating detection logic can break loop prevention or cause internal topics to be replicated.
 
-## 3. Cấu hình replication flow và tên topic đích
+## 3. Configuring Replication Flows and Target Topic Names
 
-MM2 cấu hình các cluster bằng alias và định nghĩa flow có hướng theo cú pháp `{source}->{target}`.
+MM2 configures clusters by alias and defines directional flows using `{source}->{target}` syntax.
 
-Ví dụ active/passive từ `primary` sang `dr`:
+Active/passive example from `primary` to `dr`:
 
 ```properties
 clusters=primary,dr
@@ -101,45 +101,45 @@ primary->dr.enabled=true
 primary->dr.topics=orders,orders\..*,payments\..*
 ```
 
-Với cấu hình trên, các topic `orders`, `orders.v1` và `payments.v2` từ primary được tạo trên DR theo prefix `primary.`. Ví dụ `orders.v1` trở thành `primary.orders.v1`.
+With this configuration, topics `orders`, `orders.v1`, and `payments.v2` from primary are created on DR with the `primary.` prefix. For example, `orders.v1` becomes `primary.orders.v1`.
 
-Flow là directional. Cấu hình `primary->dr.enabled=true` không tự bật chiều ngược lại. Muốn sao chép hai chiều phải khai báo thêm `dr->primary.enabled=true` và quyết định rõ topic nào được phép đi theo từng chiều.
+Flows are directional. Setting `primary->dr.enabled=true` does not automatically enable the reverse direction. To replicate both ways, you must also declare `dr->primary.enabled=true` and decide explicitly which topics are permitted in each direction.
 
-### Alias phải ổn định
+### Aliases Must Be Stable
 
-Cluster alias xuất hiện trong tên remote topic và metadata của MM2. Vì vậy:
+The cluster alias appears in remote topic names and MM2 metadata. Therefore:
 
-- Dùng alias ngắn, duy nhất và ổn định trong toàn bộ topology.
-- Không dùng hostname broker thay cho cluster identity.
-- Không đổi alias tùy tiện khi chuyển MirrorMaker process hoặc data center.
-- Nếu hai nguồn có cùng alias, remote topic có thể đụng tên và mất khả năng phân biệt nguồn.
+- Use short, unique, and stable aliases across the entire topology.
+- Do not use broker hostnames as cluster identities.
+- Do not change aliases arbitrarily when moving MirrorMaker processes or data centers.
+- If two sources share the same alias, remote topics can collide and lose origin distinction.
 
-Prefix làm tên topic dài hơn. Hãy kiểm tra tên sau khi thêm alias và separator vẫn nằm trong giới hạn topic name của Kafka, đặc biệt khi source topic đã gần độ dài tối đa.
+Prefixes lengthen topic names. Verify that names remain within Kafka's topic name length limit after adding the alias and separator, especially when source topics are already near maximum length.
 
-## 4. Lọc topic bằng include và exclude
+## 4. Filtering Topics with Include and Exclude
 
-MM2 hỗ trợ danh sách topic hoặc regular expression:
+MM2 supports topic lists or regular expressions:
 
-- `topics`: chọn topic nguồn được phép replicate; mặc định là `.*`.
-- `topics.exclude`: loại topic khỏi tập đã chọn; exclude có ưu tiên cao hơn include.
-- `topic.filter.class`: thay implementation lọc mặc định khi cần logic phức tạp hơn.
+- `topics`: selects source topics permitted for replication; default is `.*`.
+- `topics.exclude`: excludes topics from the selected set; exclude takes precedence over include.
+- `topic.filter.class`: replaces the default filter implementation when more complex logic is needed.
 
-Ví dụ chỉ replicate domain topic và loại retry/DLQ:
+Example replicating only domain topics while excluding retry/DLQ:
 
 ```properties
 primary->dr.topics=orders\..*,payments\..*,customers
 primary->dr.topics.exclude=.*\.retry,.*\.dlq,.*\.test,connect-configs,connect-offsets,connect-status
 ```
 
-Ba tên Connect trong ví dụ là tên thường gặp; thay chúng bằng đúng giá trị `config.storage.topic`, `offset.storage.topic` và `status.storage.topic` của worker đang chạy. Nếu các topic này đã có tên riêng, phải exclude đúng tên thực tế.
+The three Connect names in the example are common ones; replace them with the exact `config.storage.topic`, `offset.storage.topic`, and `status.storage.topic` values of your running workers. If those topics have custom names, exclude their exact actual names.
 
-Các regex ở đây dùng dấu `.` đã escape để chỉ dấu chấm thật trong tên topic. Tên topic `orders.v1` khớp `orders\..*`; tên `ordersXv1` không khớp.
+The regexes here escape `.` to match a literal dot in topic names. Topic `orders.v1` matches `orders\..*`; `ordersXv1` does not match.
 
-MM2 cũng hỗ trợ cấu hình include/exclude ở mức toàn cục, sau đó override cho từng flow. Nếu nhiều flow có phạm vi khác nhau, nên cấu hình rõ ở từng flow để tránh vô tình dùng chung một bộ lọc quá rộng.
+MM2 also supports global include/exclude configuration overridden per flow. If multiple flows have different scopes, configure filters explicitly on each flow to avoid accidentally sharing an overly broad filter.
 
-### Ví dụ chọn theo namespace
+### Namespace Selection Example
 
-Giả sử topic ứng dụng có namespace `sales`, `billing`, `identity`, còn topic vận hành có namespace `ops`:
+Suppose application topics use namespaces `sales`, `billing`, `identity`, while operational topics use namespace `ops`:
 
 ```properties
 west->central.enabled=true
@@ -147,45 +147,45 @@ west->central.topics=sales\..*,billing\..*
 west->central.topics.exclude=.*\.retry,.*\.dlq,sales\.sandbox\..*
 ```
 
-Kết quả:
+Result:
 
-| Topic ở `west` | Kết quả |
+| Topic on `west` | Result |
 |---|---|
-| `sales.orders` | Replicate |
-| `sales.customers` | Replicate |
-| `billing.invoice` | Replicate |
-| `sales.orders.retry` | Exclude |
-| `sales.orders.dlq` | Exclude |
-| `sales.sandbox.events` | Exclude |
-| `identity.users` | Không khớp include |
-| `ops.audit` | Không khớp include |
+| `sales.orders` | Replicated |
+| `sales.customers` | Replicated |
+| `billing.invoice` | Replicated |
+| `sales.orders.retry` | Excluded |
+| `sales.orders.dlq` | Excluded |
+| `sales.sandbox.events` | Excluded |
+| `identity.users` | Does not match include |
+| `ops.audit` | Does not match include |
 
-Không nên dùng `topics=.*` trong production mà không xem xét topic hệ thống, dữ liệu thử nghiệm, retry/DLQ và dữ liệu nhạy cảm. Một bộ lọc allowlist rõ ràng giúp tránh replicate nhầm dữ liệu ngoài phạm vi DR hoặc compliance.
+Do not use `topics=.*` in production without reviewing system topics, test data, retry/DLQ, and sensitive data. An explicit allowlist filter prevents accidentally replicating out-of-scope or compliance-restricted data.
 
-## 5. Topic nội bộ và các luồng MM2 đặc biệt
+## 5. Internal Topics and Special MM2 Flows
 
-Không phải topic nào trong cluster nguồn cũng là business event cần mirror. MM2 sử dụng một số topic để quản lý replication:
+Not every topic in a source cluster is a business event requiring mirroring. MM2 uses several topics to manage replication:
 
-| Loại topic | Vai trò | Cách xử lý |
+| Topic Type | Role | How to Handle |
 |---|---|---|
-| Heartbeats | Báo hiệu flow/cluster còn kết nối và có thể quan sát đường replication | Để MM2 quản lý; cấu hình heartbeat replication theo mục tiêu giám sát |
-| Checkpoints | Lưu thông tin ánh xạ offset consumer group từ source sang remote topic | Không coi là business topic; để MirrorCheckpointConnector quản lý |
-| Offset-syncs | Ánh xạ offset source với offset remote | Không tự copy thủ công; để MM2 quản lý vị trí và replication |
-| `__consumer_offsets` | Internal topic của consumer group coordinator | Không replicate như topic business; dùng checkpoint/offset translation của MM2 |
-| Kafka Connect internal topics | Lưu config, status và source offsets của Connect worker | Explicitly exclude các topic Connect đang dùng nếu không có thiết kế riêng; không phải tất cả đều bị MM2 loại tự động |
-| Retry/DLQ topics | Lưu record lỗi và retry state của ứng dụng | Chỉ replicate nếu DR/replay policy yêu cầu rõ |
+| Heartbeats | Signals that flow/cluster connectivity is alive and path is observable | Let MM2 manage; configure heartbeat replication per monitoring goals |
+| Checkpoints | Stores consumer group offset mapping from source to remote topic | Do not treat as business topic; let `MirrorCheckpointConnector` manage |
+| Offset-syncs | Maps source offsets to remote offsets | Do not copy manually; let MM2 manage location and replication |
+| `__consumer_offsets` | Internal topic of the consumer group coordinator | Do not replicate as a business topic; use MM2 checkpoint/offset translation |
+| Kafka Connect internal topics | Stores Connect worker configs, status, and source offsets | Explicitly exclude active Connect topics unless designed otherwise; not all are excluded automatically by MM2 |
+| Retry/DLQ topics | Stores failed records and application retry state | Replicate only if DR/replay policy explicitly requires it |
 
-Default topic filter của MM2 4.4 loại một số tên internal như topic có prefix `__`, topic `.replica` và MM2 internal topics. Các tên Connect như `connect-configs`, `connect-offsets` hoặc `connect-status` không khớp `__.*`; nếu `topics=.*`, chúng có thể được chọn trừ khi được exclude rõ. Tên thực tế phụ thuộc `config.storage.topic`, `offset.storage.topic` và `status.storage.topic` của Connect worker. Tuy nhiên, `heartbeats.replication.enabled` mặc định có thể cho phép heartbeat topic được replicate ngay cả khi không khớp `topics`; nếu đặt thành `false`, heartbeat chỉ được replicate khi topic filter cho phép.
+MM2 4.4's default topic filter excludes certain internal names such as `__`-prefixed topics, `.replica` topics, and MM2 internal topics. Connect names such as `connect-configs`, `connect-offsets`, or `connect-status` do not match `__.*`; if `topics=.*`, they may be selected unless explicitly excluded. Actual names depend on the Connect worker's `config.storage.topic`, `offset.storage.topic`, and `status.storage.topic`. However, `heartbeats.replication.enabled` defaults to allowing heartbeat topic replication even when not matched by `topics`; if set to `false`, heartbeats are replicated only when allowed by the topic filter.
 
-Không thêm `__.*`, `mm2.*\.internal` hoặc pattern tương tự vào include với mục đích “copy tất cả” mà chưa hiểu tác động. Đặc biệt, không copy trực tiếp `__consumer_offsets` để thay cho checkpoint translation: offset trên remote topic không nhất thiết bằng offset source vì replication là luồng append độc lập.
+Do not add `__.*`, `mm2.*\.internal`, or similar patterns to include just to "copy everything" without understanding the impact. In particular, never copy `__consumer_offsets` directly as a substitute for checkpoint translation: offsets on remote topics do not necessarily equal source offsets because replication is an independent append stream.
 
-## 6. Tránh vòng lặp replication với DefaultReplicationPolicy
+## 6. Preventing Replication Loops with DefaultReplicationPolicy
 
-Vòng lặp xảy ra khi record được tạo ở cluster A, replicate sang B, rồi bản sao đó lại được replicate về A, tiếp tục đi qua các flow khác. Nếu không nhận diện được nguồn gốc, dữ liệu có thể được append nhiều lần, làm tăng traffic và tạo topic không mong muốn.
+A loop occurs when a record created on cluster A is replicated to B, and that copy is then replicated back to A and continues cycling through other flows. Without origin detection, data can be appended repeatedly, inflating traffic and creating unwanted topics.
 
-Với `DefaultReplicationPolicy`, remote topic có prefix source cluster alias. MM2 nhận diện topic remote để quản lý replication path. Trong cấu hình active/active chuẩn, nếu các flow hai chiều được khai báo trong cùng một cấu hình MirrorMaker, MM2 có thể ngăn việc replicate ngược về cluster nguồn mà không cần tự thêm `topics.exclude` chỉ để phá loop.
+With `DefaultReplicationPolicy`, remote topics carry the source cluster alias prefix. MM2 recognizes remote topics to manage the replication path. In a standard active/active configuration, when bidirectional flows are declared in the same MirrorMaker configuration, MM2 can prevent mirroring records back to their origin cluster without needing manual `topics.exclude` rules solely to break loops.
 
-Ví dụ:
+Example:
 
 ```properties
 clusters=west,east
@@ -196,12 +196,12 @@ west->east.enabled=true
 east->west.enabled=true
 ```
 
-Giả sử `orders` được tạo tại West:
+Suppose `orders` is created at West:
 
-1. West có topic local `orders`.
-2. Flow `west->east` tạo remote topic `west.orders` trên East.
-3. Flow ngược `east->west` không được dùng để đưa bản sao `west.orders` quay lại thành một bản sao mới của chính nó ở West.
-4. East vẫn có thể tạo event local trong topic `orders`; event đó được replicate về West dưới tên `east.orders`.
+1. West has local topic `orders`.
+2. Flow `west->east` creates remote topic `west.orders` on East.
+3. Reverse flow `east->west` is not used to bring the `west.orders` copy back as a new copy of itself on West.
+4. East can still create local events in its `orders` topic; those events are replicated to West under `east.orders`.
 
 ```mermaid
 flowchart LR
@@ -215,39 +215,39 @@ flowchart LR
     end
     WL -->|west to east| ER
     EL -->|east to west| WR
-    ER -. không replicate ngược về nguồn .-> WL
-    WR -. không replicate ngược về nguồn .-> EL
+    ER -. do not replicate back to source .-> WL
+    WR -. do not replicate back to source .-> EL
 ```
 
-Điều kiện quan trọng là các flow active/active liên quan được quản lý nhất quán trong cùng cấu hình MM2 và dùng replication policy có khả năng nhận diện remote topic. Nếu chia flow thành các hệ thống độc lập, dùng custom policy hoặc dùng `IdentityReplicationPolicy`, phải thiết kế và kiểm thử loop prevention riêng; không mặc định rằng chỉ cần bật hai connector là không có loop.
+An important condition is that related active/active flows are managed consistently within the same MM2 configuration using a replication policy capable of identifying remote topics. If splitting flows across independent systems, using a custom policy, or using `IdentityReplicationPolicy`, you must design and test loop prevention separately; never assume simply enabling two connectors is loop-free.
 
-## 7. `IdentityReplicationPolicy` và rủi ro mất dấu nguồn
+## 7. `IdentityReplicationPolicy` and the Risk of Losing Origin Tracking
 
-`IdentityReplicationPolicy` giữ nguyên tên topic khi replicate. Ví dụ `orders` ở West vẫn tên `orders` ở East. Điều này có vẻ thuận tiện cho ứng dụng vì không cần đổi subscription, nhưng tạo ra các rủi ro:
+`IdentityReplicationPolicy` preserves topic names during replication. For example, `orders` in West stays named `orders` in East. This looks convenient for applications since subscriptions need not change, but introduces risks:
 
-- Không thể phân biệt rõ `orders` local với `orders` đến từ cluster khác chỉ bằng tên.
-- Nếu target đã có topic cùng tên với dữ liệu local, hai luồng có thể tranh cùng topic.
-- Active/active có thể trộn event do hai vùng tạo và khó xác định ownership.
-- Loop prevention và multi-hop origin tracking không còn được hỗ trợ bằng prefix mặc định.
-- Việc replay, failback hoặc kiểm tra nguồn gốc record trở nên khó hơn.
+- Cannot clearly distinguish local `orders` from `orders` arriving from another cluster by name alone.
+- If the target already has a topic of the same name with local data, two streams can contend over the same topic.
+- Active/active can mix events created by two regions and obscure ownership.
+- Loop prevention and multi-hop origin tracking are no longer supported via default prefixes.
+- Replay, failback, or auditing record origin becomes harder.
 
-Chỉ chọn identity policy khi kiến trúc đã có quy tắc thay thế để cô lập topic, ownership và đường replication. Ví dụ, có thể dùng allowlist một chiều nghiêm ngặt, chỉ một cluster được quyền ghi topic trong mỗi giai đoạn, và không bật flow ngược cho cùng tập topic. Phải test failover/failback và record origin trước khi production.
+Choose identity policy only when the architecture has alternative rules isolating topics, ownership, and replication paths. For example, you might use a strict one-way allowlist where only one cluster has write rights to the topic per phase, with no reverse flow enabled for the same topic set. Test failover/failback and record origin before production.
 
-Nếu cần tên remote theo quy tắc riêng, nên triển khai custom `ReplicationPolicy` có kiểm thử cho `formatRemoteTopic`, `topicSource`, `upstreamTopic`, `originalTopic` và nhận diện internal topic. Không chỉ override hàm format tên rồi bỏ qua các method còn lại.
+If custom remote naming rules are needed, implement a custom `ReplicationPolicy` with tests covering `formatRemoteTopic`, `topicSource`, `upstreamTopic`, `originalTopic`, and internal topic detection. Do not override only the formatting method while neglecting the remaining methods.
 
-## 8. Multi-hop và topology nhiều cluster
+## 8. Multi-Hop and Multi-Cluster Topologies
 
-MM2 có thể triển khai các topology:
+MM2 can deploy various topologies:
 
-| Topology | Flow | Mục đích |
+| Topology | Flow | Purpose |
 |---|---|---|
-| Active/passive | `A->B` | DR một chiều, B nhận bản sao từ A |
-| Active/active | `A->B`, `B->A` | Hai vùng cùng tạo dữ liệu local, trao đổi remote topics |
-| Fan-in | `A->C`, `B->C`, `D->C` | Tổng hợp dữ liệu nhiều vùng về một cluster |
-| Fan-out | `A->B`, `A->C`, `A->D` | Phân phối dữ liệu từ một nguồn đến nhiều vùng |
-| Forwarding/multi-hop | `A->B`, `B->C` | Chuyển tiếp dữ liệu qua cluster trung gian |
+| Active/passive | `A->B` | One-way DR; B receives copies from A |
+| Active/active | `A->B`, `B->A` | Both regions produce local data and exchange remote topics |
+| Fan-in | `A->C`, `B->C`, `D->C` | Aggregate data from multiple regions into one cluster |
+| Fan-out | `A->B`, `A->C`, `A->D` | Distribute data from one source to multiple regions |
+| Forwarding/multi-hop | `A->B`, `B->C` | Forward data through an intermediate cluster |
 
-Ví dụ fan-in:
+Fan-in example:
 
 ```mermaid
 flowchart LR
@@ -256,80 +256,80 @@ flowchart LR
     D[Cluster north] -->|north.orders| C
 ```
 
-Với default naming, alias giúp phân biệt cùng tên topic từ các nguồn khác nhau. Với multi-hop, MM2 API có thể xác định upstream topic và original topic qua nhiều hop; tên remote ở mỗi chặng mang thông tin nguồn của flow hiện tại. Cần thống nhất topology và alias để người vận hành hiểu nguồn gốc, tránh tự tạo flow vòng giữa các cluster.
+With default naming, aliases distinguish identically named topics from different origins. With multi-hop, the MM2 API can resolve upstream and original topics across hops; the remote name at each leg carries the source of the current flow. Align topology and aliases so operators understand origin and avoid accidentally creating cyclic flows across clusters.
 
-Không phải topology nào cũng nên dùng forwarding. Mỗi hop tăng replication latency, thêm connector/task và tạo thêm nơi cần quan sát. Nếu mục tiêu là fan-in, thường nên định nghĩa trực tiếp các flow nguồn về central thay vì tạo đường vòng không cần thiết.
+Not every topology should use forwarding. Each hop adds replication latency, connectors/tasks, and another place to monitor. If the goal is fan-in, it is usually better to define direct flows from sources to central rather than unnecessary detours.
 
-## 9. Consume remote, produce local
+## 9. Consume Remote, Produce Local
 
-Trong active/active, một quy tắc hữu ích là ứng dụng **đọc dữ liệu remote nhưng ghi event mới vào topic local**. Ví dụ ứng dụng ở East đọc `west.orders`, thực hiện xử lý tại East rồi phát event mới vào `orders` local của East. Flow `east->west` sẽ replicate event mới thành `east.orders`.
+In active/active, a useful rule is that applications **read remote data but write new events to local topics**. For example, an application in East reads `west.orders`, processes at East, and emits new events into East's local `orders`. Flow `east->west` will replicate the new events as `east.orders`.
 
-Lợi ích:
+Benefits:
 
-- Giữ rõ nguồn gốc của event.
-- Không ghi ngược trực tiếp vào remote topic do MM2 quản lý.
-- Dễ đặt ACL riêng cho local topic và remote topic.
-- Giảm nguy cơ consumer/producer vô tình tạo vòng echo.
+- Keeps event origin clear.
+- Avoids writing directly back into remote topics managed by MM2.
+- Simplifies setting separate ACLs for local topics and remote topics.
+- Reduces the chance of consumers/producers accidentally creating an echo loop.
 
-Tuy nhiên, consume remote/produce local không giải quyết xung đột nghiệp vụ nếu hai vùng cùng cập nhật một entity. Kafka MM2 không phải hệ thống multi-master database và không tự hợp nhất hai thay đổi cạnh tranh. Ứng dụng vẫn cần ownership theo entity, version/sequence, conflict resolution hoặc phân vùng quyền ghi.
+However, consume-remote/produce-local does not resolve business conflicts when two regions update the same entity. Kafka MM2 is not a multi-master database and does not automatically merge competing updates. Applications still need per-entity ownership, versions/sequences, conflict resolution, or partitioned write rights.
 
-## 10. Lọc dữ liệu theo domain, môi trường và độ nhạy
+## 10. Filtering Data by Domain, Environment, and Sensitivity
 
-Topic filter là một lớp kiểm soát dữ liệu. Nên chia danh mục topic thành:
+Topic filters serve as a data control layer. Categorize topics into:
 
-- **Business topics:** event cần có ở DR hoặc cluster tổng hợp.
-- **Operational topics:** metrics, audit kỹ thuật, retry, DLQ và internal stream; chỉ replicate nếu có yêu cầu.
-- **Environment-specific topics:** sandbox, test, replay tạm; thường loại khỏi production DR.
-- **Sensitive topics:** dữ liệu cá nhân, thanh toán hoặc bí mật; chỉ replicate khi chính sách pháp lý, encryption và quyền truy cập cho phép.
+- **Business topics:** events needed in DR or aggregation clusters.
+- **Operational topics:** metrics, technical audits, retries, DLQs, and internal streams; replicate only if required.
+- **Environment-specific topics:** sandbox, test, temporary replays; usually excluded from production DR.
+- **Sensitive topics:** personal data, payments, or secrets; replicate only when legal policies, encryption, and access controls permit.
 
-Ví dụ allowlist cho DR:
+Allowlist example for DR:
 
 ```properties
 primary->dr.topics=orders\..*,payments\..*,inventory\..*
 primary->dr.topics.exclude=.*\.retry,.*\.dlq,.*\.sandbox\..*,.*\.test
 ```
 
-Không dựa vào tên topic là lớp bảo mật duy nhất. Cần phối hợp:
+Do not rely on topic names as the sole security layer. Combine:
 
-- ACL trên source để MM2 chỉ đọc topic được phép.
-- ACL trên target để MM2 chỉ tạo/ghi remote topic cần thiết.
-- TLS/SASL cho kết nối giữa MM2 và hai cluster.
-- Schema/subject naming policy phù hợp nếu dùng Schema Registry.
-- Data retention, encryption at rest và quyền consumer ở target.
-- Audit log để biết topic nào được replicate và ai đã thay đổi filter.
+- Source ACLs so MM2 reads only authorized topics.
+- Target ACLs so MM2 creates/writes only required remote topics.
+- TLS/SASL for connections between MM2 and both clusters.
+- Appropriate schema/subject naming policies if using Schema Registry.
+- Data retention, encryption at rest, and consumer permissions on the target.
+- Audit logs tracking which topics are replicated and who changed filters.
 
-## 11. Đồng bộ topic config và ACL có chủ đích
+## 11. Deliberate Topic Config and ACL Syncing
 
-MM2 có thể đồng bộ topic configuration và ACL. Các tùy chọn thường dùng:
+MM2 can sync topic configurations and ACLs. Common options:
 
 ```properties
 sync.topic.configs.enabled=true
 sync.topic.acls.enabled=true
 ```
 
-Việc đồng bộ không có nghĩa mọi cấu hình source đều phù hợp target. Ví dụ replication factor, `min.insync.replicas`, retention, quota, cleanup policy hoặc security principal có thể khác giữa hai cluster. MM2 có cấu hình `config.properties.exclude` để bỏ qua một số thuộc tính; mặc định có các thuộc tính liên quan throttling, timestamp và durability như `min.insync.replicas` hoặc `unclean.leader.election.enable` trong danh sách loại trừ.
+Syncing does not mean every source setting suits the target. For example, replication factor, `min.insync.replicas`, retention, quotas, cleanup policies, or security principals may differ between clusters. MM2 has `config.properties.exclude` to skip certain properties; defaults exclude properties related to throttling, timestamps, and durability such as `min.insync.replicas` or `unclean.leader.election.enable`.
 
-Hãy quyết định ai là chủ sở hữu cấu hình topic ở target:
+Decide who owns topic configs on the target:
 
-- Nếu target là DR thuần, có thể đồng bộ phần lớn config nhưng vẫn giữ các durability setting phù hợp với target.
-- Nếu target có workload local, tránh để MM2 ghi đè config mà operator quản trị độc lập.
-- Nếu ACL principal khác nhau giữa cluster, cần mapping/automation riêng thay vì sao chép mù quáng.
+- If the target is pure DR, most configs can be synced while retaining target-appropriate durability settings.
+- If the target runs local workloads, avoid letting MM2 overwrite configs managed independently by operators.
+- If ACL principals differ between clusters, use separate mapping/automation instead of blind copying.
 
-## 12. Kiểm tra tên topic và filter trước khi bật flow
+## 12. Validating Topic Names and Filters Before Enabling a Flow
 
-Trước khi chạy MM2, lập bảng mapping dự kiến:
+Before running MM2, build an expected mapping table:
 
-| Source cluster | Source topic | Include? | Exclude? | Target topic dự kiến |
+| Source cluster | Source topic | Include? | Exclude? | Expected target topic |
 |---|---|---:|---:|---|
-| `primary` | `orders` | Có | Không | `primary.orders` |
-| `primary` | `orders.retry` | Có theo broad pattern | Có | Không replicate |
-| `primary` | `payments.v1` | Có | Không | `primary.payments.v1` |
-| `primary` | `connect-offsets` | Có theo `.*` | Không tự động bị loại bởi pattern `__.*`; cần exclude rõ nếu muốn giữ local | `primary.connect-offsets` nếu được include và không exclude |
-| `primary` | `__consumer_offsets` | Không | Có theo internal filter | Dùng checkpoint translation, không copy trực tiếp |
+| `primary` | `orders` | Yes | No | `primary.orders` |
+| `primary` | `orders.retry` | Yes by broad pattern | Yes | Not replicated |
+| `primary` | `payments.v1` | Yes | No | `primary.payments.v1` |
+| `primary` | `connect-offsets` | Yes by `.*` | Not auto-excluded by `__.*`; must explicitly exclude if keeping local | `primary.connect-offsets` if included and not excluded |
+| `primary` | `__consumer_offsets` | No | Yes by internal filter | Use checkpoint translation, do not copy directly |
 
-Kiểm tra regex bằng một danh sách topic thật trước khi rollout. Với tên topic có dấu chấm, dấu gạch ngang hoặc hậu tố version, kiểm tra cả trường hợp match và non-match. Exclude nên bao phủ retry/DLQ/test nếu chúng không thuộc DR scope.
+Test regexes against an actual topic list before rollout. For topic names with dots, hyphens, or version suffixes, verify both matching and non-matching cases. Excludes should cover retry/DLQ/test if outside DR scope.
 
-Sau khi bật flow, kiểm tra target:
+After enabling the flow, inspect the target:
 
 ```bash
 bin/kafka-topics.sh --bootstrap-server broker-dr:9092 --list
@@ -338,83 +338,83 @@ bin/kafka-topics.sh --bootstrap-server broker-dr:9092 \
   --describe --topic primary.orders
 ```
 
-Kiểm tra source và target bằng một tập event có `eventId`, key và timestamp duy nhất. Đừng chỉ dựa vào việc topic target đã được tạo; cần xác nhận record thực sự đến, đúng partition mapping và không có record ngoài filter.
+Validate source and target using a set of events with unique `eventId`, key, and timestamp. Do not rely solely on remote topic creation; verify records actually arrive, partition mappings are accurate, and no out-of-filter records appear.
 
-## 13. Kiểm chứng loop prevention
+## 13. Verifying Loop Prevention
 
-Một test loop nên có thể phát hiện cả việc nhân bản sai và việc replicate hợp lệ:
+A loop test should verify both absence of erroneous duplication and valid replication:
 
-1. Tạo topic `orders` trên cluster A.
-2. Gửi một record có `eventId=A-001`.
-3. Chờ record xuất hiện ở topic `A.orders` trên B.
-4. Chờ thêm nhiều chu kỳ refresh/replication; xác nhận `A-001` không quay về A thành một record mới.
-5. Gửi record local `eventId=B-001` vào topic `orders` trên B.
-6. Xác nhận record xuất hiện ở `B.orders` trên A.
-7. Kiểm tra số lần xuất hiện theo event ID, topic name, partition và timestamp.
+1. Create topic `orders` on cluster A.
+2. Send a record with `eventId=A-001`.
+3. Wait for the record to appear in `A.orders` on B.
+4. Wait across multiple refresh/replication cycles; confirm `A-001` does not return to A as a new record.
+5. Send local record `eventId=B-001` into topic `orders` on B.
+6. Confirm the record appears in `B.orders` on A.
+7. Check occurrence counts by event ID, topic name, partition, and timestamp.
 
-Với fan-in hoặc multi-hop, tạo event từ từng nguồn và kiểm tra origin alias trên mọi target. Dùng số liệu đủ lâu để bắt được loop chậm theo chu kỳ connector, không chỉ kiểm tra ngay sau lần poll đầu.
+For fan-in or multi-hop, generate events from each source and verify origin aliases on every target. Observe metrics long enough to catch slow loops driven by connector refresh intervals, rather than checking only after the initial poll.
 
-### Các tín hiệu cần quan sát
+### Signals to Monitor
 
-- Danh sách remote topic được tạo trên mỗi target.
-- Số record/byte replicate theo từng flow.
-- Replication latency và source/target partition lag.
-- Heartbeat topic và thời điểm heartbeat gần nhất.
-- Checkpoint/offset-sync progress nếu có migration consumer group.
-- Task failure/restart và lỗi authorization khi tạo/ghi topic.
-- Số event ID lặp lại hoặc xuất hiện ở topic không mong muốn.
+- List of remote topics created on each target.
+- Records/bytes replicated per flow.
+- Replication latency and source/target partition lag.
+- Heartbeat topic and latest heartbeat timestamp.
+- Checkpoint/offset-sync progress when migrating consumer groups.
+- Task failures/restarts and authorization errors creating/writing topics.
+- Duplicate event IDs or records appearing in unintended topics.
 
-Nếu byte/record tăng theo cấp số nhân hoặc topic alias lồng nhau xuất hiện bất thường, dừng flow có vấn đề trước khi xóa topic. Giữ lại metadata, log và event ID để xác định đường đi. Không xóa remote topic trong khi connector vẫn chạy vì MM2 có thể tạo lại hoặc tiếp tục ghi.
+If bytes/records grow exponentially or nested topic aliases appear unexpectedly, stop the problematic flow before deleting topics. Preserve metadata, logs, and event IDs to trace the path. Do not delete remote topics while connectors are still running because MM2 can recreate them or continue writing.
 
-## 14. Các lỗi cấu hình thường gặp
+## 14. Common Configuration Mistakes
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Resolution |
 |---|---|---|
-| Dùng `IdentityReplicationPolicy` mà không có ownership/filter rõ | Local và remote data trộn tên; khó nhận diện nguồn và loop | Trở về default policy hoặc thiết kế custom policy có origin tracking |
-| Alias trùng hoặc thay đổi | Remote topic collision hoặc topic mới phát sinh | Chuẩn hóa alias duy nhất, ổn định |
-| `topics=.*` không có exclude phù hợp | Replicate nhầm retry, test, internal hoặc sensitive topics | Dùng allowlist theo domain và exclude cụ thể |
-| Regex không escape dấu chấm | Match quá rộng hoặc thiếu topic | Kiểm thử regex với tên thật; dùng `\.` cho dấu chấm literal |
-| Hai MM2 process đến cùng target dùng config khác nhau | Cấu hình connector có thể tranh chấp | Đồng bộ một cấu hình nhất quán cho mọi process cùng target |
-| Flow active/active tách rời và custom policy không nhận diện remote topic | Có nguy cơ replicate vòng | Dùng cùng topology/config hoặc kiểm thử loop prevention riêng |
-| Replicate `__consumer_offsets` trực tiếp | Offset target không ánh xạ đúng remote topic | Dùng MirrorCheckpointConnector và offset translation |
-| Đồng bộ topic config không kiểm soát | Target nhận durability/retention config không phù hợp | Dùng `config.properties.exclude` và quản trị ownership config |
-| Chỉ kiểm tra topic tồn tại | Không phát hiện missing, duplicate hoặc wrong destination | Audit record bằng event ID và flow mapping |
+| Using `IdentityReplicationPolicy` without clear ownership/filters | Local and remote data share names; hard to track origin and loops | Revert to default policy or design a custom policy with origin tracking |
+| Duplicate or changing aliases | Remote topic collisions or newly spawned topics | Standardize unique, stable aliases |
+| `topics=.*` without proper excludes | Accidentally replicates retry, test, internal, or sensitive topics | Use domain allowlists and explicit excludes |
+| Unescaped dot in regex | Overly broad or missed topic matches | Test regexes on real names; use `\.` for literal dots |
+| Two MM2 processes targeting the same cluster with different configs | Connector configs can conflict | Synchronize one consistent config across all processes for the target |
+| Separate active/active flows with a custom policy not recognizing remote topics | Risk of replication loops | Share unified topology/config or test loop prevention separately |
+| Replicating `__consumer_offsets` directly | Target offsets fail to map accurately to remote topics | Use `MirrorCheckpointConnector` and offset translation |
+| Uncontrolled topic config sync | Target receives unsuitable durability/retention configs | Use `config.properties.exclude` and manage config ownership |
+| Checking only topic existence | Misses missing records, duplicates, or wrong destinations | Audit records by event ID and flow mapping |
 
-## 15. Quy trình rollout naming/filter mới
+## 15. Procedure for Rolling Out New Naming/Filters
 
-1. Lập inventory topic và xác định owner, classification, source cluster và consumer phụ thuộc.
-2. Chọn alias và `ReplicationPolicy`; ghi rõ remote topic name dự kiến.
-3. Xác định topology one-way, active/passive, active/active, fan-in hoặc multi-hop.
-4. Viết include/exclude cho từng flow; liệt kê internal, retry, DLQ, test và sensitive topics.
-5. Kiểm tra topic name sau prefix, regex match và collision với topic đã có trên target.
-6. Chuẩn bị ACL, topic config, replication factor và schema compatibility ở target.
-7. Chạy thử trên topic canary với event ID có thể đối chiếu.
-8. Kiểm tra remote naming, record count, partition, offset mapping và loop prevention.
-9. Mở rộng allowlist theo từng domain; theo dõi replication latency, task errors và byte rate.
-10. Khi đổi policy, lập migration plan cho remote topic cũ/mới, consumer subscription và retention; không đổi alias hoặc separator giữa chừng mà chưa chuyển ứng dụng.
+1. Inventory topics and identify owners, classification, source clusters, and dependent consumers.
+2. Select aliases and `ReplicationPolicy`; document expected remote topic names.
+3. Define topology: one-way, active/passive, active/active, fan-in, or multi-hop.
+4. Write include/exclude rules per flow; list internal, retry, DLQ, test, and sensitive topics.
+5. Verify post-prefix topic names, regex matches, and collisions with existing target topics.
+6. Prepare ACLs, topic configs, replication factors, and schema compatibility on the target.
+7. Pilot on a canary topic using reconcilable event IDs.
+8. Verify remote naming, record counts, partitions, offset mappings, and loop prevention.
+9. Expand allowlists domain by domain; monitor replication latency, task errors, and byte rates.
+10. When changing policies, build a migration plan for old/new remote topics, consumer subscriptions, and retention; never change aliases or separators mid-flight without migrating applications.
 
-## 16. Checklist thiết kế multi-cluster replication
+## 16. Multi-Cluster Replication Design Checklist
 
-- [ ] Mỗi cluster có alias duy nhất và ổn định.
-- [ ] Dùng `DefaultReplicationPolicy` trừ khi có lý do cụ thể để dùng policy khác.
-- [ ] Xác định remote topic name cho mọi topic quan trọng.
-- [ ] Flow source-target được khai báo rõ; không giả định flow tự hai chiều.
-- [ ] Include/exclude được kiểm thử bằng danh sách topic thật.
-- [ ] Retry, DLQ, test, internal và sensitive topics có quyết định rõ.
-- [ ] Không replicate trực tiếp `__consumer_offsets`; dùng checkpoint/offset translation.
-- [ ] Heartbeat, checkpoint và offset-sync topics do MM2 quản lý.
-- [ ] Active/active dùng topology/config nhất quán và test loop trước production.
-- [ ] Custom/identity policy có thiết kế origin tracking và loop prevention riêng.
-- [ ] Ứng dụng consume remote, produce local khi phù hợp; conflict resolution theo entity được thiết kế riêng.
-- [ ] Topic config và ACL sync không ghi đè policy riêng của target.
-- [ ] Theo dõi replication latency, task errors, heartbeat và duplicate event ID.
-- [ ] Có kế hoạch migration khi thay naming policy hoặc cluster alias.
+- [ ] Each cluster has a unique and stable alias.
+- [ ] `DefaultReplicationPolicy` is used unless there is a specific reason for another policy.
+- [ ] Remote topic names determined for all critical topics.
+- [ ] Source-target flows declared explicitly; never assume flows are automatically bidirectional.
+- [ ] Include/exclude rules tested against actual topic lists.
+- [ ] Explicit decisions made for retry, DLQ, test, internal, and sensitive topics.
+- [ ] `__consumer_offsets` is not replicated directly; checkpoint/offset translation is used.
+- [ ] Heartbeat, checkpoint, and offset-sync topics are managed by MM2.
+- [ ] Active/active uses consistent topology/config and loop testing prior to production.
+- [ ] Custom/identity policies have dedicated origin tracking and loop prevention designs.
+- [ ] Applications consume remote and produce local when appropriate; per-entity conflict resolution designed separately.
+- [ ] Topic config and ACL syncing do not overwrite target-specific policies.
+- [ ] Replication latency, task errors, heartbeats, and duplicate event IDs monitored.
+- [ ] Migration plan exists before changing naming policies or cluster aliases.
 
-## Tài liệu tham khảo
+## References
 
 - [Apache Kafka 4.4 Geo-Replication: Cross-Cluster Data Mirroring](https://kafka.apache.org/44/operations/geo-replication-cross-cluster-data-mirroring/)
 - [Apache Kafka 4.4 MirrorMaker Configs](https://kafka.apache.org/44/configuration/mirrormaker-configs/)
 - [Kafka 4.4 ReplicationPolicy API](https://kafka.apache.org/44/javadoc/org/apache/kafka/connect/mirror/ReplicationPolicy.html)
 - [Kafka 4.4 DefaultReplicationPolicy API](https://kafka.apache.org/44/javadoc/org/apache/kafka/connect/mirror/DefaultReplicationPolicy.html)
 
-Đặt tên topic đích theo nguồn, lọc topic theo domain và để replication policy nhận diện remote topic là ba lớp phối hợp với nhau. `DefaultReplicationPolicy` giúp phân biệt bản sao và hỗ trợ MM2 tránh replicate vòng trong topology được cấu hình nhất quán; include/exclude giới hạn dữ liệu cần chuyển; còn custom/identity policy đòi hỏi thiết kế origin tracking riêng. Khi kiểm thử cả topic mapping, event ID và flow hai chiều, hệ thống multi-cluster sẽ dễ vận hành, replay và khôi phục hơn.
+Naming target topics by origin, filtering topics by domain, and letting the replication policy recognize remote topics are three cooperating layers. `DefaultReplicationPolicy` helps distinguish copies and enables MM2 to avoid replication loops in consistently configured topologies; include/exclude restricts the data transferred; and custom/identity policies demand dedicated origin tracking. By testing topic mappings, event IDs, and bidirectional flows, a multi-cluster system becomes much easier to operate, replay, and recover.

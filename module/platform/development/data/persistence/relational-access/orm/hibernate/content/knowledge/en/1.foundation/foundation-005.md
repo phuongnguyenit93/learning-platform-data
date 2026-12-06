@@ -1,22 +1,22 @@
-# Mối liên hệ giữa lớp, đối tượng, bảng, hàng, khóa và giao dịch
+# The Relationship Between Classes, Objects, Tables, Rows, Keys, and Transactions
 
-Trong ứng dụng Java, ta thường mô tả nghiệp vụ bằng **lớp** và **đối tượng**; còn cơ sở dữ liệu quan hệ lưu dữ liệu trong **bảng**, **hàng** và **cột**. JPA/Hibernate là cầu nối giữa hai cách biểu diễn đó. Để dùng ORM đúng, cần hiểu không chỉ cách một thuộc tính trở thành cột, mà còn cách định danh đối tượng, liên kết dữ liệu và ranh giới giao dịch phối hợp với nhau.
+In Java applications, we typically model business concepts using **classes** and **objects**, whereas a relational database stores data in **tables**, **rows**, and **columns**. JPA/Hibernate acts as the bridge between those two representations. To use an ORM properly, you need to understand not only how an attribute becomes a column, but also how object identity, data associations, and transaction boundaries work together.
 
-Bài học sử dụng ví dụ hệ thống quản lý đơn hàng với hai thực thể chính: `KhachHang` (khách hàng) và `DonHang` (đơn hàng). Ví dụ SQL dùng cú pháp PostgreSQL; các khái niệm áp dụng cho phần lớn cơ sở dữ liệu quan hệ, dù cú pháp tạo bảng hay sinh khóa có thể khác.
+This lesson uses an order management system example with two main entities: `KhachHang` (customer) and `DonHang` (order). SQL examples use PostgreSQL syntax; the concepts apply to most relational databases, although exact DDL or key-generation syntax may vary.
 
-## 1. Hai mô hình nhìn cùng một dữ liệu
+## 1. Two models looking at the same data
 
-Trong mô hình hướng đối tượng, ta tập trung vào **hành vi và quan hệ giữa các đối tượng**:
+In the object-oriented model, we focus on **behavior and relationships between objects**:
 
 ```java
 KhachHang khachHang = ...;
 DonHang donHang = ...;
 
-// Đơn hàng giữ tham chiếu đến một đối tượng khách hàng.
+// The order holds a reference to a customer object.
 KhachHang nguoiDat = donHang.getKhachHang();
 ```
 
-Trong mô hình quan hệ, ta tập trung vào **tập các bản ghi và ràng buộc giữa chúng**:
+In the relational model, we focus on **sets of records and constraints between them**:
 
 ```sql
 SELECT d.id, d.tong_tien, k.ho_ten
@@ -24,35 +24,35 @@ FROM don_hang AS d
 JOIN khach_hang AS k ON d.khach_hang_id = k.id;
 ```
 
-Hai mô hình tương ứng với nhau như sau:
+The two models correspond as follows:
 
-| Java / hướng đối tượng | Cơ sở dữ liệu quan hệ | Ý nghĩa |
+| Java / object-oriented | Relational database | Meaning |
 | --- | --- | --- |
-| `class KhachHang` | Bảng `khach_hang` | Kiểu dữ liệu và cấu trúc lưu trữ cho khách hàng |
-| Một đối tượng `KhachHang` | Một hàng của `khach_hang` | Một khách hàng cụ thể |
-| Trường `hoTen` | Cột `ho_ten` | Một thuộc tính của khách hàng |
-| `KhachHang.id` | Khóa chính `khach_hang.id` | Định danh bản ghi |
-| `DonHang.khachHang` | Cột khóa ngoại `don_hang.khach_hang_id` | Liên kết đơn hàng tới khách hàng |
-| `List<DonHang>` của khách hàng | Các hàng `don_hang` có cùng `khach_hang_id` | Tập đơn hàng liên quan |
-| Thay đổi và lưu các đối tượng | Các lệnh `INSERT`, `UPDATE`, `DELETE` | Ghi thay đổi xuống cơ sở dữ liệu |
-| Giao dịch ứng dụng | Transaction của cơ sở dữ liệu | Nhóm nhiều thay đổi thành một đơn vị công việc |
+| `class KhachHang` | Table `khach_hang` | Data type and storage structure for customers |
+| A `KhachHang` object | A row in `khach_hang` | A specific customer |
+| Field `hoTen` | Column `ho_ten` | An attribute of the customer |
+| `KhachHang.id` | Primary key `khach_hang.id` | Record identifier |
+| `DonHang.khachHang` | Foreign key column `don_hang.khach_hang_id` | Links an order to a customer |
+| Customer's `List<DonHang>` | Rows in `don_hang` sharing the same `khach_hang_id` | Set of related orders |
+| Mutating and saving objects | `INSERT`, `UPDATE`, `DELETE` statements | Writing changes to the database |
+| Application transaction | Database transaction | Grouping multiple changes into one unit of work |
 
-Đây là **mối tương ứng thường gặp, không phải quy tắc một-một tuyệt đối**. Một lớp không đánh dấu thực thể có thể không cần bảng; một đối tượng giá trị có thể được nhúng vào hàng của thực thể khác; quan hệ nhiều-nhiều thường cần bảng nối; kế thừa và ánh xạ tùy biến cũng có thể làm một lớp trải trên nhiều bảng hoặc nhiều lớp dùng chung một bảng.
+This is a **common correspondence, not an absolute one-to-one rule**. A class not marked as an entity may not need a table; a value object can be embedded into another entity's row; many-to-many relationships usually need a join table; inheritance and custom mappings can also spread one class across multiple tables or map multiple classes onto a single table.
 
-### Lớp khác đối tượng như thế nào?
+### How does a class differ from an object?
 
-Lớp là **bản thiết kế**, còn đối tượng là **một thể hiện tại thời điểm chạy**:
+A class is a **blueprint**, while an object is a **runtime instance**:
 
 ```java
 KhachHang a = new KhachHang("An", "an@example.com");
 KhachHang b = new KhachHang("Bình", "binh@example.com");
 ```
 
-`a` và `b` thuộc cùng lớp `KhachHang`, nhưng là hai đối tượng khác nhau và có thể được lưu thành hai hàng khác nhau. Việc gọi `new` chỉ tạo đối tượng trong bộ nhớ Java; **nó không tự động tạo hàng trong cơ sở dữ liệu**. Chỉ khi ứng dụng thực hiện thao tác lưu phù hợp trong ngữ cảnh ORM thì dữ liệu mới được đưa tới cơ sở dữ liệu.
+`a` and `b` belong to the same `KhachHang` class, yet they are two distinct objects and can be persisted as two separate rows. Calling `new` only creates an object in Java memory; **it does not automatically create a row in the database**. Only when the application performs the appropriate persist operation within an ORM context is the data sent to the database.
 
-## 2. Mô hình quan hệ: bảng, hàng, cột và khóa
+## 2. Relational model: tables, rows, columns, and keys
 
-Giả sử có hai bảng:
+Suppose we have two tables:
 
 ```sql
 CREATE TABLE khach_hang (
@@ -70,16 +70,16 @@ CREATE TABLE don_hang (
 );
 ```
 
-Một trạng thái dữ liệu minh họa:
+An illustrative data state:
 
-**Bảng `khach_hang`**
+**Table `khach_hang`**
 
 | id | ho_ten | email |
 | ---: | --- | --- |
 | 10 | An | an@example.com |
 | 11 | Bình | binh@example.com |
 
-**Bảng `don_hang`**
+**Table `don_hang`**
 
 | id | khach_hang_id | trang_thai | tong_tien | phien_ban |
 | ---: | ---: | --- | ---: | ---: |
@@ -87,42 +87,42 @@ Một trạng thái dữ liệu minh họa:
 | 502 | 10 | DA_THANH_TOAN | 100000.00 | 1 |
 | 503 | 11 | MOI | 80000.00 | 0 |
 
-Từ dữ liệu trên có thể suy ra: hàng `don_hang.id = 501` thuộc khách hàng `khach_hang.id = 10`, vì `don_hang.khach_hang_id = 10`. Khách hàng 10 có hai đơn hàng 501 và 502. Cơ sở dữ liệu lưu **giá trị khóa ngoại** `10`, chứ không đặt nguyên đối tượng `KhachHang` vào một ô của bảng `don_hang`.
+From the data above, we can deduce: row `don_hang.id = 501` belongs to customer `khach_hang.id = 10`, because `don_hang.khach_hang_id = 10`. Customer 10 has two orders, 501 and 502. The database stores the **foreign key value** `10`, rather than embedding the entire `KhachHang` object inside a cell of the `don_hang` table.
 
-### Khóa chính (primary key, PK)
+### Primary key (PK)
 
-Khóa chính xác định duy nhất một hàng **trong một bảng**:
+A primary key uniquely identifies a row **within a table**:
 
-- `khach_hang.id = 10` chỉ hàng của An.
-- `don_hang.id = 501` chỉ một đơn hàng cụ thể.
-- Hai bảng khác nhau có thể cùng xuất hiện giá trị khóa chính `10`; tính duy nhất được xét trong từng bảng.
+- `khach_hang.id = 10` identifies An's row.
+- `don_hang.id = 501` identifies a specific order.
+- Two different tables can share the same primary key value `10`; uniqueness is scoped per table.
 
-Khóa chính không được `NULL` và không được trùng. Nó có thể là khóa tự nhiên (ví dụ mã nghiệp vụ ổn định, thực sự duy nhất) hoặc khóa thay thế như số `BIGINT` được sinh tự động. Nhiều ứng dụng chọn khóa thay thế vì thông tin nghiệp vụ như email, số điện thoại hoặc tên có thể thay đổi.
+A primary key cannot be `NULL` and cannot contain duplicates. It can be a natural key (e.g., a stable, genuinely unique business code) or a surrogate key such as an auto-generated `BIGINT`. Many applications choose surrogate keys because business attributes like email, phone number, or name can change.
 
-### Khóa ngoại (foreign key, FK)
+### Foreign key (FK)
 
-Khóa ngoại diễn đạt một **quan hệ tham chiếu được cơ sở dữ liệu bảo vệ**. `don_hang.khach_hang_id` tham chiếu `khach_hang.id`, nên việc tạo đơn hàng cho khách hàng không tồn tại sẽ bị cơ sở dữ liệu từ chối (nếu ràng buộc FK đang được áp dụng). Ràng buộc `NOT NULL` còn quy định mỗi đơn hàng bắt buộc phải có khách hàng.
+A foreign key expresses a **referential relationship enforced by the database**. `don_hang.khach_hang_id` references `khach_hang.id`, so creating an order for a nonexistent customer will be rejected by the database (when the FK constraint is enforced). The `NOT NULL` constraint further specifies that every order must have a customer.
 
-Khóa ngoại **không bắt buộc là duy nhất**: nhiều đơn hàng cùng tham chiếu một khách hàng là hợp lệ. Nếu một FK cũng có ràng buộc `UNIQUE`, quan hệ được giới hạn tối đa một hàng phía tham chiếu cho mỗi hàng phía được tham chiếu.
+A foreign key **does not have to be unique**: multiple orders referencing the same customer is valid. If an FK also carries a `UNIQUE` constraint, the relationship is restricted to at most one referencing row per referenced row.
 
-### Những loại khóa và ràng buộc khác
+### Other types of keys and constraints
 
-| Thành phần | Ví dụ | Vai trò |
+| Element | Example | Role |
 | --- | --- | --- |
-| Khóa ứng viên | `email` nếu được quy định duy nhất | Thuộc tính hoặc tập thuộc tính có thể định danh một hàng |
-| Khóa thay thế | `id` sinh tự động | Định danh ổn định, ít phụ thuộc nghiệp vụ |
-| Khóa ghép | `(don_hang_id, so_thu_tu)` của dòng đơn hàng | Nhiều cột cùng tạo định danh |
-| `UNIQUE` | `khach_hang.email` | Chặn giá trị trùng theo quy tắc của hệ quản trị và xử lý `NULL` |
-| `NOT NULL` | `don_hang.trang_thai` | Bắt buộc có giá trị |
-| `CHECK` | `tong_tien >= 0` | Bảo vệ một điều kiện dữ liệu tại cơ sở dữ liệu |
+| Candidate key | `email` if specified as unique | Attribute or set of attributes capable of identifying a row |
+| Surrogate key | Auto-generated `id` | Stable identifier with minimal business coupling |
+| Composite key | `(don_hang_id, so_thu_tu)` of an order line | Multiple columns together forming an identifier |
+| `UNIQUE` | `khach_hang.email` | Rejects duplicate values per DBMS rules and `NULL` handling |
+| `NOT NULL` | `don_hang.trang_thai` | Requires a non-null value |
+| `CHECK` | `tong_tien >= 0` | Enforces a data condition at the database level |
 
-Lưu ý: một **chỉ mục (index)** giúp tìm kiếm hoặc kiểm tra tính duy nhất hiệu quả hơn, nhưng không phải mọi chỉ mục đều là khóa; và `@Column(unique = true)` trong Java không thay thế việc đảm bảo ràng buộc thật tồn tại trong lược đồ cơ sở dữ liệu đang chạy.
+Note: an **index** speeds up searches or uniqueness checks, though not every index is a key; and `@Column(unique = true)` in Java is no substitute for ensuring the real constraint exists in the running database schema.
 
-## 3. ORM chuyển các cấu trúc đó thành Java như thế nào?
+## 3. How does ORM turn those structures into Java?
 
-ORM (*Object–Relational Mapping*) mô tả quy tắc ánh xạ giữa cấu trúc đối tượng và cấu trúc quan hệ. **JPA** (hiện thuộc Jakarta Persistence) định nghĩa API và các annotation ánh xạ; **Hibernate** là một triển khai phổ biến của JPA, phụ trách quản lý thực thể, sinh và thực thi SQL, theo dõi thay đổi và phối hợp giao dịch.
+ORM (*Object–Relational Mapping*) defines the rules for mapping between object structures and relational structures. **JPA** (now under Jakarta Persistence) defines the API and mapping annotations; **Hibernate** is a popular JPA implementation responsible for managing entities, generating and executing SQL, tracking changes, and coordinating transactions.
 
-Ví dụ dưới đây dùng `jakarta.persistence.*` (thông dụng với Hibernate 6+). Mỗi lớp `public` nằm trong file Java riêng; các đoạn mã chỉ minh họa phần mô hình và giả định ứng dụng đã có cấu hình persistence phù hợp.
+The examples below use `jakarta.persistence.*` (standard for Hibernate 6+). Each `public` class belongs in its own Java file; the snippets illustrate only the model and assume the application already has an appropriate persistence configuration.
 
 **`KhachHang.java`:**
 
@@ -147,7 +147,7 @@ public class KhachHang {
     @OneToMany(mappedBy = "khachHang")
     private List<DonHang> donHangs = new ArrayList<>();
 
-    protected KhachHang() {} // JPA cần constructor không tham số.
+    protected KhachHang() {} // JPA requires a no-arg constructor.
 
     public KhachHang(String hoTen, String email) {
         this.hoTen = hoTen;
@@ -211,44 +211,44 @@ public class DonHang {
 }
 ```
 
-Các annotation ở đây có ý nghĩa cụ thể:
+The annotations here have specific meanings:
 
-| Annotation | Tác dụng trong ví dụ |
+| Annotation | Effect in the example |
 | --- | --- |
-| `@Entity` | Đánh dấu lớp thuộc mô hình thực thể được quản lý |
-| `@Table(name = ...)` | Chỉ rõ bảng tương ứng |
-| `@Id` | Chọn thuộc tính định danh làm khóa chính |
-| `@GeneratedValue(IDENTITY)` | Sử dụng cơ chế sinh định danh kiểu identity của cơ sở dữ liệu |
-| `@Column` | Ánh xạ cột, tên cột và gợi ý/ràng buộc lược đồ |
-| `@ManyToOne` | Một đơn hàng liên hệ với một khách hàng; nhiều đơn hàng có thể cùng khách hàng |
-| `@JoinColumn(name = "khach_hang_id")` | Chỉ cột FK ở bảng `don_hang` |
-| `@OneToMany(mappedBy = "khachHang")` | Ánh xạ chiều xem các đơn hàng của khách hàng qua trường `DonHang.khachHang` |
-| `@Enumerated(EnumType.STRING)` | Lưu tên enum như `MOI`, tránh phụ thuộc vào vị trí của hằng enum |
-| `@Version` | Theo dõi phiên bản bản ghi để phát hiện xung đột cập nhật đồng thời |
+| `@Entity` | Marks the class as belonging to the managed entity model |
+| `@Table(name = ...)` | Explicitly specifies the corresponding table |
+| `@Id` | Designates the identifier attribute as the primary key |
+| `@GeneratedValue(IDENTITY)` | Uses the database's identity key-generation mechanism |
+| `@Column` | Maps the column, column name, and schema hints/constraints |
+| `@ManyToOne` | One order relates to one customer; multiple orders may share the same customer |
+| `@JoinColumn(name = "khach_hang_id")` | Points to the FK column in the `don_hang` table |
+| `@OneToMany(mappedBy = "khachHang")` | Maps the view of a customer's orders via the `DonHang.khachHang` field |
+| `@Enumerated(EnumType.STRING)` | Stores enum names such as `MOI`, avoiding dependence on enum constant ordinal positions |
+| `@Version` | Tracks the record version to detect concurrent update conflicts |
 
-Vì `DonHang.khachHang` là **phía sở hữu quan hệ** (*owning side*), thay đổi tham chiếu này là thay đổi quyết định giá trị `don_hang.khach_hang_id`. `KhachHang.donHangs` là chiều ngược lại (*inverse side*) do `mappedBy` xác định; thêm phần tử vào danh sách mà không cập nhật phía sở hữu có thể làm đồ thị đối tượng trong bộ nhớ không khớp quan hệ sẽ lưu. Trong mã nghiệp vụ thực tế, nên dùng phương thức tiện ích để giữ cả hai phía đồng bộ nếu cần thao tác từ cả hai phía.
+Because `DonHang.khachHang` is the **owning side** of the relationship, changing this reference is what determines the value of `don_hang.khach_hang_id`. `KhachHang.donHangs` is the **inverse side** specified by `mappedBy`; adding an element to the list without updating the owning side can leave the in-memory object graph out of sync with the relationship that gets persisted. In real business code, use helper methods to keep both sides synchronized if manipulating from both ends.
 
-### Không phải mọi trường Java đều là một cột
+### Not every Java field is a column
 
-Ví dụ `DonHang.khachHang` là một **tham chiếu đối tượng**, nhưng dưới bảng chỉ có FK `khach_hang_id`. `KhachHang.donHangs` là một **collection**, nhưng không tạo cột chứa `List` trong `khach_hang`: Hibernate tìm các hàng liên quan ở `don_hang`. Ngược lại, một trường được đánh dấu `@Transient` không được lưu vào bảng. Việc ánh xạ có thể tùy biến tên cột, enum, kiểu dữ liệu, đối tượng nhúng và các kiểu quan hệ.
+For instance, `DonHang.khachHang` is an **object reference**, yet in the underlying table there is only the FK `khach_hang_id`. `KhachHang.donHangs` is a **collection**, yet it does not create a `List` column in `khach_hang`: Hibernate looks up related rows in `don_hang`. Conversely, a field annotated with `@Transient` is not persisted to the table. Mapping can be customized for column names, enums, data types, embedded objects, and relationship types.
 
-Đối với kiểu dữ liệu, `Long` thường ánh xạ `BIGINT`; `String` có thể ánh xạ `VARCHAR`; `BigDecimal` phù hợp số tiền cần độ chính xác thập phân và thường ánh xạ `NUMERIC`/`DECIMAL`. Lựa chọn Java và SQL phải tương thích; **`NULL` ở SQL khác với giá trị mặc định của kiểu nguyên thủy Java**. Chẳng hạn, một trường SQL có thể `NULL` thường cần `Integer` thay vì `int` nếu muốn bảo toàn trạng thái thiếu giá trị.
+Regarding data types, `Long` typically maps to `BIGINT`; `String` can map to `VARCHAR`; `BigDecimal` suits monetary amounts requiring decimal precision and typically maps to `NUMERIC`/`DECIMAL`. Java and SQL choices must be compatible; **SQL `NULL` differs from Java primitive default values**. For example, a nullable SQL column usually requires `Integer` instead of `int` to preserve the missing-value state.
 
-## 4. Quan hệ giữa đối tượng trở thành quan hệ giữa các khóa
+## 4. Object relationships become relationships between keys
 
-Ba dạng quan hệ thường gặp:
+Three common relationship cardinalities:
 
-| Dạng quan hệ | Ví dụ đối tượng | Cách thể hiện quan hệ điển hình |
+| Relationship type | Object example | Typical relational representation |
 | --- | --- | --- |
-| Một–một (`1:1`) | Người dùng ↔ hồ sơ riêng | FK có ràng buộc `UNIQUE`, hoặc dùng chung khóa chính |
-| Một–nhiều (`1:N`) | Khách hàng → nhiều đơn hàng | FK ở bảng phía nhiều (`don_hang.khach_hang_id`) |
-| Nhiều–nhiều (`N:N`) | Sinh viên ↔ môn học | Bảng nối, ví dụ `dang_ky(sinh_vien_id, mon_hoc_id)` |
+| One-to-one (`1:1`) | User ↔ private profile | FK with a `UNIQUE` constraint, or shared primary key |
+| One-to-many (`1:N`) | Customer → multiple orders | FK on the "many" side table (`don_hang.khach_hang_id`) |
+| Many-to-many (`N:N`) | Student ↔ course | Join table, e.g., `dang_ky(sinh_vien_id, mon_hoc_id)` |
 
-Sơ đồ quan hệ cho hai bảng đang xét:
+Entity relationship diagram for the two tables under discussion:
 
 ```mermaid
 erDiagram
-    KHACH_HANG ||--o{ DON_HANG : "dat"
+    KHACH_HANG ||--o{ DON_HANG : "places"
     KHACH_HANG {
         bigint id PK
         varchar ho_ten
@@ -263,7 +263,7 @@ erDiagram
     }
 ```
 
-Trong cơ sở dữ liệu, các quan hệ được xác định bằng **giá trị khóa và phép `JOIN`**, không dựa vào vị trí hàng hay địa chỉ bộ nhớ. Câu lệnh sau lấy các đơn hàng của khách hàng 10:
+In a database, relationships are established via **key values and `JOIN` operations**, not row positions or memory addresses. The following statement retrieves orders for customer 10:
 
 ```sql
 SELECT id, trang_thai, tong_tien
@@ -271,20 +271,20 @@ FROM don_hang
 WHERE khach_hang_id = 10;
 ```
 
-Tại phía Java, có thể truy vấn thực thể:
+On the Java side, we can query the entity:
 
 ```java
 KhachHang khachHang = em.find(KhachHang.class, 10L);
-// Khi truy cập collection và nó cần nạp, Hibernate có thể truy vấn
-// các đơn hàng có khach_hang_id = 10.
+// When accessing the collection and it needs loading, Hibernate may query
+// the orders with khach_hang_id = 10.
 List<DonHang> donHangs = khachHang.getDonHangs();
 ```
 
-`getDonHangs()` có thể trả về collection chưa được nạp ngay do cơ chế **lazy loading**; truy cập các phần tử mới có thể kích hoạt SQL. Thời điểm nạp dữ liệu phụ thuộc cấu hình ánh xạ, persistence context và cách thực hiện truy vấn. Đừng mặc định rằng chỉ vì Java thấy một collection thì toàn bộ hàng liên quan đã được tải vào bộ nhớ.
+`getDonHangs()` may return an uninitialized collection due to **lazy loading**; accessing its elements can trigger SQL. When data is loaded depends on the mapping configuration, persistence context, and query execution. Never assume that merely seeing a collection in Java means all related rows are already loaded into memory.
 
-## 5. Định danh: đối tượng Java khác bản ghi SQL
+## 5. Identity: Java objects differ from SQL records
 
-Xét hai cách so sánh:
+Consider two ways of comparing:
 
 ```java
 KhachHang x = ...;
@@ -294,26 +294,26 @@ boolean cungThamChieuJava = (x == y);
 boolean cungId = x.getId() != null && x.getId().equals(y.getId());
 ```
 
-`x == y` hỏi hai biến có đang trỏ tới **cùng một instance trong bộ nhớ**. So sánh `id` hỏi hai thực thể có mang **cùng giá trị định danh** hay không (cần xét cả kiểu thực thể). Hai đối tượng được nạp trong **hai persistence context khác nhau** có thể biểu diễn cùng hàng SQL nhưng không phải cùng instance Java.
+`x == y` asks whether two variables point to **the same in-memory instance**. Comparing `id` asks whether two entities carry **the same identifier value** (taking entity type into account). Two objects loaded in **two different persistence contexts** may represent the same SQL row without being the same Java instance.
 
-Trong **cùng một persistence context**, JPA duy trì định danh thực thể sao cho một hàng được quản lý ứng với một instance của kiểu thực thể đó. Vì vậy `em.find(KhachHang.class, 10L)` lặp lại trong cùng context thường trả về cùng object đã được quản lý, và có thể không cần truy vấn SQL lần nữa.
+Within **the same persistence context**, JPA maintains entity identity so that a managed row corresponds to one instance of that entity type. Thus, repeating `em.find(KhachHang.class, 10L)` within the same context typically returns the same managed object and may not need to query SQL again.
 
-Không nên tự suy luận rằng `id == null` luôn đồng nghĩa "không tồn tại trong database" trong mọi chiến lược sinh khóa; cũng không được dùng `==` trên hai biến `Long` để xác nhận khóa bằng nhau. Khi tự triển khai `equals()`/`hashCode()` cho entity, cần cân nhắc định danh được sinh sau khi persist, proxy và collection hash: đó là một quyết định thiết kế riêng, không đơn giản bằng so sánh mọi trường.
+Do not assume `id == null` always means "does not exist in the database" across every key-generation strategy; nor should you use `==` on two `Long` variables to check key equality. When implementing `equals()`/`hashCode()` on an entity, account for IDs generated after persist, proxies, and hashed collections: it is its own design decision, not as simple as comparing every field.
 
-### Vòng đời một thực thể trong JPA
+### Entity lifecycle in JPA
 
-| Trạng thái | Ý nghĩa | Ví dụ |
+| State | Meaning | Example |
 | --- | --- | --- |
-| New / transient | Đối tượng mới, chưa do `EntityManager` quản lý | `new DonHang(...)` |
-| Managed / persistent | Đang được persistence context theo dõi | `em.find(...)` hoặc `em.persist(...)` thành công |
-| Detached | Từng được quản lý nhưng đã rời persistence context | Đối tượng sau `em.detach(...)` hoặc sau khi đóng context |
-| Removed | Được đánh dấu để xóa khi đồng bộ thay đổi | `em.remove(entity)` trên entity đang managed |
+| New / transient | New object, not yet managed by an `EntityManager` | `new DonHang(...)` |
+| Managed / persistent | Tracked by a persistence context | `em.find(...)` or successful `em.persist(...)` |
+| Detached | Was previously managed but has left the persistence context | Object after `em.detach(...)` or closing the context |
+| Removed | Marked for deletion when changes synchronize | `em.remove(entity)` on a managed entity |
 
-Với entity **managed**, Hibernate có thể phát hiện sự thay đổi thuộc tính (*dirty checking*) rồi sinh `UPDATE` khi đồng bộ với database; không nhất thiết phải gọi phương thức `save()` cho từng lần sửa. Với entity **detached**, sửa trường trong bộ nhớ không tự ghi xuống database: cần lựa chọn cách gắn lại hoặc cập nhật trong một context phù hợp (ví dụ `merge()` theo đúng ngữ nghĩa của JPA).
+For a **managed** entity, Hibernate can detect property changes (*dirty checking*) and generate `UPDATE` when synchronizing with the database; calling `save()` on every edit is not strictly required. For a **detached** entity, modifying fields in memory does not automatically write to the database: you must choose how to reattach or update within an appropriate context (such as `merge()` per JPA semantics).
 
-## 6. Lưu và đọc: từ thao tác Java đến SQL
+## 6. Saving and reading: from Java operations to SQL
 
-Giả sử đã có khách hàng `id = 10`. Một ví dụ dùng `EntityManager` và transaction cục bộ (*resource-local*) là:
+Suppose customer `id = 10` already exists. An example using `EntityManager` and a *resource-local* transaction is:
 
 ```java
 EntityManager em = emf.createEntityManager();
@@ -324,7 +324,7 @@ try {
 
     KhachHang khachHang = em.find(KhachHang.class, 10L);
     if (khachHang == null) {
-        throw new IllegalArgumentException("Không tìm thấy khách hàng");
+        throw new IllegalArgumentException("Customer not found");
     }
 
     DonHang donHang = new DonHang(
@@ -344,42 +344,42 @@ try {
 }
 ```
 
-Ở đây `emf` là `EntityManagerFactory` đã được cấu hình và mở trước đó; các import Java/JPA tương ứng được lược bỏ. Cách quản lý transaction trên phù hợp ví dụ Java SE dùng resource-local; trong ứng dụng có container hoặc Spring quản lý giao dịch, thường để framework kiểm soát ranh giới transaction thay vì tự gọi `begin()`/`commit()`.
+Here `emf` is an `EntityManagerFactory` already configured and opened; the corresponding Java/JPA imports are omitted. This transaction-management style suits Java SE resource-local examples; in container- or Spring-managed applications, you typically let the framework control transaction boundaries instead of calling `begin()`/`commit()` manually.
 
-Luồng xử lý về mặt khái niệm:
+Conceptual execution flow:
 
-1. `find(KhachHang.class, 10L)` đọc hoặc lấy từ bộ nhớ đệm persistence context một khách hàng, tương ứng với hàng `khach_hang.id = 10`.
-2. `new DonHang(...)` tạo object chưa managed; thuộc tính `khachHang` giữ tham chiếu đến khách hàng 10.
-3. `persist(donHang)` đưa đối tượng mới vào phạm vi quản lý. Hibernate sẽ tạo `INSERT` vào `don_hang`; cột `khach_hang_id` mang giá trị khóa chính `10`.
-4. Khi dữ liệu được đồng bộ xuống database và transaction `commit()` thành công, hàng mới trở thành dữ liệu đã cam kết. Khóa `id` có thể được lấy từ cơ chế identity của database.
+1. `find(KhachHang.class, 10L)` reads or retrieves from the persistence context cache a customer corresponding to row `khach_hang.id = 10`.
+2. `new DonHang(...)` creates an unmanaged object; the `khachHang` field holds a reference to customer 10.
+3. `persist(donHang)` brings the new object under management. Hibernate will generate an `INSERT` into `don_hang`; the `khach_hang_id` column receives primary key value `10`.
+4. Once data is synchronized to the database and `commit()` succeeds, the new row becomes committed data. The `id` key may be retrieved from the database's identity mechanism.
 
-SQL minh họa phần quan trọng (thời điểm thực thi thực tế tùy chiến lược sinh ID và cơ chế flush):
+SQL illustrating the core step (exact execution timing depends on ID generation strategy and flush mechanism):
 
 ```sql
 INSERT INTO don_hang (khach_hang_id, trang_thai, tong_tien, phien_ban)
 VALUES (10, 'MOI', 250000.00, 0);
 ```
 
-### `flush()` khác `commit()`
+### `flush()` vs. `commit()`
 
-- **`flush()`** đồng bộ các thao tác đang chờ trong persistence context thành câu lệnh SQL gửi tới database. Hibernate có thể flush tự động trước một số truy vấn hoặc trước khi commit. Với `IDENTITY`, thao tác `INSERT` có thể cần xảy ra sớm để lấy khóa sinh ra.
-- **`commit()`** kết thúc transaction thành công, khiến các thay đổi của transaction được xác nhận bền vững theo cam kết của hệ quản trị.
-- Một `INSERT` đã chạy do flush **vẫn có thể bị `ROLLBACK`** nếu transaction chưa commit. Vì vậy "đã chạy SQL" không đồng nghĩa "đã lưu thành công vĩnh viễn".
+- **`flush()`** synchronizes pending operations in the persistence context into SQL statements sent to the database. Hibernate may flush automatically before certain queries or before commit. With `IDENTITY`, the `INSERT` may need to occur early to retrieve the generated key.
+- **`commit()`** successfully ends the transaction, causing the transaction's changes to be durably confirmed per DBMS guarantees.
+- An `INSERT` already executed during a flush **can still be `ROLLBACK`ed** if the transaction has not committed. Thus, "SQL ran" does not mean "permanently saved."
 
-Ngược lại, nếu transaction thất bại và rollback, một số object Java trong bộ nhớ có thể vẫn giữ giá trị vừa được thay đổi. Không nên xem trạng thái của chúng sau rollback là bằng chứng rằng database đã cập nhật; thường nên kết thúc context thất bại và nạp lại dữ liệu khi cần.
+Conversely, if a transaction fails and rolls back, some Java objects in memory may still retain their modified values. Do not treat their post-rollback state as proof that the database updated; typically you should discard the failed context and reload data when needed.
 
-## 7. Giao dịch bảo vệ tính nhất quán của nhiều thay đổi
+## 7. Transactions protect the consistency of multiple changes
 
-**Transaction (giao dịch)** là một đơn vị công việc gồm một hoặc nhiều lệnh đọc/ghi mà database xử lý theo những bảo đảm xác định. Đặt đơn hàng thực tế có thể yêu cầu đồng thời:
+A **transaction** is a unit of work comprising one or more read/write statements processed by the database under specific guarantees. Placing a real order may simultaneously require:
 
-1. Tạo hàng `don_hang`.
-2. Tạo các dòng chi tiết cho đơn hàng.
-3. Giảm tồn kho sản phẩm.
-4. Ghi lịch sử hoặc trạng thái thanh toán tương ứng.
+1. Creating the `don_hang` row.
+2. Creating the line-item rows for the order.
+3. Decrementing product inventory.
+4. Recording corresponding payment history or status.
 
-Nếu thao tác 1 thành công còn thao tác 3 thất bại, dữ liệu có thể rơi vào trạng thái "có đơn nhưng chưa giữ được hàng". Khi các bước thuộc cùng **một transaction database**, ứng dụng có thể rollback tất cả thay đổi chưa cam kết thay vì để lại một phần kết quả.
+If step 1 succeeds while step 3 fails, the data could end up in an "order exists without reserved stock" state. When all steps belong to **one database transaction**, the application can roll back all uncommitted changes rather than leaving partial results behind.
 
-Ví dụ SQL độc lập sau tạo khách hàng và đơn hàng cùng một transaction (giả sử lệnh đầu trả về ID `10`):
+The following standalone SQL example creates a customer and an order in the same transaction (assuming the first statement returns ID `10`):
 
 ```sql
 BEGIN;
@@ -387,7 +387,7 @@ BEGIN;
 INSERT INTO khach_hang (ho_ten, email)
 VALUES ('An', 'an@example.com')
 RETURNING id;
--- Giả sử id được trả về là 10.
+-- Assume the returned id is 10.
 
 INSERT INTO don_hang (khach_hang_id, trang_thai, tong_tien)
 VALUES (10, 'MOI', 250000.00);
@@ -395,40 +395,40 @@ VALUES (10, 'MOI', 250000.00);
 COMMIT;
 ```
 
-Nếu lệnh thứ hai vi phạm ràng buộc, ví dụ `tong_tien = -1` trong khi có `CHECK (tong_tien >= 0)`, giao dịch cần được xử lý bằng rollback; hàng khách hàng mới cũng không được cam kết. Trong PostgreSQL, transaction chứa lỗi SQL phải được rollback trước khi tiếp tục các lệnh giao dịch mới thông thường.
+If the second statement violates a constraint—for example `tong_tien = -1` when `CHECK (tong_tien >= 0)` is active—the transaction must be rolled back; the new customer row will not be committed either. In PostgreSQL, a transaction containing a SQL error must be rolled back before continuing normal transactional statements.
 
-### Bốn tính chất ACID
+### The four ACID properties
 
-| Tính chất | Câu hỏi cần bảo đảm | Ý nghĩa thực tế |
+| Property | Question to guarantee | Practical meaning |
 | --- | --- | --- |
-| **Atomicity** – nguyên tử | Các thay đổi trong transaction có thành công cùng nhau không? | Nếu một bước ghi thất bại, rollback những bước ghi trước đó chưa commit |
-| **Consistency** – nhất quán | Sau khi commit, dữ liệu còn thỏa quy tắc và ràng buộc không? | PK, FK, `NOT NULL`, `CHECK` cùng các kiểm tra nghiệp vụ đúng phải được thực thi |
-| **Isolation** – cô lập | Các transaction đồng thời ảnh hưởng lẫn nhau như thế nào? | Mức cô lập và cơ chế khóa/phiên bản quy định những hiện tượng đồng thời có thể xảy ra |
-| **Durability** – bền vững | Thay đổi đã commit có được lưu giữ qua sự cố theo cam kết database không? | DBMS dùng cơ chế lưu trữ, nhật ký và phục hồi để duy trì dữ liệu đã cam kết |
+| **Atomicity** | Do changes in the transaction succeed together? | If a write step fails, roll back previous uncommitted writes |
+| **Consistency** | After commit, does data still satisfy rules and constraints? | PK, FK, `NOT NULL`, `CHECK`, along with proper business checks, must be enforced |
+| **Isolation** | How do concurrent transactions affect one another? | Isolation levels and locking/versioning govern which concurrency anomalies can occur |
+| **Durability** | Do committed changes survive crashes per DB guarantees? | DBMS uses storage, logging, and recovery mechanisms to preserve committed data |
 
-**Consistency không có nghĩa database tự hiểu hết nghiệp vụ.** Ví dụ FK biết rằng đơn hàng phải tham chiếu khách hàng tồn tại, nhưng không tự biết quy tắc "không bán vượt tồn" nếu quy tắc ấy chưa được triển khai bằng khóa, điều kiện cập nhật, ràng buộc hoặc logic giao dịch phù hợp.
+**Consistency does not mean the database automatically understands all business rules.** For example, an FK knows an order must reference an existing customer, but it does not automatically know "never oversell stock" unless that rule is implemented via locks, conditional updates, constraints, or appropriate transactional logic.
 
-### Giao dịch và ranh giới nghiệp vụ
+### Transactions and business boundaries
 
-Một phương thức nghiệp vụ như `taoDonHang()` thường là nơi thích hợp để xác định ranh giới giao dịch, vì nó gom các thay đổi phải thành công hoặc thất bại cùng nhau. Trong ứng dụng Spring, `@Transactional` thường được dùng tại lớp service:
+A business method like `taoDonHang()` is usually the right place to define transaction boundaries, because it groups changes that must succeed or fail together. In Spring applications, `@Transactional` is typically placed at the service layer:
 
 ```java
 @Transactional
 public void taoDonHang(...) {
-    // Xác minh dữ liệu, tạo đơn, cập nhật tồn kho
-    // trong cùng transaction do Spring quản lý.
+    // Validate data, create order, update inventory
+    // inside the same Spring-managed transaction.
 }
 ```
 
-Đây là **mã phác thảo ý tưởng**, không phải phương thức biên dịch độc lập. Với Spring theo cấu hình mặc định, transaction thường rollback khi có `RuntimeException` hoặc `Error`; điều kiện rollback cho checked exception có thể cần cấu hình rõ. Khi dùng JPA/Hibernate thuần, ứng dụng cần quản lý đúng `EntityTransaction` hoặc dùng bộ điều phối transaction do môi trường cung cấp.
+This is a **conceptual sketch**, not a standalone compilable method. Under Spring's default configuration, transactions usually roll back on `RuntimeException` or `Error`; rollback rules for checked exceptions may require explicit configuration. When using plain JPA/Hibernate, the application must manage `EntityTransaction` properly or use the environment's transaction coordinator.
 
-Transaction của **một database** cũng không tự động bảo đảm tính nguyên tử cho lời gọi HTTP tới dịch vụ ngoài, gửi email hoặc publish message vào hệ thống khác. Các bước trải nhiều hệ thống cần cơ chế thiết kế riêng như outbox, idempotency hoặc điều phối phân tán phù hợp.
+A **single database's** transaction also does not automatically guarantee atomicity for HTTP calls to external services, sending emails, or publishing messages to another system. Steps spanning multiple systems require dedicated design patterns such as outbox, idempotency, or appropriate distributed coordination.
 
-## 8. Khi hai giao dịch cùng sửa một hàng
+## 8. When two transactions modify the same row concurrently
 
-Giả sử hai nhân viên cùng đọc đơn hàng 501 ở trạng thái `MOI`, sau đó một người cập nhật trước, người còn lại ghi dựa trên dữ liệu cũ. Nếu không có cơ chế đồng thời phù hợp, thay đổi sau có thể **ghi đè** thay đổi trước (*lost update*).
+Suppose two staff members both read order 501 in status `MOI`, after which one updates it first and the second writes based on stale data. Without an appropriate concurrency mechanism, the later change can **overwrite** the earlier change (*lost update*).
 
-Trong entity `DonHang`, `@Version` ánh xạ cột `phien_ban` để hỗ trợ **optimistic locking**. Khi cập nhật, Hibernate thường sinh điều kiện tương đương:
+In the `DonHang` entity, `@Version` maps the `phien_ban` column to support **optimistic locking**. When updating, Hibernate typically generates a condition equivalent to:
 
 ```sql
 UPDATE don_hang
@@ -436,36 +436,36 @@ SET trang_thai = 'DA_THANH_TOAN', phien_ban = 2
 WHERE id = 501 AND phien_ban = 1;
 ```
 
-Nếu transaction khác đã tăng `phien_ban` lên `2`, lệnh dựa trên phiên bản cũ `1` không cập nhật được hàng mong đợi. Hibernate/JPA phát hiện xung đột và báo lỗi khóa lạc quan (ví dụ `OptimisticLockException`), để ứng dụng rollback và quyết định đọc lại, thông báo cho người dùng hoặc thử lại theo quy tắc nghiệp vụ.
+If another transaction has already incremented `phien_ban` to `2`, the statement based on stale version `1` fails to update the expected row. Hibernate/JPA detects the conflict and raises an optimistic lock error (such as `OptimisticLockException`), allowing the application to roll back and decide whether to reload, notify the user, or retry per business rules.
 
-`@Version` không thay thế mọi cơ chế bảo vệ dữ liệu đồng thời. Những thao tác như trừ tồn kho, kiểm tra giới hạn hoặc giữ chỗ có thể cần câu `UPDATE` có điều kiện, khóa bi quan hoặc lựa chọn mức cô lập phù hợp; hành vi còn phụ thuộc database và mẫu truy cập. **Transaction** xác định phạm vi thao tác, còn **cơ chế đồng thời** xác định các thao tác song song có thể tác động nhau ra sao.
+`@Version` does not replace all concurrency protections. Operations such as decrementing inventory, checking limits, or reserving capacity may require conditional `UPDATE` statements, pessimistic locks, or an appropriate isolation level; behavior also depends on the database and access pattern. **Transactions** define the scope of operations, while **concurrency mechanisms** define how parallel operations may interact.
 
-## 9. Các nhầm lẫn dễ gặp khi bắt đầu dùng Hibernate
+## 9. Common beginner misconceptions with Hibernate
 
-| Nhầm lẫn | Hiểu đúng |
+| Misconception | Accurate understanding |
 | --- | --- |
-| `new KhachHang(...)` đã tạo hàng SQL | Mới tạo object Java; cần persist trong ngữ cảnh thích hợp và transaction commit thành công |
-| Một entity luôn ứng với một bảng và một field luôn ứng với một cột | Quan hệ tham chiếu, collection, embedded value, inheritance và `@Transient` là những ngoại lệ phổ biến |
-| Trường `khachHang` chứa cả object trong cột SQL | Cơ sở dữ liệu lưu FK `khach_hang_id`; Hibernate dùng FK để nối/nạp đối tượng liên quan |
-| `id` là địa chỉ bộ nhớ | `id` là định danh bản ghi; hai instance khác nhau có thể cùng đại diện một hàng trong các context khác nhau |
-| `persist()` tương đương `commit()` | `persist()` quản lý một entity mới; việc ghi SQL và cam kết transaction là các bước khác |
-| `flush()` khiến thay đổi không thể rollback | SQL đã flush vẫn thuộc transaction và có thể rollback nếu chưa commit |
-| Có `@ManyToOne` thì không cần FK ở database | Ánh xạ Java không tự bảo đảm rằng schema đang chạy có ràng buộc FK thực tế |
-| Collection quan hệ luôn nạp sẵn | Lazy loading có thể phát sinh SQL khi truy cập, hoặc lỗi nếu context cần thiết đã đóng |
-| Một transaction loại bỏ mọi xung đột đồng thời | Vẫn phải xét isolation level, locking, phiên bản và đặc thù nghiệp vụ |
+| `new KhachHang(...)` already created a SQL row | Only created a Java object; must persist in an appropriate context and successfully commit the transaction |
+| One entity always equals one table and one field always equals one column | Reference relationships, collections, embedded values, inheritance, and `@Transient` are common exceptions |
+| Field `khachHang` stores the whole object in a SQL column | The database stores FK `khach_hang_id`; Hibernate uses the FK to join/load the related object |
+| `id` is a memory address | `id` is a record identifier; two distinct instances can represent the same row across different contexts |
+| `persist()` is equivalent to `commit()` | `persist()` manages a new entity; emitting SQL and committing the transaction are separate steps |
+| `flush()` makes changes impossible to roll back | Flushed SQL still belongs to the transaction and can roll back if not yet committed |
+| Having `@ManyToOne` means no FK is needed in the database | Java mappings do not automatically guarantee that the running schema has actual FK constraints |
+| Relationship collections are always preloaded | Lazy loading may trigger SQL on access, or throw an error if the required context has closed |
+| A transaction eliminates all concurrency conflicts | You must still account for isolation levels, locking, versioning, and business specifics |
 
-### Hệ quả thiết kế và hiệu năng
+### Design and performance consequences
 
-Không nên trả thẳng mọi entity qua các tầng của ứng dụng rồi truy cập quan hệ tùy ý sau khi `EntityManager`/session đã đóng: lazy loading có thể không còn điều kiện để truy vấn. Mặt khác, nếu duyệt danh sách `N` đơn hàng và mỗi lần truy cập khách hàng lại phát sinh một truy vấn riêng, ứng dụng có thể mắc lỗi hiệu năng **N+1 query**. Khi cần, hãy thiết kế truy vấn nạp dữ liệu theo nhu cầu (`JOIN FETCH`, entity graph hoặc DTO projection) và đặt việc truy cập dữ liệu trong phạm vi quản lý thích hợp.
+Do not pass raw entities freely across application layers and access relationships arbitrarily after the `EntityManager`/session has closed: lazy loading may no longer have a live context to query. Conversely, iterating over a list of `N` orders and triggering a separate query per customer causes the **N+1 query** performance problem. When needed, design queries to load required data upfront (`JOIN FETCH`, entity graphs, or DTO projections) and keep data access inside an appropriate management scope.
 
-Với các quan hệ chứa danh sách, cũng cần hiểu rằng cấu hình **cascade** (`PERSIST`, `REMOVE`, v.v.) và `orphanRemoval` quyết định cách hành động trên entity cha ảnh hưởng entity con. Chúng không đồng nghĩa với khóa ngoại và không nên được bật bừa bãi, đặc biệt với quan hệ giữa những thực thể có vòng đời độc lập.
+For collection-based relationships, also understand that **cascade** settings (`PERSIST`, `REMOVE`, etc.) and `orphanRemoval` dictate how actions on a parent entity affect child entities. They are not synonymous with foreign keys and must not be enabled indiscriminately, especially on relationships between entities with independent lifecycles.
 
-## 10. Đi lại toàn bộ ví dụ từ Java tới database
+## 10. Walking through the entire example from Java to the database
 
-Hãy xem tình huống: "Khách hàng An đặt một đơn trị giá 250.000 đồng".
+Consider the scenario: "Customer An places an order worth 250,000 VND."
 
 ```text
-Ở Java                                 Ở database
+In Java                                In the database
 ───────────────────────────────       ─────────────────────────────────
 class KhachHang                        table khach_hang
   id: Long                               id (PK): BIGINT
@@ -473,7 +473,7 @@ class KhachHang                        table khach_hang
 
 object KhachHang { id = 10 }    <---->  row khach_hang { id = 10, ... }
                 ^
-                | tham chiếu
+                | references
                 |
 object DonHang {                     row don_hang {
   id = 501,                       <--->  id (PK) = 501,
@@ -482,35 +482,35 @@ object DonHang {                     row don_hang {
 }                                      }
 
      EntityManager / Hibernate
-          ánh xạ các giá trị
-          và phát sinh SQL
+          maps the values
+          and generates SQL
 
-     Transaction của database
-          quyết định COMMIT
-          hoặc ROLLBACK
+     Database transaction
+          decides COMMIT
+          or ROLLBACK
 ```
 
-Ta có thể lần theo sáu câu hỏi cốt lõi:
+We can trace six core questions:
 
-1. **Lớp nào mô tả dữ liệu?** `KhachHang` và `DonHang` định nghĩa những thuộc tính và quan hệ Java.
-2. **Đối tượng nào đang tồn tại?** Một instance `KhachHang` có `id = 10`, một instance `DonHang` liên kết tới khách hàng đó.
-3. **Bảng nào chứa dữ liệu?** `khach_hang` và `don_hang` lưu những hàng tương ứng theo mapping.
-4. **Hàng được nhận diện thế nào?** Mỗi hàng có PK như `khach_hang.id` và `don_hang.id`.
-5. **Hai hàng kết nối thế nào?** FK `don_hang.khach_hang_id = 10` tham chiếu PK `khach_hang.id = 10`.
-6. **Khi nào dữ liệu được xác nhận?** Khi Hibernate đã đồng bộ những thay đổi cần thiết và transaction được `commit()` thành công.
+1. **Which classes describe the data?** `KhachHang` and `DonHang` define the Java properties and relationships.
+2. **Which objects exist?** One `KhachHang` instance with `id = 10`, and one `DonHang` instance linked to that customer.
+3. **Which tables store the data?** `khach_hang` and `don_hang` store the corresponding rows per the mapping.
+4. **How are rows identified?** Each row has a PK such as `khach_hang.id` and `don_hang.id`.
+5. **How are two rows connected?** FK `don_hang.khach_hang_id = 10` references PK `khach_hang.id = 10`.
+6. **When is the data confirmed?** When Hibernate has synchronized the necessary changes and the transaction is successfully `commit()`ted.
 
-### Tự kiểm tra cách hiểu
+### Self-check
 
-**Tình huống A:** Có một `DonHang` mới với `khachHang` trỏ tới đối tượng khách hàng `id = 10`. Trong hàng `don_hang`, cột nào thể hiện liên kết này?  
-**Trả lời:** `khach_hang_id`; giá trị của nó là `10`, tham chiếu tới `khach_hang.id`.
+**Scenario A:** There is a new `DonHang` whose `khachHang` points to the customer object with `id = 10`. In the `don_hang` row, which column represents this link?  
+**Answer:** `khach_hang_id`; its value is `10`, referencing `khach_hang.id`.
 
-**Tình huống B:** `em.persist(donHang)` đã được gọi và Hibernate đã gửi `INSERT`, nhưng transaction rollback. Hàng vừa chèn có còn là dữ liệu được cam kết không?  
-**Trả lời:** Không. `flush` hoặc thực thi `INSERT` trước `commit` không tước đi khả năng rollback của transaction.
+**Scenario B:** `em.persist(donHang)` has been called and Hibernate sent the `INSERT`, but the transaction rolls back. Does the inserted row remain committed data?  
+**Answer:** No. Calling `flush` or executing `INSERT` before `commit` does not remove the transaction's ability to roll back.
 
-**Tình huống C:** Hai `EntityManager` khác nhau cùng đọc `KhachHang` có `id = 10`. Hai biến Java có buộc phải thỏa `x == y` không?  
-**Trả lời:** Không. Chúng có thể là hai instance khác nhau nhưng cùng biểu diễn bản ghi có PK `10`.
+**Scenario C:** Two different `EntityManager` instances both read `KhachHang` with `id = 10`. Must the two Java variables satisfy `x == y`?  
+**Answer:** No. They can be two distinct instances representing the same record with PK `10`.
 
-**Tình huống D:** Vì sao một khách hàng có thể có nhiều đơn hàng mà không cần một cột danh sách trong `khach_hang`?  
-**Trả lời:** Các hàng `don_hang` mang FK tới cùng khách hàng. Quan hệ một–nhiều được truy xuất bằng điều kiện trên FK; ORM có thể trình bày kết quả dưới dạng `List<DonHang>`.
+**Scenario D:** Why can a customer have multiple orders without needing a list column inside `khach_hang`?  
+**Answer:** Rows in `don_hang` carry an FK pointing to the same customer. A one-to-many relationship is retrieved by filtering on that FK; the ORM can present the result as `List<DonHang>`.
 
-Khi hiểu được **lớp → đối tượng → ánh xạ ORM → bảng/hàng → PK/FK → transaction**, người học có thể dự đoán dữ liệu thực sự được lưu ở đâu, vì sao Hibernate thực hiện truy vấn SQL, và đâu là thời điểm một thay đổi được database xác nhận. Đây là nền tảng để học tiếp truy vấn JPA, mapping quan hệ phức tạp, quản lý persistence context và tối ưu hiệu năng Hibernate.
+Once you understand **class → object → ORM mapping → table/row → PK/FK → transaction**, you can predict where data actually lives, why Hibernate issues SQL queries, and when a change is confirmed by the database. This forms the foundation for learning JPA querying, complex relationship mapping, persistence context management, and Hibernate performance tuning.

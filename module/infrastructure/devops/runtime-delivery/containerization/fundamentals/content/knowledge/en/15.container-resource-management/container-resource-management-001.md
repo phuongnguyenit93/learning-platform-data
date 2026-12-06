@@ -1,75 +1,75 @@
-# Phân biệt mức sử dụng tài nguyên hiện tại với giới hạn được cấu hình
+# Distinguishing Current Resource Usage from Configured Limits
 
-Trong chương **Giới hạn tài nguyên và đọc hành vi của cgroups**, cần phân biệt hai nhóm thông tin: tài nguyên container đang tiêu thụ tại một thời điểm và giới hạn mà runtime hoặc hệ điều hành áp dụng cho container. Hai nhóm này liên quan với nhau nhưng không có cùng ý nghĩa. Mức sử dụng là số đo quan sát được; giới hạn là ranh giới hoặc trọng số điều khiển hành vi khi workload cần thêm tài nguyên.
+In the chapter **Resource Limits and Reading cgroups Behavior**, it is necessary to distinguish between two groups of information: the resources a container is consuming at a given point in time and the limits that the runtime or operating system enforces on the container. These two groups are related, yet they do not carry the same meaning. Usage is an observed measurement; a limit is a boundary or weight that controls behavior when the workload needs additional resources.
 
-Với **DEVOPS_CONTAINERIZATION_FUNDAMENTALS**, container được cô lập bằng namespaces và bị kiểm soát tài nguyên bằng cgroups. Khi vận hành, chỉ nhìn một con số như CPU 35% hoặc memory 420 MiB sẽ chưa đủ. Cần biết con số đó được đo trong khoảng thời gian nào, thuộc controller nào, được so sánh với giới hạn nào và có sự kiện throttling, reclaim hoặc OOM hay không. Một container dùng ít memory có thể vẫn có giới hạn rất thấp; một container dùng nhiều CPU có thể chưa chạm quota; và một giới hạn cấu hình không có nghĩa tài nguyên đó đã được dành riêng cho container.
+In **DEVOPS_CONTAINERIZATION_FUNDAMENTALS**, containers are isolated using namespaces and resource-controlled using cgroups. In operations, looking at a single number such as 35% CPU or 420 MiB of memory is not enough. You need to know over what time interval that number was measured, which controller it belongs to, which limit it is compared against, and whether throttling, reclaim, or OOM events have occurred. A container using very little memory can still have a very low limit; a container using a lot of CPU may not yet have hit its quota; and a configured limit does not mean those resources have been exclusively reserved for the container.
 
-## 1. Hai khái niệm cần tách biệt
+## 1. Two Concepts to Keep Separate
 
-**Mức sử dụng hiện tại (current usage)** mô tả lượng tài nguyên mà container hoặc cgroup đang sử dụng, hoặc đã sử dụng trong một khoảng thời gian. Giá trị này thay đổi theo tải, số request, tiến trình, cache, hoạt động I/O và thời điểm quan sát.
+**Current usage** describes the amount of a resource that a container or cgroup is currently using, or has used over a period of time. This value changes with load, request count, processes, caches, I/O activity, and the time of observation.
 
-**Giới hạn được cấu hình (configured limit)** mô tả ranh giới mà hệ thống áp dụng, chẳng hạn memory tối đa, quota CPU, số process tối đa hoặc tốc độ I/O tối đa. Một số thuộc tính là giới hạn cứng; một số khác là ngưỡng mềm, trọng số tương đối hoặc phạm vi CPU được phép chạy.
+**Configured limit** describes the boundary enforced by the system, such as maximum memory, CPU quota, maximum number of processes, or maximum I/O rate. Some attributes are hard limits; others are soft thresholds, relative weights, or the range of CPUs allowed to run on.
 
-Ví dụ:
+For example:
 
-| Tình huống | Mức sử dụng hiện tại | Giới hạn cấu hình | Cách hiểu |
+| Scenario | Current Usage | Configured Limit | How to Interpret |
 |---|---:|---:|---|
-| Memory | 384 MiB | 1 GiB | Đang dùng khoảng 37,5% giới hạn memory |
-| CPU | 0,5 CPU core | 2 CPU core | Mức dùng trung bình tương đương 25% quota |
-| Process | 18 process/thread được tính | 128 | Còn khoảng trống trước giới hạn PID |
-| I/O ghi | 4 MiB/s | 20 MiB/s | Tốc độ ghi hiện tại thấp hơn giới hạn ghi |
+| Memory | 384 MiB | 1 GiB | Currently using about 37.5% of the memory limit |
+| CPU | 0.5 CPU core | 2 CPU cores | Average usage corresponds to 25% of quota |
+| Processes | 18 counted processes/threads | 128 | Remaining headroom before the PID limit |
+| Write I/O | 4 MiB/s | 20 MiB/s | Current write rate is below the write limit |
 
-Các số trong bảng chỉ minh họa cách đọc. Mỗi metric có cách đo và đơn vị riêng; không nên so sánh trực tiếp CPU usage với memory limit hoặc xem mọi giới hạn đều là tài nguyên được cấp sẵn.
+The numbers in the table only illustrate how to read the metrics. Each metric has its own measurement method and unit; you should not compare CPU usage directly with a memory limit or treat every limit as pre-allocated resources.
 
-### 1.1. Giới hạn không phải mức sử dụng
+### 1.1. A Limit Is Not Usage
 
-Giả sử container có memory limit 1 GiB nhưng chỉ đang dùng 200 MiB. Con số 1 GiB không có nghĩa runtime đã cấp phát trước 1 GiB RAM cho container. Nó chỉ đặt ngưỡng mà cgroup không được vượt qua theo chính sách memory đang áp dụng.
+Suppose a container has a memory limit of 1 GiB but is only using 200 MiB. The 1 GiB figure does not mean the runtime has pre-allocated 1 GiB of RAM for the container. It only sets the threshold that the cgroup must not exceed under the active memory policy.
 
-Tương tự, CPU quota tương đương 2 core không có nghĩa container luôn được chiếm sẵn 2 core. Khi không có công việc, container có thể gần như không tiêu thụ CPU. Khi có tải, nó được phép sử dụng CPU trong giới hạn quota và các điều kiện cạnh tranh với workload khác.
+Similarly, a CPU quota equivalent to 2 cores does not mean the container always holds 2 dedicated cores. When there is no work, the container may consume almost no CPU. When under load, it is allowed to use CPU within its quota limit and under contention conditions with other workloads.
 
-Một container không có hard limit cho một loại tài nguyên cũng không đồng nghĩa nó có tài nguyên vô hạn. Nó vẫn bị giới hạn bởi năng lực host, giới hạn của parent cgroup, cấu hình runtime và các chính sách ở lớp cao hơn.
+A container without a hard limit for a particular resource does not mean it has unlimited resources either. It is still constrained by host capacity, parent cgroup limits, runtime configuration, and higher-layer policies.
 
-### 1.2. Sử dụng thấp không chứng minh cấu hình tốt
+### 1.2. Low Usage Does Not Prove Good Configuration
 
-Memory usage thấp có thể do tải thấp, cache chưa nóng hoặc ứng dụng chưa xử lý dữ liệu lớn. CPU usage thấp có thể do request đang chờ I/O hoặc dependency bên ngoài. Ngược lại, usage gần giới hạn trong một khoảng ngắn chưa chắc là lỗi nếu workload có burst được dự kiến.
+Low memory usage may result from low load, a cold cache, or the application not yet processing large datasets. Low CPU usage may occur because requests are waiting on I/O or external dependencies. Conversely, usage near the limit for a short period is not necessarily an error if the workload has expected bursts.
 
-Cần quan sát theo thời gian và kết hợp với latency, throughput, error rate, throttling, OOM event, số lần restart và tình trạng dependency. Một ảnh chụp metric đơn lẻ chỉ phản ánh một thời điểm.
+You need to observe over time and correlate with latency, throughput, error rate, throttling, OOM events, restart count, and dependency health. A single metric snapshot reflects only a single moment in time.
 
-## 2. Cgroups làm gì?
+## 2. What Do Cgroups Do?
 
-Control groups (cgroups) là cơ chế của Linux kernel để tổ chức tiến trình thành các nhóm và theo dõi hoặc giới hạn việc sử dụng tài nguyên. Docker runtime đặt tiến trình container vào cgroup tương ứng rồi cấu hình các controller theo tài nguyên mà người vận hành yêu cầu.
+Control groups (cgroups) are a Linux kernel mechanism for organizing processes into groups and tracking or limiting resource usage. The Docker runtime places container processes into the corresponding cgroup and configures controllers according to the resources requested by the operator.
 
-Các controller thường gặp:
+Common controllers:
 
-- CPU: theo dõi thời gian CPU, quota và trọng số khi cạnh tranh.
-- Memory: theo dõi memory, đặt ngưỡng và xử lý áp lực bộ nhớ.
-- PIDs: giới hạn số task/process được tạo trong cgroup.
-- I/O: theo dõi hoặc giới hạn I/O trên thiết bị block tùy controller và kernel.
+- CPU: tracks CPU time, quotas, and weights under contention.
+- Memory: tracks memory, sets thresholds, and handles memory pressure.
+- PIDs: limits the number of tasks/processes created in a cgroup.
+- I/O: tracks or limits I/O on block devices depending on the controller and kernel.
 
-Cgroups có cấu trúc phân cấp. Một container có thể nằm trong cgroup con, trong khi parent cgroup cũng có giới hạn. Vì vậy, giới hạn hiệu lực có thể bị ràng buộc bởi parent, kể cả khi container không tự đặt giới hạn chặt.
+Cgroups have a hierarchical structure. A container can reside in a child cgroup while a parent cgroup also has limits. Therefore, the effective limit can be constrained by the parent, even if the container itself does not set a tight limit.
 
-### 2.1. Cgroup v1 và cgroup v2
+### 2.1. Cgroup v1 and Cgroup v2
 
-Linux có hai thế hệ giao diện cgroup thường gặp:
+Linux has two common generations of cgroup interfaces:
 
-- cgroup v1 tổ chức controller qua các hierarchy riêng; tên file và cách biểu diễn metric có thể khác nhau giữa controller.
-- cgroup v2 dùng một hierarchy thống nhất và các file như memory.current, memory.max, cpu.stat, cpu.max, pids.current và io.stat.
+- cgroup v1 organizes controllers across separate hierarchies; file names and metric representations can differ between controllers.
+- cgroup v2 uses a unified hierarchy and files such as memory.current, memory.max, cpu.stat, cpu.max, pids.current, and io.stat.
 
-Tên file dưới đây chủ yếu minh họa cgroup v2. Trên cgroup v1, hãy kiểm tra controller và file tương ứng của hệ thống. Không nên chạy một lệnh đọc cgroup v2 rồi kết luận container không có giới hạn chỉ vì host đang dùng cgroup v1.
+The file names below mainly illustrate cgroup v2. On cgroup v1, check the corresponding controllers and files on the system. You should not run a cgroup v2 read command and conclude that a container has no limit just because the host is using cgroup v1.
 
-### 2.2. Giới hạn ở container và giới hạn ở parent
+### 2.2. Container-Level Limits and Parent-Level Limits
 
-Giả sử một container có memory.max là 1 GiB, nhưng parent cgroup chỉ còn cho phép tổng cộng 768 MiB. Container có thể chịu ảnh hưởng từ ngưỡng parent trước khi đạt giới hạn riêng.
+Suppose a container has memory.max set to 1 GiB, but the parent cgroup only allows a total of 768 MiB. The container may be affected by the parent threshold before reaching its own limit.
 
-Khi chẩn đoán, cần biết cgroup path và các ancestor liên quan. Không phải lúc nào chỉ đọc file trong cgroup của container cũng đủ để hiểu giới hạn tổng thể của workload.
+When troubleshooting, you need to know the cgroup path and related ancestors. Reading only the files inside the container's cgroup is not always enough to understand the overall limits on the workload.
 
-## 3. Đọc CPU usage và CPU limit
+## 3. Reading CPU Usage and CPU Limit
 
-CPU là tài nguyên có tính thời gian. Một số metric thể hiện lượng thời gian CPU đã dùng; một số thuộc tính cấu hình xác định quota, trọng số hoặc tập CPU được phép chạy.
+CPU is a time-based resource. Some metrics express the amount of CPU time used; some configuration attributes define quota, weight, or the set of CPUs allowed for execution.
 
-### 3.1. CPU usage là bộ đếm thời gian tích lũy
+### 3.1. CPU Usage Is a Cumulative Time Counter
 
-Trong cgroup v2, file cpu.stat thường có các trường như:
+In cgroup v2, the cpu.stat file typically contains fields such as:
 
 ~~~text
 usage_usec 12500000
@@ -80,77 +80,77 @@ nr_throttled 12
 throttled_usec 480000
 ~~~
 
-usage_usec là tổng thời gian CPU đã được dùng, tính bằng microsecond. Đây là bộ đếm tích lũy từ khi cgroup được tạo hoặc reset theo vòng đời tương ứng; nó không phải phần trăm CPU tại đúng thời điểm đọc.
+usage_usec is the total CPU time used, measured in microseconds. This is a cumulative counter since the cgroup was created or reset according to its lifecycle; it is not the CPU percentage at the exact moment of reading.
 
-Để ước lượng mức dùng trung bình trong một khoảng thời gian, đọc hai lần và tính chênh lệch:
+To estimate average usage over a time interval, take two readings and compute the delta:
 
 ~~~text
 CPU cores used = delta usage_usec / delta elapsed_usec
 ~~~
 
-Ví dụ, trong 10 giây thực tế, usage_usec tăng 5.000.000 microsecond:
+For example, over 10 seconds of wall-clock time, usage_usec increases by 5,000,000 microseconds:
 
 ~~~text
-5.000.000 / 10.000.000 = 0,5 CPU core
+5,000,000 / 10,000,000 = 0.5 CPU core
 ~~~
 
-Container đã dùng trung bình nửa một logical CPU trong khoảng đo đó. Nếu host có nhiều CPU, usage 0,5 core không có nghĩa container dùng 50% tổng năng lực host.
+The container used an average of half a logical CPU during that measurement interval. If the host has multiple CPUs, 0.5 core usage does not mean the container used 50% of total host capacity.
 
-### 3.2. CPU quota và period
+### 3.2. CPU Quota and Period
 
-Trong cgroup v2, cpu.max biểu diễn quota và period:
+In cgroup v2, cpu.max represents quota and period:
 
 ~~~text
 150000 100000
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- quota: 150.000 microsecond CPU.
-- period: 100.000 microsecond thời gian thực.
-- Tỷ lệ quota/period tương đương 1,5 CPU core trong trung bình mỗi chu kỳ.
+- quota: 150,000 microseconds of CPU time.
+- period: 100,000 microseconds of wall-clock time.
+- The quota/period ratio corresponds to 1.5 CPU cores on average per period.
 
-Một cấu hình khác:
+Another configuration:
 
 ~~~text
 50000 100000
 ~~~
 
-tương đương quota nửa CPU core. Container có thể chạy trên một hoặc nhiều logical CPU trong khoảng thời gian được cấp, nhưng tổng thời gian CPU bị giới hạn theo quota.
+corresponds to a quota of half a CPU core. The container can run on one or more logical CPUs within the allotted time, but total CPU time is capped by the quota.
 
-Nếu cpu.max có dạng:
+If cpu.max has the form:
 
 ~~~text
 max 100000
 ~~~
 
-thì cgroup không đặt quota CPU cứng tại controller này. Điều đó không có nghĩa container được bảo đảm sử dụng toàn bộ CPU host; nó vẫn chịu ảnh hưởng của parent cgroup, CPU weight, cpuset và cạnh tranh trên host.
+then the cgroup does not enforce a hard CPU quota at this controller. That does not mean the container is guaranteed to use all host CPUs; it is still subject to parent cgroups, CPU weight, cpuset, and host contention.
 
-### 3.3. CPU weight không phải hard limit
+### 3.3. CPU Weight Is Not a Hard Limit
 
-Trong cgroup v2, cpu.weight là trọng số tương đối, thường nằm trong khoảng 1 đến 10.000. Nó ảnh hưởng cách chia CPU khi các cgroup cùng cạnh tranh trên CPU. Khi host nhàn rỗi, cgroup có weight thấp vẫn có thể sử dụng nhiều CPU nếu không có workload khác tranh chấp.
+In cgroup v2, cpu.weight is a relative weight, typically ranging from 1 to 10,000. It affects how CPU is shared when multiple cgroups contend for CPU. When the host is idle, a cgroup with a low weight can still use a large amount of CPU if no other workload is competing.
 
-Vì vậy:
+Therefore:
 
-- cpu.max giới hạn lượng CPU theo quota.
-- cpu.weight điều chỉnh tỷ lệ ưu tiên tương đối khi cạnh tranh.
-- cpuset.cpus giới hạn tập CPU mà cgroup có thể chạy.
+- cpu.max limits CPU amount by quota.
+- cpu.weight adjusts relative priority ratio under contention.
+- cpuset.cpus restricts the set of CPUs the cgroup can run on.
 
-Không đọc cpu.weight rồi diễn giải thành phần trăm CPU được cấp cố định.
+Do not read cpu.weight and interpret it as a fixed allocated CPU percentage.
 
-### 3.4. Docker CPU options
+### 3.4. Docker CPU Options
 
-Một số tùy chọn Docker thường gặp:
+Some common Docker options:
 
-| Tùy chọn | Vai trò | Có phải hard CPU quota? |
+| Option | Role | Is It a Hard CPU Quota? |
 |---|---|---|
-| --cpus | Đặt giới hạn CPU tương đương số core | Có, thông qua quota/period trên Linux |
-| --cpu-quota và --cpu-period | Đặt quota và chu kỳ CPU | Có |
-| --cpu-shares | Trọng số tương đối khi cạnh tranh | Không |
-| --cpuset-cpus | Giới hạn CPU được phép chạy | Giới hạn phạm vi CPU, không phải quota thời gian |
-| --cpu-shares thấp | Giảm ưu tiên tương đối khi tranh chấp | Không bảo đảm một tỷ lệ tuyệt đối |
+| --cpus | Sets CPU limit equivalent to a number of cores | Yes, via quota/period on Linux |
+| --cpu-quota and --cpu-period | Sets CPU quota and period | Yes |
+| --cpu-shares | Relative weight under contention | No |
+| --cpuset-cpus | Restricts which CPUs can be used | Restricts CPU range, not a time quota |
+| Low --cpu-shares | Lowers relative priority during contention | Does not guarantee an absolute ratio |
 
-Ví dụ tạo container với quota tương đương 1,5 core:
+Example of creating a container with a quota equivalent to 1.5 cores:
 
 ~~~bash
 docker run -d \
@@ -159,104 +159,104 @@ docker run -d \
   example/api:1.0
 ~~~
 
-Container có thể dùng ít hơn 1,5 core nếu workload không cần nhiều hơn. Nếu nhiều request đến đồng thời, cgroup có thể bị throttling khi hết quota trong period.
+The container may use less than 1.5 cores if the workload does not need more. If many requests arrive concurrently, the cgroup can be throttled when it exhausts the quota within a period.
 
-### 3.5. CPU throttling
+### 3.5. CPU Throttling
 
-cpu.stat có thể cung cấp nr_throttled và throttled_usec. Đây là thông tin về số chu kỳ bị throttle và tổng thời gian bị trì hoãn do quota.
+cpu.stat can provide nr_throttled and throttled_usec. These provide information on the number of throttled periods and total delay time caused by the quota.
 
-Nếu CPU usage thấp hơn giới hạn nhưng latency cao, hãy kiểm tra thêm throttling, số thread runnable, CPU contention trên host và thời gian chờ I/O. Usage trung bình có thể che khuất burst ngắn bị giới hạn mạnh.
+If CPU usage is below the limit while latency is high, also check throttling, runnable thread count, host CPU contention, and I/O wait time. Average usage can hide short bursts that are heavily throttled.
 
-Không tự động tăng CPU limit chỉ vì nr_throttled khác 0. Hãy xem mức độ, thời gian, latency và khả năng workload thực sự cần thêm CPU.
+Do not automatically raise the CPU limit just because nr_throttled is non-zero. Examine the magnitude, duration, latency, and whether the workload genuinely needs more CPU.
 
-## 4. Đọc memory usage và memory limit
+## 4. Reading Memory Usage and Memory Limit
 
-Memory thường là tài nguyên dễ bị hiểu nhầm nhất vì số đo có thể gồm nhiều loại bộ nhớ: anonymous memory, page cache, tmpfs và các thành phần kernel được cgroup tính vào.
+Memory is often the most misunderstood resource because measurements can include multiple types of memory: anonymous memory, page cache, tmpfs, and kernel components accounted to the cgroup.
 
-### 4.1. memory.current là usage hiện tại
+### 4.1. memory.current Is Current Usage
 
-Trong cgroup v2:
+In cgroup v2:
 
 ~~~bash
 cat /sys/fs/cgroup/memory.current
 ~~~
 
-memory.current cho biết lượng memory hiện đang được tính cho cgroup, tính bằng byte. Nó có thể biến động khi tiến trình cấp phát hoặc giải phóng bộ nhớ, khi page cache được tạo hoặc thu hồi và khi tmpfs chứa thêm dữ liệu.
+memory.current reports the amount of memory currently charged to the cgroup, in bytes. It can fluctuate as processes allocate or free memory, as page cache is created or reclaimed, and as tmpfs stores additional data.
 
-Không đồng nhất memory.current với heap của ứng dụng. Ví dụ JVM có heap 300 MiB nhưng tổng memory cgroup có thể cao hơn do metaspace, thread stack, direct buffer, native memory, page cache và tmpfs.
+Do not equate memory.current with application heap. For example, a JVM may have a 300 MiB heap while total cgroup memory is higher due to metaspace, thread stacks, direct buffers, native memory, page cache, and tmpfs.
 
-### 4.2. memory.max là giới hạn cứng
+### 4.2. memory.max Is the Hard Limit
 
 ~~~bash
 cat /sys/fs/cgroup/memory.max
 ~~~
 
-memory.max cho biết ngưỡng memory tối đa. Nếu file chứa max, cgroup không đặt giới hạn cứng tại controller này. Nếu file chứa số byte, đó là giới hạn được cấu hình cho cgroup.
+memory.max specifies the maximum memory threshold. If the file contains max, the cgroup has no hard limit set at this controller. If the file contains a byte count, that is the configured limit for the cgroup.
 
-Ví dụ:
+Example:
 
 ~~~text
 memory.current = 402653184
 memory.max     = 1073741824
 ~~~
 
-Chuyển đổi gần đúng:
+Approximate conversion:
 
 - memory.current = 384 MiB.
-- memory.max = 1 GiB = 1.024 MiB.
-- Tỷ lệ hiện tại = 384 / 1.024 = 37,5%.
+- memory.max = 1 GiB = 1,024 MiB.
+- Current ratio = 384 / 1,024 = 37.5%.
 
-Tỷ lệ này cho biết mức dùng so với giới hạn cgroup đang đọc. Nó không phải tỷ lệ memory của toàn host.
+This ratio shows usage relative to the limit of the cgroup being read. It is not the memory ratio of the entire host.
 
-### 4.3. memory.high là ngưỡng áp lực
+### 4.3. memory.high Is the Pressure Threshold
 
-cgroup v2 có thể dùng memory.high làm ngưỡng áp lực mềm. Khi cgroup vượt ngưỡng này, kernel có thể buộc workload chịu reclaim và điều tiết để giảm memory usage. Đây không giống memory.max: memory.high không phải ngưỡng OOM cứng theo cùng cơ chế.
+cgroup v2 can use memory.high as a soft pressure threshold. When a cgroup exceeds this threshold, the kernel can force the workload to undergo reclaim and throttling to reduce memory usage. This is not the same as memory.max: memory.high is not a hard OOM threshold under the same mechanism.
 
-Một cgroup có thể có memory.current thấp hơn memory.max nhưng đã vượt memory.high và gặp độ trễ do reclaim. Khi chẩn đoán, nên đọc cả hai nếu hệ thống cấu hình chúng.
+A cgroup may have memory.current lower than memory.max yet already exceed memory.high and experience latency from reclaim. When troubleshooting, read both if the system configures them.
 
-### 4.4. memory.stat giải thích loại memory
+### 4.4. memory.stat Explains Memory Types
 
 ~~~bash
 cat /sys/fs/cgroup/memory.stat
 ~~~
 
-memory.stat cung cấp các thành phần memory như anon, file, kernel và các trường thống kê khác tùy kernel. Nó giúp giải thích vì sao memory.current tăng.
+memory.stat provides memory breakdown components such as anon, file, kernel, and other statistics depending on the kernel. It helps explain why memory.current is increasing.
 
-Ví dụ:
+For example:
 
-- anon tăng có thể liên quan heap, stack hoặc anonymous allocation.
-- file tăng có thể liên quan page cache và file-backed memory.
-- shmem có thể phản ánh shared memory và các dạng memory như tmpfs theo cách kernel thống kê.
-- kernel memory phản ánh một số khoản bộ nhớ do kernel quản lý.
+- Increasing anon may relate to heap, stack, or anonymous allocations.
+- Increasing file may relate to page cache and file-backed memory.
+- shmem can reflect shared memory and memory types such as tmpfs depending on kernel accounting.
+- kernel memory reflects certain kernel-managed memory allocations.
 
-Các trường cụ thể có thể khác theo phiên bản kernel. Không cộng mọi trường một cách máy móc vì một số trường là phân loại con hoặc có quan hệ chồng lấp.
+Specific fields can vary by kernel version. Do not mechanically add all fields together because some fields are subcategories or have overlapping relationships.
 
-### 4.5. memory.events cho biết áp lực và OOM
+### 4.5. memory.events Reports Pressure and OOM
 
 ~~~bash
 cat /sys/fs/cgroup/memory.events
 ~~~
 
-Các bộ đếm thường gặp trong cgroup v2 gồm:
+Common counters in cgroup v2 include:
 
-- high: số lần cgroup bị xử lý do vượt memory.high.
-- max: số lần chạm memory.max.
-- oom: số lần đi vào tình trạng OOM trong cgroup.
-- oom_kill: số tiến trình bị kernel kết thúc do OOM.
+- high: number of times the cgroup was throttled/reclaimed due to exceeding memory.high.
+- max: number of times memory.max was reached.
+- oom: number of times an OOM condition occurred in the cgroup.
+- oom_kill: number of processes terminated by the kernel due to OOM.
 
-Đây là bộ đếm sự kiện tích lũy. Một giá trị khác 0 cho biết sự kiện đã từng xảy ra trong vòng đời bộ đếm; cần đọc chênh lệch theo thời gian để biết sự kiện có đang tiếp diễn hay không.
+These are cumulative event counters. A non-zero value indicates the event has occurred at some point in the counter's lifetime; you need to read the delta over time to know whether the event is ongoing.
 
-### 4.6. Memory usage và working set không luôn giống nhau
+### 4.6. Memory Usage and Working Set Are Not Always Identical
 
-Công cụ khác nhau có thể trình bày memory theo cách khác nhau. Trên Linux, Docker CLI thường trừ phần cache được xem là có thể thu hồi khỏi tổng memory khi hiển thị cột usage trong docker stats; với cgroup v2, cách tính liên quan đến inactive_file. Vì vậy, giá trị docker stats có thể thấp hơn memory.current đọc trực tiếp.
+Different tools can present memory differently. On Linux, the Docker CLI typically subtracts memory considered reclaimable cache from total memory when displaying the usage column in docker stats; with cgroup v2, the calculation relates to inactive_file. As a result, the docker stats value can be lower than memory.current read directly.
 
-Một số hệ thống giám sát hiển thị working set hoặc usage đã điều chỉnh. Khi so sánh, cần ghi rõ metric name, nguồn và công thức. Không lấy số từ hai công cụ khác nhau rồi kết luận một trong hai sai khi chúng đang đo hai đại lượng khác nhau.
+Some monitoring systems display working set or adjusted usage. When comparing, explicitly record the metric name, source, and formula. Do not take numbers from two different tools and conclude one is wrong when they are measuring two different quantities.
 
-## 5. Phân biệt memory limit, reservation và swap
+## 5. Distinguishing Memory Limit, Reservation, and Swap
 
-### 5.1. Memory hard limit
+### 5.1. Memory Hard Limit
 
-Docker có thể đặt memory limit:
+Docker can set a memory limit:
 
 ~~~bash
 docker run -d \
@@ -265,13 +265,13 @@ docker run -d \
   example/api:1.0
 ~~~
 
-Trên Linux, cấu hình này đặt giới hạn memory của container qua cgroup. Khi workload vượt khả năng đáp ứng trong giới hạn, kernel có thể reclaim memory hoặc kích hoạt OOM handling. Việc tiến trình nào bị kết thúc phụ thuộc kernel, cgroup và chính sách runtime.
+On Linux, this configuration sets the container's memory limit via cgroup. When the workload exceeds what can be satisfied within the limit, the kernel may reclaim memory or trigger OOM handling. Which process gets terminated depends on the kernel, cgroup, and runtime policy.
 
-### 5.2. Memory reservation
+### 5.2. Memory Reservation
 
-Docker có tùy chọn --memory-reservation để khai báo ngưỡng mềm hoặc mục tiêu reservation trong điều kiện memory pressure. Nó không tương đương hard limit và không có nghĩa hệ thống giữ sẵn lượng RAM đó cho container.
+Docker provides the --memory-reservation option to declare a soft threshold or reservation target under memory pressure. It is not equivalent to a hard limit and does not mean the system reserves that amount of RAM upfront for the container.
 
-Ví dụ:
+Example:
 
 ~~~bash
 docker run -d \
@@ -281,31 +281,31 @@ docker run -d \
   example/api:1.0
 ~~~
 
-Memory limit là 1 GiB; reservation 512 MiB là cấu hình mềm được runtime dùng theo cơ chế hỗ trợ của nền tảng. Cần kiểm tra semantics trên Docker Engine và kernel đang chạy, không diễn giải reservation thành RAM được bảo đảm.
+The memory limit is 1 GiB; the 512 MiB reservation is a soft configuration used by the runtime according to the platform's supported mechanism. Check the semantics on the running Docker Engine and kernel rather than interpreting reservation as guaranteed RAM.
 
-### 5.3. Memory và swap
+### 5.3. Memory and Swap
 
-Docker option --memory-swap thường biểu thị tổng giới hạn memory cộng swap, không phải riêng dung lượng swap. Ví dụ --memory=1g và --memory-swap=2g có thể cho phép tổng memory cộng swap tới 2 GiB, tức phần chênh lệch tối đa khoảng 1 GiB swap nếu host và cgroup hỗ trợ.
+The Docker option --memory-swap typically expresses the combined limit of memory plus swap, not swap capacity alone. For example, --memory=1g and --memory-swap=2g can allow total memory plus swap up to 2 GiB, meaning a maximum difference of about 1 GiB of swap if supported by the host and cgroup.
 
-Nếu memory-swap bằng memory, container không được thêm swap theo cấu hình đó. Hành vi thực tế còn phụ thuộc swap accounting, cgroup version, kernel và môi trường Docker Desktop.
+If memory-swap equals memory, the container is not granted additional swap under that configuration. Actual behavior also depends on swap accounting, cgroup version, kernel, and the Docker Desktop environment.
 
-Swap không phải RAM nhanh hơn. Khi workload liên tục truy cập các trang bị swap, latency có thể tăng mạnh. Không dùng swap allowance để thay thế việc sizing memory phù hợp.
+Swap is not faster RAM. When a workload continuously accesses swapped pages, latency can spike sharply. Do not use swap allowance as a substitute for proper memory sizing.
 
-## 6. Đọc số process và giới hạn PIDs
+## 6. Reading Process Count and PIDs Limit
 
-PIDs controller kiểm soát số task/process trong cgroup. Trong cgroup v2:
+The PIDs controller controls the number of tasks/processes in a cgroup. In cgroup v2:
 
 ~~~bash
 cat /sys/fs/cgroup/pids.current
 cat /sys/fs/cgroup/pids.max
 ~~~
 
-- pids.current là số task hiện đang được tính trong cgroup.
-- pids.max là giới hạn tối đa; max biểu thị không đặt giới hạn tại controller đó.
+- pids.current is the number of tasks currently counted in the cgroup.
+- pids.max is the maximum limit; max indicates no limit is set at that controller.
 
-Giới hạn PID có thể ngăn một tiến trình tạo quá nhiều process hoặc thread. Nó không phải số lượng request đồng thời và cũng không phải CPU limit.
+A PID limit can prevent a process from creating too many processes or threads. It is neither the number of concurrent requests nor a CPU limit.
 
-Ví dụ:
+Example:
 
 ~~~bash
 docker run -d \
@@ -314,83 +314,83 @@ docker run -d \
   example/worker:1.0
 ~~~
 
-Nếu pids.current gần pids.max, thao tác tạo process hoặc thread mới có thể thất bại. Ứng dụng có thể báo lỗi tạo thread, fork hoặc spawn. Cần kiểm tra thread leak, process zombie, concurrency setting và mô hình worker pool trước khi tăng giới hạn.
+If pids.current approaches pids.max, creating new processes or threads may fail. The application may report thread creation, fork, or spawn errors. Check for thread leaks, zombie processes, concurrency settings, and worker pool models before raising the limit.
 
-Lưu ý một số công cụ hiển thị process theo cách đếm khác nhau. Cần dùng metric của PIDs controller khi muốn so sánh trực tiếp với pids.max.
+Note that different tools count processes differently. Use the PIDs controller metrics when comparing directly against pids.max.
 
-## 7. Đọc I/O usage và I/O limit
+## 7. Reading I/O Usage and I/O Limit
 
-I/O có nhiều chiều: số byte đọc/ghi, số operation, throughput, latency và thời gian chờ. Một con số tổng hợp như disk usage không thể hiện đầy đủ áp lực I/O.
+I/O has multiple dimensions: bytes read/written, operation count, throughput, latency, and wait time. A single aggregate number such as disk usage does not fully represent I/O pressure.
 
-### 7.1. io.stat là thống kê tích lũy
+### 7.1. io.stat Is a Cumulative Statistic
 
-Trong cgroup v2:
+In cgroup v2:
 
 ~~~bash
 cat /sys/fs/cgroup/io.stat
 ~~~
 
-File này thường liệt kê thống kê theo thiết bị block, gồm số byte và số operation đọc/ghi, ví dụ rbytes, wbytes, rios và wios. Đây là bộ đếm tích lũy; để tính tốc độ, đọc hai lần cách nhau một khoảng thời gian rồi lấy delta chia cho thời gian.
+This file typically lists statistics per block device, including read/write bytes and operations, such as rbytes, wbytes, rios, and wios. These are cumulative counters; to calculate rate, read twice separated by a time interval and divide the delta by the elapsed time.
 
-Ví dụ nếu wbytes tăng 20 MiB trong 5 giây:
+For example, if wbytes increases by 20 MiB in 5 seconds:
 
 ~~~text
 Write throughput = 20 MiB / 5 s = 4 MiB/s
 ~~~
 
-Cần xác định đúng thiết bị và workload. Container có thể dùng nhiều mount hoặc volume trên các thiết bị khác nhau; một số storage driver và môi trường ảo hóa làm việc quy đổi I/O phức tạp hơn.
+You need to identify the right device and workload. A container can use multiple mounts or volumes across different devices; some storage drivers and virtualization environments make I/O translation more complex.
 
-### 7.2. io.max là giới hạn I/O
+### 7.2. io.max Is the I/O Limit
 
-cgroup v2 có io.max để đặt giới hạn theo thiết bị, ví dụ giới hạn bytes per second hoặc operations per second:
+cgroup v2 provides io.max to set per-device limits, such as limits in bytes per second or operations per second:
 
 ~~~text
 8:0 rbps=10485760 wbps=5242880 riops=max wiops=1000
 ~~~
 
-Dòng minh họa này đặt giới hạn đọc 10 MiB/s, ghi 5 MiB/s, không giới hạn số operation đọc và giới hạn 1.000 operation ghi mỗi giây trên thiết bị 8:0.
+This illustrative line sets limits of 10 MiB/s read, 5 MiB/s write, unlimited read operations, and 1,000 write operations per second on device 8:0.
 
-Giới hạn I/O không phải mức I/O đang dùng. Một container có thể đang ghi 1 MiB/s trong khi giới hạn là 5 MiB/s. Cũng có thể I/O usage thấp nhưng latency cao vì thiết bị hoặc tầng storage đang bận.
+An I/O limit is not the current I/O usage. A container might be writing 1 MiB/s while the limit is 5 MiB/s. It is also possible for I/O usage to be low while latency is high because the device or storage layer is busy.
 
-### 7.3. I/O weight khác I/O cap
+### 7.3. I/O Weight Differs from I/O Cap
 
-Một số cấu hình dùng trọng số I/O để điều chỉnh chia sẻ tương đối khi nhiều cgroup cạnh tranh trên cùng thiết bị. Trọng số không phải mức throughput tuyệt đối được bảo đảm. Giới hạn io.max mới là dạng cap theo byte hoặc operation trên thiết bị được hỗ trợ.
+Some configurations use I/O weight to adjust relative sharing when multiple cgroups contend on the same device. Weight is not a guaranteed absolute throughput. The io.max limit is what provides a byte or operation cap on supported devices.
 
-Không suy ra I/O limit từ dung lượng volume. Volume mô tả nơi lưu dữ liệu; tốc độ I/O phụ thuộc thiết bị, filesystem, storage driver, host và giới hạn controller.
+Do not infer an I/O limit from volume capacity. A volume describes where data is stored; I/O speed depends on the device, filesystem, storage driver, host, and controller limits.
 
-## 8. Tổng hợp các metric và giới hạn thường gặp
+## 8. Summary of Common Metrics and Limits
 
-| Tài nguyên | Mức sử dụng hiện tại | Giới hạn hoặc điều khiển | Cách đọc |
+| Resource | Current Usage | Limit or Control | How to Read |
 |---|---|---|---|
-| CPU | cpu.stat: usage_usec, user_usec, system_usec | cpu.max, cpu.weight, cpuset.cpus | Usage là thời gian tích lũy; quota là ngân sách CPU theo period |
-| Memory | memory.current, memory.stat | memory.max, memory.high | Current là byte đang được tính; max là hard limit; high là ngưỡng áp lực |
-| PIDs | pids.current | pids.max | Đếm task hiện tại so với giới hạn task |
-| I/O | io.stat: bytes và operations | io.max, trọng số I/O | Usage là bộ đếm theo thiết bị; max là cap throughput/IOPS |
-| Swap | memory.swap.current | memory.swap.max | Lượng swap đang dùng so với giới hạn swap của cgroup |
+| CPU | cpu.stat: usage_usec, user_usec, system_usec | cpu.max, cpu.weight, cpuset.cpus | Usage is cumulative time; quota is CPU budget per period |
+| Memory | memory.current, memory.stat | memory.max, memory.high | Current is bytes currently charged; max is hard limit; high is pressure threshold |
+| PIDs | pids.current | pids.max | Current task count compared to task limit |
+| I/O | io.stat: bytes and operations | io.max, I/O weight | Usage is per-device counter; max is throughput/IOPS cap |
+| Swap | memory.swap.current | memory.swap.max | Swap currently used compared to cgroup swap limit |
 
-Không phải mọi hệ thống đều bật mọi controller hoặc cung cấp mọi file. Quyền truy cập cgroup filesystem cũng có thể bị giới hạn trong container. Khi thiếu metric, hãy xác định cgroup version, controller được bật và vị trí quan sát trước khi kết luận không có giới hạn.
+Not all systems enable every controller or expose every file. Access to the cgroup filesystem may also be restricted inside a container. When metrics are missing, determine the cgroup version, enabled controllers, and observation location before concluding there is no limit.
 
-## 9. Quan sát từ Docker
+## 9. Observing from Docker
 
 ### 9.1. docker stats
 
-Lệnh:
+The command:
 
 ~~~bash
 docker stats
 ~~~
 
-hiển thị CPU, memory, network I/O, block I/O và số PIDs cho các container đang chạy. Có thể chỉ định container:
+displays CPU, memory, network I/O, block I/O, and PIDs count for running containers. You can specify a container:
 
 ~~~bash
 docker stats api
 ~~~
 
-Đây là cách quan sát nhanh mức sử dụng hiện tại. Tuy nhiên, nó không thay thế việc đọc cấu hình giới hạn hoặc cgroup metrics.
+This is a quick way to observe current usage. However, it does not replace reading limit configurations or cgroup metrics.
 
-### 9.2. Xem cấu hình giới hạn qua inspect
+### 9.2. Viewing Limit Configurations via Inspect
 
-Ví dụ:
+Examples:
 
 ~~~bash
 docker inspect --format '{{.HostConfig.Memory}}' api
@@ -399,28 +399,28 @@ docker inspect --format '{{.HostConfig.CpuQuota}} {{.HostConfig.CpuPeriod}}' api
 docker inspect --format '{{.HostConfig.PidsLimit}}' api
 ~~~
 
-Các trường này phản ánh cấu hình Docker được lưu cho container. Giá trị 0 hoặc rỗng ở một số trường thường có nghĩa không đặt giới hạn tương ứng qua cấu hình đó, nhưng vẫn cần kiểm tra parent cgroup và giới hạn của host.
+These fields reflect the Docker configuration stored for the container. A value of 0 or empty in certain fields typically means no corresponding limit was set through that configuration, though you still need to check parent cgroups and host limits.
 
-Để xem nhiều trường cùng lúc:
+To view multiple fields at once:
 
 ~~~bash
 docker inspect --format 'Memory={{.HostConfig.Memory}} NanoCpus={{.HostConfig.NanoCpus}} CpuQuota={{.HostConfig.CpuQuota}} CpuPeriod={{.HostConfig.CpuPeriod}} PidsLimit={{.HostConfig.PidsLimit}}' api
 ~~~
 
-Không nên chỉ đọc inspect rồi kết luận giới hạn kernel đã được áp dụng như mong đợi. Hãy đối chiếu với cgroup file hoặc metric runtime khi cần xác minh.
+You should not read inspect alone and conclude that kernel limits have been applied as expected. Cross-check against cgroup files or runtime metrics when verification is needed.
 
-### 9.3. Xem process và log
+### 9.3. Viewing Processes and Logs
 
 ~~~bash
 docker top api
 docker logs --tail 100 api
 ~~~
 
-docker top giúp quan sát process đang chạy trong container. Log có thể cho thấy lỗi tạo thread, allocation failure, timeout hoặc ứng dụng bị restart. Cần kết hợp với trạng thái container và cgroup events.
+docker top helps observe processes running inside the container. Logs can reveal thread creation errors, allocation failures, timeouts, or application restarts. Combine these with container state and cgroup events.
 
-### 9.4. Cấu hình lúc tạo container
+### 9.4. Configuring at Container Creation
 
-Ví dụ:
+Example:
 
 ~~~bash
 docker run -d \
@@ -432,11 +432,11 @@ docker run -d \
   example/api:1.0
 ~~~
 
-Lệnh này đặt các ràng buộc CPU, memory và PID theo khả năng hỗ trợ của nền tảng. Mức sử dụng vẫn phải được đo riêng sau khi container chạy.
+This command sets CPU, memory, and PID constraints according to platform support. Usage still must be measured separately after the container runs.
 
-## 10. Đọc cgroup v2 trong thực tế
+## 10. Reading Cgroup v2 in Practice
 
-Trên Linux host dùng cgroup v2, filesystem cgroup thường được mount tại /sys/fs/cgroup. Nếu container được cấu hình để thấy các file controller, có thể đọc:
+On a Linux host using cgroup v2, the cgroup filesystem is typically mounted at /sys/fs/cgroup. If a container is configured to see the controller files, you can read:
 
 ~~~bash
 cat /sys/fs/cgroup/cpu.stat
@@ -454,45 +454,45 @@ cat /sys/fs/cgroup/pids.max
 cat /sys/fs/cgroup/io.stat
 ~~~
 
-Đường dẫn nhìn thấy từ bên trong container có thể được điều chỉnh bởi cgroup namespace và mount. Nếu không thấy đúng cgroup, hãy xác định vị trí tiến trình trên host và ánh xạ tới hierarchy tương ứng.
+The paths visible from inside a container may be adjusted by the cgroup namespace and mounts. If you do not see the right cgroup, locate the process on the host and map it to the corresponding hierarchy.
 
-### 10.1. Xác định PID và cgroup path
+### 10.1. Identifying PID and Cgroup Path
 
-Trên host Linux, có thể lấy PID init của container:
+On a Linux host, you can get the container's init PID:
 
 ~~~bash
 docker inspect --format '{{.State.Pid}}' api
 ~~~
 
-Sau đó đọc cgroup membership của PID:
+Then read the PID's cgroup membership:
 
 ~~~bash
 cat /proc/<PID>/cgroup
 ~~~
 
-Thay <PID> bằng PID thực tế. Kết quả giúp xác định tiến trình thuộc cgroup nào. Trên cgroup v2 thường có dòng hierarchy thống nhất; trên v1 có thể có nhiều dòng theo controller.
+Replace <PID> with the actual PID. The output helps identify which cgroup the process belongs to. On cgroup v2 there is usually a unified hierarchy line; on v1 there may be multiple lines by controller.
 
-Không giả định đường dẫn cgroup giống nhau trên mọi distro hoặc runtime. Docker Desktop chạy Linux container trong một Linux VM, do đó việc quan sát host Windows/macOS khác với quan sát trực tiếp trên Linux host.
+Do not assume cgroup paths are identical across all distros or runtimes. Docker Desktop runs Linux containers inside a Linux VM, so observing a Windows/macOS host differs from observing directly on a Linux host.
 
-### 10.2. Đọc từ host khi container không thấy cgroup
+### 10.2. Reading from the Host When the Container Cannot See the Cgroup
 
-Nếu cgroup namespace của container không hiển thị file cần thiết, người vận hành có quyền trên Linux host có thể truy cập hierarchy ở host và đọc file tương ứng. Phải xác định đúng PID, cgroup path và parent hierarchy; đọc nhầm cgroup có thể dẫn tới kết luận sai về usage hoặc limit.
+If the container's cgroup namespace does not expose the necessary files, an operator with privileges on the Linux host can access the host hierarchy and read the corresponding files. You must identify the exact PID, cgroup path, and parent hierarchy; reading the wrong cgroup can lead to incorrect conclusions about usage or limits.
 
-Trên môi trường managed hoặc Docker Desktop, có thể phải dùng công cụ metrics của nền tảng thay vì truy cập filesystem Linux VM trực tiếp.
+In managed environments or Docker Desktop, you may need to use the platform's metrics tools rather than accessing the Linux VM filesystem directly.
 
-## 11. Cách tính tỷ lệ sử dụng so với giới hạn
+## 11. How to Calculate Usage Ratio Against Limit
 
-Tỷ lệ chỉ có ý nghĩa khi tử số và mẫu số cùng đơn vị, cùng phạm vi và cùng loại tài nguyên.
+A ratio is only meaningful when the numerator and denominator share the same unit, scope, and resource type.
 
-### 11.1. Memory ratio
+### 11.1. Memory Ratio
 
-Nếu memory.current và memory.max đều là byte:
+If memory.current and memory.max are both in bytes:
 
 ~~~text
 Memory ratio = memory.current / memory.max x 100%
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~text
 memory.current = 536870912 bytes = 512 MiB
@@ -501,11 +501,11 @@ memory.max     = 1073741824 bytes = 1 GiB
 Memory ratio = 512 / 1024 x 100% = 50%
 ~~~
 
-Nếu memory.max là max, không thể tính tỷ lệ theo hard limit tại cgroup đó. Có thể so với ngưỡng parent hoặc host capacity, nhưng phải ghi rõ mẫu số đang dùng.
+If memory.max is max, you cannot calculate a ratio against a hard limit at that cgroup. You may compare against a parent threshold or host capacity, but you must clearly state the denominator used.
 
-### 11.2. CPU ratio
+### 11.2. CPU Ratio
 
-Với quota CPU hữu hạn, đổi quota/period thành số core tương đương:
+With a finite CPU quota, convert quota/period into equivalent cores:
 
 ~~~text
 CPU limit in cores = quota / period
@@ -513,36 +513,36 @@ CPU usage in cores = delta usage_usec / delta elapsed_usec
 CPU ratio = usage cores / limit cores x 100%
 ~~~
 
-Ví dụ quota 150.000 microsecond trong period 100.000 microsecond tương đương 1,5 core. Nếu usage trung bình là 0,75 core:
+For example, a quota of 150,000 microseconds in a 100,000-microsecond period equals 1.5 cores. If average usage is 0.75 cores:
 
 ~~~text
-0,75 / 1,5 x 100% = 50%
+0.75 / 1.5 x 100% = 50%
 ~~~
 
-Nếu không có quota cứng, không dùng công thức này với một mẫu số tự chọn rồi gọi đó là tỷ lệ so với limit. Có thể báo CPU cores used hoặc tỷ lệ so với số logical CPU của host, nhưng phải đặt tên metric chính xác.
+If there is no hard quota, do not use this formula with an arbitrary denominator and call it a ratio against limit. You can report CPU cores used or the percentage relative to host logical CPUs, but you must name the metric accurately.
 
-### 11.3. PID ratio
+### 11.3. PID Ratio
 
 ~~~text
 PID ratio = pids.current / pids.max x 100%
 ~~~
 
-Chỉ tính khi pids.max là một số hữu hạn. Nếu pids.max là max, báo số task hiện tại và ghi rõ không có hard limit ở cgroup đó.
+Calculate this only when pids.max is a finite number. If pids.max is max, report the current task count and note that there is no hard limit at that cgroup.
 
-### 11.4. I/O ratio
+### 11.4. I/O Ratio
 
-Với giới hạn byte mỗi giây, cần tính tốc độ từ delta io.stat:
+With a bytes-per-second limit, calculate the rate from io.stat deltas:
 
 ~~~text
 I/O rate = delta bytes / elapsed seconds
 I/O ratio = measured rate / configured rate limit x 100%
 ~~~
 
-Phải so đúng thiết bị và đúng hướng đọc/ghi. Nếu io.max chỉ đặt giới hạn ghi, không dùng giới hạn đó làm mẫu số cho tốc độ đọc.
+Be sure to compare the exact device and the correct read/write direction. If io.max only sets a write limit, do not use that limit as the denominator for read rate.
 
-## 12. Ví dụ đọc một container có nhiều giới hạn
+## 12. Example of Reading a Container with Multiple Limits
 
-Giả sử một container API được cấu hình:
+Suppose an API container is configured:
 
 ~~~bash
 docker run -d \
@@ -553,91 +553,91 @@ docker run -d \
   example/catalog-api:1.0
 ~~~
 
-Sau một khoảng đo, số liệu minh họa:
+After a measurement interval, illustrative numbers are:
 
-| Metric | Usage quan sát | Limit | Tỷ lệ hoặc diễn giải |
+| Metric | Observed Usage | Limit | Ratio or Interpretation |
 |---|---:|---:|---|
-| CPU trung bình | 0,8 core | 2 core | 40% quota |
-| Memory | 700 MiB | 1 GiB | Khoảng 68,4% |
-| PIDs | 72 | 256 | Khoảng 28,1% |
-| I/O ghi | 3 MiB/s | Không đặt io.max | Chưa có tỷ lệ so với hard cap I/O |
+| Average CPU | 0.8 core | 2 cores | 40% of quota |
+| Memory | 700 MiB | 1 GiB | Approximately 68.4% |
+| PIDs | 72 | 256 | Approximately 28.1% |
+| Write I/O | 3 MiB/s | No io.max set | No ratio against hard I/O cap |
 
-Từ bảng này có thể nói CPU và memory chưa chạm giới hạn tại thời điểm đo. Không thể kết luận container luôn an toàn: tải có thể tăng, parent cgroup có thể có giới hạn và latency có thể bị ảnh hưởng bởi throttling hoặc storage contention.
+From this table, we can say CPU and memory have not reached their limits at the time of measurement. We cannot conclude the container is always safe: load may increase, the parent cgroup may have limits, and latency could be impacted by throttling or storage contention.
 
-Cũng không thể kết luận I/O không bị giới hạn chỉ vì Docker command không đặt io.max. Host, storage backend hoặc parent cgroup vẫn có thể gây giới hạn hoặc contention.
+Nor can we conclude that I/O is unlimited just because the Docker command did not set io.max. The host, storage backend, or parent cgroup can still impose limits or contention.
 
-## 13. Nhận biết các dấu hiệu áp lực tài nguyên
+## 13. Recognizing Signs of Resource Pressure
 
-### 13.1. CPU usage cao nhưng chưa chắc bị throttle
+### 13.1. High CPU Usage Does Not Necessarily Mean Throttling
 
-CPU usage cao có thể là dấu hiệu workload đang tận dụng quota tốt. Nếu latency ổn định và throughput đáp ứng yêu cầu, mức sử dụng cao chưa chắc là vấn đề.
+High CPU usage can be a sign that the workload is utilizing its quota well. If latency is stable and throughput meets requirements, high usage is not necessarily a problem.
 
-Nếu CPU usage gần quota và nr_throttled hoặc throttled_usec tăng nhanh, container đang bị giới hạn CPU trong các chu kỳ. Hãy kiểm tra latency, queue depth và thời gian xử lý request trước khi tăng quota.
+If CPU usage is near quota and nr_throttled or throttled_usec increases rapidly, the container is being CPU-limited within periods. Check latency, queue depth, and request processing time before increasing quota.
 
-### 13.2. Memory gần limit
+### 13.2. Memory Near Limit
 
-Memory.current gần memory.max có thể báo hiệu nguy cơ OOM khi có burst. Nếu memory.events tăng ở max, oom hoặc oom_kill, cần điều tra.
+memory.current close to memory.max can signal OOM risk during bursts. If memory.events increases on max, oom, or oom_kill, investigate.
 
-Kiểm tra memory.stat để xác định phần tăng đến từ anon, file cache, tmpfs hoặc loại memory khác. Tối ưu có thể là giảm heap, giảm concurrency, cleanup cache, giới hạn upload hoặc tăng limit sau khi đánh giá năng lực host.
+Inspect memory.stat to determine whether the increase comes from anon, file cache, tmpfs, or other memory types. Optimizations may include reducing heap, lowering concurrency, cleaning up caches, limiting uploads, or raising the limit after evaluating host capacity.
 
-### 13.3. PIDs gần max
+### 13.3. PIDs Near Max
 
-PIDs.current tăng đều có thể do process/thread leak, worker pool quá lớn hoặc workload tạo quá nhiều tiến trình con. Nếu pids.current chạm pids.max, thao tác tạo task mới có thể thất bại dù CPU và memory còn dư.
+Steadily rising pids.current can result from process/thread leaks, an oversized worker pool, or a workload spawning too many child processes. If pids.current hits pids.max, creating new tasks may fail even when CPU and memory still have spare capacity.
 
-### 13.4. I/O throughput thấp nhưng latency cao
+### 13.4. Low I/O Throughput but High Latency
 
-I/O bytes per second thấp không chứng minh storage khỏe. Workload có thể thực hiện nhiều operation nhỏ, chờ đồng bộ, gặp queue dài hoặc bị giới hạn IOPS. Cần quan sát latency, số operation, queue depth và metric thiết bị/volume ở tầng host.
+Low I/O bytes per second does not prove storage is healthy. The workload may be performing many small operations, waiting on synchronous writes, experiencing long queues, or hitting IOPS limits. Observe latency, operation count, queue depth, and host-level device/volume metrics.
 
-## 14. Những nhầm lẫn thường gặp
+## 14. Common Misconceptions
 
-**Memory limit là lượng RAM đã cấp cho container.** Limit là ngưỡng, không phải reservation hoặc usage hiện tại.
+**Memory limit is the RAM allocated to the container.** A limit is a cap, not a reservation or current usage.
 
-**CPU 100% luôn có nghĩa container đã dùng hết host CPU.** Một số công cụ tính 100% tương đương một logical CPU; trên host nhiều core, container có thể vượt 100%.
+**100% CPU always means the container has exhausted host CPU.** Some tools treat 100% as equivalent to one logical CPU; on multi-core hosts, a container can exceed 100%.
 
-**CPU shares là hard cap.** Shares/weight là trọng số tương đối khi cạnh tranh, không phải quota tuyệt đối.
+**CPU shares are a hard cap.** Shares/weight are relative weights under contention, not an absolute quota.
 
-**CPU usage là số đo tức thời.** cpu.stat usage_usec là bộ đếm tích lũy; cần lấy delta và chia cho thời gian.
+**CPU usage is an instantaneous measurement.** cpu.stat usage_usec is a cumulative counter; you must take the delta and divide by elapsed time.
 
-**Memory.current bằng heap ứng dụng.** Nó phản ánh memory được cgroup tính, gồm nhiều thành phần ngoài heap.
+**memory.current equals application heap.** It reflects cgroup-accounted memory, which includes many components beyond heap.
 
-**docker stats và memory.current phải bằng nhau.** Công cụ có thể áp dụng cách tính working set/cache khác nhau.
+**docker stats and memory.current must be equal.** Tools may apply different working set/cache calculations.
 
-**Không đặt limit nghĩa là không bị giới hạn.** Parent cgroup, host capacity và nền tảng vẫn áp dụng ràng buộc.
+**No limit set means unlimited.** Parent cgroups, host capacity, and the platform still apply constraints.
 
-**memory.high và memory.max có cùng tác dụng.** high là ngưỡng áp lực/reclaim; max là giới hạn cứng.
+**memory.high and memory.max have the same effect.** high is a pressure/reclaim threshold; max is a hard limit.
 
-**Memory reservation bảo đảm RAM.** Reservation là cấu hình mềm theo semantics của runtime, không phải lượng RAM được giữ trước.
+**Memory reservation guarantees RAM.** Reservation is a soft configuration according to runtime semantics, not pre-reserved RAM.
 
-**pids.current là số request đang chạy.** Nó đo task/process theo PIDs controller, không đo request hoặc thread pool theo logic ứng dụng.
+**pids.current is the number of active requests.** It measures tasks/processes per the PIDs controller, not requests or application-logic thread pools.
 
-**I/O usage thấp nghĩa là storage không có vấn đề.** Throughput thấp vẫn có thể đi kèm latency cao hoặc IOPS bị giới hạn.
+**Low I/O usage means storage has no issues.** Low throughput can still coincide with high latency or IOPS limits.
 
-**Chỉ cần đọc cấu hình Docker là đủ.** Cần đối chiếu cgroup runtime và parent hierarchy khi xác minh giới hạn hiệu lực.
+**Reading Docker config alone is sufficient.** You must cross-check runtime cgroups and the parent hierarchy when verifying effective limits.
 
-## 15. Quy trình điều tra usage và limit
+## 15. Procedure for Investigating Usage and Limits
 
-Khi một container có hiệu năng bất thường, thực hiện theo thứ tự:
+When a container exhibits abnormal performance, follow this sequence:
 
-1. Xác định container, service và thời điểm bắt đầu có vấn đề.
-2. Thu thập docker stats trong nhiều khoảng thời gian, không chỉ một ảnh chụp.
-3. Đọc cấu hình limit bằng docker inspect.
-4. Xác định cgroup version và cgroup path.
-5. Đọc usage và limit từ controller tương ứng.
-6. Tính delta cho bộ đếm tích lũy như CPU usage và I/O bytes.
-7. Đọc event counter như cpu throttling, memory high/max/OOM.
-8. So sánh với latency, throughput, error rate và restart.
-9. Kiểm tra parent cgroup và mức sử dụng của host.
-10. Xác định nguyên nhân thuộc sizing, concurrency, leak, contention hay giới hạn cấu hình.
-11. Thay đổi một nhóm tham số có chủ đích và đo lại.
-12. Ghi nhận metric, đơn vị, khoảng đo và nguồn để có thể so sánh lần sau.
+1. Identify the container, service, and the time when the issue started.
+2. Collect docker stats over multiple intervals, not just a single snapshot.
+3. Read configured limits using docker inspect.
+4. Identify the cgroup version and cgroup path.
+5. Read usage and limits from the corresponding controllers.
+6. Calculate deltas for cumulative counters such as CPU usage and I/O bytes.
+7. Read event counters such as CPU throttling and memory high/max/OOM.
+8. Compare with latency, throughput, error rate, and restarts.
+9. Check parent cgroups and host utilization.
+10. Determine whether the root cause lies in sizing, concurrency, leaks, contention, or configured limits.
+11. Change one deliberate set of parameters and re-measure.
+12. Record the metrics, units, measurement intervals, and sources for future comparison.
 
-Không tăng tất cả limit cùng lúc. Nếu thay CPU, memory và I/O cùng một lần, sẽ khó xác định thay đổi nào giải quyết vấn đề và có thể làm host quá tải.
+Do not raise all limits at once. If you change CPU, memory, and I/O simultaneously, it becomes hard to identify which change resolved the issue and you may overload the host.
 
-## 16. Bài thực hành: so sánh usage với limit
+## 16. Lab Exercise: Comparing Usage with Limits
 
-Bài thực hành dùng một container Alpine chạy lệnh tạo tải nhẹ. Mục tiêu là quan sát sự khác nhau giữa giá trị cấu hình và giá trị sử dụng. Kết quả phụ thuộc host, kernel, cgroup version và số CPU sẵn có.
+This lab uses an Alpine container running a light load command. The goal is to observe the difference between configured values and usage values. Results depend on the host, kernel, cgroup version, and available CPUs.
 
-### 16.1. Tạo container có giới hạn
+### 16.1. Create a Container with Limits
 
 ~~~bash
 docker run -d \
@@ -649,28 +649,28 @@ docker run -d \
   sh -c 'while true; do :; done'
 ~~~
 
-Container được cấu hình quota tương đương 1 CPU core, memory limit 256 MiB và giới hạn 128 task. Những con số này là giới hạn, không phải mức sử dụng đã phát sinh.
+The container is configured with a quota equivalent to 1 CPU core, a 256 MiB memory limit, and a limit of 128 tasks. These numbers are limits, not incurred usage.
 
-### 16.2. Quan sát usage
+### 16.2. Observe Usage
 
 ~~~bash
 docker stats resource-lab
 docker top resource-lab
 ~~~
 
-CPU usage có thể tăng gần mức một core vì vòng lặp đang tiêu thụ CPU. Memory có thể thấp vì lệnh không cấp phát nhiều bộ nhớ. PIDs thấp vì container chỉ có ít task.
+CPU usage can climb near one core because the loop consumes CPU. Memory may be low because the command does not allocate much memory. PIDs are low because the container only has a few tasks.
 
-### 16.3. Đọc cấu hình limit
+### 16.3. Read Limit Configuration
 
 ~~~bash
 docker inspect --format 'Memory={{.HostConfig.Memory}} NanoCpus={{.HostConfig.NanoCpus}} PidsLimit={{.HostConfig.PidsLimit}}' resource-lab
 ~~~
 
-Giá trị inspect cho biết cấu hình Docker được lưu cho container. So sánh với số đo docker stats để thấy cấu hình và usage là hai loại thông tin khác nhau.
+The inspect values show the Docker configuration saved for the container. Compare them with docker stats measurements to see that configuration and usage are two distinct types of information.
 
-### 16.4. Đọc cgroup nếu được phép
+### 16.4. Read Cgroup Files If Permitted
 
-Trên Linux với cgroup v2 và mount phù hợp:
+On Linux with cgroup v2 and an appropriate mount:
 
 ~~~bash
 cat /sys/fs/cgroup/cpu.stat
@@ -681,38 +681,38 @@ cat /sys/fs/cgroup/pids.current
 cat /sys/fs/cgroup/pids.max
 ~~~
 
-Nếu các file không có hoặc số liệu không khớp, xác định cgroup namespace, cgroup version và đường dẫn thực tế trên host. Không kết luận rằng Docker không áp dụng limit chỉ vì container không nhìn thấy file.
+If the files are missing or numbers do not match, check the cgroup namespace, cgroup version, and actual path on the host. Do not conclude that Docker failed to enforce limits just because the container cannot see the files.
 
-### 16.5. Dừng và dọn lab
+### 16.5. Stop and Clean Up the Lab
 
 ~~~bash
 docker rm -f resource-lab
 ~~~
 
-Container lab được xóa sau khi hoàn thành. Không cần volume riêng cho bài thực hành này.
+Remove the lab container after completing the exercise. No separate volume is needed for this lab.
 
-## 17. Checklist đọc tài nguyên container
+## 17. Container Resource Reading Checklist
 
-- [ ] Đã xác định metric là usage hiện tại, bộ đếm tích lũy hay giới hạn cấu hình.
-- [ ] Đã ghi đơn vị và khoảng thời gian đo.
-- [ ] Đã phân biệt giới hạn cgroup với năng lực toàn host.
-- [ ] Đã xác định cgroup v1 hay v2.
-- [ ] Đã kiểm tra parent cgroup nếu cần xác định giới hạn hiệu lực.
-- [ ] CPU usage được tính từ delta counter khi cần tỷ lệ theo thời gian.
-- [ ] Đã phân biệt cpu.max, cpu.weight và cpuset.
-- [ ] Memory.current được so với memory.max cùng đơn vị.
-- [ ] Đã kiểm tra memory.high, memory.stat và memory.events khi có áp lực.
-- [ ] Đã phân biệt memory hard limit, reservation và swap.
-- [ ] PIDs usage được so với pids.max, không nhầm với request count.
-- [ ] I/O rate được tính từ delta io.stat và so đúng thiết bị/hướng.
-- [ ] Đã phân biệt I/O weight với io.max.
-- [ ] Đã đối chiếu docker stats với cgroup metric và hiểu khác biệt cách tính.
-- [ ] Đã kiểm tra throttling, reclaim, OOM và event counters.
-- [ ] Đã kết hợp tài nguyên với latency, throughput, error rate và restart.
-- [ ] Mọi thay đổi limit đều có phép đo trước/sau và lý do rõ ràng.
+- [ ] Identified whether a metric is current usage, a cumulative counter, or a configured limit.
+- [ ] Recorded units and measurement intervals.
+- [ ] Distinguished cgroup limits from host-wide capacity.
+- [ ] Identified whether cgroup v1 or v2 is in use.
+- [ ] Checked parent cgroups when needed to determine effective limits.
+- [ ] Calculated CPU usage from counter deltas when a rate over time is required.
+- [ ] Distinguished cpu.max, cpu.weight, and cpuset.
+- [ ] Compared memory.current against memory.max in the same units.
+- [ ] Checked memory.high, memory.stat, and memory.events under pressure.
+- [ ] Distinguished memory hard limit, reservation, and swap.
+- [ ] Compared PIDs usage against pids.max without confusing it with request count.
+- [ ] Calculated I/O rate from io.stat deltas and matched the exact device/direction.
+- [ ] Distinguished I/O weight from io.max.
+- [ ] Cross-checked docker stats with cgroup metrics and understood calculation differences.
+- [ ] Checked throttling, reclaim, OOM, and event counters.
+- [ ] Correlated resource usage with latency, throughput, error rate, and restarts.
+- [ ] Documented before/after measurements and clear reasoning for every limit change.
 
-## 18. Kết luận
+## 18. Conclusion
 
-Mức sử dụng hiện tại cho biết container đang tiêu thụ bao nhiêu tài nguyên; giới hạn được cấu hình cho biết cgroup hoặc runtime cho phép container sử dụng tới đâu và theo cơ chế nào. CPU usage là thời gian tích lũy cần đo theo delta, CPU quota là ngân sách theo period, còn weight chỉ điều chỉnh mức ưu tiên tương đối khi cạnh tranh. Memory current phải được đọc cùng memory.max, memory.high và các event; PIDs current phải so với pids.max; I/O usage cần được tính theo thiết bị và khoảng thời gian rồi so với io.max nếu có.
+Current usage tells you how much of a resource a container is consuming; configured limits tell you how far the cgroup or runtime allows the container to go and by what mechanism. CPU usage is cumulative time that must be measured via deltas, CPU quota is a budget per period, while weight only adjusts relative priority under contention. memory.current must be read alongside memory.max, memory.high, and events; pids.current must be compared against pids.max; I/O usage needs to be computed per device and time interval and compared against io.max if configured.
 
-Để đánh giá chính xác, hãy ghi rõ nguồn metric, đơn vị, phạm vi cgroup và khoảng đo. Đối chiếu docker stats với cgroup files và cấu hình inspect, kiểm tra parent hierarchy cùng các sự kiện throttling, reclaim hoặc OOM. Khi hiểu đúng usage và limit, người vận hành có thể phân biệt workload thực sự thiếu tài nguyên với cấu hình chưa hợp lý, đồng thời điều chỉnh container mà không gây quá tải cho host.
+For an accurate assessment, explicitly record metric sources, units, cgroup scope, and measurement intervals. Cross-check docker stats with cgroup files and inspect configurations, and inspect the parent hierarchy along with throttling, reclaim, or OOM events. By properly understanding usage and limits, operators can distinguish workloads that genuinely lack resources from misconfigurations, and tune containers without overloading the host.

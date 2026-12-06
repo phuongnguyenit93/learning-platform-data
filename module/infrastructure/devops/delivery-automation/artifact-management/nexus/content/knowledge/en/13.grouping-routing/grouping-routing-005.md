@@ -1,190 +1,189 @@
-# Dùng routing rule để giới hạn đường dẫn được lấy từ upstream
+# Using Routing Rules to Restrict Paths Fetched from Upstream
 
-Routing rule trong Sonatype Nexus Repository 3 giúp quản trị viên kiểm soát những đường dẫn artifact mà một proxy repository được phép truy cập từ upstream. Nhờ đó, Nexus chỉ truy vấn các namespace cần thiết, giảm những request không liên quan và hạn chế nguy cơ lấy nhầm package công khai trùng tên với package nội bộ.
+Routing rules in Sonatype Nexus Repository 3 help administrators control which artifact paths a proxy repository is permitted to access from upstream. As a result, Nexus queries only the required namespaces, reduces unnecessary requests, and mitigates the risk of mistakenly pulling a public package that shares a name with an internal package.
 
-Bài học này tập trung vào routing rule của Nexus Repository 3. Cần phân biệt cơ chế này với routing của Nexus Repository 2: ở Nexus 3, rule được gắn trực tiếp vào proxy repository và có hiệu lực bất kể proxy đó nằm trong group repository nào.
+This lesson focuses on routing rules in Nexus Repository 3. Distinguish this mechanism from routing in Nexus Repository 2: in Nexus 3, rules attach directly to proxy repositories and apply regardless of which group repository includes the proxy.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Giải thích vị trí của routing rule trong luồng truy xuất artifact qua proxy và group repository.
-- Chọn mode BLOCK hoặc ALLOW theo chính sách nguồn artifact.
-- Viết matcher bằng Java regular expression để giới hạn namespace hoặc đường dẫn.
-- Tạo, gắn, kiểm thử và xử lý lỗi routing rule.
-- Nhận biết giới hạn của routing rule khi dùng cùng group repository, cache và các cơ chế bảo mật khác.
+- Explain the role of routing rules in the artifact retrieval flow through proxy and group repositories.
+- Choose `BLOCK` or `ALLOW` mode according to artifact source policies.
+- Write Java regular expression matchers to restrict namespaces or paths.
+- Create, attach, test, and troubleshoot routing rules.
+- Recognize the limitations of routing rules when used alongside group repositories, caches, and other security mechanisms.
 
-## 1. Vì sao cần giới hạn đường dẫn từ upstream?
+## 1. Why Restrict Paths Fetched from Upstream?
 
-Một proxy repository cung cấp điểm truy cập nội bộ tới repository ở xa. Khi client yêu cầu một component, Nexus kiểm tra nội dung đã có trong proxy hay chưa; nếu cần lấy nội dung từ xa, proxy gửi request tới upstream, lưu nội dung nhận được vào cache và trả kết quả cho client. Cách này tập trung việc truy cập nguồn bên ngoài, giảm tải cho upstream và giúp nhiều máy build dùng chung cache.
+A proxy repository provides an internal access point to a remote repository. When a client requests a component, Nexus checks whether the content is already in the proxy; if remote retrieval is needed, the proxy sends a request upstream, caches the received content, and returns the result to the client. This centralizes external source access, reduces load on upstreams, and lets multiple build machines share a cache.
 
-Một group repository có thể gom nhiều hosted repository và proxy repository dưới một URL. Ví dụ, group `maven-public` có thể chứa repository hosted `maven-releases` và proxy `maven-central-proxy`. Developer chỉ cần cấu hình Maven trỏ tới group này để truy xuất cả artifact nội bộ lẫn thư viện công khai.
+A group repository can aggregate multiple hosted and proxy repositories under one URL. For example, group `maven-public` can contain hosted repository `maven-releases` and proxy `maven-central-proxy`. Developers only need to point Maven to this group to retrieve both internal artifacts and public libraries.
 
-Nếu proxy công khai được phép truy vấn mọi namespace, một rủi ro có thể xuất hiện: tên package nội bộ bị lộ hoặc bị đoán, sau đó một bên khác đăng package trùng tên lên registry công khai. Khi dependency được phân giải qua proxy công khai, build có thể lấy nhầm package cùng tên từ sai nguồn. Đây là một dạng dependency confusion hoặc namespace squatting.
+If a public proxy is allowed to query every namespace, a risk emerges: internal package names may be leaked or guessed, and another party may register a colliding package name on a public registry. When dependencies resolve through the public proxy, builds may mistakenly fetch the same-named package from the wrong source. This is a form of dependency confusion or namespace squatting.
 
-Ví dụ, tổ chức sở hữu artifact nội bộ:
+For example, an organization owns the internal artifact:
 
 ```text
 com.acme.platform:common-utils:1.4.0
 ```
 
-Artifact này phải được lấy từ hosted repository nội bộ. Nếu Maven Central proxy cũng được phép tìm namespace `com.acme.platform`, một package trùng tên được xuất bản trên nguồn công khai có thể trở thành ứng viên không mong muốn. Routing rule cho phép chặn namespace nội bộ tại proxy công khai, để group repository tiếp tục tìm artifact ở hosted repository theo cấu hình thành viên.
+This artifact must be fetched from an internal hosted repository. If the Maven Central proxy is also permitted to look up namespace `com.acme.platform`, a same-named package published to a public source can become an unintended candidate. Routing rules let you block the internal namespace at the public proxy so the group repository continues looking up the artifact in hosted repositories per member configuration.
 
-Routing rule cũng hữu ích khi một upstream chỉ nên cung cấp một nhóm package cụ thể. Chẳng hạn, proxy của một registry bên thứ ba có thể chỉ được phép truy cập namespace do nhóm dự án sử dụng, thay vì mọi package có trong registry đó.
+Routing rules are also useful when an upstream should supply only a specific set of packages. For instance, a proxy for a third-party registry can be restricted to only the namespaces used by a project team rather than every package in that registry.
 
-## 2. Routing rule hoạt động ở đâu?
+## 2. Where Do Routing Rules Operate?
 
-Trong Nexus Repository 3, routing rule được gắn vào **proxy repository**. Rule kiểm tra request path bằng matcher dạng regular expression trước khi proxy xử lý đường dẫn đó. Có hai mode:
+In Nexus Repository 3, routing rules attach to **proxy repositories**. A rule checks the request path against regular expression matchers before the proxy processes that path. There are two modes:
 
-| Mode | Khi matcher khớp request path | Với path không khớp |
+| Mode | When a matcher matches the request path | For non-matching paths |
 |---|---|---|
-| `BLOCK` | Chặn request | Rule không chặn path đó |
-| `ALLOW` | Cho phép request | Không cho phép path đó qua rule |
+| `BLOCK` | Blocks the request | Rule does not block the path |
+| `ALLOW` | Allows the request | Does not allow the path through the rule |
 
-Có thể hiểu `BLOCK` là danh sách đường dẫn cần loại trừ, còn `ALLOW` là danh sách đường dẫn được chấp nhận. Chọn mode theo cách tổ chức muốn quản lý namespace:
+Think of `BLOCK` as an exclusion list of paths, and `ALLOW` as an allowlist of accepted paths. Choose the mode based on how your organization manages namespaces:
 
-- Dùng `BLOCK` khi phần lớn nội dung từ upstream được phép, nhưng có một số namespace phải luôn lấy từ nguồn nội bộ.
-- Dùng `ALLOW` khi proxy chỉ được phép cung cấp một tập namespace đã xác định và mọi đường dẫn khác cần bị từ chối.
+- Use `BLOCK` when most upstream content is permitted, but specific namespaces must always come from internal sources.
+- Use `ALLOW` when a proxy should supply only a defined set of namespaces and all other paths must be rejected.
 
-Matcher là Java regular expression và được so khớp với request path. Nó không phải biểu thức tìm theo tên component ở mức khái niệm; người cấu hình cần hiểu đường dẫn thực tế mà format sử dụng. Một matcher đơn giản có thể là:
+Matchers are Java regular expressions evaluated against the request path. They are not conceptual component-name filters; administrators must understand the actual paths used by each format. A simple matcher might be:
 
 ```regex
 .*sonatype.*
 ```
 
-Đường dẫn kiểm thử trong giao diện có dấu gạch chéo ở đầu. Công cụ Test Path tự thêm dấu `/` này, vì vậy khi viết và kiểm thử regex cần tính đến ký tự đầu đường dẫn.
+Test paths in the UI include a leading slash. The Test Path tool prepends this `/` automatically, so keep the leading character of the path in mind when writing and testing regexes.
 
-### Routing rule khi request đi qua group repository
+### Routing Rules When Requests Go Through a Group Repository
 
-Giả sử group `maven-public` có các thành viên theo thứ tự:
+Suppose group `maven-public` has members in order:
 
-1. `maven-releases` — hosted repository chứa artifact nội bộ.
-2. `maven-central-proxy` — proxy repository kết nối Maven Central.
+1. `maven-releases` — hosted repository containing internal artifacts.
+2. `maven-central-proxy` — proxy repository connected to Maven Central.
 
-Client gửi request tới URL của `maven-public`. Group tìm artifact trong các thành viên theo cấu hình. Khi request tới `maven-central-proxy`, routing rule gắn trên proxy sẽ quyết định path đó có được proxy truy cập hay không.
+A client sends a request to `maven-public`'s URL. The group searches for the artifact across members as configured. When the request reaches `maven-central-proxy`, the routing rule attached to the proxy decides whether the proxy may access that path.
 
-Điều này có ba hệ quả vận hành:
+This has three operational consequences:
 
-- Rule gắn trên proxy có hiệu lực dù proxy được gọi trực tiếp hay được truy cập thông qua một group.
-- Nếu một group có nhiều proxy có thể truy cập các upstream khác nhau, rule trên một proxy không tự động áp dụng cho các proxy còn lại.
-- Nếu một proxy bị chặn nhưng group còn một proxy khác có thể cung cấp cùng namespace, request vẫn có thể được xử lý qua thành viên còn lại. Cần rà soát toàn bộ proxy có khả năng cung cấp namespace đó.
+- A rule attached to a proxy applies whether the proxy is called directly or accessed via a group.
+- If a group contains multiple proxies reaching different upstreams, a rule on one proxy does not automatically apply to the remaining proxies.
+- If one proxy is blocked yet the group includes another proxy capable of serving the same namespace, the request can still be fulfilled by the remaining member. Review all proxies capable of supplying that namespace.
 
-Vì vậy, đặt hosted repository phù hợp trước các proxy trong group là một thực hành hữu ích: Nexus có cơ hội tìm artifact nội bộ tại nguồn nội bộ trước khi kiểm tra các nguồn bên ngoài. Thứ tự thành viên vẫn có ý nghĩa riêng; routing rule không thay thế việc thiết kế group hợp lý.
+Therefore, placing appropriate hosted repositories before proxies in a group is a useful practice: Nexus gets a chance to find internal artifacts locally before checking external sources. Member order still serves its own purpose; routing rules do not replace sound group design.
 
-## 3. Chọn BLOCK hay ALLOW
+## 3. Choosing BLOCK or ALLOW
 
-### Chặn namespace nội bộ khỏi proxy công khai
+### Blocking Internal Namespaces from Public Proxies
 
-Đây là mẫu phù hợp khi tổ chức có một hoặc nhiều namespace nội bộ cần được phục vụ từ hosted repository. Tạo rule ở mode `BLOCK` với matcher khớp namespace nội bộ.
+This pattern fits when an organization has one or more internal namespaces that must be served from hosted repositories. Create a `BLOCK` mode rule with matchers matching the internal namespaces.
 
-Ví dụ Maven chuyển groupId `com.acme.platform` thành các thư mục `com/acme/platform`. Matcher sau khớp cả đường dẫn namespace và các đường dẫn con:
+For example, Maven converts `groupId` `com.acme.platform` into directories `com/acme/platform`. The following matcher matches both the namespace path and its subpaths:
 
 ```regex
 ^/com/acme/platform(?:/.*)?$
 ```
 
-Các ví dụ dưới đây minh họa kết quả so khớp:
+The examples below illustrate matching behavior:
 
-| Request path | Kết quả matcher | Kết quả với mode BLOCK |
+| Request path | Matcher result | Result under BLOCK mode |
 |---|---|---|
-| `/com/acme/platform/common-utils/1.4.0/common-utils-1.4.0.pom` | Khớp | Bị chặn tại proxy được gắn rule |
-| `/com/acme/platform` | Khớp | Bị chặn tại proxy được gắn rule |
-| `/org/apache/commons/commons-lang3/3.14.0/commons-lang3-3.14.0.pom` | Không khớp | Rule không chặn |
+| `/com/acme/platform/common-utils/1.4.0/common-utils-1.4.0.pom` | Match | Blocked at the proxy carrying the rule |
+| `/com/acme/platform` | Match | Blocked at the proxy carrying the rule |
+| `/org/apache/commons/commons-lang3/3.14.0/commons-lang3-3.14.0.pom` | No match | Not blocked by the rule |
 
-Trong cấu hình ví dụ, `maven-releases` chứa `com.acme.platform:common-utils:1.4.0`, còn `maven-central-proxy` có rule BLOCK ở trên. Khi client yêu cầu artifact qua group, Nexus có thể lấy artifact từ hosted repository. Proxy công khai không được phép truy cập namespace nội bộ đó. Nếu artifact không tồn tại ở nguồn nội bộ, việc phân giải cần thất bại thay vì tìm một package trùng tên ở upstream công khai.
+In this example configuration, `maven-releases` contains `com.acme.platform:common-utils:1.4.0`, while `maven-central-proxy` carries the BLOCK rule above. When a client requests the artifact through the group, Nexus can retrieve it from the hosted repository. The public proxy is forbidden from accessing that internal namespace. If the artifact does not exist internally, resolution must fail rather than pulling a colliding package from the public upstream.
 
-Đây là một biện pháp giảm nguy cơ dependency confusion. Để đạt hiệu quả, áp dụng chính sách tương ứng cho mọi proxy công khai có thể được dùng để phân giải namespace nội bộ, kể cả proxy nằm trong group khác.
+This helps mitigate dependency confusion. To be effective, apply corresponding policies to every public proxy that could resolve internal namespaces, including proxies in other groups.
 
-### Chỉ cho phép namespace đã duyệt
+### Allowing Only Approved Namespaces
 
-Dùng mode `ALLOW` khi proxy cần giới hạn chặt những namespace được lấy từ upstream. Ví dụ, một Maven proxy chỉ được phép cung cấp hai nhóm `org.apache.commons` và `org.slf4j`:
+Use `ALLOW` mode when a proxy must strictly limit which namespaces are fetched from upstream. For instance, a Maven proxy allowed to serve only `org.apache.commons` and `org.slf4j`:
 
 ```regex
 ^/(org/apache/commons|org/slf4j)(?:/.*)?$
 ```
 
-Với mode ALLOW, request path khớp biểu thức được cho phép; path khác không được phép qua proxy theo rule này. Cách làm này có thể giảm đáng kể phạm vi upstream mà proxy tiếp cận, nhưng cần quy trình cập nhật khi dự án thêm dependency từ namespace mới. Nếu thiếu matcher cho một dependency hợp lệ, build có thể không tải được component.
+Under ALLOW mode, request paths matching the expression are permitted; other paths are disallowed through the proxy by this rule. This significantly narrows the upstream surface the proxy accesses, but requires an update workflow whenever projects add dependencies from new namespaces. If a matcher for a valid dependency is missing, builds may fail to download the component.
 
-Không nên chọn ALLOW chỉ vì nó có vẻ chặt chẽ hơn. Hãy cân nhắc khả năng duy trì danh sách namespace, số lượng dependency và mức độ thay đổi của dự án. BLOCK thường thuận tiện hơn khi cần loại trừ một số namespace riêng tư khỏi các proxy công khai; ALLOW phù hợp khi danh sách nguồn được phép có phạm vi nhỏ và ổn định.
+Do not pick ALLOW merely because it sounds stricter. Weigh namespace list maintainability, dependency count, and project churn. BLOCK is usually more practical when excluding a few private namespaces from public proxies; ALLOW fits when the allowed source list is small and stable.
 
-## 4. Tạo và áp dụng routing rule
+## 4. Creating and Applying a Routing Rule
 
-Người thực hiện cần quyền `nx-all` để xem hoặc thay đổi routing rule. Trước khi cấu hình, xác định proxy repository cần kiểm soát, URL upstream, các namespace được phép hoặc cần chặn, và các group repository đang sử dụng proxy đó.
+The operator needs the `nx-all` privilege to view or modify routing rules. Before configuring, identify the target proxy repository, upstream URL, namespaces to allow or block, and group repositories using that proxy.
 
-Thực hiện trên giao diện Nexus Repository:
+Steps in the Nexus Repository UI:
 
-1. Mở **Settings → Routing Rules**.
-2. Chọn tạo routing rule mới.
-3. Đặt tên dễ nhận biết, ví dụ `block-acme-private-on-public-maven`.
-4. Chọn mode `BLOCK` hoặc `ALLOW` theo chính sách.
-5. Thêm matcher Java regular expression. Giữ biểu thức tập trung vào namespace hoặc path cần quản lý.
-6. Dùng phần **Test Path** để thử cả đường dẫn dự kiến khớp và đường dẫn cần đi qua.
-7. Lưu routing rule sau khi các kết quả kiểm thử đúng với mong đợi.
+1. Open **Settings → Routing Rules**.
+2. Choose to create a new routing rule.
+3. Enter a recognizable name, e.g., `block-acme-private-on-public-maven`.
+4. Select `BLOCK` or `ALLOW` mode per policy.
+5. Add Java regular expression matchers. Keep expressions focused on the namespaces or paths to manage.
+6. Use **Test Path** to test both paths expected to match and paths that should pass through.
+7. Save the routing rule once test outcomes match expectations.
 
-Tiếp theo, gắn rule vào proxy repository:
+Next, attach the rule to the proxy repository:
 
-1. Mở **Settings → Repositories**.
-2. Chọn proxy repository cần chỉnh sửa.
-3. Mở trang Edit của repository.
-4. Trong trường **Routing Rule**, chọn rule vừa tạo.
-5. Lưu cấu hình proxy repository.
+1. Open **Settings → Repositories**.
+2. Select the proxy repository to edit.
+3. Open the repository's Edit page.
+4. In the **Routing Rule** field, select the rule you created.
+5. Save the proxy repository configuration.
 
-Một proxy repository chỉ nhận tối đa một routing rule tại một thời điểm. Một rule có thể được dùng lại trên nhiều proxy repository. Nếu một proxy cần nhiều điều kiện, hãy thiết kế các matcher trong cùng rule để thể hiện đầy đủ chính sách, sau đó kiểm thử tập hợp các trường hợp cần thiết.
+A proxy repository accepts at most one routing rule at a time. A single rule can be reused across multiple proxy repositories. If one proxy requires multiple conditions, design matchers within the same rule to express the full policy, then test all required cases.
 
-## 5. Viết matcher an toàn và dễ bảo trì
+## 5. Writing Safe and Maintainable Matchers
 
-Chất lượng matcher quyết định routing rule có chặn đúng namespace hay vô tình ảnh hưởng dependency hợp lệ. Một số nguyên tắc giúp giảm lỗi:
+Matcher quality determines whether a routing rule blocks the intended namespace accurately or accidentally breaks valid dependencies. Several principles reduce errors:
 
-**Neo biểu thức vào đầu và cuối path.** Dùng `^` và `$` để mô tả rõ phạm vi khớp. Ví dụ:
+**Anchor expressions to the start and end of the path.** Use `^` and `$` to clearly bound match scope. Example:
 
 ```regex
 ^/com/acme/platform(?:/.*)?$
 ```
 
-Biểu thức này giới hạn match vào namespace `com/acme/platform` và các path con. Một biểu thức rộng như `.*acme.*` có thể khớp những path không thuộc namespace dự kiến.
+This restricts matches to `com/acme/platform` and its subpaths. A broad expression like `.*acme.*` can match unintended paths outside the target namespace.
 
-**Kiểm tra cấu trúc path theo format.** Maven biểu diễn groupId bằng các thư mục phân tách bởi dấu gạch chéo. npm có thể dùng scope và mã hóa ký tự trong URL; Docker registry có các request path cho manifest và blob. Không nên lấy một regex Maven rồi áp dụng nguyên trạng cho npm hoặc Docker. Hãy dùng path thực tế của request trong log hoặc dữ liệu kiểm thử tương ứng với format.
+**Verify path structure per format.** Maven turns `groupId` dots into slash-separated directories. npm can use scopes and URL-encoded characters; Docker registries use request paths for manifests and blobs. Never take a Maven regex and apply it verbatim to npm or Docker. Inspect real request paths from logs or test data for that format.
 
-**Bao gồm các trường hợp biên.** Với mỗi matcher, kiểm tra ít nhất: path ở đúng namespace, path con, namespace gần giống nhưng không thuộc phạm vi, phiên bản khác nhau và metadata path nếu format sử dụng metadata riêng. Nếu biểu thức chỉ nhắm một component hoặc một phiên bản, cần kiểm tra cả metadata mà client cần để tìm phiên bản đó.
+**Include edge cases.** For each matcher, test at least: exact namespace path, subpaths, similarly named adjacent namespaces out of scope, different versions, and metadata paths if the format uses dedicated metadata. If an expression targets only a single component or version, also check metadata paths clients need to discover that version.
 
-**Giữ regex đơn giản.** Sonatype cảnh báo regular expression có thể tốn tài nguyên đánh giá và biểu thức phức tạp có thể dẫn tới Regular Expression Denial of Service (ReDoS). Tránh các cấu trúc lặp lồng nhau khó kiểm soát và các wildcard quá rộng. Với nhu cầu quản lý chính sách component phức tạp, cân nhắc Sonatype Repository Firewall thay vì cố giải quyết mọi điều kiện bằng regex.
+**Keep regexes simple.** Sonatype warns that regular expressions can be expensive to evaluate and complex expressions can cause Regular Expression Denial of Service (ReDoS). Avoid uncontrolled nested quantifiers and overly broad wildcards. For complex component policies, consider Sonatype Repository Firewall rather than trying to encode every condition in regex.
 
-**Kiểm thử trước khi gắn vào proxy đang phục vụ build.** Test Path cho biết một path cụ thể sẽ được rule cho phép hay chặn. Hãy thử cả path phải bị chặn lẫn path phải đi qua. Test Path kiểm tra quyết định của matcher; nó không xác nhận artifact thực sự tồn tại ở upstream hay client có đủ quyền tải artifact.
+**Test before attaching to build-serving proxies.** Test Path indicates whether a specific path will be allowed or blocked by the rule. Test both paths that must be blocked and paths that must pass. Test Path verifies matcher decisions; it does not confirm whether an artifact actually exists upstream or whether a client has permissions to download it.
 
-## 6. Kiểm chứng sau khi áp dụng
+## 6. Post-Change Verification
 
-Sau khi lưu cấu hình, kiểm chứng bằng request thực tế qua endpoint của group mà developer và CI đang dùng. Dùng một artifact thuộc namespace bị chặn và một artifact công khai được phép. Xác nhận kết quả ở cả hai tình huống:
+After saving configuration, verify with real requests through the group endpoint used by developers and CI. Test both an artifact in the blocked namespace and an allowed public artifact. Confirm both outcomes:
 
-- Artifact nội bộ được tìm thấy trong hosted repository và không bị lấy từ proxy công khai.
-- Dependency công khai hợp lệ vẫn được phân giải qua proxy.
-- Các group repository khác sử dụng cùng proxy vẫn có hành vi mong muốn.
-- Các proxy khác có thể cung cấp cùng namespace đã được rà soát và gắn rule tương ứng.
+- Internal artifacts are found in the hosted repository and are not fetched from the public proxy.
+- Valid public dependencies still resolve through the proxy.
+- Other group repositories using the same proxy behave as expected.
+- Other proxies capable of serving the same namespace have been reviewed and assigned corresponding rules.
 
-Nếu có thể, kiểm tra log request của Nexus và log upstream để xác nhận proxy không gửi request cho path cần chặn. Thực hiện thử nghiệm từ môi trường CI hoặc máy phát triển có cấu hình repository giống môi trường thực tế; kiểm tra riêng endpoint của proxy và group nếu cả hai đều được sử dụng.
+Where possible, inspect Nexus request logs and upstream logs to confirm the proxy sends no requests for blocked paths. Test from a CI environment or developer machine matching real repository settings; check direct proxy and group endpoints separately if both are used.
 
-Cần nhớ rằng routing rule kiểm soát path qua proxy được gắn rule. Nó không xóa artifact đã được lưu trong repository, không thay thế cleanup policy và không tự sắp xếp lại thành viên group. Hãy quản lý cache, vòng đời artifact và thứ tự group bằng các cấu hình tương ứng.
+Remember that routing rules control paths through the attached proxy. They do not delete already-cached artifacts in the repository, replace cleanup policies, or reorder group members. Manage caches, artifact lifecycles, and group order with their dedicated configurations.
 
-## 7. Xử lý các lỗi thường gặp
+## 7. Common Troubleshooting
 
-| Hiện tượng | Nguyên nhân có thể | Cách kiểm tra và xử lý |
+| Symptom | Possible causes | Checks and remediation |
 |---|---|---|
-| Dependency hợp lệ bị chặn | Matcher quá rộng, chọn nhầm mode hoặc path của format khác với dự kiến | Dùng Test Path với path thực tế; thu hẹp regex; kiểm tra lại BLOCK/ALLOW |
-| Namespace nội bộ vẫn được lấy từ nguồn công khai | Rule chưa gắn vào proxy đang phục vụ request, matcher không khớp hoặc còn proxy khác cung cấp namespace | Xác định proxy thực sự xử lý request; kiểm tra rule trên mọi proxy trong các group liên quan |
-| ALLOW làm build thất bại sau khi thêm dependency | Namespace mới chưa nằm trong tập matcher | Xác định path của dependency mới, cập nhật matcher và kiểm thử cả path cũ lẫn mới |
-| Test Path đúng nhưng request thực tế khác kết quả mong đợi | Path thử không phản ánh URL thực tế của format hoặc client gọi một repository khác | Đối chiếu request path và repository endpoint trong log; kiểm thử lại với đúng path |
-| Không xóa được routing rule | Rule vẫn đang được gắn vào một hoặc nhiều proxy repository | Gỡ rule khỏi các proxy đang dùng, lưu cấu hình rồi mới xóa |
-| Request vẫn chậm dù đã có routing rule | Group có nhiều proxy, proxy từ xa phản hồi chậm hoặc matcher quá phức tạp | Rà soát thành viên và thứ tự group; bỏ proxy không cần thiết; đơn giản hóa regex và kiểm tra tình trạng upstream |
+| Valid dependency is blocked | Matcher too broad, wrong mode selected, or format path differs from expectation | Run Test Path with real path; narrow regex; re-check BLOCK/ALLOW |
+| Internal namespace still fetched from public source | Rule not attached to serving proxy, matcher misses path, or another proxy serves the namespace | Identify which proxy actually handled the request; verify rules on all proxies across related groups |
+| ALLOW breaks builds after adding a dependency | New namespace missing from matcher set | Capture path of new dependency, update matcher, and test both old and new paths |
+| Test Path passes yet live request behaves differently | Tested path does not match actual format URL or client hits a different repository | Compare request path and repository endpoint in logs; retest with exact path |
+| Cannot delete routing rule | Rule is still attached to one or more proxy repositories | Detach rule from active proxies, save their configs, then delete |
+| Requests stay slow despite routing rule | Group has many proxies, remote proxy responds slowly, or overly complex matcher | Review group members and order; drop unneeded proxies; simplify regex and check upstream health |
 
-## 8. Những giới hạn cần phân biệt
+## 8. Limitations to Distinguish
 
-Routing rule của Nexus Repository 3 không phải cơ chế phân quyền người dùng. Rule không xác định user hoặc role nào được đọc artifact; nó kiểm soát đường dẫn mà proxy repository được phép xử lý. Nếu cần giới hạn nội dung người dùng có thể đọc trong repository, hãy xem **Content Selectors** kết hợp privilege và role.
+Nexus Repository 3 routing rules are not a user authorization mechanism. Rules do not govern which users or roles can read artifacts; they control which paths a proxy repository may handle. To restrict which content users can read inside a repository, look at **Content Selectors** combined with privileges and roles.
 
-Routing rule cũng không thay thế chính sách đánh giá rủi ro component. Nó có thể giới hạn namespace và nguồn truy xuất, nhưng không tự phân tích lỗ hổng, giấy phép hay hành vi độc hại của từng component. Với chính sách thành phần phức tạp, sử dụng khả năng phù hợp của Repository Firewall.
+Routing rules also do not replace component risk-assessment policies. They can limit namespaces and retrieval sources, yet do not inspect vulnerabilities, licenses, or malicious behavior inside components. For sophisticated component policies, use appropriate capabilities of Repository Firewall.
 
-Cuối cùng, không nhầm routing rule của Nexus Repository 3 với cơ chế route của Nexus Repository 2. Nexus 3 áp dụng rule trên proxy repository; rule có tác dụng dù proxy nằm trong group nào, chỉ áp dụng cho proxy và không có automatic routing rules như cách gọi ở Nexus 2. Khi nâng cấp hoặc di chuyển từ Nexus 2, cần thiết kế và tạo lại routing rule theo mô hình Nexus 3 thay vì giả định cấu hình cũ được chuyển đổi nguyên trạng.
+Finally, do not confuse Nexus Repository 3 routing rules with Nexus Repository 2 routing mechanisms. Nexus 3 applies rules on proxy repositories; a rule takes effect regardless of which group holds the proxy, applies strictly to proxies, and has no "automatic routing rules" as known in Nexus 2. When upgrading or migrating from Nexus 2, redesign and recreate routing rules for the Nexus 3 model instead of assuming legacy configurations convert as-is.
 
-## 9. Tài liệu tham khảo
+## 9. References
 
-- [Sonatype: Routing Rules](https://help.sonatype.com/en/routing-rules.html) — mode BLOCK/ALLOW, matcher, gắn rule vào proxy, kiểm thử và khác biệt giữa Nexus Repository 2 và 3.
-- [Sonatype: Repository Manager Concepts](https://help.sonatype.com/en/repository-manager-concepts.html) — luồng proxy, vai trò routing rule, group repository và thực hành quản lý proxy.
-- [Sonatype: Content Selectors](https://help.sonatype.com/en/content-selectors.html) — phân biệt lọc nội dung người dùng được phép truy cập với routing rule kiểm soát proxy.
-- [Sonatype: Repository Types](https://help.sonatype.com/en/repository-types.html) — đặc điểm của hosted, proxy và group repository.
-
+- [Sonatype: Routing Rules](https://help.sonatype.com/en/routing-rules.html) — BLOCK/ALLOW modes, matchers, attaching rules to proxies, testing, and differences between Nexus Repository 2 and 3.
+- [Sonatype: Repository Manager Concepts](https://help.sonatype.com/en/repository-manager-concepts.html) — proxy flow, routing rule roles, group repositories, and proxy management practices.
+- [Sonatype: Content Selectors](https://help.sonatype.com/en/content-selectors.html) — distinguishing user-access content filtering from proxy-controlling routing rules.
+- [Sonatype: Repository Types](https://help.sonatype.com/en/repository-types.html) — characteristics of hosted, proxy, and group repositories.

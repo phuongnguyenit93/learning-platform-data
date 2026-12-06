@@ -1,22 +1,22 @@
-# Khai báo biến kết nối ở host hoặc group trong Ansible
+# Declaring Connection Variables on Hosts or Groups in Ansible
 
-## 1. Vì sao cần biến kết nối trong inventory?
+## 1. Why Are Connection Variables Needed in Inventory?
 
-Khi tự động hóa cấu hình bằng Ansible, playbook cho biết **cần làm gì**, còn inventory giúp xác định **làm trên máy nào và kết nối bằng cách nào**. Các máy trong cùng hệ thống thường khác địa chỉ, cổng SSH, tài khoản đăng nhập, phương thức nâng quyền hoặc loại kết nối. Nếu ghi các giá trị này lặp lại trong mọi playbook, việc đổi môi trường từ development sang staging hoặc production trở nên khó kiểm soát.
+When automating configuration with Ansible, playbooks state **what needs to be done**, while the inventory helps define **which machines to do it on and how to connect**. Machines in the same system often differ in IP address, SSH port, login account, privilege escalation method, or connection type. Writing these values repeatedly in every playbook makes switching environments from development to staging or production hard to control.
 
-Ansible cho phép khai báo **biến kết nối (connection variables)** cho từng host hoặc nhóm host. Trong một lần chạy, Ansible tổng hợp các giá trị có hiệu lực với từng host và đưa chúng vào cơ chế kết nối, nâng quyền hoặc thực thi module. Cùng một playbook vì vậy có thể quản lý nhiều máy một cách nhất quán trong khi vẫn tôn trọng khác biệt về kết nối.
+Ansible lets you declare **connection variables** for individual hosts or host groups. During a run, Ansible resolves the effective values for each host and supplies them to the connection, privilege escalation, or module execution mechanisms. The same playbook can therefore manage many machines consistently while respecting connection differences.
 
-Sau bài học này, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân biệt tên host trong inventory với địa chỉ kết nối thực tế.
-- Chọn đúng vị trí đặt `ansible_host`, `ansible_user`, `ansible_port`, khóa SSH và biến nâng quyền.
-- Tổ chức `group_vars/`, `host_vars/` để tái sử dụng cấu hình chung và ghi đè ngoại lệ của từng máy.
-- Giải thích thứ tự ưu tiên biến khi một host thuộc nhiều group hoặc có giá trị được khai báo ở nhiều nơi.
-- Xác minh biến đã được Ansible giải quyết, thử kết nối và chẩn đoán lỗi mà không tiết lộ thông tin nhạy cảm.
+- Distinguish inventory host names from actual connection addresses.
+- Choose the right place to put `ansible_host`, `ansible_user`, `ansible_port`, SSH keys, and privilege escalation variables.
+- Organize `group_vars/` and `host_vars/` to reuse shared configuration and override per-machine exceptions.
+- Explain variable precedence when a host belongs to multiple groups or values are declared in multiple places.
+- Verify resolved variables, test connectivity, and diagnose errors without leaking sensitive information.
 
-## 2. Khái niệm: host, group và biến kết nối
+## 2. Concepts: Hosts, Groups, and Connection Variables
 
-Giả sử inventory chứa:
+Suppose the inventory contains:
 
 ```ini
 [web]
@@ -24,19 +24,19 @@ web01
 web02
 ```
 
-`web01` và `web02` là **tên host trong inventory**. Chúng không bắt buộc là tên DNS có thể phân giải được. Nếu một host khai báo `ansible_host: 192.0.2.11`, Ansible dùng địa chỉ `192.0.2.11` khi tạo kết nối nhưng vẫn nhận diện host là `web01` khi chọn bằng pattern, sử dụng `host_vars` và hiển thị kết quả.
+`web01` and `web02` are **host names in the inventory**. They do not have to be resolvable DNS names. If a host declares `ansible_host: 192.0.2.11`, Ansible uses `192.0.2.11` when establishing the connection while still identifying the host as `web01` when matching patterns, loading `host_vars`, and displaying output.
 
-**Host variables** là các biến áp dụng cho một host cụ thể; **group variables** là các biến chung mà thành viên group được thừa hưởng. Group `all` chứa mọi host trong inventory; một host có thể thuộc nhiều group. Các biến được tổng hợp thành ngữ cảnh riêng cho từng host trước hoặc trong quá trình xử lý play và task.
+**Host variables** apply to a specific host; **group variables** are shared values inherited by group members. The `all` group contains every host in the inventory; a host can belong to multiple groups. Variables are merged into a per-host context before or during play and task processing.
 
 ```mermaid
 flowchart TD
-    I["Inventory: tên host và nhóm"]
-    A["group_vars/all.yml: giá trị chung"]
-    G["group_vars/web.yml: giá trị của nhóm web"]
-    H["host_vars/web01.yml: ngoại lệ máy web01"]
-    R["Biến đã giải quyết cho web01"]
+    I["Inventory: host names and groups"]
+    A["group_vars/all.yml: common values"]
+    G["group_vars/web.yml: web group values"]
+    H["host_vars/web01.yml: web01 machine exceptions"]
+    R["Resolved variables for web01"]
     C["Connection plugin: SSH, WinRM, network_cli..."]
-    M["Máy đích"]
+    M["Target machine"]
     I --> R
     A --> R
     G --> R
@@ -44,32 +44,32 @@ flowchart TD
     R --> C --> M
 ```
 
-Với các biến ở cùng phạm vi inventory và không có nguồn ưu tiên cao hơn, **host variables được ưu tiên hơn group variables**, còn biến của group con thường được ưu tiên hơn group cha. Tuy nhiên, hệ thống ưu tiên biến của Ansible rộng hơn inventory: biến play, role, task và `--extra-vars` có thể làm giá trị cuối cùng khác dự kiến. Vì vậy, phải xem cả **phạm vi khai báo** lẫn **nguồn biến**.
+For variables within the same inventory scope and with no higher-precedence source, **host variables take precedence over group variables**, and child group variables usually take precedence over parent groups. However, Ansible's variable precedence system extends beyond the inventory: play, role, task, and `--extra-vars` variables can make the final value differ from expectations. Therefore, you must consider both **declaration scope** and **variable source**.
 
-## 3. Các biến kết nối thường dùng
+## 3. Commonly Used Connection Variables
 
-| Biến | Chức năng | Ví dụ |
+| Variable | Function | Example |
 | --- | --- | --- |
-| `ansible_host` | Địa chỉ hoặc tên DNS của máy cần kết nối, có thể khác tên host trong inventory. | `192.0.2.11`, `web.internal.example` |
-| `ansible_user` | Tài khoản đăng nhập trên máy đích. | `deployer` |
-| `ansible_port` | Cổng của kết nối đến máy đích, không phải cổng ứng dụng web. | `22`, `2222` |
-| `ansible_connection` | Chọn connection plugin. Với Linux thông thường là `ssh`; các mục tiêu khác có thể dùng `winrm`, `local` hoặc plugin của thiết bị mạng. | `ssh` |
-| `ansible_ssh_private_key_file` | Đường dẫn tệp khóa SSH riêng **trên control node**. | `~/.ssh/staging_ed25519` |
-| `ansible_ssh_common_args` | Tham số bổ sung khi SSH, ví dụ đi qua jump host. | `-o ProxyJump=bastion.example` |
-| `ansible_python_interpreter` | Interpreter Python dùng để chạy các module Python trên managed node khi áp dụng. | `/usr/bin/python3` |
-| `ansible_become` | Yêu cầu thực hiện nâng quyền cho task, khi kết nối và cơ chế nâng quyền hỗ trợ. | `true` |
-| `ansible_become_user` | Tài khoản đích sau khi nâng quyền. | `root` |
-| `ansible_become_method` | Phương thức nâng quyền. | `sudo` |
+| `ansible_host` | Address or DNS name of the machine to connect to, which may differ from the inventory host name. | `192.0.2.11`, `web.internal.example` |
+| `ansible_user` | Login account on the target machine. | `deployer` |
+| `ansible_port` | Connection port to the target machine, not the web application port. | `22`, `2222` |
+| `ansible_connection` | Selects the connection plugin. Usually `ssh` for Linux; other targets may use `winrm`, `local`, or network device plugins. | `ssh` |
+| `ansible_ssh_private_key_file` | Path to the private SSH key file **on the control node**. | `~/.ssh/staging_ed25519` |
+| `ansible_ssh_common_args` | Extra SSH arguments, such as routing through a jump host. | `-o ProxyJump=bastion.example` |
+| `ansible_python_interpreter` | Python interpreter used to run Python modules on the managed node when applicable. | `/usr/bin/python3` |
+| `ansible_become` | Requests privilege escalation for tasks, when supported by the connection and escalation mechanism. | `true` |
+| `ansible_become_user` | Target account after privilege escalation. | `root` |
+| `ansible_become_method` | Privilege escalation method. | `sudo` |
 
-**Hai lớp xác thực khác nhau:** `ansible_user` xác định **đăng nhập bằng ai**, còn `ansible_become_user` xác định **task chạy với quyền của ai** sau khi kết nối. Đặt `ansible_become: true` không tự cấp quyền sudo; máy đích vẫn phải cho phép nâng quyền phù hợp. Nếu một môi trường yêu cầu mật khẩu, các biến như `ansible_password` hoặc `ansible_become_password` là **bí mật**, cần được cấp an toàn thay vì viết thẳng trong inventory.
+**Two separate authentication layers:** `ansible_user` determines **who to log in as**, whereas `ansible_become_user` determines **whose privileges the task runs with** after connecting. Setting `ansible_become: true` does not grant sudo rights by itself; the target machine must still permit appropriate escalation. If an environment requires passwords, variables like `ansible_password` or `ansible_become_password` are **secrets** and must be provided securely rather than written plainly in the inventory.
 
-Biến `ansible_python_interpreter` chỉ định nơi chạy module Python trên máy đích; nó không tự cài đặt Python và không điều khiển interpreter đang chạy chương trình `ansible-playbook` trên control node.
+The `ansible_python_interpreter` variable specifies where Python modules execute on the target machine; it does not install Python automatically and does not control the interpreter running `ansible-playbook` on the control node.
 
-## 4. Ví dụ hoàn chỉnh: nhóm web dùng SSH, một host có ngoại lệ
+## 4. Complete Example: Web Group Uses SSH, One Host Has an Exception
 
-Ví dụ dưới đây dùng Linux và khóa SSH trên control node. Các địa chỉ trong dải `192.0.2.0/24` là địa chỉ **dành cho tài liệu**; cần thay bằng DNS/IP thật khi thực hành. Giả sử tài khoản và khóa SSH đã được cấp quyền, còn những host dùng `become` đã có chính sách sudo thích hợp.
+The example below uses Linux and an SSH key on the control node. Addresses in the `192.0.2.0/24` range are **for documentation only**; replace them with real DNS/IPs when practicing. Assume accounts and SSH keys are authorized, and hosts using `become` have appropriate sudo policies configured.
 
-Một dự án có thể tổ chức tệp như sau:
+A project can organize files as follows:
 
 ```text
 ansible-project/
@@ -87,7 +87,7 @@ ansible-project/
 └── site.yml
 ```
 
-### 4.1. Khai báo thành viên của các group
+### 4.1. Declaring Group Members
 
 **`inventories/staging/hosts.ini`**
 
@@ -100,9 +100,9 @@ web02
 db01
 ```
 
-Inventory này chứa hai nhóm `web` và `db`. Tên host phải khớp đúng tên file trong `host_vars` để Ansible tự nạp biến tương ứng. Trong cấu trúc này, thư mục `group_vars` và `host_vars` đặt cạnh tệp inventory được chọn bằng `-i`, nên Ansible có thể tự phát hiện các tệp biến theo tên group và host.
+This inventory contains two groups, `web` and `db`. Host names must match the file names in `host_vars` so Ansible loads the corresponding variables automatically. In this layout, `group_vars` and `host_vars` sit alongside the inventory file selected by `-i`, enabling Ansible to auto-discover variable files by group and host name.
 
-### 4.2. Khai báo giá trị chung cho mọi host
+### 4.2. Declaring Common Values for All Hosts
 
 **`inventories/staging/group_vars/all.yml`**
 
@@ -115,9 +115,9 @@ ansible_ssh_private_key_file: "~/.ssh/staging_ed25519"
 ansible_become: false
 ```
 
-Các thiết lập chung được viết một lần. Đường dẫn khóa trong ví dụ dành cho control node kiểu Linux/macOS; cần chỉnh theo hệ điều hành, thư mục người dùng và cách cấp khóa thực tế. Không lưu **nội dung private key** trong tệp YAML hoặc Git.
+Common settings are written once. The key path in the example is for a Linux/macOS-style control node; adjust for your operating system, user directory, and actual key provisioning. Do not store **private key contents** in YAML files or Git.
 
-### 4.3. Ghi đè theo chức năng của từng group
+### 4.3. Overriding by Group Function
 
 **`inventories/staging/group_vars/web.yml`**
 
@@ -130,7 +130,7 @@ ansible_become_method: sudo
 ansible_become_user: root
 ```
 
-Cả `web01` và `web02` nhận tài khoản `webdeploy`, cổng `2222` và quyền nâng quyền từ group `web`, trừ khi có nguồn biến ưu tiên cao hơn. Những giá trị của `group_vars/all.yml` không bị ghi đè vẫn được sử dụng, chẳng hạn `ansible_connection: ssh` và đường dẫn khóa SSH.
+Both `web01` and `web02` inherit account `webdeploy`, port `2222`, and privilege escalation from the `web` group, unless a higher-precedence variable source applies. Unoverridden values from `group_vars/all.yml` remain in effect, such as `ansible_connection: ssh` and the SSH key path.
 
 **`inventories/staging/group_vars/db.yml`**
 
@@ -139,9 +139,9 @@ Cả `web01` và `web02` nhận tài khoản `webdeploy`, cổng `2222` và quy�
 ansible_user: dbops
 ```
 
-Nhóm `db` sử dụng `dbops` nhưng vẫn nhận cổng `22` và `ansible_become: false` từ `all`.
+The `db` group uses `dbops` while still inheriting port `22` and `ansible_become: false` from `all`.
 
-### 4.4. Ghi ngoại lệ theo từng host
+### 4.4. Recording Per-Host Exceptions
 
 **`inventories/staging/host_vars/web01.yml`**
 
@@ -165,26 +165,26 @@ ansible_host: 192.0.2.12
 ansible_host: 192.0.2.21
 ```
 
-Đối với `web01`, giá trị cổng `22` ở host ghi đè giá trị `2222` của group `web`. Đối với `web02`, không có khai báo cổng ở host nên giá trị `2222` được kế thừa từ group. `db01` nhận cổng `22` của group `all`.
+For `web01`, the host-level port `22` overrides the `web` group's `2222`. For `web02`, no host-level port is declared, so `2222` is inherited from the group. `db01` receives port `22` from the `all` group.
 
-| Host inventory | Địa chỉ dùng kết nối | User có hiệu lực | Cổng SSH | Become |
+| Inventory host | Connection address | Effective user | SSH port | Become |
 | --- | --- | --- | --- | --- |
-| `web01` | `192.0.2.11` | `webdeploy` | `22` | `true`, sudo thành root |
-| `web02` | `192.0.2.12` | `webdeploy` | `2222` | `true`, sudo thành root |
+| `web01` | `192.0.2.11` | `webdeploy` | `22` | `true`, sudo to root |
+| `web02` | `192.0.2.12` | `webdeploy` | `2222` | `true`, sudo to root |
 | `db01` | `192.0.2.21` | `dbops` | `22` | `false` |
 
-**Đây là kết quả dự kiến của đúng ví dụ trên**, giả sử không có nguồn cấu hình/biến nào khác ghi đè các giá trị này. Cách kiểm chứng trên môi trường thật nằm ở phần tiếp theo.
+**This is the expected result for this exact example**, assuming no other config or variable source overrides these values. How to verify in a real environment is covered in the next section.
 
-## 5. Xác minh Ansible đang chọn giá trị nào
+## 5. Verifying Which Values Ansible Selects
 
-Từ thư mục gốc `ansible-project/`, trước tiên kiểm tra cấu trúc inventory:
+From the `ansible-project/` root directory, inspect the inventory structure first:
 
 ```bash
 ansible-inventory -i inventories/staging/hosts.ini --graph
 ansible-inventory -i inventories/staging/hosts.ini --list
 ```
 
-`--graph` giúp nhìn mối quan hệ group–host, còn `--list` hiển thị dữ liệu inventory đã giải quyết. Muốn tập trung vào từng host, dùng:
+`--graph` lets you view group–host relationships, while `--list` displays resolved inventory data. To focus on individual hosts, run:
 
 ```bash
 ansible-inventory -i inventories/staging/hosts.ini --host web01
@@ -192,52 +192,52 @@ ansible-inventory -i inventories/staging/hosts.ini --host web02
 ansible-inventory -i inventories/staging/hosts.ini --host db01
 ```
 
-Trong đầu ra của `web01`, cần thấy `ansible_host` là `192.0.2.11`, `ansible_user` là `webdeploy` và `ansible_port` là `22`. Với `web02`, cổng dự kiến là `2222`. Các giá trị đã nạp này giúp kiểm tra sự kết hợp giữa `all`, group và host **trước khi mở kết nối đến máy đích**.
+In `web01`'s output, you should see `ansible_host` as `192.0.2.11`, `ansible_user` as `webdeploy`, and `ansible_port` as `22`. For `web02`, the expected port is `2222`. These loaded values help verify the combination of `all`, group, and host **before opening connections to target machines**.
 
-**Lưu ý về bí mật:** `ansible-inventory --list` và `--host` có thể xuất các biến inventory, kể cả dữ liệu nhạy cảm nếu bạn đã nạp chúng. Chỉ chạy hoặc lưu output ở nơi được bảo vệ, không dán toàn bộ kết quả lên ticket hay hệ thống log công khai.
+**Note on secrets:** `ansible-inventory --list` and `--host` can output inventory variables, including sensitive data if you have loaded them. Only run or save output in protected locations; do not paste full results into tickets or public log systems.
 
-Tiếp theo, kiểm tra playbook chọn đúng host:
+Next, verify the playbook selects the right hosts:
 
 ```bash
 ansible-playbook -i inventories/staging/hosts.ini site.yml --list-hosts
 ```
 
-Ví dụ `site.yml` tối giản để thấy sự phân chia host/group:
+Minimal `site.yml` example to observe the host/group split:
 
 ```yaml
 ---
-- name: Kiểm tra thông tin kết nối của nhóm web
+- name: Inspect connection information for the web group
   hosts: web
   gather_facts: false
   tasks:
-    - name: Hiển thị tên inventory, địa chỉ và cổng dự kiến
+    - name: Display inventory name, address, and expected port
       ansible.builtin.debug:
         msg: >-
           {{ inventory_hostname }} ->
           {{ ansible_host | default(inventory_hostname) }}:
           {{ ansible_port | default(22) }}
-          (user={{ ansible_user | default('không khai báo') }})
+          (user={{ ansible_user | default('undeclared') }})
 ```
 
-Task `debug` chỉ minh họa cách biến được cung cấp cho từng host; nó không chứng minh rằng SSH, khóa hoặc quyền sudo hợp lệ.
+The `debug` task only illustrates how variables are provided to each host; it does not prove that SSH, keys, or sudo permissions are valid.
 
-Sau khi đã thay địa chỉ minh họa bằng máy thật và cấu hình xác thực đúng, kiểm tra khả năng chạy module Python qua Ansible:
+After replacing illustrative addresses with real machines and configuring valid authentication, check the ability to run Python modules via Ansible:
 
 ```bash
-# Vô hiệu hóa become tạm thời cho riêng lượt thử đăng nhập SSH
+# Temporarily disable become solely for testing SSH login
 ansible -i inventories/staging/hosts.ini web \
   -m ansible.builtin.ping -e ansible_become=false
 
-# Thử thực thi bằng các quyền nâng cấp được khai báo cho nhóm web
+# Test execution using the escalated privileges declared for the web group
 ansible -i inventories/staging/hosts.ini web \
   -m ansible.builtin.command -a "id -un"
 ```
 
-Lệnh `ansible.builtin.ping` là kiểm tra khả năng chạy module Ansible qua kết nối (thường cần Python trên Linux), **không phải ICMP ping**. Giá trị thêm bằng `-e` có mức ưu tiên biến rất cao, nên ở đây chỉ dùng để kiểm tra **kết nối SSH mà không nâng quyền**. Lệnh thứ hai dùng `ansible_become: true` của group `web` và dự kiến trả về `root` nếu sudo được phép. Không nên để giá trị kiểm tra `-e ansible_become=false` thành một phần của lệnh vận hành thật nếu tác vụ cần đặc quyền.
+`ansible.builtin.ping` tests the ability to run an Ansible module over the connection (usually requiring Python on Linux), **not ICMP ping**. Values passed via `-e` have very high variable precedence, so here it is only used to test **SSH connectivity without privilege escalation**. The second command uses `ansible_become: true` from the `web` group and is expected to return `root` if sudo is permitted. Do not make the test option `-e ansible_become=false` part of real operational commands if tasks require elevated privileges.
 
-## 6. Các cách khai báo khác và lựa chọn phù hợp
+## 6. Alternative Declaration Methods and Appropriate Choices
 
-Ngoài tệp `group_vars`/`host_vars`, Ansible cho phép khai báo biến ngay trong inventory INI:
+Besides `group_vars`/`host_vars` files, Ansible allows declaring variables directly inside an INI inventory:
 
 ```ini
 [web]
@@ -250,9 +250,9 @@ ansible_user=webdeploy
 ansible_port=2222
 ```
 
-Đoạn này minh họa **một cách viết khác** để đạt hành vi host/group tương tự, không phải tệp nên đặt đồng thời với cấu trúc của phần 4. Với dự án nhỏ, cách viết trong inventory có thể đủ. Với nhiều host và group, tách riêng các tệp biến thường giúp review, tái sử dụng và kiểm tra thay đổi dễ hơn.
+This snippet illustrates **an alternative way of writing** to achieve similar host/group behavior, not a file to place alongside the structure in section 4. For small projects, writing variables inside the inventory may suffice. With many hosts and groups, separating variable files generally makes reviews, reuse, and change tracking easier.
 
-Một inventory cũng có thể khai báo bằng YAML:
+An inventory can also be declared in YAML:
 
 ```yaml
 ---
@@ -270,18 +270,18 @@ all:
           ansible_host: 192.0.2.12
 ```
 
-Trong cú pháp YAML, biến của group đặt dưới `vars`, các host đặt dưới `hosts`. Định dạng YAML phù hợp khi cấu trúc dữ liệu phức tạp và khi cần biểu diễn rõ kiểu boolean hoặc danh sách. Cần bảo đảm extension, cú pháp và inventory plugin phù hợp với cách Ansible đọc tệp.
+In YAML syntax, group variables sit under `vars`, and hosts sit under `hosts`. YAML suits complex data structures and explicit representation of booleans or lists. Ensure file extensions, syntax, and inventory plugins align with how Ansible reads the file.
 
-**Quy tắc chọn nơi đặt biến:** dữ liệu dùng chung cho mọi host đặt ở `all`; một nhóm máy có cùng cấu hình kết nối đặt ở group; các ngoại lệ như cổng đặc biệt hoặc địa chỉ thực của từng host đặt ở `host_vars`. Tránh sao chép cùng một thông số vào hàng chục host nếu nó thực sự là thuộc tính chung của group.
+**Rule of thumb for placing variables:** put data shared across all hosts in `all`; put shared connection settings for a group of machines in the group; put exceptions like special ports or individual real addresses in `host_vars`. Avoid copying the same parameter across dozens of hosts if it is truly a shared group attribute.
 
-## 7. Ưu tiên và xung đột khi host thuộc nhiều group
+## 7. Precedence and Conflicts When a Host Belongs to Multiple Groups
 
-Khi một host thuộc nhiều group, cần phân biệt hai kiểu quan hệ:
+When a host belongs to multiple groups, distinguish two relationship types:
 
-1. **Cha–con:** group con có thể thừa hưởng biến group cha; với cùng tên biến ở lớp inventory, giá trị ở group con thường được ưu tiên.
-2. **Các group ngang hàng:** nếu cả hai cùng đặt một tên biến, Ansible có quy tắc thứ tự hợp nhất theo tên group ở cùng mức và có tùy chọn `ansible_group_priority` để điều chỉnh thứ tự khi cần.
+1. **Parent–child:** child groups can inherit parent group variables; for the same variable name at the inventory layer, the child group's value usually takes precedence.
+2. **Sibling groups:** if both set the same variable name, Ansible merges groups at the same level in alphabetical order by group name and provides the `ansible_group_priority` option to adjust the order when needed.
 
-Ví dụ:
+Example:
 
 ```ini
 [production:children]
@@ -291,23 +291,23 @@ web
 web01
 ```
 
-Nếu `group_vars/production.yml` khai báo `ansible_user: deployer` còn `group_vars/web.yml` khai báo `ansible_user: webdeploy`, `web01` thường dùng `webdeploy` từ group con `web`. Giá trị riêng của `host_vars/web01.yml` sẽ tiếp tục được ưu tiên trong **cùng lớp các biến inventory/host**.
+If `group_vars/production.yml` declares `ansible_user: deployer` while `group_vars/web.yml` declares `ansible_user: webdeploy`, `web01` typically uses `webdeploy` from the child group `web`. Any specific value in `host_vars/web01.yml` continues to take precedence within **the same inventory/host variable layer**.
 
-Đối với host nằm đồng thời trong hai group ngang hàng có giá trị xung đột, nên **tránh thiết kế mơ hồ**. Nếu cần `ansible_group_priority`, khai báo nó ở **nguồn inventory** vì Ansible cần thông tin đó trong quá trình tải và hợp nhất group; đặt nó trong `group_vars` không có tác dụng ở thời điểm này.
+For a host belonging simultaneously to two sibling groups with conflicting values, **avoid ambiguous designs**. If `ansible_group_priority` is needed, declare it in the **inventory source** because Ansible needs that information while loading and merging groups; placing it in `group_vars` has no effect at that stage.
 
-Ngoài quy tắc hợp nhất group, một số nguồn có thể có ưu tiên cao hơn, chẳng hạn:
+Beyond group merging rules, other sources can have higher precedence, such as:
 
-- Biến trong play/task/role có thể ghi đè giá trị đến từ inventory tùy loại và mức ưu tiên.
-- `--extra-vars` có mức ưu tiên rất cao; nếu truyền `-e ansible_user=other`, đây là một cách chủ ý ghi đè tài khoản đã khai báo trong inventory.
-- **Connection variables là variables**: chẳng hạn `ansible_user` khai báo trong inventory có thể được ưu tiên hơn tùy chọn dòng lệnh `-u` khi Ansible giải quyết cấu hình.
+- Variables in plays/tasks/roles can override values from the inventory depending on variable type and precedence level.
+- `--extra-vars` has very high precedence; passing `-e ansible_user=other` is an intentional way to override the account declared in the inventory.
+- **Connection variables are variables**: for example, `ansible_user` declared in the inventory can take precedence over the `-u` command-line option when Ansible resolves configuration.
 
-Do đó, không thể suy ra “cứ giá trị viết sau là thắng” khi các biến đến từ nhiều nguồn. Muốn hiểu kết quả thực chạy, xem quy tắc [Variable precedence](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_variables.html#understanding-variable-precedence) và [general precedence](https://docs.ansible.com/projects/ansible/latest/reference_appendices/general_precedence.html), sau đó xác minh ngữ cảnh của host.
+Therefore, you cannot simply assume “whichever value is written last wins” when variables come from multiple sources. To understand actual runtime results, consult [Variable precedence](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_variables.html#understanding-variable-precedence) and [general precedence](https://docs.ansible.com/projects/ansible/latest/reference_appendices/general_precedence.html), then verify the host's resolved context.
 
-## 8. Kết nối khác SSH: Windows, thiết bị mạng và localhost
+## 8. Non-SSH Connections: Windows, Network Devices, and Localhost
 
-Biến kết nối có thể dùng để phân biệt nhiều loại managed node mà không phải đổi toàn bộ cách tổ chức playbook.
+Connection variables can distinguish many kinds of managed nodes without changing the overall playbook organization.
 
-**Ví dụ group máy Windows sử dụng WinRM qua HTTPS** (chỉ minh họa cấu hình, cần có WinRM, xác thực và collection tương ứng):
+**Example Windows machine group using WinRM over HTTPS** (configuration illustration only; requires WinRM, authentication, and the corresponding collection):
 
 ```yaml
 ---
@@ -318,61 +318,61 @@ ansible_winrm_scheme: https
 ansible_winrm_transport: kerberos
 ```
 
-Với Windows, thao tác kiểm tra kết nối thường sử dụng `ansible.windows.win_ping` khi đã cài collection phù hợp; không nên dùng `ansible.builtin.ping` theo cách dành cho Linux có Python. Các thiết lập như tài khoản, xác thực Kerberos và chứng chỉ phải phù hợp với môi trường cụ thể.
+For Windows, connectivity checks typically use `ansible.windows.win_ping` once the appropriate collection is installed; do not use `ansible.builtin.ping` the way you would for Linux hosts with Python. Settings such as accounts, Kerberos authentication, and certificates must fit the specific environment.
 
-**Ví dụ thao tác trên control node:**
+**Example operating on the control node:**
 
 ```ini
 [local]
 controller ansible_connection=local
 ```
 
-`ansible_connection: local` khiến task dành cho host đó được thực thi cục bộ theo cơ chế local connection. Không nên áp dụng nhầm cho nhóm máy từ xa; nếu làm vậy playbook có thể thay đổi chính control node thay vì managed node dự kiến.
+`ansible_connection: local` causes tasks targeting that host to run locally via the local connection mechanism. Do not apply it by mistake to a remote machine group; doing so can make the playbook modify the control node itself instead of the intended managed nodes.
 
-Với thiết bị mạng, connection plugin có thể là `ansible.netcommon.network_cli` hoặc `ansible.netcommon.httpapi`, thường đi kèm `ansible_network_os` và phụ thuộc collection của nền tảng. Thông số kết nối phải được xác nhận theo tài liệu của plugin/thiết bị, vì không phải mọi máy đều dùng SSH shell và Python như máy chủ Linux.
+For network devices, the connection plugin may be `ansible.netcommon.network_cli` or `ansible.netcommon.httpapi`, often paired with `ansible_network_os` and dependent on the platform's collection. Connection parameters must be verified against the plugin/device documentation, as not every target uses an SSH shell and Python like Linux servers.
 
-## 9. Bảo vệ tài khoản, khóa và mật khẩu
+## 9. Protecting Accounts, Keys, and Passwords
 
-Inventory là một phần của cấu hình vận hành và thường được đưa vào Git, nên cần thiết kế cách quản lý secrets ngay khi tổ chức `host_vars` và `group_vars`:
+Inventories are part of operational configuration and are usually stored in Git, so plan secret management when organizing `host_vars` and `group_vars`:
 
-- **Khóa SSH:** chỉ khai báo **đường dẫn** tới private key trên control node hoặc môi trường chạy; quyền truy cập khóa phải được cấp qua cơ chế an toàn. Không commit private key vào repository.
-- **Mật khẩu đăng nhập/nâng quyền:** nếu cần `ansible_password` hoặc `ansible_become_password`, dùng Ansible Vault để mã hóa tệp/giá trị hoặc secret manager thích hợp; không đặt mật khẩu thô trong YAML, command line hoặc log CI.
-- **Vault:** bảo vệ nội dung khi lưu trữ; mật khẩu giải mã phải được cấp riêng qua phương thức an toàn. Không nhầm Vault với cơ chế mã hóa toàn bộ output sau khi giải mã.
-- **Log và debug:** tránh hiển thị các biến bí mật qua `debug` hoặc `ansible-inventory --list` trong môi trường chia sẻ; dùng `no_log: true` cho task xử lý bí mật khi phù hợp.
-- **Phân tách môi trường:** tổ chức inventory cho staging/production và quyền truy cập khác nhau để giảm nguy cơ chọn nhầm host hoặc tài khoản.
+- **SSH keys:** only declare the **path** to the private key on the control node or execution environment; key access must be granted through secure mechanisms. Do not commit private keys to the repository.
+- **Login/escalation passwords:** if `ansible_password` or `ansible_become_password` is needed, use Ansible Vault to encrypt files/values or an appropriate secret manager; do not put raw passwords in YAML, command lines, or CI logs.
+- **Vault:** protects contents at rest; the decryption password must be supplied separately via a secure method. Do not confuse Vault with a mechanism that encrypts all output after decryption.
+- **Logs and debugging:** avoid printing secret variables via `debug` or `ansible-inventory --list` in shared environments; use `no_log: true` on tasks handling secrets when appropriate.
+- **Environment separation:** maintain separate inventories and access controls for staging/production to reduce the risk of selecting the wrong host or account.
 
-Ví dụ tổ chức tệp biến nhạy cảm có thể là `group_vars/web/vault.yml` được mã hóa bằng `ansible-vault encrypt`, còn các giá trị công khai được giữ ở tệp biến thường. Tệp được mã hóa có thể được commit theo chính sách dự án, trong khi mật khẩu/key để giải mã phải được quản lý riêng.
+An example sensitive-variable file layout could be `group_vars/web/vault.yml` encrypted with `ansible-vault encrypt`, while non-sensitive values stay in regular variable files. The encrypted file can be committed according to project policy, while the decryption password/key is managed separately.
 
-## 10. Khắc phục lỗi theo từng bước
+## 10. Step-by-Step Troubleshooting
 
-| Triệu chứng | Nguyên nhân cần kiểm tra | Bước xác minh |
+| Symptom | Causes to check | Verification step |
 | --- | --- | --- |
-| `No hosts matched` | Sai tên group hoặc `--limit`, inventory rỗng/khác file. | `ansible-inventory --graph`, `ansible-playbook --list-hosts`. |
-| Host cố kết nối đến `web01` thay vì IP | Thiếu hoặc chưa nạp `ansible_host` trong `host_vars/web01.yml`. | `ansible-inventory --host web01` và đường dẫn inventory. |
-| `Connection refused` hoặc timeout | Sai `ansible_port`, IP, firewall, SSH daemon hoặc jump host. | Đọc biến có hiệu lực; xác minh kết nối mạng với máy thật. |
-| `Permission denied (publickey)` | Sai `ansible_user`, private key, đường dẫn khóa hoặc quyền tài khoản. | Đối chiếu `ansible_user`, `ansible_ssh_private_key_file` và cấu hình SSH. |
-| `Missing sudo password` | Group bật `ansible_become` nhưng host chưa có quyền/nguồn xác thực phù hợp. | Kiểm tra sudo, become method và cách cấp credential. |
-| `Python interpreter not found` | Sai đường dẫn interpreter hoặc chưa cài Python trên máy đích. | Kiểm tra `ansible_python_interpreter`, baseline OS và loại module. |
-| Host dùng giá trị từ group không mong đợi | Host thuộc nhiều group; có `host_vars` hoặc nguồn biến ưu tiên cao hơn. | Xem cấu trúc group, nguồn biến và `--extra-vars`. |
-| Task chạy ngay trên controller | `ansible_connection: local` hoặc task có `delegate_to`. | Xác minh connection plugin, cấu hình play và nơi task thực thi. |
+| `No hosts matched` | Wrong group name or `--limit`, empty/wrong inventory file. | `ansible-inventory --graph`, `ansible-playbook --list-hosts`. |
+| Host tries connecting to `web01` instead of IP | Missing or unloaded `ansible_host` in `host_vars/web01.yml`. | `ansible-inventory --host web01` and inventory path. |
+| `Connection refused` or timeout | Wrong `ansible_port`, IP, firewall, SSH daemon, or jump host. | Read effective variables; verify network connectivity to real machine. |
+| `Permission denied (publickey)` | Wrong `ansible_user`, private key, key path, or account permissions. | Compare `ansible_user`, `ansible_ssh_private_key_file`, and SSH config. |
+| `Missing sudo password` | Group enables `ansible_become`, but host lacks permissions/auth source. | Check sudo, become method, and credential supply. |
+| `Python interpreter not found` | Wrong interpreter path or Python not installed on target machine. | Check `ansible_python_interpreter`, OS baseline, and module type. |
+| Host uses value from unexpected group | Host belongs to multiple groups; `host_vars` or higher-precedence var source exists. | Inspect group structure, variable sources, and `--extra-vars`. |
+| Task runs directly on controller | `ansible_connection: local` or task uses `delegate_to`. | Verify connection plugin, play config, and task execution target. |
 
-Có thể dùng `-vvv` cho lệnh thử trong môi trường được kiểm soát để thấy thêm chi tiết plugin kết nối. Tuy nhiên output verbose có thể chứa thông tin nhạy cảm; cần xem nơi lưu và chia sẻ log trước khi bật. Nếu lỗi chỉ xảy ra ở một máy, hãy đối chiếu **biến có hiệu lực của host đó** với host đang chạy tốt để tìm ra khác biệt về cổng, địa chỉ, user hoặc quyền.
+You can pass `-vvv` to a test command in a controlled environment to see more connection plugin details. However, verbose output can contain sensitive details; check where logs are stored and shared before enabling it. If an error occurs on only one machine, compare **that host's effective variables** with a working host to spot differences in port, address, user, or permissions.
 
-## 11. Bài tập tự kiểm tra
+## 11. Self-Check Exercises
 
-**Bài 1 — Dự đoán kết quả.** Giả sử `group_vars/all.yml` khai báo `ansible_port: 22`, `group_vars/web.yml` khai báo `ansible_port: 2222`, và `host_vars/web01.yml` khai báo `ansible_port: 2200`. Hai host `web01`, `web02` đều thuộc `web`. Hãy xác định cổng của từng host khi không có nguồn ưu tiên cao hơn.
+**Exercise 1 — Predict the result.** Suppose `group_vars/all.yml` declares `ansible_port: 22`, `group_vars/web.yml` declares `ansible_port: 2222`, and `host_vars/web01.yml` declares `ansible_port: 2200`. Both `web01` and `web02` belong to `web`. Determine each host's port when no higher-precedence source is present.
 
-**Bài 2 — Tìm lỗi.** Inventory có host `web-prod-01` nhưng tệp biến đặt tên `host_vars/web01.yml`. Vì sao `ansible_host` có thể không xuất hiện ở host mong đợi? Cần sửa tên tệp hoặc alias inventory thế nào?
+**Exercise 2 — Spot the bug.** The inventory has host `web-prod-01`, but the variable file is named `host_vars/web01.yml`. Why might `ansible_host` fail to appear on the expected host? How should the file name or inventory alias be fixed?
 
-**Bài 3 — Kết nối và nâng quyền.** Một host SSH thành công bằng tài khoản `deployer` nhưng task cài gói báo lỗi sudo. Những biến nào và những điều kiện thực tế trên managed node cần kiểm tra?
+**Exercise 3 — Connection and privilege escalation.** A host connects over SSH successfully as `deployer`, but a package installation task fails with a sudo error. Which variables and actual conditions on the managed node should be checked?
 
-**Bài 4 — Bảo mật.** Nếu `group_vars/web.yml` chứa `ansible_become_password` dưới dạng văn bản thuần, cách tổ chức nào giúp vẫn tự động hóa được mà không để mật khẩu lộ trong Git?
+**Exercise 4 — Security.** If `group_vars/web.yml` contains `ansible_become_password` in plaintext, what organization pattern keeps automation working without exposing the password in Git?
 
-**Bài 5 — Xác minh.** Viết hai lệnh: một lệnh xem group/host của staging, một lệnh xem tất cả biến inventory đã giải quyết cho riêng `web02`. Giải thích vì sao cần thận trọng khi lưu output.
+**Exercise 5 — Verification.** Write two commands: one to view staging's groups/hosts, and one to view all resolved inventory variables specifically for `web02`. Explain why caution is needed when saving output.
 
-**Gợi ý đáp án:** (1) `web01` dùng `2200`, `web02` dùng `2222`. (2) Tệp trong `host_vars` phải khớp đúng inventory hostname `web-prod-01`, trừ khi sử dụng một cơ chế nạp biến khác chủ ý. (3) Xem `ansible_become`, `ansible_become_user`, `ansible_become_method`, nguồn mật khẩu nếu cần, quyền sudo của tài khoản. (4) Dùng Vault hoặc secret manager; quản lý riêng khóa/mật khẩu giải mã và tránh log bí mật. (5) `ansible-inventory -i inventories/staging/hosts.ini --graph` và `ansible-inventory -i inventories/staging/hosts.ini --host web02`; kết quả có thể chứa biến nhạy cảm.
+**Suggested answers:** (1) `web01` uses `2200`, `web02` uses `2222`. (2) Files in `host_vars` must match the exact inventory hostname `web-prod-01`, unless another variable-loading mechanism is intentionally used. (3) Check `ansible_become`, `ansible_become_user`, `ansible_become_method`, password source if needed, and the account's sudo permissions. (4) Use Vault or a secret manager; manage the decryption key/password separately and avoid logging secrets. (5) `ansible-inventory -i inventories/staging/hosts.ini --graph` and `ansible-inventory -i inventories/staging/hosts.ini --host web02`; output can contain sensitive variables.
 
-## Tài liệu tham khảo
+## References
 
 - [Ansible — How to build your inventory](https://docs.ansible.com/projects/ansible/latest/inventory_guide/intro_inventory.html)
 - [Ansible — Connecting to remote hosts](https://docs.ansible.com/projects/ansible/latest/inventory_guide/connection_details.html)

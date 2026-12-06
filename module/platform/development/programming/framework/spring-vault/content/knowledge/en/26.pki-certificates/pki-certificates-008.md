@@ -1,105 +1,105 @@
-# Lấy CRL và biểu diễn PEM hoặc DER bằng Spring Vault
+# Retrieving CRLs in PEM or DER Format with Spring Vault
 
-## 1. CRL dùng để làm gì trong hệ thống PKI?
+## 1. What is a CRL used for in a PKI system?
 
-**Certificate Revocation List (CRL)** là danh sách chứng thư số đã bị một **Certificate Authority (CA)** thu hồi trước khi chứng thư hết hạn. CRL tuân theo cấu trúc X.509 và được CA (hoặc bên được ủy quyền phát hành CRL theo quy tắc PKI) ký số để bên kiểm tra xác minh tính toàn vẹn và nguồn gốc.
+A **Certificate Revocation List (CRL)** is a list of digital certificates revoked by a **Certificate Authority (CA)** before their scheduled expiration. A CRL follows the X.509 structure and is digitally signed by the CA (or an entity authorized to publish CRLs under PKI rules) so verifiers can check its integrity and origin.
 
-Trong module **Spring Vault**, ứng dụng Java truy cập **HashiCorp Vault** qua `VaultTemplate` / `VaultOperations` để làm việc với PKI, Transit, KV secrets và các tính năng khác. Với PKI, Vault có thể cấp chứng thư, thu hồi chứng thư và công bố CRL. Khi một dịch vụ dùng mTLS hoặc xác thực dựa trên chứng thư, bên xác minh cần biết chứng thư đó còn hợp lệ và **chưa bị thu hồi**.
+In the **Spring Vault** module, Java applications access **HashiCorp Vault** via `VaultTemplate` / `VaultOperations` to work with PKI, Transit, KV secrets, and other capabilities. With PKI, Vault can issue certificates, revoke certificates, and publish CRLs. When a service uses mTLS or certificate-based authentication, the verifier must confirm the certificate is both valid and **not revoked**.
 
-Ví dụ: CA cấp chứng thư cho `payment-service` có thời hạn 30 ngày. Ngày thứ năm, khóa riêng của dịch vụ bị lộ và quản trị viên thu hồi chứng thư. Chỉ kiểm tra ngày hết hạn và chữ ký chứng thư sẽ không phát hiện việc thu hồi. Bên kiểm tra cần dùng thông tin thu hồi phù hợp như CRL hoặc OCSP.
+Example: a CA issues a 30-day certificate to `payment-service`. On day five, the service's private key is compromised and an administrator revokes the certificate. Checking only the expiration date and certificate signature will not detect the revocation. The verifier must consult revocation data such as a CRL or OCSP.
 
 ```mermaid
 flowchart LR
-    CA["Vault PKI (CA)"] -->|"Cấp X.509"| S["payment-service"]
-    CA -->|"Thu hồi serial"| R["Dữ liệu thu hồi trong Vault"]
-    R -->|"Xuất CRL đã ký"| C["CRL: PEM / DER"]
-    C -->|"Tải + kiểm tra"| V["Ứng dụng / TLS verifier"]
-    S -->|"Trình chứng thư khi kết nối"| V
+    CA["Vault PKI (CA)"] -->|"Issues X.509"| S["payment-service"]
+    CA -->|"Revokes serial"| R["Revocation records in Vault"]
+    R -->|"Publishes signed CRL"| C["CRL: PEM / DER"]
+    C -->|"Fetches + verifies"| V["Application / TLS verifier"]
+    S -->|"Presents certificate on connect"| V
 ```
 
-CRL cung cấp các thông tin cốt lõi:
+A CRL provides core fields:
 
-- **Issuer**: tên CA phát hành CRL.
-- **This Update (`thisUpdate`)**: thời điểm phát hành/cập nhật CRL.
-- **Next Update (`nextUpdate`)**: thời điểm cần có CRL mới.
-- **Revoked Certificates**: serial number, thời điểm thu hồi và có thể có lý do thu hồi.
-- **Signature Algorithm và chữ ký**: dùng để kiểm tra CRL có đúng do CA hợp lệ phát hành, không bị sửa.
-- **CRL Number** và các extension khác: giúp quản lý phiên bản CRL, delta CRL hoặc phân phạm vi thu hồi.
+- **Issuer:** name of the CA publishing the CRL.
+- **This Update (`thisUpdate`):** timestamp when the CRL was issued/updated.
+- **Next Update (`nextUpdate`):** timestamp by which a new CRL is expected.
+- **Revoked Certificates:** serial numbers, revocation timestamps, and optionally revocation reasons.
+- **Signature Algorithm and signature:** used to confirm the CRL was issued by a valid CA and not tampered with.
+- **CRL Number** and other extensions: manage CRL versioning, delta CRLs, or revocation scope.
 
-**Điểm phân biệt:** CRL là *dữ liệu về thu hồi*, không phải chứng thư CA, không phải khóa riêng và cũng không tự thiết lập niềm tin với CA. Việc xác thực CRL chỉ có ý nghĩa khi ứng dụng có **issuer certificate** phù hợp, kiểm tra chữ ký CRL và kiểm tra chuỗi chứng thư đến trust anchor đáng tin cậy.
+**Key distinction:** A CRL is *revocation data*, not a CA certificate, not a private key, and it does not establish trust in a CA by itself. CRL verification is meaningful only when the application has the matching **issuer certificate**, verifies the CRL signature, and validates the certificate chain to a trusted trust anchor.
 
-## 2. PEM, DER và JSON khác nhau thế nào?
+## 2. How do PEM, DER, and JSON differ?
 
-Một CRL X.509 có nội dung được mã hóa bằng ASN.1 DER. **PEM** chỉ là biểu diễn văn bản của dữ liệu DER bằng Base64, có phần đầu/cuối nhận dạng.
+An X.509 CRL is encoded in ASN.1 DER. **PEM** is simply a Base64 text representation of that DER data with identifying header/footer markers.
 
-| Dạng | Biểu diễn | Cách dùng phổ biến | Có phải CRL khác về mặt nghiệp vụ? |
+| Format | Representation | Common usage | Is it a different CRL conceptually? |
 | --- | --- | --- | --- |
-| **DER** | Bytes nhị phân ASN.1 DER | Thư viện X.509, tệp `.der`/`.crl`, endpoint phân phối CRL | Không, là dữ liệu CRL ở dạng nhị phân |
-| **PEM** | Văn bản ASCII gồm header, Base64, footer | Tệp `.pem`, cấu hình đọc bằng người, công cụ OpenSSL | Không, giải mã Base64 trong PEM sẽ thu được bytes DER của cùng CRL |
-| **Vault JSON** | Đối tượng API có trường chứa CRL PEM | Công cụ tích hợp HTTP cần metadata/JSON | Là lớp bọc dữ liệu, không phải định dạng ASN.1 thứ ba |
+| **DER** | Raw ASN.1 DER binary bytes | X.509 libraries, `.der`/`.crl` files, CRL distribution endpoints | No, it is the CRL data in binary form |
+| **PEM** | ASCII text with header, Base64, footer | `.pem` files, human-readable configs, OpenSSL tools | No, Base64-decoding PEM yields the exact DER bytes of the same CRL |
+| **Vault JSON** | API object containing a PEM CRL field | HTTP integrations needing metadata/JSON | A data wrapper, not a third ASN.1 encoding |
 
-Ví dụ dạng PEM, với phần Base64 đã rút gọn:
+Example PEM structure, with Base64 abbreviated:
 
 ```text
 -----BEGIN X509 CRL-----
-MIIB... (Base64 của dữ liệu DER, đã lược bỏ)
+MIIB... (Base64 of DER data, truncated)
 -----END X509 CRL-----
 ```
 
-DER **không** phải chuỗi UTF-8. Không dùng `new String(derBytes, UTF_8)` để diễn giải DER, vì sẽ làm hỏng dữ liệu. Khi truyền CRL nhị phân qua HTTP, gửi nguyên bytes với kiểu nội dung phù hợp (thường là `application/pkix-crl`). Với PEM, có thể lưu dạng văn bản hoặc đưa trực tiếp cho công cụ hỗ trợ PEM.
+DER is **not** a UTF-8 string. Do not use `new String(derBytes, UTF_8)` to interpret DER, as that corrupts the binary data. When returning a binary CRL over HTTP, send the raw bytes with the proper content type (typically `application/pkix-crl`). With PEM, you can store it as text or pass it directly to PEM-capable tools.
 
-Việc **chuyển đổi PEM ↔ DER không ký lại CRL** và không làm thay đổi danh sách thu hồi. Nhưng **hai lần tải CRL ở các thời điểm khác nhau** có thể khác dữ liệu nếu Vault đã tạo phiên bản CRL mới.
+**Converting PEM ↔ DER does not re-sign the CRL** and does not alter the revocation list. However, **two CRL downloads at different times** can differ if Vault has generated a newer CRL version.
 
-## 3. Những endpoint CRL của HashiCorp Vault
+## 3. HashiCorp Vault CRL endpoints
 
-Các ví dụ giả định PKI secrets engine được mount tại `pki`. Nếu mount tại `pki-int`, thay `/v1/pki/` bằng `/v1/pki-int/`. Endpoint đã có tiền tố `/v1/` khi gọi HTTP trực tiếp vào Vault.
+Examples assume the PKI secrets engine is mounted at `pki`. If mounted at `pki-int`, replace `/v1/pki/` with `/v1/pki-int/`. Endpoints include the `/v1/` prefix when calling Vault directly over HTTP.
 
-| HTTP endpoint | Phạm vi | Dạng phản hồi |
+| HTTP endpoint | Scope | Response format |
 | --- | --- | --- |
-| `GET /v1/pki/crl` | Complete CRL của default issuer, local | **DER nhị phân trực tiếp** |
-| `GET /v1/pki/crl/pem` | Complete CRL của default issuer, local | **PEM trực tiếp** |
-| `GET /v1/pki/cert/crl` | Complete CRL của default issuer, local | **Vault JSON**, trường `data.certificate` chứa PEM (API legacy) |
-| `GET /v1/pki/issuer/{issuer_ref}/crl` | Complete CRL của issuer chỉ định, local | **Vault JSON**, trường `data.crl` chứa PEM |
-| `GET /v1/pki/issuer/{issuer_ref}/crl/der` | Complete CRL của issuer chỉ định | **DER trực tiếp** |
-| `GET /v1/pki/issuer/{issuer_ref}/crl/pem` | Complete CRL của issuer chỉ định | **PEM trực tiếp** |
+| `GET /v1/pki/crl` | Complete CRL of the default issuer, local | **Raw binary DER** |
+| `GET /v1/pki/crl/pem` | Complete CRL of the default issuer, local | **Raw PEM** |
+| `GET /v1/pki/cert/crl` | Complete CRL of the default issuer, local | **Vault JSON**, `data.certificate` holds PEM (legacy API) |
+| `GET /v1/pki/issuer/{issuer_ref}/crl` | Complete CRL of the specified issuer, local | **Vault JSON**, `data.crl` holds PEM |
+| `GET /v1/pki/issuer/{issuer_ref}/crl/der` | Complete CRL of the specified issuer | **Raw DER** |
+| `GET /v1/pki/issuer/{issuer_ref}/crl/pem` | Complete CRL of the specified issuer | **Raw PEM** |
 
-`issuer_ref` có thể là ID issuer, tên issuer đã cấu hình hoặc `default`. **Chú ý tính bất đối xứng**: với default issuer, `/pki/crl` đã là DER, không cần thêm `/der`; với issuer cụ thể, dùng hậu tố `/crl/der`. Ngoài ra, endpoint JSON cũ dùng `data.certificate`, còn endpoint JSON theo issuer dùng `data.crl`.
+`issuer_ref` can be an issuer ID, configured issuer name, or `default`. **Watch the asymmetry:** for the default issuer, `/pki/crl` is already DER with no `/der` suffix; for a specific issuer, append `/crl/der`. Additionally, the legacy JSON endpoint uses `data.certificate`, whereas the per-issuer JSON endpoint uses `data.crl`.
 
-Các endpoint đọc thông tin công khai về CA/CRL này được Vault cung cấp dưới dạng **unauthenticated** ở tầng PKI API. Điều đó không đảm bảo mọi client đều truy cập được: reverse proxy, firewall, TLS, cấu hình mạng và routing vẫn có thể giới hạn quyền truy cập. Không nên cấp root token chỉ để tải CRL.
+These public CA/CRL read endpoints are exposed **unauthenticated** at Vault's PKI API layer. That does not guarantee every client can reach them: reverse proxies, firewalls, TLS, network policies, and routing can still restrict access. Never issue a root token just to download a CRL.
 
-### Full, delta và unified CRL
+### Full, delta, and unified CRLs
 
-Vault còn cung cấp các biến thể tùy cấu hình và phiên bản:
+Vault also provides variants depending on configuration and version:
 
-- **Full/complete CRL**: chứa danh sách thu hồi đầy đủ trong phạm vi của CRL tại thời điểm tạo. Mặc định `/pki/crl` thuộc loại này.
-- **Delta CRL**: chứa các thay đổi thu hồi kể từ full CRL cơ sở; ví dụ `GET /v1/pki/crl/delta` (DER), `GET /v1/pki/crl/delta/pem` (PEM). Client phải hỗ trợ hợp nhất delta với **full CRL đúng base**. Đọc riêng delta CRL **không đủ** để kết luận một chứng thư còn hợp lệ.
-- **Unified CRL**: có thể phản ánh thu hồi qua nhiều cluster khi cấu hình và phiên bản Vault Enterprise/HCP thích hợp; ví dụ `/v1/pki/unified-crl` và `/v1/pki/unified-crl/pem`. Không mặc định loại này tồn tại trên Vault Community Edition.
+- **Full/complete CRL:** contains the full revocation list within the CRL's scope at generation time. By default, `/pki/crl` is of this type.
+- **Delta CRL:** contains revocation changes since a base full CRL; e.g., `GET /v1/pki/crl/delta` (DER), `GET /v1/pki/crl/delta/pem` (PEM). Clients must support merging deltas with the **matching base full CRL**. Reading only a delta CRL **is not enough** to conclude a certificate is valid.
+- **Unified CRL:** can reflect revocations across clusters with appropriate Vault Enterprise/HCP configurations and versions; e.g., `/v1/pki/unified-crl` and `/v1/pki/unified-crl/pem`. Do not assume this exists on Vault Community Edition.
 
-Trong hệ thống có nhiều issuer, một mount PKI có thể phát hành **nhiều CRL khác nhau**. Phải lấy đúng CRL ứng với issuer đã cấp chứng thư, đồng thời tôn trọng CRL Distribution Points (CDP) được nhúng trong chứng thư. Tải `/pki/crl` của default issuer rồi dùng cho mọi chứng thư có thể đưa ra kết quả sai.
+In multi-issuer setups, a single PKI mount can publish **multiple distinct CRLs**. Fetch the CRL corresponding to the exact issuer that signed the certificate, while honoring the CRL Distribution Points (CDP) embedded in the certificate. Downloading `/pki/crl` for the default issuer and applying it to all certificates can yield wrong results.
 
-## 4. Thực hành lấy CRL qua HTTP và OpenSSL
+## 4. Hands-on CRL retrieval with HTTP and OpenSSL
 
-Bắt đầu với một PKI mount có CA/issuer đã được cấu hình và có CRL được sinh. Các lệnh bên dưới dùng shell Bash trong môi trường học tập; thay địa chỉ bằng Vault của bạn.
+Start with a PKI mount that has a configured CA/issuer and generated CRL. The commands below use a Bash shell in a learning environment; replace the address with your Vault instance.
 
-### 4.1. Tải trực tiếp định dạng PEM và DER
+### 4.1. Downloading PEM and DER directly
 
 ```bash
 export VAULT_ADDR="https://vault.example.test:8200"
 
-# PEM là văn bản; curl ghi ra đúng dữ liệu phản hồi.
+# PEM is text; curl writes the exact response data.
 curl --fail --silent --show-error \
   "$VAULT_ADDR/v1/pki/crl/pem" \
   --output ca-revocations.pem
 
-# DER là nhị phân; bắt buộc giữ bytes nguyên vẹn khi lưu.
+# DER is binary; preserve raw bytes exactly when saving.
 curl --fail --silent --show-error \
   "$VAULT_ADDR/v1/pki/crl" \
   --output ca-revocations.der
 ```
 
-Không thêm `| jq` vào hai lệnh này. Chúng trả **raw PEM/DER**, không phải JSON. Đặc biệt với DER, không dùng xử lý chuỗi, ghi log HTTP body, hoặc thao tác copy/paste như văn bản.
+Do not append `| jq` to these two commands. They return **raw PEM/DER**, not JSON. Especially for DER, avoid string processing, logging HTTP bodies, or copy/pasting as text.
 
-Nếu dùng issuer cụ thể, chẳng hạn alias `team-intermediate`:
+For a specific issuer, such as alias `team-intermediate`:
 
 ```bash
 curl --fail --silent --show-error \
@@ -111,25 +111,25 @@ curl --fail --silent --show-error \
   --output team-intermediate.crl.der
 ```
 
-Các ví dụ assume issuer alias tồn tại; nếu Vault trả `404`, kiểm tra mount, issuer và định dạng endpoint. Với Vault dùng CA riêng tư, curl phải tin cậy chứng thư TLS của máy chủ Vault (ví dụ cung cấp `--cacert vault-ca.pem`), không bỏ qua kiểm tra TLS bằng `-k` trong môi trường thật.
+These examples assume the issuer alias exists; if Vault returns `404`, verify mount, issuer, and endpoint syntax. If Vault uses a private CA, `curl` must trust the Vault server's TLS certificate (e.g., pass `--cacert vault-ca.pem`); never disable TLS verification with `-k` in real environments.
 
-### 4.2. Đọc nội dung CRL bằng OpenSSL
+### 4.2. Inspecting CRL contents with OpenSSL
 
 ```bash
-# Đọc tệp PEM.
+# Read PEM file.
 openssl crl -in ca-revocations.pem -inform PEM -noout -text
 
-# Đọc tệp DER (phải khai báo -inform DER).
+# Read DER file (must specify -inform DER).
 openssl crl -in ca-revocations.der -inform DER -noout -text
 
-# Xem nhanh issuer và khoảng thời gian hiệu lực CRL.
+# Quickly inspect issuer and CRL validity window.
 openssl crl -in ca-revocations.pem -inform PEM \
   -noout -issuer -lastupdate -nextupdate
 ```
 
-Các trường cần quan sát: `Issuer`, `Last Update`, `Next Update`, `CRL Number` (nếu có) và danh sách `Revoked Certificates`. CRL **trống danh sách chứng thư bị thu hồi** vẫn có thể là CRL hợp lệ; khác với trường hợp server trả HTTP `204 No Content` hoặc body lỗi.
+Fields to inspect: `Issuer`, `Last Update`, `Next Update`, `CRL Number` (if present), and the `Revoked Certificates` list. A CRL with an **empty revoked certificates list** can still be a valid CRL, unlike an HTTP `204 No Content` response or malformed body.
 
-### 4.3. Chuyển đổi giữa PEM và DER
+### 4.3. Converting between PEM and DER
 
 ```bash
 # PEM -> DER.
@@ -141,29 +141,29 @@ openssl crl -in ca-revocations.der -inform DER \
   -outform PEM -out ca-revocations.converted.pem
 ```
 
-Các chuyển đổi này giữ nguyên thông tin thu hồi và chữ ký bên trong CRL. Không dùng thao tác `base64 -d` trên tệp PEM hoàn chỉnh khi chưa bóc header/footer; OpenSSL đọc được cả cấu trúc PEM và xử lý chính xác định dạng.
+These conversions preserve the revocation entries and signature inside the CRL. Do not run `base64 -d` on a full PEM file without stripping headers/footers; OpenSSL reads the entire PEM structure and handles formatting accurately.
 
-### 4.4. Phân biệt JSON với raw CRL
+### 4.4. Distinguishing JSON from raw CRLs
 
-Nếu một client cần JSON từ issuer cụ thể:
+If a client needs JSON from a specific issuer:
 
 ```bash
 curl --fail --silent --show-error \
   "$VAULT_ADDR/v1/pki/issuer/team-intermediate/crl" \
   --output crl-response.json
 
-# Response JSON sẽ có data.crl (chuỗi PEM); không phải bytes DER.
+# The JSON response will contain data.crl (PEM string); not DER bytes.
 ```
 
-API cũ `/v1/pki/cert/crl` lưu chuỗi PEM trong `data.certificate`. Không coi mọi endpoint CRL là cùng một JSON schema và không dùng `VaultOperations.read("pki/crl")` để giả định nhận `VaultResponse` chuẩn: `/pki/crl` trả về **binary**, do đó nên dùng API chuyên biệt của Spring Vault.
+The legacy API `/v1/pki/cert/crl` stores the PEM string in `data.certificate`. Do not assume every CRL endpoint shares the same JSON schema, and do not call `VaultOperations.read("pki/crl")` expecting a standard `VaultResponse`: `/pki/crl` returns **binary**, so use Spring Vault's dedicated API.
 
-## 5. Lấy PEM/DER trong ứng dụng Java bằng Spring Vault
+## 5. Retrieving PEM/DER in Java with Spring Vault
 
-Spring Vault cung cấp `VaultPkiOperations.getCrl(VaultPkiOperations.Encoding encoding)`. Giá trị trả về là **`InputStream`**, hoặc `null` nếu server trả HTTP `204 No Content`.
+Spring Vault provides `VaultPkiOperations.getCrl(VaultPkiOperations.Encoding encoding)`. Its return value is an **`InputStream`**, or `null` if the server returns HTTP `204 No Content`.
 
-Giả sử Spring Boot đã tạo bean `VaultOperations` / `VaultTemplate`, cấu hình endpoint, TLS và xác thực phù hợp với workload (ví dụ Kubernetes auth hoặc AppRole cho các API yêu cầu token). Phần CRL chỉ cần quan tâm đến PKI mount.
+Assume Spring Boot already provides a `VaultOperations` / `VaultTemplate` bean configured with endpoint, TLS, and workload authentication (such as Kubernetes auth or AppRole for authenticated APIs). The CRL call itself only needs the PKI mount.
 
-### 5.1. Service tải CRL theo định dạng
+### 5.1. Service to download a CRL by format
 
 ```java
 import java.io.IOException;
@@ -186,7 +186,7 @@ public class CrlDownloadService {
     public byte[] fetchCrl(VaultPkiOperations.Encoding encoding)
             throws IOException {
 
-        // getCrl() trả raw CRL stream, có thể null nếu Vault trả 204.
+        // getCrl() returns a raw CRL stream, which may be null if Vault returns 204.
         try (InputStream input =
                      vaultOperations.opsForPki(PKI_MOUNT).getCrl(encoding)) {
 
@@ -213,18 +213,18 @@ public class CrlDownloadService {
 }
 ```
 
-`opsForPki()` mặc định sử dụng mount `pki`. Dạng `opsForPki("pki-int")` sử dụng mount khác. Đoạn mã giữ nguyên byte stream từ Vault; phần DER không đi qua `String`, còn PEM có thể chuyển sang `String` sau khi chắc chắn đang xử lý PEM.
+`opsForPki()` defaults to mount `pki`. `opsForPki("pki-int")` targets a different mount. This code preserves the raw byte stream from Vault; DER never passes through a `String`, whereas PEM can be converted to a `String` once confirmed to be PEM.
 
-`InputStream` cần được đóng sau khi đọc. Với CRL rất lớn, thay `readAllBytes()` bằng sao chép stream có giới hạn kích thước đến file hoặc bộ đệm có kiểm soát, tránh dùng quá nhiều bộ nhớ. Spring Vault có thể phát sinh lỗi kết nối, lỗi xác thực hoặc lỗi Vault API; `IOException` trong ví dụ chỉ bao phủ lỗi đọc stream, không bao trùm mọi lỗi gọi HTTP.
+The `InputStream` must be closed after reading. For very large CRLs, replace `readAllBytes()` with bounded streaming to a file or controlled buffer to avoid excessive memory consumption. Spring Vault can throw connection, authentication, or Vault API errors; `IOException` in the example covers only stream-reading errors, not all HTTP call failures.
 
-### 5.2. Lưu file cho công cụ khác
+### 5.2. Writing files for external tools
 
 ```java
 import java.nio.file.Files;
 import java.nio.file.Path;
 import org.springframework.vault.core.VaultPkiOperations;
 
-// Ví dụ gọi từ một command/job đã inject CrlDownloadService:
+// Example call from a command/job injected with CrlDownloadService:
 byte[] der = crlDownloadService.fetchDer();
 Files.write(Path.of("ca-revocations.der"), der);
 
@@ -232,17 +232,17 @@ byte[] pem = crlDownloadService.fetchPem();
 Files.write(Path.of("ca-revocations.pem"), pem);
 ```
 
-Sau khi lưu, kiểm tra bằng `openssl crl` như phần 4. Nếu ứng dụng phải trả CRL qua HTTP, đặt `Content-Type: application/pkix-crl` khi trả DER và chuyển **nguyên bytes**; không serialize DER thành JSON string hoặc JSON array rồi kỳ vọng client PKI tự hiểu.
+After saving, inspect with `openssl crl` as in section 4. If an application serves a CRL over HTTP, set `Content-Type: application/pkix-crl` when returning DER and transmit **raw bytes**; do not serialize DER as a JSON string or JSON array expecting PKI clients to parse it.
 
-### 5.3. Khi nào dùng API `getCrl()`, khi nào gọi endpoint issuer riêng?
+### 5.3. When to use `getCrl()` vs. calling a specific issuer endpoint?
 
-`getCrl(Encoding)` là cách thuận tiện để lấy CRL của **default issuer** từ PKI mount đã cấu hình. Với hệ thống nhiều issuer, cần chọn endpoint `/pki/issuer/{issuer_ref}/crl/pem` hoặc `/der` (chẳng hạn qua HTTP client có cấu hình TLS, timeout và đường dẫn tin cậy). Đừng lắp tên issuer vào chuỗi trả về của `getCrl()`; API này không nhận tham số issuer.
+`getCrl(Encoding)` is a convenient way to fetch the **default issuer's** CRL from the configured PKI mount. In multi-issuer systems, target `/pki/issuer/{issuer_ref}/crl/pem` or `/der` (for example via an HTTP client configured with TLS, timeouts, and trusted URLs). Never append an issuer name to `getCrl()`; that API takes no issuer parameter.
 
-Nếu ứng dụng đang làm nhiệm vụ phân phối CRL đến nhiều client TLS, cân nhắc để client đọc trực tiếp endpoint CDP/cache nội bộ phù hợp. Việc tạo thêm endpoint trung gian yêu cầu thiết kế rõ tính sẵn sàng, cache, cập nhật và bảo vệ khỏi phân phối CRL lỗi thời.
+If your application distributes CRLs to many TLS clients, consider letting clients read the CDP endpoint directly or via a controlled internal cache. Introducing an intermediary endpoint requires designing high availability, caching, refresh cycles, and stale-CRL protection.
 
-## 6. Phân tích và kiểm tra CRL bằng thư viện X.509 chuẩn của Java
+## 6. Parsing and validating CRLs with standard Java X.509 APIs
 
-JDK có `CertificateFactory.getInstance("X.509")` và lớp `X509CRL` để đọc CRL. Trình phân tích có thể đọc cả PEM lẫn DER nếu input tương ứng là dữ liệu hợp lệ. Mã sau minh họa cách **parse, đối chiếu issuer, xác thực chữ ký và kiểm tra thời gian CRL** trước khi xem trạng thái thu hồi của một chứng thư.
+The JDK includes `CertificateFactory.getInstance("X.509")` and `X509CRL` to read CRLs. The parser handles both PEM and DER as long as the input is valid. The code below demonstrates how to **parse, match the issuer, verify the signature, and check CRL validity times** before checking a certificate's revocation status.
 
 ```java
 import java.io.ByteArrayInputStream;
@@ -266,7 +266,7 @@ public final class CrlVerifier {
         X509CRL crl = (X509CRL) factory.generateCRL(
                 new ByteArrayInputStream(crlBytes));
 
-        // Tránh dùng CRL không đúng CA cấp chứng thư cần kiểm tra.
+        // Avoid using a CRL from the wrong CA for the certificate under check.
         if (!crl.getIssuerX500Principal().equals(
                 issuerCertificate.getSubjectX500Principal())) {
             throw new GeneralSecurityException("Wrong CRL issuer");
@@ -276,7 +276,7 @@ public final class CrlVerifier {
             throw new GeneralSecurityException("Certificate issuer mismatch");
         }
 
-        // Kiểm tra chữ ký CRL bằng public key của issuer đã được tin cậy.
+        // Verify the CRL signature using the trusted issuer's public key.
         crl.verify(issuerCertificate.getPublicKey());
 
         Date now = new Date();
@@ -293,13 +293,13 @@ public final class CrlVerifier {
 }
 ```
 
-Ví dụ sử dụng:
+Usage example:
 
 ```java
 byte[] crlBytes = crlDownloadService.fetchDer();
 
-// certificate: chứng thư dịch vụ đang được xác minh.
-// issuerCertificate: chứng thư CA đúng issuer, đã được kiểm tra trust chain.
+// certificate: the service certificate being verified.
+// issuerCertificate: the matching CA issuer certificate, already trust-chain validated.
 boolean revoked = CrlVerifier.isRevoked(
         crlBytes, certificate, issuerCertificate);
 
@@ -308,91 +308,91 @@ if (revoked) {
 }
 ```
 
-**Giới hạn quan trọng của ví dụ:** đây là minh họa *kiểm tra CRL đơn lẻ*. Trong xác thực TLS/PKIX thực tế, còn phải xác nhận chuỗi chứng thư về trust anchor đáng tin cậy, `BasicConstraints`, `KeyUsage` (`cRLSign` trên CA ký CRL), issuer thực sự, tên định danh máy chủ, thời hạn chứng thư, policy và các extension CRL liên quan. Với chứng thư **indirect CRL**, delta CRL hoặc những kịch bản nhiều CA cùng subject, phép so sánh issuer và gọi `isRevoked()` đơn giản có thể không đủ; nên dùng bộ kiểm tra đường dẫn PKIX đầy đủ như `CertPathValidator` với cấu hình revocation thích hợp.
+**Important limitation of this example:** this illustrates *standalone CRL checking*. In real TLS/PKIX validation, you must also validate the certificate path to a trusted trust anchor, `BasicConstraints`, `KeyUsage` (`cRLSign` on the CRL-signing CA), the actual issuer, server hostnames, certificate validity, policies, and relevant CRL extensions. For **indirect CRLs**, delta CRLs, or multi-CA scenarios sharing a subject, simple issuer equality and `isRevoked()` may not suffice; use a full PKIX path validator such as `CertPathValidator` with proper revocation settings.
 
-Cũng cần phân biệt hai câu:
+Also distinguish these two statements:
 
-- `isRevoked(...) == false` nghĩa là chứng thư **không xuất hiện trong CRL vừa kiểm tra**, trong phạm vi CRL đó.
-- Điều này **không đủ** để kết luận chứng thư được tin cậy hoặc chưa từng bị thu hồi ở mọi nguồn; CRL có thể lỗi thời, không đúng scope, thiếu delta hoặc không thuộc issuer phù hợp.
+- `isRevoked(...) == false` means the certificate **does not appear in the checked CRL**, within that CRL's scope.
+- This **is not sufficient** to conclude the certificate is trusted or unrevoked across all sources; the CRL could be stale, mis-scoped, missing deltas, or from the wrong issuer.
 
-Nếu CRL không tải được, không có chữ ký hợp lệ hoặc đã quá `nextUpdate`, phải áp dụng **chính sách lỗi** của hệ thống (thường ưu tiên từ chối trong luồng xác thực nhạy cảm), không tự động suy ra `revoked = false`.
+If the CRL cannot be downloaded, has an invalid signature, or is past `nextUpdate`, enforce your system's **failure policy** (typically fail-closed in sensitive auth flows), never defaulting to `revoked = false`.
 
-## 7. CRL Distribution Points và thời điểm cập nhật
+## 7. CRL Distribution Points and update timing
 
-Chứng thư thường có extension **CRL Distribution Points (CDP)** chỉ ra URL để client tải CRL. Trên Vault, người vận hành cần cấu hình URL công bố CA và CRL. Ví dụ minh họa cho PKI mount với một issuer mặc định:
+Certificates commonly include a **CRL Distribution Points (CDP)** extension specifying where clients fetch the CRL. On Vault, operators must configure CA and CRL publication URLs. Illustrative example for a PKI mount with a default issuer:
 
 ```bash
-# Lệnh quản trị ví dụ; thực hiện trong môi trường có quyền cấu hình PKI.
+# Example admin command; run in an environment with PKI configuration permissions.
 vault write pki/config/urls \
   issuing_certificates="https://vault.example.test:8200/v1/pki/ca/pem" \
   crl_distribution_points="https://vault.example.test:8200/v1/pki/crl"
 ```
 
-`/pki/crl` trả DER phù hợp cho nhiều trình PKI. Khi có **nhiều issuer**, HashiCorp khuyến nghị dùng cấu hình AIA/CDP riêng cho từng issuer để các chứng thư trỏ đúng CRL. Phải dùng URL mà các client thực tế truy cập được; địa chỉ `127.0.0.1` của Vault server thường không phù hợp cho client ở máy khác.
+`/pki/crl` returns DER suitable for many PKI clients. When operating **multiple issuers**, HashiCorp recommends per-issuer AIA/CDP configuration so certificates point to the exact matching CRL. Use URLs reachable by actual clients; a Vault server address like `127.0.0.1` usually fails for clients on remote hosts.
 
-Các điểm vận hành cần hiểu:
+Operational points to understand:
 
-1. **Thu hồi không đồng nghĩa mọi client biết ngay.** Nếu client đang cache CRL cũ thì đến lần cập nhật tiếp theo nó mới biết thêm serial đã bị thu hồi.
-2. CRL có `thisUpdate` và `nextUpdate`; tránh cache vượt quá thời gian hiệu lực và không chấp nhận CRL đã quá hạn theo policy.
-3. Vault hỗ trợ các cấu hình `expiry`, `auto_rebuild`, `enable_delta` trong `pki/config/crl`. Auto-rebuild có thể tạo CRL theo chu kỳ thay vì tạo ngay sau mỗi lần thu hồi.
-4. Với yêu cầu trạng thái mới hơn CRL, cân nhắc **OCSP** hoặc delta CRL theo khả năng hỗ trợ của client và Vault. Không tự ghép delta bằng cách cộng chuỗi các bản PEM.
-5. CRL cần có khả năng phân phối ổn định (ví dụ Vault HA, caching proxy có kiểm soát). Cache phải được làm mới an toàn và quản lý `nextUpdate`.
+1. **Revocation does not notify every client instantly.** If a client caches an older CRL, it will not see newly revoked serials until its next refresh.
+2. CRLs carry `thisUpdate` and `nextUpdate`; avoid caching past the validity window and reject expired CRLs per policy.
+3. Vault supports `expiry`, `auto_rebuild`, and `enable_delta` settings under `pki/config/crl`. Auto-rebuild may regenerate CRLs periodically rather than immediately upon every revocation.
+4. For fresher status than full CRLs, consider **OCSP** or delta CRLs as supported by both clients and Vault. Never build a delta merge by concatenating PEM strings.
+5. CRL distribution needs high availability (e.g., Vault HA, controlled caching proxies). Caches must refresh safely and respect `nextUpdate`.
 
-Một số endpoint CRL hỗ trợ `If-Modified-Since`/`304 Not Modified` nếu cấu hình mount cho phép passthrough header và response header tương ứng. Dùng cache có điều kiện có thể giảm băng thông, nhưng cần xác minh cấu hình header và vẫn kiểm soát hiệu lực CRL.
+Some CRL endpoints support `If-Modified-Since`/`304 Not Modified` when mount config enables request/response header passthrough. Conditional caching reduces bandwidth, but verify header configuration and continue enforcing CRL validity dates.
 
-## 8. Xử lý lỗi trong Java và giám sát
+## 8. Java error handling and monitoring
 
-| Trường hợp | Điều cần kiểm tra | Cách xử lý |
+| Case | What to inspect | How to handle |
 | --- | --- | --- |
-| HTTP `204` hoặc `getCrl()` trả `null` | PKI chưa có CRL để trả ở endpoint đang gọi | Phân loại `NO_CONTENT`; không diễn giải là “không có chứng thư bị thu hồi” |
-| HTTP `404` | Mount/issuer_ref/đường dẫn không tồn tại | Kiểm tra đúng endpoint raw/JSON, mount và issuer |
-| HTTP `403` | Proxy/policy/mount cấu hình hạn chế hoặc đang gọi endpoint yêu cầu xác thực | Kiểm tra đường truy cập và role; không tự thêm root token |
-| HTTP `5xx` hoặc timeout | Vault HA, backend hoặc mạng gặp sự cố | Retry hữu hạn có backoff, dùng cache còn hiệu lực theo policy, báo lỗi khi hết hạn |
-| PEM thiếu header/footer | Đọc sai response hoặc dữ liệu bị cắt | Kiểm tra body và status; không coi lỗi parse là CRL trống |
-| DER parse thất bại | Bytes bị thay đổi khi xử lý dạng text/JSON | Giữ raw binary, không chuyển UTF-8 tùy ý |
-| Chữ ký CRL không xác thực | Sai issuer, sai public key hoặc dữ liệu lỗi | Từ chối sử dụng CRL; kiểm tra CA chain và nguồn |
-| `nextUpdate` đã qua | CRL cũ hoặc auto-rebuild không chạy như dự kiến | Yêu cầu CRL mới, kiểm tra vận hành PKI; xử lý theo chính sách lỗi |
-| Không thấy serial vừa revoke | CRL chưa rebuild, đang xem sai issuer/cluster, delta chưa được tính | Kiểm tra `thisUpdate`, issuer, local/unified, kế hoạch CRL/delta |
-| Tải CRL rất lớn gây OOM | `readAllBytes()` không giới hạn | Dùng stream/file và giới hạn dung lượng ở HTTP client |
+| HTTP `204` or `getCrl()` returns `null` | PKI has no CRL to return at that endpoint | Classify as `NO_CONTENT`; never interpret as "no certificates revoked" |
+| HTTP `404` | Mount/`issuer_ref`/path does not exist | Verify raw vs. JSON endpoint, mount, and issuer |
+| HTTP `403` | Proxy/policy/mount restriction or calling an authenticated endpoint | Verify access path and role; never add a root token |
+| HTTP `5xx` or timeout | Vault HA, storage backend, or network outage | Bounded backoff retries, use still-valid cache per policy, fail when expired |
+| PEM missing header/footer | Wrong response read or truncated payload | Check body and status; never treat parse errors as an empty CRL |
+| DER parsing fails | Bytes altered by text/JSON handling | Preserve raw binary; avoid arbitrary UTF-8 conversions |
+| CRL signature fails verification | Wrong issuer, wrong public key, or corrupted data | Reject the CRL; check CA chain and source |
+| `nextUpdate` has passed | Stale CRL or auto-rebuild not running as expected | Request a fresh CRL, inspect PKI operations; enforce failure policy |
+| Newly revoked serial not listed | CRL not rebuilt, checking wrong issuer/cluster, or delta not merged | Check `thisUpdate`, issuer, local/unified scope, and CRL/delta config |
+| Very large CRL causes OOM | Unbounded `readAllBytes()` | Stream to file/bounded buffer and cap HTTP client payload size |
 
-Nên thu thập các chỉ số: tỷ lệ tải CRL thành công, độ trễ tải, số lỗi parse/chữ ký, độ tuổi CRL, thời gian còn lại đến `nextUpdate`, tỷ lệ request dùng cache và kích thước CRL. Ghi thông tin `issuer_ref`, endpoint, mã trạng thái HTTP và mốc thời gian hữu ích; tránh ghi token, thông tin xác thực workload hoặc dữ liệu chứng thư nhạy cảm không cần thiết.
+Collect metrics such as: CRL download success rate, download latency, parse/signature error counts, CRL age, time remaining until `nextUpdate`, cache hit ratio, and CRL size. Log helpful fields like `issuer_ref`, endpoint, HTTP status code, and timestamps; avoid logging tokens, workload credentials, or unnecessary sensitive certificate fields.
 
-Đối với ứng dụng có yêu cầu an toàn cao, phải thống nhất rõ **fail-open hay fail-closed** nếu không lấy được CRL. Coi lỗi lấy CRL là “không bị thu hồi” sẽ khiến chứng thư đã revoke có thể lọt qua. Ngược lại, fail-closed có thể ảnh hưởng tính sẵn sàng nếu Vault/CDP gặp sự cố; cần thiết kế cache CRL hợp lệ, HA và giám sát từ trước.
+For high-security applications, explicitly decide **fail-open vs. fail-closed** when the CRL is unavailable. Treating a CRL fetch failure as "not revoked" lets revoked certificates slip through. Conversely, fail-closed can impact availability if Vault/CDP goes down; design valid CRL caching, HA, and monitoring ahead of time.
 
-## 9. Kịch bản kiểm thử tích hợp
+## 9. Integration testing scenarios
 
-Có thể chạy kiểm thử với Vault dev/test có PKI mount được cấu hình, issuer thử nghiệm và các chứng thư chỉ dùng trong môi trường kiểm thử. Tách thao tác quản trị cấp/thu hồi chứng thư với workload Java chỉ đọc CRL. Các tình huống trọng tâm:
+Run tests against a dev/test Vault with a configured PKI mount, test issuer, and test-only certificates. Separate admin issuance/revocation actions from a CRL-reading Java workload. Key scenarios:
 
-| Trường hợp | Kết quả kỳ vọng |
+| Scenario | Expected result |
 | --- | --- |
-| Tải CRL dưới dạng PEM | Body bắt đầu bằng `-----BEGIN X509 CRL-----` và có thể parse bằng OpenSSL/JDK |
-| Tải CRL dưới dạng DER | File là bytes nhị phân và `openssl crl -inform DER` đọc được |
-| Chuyển PEM → DER | CRL parse thành công; issuer, danh sách serial và chữ ký không thay đổi |
-| CRL chưa có serial bị thu hồi | CRL vẫn có thể hợp lệ; danh sách revoke rỗng |
-| Thu hồi chứng thư và cập nhật CRL | CRL mới chứa serial tương ứng; có thể cần rebuild/chờ theo cấu hình |
-| Tải từ hai issuer khác nhau | CRL phản ánh đúng issuer, không trộn kết quả |
-| Dùng sai issuer certificate để xác minh chữ ký | Kiểm tra thất bại |
-| Tải CRL đã quá hạn hoặc không thể tải | Trình xác minh phát hiện lỗi và thực hiện policy đã cấu hình |
-| `getCrl()` nhận HTTP 204 | Service xử lý `null` rõ ràng, không trả kết quả “an toàn” giả |
-| Revoke phát sinh sau khi client cache | Bài test chứng minh sự khác biệt giữa CRL cũ và CRL đã refresh |
+| Download CRL as PEM | Body starts with `-----BEGIN X509 CRL-----` and parses with OpenSSL/JDK |
+| Download CRL as DER | Output is binary bytes and `openssl crl -inform DER` reads it cleanly |
+| Convert PEM → DER | CRL parses successfully; issuer, serial list, and signature remain unchanged |
+| CRL with zero revoked serials | Still a valid CRL with an empty revocation list |
+| Revoke certificate and refresh CRL | Updated CRL contains the serial; may require rebuild/wait per configuration |
+| Fetch from two different issuers | Each CRL reflects its own issuer without cross-contamination |
+| Verify signature with wrong issuer cert | Verification fails |
+| Expired or unreachable CRL | Verifier detects the error and enforces configured policy |
+| `getCrl()` receives HTTP 204 | Service handles `null` explicitly without returning a false "safe" result |
+| Revocation occurs after client caches CRL | Test demonstrates the difference between stale cached CRL and refreshed CRL |
 
-Đối với một kiểm thử end-to-end có ý nghĩa, hãy tạo một chứng thư thử nghiệm, lưu serial, đọc CRL ban đầu, thu hồi serial trong Vault bằng tài khoản quản trị và bảo đảm CRL được cập nhật theo cấu hình. Sau đó tải lại CRL bằng service Java, parse và xác minh chữ ký CRL, cuối cùng xác nhận `isRevoked(certificate)` phản ánh việc thu hồi. Không cần sử dụng private key thật của dịch vụ sản xuất.
+For a meaningful end-to-end test, issue a test certificate, save its serial, fetch the initial CRL, revoke the serial in Vault with an admin account, and ensure the CRL updates per configuration. Then re-fetch the CRL from the Java service, parse and verify the CRL signature, and confirm `isRevoked(certificate)` reflects the revocation. No production service private keys are needed.
 
-## 10. Checklist thực hành
+## 10. Practical checklist
 
-1. Xác định mount PKI và **issuer** đã cấp chứng thư cần kiểm tra.
-2. Chọn endpoint **PEM** (`/crl/pem`) hoặc **DER** (`/crl` với default issuer; `/issuer/{issuer_ref}/crl/der` với issuer riêng).
-3. Dùng `curl` hoặc `vaultOperations.opsForPki().getCrl(Encoding)` để lấy raw CRL; đóng stream và giữ nguyên bytes.
-4. Dùng OpenSSL hoặc JDK `X509CRL` để parse; kiểm tra issuer, chữ ký, `thisUpdate` và `nextUpdate`.
-5. Kiểm tra trạng thái thu hồi trong **đúng phạm vi CA/CRL**, đồng thời xác minh certificate path và các điều kiện TLS/PKIX khác.
-6. Thiết lập CRL Distribution Points, cache, lịch cập nhật, giám sát và chính sách xử lý khi CRL không khả dụng.
+1. Identify the PKI mount and **issuer** that signed the certificate under check.
+2. Choose **PEM** (`/crl/pem`) or **DER** (`/crl` for default issuer; `/issuer/{issuer_ref}/crl/der` for a named issuer).
+3. Use `curl` or `vaultOperations.opsForPki().getCrl(Encoding)` to retrieve the raw CRL; close the stream and preserve raw bytes.
+4. Parse with OpenSSL or JDK `X509CRL`; verify issuer, signature, `thisUpdate`, and `nextUpdate`.
+5. Check revocation status within **the right CA/CRL scope**, alongside certificate path validation and other TLS/PKIX checks.
+6. Configure CRL Distribution Points, caching, refresh schedules, monitoring, and a policy for when the CRL is unavailable.
 
-## Tài liệu tham khảo
+## References
 
-- [HashiCorp Vault — PKI Secrets Engine HTTP API](https://developer.hashicorp.com/vault/api-docs/secret/pki): endpoint CRL PEM/DER/JSON theo issuer, full/delta/unified, `config/crl`.
-- [HashiCorp Vault — PKI Considerations](https://developer.hashicorp.com/vault/docs/secrets/pki/considerations): CRL Distribution Points, nhiều issuer, caching và rebuild.
-- [Spring Vault — `VaultPkiOperations`](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/core/VaultPkiOperations.html): `getCrl(Encoding)`, kiểu trả về `InputStream`, tình huống `null`.
+- [HashiCorp Vault — PKI Secrets Engine HTTP API](https://developer.hashicorp.com/vault/api-docs/secret/pki): per-issuer PEM/DER/JSON CRL endpoints, full/delta/unified, `config/crl`.
+- [HashiCorp Vault — PKI Considerations](https://developer.hashicorp.com/vault/docs/secrets/pki/considerations): CRL Distribution Points, multi-issuer, caching, and rebuilds.
+- [Spring Vault — `VaultPkiOperations`](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/core/VaultPkiOperations.html): `getCrl(Encoding)`, `InputStream` return type, `null` behavior.
 - [Spring Vault — `VaultOperations`](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/core/VaultOperations.html): `opsForPki()`, `opsForPki(String path)`.
-- [RFC 5280 — Internet X.509 Public Key Infrastructure Certificate and CRL Profile](https://www.rfc-editor.org/rfc/rfc5280): cấu trúc X.509 CRL, kiểm tra hiệu lực và xử lý thu hồi.
+- [RFC 5280 — Internet X.509 Public Key Infrastructure Certificate and CRL Profile](https://www.rfc-editor.org/rfc/rfc5280): X.509 CRL structure, validity checks, and revocation processing.
 
-**Ghi nhớ:** Spring Vault `getCrl(Encoding.PEM)` hoặc `getCrl(Encoding.DER)` giúp lấy CRL đúng định dạng. Khi sử dụng trong xác thực chứng thư, độ tin cậy phụ thuộc vào **đúng issuer, chữ ký hợp lệ, CRL còn hiệu lực và quy trình kiểm tra revocation đầy đủ**, không phụ thuộc riêng việc tải file thành công.
+**Remember:** Spring Vault's `getCrl(Encoding.PEM)` or `getCrl(Encoding.DER)` retrieves the CRL in the desired format. When used in certificate validation, trust depends on **the right issuer, valid signature, unexpired CRL, and complete revocation checking**, not merely a successful file download.

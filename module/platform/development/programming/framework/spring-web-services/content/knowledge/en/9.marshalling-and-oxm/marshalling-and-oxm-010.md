@@ -1,109 +1,109 @@
-# Kiểm tra chuyển đổi hai chiều bằng bộ dữ liệu biên của hợp đồng
+# Bidirectional Conversion Testing with Contract Boundary Datasets
 
-## 1. Mục tiêu: chứng minh dữ liệu giữ đúng ý nghĩa sau mỗi lần chuyển đổi
+## 1. Goal: Proving Data Preserves Its Meaning After Every Conversion
 
-Trong Spring Web Services (Spring-WS), **marshalling** chuyển đối tượng Java thành XML, còn **unmarshalling** chuyển XML thành đối tượng Java. Với SOAP theo hướng **contract-first**, chúng ta thường dùng XSD/WSDL làm nguồn xác định hợp đồng, dùng JAXB làm công cụ ánh xạ và `Jaxb2Marshaller` của Spring OXM làm cầu nối với endpoint và SOAP client.
+In Spring Web Services (Spring-WS), **marshalling** converts a Java object into XML, and **unmarshalling** converts XML into a Java object. With **contract-first** SOAP, we typically use XSD/WSDL as the authoritative contract source, JAXB as the mapping engine, and Spring OXM's `Jaxb2Marshaller` as the bridge to endpoints and SOAP clients.
 
-Điều dễ nhầm là: **marshalling thành công không có nghĩa XML hợp XSD**, và **unmarshalling thành công không có nghĩa mọi thông tin của thông điệp vẫn được bảo toàn**. Một `BigDecimal` có thể bị xử lý sai scale; trạng thái “element vắng mặt” có thể bị gộp với `xsi:nil`; thời gian có offset có thể vô tình mất múi giờ; danh sách Java có thể rỗng mặc dù XSD yêu cầu ít nhất một phần tử.
+An easy mistake is assuming **successful marshalling means XSD-valid XML**, and **successful unmarshalling means all message semantics are preserved**. A `BigDecimal` can get the wrong scale; an "absent element" state can collapse into `xsi:nil`; an offset timestamp can silently lose its timezone; a Java list can be empty even though the XSD requires at least one element.
 
-Vì vậy, ngoài kiểm thử “một đối tượng đơn giản chuyển qua lại được”, cần xây dựng **bộ dữ liệu biên bám sát XSD** và kiểm tra theo cả hai chiều.
+Therefore, beyond testing that "a simple object converts back and forth," you must build **boundary datasets grounded in the XSD** and test in both directions.
 
-Bài thuộc chương **Marshalling và OXM** trong module **SPRING_WEB_SERVICES**. Nội dung tập trung vào JAXB, `Jaxb2Marshaller`, XML Schema validation, endpoint/client và kiểm thử tương thích để tích hợp SOAP ổn định với hệ thống doanh nghiệp.
+This lesson belongs to the **Marshalling and OXM** chapter in the **SPRING_WEB_SERVICES** module. It focuses on JAXB, `Jaxb2Marshaller`, XML Schema validation, endpoints/clients, and compatibility testing for reliable enterprise SOAP integration.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt kiểm thử **Java → XML → Java** và **XML → Java → XML**, cùng những giới hạn của mỗi chiều.
-- Trích xuất các trường hợp biên từ XSD: `minOccurs`, `maxOccurs`, `nillable`, `default`, `fixed`, `enumeration`, `pattern`, `fractionDigits`, `totalDigits`, ngày giờ và namespace.
-- Viết test sử dụng JAXB binding sinh từ XSD và Spring OXM, kiểm tra kết quả về mặt **giá trị và QName**.
-- Kiểm tra dữ liệu **không hợp lệ** phải bị từ chối, kể cả chiều Java → XML.
-- Phân biệt thay đổi cách biểu diễn XML hợp lệ với **mất ngữ nghĩa**.
-- Mở rộng test lên tầng SOAP, SOAP Fault và client độc lập với Java.
+- Distinguish **Java → XML → Java** from **XML → Java → XML** testing, along with the limitations of each direction.
+- Derive boundary cases from an XSD: `minOccurs`, `maxOccurs`, `nillable`, `default`, `fixed`, `enumeration`, `pattern`, `fractionDigits`, `totalDigits`, dates/times, and namespaces.
+- Write tests using XSD-generated JAXB bindings and Spring OXM that verify both **values and QNames**.
+- Verify that **invalid** data is rejected, including in the Java → XML direction.
+- Distinguish valid XML representational differences from **semantic loss**.
+- Extend tests up to the SOAP layer, SOAP Faults, and non-Java clients.
 
-## 2. Hai chiều round-trip kiểm tra những điều khác nhau
+## 2. Both Round-Trip Directions Test Different Things
 
-### 2.1. Chiều A: Java → XML → Java
+### 2.1. Direction A: Java → XML → Java
 
-Khởi tạo một đối tượng JAXB, marshal thành XML, rồi unmarshal XML đó về Java.
+Instantiate a JAXB object, marshal it to XML, then unmarshal that XML back into Java.
 
 ~~~mermaid
 flowchart LR
     A["JAXB object J"] --> B["marshal"]
     B --> C["XML X"]
-    C --> D["Kiểm tra XSD và QName"]
+    C --> D["Validate XSD and QName"]
     D --> E["unmarshal"]
     E --> F["JAXB object J'"]
-    F --> G["So sánh giá trị và ý nghĩa"]
+    F --> G["Compare values and semantics"]
 ~~~
 
-Bất biến mong muốn là:
+The desired invariant is:
 
 ~~~text
 unmarshal(marshal(J)) ≈ J
 ~~~
 
-Dấu `≈` ở đây là **tương đương theo ngữ nghĩa hợp đồng**: các trường có ý nghĩa phải giữ nguyên, gồm root QName, danh sách, giá trị tiền tệ, trường optional/nil và thông tin ngày giờ quan trọng.
+Here `≈` means **equivalence under contract semantics**: meaningful fields must be preserved, including root QNames, lists, monetary values, optional/nil fields, and critical date/time information.
 
-Chiều này phát hiện lỗi như marshal sai element root, mất phần tử, dùng kiểu số không phù hợp, hoặc chuyển đổi ngày giờ không đối xứng.
+This direction catches errors like marshalling the wrong root element, dropping elements, using imprecise numeric types, or asymmetric date/time conversions.
 
-Tuy nhiên, **test chỉ có các object do chính Java tạo ra chưa đủ**: object có thể không tạo được trạng thái XML đặc biệt hoặc không phản ánh cách client bên ngoài thực sự gửi XML.
+However, **testing only with Java-constructed objects is not enough**: Java objects may be unable to produce special XML states or fail to reflect how external clients actually format XML.
 
-### 2.2. Chiều B: XML → Java → XML
+### 2.2. Direction B: XML → Java → XML
 
-Lấy một XML fixture được thiết kế **độc lập từ XSD**, unmarshal sang Java, rồi marshal lại thành XML.
+Take an XML fixture crafted **independently from the XSD**, unmarshal it to Java, and marshal it back to XML.
 
 ~~~mermaid
 flowchart LR
-    A["XML fixture X"] --> B["Kiểm tra XSD"]
+    A["XML fixture X"] --> B["Validate XSD"]
     B --> C["unmarshal"]
     C --> D["JAXB object J"]
     D --> E["marshal"]
     E --> F["XML X'"]
-    F --> G["Kiểm tra XSD + so sánh ngữ nghĩa XML"]
+    F --> G["Validate XSD + compare XML semantics"]
 ~~~
 
-Bất biến mong muốn:
+The desired invariant is:
 
 ~~~text
 marshal(unmarshal(X)) ≈ X
 ~~~
 
-Ở chiều này, **không nên đòi hỏi XML sau round-trip giống từng byte**. Prefix namespace, dấu nháy thuộc tính, thứ tự attribute, indentation, CDATA và cách viết số/ngày giờ có thể thay đổi hợp lệ.
+In this direction, **never require byte-for-byte identical XML after round-tripping**. Namespace prefixes, attribute quotes, attribute order, indentation, CDATA, and numeric/date-time formatting can legitimately vary.
 
-Mục tiêu đúng là kiểm tra:
+The true goals are verifying:
 
-1. Root QName và các QName con được giữ đúng.
-2. Giá trị dữ liệu có cùng ý nghĩa theo XSD/ứng dụng.
-3. Không mất phần tử/attribute mà hợp đồng yêu cầu bảo toàn.
-4. Thứ tự phần tử vẫn hợp `xs:sequence`.
-5. XML tạo ra tiếp tục hợp lệ với XSD.
-6. Những trạng thái mà nghiệp vụ phân biệt như **absent/nil/empty** không bị gom lại trái ý định.
+1. Root QName and child QNames are preserved accurately.
+2. Data values retain identical meaning per the XSD/application.
+3. No elements/attributes required by the contract are lost.
+4. Element ordering still obeys `xs:sequence`.
+5. The emitted XML remains valid against the XSD.
+6. Business-distinct states such as **absent/nil/empty** are not unintentionally collapsed.
 
-### 2.3. Chiều thứ ba: dữ liệu sai phải bị chặn
+### 2.3. The Third Dimension: Invalid Data Must Be Blocked
 
-Ngoài hai round-trip thành công, cần kiểm tra cả hai đường đi:
+Beyond the two successful round-trips, test both failure paths:
 
-| Dữ liệu sai | Kiểm thử cần làm |
+| Invalid Data | Required Test |
 |---|---|
-| XML từ đối tác không hợp XSD | Unmarshal có bật schema validation phải từ chối hoặc trả lỗi được ứng dụng xử lý |
-| Java object thiếu trường required hoặc vi phạm facet | Marshal có bật schema validation phải từ chối, hoặc pipeline trước/sau marshal phải phát hiện |
-| SOAP Body sai QName/namespace | SOAP endpoint không được âm thầm xử lý như request hợp lệ |
-| Thông điệp có dữ liệu nghiệp vụ không hợp lệ nhưng đúng XSD | Domain validation xử lý và sinh SOAP Fault nghiệp vụ thích hợp |
+| Partner XML violating the XSD | Unmarshalling with schema validation enabled must reject it or raise a handled error |
+| Java object missing a required field or violating a facet | Marshalling with schema validation enabled must reject it, or the pre/post-marshal pipeline must catch it |
+| SOAP Body with wrong QName/namespace | SOAP endpoint must never silently process it as a valid request |
+| XSD-valid message carrying business-invalid data | Domain validation catches it and returns a contract-compliant business SOAP Fault |
 
-**Điểm cần nhớ:** JAXB là công cụ binding. Nếu không cấu hình schema validation, JAXB có thể đọc hoặc ghi XML không thỏa hết các ràng buộc của XSD.
+**Key takeaway:** JAXB is a binding tool. Without schema validation configured, JAXB can read or write XML that violates XSD constraints.
 
-## 3. Tạo hợp đồng XSD làm cơ sở sinh bộ dữ liệu biên
+## 3. Creating an XSD Contract as the Basis for Boundary Datasets
 
-Hãy xây dựng một dịch vụ `SubmitOrder` đơn giản. Request có các thuộc tính khiến kiểm thử biên trở nên cần thiết:
+Let us build a simple `SubmitOrder` service. Its request has constraints that make boundary testing essential:
 
-- `customerId` là chuỗi bắt buộc.
-- `amount` là số thập phân tiền tệ, có giới hạn min/max và hai chữ số phần thập phân.
-- `currency` chỉ nhận `VND` hoặc `USD`.
-- `requestedAt` là `xs:dateTime`.
-- `note` optional và nillable, giới hạn chiều dài 80 ký tự.
-- `item` xuất hiện ít nhất một, tối đa ba lần.
-- `correlationId` là attribute bắt buộc.
+- `customerId` is a required string.
+- `amount` is a monetary decimal with min/max bounds and two fractional digits.
+- `currency` accepts only `VND` or `USD`.
+- `requestedAt` is an `xs:dateTime`.
+- `note` is optional and nillable, capped at 80 characters.
+- `item` appears at least once and at most three times.
+- `correlationId` is a required attribute.
 
-XSD minh họa, lưu tại `src/main/resources/xsd/orders-v1.xsd`:
+Illustrative XSD saved at `src/main/resources/xsd/orders-v1.xsd`:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -174,9 +174,9 @@ XSD minh họa, lưu tại `src/main/resources/xsd/orders-v1.xsd`:
 </xs:schema>
 ~~~
 
-Hợp đồng này cố tình giữ các ràng buộc dễ kiểm chứng. Trong hệ thống thực, cần thêm kiểm tra nghiệp vụ như quyền đặt hàng, SKU tồn tại, tiền tệ được hỗ trợ hay ngưỡng giao dịch.
+This contract intentionally keeps constraints straightforward to verify. In production systems, add business checks such as ordering permissions, valid SKUs, supported currencies, or transaction limits.
 
-### 3.1. XML hợp lệ làm ca chuẩn
+### 3.1. Valid Baseline XML Case
 
 ~~~xml
 <ord:SubmitOrderRequest
@@ -186,7 +186,7 @@ Hợp đồng này cố tình giữ các ràng buộc dễ kiểm chứng. Trong
     <ord:amount>125000.50</ord:amount>
     <ord:currency>VND</ord:currency>
     <ord:requestedAt>2026-11-27T09:30:00+07:00</ord:requestedAt>
-    <ord:note>Giao hàng trước 17 giờ</ord:note>
+    <ord:note>Deliver before 17:00 — Đà Nẵng</ord:note>
     <ord:item>
         <ord:sku>BOOK-01</ord:sku>
         <ord:quantity>2</ord:quantity>
@@ -194,101 +194,101 @@ Hợp đồng này cố tình giữ các ràng buộc dễ kiểm chứng. Trong
 </ord:SubmitOrderRequest>
 ~~~
 
-Các đặc điểm nên assert:
+Properties to assert:
 
-| Trường | Kỳ vọng |
+| Field | Expectation |
 |---|---|
 | Root QName | `{urn:example:orders:v1}SubmitOrderRequest` |
-| `correlationId` | Attribute không namespace với giá trị `REQ-001` |
-| `amount` | Giá trị thập phân `125000.50` |
+| `correlationId` | Unqualified attribute with value `REQ-001` |
+| `amount` | Decimal value `125000.50` |
 | `currency` | `VND` |
-| `requestedAt` | Có offset `+07:00` |
-| `note` | Chuỗi Unicode tiếng Việt |
-| `item` | Một phần tử, quantity bằng 2 |
+| `requestedAt` | Includes `+07:00` offset |
+| `note` | Unicode string with diacritics |
+| `item` | Single item with quantity equal to 2 |
 
-**Chú ý:** Ký tự tiếng Việt phải được xử lý bằng UTF-8 nhất quán. Không so sánh byte XML nếu marshaller thay đổi entity escaping, ví dụ `&amp;` thay cho `&` ở cùng giá trị chuỗi sau parse.
+**Note:** Unicode characters must be handled consistently in UTF-8. Do not compare raw XML bytes if a marshaller changes entity escaping—such as `&amp;` vs. `&` for the same parsed string value.
 
-## 4. Sinh bộ dữ liệu biên trực tiếp từ từng ràng buộc
+## 4. Generating Boundary Datasets Directly from Each Constraint
 
-Một test tốt không chỉ thử dữ liệu trung bình. Với mỗi constraint, hãy có ca ở **ranh giới hợp lệ**, ca **ngay ngoài ranh giới** và ca **thiếu hoặc hiện diện khác kỳ vọng**.
+A thorough test suite does not only try typical mid-range values. For every constraint, include a case **on the valid boundary**, a case **just outside the boundary**, and a case **missing or unexpectedly present**.
 
-### 4.1. Ma trận trường bắt buộc và namespace
+### 4.1. Required Fields and Namespace Matrix
 
-| Trường hợp | Dữ liệu | Kỳ vọng schema |
+| Case | Data | Schema Expectation |
 |---|---|---|
-| Đủ trường required | `customerId`, `amount`, `currency`, `requestedAt`, ít nhất một `item` | Hợp lệ |
-| Thiếu `customerId` | Bỏ element | Không hợp lệ |
-| Thiếu `correlationId` | Bỏ attribute | Không hợp lệ |
-| `customerId` rỗng | `<customerId/>` với `xs:string` không giới hạn | Hợp lệ **theo XSD minh họa**, có thể sai nghiệp vụ |
-| Sai namespace của root | `urn:example:orders:v2` | Không khớp global element v1 |
-| Đổi prefix nhưng giữ URI | `a:SubmitOrderRequest` với cùng namespace | Hợp lệ |
-| Sai thứ tự `xs:sequence` | `currency` trước `amount` | Không hợp lệ |
-| `amount xsi:nil="true"` | Element không khai báo `nillable` | Không hợp lệ |
+| All required fields present | `customerId`, `amount`, `currency`, `requestedAt`, at least one `item` | Valid |
+| Missing `customerId` | Omit element | Invalid |
+| Missing `correlationId` | Omit attribute | Invalid |
+| Empty `customerId` | `<customerId/>` with unconstrained `xs:string` | Valid **per the sample XSD**, though possibly business-invalid |
+| Wrong root namespace | `urn:example:orders:v2` | Does not match v1 global element |
+| Changed prefix with same URI | `a:SubmitOrderRequest` with same namespace | Valid |
+| Wrong `xs:sequence` order | `currency` before `amount` | Invalid |
+| `amount xsi:nil="true"` | Element not declared `nillable` | Invalid |
 
-Không nên viết test rằng `customerId=""` luôn sai nếu XSD chỉ khai báo `xs:string`. Muốn cấm chuỗi rỗng, phải thêm `xs:minLength` hoặc quy tắc nghiệp vụ tương ứng.
+Do not write tests assuming `customerId=""` is always invalid if the XSD only declares `xs:string`. To forbid empty strings, add `xs:minLength` or enforce a matching business rule.
 
-### 4.2. Ma trận số tiền, precision và scale
+### 4.2. Amount, Precision, and Scale Matrix
 
-XSD sử dụng `xs:decimal` với `minInclusive=0.01`, `maxInclusive=9999999999.99`, `totalDigits=12` và `fractionDigits=2`.
+The XSD uses `xs:decimal` with `minInclusive=0.01`, `maxInclusive=9999999999.99`, `totalDigits=12`, and `fractionDigits=2`.
 
-| Ca | Giá trị `amount` | Kỳ vọng |
+| Case | `amount` Value | Expectation |
 |---|---:|---|
-| M1 | `0.01` | Hợp lệ, bằng min |
-| M2 | `0.02` | Hợp lệ |
-| M3 | `125000.50` | Hợp lệ |
-| M4 | `9999999999.99` | Hợp lệ, bằng max |
-| M5 | `0` | Không hợp lệ, dưới min |
-| M6 | `-1.00` | Không hợp lệ, dưới min |
-| M7 | `10000000000.00` | Không hợp lệ, vượt max |
-| M8 | `1.231` | Không hợp lệ, vượt hai chữ số thập phân |
-| M9 | `abc` | Không phải lexical form của `xs:decimal` |
+| M1 | `0.01` | Valid, at minimum |
+| M2 | `0.02` | Valid |
+| M3 | `125000.50` | Valid |
+| M4 | `9999999999.99` | Valid, at maximum |
+| M5 | `0` | Invalid, below minimum |
+| M6 | `-1.00` | Invalid, below minimum |
+| M7 | `10000000000.00` | Invalid, above maximum |
+| M8 | `1.231` | Invalid, exceeds two fractional digits |
+| M9 | `abc` | Not a valid lexical form for `xs:decimal` |
 
-Trong Java, ưu tiên `BigDecimal` cho tiền tệ; tránh `double` khi yêu cầu độ chính xác thập phân.
+In Java, prefer `BigDecimal` for currency; avoid `double` when decimal precision is required.
 
 ~~~java
 BigDecimal exact = new BigDecimal("125000.50");
 
-// Không nên tạo số tiền thập phân bằng new BigDecimal(0.1):
+// Never construct decimal currency with new BigDecimal(0.1):
 BigDecimal fromBinary = new BigDecimal(0.1);
 ~~~
 
-`new BigDecimal(0.1)` nhận giá trị nhị phân của `double`, không tạo chính xác số thập phân 0.1. Trong test, dùng chuỗi hoặc `BigDecimal.valueOf(...)` phù hợp.
+`new BigDecimal(0.1)` captures the binary floating-point approximation of `double`, not exact decimal `0.1`. In tests, use string constructors or `BigDecimal.valueOf(...)` appropriately.
 
-**Đặc biệt:** `BigDecimal.equals()` so cả `scale`; `new BigDecimal("1.0")` và `new BigDecimal("1.00")` có giá trị số bằng nhau theo `compareTo() == 0` nhưng `equals()` là false. Hãy quyết định contract cần **bảo toàn giá trị** hay **bảo toàn quy ước scale nội bộ**. XSD `fractionDigits` kiểm soát số chữ số thập phân theo value space, không nhất thiết đảm bảo giữ cách viết ban đầu sau JAXB round-trip.
+**Crucial detail:** `BigDecimal.equals()` compares `scale` too; `new BigDecimal("1.0")` and `new BigDecimal("1.00")` have equal numeric value (`compareTo() == 0`), yet `equals()` returns false. Decide whether the contract requires **preserving numeric value** or **preserving internal scale conventions**. XSD `fractionDigits` constrains fractional digits in the value space and does not guarantee exact lexical formatting survives a JAXB round-trip.
 
-### 4.3. Ma trận danh sách và số lần xuất hiện
+### 4.3. List and Occurrence Matrix
 
-Với `item minOccurs="1" maxOccurs="3"`:
+With `item minOccurs="1" maxOccurs="3"`:
 
-| Ca | Số `item` | Kỳ vọng |
+| Case | `item` Count | Expectation |
 |---|---:|---|
-| L1 | 0 | Không hợp lệ |
-| L2 | 1 | Hợp lệ, biên dưới |
-| L3 | 2 | Hợp lệ |
-| L4 | 3 | Hợp lệ, biên trên |
-| L5 | 4 | Không hợp lệ |
+| L1 | 0 | Invalid |
+| L2 | 1 | Valid, lower boundary |
+| L3 | 2 | Valid |
+| L4 | 3 | Valid, upper boundary |
+| L5 | 4 | Invalid |
 
-Với `quantity` kiểu `positiveInteger` và `maxInclusive=50`, cần thêm:
+With `quantity` typed as `positiveInteger` and `maxInclusive=50`, also test:
 
-| Ca | `quantity` | Kỳ vọng |
+| Case | `quantity` | Expectation |
 |---|---:|---|
-| Q1 | 1 | Hợp lệ, biên dưới |
-| Q2 | 50 | Hợp lệ, biên trên |
-| Q3 | 0 | Không hợp lệ |
-| Q4 | -1 | Không hợp lệ |
-| Q5 | 51 | Không hợp lệ |
+| Q1 | 1 | Valid, lower boundary |
+| Q2 | 50 | Valid, upper boundary |
+| Q3 | 0 | Invalid |
+| Q4 | -1 | Invalid |
+| Q5 | 51 | Invalid |
 
-XJC thường sinh một **live list** từ `maxOccurs > 1`:
+XJC typically generates a **live list** for `maxOccurs > 1`:
 
 ~~~java
 request.getItem().add(orderItem);
 ~~~
 
-Danh sách Java tự nó thường không cấm 0 hoặc 4 phần tử. Nếu không bật schema validation ở chiều marshal, có thể tạo ra XML vi phạm cardinality mà marshaller vẫn ghi được.
+The Java `List` itself does not forbid 0 or 4 items. Without schema validation enabled on marshalling, the marshaller can still emit XML that violates cardinality.
 
-### 4.4. Optional, nil, empty và có giá trị
+### 4.4. Optional, Nil, Empty, and Populated
 
-Element `note` có:
+The `note` element is declared as:
 
 ~~~xml
 <xs:element name="note"
@@ -297,15 +297,15 @@ Element `note` có:
             nillable="true"/>
 ~~~
 
-Bốn mẫu khác nhau:
+Four distinct fixtures:
 
-**Không gửi `note`:**
+**`note` omitted:**
 
 ~~~xml
-<!-- Trong SubmitOrderRequest không xuất hiện element note -->
+<!-- No note element appears inside SubmitOrderRequest -->
 ~~~
 
-**Có `note` với nil:**
+**`note` marked nil:**
 
 ~~~xml
 <ord:note
@@ -314,43 +314,43 @@ Bốn mẫu khác nhau:
     xsi:nil="true"/>
 ~~~
 
-**Có `note` rỗng:**
+**`note` empty:**
 
 ~~~xml
 <ord:note xmlns:ord="urn:example:orders:v1"/>
 ~~~
 
-**Có `note` chứa Unicode:**
+**`note` with Unicode text:**
 
 ~~~xml
-<ord:note xmlns:ord="urn:example:orders:v1">Giao trước 17 giờ</ord:note>
+<ord:note xmlns:ord="urn:example:orders:v1">Deliver before 17:00 — Đà Nẵng</ord:note>
 ~~~
 
-Với `NoteType` chỉ hạn chế `maxLength=80`, các trạng thái này đều hợp lệ về XSD. Chúng **có thể mang ngữ nghĩa khác nhau** nếu contract nghiệp vụ quy định absent = giữ nguyên, nil = xóa, empty = đặt chuỗi rỗng.
+With `NoteType` only constraining `maxLength=80`, all four states are XSD-valid. They **can carry distinct business meanings** if the contract defines absent = leave unchanged, nil = clear, empty = set empty string.
 
-Lúc nhận XML, một binding `String` nullable có thể gộp một số trạng thái thành `null`. XJC có thể sinh `JAXBElement<String>` hoặc một cấu trúc khác để giữ trạng thái element hiện diện và nil, tùy schema và cấu hình binding.
+When reading XML, a nullable `String` binding can collapse some states into `null`. XJC may generate `JAXBElement<String>` or another wrapper to retain presence and nil state depending on the schema and binding config.
 
-Đừng mặc định `getNote() == null` cho biết dữ liệu nguồn vắng mặt hay nil. Cần kiểm tra object thực sự sinh ra và, nếu có yêu cầu giữ phân biệt, viết test đọc XML rồi kiểm tra trạng thái sau JAXB và sau mapper nghiệp vụ.
+Never assume `getNote() == null` tells you whether the source element was absent or nil. Inspect the actual generated object and, if preserving the distinction matters, write tests that parse XML and assert state both right after JAXB and after the business mapper.
 
-### 4.5. Enumeration và giá trị không biết
+### 4.5. Enumerations and Unknown Values
 
-Với `CurrencyType` giới hạn hai giá trị:
+With `CurrencyType` restricted to two values:
 
-| Đầu vào | XSD |
+| Input | XSD |
 |---|---|
-| `VND` | Hợp lệ |
-| `USD` | Hợp lệ |
-| `vnd` | Không hợp lệ vì enum phân biệt chữ hoa/thường |
-| `EUR` | Không hợp lệ theo hợp đồng hiện tại |
-| Element `currency` vắng mặt | Không hợp lệ |
+| `VND` | Valid |
+| `USD` | Valid |
+| `vnd` | Invalid because enums are case-sensitive |
+| `EUR` | Invalid under current contract |
+| `currency` element absent | Invalid |
 
-Khi JAXB tạo enum Java, việc dùng một enum value không có trong Java là không thể theo kiểu thông thường. Vì vậy, để kiểm tra đầu vào lạ như `EUR`, phải dùng **fixture XML bên ngoài**, không chỉ xây object Java bằng generated class.
+When JAXB generates a Java enum, constructing an enum constant outside the Java enum is impossible through normal Java calls. Therefore, to test unknown values like `EUR`, you must use **external XML fixtures**, not just Java objects built from generated classes.
 
-Khi thêm một currency code mới vào XSD, kiểm thử tương thích phải đánh giá client cũ: nó có thể không giải mã được giá trị enum mới trong response dù server mới chấp nhận.
+When adding a new currency code to the XSD, compatibility testing must check older clients: they may fail to decode the new enum value in a response even though the new server accepts it.
 
-### 4.6. Ngày giờ và múi giờ
+### 4.6. Dates, Times, and Timezones
 
-XSD dùng `xs:dateTime`, có thể mang offset hoặc không mang timezone tùy giá trị:
+The XSD uses `xs:dateTime`, which may include an offset or omit a timezone depending on the value:
 
 ~~~xml
 <ord:requestedAt>2026-11-27T09:30:00+07:00</ord:requestedAt>
@@ -358,47 +358,47 @@ XSD dùng `xs:dateTime`, có thể mang offset hoặc không mang timezone tùy 
 <ord:requestedAt>2026-11-27T09:30:00</ord:requestedAt>
 ~~~
 
-Hai giá trị đầu biểu diễn **cùng một thời điểm tuyệt đối**. Giá trị thứ ba không cung cấp timezone và **không thể tự coi là UTC**.
+The first two values represent **the exact same absolute instant**. The third value provides no timezone and **must not be assumed to be UTC**.
 
-JAXB sinh từ `xs:dateTime` thường dùng `XMLGregorianCalendar`; một số dự án có `XmlAdapter` chuyển sang `OffsetDateTime`, `Instant` hoặc `LocalDateTime`. Các adapter phải có chính sách rõ ràng về timezone và precision.
+JAXB generated from `xs:dateTime` typically uses `XMLGregorianCalendar`; some projects add an `XmlAdapter` converting to `OffsetDateTime`, `Instant`, or `LocalDateTime`. Adapters must define explicit policies on timezones and sub-second precision.
 
-Nên kiểm thử:
+Test cases to include:
 
-- Thời điểm có offset dương và âm.
-- Mốc giao ngày khi chuyển sang UTC.
-- Thời điểm có `Z`.
-- Thời điểm không có timezone, nếu contract cho phép.
-- Phần giây thập phân.
-- Giá trị sai lexical form, ví dụ tháng 13.
+- Timestamps with positive and negative offsets.
+- Midnight/date-rollover boundaries when normalized to UTC.
+- Timestamps ending in `Z`.
+- Timestamps without a timezone, if permitted by the contract.
+- Fractional seconds.
+- Invalid lexical forms, such as month 13.
 
-Không so sánh hai `xs:dateTime` bằng chuỗi khi mục tiêu là cùng một instant. Nhưng cũng **không dùng `Instant` để gộp dữ liệu không có timezone** nếu chưa có quy tắc nghiệp vụ cho trường hợp đó.
+Do not compare two `xs:dateTime` values as strings when verifying they denote the same instant. Conversely, **do not use `Instant` to absorb timezone-less values** unless a business rule explicitly governs that case.
 
-### 4.7. Chuỗi Unicode, whitespace và ký tự XML
+### 4.7. Unicode Strings, Whitespace, and XML Characters
 
-Kiểm thử chuỗi nên có:
+String tests should cover:
 
-- Dấu tiếng Việt, ví dụ `Giao hàng tại Đà Nẵng`.
-- Ký tự phải escape như `&` và `<`.
-- Chuỗi chỉ gồm khoảng trắng.
-- Chuỗi rỗng.
-- Chuỗi dài đúng 80 ký tự và 81 ký tự.
-- Ký tự Unicode ngoài BMP, nếu hợp đồng cần, để xác định cách đo độ dài theo code point và cách ứng dụng Java xử lý surrogate pairs.
+- Diacritics and non-ASCII text, e.g. `Delivery in Đà Nẵng`.
+- Characters requiring escaping, such as `&` and `<`.
+- Whitespace-only strings.
+- Empty strings.
+- Strings of exact length 80 and 81 characters.
+- Non-BMP Unicode characters, if relevant to the contract, to verify code-point length measurement versus Java `String.length()` surrogate pairs.
 
-Ví dụ XML:
+XML example:
 
 ~~~xml
 <ord:note xmlns:ord="urn:example:orders:v1">
-    Giao hàng &amp; gửi hóa đơn điện tử
+    Delivery &amp; send e-invoice
 </ord:note>
 ~~~
 
-Unmarshaller trả về chuỗi chứa dấu `&` thật, không giữ nguyên biểu diễn entity `&amp;`. Cần so **giá trị sau parse**. Khi dùng `xs:maxLength`, số ký tự theo XML Schema không luôn bằng `String.length()` của Java đối với ký tự Unicode biểu diễn bằng surrogate pair. Nếu dữ liệu này quan trọng, thiết kế phép đo và test nhất quán.
+The unmarshaller returns a string containing the literal `&` character rather than keeping the `&amp;` entity text. Compare **parsed values**. With `xs:maxLength`, XML Schema character counts do not always match Java's `String.length()` for characters represented as surrogate pairs. If such characters matter, align length checks and tests accordingly.
 
-## 5. Tổ chức fixture để test có thể lặp lại
+## 5. Organizing Fixtures for Repeatable Tests
 
-Một bộ fixture nên phản ánh XSD đã công bố, không chỉ những object dễ tạo trong Java.
+A fixture suite should mirror the published XSD, not only objects convenient to construct in Java.
 
-Bố cục ví dụ:
+Sample layout:
 
 ~~~text
 src/test/resources/contract/orders-v1/
@@ -426,31 +426,31 @@ src/test/resources/contract/orders-v1/
     └── nil-required-field.xml
 ~~~
 
-Đây là **cấu trúc gợi ý cho dự án thực tế**, không phải các file được tạo ra bởi bài học. Mỗi file nên đi kèm kỳ vọng rõ ràng: hợp lệ hay không hợp lệ, và trường nào phải được giữ sau round-trip.
+This is a **recommended project structure**, not files created by this lesson. Each fixture should carry explicit expectations: valid vs. invalid, and which fields must survive a round-trip.
 
-### 5.1. Tránh tạo fixture chỉ từ JAXB rồi dùng nó tự kiểm tra JAXB
+### 5.1. Avoid Generating Fixtures Solely from JAXB to Test JAXB
 
-Nếu mọi XML fixture được sinh bằng chính marshaller đang kiểm thử, một lỗi cấu hình QName hoặc adapter có thể xuất hiện ở cả hai chiều và khiến test vẫn “xanh”.
+If every XML fixture is produced by the very marshaller under test, a QName or adapter bug can appear identically in both directions and leave tests green.
 
-Hãy có một số XML fixture **viết độc lập dựa trên hợp đồng XSD/WSDL**, lưu trong version control. Với SOAP service đã công bố, có thể lấy thêm payload đại diện (đã loại bỏ dữ liệu nhạy cảm) của các đối tác và đóng băng chúng làm regression fixtures.
+Maintain a set of XML fixtures **authored independently from the XSD/WSDL contract** in version control. For published SOAP services, capture representative partner payloads (scrubbed of sensitive data) and freeze them as regression fixtures.
 
-### 5.2. Ma trận test thay vì thử mọi tổ hợp
+### 5.2. Test Matrix Instead of Cartesian Explosion
 
-Một schema có hàng chục field, mỗi field vài trạng thái biên, sẽ tạo quá nhiều tổ hợp nếu lấy toàn bộ Cartesian product.
+A schema with dozens of fields, each having several boundary states, yields too many combinations if you take the full Cartesian product.
 
-Cách tiếp cận thực tế:
+Practical approach:
 
-1. Chọn một fixture **baseline hợp lệ**.
-2. Mỗi lần thay đổi đúng một đặc tính để kiểm tra boundary rõ ràng.
-3. Thêm một số ca kết hợp rủi ro cao, ví dụ note nil + nhiều item + amount max.
-4. Dùng pairwise hoặc property-based testing khi có nhiều quy tắc tương tác.
-5. Ưu tiên các ca liên quan tiền, thời gian, nillability, cấu trúc XML và data conversion của đối tác.
+1. Pick a **valid baseline** fixture.
+2. Vary one boundary property at a time for crisp isolation.
+3. Add a handful of high-risk combinations, e.g. nil `note` + max `item` count + max `amount`.
+4. Use pairwise or property-based testing when many rules interact.
+5. Prioritize cases involving money, dates/times, nilability, XML structure, and partner data conversions.
 
-## 6. Cấu hình Spring OXM với JAXB và schema validation
+## 6. Configuring Spring OXM with JAXB and Schema Validation
 
-Spring OXM cung cấp abstraction `Marshaller` và `Unmarshaller`. `Jaxb2Marshaller` là implementation thường dùng cho JAXB.
+Spring OXM provides `Marshaller` and `Unmarshaller` abstractions; `Jaxb2Marshaller` is the standard JAXB implementation.
 
-Ví dụ cấu hình bằng Java:
+Java configuration example:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -478,29 +478,29 @@ public class OrderXmlBindingConfig {
 }
 ~~~
 
-Ở đây giả định XJC đã sinh các lớp `SubmitOrderRequestType`, `ObjectFactory` và enum liên quan vào package `com.example.contract.orders.v1`. Import phù hợp hệ JAXB Jakarta; dự án Java EE cũ có thể dùng JAXB `javax.xml.bind` và phiên bản Spring tương ứng.
+This assumes XJC generated `SubmitOrderRequestType`, `ObjectFactory`, and related enums into package `com.example.contract.orders.v1`. Imports match Jakarta JAXB; legacy Java EE projects use `javax.xml.bind` and the matching Spring version.
 
-Vai trò của từng cấu hình:
+Role of each setting:
 
-- `setContextPath(...)`: khởi tạo JAXBContext cho package binding, gồm các khai báo phần tử từ `ObjectFactory`.
-- `setSchema(...)`: cung cấp XSD để kiểm tra khi JAXB marshal/unmarshal theo cách implementation hỗ trợ.
-- Khi dùng schema có `xs:import`/`xs:include`, cần thêm schema resources hoặc schema resolver phù hợp để bộ biên dịch schema tìm được toàn bộ phụ thuộc.
+- `setContextPath(...)`: initializes `JAXBContext` for the binding package, including element declarations from `ObjectFactory`.
+- `setSchema(...)`: supplies the XSD for validation during JAXB marshalling/unmarshalling as supported by the implementation.
+- When schemas use `xs:import`/`xs:include`, configure additional schema resources or a schema resolver so the schema compiler locates all dependencies.
 
-**Quan trọng:** `Jaxb2Marshaller` không tự tạo JAXB class từ XSD ở runtime. XJC là bước **sinh mã tại thời gian build**. `Jaxb2Marshaller` chỉ chuyển đổi dựa trên những lớp và metadata đã có.
+**Important:** `Jaxb2Marshaller` does not generate JAXB classes from XSDs at runtime. XJC is a **build-time codegen step**. `Jaxb2Marshaller` converts using existing compiled classes and metadata.
 
-### 6.1. Không nhập nhằng giữa validation ở OXM và validation ở endpoint
+### 6.1. Do Not Confuse OXM Validation with Endpoint Validation
 
-Trong Spring-WS, `PayloadValidatingInterceptor` có thể kiểm tra XML tại ranh giới SOAP, còn `Jaxb2Marshaller#setSchema` cung cấp validation khi trực tiếp marshal/unmarshal.
+In Spring-WS, `PayloadValidatingInterceptor` validates XML at the SOAP boundary, while `Jaxb2Marshaller#setSchema` provides validation during direct marshalling/unmarshalling.
 
-Hai cơ chế phục vụ những vị trí khác nhau. Nếu test muốn xác nhận **marshaller không tạo ra XML sai**, hãy cấu hình schema cho marshaller hoặc validate XML đầu ra bằng schema validator độc lập. Nếu test muốn xác nhận **HTTP SOAP request sai không vào nghiệp vụ**, hãy viết integration test với interceptor và endpoint.
+The two operate at different places. If a test verifies **the marshaller never emits invalid XML**, configure the schema on the marshaller or validate emitted XML with an independent schema validator. If a test verifies **invalid HTTP SOAP requests never enter business logic**, write an integration test covering the interceptor and endpoint.
 
-Không nên kết luận server đã kiểm tra schema chỉ vì client-side `Jaxb2Marshaller` được bật validation.
+Never conclude the server enforces schema validation simply because a client-side `Jaxb2Marshaller` has validation enabled.
 
-## 7. Viết test XML → JAXB → XML bằng JUnit 5
+## 7. Writing XML → JAXB → XML Tests with JUnit 5
 
-Giả định generated JAXB package có `ObjectFactory`, `SubmitOrderRequestType` và các accessors theo XSD.
+Assuming the generated JAXB package contains `ObjectFactory`, `SubmitOrderRequestType`, and accessors matching the XSD.
 
-Một ví dụ test để sử dụng trực tiếp `Jaxb2Marshaller`:
+Example test invoking `Jaxb2Marshaller` directly:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -536,7 +536,7 @@ class OrderBindingRoundTripTest {
             <ord:amount>125000.50</ord:amount>
             <ord:currency>VND</ord:currency>
             <ord:requestedAt>2026-11-27T09:30:00+07:00</ord:requestedAt>
-            <ord:note>Giao trước 17 giờ</ord:note>
+            <ord:note>Deliver before 17:00</ord:note>
             <ord:item>
                 <ord:sku>BOOK-01</ord:sku>
                 <ord:quantity>2</ord:quantity>
@@ -590,7 +590,7 @@ class OrderBindingRoundTripTest {
         assertEquals("REQ-001", first.getCorrelationId());
         assertEquals(1, first.getItem().size());
 
-        // So sánh giá trị tiền, không buộc BigDecimal scale giống.
+        // Compare monetary value without forcing identical BigDecimal scale.
         assertEquals(
             0,
             new BigDecimal("125000.50")
@@ -619,13 +619,13 @@ class OrderBindingRoundTripTest {
 }
 ~~~
 
-Test này minh họa cách gọi API OXM. Khi đưa vào dự án thật, cần đặt đúng generated package, dependency Spring OXM/JUnit, và xác nhận tên accessor do XJC tạo ra. Với XSD dùng named complex type cho global root, cách ánh xạ `JAXBElement<SubmitOrderRequestType>` là trường hợp thường gặp, nhưng output cụ thể có thể chịu ảnh hưởng bởi binding customization.
+This test illustrates invoking the OXM API. In a real project, wire the exact generated package, Spring OXM/JUnit dependencies, and verify accessor names produced by XJC. With XSDs using named complex types for global roots, `JAXBElement<SubmitOrderRequestType>` mapping is typical, though exact output depends on binding customizations.
 
-**Điểm cần cải thiện trước khi dùng làm regression test chính thức:** kiểm tra cả currency, requestedAt, note, từng item và nil/presence; validate XML sau marshal như ở phần tiếp theo. Chỉ so `customerId` và amount chưa đủ để chứng minh toàn bộ hợp đồng được bảo toàn.
+**Improvements needed before using as a full regression test:** assert `currency`, `requestedAt`, `note`, every `item`, and nil/presence states as well, and validate emitted XML against the XSD as shown next. Comparing only `customerId` and `amount` does not prove the entire contract is preserved.
 
-### 7.1. Vì sao không assert chuỗi XML giống hệt?
+### 7.1. Why Not Assert Exact XML String Equality?
 
-Có thể XML đầu vào dùng prefix `ord` nhưng XML sau marshal dùng prefix `ns2`. Hai trường hợp vẫn hợp đồng nếu namespace URI giống nhau.
+Input XML may use prefix `ord` while marshalled XML uses `ns2`. Both conform to the contract if the namespace URI matches.
 
 ~~~xml
 <ord:SubmitOrderRequest xmlns:ord="urn:example:orders:v1"/>
@@ -635,17 +635,17 @@ Có thể XML đầu vào dùng prefix `ord` nhưng XML sau marshal dùng prefix
 <ns2:SubmitOrderRequest xmlns:ns2="urn:example:orders:v1"/>
 ~~~
 
-Đừng dùng:
+Never write:
 
 ~~~java
 assertEquals(originalXml, marshalledXml);
 ~~~
 
-để kết luận hợp đồng XML đúng hoặc sai. Hãy parse XML, xác nhận QName, đường dẫn phần tử, giá trị; đồng thời validate bằng XSD. Có thể dùng XMLUnit hoặc DOM namespace-aware để so ngữ nghĩa cây XML theo yêu cầu test.
+to judge whether an XML contract passes or fails. Parse the XML, assert QNames, element paths, and values, and validate against the XSD. Use XMLUnit or namespace-aware DOM comparisons for structural equivalence as required by your tests.
 
-### 7.2. Kiểm thử một root QName độc lập
+### 7.2. Testing a Standalone Root QName
 
-Khi global element được XJC biểu diễn bằng `JAXBElement`, factory gắn tên:
+When XJC represents a global element via `JAXBElement`, the factory attaches the element name:
 
 ~~~java
 ObjectFactory factory = new ObjectFactory();
@@ -657,15 +657,15 @@ JAXBElement<SubmitOrderRequestType> root =
     factory.createSubmitOrderRequest(request);
 ~~~
 
-Đoạn này chỉ khởi tạo kiểu và wrapper, **chưa tạo object hợp lệ theo XSD** vì các field bắt buộc vẫn có thể rỗng. Khi test Java → XML, phải gán đủ dữ liệu trước khi marshal.
+This snippet only instantiates the type and wrapper—**it does not yet produce an XSD-valid object** because required fields remain empty. When testing Java → XML, populate all required fields before marshalling.
 
-Nếu marshal trực tiếp `SubmitOrderRequestType` và lớp không có `@XmlRootElement`, JAXB có thể báo thiếu root mapping. Đó là lỗi metadata element QName, khác với lỗi facet XSD.
+If you marshal `SubmitOrderRequestType` directly and the class lacks `@XmlRootElement`, JAXB will report missing root mapping. That is an element QName metadata error, distinct from an XSD facet failure.
 
-## 8. Viết test Java → XML → Java từ dữ liệu biên
+## 8. Writing Java → XML → Java Tests from Boundary Data
 
-Ta cần kiểm tra một object do Java tạo ra, không chỉ object unmarshal từ fixture.
+You must test Java-constructed objects, not only objects unmarshalled from fixtures.
 
-Ví dụ xây request ở các giá trị biên hợp lệ:
+Example building a request at valid boundary values:
 
 ~~~java
 import java.math.BigDecimal;
@@ -703,9 +703,9 @@ JAXBElement<SubmitOrderRequestType> root =
     f.createSubmitOrderRequest(order);
 ~~~
 
-Giả định XJC sinh tên `CurrencyType`, các getter/setter và factory method như minh họa. Kiểu `xs:positiveInteger` thường tương ứng `BigInteger`, còn `xs:dateTime` thường tương ứng `XMLGregorianCalendar` khi không có customization. Với dự án có `XmlAdapter`, chữ ký sẽ khác.
+This assumes XJC generated `CurrencyType`, getters/setters, and factory methods as illustrated. `xs:positiveInteger` typically maps to `BigInteger` and `xs:dateTime` to `XMLGregorianCalendar` without customizations. Projects using `XmlAdapter` will have different method signatures.
 
-Tiếp tục:
+Continuing:
 
 ~~~java
 String xml = marshal(root);
@@ -733,43 +733,43 @@ assertEquals(
 );
 ~~~
 
-Đây là phần thực hành chiều Java → XML → Java. Dữ liệu chính là trường hợp **amount bằng min, quantity bằng min, item count bằng min**.
+This exercises the Java → XML → Java direction using **minimum amount, minimum quantity, and minimum item count**.
 
-### 8.1. Đừng nhầm “marshal thành công” với “object hợp lệ”
+### 8.1. Never Confuse "Marshalled Without Error" with "Valid Object"
 
-Một object có:
+An object configured as:
 
 ~~~java
 order.setAmount(new BigDecimal("0.001"));
 order.getItem().clear();
 ~~~
 
-vi phạm cả `fractionDigits=2` và `minOccurs=1`. JAXB binding class thông thường vẫn cho phép gán những giá trị này. Nếu `Jaxb2Marshaller` không gắn `Schema`, marshalling có thể vẫn ghi ra XML.
+violates both `fractionDigits=2` and `minOccurs=1`. Standard JAXB binding classes allow setting these values freely. Without a `Schema` attached to `Jaxb2Marshaller`, marshalling can still succeed and emit XML.
 
-Khi đã cấu hình `setSchema(...)`, cần viết test xác nhận thao tác marshal bị từ chối hoặc validation báo lỗi. Trong production, ngoài schema validation nên có domain validation trước khi xây response.
+Once `setSchema(...)` is configured, write a test asserting that marshalling rejects it or raises a validation error. In production, pair schema validation with domain validation before constructing responses.
 
-## 9. Test XML sai bằng ma trận negative cases
+## 9. Testing Invalid XML with a Negative-Case Matrix
 
-Trong Java, dùng XML fixture độc lập để gửi những giá trị không thể hoặc khó biểu diễn qua generated enum/class.
+In Java, use standalone XML fixtures to supply values impossible or awkward to construct with generated enums/classes.
 
-Ví dụ ba XML sai, mỗi đoạn cần nằm trong một `SubmitOrderRequest` đầy đủ những trường khác:
+Three invalid XML fragments, each placed inside a complete `SubmitOrderRequest` with all other fields valid:
 
 ~~~xml
-<!-- Sai minInclusive -->
+<!-- Violates minInclusive -->
 <ord:amount xmlns:ord="urn:example:orders:v1">0</ord:amount>
 ~~~
 
 ~~~xml
-<!-- Sai fractionDigits -->
+<!-- Violates fractionDigits -->
 <ord:amount xmlns:ord="urn:example:orders:v1">1.231</ord:amount>
 ~~~
 
 ~~~xml
-<!-- Sai enumeration -->
+<!-- Violates enumeration -->
 <ord:currency xmlns:ord="urn:example:orders:v1">EUR</ord:currency>
 ~~~
 
-JUnit 5 có thể dùng parameterized test nếu muốn kiểm thử nhiều fixture:
+JUnit 5 can use parameterized tests when testing multiple fixtures:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -780,8 +780,8 @@ import org.springframework.oxm.XmlMappingException;
 
 class InvalidContractXmlTest {
 
-    // Sử dụng chung helper đọc XML và Jaxb2Marshaller
-    // đã cấu hình Schema từ bộ test bên trên.
+    // Reuses the XML reader helper and schema-configured
+    // Jaxb2Marshaller from the test setup above.
 
     @ParameterizedTest
     @ValueSource(strings = {
@@ -802,102 +802,102 @@ class InvalidContractXmlTest {
 }
 ~~~
 
-**Đoạn mã trên là skeleton minh họa**, giả định test class có helper `readFixture(...)`, `unmarshal(...)` dùng chung và đúng `XmlMappingException` của Spring OXM. Chưa phải một class chạy độc lập nguyên xi. Trong dự án thật, hãy cấu hình fixture loader và kiểm tra exception thực tế với phiên bản Spring/JAXB đang dùng. Nếu lỗi xuất hiện trước tầng OXM (ví dụ XML parser), loại exception có thể khác; một integration test nên kiểm tra loại lỗi ở đúng lớp mà ứng dụng cam kết.
+**The code above is an illustrative skeleton**, assuming the test class provides shared `readFixture(...)` and `unmarshal(...)` helpers and catches Spring OXM's `XmlMappingException`. It is not a standalone runnable class as-is. In a real project, wire the fixture loader and verify exact exception types for your Spring/JAXB version. When errors trigger before the OXM layer (such as in the XML parser), the exception type may differ; integration tests should assert the exception at the exact layer your application guarantees.
 
-Không nên chỉ assert “có exception bất kỳ”: sau khi ổn định framework, hãy xác nhận lỗi thực sự do **vi phạm XSD được nhắm tới**, không phải do thiếu file, sai classpath hoặc cấu hình JAXB sai.
+Do not merely assert "any exception was thrown": once the framework setup is stable, verify the failure actually stems from **the targeted XSD violation**, not a missing file, broken classpath, or misconfigured JAXB context.
 
-### 9.1. Kiểm thử Java object sai ở chiều marshal
+### 9.1. Testing Invalid Java Objects on Marshalling
 
-Ngoài test negative XML, hãy kiểm tra những object Java không thể xuất hiện trong dữ liệu hợp đồng hợp lệ.
+Beyond negative XML tests, test Java objects that cannot validly appear in contract payloads.
 
-Ví dụ:
+Example:
 
 ~~~java
 SubmitOrderRequestType invalid =
     factory.createSubmitOrderRequestType();
 
 invalid.setCustomerId("C-1001");
-invalid.setAmount(new BigDecimal("0.001")); // Sai fractionDigits
+invalid.setAmount(new BigDecimal("0.001")); // Violates fractionDigits
 invalid.setCurrency(CurrencyType.VND);
-// Giả định requestedAt/correlationId đã gán hợp lệ
-// nhưng danh sách item vẫn rỗng.
+// Assumes requestedAt/correlationId are set validly
+// while the item list remains empty.
 
 JAXBElement<SubmitOrderRequestType> root =
     factory.createSubmitOrderRequest(invalid);
 ~~~
 
-Khi schema validation ở chiều marshal được bật, một test nên yêu cầu rejection. Cần đảm bảo các trường còn lại hợp lệ nếu mục tiêu là **chẩn đoán riêng** lỗi fractionDigits; việc cố tình để nhiều trường sai phù hợp với test tích hợp tổng hợp nhưng khó biết constraint nào đã chặn đầu tiên.
+When outbound schema validation is enabled, a test should require rejection. Keep all other fields valid when **isolating** `fractionDigits` specifically; making multiple fields invalid at once works for coarse integration checks, yet obscures which constraint actually rejected the payload first.
 
-### 9.2. Kiểm tra đúng thứ tự phần tử
+### 9.2. Verifying Exact Element Order
 
-Với `xs:sequence`, XML đầu vào phải theo thứ tự đã khai báo. Ví dụ thiếu schema validation có thể khiến ứng dụng đọc và tạo object mà không phát hiện sự khác biệt về thứ tự trong một số cấu hình binding.
+With `xs:sequence`, incoming XML must follow the declared element order. Without schema validation, an application can read and construct objects without noticing swapped elements in certain binding setups.
 
-Khi test contract:
+When contract-testing:
 
-- Đưa fixture XML có thứ tự đúng, assert hợp lệ.
-- Đưa fixture XML hoán đổi `currency` và `amount`, assert không hợp lệ.
-- Marshal một object có tất cả field và assert XML đầu ra hợp `xs:sequence`.
-- Nếu dùng custom adapters hoặc JAXB class viết tay, kiểm tra `@XmlType(propOrder=...)` tương ứng.
+- Pass an XML fixture in the right order and assert valid.
+- Pass an XML fixture swapping `currency` and `amount` and assert invalid.
+- Marshal a populated object and assert the emitted XML obeys `xs:sequence`.
+- When using custom adapters or handwritten JAXB classes, verify `@XmlType(propOrder=...)` accordingly.
 
-## 10. So sánh ngữ nghĩa thay vì so byte
+## 10. Semantic Comparison Instead of Byte-Level Comparison
 
-Mục tiêu một bộ round-trip test là phát hiện **mất dữ liệu thực sự**. Tùy loại dữ liệu, phép so sánh hợp lý khác nhau.
+The goal of a round-trip test suite is catching **genuine data loss**. Depending on the data type, the right comparison differs.
 
-| Loại dữ liệu | Nên kiểm tra | Tránh giả định |
+| Data Type | What to Assert | Assumption to Avoid |
 |---|---|---|
-| QName | Namespace URI + local name | Prefix phải giống |
-| `xs:decimal` | Giá trị `BigDecimal.compareTo()==0` | `equals()` phải true nếu scale khác |
-| DateTime có offset | Instant hoặc offset theo chính sách contract | Chuỗi định dạng phải giống |
-| DateTime không có timezone | Thành phần ngày giờ và trạng thái thiếu timezone | Tự gán UTC |
-| `xs:sequence` | Thứ tự element hợp schema | Thứ tự field của Java class tự đúng |
-| Danh sách | Số phần tử, thứ tự và dữ liệu từng item | Set/Map thay cho List mà vẫn giữ duplicate/order |
-| `minOccurs=0` | Trạng thái absent nếu nghiệp vụ phân biệt | `null` luôn nghĩa absent |
-| `nillable=true` | Trạng thái nil nếu nghiệp vụ phân biệt | Nil luôn giống chuỗi rỗng |
-| String | Chuỗi Unicode sau parse | Entity escaping/CDATAs phải y hệt |
-| Attribute | QName và giá trị attribute | Thứ tự attribute phải giữ nguyên |
-| Namespace | URI đúng cho root và child elements | Mọi child dùng cùng prefix |
+| QName | Namespace URI + local name | Requiring identical prefixes |
+| `xs:decimal` | Numeric equality `BigDecimal.compareTo()==0` | Requiring `equals()` when scale differs |
+| DateTime with offset | Instant or offset per contract policy | Requiring identical format strings |
+| DateTime without timezone | Date/time components and absent-timezone state | Silently assuming UTC |
+| `xs:sequence` | Element order matches schema | Assuming Java field declaration order matches automatically |
+| Lists | Item count, order, and each item's fields | Replacing List with Set/Map that loses duplicates or order |
+| `minOccurs=0` | Absent state if business logic distinguishes it | Assuming `null` always means absent |
+| `nillable=true` | Nil state if business logic distinguishes it | Treating nil identically to empty string |
+| String | Parsed Unicode string | Requiring identical entity escaping/CDATA |
+| Attributes | QName and attribute value | Requiring preserved attribute order |
+| Namespaces | Correct URI for root and child elements | Expecting all children to share the exact same prefix |
 
-### 10.1. Cách so XML về mặt cấu trúc
+### 10.1. Structural XML Comparison
 
-Một lựa chọn là dùng thư viện XMLUnit với namespace-aware comparison. Tuy nhiên, vẫn phải quy định rõ điều gì được bỏ qua: whitespace giữa các element thường có thể bỏ qua khi không phải mixed content; **whitespace bên trong text có ý nghĩa** không nên bị xóa tùy tiện.
+One option is using XMLUnit with namespace-aware comparison. Still, explicitly define what may be ignored: inter-element whitespace can usually be ignored outside mixed content, whereas **meaningful whitespace inside text nodes** must not be stripped carelessly.
 
-Ví dụ hai XML có thể tương đương về QName:
+For example, two XML documents equivalent by QName:
 
 ~~~xml
 <ord:SubmitOrderRequest xmlns:ord="urn:example:orders:v1" correlationId="REQ-1">
-    <!-- Nội dung các phần tử con -->
+    <!-- Child element content -->
 </ord:SubmitOrderRequest>
 ~~~
 
 ~~~xml
 <r:SubmitOrderRequest xmlns:r="urn:example:orders:v1" correlationId="REQ-1">
-    <!-- Nội dung các phần tử con -->
+    <!-- Child element content -->
 </r:SubmitOrderRequest>
 ~~~
 
-Khi test `xsi:nil`, đừng loại bỏ attribute `xsi:nil` khỏi phép so nếu đó là thông tin có ý nghĩa nghiệp vụ. Khi test chữ ký XML/WS-Security, phải dùng các quy tắc canonicalization và kiểm chứng chữ ký cụ thể thay vì so ngữ nghĩa thông thường.
+When testing `xsi:nil`, never strip the `xsi:nil` attribute from comparisons if it carries business meaning. When testing XML signatures/WS-Security, use proper canonicalization and signature verification rules rather than ordinary semantic XML diffing.
 
-### 10.2. Chú ý default/fixed có thể thay đổi cách quan sát
+### 10.2. Watch Out for `default`/`fixed` Changing Observed Values
 
-Trong XSD, `default` và `fixed` ảnh hưởng đến giá trị hiệu lực (PSVI) khi schema-aware processing. Một element optional **vắng mặt không tự được thêm vào XML** chỉ vì có `default`. Một element có mặt nhưng rỗng có thể nhận giá trị mặc định; với attribute optional có `default`, giá trị hiệu lực có thể được cung cấp khi attribute vắng mặt.
+In XSD, `default` and `fixed` affect effective post-validation infoset (PSVI) values under schema-aware processing. An **absent** optional element **is not automatically inserted into XML** merely because it has a `default`. A present-but-empty element can receive its default value; for an optional attribute with `default`, the effective value can be supplied when the attribute is omitted.
 
-Do đó, khi test round-trip cần làm rõ:
+Therefore, in round-trip tests clarify:
 
-- Muốn giữ **XML occurrence** hay chỉ giữ **giá trị hiệu lực**?
-- Có bước schema validation cung cấp PSVI cho JAXB hay không?
-- Generated binding và adapter có materialize default trong Java hay không?
+- Do you want to preserve **XML occurrence** or only the **effective value**?
+- Does schema validation feed PSVI into JAXB?
+- Do generated bindings and adapters materialize defaults in Java?
 
-Không nên giả định bật `Jaxb2Marshaller#setSchema` luôn khiến tất cả default/fixed được đưa vào object theo cùng cách ở mọi runtime. Hãy viết fixture riêng cho trường vắng mặt và trường hiện diện nhưng rỗng.
+Never assume enabling `Jaxb2Marshaller#setSchema` populates every `default`/`fixed` value into Java objects identically across all runtimes. Write dedicated fixtures for absent fields versus present-but-empty fields.
 
-## 11. Khi nào kiểm thử ở tầng SOAP?
+## 11. When to Test at the SOAP Layer
 
-Các test OXM trực tiếp xử lý XML payload hoặc JAXB object. Chúng không tự kiểm tra toàn bộ SOAP Envelope, HTTP Content-Type, SOAP Action, interceptor, SOAP Fault hay WS-Security.
+Direct OXM tests exercise XML payloads or JAXB objects. They do not verify the full SOAP Envelope, HTTP `Content-Type`, `SOAPAction`, interceptors, SOAP Faults, or WS-Security.
 
-Ở tầng Spring-WS endpoint, luồng đầy đủ thường là:
+At the Spring-WS endpoint layer, the full flow is typically:
 
 ~~~mermaid
 flowchart TD
-    A["SOAP client gửi XML"] --> B["MessageDispatcherServlet"]
+    A["SOAP client sends XML"] --> B["MessageDispatcherServlet"]
     B --> C["Envelope / Header / QName"]
     C --> D["PayloadValidatingInterceptor"]
     D --> E["JAXB unmarshal"]
@@ -907,147 +907,146 @@ flowchart TD
     H --> I["SOAP Envelope / HTTP response"]
 ~~~
 
-Với request hợp lệ:
+For a valid request:
 
-1. SOAP version của Envelope phải đúng cấu hình.
-2. Payload root QName phải khớp `@PayloadRoot`.
-3. XML payload phải hợp XSD.
-4. JAXB phải giữ các giá trị quan trọng.
-5. Nghiệp vụ trả dữ liệu đúng.
-6. Response được marshal thành XML đúng QName/XSD và SOAP binding.
+1. Envelope SOAP version must match configuration.
+2. Payload root QName must match `@PayloadRoot`.
+3. XML payload must pass XSD validation.
+4. JAXB must preserve key values.
+5. Business logic returns the expected data.
+6. Response marshals into XML matching QName/XSD and SOAP binding.
 
-Với request không hợp lệ, cần kiểm tra **SOAP Fault** phù hợp với phiên bản SOAP và cơ chế exception resolver/interceptor. Ví dụ, SOAP 1.1 có `faultcode`/`faultstring`; SOAP 1.2 có `Code`/`Reason`. Không nên lấy trực tiếp exception Java rồi expose stack trace hoặc secret trong Fault.
+For invalid requests, verify the **SOAP Fault** aligns with the SOAP version and exception resolver/interceptor setup. For instance, SOAP 1.1 uses `faultcode`/`faultstring`; SOAP 1.2 uses `Code`/`Reason`. Never surface raw Java exceptions exposing stack traces or secrets inside Faults.
 
-### 11.1. Một ca test phải xác nhận nghiệp vụ không chạy khi request sai schema
+### 11.1. One Test Must Prove Business Logic Never Runs on Schema-Invalid Requests
 
-Nếu dùng `PayloadValidatingInterceptor`, một acceptance test quan trọng là gửi request thiếu element bắt buộc và xác nhận:
+If using `PayloadValidatingInterceptor`, an important acceptance test sends a request missing a required element and asserts:
 
-- Nhận lỗi SOAP/schema phù hợp.
-- Endpoint không xử lý lệnh sai.
-- Service không ghi đơn hàng hoặc thực hiện side effect.
-- Không có response thành công giả khiến client hiểu nhầm.
+- An appropriate SOAP/schema Fault is returned.
+- The endpoint does not execute the invalid command.
+- The service neither persists an order nor triggers side effects.
+- No misleading success response is sent back to the client.
 
-Đây là giá trị khác với unit test marshaller chỉ assert exception.
+This provides guarantees beyond marshaller unit tests that merely assert an exception.
 
-### 11.2. Kiểm thử với client độc lập
+### 11.2. Testing with an Independent Client
 
-Nếu client và server đều dùng **cùng generated JAXB classes**, hai phía có thể cùng mang một lỗi mapping mà round-trip vẫn qua.
+When both client and server share **the exact same generated JAXB classes**, both sides can share the same mapping bug and still pass round-trips.
 
-Để tránh kết luận sai, hãy:
+To avoid false confidence:
 
-- Giữ XML fixtures viết từ hợp đồng XSD/WSDL đã công bố.
-- Dùng client .NET, JAX-WS độc lập hoặc một công cụ SOAP khác Java để gửi request và đọc response.
-- Kiểm tra namespace, nil, danh sách, enum, tiền và ngày giờ ở cả hai phía.
-- Xác nhận behavior khi client cũ tương tác với server mới.
-- Nếu có WS-Security, kiểm tra chữ ký/chứng chỉ và cách canonicalize XML sau khi thay đổi binding.
+- Maintain XML fixtures authored from the published XSD/WSDL contract.
+- Use a .NET client, standalone JAX-WS client, or non-Java SOAP tool to send requests and parse responses.
+- Verify namespaces, nil handling, lists, enums, amounts, and dates/times on both sides.
+- Test backward compatibility with older clients hitting the newer server.
+- With WS-Security, verify signatures/certificates and XML canonicalization after any binding change.
 
-## 12. Bộ kiểm thử nên được chia thành những lớp nào?
+## 12. How Should the Test Suite Be Layered?
 
-Một chiến lược cân bằng cho dự án Spring-WS:
+A balanced strategy for a Spring-WS project:
 
-| Tầng | Kiểm thử | Mục tiêu |
+| Layer | Tests | Objective |
 |---|---|---|
-| XSD | Compile schema và validate fixtures | Hợp đồng tự nhất quán; nhận đúng và từ chối sai |
-| JAXB/OXM | Java → XML → Java | Bảo toàn field, QName, precision, list và nil |
-| JAXB/OXM | XML → Java → XML | Bảo toàn ý nghĩa XML bên ngoài và tính hợp lệ XSD |
-| Mapper/domain | JAXB binding ↔ domain command | Bảo toàn business intent, đặc biệt absent/nil/empty |
-| Spring-WS endpoint | SOAP XML qua dispatcher/interceptors | Định tuyến, validation, Fault, response hợp contract |
-| SOAP client | WebServiceTemplate + transport | Media type, action, timeouts, XML response, lỗi |
-| Interoperability | Client thuộc stack khác | Tránh phụ thuộc đặc thù JAXB hoặc cùng implementation |
+| XSD | Compile schemas and validate fixtures | Self-consistent contract; accepts valid and rejects invalid |
+| JAXB/OXM | Java → XML → Java | Preserves fields, QNames, precision, lists, and nil |
+| JAXB/OXM | XML → Java → XML | Preserves external XML semantics and XSD validity |
+| Mapper/domain | JAXB binding ↔ domain command | Preserves business intent, especially absent/nil/empty |
+| Spring-WS endpoint | SOAP XML via dispatcher/interceptors | Routing, validation, Faults, contract-compliant responses |
+| SOAP client | `WebServiceTemplate` + transport | Media types, action, timeouts, XML responses, faults |
+| Interoperability | Non-Java / independent stack client | Avoids JAXB-specific assumptions or single-implementation blind spots |
 
-Không cần chạy mọi test qua HTTP thật. Unit/integration test ở lớp OXM có thể rất nhanh và bao phủ nhiều biên. Một tập smoke/integration test nhỏ qua SOAP endpoint sẽ bắt lỗi binding, interceptor và WSDL mà OXM test không kiểm tra được.
+You do not need to run every single test over live HTTP. Unit/integration tests at the OXM layer execute fast and cover extensive boundary cases. A smaller suite of SOAP endpoint smoke/integration tests catches binding, interceptor, and WSDL issues invisible to OXM tests.
 
-## 13. Khi test thất bại, đọc lỗi theo đúng lớp
+## 13. When Tests Fail, Diagnose at the Right Layer
 
-| Triệu chứng | Nguyên nhân khả dĩ | Hướng xác minh |
+| Symptom | Possible Cause | Where to Check |
 |---|---|---|
-| Missing `@XmlRootElement` | Marshal named type không có root QName | Dùng `ObjectFactory` tạo `JAXBElement` hoặc root class phù hợp |
-| Unexpected element | Root namespace/local name sai | So QName, JAXBContext, XSD version |
-| Unmarshal thành công nhưng amount sai | Adapter dùng `double`, quy tắc scale/rounding | Đọc kiểu generated, so `BigDecimal` |
-| Note absent/nil bị gộp | Binding không lưu presence | Kiểm tra XJC output, `JAXBElement`, mapper |
-| Item rỗng vẫn marshal | Không bật validation hoặc XSD chưa được nạp | Xác nhận `setSchema`, validate output |
-| Đổi prefix làm test fail | Test so raw XML | So QName và XML semantic |
-| DateTime lệch ngày | Chuyển offset/UTC sai | So instant, offset và timezone policy |
-| Schema báo type chưa định nghĩa | Import/include không phân giải | Xác minh các XSD và schema resolver |
-| Client gửi enum mới, server không đọc | XSD/binding hai phía khác phiên bản | Kiểm tra WSDL/XSD và migration |
-| JAXB test pass, SOAP vẫn lỗi | SOAP Envelope/Content-Type/Action/Fault | Test qua MessageDispatcherServlet và transport |
-| XML đúng XSD nhưng sai quyền | XSD không xác thực nghiệp vụ/bảo mật | Kiểm tra domain validation và WS-Security |
+| Missing `@XmlRootElement` | Marshalling a named type without a root QName | Use `ObjectFactory` to build `JAXBElement` or a proper root class |
+| Unexpected element | Wrong root namespace/local name | Compare QNames, `JAXBContext`, and XSD version |
+| Unmarshal succeeds, but `amount` is wrong | Adapter uses `double`, scale/rounding mismatch | Inspect generated types; compare with `BigDecimal` |
+| Absent/nil `note` collapsed | Binding does not track presence | Inspect XJC output, `JAXBElement`, and mapper |
+| Empty `item` list still marshals | Validation disabled or XSD not loaded | Verify `setSchema` and validate emitted output |
+| Prefix change breaks test | Test performs raw XML string comparison | Compare QNames and XML semantics |
+| DateTime shifts by a day | Wrong offset/UTC conversion | Check instant, offset, and timezone policy |
+| Schema reports undefined type | Unresolved import/include | Verify XSD files and schema resolver |
+| Client sends new enum, server fails to read | Client/server XSD or bindings out of sync | Align WSDL/XSD versions and migration plan |
+| JAXB tests pass, SOAP still fails | SOAP Envelope/`Content-Type`/Action/Fault mismatch | Test through `MessageDispatcherServlet` and transport |
+| XSD-valid XML fails authorization | XSD does not enforce business or security rules | Check domain validation and WS-Security |
 
-### 13.1. Lỗi có thể do dữ liệu, không phải marshaller
+### 13.1. The Failure May Be Bad Data, Not the Marshaller
 
-Nếu request có `currency=EUR` nhưng XSD chỉ cho VND/USD, việc unmarshal thất bại khi bật validation là **hành vi đúng**. Đừng tắt schema validation để làm test qua, trừ khi hợp đồng thực sự thay đổi và đã được quản lý phiên bản.
+If a request sends `currency=EUR` when the XSD allows only `VND`/`USD`, unmarshalling failure with validation enabled is the **expected behavior**. Never disable schema validation just to make a test pass unless the contract itself officially changed and is properly versioned.
 
-### 13.2. Lỗi có thể do test quá chặt
+### 13.2. The Failure May Be an Overly Brittle Test
 
-Nếu XML sau marshal thay prefix `ord` thành `ns2` nhưng QName vẫn đúng, một test so byte thất bại là lỗi của **tiêu chí kiểm thử**. Test nên khẳng định contract semantics và XML Schema validity, không ép implementation giữ định dạng tùy ý.
+If marshalled XML swaps prefix `ord` for `ns2` while preserving the exact QName, a failing byte-comparison test is a bug in the **test assertion**. Tests should assert contract semantics and XML Schema validity, not force implementations to retain arbitrary formatting.
 
-### 13.3. Lỗi có thể do test quá lỏng
+### 13.3. The Failure May Be an Overly Permissive Test
 
-Nếu bạn chỉ assert `unmarshal(marshal(object))` không ném exception, một object có `item` rỗng hoặc `amount` sai scale có thể vẫn vượt qua nếu không validate XSD.
+If you merely assert `unmarshal(marshal(object))` throws no exception, an object with an empty `item` list or invalid `amount` scale can pass when XSD validation is off.
 
-Thêm kiểm tra giá trị từng trường, cấu trúc QName và negative cases mới phân biệt được “binding chạy được” với “binding đúng hợp đồng”.
+Adding field-by-field value assertions, QName checks, and negative cases separates "the binding runs" from "the binding honors the contract."
 
-## 14. Cách vận hành kiểm thử trong quy trình phát hành
+## 14. Operationalizing Tests in the Release Pipeline
 
-Một bộ contract regression nên được chạy khi:
+Run the contract regression suite whenever:
 
-- XSD/WSDL được chỉnh sửa.
-- XJC/JAXB runtime hoặc phiên bản Spring-WS thay đổi.
-- Mapper, `XmlAdapter`, validation interceptor hoặc `ObjectFactory`/binding customization thay đổi.
-- SOAP client được nâng phiên bản hoặc chuyển sang một công cụ tích hợp mới.
-- Cách xử lý tiền tệ, timezone, nil/optional hoặc enum thay đổi.
+- XSD/WSDL files are edited.
+- XJC/JAXB runtime or Spring-WS versions change.
+- Mappers, `XmlAdapter`s, validation interceptors, or `ObjectFactory`/binding customizations change.
+- SOAP clients upgrade or switch integration tooling.
+- Handling of currency, timezones, nil/optional fields, or enums changes.
 
-Khi xem kết quả CI:
+In CI checks:
 
-1. Kiểm tra XSD compile được và không bị thiếu import.
-2. Chạy toàn bộ fixture hợp lệ/không hợp lệ.
-3. Chạy round-trip hai chiều và so ngữ nghĩa.
-4. Chạy test SOAP endpoint/response/Fault.
-5. Chạy một tập interoperability tests đại diện khi thay đổi giao thức hoặc binding.
-6. Nếu phát hiện breaking change, quản lý namespace/WSDL version và migration thay vì điều chỉnh test để bỏ qua lỗi.
+1. Verify XSDs compile cleanly with zero missing imports.
+2. Run all valid and invalid fixtures.
+3. Run bidirectional round-trips with semantic comparisons.
+4. Run SOAP endpoint/response/Fault tests.
+5. Run a representative interoperability test suite whenever protocols or bindings change.
+6. If a breaking change surfaces, manage namespace/WSDL versioning and migration rather than weakening tests to pass.
 
-Nên lưu **WSDL/XSD đã công bố** cùng bộ fixtures để phát hiện việc code mới vô tình thay đổi hợp đồng mà client cũ phụ thuộc. Với dữ liệu sản xuất dùng làm test, cần ẩn danh hóa thông tin khách hàng và không lưu token, chữ ký hay khóa riêng vào fixture.
+Archive **published WSDLs/XSDs** alongside fixtures to catch unintended contract drift that breaks older clients. When deriving fixtures from production traffic, anonymize customer data and never commit tokens, signatures, or private keys into fixtures.
 
-## 15. Bài thực hành tổng hợp
+## 15. Comprehensive Practice Exercise
 
-Cho XSD `SubmitOrderRequest` ở phần 3, hãy xây một bộ test tối thiểu gồm:
+For section 3's `SubmitOrderRequest` XSD, build a minimal test suite covering:
 
-1. **Baseline:** đầy đủ các trường required, một item, note có Unicode.
-2. **Amount boundaries:** 0.01, 9999999999.99, 0, -1, 1.231.
-3. **List boundaries:** 0, 1, 3, 4 items; quantity 1, 50, 0, 51.
-4. **Optional/nil:** note vắng mặt, nil, rỗng và có dữ liệu.
-5. **DateTime:** một giá trị `+07:00`, một giá trị `Z` cùng instant, một giá trị không có offset nếu contract cho phép.
-6. **QName:** đổi prefix vẫn pass; đổi target namespace sang v2 phải fail với schema v1.
-7. **Schema structure:** bỏ correlationId, đổi thứ tự element, gửi nil cho amount.
-8. **Hai chiều:** tạo object Java ở biên hợp lệ rồi marshal/unmarshal; dùng XML fixture độc lập rồi unmarshal/marshal.
-9. **SOAP integration:** gửi request sai XSD qua Spring-WS; xác nhận SOAP Fault và endpoint không xử lý nghiệp vụ.
-10. **Client độc lập:** dùng công cụ không dùng chính JAXB classes của server để nhận được response hợp lệ.
+1. **Baseline:** all required fields populated, one item, `note` with Unicode text.
+2. **Amount boundaries:** `0.01`, `9999999999.99`, `0`, `-1`, `1.231`.
+3. **List boundaries:** 0, 1, 3, 4 items; quantities 1, 50, 0, 51.
+4. **Optional/nil:** `note` absent, nil, empty, and populated.
+5. **DateTime:** one `+07:00` value, one `Z` value representing the same instant, and one offset-less value if permitted by the contract.
+6. **QName:** prefix swap passes; v2 target namespace fails against v1 schema.
+7. **Schema structure:** omit `correlationId`, swap element order, send nil for `amount`.
+8. **Bidirectional:** build Java objects at valid boundaries and marshal/unmarshal; use independent XML fixtures and unmarshal/marshal.
+9. **SOAP integration:** send an XSD-invalid request through Spring-WS; verify the SOAP Fault and confirm the endpoint never runs business logic.
+10. **Independent client:** use a tool that does not share the server's JAXB classes to send requests and read valid responses.
 
-Với mỗi ca, ghi ba thông tin: **dữ liệu đầu vào**, **kỳ vọng theo XSD**, **kỳ vọng sau JAXB/domain mapper**. Kết quả “pass” phải được định nghĩa rõ, tránh test chỉ kiểm tra không phát sinh exception.
+For every case, record three details: **input data**, **XSD expectation**, and **post-JAXB/domain-mapper expectation**. Define "pass" explicitly rather than merely checking that no exception was thrown.
 
-## 16. Checklist trước khi chấp nhận một thay đổi OXM
+## 16. Checklist Before Accepting an OXM Change
 
-- [ ] Đã compile và cố định đúng version XSD/WSDL cần kiểm thử.
-- [ ] Có XML fixtures độc lập từ contract, không chỉ do chính marshaller sinh.
-- [ ] Đã test cả **Java → XML → Java** và **XML → Java → XML**.
-- [ ] Root QName và namespace của child elements đúng.
-- [ ] Min/max, enum, pattern, precision/scale, cardinality đều có positive/negative cases.
-- [ ] Trạng thái absent/nil/empty được bảo toàn nếu nghiệp vụ phân biệt.
-- [ ] Thời gian có/không offset được xử lý theo chính sách rõ ràng.
-- [ ] XML sau marshal tiếp tục hợp XSD.
-- [ ] Java object vi phạm XSD bị phát hiện trước khi phát hành SOAP response.
-- [ ] Không dùng so chuỗi XML từng byte thay cho semantic comparison.
-- [ ] Đã kiểm tra SOAP validation/Fault và ít nhất một client độc lập ở các điểm tích hợp trọng yếu.
-- [ ] Không thay đổi hợp đồng công khai âm thầm chỉ vì refactor JAXB hoặc Java domain model.
+- [ ] Target XSD/WSDL version is compiled and pinned for testing.
+- [ ] Independent XML fixtures exist from the contract, not solely generated by the marshaller itself.
+- [ ] Both **Java → XML → Java** and **XML → Java → XML** directions are tested.
+- [ ] Root QNames and child element namespaces are verified.
+- [ ] Min/max, enums, patterns, precision/scale, and cardinality all have positive and negative cases.
+- [ ] Absent/nil/empty states are preserved if business logic distinguishes them.
+- [ ] Timestamps with and without offsets follow an explicit policy.
+- [ ] Marshalled XML remains XSD-valid.
+- [ ] XSD-violating Java objects are caught before emitting SOAP responses.
+- [ ] Semantic XML comparison is used instead of byte-for-byte string matching.
+- [ ] SOAP validation/Faults and at least one independent client are tested at key integration boundaries.
+- [ ] Public contracts are never silently altered merely due to refactoring JAXB or Java domain models.
 
-## 17. Ghi nhớ
+## 17. Key Takeaways
 
-- **Round-trip hai chiều là phép kiểm tra dữ liệu đi qua ranh giới Java–XML**, nhưng không tự chứng minh tất cả quy tắc XSD đã được bảo vệ nếu không có validation.
-- **Kiểm thử từ XML fixture độc lập** là cách tốt để phát hiện các tình huống mà Java object dễ bỏ qua, nhất là namespace, enum lạ và absent/nil/empty.
-- **Giá trị tương đương không đòi XML giống byte-for-byte.** So QName, cấu trúc, datatype và ý nghĩa theo hợp đồng.
-- **BigDecimal, XMLGregorianCalendar/adapter, JAXBElement và live List** cần những phép assert phù hợp với kiểu và semantics riêng.
-- **Spring OXM, XSD validation, Spring-WS endpoint và SOAP client** là các lớp khác nhau; cần kiểm thử tương ứng.
-- **Contract-first** yêu cầu giữ WSDL/XSD làm nguồn sự thật khi tích hợp nhiều hệ thống và kiểm tra tính tương thích trước khi thay đổi JAXB binding.
+- **Bidirectional round-trips test data crossing the Java–XML boundary**, yet do not prove all XSD rules are enforced unless validation is active.
+- **Testing from independent XML fixtures** catches bugs that Java objects easily mask—especially namespaces, unknown enums, and absent/nil/empty states.
+- **Value equivalence does not require byte-for-byte identical XML.** Compare QNames, structure, data types, and contract semantics.
+- **`BigDecimal`, `XMLGregorianCalendar`/adapters, `JAXBElement`, and live `List`s** require assertions tailored to their specific types and semantics.
+- **Spring OXM, XSD validation, Spring-WS endpoints, and SOAP clients** are separate layers and must each be tested accordingly.
+- **Contract-first** means keeping WSDL/XSD as the source of truth across integrated systems and verifying compatibility before changing JAXB bindings.
 
-**Câu hỏi tự kiểm tra:** Một test `unmarshal(marshal(request))` chạy thành công, nhưng `request.getItem()` rỗng dù XSD quy định `minOccurs="1"`. Vì sao test này chưa chứng minh XML hợp đồng đúng? Bạn sẽ thêm những kiểm tra nào ở tầng JAXB, XML Schema và Spring-WS để chắc chắn request sai bị từ chối và không được xử lý nghiệp vụ?
-
+**Self-check question:** A test running `unmarshal(marshal(request))` succeeds, yet `request.getItem()` is empty even though the XSD specifies `minOccurs="1"`. Why does this test fail to prove the XML complies with the contract? What checks would you add at the JAXB, XML Schema, and Spring-WS layers to ensure invalid requests are rejected before reaching business logic?

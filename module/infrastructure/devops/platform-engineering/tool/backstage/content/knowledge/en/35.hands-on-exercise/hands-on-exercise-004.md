@@ -1,97 +1,97 @@
-# Kết nối đăng nhập tổ chức và kiểm thử hai vai trò truy cập
+# Connecting Organizational Sign-In and Testing Two Access Roles
 
-## 1. Mục tiêu và kết quả cần đạt
+## 1. Objectives and Expected Outcomes
 
-Trong Backstage, đăng nhập bằng tài khoản tổ chức giúp nhân viên dùng một danh tính thống nhất để truy cập Developer Portal. Tuy nhiên, đăng nhập thành công chưa có nghĩa người dùng được phép thực hiện mọi thao tác. Portal còn cần ánh xạ danh tính bên ngoài thành User trong Software Catalog, xác định nhóm mà người dùng thuộc về và áp dụng chính sách cho từng hành động.
+In Backstage, signing in with an organizational account allows employees to use a unified identity to access the Developer Portal. However, a successful login does not mean the user is allowed to perform every action. The portal also needs to map the external identity to a User in the Software Catalog, determine which groups the user belongs to, and apply policies to each action.
 
-Bài thực hành này sử dụng **Microsoft Entra ID** làm nhà cung cấp đăng nhập minh họa. Bạn sẽ kết nối Backstage với Entra ID, ánh xạ tài khoản Entra ID vào User entity, khai báo hai nhóm **developers** và **platform-admins**, rồi dùng Permission Framework để kiểm thử hai vai trò.
+This hands-on exercise uses **Microsoft Entra ID** as an illustrative sign-in provider. You will connect Backstage to Entra ID, map Entra ID accounts to User entities, declare two groups **developers** and **platform-admins**, and use the Permission Framework to test both roles.
 
-Sau khi hoàn thành, bạn có thể:
+After completing this exercise, you will be able to:
 
-- Đăng ký ứng dụng Backstage trong Microsoft Entra ID và cấu hình callback.
-- Bật Microsoft authentication provider ở backend và sign-in page ở frontend.
-- Ánh xạ danh tính Entra ID sang User entity bằng định danh ổn định.
-- Đưa membership của tổ chức vào Group/User trong Software Catalog.
-- Viết permission policy phân biệt Developer và Platform Admin.
-- Kiểm thử quyền đọc, tạo và xóa Catalog entity bằng hai tài khoản khác nhau.
-- Phân biệt lỗi xác thực, lỗi ánh xạ danh tính và lỗi phân quyền.
+- Register a Backstage application in Microsoft Entra ID and configure callbacks.
+- Enable the Microsoft authentication provider on the backend and the sign-in page on the frontend.
+- Map Entra ID identities to User entities using a stable identifier.
+- Bring organizational memberships into Groups/Users in the Software Catalog.
+- Write a permission policy distinguishing Developer and Platform Admin.
+- Test read, create, and delete Catalog entity permissions using two different accounts.
+- Distinguish authentication errors, identity mapping errors, and authorization errors.
 
-### Mô hình thực hành
+### Practice Model
 
-| Vai trò | Quyền trong bài lab |
+| Role | Permissions in the Lab |
 |---|---|
-| Developer | Đăng nhập, xem Software Catalog và đăng ký entity thử nghiệm |
-| Platform Admin | Có toàn bộ quyền của Developer và được phép xóa entity thử nghiệm |
-| Người không thuộc tổ chức/không có User entity | Không được cấp danh tính Backstage qua resolver của bài lab |
+| Developer | Sign in, view the Software Catalog, and register test entities |
+| Platform Admin | Has all Developer permissions and is allowed to delete test entities |
+| Person outside the organization / without a User entity | Not granted a Backstage identity by this lab's resolver |
 
-Hai vai trò được biểu diễn bằng Group trong Catalog. Tên vai trò trong bài là quy ước của tổ chức; Backstage không tự biến Group thành RBAC chỉ bằng cách tạo entity. Permission policy phải đọc membership và quyết định ALLOW hoặc DENY.
+The two roles are represented by Groups in the Catalog. The role names in this exercise follow organizational convention; Backstage does not automatically turn a Group into RBAC simply by creating an entity. A permission policy must read memberships and decide `ALLOW` or `DENY`.
 
-## 2. Hiểu luồng xác thực và phân quyền
+## 2. Understanding the Authentication and Authorization Flow
 
-Có ba lớp cần nối đúng:
+There are three layers that must be wired correctly:
 
-1. **Identity Provider (IdP):** Microsoft Entra ID xác minh tài khoản, mật khẩu, MFA và chính sách đăng nhập của tổ chức.
-2. **Backstage identity:** Auth backend ánh xạ tài khoản Entra ID thành một User entity trong Software Catalog, rồi cấp Backstage token cho frontend và các plugin.
-3. **Authorization:** Permission Framework nhận yêu cầu thực hiện một hành động, đọc danh tính và membership, sau đó trả quyết định cho plugin backend.
+1. **Identity Provider (IdP):** Microsoft Entra ID verifies accounts, passwords, MFA, and organizational sign-in policies.
+2. **Backstage identity:** The Auth backend maps an Entra ID account to a User entity in the Software Catalog, then issues a Backstage token for the frontend and plugins.
+3. **Authorization:** The Permission Framework receives a request to perform an action, reads the identity and memberships, and returns a decision to the plugin backend.
 
 ~~~mermaid
 flowchart TD
-    U[Nhân viên] -->|Sign in| E[Microsoft Entra ID]
+    U[Employee] -->|Sign in| E[Microsoft Entra ID]
     E -->|OAuth identity| A[Backstage Auth Backend]
     A -->|Resolver: Entra Object ID| C[Software Catalog]
     C -->|User + Group membership| I[Backstage identity]
     I --> P[Permission Framework]
     P -->|ALLOW / DENY| B[Catalog / plugin backend]
-    B --> R[API response và giao diện]
+    B --> R[API response and UI]
 ~~~
 
-Luồng này giúp tách ba câu hỏi:
+This flow separates three questions:
 
-- **Authentication:** Người đăng nhập là ai?
-- **Identity resolution:** Tài khoản bên ngoài tương ứng với User nào trong Backstage?
-- **Authorization:** User đó được phép thực hiện hành động nào?
+- **Authentication:** Who is signing in?
+- **Identity resolution:** Which User in Backstage corresponds to the external account?
+- **Authorization:** Which actions is that User allowed to perform?
 
-Ví dụ, Entra ID xác minh thành công tài khoản **dev.alex@company.example**. Resolver tìm User entity có Entra Object ID tương ứng. Catalog cho biết User thuộc **group:default/developers**. Permission policy cho phép đọc và tạo entity nhưng từ chối xóa entity.
+For example, Entra ID successfully verifies account **dev.alex@company.example**. The resolver finds the User entity with the matching Entra Object ID. The Catalog indicates the User belongs to **group:default/developers**. The permission policy allows reading and creating entities, but denies deleting entities.
 
-Nếu chỉ cấu hình OAuth mà không có sign-in resolver, Backstage chưa biết phải gắn phiên đăng nhập với User nào. Nếu resolver hoạt động nhưng không có Group membership, policy không thể phân biệt hai vai trò. Nếu frontend ẩn nút nhưng backend không kiểm tra permission, người dùng vẫn có thể thử gọi API trực tiếp.
+If you only configure OAuth without a sign-in resolver, Backstage does not know which User to bind the sign-in session to. If the resolver works but there is no Group membership, the policy cannot distinguish between the two roles. If the frontend hides a button without backend permission checks, a user can still try calling the API directly.
 
-## 3. Chuẩn bị hai tài khoản và nhóm thử nghiệm
+## 3. Preparing Two Test Accounts and Groups
 
-Chuẩn bị hai tài khoản test trong tenant Entra ID:
+Prepare two test accounts in the Entra ID tenant:
 
-- **dev.alex@company.example:** thành viên nhóm Backstage Developers.
-- **admin.sam@company.example:** thành viên nhóm Backstage Platform Admins.
+- **dev.alex@company.example:** member of the Backstage Developers group.
+- **admin.sam@company.example:** member of the Backstage Platform Admins group.
 
-Tạo hai nhóm tương ứng trong Entra ID hoặc trong nguồn dữ liệu tổ chức đang đồng bộ vào Catalog:
+Create two corresponding groups in Entra ID or in the organizational data source synced into the Catalog:
 
-| Nhóm trong Entra ID | Entity reference dùng trong policy | Thành viên |
+| Group in Entra ID | Entity reference used in policy | Member |
 |---|---|---|
 | Backstage Developers | group:default/developers | dev.alex |
 | Backstage Platform Admins | group:default/platform-admins | admin.sam |
 
-Dùng hai tài khoản thử nghiệm riêng, không dùng tài khoản quản trị tenant hoặc tài khoản production có quyền rộng. Ghi lại Object ID của từng người dùng trong Entra ID. Resolver sẽ dùng Object ID để ánh xạ danh tính.
+Use two dedicated test accounts; do not use tenant admin accounts or broad-privilege production accounts. Record the Object ID of each user in Entra ID. The resolver will use the Object ID to map identities.
 
-Trong bài lab, các Group và User entity có thể được khai báo trong file YAML của Catalog để kiểm tra luồng trước. Khi triển khai thực tế, nên đồng bộ chúng từ nguồn dữ liệu tổ chức như Microsoft Graph hoặc một Org Entity Provider phù hợp.
+In this lab, Group and User entities can be declared in a Catalog YAML file to test the flow first. In real deployments, synchronize them from an organizational data source such as Microsoft Graph or an appropriate Org Entity Provider.
 
-## 4. Đăng ký ứng dụng Backstage trong Microsoft Entra ID
+## 4. Registering the Backstage Application in Microsoft Entra ID
 
-Mở Azure Portal và vào **Microsoft Entra ID → App registrations**. Chọn một App Registration đã được cấp cho Backstage hoặc tạo ứng dụng mới theo quy trình của tổ chức.
+Open the Azure Portal and go to **Microsoft Entra ID → App registrations**. Select an App Registration provisioned for Backstage or create a new application according to organizational procedures.
 
-Trong phần Authentication:
+In the Authentication section:
 
-1. Thêm platform loại **Web**.
-2. Đặt Redirect URI cho môi trường local:
+1. Add a **Web** platform.
+2. Set the Redirect URI for the local environment:
 
    http://localhost:7007/api/auth/microsoft/handler/frame
 
-3. Khi triển khai production, thêm callback URI chính xác của backend production, ví dụ:
+3. For production deployments, add the exact callback URI of the production backend, for example:
 
    https://backstage.company.example/api/auth/microsoft/handler/frame
 
-4. Không bật Implicit grant hoặc Hybrid flow cho cấu hình này.
-5. Lưu lại Application (client) ID và Directory (tenant) ID.
+4. Do not enable Implicit grant or Hybrid flows for this configuration.
+5. Save the Application (client) ID and Directory (tenant) ID.
 
-Trong **API permissions**, thêm các delegated permissions của Microsoft Graph mà Microsoft provider cần:
+Under **API permissions**, add the Microsoft Graph delegated permissions required by the Microsoft provider:
 
 - email
 - offline_access
@@ -99,28 +99,28 @@ Trong **API permissions**, thêm các delegated permissions của Microsoft Grap
 - profile
 - User.Read
 
-Nếu tenant yêu cầu admin consent, nhờ quản trị viên cấp consent theo quy trình của tổ chức. Tạo client secret trong **Certificates & secrets** và lưu secret trong secret manager hoặc biến môi trường của môi trường chạy Backstage. Không commit client secret vào Git.
+If the tenant requires admin consent, ask an administrator to grant consent following organizational procedures. Create a client secret under **Certificates & secrets** and store it in a secret manager or environment variable in the Backstage runtime environment. Do not commit the client secret to Git.
 
-Backend cần truy cập được các endpoint Microsoft sử dụng trong luồng xác thực và lấy hồ sơ người dùng, thường gồm **login.microsoftonline.com** và **graph.microsoft.com**. Nếu mạng outbound bị giới hạn, hãy kiểm tra firewall/proxy trước khi thử đăng nhập.
+The backend needs access to the Microsoft endpoints used in the authentication flow and user profile retrieval, typically including **login.microsoftonline.com** and **graph.microsoft.com**. If outbound network access is restricted, check firewall/proxy settings before testing sign-in.
 
-## 5. Cài và cấu hình Microsoft Auth Provider ở backend
+## 5. Installing and Configuring the Microsoft Auth Provider on the Backend
 
-Tại thư mục gốc Backstage, cài provider module:
+At the Backstage root directory, install the provider module:
 
 ~~~bash
 yarn --cwd packages/backend add @backstage/plugin-auth-backend-module-microsoft-provider
 ~~~
 
-Trong **packages/backend/src/index.ts**, đăng ký Auth backend và Microsoft provider:
+In **packages/backend/src/index.ts**, register the Auth backend and the Microsoft provider:
 
 ~~~ts
 backend.add(import('@backstage/plugin-auth-backend'));
 backend.add(import('@backstage/plugin-auth-backend-module-microsoft-provider'));
 ~~~
 
-Nếu Auth backend đã được đăng ký, giữ một đăng ký duy nhất và chỉ thêm module Microsoft provider.
+If the Auth backend is already registered, keep a single registration and only add the Microsoft provider module.
 
-Thêm cấu hình sau vào **app-config.yaml**:
+Add the following configuration to **app-config.yaml**:
 
 ~~~yaml
 auth:
@@ -136,19 +136,19 @@ auth:
             - resolver: userIdMatchingUserEntityAnnotation
 ~~~
 
-Ba biến môi trường phải lấy từ App Registration:
+The three environment variables must come from the App Registration:
 
 - **AZURE_CLIENT_ID:** Application (client) ID.
 - **AZURE_CLIENT_SECRET:** client secret.
 - **AZURE_TENANT_ID:** Directory (tenant) ID.
 
-**userIdMatchingUserEntityAnnotation** tìm User entity dựa trên annotation **graph.microsoft.com/user-id**. Cách ánh xạ bằng Object ID ổn định hơn việc dựa trên tên hiển thị hoặc email có thể thay đổi. User entity phải được nạp vào Catalog trước khi tài khoản đăng nhập lần đầu.
+**userIdMatchingUserEntityAnnotation** finds the User entity based on the **graph.microsoft.com/user-id** annotation. Mapping by Object ID is more stable than relying on display names or emails that can change. The User entity must be ingested into the Catalog before the account's first sign-in.
 
-Trong production, đổi **auth.environment** sang tên môi trường tương ứng và cấu hình block provider cùng tên. Đặt secret bằng secret manager hoặc environment injection của nền tảng triển khai. Không bật guest sign-in trong production nếu mục tiêu là chỉ cho nhân viên tổ chức truy cập.
+In production, change **auth.environment** to the corresponding environment name and configure a provider block with the same name. Provide secrets via the deployment platform's secret manager or environment injection. Do not enable guest sign-in in production if the goal is to restrict access to organizational employees only.
 
-## 6. Thêm Microsoft sign-in vào frontend
+## 6. Adding Microsoft Sign-In to the Frontend
 
-Với ứng dụng dùng New Frontend System, mở **packages/app/src/App.tsx** và thêm các import:
+For applications using the New Frontend System, open **packages/app/src/App.tsx** and add the imports:
 
 ~~~tsx
 import { createApp } from '@backstage/frontend-defaults';
@@ -158,7 +158,7 @@ import { SignInPageBlueprint } from '@backstage/plugin-app-react';
 import { createFrontendModule } from '@backstage/frontend-plugin-api';
 ~~~
 
-Tạo SignInPage extension:
+Create the `SignInPage` extension:
 
 ~~~tsx
 const signInPage = SignInPageBlueprint.make({
@@ -169,7 +169,7 @@ const signInPage = SignInPageBlueprint.make({
         provider={{
           id: 'microsoft-auth-provider',
           title: 'Microsoft Entra ID',
-          message: 'Đăng nhập bằng tài khoản tổ chức',
+          message: 'Sign in with your organizational account',
           apiRef: microsoftAuthApiRef,
         }}
       />
@@ -178,7 +178,7 @@ const signInPage = SignInPageBlueprint.make({
 });
 ~~~
 
-Đăng ký extension trong **createApp**, giữ lại các feature hiện có của ứng dụng:
+Register the extension in **createApp**, keeping the existing application features:
 
 ~~~tsx
 export default createApp({
@@ -193,22 +193,22 @@ export default createApp({
 });
 ~~~
 
-**catalogPlugin** và **navModule** ở đây là các feature hiện có của ứng dụng; không thay thế hoặc xóa các feature khác chỉ để thêm sign-in page. Nếu dự án vẫn dùng frontend system cũ, cách khai báo SignInPage sẽ khác; hãy dùng hướng dẫn tương ứng với cấu trúc ứng dụng đang chạy.
+Here **catalogPlugin** and **navModule** represent existing features of the application; do not replace or remove other features just to add the sign-in page. If the project still uses the legacy frontend system, the way `SignInPage` is declared differs; use the guide matching the running application structure.
 
-Sau khi cấu hình, trang đăng nhập phải hiển thị lựa chọn **Microsoft Entra ID**. Khi người dùng chọn, trình duyệt chuyển sang Entra ID, hoàn tất xác thực và quay về callback của Backstage.
+Once configured, the sign-in page should display the **Microsoft Entra ID** option. When the user selects it, the browser redirects to Entra ID, completes authentication, and returns to Backstage's callback.
 
-## 7. Tạo User và Group entity trong Software Catalog
+## 7. Creating User and Group Entities in the Software Catalog
 
-### 7.1. Khai báo Group
+### 7.1. Declaring Groups
 
-Trong ví dụ local, tạo file **examples/org.yaml**:
+In the local example, create the file **examples/org.yaml**:
 
 ~~~yaml
 apiVersion: backstage.io/v1alpha1
 kind: Group
 metadata:
   name: developers
-  description: Kỹ sư phát triển phần mềm
+  description: Software development engineers
 spec:
   type: team
   children: []
@@ -217,15 +217,15 @@ apiVersion: backstage.io/v1alpha1
 kind: Group
 metadata:
   name: platform-admins
-  description: Quản trị viên nền tảng Backstage
+  description: Backstage platform administrators
 spec:
   type: team
   children: []
 ~~~
 
-### 7.2. Khai báo hai User
+### 7.2. Declaring Two Users
 
-Thêm hai User entity vào cùng file. Thay các giá trị Object ID bằng ID thật của tài khoản test trong tenant:
+Add two User entities to the same file. Replace the Object ID placeholders with the real IDs of the test accounts in the tenant:
 
 ~~~yaml
 ---
@@ -256,15 +256,15 @@ spec:
     - platform-admins
 ~~~
 
-**spec.memberOf** khai báo các Group mà User trực tiếp thuộc về. Khi resolver tìm được User, Backstage có thể dùng quan hệ membership để tạo ownership references cho danh tính đã đăng nhập. Policy ở phần tiếp theo sẽ kiểm tra các entity reference đầy đủ như **group:default/developers**.
+**spec.memberOf** declares the Groups that the User directly belongs to. When the resolver finds the User, Backstage can use membership relations to generate ownership references for the signed-in identity. The policy in the next section will check full entity references such as **group:default/developers**.
 
-Trong bài lab, hãy gán thành viên trực tiếp vào hai nhóm. Resolver mặc định lấy các Group mà User có quan hệ **memberOf** trực tiếp; nếu tổ chức dùng nhóm lồng nhau, cần cấu hình nguồn đồng bộ hoặc custom resolver để đưa membership bắc cầu vào identity claims.
+In this lab, assign members directly to the two groups. The default resolver retrieves Groups where the User has a direct **memberOf** relation; if the organization uses nested groups, configure the sync source or a custom resolver to include transitive memberships in identity claims.
 
-Không đưa người dùng vào nhóm quyền cao bằng cách sửa file tùy ý trong production. Membership phải đến từ nguồn tổ chức được quản trị và có audit.
+Do not place users into high-privilege groups by arbitrarily editing files in production. Memberships must come from a governed and audited organizational source.
 
-### 7.3. Nạp file tổ chức vào Catalog
+### 7.3. Ingesting the Organization File into the Catalog
 
-Nếu dùng file local để thực hành, khai báo location trong **app-config.yaml**:
+If using a local file for practice, declare the location in **app-config.yaml**:
 
 ~~~yaml
 catalog:
@@ -275,26 +275,26 @@ catalog:
       target: ../../examples/org.yaml
 ~~~
 
-Khi khai báo **catalog.rules**, danh sách mới thay thế danh sách mặc định. Vì vậy cần giữ các kind mặc định mà ứng dụng vẫn sử dụng, rồi bổ sung **User** và **Group**. Đường dẫn **target** phải được điều chỉnh theo vị trí thực tế của **app-config.yaml** trong repository.
+When **catalog.rules** is declared, the new list replaces the default list. Therefore, keep the default kinds still used by the application, and add **User** and **Group**. The **target** path must be adjusted based on the actual location of **app-config.yaml** in the repository.
 
-Khởi động Backstage và kiểm tra Catalog có hai Group và hai User. Mở từng User để xác nhận quan hệ **memberOf** trỏ đúng Group. Nếu User chưa có membership, việc đăng nhập có thể thành công nhưng policy sẽ không nhận ra vai trò.
+Start Backstage and verify that the Catalog has the two Groups and two Users. Open each User to confirm that the **memberOf** relation points to the correct Group. If a User has no membership, login may succeed, but the policy will not recognize the role.
 
-### 7.4. Đồng bộ từ Microsoft Graph trong môi trường tổ chức
+### 7.4. Syncing from Microsoft Graph in an Organizational Environment
 
-Thay vì duy trì file YAML thủ công, có thể cài Org Entity Provider:
+Instead of maintaining a YAML file manually, you can install the Org Entity Provider:
 
 ~~~bash
 yarn --cwd packages/backend add @backstage/plugin-catalog-backend-module-msgraph
 ~~~
 
-Đăng ký module:
+Register the modules:
 
 ~~~ts
 backend.add(import('@backstage/plugin-catalog-backend'));
 backend.add(import('@backstage/plugin-catalog-backend-module-msgraph'));
 ~~~
 
-Cấu hình ví dụ để nhập hai nhóm thử nghiệm và thành viên của chúng:
+Example configuration to ingest the two test groups and their members:
 
 ~~~yaml
 catalog:
@@ -315,49 +315,49 @@ catalog:
           timeout: PT50M
 ~~~
 
-Org Entity Provider cần quyền Microsoft Graph phù hợp. Với App Registration dùng để đồng bộ, các quyền Application thường cần gồm **GroupMember.Read.All** và **User.Read.All**, cùng admin consent nếu tenant yêu cầu. Có thể dùng Managed Identity ở nền tảng hỗ trợ để tránh lưu client secret.
+The Org Entity Provider requires appropriate Microsoft Graph permissions. For the App Registration used to sync, required Application permissions typically include **GroupMember.Read.All** and **User.Read.All**, along with admin consent if required by the tenant. Managed Identity can be used on supported platforms to avoid storing client secrets.
 
-Sau lần đồng bộ đầu tiên, mở Catalog và xác minh:
+After the first sync, open the Catalog and verify:
 
-- Hai Group được nhập với entity reference đúng.
-- Hai User test đã được nhập.
-- Mỗi User có quan hệ membership tới đúng Group.
-- Annotation **graph.microsoft.com/user-id** của User khớp Object ID từ Entra ID.
+- Both Groups are ingested with the correct entity references.
+- Both test Users are ingested.
+- Each User has a membership relation to the correct Group.
+- Each User's **graph.microsoft.com/user-id** annotation matches the Object ID from Entra ID.
 
-Tên Group được provider chuyển thành entity name theo transformer của phiên bản đang dùng. Nếu tên được sinh khác **developers** hoặc **platform-admins**, hãy điều chỉnh policy theo entity reference thực tế hoặc chuẩn hóa tên bằng transformer. Không đoán tên group từ display name.
+Group names are converted into entity names by the provider according to the installed version's transformer. If the generated names differ from **developers** or **platform-admins**, adjust the policy to match the actual entity references or normalize names using a transformer. Do not guess group names from display names.
 
-Với tenant lớn, cân nhắc incremental ingestion để tránh nạp toàn bộ danh bạ vào bộ nhớ mỗi lần đồng bộ. Hãy lọc phạm vi người dùng và nhóm cần thiết thay vì nhập mọi đối tượng nếu portal chỉ phục vụ một bộ phận.
+For large tenants, consider incremental ingestion to avoid loading the entire directory into memory on every sync. Filter the scope of users and groups as needed rather than importing every object if the portal only serves a subset of the organization.
 
-## 8. Bật Permission Framework và tạo policy cho hai vai trò
+## 8. Enabling the Permission Framework and Creating a Two-Role Policy
 
-### 8.1. Bật permission backend
+### 8.1. Enabling the Permission Backend
 
-Trong **app-config.yaml**, bật permission framework:
+In **app-config.yaml**, enable the permission framework:
 
 ~~~yaml
 permission:
   enabled: true
 ~~~
 
-Đảm bảo backend đã đăng ký **@backstage/plugin-permission-backend**. Tạo custom permission policy module bằng lệnh:
+Ensure the backend has **@backstage/plugin-permission-backend** registered. Generate a custom permission policy module using:
 
 ~~~bash
 yarn new --select permission-policy-module
 ~~~
 
-Nếu Permission backend chưa được đăng ký, thêm vào **packages/backend/src/index.ts**:
+If the Permission backend is not registered yet, add it to **packages/backend/src/index.ts**:
 
 ~~~ts
 backend.add(import('@backstage/plugin-permission-backend'));
 ~~~
 
-Chọn module ID **custom** khi CLI hỏi. Đăng ký module policy do CLI tạo trong backend bằng đúng import path/package name được scaffold sinh ra; không tự đoán tên package. Dùng policy class do scaffold tạo ra và thay phần **handle** bằng logic của bài thực hành.
+Choose module ID **custom** when prompted by the CLI. Register the CLI-generated policy module in the backend using the exact import path/package name scaffolded; do not guess the package name. Use the scaffolded policy class and replace the **handle** method with the logic for this exercise.
 
-Nếu backend đang đăng ký **@backstage/plugin-permission-backend-module-allow-all-policy**, hãy gỡ module allow-all khi chuyển sang custom policy. Không để policy allow-all tiếp tục xử lý request thay cho policy mới.
+If the backend currently registers **@backstage/plugin-permission-backend-module-allow-all-policy**, remove the allow-all module when switching to the custom policy. Do not leave the allow-all policy handling requests instead of the new policy.
 
-### 8.2. Policy đọc Group membership
+### 8.2. Policy Reading Group Membership
 
-Trong file policy của module vừa tạo, dùng ví dụ sau. Các permission của Catalog được import từ alpha entrypoint; kiểm tra chúng có trong phiên bản Backstage của dự án trước khi build:
+In the policy file of the newly created module, use the following example. Catalog permissions are imported from the alpha entrypoint; verify they exist in your project's Backstage version before building:
 
 ~~~ts
 import { UserInfoService } from '@backstage/backend-plugin-api';
@@ -425,147 +425,147 @@ export class CustomPolicy implements PermissionPolicy {
 }
 ~~~
 
-Scaffold của permission policy module cung cấp **UserInfoService** cho policy class. **getUserInfo** trả về danh tính Backstage cùng **ownershipEntityRefs**, trong đó có User entity và các Group membership trực tiếp đã được resolver xác định.
+The scaffolded permission policy module provides **UserInfoService** to the policy class. **getUserInfo** returns the Backstage identity along with **ownershipEntityRefs**, which include the User entity and direct Group memberships determined by the resolver.
 
-Policy trên áp dụng ba quyết định:
+The policy above enforces three decisions:
 
-- **catalogEntityReadPermission:** cả hai vai trò được đọc Catalog.
-- **catalogEntityCreatePermission:** Developer và Platform Admin được tạo/đăng ký entity.
-- **catalogEntityDeletePermission:** chỉ Platform Admin được xóa entity.
+- **catalogEntityReadPermission:** both roles can read the Catalog.
+- **catalogEntityCreatePermission:** Developer and Platform Admin can create/register entities.
+- **catalogEntityDeletePermission:** only Platform Admin can delete entities.
 
-Các permission khác bị từ chối trong ví dụ để tránh vô tình mở quyền ngoài phạm vi bài lab. Khi triển khai thực tế, phải rà soát toàn bộ permission mà các plugin đang sử dụng, rồi bổ sung quyết định rõ ràng cho từng hành động cần thiết. Không sao chép một policy mẫu vào production mà chưa kiểm tra các plugin, API và workflow đang được bật.
+Other permissions are denied in this example to avoid accidentally opening permissions beyond the lab scope. In real deployments, review all permissions used by enabled plugins, then add explicit decisions for each required action. Do not copy a sample policy into production without inspecting the enabled plugins, APIs, and workflows.
 
-### 8.3. Đảm bảo backend thực sự thực thi policy
+### 8.3. Ensuring the Backend Actually Enforces the Policy
 
-Permission policy là nơi đưa ra quyết định; plugin backend phải tích hợp permission check để thực thi quyết định đó. Các plugin Backstage hỗ trợ Permission Framework sẽ ẩn hoặc vô hiệu hóa hành động tương ứng trên frontend và kiểm tra quyền ở backend.
+The permission policy makes decisions; backend plugins must integrate permission checks to enforce those decisions. Backstage plugins that support the Permission Framework hide or disable corresponding UI actions on the frontend and verify permissions on the backend.
 
-Không tự viết logic chỉ ẩn nút trong React. Người dùng có thể gọi API trực tiếp. Kiểm thử phải xác nhận request bị từ chối ở backend khi tài khoản không có quyền.
+Do not write custom logic that only hides buttons in React. Users can call APIs directly. Testing must confirm that requests are rejected on the backend when an account lacks permission.
 
-## 9. Chạy bài lab và kiểm thử hai tài khoản
+## 9. Running the Lab and Testing Both Accounts
 
-### 9.1. Kiểm tra cấu hình trước khi chạy
+### 9.1. Checking Configuration Before Running
 
-Chạy kiểm tra cấu hình từ thư mục gốc:
+Run configuration validation from the root directory:
 
 ~~~bash
 yarn backstage-cli config:check --strict
 ~~~
 
-Xác nhận các biến môi trường đã có trong terminal hoặc môi trường chạy:
+Verify that the environment variables are present in the terminal or runtime environment:
 
 - **AZURE_CLIENT_ID**
 - **AZURE_CLIENT_SECRET**
 - **AZURE_TENANT_ID**
 
-Khởi động Backstage:
+Start Backstage:
 
 ~~~bash
 yarn start
 ~~~
 
-Nếu thay đổi auth provider config, khởi động lại backend vì cấu hình provider không được hot reload. Mở **http://localhost:3000** và kiểm tra trang đăng nhập.
+If auth provider config changes, restart the backend because provider configuration is not hot-reloaded. Open **http://localhost:3000** and check the sign-in page.
 
-### 9.2. Kiểm thử Developer
+### 9.2. Testing Developer
 
-1. Đăng xuất khỏi Backstage.
-2. Đăng nhập bằng **dev.alex@company.example** qua Microsoft Entra ID.
-3. Xác nhận trang đăng nhập quay về Backstage và Catalog nhận đúng User **user:default/dev-alex**.
-4. Kiểm tra membership có **group:default/developers**.
-5. Mở Software Catalog và xác nhận có thể xem entity.
-6. Thử đăng ký một entity thử nghiệm nếu workflow Catalog Import được bật.
-7. Thử xóa một entity thử nghiệm được phép dùng để kiểm tra.
-8. Xác nhận thao tác xóa bị từ chối.
+1. Sign out of Backstage.
+2. Sign in with **dev.alex@company.example** via Microsoft Entra ID.
+3. Confirm the sign-in page returns to Backstage and the Catalog recognizes User **user:default/dev-alex**.
+4. Check that memberships include **group:default/developers**.
+5. Open the Software Catalog and confirm entities can be viewed.
+6. Try registering a test entity if the Catalog Import workflow is enabled.
+7. Try deleting a test entity permitted for testing.
+8. Confirm the delete action is denied.
 
-### 9.3. Kiểm thử Platform Admin
+### 9.3. Testing Platform Admin
 
-1. Đăng xuất hoàn toàn khỏi tài khoản Developer.
-2. Đăng nhập bằng **admin.sam@company.example**.
-3. Xác nhận Backstage nhận đúng User **user:default/admin-sam**.
-4. Kiểm tra membership có **group:default/platform-admins**.
-5. Xác nhận có thể xem và tạo/đăng ký entity.
-6. Thực hiện xóa một entity thử nghiệm được phép xóa.
-7. Xác nhận thao tác xóa thành công.
+1. Sign out completely from the Developer account.
+2. Sign in with **admin.sam@company.example**.
+3. Confirm Backstage recognizes User **user:default/admin-sam**.
+4. Check that memberships include **group:default/platform-admins**.
+5. Confirm entities can be viewed and created/registered.
+6. Delete a test entity permitted for deletion.
+7. Confirm the delete action succeeds.
 
-Dùng entity thử nghiệm có thể phục hồi và không ảnh hưởng tài nguyên production. Nếu entity được quản lý bởi một Location hoặc provider tự động, xóa trực tiếp có thể khiến entity xuất hiện trở lại ở lần đồng bộ sau. Chọn một entity test phù hợp với cách Catalog đang ingest dữ liệu.
+Use a recoverable test entity that does not affect production resources. If an entity is managed by a Location or automatic provider, deleting it directly may cause the entity to reappear on the next sync. Choose a test entity suited to how the Catalog is ingesting data.
 
-### 9.4. Ma trận kết quả mong đợi
+### 9.4. Expected Results Matrix
 
-| Hành động | Developer | Platform Admin |
+| Action | Developer | Platform Admin |
 |---|---|---|
-| Đăng nhập bằng Entra ID | Cho phép | Cho phép |
-| Xem Software Catalog | Cho phép | Cho phép |
-| Tạo/đăng ký entity | Cho phép | Cho phép |
-| Xóa entity thử nghiệm | Từ chối | Cho phép |
-| Gọi trực tiếp API xóa entity | Từ chối | Cho phép nếu entity đủ điều kiện |
+| Sign in with Entra ID | Allowed | Allowed |
+| View Software Catalog | Allowed | Allowed |
+| Create/register entity | Allowed | Allowed |
+| Delete test entity | Denied | Allowed |
+| Call delete entity API directly | Denied | Allowed if entity is eligible |
 
-### 9.5. Kiểm tra tài khoản ngoài nhóm
+### 9.5. Testing an Account Outside the Groups
 
-Dùng một tài khoản test khác trong tenant nhưng chưa có User entity được ánh xạ vào Catalog. Với resolver **userIdMatchingUserEntityAnnotation**, Backstage không tìm được User entity tương ứng và phải từ chối tạo Backstage identity. Kiểm tra log backend và thông báo đăng nhập để xác nhận lỗi nằm ở bước resolve identity, không phải lỗi mật khẩu hoặc kết nối Entra ID.
+Use another test account in the tenant that does not yet have a mapped User entity in the Catalog. With the **userIdMatchingUserEntityAnnotation** resolver, Backstage cannot find a corresponding User entity and must refuse to issue a Backstage identity. Check backend logs and the sign-in message to confirm the failure occurs at the identity resolution step, not from a password or Entra ID connection error.
 
-## 10. Kiểm tra bằng chứng ở frontend và backend
+## 10. Verifying Evidence on Both Frontend and Backend
 
-Không chỉ dựa vào việc nút thao tác có xuất hiện hay không. Với mỗi tài khoản, ghi lại:
+Do not rely solely on whether an action button appears or disappears. For each account, record:
 
-- Email hoặc danh tính test đã đăng nhập.
-- Entity reference của User trong Catalog.
-- Group membership trực tiếp của User.
-- Permission được yêu cầu.
-- Kết quả ALLOW hoặc DENY.
-- HTTP status hoặc thông báo mà giao diện nhận được.
+- Signed-in test email or identity.
+- User entity reference in the Catalog.
+- Direct Group memberships of the User.
+- Requested permission.
+- `ALLOW` or `DENY` result.
+- HTTP status or message received by the UI.
 
-Với Developer, thử thao tác xóa từ giao diện và gọi API backend bằng phiên đăng nhập của chính tài khoản đó. Kết quả mong đợi là backend từ chối thao tác. Với Platform Admin, dùng cùng entity thử nghiệm và xác nhận backend cho phép hành động.
+For Developer, attempt the delete operation from the UI and call the backend API using that same account's session. The expected result is that the backend denies the operation. For Platform Admin, use the same test entity and confirm the backend allows the action.
 
-Nếu policy đã trả DENY nhưng giao diện vẫn hiển thị nút, kiểm tra plugin frontend có dùng Permission Framework cho hành động đó hay không. Nếu giao diện ẩn nút nhưng API vẫn thực hiện được, plugin backend có thể chưa kiểm tra permission hoặc endpoint đang dùng không được bảo vệ. Cần sửa phần enforcement ở backend.
+If the policy returns `DENY` but the UI still shows the button, check whether the frontend plugin uses the Permission Framework for that action. If the UI hides the button but the API still succeeds, the backend plugin may not be checking permissions or the endpoint in use is unprotected. Fix enforcement on the backend.
 
-## 11. Xử lý lỗi thường gặp
+## 11. Troubleshooting Common Errors
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách kiểm tra |
+| Symptom | Common Cause | What to Check |
 |---|---|---|
-| provider is not configured to support sign-in | Thiếu signIn.resolvers, sai tên provider hoặc sai cấu trúc YAML | Kiểm tra auth.providers.microsoft.development.signIn.resolvers và chạy config check |
-| Entra ID báo redirect URI không khớp | Callback trong App Registration khác URL backend thực tế | So sánh URI đầy đủ, scheme, host, port và path /api/auth/microsoft/handler/frame |
-| Failed to sign-in, unable to resolve user identity | Không có User entity khớp Object ID hoặc annotation sai | Kiểm tra graph.microsoft.com/user-id và Catalog entity |
-| User đăng nhập được nhưng không có quyền Admin | Group chưa được đồng bộ hoặc memberOf không chứa đúng Group | Kiểm tra entity relations và ownershipEntityRefs |
-| Mọi người đều bị từ chối | Group reference trong policy khác tên entity thực tế hoặc policy chưa được đăng ký | Kiểm tra entity ref dạng group:default/<name> và backend startup |
-| Developer vẫn xóa được entity | Permission policy chưa được gắn vào backend hoặc plugin không enforce permission | Kiểm tra permission backend, allow-all policy và request trực tiếp tới API |
-| Microsoft Graph không nhập dữ liệu | Thiếu Application permission, admin consent, outbound access hoặc filter sai | Kiểm tra GroupMember.Read.All, User.Read.All, Graph logs và OData filter |
-| Thay đổi nhóm chưa có hiệu lực | Catalog chưa đồng bộ hoặc phiên đăng nhập đang giữ identity cũ | Chờ lịch sync, kiểm tra membership rồi đăng xuất/đăng nhập lại |
+| `provider is not configured to support sign-in` | Missing `signIn.resolvers`, wrong provider name, or invalid YAML structure | Check `auth.providers.microsoft.development.signIn.resolvers` and run config check |
+| Entra ID reports redirect URI mismatch | Callback in App Registration differs from actual backend URL | Compare full URI, scheme, host, port, and path `/api/auth/microsoft/handler/frame` |
+| `Failed to sign-in, unable to resolve user identity` | No User entity matching Object ID or wrong annotation | Check `graph.microsoft.com/user-id` and Catalog entity |
+| User can sign in but lacks Admin permissions | Group not synced or `memberOf` missing the right Group | Check entity relations and `ownershipEntityRefs` |
+| Everyone is denied | Group reference in policy differs from actual entity name or policy not registered | Check entity ref format `group:default/<name>` and backend startup |
+| Developer can still delete entities | Permission policy not attached to backend or plugin not enforcing permissions | Check permission backend, allow-all policy, and direct API requests |
+| Microsoft Graph does not ingest data | Missing Application permissions, admin consent, outbound access, or wrong filter | Check `GroupMember.Read.All`, `User.Read.All`, Graph logs, and OData filter |
+| Group changes have not taken effect | Catalog not synced yet or active session holds old identity | Wait for sync schedule, check membership, then sign out and sign back in |
 
-Nếu email của người dùng thay đổi, resolver dựa trên Object ID vẫn có thể ánh xạ tới cùng User entity miễn annotation giữ nguyên. Nếu tổ chức đổi Object ID do xóa và tạo lại tài khoản, cần cập nhật nguồn Catalog theo quy trình onboarding/offboarding.
+If a user's email changes, the Object ID-based resolver can still map to the same User entity as long as the annotation remains unchanged. If the organization changes the Object ID due to deleting and recreating the account, update the Catalog source via onboarding/offboarding procedures.
 
-## 12. Bảo vệ cấu hình khi đưa vào production
+## 12. Hardening Configuration for Production
 
-- Chỉ cho phép tenant và tài khoản được tổ chức phê duyệt đăng nhập.
-- Dùng một resolver rõ ràng cho provider sign-in; tránh các resolver chồng lấn có thể ánh xạ nhiều tài khoản ngoài ý muốn.
-- Ưu tiên định danh bất biến như Entra Object ID thay vì email hoặc display name có thể đổi.
-- Đồng bộ User và Group từ nguồn tổ chức có thẩm quyền; không cho người dùng tự cấp membership của chính họ.
-- Lưu client secret trong secret manager, giới hạn quyền và có kế hoạch xoay vòng.
-- Dùng Managed Identity hoặc certificate cho Microsoft Graph sync khi nền tảng hỗ trợ.
-- Tách App Registration/identity dùng cho đăng nhập người dùng (delegated permissions) khỏi identity dùng để đồng bộ danh bạ (Application permissions) nếu quy trình vận hành cho phép.
-- Chỉ cấp quyền Graph cần thiết và lọc đúng nhóm/người dùng portal cần.
-- Bật Permission Framework và bảo đảm plugin backend thực thi permission.
-- Rà soát các plugin khác như Software Templates, TechDocs, Kubernetes và plugin nội bộ; chúng có thể có permission riêng.
-- Không dùng guest sign-in hoặc allow-all policy trong production nếu portal yêu cầu xác thực và phân quyền theo tổ chức.
-- Theo dõi đăng nhập thất bại, thay đổi membership, policy denial và thao tác quản trị nhạy cảm.
+- Allow only organization-approved tenants and accounts to sign in.
+- Use a clear resolver for provider sign-in; avoid overlapping resolvers that could map multiple accounts unintentionally.
+- Prefer immutable identifiers such as Entra Object ID over mutable emails or display names.
+- Sync Users and Groups from an authoritative organizational source; do not allow users to grant themselves memberships.
+- Store client secrets in a secret manager, restrict access, and maintain a rotation plan.
+- Use Managed Identity or certificates for Microsoft Graph sync when supported by the platform.
+- Separate the App Registration/identity used for user sign-in (delegated permissions) from the identity used for directory sync (Application permissions) if operational processes allow.
+- Grant only necessary Graph permissions and filter to only the groups/users the portal needs.
+- Enable the Permission Framework and ensure backend plugins enforce permissions.
+- Review other plugins such as Software Templates, TechDocs, Kubernetes, and internal plugins; they may have their own permissions.
+- Do not use guest sign-in or an allow-all policy in production if the portal requires organizational authentication and authorization.
+- Monitor failed sign-ins, membership changes, policy denials, and sensitive administrative actions.
 
-**Authentication không thay thế Authorization.** Entra ID xác nhận người dùng sở hữu tài khoản tổ chức; Catalog xác định User và Group; Permission Framework quyết định người đó được phép làm gì trong từng plugin. Ba phần phải được kiểm thử cùng nhau trước khi mở portal cho toàn bộ nhân viên.
+**Authentication does not replace Authorization.** Entra ID verifies the user owns an organizational account; the Catalog defines Users and Groups; the Permission Framework decides what that user is allowed to do in each plugin. All three parts must be tested together before opening the portal to all employees.
 
-## 13. Tiêu chí hoàn thành
+## 13. Completion Criteria
 
-Bài thực hành đạt khi:
+The hands-on exercise passes when:
 
-- Microsoft Entra ID chuyển hướng tới Backstage và callback hoạt động.
-- Backstage ánh xạ đúng hai tài khoản test vào hai User entity riêng biệt.
-- User entity có membership tới đúng Group.
-- Permission policy nhận đúng ownership references từ danh tính đăng nhập.
-- Developer đọc/tạo được nhưng không xóa được entity thử nghiệm.
-- Platform Admin đọc/tạo/xóa được entity thử nghiệm.
-- Tài khoản không có User mapping không được cấp danh tính Backstage.
-- Request bị từ chối ở backend khi người dùng không đủ quyền, kể cả khi gọi API trực tiếp.
-- Không có secret hoặc thông tin định danh nhạy cảm bị commit vào repository.
+- Microsoft Entra ID redirects to Backstage and the callback works.
+- Backstage maps the two test accounts to two distinct User entities.
+- User entities have memberships to the correct Groups.
+- The permission policy receives the correct ownership references from the signed-in identity.
+- Developer can read/create but cannot delete test entities.
+- Platform Admin can read/create/delete test entities.
+- Accounts without a User mapping are not granted a Backstage identity.
+- Requests are rejected on the backend when a user lacks permission, even when calling the API directly.
+- No secrets or sensitive identity information are committed to the repository.
 
-Khi hoàn tất, lưu lại ảnh chụp hoặc release record của hai phiên kiểm thử, entity reference, Group membership và kết quả ALLOW/DENY. Đây là bằng chứng cho thấy đăng nhập tổ chức, ánh xạ danh tính và phân quyền hai vai trò đang hoạt động như thiết kế.
+Upon completion, save screenshots or a release record of the two test sessions, entity references, Group memberships, and `ALLOW`/`DENY` results. This is evidence that organizational sign-in, identity mapping, and two-role authorization are operating as designed.
 
-## 14. Tài liệu tham khảo
+## 14. References
 
 - [Microsoft Azure Authentication Provider](https://backstage.io/docs/auth/microsoft/provider/)
 - [Sign-in Identities and Resolvers](https://backstage.io/docs/auth/identity-resolver/)

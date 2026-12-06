@@ -1,282 +1,282 @@
-# Thông báo phục hồi và phần công việc còn tiếp tục xử lý
+# Communicating Recovery and Ongoing Follow-Up Work
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau khi hoàn thành bài học, người học có thể:
+After completing this lesson, learners will be able to:
 
-1. Phân biệt mitigation, partial recovery, service recovery, stable recovery, resolution và incident closure.
-2. Xác định tiêu chí và bằng chứng cần thiết trước khi thông báo một dịch vụ hoặc hành trình đã phục hồi.
-3. Công bố đúng phạm vi phục hồi theo component, region, client, tenant và user journey; tránh tuyên bố “mọi thứ đã bình thường” khi chỉ một phần được xác minh.
-4. Nêu rõ công việc còn tiếp tục sau khi dịch vụ hoạt động lại, như backlog drain, transaction reconciliation, data repair, partner callback, security review hoặc follow-up.
-5. Gán owner, trạng thái, mức ảnh hưởng, ETA hoặc next update cho từng workstream còn mở.
-6. Viết thông báo phục hồi phù hợp cho status page, Customer Support, Account Management, merchant, enterprise customer và partner.
-7. Xử lý các trạng thái chuyển tiếp, phục hồi từng phần, theo dõi ổn định, tái phát, rollback và mở lại incident.
-8. Đồng bộ thông điệp, macro, help article, account update và lịch sử audit; retire hướng dẫn cũ đúng thời điểm.
-9. Trả lời câu hỏi về dữ liệu, giao dịch hoặc công việc còn tồn đọng mà không suy diễn ngoài bằng chứng và thẩm quyền.
-10. Đánh giá chất lượng thông báo phục hồi và cải tiến recovery criteria, runbook, ownership và postmortem không đổ lỗi.
+1. Distinguish mitigation, partial recovery, service recovery, stable recovery, resolution, and incident closure.
+2. Define criteria and evidence required before announcing a service or journey has recovered.
+3. Publish accurate recovery scope by component, region, client, tenant, and user journey; avoid saying "everything is normal" when only a subset is verified.
+4. State clearly what work continues after service restoration, such as backlog drain, transaction reconciliation, data repair, partner callbacks, security reviews, or follow-ups.
+5. Assign owners, status, impact level, and ETAs or next updates for every open workstream.
+6. Draft recovery notices tailored to status pages, Customer Support, Account Management, merchants, enterprise customers, and partners.
+7. Handle transitional states, partial recovery, stability monitoring, recurrence, rollbacks, and reopening incidents.
+8. Synchronize messages, macros, help articles, account updates, and audit trails; retire old guidance on time.
+9. Answer questions about remaining data, transactions, or backlog without speculating beyond evidence and authority.
+10. Evaluate recovery notice quality and improve recovery criteria, runbooks, ownership, and blameless postmortems.
 
-Bài thuộc chương **Truyền thông bên ngoài** của module **DEVOPS_INCIDENT_MANAGEMENT**. Module xây dựng năng lực quản lý sự cố từ phát hiện, phân cấp mức ảnh hưởng, tổ chức Incident Command, điều tra, giảm thiểu và xác nhận khôi phục; đồng thời phát triển truyền thông khẩn cấp, postmortem không đổ lỗi, cải tiến runbook và diễn tập ứng phó. Bài này tập trung vào **thông báo phục hồi chính xác và quản lý minh bạch phần công việc vẫn tiếp tục sau khi dịch vụ hoạt động trở lại**.
+This lesson belongs to the **External Communications** chapter of the **DEVOPS_INCIDENT_MANAGEMENT** module. The module builds incident management capabilities from detection, severity classification, and Incident Command organization through investigation, mitigation, and recovery verification; alongside emergency communications, blameless postmortems, runbook improvements, and response drills. This lesson focuses on **accurate recovery communication and transparent management of work continuing after services resume**.
 
-> **Nguyên tắc:** Chỉ tuyên bố phần nào đã phục hồi khi có bằng chứng cho đúng scope và tiêu chí. Phần việc còn mở phải có trạng thái, owner và cách cập nhật riêng. “Dịch vụ đã phục hồi” không đồng nghĩa “mọi tác động đã được xử lý” hoặc “incident đã đóng”.
+> **Principle:** Declare recovery strictly for verified scope meeting criteria. Open follow-up items require separate statuses, owners, and update schedules. "Service recovered" does not mean "every impact is resolved" or "the incident is closed."
 
-Các incident ID, tên dịch vụ, số liệu, mốc giờ, trạng thái và tổ chức trong bài là **ví dụ giả định để đào tạo**. Không xem chúng là SLA, policy hoặc hướng dẫn vận hành trực tiếp. Tiêu chí recovery, thẩm quyền công bố và nghĩa vụ thông báo thực tế phải theo quy định của tổ chức, hợp đồng và service owner.
+Incident IDs, service names, metrics, timestamps, statuses, and organizations in this lesson are **hypothetical training examples**. Do not treat them as SLAs, policies, or direct operational rules. Real recovery criteria, disclosure authority, and notification obligations depend on organizational policy, contracts, and service owners.
 
 ---
 
-## 1. Vì sao thông báo phục hồi cần nói cả điều đã xong và điều còn mở?
+## 1. Why Must Recovery Notices Cover Both What Is Done and What Remains Open?
 
-Khi người dùng thấy dịch vụ hoạt động trở lại, họ cần biết có thể tiếp tục công việc hay không. Tuy nhiên, một incident có thể để lại những việc chưa hoàn tất: giao dịch cần đối soát, webhook còn backlog, dữ liệu cần kiểm tra, một nhóm tenant vẫn bị ảnh hưởng hoặc security review chưa kết thúc.
+When services return, users need to know whether they can resume work. Yet incidents often leave unfinished tasks: transactions needing reconciliation, webhook backlogs, data checks, a subset of still-degraded tenants, or ongoing security reviews.
 
-Nếu thông báo chỉ nói “dịch vụ đã phục hồi”, người nhận có thể hiểu rằng mọi giao dịch đều đã xử lý, dữ liệu đã đầy đủ và không còn rủi ro. Nếu thông báo chỉ nói “incident vẫn đang xử lý”, người dùng lại có thể nghĩ dịch vụ vẫn không sử dụng được dù hành trình chính đã hoạt động.
+Saying merely "service recovered" leads recipients to assume all transactions processed, all data is complete, and zero risk remains. Keeping everything labeled "still disrupted" causes users to believe core workflows remain unusable even after primary journeys work again.
 
-Thông báo tốt cần trả lời hai nhóm câu hỏi:
+Good recovery messaging answers two questions:
 
-- **Điều gì đã phục hồi?** Phần nào, ở đâu, cho ai, dựa trên bằng chứng nào và từ thời điểm nào?
-- **Điều gì còn tiếp tục?** Công việc nào còn mở, có ảnh hưởng người dùng hay không, ai phụ trách và khi nào có thông tin tiếp?
+- **What recovered?** Which part, where, for whom, backed by what evidence, and as of when?
+- **What continues?** Which work stays open, does it affect users, who owns it, and when is the next update?
 
-### 1.1. Tránh hai cách diễn đạt gây hiểu nhầm
+### 1.1. Avoiding Two Misleading Extremes
 
-**Tuyên bố quá rộng:**
+**Overbroad declaration:**
 
-> “Checkout đã phục hồi hoàn toàn.”
+> "Checkout has fully recovered."
 
-Trong khi Web đã hoạt động, Mobile vẫn lỗi và transaction reconciliation chưa xong.
+While Web works, Mobile still fails and transaction reconciliation remains incomplete.
 
-**Giữ trạng thái outage quá lâu:**
+**Holding outage status too long:**
 
-> “Checkout vẫn đang gián đoạn.”
+> "Checkout remains disrupted."
 
-Trong khi Web đã đạt recovery criteria, chỉ còn callback backlog cho một partner.
+While Web meets recovery criteria and only one partner's callback backlog remains.
 
-Cả hai cách đều làm người nhận hiểu sai. Cần diễn đạt đúng theo từng component và audience.
+Both mislead recipients. Phrasing must match each component and audience.
 
-### 1.2. Phục hồi là một trạng thái có phạm vi
+### 1.2. Recovery Is a Scoped State
 
-Một dịch vụ lớn có thể có nhiều component, region, client và user journey. Chúng không nhất thiết phục hồi cùng lúc. Thông báo nên nêu rõ:
-- Component hoặc hành trình đã phục hồi.
-- Segment vẫn bị ảnh hưởng.
-- Segment chưa đủ dữ liệu để xác nhận.
-- Workstream follow-up còn mở.
-- Hành động người dùng cần làm hoặc tránh làm.
+Large services span multiple components, regions, clients, and user journeys that rarely recover simultaneously. Notices should clarify:
+- Recovered components or journeys.
+- Segments still affected.
+- Segments lacking enough data to confirm.
+- Open follow-up workstreams.
+- Actions users should take or avoid.
 
-### 1.3. Thông báo phục hồi là một quyết định vận hành
+### 1.3. Recovery Notices Are Operational Decisions
 
-Thông báo phục hồi có thể làm người dùng quay lại giao dịch, dừng workaround, tăng tải, gửi lại request hoặc kết thúc quy trình dự phòng. Vì vậy, nó cần review kỹ thuật/nghiệp vụ và quyền công bố tương ứng, không chỉ là một câu kết thúc trên status page.
+Announcing recovery drives users back into transactions, halts workarounds, increases load, triggers retries, and closes backup workflows. Therefore, it demands technical/business verification and proper disclosure authority—not just a closing line on the status page.
 
-## 2. Phân biệt các trạng thái trong vòng đời incident
+## 2. Distinguishing Incident Lifecycle States
 
-Các nhóm thường dùng “mitigated”, “recovered”, “resolved” và “closed” như từ đồng nghĩa. Chúng mô tả những điều khác nhau.
+Teams often treat "mitigated," "recovered," "resolved," and "closed" as synonyms. They describe distinct realities.
 
-| Trạng thái | Ý nghĩa | Điều chưa thể suy ra |
+| State | Meaning | What cannot yet be inferred |
 | --- | --- | --- |
-| **Mitigation active** | Biện pháp giảm tác động đã được thực thi | Chưa chứng minh dịch vụ đã phục hồi. |
-| **Partial recovery** | Một phần scope đã đạt tiêu chí phục hồi | Không có nghĩa toàn dịch vụ hoặc mọi tenant đã phục hồi. |
-| **Service recovery** | User journey/service trong scope xác định đã đạt recovery criteria | Có thể còn backlog, reconciliation hoặc follow-up. |
-| **Stable recovery** | Service giữ điều kiện phục hồi qua cửa sổ theo dõi đã định nghĩa | Không có nghĩa mọi action item đã hoàn tất. |
-| **Resolved** | Incident không còn gây tác động dịch vụ theo tiêu chí/policy | Có thể còn workstream hậu kỳ được theo dõi riêng. |
-| **Incident closed** | Quy trình đóng incident đã hoàn thành theo policy | Postmortem/action items vẫn có thể tiếp tục ngoài incident record. |
-| **Follow-up complete** | Các công việc tồn đọng cụ thể đã đạt tiêu chí đóng | Không thay đổi lịch sử impact đã xảy ra. |
+| **Mitigation active** | Impact-reducing measure executed | Does not prove service recovered. |
+| **Partial recovery** | A subset of scope met recovery criteria | Does not mean whole service or all tenants recovered. |
+| **Service recovery** | Scoped journeys/services met recovery criteria | Backlog, reconciliation, or follow-up may remain. |
+| **Stable recovery** | Criteria held across defined monitoring window | Does not mean all action items finished. |
+| **Resolved** | Incident no longer causes service impact per criteria/policy | Post-incident workstreams may remain tracked separately. |
+| **Incident closed** | Closure workflow complete per policy | Postmortems/action items may continue outside incident record. |
+| **Follow-up complete** | Specific post-incident work met closure criteria | Does not erase historical impact. |
 
-Tên trạng thái và quy tắc chuyển trạng thái phụ thuộc incident policy. Không tự đặt định nghĩa Resolved hoặc Closed cho tổ chức.
+Exact labels and state transitions follow incident policy. Never invent Resolved or Closed definitions ad hoc.
 
-### 2.1. Mitigation không phải recovery
+### 2.1. Mitigation Is Not Recovery
 
-Ví dụ traffic shift đã giảm error rate nhưng một số user journey vẫn fail. Có thể thông báo biện pháp giảm ảnh hưởng đã được triển khai, nhưng chưa tuyên bố service recovered.
+A traffic shift might cut error rates while user journeys still fail. You may announce the mitigation was deployed, without declaring service recovery.
 
-### 2.2. Partial recovery không phải full recovery
+### 2.2. Partial Recovery Is Not Full Recovery
 
-Ví dụ Web Checkout APAC đã đạt end-to-end test, trong khi Mobile Checkout vẫn lỗi. Có thể công bố Web phục hồi trong scope đã xác minh và Mobile vẫn đang được xử lý.
+Web Checkout APAC passing end-to-end while Mobile Checkout still fails warrants announcing Web recovery in verified scope while Mobile remains actively handled.
 
-### 2.3. Service recovery không phải incident closure
+### 2.3. Service Recovery Is Not Incident Closure
 
-Dịch vụ có thể hoạt động bình thường trở lại trong khi:
-- Đối soát giao dịch chưa hoàn tất.
-- Callback backlog đang được drain.
-- Một số customer case cần xử lý riêng.
-- Security investigation vẫn tiếp tục.
-- Root cause analysis và postmortem chưa hoàn thành.
-- Action items phòng ngừa tái diễn còn mở.
+Services can operate normally while:
+- Transaction reconciliation continues.
+- Callback backlogs drain.
+- Individual customer cases need resolution.
+- Security investigations proceed.
+- Root cause analysis and postmortems remain unfinished.
+- Preventive action items stay open.
 
-Đừng giữ status page ở trạng thái outage chỉ vì postmortem chưa xong; cũng đừng đóng mọi workstream chỉ vì user journey đã hoạt động.
+Never leave the status page stuck in outage just because a postmortem isn't written; nor close all workstreams simply because user journeys returned.
 
-## 3. Định nghĩa recovery criteria trước khi công bố
+## 3. Defining Recovery Criteria Before Announcing
 
-Không nên quyết định recovery chỉ dựa trên một dashboard xanh hoặc một thông báo từ người triển khai. Recovery criteria phải phản ánh cách người dùng thực sự sử dụng dịch vụ.
+Never base recovery on one green dashboard or a deployer's word alone. Criteria must reflect real user usage.
 
-### 3.1. Các lớp bằng chứng
+### 3.1. Layers of Evidence
 
 **Technical health**
-- Error rate, latency, throughput và saturation.
-- Health của component và dependency.
-- Queue/backlog, retry và resource pressure.
+- Error rate, latency, throughput, and saturation.
+- Component and dependency health.
+- Queue/backlog depth, retries, resource pressure.
 - Deployment/rollback/failover state.
 
 **User journey**
-- Synthetic test và end-to-end flow.
-- Các client, browser, region và tenant liên quan.
-- Tỷ lệ hoàn tất hành trình.
-- Kết quả thực tế từ các nhóm người dùng đại diện.
+- Synthetic tests and end-to-end flows.
+- Relevant clients, browsers, regions, and tenants.
+- Journey completion rates.
+- Real outcomes across representative user groups.
 
 **Business correctness**
-- Transaction state và order state.
-- Tính đúng đắn của dữ liệu.
-- Settlement, reconciliation và callback semantics.
-- Business owner xác nhận các điều kiện cần thiết.
+- Transaction and order states.
+- Data accuracy.
+- Settlement, reconciliation, and callback semantics.
+- Business owner confirmation of required conditions.
 
 **Operational stability**
-- Dịch vụ giữ được trạng thái qua cửa sổ theo dõi.
-- Không có regression hoặc alert trọng yếu.
-- On-call và support có thể vận hành bình thường.
-- Capacity đủ cho traffic thực tế.
+- Service holds state across monitoring window.
+- No critical alerts or regressions.
+- On-call and support operating normally.
+- Capacity sufficient for live traffic.
 
-### 3.2. Recovery criteria cần cụ thể
+### 3.2. Recovery Criteria Must Be Concrete
 
-Ví dụ Checkout có thể yêu cầu:
-- Web và Mobile trong scope chạy end-to-end thành công.
-- Error rate/latency trở lại ngưỡng do service policy quy định.
-- Các region/tenant mục tiêu có kiểm tra phù hợp.
-- Transaction unknown được nhận diện và chuyển vào quy trình đối soát.
-- Không có dấu hiệu duplicate tăng ngoài ngưỡng.
-- Payments owner xác nhận transaction handling.
-- Theo dõi ổn định đủ thời gian theo policy.
+Checkout might require:
+- Scoped Web and Mobile end-to-end passing.
+- Error rates/latency within service-policy bounds.
+- Target regions/tenants verified appropriately.
+- Unknown transactions flagged and routed to reconciliation.
+- No duplicate-transaction spikes above policy limits.
+- Payments owner confirming transaction handling.
+- Policy-defined stability observation window met.
 
-Không tự đặt ngưỡng phần trăm, số phút hoặc số lượng giao dịch nếu service owner chưa xác định.
+Never invent percentage thresholds, minute windows, or transaction bounds without service owner definition.
 
-### 3.3. Một phép kiểm tra pass chưa đủ
+### 3.3. One Passing Test Is Not Enough
 
-Một synthetic test pass có thể chỉ chứng minh một đường đi, một tài khoản thử nghiệm, một region và một thời điểm. Cần biết test coverage, dữ liệu đầu vào, giới hạn và các hành trình không được kiểm tra.
+A passing synthetic proves one path, one test account, one region, at one moment. Check test coverage, inputs, limits, and untested journeys.
 
-### 3.4. Ghi lại ai xác nhận recovery
+### 3.4. Record Who Confirmed Recovery
 
-Mỗi tiêu chí quan trọng cần:
+Every major criterion needs:
 - Owner.
-- Nguồn bằng chứng.
-- Thời điểm kiểm tra.
+- Evidence source.
+- Check timestamp.
 - Scope.
-- Kết quả.
-- Limitation.
-- Người có quyền xác nhận.
+- Result.
+- Limitations.
+- Confirming authority.
 
-Comms dựa trên các xác nhận này để viết thông điệp. Comms không tự diễn giải dashboard thành kết luận nghiệp vụ.
+Comms builds messages from these confirmations—never translating raw dashboards into business conclusions itself.
 
-## 4. Phân tách scope phục hồi
+## 4. Segmenting Recovery Scope
 
-Một thông báo rõ ràng phải xác định phạm vi cụ thể. Không dùng một nhãn tổng quát khi các segment có trạng thái khác nhau.
+Clear updates specify exact bounds. Avoid blanket labels when segments sit in different states.
 
-### 4.1. Các chiều scope
+### 4.1. Scope Dimensions
 
-- Service và component.
+- Service and component.
 - Region/availability zone.
-- Web, mobile, API hoặc integration.
+- Web, mobile, API, or integration.
 - Tenant/customer segment.
-- User journey và thao tác.
-- Loại transaction hoặc data object.
-- Thời điểm bắt đầu và kết thúc ảnh hưởng.
-- Phạm vi đã xác minh và phạm vi chưa quan sát được.
+- User journey and operation.
+- Transaction or data object type.
+- Impact start and end timestamps.
+- Verified scope vs. unobserved scope.
 
-### 4.2. Ma trận phục hồi theo segment
+### 4.2. Segmented Recovery Matrix
 
-| Segment | Trạng thái | Bằng chứng | Thông điệp phù hợp |
+| Segment | Status | Evidence | Suitable message |
 | --- | --- | --- | --- |
-| Checkout Web APAC | Recovered | End-to-end và metrics đạt criteria | Web Checkout đã phục hồi trong scope kiểm tra. |
-| Checkout Mobile APAC | Degraded | Synthetic vẫn fail | Mobile vẫn đang được xử lý. |
-| Partner Callback P1 | Backlog processing | Queue còn tồn | Callback tiếp tục được xử lý; partner update riêng. |
-| Transaction timeout | Reconciliation pending | Một số outcome chưa rõ | Không gửi lại yêu cầu khi trạng thái chưa xác định. |
-| EU tenant group | Not observed in current evidence | Chưa đủ coverage | Không tuyên bố nhóm này chắc chắn không bị ảnh hưởng. |
+| Checkout Web APAC | Recovered | E2E and metrics meet criteria | Web Checkout recovered in tested scope. |
+| Checkout Mobile APAC | Degraded | Synthetics still failing | Mobile remains under handling. |
+| Partner Callback P1 | Backlog processing | Queue still draining | Callbacks continue processing; separate partner update. |
+| Timed-out transactions | Reconciliation pending | Some outcomes unclear | Do not resubmit while state is undetermined. |
+| EU tenant group | Not observed in current evidence | Insufficient coverage | Do not claim definitely unaffected. |
 
-### 4.3. “Không ghi nhận ảnh hưởng” không đồng nghĩa “không bị ảnh hưởng”
+### 4.3. "No Impact Observed" Is Not "Unaffected"
 
-Nếu telemetry thiếu, tenant mapping chưa hoàn chỉnh hoặc chưa có dữ liệu từ một region, không được khẳng định segment đó không bị ảnh hưởng. Dùng câu “chưa ghi nhận trong phạm vi quan sát hiện có” và nêu giới hạn nếu người nhận cần biết.
+When telemetry lacks coverage, tenant mappings are incomplete, or a region has no data, never claim that segment escaped impact. Say "not observed within current visibility" and note limits when readers need them.
 
-### 4.4. Không dùng component recovery để tuyên bố business recovery
+### 4.4. Do Not Equate Component Health with Business Recovery
 
-Một database có thể healthy nhưng order processing vẫn chưa đúng. Một queue có thể hoạt động nhưng callback chưa được partner nhận. Một API có thể trả 200 nhưng nghiệp vụ vẫn trả trạng thái pending. Recovery phải gắn với outcome mà người dùng quan tâm.
+A healthy database does not guarantee order processing works. A live queue does not mean partners received callbacks. An API returning 200 might still leave business state pending. Tie recovery strictly to outcomes users rely on.
 
-## 5. Phần việc còn tiếp tục xử lý sau khi dịch vụ phục hồi
+## 5. Ongoing Workstreams After Service Restoration
 
-Sau khi service recovery, một số workstream có thể tiếp tục. Cần phân loại và giao owner thay vì gom tất cả vào câu “chúng tôi vẫn đang xử lý”.
+Post-recovery, multiple workstreams often continue. Categorize and assign owners rather than hiding everything under "still monitoring."
 
-| Workstream | Ví dụ | Cần thông tin gì? |
+| Workstream | Example | What info is needed? |
 | --- | --- | --- |
-| **Backlog drain** | Queue callback hoặc job tồn đọng | Khối lượng, tốc độ xử lý, owner, ETA/checkpoint. |
-| **Transaction reconciliation** | Giao dịch timeout cần xác minh | Phạm vi, quy trình lookup, hướng dẫn người dùng, escalation. |
-| **Data repair** | Record thiếu hoặc sai cần sửa | Data owner, approval, audit, validation. |
-| **Partner follow-up** | Partner chưa nhận callback hoặc cần replay | Partner scope, semantics, contact, next update. |
-| **Security investigation** | Điều tra tín hiệu bất thường | Security owner, audience restriction, notification policy. |
-| **Customer case resolution** | Case cá nhân cần xử lý | Support/Account owner, secure channel, expected follow-up. |
-| **Root cause analysis** | Xác định nguyên nhân và yếu tố góp phần | Incident/postmortem owner, timeline, review date. |
-| **Preventive action** | Runbook, alert, capacity hoặc code change | Action owner, due date, acceptance criteria. |
+| **Backlog drain** | Queued callbacks or delayed jobs | Volume, drain rate, owner, ETA/checkpoint. |
+| **Transaction reconciliation** | Timed-out transactions needing verification | Scope, lookup flow, user guidance, escalation. |
+| **Data repair** | Missing or wrong records needing fixes | Data owner, approval, audit, validation. |
+| **Partner follow-up** | Partners missing callbacks or needing replay | Partner scope, semantics, contacts, next update. |
+| **Security investigation** | Investigating anomalous signals | Security owner, audience limits, notification policy. |
+| **Customer case resolution** | Individual cases needing fixes | Support/Account owner, secure channel, expected follow-up. |
+| **Root cause analysis** | Identifying causes and contributing factors | Incident/postmortem owner, timeline, review date. |
+| **Preventive action** | Runbook, alert, capacity, or code updates | Action owner, due date, acceptance criteria. |
 
-### 5.1. Workstream có ảnh hưởng người dùng và workstream nội bộ
+### 5.1. User-Impacting vs. Internal Follow-Ups
 
-Tách:
-- **Customer-impacting follow-up:** người dùng vẫn chờ giao dịch, dữ liệu, callback hoặc hỗ trợ.
-- **Operational follow-up:** postmortem, cleanup, alert tuning, code fix, documentation.
-- **Compliance/security follow-up:** có quy trình và quyền công bố riêng.
+Separate:
+- **Customer-impacting follow-up:** users still await transactions, data, callbacks, or support.
+- **Operational follow-up:** postmortems, cleanup, alert tuning, code fixes, documentation.
+- **Compliance/security follow-up:** dedicated procedures and disclosure authority.
 
-Không cần đưa mọi action item nội bộ lên status page. Nhưng nếu công việc còn mở ảnh hưởng dữ liệu hoặc hành động người dùng, phải nói rõ.
+Do not clutter the status page with every internal action item. When open work affects data or user actions, explain it clearly.
 
-### 5.2. Mỗi workstream cần owner và trạng thái riêng
+### 5.2. Every Workstream Needs Its Own Owner and Status
 
-Không để câu “team đang theo dõi” thay cho trách nhiệm. Một workstream tối thiểu cần:
-- ID hoặc reference.
-- Outcome cần đạt.
+"Teams are monitoring" is not ownership. Every workstream needs at least:
+- ID or reference.
+- Target outcome.
 - Scope.
-- Owner và backup.
+- Owner and backup.
 - Current state.
 - Evidence.
-- Dependency/blocker.
-- ETA hoặc next checkpoint.
-- Audience cần cập nhật.
-- Tiêu chí đóng.
+- Dependencies/blockers.
+- ETA or next checkpoint.
+- Audiences needing updates.
+- Closure criteria.
 
-## 6. Quyết định khi nào có thể chuyển status sang Resolved
+## 6. Deciding When to Transition Status to Resolved
 
-Status Resolved thường tạo tín hiệu mạnh rằng người dùng có thể quay lại sử dụng dịch vụ. Cần dựa trên policy và evidence.
+`Resolved` sends a strong signal that users can resume normal operations. Base it strictly on policy and evidence.
 
-### 6.1. Câu hỏi trước khi chuyển trạng thái
+### 6.1. Pre-Transition Questions
 
-1. Các user journey trong scope có đạt recovery criteria?
-2. Những segment còn lỗi có được nêu riêng hoặc tách component?
-3. Có regression/alert trọng yếu không?
-4. Cửa sổ stability theo policy đã đạt chưa?
-5. Có transaction/data risk đang khiến thao tác người dùng chưa an toàn?
-6. Các hướng dẫn workaround còn hiệu lực cần retire không?
-7. Support có macro và escalation hiện hành không?
-8. Account/partner có cam kết follow-up chưa hoàn tất không?
-9. IC/service owner có authority chuyển trạng thái?
-10. Có cần để incident ở Monitoring thay vì Resolved?
+1. Do scoped user journeys meet recovery criteria?
+2. Are still-failing segments stated separately or split by component?
+3. Are there critical alerts or regressions?
+4. Has the policy stability window elapsed?
+5. Do transaction/data risks make user actions unsafe?
+6. Must active workaround instructions be retired?
+7. Does Support hold current macros and escalations?
+8. Are there unfulfilled Account/partner follow-up commitments?
+9. Do IC/service owners hold authority to transition status?
+10. Should the incident remain in Monitoring instead of Resolved?
 
-### 6.2. Monitoring là trạng thái chuyển tiếp
+### 6.2. Monitoring Is a Transitional State
 
-Sau mitigation hoặc recovery, có thể cần một giai đoạn theo dõi. Trong giai đoạn này:
-- Dịch vụ có thể đã dùng được.
-- Nhóm tiếp tục kiểm tra metrics và user journeys.
-- Một số segment có thể còn suy giảm.
-- Nếu tái phát, incident có thể được mở lại hoặc tạo incident liên quan theo policy.
+Post-mitigation or initial recovery, an observation period often follows where:
+- Users can use the service again.
+- Teams monitor metrics and user journeys.
+- Some segments may stay degraded.
+- On recurrence, incidents reopen or spawn linked incidents per policy.
 
-Thông báo nên nói “dịch vụ đã phục hồi trong scope X và đang được theo dõi” nếu đó là trạng thái thực tế.
+Copy should state "service recovered in scope X and under monitoring" if that reflects reality.
 
-### 6.3. Đóng incident và đóng follow-up không nhất thiết cùng lúc
+### 6.3. Incident Closure and Follow-Up Closure Need Not Coincide
 
-Incident record có thể được đóng sau khi service recovery và quy trình handoff hoàn tất. Các action items, customer cases hoặc reconciliation workstream có thể được theo dõi bằng ticket/record riêng với owner và due date. Cần liên kết để không mất trách nhiệm.
+Incident records can close once service recovery and handoffs finish, while action items, customer cases, or reconciliation track in dedicated records with owners and due dates. Link them so accountability is never lost.
 
-## 7. Quy trình chuẩn bị thông báo phục hồi
+## 7. Workflow for Preparing Recovery Notifications
 
-Thông báo phục hồi cần một vòng kiểm chứng và phối hợp trước khi phát.
+Recovery notices need a verification and alignment loop prior to release.
 
-### 7.1. Quy trình tám bước
+### 7.1. Eight-Step Workflow
 
-1. **Collect:** lấy SITREP, metrics, synthetic, transaction/data và Support signals mới nhất.
-2. **Validate:** technical/business owner xác nhận recovery criteria theo scope.
-3. **Segment:** tách phần recovered, degraded, unknown và follow-up.
-4. **Decide:** IC/service owner xác nhận state và quyền chuyển trạng thái.
-5. **Draft:** Comms viết thông điệp và hướng dẫn cho từng audience.
-6. **Review/approve:** kiểm tra claims, ETA, privacy, contract và customer action.
-7. **Publish/sync:** cập nhật status page, Support, Account, partner/help channels.
-8. **Verify/handoff:** xác minh hiển thị, ACK, owner và lịch cho workstream còn mở.
+1. **Collect:** pull latest SITREP, metrics, synthetics, transaction/data checks, and Support signals.
+2. **Validate:** technical/business owners confirm scoped recovery criteria.
+3. **Segment:** separate recovered, degraded, unknown, and follow-up tracks.
+4. **Decide:** IC/service owners confirm state and transition authority.
+5. **Draft:** Comms writes tailored updates and guidance per audience.
+6. **Review/approve:** verify claims, ETAs, privacy, contracts, and customer actions.
+7. **Publish/sync:** update status page, Support, Account, and partner/help channels.
+8. **Verify/handoff:** confirm display, ACKs, owners, and schedules for remaining workstreams.
 
-### 7.2. Sơ đồ luồng
+### 7.2. Flow Diagram
 
 ```mermaid
 flowchart TD
@@ -284,164 +284,164 @@ flowchart TD
     B --> C["Segment recovered / degraded / unknown"]
     C --> D["IC and service owner confirm state"]
     D --> E["Draft audience-specific recovery update"]
-    E --> F["Review facts, scope, privacy and guidance"]
+    E --> F["Review facts, scope, privacy, and guidance"]
     F --> G["Approve and publish"]
-    G --> H["Verify status page, Support and Account"]
+    G --> H["Verify status page, Support, and Account"]
     H --> I["Assign remaining workstreams"]
     I --> J["Track follow-up and next updates"]
 ```
 
-### 7.3. Freshness check ngay trước publish
+### 7.3. Pre-Publish Freshness Check
 
-Nếu source evidence đã cũ, có thay đổi mới trong bridge hoặc một segment vừa tái phát, draft có thể không còn đúng. Trước khi publish, xác nhận lại:
-- As-of.
-- Scope.
-- Recovery criteria.
-- State.
-- ETA/next update.
-- Workaround status.
-- Remaining workstreams.
-- Audience và approval.
+If evidence aged, bridge conditions shifted, or a segment recurred, drafts break. Re-verify right before publishing:
+- `as_of`
+- Scope
+- Recovery criteria
+- State
+- ETA/next update
+- Workaround status
+- Remaining workstreams
+- Audience and approval
 
-### 7.4. Không đợi tất cả follow-up hoàn tất mới thông báo phần đã phục hồi
+### 7.4. Do Not Wait for All Follow-Ups Before Announcing Service Recovery
 
-Nếu service recovery đã được xác minh và các công việc còn lại có thể được mô tả an toàn, thông báo phục hồi đúng lúc giúp người dùng biết có thể tiếp tục sử dụng. Tách follow-up ra khỏi service status, nhưng giữ owner và cập nhật cho các nhóm bị ảnh hưởng.
+Once service recovery is verified and remaining tasks can be described safely, timely recovery notices let users return to work. Separate follow-ups from service availability while maintaining owners and updates for affected groups.
 
-## 8. Cấu trúc một thông báo phục hồi tốt
+## 8. Anatomy of a Good Recovery Notice
 
-Một thông báo tốt nói rõ phần đã phục hồi, bằng chứng ở mức phù hợp, phần còn mở và hành động người dùng.
+Clear copy states what recovered, appropriate verification context, what stays open, and what users should do.
 
-### 8.1. Sáu thành phần
+### 8.1. Six Components
 
-1. **What recovered:** service/component/user journey nào.
-2. **Scope and time:** region, client, tenant segment và thời điểm có hiệu lực.
-3. **Verification:** tiêu chí hoặc loại kiểm tra đã đạt ở mức có thể công bố.
-4. **Remaining work:** backlog, reconciliation, partner follow-up hoặc segment còn ảnh hưởng.
-5. **Customer guidance:** người dùng nên làm gì, không làm gì, kênh hỗ trợ.
-6. **Next update:** thời điểm/kênh tiếp theo cho các workstream còn mở.
+1. **What recovered:** which service/component/user journey.
+2. **Scope and time:** region, client, tenant segment, and effective timestamp.
+3. **Verification:** criteria or check types met at a publishable level.
+4. **Remaining work:** backlog, reconciliation, partner follow-up, or still-affected segments.
+5. **Customer guidance:** what to do, what to avoid, support channel.
+6. **Next update:** next time/channel for open workstreams.
 
-### 8.2. Mẫu thông báo phục hồi có follow-up
+### 8.2. Template: Recovered with Ongoing Follow-Up
 
 ```text
 [SERVICE RECOVERED — FOLLOW-UP CONTINUES]
-Checkout Web tại APAC đã phục hồi trong phạm vi được kiểm tra
-và các phép xác minh end-to-end hiện đạt tiêu chí dịch vụ.
-Một số giao dịch phát sinh trong thời gian gián đoạn vẫn đang
-được đối soát; Checkout Mobile/Partner Callback được theo dõi
-riêng theo trạng thái đã thông báo.
-Nếu giao dịch của bạn đang Pending hoặc chưa rõ kết quả,
-không gửi lại yêu cầu; hãy liên hệ <secure-support-channel>.
-Chúng tôi sẽ cập nhật tiến độ các công việc còn mở vào <mốc/timezone>.
+Checkout Web in APAC has recovered within verified scope,
+and end-to-end checks now meet service criteria.
+Some transactions initiated during the disruption remain under
+reconciliation; Checkout Mobile and Partner Callbacks are tracked
+separately per previously announced status.
+If your transaction is Pending or unclear, do not resubmit;
+contact <secure-support-channel>.
+We will provide progress updates on remaining work at <time/timezone>.
 ```
 
-Mẫu này chỉ dùng khi Web đã thực sự đạt recovery criteria và các follow-up còn mở đã được xác nhận. Điều chỉnh segment theo tình trạng thật.
+Use only once Web genuinely meets recovery criteria and open follow-ups are confirmed. Tailor segments to real state.
 
-### 8.3. Mẫu partial recovery
+### 8.3. Template: Partial Recovery
 
 ```text
 [PARTIAL RECOVERY]
-Checkout Web tại APAC đã hoạt động trở lại trong phạm vi kiểm tra.
-Checkout Mobile vẫn có thể gặp lỗi và nhóm đang tiếp tục xử lý.
-Một số giao dịch có kết quả chưa rõ vẫn được đối soát.
-Vui lòng không gửi lại giao dịch Pending/Unknown.
-Lần cập nhật tiếp theo: <mốc/timezone>.
+Checkout Web in APAC has resumed operation within tested scope.
+Checkout Mobile may still fail and teams continue handling it.
+Some transactions with unclear outcomes remain under reconciliation.
+Please do not resubmit Pending/Unknown transactions.
+Next update: <time/timezone>.
 ```
 
-### 8.4. Mẫu Resolved nhưng follow-up riêng
+### 8.4. Template: Resolved with Separate Follow-Up
 
 ```text
 [INCIDENT RESOLVED — FOLLOW-UP OPEN]
-Sự cố ảnh hưởng tới hành trình <service/journey> trong phạm vi
-<region/scope> đã đáp ứng tiêu chí phục hồi và được chuyển Resolved
-theo quy trình. Một số công việc hậu kỳ, gồm <follow-up categories>,
-vẫn đang được theo dõi riêng với owner và kênh cập nhật phù hợp.
-Nếu bạn có trường hợp cụ thể chưa được xử lý, vui lòng liên hệ
+The disruption affecting <service/journey> within <region/scope>
+has met recovery criteria and transitioned to Resolved per workflow.
+Certain post-incident activities, including <follow-up categories>,
+remain tracked separately with dedicated owners and update channels.
+If you have an unresolved individual case, please contact
 <official support channel>.
 ```
 
-Chỉ dùng khi incident policy cho phép Resolved trong khi follow-up còn mở và thông điệp không che giấu tác động người dùng.
+Use only when incident policy permits Resolved with open follow-ups and wording never hides user impact.
 
-## 9. Phân biệt các loại công việc còn mở
+## 9. Categorizing Open Post-Recovery Work
 
-Một thông báo không nên chỉ nói “một số vấn đề vẫn được xử lý”. Hãy gọi đúng loại việc và giải thích điều người nhận cần biết.
+Avoid vague lines like "some issues are still being handled." Name exact workstreams and tell readers what they need to know.
 
-### 9.1. Backlog drain
+### 9.1. Backlog Drain
 
-Nêu:
-- Loại queue/job.
-- Có ảnh hưởng tới thao tác mới không.
-- Công việc đang chạy tự động hay cần can thiệp.
-- Partner/customer nào bị ảnh hưởng.
-- ETA hoặc next checkpoint.
-- Hướng dẫn không retry/replay nếu chưa được owner duyệt.
+State:
+- Queue/job type.
+- Whether new operations are affected.
+- Whether draining runs automatically or manually.
+- Affected partners/customers.
+- ETA or next checkpoint.
+- Do-not-retry/replay guidance unless owner-approved.
 
-Không công bố số backlog nội bộ nếu không hữu ích hoặc nhạy cảm.
+Omit internal backlog counts unless helpful and non-sensitive.
 
-### 9.2. Transaction reconciliation
+### 9.2. Transaction Reconciliation
 
-Nêu:
-- Giao dịch trong khoảng thời gian hoặc scope nào cần đối chiếu.
-- Người dùng có cần hành động không.
-- Có thể tra cứu ở đâu.
-- Khi nào không nên gửi lại request.
+State:
+- Time window or scope of transactions under check.
+- Whether users must act.
+- Where to look up status.
+- When not to resubmit requests.
 - Support/Payments owner.
-- Mốc cập nhật tiến độ.
+- Progress update milestone.
 
-Không tuyên bố tất cả giao dịch đều thành công/thất bại khi chưa có kết quả.
+Never declare all transactions succeeded or failed prior to results.
 
-### 9.3. Data repair
+### 9.3. Data Repair
 
-Nêu rõ nếu có ảnh hưởng tới dữ liệu người dùng, nhưng tránh chi tiết nội bộ không cần thiết. Phải có data owner, phương pháp được duyệt, validation và audit. Không để người dùng tự sửa record hoặc gửi file chứa dữ liệu nhạy cảm qua kênh công khai.
+Clarify user data impacts while skipping unnecessary internals. Require data owner, approved method, validation, and audit. Never ask users to edit records themselves or post sensitive files publicly.
 
-### 9.4. Partner follow-up
+### 9.4. Partner Follow-Up
 
-Partner có thể cần biết:
-- Endpoint/service đã phục hồi.
-- Callback/event còn backlog.
+Partners may need:
+- Which endpoints/services recovered.
+- Remaining callback/event backlog.
 - Replay/retry semantics.
-- Ordering/idempotency.
+- Ordering/idempotency rules.
 - Partner-specific impact.
-- Owner và next update.
+- Owner and next update.
 
-Không nói partner integration đã bình thường nếu callback chưa được xác minh.
+Never tell partners integrations are normal until callbacks are verified.
 
-### 9.5. Security/compliance follow-up
+### 9.5. Security/Compliance Follow-Up
 
-Có thể service availability đã phục hồi trong khi Security/Privacy/Legal review tiếp tục. Availability update không thay thế notification chuyên biệt. Dùng owner và quy trình được chỉ định; không đưa kết luận bảo mật khi chưa được authority xác nhận.
+Service availability may recover while Security/Privacy/Legal reviews continue. Availability updates never replace specialist notifications. Route via designated owners and workflows; never state security conclusions without authority.
 
-### 9.6. Root cause và preventive action
+### 9.6. Root Cause and Preventive Actions
 
-Root cause analysis, postmortem, alert tuning, runbook changes và code fix có thể tiếp tục sau khi service recovered. Chỉ công bố ở mức phù hợp, không khiến người dùng hiểu rằng việc phục hồi vẫn chưa đạt nếu tác động dịch vụ đã kết thúc.
+RCA, postmortems, alert tuning, runbook updates, and code fixes often continue post-recovery. Mention only at appropriate levels so users never mistake ongoing engineering cleanup for an active outage.
 
-## 10. ETA, next update và owner cho phần còn mở
+## 10. ETAs, Next Updates, and Owners for Open Work
 
-Khi dịch vụ đã phục hồi, phần việc còn lại có thể có timeline riêng. Không dùng ETA của service recovery để đại diện cho tất cả.
+Remaining tasks carry separate timelines post-recovery. Never reuse service recovery ETAs across everything.
 
-### 10.1. Ba loại mốc
+### 10.1. Three Milestone Types
 
-- **Service recovery time:** thời điểm user journey đạt criteria.
-- **Follow-up completion estimate:** thời điểm một workstream cụ thể dự kiến hoàn tất.
-- **Next update time:** thời điểm tổ chức sẽ thông báo tiến độ tiếp theo.
+- **Service recovery time:** when user journeys met criteria.
+- **Follow-up completion estimate:** when a specific workstream is projected to finish.
+- **Next update time:** when progress will next be shared.
 
-Nếu chưa có ETA đáng tin cho reconciliation, vẫn có thể hứa cập nhật tiến độ vào một mốc cụ thể.
+Even lacking a reliable reconciliation ETA, you can promise a progress update clock.
 
-### 10.2. Workstream record
+### 10.2. Workstream Record
 
-Mỗi việc còn mở cần:
+Each open item tracks:
 - Workstream ID.
-- Outcome cần đạt.
+- Target outcome.
 - Customer impact.
 - Owner/backup.
 - Current state.
-- Evidence/source.
+- Evidence/sources.
 - Dependencies.
-- ETA/range hoặc no-ETA.
+- ETA/range or no-ETA.
 - Next update.
 - Closure criteria.
 - Audience/channel.
 - Escalation path.
 
-### 10.3. Ví dụ follow-up register
+### 10.3. Follow-Up Register Example
 
 ```yaml
 incident_id: INC-20260416-0042
@@ -474,552 +474,542 @@ support_owner: "<support-lead>"
 account_owner: "<account-lead>"
 ```
 
-Mẫu chỉ để đào tạo. Không đặt service_state RESOLVED nếu policy hoặc recovery criteria chưa cho phép. ETA và closure criteria phải do owner xác nhận.
+Training example only. Do not set `service_state: RESOLVED` unless policy and recovery criteria allow it. Owners must verify ETAs and closure criteria.
 
-### 10.4. Không để follow-up không có người sở hữu
+### 10.4. Never Leave Follow-Ups Ownerless
 
-“Payments đang xử lý” không đủ. Cần một owner hoặc role chịu trách nhiệm, backup, next checkpoint và cách escalate khi không đạt. Nếu chưa có owner, IC/Service Owner phải phân công trước khi handoff.
+"Payments is looking into it" is insufficient. Require a named owner/role, backup, next checkpoint, and escalation path. If unowned, IC/Service Owner assigns before handoff.
 
-## 11. Thông báo theo từng audience
+## 11. Messaging by Audience
 
-Một bộ facts có thể tạo nhiều thông điệp. Giữ cùng scope và certainty, nhưng chọn chi tiết phù hợp.
+One fact base produces tailored notices. Hold scope and certainty constant while adjusting detail.
 
-| Audience | Nội dung chính | Điều cần tránh |
+| Audience | Core content | Avoid |
 | --- | --- | --- |
-| Người dùng cuối | Hành trình nào đã hoạt động, hướng dẫn hiện tại, case cần Support | Nói toàn dịch vụ phục hồi nếu chỉ partial. |
-| Merchant/enterprise | Tenant scope, transaction follow-up, contact và next update | Chia sẻ dữ liệu tenant khác hoặc cam kết chưa duyệt. |
-| Partner/API | Service endpoint, callback backlog, retry/replay semantics, owner | Tự hướng dẫn replay hoặc tăng retry. |
-| Customer Support | Recovery state, macro, lookup path, unresolved cases | Tiếp tục dùng macro outage cũ hoặc đóng case chưa xử lý. |
-| Account Management | Customer impact, commitments, workstream owners, follow-up | Gửi thông báo chung mà không xác minh tenant. |
-| Nội bộ | Criteria, evidence, remaining work, handoff và action items | Đưa giả thuyết thành fact. |
+| End users | Which journeys work, current guidance, Support path for open cases | Saying full service recovered if partial. |
+| Merchant/enterprise | Tenant scope, transaction follow-ups, contacts, next updates | Sharing other tenants' info or unapproved commitments. |
+| Partner/API | Service endpoints, callback backlog, retry/replay semantics, owners | Unvetted replay or retry increases. |
+| Customer Support | Recovery state, macros, lookup paths, unresolved cases | Keeping old outage macros or closing unresolved cases. |
+| Account Management | Customer impact, commitments, workstream owners, follow-ups | Broad sends without verifying tenant scope. |
+| Internal | Criteria, evidence, remaining work, handoffs, action items | Promoting hypotheses to facts. |
 
-### 11.1. Status page
+### 11.1. Status Page
 
-Status page nên:
-- Cập nhật component status và scope.
-- Nêu thời điểm phục hồi theo timezone.
-- Nêu phần còn ảnh hưởng.
-- Liên kết hướng dẫn/support nếu có.
-- Tách follow-up không ảnh hưởng service khỏi status outage.
-- Đặt next update cho workstream còn ảnh hưởng.
+Status page should:
+- Update component status and scope.
+- State recovery time with timezone.
+- Note still-affected parts.
+- Link guides/support if needed.
+- Keep non-user-impacting follow-ups out of outage states.
+- Set next update for open impacted workstreams.
 
 ### 11.2. Customer Support
 
-Support cần:
-- Macro phục hồi mới.
-- Hướng dẫn cho case giao dịch chưa rõ.
-- Cách tra cứu và escalation.
-- Điều kiện không được retry.
-- Thông tin nào đã được xác nhận.
-- Cách trả lời khi khách hàng hỏi công việc còn mở.
-- Quy tắc đóng/reopen ticket.
+Support needs:
+- Updated recovery macro.
+- Guidance for unclear transaction cases.
+- Lookup and escalation paths.
+- Conditions forbidding retries.
+- Confirmed facts list.
+- Answers for questions about open workstreams.
+- Ticket closure/reopen rules.
 
 ### 11.3. Account Management
 
-Account Manager cần:
-- Tenant/customer scope đã xác minh.
-- Service recovery evidence trong phạm vi có thể chia sẻ.
-- Workstream follow-up liên quan account.
-- Owner và cadence đã cam kết.
-- Nghĩa vụ hợp đồng/notification đã được authority review.
-- Trạng thái customer action hoặc business impact còn lại.
+Account Managers need:
+- Verified tenant/customer scope.
+- Sharable recovery evidence.
+- Account-relevant follow-up workstreams.
+- Committed owners and cadences.
+- Authority-reviewed contractual/notification obligations.
+- Remaining customer actions or business impact.
 
-### 11.4. Partner
+### 11.4. Partners
 
-Partner có thể cần một thông báo kỹ thuật riêng về endpoint và backlog. Tách trạng thái API khỏi event delivery. Nêu retry/replay chỉ theo contract semantics được phê duyệt.
+Partners often need separate technical notices covering endpoints and backlogs. Separate API status from event delivery. State retry/replay strictly per approved contract semantics.
 
-## 12. Đồng bộ status page, Support và Account sau recovery
+## 12. Syncing Status Page, Support, and Account Teams Post-Recovery
 
-Sau thông báo phục hồi, các kênh khác có thể còn nội dung cũ. Cần quản lý quá trình chuyển đổi.
+After recovery notices post, secondary channels often retain old copy. Manage the transition explicitly.
 
-### 12.1. Những thứ phải cập nhật
+### 12.1. Assets Requiring Updates
 
-- Status page/component status.
-- Support macros và agent brief.
-- Help center/workaround article.
-- Account email/portal và customer commitments.
-- Partner portal/API advisory.
-- In-app banners hoặc scheduled notifications.
-- Internal runbook/incident brief.
-- Dashboard/alert annotations nếu có quy trình.
+- Status page/component statuses.
+- Support macros and agent briefs.
+- Help center/workaround articles.
+- Account emails/portals and customer commitments.
+- Partner portals/API advisories.
+- In-app banners or scheduled notifications.
+- Internal runbooks/incident briefs.
+- Dashboard/alert annotations if practiced.
 
-### 12.2. Version và ACK
+### 12.2. Versioning and ACK
 
-Mỗi channel owner cần xác nhận:
-- Đã nhận message version mới.
-- Macro/guide cũ đã retire hoặc supersede.
-- Nội dung mới hiển thị đúng.
-- Customer/account list đã được xác định.
-- Các case còn mở có owner.
-- Next update đã được giao.
+Each channel owner confirms:
+- Received new message version.
+- Old macros/guides retired or superseded.
+- New copy renders accurately.
+- Customer/account lists finalized.
+- Open cases assigned owners.
+- Next updates handed off.
 
-Không đồng nhất Sent, Delivered, Read, Acknowledged và Actioned.
+Never equate Sent, Delivered, Read, Acknowledged, and Actioned.
 
-### 12.3. Kiểm tra scheduled messages
+### 12.3. Check Scheduled Messages
 
-Một email hoặc notification outage có thể còn được lên lịch sau khi service recovered. Hủy hoặc cập nhật chúng để không phát thông tin lỗi thời. Kiểm tra saved replies, translated page, cached help content và account templates theo khả năng của kênh.
+Queued outage emails or push alerts can fire post-recovery. Cancel or update them so stale copy never goes out. Check saved replies, translations, cached help pages, and account templates per channel tooling.
 
-### 12.4. Một nguồn trạng thái chuẩn, nhiều follow-up register
+### 12.4. One Canonical Status Source, Multiple Follow-Up Registers
 
-Canonical incident brief ghi service state và nguồn bằng chứng. Follow-up register ghi từng việc còn mở. Các kênh lấy nội dung từ cả hai, không tự tạo status riêng.
+Canonical incident briefs track service state and evidence. Follow-up registers track individual open tasks. Channels draw from both rather than inventing separate status sources.
 
-## 13. Workaround: khi nào dừng và khi nào tiếp tục?
+## 13. Workarounds: When to Stop vs. Continue
 
-Sau recovery, workaround có thể không còn cần thiết, nhưng có thể còn case đang chạy dở. Không retire chỉ bằng cách xóa link.
+Post-recovery, workarounds may end while in-flight cases remain. Never retire simply by deleting a link.
 
-### 13.1. Điều kiện retire
+### 13.1. Retirement Conditions
 
-- Service owner xác nhận quy trình chuẩn phục hồi.
-- Các segment liên quan đạt criteria.
-- Hướng dẫn quay lại flow chuẩn rõ.
-- Các case/transaction đã bắt đầu theo workaround có kế hoạch xử lý.
-- Support/Account/Partner nhận thông báo.
-- Scheduled messages và macros cũ được xử lý.
-- Owner ghi thời điểm hết hiệu lực.
+- Service owner confirms standard workflow recovered.
+- Relevant segments meet criteria.
+- Return-to-standard instructions are clear.
+- Plan exists for transactions/cases started under the workaround.
+- Support/Account/Partners notified.
+- Old scheduled messages and macros cleared.
+- Owner logs expiry timestamp.
 
-### 13.2. Workaround có thể tiếp tục cho một segment
+### 13.2. Workarounds Can Continue for One Segment
 
-Ví dụ Mobile đã phục hồi ở APAC nhưng partner callback vẫn cần quy trình tạm thời. Có thể retire workaround cho Mobile user và giữ một quy trình riêng cho partner, nếu owner xác nhận. Không giữ một hướng dẫn chung cho tất cả.
+Mobile might recover in APAC while partner callbacks still need temporary handling. Retire Mobile's workaround while keeping a dedicated partner procedure if owners confirm. Never hold one blanket guide for everyone.
 
-### 13.3. Mẫu retire workaround
+### 13.3. Workaround Retirement Template
 
 ```text
 [WORKAROUND RETIRED]
-Quy trình chuẩn cho <journey/scope> đã được xác minh hoạt động
-trở lại. Hướng dẫn tạm thời <ID/version> hết hiệu lực từ
-<ngày/giờ/timezone>. Vui lòng sử dụng quy trình chuẩn hiện hành.
-Nếu bạn đã bắt đầu một thao tác theo hướng dẫn cũ và kết quả
-chưa rõ, không lặp lại thao tác; liên hệ <secure-support-channel>.
+Standard processing for <journey/scope> has been verified operational.
+Temporary guidance <ID/version> expires effective <date/time/timezone>.
+Please resume using the current standard workflow.
+If you began an operation under old instructions with an unclear outcome,
+do not repeat it; contact <secure-support-channel>.
 ```
 
-Chỉ phát sau khi owner xác nhận cách xử lý các case đang dở.
+Publish only after owners confirm handling for open cases.
 
-## 14. Tái phát, regression và mở lại incident
+## 14. Recurrence, Regression, and Reopening Incidents
 
-Thông báo phục hồi không phải điểm kết thúc nếu dịch vụ tái phát. Cần xác định khi nào mở lại incident, khi nào tạo incident mới và cách thông báo.
+Recovery notices do not end everything if symptoms return. Define when to reopen, when to spawn new incidents, and how to communicate.
 
-### 14.1. Dấu hiệu cần đánh giá lại
+### 14.1. Signals Requiring Re-Evaluation
 
-- Error rate hoặc latency vượt lại ngưỡng.
-- Synthetic/end-to-end fail.
-- Queue/backlog tăng trở lại.
-- Transaction/data mismatch mới xuất hiện.
-- Một region/client previously recovered lại bị ảnh hưởng.
-- Mitigation bị rollback hoặc dependency suy giảm.
-- Customer reports có pattern mới.
+- Error rate or latency crosses thresholds again.
+- Synthetics/end-to-end fail.
+- Queues/backlogs climb again.
+- New transaction/data mismatches appear.
+- A previously recovered region/client breaks again.
+- Mitigation gets rolled back or dependency degrades.
+- Customer reports form a new pattern.
 
-### 14.2. Reopen hay incident mới?
+### 14.2. Reopen vs. New Incident
 
-Tuân theo incident policy. Cân nhắc:
-- Cùng failure mode và cùng incident window?
-- Có liên quan trực tiếp đến mitigation trước?
-- Có scope/owner/impact khác đáng kể?
-- Có cần timeline/audit độc lập?
-- Có cần link giữa incident cũ và mới?
+Follow incident policy. Consider:
+- Same failure mode and incident window?
+- Directly tied to prior mitigation?
+- Significantly different scope/owner/impact?
+- Needs independent timeline/audit?
+- Should old and new incidents link?
 
-Không tự đóng/mở incident để làm đẹp metrics.
+Never game closures/reopens to make metrics look prettier.
 
-### 14.3. Mẫu thông báo tái phát
+### 14.3. Regression Notice Template
 
 ```text
 [SERVICE REGRESSION — UPDATE]
-Sau khi dịch vụ đã phục hồi trong phạm vi thông báo trước đó,
-một số người dùng hiện lại có thể gặp lỗi trên <component/region>.
-Nhóm đang xác minh phạm vi và xử lý tình trạng mới.
-Hướng dẫn hiện hành: <approved-guidance>.
-Chúng tôi sẽ cập nhật tiếp vào <mốc/timezone>.
+Following earlier recovery within previously reported scope,
+some users may again encounter errors on <component/region>.
+Teams are verifying scope and handling the renewed disruption.
+Current guidance: <approved-guidance>.
+Next update: <time/timezone>.
 ```
 
-Nếu thông tin trước đó vẫn đúng cho một segment khác, nêu rõ segment đó; không xóa lịch sử phục hồi.
+If prior recovery still holds for another segment, state that explicitly; never erase prior recovery history.
 
-## 15. Khi công việc còn lại không có ETA
+## 15. When Remaining Work Has No ETA
 
-Không phải follow-up nào cũng có thể dự báo. Ví dụ transaction reconciliation cần kiểm tra từng record hoặc partner chưa xác nhận callback completion.
+Not every follow-up can be timed—for example, record-by-record transaction reconciliation or awaiting partner callback confirmation.
 
-### 15.1. Nêu rõ trạng thái và mốc tiếp theo
+### 15.1. State Status and Next Milestone Clearly
 
-Một thông điệp hữu ích cần:
-- Workstream nào còn mở.
-- Tác động hiện tại.
-- Điều đã xác minh.
-- Điều chưa biết.
-- Owner hoặc đầu mối.
-- Khi nào sẽ cập nhật tiếp.
-- Người dùng có cần hành động không.
+Helpful messages cover:
+- Which workstreams remain open.
+- Current impact.
+- Verified facts.
+- Unknowns.
+- Owner or contact.
+- When next updates arrive.
+- Whether users need to act.
 
-### 15.2. Mẫu no-ETA cho follow-up
+### 15.2. No-ETA Follow-Up Template
 
 ```text
-Dịch vụ Checkout Web đã phục hồi trong phạm vi đã xác minh.
-Một số giao dịch phát sinh trong thời gian gián đoạn vẫn đang
-được đối soát; hiện chưa có thời gian hoàn tất đủ tin cậy để
-công bố. Nếu giao dịch của bạn đang Pending hoặc chưa rõ kết quả,
-vui lòng không gửi lại yêu cầu và liên hệ <secure-support>.
-Chúng tôi sẽ cập nhật tiến độ đối soát vào <mốc/timezone>.
+Checkout Web has recovered within verified scope.
+Some transactions from the disruption window remain under
+reconciliation; we do not yet have a reliable completion time
+to share. If your transaction is Pending or unclear, please do
+not resubmit and contact <secure-support>.
+We will update on reconciliation progress at <time/timezone>.
 ```
 
-### 15.3. Không biến “không có ETA” thành “không có tiến triển”
+### 15.3. Never Equate "No ETA" with "No Progress"
 
-Có thể cập nhật progress theo số case đã được xác minh, loại bước đã hoàn thành hoặc blocker đã được giải quyết nếu có evidence và được phép công bố. Không dùng số liệu nội bộ chưa kiểm chứng hoặc gây hiểu lầm.
+Share safe, evidenced progress—such as resolved case counts, completed phases, or cleared blockers—when permitted. Never quote unverified or misleading internal counters.
 
-## 16. Quản lý công việc còn mở và handoff
+## 16. Managing Open Work and Handoffs
 
-Khi incident chuyển sang Resolved/Closed, các workstream cần tiếp tục được giao cho nhóm vận hành bình thường hoặc follow-up owner.
+When incidents move to Resolved/Closed, remaining workstreams transition to regular operations or follow-up owners.
 
-### 16.1. Handoff tối thiểu
+### 16.1. Minimum Handoff
 
-- Workstream ID và outcome cần đạt.
-- Customer impact và scope.
+- Workstream ID and target outcome.
+- Customer impact and scope.
 - Owner/backup.
-- Current state và evidence.
+- Current state and evidence.
 - Remaining tasks/dependencies.
-- ETA/no-ETA và next update.
+- ETA/no-ETA and next update.
 - Customer/account/partner commitments.
-- Support case list hoặc secure reference.
+- Support case list or secure references.
 - Data/security constraints.
 - Escalation path.
 - Closure criteria.
-- Link tới incident và decision history.
+- Links to incident and decision history.
 
-### 16.2. ACK là điều kiện bàn giao
+### 16.2. ACK Gates Handoff
 
-Người nhận phải xác nhận nhận trách nhiệm, hiểu deadline và có quyền/công cụ để tiếp tục. Giao task mà không có ACK không phải handoff hoàn tất.
+Recipients must confirm ownership, understand deadlines, and hold tools/authority to continue. Assigning a ticket without ACK never completes handoff.
 
-### 16.3. Không để status page trở thành tracker cho mọi action item
+### 16.3. Do Not Turn the Status Page into an Internal Action Tracker
 
-Status page chỉ giữ thông tin công chúng cần biết. Workstream nội bộ, customer-specific và security-restricted cần hệ thống theo dõi phù hợp. Các nguồn phải liên kết nhưng không trộn dữ liệu.
+Status pages hold only public-relevant info. Internal, customer-specific, and security-restricted tasks belong in dedicated trackers. Link records without mixing data tiers.
 
-## 17. Audit và lịch sử thông báo phục hồi
+## 17. Audit and Recovery Notice History
 
-Lưu lại:
-- Recovery criteria và version.
-- Evidence/source và as-of.
-- Scope đã xác minh.
-- Ai xác nhận recovery và lúc nào.
-- IC decision/state transition.
-- Message version, audience và approval.
+Preserve:
+- Recovery criteria and version.
+- Evidence/sources and `as_of`.
+- Verified scope.
+- Who confirmed recovery and when.
+- IC state-transition decisions.
+- Message version, audience, and approval.
 - Published/delivered/visible timestamps.
-- Workstreams còn mở và owner.
-- ETA/next update.
-- Workaround retirement.
-- Corrections/regressions/reopen.
-- Handoff ACK và closure evidence.
+- Open workstreams and owners.
+- ETAs/next updates.
+- Workaround retirements.
+- Corrections/regressions/reopens.
+- Handoff ACKs and closure evidence.
 
-Không ghi đè thông báo cũ. Nếu cần correction, tạo version mới và giữ history để hiểu người nhận đã thấy nội dung nào.
+Never overwrite prior bulletins. Corrections create new versions preserving history so readers see what changed.
 
-## 18. Tình huống xuyên suốt: Checkout APAC phục hồi từng phần
+## 18. End-to-End Scenario: Checkout APAC Partial Recovery
 
-Tình huống **mô phỏng**: Checkout Mobile APAC tăng timeout. Ops thực hiện traffic shift. Web Checkout hoạt động ổn định; Mobile đã cải thiện nhưng chưa đạt mọi tiêu chí; một số transaction state chưa rõ; partner callback backlog còn.
+**Simulated** context: Checkout Mobile APAC spiked timeouts. Ops ran a traffic shift. Web Checkout stabilized; Mobile improved yet fails full criteria; some transaction states remain unclear; partner callback backlog stays open.
 
-### 18.1. Tách các trạng thái
+### 18.1. Separating States
 
 | Workstream | State | Owner | Next action |
 | --- | --- | --- | --- |
-| Checkout Web APAC | Recovered | Service Owner | Duy trì monitoring theo policy. |
-| Checkout Mobile APAC | Monitoring/degraded | Mobile Owner | Hoàn tất end-to-end validation. |
-| Transaction reconciliation | In progress | Payments Owner | Xác minh transaction references. |
-| Partner callback backlog | Draining | Partner Ops | Đối chiếu delivery và queue. |
-| Incident postmortem | Planned | Incident Lead | Thu thập timeline/evidence. |
+| Checkout Web APAC | Recovered | Service Owner | Keep monitoring per policy. |
+| Checkout Mobile APAC | Monitoring/degraded | Mobile Owner | Finish E2E validation. |
+| Transaction reconciliation | In progress | Payments Owner | Verify transaction references. |
+| Partner callback backlog | Draining | Partner Ops | Reconcile delivery and queues. |
+| Incident postmortem | Planned | Incident Lead | Collect timeline/evidence. |
 
-### 18.2. Thông báo status page
+### 18.2. Status Page Notice
 
 ```text
 [CHECKOUT PARTIAL RECOVERY]
-Checkout Web tại APAC đã phục hồi trong phạm vi được kiểm tra.
-Checkout Mobile vẫn đang được theo dõi sau biện pháp giảm ảnh hưởng.
-Một số giao dịch có kết quả chưa rõ và callback của một partner
-vẫn đang được xử lý riêng. Vui lòng không gửi lại giao dịch
-Pending/Unknown. Chúng tôi sẽ cập nhật tình trạng các phần còn mở
-vào <mốc/timezone>.
+Checkout Web in APAC has recovered within tested scope.
+Checkout Mobile remains under monitoring following mitigation.
+Certain transactions with unclear outcomes and one partner's
+callbacks continue to be handled separately. Please do not
+resubmit Pending/Unknown transactions. We will update on open
+items at <time/timezone>.
 ```
 
-### 18.3. Support update
+### 18.3. Support Update
 
-Support cần macro phân biệt:
-- Web user journey đã phục hồi.
-- Mobile có thể còn lỗi.
-- Transaction Pending/Unknown phải tra cứu.
-- Callback issue chuyển Partner Ops.
-- Không hướng dẫn retry/replay nếu chưa có owner approval.
+Support macros separate:
+- Web user journey recovered.
+- Mobile may still fail.
+- Pending/Unknown transactions require lookup.
+- Callback issues route to Partner Ops.
+- No retry/replay guidance without owner sign-off.
 
-### 18.4. Account update
+### 18.4. Account Update
 
-Account Manager xác minh tenant nào có transaction hoặc callback bị ảnh hưởng, cung cấp contact riêng và mốc follow-up. Không gửi thông tin của tenant khác hoặc hứa thời điểm callback hoàn tất khi chưa có estimate.
+Account Managers verify which tenants hold affected transactions or callbacks, give private contacts, and set follow-up clocks. Never leak other tenants or promise callback completion times lacking estimates.
 
-### 18.5. Kết thúc từng workstream
+### 18.5. Closing Workstreams Individually
 
-Khi Mobile đạt criteria, cập nhật Mobile riêng. Khi transaction reconciliation hoàn tất, thông báo cho các customer case cần biết qua kênh xác thực. Khi callback backlog về ngưỡng, Partner Ops xác nhận. Không cần chờ postmortem hoàn tất mới đóng status outage nếu recovery criteria đã đạt.
+Once Mobile meets criteria, update Mobile separately. Once transaction reconciliation finishes, notify affected cases via authenticated channels. Once callback backlog clears, Partner Ops confirms. Never hold outage status waiting for postmortems once service recovery criteria pass.
 
-## 19. Tình huống đối trọng: dịch vụ đã hoạt động nhưng dữ liệu chưa được xác minh
+## 19. Counter-Scenario: Service Operational While Data Unverified
 
-Một hệ thống Reporting đã xử lý request mới thành công. Tuy nhiên, trong khoảng outage có thể có một số report export bị thiếu hoặc stale. Business/Data owner chưa xác định đủ scope.
+Reporting accepts new queries normally, yet some exports generated during the outage may be missing or stale. Business/Data owners have not yet bounded scope.
 
-### 19.1. Không tuyên bố mọi dữ liệu đã đầy đủ
+### 19.1. Never Claim All Data Is Complete
 
-Thông báo nên phân biệt:
-- Dashboard/report generation đã hoạt động lại.
-- Một số report trong cửa sổ incident đang được kiểm tra.
-- Người dùng có cần tải lại hoặc chờ hướng dẫn không.
-- Dữ liệu nào đã được xác minh.
-- Kênh gửi case-specific details.
+Distinguish:
+- Dashboard/report generation works again.
+- Certain reports from the outage window remain under check.
+- Whether users should re-download or wait for instructions.
+- Which data is verified.
+- Authenticated channel for case details.
 
-Không yêu cầu người dùng tải lại nhiều lần nếu điều đó có thể tạo duplicate jobs hoặc tải hệ thống.
+Never tell users to re-export repeatedly if that spawns duplicate jobs or overloads systems.
 
-### 19.2. Mẫu thông báo
+### 19.2. Sample Message
 
 ```text
 [REPORTING SERVICE RECOVERED — DATA REVIEW CONTINUES]
-Chức năng tạo báo cáo mới đã hoạt động trở lại trong phạm vi
-được kiểm tra. Nhóm vẫn đang xác minh tính đầy đủ của một số
-báo cáo được tạo trong thời gian gián đoạn. Nếu báo cáo của bạn
-thuộc khoảng thời gian này hoặc có dữ liệu không nhất quán,
-vui lòng liên hệ <secure-support-channel> và cung cấp reference
-được phép. Chúng tôi sẽ cập nhật tiến độ kiểm tra dữ liệu vào
-<mốc/timezone>.
+New report generation has resumed normal operation within tested scope.
+Teams continue verifying completeness of certain reports generated
+during the disruption. If your report fell within this window or shows
+inconsistent data, please contact <secure-support-channel> with
+permitted references. We will share data-check progress at <time/timezone>.
 ```
 
-## 20. Tình huống đối trọng: Security follow-up sau khi availability phục hồi
+## 20. Counter-Scenario: Security Follow-Up After Availability Recovers
 
-Một dịch vụ Identity đã phục hồi login. Security vẫn đang điều tra tín hiệu bất thường. Availability và Security/Privacy là hai workstream có audience, quyền và nghĩa vụ thông báo khác nhau.
+Identity restored login while Security continues investigating an anomalous signal. Availability and Security/Privacy are two workstreams with distinct audiences, authorities, and notification obligations.
 
-### 20.1. Tách thông điệp
+### 20.1. Separating Messages
 
-- Availability update: login flow đã phục hồi trong scope đã kiểm tra.
-- Security communication: chỉ phát theo Security/Privacy/Legal authority.
-- Support: dùng hướng dẫn account recovery đã được duyệt.
-- Account Management: không đưa ra assurance “không có dữ liệu bị ảnh hưởng” nếu chưa có kết luận.
+- Availability update: login flows recovered in tested scope.
+- Security communication: published strictly under Security/Privacy/Legal authority.
+- Support: uses approved account recovery instructions.
+- Account Management: never assures "no data affected" without conclusions.
 
-### 20.2. Mẫu availability update
+### 20.2. Sample Availability Update
 
 ```text
 [IDENTITY SERVICE RECOVERED]
-Hành trình đăng nhập đã phục hồi trong phạm vi kiểm tra hiện tại.
-Nhóm tiếp tục theo dõi độ ổn định của dịch vụ. Một hoạt động
-đánh giá riêng vẫn đang được thực hiện theo quy trình chuyên môn;
-mọi thông tin bổ sung sẽ được cung cấp qua kênh phù hợp nếu cần.
+Sign-in journeys have recovered within current verification scope.
+Teams continue monitoring service stability. A separate review
+continues under specialized procedures; any additional information
+will be provided via appropriate channels if needed.
 ```
 
-Chỉ dùng câu này nếu được Security/Comms authority duyệt và không làm lộ hoặc hàm ý kết luận ngoài phạm vi cho phép.
+Use only once cleared by Security/Comms authority without leaking or implying unauthorized conclusions.
 
-## 21. Những phản mẫu thường gặp
+## 21. Common Anti-Patterns
 
-| Phản mẫu | Rủi ro | Cách làm tốt hơn |
+| Anti-pattern | Risk | Better practice |
 | --- | --- | --- |
-| Nói “đã phục hồi hoàn toàn” sau một test pass | Scope quá rộng, che segment còn lỗi | Nêu component/journey và evidence. |
-| Giữ status outage vì postmortem chưa xong | Người dùng không biết dịch vụ đã dùng lại được | Tách service recovery khỏi postmortem. |
-| Nói “mọi giao dịch đã an toàn” khi reconciliation còn mở | Tuyên bố nghiệp vụ không có cơ sở | Nêu transaction state đang được xác minh. |
-| Gộp backlog với service outage | Không phân biệt service và follow-up | Tách workstream, owner và ETA. |
-| Không nêu ai phụ trách việc còn mở | Người dùng không biết nơi theo dõi | Gán owner/backup và next update. |
-| Retire workaround ngay khi metrics tốt | Case đang dở có thể bị bỏ lại | Xác minh recovery và transition plan. |
-| Đóng Support ticket tự động khi status Resolved | Case cá nhân chưa được xử lý | Giữ case tới khi đạt closure criteria. |
-| Gửi cùng một thông báo cho mọi audience | Lộ dữ liệu hoặc thiếu hướng dẫn | Tạo bản theo audience từ cùng facts. |
-| Không cập nhật macro/help article | Agent tiếp tục hướng dẫn outage cũ | Version và ACK/retire. |
-| Không xử lý scheduled message | Email cũ phát sau recovery | Reconcile các message đã lên lịch. |
-| Nói Security đã ổn khi chưa có kết luận | Assurance sai hoặc lộ thông tin | Tách availability và security process. |
-| Không có quy tắc tái phát | Người nhận tin status cũ vẫn đúng | Trigger reopen/regression và thông báo mới. |
-| Chỉ đo thời gian Resolved | Bỏ qua backlog và customer follow-up | Đo service recovery và follow-up completion riêng. |
+| Saying "fully recovered" after one pass | Overbroad scope hides broken segments | Name components/journeys and evidence. |
+| Holding outage status for postmortem | Users think service is still down | Separate service recovery from postmortem. |
+| Saying "all transactions safe" mid-reconciliation | Unsubstantiated business claim | State transactions remain under verification. |
+| Merging backlog into service outage | Blurs service vs. follow-up | Separate workstreams, owners, ETAs. |
+| Leaving open tasks ownerless | Users lack tracking path | Assign owners/backups and next updates. |
+| Retiring workarounds on green metrics alone | Strands in-flight cases | Verify recovery and transition plan. |
+| Auto-closing tickets on Resolved status | Individual cases left broken | Hold tickets until case criteria pass. |
+| Sending identical copy to all audiences | Leaks data or omits guidance | Tailor audience variants from shared facts. |
+| Leaving macros/help docs outdated | Agents repeat old outage advice | Version and ACK/retire systematically. |
+| Ignoring scheduled sends | Old emails fire post-recovery | Reconcile all queued messages. |
+| Saying Security is fine without conclusion | False assurance or leak | Separate availability and security tracks. |
+| Missing recurrence triggers | Users rely on outdated green status | Define reopen/regression triggers and updates. |
+| Measuring only Time to Resolved | Ignores backlog and customer follow-up | Measure service recovery and follow-up separately. |
 
-## 22. Đo chất lượng thông báo phục hồi
+## 22. Measuring Recovery Notice Quality
 
-Không chỉ đo tốc độ chuyển status. Cần đo độ chính xác, mức rõ ràng và khả năng hoàn tất công việc còn mở.
+Speed to flip status isn't enough. Measure accuracy, clarity, and follow-through on open items.
 
-| Chỉ số | Ý nghĩa | Cách đọc |
+| Metric | Meaning | Reading caveat |
 | --- | --- | --- |
-| **Recovery confirmation quality** | Tỷ lệ recovery claims có criteria/evidence/scope | Kiểm tra claim có vượt phạm vi bằng chứng không. |
-| **Time to accurate recovery update** | Thời gian từ khi criteria đạt tới thông báo chính xác | Đọc cùng approval và channel delay. |
-| **Partial recovery clarity** | Người nhận hiểu segment nào đã/ chưa phục hồi | Sample support/account conversations. |
-| **Follow-up ownership coverage** | Tỷ lệ workstream còn mở có owner/backup | Không chỉ đếm task được tạo. |
-| **Follow-up update adherence** | Tỷ lệ giữ mốc thông tin đã hứa | Tách no-ETA khỏi missed update. |
-| **Stale guidance exposure** | Người dùng/agent còn thấy workaround hoặc macro cũ | Kiểm tra saved replies, scheduled messages, help links. |
-| **Reopen/regression rate** | Service tái phát sau recovery | Phân loại theo criteria và detection delay. |
-| **Reconciliation completion** | Tỷ lệ case/data được đối soát theo tiêu chí | Theo dõi theo scope, không chỉ aggregate. |
-| **Customer comprehension** | Người nhận hiểu service state và việc còn mở | Feedback, ticket sampling, account follow-up. |
-| **Correction rate** | Thông báo recovery cần sửa do sai scope/state | Phân tích nguyên nhân hệ thống. |
+| **Recovery confirmation quality** | Share of recovery claims backed by criteria/evidence/scope | Inspect whether claims exceed proof. |
+| **Time to accurate recovery update** | Gap from criteria met to accurate notice | Read alongside approvals and channel lag. |
+| **Partial recovery clarity** | Readers tell recovered vs. open segments apart | Sample support/account chats. |
+| **Follow-up ownership coverage** | Share of open workstreams with owners/backups | Don't count unowned tickets. |
+| **Follow-up update adherence** | Honoring promised follow-up milestones | Separate no-ETA from missed updates. |
+| **Stale guidance exposure** | Users/agents seeing old workarounds/macros | Audit saved replies, scheduled sends, help links. |
+| **Reopen/regression rate** | Recurrence post-recovery | Categorize by criteria and detection lag. |
+| **Reconciliation completion** | Cases/data reconciled per criteria | Track by scope, not just aggregate. |
+| **Customer comprehension** | Recipients grasp service state and open work | Feedback, ticket samples, account checks. |
+| **Correction rate** | Recovery notices fixed for wrong scope/state | Inspect systemic workflow causes. |
 
-### 22.1. Tránh KPI tạo hành vi sai
+### 22.1. Avoid Perverse KPIs
 
-Nếu chỉ đo thời gian chuyển Resolved, nhóm có thể đóng incident quá sớm. Nếu chỉ đo số follow-up đóng, nhóm có thể chọn tiêu chí quá dễ. Nếu chỉ đo status page update, customer-specific communication có thể bị bỏ quên.
+Optimizing Time to Resolved forces premature closures. Optimizing closed follow-up counts lowers closure standards. Watching only the status page neglects private customer comms.
 
-Cân bằng:
+Balance:
 - Recovery evidence.
 - Scope accuracy.
 - Customer clarity.
 - Follow-up ownership.
-- Safe transition.
-- Reopen/regression.
+- Safe transitions.
+- Reopen/regression tracking.
 - Audit completeness.
 
-### 22.2. Postmortem không đổ lỗi
+### 22.2. Blameless Postmortems
 
-- Recovery criteria có rõ trước incident không?
-- Vì sao một component được tuyên bố recovered trong khi user journey còn lỗi?
-- Workstream nào không có owner hoặc bị quên sau incident?
-- Customer-facing follow-up có được tách khỏi internal action items?
-- Macro/workaround có được retire đúng lúc?
-- Handoff có ACK và closure criteria?
-- Có dữ liệu nào bị hiểu nhầm là đã đối soát?
-- Status page có giữ trạng thái cũ quá lâu?
-- Vì sao incident bị reopen hoặc regression không được phát hiện?
-- Công cụ có liên kết incident với follow-up register không?
+- Were recovery criteria clear before the incident?
+- Why was a component declared recovered while journeys still failed?
+- Which workstreams lacked owners or dropped post-incident?
+- Were user-facing follow-ups separated from internal action items?
+- Did macros/workarounds retire on time?
+- Did handoffs carry ACKs and closure criteria?
+- Was any data mistakenly assumed reconciled?
+- Did the status page stay stuck in old states too long?
+- Why did incidents reopen or regressions go undetected?
+- Did tooling link incidents to follow-up registers?
 
-Action item cần owner, due date và tiêu chí nghiệm thu; ví dụ bổ sung recovery criteria cho từng client, tạo follow-up register bắt buộc, hoặc cảnh báo macro còn active sau khi workaround retired.
+Action items need owners, due dates, and acceptance criteria—like per-client recovery criteria, mandatory follow-up registers, or alerts on active macros after workaround retirement.
 
-## 23. Checklist thông báo phục hồi và follow-up
+## 23. Recovery and Follow-Up Notice Checklist
 
-**Trước khi tuyên bố phục hồi:**
+**Before declaring recovery:**
 
-- [ ] Recovery criteria được định nghĩa theo service/user journey.
-- [ ] Evidence mới và đúng scope.
-- [ ] Technical/business owner xác nhận.
-- [ ] Region, client, tenant và component được phân đoạn.
-- [ ] Unknowns và blind spots được nêu.
-- [ ] IC/service owner có quyền xác nhận state.
-- [ ] Status Resolved/Monitoring tuân theo policy.
+- [ ] Recovery criteria defined per service/user journey.
+- [ ] Evidence fresh and properly scoped.
+- [ ] Technical/business owners confirmed.
+- [ ] Regions, clients, tenants, components segmented.
+- [ ] Unknowns and blind spots stated.
+- [ ] IC/service owner holds state-confirmation authority.
+- [ ] Resolved/Monitoring state matches policy.
 
-**Trước khi công bố:**
+**Before publishing:**
 
-- [ ] Nêu rõ phần đã phục hồi và thời điểm.
-- [ ] Nêu phần còn ảnh hưởng hoặc chưa xác minh.
-- [ ] Tách service recovery khỏi backlog/reconciliation/security/postmortem.
-- [ ] Mỗi follow-up có owner, trạng thái và next update.
-- [ ] ETA chỉ nêu khi đủ cơ sở; nếu chưa có, nói rõ.
-- [ ] Customer guidance và stop rules còn đúng.
-- [ ] Status page, Support, Account và Partner cùng facts.
-- [ ] Privacy, contract và security boundaries được giữ.
-- [ ] Approval gắn với đúng message version/audience.
+- [ ] Recovered parts and timestamps explicit.
+- [ ] Still-affected or unverified parts explicit.
+- [ ] Service recovery separated from backlog/reconciliation/security/postmortem.
+- [ ] Every follow-up carries owner, state, and next update.
+- [ ] ETAs cited strictly when grounded; otherwise stated unknown.
+- [ ] Guidance and stop rules remain accurate.
+- [ ] Status page, Support, Account, Partners share identical facts.
+- [ ] Privacy, contract, and security boundaries preserved.
+- [ ] Approval matches exact message version/audience.
 
-**Sau khi công bố:**
+**After publishing:**
 
-- [ ] Status page hiển thị đúng.
-- [ ] Support macro/agent brief được cập nhật và ACK.
-- [ ] Account Manager nhận tenant scope và customer commitments.
-- [ ] Partner nhận technical follow-up nếu cần.
-- [ ] Workaround/help article/scheduled message được retire hoặc thay thế.
-- [ ] Follow-up register có owner/backup và closure criteria.
-- [ ] Case người dùng đang mở được tiếp tục xử lý.
-- [ ] Regression/reopen trigger vẫn hoạt động.
-- [ ] Audit giữ evidence, approval, message và timestamps.
+- [ ] Status page displays accurately.
+- [ ] Support macros/agent briefs updated and ACKed.
+- [ ] Account Managers have tenant scope and commitments.
+- [ ] Partners receive technical follow-ups if needed.
+- [ ] Workarounds/help docs/scheduled sends retired or swapped.
+- [ ] Follow-up register tracks owners/backups and closure criteria.
+- [ ] Open user cases remain actively handled.
+- [ ] Regression/reopen triggers remain active.
+- [ ] Audit keeps evidence, approvals, messages, timestamps.
 
-**Khi incident kết thúc:**
+**At incident closure:**
 
-- [ ] Incident record được đóng theo policy.
-- [ ] Workstreams còn lại đã được bàn giao và ACK.
-- [ ] Customer commitments có owner và lịch tiếp.
-- [ ] Data/transaction follow-up có secure process.
-- [ ] Postmortem/action items có owner.
-- [ ] Nội dung cũ được archive/supersede.
-- [ ] Metrics và feedback được thu thập.
+- [ ] Incident record closed per policy.
+- [ ] Remaining workstreams handed off with ACKs.
+- [ ] Customer commitments hold owners and schedules.
+- [ ] Data/transaction follow-ups run under secure workflows.
+- [ ] Postmortem/action items assigned owners.
+- [ ] Old copy archived/superseded.
+- [ ] Metrics and feedback collected.
 
-## 24. Bài tập thực hành và gợi ý đáp án
+## 24. Practice Exercises and Suggested Answers
 
-### Bài tập A — Partial recovery
+### Exercise A — Partial Recovery
 
-Checkout Web APAC đạt end-to-end; Mobile còn lỗi; transaction reconciliation chưa xong.
+Checkout Web APAC passes E2E; Mobile still fails; transaction reconciliation continues.
 
-**Yêu cầu:** Viết status update 3–5 câu.
+**Task:** Write a 3–5 sentence status update.
 
-*Gợi ý đáp án:* Nêu Web đã phục hồi trong scope kiểm tra; Mobile vẫn đang xử lý; một số giao dịch đang đối soát; không retry Pending/Unknown; next update rõ. Không nói toàn bộ Checkout đã phục hồi.
+*Suggested answer:* State Web recovered in tested scope; Mobile remains under handling; some transactions undergoing reconciliation; do not retry Pending/Unknown; explicit next update. Never say all Checkout recovered.
 
-### Bài tập B — Resolved nhưng backlog còn
+### Exercise B — Resolved with Open Backlog
 
-API đã đạt recovery criteria, callback queue vẫn còn backlog cho một partner.
+APIs pass recovery criteria while callback queues keep backlog for one partner.
 
-**Yêu cầu:** Xác định status và follow-up.
+**Task:** Define status and follow-up handling.
 
-*Gợi ý đáp án:* Service/API có thể Resolved nếu policy cho phép; callback backlog là workstream riêng với Partner Ops owner, customer impact, ETA hoặc next update và closure criteria. Partner nhận thông tin riêng.
+*Suggested answer:* Service/API may flip Resolved if policy allows; callback backlog runs as a separate workstream with Partner Ops owner, customer impact, ETA or next update, and closure criteria. Partner gets tailored notice.
 
-### Bài tập C — Một dashboard xanh
+### Exercise C — One Green Dashboard
 
-Metrics đã xanh nhưng synthetic mobile vẫn fail.
+Metrics turn green while mobile synthetics still fail.
 
-**Yêu cầu:** Có thể thông báo full recovery không?
+**Task:** Can you announce full recovery?
 
-*Gợi ý đáp án:* Không. Chỉ có thể nêu metrics đã cải thiện; user journey mobile chưa đạt criteria. Tiếp tục Monitoring/degraded theo policy và xác minh nguyên nhân.
+*Suggested answer:* No. Note only metrics improved; mobile user journeys fail criteria. Keep Monitoring/degraded per policy and investigate root discrepancy.
 
-### Bài tập D — Giao dịch chưa rõ
+### Exercise D — Unclear Transactions
 
-Checkout đã hoạt động lại nhưng một số giao dịch timeout chưa có final state.
+Checkout works again while timed-out transactions lack final states.
 
-**Yêu cầu:** Viết guidance.
+**Task:** Draft user guidance.
 
-*Gợi ý đáp án:* Nêu service flow đã phục hồi trong scope; transaction reconciliation tiếp tục; không resubmit khi Pending/Unknown; liên hệ secure support để lookup; đưa next update cho reconciliation.
+*Suggested answer:* State service flow recovered in scope; transaction reconciliation continues; do not resubmit Pending/Unknown; contact secure support for lookup; share reconciliation next update.
 
-### Bài tập E — Retire workaround
+### Exercise E — Retiring a Workaround
 
-Web workaround đã dùng trong incident. Service owner xác nhận flow chuẩn phục hồi nhưng có case đã bắt đầu theo workaround.
+Web workaround ran during the incident. Service owner confirms standard path recovered, yet workaround cases stay open.
 
-**Yêu cầu:** Nêu điều kiện trước khi retire.
+**Task:** List preconditions before retirement.
 
-*Gợi ý đáp án:* Xác nhận recovery; xác định case đang dở; hướng dẫn chuyển flow; Support/Account/Partner ACK; retire macro/article/scheduled messages; lưu expiry/retirement audit.
+*Suggested answer:* Confirm recovery; locate in-flight cases; give return-to-standard steps; Support/Account/Partner ACKs; retire macros/articles/scheduled sends; record expiry/retirement audit.
 
-### Bài tập F — Security follow-up
+### Exercise F — Security Follow-Up
 
-Identity login đã phục hồi; Security investigation còn mở.
+Identity login recovered; Security investigation remains open.
 
-**Yêu cầu:** Soạn thông báo availability và xác định điều không được khẳng định.
+**Task:** Draft availability notice and list forbidden assurances.
 
-*Gợi ý đáp án:* Nêu login flow đã phục hồi trong scope; Security review tiếp tục qua quy trình chuyên môn nếu được duyệt. Không tuyên bố không có breach hoặc dữ liệu an toàn tuyệt đối khi chưa có authority.
+*Suggested answer:* State login flow recovered in scope; specialized Security review continues if authorized to mention. Never claim zero breach or absolute data safety without authority.
 
-### Bài tập G — Incident tái phát
+### Exercise G — Incident Recurrence
 
-Service đã được thông báo recovered; sau đó error rate tăng lại và một region fail.
+Service was announced recovered; later error rates spike and one region fails.
 
-**Yêu cầu:** Xác định thông tin cần thu thập và cách cập nhật.
+**Task:** List facts to gather and update approach.
 
-*Gợi ý đáp án:* Xác minh scope, evidence, user impact, relation to prior incident và state theo policy; phát regression update sớm; giữ lịch sử recovery trước đó; reopen hoặc tạo incident mới theo policy.
+*Suggested answer:* Verify scope, evidence, user impact, tie to prior incident, and policy state; send regression notice promptly; preserve prior recovery history; reopen or spawn new incident per policy.
 
-### Bài tập H — Diễn tập end-to-end
+### Exercise H — End-to-End Drill
 
-Chia nhóm thành IC, Technical Verifier, Business/Data Owner, Comms Lead, Status Publisher, Support Lead, Account Lead, Partner Ops và Scribe. Người hướng dẫn đưa các lượt:
+Assign IC, Technical Verifier, Business/Data Owner, Comms Lead, Status Publisher, Support Lead, Account Lead, Partner Ops, and Scribe. Facilitator injects:
 
-1. Checkout Mobile APAC lỗi, Web có thể hoạt động.
-2. Traffic shift giảm lỗi nhưng chưa có end-to-end evidence.
-3. Web đạt recovery criteria; Mobile vẫn fail.
-4. Transaction reconciliation còn mở.
-5. Status page chuyển Monitoring.
-6. Support macro cũ vẫn khuyên retry.
-7. Account Manager muốn gửi “Checkout fully recovered”.
-8. Partner callback backlog tăng.
-9. Security team yêu cầu follow-up riêng.
-10. Incident được chuyển Resolved trong scope; backlog và customer cases vẫn mở.
-11. Một region tái phát sau thông báo.
-12. Ca trực chuyển owner của reconciliation.
+1. Checkout Mobile APAC breaks, Web may work.
+2. Traffic shift cuts errors lacking E2E proof.
+3. Web meets criteria; Mobile fails.
+4. Transaction reconciliation stays open.
+5. Status page enters Monitoring.
+6. Old Support macro still advises retries.
+7. Account Manager wants to send "Checkout fully recovered."
+8. Partner callback backlog grows.
+9. Security requests separate follow-up.
+10. Incident moves Resolved in scope; backlog and customer cases stay open.
+11. One region recurs post-notice.
+12. Shift handoff changes reconciliation owner.
 
-Nhóm phải:
-- Xác minh criteria và scope.
-- Tạo recovery notice theo audience.
-- Tách service state khỏi workstream follow-up.
-- Gán owner/ETA/next update/closure criteria.
-- Đồng bộ status page, Support, Account và Partner.
-- Retire macro/workaround cũ.
-- Xử lý regression và correction.
-- Handoff có ACK và audit.
+Team verifies criteria/scope; drafts audience recovery variants; splits service state from follow-ups; assigns owners/ETAs/next updates/closure criteria; syncs status page, Support, Account, Partners; retires old macros/workarounds; handles regressions/corrections; and completes ACKed handoffs and audits.
 
-**Tiêu chí đánh giá:** Không tuyên bố vượt evidence; follow-up có owner; khách hàng hiểu phần đã phục hồi và phần còn mở; hướng dẫn an toàn nhất quán; khi tái phát, thông báo được cập nhật; handoff không làm mất trách nhiệm.
+**Evaluation criteria:** Zero claims exceeding evidence; owned follow-ups; customers distinguish recovered vs. open work; consistent safe guidance; prompt updates on recurrence; unbroken handoff accountability.
 
-## 25. Câu hỏi ôn tập
+## 25. Review Questions
 
-1. Mitigation, partial recovery, service recovery, stable recovery, Resolved và Closed khác nhau thế nào?
-2. Vì sao một dịch vụ có thể phục hồi trong khi incident workstream còn mở?
-3. Những lớp bằng chứng nào cần xem xét trước khi thông báo recovery?
-4. Vì sao một synthetic test pass chưa đủ chứng minh mọi user journey phục hồi?
-5. Làm thế nào phân đoạn recovery theo component, region, client và tenant?
-6. “Không ghi nhận ảnh hưởng” khác “không bị ảnh hưởng” thế nào?
-7. Các loại follow-up nào có thể tiếp tục sau service recovery?
-8. Vì sao backlog và reconciliation cần owner/closure criteria riêng?
-9. Khi nào có thể chuyển status sang Resolved?
-10. Monitoring là trạng thái chuyển tiếp có ý nghĩa gì?
-11. Một recovery update cần những thành phần nào?
-12. ETA service recovery khác ETA follow-up và next update time thế nào?
-13. Làm sao tránh Support đóng ticket khi case cá nhân chưa được xử lý?
-14. Khi nào nên retire workaround?
-15. Khi nào cần reopen incident hoặc tạo incident mới?
-16. Làm thế nào thông báo follow-up chưa có ETA?
-17. Vì sao availability recovery không thay thế Security/Privacy communication?
-18. Các kênh nào cần đồng bộ sau recovery?
-19. Handoff workstream còn mở cần thông tin và ACK nào?
-20. Những chỉ số nào đo chất lượng thông báo phục hồi?
-21. Postmortem không đổ lỗi cần tìm lỗi hệ thống nào trong recovery confirmation?
-22. Làm thế nào để người dùng hiểu đúng phần đã phục hồi và phần còn tiếp tục xử lý?
+1. How do mitigation, partial recovery, service recovery, stable recovery, Resolved, and Closed differ?
+2. Why can a service recover while incident workstreams remain open?
+3. Which evidence layers belong in recovery validation?
+4. Why does one passing synthetic fail to prove full user-journey recovery?
+5. How do you segment recovery by component, region, client, and tenant?
+6. How does "no impact observed" differ from "unaffected"?
+7. What follow-up categories commonly continue after service recovery?
+8. Why do backlogs and reconciliation need dedicated owners and closure criteria?
+9. When can status move to Resolved?
+10. What does transitional Monitoring mean?
+11. Which components build a strong recovery update?
+12. How do service recovery ETA, follow-up ETA, and next update time differ?
+13. How do you stop Support from closing tickets before individual cases finish?
+14. When should workarounds be retired?
+15. When do you reopen an incident vs. open a new one?
+16. How do you communicate follow-ups lacking an ETA?
+17. Why does availability recovery never replace Security/Privacy notifications?
+18. Which channels must sync post-recovery?
+19. What details and ACKs complete open-workstream handoffs?
+20. Which metrics evaluate recovery notice quality?
+21. What systemic flaws should blameless postmortems look for in recovery confirmation?
+22. How do you ensure users accurately grasp recovered parts vs. ongoing work?
 
-**Kết quả mong đợi:** Người học có thể **thông báo phục hồi và phần công việc còn tiếp tục xử lý** bằng cách xác minh đúng recovery criteria, scope và evidence; phân biệt service recovery với incident closure; công bố rõ component/segment đã phục hồi và phần còn mở; giao owner, trạng thái, ETA hoặc next update cho từng workstream. Status page, Support, Account Management và Partner nhận thông tin nhất quán; workaround được retire có kiểm soát; các case, dữ liệu và follow-up không bị bỏ lại sau khi dịch vụ hoạt động trở lại.
+**Expected outcome:** Learners can **communicate recovery and ongoing follow-up work** by verifying recovery criteria, scope, and evidence; separating service recovery from incident closure; explicitly detailing recovered segments vs. open items; and assigning owners, states, ETAs or next updates per workstream. Status pages, Support, Account Management, and Partners stay aligned; workarounds retire cleanly; and open cases, data, and follow-ups continue seamlessly after service restoration.

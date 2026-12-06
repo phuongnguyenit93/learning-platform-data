@@ -1,80 +1,80 @@
-# Phân loại dữ liệu nhạy cảm trước khi xử lý
+# Classifying Sensitive Data Before Processing
 
-## 1. Mục tiêu và bối cảnh
+## 1. Objectives and Context
 
-Trong module **DATA_PROCESSING**, một pipeline thường đọc dữ liệu từ file, database, API hoặc message broker, rồi chuẩn hóa, lọc, biến đổi, gom nhóm, join và tổng hợp bằng Java Collections, Stream API hoặc một hệ thống batch/streaming phân tán. Mỗi thao tác có thể làm dữ liệu xuất hiện ở thêm một nơi: log, bộ nhớ đệm, trạng thái cửa sổ, checkpoint, bảng trung gian, thông điệp lỗi và kết quả cuối cùng.
+In the **DATA_PROCESSING** module, a pipeline typically reads data from files, databases, APIs, or message brokers, then normalizes, filters, transforms, groups, joins, and aggregates it using Java Collections, the Stream API, or a distributed batch/streaming system. Every operation can cause data to appear in an additional location: logs, caches, window states, checkpoints, intermediate tables, error messages, and final outputs.
 
-Nếu dữ liệu gồm email khách hàng, mã định danh, thông tin thanh toán hoặc access token, xử lý theo cùng quy tắc với dữ liệu công khai sẽ tạo rủi ro rò rỉ, truy cập trái phép và sử dụng sai mục đích. Vì vậy, pipeline cần **nhận diện, phân loại và gắn nhãn dữ liệu trước khi thực hiện các phép biến đổi nghiệp vụ**. Việc đọc tối thiểu để nhận biết loại dữ liệu phải diễn ra trong vùng có quyền truy cập phù hợp.
+If the data includes customer emails, identifiers, payment information, or access tokens, processing it under the same rules as public data creates risks of leakage, unauthorized access, and misuse. Therefore, the pipeline must **identify, classify, and label data before performing business transformations**. Performing the minimal read needed to recognize the data type must take place in a zone with appropriate access permissions.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân biệt **loại dữ liệu nhạy cảm** (vì sao cần bảo vệ) và **mức phân loại** (cần kiểm soát nghiêm ngặt đến đâu).
-- Lập danh mục nguồn, trường và luồng dữ liệu; phân loại theo nội dung, bối cảnh sử dụng và khả năng kết hợp.
-- Đưa quy tắc phân loại vào cửa nhận dữ liệu và giữ nhãn xuyên suốt các bước filter, map, join, group và aggregate.
-- Chọn biện pháp giảm thiểu dữ liệu, giới hạn truy cập, mã hóa, masking, tokenization hoặc pseudonymization theo chính sách.
-- Kiểm thử schema drift, dữ liệu chưa phân loại, trường văn bản tự do và dữ liệu lưu trong state/checkpoint.
+- Distinguish between **sensitive data category** (why protection is needed) and **classification level** (how strictly it must be controlled).
+- Inventory sources, fields, and data flows; classify by content, usage context, and combinability.
+- Enforce classification rules at the ingestion boundary and propagate labels across filter, map, join, group, and aggregate steps.
+- Choose data minimization, access restrictions, encryption, masking, tokenization, or pseudonymization measures according to policy.
+- Test schema drift, unclassified data, free-text fields, and data stored in state/checkpoints.
 
-> **Nguyên tắc cốt lõi:** Không quyết định dữ liệu được phép đi đâu chỉ bằng kiểu Java (`String`, `long`, `Map`), tên cột hoặc việc dữ liệu đã qua phép biến đổi. Quyết định phải dựa vào phân loại, mục đích xử lý, vai trò truy cập và chính sách áp dụng.
+> **Core Principle:** Do not decide where data is allowed to go based solely on its Java type (`String`, `long`, `Map`), column name, or the fact that it has already undergone a transformation. Decisions must be based on classification, processing purpose, access roles, and applicable policy.
 
-## 2. Phân loại dữ liệu là gì?
+## 2. What Is Data Classification?
 
-**Phân loại dữ liệu** là việc xác định nội dung và bối cảnh của một tập dữ liệu hoặc trường dữ liệu, sau đó gắn metadata giúp hệ thống chọn mức bảo vệ, nơi được phép xử lý, thời gian lưu trữ và điều kiện xuất dữ liệu.
+**Data classification** is the process of determining the content and context of a dataset or data field, then attaching metadata that helps the system select the protection level, allowed processing locations, retention period, and export conditions.
 
-Hai chiều phân loại thường đi cùng nhau nhưng không đồng nghĩa:
+Two classification dimensions often go together, though they are not synonymous:
 
-| Chiều | Câu hỏi | Ví dụ |
+| Dimension | Question | Example |
 | --- | --- | --- |
-| **Loại dữ liệu** (*category*) | Dữ liệu chứa hoặc tiết lộ điều gì? | Thông tin định danh cá nhân, tài chính, bí mật xác thực, dữ liệu sức khỏe, bí mật kinh doanh |
-| **Mức nhạy cảm** (*classification level*) | Hậu quả nếu bị lộ hoặc dùng sai lớn đến đâu? | Công khai, nội bộ, mật, hạn chế nghiêm ngặt |
+| **Data category** (*category*) | What does the data contain or reveal? | Personally identifiable information, financial data, authentication secrets, health data, business secrets |
+| **Sensitivity level** (*classification level*) | How severe are the consequences if exposed or misused? | Public, internal, confidential, strictly restricted |
 
-Một tổ chức có thể quy định bốn mức minh họa sau; tên mức và hành động chính xác phải lấy từ chính sách của tổ chức:
+An organization might define the following four illustrative levels; exact level names and actions must come from the organization's policy:
 
-| Mức | Ý nghĩa tham khảo | Ví dụ | Kiểm soát điển hình |
+| Level | Reference Meaning | Example | Typical Controls |
 | --- | --- | --- | --- |
-| **PUBLIC** – Công khai | Được phê duyệt công bố | Mô tả sản phẩm đã xuất bản | Kiểm soát tính toàn vẹn, nguồn gốc, phiên bản |
-| **INTERNAL** – Nội bộ | Chỉ chia sẻ trong phạm vi công việc | Mã SKU nội bộ, metrics vận hành chưa công bố | Xác thực, giới hạn người đọc, kiểm soát chia sẻ |
-| **CONFIDENTIAL** – Mật | Tiết lộ có thể ảnh hưởng cá nhân hoặc doanh nghiệp | Email khách hàng, giá giao dịch gắn với tài khoản | Quyền tối thiểu, mã hóa, ghi nhận truy cập, giảm dữ liệu |
-| **RESTRICTED** – Hạn chế nghiêm ngặt | Cần điều kiện xử lý chặt chẽ nhất | Mật khẩu/token còn hiệu lực, khóa riêng, thông tin đặc biệt nhạy cảm | Cô lập, quản lý bí mật, cấm xuất thô, phê duyệt truy cập cụ thể |
+| **PUBLIC** – Public | Approved for public release | Published product descriptions | Integrity, provenance, and version controls |
+| **INTERNAL** – Internal | Shared only within the scope of work | Internal SKU codes, unpublished operational metrics | Authentication, reader restrictions, sharing controls |
+| **CONFIDENTIAL** – Confidential | Disclosure could affect individuals or the business | Customer emails, transaction amounts tied to an account | Least privilege, encryption, access logging, data minimization |
+| **RESTRICTED** – Strictly Restricted | Requires the strictest processing conditions | Active passwords/tokens, private keys, specially sensitive information | Isolation, secret management, prohibition on raw export, specific access approval |
 
-**Nhãn là thuộc tính quản trị**, không phải bằng chứng dữ liệu đã an toàn. Ví dụ, một chuỗi email vẫn là dữ liệu nhận diện cá nhân dù đã được mã hóa để lưu. Một giá trị đã băm cũng có thể tiếp tục liên kết được với một người khi dùng làm khóa ổn định.
+**A label is a governance attribute**, not proof that the data is already safe. For example, an email string remains personally identifiable data even when encrypted for storage. A hashed value can also continue to be linkable to an individual when used as a stable key.
 
-### Nhóm dữ liệu cần nhận diện
+### Data Groups to Identify
 
-- **Định danh trực tiếp:** tên, email, số điện thoại, mã giấy tờ, địa chỉ, số tài khoản gắn người.
-- **Định danh gián tiếp và dữ liệu hành vi:** IP, device ID, cookie ID, vị trí chi tiết, lịch sử giao dịch; tổ hợp nhiều trường có thể nhận diện người dù từng trường tưởng như vô hại.
-- **Dữ liệu tài chính và giao dịch:** số tài khoản, chi tiết thanh toán, doanh thu theo khách hàng, thông tin thanh toán phụ thuộc cách sử dụng.
-- **Thông tin cần bảo vệ đặc biệt:** dữ liệu sức khỏe, sinh trắc, thông tin liên quan trẻ em hoặc loại dữ liệu nhạy cảm khác theo luật và chính sách áp dụng.
-- **Bí mật xác thực/hệ thống:** mật khẩu, API key, access token, session cookie, private key, connection string có credentials.
-- **Bí mật doanh nghiệp:** mã nguồn chưa công bố, chiến lược giá, dữ liệu khách hàng của đối tác, dự báo kinh doanh.
-- **Nội dung không cấu trúc:** ghi chú tự do, file đính kèm, ảnh, log, payload JSON; có thể chứa dữ liệu nhạy cảm ngoài schema dự kiến.
+- **Direct identifiers:** name, email, phone number, ID document number, address, account number tied to a person.
+- **Indirect identifiers and behavioral data:** IP, device ID, cookie ID, precise location, transaction history; combining multiple fields can identify a person even when each individual field seems harmless.
+- **Financial and transaction data:** account numbers, payment details, revenue per customer, payment information depending on usage.
+- **Information requiring special protection:** health data, biometrics, information related to children, or other sensitive data categories under applicable law and policy.
+- **Authentication/system secrets:** passwords, API keys, access tokens, session cookies, private keys, connection strings containing credentials.
+- **Business secrets:** unpublished source code, pricing strategies, partner customer data, business forecasts.
+- **Unstructured content:** free-text notes, file attachments, images, logs, JSON payloads; these may contain sensitive data outside the expected schema.
 
-Không phải mọi trường cùng tên đều có cùng mức nhạy cảm. `id` của một sản phẩm được công bố khác với `id` người dùng. `location` cấp quốc gia có thể được xử lý khác GPS chính xác. Cần xét cả **ngữ nghĩa, khả năng liên kết và ngữ cảnh nghiệp vụ**.
+Not every field with the same name has the same sensitivity level. A published product's `id` differs from a user's `id`. A country-level `location` may be handled differently from precise GPS coordinates. Both **semantics, linkability, and business context** must be considered.
 
-## 3. Vì sao phải phân loại trước khi chuẩn hóa và biến đổi?
+## 3. Why Classify Before Normalization and Transformation?
 
-Phân loại muộn có thể khiến dữ liệu nhạy cảm đã đi vào nơi khó kiểm soát:
+Late classification can allow sensitive data to enter places that are hard to control:
 
-1. Toàn bộ bản ghi bị ghi bằng `log.info("{}", event)` trước khi phát hiện token.
-2. Một phép `join` ghép lịch sử mua hàng với danh bạ, làm tập kết quả trở nên nhạy cảm hơn nguồn riêng lẻ.
-3. `groupingBy(customerId)` lưu mã khách hàng trong keyed state, checkpoint và file spill.
-4. Một lỗi parsing đưa payload gốc vào dead-letter queue mà không mã hóa hoặc hạn chế quyền.
-5. Một job batch xuất file CSV tạm ở storage dùng chung; bộ xử lý downstream đọc được dữ liệu không cần thiết.
+1. The entire record is written with `log.info("{}", event)` before a token is detected.
+2. A `join` combines purchase history with a contact directory, making the resulting dataset more sensitive than either source alone.
+3. `groupingBy(customerId)` stores customer IDs in keyed state, checkpoints, and spill files.
+4. A parsing error sends the raw payload to a dead-letter queue without encryption or access restrictions.
+5. A batch job writes a temporary CSV file to shared storage; a downstream processor reads unnecessary data.
 
-Việc **phân loại trước xử lý** nghĩa là gắn nhãn ngay tại cửa nhận dữ liệu hoặc sau bước giải mã tối thiểu trong vùng tin cậy, trước khi phân phối đến các thành phần xử lý nghiệp vụ. Không có nghĩa hệ thống có thể biết nội dung mà chưa đọc byte nào: thành phần phân loại vẫn phải được bảo vệ tương ứng với dữ liệu thô.
+**Pre-processing classification** means attaching labels right at the ingestion boundary or immediately after minimal decryption inside a trusted zone, before distributing data to business processing components. It does not mean the system can know the content without reading any bytes: the classification component itself must still be protected appropriately for raw data.
 
 ~~~text
-Nguồn / hợp đồng schema
+Source / schema contract
           |
           v
-    Cửa nhận tin cậy
-  - xác minh nguồn/schema
-  - đọc tối thiểu, phân loại
-  - chặn/quarantine trường lạ
+    Trusted ingestion gate
+  - verify source/schema
+  - minimal read, classify
+  - block/quarantine unknown fields
           |
           v
-  Gắn nhãn + kiểm tra chính sách
+  Attach labels + check policy
           |
-          +--> Chỉ được phép xử lý trong vùng phù hợp
+          +--> Only allowed to process in appropriate zone
           |          |
           |          v
           |     Minimize / mask / tokenize
@@ -83,69 +83,69 @@ Nguồn / hợp đồng schema
           |   filter -> map -> join -> aggregate
           |          |
           |          v
-          |   Đánh giá lại nhãn dẫn xuất
+          |   Re-evaluate derived labels
           |          |
           |          v
-          |   Kiểm tra quyền trước sink
+          |   Check permissions before sink
           |
-          +--> Không rõ / trái chính sách
+          +--> Unknown / policy violation
                      |
                      v
-              Cách ly an toàn + cảnh báo
+              Safe quarantine + alert
 ~~~
 
-Quarantine cũng là nơi chứa dữ liệu có thể nhạy cảm; không được coi đó là vùng công khai chỉ vì bản ghi bị từ chối.
+Quarantine is also a location containing potentially sensitive data; it must not be treated as a public zone simply because a record was rejected.
 
-## 4. Lập danh mục và gắn nhãn ở nhiều cấp
+## 4. Inventorying and Labeling at Multiple Levels
 
-Trước khi triển khai, cần trả lời: dữ liệu đến từ đâu, ai sở hữu, chứa trường gì, dùng vào mục đích nào, có thể lưu ở đâu và ai được phép truy cập?
+Before implementation, answer: where does the data come from, who owns it, what fields does it contain, what purpose is it used for, where can it be stored, and who is permitted to access it?
 
-Một bảng danh mục cho pipeline giao dịch bán hàng:
+An inventory table for a sales transaction pipeline:
 
-| Trường | Loại dữ liệu | Mức khởi tạo ví dụ | Được dùng ở đâu? |
+| Field | Data Category | Example Initial Level | Where Is It Used? |
 | --- | --- | --- | --- |
-| `eventId` | Mã sự kiện kỹ thuật | INTERNAL | Chống xử lý trùng, truy vết qua ID không chứa thông tin cá nhân |
-| `customerId` | Định danh người dùng | CONFIDENTIAL | Join trong vùng kiểm soát, state có bảo vệ |
-| `email` | Định danh trực tiếp | CONFIDENTIAL | Chỉ tác vụ cần liên hệ khách hàng |
-| `sku` | Mã sản phẩm nội bộ | INTERNAL | Thống kê theo sản phẩm |
-| `amountCents` | Giá trị giao dịch | CONFIDENTIAL | Tổng hợp trong vùng được cấp quyền |
-| `paymentToken` | Mã tham chiếu thanh toán có thể dùng để thao tác | RESTRICTED nếu có khả năng truy cập/thanh toán | Dịch vụ thanh toán được ủy quyền |
-| `accessToken` | Bí mật xác thực còn hiệu lực | RESTRICTED | Không cần đi vào pipeline thống kê |
-| `note` | Văn bản tự do có thể chứa dữ liệu cá nhân | RESTRICTED tạm thời tới khi kiểm tra | Vùng xử lý và phân loại riêng |
+| `eventId` | Technical event ID | INTERNAL | Deduplication, tracing via an ID that contains no personal info |
+| `customerId` | User identifier | CONFIDENTIAL | Joins in a controlled zone, protected state |
+| `email` | Direct identifier | CONFIDENTIAL | Only tasks that need to contact the customer |
+| `sku` | Internal product code | INTERNAL | Product-level statistics |
+| `amountCents` | Transaction value | CONFIDENTIAL | Aggregation in an authorized zone |
+| `paymentToken` | Payment reference token usable for operations | RESTRICTED if capable of access/payment | Authorized payment service |
+| `accessToken` | Active authentication secret | RESTRICTED | Should not enter the analytics pipeline |
+| `note` | Free text that may contain personal data | Temporarily RESTRICTED until inspected | Separate processing and classification zone |
 
-Nhãn ở **cấp dataset** cho biết mức tối thiểu để bảo vệ toàn bộ bảng hoặc topic; nhãn ở **cấp trường** giúp áp dụng chính sách chính xác hơn. Với dữ liệu JSON lồng nhau, cần đến **cấp đường dẫn** như `customer.contact.email`. Một số hệ thống còn yêu cầu nhãn theo từng bản ghi, vì hai sự kiện cùng schema có thể chứa nội dung khác mức nhạy cảm.
+A **dataset-level** label indicates the minimum level required to protect the entire table or topic; **field-level** labels help apply policies more precisely. For nested JSON data, **path-level** labels such as `customer.contact.email` are needed. Some systems also require record-level labels, because two events sharing the same schema can contain content of different sensitivity levels.
 
-Tài liệu metadata hữu ích nên chứa:
+Useful metadata documentation should include:
 
-- Định danh schema/phiên bản, nguồn và chủ sở hữu dữ liệu.
-- `classification_level` và `categories` cho dataset/field.
-- Mục đích xử lý được chấp thuận, vùng xử lý và sink cho phép.
-- Chính sách truy cập, thời hạn lưu, yêu cầu xóa và thông tin xử lý chuyển tiếp.
-- Căn cứ phân loại, độ tin cậy khi dùng phát hiện tự động, người hoặc quy trình phê duyệt thay đổi.
+- Schema identifier/version, data source, and data owner.
+- `classification_level` and `categories` for the dataset/field.
+- Approved processing purposes, allowed processing zones, and permitted sinks.
+- Access policy, retention period, deletion requirements, and downstream handling details.
+- Classification rationale, confidence score when automated detection is used, and the person or process approving changes.
 
-Metadata cần được quản lý có phiên bản cùng với schema. Khi thêm một trường mới, pipeline không nên âm thầm coi nó là `PUBLIC` chỉ vì chưa có nhãn.
+Metadata should be versioned alongside the schema. When a new field is added, the pipeline should not silently treat it as `PUBLIC` merely because it lacks a label.
 
-## 5. Cách nhận diện dữ liệu nhạy cảm
+## 5. How to Identify Sensitive Data
 
-Nên kết hợp nhiều phương pháp vì không có bộ phát hiện nào bao phủ mọi tình huống:
+Multiple methods should be combined because no single detector covers every situation:
 
-| Phương pháp | Điểm mạnh | Giới hạn |
+| Method | Strengths | Limitations |
 | --- | --- | --- |
-| Hợp đồng schema và data catalog | Có chủ sở hữu, kiểm tra được trong CI, ít mơ hồ | Có thể bị lệch với payload thực tế |
-| Quy tắc theo tên trường/nguồn | Nhanh cho `email`, `password`, `token` | Tên gây nhầm lẫn, bỏ sót trường tên chung |
-| Kiểm tra giá trị/mẫu định dạng | Nhận ra một số mẫu số điện thoại, email, khóa | Dễ false positive/false negative; mẫu hợp lệ chưa đủ chứng minh nhạy cảm |
-| Bộ phát hiện DLP/NLP trong văn bản | Hữu ích cho ghi chú, log, tài liệu tự do | Cần đánh giá độ chính xác, giới hạn ngôn ngữ và bối cảnh |
-| Đánh giá của data owner | Hiểu mục đích, quy định và ảnh hưởng nghiệp vụ | Không tự mở rộng theo tốc độ mọi sự kiện nếu làm thủ công |
+| Schema contracts and data catalog | Has clear ownership, verifiable in CI, low ambiguity | Can drift from actual payloads |
+| Rules by field/source name | Fast for `email`, `password`, `token` | Misleading names, misses generic field names |
+| Value/pattern format checks | Recognizes certain phone, email, and key patterns | Prone to false positives/false negatives; a valid pattern alone does not prove sensitivity |
+| DLP/NLP detectors in text | Useful for notes, logs, free-form documents | Requires accuracy evaluation, has language and context limitations |
+| Data owner review | Understands purpose, regulations, and business impact | Does not scale automatically at event speed if done manually |
 
-**Chiến lược an toàn:** dùng nhãn từ schema đã duyệt làm điểm bắt đầu, kiểm tra schema drift và giá trị bất thường trong vùng tin cậy, sau đó chặn hoặc đưa dữ liệu chưa rõ vào quarantine. Có thể áp dụng nhãn tạm thời `RESTRICTED` khi chưa xác định được; quyết định tiếp tục xử lý hay chặn phải do chính sách quy định.
+**Safe strategy:** use labels from an approved schema as a starting point, check for schema drift and anomalous values inside a trusted zone, then block or route unknown data to quarantine. A temporary `RESTRICTED` label can be applied when undetermined; whether to continue processing or block must be governed by policy.
 
-Không lưu nguyên chuỗi nghi vấn vào log cảnh báo. Thay vào đó, ghi mã schema, tên trường, loại vi phạm, ID sự kiện được phê duyệt và metric số lượng. Nếu cần mẫu phục vụ điều tra, lưu riêng dưới quyền hạn và thời hạn giữ chặt chẽ.
+Do not store raw suspicious strings in alert logs. Instead, log the schema ID, field name, violation type, approved event ID, and count metrics. If samples are needed for investigation, store them separately under strict access controls and retention limits.
 
-## 6. Ví dụ Java 17: kiểm tra nhãn trước khi dùng Stream API
+## 6. Java 17 Example: Checking Labels Before Using the Stream API
 
-Ví dụ sau triển khai một **hợp đồng phân loại tĩnh** cho dữ liệu bán hàng. Các trường chưa có trong schema bị từ chối trước khi thực hiện phép tổng hợp. Pipeline chỉ dùng SKU và số tiền trong vùng xử lý được cấp quyền; email, customer ID và token không được đưa vào bản ghi trung gian của tác vụ này.
+The following example implements a **static classification contract** for sales data. Fields not yet in the schema are rejected before aggregation. The pipeline only uses SKU and amount inside an authorized processing zone; email, customer ID, and token are excluded from the intermediate records of this task.
 
-> Ví dụ dùng `Map<String, ?>` để dễ đọc. Trong hệ thống thật, schema registry, validation, data catalog và kiểm soát truy cập phải đảm bảo metadata không bị sửa tùy tiện từ payload người gửi.
+> The example uses `Map<String, ?>` for readability. In a real system, the schema registry, validation, data catalog, and access control must ensure metadata cannot be arbitrarily modified from a sender's payload.
 
 ~~~java
 import java.util.*;
@@ -162,7 +162,7 @@ public final class ClassifiedSalesPipeline {
         }
     }
 
-    // Do data owner phê duyệt; giữ phiên bản cùng schema nguồn.
+    // Approved by the data owner; versioned alongside the source schema.
     private static final Map<String, Rule> SCHEMA = Map.of(
         "eventId", new Rule(Level.INTERNAL, Set.of()),
         "customerId", new Rule(Level.CONFIDENTIAL,
@@ -179,8 +179,8 @@ public final class ClassifiedSalesPipeline {
                 Set.of(Category.PERSONAL))
     );
 
-    // Chỉ chứa trường cần thiết ở giai đoạn tính toán nội bộ.
-    // Bản ghi này vẫn có dữ liệu mật: amountCents.
+    // Contains only fields needed in the internal computation stage.
+    // This record still contains confidential data: amountCents.
     record InternalSale(String sku, long amountCents) {}
     record ProductSummary(String sku, long count, long revenueCents) {}
 
@@ -194,7 +194,7 @@ public final class ClassifiedSalesPipeline {
         for (String name : row.keySet()) {
             Rule rule = SCHEMA.get(name);
             if (rule == null) {
-                // Không đính kèm nội dung payload vào exception.
+                // Do not attach payload content to the exception.
                 throw new IllegalArgumentException(
                         "Unclassified field: " + name);
             }
@@ -204,7 +204,7 @@ public final class ClassifiedSalesPipeline {
     }
 
     static InternalSale projectInControlledZone(Map<String, ?> raw) {
-        classify(raw); // Bắt buộc trước mọi phép xử lý nghiệp vụ.
+        classify(raw); // Mandatory before any business processing.
         Object skuValue = raw.get("sku");
         Object amountValue = raw.get("amountCents");
         if (!(skuValue instanceof String sku) || sku.isBlank()
@@ -214,8 +214,8 @@ public final class ClassifiedSalesPipeline {
         return new InternalSale(sku, amount);
     }
 
-    // Output chỉ được xuất sau khi đánh giá chính sách công bố
-    // cho chính bảng tổng hợp này.
+    // Output may only be released after evaluating release policy
+    // for this specific summary table.
     static List<ProductSummary> aggregateForReview(
             List<Map<String, ?>> rawEvents, long minimumCount) {
         if (minimumCount < 2) {
@@ -237,16 +237,16 @@ public final class ClassifiedSalesPipeline {
 }
 ~~~
 
-Ý nghĩa chính của ví dụ:
+Key takeaways from the example:
 
-1. `SCHEMA` gắn **loại** và **mức** cho từng trường. `classify()` kiểm tra mọi trường nhận được; trường mới chưa được phê duyệt bị chặn.
-2. `projectInControlledZone()` chỉ tạo dữ liệu cần cho tác vụ thống kê, không truyền nguyên toàn bộ event vào các phép `map`, `groupingBy` và state tiếp theo.
-3. `amountCents` vẫn là dữ liệu mật trong `InternalSale`. Việc bỏ email hoặc biến dữ liệu thành một record khác **không tự động hạ phân loại**.
-4. `aggregateForReview()` lọc các nhóm có quá ít bản ghi làm ví dụ kiểm soát bổ sung. **Ngưỡng số lượng không tự chứng minh ẩn danh**: các nhóm, giá trị ngoại lệ và phép kết hợp dữ liệu khác vẫn có thể tiết lộ thông tin; cần đánh giá rủi ro và phê duyệt policy trước khi công bố.
+1. `SCHEMA` assigns a **category** and **level** to each field. `classify()` inspects every received field; unapproved new fields are blocked.
+2. `projectInControlledZone()` creates only the data needed for the statistics task, without passing the entire event into subsequent `map`, `groupingBy`, and state operations.
+3. `amountCents` remains confidential data inside `InternalSale`. Removing email or converting data into another record **does not automatically downgrade its classification**.
+4. `aggregateForReview()` filters out groups with too few records as an example of an additional control. **A count threshold alone does not prove anonymity**: groups, outliers, and combinations with other data can still reveal information; risk assessment and policy approval are required before publication.
 
-Các ràng buộc cần hoàn thiện khi áp dụng thực tế: dữ liệu tiền lớn cần chiến lược kiểm soát overflow hoặc kiểu số phù hợp; validate đơn vị tiền, loại bản ghi, phiên bản schema và ràng buộc nghiệp vụ; không gửi exception/payload chưa lọc đến hệ thống log dùng chung. Test phải xác nhận trường lạ bị từ chối và dữ liệu nhạy cảm không đi vào output không được phép.
+Constraints to finalize in real-world adoption: large monetary amounts need overflow-control strategies or appropriate numeric types; validate currency units, record types, schema versions, and business constraints; do not send unfiltered exceptions/payloads to shared logging systems. Tests must verify that unknown fields are rejected and sensitive data does not enter unauthorized outputs.
 
-### Kiểm tra schema drift trong unit test
+### Testing Schema Drift in Unit Tests
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -267,132 +267,132 @@ class ClassifiedSalesPipelineTest {
 }
 ~~~
 
-Test này xác nhận hành vi **fail closed** trước biến đổi. Các test khác cần kiểm tra đúng đường đi của dữ liệu, mã lỗi không chứa giá trị bí mật, thay đổi schema đã được phê duyệt và policy ở sink.
+This test verifies **fail closed** behavior before transformation. Other tests should check valid data paths, error codes without secret values, approved schema changes, and sink policies.
 
-## 7. Nhãn phải đi theo dữ liệu qua từng phép xử lý
+## 7. Labels Must Follow Data Through Every Processing Step
 
-Chỉ gắn nhãn lúc ingest là chưa đủ. Pipeline cần quy tắc **lan truyền nhãn (label propagation)** và đánh giá lại kết quả dẫn xuất:
+Labeling at ingestion alone is not enough. The pipeline needs **label propagation** rules and re-evaluation of derived results:
 
-| Phép xử lý | Rủi ro phân loại | Quy tắc thực hành |
+| Processing Step | Classification Risk | Practical Rule |
 | --- | --- | --- |
-| Chuẩn hóa `trim()`, chuyển chữ hoa, parse ngày | Không làm mất khả năng nhận diện | Giữ nhãn nhạy cảm ban đầu |
-| `filter()` bỏ bớt bản ghi | Bản ghi còn lại vẫn có thuộc tính nhạy cảm | Giữ nhãn cho các trường còn lại |
-| `map()` chọn ít cột | Có thể giảm dữ liệu nhưng vẫn giữ định danh | Tính nhãn theo trường được giữ; đánh giá rủi ro suy luận |
-| `join()` hai nguồn | Kết hợp có thể nhận diện người hoặc lộ quan hệ mới | Đánh giá nhãn kết quả, mục đích join và quyền cả hai nguồn |
-| `groupingBy()` theo khách hàng | Key và trạng thái nhóm có thể chứa định danh | Bảo vệ key, map/state, checkpoint và spill tương ứng |
-| `aggregate()` | Nhóm nhỏ, ngoại lệ hoặc giao cắt tập có thể suy ra cá nhân | Kiểm tra ngưỡng, phân nhóm, đầu ra truy vấn và mục đích sử dụng |
-| `distinct()`, sort, window, cache | Có thể giữ lại bản ghi thô trong bộ nhớ hoặc disk | Bảo vệ vùng trung gian và đặt giới hạn retention |
-| Serialize, export, publish | Nhãn có thể bị mất khi qua giao thức mới | Áp dụng kiểm tra policy tại điểm xuất dữ liệu |
+| Normalization `trim()`, uppercasing, date parsing | Does not remove identifiability | Keep the original sensitivity label |
+| `filter()` dropping records | Remaining records still carry sensitive attributes | Keep labels for remaining fields |
+| `map()` selecting fewer columns | Reduces data volume but may still retain identifiers | Compute labels from retained fields; assess inference risk |
+| `join()` two sources | Combining sources may identify individuals or expose new relationships | Evaluate result label, join purpose, and permissions on both sources |
+| `groupingBy()` by customer | Group keys and state may contain identifiers | Protect keys, map/state, checkpoints, and spill files accordingly |
+| `aggregate()` | Small groups, outliers, or set intersections can infer individuals | Check thresholds, grouping, query outputs, and intended use |
+| `distinct()`, sort, window, cache | May retain raw records in memory or on disk | Protect intermediate zones and set retention limits |
+| Serialize, export, publish | Labels may be lost when crossing a new protocol | Enforce policy checks at data export boundaries |
 
-Quy tắc bảo thủ thường là nhãn của dữ liệu dẫn xuất ít nhất bằng mức cao nhất của các đầu vào có thể ảnh hưởng đến kết quả, **cho đến khi có đánh giá và cơ chế giảm nhạy cảm được phê duyệt**. Không tự hạ nhãn chỉ vì đã `map`, băm hoặc tổng hợp.
+A conservative rule is that the label of derived data is at least the highest level of the inputs that can influence the result, **until an approved assessment and de-sensitization mechanism is in place**. Do not downgrade a label simply because data was mapped, hashed, or aggregated.
 
-Ví dụ, `COUNT(*) BY city` tưởng như vô danh; nếu một thành phố chỉ có một khách hàng trong tập dữ liệu, người có dữ liệu bổ sung vẫn có thể suy đoán. Tương tự, cột `emailHash` có thể liên kết nhiều bảng bằng cùng giá trị băm, nên vẫn cần phân loại.
+For example, `COUNT(*) BY city` appears anonymous; if a city has only one customer in the dataset, someone with auxiliary data can still infer them. Similarly, an `emailHash` column can link multiple tables using the same hash value, so it still requires classification.
 
-## 8. Chọn kiểm soát theo mục đích xử lý
+## 8. Choosing Controls Based on Processing Purpose
 
-Phân loại có ích khi dẫn đến hành động cụ thể ở mỗi ranh giới:
+Classification is useful when it drives concrete actions at every boundary:
 
-| Biện pháp | Dùng khi nào | Điều cần nhớ |
+| Measure | When to Use | What to Remember |
 | --- | --- | --- |
-| **Data minimization** | Tác vụ chỉ cần vài trường | Loại bỏ dữ liệu không cần ngay sau khi nhận ở vùng tin cậy |
-| **Masking/redaction** | Hiển thị, log, báo cáo cần giữ định dạng một phần | Không hiển thị dữ liệu gốc; masking không nhất thiết chống suy luận |
-| **Pseudonymization** | Cần liên kết bản ghi mà hạn chế lộ định danh gốc | Khóa ánh xạ/token/HMAC phải được quản lý, quyền truy cập vẫn cần hạn chế |
-| **Tokenization** | Thay bí mật bằng tham chiếu do dịch vụ chuyên trách quản lý | Token có thể vẫn nhạy cảm nếu cho phép thao tác hoặc truy hồi giá trị |
-| **Mã hóa in transit/at rest** | Bảo vệ lúc truyền và lưu ở storage, checkpoint | Phải quản lý khóa, phân quyền và bảo vệ dữ liệu khi giải mã trong bộ nhớ |
-| **RBAC/ABAC và policy tại sink** | Nhiều vai trò, môi trường, vùng dữ liệu | Mức nhạy cảm + mục đích + vai trò mới quyết định truy cập |
-| **Retention và xóa** | Giảm tồn đọng sau khi hết mục đích | Áp dụng cả bản sao, state, checkpoint, DLQ và output trung gian |
-| **Audit và alert** | Cần phát hiện vi phạm hoặc điều tra | Log metadata tối thiểu, hạn chế lộ payload và quyền xem log |
+| **Data minimization** | A task only needs a few fields | Drop unnecessary data immediately after ingestion in a trusted zone |
+| **Masking/redaction** | Display, logs, or reports need to preserve partial formatting | Do not show original data; masking does not necessarily prevent inference |
+| **Pseudonymization** | Records must be linked while limiting exposure of direct identifiers | Mapping keys/tokens/HMAC keys must be managed; access must still be restricted |
+| **Tokenization** | Replace secrets with references managed by a dedicated service | Tokens can remain sensitive if they allow actions or value retrieval |
+| **Encryption in transit/at rest** | Protect data during transmission and in storage or checkpoints | Requires key management, authorization, and protecting decrypted data in memory |
+| **RBAC/ABAC and sink policies** | Multiple roles, environments, data zones | Sensitivity level + purpose + role together determine access |
+| **Retention and deletion** | Reduce lingering copies once purpose ends | Apply across replicas, state, checkpoints, DLQs, and intermediate outputs |
+| **Audit and alerts** | Need to detect violations or investigate | Log minimal metadata; restrict payload exposure and log viewing rights |
 
-Không coi `SHA-256(email)` là bảo đảm ẩn danh: email có không gian đoán được và hash ổn định dễ bị dò hoặc đối chiếu. HMAC có khóa quản lý đúng cách có thể giảm nguy cơ dò từ điển khi cần khóa liên kết, nhưng giá trị HMAC ổn định vẫn là dữ liệu có thể liên kết, phải được phân loại. Việc xoay khóa HMAC còn ảnh hưởng đến phép join, deduplication, state và reprocessing.
+Do not treat `SHA-256(email)` as an anonymity guarantee: emails have a guessable value space and stable hashes are vulnerable to dictionary guessing or correlation. HMAC with properly managed keys can reduce dictionary-guessing risk when a linking key is needed, but a stable HMAC value remains linkable data and must be classified. Rotating HMAC keys also affects joins, deduplication, state, and reprocessing.
 
-**Ẩn danh (anonymization)** là mục tiêu mạnh hơn pseudonymization; cần xem xét khả năng nhận diện trực tiếp, gián tiếp, kết hợp nguồn khác và các hình thức suy luận. Không suy diễn rằng một thao tác kỹ thuật đơn lẻ đủ để hạ nhãn xuống `PUBLIC`.
+**Anonymization** is a stronger goal than pseudonymization; it requires evaluating direct identifiability, indirect identifiability, cross-source linkage, and inference attacks. Do not assume that a single technical operation is enough to downgrade a label to `PUBLIC`.
 
-## 9. Các vị trí dễ bỏ sót trong batch, streaming và hệ phân tán
+## 9. Commonly Overlooked Locations in Batch, Streaming, and Distributed Systems
 
-### Batch và Java Collections/Stream API
+### Batch and Java Collections/Stream API
 
-Một job có thể ghi file tạm, dump heap, stack trace, file kết quả của partition hoặc cache. Lệnh `peek(System.out::println)` dùng khi debug thường vô tình lộ toàn bộ record. Các object Java có `toString()` tự sinh, kể cả record, có thể đưa email/token vào log nếu in trực tiếp.
+A job may write temporary files, heap dumps, stack traces, partition output files, or caches. `peek(System.out::println)` used during debugging frequently leaks entire records by accident. Java objects with auto-generated `toString()`, including records, can leak emails/tokens into logs if printed directly.
 
-Các bước `sorted`, `distinct`, `groupingBy`, `collect` có thể giữ nhiều bản ghi hoặc khóa trong bộ nhớ. Khi dữ liệu nhạy cảm có mặt trong những cấu trúc này, kiểm soát quyền chạy job, dump, storage trung gian và đầu ra debug là yêu cầu thực chất.
+Steps like `sorted`, `distinct`, `groupingBy`, and `collect` can hold many records or keys in memory. When sensitive data is present in these structures, controlling job execution permissions, dumps, intermediate storage, and debug outputs is an essential requirement.
 
-### Streaming, trạng thái và cửa sổ thời gian
+### Streaming, State, and Time Windows
 
-State keyed theo `customerId`, bộ đệm join hai luồng, dữ liệu đến muộn và trạng thái cửa sổ đều có thể chứa dữ liệu cá nhân. State có thể được ghi thành checkpoint hoặc changelog, kể cả khi sink công khai chỉ xuất tổng hợp.
+State keyed by `customerId`, two-stream join buffers, late-arriving data, and window state can all contain personal data. State may be written to checkpoints or changelogs, even when the public sink only outputs aggregates.
 
-Phải phân loại cả:
+All of the following must be classified:
 
-- Khóa state, value state, list/map state, timer metadata có thông tin nhận diện.
-- Checkpoint/savepoint, state backend, changelog và backup; điều chỉnh retention theo khả năng khôi phục.
-- Event lỗi, retry queue, dead-letter queue, payload bị từ chối và replay log.
-- Dữ liệu của worker khác sau rescale, khi pipeline chuyển key sang partition mới.
+- State keys, value state, list/map state, and timer metadata containing identifying information.
+- Checkpoints/savepoints, state backends, changelogs, and backups; align retention with recovery capabilities.
+- Error events, retry queues, dead-letter queues, rejected payloads, and replay logs.
+- Data on other workers after rescaling, when the pipeline migrates keys to new partitions.
 
-Khi cấu trúc event hoặc nhãn dữ liệu thay đổi, cả logic restore/replay cần được kiểm tra: một bản ghi cũ có thể được đọc lại với quy tắc xử lý mới; metadata phân loại không được thất lạc trong quá trình migration.
+When event structures or data labels change, restore/replay logic must also be checked: an old record might be re-read under new processing rules; classification metadata must not be lost during migration.
 
-### Tính liên tục giữa các ranh giới
+### Continuity Across Boundaries
 
-Một topic được gắn nhãn đúng ở nguồn không bảo đảm file CSV xuất ra từ job cũng được gắn nhãn. Mỗi lần vượt ranh giới (dịch vụ, máy, bucket, data warehouse, đối tác, môi trường dev/test) cần xác nhận nhãn và quyền nhận dữ liệu. Áp dụng mã hóa, quyền tối thiểu và policy enforcement ở nơi đọc, nơi xử lý, nơi lưu tạm và nơi xuất.
+A topic properly labeled at the source does not guarantee that a CSV file exported by a job is also labeled. Every boundary crossing (service, host, bucket, data warehouse, partner, dev/test environment) requires verifying labels and data-receiving permissions. Apply encryption, least privilege, and policy enforcement at read points, processing points, temporary storage, and export points.
 
-## 10. Quy trình triển khai thực tế
+## 10. Practical Implementation Process
 
-1. **Kiểm kê:** vẽ luồng dữ liệu từ nguồn đến mọi sink, kể cả nhánh lỗi, job backfill, log và checkpoint. Xác định data owner và mục đích của từng bước.
-2. **Định nghĩa taxonomy:** thống nhất loại dữ liệu, mức nhạy cảm, chính sách và quy tắc khi chưa rõ nhãn; lưu trong catalog/schema được duyệt.
-3. **Gắn nhãn tại ingest:** kiểm tra schema version, nhận diện trường và mẫu dữ liệu, đánh dấu nguồn tin cậy. Cô lập khi phát hiện trường lạ hoặc policy vi phạm.
-4. **Giảm dữ liệu trước biến đổi:** chỉ giữ trường cần cho tác vụ trong vùng xử lý phù hợp; đừng đưa token hoặc email vào một job chỉ tính doanh thu sản phẩm.
-5. **Lan truyền và xét lại nhãn:** bảo vệ các bước join, aggregate, window và output dẫn xuất; đánh giá rủi ro nhóm nhỏ hoặc dữ liệu liên kết.
-6. **Kiểm soát sink và lưu trữ:** đối chiếu label với khả năng nhận của sink, quyền, mục đích, retention và địa điểm lưu; từ chối xuất nếu không phù hợp.
-7. **Giám sát và kiểm chứng:** theo dõi drift, lỗi phân loại, trường bị từ chối, truy cập trái phép; kiểm tra lại khi thay schema hoặc chính sách.
+1. **Inventory:** map data flows from source to every sink, including error branches, backfill jobs, logs, and checkpoints. Identify the data owner and purpose of each step.
+2. **Define taxonomy:** agree on data categories, sensitivity levels, policies, and rules for unknown labels; store in an approved catalog/schema.
+3. **Label at ingestion:** check schema version, detect fields and data patterns, and mark trusted sources. Quarantine when unknown fields or policy violations are detected.
+4. **Minimize data before transformation:** keep only fields needed for the task inside the appropriate processing zone; do not pass tokens or emails into a job that only computes product revenue.
+5. **Propagate and re-evaluate labels:** protect joins, aggregates, windows, and derived outputs; assess small-group or linkable-data risks.
+6. **Control sinks and storage:** match labels against sink capability, permissions, purpose, retention, and storage location; reject export if incompatible.
+7. **Monitor and verify:** track drift, classification errors, rejected fields, and unauthorized access; re-verify when schemas or policies change.
 
-Không dựa duy nhất vào một hàm Java để bảo đảm an ninh. Chính sách phải tồn tại tại nhiều lớp: cơ chế xác thực/ủy quyền, cấu hình storage, quản lý bí mật, quy trình duyệt schema, telemetry và kiểm thử tích hợp.
+Do not rely solely on a single Java function to guarantee security. Policy must exist across multiple layers: authentication/authorization mechanisms, storage configuration, secret management, schema approval workflows, telemetry, and integration testing.
 
-## 11. Bộ kiểm thử cho tính đúng đắn và bảo mật
+## 11. Test Suite for Correctness and Security
 
-| Tình huống | Kỳ vọng |
+| Scenario | Expectation |
 | --- | --- |
-| Event đúng schema, đủ nhãn | Được xử lý đúng mục đích, chỉ trường cần thiết đi tiếp |
-| Payload thêm `accessToken` hoặc trường lạ | Bị từ chối hoặc quarantine an toàn theo policy |
-| Giá trị nhạy cảm nằm trong `note` | Bộ kiểm tra nội dung phát hiện/cách ly theo khả năng và chính sách đã xác nhận |
-| Thiếu nhãn metadata hoặc version schema | Không tự coi là công khai |
-| `join` tạo khả năng nhận diện mới | Nhãn và quyền đầu ra được đánh giá lại |
-| Nhóm tổng hợp chỉ có một bản ghi | Không xuất theo policy bảo vệ nhóm nhỏ |
-| Lỗi parsing hoặc retry | Không đưa raw token/email vào log hoặc queue mở quyền |
-| Checkpoint, state, file spill, DLQ | Quyền truy cập, mã hóa và thời hạn lưu phù hợp |
-| Nâng cấp schema hoặc replay event cũ | Nhãn được ánh xạ đúng, không hạ mức ngoài phê duyệt |
-| Xuất sang sink không nhận dữ liệu `CONFIDENTIAL` | Sink hoặc bước enforcement chặn và có audit metadata |
+| Event matches schema, fully labeled | Processed for intended purpose; only necessary fields continue |
+| Payload adds `accessToken` or unknown field | Rejected or safely quarantined according to policy |
+| Sensitive value inside `note` | Content inspector detects/quarantines per verified capability and policy |
+| Missing metadata label or schema version | Not automatically treated as public |
+| `join` creates new identifiability | Output label and permissions are re-evaluated |
+| Aggregated group has only one record | Not exported per small-group protection policy |
+| Parsing or retry error | Raw tokens/emails are not written to logs or broadly accessible queues |
+| Checkpoints, state, spill files, DLQ | Appropriate access permissions, encryption, and retention period |
+| Schema upgrade or old event replay | Labels mapped correctly; no unapproved downgrades |
+| Export to sink not permitted for `CONFIDENTIAL` | Sink or enforcement step blocks it and logs audit metadata |
 
-Ngoài unit test, nên có integration test kiểm tra quyền thật của bucket/topic/database và dead-letter queue; rà log sau khi chạy một bộ sự kiện giả có gắn giá trị nhạy cảm mô phỏng; kiểm tra pipeline sau restart và thay đổi parallelism. Dùng dữ liệu tổng hợp trong test, không chép credentials hoặc dữ liệu khách hàng thật vào fixture.
+Beyond unit tests, integration tests should verify actual permissions on buckets/topics/databases and dead-letter queues; inspect logs after running synthetic events tagged with simulated sensitive values; and verify the pipeline after restarts and parallelism changes. Use synthetic data in tests—never copy real credentials or real customer data into fixtures.
 
-### Checklist trước khi chạy job
+### Pre-Run Checklist for Jobs
 
-- [ ] Mọi nguồn, trường, nhánh lỗi, trạng thái và sink đã có chủ sở hữu và chính sách phân loại.
-- [ ] Quy tắc xử lý trường chưa rõ nhãn được định nghĩa và đã test.
-- [ ] Dữ liệu không cần cho mục đích đã được loại khỏi phép biến đổi và state.
-- [ ] Keyed state, checkpoint, log, DLQ, cache và output tạm có bảo vệ phù hợp.
-- [ ] Các phép join và aggregate được đánh giá lại về khả năng nhận diện và suy luận.
-- [ ] Sink chỉ nhận dữ liệu được phép theo nhãn, vai trò, mục đích và retention.
-- [ ] Thay đổi schema, replay và backfill không khiến quy tắc phân loại bị bỏ qua.
-- [ ] Người chịu trách nhiệm có thể kiểm tra nguồn gốc nhãn và giải thích quyết định cho phép/chặn.
+- [ ] Every source, field, error branch, state, and sink has an owner and classification policy.
+- [ ] Rules for handling unlabeled fields are defined and tested.
+- [ ] Data unnecessary for the purpose has been stripped from transformations and state.
+- [ ] Keyed state, checkpoints, logs, DLQs, caches, and temporary outputs have appropriate protection.
+- [ ] Joins and aggregates are re-evaluated for identifiability and inference risk.
+- [ ] Sinks only receive data permitted by label, role, purpose, and retention.
+- [ ] Schema changes, replays, and backfills do not bypass classification rules.
+- [ ] Accountable personnel can trace label provenance and explain allow/block decisions.
 
-## 12. Tình huống luyện tập
+## 12. Practice Scenario
 
-Một pipeline đọc hai topic:
+A pipeline reads two topics:
 
 - `orders`: `orderId`, `customerId`, `sku`, `amountCents`, `note`.
 - `customer_profile`: `customerId`, `email`, `city`.
 
-Yêu cầu nghiệp vụ là công bố **doanh thu tổng theo SKU mỗi ngày** cho nhóm vận hành, không cần danh tính khách hàng.
+The business requirement is to publish **daily total revenue by SKU** for the operations team, without needing customer identity.
 
-Hãy tự phân tích:
+Analyze on your own:
 
-1. Trường nào được phép đi vào nhánh tính doanh thu? Có cần join `customer_profile` hay không?
-2. `note` có thể chứa dữ liệu nhạy cảm nào? Nên đặt kiểm soát ở đâu trước khi `map` hoặc log?
-3. Nếu `groupingBy(sku)` chứa những SKU chỉ bán cho một khách hàng, nhãn output có thể hạ xuống `PUBLIC` ngay không?
-4. Khi worker streaming lưu `customerId` và `note` trong checkpoint, phải bảo vệ những thành phần nào?
-5. Nếu ngày mai có thêm trường `paymentToken`, pipeline nên xử lý sự kiện như thế nào trước khi quy tắc phân loại được duyệt?
+1. Which fields are allowed into the revenue calculation branch? Is joining `customer_profile` necessary?
+2. What sensitive data might `note` contain? Where should controls be placed before `map` or logging?
+3. If `groupingBy(sku)` contains SKUs sold to only one customer, can the output label immediately be downgraded to `PUBLIC`?
+4. When a streaming worker stores `customerId` and `note` in checkpoints, which components must be protected?
+5. If a `paymentToken` field is added tomorrow, how should the pipeline handle events before classification rules are approved?
 
-Phương án điển hình: nhận dữ liệu trong vùng tin cậy, xác minh nhãn, **không join profile khi không cần**, chỉ giữ `sku`, thời gian phục vụ nhóm ngày và `amountCents` trong bước tổng hợp có kiểm soát; đánh giá rủi ro nhóm nhỏ và kiểm tra quyền trước khi xuất. `note`, `email`, `customerId` và `paymentToken` không được đưa vào nhánh tính doanh thu nếu không có mục đích rõ ràng và policy cho phép.
+Typical approach: ingest data in a trusted zone, verify labels, **do not join profiles when unnecessary**, keep only `sku`, the timestamp needed for daily grouping, and `amountCents` in a controlled aggregation step; assess small-group risk and check permissions before export. `note`, `email`, `customerId`, and `paymentToken` must not enter the revenue calculation branch without a clear purpose and policy approval.
 
-## 13. Tổng kết
+## 13. Summary
 
-Phân loại dữ liệu nhạy cảm là **đầu vào của thiết kế pipeline**, liên quan trực tiếp đến việc dữ liệu được phép đi qua những bước nào và lưu ở đâu. Người xây dựng pipeline cần biết loại dữ liệu, mức nhạy cảm và mục đích xử lý, sau đó gắn nhãn từ ingest, giảm dữ liệu, duy trì/đánh giá nhãn qua các phép biến đổi và kiểm tra tại sink.
+Sensitive data classification is an **input to pipeline design**, directly determining which steps data may pass through and where it may be stored. Pipeline builders must know the data category, sensitivity level, and processing purpose, then apply labels from ingestion, minimize data, maintain/evaluate labels across transformations, and verify at sinks.
 
-Đối với Java Collections, Stream API, batch và streaming phân tán, nguyên tắc chung là: **chỉ xử lý dữ liệu cần thiết trong phạm vi được cấp quyền, bảo vệ cả dữ liệu trung gian và kiểm thử rằng nhãn không mất đi qua join, aggregate, state, checkpoint hoặc replay**. Đây là nền tảng để các bước bảo mật phía sau hoạt động có căn cứ.
+For Java Collections, the Stream API, batch, and distributed streaming, the general principle is: **process only necessary data within authorized boundaries, protect intermediate data as well, and test that labels are never lost through joins, aggregates, state, checkpoints, or replays**. This is the foundation for all downstream security measures to operate on solid ground.

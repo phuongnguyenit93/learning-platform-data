@@ -1,46 +1,46 @@
-# Phân biệt dữ liệu kết quả với nhật ký và chỉ số theo dõi
+# Distinguishing Result Data from Logs and Monitoring Metrics
 
-Một pipeline **DATA_PROCESSING** đọc sự kiện bán hàng, chuẩn hóa mã sản phẩm, lọc dữ liệu lỗi, join bảng tham chiếu, gom nhóm theo ngày và danh mục rồi tính doanh thu. Khi kết thúc một lượt chạy, hệ thống tạo ra những thứ rất khác nhau: bảng tổng doanh thu, các dòng log thông báo đã đọc file hay gặp lỗi, các bộ đếm record/giây, một trace cho request chậm và một danh sách bản ghi bị cách ly. Chúng đều có thể được gọi chung là “đầu ra”, nhưng **không có cùng ý nghĩa, độ tin cậy, vòng đời hoặc quyền công bố**.
+A **DATA_PROCESSING** pipeline reads sales events, normalizes product codes, filters out error data, joins reference tables, groups by day and category, and computes revenue. At the end of a run, the system produces very different artifacts: a revenue summary table, log lines reporting files read or errors encountered, records-per-second counters, a trace for a slow request, and a list of quarantined records. All of these might loosely be called "outputs", yet **they do not share the same meaning, reliability, lifecycle, or publication rights**.
 
-Giả sử dashboard hiển thị “Doanh thu hôm nay: 4.400 cent”. Giá trị này phải đến từ **kết quả nghiệp vụ đã được kiểm chứng và công bố**, không phải từ phép cộng các dòng log `processed amount=...` hay từ bộ đếm metric `records_processed_total`. Trong tình huống worker crash và phát lại một sự kiện, log và bộ đếm số lượt thử có thể tăng hai lần, trong khi doanh thu hợp lệ chỉ được cộng **một lần**. Ngược lại, một metric báo “500 sự kiện bị cách ly” không cho biết *những* sự kiện nào cần sửa: phải có **quarantine/audit record** được lưu đúng giao thức.
+Suppose a dashboard displays "Today's revenue: 4,400 cents". That figure must come from **verified, published business results**, not by summing `processed amount=...` log lines or reading the `records_processed_total` metric counter. When a worker crashes and replays an event, logs and attempt counters can increment twice while valid revenue must be added **only once**. Conversely, a metric saying "500 events quarantined" does not tell you *which* events need fixing: you need **quarantine/audit records** persisted per protocol.
 
-Bài thuộc chương **Công bố đầu ra** của module **DATA_PROCESSING**, tập trung vào cách nhận diện, quản trị và sử dụng **dữ liệu kết quả (result data)**, **nhật ký (logs/audit trails)** và **chỉ số theo dõi (metrics)**. Các ví dụ liên hệ tới Java Collections và Stream API, batch, streaming, xử lý phân tán, state, cửa sổ thời gian, backpressure, lỗi và kiểm chứng.
+This lesson belongs to the **Output Publication** chapter of **DATA_PROCESSING**, focusing on identifying, governing, and using **result data**, **logs/audit trails**, and **monitoring metrics**. Examples connect to Java Collections and the Stream API, batch, streaming, distributed execution, state, time windows, backpressure, failures, and verification.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt dữ liệu kết quả nghiệp vụ, nhật ký chẩn đoán, nhật ký kiểm toán, chỉ số đo lường, trace và dữ liệu cách ly theo **mục đích sử dụng**.
-2. Thiết kế hợp đồng độc lập cho từng loại đầu ra: schema, khóa, tính bền vững, retention, quyền truy cập, cơ chế commit và đối tượng đọc.
-3. Giải thích vì sao **số lượt xử lý**, **số sự kiện duy nhất**, **số hiệu lực đã commit** và **số record phát ra** là những đại lượng khác nhau.
-4. Xây dựng log có cấu trúc, metric counter/gauge/histogram và trace correlation mà không biến chúng thành nguồn sự thật của doanh thu.
-5. Xác định dữ liệu nào được phép **công bố**, dữ liệu nào chỉ được quan sát vận hành, và dữ liệu nào cần giữ để kiểm toán/replay.
-6. Viết Java 17 minh họa phân tách result snapshot, audit decision, log vận hành và metric, với ví dụ replay, skip và quarantine.
-7. Áp dụng cùng ranh giới cho batch, streaming có window/revision, shuffle, nhiều worker, checkpoint và sink.
-8. Kiểm thử kết quả và quan sát bằng các bất biến riêng, tránh dùng metric “xanh” thay cho bằng chứng chất lượng dữ liệu.
+1. Distinguish business result data, diagnostic logs, audit logs, metrics, traces, and quarantine data by **intended purpose**.
+2. Design independent contracts for each output category: schema, keys, durability, retention, access permissions, commit mechanisms, and intended readers.
+3. Explain why **processing attempts**, **unique events**, **committed effects**, and **emitted records** are different quantities.
+4. Build structured logs, counter/gauge/histogram metrics, and trace correlations without turning them into the source of truth for revenue.
+5. Identify which data may be **published**, which is solely for operational observability, and which must be retained for auditing/replay.
+6. Write Java 17 code demonstrating separation of result snapshots, audit decisions, operational logs, and metrics—covering replays, skips, and quarantine.
+7. Apply the same boundaries to batch, streaming with windows/revisions, shuffles, multi-worker runs, checkpoints, and sinks.
+8. Test results and observability using separate invariants, avoiding "green metrics" as a substitute for data-quality evidence.
 
-## 2. Hãy phân loại theo **hợp đồng**, không theo định dạng tệp
+## 2. Classify by **Contract**, Not by File Format
 
-Một file `.json` có thể chứa sự kiện nghiệp vụ, log, metric export hoặc kết quả của báo cáo. Một topic Kafka có thể là luồng **sự kiện đầu vào chính thức** hoặc chỉ mang log chẩn đoán. Một bảng SQL cũng có thể là ledger giao dịch, bảng tổng hợp, audit trail hoặc bảng lưu telemetry.
+A `.json` file can hold business events, logs, metric exports, or report results. A Kafka topic can be an **official input event stream** or merely carry diagnostic logs. An SQL table can likewise be a transaction ledger, summary table, audit trail, or telemetry store.
 
-Do đó, không thể kết luận “đây là log nên không quan trọng” hoặc “nằm trong database nên là kết quả chính thức”. Phải xem **mục đích**, **danh tính**, **ngữ nghĩa**, **ai được ghi**, **ai được đọc** và **cách commit**.
+Therefore, you cannot conclude "it's called a log so it doesn't matter" or "it's in a database so it's official results". Examine **purpose**, **identity**, **semantics**, **writers**, **readers**, and **commit mechanics**.
 
-| Loại dữ liệu | Câu hỏi trả lời | Ví dụ |
+| Data Type | Question Answered | Example |
 |---|---|---|
-| **Sự kiện nguồn / business facts** | Những gì đã xảy ra theo hợp đồng nguồn? | `OrderCreated(eventId, amount, currency)` |
-| **Kết quả xử lý / business output** | Sau các phép biến đổi hợp lệ, giá trị nghiệp vụ là gì? | `daily_sales[USD,PHONE] = 1400 cent` |
-| **Nhật ký vận hành / application log** | Hệ thống đã làm gì, cảnh báo hoặc lỗi nào xuất hiện? | `stage=join error=DB_TIMEOUT attempt=2` |
-| **Audit/decision trail** | Quyết định có hiệu lực nào đã được ghi nhận và do quy tắc nào? | `eventId=E7 outcome=QUARANTINED rule=INVALID_CURRENCY` |
-| **Metrics** | Hoạt động đang nhanh, chậm, lỗi hay quá tải đến mức nào? | `queue_depth=280`, `retry_attempts_total=53` |
-| **Distributed traces** | Một công việc đã đi qua những service/stage nào và mất thời gian ở đâu? | `traceId` nối ingest → enrichment → sink |
-| **Quarantine / DLQ** | Record nào chưa đủ điều kiện xử lý, cần sửa/phát lại? | Original payload ref + reason + source position |
-| **Publication metadata** | Phiên bản kết quả nào được phép nhìn thấy? | `active_run_id, revision, FINAL` |
+| **Source events / business facts** | What happened per the source contract? | `OrderCreated(eventId, amount, currency)` |
+| **Processing results / business output** | After valid transformations, what is the business value? | `daily_sales[USD,PHONE] = 1400 cents` |
+| **Operational / application logs** | What did the system attempt, and what warnings/errors occurred? | `stage=join error=DB_TIMEOUT attempt=2` |
+| **Audit / decision trail** | Which effective decision was recorded and under which rule? | `eventId=E7 outcome=QUARANTINED rule=INVALID_CURRENCY` |
+| **Metrics** | How fast, slow, error-prone, or saturated is execution? | `queue_depth=280`, `retry_attempts_total=53` |
+| **Distributed traces** | Which services/stages did one task traverse, and where was time spent? | `traceId` linking ingest -> enrichment -> sink |
+| **Quarantine / DLQ** | Which records were ineligible for processing and need repair/replay? | Original payload ref + reason + source position |
+| **Publication metadata** | Which result version is authorized to be visible? | `active_run_id, revision, FINAL` |
 
-**Lưu ý quan trọng:** một **event log có hợp đồng bất biến, ID bền vững và cơ chế replay** có thể chính là nguồn sự thật nghiệp vụ (*event sourcing*). Trong khi đó, những dòng `logger.info(...)` chỉ phục vụ chẩn đoán thường **không** đạt hợp đồng ấy. Từ “log” trong tên gọi không quyết định giá trị pháp lý hay kỹ thuật của dữ liệu.
+**Important note:** an **event log with an immutable contract, durable IDs, and replay support** can itself serve as the business source of truth (*event sourcing*). By contrast, diagnostic `logger.info(...)` lines usually **do not** satisfy that contract. Having "log" in the name does not determine data's legal or technical standing.
 
-## 3. Ví dụ xuyên suốt: một sự kiện nhưng nhiều dấu vết
+## 3. Running Example: One Event, Multiple Traces
 
-Giả sử nguồn có sự kiện:
+Suppose the source carries an event:
 
 ```text
 source       = sales-events
@@ -54,24 +54,24 @@ amountCents  = 1200
 eventTime    = 2026-11-29T09:59:00Z
 ```
 
-Sau normalize, filter và validate, sự kiện được góp vào tổng `(USD,PHONE,2026-11-29)`. Worker ghi kết quả nhưng crash trước khi nhận được ACK. Khi khôi phục, sự kiện có thể được nhận lại.
+After normalizing, filtering, and validating, the event contributes to `(USD,PHONE,2026-11-29)`. The worker writes the result yet crashes before receiving the ACK. During recovery, the event is redelivered.
 
-Những thứ xuất hiện qua hai attempt:
+Artifacts across two attempts:
 
-| Đối tượng | Attempt đầu | Attempt replay | Kỳ vọng cuối |
+| Artifact | First Attempt | Replay Attempt | Final Expectation |
 |---|---|---|---|
-| Số lần nhận source record | 1 | +1 | Có thể là **2 lượt đọc** |
-| Log `handling event` | Có | Có thể lặp | Log là dấu vết thực thi |
-| Metric `attempts_total` | Tăng 1 | Tăng thêm 1 | Có thể phản ánh **2 lượt thử** |
-| Dedup marker/event ID | Được commit ở lần thành công | Dùng để nhận biết đã xử lý | Cùng event ID chỉ có một trạng thái hiệu lực |
-| Tổng doanh thu đã công bố | +1200 nếu commit hợp lệ | Không được cộng thêm +1200 | **Một đóng góp 1200** |
-| Audit commit | Ghi một quyết định nghiệp vụ có identity bền vững | Có thể ghi thêm attempt history riêng | Có thể đối soát hiệu lực đã commit |
+| Source record deliveries | 1 | +1 | May be **2 reads** |
+| Log `handling event` | Yes | May repeat | Logs trace execution |
+| Metric `attempts_total` | +1 | +1 | May reflect **2 tries** |
+| Dedup marker / event ID | Committed on successful attempt | Detects already processed | Same event ID has one effective state |
+| Published total revenue | +1200 on valid commit | Must not add +1200 again | **One 1200 contribution** |
+| Audit commit | Records one business decision with durable ID | May separately record attempt history | Effective commit stays reconcilable |
 
-Nếu hệ thống đo đếm theo **attempt**, việc hai dòng log hoặc hai lần tăng counter không tự chứng minh có hai giao dịch kinh doanh. Nếu bảng tổng tăng hai lần, đó là **lỗi nghiệp vụ/commit**, dù metrics và logs đều được thu thập hoàn hảo.
+If a system counts by **attempt**, two log lines or two counter increments do not prove two business transactions occurred. If the summary table adds twice, that is a **business/commit bug**, even if metrics and logs were collected flawlessly.
 
-## 4. Ba mặt phẳng: xử lý, quản trị và quan sát
+## 4. Three Planes: Processing, Control, and Observability
 
-Một kiến trúc có thể chia theo trách nhiệm:
+An architecture can separate responsibilities cleanly:
 
 ```mermaid
 flowchart LR
@@ -90,33 +90,33 @@ flowchart LR
     Q --> R[Audit + replay workflow]
 ```
 
-Trong hình:
+In the diagram:
 
-- **Data plane:** biến đổi dữ liệu và tạo **business output**; cần kết quả đúng, có identity, version, commit và khả năng đối soát.
-- **Control/publication plane:** quyết định run, checkpoint, quality gate, version nào được nhìn thấy, record nào được cách ly.
-- **Observability plane:** logs/metrics/traces giúp thấy hệ thống đang hoạt động ra sao, điều tra chậm/lỗi và cảnh báo.
+- **Data plane:** transforms data and builds **business outputs**; requires accuracy, identity, versions, commits, and reconcilability.
+- **Control/publication plane:** decides runs, checkpoints, quality gates, which version is visible, and which records go to quarantine.
+- **Observability plane:** logs/metrics/traces reveal system health, latency/errors, and alerts.
 
-Observability nên **quan sát** tiến trình, không tự quyết định thay business state. Nếu exporter metrics bị lỗi, ta có thể mất khả năng quan sát; không vì thế mà phải coi toàn bộ doanh thu đã commit là 0. Ngược lại, nếu báo cáo sai, không thể “sửa” bằng cách chỉnh dashboard metric mà không sửa nguồn sự thật và quy trình publication.
+Observability should **observe** progress rather than deciding business state. If the metrics exporter fails, we lose visibility; we must never report all committed revenue as 0 because of it. Conversely, if a report is wrong, you cannot "fix" it by tweaking a metric dashboard without fixing the source of truth and publication pipeline.
 
-## 5. Hợp đồng của **dữ liệu kết quả**
+## 5. Contract of **Result Data**
 
-Kết quả là thứ mà một consumer nghiệp vụ được phép dùng để tính tiền, vẽ báo cáo, phát dữ liệu cho đối tác hoặc làm đầu vào cho pipeline khác. Vì vậy nó cần hợp đồng mạnh hơn một log line.
+Results are what business consumers rely on to settle money, render reports, feed partners, or drive downstream pipelines. Hence they require a stronger contract than a log line.
 
-| Thuộc tính | Ví dụ | Lý do |
+| Attribute | Example | Rationale |
 |---|---|---|
-| **Dataset/result key** | `(businessDay,currency,category)` | Phân biệt nhóm/phiên bản |
-| **Value schema** | `event_count: long; total_cents: long` | Kiểm tra type và đơn vị |
-| **Identity/scope** | `sourceSnapshot, logicVersion` | Tái lập dữ liệu nguồn và quy tắc |
-| **Dedup/commit** | Mỗi event hợp lệ tạo một hiệu lực | Retry không đếm trùng |
-| **Quality gate** | Unit completeness, join cardinality, reconciliation | Chặn công bố kết quả thiếu/sai |
-| **Visibility** | `STAGING/PROVISIONAL/FINAL` | Consumer biết khi nào được dùng |
-| **Revision** | `revision=4` | Correction và lịch sử |
-| **Retention** | Giữ snapshot đủ cho backfill/audit | Đối soát về sau |
-| **Authorization** | Chỉ role được phép đọc dataset | Kiểm soát dữ liệu nhạy cảm |
+| **Dataset/result key** | `(businessDay,currency,category)` | Distinguishes groups/versions |
+| **Value schema** | `event_count: long; total_cents: long` | Enforces types and units |
+| **Identity/scope** | `sourceSnapshot, logicVersion` | Reproduces source data and rules |
+| **Dedup/commit** | Each valid event creates one effect | Retries do not double-count |
+| **Quality gate** | Unit completeness, join cardinality, reconciliation | Blocks publishing missing/wrong results |
+| **Visibility** | `STAGING/PROVISIONAL/FINAL` | Tells consumers when safe to use |
+| **Revision** | `revision=4` | Corrections and history |
+| **Retention** | Retain snapshots for backfill/audit | Future reconciliation |
+| **Authorization** | Only authorized roles read dataset | Protects sensitive data |
 
-### 5.1. Chọn khóa kết quả phù hợp
+### 5.1. Choosing Suitable Result Keys
 
-Một tổng doanh thu theo cửa sổ có thể dùng:
+A windowed revenue summary might use:
 
 ```text
 OutputKey = (
@@ -132,41 +132,41 @@ Revision = 1,2,3,...
 Value    = (count, totalCents, visibility)
 ```
 
-Nếu hai currency khác nhau cùng category, không cộng chúng làm một. Nếu có cửa sổ trượt, một event có thể hợp lệ đóng góp vào **nhiều cửa sổ** theo hợp đồng; số output row không phải số input event.
+If two currencies share a category, never sum them together. With sliding windows, one event can validly contribute to **multiple windows** per contract; output row count does not equal input event count.
 
-### 5.2. Result có thể là fact, aggregate hoặc snapshot
+### 5.2. Results Can Be Facts, Aggregates, or Snapshots
 
-Không phải mọi result đều là một con số:
+Not every result is a single scalar total:
 
-1. **Fact output:** một record sạch có ID và schema ổn định.
-2. **Joined output:** cặp khóa nguồn + version của join rule.
-3. **Aggregate output:** key nhóm/cửa sổ và `SUM/COUNT` hoặc partial state được merge đúng.
-4. **Snapshot/table:** tập các result có cùng `runId`, source snapshot và revision.
-5. **Changelog/upsert:** bản cập nhật/retraction thay thế một result đã công bố.
+1. **Fact output:** one clean record with stable ID and schema.
+2. **Joined output:** matched source key pairs plus join rule version.
+3. **Aggregate output:** group/window keys with `SUM/COUNT` or properly mergeable partial state.
+4. **Snapshot/table:** set of results sharing `runId`, source snapshot, and revision.
+5. **Changelog/upsert:** update/retraction replacing a published result.
 
-Số liệu nghiệp vụ phải đến từ đúng **loại result**. Không cộng các bản `UPsert total=300` và `UPsert total=350` như thể chúng là hai giao dịch.
+Business figures must read from the proper **result type**. Never sum `UPsert total=300` and `UPsert total=350` as if they were two separate transactions.
 
-## 6. Hợp đồng của **nhật ký vận hành**
+## 6. Contract of **Operational Logs**
 
-Log vận hành trả lời câu hỏi “*Hệ thống đã cố làm gì và gặp điều gì?*”, không phải “*Sổ cái đã ghi nhận bao nhiêu tiền?*”.
+Operational logs answer "*What did the system try to do and what did it encounter?*", not "*How much money did the ledger record?*".
 
-Các loại log:
+Log levels:
 
-- **DEBUG:** thông tin chẩn đoán chi tiết, có thể tắt theo môi trường.
-- **INFO:** mốc vòng đời job, batch start/end, snapshot validation, thông báo publish.
-- **WARN:** retry, tăng queue, late event, chất lượng gần ngưỡng.
-- **ERROR:** lỗi gây STOP, transaction thất bại, checkpoint không thể khôi phục.
-- **Security/audit log:** có thể có retention và yêu cầu chống sửa riêng, **khác** log ứng dụng thông thường.
+- **DEBUG:** detailed diagnostics, toggleable per environment.
+- **INFO:** job lifecycle milestones, batch start/end, snapshot validation, publish notices.
+- **WARN:** retries, growing queues, late events, quality near thresholds.
+- **ERROR:** STOP-inducing errors, failed transactions, unrecoverable checkpoints.
+- **Security/audit logs:** may carry distinct retention and tamper-resistance rules, **separate** from standard application logs.
 
-### 6.1. Nên ghi log có cấu trúc
+### 6.1. Write Structured Logs
 
-Thay vì:
+Instead of:
 
 ```text
 Cannot write record: something went wrong.
 ```
 
-Ưu tiên một bản ghi có các trường ổn định:
+Prefer records with stable fields:
 
 ```json
 {
@@ -183,43 +183,43 @@ Cannot write record: something went wrong.
 }
 ```
 
-Log giúp điều tra **một lần thử**, nhưng không nên chứa mặc định toàn bộ payload, token, thông tin thanh toán, PII hoặc secret. Với trường nhạy cảm, dùng ID nội bộ an toàn, fingerprint/hashing phù hợp hoặc tham chiếu đến kho audit đã phân quyền.
+Logs help debug **an execution attempt**, yet should not dump raw payloads, tokens, payment details, PII, or secrets by default. For sensitive fields, use safe internal IDs, hashes/fingerprints, or pointers into access-controlled audit stores.
 
-### 6.2. Vì sao không parse log để tính doanh thu?
+### 6.2. Why Not Parse Logs to Compute Revenue?
 
-Giả sử code ghi:
+Suppose code logs:
 
 ```java
 logger.info("Processed amountCents=" + cents);
 ```
 
-Một hệ thu thập log có thể:
+A log collection pipeline can:
 
-- Mất dòng khi agent/network lỗi hoặc khi sampling.
-- Ghi lặp khi retry.
-- Gộp/tách message hoặc đổi định dạng theo version.
-- Lưu ở các node khác nhau với clock lệch.
-- Không ghi dòng nếu log level bị tắt.
-- Xóa log theo retention ngắn hơn kỳ đối soát.
+- Drop lines on agent/network failure or sampling.
+- Duplicate lines on retries.
+- Split/merge messages or alter formatting across releases.
+- Collect across nodes with skewed clocks.
+- Omit lines when log levels are raised.
+- Purge logs under shorter retention than reconciliation windows.
 
-Không có unique event ID, giao dịch hoặc luật merge rõ thì việc cộng các số trong log **không phải** cách tính tổng hợp đáng tin. Nếu một tổ chức **cố ý** dùng nhật ký append-only bền vững làm ledger, nó phải được thiết kế với schema, identity, commit, retention và replay như dữ liệu nguồn chính thức; đó là hợp đồng khác với logger thông thường.
+Without unique event IDs, transactions, and clear merge rules, summing numbers scraped from logs **is not** reliable aggregation. If an organization **deliberately** uses a durable append-only log as its ledger, it must design schemas, identities, commits, retention, and replay like official source data—a completely different contract from standard loggers.
 
-### 6.3. Ghi gì tại ranh giới quan trọng?
+### 6.3. What to Log at Critical Boundaries?
 
-| Ranh giới | Nội dung log hữu ích | Không kết luận được chỉ từ log |
+| Boundary | Useful Log Fields | What Cannot Be Concluded from Logs Alone |
 |---|---|---|
-| Source read | Source, partition, offset range, attempt | Đã commit output |
-| Validation | Rule/version, số record sai, reason code | Đã sửa dữ liệu lỗi |
-| Retry | Error code, attempt, deadline/backoff | Request trước chưa có side effect |
-| Checkpoint | Checkpoint ID, start/complete/fail | Sink ngoài đã commit |
-| Quarantine | Quarantine ID/nguồn/reason, commit status | Record đã trở lại đường nghiệp vụ |
-| Publication | Run/revision, gate PASS/FAIL, pointer commit | Consumer cache đã lập tức cập nhật |
+| Source read | Source, partition, offset range, attempt | Output committed |
+| Validation | Rule/version, error counts, reason codes | Error data repaired |
+| Retry | Error code, attempt, deadline/backoff | Prior request had no side effect |
+| Checkpoint | Checkpoint ID, start/complete/fail | External sinks committed |
+| Quarantine | Quarantine ID/source/reason, commit status | Record returned to business path |
+| Publication | Run/revision, gate PASS/FAIL, pointer commit | Consumer caches updated immediately |
 
-Một log `publish started` **không** phải bằng chứng `publish committed`. Nếu client timeout sau commit, log của client có thể báo lỗi trong khi database đã chuyển pointer. Phải tra trạng thái bền vững theo run/revision/idempotency key.
+A `publish started` log **is not** proof of `publish committed`. If a client times out post-commit, client logs may report an error even though the database already switched pointers. Always query durable state by run/revision/idempotency key.
 
-## 7. **Audit trail** khác log DEBUG/INFO
+## 7. **Audit Trails** Differ from DEBUG/INFO Logs
 
-Audit/decision trail cần trả lời “*ai hoặc quy tắc nào đã chấp nhận, bỏ qua, cách ly, sửa hoặc công bố một record/phiên bản?*”. Tùy nghiệp vụ, nó cần:
+Audit/decision trails answer "*who or which rule accepted, skipped, quarantined, amended, or published a record/version?*". Depending on business needs, they record:
 
 ```text
 decisionId
@@ -229,51 +229,51 @@ contractVersion + logicVersion
 decision = APPLIED | SKIPPED | QUARANTINED | STOPPED
 reasonCode / actor / timestamp
 commitId / resultRunId / publicationId
-payloadHash hoặc protectedPayloadRef
+payloadHash or protectedPayloadRef
 ```
 
-### 7.1. Audit có cần exactly-once không?
+### 7.1. Does Auditing Need Exactly-Once?
 
-Nếu audit là bằng chứng cho mỗi **hiệu lực đã commit**, cần identity/unique constraint và cơ chế giao dịch để không có hai bản “đã apply” mâu thuẫn. Nhưng đôi khi audit còn lưu **tất cả attempt**, trong đó hai attempt cho một event là hợp lệ.
+If the audit records each **committed effect**, you need unique constraints/identities and transactions so two conflicting "applied" entries cannot coexist. Yet sometimes audits also record **every attempt**, where two attempts for one event are both legitimate.
 
-Nên tách:
+Separate:
 
-- **Attempt history:** nhiều dòng có thể tồn tại cho cùng ID; phục vụ điều tra retry.
-- **Committed decision state:** một quyết định hiệu lực theo khóa/phiên bản; dùng để đối soát tiến độ.
+- **Attempt history:** multiple rows may exist for one ID; aids retry debugging.
+- **Committed decision state:** one effective decision per key/version; used for progress reconciliation.
 
-Một bản ghi audit `QUARANTINED` cũng khác `APPLIED`: sự kiện đã được giữ an toàn để sửa, **chưa** đóng góp vào business output. Không dùng boolean `processed=true` cho cả hai nếu cần replay quarantine về sau.
+A `QUARANTINED` audit record also differs from `APPLIED`: the event is safely held for fixing and **has not** contributed to business output. Never use a single `processed=true` boolean for both if quarantined items must replay later.
 
-### 7.2. Audit cần bền vững và có quyền riêng
+### 7.2. Audits Need Durability and Dedicated Access Controls
 
-Nếu audit phục vụ compliance hoặc đối soát, không nên ghi nó bằng `logger.info` rồi hi vọng log shipper không mất dữ liệu. Có thể dùng transactional outbox, bảng append-only đã phân quyền, storage có retention/immutability hoặc một ledger có hợp đồng rõ ràng.
+If auditing serves compliance or reconciliation, never emit it via `logger.info` hoping the log shipper loses nothing. Use transactional outboxes, access-controlled append-only tables, immutable-retention storage, or a formal ledger contract.
 
-**Không có quy tắc bắt buộc mọi audit record cùng transaction với result**; điều này phụ thuộc ranh giới cam kết. Nhưng nếu muốn tuyên bố “mọi output đã commit đều có audit marker” hoặc “không ACK nguồn trước khi quarantine được lưu”, phải thực thi điều kiện đó bằng giao thức commit, không chỉ bằng thứ tự hai lệnh không giao dịch.
+**There is no universal rule forcing every audit record into the same transaction as results**; that depends on commit boundaries. Yet if you promise "every committed output has an audit marker" or "never ACK source before quarantine persists", enforce that via the commit protocol rather than two non-transactional statements.
 
-## 8. Hợp đồng của **metrics**
+## 8. Contract of **Metrics**
 
-Metrics trả lời câu hỏi định lượng theo thời gian, ví dụ:
+Metrics answer quantitative questions over time, such as:
 
-- Pipeline xử lý được bao nhiêu **record/giây**?
-- p95/p99 thời gian xử lý hoặc chờ sink là bao nhiêu?
-- Queue đang có bao nhiêu **byte**?
-- Retry, timeout, quarantine tăng nhanh không?
-- Checkpoint/watermark đang tụt sau nguồn bao xa?
+- How many **records/second** is the pipeline processing?
+- What is p95/p99 processing or sink-wait latency?
+- How many **bytes** sit in queues?
+- Are retries, timeouts, or quarantines spiking?
+- How far behind the source are checkpoints/watermarks lagging?
 
-Metrics thường được xuất cho hệ quan sát theo chu kỳ. Nó có thể bị **trễ, mất mẫu, reset khi process restart** hoặc được aggregate theo nhiều instance. Vì vậy phải nêu rõ đơn vị, nhãn và định nghĩa.
+Metrics typically export periodically to monitoring backends. They can experience **lag, dropped samples, resets on process restart**, or cross-instance aggregation. Document units, labels, and definitions explicitly.
 
-### 8.1. Counter, gauge, histogram
+### 8.1. Counters, Gauges, Histograms
 
-| Kiểu | Ví dụ | Đọc thế nào? |
+| Type | Example | How to Read? |
 |---|---|---|
-| **Counter** | `records_attempted_total` | Tăng theo sự kiện đo; có thể reset theo vòng đời process |
-| **Counter** | `sink_retry_attempts_total` | Số lần thử lại, không phải số giao dịch riêng |
-| **Gauge** | `queue_depth_records` | Số đang chờ tại thời điểm đo, có thể tăng/giảm |
-| **Gauge** | `outstanding_payload_bytes` | Byte còn giữ trong RAM/in-flight |
-| **Gauge** | `active_windows` | Số cửa sổ/state đang mở |
-| **Histogram** | `record_processing_seconds` | Phân bố độ trễ, suy p95/p99 theo phương pháp hệ đo |
-| **Histogram** | `sink_commit_seconds` | Phân bố thời gian commit, không thay business state |
+| **Counter** | `records_attempted_total` | Increments per measured occurrence; may reset per process lifecycle |
+| **Counter** | `sink_retry_attempts_total` | Retry count, not distinct business transactions |
+| **Gauge** | `queue_depth_records` | Current waiting items at sample time; rises and falls |
+| **Gauge** | `outstanding_payload_bytes` | Bytes held in RAM/in-flight |
+| **Gauge** | `active_windows` | Open windows/states |
+| **Histogram** | `record_processing_seconds` | Latency distribution; p95/p99 derived per backend math |
+| **Histogram** | `sink_commit_seconds` | Commit latency distribution; does not track business state |
 
-Một counter không nên bị đặt tên quá chung là `processed_total`. “Processed” có thể là **đã parse**, **đã bắt đầu**, **đã commit**, **đã publish**, hoặc **đã nhìn thấy ở consumer**. Hãy chọn tên phản ánh ranh giới:
+Never name a counter vaguely as `processed_total`. "Processed" could mean **parsed**, **started**, **committed**, **published**, or **observed by consumer**. Name metrics to reflect exact boundaries:
 
 ```text
 source_read_attempts_total
@@ -286,23 +286,23 @@ sink_commit_failures_total
 publication_commits_total
 ```
 
-Nếu metric `records_applied_committed_total` chỉ được tăng từ một callback trước khi transaction commit, **tên đang nói sai**. Counter phản ánh commit cần được phát/khôi phục dựa trên thông tin **đã commit**; ngay cả vậy, hệ monitoring có thể mất sự kiện hoặc reset. Khi cần số hiệu lực chính xác, hãy truy vấn durable ledger/result/commit marker.
+If `records_applied_committed_total` increments in a pre-commit callback, **the metric name is lying**. Commit counters should fire/recover off **committed** facts; even then, monitoring systems drop samples or reset. For exact effective totals, query the durable ledger/results/commit markers.
 
-### 8.2. Counter **không** phải sổ cái
+### 8.2. Counters Are **Not** Ledgers
 
-Một metric `records_applied_committed_total=10000` không cho biết chắc:
+Seeing `records_applied_committed_total=10000` never tells you for sure:
 
-- Những `eventId` nào đã được áp.
-- Có trùng lặp cross partition hay không.
-- Dữ liệu thuộc currency/day/category nào nếu label bị giới hạn.
-- Có mất mẫu khi exporter/collector lỗi hay không.
-- Có đợt restart hoặc reprocess từ snapshot cũ không.
+- Which exact `eventId`s applied.
+- Whether cross-partition duplicates crept in.
+- Which currencies/days/categories they belonged to when labels are bounded.
+- Whether samples dropped during exporter/collector outages.
+- Whether a restart reprocessed an older snapshot.
 
-Metrics phù hợp **quan sát xu hướng và cảnh báo**, không thay bảng đối soát theo ID/khóa.
+Metrics suit **trend monitoring and alerting**, not ID/key-level accounting reconciliation.
 
-### 8.3. Cardinality của nhãn
+### 8.3. Label Cardinality
 
-Nhãn hợp lý:
+Sensible labels:
 
 ```text
 service=DATA_PROCESSING
@@ -312,26 +312,26 @@ reason=invalid_amount|unknown_schema|timeout
 pipeline_version=sales-v3
 ```
 
-Tránh dùng `eventId`, `orderId`, `customerId`, raw SQL, request body hoặc traceId làm metric labels: mỗi giá trị có thể tạo một time series mới, khiến hệ theo dõi bùng cardinality và rò rỉ thông tin. ID cụ thể nên nằm trong trace/log/audit theo phân quyền phù hợp.
+Avoid `eventId`, `orderId`, `customerId`, raw SQL, request bodies, or `traceId` as metric labels: each distinct value spawns a new time series, exploding cardinality and leaking data. Keep granular IDs in access-controlled traces, logs, and audits.
 
-## 9. Trace: liên kết hành trình của một công việc
+## 9. Traces: Linking a Task's Journey
 
-Một record có thể đi qua:
+A record may traverse:
 
 ```text
 ingest -> parse -> normalize -> enrich -> join -> aggregate -> sink
 ```
 
-Trace sử dụng trace/span context để liên kết các thao tác, đặc biệt khi có nhiều service hoặc thread. Một trace có thể giúp xác định **join lookup mất 190 ms** hay **sink commit mất 2 giây**.
+Traces use trace/span contexts to connect steps, especially across services or threads. A trace shows whether a **join lookup took 190 ms** or a **sink commit took 2 seconds**.
 
-Nhưng trace:
+Yet traces:
 
-- Có thể được **sample**; không phải mọi event đều có trace.
-- Ghi nhận **những lời gọi/tác vụ**, không mặc định ghi outcome đã commit.
-- Có thể chứa span của **nhiều lần retry** cho cùng event.
-- Không thay thế audit nghiệp vụ hoặc bản ghi quarantine.
+- May be **sampled**; not every event gets a trace.
+- Capture **invocations/work**, not necessarily committed business outcomes.
+- May hold spans from **multiple retries** of one event.
+- Never replace business audits or quarantine records.
 
-Một cấu trúc tốt là log mang `traceId`/`runId`, trace có các span theo stage, còn audit/result giữ **event identity và commit identity**. Từ đó ta tra được các lớp thông tin mà không lẫn chúng.
+A clean pattern puts `traceId`/`runId` in logs, stage spans in traces, and **event identity + commit identity** in audits/results. That lets you correlate across layers without conflating them.
 
 ```mermaid
 flowchart TD
@@ -344,31 +344,31 @@ flowchart TD
     E --> H[Operations dashboard]
 ```
 
-Các đường đứt là liên kết **quan sát**, không phải giao dịch chứng minh kết quả.
+Dashed lines are **observability links**, not transactional proof of results.
 
-## 10. Bốn loại “số lượng” phải được phân biệt
+## 10. Four Kinds of "Counts" That Must Stay Distinct
 
-Giả sử một batch nguồn có sáu unique business event:
+Suppose a source batch has six unique business events:
 
 ```text
-4 event hợp lệ -> APPLY
-1 heartbeat     -> SKIP theo contract
-1 event sai tiền -> QUARANTINE
+4 valid events -> APPLY
+1 heartbeat    -> SKIP per contract
+1 bad-amount   -> QUARANTINE
 ```
 
-Sau đó nguồn phát lại hai event hợp lệ vì worker restart. Những số có thể là:
+Then the source replays two valid events after a worker restart. Observed numbers may be:
 
-| Đại lượng | Số minh họa | Ý nghĩa |
-|---|---:|---|
- Số **unique source identity** trong phạm vi | 6 | Sáu record nghiệp vụ/điều khiển phân biệt |
- Số lượt **read attempt** | 8 | Có hai lần giao lại |
- Số quyết định `APPLIED` đã commit | 4 | Chỉ bốn record đóng góp vào output |
- Số `SKIPPED` đã commit | 1 | Heartbeat không tạo output nghiệp vụ |
- Số `QUARANTINED` đã lưu bền vững | 1 | Record chưa được xử lý nghiệp vụ |
- Số log `handling record` | Có thể 8 hoặc ít hơn | Phụ thuộc log level/sampling/shipper |
- Số output group | Có thể 1–4 | Không bằng số event |
+| Quantity | Illustrative Value | Meaning |
+|---|---|---|
+| **Unique source identities** in scope | 6 | Six distinct business/control records |
+| **Read attempts** | 8 | Includes two redeliveries |
+| Committed `APPLIED` decisions | 4 | Only four records contribute to output |
+| Committed `SKIPPED` | 1 | Heartbeat produces no business output |
+| Durably saved `QUARANTINED` | 1 | Record withheld from business processing |
+| Log lines `handling record` | Possibly 8 or fewer | Depends on log level, sampling, shipper |
+| Output groups | Possibly 1–4 | Not equal to event count |
 
-Với phạm vi đã commit và identity không chồng lấn:
+Across a committed scope with non-overlapping identities:
 
 ```text
 UniqueCommittedInput
@@ -377,61 +377,61 @@ UniqueCommittedInput
   + DurablyQuarantinedUnique
 ```
 
-Trong ví dụ: `6 = 4 + 1 + 1`. **Không** đưa hai retry attempts vào vế phải. Nếu còn record STOP/chưa commit, cần cộng nhóm `NotYetCommitted` hoặc thu hẹp phạm vi đối soát về committed prefix.
+In the example: `6 = 4 + 1 + 1`. **Never** put the two retry attempts on the right-hand side. If `STOP`/uncommitted records exist, add a `NotYetCommitted` term or restrict reconciliation to the committed prefix.
 
-### 10.1. Khi một event tạo nhiều output
+### 10.1. When One Event Spawns Multiple Outputs
 
-Một event có thể:
+One event can:
 
-- Góp vào nhiều sliding windows.
-- Tạo nhiều cặp kết quả của join một-nhiều.
-- Phát nhiều phiên bản upsert/retraction cho cùng output key.
-- Tạo một dòng fact và một bản aggregate tương ứng.
+- Feed multiple sliding windows.
+- Produce multiple pairs in a one-to-many join.
+- Emit multiple upsert/retraction versions for one output key.
+- Produce both a fact row and a corresponding aggregate update.
 
-Vì vậy, `result_rows_total` không thể luôn bằng `input_events_applied_total`. Phải kiểm tra **quy tắc cardinality của phép biến đổi** thay vì ép hai chỉ số bằng nhau.
+Thus `result_rows_total` does not always equal `input_events_applied_total`. Check **transformation cardinality rules** rather than forcing both numbers equal.
 
-### 10.2. Khi một event không tạo output nhưng vẫn hợp lệ
+### 10.2. When an Event Produces No Output Yet Is Valid
 
-`filter` loại record ngoài phạm vi báo cáo, heartbeat hoặc correction bị thay thế có thể là hành vi có chủ đích. “Không có output row” **không** nhất thiết là lỗi. Cần reason code và hợp đồng riêng giữa `SKIPPED`, `QUARANTINED` và `FAILED`.
+A `filter` dropping out-of-scope records, heartbeats, or superseded corrections may be intentional. "Zero output rows" is **not** automatically an error. Define clear reason codes and contracts distinguishing `SKIPPED`, `QUARANTINED`, and `FAILED`.
 
-## 11. Retry, crash và số liệu quan sát có thể lệch business effect
+## 11. Retries, Crashes, and Observability Can Diverge from Business Effects
 
-Xét:
+Consider:
 
 ```text
 Attempt A:
-  read E-102 -> normalize -> write sink -> COMMIT thành công
-  -> client timeout trước ACK
+  read E-102 -> normalize -> write sink -> COMMIT succeeded
+  -> client timed out before ACK
 
 Attempt B:
-  read E-102 -> thấy idempotency marker -> bỏ qua effect
+  read E-102 -> sees idempotency marker -> skips effect
 ```
 
-Có thể quan sát:
+Observations may show:
 
 ```text
 read_attempts_total   += 2
-sink_attempts_total   += 1 hoặc nhiều hơn
+sink_attempts_total   += 1 or more
 duplicate_skipped     += 1
-published_revisions   += 0 hoặc 1
+published_revisions   += 0 or 1
 business_applied_once = true
 ```
 
-**Không cố làm log và metric “khớp 1:1” với kết quả nếu chúng vốn đo attempt.** Thay vào đó, đặt tên đo rõ ràng và đối soát business effect với durable source identity/commit ledger.
+**Do not try to force logs and metrics to match results 1:1 when they measure attempts.** Instead, name metrics accurately and reconcile business effects against durable source identities and commit ledgers.
 
-### 11.1. Metric mất khi crash có làm mất output không?
+### 11.1. Do Lost Metrics on Crash Lose Outputs?
 
-Nếu sink commit đúng transaction còn process chết trước khi metrics exporter gửi cập nhật, số lượng metrics có thể thiếu một lần tăng. **Output vẫn đúng**. Trường hợp này phản ánh khoảng tin cậy của observability, không nhất thiết là lỗi nghiệp vụ.
+If the sink commits inside a transaction and the process dies before the metrics exporter flushes updates, metric counts can under-report by one. **Output remains accurate.** This reflects an observability accuracy gap, not necessarily a business failure.
 
-Nếu bắt buộc có metric “đếm chính xác tổng số giao dịch đã commit”, hãy **tính nó từ durable data** (ví dụ query `COUNT(*)` trên ledger hoặc snapshot) và xuất ra gauge/counter đại diện theo cách được đặt tên đúng. Vẫn phải lưu ý độ trễ query và việc monitoring collector có thể trễ/lỗi.
+If an exact "total committed transactions" metric is mandatory, **derive it from durable data** (e.g., querying `COUNT(*)` on the ledger or snapshot) and export an accurately named gauge/counter. Even then, remember query lag and collector outages.
 
-### 11.2. Audit trước hay sau commit?
+### 11.2. Audit Before or After Commit?
 
-`logger.info("committed")` trước `db.commit()` có thể nói sai khi transaction rollback. Ghi sau `db.commit()` có thể mất dòng nếu process crash ngay sau commit. Muốn có một dấu vết bền vững “đã commit”, nên ghi **commit marker/audit row trong transaction** hoặc dùng một outbox/transaction log có thể đối soát; log chỉ phản ánh hành vi cố ghi/dòng điều khiển.
+`logger.info("committed")` before `db.commit()` lies if the transaction rolls back. Logging after `db.commit()` can drop if the process crashes right after committing. To guarantee durable "committed" trails, write **commit markers/audit rows inside the transaction** or use a reconcilable outbox/transaction log; application logs reflect only control-flow attempts.
 
-## 12. Công bố kết quả: chỉ result vượt gate mới đi tới consumer
+## 12. Result Publication: Only Gate-Cleared Results Reach Consumers
 
-Các loại đầu ra thường có kênh khác nhau:
+Each output category typically follows its own channel:
 
 ```mermaid
 flowchart LR
@@ -440,27 +440,27 @@ flowchart LR
     C --> D{Quality / completeness gate?}
     D -->|PASS| E[Publish snapshot pointer]
     E --> F[Result API / table / topic]
-    D -->|FAIL| G[BLOCKED / PROVISIONAL according to contract]
+    D -->|FAIL| G[BLOCKED / PROVISIONAL per contract]
     H[Logs / metrics / traces] -.-> I[Operations monitoring]
     J[Quarantine decisions] --> K[Durable quarantine + replay]
 ```
 
-### 12.1. Kết quả đã ghi chưa chắc được nhìn thấy
+### 12.1. Written Results Are Not Necessarily Visible
 
-Một batch ghi 19/20 partition output nhưng vẫn còn một partition lỗi. Kết quả đã có nhiều row ở staging; tuy nhiên, **FINAL** chỉ nên xuất hiện khi:
+A batch writes 19/20 output partitions while the 20th fails. Many rows already sit in staging; however, **FINAL** should appear only once:
 
-1. Tập nguồn/partition bắt buộc đã đầy đủ theo source snapshot.
-2. Schema, currency/unit, logic và reference version hợp lệ.
-3. Dedup, join cardinality, aggregate và reconciliation đạt.
-4. Quarantine/open error nằm trong ngưỡng hợp đồng.
-5. Mọi staging artifact đã commit bền vững.
-6. Publication pointer/manifest được chuyển **nguyên tử** theo giao thức.
+1. Required sources/partitions are complete per source snapshot.
+2. Schema, currency/units, logic, and reference versions match.
+3. Dedup, join cardinality, aggregation, and reconciliation pass.
+4. Quarantine/open errors stay within contract limits.
+5. All staging artifacts are durably committed.
+6. The publication pointer/manifest switches **atomically** per protocol.
 
-Log `job completed` hoặc metric `worker_active=0` không chứng minh bất kỳ điều kiện nào trong sáu điều này.
+`job completed` logs or `worker_active=0` metrics prove none of these six conditions.
 
-### 12.2. PROVISIONAL phải được ghi nhãn
+### 12.2. PROVISIONAL Must Be Explicitly Labeled
 
-Nếu sản phẩm cho phép số liệu gần thời gian thực dù chưa đầy đủ, có thể công bố:
+If product requirements allow near-real-time numbers prior to full completeness, publish:
 
 ```text
 dataset        = daily-sales
@@ -472,61 +472,61 @@ expectedUnits  = 20
 quality        = PARTIAL
 ```
 
-Consumer phải biết đây là dữ liệu **tạm**, không được tự hiển thị như báo cáo quyết toán FINAL. Khi đủ điều kiện, publisher có thể tạo revision 8 FINAL và thay active snapshot.
+Consumers must see it is **provisional** and never treat it as official FINAL settlement data. Once complete, the publisher emits revision 8 FINAL and swaps the active snapshot.
 
-## 13. Batch: result, processing log và metric tại ba thời điểm khác nhau
+## 13. Batch: Results, Processing Logs, and Metrics at Different Moments
 
-Batch hữu hạn:
+Finite batch:
 
 ```text
 read file -> parse -> validate -> join -> partial SUM/COUNT
           -> merge -> stage -> reconcile -> publish
 ```
 
-**Result:**
+**Results:**
 
-- Tập output theo `runId` và nguồn snapshot/logic version.
-- Có thể dùng staging table/file, manifest, checksum, count và total theo khóa.
-- Chỉ được công bố khi run đủ unit, quality PASS.
+- Output set bound to `runId`, source snapshot, and logic version.
+- Uses staging tables/files, manifests, checksums, and keyed counts/totals.
+- Published only when the run covers all units and passes quality checks.
 
-**Log:**
+**Logs:**
 
-- File/partition nào bắt đầu, hoàn thành, gặp lỗi.
-- Có bao nhiêu retry, attempt ID, bước nào chậm.
-- Có thể có log ở nhiều worker và nhiều attempt cho cùng file.
+- Which files/partitions started, finished, or failed.
+- Retry counts, attempt IDs, slow stages.
+- Multiple logs across workers and retries for the same file.
 
-**Metric:**
+**Metrics:**
 
-- File/s, records/s, bytes/s, processing latency.
+- Files/s, records/s, bytes/s, processing latency.
 - CPU, heap, GC, queue depth, sink commit lag.
-- Có thể reset theo lần chạy; dùng nhãn run/stage có cardinality phù hợp.
+- Can reset per run; use bounded-cardinality run/stage labels.
 
-### 13.1. Khi một file được chạy lại
+### 13.1. When a File Is Rerun
 
-Nếu unit `part-004` đã commit rồi runner retry do mất ACK:
+If unit `part-004` committed and the runner retried due to a lost ACK:
 
-- Log có thể ghi `part-004 started` hai lần.
-- Metrics attempt count có thể tăng hai.
-- Result manifest phải **chỉ nhận một committed attempt** theo work-unit identity.
-- Nếu audit cần ghi cả hai attempt, chúng phải mang attempt ID riêng; committed output vẫn giữ một logical effect.
+- Logs may show `part-004 started` twice.
+- Attempt metrics may increment twice.
+- The result manifest must **accept strictly one committed attempt** per work-unit identity.
+- If audits track both attempts, carry separate attempt IDs; committed output keeps one logical effect.
 
-### 13.2. Một báo cáo có thể thành công về kỹ thuật nhưng chưa công bố
+### 13.2. Technically Successful Yet Unpublished
 
-Ví dụ `20/20` file đã ghi nhưng một file mang mapping version khác. Metric `files_processed_total=20` không chứng minh chất lượng. Gate có thể chặn FINAL; operator cần điều tra log/trace hoặc query audit để tìm unit sai, rồi rebuild/công bố revision mới.
+Suppose `20/20` files wrote, yet one file used a mismatched mapping version. Metric `files_processed_total=20` does not prove quality. The gate blocks FINAL; operators inspect logs/traces or query audits to find the bad unit, then rebuild and publish a new revision.
 
-## 14. Streaming: window state, output revision và chỉ số thời gian
+## 14. Streaming: Window State, Output Revisions, and Time Metrics
 
-Trong streaming, một event có thể đến sai thứ tự, muộn hoặc rất muộn. Các loại đầu ra:
+In streaming, events arrive out of order, late, or very late. Output components:
 
-| Thành phần | Nội dung | Dùng làm gì? |
+| Component | Content | Purpose |
 |---|---|---|
-| Keyed/window state | Sum/count, dedup IDs, join state, timers | Tạo kết quả đúng khi event đến |
-| EARLY/ON_TIME/FINAL result | Giá trị tổng theo cửa sổ và revision | Business consumer hiển thị theo visibility |
-| Late-data side output | Event bị tách theo chính sách | Correction/backfill/quarantine |
-| Log | Watermark stall, checkpoint failure, event quá muộn | Điều tra |
-| Metrics | `watermark_lag`, `open_windows`, `late_events_total` | Vận hành và cảnh báo |
+| Keyed/window state | Sums/counts, dedup IDs, join state, timers | Compute right results as events arrive |
+| EARLY/ON_TIME/FINAL results | Window totals and revisions | Business consumers display per visibility |
+| Late-data side output | Events split per policy | Corrections/backfills/quarantine |
+| Logs | Watermark stalls, checkpoint failures, overly late events | Diagnostics |
+| Metrics | `watermark_lag`, `open_windows`, `late_events_total` | Operations and alerting |
 
-### 14.1. Ví dụ một cửa sổ có nhiều bản cập nhật
+### 14.1. Example of a Window With Multiple Updates
 
 ```text
 Window W = [10:00, 10:05)
@@ -537,89 +537,89 @@ Result revision 3: UPSERT   count=3 total=350
 Result revision 4: FINAL    count=3 total=350
 ```
 
-**Business total tại revision 4 là 350**, không phải `100+300+350+350=1100`. Metric `window_updates_emitted_total=4` đo số lần phát bản cập nhật; nó không phải tổng doanh thu, cũng không phải số unique events.
+**Business total at revision 4 is 350**, not `100+300+350+350=1100`. Metric `window_updates_emitted_total=4` counts emitted update messages—it is neither revenue nor unique event count.
 
-### 14.2. Watermark là metric tiến độ, không phải chứng cứ đối soát duy nhất
+### 14.2. Watermarks Are Progress Metrics, Not Sole Reconciliation Proof
 
-Một gauge `watermark_lag_seconds` có thể giảm khi các partition nhanh; nhưng nếu một partition bị đánh idle không đúng, hệ có thể final sớm và bỏ event hợp lệ. Không được dùng “watermark lag = 0” như chứng cứ duy nhất rằng mọi nguồn đã đầy đủ.
+A `watermark_lag_seconds` gauge can look healthy when fast partitions move ahead; yet if one partition is wrongly flagged idle, windows close early and drop valid events. Never treat `watermark lag = 0` as standalone proof that all sources are complete.
 
-Phải kết hợp hợp đồng event time, allowed lateness, độ sẵn sàng của partition, checkpoint/source progress và khả năng correction/backfill.
+Combine event-time contracts, allowed lateness, partition availability, checkpoint/source progress, and correction/backfill paths.
 
-### 14.3. State nội bộ không phải kết quả công bố
+### 14.3. Internal State Is Not Published Results
 
-`HashMap<Key,WindowSum>` trong worker hoặc state backend có thể thay đổi sau mỗi event, replay và checkpoint. Consumer không nên truy vấn trực tiếp state đang biến đổi để làm báo cáo chính thức nếu chưa có snapshot/commit/publication boundary.
+`HashMap<Key,WindowSum>` in a worker or state backend changes on every event, replay, and checkpoint. Consumers should never query live mutating state directly as official reports without a snapshot/commit/publication boundary.
 
-## 15. Xử lý phân tán: mỗi node có log, metric và attempt riêng
+## 15. Distributed Processing: Each Node Has Its Own Logs, Metrics, and Attempts
 
-Giả sử ba worker xử lý ba partition:
+Suppose three workers handle three partitions:
 
 ```text
-Worker A: partition 0 -> 4,000 event accepted
-Worker B: partition 1 -> 3,000 event accepted
-Worker C: partition 2 -> 3,000 event accepted
+Worker A: partition 0 -> 4,000 events accepted
+Worker B: partition 1 -> 3,000 events accepted
+Worker C: partition 2 -> 3,000 events accepted
 ```
 
-Worker B crash và replay 500 event. Hệ thống có thể đo:
+Worker B crashes and replays 500 events. The system may observe:
 
 ```text
 worker_read_attempts ≈ 10,500
 unique_input_events  = 10,000
-business_contributions_committed = 10,000 (nếu đều hợp lệ)
+business_contributions_committed = 10,000 (assuming all valid)
 ```
 
-Nếu pipeline dùng `SUM/COUNT` có partial combine, số thông điệp shuffle có thể **nhỏ hơn** số input event; nếu join một-nhiều, số output fact có thể **lớn hơn** số input event. Không ép số lượng metric của các stage bằng số dòng business output.
+If the pipeline uses partial `SUM/COUNT` combiners, shuffle message counts can be **smaller** than input event counts; with one-to-many joins, output fact counts can be **larger** than input event counts. Never force intermediate stage metrics to equal business output row counts.
 
-### 15.1. Tập hợp metrics đa worker
+### 15.1. Aggregating Multi-Worker Metrics
 
-- Counter theo process có thể reset khi worker restart; hệ metrics thường cần xử lý counter reset khi tính rate.
-- Gauge `queue_depth` có thể cộng giữa worker nếu các queue độc lập và cùng đơn vị; nhưng p99 latency **không** được tính đơn giản bằng trung bình các p99 của mỗi worker.
-- Histogram latency cần aggregate theo bucket/phương pháp hệ đo, hiểu phân bố và số mẫu.
-- `max partition backlog` quan trọng vì một hot key có thể làm một reducer nghẽn trong khi trung bình toàn cụm thấp.
-- Label `workerId/runId` có thể hữu ích nhưng phải kiểm soát cardinality và vòng đời, tránh tạo series vô hạn khi scale.
+- Process counters reset on worker restarts; monitoring tools need counter-reset handling for rates.
+- `queue_depth` gauges sum meaningfully across independent queues with matching units; p99 latencies **cannot** be averaged across workers.
+- Aggregate latency histograms by buckets per your monitoring system, respecting distributions and sample counts.
+- `max partition backlog` matters because one hot key can choke one reducer while cluster averages stay low.
+- `workerId/runId` labels help debugging yet require cardinality and lifecycle bounds to avoid unbounded time series on scaling.
 
-### 15.2. Tính đúng của partial result
+### 15.2. Correctness of Partial Results
 
-Đối với `SUM/COUNT`:
+For `SUM/COUNT`:
 
 ```text
-FinalSum(key) = SUM(CommittedPartialSum(key) từ các unit không trùng)
+FinalSum(key) = SUM(CommittedPartialSum(key) from non-duplicate units)
 FinalCount(key) = SUM(CommittedPartialCount(key))
 ```
 
-Nếu mapper retry và reducer nhận partial từ hai attempt của cùng unit, kết quả có thể sai dù `shuffle_bytes_total` chỉ đo đúng số byte đã truyền. **Execution metrics không phải commit protocol**. Cần unit/attempt ID, manifest hoặc dedup effect theo hợp đồng.
+If a mapper retries and the reducer accepts partials from two attempts of the same unit, results break even though `shuffle_bytes_total` accurately counts transferred bytes. **Execution metrics are not a commit protocol.** Enforce unit/attempt IDs, manifests, or effect dedup per contract.
 
-## 16. Quarantine, DLQ và error metric
+## 16. Quarantine, DLQs, and Error Metrics
 
-Một event thiếu `amountCents`:
+An event missing `amountCents`:
 
 ```text
 Input: E-204 (missing amount)
-Business result: chưa có đóng góp doanh thu
-Quarantine: lưu bản gốc/tham chiếu + reason + source position
-Log: cảnh báo MISSING_AMOUNT, không lộ payload nhạy cảm
-Metric: records_quarantined_total{reason="missing_amount"} tăng
+Business result: zero revenue contribution yet
+Quarantine: store raw payload/ref + reason + source position
+Log: WARN MISSING_AMOUNT, no sensitive payload leaked
+Metric: records_quarantined_total{reason="missing_amount"} increments
 ```
 
-Nếu record được sửa sau đó:
+If the record is later fixed:
 
-1. Quarantine entry chuyển trạng thái có audit, không bị xóa mất provenance.
-2. Replay giữ identity/revision theo hợp đồng.
-3. Business effect mới được commit idempotent.
-4. Bản result mới hoặc revision của aggregate được publish.
-5. Log/metric có thể ghi thêm replay attempt, resolved count và publication event.
+1. The quarantine entry transitions state with audit trail—never erased without provenance.
+2. Replay preserves identity/revision per contract.
+3. The new business effect commits idempotently.
+4. A new result version or aggregate revision publishes.
+5. Logs/metrics can separately track replay attempts, resolved counts, and publication events.
 
-**Không lấy hiệu số `quarantined_total - replay_success_total` làm số record đang chờ xử lý nếu counters đo attempts/khác phạm vi.** Để biết số quarantine đang mở chính xác, truy vấn **durable quarantine state** theo identity; có thể xuất một gauge dẫn xuất cho monitoring.
+**Never compute `quarantined_total - replay_success_total` to estimate open unresolved records if counters measure attempts or differing scopes.** Query **durable quarantine state** by identity for exact open counts, optionally exporting a derived gauge.
 
-### 16.1. STOP không đồng nghĩa metric lỗi tăng một lần
+### 16.1. STOP Does Not Mean Error Metrics Increment Once
 
-Một record “poison pill” có thể gây 100 retry rồi STOP. Counter error attempts có thể là 100, nhưng số unique failed business record chỉ là một. Hãy đặt tên metric rõ: `processor_failures_total` cho attempt và `quarantine_open_records` cho trạng thái hiện hành.
+A "poison pill" record can trigger 100 retries before STOP. The error attempt counter reads 100, yet only one unique business record failed. Name metrics distinctly: `processor_failures_total` for attempts vs. `quarantine_open_records` for current state.
 
-## 17. SQL: tách result table, audit ledger và metric view
+## 17. SQL: Separating Result Tables, Audit Ledgers, and Metric Views
 
-Một mô hình đơn giản trong PostgreSQL:
+A simple PostgreSQL model:
 
 ```sql
--- 1. Result: giá trị kinh doanh theo run, không phải log.
+-- 1. Results: business figures per run, not logs.
 CREATE TABLE result_snapshots (
     run_id       TEXT NOT NULL,
     currency     TEXT NOT NULL,
@@ -629,7 +629,7 @@ CREATE TABLE result_snapshots (
     PRIMARY KEY (run_id, currency, category)
 );
 
--- 2. Ledger quyết định: một ID có một effect theo projection.
+-- 2. Decision ledger: one ID holds one effect per projection.
 CREATE TABLE processing_decisions (
     projection_id   TEXT NOT NULL,
     event_id        TEXT NOT NULL,
@@ -644,7 +644,7 @@ CREATE TABLE processing_decisions (
     PRIMARY KEY (projection_id, event_id)
 );
 
--- 3. Publication pointer: chỉ run được phép hiện.
+-- 3. Publication pointer: only authorized visible run.
 CREATE TABLE active_results (
     dataset_id     TEXT PRIMARY KEY,
     active_run_id  TEXT NOT NULL,
@@ -655,9 +655,9 @@ CREATE TABLE active_results (
 );
 ```
 
-Mã trên chỉ minh họa **các lớp dữ liệu**, chưa phải đầy đủ transaction/foreign key/retention cho production. Nếu `run_id` có scope ngày, cần bổ sung khóa và constraint tránh active pointer trỏ sai dataset/day; bảng quyết định cũng cần xử lý event không parse được ID bằng source identity phù hợp.
+This illustrates **data layers**, not complete production transactions, foreign keys, or retention. If `run_id` is scoped by date, add keys and constraints stopping the active pointer from pointing to the wrong dataset/day; decision tables must also identify unparseable-ID events via source identity.
 
-### 17.1. Query business output
+### 17.1. Querying Business Output
 
 ```sql
 SELECT
@@ -675,9 +675,9 @@ WHERE a.dataset_id = 'daily-sales'
   AND a.visibility = 'FINAL';
 ```
 
-Đây là câu hỏi về **result đã công bố**. Cần bảo vệ snapshot `result_snapshots` không bị sửa sau khi publish; toàn bộ staging/validate/publish phải theo giao thức commit của hệ.
+This queries **published results**. Protect `result_snapshots` against post-publish edits; staging, validation, and publication must follow the system's commit protocol.
 
-### 17.2. Query số quyết định đã commit
+### 17.2. Querying Committed Decision Counts
 
 ```sql
 SELECT outcome, COUNT(*) AS committed_decisions
@@ -687,30 +687,30 @@ GROUP BY outcome
 ORDER BY outcome;
 ```
 
-Đây là phép đếm **ledger quyết định** trong phạm vi projection, không phải `records_attempted_total`. Nếu muốn lấy số lượng lỗi gần thời gian thực, có thể export một metric từ view hoặc transaction log đó, nhưng monitoring vẫn không thay bảng nguồn sự thật.
+This counts the **decision ledger** within the projection scope—not `records_attempted_total`. For near-real-time error visibility, export a metric from a view or transaction log, while keeping monitoring secondary to the source-of-truth table.
 
-### 17.3. Tại sao không lưu mọi log vào result table?
+### 17.3. Why Not Store All Logs Inside the Result Table?
 
-Result có khóa và retention/visibility riêng; log thường có số lượng lớn hơn nhiều, bị sample, nhiều attempt và có thể chứa lỗi stack trace. Trộn cả hai sẽ gây:
+Results have their own keys, retention, and visibility rules; logs are far higher volume, sampled, multi-attempt, and may carry stack traces. Mixing both causes:
 
-- Khó bảo đảm schema business không thay đổi khi log format đổi.
-- Khó kiểm soát quyền truy cập và retention khác nhau.
-- Dễ truy vấn nhầm log retry thành transaction.
-- Dễ tạo gánh storage/IO cho bảng báo cáo.
+- Fragile business schemas coupled to log formatting changes.
+- Clashing access permissions and retention policies.
+- Queries mistaking retry logs for real transactions.
+- Heavy storage/I/O bloat on reporting tables.
 
-Việc **liên kết qua runId/traceId/source position** tốt hơn việc nhét mọi thông tin vào một bảng có ý nghĩa mơ hồ.
+**Correlating via `runId`/`traceId`/source position** beats stuffing everything into one ambiguous table.
 
-## 18. Java 17: tách ba đầu ra bằng kiểu và ranh giới rõ ràng
+## 18. Java 17: Separating Three Outputs Using Clear Types and Boundaries
 
-Ví dụ tự chứa này mô phỏng một batch trong một JVM. Các sự kiện có `eventId` ổn định; record duplicate có cùng ID/nội dung được nhận biết, record không thuộc currency được cách ly theo hợp đồng minh họa. Một luồng xử lý:
+This self-contained example simulates a single-JVM batch. Events have stable `eventId`s; duplicate IDs with matching content are recognized, while non-USD records go to quarantine per the illustrative contract. Execution:
 
-- Tính `Map<GroupKey, Stats>` như **candidate business result**.
-- Ghi một `DecisionAudit` trong bộ nhớ cho mỗi attempt để thấy đường phân loại.
-- Ghi `java.util.logging.Logger` chỉ cho **thông tin vận hành**, không chứa số tiền/payload.
-- Cập nhật `LongAdder` counters đo **lượt thử và quyết định của process**, không giả là durable metric sau restart.
-- Khi chuẩn bị hiển thị, chỉ trả `ResultSnapshot` bất biến có trạng thái `PROVISIONAL` nếu còn quarantine.
+- Computes `Map<GroupKey, Stats>` as the **candidate business result**.
+- Records an in-memory `DecisionAudit` per attempt to trace classification.
+- Logs via `java.util.logging.Logger` strictly **operational metadata**, omitting amounts/payloads.
+- Updates `LongAdder` counters measuring **process attempts and decisions**, not pretending to be cluster-wide durable metrics.
+- Produces an immutable `ResultSnapshot` marked `PROVISIONAL` while open quarantine > 0.
 
-**Quan trọng:** demo **không tạo transaction database, checkpoint hoặc publication bền vững**. Audit list, dedup map và metrics đều chỉ ở RAM. Production phải thay chúng bằng giao thức commit/source progress/ledger được thiết kế riêng.
+**Important:** this demo **does not provide database transactions, checkpoints, or durable publication**. Audit lists, dedup maps, and metrics live purely in RAM. Production must replace them with dedicated commit, source-progress, and ledger protocols.
 
 ```java
 import java.util.ArrayList;
@@ -783,7 +783,7 @@ public class ResultLogMetricsDemo {
         private final List<DecisionAudit> audit =
                 new ArrayList<>();
 
-        // Process-local monitoring; KHÔNG phải durable ledger.
+        // Process-local monitoring; NOT a durable ledger.
         private final LongAdder readAttempts = new LongAdder();
         private final LongAdder appliedAttempts = new LongAdder();
         private final LongAdder skippedAttempts = new LongAdder();
@@ -800,7 +800,7 @@ public class ResultLogMetricsDemo {
                     outcome,
                     reason));
 
-            // Log chỉ chứa metadata vận hành, không ghi payload.
+            // Logs hold operational metadata only, never payloads.
             LOG.fine(() -> "stage=process partition="
                     + source.partition()
                     + " offset=" + source.offset()
@@ -815,7 +815,7 @@ public class ResultLogMetricsDemo {
                     || source.offset() < 0L
                     || source.event() == null) {
                 throw new IllegalArgumentException(
-                        "Source identity/payload không hợp lệ");
+                        "Invalid source identity/payload");
             }
 
             Event event = source.event();
@@ -867,8 +867,8 @@ public class ResultLogMetricsDemo {
             Stats next = old.plus(
                     new Stats(1L, event.amountCents()));
 
-            // Demo một thread: cập nhật state tại một nơi.
-            // Không thay thế database transaction trong production.
+            // Single-threaded demo: updates state in one place.
+            // Does not replace database transactions in production.
             totals.put(key, next);
             appliedById.put(event.eventId(), event);
             appliedAttempts.increment();
@@ -912,7 +912,7 @@ public class ResultLogMetricsDemo {
                 new SourceRecord("sales-0", 4,
                         new Event("E4", "CORRECTION", "USD",
                                 "PHONE", -100)),
-                // Replay: cùng E3 và cùng payload, khác offset.
+                // Replay: same E3 and payload, different offset.
                 new SourceRecord("sales-0", 5,
                         new Event("E3", "SALE", "USD", "PHONE", 300)),
                 new SourceRecord("sales-0", 6,
@@ -945,7 +945,7 @@ public class ResultLogMetricsDemo {
 }
 ```
 
-Kết quả của các dòng `System.out.println` (không tính output của logger, vốn tùy cấu hình log level):
+Output of the `System.out.println` lines (excluding logger output, which depends on configured log levels):
 
 ```text
 visibility=PROVISIONAL
@@ -958,51 +958,51 @@ auditRows=8
 openQuarantine=1
 ```
 
-**Các con số có ý nghĩa khác nhau:**
+**Each number carries a distinct meaning:**
 
-- `readAttempts=8`: số lượt xử lý mà demo nhận, **không** phải số giao dịch được cộng.
-- `appliedAttempts=5`: năm event ID được tính vào candidate trong lần chạy này; bản E3 replay không cộng lần hai.
-- `skippedAttempts=2`: một heartbeat và một duplicate.
-- `quarantinedAttempts=1`: một event EUR chưa có hợp đồng xử lý theo demo.
-- `results`: ba nhóm doanh thu USD, với tổng `500+2500+1400=4400` cent.
-- `auditRows=8`: một dòng quyết định **trong RAM** cho mỗi lượt chạy qua `handle`; không phải tám event kinh doanh riêng.
-- `visibility=PROVISIONAL`: có sự kiện bị cách ly nên demo **không** gắn nhãn FINAL, dù ba nhóm USD có số học đúng.
+- `readAttempts=8`: handle invocations received by the demo, **not** transactions added.
+- `appliedAttempts=5`: five event IDs counted in this run's candidate; replayed E3 did not add twice.
+- `skippedAttempts=2`: one heartbeat and one duplicate.
+- `quarantinedAttempts=1`: one EUR event outside the demo's currency contract.
+- `results`: three USD revenue groups totaling `500+2500+1400=4400` cents.
+- `auditRows=8`: one **in-RAM** decision row per pass through `handle`; not eight distinct business events.
+- `visibility=PROVISIONAL`: because an event was quarantined, the demo **withholds** FINAL even though all three USD groups have exact arithmetic.
 
-### 18.1. Vì sao chọn những cấu trúc này?
+### 18.1. Why These Data Structures?
 
-| Cấu trúc Java | Trách nhiệm |
+| Java Structure | Responsibility |
 |---|---|
-| `Map<String,Event> appliedById` | Dedup trong một lượt chạy; cần persistent state khi production |
+| `Map<String,Event> appliedById` | Single-run dedup; needs persistent state in production |
 | `Map<GroupKey,Stats> totals` | Candidate business aggregate |
-| `List<DecisionAudit> audit` | Minh họa dòng quyết định; không bền vững |
-| `LongAdder` | Đếm attempt cục bộ; không phải source of truth |
-| `Logger` | Thông báo stage/reason cho quan sát |
-| `ResultSnapshot` + `Map.copyOf` | Đóng băng view result trong một JVM |
-| `Visibility` | Trạng thái được phép hiển thị theo chính sách minh họa |
+| `List<DecisionAudit> audit` | Illustrates decision trail; non-durable |
+| `LongAdder` | Local attempt counter; not a source of truth |
+| `Logger` | Operational stage/reason messages for monitoring |
+| `ResultSnapshot` + `Map.copyOf` | Freezes result view inside one JVM |
+| `Visibility` | Display eligibility per illustrative policy |
 
-Các bản ghi `Event`, `Stats` và `GroupKey` là immutable record. `Map.copyOf` tạo một map không sửa được qua API công bố; khi value có object mutable, cần tạo bản sao sâu hoặc serialize snapshot bền vững.
+`Event`, `Stats`, and `GroupKey` are immutable records. `Map.copyOf` prevents mutation through the published API; if values contain mutable objects, deep-freeze or serialize snapshots durably.
 
-### 18.2. Giới hạn của mã minh họa
+### 18.2. Limitations of the Illustrative Code
 
-1. **Không có database transaction, broker ACK, checkpoint hay publication pointer thật.** Gọi `candidate()` tạo bản snapshot trong RAM, không chứng minh run đã được publish chính thức.
-2. `LongAdder` phục vụ process monitoring; khi restart, counter và mọi state demo được tạo lại. Không được dùng nó như số lượng transaction đã commit xuyên nhiều instance.
-3. `DecisionAudit` là `ArrayList` trong RAM; production muốn audit bền vững phải có storage/commit protocol, idempotency và quyền truy cập.
-4. Code không có bộ đo thời gian hoặc exporter Prometheus/OpenTelemetry; cần instrument theo hệ cụ thể khi dùng thật.
-5. Nguồn `List` hữu hạn và một thread. Parallel processing phải bảo vệ shared state và merge partial đúng; không gọi trực tiếp `HashMap.put` từ nhiều worker.
-6. Record EUR bị cách ly chỉ theo hợp đồng ví dụ. Hệ thực có thể dùng nhiều currency và cần group riêng hoặc quy đổi bằng tỷ giá có version.
-7. `CORRECTION -100` được coi là một delta hợp lệ đã xác minh upstream; sản phẩm thật cần liên kết revision/transaction gốc và chống correction trùng.
-8. Code không đo số byte RAM, queue, sink retry hoặc p99 latency. Không dùng output của demo làm benchmark.
-9. Event ID được giả định ổn định; mã không kiểm tra content hash/retention xuyên restart. Duplicate mâu thuẫn làm STOP, không phải tự ghi đè.
-10. Việc có quarantine làm PROVISIONAL chỉ là chính sách minh họa. Với nghiệp vụ yêu cầu đầy đủ, phải **BLOCK publication** thay vì cho hiển thị số tạm.
+1. **No database transactions, broker ACKs, checkpoints, or real publication pointers.** `candidate()` builds an in-RAM snapshot, not an official published release.
+2. `LongAdder` serves process monitoring; restarts wipe counters and all demo state. Never treat it as cross-instance committed transaction counts.
+3. `DecisionAudit` is an in-RAM `ArrayList`; durable production audits need storage/commit protocols, idempotency, and access controls.
+4. No timers or Prometheus/OpenTelemetry exporters; instrument per your concrete system.
+5. Source `List` is finite and single-threaded. Parallel runs must protect shared state and merge partials safely—never call `HashMap.put` directly from multiple workers.
+6. Quarantining EUR reflects only this example's contract. Real multi-currency systems group separately or convert via versioned FX rates.
+7. `CORRECTION -100` is assumed to be an upstream-verified valid delta; production must link original revisions/transactions and guard against duplicate corrections.
+8. Code measures neither RAM bytes, queues, sink retries, nor p99 latencies. Never benchmark from this demo.
+9. Event IDs are assumed stable; code lacks cross-restart content hashes/retention. Conflicting duplicates STOP the batch rather than silently overwriting.
+10. Quarantine making visibility PROVISIONAL is just the demo policy. Strict reporting contracts **BLOCK publication** instead of exposing provisional figures.
 
-## 19. Java Collections, Stream API và đúng đối tượng cần tổng hợp
+## 19. Java Collections, Stream API, and Choosing the Right Input to Aggregate
 
-Java Streams hữu ích để xử lý **dữ liệu nguồn đã được phân loại hợp lệ** hoặc các business contributions được commit:
+Java Streams work well over **validly classified inputs** or committed business contributions:
 
 ```java
 record Sale(String currency, String category, long cents) {}
 
-// Input ở đây phải là tập đóng góp hợp lệ, không trùng ID.
+// Input here must already be valid, deduplicated contributions.
 Map<String, Long> byGroup = validSales.stream().collect(
         java.util.stream.Collectors.groupingBy(
                 s -> s.currency() + "/" + s.category(),
@@ -1015,253 +1015,253 @@ Map<String, Long> byGroup = validSales.stream().collect(
 );
 ```
 
-Đây là **đoạn minh họa** khi biến `validSales` đã được xác định trước, không phải code độc lập thay cho ví dụ đầy đủ ở mục 18. Nếu `validSales` lấy bằng cách parse log `INFO processed ...` hoặc đọc mọi message từ DLQ thì pipeline đã chọn sai nguồn dữ liệu.
+This is an **illustrative snippet** assuming `validSales` is already properly curated, not a replacement for the full Section 18 example. If `validSales` were populated by grepping `INFO processed ...` logs or dumping raw DLQ messages, the pipeline chose the wrong source of truth.
 
-### 19.1. Không lạm dụng `peek` cho effect quan trọng
+### 19.1. Do Not Abuse `peek` for Critical Side Effects
 
 ```java
-// Không nên dựa vào side effect trong peek để tính chính xác
-// số record đã COMMIT:
+// Do not rely on side effects in peek to count
+// COMMITTED records accurately:
 stream.peek(row -> metrics.incrementProcessed())
       .filter(this::isValid)
       .collect(...);
 ```
 
-`peek` và các side effect trong pipeline phụ thuộc cách thực thi, phép toán terminal, short-circuiting và tối ưu hóa của Stream. Ngoài ra, việc chạy qua `peek` **không đồng nghĩa** sink đã commit. Hãy đo ranh giới được định nghĩa rõ; lưu business effect trong hệ dữ liệu có commit protocol.
+`peek` and in-stream side effects depend on execution order, terminal operations, short-circuiting, and stream optimizations. Furthermore, passing through `peek` **does not mean** the sink committed. Measure at explicit boundaries; persist business effects via commit-capable stores.
 
-### 19.2. `parallelStream` không làm metric trở thành chính xác toàn cục
+### 19.2. `parallelStream` Does Not Make Metrics Globally Exact
 
-Với parallel stream, một `HashMap` hoặc bộ đếm `long` chia sẻ không đồng bộ có thể race. `LongAdder` tốt cho bộ đếm process-local khi nhiều thread cùng cập nhật, nhưng việc dùng concurrent counter chỉ giải quyết **thread safety của metric**, không giải quyết replay, transaction và exactly-once effect.
+In a parallel stream, an unsynchronized shared `HashMap` or `long` counter races. `LongAdder` helps thread-safety for process-local counters across threads, yet concurrent counters solve only **metric thread safety**—not replays, transactions, or exactly-once effects.
 
-## 20. Hợp đồng lưu giữ, quyền truy cập và chi phí
+## 20. Retention, Access Control, and Cost Contracts
 
-| Loại dữ liệu | Vòng đời thường gặp | Trách nhiệm quản trị |
+| Data Category | Typical Lifecycle | Governance Responsibility |
 |---|---|---|
-| Result đã công bố | Theo kỳ báo cáo và quy định audit/backup | Schema, version, quyền consumer, retention |
-| Source facts/ledger | Theo khả năng replay và yêu cầu nghiệp vụ | Identity, ordering, commit, privacy |
-| Audit decision | Theo yêu cầu đối soát/compliance | Tamper resistance, access control, evidence |
-| Application log | Retention phục vụ điều tra; có thể sample/rotate | PII redaction, log-level, chi phí lưu |
-| Metrics | Time series retention/downsampling | Unit, labels, cardinality, aggregation |
-| Traces | Thường sample/retention có giới hạn | Correlation và bảo vệ span attributes |
-| Quarantine | Tới khi xử lý/retention theo hợp đồng | Payload protection, replay state, owner |
-| Staging artifacts | Cho đến publish/rollback và hết khả năng recovery | GC an toàn, checksum, snapshot pinning |
+| Published results | Per reporting periods and audit/backup regulations | Schemas, versions, consumer ACLs, retention |
+| Source facts / ledger | Per replay window and business mandates | Identities, ordering, commits, privacy |
+| Audit decisions | Per reconciliation/compliance requirements | Tamper resistance, access control, evidence |
+| Application logs | Short diagnostic retention; samplable/rotatable | PII redaction, log levels, storage cost |
+| Metrics | Time-series retention/downsampling | Units, labels, cardinality, aggregation |
+| Traces | Often sampled with bounded retention | Correlation and protected span attributes |
+| Quarantine | Until resolved / per contract retention | Payload protection, replay state, ownership |
+| Staging artifacts | Until publish/rollback and recovery expiry | Safe GC, checksums, snapshot pinning |
 
-**Không đưa payload thô hoặc thông tin nhạy cảm vào nhãn metrics.** Dữ liệu trace/log cũng cần áp chính sách masking, quyền truy cập, mã hóa và thời gian lưu. Việc kiểm toán đòi hỏi có thể truy lại nguyên nhân không đồng nghĩa cho phép mọi operator đọc toàn bộ dữ liệu cá nhân.
+**Never put raw payloads or sensitive details in metric labels.** Logs and traces also require masking, access control, encryption, and retention policies. Auditability does not mean every operator gets unrestricted reads of raw personal data.
 
-### 20.1. Tại sao retention khác nhau?
+### 20.1. Why Retention Periods Differ
 
-Một log debug có thể chỉ cần một thời gian ngắn để điều tra sự cố; nhưng một báo cáo đã được ký/công bố có thể cần được giữ lâu theo chính sách nghiệp vụ. Nếu dùng retention của log để quản lý source facts, bạn có thể không còn đủ dữ liệu để replay/backfill. Nếu giữ mọi trace thô vô hạn như ledger, chi phí storage và rủi ro dữ liệu tăng không kiểm soát.
+Debug logs may need only days for incident triage; signed/published reports may need years per regulation. Using log retention to govern source facts loses the ability to replay/backfill. Keeping every raw trace indefinitely like a ledger explodes storage cost and privacy exposure.
 
-### 20.2. Chỉ metric đúng đơn vị mới được cộng
+### 20.2. Only Sum Metrics Sharing the Same Units
 
-`queue_depth_records` không cộng trực tiếp với `queue_bytes`; p99 latency của các worker không phải cứ lấy trung bình là p99 toàn cụm. Một `histogram` có bucket/semantic phù hợp mới giúp tổng hợp phân bố theo hệ quan sát. Khi tính tiền, `USD` và `VND` cũng không được cộng nếu chưa có phép quy đổi và version.
+`queue_depth_records` cannot add to `queue_bytes`; averaging worker p99 latencies does not produce cluster p99. Proper bucketed/semantic `histogram`s are needed to merge distributions in monitoring backends. In money, `USD` and `VND` cannot sum without versioned conversion rates.
 
-## 21. Kiểm thử bằng các bất biến riêng
+## 21. Testing with Separate Invariants
 
-### 21.1. Bất biến business result
+### 21.1. Business Result Invariants
 
-Với tập input hợp lệ đã xác định:
+Given a defined valid input set:
 
 ```text
 ResultCount(group)
-  = số đóng góp hợp lệ thuộc group theo contract.
+  = count of valid contributions in group per contract.
 
 ResultSum(group)
-  = tổng amount theo group, cùng currency/unit.
+  = sum of amounts in group, same currency/unit.
 
 ResultVersion
-  = bản đang được publication pointer tham chiếu.
+  = exact version referenced by the publication pointer.
 ```
 
-Nếu input được phát lại, **business result không đổi** trừ khi có correction/revision hợp lệ. Nếu gọi lại cùng event ID sau commit, phải dùng dedup/idempotency.
+On input replay, **business results stay unchanged** unless valid corrections/revisions apply. Re-invoking the same committed event ID must enforce dedup/idempotency.
 
-### 21.2. Bất biến audit/decision
+### 21.2. Audit/Decision Invariants
 
 ```text
 CommittedSourceIdentities
   = APPLIED + SKIPPED + QUARANTINED
 ```
 
-Đẳng thức này dành cho **committed prefix**, các trạng thái loại trừ nhau và identity ổn định. Khi còn STOP/uncommitted, phải tách riêng phần chưa hoàn thành. Audit attempts có thể nhiều hơn số identity, nên không cộng tất cả audit rows không phân loại.
+This equation holds across a **committed prefix** with mutually exclusive states and stable identities. When `STOP`/uncommitted records remain, separate the unfinished remainder. Attempt audits can exceed unique identities, so never sum raw audit attempt rows indiscriminately.
 
-### 21.3. Bất biến metrics và logging
+### 21.3. Metrics and Logging Invariants
 
-- `attempts_total` có thể tăng vì retry; nó **không** cần bằng số unique event.
-- `queue_depth` không được âm, byte outstanding phải có trần theo thiết kế.
-- Histogram latency phải nhận mẫu ở ranh giới đo đúng.
-- Log ERROR/STOP phải có reason/trace/run đủ để điều tra, nhưng không làm lộ payload nhạy cảm.
-- Metric labels phải ổn định và cardinality hữu hạn theo chiến lược đã chọn.
-- Khi exporter mất kết nối, pipeline phải có chính sách quan sát/quản trị riêng; **không giả mạo business output** để che mất metric.
+- `attempts_total` can rise on retries; it **need not** equal unique event counts.
+- `queue_depth` is non-negative; outstanding bytes stay below designed caps.
+- Latency histograms observe samples at exact boundaries.
+- ERROR/STOP logs carry enough reason/trace/run context for debugging without leaking sensitive payloads.
+- Metric labels remain stable and bounded in cardinality per design.
+- When exporters disconnect, the pipeline follows its telemetry policy—**never faking business output** to mask metric gaps.
 
-### 21.4. Bất biến publication
+### 21.4. Publication Invariants
 
 ```text
-Mỗi lần đọc result chính thức:
-  thấy một snapshot đủ điều kiện với revision xác định.
+Every official result read:
+  sees one eligible snapshot at a defined revision.
 
-Không được:
-  thấy nửa snapshot cũ + nửa snapshot mới;
-  thấy STAGING như FINAL;
-  thấy bản PROVISIONAL bị coi là không thể sửa.
+Must never:
+  see half old snapshot + half new snapshot;
+  see STAGING disguised as FINAL;
+  treat PROVISIONAL as immutable final.
 ```
 
-Một lần publish thất bại **không** được làm active pointer trỏ vào run chưa hoàn tất.
+A failed publish **must never** leave the active pointer referencing an incomplete run.
 
-## 22. Ma trận thử nghiệm lỗi và khôi phục
+## 22. Failure and Recovery Test Matrix
 
-| Tình huống | Business result kỳ vọng | Log/metric có thể thế nào? |
+| Scenario | Expected Business Result | Possible Log/Metric Behavior |
 |---|---|---|
-| Worker crash trước khi ghi sink | Không nhận effect chưa commit | Có log bắt đầu xử lý, attempts tăng |
-| Sink commit rồi mất ACK | Không cộng lại event khi replay | Retry/timeout log tăng |
-| Log collector mất kết nối | Result vẫn đúng nếu sink bền vững | Thiếu log trong collector |
-| Metrics exporter bị restart | Không thay business result | Counter process có thể reset |
-| Source gửi duplicate E3 | Không thêm đóng góp | `duplicate_skipped_total` có thể tăng |
-| Event thiếu amount | Không coi amount=0; quarantine/STOP | Metric lỗi và audit reason có thể xuất hiện |
-| Quarantine sink lỗi | Không ACK record như đã xử lý | Error/STOP, queue/backpressure |
-| Audit commit thất bại khi là điều kiện giao dịch | Không công bố effect nửa vời | Log lỗi có thể xuất hiện |
-| Join fanout do reference trùng | Chặn hoặc xử lý theo hợp đồng | Throughput metric có thể vẫn “tốt” |
-| Watermark chậm | Không FINAL sớm trái policy | `watermark_lag` tăng, log cảnh báo |
-| Task shuffle được retry | Không nhận partial từ hai committed attempts | Traffic/log/attempt count tăng |
-| Publication pointer rollback | Reader vẫn thấy revision trước | Log publish failed |
-| Pointer commit nhưng notification mất | Result mới đã active theo DB | Consumer/cache có thể trễ |
-| Reader pin snapshot cũ | Tiếp tục xem cùng revision hợp lệ | Metric cache freshness có thể chênh |
-| Nhiều worker cùng sửa shared map | Không cho phép race ảnh hưởng totals | Metrics race có thể không chỉ ra kết quả sai |
+| Worker crashes before sink write | Uncommitted effect excluded | Processing start logged; attempts incremented |
+| Sink commits yet ACK lost | No double-add on replay | Retry/timeout logs rise |
+| Log collector disconnects | Result remains accurate if sink durable | Missing logs in collector |
+| Metrics exporter restarts | Business result unaffected | Process counters may reset |
+| Source sends duplicate E3 | No extra contribution | `duplicate_skipped_total` rises |
+| Event missing amount | Not treated as amount=0; quarantined/STOP | Error metrics and audit reasons appear |
+| Quarantine sink fails | Record not ACKed as handled | Error/STOP, queue/backpressure |
+| Audit commit fails when mandatory | No half-committed effect published | Error logs appear |
+| Join fanout from duplicate reference | Blocked or handled per contract | Throughput metrics may still look "healthy" |
+| Watermark lags | Does not prematurely FINALize | `watermark_lag` rises, warnings logged |
+| Shuffle task retried | Does not merge two committed attempts | Shuffle traffic/logs/attempt counts rise |
+| Publication pointer rolls back | Readers stay on prior revision | Publish-failed logs |
+| Pointer commits yet notification drops | New result active in DB | Consumer/cache updates lag |
+| Reader pins old snapshot | Finishes reading valid prior revision | Cache freshness metrics diverge |
+| Workers concurrently mutate shared map | Races forbidden from affecting totals | Metrics race might hide broken outputs |
 
-### 22.1. Cách kiểm tra mạnh hơn “metric xanh”
+### 22.1. Testing Stronger Than "Green Metrics"
 
-Hãy lấy snapshot nguồn đã chốt, chạy **baseline tuần tự** và so:
+Pin a source snapshot, run a **sequential baseline**, and compare:
 
-1. Tập unique event IDs được APPLY/SKIP/QUARANTINE.
-2. Result theo `(currency,category,window,logicVersion)`.
-3. Quan hệ join, số cặp hợp lệ và correction/retraction.
-4. Kết quả trước/sau retry, restart và thay số worker.
-5. Snapshot được phép nhìn thấy trước/sau commit publication.
+1. Unique event ID sets classified as APPLY/SKIP/QUARANTINE.
+2. Results by `(currency,category,window,logicVersion)`.
+3. Join relationships, valid pairs, and corrections/retractions.
+4. Outputs before/after retries, restarts, and worker-count changes.
+5. Visible snapshots before/after publication commit.
 
-Metrics/logs/traces dùng để **giải thích** nguyên nhân khi hai kết quả khác nhau, không phải tiêu chí duy nhất thay cho so sánh dữ liệu.
+Metrics/logs/traces **explain** why two results differ—they never replace data-level comparison.
 
-### 22.2. Test độ chịu lỗi của observability
+### 22.2. Testing Observability Fault Tolerance
 
-Tắt logger, chặn network collector, hoặc tăng sampling để thấy ít trace hơn. Nếu pipeline vẫn commit đúng, business result phải không thay đổi. Tuy nhiên, nếu tổ chức có yêu cầu **audit bắt buộc**, không được coi audit như logger tùy chọn: thất bại khi ghi audit có thể phải chặn commit theo hợp đồng.
+Disable the logger, block the collector network, or raise sampling to drop traces. Provided the pipeline commits properly, business results must stay identical. However, if **mandatory auditing** is contractual, never treat audits like optional loggers: audit-write failures may need to block commits per contract.
 
-## 23. Hướng dẫn điều tra sự cố theo đúng lớp dữ liệu
+## 23. Troubleshooting Guide by Data Layer
 
-### Trường hợp A: Dashboard báo doanh thu sai
+### Case A: Dashboard Shows Wrong Revenue
 
-1. Xác nhận dataset, revision, currency và scope của snapshot đang active.
-2. Đối soát `COUNT/SUM` với source facts đã dedup và hợp đồng join/correction.
-3. Kiểm tra quarantine và bản ghi chưa commit.
-4. Dùng log/trace tìm stage/sink hoặc worker có lỗi.
-5. Dùng metrics xem backlog, timeout, late-data spike.
+1. Verify active snapshot dataset, revision, currency, and scope.
+2. Reconcile `COUNT/SUM` against deduplicated source facts and join/correction rules.
+3. Check quarantine and uncommitted records.
+4. Use logs/traces to pinpoint failing stages/sinks or workers.
+5. Use metrics to spot backlogs, timeouts, or late-data spikes.
 
-Đừng bắt đầu bằng cách sửa counter `sales_total` trên monitoring rồi coi lỗi doanh thu được giải quyết.
+Never start by patching a `sales_total` monitoring counter and pretending revenue is fixed.
 
-### Trường hợp B: Dashboard đúng nhưng metric `processed_total` thấp
+### Case B: Dashboard Is Right Yet `processed_total` Metric Is Low
 
-1. Kiểm tra metric đang đếm **attempt**, **commit** hay record đã publish.
-2. Xem exporter/collector bị restart/mất mẫu hay counter reset không.
-3. So dữ liệu bền vững với snapshot đầu ra.
-4. Sửa instrument/metric pipeline và mô tả độ tin cậy; **không** thay đổi result đúng để khớp metric sai.
+1. Check whether the metric counts **attempts**, **commits**, or published records.
+2. Check for exporter/collector restarts, dropped samples, or counter resets.
+3. Compare durable source/snapshot counts against output.
+4. Fix instrumentation/metrics pipelines and document reliability—**never** alter accurate results to match broken metrics.
 
-### Trường hợp C: Nhiều log ERROR nhưng không mất record
+### Case C: Heavy ERROR Logs Yet Zero Lost Records
 
-Có thể là retry đã thành công với idempotency. Cần kiểm tra:
+Retries likely succeeded via idempotency. Check:
 
-- Có bao nhiêu distinct event IDs thật sự bị lỗi vĩnh viễn?
-- Có timeout sau commit rồi replay được skip?
-- Các error attempts có đang tạo retry storm không?
-- Có tăng p99 latency và backlog dù kết quả cuối vẫn đúng?
+- How many distinct event IDs permanently failed?
+- Were post-commit timeouts skipped safely on replay?
+- Are error attempts triggering a retry storm?
+- Are p99 latency and backlogs rising despite accurate final outputs?
 
-Vì vậy, kết quả đúng và hệ thống khỏe mạnh là **hai mục tiêu cần đo riêng**. Một hệ đúng sau 10.000 retry vẫn có thể tốn tài nguyên/vi phạm SLA; một hệ chạy rất nhanh vẫn có thể ghi sai.
+Accurate results and a healthy system are **two separate goals to measure**. A system accurate after 10,000 retries still burns resources and risks SLAs; a blazing-fast system can still write wrong numbers.
 
-## 24. Những sai lầm thường gặp
+## 24. Common Mistakes
 
-1. **Cộng các số trong application log để tính doanh thu.** Log có thể lặp/mất/sampled.
-2. **Dùng counter process-local như ledger đã commit.** Restart làm reset và không có event identity.
-3. **Dùng nhãn metric `eventId` hoặc `customerId`.** Bùng cardinality và có nguy cơ lộ dữ liệu.
-4. **Đặt tên `processed_total` mà không định nghĩa ranh giới xử lý.** Người đọc hiểu nhầm attempt với effect.
-5. **Coi trace là bản ghi mọi sự kiện.** Trace có thể sampled hoặc mất context.
-6. **Đặt `logger.info("committed")` trước transaction commit.** Log có thể ghi trong khi rollback.
-7. **Không phân biệt audit attempt với committed decision.** Replay bị đếm như giao dịch mới.
-8. **Coi quarantine là đã APPLY.** Result thiếu giao dịch nhưng bị công bố như đầy đủ.
-9. **Đặt `processed=true` cho cả SKIPPED, QUARANTINED và APPLIED.** Khó replay/đối soát.
-10. **Dùng `COUNT(log lines)` như `COUNT(DISTINCT eventId)`.** Retry phá đẳng thức.
-11. **Tin rằng mọi output rows đều đại diện một input event.** Join/window có thể tăng cardinality.
-12. **Cộng các revision EARLY/UPSERT/FINAL như fact.** Nhân số liệu cửa sổ.
-13. **Đọc bảng staging vì thấy row đã có.** Bỏ publication gate.
-14. **Coi `worker_active=0` là tất cả partition đã commit.** Có thể có unit thiếu.
-15. **Dùng metrics để che chất lượng: “error rate thấp nên tổng đúng”.** Sai join/currency vẫn tồn tại.
-16. **Giữ raw payload và secret trong log ở mọi stage.** Tăng rủi ro quyền riêng tư.
-17. **Lưu audit bắt buộc bằng log best-effort.** Không đủ durability/retention cho compliance.
-18. **Gộp p99 của worker bằng trung bình p99.** Thống kê sai khi phân bố/lượng mẫu khác nhau.
-19. **Chỉ kiểm thử đường thành công.** Không phát hiện mất log, reset metric hoặc commit mơ hồ.
-20. **Không tính retention/GC của snapshot cũ.** Reader còn pin revision có thể lỗi.
-21. **Tự sửa result để cho khớp dashboard metric.** Đảo ngược nguồn sự thật.
-22. **Tin rằng Kafka topic tên “events-log” tự bảo đảm ledger.** Cần schema, identity và commit contract.
+1. **Summing numbers in application logs for revenue.** Logs drop, duplicate, or get sampled.
+2. **Treating process-local counters as committed ledgers.** Restarts reset them and they lack event IDs.
+3. **Putting `eventId` or `customerId` in metric labels.** Explodes cardinality and leaks sensitive data.
+4. **Naming `processed_total` without defining boundaries.** Readers confuse attempts with effects.
+5. **Treating traces as complete records of all events.** Traces get sampled or lose context.
+6. **Logging `logger.info("committed")` before transaction commit.** Logs lie on rollback.
+7. **Failing to separate attempt audits from committed decisions.** Replays get counted as new deals.
+8. **Treating quarantine as APPLIED.** Results miss transactions while masquerading as complete.
+9. **Setting `processed=true` for SKIPPED, QUARANTINED, and APPLIED alike.** Breaks replays and reconciliation.
+10. **Treating `COUNT(log lines)` as `COUNT(DISTINCT eventId)`.** Retries break equality.
+11. **Assuming every output row equals one input event.** Joins/windows change cardinality.
+12. **Summing EARLY/UPSERT/FINAL revisions like facts.** Multiplies window figures.
+13. **Reading staging tables just because rows exist.** Bypasses publication gates.
+14. **Treating `worker_active=0` as all partitions committed.** Units may be missing.
+15. **Hiding quality behind metrics: "low error rate means totals are right".** Join/currency bugs remain invisible.
+16. **Dumping raw payloads and secrets in logs across stages.** Expands privacy exposure.
+17. **Persisting mandatory audits via best-effort loggers.** Lacks compliance durability/retention.
+18. **Averaging worker p99s for cluster p99.** Statistically invalid across differing distributions/volumes.
+19. **Testing only happy paths.** Misses log drops, metric resets, and ambiguous commits.
+20. **Ignoring retention/GC of old snapshots.** Readers pinning older revisions fail mid-read.
+21. **Mutating results to match dashboard metrics.** Inverts the source of truth.
+22. **Assuming a Kafka topic named `events-log` is automatically a ledger.** Still requires schemas, identities, and commit contracts.
 
-## 25. Bài tập vận dụng
+## 25. Practice Exercises
 
-**Bài 1 — Phân loại.** Hãy phân loại `daily_sales`, `logger.warn`, `http_requests_total`, `traceId`, `quarantine_table` và `published_run_id`. Mỗi loại cần hợp đồng gì?
+**Exercise 1 — Classification.** Classify `daily_sales`, `logger.warn`, `http_requests_total`, `traceId`, `quarantine_table`, and `published_run_id`. What contract does each require?
 
-**Bài 2 — Retry.** Một event được xử lý thành công ở attempt 1 nhưng mất ACK, sau đó replay và skip. Hãy xác định số read attempts, committed effects, duplicate skips và số dòng log có thể có.
+**Exercise 2 — Retries.** An event succeeds on attempt 1, loses ACK, replays, and skips. Determine read attempts, committed effects, duplicate skips, and possible log line counts.
 
-**Bài 3 — Metrics.** Giải thích khác nhau giữa `records_attempted_total`, `records_applied_committed_total`, `queue_depth_records` và `sink_commit_seconds`.
+**Exercise 3 — Metrics.** Explain the differences between `records_attempted_total`, `records_applied_committed_total`, `queue_depth_records`, and `sink_commit_seconds`.
 
-**Bài 4 — Metric reset.** Worker A restart ba lần, counter cục bộ trở về 0 mỗi lần. Tại sao lấy giá trị hiện tại của counter để suy tổng lịch sử là sai? Đề xuất tính rate/ledger đúng.
+**Exercise 4 — Metric resets.** Worker A restarts three times, resetting local counters to 0 each time. Why is reading the current counter value wrong for historical totals? Propose proper rates and ledgers.
 
-**Bài 5 — Cardinality.** Vì sao `eventId` không nên là nhãn metric, nhưng có thể cần xuất hiện trong audit log có quyền truy cập? Thiết kế cách liên kết bằng trace/correlation ID.
+**Exercise 5 — Cardinality.** Why should `eventId` stay out of metric labels yet appear in access-controlled audit logs? Design correlation via trace/correlation IDs.
 
-**Bài 6 — Privacy.** Một log `INFO` chứa nguyên JSON của khách hàng và số tài khoản. Hãy thiết kế log có cấu trúc với errorCode, runId, partition, offset mà không làm lộ payload.
+**Exercise 6 — Privacy.** An `INFO` log prints raw customer JSON and account numbers. Redesign it as structured logging with `errorCode`, `runId`, `partition`, and `offset` without leaking payloads.
 
-**Bài 7 — Result schema.** Thiết kế khóa và schema của báo cáo doanh thu theo ngày, currency, category, logicVersion; nêu cách correction tạo revision.
+**Exercise 7 — Result schema.** Design keys and schemas for daily revenue by currency, category, and `logicVersion`; explain how corrections create revisions.
 
-**Bài 8 — Stream API.** Với tập `Sale` hợp lệ, viết collector tính `SUM/COUNT` theo `(currency,category)`, dùng `Math.addExact`. Vì sao không tạo source list bằng cách đọc application logs?
+**Exercise 8 — Stream API.** Over a valid `Sale` collection, write a collector computing `SUM/COUNT` by `(currency,category)` using `Math.addExact`. Why not build the input list by parsing application logs?
 
-**Bài 9 — Java.** Chạy `ResultLogMetricsDemo`, giải thích vì sao tổng USD=4400 cent nhưng `readAttempts=8` và `auditRows=8`.
+**Exercise 9 — Java.** Run `ResultLogMetricsDemo`, explaining why USD total is 4400 cents while `readAttempts=8` and `auditRows=8`.
 
-**Bài 10 — Duplicate conflict.** Sửa demo để event E3 lần replay có amount khác. Kỳ vọng xử lý thế nào để không ghi sai kết quả?
+**Exercise 10 — Duplicate conflict.** Modify the demo so replayed E3 carries a different amount. What behavior prevents wrong results?
 
-**Bài 11 — Quarantine.** Record EUR chưa được hỗ trợ bị quarantine. Khi thêm chính sách tiền tệ, cần làm gì để đưa record quay vào result và giữ provenance?
+**Exercise 11 — Quarantine.** Unsupported EUR records were quarantined. Once currency support is added, how do you reprocess them into results while preserving provenance?
 
-**Bài 12 — Log shipper.** Hệ thống log mất kết nối nhưng sink commit bình thường. Có cần thay đổi số doanh thu đã công bố không? Những biện pháp observability nào cần làm?
+**Exercise 12 — Log shipper.** The logging collector disconnects while the sink commits normally. Should published revenue change? What observability steps apply?
 
-**Bài 13 — Audit durability.** Vì sao một bảng transactionally committed audit khác với `logger.info`? Thiết kế ranh giới commit nếu audit là bắt buộc.
+**Exercise 13 — Audit durability.** Why does a transactionally committed audit table differ from `logger.info`? Design the commit boundary when auditing is mandatory.
 
-**Bài 14 — Batch unit.** Một worker retry file `part-003` hai lần nhưng chỉ một attempt được commit. Những counter/log/result marker nào có thể khác nhau?
+**Exercise 14 — Batch units.** A worker retries `part-003` twice yet only one attempt commits. Which counters, logs, and result markers differ?
 
-**Bài 15 — Streaming.** Một cửa sổ phát EARLY 100, ON_TIME 300, UPSERT 350, FINAL 350. Kết quả hiện tại là bao nhiêu? Metric `window_updates_emitted_total` tăng mấy lần?
+**Exercise 15 — Streaming.** A window emits EARLY 100, ON_TIME 300, UPSERT 350, FINAL 350. What is the current value? How many times does `window_updates_emitted_total` increment?
 
-**Bài 16 — Late data.** Event tới rất muộn sau FINAL. Phân biệt business correction, quarantine record, log cảnh báo và metric `late_events_total`.
+**Exercise 16 — Late data.** An event arrives very late after FINAL. Distinguish business correction, quarantine record, warning log, and `late_events_total` metric.
 
-**Bài 17 — Shuffle.** 100 triệu input event được map-side combine thành 50.000 partial message. Vì sao `shuffle_messages_total` khác `applied_events_total` mà không phải lỗi?
+**Exercise 17 — Shuffle.** 100 million input events map-side combine into 50,000 partial messages. Why does `shuffle_messages_total` differ from `applied_events_total` without being a bug?
 
-**Bài 18 — Join fanout.** Một order join với ba payment hợp lệ. Tổng số result rows có thể lớn hơn số order ra sao? Lựa chọn khóa cặp join để chống replay mà không bỏ match hợp lệ.
+**Exercise 18 — Join fanout.** One order joins three valid payments. How can total result rows exceed orders? Choose join-pair keys preventing replays without dropping valid matches.
 
-**Bài 19 — Snapshot.** Publisher đã ghi 19/20 partition output và log “all running workers complete”. Có được publish FINAL không? Cần những bằng chứng nào khác?
+**Exercise 19 — Snapshots.** Publisher wrote 19/20 output partitions and logged "all running workers complete". May it publish FINAL? What other evidence is needed?
 
-**Bài 20 — SQL.** Dùng `result_snapshots`, `processing_decisions` và `active_results` để viết query đối soát số committed decisions theo outcome, và query lấy result FINAL.
+**Exercise 20 — SQL.** Using `result_snapshots`, `processing_decisions`, and `active_results`, write queries reconciling committed decisions by outcome and fetching FINAL results.
 
-**Bài 21 — P99.** Hai worker có p99 riêng và lượng mẫu khác nhau. Tại sao trung bình hai p99 không phải p99 toàn cụm? Cần thống kê/histogram nào?
+**Exercise 21 — P99.** Two workers have different p99s and sample counts. Why isn't the mean of two p99s the cluster p99? Which statistics/histograms are needed?
 
-**Bài 22 — Backpressure.** Một queue tăng tới 100.000 record nhưng log vẫn chủ yếu INFO. Metric nào giúp phát hiện quá tải, và quyết định nghiệp vụ nào **không** được thay chỉ vì queue sâu?
+**Exercise 22 — Backpressure.** A queue grows to 100,000 records while logs remain mostly INFO. Which metrics reveal overload, and which business decisions **must not** change just because queues are deep?
 
-**Bài 23 — Publication revision.** Reader gọi hai API khác nhau và lấy revision 4 từ API 1, revision 5 từ API 2. Thiết kế cách pin snapshot cho cùng một báo cáo.
+**Exercise 23 — Publication revisions.** A reader calls two APIs, getting revision 4 from API 1 and revision 5 from API 2. Design snapshot pinning for one consistent report.
 
-**Bài 24 — Fault injection.** Tạo thử nghiệm crash sau sink commit trước ACK; chặn log collector và reset metrics exporter. Chứng minh business result vẫn đúng và chỉ rõ lớp nào có thể mất quan sát.
+**Exercise 24 — Fault injection.** Simulate a crash after sink commit before ACK, block the log collector, and reset the metrics exporter. Prove business results stay accurate and specify which observability layer loses data.
 
-**Bài 25 — Hợp đồng đầy đủ.** Viết bảng metadata cho business result, audit, log, metrics, trace và quarantine của một pipeline giao dịch: identity, retention, owner, commit, reader và quality gates.
+**Exercise 25 — Complete contracts.** Build a metadata table across business results, audits, logs, metrics, traces, and quarantine for a transaction pipeline: identity, retention, owner, commit, readers, and quality gates.
 
-### Gợi ý bài 2 và bài 15
+### Hints for Exercises 2 and 15
 
-**Bài 2:**
+**Exercise 2:**
 
 ```text
 Read attempts:       2
 Committed effects:   1
-Duplicate skip:      1
-Log lines:           phụ thuộc cấu hình và hệ thu thập
+Duplicate skips:     1
+Log lines:           depends on configuration and log collector
 ```
 
-**Bài 15:**
+**Exercise 15:**
 
 ```text
 Revision 1 EARLY    100
@@ -1270,12 +1270,12 @@ Revision 3 UPSERT   350
 Revision 4 FINAL    350
 
 Current full value = 350
-Window updates emitted = 4 attempts thành công nếu metric
-định nghĩa đếm mỗi lần phát output.
+Window updates emitted = 4 successful attempts if the metric
+is defined to count every output emission.
 ```
 
-## 26. Ghi nhớ
+## 26. Key Takeaways
 
-**Dữ liệu kết quả, nhật ký và chỉ số theo dõi không thể thay thế lẫn nhau.** **Result** trả lời “giá trị nghiệp vụ được công bố là gì?” và cần schema, identity, state/commit, đối soát và revision. **Log** trả lời “công việc đã xảy ra như thế nào?” và có thể lặp/mất theo retry, log level hoặc sampling. **Metrics** trả lời “hệ thống đang vận hành ra sao theo thời gian?” và phản ánh attempts, queue, latency hoặc các trạng thái được đặt tên rõ; metric không phải ledger bền vững. **Audit/quarantine** có hợp đồng riêng khi cần giữ bằng chứng và phát lại dữ liệu chưa hợp lệ.
+**Result data, logs, and monitoring metrics are not interchangeable.** **Results** answer "what is the published business value?" and require schemas, identities, state/commits, reconciliation, and revisions. **Logs** answer "how did execution unfold?" and can duplicate/drop per retries, log levels, or sampling. **Metrics** answer "how is the system performing over time?" and track explicitly named attempts, queues, latencies, or states; metrics are not durable ledgers. **Audits/quarantine** carry their own contracts for preserving evidence and replaying invalid inputs.
 
-Trong **DATA_PROCESSING**, hãy tạo business output từ **input hợp lệ và state/transaction có kiểm chứng**, không tính kết quả bằng log/metric. Gắn mọi đầu ra với run, partition, event ID/logic version ở mức phù hợp, nhưng giới hạn cardinality và dữ liệu nhạy cảm của telemetry. Với batch, chỉ công bố snapshot đã đủ unit và qua quality gate; với streaming, phân biệt window revision với fact; với phân tán, phân biệt attempt/partial/shuffle metric với committed effect. Khi lỗi và replay, **đối soát result theo unique identity và khóa nghiệp vụ**, dùng log/metrics/traces để điều tra, và chỉ tuyên bố FINAL sau ranh giới công bố bền vững và nhất quán.
+In **DATA_PROCESSING**, derive business outputs from **verified valid inputs and state/transactions**, never by parsing logs or metrics. Tag outputs with runs, partitions, and event IDs/logic versions appropriately while keeping telemetry cardinality bounded and sensitive payloads redacted. For batch, publish only snapshots covering all units and passing quality gates; for streaming, separate window revisions from facts; for distributed jobs, separate attempt/partial/shuffle metrics from committed effects. When failures and replays happen, **reconcile results by unique identity and business keys**, inspect logs/metrics/traces to diagnose, and declare FINAL only past a durable, consistent publication boundary.

@@ -1,26 +1,26 @@
-# Theo dõi mã thoát, nguyên nhân kết thúc và tiến trình giữ vai trò PID 1
+# Tracking Exit Codes, Termination Reasons, and the PID 1 Process
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Một Pod có thể báo `CrashLoopBackOff` dù trước đó đã chạy được vài giây; một container có thể kết thúc với mã `137`; hoặc một Deployment mất quá lâu để cập nhật vì ứng dụng không phản hồi `SIGTERM` khi được yêu cầu dừng. Những hiện tượng này có điểm chung: **Kubernetes quản lý vòng đời container nhưng không tự hiểu nguyên nhân nghiệp vụ khiến tiến trình chính dừng hoặc phản ứng chậm**. Muốn xử lý đúng, người vận hành phải đọc được trạng thái kết thúc và hiểu tiến trình nào đang giữ vai trò **PID 1** trong container.
+A Pod may report `CrashLoopBackOff` after running only a few seconds; a container may terminate with code `137`; or a Deployment may take far too long to update because the application ignores `SIGTERM` when asked to stop. These symptoms share a common root: **Kubernetes manages container lifecycles, yet does not inherently understand the application logic causing the main process to stop or react slowly**. To troubleshoot accurately, operators must read termination fields and know which process serves as **PID 1** inside the container.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **Pod phase**, trạng thái container, cột `STATUS` của `kubectl`, `restartCount` và sự kiện liên quan đến restart.
-- Đọc `state.terminated`, `lastState.terminated`, `exitCode`, `reason`, `signal`, `startedAt`, `finishedAt` và `message`.
-- Giải thích các mã thoát thường gặp như `0`, `1`, `2`, `126`, `127`, `137`, `139` và `143`, đồng thời tránh suy diễn sai chỉ từ một con số.
-- Mô tả cách Linux/container runtime truyền tín hiệu dừng; vai trò của `SIGTERM`, `SIGKILL` và tiến trình **PID 1**.
-- Viết `ENTRYPOINT`/`CMD` hoặc `command`/`args` đúng cách, dùng `exec` khi phù hợp và hiểu nhu cầu thu gom tiến trình con (*reaping*).
-- Giải thích `terminationGracePeriodSeconds`, `preStop`, readiness, liveness, `restartPolicy` và cơ chế backoff.
-- Phân biệt ứng dụng tự lỗi, bị OOM, liveness làm restart, eviction ở cấp Node và Pod bị controller thay thế.
-- Thực hành tạo các Pod kết thúc thành công, kết thúc lỗi, crash lặp lại và nhận tín hiệu TERM; phân tích bằng `kubectl`.
-- Đề xuất quy trình chẩn đoán an toàn trước khi restart, scale, rollback hay thay đổi giới hạn tài nguyên.
+- Distinguish **Pod phase**, container state, the `kubectl` `STATUS` column, `restartCount`, and restart-related events.
+- Read `state.terminated`, `lastState.terminated`, `exitCode`, `reason`, `signal`, `startedAt`, `finishedAt`, and `message`.
+- Interpret common exit codes such as `0`, `1`, `2`, `126`, `127`, `137`, `139`, and `143` without drawing false conclusions from a number alone.
+- Describe how Linux and container runtimes deliver stop signals, along with the roles of `SIGTERM`, `SIGKILL`, and **PID 1**.
+- Write `ENTRYPOINT`/`CMD` or `command`/`args` properly, use `exec` where appropriate, and understand child process *reaping*.
+- Explain `terminationGracePeriodSeconds`, `preStop`, readiness, liveness, `restartPolicy`, and backoff mechanics.
+- Distinguish application crashes from OOM kills, liveness-triggered restarts, Node-level evictions, and controller Pod replacements.
+- Practice creating Pods that exit cleanly, fail, crash-loop, and trap TERM signals, analyzing them with `kubectl`.
+- Follow a safe diagnostic workflow before restarting, scaling, rolling back, or adjusting resource limits.
 
-**Phạm vi:** Bài thuộc chương *Sức khỏe và vòng đời* của module Kubernetes. Nội dung tập trung vào tiến trình Linux trong container và cơ chế kubelet/container runtime, đồng thời liên hệ đến Deployment, Service, networking, scheduling, RBAC, resource limits, autoscaling và triển khai theo trạng thái mong muốn. Ví dụ về tín hiệu/PID 1 áp dụng cho **Linux containers**; Windows containers có mô hình tiến trình và kết thúc khác.
+**Scope:** This lesson belongs to the *Health and Lifecycle* chapter of the Kubernetes module. It focuses on Linux processes inside containers and kubelet/container runtime mechanics, connecting to Deployments, Services, networking, scheduling, RBAC, resource limits, autoscaling, and desired-state operations. Signal and PID 1 examples apply to **Linux containers**; Windows containers follow a different process and termination model.
 
-## 1. Bắt đầu từ một sự cố: container đã kết thúc vì điều gì?
+## 1. Starting From an Incident: Why Did the Container Terminate?
 
-Giả sử có Deployment `payments-api` yêu cầu ba replica. Sau khi cập nhật image, kỹ sư thấy:
+Suppose Deployment `payments-api` requests three replicas. After an image update, an engineer sees:
 
 ```text
 NAME                            READY   STATUS             RESTARTS   AGE
@@ -29,52 +29,52 @@ payments-api-7c9db7f5b7-f8ncq   0/1     CrashLoopBackOff   4          9m
 payments-api-7c9db7f5b7-zlmnp   0/1     CrashLoopBackOff   5          9m
 ```
 
-Câu hỏi chưa thể trả lời chỉ từ dòng này:
+Questions unanswered by that summary line alone:
 
-- Tiến trình ứng dụng tự thoát hay kubelet đã yêu cầu dừng?
-- Nếu có mã `137`, đó có phải lỗi thiếu RAM hay do một tín hiệu `SIGKILL` khác?
-- Lần chạy trước kết thúc ra sao, và log của lần chạy đó còn xem được không?
-- Container có bị liveness probe giết, bị OOM, hay sai lệnh khởi động?
-- Process chính trong container có nhận tín hiệu dừng không?
-- Controller có tạo **Pod mới** hay kubelet chỉ **restart container trong cùng Pod**?
+- Did the app process exit on its own, or did the kubelet ask it to stop?
+- If exit code `137` appears, was it out-of-RAM or another `SIGKILL`?
+- How did the previous run terminate, and are its logs still readable?
+- Was the container killed by a liveness probe, OOM, or a bad startup command?
+- Did the main container process receive stop signals?
+- Did the controller create a **new Pod**, or did the kubelet simply **restart the container inside the same Pod**?
 
-Một câu lệnh đầu tiên:
+A solid first command:
 
 ```bash
-# Thay namespace/pod bằng đối tượng thật trên cluster đã xác minh.
+# Replace namespace/pod with verified objects on your cluster.
 kubectl -n payments get pod payments-api-7c9db7f5b7-bk2sz -o yaml
 ```
 
-Mục tiêu là xem `status.containerStatuses` và `Events` thay vì coi mọi `CrashLoopBackOff` đều là lỗi Kubernetes.
+The goal is inspecting `status.containerStatuses` and `Events` rather than blaming Kubernetes for every `CrashLoopBackOff`.
 
-## 2. Bốn tầng trạng thái cần phân biệt
+## 2. Four Status Layers to Distinguish
 
-Kubernetes dùng nhiều lớp trạng thái vì **Pod là đơn vị điều phối** còn **container là nơi tiến trình chạy**.
+Kubernetes tracks multiple status layers because **the Pod is the scheduling/orchestration unit** while **containers are where processes execute**.
 
-| Lớp quan sát | Ví dụ | Cho biết điều gì? |
+| Observation Layer | Example | What Does It Tell You? |
 |---|---|---|
-| **Pod phase**: `status.phase` | `Pending`, `Running`, `Succeeded`, `Failed`, `Unknown` | Trạng thái tổng quát của Pod theo API |
-| **Container state** | `waiting`, `running`, `terminated` | Tình trạng của từng container cụ thể |
-| **Lần chạy trước**: `lastState` | `terminated.exitCode: 1` | Nguyên nhân/kết quả lần container trước được ghi nhận |
-| **Hiển thị `kubectl get pods`** | `CrashLoopBackOff`, `Completed`, `Error`, `ContainerCreating` | Diễn giải thuận tiện để quan sát, **không luôn là Pod phase** |
+| **Pod phase**: `status.phase` | `Pending`, `Running`, `Succeeded`, `Failed`, `Unknown` | High-level Pod lifecycle stage in the API |
+| **Container state** | `waiting`, `running`, `terminated` | State of each specific container |
+| **Previous run**: `lastState` | `terminated.exitCode: 1` | Outcome/cause recorded for the preceding container run |
+| **`kubectl get pods` display** | `CrashLoopBackOff`, `Completed`, `Error`, `ContainerCreating` | Convenient human summary, **not always the Pod phase** |
 
-**`CrashLoopBackOff` không phải một Pod phase.** Đây là thông tin thường xuất hiện ở trạng thái chờ khởi động lại một container. Cột `STATUS` của `kubectl get pods` có thể hiển thị lý do ở mức container thay vì nội dung chính xác của `status.phase`.
+**`CrashLoopBackOff` is not a Pod phase.** It appears as a container waiting reason during restart backoff. The `STATUS` column in `kubectl get pods` prioritizes container-level reasons rather than printing `status.phase` literally.
 
-### 2.1. Pod phase
+### 2.1. Pod Phase
 
-| Phase | Diễn giải cơ bản |
+| Phase | Basic Interpretation |
 |---|---|
-| `Pending` | Pod đã được Kubernetes chấp nhận nhưng một hoặc nhiều container chưa được tạo/chạy đầy đủ; có thể đang chờ scheduler, image, volume hoặc runtime |
-| `Running` | Pod được gán Node; các container đã được tạo và ít nhất một container đang chạy hoặc đang khởi động/khởi động lại |
-| `Succeeded` | Các container trong Pod đã kết thúc thành công và không được khởi động lại |
-| `Failed` | Các container đã kết thúc và có lỗi hoặc Pod thất bại theo điều kiện tương ứng |
-| `Unknown` | Không xác định được trạng thái Pod, ví dụ do không thể lấy thông tin từ Node |
+| `Pending` | Pod accepted by Kubernetes, yet one or more containers have not finished starting/creating; may be waiting for scheduling, image pull, volumes, or runtime |
+| `Running` | Pod bound to a Node; containers created and at least one container is running, starting, or restarting |
+| `Succeeded` | All containers exited successfully and will not be restarted |
+| `Failed` | All containers terminated and at least one failed, or Pod failed per termination rules |
+| `Unknown` | Pod status cannot be determined, e.g., lost communication with the Node |
 
-Một Pod có container đang lặp lại lỗi với `restartPolicy: Always` vẫn có thể mang `phase: Running`. Một Pod Job hoàn thành có thể hiển thị cột `STATUS=Completed` nhưng `phase=Succeeded`.
+A Pod whose container crash-loops under `restartPolicy: Always` can still report `phase: Running`. A completed Job Pod can display `STATUS=Completed` while its `phase=Succeeded`.
 
-### 2.2. Trạng thái của container
+### 2.2. Container State
 
-Trong `status.containerStatuses[]`, một container có một trạng thái hiện tại:
+Inside `status.containerStatuses[]`, each container reports its current state:
 
 ```yaml
 status:
@@ -94,68 +94,68 @@ status:
           finishedAt: "2026-01-01T10:00:02Z"
 ```
 
-Đây là **trích đoạn status minh họa**, không phải manifest áp dụng được. Các trường thường gặp:
+This is an **illustrative status snippet**, not an applyable manifest. Common fields:
 
-- `state.waiting`: container chưa chạy, có thể kèm `reason` và `message`.
-- `state.running.startedAt`: container đang chạy và thời điểm bắt đầu.
-- `state.terminated`: container đã kết thúc, kèm thông tin kết quả.
-- `lastState`: trạng thái trước đó của container, thường là lần kết thúc trước khi kubelet restart.
-- `restartCount`: số lần restart container đã được Kubernetes ghi nhận, không phải số Pod mới được tạo.
-- `ready`: container đang được đánh giá sẵn sàng hay không theo cơ chế readiness tương ứng.
+- `state.waiting`: container is not running yet, often with `reason` and `message`.
+- `state.running.startedAt`: container is running and when it started.
+- `state.terminated`: container has exited, with outcome details.
+- `lastState`: previous state of the container, typically the run before kubelet restarted it.
+- `restartCount`: recorded container restarts in this Pod, not newly created Pods.
+- `ready`: whether the container satisfies its readiness criteria.
 
-**Không có nghĩa `lastState` lưu đầy đủ lịch sử mọi lần crash.** Nó không phải cơ sở dữ liệu log. Khi container đã restart nhiều lần, hãy kết hợp với nhật ký, Events và hệ thống observability để tìm diễn biến.
+**`lastState` does not store complete history across all crashes.** It is not a log database. When a container restarts many times, combine logs, Events, and observability history to reconstruct the timeline.
 
-### 2.3. Mã thoát nằm ở state hay lastState?
+### 2.3. Is the Exit Code in `state` or `lastState`?
 
-Với Pod có `restartPolicy: Never`, khi container đã kết thúc bạn thường đọc:
+For a Pod with `restartPolicy: Never` that has finished, you usually read:
 
 ```text
 status.containerStatuses[0].state.terminated.exitCode
 ```
 
-Với Pod có `restartPolicy: Always` và container đang chờ hoặc đã khởi động lại, lần kết thúc vừa qua thường nằm ở:
+For a Pod with `restartPolicy: Always` where the container is waiting or has restarted, the previous exit usually sits in:
 
 ```text
 status.containerStatuses[0].lastState.terminated.exitCode
 ```
 
-Không giả định một trong hai vị trí luôn tồn tại. Khi container còn đang chạy lần đầu, có thể chưa có `terminated` hay `lastState.terminated`.
+Never assume one of these paths is always populated. While a container is running for the first time, neither `terminated` nor `lastState.terminated` may exist yet.
 
-## 3. Đọc mã thoát: exit code là gì?
+## 3. Reading Exit Codes: What Is an Exit Code?
 
-Trong mô hình tiến trình Unix/Linux, một chương trình có thể kết thúc bằng cách:
+In the Unix/Linux process model, a program exits by:
 
-1. Trả về mã kết quả từ `main` hoặc gọi `exit(n)`.
-2. Bị kết thúc bởi tín hiệu (*signal*).
-3. Gặp lỗi khiến nó tự kết thúc hoặc bị hệ thống cưỡng bức dừng.
+1. Returning a status code from `main` or calling `exit(n)`.
+2. Being terminated by a *signal*.
+3. Hitting an error causing it to exit or be force-stopped by the OS.
 
-Container runtime và kubelet ghi nhận mã thoát cùng một số thông tin trạng thái. **Exit code chỉ là tín hiệu; muốn biết nguyên nhân phải xem ngữ cảnh.**
+The container runtime and kubelet record the exit code alongside contextual status fields. **Exit codes are clues; understanding the cause requires context.**
 
-### 3.1. Các mã thường gặp
+### 3.1. Common Exit Codes
 
-| Exit code | Cách hiểu thường gặp | Những câu hỏi nên hỏi tiếp |
+| Exit Code | Common Meaning | Follow-Up Questions to Ask |
 |---:|---|---|
-| `0` | Tiến trình kết thúc thành công theo quy ước của ứng dụng | Pod là Job chạy xong hay dịch vụ cần chạy liên tục mà lại tự thoát? |
-| `1` | Lỗi chung do ứng dụng hoặc shell trả về | Log có exception, biến môi trường thiếu, lỗi kết nối không? |
-| `2` | Thường là cách ứng dụng/shell báo lỗi sử dụng lệnh hoặc tham số | `command`/`args`, cú pháp, entrypoint có sai không? |
-| `126` | Shell tìm thấy lệnh nhưng không thực thi được trong trường hợp điển hình | Quyền execute, format binary, architecture, interpreter? |
-| `127` | Shell không tìm thấy lệnh trong trường hợp điển hình | Sai đường dẫn, thiếu binary, `PATH` sai? |
-| `128 + N` | Quy ước shell phổ biến khi tiến trình bị signal số N | Signal nào? Vì sao signal được gửi? |
-| `137` | Thường được liên hệ với `128 + 9` = SIGKILL | OOM kill, quá hạn grace period hay người/vận hành gửi SIGKILL? |
-| `139` | Thường được liên hệ với `128 + 11` = SIGSEGV | Lỗi truy cập bộ nhớ trong native code? |
-| `143` | Thường được liên hệ với `128 + 15` = SIGTERM | Có rollout, delete, scale-down, probe failure hoặc dừng có chủ đích? |
+| `0` | Process exited successfully by application convention | Is this a run-to-completion Job, or a long-lived service that shouldn't exit? |
+| `1` | General error returned by app or shell | Do logs show exceptions, missing env vars, or connection errors? |
+| `2` | Commonly CLI usage/syntax error in some programs/shells | Are `command`/`args`, flags, or entrypoint syntax wrong? |
+| `126` | Shell found command yet could not execute it | Execute permissions, binary format, architecture, or interpreter mismatch? |
+| `127` | Shell could not locate command | Wrong path, missing binary, broken `PATH`? |
+| `128 + N` | Common shell convention when killed by signal N | Which signal? Why was it sent? |
+| `137` | Often associated with `128 + 9` = SIGKILL | OOM kill, grace period expiration, or manual SIGKILL? |
+| `139` | Often associated with `128 + 11` = SIGSEGV | Invalid memory access in native code? |
+| `143` | Often associated with `128 + 15` = SIGTERM | Rollout, delete, scale-down, probe failure, or intentional stop? |
 
-**Quan trọng:** các mã như `126`/`127` và công thức `128 + signal` là **quy ước hay gặp ở shell/runtime Linux**, không phải một hợp đồng bắt buộc cho mọi chương trình. Ứng dụng cũng có thể **tự gọi `exit(137)`**. Không suy ra “137 chắc chắn OOM” hoặc “143 chắc chắn kubelet dừng Pod”.
+**Important:** codes like `126`/`127` and `128 + signal` are **common Linux shell/runtime conventions**, not strict laws binding every program. An app can also **explicitly call `exit(137)`**. Never jump to "137 definitely means OOM" or "143 definitely means kubelet stopped the Pod."
 
-### 3.2. Exit 0 vẫn có thể là vấn đề
+### 3.2. Even Exit 0 Can Be a Problem
 
-Đối với batch Job có tác vụ hữu hạn, `exitCode: 0` thường là kết quả mong muốn. Nhưng với HTTP server trong Deployment, một tiến trình chủ động `exit 0` sau năm giây có thể là lỗi thiết kế/lệnh khởi động: service cần tiếp tục chạy để nhận request.
+For a finite batch Job, `exitCode: 0` is usually desired. Yet for an HTTP server inside a Deployment, a process calling `exit 0` after five seconds signals a design or command error: a service must stay alive to serve requests.
 
-Nếu Pod thuộc Deployment có `restartPolicy: Always`, kubelet sẽ tìm cách restart container khi tiến trình kết thúc **kể cả với exit code 0**. Vì vậy việc nhìn thấy mã 0 trong `lastState` không chứng minh Deployment đang ổn định.
+If a Deployment Pod has `restartPolicy: Always`, the kubelet tries to restart the container on exit **even when exit code is 0**. Seeing code 0 in `lastState` therefore does not prove a Deployment is healthy.
 
-### 3.3. `reason` và `message` giúp bổ sung ngữ cảnh
+### 3.3. `reason` and `message` Add Crucial Context
 
-Trong thông tin container terminated, các trường có thể bao gồm:
+Terminated container status can include:
 
 ```yaml
 state:
@@ -168,73 +168,73 @@ state:
     finishedAt: "2026-01-01T11:03:04Z"
 ```
 
-Khi `reason: OOMKilled`, runtime/kubelet đang báo container bị kết thúc vì sự kiện liên quan OOM; đây là bằng chứng trực tiếp hơn một con số `137` đứng riêng. Tuy nhiên, vẫn cần kiểm tra resource limits, đồ thị memory, Node status và log ứng dụng.
+When `reason: OOMKilled` appears, the runtime/kubelet reports an OOM-related termination—far stronger evidence than `137` alone. Still, inspect resource limits, memory graphs, Node status, and app logs.
 
-Những `reason` khác có thể gặp gồm `Completed` hoặc `Error`. Không nên lập trình tự ý giả định chỉ có ba chuỗi này: lý do phụ thuộc tình huống và cách runtime/kubelet báo cáo.
+Other common `reason` values include `Completed` or `Error`. Never hardcode logic assuming only these three strings exist: reasons vary with conditions and runtime/kubelet reporting.
 
-### 3.4. `signal`, `startedAt` và `finishedAt`
+### 3.4. `signal`, `startedAt`, and `finishedAt`
 
-Trường `signal` có thể chỉ ra số hiệu tín hiệu kết thúc nếu runtime báo cáo; nó không nhất thiết hiện diện hoặc khác 0 trong mọi container status. `startedAt` và `finishedAt` cho biết khoảng thời gian của **lần chạy tương ứng**.
+`signal` may record the terminating signal number if reported by the runtime; it is not always populated or non-zero across all statuses. `startedAt` and `finishedAt` bracket the duration of **that specific run**.
 
-Ví dụ một container chạy trong 2 giây rồi exit 1, được restart sau khoảng backoff tăng dần. Độ dài chạy 2 giây và khoảng chờ giữa các lần restart là **hai thông tin khác nhau**: thời gian chạy không bao gồm mọi khoảng chờ được kubelet áp dụng.
+For example, a container runs for 2 seconds, exits 1, and restarts after growing backoff delays. The 2-second runtime and the backoff intervals between restarts are **two separate measurements**: container runtime duration excludes kubelet backoff waits.
 
-## 4. Đường đi của quá trình kết thúc container
+## 4. Path of Container Termination
 
-Khi Pod cần kết thúc, Kubernetes có nhiều lớp điều khiển:
+When a Pod needs to stop, multiple Kubernetes control layers participate:
 
 ```mermaid
 sequenceDiagram
     participant O as Operator / Controller
     participant A as Kubernetes API
-    participant K as kubelet trên Node
+    participant K as Kubelet on Node
     participant R as Container runtime
-    participant P as PID 1 / tiến trình chính
-    O->>A: Yêu cầu xóa Pod / thay thế
-    A-->>K: Pod có yêu cầu kết thúc
-    K->>K: Bắt đầu grace period
-    K->>P: Chạy preStop nếu được khai báo
-    K->>R: Yêu cầu dừng container
-    R->>P: Gửi tín hiệu dừng (thường SIGTERM)
-    alt Tiến trình kết thúc kịp
-        P-->>R: Exit code / trạng thái
-    else Không thoát trước hạn
-        K->>R: Buộc dừng khi hết grace
+    participant P as PID 1 / main process
+    O->>A: Request Pod delete / replacement
+    A-->>K: Pod marked for termination
+    K->>K: Start grace period
+    K->>P: Run preStop if configured
+    K->>R: Request container stop
+    R->>P: Send stop signal (usually SIGTERM)
+    alt Process exits in time
+        P-->>R: Exit code / status
+    else Still running at deadline
+        K->>R: Force stop on grace expiration
         R->>P: SIGKILL (Linux)
     end
-    R-->>K: Trạng thái kết thúc
-    K-->>A: Cập nhật trạng thái khi có thể
+    R-->>K: Terminated status
+    K-->>A: Report status when possible
 ```
 
-Sơ đồ giản lược quy trình. Các thay đổi EndpointSlice/Service, việc kết thúc nhiều container, sidecar, Node không đáp ứng và một số trường hợp force delete có thể tạo trình tự thực tế khác. **Không phải mọi lần container kết thúc đều do Pod bị xóa**; process cũng có thể crash, bị liveness restart hoặc OOM.
+This simplifies the sequence. EndpointSlice/Service updates, multi-container Pods, sidecars, unresponsive Nodes, and force deletions can alter exact ordering. **Not every container termination comes from Pod deletion**; processes also crash, get restarted by liveness, or hit OOM.
 
-### 4.1. Thế nào là graceful shutdown?
+### 4.1. What Is Graceful Shutdown?
 
-Một server có graceful shutdown thường:
+A server implementing graceful shutdown typically:
 
-1. Nhận tín hiệu dừng, phổ biến là `SIGTERM` trên Linux.
-2. Ngừng nhận công việc/request mới hoặc đánh dấu không sẵn sàng theo thiết kế.
-3. Cho các request đang xử lý hoặc giao dịch quan trọng hoàn tất trong phạm vi giới hạn thời gian.
-4. Đóng listener, kết nối, worker và giải phóng tài nguyên.
-5. Thoát trước khi hết thời gian ân hạn.
+1. Catches the stop signal, commonly `SIGTERM` on Linux.
+2. Stops taking new work/requests or marks itself unready per design.
+3. Lets active requests or critical transactions finish within a bounded timeout.
+4. Closes listeners, connections, and workers, freeing resources.
+5. Exits before the grace period expires.
 
-Điều này hữu ích khi Deployment rollout, scale down, drain Node có kiểm soát hoặc Pod bị thay thế. Nhưng graceful shutdown **không được bảo đảm** nếu Node mất điện, kernel crash hoặc runtime bị lỗi nghiêm trọng.
+This helps during Deployment rollouts, scale-downs, orderly Node drains, or Pod replacements. However, graceful shutdown **is not guaranteed** if a Node loses power, panics, or suffers a severe runtime crash.
 
 ### 4.2. `terminationGracePeriodSeconds`
 
-Trong PodSpec:
+In PodSpec:
 
 ```yaml
 spec:
   terminationGracePeriodSeconds: 30
 ```
 
-Nếu không khai báo, Kubernetes thông thường dùng thời gian ân hạn mặc định **30 giây**. Khi tiến hành kết thúc Pod, kubelet cố để ứng dụng dừng trong khoảng đó trước khi phải cưỡng bức dừng container.
+If omitted, Kubernetes typically defaults to **30 seconds**. When terminating a Pod, the kubelet gives the app up to this duration to stop cleanly before force-killing containers.
 
-**Không nên hiểu “30 giây sau SIGTERM rồi mới bắt đầu đếm”.** Grace period bắt đầu khi quá trình kết thúc Pod được khởi động; nếu có lifecycle `preStop`, thời gian hook thường **được tính trong** khoảng ân hạn đó. Hook chạy quá lâu có thể làm ứng dụng không còn đủ thời gian tự dừng.
+**Do not interpret this as "30 seconds starting after SIGTERM."** The grace period begins when Pod termination starts; if a `preStop` hook is configured, hook execution time **counts inside** that grace window. A slow hook can starve the app of time to exit cleanly.
 
-### 4.3. Lifecycle hook `preStop`
+### 4.3. Lifecycle Hook `preStop`
 
-Một ví dụ:
+Example:
 
 ```yaml
 spec:
@@ -248,84 +248,84 @@ spec:
             command: ["/bin/sh", "-c", "echo 'preStop invoked'; sleep 3"]
 ```
 
-Image `example.invalid` chỉ là placeholder. Trong tình huống dừng có ân hạn, kubelet thực thi hook `preStop` (nếu được khai báo và áp dụng) rồi yêu cầu runtime dừng container. **Không dùng preStop để che lỗi ứng dụng bỏ qua SIGTERM.** Hook cần ngắn, có thể chạy lại an toàn theo chính sách và không tiêu hết thời gian dừng.
+`example.invalid` is just a placeholder image. During graceful termination, the kubelet runs `preStop` (if configured and applicable) before telling the runtime to stop the container. **Never use `preStop` to mask an app that ignores SIGTERM.** Hooks should stay short, safe to re-run, and never exhaust the grace budget.
 
-Không nên dùng `sleep` cố định như phương án duy nhất để bảo đảm không mất request. Cần phối hợp readiness, thời gian hội tụ endpoint, drain connection và logic graceful shutdown thực tế.
+Do not rely solely on a fixed `sleep` as your only protection against dropped requests. Combine readiness, endpoint propagation awareness, connection draining, and true graceful shutdown logic.
 
-### 4.4. `Terminating` không phải Pod phase
+### 4.4. `Terminating` Is Not a Pod Phase
 
-Khi bạn thấy:
+When you see:
 
 ```text
 NAME          READY   STATUS        RESTARTS
 orders-api    0/1     Terminating   0
 ```
 
-`Terminating` là cách trình bày tình huống Pod đang bị xóa, thường liên quan đến `metadata.deletionTimestamp`. Nó **không** phải một giá trị `status.phase` độc lập. Khi điều tra Pod “kẹt Terminating”, cần xem finalizers, kubelet/Node, volume unmount, mạng và các nguyên nhân liên quan thay vì chỉ xem Pod phase.
+`Terminating` is a presentation label indicating Pod deletion is underway, tied to `metadata.deletionTimestamp`. It is **not** a standalone `status.phase` value. When diagnosing a Pod "stuck Terminating," inspect finalizers, kubelet/Node health, volume unmounts, networking, and related causes rather than Pod phase alone.
 
-## 5. PID 1 trong container: tại sao đặc biệt quan trọng?
+## 5. PID 1 Inside a Container: Why It Matters So Much
 
-Trong một container Linux, tiến trình đầu tiên trong **PID namespace** thường có PID 1. Tiến trình này là **init process** của namespace đó và có hành vi đặc biệt liên quan đến xử lý tín hiệu và thu gom tiến trình con đã kết thúc.
+In a Linux container, the first process launched inside its **PID namespace** normally gets PID 1. This acts as the namespace's **init process**, carrying special rules for signal handling and reaping exited child processes.
 
-Một container thường được xem là còn sống khi **tiến trình chính của container** vẫn sống. Nếu tiến trình đó thoát, runtime ghi nhận container đã kết thúc ngay cả khi code ứng dụng từng tạo các process phụ.
+A container stays alive as long as its **main container process** stays alive. Once that process exits, the runtime marks the container terminated even if background child processes were spawned.
 
-### 5.1. PID 1 không nhất thiết là ứng dụng của bạn
+### 5.1. PID 1 Might Not Be Your Application
 
-Xét hai cách khởi động container:
+Compare two ways to launch a container:
 
 ```text
-Cách A — ứng dụng làm PID 1:
+Approach A — application runs as PID 1:
 
 PID 1  java -jar /app/orders-api.jar
 
-Cách B — shell làm PID 1:
+Approach B — shell runs as PID 1:
 
 PID 1  /bin/sh -c "java -jar /app/orders-api.jar"
   └── PID 7  java -jar /app/orders-api.jar
 ```
 
-Trong cách A, runtime có thể gửi SIGTERM trực tiếp tới ứng dụng. Trong cách B, tín hiệu gửi tới **shell** là PID 1; shell có chuyển tiếp tín hiệu tới Java hay không phụ thuộc câu lệnh, shell, trap và cách process được khởi chạy.
+In Approach A, the runtime sends SIGTERM straight to the app. In Approach B, the signal goes to the **shell** at PID 1; whether the shell forwards it to Java depends on the command, shell implementation, traps, and how the child started.
 
-Một số shell có tối ưu thay process khi chạy lệnh cuối, vì vậy **đừng suy diễn PID chỉ từ chuỗi lệnh**. Hãy kiểm tra process tree thực tế trong container nếu cần chắc chắn.
+Some shells optimize by `exec`-replacing themselves on the final command, so **never guess PIDs solely from command strings**. Inspect the live process tree inside the container if you need certainty.
 
-### 5.2. Vấn đề thứ nhất: nhận và chuyển tiếp tín hiệu
+### 5.2. First Issue: Catching and Forwarding Signals
 
-Linux xử lý một số tín hiệu mặc định đối với PID 1 khác các process thông thường. Nếu PID 1 không thiết lập handler phù hợp cho tín hiệu có hành động mặc định, việc gửi tín hiệu đó **có thể không tạo hiệu ứng mong muốn**. Thêm nữa, một shell wrapper không tự bảo đảm chuyển tiếp SIGTERM cho child process.
+Linux treats default signal actions differently for PID 1 than for regular processes. If PID 1 does not install an explicit handler for signals with default actions, sending that signal **may have no effect**. Furthermore, shell wrappers do not automatically forward SIGTERM to child processes.
 
-Hệ quả:
+Consequences:
 
-- Kubelet/runtime yêu cầu dừng container.
-- Shell PID 1 không chuyển tín hiệu đúng cho ứng dụng.
-- Ứng dụng không biết mình cần ngừng nhận request.
-- Grace period hết; runtime dùng SIGKILL để cưỡng bức dừng.
-- Log hoặc trạng thái kết thúc có thể cho thấy `137`, nhưng cần xem Events và hoàn cảnh để hiểu vì sao.
+- Kubelet/runtime asks to stop the container.
+- Shell PID 1 fails to forward the signal to the app.
+- The app never knows it should stop accepting requests.
+- Grace period expires; runtime force-kills with SIGKILL.
+- Logs/status may show `137`; correlate Events and timing to see why.
 
-**Không có nghĩa mọi shell PID 1 đều hỏng.** Nếu shell có handler và forward/wait đúng, nó vẫn có thể đáp ứng được; song cách đơn giản cho một ứng dụng một tiến trình là để executable chính làm PID 1.
+**Not every shell PID 1 is broken.** A shell script with proper trapping, forwarding, and waiting can work; however, the simplest setup for single-process apps is letting the main executable run as PID 1.
 
-### 5.3. Vấn đề thứ hai: thu gom tiến trình con (reaping)
+### 5.3. Second Issue: Reaping Child Processes
 
-Trong Unix/Linux, khi child process kết thúc, parent cần gọi một thao tác `wait` phù hợp để thu nhận trạng thái kết thúc. Nếu không, child có thể trở thành **zombie** (tiến trình đã kết thúc nhưng vẫn còn entry trong process table cho đến khi được thu gom).
+In Unix/Linux, when a child process exits, its parent must call `wait` to collect its exit status. Otherwise, the child remains a **zombie** (terminated yet still holding a process table entry until reaped).
 
-Trong một PID namespace, PID 1 có vai trò đặc biệt khi nhận trách nhiệm của các orphaned child processes. Một ứng dụng không được viết để làm init process có thể không thu gom những process do nó hoặc các thư viện tạo ra.
+Inside a PID namespace, PID 1 adopts orphaned child processes. Applications not written to act as an init process may fail to reap grandchildren spawned by libraries or subprocesses.
 
-Ví dụ một worker liên tục spawn các command con rồi quên `wait`; về lâu dài có thể khiến số zombie tăng. Tác động phụ thuộc mô hình process và runtime, nhưng đây là lý do nhiều image dùng một **init nhỏ** chuyên trách chuyển tiếp tín hiệu và reaping.
+For example, a worker repeatedly spawning child commands without `wait` accumulates zombies over time. Impact varies with process models and runtimes, which is why many images include a **minimal init** dedicated to signal forwarding and reaping.
 
-### 5.4. Giải pháp phổ biến
+### 5.4. Common Solutions
 
-| Cách chạy | Phù hợp khi nào? | Điểm cần kiểm tra |
+| Launch Pattern | When Appropriate? | What to Verify |
 |---|---|---|
-| Executable ứng dụng trực tiếp làm PID 1 | Một tiến trình chính, có xử lý SIGTERM và quản lý child tốt | App có signal handler/graceful shutdown đúng không? |
-| Shell script với `exec` cuối cùng | Cần bước chuẩn bị ngắn trước khi chạy app | Script có thật sự dùng `exec` và không bỏ lại child không? |
-| Shell supervisor có trap/forward/wait | Cần điều phối process con một cách có chủ đích | Có forwarding, reaping và chính sách thoát đúng? |
-| Init tối giản như `tini`/`dumb-init` | App không tự giải quyết PID 1/reaping đầy đủ | Binary đáng tin cậy, cấu hình tín hiệu và đóng gói image đúng |
+| App executable directly as PID 1 | Single main process with proper SIGTERM handling and child cleanup | Does the app implement signal handlers and graceful shutdown? |
+| Shell script ending in `exec` | Brief pre-start setup needed before launching app | Does the script genuinely use `exec` without leaving stray children? |
+| Shell supervisor with trap/forward/wait | Deliberately coordinating multiple child processes | Does it handle forwarding, reaping, and exit status properly? |
+| Minimal init like `tini`/`dumb-init` | App lacks complete PID 1/reaping support | Trusted binary, proper signal configuration, clean image packaging |
 
-Kubernetes **không tự bật Docker `--init` cho mọi Pod**. Nếu cần init process trong container, bạn thường phải thiết kế image hoặc command phù hợp; đừng giả định runtime sẽ tự thêm `tini`.
+Kubernetes **does not automatically enable Docker `--init` on Pods**. If a container needs an init process, build it into the image or command; never assume the runtime injects `tini`.
 
-## 6. Dockerfile: exec form khác shell form
+## 6. Dockerfile: Exec Form vs. Shell Form
 
-Khi xây image, hình thức `ENTRYPOINT`/`CMD` ảnh hưởng đến tiến trình chính và tín hiệu dừng.
+When building images, `ENTRYPOINT`/`CMD` syntax directly shapes the main process and stop signals.
 
-### 6.1. Exec form được khuyến nghị cho một tiến trình
+### 6.1. Exec Form Recommended for Single-Process Apps
 
 ```dockerfile
 FROM eclipse-temurin:21-jre
@@ -334,34 +334,34 @@ COPY app.jar /app/app.jar
 ENTRYPOINT ["java", "-jar", "/app/app.jar"]
 ```
 
-Ví dụ này chỉ minh họa, giả định `app.jar` tồn tại trong build context và image đáp ứng yêu cầu bảo mật/vận hành. **Exec form** dùng mảng JSON, không yêu cầu một shell `/bin/sh -c` chỉ để chạy ứng dụng.
+This illustrative example assumes `app.jar` sits in the build context and the image meets security/operational standards. **Exec form** uses a JSON array and avoids spawning a `/bin/sh -c` wrapper.
 
-Khi Java là process chính, runtime có thể gửi signal tới Java trực tiếp. Framework/app vẫn cần cơ chế shutdown phù hợp để đóng request và thread pool; chọn exec form **không tự tạo graceful shutdown** nếu ứng dụng xử lý sai.
+With Java as the main process, the runtime sends signals directly to Java. The framework/app still needs shutdown hooks to drain requests and thread pools; exec form alone **does not create graceful shutdown** if the app ignores signals.
 
-### 6.2. Shell form tiềm ẩn rủi ro
+### 6.2. Risks of Shell Form
 
 ```dockerfile
-# Cần thận trọng: shell form có thể tạo shell wrapper.
+# Caution: shell form typically introduces a shell wrapper.
 ENTRYPOINT java -jar /app/app.jar
 ```
 
-Hình thức này thường tương đương chạy qua shell theo cấu hình image/runtime. PID 1 có thể là shell, khiến việc chuyển tiếp SIGTERM và reap child cần được xác minh.
+This usually executes inside a shell per image/runtime rules. PID 1 may become the shell, requiring verification of SIGTERM forwarding and child reaping.
 
-### 6.3. Entry point script: dùng exec
+### 6.3. Entrypoint Scripts: Use `exec`
 
-Nếu cần chuẩn bị môi trường trước khi chạy ứng dụng:
+When pre-launch setup is required:
 
 ```sh
 #!/bin/sh
 set -eu
 
 echo "Preparing runtime settings"
-# Thực hiện cấu hình khởi động ngắn, kiểm tra biến cần thiết...
+# Short startup config, check required env vars...
 
 exec java -jar /app/app.jar
 ```
 
-Và Dockerfile có thể dùng:
+Paired with a Dockerfile:
 
 ```dockerfile
 COPY start.sh /usr/local/bin/start.sh
@@ -369,11 +369,11 @@ RUN chmod +x /usr/local/bin/start.sh
 ENTRYPOINT ["/usr/local/bin/start.sh"]
 ```
 
-Lệnh `exec` thay thế process shell bằng Java trong cùng PID, vì vậy Java trở thành tiến trình chính nhận tín hiệu dừng. **Đừng đặt một vòng lặp hoặc `sleep` vô hạn trước `exec`**, nếu không ứng dụng sẽ chẳng bao giờ được chạy.
+`exec` replaces the shell process with Java at the same PID, making Java the main process receiving stop signals. **Never put an infinite loop or `sleep` before `exec`**, or the app will never launch.
 
-### 6.4. Khi buộc phải quản lý nhiều process
+### 6.4. When Multiple Processes Must Be Managed
 
-Một ví dụ shell đơn giản để minh họa forward TERM:
+Minimal shell example illustrating TERM forwarding:
 
 ```sh
 #!/bin/sh
@@ -396,11 +396,11 @@ child_pid=$!
 wait "$child_pid"
 ```
 
-Đây là **mẫu giải thích ý tưởng**, không phải supervisor production hoàn chỉnh. Nếu ứng dụng spawn nhiều process/cháu process, có thể cần quản lý process group, tái khởi động, timeout, các signal khác và reaping phức tạp. Với use case đó, dùng supervisor hoặc init đã được kiểm chứng, hoặc tách ứng dụng thành container/Pod phù hợp sẽ dễ vận hành hơn.
+This is a **conceptual illustration**, not a production-grade supervisor. Spawning multiple processes or grandchildren involves process groups, restarts, timeouts, additional signals, and complex reaping. In such cases, prefer a battle-tested supervisor/init or split workloads into separate containers/Pods.
 
-## 7. Kubernetes command/args và PID 1
+## 7. Kubernetes `command`/`args` and PID 1
 
-Trong PodSpec, `command` tương ứng với cách override executable/entrypoint của image, còn `args` cung cấp tham số theo cách Kubernetes định nghĩa:
+In PodSpec, `command` overrides the image's executable/entrypoint, and `args` supplies arguments per Kubernetes conventions:
 
 ```yaml
 containers:
@@ -410,9 +410,9 @@ containers:
     args: ["-jar", "/app/orders-api.jar"]
 ```
 
-Đây là trích PodSpec; image registry chỉ minh họa. Không phải lệnh shell; `java` là executable được runtime khởi chạy trực tiếp theo cấu hình.
+This is a PodSpec excerpt; the registry is illustrative. No shell is invoked; `java` launches directly as configured.
 
-Nếu cần shell để nội suy biến hoặc kết hợp lệnh:
+When a shell is needed for variable interpolation or chaining commands:
 
 ```yaml
 containers:
@@ -425,73 +425,73 @@ containers:
         exec java -jar /app/orders-api.jar
 ```
 
-Ở đây `exec` đóng vai trò **thay shell thành Java** sau khi in log. Nếu image là *distroless* hoặc không chứa `/bin/sh`, cách này không hoạt động; cần gọi binary trực tiếp hoặc đóng gói entrypoint phù hợp.
+Here `exec` **replaces the shell with Java** right after logging. If the image is *distroless* or lacks `/bin/sh`, this fails; invoke the binary directly or package an appropriate entrypoint.
 
-### 7.1. Đừng nhầm container command với kubectl exec
+### 7.1. Do Not Confuse Container `command` With `kubectl exec`
 
-- `containers[].command/args`: được áp dụng **khi container được tạo**, ảnh hưởng process chính và PID 1.
-- `kubectl exec pod -- sh`: tạo **một process phụ bên trong container đang chạy** để debug; nó không đổi process PID 1.
+- `containers[].command/args`: applied **when creating the container**, defining its main process and PID 1.
+- `kubectl exec pod -- sh`: spawns **a separate auxiliary process inside a running container** for debugging; it never changes PID 1.
 
-Ví dụ, bạn mở shell bằng `kubectl exec` rồi chạy `exit 1`: shell debug kết thúc, nhưng tiến trình ứng dụng vẫn có thể tiếp tục chạy. **Exit code của lệnh `kubectl exec` không mặc định là exit code của container chính.**
+For instance, running `exit 1` inside a `kubectl exec` shell ends the debug shell while the app process continues running. **A `kubectl exec` exit code is not the main container's exit code.**
 
-## 8. RestartPolicy, backoff và hành vi của controller
+## 8. RestartPolicy, Backoff, and Controller Behavior
 
-Khi process chính kết thúc, kubelet quyết định có khởi động lại container theo `spec.restartPolicy` và ngữ cảnh health/lifecycle.
+When the main process exits, the kubelet decides whether to restart the container based on `spec.restartPolicy` and health/lifecycle context.
 
-| restartPolicy | Hành vi cơ bản với container ứng dụng kết thúc | Tình huống phù hợp |
+| restartPolicy | Behavior When App Container Exits | Appropriate Use Cases |
 |---|---|---|
-| `Always` | Thử restart dù exit code là 0 hay khác 0 | Pod phục vụ dài hạn, Deployment (bắt buộc với container ứng dụng của Deployment) |
-| `OnFailure` | Thử restart nếu container kết thúc thất bại | Job hoặc Pod chạy công việc muốn thử lại khi lỗi |
-| `Never` | Không tự restart container đã kết thúc | Job/Pod thử nghiệm cần giữ kết quả exit |
+| `Always` | Restarts on both exit 0 and non-zero | Long-running Pods, Deployments (required for Deployment app containers) |
+| `OnFailure` | Restarts only if container exits with error | Jobs or task Pods wanting in-Pod retries |
+| `Never` | Never restarts exited container | Jobs/test Pods preserving per-run exit status |
 
-Nếu không khai báo, Pod thường mặc định `Always`. Các quy tắc riêng cho **init containers**, sidecar kiểu mới hoặc tính năng container-level restart khi được hỗ trợ cần xem theo phiên bản; bảng trên giải thích hành vi chính của các container ứng dụng thông thường.
+If omitted, Pods default to `Always`. Special rules for **init containers**, modern sidecars, or container-level restart policies where supported depend on Kubernetes version; the table covers standard app containers.
 
-### 8.1. CrashLoopBackOff là điều gì?
+### 8.1. What Is `CrashLoopBackOff`?
 
-Nếu container lỗi liên tiếp và restartPolicy cho phép thử lại, kubelet dùng cơ chế **backoff** để tránh restart vô hạn với tần suất quá cao. Cột `STATUS` có thể hiển thị `CrashLoopBackOff` và `restartCount` tăng theo các lần container mới được chạy.
+If a container fails repeatedly while `restartPolicy` allows restarts, the kubelet applies **backoff** to avoid infinite rapid restarts. `STATUS` can display `CrashLoopBackOff` while `restartCount` increments across new container attempts.
 
 ```text
-Pod UID = abc... (không đổi)
-  container #1: chạy 2s -> exit 1
-  chờ backoff
-  container #2: chạy 2s -> exit 1
-  chờ backoff dài hơn
+Pod UID = abc... (unchanged)
+  container #1: runs 2s -> exit 1
+  wait backoff
+  container #2: runs 2s -> exit 1
+  wait longer backoff
   container #3: ...
 ```
 
-**Không dựa vào một công thức thời gian backoff cứng**: phiên bản, cấu hình và feature gate có thể thay đổi khoảng chờ. Không phải cứ log ghi “crash sau 2 giây” thì cứ đúng 2 giây container sẽ restart.
+**Do not rely on hardcoded backoff formulas**: Kubernetes versions, configs, and feature gates change delay intervals. Just because logs say "crashed after 2 seconds" does not mean it restarts every 2 seconds.
 
-### 8.2. Restart container không phải tạo Pod mới
+### 8.2. Container Restart Is Not Creating a New Pod
 
-| Tình huống | Thành phần chủ đạo | Điều thay đổi |
+| Scenario | Primary Component | What Changes |
 |---|---|---|
-| Process trong container exit 1, restartPolicy=Always | Kubelet + runtime | **Container instance** được restart trong **cùng Pod UID** |
-| Liveness probe thất bại đủ ngưỡng | Kubelet + runtime | Container có thể bị kết thúc và restart trong cùng Pod |
-| Xóa một Pod thuộc Deployment | ReplicaSet controller + scheduler + kubelet | Tạo **Pod mới** để đáp ứng replicas; UID mới |
-| Đổi Pod template của Deployment | Deployment controller + ReplicaSet | Rollout Pod mới theo chiến lược |
-| Một Pod độc lập với restartPolicy=Never kết thúc | Kubelet ghi status | Pod chuyển sang trạng thái kết thúc; không có controller tự tạo thay thế |
+| Process exits 1 with `restartPolicy=Always` | Kubelet + runtime | **Container instance** restarted inside **same Pod UID** |
+| Liveness probe fails past threshold | Kubelet + runtime | Container stopped and restarted inside same Pod |
+| Deleting a Deployment Pod | ReplicaSet controller + scheduler + kubelet | **New Pod** created to maintain replicas; new UID |
+| Changing Deployment Pod template | Deployment controller + ReplicaSet | Rolling out new Pods per strategy |
+| Standalone Pod with `restartPolicy=Never` finishes | Kubelet updates status | Pod enters terminal phase; no controller recreates it |
 
-Từ `restartCount=5`, không thể suy ra có năm Pod mới. Cần xem `metadata.uid`, `ownerReferences` và danh sách Pod của workload.
+From `restartCount=5`, you cannot infer five new Pods were created. Inspect `metadata.uid`, `ownerReferences`, and the workload's Pod list.
 
-### 8.3. Job khác Deployment
+### 8.3. Jobs vs. Deployments
 
-Job dùng kết quả kết thúc của Pod để đánh giá công việc đã hoàn tất hay thất bại và có thể tạo Pod mới tùy `backoffLimit`, chính sách retry và cấu hình. Deployment muốn duy trì dịch vụ chạy lâu dài; nó không coi `exit 0` của HTTP server là “Job đã xong”.
+Jobs evaluate Pod exit outcomes to determine completion or failure and may create replacement Pods up to `backoffLimit` and retry rules. Deployments maintain continuously running services; they do not treat an HTTP server's `exit 0` as "Job complete."
 
-Khi chẩn đoán, cần biết Pod thuộc `Deployment`, `Job`, `StatefulSet`, `DaemonSet` hay không có controller; quyết định restart/replace khác nhau.
+When troubleshooting, identify whether a Pod belongs to a `Deployment`, `Job`, `StatefulSet`, `DaemonSet`, or has no controller, because restart/replacement rules differ.
 
-## 9. Liveness, readiness, startup: ảnh hưởng đến exit code ra sao?
+## 9. Liveness, Readiness, and Startup: How Do Probes Affect Exit Codes?
 
-Probe được kubelet sử dụng để kiểm tra tình trạng container. **Không phải probe nào thất bại cũng khiến container bị dừng.**
+The kubelet runs probes to evaluate container health. **Not every probe failure terminates a container.**
 
-| Probe | Mục đích | Hậu quả khi thất bại đủ điều kiện |
+| Probe | Purpose | Consequence When Threshold Reached |
 |---|---|---|
-| **readinessProbe** | Xác định container có sẵn sàng phục vụ request mới không | Container/Pod được đánh dấu chưa Ready; thông thường không restart chỉ vì readiness fail |
-| **livenessProbe** | Xác định có cần restart container bị kẹt không | Kubelet kết thúc container và khởi động lại theo cơ chế restart |
-| **startupProbe** | Dành thời gian cho ứng dụng khởi động trước khi dùng liveness/readiness | Nếu tiếp tục thất bại vượt ngưỡng, container có thể bị kết thúc/restart |
+| **readinessProbe** | Checks whether container can serve new requests | Container/Pod marked unready; normally never triggers container restart alone |
+| **livenessProbe** | Checks whether a hung container needs restarting | Kubelet stops container and restarts per restart policy |
+| **startupProbe** | Gives slow apps time to initialize before liveness/readiness | If failures continue past threshold, container can be stopped/restarted |
 
-Khi liveness thất bại, bạn có thể thấy Events như `Unhealthy` và `Killing`, dù log ứng dụng không có exception. Container có thể báo mã kết thúc liên quan SIGTERM/SIGKILL theo cách runtime/kubelet xử lý việc dừng. **Vì thế exit 143 không tự chứng minh ứng dụng đang rollout hoặc được delete có chủ đích.**
+When liveness fails, Events log `Unhealthy` and `Killing` even if application logs show no exceptions. The container may report exit codes tied to SIGTERM/SIGKILL depending on how runtime/kubelet stopped it. **Exit 143 alone therefore does not prove a planned rollout or manual deletion.**
 
-### 9.1. Thí dụ cấu hình probe
+### 9.1. Probe Configuration Example
 
 ```yaml
 containers:
@@ -517,20 +517,20 @@ containers:
       failureThreshold: 2
 ```
 
-Các endpoint trên chỉ có tác dụng nếu ứng dụng thật sự triển khai chúng. Nếu database tạm thời mất kết nối nhưng HTTP server vẫn khỏe, thường cần cân nhắc readiness thay vì để liveness gây restart hàng loạt. Kiểm tra `timeoutSeconds`, `initialDelaySeconds`, `periodSeconds` và `failureThreshold` theo đặc tính tải, không áp dụng một bộ ngưỡng cho mọi workload.
+These endpoints only work if implemented by the application. If a database temporarily drops while the HTTP server stays healthy, reflect that in readiness rather than letting liveness trigger mass restarts. Tune `timeoutSeconds`, `initialDelaySeconds`, `periodSeconds`, and `failureThreshold` to workload behavior instead of reusing one static preset everywhere.
 
-### 9.2. Container exit và probe failure khác nhau
+### 9.2. Self-Exit vs. Probe-Induced Termination
 
-Hai Pod có `restartCount=3` có thể do:
+Two Pods showing `restartCount=3` might have completely different causes:
 
-- Ứng dụng tự `exit(1)` sau khi phát hiện lỗi cấu hình.
-- Ứng dụng không kết thúc, nhưng liveness probe liên tục thất bại khiến kubelet dừng/restart.
+- App called `exit(1)` itself after detecting bad configuration.
+- App stayed running, yet repeated liveness failures caused the kubelet to kill and restart it.
 
-Để phân biệt, xem **Events**, `lastState.terminated`, log lần trước, trạng thái probe và thay đổi gần đây. Chỉ xem `restartCount` sẽ bỏ lỡ nguyên nhân.
+To tell them apart, inspect **Events**, `lastState.terminated`, previous logs, probe statuses, and recent changes. Looking only at `restartCount` misses the root cause.
 
-## 10. OOMKilled, eviction và tín hiệu 137: không đánh đồng
+## 10. OOMKilled, Eviction, and Signal 137: Do Not Conflate Them
 
-Khi container có giới hạn memory, kernel và runtime áp dụng các cơ chế quản lý bộ nhớ. Một container vượt giới hạn và bị OOM kill có thể được báo:
+When containers specify memory limits, the kernel and runtime enforce memory ceilings. A container exceeding its limit and killed by OOM may report:
 
 ```yaml
 lastState:
@@ -539,82 +539,82 @@ lastState:
     exitCode: 137
 ```
 
-Nhưng có ít nhất ba tình huống cần phân biệt:
+Distinguish at least three distinct cases:
 
-| Tình huống | Tín hiệu/bằng chứng | Phản ứng phù hợp |
+| Scenario | Signals / Evidence | Proper Response |
 |---|---|---|
-| **Container OOMKilled** | `reason: OOMKilled`, metric memory gần limit, container restart | Điều tra memory leak/spike, cache/heap, limit và requests |
-| **Container bị SIGKILL vì không dừng kịp** | Bối cảnh Pod deletion/restart, grace period hết, có thể exit 137 | Kiểm tra PID 1, signal handling, preStop, thời gian dừng và log |
-| **Node-pressure eviction** | Pod có thể báo `Evicted`, Node `MemoryPressure`/`DiskPressure`, Events tương ứng | Điều tra sức khỏe Node, tài nguyên, requests, priority và capacity |
+| **Container OOMKilled** | `reason: OOMKilled`, memory usage near limit, container restarts | Investigate memory leaks/spikes, caches/heaps, limits and requests |
+| **Container SIGKILLed after missing grace** | Pod deletion/restart context, expired grace period, possible exit 137 | Check PID 1, signal handling, preStop, shutdown time, logs |
+| **Node-pressure eviction** | Pod reports `Evicted`, Node `MemoryPressure`/`DiskPressure`, matching Events | Inspect Node health, resource usage, requests, priority, and capacity |
 
-**Node-pressure eviction không đồng nghĩa với container OOMKilled.** Khi kubelet cần bảo vệ Node trước áp lực tài nguyên, nó có thể eviction cả Pod; controller có thể tạo Pod mới ở nơi khác nếu đủ điều kiện. Trong khi đó, OOM kill một container có thể dẫn tới restart **trong cùng Pod** nếu chính sách cho phép.
+**Node-pressure eviction is not container OOMKilled.** When the kubelet protects a Node under resource pressure, it evicts entire Pods; controllers may recreate Pods elsewhere if capacity permits. By contrast, OOM-killing a single container restarts it **inside the same Pod** when `restartPolicy` allows.
 
-### 10.1. Tại sao tăng memory limit chưa chắc đúng?
+### 10.1. Why Simply Raising Memory Limits Can Backfire
 
-Nếu ứng dụng có memory leak, tăng limit chỉ kéo dài thời gian tới lần OOM tiếp theo. Nếu tăng limit khiến Pod không còn phù hợp capacity Node, scheduler có thể không tìm được chỗ đặt Pod mới. Cần xem heap/native memory, cache, workload concurrency, Pod requests/limits, metric thực tế và Node pressure.
+If an app leaks memory, raising limits merely postpones the next OOM kill. Raising limits past available Node capacity can also leave new Pods unschedulable. Examine heap/native memory, caches, concurrency, requests/limits, live metrics, and Node pressure.
 
-### 10.2. Exit 143 có đáng báo động?
+### 10.2. Is Exit 143 Always an Alarm?
 
-`143` thường gắn với `SIGTERM`. Trong rolling update hoặc scale-down, một container có thể kết thúc bằng SIGTERM **hoàn toàn bình thường**. Khi tiến trình có handler và chủ động thoát với `exit 0`, status cũng có thể là 0 dù nó vừa nhận TERM.
+`143` commonly reflects `SIGTERM`. During rolling updates or scale-downs, exiting via SIGTERM can be **completely normal**. When a process traps TERM and calls `exit 0`, status can even be 0 despite receiving TERM.
 
-Ngược lại, nếu container bị TERM do liveness liên tục fail, đó là dấu hiệu cần điều tra. Cần kết hợp **ai yêu cầu dừng, tại sao và Pod có đạt readiness/rollout hay không**.
+Conversely, getting TERM due to repeated liveness failures warrants investigation. Correlate **who sent the stop request, why, and whether the Pod passed readiness/rollouts**.
 
-## 11. Các lệnh chẩn đoán cần biết
+## 11. Essential Diagnostic Commands
 
-### 11.1. Kiểm tra Pod và container status
+### 11.1. Inspecting Pod and Container Status
 
 ```bash
-# Thay đúng namespace/pod đã xác minh; lệnh này không thay đổi cluster.
+# Substitute verified namespace/pod; read-only commands.
 kubectl -n <namespace> get pod <pod-name> -o wide
 kubectl -n <namespace> describe pod <pod-name>
 kubectl -n <namespace> get pod <pod-name> -o yaml
 ```
 
-Trong tài liệu, các chuỗi `<namespace>` và `<pod-name>` là **placeholder**, cần thay bằng tên thật trước khi chạy.
+`<namespace>` and `<pod-name>` are **placeholders** to replace with real names before running.
 
-Một lệnh JSONPath xem restart và lần kết thúc trước:
+JSONPath command checking restarts and previous termination:
 
 ```bash
 kubectl -n <namespace> get pod <pod-name> \
   -o jsonpath='{range .status.containerStatuses[*]}{.name}{"\t"}{.restartCount}{"\t"}{.state.waiting.reason}{"\t"}{.lastState.terminated.reason}{"\t"}{.lastState.terminated.exitCode}{"\n"}{end}'
 ```
 
-Giải thích từng cột:
+Column breakdown:
 
-1. Tên container.
-2. Số lần restart đã ghi nhận.
-3. Lý do container đang chờ (nếu có).
-4. Lý do lần kết thúc trước (nếu có).
-5. Exit code lần trước (nếu có).
+1. Container name.
+2. Recorded restart count.
+3. Current waiting reason (if waiting).
+4. Previous termination reason (if available).
+5. Previous exit code (if available).
 
-Nếu không có `lastState.terminated`, một số ô sẽ rỗng. Đó **không** phải bằng chứng kubelet chưa từng hoạt động; có thể container chưa restart hoặc status lịch sử không còn được lưu ở vị trí đó.
+If `lastState.terminated` is absent, fields print blank. That does **not** prove the kubelet never ran; the container may never have restarted or prior status may not be populated there.
 
-### 11.2. Xem trạng thái container đã kết thúc
+### 11.2. Inspecting Terminated Container Status
 
-Đối với Pod không restart:
+For non-restarting Pods:
 
 ```bash
 kubectl -n <namespace> get pod <pod-name> \
   -o jsonpath='{range .status.containerStatuses[*]}{.name}{"\t"}{.state.terminated.reason}{"\t"}{.state.terminated.exitCode}{"\t"}{.state.terminated.message}{"\n"}{end}'
 ```
 
-Nếu container đang `Running` hoặc `Waiting`, các trường `state.terminated` chưa có. Bạn có thể dùng `kubectl get pod -o json`/`-o yaml` để xem cấu trúc thật thay vì cố suy từ giá trị rỗng.
+While a container is `Running` or `Waiting`, `state.terminated` does not exist yet. View `-o json` or `-o yaml` directly rather than guessing from empty columns.
 
-### 11.3. Log hiện tại và log lần trước
+### 11.3. Current and Previous Logs
 
 ```bash
 kubectl -n <namespace> logs <pod-name> -c <container-name> --tail=100
 
-# Khi container đã restart và log lần trước còn có thể lấy:
+# When container has restarted and previous logs are still retained:
 kubectl -n <namespace> logs <pod-name> -c <container-name> \
   --previous --tail=100
 ```
 
-`--previous` giúp tìm exception xảy ra ngay trước crash, đặc biệt khi log hiện tại chỉ có dòng “Starting...” của lần restart mới. Tuy nhiên, log trước có thể không tồn tại hoặc đã bị rotation/garbage collection; phải có log tập trung nếu cần lịch sử lâu dài.
+`--previous` captures exceptions right before a crash, especially when current logs only show "Starting..." from the fresh run. However, previous logs may be absent or garbage-collected; use centralized logging for long-term retention.
 
-Với container trong Pod `restartPolicy: Never` đã kết thúc, thử `kubectl logs` thông thường trước: đó có thể là lần chạy duy nhất, không có “previous container”.
+For finished containers in `restartPolicy: Never` Pods, try regular `kubectl logs` first: that run may be the only instance, with no "previous container."
 
-### 11.4. Events, probe và Node
+### 11.4. Events, Probes, and Nodes
 
 ```bash
 kubectl -n <namespace> get events \
@@ -622,75 +622,75 @@ kubectl -n <namespace> get events \
 
 kubectl -n <namespace> describe pod <pod-name>
 
-# Lấy Node từ cột NODE của get pods -o wide rồi xem
+# Find Node from NODE column of get pods -o wide, then inspect
 kubectl describe node <node-name>
 ```
 
-Trong Events tìm thông tin như `BackOff`, `Unhealthy`, `Killing`, `OOMKilling` (tùy nguồn và môi trường), `FailedMount` hoặc `FailedScheduling`. Events có thể bị loại bỏ theo thời gian, nên thiếu Event **không chứng minh** sự kiện đó chưa từng xảy ra.
+Look for `BackOff`, `Unhealthy`, `Killing`, `OOMKilling` (depending on environment/source), `FailedMount`, or `FailedScheduling`. Events expire over time, so missing Events **never prove** an incident never occurred.
 
-### 11.5. Kiểm tra process chính khi container đang chạy
+### 11.5. Checking the Main Process While the Container Is Running
 
-Nếu image có shell/công cụ `ps`:
+If the image includes a shell/`ps`:
 
 ```bash
 kubectl -n <namespace> exec <pod-name> -c <container-name> -- ps
 
-# Trong Linux container có /proc:
+# On Linux containers with /proc:
 kubectl -n <namespace> exec <pod-name> -c <container-name> \
   -- cat /proc/1/status
 ```
 
-Quan sát tên process, `Pid: 1` và các thông tin liên quan. Container kiểu distroless có thể không chứa shell, `ps` hoặc `cat`. Khi đó có thể dùng ephemeral debug container hay công cụ Node-level nếu được cấp quyền và theo quy trình; **không tự sửa image production chỉ để thêm shell**.
+Check process name, `Pid: 1`, and related info. Distroless containers lack shells, `ps`, or `cat`. Use ephemeral debug containers or authorized Node-level inspection per runbook; **never modify production images solely to add a shell**.
 
-`kubectl exec` yêu cầu quyền tương ứng và container đang chạy. Không thể dùng exec vào một container đã chết để đọc PID 1 của lần chạy trước; khi đó status/log là nguồn chính.
+`kubectl exec` requires proper RBAC and a running container. You cannot exec into an exited container to inspect PID 1 from a dead run; rely on status and logs there.
 
-## 12. Thực hành: bốn kiểu kết thúc container và một probe thất bại
+## 12. Hands-On Lab: Four Container Exit Patterns and One Probe Failure
 
-Lab này minh họa:
+This lab demonstrates:
 
-1. Container **exit 0** với `restartPolicy: Never`.
-2. Container **exit 42** với `restartPolicy: Never` và ghi termination message.
-3. Container **exit 7 lặp lại** với `restartPolicy: Always`.
-4. **PID 1 shell** nhận SIGTERM, chạy handler và thoát có chủ đích.
-5. Container vẫn đang chạy nhưng **liveness probe thất bại**, làm kubelet chủ động restart.
+1. Container **exiting 0** with `restartPolicy: Never`.
+2. Container **exiting 42** with `restartPolicy: Never` and writing a termination message.
+3. Container **repeatedly exiting 7** with `restartPolicy: Always`.
+4. **PID 1 shell** catching SIGTERM, running a handler, and exiting deliberately.
+5. Running container failing a **liveness probe**, causing the kubelet to restart it.
 
-Đây là những sự cố có chủ đích, chỉ dùng trên **cluster lab**. Không cố tạo OOM thật để học mã 137: việc gây áp lực memory không cần thiết và có thể ảnh hưởng workload khác.
+These are deliberate faults for a **lab cluster only**. Never induce real OOMs to study exit 137: memory pressure is unnecessary and risks impacting sibling workloads.
 
-### 12.1. Chuẩn bị cluster và context
+### 12.1. Prepare Cluster and Context
 
-Cần `kubectl`, cluster lab có quyền tạo Namespace/Pod và Node truy cập được image `busybox:1.36`. Ví dụ dùng `kind` tạo cluster tên `pid1-lab`. Nếu dùng lab đã có, thay toàn bộ context tương ứng và **không xóa cluster dùng chung**.
+You need `kubectl`, a lab cluster allowing Namespace/Pod creation, and Node access to `busybox:1.36`. Examples use `kind` to create cluster `pid1-lab`. If using an existing lab, update contexts accordingly and **never delete shared clusters**.
 
 ```bash
-# Kiểm tra client và cluster lab đã tồn tại
+# Check client and existing local clusters
 kubectl version --client
 kind version
 kind get clusters
 
-# Chỉ tạo nếu chưa có cluster tên pid1-lab do người khác dùng
+# Create only if no cluster named pid1-lab already exists for someone else
 kind create cluster --name pid1-lab
 
-# Xác minh chính xác cluster đích
+# Verify target cluster precisely
 kubectl --context kind-pid1-lab cluster-info
 kubectl --context kind-pid1-lab get nodes -o wide
 ```
 
-Trước khi tạo namespace:
+Before creating the namespace:
 
 ```bash
 kubectl --context kind-pid1-lab get namespace process-lab
 ```
 
-Nếu nhận `NotFound` và cluster thật sự là lab của bạn:
+If `NotFound` and this cluster is dedicated to your lab:
 
 ```bash
 kubectl --context kind-pid1-lab create namespace process-lab
 ```
 
-Nếu namespace đã tồn tại và chứa tài nguyên người khác, dừng lại, chọn tên namespace riêng và sửa manifest/lệnh tương ứng. Không gộp thao tác tạo Namespace và server-side dry-run Pod mới vào một lần nếu Namespace chưa tồn tại.
+If the namespace already exists and holds someone else's resources, stop, choose a distinct namespace name, and update manifests/commands consistently. Do not combine Namespace creation and server-side dry-run of namespaced Pods in one pass before the Namespace exists.
 
 ### 12.2. Manifest `pid1-lab.yaml`
 
-Lưu file sau ở máy quản trị:
+Save on your admin workstation:
 
 ```yaml
 apiVersion: v1
@@ -836,22 +836,22 @@ spec:
           memory: 64Mi
 ```
 
-**Tại sao giữ riêng từng Pod?** Chúng không do Deployment quản lý, nên dễ thấy kết quả `Succeeded`/`Failed` cho `restartPolicy: Never`. Với `crash-demo` và `liveness-demo`, restart xảy ra **trong cùng Pod**. Nhãn `app=exit-learning` giúp liệt kê tất cả tài nguyên lab.
+**Why keep standalone Pods?** Without a Deployment, `Succeeded`/`Failed` states remain visible for `restartPolicy: Never`. For `crash-demo` and `liveness-demo`, restarts happen **within the same Pod**. Label `app=exit-learning` lets you list all lab resources easily.
 
-Vì `pid1-demo` là shell có `trap`, nó phục vụ minh họa nhận TERM. Còn `liveness-demo` chạy `sleep` bằng `exec`, có nghĩa process chính là `sleep` sau khi shell được thay thế.
+`pid1-demo` runs a shell trapping TERM to demonstrate catching signals, while `liveness-demo` launches `sleep` via `exec`, replacing the shell so `sleep` becomes the main process.
 
-### 12.3. Dry-run rồi áp dụng
+### 12.3. Dry-Run and Apply
 
 ```bash
-# Namespace process-lab đã tồn tại
+# Namespace process-lab already exists
 kubectl --context kind-pid1-lab -n process-lab \
   apply --dry-run=server -f pid1-lab.yaml -o yaml
 
-# Diff có thể trả exit code 1 khi có thay đổi
+# Diff may exit with code 1 when changes exist
 kubectl --context kind-pid1-lab -n process-lab \
   diff -f pid1-lab.yaml
 
-# Chỉ khi đã xác minh đích và manifest
+# Only after verifying target and manifest
 kubectl --context kind-pid1-lab -n process-lab \
   apply -f pid1-lab.yaml
 
@@ -859,9 +859,9 @@ kubectl --context kind-pid1-lab -n process-lab \
   get pods -l app=exit-learning -o wide
 ```
 
-Vì lab cố tình có Pod chết và probe fail, không dùng `kubectl wait --for=condition=Ready` cho **tất cả** Pod như một tiêu chí thành công. Mỗi Pod có kết quả mong muốn khác nhau.
+Because this lab intentionally fails Pods and probes, do not run `kubectl wait --for=condition=Ready` across **all** Pods as a pass check—each Pod has a distinct expected outcome.
 
-### 12.4. Quan sát Pod kết thúc thành công
+### 12.4. Observe the Pod Exiting Successfully
 
 ```bash
 kubectl --context kind-pid1-lab -n process-lab \
@@ -875,9 +875,9 @@ kubectl --context kind-pid1-lab -n process-lab \
   -o jsonpath='{.status.phase}{"\n"}{.status.containerStatuses[0].state.terminated.reason}{"\n"}{.status.containerStatuses[0].state.terminated.exitCode}{"\n"}'
 ```
 
-Kỳ vọng: Pod phase `Succeeded`; container kết thúc thành công, exit code `0`. Cột `STATUS` có thể hiển thị `Completed`. Không có lý do để kubelet restart khi `restartPolicy: Never`.
+Expected: Pod phase `Succeeded`; container terminated cleanly with exit code `0`. `STATUS` may display `Completed`. Kubelet has no reason to restart with `restartPolicy: Never`.
 
-### 12.5. Quan sát Pod kết thúc lỗi và termination message
+### 12.5. Observe the Failing Pod and Termination Message
 
 ```bash
 kubectl --context kind-pid1-lab -n process-lab \
@@ -894,20 +894,20 @@ kubectl --context kind-pid1-lab -n process-lab \
   describe pod failure-demo
 ```
 
-Kỳ vọng: Pod `Failed` và exit code `42`. Trường `message` có thể chứa `app_error=missing_required_setting` lấy từ `/dev/termination-log`. Mã `42` là **mã ứng dụng tự chọn trong bài lab**, không phải mã lỗi Kubernetes có ý nghĩa cố định.
+Expected: Pod `Failed` with exit code `42`. `message` should include `app_error=missing_required_setting` read from `/dev/termination-log`. Exit code `42` is **an arbitrary lab code**, not a fixed Kubernetes error code.
 
-**Termination message** giúp chẩn đoán nhanh trong Pod status, nhưng có giới hạn kích thước và không thay thế hệ thống log. Policy `File` đọc nội dung tệp kết thúc; `FallbackToLogsOnError` là lựa chọn khác khi muốn dự phòng một phần log trong điều kiện tương ứng. Không ghi secret vào termination message.
+**Termination messages** provide quick status diagnostics yet have strict size limits and never replace full logging systems. `File` policy reads that termination file; `FallbackToLogsOnError` offers tail-log fallback under applicable conditions. Never write secrets into termination messages.
 
-### 12.6. Quan sát CrashLoopBackOff và lastState
+### 12.6. Observe CrashLoopBackOff and `lastState`
 
-Trong terminal thứ nhất:
+In terminal 1:
 
 ```bash
 kubectl --context kind-pid1-lab -n process-lab \
   get pod crash-demo -w
 ```
 
-Trong terminal thứ hai:
+In terminal 2:
 
 ```bash
 kubectl --context kind-pid1-lab -n process-lab \
@@ -916,7 +916,7 @@ kubectl --context kind-pid1-lab -n process-lab \
 kubectl --context kind-pid1-lab -n process-lab \
   logs crash-demo --tail=50
 
-# Chỉ có khi container đã restart ít nhất một lần
+# Only works once the container has restarted at least once
 kubectl --context kind-pid1-lab -n process-lab \
   logs crash-demo --previous --tail=50
 
@@ -925,19 +925,19 @@ kubectl --context kind-pid1-lab -n process-lab \
   -o jsonpath='{.metadata.uid}{"\n"}{.status.phase}{"\n"}{.status.containerStatuses[0].restartCount}{"\n"}{.status.containerStatuses[0].lastState.terminated.exitCode}{"\n"}{.status.containerStatuses[0].lastState.terminated.reason}{"\n"}'
 ```
 
-Kỳ vọng sau vài lần thử lại:
+Expected after a few retries:
 
-- `restartCount` tăng vì **container được khởi động lại**.
-- `lastState.terminated.exitCode` có thể là `7`.
-- `state.waiting.reason` có thể là `CrashLoopBackOff` khi kubelet áp dụng backoff.
-- `metadata.uid` giữ nguyên trong quá trình restart của cùng Pod.
-- Container mới có ID mới; log lần trước có thể xem bằng `--previous` nếu vẫn còn.
+- `restartCount` rises as the **container restarts**.
+- `lastState.terminated.exitCode` shows `7`.
+- `state.waiting.reason` shows `CrashLoopBackOff` during backoff periods.
+- `metadata.uid` stays unchanged across same-Pod restarts.
+- Each new container gets a new ID; previous logs remain readable via `--previous` while retained.
 
-Dừng `-w` bằng `Ctrl+C`; đừng để terminal watch chạy liên tục không cần thiết.
+Stop `-w` with `Ctrl+C`; avoid leaving unused watches open.
 
-### 12.7. Quan sát PID 1 và tín hiệu TERM
+### 12.7. Observe PID 1 and the TERM Signal
 
-Đầu tiên đọc process:
+First inspect processes:
 
 ```bash
 kubectl --context kind-pid1-lab -n process-lab \
@@ -953,12 +953,12 @@ kubectl --context kind-pid1-lab -n process-lab \
   logs pid1-demo
 ```
 
-Kiểm tra `Pid: 1` của process shell. Với manifest này, shell cài `trap` cho TERM và dùng `wait` trên tiến trình `sleep`.
+Verify `Pid: 1` is the shell process. Here the shell registers a `trap` for TERM and uses `wait` on the `sleep` child.
 
-Để kiểm tra handler **mà không xóa Pod**, từ chính cluster lab gửi TERM tới PID 1:
+To test the handler **without deleting the Pod**, send TERM to PID 1 from inside the lab cluster:
 
 ```bash
-# Chỉ làm với Pod pid1-demo thuộc lab; lệnh cố ý làm tiến trình chính kết thúc.
+# Run only on lab Pod pid1-demo; intentionally stops the main process.
 kubectl --context kind-pid1-lab -n process-lab \
   exec pid1-demo -- sh -c 'kill -TERM 1'
 
@@ -973,19 +973,19 @@ kubectl --context kind-pid1-lab -n process-lab \
   -o jsonpath='{.status.containerStatuses[0].state.terminated.exitCode}{"\n"}'
 ```
 
-Kỳ vọng: log ghi `[pid1-demo] TERM received`, shell chạy handler và thoát 0, Pod chuyển sang `Succeeded` vì `restartPolicy: Never`. Lệnh `exec` có thể bị gián đoạn khi process chính vừa thoát; khi đó đọc lại Pod status và log.
+Expected: logs show `[pid1-demo] TERM received`, the shell runs its handler and exits 0, and the Pod transitions to `Succeeded` under `restartPolicy: Never`. `exec` may drop mid-connection as PID 1 exits; simply re-check Pod status and logs afterward.
 
-**Giới hạn của thí nghiệm:** đây là tín hiệu được bạn **gửi thủ công từ process trong container**, không phải bản sao hoàn chỉnh chuỗi `kubectl delete → preStop → kubelet/runtime → grace period`. Nó xác nhận **handler của PID 1 có xử lý TERM**, còn kiểm thử graceful shutdown khi Pod bị delete cần kiểm tra thêm đường request, readiness và thời hạn trong môi trường thử nghiệm thích hợp.
+**Experiment limitation:** this signal was **sent manually inside the container**, not via the full `kubectl delete → preStop → kubelet/runtime → grace period` sequence. It proves **PID 1's handler processes TERM**, while full graceful shutdown under deletion still requires testing request paths, readiness, and deadlines in a suitable test setup.
 
-### 12.8. Quan sát liveness restart một tiến trình không tự lỗi
+### 12.8. Observe Liveness Restarting a Non-Failing Process
 
-`liveness-demo` chạy `sleep 3600` và không tự `exit 1`. Nhưng probe cố ý dùng:
+`liveness-demo` runs `sleep 3600` and never exits on its own. Yet its probe runs:
 
 ```sh
 test -f /tmp/healthy
 ```
 
-Vì file `/tmp/healthy` không được tạo, liveness probe liên tục thất bại. Quan sát:
+Because `/tmp/healthy` is never created, liveness fails continuously. Observe:
 
 ```bash
 kubectl --context kind-pid1-lab -n process-lab \
@@ -999,209 +999,209 @@ kubectl --context kind-pid1-lab -n process-lab \
   get events --sort-by=.metadata.creationTimestamp
 ```
 
-Tìm Events `Unhealthy` và `Killing`. Khi liveness đạt ngưỡng thất bại, kubelet yêu cầu dừng và restart container. Mã thoát có thể phản ánh tín hiệu dừng của runtime; **không suy ra nguyên nhân chỉ từ mã 143 hoặc 137**. Đối chiếu với probe, Events và PodSpec sẽ cho bằng chứng mạnh hơn.
+Look for `Unhealthy` and `Killing` Events. Once liveness crosses its failure threshold, the kubelet stops and restarts the container. Exit codes reflect the runtime stop signal; **never deduce cause solely from 143 or 137**. Cross-checking probes, Events, and PodSpec gives solid proof.
 
-### 12.9. So sánh kết quả của năm Pod
+### 12.9. Comparing Results Across the Five Pods
 
-| Pod | restartPolicy | Cơ chế dừng | Kết quả mong đợi |
+| Pod | restartPolicy | Stop Mechanism | Expected Outcome |
 |---|---|---|---|
-| `success-demo` | `Never` | Process tự `exit 0` | Phase `Succeeded`, không restart |
-| `failure-demo` | `Never` | Process tự `exit 42` | Phase `Failed`, có termination message |
-| `crash-demo` | `Always` | Process tự `exit 7` lặp lại | `restartCount` tăng, có thể `CrashLoopBackOff` |
-| `pid1-demo` | `Never` | PID 1 nhận TERM do bạn gửi, handler `exit 0` | Phase `Succeeded` sau khi gửi TERM |
-| `liveness-demo` | `Always` | Kubelet dừng container vì probe thất bại | `Unhealthy`/`Killing` và restart |
+| `success-demo` | `Never` | Process calls `exit 0` | Phase `Succeeded`, no restarts |
+| `failure-demo` | `Never` | Process calls `exit 42` | Phase `Failed`, termination message populated |
+| `crash-demo` | `Always` | Process repeatedly calls `exit 7` | `restartCount` climbs, `CrashLoopBackOff` appears |
+| `pid1-demo` | `Never` | PID 1 receives manual TERM, handler calls `exit 0` | Phase `Succeeded` after TERM |
+| `liveness-demo` | `Always` | Kubelet kills container due to probe failures | `Unhealthy`/`Killing` and restarts |
 
-Khi viết báo cáo học tập, đừng ghi “Kubernetes tự sửa lỗi ứng dụng” cho `crash-demo`. Kubelet chỉ tiếp tục cố duy trì container theo PodSpec; lỗi mà script cố tình tạo vẫn tồn tại.
+In lab notes, never write "Kubernetes fixed the app error" for `crash-demo`. The kubelet merely keeps trying to honor the PodSpec while the script's deliberate fault remains.
 
-### 12.10. Dọn dẹp an toàn
+### 12.10. Safe Cleanup
 
-Chỉ chạy khi cluster `pid1-lab` và namespace `process-lab` được tạo **riêng** cho bài thực hành:
+Run only when cluster `pid1-lab` and namespace `process-lab` were created **solely** for this exercise:
 
 ```bash
 kubectl --context kind-pid1-lab cluster-info
 kubectl --context kind-pid1-lab -n process-lab \
   get pods -l app=exit-learning
 
-# Xóa đúng các Pod lab bằng file manifest bạn đã tạo
+# Delete exact lab Pods from your manifest
 kubectl --context kind-pid1-lab -n process-lab \
   delete -f pid1-lab.yaml
 
-# Chỉ xóa Namespace nếu không có tài nguyên người khác
+# Delete Namespace only if nobody else has resources in it
 kubectl --context kind-pid1-lab \
   delete namespace process-lab
 
-# Chỉ xóa cluster local nếu không còn dữ liệu/workload cần giữ
+# Delete local cluster only if nothing inside needs preserving
 kind delete cluster --name pid1-lab
 ```
 
-`kubectl delete -f` xóa các đối tượng được mô tả trong file. Nếu file đã bị sửa từ khi apply, cần xem lại trước khi delete. `kind delete cluster` xóa **toàn bộ cluster local** có tên tương ứng, không chỉ namespace lab.
+`kubectl delete -f` removes objects listed in the file. If the file changed since apply, double-check before deleting. `kind delete cluster` destroys the **entire local cluster**, not just the lab namespace.
 
-## 13. Phương pháp chẩn đoán theo bằng chứng
+## 13. Evidence-Based Diagnostic Method
 
-Khi Pod có vấn đề, hãy phân loại **trước khi thay đổi**:
+When a Pod misbehaves, classify **before editing**:
 
 ```mermaid
 flowchart TD
-    A["Pod có bất thường"] --> B{"Container đã từng chạy chưa?"}
-    B -->|Chưa| C["Xem Pending, Events, image,<br/>volume, runtime, scheduling"]
-    B -->|Rồi| D{"Container đang chạy hay đã kết thúc?"}
-    D -->|Đang chạy nhưng NotReady| E["Readiness/startup,<br/>cổng và lỗi ứng dụng"]
-    D -->|Đã kết thúc/restart| F["state / lastState.terminated<br/>exitCode, reason, restartCount"]
+    A["Pod abnormal"] --> B{"Has container ever run?"}
+    B -->|No| C["Check Pending, Events, image,<br/>volumes, runtime, scheduling"]
+    B -->|Yes| D{"Is container running or terminated?"}
+    D -->|Running yet NotReady| E["Readiness/startup,<br/>ports, and app errors"]
+    D -->|Terminated/restarting| F["state / lastState.terminated<br/>exitCode, reason, restartCount"]
     F --> G{"OOMKilled?"}
-    G -->|Có| H["Memory limit, usage,<br/>heap và Node conditions"]
-    G -->|Không| I{"Có Unhealthy/Killing<br/>do probe?"}
-    I -->|Có| J["Liveness/startup, PID 1,<br/>graceful shutdown"]
-    I -->|Không| K["logs --previous,<br/>command/args, PID 1, deps"]
-    H --> L["Sửa nguồn cấu hình/app<br/>và xác minh rollout"]
+    G -->|Yes| H["Memory limit, usage,<br/>heap, and Node conditions"]
+    G -->|No| I{"Unhealthy/Killing<br/>from probes?"}
+    I -->|Yes| J["Liveness/startup, PID 1,<br/>graceful shutdown"]
+    I -->|No| K["logs --previous,<br/>command/args, PID 1, deps"]
+    H --> L["Fix config/app source<br/>and verify rollout"]
     J --> L
     K --> L
     E --> L
     C --> L
 ```
 
-### 13.1. Bảng đối chiếu triệu chứng
+### 13.1. Symptom Reference Matrix
 
-| Triệu chứng | Bằng chứng cần xem | Hướng suy luận |
+| Symptom | Evidence to Check | Inference Direction |
 |---|---|---|
-| Container kết thúc ngay với `127` | Log, command/args, image filesystem | Sai lệnh/đường dẫn hoặc thiếu executable khi chạy qua shell |
-| Container kết thúc với `126` | Log, executable mode, binary format | Không thể thực thi lệnh tìm được |
-| `lastState.exitCode=1` và restart tăng | Log lần trước, environment, config, dependencies | Lỗi logic ứng dụng/khởi động có thể xảy ra |
-| Exit 0 lặp lại trong Deployment | RestartPolicy, entrypoint, log | Process chính kết thúc “thành công” nhưng service đáng lẽ phải chạy liên tục |
-| Exit 137, reason `OOMKilled` | Resources, metric memory, Node pressure | Có bằng chứng OOM; xem leak/spike/limit |
-| Exit 137 nhưng không có `OOMKilled` | Pod deletion, hook, grace, runtime Events | Không kết luận OOM chỉ từ 137 |
-| Exit 143 đúng lúc rollout | Deployment history, deletionTimestamp, app log | Có thể là shutdown hợp lệ theo SIGTERM |
-| Exit 143 cùng `Unhealthy` | Liveness/startup probe, Events | Kubelet có thể đã dừng container vì probe |
-| Pod `Running` nhưng `READY 0/1` | Readiness, conditions, service endpoints | Không phải cứ NotReady là process đã kết thúc |
-| Pod `Evicted` | Node MemoryPressure/DiskPressure, Events | Node-pressure eviction khác container crash |
-| Pod `Terminating` rất lâu | preStop, PID 1, kubelet/Node, finalizers, storage | Có thể kẹt shutdown hoặc xóa tài nguyên |
-| Process chính chạy nhưng nhiều zombie | Process tree, PID 1, child handling | Có thể thiếu reaping / supervisor |
-| Pod mới thay thế có tên/UID khác | OwnerReferences/ReplicaSet/Deployment | Controller tạo Pod mới, không phải restart container của cùng Pod |
+| Container exits immediately with `127` | Logs, command/args, image filesystem | Bad command/path or missing executable via shell |
+| Container exits with `126` | Logs, execute bit, binary format | Found command cannot execute |
+| `lastState.exitCode=1` with rising restarts | Previous logs, env, config, dependencies | Likely startup or app logic fault |
+| Repeated exit 0 in Deployment | RestartPolicy, entrypoint, logs | Main process exited "cleanly" though service should run continuously |
+| Exit 137, reason `OOMKilled` | Resources, memory metrics, Node pressure | OOM evidence; check leaks/spikes/limits |
+| Exit 137 without `OOMKilled` | Pod deletion, hooks, grace, runtime Events | Never conclude OOM from 137 alone |
+| Exit 143 matching rollout timing | Deployment history, deletionTimestamp, app logs | Likely valid SIGTERM shutdown |
+| Exit 143 alongside `Unhealthy` | Liveness/startup probes, Events | Kubelet likely stopped container over probes |
+| Pod `Running` yet `READY 0/1` | Readiness, conditions, Service endpoints | Unready does not imply process exited |
+| Pod `Evicted` | Node MemoryPressure/DiskPressure, Events | Node eviction differs from container crash |
+| Pod stuck `Terminating` | preStop, PID 1, kubelet/Node, finalizers, storage | Likely hung shutdown or resource cleanup |
+| Main process alive yet many zombies | Process tree, PID 1, child handling | Likely missing reaping / init supervisor |
+| Replacement Pod has new name/UID | OwnerReferences/ReplicaSet/Deployment | Controller spawned a new Pod, not same-Pod container restart |
 
-### 13.2. Khi nào cần sửa liveness?
+### 13.2. When Should You Adjust Liveness?
 
-Đừng lập tức tăng `failureThreshold` mỗi khi có restart. Đặt câu hỏi:
+Do not immediately bump `failureThreshold` on every restart. Ask:
 
-- Probe có kiểm tra chính xác trạng thái “không thể tự phục hồi” không?
-- Endpoint có phụ thuộc dịch vụ ngoài như database, khiến sự cố nhất thời kích hoạt restart hàng loạt không?
-- `startupProbe` đã đủ bao phủ thời gian khởi động hợp lệ chưa?
-- CPU throttling hoặc áp lực tài nguyên làm probe timeout dù tiến trình vẫn hoạt động không?
-- Có cần tách readiness khỏi liveness để ngừng nhận request mà vẫn để app xử lý phục hồi không?
+- Does the probe accurately measure an "unrecoverable" state?
+- Does the endpoint depend on external services like a database, causing brief outages to restart the whole fleet?
+- Does `startupProbe` cover valid startup durations?
+- Is CPU throttling or resource pressure timing out probes while the app is fine?
+- Should readiness be split from liveness so traffic stops without killing recovery?
 
-Mục tiêu là đo đúng tình trạng và giảm gián đoạn; tăng timeout không giải quyết lỗi nghiệp vụ.
+The goal is accurate measurement and minimal disruption; raising timeouts won't fix business logic bugs.
 
-### 13.3. Khi nào cần sửa PID 1?
+### 13.3. When Should You Fix PID 1?
 
-Nếu ứng dụng chỉ bị `SIGKILL` sau khi hết grace period hoặc request bị cắt giữa chừng khi rollout:
+If an app keeps getting `SIGKILL` at grace expiration or requests break mid-rollout:
 
-1. Xem image `ENTRYPOINT`/`CMD` và PodSpec `command`/`args`.
-2. Xác nhận process PID 1 thực tế bằng `/proc/1/status` hoặc công cụ process.
-3. Kiểm tra handler SIGTERM của ứng dụng, framework shutdown và thời gian chờ request.
-4. Nếu có shell wrapper, dùng `exec` hoặc triển khai forwarding/reaping đúng.
-5. Nếu có `preStop`, kiểm tra hook có giữ mất phần lớn grace period không.
-6. Chạy kiểm thử rollout/scale-down có tải trên staging; quan sát request in-flight và log trước khi áp dụng production.
+1. Check image `ENTRYPOINT`/`CMD` and PodSpec `command`/`args`.
+2. Confirm actual PID 1 via `/proc/1/status` or process inspection.
+3. Verify the app's SIGTERM handler, framework shutdown, and request timeouts.
+4. If using a shell wrapper, add `exec` or proper forwarding/reaping.
+5. If using `preStop`, ensure the hook isn't consuming most of the grace period.
+6. Test rollouts/scale-downs under load in staging, watching in-flight requests and logs before production.
 
-Tránh giải pháp “chỉ tăng terminationGracePeriodSeconds lên vài phút”: nó có thể khiến rollout/drain chậm hơn mà không sửa được handler.
+Avoid "just bumping `terminationGracePeriodSeconds` to several minutes": it drags out rollouts and drains without fixing broken handlers.
 
-## 14. Liên hệ với Service, scheduling, autoscaling và bảo mật
+## 14. Connections to Services, Scheduling, Autoscaling, and Security
 
-### 14.1. Service và readiness
+### 14.1. Services and Readiness
 
-Pod bị xóa hoặc chuẩn bị dừng cần được ngăn nhận request mới theo cơ chế phù hợp. Kubernetes/EndpointSlice và các thành phần chuyển tiếp thường dùng trạng thái readiness/terminating để điều chỉnh backend, nhưng thay đổi này **bất đồng bộ**. Kết nối hiện có, client keep-alive và proxy vẫn cần được ứng dụng xử lý.
+Deleting or stopping Pods must stop receiving new requests cleanly. Kubernetes/EndpointSlices and proxies use readiness/terminating flags to adjust backends, yet updates propagate **asynchronously**. Open connections, keep-alives, and proxies still require clean handling inside the app.
 
-PID 1 nhận TERM và thoát đúng không bảo đảm zero downtime nếu:
+PID 1 trapping TERM and exiting cleanly still won't guarantee zero downtime if:
 
-- Chỉ có một replica đang phục vụ.
-- Readiness hoặc endpoint hội tụ chậm.
-- Ứng dụng bỏ dở request khi đóng kết nối.
-- Traffic vẫn được gửi tới Pod đang dừng qua một thành phần ngoài chưa cập nhật.
+- Only a single replica is serving.
+- Readiness or endpoint convergence lags.
+- The app aborts in-flight requests when closing sockets.
+- External components keep routing to the stopping Pod.
 
-Kết hợp nhiều replica, rollout strategy, readiness, PodDisruptionBudget phù hợp và graceful shutdown thay vì chỉ dựa vào exit code.
+Combine multiple replicas, rollout strategies, readiness, PodDisruptionBudgets, and graceful shutdown rather than relying on exit codes alone.
 
-### 14.2. Scheduling và Node failures
+### 14.2. Scheduling and Node Failures
 
-Scheduler chọn Node cho Pod; kubelet ở Node đó vận hành container. Nếu **Node mất điện**, không có tiến trình nào nhận SIGTERM; kỳ vọng graceful shutdown là không thực tế. Controller có thể tạo Pod thay thế theo cơ chế Node lifecycle và workload, nhưng data/session không tự chuyển theo.
+The scheduler picks a Node for a Pod; that Node's kubelet runs containers. If a **Node loses power**, no process receives SIGTERM; graceful shutdown is impossible. Controllers replace Pods per Node lifecycle and workload rules, yet in-memory state/sessions do not migrate automatically.
 
-Một Pod ở Node bị MemoryPressure có thể bị eviction; việc tạo Pod mới ở Node khác còn phụ thuộc capacity, affinity, taint, requests và volume. Không thể sửa lỗi Node thiếu tài nguyên chỉ bằng việc restart container.
+Pods on a `MemoryPressure` Node may be evicted; rescheduling onto another Node depends on capacity, affinity, taints, requests, and volumes. Restarting containers never cures Node-wide resource exhaustion.
 
-### 14.3. HPA và số lần restart
+### 14.3. HPA and Restart Counts
 
-HPA điều chỉnh số replica theo metric cấu hình, **không phải công cụ chuyên sửa CrashLoopBackOff**. Nếu tăng replicas khi tất cả Pod cùng lỗi cấu hình, bạn có thể chỉ tạo thêm các container crash. Với restart liên tục, cần sửa nguyên nhân gốc trước khi tăng tải hay mở rộng số replica.
+HPA adjusts replicas from configured metrics—it is **not a tool for curing CrashLoopBackOff**. Scaling up when every Pod crashes from bad config simply spawns more crashing containers. Fix root causes before raising load or scaling out.
 
-### 14.4. RBAC và quan sát
+### 14.4. RBAC and Observability
 
-Các lệnh `kubectl get/describe/logs/exec` cần các quyền khác nhau. `kubectl logs` thường cần quyền đọc `pods/log`; `kubectl exec` có thể tạo phiên thực thi trong container và cần quyền riêng. Vì vậy:
+`kubectl get/describe/logs/exec` require distinct permissions. `kubectl logs` usually needs `pods/log` read access; `kubectl exec` opens execution sessions inside containers and demands stricter privileges. Therefore:
 
-- Ưu tiên đọc status, Events và log trước khi exec.
-- Không cấp quyền `pods/exec` rộng rãi chỉ để giải quyết một lỗi.
-- Không ghi token/password vào log hoặc termination message.
-- Khi cần debug image distroless, tuân thủ runbook và giới hạn quyền.
-- Không chạy `kill -9 1`, `kubectl delete --force --grace-period=0` hoặc restart kubelet trên production chỉ để xem mã thoát; những thao tác đó có thể phá request và gây mất dữ liệu.
+- Prefer reading status, Events, and logs before execing.
+- Never grant broad `pods/exec` permissions just to debug one failure.
+- Never log tokens/passwords or write them to termination messages.
+- Follow runbooks and least privilege when debugging distroless images.
+- Never run `kill -9 1`, `kubectl delete --force --grace-period=0`, or restart kubelet in production merely to inspect exit codes; those risk dropping requests and corrupting data.
 
-### 14.5. Log có thể mất cùng container
+### 14.5. Logs Can Disappear With Containers
 
-Khi Pod bị xóa, log cục bộ trên Node có thể bị thu hồi; `--previous` chỉ giúp đọc lần container trước khi dữ liệu còn được giữ lại. Với workload quan trọng, cần một đường thu thập log/metric/tracing tập trung phù hợp để điều tra sau khi Pod được thay thế.
+When a Pod is deleted, local Node logs can be reclaimed; `--previous` works only while the Pod exists and previous container logs remain on disk. For important workloads, ship logs, metrics, and traces centrally so investigations survive Pod replacement.
 
-## 15. Tình huống tổng hợp: rollout API bị treo và xuất hiện 137
+## 15. Synthesis Scenario: API Rollout Stalls and Shows 137
 
-Giả sử Deployment `checkout-api` có bốn replica. Sau khi phát hành:
+Suppose Deployment `checkout-api` runs four replicas. After a release:
 
-- Pod cũ có `deletionTimestamp`, chờ kết thúc lâu.
-- Một Pod cũ báo `exitCode: 137`, `reason: Error`.
-- Pod mới chạy nhưng readiness chưa đạt.
-- Người vận hành lo rằng cluster thiếu RAM.
+- Old Pods get `deletionTimestamp` and linger in termination.
+- One old Pod reports `exitCode: 137`, `reason: Error`.
+- New Pods run yet fail to reach readiness.
+- Operators worry the cluster is out of RAM.
 
-Hãy phân tích theo từng tầng:
+Analyze layer by layer:
 
-**Bước 1 — Xác minh thay đổi.** Xem rollout của Deployment, thời điểm bắt đầu thay Pod và cấu hình `terminationGracePeriodSeconds`/`preStop`. Nếu exit 137 trùng thời điểm chấm dứt Pod, **chưa thể kết luận OOM**.
+**Step 1 — Verify changes.** Check Deployment rollout timing, Pod replacement onset, and `terminationGracePeriodSeconds`/`preStop`. Because exit 137 coincides with Pod termination, **do not conclude OOM yet**.
 
-**Bước 2 — Kiểm tra memory.** Xem `lastState.terminated.reason`, memory limit/usage, Node `MemoryPressure` và Events. Nếu không có chứng cứ OOM, chuyển hướng sang cơ chế kết thúc.
+**Step 2 — Check memory.** Inspect `lastState.terminated.reason`, memory limits/usage, Node `MemoryPressure`, and Events. With no OOM evidence, investigate termination mechanics.
 
-**Bước 3 — Kiểm tra PID 1.** Xác minh image mới/cũ dùng shell form hay exec form. Nếu shell PID 1 không forward SIGTERM cho JVM, ứng dụng có thể không dừng kịp; runtime buộc kill khi grace hết.
+**Step 3 — Check PID 1.** Check whether the old/new image uses shell form or exec form. If shell PID 1 failed to forward SIGTERM to the JVM, the app couldn't stop cleanly and the runtime force-killed it on timeout.
 
-**Bước 4 — Kiểm tra preStop và traffic drain.** Hook có giữ hết phần lớn thời gian ân hạn không? Ứng dụng có ngừng nhận request, đóng kết nối và xử lý in-flight request không? Service endpoint có hội tụ như mong muốn không?
+**Step 4 — Check preStop and draining.** Did a hook consume most of the grace budget? Did the app stop taking new work, drain in-flight requests, and close sockets? Did Service endpoints converge?
 
-**Bước 5 — Kiểm tra Pod mới.** Readiness mới lỗi vì phụ thuộc database, route HTTP hoặc cấu hình startup? Đừng sửa PID 1 của Pod cũ để che một lỗi readiness của Pod mới.
+**Step 5 — Check the new Pods.** Why are new Pods unready—database dependency, HTTP route, or startup delay? Do not tweak PID 1 on old Pods to hide readiness bugs in new Pods.
 
-**Bước 6 — Sửa có kiểm soát.** Với shell wrapper, sửa Dockerfile/entrypoint để dùng `exec` hoặc forwarding phù hợp, kiểm thử graceful shutdown; với app lỗi readiness, sửa probe/ứng dụng riêng. Triển khai theo canary/staging và theo dõi kết quả trước production.
+**Step 6 — Fix cleanly.** For shell wrappers, update the Dockerfile/entrypoint to use `exec` or forwarding and verify graceful shutdown; for readiness bugs, fix the probe/app independently. Validate via canary/staging before rolling to production.
 
-Thông điệp: **exit code là manh mối, không phải phán quyết cuối cùng**. Cần biết ai gửi tín hiệu, tiến trình PID 1 phản ứng ra sao và controller đang làm gì.
+Takeaway: **exit codes are clues, never the final verdict**. Know who sent the signal, how PID 1 reacted, and what controllers are doing.
 
-## 16. Tự kiểm tra và bài tập suy luận
+## 16. Self-Check and Analytical Exercises
 
-### 16.1. Câu hỏi trọng tâm
+### 16.1. Core Review Questions
 
-1. `Pod.status.phase` khác gì với cột `STATUS` do `kubectl get pods` hiển thị? Vì sao `CrashLoopBackOff` không phải Pod phase?
-2. Khi một container đã restart, vì sao exit code vừa rồi thường nằm trong `lastState.terminated` thay vì `state.terminated`?
-3. `restartCount=5` có nghĩa đã có năm Pod mới không? Cần nhìn thêm UID/ownerReferences nào?
-4. Vì sao mã `137` **không** đủ để kết luận container bị OOM?
-5. Mã `143` thường liên hệ tín hiệu nào? Khi nào đây là một dấu hiệu shutdown bình thường?
-6. Exit 0 có nhất thiết tốt với Deployment HTTP server chạy lâu dài không?
-7. Vì sao một shell ở PID 1 có thể làm ứng dụng không nhận SIGTERM?
-8. Vai trò thu gom zombie của PID 1 khác gì với việc nhận SIGTERM?
-9. Dùng `exec java -jar app.jar` trong shell script thay đổi process tree như thế nào?
-10. `terminationGracePeriodSeconds` bắt đầu trước hay sau `preStop`? Vì sao một hook chậm có thể khiến app bị cưỡng bức dừng?
-11. Readiness probe thất bại có tự restart container không? Liveness và startup khác gì?
-12. OOMKilled và Node-pressure eviction khác nhau như thế nào?
-13. Vì sao `kubectl exec ... -- exit 1` không chứng minh process chính đã exit 1?
-14. Một container đã chết có thể dùng `kubectl exec` để xem PID 1 của lần chạy trước không? Nguồn bằng chứng phù hợp hơn là gì?
-15. Những trường nào trong `containerStatuses` giúp bạn xác định nguyên nhân kết thúc và thời điểm xảy ra?
+1. How does `Pod.status.phase` differ from the `STATUS` column printed by `kubectl get pods`? Why isn't `CrashLoopBackOff` a Pod phase?
+2. After a container restarts, why is the prior exit code usually in `lastState.terminated` instead of `state.terminated`?
+3. Does `restartCount=5` mean five new Pods were created? Which UID/`ownerReferences` fields should you check?
+4. Why is exit code `137` **insufficient** to prove a container hit OOM?
+5. Which signal is `143` commonly associated with? When is it a sign of normal shutdown?
+6. Is exit 0 always healthy for a long-running Deployment HTTP server?
+7. Why can a shell running as PID 1 prevent an application from receiving SIGTERM?
+8. How does PID 1's zombie-reaping responsibility differ from handling SIGTERM?
+9. How does `exec java -jar app.jar` inside a shell script change the process tree?
+10. Does `terminationGracePeriodSeconds` start before or after `preStop`? Why can a slow hook cause forced termination?
+11. Does a failing readiness probe automatically restart a container? How do liveness and startup differ?
+12. How do `OOMKilled` and Node-pressure eviction differ?
+13. Why doesn't `kubectl exec ... -- exit 1` prove the main process exited 1?
+14. Can you use `kubectl exec` on a dead container to inspect PID 1 from the previous run? What evidence should you inspect instead?
+15. Which fields inside `containerStatuses` pinpoint termination cause and timing?
 
-### 16.2. Bài tập phân tích exit code
+### 16.2. Exit Code Analysis Exercise
 
-| Dữ liệu quan sát | Kết luận có căn cứ | Việc kiểm tra tiếp |
+| Observed Data | Evidence-Based Conclusion | Next Investigation |
 |---|---|---|
-| `state.terminated.exitCode=0`, Pod `Succeeded`, restartPolicy=Never | Process đã kết thúc thành công theo quy ước | Đây có phải Job có mục tiêu hữu hạn không? |
-| `lastState.terminated.exitCode=7`, restart tăng | Process đã kết thúc với mã 7 ở một lần chạy trước | Log trước, mã lỗi ứng dụng, command/args |
-| `exitCode=137, reason=OOMKilled` | Runtime/kubelet báo OOM kill | Memory usage/limit, heap/native memory, Node pressure |
-| `exitCode=137, reason=Error`, Pod đang delete | Không thể kết luận OOM từ code đơn lẻ | Grace period, PID 1, preStop, Events |
-| `exitCode=143` đúng lúc scale-down | Có thể là SIGTERM trong shutdown có chủ đích | Controller activity, app shutdown log |
-| `restartCount` tăng, Events có `Unhealthy` | Probe có thể kích hoạt restart | Liveness/startup config, timeout, dependency |
-| `Pod=Evicted`, Node có DiskPressure | Cấp Node gặp áp lực; khác app exit thông thường | Node storage, eviction events, quota và capacity |
-| `Pod Running, READY 0/1`, restartCount=0 | Container có thể vẫn sống nhưng chưa sẵn sàng | Readiness, Service endpoints, app health |
+| `state.terminated.exitCode=0`, Pod `Succeeded`, `restartPolicy=Never` | Process exited successfully per convention | Should this be a finite Job? |
+| `lastState.terminated.exitCode=7`, restarts climbing | Process exited 7 in an earlier run | Previous logs, app error codes, command/args |
+| `exitCode=137, reason=OOMKilled` | Runtime/kubelet recorded an OOM kill | Memory usage/limits, heap/native memory, Node pressure |
+| `exitCode=137, reason=Error`, Pod deleting | Cannot conclude OOM from code alone | Grace period, PID 1, preStop, Events |
+| `exitCode=143` during scale-down | Likely SIGTERM during planned shutdown | Controller actions, app shutdown logs |
+| `restartCount` climbs, Events show `Unhealthy` | Probe likely triggering restarts | Liveness/startup config, timeouts, dependencies |
+| `Pod=Evicted`, Node has `DiskPressure` | Node-level pressure; differs from normal app exit | Node storage, eviction events, quotas and capacity |
+| `Pod Running, READY 0/1`, `restartCount=0` | Container alive yet unready | Readiness, Service endpoints, app health |
 
-### 16.3. Bài tập thiết kế Dockerfile
+### 16.3. Dockerfile Design Exercise
 
-Bạn nhận được:
+You receive:
 
 ```dockerfile
 FROM eclipse-temurin:21-jre
@@ -1209,30 +1209,30 @@ COPY app.jar /app/app.jar
 ENTRYPOINT java -jar /app/app.jar
 ```
 
-Hãy viết lại `ENTRYPOINT` dưới dạng exec form và giải thích:
+Rewrite `ENTRYPOINT` in exec form and explain:
 
-- Process nào sẽ là PID 1 theo thiết kế?
-- Điều gì xảy ra khi container runtime yêu cầu dừng?
-- Ứng dụng Java vẫn cần những gì để dừng có ân hạn?
-- Nếu cần script chuẩn bị cấu hình, dùng `exec` ở vị trí nào?
+- Which process becomes PID 1 by design?
+- What happens when the container runtime requests a stop?
+- What does the Java app still need to shut down gracefully?
+- If a config-prep script is needed, where does `exec` go?
 
-**Gợi ý:** `ENTRYPOINT ["java", "-jar", "/app/app.jar"]`, nhưng cần thêm signal/graceful shutdown của ứng dụng và kiểm thử khi rollout.
+**Hint:** `ENTRYPOINT ["java", "-jar", "/app/app.jar"]`, paired with app signal/graceful shutdown handling tested during rollouts.
 
-### 16.4. Bài tập mở rộng lab
+### 16.4. Lab Extension Exercises
 
-Trong cluster lab đã tạo, hãy:
+In the lab cluster you created:
 
-1. Ghi lại `metadata.uid` của `crash-demo` và quan sát sau khi `restartCount` tăng. UID có thay đổi không?
-2. So sánh `state.terminated.exitCode` của `failure-demo` với `lastState.terminated.exitCode` của `crash-demo`.
-3. Giải thích vì sao `liveness-demo` bị restart dù process `sleep` không tự thoát.
-4. Đọc `/proc/1/status` trong `pid1-demo` trước khi gửi TERM.
-5. Gửi TERM vào PID 1 của `pid1-demo`, đọc log và đối chiếu code0 sau handler. Nếu handler tự gọi `exit 0`, nó có bắt buộc phải trả 143 không?
-6. Giải thích vì sao bài lab **không** cố tình gây OOM hoặc force-delete Pod bằng `--grace-period=0` trên cluster dùng chung.
+1. Record `crash-demo`'s `metadata.uid` and check again after `restartCount` rises. Does UID change?
+2. Compare `failure-demo`'s `state.terminated.exitCode` against `crash-demo`'s `lastState.terminated.exitCode`.
+3. Explain why `liveness-demo` restarted even though `sleep` never exited on its own.
+4. Read `/proc/1/status` inside `pid1-demo` before sending TERM.
+5. Send TERM to PID 1 in `pid1-demo`, inspect logs, and note code 0 from the handler. Since the handler explicitly called `exit 0`, did it have to return 143?
+6. Explain why this lab **avoids** intentionally triggering OOMs or force-deleting Pods with `--grace-period=0` on shared clusters.
 
-## 17. Tổng kết
+## 17. Summary
 
-Khi container trong Kubernetes kết thúc, **đọc đúng trường và đúng tầng** là bước đầu tiên: Pod phase không giống cột `STATUS`, trạng thái `state.terminated` khác `lastState.terminated`, và `restartCount` là thông tin restart container chứ không phải số Pod mới. `exitCode`, `reason`, `message`, `startedAt`, `finishedAt`, Events và log cần được ghép lại để tái dựng nguyên nhân.
+When a Kubernetes container terminates, **reading the right fields at the right layer** comes first: Pod phase is not `kubectl`'s `STATUS` column, `state.terminated` differs from `lastState.terminated`, and `restartCount` counts container restarts rather than new Pods. Combine `exitCode`, `reason`, `message`, `startedAt`, `finishedAt`, Events, and logs to reconstruct root causes.
 
-Đối với Linux containers, **PID 1** có vai trò quan trọng: process chính cần nhận/xử lý tín hiệu kết thúc và thu gom child processes phù hợp. Exec form trong Dockerfile hoặc `exec` từ entrypoint script thường giúp runtime gửi SIGTERM đúng process; khi cần supervisor, phải quan tâm đến forwarding, reaping và timeout. Kubernetes cố dừng container theo grace period rồi có thể cưỡng bức dừng nếu tiến trình không phản hồi.
+For Linux containers, **PID 1** plays a central role: the main process must receive/handle stop signals and reap child processes properly. Exec form in Dockerfiles or `exec` in entrypoint scripts lets the runtime deliver SIGTERM straight to the target process; supervisors require careful forwarding, reaping, and timeouts. Kubernetes honors the grace period before force-stopping unresponsive processes.
 
-Cuối cùng, **137 không tự đồng nghĩa OOM, 143 không tự đồng nghĩa lỗi, exit 0 không tự đồng nghĩa dịch vụ khỏe**. Hãy xem `OOMKilled`, probe Events, PID 1, trạng thái Node, nguyên nhân rollout và hành vi ứng dụng trước khi quyết định restart, sửa cấu hình tài nguyên hoặc rollback. Hiểu đúng mã thoát và vòng đời tiến trình giúp vận hành Pod/Deployment/Service an toàn, có bằng chứng và phù hợp nguyên tắc trạng thái mong muốn.
+Finally, **137 does not automatically mean OOM, 143 does not automatically mean failure, and exit 0 does not automatically mean a healthy service**. Inspect `OOMKilled`, probe Events, PID 1, Node status, rollout triggers, and app behavior before deciding to restart, adjust limits, or roll back. Mastering exit codes and process lifecycles enables safe, evidence-based Kubernetes operations aligned with desired state.

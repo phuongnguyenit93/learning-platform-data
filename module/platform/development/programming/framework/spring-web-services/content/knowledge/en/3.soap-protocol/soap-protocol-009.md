@@ -1,56 +1,56 @@
-# SOAP Fault, mã trạng thái HTTP và lỗi kết nối
+# SOAP Faults, HTTP Status Codes, and Connection Errors
 
-## 1. Bối cảnh: một lời gọi SOAP có thể thất bại ở nhiều tầng
+## 1. Context: A SOAP Call Can Fail at Multiple Layers
 
-Khi tích hợp hệ thống doanh nghiệp bằng **Spring Web Services (Spring-WS)** theo hướng **contract-first**, client gửi một SOAP Envelope qua HTTP(S) tới endpoint được định nghĩa trong WSDL. Nếu không nhận được kết quả mong đợi, cần xác định lỗi phát sinh ở tầng nào trước khi sửa mã, báo lỗi cho người dùng hay thử gửi lại yêu cầu.
+When integrating enterprise systems with **Spring Web Services (Spring-WS)** using a **contract-first** approach, the client sends a SOAP Envelope over HTTP(S) to an endpoint defined in WSDL. When the expected result is not returned, you must identify which layer failed before changing code, reporting an error to users, or retrying the request.
 
-Ba tình huống dễ bị nhầm lẫn:
+Three easily confused scenarios:
 
-1. **SOAP Fault:** phía nhận đã tạo một thông điệp SOAP mô tả lỗi; lỗi có `Code`/`Reason` hoặc `faultcode`/`faultstring`, có thể có thông tin chi tiết theo hợp đồng.
-2. **Lỗi HTTP:** client nhận được phản hồi HTTP với mã trạng thái không mong đợi, ví dụ `401`, `404`, `415` hoặc `503`; phần thân có thể chứa SOAP Fault, HTML, JSON, văn bản thuần hoặc không có gì.
-3. **Lỗi kết nối:** không có phản hồi HTTP hợp lệ để đọc, ví dụ DNS thất bại, không kết nối TCP được, bắt tay TLS thất bại hoặc hết thời gian chờ.
+1. **SOAP Fault:** the receiver generated a SOAP message describing an error; the error has `Code`/`Reason` or `faultcode`/`faultstring`, and optionally contract-defined details.
+2. **HTTP error:** the client receives an HTTP response with an unexpected status code, such as `401`, `404`, `415`, or `503`; the body may contain a SOAP Fault, HTML, JSON, plain text, or nothing at all.
+3. **Connection error:** no valid HTTP response is available to read, such as DNS failure, TCP connection failure, TLS handshake failure, or timeout.
 
-**Không thể chỉ nhìn một mã HTTP 500 để kết luận chắc chắn có SOAP Fault; cũng không thể thấy timeout rồi kết luận server chưa xử lý yêu cầu.**
+**You cannot look at HTTP 500 alone and conclude a SOAP Fault is present; nor can you see a timeout and conclude the server did not process the request.**
 
-Bài học thuộc chương **Giao thức SOAP** này giúp bạn đọc Fault theo SOAP 1.1/1.2, hiểu quan hệ với HTTP, xử lý ngoại lệ trên Spring-WS endpoint và SOAP client, rồi xây dựng quy tắc chẩn đoán, kiểm thử và retry an toàn.
+This lesson in the **SOAP Protocol** chapter helps you read Faults in SOAP 1.1/1.2, understand their relationship to HTTP, handle exceptions in Spring-WS endpoints and SOAP clients, and establish sound rules for diagnostics, testing, and safe retries.
 
-## 2. Nhận diện tầng lỗi theo thứ tự xử lý
+## 2. Identifying the Error Layer in Processing Order
 
-Một lời gọi SOAP qua HTTPS có thể đi qua các bước:
+A SOAP call over HTTPS can traverse these steps:
 
 ~~~mermaid
 flowchart TD
-    A[Ứng dụng SOAP client] --> B[DNS và kết nối TCP]
-    B --> C[Bắt tay TLS nếu dùng HTTPS]
+    A[SOAP client application] --> B[DNS and TCP connection]
+    B --> C[TLS handshake if HTTPS]
     C --> D[HTTP proxy / gateway / web server]
-    D --> E[Đọc và kiểm tra SOAP Envelope]
-    E --> F[Xác thực XML / WS-Security]
+    D --> E[Read and validate SOAP Envelope]
+    E --> F[XML / WS-Security verification]
     F --> G[Spring-WS endpoint]
-    G --> H[Nghiệp vụ / hệ thống phụ thuộc]
-    H --> I[SOAP response hoặc SOAP Fault]
-    I --> J[HTTP response về client]
+    G --> H[Business logic / downstream systems]
+    H --> I[SOAP response or SOAP Fault]
+    I --> J[HTTP response to client]
 ~~~
 
-Sự cố tại **DNS, TCP hoặc TLS** thường không có SOAP Envelope ở phía client vì quá trình chưa đến tầng thông điệp SOAP. Lỗi tại **gateway** có thể tạo HTTP response nhưng không có SOAP Fault. Lỗi trong **xử lý SOAP, xác thực, endpoint hoặc nghiệp vụ** có thể được biểu diễn thành SOAP Fault nếu bên nhận có khả năng tạo phản hồi SOAP hợp lệ.
+Failures at **DNS, TCP, or TLS** normally leave no SOAP Envelope on the client because execution never reached the SOAP message layer. Errors at a **gateway** may produce an HTTP response without a SOAP Fault. Errors in **SOAP processing, security, endpoint, or business logic** can be represented as a SOAP Fault if the receiver is able to construct a valid SOAP response.
 
-| Dấu hiệu client quan sát | Kết luận có thể rút ra | Điều chưa thể khẳng định |
+| Observation at Client | Valid Conclusion | What Cannot Yet Be Confirmed |
 | --- | --- | --- |
-| Nhận SOAP Envelope có phần tử `Fault` hợp lệ | Có phản hồi SOAP báo lỗi | Không chắc lỗi xuất phát từ nghiệp vụ; có thể do security hoặc hạ tầng SOAP |
-| HTTP 500 và body là HTML | HTTP server/proxy báo lỗi | Không có bằng chứng đây là SOAP Fault |
-| HTTP 404 | URL/route không tìm thấy tài nguyên phù hợp | Không biết endpoint SOAP có được gọi hay chưa |
-| HTTP 200 và SOAP Body bình thường | Trao đổi ở tầng SOAP có vẻ thành công | Chưa chắc kết quả nghiệp vụ đúng nếu ứng dụng dùng quy ước lỗi riêng |
-| Connect timeout, DNS failure, TLS handshake failure | Chưa có HTTP response hoàn chỉnh | Chưa được phép suy ra mã trạng thái hoặc SOAP Fault |
-| Read timeout sau khi gửi request | Client chưa nhận phản hồi kịp thời | Server có thể đã thực hiện thao tác |
+| Received SOAP Envelope with valid `Fault` element | A SOAP error response was returned | Not certain the error is business-level; could be security or SOAP infrastructure |
+| HTTP 500 and HTML body | HTTP server/proxy reported an error | No evidence this is a SOAP Fault |
+| HTTP 404 | URL/route did not match a resource | Unknown whether the SOAP endpoint was ever reached |
+| HTTP 200 and normal SOAP Body | SOAP-layer exchange appears successful | Business result may still be an error if the application uses custom error conventions |
+| Connect timeout, DNS failure, TLS handshake failure | No complete HTTP response exists | Cannot infer an HTTP status code or SOAP Fault |
+| Read timeout after sending request | Client did not receive response in time | Server may already have executed the operation |
 
-Nguyên tắc chẩn đoán: **kiểm tra có nhận HTTP response hay chưa → xác định HTTP status và Content-Type → kiểm tra body có phải SOAP Envelope hợp lệ → xác định có SOAP Fault không → đọc lỗi nghiệp vụ và dấu vết hệ thống**.
+Diagnostic rule: **check whether an HTTP response was received → check HTTP status and Content-Type → check if the body is a valid SOAP Envelope → check for a SOAP Fault → read business error details and system traces**.
 
-## 3. Cấu trúc SOAP Fault trong SOAP 1.1
+## 3. SOAP Fault Structure in SOAP 1.1
 
-SOAP 1.1 sử dụng namespace envelope:
+SOAP 1.1 uses the envelope namespace:
 
 `http://schemas.xmlsoap.org/soap/envelope/`
 
-Ví dụ phản hồi lỗi cho thao tác lấy thông tin khách hàng:
+Example error response for a customer lookup operation:
 
 ~~~http
 HTTP/1.1 500 Internal Server Error
@@ -76,33 +76,33 @@ Content-Type: text/xml; charset=utf-8
 </soap:Envelope>
 ~~~
 
-Trong SOAP 1.1, `Fault` nằm trực tiếp trong `soap:Body` và thường có các thành phần:
+In SOAP 1.1, `Fault` sits directly inside `soap:Body` and typically contains:
 
-| Thành phần | Vai trò |
+| Component | Role |
 | --- | --- |
-| `faultcode` | Mã phân loại lỗi ở cấp SOAP, ví dụ `Client` hoặc `Server` |
-| `faultstring` | Mô tả dành cho người đọc; không nên parse để quyết định xử lý nghiệp vụ |
-| `faultactor` | Thành phần tùy chọn mô tả tác nhân liên quan đến lỗi |
-| `detail` | Phần thông tin chi tiết, thường chứa XML theo namespace và schema do dịch vụ quy định |
+| `faultcode` | SOAP-level error classification code, e.g., `Client` or `Server` |
+| `faultstring` | Human-readable description; do not parse it to drive business logic |
+| `faultactor` | Optional element identifying the actor associated with the fault |
+| `detail` | Detailed error information, typically carrying XML conforming to a service-defined namespace and schema |
 
-Các `faultcode` chuẩn quan trọng trong SOAP 1.1:
+Key standard `faultcode` values in SOAP 1.1:
 
-- `VersionMismatch`: phiên bản Envelope không được bên nhận hỗ trợ.
-- `MustUnderstand`: có SOAP Header đánh dấu `mustUnderstand` nhưng node đích không xử lý được theo yêu cầu.
-- `Client`: thông điệp phía gửi sai cú pháp hoặc không đủ thông tin để xử lý.
-- `Server`: bên nhận gặp vấn đề khi xử lý thông điệp.
+- `VersionMismatch`: The Envelope version is unsupported by the receiver.
+- `MustUnderstand`: A SOAP Header marked `mustUnderstand` could not be processed by the target node as required.
+- `Client`: The sender's message has invalid syntax or lacks required information for processing.
+- `Server`: The receiver encountered an error while processing the message.
 
-`Client`/`Server` nói về **nguồn gốc loại lỗi ở tầng SOAP**, không đồng nhất với số HTTP 4xx/5xx. Chẳng hạn, một SOAP 1.1 Fault mã `soap:Client` vẫn thường đi kèm **HTTP 500**, theo quy tắc SOAP 1.1 HTTP binding; không phải mặc định HTTP 400.
+`Client`/`Server` describe the **origin of the fault at the SOAP layer**, not HTTP 4xx/5xx numbers. For instance, a SOAP 1.1 Fault with code `soap:Client` still typically accompanies **HTTP 500** per the SOAP 1.1 HTTP binding—not HTTP 400 by default.
 
-`detail` cho phép mô tả lỗi nghiệp vụ/validation bằng cấu trúc XML có thể công bố trong XSD/WSDL. Hệ thống tích hợp nên dựa vào **mã lỗi có cấu trúc** như `CUSTOMER_ID_INVALID` nếu hợp đồng quy định, thay vì so khớp nguyên văn `faultstring` vốn có thể thay đổi theo ngôn ngữ hoặc phiên bản.
+`detail` allows representing business/validation errors as structured XML publishable in XSD/WSDL. Integrated systems should rely on **structured error codes** like `CUSTOMER_ID_INVALID` when specified by the contract, rather than matching literal `faultstring` text that may vary across languages or versions.
 
-## 4. SOAP Fault trong SOAP 1.2
+## 4. SOAP Fault in SOAP 1.2
 
-SOAP 1.2 dùng namespace envelope khác:
+SOAP 1.2 uses a different envelope namespace:
 
 `http://www.w3.org/2003/05/soap-envelope`
 
-Ví dụ Fault tương đương ở SOAP 1.2:
+Equivalent Fault example in SOAP 1.2:
 
 ~~~http
 HTTP/1.1 400 Bad Request
@@ -118,7 +118,7 @@ Content-Type: application/soap+xml; charset=utf-8
                 <env:Value>env:Sender</env:Value>
             </env:Code>
             <env:Reason>
-                <env:Text xml:lang="vi">Mã khách hàng không hợp lệ</env:Text>
+                <env:Text xml:lang="en">Customer ID is invalid</env:Text>
             </env:Reason>
             <env:Detail>
                 <err:ValidationFault>
@@ -131,51 +131,51 @@ Content-Type: application/soap+xml; charset=utf-8
 </env:Envelope>
 ~~~
 
-Các thành phần chính:
+Primary components:
 
-| SOAP 1.1 | SOAP 1.2 | Ý nghĩa |
+| SOAP 1.1 | SOAP 1.2 | Meaning |
 | --- | --- | --- |
-| `faultcode` | `env:Code/env:Value` | Mã lỗi chính |
-| Có thể dùng mã lỗi con theo quy ước | `env:Code/env:Subcode` | Mã lỗi phân cấp, có thể lồng nhau |
-| `faultstring` | `env:Reason/env:Text` | Nội dung mô tả, có thông tin ngôn ngữ bằng `xml:lang` |
-| `faultactor` | `env:Role` / `env:Node` | Thông tin vai trò và node liên quan |
-| `detail` | `env:Detail` | Chi tiết ứng dụng |
+| `faultcode` | `env:Code/env:Value` | Primary fault code |
+| Custom subcodes by convention | `env:Code/env:Subcode` | Hierarchical fault code, nestable |
+| `faultstring` | `env:Reason/env:Text` | Descriptive text with language tag via `xml:lang` |
+| `faultactor` | `env:Role` / `env:Node` | Role and node information involved |
+| `detail` | `env:Detail` | Application-specific error details |
 
-Trong SOAP 1.2, hai mã lỗi chính tương ứng `Client`/`Server` của SOAP 1.1 đổi thành **`Sender`/`Receiver`**. Ngoài `VersionMismatch`, `MustUnderstand` còn có `DataEncodingUnknown`. Khác nhau về tên phần tử, namespace và mã lỗi khiến **client SOAP 1.1 không thể mặc nhiên parse Fault SOAP 1.2**.
+In SOAP 1.2, the two primary fault codes corresponding to SOAP 1.1's `Client`/`Server` become **`Sender`/`Receiver`**. In addition to `VersionMismatch` and `MustUnderstand`, there is `DataEncodingUnknown`. Differences in element names, namespaces, and fault codes mean a **SOAP 1.1 client cannot automatically parse a SOAP 1.2 Fault**.
 
-SOAP 1.2 HTTP binding phân biệt các loại lỗi theo HTTP status, trong đó **400** có thể đi với Fault kiểu Sender và **500** có thể đi với Fault kiểu Receiver. Cần xét binding và sản phẩm SOAP đang dùng; không áp dụng máy móc một mã HTTP duy nhất cho mọi Fault SOAP 1.2.
+The SOAP 1.2 HTTP binding differentiates fault types by HTTP status, where **400** can pair with a `Sender` Fault and **500** can pair with a `Receiver` Fault. Check the binding and SOAP product in use; do not blindly enforce one HTTP status code for all SOAP 1.2 Faults.
 
-## 5. SOAP Fault khác mã trạng thái HTTP ở điểm nào?
+## 5. How Does a SOAP Fault Differ from an HTTP Status Code?
 
-**HTTP status** mô tả kết quả xử lý yêu cầu ở tầng HTTP. **SOAP Fault** là một cấu trúc XML trong SOAP Body để chuyển thông tin lỗi ở tầng SOAP. Khi SOAP chạy trên HTTP, hai tầng cùng tồn tại và cần được đọc song song.
+**HTTP status** describes the request outcome at the HTTP layer. **SOAP Fault** is an XML structure inside the SOAP Body conveying error information at the SOAP layer. When SOAP runs over HTTP, both layers coexist and must be read together.
 
-### 5.1. Bảng đối chiếu thực tế
+### 5.1. Practical Reference Table
 
-| HTTP status | Khi nào có thể gặp | Có chắc chứa SOAP Fault? |
+| HTTP Status | When It May Occur | Guaranteed to Contain a SOAP Fault? |
 | --- | --- | --- |
-| `200 OK` | Trả SOAP response thành công; đôi khi hệ thống ngoài chuẩn có cách báo lỗi riêng | Không |
-| `202 Accepted` | Yêu cầu được chấp nhận nhưng chưa có kết quả đồng bộ; phụ thuộc MEP/binding | Không |
-| `400 Bad Request` | Yêu cầu HTTP/XML sai; SOAP 1.2 có thể dùng cho Sender Fault | Không |
-| `401 Unauthorized` | Chưa xác thực ở tầng HTTP/proxy | Không |
-| `403 Forbidden` | Đã nhận diện nhưng không được phép, hoặc bị policy tầng HTTP chặn | Không |
-| `404 Not Found` | Sai URL endpoint, reverse proxy route hoặc path | Không |
-| `405 Method Not Allowed` | Ví dụ gửi GET tới endpoint chỉ chấp nhận POST | Không |
-| `415 Unsupported Media Type` | `Content-Type` không phù hợp phiên bản SOAP/binding | Không |
-| `500 Internal Server Error` | SOAP 1.1 Fault, lỗi xử lý server, hoặc trang lỗi do framework/proxy tạo | Không |
-| `502 Bad Gateway` | Gateway không nhận phản hồi hợp lệ từ upstream | Không |
-| `503 Service Unavailable` | Dịch vụ tạm không sẵn sàng, quá tải hoặc bảo trì | Không |
-| `504 Gateway Timeout` | Gateway chờ upstream quá thời hạn | Không |
+| `200 OK` | Normal SOAP response returned; sometimes non-standard systems use custom error conventions | No |
+| `202 Accepted` | Request accepted without a synchronous result; depends on MEP/binding | No |
+| `400 Bad Request` | Malformed HTTP/XML request; SOAP 1.2 may use this for Sender Faults | No |
+| `401 Unauthorized` | Unauthenticated at the HTTP/proxy layer | No |
+| `403 Forbidden` | Authenticated but unauthorized, or blocked by an HTTP-layer policy | No |
+| `404 Not Found` | Wrong endpoint URL, reverse proxy route, or path | No |
+| `405 Method Not Allowed` | E.g., sending GET to an endpoint that only accepts POST | No |
+| `415 Unsupported Media Type` | `Content-Type` does not match the SOAP version/binding | No |
+| `500 Internal Server Error` | SOAP 1.1 Fault, server processing error, or error page generated by framework/proxy | No |
+| `502 Bad Gateway` | Gateway received an invalid response from upstream | No |
+| `503 Service Unavailable` | Service temporarily unavailable, overloaded, or under maintenance | No |
+| `504 Gateway Timeout` | Gateway timed out waiting for upstream | No |
 
-Quy tắc cần nhớ:
+Rules to remember:
 
-1. **SOAP 1.1 over HTTP:** khi xử lý SOAP request thất bại và trả SOAP Fault, binding SOAP 1.1 yêu cầu dùng **HTTP 500** kèm Envelope chứa Fault. Vì vậy, `soap:Client` không đồng nghĩa HTTP 400.
-2. **SOAP 1.2 over HTTP:** định nghĩa khác SOAP 1.1; các lỗi phía gửi có thể đi với HTTP 400, lỗi phía nhận có thể đi với HTTP 500. Một số trường hợp lỗi xảy ra trước khi tạo Envelope vẫn chỉ có lỗi HTTP.
-3. **Bất cứ phiên bản nào:** HTTP 500 không đảm bảo body chứa SOAP Fault; phải kiểm tra `Content-Type` và parse body.
-4. **Bất cứ phiên bản nào:** SOAP Fault có thể được chuyển qua transport/binding khác HTTP, nên không thể định nghĩa SOAP Fault bằng một số HTTP cụ thể.
+1. **SOAP 1.1 over HTTP:** when SOAP processing fails and returns a SOAP Fault, the SOAP 1.1 binding specifies **HTTP 500** alongside the Envelope containing the Fault. Thus, `soap:Client` does not equate to HTTP 400.
+2. **SOAP 1.2 over HTTP:** differs from SOAP 1.1; sender errors can accompany HTTP 400, and receiver errors can accompany HTTP 500. Errors occurring before Envelope creation still yield HTTP-only errors.
+3. **Any version:** HTTP 500 does not guarantee the body contains a SOAP Fault; inspect `Content-Type` and parse the body.
+4. **Any version:** a SOAP Fault can travel over non-HTTP transports/bindings, so a SOAP Fault cannot be defined by a specific HTTP code.
 
-### 5.2. Content-Type và SOAP version
+### 5.2. Content-Type and SOAP Version
 
-Ví dụ HTTP request SOAP 1.1 điển hình:
+Typical SOAP 1.1 HTTP request:
 
 ~~~http
 POST /ws/customers HTTP/1.1
@@ -184,7 +184,7 @@ Content-Type: text/xml; charset=utf-8
 SOAPAction: "urn:getCustomer"
 ~~~
 
-Ví dụ SOAP 1.2:
+SOAP 1.2 example:
 
 ~~~http
 POST /ws/customers HTTP/1.1
@@ -192,54 +192,54 @@ Host: api.example.test
 Content-Type: application/soap+xml; charset=utf-8; action="urn:getCustomer"
 ~~~
 
-`SOAPAction` là HTTP header được SOAP 1.1 HTTP binding định nghĩa; SOAP 1.2 có thể mang action dưới dạng tham số của media type `application/soap+xml`. Giá trị action cần phù hợp WSDL và cấu hình endpoint cụ thể. Dùng sai `Content-Type`, envelope namespace hoặc action có thể dẫn tới `415`, lỗi định tuyến hoặc SOAP Fault tùy stack xử lý.
+`SOAPAction` is an HTTP header defined by the SOAP 1.1 HTTP binding; SOAP 1.2 can carry action as a parameter of the `application/soap+xml` media type. Action values must match the WSDL and endpoint configuration. Sending the wrong `Content-Type`, envelope namespace, or action can trigger `415`, routing errors, or a SOAP Fault depending on the stack.
 
-**Không tự động suy ra SOAP version chỉ từ tên operation:** kiểm tra SOAP binding trong WSDL, namespace Envelope và Content-Type thực tế trên dây.
+**Do not infer the SOAP version solely from an operation name:** inspect the SOAP binding in the WSDL, the Envelope namespace, and the actual `Content-Type` on the wire.
 
-## 6. Lỗi kết nối: khi chưa có HTTP response để phân tích
+## 6. Connection Errors: When No HTTP Response Exists to Parse
 
-Các lỗi transport xảy ra ở DNS, TCP, TLS, socket hoặc thời gian chờ thường được client quan sát dưới dạng exception. Khi đó không có gì đảm bảo tồn tại HTTP status hay SOAP Fault.
+Transport errors occurring at DNS, TCP, TLS, sockets, or timeouts are typically observed by clients as exceptions. In such cases, there is no guarantee an HTTP status or SOAP Fault exists.
 
-| Hiện tượng | Khả năng thường gặp | Hướng kiểm tra |
+| Symptom | Common Causes | What to Check |
 | --- | --- | --- |
-| DNS lookup failure | Sai hostname, DNS không phân giải | Host trong URL/WSDL, DNS nội bộ, network |
-| Connection refused | Không có tiến trình nghe ở host:port, firewall từ chối | Port, service process, network policy |
-| Connect timeout | Không thiết lập TCP kịp | Firewall, route, load balancer, thời gian chờ |
-| TLS handshake failure | Không thống nhất được TLS, chuỗi chứng chỉ không tin cậy, hostname không khớp, mTLS thiếu client certificate | Truststore, keystore, certificate chain, hostname, TLS protocol |
-| Read timeout / socket timeout | Đã gửi yêu cầu nhưng chưa nhận dữ liệu kịp | Thời gian xử lý, gateway timeout, tác vụ dài, backend |
-| Connection reset / EOF | Kết nối bị đóng đột ngột | Proxy, server restart, idle timeout, keep-alive |
-| HTTP 502/504 | Gateway đã phản hồi lỗi thay mặt upstream | Log/tracing của proxy, upstream health, timeout policy |
+| DNS lookup failure | Wrong hostname, DNS resolution failure | Host in URL/WSDL, internal DNS, network |
+| Connection refused | No process listening on host:port, firewall rejection | Port, service process, network policy |
+| Connect timeout | TCP handshake did not complete in time | Firewall, routing, load balancer, timeout settings |
+| TLS handshake failure | Cipher/protocol mismatch, untrusted certificate chain, hostname mismatch, missing mTLS client cert | Truststore, keystore, certificate chain, hostname, TLS protocol |
+| Read timeout / socket timeout | Request sent, yet response data did not arrive in time | Processing time, gateway timeout, long-running job, backend |
+| Connection reset / EOF | Connection closed abruptly | Proxy, server restart, idle timeout, keep-alive |
+| HTTP 502/504 | Gateway returned an error on behalf of upstream | Proxy logs/traces, upstream health, timeout policies |
 
-**Phân biệt connect timeout và read timeout:** connect timeout thường xảy ra trước khi gửi payload trên kết nối mới; read timeout có thể xảy ra **sau khi bên nhận đã tiếp nhận hoặc xử lý yêu cầu**. Cả hai không đủ để suy ra chính xác server đã hay chưa chạy nghiệp vụ nếu không có thông tin đối chiếu.
+**Distinguish connect timeout from read timeout:** a connect timeout typically happens before sending the payload over a new connection; a read timeout can happen **after the receiver has already accepted or processed the request**. Neither alone proves whether the server ran business logic without reconciliation.
 
-Ví dụ giao dịch chuyển tiền: client gửi SOAP request, server đã ghi giao dịch nhưng response bị rơi; client nhận read timeout. Nếu client gửi lại nguyên yêu cầu mà không có cơ chế chống trùng, server có thể thực hiện chuyển tiền thêm một lần. Vì vậy, **timeout không tự động đồng nghĩa được retry vô điều kiện**.
+Money transfer example: the client sends a SOAP request, the server commits the transfer, and the response is dropped; the client sees a read timeout. If the client resends the exact request without deduplication, the server could transfer the funds a second time. Therefore, **a timeout never automatically permits unconditional retries**.
 
-Lỗi TLS có thể ngăn hoàn toàn HTTP request; trường hợp này không thể mong Spring-WS endpoint tạo SOAP Fault. Một HTTP `401` do Basic Authentication hay HTTP `403` do reverse proxy cũng có thể xảy ra trước khi thông điệp vào SOAP layer. Trái lại, kiểm tra chữ ký WS-Security bên trong SOAP Header có thể bị SOAP security interceptor từ chối bằng SOAP Fault nếu thông điệp đã đi đủ sâu để tạo phản hồi SOAP.
+TLS failures can prevent an HTTP request entirely; in that case, you cannot expect the Spring-WS endpoint to return a SOAP Fault. An HTTP `401` from Basic Auth or HTTP `403` from a reverse proxy can also occur before the message reaches the SOAP layer. Conversely, a WS-Security signature check inside the SOAP Header can be rejected by a SOAP security interceptor with a SOAP Fault once the message enters SOAP processing.
 
-## 7. Phân biệt lỗi SOAP từ Header, schema và nghiệp vụ
+## 7. Distinguishing SOAP Errors from Headers, Schemas, and Business Logic
 
-Không phải mọi SOAP Fault đều xuất phát từ dòng code trong endpoint. Trong Spring-WS, có thể có nhiều bước trước khi phương thức `@Endpoint` được gọi:
+Not every SOAP Fault originates from code inside `@Endpoint`. In Spring-WS, multiple steps may execute before the `@Endpoint` method is called:
 
-| Nguồn phát hiện | Ví dụ | Kết quả có thể có |
+| Detection Point | Example | Possible Outcome |
 | --- | --- | --- |
-| SOAP processor | Sai namespace Envelope, header `mustUnderstand` không được xử lý | Fault `VersionMismatch` hoặc `MustUnderstand` |
-| XML parser | XML không well-formed | Lỗi parse; có thể bị trả về dưới dạng Fault hoặc HTTP error tùy stack |
-| XSD validator/interceptor | Thiếu phần tử bắt buộc hoặc sai kiểu dữ liệu | SOAP Fault phía gửi nếu cấu hình xác thực payload và xử lý lỗi tương ứng |
-| WS-Security interceptor | Chữ ký sai, token hết hạn, timestamp không hợp lệ | Thường là security Fault, tùy thư viện và cấu hình |
-| Endpoint/service | Mã khách hàng không hợp lệ, dữ liệu không tồn tại, hệ thống phụ trợ không đáp ứng | Fault nghiệp vụ hoặc Fault phía nhận theo hợp đồng |
-| Reverse proxy/web server | Sai route, giới hạn kích thước request, auth HTTP, upstream mất kết nối | Có thể là HTTP error thuần, không có SOAP Fault |
+| SOAP processor | Wrong Envelope namespace, unhandled `mustUnderstand` header | `VersionMismatch` or `MustUnderstand` Fault |
+| XML parser | Malformed XML | Parse error; returned as Fault or HTTP error depending on stack |
+| XSD validator/interceptor | Missing required element or wrong data type | Sender-side SOAP Fault if payload validation and fault mapping are configured |
+| WS-Security interceptor | Bad signature, expired token, invalid timestamp | Typically a security Fault, depending on library and config |
+| Endpoint/service | Invalid customer ID, missing record, downstream unavailable | Business Fault or receiver-side Fault per contract |
+| Reverse proxy/web server | Wrong route, request size limit, HTTP auth, upstream disconnect | May be a plain HTTP error with no SOAP Fault |
 
-Với hướng **contract-first**, cấu trúc lỗi nghiệp vụ nên được định nghĩa thành XML element/type trong XSD và liên kết rõ với `wsdl:fault` khi cần fault message có kiểu. Cơ chế tạo Fault ở runtime phải phù hợp hợp đồng WSDL; việc thêm `<detail>` tùy ý mà không công bố cấu trúc có thể khiến client đã sinh code không giải mã được.
+With **contract-first**, business error structures should be defined as XML elements/types in XSD and explicitly linked to `wsdl:fault` when typed fault messages are required. Runtime Fault generation must match the WSDL contract; adding arbitrary `<detail>` elements without publishing their schema can prevent generated clients from decoding them.
 
-Lưu ý: `wsdl:fault` không đại diện cho mọi trục trặc mạng hoặc lỗi HTTP. WSDL mô tả thông điệp/operation ở tầng dịch vụ; lỗi mất kết nối hoặc gateway trả HTML nằm ngoài phạm vi Fault nghiệp vụ mà client sinh từ WSDL có thể dự đoán.
+Note: `wsdl:fault` does not cover every network failure or HTTP error. WSDL describes service-level messages/operations; dropped connections or HTML gateway errors fall outside the business Faults that WSDL-generated clients anticipate.
 
-## 8. Trả SOAP Fault trong Spring Web Services
+## 8. Returning SOAP Faults in Spring Web Services
 
-### 8.1. Chuyển ngoại lệ thành Fault
+### 8.1. Mapping Exceptions to Faults
 
-Spring-WS hỗ trợ các `EndpointExceptionResolver` để ánh xạ ngoại lệ khi xử lý endpoint thành SOAP Fault, trong đó có **`SoapFaultAnnotationExceptionResolver`** và **`SoapFaultMappingExceptionResolver`**. Lựa chọn cụ thể và thứ tự resolver phụ thuộc cấu hình ứng dụng.
+Spring-WS provides `EndpointExceptionResolver` implementations to map endpoint exceptions to SOAP Faults, including **`SoapFaultAnnotationExceptionResolver`** and **`SoapFaultMappingExceptionResolver`**. The specific choice and resolver ordering depend on application configuration.
 
-Ví dụ minh họa một loại lỗi đầu vào được đánh dấu bằng annotation:
+Illustrative example of an input error annotated with `@SoapFault`:
 
 ~~~java
 import org.springframework.ws.soap.server.endpoint.annotation.SoapFault;
@@ -256,9 +256,9 @@ public class InvalidCustomerIdException extends RuntimeException {
 }
 ~~~
 
-Nếu ứng dụng đã **đăng ký `SoapFaultAnnotationExceptionResolver`**, ngoại lệ này có thể được chuyển thành SOAP Fault phía gửi. Trong SOAP 1.1, mã Fault điển hình là `Client`; với message factory SOAP 1.2, mã tương ứng là `Sender`. Phản hồi SOAP 1.1 theo HTTP binding vẫn có thể mang **HTTP 500** dù vấn đề nằm ở dữ liệu yêu cầu.
+If the application has **registered `SoapFaultAnnotationExceptionResolver`**, this exception can be translated into a sender-side SOAP Fault. In SOAP 1.1, the typical Fault code is `Client`; with a SOAP 1.2 message factory, the corresponding code is `Sender`. A SOAP 1.1 response over the HTTP binding may still carry **HTTP 500** even though the problem lies in the request data.
 
-Một endpoint ví dụ phát hiện lỗi:
+Example endpoint raising the error:
 
 ~~~java
 import org.springframework.ws.server.endpoint.annotation.Endpoint;
@@ -288,94 +288,94 @@ public class CustomerEndpoint {
 }
 ~~~
 
-`GetCustomerRequest`, `GetCustomerResponse` và `CustomerService` trong ví dụ là các kiểu giả định của ứng dụng, không phải lớp có sẵn của Spring-WS; hai DTO thường được sinh từ XSD/JAXB. Ví dụ dùng phương thức `String.isBlank()` (Java 11+).
+`GetCustomerRequest`, `GetCustomerResponse`, and `CustomerService` in this example are hypothetical application types, not built-in Spring-WS classes; the two DTOs are typically generated from XSD/JAXB. The example uses `String.isBlank()` (Java 11+).
 
-**Cẩn trọng:** annotation trên exception hoặc câu lệnh `throw` không đủ để bảo đảm có SOAP Fault nếu resolver chưa được cấu hình, exception bị chặn trước đó, hoặc lỗi nằm bên ngoài SOAP endpoint. Với lỗi quy định chi tiết trong WSDL, cần bổ sung cơ chế tạo `Detail` đúng schema, không chỉ đặt chuỗi mô tả.
+**Caution:** annotating an exception or using `throw` does not guarantee a SOAP Fault if the resolver is unregistered, the exception is intercepted earlier, or the error occurs outside the SOAP endpoint. For errors with WSDL-defined details, add a mechanism to build a schema-compliant `Detail` rather than setting only a message string.
 
-### 8.2. Chọn mã lỗi hợp lý
+### 8.2. Choosing Appropriate Fault Codes
 
-- **Client/Sender:** yêu cầu sai theo hợp đồng, ví dụ thiếu trường bắt buộc, sai định dạng hay giá trị không được hỗ trợ. Không retry với cùng dữ liệu chưa sửa.
-- **Server/Receiver:** dịch vụ không thể hoàn tất xử lý yêu cầu, ví dụ backend tạm unavailable; khả năng retry phụ thuộc bản chất thao tác và chính sách an toàn.
-- **VersionMismatch/MustUnderstand:** lỗi ở quy tắc SOAP Envelope/Header, thường cần sửa cấu hình tương thích hoặc bên gửi.
-- **Mã chi tiết nghiệp vụ:** đặt trong `detail`/`Detail` theo XSD để client phân biệt `CUSTOMER_NOT_FOUND`, `BUSINESS_RULE_VIOLATION`, v.v.
+- **Client/Sender:** contract-violating request, such as missing required fields, bad formats, or unsupported values. Do not retry with the same unfixed payload.
+- **Server/Receiver:** the service could not complete processing, such as a temporarily unavailable backend; retryability depends on operation nature and safety policies.
+- **VersionMismatch/MustUnderstand:** SOAP Envelope/Header rule violation, usually requiring compatibility configuration fixes or sender changes.
+- **Business detail codes:** placed inside `detail`/`Detail` per XSD so clients can distinguish `CUSTOMER_NOT_FOUND`, `BUSINESS_RULE_VIOLATION`, etc.
 
-Không lộ stack trace, connection string, thông tin chứng chỉ, token, khóa bí mật hoặc dữ liệu cá nhân trong Fault trả cho bên ngoài. Log nội bộ có thể lưu thông tin chẩn đoán đã được giới hạn và che dữ liệu nhạy cảm, cùng correlation ID để đối chiếu.
+Never expose stack traces, connection strings, certificate internals, tokens, secret keys, or personal data in external Faults. Internal logs may store bounded diagnostic details with sensitive data masked, alongside correlation IDs for tracing.
 
-## 9. Nhận và phân loại lỗi tại SOAP client Spring-WS
+## 9. Receiving and Classifying Errors in a Spring-WS SOAP Client
 
-`WebServiceTemplate` hỗ trợ gửi/nhận thông điệp SOAP (thường dùng `Jaxb2Marshaller` để chuyển object Java ↔ XML). Khi phía đối tác báo lỗi hoặc kết nối thất bại, các nhóm ngoại lệ cần quan tâm bao gồm:
+`WebServiceTemplate` handles sending/receiving SOAP messages (typically using `Jaxb2Marshaller` to convert Java objects ↔ XML). When a partner returns an error or connectivity fails, watch for these exception groups:
 
-| Nhóm ngoại lệ Spring-WS | Tình huống tiêu biểu | Cách xử lý đề xuất |
+| Spring-WS Exception Group | Typical Scenario | Recommended Handling |
 | --- | --- | --- |
-| `SoapFaultClientException` | Nhận diện được SOAP Fault từ đối tác | Đọc mã Fault, nội dung lỗi và chi tiết hợp đồng |
-| `WebServiceTransportException` | Transport HTTP báo lỗi, không được xử lý như SOAP Fault thành công | Ghi trạng thái/chi tiết transport, kiểm tra body nếu khả dụng |
-| `WebServiceIOException` | Sự cố I/O, timeout, reset, DNS, handshake... | Xác định pha kết nối và trạng thái gửi yêu cầu; áp dụng chính sách retry thận trọng |
-| `WebServiceClientException` | Lớp nền cho các loại lỗi client Spring-WS | Giữ làm xử lý dự phòng sau các loại cụ thể |
+| `SoapFaultClientException` | Recognized SOAP Fault from partner | Read fault code, reason, and contract details |
+| `WebServiceTransportException` | HTTP transport reported an error not handled as a successful SOAP Fault | Record transport status/details, inspect body if available |
+| `WebServiceIOException` | I/O error, timeout, reset, DNS, handshake… | Identify connection phase and send status; apply cautious retry policy |
+| `WebServiceClientException` | Base class for Spring-WS client exceptions | Keep as a fallback handler after more specific types |
 
-Ví dụ phân loại ở một lớp tích hợp:
+Example classification in an integration layer:
 
 ~~~java
 try {
     Object response = webServiceTemplate.marshalSendAndReceive(request);
     return (GetCustomerResponse) response;
 } catch (SoapFaultClientException ex) {
-    // Có SOAP Fault: dùng fault code/detail theo contract.
+    // SOAP Fault present: inspect fault code/detail per contract.
     log.warn("Partner SOAP Fault: {}", ex.getFaultStringOrReason());
     throw new PartnerSoapFaultException("Partner returned SOAP Fault", ex);
 } catch (WebServiceTransportException ex) {
-    // Mã HTTP/lỗi transport không được ánh xạ thành SOAP Fault.
+    // HTTP code / transport error not mapped as a SOAP Fault.
     log.warn("Partner HTTP transport error: {}", ex.getMessage());
     throw new PartnerTransportException("Partner HTTP error", ex);
 } catch (WebServiceIOException ex) {
-    // Có thể là timeout, reset, DNS hoặc TLS: chưa biết outcome nghiệp vụ.
+    // Could be timeout, reset, DNS, or TLS: business outcome unknown.
     log.warn("Partner I/O error: {}", ex.getMessage());
     throw new PartnerConnectivityException("Partner connection failed", ex);
 }
 ~~~
 
-Đây là **đoạn minh họa xử lý**, với các exception `Partner...Exception` và biến `request`/`webServiceTemplate` do dự án tự định nghĩa. Đối với `WebServiceTemplate`, việc nhận biết Fault còn phụ thuộc SOAP message factory, HTTP sender, phiên bản SOAP và cấu hình kiểm tra connection. Đặc biệt, cần kiểm thử tích hợp cho **SOAP 1.2 Fault trên HTTP 400** và những đối tác trả status khác quy ước; không nên chỉ dựa vào giả định mọi Fault đều được ném dưới cùng một exception.
+This is an **illustrative error-handling snippet**, with project-defined `Partner...Exception` classes and `request`/`webServiceTemplate` variables. With `WebServiceTemplate`, Fault recognition also depends on the SOAP message factory, HTTP sender, SOAP version, and connection settings. In particular, write integration tests for **SOAP 1.2 Faults over HTTP 400** and partners returning non-standard statuses; never assume every Fault arrives under the same single exception.
 
-Một chiến lược xử lý tốt tách ba hướng:
+A sound handling strategy separates three paths:
 
-1. **Lỗi hợp đồng/validation:** trả lỗi có nghĩa cho caller, ghi nguyên nhân đủ để sửa payload.
-2. **Fault nghiệp vụ:** chuyển mã lỗi có cấu trúc sang mô hình lỗi của ứng dụng; không parse chuỗi mô tả.
-3. **Lỗi tạm thời ở transport/backend:** cân nhắc retry theo idempotency, thời hạn thực thi và dấu hiệu thao tác đã được xử lý.
+1. **Contract/validation errors:** return a meaningful error to the caller with enough detail to fix the payload.
+2. **Business faults:** map structured error codes into the application's domain error model; do not parse descriptive strings.
+3. **Transient transport/backend errors:** evaluate retries based on idempotency, execution deadlines, and whether the operation may already have executed.
 
-## 10. Retry: tránh biến lỗi mạng thành lỗi dữ liệu
+## 10. Retries: Avoiding Turning Network Errors into Data Corruption
 
-Không có quy tắc “HTTP 5xx thì retry ngay” cho mọi operation SOAP. Quyết định retry phụ thuộc **nguyên nhân**, **thao tác có tác dụng phụ không**, và **khả năng xác định kết quả lần gọi trước**.
+There is no universal rule saying "HTTP 5xx means retry immediately" for all SOAP operations. Retry decisions depend on **root cause**, **whether the operation has side effects**, and **whether the previous call's outcome can be determined**.
 
-| Tình huống | Retry tự động? | Lý do |
+| Scenario | Auto-Retry? | Reason |
 | --- | --- | --- |
-| SOAP Sender/Client Fault vì dữ liệu sai | Thông thường không | Gửi lại cùng payload vẫn sai |
-| HTTP 401/403 | Không cho tới khi sửa quyền/cấu hình | Lặp lại không giải quyết xác thực |
-| HTTP 404/415 | Không cho tới khi sửa URL/Content-Type | Thường là cấu hình hoặc contract |
-| HTTP 503/502/504 với truy vấn chỉ đọc | Có thể, giới hạn số lần | Có thể là lỗi tạm thời; cần backoff |
-| SOAP Receiver/Server Fault | Tùy operation | Có thể là lỗi tạm, nhưng chưa chắc retry an toàn |
-| Read timeout khi tạo đơn hàng/thanh toán | Không retry mù quáng | Server có thể đã ghi giao dịch |
-| Connect failure trước khi request được gửi | Có thể tùy bằng chứng và operation | Vẫn cần kiểm soát retry và số lần |
+| SOAP Sender/Client Fault due to invalid data | Usually no | Resending the same payload still fails |
+| HTTP 401/403 | Not until credentials/config are fixed | Repeating does not solve auth |
+| HTTP 404/415 | Not until URL/Content-Type are fixed | Usually a config or contract issue |
+| HTTP 503/502/504 for read-only queries | Possible, bounded attempts | May be transient; use backoff |
+| SOAP Receiver/Server Fault | Depends on operation | May be transient, yet not necessarily safe to retry |
+| Read timeout during order creation/payment | Do not blindly retry | Server may already have committed the transaction |
+| Connect failure before sending request | Possible depending on evidence and operation | Still requires bounding retries and attempt counts |
 
-Với các operation thay đổi trạng thái, áp dụng một hoặc nhiều biện pháp: **mã yêu cầu duy nhất/idempotency key**, chống trùng ở server, truy vấn trạng thái giao dịch trước khi gửi lại, cơ chế đối soát, hoặc thiết kế operation idempotent. Chỉ dùng correlation ID để truy vết **chưa đủ** bảo đảm chống thực hiện hai lần; phía server phải có quy tắc nhận diện và từ chối trùng hiệu quả.
+For state-mutating operations, apply one or more safeguards: **unique request IDs / idempotency keys**, server-side deduplication, querying transaction status before resending, reconciliation jobs, or designing operations to be idempotent. Using a correlation ID solely for tracing is **not enough** to prevent double execution; the server must actively detect and reject duplicates.
 
-Khi retry được cho phép, sử dụng số lần tối đa, exponential backoff có jitter, giới hạn timeout toàn bộ và theo dõi tác động lên đối tác. Không retry vô hạn khi đối tác đang quá tải. Với các bản tin có `Retry-After` ở tầng HTTP, cân nhắc hướng dẫn của đối tác và tính an toàn của operation trước khi thử lại.
+When retries are allowed, enforce a maximum attempt count, exponential backoff with jitter, an overall timeout budget, and monitor partner impact. Never retry endlessly when a partner is overloaded. For HTTP `Retry-After` headers, weigh the partner's guidance and operation safety before retrying.
 
-## 11. Quy trình chẩn đoán một lỗi SOAP thực tế
+## 11. Workflow for Diagnosing a Real SOAP Failure
 
-Giả sử client gọi operation `CreateOrder` qua HTTPS và bị báo “server error”. Thay vì kết luận ngay lỗi nghiệp vụ, thực hiện:
+Suppose a client invokes `CreateOrder` over HTTPS and reports "server error." Rather than immediately assuming a business bug, follow these steps:
 
-**Bước 1 — Xác định có HTTP response không.** Nếu exception là DNS/TLS/connect timeout, tập trung vào cấu hình host/port/chứng chỉ/kết nối. Nếu read timeout, đánh dấu trạng thái xử lý là **chưa xác định** cho đến khi có đối soát.
+**Step 1 — Determine whether an HTTP response arrived.** If the exception is DNS/TLS/connect timeout, focus on host/port/certificate/connectivity config. If it is a read timeout, mark processing status as **unknown** until reconciled.
 
-**Bước 2 — Ghi lại HTTP status và thông tin không nhạy cảm.** Kiểm tra URL thật sự đã gọi, method POST, `Content-Type`, SOAP version, header action và mã HTTP. HTTP 404 hay 415 thường chỉ ra cấu hình lệch; HTTP 502/504 thường cần log gateway.
+**Step 2 — Record the HTTP status and non-sensitive metadata.** Verify the actual URL called, POST method, `Content-Type`, SOAP version, action header, and HTTP code. HTTP 404 or 415 usually points to misconfiguration; HTTP 502/504 usually requires gateway logs.
 
-**Bước 3 — Kiểm tra body trước khi đọc Fault.** Nếu body bắt đầu bằng HTML của proxy hoặc không phải SOAP Envelope, không parse thành SOAP Fault. Nếu body là XML SOAP, kiểm tra namespace và phần tử `Fault` trong Body.
+**Step 3 — Inspect the body before parsing a Fault.** If the body starts with proxy HTML or is not a SOAP Envelope, do not parse it as a SOAP Fault. If the body is SOAP XML, check the namespace and `Fault` element inside Body.
 
-**Bước 4 — Đọc mã Fault và detail.** SOAP 1.1: `faultcode`, `faultstring`, `detail`. SOAP 1.2: `Code`, `Reason`, `Detail`. Đối chiếu mã lỗi chi tiết với XSD/WSDL và tài liệu tích hợp.
+**Step 4 — Read the Fault code and detail.** SOAP 1.1: `faultcode`, `faultstring`, `detail`. SOAP 1.2: `Code`, `Reason`, `Detail`. Cross-check structured error codes against XSD/WSDL and integration docs.
 
-**Bước 5 — Đối chiếu ở server/gateway.** Sử dụng request ID/transaction ID, timestamp, endpoint, thời gian xử lý và log theo request để tìm xem operation đã bắt đầu, đã commit hay chưa. Không log thô body chứa token WS-Security, chứng chỉ, dữ liệu người dùng hoặc thông tin thanh toán.
+**Step 5 — Reconcile on server/gateway.** Use the request ID/transaction ID, timestamp, endpoint, processing duration, and per-request logs to determine whether the operation started or committed. Never log raw bodies containing WS-Security tokens, certificates, user PII, or payment details.
 
-**Bước 6 — Chọn hành động.** Sửa request nếu Sender/Client Fault; sửa endpoint/config nếu 404/415; kiểm tra authentication nếu 401/403; điều tra hạ tầng nếu gateway/timeout; chỉ retry khi đã đánh giá tính an toàn nghiệp vụ.
+**Step 6 — Choose the remediation.** Fix the request for Sender/Client Faults; fix endpoint/config for 404/415; inspect auth for 401/403; investigate infrastructure for gateway/timeouts; only retry after assessing business safety.
 
-Ví dụ phân biệt hai phản hồi HTTP 500:
+Example contrasting two HTTP 500 responses:
 
 ~~~http
 HTTP/1.1 500 Internal Server Error
@@ -391,7 +391,7 @@ Content-Type: text/xml; charset=utf-8
 </soap:Envelope>
 ~~~
 
-Đây là **SOAP 1.1 Fault**, có thể xử lý theo hợp đồng SOAP.
+This is a **SOAP 1.1 Fault**, which can be handled under the SOAP contract.
 
 ~~~http
 HTTP/1.1 500 Internal Server Error
@@ -400,62 +400,62 @@ Content-Type: text/html; charset=utf-8
 <html><body><h1>Internal Server Error</h1></body></html>
 ~~~
 
-Đây chỉ là **lỗi HTTP với HTML body**; client SOAP không nên cố ép HTML thành `SoapFault` hay JAXB response.
+This is simply an **HTTP error with an HTML body**; a SOAP client must not try to force HTML into a `SoapFault` or JAXB response.
 
-## 12. Kiểm thử tương thích cho contract-first SOAP
+## 12. Interoperability Testing for Contract-First SOAP
 
-Việc kiểm tra riêng code Java không đủ: cần kiểm tra **XML trên dây, mã HTTP và hành vi client**. Với Spring-WS, có thể dùng `MockWebServiceClient` để kiểm thử endpoint, `MockWebServiceServer` cho client và các bài thử tích hợp thực qua HTTP(S), proxy, TLS khi cần xác minh toàn bộ đường truyền.
+Testing Java code in isolation is not enough: you must test **XML on the wire, HTTP status codes, and client behavior**. In Spring-WS, use `MockWebServiceClient` to test endpoints, `MockWebServiceServer` to test clients, and real integration tests over HTTP(S), proxies, and TLS when validating the full delivery path.
 
-| Ca kiểm thử | Kết quả cần xác nhận |
+| Test Case | Outcome to Verify |
 | --- | --- |
-| Request hợp lệ | SOAP response bình thường; HTTP status phù hợp binding |
-| Sai dữ liệu XSD | Validator/interceptor xử lý đúng; Fault khi ứng dụng được cấu hình tạo Fault |
-| Lỗi nghiệp vụ đã công bố trong WSDL | Fault code/detail đúng namespace và XML type |
-| SOAP 1.1 `Client` Fault | Client vẫn nhận diện Fault dù HTTP status thường là 500 |
-| SOAP 1.2 `Sender` Fault qua HTTP 400 | Client nhận diện và phân loại đúng theo cấu hình/version |
-| HTTP 500 kèm HTML | Phân loại transport/server error; không parse HTML thành SOAP Fault |
-| HTTP 401/403/404/415 | Hiển thị nhóm lỗi auth/route/media thích hợp |
-| HTTP 502/503/504 từ gateway | Phân loại lỗi hạ tầng và áp dụng retry policy phù hợp |
-| Kết nối bị từ chối, DNS sai | Không giả định có HTTP status hoặc SOAP Fault |
-| TLS certificate không tin cậy, hostname mismatch | Báo lỗi handshake; không gọi endpoint thành công |
-| Read timeout sau khi server đã commit | Không lặp lại thao tác gây tác dụng phụ; đối soát theo transaction ID |
-| Header `mustUnderstand` không được xử lý | Fault tương ứng khi SOAP processor phát hiện |
-| SOAP version/Content-Type không phù hợp | Phát hiện lỗi tương thích chính xác |
-| Fault chứa mã nghiệp vụ và thông tin nhạy cảm | Mã được giữ đúng; không lộ stack trace, secret hoặc PII |
+| Valid request | Normal SOAP response; HTTP status matches binding |
+| XSD-invalid data | Validator/interceptor handles cleanly; Fault generated when application is configured to produce Faults |
+| Business error published in WSDL | Fault code/detail matches namespace and XML type |
+| SOAP 1.1 `Client` Fault | Client still recognizes the Fault even though HTTP status is normally 500 |
+| SOAP 1.2 `Sender` Fault over HTTP 400 | Client recognizes and classifies properly per config/version |
+| HTTP 500 with HTML | Classified as transport/server error; does not parse HTML as SOAP Fault |
+| HTTP 401/403/404/415 | Surfaces the appropriate auth/route/media error category |
+| HTTP 502/503/504 from gateway | Classified as infrastructure error with appropriate retry policy applied |
+| Connection refused, bad DNS | Does not assume an HTTP status or SOAP Fault exists |
+| Untrusted TLS cert, hostname mismatch | Reports handshake error; does not invoke endpoint successfully |
+| Read timeout after server commit | Does not repeat side-effecting action; reconciles via transaction ID |
+| Unhandled `mustUnderstand` header | Corresponding Fault emitted when detected by SOAP processor |
+| Mismatched SOAP version/Content-Type | Interoperability error detected accurately |
+| Fault with business code and sensitive context | Code preserved accurately; no stack trace, secrets, or PII leaked |
 
-Cần lưu ý một số bài thử không thể mô phỏng đầy đủ bằng mock thuần trong memory. Ví dụ **TCP reset, TLS handshake failure, gateway HTML 502** phải được kiểm thử với hạ tầng hoặc HTTP sender giả lập phù hợp, vì mock endpoint thông thường tập trung vào SOAP payload và hành vi trong ứng dụng.
+Note that some cases cannot be fully simulated using in-memory mocks alone. For example, **TCP resets, TLS handshake failures, and 502 HTML gateways** must be tested against real infrastructure or an appropriate mock HTTP sender, since standard endpoint mocks focus on SOAP payloads and in-app behavior.
 
-Khi so sánh SOAP XML, kiểm tra theo **namespace URI, cấu trúc phần tử và giá trị**, không phụ thuộc prefix `soap` hay `env`; hai tiền tố khác nhau vẫn có thể trỏ cùng namespace. Kiểm tra thứ tự phần tử khi schema sử dụng `xs:sequence`. Tách assertion cho HTTP status và SOAP Fault code để tránh nhầm hai tầng.
+When comparing SOAP XML, assert against **namespace URI, element structure, and values**, independent of `soap` or `env` prefixes; two different prefixes can still point to the same namespace. Check element ordering when the schema uses `xs:sequence`. Separate assertions for HTTP status and SOAP Fault codes to avoid conflating the two layers.
 
-## 13. Bài tập tình huống
+## 13. Scenario Exercise
 
-Một đối tác công bố operation `CreateInvoice` qua SOAP 1.1. Client nhận bốn trường hợp:
+A partner publishes a `CreateInvoice` operation over SOAP 1.1. The client observes four outcomes:
 
-**A.** HTTP 500, body là SOAP Envelope có `faultcode=soap:Client` và `detail` chứa `INVALID_TAX_CODE`.
+**A.** HTTP 500, body is a SOAP Envelope with `faultcode=soap:Client` and `detail` containing `INVALID_TAX_CODE`.
 
-**B.** HTTP 500, body là HTML với nội dung “upstream service unavailable”.
+**B.** HTTP 500, body is HTML reading "upstream service unavailable".
 
-**C.** Không có HTTP response; client ghi nhận read timeout sau khi gửi request.
+**C.** No HTTP response; the client records a read timeout after sending the request.
 
-**D.** HTTP 415 khi gửi `application/soap+xml` vào endpoint yêu cầu `text/xml`.
+**D.** HTTP 415 when sending `application/soap+xml` to an endpoint requiring `text/xml`.
 
-Hãy tự trả lời: trường hợp nào là SOAP Fault, trường hợp nào có thể kết luận hóa đơn chưa được tạo, trường hợp nào cần sửa payload/cấu hình và trường hợp nào nguy hiểm nếu retry ngay?
+Determine on your own: which case is a SOAP Fault, in which cases can you conclude the invoice was not created, which cases need payload/config fixes, and which case is dangerous to retry immediately?
 
-**Gợi ý đáp án:**
+**Answer hints:**
 
-- **A** là SOAP 1.1 Fault báo lỗi phía gửi. Kiểm tra `INVALID_TAX_CODE` theo hợp đồng và sửa dữ liệu trước khi gửi lại.
-- **B** là lỗi HTTP phía server/gateway; không có chứng cứ body là SOAP Fault. Cần đối chiếu log và trạng thái giao dịch.
-- **C** là lỗi kết nối với **kết quả nghiệp vụ chưa rõ**. Server có thể đã tạo hóa đơn; cần đối soát hoặc cơ chế chống trùng trước khi thử lại.
-- **D** là lỗi media type/cấu hình tương thích SOAP version. Sửa Content-Type, Envelope và binding phù hợp thay vì retry nguyên bản tin.
+- **A** is a SOAP 1.1 Fault indicating a sender error. Check `INVALID_TAX_CODE` against the contract and fix the data before resending.
+- **B** is a server/gateway HTTP error; there is no evidence the body is a SOAP Fault. Reconcile logs and transaction status.
+- **C** is a connection error with an **unknown business outcome**. The server may already have created the invoice; reconcile or enforce deduplication before retrying.
+- **D** is a media type / SOAP version compatibility configuration error. Fix `Content-Type`, Envelope, and binding instead of retrying the same message.
 
-Không trường hợp nào trong **B/C** cho phép chắc chắn kết luận hóa đơn **chưa** được tạo chỉ từ thông tin client đang có.
+Neither **B** nor **C** allows you to conclude with certainty that the invoice was **not** created based solely on what the client currently sees.
 
-## 14. Ghi nhớ
+## 14. Key Takeaways
 
-- **SOAP Fault là cấu trúc trong SOAP Body**, còn HTTP status là phản hồi ở tầng truyền tải. Có thể tồn tại cùng lúc nhưng không thay thế nhau.
-- **SOAP 1.1:** `faultcode`/`faultstring`/`detail`, mã `Client`/`Server`; SOAP Fault qua HTTP thường được trả với **500** theo SOAP 1.1 binding.
-- **SOAP 1.2:** `Code`/`Reason`/`Detail`, mã `Sender`/`Receiver`; quy tắc HTTP binding khác SOAP 1.1, có thể gặp **400** hoặc **500** với SOAP Fault.
-- **HTTP 500 không chứng minh có SOAP Fault; HTTP 404/415/502/504 cũng không mặc nhiên là lỗi nghiệp vụ SOAP.** Cần kiểm tra XML, namespace và Content-Type.
-- **Lỗi DNS/TCP/TLS/timeout không cung cấp HTTP status hoặc SOAP Fault đáng tin cậy.** Read timeout có thể xảy ra sau khi server đã hoàn tất tác vụ.
-- Trong **Spring-WS contract-first**, định nghĩa fault detail theo XSD/WSDL, cấu hình xử lý ngoại lệ ở endpoint, phân loại exception ở `WebServiceTemplate` và kiểm thử cả tình huống hạ tầng.
-- Với thao tác có tác dụng phụ, **retry chỉ an toàn khi có quy tắc idempotency/chống trùng hoặc xác minh được trạng thái nghiệp vụ**.
+- **A SOAP Fault is a structure inside the SOAP Body**, whereas HTTP status is a transport-layer response. Both can coexist yet never replace one another.
+- **SOAP 1.1:** `faultcode`/`faultstring`/`detail` with `Client`/`Server` codes; SOAP Faults over HTTP are typically returned with **500** per the SOAP 1.1 binding.
+- **SOAP 1.2:** `Code`/`Reason`/`Detail` with `Sender`/`Receiver` codes; HTTP binding rules differ from SOAP 1.1, so **400** or **500** may accompany a SOAP Fault.
+- **HTTP 500 does not prove a SOAP Fault exists; HTTP 404/415/502/504 are not automatically SOAP business errors either.** Always inspect XML, namespaces, and `Content-Type`.
+- **DNS/TCP/TLS/timeout errors provide no reliable HTTP status or SOAP Fault.** A read timeout can occur after the server has completed the work.
+- In **contract-first Spring-WS**, define fault details in XSD/WSDL, configure exception handling on endpoints, classify client exceptions in `WebServiceTemplate`, and test infrastructure failure modes as well.
+- For operations with side effects, **retries are only safe when idempotency/deduplication rules exist or business state has been verified**.

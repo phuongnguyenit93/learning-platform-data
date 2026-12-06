@@ -1,31 +1,31 @@
-# Đánh giá Replace và Force với khả năng tái tạo tài nguyên
+# Evaluating Replace and Force for Resource Recreation Capability
 
-`Replace` và `Force` thay đổi cách Argo CD đưa manifest xuống Kubernetes. Chúng có thể phù hợp với một resource cần cập nhật bằng cách khác hoặc cần được xóa rồi tạo lại, nhưng không phải lựa chọn mặc định để xử lý mọi lỗi sync.
+`Replace` and `Force` change how Argo CD submits manifests to Kubernetes. They can be appropriate for a resource that needs a different update method or needs to be deleted and recreated, but they are not default choices for fixing every sync error.
 
-Điều cần đánh giá không chỉ là operation có chuyển sang Succeeded hay không. Phải biết đối tượng có giữ UID, tài nguyên phụ thuộc có bị xóa, công việc có bị chạy lại và dữ liệu hoặc dịch vụ có chịu gián đoạn không. Bài này dùng ConfigMap và Job trong namespace thử nghiệm để quan sát những khác biệt đó.
+What needs to be evaluated is not just whether the operation transitions to `Succeeded`. You must know whether the object keeps its UID, whether dependent resources are deleted, whether jobs are re-run, and whether data or services experience disruption. This lesson uses a ConfigMap and a Job in a test namespace to observe those differences.
 
-## 1. Tách desired state khỏi phương thức áp dụng
+## 1. Separating Desired State from the Apply Method
 
-Manifest mô tả trạng thái mong muốn. Sync option quyết định một phần cách trạng thái ấy được gửi tới API.
+The manifest describes the desired state. Sync options partially determine how that state is sent to the API.
 
-| Phương thức | Cách hiểu cơ bản |
+| Method | Basic Understanding |
 | --- | --- |
-| Client-side apply | Tính và áp dụng thay đổi theo cơ chế apply phía client |
-| Server-side apply | API server quản lý việc áp dụng cùng quyền sở hữu trường |
-| Replace | Thay cấu hình đối tượng bằng thao tác replace/create theo trạng thái tồn tại |
-| Force kết hợp Replace | Có thể xóa đối tượng cũ rồi tạo đối tượng mới cùng tên |
+| Client-side apply | Computes and applies changes using the client-side apply mechanism |
+| Server-side apply | The API server manages the apply along with field ownership |
+| Replace | Replaces the object configuration via a replace/create operation depending on existence |
+| Force combined with Replace | Can delete the old object and create a new object with the same name |
 
-Hai option cuối không làm manifest sai trở thành đúng. Quyền, schema, admission policy, quota và khả năng chạy workload vẫn cần đáp ứng.
+The last two options do not turn an invalid manifest into a valid one. Permissions, schema, admission policies, quotas, and workload runnability must still be satisfied.
 
-Ví dụ, nếu image không tồn tại, tạo lại Job không làm image tải được. Nếu một custom resource có spec bị admission từ chối, xóa bản cũ có thể để lại khoảng trống mà bản mới vẫn không được tạo.
+For example, if an image does not exist, recreating a Job will not make the image pullable. If a custom resource has a spec rejected by admission, deleting the old instance may leave a gap while the new one still cannot be created.
 
-Vì vậy, trước khi chọn phương thức, xác định lỗi đang nằm ở phép áp dụng, một trường immutable, quyền API hay runtime của ứng dụng.
+Therefore, before choosing a method, determine whether the failure lies in the apply operation, an immutable field, API permissions, or application runtime.
 
-## 2. Replace không có nghĩa luôn xóa và tạo lại
+## 2. `Replace` Does Not Always Mean Delete and Recreate
 
-Khi `Replace=true` có hiệu lực, Argo CD dùng nhánh replace cho resource đã tồn tại hoặc create nếu chưa tồn tại, theo triển khai và loại resource.
+When `Replace=true` is effective, Argo CD uses the replace branch for an existing resource or create if it does not yet exist, depending on the implementation and resource kind.
 
-Ví dụ trên một resource:
+Example on a single resource:
 
 ~~~yaml
 metadata:
@@ -33,17 +33,17 @@ metadata:
     argocd.argoproj.io/sync-options: Replace=true
 ~~~
 
-Một cập nhật hợp lệ bằng replace có thể giữ nguyên UID. Không nên mô tả Replace đơn lẻ là “mỗi lần sync đều tạo object mới”.
+A valid update via replace can preserve the UID. Single `Replace` should not be described as "every sync creates a new object."
 
-Tuy nhiên, replace cũng không đồng nghĩa apply với một tên khác. Đây là thao tác cập nhật cấu hình theo phương thức khác, có yêu cầu về nội dung object và vẫn chịu quy tắc API. Một trường bất biến có thể tiếp tục bị từ chối.
+However, replace also does not mean applying under a different name. It is an operation that updates configuration through a different method, has requirements on object contents, and remains subject to API rules. An immutable field can still be rejected.
 
-Tài liệu Argo CD nêu trường hợp manifest quá lớn làm cơ chế last-applied annotation không phù hợp như một lý do xem xét Replace. Cũng cần đánh giá server-side apply và tác động quyền sở hữu trường thay vì tự động chọn replace cho mọi object lớn. [Replace Resource Instead Of Applying Changes](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-options/#replace-resource-instead-of-applying-changes)
+Argo CD documentation cites manifests too large for the `last-applied` annotation mechanism as one reason to consider `Replace`. You should also evaluate server-side apply and field ownership impacts instead of automatically choosing replace for every large object. [Replace Resource Instead Of Applying Changes](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-options/#replace-resource-instead-of-applying-changes)
 
-Cụm “có thể phải tái tạo” là điều cần kiểm tra theo kind, option kết hợp và phiên bản, không phải kết luận mọi replace đều đổi UID.
+The phrase "may have to recreate" is something to check by kind, combined options, and version—not a conclusion that every replace changes the UID.
 
-## 3. Force có ý nghĩa trong ngữ cảnh cụ thể
+## 3. `Force` Has Meaning in a Specific Context
 
-Mẫu thường dùng cho một resource cần xóa rồi tạo lại:
+A common pattern for a resource that needs to be deleted and recreated:
 
 ~~~yaml
 metadata:
@@ -51,139 +51,139 @@ metadata:
     argocd.argoproj.io/sync-options: Force=true,Replace=true
 ~~~
 
-Với Job thông thường trong bài lab, tổ hợp này cho phép thực hiện nhánh force replace để tạo một lần chạy mới. Job mới có thể cùng name nhưng có UID khác.
+For a regular Job in the lab, this combination allows the force-replace branch to execute and create a new run. The new Job can have the same name but a different UID.
 
-Không diễn giải `Force=true` độc lập như một phép “chạy lại mọi thứ” trong mọi chế độ:
+Do not interpret `Force=true` in isolation as a "re-run everything" operation in every mode:
 
-- Trong nhánh client-side apply, force được xử lý theo cơ chế apply/force tương ứng.
-- Trong nhánh replace, force có thể dẫn tới xóa rồi tạo lại.
-- Khi dùng server-side apply mà không có Replace, force không trở thành một lệnh xóa/tạo lại.
+- In the client-side apply branch, force is handled according to the corresponding apply/force mechanism.
+- In the replace branch, force can lead to delete and recreate.
+- When using server-side apply without `Replace`, force does not become a delete/recreate command.
 
-Tài liệu Argo CD phân biệt tổ hợp Force/Replace với trường hợp server-side apply và `--force-conflicts`. [Force Sync](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-options/#force-sync)
+Argo CD documentation distinguishes the `Force`/`Replace` combination from server-side apply and `--force-conflicts`. [Force Sync](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-options/#force-sync)
 
-Một từ “force” có thể xuất hiện ở CLI, sync strategy hoặc cơ chế xử lý conflict. Trước khi dự đoán tác động, đọc option nào có hiệu lực và nhánh thực thi nào được chọn.
+The word "force" can appear in CLI flags, sync strategies, or conflict-handling mechanisms. Before predicting impact, read which options are effective and which execution branch is chosen.
 
-## 4. Đừng nhầm Force với force-conflicts
+## 4. Do Not Confuse `Force` with `force-conflicts`
 
-`--force-conflicts` của server-side apply liên quan tới xung đột quyền sở hữu trường. Nó không có cùng ý nghĩa với việc xóa đối tượng rồi tạo một UID mới.
+Server-side apply's `--force-conflicts` relates to field ownership conflicts. It does not have the same meaning as deleting an object and creating a new UID.
 
-Bảng minh họa cho các nhánh phổ biến:
+Illustrative table for common branches:
 
-| Replace | Force | Server-side apply | Điều cần dự kiến |
+| Replace | Force | Server-side apply | What to Expect |
 | --- | --- | --- | --- |
-| Không | Không | Không | Apply theo cấu hình thông thường |
-| Không | Có | Không | Force của client-side apply; không hứa mọi lần đều tái tạo |
-| Không | Có | Có | Không suy ra xóa/tạo lại từ Force đơn lẻ |
-| Có | Không | Bất kỳ | Replace/create có ưu tiên; vẫn có thể lỗi immutable |
-| Có | Có | Bất kỳ | Nhánh force replace có khả năng xóa/tạo lại resource phù hợp |
+| No | No | No | Apply using standard configuration |
+| No | Yes | No | Client-side apply force; does not guarantee recreation every time |
+| No | Yes | Yes | Do not infer delete/recreate from `Force` alone |
+| Yes | No | Any | Replace/create takes precedence; can still fail on immutable fields |
+| Yes | Yes | Any | Force-replace branch capable of deleting/recreating eligible resources |
 
-`Replace=true` được ưu tiên so với `ServerSideApply=true` theo tài liệu. Không đặt cả hai rồi giả định server-side apply sẽ bảo vệ bạn khỏi hành vi replace.
+`Replace=true` takes precedence over `ServerSideApply=true` according to documentation. Do not set both and assume server-side apply will protect you from replace behavior.
 
-Có những xử lý riêng cho kind trong mã sync engine. Không dùng bảng khái quát như cam kết mọi resource, đặc biệt Namespace hoặc CRD, đều đi qua cùng đường delete/create. [Nhánh áp dụng trong sync engine](https://github.com/argoproj/argo-cd/blob/master/gitops-engine/pkg/sync/sync_context.go)
+There is kind-specific handling in the sync engine code. Do not treat a summary table as a promise that every resource, especially `Namespace` or `CRD`, goes through the same delete/create path. [Apply branches in the sync engine](https://github.com/argoproj/argo-cd/blob/master/gitops-engine/pkg/sync/sync_context.go)
 
-Nếu mục tiêu chỉ là giải quyết field ownership, hãy điều tra managedFields và thiết kế quyền sở hữu. Không chuyển ngay sang tái tạo resource vì thấy chữ conflict.
+If the goal is solely resolving field ownership, investigate `managedFields` and design ownership. Do not immediately jump to recreating the resource just because you see the word "conflict."
 
-## 5. Immutable vẫn là quy tắc của API
+## 5. Immutability Remains an API Rule
 
-Một số trường không được thay đổi trực tiếp sau khi object được tạo. Replace không phải cơ chế bỏ qua mọi validation.
+Some fields cannot be modified directly after an object is created. `Replace` is not a mechanism to bypass all validation.
 
-Ví dụ, với Job thông thường đã chạy, thay lệnh trong Pod template thường bị từ chối vì phần template chịu ràng buộc bất biến. Kubernetes có một số ngoại lệ cụ thể theo trạng thái và phiên bản, nhưng không có nghĩa mọi trường của Job đều được cập nhật tùy ý. [Kiểm tra cập nhật Job trong Kubernetes](https://github.com/kubernetes/kubernetes/blob/master/pkg/apis/batch/validation/validation.go)
+For example, for a regular Job that has already run, changing the command in the Pod template is typically rejected because the template is subject to immutability constraints. Kubernetes has specific exceptions depending on state and version, but that does not mean every field of a Job can be updated arbitrarily. [Job update validation in Kubernetes](https://github.com/kubernetes/kubernetes/blob/master/pkg/apis/batch/validation/validation.go)
 
-Cách suy nghĩ:
-
-~~~text
-Cần thay trường immutable
-          |
-          v
-Có thể mô hình hóa thành một đối tượng/lần chạy mới không?
-          |
-          v
-Nếu phải tái tạo: đánh giá vòng đời, dữ liệu và phụ thuộc
-          |
-          v
-Chọn phương thức cùng phạm vi cụ thể, rồi kiểm chứng
-~~~
-
-Có thể đổi tên cho một Job đại diện một lần chạy mới hoặc sử dụng hook/workflow phù hợp với quy trình. Force/Replace là một lựa chọn trong thiết kế vòng đời, không phải cách duy nhất để “nâng cấp Job”.
-
-Đối với Deployment, nhiều cập nhật Pod template được hỗ trợ thông qua rollout bình thường. Xóa/tạo lại cả Deployment chỉ để đổi image có thể làm mất lợi ích của cơ chế rollout mà Kubernetes đã cung cấp.
-
-## 6. UID là bằng chứng quan trọng của việc tái tạo
-
-Kubernetes name có thể được dùng lại sau khi object cũ bị xóa. UID định danh một lần tồn tại cụ thể của đối tượng.
+Way of thinking:
 
 ~~~text
-Trước: Job/rerun-demo, UID = U1
-Sau:   Job/rerun-demo, UID = U2
-U1 khác U2 -> đã có đối tượng khác cùng tên
+Need to change an immutable field
+          |
+          v
+Can it be modeled as a new object/run?
+          |
+          v
+If recreation is required: evaluate lifecycle, data, and dependencies
+          |
+          v
+Choose the method with a specific scope, then verify
 ~~~
 
-Kubernetes cấp UID riêng cho từng object được tạo để phân biệt những lần tồn tại có danh tính tên tương tự. [Object Names and IDs](https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#uids)
+You can rename a Job to represent a new run, or use a hook/workflow appropriate to the process. `Force`/`Replace` is one lifecycle design choice, not the only way to "upgrade a Job."
 
-Các dữ liệu nên ghi:
+For a Deployment, many Pod template updates are supported via normal rollouts. Deleting and recreating an entire Deployment just to change an image can forfeit the benefits of the rollout mechanism Kubernetes already provides.
 
-| Trường | Giá trị chẩn đoán |
+## 6. UID Is Key Evidence of Recreation
+
+A Kubernetes name can be reused after the old object is deleted. The UID uniquely identifies a specific lifetime of an object.
+
+~~~text
+Before: Job/rerun-demo, UID = U1
+After:  Job/rerun-demo, UID = U2
+U1 differs from U2 -> a different object with the same name now exists
+~~~
+
+Kubernetes assigns a unique UID to each created object to distinguish different lifetimes with the same name identity. [Object Names and IDs](https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#uids)
+
+Data to record:
+
+| Field | Diagnostic Value |
 | --- | --- |
-| `metadata.uid` | Có phải cùng một object không |
-| `metadata.creationTimestamp` | Thời điểm tạo của object hiện tại |
-| `metadata.resourceVersion` | Phiên bản lưu trữ hiện tại; đổi không đồng nghĩa tái tạo |
-| `metadata.ownerReferences` | Resource phụ thuộc đang gắn với owner nào |
-| Conditions/status | Kết quả xử lý của controller |
-| Event và log | Quá trình xóa, tạo, chạy hoặc lỗi |
+| `metadata.uid` | Whether it is the same object |
+| `metadata.creationTimestamp` | Creation time of the current object |
+| `metadata.resourceVersion` | Current storage version; changing does not mean recreation |
+| `metadata.ownerReferences` | Which owner dependent resources are attached to |
+| Conditions/status | Controller processing results |
+| Events and logs | Deletion, creation, execution, or error processes |
 
-Không chỉ dựa vào name hoặc trạng thái Synced. Một object mới cùng tên vẫn có thể đang Pending, thất bại hoặc trỏ tới một tài nguyên bên ngoài khác.
+Do not rely solely on the name or `Synced` status. A new object with the same name can still be `Pending`, failing, or pointing to a different external resource.
 
-## 7. Những tác động cần đánh giá trước tái tạo
+## 7. Impacts to Evaluate Before Recreation
 
-Khi object bị xóa, ảnh hưởng có thể lan theo quan hệ phụ thuộc.
+When an object is deleted, effects can propagate along dependency relationships.
 
-| Loại resource | Điều cần đánh giá |
+| Resource Type | What to Evaluate |
 | --- | --- |
-| Job | Công việc có chạy lại và có lặp tác dụng ngoài không |
-| Deployment/StatefulSet | Pod, khả năng phục vụ, định danh và cách rollout |
-| Service | Endpoint, IP được cấp, client và hệ thống bên ngoài |
-| PVC/PV | Binding, reclaim policy, dữ liệu và storage backend |
-| Custom resource | Finalizer, tài nguyên con và thao tác của operator |
-| Resource dùng chung | Những Application hoặc người dùng khác phụ thuộc vào nó |
-| Namespace/CRD | Phạm vi rất rộng và cách xử lý riêng của phiên bản |
+| Job | Will the task re-run and repeat external side effects? |
+| Deployment/StatefulSet | Pods, availability, identity, and rollout behavior |
+| Service | Endpoints, allocated IPs, clients, and external systems |
+| PVC/PV | Binding, reclaim policy, data, and storage backend |
+| Custom resource | Finalizers, child resources, and operator actions |
+| Shared resource | Other Applications or users depending on it |
+| Namespace/CRD | Very broad scope and version-specific handling |
 
-Kubernetes sử dụng owner references và garbage collection để xử lý nhiều tài nguyên phụ thuộc khi owner bị xóa. Labels và tên giống nhau không thay thế UID của owner. [Garbage Collection](https://kubernetes.io/docs/concepts/architecture/garbage-collection/)
+Kubernetes uses owner references and garbage collection to handle many dependent resources when an owner is deleted. Matching labels and names do not substitute for the owner's UID. [Garbage Collection](https://kubernetes.io/docs/concepts/architecture/garbage-collection/)
 
-Đối với dữ liệu lưu trữ, việc tạo lại PVC cùng tên không tự bảo đảm gắn lại dữ liệu cũ. Reclaim policy và CSI/controller quyết định thêm nhiều phần của vòng đời. [Persistent Volumes: Reclaiming](https://kubernetes.io/docs/concepts/storage/persistent-volumes/#reclaiming)
+For persistent storage, recreating a PVC with the same name does not automatically guarantee reattaching the old data. Reclaim policy and the CSI/controller determine much of the lifecycle. [Persistent Volumes: Reclaiming](https://kubernetes.io/docs/concepts/storage/persistent-volumes/#reclaiming)
 
-Không dùng force replace để thử trực tiếp trên Namespace, CRD hoặc resource dữ liệu chỉ vì một Job lab đã tái tạo được. Mỗi kind cần đánh giá theo API và controller của nó.
+Do not use force replace to test directly on a `Namespace`, `CRD`, or data resource just because a lab Job could be recreated. Each kind must be evaluated against its API and controller.
 
-## 8. Xóa và tạo lại không phải một giao dịch nguyên tử
+## 8. Delete and Recreate Is Not an Atomic Transaction
 
-Trình tự có thể có khoảng trống:
+The sequence can have a gap:
 
 ~~~text
-Object U1 tồn tại
+Object U1 exists
        |
        v
-Yêu cầu xóa U1
+Request deletion of U1
        |
        v
-Chờ xóa / finalizer / phụ thuộc
+Wait for deletion / finalizers / dependents
        |
        v
-Tạo object U2
+Create object U2
        |
        v
-Controller xử lý U2 và workload khởi động
+Controller processes U2 and workload starts
 ~~~
 
-Nếu bước tạo thất bại sau khi object cũ đã mất, không có cơ chế chung tự phục hồi U1 cùng UID và trạng thái cũ.
+If the create step fails after the old object is gone, there is no generic mechanism to automatically restore U1 with its previous UID and state.
 
-Các nguyên nhân bản mới chưa được tạo hoặc chưa hoạt động gồm quota, admission, quyền, lỗi image, thiếu volume, dịch vụ ngoài hoặc manifest không còn hợp lệ. Một dry-run không mô phỏng đầy đủ quá trình xóa cùng mọi diễn biến giữa các bước.
+Reasons a new instance may fail to be created or become active include quotas, admission, permissions, image errors, missing volumes, external services, or a manifest that is no longer valid. A dry-run does not fully simulate the deletion process and everything that occurs between steps.
 
-Bản mới tạo thành công cũng chưa chứng minh không có gián đoạn. Service có thể chưa có endpoint, Job có thể đang chạy lại hoặc dữ liệu bên ngoài có thể chưa sẵn sàng.
+Even if the new instance is created successfully, it does not prove there was no disruption. A Service may temporarily lack endpoints, a Job may be re-running, or external data may not yet be ready.
 
-Khi đánh giá khả năng tái tạo, hỏi rõ object có chấp nhận vắng mặt trong một khoảng thời gian không và hệ thống nhận biết phiên bản mới bằng cách nào.
+When evaluating recreation capability, explicitly ask whether the object can tolerate being absent for a period of time and how the system recognizes the new version.
 
-## 9. Chọn phạm vi option hẹp
+## 9. Choose a Narrow Option Scope
 
-Replace có thể được đặt ở cấp Application:
+`Replace` can be set at the Application level:
 
 ~~~yaml
 spec:
@@ -192,7 +192,7 @@ spec:
       - Replace=true
 ~~~
 
-Cấu hình này có phạm vi rộng. Nếu lý do chỉ liên quan một Job, ưu tiên khai báo option trên chính resource đó:
+This configuration has a broad scope. If the reason only involves a single Job, prefer declaring the option on that resource itself:
 
 ~~~yaml
 apiVersion: batch/v1
@@ -204,15 +204,15 @@ metadata:
     argocd.argoproj.io/sync-options: Force=true,Replace=true
 ~~~
 
-Không nhầm annotation trên resource workload với annotation trên object Application. Muốn ảnh hưởng cách sync một Job, kiểm tra annotation đã xuất hiện trong manifest Job render cuối cùng.
+Do not confuse annotations on a workload resource with annotations on the `Application` object. To affect how a Job is synced, verify the annotation appears in the final rendered Job manifest.
 
-Cờ CLI như `--replace` hoặc `--force` cũng phải được đọc theo scope của operation và các resource được chọn. Một cờ cấp lần sync có thể tác động nhiều resource hơn vấn đề đang xử lý.
+CLI flags such as `--replace` or `--force` must also be read according to the operation's scope and selected resources. A sync-level flag can affect more resources than the one being addressed.
 
-Không mặc định `Replace=false` trên một resource sẽ phủ nhận mọi Replace=true cấp Application trong mọi phiên bản. Cần đọc cách kết hợp option thực tế; cách chắc chắn để thu hẹp là bỏ lựa chọn rộng không cần thiết và khai báo đúng các resource đã được đánh giá.
+Do not assume `Replace=false` on a single resource overrides every Application-level `Replace=true` across all versions. You must read how options are actually combined; the surest way to narrow scope is to remove unnecessary broad options and declare them only on the evaluated resources.
 
-## 10. Kiểm tra option ở cả desired và live
+## 10. Check Options in Both Desired and Live States
 
-Trước operation, đọc cả hai:
+Before an operation, inspect both:
 
 ~~~shell
 argocd app manifests replace-force-lab --app-namespace argocd
@@ -220,69 +220,69 @@ kubectl -n replace-force-lab get job rerun-demo -o yaml
 argocd app get replace-force-lab --app-namespace argocd -o yaml
 ~~~
 
-Trong mã sync engine hiện tại, nhánh chọn Replace/Force còn xét annotation ở đối tượng live bên cạnh target và lựa chọn operation. Do đó, gỡ annotation khỏi Git chưa đủ để khẳng định lần sync đầu tiên sau đó sẽ không dùng hành vi cũ.
+In the current sync engine code, the `Replace`/`Force` selection branch also checks annotations on the live object alongside the target and operation options. Therefore, removing the annotation from Git is not enough to assert that the very next sync will not use the old behavior.
 
-Đây là chi tiết phụ thuộc triển khai/phiên bản, cần kiểm tra khi lập kế hoạch thu hồi option. [Cách tính shouldReplace và force](https://github.com/argoproj/argo-cd/blob/master/gitops-engine/pkg/sync/sync_context.go)
+This is an implementation/version-dependent detail that must be checked when planning option revocation. [How `shouldReplace` and `force` are computed](https://github.com/argoproj/argo-cd/blob/master/gitops-engine/pkg/sync/sync_context.go)
 
-Thông tin cần ghi:
+Information to record:
 
-- Option của Application.
-- Option/cờ của operation sắp chạy.
-- Annotation trong manifest render.
-- Annotation còn trên live resource.
-- Các lựa chọn khác có thể làm resource bị bỏ qua hoặc thay đổi phương thức.
+- Application-level options.
+- Options/flags of the upcoming operation.
+- Annotations in the rendered manifest.
+- Annotations remaining on the live resource.
+- Other options that could cause the resource to be skipped or change method.
 
-Nếu trường hợp có nhiều nguồn, xem manifest cuối sau ghép nguồn; một file YAML riêng chưa chứng minh annotation cuối cùng trên object là gì.
+If there are multiple sources, inspect the final manifest after source merging; a single standalone YAML file does not prove what the final annotations on the object are.
 
-## 11. Không đồng nhất Replace/Force với prune hoặc hook
+## 11. Do Not Equate `Replace`/`Force` with Prune or Hooks
 
-Prune xử lý resource được quản lý nhưng không còn trong desired state. Force replace có thể xóa resource vẫn còn trong desired để tạo lại cùng tên.
+Prune handles managed resources that are no longer in the desired state. Force replace can delete a resource that is still in the desired state in order to recreate it with the same name.
 
-Vì vậy, `--prune=false` không phải bảo đảm “lần sync này không xóa object nào” nếu resource được xử lý bằng một phương thức có tái tạo.
+Therefore, `--prune=false` is not a guarantee that "this sync will not delete any objects" if a resource is processed by a method that recreates it.
 
-Hook lại là thiết kế vòng đời khác:
+Hooks are a different lifecycle design:
 
-| Cơ chế | Câu hỏi chính |
+| Mechanism | Primary Question |
 | --- | --- |
-| Replace | Resource được cập nhật theo phương thức nào |
-| Force replace | Có xóa/tạo lại trong khi xử lý resource đó không |
-| Prune | Resource không còn trong desired có bị xóa không |
-| Hook | Resource chạy ở phase nào và được cleanup theo policy nào |
-| ApplyOutOfSyncOnly | Resource nào thực sự được áp dụng trong lượt sync |
+| Replace | By which method is the resource updated |
+| Force replace | Whether to delete/recreate while processing that resource |
+| Prune | Whether resources no longer in desired state are deleted |
+| Hook | In which phase the resource runs and under what policy it is cleaned up |
+| ApplyOutOfSyncOnly | Which resources are actually applied during the sync run |
 
-Một Job có annotation Force/Replace thông thường không tự trở thành PreSync hoặc PostSync hook. Nếu cần migration chạy đúng phase, thiết kế hook và kiểm tra tính chạy lặp của tác vụ.
+A regular Job with a `Force`/`Replace` annotation does not automatically become a `PreSync` or `PostSync` hook. If a migration must run in a specific phase, design a hook and verify task idempotency.
 
-Khi resource được bỏ qua bởi phạm vi sync hoặc cơ chế tối ưu, không hứa Force khiến nó chạy lại trong mọi operation. Cần xác nhận resource thực sự được đưa vào bước xử lý.
+When a resource is skipped by sync scope or optimization mechanisms, do not promise that `Force` will make it re-run in every operation. You must confirm the resource is actually included in the processing step.
 
-## 12. Chuẩn bị bài lab có thể quan sát
+## 12. Preparing an Observable Lab
 
-Dùng một Application riêng:
+Use a dedicated Application:
 
 ~~~text
 Application: replace-force-lab
-Namespace chứa Application: argocd
-Namespace workload: replace-force-lab
-Nguồn: repository và branch thử nghiệm riêng
-Resource: một ConfigMap và một Job chỉ ghi log
+Namespace containing Application: argocd
+Workload namespace: replace-force-lab
+Source: dedicated test repository and branch
+Resources: one ConfigMap and one log-only Job
 ~~~
 
-Điều kiện:
+Conditions:
 
-- Đồng bộ thủ công; không có auto-sync hoặc CI khác gửi operation.
-- Không đặt Replace/Force toàn Application.
-- Không bật server-side apply hoặc ApplyOutOfSyncOnly cho ca cơ bản.
-- Không dùng PVC, hệ thống ngoài, hook hoặc dữ liệu nghiệp vụ.
-- Namespace tồn tại hoặc có cơ chế CreateNamespace đã được kiểm tra.
-- Image minh họa có thể được tải và đáp ứng policy cluster.
-- Lưu revision của mỗi bước và UID trước khi đổi.
+- Manual sync; no auto-sync or other CI sending operations.
+- Do not set Application-wide `Replace`/`Force`.
+- Do not enable server-side apply or `ApplyOutOfSyncOnly` for the baseline cases.
+- Do not use PVCs, external systems, hooks, or business data.
+- The namespace exists or has a verified `CreateNamespace` mechanism.
+- The example image can be pulled and complies with cluster policies.
+- Record the revision of each step and the UID before changing.
 
-Bài không yêu cầu thực hiện lỗi trên hệ thống đang phục vụ. Nếu chưa có môi trường phù hợp, có thể phân tích thuật toán cùng manifest và lập bảng kỳ vọng trước khi thực hành.
+The lesson does not require reproducing errors on a live serving system. If no suitable environment is available, you can analyze the algorithm alongside the manifests and build an expectation table before practicing.
 
-Các lệnh sync phía dưới là triển khai thật trong lab. Xem Application, destination và diff trước khi chạy; không sao chép sang Application khác chỉ vì cùng có kind Job.
+The sync commands below perform real deployments in the lab. Inspect the Application, destination, and diff before running; do not copy them to another Application just because it also has kind `Job`.
 
-## 13. Baseline: tạo ConfigMap và Job lần đầu
+## 13. Baseline: Creating the ConfigMap and Job for the First Time
 
-Manifest nguồn ban đầu:
+Initial source manifest:
 
 ~~~yaml
 apiVersion: v1
@@ -316,9 +316,9 @@ spec:
             - echo lab-run-A
 ~~~
 
-Không đặt TTL cleanup để giữ Job cùng log phục vụ quan sát. Job chỉ ghi một dòng; nó không gửi request hoặc sửa dữ liệu ngoài cluster.
+Do not set TTL cleanup so the Job and its logs are retained for observation. The Job only prints one line; it sends no requests and modifies no data outside the cluster.
 
-Commit/push baseline A, kiểm tra nguồn và sync:
+Commit/push baseline A, verify the source, and sync:
 
 ~~~shell
 argocd app sync replace-force-lab --app-namespace argocd --prune=false --dry-run=false
@@ -326,30 +326,30 @@ kubectl -n replace-force-lab wait --for=condition=complete job/rerun-demo --time
 kubectl -n replace-force-lab logs job/rerun-demo
 ~~~
 
-Kiểm tra mã thoát từng lệnh. Baseline đạt khi Job hoàn tất và log có `lab-run-A`.
+Check the exit code of each command. The baseline passes when the Job completes and its log contains `lab-run-A`.
 
-Ghi UID:
+Record the UIDs:
 
 ~~~powershell
 $jobUidA = kubectl -n replace-force-lab get job rerun-demo -o jsonpath='{.metadata.uid}'
 if ($LASTEXITCODE -ne 0) {
-    throw 'Khong doc duoc UID Job baseline'
+    throw 'Could not read baseline Job UID'
 }
 
 $configMapUidA = kubectl -n replace-force-lab get configmap replace-marker -o jsonpath='{.metadata.uid}'
 if ($LASTEXITCODE -ne 0) {
-    throw 'Khong doc duoc UID ConfigMap baseline'
+    throw 'Could not read baseline ConfigMap UID'
 }
 
-Write-Output "Job UID ban dau: $jobUidA"
-Write-Output "ConfigMap UID ban dau: $configMapUidA"
+Write-Output "Initial Job UID: $jobUidA"
+Write-Output "Initial ConfigMap UID: $configMapUidA"
 ~~~
 
-Giữ hai giá trị hoặc ghi chúng vào hồ sơ thực hành trước bước kế tiếp.
+Keep both values or record them in your lab notes before the next step.
 
-## 14. Ca A: Replace trên trường cập nhật được
+## 14. Case A: `Replace` on an Updatable Field
 
-Trong nguồn, sửa ConfigMap:
+In the source, modify the ConfigMap:
 
 ~~~yaml
 apiVersion: v1
@@ -363,34 +363,34 @@ data:
   value: B
 ~~~
 
-Giữ nguyên Job baseline. Commit/push revision mới, xem diff rồi sync Application lab.
+Keep the baseline Job unchanged. Commit/push the new revision, inspect the diff, and sync the lab Application.
 
-Đọc lại:
+Read back:
 
 ~~~shell
 kubectl -n replace-force-lab get configmap replace-marker -o yaml
 argocd app get replace-force-lab --app-namespace argocd --show-operation -o yaml
 ~~~
 
-So sánh:
+Compare:
 
 ~~~powershell
 $configMapUidB = kubectl -n replace-force-lab get configmap replace-marker -o jsonpath='{.metadata.uid}'
 if ($LASTEXITCODE -ne 0) {
-    throw 'Khong doc duoc UID ConfigMap sau Replace'
+    throw 'Could not read ConfigMap UID after Replace'
 }
 
-Write-Output "UID truoc: $configMapUidA"
-Write-Output "UID sau: $configMapUidB"
+Write-Output "UID before: $configMapUidA"
+Write-Output "UID after: $configMapUidB"
 ~~~
 
-Với ConfigMap thường có field data cập nhật hợp lệ, kỳ vọng dữ liệu B và UID giữ nguyên. Nếu UID đổi, kiểm tra option/cờ rộng, thao tác đồng thời hoặc việc object đã bị xóa bởi thành phần khác trước khi kết luận Replace đơn lẻ luôn tái tạo.
+For a regular ConfigMap with a valid `data` field update, expect data `B` and an unchanged UID. If the UID changed, check broad options/flags, concurrent operations, or whether the object was deleted by another component before concluding that `Replace` alone always recreates.
 
-Ca này chứng minh cần đo danh tính object, không chỉ dựa vào tên phương thức.
+This case proves you must measure object identity, not just rely on the method name.
 
-## 15. Ca B: thay Pod template của Job bằng apply
+## 15. Case B: Changing the Job's Pod Template via Apply
 
-Giữ ConfigMap như ca trước. Sửa lệnh của Job trong Git:
+Keep the ConfigMap from the previous case. Modify the Job's command in Git:
 
 ~~~yaml
 command:
@@ -399,11 +399,11 @@ command:
   - echo lab-run-B
 ~~~
 
-Chưa thêm Replace hoặc Force vào Job. Commit/push rồi chạy sync thông thường trong lab.
+Do not add `Replace` or `Force` to the Job yet. Commit/push and run a normal sync in the lab.
 
-Với Job đã chạy của bài này, kỳ vọng thao tác cập nhật Pod template bị từ chối theo ràng buộc API. Đọc thông báo resource trong operation thay vì chỉ nhìn phase tổng.
+For the already-executed Job in this lesson, expect the Pod template update to be rejected by API constraints. Read the resource message in the operation rather than looking only at the overall phase.
 
-Kiểm chứng:
+Verify:
 
 ~~~shell
 argocd app get replace-force-lab --app-namespace argocd --show-operation -o yaml
@@ -411,13 +411,13 @@ kubectl -n replace-force-lab get job rerun-demo -o yaml
 kubectl -n replace-force-lab logs job/rerun-demo
 ~~~
 
-UID Job vẫn cần được đối chiếu với `$jobUidA`. Một operation thất bại không đồng nghĩa mọi resource trong Application giữ nguyên: những thao tác khác có thể đã hoàn tất. Lab phải ghi kết quả từng object.
+The Job UID must still be compared against `$jobUidA`. A failed operation does not mean every resource in the Application stayed unchanged: other operations may have completed. The lab must record results per object.
 
-Không tăng retry vô hạn cho lỗi immutable. Đó là khác biệt về vòng đời/validation, không phải một lỗi mạng tạm thời.
+Do not add infinite retries for an immutable error. It is a lifecycle/validation difference, not a transient network error.
 
-## 16. Ca C: chỉ Replace chưa bỏ được immutable
+## 16. Case C: `Replace` Alone Does Not Bypass Immutability
 
-Thêm annotation riêng trên Job:
+Add the annotation specifically on the Job:
 
 ~~~yaml
 metadata:
@@ -427,26 +427,26 @@ metadata:
     argocd.argoproj.io/sync-options: Replace=true
 ~~~
 
-Giữ Pod template yêu cầu `lab-run-B`, commit/push và sync. Kỳ vọng API vẫn có thể từ chối việc đổi Pod template của Job đã tồn tại; replace đơn lẻ không vô hiệu hóa quy tắc immutable.
+Keep the Pod template requesting `lab-run-B`, commit/push, and sync. Expect that the API can still reject changing the Pod template of an existing Job; `Replace` alone does not disable immutability rules.
 
-Đọc option có hiệu lực cùng message. Nếu Job lại được tạo mới, kiểm tra có Force ở live annotation, cờ operation hoặc một tác vụ khác đã xóa Job không. Đó là lý do bài bắt đầu từ Job không có option và đồng bộ thủ công.
+Read the effective options and message. If the Job was somehow recreated, check whether `Force` was present in a live annotation, an operation flag, or if another task deleted the Job. That is why the lesson started with a Job without options and manual sync.
 
-Ghi lại:
+Record:
 
-| Dữ liệu | Câu hỏi |
+| Data | Question |
 | --- | --- |
-| Target annotation | Có đúng chỉ Replace=true không |
-| Live annotation | Có Force=true còn sót không |
-| Operation/cờ CLI | Có bật force ở phạm vi rộng không |
-| UID | Có thực sự đổi không |
-| Kết quả API | Bị từ chối ở trường nào |
-| Log | Có lần chạy mới hay vẫn log cũ |
+| Target annotation | Is it strictly `Replace=true` only? |
+| Live annotation | Is there a leftover `Force=true`? |
+| Operation/CLI flags | Was force enabled at a broader scope? |
+| UID | Did it actually change? |
+| API result | On which field was it rejected? |
+| Logs | Is there a new run or still the old log? |
 
-Việc xem đầy đủ những dữ liệu này giúp phân biệt lỗi immutable với một phép tái tạo đã xảy ra mà người thực hành không nhận biết.
+Reviewing all of this data helps distinguish an immutability error from a recreation that occurred without the practitioner realizing it.
 
-## 17. Ca D: Force kết hợp Replace trên Job lab
+## 17. Case D: `Force` Combined with `Replace` on the Lab Job
 
-Đổi annotation Job tại nguồn thành:
+Change the Job annotation in the source to:
 
 ~~~yaml
 metadata:
@@ -456,7 +456,7 @@ metadata:
     argocd.argoproj.io/sync-options: Force=true,Replace=true
 ~~~
 
-Giữ nội dung Job chỉ ghi `lab-run-B`. Xem diff, xác nhận đúng một Job cần tái tạo và sync:
+Keep the Job body logging `lab-run-B`. Inspect the diff, confirm only the one Job needs recreation, and sync:
 
 ~~~shell
 argocd app sync replace-force-lab --app-namespace argocd --prune=false --dry-run=false
@@ -464,98 +464,98 @@ kubectl -n replace-force-lab wait --for=condition=complete job/rerun-demo --time
 kubectl -n replace-force-lab logs job/rerun-demo
 ~~~
 
-Đối chiếu UID:
+Compare UIDs:
 
 ~~~powershell
 $jobUidB = kubectl -n replace-force-lab get job rerun-demo -o jsonpath='{.metadata.uid}'
 if ($LASTEXITCODE -ne 0) {
-    throw 'Khong doc duoc UID Job sau Force Replace'
+    throw 'Could not read Job UID after Force Replace'
 }
 if ($jobUidB -eq $jobUidA) {
-    throw 'Chua co bang chung Job duoc tai tao: UID van nhu baseline'
+    throw 'No evidence Job was recreated: UID is still the same as baseline'
 }
 
-Write-Output "Job cu: $jobUidA"
-Write-Output "Job moi: $jobUidB"
+Write-Output "Old Job: $jobUidA"
+Write-Output "New Job: $jobUidB"
 ~~~
 
-Kết quả mong đợi: Job cùng tên có UID mới, được chạy với lệnh B và có kết quả phù hợp. Kiểm tra thêm Pod mới và ownerReferences trỏ UID Job mới.
+Expected result: the Job with the same name has a new UID, ran with command B, and produced the corresponding output. Also check the new Pod and that its `ownerReferences` point to the new Job UID.
 
-Đừng chỉ nhìn `status.succeeded: 1` rồi coi đó là lần chạy B. Trạng thái ấy cũng từng tồn tại ở Job A; UID và log của object hiện tại mới giúp đối chiếu.
+Do not merely look at `status.succeeded: 1` and treat it as run B. That status also existed on Job A; the current object's UID and logs are what allow verification.
 
-Các ví dụ là hướng dẫn thực hành, không phải báo cáo một cluster đã được chạy sẵn.
+The examples are hands-on instructions, not a report from a pre-run cluster.
 
-## 18. Chạy lại cùng manifest có ý nghĩa gì
+## 18. What Re-Running the Same Manifest Means
 
-Trong lab thủ công, có thể thực hiện thêm một lần sync toàn Application với Job Force/Replace vẫn được đưa vào xử lý. Ghi UID trước/sau và log.
+In the manual lab, you can perform another full Application sync while the `Force`/`Replace` Job is still included in processing. Record the before/after UIDs and logs.
 
-Nếu Job được tái tạo, đây là một lần chạy mới dù câu lệnh không đổi. Trong công việc thật, tác dụng có thể gồm gửi email lặp, nạp dữ liệu trùng, chạy migration lại hoặc gọi API thêm lần nữa.
+If the Job is recreated, this is a new run even though the command did not change. In real work, side effects can include sending duplicate emails, loading duplicate data, re-running migrations, or calling an API again.
 
-Một tác vụ chấp nhận chạy lại cần có thiết kế phù hợp: idempotency key, trạng thái hoàn tất được lưu, transaction, kiểm tra phiên bản hoặc cơ chế tương đương của hệ thống. Annotation Force không cung cấp những đảm bảo đó.
+A task that tolerates re-execution needs proper design: idempotency keys, persisted completion state, transactions, version checks, or an equivalent system mechanism. The `Force` annotation does not provide those guarantees.
 
-Ngược lại, nếu scope hoặc ApplyOutOfSyncOnly làm resource không được xử lý, không kỳ vọng cứ có annotation là Job tự chạy theo đồng hồ. Nó vẫn là phần của một operation và kế hoạch thực thi.
+Conversely, if scope or `ApplyOutOfSyncOnly` prevents the resource from being processed, do not expect the annotation alone to make the Job run automatically on a schedule. It remains part of an operation and execution plan.
 
-Nếu mục tiêu là tác vụ định kỳ, cân nhắc CronJob hoặc hệ thống workflow. Nếu mục tiêu là bước của phát hành, cân nhắc hook cùng thứ tự và cleanup. Lựa chọn cần dựa trên vòng đời công việc.
+If the goal is a periodic task, consider a `CronJob` or workflow system. If the goal is a release step, consider a hook with appropriate ordering and cleanup. The choice must be based on the task lifecycle.
 
-## 19. Thu hồi option sau bài lab hoặc thao tác một lần
+## 19. Revoking Options After the Lab or One-Time Operations
 
-Nếu Force/Replace chỉ phục vụ một lần tái tạo, không để annotation tồn tại vô thời hạn mà không có chủ đích.
+If `Force`/`Replace` was only for a single recreation, do not leave the annotation in place indefinitely without intent.
 
-Trình tự thu hồi:
+Revocation sequence:
 
-1. Giữ chế độ thủ công để kiểm soát lần sync tiếp theo.
-2. Gỡ option khỏi nguồn có thẩm quyền và kiểm tra manifest render.
-3. Xác nhận không còn Replace/Force cấp Application hoặc cờ operation dự kiến.
-4. Đọc annotation còn trên live Job.
-5. Nếu phiên bản xét live annotation, thu hồi phần live tương ứng trước sync không tái tạo tiếp.
-6. Sync theo phương thức đã chọn và đối chiếu UID.
+1. Keep manual sync mode to control the next sync.
+2. Remove the option from the authoritative source and inspect the rendered manifest.
+3. Confirm no Application-level `Replace`/`Force` or planned operation flags remain.
+4. Read the annotations remaining on the live Job.
+5. If your version considers live annotations, revoke the corresponding live annotation before the next non-recreating sync.
+6. Sync using the chosen method and compare UIDs.
 
-Trong lab, key trên Job chỉ chứa hai option đã thêm. Sau khi nguồn đã được sửa, có thể xóa đúng annotation live đó:
+In the lab, the key on the Job contains only the two added options. After the source is fixed, you can remove that specific live annotation:
 
 ~~~shell
 kubectl -n replace-force-lab annotate job rerun-demo argocd.argoproj.io/sync-options-
 ~~~
 
-Lệnh trên sửa live Job cụ thể. Chỉ dùng nguyên dạng khi key thực sự không chứa option khác cần giữ. Trong hệ thống thật, đọc và cập nhật nội dung key sao cho bảo toàn những lựa chọn còn có chủ đích.
+The command above modifies that specific live Job. Only use it as written when the key genuinely contains no other options that must be kept. In a real system, read and update the key contents to preserve intentional choices.
 
-Không chỉ đặt target `Force=false` rồi bỏ qua một `Force=true` còn trên live nếu phiên bản kết hợp theo cách vẫn xét giá trị live. Kiểm chứng sau thu hồi bằng manifest, live object và operation.
+Do not merely set target `Force=false` and ignore a `Force=true` remaining on live if your version combines options in a way that still evaluates the live value. Verify after revocation using the manifest, live object, and operation.
 
-Để kiểm tra không tái tạo, có thể thay một label ở metadata Job, giữ nguyên Pod template rồi sync theo cách bình thường. UID cần giữ nguyên nếu chỉ có cập nhật hợp lệ và không còn luồng tái tạo khác.
+To verify non-recreation, you can change a label in the Job metadata, keep the Pod template unchanged, and sync normally. The UID should remain unchanged if there is only a valid update and no other recreation path remains.
 
-## 20. Phân biệt thu hồi option với khôi phục tài nguyên
+## 20. Distinguishing Option Revocation from Resource Recovery
 
-Gỡ Force/Replace chỉ thay cách xử lý những operation sau. Nó không khôi phục:
+Removing `Force`/`Replace` only changes how subsequent operations are handled. It does not restore:
 
-- UID của object đã xóa.
-- Status hoặc lịch sử chạy của Job cũ.
-- Pod/log đã được cleanup.
-- Dữ liệu bị tác vụ xóa hoặc ghi.
-- IP hay định danh được hệ thống ngoài cấp lại.
-- Resource phụ thuộc đã bị garbage collection.
+- The UID of a deleted object.
+- Status or run history of the old Job.
+- Cleaned-up Pods/logs.
+- Data deleted or written by the task.
+- IPs or identities reallocated by external systems.
+- Dependent resources already removed by garbage collection.
 
-Nếu bản mới tạo thất bại sau khi bản cũ mất, cần kiểm kê trạng thái hiện tại rồi chọn phục hồi bằng manifest hợp lệ, backup hoặc quy trình của controller tương ứng.
+If creating the new instance fails after the old one is lost, inventory the current state and choose recovery via a valid manifest, backup, or the corresponding controller's procedure.
 
-Không sửa UID hay ownerReferences thủ công để giả lập một object cũ. Những định danh ấy tham gia cơ chế quản lý của Kubernetes và cần được tạo/thiết lập đúng theo API cùng controller.
+Do not manually edit UID or `ownerReferences` to fake an old object. Those identifiers participate in Kubernetes management mechanisms and must be created/set properly by the API and controllers.
 
-Một revert Git có thể đưa desired manifest về bản trước nhưng vẫn tạo object mới hoặc chạy lại công việc. Với dữ liệu ngoài, rollback cấu hình và rollback dữ liệu là hai vấn đề khác nhau.
+A Git revert can bring the desired manifest back to a previous version, yet still create a new object or re-run a task. For external data, configuration rollback and data rollback are two different problems.
 
-## 21. Chẩn đoán kết quả không như dự kiến
+## 21. Diagnosing Unexpected Results
 
-| Hiện tượng | Cần kiểm tra |
+| Symptom | What to Check |
 | --- | --- |
-| Replace vẫn lỗi immutable | API có cho phép cập nhật trường đó không |
-| Force với SSA không tạo UID mới | Có Replace không; có đang nhầm force-conflicts không |
-| Gỡ option Git nhưng vẫn tái tạo | Live annotation, cờ operation, option cấp Application |
-| Prune=false nhưng object bị xóa | Nhánh tái tạo, hook cleanup hoặc controller khác |
-| Job cùng tên nhưng không thấy log mới | UID, Pod owner, command render và trạng thái thật |
-| Xóa xong nhưng tạo không được | Admission, quota, quyền, manifest và tài nguyên phụ thuộc |
-| Resource còn Terminating | Finalizer, controller cleanup, quan hệ phụ thuộc |
-| Application Synced nhưng workload chưa chạy | Health, image, scheduling và controller status |
-| Resource không chạy lại | Có bị scope hoặc ApplyOutOfSyncOnly bỏ qua không |
-| Nhiều object bị tác động ngoài ý định | Option/cờ được đặt ở phạm vi rộng |
+| `Replace` still fails on immutability | Does the API allow updating that field? |
+| `Force` with SSA does not create a new UID | Is `Replace` present? Are you confusing `force-conflicts`? |
+| Removed option in Git but still recreates | Live annotations, operation flags, Application-level options |
+| `Prune=false` yet object was deleted | Recreation branch, hook cleanup, or another controller |
+| Same-named Job without new logs | UID, Pod owner, rendered command, and actual status |
+| Deleted successfully but creation fails | Admission, quota, permissions, manifest, and dependent resources |
+| Resource stuck `Terminating` | Finalizers, controller cleanup, dependency relationships |
+| Application `Synced` yet workload not running | Health, image, scheduling, and controller status |
+| Resource does not re-run | Was it skipped by scope or `ApplyOutOfSyncOnly`? |
+| Multiple objects affected unintentionally | Option/flag configured at a broad scope |
 
-Đọc lỗi cụ thể trước khi thêm nhiều option cùng lúc. Khi thay một biến mỗi lượt và ghi UID, bạn có thể xác định chính xác phương thức nào tạo ra kết quả.
+Read the exact error before adding multiple options at once. When you change one variable per run and record the UID, you can pinpoint exactly which method produced the result.
 
-Bài hoàn thành khi có bảng so sánh apply, replace và force replace; có bằng chứng UID cho ConfigMap/Job; giải thích được giới hạn với SSA, immutable, prune và dữ liệu; đồng thời đã thu hồi option thử nghiệm theo kế hoạch.
+The lesson is complete when you have a comparison table for apply, replace, and force replace; UID evidence for ConfigMap/Job; an explanation of limits with SSA, immutability, prune, and data; and have revoked the test options according to plan.
 
-Lựa chọn phù hợp là lựa chọn có lý do về vòng đời, phạm vi được kiểm soát và bằng chứng sau thực hiện. Một operation Succeeded chỉ là một phần của kết quả cần đánh giá.
+An appropriate choice is one backed by lifecycle rationale, controlled scope, and post-execution evidence. A `Succeeded` operation is only one part of the outcome that must be evaluated.

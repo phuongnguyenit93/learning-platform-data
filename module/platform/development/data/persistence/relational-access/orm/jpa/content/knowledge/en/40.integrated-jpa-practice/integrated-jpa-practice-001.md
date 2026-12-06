@@ -1,89 +1,89 @@
-# Thiết kế mô hình khách hàng, đơn hàng, chi tiết và sản phẩm
+# Designing the Customer, Order, Order Item, and Product Model
 
 > **Module:** Data Persistence Relational Access ORM JPA  
-> **Chương:** Thực hành tổng hợp  
-> **Đề bài:** Thiết kế mô hình khách hàng, đơn hàng, chi tiết và sản phẩm
+> **Chapter:** Integrated Practice  
+> **Problem Statement:** Designing the Customer, Order, Order Item, and Product Model
 
-Một hệ thống bán hàng có bốn đối tượng cốt lõi: **khách hàng** (*Customer*), **đơn hàng** (*Order*), **chi tiết đơn hàng** (*OrderItem/OrderLine*) và **sản phẩm** (*Product*). Nếu chỉ nhìn giao diện, ta có thể nghĩ đơn hàng đơn giản là một danh sách sản phẩm. Nhưng khi thiết kế bằng Jakarta Persistence (JPA), cần trả lời thêm những câu hỏi quan trọng:
+A sales system has four core objects: **customer** (*Customer*), **order** (*Order*), **order item** (*OrderItem/OrderLine*), and **product** (*Product*). Looking only at the UI, one might think an order is simply a list of products. However, when designing with Jakarta Persistence (JPA), several additional important questions must be answered:
 
-- Khách hàng nào sở hữu đơn hàng?
-- Một sản phẩm xuất hiện trong nhiều đơn ra sao?
-- Số lượng và giá đơn vị thuộc sản phẩm hay chi tiết đơn?
-- Vì sao không ánh xạ đơn hàng với sản phẩm trực tiếp bằng `@ManyToMany`?
-- Giá và tên sản phẩm sau này thay đổi thì lịch sử giao dịch có bị thay đổi không?
-- Xóa chi tiết đơn hàng có được xóa sản phẩm không?
-- Hai khách cùng mua sản phẩm cuối cùng cần transaction và locking như thế nào?
-- Làm sao truy vấn danh sách đơn, chi tiết đơn, tổng tiền mà không gặp N+1 hoặc sai pagination?
-- Những bất biến nào thuộc domain, constraint nào thuộc DB, hành vi nào cần kiểm thử thực tế?
+- Which customer owns the order?
+- How does a product appear across multiple orders?
+- Do quantity and unit price belong to the product or to the order item?
+- Why should an order and a product not be mapped directly using `@ManyToMany`?
+- If the product's price and name change later, will transaction history be altered?
+- Should deleting an order item delete the product?
+- What transaction and locking strategy is needed when two customers buy the last remaining unit of a product at the same time?
+- How can we query order lists, order details, and totals without encountering N+1 queries or broken pagination?
+- Which invariants belong to the domain, which constraints belong to the DB, and which behaviors require actual testing?
 
-Bài thực hành này xây dựng một mô hình xuyên suốt: yêu cầu nghiệp vụ → ERD → entities/value objects → JPA mappings → schema SQL → use-case service → repository/read model → transaction/concurrency → kiểm thử. Đích đến không chỉ là làm `em.persist()` chạy được, mà là **giữ dữ liệu giao dịch đúng đắn theo thời gian**.
+This practice builds an end-to-end model: business requirements → ERD → entities/value objects → JPA mappings → SQL schema → use-case service → repository/read model → transaction/concurrency → testing. The goal is not merely to make `em.persist()` run, but to **keep transactional data accurate over time**.
 
-Các ví dụ dùng `jakarta.persistence.*`, Java `BigDecimal`, JUnit 5 và Spring `@Transactional`; phần DDL minh họa bằng PostgreSQL. Chính sách về thuế, khuyến mãi, hoàn tiền, vận chuyển và nhiều kho được để ở phần mở rộng. Các snippet có thể chia thành những file Java tương ứng trong dự án.
-
----
-
-## 1. Mục tiêu học tập
-
-Sau bài này, bạn có thể:
-
-1. Chuyển yêu cầu bán hàng thành bốn thực thể với trách nhiệm rõ ràng.
-2. Vẽ ERD và đánh dấu cardinality 1:N/N:1.
-3. Biết tại sao `OrderItem` là entity riêng, không chỉ là bảng nối vô danh.
-4. Phân biệt khóa chính kỹ thuật với business key như SKU và orderNumber.
-5. Xác định owning side, inverse side và `mappedBy` trong JPA.
-6. Quyết định cascade và orphanRemoval theo vòng đời nghiệp vụ.
-7. Không cascade REMOVE tới Customer hoặc Product dùng chung.
-8. Dùng Money/BigDecimal thay vì double cho giá bán.
-9. Lưu snapshot giá, SKU và tên sản phẩm trên OrderItem.
-10. Xây domain invariants cho quantity, currency, trùng sản phẩm và trạng thái đơn.
-11. Phân biệt CustomerOrder aggregate root với Product catalog.
-12. Tạo mapping `@ManyToOne`, `@OneToMany`, `@Embedded`, `@Version` đúng vai trò.
-13. Viết migration SQL gồm primary keys, foreign keys, UNIQUE, CHECK và indexes.
-14. Dùng transaction cho tạo đơn và đặt đơn.
-15. Hiểu optimistic locking, concurrency và vấn đề oversell.
-16. Biết giới hạn của `@Version` trên root khi chỉ sửa child collections.
-17. Thiết kế API/repository đọc danh sách đơn bằng DTO.
-18. Tránh N+1 và collection-fetch pagination sai.
-19. Biết vì sao nên vô hiệu hóa Product/Customer thay vì xóa lịch sử.
-20. Kiểm thử domain không DB và mapping với `flush/clear/find`.
-21. Kiểm thử tồn kho dưới hai transactions cạnh tranh.
-22. Giải thích được các lựa chọn thiết kế và hướng mở rộng sau này.
+The examples use `jakarta.persistence.*`, Java `BigDecimal`, JUnit 5, and Spring `@Transactional`; DDL examples are illustrated in PostgreSQL. Policies for tax, promotions, refunds, shipping, and multiple warehouses are left for extensions. The snippets can be split into corresponding Java files in a project.
 
 ---
 
-## 2. Yêu cầu nghiệp vụ của bài thực hành
+## 1. Learning Objectives
 
-Giả sử hệ thống bán sách và phụ kiện:
+After this lesson, you will be able to:
 
-1. Một khách có ID, email duy nhất, tên và trạng thái hoạt động.
-2. Một sản phẩm có ID, SKU duy nhất, tên, giá hiện tại, số lượng tồn và trạng thái hoạt động.
-3. Một khách có thể tạo nhiều đơn hàng.
-4. Mỗi đơn thuộc đúng một khách.
-5. Đơn mới ở trạng thái `DRAFT` và có thể tạm thời rỗng.
-6. Một đơn có nhiều dòng hàng; mỗi dòng thuộc đúng một đơn.
-7. Một dòng tham chiếu đúng một sản phẩm và số lượng lớn hơn 0.
-8. Một sản phẩm có thể nằm trong nhiều đơn.
-9. Trong phiên bản bài này, một sản phẩm chỉ có **một dòng trên mỗi đơn**; muốn mua thêm thì đổi quantity.
-10. Khi thêm sản phẩm vào đơn, dòng hàng lưu giá, SKU và tên ở thời điểm thêm.
-11. Đơn đã `PLACED` không được âm thầm thay đổi item/quantity/price.
-12. Không được place đơn rỗng.
-13. Khi place, tồn kho bị trừ; không được âm.
-14. Nếu một sản phẩm thiếu hàng, không được commit một phần thay đổi của đơn.
-15. Khách bị vô hiệu hóa không được tạo đơn mới.
-16. Sản phẩm ngừng bán không được thêm vào đơn mới.
-17. Lịch sử đơn vẫn phải đọc được sau khi catalog hoặc profile thay đổi.
-
-### 2.1. Những điều chưa giải quyết
-
-Bài chưa triển khai thuế, giảm giá, shipper, payment gateway, hoàn tiền, đa kho, giá theo thời điểm checkout, địa chỉ giao hàng hay xóa dữ liệu cá nhân theo chính sách cụ thể. Đây là các use case bổ sung, không nên âm thầm đoán rồi nhét tất cả vào một `Order` entity.
-
-### 2.2. Quy tắc phải viết trước annotation
-
-Nếu chưa biết đơn có cho phép nhiều dòng cùng sản phẩm hay không, việc thêm UNIQUE(order_id,product_id) có thể sai ngay từ đầu. Nếu chưa quyết định giá được khóa ở thời điểm thêm hay lúc checkout, không thể thiết kế item price snapshot hoàn chỉnh.
+1. Translate sales requirements into four entities with clear responsibilities.
+2. Draw an ERD and mark 1:N/N:1 cardinalities.
+3. Understand why `OrderItem` is a separate entity rather than just an anonymous join table.
+4. Distinguish technical primary keys from business keys such as SKU and orderNumber.
+5. Identify the owning side, inverse side, and `mappedBy` in JPA.
+6. Decide on cascade and orphanRemoval according to the business lifecycle.
+7. Avoid cascading REMOVE to shared Customer or Product entities.
+8. Use Money/BigDecimal instead of double for selling prices.
+9. Store snapshots of price, SKU, and product name on OrderItem.
+10. Build domain invariants for quantity, currency, duplicate products, and order status.
+11. Distinguish the CustomerOrder aggregate root from the Product catalog.
+12. Create `@ManyToOne`, `@OneToMany`, `@Embedded`, and `@Version` mappings with proper roles.
+13. Write SQL migrations including primary keys, foreign keys, UNIQUE, CHECK, and indexes.
+14. Use transactions for creating and placing orders.
+15. Understand optimistic locking, concurrency, and the oversell problem.
+16. Recognize the limitation of `@Version` on the root when only child collections are modified.
+17. Design APIs/repositories to read order lists using DTOs.
+18. Avoid N+1 queries and incorrect collection-fetch pagination.
+19. Know why Product/Customer should be deactivated rather than deleting history.
+20. Test domain logic without a DB and test mappings with `flush/clear/find`.
+21. Test inventory under two competing transactions.
+22. Explain design choices and future extension directions.
 
 ---
 
-## 3. Sơ đồ ERD
+## 2. Business Requirements of the Practice
+
+Suppose the system sells books and accessories:
+
+1. A customer has an ID, a unique email, a name, and an active status.
+2. A product has an ID, a unique SKU, a name, a current price, a stock quantity, and an active status.
+3. A customer can create multiple orders.
+4. Each order belongs to exactly one customer.
+5. A new order starts in the `DRAFT` status and may temporarily be empty.
+6. An order has multiple order items; each item belongs to exactly one order.
+7. An order item references exactly one product and has a quantity greater than 0.
+8. A product can appear in multiple orders.
+9. In this version of the practice, a product has only **one line per order**; to buy more, change the quantity.
+10. When adding a product to an order, the line stores the price, SKU, and name at the time of addition.
+11. An order that is already `PLACED` must not have its items/quantities/prices silently modified.
+12. An empty order cannot be placed.
+13. When placing an order, stock is deducted; it must never become negative.
+14. If one product lacks stock, partial changes to the order must not be committed.
+15. A deactivated customer cannot create new orders.
+16. A discontinued product cannot be added to new orders.
+17. Order history must remain readable after the catalog or profile changes.
+
+### 2.1. Unresolved Scope
+
+This lesson does not yet implement taxes, discounts, shippers, payment gateways, refunds, multi-warehouse inventory, checkout-time pricing, shipping addresses, or personal data erasure under specific policies. These are additional use cases and should not be silently guessed and crammed into a single `Order` entity.
+
+### 2.2. Rules Must Be Written Before Annotations
+
+If you do not yet know whether an order allows multiple lines for the same product, adding UNIQUE(order_id,product_id) can be wrong from the start. If you have not decided whether the price is locked at add-to-cart time or at checkout time, you cannot design a complete item price snapshot.
+
+---
+
+## 3. ERD Diagram
 
 ```text
 +--------------------+
@@ -132,60 +132,60 @@ UNIQUE(order_id, line_number)
 
 ### 3.1. Cardinality
 
-| Quan hệ | Ý nghĩa | FK |
+| Relationship | Meaning | FK |
 |---|---|---|
-| Customer 1:N CustomerOrder | Một khách có nhiều đơn; mỗi đơn thuộc một khách | customer_orders.customer_id |
-| CustomerOrder 1:N OrderItem | Một đơn có nhiều dòng; mỗi dòng thuộc một đơn | order_items.order_id |
-| Product 1:N OrderItem | Một sản phẩm xuất hiện ở nhiều dòng thuộc nhiều đơn | order_items.product_id |
+| Customer 1:N CustomerOrder | One customer has many orders; each order belongs to one customer | customer_orders.customer_id |
+| CustomerOrder 1:N OrderItem | One order has many lines; each line belongs to one order | order_items.order_id |
+| Product 1:N OrderItem | One product appears in many lines across many orders | order_items.product_id |
 
-### 3.2. Quan hệ Order–Product có vẻ N:N
+### 3.2. Why the Order–Product Relationship Looks Like N:N
 
-Nhìn theo business, nhiều Orders chứa nhiều Products. Nhưng mối liên hệ có **quantity, unitPrice, snapshot, lineNumber**, nên cần entity trung gian `OrderItem`.
+From a business perspective, many Orders contain many Products. However, the link carries **quantity, unitPrice, snapshot, and lineNumber**, so an intermediate entity `OrderItem` is required.
 
-### 3.3. Vì sao chọn customer_orders thay vì order?
+### 3.3. Why Choose customer_orders Instead of order?
 
-`ORDER` là một SQL keyword phổ biến; tên bảng `customer_orders` tránh phải quote identifier và giảm rủi ro portability.
+`ORDER` is a common SQL keyword; naming the table `customer_orders` avoids quoting identifiers and reduces portability risks.
 
 ---
 
-## 4. Tại sao không dùng @ManyToMany trực tiếp?
+## 4. Why Not Use @ManyToMany Directly?
 
-Một mapping ban đầu:
+An initial mapping:
 
 ```java
 @ManyToMany
 private Set<Product> products = new HashSet<>();
 ```
 
-chỉ biểu diễn rằng Order có Product nào. Nó không diễn đạt:
+only represents which Products an Order has. It cannot express:
 
-- Mua bao nhiêu đơn vị?
-- Giá từng đơn vị khi mua là bao nhiêu?
-- Thứ tự dòng hiển thị là gì?
-- Tên/SKU trên hóa đơn cũ là gì?
-- Có discount/tax/warehouse khác nhau trên từng dòng không?
+- How many units are purchased?
+- What was the unit price at the time of purchase?
+- What is the display line order?
+- What were the name/SKU on the old invoice?
+- Are there different discounts/taxes/warehouses per line?
 
-Vì vậy nên thiết kế:
+Therefore, you should design it as:
 
 ```text
 CustomerOrder --< OrderItem >-- Product
 ```
 
-### 4.1. OrderItem là association entity
+### 4.1. OrderItem Is an Association Entity
 
-Nó có ID/lifecycle và dữ liệu riêng. `order_id`, `product_id` định danh quan hệ; `quantity` và `unitPrice` định nghĩa giao dịch.
+It has its own ID/lifecycle and data. `order_id` and `product_id` identify the relationship; `quantity` and `unitPrice` define the transaction.
 
-### 4.2. Composite key hay surrogate key?
+### 4.2. Composite Key or Surrogate Key?
 
-Có thể dùng `@EmbeddedId(orderId,productId)` nếu một sản phẩm duy nhất trong mỗi đơn. Bài chọn `OrderItem.id Long` riêng và DB UNIQUE(order_id,product_id). Điều này đơn giản khi tham chiếu/đổi policy sau này.
+You can use `@EmbeddedId(orderId,productId)` if a product is unique per order. This lesson chooses a separate `OrderItem.id Long` and DB UNIQUE(order_id,product_id). This keeps referencing and changing policies later simpler.
 
-### 4.3. Nếu sau này cho phép hai dòng cùng Product
+### 4.3. If Two Lines for the Same Product Are Allowed Later
 
-Ví dụ cùng SKU nhưng được lấy từ hai kho hoặc có chiết khấu khác nhau: phải thay domain duplicate policy và UNIQUE constraint. Không chỉ xóa validate Java mà quên migration.
+For example, the same SKU fulfilled from two warehouses or with different discounts: you must change both the domain duplicate policy and the UNIQUE constraint. Do not just remove Java validation and forget the migration.
 
 ---
 
-## 5. Xác định aggregate root và vòng đời
+## 5. Identifying the Aggregate Root and Lifecycle
 
 ```text
 Customer --------------------.
@@ -206,54 +206,54 @@ Customer --------------------.
                          independent
 ```
 
-### 5.1. Customer và Product tồn tại độc lập
+### 5.1. Customer and Product Exist Independently
 
-Xóa một OrderItem không được xóa Product. Xóa một Order không được xóa Customer. Không đặt cascade REMOVE vào hai reference này.
+Deleting an OrderItem must not delete the Product. Deleting an Order must not delete the Customer. Do not put cascade REMOVE on these two references.
 
-### 5.2. OrderItem phụ thuộc Order
+### 5.2. OrderItem Depends on Order
 
-Dòng hàng không có ý nghĩa ngoài Order trong mô hình. `CascadeType.ALL` và `orphanRemoval=true` trên `CustomerOrder.items` phù hợp khi chỉ thay đổi qua aggregate methods.
+An order item has no meaning outside an Order in this model. `CascadeType.ALL` and `orphanRemoval=true` on `CustomerOrder.items` are appropriate when modifications only go through aggregate methods.
 
-### 5.3. Domain ownership khác association owning side
+### 5.3. Domain Ownership Differs from Association Owning Side
 
-JPA owning side là phía ghi khóa ngoại; ở OrderItem, các field `order`/`product` với `@ManyToOne` giữ FK. Business lifecycle ownership lại thuộc CustomerOrder, không thuộc Product.
+The JPA owning side is the side that writes the foreign key; in OrderItem, the `order`/`product` fields with `@ManyToOne` hold the FKs. Business lifecycle ownership, however, belongs to CustomerOrder, not Product.
 
-### 5.4. Aggregate không thay transaction
+### 5.4. An Aggregate Does Not Replace a Transaction
 
-Nó bảo vệ bất biến nội bộ, còn cập nhật tồn kho của Product và chuyển trạng thái Order phải được phối hợp bằng transaction.
+It protects internal invariants, whereas updating Product stock and transitioning Order status must be coordinated by a transaction.
 
 ---
 
-## 6. Khóa chính, business key và trạng thái xóa
+## 6. Primary Keys, Business Keys, and Deletion States
 
-| Entity | PK | Business key | Ghi chú |
+| Entity | PK | Business key | Notes |
 |---|---|---|---|
-| Customer | Long IDENTITY | email normalized | Email có thể thay đổi |
-| Product | Long IDENTITY | SKU | Catalog reference ổn định |
-| CustomerOrder | Long IDENTITY | orderNumber | Dùng đối soát/idempotency |
-| OrderItem | Long IDENTITY | orderId+productId theo policy | UNIQUE ở DB |
+| Customer | Long IDENTITY | normalized email | Email can change |
+| Product | Long IDENTITY | SKU | Stable catalog reference |
+| CustomerOrder | Long IDENTITY | orderNumber | Used for reconciliation/idempotency |
+| OrderItem | Long IDENTITY | orderId+productId per policy | UNIQUE in DB |
 
-### 6.1. Không dùng email làm PK
+### 6.1. Do Not Use Email as the PK
 
-Email thay đổi sẽ khó chịu khi có hàng nghìn Orders tham chiếu. Surrogate ID ít biến động hơn.
+Changing an email becomes painful when thousands of Orders reference it. A surrogate ID is less volatile.
 
-### 6.2. Không hard-code ID=1 trong test
+### 6.2. Do Not Hard-Code ID=1 in Tests
 
-Sequence/IDENTITY không bảo đảm liên tục, đặc biệt khi có transaction rollback hoặc test chạy song song.
+Sequence/IDENTITY does not guarantee contiguous values, especially when transactions roll back or tests run in parallel.
 
-### 6.3. Customer/Product nên deactivate
+### 6.3. Customer/Product Should Be Deactivated
 
-Giữ foreign keys và lịch sử đơn. `active=false` cấm giao dịch mới theo domain policy, không xóa giao dịch cũ. Quyền xóa/ẩn danh PII cần một chính sách riêng.
+Preserve foreign keys and order history. `active=false` forbids new transactions under domain policy without deleting old transactions. The right to erase/anonymize PII requires a separate policy.
 
-### 6.4. Idempotency không chỉ là UNIQUE
+### 6.4. Idempotency Is Not Just UNIQUE
 
-`UNIQUE(order_number)` bảo vệ trùng mã, nhưng API tạo đơn còn phải quy định response khi request cùng idempotency key được gửi lại sau timeout; không tạo thêm một đơn mới chỉ vì client retry.
+`UNIQUE(order_number)` protects against duplicate codes, but the order-creation API must also define the response when a request with the same idempotency key is resent after a timeout; do not create another order just because the client retried.
 
 ---
 
-## 7. Value object Money và BigDecimal
+## 7. Value Object Money and BigDecimal
 
-Không dùng `double` làm nguồn số tiền chính xác. Một Money gồm amount và currency.
+Do not use `double` as an exact monetary source. A Money object consists of amount and currency.
 
 ```java
 package demo.shop.domain;
@@ -346,25 +346,25 @@ public class Money {
 }
 ```
 
-### 7.1. Chính sách scale trong bài
+### 7.1. Scale Policy in This Lesson
 
-Ví dụ chọn 2 chữ số thập phân; một số tiền tệ như VND hoặc hệ thống tính thuế cần scale/rounding khác. Không áp scale=2 cho mọi domain mà chưa có yêu cầu nghiệp vụ.
+The example chooses 2 decimal places; some currencies like VND or tax calculation systems require different scales/rounding. Do not apply scale=2 to every domain without business requirements.
 
-### 7.2. Money có equality theo giá trị
+### 7.2. Money Has Value-Based Equality
 
-Hai Money `10.0 USD` và `10.00 USD` trở thành cùng scale 2, nên bằng nhau qua `equals`. Entity với generated ID có equality/identity concerns khác.
+Two Money instances `10.0 USD` and `10.00 USD` normalize to the same scale of 2, so they are equal via `equals`. Entities with generated IDs have different equality/identity concerns.
 
-### 7.3. Không cộng nhầm currency
+### 7.3. Never Add Mismatched Currencies
 
-`10 USD + 10 EUR` không phải `20 USD`. Order trong ví dụ buộc mọi Items có cùng currency; một hệ đa tiền tệ cần tỷ giá và snapshot conversion cụ thể.
+`10 USD + 10 EUR` is not `20 USD`. Orders in this example require all Items to share the same currency; a multi-currency system needs explicit exchange rates and conversion snapshots.
 
-### 7.4. JPA @Embeddable không tự xác minh schema
+### 7.4. JPA @Embeddable Does Not Verify the Schema by Itself
 
-Unit test `Money.plus` chứng minh phép tính. Integration test `persist/flush/clear/find` chứng minh amount/currency được lưu đúng.
+Unit testing `Money.plus` proves the arithmetic. An integration test with `persist/flush/clear/find` proves amount/currency are persisted properly.
 
 ---
 
-## 8. Entity Customer
+## 8. Customer Entity
 
 ```java
 package demo.shop.domain;
@@ -440,21 +440,21 @@ public class Customer {
 }
 ```
 
-### 8.1. Vì sao không bắt buộc có `Customer.orders`?
+### 8.1. Why Is `Customer.orders` Not Mandatory?
 
-Quan hệ đã tồn tại nhờ `CustomerOrder.customer`. Một list Orders trên Customer có thể kéo hàng nghìn records vào persistence context; với trang lịch sử nên query/paginate từ CustomerOrder repository.
+The relationship already exists via `CustomerOrder.customer`. An Orders list on Customer could pull thousands of records into the persistence context; for history pages, query/paginate from the CustomerOrder repository instead.
 
-### 8.2. Validate email ở ví dụ chỉ tối thiểu
+### 8.2. Email Validation in This Example Is Minimal
 
-`contains("@")` không phải email validator production. Hệ thật cần policy về Unicode, case, normalization và uniqueness/collation của database. Không coi logic minh họa này là chuẩn xác thực đầy đủ.
+`contains("@")` is not a production email validator. A real system needs policies for Unicode, casing, normalization, and database uniqueness/collation. Do not treat this illustrative logic as a complete validation standard.
 
-### 8.3. Deactivate thay vì remove
+### 8.3. Deactivate Instead of Remove
 
-Khách không được tạo Order mới khi inactive, nhưng Order lịch sử vẫn cần hiển thị. Khi có nghĩa vụ xóa dữ liệu cá nhân, thiết kế anonymization hoặc tách PII khỏi records phù hợp.
+Inactive customers cannot create new Orders, yet historical Orders must still be displayable. When personal data deletion obligations apply, design anonymization or separate PII from records appropriately.
 
 ---
 
-## 9. Entity Product
+## 9. Product Entity
 
 ```java
 package demo.shop.domain;
@@ -571,25 +571,25 @@ public class Product {
 }
 ```
 
-### 9.1. Product mô tả catalog hiện tại
+### 9.1. Product Describes the Current Catalog
 
-Giá và tên có thể thay đổi. Lịch sử OrderItem không được tính dựa vào currentPrice/name khi hiển thị hóa đơn.
+Price and name can change. Historical OrderItem calculations must not rely on currentPrice/name when rendering invoices.
 
-### 9.2. Không ánh xạ Product.orderItems nếu không cần
+### 9.2. Do Not Map Product.orderItems Unless Needed
 
-Lịch sử bán sản phẩm có thể được query qua OrderItem; tránh collection lớn không cần thiết trên Product.
+Product sales history can be queried via OrderItem; avoid unnecessary large collections on Product.
 
-### 9.3. Tồn kho là mô hình đơn giản
+### 9.3. Stock Is a Simplified Model
 
-`stockQuantity` minh họa sản phẩm tại một kho và trừ khi đặt đơn. Hệ thống thật có thể có InventoryItem/StockReservation/Warehouse và ledger để xử lý nhiều kho, returns, holds hoặc expiry.
+`stockQuantity` illustrates a product in a single warehouse, deducted when placing an order. Real systems may have InventoryItem/StockReservation/Warehouse and ledgers to handle multiple warehouses, returns, holds, or expirations.
 
-### 9.4. @Version quan trọng
+### 9.4. @Version Is Important
 
-Nếu mọi thay đổi tồn kho đi qua versioned JPA updates, provider có thể phát hiện stale concurrent modifications. Nhưng phải bảo đảm các writers native SQL/batch jobs không bỏ qua versioning contract.
+If all stock modifications go through versioned JPA updates, the provider can detect stale concurrent modifications. However, ensure native SQL writers or batch jobs do not bypass the versioning contract.
 
 ---
 
-## 10. Enum trạng thái đơn hàng
+## 10. Order Status Enum
 
 ```java
 package demo.shop.domain;
@@ -615,21 +615,21 @@ public enum OrderStatus {
   future flows: shipment/payment/cancel
 ```
 
-### 10.1. DRAFT được rỗng, PLACED không được rỗng
+### 10.1. DRAFT Can Be Empty, PLACED Cannot Be Empty
 
-Đó là domain invariant. Một CHECK trên một row Order không đủ để đếm child rows đơn giản; cần domain/service/transaction rules và test phù hợp.
+That is a domain invariant. A CHECK constraint on a single Order row cannot easily count child rows; appropriate domain/service/transaction rules and tests are needed.
 
-### 10.2. Vì sao chưa thêm CANCELLED?
+### 10.2. Why Not Add CANCELLED Yet?
 
-Hủy một đơn đã đặt có thể phải nhập lại tồn, hủy thanh toán và vận chuyển. Thêm enum mà không định nghĩa transition/compensation dễ phá dữ liệu.
+Cancelling a placed order may require restocking inventory, cancelling payments, and cancelling shipments. Adding an enum value without defining transitions/compensation easily corrupts data.
 
 ### 10.3. EnumType.STRING
 
-Lưu `"DRAFT"` và `"PLACED"` thay vì ordinal giúp dễ kiểm lịch sử và migrations hơn, nhưng khi đổi tên enum vẫn cần data migration.
+Storing `"DRAFT"` and `"PLACED"` instead of ordinals makes inspecting history and migrations easier, though renaming an enum value still requires data migration.
 
 ---
 
-## 11. Entity OrderItem
+## 11. OrderItem Entity
 
 ```java
 package demo.shop.domain;
@@ -746,29 +746,29 @@ public class OrderItem {
 }
 ```
 
-### 11.1. Chụp dữ liệu giao dịch
+### 11.1. Capturing Transaction Data
 
-`unitPrice`, `skuSnapshot` và `nameSnapshot` được lưu trên OrderItem khi tạo dòng. Product giá/tên mới không sửa các trường snapshot.
+`unitPrice`, `skuSnapshot`, and `nameSnapshot` are stored on OrderItem when the line is created. A new Product price/name does not modify the snapshot fields.
 
-### 11.2. Product không có cascade
+### 11.2. Product Has No Cascade
 
-`OrderItem.product` là reference dùng chung. Không đặt `CascadeType.ALL` hoặc `REMOVE` trên `@ManyToOne Product`.
+`OrderItem.product` is a shared reference. Do not place `CascadeType.ALL` or `REMOVE` on `@ManyToOne Product`.
 
-### 11.3. Phía nào ghi FK?
+### 11.3. Which Side Writes the FK?
 
-`OrderItem.order` và `OrderItem.product` với `@JoinColumn` là owning sides của hai associations.
+`OrderItem.order` and `OrderItem.product` with `@JoinColumn` are the owning sides of the two associations.
 
-### 11.4. Vì sao có lineNumber?
+### 11.4. Why Have lineNumber?
 
-Để đơn hàng có thứ tự dòng ổn định do domain quyết định. UNIQUE(order_id,line_number) bảo vệ trạng thái tại DB; `@OrderBy("lineNumber ASC")` ở parent hỗ trợ đọc đúng thứ tự.
+So the order has a stable line sequence determined by the domain. UNIQUE(order_id,line_number) protects the state at the DB level; `@OrderBy("lineNumber ASC")` on the parent helps read items in the right order.
 
-### 11.5. Không có setter đổi giá sau tạo
+### 11.5. No Setter to Change Price After Creation
 
-Nếu muốn repricing ở DRAFT, thiết kế một domain method với policy rõ. Không để controller tùy ý sửa OrderItem.unitPrice, đặc biệt sau PLACED.
+If repricing in DRAFT is desired, design a domain method with a clear policy. Do not let controllers arbitrarily modify OrderItem.unitPrice, especially after PLACED.
 
 ---
 
-## 12. Entity CustomerOrder
+## 12. CustomerOrder Entity
 
 ```java
 package demo.shop.domain;
@@ -962,58 +962,58 @@ public class CustomerOrder {
 }
 ```
 
-### 12.1. Vì sao thao tác trên Item đi qua Order?
+### 12.1. Why Do Item Operations Go Through Order?
 
-Để kiểm DRAFT, duplicate Product, currency và owned-child rules tại một nơi. Không để caller sửa collection trực tiếp.
+To check DRAFT status, duplicate Products, currency, and owned-child rules in one place. Do not let callers mutate the collection directly.
 
-### 12.2. Vì sao số dòng tính bằng max+1?
+### 12.2. Why Calculate Line Numbers Using max+1?
 
-Nếu dòng 2 bị xóa, `items.size()+1` có thể tái sử dụng số 2 khi đã có dòng số 3 và vi phạm UNIQUE(order_id,line_number). Max+1 tránh một số va chạm. Nếu cần reorder, thêm domain operation riêng.
+If line 2 is deleted, `items.size()+1` could reuse number 2 when line 3 already exists and violate UNIQUE(order_id,line_number). Max+1 avoids some collisions. If reordering is needed, add a dedicated domain operation.
 
-### 12.3. @OrderBy khác @OrderColumn
+### 12.3. @OrderBy vs. @OrderColumn
 
-`@OrderBy("lineNumber ASC")` sort bằng thuộc tính OrderItem; `@OrderColumn` lưu một persistent list index. Đừng dùng chúng như nhau.
+`@OrderBy("lineNumber ASC")` sorts by an OrderItem attribute; `@OrderColumn` persists a list index column. Do not treat them as equivalent.
 
-### 12.4. DRAFT có thể rỗng
+### 12.4. DRAFT Can Be Empty
 
-Phù hợp giỏ hàng đang chỉnh. Nhưng không được đặt đơn với danh sách rỗng.
+Suitable for an active shopping cart being edited. However, an order cannot be placed with an empty list.
 
-### 12.5. total() dựa snapshot
+### 12.5. total() Is Based on Snapshots
 
-Không đọc Product.currentPrice khi tính tiền lịch sử.
+Do not read Product.currentPrice when calculating historical totals.
 
-### 12.6. Lưu ý về domain methods trong một model JPA
+### 12.6. Note on Domain Methods in a JPA Model
 
-`@Entity` class có Java behavior bình thường; unit test có thể gọi các methods mà không boot provider. Integration tests riêng chứng minh mapping/cascade đúng.
+An `@Entity` class has regular Java behavior; unit tests can invoke its methods without booting a provider. Separate integration tests prove mapping/cascade correctness.
 
 ---
 
-## 13. Bảng quan hệ owning side và cascade
+## 13. Owning Side and Cascade Table
 
-| Association | Mapping | Owning side của FK | Lifecycle |
+| Association | Mapping | FK Owning Side | Lifecycle |
 |---|---|---|---|
-| Order → Customer | ManyToOne + customer_id | CustomerOrder | Không cascade Customer |
-| Item → Order | ManyToOne + order_id | OrderItem | Order quản lý Item |
+| Order → Customer | ManyToOne + customer_id | CustomerOrder | Do not cascade Customer |
+| Item → Order | ManyToOne + order_id | OrderItem | Order manages Item |
 | Order → Items | OneToMany(mappedBy="order") | Inverse | Cascade ALL + orphanRemoval |
-| Item → Product | ManyToOne + product_id | OrderItem | Không cascade Product |
+| Item → Product | ManyToOne + product_id | OrderItem | Do not cascade Product |
 
-### 13.1. Đồng bộ hai phía
+### 13.1. Bidirectional Synchronization
 
-Khi `addItem()` tạo child, constructor set `item.order=this`, rồi parent thêm vào List. Khi gỡ, parent xóa khỏi List và child unlink. Đây là pattern tránh in-memory graph lệch với FK owning side.
+When `addItem()` creates a child, the constructor sets `item.order=this`, and the parent adds it to the List. When removing, the parent removes it from the List and the child unlinks. This pattern prevents the in-memory graph from diverging from the FK owning side.
 
-### 13.2. Cascade không đồng nghĩa ON DELETE CASCADE
+### 13.2. Cascade Is Not ON DELETE CASCADE
 
-JPA cascade là entity lifecycle behavior; database FK ON DELETE CASCADE là SQL engine behavior. Chúng không thay thế nhau và có thể dẫn tới tác động khác nếu cấu hình không chủ đích.
+JPA cascade is entity lifecycle behavior; database FK ON DELETE CASCADE is SQL engine behavior. They do not replace each other and can lead to different effects if configured unintentionally.
 
-### 13.3. Không xóa đơn lịch sử tùy tiện
+### 13.3. Do Not Arbitrarily Delete Historical Orders
 
-Có `CascadeType.ALL` cho Item không có nghĩa service phải cho phép `em.remove(order)` ở mọi trạng thái. Domain retention và audit policy cần kiểm trước.
+Having `CascadeType.ALL` for Items does not mean the service should allow `em.remove(order)` in every state. Domain retention and audit policies must be checked first.
 
 ---
 
-## 14. Schema PostgreSQL và migration
+## 14. PostgreSQL Schema and Migration
 
-Ví dụ một versioned migration:
+Example of a versioned migration:
 
 ```sql
 CREATE TABLE customers (
@@ -1112,38 +1112,38 @@ CREATE INDEX idx_items_product_id
   ON order_items(product_id);
 ```
 
-### 14.1. Chỉ là PostgreSQL DDL
+### 14.1. PostgreSQL-Specific DDL
 
-MySQL/Oracle/SQL Server/H2 có identity, timestamp, boolean và DDL khác. Kiểm thử migrations trên engine sẽ triển khai, không ép một SQL migration vendor-specific chạy trên mọi embedded DB.
+MySQL/Oracle/SQL Server/H2 have different identity, timestamp, boolean, and DDL syntax. Test migrations on the target engine rather than forcing a vendor-specific SQL migration to run on every embedded DB.
 
-### 14.2. Constraints bổ sung domain rules
+### 14.2. Constraints Complement Domain Rules
 
-Domain cấm quantity<=0, stock âm và price âm; database CHECK bảo vệ dữ liệu khỏi các writer bypass Java API. UNIQUE bảo vệ race/duplicate từ các transactions.
+The domain forbids quantity<=0, negative stock, and negative price; database CHECK constraints protect data from writers bypassing the Java API. UNIQUE protects against races/duplicates across transactions.
 
-### 14.3. Constraint không thể thay mọi quy tắc
+### 14.3. Constraints Cannot Replace All Rules
 
-CHECK trên một row Order không tự kiểm đơn PLACED có ít nhất một child trong bảng OrderItems. Domain/service/transaction logic vẫn cần. Nếu nhiều external writers, có thể cần trigger hoặc thiết kế DB contract bổ sung.
+A CHECK on a single Order row cannot verify that a PLACED order has at least one child in OrderItems. Domain/service/transaction logic is still required. If there are multiple external writers, triggers or an additional DB contract may be needed.
 
-### 14.4. FK không xóa lịch sử theo cascade
+### 14.4. FKs Do Not Cascade-Delete History
 
-Không đặt ON DELETE CASCADE từ orders tới customers/products. References giữ toàn vẹn giao dịch; deactivate là policy của ví dụ.
+Do not place ON DELETE CASCADE from orders to customers/products. References preserve transactional integrity; deactivation is the policy in this example.
 
-### 14.5. Không sửa schema production tự động bằng Hibernate update
+### 14.5. Do Not Auto-Modify Production Schema via Hibernate Update
 
-Nếu dùng Flyway/Liquibase, nên chạy migrations rồi cấu hình Hibernate validate:
+If using Flyway/Liquibase, run migrations and configure Hibernate validate:
 
 ```properties
 spring.flyway.enabled=true
 spring.jpa.hibernate.ddl-auto=validate
 ```
 
-Hibernate validate có giới hạn, không bảo đảm kiểm mọi index/CHECK, nên vẫn cần DB-specific assertions.
+Hibernate validate has limitations and is not guaranteed to verify every index/CHECK, so DB-specific assertions are still needed.
 
 ---
 
-## 15. Luồng tạo dữ liệu cơ sở
+## 15. Base Data Creation Flow
 
-Trong một transaction JPA:
+Inside a JPA transaction:
 
 ```java
 Customer customer =
@@ -1169,17 +1169,17 @@ Long bookId = book.getId();
 Long mouseId = mouse.getId();
 ```
 
-### 15.1. Product và Customer được persist riêng
+### 15.1. Product and Customer Are Persisted Independently
 
-Không rely vào cascade từ CustomerOrder để sinh Customer/Product mới. Chúng có lifecycle độc lập, thường được quản lý bằng service khác.
+Do not rely on cascade from CustomerOrder to create new Customers/Products. They have independent lifecycles and are typically managed by different services.
 
-### 15.2. ID có thể được cấp ở các thời điểm khác nhau
+### 15.2. IDs May Be Assigned at Different Times
 
-Với IDENTITY, INSERT có thể xảy ra sớm để lấy generated ID. Đừng viết tests phụ thuộc ID cụ thể hoặc SQL timing nếu không phải contract.
+With IDENTITY, INSERT may happen early to obtain the generated ID. Do not write tests that depend on specific IDs or SQL timing unless it is part of the contract.
 
 ---
 
-## 16. Tạo đơn và thêm OrderItems
+## 16. Creating an Order and Adding OrderItems
 
 ```java
 Customer managedCustomer =
@@ -1204,31 +1204,31 @@ em.persist(order);
 em.flush();
 ```
 
-Dữ liệu logic:
+Logical data:
 
-| Line | Product SKU | Qty | Giá snapshot | Thành tiền |
+| Line | Product SKU | Qty | Snapshot Price | Line Total |
 |---|---|---:|---:|---:|
 | 1 | BOOK-101 | 2 | 19.50 USD | 39.00 USD |
 | 2 | MOUSE-20 | 1 | 25.00 USD | 25.00 USD |
-| | **Tổng** | | | **64.00 USD** |
+| | **Total** | | | **64.00 USD** |
 
-### 16.1. Persist parent cascades Items
+### 16.1. Persisting Parent Cascades Items
 
-`@OneToMany(cascade=ALL)` trên CustomerOrder có thể persist children. Kiểm bằng `flush/clear/find` chứ không chỉ thấy List có 2 entries.
+`@OneToMany(cascade=ALL)` on CustomerOrder can persist children. Verify using `flush/clear/find` rather than just seeing 2 entries in the List.
 
-### 16.2. Foreign keys đúng ownership
+### 16.2. Foreign Keys Follow Ownership
 
-OrderItem constructor đặt `order` và `product`; ORM ghi `order_id` và `product_id` theo owning sides.
+The OrderItem constructor sets `order` and `product`; the ORM writes `order_id` and `product_id` according to the owning sides.
 
-### 16.3. Currency rule
+### 16.3. Currency Rule
 
-Cả hai Products dùng USD. Nếu Product thứ hai dùng EUR, `addItem` từ chối theo single-currency policy.
+Both Products use USD. If the second Product uses EUR, `addItem` rejects it under the single-currency policy.
 
 ---
 
-## 17. Tại sao snapshot cần thiết?
+## 17. Why Are Snapshots Necessary?
 
-Giả sử sau khi Order đã có dòng BOOK-101:
+Suppose after the Order already has the BOOK-101 line:
 
 ```java
 managedBook.changePrice(
@@ -1238,7 +1238,7 @@ managedBook.rename("JPA Handbook 2nd Edition");
 em.flush();
 ```
 
-Giá và tên catalog đổi. Nhưng OrderItem của đơn trước vẫn phải giữ:
+The catalog price and name change. However, the OrderItem from the earlier order must still retain:
 
 ```text
 skuSnapshot   = BOOK-101
@@ -1246,30 +1246,30 @@ nameSnapshot  = JPA Handbook
 unitPrice     = 19.50 USD
 ```
 
-### 17.1. Nếu chỉ có FK Product?
+### 17.1. What If There Were Only a Product FK?
 
-Màn hình lịch sử sẽ hiển thị tên và giá **mới**, dù khách mua với dữ liệu **cũ**. Total có thể thay đổi sau mỗi lần catalog update.
+The history screen would show the **new** name and price, even though the customer bought with the **old** data. Totals could change after every catalog update.
 
-### 17.2. Khi nào snapshot được chụp?
+### 17.2. When Is the Snapshot Captured?
 
-Bài chọn **lúc thêm item vào DRAFT**. Nếu nghiệp vụ yêu cầu xác nhận giá lại lúc đặt, phải thêm explicit repricing/quote-confirmation step thay vì tự động cập nhật không kiểm soát.
+This lesson chooses **when adding the item to DRAFT**. If business requires reconfirming prices at placement time, add an explicit repricing/quote-confirmation step rather than updating silently without control.
 
-### 17.3. Không để nameSnapshot tự đồng bộ
+### 17.3. Do Not Let nameSnapshot Auto-Sync
 
-Snapshot là dữ liệu lịch sử bất biến theo contract. Nếu muốn sửa lỗi chính tả hoặc chứng từ đã xuất, cần audit/correction workflow riêng, không âm thầm ghi đè.
+Snapshots are immutable historical data by contract. To fix typos or issued documents, a separate audit/correction workflow is required rather than silent overwrites.
 
 ---
 
-## 18. Từ DRAFT sang PLACED
+## 18. From DRAFT to PLACED
 
-`CustomerOrder.place(now)` kiểm:
+`CustomerOrder.place(now)` checks:
 
-- Đơn còn DRAFT.
-- Có ít nhất một OrderItem.
-- Thời gian đặt đơn hợp lệ/không null.
-- Status chuyển PLACED.
+- The order is still DRAFT.
+- It has at least one OrderItem.
+- The placement timestamp is valid/non-null.
+- Status transitions to PLACED.
 
-Nhưng tồn kho ở Product cần service phối hợp trong cùng transaction.
+However, Product stock requires the service to coordinate within the same transaction.
 
 ```text
 create DRAFT
@@ -1291,19 +1291,19 @@ place request
    +--> On any failure: rollback all changes
 ```
 
-### 18.1. Vì sao không trừ stock khi chỉ thêm item?
+### 18.1. Why Not Deduct Stock Just When Adding an Item?
 
-DRAFT có thể là giỏ hàng người dùng bỏ dở. Bài chọn trừ khi place. Hệ thống cần “hold inventory” trước payment có thể dùng StockReservation entity và thời hạn giữ hàng.
+DRAFT may be an abandoned shopping cart. This lesson chooses to deduct on place. Systems requiring an inventory hold before payment can use a StockReservation entity with an expiration period.
 
-### 18.2. Không cho sửa PLACED
+### 18.2. Forbid Editing PLACED Orders
 
-Chỉnh quantity sau place mà không điều chỉnh stock sẽ phá dữ liệu. Domain methods phải bảo vệ state; application service không tự sửa JPA fields bằng reflection/direct setters.
+Changing quantity after placing without adjusting stock corrupts data. Domain methods must protect state; application services must not mutate JPA fields via reflection or direct setters.
 
 ---
 
-## 19. Application service với @Transactional
+## 19. Application Service with @Transactional
 
-Một service minh họa:
+An illustrative service:
 
 ```java
 package demo.shop.application;
@@ -1369,7 +1369,7 @@ public class OrderApplicationService {
                 "Order or product not found");
         }
 
-        // Bảo vệ root version cả khi chỉ thêm child.
+        // Protect root version even when only adding a child.
         em.lock(
             order, LockModeType.OPTIMISTIC_FORCE_INCREMENT);
 
@@ -1394,8 +1394,8 @@ public class OrderApplicationService {
         order.assertReadyToPlace();
 
         for (OrderItem item : order.getItems()) {
-            // To-one Product có thể cần thêm SELECT.
-            // Có thể tối ưu fetch plan nếu Items nhiều.
+            // To-one Product may require additional SELECTs.
+            // Fetch plan can be optimized if Items are many.
             item.getProduct().reserveStock(
                 item.getQuantity());
         }
@@ -1406,11 +1406,11 @@ public class OrderApplicationService {
 }
 ```
 
-### 19.1. @Transactional không phải một JPA annotation
+### 19.1. @Transactional Is Not a JPA Annotation
 
-Đây là Spring transaction boundary. Một method gọi qua Spring proxy được áp transaction; tạo service bằng `new` không tự có proxy behavior.
+It is a Spring transaction boundary. A method called via a Spring proxy receives transaction handling; instantiating a service with `new` does not provide proxy behavior.
 
-### 19.2. Clock giúp test deterministic
+### 19.2. Clock Makes Tests Deterministic
 
 ```java
 @Bean
@@ -1419,25 +1419,25 @@ Clock clock() {
 }
 ```
 
-Trong test có thể inject `Clock.fixed(...)`.
+In tests, `Clock.fixed(...)` can be injected.
 
-### 19.3. Domain + application responsibilities
+### 19.3. Domain + Application Responsibilities
 
-Order biết mình có được place hay không; Product biết stock còn đủ không; service phối hợp writes nguyên tử và kiểm access rights.
+Order knows whether it can be placed; Product knows whether stock is sufficient; the service coordinates atomic writes and checks access rights.
 
-### 19.4. Authorization chưa được thể hiện
+### 19.4. Authorization Is Not Shown Here
 
-Snippet chỉ demo persistence. Hệ thật phải xác minh principal/tenant được tạo/sửa/xem Order theo Customer, không tin một `orderId` bất kỳ từ client.
+The snippet only demos persistence. A real system must verify that the principal/tenant is authorized to create/edit/view Orders for the Customer, rather than trusting any arbitrary `orderId` from the client.
 
-### 19.5. Flushing không đồng nghĩa committing
+### 19.5. Flushing Does Not Mean Committing
 
-`em.flush()` có thể làm lỗi SQL/optimistic lock xuất hiện sớm, nhưng transaction vẫn cần commit. Lỗi deferred constraints có thể xảy ra lúc commit.
+`em.flush()` can surface SQL/optimistic lock errors early, but the transaction still needs to commit. Deferred constraint errors can occur at commit time.
 
 ---
 
-## 20. Concurrent purchases và @Version
+## 20. Concurrent Purchases and @Version
 
-Giả sử chỉ còn 1 sản phẩm trong kho. Hai transactions cùng load `stock=1` và `version=5`.
+Suppose only 1 unit of a product remains in stock. Two transactions both load `stock=1` and `version=5`.
 
 ```text
 Tx A: read Product stock=1, version=5
@@ -1454,19 +1454,19 @@ Tx B: stale version -> optimistic conflict
 Tx B: rollback Order and Product changes
 ```
 
-### 20.1. @Version cần được mọi writer tôn trọng
+### 20.1. @Version Must Be Respected by Every Writer
 
-Các write paths dùng native SQL/bulk JPQL có thể bỏ qua automatic version checking. Nếu job kho cập nhật stock trực tiếp, phải có cơ chế đồng bộ/locking/version policy chung.
+Write paths using native SQL/bulk JPQL can bypass automatic version checking. If an inventory job updates stock directly, a shared synchronization/locking/version policy is required.
 
-### 20.2. Không chỉ dựa vào CHECK stock>=0
+### 20.2. Do Not Rely Only on CHECK stock>=0
 
-Một lost-update race có thể làm hai đơn “đặt thành công” trong khi stock cuối cùng bằng 0. CHECK chỉ chặn số âm, không chứng minh không oversell nếu các writers làm overwrite. Version/locking/atomic update mới giải quyết concurrency contract.
+A lost-update race can let two orders "succeed" while the final stock is 0. CHECK only blocks negative numbers; it does not prove there was no oversell if writers overwrite each other. Versioning/locking/atomic updates solve the concurrency contract.
 
-### 20.3. Một lựa chọn khác: pessimistic lock
+### 20.3. Another Option: Pessimistic Lock
 
-Có thể load Product bằng `LockModeType.PESSIMISTIC_WRITE` để khóa row trước check. Với nhiều sản phẩm, nên lấy locks theo thứ tự Product ID ổn định để giảm deadlocks. Kiểm trên DBMS mục tiêu.
+You can load Product with `LockModeType.PESSIMISTIC_WRITE` to lock the row before checking. For multiple products, acquire locks in a consistent Product ID order to reduce deadlocks. Verify on the target DBMS.
 
-### 20.4. Một lựa chọn khác: conditional UPDATE
+### 20.4. Another Option: Conditional UPDATE
 
 ```sql
 UPDATE products
@@ -1477,42 +1477,42 @@ WHERE id = :id
   AND stock_quantity >= :qty;
 ```
 
-Affected rows = 1 nghĩa stock được trừ; 0 nghĩa không đủ hàng, inactive hoặc không có Product. Nhưng bulk/native update cần xử lý sync với managed entities và versioned JPA state; không trộn bừa với first-level cache.
+Affected rows = 1 means stock was deducted; 0 means insufficient stock, inactive, or Product not found. However, bulk/native updates must handle synchronization with managed entities and versioned JPA state; do not mix them carelessly with the first-level cache.
 
-### 20.5. Retry đúng cách
+### 20.5. Retrying Properly
 
-Khi optimistic conflict xảy ra, rollback transaction, tạo persistence context mới, load lại trạng thái và retry use case có giới hạn nếu phù hợp. Không tiếp tục làm việc trên context/transaction đã lỗi.
+When an optimistic conflict occurs, roll back the transaction, create a new persistence context, reload state, and retry the use case with a bounded limit if appropriate. Never continue working on a failed context/transaction.
 
 ---
 
-## 21. Root @Version và sửa collection con
+## 21. Root @Version and Child Collection Edits
 
-`@Version` trên CustomerOrder thường giúp bảo vệ cập nhật chính row Order. Nhưng khi chỉ sửa `OrderItem.quantity` hoặc thêm Item (owning FK ở child), **không nên mặc định** root version tự tăng trong mọi provider/mapping.
+`@Version` on CustomerOrder generally protects updates to the Order row itself. However, when only editing `OrderItem.quantity` or adding an Item (where the FK owning side is on the child), **do not assume** the root version automatically increments across all providers/mappings.
 
-### 21.1. Tại sao phải quan tâm?
+### 21.1. Why Should You Care?
 
-Hai clients cùng đọc Order DRAFT phiên bản 3. A sửa quantity, B thêm Product. Nếu cả hai writes không chạm root version, ứng dụng có thể không phát hiện hai thao tác dựa trên một trạng thái cũ.
+Two clients both read DRAFT Order version 3. A edits quantity, B adds a Product. If neither write touches the root version, the application may fail to detect two operations based on stale state.
 
 ### 21.2. OPTIMISTIC_FORCE_INCREMENT
 
-Một cách biểu diễn aggregate-level locking:
+One way to express aggregate-level locking:
 
 ```java
 em.lock(
     order, LockModeType.OPTIMISTIC_FORCE_INCREMENT);
 ```
 
-Nó yêu cầu version của Order được tăng theo provider/transaction semantics, giúp phát hiện concurrent edits. Phải có integration test để xác minh behavior của stack cụ thể.
+It requires the Order's version to be incremented according to provider/transaction semantics, helping detect concurrent edits. Integration tests must verify the behavior of the specific stack.
 
-### 21.3. Không phải mọi thao tác đều cần lock giống nhau
+### 21.3. Not All Operations Need the Same Lock
 
-Đọc đơn có thể dùng read-only query. Place vừa sửa Order vừa sửa Products, cần hợp đồng concurrency rõ. Các child-edit APIs có thể dùng ETag/version optimistic checks.
+Reading an order can use a read-only query. Placing updates both Order and Products, requiring a clear concurrency contract. Child-edit APIs can use ETag/version optimistic checks.
 
 ---
 
-## 22. Truy vấn danh sách Orders của Customer
+## 22. Querying a Customer's Order List
 
-Đừng tải `Customer.orders` thành collection khổng lồ chỉ để hiển thị 20 đơn. Dùng JPQL projection/repository query.
+Do not load `Customer.orders` into a huge collection just to display 20 orders. Use a JPQL projection/repository query.
 
 ```java
 package demo.shop.readmodel;
@@ -1550,27 +1550,27 @@ GROUP BY
 ORDER BY o.createdAt DESC, o.id DESC
 ```
 
-### 22.1. Vì sao không fetch Items?
+### 22.1. Why Not Fetch Items?
 
-Danh sách chỉ cần Order data và itemCount. ORM không cần hydrate toàn bộ Item entities.
+The list only needs Order data and itemCount. The ORM does not need to hydrate all Item entities.
 
-### 22.2. Count itemCount khác tổng quantity và total
+### 22.2. itemCount Differs from Total Quantity and Total Amount
 
-`COUNT(i.id)` đếm dòng, không phải số đơn vị hay tiền. `SUM(quantity)` cũng không bằng số dòng. API phải gọi tên trường đúng.
+`COUNT(i.id)` counts lines, not units or money. `SUM(quantity)` also differs from line count. The API must name fields accurately.
 
 ### 22.3. Pagination
 
-Áp pagination ở parent/group level, không trên fetch join rows. Với query phức tạp, có thể query page Order IDs trước rồi aggregate counts theo IDs.
+Apply pagination at the parent/group level, not on fetch-joined rows. For complex queries, query a page of Order IDs first and then aggregate counts by those IDs.
 
 ### 22.4. Authorization
 
-`customerId` trong WHERE phải được xác minh gắn với authenticated principal hoặc quyền quản trị. Query đúng về SQL chưa đủ để bảo vệ dữ liệu.
+`customerId` in WHERE must be verified against the authenticated principal or admin permissions. A SQL-correct query alone does not protect data.
 
 ---
 
-## 23. Truy vấn chi tiết một Order
+## 23. Querying a Single Order's Details
 
-Một JPQL fetch đúng một collection:
+A JPQL query fetching exactly one collection:
 
 ```jpql
 SELECT DISTINCT o
@@ -1579,25 +1579,25 @@ LEFT JOIN FETCH o.items
 WHERE o.id = :orderId
 ```
 
-Đối với order detail, `getItems()` đã initialized; dùng Item snapshot fields để dựng response. Nếu cần Product hiện tại, có thể fetch to-one hoặc dùng truy vấn riêng.
+For order details, `getItems()` is initialized; use Item snapshot fields to build the response. If current Product info is needed, fetch the to-one or use a separate query.
 
-### 23.1. Không cần Product để hiển thị lịch sử
+### 23.1. Product Is Not Needed to Display History
 
-`item.getSkuSnapshot()`, `getNameSnapshot()` và `getUnitPrice()` đã đủ; đọc `getProduct().getName()` vừa có thể gây N+1, vừa hiển thị tên mới sai nghiệp vụ.
+`item.getSkuSnapshot()`, `getNameSnapshot()`, and `getUnitPrice()` are sufficient; reading `getProduct().getName()` both risks N+1 queries and displays the wrong current name for historical orders.
 
-### 23.2. Tránh trả entity trực tiếp từ controller
+### 23.2. Avoid Returning Entities Directly from Controllers
 
-Quan hệ hai chiều Order ↔ Item có thể gây vòng lặp serialization; LAZY associations có thể gây lỗi khi transaction đóng. Map sang DTO trong service.
+Bidirectional Order ↔ Item relationships can cause serialization cycles; LAZY associations can fail once the transaction closes. Map to DTOs inside the service.
 
-### 23.3. Tránh fetch join nhiều sibling collections
+### 23.3. Avoid Fetch-Joining Multiple Sibling Collections
 
-Nếu sau này Order có cả Items và Shipments, JOIN FETCH cả hai có thể nhân rows theo `items × shipments` hoặc gặp Hibernate multiple-bag limitation. Chọn fetch plan theo cardinality.
+If Order later has both Items and Shipments, JOIN FETCHing both can multiply rows by `items × shipments` or hit Hibernate's multiple-bag limitation. Choose fetch plans according to cardinality.
 
 ---
 
-## 24. Phân trang đúng với Order + Items
+## 24. Paginating Properly with Order + Items
 
-Sai về ý tưởng:
+Conceptually wrong:
 
 ```jpql
 SELECT o
@@ -1606,9 +1606,9 @@ LEFT JOIN FETCH o.items
 ORDER BY o.createdAt DESC
 ```
 
-rồi áp `setMaxResults(20)` và mong 20 Orders mà không xét collection fetch. Provider có thể cảnh báo, paginate trong memory hoặc không thể áp SQL LIMIT trực tiếp vào parent count.
+then applying `setMaxResults(20)` and expecting 20 Orders without considering collection fetch. The provider may warn, paginate in memory, or be unable to apply SQL LIMIT directly to the parent count.
 
-**Giải pháp hai pha:**
+**Two-phase solution:**
 
 1. Query page IDs:
 
@@ -1619,7 +1619,7 @@ WHERE o.customer.id = :customerId
 ORDER BY o.createdAt DESC, o.id DESC
 ```
 
-2. Fetch graph cho đúng page IDs:
+2. Fetch the graph for those exact page IDs:
 
 ```jpql
 SELECT DISTINCT o
@@ -1628,8 +1628,8 @@ LEFT JOIN FETCH o.items
 WHERE o.id IN :orderIds
 ```
 
-3. Phục hồi thứ tự Java list theo `orderIds` — SQL `IN` không giữ order mặc định.
-4. Viết count query riêng cho parent Orders:
+3. Restore the Java list order according to `orderIds` — SQL `IN` does not guarantee order by default.
+4. Write a separate count query for parent Orders:
 
 ```jpql
 SELECT COUNT(o)
@@ -1637,17 +1637,17 @@ FROM CustomerOrder o
 WHERE o.customer.id = :customerId
 ```
 
-### 24.1. Tránh N+1
+### 24.1. Avoiding N+1
 
-Nếu DTO list chỉ cần counts, dùng COUNT/GROUP BY, không gọi `order.getItems().size()` trong vòng lặp trên nhiều Orders. Với detail đơn, fetch một collection đúng use case.
+If the list DTO only needs counts, use COUNT/GROUP BY rather than calling `order.getItems().size()` in a loop across many Orders. For order details, fetch one collection suited to the use case.
 
-### 24.2. Stable sort
+### 24.2. Stable Sort
 
-`ORDER BY createdAt DESC, id DESC` có ID tie-breaker khi nhiều Orders cùng timestamp.
+`ORDER BY createdAt DESC, id DESC` provides an ID tie-breaker when multiple Orders share the same timestamp.
 
 ---
 
-## 25. DTO cho API
+## 25. API DTOs
 
 ```java
 package demo.shop.readmodel;
@@ -1680,93 +1680,93 @@ public record OrderResponse(
 ) {}
 ```
 
-Các public records nên được đặt ở các file tương ứng khi dùng Java source thật.
+Public records should be placed in their respective files when using real Java sources.
 
-### 25.1. DTO bảo vệ contract
+### 25.1. DTOs Protect the Contract
 
-Chọn đúng fields client được phép đọc; không expose toàn bộ entity graph, internal version, Customer email hoặc Product stock nếu không cần.
+Select only the fields clients are allowed to read; do not expose the entire entity graph, internal version, Customer email, or Product stock unnecessarily.
 
-### 25.2. Dùng snapshots khi dựng item response
+### 25.2. Use Snapshots When Building Item Responses
 
-`sku` và `name` lấy từ `OrderItem.skuSnapshot/nameSnapshot`, không lấy từ Product hiện tại.
+`sku` and `name` come from `OrderItem.skuSnapshot/nameSnapshot`, not from the current Product.
 
-### 25.3. Decimal serialization
+### 25.3. Decimal Serialization
 
-Nếu API cần số tiền chính xác, phải thống nhất cách biểu diễn BigDecimal/currency và xử lý phía JavaScript/client; không dựa trên floating-point arithmetic cho business totals.
-
----
-
-## 26. Index theo workload
-
-Các indexes trong migration hỗ trợ:
-
-- Tìm Customer bằng email.
-- Tìm Product bằng SKU.
-- Tìm Order bằng orderNumber.
-- Danh sách Orders theo customer/createdAt/id.
-- Load Items theo order_id.
-- Thống kê Items theo product_id.
-
-### 26.1. FK không phải lúc nào tự có index
-
-Một số DBMS không tự tạo index cho mọi referencing FK column; thiết kế index theo queries/joins thật.
-
-### 26.2. Đừng đánh giá chỉ từ annotations
-
-Dùng `EXPLAIN` hoặc execution plan trên target DB khi data đủ lớn. Index cải thiện access, không tự sửa query N+1 hoặc row multiplication.
+If the API requires exact monetary values, agree on BigDecimal/currency representation and JavaScript/client handling; do not rely on floating-point arithmetic for business totals.
 
 ---
 
-## 27. Customer/Product ngừng hoạt động
+## 26. Indexing by Workload
 
-### 27.1. Customer deactivate
+The indexes in the migration support:
 
-Dùng `customer.deactivate()`; Orders trước đó vẫn giữ customer_id.
+- Finding a Customer by email.
+- Finding a Product by SKU.
+- Finding an Order by orderNumber.
+- Listing Orders by customer/createdAt/id.
+- Loading Items by order_id.
+- Aggregating Items by product_id.
 
-### 27.2. Product deactivate
+### 26.1. FKs Do Not Always Have Indexes Automatically
 
-Không thêm vào Order mới. OrderItem cũ vẫn có product_id và snapshots.
+Some DBMSs do not automatically create indexes for every referencing FK column; design indexes around actual queries/joins.
 
-### 27.3. Hard delete cần policy
+### 26.2. Do Not Judge Solely from Annotations
 
-Không chỉ gọi `em.remove(product)` khi có Items. FK có thể chặn; nếu muốn xóa catalog nhưng giữ lịch sử cần cơ chế retention/anonymization, snapshot-only refs hoặc thiết kế schema tương ứng.
-
-### 27.4. Không cascade delete lịch sử
-
-`CascadeType.REMOVE` từ OrderItem→Product hoặc Customer→Orders có thể phá dữ liệu giao dịch hàng loạt.
+Use `EXPLAIN` or execution plans on the target DB once data is large enough. Indexes improve access; they do not automatically fix N+1 queries or row multiplication.
 
 ---
 
-## 28. Order total và derived data
+## 27. Deactivating Customer/Product
 
-`CustomerOrder.total()` cộng `OrderItem.lineTotal()` theo unit-price snapshots:
+### 27.1. Customer Deactivation
+
+Use `customer.deactivate()`; previous Orders keep their `customer_id`.
+
+### 27.2. Product Deactivation
+
+Cannot be added to new Orders. Old OrderItems still retain `product_id` and snapshots.
+
+### 27.3. Hard Delete Requires Policy
+
+Do not simply call `em.remove(product)` when Items exist. FKs may block it; if deleting from catalog while preserving history is required, design retention/anonymization, snapshot-only refs, or an appropriate schema.
+
+### 27.4. Do Not Cascade-Delete History
+
+`CascadeType.REMOVE` from OrderItem→Product or Customer→Orders can destroy transactional data en masse.
+
+---
+
+## 28. Order Total and Derived Data
+
+`CustomerOrder.total()` sums `OrderItem.lineTotal()` from unit-price snapshots:
 
 \[
 Total = \sum_{i=1}^{n} Quantity_i \times UnitPriceSnapshot_i
 \]
 
-Với Order ví dụ:
+For the example Order:
 
 \[
 2 \times 19.50 + 1 \times 25.00
 = 64.00\ \mathrm{USD}
 \]
 
-### 28.1. Có nên lưu total_amount trong CustomerOrder?
+### 28.1. Should total_amount Be Stored in CustomerOrder?
 
-Nếu list/report dùng nhiều, có thể lưu total snapshot. Nhưng điều đó tạo **dữ liệu dẫn xuất cần đồng bộ** khi Items chỉnh trong DRAFT. Với mô hình đơn giản, tính từ Items giúp tránh drift. Một Order đã PLACED có thể cần immutable recorded totals, discount/tax snapshots theo yêu cầu hóa đơn.
+If lists/reports use it heavily, a total snapshot can be stored. However, that creates **derived data needing synchronization** when Items change in DRAFT. In a simple model, computing from Items avoids drift. A PLACED Order may require immutable recorded totals and discount/tax snapshots per invoicing rules.
 
-### 28.2. Không dùng Product.currentPrice để tính
+### 28.2. Do Not Use Product.currentPrice to Calculate
 
-Giá hiện tại biến động; total giao dịch lịch sử phải dựa trên snapshot.
+Current prices fluctuate; historical transaction totals must rely on snapshots.
 
-### 28.3. Currency là thành phần của số tiền
+### 28.3. Currency Is Part of Money
 
-Một Order hỗn hợp currencies không thể chỉ SUM amount và coi là total. Chọn policy một currency hoặc snapshot tỷ giá.
+An Order with mixed currencies cannot simply SUM amounts and treat it as a total. Choose a single-currency policy or exchange-rate snapshots.
 
 ---
 
-## 29. Kiểm thử quy tắc miền không DB
+## 29. Testing Domain Rules Without a DB
 
 ```java
 package demo.shop.domain;
@@ -1872,19 +1872,19 @@ class CustomerOrderDomainTest {
 }
 ```
 
-### 29.1. Unit tests chứng minh
+### 29.1. What Unit Tests Prove
 
-State transitions, price snapshot, duplicate Product policy và stock check trong memory.
+State transitions, price snapshots, duplicate Product policy, and stock checks in memory.
 
-### 29.2. Unit tests không chứng minh
+### 29.2. What Unit Tests Do Not Prove
 
-JPA FK/cascade, generated IDs, database constraints, concurrency hay transaction rollback. Đó là phần của integration tests.
+JPA FK/cascade, generated IDs, database constraints, concurrency, or transaction rollback. Those belong to integration tests.
 
 ---
 
-## 30. JPA round-trip test
+## 30. JPA Round-Trip Test
 
-Một test dùng `EntityManager` thật:
+A test using a real `EntityManager`:
 
 ```java
 @Test
@@ -1941,63 +1941,63 @@ void persistsOrderAndItems() {
 }
 ```
 
-### 30.1. Vì sao flush/clear/find?
+### 30.1. Why flush/clear/find?
 
-`em.find` trong cùng persistence context có thể trả object đã managed, không chứng minh round-trip. Clear loại khỏi first-level cache; nếu cần chắc chắn DB physical columns, dùng thêm SQL assertions/cache instrumentation.
+`em.find` in the same persistence context may return the already managed object without proving a round-trip. Clear removes it from the first-level cache; to verify physical DB columns, add SQL assertions or cache instrumentation.
 
-### 30.2. Có thể dùng @DataJpaTest
+### 30.2. @DataJpaTest Can Be Used
 
-Spring Boot slice thường rollback test transaction sau test. Đừng nhầm rollback mặc định với đã test commit visibility. Nếu cần concurrency/multiple transactions, dùng harness phù hợp.
+Spring Boot slices usually roll back the test transaction after the test. Do not confuse default rollback with testing commit visibility. When concurrency/multiple transactions are needed, use an appropriate harness.
 
-### 30.3. Dùng target DBMS
+### 30.3. Use the Target DBMS
 
-H2 có thể chạy smoke tests, nhưng migrations/locking/numeric precision/identity behavior cần kiểm PostgreSQL (hoặc DBMS triển khai) bằng Testcontainers/CI.
-
----
-
-## 31. Test orphanRemoval
-
-Quy trình:
-
-1. Persist Customer, Product và Order với một Item.
-2. Flush, lưu IDs.
-3. Clear persistence context.
-4. Find managed Order.
-5. Gỡ Item qua `order.removeItem(item)` khi Order còn DRAFT.
-6. Flush rồi clear.
-7. `em.find(OrderItem.class,itemId)` phải null.
-8. `em.find(Product.class,productId)` phải vẫn tồn tại.
-9. `em.find(Customer.class,customerId)` phải vẫn tồn tại.
-
-### 31.1. Test Java List giảm size không đủ
-
-Nó không chứng minh DB DELETE orphan row. Cần chạy provider thực, flush/clear và query lại.
-
-### 31.2. Test rule khi PLACED riêng
-
-Unit test phải chứng minh `removeItem` ném lỗi khi Order không còn DRAFT.
+H2 can run smoke tests, but migrations, locking, numeric precision, and identity behavior must be verified on PostgreSQL (or the deployment DBMS) via Testcontainers/CI.
 
 ---
 
-## 32. Test snapshot sau catalog update
+## 31. Testing orphanRemoval
 
-Đây là một trong những kiểm thử quan trọng nhất:
+Procedure:
 
-1. Persist Product giá 19.50 USD, tên "JPA Book".
-2. Tạo Order và Item snapshot giá/tên.
+1. Persist Customer, Product, and Order with one Item.
+2. Flush, save IDs.
+3. Clear the persistence context.
+4. Find the managed Order.
+5. Remove the Item via `order.removeItem(item)` while the Order is still DRAFT.
+6. Flush and clear.
+7. `em.find(OrderItem.class,itemId)` must be null.
+8. `em.find(Product.class,productId)` must still exist.
+9. `em.find(Customer.class,customerId)` must still exist.
+
+### 31.1. Testing Only Java List Size Reduction Is Insufficient
+
+It does not prove the DB deleted the orphan row. You must run a real provider, flush/clear, and re-query.
+
+### 31.2. Test the PLACED Rule Separately
+
+A unit test must prove `removeItem` throws an error when the Order is no longer DRAFT.
+
+---
+
+## 32. Testing Snapshots After a Catalog Update
+
+This is one of the most important tests:
+
+1. Persist Product priced at 19.50 USD, named "JPA Book".
+2. Create Order and Item snapshotting price/name.
 3. Flush/commit.
-4. Transaction khác đổi Product price thành 22.00, tên thành "JPA Book 2".
-5. Reload Item từ database.
-6. Assert Item.unitPrice=19.50 và nameSnapshot="JPA Book".
-7. Reload Product để assert catalog price=22.00, name="JPA Book 2".
+4. In another transaction, change Product price to 22.00 and name to "JPA Book 2".
+5. Reload the Item from the database.
+6. Assert `Item.unitPrice=19.50` and `nameSnapshot="JPA Book"`.
+7. Reload Product to assert catalog `price=22.00`, `name="JPA Book 2"`.
 
-Nếu code chỉ tính total từ Product.currentPrice, test sẽ phát hiện số tiền lịch sử bị trôi.
+If the code computes totals from Product.currentPrice, this test will catch the historical amount drifting.
 
 ---
 
-## 33. Test cạnh tranh tồn kho
+## 33. Testing Inventory Concurrency
 
-Kịch bản:
+Scenario:
 
 ```text
 Product #1: stock=1, version=0
@@ -2022,56 +2022,56 @@ Final DB:
   exactly one successful placed order
 ```
 
-### 33.1. Cần hai persistence contexts/transactions
+### 33.1. Two Persistence Contexts/Transactions Are Required
 
-Hai `em.find(Product.class,id)` trong cùng EntityManager thường trả cùng managed instance, không mô phỏng hai clients độc lập.
+Two `em.find(Product.class,id)` calls in the same EntityManager usually return the same managed instance and do not simulate two independent clients.
 
-### 33.2. Seed phải đã commit
+### 33.2. Seed Must Be Committed
 
-Nếu data seed chưa commit trong test-level rollback transaction, transaction B có thể không nhìn thấy Product. Dùng explicit transactions/TestTransaction/TransactionTemplate phù hợp.
+If seed data is not yet committed inside a test-level rollback transaction, transaction B might not see the Product. Use explicit transactions / TestTransaction / TransactionTemplate appropriately.
 
-### 33.3. Kiểm đúng root cause
+### 33.3. Check the Exact Root Cause
 
-Không bắt mọi RuntimeException rồi coi test pass; kiểm optimistic locking conflict theo provider/DB stack và state cuối.
+Do not catch every RuntimeException and consider the test passed; verify the optimistic locking conflict per the provider/DB stack and the final state.
 
-### 33.4. Transaction thua phải rollback Order status
+### 33.4. Losing Transaction Must Roll Back Order Status
 
-Không được có Order PLACED nếu tồn kho không được trừ thành công.
+There must be no PLACED Order if stock was not successfully deducted.
 
 ---
 
-## 34. Test database constraints
+## 34. Testing Database Constraints
 
 | Constraint | Negative test |
 |---|---|
-| customers.email UNIQUE | Hai customers cùng normalized email |
-| products.sku UNIQUE | Hai Products cùng SKU |
-| orders.order_number UNIQUE | Hai Orders cùng orderNumber |
-| items(order_id,product_id) UNIQUE | Hai dòng cùng product trong một Order |
+| customers.email UNIQUE | Two customers with the same normalized email |
+| products.sku UNIQUE | Two Products with the same SKU |
+| orders.order_number UNIQUE | Two Orders with the same orderNumber |
+| items(order_id,product_id) UNIQUE | Two lines for the same product in one Order |
 | items.quantity > 0 | Insert quantity=0 |
 | products.stock_quantity >= 0 | Update stock=-1 |
-| products.price_amount >= 0 | Insert price âm |
-| item FK product_id | Item trỏ Product không tồn tại |
-| item FK order_id | Item trỏ Order không tồn tại |
-| order status/placedAt CHECK | PLACED nhưng placed_at null |
+| products.price_amount >= 0 | Insert negative price |
+| item FK product_id | Item pointing to non-existent Product |
+| item FK order_id | Item pointing to non-existent Order |
+| order status/placedAt CHECK | PLACED but placed_at is null |
 
-### 34.1. Bypass domain validation khi kiểm DB constraint
+### 34.1. Bypass Domain Validation When Testing DB Constraints
 
-Nếu Product constructor đã cấm giá âm, có thể dùng native SQL trong isolated test để kiểm CHECK riêng; không sửa domain code cho phép giá âm chỉ để tạo fixture.
+If the Product constructor already forbids negative prices, use native SQL in an isolated test to verify CHECK separately; do not modify domain code to allow negative prices just to create a fixture.
 
-### 34.2. PostgreSQL SQL error làm transaction bị aborted
+### 34.2. PostgreSQL SQL Errors Put the Transaction in an Aborted State
 
-Rollback trước test assertions tiếp theo; kiểm SQLState/constraint name thay vì catch exception chung.
+Roll back before subsequent test assertions; inspect SQLState/constraint name rather than catching a generic exception.
 
-### 34.3. Annotation không tự tạo constraint trong migration-driven schema
+### 34.3. Annotations Do Not Create Constraints in a Migration-Driven Schema
 
-`@Column(unique=true)` là metadata; khi production dùng migrations, phải có UNIQUE SQL thực tế.
+`@Column(unique=true)` is metadata; when production uses migrations, actual SQL UNIQUE constraints must exist.
 
 ---
 
-## 35. Kiểm soát quyền và API
+## 35. Access Control and API
 
-Các endpoints gợi ý:
+Suggested endpoints:
 
 ```text
 POST   /orders
@@ -2084,487 +2084,486 @@ GET    /customers/{id}/orders?page=0&size=20
 GET    /products?active=true
 ```
 
-### 35.1. Không tin client-provided IDs mù quáng
+### 35.1. Do Not Blindly Trust Client-Provided IDs
 
-Service phải xác minh người dùng có quyền tạo/đọc/sửa Order theo authenticated customer/tenant. Một Order ID hợp lệ không đồng nghĩa có quyền truy cập.
+The service must verify the user has permission to create/read/modify the Order for the authenticated customer/tenant. A valid Order ID does not imply access permission.
 
-### 35.2. Không cho client tự gửi giá thành tiền
+### 35.2. Do Not Let Clients Send Line Prices
 
-Request thêm Item nên chứa productId và quantity; backend xác định unitPrice từ catalog theo price policy. Nếu client tự gửi total mà không kiểm lại, dễ sai hoặc bị lợi dụng.
+Add-Item requests should include `productId` and `quantity`; the backend determines `unitPrice` from the catalog per the pricing policy. If clients send totals without server verification, errors or abuse can easily occur.
 
-### 35.3. Chống yêu cầu lặp
+### 35.3. Preventing Duplicate Requests
 
-`POST /orders` và `POST /orders/{id}/place` cần idempotency semantics rõ. Order number UNIQUE là một lớp dữ liệu, nhưng chưa đủ giải quyết timeout/retry across requests.
+`POST /orders` and `POST /orders/{id}/place` need clear idempotency semantics. Order number UNIQUE is a data layer safeguard, not enough by itself to handle timeouts/retries across requests.
 
-### 35.4. Không trả managed entities
+### 35.4. Do Not Return Managed Entities
 
-Dùng DTO response để kiểm soát serialization, bảo mật, lazy loading và lịch sử snapshot.
+Use response DTOs to control serialization, security, lazy loading, and snapshot history.
 
 ---
 
-## 36. Các thay đổi nghiệp vụ và tác động đến thiết kế
+## 36. Business Changes and Design Impact
 
-| Yêu cầu mới | Hướng thiết kế |
+| New Requirement | Design Direction |
 |---|---|
-| Voucher/giảm giá | Snapshot discount per item/order |
-| Thuế VAT | Snapshot tax rate/amount với rounding policy |
-| Nhiều currency | Exchange rate snapshot và rule chuyển đổi |
-| Thanh toán | Payment entity, state machine, idempotency |
-| Giao nhiều kiện | Shipment/ShipmentItem và allocation |
-| Nhiều kho | Inventory/Warehouse/Reservation |
-| Hủy sau PLACED | Compensation/restock/refund workflow |
-| Trả hàng | Return/Refund records, không sửa lịch sử gốc |
-| Guest checkout | Customer reference optional hoặc guest snapshot theo policy |
-| Xóa PII | Anonymization/retention architecture |
-| Một Product nhiều dòng | Thay unique và duplicate rule |
+| Vouchers/discounts | Snapshot discount per item/order |
+| VAT tax | Snapshot tax rate/amount with rounding policy |
+| Multiple currencies | Exchange rate snapshot and conversion rules |
+| Payment | Payment entity, state machine, idempotency |
+| Split shipments | Shipment/ShipmentItem and allocation |
+| Multiple warehouses | Inventory/Warehouse/Reservation |
+| Cancel after PLACED | Compensation/restock/refund workflow |
+| Returns | Return/Refund records, never mutate original history |
+| Guest checkout | Optional Customer reference or guest snapshot per policy |
+| PII deletion | Anonymization/retention architecture |
+| Multiple lines per Product | Change unique constraint and duplicate rule |
 | Product soft delete | active flag/catalog status |
 | Order total cache | Denormalized snapshot + consistency policy |
 | Multi-tenant | Tenant key, authorization, composite indexes |
 
-### 36.1. Đừng chỉ thêm column rồi bỏ qua migration
+### 36.1. Do Not Just Add a Column and Skip Migration
 
-Mỗi thay đổi schema cần data/backfill/rollout plan, nhất là khi production đã có Orders lịch sử.
+Every schema change needs a data/backfill/rollout plan, especially when production already has historical Orders.
 
 ---
 
-## 37. Lộ trình thực hành
+## 37. Practice Roadmap
 
-1. Ghi rõ use cases và các invariants trước khi viết JPA.
-2. Vẽ ERD với bốn entities, cardinalities và PK/FK.
-3. Đặt business keys/UNIQUE theo policy.
-4. Viết Money value object và domain unit tests.
-5. Viết Customer/Product với active và version.
-6. Viết OrderItem chứa quantity/price/name/SKU snapshots.
-7. Viết CustomerOrder làm aggregate root.
-8. Định nghĩa DRAFT/PLACED và các operations cho Items.
-9. Viết migration SQL và indexes.
+1. Specify use cases and invariants before writing JPA.
+2. Draw the ERD with four entities, cardinalities, and PK/FKs.
+3. Define business keys/UNIQUE constraints per policy.
+4. Write the Money value object and domain unit tests.
+5. Write Customer/Product with active and version.
+6. Write OrderItem containing quantity/price/name/SKU snapshots.
+7. Write CustomerOrder as the aggregate root.
+8. Define DRAFT/PLACED and Item operations.
+9. Write SQL migrations and indexes.
 10. Seed Customers/Products/Orders.
-11. Viết service tạo DRAFT, thêm/sửa/gỡ Items và place.
-12. Thêm optimistic/pessimistic concurrency policy.
-13. Viết DTO list/detail queries, phân trang đúng parent.
-14. Kiểm thử mapping/constraints trên DB target.
-15. Thử đồng thời hai khách mua sản phẩm cuối cùng.
-16. Viết một trang giải thích trade-offs và hướng mở rộng.
+11. Write services to create DRAFT, add/edit/remove Items, and place.
+12. Add optimistic/pessimistic concurrency policy.
+13. Write DTO list/detail queries, paginating the parent properly.
+14. Test mapping/constraints on the target DB.
+15. Test two concurrent buyers purchasing the last unit.
+16. Write a one-page explanation of trade-offs and extension directions.
 
 ---
 
-## 38. Bài tập A — Vẽ ERD
+## 38. Exercise A — Draw the ERD
 
-Cho Customer A có 3 Orders; Order #1 có 2 Items, Order #2 có 5 Items, Order #3 rỗng. Product P xuất hiện ở cả Order #1 và #2.
+Given Customer A has 3 Orders; Order #1 has 2 Items, Order #2 has 5 Items, Order #3 is empty. Product P appears in both Order #1 and #2.
 
-Yêu cầu:
+Tasks:
 
-1. Vẽ cardinality.
-2. Xác định bảng và foreign keys.
-3. Giải thích vì sao Product P không bị xóa khi Order #1 xóa Item.
-4. Giải thích Order #3 có thể DRAFT nhưng không thể PLACED.
-5. Chỉ ra nơi lưu quantity và unit price snapshot.
-
----
-
-## 39. Bài tập B — Chuyển ManyToMany sang OrderItem
-
-Một developer viết `@ManyToMany Set<Product>` trong Order.
-
-1. Nêu thiếu dữ liệu gì.
-2. Tạo entity OrderItem.
-3. Chọn surrogate ID hay composite key và giải thích.
-4. Thiết lập FK order_id, product_id.
-5. Thêm quantity, lineNumber và snapshots.
-6. Thiết kế UNIQUE per Order/Product.
-7. Xác định owning side và cascade.
+1. Draw the cardinalities.
+2. Identify tables and foreign keys.
+3. Explain why Product P is not deleted when Order #1 removes its Item.
+4. Explain why Order #3 can be DRAFT but cannot be PLACED.
+5. Point out where quantity and unit price snapshot are stored.
 
 ---
 
-## 40. Bài tập C — Giá lịch sử
+## 39. Exercise B — Convert ManyToMany to OrderItem
 
-1. Tạo Product giá 10 USD.
-2. Tạo Order DRAFT và mua 2.
-3. Xác nhận Item snapshot 10.
-4. Đổi catalog price thành 20.
-5. Order total phải giữ 20 USD, không thành 40.
-6. Flush/clear/find, kiểm lại.
-7. Giải thích khi nào có thể reprice DRAFT.
-8. Đề xuất snapshot discount/tax nếu có.
+A developer wrote `@ManyToMany Set<Product>` in Order.
+
+1. State what data is missing.
+2. Create the OrderItem entity.
+3. Choose surrogate ID or composite key and explain why.
+4. Set up FKs `order_id`, `product_id`.
+5. Add quantity, lineNumber, and snapshots.
+6. Design UNIQUE per Order/Product.
+7. Identify owning sides and cascades.
 
 ---
 
-## 41. Bài tập D — Cascade và orphanRemoval
+## 40. Exercise C — Historical Pricing
 
-1. Persist Order có hai Items.
-2. Kiểm Item IDs được sinh qua cascade.
-3. Reload Order từ persistence context mới.
-4. Gỡ một Item khi DRAFT.
+1. Create a Product priced at 10 USD.
+2. Create a DRAFT Order and buy 2.
+3. Verify Item snapshot is 10.
+4. Change catalog price to 20.
+5. Order total must remain 20 USD, not become 40.
+6. Flush/clear/find and verify again.
+7. Explain when a DRAFT can be repriced.
+8. Propose discount/tax snapshots if applicable.
+
+---
+
+## 41. Exercise D — Cascade and orphanRemoval
+
+1. Persist an Order with two Items.
+2. Verify Item IDs are generated via cascade.
+3. Reload Order from a new persistence context.
+4. Remove one Item while DRAFT.
 5. Flush/clear.
-6. Item đã gỡ không còn trong DB.
-7. Product và Customer vẫn tồn tại.
-8. Thử xóa Item khi PLACED và xác nhận domain từ chối.
-9. Phân biệt cascade REMOVE và DB ON DELETE CASCADE.
+6. The removed Item no longer exists in the DB.
+7. Product and Customer still exist.
+8. Try removing an Item when PLACED and verify the domain rejects it.
+9. Distinguish cascade REMOVE from DB ON DELETE CASCADE.
 
 ---
 
-## 42. Bài tập E — Stock concurrency
+## 42. Exercise E — Stock Concurrency
 
-1. Product có stock=2.
-2. Order A place mua 2, thành công.
-3. Order B mua 1 phải thất bại.
-4. Kiểm A PLACED, B vẫn DRAFT, stock=0.
-5. Lặp với hai transactions đọc stock=1 cùng lúc.
-6. Dùng @Version chống lost update.
-7. Dùng PESSIMISTIC_WRITE trong thí nghiệm khác.
-8. Đo behavior trên PostgreSQL Testcontainers.
-9. Đảm bảo rollback transaction thua.
-10. Đề xuất retry policy.
-
----
-
-## 43. Bài tập F — Domain negative cases
-
-1. Customer email rỗng bị từ chối.
-2. Product SKU rỗng bị từ chối.
-3. Money âm bị từ chối.
-4. Quantity 0 hoặc âm bị từ chối.
-5. Trùng Product trong cùng Order bị từ chối.
-6. Trộn currency bị từ chối.
-7. Place đơn rỗng bị từ chối.
-8. Sửa PLACED Order bị từ chối.
-9. Thêm Product inactive bị từ chối.
-10. Tạo Order cho Customer inactive bị từ chối.
-11. Sau exception, object state vẫn đúng.
+1. Product has stock=2.
+2. Order A places an order for 2, succeeding.
+3. Order B tries to buy 1 and must fail.
+4. Verify A is PLACED, B remains DRAFT, stock=0.
+5. Repeat with two transactions reading stock=1 simultaneously.
+6. Use `@Version` to prevent lost updates.
+7. Use `PESSIMISTIC_WRITE` in a separate experiment.
+8. Measure behavior on PostgreSQL Testcontainers.
+9. Ensure the losing transaction rolls back.
+10. Propose a retry policy.
 
 ---
 
-## 44. Bài tập G — DB constraints
+## 43. Exercise F — Domain Negative Cases
 
-1. Insert hai Products cùng SKU.
-2. Insert hai Orders cùng orderNumber.
-3. Insert Item quantity=0 bằng native SQL.
-4. Insert Product stock=-1 bằng native SQL.
-5. Insert Item có order_id không tồn tại.
-6. Insert hai Item rows trùng (order_id,product_id).
-7. Kiểm đúng constraint/root cause.
-8. Rollback failed transaction và cleanup.
-9. So sánh domain validation với DB guardrails.
-
----
-
-## 45. Bài tập H — Query và pagination
-
-1. Seed 100 Orders, mỗi Order 5 Items.
-2. Query 20 Orders một trang.
-3. Dùng DTO itemCount thay vì load all Items.
-4. Viết order detail query fetch một collection.
-5. Quan sát số SQL statements.
-6. Thử JOIN FETCH Items với pagination và ghi rủi ro.
-7. Chuyển sang ID-first two-phase fetch.
-8. Reorder results theo page IDs.
-9. Dùng count query riêng.
-10. Đảm bảo không lộ Orders của Customer khác.
+1. Blank Customer email is rejected.
+2. Blank Product SKU is rejected.
+3. Negative Money is rejected.
+4. Zero or negative Quantity is rejected.
+5. Duplicate Product in the same Order is rejected.
+6. Mixed currencies are rejected.
+7. Placing an empty order is rejected.
+8. Editing a PLACED Order is rejected.
+9. Adding an inactive Product is rejected.
+10. Creating an Order for an inactive Customer is rejected.
+11. After an exception, object state remains valid.
 
 ---
 
-## 46. Bài tập I — Chống duplicate request
+## 44. Exercise G — DB Constraints
 
-1. Client gửi POST create order.
-2. Server commit nhưng response bị timeout.
-3. Client retry cùng idempotency key.
-4. Thiết kế server trả lại Order đã tạo.
-5. DB UNIQUE bảo vệ trùng orderNumber.
-6. Kiểm race khi hai requests cùng idempotency key.
-7. Định nghĩa trạng thái request pending/completed nếu cần.
-8. Giải thích khác biệt giữa uniqueness và idempotency.
-
----
-
-## 47. Bài tập J — Migration mở rộng
-
-Yêu cầu mới cho phép cùng Product có nhiều dòng theo warehouse.
-
-1. Phân tích UNIQUE(order_id,product_id) hiện tại.
-2. Đề xuất thêm warehouse_id.
-3. Định nghĩa unique mới theo nghiệp vụ.
-4. Thay domain duplicate policy.
-5. Viết versioned migration.
-6. Test upgrade với Orders cũ có data.
-7. Kiểm snapshots không thay đổi.
-8. Đánh giá backward compatibility khi rolling deploy.
+1. Insert two Products with the same SKU.
+2. Insert two Orders with the same orderNumber.
+3. Insert an Item with quantity=0 via native SQL.
+4. Insert a Product with stock=-1 via native SQL.
+5. Insert an Item with a non-existent `order_id`.
+6. Insert two Item rows with duplicate `(order_id,product_id)`.
+7. Verify the exact constraint/root cause.
+8. Roll back failed transactions and clean up.
+9. Compare domain validation with DB guardrails.
 
 ---
 
-## 48. Bài tập K — API DTO
+## 45. Exercise H — Query and Pagination
 
-1. Thiết kế CreateOrderRequest.
-2. Thiết kế AddItemRequest chỉ gồm productId và quantity.
-3. Thiết kế OrderCard/OrderResponse.
-4. Hiển thị Product snapshots từ Item.
-5. Không expose JPA entity graph trực tiếp.
-6. Kiểm authorization theo authenticated Customer.
-7. Định nghĩa out-of-stock, conflict và not-found errors.
-8. Xử lý stale optimistic version.
-9. Đặt transaction boundary cho writes.
-
----
-
-## 49. Bài tập L — Báo cáo thiết kế
-
-Một bài nộp nên có:
-
-- ERD và bảng cardinality.
-- Domain rules, state machine.
-- Code Money/Customer/Product/Order/Item.
-- JPA mappings và owning sides.
-- Migrations SQL, FK/UNIQUE/CHECK.
-- Service đặt đơn với concurrency policy.
-- DTO queries và pagination strategy.
-- Unit tests và JPA round-trip tests.
-- Test price snapshot.
-- Test hai transactions tranh tồn kho.
-- Tài liệu giải thích vì sao không dùng @ManyToMany trực tiếp.
+1. Seed 100 Orders, each with 5 Items.
+2. Query 20 Orders per page.
+3. Use DTO `itemCount` instead of loading all Items.
+4. Write an order detail query fetching one collection.
+5. Observe the number of SQL statements.
+6. Try JOIN FETCH Items with pagination and note the risks.
+7. Switch to ID-first two-phase fetch.
+8. Reorder results according to page IDs.
+9. Use a separate count query.
+10. Ensure Orders of other Customers are not leaked.
 
 ---
 
-## 50. Những lỗi phổ biến
+## 46. Exercise I — Preventing Duplicate Requests
 
-| Sai lầm | Hậu quả | Hướng xử lý |
+1. Client sends POST create order.
+2. Server commits, but the response times out.
+3. Client retries with the same idempotency key.
+4. Design the server to return the already created Order.
+5. DB UNIQUE protects against duplicate orderNumber.
+6. Test the race when two requests share the same idempotency key.
+7. Define pending/completed request states if needed.
+8. Explain the difference between uniqueness and idempotency.
+
+---
+
+## 47. Exercise J — Extension Migration
+
+A new requirement allows the same Product to have multiple lines by warehouse.
+
+1. Analyze the current `UNIQUE(order_id,product_id)`.
+2. Propose adding `warehouse_id`.
+3. Define the new uniqueness per business rules.
+4. Update the domain duplicate policy.
+5. Write a versioned migration.
+6. Test upgrading with existing Order data.
+7. Verify snapshots remain unchanged.
+8. Evaluate backward compatibility during rolling deploys.
+
+---
+
+## 48. Exercise K — API DTOs
+
+1. Design `CreateOrderRequest`.
+2. Design `AddItemRequest` containing only `productId` and `quantity`.
+3. Design `OrderCard`/`OrderResponse`.
+4. Display Product snapshots from Item.
+5. Do not expose the JPA entity graph directly.
+6. Enforce authorization by authenticated Customer.
+7. Define out-of-stock, conflict, and not-found errors.
+8. Handle stale optimistic versions.
+9. Place transaction boundaries for writes.
+
+---
+
+## 49. Exercise L — Design Report
+
+A submission should include:
+
+- ERD and cardinality table.
+- Domain rules and state machine.
+- Money/Customer/Product/Order/Item code.
+- JPA mappings and owning sides.
+- SQL migrations, FK/UNIQUE/CHECK.
+- Order placement service with concurrency policy.
+- DTO queries and pagination strategy.
+- Unit tests and JPA round-trip tests.
+- Price snapshot test.
+- Two-transaction stock contention test.
+- Document explaining why `@ManyToMany` is not used directly.
+
+---
+
+## 50. Common Mistakes
+
+| Mistake | Consequence | Fix |
 |---|---|---|
-| @ManyToMany trực tiếp | Thiếu quantity/price | OrderItem entity |
-| Tính total từ Product.currentPrice | Lịch sử tiền đổi | Snapshot unit price |
-| Không snapshot tên/SKU | Hóa đơn cũ đổi theo catalog | Item snapshots |
-| Cascade REMOVE Product | Xóa catalog dùng chung | Không cascade Product |
-| Cascade REMOVE Customer | Mất khách/hồ sơ lịch sử | Không cascade Customer |
-| Không set owning side order | FK sai/NULL | Constructor/helper |
-| Cho sửa PLACED | Sai lịch sử và tồn kho | State machine |
-| Dùng double cho tiền | Sai số | BigDecimal/Money |
-| Không kiểm currency | Tổng tiền vô nghĩa | Single currency/FX policy |
-| Chỉ @Transactional cho stock | Oversell có thể xảy ra | Version/locks |
-| Root @Version nhưng child edits không có policy | Concurrent edits lost | Force increment/locks |
-| Chỉ CHECK stock>=0 | Không đủ chống lost update | Concurrency contract |
-| Chỉ @Column(unique=true) nhưng quên migration | Production không có UNIQUE | DDL migration |
-| items.size()+1 line number | Va chạm sau xóa | max+1/ordering policy |
-| Fetch tất cả Items khi list Orders | Overfetch/N+1 | DTO query |
-| Paginate collection fetch | Page sai/in-memory | Page IDs trước |
-| Không ORDER BY tie-breaker | Trang không ổn định | createdAt + id |
-| Trả entities qua REST | Cyclic JSON/LAZY | DTO |
-| Xóa Product khi ngừng bán | FK/history issues | Deactivate |
-| Test chỉ in-memory | Không chứng minh SQL | flush/clear/find |
-| Test chỉ H2 create-drop | Che migration lỗi | Target DB+Flyway |
-| Catch mọi RuntimeException khi concurrency | False green | Kiểm root cause |
-| API tin customerId tùy ý | Lộ dữ liệu | Authorization |
+| Direct `@ManyToMany` | Missing quantity/price | OrderItem entity |
+| Computing total from `Product.currentPrice` | Historical amounts change | Snapshot unit price |
+| Not snapshotting name/SKU | Old invoices change with catalog | Item snapshots |
+| Cascade REMOVE on Product | Deletes shared catalog | Do not cascade Product |
+| Cascade REMOVE on Customer | Loses customer/history profiles | Do not cascade Customer |
+| Not setting owning side `order` | Wrong/NULL FK | Constructor/helper |
+| Allowing edits to PLACED | Corrupts history and stock | State machine |
+| Using double for money | Precision errors | BigDecimal/Money |
+| Not checking currency | Meaningless totals | Single currency/FX policy |
+| Relying solely on `@Transactional` for stock | Overselling can occur | Version/locks |
+| Root `@Version` without policy for child edits | Concurrent edits lost | Force increment/locks |
+| Only `CHECK stock>=0` | Insufficient against lost updates | Concurrency contract |
+| Only `@Column(unique=true)` without migration | Production lacks UNIQUE | DDL migration |
+| `items.size()+1` line numbering | Collisions after deletions | max+1/ordering policy |
+| Fetching all Items when listing Orders | Overfetch/N+1 | DTO query |
+| Paginating collection fetch | Wrong pages/in-memory paging | Page IDs first |
+| No ORDER BY tie-breaker | Unstable pages | createdAt + id |
+| Returning entities via REST | Cyclic JSON/LAZY errors | DTOs |
+| Deleting discontinued Products | FK/history issues | Deactivate |
+| In-memory-only tests | Does not prove SQL | flush/clear/find |
+| H2 create-drop-only tests | Hides migration bugs | Target DB + Flyway |
+| Catching all RuntimeExceptions in concurrency | False green | Check root cause |
+| API trusting arbitrary customerId | Data leakage | Authorization |
 
 ---
 
-## 51. Checklist trước khi hoàn thành
+## 51. Completion Checklist
 
-| Tiêu chí | Đánh giá |
+| Criterion | Assessment |
 |---|---|
-| Đúng bốn entities Customer, CustomerOrder, OrderItem, Product? | Có |
-| Cardinality và foreign keys rõ? | Có |
-| OrderItem có business fields? | Có |
-| Không dùng @ManyToMany để bỏ qua quantity/price? | Có |
-| Product/Customer được dùng chung, không cascade REMOVE? | Có |
-| Order quản lý vòng đời Items? | Có |
-| Owning side order/product được set đúng? | Có |
-| Money có amount và currency? | Có |
-| Giá/SKU/tên được snapshot? | Có |
-| DRAFT/PLACED invariants rõ? | Có |
-| Chỉ DRAFT có quyền sửa Items? | Có |
-| Không trùng Product theo policy? | Domain + UNIQUE |
-| Quantity và stock đúng? | Domain + DB |
-| Place và stock trong một transaction? | Có |
-| Đồng thời đặt đơn được xử lý bằng version/lock? | Có |
-| Root version policy cho child edits? | Có |
-| Không dùng generated ID làm timestamp? | Có |
-| Migrations là nguồn schema production? | Có |
-| List endpoint dùng DTO/page? | Có |
-| Detail fetch theo nhu cầu? | Có |
-| Không paginate trực tiếp trên to-many fetch? | Có |
-| Unit tests bảo vệ domain? | Có |
-| Integration tests có flush/clear/find? | Có |
-| Snapshot test sau price change? | Có |
-| Concurrency test hai transactions? | Có |
-| API kiểm authorization? | Có |
-| Idempotency policy rõ? | Có |
-| Hướng mở rộng tax/shipping/payment đã được nêu? | Có |
+| Exactly four entities: Customer, CustomerOrder, OrderItem, Product? | Yes |
+| Cardinalities and foreign keys clear? | Yes |
+| OrderItem has business fields? | Yes |
+| Not using `@ManyToMany` to skip quantity/price? | Yes |
+| Product/Customer shared, no cascade REMOVE? | Yes |
+| Order manages Items lifecycle? | Yes |
+| Owning sides `order`/`product` set properly? | Yes |
+| Money has amount and currency? | Yes |
+| Price/SKU/name snapshotted? | Yes |
+| DRAFT/PLACED invariants clear? | Yes |
+| Only DRAFT allowed to edit Items? | Yes |
+| No duplicate Product per policy? | Domain + UNIQUE |
+| Quantity and stock valid? | Domain + DB |
+| Place and stock in one transaction? | Yes |
+| Concurrent order placement handled with version/lock? | Yes |
+| Root version policy for child edits? | Yes |
+| Generated ID not used as timestamp? | Yes |
+| Migrations are the source of production schema? | Yes |
+| List endpoint uses DTO/page? | Yes |
+| Detail fetch tailored to need? | Yes |
+| Not paginating directly on to-many fetch? | Yes |
+| Unit tests protect domain? | Yes |
+| Integration tests use flush/clear/find? | Yes |
+| Snapshot test after price change? | Yes |
+| Two-transaction concurrency test? | Yes |
+| API enforces authorization? | Yes |
+| Idempotency policy clear? | Yes |
+| Extension directions for tax/shipping/payment stated? | Yes |
 
 ---
 
-## 52. Những ngộ nhận cần tránh
+## 52. Misconceptions to Avoid
 
-### 52.1. “Quan hệ N:N thì cứ gắn @ManyToMany”
+### 52.1. "If it's an N:N relationship, just attach @ManyToMany"
 
-Không nếu mối quan hệ mang quantity, price và snapshot. OrderItem là một entity.
+Not if the relationship carries quantity, price, and snapshots. OrderItem is an entity.
 
-### 52.2. “Product.currentPrice chính là giá đơn hàng”
+### 52.2. "Product.currentPrice is the order price"
 
-Không. Giá trên OrderItem là giá giao dịch theo policy thời điểm chụp.
+No. The price on OrderItem is the transaction price per the capture-time policy.
 
-### 52.3. “Cascade ALL mọi nơi tiện hơn”
+### 52.3. "Cascade ALL everywhere is more convenient"
 
-Có thể xóa Customer/Product dùng chung. Cascade phải theo lifecycle ownership.
+It can delete shared Customers/Products. Cascade must follow lifecycle ownership.
 
-### 52.4. “mappedBy là phía viết FK”
+### 52.4. "mappedBy is the side that writes the FK"
 
-Không. Đây là inverse side; OrderItem.order giữ `order_id`.
+No. That is the inverse side; `OrderItem.order` holds `order_id`.
 
-### 52.5. “@Version trên Order tự bắt mọi thay đổi Item”
+### 52.5. "@Version on Order automatically catches all Item changes"
 
-Không luôn luôn. Cần aggregate concurrency policy cho child-only updates.
+Not always. An aggregate concurrency policy is needed for child-only updates.
 
-### 52.6. “@Transactional tự chống oversell”
+### 52.6. "@Transactional prevents overselling by itself"
 
-Không. Transaction cho atomicity, nhưng race cần version/lock/conditional update.
+No. Transactions provide atomicity, while races require versioning/locking/conditional updates.
 
-### 52.7. “CHECK stock>=0 đủ chống bán quá kho”
+### 52.7. "CHECK stock>=0 is enough to prevent overselling"
 
-Không nếu lost updates khiến hai giao dịch đều thành công trên cùng snapshot cũ.
+Not if lost updates allow two transactions to both succeed on the same stale snapshot.
 
-### 52.8. “OrderItem chỉ cần product_id, không cần snapshot”
+### 52.8. "OrderItem only needs product_id, not snapshots"
 
-Không. Catalog thay đổi; dữ liệu giao dịch phải ổn định.
+No. The catalog changes; transactional data must remain stable.
 
-### 52.9. “Cùng Product không bao giờ được ở hai dòng”
+### 52.9. "The same Product can never appear on two lines"
 
-Đó là policy của phiên bản bài này. Với nhiều warehouse/discount, policy có thể đổi và cần migration.
+That is the policy of this version of the lesson. With multiple warehouses/discounts, the policy can change and requires a migration.
 
-### 52.10. “Một Order mới lúc nào cũng phải có Items”
+### 52.10. "A new Order must always have Items"
 
-Bài cho phép DRAFT rỗng, chỉ PLACED phải có Items.
+This lesson allows empty DRAFTs; only PLACED orders must have Items.
 
-### 52.11. “Xóa Product inactive là bình thường”
+### 52.11. "Deleting inactive Products is normal"
 
-Có thể phá FK/history. Deactivate thường phù hợp hơn cho transactional records.
+It can break FKs/history. Deactivating is usually more suitable for transactional records.
 
-### 52.12. “JPA entity là response DTO hoàn chỉnh”
+### 52.12. "JPA entities make complete response DTOs"
 
-Không. Entity graph có lazy loads, cycles, fields nội bộ và có thể rò dữ liệu.
+No. Entity graphs have lazy loads, cycles, internal fields, and risk data leaks.
 
-### 52.13. “Flush là commit”
+### 52.13. "Flush is commit"
 
-Không. Flush đồng bộ SQL nhưng transaction có thể rollback.
+No. Flush synchronizes SQL, yet the transaction can still roll back.
 
-### 52.14. “H2 test pass là đủ cho PostgreSQL production”
+### 52.14. "Passing H2 tests is enough for PostgreSQL production"
 
-Không. Dialect/migrations/concurrency/constraints cần test target DBMS.
-
----
-
-## 53. Câu hỏi ôn tập
-
-1. Bốn thực thể chính của mô hình là gì?
-2. Customer–Order, Order–Item và Item–Product có cardinality gì?
-3. Vì sao OrderItem không chỉ là join table?
-4. Khi nào @ManyToMany trực tiếp là không phù hợp?
-5. Quantity và unitPrice thuộc entity nào?
-6. Vì sao Product.price không dùng tính total của Order cũ?
-7. Vì sao nên snapshot SKU và Product name?
-8. Một Customer có thể có nhiều Orders nhưng Customer.orders có bắt buộc không?
-9. Vì sao Product không có cascade REMOVE từ Item?
-10. Vì sao Customer không có cascade REMOVE từ Order?
-11. Phía nào ghi order_id?
-12. mappedBy="order" có vai trò gì?
-13. Cascade và orphanRemoval khác database ON DELETE CASCADE thế nào?
-14. Surrogate ID khác composite key trên Item ở đâu?
-15. UNIQUE(order_id,product_id) thể hiện business policy gì?
-16. Khi nào phải thay unique này?
-17. Vì sao lineNumber không dựa items.size()+1?
-18. @OrderBy khác @OrderColumn ra sao?
-19. BigDecimal/Money giải quyết vấn đề gì?
-20. Vì sao Money phải có currency?
-21. Có nên dùng scale 2 cho mọi loại tiền không?
-22. DRAFT rỗng có hợp lệ không?
-23. PLACED rỗng có hợp lệ không?
-24. Vì sao không sửa Item sau khi place?
-25. Place cần thay đổi những entities nào?
-26. Vì sao phải cùng transaction khi trừ stock?
-27. Hai khách cùng mua sản phẩm cuối cùng gây race thế nào?
-28. @Version trên Product phát hiện xung đột ra sao?
-29. Root @Version có đủ cho child-only edits không?
-30. Khi nào dùng OPTIMISTIC_FORCE_INCREMENT?
-31. Khi nào chọn PESSIMISTIC_WRITE?
-32. SQL conditional stock update có ưu điểm gì?
-33. Tại sao native bulk writes phải tuân version policy?
-34. Business key orderNumber khác ID kỹ thuật ra sao?
-35. Idempotency khác UNIQUE constraint thế nào?
-36. Vì sao nên deactivate Product?
-37. Vì sao nên deactivate Customer?
-38. Cần permission checks nào ở API?
-39. Vì sao không nhận total từ client rồi tin ngay?
-40. Vì sao list Orders nên dùng DTO/COUNT?
-41. N+1 xuất hiện khi nào?
-42. Vì sao pagination trên collection fetch nguy hiểm?
-43. Page IDs trước giải quyết vấn đề gì?
-44. SQL IN có bảo đảm thứ tự input IDs không?
-45. Vì sao cần ORDER BY id tie-breaker?
-46. JPA integration test khác domain unit test ra sao?
-47. Vì sao cần flush/clear/find?
-48. Cần test gì khi Product đổi giá?
-49. Concurrent stock test cần bao nhiêu persistence contexts?
-50. Khi thêm payment/warehouse/discount, schema và invariants nào cần đổi?
+No. Dialect/migrations/concurrency/constraints must be tested against the target DBMS.
 
 ---
 
-## 54. Tổng kết
+## 53. Review Questions
 
-| Quyết định | Lý do |
+1. What are the four main entities of the model?
+2. What are the cardinalities of Customer–Order, Order–Item, and Item–Product?
+3. Why is OrderItem not merely a join table?
+4. When is direct `@ManyToMany` inappropriate?
+5. Which entity do `quantity` and `unitPrice` belong to?
+6. Why is `Product.price` not used to calculate totals of old Orders?
+7. Why should SKU and Product name be snapshotted?
+8. A Customer can have many Orders, but is `Customer.orders` mandatory?
+9. Why does Product not have cascade REMOVE from Item?
+10. Why does Customer not have cascade REMOVE from Order?
+11. Which side writes `order_id`?
+12. What is the role of `mappedBy="order"`?
+13. How do cascade and orphanRemoval differ from database ON DELETE CASCADE?
+14. How does a surrogate ID differ from a composite key on Item?
+15. What business policy does `UNIQUE(order_id,product_id)` express?
+16. When must this unique constraint be changed?
+17. Why is `lineNumber` not based on `items.size()+1`?
+18. How does `@OrderBy` differ from `@OrderColumn`?
+19. What problem do BigDecimal/Money solve?
+20. Why must Money have a currency?
+21. Should scale 2 be used for every currency?
+22. Is an empty DRAFT valid?
+23. Is an empty PLACED order valid?
+24. Why forbid editing Items after placing?
+25. Which entities need changes when placing an order?
+26. Why must deducting stock happen in the same transaction?
+27. How do two buyers purchasing the last product cause a race?
+28. How does `@Version` on Product detect conflicts?
+29. Is root `@Version` sufficient for child-only edits?
+30. When is `OPTIMISTIC_FORCE_INCREMENT` used?
+31. When is `PESSIMISTIC_WRITE` chosen?
+32. What is the advantage of a conditional SQL stock update?
+33. Why must native bulk writes follow the version policy?
+34. How does the business key `orderNumber` differ from the technical ID?
+35. How does idempotency differ from a UNIQUE constraint?
+36. Why should Products be deactivated?
+37. Why should Customers be deactivated?
+38. What permission checks are needed at the API layer?
+39. Why not accept `total` from the client and trust it immediately?
+40. Why should listing Orders use DTO/COUNT?
+41. When does N+1 occur?
+42. Why is paginating over a collection fetch dangerous?
+43. What problem does paging IDs first solve?
+44. Does SQL `IN` guarantee the input IDs' order?
+45. Why is an `ORDER BY id` tie-breaker needed?
+46. How do JPA integration tests differ from domain unit tests?
+47. Why is `flush/clear/find` needed?
+48. What needs to be tested when Product price changes?
+49. How many persistence contexts does a concurrent stock test need?
+50. When adding payment/warehouse/discount, which schema parts and invariants must change?
+
+---
+
+## 54. Summary
+
+| Decision | Reason |
 |---|---|
-| CustomerOrder là aggregate root | Bảo vệ vòng đời đơn và Items |
-| OrderItem entity riêng | Có quantity, lineNumber, price snapshots |
-| Customer/Product độc lập | Dùng chung, không cascade REMOVE |
-| @ManyToOne phía Item giữ FK | Quan hệ hai chiều mapping chính xác |
-| Money với BigDecimal | Tính tiền có currency, tránh double |
-| Snapshot giá/tên/SKU | Giữ lịch sử bất biến khi catalog đổi |
-| DRAFT/PLACED state machine | Không sửa giao dịch đã chốt |
-| Stock reserve trong transaction | Atomic Order + Product updates |
-| @Version/locking | Phát hiện tranh chấp tồn kho |
-| UNIQUE/CHECK/FK ở DB | Bảo vệ tất cả write paths |
-| DTO cho list/detail | Giảm overfetch, tránh serialization issues |
-| ID-first pagination | Phân trang parent đúng |
-| Flyway/Liquibase migrations | Kiểm soát schema production |
-| Domain + JPA + concurrency tests | Chứng minh đúng nhiều tầng |
+| CustomerOrder as aggregate root | Protects order and Items lifecycle |
+| Separate OrderItem entity | Holds quantity, lineNumber, price snapshots |
+| Independent Customer/Product | Shared, no cascade REMOVE |
+| `@ManyToOne` on Item holds FK | Accurate bidirectional relationship mapping |
+| Money with BigDecimal | Currency-aware arithmetic, avoids double |
+| Price/name/SKU snapshots | Keeps history immutable when catalog changes |
+| DRAFT/PLACED state machine | Prevents editing finalized transactions |
+| Stock reservation in transaction | Atomic Order + Product updates |
+| `@Version`/locking | Detects stock contention |
+| DB UNIQUE/CHECK/FK | Protects all write paths |
+| DTOs for list/detail | Reduces overfetch, avoids serialization issues |
+| ID-first pagination | Paginates parents accurately |
+| Flyway/Liquibase migrations | Controls production schema |
+| Domain + JPA + concurrency tests | Proves correctness across layers |
 
-### Sơ đồ quyết định
+### Decision Diagram
 
 ```text
-                 THIẾT KẾ ĐƠN HÀNG
-                         |
-                         v
-             Quan hệ Order--Product có
-              quantity/price/snapshot?
-                    /          \
-                  CÓ           KHÔNG
-                   |              |
-                   v              v
-            OrderItem entity    Xét N:N
-                   |
-                   v
-           Ai sở hữu lifecycle?
-                   |
-                   v
-          CustomerOrder aggregate
-          cascade/orphanRemoval Item
-                   |
-                   v
-         Product và Customer độc lập
-         KHÔNG cascade REMOVE
-                   |
-                   v
-           Snapshot price/name/SKU
-                   |
-                   v
-            DRAFT ---- place ----> PLACED
-                         |
-                         v
-             Transaction + stock update
-                         |
-                         v
-                Version/lock policy
-                         |
-                         v
-             DB FK/UNIQUE/CHECK/indexes
-                         |
-                         v
-                DTO queries + tests
+                  ORDER DESIGN
+                       |
+                       v
+        Does Order--Product carry
+         quantity/price/snapshot?
+                 /         \
+               YES          NO
+                |            |
+                v            v
+        OrderItem entity  Consider N:N
+                |
+                v
+        Who owns the lifecycle?
+                |
+                v
+      CustomerOrder aggregate
+      cascade/orphanRemoval Item
+                |
+                v
+     Product and Customer independent
+         NO cascade REMOVE
+                |
+                v
+        Snapshot price/name/SKU
+                |
+                v
+        DRAFT ---- place ----> PLACED
+                     |
+                     v
+         Transaction + stock update
+                     |
+                     v
+            Version/lock policy
+                     |
+                     v
+         DB FK/UNIQUE/CHECK/indexes
+                     |
+                     v
+            DTO queries + tests
 ```
 
-**Nguyên tắc cuối bài:** Thiết kế JPA nên xuất phát từ **nghiệp vụ và tính bất biến của lịch sử giao dịch**. Customer và Product là những thực thể độc lập; CustomerOrder quản lý vòng đời của OrderItems; mỗi OrderItem mang quantity, price và dữ liệu snapshot nên không thể thay bằng @ManyToMany thuần túy. Các quan hệ cần owning sides/FKs đúng, cascade chỉ trong aggregate phù hợp, và database constraints để bảo vệ dữ liệu từ mọi write path. Việc đặt đơn phải kết hợp domain validation, transaction, optimistic/pessimistic concurrency strategy và tests trên DB thực. Cuối cùng, chọn DTO/pagination/fetch plan đúng cho từng màn hình thay vì tải cả object graph một cách mặc định.
-
+**Closing Principle:** JPA design should start from **business semantics and transaction history immutability**. Customer and Product are independent entities; CustomerOrder manages the lifecycle of OrderItems; each OrderItem carries quantity, price, and snapshot data, so it cannot be replaced by a plain `@ManyToMany`. Relationships need proper owning sides/FKs, cascades strictly within the appropriate aggregate, and database constraints to protect data from all write paths. Order placement must combine domain validation, transactions, optimistic/pessimistic concurrency strategies, and tests on a real DB. Finally, choose the right DTO/pagination/fetch plan for each screen instead of loading the entire object graph by default.

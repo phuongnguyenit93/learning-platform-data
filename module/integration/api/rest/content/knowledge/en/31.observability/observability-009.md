@@ -1,21 +1,21 @@
-# Che Authorization, cookie, dữ liệu cá nhân và payload nhạy cảm
+# Masking Authorization, Cookies, Personal Data, and Sensitive Payloads
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-- Chỉ ra các nơi REST API vô tình làm lộ **Authorization**, **Cookie**, token, thông tin cá nhân và payload nhạy cảm qua log, trace, metric, lỗi HTTP và hệ thống quan sát.
-- Phân biệt **không thu thập**, **redaction/masking**, **pseudonymization** và **ẩn danh thực sự**; chọn cách phù hợp theo mục tiêu điều tra sự cố.
-- Thiết kế **allowlist trường được ghi nhận** với route template, status, latency, mã lỗi và trace ID thay vì ghi toàn bộ request/response.
-- Cấu hình log an toàn ở Java/Spring, reverse proxy và tầng observability; hiểu giới hạn của filter, interceptor, APM và OpenTelemetry.
-- Kiểm thử bằng dữ liệu canary để phát hiện bí mật trong log, trace, metric, response và bản xuất dữ liệu từ hệ thống giám sát.
-- Thiết lập giới hạn quyền truy cập, thời gian lưu và quy trình xử lý sự cố khi telemetry đã chứa thông tin nhạy cảm.
+- Pinpoint where REST APIs accidentally leak **`Authorization`**, **`Cookie`**, tokens, personal data, and sensitive payloads across logs, traces, metrics, HTTP errors, and monitoring backends.
+- Distinguish **non-collection**, **redaction/masking**, **pseudonymization**, and **true anonymization**, choosing the right approach for incident debugging.
+- Design a **field allowlist** capturing route templates, statuses, latency, error codes, and trace IDs instead of logging entire requests or responses.
+- Configure safe logging in Java/Spring, reverse proxies, and observability pipelines, understanding the limits of filters, interceptors, APMs, and OpenTelemetry.
+- Test with canary values to catch secrets leaking into logs, traces, metrics, error responses, and exported observability data.
+- Establish access controls, retention limits, and incident-response procedures when sensitive data enters telemetry.
 
-## 1. Vì sao quan sát hệ thống có thể làm lộ dữ liệu?
+## 1. Why Can Observability Leak Data?
 
-Một REST API cần log, metric và distributed tracing để trả lời câu hỏi: request nào thất bại, tầng nào chậm, lỗi xảy ra ở đâu và mức độ ảnh hưởng ra sao. Nhưng cùng một request có thể mang **dữ liệu xác thực, thông tin cá nhân và nội dung nghiệp vụ** mà người vận hành không cần xem.
+A REST API needs logs, metrics, and distributed tracing to answer which request failed, which layer stalled, where errors happened, and who was impacted. Yet the very same requests carry **authentication credentials, personal information, and sensitive business payloads** that operators have no reason to view.
 
-Ví dụ frontend gọi backend:
+Example frontend request:
 
 ```http
 POST /api/orders?campaign=fall-sale HTTP/1.1
@@ -28,26 +28,26 @@ X-Request-Id: req-8a91
 {
   "recipientName": "Nguyen Van A",
   "phone": "0900000000",
-  "shippingAddress": "Địa chỉ minh họa",
+  "shippingAddress": "Sample Street Address",
   "items": [{"sku": "keyboard-01", "quantity": 2}],
   "payment": {"cardNumber": "4111111111111111", "cvv": "123"}
 }
 ```
 
-Đây là **dữ liệu giả để minh họa**; trong hệ thống thực, không nên để backend thương mại thông thường nhận hoặc ghi số thẻ/CVV nếu có thể dùng tokenization/payment provider. Một câu lệnh ghi log toàn bộ header/body có thể gửi những giá trị này đến log collector, APM, vendor, dashboard, bản sao lưu và hệ thống cảnh báo. Phạm vi người có quyền xem telemetry thường **khác** phạm vi được phép xem dữ liệu đơn hàng.
+This is **synthetic sample data**; in real commerce systems, ordinary backends should avoid receiving or handling raw card numbers/CVVs altogether by delegating to tokenization/payment providers. A single log line dumping all headers and bodies ships those values to log collectors, APMs, vendors, dashboards, backups, and alert channels. Who can read telemetry is usually **different** from who is authorized to read order records.
 
-Một lỗi điển hình:
+A classic mistake:
 
 ```java
-// NGUY HIỂM — chỉ minh họa anti-pattern, không dùng trong hệ thống thật.
+// DANGEROUS — illustrative anti-pattern only; never use in real systems.
 log.info("Request headers={}, body={}", headers, requestBody);
 ```
 
-Tương tự, ghi `request.getQueryString()`, `request.getRequestURI()`, `exception.getMessage()` hay `HttpRequest.toString()` có thể vô tình lộ PII/token. **Đặt tên biến `debug` không làm dữ liệu bớt nhạy cảm**; log mức DEBUG vẫn có thể bật trong production hoặc bị thu thập bởi agent.
+Likewise, logging `request.getQueryString()`, `request.getRequestURI()`, `exception.getMessage()`, or `HttpRequest.toString()` can inadvertently leak PII or tokens. **Calling a log level `debug` does not make data less sensitive**: `DEBUG` logs still get turned on in production or captured by agents.
 
-### Ranh giới thông tin cần giữ
+### Information Boundaries to Preserve
 
-Để phát hiện API đặt hàng đang chậm, thường chỉ cần:
+To detect that the order API is slow, you usually only need:
 
 ```json
 {
@@ -61,45 +61,45 @@ Tương tự, ghi `request.getQueryString()`, `request.getRequestURI()`, `except
 }
 ```
 
-Các trường này hỗ trợ đo độ trễ, tỷ lệ lỗi và liên kết giữa service mà **không cần** lưu bearer token, cookie, họ tên, số điện thoại, địa chỉ hoặc body. Trace ID là mã tương quan kỹ thuật, nhưng vẫn phải quản lý việc liên kết trace với hồ sơ người dùng ở hệ thống khác.
+These fields measure latency, error rates, and cross-service correlation **without** storing bearer tokens, cookies, names, phone numbers, addresses, or bodies. A trace ID is a technical correlation key, though linking traces back to user records in other systems still requires governance.
 
-## 2. Nhận diện dữ liệu cần bảo vệ
+## 2. Identifying Data Requiring Protection
 
-Không chỉ có `Authorization` và `Cookie`. Dữ liệu nhạy cảm có thể nằm ở request/response, URL, exception, message broker và metadata do thư viện tự thu thập.
+Secrets do not live only in `Authorization` and `Cookie`. Sensitive values appear in requests/responses, URLs, exceptions, message brokers, and auto-captured library metadata.
 
-| Nguồn | Ví dụ dữ liệu nhạy cảm | Cách xử lý mặc định |
+| Source | Sensitive Data Examples | Default Handling |
 | --- | --- | --- |
-| Request headers | `Authorization`, `Proxy-Authorization`, `Cookie`, `X-API-Key`, `X-Auth-Token`, custom secret header | **Không thu thập giá trị**; chỉ ghi sự hiện diện nếu thật cần |
-| Response headers | `Set-Cookie`, API token trong header custom, URL đăng nhập có secret | Không thu thập hoặc mask trước khi xuất |
-| URL/path/query | Email, số điện thoại, mã phục hồi, OAuth `code`, `access_token`, URL ký sẵn | Log **route template**, bỏ query/fragment; tránh raw path |
-| Request body | Mật khẩu, OTP, PIN, địa chỉ, tài khoản ngân hàng, thẻ, token, nội dung chat, tài liệu tải lên | Không log body theo mặc định |
-| Response body | JWT/token, PII, dữ liệu hồ sơ, kết quả thanh toán, bí mật reset | Không log body theo mặc định |
-| Error/exception | SQL parameters, validation rejected value, thông báo từ provider chứa dữ liệu | Ghi **error code chuẩn hóa** và vị trí code; thận trọng với message |
-| Trace/span | HTTP header attributes, URL đầy đủ, DB statement, message payload, baggage | Chỉ giữ attribute theo allowlist |
-| Metric label | `userId`, email, `orderId`, raw URL, token, session ID | Chỉ dùng label **ít cardinality, không nhận diện cá nhân** |
-| Audit/security event | Account, hành vi truy cập, thay đổi quyền, nguồn truy cập | Thiết kế schema tối thiểu, kênh bảo vệ riêng, retention rõ |
+| Request headers | `Authorization`, `Proxy-Authorization`, `Cookie`, `X-API-Key`, `X-Auth-Token`, custom secret headers | **Do not collect values**; record presence only if genuinely needed |
+| Response headers | `Set-Cookie`, custom API token headers, login URLs carrying secrets | Do not collect or mask before emission |
+| URL / path / query | Emails, phone numbers, recovery codes, OAuth `code`, `access_token`, presigned URLs | Log **route template**, strip query/fragment; avoid raw paths |
+| Request body | Passwords, OTPs, PINs, addresses, bank accounts, cards, tokens, chat text, uploaded docs | Do not log bodies by default |
+| Response body | JWTs/tokens, PII, profile records, payment outputs, reset secrets | Do not log bodies by default |
+| Error / exception | SQL parameters, rejected validation inputs, upstream messages containing payloads | Log **standardized error code** and code site; scrub messages |
+| Trace / span | HTTP header attributes, full URLs, DB statements, message payloads, baggage | Retain only allowlisted attributes |
+| Metric labels | `userId`, email, `orderId`, raw URLs, tokens, session IDs | Use only **low-cardinality, non-identifying** labels |
+| Audit / security events | Account, access actions, privilege changes, access source | Minimal dedicated schema, protected sink, explicit retention |
 
-Các trường `User-Agent`, `Referer`, `X-Forwarded-For`, địa chỉ IP và device identifier có thể là dữ liệu nhận diện hoặc mang URL/token. Không được coi chúng là vô hại chỉ vì không xuất hiện trong payload JSON.
+Fields such as `User-Agent`, `Referer`, `X-Forwarded-For`, IP addresses, and device identifiers can identify users or embed URLs/tokens. Never assume they are harmless merely because they sit outside JSON payloads.
 
-### Phân loại theo mức độ cần thiết
+### Classifying by Necessity
 
-- **Secret xác thực**: bearer token, refresh token, cookie session, API key, OTP, mật khẩu, khóa riêng, signed URL; thường phải **loại khỏi telemetry hoàn toàn**.
-- **Dữ liệu cá nhân và nghiệp vụ**: email, điện thoại, địa chỉ, tên, tài khoản, dữ liệu sức khỏe/tài chính, nội dung tài liệu; chỉ lưu nếu có mục đích, quyền và thời hạn cụ thể.
-- **Định danh liên kết được**: user ID, customer ID, order ID, IP, hash email, fingerprint thiết bị; dù không nhìn ra tên ngay, vẫn có thể liên kết về cá nhân.
-- **Tín hiệu vận hành đã chuẩn hóa**: HTTP method, route template, status, duration, error enum, dependency name, trace ID; thường đủ cho dashboard và incident triage.
+- **Authentication secrets:** bearer tokens, refresh tokens, session cookies, API keys, OTPs, passwords, private keys, presigned URLs; generally **exclude from telemetry completely**.
+- **Personal and sensitive business data:** emails, phones, addresses, names, account details, health/financial records, document contents; retain only with explicit purpose, authorization, and retention limits.
+- **Linkable identifiers:** user IDs, customer IDs, order IDs, IPs, email hashes, device fingerprints; even without plaintext names, they can link back to individuals.
+- **Normalized operational signals:** HTTP method, route template, status, duration, error enums, dependency names, trace IDs; usually sufficient for dashboards and incident triage.
 
-Phân loại theo **ngữ cảnh và khả năng liên kết**, không chỉ theo tên trường. Một ID đơn hàng trong hệ thống có thể trở thành dữ liệu cá nhân nếu người có quyền log truy vấn ngược được khách hàng.
+Classify by **context and linkability**, not field names alone. Even an order ID becomes personal data if log readers can resolve it back to a customer.
 
-## 3. Bốn cách xử lý dữ liệu
+## 3. Four Ways to Handle Data
 
-| Cách | Mô tả | Khi nào dùng |
+| Technique | Description | When to Use |
 | --- | --- | --- |
-| **Data minimization / omission** | Không ghi nhận giá trị ngay từ nguồn | Mặc định cho Authorization, Cookie, body và trường không cần quan sát |
-| **Redaction** | Thay toàn bộ giá trị bằng `[REDACTED]` | Khi cần biết trường có xuất hiện nhưng không cần giá trị |
-| **Masking** | Che phần lớn, đôi khi giữ một phần như 4 chữ số cuối | Chỉ khi phần còn lại có giá trị nghiệp vụ và đã đánh giá rủi ro liên kết |
-| **Pseudonymization** | Thay định danh bằng mã có thể liên kết có kiểm soát | Khi điều tra cần nối các event, với khóa/bảng ánh xạ được bảo vệ |
+| **Data minimization / omission** | Never capture the value at the source | Default for `Authorization`, `Cookie`, bodies, and unneeded fields |
+| **Redaction** | Replace the entire value with `[REDACTED]` | When knowing a field was present matters without needing its value |
+| **Masking** | Hide most characters, sometimes keeping e.g. last 4 digits | Only when the visible tail has operational value and linkability risk was reviewed |
+| **Pseudonymization** | Replace identifiers with controllably linkable tokens | When investigations must join events using protected keys/mapping tables |
 
-Ví dụ:
+Example:
 
 ```json
 {
@@ -111,23 +111,23 @@ Ví dụ:
 }
 ```
 
-Thông thường **bỏ hẳn field** còn tốt hơn ghi `[REDACTED]` lên mọi event. Nếu không có mục đích sử dụng, sự xuất hiện của header xác thực cũng không cần ghi.
+Usually **omitting the field entirely** is better than emitting `[REDACTED]` on every event. Unless needed, even recording whether an auth header was present is unnecessary.
 
-**Hash thuần không đồng nghĩa ẩn danh.** Ví dụ SHA-256(email) vẫn có thể bị tra từ danh sách email thường gặp và tạo định danh liên kết dài hạn. Nếu thực sự cần một mã ổn định để so khớp sự kiện, có thể dùng **HMAC có secret quản lý riêng**, scope/rotation phù hợp và vẫn coi kết quả là dữ liệu có khả năng liên kết. Tránh biến user ID/HMAC thành label metric có cardinality cao.
+**Plain hashing is not anonymization.** For instance, SHA-256(email) can still be dictionary-attacked against common emails and yields a stable tracking identifier. If event matching genuinely requires a stable token, consider a **keyed HMAC with managed secret**, scoped rotation, and still treat the output as linkable data—never placing user IDs or HMACs into high-cardinality metric labels.
 
-### Tại sao allowlist an toàn hơn blacklist?
+### Why Allowlisting Beats Blocklisting
 
-Một blacklist `password|token|secret` dễ bỏ sót `sessionKey`, `refreshJwt`, `clientAssertion`, dữ liệu nested, tên field thay đổi, mảng, GraphQL variables và payload multipart. Dùng regex để tìm chuỗi trông giống JWT cũng không đủ: không phải token nào cũng có dạng ba đoạn dấu chấm; dữ liệu PII có nhiều định dạng.
+A blocklist like `password|token|secret` misses `sessionKey`, `refreshJwt`, `clientAssertion`, nested structures, renamed keys, arrays, GraphQL variables, and multipart fields. Regexes matching JWT-like three-segment strings also fall short: not all tokens are dot-separated, and PII takes countless shapes.
 
-Thiết kế tốt hơn là **xác định từ trước các trường telemetry được phép**:
+A stronger design **defines allowed telemetry fields up front**:
 
 ```text
-INPUT HTTP request (có headers, path, query, body)
+INPUT HTTP request (headers, path, query, body)
        |
        v
-Xác thực/định tuyến/xử lý nghiệp vụ
+Auth / routing / business processing
        |
-       +--> Tạo telemetry event từ allowlist:
+       +--> Build telemetry event from allowlist:
        |       method, route template, status,
        |       elapsed time, trace ID, error code
        |
@@ -135,13 +135,13 @@ Xác thực/định tuyến/xử lý nghiệp vụ
 Exporter / Collector / Log backend
 ```
 
-Không xây log event bằng cách serialize cả request rồi xóa một số key. **Điểm scrub an toàn nhất là trước khi giá trị nhạy cảm được thêm vào log/span/metric**, không phải chỉ xóa ở dashboard sau khi dữ liệu đã được xuất ra.
+Do not build log events by serializing the entire request and deleting a few keys afterward. **The safest scrubbing point is before sensitive values ever enter logs, spans, or metrics**—not hiding them on a dashboard after export.
 
-Trong trường hợp buộc phải theo dõi một field nghiệp vụ, hãy tạo **DTO observability riêng** với các trường được duyệt, thay vì annotate `@ToString` cho entity, serialize `HttpServletRequest` hoặc log toàn bộ `Map<String, Object>` chứa request body.
+When tracking a specific business field is unavoidable, build a **dedicated observability DTO** containing only approved fields rather than slapping `@ToString` on entities, serializing `HttpServletRequest`, or logging a full `Map<String, Object>` request body.
 
-## 4. Các điểm rò rỉ theo đường đi của REST API
+## 4. Leak Points Along the REST API Request Path
 
-Một request đi qua nhiều lớp, mỗi lớp có thể tự tạo log:
+A request crosses multiple layers, each capable of emitting its own telemetry:
 
 ```mermaid
 flowchart LR
@@ -156,28 +156,28 @@ flowchart LR
     T --> O["Collector / Log / APM"]
 ```
 
-Các điểm cần kiểm tra độc lập:
+Check each point independently:
 
-1. **Gateway/reverse proxy**: access log mặc định có thể chứa request line với query string, hoặc cấu hình log toàn bộ headers; WAF có thể giữ body để điều tra.
-2. **Spring Security**: debug filter chain, lỗi authentication, token parser, thông báo từ identity provider; không log raw credentials.
-3. **Controller và exception handler**: `@RequestBody`, `@Valid`, lỗi binding/validation có thể chứa `rejectedValue`; `@ControllerAdvice` không nên echo request body.
-4. **HTTP client**: interceptors dùng để debug có thể log Authorization/Cookie và body khi gọi payment, email hoặc OAuth server.
-5. **Database**: SQL trace log cùng bind parameters có thể chứa email, số tài khoản, khóa giao dịch, token.
-6. **Message broker**: consumer logging, dead-letter messages, retry logs có thể ghi toàn bộ payload nhạy cảm.
-7. **OpenTelemetry/APM**: auto-instrumentation có thể thu URL đầy đủ, statement, header khi bật capture; custom span có thể thêm `user.email` hoặc payload.
-8. **Bên xuất dữ liệu**: exporter, collector, SIEM, ticket, Slack alert, screenshot dashboard, support bundle, backup và hệ thống vendor.
+1. **Gateway / reverse proxy:** default access logs often include the request line with query strings or log all headers; WAFs may store request bodies for inspection.
+2. **Spring Security:** filter-chain debug logs, auth errors, token parsers, and IdP responses must never log raw credentials.
+3. **Controllers and exception handlers:** `@RequestBody`, `@Valid`, and binding/validation errors can embed `rejectedValue`; `@ControllerAdvice` must never echo request bodies.
+4. **HTTP clients:** debug interceptors can log `Authorization`/`Cookie` and payloads when calling payment, email, or OAuth providers.
+5. **Database:** SQL trace logs with bind parameters can expose emails, account numbers, transaction keys, and tokens.
+6. **Message brokers:** consumer logs, dead-letter records, and retry logs may serialize sensitive payloads verbatim.
+7. **OpenTelemetry / APM:** auto-instrumentation can capture full URLs, SQL statements, and headers when enabled; custom spans may attach `user.email` or payloads.
+8. **Downstream sinks:** exporters, collectors, SIEMs, tickets, Slack alerts, dashboard screenshots, support bundles, backups, and vendor SaaS.
 
-Một config an toàn ở Spring **không sửa được** access log của Nginx hoặc cấu hình capture header ở Java agent bên ngoài JVM. Cần xác định owner và kiểm tra dữ liệu tại **đầu ra của từng tầng**.
+Safe Spring settings **do not fix** Nginx access logs or out-of-JVM agent header capture. Assign owners and inspect actual output at **every layer**.
 
-### URL: route template thay vì path thật
+### URLs: Route Templates Instead of Real Paths
 
-Giả sử request:
+Given request:
 
 ```http
 GET /api/customers/nguyen@example.com/orders?access_token=CANARY_TOKEN HTTP/1.1
 ```
 
-**Không ghi** raw URL, `requestURI`, `queryString` hay request line. Một event an toàn hơn:
+**Never log** the raw URL, `requestURI`, `queryString`, or request line. Safer event:
 
 ```json
 {
@@ -187,29 +187,29 @@ GET /api/customers/nguyen@example.com/orders?access_token=CANARY_TOKEN HTTP/1.1
 }
 ```
 
-Tên route template là thuộc tính **do ứng dụng định nghĩa**, không phải giá trị lấy từ client. Với request chưa match route, ghi `unmatched` hoặc một route nhóm cố định; đừng fallback sang raw path vì đúng những trường hợp 404 này dễ chứa token/query nhạy cảm.
+Route templates are **application-defined** rather than client-supplied. For unmatched routes, log `unmatched` or a fixed bucket—never fall back to raw paths, because 404s are precisely where sensitive query params or tokens often appear.
 
-## 5. Hợp đồng logging an toàn cho một REST API
+## 5. Safe Logging Contract for a REST API
 
-Một schema cho event vận hành có thể gồm:
+An operational event schema might include:
 
-| Trường | Ví dụ | Ghi chú |
+| Field | Example | Notes |
 | --- | --- | --- |
-| `event` | `http.server.request.completed` | Tên event cố định |
-| `service` | `integration-api-rest` | Tên service từ cấu hình, không phải dữ liệu user |
-| `method` | `POST` | Giá trị HTTP method |
-| `route` | `/api/orders/{orderId}` | Template có cardinality thấp |
+| `event` | `http.server.request.completed` | Fixed event name |
+| `service` | `integration-api-rest` | Configured service name, never user input |
+| `method` | `POST` | HTTP method value |
+| `route` | `/api/orders/{orderId}` | Low-cardinality template |
 | `status` | `503` | HTTP response status |
-| `duration_ms` | `127` | Số đo |
-| `trace_id` | ID ngẫu nhiên theo tracing | Dùng liên kết trace; không encode PII vào ID |
-| `error_code` | `DOWNSTREAM_TIMEOUT` | Enum/coded value đã duyệt, có thể rỗng |
-| `dependency` | `payment-service` | Giá trị từ danh mục service cho phép |
+| `duration_ms` | `127` | Measured duration |
+| `trace_id` | Random tracing ID | Links traces; never encode PII into IDs |
+| `error_code` | `DOWNSTREAM_TIMEOUT` | Approved enum/code, nullable |
+| `dependency` | `payment-service` | Approved service catalog value |
 
-Đừng ghi `Authorization`, `Cookie`, `Set-Cookie`, toàn body, email, điện thoại, IP, URI thô hoặc `exception.getMessage()` trong event này. Kết hợp trace ID với ứng dụng nghiệp vụ thông qua quyền hạn có kiểm soát khi cần hỗ trợ người dùng.
+Exclude `Authorization`, `Cookie`, `Set-Cookie`, full bodies, emails, phone numbers, IPs, raw URIs, and `exception.getMessage()` from this event. Correlate trace IDs with business records only under strict access control during support investigations.
 
-### Khi trả lỗi cho client
+### Returning Errors to Clients
 
-Ví dụ một response theo Problem Details:
+Example Problem Details response:
 
 ```http
 HTTP/1.1 422 Unprocessable Content
@@ -220,19 +220,19 @@ Cache-Control: no-store
   "type": "https://api.example.com/problems/invalid-order",
   "title": "Invalid order",
   "status": 422,
-  "detail": "Thông tin đơn hàng không hợp lệ.",
+  "detail": "The order details are invalid.",
   "code": "ORDER_VALIDATION_FAILED",
   "traceId": "9f3d92af207a47dc8020f15e39c6a81e"
 }
 ```
 
-Không echo trường nhận lỗi nếu đó là mật khẩu, số thẻ, email, payload request hoặc thông báo exception chưa kiểm soát. Cũng không nên trả stack trace, SQL statement hay request headers trong Problem Details. `traceId` giúp đội vận hành tìm log/trace tương ứng mà không cần khách hàng gửi token.
+Never echo rejected values when fields hold passwords, card numbers, emails, raw payloads, or unreviewed exception messages. Omit stack traces, SQL statements, and request headers from Problem Details. `traceId` lets operators locate logs/traces without asking users for tokens.
 
-Trong OpenAPI, mô tả `code` là enum và `traceId` là mã chẩn đoán tùy chọn. Với `400`, `401`, `403`, `422`, `429` hay `500`, nguyên tắc bảo vệ dữ liệu trên error response vẫn giống nhau.
+In OpenAPI, document `code` as an enum and `traceId` as an optional diagnostic ID. Apply the same data-protection rules across `400`, `401`, `403`, `422`, `429`, and `500` responses.
 
-## 6. Java/Spring MVC: log method, route, status và latency
+## 6. Java/Spring MVC: Logging Method, Route, Status, and Latency
 
-Trong ứng dụng Java/Spring, một cách đơn giản là dùng `HandlerInterceptor` để tạo event riêng từ những trường an toàn. Interceptor không cần đọc request body, query string hoặc giá trị header.
+In Java/Spring, a `HandlerInterceptor` can emit safe metadata events without touching request bodies, query strings, or header values:
 
 ```java
 import jakarta.servlet.http.HttpServletRequest;
@@ -296,7 +296,7 @@ public class SafeHttpLoggingInterceptor implements HandlerInterceptor {
 }
 ```
 
-Đăng ký interceptor:
+Registering the interceptor:
 
 ```java
 import org.springframework.context.annotation.Configuration;
@@ -319,18 +319,18 @@ class SafeHttpLoggingConfig implements WebMvcConfigurer {
 }
 ```
 
-Đoạn code minh họa yêu cầu Java 17+, Spring MVC và logger SLF4J. Nó tuân thủ những nguyên tắc sau:
+This sample requires Java 17+, Spring MVC, and SLF4J and enforces these safeguards:
 
-- Lấy `route` từ **mapping pattern do server định nghĩa**, không từ `getRequestURI()`. Nếu interceptor được gọi nhưng không có pattern, ghi `unmatched`; không fallback sang raw URI. Request `404` không match handler có thể không đi qua interceptor này.
-- Chỉ lấy `traceId` đã được hệ thống tracing gán trong MDC (chẳng hạn nhờ Micrometer Tracing). Nếu không có, không cố tạo trace ID từ giá trị header không kiểm chứng.
-- Giới hạn `method` theo tập giá trị đã biết để ngăn giá trị bất thường do client gửi xuất hiện nguyên văn trong log.
-- Không đọc `Authorization`, `Cookie`, `Set-Cookie`, `X-Forwarded-For`, body, query, principal name, validation rejected value hoặc exception message.
+- Reads `route` from the **server-defined mapping pattern**, never `getRequestURI()`. If invoked without a pattern, logs `unmatched` rather than falling back to the raw URI. Unmatched `404` requests may bypass this interceptor altogether.
+- Reads `traceId` only if populated in MDC by tracing (such as Micrometer Tracing), never inventing one from unverified headers.
+- Restricts `method` to a known allowlist so arbitrary client methods never appear verbatim in logs.
+- Never reads `Authorization`, `Cookie`, `Set-Cookie`, `X-Forwarded-For`, bodies, queries, principal names, rejected validation inputs, or exception messages.
 
-**Giới hạn kỹ thuật:** MVC interceptor hoạt động trong luồng Spring MVC đã match handler. Request bị chặn tại gateway/Spring Security trước đó có thể không đi vào interceptor; request 404, async dispatch hoặc exception chưa được xử lý có thể cần instrumentation khác để đo status cuối cùng chính xác. `response.getStatus()` ở thời điểm `afterCompletion` không phải lúc nào cũng là status cuối cùng do container/proxy gửi khi còn error dispatch. Khi cần metric toàn bộ request, dùng server HTTP observations/metric chuẩn, tùy chỉnh attribute theo allowlist và kiểm tra kết quả thực tế.
+**Technical limits:** MVC interceptors only run once Spring MVC matches a handler. Requests blocked earlier by gateways or Spring Security may never reach it; 404s, async dispatches, or unhandled exceptions may require lower-level instrumentation to capture true final statuses. `response.getStatus()` inside `afterCompletion` is not always the final status sent by the container/proxy when error dispatches follow. For complete request coverage, use standard HTTP server observations configured with allowlisted attributes and inspect actual output.
 
-### Xử lý exception và validation an toàn
+### Safe Exception and Validation Handling
 
-Một `@RestControllerAdvice` không nên đưa `BindingResult`, `FieldError.getRejectedValue()`, nội dung request hoặc `ex.getMessage()` trực tiếp vào log/response:
+`@RestControllerAdvice` must avoid writing `BindingResult`, `FieldError.getRejectedValue()`, request payloads, or `ex.getMessage()` directly to logs or responses:
 
 ```java
 import org.slf4j.Logger;
@@ -353,7 +353,7 @@ class SafeApiErrorHandler {
 
         log.warn("api_error code={}", "REQUEST_VALIDATION_FAILED");
         ProblemDetail body = ProblemDetail.forStatusAndDetail(
-            HttpStatus.BAD_REQUEST, "Yêu cầu có dữ liệu không hợp lệ.");
+            HttpStatus.BAD_REQUEST, "The request contains invalid data.");
         body.setTitle("Invalid request");
         body.setProperty("code", "REQUEST_VALIDATION_FAILED");
         return ResponseEntity.badRequest().body(body);
@@ -361,13 +361,13 @@ class SafeApiErrorHandler {
 }
 ```
 
-Điều này cố ý không ghi field name hay giá trị bị từ chối. Nếu hợp đồng cần danh sách lỗi theo field, **chỉ** trả những tên field cho phép và **mã validation** đã chuẩn hóa; với trường nhạy cảm như mật khẩu/OTP/CCV, không echo input. Lỗi hệ thống nội bộ có thể cần stack trace để điều tra, nhưng phải kiểm soát dữ liệu chứa trong message/stack, sink truy cập và retention trước khi bật; không giả định `log.error("...", ex)` luôn vô hại.
+This intentionally omits field names and rejected values. If your contract includes field-level errors, return **only** allowlisted field names and standardized **validation codes**—never echo sensitive fields like passwords, OTPs, or CVVs. Internal system errors may warrant stack traces for debugging, provided message/stack scrubbing, sink permissions, and retention are governed beforehand; never assume `log.error("...", ex)` is automatically harmless.
 
-Đừng dùng `ContentCachingRequestWrapper` chỉ nhằm log payload: wrapper có thể giữ cả body nhạy cảm trong memory và tạo thêm rủi ro khi ai đó in nó ra. Nếu một endpoint có yêu cầu audit đặc biệt, hãy tạo event **sau khi validate**, chỉ từ field được duyệt trong domain service, tránh chụp request raw tại filter.
+Never add `ContentCachingRequestWrapper` solely to log payloads: it retains sensitive bodies in RAM and increases exposure risk if printed anywhere. When an endpoint genuinely needs audit logging, emit an event **after validation** from explicitly selected domain-service fields rather than capturing raw bytes in a filter.
 
-### Khi nào cần log một số thông tin nghiệp vụ?
+### When Logging Limited Business Context Is Needed
 
-Giả sử cần đo số lượng đơn bị từ chối vì hết hàng. Thay vì log khách hàng, địa chỉ và toàn bộ giỏ hàng:
+Suppose you track orders rejected due to out-of-stock items. Instead of logging the customer, address, and entire cart:
 
 ```java
 enum OrderFailureCode {
@@ -378,19 +378,19 @@ enum OrderFailureCode {
 }
 
 void recordOrderFailure(OrderFailureCode code, String operationId) {
-    // operationId chỉ được dùng khi chính sách logging cho phép
-    // liên kết nội bộ; không thêm request body hay dữ liệu khách hàng.
+    // operationId is used only when logging policy permits internal correlation;
+    // never add request bodies or customer data.
     log.warn("order_failed code={} operation_ref={}", code, operationId);
 }
 ```
 
-Ngay cả `operationId` có thể cho phép truy ngược tới đơn hàng. Nếu nhóm vận hành chỉ cần thống kê tổng số lỗi, hãy **bỏ operationId** khỏi event/metric; nếu cần điều tra từng case, bảo vệ log và giới hạn quyền truy cập tương ứng.
+Even `operationId` can trace back to an order. If operators only need aggregate failure counts, **omit `operationId`** from logs and metrics; if case-level tracing is needed, protect logs and restrict viewer permissions accordingly.
 
-## 7. Cấu hình an toàn ở proxy, client và thư viện
+## 7. Safe Configuration Across Proxies, Clients, and Libraries
 
-### Ingress/reverse proxy
+### Ingress / Reverse Proxy
 
-Ví dụ Nginx access log tối thiểu:
+Minimal Nginx access log example:
 
 ```nginx
 log_format safe_api escape=json
@@ -402,39 +402,39 @@ log_format safe_api escape=json
 access_log /var/log/nginx/api_access.log safe_api;
 ```
 
-Mẫu này **cố ý không ghi** `$request`, `$request_uri`, `$args`, `$http_authorization`, `$http_cookie`, `$sent_http_set_cookie` hoặc `$request_body`. Ngay cả `$uri` không có query vẫn có thể chứa email/ID trong path, nên route template do ứng dụng tạo thường phù hợp hơn cho breakdown theo endpoint. Đoạn cấu hình chỉ minh họa access log Nginx; WAF, debug log và những proxy khác có thể có cơ chế capture riêng.
+This template **intentionally omits** `$request`, `$request_uri`, `$args`, `$http_authorization`, `$http_cookie`, `$sent_http_set_cookie`, and `$request_body`. Even `$uri` without query strings can contain emails or IDs in paths, making application-supplied route templates safer for per-endpoint breakdowns. This covers only Nginx access logs; WAFs, debug logs, and other proxies have separate capture mechanisms to inspect.
 
-Nếu dùng Tomcat access log trong Spring Boot, cần kiểm tra **effective pattern**: request line có thể chứa URL/query, và các token pattern cho phép log header. Không đưa headers xác thực hoặc request line thô vào pattern. Các thư viện HTTP client (ví dụ wiretap, request/response logging interceptor) cũng cần được kiểm soát riêng ở cả outbound request và response.
+With Tomcat access logs in Spring Boot, verify the **effective pattern**: request lines can carry URLs/queries, and pattern tokens can log headers. Exclude auth headers and raw request lines. HTTP client libraries (wiretaps, request/response logging interceptors) must likewise be locked down on both outbound requests and responses.
 
-### Không để secret lọt vào exception hay logging tùy biến
+### Keeping Secrets Out of Exceptions and Custom Logging
 
-Những hành vi cần tránh:
+Patterns to avoid:
 
 ```java
-// Anti-pattern: các object này có thể chứa credential/PII.
+// Anti-pattern: these objects can hold credentials or PII.
 log.debug("outbound request: {}", httpRequest);
 log.error("payment failed: " + exception.getMessage());
 log.info("request body={}", jsonMapper.writeValueAsString(body));
 ```
 
-Một thông điệp thay thế:
+Safer alternative:
 
 ```java
 log.warn("payment_call_failed dependency={} code={}",
     "payment-service", "DOWNSTREAM_TIMEOUT");
 ```
 
-Việc có hay không ghi stack trace là **quyết định riêng dựa trên nội dung exception và quyền truy cập**. Nếu exception đến từ SDK bên ngoài, message có thể chứa request URL, query, response body hoặc token đã bị nối vào chuỗi; chỉ thay `INFO` thành `DEBUG` không xử lý nguồn rò rỉ.
+Whether to log stack traces is an **independent decision based on exception contents and sink access control**. Exceptions thrown by third-party SDKs can embed full request URLs, query parameters, response bodies, or tokens inside messages; merely switching `INFO` to `DEBUG` does not fix the leak.
 
-Đặc biệt với SQL/JPA/Hibernate, đừng bật log bind parameter trên dữ liệu production nhạy cảm chỉ để tìm một truy vấn chậm. Dùng metric thời gian query, query fingerprint đã chuẩn hóa, query plan và công cụ giám sát hạn chế dữ liệu. Đừng ghi toàn bộ `SQLException` vào kênh log có thể được xem rộng rãi nếu message chứa câu SQL có literal dữ liệu.
+Especially with SQL/JPA/Hibernate, never enable bind-parameter logging on sensitive production data just to find one slow query. Use query timing metrics, normalized query fingerprints, execution plans, and restricted diagnostic tools. Avoid dumping full `SQLException`s into broadly readable logs when messages contain SQL with literal values.
 
-## 8. OpenTelemetry, distributed tracing và metric
+## 8. OpenTelemetry, Distributed Tracing, and Metrics
 
-**Trace** liên kết các span của một request xuyên qua gateway, Java/Spring, database và downstream. **Metric** tổng hợp số lượng và độ trễ; **log** ghi event rời rạc. Mỗi kênh có cách bị lộ dữ liệu khác nhau.
+**Traces** connect spans across gateways, Java/Spring, databases, and downstreams. **Metrics** aggregate counts and latencies; **logs** record discrete events. Each channel leaks data differently.
 
-### Tracing: giữ route và các thuộc tính hữu ích
+### Tracing: Keep Routes and Useful Attributes
 
-Một span server có thể giữ:
+A server span might keep:
 
 ```json
 {
@@ -448,36 +448,36 @@ Một span server có thể giữ:
 }
 ```
 
-Ví dụ sử dụng tên thuộc tính thuộc OpenTelemetry HTTP semantic conventions; tên cụ thể phụ thuộc phiên bản instrumentation/SDK. Các thông tin **không nên đưa** vào span thông thường:
+This illustrates OpenTelemetry HTTP semantic convention attribute names; exact names depend on instrumentation/SDK versions. Data that **should stay out** of normal spans:
 
-- Header `Authorization`, `Cookie`, `Set-Cookie` hoặc custom secret headers.
-- Raw `url.full` nếu có query nhạy cảm; body request/response, file upload.
-- Email, số điện thoại, tên, địa chỉ, thông tin thẻ, OTP, token, claim JWT nhạy cảm.
-- Raw SQL statement chứa literal/bind values hoặc payload của message.
-- `baggage` mang user email, access token, session ID hay thông tin nghiệp vụ nhạy cảm: baggage có thể truyền qua nhiều service.
+- `Authorization`, `Cookie`, `Set-Cookie`, or custom secret headers.
+- Raw `url.full` when carrying sensitive queries; request/response bodies and uploads.
+- Emails, phone numbers, names, addresses, card details, OTPs, tokens, or sensitive JWT claims.
+- Raw SQL statements containing literal/bind values or message payloads.
+- `baggage` carrying user emails, access tokens, session IDs, or sensitive domain data, since baggage crosses service boundaries.
 
-Các cấu hình “capture request headers”, “capture response body”, “record exception message”, “capture DB statement/bind” thường là **tùy chọn riêng theo agent/SDK/phiên bản**. Không nên giả định rằng một cấu hình tắt capture ở app sẽ tự tắt mọi thư viện khác. Xác minh chính xác trên phiên bản instrumentation được triển khai, kể cả auto-instrumentation, exporters và collector processors.
+Settings like "capture request headers," "capture response bodies," "record exception messages," and "capture DB statements/binds" are **independent per agent/SDK/version**. Never assume disabling capture in app config turns off other agents/libraries. Verify the exact deployed instrumentation stack—including auto-instrumentation, exporters, and collector processors.
 
-**Sampling không phải redaction.** Chỉ lấy mẫu 1% trace vẫn có thể lưu nguyên token hoặc PII trong 1% đó. Redaction ở collector là **lớp phòng vệ bổ sung**; nếu dữ liệu đã đi qua agent hoặc được ghi ở log trước collector, nó đã vượt qua ranh giới ban đầu.
+**Sampling is not redaction.** Keeping just 1% of traces still stores raw tokens or PII in that 1%. Collector-side redaction is **defense in depth**: once data leaves the app or hits pre-collector logs, it has already crossed the initial boundary.
 
-### Metric: bí mật cũng có thể lọt qua label
+### Metrics: Secrets Can Leak Through Labels Too
 
-Metric cần nhãn ít cardinality và được kiểm soát:
+Keep metric labels low-cardinality and strictly governed:
 
-| Metric | Nhãn nên dùng | Nhãn nên tránh |
+| Metric | Safe Labels | Labels to Avoid |
 | --- | --- | --- |
 | HTTP request count | `method`, `route`, `status` | `url.full`, email, IP, user ID |
 | Latency histogram | `route`, `status_class`, `dependency` | `orderId`, raw query, request body |
-| Authentication failures | `reason_code` trong enum, `client_type` trong enum | Token, raw username, mật khẩu |
-| Outbound calls | Tên dependency đã duyệt, outcome code | URL signed, Authorization, customer account |
+| Authentication failures | enum `reason_code`, enum `client_type` | Tokens, raw usernames, passwords |
+| Outbound calls | Approved dependency name, outcome code | Signed URLs, `Authorization`, customer accounts |
 
-Ngoài bảo mật, nhãn biến thiên theo người dùng/ID làm **bùng nổ time series** và chi phí giám sát. Để tìm một request cụ thể, dùng trace ID và quyền truy cập có kiểm soát thay vì gắn thông tin cá nhân vào label.
+Beyond security, user/ID-varying labels **explode time series** and monitoring costs. To locate one specific request, use trace IDs under controlled access rather than embedding personal data in labels.
 
-### Tương quan trace và log
+### Correlating Traces and Logs
 
-Một trace ID do hệ thống tracing tạo có thể đưa vào log ở những vị trí đã duyệt. Không tạo correlation ID bằng email, số điện thoại hoặc token. Nếu nhận `X-Request-Id` từ client, phải coi đó là **input không tin cậy**; giới hạn độ dài, tập ký tự và tốt nhất sinh ID nội bộ theo chính sách để tránh log injection hoặc truyền PII không mong muốn.
+System-generated trace IDs may be logged in approved places. Never derive correlation IDs from emails, phone numbers, or tokens. Treat client-supplied `X-Request-Id` as **untrusted input**: enforce length and character limits—and preferably generate internal IDs server-side to prevent log injection or unintended PII carry-through.
 
-Khi một service bị lỗi, event có thể được viết:
+On dependency failure, emit:
 
 ```json
 {
@@ -489,13 +489,13 @@ Khi một service bị lỗi, event có thể được viết:
 }
 ```
 
-Nó đủ giúp nối span outbound, metric timeout và log lỗi mà không cần serialize HTTP request/response của payment provider.
+This links outbound spans, timeout metrics, and error logs cleanly without serializing the payment provider's HTTP request or response.
 
-## 9. Quan sát sự kiện bảo mật và audit mà vẫn bảo vệ dữ liệu
+## 9. Observing Security and Audit Events Without Exposing Data
 
-Ghi nhận sự kiện bảo mật vẫn cần thiết: đăng nhập thất bại liên tục, token hết hạn, phân quyền thất bại, thay đổi quyền, phát hiện truy cập bất thường. Nhưng **audit log không tự được miễn trừ khỏi nguyên tắc bảo vệ dữ liệu**.
+Recording security events remains essential: repeated login failures, expired tokens, authorization denials, permission changes, and anomalous access. Yet **audit logs are not exempt from data protection**.
 
-Ví dụ không nên log:
+Never log:
 
 ```text
 login failed username=<raw-email> password=<raw-password>
@@ -503,7 +503,7 @@ authorization failed token=<raw-bearer-token>
 permission denied for payload=<raw-json>
 ```
 
-Event đã chuẩn hóa tốt hơn:
+Normalized safer event:
 
 ```json
 {
@@ -515,25 +515,25 @@ Event đã chuẩn hóa tốt hơn:
 }
 ```
 
-Lưu ý: `reason_code` nên là **enum hữu hạn** được hệ thống định nghĩa; không dùng nguyên `exception.getMessage()` hay chuỗi lỗi do provider gửi. Nếu đội an ninh thực sự cần liên kết một sự kiện với principal, hãy thiết kế mã tham chiếu, quyền truy cập và retention riêng. Không dùng username/email thô làm tên metric hay field log phổ thông.
+Keep `reason_code` a **bounded system enum**—never raw `exception.getMessage()` or provider-returned error prose. If security teams must tie events to principals, design dedicated reference IDs, access controls, and retention rather than putting raw usernames or emails into common log fields or metric names.
 
-Một số audit event phục vụ điều tra pháp lý hoặc tuân thủ phải lưu actor/resource và chứng cứ; chúng nên có **schema, kho lưu, ACL, thời gian lưu và quy trình truy xuất riêng**, không tự động đưa vào pipeline log debug dành cho mọi developer. “Không thu thập body” không có nghĩa bỏ qua audit nghiệp vụ bắt buộc; thay vào đó, ghi **sự kiện đã chọn từ dữ liệu hợp lệ** và bảo vệ nó đúng cấp độ.
+Legal or compliance audits that must capture actors, resources, and evidence belong in **dedicated schemas, storage, ACLs, retention tiers, and retrieval workflows**, not mixed into developer debug log streams. "Do not log request bodies" does not mean skipping mandatory business audits; instead, emit **explicitly chosen events from validated data** protected at the proper tier.
 
-### Đặc biệt thận trọng với authentication/authorization
+### Special Care with Authentication and Authorization
 
-- Khi `401 Unauthorized`: ghi reason code như `MISSING_CREDENTIAL`, `TOKEN_EXPIRED` hoặc `INVALID_SIGNATURE`; không ghi `Authorization` hay toàn JWT.
-- Khi `403 Forbidden`: không log toàn quyền/role claim hay response body chứa thông tin quyền riêng; chỉ có thể ghi route, action code và mã lý do đã duyệt.
-- Khi đổi mật khẩu, reset tài khoản, OTP/MFA: không ghi mã OTP, reset link, mật khẩu mới/cũ, câu trả lời khôi phục hoặc secret TOTP.
-- Khi OAuth/OIDC callback: `code`, `state` và các parameter có thể nhạy cảm; không log raw query string hoặc full redirect URL. `state` cũng không phải mã tùy ý để đưa vào metric label.
-- Khi session hết hạn hoặc logout: ghi event theo enum, không ghi nguyên session ID/cookie trong audit hoặc trace.
+- **`401 Unauthorized`:** log a reason code such as `MISSING_CREDENTIAL`, `TOKEN_EXPIRED`, or `INVALID_SIGNATURE`—never `Authorization` or full JWTs.
+- **`403 Forbidden`:** avoid logging full role/permission claims or bodies revealing private permissions; record route, action code, and approved reason code.
+- **Password changes, account resets, OTP/MFA:** never log OTPs, reset links, old/new passwords, recovery answers, or TOTP secrets.
+- **OAuth/OIDC callbacks:** `code`, `state`, and parameters can be sensitive; never log raw query strings or full redirect URLs, and never turn `state` into a metric label.
+- **Session expiry or logout:** log enum events without raw session IDs or cookies in audits or traces.
 
-## 10. Kiểm thử chống lộ dữ liệu bằng canary
+## 10. Canary Testing Against Data Leaks
 
-Không nên chỉ kiểm tra config bằng mắt. Hãy đưa **giá trị giả có dấu hiệu riêng** vào các vị trí nhạy cảm rồi tìm trên log/trace/metric mà request tạo ra. Không dùng secret thật hoặc PII thật làm dữ liệu thử nghiệm.
+Do not verify configurations by visual inspection alone. Inject **distinct synthetic canary strings** into sensitive fields and search all resulting logs, traces, and metrics. Never use real secrets or real PII as test inputs.
 
-### 10.1. Unit/MockMvc test cho log ở Spring MVC
+### 10.1. Unit / MockMvc Test for Spring MVC Logging
 
-Ví dụ dùng Spring Boot Test, JUnit 5, Spring MVC Test và AssertJ. Đoạn dưới giả định `SafeHttpLoggingInterceptor` ở phần 6 đã có trong classpath:
+Example using Spring Boot Test, JUnit 5, Spring MVC Test, and AssertJ, assuming `SafeHttpLoggingInterceptor` from Section 6 is on the classpath:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -596,73 +596,73 @@ class SafeHttpLoggingTest {
 }
 ```
 
-Test kiểm tra rằng **interceptor đang phát event hữu ích** (assert positive) và các canary không có trong kênh stdout đã capture (assert negative). Nếu cấu hình logger ghi vào file/async appender thay vì console, phải dùng **test appender hoặc test sink tương ứng**; không coi `output.getOut()` rỗng là đã an toàn. `MockMvc` standalone không kiểm chứng proxy, security filter, outbound client hay exporter; mục đích của test này là kiểm tra chính interceptor.
+This checks both that the **interceptor emits useful events** (positive assertion) and that canaries stay absent from captured stdout (negative assertion). If logs write to files or async appenders instead of console, attach a **matching test appender or sink** rather than mistaking an empty `output.getOut()` for safety. Standalone `MockMvc` does not exercise proxies, security filters, outbound clients, or exporters; it specifically tests the interceptor.
 
-### 10.2. Integration test toàn bộ telemetry pipeline
+### 10.2. Full-Pipeline Integration Testing
 
-Để xác nhận dữ liệu không đến vendor/log backend, tạo môi trường kiểm thử với collector và backend telemetry có thể truy vấn:
+To verify sensitive data never reaches log backends or vendors, run an isolated test environment with a queryable collector and telemetry backend:
 
-1. Gửi request hợp lệ qua **đúng ingress/gateway**, đi qua Spring Security, controller, service và một outbound client giả lập. Đặt canary riêng vào `Authorization`, `Cookie`, `Set-Cookie`, query, path parameter, body nested, response body, exception message và custom header.
-2. Bảo đảm các request tạo **log, span và metric thật**. Bật sampling đủ để quan sát trong môi trường kiểm thử cô lập; ghi lại trace ID và khoảng thời gian cho từng case.
-3. Thu artifact từ **Nginx/gateway access log**, application log, outgoing HTTP instrumentation, trace collector, metric backend, SIEM/alert và error-reporting service nếu có.
-4. Tìm toàn bộ giá trị canary. Dùng assert positive để xác nhận telemetry đã đến sink (ví dụ method, status, route, trace ID), rồi assert negative rằng mọi canary nhạy cảm **không xuất hiện**.
-5. Chạy thêm case lỗi: `400` validation, `401` thiếu/invalid token, `403`, `404` chứa raw path, `429`, `500`, timeout downstream, upload multipart và JSON có mảng/nested object.
-6. Khởi động lại service, bật/tắt logger ở các mức đã duyệt, thử phiên bản instrumentation mới để phát hiện regression khi cập nhật dependency hoặc agent.
+1. Send valid requests through the **real ingress/gateway**, Spring Security, controllers, services, and a mocked outbound client. Place distinct canaries in `Authorization`, `Cookie`, `Set-Cookie`, query params, path params, nested JSON bodies, response bodies, exception messages, and custom headers.
+2. Ensure requests emit **real logs, spans, and metrics** with adequate test sampling enabled; record trace IDs and time windows per case.
+3. Collect artifacts from **Nginx/gateway access logs**, app logs, outbound HTTP instrumentation, trace collectors, metric backends, SIEM/alerts, and error trackers if present.
+4. Search for every canary. Run positive assertions confirming expected telemetry arrived (method, status, route, trace ID), then negative assertions confirming **none** of the sensitive canaries appear.
+5. Exercise error paths: `400` validation, `401` missing/invalid tokens, `403`, raw-path `404`s, `429`, `500`, downstream timeouts, multipart uploads, and arrays/nested JSON.
+6. Restart services, toggle approved log levels, and test instrumentation upgrades to catch regressions from library or agent updates.
 
-Ví dụ bảng kỳ vọng:
+Expected check table:
 
-| Vị trí đặt canary | Đường rò cần bắt | Kỳ vọng |
+| Canary Location | Leak Path to Catch | Expected Outcome |
 | --- | --- | --- |
-| `Authorization: Bearer CANARY_AUTH` | Gateway log, debug filter, HTTP client span | Không xuất hiện giá trị |
-| `Cookie: session=CANARY_COOKIE` | Servlet logger, proxy, trace header capture | Không xuất hiện giá trị |
-| `Set-Cookie: session=CANARY_SET_COOKIE` | Response logger, APM response attributes | Không xuất hiện giá trị |
-| `GET /api/users/CANARY_PATH?email=CANARY_QUERY` | Request line, `url.full`, 404 error | Chỉ route template hoặc `unmatched` |
-| JSON `{"password":"CANARY_BODY"}` | Body log, validation errors, exception | Không xuất hiện giá trị |
-| Nested JSON/array có `CANARY_NESTED` | Bộ lọc trường theo regex nông | Không xuất hiện giá trị |
-| `X-Request-Id: CANARY_CLIENT_ID` | Correlation log/baggage | Không xuất hiện nguyên văn nếu chưa được kiểm chứng |
-| Error message chứa `CANARY_EXCEPTION` | `log.error`, error-reporting, Problem Details | Không xuất hiện giá trị |
+| `Authorization: Bearer CANARY_AUTH` | Gateway logs, debug filters, HTTP client spans | Value absent |
+| `Cookie: session=CANARY_COOKIE` | Servlet loggers, proxies, trace header capture | Value absent |
+| `Set-Cookie: session=CANARY_SET_COOKIE` | Response loggers, APM response attributes | Value absent |
+| `GET /api/users/CANARY_PATH?email=CANARY_QUERY` | Request line, `url.full`, 404 error logs | Route template or `unmatched` only |
+| JSON `{"password":"CANARY_BODY"}` | Body logs, validation errors, exceptions | Value absent |
+| Nested JSON/array with `CANARY_NESTED` | Shallow regex field filters | Value absent |
+| `X-Request-Id: CANARY_CLIENT_ID` | Correlation logs/baggage | Absent verbatim unless validated |
+| Error message with `CANARY_EXCEPTION` | `log.error`, error trackers, Problem Details | Value absent |
 
-**Test nên thất bại khi không có telemetry**: nếu span bị sampling bỏ qua, sink chưa nhận dữ liệu hoặc exporter ngắt kết nối, kết quả “không tìm thấy canary” **chưa đủ** chứng minh an toàn. Hãy đồng thời chứng minh event tương ứng đã được thu thập, rồi mới kiểm tra redaction.
+**Tests must fail if telemetry disappears:** if spans were sampled out, sinks never received events, or exporters disconnected, "canary not found" **proves nothing**. Always verify the expected event arrived before asserting redaction.
 
-### 10.3. Kiểm tra độ đúng và hiệu năng
+### 10.3. Verifying Functional Correctness and Performance
 
-- **Functionality:** Logging policy không được xóa `Authorization` hoặc `Cookie` khỏi **request thực gửi vào authentication**; chỉ không ghi chúng vào telemetry. Xóa header thật sẽ làm request hợp lệ thành `401`.
-- **Latency:** Bộ lọc không được serialize/đọc toàn body chỉ để sau đó redaction; chi phí CPU/heap có thể tăng với payload lớn, upload hoặc stream.
-- **Structured logs:** Các giá trị ghi nhận phải được mã hóa đúng cách; đừng nối chuỗi input vào dòng log để tạo log injection/giả mạo event.
-- **Nested schemas:** Kiểm tra object, list, map động, multipart, binary, JSON chứa key viết hoa/thường và những trường do SDK thêm tự động.
-- **Failure paths:** Kiểm tra lỗi ngay tại proxy/security filter, trước controller, và lỗi khi exporter/collector không sẵn sàng.
+- **Functionality:** logging policies must never strip `Authorization` or `Cookie` from **real requests entering authentication**—only omit them from telemetry. Stripping live headers turns valid requests into `401`s.
+- **Latency:** filters must never read or serialize whole payloads only to redact them afterward; CPU and heap costs spike on large payloads, uploads, and streams.
+- **Structured logs:** encode captured values safely rather than concatenating untrusted inputs into log lines where they enable log injection or forged events.
+- **Nested schemas:** test objects, lists, dynamic maps, multipart uploads, binaries, case-variant JSON keys, and auto-added SDK fields.
+- **Failure paths:** test errors rejected at proxies/security filters before controllers, as well as exporter/collector outages.
 
-## 11. Quản trị log, trace và sự cố đã lộ dữ liệu
+## 11. Telemetry Governance and Handling Data Exposure Incidents
 
-Biện pháp bảo vệ cần trải dài cả vòng đời telemetry:
+Controls must span the full telemetry lifecycle:
 
-| Giai đoạn | Kiểm soát cần có |
+| Stage | Required Controls |
 | --- | --- |
-| **Thiết kế** | Data inventory, mục đích của từng trường, schema allowlist, review khi API thêm field |
-| **Thu thập** | Không capture secret/body mặc định; logger và instrumentation được kiểm tra phiên bản |
-| **Truyền tải** | Kênh mã hóa, exporter được xác thực, hạn chế gửi sang vendor không được duyệt |
-| **Lưu trữ** | Quyền đọc/ghi theo vai trò, audit truy cập, mã hóa và tách môi trường phù hợp |
-| **Sử dụng** | Dashboard/alert chỉ hiển thị dữ liệu cần thiết, tránh dán log vào ticket/chat công khai |
-| **Lưu giữ** | Retention theo nhu cầu vận hành và nghĩa vụ áp dụng, không giữ vô hạn |
-| **Xóa/khắc phục** | Quy trình xử lý bản sao ở index, archive, backup, vendor và screenshot |
+| **Design** | Data inventory, purpose per field, allowlist schema, review when APIs add fields |
+| **Collection** | No default secret/body capture; pin and review logger and instrumentation versions |
+| **Transport** | Encrypted channels, authenticated exporters, restrict sending to unapproved vendors |
+| **Storage** | Role-based read/write access, access audits, encryption, environment isolation |
+| **Usage** | Dashboards/alerts show only needed fields; avoid pasting logs into public tickets/chats |
+| **Retention** | Match operational needs and applicable obligations; never retain indefinitely by default |
+| **Deletion / remediation** | Procedures covering indexes, archives, backups, vendors, and screenshots |
 
-### Khi phát hiện token hoặc dữ liệu cá nhân trong log
+### When Tokens or Personal Data Are Found in Logs
 
-1. **Dừng nguồn ghi**: sửa instrumentation/logger hoặc tắt capture nhạy cảm có kiểm soát; xác minh request bình thường vẫn được phục vụ.
-2. **Xác định phạm vi**: event nào, khoảng thời gian, những sink nào nhận, ai có quyền truy cập, bản sao đã được xuất đi đâu.
-3. **Ứng phó credential**: với secret thực sự bị lộ, đánh giá thu hồi/rotate token, session, API key hoặc credential khác theo loại và khả năng sử dụng; không chỉ thay chuỗi hiển thị.
-4. **Giảm tiếp xúc dữ liệu**: hạn chế truy cập và thực hiện quy trình purge/redact trên hệ thống log/trace/backup/vendor khi được phép và khả thi; lưu dấu vết xử lý.
-5. **Đánh giá nghĩa vụ thông báo và cải tiến**: phối hợp nhóm bảo mật/quyền riêng tư theo chính sách áp dụng, thêm canary regression test và cập nhật runbook.
+1. **Stop the source:** fix instrumentation/loggers or disable sensitive capture safely while verifying normal traffic still succeeds.
+2. **Scope exposure:** identify affected events, time range, receiving sinks, authorized viewers, and external exports.
+3. **Rotate credentials:** for exposed live secrets, revoke or rotate tokens, sessions, API keys, or credentials per type and impact—never merely mask display text.
+4. **Limit and purge data:** restrict access and execute purge/redaction workflows across logs, traces, backups, and vendors where permissible and feasible, documenting actions taken.
+5. **Assess notification and harden:** coordinate with security/privacy teams per policy, add canary regression tests, and update runbooks.
 
-Không chỉ “xóa khỏi dashboard”: dữ liệu có thể đã tồn tại ở collector queue, object storage, exported archive, alert, ticket hoặc snapshot. Việc redaction sau lưu trữ không tự thu hồi token còn hiệu lực.
+Do not stop at "removing it from the dashboard": copies may already reside in collector queues, object storage, exported archives, alerts, tickets, or snapshots. Post-hoc redaction never invalidates an active leaked token.
 
-### Debug production khi thiếu thông tin
+### Debugging Production When Minimal Logs Aren't Enough
 
-Nếu log tối thiểu chưa đủ điều tra, tăng **tín hiệu được phép** thay vì mở tất cả body/header: thêm error code có cấu trúc, dependency outcome, query fingerprint, trace/span không nhạy cảm, latency từng giai đoạn. Một chế độ chẩn đoán đặc biệt phải được duyệt theo case, giới hạn thời gian và người truy cập, có audit và tắt tự động. Tránh bật raw HTTP body/header capture toàn cụm chỉ vì một lỗi hiếm.
+If minimal logs lack detail for a tough bug, add **approved signals** rather than turning on global body/header dumps: structured error codes, dependency outcomes, normalized query fingerprints, non-sensitive trace spans, and per-stage latency. Any temporary diagnostic mode must require case approval, time limits, restricted access, auditing, and automatic shutoff. Never enable cluster-wide raw HTTP body/header capture for a rare bug.
 
-## 12. Bài tập thực hành
+## 12. Practice Exercises
 
-**Bài 1 — Nhận diện rò rỉ.** Cho đoạn mã:
+**Exercise 1 — Spotting leaks.** Given:
 
 ```java
 log.info("user={} request={} result={}",
@@ -670,21 +670,21 @@ log.info("user={} request={} result={}",
 log.error("failed: {}", exception.getMessage());
 ```
 
-Hãy liệt kê dữ liệu có thể lộ qua `authentication.getName()`, `request`, `responseBody` và exception message. Viết lại dưới dạng event chỉ gồm method, route, status, duration, code và trace ID. Giải thích vì sao mã xử lý lỗi không nên echo body trong `application/problem+json`.
+List all data that could leak through `authentication.getName()`, `request`, `responseBody`, and `exception.getMessage()`. Rewrite as an event holding only method, route, status, duration, code, and trace ID. Explain why error handlers must not echo raw request bodies in `application/problem+json`.
 
-**Bài 2 — Phân loại thông tin.** Với các trường `Authorization`, `Set-Cookie`, `userEmail`, `userId`, `orderId`, `http.route`, `http.status_code`, `duration_ms`, `db.statement` có bind value, `trace_id`, hãy quyết định trường nào bỏ, trường nào có thể ghi và trường nào chỉ được ghi ở audit sink có kiểm soát. Nêu lý do cùng bề mặt liên kết dữ liệu.
+**Exercise 2 — Classifying fields.** For `Authorization`, `Set-Cookie`, `userEmail`, `userId`, `orderId`, `http.route`, `http.status_code`, `duration_ms`, `db.statement` with bind values, and `trace_id`, decide which to drop, which can be logged generally, and which belong only in access-controlled audit sinks. Justify based on linkability.
 
-**Bài 3 — Spring MVC và dữ liệu canary.** Cài `SafeHttpLoggingInterceptor`, tạo endpoint `POST /api/orders` nhận JSON có email và số điện thoại. Kiểm thử happy path, `400`, `401` và `500` với các canary riêng cho header/query/body. Xác nhận route template thay raw URL và tất cả bí mật vắng mặt trong log. Bổ sung test qua security filter hoặc gateway để bắt request bị chặn trước MVC.
+**Exercise 3 — Spring MVC and canary data.** Wire `SafeHttpLoggingInterceptor` on a `POST /api/orders` endpoint accepting JSON with email and phone number. Test happy path, `400`, `401`, and `500` using distinct header/query/body canaries. Confirm route templates replace raw URIs and all secrets stay absent from logs. Extend tests through the security filter or gateway to catch pre-MVC rejections.
 
-**Bài 4 — OpenTelemetry/metric.** Một team đang dùng `http.request.header.authorization` và `user.email` làm span attribute, `orderId` làm metric label. Thiết kế lại semantic attributes/labels chỉ với method, route, status, dependency, error enum và latency. Giải thích vì sao sampling 1% không chữa rò dữ liệu và vì sao label theo user/order gây cardinality cao.
+**Exercise 4 — OpenTelemetry and metrics.** A team uses `http.request.header.authorization` and `user.email` as span attributes, plus `orderId` as a metric label. Redesign attributes/labels using only method, route, status, dependency, error enums, and latency. Explain why 1% sampling does not cure leaks and why user/order labels cause cardinality explosions.
 
-**Bài 5 — Sự cố thực tế.** Sau một lần nâng cấp HTTP client logging, API key của payment provider xuất hiện trong trace và alert. Hãy đề xuất trình tự ngăn capture tiếp, tìm phạm vi ảnh hưởng, rotate key, xử lý bản sao ở log backend/vendor và thêm kiểm thử regression. Nêu ranh giới giữa việc “che trên dashboard” và dữ liệu đã xuất khỏi ứng dụng.
+**Exercise 5 — Real incident drill.** After an HTTP client logging upgrade, a payment provider API key appears in traces and alerts. Outline the steps to halt capture, scope exposure, rotate keys, scrub backend/vendor copies, and add regression tests—clarifying the difference between masking a dashboard and purging exported data.
 
-### Tiêu chí tự đánh giá
+### Self-Evaluation Criteria
 
-Bạn hoàn thành khi có thể chứng minh bằng test rằng: (1) API vẫn xác thực và xử lý request hợp lệ; (2) log/trace/metric có đủ **method, route, status, latency, error code, trace ID**; (3) không có Authorization, cookie, PII hoặc payload nhạy cảm trong mọi sink đã được kiểm tra; (4) cấu hình thay đổi sau khi nâng cấp thư viện vẫn được regression test; và (5) khi xảy ra rò rỉ, có người chịu trách nhiệm cùng quy trình khắc phục rõ ràng.
+You succeed when tests prove: (1) the API still authenticates and processes valid requests; (2) logs/traces/metrics contain **method, route, status, latency, error code, and trace ID**; (3) zero `Authorization`, cookies, PII, or sensitive payloads appear across tested sinks; (4) library upgrade regressions are caught automatically; and (5) leaks have clear owners and remediation playbooks.
 
-## Tài liệu tham khảo
+## References
 
 - [OWASP — Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html)
 - [OWASP — REST Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/REST_Security_Cheat_Sheet.html)

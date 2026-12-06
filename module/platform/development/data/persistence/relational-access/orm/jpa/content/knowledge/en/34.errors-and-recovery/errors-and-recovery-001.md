@@ -1,33 +1,33 @@
-# Phân loại lỗi truy vấn, ánh xạ, ràng buộc và giao dịch trong JPA
+# Classifying Query, Mapping, Constraint, and Transaction Errors in JPA
 
-Trong ứng dụng dùng **Jakarta Persistence (JPA)**, một thao tác đơn giản như `repository.save(entity)` hoặc `entityManager.createQuery(...)` có thể thất bại vì nhiều nguyên nhân hoàn toàn khác nhau. Cùng một triệu chứng “không lưu được dữ liệu” có thể đến từ:
+In an application using **Jakarta Persistence (JPA)**, a simple operation like `repository.save(entity)` or `entityManager.createQuery(...)` can fail for many completely different reasons. The same symptom of "unable to save data" can stem from:
 
-- **Truy vấn**: JPQL viết sai tên entity/field, thiếu parameter, result type không khớp, không có kết quả hoặc query timeout.
-- **Ánh xạ**: `@Id` sai, `mappedBy` trỏ nhầm property, entity không thuộc persistence unit, tên cột khác schema, enum/converter không phù hợp.
-- **Ràng buộc dữ liệu**: database từ chối `UNIQUE`, `NOT NULL`, `FOREIGN KEY`, `CHECK`, hoặc Bean Validation từ chối giá trị đầu vào.
-- **Giao dịch và đồng thời**: thiếu transaction, transaction rollback-only, optimistic version conflict, lock timeout, deadlock, serialization failure hoặc lỗi lúc commit.
-- **Hạ tầng**: mất kết nối, database không sẵn sàng, sai credential, hết connection pool, schema chưa được migrate.
+- **Queries**: JPQL written with wrong entity/field names, missing parameters, mismatched result type, no result, or query timeout.
+- **Mapping**: wrong `@Id`, `mappedBy` pointing to the wrong property, entity not belonging to the persistence unit, column name differing from schema, unsuitable enum/converter.
+- **Data constraints**: database rejecting `UNIQUE`, `NOT NULL`, `FOREIGN KEY`, `CHECK`, or Bean Validation rejecting input values.
+- **Transactions and concurrency**: missing transaction, rollback-only transaction, optimistic version conflict, lock timeout, deadlock, serialization failure, or commit-time failure.
+- **Infrastructure**: lost connection, unavailable database, wrong credentials, exhausted connection pool, unmigrated schema.
 
-Nếu phân loại sai, cách “phục hồi” có thể khiến vấn đề nghiêm trọng hơn. Retry một `UNIQUE` violation không sửa được duplicate key; bắt và nuốt lỗi trong transaction đã rollback-only có thể dẫn đến `UnexpectedRollbackException`; còn retry toàn bộ nghiệp vụ thanh toán mà không có idempotency có thể tạo tác dụng phụ hai lần.
+If you misclassify an error, your "recovery" approach can make the problem worse. Retrying a `UNIQUE` violation will not fix a duplicate key; catching and swallowing an error inside a rollback-only transaction can lead to `UnexpectedRollbackException`; and retrying an entire payment business flow without idempotency can produce duplicate side effects.
 
-Bài thuộc chủ đề **Data Persistence Relational Access ORM JPA**, chương **Lỗi và phục hồi**, với đề mục trực tiếp **“Phân loại lỗi truy vấn, ánh xạ, ràng buộc và giao dịch”**.
+This article belongs to the **Data Persistence Relational Access ORM JPA** topic, chapter **Errors and Recovery**, with the direct topic **"Classifying Query, Mapping, Constraint, and Transaction Errors"**.
 
-Mục tiêu sau bài:
+Learning objectives after this article:
 
-1. Nhận diện tầng phát sinh lỗi từ triệu chứng và exception chain.
-2. Phân biệt lỗi lập trình/schema với lỗi dữ liệu nghiệp vụ hoặc lỗi tạm thời.
-3. Xác định khi nào sửa code/migration, khi nào báo lỗi cho client, khi nào rollback và khi nào có thể retry.
-4. Hiểu vì sao exception có thể xuất hiện tại `persist`, `flush`, query hoặc `commit`.
-5. Đọc đúng các nhóm exception của JPA, Bean Validation, Hibernate, JDBC và Spring.
-6. Thiết kế logging, HTTP error mapping, transaction boundaries và integration tests có khả năng kiểm chứng.
+1. Identify the layer where an error originates from symptoms and the exception chain.
+2. Distinguish programming/schema errors from business data errors or transient failures.
+3. Determine when to fix code/migrations, when to return an error to the client, when to roll back, and when retrying is possible.
+4. Understand why exceptions can surface at `persist`, `flush`, query, or `commit`.
+5. Correctly read JPA, Bean Validation, Hibernate, JDBC, and Spring exception groups.
+6. Design logging, HTTP error mapping, transaction boundaries, and verifiable integration tests.
 
-**Nguyên tắc cốt lõi:** *Đọc **nguyên nhân và ranh giới transaction**, không chỉ đọc tên exception ngoài cùng. Không retry một lỗi trước khi xác định nó có thực sự tạm thời và thao tác retry có an toàn hay không.*
+**Core principle:** *Read **the root cause and transaction boundary**, not just the outermost exception name. Never retry an error before verifying that it is truly transient and that the retry operation is safe.*
 
 ---
 
-## 1. Bản đồ các lớp phát sinh lỗi
+## 1. Map of Error-Originating Layers
 
-Một request có thể đi qua:
+A request may pass through:
 
 ```text
 HTTP Controller / Message Consumer
@@ -48,7 +48,7 @@ JDBC Driver / Connection Pool
 Database Engine
 ```
 
-Exception có thể được **bọc nhiều lần** khi đi từ dưới lên:
+An exception can be **wrapped multiple times** as it propagates upward:
 
 ```text
 Database SQLSTATE 23505
@@ -69,11 +69,11 @@ org.springframework.dao.DataIntegrityViolationException
 HTTP exception handler
 ```
 
-Chuỗi trên chỉ là **một khả năng**, không phải cấu trúc bất biến. Với một driver/provider khác, wrapper và nơi exception phát sinh có thể khác.
+The chain above is only **one possibility**, not an immutable structure. With a different driver/provider, the wrappers and where the exception originates may differ.
 
-### 1.1. Đừng chỉ nhìn message ngoài cùng
+### 1.1. Do Not Look Only at the Outermost Message
 
-Ví dụ:
+For example:
 
 ```text
 TransactionSystemException: Could not commit JPA transaction
@@ -83,52 +83,52 @@ Caused by: ConstraintViolationException
 Caused by: SQLException: duplicate key
 ```
 
-Thông điệp ngoài cùng nói **commit thất bại**. Nguyên nhân gốc lại là **UNIQUE violation**. Một hệ thống chỉ phân loại theo `TransactionSystemException` sẽ bỏ lỡ conflict nghiệp vụ.
+The outermost message says **commit failed**. The root cause is actually a **UNIQUE violation**. A system that classifies solely by `TransactionSystemException` will miss the business conflict.
 
-Tương tự, hai `PersistenceException` khác nhau có thể yêu cầu hai hành động đối lập:
+Similarly, two different `PersistenceException` instances can require opposite actions:
 
-- JPQL sai cú pháp → sửa code, không retry.
-- Database mất kết nối tạm thời → có thể retry giao dịch mới nếu thao tác idempotent và chính sách cho phép.
+- Invalid JPQL syntax → fix the code, do not retry.
+- Temporary database connection loss → may retry a new transaction if the operation is idempotent and policy permits.
 
-### 1.2. Không đồng nhất “loại exception” với “lệnh xử lý”
+### 1.2. Do Not Equate "Exception Type" with "Handling Action"
 
-Một `SQLTransientException` hoặc lỗi class `40` có thể là tín hiệu tạm thời; vẫn phải kiểm tra **giao dịch có thể retry an toàn không**. Một ngoại lệ `DataIntegrityViolationException` lại có thể là `UNIQUE`, `FK` hoặc `CHECK` và cần lỗi nghiệp vụ khác nhau.
+An `SQLTransientException` or a class `40` error may be a transient signal; you still must verify **whether the transaction can be safely retried**. A `DataIntegrityViolationException`, on the other hand, could be `UNIQUE`, `FK`, or `CHECK` and require different business errors.
 
 ---
 
-## 2. Ma trận phân loại tổng quan
+## 2. Overview Classification Matrix
 
-| Nhóm lỗi | Ví dụ | Thời điểm thường gặp | Khả năng retry nguyên lệnh | Hướng xử lý chính |
+| Error group | Examples | Typical timing | Retriable as-is | Primary handling direction |
 | --- | --- | --- | --- | --- |
-| JPQL sai tên entity/property | `UnknownEntity`, `SemanticException` | Tạo/biên dịch query, thực thi | **Không** | Sửa JPQL/mapping |
-| Thiếu/sai parameter | `IllegalArgumentException`, provider query exception | `setParameter`, thực thi | Không | Sửa binding và type |
-| Không có một kết quả | `NoResultException` | `getSingleResult()` | Không mặc định | Xử lý not-found hợp đồng |
-| Có nhiều kết quả | `NonUniqueResultException` | `getSingleResult()` | Không mặc định | Sửa cardinality/query/invariant |
-| Query timeout | `QueryTimeoutException` | Query execution | Có điều kiện | Tối ưu query/giới hạn retry |
-| Entity mapping sai | Mapping/bootstrap exception | Khởi động EntityManagerFactory | Không | Sửa annotation/schema |
-| Bảng/cột không có | SQLSTATE `42P01`, `42703` (PostgreSQL) | SQL execution | Không đến khi sửa schema | Migration/schema config |
-| Bean Validation | `jakarta.validation.ConstraintViolationException` | Validation/persist/flush | Không với dữ liệu cũ | Sửa input/domain state |
-| UNIQUE violation | SQLSTATE `23505` (PostgreSQL) | INSERT/UPDATE/flush/commit | Không với cùng key | Business conflict/409 |
-| FK violation | SQLSTATE `23503` (PostgreSQL) | INSERT/DELETE/flush/commit | Không mặc định | Kiểm tra reference/order |
-| NOT NULL violation | SQLSTATE `23502` (PostgreSQL) | INSERT/UPDATE | Không | Sửa input/mapping |
-| CHECK violation | SQLSTATE `23514` (PostgreSQL) | INSERT/UPDATE | Không với giá trị cũ | Sửa nghiệp vụ/validation |
-| Optimistic lock conflict | `OptimisticLockException` | Flush/commit | **Có điều kiện** | Rollback, reload, reconcile |
-| Pessimistic lock failure | `PessimisticLockException` | Lock/query | Có điều kiện | Rollback, retry bounded |
-| Lock timeout | `LockTimeoutException` | Lock/query | Có điều kiện | Retry chính sách, giảm contention |
-| Deadlock/serialization | SQLSTATE `40P01`/`40001` (PostgreSQL) | DML/commit | Thường có điều kiện | Retry **toàn transaction mới** |
-| Thiếu transaction | `TransactionRequiredException` | Flush/ghi/lock | Không | Sửa transaction boundary |
-| Transaction rollback-only | `RollbackException`, `UnexpectedRollbackException` | Commit | Không retry mù | Truy ngược lỗi đầu tiên |
-| Mất kết nối | SQLSTATE class `08` | Query/commit | Rất thận trọng | Health, idempotency, retry policy |
+| Wrong JPQL entity/property name | `UnknownEntity`, `SemanticException` | Query creation/compilation, execution | **No** | Fix JPQL/mapping |
+| Missing/wrong parameter | `IllegalArgumentException`, provider query exception | `setParameter`, execution | No | Fix binding and type |
+| No single result | `NoResultException` | `getSingleResult()` | Not by default | Handle not-found contract |
+| Multiple results | `NonUniqueResultException` | `getSingleResult()` | Not by default | Fix cardinality/query/invariant |
+| Query timeout | `QueryTimeoutException` | Query execution | Conditional | Optimize query/bound retries |
+| Wrong entity mapping | Mapping/bootstrap exception | EntityManagerFactory startup | No | Fix annotations/schema |
+| Missing table/column | SQLSTATE `42P01`, `42703` (PostgreSQL) | SQL execution | Not until schema fixed | Migration/schema config |
+| Bean Validation | `jakarta.validation.ConstraintViolationException` | Validation/persist/flush | No with old data | Fix input/domain state |
+| UNIQUE violation | SQLSTATE `23505` (PostgreSQL) | INSERT/UPDATE/flush/commit | No with same key | Business conflict/409 |
+| FK violation | SQLSTATE `23503` (PostgreSQL) | INSERT/DELETE/flush/commit | Not by default | Check reference/order |
+| NOT NULL violation | SQLSTATE `23502` (PostgreSQL) | INSERT/UPDATE | No | Fix input/mapping |
+| CHECK violation | SQLSTATE `23514` (PostgreSQL) | INSERT/UPDATE | No with old value | Fix business logic/validation |
+| Optimistic lock conflict | `OptimisticLockException` | Flush/commit | **Conditional** | Rollback, reload, reconcile |
+| Pessimistic lock failure | `PessimisticLockException` | Lock/query | Conditional | Rollback, bounded retry |
+| Lock timeout | `LockTimeoutException` | Lock/query | Conditional | Policy-based retry, reduce contention |
+| Deadlock/serialization | SQLSTATE `40P01`/`40001` (PostgreSQL) | DML/commit | Often conditional | Retry **entire new transaction** |
+| Missing transaction | `TransactionRequiredException` | Flush/write/lock | No | Fix transaction boundary |
+| Transaction rollback-only | `RollbackException`, `UnexpectedRollbackException` | Commit | No blind retry | Trace back to the first error |
+| Connection loss | SQLSTATE class `08` | Query/commit | Very cautious | Health, idempotency, retry policy |
 
-**Các SQLSTATE trong bảng có ví dụ theo PostgreSQL**, không phải mã lỗi áp dụng y hệt cho mọi database engine.
+**The SQLSTATE codes in the table use PostgreSQL examples**, not error codes that apply identically to every database engine.
 
 ---
 
-## 3. Mô hình ví dụ xuyên suốt
+## 3. Running Example Model
 
-Các ví dụ dùng Java 17+, `jakarta.persistence`, Spring Data JPA/Spring Transaction khi có chú thích tương ứng.
+The examples use Java 17+, `jakarta.persistence`, and Spring Data JPA/Spring Transaction where annotated accordingly.
 
-### 3.1. Trạng thái đơn hàng
+### 3.1. Order Status
 
 ```java
 package com.example.orders.domain;
@@ -140,7 +140,7 @@ public enum OrderStatus {
 }
 ```
 
-### 3.2. Entity Customer
+### 3.2. Customer Entity
 
 ```java
 package com.example.orders.domain;
@@ -206,7 +206,7 @@ public class Customer {
 }
 ```
 
-### 3.3. Entity PurchaseOrder
+### 3.3. PurchaseOrder Entity
 
 ```java
 package com.example.orders.domain;
@@ -296,9 +296,9 @@ public class PurchaseOrder {
 }
 ```
 
-Trong production multi-tenant, `tenantId` phải được kiểm soát theo security context và associations có thể cần bảo đảm cùng tenant. Ví dụ tập trung vào exception classification, **không thay thế hệ thống authorization/tenant isolation hoàn chỉnh**.
+In multi-tenant production systems, `tenantId` must be controlled via the security context, and associations may need to enforce same-tenant consistency. This example focuses on exception classification and **does not replace a complete authorization/tenant-isolation system**.
 
-### 3.4. Database schema minh họa
+### 3.4. Illustrative Database Schema
 
 PostgreSQL:
 
@@ -330,19 +330,19 @@ CREATE TABLE purchase_orders (
 );
 ```
 
-Schema thực tế nên được quản lý qua migration và phù hợp mapping/provider/dialect. Việc thêm annotation vào Java class không tự chứng minh constraint đã tồn tại trong database đang chạy.
+Actual schemas should be managed via migrations and match the mapping/provider/dialect. Adding an annotation to a Java class does not by itself prove the constraint exists in the running database.
 
 ---
 
-# Phần I — Lỗi truy vấn
+# Part I — Query Errors
 
-## 4. Lỗi cú pháp và ngữ nghĩa JPQL
+## 4. JPQL Syntax and Semantic Errors
 
-JPQL dùng **entity names và Java mapped attributes**, không mặc định dùng tên bảng/cột SQL.
+JPQL uses **entity names and Java mapped attributes**, not SQL table/column names by default.
 
-Giả sử entity là `PurchaseOrder`:
+Suppose the entity is `PurchaseOrder`:
 
-**Sai:**
+**Wrong:**
 
 ```java
 em.createQuery(
@@ -355,9 +355,9 @@ em.createQuery(
 );
 ```
 
-Đây là tên table/column ở SQL, không phải tên entity/property JPQL.
+These are SQL table/column names, not JPQL entity/property names.
 
-**Đúng:**
+**Right:**
 
 ```java
 em.createQuery(
@@ -372,21 +372,21 @@ em.createQuery(
 .getResultList();
 ```
 
-### 4.1. Những lỗi JPQL thường gặp
+### 4.1. Common JPQL Errors
 
-| Lỗi | Ví dụ | Nguyên nhân |
+| Error | Example | Cause |
 | --- | --- | --- |
-| Sai tên entity | `FROM purchase_orders` | JPQL tìm entity name |
-| Sai property | `o.order_code` | Attribute mapped là `orderCode` |
-| Sai path | `o.customer_email` | Cần navigation qua relationship |
-| Sai alias | `WHERE x.id=...` khi chỉ có alias `o` | Alias không tồn tại |
-| Sai hàm/biểu thức | SQL dialect function dùng trực tiếp không hỗ trợ | JPQL không đồng nhất native SQL |
-| Sai constructor expression | DTO không có constructor tương ứng | Projection mapping sai |
-| Sai aggregate result | Trả `Long` nhưng khai báo `Integer` | Type mismatch |
+| Wrong entity name | `FROM purchase_orders` | JPQL looks up the entity name |
+| Wrong property | `o.order_code` | Mapped attribute is `orderCode` |
+| Wrong path | `o.customer_email` | Needs navigation through the relationship |
+| Wrong alias | `WHERE x.id=...` when only alias `o` exists | Alias does not exist |
+| Unsupported function/expression | SQL dialect function used directly without support | JPQL is not identical to native SQL |
+| Wrong constructor expression | DTO lacks matching constructor | Invalid projection mapping |
+| Wrong aggregate result | Returns `Long` but declared as `Integer` | Type mismatch |
 
-Câu query có thể bị phân tích ngay khi gọi `createQuery`, hoặc chỉ thất bại khi thực thi tùy provider và loại truy vấn.
+A query may be parsed immediately when `createQuery` is called, or fail only at execution time depending on the provider and query type.
 
-### 4.2. Một query JPQL đúng cú pháp vẫn có thể sai schema runtime
+### 4.2. A Syntactically Valid JPQL Query Can Still Fail Schema Checks at Runtime
 
 JPQL:
 
@@ -394,7 +394,7 @@ JPQL:
 SELECT o FROM PurchaseOrder o
 ```
 
-có thể parse thành công, nhưng khi SQL được gửi tới database, lỗi có thể là:
+may parse successfully, yet when the SQL is sent to the database, the error could be:
 
 ```text
 relation "purchase_orders" does not exist
@@ -402,9 +402,9 @@ column "customer_id" does not exist
 permission denied for table ...
 ```
 
-Đó là **schema/configuration/permission error**, không phải lỗi cú pháp JPQL.
+That is a **schema/configuration/permission error**, not a JPQL syntax error.
 
-### 4.3. Chọn JPQL hay native SQL đúng mục đích
+### 4.3. Choosing JPQL vs. Native SQL for the Right Purpose
 
 JPQL:
 
@@ -424,13 +424,13 @@ em.createNativeQuery(
 );
 ```
 
-Cần phân biệt mapping/result type và parameter conventions; tên bảng/cột SQL không phải tên entity attribute JPQL.
+You must distinguish mapping/result types and parameter conventions; SQL table/column names are not JPQL entity attribute names.
 
 ---
 
-## 5. Sai parameter name, type và binding
+## 5. Wrong Parameter Name, Type, and Binding
 
-Ví dụ JPQL có named parameter `:code`:
+Example JPQL with named parameter `:code`:
 
 ```java
 TypedQuery<PurchaseOrder> query = em.createQuery(
@@ -443,47 +443,47 @@ TypedQuery<PurchaseOrder> query = em.createQuery(
 );
 ```
 
-**Sai tên:**
+**Wrong name:**
 
 ```java
 query.setParameter("orderCode", "PO-100");
 ```
 
-Parameter được khai báo là `code`, không phải `orderCode`. JPA/provider có thể ném `IllegalArgumentException` khi bind.
+The parameter is declared as `code`, not `orderCode`. JPA/the provider may throw `IllegalArgumentException` during binding.
 
-**Đúng:**
+**Right:**
 
 ```java
 query.setParameter("code", "PO-100");
 ```
 
-### 5.1. Thiếu parameter có thể lỗi khi thực thi
+### 5.1. Missing Parameters May Fail at Execution
 
 ```java
-query.getResultList(); // Chưa bind :code.
+query.getResultList(); // :code not bound yet.
 ```
 
-Provider có thể báo named parameter chưa được gán. Không catch rồi mặc định xem nó như “không tìm thấy dữ liệu”.
+The provider may report an unbound named parameter. Do not catch this and treat it as "data not found" by default.
 
-### 5.2. Type mismatch
+### 5.2. Type Mismatch
 
-Nếu entity có `OrderStatus status`:
+If the entity has `OrderStatus status`:
 
 ```java
 SELECT o FROM PurchaseOrder o WHERE o.status = :status
 ```
 
-thì nên bind enum:
+then bind the enum:
 
 ```java
 query.setParameter("status", OrderStatus.CONFIRMED);
 ```
 
-Không tự chuyển enum thành string theo dạng SQL column trong JPQL khi provider mong Java enum type.
+Do not manually convert the enum to a string as if targeting an SQL column in JPQL when the provider expects the Java enum type.
 
-### 5.3. Không ghép chuỗi input thành JPQL
+### 5.3. Do Not Concatenate User Input into JPQL
 
-Sai:
+Wrong:
 
 ```java
 String jpql =
@@ -491,17 +491,17 @@ String jpql =
     + input + "'";
 ```
 
-Rủi ro injection, sai escape và query-plan fragmentation. Dùng parameter binding để tách input khỏi query structure.
+This creates injection risk, escaping bugs, and query-plan fragmentation. Use parameter binding to separate input from query structure.
 
-### 5.4. Query parameter error thường không cần retry
+### 5.4. Query Parameter Errors Generally Should Not Be Retried
 
-Parameter name sai hay type sai là **bug của application**. Retry nguyên request với cùng code/input thường lặp lại lỗi. Cần sửa query/binding và bổ sung test.
+A wrong parameter name or type is an **application bug**. Retrying the same request with the same code/input will usually repeat the error. Fix the query/binding and add tests.
 
 ---
 
-## 6. NoResultException và NonUniqueResultException
+## 6. NoResultException and NonUniqueResultException
 
-Với JPA `getSingleResult()`:
+With JPA `getSingleResult()`:
 
 ```java
 PurchaseOrder order = em.createQuery(
@@ -516,25 +516,25 @@ PurchaseOrder order = em.createQuery(
 .getSingleResult();
 ```
 
-Nếu không có row, API có thể ném:
+If there is no row, the API may throw:
 
 ```java
 jakarta.persistence.NoResultException
 ```
 
-Nếu trả nhiều hơn một kết quả mà `getSingleResult()` yêu cầu duy nhất, API có thể ném:
+If more than one result is returned when `getSingleResult()` requires uniqueness, the API may throw:
 
 ```java
 jakarta.persistence.NonUniqueResultException
 ```
 
-Đây là **lỗi cardinality theo hợp đồng truy vấn**, không nhất thiết là lỗi hạ tầng.
+These are **cardinality errors against the query contract**, not necessarily infrastructure errors.
 
-### 6.1. Không có kết quả không luôn là 500
+### 6.1. No Result Is Not Always a 500
 
-Đối với GET `/orders/{id}`, không có entity thường map thành HTTP `404 Not Found`. Đối với truy vấn thống kê, không có row có thể là `Optional.empty()` hoặc list rỗng.
+For GET `/orders/{id}`, a missing entity usually maps to HTTP `404 Not Found`. For a statistical lookup, zero rows might translate to `Optional.empty()` or an empty list.
 
-### 6.2. `getResultList()` thường đơn giản hơn khi chấp nhận zero rows
+### 6.2. `getResultList()` Is Often Simpler When Zero Rows Are Acceptable
 
 ```java
 List<PurchaseOrder> rows = em.createQuery(
@@ -554,73 +554,73 @@ if (rows.size() > 1) {
 }
 ```
 
-Nếu `orderCode` chỉ unique **trong một tenant**, query phải có `tenantId`. Thiếu tenant predicate có thể dẫn đến `NonUniqueResultException`, hoặc tệ hơn là trả dữ liệu sai tenant.
+If `orderCode` is only unique **within a tenant**, the query must include `tenantId`. Omitting the tenant predicate can cause `NonUniqueResultException`, or worse, return data from the wrong tenant.
 
-### 6.3. `getSingleResultOrNull()` có version dependency
+### 6.3. `getSingleResultOrNull()` Has Version Dependencies
 
-Một số phiên bản Jakarta Persistence có `getSingleResultOrNull()` để biểu diễn “không có kết quả” mà không ném `NoResultException`. Không giả định API này tồn tại trên mọi version đang dùng.
+Some Jakarta Persistence versions provide `getSingleResultOrNull()` to represent "no result" without throwing `NoResultException`. Do not assume this API exists on every version in use.
 
-### 6.4. Transaction impact
+### 6.4. Transaction Impact
 
-Theo semantics JPA, `NoResultException` và `NonUniqueResultException` thông thường **không khiến active transaction bị đánh dấu rollback chỉ bởi chính exception đó**. Tuy nhiên, Spring `@Transactional` có thể đánh dấu rollback nếu một unchecked exception thoát khỏi transactional method theo rollback rules mặc định.
+Under JPA semantics, `NoResultException` and `NonUniqueResultException` normally **do not cause the active transaction to be marked rollback-only solely due to the exception itself**. However, Spring `@Transactional` may mark rollback if an unchecked exception escapes a transactional method under default rollback rules.
 
-Đây là hai lớp quy tắc khác nhau: **JPA exception contract** và **Spring transaction interceptor policy**.
+These are two different layers of rules: **JPA exception contract** and **Spring transaction interceptor policy**.
 
 ---
 
-## 7. QueryTimeoutException và lỗi quá chậm
+## 7. QueryTimeoutException and Slow Query Errors
 
-Một query có thể thất bại vì timeout:
+A query can fail due to timeout:
 
 ```java
 jakarta.persistence.QueryTimeoutException
 ```
 
-Có thể cấu hình hint theo Jakarta Persistence version/provider, ví dụ:
+You can configure a hint depending on the Jakarta Persistence version/provider, for example:
 
 ```java
 query.setHint("jakarta.persistence.query.timeout", 2_000);
 ```
 
-Giá trị minh họa thường được hiểu theo milliseconds trong hỗ trợ provider tương ứng; cần kiểm tra phiên bản và khả năng hỗ trợ thực tế.
+The illustrative value is commonly interpreted in milliseconds where supported by the provider; check your actual version and support.
 
-### 7.1. Tìm nguyên nhân trước khi retry
+### 7.1. Find the Root Cause Before Retrying
 
-- Thiếu index hoặc query plan xấu.
-- Truy vấn quét bảng quá lớn.
-- Lock contention hoặc database quá tải.
-- Fetch graph rộng/N+1.
-- Timeout quá thấp so với SLA.
-- Connection pool hoặc network delay.
+- Missing index or poor query plan.
+- Query scanning too large a table.
+- Lock contention or overloaded database.
+- Overly wide fetch graph / N+1 queries.
+- Timeout configured too low relative to SLA.
+- Connection pool or network delay.
 
-### 7.2. QueryTimeoutException khác transaction-level failure
+### 7.2. QueryTimeoutException Differs from Transaction-Level Failures
 
-Trong JPA, `QueryTimeoutException` được dùng khi **chỉ statement bị rollback**, không phải toàn transaction; nếu timeout buộc toàn transaction rollback, provider có thể dùng `PersistenceException` theo contract tương ứng.
+In JPA, `QueryTimeoutException` is used when **only the statement is rolled back**, not the entire transaction; if the timeout forces the entire transaction to roll back, the provider may use `PersistenceException` per the corresponding contract.
 
-Không suy luận transaction vẫn chắc chắn lành mạnh chỉ từ tên exception trong mọi stack. Sau timeout, kiểm tra transaction rollback-only/DB state và framework policy trước khi tiếp tục.
+Do not assume the transaction is definitely healthy solely from the exception name in every stack. After a timeout, check transaction rollback-only/DB state and framework policy before continuing.
 
-### 7.3. Retry không thay query optimization
+### 7.3. Retrying Does Not Replace Query Optimization
 
-Nếu một query 30 giây luôn timeout ở 2 giây do thiếu index, retry 5 lần chỉ gây thêm tải. Cần tối ưu SQL, index, pagination, fetch plan và giới hạn kết quả.
+If a 30-second query always times out at 2 seconds due to a missing index, retrying 5 times only adds more load. Optimize SQL, indexes, pagination, fetch plan, and result limits.
 
 ---
 
-# Phần II — Lỗi ánh xạ
+# Part II — Mapping Errors
 
-## 8. Mapping error thường lộ ngay khi khởi động
+## 8. Mapping Errors Often Surface Immediately at Startup
 
-Lỗi mapping có thể khiến JPA provider **không tạo được EntityManagerFactory**. Ví dụ:
+Mapping errors can prevent the JPA provider from **creating the EntityManagerFactory**. For example:
 
-- Thiếu `@Id` hoặc metadata identifier không hợp lệ.
-- `mappedBy` trỏ tới property không tồn tại.
-- Hai attributes ánh xạ trùng cột theo cách không được phép.
-- Quan hệ `@OneToMany`, `@ManyToOne`, `@OneToOne` thiếu metadata cần thiết.
-- `@EmbeddedId`, `@MapsId` hoặc composite key sai.
-- Inheritance/collection mapping không nhất quán.
-- Entity class không được scan/đăng ký trong persistence unit.
-- `AttributeConverter` hoặc enum mapping không hợp lệ.
+- Missing `@Id` or invalid identifier metadata.
+- `mappedBy` pointing to a non-existent property.
+- Two attributes mapped to the same column in a disallowed way.
+- `@OneToMany`, `@ManyToOne`, `@OneToOne` relationships missing required metadata.
+- Invalid `@EmbeddedId`, `@MapsId`, or composite key.
+- Inconsistent inheritance/collection mapping.
+- Entity class not scanned/registered in the persistence unit.
+- Invalid `AttributeConverter` or enum mapping.
 
-### 8.1. Ví dụ `mappedBy` sai
+### 8.1. Example of Wrong `mappedBy`
 
 ```java
 @Entity
@@ -631,120 +631,120 @@ public class Customer {
 }
 ```
 
-Trong `PurchaseOrder` property thực tế là:
+In `PurchaseOrder`, the actual property is:
 
 ```java
 @ManyToOne
 private Customer customer;
 ```
 
-`mappedBy = "customerWrong"` không trỏ tới property hợp lệ. Cần sửa thành:
+`mappedBy = "customerWrong"` does not point to a valid property. Fix it to:
 
 ```java
 @OneToMany(mappedBy = "customer")
 private List<PurchaseOrder> orders;
 ```
 
-Đây là **mapping bug**, không phải lỗi trùng dữ liệu hoặc lỗi transaction để retry.
+This is a **mapping bug**, not a duplicate data error or a retriable transaction error.
 
-### 8.2. Entity không được quản lý
+### 8.2. Unmanaged Entity
 
-Ví dụ:
+For example:
 
 ```java
 em.persist(new SomeUnmappedClass());
 ```
 
-Nếu class không phải entity được quản lý, provider có thể ném `IllegalArgumentException` hoặc provider-specific exception.
+If the class is not a managed entity, the provider may throw `IllegalArgumentException` or a provider-specific exception.
 
-Không nhầm “table có tồn tại trong DB” với “class được map là entity trong persistence unit”.
+Do not confuse "the table exists in the DB" with "the class is mapped as an entity in the persistence unit."
 
-### 8.3. Mapping lỗi ở bootstrap khác lỗi DB runtime
+### 8.3. Bootstrap Mapping Errors Differ from Runtime DB Errors
 
-Nếu khởi tạo EntityManagerFactory thất bại do `mappedBy`, cần sửa Java metadata. Nếu bootstrap thành công nhưng SQL báo thiếu cột, cần xem schema/migration/datasource.
+If EntityManagerFactory initialization fails due to `mappedBy`, fix the Java metadata. If bootstrap succeeds but SQL reports a missing column, check the schema/migration/datasource.
 
-Hai loại lỗi có thể được log cùng dưới từ khóa “mapping”, nhưng đường phục hồi khác nhau.
+Both errors might be logged under the keyword "mapping," but their recovery paths are different.
 
 ---
 
-## 9. Schema mismatch: ánh xạ đúng Java, database sai trạng thái
+## 9. Schema Mismatch: Valid Java Mapping, Wrong Database State
 
-Ví dụ entity ánh xạ:
+Suppose the entity maps:
 
 ```java
 @Column(name = "order_code", nullable = false)
 private String orderCode;
 ```
 
-nhưng DB cũ vẫn có cột `code`.
+but the old DB still has a column named `code`.
 
-Khi truy vấn, SQL có thể bị từ chối vì `order_code` không tồn tại.
+When querying, SQL may be rejected because `order_code` does not exist.
 
-Các nguyên nhân thường gặp:
+Common causes:
 
-- Chưa chạy migration.
-- Chạy sai schema/database.
-- Datasource trỏ nhầm môi trường.
-- Entity naming strategy khác môi trường.
-- Quoted identifiers làm phân biệt chữ hoa/thường.
-- DB schema/search_path sai.
-- DB permission không đủ.
-- Migrations và application version triển khai lệch nhau.
+- Migration has not been executed yet.
+- Running against the wrong schema/database.
+- Datasource pointing to the wrong environment.
+- Entity naming strategy differing across environments.
+- Quoted identifiers making names case-sensitive.
+- Wrong DB schema/`search_path`.
+- Insufficient DB permissions.
+- Migrations and application versions deployed out of sync.
 
-### 9.1. PostgreSQL SQLSTATE ví dụ
+### 9.1. PostgreSQL SQLSTATE Examples
 
-| SQLSTATE | Ý nghĩa | Hướng điều tra |
+| SQLSTATE | Meaning | Investigation direction |
 | --- | --- | --- |
-| `42P01` | undefined_table | Migration, schema/search_path, tên bảng |
-| `42703` | undefined_column | Mapping column và migration |
+| `42P01` | undefined_table | Migration, schema/`search_path`, table name |
+| `42703` | undefined_column | Column mapping and migration |
 | `42601` | syntax_error | Native SQL, dialect, generated SQL |
-| `42501` | insufficient_privilege | DB role/GRANT, không mặc định migration |
+| `42501` | insufficient_privilege | DB role/GRANT, not migration by default |
 | `42804` | datatype_mismatch | Column type, expression/cast |
-| `22P02` | invalid_text_representation | Input DB conversion/enum/type |
+| `22P02` | invalid_text_representation | DB input conversion/enum/type |
 
-Đây là ví dụ PostgreSQL. DB khác có thể có mã SQLSTATE hoặc vendor error code khác.
+These are PostgreSQL examples. Other databases may have different SQLSTATEs or vendor error codes.
 
-### 9.2. `ddl-auto=update` không thay migration production
+### 9.2. `ddl-auto=update` Does Not Replace Production Migrations
 
-Một hệ thống production nên dùng quy trình migrations có kiểm soát. Chạy một cơ chế ORM tự sửa schema trong mọi môi trường có thể gây divergence, đổi constraint không như mong muốn hoặc che lỗi rollout.
+A production system should use a controlled migrations workflow. Running an ORM mechanism that auto-modifies the schema in every environment can cause divergence, alter constraints unexpectedly, or mask rollout errors.
 
-**Mapping mới không tự bảo đảm schema thực tế mới.**
+**A new mapping does not guarantee the live schema is new.**
 
-### 9.3. Đừng sửa lỗi schema bằng retry request
+### 9.3. Do Not Fix Schema Errors by Retrying Requests
 
-Nếu bảng chưa tồn tại, cùng query sẽ tiếp tục thất bại cho đến khi migration/schema được sửa. Retry nhiều lần không giúp và có thể làm tăng tải.
+If a table does not exist yet, the same query will continue failing until the migration/schema is fixed. Retrying multiple times does not help and can increase load.
 
-### 9.4. EntityGraph/fetch mapping sai
+### 9.4. Incorrect EntityGraph / Fetch Mapping
 
-Một query có thể tham chiếu attribute path không đúng trong entity graph:
+A query may reference an invalid attribute path in an entity graph:
 
 ```java
 em.createEntityGraph(PurchaseOrder.class)
     .addAttributeNodes("customerName");
 ```
 
-Nếu `customerName` không phải mapped attribute của `PurchaseOrder`, provider có thể báo lỗi khi tạo graph hoặc dùng graph. Đây là mapping/query-configuration bug, không phải lỗi dữ liệu bản ghi.
+If `customerName` is not a mapped attribute of `PurchaseOrder`, the provider may fail when creating or using the graph. This is a mapping/query-configuration bug, not a record data error.
 
 ---
 
-## 10. Enum, converter và serialization errors
+## 10. Enum, Converter, and Serialization Errors
 
-Mapping enum bằng:
+Mapping an enum with:
 
 ```java
 @Enumerated(EnumType.STRING)
 private OrderStatus status;
 ```
 
-đòi hỏi DB có giá trị phù hợp enum name. Nếu row chứa `"PAID"` nhưng Java enum chỉ có `DRAFT`, `CONFIRMED`, `CANCELLED`, provider có thể thất bại khi materialize.
+requires the DB to hold values matching the enum names. If a row contains `"PAID"` while the Java enum only has `DRAFT`, `CONFIRMED`, `CANCELLED`, the provider may fail during materialization.
 
-### 10.1. EnumType.ORDINAL có rủi ro khác
+### 10.1. EnumType.ORDINAL Carries Different Risks
 
-Nếu dùng `EnumType.ORDINAL`, đổi thứ tự enum constants có thể biến dữ liệu cũ thành trạng thái sai mà không ném exception.
+If `EnumType.ORDINAL` is used, reordering enum constants can silently turn old data into the wrong status without throwing an exception.
 
-Vì vậy không phải lỗi nào của mapping cũng có exception rõ ràng; có những **data correctness bugs** âm thầm.
+Thus, not every mapping error throws a clear exception; some are silent **data correctness bugs**.
 
-### 10.2. AttributeConverter có thể ném lỗi khi đọc/ghi
+### 10.2. AttributeConverter Can Throw Errors on Read/Write
 
 ```java
 @Converter(autoApply = false)
@@ -754,26 +754,26 @@ public class MoneyCodeConverter
 }
 ```
 
-Nếu converter không xử lý một giá trị DB legacy, JPA có thể bọc lỗi dưới `PersistenceException` hoặc provider exception.
+If the converter cannot handle a legacy DB value, JPA may wrap the error under `PersistenceException` or a provider exception.
 
-Cần:
+You need:
 
-- Kiểm tra data range.
+- Data range validation.
 - Schema migration/backfill.
 - Version compatibility.
-- Logging root cause/field liên quan mà không lộ dữ liệu nhạy cảm.
+- Logging the root cause/relevant field without exposing sensitive data.
 
-### 10.3. Không retry converter bug
+### 10.3. Do Not Retry Converter Bugs
 
-Với cùng row hỏng, một lần query lại thường sẽ ném cùng lỗi. Đây là lỗi dữ liệu/mapping cần sửa, không phải transient DB failure.
+With the same corrupted row, re-running the query will usually throw the same error. This is a data/mapping error that needs fixing, not a transient DB failure.
 
 ---
 
-# Phần III — Lỗi ràng buộc dữ liệu
+# Part III — Data Constraint Errors
 
-## 11. UNIQUE, FK, NOT NULL và CHECK khác nhau
+## 11. UNIQUE, FK, NOT NULL, and CHECK Are Different
 
-Một bảng có thể chứa:
+A table may contain:
 
 ```sql
 CONSTRAINT uk_orders_tenant_code
@@ -787,20 +787,20 @@ CONSTRAINT ck_orders_status
     CHECK (status IN ('DRAFT','CONFIRMED','CANCELLED'))
 ```
 
-Nếu ứng dụng bắt mọi lỗi `DataIntegrityViolationException` và trả `"ORDER_CODE_ALREADY_EXISTS"`, nó sẽ báo sai khi `customer_id` không tồn tại hoặc trạng thái không hợp lệ.
+If the application catches every `DataIntegrityViolationException` and returns `"ORDER_CODE_ALREADY_EXISTS"`, it will report the wrong error when `customer_id` does not exist or `status` is invalid.
 
-### 11.1. PostgreSQL SQLSTATE class 23
+### 11.1. PostgreSQL SQLSTATE Class 23
 
-| SQLSTATE | Loại lỗi | Ví dụ |
+| SQLSTATE | Error type | Example |
 | --- | --- | --- |
-| `23505` | unique_violation | Trùng `(tenant_id, order_code)` |
-| `23503` | foreign_key_violation | `customer_id` không tồn tại |
-| `23502` | not_null_violation | Không gán trường bắt buộc |
-| `23514` | check_violation | Trạng thái không thuộc tập cho phép |
+| `23505` | unique_violation | Duplicate `(tenant_id, order_code)` |
+| `23503` | foreign_key_violation | `customer_id` does not exist |
+| `23502` | not_null_violation | Required field left unassigned |
+| `23514` | check_violation | Status not in the allowed set |
 
-Những mã này dành cho PostgreSQL. Để biết **constraint nào** bị vi phạm, đọc metadata/tên constraint khi driver/provider cung cấp.
+These codes are for PostgreSQL. To identify **which constraint** was violated, read the constraint metadata/name when provided by the driver/provider.
 
-### 11.2. UNIQUE violation
+### 11.2. UNIQUE Violation
 
 ```sql
 INSERT INTO purchase_orders (
@@ -809,46 +809,46 @@ INSERT INTO purchase_orders (
 VALUES (1, 'PO-100', 10, 'DRAFT', 0);
 ```
 
-Nếu `(1, 'PO-100')` đã có, DB phải bảo vệ unique key.
+If `(1, 'PO-100')` already exists, the DB must protect the unique key.
 
-Một `SELECT EXISTS` trước INSERT không loại được race giữa hai transactions. Không retry cùng value vô hạn; trả business conflict hoặc tạo key mới nếu chính sách nghiệp vụ cho phép.
+A `SELECT EXISTS` before INSERT does not eliminate the race between two transactions. Do not retry the same value infinitely; return a business conflict or generate a new key if business policy allows.
 
-### 11.3. Foreign key violation
+### 11.3. Foreign Key Violation
 
-Nếu `customer_id = 9999` không tồn tại, database từ chối INSERT. Điều tra:
+If `customer_id = 9999` does not exist, the database rejects the INSERT. Investigate:
 
-- ID từ client có hợp lệ và thuộc tenant không?
-- Entity parent đã persist chưa?
-- Cấu hình cascade có đúng không?
-- Flush ordering có bị tác động bởi bulk/native writes?
-- Có transaction khác đang delete parent?
-- Có migration thiếu relationship?
+- Is the ID from the client valid and belonging to the tenant?
+- Has the parent entity been persisted yet?
+- Is cascade configured properly?
+- Was flush ordering affected by bulk/native writes?
+- Is another transaction deleting the parent?
+- Is a migration missing a relationship?
 
-Không đổi FK error thành “order code trùng”.
+Do not turn an FK error into "duplicate order code."
 
-### 11.4. NOT NULL violation
+### 11.4. NOT NULL Violation
 
-Nếu `order_code` bị null mà DB cột `NOT NULL`, nguyên nhân có thể là DTO mapping thiếu giá trị, domain validation chưa đủ hoặc đường native SQL bỏ qua Java check.
+If `order_code` is null when the DB column is `NOT NULL`, the cause could be a DTO mapping missing a value, insufficient domain validation, or a native SQL path bypassing Java checks.
 
-Cần sửa input/mapping và bảo vệ bằng DB constraint thật.
+Fix the input/mapping and protect with an actual DB constraint.
 
-### 11.5. CHECK violation
+### 11.5. CHECK Violation
 
-Ví dụ DB chỉ cho `status` thuộc tập ba trạng thái, nhưng native SQL ghi `"UNKNOWN"`. Kiểm tra business rule, schema `CHECK`, enum mapping và các writers ngoài JPA.
+For example, the DB only allows `status` within a set of three states, yet native SQL writes `"UNKNOWN"`. Check business rules, schema `CHECK`, enum mapping, and non-JPA writers.
 
-Một `CHECK` violation không nên được retry với chính giá trị không hợp lệ.
+A `CHECK` violation should not be retried with the same invalid value.
 
 ---
 
-## 12. Bean Validation khác database constraint exception
+## 12. Bean Validation Differs from Database Constraint Exceptions
 
-Bean Validation có:
+Bean Validation has:
 
 ```java
 jakarta.validation.ConstraintViolationException
 ```
 
-Thường liên quan:
+Typically associated with:
 
 ```java
 @NotNull
@@ -857,15 +857,15 @@ Thường liên quan:
 @Email
 ```
 
-Database/ORM constraint error có thể là:
+A database/ORM constraint error can be:
 
 ```java
 org.hibernate.exception.ConstraintViolationException
 ```
 
-Cùng tên ngắn `ConstraintViolationException` nhưng **khác package và khác ý nghĩa**.
+Same short name `ConstraintViolationException`, but **different package and different meaning**.
 
-### 12.1. Ví dụ lỗi Bean Validation
+### 12.1. Example Bean Validation Error
 
 ```java
 @NotBlank
@@ -873,23 +873,23 @@ Cùng tên ngắn `ConstraintViolationException` nhưng **khác package và khá
 private String orderCode;
 ```
 
-Nếu Bean Validation được tích hợp và phát hiện giá trị blank, nó có thể ném trước SQL INSERT.
+If Bean Validation is integrated and detects a blank value, it can throw before the SQL INSERT.
 
-Nhưng `@NotBlank` không thay `NOT NULL`, `UNIQUE` hoặc CHECK constraint đã triển khai trong database.
+However, `@NotBlank` does not replace `NOT NULL`, `UNIQUE`, or `CHECK` constraints enforced in the database.
 
-### 12.2. Custom validator kiểm tra uniqueness vẫn có race
+### 12.2. Custom Uniqueness Validators Still Have Race Conditions
 
-Một validator gọi repository để kiểm tra tồn tại chỉ là **pre-check**, không bảo đảm tính duy nhất khi nhiều transactions cùng INSERT. Constraint thực tế ở database vẫn phải tồn tại.
+A validator calling a repository to check existence is only a **pre-check**; it does not guarantee uniqueness when multiple transactions INSERT concurrently. An actual database constraint must still exist.
 
-### 12.3. Bean Validation thường xử lý như invalid input
+### 12.3. Bean Validation Is Usually Handled as Invalid Input
 
-Lỗi input có thể map HTTP 400/422 tùy API contract, với field errors an toàn. Nhưng validation failure trong quá trình flush một entity được tạo từ dữ liệu nội bộ cũng có thể là **bug của service**. Không mặc định lỗi đó đều do client.
+Input errors can map to HTTP 400/422 depending on the API contract, with safe field errors. However, a validation failure while flushing an entity built from internal data can also be a **service bug**. Do not assume every validation error comes from the client.
 
 ---
 
-## 13. Exception wrapping và phân loại constraint name
+## 13. Exception Wrapping and Constraint Name Classification
 
-Một trường hợp PostgreSQL/Hibernate có thể có chain:
+A PostgreSQL/Hibernate case might produce the chain:
 
 ```text
 DataIntegrityViolationException
@@ -897,16 +897,16 @@ DataIntegrityViolationException
       -> PSQLException (SQLSTATE=23505)
 ```
 
-Trong Hibernate:
+In Hibernate:
 
 ```java
 org.hibernate.exception.ConstraintViolationException
     .getConstraintName()
 ```
 
-có thể trả `uk_orders_tenant_code`.
+may return `uk_orders_tenant_code`.
 
-Classifier minh họa:
+Illustrative classifier:
 
 ```java
 public final class DbIntegrityClassifier {
@@ -942,11 +942,11 @@ public final class DbIntegrityClassifier {
 }
 ```
 
-**Giới hạn:** tên constraint có thể null, có schema prefix hoặc quoting khác nhau tùy driver/dialect. Cần integration test đúng DB target. SQLSTATE `23505` chỉ cho biết *loại unique violation*, không nói đó là email, order code hay username.
+**Limitations:** the constraint name can be null, have a schema prefix, or differ in quoting depending on the driver/dialect. Integration tests against the target DB are required. SQLSTATE `23505` only indicates *a unique violation type*, not whether it was email, order code, or username.
 
-### 13.1. Không parse raw message text
+### 13.1. Do Not Parse Raw Message Text
 
-Tránh:
+Avoid:
 
 ```java
 if (ex.getMessage().contains("duplicate key")) {
@@ -954,25 +954,25 @@ if (ex.getMessage().contains("duplicate key")) {
 }
 ```
 
-Thông điệp có thể thay theo phiên bản, locale, DB và có thể chứa dữ liệu nhạy cảm. Ưu tiên SQLSTATE/vendor code/constraint name có cấu trúc.
+Messages can change by version, locale, and DB, and may contain sensitive data. Prefer structured SQLSTATE/vendor codes/constraint names.
 
-### 13.2. Nếu không phân loại được, đừng đoán
+### 13.2. If Unclassified, Do Not Guess
 
-Một lỗi integrity chưa rõ không nên biến thành `"ORDER_CODE_ALREADY_EXISTS"`. Dùng một fallback an toàn và log metadata phục vụ điều tra.
+An unknown integrity error should not be turned into `"ORDER_CODE_ALREADY_EXISTS"`. Use a safe fallback and log metadata for investigation.
 
 ---
 
-# Phần IV — Lỗi giao dịch và đồng thời
+# Part IV — Transaction and Concurrency Errors
 
-## 14. TransactionRequiredException: thiếu transaction phù hợp
+## 14. TransactionRequiredException: Missing Appropriate Transaction
 
-Một số thao tác JPA cần active transaction/context joined:
+Some JPA operations require an active transaction/joined context:
 
 ```java
 jakarta.persistence.TransactionRequiredException
 ```
 
-Ví dụ với application-managed resource-local EntityManager:
+Example with an application-managed resource-local EntityManager:
 
 ```java
 EntityManager em = emf.createEntityManager();
@@ -983,15 +983,15 @@ try {
 
     order.confirm();
 
-    em.flush(); // Có thể ném TransactionRequiredException.
+    em.flush(); // May throw TransactionRequiredException.
 } finally {
     em.close();
 }
 ```
 
-Nếu chưa gọi `em.getTransaction().begin()`, flush một thay đổi yêu cầu transaction là không hợp lệ.
+If `em.getTransaction().begin()` has not been called, flushing a change that requires a transaction is invalid.
 
-### 14.1. Cách sửa đúng
+### 14.1. Proper Fix
 
 ```java
 EntityManager em = emf.createEntityManager();
@@ -1016,32 +1016,32 @@ try {
 }
 ```
 
-Đây là ví dụ RESOURCE_LOCAL. Trong Jakarta EE JTA/Spring, dùng transaction manager của container/framework, không gọi `em.getTransaction()` trên container-managed EM.
+This is a `RESOURCE_LOCAL` example. In Jakarta EE JTA/Spring, use the container/framework transaction manager and do not call `em.getTransaction()` on a container-managed EM.
 
-### 14.2. Spring @Transactional không phải phép màu
+### 14.2. Spring @Transactional Is Not Magic
 
-Nếu method `@Transactional` được gọi bằng self-invocation:
+If a `@Transactional` method is called via self-invocation:
 
 ```java
 this.confirm(id);
 ```
 
-trong một Spring bean dùng proxy-based AOP, transaction advice có thể không chạy như dự kiến. Cần đi qua proxy hoặc dùng `TransactionTemplate`.
+inside a Spring bean using proxy-based AOP, transaction advice may not run as expected. Calls must go through the proxy or use `TransactionTemplate`.
 
-Không giải quyết `TransactionRequiredException` bằng cách catch và bỏ qua flush.
+Do not "solve" `TransactionRequiredException` by catching and ignoring `flush`.
 
 ---
 
-## 15. OptimisticLockException: dữ liệu bị thay đổi cạnh tranh
+## 15. OptimisticLockException: Concurrent Data Modification
 
-Entity có:
+An entity has:
 
 ```java
 @Version
 private Long version;
 ```
 
-Kịch bản:
+Scenario:
 
 ```text
 T1 read Order#101 version=4
@@ -1062,39 +1062,39 @@ JPA:
 jakarta.persistence.OptimisticLockException
 ```
 
-có thể xuất hiện tại `flush()` hoặc `commit()`, không nhất thiết tại dòng `order.confirm()`.
+can appear at `flush()` or `commit()`, not necessarily on the `order.confirm()` line.
 
-### 15.1. Phân loại: conflict, không phải bug cú pháp
+### 15.1. Classification: Conflict, Not a Syntax Bug
 
-Lỗi này thường có nghĩa entity state mà thao tác dựa vào đã cũ. Cách xử lý phụ thuộc nghiệp vụ:
+This error usually means the entity state the operation relied on is stale. Handling depends on business rules:
 
-- Hiển thị conflict, yêu cầu user xem state mới.
-- Tải lại entity trong transaction mới và áp lại **ý định nghiệp vụ**.
-- Retry tự động có giới hạn nếu operation có thể thực hiện an toàn trên state mới.
-- Nếu state mới khiến operation không còn hợp lệ, trả conflict nghiệp vụ.
+- Display a conflict and ask the user to review the new state.
+- Reload the entity in a new transaction and re-apply the **business intent**.
+- Bounded automatic retry if the operation can be safely executed on the new state.
+- If the new state makes the operation invalid, return a business conflict.
 
-### 15.2. Không retry trên cùng EntityManager đã thất bại
+### 15.2. Do Not Retry on the Same Failed EntityManager
 
-Sau optimistic conflict, transaction thường bị rollback-only. Không làm:
+After an optimistic conflict, the transaction is usually rollback-only. Do not do:
 
 ```java
 catch (OptimisticLockException ex) {
     em.refresh(order);
-    em.flush(); // Sai hướng nếu transaction đã lỗi.
+    em.flush(); // Wrong direction if the transaction already failed.
 }
 ```
 
-Đúng hướng: rollback, bỏ failed persistence context, mở transaction/context mới, reload và quyết định lại.
+Right direction: roll back, discard the failed persistence context, open a new transaction/context, reload, and decide again.
 
-### 15.3. Không tự cộng version
+### 15.3. Do Not Manually Increment Version
 
-`@Version` do provider quản lý. Không tự sửa field version để ép update thắng; sẽ đánh mất cơ chế phát hiện concurrent change.
+`@Version` is managed by the provider. Do not manually modify the version field to force an update to win; that defeats concurrent change detection.
 
 ---
 
-## 16. PessimisticLockException và LockTimeoutException
+## 16. PessimisticLockException and LockTimeoutException
 
-JPA hỗ trợ pessimistic locking:
+JPA supports pessimistic locking:
 
 ```java
 PurchaseOrder order = em.find(
@@ -1104,54 +1104,54 @@ PurchaseOrder order = em.find(
 );
 ```
 
-Hai exception quan trọng:
+Two key exceptions:
 
 ```java
 jakarta.persistence.PessimisticLockException
 jakarta.persistence.LockTimeoutException
 ```
 
-### 16.1. Ý nghĩa trong JPA contract
+### 16.1. Meaning in the JPA Contract
 
-- `PessimisticLockException` thường dùng khi lock failure làm transaction rollback theo semantics JPA.
-- `LockTimeoutException` dùng cho trường hợp **statement-level rollback** mà toàn transaction không bị đánh dấu rollback chỉ vì lock attempt đó.
+- `PessimisticLockException` is typically used when a lock failure causes the transaction to roll back under JPA semantics.
+- `LockTimeoutException` is used for a **statement-level rollback** where the entire transaction is not marked for rollback solely due to that lock attempt.
 
-Tuy nhiên driver/database/framework có thể bọc exception khác nhau và Spring có thể áp rollback rules riêng. **Không tiếp tục giao dịch một cách mù quáng sau bất kỳ DB lock error nào.**
+However, drivers/databases/frameworks may wrap exceptions differently, and Spring may apply its own rollback rules. **Do not blindly continue a transaction after any DB lock error.**
 
-### 16.2. Lock timeout khác query timeout
+### 16.2. Lock Timeout Differs from Query Timeout
 
-| Lỗi | Tín hiệu | Điều tra |
+| Error | Signal | Investigate |
 | --- | --- | --- |
-| Lock timeout | Không lấy được lock trong thời hạn | Transactions giữ lock, lock order |
-| Query timeout | Query execution vượt deadline | Query plan, index, load, locking |
-| Deadlock | DB phát hiện cycle chờ lock | Thứ tự khóa, transaction size |
-| Optimistic conflict | Version không còn khớp | Concurrent updates, retry logic |
+| Lock timeout | Failed to acquire lock within limit | Lock-holding transactions, lock order |
+| Query timeout | Query execution exceeded deadline | Query plan, indexes, load, locking |
+| Deadlock | DB detected lock wait cycle | Lock ordering, transaction size |
+| Optimistic conflict | Version no longer matches | Concurrent updates, retry logic |
 
-### 16.3. Giảm lock contention
+### 16.3. Reducing Lock Contention
 
-- Giữ transaction ngắn.
-- Khóa resources theo thứ tự nhất quán.
-- Có index cho các predicate cập nhật.
-- Tránh network call chậm trong DB transaction.
-- Giảm số rows bị khóa.
-- Dùng lock timeout có ý nghĩa nghiệp vụ và retry bounded nếu phù hợp.
+- Keep transactions short.
+- Lock resources in a consistent order.
+- Have indexes for update predicates.
+- Avoid slow network calls inside DB transactions.
+- Reduce the number of locked rows.
+- Use business-meaningful lock timeouts and bounded retries where appropriate.
 
 ---
 
-## 17. Deadlock và serialization failure
+## 17. Deadlock and Serialization Failure
 
-Trong PostgreSQL:
+In PostgreSQL:
 
 ```text
 SQLSTATE 40P01 = deadlock_detected
 SQLSTATE 40001 = serialization_failure
 ```
 
-Một database có thể chủ động hủy một transaction để giải quyết deadlock hoặc duy trì isolation.
+A database may proactively abort a transaction to resolve a deadlock or preserve isolation.
 
-### 17.1. Có thể retry, nhưng phải retry **toàn giao dịch**
+### 17.1. Retrying Is Possible, but Must Retry **the Entire Transaction**
 
-Sai:
+Wrong:
 
 ```text
 BEGIN
@@ -1162,59 +1162,59 @@ BEGIN
   retry only second UPDATE in same transaction
 ```
 
-Giao dịch có thể đã bị abort; retry một statement trong failed transaction là sai.
+The transaction may already be aborted; retrying a single statement in a failed transaction is wrong.
 
-Đúng hướng:
+Right direction:
 
 ```text
 Attempt 1:
   BEGIN -> read -> business decision -> write -> deadlock
   ROLLBACK + close context
 
-Backoff có giới hạn
+Bounded backoff
 
 Attempt 2:
-  BEGIN mới -> read state mới -> business decision mới -> write
+  NEW BEGIN -> read fresh state -> new business decision -> write
   COMMIT
 ```
 
-### 17.2. Retry phải dựa trên operation idempotency
+### 17.2. Retrying Must Rely on Operation Idempotency
 
-Nếu transaction còn gọi email/payment gateway ở giữa, retry toàn bộ có thể thực hiện side effect hai lần.
+If the transaction also calls an email/payment gateway in the middle, retrying the whole operation can execute the side effect twice.
 
-Đưa external side effects ra ngoài transaction theo policy hoặc dùng **transactional outbox**, idempotency key và consumer deduplication.
+Move external side effects outside the transaction per policy, or use a **transactional outbox**, idempotency keys, and consumer deduplication.
 
-### 17.3. Có điều kiện, không phải retry vô hạn
+### 17.3. Conditional, Not Infinite Retry
 
-Một policy có thể giới hạn:
+A policy may limit:
 
-- Số lần thử tối đa.
-- Tổng thời gian từ deadline request.
-- Backoff tăng dần và jitter.
-- Các SQLSTATE/class được phép retry.
-- Ngừng retry khi conflict là business decision chứ không tạm thời.
-- Logging correlation ID và attempt count.
+- Maximum number of attempts.
+- Total elapsed time within the request deadline.
+- Exponential backoff and jitter.
+- Permitted SQLSTATEs/classes for retry.
+- Stopping retries when a conflict becomes a business rejection rather than transient.
+- Logging correlation ID and attempt count.
 
-Không áp cùng policy retry cho query typo, missing column, UNIQUE hay invalid input.
+Do not apply the same retry policy to query typos, missing columns, UNIQUE violations, or invalid input.
 
 ---
 
-## 18. RollbackException và transaction rollback-only
+## 18. RollbackException and Rollback-Only Transactions
 
-JPA có:
+JPA has:
 
 ```java
 jakarta.persistence.RollbackException
 ```
 
-Spring có thể báo:
+Spring may report:
 
 ```java
 org.springframework.transaction.UnexpectedRollbackException
 org.springframework.transaction.TransactionSystemException
 ```
 
-Một tình huống phổ biến:
+A common scenario:
 
 ```text
 Outer @Transactional service begins
@@ -1238,123 +1238,123 @@ Transaction interceptor tries commit
 UnexpectedRollbackException
 ```
 
-### 18.1. Tên exception sau cùng có thể che lỗi đầu tiên
+### 18.1. The Final Exception Name Can Mask the First Error
 
-Khi nhìn thấy `UnexpectedRollbackException`, cần tìm **điểm đầu tiên** transaction bị đánh dấu rollback-only. Có thể là:
+When seeing `UnexpectedRollbackException`, locate the **first point** where the transaction was marked rollback-only. It might be:
 
-- Một repository SQL exception đã được catch.
-- Runtime exception từ inner `@Transactional` method.
-- Validation failure.
-- Locking/optimistic conflict.
-- Một component gọi `setRollbackOnly`.
-- Transaction timeout.
+- A caught repository SQL exception.
+- A runtime exception from an inner `@Transactional` method.
+- A validation failure.
+- A locking/optimistic conflict.
+- A component calling `setRollbackOnly`.
+- A transaction timeout.
 
-### 18.2. Không “chữa” bằng catch rồi return success
+### 18.2. Do Not "Fix" by Catching and Returning Success
 
-Nếu inner operation đã đánh dấu rollback-only, outer code không thể biến transaction đó thành successful commit bằng cách nuốt exception.
+If an inner operation already marked the transaction rollback-only, outer code cannot turn that transaction into a successful commit by swallowing the exception.
 
-Muốn một nhánh thất bại độc lập không rollback transaction ngoài, phải thiết kế propagation và transaction boundaries **trước**, ví dụ transaction con độc lập có semantics phù hợp. `REQUIRES_NEW` có chi phí và không tự phù hợp mọi nghiệp vụ.
+If an independent sub-branch is allowed to fail without rolling back the outer transaction, design propagation and transaction boundaries **upfront**—for example, an independent child transaction with appropriate semantics. `REQUIRES_NEW` has overhead and does not automatically fit every business case.
 
-### 18.3. Cần phân biệt exception escaping và JPA rule
+### 18.3. Distinguish Escaping Exceptions from JPA Rules
 
-`NoResultException` thông thường không đánh dấu transaction rollback theo JPA contract, nhưng một unchecked exception thoát khỏi Spring `@Transactional` method thường khiến Spring đánh dấu rollback theo default rollback rules.
+`NoResultException` normally does not mark a transaction for rollback under the JPA contract, whereas an unchecked exception escaping a Spring `@Transactional` method typically causes Spring to mark rollback under default rollback rules.
 
-Do đó luôn xem cả exception semantics **và** framework transaction policy.
+Always examine both exception semantics **and** framework transaction policy.
 
 ---
 
-## 19. Commit outcome unknown: nguy hiểm khi mất kết nối
+## 19. Unknown Commit Outcome: Danger When Connection Drops
 
-Giả sử application gửi `COMMIT`, sau đó connection bị cắt trước khi client nhận phản hồi.
+Suppose the application sends `COMMIT`, and the connection drops before the client receives a response.
 
 ```text
 Application ---- COMMIT ----> Database
 Application <--- connection lost --X
 
-Database có thể:
-  - đã commit,
-  - chưa commit,
-  - hoặc outcome chưa được application biết.
+Database may have:
+  - committed,
+  - not committed,
+  - or outcome is unknown to the application.
 ```
 
-Không thể luôn suy ra “không nhận được response nghĩa là DB rollback”.
+You cannot always infer "no response received means DB rolled back."
 
-### 19.1. Không retry tạo order mù quáng
+### 19.1. Do Not Blindly Retry Order Creation
 
-Nếu lệnh create đã commit nhưng client không biết, retry toàn bộ có thể tạo order thứ hai.
+If the create command already committed without the client knowing, retrying the whole operation can create a second order.
 
-Cần:
+You need:
 
-- Business idempotency key hoặc stable request ID.
-- UNIQUE key tương ứng.
-- Tra cứu outcome/reconcile khi cần.
-- Không gửi side effect ngoài DB hai lần.
-- Phân biệt transient read failure với **ambiguous commit outcome**.
+- A business idempotency key or stable request ID.
+- A corresponding UNIQUE key.
+- Outcome lookup/reconciliation when needed.
+- No duplicate external side effects outside the DB.
+- Distinguishing transient read failures from **ambiguous commit outcomes**.
 
-### 19.2. Chờ retry không bảo đảm an toàn
+### 19.2. Waiting Before Retrying Does Not Guarantee Safety
 
-Backoff có thể giúp giảm contention, nhưng **không giải quyết ambiguity của commit**. Phải có dữ liệu định danh idempotency để biết một request đã được áp dụng hay chưa.
+Backoff can reduce contention, but **does not resolve commit ambiguity**. You must have idempotency identification data to know whether a request has already been applied.
 
 ---
 
-# Phần V — Phục hồi theo từng nhóm lỗi
+# Part V — Recovery by Error Group
 
-## 20. Quy trình xử lý lỗi chuẩn theo transaction scope
+## 20. Standard Error-Handling Flow by Transaction Scope
 
-Một sơ đồ quyết định:
+A decision diagram:
 
 ```text
 JPA operation failed
        |
        v
-Có transaction đã tham gia không?
+Is there a joined transaction?
        |
        v
-Xác định exception chain + SQLSTATE + constraint name
+Identify exception chain + SQLSTATE + constraint name
        |
        +-- JPQL/mapping/schema bug
-       |      -> fail fast, sửa code/migration
+       |      -> fail fast, fix code/migration
        |
        +-- invalid input / business unique
-       |      -> rollback nếu cần, trả validation/conflict
+       |      -> rollback if needed, return validation/conflict
        |
        +-- optimistic conflict
        |      -> rollback, reload/reconcile,
-       |         có thể retry bounded
+       |         bounded retry if safe
        |
        +-- deadlock/serialization
-       |      -> rollback, transaction mới,
-       |         retry bounded nếu idempotent
+       |      -> rollback, new transaction,
+       |         bounded retry if idempotent
        |
        +-- timeout/connection failure
-       |      -> xem scope/commit outcome,
-       |         điều tra hạ tầng, retry có kiểm soát
+       |      -> check scope/commit outcome,
+       |         investigate infrastructure, controlled retry
        |
        +-- unknown
-              -> rollback, không nuốt,
-                 ghi log an toàn và báo lỗi tương ứng
+              -> rollback, do not swallow,
+                 log safely and report error appropriately
 ```
 
-### 20.1. Ưu tiên trả lời các câu hỏi
+### 20.1. Prioritize Answering These Questions
 
-1. Query/mapping có hợp lệ không?
-2. SQL đã được gửi đến DB chưa?
-3. Exception có từ driver/database không?
-4. Transaction còn active hay rollback-only?
-5. Lỗi có thể lặp lại với cùng input không?
-6. Nếu retry, có thể tạo side effects/trùng dữ liệu không?
-7. Client có được phép xem chi tiết lỗi không?
-8. Dữ liệu cuối cùng đã commit hay chưa?
+1. Are the query and mapping valid?
+2. Was SQL sent to the DB yet?
+3. Did the exception originate from the driver/database?
+4. Is the transaction still active or rollback-only?
+5. Will the error repeat with the same input?
+6. If retried, could it create side effects or duplicate data?
+7. Is the client allowed to see error details?
+8. Did the data ultimately commit or not?
 
-### 20.2. Transaction mới, persistence context mới
+### 20.2. New Transaction, New Persistence Context
 
-Sau lỗi SQL/optimistic locking/rollback, cách xử lý an toàn thường là rollback transaction hiện tại và tạo **new unit of work**. Không mặc định EntityManager đã thất bại vẫn sẵn sàng cho business logic tiếp theo.
+After an SQL/optimistic locking/rollback error, safe handling usually means rolling back the current transaction and creating a **new unit of work**. Do not assume a failed EntityManager remains ready for subsequent business logic.
 
 ---
 
-## 21. Resource-local JPA: rollback và đóng EntityManager
+## 21. Resource-Local JPA: Roll Back and Close EntityManager
 
-Ví dụ:
+Example:
 
 ```java
 public void confirmOrder(
@@ -1375,10 +1375,10 @@ public void confirmOrder(
 
         order.confirm();
 
-        // Có thể phát lỗi DB/optimistic lock ở flush.
+        // May throw DB/optimistic lock error at flush.
         em.flush();
 
-        // Cũng có thể thất bại ở commit.
+        // May also fail at commit.
         em.getTransaction().commit();
 
     } catch (RuntimeException ex) {
@@ -1398,7 +1398,7 @@ public void confirmOrder(
 }
 ```
 
-`OrderNotFoundException` là domain exception minh họa:
+`OrderNotFoundException` is an illustrative domain exception:
 
 ```java
 public class OrderNotFoundException
@@ -1410,40 +1410,40 @@ public class OrderNotFoundException
 }
 ```
 
-### 21.1. Không để rollback exception che nguyên nhân ban đầu
+### 21.1. Do Not Let a Rollback Exception Mask the Original Cause
 
-Trong catch, rollback cũng có thể thất bại khi connection hỏng. Ghi rollback failure vào suppressed exceptions hoặc log có kiểm soát, đồng thời giữ nguyên primary failure để điều tra.
+Inside `catch`, rollback itself can fail when the connection is broken. Attach the rollback failure as a suppressed exception or log it in a controlled manner while preserving the primary failure for investigation.
 
-### 21.2. Không dùng em sau close
+### 21.2. Do Not Use `em` After Closing
 
-Đóng EntityManager ở `finally` làm kết thúc context. Với retry, mở EntityManager khác; các objects của context cũ không còn là managed state đáng tin cho transaction mới.
+Closing the EntityManager in `finally` ends the context. For retries, open another EntityManager; objects from the old context are no longer reliable managed state for the new transaction.
 
-### 21.3. Transaction status có thể đã không active
+### 21.3. Transaction Status May Already Be Inactive
 
-Sau commit/rollback failure, `isActive()` có thể trả false; vì vậy check trước khi rollback. Không giả định mọi exception xảy ra lúc transaction vẫn active.
+After a commit/rollback failure, `isActive()` may return false; check before rolling back. Do not assume the transaction is still active when every exception occurs.
 
 ---
 
-## 22. Spring @Transactional và exception translation
+## 22. Spring @Transactional and Exception Translation
 
-Spring bổ sung các nhóm exception có ý nghĩa:
+Spring adds meaningful exception groups:
 
-| Spring exception | Thường liên quan | Ghi chú |
+| Spring exception | Commonly related to | Notes |
 | --- | --- | --- |
-| `DataIntegrityViolationException` | UNIQUE/FK/NOT NULL/CHECK | Cần phân loại constraint |
-| `InvalidDataAccessResourceUsageException` | SQL/schema/query resource không hợp lệ | Có thể do mapping/native SQL |
-| `InvalidDataAccessApiUsageException` | API usage/query binding không đúng | Lỗi lập trình thường không retry |
+| `DataIntegrityViolationException` | UNIQUE/FK/NOT NULL/CHECK | Needs constraint classification |
+| `InvalidDataAccessResourceUsageException` | Invalid SQL/schema/query resource | Could be mapping/native SQL |
+| `InvalidDataAccessApiUsageException` | Incorrect API usage/query binding | Programming bug, usually not retried |
 | `OptimisticLockingFailureException` | Optimistic concurrency | Rollback, reload/reconcile |
-| `PessimisticLockingFailureException` | Pessimistic lock failure | Xem rollback semantics |
-| `CannotAcquireLockException` | Không lấy được lock | Retry có điều kiện |
-| `QueryTimeoutException` (Spring DAO) | Query timeout | Không đồng nhất với JPA class |
-| `JpaSystemException` | Lỗi JPA không dịch được cụ thể | Xem cause chain |
-| `TransactionSystemException` | Transaction completion/system | Xem root cause/commit boundary |
-| `UnexpectedRollbackException` | Transaction rollback-only | Tìm lỗi đánh dấu trước đó |
+| `PessimisticLockingFailureException` | Pessimistic lock failure | Check rollback semantics |
+| `CannotAcquireLockException` | Failed to acquire lock | Conditional retry |
+| `QueryTimeoutException` (Spring DAO) | Query timeout | Not identical to JPA class |
+| `JpaSystemException` | Uncategorized JPA error | Inspect cause chain |
+| `TransactionSystemException` | Transaction completion/system | Check root cause/commit boundary |
+| `UnexpectedRollbackException` | Transaction rollback-only | Find the earlier error that marked it |
 
-Tên lớp và phân loại thực tế tùy phiên bản Spring và provider. Không dùng bảng làm bản bảo đảm mọi Hibernate exception được map chính xác vào một Spring subclass.
+Actual class names and categorization depend on Spring and provider versions. Do not treat this table as a guarantee that every Hibernate exception maps cleanly to a specific Spring subclass.
 
-### 22.1. Hai QueryTimeoutException khác package
+### 22.1. Two QueryTimeoutException Classes in Different Packages
 
 JPA:
 
@@ -1457,23 +1457,23 @@ Spring DAO:
 org.springframework.dao.QueryTimeoutException
 ```
 
-Đừng import nhầm khi viết `@ExceptionHandler` hoặc retry classification.
+Do not import the wrong one when writing `@ExceptionHandler` or retry classification.
 
-### 22.2. Repository exception translation không bao phủ mọi lỗi commit giống nhau
+### 22.2. Repository Exception Translation Does Not Cover All Commit Errors Identically
 
-`@Repository` exception translation thường xử lý exception trong repository invocations. Lỗi tại transaction commit của service có thể được bọc theo transaction manager và cần xử lý ở outer boundary. Test đúng behavior trên stack thật.
+`@Repository` exception translation typically handles exceptions during repository invocations. Errors at service transaction commit may be wrapped by the transaction manager and need handling at an outer boundary. Test actual behavior on your real stack.
 
-### 22.3. Spring method propagation ảnh hưởng rollback
+### 22.3. Spring Method Propagation Affects Rollback
 
-Một method `@Transactional(propagation = REQUIRED)` thường tham gia transaction đang có. Nếu inner method đánh dấu rollback-only, outer method không thể commit bằng cách bắt exception rồi tiếp tục.
+A `@Transactional(propagation = REQUIRED)` method normally joins an existing transaction. If the inner method marks rollback-only, the outer method cannot commit by catching the exception and continuing.
 
-`REQUIRES_NEW` là một transaction độc lập, không phải phép phục hồi mặc định. Tự gọi `this.innerMethod()` trong proxy-based Spring có thể bỏ qua transaction advice.
+`REQUIRES_NEW` creates an independent transaction, not a default recovery trick. Calling `this.innerMethod()` in proxy-based Spring can bypass transaction advice.
 
 ---
 
-## 23. HTTP/API error mapping theo bản chất lỗi
+## 23. HTTP/API Error Mapping by Error Nature
 
-Không gửi stack trace hay raw SQL exception tới client. Có thể chuẩn hóa response:
+Do not send stack traces or raw SQL exceptions to clients. You can standardize the response:
 
 ```java
 public record ApiError(
@@ -1483,22 +1483,22 @@ public record ApiError(
 }
 ```
 
-Ma trận gợi ý:
+Suggested matrix:
 
-| Loại | HTTP có thể phù hợp | Code nghiệp vụ |
+| Category | Possibly appropriate HTTP | Business code |
 | --- | --- | --- |
-| Input validation sai | 400 hoặc 422 | `INVALID_INPUT` |
-| Entity không tồn tại | 404 | `ORDER_NOT_FOUND` |
-| UNIQUE business key trùng | 409 | `ORDER_CODE_CONFLICT` |
+| Invalid input validation | 400 or 422 | `INVALID_INPUT` |
+| Entity does not exist | 404 | `ORDER_NOT_FOUND` |
+| Duplicate UNIQUE business key | 409 | `ORDER_CODE_CONFLICT` |
 | Optimistic concurrency conflict | 409 | `ORDER_CHANGED_CONCURRENTLY` |
 | Query syntax/mapping bug | 500 | `INTERNAL_ERROR` |
-| Database hạ tầng tạm thời không sẵn sàng | 503 hoặc 500 tùy contract | `DEPENDENCY_UNAVAILABLE` |
-| Deadlock/serialization hết retry budget | 503/409 tùy semantics | `RETRYABLE_OPERATION_FAILED` |
-| Unauthorized database access ở backend | 500, không lộ detail | `INTERNAL_ERROR` |
+| Temporary DB infrastructure unavailability | 503 or 500 per contract | `DEPENDENCY_UNAVAILABLE` |
+| Deadlock/serialization retry budget exhausted | 503/409 per semantics | `RETRYABLE_OPERATION_FAILED` |
+| Unauthorized backend database access | 500, no details leaked | `INTERNAL_ERROR` |
 
-Đây là **gợi ý API design**, không phải quy định JPA. Cần tách lỗi 4xx do request/business state khỏi lỗi 5xx do hệ thống.
+These are **API design suggestions**, not JPA specifications. Separate 4xx request/business state errors from 5xx system errors.
 
-### 23.1. Ví dụ Spring exception handler
+### 23.1. Spring Exception Handler Example
 
 ```java
 @RestControllerAdvice
@@ -1562,34 +1562,34 @@ import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 ```
 
-Handler minh họa một phần. Các exception wrappers khác ở commit có thể cần classification ở tầng service/API sau khi transaction kết thúc.
+This handler illustrates a subset of cases. Other exception wrappers at commit time may require classification at the service/API layer after the transaction finishes.
 
-### 23.2. Không trả SQL diagnostics ra HTTP
+### 23.2. Do Not Return SQL Diagnostics in HTTP Responses
 
-DB name, SQL text, constraint error detail và bind values có thể chứa dữ liệu nhạy cảm. Client chỉ cần code/message có kiểm soát; chi tiết điều tra nằm ở logs/telemetry có quyền truy cập phù hợp.
+DB names, SQL text, constraint error details, and bind values can contain sensitive data. Clients only need controlled codes/messages; diagnostic details belong in logs/telemetry with appropriate access controls.
 
 ---
 
-## 24. Retry policy: chọn lọc và giới hạn
+## 24. Retry Policy: Selective and Bounded
 
-Không có retry policy chung cho mọi `PersistenceException`.
+There is no single retry policy for every `PersistenceException`.
 
-| Lỗi | Retry nguyên input? | Vì sao |
+| Error | Retry same input? | Why |
 | --- | --- | --- |
-| Sai JPQL property | Không | Code lỗi |
-| Entity mapping sai | Không | Bootstrap/configuration |
-| Missing table/column | Không | Migration/schema mismatch |
-| Bean Validation | Không | Input/state không hợp lệ |
-| UNIQUE duplicate | Không, nếu cùng key | Business conflict bền vững |
-| FK invalid | Không mặc định | Reference không tồn tại; sửa dữ liệu |
-| Optimistic lock conflict | Có điều kiện | Cần reload/reconcile |
-| Deadlock | Thường có điều kiện | DB đã abort một attempt |
-| Serialization failure | Thường có điều kiện | Retry transaction mới |
-| Query timeout | Có điều kiện | Có thể do tải hoặc plan |
-| Connection failure trước query | Có điều kiện | Health + idempotency |
-| Connection lost quanh COMMIT | Rất thận trọng | Outcome có thể unknown |
+| Wrong JPQL property | No | Code bug |
+| Wrong entity mapping | No | Bootstrap/configuration |
+| Missing table/column | No | Migration/schema mismatch |
+| Bean Validation | No | Invalid input/state |
+| UNIQUE duplicate | No, if same key | Persistent business conflict |
+| Invalid FK | Not by default | Reference missing; fix data |
+| Optimistic lock conflict | Conditional | Needs reload/reconcile |
+| Deadlock | Often conditional | DB aborted one attempt |
+| Serialization failure | Often conditional | Retry new transaction |
+| Query timeout | Conditional | May be load or plan |
+| Connection failure before query | Conditional | Health + idempotency |
+| Connection lost around COMMIT | Very cautious | Outcome may be unknown |
 
-### 24.1. Mẫu retry conceptual
+### 24.1. Conceptual Retry Pattern
 
 ```text
 for attempt = 1..maxAttempts:
@@ -1605,49 +1605,49 @@ for attempt = 1..maxAttempts:
         bounded backoff + jitter
 ```
 
-Đây là **thuật toán khái niệm**, không phải đoạn Java đồng bộ đã triển khai.
+This is a **conceptual algorithm**, not a ready-to-run Java synchronization snippet.
 
-### 24.2. Cần tránh retry trong failed transaction
+### 24.2. Avoid Retrying Inside a Failed Transaction
 
-Một DB exception có thể làm transaction unusable. Mọi attempt mới phải có **new transaction/context** và reload dữ liệu từ DB.
+A DB exception can render the transaction unusable. Every new attempt must use a **new transaction/context** and reload data from the DB.
 
-### 24.3. Cần tránh duplicate external effects
+### 24.3. Avoid Duplicate External Effects
 
-Không gửi email, thu tiền hoặc publish event không idempotent giữa những attempt rồi retry toàn bộ. Cân nhắc:
+Do not send emails, charge payments, or publish non-idempotent events between attempts and then retry the whole flow. Consider:
 
-- Idempotency key.
+- Idempotency keys.
 - Durable request status.
 - Transactional outbox.
-- Event ID và consumer deduplication.
-- Cơ chế reconcile khi commit outcome không rõ.
+- Event IDs and consumer deduplication.
+- Reconciliation mechanisms when commit outcome is unknown.
 
-### 24.4. Không retry vì một exception class quá rộng
+### 24.4. Do Not Retry Based on an Overly Broad Exception Class
 
-`DataAccessException` và `PersistenceException` bao gồm cả bug cố định lẫn lỗi tạm thời. Retry trên superclass sẽ che root cause và tăng tải.
+`DataAccessException` and `PersistenceException` encompass both permanent bugs and transient errors. Retrying on the superclass hides root causes and increases load.
 
 ---
 
-# Phần VI — Quan sát, kiểm thử và điều tra
+# Part VI — Observability, Testing, and Investigation
 
-## 25. Ghi log đủ để phân loại lỗi
+## 25. Logging Enough to Classify Errors
 
-Thông tin hữu ích:
+Useful information:
 
 - Operation name (`createOrder`, `confirmOrder`, `findByCode`).
 - Correlation/request ID.
 - Transaction attempt number.
-- Loại exception ngoài cùng và root cause.
-- SQLSTATE/vendor code khi có.
-- Constraint name khi có.
-- Entity type/operation (không nhất thiết raw field values).
-- Giai đoạn: bootstrap, query binding, flush, commit, rollback.
-- Database/provider versions và migration revision.
-- Lock timeout/deadlock details nếu được phép log.
-- Có retry không, vì sao dừng retry.
+- Outermost exception type and root cause.
+- SQLSTATE/vendor code when available.
+- Constraint name when available.
+- Entity type/operation (not necessarily raw field values).
+- Phase: bootstrap, query binding, flush, commit, rollback.
+- Database/provider versions and migration revision.
+- Lock timeout/deadlock details if allowed in logs.
+- Whether retry occurred and why retries stopped.
 
-### 25.1. Không log toàn bộ dữ liệu nhạy cảm
+### 25.1. Do Not Log All Sensitive Data
 
-SQL bind logs có thể chứa email, tokens, IDs và dữ liệu khách hàng. Chỉ bật TRACE trong môi trường kiểm soát; production cần redaction, access control và retention.
+SQL bind logs can contain emails, tokens, IDs, and customer data. Enable TRACE only in controlled environments; production requires redaction, access control, and retention policies.
 
 Hibernate 6 dev/test:
 
@@ -1656,27 +1656,27 @@ logging.level.org.hibernate.SQL=DEBUG
 logging.level.org.hibernate.orm.jdbc.bind=TRACE
 ```
 
-Đây là cấu hình Hibernate-specific. Không dùng raw SQL log như một phần public HTTP response.
+This configuration is Hibernate-specific. Do not expose raw SQL logs as part of a public HTTP response.
 
-### 25.2. Thời điểm exception rất có giá trị
+### 25.2. Exception Timing Is Very Valuable
 
-| Mốc | Lỗi hay gặp |
+| Milestone | Common errors |
 | --- | --- |
-| Tạo `EntityManagerFactory` | Metadata/mapping/persistence-unit config |
+| Creating `EntityManagerFactory` | Metadata/mapping/persistence-unit config |
 | `createQuery()` | JPQL syntax/semantics/result declaration |
-| `setParameter()` | Tên/type parameter |
-| `getResultList()`/`getSingleResult()` | SQL runtime, timeout, result cardinality |
-| `persist()` | Entity state, generated ID INSERT, mapping |
+| `setParameter()` | Parameter name/type |
+| `getResultList()`/`getSingleResult()` | Runtime SQL, timeout, result cardinality |
+| `persist()` | Entity state, generated-ID INSERT, mapping |
 | `flush()` | SQL DML, constraints, locking |
-| `commit()` | Flush deferred, DB constraint, rollback-only, network ambiguity |
+| `commit()` | Deferred flush, DB constraints, rollback-only, network ambiguity |
 
-Không có gì bảo đảm một loại lỗi chỉ xuất hiện ở đúng một dòng; đó là các mốc để điều tra.
+There is no guarantee a given error type appears on only one line; these are checkpoints for investigation.
 
 ---
 
-## 26. Đọc cause chain an toàn
+## 26. Safely Traversing the Cause Chain
 
-Một helper có thể duyệt `Throwable.getCause()`:
+A helper can traverse `Throwable.getCause()`:
 
 ```java
 public final class ExceptionCauses {
@@ -1702,7 +1702,7 @@ public final class ExceptionCauses {
 }
 ```
 
-Ví dụ:
+Example:
 
 ```java
 SQLException sql = ExceptionCauses.findCause(
@@ -1715,25 +1715,25 @@ if (sql != null) {
 }
 ```
 
-### 26.1. SQLException còn có `getNextException()`
+### 26.1. SQLException Also Has `getNextException()`
 
-JDBC batch operations có thể liên kết thêm SQL exceptions bằng `SQLException.getNextException()`, không chỉ `getCause()`. Khi phân tích batch exception phức tạp, classifier production có thể cần duyệt chuỗi next-exception với phòng vệ vòng lặp.
+JDBC batch operations can chain additional SQL exceptions via `SQLException.getNextException()`, not just `getCause()`. When analyzing complex batch exceptions, a production classifier may need to traverse the next-exception chain with cycle protection.
 
-### 26.2. Đừng sửa classifier thành một cây `instanceof` quá tổng quát
+### 26.2. Do Not Turn Classifiers into Overly Broad `instanceof` Trees
 
-Với `DataIntegrityViolationException`, cần SQLSTATE/constraint name hoặc domain metadata phù hợp. Với unknown error, nên trả lỗi chung và log có kiểm soát thay vì đoán “khách hàng nhập sai”.
+For `DataIntegrityViolationException`, you need SQLSTATE/constraint name or suitable domain metadata. For unknown errors, return a generic error and log safely rather than guessing "the customer entered invalid data."
 
-### 26.3. Cause chain có thể dài nhưng không phải bằng chứng tuyệt đối
+### 26.3. Long Cause Chains Are Not Absolute Proof
 
-Một provider/driver có thể không giữ đủ structured metadata. Kết luận nên dựa trên exception thực tế của stack mục tiêu và integration tests.
+A provider/driver may omit structured metadata. Conclusions should rely on actual exceptions from the target stack and integration tests.
 
 ---
 
-## 27. Integration test lỗi UNIQUE
+## 27. Integration Testing UNIQUE Errors
 
-Giả định database đã có constraint `uk_orders_tenant_code` hoặc dùng đơn giản `Customer` unique theo tenant/email.
+Assume the database has the constraint `uk_orders_tenant_code` or simply uses `Customer` unique per tenant/email.
 
-### 27.1. Fixture RESOURCE_LOCAL
+### 27.1. RESOURCE_LOCAL Fixture
 
 ```java
 private static Long insertCustomer(
@@ -1773,7 +1773,7 @@ private static void rollbackIfActive(EntityManager em) {
 }
 ```
 
-### 27.2. Tạo duplicate để DB từ chối
+### 27.2. Creating a Duplicate for DB Rejection
 
 ```java
 @Test
@@ -1814,23 +1814,23 @@ void uniqueConstraintIsEnforcedByDatabase() {
 }
 ```
 
-Ví dụ test **PostgreSQL-specific** do SQLSTATE `23505`. Với DB khác cần assertion tương ứng.
+This test example is **PostgreSQL-specific** due to SQLSTATE `23505`. Other DBs require matching assertions.
 
-Test bọc cả `persist`, `flush`, `commit` vì IDENTITY có thể gửi INSERT ngay trong `persist`, còn DB deferred constraints có thể chỉ fail ở commit.
+The test wraps `persist`, `flush`, and `commit` together because IDENTITY may send INSERT right inside `persist`, whereas deferred DB constraints may fail only at commit.
 
-### 27.3. Test phải kiểm chứng state cuối
+### 27.3. Tests Must Verify Final State
 
-Sau rollback, dùng EntityManager mới kiểm tra chỉ có **một** customer với `(tenantId, normalizedEmail)`, không dựa trên Java object thất bại.
+After rollback, use a fresh EntityManager to verify there is only **one** customer with `(tenantId, normalizedEmail)`, rather than relying on the failed Java object.
 
-### 27.4. Không mock DB nếu muốn kiểm chứng ràng buộc thật
+### 27.4. Do Not Mock the DB When Verifying Real Constraints
 
-Mock repository trả lỗi dựng sẵn chỉ kiểm tra mapping exception ở tầng Java; nó không chứng minh schema constraint tồn tại.
+A mocked repository throwing a synthetic exception only tests Java-layer exception mapping; it does not prove the schema constraint exists.
 
 ---
 
-## 28. Integration test optimistic locking
+## 28. Integration Testing Optimistic Locking
 
-Kịch bản hai contexts:
+Two-context scenario:
 
 ```text
 Fixture: Order#101 version=1
@@ -1876,8 +1876,8 @@ void detectsConcurrentUpdateUsingVersion() {
             }
         );
 
-        // Kiểm tra cause/exception classification
-        // tương ứng provider đang dùng.
+        // Inspect cause/exception classification
+        // corresponding to the active provider.
         assertTrue(isOptimisticConflict(conflict));
 
     } finally {
@@ -1887,28 +1887,28 @@ void detectsConcurrentUpdateUsingVersion() {
         emA.close();
     }
 
-    // Dùng EntityManager mới đọc persisted status/version.
+    // Use a new EntityManager to read persisted status/version.
 }
 ```
 
-Trong đó:
+Where:
 
-- `createDraftOrderFixture()` là helper tạo customer/order hợp lệ và **commit trước test**.
-- `isOptimisticConflict()` là helper được triển khai bằng cause inspection cho `jakarta.persistence.OptimisticLockException` và provider-specific wrappers.
-- Cần kiểm tra exception class thực tế với stack mục tiêu; `RollbackException` có thể bọc optimistic conflict.
-- Nếu database locking/isolation khiến phép đo bị chặn thay vì optimistic conflict theo lịch mong muốn, điều chỉnh transaction schedule và environment test.
+- `createDraftOrderFixture()` is a helper that creates a valid customer/order and **commits before the test**.
+- `isOptimisticConflict()` is a helper implemented via cause inspection for `jakarta.persistence.OptimisticLockException` and provider-specific wrappers.
+- Verify the actual exception class on your target stack; `RollbackException` may wrap the optimistic conflict.
+- If database locking/isolation causes blocking rather than an optimistic conflict under the intended schedule, adjust the transaction schedule and test environment.
 
-### 28.1. Kiểm tra state cuối
+### 28.1. Checking Final State
 
-Một test tốt xác nhận transaction A đã commit, transaction B rollback và version/status của database là state của transaction thắng.
+A good test verifies that transaction A committed, transaction B rolled back, and the database version/status reflects the winning transaction's state.
 
-### 28.2. Retry phải thay context
+### 28.2. Retries Must Switch Contexts
 
-Test retry riêng phải tạo **EntityManager/transaction mới**, tải lại version rồi áp ý định. Không dùng lại `b` detached/failure state để ghi đè mù quáng.
+A separate retry test must create a **new EntityManager/transaction**, reload the version, and apply the intent. Do not reuse the detached/failed state `b` to blindly overwrite.
 
 ---
 
-## 29. Integration test query result cardinality
+## 29. Integration Testing Query Result Cardinality
 
 ```java
 @Test
@@ -1935,60 +1935,60 @@ void getSingleResultFailsWhenNoRow() {
 }
 ```
 
-Ví dụ này kiểm tra `NoResultException` ở JPA API, không phải database unique violation.
+This example tests `NoResultException` at the JPA API level, not a database unique violation.
 
-Muốn kiểm tra `NonUniqueResultException` một cách có kiểm soát, dùng truy vấn **có thể có nhiều orders**, ví dụ `WHERE o.status = :status`, tạo từ hai fixture hợp lệ. Không cố tạo duplicate unique key chỉ để test cardinality.
+To test `NonUniqueResultException` in a controlled way, use a query that **legitimately matches multiple orders**, such as `WHERE o.status = :status`, seeded from two valid fixtures. Do not try to create duplicate unique keys solely to test cardinality.
 
-### 29.1. Test query typo
+### 29.1. Testing Query Typos
 
-Một JPQL sai property như `o.order_code` cần fail trong provider. Do error timing khác nhau, test có thể bọc cả query creation và execution.
+A JPQL property typo like `o.order_code` should fail in the provider. Because error timing varies, the test can wrap both query creation and execution.
 
-### 29.2. Test nhầm kiểu result
+### 29.2. Testing Result Type Mismatches
 
-Ví dụ projection constructor thiếu constructor tương ứng có thể fail tại compile/execution. Test phải assert root cause liên quan query projection, không chỉ một `RuntimeException` bất kỳ.
-
----
-
-## 30. Kiểm thử lỗi migration/schema
-
-Để phát hiện schema mismatch:
-
-- Chạy migrations trên database test sạch.
-- Tạo EntityManagerFactory bằng config mục tiêu.
-- Thực thi minimal read/write/query.
-- Kiểm tra unique/FK/CHECK bằng dữ liệu kiểm thử.
-- Nếu dùng PostgreSQL partial/expression indexes, kiểm tra metadata và behavior.
-- Đừng dựa vào H2 để xác nhận hoàn toàn PostgreSQL-specific semantics.
-- Tách migration test khỏi test schema auto-generation; nếu ORM tự tạo schema, nó có thể vô tình che migration bị thiếu.
-
-### 30.1. Lỗi startup phải fail fast
-
-Nếu mapping không hợp lệ hoặc migration thiếu ở startup, service nên báo readiness failure hoặc fail deployment theo chính sách. Đừng để mọi request đầu tiên nhận lỗi bảng/cột chưa tồn tại rồi retry mù.
-
-### 30.2. Không sửa schema bằng query retry
-
-`relation does not exist` hoặc `column does not exist` là vấn đề cấu hình/triển khai, cần hành động sửa schema hoặc rollback phiên bản ứng dụng.
+For example, a projection constructor lacking a matching constructor can fail at compile/execution time. Tests should assert a root cause related to the query projection, not just an arbitrary `RuntimeException`.
 
 ---
 
-## 31. Spring Test và transaction rollback mặc định
+## 30. Testing Migration/Schema Errors
 
-Trong Spring integration tests, `@Transactional` trên test method có thể tạo một outer transaction và rollback khi test hoàn tất. Điều này có thể khiến test tưởng `commit()` đã xảy ra trong service nhưng thực ra service tham gia transaction của test.
+To catch schema mismatches:
 
-Nếu muốn kiểm tra unique violation **ở commit**, cần boundary tường minh:
+- Run migrations on a clean test database.
+- Create EntityManagerFactory with the target configuration.
+- Execute minimal read/write/query operations.
+- Verify unique/FK/CHECK constraints with test data.
+- If using PostgreSQL partial/expression indexes, verify metadata and behavior.
+- Do not rely solely on H2 to validate PostgreSQL-specific semantics.
+- Separate migration tests from auto-generated test schemas; if the ORM creates the schema automatically, it can inadvertently mask a missing migration.
 
-- Không gắn outer `@Transactional` lên test method đó.
-- Dùng `TransactionTemplate` để xác định commit/rollback.
-- Hoặc dùng `TestTransaction` đúng cách nếu môi trường hỗ trợ.
-- Dùng context mới để xác minh state đã commit.
+### 30.1. Startup Errors Must Fail Fast
 
-Không chỉ gọi `repository.save()` rồi assert DB final state khi transaction thực chưa hoàn tất.
+If mappings are invalid or migrations are missing at startup, the service should report readiness failure or fail deployment per policy. Do not let initial live requests hit missing-table/column errors and blindly retry.
+
+### 30.2. Do Not Fix Schema Issues with Query Retries
+
+`relation does not exist` or `column does not exist` is a configuration/deployment issue requiring schema remediation or an application version rollback.
 
 ---
 
-## 32. Monitoring: đo loại lỗi thay vì một counter tổng
+## 31. Spring Test and Default Transaction Rollback
 
-Có thể phân loại metrics theo nhóm:
+In Spring integration tests, `@Transactional` on a test method creates an outer transaction that rolls back when the test completes. This can trick the test into thinking `commit()` happened inside the service when the service actually joined the test transaction.
+
+If you want to verify a unique violation **at commit time**, use explicit boundaries:
+
+- Do not place an outer `@Transactional` on that test method.
+- Use `TransactionTemplate` to control commit/rollback.
+- Or use `TestTransaction` properly where supported.
+- Use a fresh context to verify committed state.
+
+Do not just call `repository.save()` and assert final DB state when the real transaction has not completed yet.
+
+---
+
+## 32. Monitoring: Measure Error Types Instead of a Single Total Counter
+
+Metrics can be categorized by group:
 
 ```text
 jpa_query_invalid_total
@@ -2004,205 +2004,205 @@ transaction_rollback_total
 transaction_commit_unknown_total
 ```
 
-Tên metrics minh họa, không phải counters mặc định của JPA.
+These metric names are illustrative, not built-in JPA counters.
 
-### 32.1. Tỷ lệ lỗi giúp tìm nguyên nhân
+### 32.1. Error Ratios Help Pinpoint Causes
 
-- UNIQUE tăng đột biến → retry trùng key, bot, bug sinh mã, race.
-- FK tăng → tạo child trước parent, xóa parent sai, dữ liệu tham chiếu không hợp lệ.
+- Spike in UNIQUE violations → duplicate-key retries, bots, code-generation bugs, races.
+- Increase in FK errors → creating child before parent, wrong parent deletion, invalid reference data.
 - Mapping/bootstrap failures → deployment/schema mismatch.
-- Query timeout tăng → query plan hoặc DB load xấu.
-- Deadlock tăng → lock ordering/transaction length.
-- Optimistic conflicts tăng → tranh chấp nghiệp vụ, granular aggregate hoặc retry policy.
+- Increasing query timeouts → degraded query plan or DB load.
+- Increasing deadlocks → lock ordering / transaction length.
+- Increasing optimistic conflicts → business contention, coarse aggregates, or retry policy.
 
-### 32.2. Log nên lưu correlation, không log dữ liệu nhạy cảm
+### 32.2. Logs Should Capture Correlation, Not Sensitive Data
 
-Đối với SQL errors, ưu tiên SQLSTATE, constraint name, entity type, operation và request ID. Không mặc định log raw emails, payment data hoặc bind values vào mọi exception.
+For SQL errors, prefer SQLSTATE, constraint name, entity type, operation, and request ID. Do not log raw emails, payment data, or bind values on every exception by default.
 
-### 32.3. Phân biệt alert và conflict nghiệp vụ
+### 32.3. Distinguish Operational Alerts from Business Conflicts
 
-Một lượng nhỏ HTTP 409 từ unique business key có thể là bình thường. Mất kết nối hoặc hàng loạt migration errors thường nghiêm trọng hơn và cần alert vận hành.
+A small volume of HTTP 409 responses from unique business keys can be normal. Connection drops or widespread migration errors are far more severe and require operational alerts.
 
 ---
 
-# Phần VII — Bài tập thực hành
+# Part VII — Practice Exercises
 
-## 33. Các tình huống và lời giải
+## 33. Scenarios and Solutions
 
-### Bài 1. JPQL dùng tên bảng SQL
+### Exercise 1. JPQL Using SQL Table Name
 
 ```java
 SELECT o FROM purchase_orders o
 ```
 
-**Đáp án:** JPQL dùng entity name `PurchaseOrder`. Sửa query; không retry.
+**Answer:** JPQL uses the entity name `PurchaseOrder`. Fix the query; do not retry.
 
-### Bài 2. Parameter name không khớp
+### Exercise 2. Parameter Name Mismatch
 
-Query có `:code` nhưng code bind `"orderCode"`.
+The query declares `:code` but the code binds `"orderCode"`.
 
-**Đáp án:** Sửa tên parameter. Đây là lỗi lập trình.
+**Answer:** Fix the parameter name. This is a programming bug.
 
-### Bài 3. getSingleResult không có row
+### Exercise 3. getSingleResult Finds No Row
 
-**Đáp án:** Xử lý `NoResultException` theo hợp đồng not-found/optional, không mặc định là lỗi hạ tầng 500.
+**Answer:** Handle `NoResultException` according to the not-found/optional contract; do not treat it as a 500 infrastructure error by default.
 
-### Bài 4. getSingleResult trả nhiều rows
+### Exercise 4. getSingleResult Returns Multiple Rows
 
-**Đáp án:** Kiểm tra query filter/cardinality/tenant scope, và UNIQUE invariant nếu business yêu cầu. Không bắt rồi chọn ngẫu nhiên một row.
+**Answer:** Inspect query filters/cardinality/tenant scope and the UNIQUE invariant if required by business rules. Do not catch and pick a random row.
 
-### Bài 5. QueryTimeoutException
+### Exercise 5. QueryTimeoutException
 
-**Đáp án:** Kiểm tra query plan/index, DB load, statement/transaction semantics. Retry chỉ khi có lý do tạm thời và an toàn.
+**Answer:** Inspect query plan/indexes, DB load, and statement/transaction semantics. Retry only when there is a transient reason and it is safe.
 
-### Bài 6. `mappedBy` sai property
+### Exercise 6. Wrong `mappedBy` Property
 
-**Đáp án:** Mapping bug ở Java metadata. Sửa annotation và integration bootstrap test.
+**Answer:** Mapping bug in Java metadata. Fix the annotation and add an integration bootstrap test.
 
-### Bài 7. Undefined column trong PostgreSQL
+### Exercise 7. Undefined Column in PostgreSQL
 
-**Đáp án:** Kiểm tra migration, datasource, schema, naming strategy. SQLSTATE `42703` không phải lỗi người dùng nhập.
+**Answer:** Check migrations, datasource, schema, and naming strategy. SQLSTATE `42703` is not a user input error.
 
-### Bài 8. Enum value mới không được code cũ hiểu
+### Exercise 8. New Enum Value Unknown to Older Code
 
-**Đáp án:** Version compatibility/data migration/converter mapping. Retry truy vấn không khắc phục được.
+**Answer:** Version compatibility / data migration / converter mapping. Retrying the query will not fix it.
 
-### Bài 9. Hai requests cùng tạo order code
+### Exercise 9. Two Requests Creating the Same Order Code Concurrently
 
-**Đáp án:** Pre-check không đủ; DB UNIQUE bảo vệ. Trả conflict phù hợp, không retry nguyên key vô hạn.
+**Answer:** Pre-checks are insufficient; DB UNIQUE protects integrity. Return an appropriate conflict and do not retry the same key infinitely.
 
-### Bài 10. Foreign key không tồn tại
+### Exercise 10. Non-Existent Foreign Key
 
-**Đáp án:** Phân loại FK, kiểm tra reference/tenant/flush ordering. Không trả “order code trùng”.
+**Answer:** Classify as FK violation; check reference/tenant/flush ordering. Do not return "duplicate order code."
 
-### Bài 11. @NotBlank từ chối order code
+### Exercise 11. @NotBlank Rejects Order Code
 
-**Đáp án:** Bean Validation. Phân biệt `jakarta.validation.ConstraintViolationException` với Hibernate ORM DB exception.
+**Answer:** Bean Validation. Distinguish `jakarta.validation.ConstraintViolationException` from Hibernate ORM DB exceptions.
 
-### Bài 12. PostgreSQL SQLSTATE 23505
+### Exercise 12. PostgreSQL SQLSTATE 23505
 
-**Đáp án:** UNIQUE violation. Cần constraint name nếu muốn phân biệt email và order code.
+**Answer:** UNIQUE violation. You need the constraint name to distinguish email from order code.
 
-### Bài 13. DataIntegrityViolationException không có constraint name
+### Exercise 13. DataIntegrityViolationException Without Constraint Name
 
-**Đáp án:** Không đoán business error. Dùng metadata bổ sung hoặc fallback an toàn.
+**Answer:** Do not guess the business error. Use additional metadata or a safe fallback.
 
-### Bài 14. flush không có transaction
+### Exercise 14. flush Without a Transaction
 
-**Đáp án:** Có thể `TransactionRequiredException`. Sửa transaction boundary, không chỉ catch và bỏ qua.
+**Answer:** May throw `TransactionRequiredException`. Fix the transaction boundary rather than catching and ignoring it.
 
-### Bài 15. @Version conflict sau hai updates
+### Exercise 15. @Version Conflict After Two Updates
 
-**Đáp án:** Rollback, mở context mới, tải state mới, reconcile/retry có điều kiện.
+**Answer:** Roll back, open a new context, load fresh state, and reconcile/conditionally retry.
 
-### Bài 16. LockTimeoutException
+### Exercise 16. LockTimeoutException
 
-**Đáp án:** Phân biệt statement-level và transaction-level rollback, xem Spring rules/DB state. Giảm contention và chỉ retry bounded khi an toàn.
+**Answer:** Distinguish statement-level vs. transaction-level rollback and check Spring rules/DB state. Reduce contention and only do bounded retries when safe.
 
-### Bài 17. Deadlock SQLSTATE 40P01
+### Exercise 17. Deadlock SQLSTATE 40P01
 
-**Đáp án:** Rollback toàn attempt, tạo transaction/context mới, retry có giới hạn và idempotent.
+**Answer:** Roll back the entire attempt, create a new transaction/context, and perform bounded, idempotent retries.
 
-### Bài 18. Serialization failure 40001
+### Exercise 18. Serialization Failure 40001
 
-**Đáp án:** Có thể retry toàn transaction từ bước đọc, không chỉ retry UPDATE thất bại.
+**Answer:** Retry the entire transaction from the read step, not just the failed UPDATE.
 
-### Bài 19. UnexpectedRollbackException ở outer service
+### Exercise 19. UnexpectedRollbackException in Outer Service
 
-**Đáp án:** Tìm lỗi ban đầu đã đánh dấu rollback-only; không nuốt exception rồi mong commit.
+**Answer:** Locate the initial error that marked rollback-only; do not swallow the exception and expect a commit.
 
-### Bài 20. Connection lost khi gửi COMMIT
+### Exercise 20. Connection Lost While Sending COMMIT
 
-**Đáp án:** Outcome có thể unknown. Dùng idempotency key và reconciliation trước retry.
+**Answer:** The outcome may be unknown. Use an idempotency key and reconciliation before retrying.
 
-### Bài 21. Spring @Transactional self-invocation
+### Exercise 21. Spring @Transactional Self-Invocation
 
-**Đáp án:** Proxy-based advice có thể không kích hoạt; điều chỉnh bean boundary hoặc dùng TransactionTemplate.
+**Answer:** Proxy-based advice may not trigger; adjust bean boundaries or use `TransactionTemplate`.
 
-### Bài 22. Một test mock repository ném UNIQUE
+### Exercise 22. A Test Mocks Repository to Throw UNIQUE
 
-**Đáp án:** Chỉ kiểm tra Java error mapping. Không chứng minh DB thật có unique constraint.
+**Answer:** This only tests Java error mapping. It does not prove the real DB has a unique constraint.
 
-### Bài 23. H2 test pass nhưng PostgreSQL fail
+### Exercise 23. H2 Test Passes but PostgreSQL Fails
 
-**Đáp án:** Test DB target/schema/driver/isolation vì SQLSTATE, NULL, locking và collations có thể khác.
+**Answer:** Test against the target DB/schema/driver/isolation because SQLSTATE, NULLs, locking, and collations may differ.
 
-### Bài 24. Batch insert chỉ báo BatchUpdateException
+### Exercise 24. Batch Insert Reports Only BatchUpdateException
 
-**Đáp án:** Xem `SQLException.getNextException()` và cause chain để tìm SQLState/constraint; rollback và kiểm tra transaction outcome.
+**Answer:** Inspect `SQLException.getNextException()` and the cause chain for SQLState/constraint details; roll back and check the transaction outcome.
 
-### Bài 25. Email gateway gửi trong transaction rồi deadlock
+### Exercise 25. Email Gateway Sent Inside Transaction Followed by Deadlock
 
-**Đáp án:** Retry transaction có thể gửi email lần hai. Dùng outbox/idempotent message flow.
+**Answer:** Retrying the transaction can send the email twice. Use an outbox / idempotent message flow.
 
-### Bài 26. Missing table chỉ xuất hiện production
+### Exercise 26. Missing Table Appears Only in Production
 
-**Đáp án:** Kiểm tra deployment/migration/schema/data source. Không coi là transient query failure để retry vô hạn.
+**Answer:** Check deployment/migrations/schema/datasource. Do not treat it as a transient query failure and retry endlessly.
 
-### Bài 27. Query typo bị gọi là 404
+### Exercise 27. Query Typo Treated as 404
 
-**Đáp án:** Sai: 404 là not-found theo dữ liệu. JPQL invalid là lỗi implementation/configuration, không phải bản ghi vắng mặt.
+**Answer:** Wrong: 404 represents missing data. Invalid JPQL is an implementation/configuration error, not an absent record.
 
-### Bài 28. CHECK constraint violation vì native UPDATE
+### Exercise 28. CHECK Constraint Violation from Native UPDATE
 
-**Đáp án:** Xác minh business rule và DB CHECK. Native SQL có thể bypass Java domain validators.
+**Answer:** Verify business rules and DB CHECK constraints. Native SQL can bypass Java domain validators.
 
-### Bài 29. Commit thành công nhưng after-commit email lỗi
+### Exercise 29. Commit Succeeds but After-Commit Email Fails
 
-**Đáp án:** Không thể rollback DB đã commit. Sử dụng outbox/retry và phân loại notification failure riêng.
+**Answer:** You cannot roll back an already committed DB transaction. Use an outbox/retry and classify notification failures separately.
 
-### Bài 30. Optimistic conflict được retry mà không reload
+### Exercise 30. Optimistic Conflict Retried Without Reloading
 
-**Đáp án:** Sai: phiên bản và business state cũ vẫn stale. Mỗi attempt cần context mới và re-evaluate.
-
----
-
-## 34. Checklist điều tra một JPA exception
-
-Trước khi kết luận, hãy kiểm tra:
-
-1. Lỗi xảy ra ở bootstrap, query creation, query execution, flush hay commit?
-2. Entity và persistence unit có được scan/đăng ký đúng?
-3. JPQL dùng tên entity và mapped attributes?
-4. Parameters có được bind đúng tên/type?
-5. Kết quả truy vấn cho phép zero/multiple rows không?
-6. Mapping relationship có `mappedBy` đúng?
-7. `@Id`, `@Version`, `@Converter`, enum mappings có đúng?
-8. Database migration đã chạy đúng môi trường chưa?
-9. Tên table/column/schema/search_path có trùng?
-10. DB permissions/credentials có phù hợp?
-11. Có Bean Validation failure không?
-12. Có DB constraint violation không?
-13. Là UNIQUE, FK, NOT NULL hay CHECK?
-14. Constraint/index name có được cung cấp không?
-15. Có SQLSTATE/vendor error code không?
-16. SQLSTATE là theo DB engine nào?
-17. Có `SQLException.getNextException()` khi batch không?
-18. Transaction có active/joined không?
-19. Transaction đã rollback-only/aborted chưa?
-20. Lỗi có xảy ra tại commit sau khi method body trả?
-21. Có optimistic version conflict không?
-22. Có lock timeout/deadlock/serialization failure không?
-23. Nếu commit bị mất kết nối, outcome có unknown không?
-24. Có external side effects khiến retry không idempotent không?
-25. Có thể rollback và mở context mới không?
-26. Có đủ transaction budget/deadline cho retry?
-27. HTTP status/error code có phân biệt business và system failure?
-28. Có log correlation ID nhưng không lộ dữ liệu nhạy cảm?
-29. Integration test có dùng database mục tiêu?
-30. Có test cả data correctness sau rollback/commit?
-31. Error classification có bị catch quá rộng?
-32. Có cơ chế monitoring theo lỗi thay vì một counter chung?
+**Answer:** Wrong: the old version and business state remain stale. Each attempt needs a fresh context and re-evaluation.
 
 ---
 
-## 35. Sơ đồ phân loại nhanh
+## 34. Checklist for Investigating a JPA Exception
+
+Before drawing conclusions, check:
+
+1. Did the error occur at bootstrap, query creation, query execution, flush, or commit?
+2. Are the entity and persistence unit scanned/registered properly?
+3. Does JPQL use entity names and mapped attributes?
+4. Are parameters bound with matching names and types?
+5. Does the query result allow zero or multiple rows?
+6. Are relationship mappings and `mappedBy` accurate?
+7. Are `@Id`, `@Version`, `@Converter`, and enum mappings correct?
+8. Have database migrations run in the right environment?
+9. Do table/column/schema/`search_path` names match?
+10. Are DB permissions and credentials appropriate?
+11. Is there a Bean Validation failure?
+12. Is there a DB constraint violation?
+13. Is it UNIQUE, FK, NOT NULL, or CHECK?
+14. Is a constraint/index name provided?
+15. Is there an SQLSTATE or vendor error code?
+16. Which DB engine does that SQLSTATE belong to?
+17. Is there `SQLException.getNextException()` on batch operations?
+18. Is the transaction active/joined?
+19. Is the transaction already rollback-only/aborted?
+20. Did the error occur at commit after the method body returned?
+21. Is there an optimistic version conflict?
+22. Is there a lock timeout/deadlock/serialization failure?
+23. If connection dropped at commit, is the outcome unknown?
+24. Are there external side effects making retries non-idempotent?
+25. Can you roll back and open a fresh context?
+26. Is there enough transaction budget/deadline for retries?
+27. Do HTTP status/error codes separate business failures from system failures?
+28. Are correlation IDs logged without leaking sensitive data?
+29. Do integration tests run against the target database?
+30. Do tests verify data correctness after rollback/commit?
+31. Is error classification caught too broadly?
+32. Is monitoring broken down by error type rather than a single generic counter?
+
+---
+
+## 35. Quick Classification Diagram
 
 ```text
                    JPA operation failed
                             |
                             v
-                   Có root cause nào?
+                   What is the root cause?
                             |
          +------------------+-------------------+
          |                  |                   |
@@ -2227,28 +2227,28 @@ Trước khi kết luận, hãy kiểm tra:
                     without valid recovery
 ```
 
-Sơ đồ giúp định hướng; với lỗi connection và ambiguous commit cần nhánh phân tích riêng để tránh retry gây trùng.
+This diagram provides orientation; connection errors and ambiguous commits require a dedicated analysis branch to avoid duplicate-creating retries.
 
 ---
 
-## 36. Kết luận
+## 36. Conclusion
 
-Một exception từ JPA không chỉ là “lỗi database”. Nó thường thuộc một trong bốn nhóm chính:
+An exception from JPA is not simply a "database error." It generally belongs to one of four main groups:
 
-1. **Lỗi truy vấn**: JPQL/parameters/cardinality/timeout. Sửa code hoặc xử lý dữ liệu vắng mặt theo hợp đồng; không retry lỗi cú pháp.
-2. **Lỗi ánh xạ**: entity metadata, relationship, converter hoặc schema mismatch. Sửa mapping/migration và fail fast khi khởi tạo.
-3. **Lỗi ràng buộc**: Bean Validation hoặc UNIQUE/FK/NOT NULL/CHECK ở database. Phân loại đúng constraint, rollback và trả lỗi nghiệp vụ thích hợp.
-4. **Lỗi giao dịch**: transaction boundary, optimistic/pessimistic lock, deadlock, serialization failure, rollback-only hoặc commit outcome không rõ. Xem transaction status, tạo unit of work mới và retry **chỉ khi an toàn**.
+1. **Query errors**: JPQL/parameters/cardinality/timeout. Fix the code or handle absent data per contract; do not retry syntax bugs.
+2. **Mapping errors**: entity metadata, relationships, converters, or schema mismatches. Fix mappings/migrations and fail fast at startup.
+3. **Constraint errors**: Bean Validation or database UNIQUE/FK/NOT NULL/CHECK. Classify the specific constraint, roll back, and return the appropriate business error.
+4. **Transaction errors**: transaction boundaries, optimistic/pessimistic locks, deadlocks, serialization failures, rollback-only state, or unknown commit outcomes. Inspect transaction status, create a new unit of work, and retry **only when safe**.
 
-Những điểm cần nhớ:
+Key takeaways:
 
-- **Không chỉ đọc exception class ngoài cùng**; xem cause chain, SQLSTATE/vendor code và constraint name.
-- **`persist()` không bảo đảm đã ghi**, **`flush()` không phải commit**, và lỗi có thể lộ ở **`commit()`**.
-- **Không xem `NoResultException` là query syntax error**, cũng không xem mọi `DataIntegrityViolationException` là duplicate.
-- **Mapping/schema bugs thường không thể sửa bằng retry**, trong khi một số deadlock/serialization failures có thể retry giao dịch mới.
-- **Sau failed transaction, rollback và bỏ persistence context lỗi** trước khi tiếp tục.
-- **Không retry toàn transaction có external side effects mà chưa có idempotency/outbox**, đặc biệt khi outcome của commit chưa rõ.
-- **Kiểm thử với database/provider thực tế** để xác minh SQLSTATE, constraint names, rollback, optimistic locks và transaction propagation.
-- **Trả error code rõ ràng, log đủ metadata nhưng không lộ SQL/bind values nhạy cảm**.
+- **Do not read only the outermost exception class**; inspect the cause chain, SQLSTATE/vendor code, and constraint name.
+- **`persist()` does not guarantee a write**, **`flush()` is not commit**, and errors can surface at **`commit()`**.
+- **Do not treat `NoResultException` as a query syntax error**, nor treat every `DataIntegrityViolationException` as a duplicate.
+- **Mapping/schema bugs generally cannot be fixed by retrying**, whereas some deadlock/serialization failures can be retried in a fresh transaction.
+- **After a failed transaction, roll back and discard the failed persistence context** before continuing.
+- **Do not retry an entire transaction with external side effects without idempotency/outbox**, especially when the commit outcome is unknown.
+- **Test against a real database/provider** to verify SQLSTATEs, constraint names, rollbacks, optimistic locks, and transaction propagation.
+- **Return clear error codes and log sufficient metadata without exposing sensitive SQL/bind values**.
 
-**Phân loại lỗi chính xác là điều kiện tiên quyết của phục hồi đúng: lỗi lập trình cần được sửa, lỗi dữ liệu cần được giải thích, lỗi đồng thời cần được đối soát và lỗi hạ tầng chỉ được retry khi transaction outcome và idempotency cho phép.**
+**Accurate error classification is the prerequisite for proper recovery: programming bugs must be fixed, data errors must be explained, concurrency errors must be reconciled, and infrastructure errors should only be retried when transaction outcomes and idempotency allow.**

@@ -1,20 +1,20 @@
-# Sao lưu cấu hình, dữ liệu và diễn tập phục hồi
+# Backing Up Configuration, Data, and Rehearsing Recovery
 
-> **Chương:** Vận hành  
-> **Phạm vi:** Apache ActiveMQ Classic và ActiveMQ Artemis. Bài này tập trung vào inventory dữ liệu, tạo bản sao nhất quán của message store, bảo vệ cấu hình/secret và diễn tập restore có đối soát. Ví dụ dùng Linux, PostgreSQL và Java/Jakarta JMS; điều chỉnh đường dẫn, service name và version theo môi trường thực tế.
+> **Chapter:** Operations  
+> **Scope:** Apache ActiveMQ Classic and ActiveMQ Artemis. This guide focuses on data inventory, creating consistent copies of the message store, protecting configuration/secrets, and rehearsing restores with reconciliation. Examples use Linux, PostgreSQL, and Java/Jakarta JMS; adapt paths, service names, and versions to your actual environment.
 
-## 1. Backup broker phải chứa cả cấu hình và trạng thái message
+## 1. Broker Backups Must Include Both Configuration and Message State
 
-Chỉ sao lưu **activemq.xml** hoặc **broker.xml** không thể khôi phục các message đang chờ. Chỉ copy journal/store mà thiếu cấu hình, credential, TLS material và plugin tương thích cũng có thể khiến broker không khởi động hoặc client không kết nối được.
+Backing up only **activemq.xml** or **broker.xml** cannot recover pending messages. Copying only the journal/store without compatible configuration, credentials, TLS material, and plugins can also prevent the broker from starting or clients from connecting.
 
-Một bộ backup có thể phục hồi cần bao gồm:
+A recoverable backup set must include:
 
-1. **Broker configuration:** destination/address, persistence adapter, acceptor/connector, security, HA policy, limits, plugins và logging.
-2. **Persistent message store:** queue/topic state, transaction state, bindings, paging và large messages tùy broker.
-3. **External dependencies:** database, shared filesystem, mounted volume và các path nằm ngoài instance.
-4. **Security material:** certificate, truststore, keystore, JAAS/users/roles và secret references.
-5. **Runtime contract:** broker/client version, Java version, plugin, protocol, service unit, JVM options và đường dẫn data hiệu lực.
-6. **Backup evidence:** timestamp, checksum, manifest, consistency point và kết quả kiểm tra archive.
+1. **Broker configuration:** destinations/addresses, persistence adapter, acceptors/connectors, security, HA policy, limits, plugins, and logging.
+2. **Persistent message store:** queue/topic state, transaction state, bindings, paging, and large messages depending on broker.
+3. **External dependencies:** databases, shared filesystems, mounted volumes, and paths outside the instance directory.
+4. **Security material:** certificates, truststores, keystores, JAAS/users/roles, and secret references.
+5. **Runtime contract:** broker/client versions, Java version, plugins, protocols, service units, JVM options, and effective data paths.
+6. **Backup evidence:** timestamp, checksums, manifest, consistency point, and archive verification results.
 
 ```mermaid
 flowchart TB
@@ -28,32 +28,32 @@ flowchart TB
     VAL --> DR["Approved recovery / cutover"]
 ```
 
-### 1.1. Backup khác HA và replication
+### 1.1. Backup Is Distinct From HA and Replication
 
-| Cơ chế | Mục đích | Điều nó không thay thế |
+| Mechanism | Purpose | What It Does Not Replace |
 |---|---|---|
-| **Backup/restore** | Khôi phục từ một điểm dữ liệu đã lưu khi có corruption, xóa nhầm, mất storage hoặc disaster | Không tự chuyển traffic tức thời |
-| **HA primary/backup** | Duy trì dịch vụ khi một node lỗi trong fault model được hỗ trợ | Không phải bản sao lịch sử độc lập; lỗi/xóa nhầm có thể lan sang backup |
-| **Replication** | Giữ dữ liệu ở node khác để hỗ trợ failover | Không thay thế backup bất biến |
-| **Network of Brokers** | Chuyển tiếp message giữa broker có store riêng | Không phải một message store toàn cụm; cần backup từng broker/store |
+| **Backup/restore** | Recover from a saved point-in-time after corruption, accidental deletion, storage loss, or disaster | Does not shift traffic instantaneously |
+| **HA primary/backup** | Maintain service when a node fails within the supported fault model | Not an independent historical copy; errors/accidental deletes can propagate to backup |
+| **Replication** | Keep data on another node to support failover | Does not replace immutable backups |
+| **Network of Brokers** | Forward messages across brokers with separate stores | Not a single cluster-wide store; each broker/store needs backup |
 
-Backup phải nằm **ngoài miền lỗi** của broker. Nếu bản backup nằm trên cùng ổ đĩa hoặc cùng account có quyền xóa như message store, nó có thể biến mất cùng sự cố hoặc thao tác sai.
+Backups must reside **outside the broker's failure domain**. If backups live on the same disk or under the same delete-capable account as the message store, they can vanish in the same incident or mistake.
 
-### 1.2. RPO/RTO cho backup
+### 1.2. RPO/RTO for Backups
 
-- **Backup RPO:** khoảng thời gian dữ liệu được chấp nhận có thể mất giữa hai điểm backup có thể phục hồi.
-- **Restore RTO:** thời gian từ quyết định phục hồi đến lúc broker và luồng nghiệp vụ đạt tiêu chí hoạt động.
-- **Backlog recovery time:** thời gian xử lý backlog sau khi broker trở lại; nên là một SLO riêng.
+- **Backup RPO:** acceptable data loss window between two recoverable backup points.
+- **Restore RTO:** time from recovery decision until the broker and business flows meet operational criteria.
+- **Backlog recovery time:** time to drain accumulated backlog after the broker returns; should be tracked as a separate SLO.
 
-Lên lịch backup mỗi 15 phút không tự chứng minh RPO 15 phút. Cần xác minh job thành công, bản sao đã off-host, checksum hợp lệ và có thể restore. RPO phải dựa trên **điểm dữ liệu cuối cùng thực sự phục hồi được**.
+Scheduling backups every 15 minutes does not prove a 15-minute RPO. You must verify jobs succeed, copies leave the host, checksums validate, and restores work. RPO must be anchored to **the latest data point actually proven recoverable**.
 
-## 2. Xác định chính xác vị trí message store
+## 2. Pinpointing the Exact Location of the Message Store
 
-Không giả định mọi broker lưu dưới cùng một thư mục. Trước backup, inventory các đường dẫn hiệu lực từ cấu hình runtime, kể cả path nằm ngoài thư mục cài đặt.
+Never assume every broker stores data under the same directory. Before backing up, inventory effective paths from runtime configuration, including paths outside the installation directory.
 
-### 2.1. ActiveMQ Classic với KahaDB
+### 2.1. ActiveMQ Classic with KahaDB
 
-Trong **activemq.xml**, cấu hình KahaDB thường có dạng:
+In **activemq.xml**, KahaDB configuration typically looks like:
 
 ```xml
 <broker xmlns="http://activemq.apache.org/schema/core"
@@ -69,15 +69,15 @@ Trong **activemq.xml**, cấu hình KahaDB thường có dạng:
 </broker>
 ```
 
-Cần sao lưu **đúng giá trị đã resolve của activemq.data**, đặc biệt thư mục **kahadb**. Property có thể bị override bởi environment, service wrapper hoặc JVM option; không suy ra đường dẫn từ vị trí activemq.xml.
+You must back up the **resolved value of `activemq.data`**, especially the **kahadb** directory. Properties may be overridden by environment variables, service wrappers, or JVM options; do not infer paths from where `activemq.xml` lives.
 
-KahaDB dùng journal và metadata/index liên quan. Phương án dễ kiểm soát là **dừng broker sạch**, chờ process dừng hoàn toàn rồi copy toàn bộ thư mục persistence. Không copy một số journal file đang được ghi và bỏ qua phần còn lại.
+KahaDB uses a journal and associated metadata/index. The easiest method to control is a **clean broker stop**, waiting until the process completely exits before copying the entire persistence directory. Never copy a subset of actively written journal files while skipping others.
 
-Nếu Classic dùng persistence adapter khác, ví dụ JDBC, hãy backup tài nguyên mà adapter thực sự sử dụng; không sao lưu một thư mục KahaDB không tồn tại rồi coi là đã backup message store.
+If Classic uses another persistence adapter, such as JDBC, back up the resource that adapter actually uses; do not back up a nonexistent `kahadb` directory and assume the message store is protected.
 
-### 2.2. ActiveMQ Classic với JDBC persistence
+### 2.2. ActiveMQ Classic with JDBC Persistence
 
-Ví dụ adapter tham chiếu DataSource:
+Example adapter referencing a DataSource:
 
 ```xml
 <broker xmlns="http://activemq.apache.org/schema/core"
@@ -93,18 +93,18 @@ Ví dụ adapter tham chiếu DataSource:
 </broker>
 ```
 
-Message store nằm trong **database được brokerDataSource trỏ tới**. Backup phải bao gồm database/schema và thông tin phục hồi:
+The message store lives inside **the database pointed to by `brokerDataSource`**. Backups must capture the database/schema and recovery details:
 
-- DB engine/version, database name/schema, encoding và collation nếu có.
-- Owner, roles, grants và quyền mà broker cần.
-- DataSource/connection pool, JDBC driver và secret reference.
-- Locking/failover mode và endpoint DB sau restore.
+- DB engine/version, database name/schema, encoding, and collation if applicable.
+- Owners, roles, grants, and privileges required by the broker.
+- DataSource/connection pool, JDBC driver, and secret references.
+- Locking/failover mode and post-restore DB endpoint.
 
-Không copy riêng các bảng broker nếu chưa hiểu quan hệ transaction và cách adapter quản lý chúng. Ưu tiên công cụ backup nhất quán của database engine.
+Do not copy individual broker tables without understanding transaction relationships and how the adapter manages them. Prefer consistent backup tools native to the database engine.
 
-### 2.3. ActiveMQ Artemis: backup đủ các thư mục store
+### 2.3. ActiveMQ Artemis: Back Up All Store Directories
 
-Artemis thường tách dữ liệu persistent theo nhiều thư mục. Ví dụ fragment trong **broker.xml**:
+Artemis commonly separates persistent data across multiple directories. Example fragment in **broker.xml**:
 
 ```xml
 <configuration xmlns="urn:activemq"
@@ -119,46 +119,46 @@ Artemis thường tách dữ liệu persistent theo nhiều thư mục. Ví dụ
 </configuration>
 ```
 
-Đây là các thành phần cần inventory, không phải broker.xml hoàn chỉnh để thay thế file đang chạy. Path có thể relative theo broker instance hoặc đã được tùy chỉnh thành absolute path.
+These are components to inventory, not a full `broker.xml` meant to replace a running file. Paths may be relative to the broker instance or customized to absolute paths.
 
-| Thành phần | Vai trò | Hậu quả nếu bỏ khỏi backup |
+| Component | Role | Consequence If Omitted From Backup |
 |---|---|---|
-| **data/journal** | Message records và transaction journal | Có thể mất message/state đã persistent |
-| **data/bindings** | Metadata address/queue/bindings | Store có thể không khôi phục đúng topology |
-| **data/paging** | Message được paging ra đĩa khi address vượt ngưỡng | Có thể thiếu message đang nằm trong page files |
-| **data/large-messages** | Payload lớn được lưu riêng | Message metadata có thể còn nhưng body không đầy đủ |
+| **data/journal** | Message records and transaction journal | Loss of persistent messages/state |
+| **data/bindings** | Address/queue/bindings metadata | Store may fail to reconstruct topology |
+| **data/paging** | Messages paged to disk when addresses exceed limits | Missing messages sitting in page files |
+| **data/large-messages** | Large payloads stored separately | Message metadata remains but bodies are incomplete |
 
-**Bốn nhóm dữ liệu phải được backup tại cùng một điểm nhất quán.** Sao lưu journal ở T1, paging ở T2 và large-messages ở T3 có thể tạo tập dữ liệu không khớp nhau.
+**All four data groups must be backed up at the same consistency point.** Backing up journal at T1, paging at T2, and large-messages at T3 can produce a mismatched dataset.
 
-Ngoài data directory, lưu **broker.xml**, **bootstrap.xml**, security/management config, logging, keystore/truststore, plugin và service/JVM configuration. Không bỏ qua các path tùy chỉnh khai báo trong config.
+Beyond data directories, save **broker.xml**, **bootstrap.xml**, security/management configs, logging, keystores/truststores, plugins, and service/JVM configuration. Do not omit custom paths declared in config.
 
-### 2.4. Shared store, replication và Network of Brokers
+### 2.4. Shared Store, Replication, and Network of Brokers
 
-- **Shared-store HA:** primary và backup cùng dùng một store. Backup store theo quy trình storage nhất quán; bảo đảm chỉ một writer đang hoạt động và lock đã được giải phóng trước khi copy offline.
-- **Replicated HA:** mỗi node có store riêng. Chọn snapshot của node authoritative ở thời điểm xác định; không trộn journal của primary với bindings/paging của replica tại thời điểm khác.
-- **Network of Brokers:** mỗi broker thường có store riêng. Một event có thể đã forward sang broker khác; backup từng store theo ownership và đối soát bằng business eventId.
+- **Shared-store HA:** primary and backup share one store. Back up the store via a consistent storage procedure; ensure only one writer is active and locks are released before offline copying.
+- **Replicated HA:** each node has its own store. Snapshot the authoritative node at a defined point; never mix primary's journal with replica's bindings/paging from a different timestamp.
+- **Network of Brokers:** each broker typically has its own store. Events may have forwarded to another broker; back up each store by ownership and reconcile using business `eventId`.
 
-HA/replication không thay thế backup bất biến. Xóa nhầm queue hoặc corruption có thể được replicate sang node khác.
+HA/replication does not replace immutable backups. Accidental queue deletion or corruption can replicate to peer nodes.
 
-## 3. Cấu hình, certificate và secret phải đi cùng backup
+## 3. Configuration, Certificates, and Secrets Must Accompany Backups
 
-### 3.1. Inventory cấu hình
+### 3.1. Configuration Inventory
 
-| Nhóm | Classic | Artemis | Lý do |
+| Group | Classic | Artemis | Rationale |
 |---|---|---|---|
-| Broker core | activemq.xml | broker.xml, bootstrap.xml | Destination, persistence, transport, limits |
-| Security | JAAS, users/roles, authorization plugin | security settings, login/role config | Client phải xác thực/ủy quyền đúng |
-| TLS | Keystore, truststore, certificate chain | Keystore, truststore, certificate chain | TLS endpoint phải khôi phục đúng |
-| Runtime | service unit, wrapper/JVM options, environment | service unit, JVM options, instance environment | Đúng Java/options/path |
-| Extension | broker plugins, interceptors, JDBC driver | broker plugins, protocol modules | Tránh thiếu class khi startup |
-| Observability | log config, JMX/exporter config | log config, metrics/plugin config | Duy trì chẩn đoán |
-| External dependency | DB endpoint, shared store, DNS | DB/shared storage, DNS, HA discovery | Kết nối đúng dependency |
+| Broker core | `activemq.xml` | `broker.xml`, `bootstrap.xml` | Destinations, persistence, transports, limits |
+| Security | JAAS, users/roles, authorization plugin | security settings, login/role config | Clients must authenticate/authorize properly |
+| TLS | Keystore, truststore, certificate chain | Keystore, truststore, certificate chain | TLS endpoints must restore cleanly |
+| Runtime | service unit, wrapper/JVM options, environment | service unit, JVM options, instance environment | Matching Java/options/paths |
+| Extensions | broker plugins, interceptors, JDBC driver | broker plugins, protocol modules | Avoid missing classes at startup |
+| Observability | log config, JMX/exporter config | log config, metrics/plugin config | Maintain diagnostics |
+| External dependencies | DB endpoints, shared store, DNS | DB/shared storage, DNS, HA discovery | Connect to right dependencies |
 
-File config tham chiếu keystore nhưng backup không có keystore thì chưa phải backup phục hồi được. Ngược lại, không đưa password dạng plaintext vào archive có quyền truy cập rộng.
+Config referencing a keystore without the keystore in backup is not a recoverable backup. Conversely, never embed plaintext passwords inside an archive with broad access permissions.
 
-### 3.2. Lưu secret theo tham chiếu
+### 3.2. Store Secrets by Reference
 
-Trong manifest, lưu **secret name/version/reference**, không lưu giá trị bí mật:
+In the manifest, store **secret name/version/reference**, never the secret values themselves:
 
 ```yaml
 backupId: orders-broker-2026-11-17T010000Z
@@ -187,38 +187,38 @@ integrity:
   archiveSha256: "<sha256-from-backup-job>"
 ```
 
-Manifest chỉ là ví dụ. Cần khôi phục được quyền truy cập secret và key-encryption key độc lập với broker host.
+The manifest is an example. Secret access and key-encryption keys must be recoverable independently of the broker host.
 
-### 3.3. Bảo vệ backup
+### 3.3. Securing Backups
 
-- Mã hóa trước khi chuyển ra kho off-host; quản lý khóa mã hóa riêng.
-- Dùng quyền đọc/ghi tối thiểu và audit người tải, restore hoặc xóa backup.
-- Nếu có thể, bật immutable retention/object lock để chống xóa nhầm hoặc ransomware.
-- Không lưu backup duy nhất trên host broker hoặc cùng storage failure domain.
-- Giữ checksum và manifest ở nơi độc lập; kiểm tra checksum sau upload và trước restore.
-- Áp dụng retention theo yêu cầu pháp lý/nghiệp vụ; định kỳ kiểm tra khả năng đọc bản cũ.
-- Certificate private key, database dump và message payload có thể chứa dữ liệu nhạy cảm; áp dụng phân loại dữ liệu phù hợp.
+- Encrypt before transferring to off-host storage; manage encryption keys separately.
+- Enforce least-privilege read/write access and audit who downloads, restores, or deletes backups.
+- Where possible, enable immutable retention/object lock to protect against accidental deletion or ransomware.
+- Never keep the sole backup on the broker host or in the same storage failure domain.
+- Store checksums and manifests separately; verify checksums after upload and before restore.
+- Enforce retention per legal/business requirements; periodically test reading older backups.
+- Certificate private keys, database dumps, and message payloads may contain sensitive data; apply matching data classification.
 
-## 4. Tạo backup nhất quán
+## 4. Creating Consistent Backups
 
-### 4.1. Quy trình offline
+### 4.1. Offline Procedure
 
-1. Thông báo maintenance window và xác định owner/backup point.
-2. Chặn hoặc tạm dừng producer theo hợp đồng nghiệp vụ; ghi nhận event IDs đã được chấp nhận.
-3. Đợi thao tác đang chạy hoàn tất trong thời gian cho phép; dừng consumer có kiểm soát nếu cần.
-4. Dừng broker sạch để flush store và giải phóng lock.
-5. Xác nhận process không còn ghi vào data directory hoặc shared store.
-6. Copy toàn bộ configuration và persistence paths tại cùng thời điểm.
-7. Backup database/shared storage theo công cụ phù hợp nếu nằm ngoài instance.
-8. Tạo manifest, checksum, upload encrypted/off-host.
-9. Kiểm tra archive đọc được và checksum khớp.
-10. Khởi động lại broker, kiểm tra JMS connectivity và theo dõi backlog.
+1. Announce the maintenance window and identify owner/backup point.
+2. Block or pause producers per business contract; record accepted event IDs.
+3. Wait for in-flight work to finish within allowed time; stop consumers cleanly if needed.
+4. Perform a clean broker stop to flush stores and release locks.
+5. Verify no processes remain writing to data directories or shared storage.
+6. Copy all configuration and persistence paths at the same point in time.
+7. Back up databases/shared storage with appropriate tools if external to the instance.
+8. Generate manifest, checksum, and upload encrypted/off-host.
+9. Verify archive readability and checksum match.
+10. Restart the broker, verify JMS connectivity, and monitor backlog.
 
-Nếu shutdown khi còn delivery chưa ACK, message có thể được giao lại sau recovery. Consumer phải idempotent nếu side effect DB đã commit trước khi ACK.
+If shutdown occurs while unacked deliveries exist, messages may redeliver after recovery. Consumers must be idempotent if DB side effects committed prior to ACK.
 
-### 4.2. Dừng broker trước khi copy file store
+### 4.2. Stop the Broker Before Copying Store Files
 
-Tên systemd unit tùy cách cài đặt. Ví dụ minh họa cho Classic:
+Systemd unit names vary by installation. Classic illustration:
 
 ```bash
 BROKER_UNIT=activemq-classic
@@ -226,17 +226,17 @@ BROKER_UNIT=activemq-classic
 sudo systemctl stop "$BROKER_UNIT"
 sudo systemctl status "$BROKER_UNIT" --no-pager
 
-# Xác nhận process đã dừng và không còn writer khác
-# truy cập persistence directory trước khi copy.
+# Confirm the process has stopped and no other writer is
+# accessing the persistence directory before copying.
 ```
 
-Với Artemis, thay BROKER_UNIT bằng service name thực tế của instance. Một số cài đặt chạy container/orchestrator thay vì systemd; dùng thao tác shutdown tương ứng và chờ broker process kết thúc sạch.
+For Artemis, substitute `BROKER_UNIT` with the actual instance service name. Some deployments run under containers/orchestrators instead of systemd; use the corresponding shutdown action and wait for the broker process to exit cleanly.
 
-**Không dùng kill -9 như quy trình backup bình thường.** Kill cưỡng bức có thể buộc journal recovery khi startup; đó là fault test riêng, không phải clean-stop snapshot.
+**Do not use `kill -9` as a normal backup procedure.** Forced termination can trigger journal recovery on startup; that is a separate fault test, not a clean-stop snapshot.
 
-### 4.3. Archive một broker instance
+### 4.3. Archiving a Broker Instance
 
-Giả sử instance directory nằm dưới **/srv/activemq/orders-a**; data paths relative trong instance và không có volume ngoài. GNU tar minh họa:
+Suppose the instance directory lives under **/srv/activemq/orders-a**; data paths are relative inside the instance with no external volumes. GNU tar example:
 
 ```bash
 BROKER_PARENT=/srv/activemq
@@ -255,13 +255,13 @@ sudo tar -tzf "$ARCHIVE" >/dev/null
 sudo sha256sum "$ARCHIVE" | awk '{print $1}' > "$ARCHIVE.sha256"
 ```
 
-Các cờ --xattrs, --acls và --numeric-owner phù hợp GNU tar; hệ điều hành/backup tool khác có cú pháp tương ứng. Nếu journal, large-messages hoặc TLS files nằm ngoài instance directory, archive này chưa đủ: backup chúng thành phần riêng và liên kết cùng backup ID/consistency point.
+Flags `--xattrs`, `--acls`, and `--numeric-owner` apply to GNU tar; other OSes/backup tools have equivalent options. If journal, large-messages, or TLS files live outside the instance directory, this archive is incomplete: back those up as separate components linked to the same backup ID/consistency point.
 
-Không ghi archive vào chính thư mục đang được tar. Trong ví dụ, archive ở /srv/backup tách khỏi /srv/activemq.
+Do not write the archive inside the directory being tarred. In the example, the archive in `/srv/backup` is separate from `/srv/activemq`.
 
-### 4.4. Backup JDBC store bằng công cụ database
+### 4.4. Backing Up a JDBC Store with Database Tools
 
-Nếu Classic sử dụng PostgreSQL làm JDBC store, dùng custom-format dump sau khi broker đã dừng sạch:
+If Classic uses PostgreSQL as a JDBC store, take a custom-format dump after cleanly stopping the broker:
 
 ```bash
 export PGHOST=db-broker.internal
@@ -284,9 +284,9 @@ sha256sum /srv/backup/activemq-store.dump \
   > /srv/backup/postgres.sha256
 ```
 
-File globals có thể chứa role metadata và password hash; bảo vệ chúng như secret. Dump database không tự backup broker config, TLS key hoặc database nghiệp vụ khác.
+The globals file may contain role metadata and password hashes; protect it as a secret. Dumping the database does not automatically back up broker config, TLS keys, or other business databases.
 
-Khôi phục vào database mới/isolated để xác minh:
+Restore into a fresh/isolated database to verify:
 
 ```bash
 createdb \
@@ -302,64 +302,64 @@ pg_restore \
   /srv/backup/activemq-store.dump
 ```
 
-Đây là ví dụ PostgreSQL; database engine khác cần công cụ native phù hợp. Restore roles/owners/grants và quyền lock phải được kiểm tra riêng. Chỉ đổi DataSource của broker sau khi DB restore được xác minh và cutover được phê duyệt.
+This is a PostgreSQL example; other database engines require appropriate native tools. Restoring roles/owners/grants and lock permissions must be verified separately. Only repoint the broker's DataSource after the DB restore is verified and cutover is approved.
 
-Nếu broker vẫn ghi trong lúc dump, DB dump có thể nhất quán theo snapshot transaction của PostgreSQL nhưng không nhất thiết khớp thời điểm/config/backup file của broker. Với backup đồng bộ nhiều thành phần, **quiesce broker hoặc dùng snapshot phối hợp** để xác định consistency point.
+If the broker keeps writing during a dump, the DB dump is consistent at PostgreSQL's transaction snapshot yet won't necessarily align with broker config/file timestamps. For synchronized multi-component backups, **quiesce the broker or use coordinated snapshots** to establish a consistency point.
 
-### 4.5. Online snapshot cần phối hợp
+### 4.5. Online Snapshots Require Coordination
 
-Copy file store khi broker đang ghi có thể thu journal, paging và metadata ở những thời điểm khác nhau. Nếu yêu cầu backup online:
+Copying store files while the broker writes can capture journal, paging, and metadata from different moments in time. If online backup is required:
 
-- Dùng storage snapshot atomic trên tất cả volume liên quan.
-- Theo quy trình broker/storage được hỗ trợ; tạm dừng hoặc quiesce ghi nếu cần.
-- Ghi lại thời điểm snapshot và trạng thái broker/HA.
-- Với JDBC, dùng database-native snapshot/backup; phối hợp với config và các store khác.
-- Thử restore từ chính loại snapshot này.
+- Use atomic storage snapshots across all involved volumes.
+- Follow supported broker/storage procedures; pause or quiesce writes if needed.
+- Record snapshot timestamp and broker/HA state.
+- For JDBC, use database-native snapshots/backups; coordinate with config and other stores.
+- Test restoring from that exact snapshot type.
 
-**Không copy thủ công file journal đang hoạt động bằng cp/tar rồi gọi đó là online backup nhất quán.** Nếu không có quy trình snapshot được xác minh, dùng clean-stop backup.
+**Do not manually copy live journal files with `cp`/`tar` and call it a consistent online backup.** Without a verified snapshot procedure, use clean-stop backups.
 
-## 5. Restore khác nhau giữa Classic và Artemis
+## 5. Restore Differences Between Classic and Artemis
 
-| Chủ đề | ActiveMQ Classic | ActiveMQ Artemis |
+| Topic | ActiveMQ Classic | ActiveMQ Artemis |
 |---|---|---|
-| File persistence phổ biến | KahaDB directory/journal | Journal, bindings, paging, large messages |
-| JDBC store | jdbcPersistenceAdapter và DataSource | JDBC persistence store nếu được cấu hình |
-| Config chính | activemq.xml và security/runtime files | broker.xml, bootstrap.xml và các file instance |
-| Đường dẫn data | activemq.data hoặc adapter directory | Các directory cấu hình trong broker.xml |
-| Shared-store HA | Shared KahaDB/file store hoặc JDBC tùy cấu hình/version | Shared-store HA với các directory dùng chung |
-| Replication HA | Tùy mô hình Classic triển khai | Primary/backup replication với store riêng |
-| Network of Brokers | Mỗi broker có store riêng; message được forward theo demand | Federation/cluster theo cơ chế Artemis |
+| Common file persistence | KahaDB directory/journal | Journal, bindings, paging, large messages |
+| JDBC store | `jdbcPersistenceAdapter` and DataSource | JDBC persistence store if configured |
+| Main config | `activemq.xml` and security/runtime files | `broker.xml`, `bootstrap.xml`, and instance files |
+| Data paths | `activemq.data` or adapter directory | Directories configured in `broker.xml` |
+| Shared-store HA | Shared KahaDB/file store or JDBC per config/version | Shared-store HA with shared directories |
+| Replication HA | Depends on Classic deployment model | Primary/backup replication with separate stores |
+| Network of Brokers | Each broker has its own store; messages forwarded on demand | Federation/clustering via Artemis mechanisms |
 
-### 5.1. Classic KahaDB restore
+### 5.1. Classic KahaDB Restore
 
-1. Fence instance cũ; bảo đảm không có broker khác mở cùng KahaDB directory.
-2. Giải nén backup vào đúng instance path, giữ owner/permissions.
-3. Đối chiếu activemq.xml, brokerName, activemq.data và plugin.
-4. Nếu restore sang host mới, kiểm tra Java, Classic version và path permissions.
-5. Khởi động trong network cô lập; theo dõi log journal recovery và persistence adapter.
-6. Xác minh queue, message/event IDs và JMS probe trước khi mở traffic.
+1. Fence the old instance; ensure no other broker opens the same KahaDB directory.
+2. Extract the backup into the proper instance path, preserving ownership/permissions.
+3. Verify `activemq.xml`, `brokerName`, `activemq.data`, and plugins.
+4. If restoring to a new host, check Java, Classic version, and path permissions.
+5. Start inside an isolated network; inspect logs for journal recovery and persistence adapter status.
+6. Verify queues, message/event IDs, and JMS probes before opening traffic.
 
-Không mở cùng KahaDB directory từ hai broker process. Khi chuyển host, old writer phải dừng/fenced và storage không còn được mount writable ở node cũ.
+Never open the same KahaDB directory from two broker processes. When migrating hosts, the old writer must be stopped/fenced and storage must no longer be mounted writable on the old node.
 
-### 5.2. Artemis restore
+### 5.2. Artemis Restore
 
-Khôi phục **cùng consistency set** của bindings, journal, paging và large messages vào đúng path mà broker instance sử dụng. Giữ cấu hình phù hợp với version tạo backup; nâng broker version là thay đổi riêng, nên thử migration trên bản clone trước.
+Restore **the exact consistency set** of bindings, journal, paging, and large messages into the exact paths used by the broker instance. Keep configuration compatible with the backup's broker version; upgrading broker versions is a separate change and should be migration-tested on a clone first.
 
-Khi broker start, theo dõi journal recovery, queue/address deployment, paging và large-message loading. Nếu message metadata còn nhưng large body directory thiếu, message có thể không đọc được dù queue vẫn hiện diện.
+When the broker starts, inspect journal recovery, queue/address deployment, paging, and large-message loading. If message metadata survives while the large-message directory is missing, messages may be unreadable even though queues appear present.
 
-### 5.3. JDBC/shared-store restore
+### 5.3. JDBC/Shared-Store Restore
 
-- Restore database hoặc shared storage về một điểm đã xác định.
-- Chỉ cho phép một broker writer theo lock/fencing policy.
-- Khôi phục DataSource/credentials và kiểm tra kết nối DB trước khi broker start.
-- Không để primary cũ và restored broker cùng trỏ một store writable.
-- Xác minh lock được giải phóng, schema tương thích và message store recovery hoàn tất.
+- Restore the database or shared storage to a defined point.
+- Allow only one broker writer per lock/fencing policy.
+- Restore DataSource/credentials and test DB connectivity before starting the broker.
+- Never point both the old primary and restored broker at a writable shared store.
+- Verify locks are released, schemas are compatible, and message store recovery finishes.
 
-## 6. Restore vào môi trường cô lập trước khi phục vụ lại
+## 6. Restoring Into an Isolated Environment Before Resuming Service
 
-Restore trực tiếp vào network production có thể khiến broker clone nhận traffic thật, consumer xử lý lại message cũ, network connector forward duplicate hoặc hai broker cùng dùng identity/store.
+Restoring directly onto the production network can allow a cloned broker to receive real traffic, consumers to reprocess old messages, network connectors to forward duplicates, or two brokers to share one identity/store.
 
-### 6.1. Các bước phục hồi có kiểm soát
+### 6.1. Controlled Recovery Steps
 
 ```mermaid
 flowchart TD
@@ -376,9 +376,9 @@ flowchart TD
     K --> L["Resume producers/consumers gradually"]
 ```
 
-### 6.2. Verify checksum và giải nén bản restore
+### 6.2. Verify Checksums and Extract the Restore
 
-Giải nén vào thư mục restore riêng sau khi xác minh archive và checksum. Sidecar trong ví dụ backup ở mục 4.3 chỉ lưu giá trị SHA-256 nên có thể kiểm tra sau khi chuyển archive sang host khác:
+Extract into a dedicated restore directory after verifying the archive and checksum. The sidecar in the section 4.3 backup example stores only the SHA-256 value so it can be checked after moving the archive to another host:
 
 ```bash
 set -eu
@@ -392,57 +392,57 @@ sudo mkdir -p "$RESTORE_PARENT"
 tar -tzf "$ARCHIVE" >/dev/null
 sudo tar --xattrs --acls --numeric-owner -xzf "$ARCHIVE" -C "$RESTORE_PARENT"
 
-# Điều chỉnh service account/group theo broker instance thực tế.
+# Adjust service account/group per actual broker instance.
 sudo chown -R activemq:activemq "$RESTORE_PARENT/orders-a"
 ```
 
-Tên archive và service account ở trên là ví dụ. Nếu archive được mã hóa, giải mã vào vùng tạm có quyền hạn phù hợp sau khi lấy key từ secret manager; không ghi key vào command history. Sau giải nén, đối chiếu các external paths và mount riêng trước khi khởi động broker.
+Archive names and service accounts above are examples. If encrypted, decrypt into an appropriately restricted temporary location after retrieving the key from the secret manager; never record keys in command history. After extraction, verify external paths and separate mounts before starting the broker.
 
-### 6.3. Fencing và network isolation
+### 6.3. Fencing and Network Isolation
 
-Trước khi start bản restore:
+Before starting the restored instance:
 
-- Xác nhận old broker process đã dừng hoặc bị fence khỏi storage/network.
-- Với shared store, xác minh không còn writer khác giữ/mở store.
-- Với replication/HA, xác định node authoritative; không promote replica stale chỉ vì nó khởi động được.
-- Cô lập network connectors, cluster discovery và outbound bridge trong bản restore test cho đến khi xác minh topology.
-- Dùng endpoint/DNS/port riêng; không cho producer production tự động kết nối vào clone.
-- Nếu brokerName, node ID, connector URI hoặc cluster identity cần thay đổi khi clone, làm theo hướng dẫn sản phẩm; không tự sửa persistent identity bên trong store.
+- Confirm the old broker process is stopped or fenced from storage/network.
+- For shared stores, verify no other writer holds/opens the store.
+- For replication/HA, identify the authoritative node; do not promote a stale replica simply because it boots.
+- Isolate network connectors, cluster discovery, and outbound bridges during restore testing until topology is verified.
+- Use dedicated endpoints/DNS/ports; prevent production producers from auto-connecting to the clone.
+- If `brokerName`, node ID, connector URI, or cluster identity must change on a clone, follow product guidelines; never manually edit persistent identity inside the store.
 
-Restore test phải dùng **bản copy độc lập** hoặc bảo đảm writer cũ đã fence. Không chạy clone cùng truy cập một shared store writable.
+Restore tests must use an **independent copy** or ensure the old writer is fenced. Never run a clone sharing a writable store with the live broker.
 
-### 6.4. Kiểm tra config và security
+### 6.4. Checking Configuration and Security
 
-- Đúng broker/client protocol và port.
-- Destination/address/queue policy, auto-create, dead-letter và expiry settings.
-- User/role, authorization, TLS certificate chain, hostname/SAN và truststore.
-- Plugin/JDBC driver/classpath.
-- File owner, directory permissions, disk capacity và mount options.
-- DNS/service endpoint và outbound connector sau cutover.
-- Metrics/logging/alerts hoạt động trên host phục hồi.
+- Matching broker/client protocols and ports.
+- Destination/address/queue policies, auto-create, dead-letter, and expiry settings.
+- Users/roles, authorization, TLS certificate chain, hostname/SAN, and truststore.
+- Plugins/JDBC drivers/classpath.
+- File ownership, directory permissions, disk capacity, and mount options.
+- DNS/service endpoints and outbound connectors post-cutover.
+- Metrics/logging/alerts functioning on the recovery host.
 
-Không tắt security chỉ để smoke test pass rồi quên bật lại.
+Never disable security just to pass a smoke test and forget to re-enable it.
 
-## 7. Đối soát dữ liệu sau restore
+## 7. Reconciling Data After Restore
 
-Broker start thành công chưa chứng minh backup đầy đủ. Cần kiểm tra **cấu trúc**, **message content** và **nghiệp vụ**.
+A broker starting cleanly does not prove a backup is complete. Verify **structure**, **message content**, and **business state**.
 
-### 7.1. Kiểm tra cấu trúc
+### 7.1. Structural Verification
 
-| Kiểm tra | Classic | Artemis |
+| Check | Classic | Artemis |
 |---|---|---|
-| Broker process/acceptor | Log startup, transport connector, JMX | Log startup, acceptor, management |
-| Destinations | Queue/topic tồn tại theo config/store | Address/queue/binding tồn tại |
-| Persistence | KahaDB/JDBC recovery không có lỗi nghiêm trọng | Journal/bindings/paging recovery |
-| DLQ | Queue DLQ đúng cấu hình | Dead-letter-address và queue đích |
-| Security | Authentication/authorization test | Authentication/role/address permissions |
-| TLS | Client handshake và hostname verification | Client handshake và trust chain |
+| Broker process/acceptors | Startup logs, transport connectors, JMX | Startup logs, acceptors, management |
+| Destinations | Queues/topics present per config/store | Addresses/queues/bindings present |
+| Persistence | KahaDB/JDBC recovery free of fatal errors | Journal/bindings/paging recovery |
+| DLQ | DLQ queues properly configured | Dead-letter-address and target queues |
+| Security | Authentication/authorization tests | Authentication/role/address permissions |
+| TLS | Client handshake and hostname verification | Client handshake and trust chain |
 
-Không chỉ so tổng QueueSize: message có thể in-flight trước shutdown, được redeliver sau restart hoặc có expiry policy. Dùng business eventId và tập marker đã biết.
+Do not compare total `QueueSize` alone: messages may have been in-flight before shutdown, redelivered after restart, or expired by policy. Use business `eventId` and known marker sets.
 
-### 7.2. Lưu marker để kiểm tra backup
+### 7.2. Saving Markers to Verify Backups
 
-Trước khi tạo backup trong staging, gửi persistent messages có ID được ghi vào manifest/ledger bên ngoài:
+Before taking a backup in staging, send persistent messages with IDs recorded in an external manifest/ledger:
 
 ```text
 backupRunId = restore-drill-2026-11-17
@@ -455,11 +455,11 @@ deliveryMode: PERSISTENT
 producerCommit: confirmed
 ```
 
-Ledger phải được lưu **ngoài broker store** để không biến mất cùng bản backup. Không tạo marker trong queue production nếu chưa có owner và kế hoạch dọn.
+The ledger must be stored **outside the broker store** so it is not lost alongside the backup. Never inject markers into production queues without an owner and cleanup plan.
 
-### 7.3. Java/Jakarta JMS: browse marker mà không consume
+### 7.3. Java/Jakarta JMS: Non-Consuming Marker Browse
 
-JUnit test sau dùng ConnectionFactory trỏ tới **broker restore cô lập**. Queue orders.pending phải tồn tại; QueueBrowser chỉ duyệt một số lượng giới hạn message và không ACK/consume chúng.
+The following JUnit test points `ConnectionFactory` at the **isolated restored broker**. Queue `orders.pending` must exist; `QueueBrowser` inspects only a bounded number of messages and does not ACK/consume them.
 
 ```java
 import java.util.Enumeration;
@@ -530,13 +530,13 @@ class RestoredBrokerDataIT {
 }
 ```
 
-Đây là test minh họa cho Jakarta Messaging 2.x/3.x. Nếu ứng dụng Classic dùng client javax.jms cũ, đổi toàn bộ imports/dependency theo namespace tương thích; không trộn hai API trong cùng classpath. QueueBrowser không xóa message, nhưng duyệt queue lớn có thể tốn tài nguyên; dùng marker queue nhỏ hoặc giới hạn số message.
+This is an illustrative test for Jakarta Messaging 2.x/3.x. If a Classic app uses older `javax.jms` clients, update all imports/dependencies to the compatible namespace; never mix both APIs on the same classpath. `QueueBrowser` does not delete messages, though scanning huge queues consumes resources; use a small marker queue or cap the inspection count.
 
-Nếu destination không hỗ trợ browsing hoặc broker policy không cho phép, dùng quy trình đối soát khác được broker hỗ trợ. Không consume/ACK message production chỉ để kiểm tra backup.
+If a destination does not support browsing or broker policy disallows it, use another broker-supported reconciliation procedure. Never consume/ACK production messages merely to verify a backup.
 
-### 7.4. Smoke test send/receive trên broker restore
+### 7.4. Send/Receive Smoke Test on the Restored Broker
 
-Sau khi marker được kiểm tra, gửi canary vào queue riêng để xác nhận producer/consumer path:
+After checking markers, send a canary to a dedicated queue to confirm the producer/consumer path:
 
 ```java
 import java.util.UUID;
@@ -584,42 +584,42 @@ class RestoredBrokerSmokeIT {
 }
 ```
 
-Queue ops.recovery.probe cần được provision hoặc auto-create trong môi trường test. Canary chứng minh broker nhận và giao được persistent message theo client path; **không tự chứng minh** message cũ trong backup đã được phục hồi. Đó là lý do cần marker reconciliation riêng.
+Queue `ops.recovery.probe` needs to be provisioned or auto-created in the test environment. The canary proves the broker accepts and delivers persistent messages along the client path; **it does not prove** historical backup messages survived. That is why separate marker reconciliation is needed.
 
-### 7.5. Đối chiếu với business database
+### 7.5. Reconciling with the Business Database
 
-Broker backup và database nghiệp vụ có thể được tạo ở các consistency point khác nhau. Nếu ứng dụng đã commit DB nhưng message chưa ACK, restore có thể redeliver; nếu broker backup cũ hơn DB, event có thể được xử lý lại.
+Broker backups and business databases may be captured at different consistency points. If the app committed DB writes before JMS ACK, restoring may redeliver; if the broker backup is older than the DB, events may be reprocessed.
 
-- So sánh event IDs đã được producer xác nhận với marker/ledger có thể phục hồi.
-- Kiểm tra inbox/idempotency table của consumer trước khi replay.
-- Xác định side effect đã commit nhưng JMS ACK chưa hoàn tất.
-- Không replay toàn bộ queue nếu chưa biết event nào đã xử lý.
-- Nếu DB và broker cần cùng consistency point, thiết kế backup phối hợp hoặc reconciliation/outbox/inbox.
+- Compare producer-confirmed event IDs against recoverable markers/ledgers.
+- Check consumer inbox/idempotency tables before replaying.
+- Identify side effects already committed while JMS ACK did not complete.
+- Never replay an entire queue without knowing which events were already processed.
+- If DB and broker require a shared consistency point, design coordinated backups or outbox/inbox reconciliation.
 
-## 8. Diễn tập phục hồi định kỳ
+## 8. Periodic Recovery Drills
 
-Một bài diễn tập có giá trị phải kiểm tra từ **backup artifact** đến **nghiệp vụ thành công**, không chỉ chạy lệnh giải nén.
+A meaningful drill tests end-to-end from **backup artifact** to **business success**, not just running an extraction command.
 
-### 8.1. Kịch bản restore drill
+### 8.1. Restore Drill Scenario
 
-| Bước | Hành động | Bằng chứng PASS |
+| Step | Action | PASS Evidence |
 |---|---|---|
-| 1. Chọn restore point | Chọn backup ID và fault scenario | Manifest, RPO scope và owner được xác nhận |
-| 2. Kiểm tra integrity | Verify checksum, decrypt, list archive | Archive đọc được, checksum khớp |
-| 3. Chuẩn bị isolation | Host/network/storage riêng | Không có kết nối tới producer/consumer production |
-| 4. Restore config/store | Khôi phục instance, database hoặc volume | Đủ file/path, owner và permission đúng |
-| 5. Start broker | Khởi động theo version tương thích | Process ready, journal/store recovery hoàn tất |
-| 6. Kiểm tra cấu trúc | Destination, queue, bindings, DLQ, security | Cấu trúc đúng với manifest |
-| 7. Kiểm tra dữ liệu | Browse marker/event IDs | Không thiếu confirmed markers trong phạm vi backup |
-| 8. JMS smoke test | Send/receive canary | Persistent send/receive thành công |
-| 9. Business reconciliation | So sánh DB/inbox/outbox | Không tạo side effect trùng hoặc bỏ sót |
-| 10. Đo thời gian | Ghi t0, t1 và các mốc trung gian | RTO/RPO observed được tính |
-| 11. Dọn môi trường | Stop clone, giữ evidence, dọn test resources | Không còn clone kết nối nhầm production |
-| 12. Cập nhật runbook | Ghi lỗi và hành động khắc phục | Owner, deadline và follow-up rõ ràng |
+| 1. Choose restore point | Pick backup ID and fault scenario | Manifest, RPO scope, and owner confirmed |
+| 2. Check integrity | Verify checksum, decrypt, list archive | Archive readable, checksum matches |
+| 3. Prepare isolation | Dedicated host/network/storage | No connections to production producers/consumers |
+| 4. Restore config/store | Restore instance, database, or volume | All files/paths present, owner and permissions right |
+| 5. Start broker | Boot compatible version | Process ready, journal/store recovery complete |
+| 6. Verify structure | Destinations, queues, bindings, DLQ, security | Structure matches manifest |
+| 7. Verify data | Browse markers/event IDs | No confirmed markers missing within backup scope |
+| 8. JMS smoke test | Send/receive canary | Persistent send/receive succeeds |
+| 9. Business reconciliation | Compare DB/inbox/outbox | No duplicate or dropped side effects |
+| 10. Measure timing | Record `t0`, `t1`, and intermediate milestones | Observed RTO/RPO computed |
+| 11. Tear down | Stop clone, keep evidence, clean test resources | No stray clone connected to production |
+| 12. Update runbook | Log gaps and remediation items | Clear owners, deadlines, and follow-ups |
 
-### 8.2. Đo RTO thực tế
+### 8.2. Measuring Actual RTO
 
-Ghi các mốc UTC:
+Record UTC timestamps:
 
 ```text
 t0 = incident declared / recovery decision
@@ -634,11 +634,11 @@ Restore RTO = t5 - t0
 Backlog recovery time = t6 - t5
 ```
 
-Nếu mục tiêu nói “API nhận thanh toán trở lại”, t5 phải đo giao dịch test end-to-end đã commit DB, không dừng ở t3 broker process running.
+If the goal says "API accepts payments again," `t5` must measure an end-to-end test transaction committed to the DB, not stop at `t3` broker process running.
 
-### 8.3. Đo RPO thực tế
+### 8.3. Measuring Actual RPO
 
-Đối chiếu **tập event IDs đã được xác nhận trước backup/sự cố** với tập có thể phục hồi:
+Compare the **set of event IDs confirmed before the backup/incident** against the recoverable set:
 
 ```text
 confirmedBeforeBackup = {E1001, E1002, E1003, E1004}
@@ -648,90 +648,90 @@ missingConfirmed = confirmedBeforeBackup - foundAfterRestore
 lostConfirmedCount = size(missingConfirmed)
 ```
 
-Nếu lostConfirmedCount > 0, backup point không đạt RPO=0 theo contract này. Nếu producer commit có kết quả unknown, phân loại riêng; không gộp vào tập confirmed hay tự kết luận mất dữ liệu.
+If `lostConfirmedCount > 0`, the backup point does not meet RPO=0 under this contract. If a producer commit had an UNKNOWN outcome, classify it separately; do not lump it into confirmed or automatically assume data loss.
 
-Với queue rất lớn, không browse toàn bộ production queue chỉ để tạo phép đo. Dùng ledger/marker có kiểm soát, snapshot/database evidence hoặc công cụ reconciliation phù hợp.
+For very large queues, never browse an entire production queue solely for measurement. Use controlled ledgers/markers, snapshot/database evidence, or proper reconciliation tooling.
 
-### 8.4. Lịch diễn tập tham khảo
+### 8.4. Reference Drill Schedule
 
-| Tần suất | Hoạt động |
+| Frequency | Activity |
 |---|---|
-| Mỗi backup job | Kiểm tra exit code, archive size, checksum và off-host upload |
-| Hàng tuần | Restore bản gần nhất vào môi trường cô lập, kiểm tra startup và marker |
-| Hàng tháng | Diễn tập broker + DB/store restore end-to-end, đo RTO/RPO |
-| Hàng quý | Kiểm tra backup cũ hơn, credential/certificate recovery và quyền truy cập kho backup |
-| Sau thay đổi lớn | Diễn tập lại khi đổi broker version, persistence adapter, path, HA topology hoặc encryption keys |
+| Every backup job | Check exit code, archive size, checksum, and off-host upload |
+| Weekly | Restore latest backup to isolated environment, verify startup and markers |
+| Monthly | End-to-end broker + DB/store restore drill, measure RTO/RPO |
+| Quarterly | Verify older backups, credential/certificate recovery, and backup store permissions |
+| After major changes | Re-drill after changing broker version, persistence adapter, paths, HA topology, or encryption keys |
 
-Tần suất thực tế theo RPO/RTO, tốc độ thay đổi dữ liệu, retention và audit. Lịch backup đều nhưng chưa từng restore **không chứng minh khả năng phục hồi**.
+Actual frequency depends on RPO/RTO, data churn rate, retention, and audit needs. Regular backup schedules without ever testing restores **do not prove recoverability**.
 
-## 9. Lỗi restore thường gặp
+## 9. Common Restore Failures
 
-| Triệu chứng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 |---|---|---|
-| Broker không mở được store | Sai path, owner/permission, thiếu file | So manifest với persistence config và file inventory |
-| Artemis queue tồn tại nhưng message body lỗi | Thiếu large-messages hoặc snapshot không đồng thời | Restore đúng consistency set, kiểm tra journal/paging/large-message |
-| Classic KahaDB báo journal recovery error | Copy live store không nhất quán hoặc version/path sai | Dùng backup clean-stop/valid snapshot, kiểm tra version và logs |
-| JDBC broker không khởi động | DB/schema/roles/lock/DataSource không đúng | Restore DB riêng, xác minh grants/driver/lock trước startup |
-| Hai broker cùng tranh store | Old writer chưa fence hoặc shared-store ownership sai | Dừng/fence writer cũ, xác minh lock trước khi start |
-| Broker clone forward message production | Network connector/discovery còn mở | Cô lập network, tắt outbound path trong restore test |
-| Client không kết nối sau restore | Hostname/port/certificate/user/role khác | Kiểm tra endpoint, SAN, truststore và credentials |
-| Message count khác backup manifest | In-flight redelivery, expiry, DLQ hoặc snapshot point khác | Đối chiếu event IDs và policy, không chỉ queue count |
-| Consumer xử lý trùng sau restore | DB đã commit trước ACK hoặc replay không idempotent | Đối soát inbox/business keys và replay có kiểm soát |
-| Checksum đúng nhưng broker không chạy | Archive nguyên vẹn nhưng nội dung/config không tương thích | Restore test trên broker version/plugin tương ứng |
-| Không giải mã được backup | Thiếu encryption key/secret version | Khôi phục key qua secret-management |
-| Restore vượt RTO | Copy quá lớn, DNS/credential/DB chậm, thiếu automation | Đo từng bước, tối ưu transfer và chuẩn hóa runbook |
+| Broker cannot open store | Wrong path, owner/permissions, missing files | Compare manifest against persistence config and file inventory |
+| Artemis queues exist but bodies fail | Missing large-messages or non-simultaneous snapshot | Restore exact consistency set, check journal/paging/large-message |
+| Classic KahaDB reports journal recovery error | Inconsistent live store copy or wrong version/path | Use clean-stop/valid snapshot backup, check version and logs |
+| JDBC broker fails to start | Wrong DB/schema/roles/locks/DataSource | Restore DB separately, verify grants/driver/locks pre-start |
+| Two brokers contend for store | Old writer not fenced or wrong shared-store ownership | Stop/fence old writer, verify lock before starting |
+| Cloned broker forwards production messages | Network connectors/discovery left enabled | Isolate network, disable outbound paths in restore tests |
+| Clients fail to connect post-restore | Different hostname/port/certificate/user/role | Check endpoints, SAN, truststore, and credentials |
+| Message count differs from backup manifest | In-flight redelivery, expiry, DLQ, or different snapshot point | Reconcile event IDs and policies, not queue count alone |
+| Consumers double-process post-restore | DB committed prior to ACK or non-idempotent replay | Reconcile inbox/business keys and replay cleanly |
+| Checksum matches yet broker fails | Archive intact but contents/config incompatible | Test restore on matching broker version/plugins |
+| Cannot decrypt backup | Missing encryption key/secret version | Recover key via secret management |
+| Restore exceeds RTO | Large copy, slow DNS/credentials/DB, lack of automation | Time each step, optimize transfers, and standardize runbook |
 
-## 10. Checklist backup và restore trước khi nghiệm thu
+## 10. Backup and Restore Acceptance Checklist
 
-### Trước backup
+### Before Backup
 
-- [ ] Đã xác định persistence adapter và **đường dẫn data thực tế**.
-- [ ] Đã inventory config, plugins, JDBC driver, TLS và security files.
-- [ ] Đã phân biệt Classic KahaDB/JDBC hoặc Artemis journal/JDBC.
-- [ ] Đã xác định shared-store/replication và node authoritative.
-- [ ] Đã chọn consistency point; broker clean-stop hoặc snapshot theo quy trình được hỗ trợ.
-- [ ] Không có writer khác sử dụng store khi copy offline.
-- [ ] Backup database/shared storage cùng điểm hoặc có reconciliation plan.
-- [ ] Archive, manifest, checksum và secret references được tạo.
-- [ ] Bản sao được mã hóa và lưu off-host/immutable.
-- [ ] Có owner và retention policy.
+- [ ] Persistence adapter and **actual data paths** identified.
+- [ ] Config, plugins, JDBC drivers, TLS, and security files inventoried.
+- [ ] Classic KahaDB/JDBC vs. Artemis journal/JDBC distinguished.
+- [ ] Shared-store/replication and authoritative node identified.
+- [ ] Consistency point chosen; broker clean-stopped or snapshotted via supported procedure.
+- [ ] No other writers accessing store during offline copy.
+- [ ] Database/shared storage backed up at same point or covered by reconciliation plan.
+- [ ] Archive, manifest, checksum, and secret references generated.
+- [ ] Copy encrypted and stored off-host/immutably.
+- [ ] Owner and retention policy defined.
 
-### Sau restore
+### After Restore
 
-- [ ] Old broker đã fence; clone ở network cô lập.
-- [ ] Checksum và archive integrity đã được xác minh.
-- [ ] Broker/client/plugin version và config tương thích.
-- [ ] Owner, permissions, mount path và secret references đúng.
-- [ ] Store/journal/paging/large-message recovery hoàn tất.
-- [ ] Queue/address, DLQ, security và TLS được xác minh.
-- [ ] Marker/event IDs đã đối soát; không chỉ so queue depth.
-- [ ] JMS persistent send/receive probe thành công.
-- [ ] Business DB/inbox/outbox đã đối soát trước replay.
-- [ ] RTO/RPO observed được ghi lại và so với mục tiêu.
-- [ ] Cutover được phê duyệt; clone test được dừng và dọn an toàn.
+- [ ] Old broker fenced; clone on isolated network.
+- [ ] Checksum and archive integrity verified.
+- [ ] Broker/client/plugin versions and config compatible.
+- [ ] Owner, permissions, mount paths, and secret references correct.
+- [ ] Store/journal/paging/large-message recovery completed.
+- [ ] Queues/addresses, DLQs, security, and TLS verified.
+- [ ] Markers/event IDs reconciled; not just comparing queue depth.
+- [ ] JMS persistent send/receive probe passes.
+- [ ] Business DB/inbox/outbox reconciled before replay.
+- [ ] Observed RTO/RPO recorded and compared to targets.
+- [ ] Cutover approved; test clone stopped and cleaned up safely.
 
-## 11. Bài tập vận dụng
+## 11. Practice Exercises
 
-1. Classic dùng KahaDB ở path tùy chỉnh ngoài thư mục cài đặt. Vì sao archive cả thư mục cài đặt vẫn có thể không chứa message store?
-2. Artemis restore có journal và bindings nhưng thiếu paging hoặc large-messages. Những loại message nào có thể bị ảnh hưởng?
-3. Broker dùng JDBC store PostgreSQL. Vì sao phải backup database bằng công cụ database-native thay vì chỉ tar thư mục broker?
-4. Một bản backup được replicate sang region khác ngay lập tức. Vì sao điều đó vẫn không bảo vệ khỏi thao tác xóa nhầm queue?
-5. Bạn cần restore clone để kiểm tra nhưng primary cũ vẫn hoạt động. Fencing và network isolation phải được thực hiện ra sao?
-6. Producer đã nhận xác nhận commit, consumer DB đã commit nhưng JMS ACK chưa chắc chắn khi backup. Sau restore có thể xảy ra điều gì và cần đối soát nào?
-7. Archive có checksum đúng nhưng broker không start do plugin/Java version không khớp. Manifest cần lưu thêm thông tin gì?
-8. Thiết kế restore drill đo t0 đến business commit t5, và giải thích vì sao broker port open không phải RTO nghiệp vụ.
-9. Khi dùng shared-store HA, vì sao không được start đồng thời hai broker process cùng mở một store?
-10. Đề xuất retention/diễn tập cho hệ thống thanh toán có RPO=0 trong phạm vi lỗi một broker host, nhưng chấp nhận RPO khác cho telemetry.
+1. Classic uses KahaDB at a custom path outside the install directory. Why can archiving the entire install directory still miss the message store?
+2. An Artemis restore has journal and bindings but lacks paging or large-messages. Which message types can be affected?
+3. A broker uses a PostgreSQL JDBC store. Why must you back up the database using database-native tools instead of just tarring the broker directory?
+4. A backup is immediately replicated to another region. Why does that still not protect against accidental queue deletion?
+5. You need to restore a clone for verification while the old primary remains live. How must fencing and network isolation be implemented?
+6. A producer received commit confirmation, consumer DB committed, yet JMS ACK was uncertain at backup time. What can happen post-restore and what reconciliation is needed?
+7. An archive has a valid checksum yet the broker fails to start due to plugin/Java version mismatch. What additional metadata should the manifest store?
+8. Design a restore drill measuring `t0` through business commit `t5`, and explain why an open broker port is not business RTO.
+9. With shared-store HA, why must you never simultaneously start two broker processes opening the same store?
+10. Propose a retention/drill schedule for a payment system requiring RPO=0 against single broker host loss, while accepting a looser RPO for telemetry.
 
-## 12. Tài liệu tham khảo
+## 12. References
 
-- [ActiveMQ Classic — KahaDB](https://activemq.apache.org/components/classic/documentation/kahadb): cấu trúc và persistence adapter KahaDB.
-- [ActiveMQ Classic — JDBC Persistence](https://activemq.apache.org/components/classic/documentation/jdbc-support): cấu hình JDBC store và database persistence.
-- [ActiveMQ Classic — High Availability](https://activemq.apache.org/components/classic/documentation/high-availability): shared-store và các mô hình HA.
-- [ActiveMQ Artemis — Persistence](https://artemis.apache.org/components/artemis/documentation/latest/persistence.html): journal, bindings, paging và large messages.
-- [ActiveMQ Artemis — High Availability](https://artemis.apache.org/components/artemis/documentation/latest/ha.html): shared-store và replication primary/backup.
-- [PostgreSQL — pg_dump](https://www.postgresql.org/docs/current/app-pgdump.html): logical backup và custom archive.
-- [PostgreSQL — pg_restore](https://www.postgresql.org/docs/current/app-pgrestore.html): khôi phục archive vào database.
-- [Jakarta Messaging Specification](https://jakarta.ee/specifications/messaging/): persistent delivery, QueueBrowser và transaction semantics.
+- [ActiveMQ Classic — KahaDB](https://activemq.apache.org/components/classic/documentation/kahadb): KahaDB structure and persistence adapter.
+- [ActiveMQ Classic — JDBC Persistence](https://activemq.apache.org/components/classic/documentation/jdbc-support): JDBC store configuration and database persistence.
+- [ActiveMQ Classic — High Availability](https://activemq.apache.org/components/classic/documentation/high-availability): shared-store and HA models.
+- [ActiveMQ Artemis — Persistence](https://artemis.apache.org/components/artemis/documentation/latest/persistence.html): journal, bindings, paging, and large messages.
+- [ActiveMQ Artemis — High Availability](https://artemis.apache.org/components/artemis/documentation/latest/ha.html): shared-store and primary/backup replication.
+- [PostgreSQL — pg_dump](https://www.postgresql.org/docs/current/app-pgdump.html): logical backups and custom archives.
+- [PostgreSQL — pg_restore](https://www.postgresql.org/docs/current/app-pgrestore.html): restoring archives into a database.
+- [Jakarta Messaging Specification](https://jakarta.ee/specifications/messaging/): persistent delivery, `QueueBrowser`, and transaction semantics.
 
-**Ghi nhớ:** Backup broker phải là một **tập dữ liệu nhất quán** gồm cấu hình, persistent store và dependency bên ngoài; Classic KahaDB/JDBC và Artemis journal/bindings/paging/large-messages có phạm vi sao lưu khác nhau. Hãy clean-stop hoặc dùng snapshot được phối hợp, bảo vệ archive/secret off-host, restore vào môi trường cô lập, kiểm tra marker theo eventId, chạy JMS probe và đo RTO/RPO đến mức nghiệp vụ. **Backup chỉ có giá trị phục hồi sau khi đã restore và đối soát thành công.**
+> **Remember:** A broker backup must be a **consistent dataset** covering configuration, persistent store, and external dependencies; Classic KahaDB/JDBC and Artemis journal/bindings/paging/large-messages have different backup scopes. Clean-stop or use coordinated snapshots, protect archives/secrets off-host, restore into an isolated environment, verify markers by `eventId`, run JMS probes, and measure RTO/RPO up to business execution. **A backup only has recovery value once successfully restored and reconciled.**

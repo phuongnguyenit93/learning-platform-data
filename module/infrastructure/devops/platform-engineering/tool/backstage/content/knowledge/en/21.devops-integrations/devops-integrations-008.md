@@ -1,93 +1,93 @@
-# Phân biệt xem trạng thái và thực thi thao tác thay đổi bên ngoài
+# Distinguishing Status Inspection from External Mutating Operations
 
-## 1. Mục tiêu và bối cảnh
+## 1. Purpose and Context
 
-Backstage kết nối developer portal với các hệ thống DevOps như Git provider, CI/CD, Kubernetes, cloud, observability và incident management. Từ một trang Component, developer có thể xem build gần nhất, trạng thái deployment, health của workload, alert hoặc lịch sử release. Một số plugin còn cho phép khởi chạy pipeline, restart workload, scale deployment, tạo resource hay thay đổi cấu hình.
+Backstage connects the developer portal to DevOps systems such as Git providers, CI/CD, Kubernetes, cloud platforms, observability, and incident management. From a Component page, a developer can inspect the latest build, deployment status, workload health, alerts, or release history. Some plugins also allow triggering pipelines, restarting workloads, scaling deployments, provisioning resources, or modifying configurations.
 
-Hai nhóm khả năng này có tác động khác nhau. Đọc trạng thái thường chỉ truy vấn dữ liệu để giúp người dùng ra quyết định. Thực thi thao tác thay đổi có thể tạo chi phí, gián đoạn dịch vụ, thay đổi quyền, ghi dữ liệu hoặc ảnh hưởng production. Nếu portal dùng cùng một credential rộng quyền cho cả hai nhóm, một trang hiển thị trạng thái có thể vô tình trở thành đường thực thi lệnh ngoài ý muốn.
+These two capability groups carry very different impacts. Reading status generally only queries data to help users make decisions. Executing mutating operations can incur costs, disrupt services, alter permissions, write data, or impact production. If a portal shares a single broad credential across both groups, a status-viewing page can inadvertently become a vector for unintended command execution.
 
-Bài học thuộc chương **Tích hợp DevOps** của module `DEVOPS_BACKSTAGE`, tập trung vào thiết kế ranh giới giữa:
+This lesson from the **DevOps Integrations** chapter of `DEVOPS_BACKSTAGE` focuses on designing clear boundaries between:
 
-- **Read/status:** đọc trạng thái, log, metric, inventory, lịch sử và kết quả operation.
-- **Mutation/action:** tạo, cập nhật, xóa, restart, deploy, approve, trigger, cancel hoặc thay đổi cấu hình ở hệ thống ngoài.
+- **Read/status:** reading statuses, logs, metrics, inventories, histories, and operation outcomes.
+- **Mutation/action:** creating, updating, deleting, restarting, deploying, approving, triggering, cancelling, or changing configurations in external systems.
 
-Sau bài học, bạn có thể:
+After completing this lesson, you will be able to:
 
-1. Phân loại tích hợp theo tác động thực tế thay vì chỉ dựa vào HTTP method hoặc tên plugin.
-2. Thiết kế luồng đọc trạng thái với quyền read-only và credential phù hợp.
-3. Thiết kế mutation qua backend/plugin hoặc Scaffolder action có kiểm soát.
-4. Phân biệt authentication với authorization và cấu hình quyền theo người dùng, tài nguyên, môi trường và loại thao tác.
-5. Thêm preview/dry-run, xác nhận, audit, idempotency và xử lý operation bất đồng bộ.
-6. Kiểm thử cả luồng xem trạng thái lẫn luồng thay đổi bên ngoài.
+1. Classify integrations by actual operational impact rather than relying solely on HTTP methods or plugin names.
+2. Design read/status flows with read-only permissions and appropriate credentials.
+3. Design controlled mutations through backend plugins or Scaffolder actions.
+4. Distinguish authentication from authorization and enforce permissions by user, resource, environment, and action type.
+5. Incorporate preview/dry-run, confirmation, auditing, idempotency, and asynchronous operation handling.
+6. Test both status-reading flows and external mutation flows.
 
-## 2. Phân loại theo tác động
+## 2. Classification by Impact
 
-### 2.1. Xem trạng thái (read/status)
+### 2.1. Status Inspection (`read/status`)
 
-Các thao tác read/status lấy thông tin hiện có và không chủ ý làm thay đổi trạng thái nghiệp vụ của hệ thống đích. Ví dụ:
+Read/status operations retrieve existing information and do not intentionally alter business state in the target system. Examples:
 
-- Xem trạng thái workflow, build, test và release.
-- Xem Kubernetes Deployment, Pod, Event, ReplicaSet và rollout status.
-- Đọc log, metric, trace, alert và dashboard.
-- Xem cloud resource inventory, quota, health và chi phí.
-- Đọc pull request, commit, branch, issue và lịch sử deployment.
-- Xem incident, change request và lịch sử xử lý.
-- Poll trạng thái của một operation đã được khởi chạy trước đó.
+- Viewing workflow, build, test, and release statuses.
+- Viewing Kubernetes Deployments, Pods, Events, ReplicaSets, and rollout statuses.
+- Reading logs, metrics, traces, alerts, and dashboards.
+- Viewing cloud resource inventories, quotas, health, and spend.
+- Reading pull requests, commits, branches, issues, and deployment histories.
+- Viewing incidents, change requests, and handling histories.
+- Polling the status of a previously initiated operation.
 
-Read/status vẫn có thể tiết lộ thông tin nhạy cảm. Log có thể chứa dữ liệu cá nhân, hostname nội bộ, stack trace hoặc vô tình có secret. Vì vậy, read-only không có nghĩa là public; vẫn cần authentication, authorization, lọc dữ liệu và audit truy cập khi phù hợp.
+Read/status operations can still expose sensitive data. Logs may contain personal data, internal hostnames, stack traces, or accidentally printed secrets. Read-only therefore does not mean public; authentication, authorization, data filtering, and access auditing remain necessary where appropriate.
 
-### 2.2. Thực thi thay đổi (mutation/action)
+### 2.2. Executing Changes (`mutation/action`)
 
-Mutation/action làm thay đổi dữ liệu, cấu hình, quyền hoặc trạng thái vận hành ở hệ thống ngoài. Ví dụ:
+Mutation/action operations alter data, configurations, permissions, or operational state in external systems. Examples:
 
-- Trigger, retry hoặc cancel pipeline.
-- Deploy release, rollback, restart hoặc scale workload.
-- Tạo/xóa namespace, cluster resource, cloud resource hoặc database.
-- Merge pull request, approve deployment hoặc tạo release tag.
-- Tạo webhook, cập nhật repository settings hoặc thay đổi branch protection.
-- Tạo, acknowledge, resolve hoặc escalate incident.
-- Thay đổi IAM role, policy, secret reference hoặc access grant.
+- Triggering, retrying, or cancelling a pipeline.
+- Deploying a release, rolling back, restarting, or scaling a workload.
+- Creating/deleting namespaces, cluster resources, cloud resources, or databases.
+- Merging pull requests, approving deployments, or creating release tags.
+- Creating webhooks, updating repository settings, or modifying branch protections.
+- Creating, acknowledging, resolving, or escalating incidents.
+- Changing IAM roles, policies, secret references, or access grants.
 
-Mutation có thể gây gián đoạn, phát sinh chi phí hoặc tạo thay đổi khó đảo ngược. Nó cần quyền cụ thể, giới hạn phạm vi, xác nhận ý định và khả năng truy vết.
+Mutations can cause outages, generate spend, or introduce hard-to-reverse changes. They require explicit permissions, narrow scopes, intent confirmation, and full traceability.
 
-### 2.3. Cùng một hệ thống có cả read và mutation
+### 2.3. The Same System Often Has Both Reads and Mutations
 
-Không nên gắn nhãn toàn bộ tích hợp là read-only hoặc write-enabled. Một hệ thống thường cung cấp cả hai nhóm operation:
+Do not label an entire integration as read-only or write-enabled. A single system typically exposes both categories of operations:
 
-| Tích hợp | Read/status | Mutation/action |
+| Integration | Read/status | Mutation/action |
 | --- | --- | --- |
-| Git provider | Đọc repo, branch, PR, commit, check status | Tạo repo, push, merge, tạo tag, thay đổi settings |
-| CI/CD | Đọc pipeline run, log, artifact, trạng thái job | Trigger, retry, cancel run, promote release |
-| Kubernetes | Đọc resource, event, rollout, health | Apply, patch, scale, restart, delete |
-| Cloud platform | Đọc inventory, health, quota, cost | Provision, resize, change network, delete |
-| Observability | Đọc metric, trace, log, alert | Acknowledge alert, mute rule, thay dashboard/rule |
-| Incident management | Đọc incident, timeline, ownership | Tạo, assign, escalate, resolve incident |
-| Secrets/IAM | Đọc metadata và trạng thái rotation được phép | Rotate, revoke, grant, change policy |
+| Git provider | Read repos, branches, PRs, commits, check statuses | Create repos, push, merge, tag, change settings |
+| CI/CD | Read pipeline runs, logs, artifacts, job statuses | Trigger, retry, cancel runs, promote releases |
+| Kubernetes | Read resources, events, rollouts, health | Apply, patch, scale, restart, delete |
+| Cloud platform | Read inventory, health, quotas, costs | Provision, resize, change networking, delete |
+| Observability | Read metrics, traces, logs, alerts | Acknowledge alerts, mute rules, modify dashboards/rules |
+| Incident management | Read incidents, timelines, ownership | Create, assign, escalate, resolve incidents |
+| Secrets/IAM | Read allowed metadata and rotation status | Rotate, revoke, grant, change policies |
 
-Một thao tác như `GET /deployments/:id/status` thường là read. Một thao tác `POST /deployments/:id/restart` là mutation. Tuy nhiên, HTTP method chỉ là tín hiệu kỹ thuật; endpoint `GET` được thiết kế sai vẫn có thể gây side effect. Hãy phân loại theo contract và tác động của operation, rồi dùng allowlist method như một lớp bảo vệ bổ sung.
+An operation like `GET /deployments/:id/status` is typically a read. `POST /deployments/:id/restart` is a mutation. However, HTTP methods are merely technical signals; a poorly designed `GET` endpoint can still cause side effects. Classify operations by contract and impact, then enforce method allowlists as an extra layer of defense.
 
-### 2.4. Đọc trạng thái operation không phải khởi chạy operation
+### 2.4. Reading Operation Status Is Not Starting an Operation
 
-Sau khi trigger deployment, hệ thống đích thường trả operation ID hoặc run ID. Portal cần một luồng read riêng để poll trạng thái:
+After triggering a deployment, the target system typically returns an operation ID or run ID. The portal needs a separate read flow to poll status:
 
-- Trigger deployment: mutation, có thể dùng `POST`.
-- Đọc trạng thái deployment: read, thường dùng `GET`.
-- Đọc log của deployment: read, nhưng có thể cần quyền và lọc dữ liệu riêng.
-- Cancel deployment: mutation, có thể dùng `POST` hoặc `DELETE` tùy API.
+- Trigger deployment: mutation, likely `POST`.
+- Read deployment status: read, typically `GET`.
+- Read deployment logs: read, though it may require separate permissions and redaction.
+- Cancel deployment: mutation, likely `POST` or `DELETE` depending on the API.
 
-Tách các operation này giúp người xem refresh trang nhiều lần mà không vô tình khởi chạy thêm deployment.
+Separating these operations ensures viewers can refresh the page repeatedly without accidentally triggering additional deployments.
 
-## 3. Kiến trúc tích hợp trong Backstage
+## 3. Integration Architecture in Backstage
 
-### 3.1. Luồng đọc trạng thái
+### 3.1. Status-Reading Flow
 
-Một plugin frontend có thể gọi API bên ngoài theo ba cách phổ biến:
+A frontend plugin can invoke external APIs in three common ways:
 
-1. Gọi trực tiếp API public từ trình duyệt nếu API hỗ trợ CORS và không cần giữ credential bí mật ở backend.
-2. Dùng Backstage proxy cho trường hợp đơn giản, ví dụ chuyển tiếp request đọc trạng thái tới API đã có sẵn.
-3. Xây backend plugin riêng khi cần xử lý credential, chuẩn hóa response, lọc dữ liệu, kiểm tra quyền hoặc kết hợp nhiều upstream.
+1. Call a public API directly from the browser if the API supports CORS and requires no secret backend credentials.
+2. Use the Backstage proxy for simple pass-throughs, such as forwarding status-read requests to an existing API.
+3. Build a dedicated backend plugin when handling credentials, normalizing responses, filtering data, enforcing permissions, or aggregating multiple upstreams.
 
-Luồng điển hình:
+Typical flow:
 
 ```mermaid
 flowchart LR
@@ -99,57 +99,57 @@ flowchart LR
     F --> U
 ```
 
-Frontend chỉ nên nhận dữ liệu cần hiển thị. Token dùng để gọi upstream được giữ ở backend hoặc lấy theo cơ chế delegated identity phù hợp; không nhúng service token vào bundle frontend, query string, local storage hoặc log trình duyệt.
+The frontend should receive only the data needed for rendering. Tokens used to call upstreams stay on the backend or use appropriate delegated identities; never embed service tokens into frontend bundles, query strings, local storage, or browser logs.
 
-### 3.2. Luồng mutation
+### 3.2. Mutation Flow
 
-Mutation nên đi qua backend có trách nhiệm kiểm tra quyền và dữ liệu đầu vào, hoặc qua Scaffolder workflow cho thao tác chuẩn hóa nhiều bước:
+Mutations should pass through a backend responsible for checking permissions and validating inputs, or through a Scaffolder workflow for standardized multi-step operations:
 
 ```mermaid
 flowchart TD
-    U["Developer chọn thao tác"] --> P["Preview / xác định phạm vi"]
-    P --> C["Xác nhận ý định"]
+    U["Developer selects action"] --> P["Preview / determine scope"]
+    P --> C["Confirm intent"]
     C --> G["Backstage permission policy"]
-    G -->|Deny| D["Từ chối và ghi nhận"]
-    G -->|Allow| H["Backend plugin hoặc Scaffolder action"]
-    H --> V["Validate lại input và precondition"]
+    G -->|Deny| D["Reject and audit"]
+    G -->|Allow| H["Backend plugin or Scaffolder action"]
+    H --> V["Re-validate input and preconditions"]
     V --> X["External API"]
-    X --> O["Operation ID / kết quả"]
-    O --> R["Đọc lại trạng thái"]
-    R --> A["Audit kết quả"]
+    X --> O["Operation ID / result"]
+    O --> R["Read back status"]
+    R --> A["Audit outcome"]
 ```
 
-Ẩn nút trên giao diện chỉ giúp trải nghiệm dễ hiểu. Nó không bảo vệ backend endpoint. Người dùng vẫn có thể gọi trực tiếp API; do đó, authorization phải được kiểm tra ở phía server trên mọi đường thực thi.
+Hiding buttons in the UI improves clarity, but it does not protect backend endpoints. Users can still call APIs directly; therefore, authorization must be enforced server-side on every execution path.
 
-### 3.3. Chọn proxy hay backend plugin?
+### 3.3. Choosing Proxy vs. Backend Plugin
 
-| Nhu cầu | Lựa chọn phù hợp |
+| Need | Suitable choice |
 | --- | --- |
-| Chuyển tiếp request đọc đơn giản tới API có sẵn | Backstage proxy với `allowedMethods` giới hạn |
-| Cần map dữ liệu, lọc response, che field hoặc kết hợp nhiều API | Backend plugin |
-| Cần delegated user identity hoặc kiểm tra quyền theo resource | Backend plugin tích hợp permission framework và credential phù hợp |
-| Cần thao tác thay đổi có nhiều bước, log, retry và output | Scaffolder template/custom action |
-| Cần thao tác nguy hiểm, cần approval/change window | Backend workflow có approval rõ ràng hoặc hệ thống change-management chuyên dụng |
+| Simple forwarding of read requests to an existing API | Backstage proxy with restricted `allowedMethods` |
+| Data mapping, response filtering, field masking, or combining APIs | Backend plugin |
+| Delegated user identity or resource-level permission checks | Backend plugin integrated with permission framework and credentials |
+| Multi-step changes with logs, retries, and outputs | Scaffolder template/custom action |
+| High-risk changes requiring approvals/change windows | Backend workflow with explicit approval or dedicated change-management system |
 
-Proxy chủ yếu chuyển tiếp HTTP request. Nó không tự hiểu nghiệp vụ như “chỉ được restart service thuộc owner của user” hoặc “chỉ deploy production khi có change approval”. Những quyết định này cần được thực thi bởi backend/plugin và upstream policy.
+The proxy primarily forwards HTTP requests. It does not understand domain rules like "users may only restart services owned by their team" or "production deployments require an approved change ticket." Such rules must be enforced by backend plugins and upstream policies.
 
-## 4. Thiết kế tích hợp read-only
+## 4. Designing Read-Only Integrations
 
-### 4.1. Dùng credential có quyền đọc
+### 4.1. Using Read-Scoped Credentials
 
-Với luồng status, ưu tiên:
+For status flows, prefer:
 
-- Token chỉ có scope đọc trạng thái hoặc đọc resource cần hiển thị.
-- Tài khoản service riêng cho từng integration, không dùng credential admin chung.
-- Giới hạn project, namespace, repository hoặc environment mà token được phép truy cập.
-- Tách quyền đọc log/secret metadata khỏi quyền đọc trạng thái thông thường nếu dữ liệu có độ nhạy khác nhau.
-- Xoay vòng credential và theo dõi ngày hết hạn.
+- Tokens scoped strictly to reading statuses or viewing needed resources.
+- Separate service accounts per integration rather than shared admin credentials.
+- Scoping tokens to specific projects, namespaces, repositories, or environments.
+- Separating log/secret-metadata read rights from general status read rights when sensitivity differs.
+- Rotating credentials and tracking expiration dates.
 
-Nếu upstream hỗ trợ delegated user token, có thể dùng danh tính người dùng để upstream tự quyết định dữ liệu người đó được đọc. Nếu dùng service token chung, Backstage phải kiểm tra người dùng có được phép xem resource trước khi trả dữ liệu.
+If the upstream supports delegated user tokens, you can pass the user's identity so the upstream enforces what that user may read. When using a shared service token, Backstage must verify the user is allowed to view the resource before returning data.
 
-### 4.2. Giới hạn HTTP method ở Backstage proxy
+### 4.2. Restricting HTTP Methods in the Backstage Proxy
 
-Proxy backend hỗ trợ `allowedMethods`. Với endpoint chỉ dùng để xem trạng thái, cấu hình `GET` giúp từ chối các method thay đổi như `POST`, `PUT`, `PATCH` và `DELETE`:
+The proxy backend supports `allowedMethods`. For endpoints used solely to view status, configuring `GET` rejects mutating methods like `POST`, `PUT`, `PATCH`, and `DELETE`:
 
 ```yaml
 proxy:
@@ -161,78 +161,78 @@ proxy:
         - GET
 ```
 
-Frontend gọi qua route `/api/proxy/deployment-status/...` theo path mapping đã cấu hình. `credentials: require` yêu cầu request có Backstage user/service credentials; nó không đồng nghĩa với permission policy cho từng resource, và cũng không tự động biến upstream token thành identity của user.
+The frontend calls `/api/proxy/deployment-status/...` per the configured path mapping. `credentials: require` mandates Backstage user/service credentials on the request; it does not enforce per-resource permission policies, nor does it turn an upstream token into the user's identity.
 
-Nếu upstream cần service credential, không nên mặc định thêm một Authorization header quyền rộng vào proxy dùng chung. Người dùng đã đăng nhập Backstage có thể thử gọi route đó trực tiếp. Hãy ưu tiên backend plugin kiểm tra quyền theo resource và tạo upstream request với scope tối thiểu. Nếu vẫn dùng header credential trong proxy, giới hạn method, route, header và quyền của token ở mức thấp nhất có thể.
+If the upstream requires a service credential, avoid injecting a broad `Authorization` header into a shared proxy route by default, because any signed-in Backstage user could invoke that route directly. Prefer a backend plugin that enforces per-resource permissions and makes upstream requests with minimal scope. If you must inject a credential header in the proxy, restrict methods, routes, headers, and token privileges as tightly as possible.
 
-### 4.3. Kiểm tra quyền đọc theo resource
+### 4.3. Enforcing Per-Resource Read Permissions
 
-Ví dụ: user thuộc nhóm `payments-team` được xem trạng thái workload trong namespace `payments`, còn nhóm khác chỉ xem service public. Backend cần:
+For example, members of `payments-team` may view workload statuses in namespace `payments`, whereas other teams see only public services. The backend must:
 
-1. Xác thực Backstage identity của caller.
-2. Lấy entity/resource reference đã được xác định.
-3. Kiểm tra permission policy hoặc ownership rule.
-4. Chỉ gọi upstream với namespace/project đã được phép.
-5. Lọc field nhạy cảm trước khi trả response.
+1. Authenticate the caller's Backstage identity.
+2. Resolve the target entity/resource reference.
+3. Evaluate the permission policy or ownership rule.
+4. Query the upstream only for authorized namespaces/projects.
+5. Strip sensitive fields before returning the response.
 
-Không cho frontend tự gửi một URL tùy ý rồi backend proxy nguyên URL đó. Điều này có thể biến portal thành open proxy hoặc tạo đường truy cập tới metadata service và endpoint nội bộ không dự kiến.
+Never let the frontend submit an arbitrary URL and have the backend proxy it verbatim. Doing so turns the portal into an open proxy or opens access to metadata services and unintended internal endpoints.
 
-### 4.4. Cache và freshness của status
+### 4.4. Caching and Status Freshness
 
-Status có thể được cache để giảm tải upstream, nhưng phải định nghĩa:
+Statuses can be cached to reduce upstream load, but you must define:
 
-- TTL theo loại dữ liệu.
-- Cách hiển thị thời điểm dữ liệu được đọc gần nhất.
-- Cách refresh thủ công.
-- Cách xử lý upstream timeout hoặc rate limit.
-- Không dùng dữ liệu cache cũ làm bằng chứng cho phép mutation nguy hiểm.
+- TTL per data category.
+- How the last-fetched timestamp is displayed.
+- Manual refresh behavior.
+- Handling of upstream timeouts or rate limits.
+- Never using stale cached data to justify risky mutations.
 
-Ví dụ: trạng thái build có thể cache vài chục giây; trạng thái rollout production cần được đọc mới trước khi quyết định rollback hoặc restart. Nếu upstream lỗi, hiển thị “không xác định/không cập nhật được” cùng thời điểm đọc cuối, không tự suy ra trạng thái healthy.
+For example, build status may be cached for tens of seconds, whereas production rollout status must be fetched fresh before deciding to roll back or restart. If the upstream fails, show "unknown / unable to refresh" alongside the last successful read time rather than assuming healthy state.
 
-## 5. Thiết kế mutation/action có kiểm soát
+## 5. Designing Controlled Mutations/Actions
 
-### 5.1. Authentication và authorization là hai bước khác nhau
+### 5.1. Authentication and Authorization Are Two Separate Steps
 
-Authentication trả lời “request đến từ ai hoặc service nào?”. Authorization trả lời “identity đó được phép thực hiện thao tác nào trên resource nào?”.
+Authentication answers "who or which service sent this request?" Authorization answers "is that identity allowed to perform this operation on this resource?"
 
-Một request có Backstage token hợp lệ chưa chắc được phép restart workload production. Một service token có quyền gọi API Kubernetes cũng không có nghĩa mọi người dùng Backstage đều được sử dụng quyền đó.
+A request carrying a valid Backstage token is not automatically authorized to restart a production workload. Likewise, a service token with Kubernetes API rights does not mean every Backstage user should exercise those rights.
 
-Với mỗi mutation, cần xác định actor, resource, action, scope và policy:
+For every mutation, define the actor, resource, action, scope, and policy:
 
-- Actor: user, service hoặc automation nào khởi tạo thao tác?
-- Resource: Component, repository, cluster, namespace, environment hoặc incident nào bị tác động?
-- Action: restart, deploy, scale, delete, approve hay rotate?
-- Scope: môi trường nào, project nào, số lượng resource nào?
-- Policy: role, group, ownership, change window hoặc approval nào cho phép thao tác?
+- Actor: which user, service, or automation initiated the action?
+- Resource: which Component, repository, cluster, namespace, environment, or incident is affected?
+- Action: restart, deploy, scale, delete, approve, or rotate?
+- Scope: which environment, project, and how many resources?
+- Policy: which role, group, ownership, change window, or approval permits the operation?
 
-### 5.2. Enforce quyền ở backend
+### 5.2. Enforcing Permissions on the Backend
 
-Backstage Permission Framework cho phép plugin khai báo permission và policy trung tâm quyết định ALLOW, DENY hoặc CONDITIONAL. Plugin phải thực sự gọi permission framework ở backend; chỉ cấu hình policy mà endpoint không enforce thì không tạo ra lớp bảo vệ.
+The Backstage Permission Framework lets plugins declare permissions while a central policy returns `ALLOW`, `DENY`, or `CONDITIONAL`. Plugins must actively invoke the permission framework on the backend; configuring a policy without endpoint enforcement provides zero protection.
 
-Không giả định mọi backend endpoint được tự động bảo vệ granular chỉ vì ứng dụng đã cài Permission Framework. Plugin phải khai báo permission, thực hiện authorization check và có policy được cấu hình; nếu thiếu enforcement, route có thể vẫn truy cập được theo mặc định của backend.
+Never assume every backend endpoint automatically gets granular protection simply because the Permission Framework is installed. Plugins must declare permissions, run authorization checks, and be backed by configured policies; without enforcement, routes may remain accessible under backend defaults.
 
-Đối với custom backend plugin:
+For a custom backend plugin:
 
-1. Xác thực request và lấy Backstage identity.
-2. Tạo permission request cho operation/resource.
-3. Gọi permission service để lấy decision.
-4. Nếu DENY, dừng trước khi gọi upstream.
-5. Nếu CONDITIONAL, đánh giá điều kiện trên resource cụ thể.
-6. Chỉ sau khi được phép mới lấy credential và gọi API ngoài.
+1. Authenticate the request and extract the Backstage identity.
+2. Construct a permission request for the operation/resource.
+3. Call the permission service to obtain a decision.
+4. If `DENY`, abort before touching the upstream.
+5. If `CONDITIONAL`, evaluate conditions against the specific resource.
+6. Only once permitted, retrieve credentials and call the external API.
 
-Không dựa vào việc frontend ẩn nút Deploy hoặc Disable action trong menu. Authorization phải chạy ở backend cho cả request từ UI, script hoặc client khác.
+Never rely on hiding a Deploy button or disabling a menu item on the frontend. Authorization must execute on the backend for requests from the UI, scripts, or any other client.
 
-### 5.3. Dùng Scaffolder permission cho action thay đổi
+### 5.3. Using Scaffolder Permissions for Mutating Actions
 
-Scaffolder tích hợp với Permission Framework. Có thể kiểm soát:
+Scaffolder integrates with the Permission Framework. You can control:
 
-- `taskCreatePermission`: ai được tạo task/template.
-- `actionExecutePermission`: ai được chạy action cụ thể.
-- `taskReadPermission`: ai được xem task và log.
-- `taskCancelPermission`: ai được hủy task.
-- `templateStepReadPermission` và `templateParameterReadPermission`: ai được xem step/parameter được gắn tag.
+- `taskCreatePermission`: who can start tasks/templates.
+- `actionExecutePermission`: who can run specific actions.
+- `taskReadPermission`: who can view tasks and logs.
+- `taskCancelPermission`: who can cancel tasks.
+- `templateStepReadPermission` and `templateParameterReadPermission`: who can view tagged steps/parameters.
 
-Ví dụ, chỉ nhóm vận hành production được phép chạy action `acme:deploy:production`; người khác vẫn có thể chạy action deploy staging:
+For instance, only production operators can run `acme:deploy:production`, while others can still run staging deploys:
 
 ```typescript
 import { actionExecutePermission } from '@backstage/plugin-scaffolder-common/alpha';
@@ -258,88 +258,88 @@ if (isPermission(request.permission, actionExecutePermission)) {
 }
 ```
 
-`isProductionOperator` là hàm policy của tổ chức, cần xác định membership/role từ identity source đáng tin cậy. Ví dụ minh họa này cho phép non-operator chạy các action khác nhưng từ chối action production. Policy thực tế cần xử lý cả trường hợp user không có identity hoặc membership chưa tải được.
+`isProductionOperator` is an organization-specific policy helper that must verify membership/roles from a trusted identity source. This example lets non-operators run other actions while blocking the production action. A production policy must also handle cases where a user lacks an identity or membership fails to load.
 
-### 5.4. Tách action đọc và action thay đổi
+### 5.4. Separating Read Actions from Mutating Actions
 
-Đặt tên action thể hiện rõ verb và tác động:
+Name actions to clearly communicate verb and impact:
 
-| Action ID | Tác động |
+| Action ID | Impact |
 | --- | --- |
-| `acme:deploy:getStatus` | Read: lấy trạng thái deployment |
-| `acme:deploy:getLogs` | Read: lấy log deployment |
-| `acme:deploy:plan` | Read/preview: tính kế hoạch thay đổi, không apply |
-| `acme:deploy:apply` | Mutation: triển khai release |
-| `acme:deploy:restart` | Mutation: restart workload |
-| `acme:deploy:rollback` | Mutation: rollback release |
+| `acme:deploy:getStatus` | Read: retrieve deployment status |
+| `acme:deploy:getLogs` | Read: retrieve deployment logs |
+| `acme:deploy:plan` | Read/preview: compute change plan without applying |
+| `acme:deploy:apply` | Mutation: deploy a release |
+| `acme:deploy:restart` | Mutation: restart a workload |
+| `acme:deploy:rollback` | Mutation: roll back a release |
 
-Không dùng một action chung nhận `operation` tùy ý rồi thực hiện bất kỳ lệnh nào dựa trên input người dùng. Action riêng giúp policy giới hạn chính xác, log dễ hiểu và review template rõ ràng.
+Never build a generic action taking an arbitrary `operation` string and running any command from user input. Dedicated actions keep policy rules precise, logs legible, and template reviews clear.
 
-### 5.5. Dùng delegated identity hay service identity?
+### 5.5. Delegated Identity vs. Service Identity
 
-| Mô hình | Ưu điểm | Điều cần kiểm soát |
+| Model | Advantages | Controls required |
 | --- | --- | --- |
-| Delegated user credential | Upstream nhìn thấy actor thật và áp dụng quyền của user | Token scope, consent, expiry, refresh và cách truyền credential an toàn |
-| Backend service credential | Dễ quản lý, phù hợp automation và tác vụ được ủy quyền | Backstage phải enforce policy theo user/resource; service account cần quyền tối thiểu |
+| Delegated user credential | Upstream sees the real actor and applies user permissions | Token scopes, consent, expiry, refresh, and secure credential forwarding |
+| Backend service credential | Easier to manage; suited for automation and delegated tasks | Backstage must enforce per-user/resource policies; service account needs least privilege |
 
-Không giả định custom action luôn chạy bằng quyền cá nhân đã đăng nhập. Nếu action dùng service credential, upstream thường nhìn thấy service identity. Hãy ghi lại initiating user trong audit của Backstage và dùng delegated credential khi cần upstream enforce quyền theo user.
+Do not assume custom actions always execute with the logged-in user's personal permissions. If an action uses a service credential, the upstream sees the service identity. Record the initiating user in Backstage audit logs and use delegated credentials whenever the upstream must enforce per-user access control.
 
-### 5.6. Xác thực lại input và precondition
+### 5.6. Re-Validating Inputs and Preconditions
 
-Trước mutation, backend phải kiểm tra lại:
+Before mutating, the backend must re-verify:
 
-- Resource ID có tồn tại và thuộc đúng project/namespace không?
-- Environment có nằm trong allowlist của action không?
-- User có quyền trên đúng resource và đúng loại operation không?
-- Desired state có hợp lệ và nằm trong quota không?
-- Release/artifact có được phê duyệt và chưa bị thu hồi không?
-- Change request hoặc maintenance window có còn hiệu lực không?
+- Does the resource ID exist and belong to the expected project/namespace?
+- Is the environment in the action's allowlist?
+- Is the user authorized for this exact resource and operation type?
+- Is the desired state valid and within quotas?
+- Is the release/artifact approved and not revoked?
+- Is the change request or maintenance window still valid?
 
-Không tin giá trị owner, namespace, cluster, environment hoặc URL do frontend gửi lên nếu có thể suy ra từ Catalog hay policy server. Validate input ở server và ràng buộc resource bằng định danh đã được kiểm tra.
+Do not trust owner, namespace, cluster, environment, or URL fields submitted by the frontend when they can be derived from the Catalog or policy server. Validate inputs server-side and bind resources using verified identifiers.
 
-## 6. Preview, xác nhận và thực thi
+## 6. Preview, Confirmation, and Execution
 
-### 6.1. Hiển thị trước phạm vi thay đổi
+### 6.1. Showing the Scope of Changes Upfront
 
-Trước khi chạy mutation, portal nên hiển thị:
+Before running a mutation, the portal should present:
 
-- Resource và environment sẽ bị tác động.
-- Desired state và current state.
-- Release/image/config version.
-- Số lượng workload hoặc resource bị ảnh hưởng.
-- Tác động dự kiến, downtime hoặc chi phí nếu có.
-- Người yêu cầu, change ID và approval cần thiết.
+- Affected resource and environment.
+- Desired state and current state.
+- Release, image, or config version.
+- Number of impacted workloads or resources.
+- Expected impact, downtime, or cost if applicable.
+- Requester, change ID, and required approvals.
 
-Preview nên được tạo từ API plan/diff hoặc backend logic chỉ đọc. Không xây preview bằng cách gọi endpoint apply rồi cố gắng rollback.
+Previews should be generated via a read-only plan/diff API or backend logic. Never implement a preview by calling an apply endpoint and attempting to roll back.
 
-### 6.2. Xác nhận thao tác nguy hiểm
+### 6.2. Confirming High-Impact Operations
 
-Với thao tác có tác động lớn, yêu cầu người dùng xác nhận rõ nội dung cụ thể. Ví dụ:
+For high-impact changes, require explicit user confirmation referencing concrete details. Example:
 
 ```text
-Thao tác: Deploy release
+Action: Deploy release
 Service: payment-api
 Environment: production
 Release: payment-api:2.4.0
 Namespace: payments-prod
 Change request: CHG-1842
-Tác động: thay image cho Deployment payment-api
+Impact: replace image for Deployment payment-api
 
-Nhập tên service để xác nhận: payment-api
+Enter service name to confirm: payment-api
 ```
 
-Xác nhận phải gắn với payload đã preview. Nếu người dùng đổi target, release hoặc environment sau khi preview, backend cần tạo preview mới và yêu cầu xác nhận lại.
+Confirmation must be bound to the previewed payload. If the user changes the target, release, or environment after previewing, the backend must generate a fresh preview and require renewed confirmation.
 
-### 6.3. Dry-run phải thật sự không tạo side effect
+### 6.3. Dry-Run Must Truly Produce Zero Side Effects
 
-Scaffolder hỗ trợ dry-run cho custom action khi khai báo `supportsDryRun: true` và xử lý `ctx.isDryRun` trong handler. Khi dry-run:
+Scaffolder supports dry-runs for custom actions when `supportsDryRun: true` is declared and `ctx.isDryRun` is handled. During a dry-run:
 
-- Có thể validate input và gọi API plan/read-only.
-- Có thể trả output mô tả thay đổi dự kiến.
-- Không gọi endpoint create/update/delete/restart/deploy.
-- Không tạo webhook, branch, ticket hoặc resource tạm ở hệ thống đích trừ khi đó là hành vi test đã được thiết kế rõ.
+- You may validate inputs and call read-only/plan APIs.
+- You may emit outputs describing intended changes.
+- Never call create/update/delete/restart/deploy endpoints.
+- Never create webhooks, branches, tickets, or temporary resources in the target system unless explicitly designed as isolated test behavior.
 
-Ví dụ khung custom action:
+Example custom action skeleton:
 
 ```typescript
 export const deployAction = (client: DeployClient) =>
@@ -397,49 +397,49 @@ export const deployAction = (client: DeployClient) =>
   });
 ```
 
-Đây là khung minh họa; `DeployClient` và các kiểu dữ liệu cần được cung cấp theo module thực tế. `changeRequestId` chỉ phù hợp làm idempotency key nếu nó định danh duy nhất một ý định deploy. Nếu một change request bao gồm nhiều service/environment hoặc nhiều lần deploy, hãy tạo operation request ID riêng hoặc ghép key từ change ID, resource, action và attempt đã được kiểm soát. Upstream phải thực sự hỗ trợ idempotency key; nếu không, action cần lưu operation ID/ownership ledger và truy vấn trước khi gửi lại request. Permission cho action phải được enforce bởi Scaffolder policy trước khi handler chạy.
+This is an illustrative skeleton; `DeployClient` and concrete types must be provided by your module. `changeRequestId` works as an idempotency key only if it uniquely identifies a single deployment intent. If one change request spans multiple services, environments, or repeated deploys, generate a dedicated operation request ID or compose the key from controlled change ID, resource, action, and attempt values. The upstream must also genuinely support idempotency keys; otherwise, the action must maintain an operation ID/ownership ledger and query it before retrying. Action permissions must be enforced by Scaffolder policy before the handler runs.
 
-### 6.4. Dry-run không thay thế approval
+### 6.4. Dry-Run Does Not Replace Approval
 
-Dry-run chứng minh action có thể validate hoặc mô phỏng kế hoạch. Nó không chứng minh người dùng có quyền production, change request đã được phê duyệt hoặc trạng thái resource vẫn như lúc preview.
+A dry-run proves the action can validate inputs or simulate a plan. It does not prove the user has production privileges, that the change request is approved, or that resource state remained unchanged since preview.
 
-Trước khi apply, backend cần:
+Before applying, the backend should:
 
-1. Kiểm tra permission lần cuối.
-2. Kiểm tra approval/change ID còn hiệu lực.
-3. Đọc lại current state và so sánh với state đã preview.
-4. Từ chối hoặc yêu cầu preview lại nếu resource đã thay đổi.
-5. Gửi mutation với idempotency key và correlation ID.
+1. Perform a final permission check.
+2. Verify the approval/change ID is still valid.
+3. Re-read current state and compare against the previewed state.
+4. Reject or require re-preview if the resource changed.
+5. Submit the mutation with an idempotency key and correlation ID.
 
-### 6.5. Xử lý operation bất đồng bộ
+### 6.5. Handling Asynchronous Operations
 
-Nhiều hệ thống trả `202 Accepted` hoặc operation ID trước khi deployment hoàn tất. UI nên phân biệt:
+Many systems return `202 Accepted` or an operation ID before deployment finishes. The UI should distinguish:
 
-- `requested`: yêu cầu đã được gửi.
-- `accepted`: upstream đã nhận operation.
-- `running`: operation đang thực thi.
-- `succeeded`: trạng thái đích đã được xác nhận.
-- `failed`: upstream báo lỗi cuối cùng.
-- `unknown`: request timeout hoặc không xác định được kết quả.
+- `requested`: request has been submitted.
+- `accepted`: upstream accepted the operation.
+- `running`: operation is executing.
+- `succeeded`: target state is confirmed.
+- `failed`: upstream reported a terminal failure.
+- `unknown`: request timed out or outcome could not be determined.
 
-Không hiển thị “Deploy thành công” chỉ vì HTTP request trả 200/202. Hãy poll operation status bằng read credential, có deadline, backoff và xử lý rate limit. Nếu timeout, báo “chưa xác định được kết quả” và tra cứu operation trước khi cho phép gửi lại.
+Never display "Deploy succeeded" merely because an HTTP request returned 200 or 202. Poll operation status using read credentials with a deadline, backoff, and rate-limit handling. On timeout, report "outcome unknown" and look up the existing operation before allowing resubmission.
 
-## 7. Audit và truy vết thay đổi
+## 7. Auditing and Change Traceability
 
-### 7.1. Một mutation cần để lại bằng chứng gì?
+### 7.1. What Evidence Must a Mutation Leave Behind?
 
-Audit record nên cho phép trả lời:
+An audit record should answer:
 
-- Ai đã yêu cầu thao tác?
-- Ai hoặc policy nào đã phê duyệt?
-- Thao tác nào đã chạy, trên resource nào và ở environment nào?
-- Giá trị trước và sau thay đổi là gì?
-- Change/ticket/request ID nào liên quan?
-- Upstream operation ID hoặc deployment run ID là gì?
-- Thời điểm yêu cầu, bắt đầu, hoàn tất và kết quả cuối?
-- Nếu thất bại, lỗi thuộc bước nào và có side effect nào đã xảy ra?
+- Who requested the operation?
+- Who or which policy approved it?
+- What action ran, on which resource, and in which environment?
+- What were the values before and after the change?
+- Which change/ticket/request ID was associated?
+- What was the upstream operation ID or deployment run ID?
+- When was it requested, started, completed, and what was the final outcome?
+- If it failed, which step failed and did any side effects occur?
 
-Ví dụ audit record:
+Example audit record:
 
 ```json
 {
@@ -460,91 +460,91 @@ Ví dụ audit record:
 }
 ```
 
-Đây là cấu trúc minh họa. Không ghi bearer token, secret, private key, credential hoặc payload nhạy cảm vào audit. Nếu before/after chứa dữ liệu lớn, lưu reference tới snapshot có access control và retention phù hợp.
+This is an illustrative structure. Never log bearer tokens, secrets, private keys, credentials, or sensitive payloads in audit records. If before/after payloads are large, store a reference to a snapshot with proper access control and retention.
 
-### 7.2. Kết hợp Scaffolder audit với audit upstream
+### 7.2. Combining Scaffolder Audits with Upstream Audits
 
-Scaffolder backend phát audit event cho các hoạt động như tạo task, đọc task, hủy, retry, stream log, dry-run và thực thi task thật. Event `execute` biểu thị khởi tạo/hoàn tất thực thi task thật; event này không phát sinh trong dry-run.
+The Scaffolder backend emits audit events for actions such as task creation, reading, cancellation, retry, log streaming, dry-runs, and real task execution. The `execute` event marks the start/completion of an actual task run; it is not emitted during dry-runs.
 
-Các event của Scaffolder giúp truy vết ai dùng template và task nào được chạy. Tuy nhiên, nếu action gọi API bên ngoài, hãy ghi thêm operation ID và kết quả do upstream trả về. Audit của Scaffolder không tự mô tả đầy đủ mọi thay đổi nghiệp vụ trong Git provider, Kubernetes hoặc cloud.
+Scaffolder events trace who used which template and which task ran. However, when actions call external APIs, also record the upstream operation ID and returned outcome. Scaffolder audits alone do not capture every business change inside Git providers, Kubernetes, or cloud platforms.
 
-### 7.3. Correlation ID xuyên suốt
+### 7.3. End-to-End Correlation IDs
 
-Mỗi mutation nên có correlation ID/request ID để liên kết:
+Every mutation should carry a correlation ID/request ID linking:
 
-- Backstage request hoặc Scaffolder task.
-- Custom action và backend log.
-- Upstream API request.
-- Operation/run/deployment ID.
-- Change-management record.
-- Audit event.
+- The Backstage request or Scaffolder task.
+- Custom action and backend logs.
+- Upstream API requests.
+- Operation/run/deployment IDs.
+- Change-management records.
+- Audit events.
 
-Không dùng tên service hoặc user làm correlation ID vì chúng không duy nhất. Có thể dùng UUID hoặc ID của change request, kèm task ID để phân biệt các lần thử.
+Do not use service names or usernames as correlation IDs because they are not unique. Use a UUID or change request ID combined with a task ID to distinguish attempts.
 
-## 8. Idempotency, retry và compensation
+## 8. Idempotency, Retries, and Compensation
 
-### 8.1. Vì sao mutation cần idempotent?
+### 8.1. Why Must Mutations Be Idempotent?
 
-Request có thể timeout sau khi upstream đã thực hiện thay đổi nhưng response bị mất. Worker có thể restart, task có thể retry hoặc người dùng bấm lại do không thấy phản hồi. Nếu mỗi lần gọi đều tạo thêm resource hoặc restart lại workload, cùng một ý định có thể tạo nhiều side effect.
+Requests can time out after the upstream has already executed the change while the response is lost. Workers can restart, tasks can retry, or users can click again if no feedback appears. If every call provisions another resource or restarts the workload again, a single intent can trigger multiple side effects.
 
-Hãy thiết kế:
+Design for:
 
-- Idempotency key ổn định cho cùng một operation.
-- Operation ID được lưu để truy vấn kết quả.
-- Kiểm tra trạng thái hiện tại trước khi gửi lại mutation.
-- Ràng buộc uniqueness hoặc conditional update ở upstream khi có thể.
-- Checkpoint cho Scaffolder action nếu task recovery được bật.
+- A stable idempotency key for the same operation.
+- Persisting the operation ID to query outcomes.
+- Checking current state before re-sending a mutation.
+- Uniqueness constraints or conditional updates on the upstream where supported.
+- Checkpoints in Scaffolder actions when task recovery is enabled.
 
-Idempotency key cần có scope rõ ràng, ví dụ một change request + resource + action. Không dùng lại key cho hai thao tác khác nhau chỉ vì cùng một service.
+An idempotency key must have a clear scope, such as a change request + resource + action. Never reuse keys across distinct operations just because they target the same service.
 
-### 8.2. Không retry mù quáng
+### 8.2. Avoid Blind Retries
 
-Trước khi retry:
+Before retrying:
 
-1. Tra cứu operation ID hoặc idempotency key.
-2. Đọc trạng thái resource ở upstream.
-3. Xác định lần gọi trước đã thành công, đang chạy, thất bại hay chưa rõ.
-4. Chỉ gửi lại nếu upstream xác nhận chưa thực hiện hoặc operation có semantics idempotent.
+1. Look up the operation ID or idempotency key.
+2. Read the resource state at the upstream.
+3. Determine whether the previous attempt succeeded, is still running, failed, or is unknown.
+4. Re-send only if the upstream confirms it has not executed or the operation has idempotent semantics.
 
-Retry lỗi network, HTTP 429 hoặc 5xx có thể phù hợp với backoff. Lỗi 400/401/403 thường cần sửa input hoặc credential; không nên retry vô hạn.
+Retrying network errors, HTTP 429, or 5xx with backoff can be appropriate. Errors like 400/401/403 usually require fixing inputs or credentials; never retry them indefinitely.
 
-### 8.3. Tách trạng thái task khỏi trạng thái hệ thống đích
+### 8.3. Separating Task Status from Target System Status
 
-Scaffolder task `completed` chỉ có nghĩa các step đã chạy xong theo logic của template. Nó không tự chứng minh Deployment đã Ready hoặc pipeline đã thành công. Ngược lại, task `failed` không có nghĩa upstream chưa tạo resource.
+A `completed` Scaffolder task only means template steps finished running per template logic. It does not prove a Deployment is Ready or a pipeline succeeded. Conversely, a `failed` task does not guarantee the upstream did not create resources.
 
-Sau mutation, luôn đọc trạng thái từ hệ thống đích. Nếu task thất bại sau khi side effect đã xảy ra, cần tiếp tục theo dõi operation hoặc chạy compensation/reconciliation phù hợp.
+After a mutation, always read state back from the target system. If a task fails after side effects have occurred, continue tracking the operation or run appropriate compensation/reconciliation.
 
-### 8.4. Compensation phải có giới hạn
+### 8.4. Compensation Must Have Clear Boundaries
 
-Không phải mọi mutation đều có thể rollback. Với operation có thể bù trừ:
+Not all mutations can be rolled back. For operations that support compensation:
 
-- Chỉ rollback resource do task hiện tại tạo/thay đổi.
-- Lưu revision hoặc state trước khi apply.
-- Thực hiện compensation theo thứ tự ngược với dependency.
-- Thiết kế compensation idempotent.
-- Ghi lại từng bước rollback thành công/thất bại.
+- Roll back only resources created or modified by the current task.
+- Capture revisions or pre-apply state beforehand.
+- Execute compensation in reverse dependency order.
+- Make compensation steps idempotent.
+- Log the success or failure of each rollback step.
 
-Không tự động xóa resource dùng chung hoặc xóa deployment chỉ vì bước sau thất bại. Nếu không thể xác minh ownership hoặc trạng thái cuối, đánh dấu kết quả `unknown` và chuyển sang reconciliation.
+Never automatically delete shared resources or delete an active deployment solely because a downstream step failed. If ownership or final state cannot be confirmed, mark the outcome `unknown` and escalate to reconciliation.
 
-## 9. Ví dụ tích hợp status và deploy
+## 9. Example Integrating Status and Deployment
 
-### 9.1. Tách API đọc status khỏi API deploy
+### 9.1. Separating Status-Read APIs from Deploy APIs
 
-Giả sử portal cần hiển thị deployment status và cho phép operator deploy release mới:
+Suppose the portal displays deployment status and lets operators deploy new releases:
 
-| Backend route/action | Tác động | Kiểm soát |
+| Backend route/action | Impact | Controls |
 | --- | --- | --- |
-| `GET /deployment-status/:service` | Đọc status | Read permission, read-only credential, lọc response |
-| `GET /deployment-operations/:id` | Poll operation | Read permission và kiểm tra caller được xem operation |
-| `POST /deployment-plan` | Tính preview | Không side effect, validate target |
-| `POST /deployment-operations` | Bắt đầu deploy | Production permission, approval, idempotency, audit |
-| `POST /deployment-operations/:id/cancel` | Hủy deploy | Cancel permission và kiểm tra trạng thái operation |
+| `GET /deployment-status/:service` | Read status | Read permission, read-only credential, response filtering |
+| `GET /deployment-operations/:id` | Poll operation | Read permission and check caller may view operation |
+| `POST /deployment-plan` | Compute preview | Zero side effects, validate target |
+| `POST /deployment-operations` | Start deploy | Production permission, approval, idempotency, audit |
+| `POST /deployment-operations/:id/cancel` | Cancel deploy | Cancel permission and operation state check |
 
-Đừng dùng một route `/deployment` có thể đọc hoặc thay đổi dựa trên query parameter tùy ý. Route/action riêng giúp policy và audit dễ kiểm tra.
+Never expose a single `/deployment` route that reads or mutates based on an arbitrary query parameter. Separate routes/actions make policies and audits straightforward to verify.
 
-### 9.2. Template Scaffolder minh họa
+### 9.2. Illustrative Scaffolder Template
 
-Template có thể yêu cầu thông tin release và môi trường, sau đó chạy action preview và action apply. Các action có tiền tố `acme:` là custom action do tổ chức triển khai và đăng ký ở backend:
+A template can collect release and environment details, then run preview and apply actions. Actions prefixed with `acme:` are custom actions implemented and registered by your organization on the backend:
 
 ```yaml
 apiVersion: scaffolder.backstage.io/v1beta3
@@ -552,7 +552,7 @@ kind: Template
 metadata:
   name: deploy-service
   title: Deploy service
-  description: Preview và triển khai một release đã được phê duyệt.
+  description: Preview and deploy an approved release.
 spec:
   owner: group:default/platform-team
   type: service
@@ -615,140 +615,140 @@ spec:
         environment: ${{ parameters.environment }}
 ```
 
-Đây là ví dụ cấu trúc, không phải template có thể chạy ngay. Cần triển khai các custom action, schema, credential và permission policy tương ứng. Step preview chỉ đọc/plan. Step production phải bị giới hạn bằng `actionExecutePermission`; không dựa vào việc người dùng chọn `environment: production` trong form.
+This is a structural example, not a runnable template out of the box. Corresponding custom actions, schemas, credentials, and permission policies must be implemented. The preview step only reads/plans. The production step must be guarded by `actionExecutePermission`; never rely on the user selecting `environment: production` in the form.
 
-Nếu cần bước approval thủ công, hãy tích hợp hệ thống change-management hoặc cơ chế approval phù hợp. Không coi một parameter do người dùng tự nhập như `changeRequestId` là bằng chứng approval; backend phải tra cứu và xác minh change record ở hệ thống có thẩm quyền.
+If manual approval is needed, integrate your change-management system or a proper approval workflow. Never treat a user-entered form parameter like `changeRequestId` as proof of approval; the backend must look up and verify the change record in the authoritative system.
 
-### 9.3. Trình tự thực thi an toàn
+### 9.3. Safe Execution Sequence
 
-Một lần deploy production có thể đi theo trình tự:
+A production deployment can follow this sequence:
 
-1. User mở Component và xem deployment status hiện tại.
-2. User chọn release và yêu cầu preview.
-3. Backend xác minh release artifact, target environment và change request.
-4. Portal hiển thị diff/tác động dự kiến.
-5. User xác nhận thao tác.
-6. Permission policy kiểm tra user được chạy action production.
-7. Backend đọc lại current state, kiểm tra approval còn hiệu lực và gửi mutation với idempotency key.
-8. Upstream trả operation ID; Backstage ghi audit event.
-9. Portal poll status bằng read endpoint đến trạng thái terminal.
-10. Chỉ hiển thị thành công khi deployment đạt trạng thái mong đợi.
+1. User opens the Component and views current deployment status.
+2. User selects a release and requests a preview.
+3. Backend verifies the release artifact, target environment, and change request.
+4. Portal displays the diff and expected impact.
+5. User confirms the operation.
+6. Permission policy verifies the user is allowed to execute the production action.
+7. Backend re-reads current state, verifies the approval is still valid, and sends the mutation with an idempotency key.
+8. Upstream returns an operation ID; Backstage records an audit event.
+9. Portal polls status through a read endpoint until a terminal state is reached.
+10. Success is shown only once the deployment reaches the expected state.
 
-## 10. Bảo mật và vận hành
+## 10. Security and Operations
 
-### 10.1. Least privilege và tách credential
+### 10.1. Least Privilege and Credential Separation
 
-- Tách read credential khỏi mutation credential.
-- Tách credential staging khỏi production.
-- Dùng service identity riêng theo hệ thống hoặc nhóm action.
-- Hạn chế scope theo resource, namespace, repository và operation.
-- Ưu tiên token ngắn hạn/workload identity nếu upstream hỗ trợ.
-- Không dùng token admin toàn tổ chức cho plugin chỉ cần đọc status.
+- Separate read credentials from mutation credentials.
+- Separate staging credentials from production credentials.
+- Use dedicated service identities per system or action group.
+- Restrict scopes by resource, namespace, repository, and operation.
+- Prefer short-lived tokens or workload identity where supported upstream.
+- Never use an organization-wide admin token for a plugin that only reads status.
 
-### 10.2. Bảo vệ proxy và backend route
+### 10.2. Protecting Proxy and Backend Routes
 
-- Không cấu hình proxy thành open proxy nhận target URL tùy ý.
-- Với status route, giới hạn `allowedMethods` ở `GET` nếu phù hợp.
-- Không đặt `dangerously-allow-unauthenticated` cho endpoint nội bộ cần bảo vệ.
-- Tránh tiêm Authorization header có quyền rộng vào proxy route mà nhiều người dùng có thể gọi.
-- Dùng backend plugin khi cần permission theo user/resource hoặc cần biến đổi request trước khi gửi upstream.
-- Kiểm tra path, query, header và response size để tránh SSRF, header leakage và log injection.
+- Never configure the proxy as an open proxy accepting arbitrary target URLs.
+- For status routes, restrict `allowedMethods` to `GET` where appropriate.
+- Never set `dangerously-allow-unauthenticated` on internal endpoints requiring protection.
+- Avoid injecting broad `Authorization` headers into proxy routes callable by many users.
+- Use a backend plugin when per-user/resource permissions or request transformations before calling upstream are needed.
+- Validate paths, queries, headers, and response sizes to prevent SSRF, header leakage, and log injection.
 
-### 10.3. Kiểm soát đầu vào và output
+### 10.3. Input and Output Controls
 
-- Validate resource identifier và environment theo allowlist.
-- Không cho phép arbitrary shell command hoặc arbitrary URL từ template input.
-- Giới hạn độ dài, số lượng và phạm vi mutation.
-- Redact secret và thông tin nhạy cảm trong log/output.
-- Không trả raw upstream error chứa token, internal endpoint hoặc stack trace cho frontend.
-- Đặt timeout và giới hạn kích thước response.
+- Validate resource identifiers and environments against allowlists.
+- Disallow arbitrary shell commands or arbitrary URLs from template inputs.
+- Bound length, count, and scope of mutations.
+- Redact secrets and sensitive information from logs and outputs.
+- Never return raw upstream errors containing tokens, internal endpoints, or stack traces to the frontend.
+- Enforce timeouts and response size limits.
 
-### 10.4. Approval và separation of duties
+### 10.4. Approval and Separation of Duties
 
-Với production mutation có rủi ro cao, cân nhắc:
+For high-risk production mutations, consider:
 
-- Người tạo change request không phải người duyệt cuối.
-- Approval theo owner/on-call/operations group.
-- Maintenance window và freeze period.
-- Giới hạn số replica hoặc số resource có thể thay đổi trong một lần.
-- Break-glass flow có lý do, thời hạn và audit riêng.
+- The requester of a change cannot be the final approver.
+- Approvals scoped to owner, on-call, or operations groups.
+- Maintenance windows and freeze periods.
+- Limits on how many replicas or resources can change in one operation.
+- Break-glass flows with justification, expiration, and dedicated auditing.
 
-Backstage có thể hiển thị và khởi chạy workflow, nhưng policy approval có thể nằm ở hệ thống change-management. Hãy xác định hệ thống nào là nguồn có thẩm quyền cho quyết định phê duyệt.
+Backstage can present and trigger workflows, while approval policies may live in a change-management system. Clearly establish which system is the authority for approval decisions.
 
-## 11. Kiểm thử và ma trận xác minh
+## 11. Testing and Verification Matrix
 
-### 11.1. Kiểm thử luồng read/status
+### 11.1. Testing Read/Status Flows
 
-| Trường hợp | Kết quả mong đợi |
+| Case | Expected result |
 | --- | --- |
-| User không có quyền xem resource | Backend trả DENY/403 trước khi gọi upstream |
-| Token chỉ có quyền đọc | Status trả dữ liệu; mutation bị upstream từ chối |
-| Upstream timeout | UI hiển thị trạng thái không xác định và thời điểm đọc cuối |
-| Upstream trả log chứa secret | Backend redacts dữ liệu trước khi trả |
-| Proxy nhận POST trên route status | Request bị từ chối bởi `allowedMethods` |
-| Frontend gửi URL ngoài allowlist | Backend từ chối, không proxy tùy ý |
+| User lacks permission to view resource | Backend returns DENY/403 before calling upstream |
+| Read-only token | Status returns data; mutation is rejected by upstream |
+| Upstream timeout | UI displays unknown status and last read timestamp |
+| Upstream returns logs containing secrets | Backend redacts data before returning |
+| Proxy receives `POST` on status route | Request rejected by `allowedMethods` |
+| Frontend sends URL outside allowlist | Backend rejects; does not proxy arbitrarily |
 
-### 11.2. Kiểm thử mutation/action
+### 11.2. Testing Mutation/Action Flows
 
-| Trường hợp | Kết quả mong đợi |
+| Case | Expected result |
 | --- | --- |
-| User không có production permission | Action bị từ chối, upstream không nhận request |
-| Change request không tồn tại/chưa approved | Mutation không được gửi |
-| Dry-run | Có preview, không có side effect |
-| Input target bị sửa sau preview | Backend yêu cầu preview/xác nhận lại |
-| Upstream trả 202 | UI hiển thị accepted/running, chưa báo thành công |
-| Request timeout sau khi upstream đã tạo operation | Tra cứu idempotency key/operation ID trước retry |
-| Retry cùng operation key | Không tạo side effect trùng |
-| Audit sink tạm thời lỗi | Theo policy: buffer/retry hoặc fail closed cho action nhạy cảm |
-| Compensation thất bại | Task vẫn báo lỗi và ghi resource cần reconciliation |
+| User lacks production permission | Action denied; upstream receives no request |
+| Change request missing or unapproved | Mutation is not sent |
+| Dry-run | Preview produced with zero side effects |
+| Target input modified after preview | Backend requires fresh preview/confirmation |
+| Upstream returns 202 | UI shows accepted/running, not success |
+| Request times out after upstream created operation | Looks up idempotency key/operation ID before retrying |
+| Retry with same operation key | Does not create duplicate side effects |
+| Audit sink temporarily unavailable | Per policy: buffer/retry or fail closed for sensitive actions |
+| Compensation fails | Task reports failure and flags resources needing reconciliation |
 
-### 11.3. Kiểm thử quyền và audit
+### 11.3. Testing Permissions and Audits
 
-- Thử gọi backend route trực tiếp, bỏ qua frontend.
-- Thử user thuộc nhóm khác và user không có identity.
-- Thử resource ngoài namespace/repository được cấp.
-- Thử token hết hạn hoặc sai audience.
-- Kiểm tra audit có actor, resource, action, operation ID, change ID và outcome.
-- Xác minh log không chứa token, secret hoặc payload nhạy cảm.
+- Call backend routes directly, bypassing the frontend.
+- Test with users in different groups and users without identities.
+- Test with resources outside authorized namespaces/repositories.
+- Test with expired tokens or wrong audiences.
+- Confirm audit records include actor, resource, action, operation ID, change ID, and outcome.
+- Verify logs contain no tokens, secrets, or sensitive payloads.
 
-Với mutation production, dùng sandbox account/project/namespace trong integration test. Không thử delete, restart hoặc rotate trên resource production chỉ để xác nhận permission.
+For production mutations, use a sandbox account, project, or namespace in integration tests. Never test delete, restart, or rotate against real production resources just to verify permissions.
 
 ## 12. Troubleshooting
 
-| Hiện tượng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible cause | Resolution |
 | --- | --- | --- |
-| Status API trả 401 | Thiếu Backstage credential hoặc upstream token hết hạn | Kiểm tra auth flow và credential provider |
-| User đăng nhập được nhưng xem resource bị 403 | Authentication thành công nhưng thiếu read permission | Kiểm tra permission policy và resource ownership |
-| Mọi user đều có thể gọi mutation | Backend route không enforce permission | Thêm permission check ở server và giới hạn upstream credential |
-| Proxy status route vẫn nhận POST | Chưa cấu hình `allowedMethods` hoặc route khác đang mở | Kiểm tra proxy endpoint và path mapping |
-| Frontend thấy dữ liệu nhưng upstream ghi nhận service account | Backend dùng shared credential | Ghi actor trong audit; dùng delegated credential nếu cần upstream identity |
-| Nút Deploy ẩn nhưng API vẫn chạy được | Chỉ ẩn UI, không enforce backend | Kiểm tra `actionExecutePermission`/backend route |
-| Dry-run vẫn tạo resource | Custom action không kiểm tra `ctx.isDryRun` hoặc đánh dấu hỗ trợ sai | Thêm nhánh dry-run trước mọi mutation và test side effect |
-| Deploy chạy hai lần | Retry không idempotent hoặc mất operation ID | Dùng idempotency key, checkpoint và read-before-retry |
-| Task completed nhưng deployment chưa Ready | Chỉ kiểm tra request accepted | Poll trạng thái target và xác nhận condition cuối |
-| Không tìm thấy audit record | Chỉ ghi log frontend hoặc không nối Scaffolder/upstream audit | Ghi audit ở backend và truyền correlation ID |
-| Người dùng không xem được task của người khác | Task read policy giới hạn theo creator | Điều chỉnh `taskReadPermission` theo vai trò cần thiết |
-| Mutation bị upstream từ chối dù Backstage cho phép | Upstream policy/token scope khác Backstage policy | Đồng bộ policy, scope credential và error mapping |
+| Status API returns 401 | Missing Backstage credentials or expired upstream token | Check auth flow and credential provider |
+| Signed-in user gets 403 viewing resource | Authentication succeeded, but read permission is missing | Check permission policy and resource ownership |
+| Any user can call mutation | Backend route does not enforce permissions | Add server-side permission checks and narrow upstream credentials |
+| Proxy status route still accepts `POST` | `allowedMethods` unconfigured or another route is open | Check proxy endpoint and path mapping |
+| Frontend shows data, upstream logs service account | Backend uses a shared credential | Log the actor in audits; use delegated credentials if upstream identity is needed |
+| Deploy button hidden, API still works | Only UI hidden, no backend enforcement | Check `actionExecutePermission`/backend route |
+| Dry-run still creates resources | Custom action ignores `ctx.isDryRun` or declares support inaccurately | Add dry-run branch before any mutation and test for side effects |
+| Deploy runs twice | Non-idempotent retry or lost operation ID | Use idempotency keys, checkpoints, and read-before-retry |
+| Task completed, deployment not Ready | Only checked that request was accepted | Poll target status and confirm final conditions |
+| Audit record missing | Logged only in frontend or Scaffolder/upstream audits unlinked | Log audits on backend and propagate correlation IDs |
+| Users cannot view others' tasks | Task read policy restricted to creator | Adjust `taskReadPermission` for required roles |
+| Mutation rejected upstream despite Backstage allowing | Upstream policy/token scope differs from Backstage policy | Align policies, credential scopes, and error mapping |
 
-## 13. Bài tập thực hành
+## 13. Hands-On Exercise
 
-Một Backstage portal tích hợp Git provider, CI/CD và Kubernetes cho service `orders-api`. Developer cần xem trạng thái pipeline và deployment; nhóm vận hành được phép restart staging; chỉ nhóm production operator được deploy production.
+A Backstage portal integrates a Git provider, CI/CD, and Kubernetes for service `orders-api`. Developers need to view pipeline and deployment statuses; the operations team may restart staging; only production operators may deploy to production.
 
-Hãy thiết kế:
+Design:
 
-1. Danh sách read/status và mutation/action cho ba hệ thống.
-2. Một proxy endpoint chỉ đọc pipeline/deployment status, giới hạn method và credential.
-3. Backend permission rule cho phép user xem đúng resource thuộc nhóm của họ.
-4. Hai Scaffolder action riêng: `acme:deploy:getStatus` và `acme:deploy:production`.
-5. Permission policy giới hạn production action theo group.
-6. Preview/dry-run và bước xác nhận gắn với change request.
-7. Idempotency key, operation ID và polling trạng thái sau deploy.
-8. Audit record chứa actor, resource, release, change ID và kết quả.
-9. Test case cho direct API call, dry-run, retry, timeout và permission denial.
+1. A list of read/status and mutation/action operations across all three systems.
+2. A proxy endpoint strictly for reading pipeline/deployment status with method and credential restrictions.
+3. A backend permission rule allowing users to view only resources owned by their group.
+4. Two separate Scaffolder actions: `acme:deploy:getStatus` and `acme:deploy:production`.
+5. A permission policy restricting the production action by group.
+6. A preview/dry-run and confirmation step tied to a change request.
+7. An idempotency key, operation ID, and post-deploy status polling flow.
+8. An audit record containing actor, resource, release, change ID, and outcome.
+9. Test cases covering direct API calls, dry-run, retry, timeout, and permission denial.
 
-**Tiêu chí hoàn thành:** luồng đọc chỉ có quyền đọc; mutation bị enforce ở backend; người dùng chỉ thực hiện được action trên resource/environment được cấp; dry-run không tạo side effect; retry không lặp thao tác; kết quả được xác nhận từ upstream và có audit truy vết.
+**Completion criteria:** read flows hold read-only privileges; mutations are enforced on the backend; users can run actions only on authorized resources/environments; dry-runs produce zero side effects; retries do not duplicate operations; outcomes are confirmed from upstream; and audit trails are complete.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
 - [Backstage – Permissions Overview](https://backstage.io/docs/permissions/overview/)
 - [Backstage – Getting Started with Permissions](https://backstage.io/docs/permissions/getting-started/)

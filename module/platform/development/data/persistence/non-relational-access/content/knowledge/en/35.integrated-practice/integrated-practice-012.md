@@ -1,21 +1,21 @@
-# Chuyển đổi một phiên bản dữ liệu và kiểm chứng phục hồi
+# Migrating a Data Version and Verifying Recovery
 
-## Mục tiêu thực hành
+## Practice Objectives
 
-Một lần đổi tên trường hoặc đổi đơn vị có thể làm ứng dụng đọc sai dữ liệu dù mọi câu lệnh ghi đều thành công. Rủi ro còn tăng khi phiên bản Java cũ và mới cùng chạy, tác vụ chuyển đổi bị ngắt giữa chừng hoặc bản sao lưu chưa từng được thử phục hồi.
+Renaming a field or changing units can cause an application to misread data even when every write succeeds. Risk climbs when old and new Java versions run concurrently, migration jobs crash mid-way, or backups have never actually been restore-tested.
 
-Bài thực hành tổng hợp này chuyển dữ liệu phiên học từ schema v1 sang v2. Ta dùng MongoDB để minh họa converter Java và cập nhật có điều kiện, đồng thời đối chiếu các điểm khác biệt khi dữ liệu nằm trong Redis, Cassandra hoặc Neo4j.
+This integrated lab migrates learning session data from schema v1 to v2. We use MongoDB to demonstrate Java converters and conditional updates, while comparing key differences for Redis, Cassandra, and Neo4j.
 
-Kết quả cần đạt gồm hai phần độc lập:
+Completion requires two independent outcomes:
 
-- Dữ liệu đã chuyển đổi đúng nghĩa nghiệp vụ và ứng dụng tiếp tục đọc/ghi được.
-- Một môi trường tách biệt đã phục hồi từ bản sao lưu và tái dựng được dữ liệu đến mốc mục tiêu đã công bố.
+- Migrated data preserves business semantics and the application continues reading and writing safely.
+- An isolated environment restores from backup and reconstructs data up to the published target watermark.
 
-Việc có tệp backup hoặc nhận được thông báo “migration completed” chưa chứng minh cả hai kết quả này.
+Possessing backup files or seeing a "migration completed" log proves neither outcome.
 
-## 1. Tình huống và hợp đồng dữ liệu
+## 1. Scenario and Data Contract
 
-Ứng dụng lưu phiên học với thời điểm bắt đầu và thời lượng. Schema cũ dùng chuỗi thời gian có offset và số giây nguyên; schema mới dùng Unix epoch mili giây và thời lượng mili giây.
+The application stores learning sessions with start time and duration. The old schema uses offset timestamp strings and integer seconds; the new schema uses Unix epoch milliseconds and millisecond durations.
 
 ### 1.1. Schema v1
 
@@ -30,11 +30,11 @@ Việc có tệp backup hoặc nhận được thông báo “migration complete
 }
 ```
 
-Trong MongoDB, ví dụ yêu cầu `revision` được lưu dạng số nguyên 64 bit; cách hiển thị JSON không thể hiện toàn bộ kiểu BSON. `durationSeconds` có thể là Int32 hoặc Int64 nhưng phải là số nguyên trong khoảng 0 đến 86.400.
+In MongoDB, the lab requires storing `revision` as a 64-bit integer; JSON syntax does not display full BSON types. `durationSeconds` can be Int32 or Int64, constrained to integers between 0 and 86,400.
 
-Chuỗi `startedAt` phải có offset rõ ràng và chỉ biểu diễn thời gian chính xác đến mili giây. Giá trị thiếu offset hoặc có phần nhỏ hơn mili giây không được âm thầm đoán hoặc làm tròn.
+`startedAt` strings must carry an explicit offset and sub-second precision no finer than milliseconds. Missing offsets or sub-millisecond fractions must never be silently guessed or rounded.
 
-### 1.2. Schema v2 trong giai đoạn chuyển tiếp
+### 1.2. Schema v2 During Transition
 
 ```json
 {
@@ -49,107 +49,107 @@ Chuỗi `startedAt` phải có offset rõ ràng và chỉ biểu diễn thời g
 }
 ```
 
-Các trường cũ được giữ tạm trong giai đoạn mở rộng tương thích. Hai trường mới dùng Int64. Thời điểm epoch trong ví dụ tương ứng cùng một thời điểm với chuỗi có offset, không phải giá trị giờ địa phương được gắn nhầm UTC.
+Old fields remain temporarily during the compatibility expansion phase. Both new fields use Int64. The epoch timestamp matches the exact instant of the offset string, not a local clock value mistakenly tagged as UTC.
 
-Quy tắc chuyển:
+Conversion rules:
 
 ```text
 durationMillis = durationSeconds × 1000
-startedAtEpochMs = Instant tương ứng với startedAt, tính theo mili giây Unix
+startedAtEpochMs = Instant corresponding to startedAt, in Unix milliseconds
 ```
 
-Việc chuẩn hóa giữ nguyên **thời điểm thực tế**, không nhất thiết giữ cách biểu diễn offset ban đầu. Nếu offset gốc có ý nghĩa nghiệp vụ riêng, phải lưu nó vào một trường riêng thay vì loại bỏ thông tin đó.
+Normalization preserves the **actual instant in time**, not necessarily the original offset formatting. If the original offset carries independent business meaning, preserve it in a dedicated field instead of discarding it.
 
-### 1.3. Hai loại version có vai trò khác nhau
+### 1.3. Two Version Fields with Distinct Roles
 
-| Trường | Vai trò |
+| Field | Role |
 |---|---|
-| `schemaVersion` | Cách diễn giải cấu trúc và đơn vị của dữ liệu |
-| `revision` | Phiên bản trạng thái dùng để phát hiện thay đổi đồng thời |
+| `schemaVersion` | How structure and units of the data are interpreted |
+| `revision` | State version used to detect concurrent modifications |
 
-Hai bản ghi cùng schema v1 vẫn có revision khác nhau. Migration không được dùng mỗi điều kiện `schemaVersion = 1` để mặc định rằng không có writer nào sửa các giá trị vừa đọc.
+Two records on schema v1 can still hold different revisions. Migrations must never filter solely on `schemaVersion = 1` assuming no concurrent writer modified values after the read.
 
-Các định danh và tenant phải giữ nguyên. Chuyển schema không phải lý do tạo lại `_id` hoặc gộp dữ liệu của các tenant.
+Identifiers and tenants must remain untouched. Schema upgrades are no reason to regenerate `_id` or merge data across tenants.
 
-## 2. Xác định điều kiện thành công và mốc phục hồi
+## 2. Define Success Criteria and Recovery Watermarks
 
-Trước khi viết converter, thống nhất các tiêu chí:
+Before writing converters, agree on criteria:
 
-1. Mọi bản ghi hợp lệ trong phạm vi được chọn đều đọc được bằng reader v2.
-2. Các giá trị nghiệp vụ trước và sau tương đương theo quy tắc đã công bố.
-3. Bản ghi không hợp lệ được phân loại; không điền giá trị mặc định để che lỗi.
-4. Không ghi đè thay đổi của ứng dụng đang chạy.
-5. Chạy lại tác vụ không nhân đôi dữ liệu hoặc nhân thời lượng thêm một lần nữa.
-6. Có thể khôi phục bản sao lưu vào một đích tách biệt và chạy ứng dụng đọc được dữ liệu đó.
-7. Biết rõ có phục hồi được các ghi phát sinh sau backup hay không, đến mốc nào và với độ trễ bao nhiêu.
+1. Every valid record in scope is readable by the v2 reader.
+2. Pre- and post-migration business values match published equivalence rules.
+3. Invalid records are classified explicitly; never inject defaults to mask corrupt data.
+4. Active application writes are never overwritten.
+5. Re-running the job never duplicates data or multiplies durations again.
+6. Backups restore cleanly into an isolated target where the app can read them.
+7. Know clearly whether post-backup writes can be recovered, up to which watermark, and within what lag.
 
-### Ví dụ mục tiêu cho phòng thực hành
+### Illustrative Lab Targets
 
-- Dữ liệu gồm 10.000 phiên học có định danh ổn định, một phần cố ý sai định dạng.
-- Mục tiêu chuyển đổi là các bản ghi hợp lệ; số bản ghi lỗi phải khớp danh sách lý do.
-- Giai đoạn diễn tập backup đầu tiên tạm dừng writer để có một mốc `T0` dễ kiểm chứng.
-- Sau `T0`, một tập thao tác nghiệp vụ được ghi vào nhật ký bền vững độc lập và được dùng cho bước replay.
-- Mục tiêu phục hồi là mốc `T1` cuối tập thao tác này, không chỉ trạng thái ở `T0`.
+- Dataset of 10,000 learning sessions with stable IDs, including intentionally malformed entries.
+- Migration covers valid records; invalid record counts must match explicit reason lists.
+- The first backup rehearsal pauses writers to create a clean verifiable watermark `T0`.
+- After `T0`, a set of business operations is recorded in an independent durable log for replay.
+- Recovery target is watermark `T1` at the end of those operations, not merely state at `T0`.
 
-Đây là cách làm đơn giản cho bài học. Backup online trong production cần cơ chế nhất quán và mốc log tương ứng do công cụ, topology và quy trình triển khai hỗ trợ. Một thời gian trên đồng hồ hoặc thao tác copy tùy ý thư mục dữ liệu không tự tạo ra mốc phục hồi nhất quán.
+This keeps the lab manageable. Online production backups require consistency mechanisms and matching log positions supported by your tooling, topology, and procedures. Wall-clock timestamps or ad-hoc copying of open data directories do not create consistent recovery points.
 
-## 3. Lập bản đồ tương thích trước khi chuyển dữ liệu
+## 3. Map Compatibility Before Moving Data
 
-Một chiến lược thực tế là **mở rộng, chuyển đổi, rồi thu gọn**.
+A practical strategy is **expand, migrate, and contract**.
 
-| Giai đoạn | Reader | Writer | Dữ liệu |
+| Phase | Reader | Writer | Data |
 |---|---|---|---|
-| Ban đầu | Chỉ v1 | Chỉ v1 | v1 |
-| Bản ứng dụng cầu nối | Đọc v1 và v2 | Ghi v2, giữ trường v1 đồng bộ trong cửa sổ rollback | Có thể trộn v1/v2 |
-| Chạy migration | Đọc v1 và v2 | Như bản cầu nối | v1 giảm dần |
-| Xác minh và theo dõi | Ưu tiên v2, vẫn hỗ trợ v1 theo chính sách | Ghi v2 tương thích | v2, trường cũ còn giữ |
-| Thu gọn | Reader tối thiểu được hỗ trợ đọc được v2 | Chỉ ghi hợp đồng v2 chính thức | Có thể bỏ trường v1 |
+| Initial | v1 only | v1 only | v1 |
+| Bridge release | Reads v1 and v2 | Writes v2, keeps v1 fields synced during rollback window | Mixed v1/v2 |
+| Migration running | Reads v1 and v2 | Same as bridge | v1 shrinks |
+| Verify and monitor | Prefers v2, still supports v1 per policy | Writes compatible v2 | v2, legacy fields retained |
+| Contract | Minimum supported reader handles v2 | Writes official v2 contract only | Legacy v1 fields removable |
 
-Phải đưa toàn bộ writer sang hợp đồng cầu nối trước khi chuyển dữ liệu trên diện rộng. Một instance cũ vẫn ghi mỗi trường v1 có thể tạo cặp trường cũ/mới không còn đồng bộ hoặc đưa dữ liệu quay về hình thức cũ.
+Roll out all writers onto the bridge contract before migrating widely. A lingering old instance writing only v1 fields can leave legacy/new pairs out of sync or revert records to old formats.
 
-### 3.1. Chọn rõ nguồn sự thật trong giai đoạn hai định dạng
+### 3.1. Pick a Clear Source of Truth During Dual-Format Phase
 
-Khi `schemaVersion = 1`, reader diễn giải theo v1. Khi `schemaVersion = 2`, reader lấy trường v2 làm nguồn sự thật và có thể kiểm tra trường v1 còn giữ có tương đương hay không.
+When `schemaVersion = 1`, readers interpret v1 fields. When `schemaVersion = 2`, readers treat v2 fields as authoritative and may cross-check retained v1 fields for consistency.
 
-Writer cầu nối cập nhật cả hai biểu diễn trong **cùng một thao tác nguyên tử phù hợp với kho dữ liệu**, đồng thời tăng revision. Không ghi trường mới rồi ghi trường cũ bằng hai request độc lập.
+Bridge writers update both representations inside **one atomic operation fitting the store**, while bumping `revision`. Never write new fields and old fields via two separate requests.
 
-### 3.2. Giới hạn khả năng quay lui
+### 3.2. Rollback Limits
 
-V2 dùng mili giây nên tương lai có thể biểu diễn thời lượng `1501 ms`. V1 với số giây nguyên không biểu diễn chính xác giá trị này.
+Because v2 uses milliseconds, future data may store `1501 ms`. V1 integer seconds cannot represent that exactly.
 
-Trong cửa sổ rollback cần tương thích v1, bài thực hành chỉ chấp nhận `durationMillis` chia hết cho 1.000. Khi cho phép dữ liệu có độ chính xác mới, khả năng downgrade không còn mặc định đúng. Không chia nguyên rồi bỏ phần dư để tuyên bố phục hồi nguyên vẹn.
+During the rollback window requiring v1 compatibility, this lab restricts `durationMillis` to multiples of 1,000. Once higher precision enters the system, downgrading stops being lossless. Never integer-divide away remainders and claim lossless recovery.
 
-Bản ứng dụng được chọn để rollback là một bản cầu nối đã kiểm chứng đọc được v2. Không mặc định rằng triển khai lại một binary rất cũ chỉ hiểu v1 sẽ chạy đúng với dữ liệu sau migration.
+Rollback releases must be bridge binaries already verified to read v2. Never assume redeploying an ancient v1-only binary will work cleanly against post-migration data.
 
-## 4. Kiểm kê dữ liệu và chạy dry-run
+## 4. Inventory Data and Run a Dry-Run
 
-Dry-run đọc và tính kết quả dự kiến nhưng không ghi thay đổi. Mỗi bản ghi phải thuộc một nhóm:
+Dry-runs read and compute expected conversions without writing changes. Every record classifies into one bucket:
 
-| Nhóm | Ý nghĩa |
+| Category | Meaning |
 |---|---|
-| `V1_CONVERTIBLE` | Đủ trường, đúng kiểu và chuyển đổi không mất nghĩa |
-| `V1_INVALID` | Sai kiểu, thiếu offset, ngoài giới hạn hoặc có nguy cơ mất độ chính xác |
-| `V2_VALID` | Đã ở schema mới và qua kiểm tra dữ liệu |
-| `V2_INVALID` | Gắn nhãn v2 nhưng nội dung không đúng hợp đồng |
-| `UNSUPPORTED_SCHEMA` | Thiếu hoặc có schemaVersion chưa được quy định |
+| `V1_CONVERTIBLE` | All fields present, valid types, lossless conversion |
+| `V1_INVALID` | Wrong types, missing offset, out-of-bounds, or precision loss risk |
+| `V2_VALID` | Already on new schema and passes validation |
+| `V2_INVALID` | Labeled v2 yet content violates contract |
+| `UNSUPPORTED_SCHEMA` | Missing or unrecognized `schemaVersion` |
 
-Không mặc định bản ghi thiếu `schemaVersion` là v1 nếu hợp đồng lịch sử chưa nói như vậy. Việc suy đoán có thể biến một dạng dữ liệu khác thành dữ liệu sai nhưng có vẻ hợp lệ.
+Never assume records missing `schemaVersion` are v1 unless historical contracts guarantee it. Guessing can turn unrelated or corrupt shapes into plausible-looking bad data.
 
-Ghi nhận theo tenant, khoảng định danh và lý do lỗi. Báo cáo cần đủ để sửa hoặc cách ly bản ghi lỗi mà không log toàn bộ dữ liệu nhạy cảm.
+Record counts by tenant, ID range, and failure reason. Reports should allow repairing or quarantining broken records without dumping sensitive payloads into logs.
 
-Nếu kiểm kê trong lúc dữ liệu vẫn thay đổi, tổng đếm không phải một snapshot ổn định. Với phòng thực hành, có thể lấy số liệu ở mốc tạm dừng writer; trong production cần cơ chế mốc/đối soát hoặc chấp nhận số liệu quan sát có tính thời điểm.
+If inventorying while data mutates, counts are not a fixed snapshot. In the lab, you can pause writers at verification points; in production, use snapshot/reconciliation mechanisms or treat counts as point-in-time observations.
 
-### Bộ dữ liệu biên nên chuẩn bị
+### Edge Cases to Seed
 
-- Thời lượng bằng 0, bằng giới hạn và vượt giới hạn.
-- Số giây lưu bằng Int32, Int64, chuỗi hoặc số thực.
-- Timestamp có `Z`, offset dương/âm, thiếu offset và có phần nhỏ hơn mili giây.
-- Bản ghi đã v2, v2 lỗi và schema chưa hỗ trợ.
-- Bản ghi bị writer thay đổi sau khi migration đọc nhưng trước khi ghi.
+- Durations of 0, exact upper bound, and out-of-bounds.
+- Seconds stored as Int32, Int64, strings, or floating-point numbers.
+- Timestamps with `Z`, positive/negative offsets, missing offsets, and sub-millisecond fractions.
+- Already-v2 records, broken v2 records, and unsupported schema versions.
+- Records modified by concurrent writers between migration read and write.
 
-## 5. Converter Java thuần và có kiểm tra
+## 5. Pure, Validated Java Converter
 
-Tách hàm chuyển đổi khỏi việc ghi cơ sở dữ liệu giúp dễ hiểu và kiểm chứng. Hàm dưới đây không truy cập MongoDB, không lấy thời gian hiện tại và không tự sinh định danh.
+Separating conversion logic from database writes simplifies testing and reasoning. The function below touches neither MongoDB, wall-clock time, nor ID generators.
 
 ```java
 import org.bson.Document;
@@ -203,17 +203,17 @@ public final class SessionConverter {
 }
 ```
 
-Khoảng thời gian 1970–2100 là quy tắc cụ thể của bộ dữ liệu thực hành, không phải giới hạn tổng quát của Java hoặc MongoDB. Nếu dữ liệu thực tế cần ngoài khoảng đó, phải điều chỉnh hợp đồng và phép kiểm tra trước khi chạy.
+The 1970–2100 window is a rule of this lab dataset, not a general Java or MongoDB limit. If real data spans wider ranges, update contracts and bounds before running.
 
-`Math.multiplyExact` làm rõ rằng tràn số là lỗi, không phải một kết quả âm được chấp nhận. Không gọi `Number.longValue()` trên mọi kiểu số rồi mặc định rằng phần thập phân đã được giữ nguyên.
+`Math.multiplyExact` catches overflow rather than wrapping silently to negative values. Never call `Number.longValue()` blindly across arbitrary numeric types assuming fractional parts didn't truncate.
 
-Kết quả converter phải xác định: cùng đầu vào hợp lệ luôn cho cùng kết quả. Dấu thời gian chạy migration hoặc định danh lần chạy, nếu cần, là metadata vận hành riêng và không được dùng làm giá trị nghiệp vụ thay thế.
+Converter output must be deterministic: identical valid inputs always yield identical outputs. Migration run timestamps or job IDs belong in separate operational metadata, never replacing business values.
 
-## 6. Ghi chuyển đổi bằng điều kiện schema và revision
+## 6. Writing Conversions Guarded by Schema and Revision
 
-Giả sử migration đã đọc một document v1 ở revision 7. Trong lúc Java tính kết quả, người dùng có thể sửa phiên học thành revision 8. Nếu migration ghi các giá trị tính từ revision 7 mà không kiểm tra, thay đổi của người dùng có thể bị mất.
+Suppose migration reads a v1 document at revision 7. While Java converts values, a user edits the session to revision 8. Writing values derived from revision 7 without checking loses the user's update.
 
-Phần ghi MongoDB cần kiểm tra cả schema và revision:
+MongoDB writes must check both schema and revision:
 
 ```java
 import com.mongodb.client.MongoCollection;
@@ -270,270 +270,270 @@ public final class SessionMigrator {
 }
 ```
 
-Collection phải dùng write concern có xác nhận và phù hợp với mục tiêu độ bền của migration. Không dùng ghi không xác nhận rồi coi việc request được gửi đi là bản ghi đã chuyển thành công.
+Use an acknowledged write concern aligned with migration durability goals. Never fire unacknowledged writes treating dispatched requests as migrated records.
 
-Giá trị `false` ở đây nghĩa là điều kiện không còn khớp; cần đọc lại:
+Returning `false` means the filter no longer matched; re-read to classify:
 
-- Nếu đã v2, kiểm tra hợp lệ rồi xếp vào nhóm đã chuyển.
-- Nếu vẫn v1 nhưng revision mới, tính lại từ dữ liệu mới và thử trong giới hạn.
-- Nếu đã xóa, xử lý theo hợp đồng xóa của ứng dụng.
-- Nếu dữ liệu không hợp lệ, ghi nhận lý do thay vì ghi đè bằng bản cũ.
+- If already v2, validate and classify as migrated.
+- If still v1 with a newer revision, recompute from fresh data and retry within bounds.
+- If deleted, handle per application deletion contract.
+- If invalid, log failure reason instead of overwriting with stale values.
 
-Ví dụ giữ các trường cũ trong giai đoạn mở rộng; không `replaceOne` toàn document vì thao tác đó có thể vô tình làm mất các trường không thuộc converter.
+This example preserves legacy fields during expansion; never call `replaceOne` over the whole document where unrelated fields might accidentally get stripped.
 
-### Tính lặp an toàn của migration
+### Idempotency of Re-Running Migration
 
-Tác vụ chỉ chuyển bản ghi đang v1. Khi chạy lại, bản ghi đã v2 được đưa qua validator v2 rồi bỏ qua, không lấy `durationMillis` nhân thêm 1.000.
+The migrator converts only records currently at v1. On re-runs, v2 records pass through the v2 validator and are skipped rather than multiplying `durationMillis` by 1,000 again.
 
-Không chỉ kiểm tra nhãn schema rồi bỏ qua hoàn toàn: một bản ghi v2 vẫn có thể chứa sai kiểu hoặc giá trị ngoài giới hạn. Trong giai đoạn còn giữ cả hai biểu diễn, đối chiếu chúng để phát hiện writer không đồng bộ.
+Do not merely check the schema label and skip blindly: a v2-labeled document can still carry wrong field types or out-of-range values. While dual representations exist, cross-check them to catch out-of-sync writers.
 
-## 7. Chia lô, checkpoint và kiểm soát tải
+## 7. Batching, Checkpoints, and Throttling
 
-Không nạp toàn bộ collection vào bộ nhớ. Với bộ dữ liệu có `_id` là chuỗi cùng kiểu và bất biến, có thể quét theo khóa:
+Never load an entire collection into memory. When `_id` is uniformly typed and immutable, keyset-scan in order:
 
 ```text
-lastId = checkpoint của lần chạy hoặc giá trị khởi đầu
+lastId = run checkpoint or start sentinel
 
-Lặp:
-    đọc tối đa 100 bản ghi có _id > lastId theo thứ tự _id tăng dần
-    với từng bản ghi:
-        phân loại schema và kiểm tra dữ liệu
-        nếu v1 hợp lệ: thử chuyển bằng schema + revision
-        ghi nhận kết quả áp dụng / xung đột / lỗi dữ liệu
-    chờ các ghi trong lô có kết quả xác nhận
-    lưu checkpoint và thống kê lô
-    điều chỉnh tốc độ nếu độ trễ hoặc tải cụm tăng
+Loop:
+    read up to 100 records with _id > lastId ordered by _id ascending
+    for each record:
+        classify schema and validate data
+        if valid v1: attempt conversion guarded by schema + revision
+        record applied / conflict / data error outcome
+    await write acknowledgments for the batch
+    persist checkpoint and batch stats
+    throttle rate if latency or cluster load rises
 ```
 
-Không dùng một chuỗi cursor so sánh tùy ý nếu `_id` có nhiều kiểu BSON hoặc thứ tự không tương ứng với cách chia phạm vi của bạn. Với ObjectId, dùng giá trị ObjectId làm mốc thay vì chuyển sang chuỗi rồi tự so sánh.
+Never compare cursors as strings if `_id` mixes BSON types whose sort orders diverge. For `ObjectId`, compare `ObjectId` values directly rather than stringified hex.
 
-### 7.1. Checkpoint không thay thế đối soát
+### 7.1. Checkpoints Do Not Replace Reconciliation
 
-Nếu tiến trình dừng sau khi ghi nhưng trước khi lưu checkpoint, lô có thể được đọc lại. Điều kiện schema và validator làm lần chạy lại an toàn.
+If the job crashes after writing and before saving the checkpoint, the batch replays. Schema guards and validators make replays safe.
 
-Nếu một bản ghi có xung đột nhưng checkpoint đã đi qua `_id` của nó, cần danh sách xử lý lại hoặc vòng quét cuối tìm v1 còn sót. Không tuyên bố hoàn tất chỉ vì cursor đã tới cuối collection.
+If one record hits a conflict and the checkpoint moves past its `_id`, keep a retry list or run a final sweep for remaining v1 records. Never declare migration complete solely because the cursor reached the collection end.
 
-Sau khi mọi writer không còn tạo v1, tập v1 trở thành tập cần thu hẹp. Vòng đối soát cuối phải phân biệt:
+Once all writers stop producing v1, the v1 set shrinks toward zero. Final reconciliation must distinguish:
 
-- V1 hợp lệ còn chưa chuyển.
-- V1 lỗi đã có quyết định xử lý.
-- V2 hợp lệ.
-- V2 lỗi hoặc schema ngoài phạm vi.
+- Unmigrated valid v1 records.
+- Invalid v1 records with documented disposition.
+- Valid v2 records.
+- Invalid v2 or out-of-scope schemas.
 
-Một checkpoint chỉ ghi “đã đọc đến đây” không chứng minh “mọi bản ghi trước đây đều thành công”.
+A checkpoint saying "read up to here" never proves "every prior record succeeded".
 
-### 7.2. Giới hạn vận hành
+### 7.2. Operational Limits
 
-Bắt đầu bằng lô nhỏ và concurrency thấp, rồi tăng theo kết quả đo. Theo dõi độ trễ API, replication lag theo môi trường, lỗi ghi, tốc độ chuyển và tỷ lệ xung đột.
+Start with small batches and low concurrency, scaling up from metrics. Track API latency, environment replication lag, write errors, conversion rate, and conflict rates.
 
-Đặt điều kiện tạm dừng cụ thể cho bài thực hành, chẳng hạn khi lỗi dữ liệu vượt ngưỡng dự kiến hoặc độ trễ ứng dụng vượt ngân sách trong một khoảng liên tục. Ngưỡng phải được chọn từ yêu cầu của hệ thống; không có con số dùng chung cho mọi cụm.
+Set explicit pause triggers for the lab—for example, when invalid record rates exceed expectations or app latency breaches budget continuously. Thresholds come from system requirements; no single number fits all clusters.
 
-Tạm dừng migration không nhất thiết phải dừng ứng dụng cầu nối. Sự tương thích giữa v1/v2 giúp ứng dụng tiếp tục hoạt động trong khi nhóm vận hành điều tra.
+Pausing migration need not halt the bridge application. v1/v2 compatibility keeps the app running while operators investigate.
 
-## 8. Chứng minh dữ liệu sau chuyển có cùng ý nghĩa
+## 8. Proving Post-Migration Semantic Equivalence
 
-### 8.1. Đếm bản ghi chỉ là lớp đầu
+### 8.1. Row Counts Are Only the First Layer
 
-Số lượng trước và sau bằng nhau vẫn có thể che các lỗi:
+Equal counts before and after can still hide bugs:
 
-- Nhân nhầm với 1.000 hai lần.
-- Dịch thời điểm thêm bảy giờ do xử lý timezone sai.
-- Chuyển dữ liệu của tenant này sang tenant khác.
-- Mất một bản ghi và nhân đôi một bản ghi khác.
-- Gắn schema v2 nhưng để trường mới rỗng hoặc sai kiểu.
+- Multiplying by 1,000 twice.
+- Shifting timestamps by seven hours due to timezone mishandling.
+- Moving records to the wrong tenant.
+- Dropping one record while duplicating another.
+- Bumping `schemaVersion` to 2 while leaving new fields null or mistyped.
 
-Vì vậy cần đối chiếu theo định danh và giá trị chuẩn hóa.
+Reconcile by record ID and normalized values.
 
-### 8.2. Dấu vân tay ngữ nghĩa
+### 8.2. Semantic Fingerprints
 
-Một biểu diễn chuẩn cho mỗi phiên học có thể là:
+A canonical representation for each session can be:
 
 ```text
 (tenantId, sessionId, startedAtEpochMs, durationMillis)
 ```
 
-Từ v1, converter tạo bộ giá trị này. Từ v2, validator đọc cùng bộ giá trị. Hai bên phải bằng nhau cho bản ghi không có thay đổi nghiệp vụ xen vào.
+From v1, the converter derives this tuple. From v2, the validator reads the same tuple. Both must match for records with no intervening business edits.
 
-Nếu dùng hash:
+When hashing:
 
-1. Quy định thứ tự trường, kiểu số, encoding và cách phân cách không mơ hồ.
-2. Băm biểu diễn chuẩn bằng một hàm hash phù hợp.
-3. So sánh theo từng ID hoặc theo các phạm vi có thể truy nguyên.
-4. Khi lệch, đọc và so sánh giá trị thật để chẩn đoán.
+1. Fix field order, numeric types, character encoding, and unambiguous delimiters.
+2. Hash the canonical representation with a suitable digest.
+3. Compare per ID or traceable key ranges.
+4. On mismatches, inspect actual values to diagnose root causes.
 
-Không băm raw JSON rồi yêu cầu hash bằng nhau vì tên trường, thứ tự và đơn vị đã thay đổi có chủ ý. Không dùng phép cộng hash đơn giản làm bằng chứng duy nhất rằng không có bản ghi mất hoặc trùng.
+Never hash raw JSON expecting equality when field names, orders, and units intentionally changed. Never rely solely on additive checksums across rows as proof against swapped or duplicate records.
 
-`revision` thường thay đổi do migration nên không đưa vào phép so sánh ngữ nghĩa nghiệp vụ nếu mục tiêu là chứng minh thời điểm/thời lượng được giữ. Thay vào đó, kiểm tra revision tăng theo hợp đồng riêng.
+Because `revision` changes during migration, exclude it from semantic equivalence checks verifying preserved time and duration. Verify `revision` increments separately per contract.
 
-### 8.3. Đối chiếu khi có writer đồng thời
+### 8.3. Reconciling Under Concurrent Writers
 
-Nếu một bản ghi thay đổi hợp lệ giữa hai lần đọc, giá trị mới có thể khác baseline mà không phải lỗi migration. Cần đối chiếu tại cùng mốc hoặc gắn baseline với revision và kiểm tra lịch sử thao tác.
+If a record legitimately mutates between baseline and check, newer values differ without a migration bug. Reconcile at a shared watermark, or pair baselines with revisions and audit logs.
 
-Trong phòng thực hành, có thể tạm dừng writer tại mốc xác minh để có tập kỳ vọng rõ ràng. Với production, cần cơ chế snapshot/log hoặc phương pháp đối soát biết đến các thay đổi phát sinh; không gán mọi sai khác cho converter.
+In the lab, pausing writers at verification yields clean expected sets. In production, use consistent snapshots/logs or change-aware reconciliation rather than blaming every delta on the converter.
 
-### 8.4. Kiểm thử qua API thật
+### 8.4. Testing Through Real Application APIs
 
-Ngoài kiểm tra trường dữ liệu, chạy reader của ứng dụng:
+Beyond raw field checks, exercise application readers:
 
-- Đọc theo ID ở trạng thái v1 và v2.
-- Tính tổng thời lượng theo cùng một quy tắc.
-- Hiển thị thời điểm trong timezone người dùng mà không dịch sai Instant.
-- Sửa một bản ghi trong lúc migration chạy và kiểm tra không mất thay đổi.
+- Fetch by ID in both v1 and v2 states.
+- Sum total durations using identical rounding/unit rules.
+- Render timestamps in user timezones without mis-shifting `Instant`s.
+- Edit a record mid-migration and verify zero lost updates.
 
-Reader fallback theo schema khá trực tiếp khi đọc một document theo ID. Truy vấn khoảng thời gian khó hơn: chỉ lọc `startedAtEpochMs` sẽ bỏ qua bản ghi còn v1. Cần truy vấn chuyển tiếp phù hợp hoặc chỉ kích hoạt endpoint mới sau khi đủ dữ liệu đã chuyển.
+Schema-fallback reading works cleanly for single-ID lookups. Time-range queries are trickier: filtering solely on `startedAtEpochMs` skips remaining v1 rows. Build transitional dual-queries or enable new range endpoints only after backfill finishes.
 
-Nếu truy vấn mới cần index như `(tenantId, startedAtEpochMs, _id)`, lập kế hoạch tạo index, đo tải và kiểm tra query plan. Chuyển schema đúng không tự bảo đảm truy vấn mới có độ trễ chấp nhận được.
+If new queries require indexes like `(tenantId, startedAtEpochMs, _id)`, plan index builds, benchmark load, and inspect query plans. Correct schema migration alone does not guarantee query latency meets budgets.
 
-## 9. Chuẩn bị backup có thể phục hồi
+## 9. Preparing Recoverable Backups
 
-Backup cần đi cùng thông tin phục hồi, không chỉ tên tệp:
+Backups require recovery metadata, not just filenames:
 
-| Thông tin | Mục đích |
+| Item | Purpose |
 |---|---|
-| Định danh backup và mốc nhất quán | Xác định đúng trạng thái được bảo vệ |
-| Phạm vi namespace/tenant | Biết dữ liệu nào có hoặc không có trong bản sao |
-| Phiên bản công cụ, server và định dạng | Kiểm tra khả năng restore vào môi trường đích |
-| Schema, index, constraint, cấu hình cần thiết | Khôi phục khả năng đọc/ghi và tính duy nhất |
-| Checksum và kích thước artifact | Phát hiện truyền thiếu hoặc hỏng tệp |
-| Khóa giải mã và quyền truy cập theo quy trình | Bảo đảm bản sao không trở thành dữ liệu không thể đọc |
-| Mốc log/replay tương ứng | Tái dựng các thay đổi sau backup mà không có khoảng trống |
-| Quy trình đã được thử và thời gian phục hồi | Đánh giá khả năng đáp ứng mục tiêu RTO |
+| Backup ID and consistency watermark | Pinpoints exact protected state |
+| Namespace/tenant scope | Clarifies what data is included or excluded |
+| Tool, server, and format versions | Confirms restore compatibility on target |
+| Schemas, indexes, constraints, required configs | Restores queryability and uniqueness |
+| Artifact checksum and size | Detects truncated or corrupted files |
+| Decryption keys and access permissions | Ensures copies remain readable during incidents |
+| Matching log/replay position | Reconstructs post-backup changes without gaps |
+| Tested procedure and restore duration | Evaluates RTO feasibility |
 
-Checksum đúng chỉ chứng minh artifact khớp với checksum đã ghi nhận. Nó không chứng minh dữ liệu bên trong đúng nghĩa hoặc backup có thể restore bằng công cụ đích.
+Matching checksums only prove file bytes match recorded digests. They do not prove internal semantic integrity or restorability on target tools.
 
-Với MongoDB, có thể dùng cơ chế backup vật lý hoặc logic phù hợp với topology và yêu cầu nhất quán. Nếu chọn công cụ dump/restore, phải kiểm tra cách lấy mốc nhất quán khi writer chạy, phạm vi metadata được sao lưu và khả năng replay. Một dump được tạo trong lúc ghi liên tục không tự có snapshot xuyên mọi dữ liệu chỉ vì lệnh kết thúc với mã thành công.
+For MongoDB, use physical or logical backup methods suited to topology and consistency requirements. When using dump/restore tools, check how consistent watermarks are captured under live writes, metadata coverage, and replay compatibility. A dump taken under concurrent writes does not automatically snapshot across all collections simply because the command exited cleanly.
 
-Không dùng thao tác copy tùy ý các file dữ liệu đang mở để thay cho quy trình backup được hỗ trợ. Không gộp thử restore và migration lên nguồn production chỉ để tiết kiệm một môi trường.
+Never copy open database files ad-hoc to replace supported backup procedures. Never test restores and migrations against production data just to save an environment.
 
-## 10. Diễn tập phục hồi từ T0 đến T1
+## 10. Recovery Rehearsal from T0 to T1
 
-### 10.1. Phân biệt ba hành động
+### 10.1. Distinguish Three Actions
 
-| Hành động | Ý nghĩa | Không tự giải quyết |
+| Action | Meaning | What it does not solve automatically |
 |---|---|---|
-| Rollback ứng dụng | Chạy lại một bản ứng dụng tương thích đã chọn | Không khôi phục dữ liệu đã ghi sai |
-| Downgrade dữ liệu | Chuyển v2 về biểu diễn v1 khi còn đảo được chính xác | Không khôi phục các thông tin đã mất hoặc ghi sau backup |
-| Restore và replay | Khôi phục bản sao rồi áp dụng thay đổi đến mốc mục tiêu | Cần backup và log đủ, đúng thứ tự/ngữ nghĩa |
+| Application rollback | Redeploy a compatible older app build | Does not repair corrupted/badly written data |
+| Data downgrade | Convert v2 back to v1 while still lossless | Does not recover dropped precision or post-backup writes |
+| Restore and replay | Restore backup then apply changes to target watermark | Requires intact backup and complete, ordered/idempotent logs |
 
-Một phép chuyển `seconds -> millis` có thể đảo chính xác với dữ liệu chuyển từ v1. Nhưng sau khi v2 nhận `1501 ms`, phép đảo về giây nguyên không còn không mất dữ liệu. Vì vậy kiểm chứng khả năng phục hồi không được chỉ dựa vào một hàm chia ngược.
+Converting `seconds -> millis` is cleanly reversible for records migrated from v1. Once v2 accepts `1501 ms`, reverting to integer seconds loses data. Never rely on simple inverse division to prove full recovery capability.
 
-### 10.2. Chọn nguồn replay đủ tin cậy
+### 10.2. Pick a Trustworthy Replay Source
 
-Bài thực hành sử dụng một nguồn sự kiện/thao tác bền vững với định danh ổn định và quy tắc commit/ack rõ ràng. Nó không phải access log chỉ ghi “đã nhận request”.
+This lab uses a durable event/operation log with stable IDs and clear commit/ack semantics—not HTTP access logs merely noting "request received".
 
-Nguồn replay cần cho biết thao tác nào thuộc phạm vi đã cam kết, nội dung đủ để dựng lại trạng thái và thứ tự cần thiết theo từng thực thể. Nếu source là log authoritative còn Cassandra/MongoDB là projection, phải làm rõ điều đó trong kiến trúc. Nếu source chỉ là nhật ký phụ của một cơ sở dữ liệu chính, cần cơ chế bảo đảm không có khoảng trống giữa ghi dữ liệu và ghi log.
+The replay source must indicate which operations committed, carry enough detail to reconstruct state, and maintain required per-entity ordering. If an event log is authoritative while MongoDB/Cassandra are projections, state that explicitly. If secondary to a primary DB, ensure no commit-vs-log crash gap exists.
 
-Một lựa chọn production có thể dựa trên log/CDC hoặc outbox, nhưng phải giữ được vị trí đọc, thời hạn log và nội dung đúng. Ví dụ việc đọc một full document ở thời điểm muộn hơn không mặc định tạo lại đúng trạng thái lịch sử của từng thay đổi trước đó.
+Production options include CDC logs or outboxes, keeping track of resume positions, log retention, and exact payloads. Note that reading a full document at a later time does not reconstruct intermediate historical transitions.
 
-### 10.3. Các bước diễn tập
+### 10.3. Rehearsal Steps
 
-1. **Tạo mốc T0.** Trong phòng thực hành, dừng nhận ghi trong thời gian đã công bố, chờ các ghi đang chạy hoàn tất, ghi baseline và mốc log, rồi tạo backup nhất quán. Xác nhận khoảng bao phủ của log bắt đầu sau mốc này.
-2. **Chạy chuyển đổi.** Đưa ứng dụng cầu nối vào hoạt động; migration chuyển dữ liệu hợp lệ bằng điều kiện schema/revision. Ghi kết quả và bản ghi lỗi.
-3. **Tạo dữ liệu sau T0.** Chạy một tập thao tác đã định danh, gồm tạo mới, sửa và xóa nếu miền nghiệp vụ hỗ trợ. Nguồn replay giữ được các thao tác đã cam kết đến mốc T1.
-4. **Chốt kỳ vọng T1.** Ghi lại tập định danh, dấu vân tay ngữ nghĩa và các kết quả API tại mốc đối chiếu. Nếu cần, tạm dừng writer của phòng thực hành để tập này ổn định.
-5. **Restore vào đích tách biệt.** Khôi phục backup T0 vào namespace/cụm thử nghiệm. Chặn các tác dụng phụ ra ngoài và dùng cấu hình đích riêng.
-6. **Kiểm tra trạng thái T0.** Đối chiếu baseline, schema, index/constraint và khả năng đọc bằng ứng dụng tương thích.
-7. **Chuyển dữ liệu phục hồi sang v2.** Dùng converter đã kiểm chứng trên bản restore, xử lý cùng quy tắc lỗi và tương thích.
-8. **Replay đến T1.** Áp dụng nguồn thay đổi sau T0 qua logic tương thích, giữ operation ID/event ID và cơ chế chống áp dụng trùng. Không gửi lại email hoặc gọi dịch vụ thanh toán khi tái dựng dữ liệu.
-9. **Đối chiếu trạng thái cuối.** So sánh ngữ nghĩa, ID, bản ghi xóa và kết quả API với tập kỳ vọng T1. Sai khác phải được giải thích bằng bằng chứng.
-10. **Ghi thời gian và giới hạn.** Tổng hợp thời gian cấp môi trường, restore, chuyển đổi, replay và xác minh. Đó mới là số liệu cho thời gian phục hồi của quy trình đã thử.
+1. **Create watermark T0.** In the lab, pause writes for a documented window, drain in-flight writes, record baseline and log watermark, and take a consistent backup. Confirm log coverage starts right after this watermark.
+2. **Run migration.** Start the bridge app; migrate valid records guarded by schema/revision. Log converted counts and invalid records.
+3. **Generate post-T0 writes.** Run identified creates, updates, and deletes (if supported). Replay log captures committed operations up to watermark `T1`.
+4. **Lock T1 expectations.** Record expected IDs, semantic fingerprints, and API responses at the target point. Pause lab writers briefly if needed for a clean verification set.
+5. **Restore into an isolated target.** Restore `T0` backup into a dedicated test namespace/cluster. Block external side effects and point configs strictly to the isolated target.
+6. **Verify T0 state.** Check baseline counts, schemas, indexes/constraints, and readability via compatible app code.
+7. **Migrate restored data to v2.** Run the verified converter over restored records with identical error and compatibility rules.
+8. **Replay up to T1.** Apply post-`T0` changes via compatible logic, preserving operation/event IDs and deduplication. Never re-send emails or charge payments during data reconstruction.
+9. **Reconcile final state.** Compare semantics, IDs, deleted items, and API outputs against `T1` expectations. Explain any discrepancy with evidence.
+10. **Record timings and limits.** Sum environment provisioning, restore, conversion, replay, and verification times. That total represents real recovery duration for the tested procedure.
 
 ```mermaid
 flowchart LR
-    A[Backup nhất quán T0] --> B[Restore ở đích tách biệt]
-    B --> C[Kiểm tra baseline T0]
-    C --> D[Chuyển schema bằng converter]
-    D --> E[Replay thay đổi sau T0]
-    E --> F[Đối chiếu ngữ nghĩa tại T1]
-    G[Log bền vững và mốc replay] --> E
+    A[Consistent Backup T0] --> B[Restore in Isolated Target]
+    B --> C[Verify T0 Baseline]
+    C --> D[Migrate Schema via Converter]
+    D --> E[Replay Post-T0 Changes]
+    E --> F[Reconcile Semantics at T1]
+    G[Durable Log & Replay Watermark] --> E
 ```
 
-Không bỏ qua thao tác xóa trong replay. Một quy trình chỉ phát lại insert/update có thể làm bản ghi đã xóa xuất hiện trở lại sau restore.
+Never omit deletes during replay. A replay pipeline applying only inserts and updates resurrects deleted records after restore.
 
-### 10.4. Khi không có log sau backup
+### 10.4. When Post-Backup Logs Are Unavailable
 
-Nếu chỉ có backup T0, phạm vi phục hồi là trạng thái T0 theo khả năng của backup đó. Các ghi hợp lệ sau T0 không tự trở lại. Không gọi việc restore sạch lỗi là “không mất dữ liệu” khi đã bỏ toàn bộ thay đổi sau mốc sao lưu.
+With only backup `T0`, recovery reaches `T0` per that backup's scope. Valid writes after `T0` do not magically reappear. Never label a clean restore as "zero data loss" when post-backup writes vanished.
 
-Trong tình huống thật, có thể chọn sửa tiến thay vì restore toàn bộ, hoặc phục hồi sang một đích để trích xuất phần dữ liệu cần sửa. Quyết định phụ thuộc bản chất lỗi, độ phủ backup/log và khả năng đối chiếu; không tự đè dữ liệu hiện tại bằng bản cũ khi chưa phân tích phần ghi hợp lệ sẽ mất.
+In real incidents, teams may choose forward-fix repairs instead of full restores, or restore into a side target to extract specific records. Choice depends on fault nature, backup/log coverage, and reconciliation capability; never overwrite live data with an old backup before analyzing valid writes that would be lost.
 
-## 11. Đối chiếu với Redis, Cassandra và Neo4j
+## 11. Comparing Redis, Cassandra, and Neo4j
 
-Cùng một converter nghiệp vụ có thể dùng lại, nhưng cơ chế đọc/ghi và phục hồi khác nhau.
+Business converters can be reused, yet read/write and recovery mechanics differ.
 
-| Kho | Chuyển dữ liệu an toàn | Những gì phải kiểm chứng khi phục hồi |
+| Store | Safe data migration | What must be verified on recovery |
 |---|---|---|
-| MongoDB | Cập nhật document theo schema và revision; transaction khi cần ranh giới nhiều document | Tính nhất quán backup, BSON types, index/validator và mốc replay |
-| Redis | Đọc theo lô bằng cơ chế duyệt phù hợp, thay thế có điều kiện bằng Lua hoặc WATCH; giữ chính sách TTL | RDB/AOF, hạn dùng tuyệt đối/tương đối, các khóa đã hết hạn và giới hạn replication |
-| Cassandra | Bảng phục vụ truy vấn mới hoặc thêm cột theo chiến lược tương thích; điều phối writer và backfill theo partition | Schema, snapshot/phạm vi node, metadata timestamp/TTL, log phù hợp và tính đầy đủ của replica |
-| Neo4j | Chuyển thuộc tính/quan hệ theo lô giao dịch, có định danh và điều kiện tránh đè writer | Công cụ backup/restore được hỗ trợ cho phiên bản/edition/topology, constraint/index và toàn vẹn quan hệ |
+| MongoDB | Update documents guarded by schema and revision; transactions for multi-doc boundaries | Backup consistency, BSON types, indexes/validators, and replay watermarks |
+| Redis | Scan in batches safely, conditional replace via Lua or `WATCH`; preserve TTL policies | RDB/AOF, absolute/relative expirations, already-expired keys, replication limits |
+| Cassandra | New query-aligned table or compatible columns; coordinate writers and partitioned backfills | Schemas, node snapshots/ranges, timestamp/TTL metadata, logs, replica completeness |
+| Neo4j | Migrate properties/relationships in transactional batches with IDs and writer guards | Supported backup/restore tools for version/edition/topology, constraints/indexes, relationship integrity |
 
-### 11.1. Redis: chú ý TTL và quét lặp
+### 11.1. Redis: Watch Out for TTLs and Repeated Scans
 
-Duyệt namespace trong lúc ghi không phải một snapshot hoàn hảo. Quy trình phải chịu được khóa được thấy lại hoặc thay đổi trong thời gian quét; điều kiện revision/token và vòng đối soát cuối vẫn cần thiết.
+Scanning namespaces while writers mutate keys is not an atomic snapshot. Procedures must tolerate keys appearing twice or mutating mid-scan; revision/token conditions and final sweeps remain essential.
 
-Nếu cập nhật bằng `SET`, phải giữ TTL theo chính sách, không vô tình biến khóa có hạn thành khóa vĩnh viễn. Sau restore, một khóa có thời điểm hết hạn đã qua có thể không còn là dữ liệu sống. Vì vậy phép so số lượng cần biết dữ liệu nào đáng lẽ đã hết hạn tại thời điểm đối chiếu.
+When updating via `SET`, preserve TTLs per policy rather than turning expiring keys permanent. Post-restore, keys whose absolute deadlines passed may disappear as dead data. Count comparisons must account for keys legitimately expired by verification time.
 
-Nếu Redis chỉ là cache có thể tái dựng, ưu tiên đánh giá dựng lại từ nguồn sự thật thay vì coi snapshot cache là cơ chế phục hồi duy nhất của nghiệp vụ.
+If Redis serves purely as a rebuildable cache, prioritize rebuilding from the authoritative source instead of treating cache snapshots as primary business recovery.
 
-### 11.2. Cassandra: đổi mẫu truy cập thường cần bảng mới
+### 11.2. Cassandra: Changing Access Patterns Usually Means New Tables
 
-Đổi kiểu cột hoặc partition key không chỉ là thay tên trường trong JSON. Nếu schema v2 thay đổi mẫu đọc và phân vùng, có thể cần bảng mới, backfill có giới hạn, dual-write hoặc nguồn sự kiện để bù phần thay đổi phát sinh.
+Changing column types or partition keys is more than renaming JSON fields. If v2 alters read patterns and partitioning, you may need a new table, bounded backfills, dual-writes, or event streams to fill concurrent changes.
 
-Snapshot của các node và khả năng replay phải được tổ chức thành một quy trình có phạm vi nhất quán phù hợp. Không mặc định một snapshot trên một node là backup đầy đủ của mọi dữ liệu ứng dụng.
+Node snapshots and replay logs must form a coordinated recovery workflow with valid consistency scope. Never assume one node's snapshot backs up the entire application dataset.
 
-Khi export/import, cần kiểm tra cách giữ timestamp và TTL. Một importer ghi lại dữ liệu như ghi mới có thể làm thay đổi thời điểm hết hạn hoặc cách phân xử với dữ liệu khác. Dữ liệu đã hết TTL lúc restore cần được đánh giá theo hợp đồng lưu giữ, không chỉ so số hàng.
+When exporting/importing, verify how write timestamps and TTLs are preserved. Importers re-writing rows as fresh mutations can reset expiration clocks or alter last-write-wins precedence. Evaluate rows already past TTL during restore against retention contracts, not raw row counts.
 
-### 11.3. Neo4j: kiểm tra cả cấu trúc đồ thị
+### 11.3. Neo4j: Verify Graph Structure Too
 
-Đổi một thuộc tính là trường hợp đơn giản. Nếu chuyển thuộc tính thành node/relationship, cần kiểm tra số lượng, định danh, hướng quan hệ và các quan hệ bị thiếu/trùng. Đếm node bằng nhau không đủ.
+Renaming a node property is straightforward. Refactoring a property into nodes and relationships requires checking counts, IDs, edge directions, and missing/duplicate edges. Matching node counts alone is insufficient.
 
-Dùng quy trình backup/restore được hỗ trợ cho môi trường cụ thể. Một bản export nghiệp vụ có thể không chứa đầy đủ schema hoặc thông tin vận hành cần thiết để thay thế một backup hệ thống.
+Use backup/restore tools supported for your exact edition and topology. Business exports often omit schema constraints or operational metadata required to substitute for system backups.
 
-## 12. Điều kiện thu gọn và kết thúc cửa sổ rollback
+## 12. Criteria to Contract and Close the Rollback Window
 
-Chỉ bỏ các trường v1 khi đã có đủ bằng chứng:
+Drop legacy v1 fields only with solid evidence:
 
-- Reader và writer đang được hỗ trợ đều hiểu v2.
-- Không còn writer cũ; các hàng lỗi đã có quyết định xử lý.
-- Chạy lại migration không phát sinh thay đổi nghiệp vụ ngoài dự kiến.
-- Truy vấn v2 có index/mô hình truy cập phù hợp và đạt ngân sách độ trễ.
-- Diễn tập restore/replay đã đạt mốc mục tiêu hoặc giới hạn thiếu hụt đã được chấp nhận rõ ràng.
-- Đã kết thúc cửa sổ cần giữ biểu diễn cũ.
+- All supported readers and writers understand v2.
+- Zero legacy writers remain; invalid rows have documented dispositions.
+- Re-running migration triggers zero unexpected business changes.
+- v2 queries have matching indexes/access patterns meeting latency budgets.
+- Restore/replay drills hit target watermarks, or gaps are explicitly accepted.
+- The legacy compatibility window has officially closed.
 
-Trước khi dọn trường cũ, triển khai writer không còn tạo lại chúng. Việc dọn cũng phải tránh ghi đè cập nhật đồng thời và có quan sát tiến độ.
+Before dropping legacy fields, verify active writers no longer populate them. Cleanup writes must also guard against concurrent updates and track progress.
 
-Nếu v2 chính thức vẫn coi các trường v1 là dữ liệu phụ tùy chọn, việc xóa chúng có thể giữ nguyên `schemaVersion = 2`. Nếu thay đổi làm reader v2 cũ không còn đọc được, cần một hợp đồng/phiên bản mới phù hợp. Không chọn số version chỉ dựa vào cảm giác thay đổi lớn hay nhỏ.
+If official v2 already treats v1 fields as optional legacy extras, dropping them may keep `schemaVersion = 2`. If the change breaks older supported v2 readers, assign an appropriate new schema/contract version. Never pick version numbers based merely on gut feelings about change size.
 
-## 13. Các ca kiểm chứng bắt buộc
+## 13. Mandatory Verification Cases
 
-| Kịch bản | Kết quả cần đạt |
+| Scenario | Expected outcome |
 |---|---|
-| Chuyển một bản v1 hợp lệ | Giữ ID/tenant, cùng Instant, thời lượng đổi đúng đơn vị |
-| Chạy converter lặp | Cùng kết quả cho cùng đầu vào |
-| Chạy migration hai lần | Lần sau không nhân đơn vị thêm hoặc tăng revision của bản đã hợp lệ |
-| Timestamp thiếu offset | Bị phân loại lỗi, không tự gắn timezone máy |
-| Có độ chính xác nhỏ hơn mili giây | Bị từ chối hoặc theo chính sách đã khai báo, không mất dữ liệu âm thầm |
-| Writer sửa giữa đọc và ghi | CAS không ghi đè bản mới; đọc lại và phân loại |
-| Dừng giữa lô | Resume/checkpoint và vòng đối soát không bỏ sót bản ghi |
-| V2 có nhãn đúng nhưng trường sai | Validator phát hiện, không bỏ qua |
-| Restore backup thiếu/hỏng | Không được công bố phục hồi thành công |
-| Replay trùng một sự kiện | Không nhân đôi tác động nghiệp vụ |
-| Replay có xóa | Bản ghi đã xóa không xuất hiện lại ở trạng thái cuối |
-| Không đủ log đến T1 | Báo đúng mốc đạt được và phần thiếu |
-| V2 phát sinh 1501 ms | Không downgrade sang giây nguyên mà tuyên bố giữ nguyên |
+| Convert a valid v1 record | Preserves ID/tenant, identical `Instant`, duration scaled accurately |
+| Run converter repeatedly | Identical outputs for identical inputs |
+| Run migration twice | Second run neither rescales units nor bumps revisions of valid v2 rows |
+| Timestamp missing offset | Classified as invalid, never auto-attaches host timezone |
+| Sub-millisecond precision | Rejected or handled per declared policy, never silently truncated |
+| Writer edits between read and write | CAS avoids overwriting newer state; re-read and re-classify |
+| Crash mid-batch | Resume/checkpoint and final sweep miss zero records |
+| v2 label with invalid field types | Caught by validator, never skipped |
+| Restore missing/corrupted backup | Never reported as successful recovery |
+| Replay duplicate event | Zero duplicate business effects |
+| Replay includes deletes | Deleted records stay deleted in final state |
+| Logs insufficient to reach T1 | Report exact achieved watermark and missing gap |
+| v2 produces 1501 ms | Never silently downgrade to integer seconds claiming lossless state |
 
-Báo cáo nên phân biệt ba cột: giá trị kỳ vọng, giá trị đo được và bằng chứng. Không điền “PASS” cho một bước chưa chạy chỉ vì thiết kế có vẻ hợp lý.
+Reports should separate three columns: expected values, measured values, and evidence. Never mark "PASS" on an unexecuted step simply because the design looks sound.
 
-## 14. Hồ sơ bàn giao
+## 14. Deliverables
 
-Một bài thực hành hoàn chỉnh cần bàn giao:
+A complete submission includes:
 
-1. Hợp đồng v1/v2 và bản đồ tương thích reader/writer.
-2. Converter xác định, bộ dữ liệu biên và báo cáo dry-run.
-3. Điều kiện ghi chống đè writer, cấu hình mức xác nhận và cơ chế checkpoint/đối soát.
-4. Số liệu chuyển đổi theo trạng thái, danh sách lỗi có lý do và kết quả so ngữ nghĩa.
-5. Định danh backup, phạm vi, checksum, phiên bản công cụ và mốc log tương ứng.
-6. Biên bản diễn tập restore ở đích tách biệt, kết quả replay đến mốc mục tiêu và thời gian từng bước.
-7. Quyết định kết thúc cửa sổ rollback, điều kiện dọn trường cũ và cách ứng phó nếu phát hiện lỗi muộn.
+1. v1/v2 data contracts and reader/writer compatibility map.
+2. Deterministic converter, edge-case dataset, and dry-run report.
+3. Concurrency-safe write condition, acknowledgment settings, and checkpoint/reconciliation design.
+4. Conversion counts by status, error list with reasons, and semantic comparison outputs.
+5. Backup IDs, scope, checksums, tool versions, and matching log watermarks.
+6. Isolated restore drill report, replay results to target watermark, and per-step timings.
+7. Decision on closing the rollback window, cleanup criteria, and response plan for late-discovered bugs.
 
-Một migration được coi là sẵn sàng vận hành khi dữ liệu mới giữ đúng nghĩa, writer đang chạy không bị ghi đè và quy trình phục hồi đã tạo lại được trạng thái có thể kiểm chứng. Đó là nền tảng để thay đổi mô hình lưu trữ NoSQL trong ứng dụng Java mà vẫn biết rõ có thể khôi phục đến đâu khi có sự cố.
+A migration is operationally ready when converted data preserves meaning, active writers are never overwritten, and recovery drills demonstrably reconstruct verifiable state. That is how NoSQL models evolve safely in Java applications while knowing exact recovery bounds under failure.

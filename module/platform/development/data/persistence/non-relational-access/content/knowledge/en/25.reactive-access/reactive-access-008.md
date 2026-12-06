@@ -1,30 +1,30 @@
-# Giữ thứ tự khi kết quả được xử lý song song
+# Preserving Order When Results Are Processed Concurrently
 
-> **Module:** `DATA_PERSISTENCE_NON_RELATIONAL_ACCESS` — học cách ứng dụng Java truy cập các mô hình NoSQL document, key-value, wide-column và graph bằng MongoDB, Redis, Cassandra, Neo4j; lựa chọn driver, thiết kế đọc/ghi và đánh giá chỉ mục, nhất quán, giao dịch, mở rộng, xử lý lỗi.  
-> **Chương:** Bất đồng bộ và phản ứng. Bài này làm rõ cách **giữ thứ tự kết quả trong khi các tác vụ được thực hiện song song** bằng Project Reactor, Reactive Streams và Java asynchronous APIs; đồng thời phân biệt **thứ tự trả về** với **thứ tự ghi dữ liệu hoặc phát sinh tác dụng phụ**.
+> **Module:** `DATA_PERSISTENCE_NON_RELATIONAL_ACCESS` — learn how Java applications access document, key-value, wide-column, and graph NoSQL models using MongoDB, Redis, Cassandra, and Neo4j; choose drivers, design reads/writes, and evaluate indexes, consistency, transactions, scaling, and error handling.  
+> **Chapter:** Asynchronous and Reactive. This lesson clarifies how to **preserve result ordering while tasks execute concurrently** using Project Reactor, Reactive Streams, and Java asynchronous APIs, while distinguishing **return ordering** from **write or side-effect ordering**.
 
-Một API Java nhận danh sách ba mã sản phẩm `[A, B, C]` và đồng thời đọc MongoDB, Redis, Cassandra hoặc Neo4j để dựng kết quả. Truy vấn B mất 20 ms, C mất 70 ms, A mất 200 ms. Nếu API trả theo thứ tự hoàn thành `[B, C, A]`, client có thể ghép nhầm bản ghi với dòng đầu vào. Một lập trình viên đổi `flatMap` thành `flatMapSequential` và thấy response đã đúng `[A, B, C]`, rồi áp cùng cách này cho ba lệnh cập nhật tài khoản. Tuy nhiên, **ba lệnh ghi vẫn có thể đã thực hiện và commit theo thứ tự B, C, A**. Giữ thứ tự phát kết quả **không tự bảo đảm thứ tự tác dụng phụ ở database**.
+A Java API receives a list of three product codes `[A, B, C]` and concurrently reads MongoDB, Redis, Cassandra, or Neo4j to assemble results. Query B takes 20 ms, C takes 70 ms, and A takes 200 ms. If the API returns in completion order `[B, C, A]`, the client can mismatch records against input rows. A developer swaps `flatMap` for `flatMapSequential`, sees the response come back `[A, B, C]`, and then applies the same trick to three account update commands. However, **all three writes could still have executed and committed in B, C, A order**. Preserving result emission order **does not automatically guarantee database side-effect order**.
 
-Đây là bài học về **hợp đồng thứ tự**, không phải bài học “luôn dùng một toán tử Reactor nhanh nhất”. Mỗi workflow cần trả lời: *thứ tự nào quan trọng, được định nghĩa ở đâu, bảo vệ trên cùng JVM hay qua nhiều instances, và điều gì xảy ra khi một thao tác chậm/lỗi/retry/cancel?*
+This is a lesson about **ordering contracts**, not a lesson about "always picking the fastest Reactor operator." Every workflow must answer: *which ordering matters, where is it defined, is it protected within one JVM or across multiple instances, and what happens when an operation is slow, errors, retries, or cancels?*
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **thứ tự đầu vào**, **thứ tự bắt đầu**, **thứ tự hoàn thành**, **thứ tự phát ra downstream** và **thứ tự commit/tác dụng phụ**.
-2. Chọn `map`, `flatMap`, `concatMap`, `flatMapSequential` và các toán tử khác theo đúng yêu cầu về thứ tự và đồng thời.
-3. Viết pipeline Reactor giữ thứ tự đầu vào khi xử lý bất đồng bộ các truy vấn NoSQL, đồng thời giới hạn concurrency và memory.
-4. Giải thích **head-of-line blocking** ở `flatMapSequential`, khi nào nên chấp nhận, khi nào nên chuyển sang trả response không có thứ tự nhưng có correlation ID.
-5. Giữ thứ tự **theo khóa nghiệp vụ** (ví dụ customerId/orderId) trong khi vẫn chạy song song các khóa độc lập, cùng các giới hạn của `groupBy` và nhiều Java instances.
-6. Không nhầm một response có thứ tự với **write ordering, read-your-writes, exactly-once hoặc transaction atomicity** của MongoDB/Redis/Cassandra/Neo4j.
-7. Dùng sequence number, version, conditional write, idempotency key và event partitioning để bảo vệ trạng thái khi completion đến sai thứ tự.
-8. Xử lý timeout, retries, cancellation, backpressure, item lỗi/thiếu và dead-letter mà không làm lệch vị trí dữ liệu.
-9. So sánh cách sắp xếp kết quả bằng `CompletableFuture` với Reactor và đánh giá chi phí phải đợi toàn bộ batch.
-10. Viết kiểm thử xác định (deterministic) với `StepVerifier`/virtual time và integration tests cho contention, thứ tự commit và partial failure.
+1. Distinguish **input order**, **start order**, **completion order**, **downstream emission order**, and **commit/side-effect order**.
+2. Choose `map`, `flatMap`, `concatMap`, `flatMapSequential`, and other operators matching exact ordering and concurrency requirements.
+3. Write Reactor pipelines preserving input order across asynchronous NoSQL queries while bounding concurrency and memory.
+4. Explain **head-of-line blocking** in `flatMapSequential`, when to accept it, and when to switch to out-of-order responses with correlation IDs.
+5. Preserve order **per business key** (such as `customerId`/`orderId`) while running independent keys concurrently, along with the limits of `groupBy` and multi-instance deployments.
+6. Never confuse an ordered response with **write ordering, read-your-writes, exactly-once, or transaction atomicity** in MongoDB/Redis/Cassandra/Neo4j.
+7. Use sequence numbers, versions, conditional writes, idempotency keys, and event partitioning to protect state when completions arrive out of order.
+8. Handle timeouts, retries, cancellation, backpressure, failing/missing items, and dead letters without shifting data positions.
+9. Compare result ordering via `CompletableFuture` vs Reactor and evaluate the cost of waiting for the entire batch.
+10. Write deterministic tests with `StepVerifier`/virtual time and integration tests for contention, commit ordering, and partial failures.
 
-## 2. Thứ tự là một hợp đồng cần đặt tên
+## 2. Order Is a Contract That Must Be Named
 
-Giả sử nguồn phát ba yêu cầu theo thứ tự:
+Suppose a source emits three requests in sequence:
 
 ```text
 Input:
@@ -33,19 +33,19 @@ Input:
   index=2, key=C, delay=70ms
 ```
 
-Có ít nhất năm thứ tự phải phân biệt:
+At least five orderings must be distinguished:
 
-| Loại thứ tự | Câu hỏi | Ví dụ có thể quan sát |
+| Order Type | Question | Observable Example |
 | --- | --- | --- |
-| **Input/source order** | Nguồn phát các phần tử theo thứ tự nào? | A → B → C |
-| **Subscription/start order** | Các thao tác async bắt đầu khi nào? | A, B, C gần như cùng lúc |
-| **Completion order** | I/O nào kết thúc trước? | B → C → A |
-| **Emission/downstream order** | Subscriber nhìn thấy kết quả theo thứ tự nào? | Có thể A → B → C hoặc B → C → A |
-| **Side-effect/commit order** | Lệnh ghi đã làm thay đổi dữ liệu khi nào? | Có thể B → C → A |
+| **Input/source order** | In what order does the source emit elements? | A → B → C |
+| **Subscription/start order** | When do async operations start? | A, B, C nearly simultaneously |
+| **Completion order** | Which I/O finishes first? | B → C → A |
+| **Emission/downstream order** | In what order does the subscriber see results? | Either A → B → C or B → C → A |
+| **Side-effect/commit order** | When did writes mutate stored data? | Possibly B → C → A |
 
-**Đọc danh sách** thường cần emission order giống input order để ghép đúng vị trí; còn **cập nhật trạng thái của cùng aggregate** có thể cần bảo đảm *write/commit order*. Hai bài toán có ràng buộc khác nhau và không nên giải bằng một thao tác “sort lại kết quả” chung.
+**Reading a list** usually needs emission order matching input order to align positions; **updating state on the same aggregate** may require preserving *write/commit order*. Both problems carry different constraints and must not be solved with a generic "re-sort results" step.
 
-### 2.1. Sơ đồ thời gian
+### 2.1. Timeline Diagram
 
 ```mermaid
 sequenceDiagram
@@ -60,72 +60,72 @@ sequenceDiagram
     B-->>D: complete B (20ms)
     C-->>D: complete C (70ms)
     A-->>D: complete A (200ms)
-    Note over D: Đây là thứ tự flatMap có thể phát ra
+    Note over D: This is the order flatMap can emit
 ```
 
-Với `flatMapSequential`, B và C vẫn có thể hoàn thành sớm, nhưng kết quả B và C phải **đợi A** trước khi được phát downstream. Với `concatMap`, B chỉ bắt đầu sau khi publisher của A hoàn tất, nên cả thời điểm bắt đầu lẫn throughput thay đổi.
+With `flatMapSequential`, B and C can still finish early, yet their results must **wait for A** before emitting downstream. With `concatMap`, B starts only after A's publisher finishes, changing both start times and throughput.
 
-### 2.2. Danh sách đầu vào vốn có thứ tự không có nghĩa mọi nơi khác có
+### 2.2. An Ordered Input List Does Not Make Everything Else Ordered
 
-`List.of(A,B,C)` có thứ tự. Nhưng khi các tác vụ chạy ở executor, network I/O và database khác nhau, thời gian kết thúc không còn liên quan trực tiếp đến vị trí trong list. Ngay cả kết quả của **một** truy vấn NoSQL cũng không có thứ tự ổn định nếu database không được yêu cầu sort/đọc theo khóa với hợp đồng cụ thể.
+`List.of(A,B,C)` is ordered. Once tasks run across executors, network I/O, and databases, completion times no longer map cleanly to list positions. Even results from **one** NoSQL query lack stable order unless the database is explicitly asked to sort/read by key under a specific contract.
 
-Trong MongoDB, muốn phân trang ổn định thường phải chỉ định `sort`, có tie-breaker duy nhất. Trong Cassandra, thứ tự hàng có ý nghĩa gắn với clustering columns **trong phạm vi partition/query phù hợp**, không phải thứ tự tùy ý toàn cụm. Trong Redis, semantics thứ tự phụ thuộc cấu trúc List/Stream/Sorted Set/Set; một `SET` không giữ thứ tự danh sách. Trong Neo4j, `MATCH` không bảo đảm thứ tự hàng khi thiếu `ORDER BY`. **Reactive operator chỉ có thể bảo vệ thứ tự mà upstream thực sự đã định nghĩa.**
+In MongoDB, stable pagination typically requires specifying `sort` with a unique tie-breaker. In Cassandra, meaningful row order binds to clustering columns **within an appropriate partition/query**, not arbitrary cluster-wide order. In Redis, ordering semantics depend on List/Stream/Sorted Set/Set structures; a `SET` preserves no list order. In Neo4j, `MATCH` guarantees no row order without `ORDER BY`. **Reactive operators can preserve only order that upstream actually defined.**
 
-## 3. Dòng reactive: phần tử được phát, không nhất thiết được xử lý tuần tự
+## 3. Reactive Streams: Elements Emit, Not Necessarily Process Sequentially
 
-Trong Project Reactor:
+In Project Reactor:
 
-- `Mono<T>` biểu diễn nguồn tối đa một phần tử thành công (hoặc empty/error).
-- `Flux<T>` biểu diễn nguồn 0..N phần tử và tín hiệu hoàn tất/lỗi.
-- `Publisher`/`Subscriber` thuộc Reactive Streams; nguồn có thể bất đồng bộ và điều tiết theo request demand.
-- Thao tác I/O không bắt đầu chỉ vì ta tạo một `Mono` *cold*; nó thường bắt đầu khi có subscription. Với *hot publisher* hoặc external future đã chạy, điều kiện khác.
-- **Asynchronous** không đồng nghĩa **parallel CPU**; nhiều I/O có thể chờ bất đồng bộ trên ít threads.
-- **Parallel** không nhất thiết là phát kết quả sai thứ tự; cách ghép publishers và toán tử quyết định.
+- `Mono<T>` represents a source of at most one successful element (or empty/error).
+- `Flux<T>` represents a source of 0..N elements plus a completion/error signal.
+- `Publisher`/`Subscriber` belong to Reactive Streams; sources may be async and throttled by request demand.
+- I/O does not begin merely because a *cold* `Mono` is created; it typically starts upon subscription. *Hot publishers* or already-started external futures behave differently.
+- **Asynchronous** does not mean **parallel CPU**; many I/Os can wait asynchronously on few threads.
+- **Parallel** does not automatically mean emitting out of order; how publishers and operators compose decides that.
 
-Ví dụ nguồn có thứ tự:
+Example ordered source:
 
 ```java
 Flux<String> sourceIds = Flux.just("A", "B", "C");
 ```
 
-Nếu ánh xạ đồng bộ:
+If mapped synchronously:
 
 ```java
 Flux<String> upper = sourceIds.map(String::toUpperCase);
-// Phát A, B, C theo upstream order.
+// Emits A, B, C in upstream order.
 ```
 
-Nhưng nếu mỗi ID tạo một `Mono` có thời gian hoàn thành khác nhau, các toán tử flatten publishers sẽ tạo hành vi khác:
+Yet if each ID spawns a `Mono` with varying completion latencies, flattening operators behave differently:
 
 ```java
 Flux<String> loaded = sourceIds.flatMap(
-    id -> fetchNameAsync(id) // Mono<String> do service cung cấp.
+    id -> fetchNameAsync(id) // Service-provided Mono<String>.
 );
 ```
 
-`flatMap` cho phép nhiều inner publishers được subscribe và **merge theo tín hiệu đến**, nên downstream không nên dựa vào input order.
+`flatMap` subscribes to multiple inner publishers and **merges signals as they arrive**, so downstream must not assume input order.
 
-## 4. Bảng so sánh các toán tử Reactor về thứ tự
+## 4. Comparison Table of Reactor Operators on Ordering
 
-| Toán tử / cách dùng | Chạy nhiều inner cùng lúc? | Giữ input order khi phát downstream? | Thích hợp |
+| Operator / Usage | Runs Multiple Inners Concurrently? | Preserves Input Order Downstream? | Suitable For |
 | --- | --- | --- | --- |
-| `map(fn)` | Không tự tạo inner async | Có, theo upstream | Biến đổi đồng bộ nhẹ |
-| `flatMap(fn, concurrency)` | Có, tới giới hạn | **Không** | I/O độc lập; trả kết quả kèm key |
-| `concatMap(fn)` | **Tuần tự subscribe inner** | **Có** | Workflow cần theo thứ tự tác vụ |
-| `flatMapSequential(fn, concurrency)` | Có | **Có** | Đọc nhiều I/O đồng thời nhưng trả theo input |
-| `flatMap(...).sort(...)` | Có | Chỉ sau khi buffer và sort toàn bộ | Batch nhỏ, có index rõ; không dành stream vô hạn |
-| `parallel(n).runOn(...).sequential()` | Có trên nhiều rails | Không dùng để hứa input order tổng thể | CPU-bound transformations độc lập |
-| `merge(publishers)` | Thường subscribe song song | Không | Hợp nhất nhiều nguồn theo arrival |
-| `concat(publishers)` | Subscribe lần lượt | Có theo nguồn | Ghép từng nguồn tuần tự |
-| `zip(publishers)` | Có thể subscribe đồng thời | Ghép theo vị trí mỗi nguồn | Pairwise join theo index khi nguồn phù hợp |
+| `map(fn)` | Does not spawn inner async | Yes, follows upstream | Lightweight synchronous transforms |
+| `flatMap(fn, concurrency)` | Yes, up to limit | **No** | Independent I/O; returns result with key |
+| `concatMap(fn)` | **Subscribes inners sequentially** | **Yes** | Workflows needing task-by-task execution order |
+| `flatMapSequential(fn, concurrency)` | Yes | **Yes** | Concurrent I/O reads returning in input order |
+| `flatMap(...).sort(...)` | Yes | Only after buffering and sorting all | Small batches with clear indexes; never infinite streams |
+| `parallel(n).runOn(...).sequential()` | Yes across rails | Not for promising overall input order | Independent CPU-bound transforms |
+| `merge(publishers)` | Usually subscribes concurrently | No | Merging multiple sources by arrival |
+| `concat(publishers)` | Subscribes one after another | Yes by source | Chaining sources sequentially |
+| `zip(publishers)` | Can subscribe concurrently | Pairs by position per source | Pairwise positional joins where sources align |
 
-Bảng giả định mỗi inner của `flatMap`/`flatMapSequential` có một kết quả, hoặc toàn bộ các kết quả của một inner được coi là một nhóm. Nếu inner phát nhiều phần tử, `flatMapSequential` giữ **thứ tự giữa các inner theo nguồn**, đồng thời giữ thứ tự vốn có bên trong từng inner. `flatMap` có thể trộn phần tử giữa các inner.
+The table assumes each `flatMap`/`flatMapSequential` inner emits one result, or all results of one inner form a group. When an inner emits multiple elements, `flatMapSequential` preserves **inter-inner order per source** as well as the internal order within each inner. `flatMap` can interleave elements across inners.
 
-**Lưu ý quan trọng:** Không phải `flatMapSequential` bảo vệ write ordering. Nó chỉ điều phối **khi nào kết quả được phát ra**, trong khi tác vụ bên trong đã được chạy đồng thời.
+**Important note:** `flatMapSequential` does not protect write ordering. It coordinates only **when results emit downstream**, while inner operations have already executed concurrently.
 
-## 5. Ví dụ có thời gian xác định: flatMap, flatMapSequential, concatMap
+## 5. Deterministic Timing Example: `flatMap`, `flatMapSequential`, `concatMap`
 
-Dùng `Mono.delay` để mô phỏng I/O bất đồng bộ. Đây không phải thao tác thực hiện trên database, nên thích hợp minh họa thứ tự mà không cần cluster.
+Use `Mono.delay` to simulate async I/O. Because this touches no database, it cleanly illustrates ordering without a cluster.
 
 ```java
 import reactor.core.publisher.Flux;
@@ -155,7 +155,7 @@ Flux<String> serialResults =
     jobs.concatMap(job -> loadAsync(job));
 ```
 
-Mỗi pipeline là **cold** trong ví dụ, khi subscribe riêng sẽ khởi chạy lại các `Mono.delay`. Kỳ vọng trong môi trường có timers không bị chặn:
+Each pipeline is **cold** here, restarting `Mono.delay` when subscribed individually. Expected output under non-blocked timers:
 
 ```text
 flatMap:           B, C, A
@@ -163,23 +163,23 @@ flatMapSequential: A, B, C
 concatMap:         A, B, C
 ```
 
-### 5.1. Tại sao thời gian tổng khác nhau?
+### 5.1. Why Total Elapsed Time Differs
 
-Với các khoảng 200, 20 và 70 ms:
+With delays 200, 20, and 70 ms:
 
-- `flatMap` và `flatMapSequential` có thể subscribe cả ba sớm, nên thời gian hoàn tất bị chi phối bởi khoảng **200 ms** cộng overhead.
-- `concatMap` subscribe B sau A, C sau B, nên khoảng **290 ms** cộng overhead.
-- `flatMapSequential` không phát B/C sớm dù chúng đã hoàn thành; downstream phải chờ A, gây **head-of-line blocking**.
+- `flatMap` and `flatMapSequential` can subscribe all three promptly, so total time is dominated by **200 ms** plus overhead.
+- `concatMap` subscribes B after A, and C after B, taking roughly **290 ms** plus overhead.
+- `flatMapSequential` withholds B/C despite finishing early; downstream must wait for A, causing **head-of-line blocking**.
 
-Các con số chỉ minh họa, không phải cam kết scheduler sẽ hoàn thành đúng mili giây trên một JVM bận.
+Numbers are illustrative, not a pledge schedulers finish at exact millisecond marks on a busy JVM.
 
-### 5.2. Đừng biến ví dụ dựa trên sleep thành test không ổn định
+### 5.2. Never Turn Sleep-Based Examples into Flaky Tests
 
-`Thread.sleep(250)` rồi assert thứ tự dễ flaky do CPU load và thread scheduling. Dùng Reactor `StepVerifier.withVirtualTime` với timers khi cần kiểm thử hành vi delay, hoặc publishers được test chủ động bằng `Sinks.One` để điều khiển thứ tự hoàn thành. Các test phải xác minh logic của operator chứ không yêu cầu scheduler hoàn tất ở mốc tuyệt đối trên máy CI.
+Running `Thread.sleep(250)` and asserting order flakes easily under CPU load and OS thread scheduling. Use Reactor `StepVerifier.withVirtualTime` for timer behaviors, or test-controlled publishers via `Sinks.One` to drive completion order explicitly. Tests must verify operator logic rather than demanding schedulers finish at exact wall-clock milestones on CI machines.
 
-## 6. flatMap: throughput cao khi thứ tự không quan trọng
+## 6. `flatMap`: High Throughput When Order Does Not Matter
 
-Một truy vấn độc lập theo product ID, với `ids` là danh sách có thứ tự từ HTTP request:
+An independent lookup by product ID, where `ids` is an ordered list from an HTTP request:
 
 ```java
 record ProductResult(String requestedId, String name) {}
@@ -195,18 +195,18 @@ Flux<ProductResult> output = Flux.fromIterable(ids)
     , 16);
 ```
 
-Giả định `mongoProductRepository.findById` trả `Mono<Product>` từ repository reactive thực sự. `flatMap(...,16)` giới hạn số inner subscriptions đồng thời, nhưng:
+Assume `mongoProductRepository.findById` returns `Mono<Product>` from a true reactive repository. `flatMap(...,16)` caps concurrent inner subscriptions, yet:
 
-- Kết quả có thể phát **không đúng vị trí input**.
-- Nếu một ID không có product và `Mono.empty()`, output có thể **thiếu dòng** mà không có placeholder.
-- Nếu một truy vấn lỗi, mặc định lỗi có thể **terminate toàn pipeline**; các inner đang chạy có thể bị cancel.
-- `requestedId` trong DTO giúp client không phải đoán kết quả thứ i thuộc ID thứ i.
+- Results may emit **out of input position**.
+- If an ID has no product and returns `Mono.empty()`, output **drops the row** with no placeholder.
+- If one lookup errors, default behavior **terminates the whole pipeline** and cancels sibling inners.
+- Including `requestedId` in the DTO saves the client from guessing which index matched which ID.
 
-Nếu API contract là một danh sách “các kết quả nào có thì trả” và client dùng `requestedId` để ghép, `flatMap` có thể phù hợp. Nếu API contract yêu cầu **đúng một result cho mỗi input theo đúng vị trí**, hãy đổi chiến lược mapping và operator.
+If the API contract is "return whichever results exist" and the client correlates by `requestedId`, `flatMap` can fit well. If the API contract requires **one result per input in exact position**, change the mapping strategy and operator.
 
-## 7. flatMapSequential: xử lý đồng thời, phát đúng thứ tự đầu vào
+## 7. `flatMapSequential`: Concurrent Execution, Exact Input-Order Emission
 
-Một lựa chọn thường phù hợp cho batch reads:
+A commonly suitable option for batch reads:
 
 ```java
 record ProductRow(
@@ -230,27 +230,27 @@ Flux<ProductRow> results = Flux.fromIterable(ids)
     .flatMapSequential(id -> lookup(id), 8);
 ```
 
-- Tới **8 lookups** có thể hoạt động cùng lúc; không mất input order khi phát kết quả.
-- `switchIfEmpty` đảm bảo một input không tìm thấy vẫn có **một output** ở vị trí tương ứng.
-- Nếu cần biểu diễn lỗi từng item mà không làm đứt cả batch, phải bổ sung chính sách typed error (xem mục xử lý lỗi).
-- Với request có nhiều ID trùng, mỗi ID vẫn là một vị trí; nếu muốn de-duplicate, phải có hợp đồng mapping kết quả về vị trí ban đầu.
+- Up to **8 lookups** can run concurrently without losing input order on emission.
+- `switchIfEmpty` ensures missing inputs still emit **one output** at their matching position.
+- To represent per-item errors without aborting the batch, add typed error handling (see error handling section).
+- If a request repeats identical IDs, each occurrence remains one position; if deduplicating queries, map results back to every original position.
 
-### 7.1. Một kết quả chậm có thể giữ lại nhiều kết quả đã xong
+### 7.1. One Slow Result Can Hold Back Many Finished Results
 
-Giả sử A mất 5 giây nhưng 7 truy vấn khác hoàn thành sau 50 ms. `flatMapSequential` phải giữ chúng cho tới khi có thể phát A trước, khiến:
+Suppose A takes 5 seconds while 7 other queries finish in 50 ms. `flatMapSequential` must buffer them until A can emit first, causing:
 
-- Latency của B–H nhìn từ downstream tăng.
-- Bộ đệm nội bộ tăng nếu upstream tiếp tục phát và concurrency/prefetch lớn.
-- Cancellation do client ngắt kết nối làm các kết quả đã tính không còn được sử dụng.
-- Trong trường hợp một inner không bao giờ hoàn tất, pipeline có thể bị kẹt ở đầu dòng.
+- Higher downstream-observed latency for B–H.
+- Growing internal buffers if upstream keeps emitting and concurrency/prefetch are high.
+- Client disconnect cancellations discarding already-computed results.
+- If one inner never finishes, the pipeline stalls at the head of the line.
 
-Vì vậy, “giữ thứ tự mà vẫn xử lý song song” **có chi phí**. Nên đặt `timeout` cho từng inner, giới hạn concurrency và xét UX có thật sự cần thứ tự tổng thể hay chỉ cần correlation key.
+Thus "ordered yet concurrent" **has a cost**. Put `timeout` on each inner, cap concurrency, and check whether UX truly needs global ordering or just correlation keys.
 
-### 7.2. Thứ tự được giữ từ **source Flux**
+### 7.2. Order Is Preserved from the **Source `Flux`**
 
-`flatMapSequential` không tự sort theo `createdAt`, `id`, `sequenceNumber` hay “thứ tự nghiệp vụ” nào khác. Nó chỉ giữ **vị trí các phần tử mà upstream phát ra**. Nếu query MongoDB/Neo4j trả rows không có sort, việc áp `flatMapSequential` chỉ giữ một thứ tự đã bất định.
+`flatMapSequential` does not sort by `createdAt`, `id`, `sequenceNumber`, or any "business order." It only preserves **the order elements emitted from upstream**. If a MongoDB/Neo4j query returns unsorted rows, applying `flatMapSequential` simply preserves an arbitrary order.
 
-Muốn thứ tự nghiệp vụ:
+For business ordering:
 
 ```java
 Flux<Order> orders = Flux.from(
@@ -262,11 +262,11 @@ Flux<Order> orders = Flux.from(
 );
 ```
 
-Ở đây `Sorts` thuộc MongoDB Java driver; cú pháp là ví dụ về điều kiện sort khi đọc. Cần chọn sort key có ý nghĩa/tie-breaker và index theo workload. Không dùng `Flux.sort` để sửa nguồn vô hạn hoặc query đã tạo quá nhiều row.
+Here `Sorts` comes from the MongoDB Java driver; the snippet illustrates sort criteria on reads. Choose meaningful sort keys with tie-breakers and matching indexes. Never use `Flux.sort` to fix unbounded streams or queries fetching excessive rows.
 
-## 8. concatMap: khi phải xử lý lần lượt theo thứ tự upstream
+## 8. `concatMap`: When Work Must Execute Sequentially in Upstream Order
 
-Nếu một account có ba thay đổi **phụ thuộc** nhau:
+If an account has three **dependent** changes:
 
 ```text
 event seq=41: balance 100 -> 150
@@ -274,7 +274,7 @@ event seq=42: balance 150 -> 120
 event seq=43: balance 120 -> 140
 ```
 
-Chạy cùng lúc ba writes trên cùng account có thể làm trạng thái cuối sai. Với một nguồn đã bảo đảm sự kiện được phát theo seq tăng và chỉ có **một owner xử lý account đó**, có thể dùng:
+Running three concurrent writes on the same account can corrupt final state. Given a source guaranteed to emit events in increasing `seq` order and **a single owner processing that account**, you can use:
 
 ```java
 Flux<AccountEvent> eventsForOneAccount = ...;
@@ -285,17 +285,17 @@ Flux<WriteAck> acknowledgments = eventsForOneAccount
     );
 ```
 
-`concatMap` chỉ subscribe publisher xử lý seq 42 **sau khi** publisher seq 41 hoàn tất. Nếu `persistEventInDatabase` **chỉ hoàn tất khi write đã được database xác nhận** theo contract driver và không tự tách lệnh ghi fire-and-forget, việc subscription tuần tự giúp giữ trình tự **gửi và quan sát ACK** trong pipeline này.
+`concatMap` subscribes to the publisher for seq 42 **only after** seq 41's publisher finishes. Provided `persistEventInDatabase` **completes only after database write acknowledgment** per driver contract and does not spawn detached fire-and-forget writes, sequential subscription preserves **dispatch and ACK observation order** inside this pipeline.
 
-**Nhưng** đừng suy từ đó mọi thứ đã tuyệt đối theo thứ tự:
+**Yet** never infer that everything is universally ordered:
 
-- Một Java instance khác vẫn có thể ghi cùng account nếu không có giao thức phân quyền/lock/conditional version.
-- Một ACK có thể mất sau khi server đã commit; outcome cần đối soát.
-- Các side effects được tạo bên trong publisher có thể tách riêng nếu code `subscribe()` lén hoặc gọi async API rồi trả `Mono.just(...)` sớm.
-- Một event seq 41 bị xử lý lặp sau seq 43 có thể ghi ngược nếu thiếu version/idempotency guard.
-- Nếu nguồn vốn đã phát seq 43 trước seq 42, `concatMap` sẽ thực thi theo **thứ tự sai** ấy.
+- Another Java instance can still write the same account unless partitioning/locks/conditional versions prevent it.
+- An ACK can be lost after the server committed; outcomes need reconciliation.
+- Side effects inside the publisher can still detach if code sneaks in `subscribe()` or calls an async API and returns `Mono.just(...)` early.
+- A replayed seq 41 arriving after seq 43 can overwrite backward without version/idempotency guards.
+- If the source emitted seq 43 before seq 42, `concatMap` executes in that **wrong order**.
 
-### 8.1. Anti-pattern: subscribe ở trong map
+### 8.1. Anti-Pattern: `subscribe` Inside `map`
 
 ```java
 Flux<WriteAck> broken = events.map(event -> {
@@ -304,58 +304,58 @@ Flux<WriteAck> broken = events.map(event -> {
 });
 ```
 
-Dòng `map` đã phát `SENT` khi write có thể chưa hoàn tất. `concatMap` bọc phía ngoài **không quản lý được** tác vụ đã tự subscribe. Các lỗi từ write có thể không được phản ánh đúng ở caller, cancellation không được liên kết và retry dễ lặp tác dụng phụ.
+`map` emits `SENT` before the write may have finished. Wrapping with `concatMap` outside **cannot manage** a self-subscribed task. Write errors may never reach the caller, cancellation is detached, and retries easily duplicate side effects.
 
-**Đúng:** Trả publisher của work vào pipeline:
+**Right:** return the work publisher into the pipeline:
 
 ```java
 Flux<WriteAck> controlled = events
     .concatMap(event -> persistEventInDatabase(event));
 ```
 
-Trong Reactor, compose thay vì subscribe thủ công ở sâu bên trong service.
+In Reactor, compose rather than manually calling `subscribe` deep inside services.
 
-## 9. Thứ tự **phát kết quả** không bảo vệ **thứ tự commit**
+## 9. Result **Emission** Order Does Not Protect **Commit** Order
 
-Ví dụ một lệnh ghi bất đồng bộ kết thúc không đều:
+Consider async writes finishing unevenly:
 
 ```java
 Flux<WriteAck> visibleInInputOrder = events
     .flatMapSequential(event -> saveToNoSql(event), 8);
 ```
 
-Giả sử cùng một document có ba sự kiện:
+Suppose three events target the same document:
 
 ```text
 input:           V7, V8, V9
 save completes:  V9, V7, V8
 emitted result:  ACK(V7), ACK(V8), ACK(V9)
-final DB value:  Có thể V8 thay vì V9
+final DB value:  Possibly V8 instead of V9
 ```
 
-**Mấu chốt:** `flatMapSequential` có thể sắp thứ tự **ACKs** trước khi phát ra, nhưng các writes đã được gửi đồng thời. Nó **không rollback**, **không serialize commits**, và **không tự chọn last-write-wins theo event version**.
+**Key point:** `flatMapSequential` sorts **ACKs** before emitting them, yet the writes were dispatched concurrently. It **does not roll back**, **does not serialize commits**, and **does not automatically enforce last-write-wins by event version**.
 
-Nếu invariant là “trạng thái cuối phải tương ứng sự kiện mới nhất”, thường cần một trong các chiến lược:
+When the invariant is "final state must reflect the latest event," you usually need one of:
 
-1. **Serialize per key:** chỉ một writer xử lý các sự kiện cho cùng aggregate theo thứ tự nguồn có ý nghĩa.
-2. **Conditional write/CAS:** chỉ cập nhật nếu version nguồn mới hơn version đã lưu.
-3. **Operation ID + idempotency:** không áp lặp cùng effect khi event redeliver.
-4. **Aggregate transaction/lock:** các thay đổi liên quan phải atomically commit theo khả năng database.
-5. **Reconciliation:** có thể đối soát source of truth sau lỗi/timeout/late event.
+1. **Serialize per key:** a single writer processes events for the same aggregate in meaningful source order.
+2. **Conditional write/CAS:** update only if source version is newer than stored version.
+3. **Operation ID + idempotency:** never re-apply the same effect when an event redelivers.
+4. **Aggregate transaction/lock:** related mutations commit atomically per database capabilities.
+5. **Reconciliation:** verify against source-of-truth after errors, timeouts, or late events.
 
-Sắp xếp kết quả downstream **không thay thế** các cơ chế đó.
+Sorting results downstream **never replaces** those mechanisms.
 
-## 10. Giữ thứ tự theo key, vẫn song song các key khác nhau
+## 10. Keeping Order per Key While Running Different Keys Concurrently
 
-Một hệ có nhiều khách hàng:
+A system serves many customers:
 
 ```text
-customer-A: events A1, A2, A3  (phải giữ thứ tự)
-customer-B: events B1, B2     (độc lập với A)
-customer-C: events C1, C2     (độc lập với A/B)
+customer-A: events A1, A2, A3  (must keep order)
+customer-B: events B1, B2     (independent of A)
+customer-C: events C1, C2     (independent of A/B)
 ```
 
-Cần **serial processing trong mỗi customer**, không cần khóa toàn hệ. Nếu nguồn sự kiện là một `Flux` có ordering hợp lệ theo key, một phương án Reactor:
+We want **serial processing per customer**, without locking the whole system. If the event source is a `Flux` validly ordered per key, one Reactor approach:
 
 ```java
 Flux<AccountEvent> source = ...;
@@ -370,56 +370,56 @@ Flux<WriteAck> acks = source
     );
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `groupBy` tạo các `GroupedFlux` theo accountId.
-- `concatMap` trong mỗi group giữ thứ tự **sự kiện được group đó nhận** và chỉ chạy một inner một lần.
-- `flatMap(...,32)` cho phép nhiều group được xử lý đồng thời.
-- **Không có thứ tự tổng thể** giữa acks của account A/B/C; đó là điều được phép nếu invariant độc lập theo account.
+- `groupBy` creates `GroupedFlux` instances per `accountId`.
+- `concatMap` inside each group preserves the order **events arrived in that group** and runs one inner at a time.
+- `flatMap(...,32)` allows up to 32 groups to process concurrently.
+- There is **no global order** across acks for accounts A/B/C; that is valid when invariants are independent per account.
 
-### 10.1. Giới hạn quan trọng của groupBy
+### 10.1. Critical Limits of `groupBy`
 
-`groupBy` không tự là hệ thống phân vùng phân tán. Nó hoạt động trong **một subscription/pipeline** và có thể tạo vấn đề khi:
+`groupBy` is not a distributed partitioning system. It runs inside **one subscription/pipeline** and creates trouble when:
 
-- Có hàng triệu keys khác nhau, group cardinality rất cao.
-- Số groups phát ra vượt concurrency nên các groups không được tiêu thụ kịp, kéo theo backpressure/stall.
-- Một group có một task chậm giữ phần tử cùng key ở phía sau.
-- Source là luồng vô hạn; mỗi group giữ tài nguyên cho tới khi hoàn tất/cancel theo semantics của operator.
-- Có hai JVM instances cùng nhận sự kiện một account mà không chia shard/key-owner; mỗi instance có `groupBy` riêng nên vẫn ghi cạnh tranh.
+- Millions of distinct keys exist (high group cardinality).
+- Emitted groups exceed concurrency so groups wait unconsumed, triggering backpressure/stalls.
+- One group hits a slow task stalling subsequent events for that key.
+- The source is infinite; groups retain resources until completion/cancel per operator semantics.
+- Two JVM instances receive events for the same account without shard/key ownership; each runs its own `groupBy`, causing concurrent write races.
 
-Với key cardinality rất lớn, nên dùng **broker partitioning theo key**, số workers/shards cố định, hàng đợi per-key có giới hạn, hoặc conditional writes thay vì mở một GroupedFlux sống lâu cho mỗi ID.
+With very high key cardinality, prefer **key-partitioned brokers**, fixed worker/shard counts, bounded per-key queues, or conditional writes instead of spawning long-lived `GroupedFlux` per ID.
 
-### 10.2. Thứ tự trong group vẫn dựa trên thứ tự đến
+### 10.2. Within-Group Order Still Depends on Arrival Order
 
-Nếu broker/event source gửi:
+If the broker/event source delivers:
 
 ```text
-account-A seq=13, rồi seq=12
+account-A seq=13, then seq=12
 ```
 
-`concatMap` sẽ xử lý 13 trước 12. Nó **không tự biết sequenceNumber phải tăng**. Thứ tự phải được thiết lập **trước khi xử lý**, hoặc event writer áp điều kiện version để không cho seq 12 ghi đè seq 13. Không giải bài toán out-of-order source chỉ bằng `groupBy`.
+`concatMap` processes 13 before 12. It **does not automatically know `sequenceNumber` must increase**. Order must be established **before processing**, or the writer must enforce version conditions rejecting seq 12 over seq 13. Never rely on `groupBy` alone to fix an out-of-order source.
 
-## 11. Cách giữ thứ tự xuyên JVM và các dịch vụ
+## 11. Preserving Order Across JVMs and Services
 
-Một process Java có thể giữ thứ tự trong pipeline của nó, nhưng hệ phân tán có nhiều producers/consumers, retries và network delays. Cần thêm hợp đồng ngoài Reactor.
+One Java process can preserve order inside its own pipeline, yet distributed systems face multiple producers/consumers, retries, and network delays. Contracts outside Reactor are required.
 
-### 11.1. Partition key của broker
+### 11.1. Broker Partition Keys
 
-Nếu dùng Kafka hoặc hệ event bus có phân vùng tương tự:
+When using Kafka or a similarly partitioned event bus:
 
 ```text
 event key = tenantId + "|" + accountId
-events cùng key -> cùng partition (theo cấu hình/contract)
-consumer đọc partition theo offset order
+same-key events -> same partition (per config/contract)
+consumer reads partition in offset order
 ```
 
-Điều này giúp bảo toàn thứ tự **trong một partition** khi producer/broker cấu hình và giao thức tương ứng được duy trì. Nó **không** bảo đảm thứ tự giữa nhiều partitions, và việc consumer nhận theo offset không tự buộc nhiều writes gửi song song đến database commit cùng thứ tự.
+This preserves order **within a partition** when producer/broker configuration and protocols hold. It **does not** guarantee order across partitions, and reading in offset order does not force parallel DB writes for the **same key** to commit in order.
 
-Cần chú ý producer retries, số producers cho cùng key, partition reassignment, consumer rebalances và deduplication. Nếu một consumer đọc đúng offset order rồi dùng `flatMap(save, 32)` cho **cùng key**, vẫn có thể ghi ngược.
+Watch out for producer retries, multiple producers sharing a key, partition reassignments, consumer rebalances, and deduplication. If a consumer reads offsets in order and then runs `flatMap(save, 32)` on the **same key**, writes can still invert.
 
-### 11.2. Sequence number nghiệp vụ khác offset của broker
+### 11.2. Business Sequence Numbers Differ from Broker Offsets
 
-Một event có thể chứa:
+An event can carry:
 
 ```json
 {
@@ -431,15 +431,15 @@ Một event có thể chứa:
 }
 ```
 
-`aggregateVersion` là thứ tự **nghiệp vụ** do nguồn sự thật cấp trong một transaction/aggregate update. Offset/sequence của broker chỉ thể hiện vị trí trong log, không thay thế version ở database khi đổi topology, replay hoặc nhập nhiều nguồn.
+`aggregateVersion` is the **business** sequence assigned by the source of truth inside a transaction/aggregate update. Broker offsets/sequences mark log position only and cannot replace database versions across topology changes, replays, or multi-source ingestion.
 
-### 11.3. Nếu thiếu event version thì sao?
+### 11.3. What If Event Versions Are Missing?
 
-Có thể dùng một **ingestion sequence** được cấp trước khi parallelize, nếu mọi sự kiện đi qua cùng sequencer và business contract chỉ yêu cầu thứ tự nhận. Nhưng số thứ tự `Flux.index()` phát sinh sau khi đã merge hai streams **không thể phục hồi** thứ tự nghiệp vụ trước đó. Cần xác định rõ nguồn gốc sequence thay vì gắn một số rồi coi nó là timeline toàn hệ.
+You can assign an **ingestion sequence** before parallelizing if every event passes through a single sequencer and the business contract only requires arrival order. However, an index generated by `Flux.index()` after merging two streams **cannot recover** earlier business order. Establish the sequence origin explicitly instead of stamping numbers and treating them as a system-wide timeline.
 
-## 12. Conditional write: bảo vệ trạng thái khỏi kết quả về sai thứ tự
+## 12. Conditional Writes: Protecting State from Out-of-Order Completions
 
-Giả sử MongoDB giữ một document projection:
+Suppose MongoDB holds a projection document:
 
 ```json
 {
@@ -449,11 +449,11 @@ Giả sử MongoDB giữ một document projection:
 }
 ```
 
-Khi nhận event version 41 sau version 42, application không được áp bản cũ. Một cách là cập nhật **có điều kiện** theo business version:
+When event version 41 arrives after version 42, the application must not apply the stale state. One approach is a **conditional** update by business version:
 
 ```java
 // MongoDB Java Reactive Streams Driver: Publisher<UpdateResult>.
-// Ví dụ áp dụng khi document đích đã tồn tại.
+// Example applies when the target document already exists.
 import com.mongodb.client.model.Filters;
 import com.mongodb.client.model.Updates;
 import reactor.core.publisher.Mono;
@@ -474,26 +474,26 @@ Mono<UpdateResult> applyIfNewer(AccountEvent event) {
 }
 ```
 
-**Đây là pseudocode Java theo driver API**, giả định `collection` là reactive Mongo collection và các types như `UpdateResult`/`AccountEvent` đã định nghĩa. Nó **không** tự tạo document vắng mặt; `matchedCount=0` có thể nghĩa là document không tồn tại **hoặc** version không nhỏ hơn event. Caller cần phân biệt bằng policy hoặc quản lý việc tạo có uniqueness/condition phù hợp. Nếu event cùng version nhưng payload khác, đó là conflict cần điều tra, không được báo duplicate an toàn vô điều kiện.
+**This is Java pseudocode following the driver API**, assuming `collection` is a reactive Mongo collection and types like `UpdateResult`/`AccountEvent` are defined. It **does not** upsert an absent document; `matchedCount=0` can mean the document is missing **or** its version is already ≥ event version. The caller must distinguish these per policy or manage creation with proper uniqueness/conditions. If an event shares the same version with a different payload, that is a conflict to investigate—never blindly report a safe duplicate.
 
-MongoDB hỗ trợ atomicity ở **một document** theo giao dịch/cơ chế update tương ứng. Nếu một thay đổi gồm nhiều documents và relationships, phạm vi transaction và idempotency phải được thiết kế riêng; một conditional update không tự giải quyết multi-store atomicity.
+MongoDB guarantees atomicity on **one document** per its update/transaction mechanisms. When a mutation spans multiple documents and relationships, design transaction scope and idempotency explicitly; one conditional update does not solve multi-store atomicity.
 
-### 12.1. Nhiều NoSQL stores, nhiều điều kiện khác nhau
+### 12.1. Different NoSQL Stores, Different Guards
 
-| Store/đường truy cập | Cơ chế nên cân nhắc | Phạm vi cần xác minh |
+| Store / Access Path | Mechanisms to Consider | Scope to Verify |
 | --- | --- | --- |
-| MongoDB | Filter theo `_id + version` trong một update; transaction nếu nhiều documents | Atomicity trên document, transaction config và retry semantics |
-| Redis | Lua script/transaction phù hợp để so version và set atomically trong phạm vi hỗ trợ | Redis single-key/shard, failover/durability, script behavior |
-| Cassandra | LWT `IF`/conditional update khi thật sự cần compare-and-set | Paxos cost, partition scope, consistency, timeouts |
-| Neo4j | Write transaction, constraint, lock/optimistic version trên aggregate node | Thứ tự writers và cardinality của relationships |
-| DynamoDB | `ConditionExpression` với `UpdateItem`/`PutItem` | Atomicity item, conflict vs throttle/timeout |
-| Search/vector projection | Engine-side version/seq conditions hoặc sequencer theo ID | Ngăn late event ghi đè, delete/tombstone và refresh |
+| MongoDB | Filter `_id + version` in one update; transaction for multi-document | Document atomicity, transaction config, and retry semantics |
+| Redis | Lua script/transaction comparing version and setting atomically where supported | Single-key/shard scope, failover/durability, script behavior |
+| Cassandra | LWT `IF`/conditional update when compare-and-set is truly required | Paxos cost, partition scope, consistency, timeouts |
+| Neo4j | Write transactions, constraints, locks/optimistic versions on aggregate nodes | Writer order and relationship cardinality |
+| DynamoDB | `ConditionExpression` on `UpdateItem`/`PutItem` | Item atomicity, conflicts vs throttling/timeouts |
+| Search/vector projection | Engine-side version/seq conditions or per-ID sequencer | Prevent late events overwriting, deletes/tombstones, and refreshes |
 
-Không giả định mỗi store có API “setIfNewer” giống nhau. Chọn cơ chế dựa trên invariant và **tài liệu của phiên bản triển khai**, đo chi phí khi contention cao.
+Never assume every store shares an identical "setIfNewer" API. Choose mechanisms by invariant and **deployed version documentation**, measuring cost under contention.
 
-### 12.2. Đừng chỉ kiểm tra version rồi ghi
+### 12.2. Never Check Version Separately and Then Write
 
-Sai:
+Wrong:
 
 ```text
 GET aggregateVersion = 41
@@ -501,18 +501,18 @@ if event.version == 42:
     UPDATE document with version 42  // unconditional
 ```
 
-Một writer khác có thể ghi version 43 giữa GET và UPDATE. Muốn bảo vệ **race**, điều kiện phải được kiểm tra **trong cùng thao tác atomic/transaction** nơi thực hiện ghi.
+Another writer can commit version 43 between `GET` and `UPDATE`. To prevent **races**, evaluate the condition **inside the same atomic operation/transaction** that performs the write.
 
-## 13. Khi chỉ cần giữ thứ tự JSON trả về
+## 13. When Only JSON Return Order Must Be Preserved
 
-Có những use case **không cần serialize database reads**:
+Some use cases **do not need serialized database reads**:
 
 ```text
 Input:  [ID-A, ID-B, ID-C]
 Output: [Result-A, Result-B, Result-C]
 ```
 
-Giải pháp trong Reactor:
+Reactor solution:
 
 ```java
 Flux.fromIterable(requestedIds)
@@ -528,24 +528,24 @@ Flux.fromIterable(requestedIds)
     .collectList();
 ```
 
-Đầu ra có **một phần tử cho mỗi input** khi mỗi inner chỉ phát tối đa một kết quả và mọi lỗi đều được chuyển thành typed result. Các lookup vẫn có thể chạy đồng thời; response JSON sau `collectList()` có thứ tự input.
+Output contains **one element per input** because each inner emits at most one result and errors convert into typed results. Lookups still overlap concurrently; the JSON response after `collectList()` matches input order.
 
-Nếu data rất lớn, `collectList()` giữ toàn bộ kết quả trong memory; cần giới hạn request size/page size. Với API streaming, có thể vẫn dùng `flatMapSequential` nhưng cần dự tính buffer và head-of-line latency.
+If datasets are large, `collectList()` retains everything in memory; bound request size/page size. For streaming APIs, `flatMapSequential` still works, though you must plan for buffering and head-of-line latency.
 
-### 13.1. Khi có request IDs trùng
+### 13.1. Handling Duplicate Request IDs
 
-Input `[A, B, A]` có ba vị trí, dù chỉ hai ID khác nhau. Nếu tối ưu bằng cách dedupe queries:
+Input `[A, B, A]` has three positions despite only two distinct IDs. If optimizing by deduplicating queries:
 
-1. Giữ mỗi vị trí `(index, requestedId)`.
-2. Tạo bản đồ `id → fetched value` hoặc một `Mono.cache` có vòng đời **theo request** nếu phù hợp.
-3. Map kết quả trở lại từng vị trí, không loại mất lần xuất hiện thứ hai.
-4. Không dùng cache xuyên tenant nếu identity/authorization khác.
+1. Preserve every `(index, requestedId)` position.
+2. Build an `id → fetched value` map or a **request-scoped** `Mono.cache` if appropriate.
+3. Map results back to every position without dropping the second occurrence.
+4. Never share caches across tenants when identity/authorization differs.
 
-Đừng dùng `distinct()` trên input rồi trả hai results mà API hứa ba vị trí. Thứ tự output là contract, không phải hệ quả của database.
+Never call `distinct()` on input and return two results when the API promised three positions. Output ordering is a contract, not an accidental side effect of the database.
 
-### 13.2. Khi response có thể chấp nhận thứ tự hoàn thành
+### 13.2. When the Response Accepts Completion Order
 
-Nếu API trả SSE/websocket hoặc events kiểu:
+If an API streams SSE/WebSocket events like:
 
 ```json
 {"requestIndex": 2, "id": "C", "state": "DONE"}
@@ -553,11 +553,11 @@ Nếu API trả SSE/websocket hoặc events kiểu:
 {"requestIndex": 0, "id": "A", "state": "DONE"}
 ```
 
-client có thể hiển thị ngay kết quả hoàn thành, **không cần chặn sau A**, miễn mỗi message có correlation ID và application contract cho phép out-of-order. Đây thường là lựa chọn trải nghiệm tốt hơn nếu một tác vụ hiếm khi rất chậm.
+the client can render finished items immediately **without stalling behind A**, provided each message includes a correlation ID and the application contract allows out-of-order delivery. This often improves UX when one lookup is occasionally very slow.
 
-## 14. Gắn chỉ số trước khi parallelize và reassemble kết quả
+## 14. Indexing Before Parallelizing and Reassembling Results
 
-Một cách giữ tính liên kết vị trí khi merge kết quả bất đồng bộ:
+One way to retain positional binding while merging async results:
 
 ```java
 record IndexedResult(long index, String id, Result value) {}
@@ -581,14 +581,14 @@ Flux<IndexedResult> completedAsReady =
         }, 16);
 ```
 
-`index()` gắn số `0,1,2,...` theo **thứ tự upstream phát ra tại thời điểm đó**. Sau `flatMap`, tuple có thể đến sai thứ tự nhưng vẫn giữ chỉ số gốc. Cách này hữu ích để:
+`index()` tags `0,1,2,...` in the **order upstream emitted at that point**. After `flatMap`, tuples may arrive out of order yet keep their original positions. This helps:
 
-- Trả streaming completion-order kèm index.
-- Tập hợp một **batch hữu hạn** rồi sort theo index.
-- Ghi trace theo request position.
-- Dò xem query nào chậm/lỗi.
+- Stream in completion order alongside indexes.
+- Collect a **bounded batch** and sort by index.
+- Trace by request position.
+- Spot which specific query was slow/failed.
 
-### 14.1. Sort lại phải có giới hạn
+### 14.1. Re-Sorting Must Be Bounded
 
 ```java
 Mono<List<IndexedResult>> ordered = completedAsReady
@@ -599,19 +599,19 @@ Mono<List<IndexedResult>> ordered = completedAsReady
     );
 ```
 
-Thứ tự được khôi phục **sau khi toàn bộ Flux hoàn tất**. Đánh đổi:
+Order is restored **after the entire `Flux` completes**. Tradeoffs:
 
-- Không streaming ordered results sớm.
-- Giữ mọi item trong memory.
-- Nếu một inner không hoàn tất, whole batch treo.
-- Nếu có lỗi làm terminate pipeline, cần error policy.
-- Không bảo vệ write side-effect order.
+- Cannot stream ordered results early.
+- Retains every item in memory.
+- One hanging inner blocks the entire batch.
+- Errors terminating the pipeline need an explicit error policy.
+- Does not protect write side-effect order.
 
-Với input hữu hạn nhỏ, cách này đơn giản và chính xác; với input dài/unbounded, ưu tiên `flatMapSequential` hoặc thuật toán reorder buffer có giới hạn.
+For small bounded inputs, this is simple and exact; for long/unbounded inputs, prefer `flatMapSequential` or a bounded reorder buffer.
 
-### 14.2. Reorder buffer cho streaming
+### 14.2. Reorder Buffer for Streaming
 
-Một reorder buffer có trạng thái:
+A stateful reorder buffer:
 
 ```text
 nextExpectedIndex = 0
@@ -628,11 +628,11 @@ OnTimeout(i):
   then release later buffered results in order
 ```
 
-Muốn đúng trong production cần giới hạn số pending, xử lý duplicate indexes/gap/cancellation, single-threaded state owner hoặc synchronization, và hiểu demand/backpressure. Đây là lý do `flatMapSequential` thường thích hợp hơn việc tự viết reorder buffer, trừ khi API có yêu cầu timeout/partial release rất đặc thù.
+Making this production-safe requires bounding pending counts, handling duplicate indexes/gaps/cancellation, single-threaded state ownership or synchronization, and honoring demand/backpressure. That is why `flatMapSequential` is usually preferable to hand-rolling a reorder buffer unless the API has specialized per-item timeout/partial-release rules.
 
-## 15. CompletableFuture: xử lý song song nhưng trả theo danh sách đầu vào
+## 15. `CompletableFuture`: Concurrent Processing, Input-Order Return
 
-Không phải ứng dụng Java nào cũng dùng Reactor. Với `CompletableFuture` có thể bảo toàn output order nếu giữ futures theo vị trí:
+Not every Java app uses Reactor. With `CompletableFuture`, output order stays intact if futures are stored in positional order:
 
 ```java
 import java.util.ArrayList;
@@ -664,49 +664,49 @@ try {
         .map(CompletableFuture::join)
         .toList();
 
-    // results cùng thứ tự với futures, tức cùng thứ tự ids.
+    // results shares the same order as futures, hence the same order as ids.
 } finally {
     pool.shutdown();
 }
 ```
 
-Đoạn ví dụ dùng cách quản lý executor tương thích **Java 17**. Trong ứng dụng server, thường dùng executor do framework/quy trình khởi tạo quản lý, thay vì tạo và đóng thread pool cho từng HTTP request.
+This snippet manages the executor in a **Java 17**-compatible style. In server apps, reuse a framework/lifecycle-managed executor instead of creating and closing a thread pool per HTTP request.
 
-- Futures có thể **hoàn thành B, C, A**, nhưng list `futures` được tạo theo A, B, C.
-- `allOf().join()` đợi toàn bộ, rồi `stream().map(join)` trả theo list order.
-- Nếu một future lỗi, `allOf().join()` có thể ném `CompletionException`; phải xác định trả lỗi batch hay per-item result.
-- Nếu tác vụ I/O là blocking, executor phải có số threads/queue/budget phù hợp.
-- `join()` chặn thread gọi; không dùng bừa trong Reactor event loop/HTTP non-blocking thread.
-- Tương tự `flatMapSequential`, việc list đã có thứ tự **không bảo vệ thứ tự write commits**.
+- Futures may **finish B, C, A**, yet `futures` was built in A, B, C order.
+- `allOf().join()` waits for all, then `stream().map(join)` collects in list order.
+- If one future fails, `allOf().join()` throws `CompletionException`; decide between failing the whole batch or returning per-item outcomes.
+- If I/O is blocking, size the executor's threads, queue, and budget properly.
+- `join()` blocks the calling thread; never call it casually on a Reactor event loop or non-blocking HTTP thread.
+- Like `flatMapSequential`, an ordered result list **does not protect write commit order**.
 
-### 15.1. Java 17: vòng đời executor rõ ràng
+### 15.1. Java 17: Explicit Executor Lifecycle
 
 ```java
 ExecutorService pool = Executors.newFixedThreadPool(8);
 try {
-    // Tạo futures, allOf().join(), map kết quả như trên.
+    // Create futures, allOf().join(), map results as above.
 } finally {
     pool.shutdown();
 }
 ```
 
-Nếu việc dừng cần chờ/interrupt tasks, thiết kế shutdown policy và cancellation phù hợp; `shutdown()` không tự hủy ngay mọi tác vụ. Trong ứng dụng server, thường dùng **executor được quản lý lâu dài** thay vì tạo pool cho mỗi HTTP request.
+If shutdown requires awaiting/interrupting tasks, design shutdown and cancellation policies; `shutdown()` does not instantly kill running tasks. In server applications, use **long-lived managed executors** rather than creating a pool per HTTP request.
 
-### 15.2. allOf không tạo thứ tự hoàn thành
+### 15.2. `allOf` Does Not Produce Completion Order
 
-`CompletableFuture.allOf(...)` chỉ cung cấp completion signal khi các futures đã hoàn tất theo semantics của nó. Nó **không** tự trả danh sách kết quả đã sắp xếp. Chính việc giữ `List<CompletableFuture<...>>` theo input position và truy cập theo thứ tự là cơ chế đảm bảo output order.
+`CompletableFuture.allOf(...)` provides only a completion signal once all futures finish per its semantics. It **does not** return a sorted result list. Retaining `List<CompletableFuture<...>>` in input order and reading sequentially preserves output order.
 
-## 16. Scheduler và blocking I/O trong Reactor
+## 16. Schedulers and Blocking I/O in Reactor
 
-Đổi toán tử không tự biến một driver blocking thành non-blocking. Các lưu ý:
+Changing operators does not make a blocking driver non-blocking. Notes:
 
-- **Reactive MongoDB driver/Spring Data Reactive MongoDB** trả Reactive Streams publishers; compose trực tiếp.
-- **Lettuce reactive Redis** có API dựa trên reactive types và cơ chế thread/event-loop riêng; không đặt xử lý blocking trên event loop.
-- **Cassandra driver async** trả kiểu future/CompletionStage; có thể bridge sang `Mono`.
-- **Neo4j reactive API** dùng publisher/reactive transaction theo phiên bản driver; cần chọn đúng abstraction, không tự trộn reactive với blocking transaction.
-- Các SDK NoSQL khác có thể cung cấp `CompletableFuture` hoặc async API; bridge và quản lý cancellation/timeout phù hợp.
+- **Reactive MongoDB driver / Spring Data Reactive MongoDB** return Reactive Streams publishers; compose directly.
+- **Lettuce reactive Redis** provides reactive-typed APIs with its own thread/event-loop model; never run blocking work on the event loop.
+- **Cassandra async driver** returns futures/`CompletionStage`; bridge to `Mono`.
+- **Neo4j reactive API** uses publishers/reactive transactions per driver version; pick the right abstraction instead of mixing reactive and blocking transactions.
+- Other NoSQL SDKs may expose `CompletableFuture` or async APIs; bridge and manage cancellation/timeouts properly.
 
-Nếu phải gọi một hàm **blocking**:
+When forced to call a **blocking** function:
 
 ```java
 import reactor.core.publisher.Mono;
@@ -718,15 +718,15 @@ Mono<Product> product = Mono.fromCallable(
     .subscribeOn(Schedulers.boundedElastic());
 ```
 
-`boundedElastic` dành cho blocking work được giới hạn/budget, **không** làm blocking call trở nên non-blocking ở mức tài nguyên. Nếu có reactive/async driver thật, ưu tiên dùng chúng thay vì bọc hàng nghìn blocking calls bằng nhiều threads.
+`boundedElastic` hosts bounded/budgeted blocking work; it **does not** make blocking calls non-blocking at the resource level. When real reactive/async drivers exist, prefer them over wrapping thousands of blocking calls on worker threads.
 
-### 16.1. parallel() không phải thuốc giữ thứ tự
+### 16.1. `parallel()` Is Not an Ordering Tool
 
-`Flux.parallel(n).runOn(Schedulers.parallel())` tạo rails phù hợp cho CPU-bound transformations. Khi ghép rails lại bằng `sequential()`, không nên dựa vào thứ tự toàn cục như hợp đồng nghiệp vụ nếu không có bảo đảm cụ thể từ operator/phiên bản/cách phân chia. Với ordered async I/O, `flatMapSequential` hoặc `concatMap` thể hiện ý định rõ ràng hơn.
+`Flux.parallel(n).runOn(Schedulers.parallel())` creates rails suited for CPU-bound transforms. When merging rails back via `sequential()`, never rely on global order as a business contract without specific operator/version/partitioning guarantees. For ordered async I/O, `flatMapSequential` or `concatMap` expresses intent far more clearly.
 
-### 16.2. Không dùng block() trong event-loop
+### 16.2. Never Use `block()` on the Event Loop
 
-Sai:
+Wrong:
 
 ```java
 Flux<Result> results = ids.map(id ->
@@ -734,13 +734,13 @@ Flux<Result> results = ids.map(id ->
 );
 ```
 
-Việc `block()` có thể gây deadlock/stall, giảm throughput và mất lợi ích non-blocking; trong một số scheduler thread Reactor còn từ chối blocking operation. Hãy dùng `flatMapSequential`/`concatMap` để compose các `Mono` đúng cách.
+`block()` risks deadlocks/stalls, cuts throughput, and erases non-blocking benefits; on certain scheduler threads Reactor outright rejects blocking operations. Use `flatMapSequential`/`concatMap` to compose `Mono`s properly.
 
-## 17. Backpressure, concurrency và tài nguyên
+## 17. Backpressure, Concurrency, and Resources
 
-**Giữ thứ tự** khi chạy đồng thời thường cần buffer cho các tác vụ hoàn thành sớm. Không có toán tử nào biến mọi nhu cầu thành vô hạn memory.
+**Preserving order** under concurrent execution usually requires buffering early completions. No operator turns finite memory into infinite capacity.
 
-Ví dụ:
+Example:
 
 ```java
 Flux<ProductRow> rows = Flux.fromIterable(ids)
@@ -752,42 +752,42 @@ Flux<ProductRow> rows = Flux.fromIterable(ids)
     );
 ```
 
-Tham số cuối là `prefetch` theo overload tương ứng; ý nghĩa tài nguyên phụ thuộc đặc điểm publishers và implementation của Reactor. Chỉ số `concurrency=16` hạn chế số inner được subscribe đồng thời **trong pipeline đó**, không phải quota toàn bộ cluster khi có 100 HTTP requests cùng lúc.
+The last argument is `prefetch` per the matching overload; its resource footprint depends on publisher traits and Reactor implementation. `concurrency=16` bounds concurrent inner subscriptions **within that pipeline**, not cluster-wide when 100 HTTP requests run simultaneously.
 
-### 17.1. Các nguồn khiến buffer tăng
+### 17.1. Sources of Buffer Growth
 
-- Source phát quá nhanh, downstream subscriber chậm.
-- Một inner đầu dòng chậm và nhiều inner sau hoàn thành.
-- Mỗi inner trả hàng nghìn records, prefetch lớn.
-- Một bước `collectList()` cố materialize toàn bộ stream.
-- Retry/timeout làm một số inner giữ tài nguyên lâu.
-- App tự buffer ngoài Reactor bằng List/Map không giới hạn.
+- Source emits too fast while downstream subscriber is slow.
+- A slow head-of-line inner blocks many completed later inners.
+- Each inner returns thousands of records with large prefetch.
+- Calling `collectList()` materializes the whole stream.
+- Retries/timeouts hold inner resources longer.
+- Application code buffers outside Reactor in unbounded Lists/Maps.
 
-### 17.2. Đặt giới hạn ở nhiều lớp
+### 17.2. Enforce Bounds Across Multiple Layers
 
-| Tầng | Giới hạn cần cân nhắc | Nếu thiếu |
+| Layer | Limits to Consider | If Missing |
 | --- | --- | --- |
-| API | Max IDs/page size, deadline | Một request giữ hàng triệu lookups |
-| Reactor | Concurrency/prefetch, buffer bounds | Memory và scheduler quá tải |
-| Driver | Connection pool, max in-flight requests | Throttling/pool exhaustion |
-| Database | Query paging, index, rate limits | Latency tăng và timeouts |
-| Service fleet | Global/per-tenant concurrency | 100 instances cùng tạo spike |
-| Recovery | Retry attempts, backoff/jitter, DLQ | Retry storm và work mất trạng thái |
+| API | Max IDs/page size, deadline | Single request triggers millions of lookups |
+| Reactor | Concurrency/prefetch, buffer bounds | Memory and scheduler overload |
+| Driver | Connection pool, max in-flight requests | Throttling / pool exhaustion |
+| Database | Query paging, indexes, rate limits | Latency spikes and timeouts |
+| Service fleet | Global/per-tenant concurrency | 100 instances create coordinated spikes |
+| Recovery | Retry attempts, backoff/jitter, DLQ | Retry storms and lost work state |
 
-### 17.3. Backpressure không thay quota nghiệp vụ
+### 17.3. Backpressure Does Not Replace Business Quotas
 
-Reactive Streams `request(n)` điều tiết nhu cầu từ downstream, nhưng:
+Reactive Streams `request(n)` regulates downstream demand, yet:
 
-- Source là hot producer/queue hoặc SDK đã tạo futures có thể không dừng theo demand.
-- Một lệnh DB đã gửi đi có thể vẫn chạy sau cancellation.
-- Fleet-wide throttling cần rate limiter/bulkhead ở tầng khác.
-- Giới hạn concurrency không tự đảm bảo fairness giữa tenants.
+- Hot producers/queues or already-created SDK futures may not pause with demand.
+- Already-sent DB commands can keep running after cancellation.
+- Fleet-wide throttling requires rate limiters/bulkheads elsewhere.
+- Concurrency caps do not automatically ensure per-tenant fairness.
 
-Đừng chỉ tăng `prefetch`/concurrency khi throughput thấp mà chưa đo connection pool, database saturation và p99.
+Never blindly raise `prefetch`/concurrency on low throughput without measuring connection pools, database saturation, and p99.
 
-## 18. Error handling: thứ tự không có nghĩa bỏ lỗi hoặc bỏ vị trí
+## 18. Error Handling: Ordering Does Not Mean Dropping Errors or Positions
 
-Giả sử một request có `[A,B,C]`; B bị timeout. Nếu dùng:
+Suppose a request carries `[A,B,C]`; B times out. Using:
 
 ```java
 Flux.fromIterable(ids)
@@ -795,7 +795,7 @@ Flux.fromIterable(ids)
     .onErrorContinue((error, object) -> { /* ignored */ });
 ```
 
-thì logic có thể **bỏ B** và làm lệch số lượng kết quả. `onErrorContinue` còn có semantics khó dự đoán với một số operators và không phải cách chung để quản lý lỗi I/O. Thay vào đó, tạo một **typed outcome** cho mỗi input:
+can **drop B** and skew result count/alignment. `onErrorContinue` also has tricky operator semantics and is rarely the right general way to manage I/O errors. Instead, produce a **typed outcome** per input:
 
 ```java
 sealed interface LookupOutcome
@@ -828,13 +828,13 @@ Flux<LookupOutcome> outcomes = Flux.fromIterable(ids)
     .flatMapSequential(this::safeLookup, 12);
 ```
 
-Lợi ích: mỗi ID có **một outcome**; thứ tự response không đổi, ngay cả khi lookup fail. Nhưng không nên coi mọi lỗi là “FAILED có thể chấp nhận”: với lỗi authorization hoặc cấu hình sai, API có thể phải fail toàn request. Đây là chính sách nghiệp vụ, không chỉ vấn đề toán tử.
+Benefit: every ID receives **one outcome**; response order stays intact even when lookups fail. Still, never treat every error as an acceptable `FAILED`: for authorization or misconfiguration errors, the API may need to fail the whole request. That is a business policy, not merely an operator question.
 
-### 18.1. Timeout và thứ tự
+### 18.1. Timeouts and Ordering
 
-Nếu đầu dòng A chậm, `timeout` chuyển A thành `Failed(A,TIMEOUT)` sau deadline và cho phép B/C đã hoàn thành được phát tiếp, giữ thứ tự. Nếu không có timeout, một publisher bị treo có thể giữ toàn bộ ordered output. Timeout per-item cộng overall API deadline; không để 1000 items lần lượt timeout 2 giây khiến request kéo dài khó lường.
+If head-of-line A stalls, `timeout` converts A into `Failed(A,TIMEOUT)` at its deadline, letting already-completed B and C emit in order. Without a timeout, one hung publisher stalls the entire ordered stream. Pair per-item timeouts with an overall API deadline; never let 1,000 items time out sequentially for 2 seconds each.
 
-### 18.2. Retry làm thay đổi thời gian hoàn thành
+### 18.2. Retries Alter Completion Timing
 
 ```java
 Mono<Result> request = load(id)
@@ -845,56 +845,56 @@ Mono<Result> request = load(id)
     );
 ```
 
-Retry có thể tăng delay của một inner và làm buffer của `flatMapSequential` lớn hơn. Với read-only operations, retry transient thường dễ hơn write. Với writes, **trước khi retry** phải xét idempotency, version/CAS, unknown outcome và side effects ngoài database.
+Retries prolong an inner operation and swell `flatMapSequential`'s buffer. For read-only ops, transient retries are straightforward; for writes, **before retrying**, check idempotency, version/CAS, unknown outcomes, and external side effects.
 
-### 18.3. Không phát kết quả “thành công” khi database chưa xác nhận
+### 18.3. Never Emit "Success" Before Database Confirmation
 
-`Mono.just(new Ack(...))` được trả trước khi I/O publisher hoàn tất khiến chain báo success giả. Tương tự, gọi email/Redis publish bên trong `doOnNext` rồi kỳ vọng transaction DB rollback được side effect đó là sai phạm vi. Dùng một contract ACK rõ: **accepted, persisted, committed, replicated, projection-visible** là các mốc khác nhau.
+Returning `Mono.just(new Ack(...))` before the I/O publisher completes produces fake successes. Similarly, triggering email/Redis publish inside `doOnNext` and expecting a DB transaction to roll it back is a scope error. Maintain explicit ACK milestones: **accepted, persisted, committed, replicated, projection-visible** are distinct stages.
 
-## 19. Cancellation: dừng subscription không phải rollback toàn hệ
+## 19. Cancellation: Stopping a Subscription Is Not a System-Wide Rollback
 
-Client đóng HTTP connection khi request đang lookup/ghi. Reactive framework có thể cancel subscription, nhưng:
+A client closes the HTTP connection while lookups/writes are in flight. The reactive framework cancels the subscription, yet:
 
-- Lệnh database **đã gửi** có thể vẫn được xử lý/commit tùy driver và server.
-- Cancel `Mono` không đồng nghĩa đã undo một write.
-- Một `CompletableFuture.cancel(true)` không bảo đảm remote request đã hủy.
-- Nếu event đã ACK queue trước khi DB commit, cancellation có thể làm mất event.
-- Nếu DB đã commit nhưng event chưa ACK, redelivery có thể gây thao tác lặp.
+- Database commands **already sent** may still execute/commit per driver and server.
+- Canceling a `Mono` does not undo a write.
+- `CompletableFuture.cancel(true)` does not guarantee remote cancellation.
+- If a queue message was ACKed before DB commit, cancellation can lose the event.
+- If the DB committed while the message remained unACKed, redelivery can cause duplicate work.
 
-Với **read-only batch**, cancellation có thể tiết kiệm tài nguyên nếu driver hỗ trợ. Với **commands có business effects**, workflow cần operation ID, trạng thái bền vững và reconciliation; không dựa vào client còn kết nối mới dám hoàn tất nghĩa vụ ghi.
+For **read-only batches**, cancellation saves resources when drivers support it. For **commands with business effects**, workflows need operation IDs, durable state, and reconciliation; never rely on the client staying connected to finish mandatory writes.
 
-### 19.1. Hủy bỏ làm gì với ordered buffer?
+### 19.1. What Does Cancellation Do to Ordered Buffers?
 
-`flatMapSequential` có thể đã có kết quả B/C trong buffer khi A bị cancel. Nếu whole subscription bị cancel, B/C có thể không bao giờ được phát. Điều này phù hợp reactive semantics, nhưng nếu B/C chứa writes đã commit, việc không có ACK downstream **không** có nghĩa writes chưa xảy ra.
+`flatMapSequential` may already hold B/C results in its buffer when A cancels. If the entire subscription cancels, B/C never emit downstream. That matches reactive semantics, yet if B/C involved committed writes, missing downstream ACKs **do not** mean those writes never happened.
 
-## 20. Transaction scope và thứ tự trong các NoSQL stores
+## 20. Transaction Scope and Ordering Across NoSQL Stores
 
-| Bối cảnh | Thứ tự cần bảo vệ | Thiết kế phù hợp hơn |
+| Context | Order to Protect | Better Design |
 | --- | --- | --- |
-| Đọc 20 MongoDB documents độc lập | Thứ tự output theo IDs yêu cầu | `flatMapSequential` hoặc indexed batch mapping |
-| Cập nhật cùng MongoDB document theo version | Không ghi ngược trạng thái | Conditional update/CAS, serialize per ID |
-| Redis cache refresh nhiều keys độc lập | Có thể không cần tổng thứ tự | `flatMap` có giới hạn, keys ổn định |
-| Redis commands trên một key | Command semantics, atomicity/ordering | Lua/transaction/version gate theo nhu cầu |
-| Cassandra writes theo cùng partition | Business version và ordering | Query model, conditional write khi cần, consistency policy |
-| Neo4j tạo/xóa cạnh liên quan | Invariant transaction/cardinality | Neo4j write transaction, lock/version theo aggregate |
-| CDC cập nhật search/vector projection | Event ordering theo document ID | Key partition + sourceVersion/conditional index write |
-| Trả batch HTTP gồm N kết quả | Một outcome per input | `flatMapSequential` + typed outcomes |
-| Phát SSE khi từng việc xong | Ưu tiên nhanh, kết quả có ID | `flatMap` + correlation/sequence |
-| Ghi MongoDB rồi Redis | Không có atomicity xuyên store | Outbox/eventual consistency và idempotent consumer |
+| Read 20 independent MongoDB docs | Output order matching requested IDs | `flatMapSequential` or indexed batch mapping |
+| Update same MongoDB doc by version | No backward state overwrites | Conditional update/CAS, serialize per ID |
+| Refresh many independent Redis keys | Global order usually unneeded | Bounded `flatMap`, stable keys |
+| Redis commands on one key | Command semantics, atomicity/ordering | Lua/transactions/version gates as needed |
+| Cassandra writes on same partition | Business version and ordering | Query model, conditional writes where needed, consistency policy |
+| Neo4j create/delete related edges | Transaction/cardinality invariants | Neo4j write transactions, locks/versions per aggregate |
+| CDC updating search/vector projection | Event order per document ID | Key partitioning + `sourceVersion`/conditional index writes |
+| Return HTTP batch of N outcomes | One outcome per input | `flatMapSequential` + typed outcomes |
+| Emit SSE as each task finishes | Fast visibility, ID-tagged results | `flatMap` + correlation/sequence |
+| Write MongoDB then Redis | No cross-store atomicity | Outbox/eventual consistency and idempotent consumers |
 
-**Không có toán tử Reactive Streams nào tự biến nhiều database writes thành một distributed ACID transaction.** Khi ứng dụng cập nhật MongoDB rồi Redis, hoặc MongoDB và Neo4j, cần xác định source of truth và outbox/reconciliation. `concatMap` chỉ tuần tự hóa những publishers mà ứng dụng quản lý; nó không cấp rollback toàn hệ thống.
+**No Reactive Streams operator turns multiple database writes into a distributed ACID transaction.** When updating MongoDB then Redis, or MongoDB and Neo4j, define sources of truth and outbox/reconciliation. `concatMap` serializes only the publishers your app runs; it grants no global rollback.
 
-### 20.1. Reactive transaction còn phụ thuộc context
+### 20.1. Reactive Transactions Depend on Context
 
-Trong Spring Reactive Transaction Management, transaction context có thể gắn với Reactor context/subscription theo framework/driver. Tự tạo một `subscribe()` mới hoặc chuyển sang imperative client/session riêng có thể **thoát khỏi transaction boundary** mà developer tưởng đang có. Cần kiểm tra khả năng transactional thực của từng reactive driver (Mongo, Neo4j, Redis…) và dùng `TransactionalOperator`/API được hỗ trợ cho đúng phạm vi; không mặc định `@Transactional` bao trùm mọi nguồn reactive và mọi store.
+In Spring Reactive Transaction Management, transaction context binds to Reactor context/subscriptions per framework/driver. Creating a manual `subscribe()` or calling a separate imperative client/session can **escape the transaction boundary** developers thought covered it. Verify actual transactional support of each reactive driver (Mongo, Neo4j, Redis…) and use `TransactionalOperator`/supported APIs within proper scope; never assume `@Transactional` covers every reactive source and store.
 
-### 20.2. Thứ tự ACK không bằng read-your-writes trên replica
+### 20.2. ACK Order Does Not Mean Read-Your-Writes on Replicas
 
-Ngay cả khi `concatMap` đợi write A hoàn tất rồi mới đọc B, một read hướng sang replica/eventually consistent index có thể chưa thấy write A theo semantics database. Cần chọn read concern/consistency level/bookmarks/causal session hoặc đọc ở source thích hợp. **Emission order ≠ visibility order**.
+Even when `concatMap` waits for write A to finish before reading B, a read routed to a replica or eventually consistent index may miss write A per database semantics. Configure read concerns, consistency levels, bookmarks/causal sessions, or read from the authoritative source. **Emission order ≠ visibility order.**
 
-## 21. Thiết kế batch response: một vị trí, một trạng thái
+## 21. Designing Batch Responses: One Position, One Status
 
-Một API nhận:
+An API receives:
 
 ```json
 {
@@ -902,7 +902,7 @@ Một API nhận:
 }
 ```
 
-Hợp đồng đề xuất:
+Recommended contract:
 
 ```json
 {
@@ -914,63 +914,63 @@ Hợp đồng đề xuất:
 }
 ```
 
-Điều quan trọng:
+Key rules:
 
-1. Response giữ **thứ tự input** nếu contract nói là ordered batch.
-2. Mỗi phần tử có `requestIndex` để xác minh và xử lý trường hợp ID trùng.
-3. Item không tồn tại phải có placeholder `NOT_FOUND`; đừng lặng lẽ bỏ nó.
-4. Item timeout/lỗi có trạng thái riêng; không biến thành NOT_FOUND.
-5. Nếu API chỉ hỗ trợ all-or-nothing, trả lỗi batch có mô tả rõ thay vì partial success trá hình.
-6. Không trả thông tin tài liệu tenant khác khi filter/authorization fail.
-7. Có `maxBatchSize` và timeout tổng; đừng giữ HTTP response vô hạn chờ một item.
+1. Preserve **input order** if the contract promises an ordered batch.
+2. Include `requestIndex` on every element to verify alignment and handle duplicate IDs.
+3. Missing items get a `NOT_FOUND` placeholder; never omit them silently.
+4. Timed-out/failed items get dedicated statuses; never convert them to `NOT_FOUND`.
+5. If the API supports only all-or-nothing, fail the batch explicitly rather than disguising partial failures.
+6. Never return cross-tenant documents if filtering/authorization fails.
+7. Enforce `maxBatchSize` and an overall timeout; never hang an HTTP response indefinitely for one item.
 
-### 21.1. Không dựa vào index của result để gắn với request khi đã dùng flatMap
+### 21.1. Never Correlate by Result Index After Using `flatMap`
 
-Sai:
+Wrong:
 
 ```java
 List<Result> result = flatMapped.collectList().block();
 for (int i = 0; i < ids.size(); i++) {
-    render(ids.get(i), result.get(i));  // Có thể ghép sai.
+    render(ids.get(i), result.get(i));  // Can mismatch.
 }
 ```
 
-Nếu `flatMap` phát theo completion order, `result.get(i)` không tương ứng `ids.get(i)`. Dùng `flatMapSequential` hoặc gắn `requestIndex` trước khi parallelize rồi sort bounded.
+Because `flatMap` emits in completion order, `result.get(i)` may not correspond to `ids.get(i)`. Use `flatMapSequential` or tag `requestIndex` before parallelizing and perform a bounded sort.
 
-## 22. Hiệu năng: throughput, head-of-line và độ trễ đuôi
+## 22. Performance: Throughput, Head-of-Line Blocking, and Tail Latency
 
-Xét ba lookups A=400ms, B=10ms, C=10ms:
+Consider three lookups A=400ms, B=10ms, C=10ms:
 
-| Chiến lược | I/O đồng thời | Thứ tự emit | Khi nào B hiện với client? |
+| Strategy | Concurrent I/O | Emit Order | When Does Client See B? |
 | --- | --- | --- | --- |
-| `flatMap` | Có | B,C,A | ~10 ms |
-| `flatMapSequential` | Có | A,B,C | Sau A, ~400 ms |
-| `concatMap` | Không | A,B,C | Sau A rồi B, ~410 ms |
-| futures + `allOf` | Có | A,B,C khi assemble | Sau toàn bộ, ~400 ms |
+| `flatMap` | Yes | B,C,A | ~10 ms |
+| `flatMapSequential` | Yes | A,B,C | After A, ~400 ms |
+| `concatMap` | No | A,B,C | After A then B, ~410 ms |
+| futures + `allOf` | Yes | A,B,C on assembly | After all, ~400 ms |
 
-Các mốc là minh họa, không bao gồm queue, network, scheduler/serialization và database latency. Bài toán lựa chọn:
+Figures are illustrative, excluding queueing, network, scheduler/serialization, and database latency. Design choices:
 
-- **Thứ tự output bắt buộc:** chấp nhận head-of-line hoặc dùng API batch chờ hoàn thành.
-- **Phản hồi sớm quan trọng:** phát completion-order nhưng gắn key/index.
-- **Thứ tự write bắt buộc:** serialize per aggregate hoặc dùng version/conditional writes, dù throughput trên một key giảm.
-- **SLO latency đuôi nghiêm ngặt:** đặt per-item timeout, max concurrency, bulkhead và không để một key nóng ảnh hưởng mọi tenant.
+- **Mandatory output order:** accept head-of-line delay or use a batch API awaiting completion.
+- **Early visibility matters:** emit in completion order carrying keys/indexes.
+- **Mandatory write order:** serialize per aggregate or use versioned/conditional writes, even if single-key throughput drops.
+- **Strict tail-latency SLOs:** enforce per-item timeouts, max concurrency, bulkheads, and isolate hot keys from other tenants.
 
-### 22.1. Tại sao tăng concurrency có thể làm chậm hơn?
+### 22.1. Why Can Raising Concurrency Make Latency Worse?
 
-Nếu driver pool chỉ có 20 connections nhưng mỗi HTTP request tạo `flatMapSequential(...,100)` và có 50 requests cùng lúc, tổng 5000 inner publishers tranh tài nguyên. Có thể xuất hiện:
+If the driver pool has 20 connections while each HTTP request runs `flatMapSequential(...,100)` across 50 concurrent requests, 5,000 inner publishers contend for resources. You get:
 
-- Queue wait và timeouts.
-- DB throttling, replica lag.
-- Nhiều pending results bị giữ do head-of-line.
+- Queue waits and timeouts.
+- DB throttling and replica lag.
+- Large pending head-of-line buffers.
 - Memory/GC pressure.
-- Retries đồng pha tăng tải.
-- Tenant fairness kém.
+- Synchronized retry storms.
+- Poor tenant fairness.
 
-Concurrency phải được chọn theo **pool capacity, partition hotness, query size, memory và workload thực tế**, không phải số CPU cores đơn lẻ.
+Choose concurrency by **pool capacity, partition hotness, query size, memory, and real workload**, not CPU core count alone.
 
-## 23. Quan sát thứ tự và tracing
+## 23. Observing Ordering and Tracing
 
-Một trace trên mỗi item nên có:
+A per-item trace should capture:
 
 ```text
 requestId
@@ -988,38 +988,38 @@ database/partition
 expectedVersion / observedVersion
 ```
 
-Nhờ đó phân biệt:
+This distinguishes:
 
-- `completedAt(B) < completedAt(A)` nhưng `emittedAt(A) < emittedAt(B)`: **ordered emission buffering**.
-- `dbAckAt(V9) < dbAckAt(V8)`: **write ordering risk**, cần kiểm tra trạng thái cuối/version.
-- `requestIndex` khác `sourceSequence`: source đã phát theo thứ tự nào?
-- Retry làm một inner bị chậm hay driver pool bị kẹt?
-- Một group bị hot và chiếm tài nguyên ra sao?
+- `completedAt(B) < completedAt(A)` while `emittedAt(A) < emittedAt(B)`: **ordered emission buffering**.
+- `dbAckAt(V9) < dbAckAt(V8)`: **write ordering risk**, inspect final state/version.
+- `requestIndex` vs `sourceSequence`: which order did the source emit?
+- Did retries delay an inner or did driver pool contention stall it?
+- Is one group hot and monopolizing resources?
 
-Metrics cần theo dõi:
+Metrics to monitor:
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| `reactive_inflight_inner` | Inner publishers đang active |
-| `reactive_ordered_buffer_items` | Kết quả đã xong nhưng chưa được emit nếu có instrument được |
-| `reactive_lookup_latency_p95_p99` | Thời gian I/O |
-| `reactive_emit_lag_p95_p99` | Chênh lệch completion → emission |
-| `reactive_batch_total_latency` | Thời gian end-to-end |
-| `reactive_timeout_total` | Số item/batch timeout |
-| `reactive_retry_total` | Retry theo loại lỗi |
-| `reactive_cancel_total` | Client/downstream cancel |
-| `aggregate_stale_version_skipped` | Event cũ bị từ chối bằng version guard |
-| `aggregate_out_of_order_detected` | Phát hiện sequence không kỳ vọng |
-| `db_pool_wait_p95` | Thời gian đợi connection |
-| `per_key_queue_depth` | Backlog cho hot keys |
+| `reactive_inflight_inner` | Active inner publishers |
+| `reactive_ordered_buffer_items` | Finished results awaiting emission, if instrumented |
+| `reactive_lookup_latency_p95_p99` | I/O latency |
+| `reactive_emit_lag_p95_p99` | Delta from completion → emission |
+| `reactive_batch_total_latency` | End-to-end duration |
+| `reactive_timeout_total` | Item/batch timeouts |
+| `reactive_retry_total` | Retries by error type |
+| `reactive_cancel_total` | Client/downstream cancellations |
+| `aggregate_stale_version_skipped` | Stale events rejected by version guard |
+| `aggregate_out_of_order_detected` | Unexpected sequence transitions detected |
+| `db_pool_wait_p95` | Connection wait time |
+| `per_key_queue_depth` | Backlog for hot keys |
 
-Đây là **tên metric ứng dụng gợi ý**, không phải mọi chỉ số được Reactor cung cấp sẵn. Tránh gắn raw userId/tenantId làm metric labels cardinality cao hoặc log dữ liệu nhạy cảm.
+These are **suggested application metric names**, not all built into Reactor. Avoid high-cardinality raw `userId`/`tenantId` metric labels or logging sensitive data.
 
-## 24. Kiểm thử xác định bằng StepVerifier
+## 24. Deterministic Testing with `StepVerifier`
 
-Có thể kiểm thử thứ tự mà không chờ đồng hồ thật bằng `reactor-test`.
+Verify ordering without waiting on real clocks using `reactor-test`.
 
-### 24.1. Virtual time cho delay publishers
+### 24.1. Virtual Time for Delayed Publishers
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -1079,11 +1079,11 @@ class OrderTests {
 }
 ```
 
-`StepVerifier.withVirtualTime` cần tạo publisher **trong Supplier** để các timers được gắn với virtual scheduler phù hợp. Các assertions thể hiện thứ tự mong đợi khi timers hoàn tất; không dùng kết quả này làm bảo đảm rằng network I/O thực sẽ có chính xác completion order B,C,A trên mọi lần chạy.
+`StepVerifier.withVirtualTime` requires creating the publisher **inside the `Supplier`** so timers bind to the virtual scheduler. Assertions verify expected order when timers expire; do not treat this as a guarantee that real network I/O finishes in exact B, C, A order on every run.
 
-### 24.2. Test concurrent results bằng publishers điều khiển được
+### 24.2. Testing Concurrent Results with Controllable Publishers
 
-Một cách khác là tạo ba `Sinks.One` và chủ động hoàn thành theo thứ tự B,C,A rồi kiểm tra `flatMapSequential` vẫn emit A,B,C. Cách này tách thứ tự hoàn thành khỏi OS scheduling, hữu ích khi kiểm thử mapper và cancellation.
+Another technique creates three `Sinks.One` instances, explicitly completes them in B, C, A order, and verifies `flatMapSequential` still emits A, B, C. This decouples completion order from OS scheduling, useful for testing mappers and cancellation.
 
 ```java
 import reactor.core.publisher.Flux;
@@ -1106,56 +1106,56 @@ StepVerifier.create(ordered)
     .verifyComplete();
 ```
 
-Kiểm thử này chỉ chứng minh **emission order**, không chứng minh transaction commit order. Muốn kiểm tra writes, cần test integration thật có hai workers và version assertions.
+This test proves only **emission order**, not transaction commit order. Testing writes requires real integration tests with competing workers and version assertions.
 
-## 25. Integration tests: NoSQL, lỗi và cạnh tranh
+## 25. Integration Tests: NoSQL, Failures, and Contention
 
-| Trường hợp | Thiết lập | Điều cần chứng minh |
+| Case | Setup | What Must Be Proven |
 | --- | --- | --- |
-| Three async reads | A chậm, B/C nhanh | `flatMapSequential` giữ input order |
-| flatMap independent reads | Completion đảo thứ tự | Kết quả có correlation key, client không ghép sai |
-| Mono.empty | ID không tồn tại | Có `NOT_FOUND` placeholder theo contract |
-| Một lookup timeout | B bị treo | A/B/C vẫn đúng vị trí, B có trạng thái TIMEOUT |
-| Một lookup error | DB lỗi transient | Policy fail batch hoặc per-item outcome rõ ràng |
-| Client cancel | Hủy subscription | Không báo dữ liệu/ghi chưa được xác minh là rollback |
-| High concurrency | Nhiều requests, pool hữu hạn | Không vượt SLO hoặc gây memory không giới hạn |
-| Đọc unsorted | Mongo/Neo4j query không sort | Không khẳng định upstream có thứ tự nghiệp vụ |
-| Read sorted | Sort + unique tie-breaker | Thứ tự source đúng rồi mới giữ bằng Reactor |
-| Same-key writes với flatMap | V7/V8/V9 gửi đồng thời | Phát hiện có thể commit sai thứ tự |
-| Same-key writes với concatMap | Source seq tăng | Subscription/ACK xử lý tuần tự trong một consumer |
-| Other writer bypasses consumer | Two JVMs ghi cùng ID | Version guard ngăn stale overwrite |
-| groupBy per-key | A1,A2,B1,B2,A3 | A1→A2→A3, B1→B2; A/B có thể interleave |
-| groupBy many keys | Rất nhiều groups, concurrency nhỏ | Phát hiện/backpressure tránh treo và quá tải |
-| Event source out-of-order | Seq 13 đến trước seq 12 | Không giả định concatMap tự sửa source order |
-| Duplicate event | Event V8 tới hai lần | Idempotency policy xử lý |
-| Timeout after commit | ACK bị mất | Không retry write mù, có outcome reconciliation |
-| Cassandra conditional write | Hai updates tranh version | Conflict được phân loại, không ghi ngược |
-| Neo4j relationship update | Một aggregate có nhiều edges | Transaction/invariant riêng, không chỉ emission order |
-| Cross-store write | Mongo commit, Redis fail | Outbox/retry consumer, không hứa atomicity chung |
-| Response with duplicate IDs | [A,B,A] | Trả đủ ba vị trí, có index |
-| Sort after flatMap | Batch hữu hạn | Khôi phục index order nhưng chi phí buffer đo được |
-| Long-lived stream | Không bao giờ hoàn tất | Không dùng `collectSortedList` vô hạn |
-| Reactive transaction context | Nested subscribe bên trong tx | Test phát hiện work thoát khỏi tx scope |
+| Three async reads | A slow, B/C fast | `flatMapSequential` keeps input order |
+| `flatMap` independent reads | Reversed completion order | Results carry correlation keys; client never mismatches |
+| `Mono.empty` | Missing ID | `NOT_FOUND` placeholder present per contract |
+| One lookup timeout | B hangs | A/B/C stay aligned; B reports `TIMEOUT` |
+| One lookup error | Transient DB failure | Batch-fail policy or explicit per-item outcome works |
+| Client cancel | Cancel subscription | Never claim unverified data/writes rolled back |
+| High concurrency | Many requests, finite pool | Meets SLOs without unbounded memory |
+| Unsorted read | Unsorted Mongo/Neo4j query | Never claim upstream has business order |
+| Sorted read | Sort + unique tie-breaker | Source order sound before Reactor preserves it |
+| Same-key writes via `flatMap` | V7/V8/V9 sent concurrently | Demonstrates out-of-order commit risk |
+| Same-key writes via `concatMap` | Increasing source seq | Sequential subscription/ACK within one consumer |
+| Competing writer bypasses consumer | Two JVMs write same ID | Version guard stops stale overwrite |
+| `groupBy` per key | A1,A2,B1,B2,A3 | A1→A2→A3, B1→B2; A/B may interleave |
+| `groupBy` many keys | High group count, low concurrency | Detection/backpressure prevents hangs/overload |
+| Out-of-order event source | Seq 13 arrives before seq 12 | Never assume `concatMap` fixes source order |
+| Duplicate event | Event V8 delivered twice | Idempotency policy handles safely |
+| Timeout after commit | Lost ACK | No blind write retry; outcome reconciliation works |
+| Cassandra conditional write | Two competing version updates | Conflict classified; no backward overwrite |
+| Neo4j relationship update | Aggregate with multiple edges | Proper transaction/invariants, not just emission order |
+| Cross-store write | Mongo commits, Redis fails | Outbox/retry consumer; no shared atomicity claimed |
+| Response with duplicate IDs | `[A,B,A]` | Returns all three positions with indexes |
+| Sort after `flatMap` | Bounded batch | Restores index order with measured buffer cost |
+| Long-lived stream | Never completes | Never uses unbounded `collectSortedList` |
+| Reactive transaction context | Nested `subscribe` inside tx | Test catches work escaping tx scope |
 
-### 25.1. Test writes cùng aggregate
+### 25.1. Testing Concurrent Writes on the Same Aggregate
 
 ```text
 Given:
   Account account-17 version=40
-  Event V41, V42, V43 mô tả snapshot chính xác
+  Events V41, V42, V43 describe exact snapshots
 When:
-  Hai workers nhận event theo thứ tự khác nhau
-  Có delay/throttle làm completion V43 trước V42
+  Two workers receive events in different orders
+  Delay/throttling makes V43 finish before V42
 Then:
-  Stored version cuối không nhỏ hơn 43 nếu V43 đã áp thành công
-  V42 đến muộn bị skip/conflict theo policy
-  Không có event trùng tạo side effect lặp
-  Có log/metric cho stale event
+  Final stored version is at least 43 if V43 succeeded
+  Late V42 is skipped/conflicted per policy
+  No duplicate event repeats side effects
+  Stale-event logs/metrics are emitted
 ```
 
-Test này phải chạy với **database thật**/integration environment, vì một unit test Reactor không thể kiểm tra atomicity hoặc lock behavior của server.
+This test must run against a **real database**/integration environment, because a Reactor unit test cannot verify server-side atomicity or locking.
 
-### 25.2. Test source-order bị mất trước pipeline
+### 25.2. Testing Source Order Lost Before the Pipeline
 
 ```text
 Given:
@@ -1163,64 +1163,64 @@ Given:
 When:
   .concatMap(write)
 Then:
-  Operator vẫn subscribe theo [V43, V41, V42]
-  Database chỉ an toàn nếu có version gate/ordering policy
+  Operator still subscribes in [V43, V41, V42] order
+  Database stays safe only with version gates/ordering policies
 ```
 
-Mục đích là buộc người học phân biệt **source order** với **semantic version order**.
+This forces learners to separate **source order** from **semantic version order**.
 
-## 26. Sai lầm thường gặp
+## 26. Common Mistakes
 
-1. **Dùng `flatMap` mà hứa kết quả luôn cùng vị trí input.** Completion order có thể khác.
-2. **Thay `flatMap` bằng `flatMapSequential` rồi kết luận writes commit đúng thứ tự.** Chỉ thứ tự phát ra được giữ.
-3. **Dùng `concatMap` cho mọi đọc độc lập.** Có thể làm throughput thấp và latency cao không cần thiết.
-4. **Nghĩ `parallel()` là cách dễ nhất để giữ thứ tự.** Rails không thay hợp đồng sequence.
-5. **Không có sort trong truy vấn NoSQL nguồn.** Reactor không biết thứ tự nghiệp vụ cần là gì.
-6. **Dựa vào ID tự nhiên/tên hiển thị để suy thứ tự.** Cần sequence/sort key.
-7. **Bỏ qua kết quả empty.** Batch response bị lệch vị trí.
-8. **Dùng `onErrorContinue` để nuốt mọi lỗi.** Có thể âm thầm bỏ item.
-9. **`subscribe()` bên trong `map`.** Tạo fire-and-forget work không do pipeline quản lý.
-10. **`block()` trên event loop.** Phá mô hình reactive và có thể gây deadlock.
-11. **Không đặt timeout cho inner đầu dòng.** Giữ cả ordered stream.
-12. **Tăng concurrency vô hạn.** Tắc pool, memory và DB bị throttle.
-13. **Dùng `collectList()`/`sort()` trên stream vô hạn.** Không hoàn tất hoặc OOM.
-14. **Không giữ correlation key/index.** Khó debug request có IDs trùng.
-15. **Dùng groupBy cho hàng triệu keys mà không tính tài nguyên.** Có thể stall/leak/backpressure.
-16. **Coi groupBy một JVM là bảo đảm cross-instance.** Writers khác vẫn cạnh tranh.
-17. **Nguồn phát seq 13 trước 12 nhưng nghĩ concatMap sẽ sửa.** Nó giữ thứ tự đến.
-18. **Chỉ GET version rồi unconditional UPDATE.** Race làm ghi ngược.
-19. **Dùng sort ACK như một transaction.** Side effects đã xảy ra độc lập.
-20. **Retry write không có idempotency.** Có thể tạo duplicate hoặc ghi đè sau timeout.
-21. **Coi cancel là rollback.** Server có thể đã commit.
-22. **Coi write ACK là mọi replica/search projection đã visible.** Consistency boundary khác nhau.
-23. **Chia nhỏ event của một aggregate sang nhiều partitions không có sequencer.** Mất thứ tự và khó phục hồi.
-24. **Gọi `allOf` rồi tưởng kết quả future được tự trả theo thứ tự.** Cần giữ list positions.
-25. **Chỉ kiểm tra happy path.** Race/timeout/cancellation mới bộc lộ sai lệch.
-26. **Trộn reactive và imperative transactions rồi hứa chung một scope.** Framework/driver có thể không cùng context.
+1. **Using `flatMap` and promising results always align with input positions.** Completion order can differ.
+2. **Swapping `flatMap` for `flatMapSequential` and assuming writes commit in order.** Only emission order is preserved.
+3. **Using `concatMap` for all independent reads.** Unnecessarily lowers throughput and inflates latency.
+4. **Thinking `parallel()` is the easiest way to keep order.** Rails do not replace sequence contracts.
+5. **Omitting sorts in source NoSQL queries.** Reactor does not know what business order you wanted.
+6. **Inferring order from natural IDs or display names.** Use sequence/sort keys.
+7. **Dropping empty results.** Batch responses shift out of alignment.
+8. **Using `onErrorContinue` to swallow errors.** Silently drops items.
+9. **Calling `subscribe()` inside `map`.** Creates unmanaged fire-and-forget work.
+10. **Calling `block()` on the event loop.** Breaks reactive execution and risks deadlocks.
+11. **Omitting timeouts on head-of-line inners.** Stalls the entire ordered stream.
+12. **Raising concurrency unboundedly.** Saturates pools, memory, and triggers DB throttling.
+13. **Using `collectList()`/`sort()` on infinite streams.** Never finishes or causes OOM.
+14. **Omitting correlation keys/indexes.** Impossible to debug requests with duplicate IDs.
+15. **Using `groupBy` across millions of keys without resource planning.** Causes stalls/leaks/backpressure bugs.
+16. **Treating single-JVM `groupBy` as cross-instance safety.** Other writers still race.
+17. **Assuming `concatMap` repairs a source emitting seq 13 before 12.** It preserves arrival order.
+18. **Reading version with `GET` then running unconditional `UPDATE`.** Races overwrite newer state.
+19. **Treating sorted ACKs as a transaction.** Side effects already ran independently.
+20. **Retrying non-idempotent writes.** Causes duplicates or overwrites after timeouts.
+21. **Equating cancel with rollback.** Server may already have committed.
+22. **Equating write ACK with all replicas/search projections being visible.** Consistency boundaries differ.
+23. **Sharding one aggregate's events across multiple partitions without a sequencer.** Loses order and complicates recovery.
+24. **Calling `allOf` assuming future results auto-sort.** Retain positional lists.
+25. **Testing only the happy path.** Races, timeouts, and cancellations expose ordering bugs.
+26. **Mixing reactive and imperative transactions assuming a shared scope.** Framework/driver contexts may diverge.
 
-## 27. Bài tập thực hành
+## 27. Practical Exercises
 
-**Bối cảnh:** Một dịch vụ Java lưu Product trong MongoDB, Redis cache, Cassandra activity feed và Neo4j quan hệ nhóm sản phẩm. API nhận danh sách 50 product IDs, đồng thời một consumer nhận các sự kiện thay đổi Product. Yêu cầu: API giữ thứ tự kết quả; consumer không được ghi ngược phiên bản sản phẩm khi events đến muộn.
+**Context:** A Java service stores `Product` in MongoDB, caches in Redis, writes a Cassandra activity feed, and maintains product-group relationships in Neo4j. The API takes a list of 50 product IDs, while a consumer processes `Product` mutation events. Requirements: the API preserves result order; the consumer never overwrites newer product versions when late events arrive.
 
-### Bài tập A — So sánh ba toán tử
+### Exercise A — Compare Three Operators
 
-Cho:
+Given:
 
 ```text
 Input: A (200ms), B (20ms), C (70ms)
 ```
 
-Dự đoán thứ tự và thời điểm:
+Predict order and timing for:
 
 - `flatMap(work, 3)`.
 - `flatMapSequential(work, 3)`.
 - `concatMap(work)`.
 
-Giải thích toán tử nào subscribe nhiều work cùng lúc, toán tử nào làm B bị chặn bởi A và tại sao **không** dùng flatMapSequential để bảo vệ ba writes phụ thuộc nhau.
+Explain which operators subscribe concurrently, which makes A block B, and why you must **not** use `flatMapSequential` to guard three dependent writes.
 
-### Bài tập B — API ordered batch read
+### Exercise B — Ordered Batch Read API
 
-Cài đặt:
+Implement:
 
 ```java
 Mono<List<ProductLookupOutcome>> findInRequestOrder(
@@ -1228,49 +1228,49 @@ Mono<List<ProductLookupOutcome>> findInRequestOrder(
 );
 ```
 
-Yêu cầu:
+Requirements:
 
-1. Giới hạn batch size tối đa 100.
-2. Dùng reactive repository, không `block()`.
-3. Có tối đa 16 lookups in-flight per batch.
-4. Trả **đúng một outcome/ID đầu vào** kể cả NOT_FOUND/timeout.
-5. Không trả Product tenant khác; có tenant/authorization check.
-6. Giữ thứ tự của những ID trùng, không tự `distinct()`.
-7. Test bằng virtual time và publisher điều khiển được.
+1. Cap batch size at 100.
+2. Use the reactive repository without `block()`.
+3. Allow at most 16 in-flight lookups per batch.
+4. Return **strictly one outcome per input ID**, including `NOT_FOUND`/timeout.
+5. Never return another tenant's `Product`; enforce tenant/authorization checks.
+6. Preserve duplicate IDs in position; do not call `distinct()`.
+7. Test with virtual time and controllable publishers.
 
-### Bài tập C — Same-key writes và version guard
+### Exercise C — Same-Key Writes and Version Guards
 
-Consumer nhận events:
+Consumer receives events:
 
 ```text
 Product SKU-7: V8, V9, V10
 Product SKU-8: V3, V4
 ```
 
-Thiết kế xử lý theo Product ID:
+Design processing per Product ID:
 
-- Thực hiện song song hai products nhưng giữ thứ tự mỗi product.
-- Nếu V9 đến sau V10 do retry/rebalance, không ghi đè V10.
-- Dùng conditional version update của MongoDB hoặc cơ chế đúng store.
-- Phân biệt duplicate event, stale version và data conflict.
-- Bảo vệ khi consumer A/B thuộc hai JVM instances.
+- Run both products concurrently while preserving order per product.
+- If V9 arrives after V10 due to retry/rebalance, never overwrite V10.
+- Use MongoDB conditional version updates or the store's equivalent guard.
+- Distinguish duplicate events, stale versions, and data conflicts.
+- Protect against consumers A and B running on two separate JVM instances.
 
-### Bài tập D — Reactor vs CompletableFuture
+### Exercise D — Reactor vs `CompletableFuture`
 
-Cùng bài toán 10 HTTP/db lookups, viết hai phiên bản:
+For the same 10 HTTP/DB lookups, write two versions:
 
-- Reactor `flatMapSequential` với concurrency 4.
-- `CompletableFuture.supplyAsync` dùng thread pool 4 và giữ list futures theo input.
+- Reactor `flatMapSequential` with concurrency 4.
+- `CompletableFuture.supplyAsync` using a 4-thread pool and a positional list of futures.
 
-So sánh throughput, memory, chặn thread, lỗi một task, cancellation và thời điểm response được gửi. Chỉ ra vì sao `CompletableFuture.allOf(...).join()` trong event loop không phù hợp với WebFlux.
+Compare throughput, memory, thread blocking, single-task failure, cancellation, and response timing. Explain why `CompletableFuture.allOf(...).join()` on the event loop does not fit WebFlux.
 
-### Bài tập E — Streaming result theo thứ tự hoàn thành
+### Exercise E — Streaming Results in Completion Order
 
-Thiết kế SSE feed để client nhận kết quả nào xong trước thì hiển thị trước. Mỗi event phải có `requestIndex`, `requestedId`, trạng thái và correlation ID. Giải thích vì sao lựa chọn này có thể giảm cảm nhận latency nhưng không được cho client ghép theo vị trí arrival.
+Design an SSE feed so clients display whichever result finishes first. Each event must carry `requestIndex`, `requestedId`, status, and correlation ID. Explain why this reduces perceived latency yet forbids clients from correlating by arrival position.
 
-### Bài tập F — Concurrency/load test
+### Exercise F — Concurrency/Load Test
 
-Chạy 100 requests, mỗi request đọc 50 IDs, với 1% IDs chậm 2 giây. So sánh:
+Run 100 requests, each reading 50 IDs, where 1% of IDs take 2 seconds. Compare:
 
 ```text
 flatMap      concurrency=8
@@ -1279,50 +1279,49 @@ concatMap
 flatMapSeq   concurrency=32
 ```
 
-Đo p50/p95/p99, inflight, buffer, driver pool wait, timeouts, memory, số queries/s. Nêu vì sao concurrency=32 có thể tệ hơn 8 trên DB đang throttling.
+Measure p50/p95/p99, in-flight count, buffers, driver pool waits, timeouts, memory, and queries/s. Explain why `concurrency=32` can perform worse than `8` against a throttling DB.
 
-### Bài tập G — Fault injection và recovery
+### Exercise G — Fault Injection and Recovery
 
-Mô phỏng:
+Simulate:
 
-1. MongoDB update V8 đã commit nhưng response mất.
-2. Consumer retry V8 sau khi V9 đã commit.
-3. Java client cancel batch giữa chừng.
-4. Redis projection update đến muộn.
-5. Một event thiếu sequence number.
+1. MongoDB update V8 committed yet response lost.
+2. Consumer retries V8 after V9 already committed.
+3. Java client cancels batch mid-way.
+4. Redis projection update arrives late.
+5. An event is missing its sequence number.
 
-Đề xuất operation ledger/version gate/outbox/reconciliation, quy tắc ACK queue và metrics để không báo trạng thái sai.
+Propose operation ledgers, version gates, outboxes, reconciliation, queue ACK rules, and metrics to avoid reporting false states.
 
-**Tiêu chí chấm:** Bài làm phải nêu rõ **thứ tự đang bảo vệ**, dùng toán tử Reactor đúng ý nghĩa, không mất item khi async lookup trả empty/error, không nhầm ordered response với write ordering, và có kiểm thử concurrent writes/idempotency trên database thực.
+**Grading bar:** submissions must name **which ordering is protected**, use Reactor operators accurately, avoid dropping items on async empty/error lookups, never confuse ordered responses with write ordering, and include concurrent write/idempotency tests on a real database.
 
-## 28. Checklist trước khi đưa xử lý song song có thứ tự vào production
+## 28. Pre-Production Checklist for Ordered Concurrent Processing
 
-- [ ] Đã định nghĩa input order/semantic version order/output order/commit order và đâu là invariant.
-- [ ] Nguồn upstream có thứ tự rõ (sort/sequence/partition), không chỉ dựa vào “tự nhiên”.
-- [ ] Chỉ dùng `flatMap` khi out-of-order emission được phép hoặc có correlation key.
-- [ ] Dùng `flatMapSequential` cho parallel read + ordered output, không nhầm với serial writes.
-- [ ] Dùng `concatMap` hoặc per-key serialization khi cần phụ thuộc giữa các operations.
-- [ ] Nếu dùng `groupBy`, kiểm soát key cardinality và concurrency, tránh group bị bỏ không consume.
-- [ ] Có chiến lược phân vùng/single owner/version guard cho nhiều JVM instances.
-- [ ] Mọi output có `requestIndex`/ID nếu client có thể ghép nhầm.
-- [ ] Item không tìm thấy/lỗi có typed outcome, không bị silently drop làm lệch vị trí.
-- [ ] Không `subscribe()` lồng trong service, không `block()` trên event-loop.
-- [ ] Reactive drivers và transaction management dùng đúng resource/context.
-- [ ] Writes có version/CAS/idempotency theo aggregate khi có race hoặc retry.
-- [ ] Không dùng việc sắp ACK để khẳng định database commit đúng thứ tự.
-- [ ] Không coi client timeout/cancel là rollback; có unknown-outcome reconciliation.
-- [ ] Có retry budget, backoff+jitter, error classification và cancellation policy.
-- [ ] Có per-item + overall timeout, max batch size và giới hạn memory/buffers.
-- [ ] Có giới hạn concurrency/prefetch gắn với driver pool và DB throughput.
-- [ ] Không dùng `collectSortedList`/`collectList` trên stream unbounded.
-- [ ] Query NoSQL có sort/tie-breaker khi API yêu cầu thứ tự ổn định.
-- [ ] Read-your-writes/replica consistency được cấu hình theo store, không suy từ operator.
-- [ ] Đã phân biệt output ordering với multi-store transaction/CDC projection visibility.
-- [ ] Có test StepVerifier virtual time và controlled completions, không flaky sleep.
-- [ ] Có integration test 2 writers, stale event, duplicate, timeout after commit và failover.
-- [ ] Đo p95/p99 I/O, emit lag, head-of-line, queue depth, pool wait và memory.
-- [ ] Không hi sinh tenant/ACL vì muốn lấy kết quả nhanh, không log dữ liệu nhạy cảm.
-- [ ] Khi throughput/latency xung đột với thứ tự tổng thể, product/API contract nêu rõ trade-off.
+- [ ] Defined input order, semantic version order, output order, and commit order, identifying invariants.
+- [ ] Upstream source has explicit order (sort/sequence/partition), never relying on "natural" order.
+- [ ] `flatMap` used only when out-of-order emission is allowed or correlation keys exist.
+- [ ] `flatMapSequential` used for concurrent reads + ordered output, never confused with serial writes.
+- [ ] `concatMap` or per-key serialization used where operations depend sequentially.
+- [ ] If using `groupBy`, key cardinality and concurrency are bounded, avoiding stranded unconsumed groups.
+- [ ] Partitioning / single-owner / version-guard strategy exists across multiple JVM instances.
+- [ ] Every output carries `requestIndex`/ID if clients could misalign items.
+- [ ] Missing/failed items produce typed outcomes rather than silent drops shifting indexes.
+- [ ] No nested `subscribe()` in services; no `block()` on event loops.
+- [ ] Reactive drivers and transaction managers use proper resources/contexts.
+- [ ] Writes enforce per-aggregate versions/CAS/idempotency under races or retries.
+- [ ] Never citing sorted ACKs as proof database commits ran in order.
+- [ ] Never treating client timeout/cancel as rollback; unknown-outcome reconciliation exists.
+- [ ] Retry budgets, backoff+jitter, error classification, and cancellation policies are defined.
+- [ ] Per-item + overall timeouts, max batch sizes, and memory/buffer bounds are enforced.
+- [ ] Concurrency/prefetch caps align with driver pools and DB throughput.
+- [ ] Never calling `collectSortedList`/`collectList` on unbounded streams.
+- [ ] NoSQL queries include sorts/tie-breakers whenever the API promises stable ordering.
+- [ ] Read-your-writes/replica consistency configured per store, not inferred from operators.
+- [ ] Output ordering kept distinct from multi-store transactions and CDC projection visibility.
+- [ ] Tests use `StepVerifier` virtual time and controlled completions instead of flaky sleeps.
+- [ ] Integration tests cover 2 writers, stale events, duplicates, post-commit timeouts, and failovers.
+- [ ] Measure p95/p99 I/O, emit lag, head-of-line delay, queue depth, pool wait, and memory.
+- [ ] Never sacrifice tenant/ACL checks for speed or log sensitive data.
+- [ ] When throughput/latency conflicts with global ordering, product/API contracts document the tradeoff.
 
-**Tiêu chí hoàn thành:** Với câu hỏi “Tôi chạy 20 truy vấn NoSQL song song nhưng vẫn muốn kết quả đúng thứ tự”, bạn phải xác định **(1)** thứ tự của upstream có ý nghĩa gì, **(2)** chọn `flatMapSequential`, `concatMap` hay `flatMap` và vì sao, **(3)** xử lý phần tử chậm/lỗi/không tồn tại mà không lệch vị trí, **(4)** tại sao ordered result không chứng minh các writes commit theo thứ tự, và **(5)** dùng per-key serialization, version/CAS, idempotency cùng kiểm thử nào để bảo vệ invariant xuyên nhiều Java instances và NoSQL stores. Nắm được năm điểm này giúp ứng dụng Java vừa xử lý bất đồng bộ hiệu quả vừa **không đánh đổi tính đúng đắn lấy tốc độ hoàn thành**.
-
+**Completion criteria:** Answering "I run 20 NoSQL queries concurrently yet want results in order" requires stating **(1)** what upstream order means, **(2)** choosing `flatMapSequential`, `concatMap`, or `flatMap` and why, **(3)** handling slow, failed, or missing elements without shifting positions, **(4)** why ordered results do not prove ordered write commits, and **(5)** which per-key serialization, version/CAS, idempotency, and tests protect invariants across multiple Java instances and NoSQL stores. Mastering these five points enables Java applications to process asynchronously with high efficiency **without trading correctness for completion speed**.

@@ -1,12 +1,12 @@
-# Chi phí serializer, payload và cấp phát đối tượng Java
+# Serializer, Payload, and Java Object Allocation Costs
 
-Trong Kafka, hiệu năng của producer và consumer không chỉ phụ thuộc broker, số partition hay network. Mỗi record còn phải đi qua một chuỗi thao tác ở ứng dụng: tạo object nghiệp vụ, serialize thành byte, đưa vào producer buffer, truyền qua network, deserialize thành object mới rồi chuyển đổi và xử lý. Với payload lớn hoặc lưu lượng cao, CPU dành cho serializer, kích thước byte truyền đi, số object được cấp phát và áp lực garbage collection có thể trở thành nút thắt trước khi broker đạt giới hạn.
+In Kafka, producer and consumer performance depends not only on brokers, partition counts, or the network. Every record also passes through an application-side pipeline: creating business objects, serializing them to bytes, placing them into producer buffers, transmitting over the network, deserializing back into new objects, and converting/processing them. With large payloads or high throughput, CPU spent on serialization, wire byte volume, object allocations, and garbage collection pressure can become the bottleneck well before brokers reach their limits.
 
-Bài này phân tích chi phí của serializer, thiết kế payload và object allocation trong Java. Ta sẽ so sánh JSON với các định dạng nhị phân, viết Jackson Serializer/Deserializer có thể tái sử dụng cấu hình, tránh cấp phát object không cần thiết, đo bằng JMH và benchmark qua Kafka thật. Mục tiêu là tối ưu dựa trên số đo: throughput, latency, bytes/record, CPU và allocation rate.
+This lesson analyzes serializer cost, payload design, and object allocation in Java. We compare JSON with binary formats, write reusable Jackson Serializers/Deserializers, eliminate unnecessary object allocations, measure with JMH, and benchmark through real Kafka. The objective is measurement-driven optimization across throughput, latency, bytes/record, CPU, and allocation rate.
 
-## 1. Đường đi của một record và các điểm phát sinh chi phí
+## 1. Record Path and Cost Points
 
-Một record từ producer đến consumer thường đi qua các bước:
+A record traveling from producer to consumer typically goes through these steps:
 
 ~~~mermaid
 flowchart LR
@@ -22,67 +22,67 @@ flowchart LR
     J --> K[Business processing]
 ~~~
 
-Chi phí có thể xuất hiện ở mỗi bước:
+Costs can arise at every step:
 
-| Bước | Chi phí chính | Dấu hiệu khi quá tốn kém |
+| Step | Primary Cost | Signs When Too Expensive |
 |---|---|---|
-| Tạo domain object/DTO | Object header, field, collection, String | Allocation rate cao |
-| Mapping | Copy field, boxing/unboxing, conversion | CPU tăng, nhiều object trung gian |
-| Serialize | Reflection, encoding, format conversion | Producer send latency tăng |
-| Tạo byte[] | Cấp phát mảng và copy bytes | GC thường xuyên, heap pressure |
-| Compression | CPU để nén/giải nén | CPU tăng nhưng network giảm |
-| Network/disk | Số byte truyền và ghi | Throughput bị giới hạn bởi bandwidth hoặc I/O |
-| Deserialize | Tạo object graph, parse, validation | Consumer poll tốn CPU |
-| Business mapping | Copy DTO sang entity/map | Allocation lặp lại trên mỗi record |
+| Creating domain objects/DTOs | Object headers, fields, collections, `String` | High allocation rate |
+| Mapping | Field copying, boxing/unboxing, conversions | Higher CPU, many intermediate objects |
+| Serialization | Reflection, encoding, format conversion | Producer send latency rises |
+| Creating `byte[]` | Array allocation and byte copying | Frequent GC, heap pressure |
+| Compression | CPU for compress/decompress | CPU rises while network drops |
+| Network/disk | Bytes transmitted and written | Throughput capped by bandwidth or I/O |
+| Deserialization | Building object graphs, parsing, validation | Consumer poll consumes heavy CPU |
+| Business mapping | Copying DTOs to entities/maps | Repeated allocations per record |
 
-Producer Java serialize key/value trong đường gọi send() trước khi record được thêm vào accumulator. Việc gửi lên broker là bất đồng bộ sau đó, nhưng serialization vẫn tiêu tốn CPU trên thread gọi send(). Vì vậy, serializer chậm có thể làm producer application thread bị nghẽn dù network và broker còn dư năng lực.
+The Java producer serializes keys/values on the calling `send()` thread before appending the record to the accumulator. Subsequent broker transmission is asynchronous, yet serialization consumes CPU directly on the thread invoking `send()`. Thus, a slow serializer can stall producer application threads even when the network and brokers still have headroom.
 
-Consumer deserialize record trong quá trình poll/fetch. Một consumer nhận nhiều record mỗi lần poll có thể tạo ra lượng lớn object trong thời gian ngắn. Nếu object graph lớn và tồn tại lâu hơn một vài batch, garbage collector phải làm việc nhiều hơn.
+The consumer deserializes records during poll/fetch. A consumer pulling many records per poll can allocate huge numbers of objects in short bursts. If object graphs are deep and outlive a few batches, the garbage collector must work much harder.
 
-## 2. Mô hình chi phí: CPU, bytes và allocation
+## 2. Cost Model: CPU, Bytes, and Allocation
 
-Để phân tích, có thể tách tổng chi phí xử lý một record thành:
+To analyze, total cost per record can be conceptually broken down into:
 
 \[
 T_{record} \approx T_{map} + T_{serialize} + T_{queue} + T_{network}
 + T_{deserialize} + T_{business}
 \]
 
-Đây là mô hình tư duy, không phải công thức latency cộng tuyến tính chính xác: các giai đoạn producer/network/consumer có thể chồng lấp và batch nhiều record cùng lúc.
+This is a mental model rather than an exact additive latency formula: producer, network, and consumer stages overlap and batch multiple records concurrently.
 
-Ba đại lượng cần đo:
+Three quantities to measure:
 
-| Đại lượng | Câu hỏi |
+| Quantity | Question |
 |---|---|
-| CPU time/record | Serializer/deserializer tiêu tốn bao nhiêu CPU cho mỗi record? |
-| Serialized bytes/record | Payload sau serialization lớn bao nhiêu byte? |
-| Allocated bytes/record | Mỗi record tạo ra bao nhiêu byte object/mảng tạm? |
+| CPU time/record | How much CPU does serialization/deserialization consume per record? |
+| Serialized bytes/record | How many bytes large is the payload after serialization? |
+| Allocated bytes/record | How many bytes of temporary objects/arrays does each record create? |
 
-Ví dụ một ứng dụng phát 50.000 record/giây, mỗi record tạo thêm 4 KB object trung gian. Lượng allocation phát sinh là khoảng 200 MB/giây, chưa tính object gốc, byte[] đầu ra và các thành phần Kafka. Heap có thể vẫn đủ lớn nhưng GC phải thu gom liên tục.
+For example, an application emitting 50,000 records/second where each record allocates 4 KB of intermediate objects generates roughly 200 MB/second of allocations, excluding source objects, output `byte[]`, and Kafka internals. Even with an ample heap, GC runs continuously.
 
-Không tối ưu chỉ theo số object. Một object nhỏ, sống ngắn thường rẻ hơn một cấu trúc phức tạp được giữ lâu. Hãy đo allocated bytes/operation, GC pause, CPU và latency dưới tải thực tế.
+Do not optimize purely by object count. Small, short-lived objects are often cheaper than complex structures retained long-term. Measure allocated bytes/operation, GC pauses, CPU, and latency under realistic load.
 
-## 3. Chọn định dạng payload
+## 3. Choosing a Payload Format
 
-Serializer quyết định cách chuyển object Java thành byte[] và ảnh hưởng đến kích thước, CPU, khả năng tương thích schema và khả năng debug.
+The serializer defines how Java objects map to `byte[]`, affecting size, CPU, schema compatibility, and debuggability.
 
-| Định dạng | Ưu điểm | Chi phí/đánh đổi | Phù hợp |
+| Format | Advantages | Cost / Trade-offs | Best Fit |
 |---|---|---|---|
-| JSON | Dễ đọc, dễ tích hợp, phổ biến | Field name lặp, text encoding, parse số/chuỗi, thường tạo object graph lớn | API/event đơn giản, cần interoperability |
-| Avro | Binary compact, schema rõ, hỗ trợ schema evolution | Cần quản lý schema và serializer/deserializer tương thích | Event contract ổn định, nhiều consumer |
-| Protocol Buffers | Binary compact, code generation, schema typed | Cần quản lý .proto và compatibility | Service-to-service, throughput cao |
-| CBOR/MessagePack | Binary representation của dữ liệu kiểu JSON | Hệ sinh thái và schema governance tùy tổ chức | Muốn cấu trúc linh hoạt nhưng giảm text overhead |
-| Custom binary | Có thể tối ưu rất sát workload | Tốn công versioning, compatibility, debug và bảo trì | Workload đặc thù, có benchmark chứng minh |
+| JSON | Human-readable, easy integration, ubiquitous | Repeated field names, text encoding, number/string parsing, often builds large object graphs | Simple APIs/events needing interoperability |
+| Avro | Compact binary, explicit schema, schema evolution support | Requires schema management and compatible serializers/deserializers | Stable event contracts, multiple consumers |
+| Protocol Buffers | Compact binary, code generation, typed schemas | Requires managing `.proto` and compatibility | Service-to-service, high throughput |
+| CBOR/MessagePack | Binary representation of JSON-like data | Ecosystem and schema governance vary by org | Flexible structures with reduced text overhead |
+| Custom binary | Tunable very tightly to workload | High versioning, compatibility, debug, and maintenance cost | Specialized workloads proven by benchmarks |
 
-Không có định dạng luôn nhanh nhất. JSON với payload nhỏ, schema gọn và Jackson cấu hình tốt có thể đáp ứng tải cao. Avro hoặc Protobuf có thể giảm bytes và parse cost, nhưng phải tính cả schema registry, code generation, schema evolution và chi phí vận hành.
+No format is universally fastest. JSON with compact payloads, clean schemas, and well-configured Jackson can handle high loads. Avro or Protobuf can reduce bytes and parsing cost, though schema registries, code generation, schema evolution, and operational complexity must be factored in.
 
-Khi so sánh, dùng cùng một tập dữ liệu và cùng semantics. Đo cả serialize/deserialize CPU, bytes trước và sau compression, p95/p99 end-to-end latency và allocation rate.
+When comparing formats, use the exact same dataset and semantics. Measure serialize/deserialize CPU, bytes before and after compression, end-to-end p95/p99 latency, and allocation rate.
 
-## 4. Thiết kế payload nhỏ, ổn định và dễ serialize
+## 4. Designing Small, Stable, Easy-to-Serialize Payloads
 
-Payload càng lớn thì càng tốn memory, network, disk và thường tăng thời gian serialize/deserialize. Một event không nên là bản sao nguyên vẹn của database entity.
+Larger payloads consume more memory, network, disk, and generally take longer to serialize/deserialize. An event should not be a verbatim dump of a database entity.
 
-Payload dư thừa:
+Bloated payload:
 
 ~~~json
 {
@@ -111,7 +111,7 @@ Payload dư thừa:
 }
 ~~~
 
-Payload tập trung vào dữ liệu cần cho consumer:
+Focused payload containing data needed by consumers:
 
 ~~~json
 {
@@ -127,35 +127,35 @@ Payload tập trung vào dữ liệu cần cho consumer:
 }
 ~~~
 
-Một số nguyên tắc:
+Guiding principles:
 
-- Không lặp lại mô tả sản phẩm, tên enum dạng câu dài hoặc dữ liệu profile nếu consumer có thể tra cứu bằng ID.
-- Không serialize field null nếu schema và consumer cho phép bỏ qua.
-- Không gửi cùng một thông tin ở payload, key và headers nhiều lần.
-- Dùng timestamp số hoặc định dạng thời gian thống nhất nếu phù hợp hợp đồng; đừng chuyển đổi qua nhiều String trung gian.
-- Với tiền, chọn kiểu dữ liệu biểu diễn chính xác. Số nguyên theo minor unit phù hợp khi currency và quy tắc làm tròn được xác định; BigDecimal phù hợp khi cần scale/precision linh hoạt.
-- Tránh dùng Map<String,Object> cho event có schema cố định nếu DTO typed giải quyết được.
-- Đặt giới hạn kích thước payload và kiểm tra ở producer trước khi gửi.
+- Do not repeat product descriptions, verbose enum prose, or profile fields if consumers can look them up by ID.
+- Omit null fields from serialization if schemas and consumers permit.
+- Do not duplicate the same metadata across payload, key, and headers.
+- Use numeric timestamps or a consistent time format when compatible with the contract; avoid converting through multiple intermediate `String` objects.
+- For money, choose exact representations. Integers in minor units work well when currency and rounding rules are fixed; `BigDecimal` fits when flexible scale/precision is required.
+- Avoid `Map<String,Object>` for fixed-schema events when typed DTOs suffice.
+- Enforce payload size limits and validate at the producer before sending.
 
-Không rút gọn tên field đến mức làm schema khó hiểu hoặc khó nâng cấp. Tiết kiệm vài byte không đáng đổi lấy contract mơ hồ.
+Do not abbreviate field names so aggressively that schemas become cryptic or hard to evolve. Saving a few bytes is not worth an ambiguous contract.
 
-## 5. Payload nhị phân và Base64
+## 5. Binary Payloads and Base64
 
-Nếu dữ liệu gốc là binary, hãy cân nhắc gửi trực tiếp bytes thay vì chuyển thành Base64 bên trong JSON.
+If the original data is binary, consider sending raw bytes directly instead of Base64-encoding inside JSON.
 
-Base64 biến mỗi 3 byte đầu vào thành 4 ký tự, nên kích thước tăng khoảng một phần ba, chưa tính JSON quotes và field name. Ví dụ ảnh 3 MB có thể thành khoảng 4 MB trước compression.
+Base64 turns every 3 input bytes into 4 characters, expanding size by roughly one-third before counting JSON quotes and field names. For instance, a 3 MB image becomes roughly 4 MB before compression.
 
-| Cách gửi | Ưu điểm | Đánh đổi |
+| Approach | Advantages | Trade-offs |
 |---|---|---|
-| Base64 trong JSON | Dễ tích hợp với JSON API | Tăng payload, encode/decode thêm, tạo String lớn |
-| byte[] làm value | Không cần Base64 | Consumer phải biết content type/schema |
-| Object storage + event chứa reference | Kafka record nhỏ, phù hợp file lớn | Thêm dependency vào object storage và lifecycle của object |
+| Base64 in JSON | Easy to embed in JSON APIs | Expands payload, extra encode/decode, allocates huge `String` |
+| `byte[]` as value | Avoids Base64 overhead | Consumers must know content type/schema |
+| Object storage + reference event | Keeps Kafka records small, suits large files | Adds dependency on object storage and object lifecycle |
 
-Với file lớn, thường nên lưu file ở object storage và phát event chứa object key, checksum, content type và size. Consumer tải file bằng credential riêng. Không mặc định đẩy file lớn qua Kafka chỉ vì Kafka hỗ trợ byte[].
+For large files, usually store the file in object storage and emit an event holding the object key, checksum, content type, and size. Consumers fetch the file using separate credentials. Do not default to pushing large files through Kafka simply because Kafka supports `byte[]`.
 
-## 6. Jackson ObjectMapper: tạo một lần, cấu hình trước khi dùng
+## 6. Jackson `ObjectMapper`: Instantiate Once, Configure Before Use
 
-Một lỗi phổ biến là tạo ObjectMapper cho từng record:
+A common mistake is instantiating `ObjectMapper` per record:
 
 ~~~java
 public byte[] serialize(OrderEvent event) throws Exception {
@@ -164,9 +164,9 @@ public byte[] serialize(OrderEvent event) throws Exception {
 }
 ~~~
 
-ObjectMapper có cấu hình, serializer cache và metadata reflection. Tạo mới cho từng record làm tăng CPU và allocation không cần thiết.
+`ObjectMapper` holds configuration, serializer caches, and reflection metadata. Recreating it per record causes unnecessary CPU and allocation overhead.
 
-Tạo ObjectMapper một lần khi khởi tạo ứng dụng, đăng ký module/cấu hình xong rồi tái sử dụng. ObjectMapper thread-safe sau khi hoàn tất cấu hình; ObjectWriter và ObjectReader cũng immutable/thread-safe và phù hợp để dùng lại.
+Create `ObjectMapper` once at startup, register modules/configs, and reuse it. `ObjectMapper` is thread-safe once configured; `ObjectWriter` and `ObjectReader` are also immutable/thread-safe and ideal for reuse.
 
 ~~~java
 public final class OrderJsonCodec {
@@ -176,7 +176,7 @@ public final class OrderJsonCodec {
 
     public OrderJsonCodec() {
         this.mapper = new ObjectMapper();
-        // Đăng ký module và cấu hình trước khi tạo writer/reader.
+        // Register modules and configure before creating writer/reader.
         this.writer = mapper.writerFor(OrderEvent.class);
         this.reader = mapper.readerFor(OrderEvent.class);
     }
@@ -191,11 +191,11 @@ public final class OrderJsonCodec {
 }
 ~~~
 
-Nếu ứng dụng dùng Java Time, đăng ký JavaTimeModule và thống nhất format trước khi tạo ObjectWriter/Reader. Không thay đổi ObjectMapper sau khi nhiều thread đã bắt đầu sử dụng.
+If using Java Time, register `JavaTimeModule` and standardize formats before creating `ObjectWriter`/`ObjectReader`. Never mutate `ObjectMapper` after multiple threads have started using it.
 
-## 7. Viết Kafka Serializer dùng lại Jackson writer
+## 7. Writing a Kafka Serializer Reusing a Jackson Writer
 
-Kafka Serializer có contract trả về byte[]. Ví dụ sau tạo ObjectWriter một lần trong constructor và dùng lại cho mỗi record:
+Kafka's `Serializer` contract returns `byte[]`. The example below creates an `ObjectWriter` once in the constructor and reuses it for every record:
 
 ~~~java
 package com.example.orders.kafka;
@@ -231,13 +231,13 @@ public final class OrderEventSerializer implements Serializer<OrderEvent> {
 }
 ~~~
 
-ObjectWriter có thể được chia sẻ giữa nhiều thread. Không thêm mutable buffer dùng chung vào serializer nếu chưa thiết kế đồng bộ và ownership rõ ràng.
+`ObjectWriter` can be safely shared across threads. Do not add a shared mutable buffer inside the serializer without explicit synchronization and ownership design.
 
-Kafka producer có thể gọi serializer từ nhiều thread ứng dụng vì KafkaProducer hỗ trợ concurrent send. Serializer tùy chỉnh phải an toàn khi được gọi đồng thời; tránh lưu trạng thái record hiện tại trong field instance.
+Kafka producers can invoke serializers from multiple application threads because `KafkaProducer` supports concurrent `send()` calls. Custom serializers must be thread-safe for concurrent execution; avoid storing per-record state in instance fields.
 
-## 8. Viết Deserializer và giảm object trung gian
+## 8. Writing a Deserializer and Reducing Intermediate Objects
 
-Deserializer cũng nên tái sử dụng ObjectReader:
+Deserializers should also reuse `ObjectReader`:
 
 ~~~java
 package com.example.orders.kafka;
@@ -276,26 +276,26 @@ public final class OrderEventDeserializer
 }
 ~~~
 
-Deserializer phải xử lý null value đúng semantics Kafka: null có thể biểu diễn tombstone trong compacted topic. Đừng tự biến null thành object rỗng nếu ứng dụng cần phân biệt tombstone với event có payload rỗng.
+Deserializers must handle null values per Kafka semantics: null may represent a tombstone in compacted topics. Do not turn null into an empty object if the application must distinguish tombstones from empty-payload events.
 
-Tránh parse JSON thành JsonNode hoặc Map rồi mới map sang DTO nếu consumer luôn cần cùng một kiểu event. Parse trực tiếp vào DTO giúp giảm một tầng object graph và bước mapping. Với payload linh hoạt thực sự, JsonNode có thể hợp lý; hãy đo trước khi thay đổi.
+Avoid parsing JSON into `JsonNode` or `Map` and then mapping into a DTO if the consumer always expects one event type. Parsing directly into the DTO eliminates an entire object graph layer and mapping pass. For genuinely dynamic payloads, `JsonNode` may make sense; measure before changing.
 
-## 9. Object allocation trong Java
+## 9. Object Allocation in Java
 
-Mỗi record có thể tạo ra nhiều object:
+Each record can allocate numerous objects:
 
-- Event DTO và nested DTO.
-- String cho field text.
-- List/Map và node cho collection.
-- Wrapper object do boxing như Integer, Long, Boolean.
-- byte[] từ serializer.
-- ByteArrayOutputStream hoặc buffer tạm.
-- Object tạo trong mapper/converter.
-- Exception và stack trace khi xử lý lỗi.
+- Event DTOs and nested DTOs.
+- `String` instances for text fields.
+- `List`/`Map` and collection nodes.
+- Boxed wrappers like `Integer`, `Long`, `Boolean`.
+- `byte[]` from the serializer.
+- `ByteArrayOutputStream` or temporary buffers.
+- Objects created inside mappers/converters.
+- Exceptions and stack traces on errors.
 
-Một payload JSON lồng nhiều tầng có thể tạo hàng chục hoặc hàng trăm object tùy số field và collection. Khi xử lý 100.000 record/giây, một khác biệt nhỏ trên mỗi record có thể nhân lên thành hàng triệu allocation mỗi giây.
+A deeply nested JSON payload can allocate dozens or hundreds of objects depending on field and collection counts. At 100,000 records/second, a small per-record difference multiplies into millions of allocations per second.
 
-Ví dụ mapping tốn object:
+Example of allocation-heavy mapping:
 
 ~~~java
 Map<String, Object> values = objectMapper.convertValue(
@@ -303,7 +303,7 @@ Map<String, Object> values = objectMapper.convertValue(
 OrderCommand command = objectMapper.convertValue(values, OrderCommand.class);
 ~~~
 
-Nếu chỉ cần chuyển event sang command, map trực tiếp:
+If simply converting an event to a command, map directly:
 
 ~~~java
 OrderCommand command = new OrderCommand(
@@ -313,28 +313,28 @@ OrderCommand command = new OrderCommand(
         event.currency());
 ~~~
 
-Không cần loại bỏ mọi object. DTO typed giúp contract rõ và thường rẻ hơn nhiều lớp Map/JsonNode. Tối ưu chỉ những đường nóng có profile chứng minh.
+You do not need to eliminate every object. Typed DTOs keep contracts explicit and are generally cheaper than layered `Map`/`JsonNode` conversions. Optimize only hot paths proven by profiling.
 
-## 10. Primitive, wrapper và collection
+## 10. Primitives, Wrappers, and Collections
 
-Primitive như long, int, boolean tránh một wrapper object trong nhiều trường hợp. Tuy nhiên, primitive không thể biểu diễn null. Nếu null mang ý nghĩa nghiệp vụ, dùng wrapper hoặc Optional theo đúng contract.
+Primitives like `long`, `int`, and `boolean` avoid wrapper allocations in many cases. However, primitives cannot represent null. If null carries business meaning, use wrappers or `Optional` per contract.
 
-| Kiểu | Đặc điểm |
+| Type | Characteristics |
 |---|---|
-| long | Không boxing khi dùng trong field/biến primitive; không biểu diễn null |
-| Long | Có thể null; có thể phát sinh boxing/unboxing |
-| BigDecimal | Chính xác cho số thập phân; object immutable, phép toán tạo kết quả mới |
-| String | Immutable; substring/concat/encoding có thể tạo thêm dữ liệu hoặc object |
-| List<T> | Tạo collection và backing array; cần capacity phù hợp |
-| Map<String,Object> | Linh hoạt nhưng thường tạo nhiều entry, node, wrapper và object giá trị |
+| `long` | No boxing when stored in primitive fields/variables; cannot represent null |
+| `Long` | Nullable; can incur boxing/unboxing |
+| `BigDecimal` | Exact decimal arithmetic; immutable object, operations allocate new results |
+| `String` | Immutable; substring/concatenation/encoding can allocate extra data or objects |
+| `List<T>` | Allocates collection and backing array; size initial capacity appropriately |
+| `Map<String,Object>` | Flexible but typically allocates many entries, nodes, wrappers, and value objects |
 
-Với amount, nếu domain dùng một đơn vị minor cố định cho từng currency, long có thể giảm object và serialize gọn. Không dùng double cho tiền vì sai số floating point; nếu cần scale linh hoạt hoặc phép tính decimal chính xác, BigDecimal là lựa chọn phù hợp.
+For monetary amounts, when the domain fixes minor units per currency, `long` reduces objects and serializes compactly. Never use `double` for money due to floating-point rounding errors; when flexible scale or exact decimal math is needed, `BigDecimal` is appropriate.
 
-Tránh tạo collection tạm chỉ để chuyển đổi một vài field. Nếu phải tạo list mới, cấp capacity gần với kích thước dự kiến để giảm resize/copy; đừng giữ collection dùng chung có thể bị sửa bởi thread khác.
+Avoid creating temporary collections solely to transform a few fields. When allocating a new list, pre-size its capacity near the expected count to reduce resizing/copying; never retain a shared collection mutable by other threads.
 
-## 11. Không tái sử dụng byte[] đầu ra một cách tùy tiện
+## 11. Do Not Reuse Output `byte[]` Arbitrarily
 
-Kafka Serializer trả về byte[]. Trong KafkaProducer, serialize key/value và append record vào accumulator diễn ra trong đường gọi send(); việc truyền batch qua network mới bất đồng bộ. Tuy vậy, producer có thể được gọi đồng thời từ nhiều thread, nên một mutable buffer dùng chung trong serializer có thể bị một lần serialize ghi đè trong khi lần gửi khác vẫn đang dùng nó. Ví dụ sau không an toàn:
+Kafka's `Serializer` returns `byte[]`. In `KafkaProducer`, serializing keys/values and appending records into the accumulator happen inside the `send()` call path; network batch transmission happens asynchronously afterward. However, because producers can be called concurrently by multiple threads, a shared mutable buffer inside a serializer can be overwritten by one serialization call while another send is still using it. The following is unsafe:
 
 ~~~java
 private final byte[] reusable = new byte[4096];
@@ -345,51 +345,51 @@ byte[] serialize(Event event) {
 }
 ~~~
 
-Nếu hai lời gọi serialize/send chồng lấp, lần serialize tiếp theo có thể ghi đè mảng trong lúc lần gửi trước đang tính partition hoặc append record. Kết quả có thể là payload bị trộn hoặc sai nội dung.
+If two `serialize`/`send` calls overlap, the subsequent call can overwrite the array while the previous send is computing the partition or appending the record. This can corrupt or mix payloads.
 
-Quy tắc:
+Rules:
 
-- Không trả về cùng một mutable byte[] cho các lời gọi serialize/send có thể chồng lấp.
-- Không sửa mảng trong khi producer đang tính partition hoặc append record vào accumulator.
-- Nếu dùng buffer pool, phải có ownership/lifecycle rõ ràng và chỉ tái sử dụng sau khi lời gọi serialize/send đã hoàn tất việc append; Kafka Serializer API không cung cấp callback riêng để trả từng byte[] về pool.
-- Ưu tiên giảm object trung gian và tái sử dụng writer/parser trước khi tự triển khai buffer pool.
+- Never return the same mutable `byte[]` across potentially overlapping `serialize`/`send` calls.
+- Never mutate the array while the producer is partitioning or appending the record into the accumulator.
+- If using a buffer pool, enforce strict ownership/lifecycle and recycle only after `serialize`/`send` finishes appending; Kafka's `Serializer` API provides no per-`byte[]` release callback.
+- Prioritize eliminating intermediate objects and reusing writers/parsers before building custom buffer pools.
 
-Với standard Kafka Serializer contract, một byte[] kết quả cho mỗi key/value serialization là chi phí thường phải có. Mục tiêu thực tế là giảm copy và object tạm trước khi tạo mảng đầu ra. Tránh khẳng định rằng mạng đã gửi xong khi send() trả về: send() trả Future sau khi append, còn delivery/acknowledgement hoàn tất sau đó.
+Under the standard Kafka `Serializer` contract, allocating one output `byte[]` per key/value serialization is a normal cost. Practical tuning focuses on reducing copies and temporary objects prior to creating the output array. Avoid assuming network transmission has finished when `send()` returns: `send()` returns a `Future` after appending, while delivery/acknowledgement completes later.
 
-## 12. String encoding và chi phí chuyển đổi
+## 12. String Encoding and Conversion Overhead
 
-Kafka lưu byte, không lưu String. StringSerializer chuyển String thành byte[] theo UTF-8. Nếu dữ liệu đã là binary hoặc đã được encode ở tầng trước, chuyển thành String rồi serialize lại sẽ tạo thêm bản sao.
+Kafka stores bytes, not `String` objects. `StringSerializer` encodes `String` to `byte[]` using UTF-8. If data is already binary or already encoded upstream, turning it into a `String` only to re-serialize creates extra copies.
 
-Ví dụ chuỗi chuyển đổi không cần thiết:
+Example of unnecessary conversion:
 
 ~~~java
 String json = objectMapper.writeValueAsString(event);
 byte[] bytes = json.getBytes(StandardCharsets.UTF_8);
 ~~~
 
-Có thể ghi trực tiếp thành byte[]:
+Write directly to `byte[]`:
 
 ~~~java
 byte[] bytes = objectWriter.writeValueAsBytes(event);
 ~~~
 
-Cách thứ hai tránh tạo String JSON trung gian. Tuy vậy, nó vẫn cấp phát byte[] đầu ra và các object nội bộ của serializer; cần benchmark thay vì giả định allocation bằng không.
+The second approach avoids allocating an intermediate JSON `String`. It still allocates the output `byte[]` and internal serializer objects; benchmark rather than assuming zero allocation.
 
-## 13. Compression và kích thước record batch
+## 13. Compression and Record Batch Size
 
-Kafka nén record batch ở producer khi cấu hình compression.type. Các lựa chọn phổ biến gồm gzip, snappy, lz4, zstd và none (tùy client/broker version và thư viện được đóng gói).
+The Kafka producer compresses record batches when `compression.type` is configured. Common options include `gzip`, `snappy`, `lz4`, `zstd`, and `none` (subject to client/broker versions and bundled libraries).
 
-| Thuật toán | Xu hướng | Đánh đổi |
+| Algorithm | Tendency | Trade-offs |
 |---|---|---|
-| none | Không tốn CPU nén | Network/disk dùng nhiều bytes hơn |
-| gzip | Tỷ lệ nén thường tốt | CPU nén/giải nén có thể cao |
-| snappy | Ưu tiên tốc độ | Tỷ lệ nén thường thấp hơn gzip |
-| lz4 | Tốc độ cao, phù hợp throughput | Tỷ lệ nén phụ thuộc payload |
-| zstd | Có thể cân bằng tốc độ và tỷ lệ nén tốt | Cần benchmark theo level và workload |
+| `none` | Zero compression CPU cost | Higher network/disk byte usage |
+| `gzip` | Usually good compression ratio | Compress/decompress CPU can be high |
+| `snappy` | Favors speed | Compression ratio usually lower than gzip |
+| `lz4` | High speed, suited for throughput | Ratio depends on payload |
+| `zstd` | Can balance speed and strong compression ratio | Benchmark by level and workload |
 
-Compression hoạt động trên batch, nên hiệu quả phụ thuộc kích thước batch và tính lặp của dữ liệu. JSON có field name lặp lại thường nén tốt; payload đã nén (JPEG, ZIP, gzip) có thể gần như không giảm thêm nhưng vẫn tốn CPU.
+Compression operates on batches, so effectiveness depends on batch size and data repetition. JSON with repeated field names compresses well; already-compressed payloads (JPEG, ZIP, gzip) may shrink negligibly while still burning CPU.
 
-Ví dụ:
+Example:
 
 ~~~properties
 compression.type=lz4
@@ -397,36 +397,36 @@ batch.size=65536
 linger.ms=5
 ~~~
 
-batch.size là mục tiêu kích thước batch theo partition; linger.ms cho producer một khoảng thời gian ngắn để gom record trước khi gửi. Batch lớn hơn có thể tăng hiệu quả compression và records/request nhưng làm tăng latency chờ và memory. Chọn bằng benchmark và SLA, không sao chép nguyên giá trị ví dụ.
+`batch.size` is the per-partition target batch size; `linger.ms` gives the producer a short window to collect records before sending. Larger batches can boost compression efficiency and records/request, while increasing wait latency and memory usage. Choose via benchmarks and SLAs rather than copying sample values blindly.
 
-## 14. Payload lớn và giới hạn message
+## 14. Large Payloads and Message Size Limits
 
-Payload lớn ảnh hưởng nhiều lớp:
+Large payloads affect multiple layers:
 
-- Serializer cần nhiều CPU và byte[] lớn.
-- Producer accumulator cần nhiều memory.
-- Request/batch lớn có thể giảm số request nhưng tăng latency và memory pressure.
-- Broker phải nhận, replicate và ghi nhiều bytes.
-- Consumer fetch nhiều bytes và deserialize lâu hơn.
-- Retry/DLT có thể sao chép payload lớn thêm nhiều lần.
+- Serializers consume more CPU and allocate large `byte[]` arrays.
+- Producer accumulators need more memory.
+- Large requests/batches reduce request counts but raise latency and memory pressure.
+- Brokers must receive, replicate, and write more bytes.
+- Consumers fetch more bytes and spend longer deserializing.
+- Retries/DLTs may copy large payloads multiple times.
 
-Các cấu hình kích thước cần được xem đồng bộ:
+Size settings must be coordinated across layers:
 
-| Cấu hình | Phạm vi |
+| Configuration | Scope |
 |---|---|
-| max.request.size | Giới hạn request producer có thể gửi |
-| message.max.bytes | Giới hạn record batch broker chấp nhận ở cấp broker |
-| max.message.bytes | Giới hạn record batch theo topic, có thể override broker |
-| max.partition.fetch.bytes | Giới hạn dữ liệu fetch cho một partition ở consumer |
-| fetch.max.bytes | Giới hạn dữ liệu fetch tổng thể cho một request |
+| `max.request.size` | Limits request size a producer can send |
+| `message.max.bytes` | Limits record batch size accepted at broker level |
+| `max.message.bytes` | Limits record batch size per topic, overriding broker setting |
+| `max.partition.fetch.bytes` | Limits fetched data per partition at consumer |
+| `fetch.max.bytes` | Limits overall fetched data per request |
 
-Tên và quan hệ chi tiết cần đối chiếu đúng phiên bản Kafka đang chạy. Không tăng các giới hạn chỉ để làm một record lớn gửi được; việc tăng đồng loạt có thể làm broker và consumer chịu áp lực memory lớn. Với file lớn, cân nhắc object storage và event reference.
+Verify exact setting names and interactions against your Kafka version. Do not raise limits just to push one huge record through; raising all limits simultaneously exposes brokers and consumers to heavy memory pressure. For large files, consider object storage plus reference events.
 
-## 15. Producer batching không thay thế tối ưu serializer
+## 15. Producer Batching Does Not Replace Serializer Optimization
 
-Producer batching giảm overhead request/network bằng cách gom nhiều record cùng partition. Nó không làm cho serializer rẻ hơn: mỗi record vẫn phải serialize thành byte[] trước khi được đưa vào batch.
+Producer batching reduces request/network overhead by grouping records for the same partition. It does not make serialization cheaper: every record still must be serialized into `byte[]` before joining a batch.
 
-Ví dụ cấu hình:
+Example configuration:
 
 ~~~java
 Properties properties = new Properties();
@@ -441,27 +441,27 @@ properties.put(ProducerConfig.LINGER_MS_CONFIG, 5);
 properties.put(ProducerConfig.BUFFER_MEMORY_CONFIG, 64L * 1024 * 1024);
 ~~~
 
-Nếu serializer dùng 70% CPU, tăng batch size không giải quyết nút thắt CPU đó. Ngược lại, nếu serializer nhanh nhưng records/request thấp và network overhead cao, batching có thể giúp nhiều hơn. Đo từng phần để chọn đúng hướng.
+If the serializer consumes 70% CPU, raising batch size will not solve that CPU bottleneck. Conversely, if serialization is fast while records/request is low and network overhead is high, batching helps much more. Measure each stage to pick the right fix.
 
-## 16. Consumer: giảm deserialize và mapping không cần thiết
+## 16. Consumer: Reducing Unnecessary Deserialization and Mapping
 
-Consumer thường cần parse payload thành DTO rồi gọi business logic. Các cách giảm chi phí:
+Consumers normally parse payloads into DTOs before running business logic. Ways to cut overhead:
 
-1. Chỉ subscribe topic cần thiết và dùng DTO đúng schema.
-2. Tránh deserialize thành Map rồi chuyển qua nhiều lớp DTO.
-3. Không gọi toString() hoặc serialize lại payload chỉ để log.
-4. Tránh copy byte[]/String nếu chỉ đọc dữ liệu.
-5. Giữ business logic xử lý trực tiếp field cần thiết; chỉ map sang entity khi cần ghi database.
-6. Dùng batch listener khi nghiệp vụ có thể xử lý theo batch và đo hiệu quả thực tế.
-7. Giới hạn số record mỗi poll để tránh tạo object graph quá lớn cùng lúc.
+1. Subscribe only to needed topics and use schema-accurate DTOs.
+2. Avoid deserializing to `Map` and mapping through multiple DTO layers.
+3. Never call `toString()` or re-serialize payloads merely for logging.
+4. Avoid copying `byte[]`/`String` when only reading data.
+5. Keep business logic operating directly on needed fields; map to database entities only when persisting.
+6. Use batch listeners when business logic supports batch processing and measure real gains.
+7. Cap records per poll to avoid building massive object graphs simultaneously.
 
-Không giữ ConsumerRecord hoặc payload object trong queue nội bộ vô hạn. Nếu cần đẩy sang executor khác, phải giới hạn queue và xác định ownership, backpressure, retry semantics và thứ tự xử lý.
+Never hold `ConsumerRecord` or payload objects in unbounded internal queues. When offloading to an executor, bound queues and define ownership, backpressure, retry semantics, and ordering explicitly.
 
-## 17. Benchmark serializer bằng JMH
+## 17. Benchmarking Serializers with JMH
 
-Microbenchmark giúp so sánh chi phí serialize trong JVM mà không bị network/broker chi phối. Dùng cùng một event đại diện, cùng cấu hình Jackson và cùng JVM flags.
+Microbenchmarks isolate JVM serialization cost without network or broker interference. Use the same representative event, Jackson configuration, and JVM flags.
 
-Dependency JMH cho Maven:
+JMH Maven dependencies:
 
 ~~~xml
 <dependency>
@@ -478,7 +478,7 @@ Dependency JMH cho Maven:
 </dependency>
 ~~~
 
-Ví dụ benchmark Jackson:
+Example Jackson benchmark:
 
 ~~~java
 package com.example.benchmark;
@@ -541,167 +541,167 @@ public class OrderSerializerBenchmark {
 }
 ~~~
 
-Chạy JMH với GC profiler:
+Run JMH with the GC profiler:
 
 ~~~bash
 java -jar target/benchmarks.jar OrderSerializerBenchmark -prof gc
 ~~~
 
-Lệnh trên giả định project đã đóng gói JMH benchmark jar bằng JMH Maven archetype hoặc build plugin phù hợp; chỉ thêm hai dependency chưa tự tạo executable benchmark jar.
+This command assumes the project packages a JMH benchmark jar using the JMH Maven archetype or an appropriate build plugin; adding the two dependencies alone does not build an executable benchmark jar.
 
-Các kết quả nên xem:
+Key outputs to inspect:
 
-- thrpt: số operation/giây.
-- gc.alloc.rate.norm: byte được cấp phát cho mỗi operation.
-- gc.alloc.rate: allocation rate theo thời gian.
-- gc.count và gc.time: số lần và thời gian GC.
+- `thrpt`: operations/second.
+- `gc.alloc.rate.norm`: bytes allocated per operation.
+- `gc.alloc.rate`: allocation rate over time.
+- `gc.count` and `gc.time`: GC frequency and duration.
 
-Benchmark jacksonSerializeWithMapperPerCall là baseline cố ý kém hiệu quả để thấy chi phí tạo mapper; không dùng pattern đó trong ứng dụng. Để so sánh JSON, Avro và Protobuf, tạo các benchmark method riêng nhưng dùng cùng logical event và dữ liệu. Đo cả serializer lẫn deserializer; một format serialize nhanh nhưng deserialize chậm có thể không phù hợp với workload có nhiều consumer.
+`jacksonSerializeWithMapperPerCall` is an intentionally inefficient baseline illustrating mapper instantiation cost; never use that pattern in applications. To compare JSON, Avro, and Protobuf, write separate benchmark methods using identical logical events and data. Measure both serializer and deserializer; a format fast to serialize yet slow to deserialize may hurt workloads with multiple consumers.
 
-JMH chỉ đo phần JVM code trong điều kiện benchmark. Nó không phản ánh đầy đủ batching, compression, network, broker replication, consumer lag hay end-to-end latency.
+JMH measures only JVM code under benchmark conditions. It does not reflect batching, compression, network, broker replication, consumer lag, or end-to-end latency.
 
-## 18. Benchmark end-to-end qua Kafka
+## 18. End-to-End Benchmarking Through Kafka
 
-Sau microbenchmark, chạy integration benchmark với broker thật hoặc môi trường staging tương đương production.
+After microbenchmarking, run integration benchmarks against real brokers or a production-equivalent staging environment.
 
-Giữ cố định:
+Hold constant:
 
-- Số broker, partition, replication factor và ISR.
-- Số producer/consumer instance và thread.
-- Payload dataset, kích thước và phân bố field.
-- Compression type, batch.size và linger.ms.
-- Ack mode, idempotence và consumer isolation level.
-- JVM version, heap, GC và CPU quota.
+- Broker count, partitions, replication factor, and ISR.
+- Producer/consumer instances and threads.
+- Payload dataset, size distribution, and field distribution.
+- Compression type, `batch.size`, and `linger.ms`.
+- Ack mode, idempotence, and consumer isolation level.
+- JVM version, heap, GC, and CPU quota.
 
-Thay đổi từng biến một: format, payload shape, compression hoặc serializer implementation. Chạy đủ thời gian warm-up và đo ổn định; lặp lại nhiều lần để tránh kết luận từ một lần chạy.
+Change one variable at a time: format, payload shape, compression, or serializer implementation. Warm up sufficiently, measure steady state, and repeat multiple times to avoid drawing conclusions from a single run.
 
-Các metric hữu ích:
+Useful metrics:
 
-| Nhóm | Metric/đại lượng |
+| Group | Metrics / Quantities |
 |---|---|
-| Producer | record-size-avg, record-size-max, compression-rate-avg |
-| Producer batching | records-per-request-avg, batch-size-avg, record-queue-time-avg |
-| Producer buffer | buffer-available-bytes, bufferpool-wait-time |
-| Producer request | request-latency-avg, request-size-avg, record send rate |
-| Consumer | bytes-consumed-rate, records-consumed-rate, fetch-latency-avg |
-| Runtime | CPU utilization, heap usage, allocation rate, GC pause |
-| Application | serialize/deserialize duration, p50/p95/p99 latency, errors |
+| Producer | `record-size-avg`, `record-size-max`, `compression-rate-avg` |
+| Producer batching | `records-per-request-avg`, `batch-size-avg`, `record-queue-time-avg` |
+| Producer buffer | `buffer-available-bytes`, `bufferpool-wait-time` |
+| Producer request | `request-latency-avg`, `request-size-avg`, record send rate |
+| Consumer | `bytes-consumed-rate`, `records-consumed-rate`, `fetch-latency-avg` |
+| Runtime | CPU utilization, heap usage, allocation rate, GC pauses |
+| Application | Serialize/deserialize duration, p50/p95/p99 latency, errors |
 
-Metric name có thể thay đổi theo Kafka client version và reporter. Dùng JMX/metrics documentation đúng version, và bổ sung timer/histogram ở tầng ứng dụng nếu cần tách riêng serializer.
+Metric names can vary by Kafka client version and reporter. Consult version-specific JMX/metrics documentation, and add application-level timers/histograms to isolate serializer timing.
 
-Khi cần tìm allocation site trong ứng dụng đang chạy, có thể dùng Java Flight Recorder:
+To locate allocation sites in a running application, Java Flight Recorder can be used:
 
 ~~~bash
 java -XX:StartFlightRecording=filename=kafka-producer.jfr,settings=profile,dumponexit=true -jar app.jar
 ~~~
 
-Mở file JFR bằng JDK Mission Control, xem Allocation in New TLAB/Outside TLAB, CPU samples và GC pauses. JFR có overhead; dùng profile phù hợp và tránh bật cấu hình nặng liên tục trên production nếu chưa đánh giá.
+Open the JFR file in JDK Mission Control and inspect Allocation in New TLAB/Outside TLAB, CPU samples, and GC pauses. JFR adds overhead; select an appropriate profile and avoid running heavy profiling continuously in production without evaluation.
 
-## 19. Đọc kết quả và chọn tối ưu
+## 19. Interpreting Results and Choosing Optimizations
 
-| Quan sát | Khả năng nguyên nhân | Hướng kiểm tra |
+| Observation | Likely Cause | Areas to Inspect |
 |---|---|---|
-| Producer CPU cao, network thấp | Serializer/mapping tốn CPU | JFR/async-profiler, JMH, bỏ object trung gian |
-| Bytes/record cao | Payload dư thừa hoặc text encoding | Rút gọn schema, bỏ Base64, thử binary format |
-| Compression ratio tốt nhưng CPU tăng mạnh | Compression level/algorithm quá đắt | So sánh lz4/zstd/snappy và none |
-| Allocation rate cao, GC pause tăng | Object graph, byte[] và mapping tạm | Reuse ObjectWriter/Reader, DTO typed, giảm copy |
-| Producer buffer wait tăng | Producer gửi nhanh hơn broker/network hoặc batch giữ quá lâu | Kiểm tra broker throughput, linger, buffer memory và backpressure |
-| Records/request thấp | Batch chưa đủ đầy hoặc phân tán nhiều partition | Xem linger, batch size và partition distribution |
-| Consumer CPU cao | Deserialize/mapping/business logic | Profile từng giai đoạn, giảm parse/copy |
-| p99 cao nhưng average tốt | Payload lớn, GC pause hoặc record outlier | Xem histogram theo payload size, GC và slow record |
+| High producer CPU, low network | Expensive serializer/mapping | JFR/async-profiler, JMH, remove intermediate objects |
+| High bytes/record | Bloated payload or text encoding | Trim schema, drop Base64, test binary formats |
+| Good compression ratio yet CPU spikes | Expensive compression level/algorithm | Compare lz4/zstd/snappy vs. none |
+| High allocation rate, rising GC pauses | Object graphs, `byte[]`, and temp mappings | Reuse `ObjectWriter`/`Reader`, typed DTOs, fewer copies |
+| Rising producer buffer wait | Producer outpaces brokers/network or batches held too long | Inspect broker throughput, linger, buffer memory, and backpressure |
+| Low records/request | Underfilled batches or scattered partitions | Inspect linger, batch size, and partition distribution |
+| High consumer CPU | Deserialization/mapping/business logic | Profile stages, cut parsing/copying |
+| High p99 despite good average | Large payloads, GC pauses, or outlier records | Inspect histograms by payload size, GC, and slow records |
 
-Không đổi đồng thời serializer, compression, batch size và partition count. Khi nhiều biến thay đổi, rất khó biết cải thiện đến từ đâu và dễ tạo cấu hình tốt trong lab nhưng xấu khi tải thay đổi.
+Do not change serializer, compression, batch size, and partition count simultaneously. Changing multiple variables obscures root cause and risks producing configs that work in lab tests yet fail under shifting load.
 
-## 20. Các sai lầm thường gặp
+## 20. Common Mistakes
 
-| Sai lầm | Hậu quả |
+| Mistake | Consequence |
 |---|---|
-| Tạo ObjectMapper cho từng record | Tốn CPU, object và cache warm-up |
-| Convert DTO → Map → DTO | Tạo nhiều object graph và copy |
-| JSON chứa file Base64 lớn | Payload tăng khoảng 33% trước compression |
-| Dùng double cho tiền | Sai số biểu diễn thập phân |
-| Dùng một mutable byte[] chung cho các lần serialize đồng thời | Một lần serialize có thể ghi đè dữ liệu của lần khác |
-| Chọn Avro/Protobuf chỉ vì nghe nói nhanh | Có thể tăng complexity mà không cải thiện workload |
-| Bật gzip cho mọi payload | CPU có thể trở thành nút thắt |
-| Tăng max.request.size để gửi file lớn | Tăng memory pressure và thời gian xử lý |
-| Đo chỉ serializer, kết luận end-to-end | Bỏ qua compression, network, broker và consumer |
-| Benchmark bằng một payload nhỏ duy nhất | Không đại diện dữ liệu thực tế và outlier |
+| Instantiating `ObjectMapper` per record | Wastes CPU, objects, and cache warm-up |
+| Converting DTO → Map → DTO | Allocates extra object graphs and copies |
+| Embedding large Base64 files in JSON | Inflates payloads by ~33% before compression |
+| Using `double` for money | Decimal rounding errors |
+| Sharing one mutable `byte[]` across concurrent serializations | One call can overwrite another call's payload |
+| Picking Avro/Protobuf just because they sound fast | Can add complexity without helping the actual bottleneck |
+| Enabling `gzip` for all payloads | CPU can become the bottleneck |
+| Raising `max.request.size` to send large files | Increases memory pressure and processing latency |
+| Measuring only serializer and claiming end-to-end results | Ignores compression, network, brokers, and consumers |
+| Benchmarking with a single tiny payload | Fails to represent real data and outliers |
 
-## 21. Lab: đo serializer và allocation
+## 21. Lab: Measuring Serializers and Allocations
 
-### Bước 1: chuẩn bị dataset
+### Step 1: Prepare Dataset
 
-Tạo ít nhất ba nhóm event: nhỏ (vài trăm byte), trung bình (1–4 KB) và lớn (từ vài chục KB). Dùng phân bố field giống production, gồm chuỗi ASCII, Unicode, collection và trường optional.
+Create at least three event tiers: small (a few hundred bytes), medium (1–4 KB), and large (tens of KB). Use production-like field distributions including ASCII, Unicode strings, collections, and optional fields.
 
-### Bước 2: tạo baseline JSON
+### Step 2: Build JSON Baseline
 
-Dùng Jackson ObjectMapper/ObjectWriter tái sử dụng. Đo serialize và deserialize bằng JMH, ghi throughput, bytes/op và allocation/op. Thêm benchmark đối chứng tạo ObjectMapper cho từng operation để thấy chi phí cấu hình/cấp phát.
+Use a reused Jackson `ObjectMapper`/`ObjectWriter`. Measure serialization and deserialization with JMH, recording throughput, bytes/op, and allocation/op. Include a control benchmark instantiating `ObjectMapper` per call to observe config/allocation cost.
 
-### Bước 3: thử format khác
+### Step 3: Test Alternative Formats
 
-Serialize cùng event bằng Avro hoặc Protobuf. Đo bytes trước compression và CPU serialize/deserialize. Xác định rõ schema version và compatibility policy.
+Serialize the same events using Avro or Protobuf. Measure uncompressed bytes and serialize/deserialize CPU. Define schema versions and compatibility policies clearly.
 
-### Bước 4: thử payload design
+### Step 4: Test Payload Design
 
-So sánh payload đầy đủ với payload tối giản; so sánh nested DTO với Map<String,Object>; so sánh binary bytes với Base64 JSON. Ghi kích thước và allocation.
+Compare bloated payloads against minimal payloads; compare nested DTOs against `Map<String,Object>`; compare raw binary bytes against Base64 JSON. Record sizes and allocations.
 
-### Bước 5: thử compression
+### Step 5: Test Compression
 
-Chạy none, lz4, zstd và gzip với cùng dataset, batch size và linger. Đo compression ratio, producer CPU, network bytes và p95/p99 latency.
+Run `none`, `lz4`, `zstd`, and `gzip` with identical datasets, batch sizes, and linger. Measure compression ratio, producer CPU, network bytes, and p95/p99 latency.
 
-### Bước 6: benchmark end-to-end
+### Step 6: End-to-End Benchmark
 
-Gửi dữ liệu vào topic có cấu hình partition/replication tương đương môi trường mục tiêu. Chạy consumer deserialize và xử lý cùng một logic. Theo dõi producer metrics, consumer rate/lag, JVM allocation và GC.
+Send data to a topic configured with production-like partitions/replication. Run a consumer deserializing and executing matching logic. Monitor producer metrics, consumer rate/lag, JVM allocations, and GC.
 
-### Bước 7: ghi kết luận
+### Step 7: Document Findings
 
-Tạo bảng kết quả:
+Create a results table:
 
-| Phương án | Bytes/record | Serialize ops/s | Deserialize ops/s | Alloc bytes/op | p99 end-to-end |
+| Approach | Bytes/record | Serialize ops/s | Deserialize ops/s | Alloc bytes/op | End-to-end p99 |
 |---|---:|---:|---:|---:|---:|
-| JSON baseline | Đo thực tế | Đo thực tế | Đo thực tế | Đo thực tế | Đo thực tế |
-| JSON payload tối giản | Đo thực tế | Đo thực tế | Đo thực tế | Đo thực tế | Đo thực tế |
-| Avro/Protobuf | Đo thực tế | Đo thực tế | Đo thực tế | Đo thực tế | Đo thực tế |
-| JSON + compression | Đo thực tế | Đo thực tế | Đo thực tế | Đo thực tế | Đo thực tế |
+| JSON baseline | Measured | Measured | Measured | Measured | Measured |
+| JSON minimal payload | Measured | Measured | Measured | Measured | Measured |
+| Avro/Protobuf | Measured | Measured | Measured | Measured | Measured |
+| JSON + compression | Measured | Measured | Measured | Measured | Measured |
 
-Không điền số giả định vào báo cáo. Ghi lại JVM, Kafka version, serializer version, phần cứng, dataset và cấu hình để người khác có thể lặp lại phép đo.
+Do not enter assumed numbers in reports. Record JVM, Kafka version, serializer version, hardware, dataset, and settings so others can repeat measurements.
 
-## 22. Checklist trước khi đưa serializer vào production
+## 22. Production Readiness Checklist for Serializers
 
-- Event schema chỉ chứa dữ liệu consumer cần.
-- Serializer/deserializer dùng cấu hình immutable được khởi tạo một lần.
-- Serializer thread-safe nếu được nhiều producer thread gọi đồng thời.
-- Không dùng chung mutable byte[] cho các lời gọi serialize có thể chồng lấp.
-- Không có DTO → Map → DTO conversion không cần thiết.
-- Binary payload không bị Base64 hóa nếu không có lý do interoperability.
-- Compression được benchmark với payload thực tế.
-- batch.size, linger.ms và compression.type được đo cùng nhau.
-- Giới hạn message/request/fetch phù hợp với kích thước record và memory.
-- Có kiểm tra schema compatibility và versioning.
-- Có metric serialize/deserialize duration, bytes/record và allocation rate.
-- Benchmark có payload nhỏ, trung bình, lớn và outlier.
-- JMH và end-to-end benchmark được dùng cho đúng mục đích.
-- p95/p99 latency, CPU, GC và throughput đều đạt SLA.
+- Event schemas include only data consumers need.
+- Serializers/deserializers use immutable configs initialized once.
+- Serializers are thread-safe if invoked concurrently by multiple producer threads.
+- Mutable `byte[]` buffers are never shared across potentially overlapping serialize calls.
+- Unnecessary DTO → Map → DTO conversions are eliminated.
+- Binary payloads are not Base64-encoded without an interoperability reason.
+- Compression is benchmarked against realistic payloads.
+- `batch.size`, `linger.ms`, and `compression.type` are evaluated together.
+- Message/request/fetch limits align with record sizes and memory budgets.
+- Schema compatibility and versioning checks are in place.
+- Serialize/deserialize duration, bytes/record, and allocation rate are instrumented.
+- Benchmarks include small, medium, large, and outlier payloads.
+- JMH and end-to-end benchmarks are each used for their proper scope.
+- p95/p99 latency, CPU, GC, and throughput meet SLAs.
 
-## 23. Ghi nhớ
+## 23. Key Takeaways
 
-| Khái niệm | Cần nhớ |
+| Concept | Takeaway |
 |---|---|
-| Serializer | Chuyển object thành byte[]; CPU của nó nằm trên đường gọi producer send |
-| Deserializer | Tạo object graph từ byte[]; ảnh hưởng CPU và allocation của consumer |
-| Payload size | Tác động memory, network, disk, replication và latency |
-| JSON | Dễ đọc, nhưng field text và parse có overhead |
-| Avro/Protobuf | Binary typed, cần schema/version governance |
-| ObjectMapper/ObjectWriter | Khởi tạo/cấu hình một lần rồi tái sử dụng |
-| Object allocation | Tích lũy thành allocation rate và áp lực GC |
-| byte[] output | Tránh dùng chung mutable array giữa các lời gọi serialize đồng thời |
-| Compression | Nén theo batch; đánh đổi CPU với network/disk |
-| JMH | Đo code serializer/deserializer trong JVM |
-| End-to-end benchmark | Đo producer, broker, network, consumer và latency |
+| Serializer | Converts objects to `byte[]`; its CPU sits on the producer `send` path |
+| Deserializer | Reconstructs object graphs from `byte[]`; impacts consumer CPU and allocations |
+| Payload size | Affects memory, network, disk, replication, and latency |
+| JSON | Readable, but text fields and parsing carry overhead |
+| Avro/Protobuf | Typed binary, requires schema/version governance |
+| `ObjectMapper`/`ObjectWriter` | Initialize/configure once and reuse |
+| Object allocation | Compounds into allocation rate and GC pressure |
+| `byte[]` output | Never share mutable arrays across concurrent serialize calls |
+| Compression | Operates per batch; trades CPU for network/disk savings |
+| JMH | Benchmarks serializer/deserializer code inside the JVM |
+| End-to-end benchmark | Measures producer, broker, network, consumer, and latency together |
 
-Tối ưu serializer và payload bắt đầu từ việc hiểu mỗi record tạo ra bao nhiêu byte, bao nhiêu object và tiêu tốn bao nhiêu CPU. Hãy giảm dữ liệu dư thừa, tái sử dụng writer/reader, tránh mapping trung gian và chọn format/compression bằng benchmark. Giữ ownership của byte[] rõ ràng để tối ưu allocation không làm hỏng record bất đồng bộ.
+Optimizing serializers and payloads starts with understanding how many bytes, objects, and CPU cycles each record costs. Trim redundant data, reuse writers/readers, eliminate intermediate mappings, and pick formats/compression via benchmarks. Keep `byte[]` ownership unambiguous so allocation optimizations never corrupt asynchronous records.
 
-## 24. Tài liệu tham khảo
+## 24. References
 
 - Apache Kafka – [Producer Configs](https://kafka.apache.org/42/configuration/producer-configs/)
 - Apache Kafka – [Consumer Configs](https://kafka.apache.org/42/configuration/consumer-configs/)

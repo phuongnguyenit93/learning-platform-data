@@ -1,60 +1,60 @@
-# Phân biệt truyền NULL và bỏ qua cột để dùng mặc định của bảng trong JDBC
+# Distinguishing Passing NULL from Omitting a Column to Use the Table Default in JDBC
 
-## 1. Ba ý nghĩa dễ bị nhầm: NULL, DEFAULT và không cung cấp cột
+## 1. Three easily confused meanings: NULL, DEFAULT, and omitting a column
 
-Trong chương **Kiểu dữ liệu và NULL**, một câu hỏi quan trọng khi ghi dữ liệu là: nếu ứng dụng Java không có giá trị cho một trường, cơ sở dữ liệu sẽ lưu `NULL` hay tự điền giá trị mặc định?
+In the **Data Types and NULLs** chapter, a key question when writing data is: if a Java application has no value for a field, will the database store `NULL` or fill in a default value automatically?
 
-**JDBC (Java Database Connectivity)** là API giúp Java truy cập cơ sở dữ liệu quan hệ. Với JDBC, `PreparedStatement` cho phép gán các giá trị SQL, kể cả `NULL`, nhưng **giá trị `NULL` và yêu cầu cơ sở dữ liệu dùng `DEFAULT` là hai ý nghĩa khác nhau**.
+**JDBC (Java Database Connectivity)** is the API that enables Java to access relational databases. With JDBC, `PreparedStatement` allows binding SQL values, including `NULL`, but **a `NULL` value and instructing the database to use `DEFAULT` have two different meanings**.
 
-Giả sử bảng `support_ticket` có cột `status VARCHAR(20) NOT NULL DEFAULT 'OPEN'`. Khi tạo ticket:
+Suppose the `support_ticket` table has a column `status VARCHAR(20) NOT NULL DEFAULT 'OPEN'`. When creating a ticket:
 
-- Nếu **bỏ cột `status` khỏi danh sách cột của `INSERT`**, cơ sở dữ liệu dùng mặc định `'OPEN'`.
-- Nếu **truyền SQL `NULL` cho `status`**, hệ quản trị thường báo lỗi ràng buộc `NOT NULL`; nó **không tự thay `NULL` bằng `'OPEN'`** theo ngữ nghĩa SQL thông thường.
-- Nếu **truyền chuỗi `'CLOSED'`**, cơ sở dữ liệu lưu `'CLOSED'` nếu các ràng buộc khác cho phép.
+- If you **omit the `status` column from the `INSERT` column list**, the database uses the default `'OPEN'`.
+- If you **pass SQL `NULL` for `status`**, the DBMS typically throws a `NOT NULL` constraint error; it **does not automatically replace `NULL` with `'OPEN'`** under standard SQL semantics.
+- If you **pass the string `'CLOSED'`**, the database stores `'CLOSED'` if other constraints allow.
 
-| Ý định của ứng dụng | Câu SQL | Kết quả điển hình |
+| Application intent | SQL statement | Typical result |
 | --- | --- | --- |
-| “Không chỉ định trạng thái, dùng giá trị mặc định” | `INSERT ... (id, title) VALUES (?, ?)` | `status = 'OPEN'` |
-| “Trạng thái được khai báo rõ là không có giá trị” | `INSERT ... (id, title, status) VALUES (?, ?, ?)`, marker 3 là SQL `NULL` | **Lỗi `NOT NULL`** |
-| “Đặt trạng thái cụ thể” | `INSERT ... (id, title, status) VALUES (?, ?, ?)` với `'CLOSED'` | `status = 'CLOSED'` |
+| “Do not specify status, use the default value” | `INSERT ... (id, title) VALUES (?, ?)` | `status = 'OPEN'` |
+| “Status is explicitly declared as having no value” | `INSERT ... (id, title, status) VALUES (?, ?, ?)`, marker 3 is SQL `NULL` | **`NOT NULL` error** |
+| “Set a specific status” | `INSERT ... (id, title, status) VALUES (?, ?, ?)` with `'CLOSED'` | `status = 'CLOSED'` |
 
-Sự khác biệt này nằm ở **ngữ nghĩa câu SQL**, không phải một cờ tự động của JDBC driver. Bạn cần chọn **cột nào xuất hiện trong câu lệnh** trước khi gán tham số.
+This difference lies in **SQL statement semantics**, not an automatic JDBC driver flag. You must choose **which columns appear in the statement** before binding parameters.
 
-## 2. Bảng ví dụ: hai cột có DEFAULT với ràng buộc khác nhau
+## 2. Example table: two columns with DEFAULT and different constraints
 
-Xét bảng hỗ trợ yêu cầu khách hàng:
+Consider a customer support ticket table:
 
 ~~~sql
 CREATE TABLE support_ticket (
     id         BIGINT PRIMARY KEY,
     title      VARCHAR(200) NOT NULL,
     status     VARCHAR(20) NOT NULL DEFAULT 'OPEN',
-    note       VARCHAR(500) DEFAULT 'Chưa có ghi chú',
+    note       VARCHAR(500) DEFAULT 'No notes yet',
     created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 ~~~
 
-Đây là cú pháp SQL thông dụng; ví dụ giả định DBMS hỗ trợ `DEFAULT` cho chuỗi và `CURRENT_TIMESTAMP`. Các quy tắc về kiểu dữ liệu, biểu thức mặc định và cột sinh tự động có thể khác giữa các hệ quản trị.
+This is common SQL syntax; the example assumes the DBMS supports `DEFAULT` for strings and `CURRENT_TIMESTAMP`. Rules for data types, default expressions, and auto-generated columns may vary between DBMSs.
 
-- `id`: khóa chính, ứng dụng cung cấp trong các ví dụ; không có mặc định.
-- `title`: bắt buộc, không có mặc định; bỏ cột hoặc gán `NULL` đều không hợp lệ trong cách khai báo này.
-- `status`: có mặc định `'OPEN'` nhưng **không cho phép `NULL`**.
-- `note`: có mặc định `'Chưa có ghi chú'` và **cho phép `NULL`** vì không có ràng buộc `NOT NULL`.
-- `created_at`: mặc định dùng thời gian do cơ sở dữ liệu xác định khi áp dụng biểu thức `CURRENT_TIMESTAMP`.
+- `id`: primary key, supplied by the application in the examples; no default.
+- `title`: required, no default; omitting the column or setting `NULL` is invalid under this declaration.
+- `status`: has default `'OPEN'` but **does not allow `NULL`**.
+- `note`: has default `'No notes yet'` and **allows `NULL`** because there is no `NOT NULL` constraint.
+- `created_at`: defaults to the time determined by the database when applying the `CURRENT_TIMESTAMP` expression.
 
-Với bảng này, hai câu SQL bên dưới **có kết quả khác nhau**, dù phía Java đều nói “không có nội dung ghi chú”:
+With this table, the two SQL statements below **produce different results**, even though the Java side says “no note content” in both cases:
 
 ~~~sql
--- Trường hợp A: bỏ hẳn cột note.
+-- Case A: omit the note column entirely.
 INSERT INTO support_ticket (id, title)
-VALUES (101, 'Không đăng nhập được');
+VALUES (101, 'Cannot log in');
 
--- Trường hợp B: chỉ định tường minh SQL NULL.
+-- Case B: explicitly specify SQL NULL.
 INSERT INTO support_ticket (id, title, note)
-VALUES (102, 'Không nhận được email', NULL);
+VALUES (102, 'Not receiving emails', NULL);
 ~~~
 
-Khi đọc lại:
+When reading back:
 
 ~~~sql
 SELECT id, status, note
@@ -65,14 +65,14 @@ ORDER BY id;
 
 | `id` | `status` | `note` |
 | --- | --- | --- |
-| 101 | `OPEN` | `Chưa có ghi chú` |
+| 101 | `OPEN` | `No notes yet` |
 | 102 | `OPEN` | SQL `NULL` |
 
-**Lý do:** ở hàng 101, cơ sở dữ liệu áp dụng mặc định cho cột `note` vì cột này không xuất hiện trong `INSERT`. Ở hàng 102, câu lệnh chỉ định rõ `note = NULL`, nên giá trị mặc định không được sử dụng theo ngữ nghĩa SQL thông thường.
+**Reason:** in row 101, the database applies the default for the `note` column because it does not appear in the `INSERT`. In row 102, the statement explicitly specifies `note = NULL`, so the default value is not used under standard SQL semantics.
 
-## 3. Trong JDBC, `setNull()` nghĩa là truyền NULL thật
+## 3. In JDBC, `setNull()` means passing a real NULL
 
-Phương thức `PreparedStatement.setNull(parameterIndex, sqlType)` gửi **giá trị SQL `NULL`** tới marker tham số được chỉ định. Ví dụ:
+The `PreparedStatement.setNull(parameterIndex, sqlType)` method sends a **SQL `NULL` value** to the specified parameter marker. Example:
 
 ~~~java
 String sql = """
@@ -82,99 +82,99 @@ String sql = """
 
 try (PreparedStatement ps = connection.prepareStatement(sql)) {
     ps.setLong(1, 102L);
-    ps.setString(2, "Không nhận được email");
+    ps.setString(2, "Not receiving emails");
     ps.setNull(3, java.sql.Types.VARCHAR);
     ps.executeUpdate();
 }
 ~~~
 
-Vị trí tham số JDBC bắt đầu từ **1**. Ở đây, `setNull(3, Types.VARCHAR)` chỉ định marker thứ ba nhận SQL `NULL` với kiểu tương ứng `VARCHAR`. Nếu `note` cho phép `NULL`, bản ghi được lưu với `note = NULL`, dù cột có `DEFAULT`.
+JDBC parameter positions start at **1**. Here, `setNull(3, Types.VARCHAR)` instructs the third marker to receive SQL `NULL` with a corresponding `VARCHAR` type. If `note` allows `NULL`, the record is saved with `note = NULL`, even though the column has `DEFAULT`.
 
-Phân biệt các trường hợp sau:
+Distinguish the following cases:
 
-| Mã Java/JDBC | Ý nghĩa |
+| Java/JDBC code | Meaning |
 | --- | --- |
-| `ps.setNull(3, Types.VARCHAR)` | Gán SQL `NULL` cho marker 3. |
-| `ps.setString(3, null)` | Nhiều driver xử lý như SQL `NULL`, nhưng `setNull` hoặc `setObject` có kiểu rõ ràng là lựa chọn minh bạch hơn. |
-| `ps.setObject(3, null, Types.VARCHAR)` | Yêu cầu gán `NULL` với kiểu SQL được chỉ định; mức hỗ trợ chuyển đổi phụ thuộc driver. |
-| `ps.setString(3, "NULL")` | Gán **chuỗi ký tự** `NULL`; không phải SQL `NULL`. |
-| Không gọi setter thứ 3 trong câu có ba marker | Tham số 3 chưa được gán; thường gây `SQLException` khi thực thi, **không phải** yêu cầu dùng `DEFAULT`. |
+| `ps.setNull(3, Types.VARCHAR)` | Binds SQL `NULL` for marker 3. |
+| `ps.setString(3, null)` | Many drivers treat this as SQL `NULL`, but `setNull` or typed `setObject` is a clearer choice. |
+| `ps.setObject(3, null, Types.VARCHAR)` | Requests binding `NULL` with the specified SQL type; conversion support depends on the driver. |
+| `ps.setString(3, "NULL")` | Binds the **character string** `NULL`; not SQL `NULL`. |
+| Not calling the 3rd setter in a statement with three markers | Parameter 3 is unbound; typically causes `SQLException` at execution, **not** a request to use `DEFAULT`. |
 
-Với kiểu đặc biệt hoặc cột không suy ra được kiểu từ marker, một số driver yêu cầu `setNull(index, sqlType, typeName)` hay ép kiểu rõ ràng trong SQL. Cách chuyển giá trị Java `null` sang SQL `NULL` cần tuân theo hợp đồng JDBC và driver.
+For special types or columns where the marker type cannot be inferred, some drivers require `setNull(index, sqlType, typeName)` or an explicit cast in SQL. Converting Java `null` to SQL `NULL` must follow the JDBC and driver contracts.
 
-**Không gán `null` bằng cách bỏ qua setter.** Bỏ qua một **cột của câu `INSERT`** và bỏ qua lời gọi `setXxx` cho một **marker đã tồn tại** là hai thao tác hoàn toàn khác nhau.
+**Do not try to pass `null` by skipping a setter.** Omitting a **column from the `INSERT` statement** and skipping a `setXxx` call for an **existing marker** are two completely different actions.
 
-## 4. Muốn dùng DEFAULT: loại cột khỏi INSERT hoặc dùng từ khóa SQL DEFAULT
+## 4. To use DEFAULT: omit the column from INSERT or use the SQL DEFAULT keyword
 
-### 4.1. Bỏ cột khỏi danh sách cột
+### 4.1. Omit the column from the column list
 
-Đây là cách trực quan nhất để yêu cầu giá trị mặc định:
+This is the most straightforward way to request the default value:
 
 ~~~sql
 INSERT INTO support_ticket (id, title)
 VALUES (?, ?);
 ~~~
 
-Vì `status`, `note` và `created_at` không được liệt kê, cơ sở dữ liệu sẽ áp dụng giá trị mặc định đã khai báo cho từng cột. Nếu một cột không có `DEFAULT`, kết quả tùy thuộc khả năng nhận `NULL`, tính chất cột sinh tự động và ràng buộc của DBMS.
+Because `status`, `note`, and `created_at` are not listed, the database applies the declared default value for each column. If a column has no `DEFAULT`, the result depends on nullability, auto-generated column behavior, and DBMS constraints.
 
-JDBC tương ứng:
+Corresponding JDBC:
 
 ~~~java
 String sql = "INSERT INTO support_ticket (id, title) VALUES (?, ?)";
 try (PreparedStatement ps = connection.prepareStatement(sql)) {
     ps.setLong(1, 101L);
-    ps.setString(2, "Không đăng nhập được");
+    ps.setString(2, "Cannot log in");
     ps.executeUpdate();
 }
 ~~~
 
-**Ở đây chỉ có hai marker, nên chỉ cần gán tham số 1 và 2.** Ứng dụng không truyền tham số thứ ba “đại diện cho DEFAULT”.
+**There are only two markers here, so only parameters 1 and 2 need to be bound.** The application does not pass a third parameter “representing DEFAULT”.
 
-### 4.2. Dùng từ khóa `DEFAULT` nếu DBMS hỗ trợ
+### 4.2. Use the `DEFAULT` keyword if supported by the DBMS
 
-Nhiều DBMS, trong đó có PostgreSQL, hỗ trợ chỉ định `DEFAULT` ngay trong biểu thức `VALUES`:
+Many DBMSs, including PostgreSQL, support specifying `DEFAULT` directly inside the `VALUES` expression:
 
 ~~~sql
--- Minh họa cú pháp được PostgreSQL hỗ trợ.
+-- Illustrates syntax supported by PostgreSQL.
 INSERT INTO support_ticket (id, title, note)
 VALUES (?, ?, DEFAULT);
 ~~~
 
-Trong câu này, `DEFAULT` là **cú pháp SQL**, không phải giá trị được truyền qua `PreparedStatement`. Hai marker duy nhất thuộc `id` và `title`.
+In this statement, `DEFAULT` is **SQL syntax**, not a value passed via `PreparedStatement`. The only two markers belong to `id` and `title`.
 
 ~~~java
 try (PreparedStatement ps = connection.prepareStatement(
         "INSERT INTO support_ticket (id, title, note) VALUES (?, ?, DEFAULT)")) {
     ps.setLong(1, 103L);
-    ps.setString(2, "Yêu cầu hỗ trợ mới");
+    ps.setString(2, "New support request");
     ps.executeUpdate();
 }
 ~~~
 
-Không thể thay phần `DEFAULT` của câu SQL bằng một marker để rồi gán chuỗi `"DEFAULT"`:
+You cannot replace the `DEFAULT` part of the SQL statement with a marker and bind the string `"DEFAULT"`:
 
 ~~~sql
--- Không mang ý nghĩa "dùng mặc định":
+-- Does NOT mean "use default":
 INSERT INTO support_ticket (id, title, note) VALUES (?, ?, ?)
 ~~~
 
 ~~~java
-ps.setString(3, "DEFAULT"); // Lưu chuỗi "DEFAULT" vào note, nếu hợp lệ.
+ps.setString(3, "DEFAULT"); // Stores the string "DEFAULT" in note, if valid.
 ~~~
 
-Một marker `?` biểu diễn **giá trị SQL**, không thể biến thành từ khóa `DEFAULT`, tên cột hay một đoạn cú pháp SQL tùy ý.
+A `?` marker represents a **SQL value**; it cannot turn into the `DEFAULT` keyword, a column name, or an arbitrary SQL syntax fragment.
 
-### 4.3. Bỏ mọi cột khi bảng cho phép
+### 4.3. Omit all columns when the table allows it
 
-Một số DBMS cho phép `INSERT INTO support_ticket DEFAULT VALUES` để yêu cầu giá trị mặc định cho mọi cột. **Bảng ví dụ ở trên không phù hợp** vì `id` và `title` là bắt buộc mà không có mặc định. Cú pháp chèn hàng dùng toàn bộ mặc định còn khác giữa các DBMS, nên chỉ áp dụng khi schema và hệ quản trị thực sự hỗ trợ.
+Some DBMSs allow `INSERT INTO support_ticket DEFAULT VALUES` to request default values for all columns. **The example table above is not suitable** because `id` and `title` are required and have no defaults. Syntax for inserting an all-defaults row also varies across DBMSs, so only use it when the schema and DBMS genuinely support it.
 
-## 5. Ví dụ Java đầy đủ: ba ý định tạo ghi chú
+## 5. Complete Java example: three intents for creating a note
 
-Ba phương thức dưới đây cùng chèn vào bảng `support_ticket`, nhưng diễn đạt ba ý định dữ liệu:
+The three methods below all insert into the `support_ticket` table, but express three data intents:
 
-1. **Bỏ qua ghi chú** để database tự dùng `DEFAULT`.
-2. **Ghi chú là SQL `NULL` thật**.
-3. **Ghi chú có một giá trị cụ thể**.
+1. **Omit the note** so the database uses `DEFAULT`.
+2. **Set the note to a real SQL `NULL`**.
+3. **Set the note to a specific value**.
 
 ~~~java
 import java.sql.Connection;
@@ -216,7 +216,7 @@ public final class TicketDao {
              PreparedStatement ps = c.prepareStatement(sql)) {
             ps.setLong(1, id);
             ps.setString(2, title);
-            ps.setNull(3, Types.VARCHAR); // NULL, không phải DEFAULT.
+            ps.setNull(3, Types.VARCHAR); // NULL, not DEFAULT.
             ps.executeUpdate();
         }
     }
@@ -225,7 +225,7 @@ public final class TicketDao {
             throws SQLException {
         if (note == null) {
             throw new IllegalArgumentException(
-                    "Dùng insertWithExplicitNullNote khi muốn ghi NULL");
+                    "Use insertWithExplicitNullNote when writing NULL");
         }
 
         String sql = """
@@ -244,43 +244,43 @@ public final class TicketDao {
 }
 ~~~
 
-Ví dụ sử dụng Java 17 trở lên cho text block `"""` và giả định `DataSource` đã được cấu hình. Các ID dưới đây chưa được sử dụng trong bảng:
+The example uses Java 17 or later for text blocks `"""` and assumes `DataSource` is configured. The IDs below do not yet exist in the table:
 
 ~~~java
 TicketDao dao = new TicketDao(dataSource);
-dao.insertUsingDefaults(101L, "Không đăng nhập được");
-dao.insertWithExplicitNullNote(102L, "Không nhận được email");
-dao.insertWithNote(103L, "Chưa đồng bộ dữ liệu", "Kiểm tra lúc 14 giờ");
+dao.insertUsingDefaults(101L, "Cannot log in");
+dao.insertWithExplicitNullNote(102L, "Not receiving emails");
+dao.insertWithNote(103L, "Data not synced", "Check at 14:00");
 ~~~
 
-Kết quả dự kiến ở cột `note` lần lượt là **`'Chưa có ghi chú'`**, **SQL `NULL`** và **`'Kiểm tra lúc 14 giờ'`**. Cả ba câu lệnh đều bỏ cột `status`, nên cột này lấy mặc định `'OPEN'`.
+The expected results in the `note` column are **`'No notes yet'`**, **SQL `NULL`**, and **`'Check at 14:00'`**, respectively. All three statements omit the `status` column, so it takes the default `'OPEN'`.
 
-`try-with-resources` đảm bảo `PreparedStatement` và `Connection` được đóng khi phương thức kết thúc. Trong một nghiệp vụ gồm nhiều câu SQL cần cùng commit hoặc rollback, tầng service nên quản lý một `Connection` chung và truyền vào DAO, thay vì để từng phương thức DAO tự mở giao dịch riêng.
+`try-with-resources` ensures `PreparedStatement` and `Connection` are closed when each method finishes. In a business operation consisting of multiple SQL statements that must commit or roll back together, the service layer should manage a shared `Connection` and pass it into the DAO, rather than letting each DAO method open its own transaction.
 
-## 6. Khi nhận dữ liệu từ API: cần phân biệt ba trạng thái
+## 6. When receiving data from an API: distinguish three states
 
-Một trường tùy chọn trong yêu cầu tạo bản ghi có thể mang **ba ý nghĩa nghiệp vụ**:
+An optional field in a record-creation request can carry **three business meanings**:
 
-| Trạng thái đầu vào | Ý nghĩa | SQL thích hợp |
+| Input state | Meaning | Appropriate SQL |
 | --- | --- | --- |
-| Không gửi trường `note` | “Để DB dùng giá trị mặc định” | `INSERT` **bỏ cột `note`** |
-| Gửi `note: null` | “Lưu SQL NULL” | `INSERT` có `note = ?`, `setNull` |
-| Gửi `note: "Gọi lại"` | “Lưu đúng chuỗi được cung cấp” | `INSERT` có `note = ?`, `setString` |
+| `note` field omitted | “Let the DB use the default value” | `INSERT` **omits column `note`** |
+| `note: null` sent | “Store SQL NULL” | `INSERT` includes `note = ?`, `setNull` |
+| `note: "Call back"` sent | “Store the exact provided string” | `INSERT` includes `note = ?`, `setString` |
 
-Ví dụ về ba payload JSON, chỉ nhằm minh họa ý nghĩa:
+Example of three JSON payloads, solely to illustrate meaning:
 
 ~~~json
-{"id":201,"title":"Không vào được ứng dụng"}
-{"id":202,"title":"Không vào được ứng dụng","note":null}
-{"id":203,"title":"Không vào được ứng dụng","note":"Gọi lại"}
+{"id":201,"title":"Cannot access application"}
+{"id":202,"title":"Cannot access application","note":null}
+{"id":203,"title":"Cannot access application","note":"Call back"}
 ~~~
 
-Một kiểu Java chỉ chứa `String note` không phân biệt được “trường `note` bị thiếu” với “trường có mặt nhưng giá trị `null`” nếu tầng nhận request đã làm mất thông tin này. Tương tự, `Optional<String>` thông thường biểu diễn có/không có một giá trị khác `null`, không tự mang đủ ba trạng thái trên.
+A Java model containing only `String note` cannot distinguish “`note` field missing” from “field present with `null` value” if the request-handling layer has already discarded that information. Likewise, a plain `Optional<String>` represents the presence or absence of a non-`null` value and does not naturally capture all three states above.
 
-Khi hợp đồng API cần đủ ba trạng thái, hãy giữ thêm thông tin *trường có xuất hiện hay không* (ví dụ `boolean noteProvided` và `String note`) hoặc dùng một kiểu kết quả riêng:
+When an API contract requires all three states, retain whether *the field appeared* (for example `boolean noteProvided` and `String note`) or use a dedicated result type:
 
 ~~~java
-// Mô hình Java 17+ để giữ rõ ba ý định của request.
+// Java 17+ model to keep the three request intents explicit.
 sealed interface NoteInput
         permits UseDefaultNote, ExplicitNullNote, NoteValue {}
 
@@ -289,24 +289,24 @@ record ExplicitNullNote() implements NoteInput {}
 record NoteValue(String value) implements NoteInput {}
 ~~~
 
-Tầng nhận JSON có trách nhiệm ánh xạ *thiếu trường → UseDefaultNote*, *có trường null → ExplicitNullNote*, *có chuỗi → NoteValue*. Sau đó service có thể chọn một trong ba phương thức DAO ở mục 5, hoặc một phương thức lưu dữ liệu được thiết kế để nhận kiểu ba trạng thái này.
+The JSON deserialization layer is responsible for mapping *missing field → UseDefaultNote*, *present null → ExplicitNullNote*, *present string → NoteValue*. The service can then select one of the three DAO methods in section 5, or a persistence method designed to accept this three-state type.
 
-Một cách triển khai thực dụng là chuẩn bị **những câu SQL cố định theo từng trường hợp**, ví dụ hai mẫu `INSERT` (có/không có `note`); khi có `note`, bind `NULL` hoặc chuỗi theo giá trị thực tế. Nếu có nhiều cột tùy chọn, có thể tạo câu SQL động từ **danh sách tên cột được lập trình viên cho phép**, tuyệt đối không chèn tên cột tùy ý do người dùng gửi.
+A pragmatic implementation approach is preparing **fixed SQL templates per case**, such as two `INSERT` patterns (with/without `note`); when `note` is included, bind `NULL` or the string based on the actual value. If there are many optional columns, dynamic SQL can be built from a **developer-approved allowlist of column names**—never interpolate arbitrary client-supplied column names.
 
-## 7. Với UPDATE, bỏ cột không có nghĩa là áp dụng DEFAULT
+## 7. With UPDATE, omitting a column does not mean applying DEFAULT
 
-**Ngữ nghĩa của `INSERT` và `UPDATE` khác nhau.** Trong `INSERT`, bỏ một cột thường khiến DBMS áp dụng giá trị mặc định cho cột đó. Trong `UPDATE`, **không đề cập đến cột** có nghĩa là **giữ nguyên giá trị cũ của cột**.
+**The semantics of `INSERT` and `UPDATE` differ.** In `INSERT`, omitting a column usually causes the DBMS to apply that column's default value. In `UPDATE`, **not mentioning a column** means **keeping the column's existing value**.
 
-Giả sử ticket 101 đang có `note = 'Đã gọi khách hàng'`:
+Suppose ticket 101 currently has `note = 'Called customer'`:
 
 ~~~sql
--- Chỉ thay đổi trạng thái. Note giữ nguyên giá trị cũ.
+-- Only changes status. Note keeps its existing value.
 UPDATE support_ticket
 SET status = 'CLOSED'
 WHERE id = 101;
 ~~~
 
-Nếu muốn xóa ghi chú thành SQL `NULL`:
+If you want to clear the note to SQL `NULL`:
 
 ~~~sql
 UPDATE support_ticket
@@ -314,66 +314,66 @@ SET note = NULL
 WHERE id = 101;
 ~~~
 
-Nếu muốn đặt lại ghi chú theo mặc định khai báo của bảng, một số DBMS (như PostgreSQL) cho phép:
+If you want to reset the note to the table's declared default, some DBMSs (such as PostgreSQL) allow:
 
 ~~~sql
--- Cú pháp cần kiểm tra trên DBMS cụ thể.
+-- Syntax must be verified on the specific DBMS.
 UPDATE support_ticket
 SET note = DEFAULT
 WHERE id = 101;
 ~~~
 
-`UPDATE ... SET note = DEFAULT` không tương đương với việc **không có** `note` trong danh sách cột cập nhật. Nó yêu cầu áp dụng biểu thức mặc định hiện tại của bảng, nếu DBMS hỗ trợ.
+`UPDATE ... SET note = DEFAULT` is not equivalent to **omitting** `note` from the updated column list. It requests applying the table's current default expression, if supported by the DBMS.
 
-### PATCH khác PUT như thế nào trong API?
+### How does PATCH differ from PUT in APIs?
 
-Không có quy tắc bắt buộc từ JDBC về hành vi của endpoint HTTP. Tuy nhiên, với một API cập nhật một phần, lựa chọn thường hợp lý là:
+There is no mandatory rule from JDBC regarding HTTP endpoint behavior. However, for a partial-update API, a generally sensible choice is:
 
-- **Trường vắng mặt:** giữ giá trị hiện tại; không đưa cột vào `SET`.
-- **Trường hiện diện với `null`:** cập nhật thành SQL `NULL` nếu schema cho phép.
-- **Yêu cầu đặt lại mặc định:** dùng một hành động rõ ràng trong API và SQL `DEFAULT` nếu DBMS hỗ trợ.
+- **Omitted field:** keep current value; do not include the column in `SET`.
+- **Field present with `null`:** update to SQL `NULL` if schema allows.
+- **Request to restore default:** use an explicit API action and SQL `DEFAULT` if supported by the DBMS.
 
-Đừng tự động dùng mặc định bảng chỉ vì một trường bị bỏ qua trong `UPDATE`. Điều đó sẽ làm mất dữ liệu trước đó.
+Do not automatically apply the table default just because a field was omitted in `UPDATE`. That would overwrite previous data.
 
-## 8. DEFAULT tương tác thế nào với NOT NULL và kiểu dữ liệu?
+## 8. How does DEFAULT interact with NOT NULL and data types?
 
-### 8.1. Có DEFAULT vẫn có thể từ chối NULL
+### 8.1. A column with DEFAULT can still reject NULL
 
-Với `status VARCHAR(20) NOT NULL DEFAULT 'OPEN'`:
+With `status VARCHAR(20) NOT NULL DEFAULT 'OPEN'`:
 
 ~~~sql
--- Hợp lệ: bỏ status để nhận 'OPEN'.
+-- Valid: omit status to receive 'OPEN'.
 INSERT INTO support_ticket (id, title)
-VALUES (301, 'Yêu cầu mới');
+VALUES (301, 'New request');
 
--- Không hợp lệ theo ngữ nghĩa thông thường: NULL vi phạm NOT NULL.
+-- Invalid under standard semantics: NULL violates NOT NULL.
 INSERT INTO support_ticket (id, title, status)
-VALUES (302, 'Yêu cầu khác', NULL);
+VALUES (302, 'Another request', NULL);
 ~~~
 
-**`DEFAULT` không tự động làm cột trở thành nullable.** `NOT NULL` kiểm soát giá trị được phép; `DEFAULT` chỉ nêu giá trị được dùng khi SQL yêu cầu mặc định.
+**`DEFAULT` does not automatically make a column nullable.** `NOT NULL` controls permitted values; `DEFAULT` only specifies the value used when SQL requests a default.
 
-### 8.2. Bỏ một cột không có DEFAULT sẽ ra sao?
+### 8.2. What happens when omitting a column without DEFAULT?
 
-Các trường hợp điển hình:
+Typical cases:
 
-| Khai báo cột | `INSERT` bỏ cột | `INSERT` gán SQL NULL |
+| Column declaration | `INSERT` omitting column | `INSERT` binding SQL NULL |
 | --- | --- | --- |
-| `note VARCHAR(500) DEFAULT 'Chưa có ghi chú'` | Dùng chuỗi mặc định | Lưu `NULL` |
-| `note VARCHAR(500)` | Thường dùng `NULL` khi không có default và cột nullable | Lưu `NULL` |
-| `status VARCHAR(20) NOT NULL DEFAULT 'OPEN'` | Dùng `'OPEN'` | Lỗi `NOT NULL` |
-| `title VARCHAR(200) NOT NULL` | Lỗi thiếu giá trị hợp lệ | Lỗi `NOT NULL` |
-| Cột identity/generated | DBMS có thể tự sinh theo quy tắc riêng | Tùy loại cột và DBMS |
+| `note VARCHAR(500) DEFAULT 'No notes yet'` | Uses default string | Stores `NULL` |
+| `note VARCHAR(500)` | Usually uses `NULL` when there is no default and column is nullable | Stores `NULL` |
+| `status VARCHAR(20) NOT NULL DEFAULT 'OPEN'` | Uses `'OPEN'` | `NOT NULL` error |
+| `title VARCHAR(200) NOT NULL` | Error for missing valid value | `NOT NULL` error |
+| Identity/generated column | DBMS may auto-generate per its own rules | Depends on column kind and DBMS |
 
-Một số hệ quản trị có chế độ SQL, trigger, cột tự sinh hoặc cơ chế **DEFAULT ON NULL** riêng. Các phần mở rộng này có thể làm khác hành vi thông thường; cần xem đúng hợp đồng DBMS khi sử dụng. Trong SQL chuẩn và thiết kế JDBC portable, hãy xem **`NULL` được truyền tường minh** và **mặc định do bỏ cột** là hai thao tác khác nhau.
+Some DBMSs have special SQL modes, triggers, auto-generated columns, or **DEFAULT ON NULL** mechanisms. Such extensions may deviate from standard behavior; check the exact DBMS contract when using them. In standard SQL and portable JDBC design, treat **explicitly passed `NULL`** and **default via column omission** as two separate operations.
 
-### 8.3. Thay đổi DEFAULT tác động đến hàng nào?
+### 8.3. Which rows are affected by changing DEFAULT?
 
-Giả sử sau này quản trị viên đổi mặc định của `note` từ `'Chưa có ghi chú'` sang `'Chưa cập nhật'`. Những lần `INSERT` **tiếp theo** bỏ cột sẽ dùng mặc định mới. Việc thay đổi mặc định thường **không tự cập nhật những bản ghi đã có**; các bản ghi cũ giữ giá trị từng được lưu. Hãy xem xét migration dữ liệu riêng nếu nghiệp vụ yêu cầu cập nhật bản ghi cũ.
+Suppose an administrator later changes `note`'s default from `'No notes yet'` to `'Not updated yet'`. **Subsequent** `INSERT`s that omit the column will use the new default. Changing a default normally **does not retroactively update existing rows**; old records retain their previously stored values. Consider a separate data migration if business rules require updating existing records.
 
-## 9. Cẩn trọng khi đọc kết quả và kiểm thử
+## 9. Caution when reading results and testing
 
-Khi đọc `support_ticket.note` bằng JDBC:
+When reading `support_ticket.note` with JDBC:
 
 ~~~java
 String sql = "SELECT status, note, created_at "
@@ -396,41 +396,41 @@ try (PreparedStatement ps = connection.prepareStatement(sql)) {
 }
 ~~~
 
-Hãy kiểm tra giá trị thực sau khi DB thực thi `INSERT`. `PreparedStatement` **không tự trả về giá trị mặc định** cho những cột không xuất hiện trong câu lệnh. Muốn nhận giá trị do DB sinh, có thể `SELECT` lại, hoặc dùng `RETURNING`/cơ chế generated keys phù hợp với driver và DBMS.
+Verify the actual stored value after the DB executes `INSERT`. `PreparedStatement` **does not automatically return default values** for columns omitted from the statement. To retrieve DB-generated values, you can `SELECT` again, or use `RETURNING`/generated-keys mechanisms appropriate to the driver and DBMS.
 
-Đặc biệt, **đừng giả định** Java `null` và SQL `NULL` trong một câu truy vấn so sánh bằng nhau theo toán tử `=`:
+In particular, **do not assume** Java `null` and SQL `NULL` match in an equality query using `=`:
 
 ~~~sql
--- Không tìm đúng các hàng có note NULL:
+-- Does not properly find rows where note is NULL:
 SELECT id FROM support_ticket WHERE note = NULL;
 
--- Đúng:
+-- Correct:
 SELECT id FROM support_ticket WHERE note IS NULL;
 ~~~
 
-Nếu dùng `WHERE note = ?` và gán tham số SQL `NULL`, biểu thức so sánh bằng cũng không tương đương `IS NULL` theo logic ba giá trị của SQL. Với nhu cầu lọc `NULL`, hãy chọn câu SQL có `IS NULL` rõ ràng.
+If you use `WHERE note = ?` and bind a SQL `NULL` parameter, the equality expression also is not equivalent to `IS NULL` under SQL three-valued logic. When filtering for `NULL`, choose a SQL statement with explicit `IS NULL`.
 
-## 10. Những lỗi thiết kế thường gặp
+## 10. Common design mistakes
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Fix |
 | --- | --- | --- |
-| Cột có DEFAULT nhưng vẫn nhận NULL | `INSERT` đã liệt kê cột và bind `NULL` | Bỏ cột khỏi `INSERT` hoặc dùng `DEFAULT` theo cú pháp DBMS. |
-| Cột `NOT NULL DEFAULT ...` bị lỗi khi ghi | Gửi SQL `NULL` tường minh | Dùng giá trị cụ thể hoặc yêu cầu dùng mặc định bằng SQL. |
-| Lỗi thiếu tham số lúc `executeUpdate()` | Có marker `?` nhưng không gọi setter vì Java `null` | Dùng `setNull` hoặc xây câu SQL thực sự không chứa cột. |
-| Chuỗi `"DEFAULT"` xuất hiện trong dữ liệu | Bind chữ `"DEFAULT"` vào `?` | Dùng từ khóa SQL `DEFAULT` khi DB hỗ trợ. |
-| Bỏ `note` trong UPDATE nhưng lại muốn giá trị mặc định | Bỏ cột trong UPDATE chỉ giữ nguyên giá trị cũ | Chỉ định `SET note = DEFAULT` nếu DBMS hỗ trợ. |
-| API không phân biệt thiếu trường và null | DTO chỉ có `String note` | Giữ thông tin field presence hoặc dùng kiểu ba trạng thái. |
-| Thời điểm `created_at` lệch kỳ vọng | DB sử dụng đồng hồ/session time zone của DBMS | Xác minh quy tắc `CURRENT_TIMESTAMP` và múi giờ. |
-| Câu SQL động dễ bị injection | Ghép tên cột do người dùng cung cấp | Dùng danh sách cột cho phép; bind giá trị bằng `PreparedStatement`. |
-| `getString("note") == null` bị hiểu là default | SQL `NULL` và chuỗi default khác nhau | Kiểm tra giá trị lưu thực tế, làm rõ quy tắc null/default. |
+| Column has DEFAULT but still stores NULL | `INSERT` listed the column and bound `NULL` | Omit the column from `INSERT` or use `DEFAULT` per DBMS syntax. |
+| `NOT NULL DEFAULT ...` column errors on write | Explicit SQL `NULL` was sent | Pass a concrete value or request the default via SQL. |
+| Missing parameter error at `executeUpdate()` | `?` marker present but setter skipped because Java value was `null` | Use `setNull` or build a SQL statement that actually omits the column. |
+| Literal string `"DEFAULT"` appears in data | String `"DEFAULT"` was bound to `?` | Use the SQL `DEFAULT` keyword when supported by the DB. |
+| Omitted `note` in UPDATE expecting default value | Omitting a column in UPDATE keeps the old value | Specify `SET note = DEFAULT` if supported by the DBMS. |
+| API fails to distinguish missing field from null | DTO only has `String note` | Track field presence or use a three-state type. |
+| `created_at` timestamp off from expectations | DB uses DBMS clock/session time zone | Verify `CURRENT_TIMESTAMP` rules and time zones. |
+| Dynamic SQL vulnerable to injection | Concatenating client-supplied column names | Use an allowlist of column names; bind values with `PreparedStatement`. |
+| `getString("note") == null` interpreted as default | SQL `NULL` and default string differ | Check actual stored value and clarify null/default rules. |
 
-Nếu thư viện ORM hoặc framework hỗ trợ *dynamic insert* (chỉ đưa cột có giá trị vào `INSERT`), hãy kiểm tra chính xác cơ chế bỏ cột của nó. Một số ORM mặc định **vẫn sinh tham số NULL** cho thuộc tính thiếu giá trị, hoặc có cơ chế riêng để kích hoạt default của database. Không suy ra hành vi ORM chỉ từ tên trường trong DTO.
+If an ORM library or framework supports *dynamic insert* (including only non-null columns in `INSERT`), verify its exact column-omission behavior. Some ORMs by default **still emit a NULL parameter** for missing properties, or have a specific mechanism to trigger database defaults. Do not infer ORM behavior solely from field names in a DTO.
 
-## 11. Bài thực hành
+## 11. Practice exercises
 
-### Bài 1 — Dự đoán giá trị
+### Exercise 1 — Predict values
 
-Cho bảng `support_ticket` đã khai báo ở mục 2. Sau ba câu lệnh:
+Given the `support_ticket` table declared in section 2. After these three statements:
 
 ~~~sql
 INSERT INTO support_ticket (id, title)
@@ -440,55 +440,55 @@ INSERT INTO support_ticket (id, title, note)
 VALUES (402, 'B', NULL);
 
 INSERT INTO support_ticket (id, title, note)
-VALUES (403, 'C', 'Đã xác minh');
+VALUES (403, 'C', 'Verified');
 ~~~
 
-Hãy xác định `status`, `note` ở từng hàng. Đáp án lần lượt: cả ba có `status = 'OPEN'`; `note` là `'Chưa có ghi chú'`, SQL `NULL`, `'Đã xác minh'`.
+Determine `status` and `note` for each row. Answers in order: all three have `status = 'OPEN'`; `note` is `'No notes yet'`, SQL `NULL`, and `'Verified'`.
 
-### Bài 2 — Tìm lỗi trong Java
+### Exercise 2 — Find the bug in Java
 
 ~~~java
 String sql = "INSERT INTO support_ticket(id, title, note) VALUES (?, ?, ?)";
 try (PreparedStatement ps = connection.prepareStatement(sql)) {
     ps.setLong(1, 404L);
     ps.setString(2, "D");
-    // Cố ý bỏ marker 3 với suy nghĩ database sẽ dùng DEFAULT.
+    // Intentionally skipped marker 3 thinking the database will use DEFAULT.
     ps.executeUpdate();
 }
 ~~~
 
-**Giải thích:** statement vẫn có ba marker nhưng marker 3 chưa được gán. Cần **bỏ cột `note` khỏi SQL** nếu muốn `DEFAULT`, hoặc gọi `ps.setNull(3, Types.VARCHAR)` nếu muốn lưu SQL `NULL`.
+**Explanation:** the statement still has three markers, and marker 3 is unbound. You must **omit the `note` column from SQL** if you want `DEFAULT`, or call `ps.setNull(3, Types.VARCHAR)` if you want to store SQL `NULL`.
 
-### Bài 3 — UPDATE có ba ý định
+### Exercise 3 — UPDATE with three intents
 
-Ticket 101 đang có `note = 'Ghi chú cũ'`. Hãy viết SQL cho ba yêu cầu: giữ nguyên ghi chú, xóa ghi chú, và đặt lại ghi chú mặc định. Đáp án:
+Ticket 101 currently has `note = 'Old note'`. Write SQL for three requests: keep the note unchanged, clear the note, and reset the note to its default. Answers:
 
 ~~~sql
 UPDATE support_ticket SET status = 'CLOSED' WHERE id = 101;
 UPDATE support_ticket SET note = NULL WHERE id = 101;
--- Câu cuối cần DBMS hỗ trợ cú pháp SET ... = DEFAULT:
+-- The last statement requires DBMS support for SET ... = DEFAULT syntax:
 UPDATE support_ticket SET note = DEFAULT WHERE id = 101;
 ~~~
 
-### Bài 4 — API ba trạng thái
+### Exercise 4 — Three-state API
 
-Với request tạo ticket, hãy phân biệt:
+For a create-ticket request, distinguish:
 
-1. Không có trường `note`: sử dụng `insertUsingDefaults()`.
-2. Có trường `note` nhưng giá trị `null`: sử dụng `insertWithExplicitNullNote()`.
-3. Có trường `note` là một chuỗi: sử dụng `insertWithNote()`.
+1. No `note` field: call `insertUsingDefaults()`.
+2. `note` field present with value `null`: call `insertWithExplicitNullNote()`.
+3. `note` field is a string: call `insertWithNote()`.
 
-Thử đọc lại cả ba hàng bằng `ResultSet.getString("note")` để xác nhận sự khác biệt.
+Try reading all three rows back using `ResultSet.getString("note")` to confirm the difference.
 
-## 12. Checklist trước khi ghi dữ liệu
+## 12. Checklist before writing data
 
-- Xác định ý định nghiệp vụ: **dùng DEFAULT**, **lưu NULL**, **lưu giá trị cụ thể** hay **giữ nguyên giá trị cũ**.
-- Với `INSERT`, dùng danh sách cột chính xác; **bỏ cột** nếu muốn DBMS áp dụng mặc định.
-- Nếu cần lưu SQL `NULL`, dùng `setNull(index, Types.XXX)` hoặc cách bind `NULL` có kiểu phù hợp.
-- Không để marker `?` chưa gán; không bind chuỗi `"DEFAULT"` và mong nó trở thành từ khóa SQL.
-- Xác minh `DEFAULT`, `NOT NULL`, kiểu cột, trigger và quy tắc đặc biệt của DBMS.
-- Với `UPDATE`, **bỏ cột là giữ nguyên**; đặt lại mặc định cần biểu thức riêng nếu DBMS hỗ trợ.
-- Nếu API cho phép phân biệt thiếu trường, `null` và giá trị, hãy bảo toàn đủ ba trạng thái trong DTO.
-- Đọc lại dữ liệu hoặc dùng cơ chế DBMS thích hợp để xác minh giá trị được DB sinh, đặc biệt timestamp và cột generated.
+- Identify the business intent: **use DEFAULT**, **store NULL**, **store a specific value**, or **keep existing value**.
+- For `INSERT`, use an exact column list; **omit the column** if you want the DBMS to apply the default.
+- If SQL `NULL` must be stored, use `setNull(index, Types.XXX)` or an appropriately typed `NULL` binding.
+- Do not leave `?` markers unbound; do not bind the string `"DEFAULT"` expecting it to act as a SQL keyword.
+- Verify `DEFAULT`, `NOT NULL`, column types, triggers, and DBMS-specific rules.
+- For `UPDATE`, **omitting a column preserves it**; resetting to default requires a specific expression if supported by the DBMS.
+- If the API distinguishes omitted field, `null`, and value, preserve all three states in the DTO.
+- Read back data or use an appropriate DBMS mechanism to verify DB-generated values, especially timestamps and generated columns.
 
-**Ghi nhớ:** `PreparedStatement.setNull()` **truyền SQL NULL tường minh**; muốn dùng `DEFAULT` khi `INSERT`, hãy **bỏ cột khỏi câu lệnh** hoặc chỉ định từ khóa SQL `DEFAULT` khi DBMS hỗ trợ. Với `UPDATE`, bỏ cột **giữ nguyên giá trị hiện tại**. Tách bạch các ý định này giúp API Java, câu SQL và ràng buộc dữ liệu trong JDBC thể hiện đúng nghiệp vụ.
+**Key takeaway:** `PreparedStatement.setNull()` **passes an explicit SQL NULL**; to use `DEFAULT` on `INSERT`, **omit the column from the statement** or specify the SQL `DEFAULT` keyword when supported by the DBMS. On `UPDATE`, omitting a column **keeps the current value**. Separating these intents ensures Java APIs, SQL statements, and data constraints in JDBC accurately reflect business rules.

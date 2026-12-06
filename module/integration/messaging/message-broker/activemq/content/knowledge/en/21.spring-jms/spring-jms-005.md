@@ -1,9 +1,9 @@
-# `@JmsListener` và `DefaultJmsListenerContainerFactory`
+# `@JmsListener` and `DefaultJmsListenerContainerFactory`
 
-> **Chương:** Spring JMS  
-> **Ngữ cảnh:** Apache ActiveMQ Classic và Artemis trong ứng dụng Java/Spring. Bài này chỉ tập trung vào cơ chế đăng ký, cấu hình và vận hành **listener container** do Spring quản lý. Ví dụ chính dùng **Spring Boot 3.x / Spring Framework 6 / `jakarta.jms`** với broker **Artemis**; phần cuối chỉ ra ranh giới tương thích khi dùng **ActiveMQ Classic**.
+> **Chapter:** Spring JMS  
+> **Context:** Apache ActiveMQ Classic and Artemis in Java/Spring applications. This lesson focuses strictly on the registration, configuration, and operation of **listener containers** managed by Spring. The main examples use **Spring Boot 3.x / Spring Framework 6 / `jakarta.jms`** with an **Artemis** broker; the end of the lesson outlines compatibility boundaries when using **ActiveMQ Classic**.
 
-Một chương trình JMS thuần thường tự tạo `Connection`, `Session`, `MessageConsumer`, gọi `setMessageListener()` và tự quản lý đóng/mở. Với Spring JMS, ta viết:
+A plain JMS program typically creates `Connection`, `Session`, and `MessageConsumer` manually, calls `setMessageListener()`, and manages open/close lifecycles itself. With Spring JMS, we write:
 
 ```java
 @JmsListener(destination = "orders.in", containerFactory = "ordersListenerFactory")
@@ -12,50 +12,50 @@ public void receive(String payload) {
 }
 ```
 
-Nhưng **annotation không trực tiếp mở TCP connection hoặc tự đặt transaction**. Spring đọc metadata của `@JmsListener`, tạo endpoint và sử dụng một `JmsListenerContainerFactory` để dựng **MessageListenerContainer**. Container mới sở hữu consumer, session, thread, vòng đời và việc commit/rollback theo cấu hình. Vì vậy, muốn biết message có được redeliver khi handler lỗi hay không, phải đọc **factory và transaction configuration**, không chỉ đọc method có annotation.
+However, **the annotation does not directly open a TCP connection or set up transactions**. Spring reads the `@JmsListener` metadata, creates an endpoint, and uses a `JmsListenerContainerFactory` to build a **MessageListenerContainer**. The container owns the consumer, session, threads, lifecycle, and commit/rollback behavior per its configuration. Therefore, to know whether a message will be redelivered when the handler fails, you must inspect the **factory and transaction configuration**, not just the annotated method.
 
-## 1. Cách `@JmsListener` trở thành consumer thực tế
+## 1. How `@JmsListener` Becomes an Active Consumer
 
 ```mermaid
 flowchart TD
-    A["Bean có @JmsListener"] --> B["@EnableJms + annotation processor"]
+    A["Bean with @JmsListener"] --> B["@EnableJms + annotation processor"]
     B --> E["JmsListenerEndpoint<br/>id, destination, selector, handler"]
-    E --> F["JmsListenerContainerFactory<br/>được chọn qua containerFactory"]
+    E --> F["JmsListenerContainerFactory<br/>selected via containerFactory"]
     F --> C["DefaultMessageListenerContainer"]
     CF["jakarta.jms.ConnectionFactory<br/>Artemis / Classic-compatible"] --> C
-    C --> S["JMS Connection / Session / Consumer<br/>do Spring quản lý"]
+    C --> S["JMS Connection / Session / Consumer<br/>managed by Spring"]
     S <--> Q["Broker queue / subscription"]
-    S --> H["Adapter chuyển JMS message<br/>thành tham số method"]
-    H --> M["Method @JmsListener(payload)"]
+    S --> H["Adapter converts JMS message<br/>into method arguments"]
+    H --> M["@JmsListener(payload) method"]
     M --> T["Container: commit / rollback / error handling"]
 ```
 
-Trong ví dụ, `ordersListenerFactory` là **tên bean của factory**; tên này không phải queue và cũng không phải bean consumer. `DefaultJmsListenerContainerFactory` là builder/cấu hình; container được dựng từ factory cho từng endpoint mới là đối tượng chạy.
+In the example, `ordersListenerFactory` is the **factory bean name**; it is neither the queue nor the consumer bean. `DefaultJmsListenerContainerFactory` is the configuration/builder; the container built from that factory for each endpoint is what actually runs.
 
-### 1.1. Trách nhiệm của từng lớp
+### 1.1. Responsibilities of Each Layer
 
-| Thành phần | Trách nhiệm | Không làm gì? |
+| Component | Responsibility | What it does NOT do |
 |---|---|---|
-| `@EnableJms` | Kích hoạt hạ tầng xử lý annotation listener. | Không tạo queue/server broker. |
-| `@JmsListener` | Khai báo endpoint: destination, id, selector, concurrency, factory và metadata khác. | Không tự quyết định ack/rollback khi code ném exception. |
-| `DefaultJmsListenerContainerFactory` | Cấu hình cách tạo `DefaultMessageListenerContainer`: connection factory, số consumer, transaction, error handler, recovery… | Không phải consumer đang chạy hay message store. |
-| `DefaultMessageListenerContainer` | Quản lý session/consumer, nhận message, gọi handler, xử lý lỗi và lifecycle. | Không tự giao dịch nguyên tử với database ngoài JMS. |
-| `JmsListenerEndpointRegistry` | Cho phép tìm container theo listener id, khởi động/dừng ở runtime. | Không thay đổi routing/retention của broker. |
-| `JmsTemplate` | Thao tác gửi/nhận JMS từ code chủ động. | Không phải cơ chế nhận bất đồng bộ của `@JmsListener`. |
+| `@EnableJms` | Activates infrastructure for processing listener annotations. | Does not create queues or broker servers. |
+| `@JmsListener` | Declares endpoint metadata: destination, id, selector, concurrency, factory, etc. | Does not decide ack/rollback on its own when code throws an exception. |
+| `DefaultJmsListenerContainerFactory` | Configures how `DefaultMessageListenerContainer` is built: connection factory, consumer count, transactions, error handler, recovery… | Not a running consumer or message store. |
+| `DefaultMessageListenerContainer` | Manages session/consumer, receives messages, invokes handler, handles errors and lifecycle. | Does not automatically make non-JMS database operations atomic with JMS. |
+| `JmsListenerEndpointRegistry` | Looks up containers by listener id to start/stop them at runtime. | Does not change broker routing or retention. |
+| `JmsTemplate` | Imperative JMS send/receive operations from application code. | Not the asynchronous receive mechanism behind `@JmsListener`. |
 
-### 1.2. Điều gì xảy ra khi ứng dụng khởi động?
+### 1.2. What Happens at Application Startup?
 
-1. Spring tạo các bean cấu hình, tìm `@JmsListener` trên bean được quản lý.
-2. Tạo endpoint tương ứng; xác định factory qua `containerFactory`. Nếu bỏ thuộc tính này, Spring tìm bean mặc định thường mang tên **`jmsListenerContainerFactory`**.
-3. Factory tạo `DefaultMessageListenerContainer` và áp dụng cấu hình.
-4. Container đăng ký vào registry/lifecycle; khi tự khởi động, nó thiết lập consumer và bắt đầu vòng nhận theo provider.
-5. JMS message được adapter chuyển đổi sang kiểu tham số handler; xử lý xong/lỗi sẽ đi qua transaction và error handling của container.
+1. Spring creates configuration beans and scans Spring-managed beans for `@JmsListener`.
+2. Creates a corresponding endpoint; resolves the factory via `containerFactory`. If omitted, Spring looks for a default bean typically named **`jmsListenerContainerFactory`**.
+3. The factory creates a `DefaultMessageListenerContainer` and applies its configuration.
+4. The container registers with the registry/lifecycle; when auto-started, it sets up consumers and starts the provider receive loop.
+5. Incoming JMS messages are converted by the adapter to match the handler's parameters; completion or errors flow through the container's transaction and error-handling logic.
 
-**Không đưa `@JmsListener` trên đối tượng tạo thủ công bằng `new` rồi mong Spring tự scan.** Method phải nằm trong bean được Spring quản lý; lời gọi nội bộ thông thường tới method cũng không phải một lần nhận JMS.
+**Never attach `@JmsListener` to an object instantiated manually with `new` expecting Spring to scan it.** The method must live on a Spring-managed bean; calling the method directly within Java code is also not a JMS receive.
 
-## 2. `@JmsListener`: chọn đúng destination, id và factory
+## 2. `@JmsListener`: Choosing the Right Destination, ID, and Factory
 
-Một endpoint nhận queue được định nghĩa như sau:
+A queue-receiving endpoint is defined as follows:
 
 ```java
 @Component
@@ -65,18 +65,18 @@ public class OrderListener {
         destination = "orders.in",
         containerFactory = "ordersListenerFactory")
     public void onOrder(String payload) {
-        // Spring chuyển JMS TextMessage thành String theo converter phù hợp.
+        // Spring converts JMS TextMessage to String via the configured converter.
         System.out.println("Received " + payload);
     }
 }
 ```
 
-- **`id`** là tên logic của *listener container* trong registry. Đặt tên ổn định giúp vận hành dừng/chạy đúng endpoint.
-- **`destination`** là tên đích JMS. Với ví dụ này là queue `orders.in`, không phải tên method hay bean.
-- **`containerFactory`** là tên bean factory đã cấu hình. Nếu không chỉ định, annotation dùng factory mặc định; đừng mặc nhiên rằng cấu hình tùy biến ở bean tên khác sẽ được áp dụng.
-- **`String payload`** được Spring chuyển từ `TextMessage` bằng message converter thông thường. Payload JSON không tự trở thành POJO nếu chưa cấu hình converter phù hợp.
+- **`id`** is the logical name of the *listener container* in the registry. Using a stable name helps operators start/stop the exact endpoint.
+- **`destination`** is the JMS destination name. In this example it is the queue `orders.in`, not a method or bean name.
+- **`containerFactory`** is the bean name of the configured factory. If omitted, the annotation uses the default factory; do not assume custom settings on another bean name will apply.
+- **`String payload`** is converted by Spring from a `TextMessage` using the standard message converter. JSON payloads do not automatically deserialize into POJOs without a matching converter configured.
 
-### 2.1. Selector khác với lọc trong handler
+### 2.1. Selectors vs. Filtering Inside the Handler
 
 ```java
 @JmsListener(
@@ -89,7 +89,7 @@ public void highPriorityOnly(String payload) {
 }
 ```
 
-`processHighPriority` là hàm nghiệp vụ minh họa. Selector là **JMS selector syntax trên message properties**, không parse JSON body. Producer cần gắn property, ví dụ:
+`processHighPriority` is an illustrative business method. Selectors use **JMS selector syntax over message properties**, not JSON body parsing. The producer must attach the property, for example:
 
 ```java
 jmsTemplate.convertAndSend("orders.in", "order-203", message -> {
@@ -98,9 +98,9 @@ jmsTemplate.convertAndSend("orders.in", "order-203", message -> {
 });
 ```
 
-Nếu hai listener cùng tiêu thụ **một queue**, chúng có thể cạnh tranh nhận message phù hợp với selector. Selector không biến queue thành topic fan-out; cần thiết kế nhiều subscription queue riêng nếu mỗi service phải nhận bản sao độc lập.
+If two listeners consume from **the same queue**, they can compete for messages matching the selector. A selector does not turn a queue into a fan-out topic; design separate subscription queues if each service must receive an independent copy.
 
-### 2.2. Override concurrency cho một endpoint
+### 2.2. Overriding Concurrency for One Endpoint
 
 ```java
 @JmsListener(
@@ -113,11 +113,11 @@ public void processBulk(String payload) {
 }
 ```
 
-Chuỗi `"1-3"` giới hạn dải concurrency cho **endpoint này** trên container phù hợp, ghi đè giá trị mặc định từ factory. Không nên gắn đồng thời cả `ordersConsumer`, `priorityOrders` và `bulkOrders` trong một lab rồi mong cả ba cùng nhận tất cả messages: nếu cùng đọc một queue, chúng trở thành competing consumers và có thể làm kết quả khó kiểm chứng.
+The string `"1-3"` bounds concurrency for **this endpoint** on a supporting container, overriding the factory's default. Do not deploy `ordersConsumer`, `priorityOrders`, and `bulkOrders` simultaneously in one lab expecting all three to receive every message: reading the same queue turns them into competing consumers and makes results harder to verify.
 
-### 2.3. Tham số method và conversion
+### 2.3. Method Parameters and Conversion
 
-Spring có thể ánh xạ `TextMessage` sang `String`, nhận `@Payload` và các JMS header/property được chuyển thành Spring Message headers. Ví dụ:
+Spring can map `TextMessage` to `String`, inject `@Payload`, and expose JMS headers/properties as Spring Message headers. For example:
 
 ```java
 @JmsListener(destination = "orders.in",
@@ -130,11 +130,11 @@ public void receive(
 }
 ```
 
-Các import tương ứng là `org.springframework.messaging.handler.annotation.Payload`, `org.springframework.messaging.handler.annotation.Header` và `org.springframework.jms.support.JmsHeaders`. Với custom POJO và JSON, phải cấu hình `MessageConverter` tương ứng (thường dùng converter JSON), kiểu dữ liệu/metadata và error strategy cho conversion failures. **Lỗi chuyển đổi xảy ra trước khi method handler được gọi** nhưng vẫn là lỗi của lượt xử lý listener; cấu hình session transaction/exception handling quyết định redelivery.
+The corresponding imports are `org.springframework.messaging.handler.annotation.Payload`, `org.springframework.messaging.handler.annotation.Header`, and `org.springframework.jms.support.JmsHeaders`. For custom POJOs and JSON, you must configure an appropriate `MessageConverter` (typically a JSON converter), data/metadata types, and an error strategy for conversion failures. **Conversion errors occur before the handler method is invoked**, yet still count as a failure of the listener delivery; session transaction/exception settings determine redelivery.
 
-## 3. `DefaultJmsListenerContainerFactory`: bean cấu hình chứ không phải listener
+## 3. `DefaultJmsListenerContainerFactory`: A Configuration Bean, Not the Listener
 
-Ví dụ khai báo trực tiếp:
+Direct declaration example:
 
 ```java
 @Configuration
@@ -146,11 +146,11 @@ public class ListenerConfiguration {
         DefaultJmsListenerContainerFactory factory =
                 new DefaultJmsListenerContainerFactory();
         factory.setConnectionFactory(connectionFactory);
-        factory.setPubSubDomain(false);          // Queue, không phải Topic.
-        factory.setConcurrency("2-4");         // 2 core, tối đa 4 consumer.
+        factory.setPubSubDomain(false);          // Queue, not Topic.
+        factory.setConcurrency("2-4");         // 2 core, max 4 consumers.
         factory.setSessionTransacted(true);    // Local JMS transaction.
         factory.setReceiveTimeout(1000L);      // Poll timeout, milliseconds.
-        factory.setRecoveryInterval(5000L);    // Recovery delay sau lỗi.
+        factory.setRecoveryInterval(5000L);    // Recovery delay after failure.
         factory.setErrorHandler(error ->
                 LoggerFactory.getLogger(ListenerConfiguration.class)
                         .error("JMS listener failure", error));
@@ -159,25 +159,25 @@ public class ListenerConfiguration {
 }
 ```
 
-Thêm các import `jakarta.jms.ConnectionFactory`, `org.springframework.context.annotation.Bean`, `org.springframework.context.annotation.Configuration`, `org.springframework.jms.annotation.EnableJms`, `org.springframework.jms.config.DefaultJmsListenerContainerFactory` và `org.slf4j.LoggerFactory`. Đây là cấu hình **Java thuần dùng Spring JMS**; phần lab ở mục 6 sẽ đưa source hoàn chỉnh có thể chạy với Spring Boot 3.
+Add the imports `jakarta.jms.ConnectionFactory`, `org.springframework.context.annotation.Bean`, `org.springframework.context.annotation.Configuration`, `org.springframework.jms.annotation.EnableJms`, `org.springframework.jms.config.DefaultJmsListenerContainerFactory`, and `org.slf4j.LoggerFactory`. This is **plain Spring JMS Java configuration**; Section 6 provides a complete runnable Spring Boot 3 project.
 
-**Cơ chế của các thuộc tính cần hiểu trước khi thay:**
+**Understand each property's mechanics before changing it:**
 
-| Cấu hình | Ý nghĩa | Hạn chế/lỗi hay gặp |
+| Setting | Meaning | Common Pitfall / Limitation |
 |---|---|---|
-| `setConnectionFactory(...)` | Chọn Jakarta JMS provider để tạo connection. | Factory của Classic dùng `javax.jms` không thể gắn vào Spring JMS 6 `jakarta.jms`. |
-| `setPubSubDomain(false)` | Nhận theo domain **queue**. | Không biến một address Artemis sai routing type thành queue hợp lệ. |
-| `setConcurrency("2-4")` | Số concurrent consumer tối thiểu và tối đa; container có thể tăng/giảm theo tải. | Không bảo đảm thứ tự xử lý hoàn tất giữa nhiều consumer. |
-| `setSessionTransacted(true)` | Container dùng JMS session transaction cho receive/ack. | **Không** tạo distributed transaction với database hoặc HTTP. |
-| `setReceiveTimeout(1000L)` | Thời gian chờ của vòng receive khi không có message. | Không phải timeout cho code nghiệp vụ trong method listener. |
-| `setRecoveryInterval(5000L)` | Khoảng nghỉ trước khi container thử phục hồi sau setup/connection failure. | Không phải redelivery delay của từng message trên broker. |
-| `setErrorHandler(...)` | Nhận báo cáo các exception từ xử lý listener/container để log/alert. | **Không** phải nơi tự quyết định đã rollback hoặc commit; đừng chỉ nuốt exception trong handler. |
+| `setConnectionFactory(...)` | Selects the Jakarta JMS provider to create connections. | A Classic factory using `javax.jms` cannot be wired into Spring JMS 6 `jakarta.jms`. |
+| `setPubSubDomain(false)` | Consumes in the **queue** domain. | Does not turn an Artemis address with the wrong routing type into a valid queue. |
+| `setConcurrency("2-4")` | Minimum and maximum concurrent consumers; container can scale up/down under load. | Does not guarantee completion order across multiple consumers. |
+| `setSessionTransacted(true)` | Container uses JMS session transactions for receive/ack. | Does **not** create a distributed transaction with a database or HTTP call. |
+| `setReceiveTimeout(1000L)` | Wait time of the receive loop when no message is available. | Not a timeout on business code inside the listener method. |
+| `setRecoveryInterval(5000L)` | Delay before the container attempts recovery after setup/connection failure. | Not the per-message redelivery delay on the broker. |
+| `setErrorHandler(...)` | Receives exceptions reported from listener/container execution for logging/alerting. | **Not** where you decide rollback or commit; never swallow exceptions thinking the handler takes over. |
 
-Các tham số `setConcurrency` và `setReceiveTimeout` áp dụng cho cách `DefaultMessageListenerContainer` tổ chức **receive loop**, không tạo một thread mới cho mỗi message. Một consumer/session có chuỗi xử lý tuần tự; muốn xử lý song song thì có nhiều consumer/session độc lập.
+`setConcurrency` and `setReceiveTimeout` govern how `DefaultMessageListenerContainer` organizes its **receive loop**; they do not spawn a new thread per message. A single consumer/session processes sequentially; parallel execution requires multiple independent consumers/sessions.
 
-## 4. Ack, transaction và exception: ai quyết định redelivery?
+## 4. Ack, Transactions, and Exceptions: Who Decides Redelivery?
 
-Giả sử container nhận message M, chuyển body sang `String` và gọi `onOrder`. Có ba kết quả cần phân biệt:
+Suppose the container receives message M, converts its body to `String`, and calls `onOrder`. Distinguish three outcomes:
 
 ```mermaid
 sequenceDiagram
@@ -187,24 +187,24 @@ sequenceDiagram
     participant DB as Business system
     B-->>C: deliver M
     C->>H: onOrder(payload)
-    alt Nghiệp vụ xử lý thành công
+    alt Business processing succeeds
         H->>DB: update business state
         DB-->>H: OK
         H-->>C: return
         C->>B: JMS session.commit()
-    else RuntimeException từ handler
+    else RuntimeException from handler
         H-->>C: throw exception
         C->>B: JMS session.rollback()
-        Note over B,C: Message có thể redeliver<br/>theo broker policy
+        Note over B,C: Message may redeliver<br/>per broker policy
     else JMS transport/commit failure
-        C-->>B: commit/receive không có kết quả chắc chắn
-        Note over C,B: Connection recovery;<br/>delivery outcome có thể UNKNOWN
+        C-->>B: commit/receive outcome uncertain
+        Note over C,B: Connection recovery;<br/>delivery outcome may be UNKNOWN
     end
 ```
 
-Với **`setSessionTransacted(true)`**, container quản lý **local JMS transaction** quanh việc nhận message. Theo đường xử lý bình thường, handler hoàn tất thì container commit; handler ném exception thì container rollback (nếu session còn hoạt động). Trong code nghiệp vụ **không cần gọi `message.acknowledge()`, `session.commit()` hoặc `session.rollback()`**.
+With **`setSessionTransacted(true)`**, the container manages a **local JMS transaction** around message reception. Normally, when the handler returns, the container commits; when the handler throws an exception, the container rolls back (if the session is still alive). Application code **must not call `message.acknowledge()`, `session.commit()`, or `session.rollback()`**.
 
-### 4.1. Ba kiểu handler và hậu quả
+### 4.1. Three Handler Patterns and Their Consequences
 
 ```java
 @JmsListener(destination = "orders.in",
@@ -213,81 +213,81 @@ public void dangerous(String payload) {
     try {
         updateOrder(payload);
     } catch (RemoteServiceUnavailable error) {
-        log.error("Lỗi nghiệp vụ", error);
-        // SAI nếu yêu cầu retry: return bình thường => container commit.
+        log.error("Business error", error);
+        // WRONG if retry is required: normal return => container commits.
     }
 }
 ```
 
-`updateOrder` và `RemoteServiceUnavailable` là ví dụ nghiệp vụ giả định. Khi muốn broker thử lại lỗi tạm thời, handler cần **ném lỗi ra ngoài method** hoặc trả tín hiệu thất bại cho transaction manager; chỉ log rồi return không đủ.
+`updateOrder` and `RemoteServiceUnavailable` are illustrative business placeholders. When you want the broker to retry transient errors, the handler must **let the exception propagate out of the method** or signal failure to the transaction manager; merely logging and returning is not enough.
 
 ```java
 @JmsListener(destination = "orders.in",
              containerFactory = "ordersListenerFactory")
 public void retryable(String payload) {
-    updateOrder(payload); // Ném RuntimeException khi lỗi tạm thời.
-    // Chỉ khi return bình thường, container mới đi đến commit JMS.
+    updateOrder(payload); // Throws RuntimeException on transient failure.
+    // Only on normal return does the container proceed to JMS commit.
 }
 ```
 
-Trong trường hợp payload lỗi **vĩnh viễn**, không nên vô tình retry vô hạn. Có thể chủ động gửi một **rejection record** đến queue cách ly bằng cùng JMS local transaction và để handler hoàn tất, hoặc rollback và cho **max delivery attempts + DLQ policy** của broker quản lý. Hai mô hình cần được chọn rõ: nếu đã gửi rejection bằng transaction khác rồi vẫn rollback message gốc, có thể tạo hai bản lỗi.
+For **permanent** payload failures, avoid infinite retries. You can explicitly send a **rejection record** to a quarantine queue within the same local JMS transaction and let the handler complete, or roll back and let the broker's **max delivery attempts + DLQ policy** handle it. Choose one model cleanly: sending a rejection in a separate transaction while also rolling back the original message can produce duplicate error records.
 
-### 4.2. `ErrorHandler` không phải cơ chế retry của từng message
+### 4.2. `ErrorHandler` Is Not a Per-Message Retry Mechanism
 
-`factory.setErrorHandler(...)` nhận Throwable mà container báo về để ghi log/alert. **ErrorHandler không tự động sửa payload, chuyển DLQ hoặc nâng `JMSXDeliveryCount`**. Quy tắc retry/redelivery phát sinh từ:
+`factory.setErrorHandler(...)` receives the `Throwable` reported by the container for logging/alerting. **`ErrorHandler` does not fix payloads, move messages to a DLQ, or increment `JMSXDeliveryCount`.** Retry/redelivery behavior stems from:
 
-1. Session/transaction/ack mode của listener container.
-2. Việc handler thành công, ném exception hay bị lỗi khi chuyển đổi message.
-3. Chính sách redelivery/DLQ của provider/broker.
+1. The listener container's session/transaction/ack mode.
+2. Whether the handler succeeds, throws an exception, or fails during message conversion.
+3. The provider/broker's redelivery and DLQ policy.
 
-Nếu code xử lý bắt rồi **nuốt exception**, `ErrorHandler` có thể không nhận được gì từ lần xử lý đó. Nếu `ErrorHandler` ném thêm exception, không nên coi đó là cách portable để buộc broker redeliver; hãy để exception ở ranh giới handler/transaction được quản lý đúng.
+If application code catches and **swallows the exception**, `ErrorHandler` may never see anything from that invocation. If `ErrorHandler` throws another exception, do not treat that as a portable way to force broker redelivery; manage exceptions properly at the handler/transaction boundary.
 
-### 4.3. `@Transactional` trên service không tự tạo XA
+### 4.3. `@Transactional` on a Service Does Not Automatically Create XA
 
-`setSessionTransacted(true)` chỉ áp dụng local transaction JMS trong container. Khi handler gọi database qua một `@Transactional` service dùng `DataSourceTransactionManager`, thứ tự có thể là:
+`setSessionTransacted(true)` applies only to the local JMS transaction inside the container. When the handler calls a database via a `@Transactional` service backed by `DataSourceTransactionManager`, the sequence can be:
 
 ```text
-1. JMS session đang giữ message chưa commit.
-2. @Transactional service commit DB thành công.
-3. Handler return về DefaultMessageListenerContainer.
-4. Container commit JMS => nếu mất kết nối ở đây, outcome chưa rõ.
-5. Broker có thể redeliver, dù DB đã ghi.
+1. JMS session holds uncommitted message.
+2. @Transactional service commits DB successfully.
+3. Handler returns to DefaultMessageListenerContainer.
+4. Container commits JMS => if connection drops here, outcome is unknown.
+5. Broker may redeliver even though DB already wrote.
 ```
 
-**Không khẳng định “exactly once” chỉ vì cả hai lớp đều có transaction.** Với tài nguyên độc lập, cần business idempotency key, unique constraint/inbox/outbox hoặc một giải pháp transaction phối hợp thực sự hỗ trợ tất cả tài nguyên liên quan. Nếu cấu hình external transaction manager cho container, phải hiểu rõ transaction manager đó quản lý tài nguyên nào; không áp đồng thời nhiều chiến lược mâu thuẫn.
+**Never claim "exactly once" just because both layers use transactions.** Across independent resources, you need a business idempotency key, unique constraint / inbox / outbox, or a coordinated transaction manager that truly supports all involved resources. If configuring an external transaction manager on the container, understand which resources it manages; do not stack conflicting strategies.
 
-### 4.4. Vì sao `@Async` trong listener dễ gây sai ack?
+### 4.4. Why `@Async` Inside a Listener Breaks Ack Semantics
 
 ```java
 @JmsListener(destination = "orders.in",
              containerFactory = "ordersListenerFactory")
 public void unsafeAsync(String payload) {
     executor.submit(() -> updateOrder(payload));
-    // Method return ngay => container có thể commit trước khi task hoàn tất.
+    // Method returns immediately => container may commit before the task finishes.
 }
 ```
 
-Nếu process chết sau khi method return nhưng trước khi task hoàn tất, JMS message có thể đã được commit. Đừng offload kiểu fire-and-forget rồi mong JMS container chờ. Hãy xử lý đồng bộ trong callback, hoặc thiết kế **một durable handoff riêng** và đặt ranh giới ack/commit ở đúng thời điểm.
+If the process crashes after the method returns but before the submitted task completes, the JMS message may already be committed. Never offload work fire-and-forget expecting the JMS container to wait. Process synchronously inside the callback, or design an **explicit durable handoff** with the ack/commit boundary placed appropriately.
 
-## 5. Concurrency, lifecycle và recovery
+## 5. Concurrency, Lifecycle, and Recovery
 
-### 5.1. Một queue, nhiều consumer không đồng nghĩa fan-out
+### 5.1. One Queue with Multiple Consumers Is Not Fan-Out
 
-Với `setConcurrency("2-4")`, container có thể tạo **nhiều JMS consumer/session độc lập** trên cùng queue. Broker phân phối message giữa các consumer theo điều kiện dispatch/prefetch; mỗi consumer không nhận toàn bộ queue như một subscriber của topic.
+With `setConcurrency("2-4")`, the container can create **multiple independent JMS consumers/sessions** on the same queue. The broker distributes messages across consumers according to dispatch/prefetch rules; each consumer does not receive the entire queue like a topic subscriber.
 
-Hệ quả:
+Consequences:
 
-- Hai messages có thể được xử lý đồng thời và hoàn tất **khác thứ tự gửi**.
-- Độ trễ xử lý dài ở một worker không nhất thiết chặn toàn bộ workers khác, nhưng downstream cần đủ capacity.
-- Khi một consumer rollback, một consumer khác có thể nhận lần delivery tiếp theo.
-- Prefetch/consumer window có thể làm phân phối không đều; tăng max concurrency không bảo đảm tăng tuyến tính throughput.
-- Giới hạn concurrency nên khớp database connection pool, HTTP downstream, CPU, memory và khả năng xử lý trùng.
+- Two messages can be processed concurrently and finish **out of send order**.
+- Slow processing on one worker does not necessarily block other workers, provided downstream capacity suffices.
+- When one consumer rolls back, another consumer may receive the next delivery.
+- Prefetch/consumer windows can skew distribution; raising max concurrency does not guarantee linear throughput scaling.
+- Concurrency limits should match database connection pools, downstream HTTP capacity, CPU, memory, and duplicate-handling readiness.
 
-Nếu nghiệp vụ cần thứ tự tuyệt đối cho từng `orderId` hoặc `accountId`, cần đánh giá **message groups**, partitioning theo khóa hoặc cơ chế tuần tự hóa ở tầng nghiệp vụ; `concurrency="1-4"` không tự giữ thứ tự hoàn tất.
+If business logic requires strict ordering per `orderId` or `accountId`, evaluate **message groups**, key-based partitioning, or business-level serialization; `concurrency="1-4"` does not preserve completion order.
 
-### 5.2. Registry và vòng đời container
+### 5.2. Registry and Container Lifecycle
 
-Khi annotation có `id="ordersConsumer"`, có thể tìm container:
+When the annotation sets `id="ordersConsumer"`, you can look up its container:
 
 ```java
 @Component
@@ -302,7 +302,7 @@ public class ListenerAdmin {
         MessageListenerContainer container =
                 registry.getListenerContainer("ordersConsumer");
         if (container == null) {
-            throw new IllegalStateException("Listener id không tồn tại");
+            throw new IllegalStateException("Listener id does not exist");
         }
         container.stop();
     }
@@ -311,31 +311,31 @@ public class ListenerAdmin {
         MessageListenerContainer container =
                 registry.getListenerContainer("ordersConsumer");
         if (container == null) {
-            throw new IllegalStateException("Listener id không tồn tại");
+            throw new IllegalStateException("Listener id does not exist");
         }
         container.start();
     }
 }
 ```
 
-Import `org.springframework.jms.config.JmsListenerEndpointRegistry`, `org.springframework.jms.listener.MessageListenerContainer` và `org.springframework.stereotype.Component`. Dừng container **ngừng nhận thêm message**, không phải xóa queue hay chuyển backlog sang DLQ. Khi dùng stop/start trong production, gắn với readiness, shutdown timeout và cơ chế không làm mất transaction chưa hoàn tất.
+Import `org.springframework.jms.config.JmsListenerEndpointRegistry`, `org.springframework.jms.listener.MessageListenerContainer`, and `org.springframework.stereotype.Component`. Stopping the container **stops receiving further messages**; it does not purge the queue or move the backlog to a DLQ. When using stop/start in production, coordinate with readiness checks, shutdown timeouts, and safe handling of in-flight transactions.
 
-### 5.3. Recovery interval khác redelivery delay
+### 5.3. Recovery Interval vs. Redelivery Delay
 
-| Tình huống | Cơ chế liên quan | Điều cần cấu hình |
+| Situation | Mechanism Involved | What to Configure |
 |---|---|---|
-| Broker restart, TCP connection bị lỗi | `DefaultMessageListenerContainer` cố khôi phục connection/consumer theo `recoveryInterval` hoặc backoff. | Tài nguyên provider/client, retry interval, readiness và alert. |
-| Handler ném lỗi nghiệp vụ, JMS transaction rollback | Broker/client quyết định redelivery; delay và max attempts nằm ở chính sách tương ứng. | `max-delivery-attempts`/`redelivery-delay` (Artemis) hoặc Classic redelivery policy. |
-| Message hết TTL trước khi được xử lý | Broker expiry policy. | TTL, expiry address/queue; không liên quan trực tiếp recovery interval. |
-| Container đang dừng theo lệnh vận hành | `stop()` và lifecycle của Spring. | Đợi handler đang chạy, không đóng resource bừa bãi từ thread nghiệp vụ. |
+| Broker restarts, TCP connection drops | `DefaultMessageListenerContainer` tries to recover connection/consumers per `recoveryInterval` or backoff. | Provider/client resources, retry interval, readiness, and alerts. |
+| Handler throws business error, JMS transaction rolls back | Broker/client controls redelivery; delay and max attempts live in that policy. | `max-delivery-attempts`/`redelivery-delay` (Artemis) or Classic redelivery policy. |
+| Message TTL expires before processing | Broker expiry policy. | TTL, expiry address/queue; unrelated to recovery interval. |
+| Container stopped by operational command | `stop()` and Spring lifecycle. | Wait for running handlers; avoid closing resources abruptly from business threads. |
 
-**`setRecoveryInterval(5000)` không có nghĩa mỗi poison message được thử lại sau đúng năm giây.** Nó áp dụng cho **recovery của consumer/container sau lỗi kết nối hoặc thiết lập**, không phải policy redelivery trên broker.
+**`setRecoveryInterval(5000)` does not mean every poison message is retried every five seconds.** It governs **container/consumer recovery after connection or setup failures**, not broker message-redelivery policy.
 
-### 5.4. Spring Boot tự cấu hình factory và factory tùy biến
+### 5.4. Spring Boot Auto-Configured Factory vs. Custom Factory
 
-Với Spring Boot, khi có thư viện JMS, Boot thường tự tạo `ConnectionFactory`, `JmsTemplate` và có thể cấu hình factory listener mặc định dựa trên các properties. Khi tự khai báo bean `ordersListenerFactory` theo mẫu ở mục 3, **các tùy chọn bạn tự đặt trong bean này là nguồn cấu hình chính**; đừng mặc định mọi property `spring.jms.listener.*` đều đã được áp dụng cho bean riêng.
+In Spring Boot, when JMS libraries are on the classpath, Boot typically auto-creates `ConnectionFactory`, `JmsTemplate`, and the default listener factory from properties. When you declare your own `ordersListenerFactory` bean as in Section 3, **the options you set on that bean are the primary source of configuration**; do not assume all `spring.jms.listener.*` properties automatically apply to a custom bean.
 
-Nếu cần kế thừa các cấu hình mặc định từ Boot rồi ghi đè ít tùy chọn, có thể inject `DefaultJmsListenerContainerFactoryConfigurer` của Boot:
+If you want to inherit Boot's defaults and override only a few settings, inject Boot's `DefaultJmsListenerContainerFactoryConfigurer`:
 
 ```java
 @Bean("ordersListenerFactory")
@@ -351,13 +351,13 @@ DefaultJmsListenerContainerFactory ordersListenerFactory(
 }
 ```
 
-Import Boot tương ứng: `org.springframework.boot.autoconfigure.jms.DefaultJmsListenerContainerFactoryConfigurer`. **Chọn một trong hai cách** cấu hình factory (khai báo trực tiếp hoặc dùng configurer) thay vì tạo hai bean trùng tên. Khi ứng dụng có custom transaction manager, kiểm tra rõ loại transaction manager được configurer áp dụng; đừng giả định local JMS transaction và JTA luôn có cùng semantics.
+Import `org.springframework.boot.autoconfigure.jms.DefaultJmsListenerContainerFactoryConfigurer`. **Pick one of the two approaches** (direct configuration or using the configurer) rather than defining two beans with the same name. When the application defines a custom transaction manager, verify which transaction manager the configurer attaches; never assume local JMS transactions and JTA share identical semantics.
 
-## 6. Lab hoàn chỉnh: Spring Boot 3 + Artemis + `@JmsListener`
+## 6. Complete Lab: Spring Boot 3 + Artemis + `@JmsListener`
 
-Mục tiêu là **quan sát container được Spring tạo từ factory, xử lý thành công được commit và lỗi handler được rollback rồi chuyển DLQ theo broker policy**. Ta dùng Java 17, Maven, Spring Boot **3.3.5** (một phiên bản minh họa, không phải tuyên bố mới nhất) và một **Artemis broker riêng** có acceptor JMS/Core tại `tcp://127.0.0.1:61616`.
+The goal is to **observe the container Spring creates from the factory, confirm successful deliveries commit, and confirm handler failures roll back and route to DLQ per broker policy**. We use Java 17, Maven, Spring Boot **3.3.5** (an illustrative version, not a claim of latest), and a **standalone Artemis broker** exposing a JMS/Core acceptor at `tcp://127.0.0.1:61616`.
 
-Lab có ba source file Java:
+The lab has three Java source files:
 
 ```text
 src/main/java/lab/springjms/
@@ -369,9 +369,9 @@ src/main/resources/
 pom.xml
 ```
 
-### 6.1. Chuẩn bị topology trên Artemis
+### 6.1. Preparing Topology on Artemis
 
-Trong `<artemis-instance>/etc/broker.xml`, thêm `<address-setting>` dưới **`<address-settings>` hiện hữu**:
+In `<artemis-instance>/etc/broker.xml`, add `<address-setting>` under the **existing `<address-settings>`**:
 
 ```xml
 <address-setting match="orders.in">
@@ -381,7 +381,7 @@ Trong `<artemis-instance>/etc/broker.xml`, thêm `<address-setting>` dưới **`
 </address-setting>
 ```
 
-Và thêm hai address/queue **dưới `<addresses>` hiện hữu**:
+And add two addresses/queues **under the existing `<addresses>`**:
 
 ```xml
 <address name="orders.in">
@@ -397,16 +397,16 @@ Và thêm hai address/queue **dưới `<addresses>` hiện hữu**:
 </address>
 ```
 
-Đây là **snippet**, không phải `broker.xml` hoàn chỉnh. Dùng tên lab riêng để không đụng queue của production; đừng khai báo trùng các address/queue đã tồn tại. Khởi động lại broker lab theo quy trình hỗ trợ rồi kiểm tra queue binding:
+These are **snippets**, not a complete `broker.xml`. Use dedicated lab names so you do not touch production queues; never duplicate existing address/queue definitions. Restart the lab broker according to your workflow and check the queue bindings:
 
-| Address | Queue | Routing | Mục đích |
+| Address | Queue | Routing | Purpose |
 |---|---|---|---|
-| `orders.in` | `orders.in` | ANYCAST | Listener xử lý đơn hàng. |
-| `lab.DLA` | `lab.DLQ` | ANYCAST | Chứa message vượt giới hạn delivery. |
+| `orders.in` | `orders.in` | ANYCAST | Order-processing listener. |
+| `lab.DLA` | `lab.DLQ` | ANYCAST | Holds messages exceeding delivery limits. |
 
-`max-delivery-attempts=3` thuộc **Artemis broker policy**, không phải `setRecoveryInterval(5000)` của Spring. Khi handler rollback liên tục, broker quyết định khi nào chuyển message sang `lab.DLA`. Nếu DLQ không có queue binding phù hợp, chỉ cấu hình dead-letter address chưa đủ để giữ message cho người vận hành.
+`max-delivery-attempts=3` belongs to **Artemis broker policy**, not Spring's `setRecoveryInterval(5000)`. When the handler repeatedly rolls back, the broker decides when to move the message to `lab.DLA`. Without an actual queue bound to the dead-letter address, configuring `dead-letter-address` alone is insufficient to retain messages for operators.
 
-### 6.2. Maven: starter Artemis theo Jakarta JMS
+### 6.2. Maven: Artemis Starter for Jakarta JMS
 
 ```xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -448,7 +448,7 @@ Và thêm hai address/queue **dưới `<addresses>` hiện hữu**:
 </project>
 ```
 
-Spring Boot quản lý version của các dependency qua BOM. `spring-boot-starter-artemis` cung cấp tích hợp Spring JMS và client Artemis phù hợp nhánh Boot; **không thêm đồng thời `activemq-client` của Classic dùng `javax.jms`** vào ví dụ Jakarta này. Nếu dùng broker Artemis ở release rất khác, cần kiểm tra khả năng tương thích của client/broker và JDK trước khi chạy.
+Spring Boot manages dependency versions via its BOM. `spring-boot-starter-artemis` provides Spring JMS integration and the Artemis client matching the Boot branch; **do not simultaneously add Classic `activemq-client` using `javax.jms`** to this Jakarta example. If using a substantially different Artemis broker release, check client/broker and JDK compatibility before running.
 
 ### 6.3. `application.yml`
 
@@ -466,9 +466,9 @@ logging:
     org.springframework.jms.listener: INFO
 ```
 
-Đặt biến môi trường `ARTEMIS_USER` và `ARTEMIS_PASSWORD` tương ứng với broker lab đang bật authentication. Không commit thông tin đăng nhập vào repository. `mode: native` yêu cầu **một broker đang chạy**, không tự khởi tạo embedded broker. Nếu broker dùng TLS, acceptor hoặc hostname khác, thay URI/properties và cấu hình bảo mật cho đúng môi trường.
+Set the `ARTEMIS_USER` and `ARTEMIS_PASSWORD` environment variables matching your authenticated lab broker. Never commit credentials into the repository. `mode: native` requires **a running broker** and does not start an embedded broker. If your broker uses TLS or a different acceptor/hostname, update the URI/properties and security configuration for your environment.
 
-### 6.4. Application: tạo producer mẫu bằng `JmsTemplate`
+### 6.4. Application: Sample Producer Using `JmsTemplate`
 
 `src/main/java/lab/springjms/ListenerLabApplication.java`:
 
@@ -493,18 +493,18 @@ public class ListenerLabApplication {
             if (!args.containsOption("send-demo")) {
                 return;
             }
-            // JMS producer mặc định gửi PERSISTENT theo JMS QoS mặc định.
+            // JMS producer sends PERSISTENT by default under standard JMS QoS.
             jmsTemplate.convertAndSend("orders.in", "OK:order-1001");
             jmsTemplate.convertAndSend("orders.in", "FAIL:order-1002");
-            System.out.println("Đã gửi hai message mẫu.");
+            System.out.println("Sent two sample messages.");
         };
     }
 }
 ```
 
-Không tự tạo thread producer vô hạn trong `ApplicationRunner`. Đối với dữ liệu thực, phải đặt business idempotency key; lần gửi lại từ producer có thể tạo một JMS message khác cùng yêu cầu nghiệp vụ. Trong lab, hai payload chỉ dùng để phân biệt nhánh thành công và thất bại.
+Never spawn an infinite producer thread inside `ApplicationRunner`. For real data, always attach a business idempotency key; a producer retry can produce a distinct JMS message for the same business request. In this lab, the two payloads simply differentiate the success and failure branches.
 
-### 6.5. Cấu hình factory hoàn chỉnh
+### 6.5. Complete Factory Configuration
 
 `src/main/java/lab/springjms/OrdersListenerConfiguration.java`:
 
@@ -532,27 +532,27 @@ public class OrdersListenerConfiguration {
                 new DefaultJmsListenerContainerFactory();
         factory.setConnectionFactory(connectionFactory);
 
-        // Queue consumer dùng một local JMS transaction mỗi delivery.
+        // Queue consumer using one local JMS transaction per delivery.
         factory.setPubSubDomain(false);
         factory.setSessionTransacted(true);
 
-        // Tối thiểu 2, có thể tăng tối đa 4 concurrent consumers.
+        // Minimum 2, scaling up to 4 concurrent consumers.
         factory.setConcurrency("2-4");
 
-        // Poll/connection recovery, KHÔNG phải redelivery delay.
+        // Poll/connection recovery, NOT redelivery delay.
         factory.setReceiveTimeout(1000L);
         factory.setRecoveryInterval(5000L);
 
         factory.setErrorHandler(error ->
-                log.error("Lỗi khi xử lý JMS listener", error));
+                log.error("Error while processing JMS listener", error));
         return factory;
     }
 }
 ```
 
-Ở đây ta **không dùng Boot configurer** để người học thấy rõ từng thuộc tính đang áp dụng. Trong ứng dụng thực dùng chung các default property của Boot, có thể chọn biến thể `DefaultJmsListenerContainerFactoryConfigurer` ở mục 5.4; không khai báo lại bean trùng tên.
+Here we **do not use Boot's configurer** so learners can clearly see every applied property. In a real app sharing Boot default properties, you can choose the `DefaultJmsListenerContainerFactoryConfigurer` variant from Section 5.4; do not declare duplicate beans with the same name.
 
-### 6.6. Handler thành công và handler thất bại
+### 6.6. Success and Failure Handler
 
 `src/main/java/lab/springjms/OrdersListener.java`:
 
@@ -578,59 +578,59 @@ public class OrdersListener {
                 payload, Thread.currentThread().getName());
 
         if (payload.startsWith("FAIL:")) {
-            // Có chủ đích: exception thoát khỏi handler,
-            // container rollback local JMS transaction.
+            // Intentional: exception escapes the handler,
+            // container rolls back the local JMS transaction.
             throw new IllegalStateException("Simulated transient failure");
         }
         if (!payload.startsWith("OK:")) {
             throw new IllegalArgumentException(
                     "Unsupported payload: " + payload);
         }
-        // Mô phỏng nghiệp vụ thành công. Chưa gọi database/HTTP thật.
+        // Simulates successful business logic. No real database/HTTP call yet.
         log.info("Processed {}", payload);
-        // Return bình thường: container commit local JMS transaction.
+        // Normal return: container commits the local JMS transaction.
     }
 }
 ```
 
-Thí nghiệm này **cố tình cho `FAIL:order-1002` thất bại mãi** để quan sát redelivery/DLQ. Nó không phải chiến lược xử lý lỗi vĩnh viễn hoàn chỉnh; production cần phân loại retryable/permanent, giới hạn retry và theo dõi DLQ để xử lý thủ công hoặc sửa payload.
+This experiment **deliberately makes `FAIL:order-1002` fail every time** to observe redelivery/DLQ. It is not a complete permanent-error handling strategy; production systems must classify retryable vs. permanent errors, cap retries, and monitor DLQs for manual intervention or payload correction.
 
-### 6.7. Chạy và quan sát
+### 6.7. Running and Observing
 
-Trước khi chạy, xác nhận Artemis đã có queue `orders.in` và `lab.DLA::lab.DLQ`, broker đang hoạt động, quyền consume/send phù hợp và biến môi trường credential đúng. Chạy từ thư mục Maven:
+Before running, confirm Artemis has `orders.in` and `lab.DLA::lab.DLQ`, the broker is running, consume/send permissions are granted, and credential environment variables are set. Run from the Maven directory:
 
 ```bash
 mvn spring-boot:run "-Dspring-boot.run.arguments=--send-demo"
 ```
 
-Ứng dụng Spring Boot khởi tạo container rồi `ApplicationRunner` gửi hai message. Với một source queue sạch và không có consumer ngoài lab, log có thể gần như:
+Spring Boot starts the container and `ApplicationRunner` sends both messages. With a clean source queue and no external consumers, the logs will resemble:
 
 ```text
-Đã gửi hai message mẫu.
+Sent two sample messages.
 Received OK:order-1001 on thread=...
 Processed OK:order-1001
 Received FAIL:order-1002 on thread=...
-... Lỗi khi xử lý JMS listener ...
+... Error while processing JMS listener ...
 Received FAIL:order-1002 on thread=...
-... Lỗi khi xử lý JMS listener ...
+... Error while processing JMS listener ...
 Received FAIL:order-1002 on thread=...
-... Lỗi khi xử lý JMS listener ...
+... Error while processing JMS listener ...
 ```
 
-Không giả định thứ tự các dòng log giống hệt ví dụ: factory cho phép tối đa bốn consumer và các delivery có thể được xử lý song song. Kết quả chính cần kiểm chứng:
+Do not expect the exact log line ordering shown above: the factory allows up to four consumers and deliveries may execute concurrently. Key results to verify:
 
 | Message | Handler | Container | Broker |
 |---|---|---|---|
-| `OK:order-1001` | Return bình thường. | Commit JMS local transaction. | Message không còn pending ở source queue sau commit. |
-| `FAIL:order-1002` | Ném `IllegalStateException`. | Rollback JMS local transaction khi session hợp lệ. | Giao lại theo policy; hết số lần thử thì chuyển từ `orders.in` đến `lab.DLA`. |
+| `OK:order-1001` | Returns normally. | Commits local JMS transaction. | Message no longer pending on source queue after commit. |
+| `FAIL:order-1002` | Throws `IllegalStateException`. | Rolls back local JMS transaction while session is valid. | Redelivers per policy; once attempts are exhausted, moves from `orders.in` to `lab.DLA`. |
 
-Kiểm tra Artemis console/management: queue nguồn `orders.in`, queue DLQ `lab.DLQ` gắn với address `lab.DLA`, số lượt delivery và log lỗi. Khi broker chuyển message vào DLQ, **FQQN** để truy vấn queue chính xác là:
+Inspect the Artemis console/management: source queue `orders.in`, DLQ `lab.DLQ` bound to address `lab.DLA`, delivery counts, and error logs. When the broker moves a message to the DLQ, the exact **FQQN** to query that queue is:
 
 ```text
 lab.DLA::lab.DLQ
 ```
 
-Có thể browse bằng `JmsTemplate` trong một thao tác vận hành có quyền phù hợp, ví dụ:
+You can browse it with `JmsTemplate` in an appropriately authorized operational action, for example:
 
 ```java
 jmsTemplate.browse("lab.DLA::lab.DLQ", (session, browser) -> {
@@ -647,61 +647,61 @@ jmsTemplate.browse("lab.DLA::lab.DLQ", (session, browser) -> {
 });
 ```
 
-Đoạn này là **snippet dùng tại nơi đã inject `JmsTemplate`**, không phải một class tự chạy. JMS `QueueBrowser` không consume/ack message nhưng enumeration không phải snapshot nguyên tử nếu có concurrent producers/consumers. Trên production không in payload nhạy cảm hoặc tự động replay mọi dead-letter message.
+This is a **snippet used where `JmsTemplate` is already injected**, not a standalone runnable class. JMS `QueueBrowser` does not consume/ack messages, but its enumeration is not an atomic snapshot when concurrent producers/consumers are active. In production, do not print sensitive payloads or blindly replay every dead-letter message.
 
-### 6.8. Thử một thay đổi để chứng minh vai trò transaction
+### 6.8. Testing a Change to Prove the Role of Transactions
 
-Trên **broker lab riêng với queue sạch**, đổi:
+On an **isolated lab broker with a clean queue**, change:
 
 ```java
 factory.setSessionTransacted(false);
 ```
 
-Sau đó chạy lại với cùng payload, quan sát hành vi lỗi. **Không kỳ vọng exception từ handler sẽ tạo redelivery giống cấu hình transacted**. Đặc biệt, với `DefaultMessageListenerContainer` ở `AUTO_ACKNOWLEDGE`, provider/container có thể xác nhận message trước khi listener thực thi, nên exception từ handler không đủ để đòi broker giao lại. Đây là lý do ví dụ chính **bật transaction có chủ đích**, thay vì dựa vào giá trị ack mặc định.
+Then re-run with the same payloads and observe failure behavior. **Do not expect handler exceptions to produce the same redelivery as the transacted configuration.** Specifically, with `DefaultMessageListenerContainer` in `AUTO_ACKNOWLEDGE`, the provider/container can acknowledge the message before listener execution, so a handler exception is not enough to trigger broker redelivery. That is why the main example **deliberately enables transactions**, instead of relying on default ack settings.
 
-Chỉ dùng thay đổi này để học cơ chế trên dữ liệu test. Trên production, không tắt transaction để giải quyết poison message vì có thể đánh mất yêu cầu xử lý nghiệp vụ chưa hoàn tất.
+Use this modification only to learn the mechanics on test data. In production, never disable transactions to work around poison messages, as doing so risks losing unfinished business work.
 
-## 7. Chẩn đoán những lỗi thường gặp với `@JmsListener`
+## 7. Diagnosing Common `@JmsListener` Failures
 
-| Triệu chứng | Nơi kiểm tra đầu tiên | Nguyên nhân/cách sửa |
+| Symptom | First Place to Check | Cause / Fix |
 |---|---|---|
-| Application chạy nhưng handler không bao giờ được gọi | `@EnableJms`, component scan, bean chứa `@JmsListener` và container có started không? | Annotation không được xử lý, class không phải Spring bean, listener chưa auto-start hoặc queue không có message phù hợp. |
-| Khởi động lỗi “no bean named ordersListenerFactory” | `containerFactory` trong annotation và tên `@Bean`. | Factory được đặt tên khác, ở package không scan hoặc chưa tạo thành công. |
-| Factory được tạo nhưng connect broker thất bại | `ConnectionFactory`, endpoint/port/TLS/credential, broker readiness. | Không nhầm Artemis acceptor với Classic connector; xem log recovery của container. |
-| Queue có message nhưng không xử lý | Tên destination, quyền consume, routing, selector, competing consumers. | `@JmsListener` không tự tạo queue/server binding đúng nếu broker tắt auto-create. |
-| Handler ném exception nhưng message không được giao lại | `sessionTransacted`, acknowledgment mode và handler có nuốt exception không? | Bật transaction đúng; không catch rồi return bình thường; kiểm tra max attempts/DLQ. |
-| Log error lặp lại liên tục | Payload sai, dependency outage, redelivery attempts. | Phân loại lỗi, backoff, max attempts, DLQ; đừng vô hạn retry bên trong method. |
-| Thêm concurrency nhưng throughput không tăng | DB/HTTP downstream, prefetch, CPU, session/consumer count. | Tăng số worker không giúp khi tài nguyên phía sau đã nghẽn. |
-| Sau scale 2–4 consumer, đơn hàng xử lý sai thứ tự | Các message chạy đồng thời. | Dùng message groups/partitioning hoặc khóa nghiệp vụ; concurrency không bảo đảm thứ tự hoàn tất. |
-| Container reconnect nhưng message vẫn pending | `recoveryInterval`, consumer count, broker authorization, transaction. | Recovery kết nối không sửa payload lỗi hay DLQ policy; xem cả broker resource state. |
-| Message được xử lý ở DB hai lần | DB commit trước JMS commit; hoặc producer retry thành JMS message khác. | Dedupe theo business key và lưu side effect/idempotency atomically trong database. |
-| `@Transactional` trên service nhưng JMS không rollback cùng DB | DB transaction manager khác với local JMS transaction. | Định nghĩa ranh giới hai hệ thống và cơ chế phối hợp/idempotency; không suy từ annotation tên giống nhau. |
+| App runs, handler never invoked | `@EnableJms`, component scan, bean holding `@JmsListener`, and whether container is started | Annotation not processed, class is not a Spring bean, listener lacks auto-start, or queue has no matching messages. |
+| Startup fails with "no bean named ordersListenerFactory" | `containerFactory` attribute and `@Bean` name. | Factory has a different name, is in an unscanned package, or failed creation. |
+| Factory created but broker connection fails | `ConnectionFactory`, endpoint/port/TLS/credentials, broker readiness. | Do not confuse Artemis acceptors with Classic connectors; check container recovery logs. |
+| Queue has messages but none processed | Destination name, consume permission, routing, selector, competing consumers. | `@JmsListener` does not create proper queue/server bindings if broker auto-create is disabled. |
+| Handler throws exception but message is not redelivered | `sessionTransacted`, acknowledgment mode, and whether handler swallowed the exception | Enable transactions properly; never catch and return normally; check max attempts/DLQ. |
+| Error log repeats endlessly | Bad payload, dependency outage, redelivery attempts. | Classify errors, use backoff, max attempts, DLQ; never loop indefinitely inside the method. |
+| Increasing concurrency does not raise throughput | DB/HTTP downstream, prefetch, CPU, session/consumer count. | Adding workers does not help when downstream resources are already saturated. |
+| After scaling 2–4 consumers, orders process out of order | Messages run concurrently. | Use message groups/partitioning or business locks; concurrency does not guarantee completion order. |
+| Container reconnects yet messages stay pending | `recoveryInterval`, consumer count, broker authorization, transactions. | Connection recovery does not fix bad payloads or DLQ policies; check broker resource state too. |
+| Message processed twice in DB | DB committed before JMS commit; or producer retried as a new JMS message. | Deduplicate by business key and persist side effects/idempotency atomically in the database. |
+| `@Transactional` on service, JMS does not roll back with DB | DB transaction manager is separate from local JMS transaction. | Define system boundaries and coordination/idempotency; do not assume identical annotation names merge transactions. |
 
-### 7.1. Bộ chỉ số nên theo dõi
+### 7.1. Minimum Metrics to Monitor
 
-Một ứng dụng dùng Spring JMS listener nên xuất hoặc gom được:
+An application running Spring JMS listeners should export or collect:
 
-- **Listener container state:** running/stopped, số lần recovery, số consumer hoạt động, cấu hình concurrency hiện hành.
-- **Broker queue:** pending, delivering/in-flight, enqueue/dequeue, số consumer, message age.
-- **Handler:** throughput, p50/p95/p99 processing latency, exception class và mã lỗi nghiệp vụ.
-- **Reliability:** rollback, redelivery count, DLQ depth, session commit failure/unknown outcome.
-- **Downstream:** connection-pool usage, HTTP timeout, DB transaction duration và duplicate business key.
+- **Listener container state:** running/stopped, recovery count, active consumer count, current concurrency settings.
+- **Broker queue:** pending, delivering/in-flight, enqueue/dequeue rates, consumer count, message age.
+- **Handler:** throughput, p50/p95/p99 processing latency, exception classes, and business error codes.
+- **Reliability:** rollbacks, redelivery count, DLQ depth, session commit failures/unknown outcomes.
+- **Downstream:** connection-pool usage, HTTP timeouts, DB transaction duration, and duplicate business keys.
 
-Đừng xem mỗi chỉ số “ứng dụng Spring Boot còn chạy”: container có thể đang recovery, consumer có thể không còn quyền đọc queue hoặc handler có thể kẹt ở một request HTTP dù JVM vẫn sống.
+Never monitor only "is the Spring Boot app running": the container may be stuck in recovery, consumers may lack queue permissions, or handlers may hang on an HTTP call while the JVM stays alive.
 
-## 8. Khi chọn ActiveMQ Classic thay vì Artemis
+## 8. Choosing ActiveMQ Classic Instead of Artemis
 
-Spring JMS code ở tầng `@JmsListener`, `DefaultJmsListenerContainerFactory` và `JmsTemplate` **gần như giữ nguyên về mô hình**. Điểm không thể tùy tiện thay là **JMS API namespace và client provider**:
+Spring JMS code at the `@JmsListener`, `DefaultJmsListenerContainerFactory`, and `JmsTemplate` level **stays largely the same conceptually**. What cannot be swapped casually are the **JMS API namespace and client provider**:
 
-| Stack | Namespace trong ứng dụng | Provider/client | Điều phải rà soát |
+| Stack | App Namespace | Provider / Client | What Must Be Audited |
 |---|---|---|---|
-| **Spring Boot 3 / Spring Framework 6 + Artemis** | `jakarta.jms.*` | `spring-boot-starter-artemis` với Artemis Jakarta client. | Address/queue routing, acceptor, redelivery policy/expiry/DLQ trên Artemis. |
-| **Spring Boot 3 / Spring Framework 6 + ActiveMQ Classic** | `jakarta.jms.*` | `spring-boot-starter-activemq` và Classic client Jakarta-compatible do dependency management chọn. | Broker/client compatibility, URI OpenWire, Classic redelivery policy, `activemq.xml`. |
-| **Spring Boot 2 / Spring Framework 5 + ActiveMQ Classic 5.x** | `javax.jms.*` | Classic client theo nhánh `javax.jms`. | Không copy nguyên package này sang Spring Framework 6. |
+| **Spring Boot 3 / Spring Framework 6 + Artemis** | `jakarta.jms.*` | `spring-boot-starter-artemis` with Artemis Jakarta client. | Address/queue routing, acceptors, Artemis redelivery policy/expiry/DLQ. |
+| **Spring Boot 3 / Spring Framework 6 + ActiveMQ Classic** | `jakarta.jms.*` | `spring-boot-starter-activemq` and Jakarta-compatible Classic client chosen by dependency management. | Broker/client compatibility, OpenWire URI, Classic redelivery policy, `activemq.xml`. |
+| **Spring Boot 2 / Spring Framework 5 + ActiveMQ Classic 5.x** | `javax.jms.*` | Classic client on the `javax.jms` line. | Do not copy these package imports verbatim into Spring Framework 6. |
 
-Đặc biệt, **`org.apache.activemq.ActiveMQConnectionFactory`** của Classic và **`org.apache.activemq.artemis.jms.client.ActiveMQConnectionFactory`** của Artemis là **hai implementation khác nhau** dù tên class ngắn giống nhau. Một client Classic dùng `javax.jms.ConnectionFactory` không thể inject vào factory Spring JMS 6 đang yêu cầu `jakarta.jms.ConnectionFactory`. Không sửa lỗi này bằng cast hoặc import tùy tiện; chọn dependency/provider đúng thế hệ.
+In particular, Classic's **`org.apache.activemq.ActiveMQConnectionFactory`** and Artemis's **`org.apache.activemq.artemis.jms.client.ActiveMQConnectionFactory`** are **two completely different implementations** despite sharing the same short class name. A Classic `javax.jms.ConnectionFactory` client cannot be injected into a Spring JMS 6 factory expecting `jakarta.jms.ConnectionFactory`. Never work around this with arbitrary casts or imports; pick the matching dependency/provider generation.
 
-Với Spring Boot 3 và Classic, ví dụ starter:
+For Spring Boot 3 with Classic, starter example:
 
 ```xml
 <dependency>
@@ -710,7 +710,7 @@ Với Spring Boot 3 và Classic, ví dụ starter:
 </dependency>
 ```
 
-Và cấu hình endpoint theo dạng:
+And endpoint configuration:
 
 ```yaml
 spring:
@@ -720,23 +720,23 @@ spring:
     password: ${ACTIVEMQ_PASSWORD}
 ```
 
-Chỉ **thay starter và provider configuration** trong một dự án đã kiểm tra tương thích, không dùng đồng thời cả hai starter như thể chúng chia sẻ một `ConnectionFactory`. Trên Classic, cấu hình queue/topic, KahaDB, flow control và redelivery/DLQ nằm trong hệ sinh thái Classic; không đặt các thuộc tính `address-settings` của Artemis vào `activemq.xml`.
+Only **swap the starter and provider configuration** in a compatibility-verified project; never include both starters simultaneously as if they share one `ConnectionFactory`. In Classic, queue/topic configuration, KahaDB, flow control, and redelivery/DLQ belong to the Classic ecosystem; never paste Artemis `address-settings` elements into `activemq.xml`.
 
-## 9. Những quyết định production cần chốt
+## 9. Production Decisions to Finalize
 
-### 9.1. Một factory hay nhiều factory?
+### 9.1. One Factory or Multiple Factories?
 
-Một factory dùng chung tốt khi các endpoint có cùng yêu cầu về connection, transaction, concurrency và error strategy. Nên tạo **nhiều factory có tên riêng** nếu có khác biệt thực:
+A single shared factory works well when endpoints share the same connection, transaction, concurrency, and error-handling requirements. Create **multiple named factories** when real differences exist:
 
-| Endpoint | Tính chất | Factory gợi ý |
+| Endpoint | Characteristics | Suggested Factory |
 |---|---|---|
-| `orders.in` | Cần ack sau nghiệp vụ và idempotency. | `ordersListenerFactory`: transacted, concurrency có kiểm soát. |
-| `audit.events` | Yêu cầu xử lý tuần tự và độ trễ ổn định. | `auditListenerFactory`: concurrency thấp, retry/DLQ phù hợp. |
-| `notifications.ephemeral` | Có thể bỏ qua lỗi tạm thời và xử lý nhanh. | Factory khác với quy tắc ack/transaction được chấp thuận rõ. |
+| `orders.in` | Needs post-business ack and idempotency. | `ordersListenerFactory`: transacted, controlled concurrency. |
+| `audit.events` | Needs sequential processing and stable latency. | `auditListenerFactory`: low concurrency, appropriate retry/DLQ. |
+| `notifications.ephemeral` | Can drop transient errors and process fast. | Separate factory with explicitly approved ack/transaction rules. |
 
-Không tạo factory riêng chỉ để đặt tên đẹp; mỗi factory làm tăng bề mặt cấu hình phải kiểm thử. Ngược lại, một factory transacted chung với `concurrency="2-20"` cho mọi workload có thể gây lỗi thứ tự và quá tải downstream.
+Do not create separate factories just for pretty names; every factory increases the configuration surface that must be tested. Conversely, one shared transacted factory with `concurrency="2-20"` across all workloads can cause ordering bugs and downstream overload.
 
-### 9.2. Mẫu mã sai cần tránh
+### 9.2. Anti-Patterns to Avoid
 
 ```java
 @JmsListener(destination = "orders.in")
@@ -745,45 +745,45 @@ public void handler(String payload) {
         writeDatabase(payload);
     } catch (Exception problem) {
         log.error("Failed", problem);
-        // Nuốt lỗi rồi return => container có thể commit message.
+        // Swallowing the error and returning => container may commit the message.
     }
 }
 ```
 
-Không để một `@JmsListener` vừa spawn tác vụ background, vừa trả về trước khi công việc hoàn tất. Không gọi thủ công `Session.commit()` trên session do container đang sở hữu. Không sửa `max-delivery-attempts` thành vô hạn chỉ để giữ lại poison message trong source queue; phải thiết kế queue DLQ và quy trình triage.
+Never have a `@JmsListener` spawn background work and return before that work finishes. Never manually call `Session.commit()` on a container-owned session. Never set `max-delivery-attempts` to infinite just to keep poison messages in the source queue; design a DLQ and triage workflow.
 
-### 9.3. Khi dùng topic và durable subscription
+### 9.3. When Using Topics and Durable Subscriptions
 
-`factory.setPubSubDomain(true)` đổi **domain JMS destination của container thành topic**; nó không tự tạo durable subscription, không xác định tên subscription/client ID và không làm tất cả consumer nhận backlog khi offline. Nếu bài toán là topic durable, cần thiết kế rõ `clientId`, `subscription`, durable/shared subscription và cấu hình provider/broker tương ứng; concurrency cao trên một durable subscription có các ràng buộc riêng theo JMS/provider. Đừng copy `setConcurrency("2-4")` từ queue vào một topic durable mà không kiểm thử.
+`factory.setPubSubDomain(true)` switches **the container's JMS destination domain to topic**; it does not create durable subscriptions, set subscription/client IDs, or make all consumers receive offline backlogs. For durable topics, explicitly design `clientId`, `subscription`, durable/shared subscriptions, and corresponding provider/broker settings; high concurrency on a durable subscription carries JMS/provider-specific constraints. Never copy `setConcurrency("2-4")` from a queue onto a durable topic without testing it.
 
-## 10. Tự kiểm tra theo tình huống
+## 10. Scenario-Based Self-Check
 
-**1.** Annotation chỉ có `@JmsListener(destination="orders.in")`. Cấu hình `ordersListenerFactory` có tự được dùng không?
+**1.** An annotation has only `@JmsListener(destination="orders.in")`. Will `ordersListenerFactory` be used automatically?
 
-**Không.** Nếu không chỉ định `containerFactory`, Spring dùng tên factory mặc định (thông thường `jmsListenerContainerFactory`). Phải đặt bean mặc định đúng tên hoặc chỉ định `containerFactory="ordersListenerFactory"`.
+**No.** Without `containerFactory`, Spring uses the default factory name (typically `jmsListenerContainerFactory`). Name the default bean accordingly or specify `containerFactory="ordersListenerFactory"`.
 
-**2.** Handler gọi REST API, gặp lỗi và chỉ log rồi return. Trong factory `sessionTransacted=true`, broker có giao lại message không?
+**2.** A handler calls a REST API, fails, logs the error, and returns. In a factory with `sessionTransacted=true`, will the broker redeliver the message?
 
-**Không nhất thiết, và thường là không.** Container thấy method kết thúc bình thường nên có thể commit JMS transaction. Phải ném exception hoặc định nghĩa xử lý thất bại rõ ràng.
+**Not necessarily, and usually no.** The container sees the method finish normally and may commit the JMS transaction. You must throw an exception or establish explicit failure handling.
 
-**3.** Đặt `recoveryInterval=5000`. Có nghĩa một message bị rollback sẽ được giao lại sau 5 giây?
+**3.** `recoveryInterval=5000` is configured. Does that mean a rolled-back message is redelivered after 5 seconds?
 
-**Không.** Đây là khoảng khôi phục của container khi lỗi kết nối/setup. Delay của message thuộc redelivery policy của broker/client.
+**No.** That is the container's recovery interval for connection/setup failures. Per-message delay belongs to the broker/client redelivery policy.
 
-**4.** Dùng `@JmsListener(concurrency="2-4")` trên một queue. Hai consumer có cùng nhận mỗi message không?
+**4.** `@JmsListener(concurrency="2-4")` is placed on a queue. Do two consumers both receive every message?
 
-**Không.** Chúng cạnh tranh tiêu thụ từ queue; message thông thường được giao cho một consumer tại một thời điểm, nhưng có thể redeliver nếu chưa commit/ack.
+**No.** They compete on the queue; a message is normally delivered to one consumer at a time, though it may be redelivered if uncommitted/unacked.
 
-**5.** Handler Spring gọi service `@Transactional` ghi DB thành công; container JMS commit lỗi. Có thể xử lý lại mà không kiểm tra trạng thái DB không?
+**5.** A Spring handler calls a `@Transactional` service that commits to the DB, then the container's JMS commit fails. Can it reprocess without checking DB state?
 
-**Không.** DB commit và JMS commit là hai ranh giới riêng nếu không có transaction phối hợp. Dùng idempotency key và đối soát; không giả định lỗi commit đồng nghĩa chưa có side effect.
+**No.** DB commit and JMS commit are separate boundaries unless coordinated by a distributed transaction. Use an idempotency key and reconciliation; never assume a commit failure means no side effect occurred.
 
-**6.** Spring Boot 3 dùng `jakarta.jms` nhưng classpath có client Classic `javax.jms` đời cũ. Có thể sửa bằng cách import cả hai không?
+**6.** Spring Boot 3 uses `jakarta.jms`, while the classpath has a legacy Classic `javax.jms` client. Can you fix it by importing both?
 
-**Không.** Hai hệ API không type-compatible. Phải chọn client Jakarta-compatible và dependency starter phù hợp với Spring JMS 6, hoặc dùng stack Spring Framework 5/Boot 2 tương ứng nếu buộc dùng javax.
+**No.** The two API hierarchies are not type-compatible. Choose a Jakarta-compatible client and starter matching Spring JMS 6, or use the Spring Framework 5 / Boot 2 stack if `javax` is mandatory.
 
-## 11. Ghi nhớ
+## 11. Key Takeaways
 
-**`@JmsListener` mô tả *listener nhận gì và handler là method nào*; `DefaultJmsListenerContainerFactory` quyết định *container nhận bằng cách nào*.** Khi nhận message, Spring quản lý connection/session/consumer, concurrency, transaction, error và lifecycle. Với queue công việc cần retry, một cấu hình trọng tâm là **`setSessionTransacted(true)`**, handler ném lỗi tạm thời ra ngoài, broker có redelivery/DLQ policy và nghiệp vụ có idempotency.
+**`@JmsListener` declares *what the listener receives and which method handles it*; `DefaultJmsListenerContainerFactory` governs *how the container receives*.** When receiving messages, Spring manages connections/sessions/consumers, concurrency, transactions, errors, and lifecycle. For work queues needing retry, a core setup is **`setSessionTransacted(true)`**, letting transient errors escape the handler, configuring broker redelivery/DLQ policies, and enforcing business idempotency.
 
-Khi triển khai ActiveMQ Classic hoặc Artemis, luôn xác nhận **đúng namespace Jakarta/Javax, ConnectionFactory, queue/routing và transaction boundary**. Một annotation gọn không có nghĩa độ tin cậy xuất hiện tự động; nó chỉ giúp bạn chuyển phần quản lý lifecycle từ code thủ công sang một container có cấu hình và hành vi phải được kiểm chứng.
+When deploying with ActiveMQ Classic or Artemis, always verify **the right Jakarta/Javax namespace, ConnectionFactory, queue/routing topology, and transaction boundaries**. A concise annotation does not produce reliability automatically; it shifts lifecycle management from manual code into a container whose configuration and behavior must still be verified.

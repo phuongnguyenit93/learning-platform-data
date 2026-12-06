@@ -1,38 +1,38 @@
-# Lưu thông tin truy vết giữa commit, pipeline và artifact
+# Storing Traceability Information Between Commits, Pipelines, and Artifacts
 
-> **Chương:** CI/CD. **Học phần:** DEVOPS_DELIVERY_AUTOMATION_ARTIFACT_MANAGEMENT_NEXUS — vận hành Nexus Repository để quản lý và phân phối artifact trong chuỗi build/phát hành, bao gồm hosted/proxy/group repository, Maven, npm, Docker registry, retention, quyền truy cập, CI/CD, backup và xử lý sự cố.
+> **Chapter:** CI/CD. **Module:** DEVOPS_DELIVERY_AUTOMATION_ARTIFACT_MANAGEMENT_NEXUS — operating Nexus Repository to manage and distribute artifacts across the build/release chain, including hosted/proxy/group repositories, Maven, npm, Docker registry, retention, access control, CI/CD, backup, and troubleshooting.
 
-## 1. Bài toán: một artifact phải truy ngược được về lần build đã tạo nó
+## 1. The Problem: An Artifact Must Trace Back to the Build That Created It
 
-Một service được deploy lên production và phát sinh lỗi. Đội vận hành biết image đang chạy có tag 3.8.2, nhưng không trả lời được:
+A service is deployed to production and encounters an issue. The operations team knows the running image has tag `3.8.2`, yet cannot answer:
 
-- Image được tạo từ commit nào?
-- Commit thuộc branch, pull request hay release tag nào?
-- Pipeline run nào đã build và ai đã kích hoạt?
-- Build dùng workflow/configuration và builder image phiên bản nào?
-- Dependency/SBOM nào được dùng?
-- Image digest nào đã được scan, approve và publish?
-- Artifact trong Nexus có đúng byte đã deploy hay đã bị thay thế sau đó?
+- Which commit produced the image?
+- Which branch, pull request, or release tag did the commit belong to?
+- Which pipeline run built it and who triggered it?
+- Which workflow/configuration and builder image version did the build use?
+- Which dependencies/SBOM were used?
+- Which image digest was scanned, approved, and published?
+- Does the artifact in Nexus match the exact bytes deployed, or was it replaced afterward?
 
-Tên file hoặc version tag đơn lẻ không đủ để chứng minh các mối quan hệ này. Tag có thể di chuyển; một commit có thể được build nhiều lần; một pipeline run có thể tạo nhiều artifact; một release có thể chứa binary cho nhiều nền tảng. Muốn điều tra sự cố hoặc tái lập release, tổ chức cần hồ sơ truy vết nối các định danh bằng digest và bằng chứng có nguồn gốc rõ ràng.
+A standalone filename or version tag is insufficient to prove these relationships. Tags can move; a single commit can be built multiple times; a single pipeline run can produce multiple artifacts; a release can contain binaries for multiple platforms. To investigate incidents or reproduce releases, an organization needs traceability records connecting identifiers with digests and evidence of clear origin.
 
-Nexus Repository là nơi lưu trữ, quản lý và phân phối component/asset. Pipeline chịu trách nhiệm thu thập thông tin Git và build, tính digest, tạo manifest/provenance/SBOM, rồi publish chúng cùng artifact. Consumer dùng hồ sơ đó để xác minh artifact trước khi triển khai.
+Nexus Repository stores, manages, and distributes components/assets. The pipeline is responsible for collecting Git and build information, computing digests, generating manifests/provenance/SBOMs, and publishing them alongside the artifacts. Consumers use those records to verify artifacts prior to deployment.
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Thiết kế chuỗi truy vết từ Git commit đến pipeline run và artifact trong Nexus.
-2. Phân biệt tên/version/tag với định danh nội dung bằng digest.
-3. Tạo build manifest có source revision, pipeline identity, builder, dependencies và artifact inventory.
-4. Đưa provenance/SBOM vào quy trình phát hành và lưu chúng cạnh release.
-5. Tổ chức path/coordinates để truy vấn artifact theo sản phẩm, version, platform và build.
-6. Kiểm tra artifact tải từ Nexus có đúng digest đã được build, scan và approve.
-7. Xây dựng dashboard/runbook để điều tra từ commit hoặc digest theo hai chiều.
+1. Design a traceability chain from Git commits to pipeline runs and artifacts in Nexus.
+2. Distinguish names/versions/tags from content identification via digests.
+3. Produce build manifests containing source revisions, pipeline identities, builders, dependencies, and artifact inventories.
+4. Incorporate provenance/SBOM into release processes and store them alongside releases.
+5. Organize paths/coordinates to query artifacts by product, version, platform, and build.
+6. Verify that artifacts downloaded from Nexus match the digests built, scanned, and approved.
+7. Build dashboards/runbooks for bidirectional investigation starting from either commits or digests.
 
-Tên host, repository và dữ liệu trong bài là ví dụ. Thay bằng định danh và chính sách của tổ chức.
+Hostnames, repositories, and data in this lesson are examples. Substitute your organization's identifiers and policies.
 
-## 2. Mô hình truy vết end-to-end
+## 2. End-to-End Traceability Model
 
-Một release có thể được biểu diễn thành chuỗi các thực thể liên kết:
+A release can be represented as a chain of linked entities:
 
 ```mermaid
 flowchart LR
@@ -48,122 +48,122 @@ flowchart LR
     S --> R["Release / deployment"]
 ```
 
-Mỗi liên kết phải có bằng chứng. Pipeline ID trong manifest chỉ là dữ liệu do pipeline ghi; nếu cần mức tin cậy cao hơn, provenance phải được tạo và ký bởi build platform/identity đáng tin, sau đó consumer xác minh chữ ký và digest.
+Each link must have evidence. A pipeline ID in a manifest is merely pipeline-recorded data; if higher trust is required, provenance must be generated and signed by a trusted build platform/identity, and then consumers verify signatures and digests.
 
-### 2.1. Các định danh không thay thế cho nhau
+### 2.1. Identifiers Do Not Substitute for One Another
 
-| Định danh | Trả lời câu hỏi | Giới hạn |
+| Identifier | Answers | Limitation |
 | --- | --- | --- |
-| Git commit SHA | Source tree nào đã được checkout? | Không cho biết pipeline đã build thành công hay artifact nào được tạo |
-| Branch/tag | Luồng phát triển hoặc nhãn release là gì? | Có thể di chuyển; không bất biến như commit SHA |
-| Pipeline run ID | Lần thực thi CI nào? | Phụ thuộc hệ thống CI; cần kèm instance/project |
-| Job ID / attempt | Job/attempt cụ thể trong run nào? | Một run có thể có nhiều job/attempt |
-| Build ID | Định danh build theo quy ước tổ chức | Phải có uniqueness và mapping rõ |
-| Package coordinates | Package name/group/version/architecture | Không chứng minh byte hoặc source revision |
-| SHA-256 digest | Nội dung byte cụ thể nào? | Không tự chứng minh ai tạo hoặc tạo bằng cách nào |
-| OCI manifest digest | Image manifest/index cụ thể nào? | Tag có thể trỏ sang digest khác |
-| Provenance attestation | Artifact được tạo ở đâu, khi nào, từ inputs nào? | Cần xác minh signer/identity và predicate |
-| SBOM | Những component nào có trong artifact? | Không tự chứng minh nguồn gốc build hoặc độ an toàn |
+| Git commit SHA | Which source tree was checked out? | Does not indicate whether the pipeline built successfully or which artifacts were produced |
+| Branch/tag | What is the development stream or release label? | Mutable; not immutable like a commit SHA |
+| Pipeline run ID | Which CI execution? | CI-system-specific; needs instance/project alongside it |
+| Job ID / attempt | Which specific job/attempt within the run? | A run can have multiple jobs/attempts |
+| Build ID | Organizational build identifier | Requires uniqueness and clear mapping |
+| Package coordinates | Package name/group/version/architecture | Does not prove bytes or source revision |
+| SHA-256 digest | Which exact byte content? | Does not independently prove who built it or how |
+| OCI manifest digest | Which exact image manifest/index? | Tags can point to a different digest |
+| Provenance attestation | Where, when, and from what inputs was the artifact built? | Requires verifying signer/identity and predicate |
+| SBOM | Which components are inside the artifact? | Does not independently prove build origin or safety |
 
-Một build có thể tái sử dụng cùng commit nhưng tạo byte khác vì dependency, timestamp, build environment hoặc nondeterministic behavior. Commit SHA không thay cho artifact digest.
+A build can reuse the same commit yet produce different bytes due to dependencies, timestamps, build environments, or nondeterministic behavior. A commit SHA does not substitute for an artifact digest.
 
-### 2.2. Quan hệ một-nhiều
+### 2.2. One-to-Many Relationships
 
-Không thiết kế dữ liệu theo giả định một commit luôn tạo một artifact:
+Do not design data schemas assuming one commit always produces one artifact:
 
-- Một commit có thể tạo binary Linux, Windows, macOS, container image và SBOM.
-- Một pipeline run có thể build nhiều service.
-- Một artifact có thể được promote qua dev, staging và production mà không rebuild.
-- Một version có thể có nhiều build attempt; chỉ một attempt được chọn làm release.
-- Một digest có thể được publish ở nhiều repository/mirror nhưng nội dung phải giống nhau.
+- One commit can produce Linux, Windows, and macOS binaries, container images, and SBOMs.
+- One pipeline run can build multiple services.
+- One artifact can be promoted across dev, staging, and production without rebuilding.
+- One version can have multiple build attempts; only one attempt is selected as the release.
+- One digest can be published to multiple repositories/mirrors, but content must remain identical.
 
-Manifest phải có danh sách artifacts thay vì chỉ một filename. Tách release version khỏi pipeline run ID và build attempt để không làm mất lịch sử.
+Manifests must contain an `artifacts` list instead of a single filename. Separate release versions from pipeline run IDs and build attempts so history is never lost.
 
-## 3. Chuẩn hóa thông tin source và pipeline
+## 3. Standardizing Source and Pipeline Information
 
-### 3.1. Source identity
+### 3.1. Source Identity
 
-Mỗi build cần ghi ít nhất:
+Each build must record at least:
 
-| Trường | Ví dụ | Lý do |
+| Field | Example | Reason |
 | --- | --- | --- |
-| Repository URL | https://git.example.internal/platform/payments-api.git | Xác định project nguồn |
-| Commit SHA | 4d3c2b1... | Source revision bất biến |
-| Ref | refs/tags/v3.8.2 | Context release/branch |
-| Branch | release/3.8 | Nhánh tại thời điểm build |
-| Pull request/change ID | PR-1842 | Truy vết review/change |
-| Dirty state | false | Xác nhận workspace không có thay đổi ngoài commit |
-| Submodule revisions | Mapping path → commit | Tránh bỏ sót source phụ |
+| Repository URL | `https://git.example.internal/platform/payments-api.git` | Identifies source project |
+| Commit SHA | `4d3c2b1...` | Immutable source revision |
+| Ref | `refs/tags/v3.8.2` | Release/branch context |
+| Branch | `release/3.8` | Branch at build time |
+| Pull request/change ID | `PR-1842` | Review/change traceability |
+| Dirty state | `false` | Confirms workspace has no uncommitted changes |
+| Submodule revisions | Path → commit mapping | Avoids missing secondary sources |
 
-Không chỉ ghi branch hoặc tag. Branch/tag có thể được di chuyển sau build. Commit SHA là giá trị cần dùng để chỉ source tree cụ thể; nếu có submodule hoặc Git LFS, ghi thêm revision/object identity theo policy.
+Do not record only a branch or tag. Branches/tags can be moved post-build. The commit SHA is the required value identifying a specific source tree; if submodules or Git LFS are used, record their revisions/object identities per policy.
 
-CI nên kiểm tra workspace sạch trước khi build. Nếu pipeline inject file hoặc patch ngoài Git, ghi rõ những input đó trong provenance/build manifest.
+CI should verify a clean workspace before building. If the pipeline injects files or patches outside Git, explicitly record those inputs in provenance/build manifests.
 
-### 3.2. Pipeline identity
+### 3.2. Pipeline Identity
 
-Ghi thông tin xác định lần chạy:
+Record information identifying the execution:
 
-- CI provider và base URL của instance.
+- CI provider and instance base URL.
 - Organization/group/project/repository identity.
 - Pipeline/workflow run ID.
-- Run attempt hoặc retry number.
-- Job/stage ID và tên job build.
-- Trigger source: push, tag, pull request, schedule hoặc manual.
-- Actor/invoker identity nếu policy cho phép lưu.
-- Started/finished timestamp theo UTC.
-- Run URL để mở log và execution detail.
+- Run attempt or retry number.
+- Job/stage ID and build job name.
+- Trigger source: push, tag, pull request, schedule, or manual.
+- Actor/invoker identity if policy permits storing it.
+- Started/finished timestamps in UTC.
+- Run URL to open logs and execution details.
 
-Một con số run ID đơn lẻ có thể trùng giữa hai project hoặc Git server. Luôn kết hợp CI instance + project identity + run ID + attempt.
+A standalone numeric run ID can collide across two projects or Git servers. Always combine CI instance + project identity + run ID + attempt.
 
-### 3.3. Builder và build configuration
+### 3.3. Builder and Build Configuration
 
-Ghi rõ môi trường thực thi có ảnh hưởng đến kết quả:
+Explicitly record execution environment details affecting output:
 
-- Builder identity, runner image hoặc container image digest.
-- OS, architecture và toolchain/compiler versions.
-- Workflow file path và workflow/config commit.
+- Builder identity, runner image, or container image digest.
+- OS, architecture, and toolchain/compiler versions.
+- Workflow file path and workflow/config commit.
 - Build command/target/profile.
 - Relevant build parameters.
-- Dependency lockfile revision và dependency resolution result.
-- Trusted signing identity nếu có bước ký.
+- Dependency lockfile revision and dependency resolution result.
+- Trusted signing identity if a signing step exists.
 
-Tránh lưu secret, token, private key hoặc giá trị credential trong manifest. Nếu build parameter chứa thông tin nhạy cảm, chỉ ghi tên parameter hoặc reference an toàn thay vì giá trị bí mật.
+Avoid storing secrets, tokens, private keys, or credential values in manifests. If a build parameter holds sensitive data, record only the parameter name or a safe reference instead of the secret value.
 
-## 4. Artifact identity: coordinates kết hợp digest
+## 4. Artifact Identity: Coordinates Combined with Digests
 
-### 4.1. Package coordinates mô tả vị trí logic
+### 4.1. Package Coordinates Describe Logical Location
 
-Nexus lưu artifact theo format-specific identity:
+Nexus stores artifacts by format-specific identities:
 
-| Format | Identity thường dùng | Ví dụ |
+| Format | Commonly Used Identity | Example |
 | --- | --- | --- |
-| Maven | groupId, artifactId, version, classifier, extension | com.acme:payments-api:3.8.2:jar |
-| npm | package name và version | @acme/payments-api@3.8.2 |
-| NuGet | package ID và version | Acme.Payments.Api 3.8.2 |
-| PyPI | normalized project name và version | acme-payments-api 3.8.2 |
-| Raw | repository path và filename theo quy ước | acme/payments-api/3.8.2/linux-x64/app.tar.gz |
-| Docker/OCI | registry/repository và tag | nexus.example.internal/docker-release/acme/payments-api:3.8.2 |
+| Maven | `groupId`, `artifactId`, `version`, `classifier`, `extension` | `com.acme:payments-api:3.8.2:jar` |
+| npm | package name and version | `@acme/payments-api@3.8.2` |
+| NuGet | package ID and version | `Acme.Payments.Api 3.8.2` |
+| PyPI | normalized project name and version | `acme-payments-api 3.8.2` |
+| Raw | repository path and filename by convention | `acme/payments-api/3.8.2/linux-x64/app.tar.gz` |
+| Docker/OCI | registry/repository and tag | `nexus.example.internal/docker-release/acme/payments-api:3.8.2` |
 
-Coordinates hữu ích để tìm package nhưng một version có thể bị publish lại hoặc repository có thể được cấu hình cho overwrite. Không dùng coordinates làm bằng chứng byte không thay đổi.
+Coordinates are useful for locating packages, but a version can be republished or a repository configured to allow overwrites. Do not use coordinates as proof of immutable bytes.
 
-### 4.2. Digest xác định nội dung
+### 4.2. Digests Identify Content
 
-Tính SHA-256 của từng file đã build:
+Compute SHA-256 for each built file:
 
 ```bash
 sha256sum dist/payments-api-linux-amd64.tar.gz
 sha256sum dist/payments-api-windows-amd64.zip
 ```
 
-Ví dụ lưu:
+Storage example:
 
 ```text
 sha256:9d6f...64-hex-characters...a102
 ```
 
-Digest phải được tính trên đúng file sẽ publish. Nếu pipeline nén, ký, thêm metadata hoặc repack sau khi tính hash, cần tính lại digest của output cuối cùng. Không dùng digest của thư mục staging thay cho digest từng artifact.
+Digests must be computed on the exact files to be published. If the pipeline compresses, signs, adds metadata, or repacks after hashing, recompute the digest of the final output. Never use a staging directory digest in place of individual artifact digests.
 
-Với Docker/OCI, image tag chỉ là reference mutable. Lấy digest của manifest hoặc image index sau push và dùng digest đó để triển khai/đối chiếu:
+With Docker/OCI, image tags are only mutable references. Capture the manifest or image index digest after pushing and use that digest for deployment/verification:
 
 ```bash
 docker build -t nexus.example.internal/docker-release/acme/payments-api:3.8.2 .
@@ -171,13 +171,13 @@ docker push nexus.example.internal/docker-release/acme/payments-api:3.8.2
 docker buildx imagetools inspect nexus.example.internal/docker-release/acme/payments-api:3.8.2
 ```
 
-Lệnh inspect cần trả digest manifest/index của image đã push. Lưu digest chính xác trong release manifest; nếu có multi-platform image, phân biệt index digest và platform-specific manifest digest.
+The inspect command must return the manifest/index digest of the pushed image. Save the exact digest in the release manifest; for multi-platform images, distinguish the index digest from platform-specific manifest digests.
 
-## 5. Build manifest liên kết commit, pipeline và artifact
+## 5. Build Manifests Linking Commits, Pipelines, and Artifacts
 
-Manifest là file metadata do pipeline tạo. Có thể lưu cạnh artifact trong Raw hosted repository hoặc như một artifact riêng trong cùng release. Không nhầm manifest nội bộ với SLSA provenance đã ký.
+A manifest is a pipeline-generated metadata file. It can be stored alongside artifacts in a Raw hosted repository or as a separate artifact in the same release. Do not confuse an internal manifest with signed SLSA provenance.
 
-### 5.1. Ví dụ manifest
+### 5.1. Manifest Example
 
 ```json
 {
@@ -242,34 +242,34 @@ Manifest là file metadata do pipeline tạo. Có thể lưu cạnh artifact tro
 }
 ```
 
-Giá trị digest, commit, run ID và URL là ví dụ. Pipeline phải thay bằng dữ liệu thực tế; digest placeholder không hợp lệ để xác minh artifact.
+Digests, commits, run IDs, and URLs are examples. Pipelines must substitute real data; placeholder digests are invalid for artifact verification.
 
-### 5.2. Quy tắc schema
+### 5.2. Schema Rules
 
-- Version schema độc lập với product version: tăng schemaVersion khi format manifest thay đổi.
-- Dùng timestamp UTC ISO 8601; không ghi giờ local thiếu timezone.
-- Dùng string cho ID có thể chứa số 0 đầu hoặc format đặc biệt.
-- Dùng relative artifact path cùng repository ID, hoặc URL đầy đủ theo policy; tránh URL phụ thuộc session.
-- Ghi digest algorithm rõ ràng; không chỉ lưu chuỗi hex không biết thuật toán.
-- Danh sách artifacts có thể có nhiều OS/architecture/classifier.
-- Không nhúng credential hoặc secret trong repository URL, run URL hay environment dump.
-- Manifest chỉ mô tả quan hệ; nếu cần chứng minh nguồn gốc mật mã, ký nó hoặc dùng attestation chuẩn.
+- Version the schema independently of product versions: increment `schemaVersion` when the manifest format changes.
+- Use UTC ISO 8601 timestamps; never record local time without a timezone.
+- Use strings for IDs that may have leading zeros or special formats.
+- Use relative artifact paths with repository ID, or full URLs per policy; avoid session-dependent URLs.
+- Record digest algorithms explicitly; never store bare hex strings without knowing the algorithm.
+- The `artifacts` list can cover multiple OSes/architectures/classifiers.
+- Never embed credentials or secrets in repository URLs, run URLs, or environment dumps.
+- A manifest merely describes relationships; if cryptographic proof of origin is needed, sign it or use standard attestations.
 
-## 6. Provenance và SBOM: bổ sung bằng chứng về cách tạo
+## 6. Provenance and SBOM: Additional Evidence of How Artifacts Were Built
 
-### 6.1. Manifest và provenance khác nhau
+### 6.1. Manifests and Provenance Differ
 
-Manifest là dữ liệu do pipeline hoặc release tooling tạo theo schema tổ chức. Provenance theo chuẩn là attestation có cấu trúc, gắn subject digest với build definition và run details. Một provenance đáng tin cần được tạo bởi build platform/identity có thể xác minh và được ký hoặc bảo vệ theo mô hình trust thích hợp.
+A manifest is data produced by a pipeline or release tooling using an organizational schema. Standards-based provenance is a structured attestation binding a subject digest to a build definition and run details. Trustworthy provenance must be generated by a verifiable build platform/identity and signed or protected under an appropriate trust model.
 
-SLSA Provenance v1 định nghĩa:
+SLSA Provenance v1 defines:
 
-- subject: artifact đầu ra và digest.
-- buildDefinition: build type, external parameters và resolved dependencies.
-- runDetails: builder, metadata của lần chạy và byproducts hữu ích.
+- `subject`: output artifacts and digests.
+- `buildDefinition`: build type, external parameters, and resolved dependencies.
+- `runDetails`: builder, run metadata, and useful byproducts.
 
-Mục tiêu là để consumer kiểm tra artifact được tạo ở đâu, khi nào, từ source/dependencies nào và theo build process nào. Xem [SLSA Build Provenance v1](https://slsa.dev/spec/v1.2/provenance).
+The goal is for consumers to verify where, when, from which source/dependencies, and by what build process an artifact was created. See [SLSA Build Provenance v1](https://slsa.dev/spec/v1.2/provenance).
 
-### 6.2. Ví dụ provenance rút gọn
+### 6.2. Abbreviated Provenance Example
 
 ```json
 {
@@ -313,25 +313,25 @@ Mục tiêu là để consumer kiểm tra artifact được tạo ở đâu, khi
 }
 ```
 
-Đây là ví dụ rút gọn để minh họa liên kết. Trong triển khai thật phải tuân thủ đầy đủ schema, predicate, parsing rules và trust model của SLSA/in-toto; không tự nhận đạt SLSA Build Level chỉ vì file JSON có cấu trúc tương tự.
+This is an abbreviated example illustrating linkages. Real implementations must fully comply with SLSA/in-toto schemas, predicates, parsing rules, and trust models; do not claim a SLSA Build Level solely because a JSON file resembles the structure.
 
 ### 6.3. SBOM
 
-SBOM mô tả component/dependency có trong sản phẩm. Có thể tạo SPDX hoặc CycloneDX, sau đó ghi:
+An SBOM describes components/dependencies contained in a product. You can generate SPDX or CycloneDX and record:
 
-- File SBOM và SHA-256.
-- Tool/version tạo SBOM.
-- Thời điểm tạo và build ID.
-- Artifact subject mà SBOM mô tả.
-- Relationship giữa SBOM digest và binary/image digest.
+- SBOM file and SHA-256.
+- Tool/version that generated the SBOM.
+- Creation timestamp and build ID.
+- Artifact subject described by the SBOM.
+- Relationship between SBOM digest and binary/image digest.
 
-SBOM phải được tạo từ build output/dependency resolution phù hợp. SBOM tạo từ manifest source trước build không nhất thiết phản ánh chính xác nội dung cuối cùng.
+SBOMs should be generated from appropriate build outputs/dependency resolutions. An SBOM generated solely from source manifests prior to building does not necessarily reflect final content accurately.
 
-## 7. Tổ chức artifact và metadata trong Nexus
+## 7. Organizing Artifacts and Metadata in Nexus
 
-### 7.1. Versioned path và release bundle
+### 7.1. Versioned Paths and Release Bundles
 
-Với Raw hosted repository, có thể tổ chức:
+With a Raw hosted repository, you can organize:
 
 ```text
 raw-releases/
@@ -351,21 +351,21 @@ raw-releases/
             release-notes.md
 ```
 
-Với Maven/npm/NuGet, package được publish qua native client theo coordinates của format. Manifest, SBOM và provenance có thể được lưu như file Raw theo cùng release hoặc dưới dạng asset/classifier nếu ecosystem và quy ước nội bộ hỗ trợ. Không giả định mọi format cho phép upload file metadata tùy ý vào package path.
+For Maven/npm/NuGet, packages are published via native clients according to format coordinates. Manifests, SBOMs, and provenance can be stored as Raw files under the same release or as assets/classifiers if supported by the ecosystem and internal convention. Do not assume every format allows uploading arbitrary metadata files into package paths.
 
-### 7.2. Đường dẫn không nên chứa toàn bộ metadata
+### 7.2. Paths Should Not Hold All Metadata
 
-Path nên ổn định và có thể đọc:
+Paths should be stable and readable:
 
 ```text
 <team>/<product>/<channel>/<version>/<platform>/<filename>
 ```
 
-Không nhồi commit SHA, pipeline URL và hàng chục field vào path. Lưu các trường đó trong manifest/provenance; path giữ vai trò định vị artifact. Versioned path nên bất biến sau khi release được xác nhận.
+Do not cram commit SHAs, pipeline URLs, and dozens of fields into paths. Store those fields inside manifests/provenance; paths serve to locate artifacts. Versioned paths should become immutable once the release is verified.
 
-### 7.3. Nexus API và native client
+### 7.3. Nexus APIs and Native Clients
 
-Với Raw hosted, có thể upload file qua HTTP PUT:
+For Raw hosted, files can be uploaded via HTTP PUT:
 
 ```bash
 curl --fail-with-body --show-error --silent \
@@ -374,9 +374,9 @@ curl --fail-with-body --show-error --silent \
   "https://nexus.example.internal/repository/raw-releases/acme/payments-api/stable/3.8.2/metadata/build-manifest.json"
 ```
 
-Với Maven/npm/NuGet/Docker, dùng Maven deploy, npm publish, dotnet nuget push hoặc Docker/OCI push theo format. Tránh upload trực tiếp vào blob store hoặc ghi file ngoài API vì sẽ bỏ qua metadata, checksum, transaction và cơ chế quản lý repository.
+For Maven/npm/NuGet/Docker, use Maven deploy, npm publish, `dotnet nuget push`, or Docker/OCI push per format. Avoid uploading directly to blob stores or writing files outside APIs, as this bypasses metadata, checksums, transactions, and repository management mechanisms.
 
-Có thể dùng Components API để liệt kê component theo repository và Assets API để xem asset của component. REST API cụ thể khác theo format và phiên bản; lấy OpenAPI/Swagger từ instance trước khi tự động hóa:
+The Components API can list components by repository and the Assets API can inspect component assets. Exact REST APIs differ by format and version; obtain OpenAPI/Swagger from your instance before automating:
 
 ```text
 GET /service/rest/v1/components?repository=<repository-name>
@@ -384,26 +384,26 @@ GET /service/rest/v1/assets?repository=<repository-name>
 GET /service/rest/swagger.json
 ```
 
-Với pagination, tiếp tục theo continuation token do API trả về. Không giả định một response chứa toàn bộ release history.
+For pagination, follow the `continuationToken` returned by the API. Do not assume a single response contains the entire release history.
 
-## 8. Pipeline: build, hash, publish, verify, promote
+## 8. Pipeline: Build, Hash, Publish, Verify, Promote
 
-### 8.1. Các giai đoạn đề xuất
+### 8.1. Recommended Stages
 
-1. Checkout commit cố định; ghi repository/ref/commit và kiểm tra workspace sạch.
-2. Resolve dependencies từ Nexus group/proxy được quản lý; giữ lockfile.
-3. Build trong runner/toolchain được pin bằng version hoặc image digest.
-4. Tạo artifact và SBOM; không sửa artifact sau bước hash nếu chưa tính lại.
-5. Tính digest/size cho từng output.
-6. Tạo build manifest và provenance; ký attestation nếu pipeline/trust platform hỗ trợ.
-7. Publish artifact và metadata vào Nexus hosted/versioned path.
-8. Tải lại/đọc metadata từ Nexus; tính digest lần nữa và so với build output.
-9. Scan/test/approval và ghi kết quả vào release record.
-10. Promote cùng artifact/digest sang release channel hoặc deploy bằng digest đã xác minh.
+1. Check out a pinned commit; record repository/ref/commit and verify a clean workspace.
+2. Resolve dependencies from a managed Nexus group/proxy; keep lockfiles.
+3. Build in a runner/toolchain pinned by version or image digest.
+4. Produce artifacts and SBOM; do not modify artifacts after hashing without recomputing.
+5. Compute digest/size for each output.
+6. Generate build manifest and provenance; sign attestations if supported by the pipeline/trust platform.
+7. Publish artifacts and metadata to a Nexus hosted/versioned path.
+8. Re-download/read metadata from Nexus; recompute digests and compare against build outputs.
+9. Scan/test/approve and record results in the release record.
+10. Promote the exact artifact/digest to the release channel or deploy by verified digest.
 
-### 8.2. Ví dụ pipeline bằng shell trung tính
+### 8.2. Platform-Neutral Shell Pipeline Example
 
-Ví dụ sau giả định CI runner đã inject biến môi trường từ secret manager: NEXUS_URL, NEXUS_USER, NEXUS_PASSWORD, PRODUCT, VERSION, CI_INSTANCE, CI_PROJECT, CI_RUN_ID, CI_RUN_ATTEMPT và CI_RUN_URL. Các lệnh build phụ thuộc dự án. Token chỉ được cấp cho protected release job.
+The following example assumes the CI runner injected environment variables from a secret manager: `NEXUS_URL`, `NEXUS_USER`, `NEXUS_PASSWORD`, `PRODUCT`, `VERSION`, `CI_INSTANCE`, `CI_PROJECT`, `CI_RUN_ID`, `CI_RUN_ATTEMPT`, and `CI_RUN_URL`. Build commands depend on the project. Tokens are granted only to protected release jobs.
 
 ```bash
 set -euo pipefail
@@ -466,172 +466,172 @@ DOWNLOADED_SHA256="$(sha256sum dist/downloaded.tar.gz | cut -d ' ' -f 1)"
 test "$DOWNLOADED_SHA256" = "$ARTIFACT_SHA256"
 ```
 
-Đây là ví dụ học tập dùng Raw hosted. Kiểm tra cú pháp JSON/YAML, biến môi trường, path và lệnh build trong CI thực tế. Pipeline cần bổ sung SBOM/provenance/signature, scan/approval và artifact formats tương ứng. Nếu source checkout không có tag exact, xử lý ref theo policy thay vì để command thất bại khó hiểu. Không bật secret cho job chạy từ pull request không tin cậy.
+This is a learning example using Raw hosted. Verify JSON/YAML syntax, environment variables, paths, and build commands in actual CI. Pipelines need to add SBOM/provenance/signatures, scans/approvals, and matching artifact formats. If a source checkout lacks an exact tag, handle `ref` per policy instead of letting commands fail cryptically. Never enable secrets on jobs running from untrusted pull requests.
 
-### 8.3. Attestation trong GitHub Actions
+### 8.3. Attestations in GitHub Actions
 
-Nếu dùng GitHub Actions, có thể bổ sung artifact attestation sau build. Action hiện hành là actions/attest; binary cần permission id-token: write và attestations: write, cùng subject-path trỏ tới output. Khả năng sử dụng với private repository phụ thuộc GitHub plan. Attestation được lưu trên GitHub; nếu consumer ở Nexus cần tìm thấy, publish thêm provenance file hoặc metadata reference cùng release và ghi URL attestation trong manifest. Xem [GitHub artifact attestations](https://docs.github.com/en/actions/how-tos/secure-your-work/use-artifact-attestations/use-artifact-attestations).
+When using GitHub Actions, artifact attestations can be added after building. The current action is `actions/attest`; binaries need `id-token: write` and `attestations: write` permissions, with `subject-path` pointing to outputs. Availability for private repositories depends on the GitHub plan. Attestations are stored on GitHub; if consumers on Nexus need to locate them, also publish provenance files or metadata references alongside the release and record attestation URLs in the manifest. See [GitHub artifact attestations](https://docs.github.com/en/actions/how-tos/secure-your-work/use-artifact-attestations/use-artifact-attestations).
 
-### 8.4. Kiểm soát secret của pipeline
+### 8.4. Controlling Pipeline Secrets
 
-- Chỉ protected release branch/tag mới nhận publisher secret.
-- Pull request từ fork/untrusted source chỉ được build/test, không được publish.
-- Consumer credential chỉ có read; publisher credential có quyền write đúng hosted repository.
-- Không in command line chứa password, header Authorization hoặc secret environment.
-- Dùng token có thời hạn/rotation và audit theo service account.
-- Tách signing identity khỏi Nexus upload identity; người có quyền upload không tự động có quyền ký provenance.
+- Only protected release branches/tags receive publisher secrets.
+- Pull requests from forks/untrusted sources only build/test, never publish.
+- Consumer credentials have read only; publisher credentials have write only on the required hosted repository.
+- Never print command lines containing passwords, Authorization headers, or secret environments.
+- Use expiring/rotated tokens and audit by service account.
+- Separate signing identities from Nexus upload identities; someone allowed to upload does not automatically have permission to sign provenance.
 
-## 9. Ghi nhận scan, approval và promotion
+## 9. Recording Scans, Approvals, and Promotions
 
-Artifact chỉ nên được release khi digest đã build, scan và approve là cùng một digest.
+Artifacts should only be released when the built, scanned, and approved digests are the exact same digest.
 
-### 9.1. Release record
+### 9.1. Release Record
 
-Ngoài build manifest, lưu một release record có:
+In addition to the build manifest, store a release record containing:
 
-| Trường | Mục đích |
+| Field | Purpose |
 | --- | --- |
-| Release ID/version | Nhận diện release nghiệp vụ |
-| Source commit | Truy về Git |
-| Pipeline run/attempt | Mở đúng CI execution |
-| Artifact digest | Chốt đúng bytes được phê duyệt |
-| Nexus repository/path/component URL | Tải và kiểm tra artifact |
-| Provenance reference/digest | Xác minh nguồn gốc |
-| SBOM reference/digest | Phân tích dependency |
-| Scan engine/policy/result | Biết kết quả bảo mật áp dụng |
-| Approval identity/time | Audit quyết định phát hành |
-| Deployment environment/time | Truy về nơi đã triển khai |
+| Release ID/version | Identifies business release |
+| Source commit | Traces back to Git |
+| Pipeline run/attempt | Opens exact CI execution |
+| Artifact digest | Locks exact approved bytes |
+| Nexus repository/path/component URL | Downloads and checks artifact |
+| Provenance reference/digest | Verifies origin |
+| SBOM reference/digest | Analyzes dependencies |
+| Scan engine/policy/result | Identifies applied security checks |
+| Approval identity/time | Audits release decision |
+| Deployment environment/time | Traces where deployed |
 
-Nếu artifact được promote giữa repository hoặc môi trường, copy/promote cùng bytes và so digest sau khi promote. Không rebuild chỉ để đưa cùng version sang production nếu không có lý do; rebuild có thể tạo digest khác.
+If an artifact is promoted across repositories or environments, copy/promote the exact bytes and compare digests after promotion. Do not rebuild merely to move the same version to production without a valid reason; rebuilding can yield a different digest.
 
-### 9.2. Deployment theo digest
+### 9.2. Deploying by Digest
 
-Với OCI image, dùng digest đã approve:
+For OCI images, use the approved digest:
 
 ```text
 nexus.example.internal/docker-release/acme/payments-api@sha256:<manifest-digest>
 ```
 
-Tag hữu ích cho con người, nhưng deployment spec nên pin digest khi cần bảo đảm đúng image đã scan. Với file installer/binary, release record ghi SHA-256 và consumer kiểm tra trước khi chạy.
+Tags are useful for humans, but deployment specs should pin digests when ensuring the exact scanned image is required. For installer/binary files, the release record logs the SHA-256 and consumers check it before execution.
 
-## 10. Truy vấn và điều tra theo hai chiều
+## 10. Bidirectional Querying and Investigation
 
-### 10.1. Từ commit đến artifact
+### 10.1. From Commit to Artifact
 
-1. Tìm pipeline run theo repository + commit SHA.
-2. Mở run/attempt và xác định job build đã thành công.
-3. Đọc build manifest/provenance để lấy artifact name, digest và repository/path.
-4. Truy vấn Nexus theo coordinates/component/path.
-5. Tải artifact và tính digest.
-6. So với digest trong manifest/provenance.
-7. Kiểm tra scan/approval/deployment record theo cùng digest.
+1. Find the pipeline run by repository + commit SHA.
+2. Open the run/attempt and locate the successful build job.
+3. Read the build manifest/provenance to get artifact names, digests, and repository/path.
+4. Query Nexus by coordinates/component/path.
+5. Download the artifact and compute its digest.
+6. Compare against the digest in the manifest/provenance.
+7. Inspect scan/approval/deployment records for that same digest.
 
-### 10.2. Từ artifact/digest về commit
+### 10.2. From Artifact/Digest Back to Commit
 
-1. Lấy SHA-256/OCI digest của file/image.
-2. Tìm manifest/provenance có subject digest trùng.
-3. Xác minh chữ ký/attestation và issuer/builder identity.
-4. Đọc source repository + commit SHA và CI run ID.
-5. Mở pipeline run để xem log, workflow revision và dependency inputs.
-6. Xác định release/deployment khác đã dùng cùng digest.
+1. Obtain the SHA-256/OCI digest of the file/image.
+2. Locate the manifest/provenance with a matching subject digest.
+3. Verify signatures/attestations and issuer/builder identity.
+4. Read source repository + commit SHA and CI run ID.
+5. Open the pipeline run to inspect logs, workflow revision, and dependency inputs.
+6. Identify other releases/deployments that used the same digest.
 
-### 10.3. Không truy vết chỉ bằng filename hoặc tag
+### 10.3. Do Not Trace Solely by Filename or Tag
 
-Hai artifact khác nhau có thể cùng filename ở hai release; image tag có thể đổi digest; nhiều pipeline run có thể tạo cùng version string. Query nên dựa trên digest hoặc kết hợp đầy đủ package coordinates + repository + version + build ID.
+Two different artifacts can share the same filename across two releases; image tags can change digests; multiple pipeline runs can generate the same version string. Queries should rely on digests or the full combination of package coordinates + repository + version + build ID.
 
-Nexus Components/Assets API có thể giúp tìm component/asset trong repository; pipeline manifest là nơi liên kết component với commit/pipeline nếu tổ chức không có provenance catalog riêng. Đừng giả định Nexus tự biết Git commit của mọi file được upload.
+Nexus Components/Assets APIs can locate components/assets inside repositories; pipeline manifests connect components back to commits/pipelines if the organization has no separate provenance catalog. Never assume Nexus automatically knows the Git commit for every uploaded file.
 
-## 11. Kiểm soát thay đổi và tính bất biến
+## 11. Change Control and Immutability
 
-- Không overwrite artifact stable ở cùng version/path.
-- Dùng build attempt/build ID khác khi cần lưu nhiều lần build.
-- Không tái sử dụng version sau khi release đã promote.
-- Dùng checksum để phát hiện file bị thay đổi.
-- Giới hạn quyền edit/delete; giữ audit log.
-- Tách pointer mutable như latest/current khỏi release path immutable.
+- Never overwrite stable artifacts at the same version/path.
+- Use distinct build attempts/build IDs when storing multiple builds.
+- Never reuse versions after a release has been promoted.
+- Use checksums to detect modified files.
+- Restrict edit/delete permissions; retain audit logs.
+- Separate mutable pointers like `latest`/`current` from immutable release paths.
 
-Nếu phải hỗ trợ mutable tag, ghi rõ nó là pointer. Release record phải trỏ tới digest bất biến, không dựa vào tag mutable.
+If mutable tags must be supported, clearly document them as pointers. Release records must point to immutable digests, not mutable tags.
 
-### 11.1. Rebuild và reproducibility
+### 11.1. Rebuilds and Reproducibility
 
-Cùng source commit không bảo đảm cùng output bytes. Để tăng khả năng tái lập:
+The same source commit does not guarantee the same output bytes. To improve reproducibility:
 
-- Pin toolchain và builder image bằng digest.
-- Pin dependency versions và giữ lockfile.
-- Giữ build scripts/workflow trong version control.
-- Ghi input artifacts và digest của chúng.
-- Chuẩn hóa timestamp/locale/path nếu build tool hỗ trợ reproducible output.
-- Lưu build log/config digest phục vụ điều tra.
+- Pin toolchains and builder images by digest.
+- Pin dependency versions and keep lockfiles.
+- Keep build scripts/workflows under version control.
+- Record input artifacts and their digests.
+- Normalize timestamps/locales/paths if supported by build tools.
+- Store build log/config digests for investigation.
 
-Nếu rebuild cùng commit tạo digest khác, không tự động kết luận có tấn công. So sánh builder, dependencies, environment, timestamp, generated metadata và input artifacts; ghi nguyên nhân khác biệt.
+If rebuilding the same commit produces a different digest, do not automatically conclude an attack occurred. Compare builders, dependencies, environments, timestamps, generated metadata, and input artifacts; document the cause of divergence.
 
-## 12. Bảo mật và phân quyền metadata
+## 12. Security and Access Control for Metadata
 
-Manifest, provenance và SBOM có thể tiết lộ project name, internal host, dependency versions, source revision và cấu trúc build. Không phải mọi metadata đều public.
+Manifests, provenance, and SBOMs can reveal project names, internal hosts, dependency versions, source revisions, and build layouts. Not all metadata is public.
 
-Thiết kế:
+Design:
 
-- Public downloads chỉ chứa metadata đã được duyệt công khai.
-- Provenance nội bộ và build logs có thể đặt trong private repository.
-- Không nhúng URL chứa username/password/token.
-- Dùng HTTPS và xác minh certificate.
-- Cấp publisher quyền add/edit trong namespace/repository cần thiết.
-- Cấp consumer read cho nhóm cần thiết.
-- Signing key được bảo vệ riêng, không lưu trong Nexus repository.
-- Kiểm tra SBOM/provenance trước khi publish, tránh đưa secret hoặc internal path nhạy cảm.
+- Public downloads contain only metadata approved for public release.
+- Internal provenance and build logs can reside in private repositories.
+- Never embed URLs containing usernames/passwords/tokens.
+- Use HTTPS and verify certificates.
+- Grant publishers add/edit permissions within required namespaces/repositories.
+- Grant consumers read access for required groups.
+- Protect signing keys separately; never store them in Nexus repositories.
+- Inspect SBOMs/provenance before publishing to avoid leaking secrets or sensitive internal paths.
 
-Nexus lưu và phân phối metadata theo repository permission. Quyền tải artifact và quyền truy cập Git/CI run logs có thể khác nhau; bảo đảm consumer có đường truy cập phù hợp hoặc cung cấp bản provenance public đã được làm sạch.
+Nexus stores and distributes metadata according to repository permissions. Permissions to download artifacts and permissions to access Git/CI run logs may differ; ensure consumers have appropriate access paths or provide sanitized public provenance.
 
-## 13. Bài thực hành: truy vết một release từ commit tới Nexus
+## 13. Lab Exercise: Tracing a Release from Commit to Nexus
 
-**Bối cảnh lab:** Service payments-api được build từ tag v3.8.2. Pipeline tạo Raw archive Linux và SBOM; Nexus có Raw hosted repository raw-releases. Mục tiêu là đi từ commit tới file trong Nexus và từ digest của file quay lại đúng pipeline run.
+**Lab scenario:** Service `payments-api` is built from tag `v3.8.2`. The pipeline produces a Linux Raw archive and SBOM; Nexus has Raw hosted repository `raw-releases`. The goal is to trace from commit to the file in Nexus and from the file's digest back to the exact pipeline run.
 
-### Thực hiện
+### Execution
 
-1. **Chọn source:** xác định Git repository, tag, commit SHA và kiểm tra workspace sạch.
-2. **Xác định pipeline:** ghi CI instance/project, run ID, attempt, job name và URL.
-3. **Pin builder:** ghi runner/OS/architecture/toolchain và builder image digest nếu có.
-4. **Build:** tạo archive release trong staging directory; ghi build start/finish time UTC.
-5. **Tạo SBOM:** xuất SPDX hoặc CycloneDX; lưu tool/version và source input.
-6. **Tính digest:** tính SHA-256 cho archive, SBOM và mọi artifact đầu ra.
-7. **Tạo manifest:** liên kết product/version, commit/ref, pipeline/run attempt, builder, artifact path, digest, size và lockfile digest.
-8. **Tạo provenance:** nếu build platform hỗ trợ, tạo SLSA/in-toto provenance và ký/attest bằng identity được tin cậy.
-9. **Publish:** upload archive, manifest, SBOM, provenance và checksum vào cùng versioned path của Raw hosted. Không dùng admin credential.
-10. **Verify:** tải lại từng file từ Nexus, tính hash và so với manifest.
-11. **Record release:** ghi Nexus URL, digest, scan result, approval identity và release ID.
-12. **Reverse lookup:** bắt đầu từ digest archive, tìm manifest/provenance và mở đúng pipeline run.
-13. **Tamper test:** trong repository lab, thay file hoặc tạo file khác cùng filename; xác nhận digest mismatch bị phát hiện.
-14. **Promotion test:** promote/copy artifact sang release repository và kiểm tra digest vẫn giữ nguyên.
-15. **Runbook:** ghi cách tìm theo commit, run ID, package coordinates, filename và digest.
+1. **Select source:** identify Git repository, tag, commit SHA, and verify a clean workspace.
+2. **Identify pipeline:** record CI instance/project, run ID, attempt, job name, and URL.
+3. **Pin builder:** record runner/OS/architecture/toolchain and builder image digest if applicable.
+4. **Build:** produce release archive in a staging directory; record UTC build start/finish times.
+5. **Generate SBOM:** export SPDX or CycloneDX; record tool/version and source inputs.
+6. **Compute digests:** compute SHA-256 for the archive, SBOM, and all output artifacts.
+7. **Create manifest:** link product/version, commit/ref, pipeline/run attempt, builder, artifact paths, digests, sizes, and lockfile digest.
+8. **Generate provenance:** if supported by your build platform, generate SLSA/in-toto provenance and sign/attest with a trusted identity.
+9. **Publish:** upload archive, manifest, SBOM, provenance, and checksums to the same versioned path in Raw hosted. Do not use admin credentials.
+10. **Verify:** re-download each file from Nexus, compute hashes, and compare against the manifest.
+11. **Record release:** record Nexus URL, digest, scan results, approval identity, and release ID.
+12. **Reverse lookup:** start from the archive digest, find the manifest/provenance, and open the exact pipeline run.
+13. **Tamper test:** in a lab repository, replace a file or create a different file with the same filename; confirm the digest mismatch is detected.
+14. **Promotion test:** promote/copy the artifact to a release repository and verify the digest stays unchanged.
+15. **Runbook:** document how to search by commit, run ID, package coordinates, filename, and digest.
 
-### Phiếu nghiệm thu
+### Acceptance Sheet
 
-| Mã | Điều kiện PASS | Bằng chứng |
+| Code | PASS Condition | Evidence |
 | --- | --- | --- |
-| TRACE-01 | Git source identity có repository + commit SHA | Build manifest |
-| TRACE-02 | Pipeline identity có instance/project/run/attempt | Build manifest và run URL |
-| TRACE-03 | Builder/toolchain được ghi nhận | Provenance/manifest |
-| TRACE-04 | Artifact có SHA-256 hoặc OCI digest | Digest inventory |
-| TRACE-05 | Manifest liên kết source, pipeline và artifact | JSON manifest |
-| TRACE-06 | SBOM gắn với đúng artifact digest | SBOM + manifest |
-| TRACE-07 | Provenance có subject digest và build/run details | Attestation |
-| TRACE-08 | Artifact và metadata đã publish vào Nexus | Repository URL/component/asset |
-| TRACE-09 | Download từ Nexus có hash trùng build output | Verify log |
-| TRACE-10 | Tìm ngược digest ra commit và pipeline run | Reverse lookup evidence |
-| TRACE-11 | Promotion không đổi artifact digest | Before/after digest |
-| TRACE-12 | Tamper test bị phát hiện | Hash mismatch test |
-| TRACE-13 | Publisher/consumer/signing identity tách quyền | Role/secret review |
+| TRACE-01 | Git source identity has repository + commit SHA | Build manifest |
+| TRACE-02 | Pipeline identity has instance/project/run/attempt | Build manifest and run URL |
+| TRACE-03 | Builder/toolchain recorded | Provenance/manifest |
+| TRACE-04 | Artifact has SHA-256 or OCI digest | Digest inventory |
+| TRACE-05 | Manifest links source, pipeline, and artifacts | JSON manifest |
+| TRACE-06 | SBOM bound to exact artifact digest | SBOM + manifest |
+| TRACE-07 | Provenance has subject digest and build/run details | Attestation |
+| TRACE-08 | Artifacts and metadata published to Nexus | Repository URL/component/assets |
+| TRACE-09 | Download from Nexus matches build output hash | Verify log |
+| TRACE-10 | Reverse lookup from digest finds commit and pipeline run | Reverse lookup evidence |
+| TRACE-11 | Promotion does not alter artifact digest | Before/after digests |
+| TRACE-12 | Tamper test detected | Hash mismatch test |
+| TRACE-13 | Publisher/consumer/signing identities separated | Role/secret review |
 
-**Câu hỏi tự kiểm tra:** Vì sao commit SHA không đủ nhận diện artifact? Pipeline run ID cần những thành phần nào để duy nhất? Package coordinates khác digest ở đâu? Manifest khác provenance đã ký thế nào? SBOM trả lời câu hỏi gì và không chứng minh điều gì? Vì sao image nên deploy bằng digest thay vì tag mutable? Làm sao truy ngược từ file trong Nexus về commit? Tại sao phải kiểm tra digest sau promotion? Khi nào metadata truy vết cần đặt trong repository private?
+**Self-check questions:** Why is a commit SHA insufficient to identify an artifact? Which components does a pipeline run ID need to be unique? How do package coordinates differ from digests? How does a manifest differ from signed provenance? What questions does an SBOM answer and what does it not prove? Why should images deploy by digest instead of mutable tags? How do you trace backward from a file in Nexus to a commit? Why must digests be verified after promotion? When should traceability metadata be placed in a private repository?
 
-Người học đạt yêu cầu khi có thể bắt đầu từ commit hoặc artifact digest, tìm được pipeline run tương ứng, tải đúng artifact từ Nexus, xác minh digest và cung cấp provenance/SBOM/release record đủ cho audit hoặc incident response.
+Learners pass when they can start from either a commit or an artifact digest, find the corresponding pipeline run, download the exact artifact from Nexus, verify the digest, and provide provenance/SBOM/release records sufficient for auditing or incident response.
 
-## 14. Tài liệu tham khảo chính thức
+## 14. Official References
 
-- [Sonatype — REST API](https://help.sonatype.com/en/rest-apis.html): OpenAPI/Swagger và API quản lý component/asset theo phiên bản Nexus.
-- [Sonatype — Components API](https://help.sonatype.com/en/components-api.html): truy vấn component và asset trong repository.
-- [Sonatype — Raw Repositories](https://help.sonatype.com/en/raw-repositories.html): lưu trữ và upload/download file tùy ý qua Raw hosted.
-- [SLSA — Build Provenance v1](https://slsa.dev/spec/v1.2/provenance): predicate provenance mô tả build definition, resolved dependencies và run details.
-- [SLSA — Terminology](https://slsa.dev/spec/v1.2/terminology): source, build, package, distribution và provenance.
-- [GitHub Docs — Using artifact attestations](https://docs.github.com/en/actions/how-tos/secure-your-work/use-artifact-attestations/use-artifact-attestations): tạo build provenance attestation trong GitHub Actions.
-- [GitHub — actions/attest](https://github.com/actions/attest): action tạo attestation gắn subject digest với predicate theo in-toto.
+- [Sonatype — REST API](https://help.sonatype.com/en/rest-apis.html): OpenAPI/Swagger and APIs for managing components/assets by Nexus version.
+- [Sonatype — Components API](https://help.sonatype.com/en/components-api.html): querying components and assets in repositories.
+- [Sonatype — Raw Repositories](https://help.sonatype.com/en/raw-repositories.html): storing and uploading/downloading arbitrary files via Raw hosted.
+- [SLSA — Build Provenance v1](https://slsa.dev/spec/v1.2/provenance): provenance predicate describing build definitions, resolved dependencies, and run details.
+- [SLSA — Terminology](https://slsa.dev/spec/v1.2/terminology): source, build, package, distribution, and provenance.
+- [GitHub Docs — Using artifact attestations](https://docs.github.com/en/actions/how-tos/secure-your-work/use-artifact-attestations/use-artifact-attestations): generating build provenance attestations in GitHub Actions.
+- [GitHub — actions/attest](https://github.com/actions/attest): action generating attestations binding subject digests to in-toto predicates.

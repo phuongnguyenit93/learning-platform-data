@@ -1,14 +1,14 @@
-# Nguy cơ tải quan hệ ngoài thời điểm dự kiến
+# Risk of Loading Relationships at Unexpected Times
 
-Trong MyBatis, một lệnh gọi Mapper có thể trả về đối tượng mà một số quan hệ vẫn chưa được nạp. Khi chương trình truy cập các thuộc tính đó, MyBatis mới thực hiện câu SQL tương ứng. Đây là cơ chế tải trì hoãn (*lazy loading*) của quan hệ dùng nested select.
+In MyBatis, a Mapper call can return an object where some relationships are not yet loaded. When the program accesses those properties, MyBatis executes the corresponding SQL statement. This is the deferred-loading (*lazy loading*) mechanism for relationships using nested select.
 
-Cơ chế này hữu ích khi quan hệ có thể không được sử dụng. Tuy nhiên, nó cũng làm thời điểm chạy SQL lệch khỏi thời điểm gọi Mapper: một dòng ghi log, quá trình chuyển đối tượng thành JSON hoặc thao tác xem biến trong debugger có thể trở thành nơi phát sinh truy vấn.
+This mechanism is useful when a relationship might go unused. However, it also shifts SQL execution timing away from the Mapper call site: a log line, JSON serialization, or inspecting a variable in a debugger can become the place where queries are triggered.
 
-Trong chương **Quan hệ dữ liệu** của module **MYBATIS**, mục tiêu của bài này là nhận biết các điểm kích hoạt ngoài dự kiến và thiết kế cách tải dữ liệu có thể quan sát, kiểm thử và kiểm soát trong ứng dụng Java.
+In the **Data Relationships** chapter of the **MYBATIS** module, the goal of this lesson is to identify unexpected trigger points and design data loading that can be observed, tested, and controlled in Java applications.
 
-## 1. Một đối tượng được trả về chưa chắc đã chứa đủ dữ liệu
+## 1. A Returned Object Does Not Necessarily Hold All Data Yet
 
-Giả sử ứng dụng có đơn hàng và khách hàng:
+Suppose the application has orders and customers:
 
 ```java
 public class Order {
@@ -51,7 +51,7 @@ public class Order {
 }
 ```
 
-Lớp `Customer` là JavaBean có các thuộc tính `id`, `name` cùng getter và setter. Mapper ánh xạ quan hệ bằng nested select:
+`Customer` is a JavaBean with `id` and `name` properties plus getters and setters. The Mapper maps the relationship using nested select:
 
 ```xml
 <mapper namespace="com.example.order.OrderMapper">
@@ -86,7 +86,7 @@ Lớp `Customer` là JavaBean có các thuộc tính `id`, `name` cùng getter v
 </mapper>
 ```
 
-Interface Java tương ứng:
+Corresponding Java interface:
 
 ```java
 public interface OrderMapper {
@@ -96,43 +96,43 @@ public interface OrderMapper {
 }
 ```
 
-`select="selectCustomerById"` tham chiếu statement trong cùng namespace. Giá trị `customer_id` lấy từ hàng kết quả của đơn hàng được dùng làm tham số cho truy vấn khách hàng.
+`select="selectCustomerById"` references a statement in the same namespace. The `customer_id` value from the order result row is used as the parameter for the customer query.
 
-Với quan hệ này, luồng xử lý có thể diễn ra như sau:
+With this relationship, execution can proceed as follows:
 
 ```java
 Order order = mapper.selectById(100L);
 
-// Các cột này đã nằm trong kết quả truy vấn đơn hàng.
+// These columns are already in the order query result.
 Long orderId = order.getId();
 String number = order.getOrderNumber();
 
-// Điểm này có thể chạy SELECT customers.
+// This point may run SELECT customers.
 String customerName = order.getCustomer().getName();
 ```
 
-MyBatis gắn cơ chế tải trì hoãn vào đối tượng trả về thông qua proxy. Đối tượng vẫn được sử dụng theo kiểu `Order`, nhưng một lời gọi phương thức có thể làm MyBatis nạp quan hệ trước khi trả kết quả.
+MyBatis attaches deferred loading to the returned object via a proxy. The object is still used as type `Order`, yet a method call can cause MyBatis to load the relationship before returning a result.
 
-Không nên suy luận rằng `customer` bằng `null` trước khi gọi getter, hoặc có thể kiểm tra trạng thái chưa nạp bằng `getCustomer() == null`. Chính phép kiểm tra qua getter đã có thể kích hoạt việc tải.
+Do not assume `customer` is `null` before calling the getter, or that you can check unloaded state via `getCustomer() == null`. The check through the getter itself can trigger loading.
 
-### Phạm vi của cơ chế
+### Scope of the Mechanism
 
-Ở ví dụ này, khả năng tải trì hoãn đến từ `association` có `select`. `collection` dùng nested select cũng có vấn đề tương tự.
+In this example, deferred loading comes from `association` with `select`. `collection` using nested select has the same concern.
 
-Nếu dữ liệu quan hệ được lấy ngay bằng một câu JOIN rồi ánh xạ bằng nested results, các hàng quan hệ đã đi qua JDBC trong câu SQL ban đầu. Thêm ý tưởng “lazy” vào thiết kế đối tượng không làm các hàng JOIN đó được tải ở một thời điểm khác. Cần phân biệt chiến lược lấy dữ liệu với cách tổ chức đối tượng Java.
+If relationship data is fetched immediately via a JOIN and mapped with nested results, the related rows already came over JDBC in the initial SQL statement. Adding a "lazy" notion to the object design does not make those JOIN rows load at another time. Distinguish data-fetching strategy from Java object organization.
 
-## 2. Những cấu hình quyết định phạm vi kích hoạt
+## 2. Settings That Govern Trigger Scope
 
-Ba thiết lập cần đọc cùng nhau là:
+Three settings (and relationship configuration) should be read together:
 
-| Thiết lập | Ý nghĩa cần quan tâm |
+| Setting | What matters |
 | --- | --- |
-| `lazyLoadingEnabled` | Bật hoặc tắt lazy loading ở mức cấu hình chung. |
-| `fetchType` trên `association` hoặc `collection` | Chọn `lazy` hoặc `eager` cho quan hệ dùng nested select, ghi đè lựa chọn chung cho quan hệ đó. |
-| `aggressiveLazyLoading` | Khi bật, việc gọi phương thức trên đối tượng có thể làm nạp mọi quan hệ trì hoãn của đối tượng. Khi tắt, MyBatis có thể tải theo thuộc tính được truy cập, trừ các phương thức kích hoạt được cấu hình riêng. |
-| `lazyLoadTriggerMethods` | Danh sách tên phương thức mà khi được gọi sẽ kích hoạt việc tải các quan hệ trì hoãn. |
+| `lazyLoadingEnabled` | Enables or disables lazy loading at the global configuration level. |
+| `fetchType` on `association` or `collection` | Chooses `lazy` or `eager` for a nested select relationship, overriding the global choice for that relationship. |
+| `aggressiveLazyLoading` | When enabled, calling any method on the object can trigger loading of all deferred relationships on that object. When disabled, MyBatis can load per accessed property, except for separately configured trigger methods. |
+| `lazyLoadTriggerMethods` | List of method names that trigger loading of deferred relationships when invoked. |
 
-Ví dụ cấu hình để phân tích hành vi một cách rõ ràng:
+Example configuration for analyzing behavior clearly:
 
 ```xml
 <configuration>
@@ -145,26 +145,26 @@ Ví dụ cấu hình để phân tích hành vi một cách rõ ràng:
 </configuration>
 ```
 
-Đây là lựa chọn minh họa được khai báo tường minh. Khi làm việc trên dự án thực tế, hãy kiểm tra cấu hình thực sự đang được nạp và phiên bản MyBatis đang sử dụng.
+This is an illustrative choice declared explicitly. On a real project, check the actual configuration being loaded and the MyBatis version in use.
 
-Với cấu hình trên, `aggressiveLazyLoading=false` không có nghĩa là chỉ getter của quan hệ mới có thể chạy SQL. `toString()`, `equals()` hoặc `hashCode()` vẫn có thể là điểm kích hoạt vì nằm trong `lazyLoadTriggerMethods`.
+With the configuration above, `aggressiveLazyLoading=false` does not mean only the relationship getter can run SQL. `toString()`, `equals()`, or `hashCode()` can still act as triggers because they appear in `lazyLoadTriggerMethods`.
 
-Ngoài ra, nếu một phương thức do ứng dụng viết tự gọi `getCustomer()`, nó vẫn có thể kích hoạt tải khách hàng ngay cả khi tên phương thức đó không nằm trong danh sách trigger.
+Furthermore, if an application-defined method calls `getCustomer()` internally, it can still trigger customer loading even if that method's name is not in the trigger list.
 
-Các cấu hình này điều khiển cách proxy tải dữ liệu. Chúng không thay thế việc thiết kế ranh giới dữ liệu và không đảm bảo rằng mọi thư viện đều chỉ truy cập các thuộc tính mong muốn.
+These settings control how the proxy loads data. They do not replace designing data boundaries and do not guarantee that every library only touches expected properties.
 
-## 3. Những điểm thường làm quan hệ được nạp bất ngờ
+## 3. Places That Frequently Load Relationships Unexpectedly
 
-### 3.1. Ghi log đối tượng
+### 3.1. Logging Objects
 
 ```java
 Order order = mapper.selectById(100L);
 log.info("Loaded order: {}", order);
 ```
 
-Logger thường cần biểu diễn đối tượng thành chuỗi khi thực sự ghi bản tin. Nếu `toString` là trigger, thao tác đó có thể tải các quan hệ còn chờ.
+A logger typically needs to convert the object to a string when actually writing a log message. If `toString` is a trigger, that operation can load pending relationships.
 
-Ngay cả khi bỏ `toString` khỏi danh sách trigger, cách triển khai `toString()` của lớp vẫn quan trọng:
+Even if `toString` is removed from the trigger list, the class's `toString()` implementation still matters:
 
 ```java
 @Override
@@ -174,17 +174,17 @@ public String toString() {
 }
 ```
 
-Phương thức trên trực tiếp gọi getter quan hệ. Khi được thực thi, nó vẫn có thể phát sinh truy vấn.
+The method above calls the relationship getter directly. When executed, it can still emit a query.
 
-Một dạng khác còn dễ bị bỏ sót hơn:
+An even subtler pattern:
 
 ```java
 log.debug("Customer name: {}", order.getCustomer().getName());
 ```
 
-Đối số Java được tính trước khi gọi `debug`. Vì vậy, getter vẫn được thực thi khi mức DEBUG bị tắt. Cú pháp log có placeholder chỉ tránh một số chi phí định dạng; nó không trì hoãn việc tính đối số Java thông thường.
+Java arguments are evaluated before calling `debug`. Thus the getter still executes even when DEBUG level is disabled. Placeholder log syntax only avoids some formatting cost; it does not defer normal Java argument evaluation.
 
-Nếu mục tiêu chỉ là xác nhận đơn hàng đã được đọc, hãy log những giá trị đã có:
+If the goal is merely confirming the order was read, log values already present:
 
 ```java
 log.info("Loaded order id={}, number={}, customerId={}",
@@ -193,9 +193,9 @@ log.info("Loaded order id={}, number={}, customerId={}",
     order.getCustomerId());
 ```
 
-Cách log này phù hợp khi các thuộc tính vô hướng trên đã được nạp và cấu hình proxy không bật chế độ tải mọi quan hệ khi gọi bất kỳ phương thức nào.
+This logging style works cleanly when those scalar properties are already loaded and the proxy configuration does not enable loading all relationships on any method call.
 
-### 3.2. Chuyển đối tượng sang JSON
+### 3.2. Converting Objects to JSON
 
 ```java
 @GetMapping("/orders/{id}")
@@ -204,44 +204,44 @@ public Order getOrder(@PathVariable long id) {
 }
 ```
 
-Một bộ tuần tự hóa JSON có thể tìm và gọi các getter để tạo response. Khi tới `getCustomer()`, nó có thể phát sinh truy vấn.
+A JSON serializer can discover and call getters to construct the response. When it reaches `getCustomer()`, it can trigger a query.
 
-Các hệ quả thường gặp:
+Common consequences:
 
-- SQL chạy sau khi phương thức service đã trả về.
-- Một endpoint chỉ định lấy thông tin đơn hàng lại đọc cả dữ liệu khách hàng.
-- Thêm một thuộc tính vào response có thể làm số truy vấn tăng.
-- Quan hệ hai chiều có thể gây vòng lặp khi tuần tự hóa, ngoài vấn đề tải dữ liệu.
-- Lỗi truy vấn có thể xuất hiện trong giai đoạn ghi HTTP response.
+- SQL executes after the service method has returned.
+- An endpoint intended only for order info ends up reading customer data as well.
+- Adding a property to the response can increase query count.
+- Bidirectional relationships can cause serialization cycles in addition to data-loading issues.
+- Query errors can surface during HTTP response writing.
 
-Hành vi cụ thể phụ thuộc thư viện và cấu hình tuần tự hóa. Điều cần kiểm soát là không để hình dạng response vô tình quyết định cách truy cập cơ sở dữ liệu.
+Exact behavior depends on the serialization library and configuration. What must be controlled is not letting response shape accidentally dictate database access patterns.
 
-### 3.3. So sánh, băm và đưa vào collection
+### 3.3. Equality, Hashing, and Placing into Collections
 
 ```java
 Set<Order> orders = new HashSet<>();
 orders.add(order);
 ```
 
-`HashSet` cần tính `hashCode()`. Nếu phương thức này là trigger, việc thêm phần tử có thể nạp quan hệ.
+`HashSet` needs to compute `hashCode()`. If that method is a trigger, adding the element can load relationships.
 
-Tương tự, `contains()`, `equals()` hoặc một thao tác loại trùng có thể làm SQL xuất hiện ở nơi không có lời gọi Mapper rõ ràng.
+Similarly, `contains()`, `equals()`, or a deduplication operation can cause SQL to run where no explicit Mapper call exists.
 
-Nếu dùng Lombok hoặc công cụ sinh code, hãy xem cấu trúc `equals`, `hashCode` và `toString` được sinh. Việc đưa quan hệ vào các phương thức này có thể tạo thêm truy vấn, vòng lặp hoặc chi phí lớn. Loại quan hệ khỏi code được sinh giúp tránh việc duyệt trực tiếp quan hệ, nhưng vẫn cần kiểm tra danh sách phương thức kích hoạt của MyBatis.
+If using Lombok or code generators, inspect how `equals`, `hashCode`, and `toString` are generated. Including relationships in those methods can cause extra queries, cycles, or heavy overhead. Excluding relationships from generated code avoids traversing relationships directly, though you still need to check MyBatis's trigger method list.
 
-### 3.4. Debugger và công cụ quan sát
+### 3.4. Debuggers and Inspection Tools
 
-IDE có thể tự hiển thị đối tượng qua `toString()`, hoặc đánh giá một biểu thức do người dùng chọn. Nếu biểu thức đó truy cập getter quan hệ, dữ liệu có thể được nạp trong lúc dừng chương trình.
+An IDE can automatically render objects via `toString()`, or evaluate a user-selected expression. If that expression touches a relationship getter, data can load while the program is paused.
 
-Vì vậy, “chỉ thấy truy vấn khi debug” là một dấu hiệu hữu ích. Trong tình huống này:
+Therefore, "only seeing queries while debugging" is a useful clue. In this situation:
 
-1. Tắt chế độ tự đánh giá `toString` hoặc getter liên quan nếu IDE hỗ trợ.
-2. Chạy lại tình huống không gắn debugger.
-3. Đối chiếu log SQL với vị trí chương trình thực sự truy cập quan hệ.
+1. Disable automatic `toString` or getter evaluation if your IDE supports it.
+2. Rerun the scenario without a debugger attached.
+3. Correlate SQL logs with where the program actually accesses the relationship.
 
-Quan sát đối tượng không phải lúc nào cũng là thao tác thụ động.
+Inspecting an object is not always a passive operation.
 
-### 3.5. Ánh xạ DTO, template và xử lý stream
+### 3.5. DTO Mapping, Templates, and Stream Processing
 
 ```java
 List<String> customerNames = orders.stream()
@@ -249,13 +249,13 @@ List<String> customerNames = orders.stream()
     .toList();
 ```
 
-Đoạn code trông như xử lý bộ nhớ nhưng có thể chạy nhiều câu SELECT. Các công cụ ánh xạ DTO hoặc template cũng có thể gọi getter tương tự.
+Code that looks like pure in-memory processing can execute many SELECT statements. DTO mappers or templates can similarly invoke getters.
 
-Việc đặt code vào một lambda không làm nó mất khả năng truy cập cơ sở dữ liệu. Với stream, cần chú ý thời điểm terminal operation thực thi; đó mới là lúc các getter trong pipeline được gọi.
+Placing code inside a lambda does not take away its ability to hit the database. With streams, pay attention to when the terminal operation runs; that is when getters in the pipeline are called.
 
-## 4. Ranh giới giao dịch có thể không trùng ranh giới tải dữ liệu
+## 4. Transaction Boundaries May Not Match Data-Loading Boundaries
 
-Xét service đọc đơn hàng trong một giao dịch rồi trả đối tượng ra ngoài:
+Consider a service reading an order inside a transaction and returning the object outside:
 
 ```java
 @Transactional(readOnly = true)
@@ -264,53 +264,53 @@ public Order findById(long id) {
 }
 ```
 
-Giả sử lời gọi đi qua Spring proxy để giao dịch thực sự được mở. Quan hệ `customer` chưa được truy cập trong phương thức.
+Assume the call goes through a Spring proxy so the transaction is genuinely opened. The `customer` relationship has not been accessed inside the method.
 
-Một dòng thời gian có thể là:
+A possible timeline:
 
-| Thời điểm | Sự kiện |
+| Time | Event |
 | --- | --- |
-| T1 | Spring mở giao dịch cho service. |
-| T2 | Mapper chạy truy vấn lấy đơn hàng. |
-| T3 | Service trả đối tượng, giao dịch kết thúc. |
-| T4 | Bộ tuần tự hóa gọi `getCustomer()`. |
-| T5 | MyBatis tìm cách thực hiện truy vấn khách hàng. |
+| T1 | Spring opens a transaction for the service. |
+| T2 | Mapper runs the query fetching the order. |
+| T3 | Service returns the object; transaction ends. |
+| T4 | Serializer calls `getCustomer()`. |
+| T5 | MyBatis attempts to execute the customer query. |
 
-Không nên mặc định rằng T5 chắc chắn thất bại ngay vì session ban đầu đã đóng. Trong MyBatis, bộ tải quan hệ có thể tạo executor và sử dụng kết nối khác khi executor cũ không còn dùng được hoặc khi điều kiện thực thi đòi hỏi như vậy, nếu môi trường và DataSource cho phép.
+Do not assume T5 is guaranteed to fail immediately just because the initial session closed. In MyBatis, the relationship loader can create an executor and acquire another connection when the old executor is no longer usable or when execution conditions allow, if the environment and DataSource permit.
 
-Ngược lại, cũng không được mặc định rằng T5 luôn thành công. Nó còn phụ thuộc cấu hình môi trường, kết nối, transaction factory và trạng thái tài nguyên. Kết luận thiết kế cần nhớ là: **đối tượng đã ra khỏi service không đảm bảo rằng mọi lần truy cập tiếp theo đều chỉ xử lý bộ nhớ**.
+Conversely, do not assume T5 always succeeds either. It depends on environment configuration, connections, transaction factory, and resource state. The design takeaway to remember is: **an object leaving the service does not guarantee all subsequent accesses are pure in-memory operations**.
 
-Nếu truy vấn sau chạy bằng một kết nối khác, nó không tự động tham gia vào giao dịch đã kết thúc ở T3. `readOnly=true` trên phương thức service cũng không mở rộng thời gian sống của giao dịch để bao phủ mọi truy cập sau này.
+If the later query runs on another connection, it does not automatically join the transaction that ended at T3. Nor does `readOnly=true` on the service method extend transaction lifetime to cover later accesses.
 
-### Dữ liệu có thể được nhìn thấy ở hai thời điểm khác nhau
+### Data Can Be Observed at Two Different Points in Time
 
-Ví dụ:
+For example:
 
-1. T2 đọc đơn hàng có `customer_id=7`.
-2. Một giao dịch khác đổi tên khách hàng 7.
-3. T5 mới đọc thông tin khách hàng 7.
+1. T2 reads an order with `customer_id=7`.
+2. Another transaction updates customer 7's name.
+3. T5 reads customer 7's details.
 
-Đối tượng trả về có thể kết hợp trạng thái đơn hàng ở T2 với trạng thái khách hàng ở T5. Đây có thể là hành vi chấp nhận được với một màn hình, nhưng cũng có thể vi phạm yêu cầu nghiệp vụ.
+The returned object may combine the order state at T2 with the customer state at T5. That may be acceptable for one screen, or it may violate business requirements.
 
-Nếu cần tính nhất quán, cần chủ động nạp dữ liệu trong phạm vi giao dịch phù hợp. Kết quả cụ thể còn phụ thuộc mức cô lập, loại truy vấn và cơ sở dữ liệu; việc chỉ đặt hai SELECT trong cùng một phương thức không tự nó chứng minh rằng cả hai cùng thấy một snapshot.
+If consistency is required, intentionally load data within an appropriate transaction scope. Exact behavior also depends on isolation levels, query types, and database; placing two SELECTs inside one method does not by itself prove both saw the same snapshot.
 
-### Không chuyển proxy trì hoãn sang luồng khác
+### Do Not Pass Deferred Proxies to Another Thread
 
-Tránh đẩy đối tượng có quan hệ chưa nạp sang `CompletableFuture`, tác vụ nền hoặc hàng đợi nội bộ rồi truy cập getter tại đó.
+Avoid passing objects with unloaded relationships to `CompletableFuture`, background tasks, or internal queues and calling getters there.
 
-`SqlSession` không phải đối tượng dùng chung an toàn giữa các luồng. Ngữ cảnh giao dịch Spring thông thường gắn với luồng thực thi và không tự được truyền sang tác vụ bất đồng bộ. Khả năng MyBatis cố tạo tài nguyên để tải quan hệ sau này không phải là bảo đảm về tính an toàn hay tính nhất quán.
+`SqlSession` is not safe for sharing across threads. Spring transaction contexts are normally bound to the execution thread and do not automatically propagate to async tasks. The fact that MyBatis may try to allocate resources to load relationships later is not a guarantee of thread safety or consistency.
 
-Hãy truyền DTO chứa dữ liệu đã nạp, hoặc truyền ID để tác vụ nền chủ động gọi service truy vấn trong ranh giới tài nguyên của chính nó.
+Pass DTOs containing already-loaded data, or pass IDs so the background task can call a query service within its own resource boundaries.
 
-## 5. Tải trì hoãn có thể biến thành N+1 ở tầng ngoài
+## 5. Deferred Loading Can Turn Into N+1 in Outer Layers
 
-Giả sử một trang có 50 đơn hàng:
+Suppose a page has 50 orders:
 
 ```java
 List<Order> orders = orderMapper.selectPage(offset, pageSize);
 ```
 
-Truy vấn ban đầu lấy danh sách đơn hàng. Sau đó code tạo response đọc khách hàng của từng đơn hàng:
+The initial query fetches the order list. Afterward, response-building code reads the customer of each order:
 
 ```java
 for (Order order : orders) {
@@ -322,19 +322,19 @@ for (Order order : orders) {
 }
 ```
 
-Nếu mỗi lần tải khách hàng phải truy cập cơ sở dữ liệu, tổng số truy vấn có thể là một truy vấn danh sách cộng thêm tối đa một truy vấn cho mỗi đơn hàng.
+If each customer load hits the database, total queries can be one list query plus up to one query per order.
 
-Số truy vấn thực tế không nhất thiết bằng đúng 51. Nhiều đơn hàng có thể trỏ tới cùng khách hàng; local cache, cache cấp hai hoặc dữ liệu đã được nạp có thể làm giảm số lần gửi SQL. Tuy nhiên, không nên dùng số liệu từ cache đang nóng để kết luận rằng thiết kế không có nguy cơ N+1.
+Actual query count does not have to equal exactly 51. Multiple orders may point to the same customer; local cache, second-level cache, or already-loaded data can reduce SQL trips. However, do not use warm-cache numbers to conclude the design has no N+1 risk.
 
-Điểm bất ngờ là N+1 có thể không nằm ở repository. Nó xuất hiện khi controller, serializer hoặc bộ ánh xạ response duyệt danh sách.
+The surprise is that N+1 may not reside in the repository. It emerges when controllers, serializers, or response mappers iterate over the list.
 
-Đổi `fetchType` từ `lazy` sang `eager` trên nested select thường chuyển thời điểm tải quan hệ về lúc đọc kết quả ban đầu. Việc đó không tự gộp các truy vấn thành một JOIN và không tự giải quyết N+1.
+Changing `fetchType` from `lazy` to `eager` on a nested select merely moves relationship loading time to initial result reading. It does not merge queries into a JOIN and does not solve N+1.
 
-## 6. Chọn cách tải theo dữ liệu mà ca sử dụng cần
+## 6. Choosing Loading Approaches Based on Use-Case Data Needs
 
-### 6.1. Dùng projection hoặc DTO để cố định dữ liệu đầu ra
+### 6.1. Use Projections or DTOs to Fix Output Data
 
-Nếu màn hình danh sách luôn cần tên khách hàng, có thể truy vấn trực tiếp các cột đó:
+If a list screen always needs customer names, query those columns directly:
 
 ```java
 public class OrderSummary {
@@ -342,7 +342,7 @@ public class OrderSummary {
     private String orderNumber;
     private String customerName;
 
-    // Getter và setter thông thường.
+    // Standard getters and setters.
 }
 ```
 
@@ -365,13 +365,13 @@ public class OrderSummary {
 </select>
 ```
 
-Cú pháp phân trang trên cần được điều chỉnh theo hệ quản trị cơ sở dữ liệu. DTO chỉ chứa các giá trị được ánh xạ trực tiếp, nên việc đọc `customerName` không cần tải một đối tượng `Customer` khác.
+The pagination syntax above should be adjusted to your DBMS. The DTO holds directly mapped values only, so reading `customerName` does not require loading another `Customer` object.
 
-Với quan hệ một-nhiều, cần thận trọng khi JOIN và phân trang vì nhiều hàng con có thể nhân số hàng của một thực thể cha. Khi đó, có thể phân trang ID của thực thể cha trước rồi tải dữ liệu liên quan theo tập ID.
+With one-to-many relationships, be careful with JOINs and pagination because multiple child rows can multiply rows for a single parent entity. In that case, paginate parent entity IDs first and load related data by ID set.
 
-### 6.2. Nạp tường minh trước khi tạo response
+### 6.2. Load Explicitly Before Building the Response
 
-Một ca xem chi tiết có thể vẫn dùng nested select, nhưng hoàn tất việc đọc và chuyển DTO trong service:
+A detail view may still use nested select, yet finish reading and DTO conversion inside the service:
 
 ```java
 public record OrderDetailResponse(
@@ -391,7 +391,7 @@ public OrderDetailResponse getDetail(long id) {
         throw new OrderNotFoundException(id);
     }
 
-    // Việc tải quan hệ, nếu cần, diễn ra trong ranh giới service.
+    // Relationship loading, if needed, happens inside the service boundary.
     Customer customer = order.getCustomer();
 
     return new OrderDetailResponse(
@@ -402,114 +402,114 @@ public OrderDetailResponse getDetail(long id) {
 }
 ```
 
-Điểm quan trọng không phải chỉ là đã gọi getter một lần. Response trả ra chứa giá trị cần thiết, không giữ tham chiếu tới đối tượng có thể tiếp tục tải quan hệ.
+The key point is not merely having called the getter once. The returned response holds the required values and retains no references to objects that could trigger further relationship loading.
 
-DTO cũng phải được thiết kế theo nguyên tắc này. Một DTO có trường `Order order` hoặc `Customer customer` đang giữ proxy chưa nạp vẫn có thể đưa nguy cơ ra tầng ngoài.
+DTOs must also follow this rule. A DTO with an `Order order` or `Customer customer` field still holding an unloaded proxy can still leak the risk to outer layers.
 
-### 6.3. Tải theo tập khi cần nhiều đối tượng liên quan
+### 6.3. Batch Load When Many Related Objects Are Needed
 
-Với một trang đơn hàng, chiến lược thường phù hợp hơn là:
+For an order page, a better-suited strategy is typically:
 
-1. Đọc trang đơn hàng.
-2. Thu thập tập `customer_id` khác nhau và loại các giá trị không cần truy vấn.
-3. Gọi một statement lấy khách hàng bằng `WHERE id IN (...)`.
-4. Ghép kết quả qua `Map<Long, Customer>`.
-5. Tạo DTO hoàn chỉnh.
+1. Read the page of orders.
+2. Collect the distinct `customer_id` set, filtering out values that do not need querying.
+3. Call one statement fetching customers using `WHERE id IN (...)`.
+4. Match results via `Map<Long, Customer>`.
+5. Construct complete DTOs.
 
-MyBatis không tự biến các nested select trì hoãn thành một truy vấn `IN` như vậy. Ứng dụng cần chủ động viết statement và quy trình ghép dữ liệu.
+MyBatis does not automatically turn deferred nested selects into an `IN` query like this. The application must explicitly write the statement and data-merging logic.
 
-Cần xử lý tập ID rỗng, giới hạn số tham số của cơ sở dữ liệu và kích thước từng đợt truy vấn. Không thay việc tải theo tập bằng cách gọi Mapper một lần cho từng ID rồi đặt tên phương thức là “batch”.
+Handle empty ID sets, database parameter limits, and batch sizes. Do not replace set-based loading by calling a Mapper once per ID and naming the method "batch".
 
-### 6.4. Chỉ dùng lazy loading khi thời điểm truy cập được kiểm soát
+### 6.4. Use Lazy Loading Only When Access Timing Is Controlled
 
-Lazy loading phù hợp hơn khi:
+Lazy loading fits better when:
 
-- Quan hệ có thể không được đọc trong ca sử dụng.
-- Phạm vi sử dụng đối tượng ngắn và rõ ràng.
-- Code biết getter nào có thể thực hiện I/O.
-- Có kiểm thử hoặc quan sát số truy vấn.
-- Đối tượng không được đưa trực tiếp tới serializer hoặc tác vụ nền ngoài kiểm soát.
+- The relationship may genuinely go unread in the use case.
+- Object usage scope is short and well-defined.
+- Code knows which getters can perform I/O.
+- Query counts are tested or monitored.
+- Objects are not passed directly to uncontrolled serializers or background tasks.
 
-Với dữ liệu bắt buộc phải có để hoàn tất response, truy vấn tường minh thường giúp người đọc code dự đoán hành vi dễ hơn.
+For data mandatory to completing a response, explicit queries usually make behavior easier for code readers to predict.
 
-## 7. Kiểm chứng thời điểm phát sinh SQL
+## 7. Verifying When SQL Executes
 
-Không chỉ kiểm tra giá trị trả về. Với một quan hệ trì hoãn, cần kiểm tra cả lúc truy vấn được thực thi.
+Do not test only return values. With a deferred relationship, also verify when queries execute.
 
-### Thiết lập một phép quan sát đơn giản
+### Setting Up a Simple Observation
 
-Dùng môi trường kiểm thử có dữ liệu xác định:
+Use a test environment with deterministic data:
 
-- Một đơn hàng tồn tại và tham chiếu tới một khách hàng tồn tại.
-- Một `SqlSession` mới cho tình huống kiểm tra.
-- Cache cấp hai không ảnh hưởng tình huống, chẳng hạn tắt cache trong cấu hình kiểm thử.
-- Không có code log hoặc debugger tự gọi phương thức kích hoạt.
-- Bộ đếm SQL hoặc log JDBC ghi nhận các câu truy vấn thực sự.
+- An existing order referencing an existing customer.
+- A fresh `SqlSession` for the test scenario.
+- Second-level cache not interfering with the scenario, e.g., cache disabled in test config.
+- No logging code or debugger automatically calling trigger methods.
+- A SQL counter or JDBC log recording actual queries.
 
-Sau đó chia thao tác thành các mốc:
+Then divide operations into checkpoints:
 
 ```java
 try (SqlSession session = sqlSessionFactory.openSession()) {
     OrderMapper mapper = session.getMapper(OrderMapper.class);
 
     Order order = mapper.selectById(100L);
-    // Mốc A: quan sát SQL sau lời gọi Mapper.
+    // Checkpoint A: observe SQL after Mapper call.
 
     Long id = order.getId();
-    // Mốc B: quan sát SQL sau khi đọc thuộc tính vô hướng.
+    // Checkpoint B: observe SQL after reading scalar property.
 
     Customer first = order.getCustomer();
-    // Mốc C: quan sát SQL sau lần đầu truy cập quan hệ.
+    // Checkpoint C: observe SQL after first relationship access.
 
     Customer second = order.getCustomer();
-    // Mốc D: quan sát SQL sau lần truy cập lặp lại.
+    // Checkpoint D: observe SQL after repeated access.
 }
 ```
 
-Với mapping và cấu hình minh họa, dữ liệu hợp lệ và cache không ảnh hưởng, kỳ vọng là truy vấn đơn hàng ở A, chưa thêm truy vấn khách hàng ở B, truy vấn khách hàng ở C, rồi không tải lại cùng quan hệ chỉ vì getter được gọi lần nữa ở D.
+With the illustrative mapping and configuration, valid data, and no cache interference, the expectation is: order query at A, no customer query yet at B, customer query at C, and no reload of the same relationship merely because the getter is called again at D.
 
-Bộ đếm ở mức JDBC hữu ích khi cần biết số lần truy cập cơ sở dữ liệu. Bộ đếm lời gọi Mapper hoặc executor ở một tầng khác có thể bao gồm cả thao tác được cache phục vụ; hãy xác định rõ đang đo điều gì.
+A JDBC-level counter is useful when you need exact database round-trip counts. Mapper or executor call counters at another layer may include operations served by cache; be clear about what you are measuring.
 
-### Kiểm thử cả đường đi HTTP
+### Testing the Entire HTTP Path
 
-Một kiểm thử chỉ gọi service rồi dừng ở đó có thể bỏ qua truy vấn do JSON serialization phát sinh. Để phát hiện vấn đề, hãy kiểm thử đường đi thực sự cần bảo đảm:
+A test that only calls the service and stops there can miss queries triggered by JSON serialization. To catch problems, test the actual path you need to guarantee:
 
-| Tình huống | Điều cần xác nhận |
+| Scenario | What to verify |
 | --- | --- |
-| Đọc danh sách | Số truy vấn không tăng tuyến tính ngoài chủ định khi tăng số đơn hàng. |
-| Ghi log đối tượng | SQL có phát sinh sau khi gọi logger hoặc `toString` không. |
-| Tạo HTTP response | Mọi dữ liệu đã được nạp trước khi tầng ghi response bắt đầu. |
-| Service đã trả về | Truy cập response DTO không cần kết nối cơ sở dữ liệu. |
-| Khách hàng không tồn tại | DTO xử lý quan hệ vắng mặt theo yêu cầu nghiệp vụ. |
-| Tác vụ nền | Tác vụ tự mở ranh giới truy vấn cần thiết, không phụ thuộc proxy được truyền từ request. |
+| Reading a list | Query count does not grow linearly by accident as order count increases. |
+| Logging an object | Does SQL run after calling logger or `toString`? |
+| Building HTTP response | All data is loaded before the response-writing layer starts. |
+| Service has returned | Accessing the response DTO needs no database connection. |
+| Customer does not exist | DTO handles missing relationship per business rules. |
+| Background task | Task opens its own query boundaries rather than relying on request proxies. |
 
-Khi kiểm thử số truy vấn, hãy giữ dữ liệu, cache và phạm vi đo ổn định. Một truy vấn đếm tổng cho phân trang hoặc một truy vấn nghiệp vụ khác cần được phân biệt với truy vấn tải quan hệ.
+When testing query counts, keep data, cache, and measurement scope consistent. A pagination total count query or another business query must be distinguished from relationship-loading queries.
 
-## 8. Chẩn đoán theo triệu chứng
+## 8. Symptom-Based Diagnosis
 
-| Triệu chứng | Hướng kiểm tra |
+| Symptom | Where to check |
 | --- | --- |
-| SQL xuất hiện sau khi service kết thúc | Tìm getter được gọi trong serializer, template hoặc bộ ánh xạ response. |
-| Thêm dòng log làm truy vấn tăng | Kiểm tra đối số log, `toString` và `lazyLoadTriggerMethods`. |
-| Chỉ thấy hành vi khi debug | Kiểm tra tính năng tự đánh giá getter hoặc `toString` của IDE. |
-| Đưa đối tượng vào `HashSet` làm truy vấn chạy | Kiểm tra `hashCode`, `equals` và các phương thức kích hoạt. |
-| Một lần gọi getter làm nhiều quan hệ được nạp | Kiểm tra `aggressiveLazyLoading`, trigger và các lời gọi getter bên trong phương thức. |
-| Trang càng nhiều bản ghi càng nhiều SELECT | Tìm nested select bị gọi theo từng phần tử; đo lại với cache không che khuất hành vi. |
-| Đã đổi sang eager nhưng số SELECT vẫn lớn | Kiểm tra xem chiến lược vẫn là nested select cho từng quan hệ hay đã đổi cách truy vấn. |
-| Dữ liệu quan hệ thay đổi giữa hai lần quan sát | Kiểm tra thời điểm tải, ranh giới giao dịch, mức cô lập và nơi đối tượng được truyền tới. |
+| SQL appears after service finishes | Look for getters called in serializers, templates, or response mappers. |
+| Adding a log line increases query count | Check log arguments, `toString`, and `lazyLoadTriggerMethods`. |
+| Behavior occurs only while debugging | Check IDE auto-evaluation of getters or `toString`. |
+| Putting object in `HashSet` triggers queries | Check `hashCode`, `equals`, and trigger methods. |
+| One getter call loads multiple relationships | Check `aggressiveLazyLoading`, triggers, and internal getter calls inside methods. |
+| Larger pages produce more SELECTs | Look for nested selects invoked per item; re-measure without cache masking behavior. |
+| Switched to eager yet SELECT count stays high | Check whether strategy is still nested select per relationship instead of changing the query approach. |
+| Relationship data changes between two observations | Check load timing, transaction boundaries, isolation levels, and where objects are passed. |
 
-Khi đọc log, hãy gắn truy vấn với request và mốc nghiệp vụ để phân biệt truy vấn chủ định với truy vấn do truy cập thuộc tính. Tránh chẩn đoán bằng cách thêm một dòng log toàn bộ đối tượng, vì chính dòng log đó có thể làm thay đổi hành vi đang quan sát.
+When reading logs, correlate queries with requests and business checkpoints to separate intentional queries from property-access queries. Avoid diagnosing by adding a log line printing the whole object, as that log line itself can alter the behavior under observation.
 
-## 9. Nguyên tắc thiết kế cần giữ
+## 9. Design Principles to Maintain
 
-Một quan hệ khai báo là lazy không phải là quan hệ “không tốn chi phí cho tới khi người dùng yêu cầu”. Nó sẽ được nạp khi chương trình hoặc thư viện chạm vào điểm kích hoạt, kể cả khi người viết ca sử dụng không chủ định truy vấn lúc đó.
+A relationship declared as lazy is not a relationship that "costs nothing until the user asks for it". It will be loaded whenever the program or a library touches a trigger point, even if the use-case author did not intend a query right then.
 
-Để giữ quyền chủ động viết SQL trong ứng dụng Java dùng MyBatis:
+To keep active control over SQL in Java applications using MyBatis:
 
-- Xem getter của đối tượng có quan hệ trì hoãn như một điểm có khả năng thực hiện I/O.
-- Quy định dữ liệu cần thiết cho từng ca sử dụng và nạp dữ liệu trong ranh giới service đã xác định.
-- Trả DTO chứa giá trị đã hoàn chỉnh cho HTTP response, thông điệp hoặc tác vụ nền.
-- Đọc đồng thời mapping quan hệ, cấu hình proxy và code dùng đối tượng.
-- Đo số truy vấn ở đúng phạm vi và kiểm thử cả bước tạo kết quả đầu ra.
+- Treat getters on objects with deferred relationships as potential I/O points.
+- Specify required data per use case and load it within defined service boundaries.
+- Return DTOs holding complete values to HTTP responses, messages, or background jobs.
+- Read relationship mappings, proxy configuration, and consuming code together.
+- Measure query counts at the right scope and test through final output generation.
 
-Khi thời điểm tải được thiết kế rõ ràng, việc ánh xạ đối tượng vẫn thuận tiện, đồng thời số truy vấn, ranh giới giao dịch và dữ liệu được trả ra đều có thể dự đoán.
+When loading timing is designed explicitly, object mapping remains convenient while query counts, transaction boundaries, and returned data stay predictable.

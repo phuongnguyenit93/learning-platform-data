@@ -1,32 +1,32 @@
-# Lab gây tải để quan sát CPU throttling, giới hạn bộ nhớ và trạng thái OOM
+# Lab Generating Load to Observe CPU Throttling, Memory Limits, and OOM States
 
-Trong chương **Bài thực hành tổng hợp và đánh giá năng lực nền tảng**, bài học này hướng dẫn tạo tải có kiểm soát để quan sát cách container bị giới hạn CPU, giới hạn bộ nhớ và phản ứng khi chạm ngưỡng memory limit. Người học sẽ so sánh container không giới hạn với container có CPU quota, đọc số liệu từ Docker và cgroup, tạo một tình huống vượt memory limit trong phạm vi lab, rồi phân biệt OOM kill với các nguyên nhân container dừng khác.
+In the **Comprehensive Hands-On Labs and Fundamental Competency Assessment** chapter, this lesson guides learners through generating controlled load to observe how containers undergo CPU limiting, memory limiting, and behavior upon hitting a memory limit. Learners compare an unconstrained container with a container configured with a CPU quota, read metrics from Docker and cgroups, trigger an out-of-memory limit condition within lab bounds, and distinguish an OOM kill from other causes of container termination.
 
-Module **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** giúp người học hiểu cách container đóng gói và cô lập ứng dụng thông qua image, layers, runtime, namespaces và cgroups, đồng thời phân biệt container với máy ảo. Người học thực hành xây dựng, phân phối và chạy image, quản lý mạng, lưu trữ, tài nguyên, bảo mật và vòng đời triển khai. Lab này tập trung vào cgroups: CPU controller điều tiết thời gian CPU, memory controller giới hạn lượng bộ nhớ, và kernel ghi nhận các sự kiện reclaim/OOM để operator giải thích hành vi của workload.
+The **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** module helps learners understand how containers package and isolate applications through images, layers, runtimes, namespaces, and cgroups, and distinguish containers from virtual machines. Learners practice building, distributing, and running images, as well as managing networking, storage, resources, security, and deployment lifecycles. This lab focuses on cgroups: the CPU controller regulates CPU time, the memory controller caps memory usage, and the kernel records reclaim/OOM events so operators can explain workload behavior.
 
-## 1. Mục tiêu và kết quả cần quan sát
+## 1. Objectives and What to Observe
 
-Sau bài thực hành, người học có thể:
+After completing this lab, learners will be able to:
 
-- Đặt giới hạn CPU và phân biệt CPU quota với CPU shares và CPU affinity.
-- Quan sát CPU throttling qua `docker stats` và cgroup `cpu.stat`.
-- Đặt hard memory limit và hiểu ý nghĩa của memory reservation.
-- Phân biệt memory limit với tổng giới hạn memory-plus-swap.
-- Quan sát memory usage, memory events và OOM kill.
-- Phân biệt trạng thái `OOMKilled`, exit code 137 và các nguyên nhân dừng container khác.
-- So sánh số liệu Docker CLI, `docker inspect` và cgroup filesystem.
-- Thu hồi container, image và tài nguyên lab sau khi ghi nhận kết quả.
+- Set CPU limits and distinguish CPU quota from CPU shares and CPU affinity.
+- Observe CPU throttling via `docker stats` and cgroup `cpu.stat`.
+- Set a hard memory limit and understand the meaning of memory reservation.
+- Distinguish memory limits from combined memory-plus-swap limits.
+- Observe memory usage, memory events, and OOM kills.
+- Distinguish `OOMKilled` status, exit code 137, and other causes of container termination.
+- Compare metrics across the Docker CLI, `docker inspect`, and the cgroup filesystem.
+- Clean up containers, images, and lab resources after recording results.
 
-Lab sử dụng workload ngắn, container riêng và giới hạn tài nguyên nhỏ. Không tạo áp lực bộ nhớ lên toàn host, không cố làm cạn RAM của máy và không dùng container production làm đối tượng thử nghiệm.
+The lab uses short-lived workloads, dedicated containers, and small resource limits. Do not put memory pressure on the entire host, do not attempt to exhaust the machine's RAM, and do not use production containers for testing.
 
-## 2. Cgroups điều khiển tài nguyên container
+## 2. Cgroups Control Container Resources
 
-Container sử dụng các cơ chế kernel Linux như namespaces và cgroups. Namespace cô lập góc nhìn về process, network, mount và các tài nguyên khác; cgroups tổ chức process thành nhóm để theo dõi và áp dụng giới hạn tài nguyên.
+Containers rely on Linux kernel mechanisms such as namespaces and cgroups. Namespaces isolate views of processes, networking, mounts, and other resources; cgroups organize processes into groups to track and enforce resource limits.
 
-Với bài này, hai controller quan trọng là:
+For this lesson, two controllers are key:
 
-- **CPU controller:** quy định lượng thời gian CPU một cgroup có thể sử dụng trong mỗi chu kỳ, hoặc trọng số tương đối khi cạnh tranh CPU.
-- **Memory controller:** theo dõi và giới hạn memory được tính cho cgroup; khi chạm giới hạn, kernel có thể reclaim memory hoặc kích hoạt OOM handling trong cgroup.
+- **CPU controller:** governs how much CPU time a cgroup can consume per period, or its relative weight during CPU contention.
+- **Memory controller:** tracks and limits memory charged to a cgroup; when approaching the limit, the kernel may reclaim memory or trigger OOM handling within the cgroup.
 
 ```mermaid
 flowchart TD
@@ -47,20 +47,20 @@ flowchart TD
     MEM --> METRICS
 ```
 
-Docker CLI là lớp giao diện cấu hình và quan sát. Các giới hạn thực tế được thực thi bởi kernel Linux nơi Docker Engine chạy. Trên Docker Desktop, Linux Engine chạy bên trong VM/WSL2, vì vậy còn có giới hạn CPU/RAM của chính VM. Container limit không thể làm VM có thêm tài nguyên so với mức được cấp cho Docker Desktop.
+The Docker CLI is the configuration and observation interface. Actual limits are enforced by the Linux kernel where Docker Engine runs. On Docker Desktop, the Linux Engine runs inside a VM/WSL2 instance, so CPU/RAM limits on that VM also apply. Container limits cannot give a VM more resources than allocated to Docker Desktop.
 
-## 3. Chuẩn bị môi trường lab
+## 3. Preparing the Lab Environment
 
-### 3.1. Yêu cầu
+### 3.1. Requirements
 
-- Docker Engine hoặc Docker Desktop đang hoạt động.
-- Quyền chạy `docker build`, `docker run`, `docker inspect` và đọc cgroup từ container.
-- Một ít dung lượng để build image lab.
-- Không có workload quan trọng bị ảnh hưởng bởi thử nghiệm.
+- Running Docker Engine or Docker Desktop.
+- Permissions to run `docker build`, `docker run`, `docker inspect`, and read cgroups from containers.
+- Modest disk space to build the lab image.
+- No critical workloads affected by the experiments.
 
-Trên Docker Desktop, mở phần Resources/Settings và kiểm tra CPU/RAM được cấp cho Linux VM. Không giảm RAM VM xuống mức quá thấp để cố tạo OOM; lab sẽ giới hạn memory ở cấp container.
+On Docker Desktop, open Resources/Settings and check the CPU/RAM allocated to the Linux VM. Do not lower VM RAM to artificially induce host OOM; the lab limits memory at the container level.
 
-Kiểm tra Docker context và phiên bản:
+Check Docker context and version:
 
 ```bash
 docker context show
@@ -68,11 +68,11 @@ docker version
 docker info
 ```
 
-Đảm bảo CLI đang nói chuyện với Docker Engine mong muốn, đặc biệt nếu máy có nhiều context hoặc remote engine.
+Confirm the CLI targets the intended Docker Engine, especially if the machine has multiple contexts or remote engines.
 
-### 3.2. Xây dựng image có công cụ stress-ng
+### 3.2. Building an Image with `stress-ng`
 
-Tạo thư mục lab riêng, sau đó tạo Dockerfile:
+Create a dedicated lab directory, then create `Dockerfile`:
 
 ```dockerfile
 FROM alpine:3.21
@@ -82,26 +82,26 @@ RUN apk add --no-cache stress-ng
 ENTRYPOINT ["stress-ng"]
 ```
 
-Build image:
+Build the image:
 
 ```bash
 docker build -t local/resource-lab:1.0 .
 ```
 
-Image này chỉ chứa công cụ tạo tải. `stress-ng` cho phép tạo CPU worker và memory worker với thời lượng hữu hạn. Dùng image riêng giúp cài công cụ trước khi áp dụng giới hạn memory cho container thử nghiệm, tránh để thao tác cài package làm nhiễu số liệu.
+This image contains only the load-generation tool. `stress-ng` lets you spawn CPU workers and memory workers for a finite duration. Using a dedicated image installs the tool before applying memory limits to test containers, avoiding package installation noise in metrics.
 
-Kiểm tra image:
+Inspect the image:
 
 ```bash
 docker image inspect local/resource-lab:1.0 --format '{{.Id}}'
 docker run --rm local/resource-lab:1.0 --version
 ```
 
-## 4. Ghi nhận baseline trước khi giới hạn
+## 4. Recording a Baseline Before Limiting
 
-Baseline là kết quả khi workload chạy mà không áp dụng CPU/memory limit ở cấp container. Nó giúp so sánh tác động của giới hạn.
+A baseline captures workload behavior without container-level CPU/memory limits. It provides a reference for comparing the impact of limits.
 
-Chạy CPU workload ngắn:
+Run a short CPU workload:
 
 ```bash
 docker run -d --name resource-baseline \
@@ -109,7 +109,7 @@ docker run -d --name resource-baseline \
   --cpu 2 --timeout 30s --metrics-brief
 ```
 
-Quan sát:
+Observe:
 
 ```bash
 docker stats resource-baseline
@@ -117,49 +117,49 @@ docker inspect resource-baseline --format '{{.State.Status}} {{.State.ExitCode}}
 docker logs resource-baseline
 ```
 
-`stress-ng --cpu 2` tạo hai CPU worker. Nếu host/VM có đủ CPU và không bị giới hạn ở tầng khác, mức CPU tiêu thụ có thể lớn hơn một core. Kết quả còn phụ thuộc số CPU khả dụng, scheduler và các workload khác.
+`stress-ng --cpu 2` spawns two CPU workers. If the host/VM has sufficient CPUs and no limit is imposed at another layer, CPU consumption can exceed one core. Actual results depend on available CPUs, the scheduler, and concurrent workloads.
 
-Chờ workload kết thúc, sau đó lưu số liệu và xóa container:
+Wait for the workload to finish, record the metrics, and remove the container:
 
 ```bash
 docker wait resource-baseline
 docker rm resource-baseline
 ```
 
-Không dùng một con số CPU baseline làm chuẩn tuyệt đối cho máy khác. Hãy ghi CPU allocation của Docker Desktop/VM, số CPU host, thời gian chạy và điều kiện workload để so sánh có ý nghĩa.
+Do not treat a baseline CPU figure as an absolute standard for another machine. Record Docker Desktop/VM CPU allocation, host CPU count, run duration, and workload conditions for meaningful comparisons.
 
-## 5. Lab A — Quan sát CPU throttling bằng quota
+## 5. Lab A — Observing CPU Throttling with Quotas
 
-### 5.1. CPU quota hoạt động như thế nào?
+### 5.1. How Does CPU Quota Work?
 
-Trên Linux, CPU quota thường được thực thi bởi CFS bandwidth control. Kernel cấp một lượng thời gian CPU (`quota`) trong một chu kỳ (`period`). Khi nhóm process dùng hết quota của chu kỳ, các process có thể bị throttle cho đến chu kỳ tiếp theo.
+On Linux, CPU quotas are typically enforced via CFS bandwidth control. The kernel grants a slice of CPU time (`quota`) within each cycle (`period`). When the process group exhausts the period's quota, processes can be throttled until the next period.
 
-Ví dụ:
+Example:
 
-- `period = 100000` microsecond (100 ms).
-- `quota = 50000` microsecond (50 ms).
-- Tỷ lệ quota tương đương khoảng 0,5 CPU trong dài hạn.
+- `period = 100000` microseconds (100 ms).
+- `quota = 50000` microseconds (50 ms).
+- Effective long-term quota ratio corresponds to roughly 0.5 CPU.
 
-Docker cung cấp cách khai báo đơn giản:
+Docker provides a concise flag:
 
 ```bash
 docker run --cpus=0.5 ...
 ```
 
-`--cpus=0.5` giới hạn tổng thời gian CPU tương đương nửa CPU, không có nghĩa container được ghim vào nửa core vật lý. Scheduler vẫn có thể chạy process trên các CPU khác nhau theo quota và affinity.
+`--cpus=0.5` limits total CPU time equivalent to half a CPU; it does not pin the container to half a physical core. The scheduler can still run processes across different CPUs subject to quota and affinity.
 
-### 5.2. Phân biệt CPU quota, shares và cpuset
+### 5.2. Distinguishing CPU Quota, Shares, and Cpuset
 
-| Thiết lập | Ý nghĩa | Có phải hard CPU time limit? |
+| Setting | Meaning | Hard CPU Time Limit? |
 |---|---|---|
-| `--cpus=0.5` | Giới hạn thời gian CPU tương đương 0,5 CPU | Có |
-| `--cpu-quota` + `--cpu-period` | Cấu hình quota/period trực tiếp | Có |
-| `--cpu-shares` | Trọng số tương đối khi các cgroup cạnh tranh CPU | Không phải hard cap độc lập |
-| `--cpuset-cpus=0,1` | Chỉ cho phép chạy trên CPU được chỉ định | Không; giới hạn tập CPU, không đặt quota thời gian |
+| `--cpus=0.5` | Limits CPU time equivalent to 0.5 CPU | Yes |
+| `--cpu-quota` + `--cpu-period` | Configures quota/period directly | Yes |
+| `--cpu-shares` | Relative weight when cgroups contend for CPU | Not a standalone hard cap |
+| `--cpuset-cpus=0,1` | Permits running only on specified CPUs | No; restricts CPU set, not time quota |
 
-`--cpu-shares` thường chỉ thể hiện khi có contention giữa các nhóm. Không diễn giải shares là phần trăm CPU cố định. `cpuset` kiểm soát nơi process có thể chạy, còn quota kiểm soát lượng thời gian CPU trong chu kỳ.
+`--cpu-shares` generally takes effect only during contention between groups. Do not interpret shares as a fixed CPU percentage. `cpuset` restricts *where* processes may run, whereas quota controls *how much* CPU time is granted per period.
 
-### 5.3. Chạy workload với quota 0,5 CPU
+### 5.3. Running a Workload with a 0.5 CPU Quota
 
 ```bash
 docker run -d --name cpu-limited \
@@ -168,61 +168,61 @@ docker run -d --name cpu-limited \
   --cpu 2 --timeout 60s --metrics-brief
 ```
 
-Hai worker cùng tranh quota 0,5 CPU. Container vẫn có thể chạy, nhưng throughput của workload CPU-bound bị giới hạn. Đây là điều tiết CPU; kernel không cần giết process khi quota bị dùng hết.
+Two workers compete for the 0.5 CPU quota. The container keeps running, yet CPU-bound workload throughput is capped. This is CPU throttling; the kernel does not need to kill processes when the quota is exhausted.
 
-Trong khi container chạy, mở terminal khác:
+While the container runs, open another terminal:
 
 ```bash
 docker stats cpu-limited
 docker inspect cpu-limited --format '{{.HostConfig.NanoCpus}} {{.HostConfig.CpuQuota}} {{.HostConfig.CpuPeriod}}'
 ```
 
-`docker stats` cho thấy CPU usage được lấy mẫu theo khoảng thời gian. Giá trị có thể dao động và không trực tiếp hiển thị số lần throttling.
+`docker stats` displays sampled CPU usage over intervals. Values may fluctuate and do not directly show throttling counts.
 
-### 5.4. Đọc cgroup CPU statistics
+### 5.4. Reading Cgroup CPU Statistics
 
-Với cgroup v2, các file thường nằm dưới `/sys/fs/cgroup` trong container:
+With cgroup v2, files typically reside under `/sys/fs/cgroup` inside the container:
 
 ```bash
 docker exec cpu-limited sh -c 'cat /sys/fs/cgroup/cpu.max; cat /sys/fs/cgroup/cpu.stat'
 ```
 
-Các trường thường gặp trong `cpu.stat`:
+Common fields in `cpu.stat`:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| `usage_usec` | Tổng CPU time đã dùng, đơn vị microsecond |
-| `user_usec` | CPU time ở user mode |
-| `system_usec` | CPU time ở kernel mode |
-| `nr_periods` | Số chu kỳ quota đã được xử lý |
-| `nr_throttled` | Số chu kỳ có throttling |
-| `throttled_usec` | Thời gian process bị throttle tích lũy |
+| `usage_usec` | Total CPU time consumed, in microseconds |
+| `user_usec` | CPU time spent in user mode |
+| `system_usec` | CPU time spent in kernel mode |
+| `nr_periods` | Number of quota periods processed |
+| `nr_throttled` | Number of periods in which throttling occurred |
+| `throttled_usec` | Cumulative time processes were throttled |
 
-Tên/trường cụ thể phụ thuộc kernel và controller. Trên cgroup v1, `cpu.stat` thường có `nr_periods`, `nr_throttled` và `throttled_time` với đơn vị nanosecond cho trường thời gian.
+Exact names/fields depend on the kernel and controller. On cgroup v1, `cpu.stat` typically contains `nr_periods`, `nr_throttled`, and `throttled_time` with time reported in nanoseconds.
 
-`cpu.max` trong cgroup v2 có dạng:
+`cpu.max` in cgroup v2 looks like:
 
 ```text
 50000 100000
 ```
 
-Hai giá trị lần lượt là quota và period. Giá trị `max 100000` biểu thị không đặt quota cứng cho cgroup đó. Đọc file thực tế thay vì giả định mọi máy có cùng số liệu.
+The two values represent quota and period, respectively. A value of `max 100000` indicates no hard quota is set on that cgroup. Read actual files rather than assuming every machine shows identical numbers.
 
-### 5.5. Tính tỷ lệ throttling
+### 5.5. Computing the Throttling Ratio
 
-Nếu lấy số liệu đầu và cuối:
+Given start and end readings:
 
 ```text
 throttled_period_ratio = delta(nr_throttled) / delta(nr_periods)
 ```
 
-Tỷ lệ này cho biết phần chu kỳ có throttling trong khoảng quan sát. Nó không phải phần trăm CPU bị mất và cũng không phải latency của request. Cần kết hợp với `throttled_usec`, CPU usage và throughput để hiểu tác động.
+This ratio shows the fraction of periods experiencing throttling during the observation window. It is neither the percentage of CPU lost nor request latency. Combine it with `throttled_usec`, CPU usage, and throughput to evaluate impact.
 
-Nếu `nr_throttled` tăng trong khi workload CPU-bound chạy, đó là bằng chứng quota đang được sử dụng đến mức gây throttling. Nếu không tăng, có thể workload không đủ CPU-bound, thời gian quan sát quá ngắn hoặc giới hạn ở tầng khác.
+If `nr_throttled` increases while a CPU-bound workload runs, that is evidence the quota is being hit enough to trigger throttling. If it does not increase, the workload may not be sufficiently CPU-bound, the window may be too short, or a limit is occurring elsewhere.
 
-### 5.6. So sánh không giới hạn và có giới hạn
+### 5.6. Comparing Unconstrained vs. Constrained Runs
 
-Chạy cùng workload với các giới hạn khác nhau:
+Run the same workload under different limits:
 
 ```bash
 docker run --rm --cpus=1.0 local/resource-lab:1.0 \
@@ -235,15 +235,15 @@ docker run --rm --cpus=0.25 local/resource-lab:1.0 \
   --cpu 2 --timeout 30s --metrics-brief
 ```
 
-Ghi lại throughput/metrics từ `stress-ng`, CPU usage và cgroup throttling counters. Cùng thời lượng workload không bảo đảm cùng số operation hoàn tất vì quota khác nhau.
+Record throughput/metrics from `stress-ng`, CPU usage, and cgroup throttling counters. Identical run durations do not yield equal completed operations when quotas differ.
 
-## 6. Lab B — Đặt memory limit và quan sát usage
+## 6. Lab B — Setting Memory Limits and Observing Usage
 
-### 6.1. Memory limit là giới hạn cứng
+### 6.1. Memory Limit Is a Hard Limit
 
-Docker `--memory` đặt giới hạn bộ nhớ tối đa mà container/cgroup được phép sử dụng theo cơ chế kernel. Khi gần chạm ngưỡng, kernel có thể reclaim page cache hoặc các trang có thể thu hồi. Nếu không thể giải phóng đủ bộ nhớ và cgroup vượt giới hạn, OOM handling có thể được kích hoạt.
+Docker `--memory` sets the maximum memory a container/cgroup is permitted to use under kernel enforcement. When nearing the limit, the kernel may reclaim page cache or other reclaimable pages. If enough memory cannot be freed and the cgroup exceeds the limit, OOM handling may trigger.
 
-Ví dụ:
+Example:
 
 ```bash
 docker run -d --name memory-limited \
@@ -252,9 +252,9 @@ docker run -d --name memory-limited \
   --vm 1 --vm-bytes 96m --vm-keep --timeout 60s --metrics-brief
 ```
 
-Container được giới hạn 256 MiB; workload cố giữ một vùng memory 96 MiB. Đây là ví dụ tải nằm dưới giới hạn để quan sát usage mà không chủ động kích hoạt OOM.
+The container is capped at 256 MiB while the workload holds a 96 MiB memory region. This load stays safely below the limit to observe usage without intentionally triggering OOM.
 
-Theo dõi:
+Monitor:
 
 ```bash
 docker stats memory-limited
@@ -262,50 +262,50 @@ docker inspect memory-limited --format '{{.HostConfig.Memory}} {{.HostConfig.Mem
 docker exec memory-limited sh -c 'cat /sys/fs/cgroup/memory.current; cat /sys/fs/cgroup/memory.max'
 ```
 
-Trên cgroup v2:
+On cgroup v2:
 
-- `memory.current`: memory hiện được tính cho cgroup.
-- `memory.max`: hard limit; `max` nghĩa là không có giới hạn ở file này.
-- `memory.high`: ngưỡng áp lực/reclaim nếu được cấu hình.
-- `memory.stat`: phân rã các nhóm memory accounting.
+- `memory.current`: memory currently accounted to the cgroup.
+- `memory.max`: hard limit; `max` means no limit set in this file.
+- `memory.high`: pressure/reclaim threshold if configured.
+- `memory.stat`: breakdown of memory accounting categories.
 
-Không phải mọi file đều có trên mọi kernel/cgroup mode. Nếu container dùng cgroup v1, tên file và accounting khác.
+Not every file exists across all kernels/cgroup modes. If the container uses cgroup v1, filenames and accounting differ.
 
-### 6.2. Memory reservation và hard limit
+### 6.2. Memory Reservation vs. Hard Limit
 
-Docker có các tùy chọn khác nhau:
+Docker provides distinct options:
 
-| Tùy chọn | Vai trò |
+| Option | Role |
 |---|---|
 | `--memory` / `-m` | Hard memory limit |
-| `--memory-reservation` | Soft reservation/pressure threshold theo hỗ trợ của runtime/kernel; không thay hard limit |
-| `--memory-swap` | Tổng giới hạn memory + swap theo semantics Docker |
-| `--oom-kill-disable` | Thay đổi hành vi OOM kill; không nên dùng trong lab này |
+| `--memory-reservation` | Soft reservation/pressure threshold per runtime/kernel support; does not replace hard limit |
+| `--memory-swap` | Combined memory + swap limit per Docker semantics |
+| `--oom-kill-disable` | Alters OOM kill behavior; do not use in this lab |
 
-Reservation không phải lời hứa rằng kernel luôn dành sẵn đúng lượng RAM đó cho container. Hard limit mới là ngưỡng giới hạn chính cần đặt để ngăn một workload dùng hết bộ nhớ của host/VM.
+A reservation is not a guarantee that the kernel always pre-allocates that exact RAM for the container. The hard limit is the primary cap needed to stop a single workload from consuming all host/VM memory.
 
-## 7. Hiểu semantics của memory-plus-swap
+## 7. Understanding Memory-Plus-Swap Semantics
 
-Docker `--memory-swap` biểu thị tổng memory và swap mà container có thể sử dụng, không phải lượng swap bổ sung độc lập.
+Docker `--memory-swap` specifies the *combined* total of memory and swap available to the container, not an independent amount of additional swap.
 
-Ví dụ khi `--memory=128m`:
+For example, when `--memory=128m`:
 
-| Cấu hình | Ý nghĩa thường gặp trên Linux |
+| Configuration | Typical Meaning on Linux |
 |---|---|
-| Không chỉ định `--memory-swap` | Runtime dùng default liên quan đến memory limit và swap availability của host |
-| `--memory-swap=128m` | Tổng memory + swap bằng memory limit; không có phần swap bổ sung cho container |
-| `--memory-swap=256m` | Tổng memory + swap là 256 MiB, tức tối đa 128 MiB swap bổ sung ngoài 128 MiB memory |
-| `--memory-swap=-1` | Cho phép swap không giới hạn theo khả năng host, nếu kernel/runtime hỗ trợ |
+| `--memory-swap` omitted | Runtime uses default relative to memory limit and host swap availability |
+| `--memory-swap=128m` | Combined memory + swap equals memory limit; no extra swap allocated for container |
+| `--memory-swap=256m` | Combined memory + swap is 256 MiB, i.e., up to 128 MiB extra swap beyond 128 MiB memory |
+| `--memory-swap=-1` | Allows unlimited swap subject to host capacity, if supported by kernel/runtime |
 
-Khả năng swap còn phụ thuộc swap của host/VM và cấu hình kernel. Docker Desktop có thể có hành vi khác theo backend và phiên bản. Không suy luận container có swap chỉ từ cấu hình; kiểm tra runtime, cgroup và host.
+Swap availability also depends on host/VM swap and kernel configuration. Docker Desktop behavior may vary across backends and versions. Do not assume a container has swap based solely on flags; verify the runtime, cgroup, and host.
 
-Đối với lab OOM có thể đặt `--memory-swap` bằng `--memory` để không dành thêm swap cho container, giúp tình huống chạm memory limit dễ quan sát hơn. Chỉ thực hiện trên workload lab có thời lượng và mức cấp phát được kiểm soát.
+For the OOM lab, you can set `--memory-swap` equal to `--memory` so no extra swap is granted to the container, making the memory-limit breach easier to observe. Run this only on lab workloads with bounded duration and allocation.
 
-## 8. Lab C — Quan sát memory pressure và OOM kill
+## 8. Lab C — Observing Memory Pressure and OOM Kills
 
-### 8.1. Chuẩn bị giới hạn nhỏ, workload hữu hạn
+### 8.1. Preparing Small Limits and a Bounded Workload
 
-Chỉ dùng container lab. Ví dụ memory limit 128 MiB, không có swap bổ sung, trong khi stress-ng thử giữ vùng memory lớn hơn giới hạn:
+Use only a lab container. For instance, set a 128 MiB memory limit with no extra swap while `stress-ng` attempts to hold a region larger than the limit:
 
 ```bash
 docker run -d --name memory-oom-lab \
@@ -315,31 +315,31 @@ docker run -d --name memory-oom-lab \
   --vm 1 --vm-bytes 256m --vm-keep --timeout 45s --metrics-brief
 ```
 
-Container được chạy detached để operator có thể đọc trạng thái trong lúc workload diễn ra. `--timeout 45s` giới hạn thời gian thử nghiệm nếu workload không bị OOM kill trước đó.
+The container runs detached so the operator can read status while the workload runs. `--timeout 45s` bounds the experiment duration if the workload is not OOM-killed beforehand.
 
-Không tăng workload tùy tiện hoặc chạy nhiều container OOM song song. Nếu Docker Desktop VM có ít RAM, giảm memory target và kiểm tra các workload khác trước khi bắt đầu.
+Do not arbitrarily inflate workloads or run multiple OOM containers in parallel. If the Docker Desktop VM has limited RAM, lower the memory target and check other workloads before starting.
 
-### 8.2. Quan sát khi container còn chạy
+### 8.2. Observing While the Container Is Running
 
 ```bash
 docker stats memory-oom-lab
 docker exec memory-oom-lab sh -c 'cat /sys/fs/cgroup/memory.current; cat /sys/fs/cgroup/memory.max; cat /sys/fs/cgroup/memory.events'
 ```
 
-Trong cgroup v2, `memory.events` có thể ghi nhận:
+In cgroup v2, `memory.events` can record:
 
-| Trường | Ý nghĩa khái quát |
+| Field | General Meaning |
 |---|---|
-| `low` | Số lần memory thấp hơn ngưỡng low trong điều kiện reclaim liên quan |
-| `high` | Số lần vượt `memory.high` và bị throttle/direct reclaim |
-| `max` | Số lần usage tiến đến/vượt `memory.max` |
-| `oom` | Số lần cgroup đi vào tình huống OOM |
-| `oom_kill` | Số process bị OOM killer giết trong cgroup |
-| `oom_group_kill` | Số lần OOM group kill nếu kernel hỗ trợ |
+| `low` | Number of times memory dropped below the low threshold under relevant reclaim conditions |
+| `high` | Number of times `memory.high` was exceeded and throttling/direct reclaim occurred |
+| `max` | Number of times usage hit or exceeded `memory.max` |
+| `oom` | Number of times the cgroup entered an OOM condition |
+| `oom_kill` | Number of processes killed by the OOM killer in the cgroup |
+| `oom_group_kill` | Number of OOM group kills if supported by the kernel |
 
-Các bộ đếm là counter tích lũy; cần ghi giá trị trước và sau để tính delta. Tên trường và tính sẵn có tùy kernel. Nếu container đã bị kill, `docker exec` không thể chạy; đọc số liệu trước khi kết thúc hoặc dùng cách quan sát từ host/cgroup tương ứng.
+Counters are cumulative; record before and after values to calculate deltas. Field names and availability depend on the kernel. Once the container is killed, `docker exec` cannot run; read metrics beforehand or observe from the host/cgroup if accessible.
 
-### 8.3. Kiểm tra trạng thái sau khi kết thúc
+### 8.3. Checking Status After Termination
 
 ```bash
 docker wait memory-oom-lab
@@ -347,159 +347,159 @@ docker inspect memory-oom-lab --format 'status={{.State.Status}} exit={{.State.E
 docker logs memory-oom-lab
 ```
 
-Nếu kernel OOM killer đã giết process trong container, `State.OOMKilled` có thể là `true` và exit code thường là 137 khi process nhận SIGKILL. Kết quả thực tế phụ thuộc kernel, runtime và process bị chọn.
+If the kernel OOM killer terminated a process inside the container, `State.OOMKilled` can be `true` and the exit code is typically `137` when the process receives `SIGKILL`. Exact results depend on kernel, runtime, and which process was selected.
 
-Giữ container sau khi nó thoát để inspect; không thêm `--rm` trong lab OOM vì container sẽ bị xóa tự động khi kết thúc và mất một phần thông tin trạng thái cần quan sát.
+Keep the container after it exits so you can inspect it; do not pass `--rm` in the OOM lab because automatic removal erases state details you need to examine.
 
-## 9. Phân biệt OOM kill với exit code 137
+## 9. Distinguishing OOM Kills from Exit Code 137
 
-Exit code 137 thường được diễn giải là `128 + 9`, tức process kết thúc do SIGKILL. Nhưng SIGKILL không chỉ đến từ OOM killer. Process cũng có thể bị kill thủ công hoặc runtime gửi SIGKILL sau khi hết stop grace period.
+Exit code 137 is commonly interpreted as `128 + 9`, meaning the process terminated due to `SIGKILL`. However, `SIGKILL` does not come solely from the OOM killer. Processes can also be killed manually or receive `SIGKILL` from the runtime after exhausting the stop grace period.
 
-Để kết luận OOM, kết hợp nhiều dấu hiệu:
+To confirm OOM, corroborate multiple signals:
 
-- `docker inspect` cho thấy `.State.OOMKilled` là `true`.
-- Cgroup `memory.events` tăng `oom`/`oom_kill` trên cgroup v2, hoặc counter tương đương trên v1.
-- Docker event có `oom` nếu Engine phát sự kiện tương ứng.
-- Kernel log ghi nhận OOM killer và process bị chọn, nếu người vận hành có quyền xem.
-- Workload đã tiến sát memory limit tại thời điểm sự cố.
+- `docker inspect` shows `.State.OOMKilled` is `true`.
+- Cgroup `memory.events` increments `oom`/`oom_kill` on cgroup v2, or equivalent counters on v1.
+- Docker events show `oom` if the Engine emits the corresponding event.
+- Kernel logs record the OOM killer and victim process, if the operator has access to view them.
+- Workload memory usage was near the limit at the time of the incident.
 
-Ví dụ kiểm tra Docker events:
+Example checking Docker events:
 
 ```bash
 docker events --since 10m --filter container=memory-oom-lab
 ```
 
-Trên Linux host, kernel log có thể được xem bằng:
+On a Linux host, kernel logs can be inspected with:
 
 ```bash
 sudo journalctl -k --since '10 minutes ago' | grep -i -E 'oom|killed process|memory cgroup'
 ```
 
-Không phải môi trường nào cũng cho phép container operator đọc kernel log. Trên Docker Desktop, log kernel của VM có thể cần công cụ/chẩn đoán riêng của Desktop.
+Not all environments allow container operators to read kernel logs. On Docker Desktop, VM kernel logs may require Desktop-specific diagnostic tools.
 
-| Quan sát | Kết luận phù hợp |
+| Observation | Appropriate Conclusion |
 |---|---|
-| Exit 137, `OOMKilled=true`, cgroup `oom_kill` tăng | Bằng chứng mạnh của OOM kill |
-| Exit 137, `OOMKilled=false`, không có OOM event | Có thể là SIGKILL từ thao tác khác hoặc timeout; cần điều tra |
-| Exit 143 | Thường là SIGTERM (`128 + 15`), ví dụ dừng có kiểm soát |
-| Exit 1 hoặc mã khác | Ứng dụng/stress tool có thể đã thoát lỗi; đọc log và command result |
-| Container còn `running`, memory gần limit | Chưa đủ bằng chứng OOM; tiếp tục quan sát usage/events |
+| Exit 137, `OOMKilled=true`, cgroup `oom_kill` increased | Strong evidence of an OOM kill |
+| Exit 137, `OOMKilled=false`, no OOM event | Likely `SIGKILL` from another action or timeout; investigate further |
+| Exit 143 | Typically `SIGTERM` (`128 + 15`), e.g., controlled stop |
+| Exit 1 or other code | Application or stress tool exited with an error; inspect logs and command result |
+| Container still `running`, memory near limit | Insufficient evidence of OOM; keep observing usage/events |
 
-## 10. Cgroup v1 và cgroup v2
+## 10. Cgroup v1 vs. Cgroup v2
 
-Docker Engine có thể chạy trên host dùng cgroup v1 hoặc v2. Đường dẫn và tên metric khác nhau.
+Docker Engine may run on a host using cgroup v1 or v2. Paths and metric names differ.
 
-| Mục | cgroup v2 | cgroup v1 thường gặp |
+| Item | cgroup v2 | Common cgroup v1 Equivalent |
 |---|---|---|
 | CPU quota | `cpu.max` | `cpu.cfs_quota_us`, `cpu.cfs_period_us` |
 | CPU counters | `cpu.stat` | `cpu.stat` |
 | Memory usage | `memory.current` | `memory.usage_in_bytes` |
 | Memory hard limit | `memory.max` | `memory.limit_in_bytes` |
-| Memory events | `memory.events` | `memory.failcnt`, `memory.oom_control` và kernel logs tùy cấu hình |
+| Memory events | `memory.events` | `memory.failcnt`, `memory.oom_control`, and kernel logs depending on config |
 
-Trong container, thử:
+Inside a container, try:
 
 ```bash
 docker exec cpu-limited sh -c 'test -f /sys/fs/cgroup/cgroup.controllers && echo cgroup-v2 || echo check-mounts'
 docker exec cpu-limited sh -c 'mount | grep cgroup'
 ```
 
-Một số image tối giản không có `grep` hoặc shell đầy đủ; có thể dùng container chẩn đoán khác hoặc đọc cgroup từ host. Trên cgroup v2, các controller có thể được tổ chức theo hierarchy thống nhất. Trên v1, controller thường có mount riêng.
+Some minimal images lack `grep` or a full shell; use another diagnostic container or inspect cgroups from the host. On cgroup v2, controllers are typically organized in a unified hierarchy. On v1, controllers usually have separate mounts.
 
-Không hard-code đường dẫn cgroup host dựa trên một máy duy nhất. Runtime có thể dùng cgroup namespace, systemd hierarchy và đường dẫn khác nhau. Dùng `docker inspect` để xác định PID/container metadata và kiểm tra mount/cgroup thực tế trên host.
+Do not hardcode host cgroup paths based on a single machine. Runtimes may use cgroup namespaces, systemd hierarchies, and varying paths. Use `docker inspect` to identify PID/container metadata and inspect actual mounts/cgroups on the host.
 
-## 11. Diễn giải CPU throttling và memory pressure
+## 11. Interpreting CPU Throttling and Memory Pressure
 
-### 11.1. CPU throttling không phải CPU starvation duy nhất
+### 11.1. CPU Throttling Is Not the Only Cause of CPU Slowness
 
-CPU quota có thể làm `nr_throttled` tăng, nhưng ứng dụng chậm cũng có thể do:
+A CPU quota can increase `nr_throttled`, yet an application can also appear slow due to:
 
-- Host/VM thiếu CPU hoặc contention từ workload khác.
-- Process bị giới hạn bởi cpuset.
-- Thread bị block I/O hoặc chờ lock.
-- Scheduler contention hoặc CPU steal ở môi trường ảo hóa.
-- CPU request/share thấp trong môi trường điều phối.
+- Host/VM CPU scarcity or contention from other workloads.
+- Processes restricted by `cpuset`.
+- Threads blocked on I/O or lock contention.
+- Scheduler contention or CPU steal in virtualized environments.
+- Low CPU requests/shares in orchestrated environments.
 
-Để xác định quota là nguyên nhân, so sánh `cpu.max`/Docker config với `cpu.stat`, CPU usage và throughput trong cùng workload.
+To verify quota as the cause, compare `cpu.max`/Docker config against `cpu.stat`, CPU usage, and throughput for the same workload.
 
-### 11.2. Memory usage không chỉ là heap của ứng dụng
+### 11.2. Memory Usage Is Not Only Application Heap
 
-Cgroup memory accounting có thể bao gồm anonymous memory, page cache và các loại memory kernel tính cho cgroup. Số liệu trong `docker stats` và cgroup file có thể khác cách trình bày hoặc cache accounting. Không kết luận ứng dụng leak chỉ từ một lần memory usage cao.
+Cgroup memory accounting can include anonymous memory, page cache, and kernel memory charged to the cgroup. Numbers in `docker stats` and cgroup files may differ in presentation or cache accounting. Do not conclude an application has a memory leak from a single high memory reading.
 
-Theo dõi xu hướng:
+Watch trends:
 
-- Usage tăng liên tục qua nhiều chu kỳ có thể gợi ý leak hoặc cache tăng.
-- Usage tăng rồi ổn định có thể là warm-up/cache bình thường.
-- `memory.events` tăng `high` cho thấy pressure/reclaim ở ngưỡng high nếu được cấu hình.
-- `oom`/`oom_kill` tăng cho thấy đã xảy ra sự kiện OOM trong cgroup.
+- Steadily rising usage across cycles may suggest a leak or growing cache.
+- Usage rising and then plateauing may indicate normal warm-up or caching.
+- Increasing `high` in `memory.events` indicates pressure/reclaim at the high threshold if configured.
+- Increasing `oom`/`oom_kill` confirms OOM events occurred in the cgroup.
 
-### 11.3. Memory limit và host OOM khác nhau
+### 11.3. Container Memory Limits vs. Host OOM
 
-Container OOM xảy ra trong phạm vi cgroup bị giới hạn. Host OOM xảy ra khi hệ thống/VM tổng thể thiếu memory và kernel chọn process theo cơ chế OOM của host. Host OOM có thể ảnh hưởng nhiều workload, Docker daemon hoặc dịch vụ khác.
+Container OOM happens within the constrained cgroup's scope. Host OOM happens when the overall system/VM runs out of memory and the kernel selects victim processes via host OOM scoring. Host OOM can disrupt multiple workloads, the Docker daemon, or other services.
 
-Mục tiêu lab là quan sát cgroup OOM bên trong container có giới hạn, không làm host OOM. Giữ đủ headroom cho hệ điều hành, Docker Engine và các workload khác.
+The lab's goal is to observe cgroup OOM inside a limited container without inducing host OOM. Keep adequate headroom for the OS, Docker Engine, and other workloads.
 
-## 12. Bài thực hành tổng hợp
+## 12. Comprehensive Lab Execution
 
-### 12.1. Tạo bảng kết quả
+### 12.1. Creating the Results Table
 
-Ghi lại các cột:
+Record the following columns:
 
-| Lần chạy | CPU limit | CPU workers | `nr_periods` delta | `nr_throttled` delta | Memory limit | Memory target | OOMKilled | Exit code |
+| Run | CPU Limit | CPU Workers | `nr_periods` delta | `nr_throttled` delta | Memory Limit | Memory Target | `OOMKilled` | Exit Code |
 |---|---:|---:|---:|---:|---:|---:|---|---:|
-| Baseline | Không đặt | 2 | | | Không đặt | — | | |
+| Baseline | Unset | 2 | | | Unset | — | | |
 | CPU A | 1.0 | 2 | | | — | — | — | |
 | CPU B | 0.5 | 2 | | | — | — | — | |
 | CPU C | 0.25 | 2 | | | — | — | — | |
 | Memory A | — | — | — | — | 256 MiB | 96 MiB | | |
 | Memory B | — | — | — | — | 128 MiB | 256 MiB | | |
 
-Điền số liệu thực tế, không sao chép số minh họa từ máy khác. Nếu cgroup v2 không cho phép đọc counters trong container, ghi cách lấy metric từ host hoặc đánh dấu metric không khả dụng.
+Enter actual measured numbers; never copy illustrative figures from another machine. If cgroup v2 prevents reading counters inside the container, document how metrics were retrieved from the host or mark the metric unavailable.
 
-### 12.2. Các bước chạy
+### 12.2. Execution Steps
 
 1. Build `local/resource-lab:1.0`.
-2. Chạy baseline CPU trong 30 giây và lưu throughput.
-3. Chạy CPU quota 1.0, 0.5 và 0.25 lần lượt; ghi `cpu.stat` trước/sau.
-4. Chạy memory workload 96 MiB với limit 256 MiB; quan sát usage.
-5. Chạy memory workload 256 MiB với limit 128 MiB, swap tổng bằng 128 MiB và timeout 45 giây.
-6. Quan sát `memory.events` nếu còn truy cập được; sau khi container kết thúc, inspect `OOMKilled`, exit code và logs.
-7. So sánh kết quả, giải thích vì sao CPU throttling không nhất thiết kill process còn memory OOM có thể làm process bị kill.
-8. Dọn container và image lab theo checklist.
+2. Run the CPU baseline for 30 seconds and save throughput.
+3. Run CPU quotas 1.0, 0.5, and 0.25 sequentially; record `cpu.stat` before and after.
+4. Run the 96 MiB memory workload with a 256 MiB limit; observe usage.
+5. Run the 256 MiB memory workload with a 128 MiB limit, total swap equal to 128 MiB, and a 45-second timeout.
+6. Observe `memory.events` while accessible; after the container finishes, inspect `OOMKilled`, exit code, and logs.
+7. Compare results and explain why CPU throttling does not necessarily kill processes whereas memory OOM can kill processes.
+8. Clean up lab containers and images per the checklist.
 
-Chạy tuần tự, chờ từng container kết thúc trước khi chạy lần tiếp theo. Không chạy nhiều stress workload đồng thời vì sẽ làm sai lệch kết quả và tăng rủi ro cho host/VM.
+Run sequentially, waiting for each container to finish before starting the next. Never run multiple stress workloads concurrently because doing so distorts measurements and increases risk to the host/VM.
 
-## 13. Checklist an toàn và kiểm soát lab
+## 13. Lab Safety and Control Checklist
 
-**Trước khi tạo tải**
+**Before generating load**
 
-- Xác nhận Docker context trỏ đến môi trường lab.
-- Kiểm tra CPU/RAM của host hoặc Docker Desktop VM.
-- Xác nhận không có workload production hoặc dữ liệu quan trọng trong container thử nghiệm.
-- Build stress image trước khi áp dụng memory limit.
-- Đặt timeout hữu hạn cho stress workload.
-- Đặt memory limit nhỏ nhưng vẫn chừa headroom cho VM/host.
-- Chạy một container tại một thời điểm.
+- Confirm Docker context points to the lab environment.
+- Check CPU/RAM of the host or Docker Desktop VM.
+- Confirm no production workloads or important data exist in test containers.
+- Build the stress image before applying memory limits.
+- Set a finite timeout on stress workloads.
+- Set small memory limits while leaving headroom for the VM/host.
+- Run one container at a time.
 
-**Trong khi quan sát**
+**During observation**
 
-- Dùng `docker stats` để quan sát CPU/memory.
-- Đọc cgroup counters trước và sau để tính delta.
-- Ghi rõ cgroup v1/v2 và kernel/runtime nếu biết.
-- Dừng lab nếu host/VM có dấu hiệu thiếu tài nguyên ngoài dự kiến.
-- Không dùng `--oom-kill-disable` để che giấu OOM trong lab.
+- Use `docker stats` to observe CPU/memory.
+- Read cgroup counters before and after to compute deltas.
+- Note cgroup v1/v2 and kernel/runtime details if known.
+- Stop the lab if the host/VM shows signs of unexpected resource exhaustion.
+- Do not use `--oom-kill-disable` to mask OOM in the lab.
 
-**Sau khi chạy**
+**After running**
 
-- Lưu exit code, `.State.OOMKilled`, logs và counters.
-- Phân biệt OOM kill với SIGKILL/stop timeout.
-- Xóa container đã kết thúc.
-- Xóa image lab nếu không cần dùng lại.
-- Xác nhận không còn stress process chạy nền.
+- Save exit code, `.State.OOMKilled`, logs, and counters.
+- Distinguish OOM kills from `SIGKILL`/stop timeouts.
+- Remove finished containers.
+- Remove the lab image if no longer needed.
+- Confirm no background stress processes remain running.
 
-## 14. Cleanup tài nguyên lab
+## 14. Cleaning Up Lab Resources
 
-Liệt kê container liên quan:
+List related containers:
 
 ```bash
 docker ps -a --filter name=resource-
@@ -508,21 +508,21 @@ docker ps -a --filter name=memory-limited
 docker ps -a --filter name=memory-oom-lab
 ```
 
-Xóa các container lab đã kết thúc:
+Remove finished lab containers:
 
 ```bash
 docker rm resource-baseline cpu-limited memory-limited memory-oom-lab
 ```
 
-Nếu container chưa dừng, kiểm tra trạng thái và dừng có kiểm soát trước khi xóa. Không dùng `docker rm -f` như bước mặc định.
+If any container has not stopped, inspect its state and perform a controlled stop before removing it. Do not use `docker rm -f` as a default step.
 
-Nếu image chỉ dùng cho lab và không còn container tham chiếu:
+If the image is used solely for the lab and no containers reference it:
 
 ```bash
 docker image rm local/resource-lab:1.0
 ```
 
-Xác nhận:
+Verify:
 
 ```bash
 docker ps -a
@@ -530,39 +530,39 @@ docker stats --no-stream
 docker image ls local/resource-lab
 ```
 
-Nếu build cache được giữ lại để dùng cho bài khác, ghi rõ quyết định đó. Không chạy `docker system prune -a --volumes` chỉ để dọn lab này vì lệnh có phạm vi toàn Docker Engine và có thể xóa tài nguyên của project khác.
+If build cache is kept for another lesson, record that decision explicitly. Do not run `docker system prune -a --volumes` solely to clean up this lab because that command acts engine-wide and can delete resources belonging to other projects.
 
-## 15. Lỗi thường gặp và cách xử lý
+## 15. Common Errors and Troubleshooting
 
-| Hiện tượng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| CPU usage không đạt đúng 0,5 CPU | Workload không đủ CPU-bound, host/VM có giới hạn khác hoặc cách lấy mẫu khác nhau | Dùng nhiều CPU worker, quan sát đủ lâu và đọc `cpu.max`/`cpu.stat` |
-| `nr_throttled` không tăng | Quota chưa bị dùng hết hoặc đang đọc sai cgroup | Kiểm tra `--cpus`, cgroup path, workload và thời gian quan sát |
-| Container chậm nhưng không throttled | Chờ I/O, lock, CPU contention ở tầng khác hoặc cpuset | Quan sát process, I/O, CPU availability và host metrics |
-| `memory.current` không tồn tại | Host/container dùng cgroup v1 hoặc cgroup mount khác | Kiểm tra cgroup version và đọc file v1 tương ứng |
-| `docker exec` thất bại sau OOM | Container đã dừng | Dùng `docker inspect`, logs, events và host cgroup metrics |
-| Exit code 137 nhưng `OOMKilled=false` | SIGKILL từ operator/runtime hoặc stop timeout | Kiểm tra Docker events, stop history và kernel logs |
-| Memory usage thấp hơn memory target | Workload không giữ đủ memory, allocator chưa commit hoặc page reclaim | Kiểm tra stress-ng output và cgroup usage/events |
-| Container OOM trước khi stress-ng bắt đầu | Memory limit quá thấp cho process/runtime overhead | Tăng limit cho lab hoặc giảm overhead; không tăng tải host |
-| Docker Desktop VM bị chậm | Tổng tài nguyên container/VM quá thấp hoặc workload khác cạnh tranh | Dừng lab, kiểm tra VM resources và chạy tuần tự |
-| `docker stats` không thể hiện throttling | Stats tập trung vào usage, không phải mọi cgroup counter | Đọc `cpu.stat` trực tiếp hoặc lấy metric từ host |
-| Không thấy kernel log | Thiếu quyền hoặc Docker Desktop giấu log VM | Dùng `inspect`, cgroup events và công cụ chẩn đoán được hỗ trợ |
+| CPU usage does not reach exactly 0.5 CPU | Workload not sufficiently CPU-bound, another host/VM limit, or sampling differences | Use multiple CPU workers, observe longer, and read `cpu.max`/`cpu.stat` |
+| `nr_throttled` does not increase | Quota not yet exhausted or reading wrong cgroup | Check `--cpus`, cgroup path, workload, and observation duration |
+| Container is slow yet not throttled | Waiting on I/O, locks, CPU contention elsewhere, or `cpuset` | Inspect processes, I/O, CPU availability, and host metrics |
+| `memory.current` does not exist | Host/container uses cgroup v1 or a different cgroup mount | Check cgroup version and read corresponding v1 files |
+| `docker exec` fails after OOM | Container already stopped | Use `docker inspect`, logs, events, and host cgroup metrics |
+| Exit code 137 yet `OOMKilled=false` | `SIGKILL` from operator/runtime or stop timeout | Check Docker events, stop history, and kernel logs |
+| Memory usage lower than target | Workload does not touch/hold enough memory, uncommitted pages, or reclaim | Inspect `stress-ng` output and cgroup usage/events |
+| Container OOMs before `stress-ng` starts | Memory limit too low for process/runtime overhead | Raise lab limit slightly or reduce overhead; do not increase host load |
+| Docker Desktop VM becomes sluggish | Total container/VM resources too low or competing workloads | Stop lab, check VM resources, and run sequentially |
+| `docker stats` does not show throttling | Stats focus on usage rather than all cgroup counters | Read `cpu.stat` directly or gather metrics from host |
+| Kernel logs not visible | Missing permissions or Docker Desktop hides VM logs | Use `inspect`, cgroup events, and supported diagnostic tools |
 
-## 16. Câu hỏi tự đánh giá
+## 16. Self-Assessment Questions
 
-1. Vì sao `--cpus=0.5` có thể làm workload chậm nhưng không nhất thiết làm container dừng?
-2. `--cpu-shares` khác `--cpus` ở điểm nào?
-3. `nr_throttled` tăng có chứng minh ứng dụng đang đạt throughput tối đa không? Vì sao?
-4. `--memory-swap` biểu thị tổng memory+swap hay lượng swap bổ sung?
-5. Khi `memory.max` bị chạm, kernel có thể thực hiện những bước nào trước khi OOM kill?
-6. Vì sao exit code 137 một mình chưa đủ để kết luận OOM?
-7. Trên cgroup v2, cần đọc những file nào để xác nhận CPU throttling và memory OOM events?
-8. Docker Desktop VM limit ảnh hưởng thế nào đến kết quả lab container-level?
+1. Why can `--cpus=0.5` slow down a workload without necessarily stopping the container?
+2. How does `--cpu-shares` differ from `--cpus`?
+3. Does an increasing `nr_throttled` prove the application is achieving maximum throughput? Why or why not?
+4. Does `--memory-swap` represent total memory+swap or additional swap only?
+5. When `memory.max` is reached, what actions can the kernel take before an OOM kill?
+6. Why is exit code 137 alone insufficient to conclude OOM?
+7. On cgroup v2, which files should be read to confirm CPU throttling and memory OOM events?
+8. How do Docker Desktop VM limits affect container-level lab results?
 
-## 17. Kết luận
+## 17. Conclusion
 
-CPU quota điều tiết thời gian CPU mà cgroup có thể sử dụng trong mỗi chu kỳ. Khi workload dùng hết quota, process bị throttle và throughput giảm nhưng không tự động bị kill. Có thể xác nhận throttling bằng `cpu.stat`, đặc biệt là `nr_periods`, `nr_throttled` và `throttled_usec`, đồng thời đối chiếu cấu hình quota và workload.
+CPU quotas regulate how much CPU time a cgroup can consume within each period. When a workload exhausts its quota, processes are throttled and throughput drops without automatically being killed. Throttling can be confirmed using `cpu.stat`—specifically `nr_periods`, `nr_throttled`, and `throttled_usec`—cross-referenced with quota settings and workload behavior.
 
-Memory limit đặt ngưỡng cứng cho cgroup. Khi memory pressure vượt khả năng reclaim, kernel có thể kích hoạt OOM handling và giết process trong container. `memory.current`, `memory.max`, `memory.events`, `docker inspect` và kernel/runtime events cung cấp bằng chứng để xác định sự kiện. Exit code 137 chỉ cho biết process nhận SIGKILL, nên cần thêm bằng chứng OOM trước khi kết luận.
+Memory limits establish a hard cap for a cgroup. When memory pressure exceeds what reclaim can free, the kernel can trigger OOM handling and kill processes inside the container. `memory.current`, `memory.max`, `memory.events`, `docker inspect`, and kernel/runtime events provide evidence to identify the event. Exit code 137 indicates only that a process received `SIGKILL`, so additional OOM evidence is required before drawing conclusions.
 
-Một lab tốt dùng workload hữu hạn, giới hạn nhỏ, chạy tuần tự, ghi counters trước/sau và thu hồi tài nguyên sau khi hoàn tất. Cách làm này giúp người học hiểu cơ chế cgroups và đọc được dấu hiệu vận hành mà không gây cạn tài nguyên trên host hoặc ảnh hưởng workload khác.
+A sound lab uses finite workloads, small limits, sequential runs, before/after counter recordings, and full resource cleanup afterward. This approach teaches cgroup mechanics and operational diagnostics without exhausting host resources or disrupting other workloads.

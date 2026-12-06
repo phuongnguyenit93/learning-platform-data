@@ -1,105 +1,105 @@
-# Kiểm thử và CI
+# Testing and CI
 
-## Tạo môi trường integration test bằng Compose
+## Creating an Integration Test Environment with Compose
 
-Một bài unit test có thể thành công khi mock database hoặc cache, trong khi ứng dụng thực tế vẫn thất bại vì **không kết nối được service**, **khởi động sai thứ tự**, **thiếu biến môi trường**, **schema không đúng** hoặc **dữ liệu từ lần chạy trước còn sót lại**. Khi đưa ứng dụng lên CI, chúng ta cần một cách dựng môi trường kiểm thử gần giống cách các container giao tiếp trong thực tế, nhưng **độc lập, có thể tái tạo và có tín hiệu thành công/thất bại rõ ràng**.
+A unit test can pass when mocking the database or cache, while the real application still fails because it **cannot connect to a service**, **starts in the wrong order**, **is missing environment variables**, **has an incorrect schema**, or **has leftover data from a previous run**. When moving an application to CI, we need a way to spin up a test environment that closely resembles how containers communicate in practice, while remaining **independent, reproducible, and equipped with a clear pass/fail signal**.
 
-Docker Compose phù hợp để khai báo **test stack nhiều service** trong một hoặc vài tệp YAML: API, database/cache, các phụ thuộc cần thiết và một **test runner container**. Runner gọi API thông qua **tên service trên network Compose**, thực hiện những hành vi thực thay vì chỉ giả lập, rồi kết thúc với **exit code 0 nếu đạt** hoặc **exit code khác 0 nếu thất bại**.
+Docker Compose is well suited for declaring a **multi-service test stack** in one or more YAML files: the API, database/cache, required dependencies, and a **test runner container**. The runner calls the API through its **service name on the Compose network**, performs real actions rather than mere mocks, and exits with **exit code 0 on pass** or a **non-zero exit code on failure**.
 
-Bài học thuộc chương **Kiểm thử và CI** của module **DEVOPS_DOCKER_COMPOSE**. Module hướng đến sử dụng Compose để khai báo và vận hành ứng dụng nhiều container với service, network, volume, biến môi trường, healthcheck, dependencies, secrets và dữ liệu bền vững; thực hành dựng stack phát triển hoặc kiểm thử tích hợp có thể tái tạo và xử lý sự cố. Chủ đề của bài là **thiết kế một môi trường integration test bằng Compose**, từ chạy local đến ghép vào một pipeline CI.
+This lesson belongs to the **Testing and CI** chapter of the **DEVOPS_DOCKER_COMPOSE** module. The module focuses on using Compose to declare and operate multi-container applications with services, networks, volumes, environment variables, healthchecks, dependencies, secrets, and persistent data; practicing reproducible development or integration test stacks and troubleshooting. The topic of this lesson is **designing an integration test environment with Compose**, from local runs to integrating into a CI pipeline.
 
-> **Thông điệp chính:** Một test stack đáng tin cần ít nhất bốn điều: **đúng các service**, **đợi readiness thực tế**, **dữ liệu kiểm thử cô lập**, và **đưa đúng exit code của test runner về CI**. Việc container đã chạy hoặc healthcheck báo healthy **chưa đủ** để tuyên bố integration tests đạt.
+> **Key takeaway:** A reliable test stack needs at least four things: **the right services**, **waiting for real readiness**, **isolated test data**, and **propagating the test runner's exit code back to CI**. A container merely running or a healthcheck reporting healthy is **not enough** to declare that integration tests have passed.
 
-### 1. Mục tiêu học tập
+### 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt unit test, integration test và end-to-end test theo phạm vi phụ thuộc thực.
-2. Thiết kế Compose model chứa **service ứng dụng**, **Redis** và **test runner one-shot**.
-3. Tách cấu hình thường dùng trong **compose.yaml** với **compose.test.yaml** được chọn tường minh trong CI.
-4. Viết healthcheck cho Redis/API và kết nối **depends_on: condition: service_healthy** để hạn chế race condition lúc khởi động.
-5. Gọi API bằng **http://api:8000/** từ container test, không phụ thuộc published port trên host.
-6. Thực hiện một integration test có **ghi/đọc dữ liệu thật qua Redis**, thay vì chỉ kiểm tra HTTP server còn sống.
-7. Truyền **mã thoát của runner** ra terminal/pipeline với **--exit-code-from tests**.
-8. Dùng **-p/--project-name** để cô lập container, network và named volume của từng test run.
-9. Chạy hai workflow: **local debug từng bước** và **CI one-shot có cleanup kể cả khi test thất bại**.
-10. Điều tra lỗi healthcheck, kết nối service, dependency chưa ready, dữ liệu test bẩn, race condition và log/secret.
-11. Hiểu vì sao **down --volumes** chỉ nên áp dụng khi đã xác minh chính xác project thử nghiệm cô lập.
-12. Xác định các giới hạn của test stack: image tag chưa pin digest, workload giả lập, kiểm thử migration và bảo mật chưa đầy đủ.
+1. Distinguish unit tests, integration tests, and end-to-end tests by their scope of real dependencies.
+2. Design a Compose model containing an **application service**, **Redis**, and a **one-shot test runner**.
+3. Separate common configuration in **compose.yaml** from **compose.test.yaml** explicitly selected in CI.
+4. Write healthchecks for Redis/API and wire **depends_on: condition: service_healthy** to reduce startup race conditions.
+5. Call the API via **http://api:8000/** from the test container without relying on published host ports.
+6. Execute an integration test that performs **real writes/reads through Redis**, rather than only checking that the HTTP server is alive.
+7. Propagate the **runner's exit code** to the terminal/pipeline with **--exit-code-from tests**.
+8. Use **-p/--project-name** to isolate containers, networks, and named volumes per test run.
+9. Run two workflows: **step-by-step local debugging** and **one-shot CI with cleanup even when tests fail**.
+10. Investigate healthcheck failures, service connection issues, unready dependencies, dirty test data, race conditions, and logs/secrets.
+11. Understand why **down --volumes** should only be applied after verifying the exact isolated test project.
+12. Identify the limitations of the test stack: unpinned image tags without digests, simulated workloads, and incomplete migration and security testing.
 
-### 2. Integration test thực sự kiểm thử điều gì?
+### 2. What Does an Integration Test Actually Test?
 
-Ba mức kiểm thử có mục tiêu khác nhau:
+The three testing levels have different goals:
 
-| Cấp kiểm thử | Các thành phần thật | Câu hỏi chính |
+| Testing level | Real components | Primary question |
 |---|---|---|
-| **Unit test** | Một hàm/class, dependency thường được mock hoặc fake | Logic cục bộ có đúng không? |
-| **Integration test** | Ít nhất hai thành phần thật giao tiếp, chẳng hạn API và Redis/PostgreSQL | Giao thức, cấu hình, network và trạng thái dữ liệu có phối hợp đúng không? |
-| **End-to-end test** | Luồng nghiệp vụ đi qua nhiều tầng gần với hệ thống người dùng thật | Người dùng có hoàn thành hành vi cần thiết không? |
+| **Unit test** | A single function/class; dependencies are typically mocked or faked | Is the local logic correct? |
+| **Integration test** | At least two real components communicating, such as an API and Redis/PostgreSQL | Do protocol, configuration, network, and data state work together properly? |
+| **End-to-end test** | Business flow traversing multiple layers close to a real user system | Can the user complete the required workflow? |
 
-Trong bài này:
+In this lesson:
 
-- Một Python API nhận HTTP request và gửi lệnh **PING**, **GET**, **INCR** tới Redis thật.
-- Một container **tests** gọi API qua **Docker network nội bộ**, không gọi thẳng hàm Python.
-- Test xác nhận **/health trả 200**, **counter ban đầu bằng 0**, **POST increment thực sự làm Redis tăng giá trị**, và **GET sau đó đọc lại giá trị mới**.
-- Test runner **kết thúc** và trả mã thoát mà pipeline có thể dựa vào.
+- A Python API receives HTTP requests and sends **PING**, **GET**, and **INCR** commands to a real Redis instance.
+- A **tests** container calls the API over the **internal Docker network**, without calling Python functions directly.
+- The tests verify that **/health returns 200**, the **initial counter equals 0**, **POST increment actually increments the value in Redis**, and a **subsequent GET reads back the new value**.
+- The test runner **exits** and returns an exit code that the pipeline can rely on.
 
-Đây là integration test vì nó kiểm tra **HTTP → ứng dụng → TCP/Redis → dữ liệu → HTTP**. Nó không phải full end-to-end test có trình duyệt, giao diện người dùng và xác thực. Một hệ thống thực còn cần test cho database schema, migration, queue, secrets và luồng nghiệp vụ phù hợp.
+This is an integration test because it exercises **HTTP → application → TCP/Redis → data → HTTP**. It is not a full end-to-end test with a browser, user interface, and authentication. A real system also needs tests for database schemas, migrations, queues, secrets, and appropriate business flows.
 
-### 3. Sơ đồ test stack và các điều kiện thành công
+### 3. Test Stack Diagram and Success Conditions
 
 ~~~mermaid
 flowchart LR
-    CI["Local CLI / CI job"] --> Compose["Docker Compose<br/>chọn file + project name"]
-    Compose --> Redis["cache: Redis<br/>healthcheck PING<br/>named volume riêng"]
+    CI["Local CLI / CI job"] --> Compose["Docker Compose<br/>select files + project name"]
+    Compose --> Redis["cache: Redis<br/>PING healthcheck<br/>dedicated named volume"]
     Redis -->|"service_healthy"| API["api: Python HTTP<br/>GET /health<br/>GET /counter<br/>POST /counter/increment"]
     API -->|"service_healthy"| Tests["tests: Python unittest<br/>one-shot"]
-    Tests -->|"HTTP qua api:8000"| API
-    API -->|"RESP qua cache:6379"| Redis
-    Tests --> Exit{"exit code của test runner"}
+    Tests -->|"HTTP via api:8000"| API
+    API -->|"RESP via cache:6379"| Redis
+    Tests --> Exit{"test runner exit code"}
     Exit -->|"0"| Pass["CI PASS"]
-    Exit -->|"khác 0"| Fail["CI FAIL + logs"]
-    Pass --> Cleanup["Cleanup đúng project test"]
+    Exit -->|"non-zero"| Fail["CI FAIL + logs"]
+    Pass --> Cleanup["Cleanup exact test project"]
     Fail --> Cleanup
 ~~~
 
-**Không phải mọi mũi tên đều là đường dữ liệu:** **depends_on** kiểm soát thứ tự lúc khởi tạo; test gửi HTTP qua network; API gửi lệnh Redis qua TCP; CI đọc exit code. Nếu database/cache lỗi sau khi API đã healthy, **depends_on không tự khôi phục toàn bộ graph** — ứng dụng và test vẫn phải xử lý lỗi hiện tại.
+**Not every arrow is a data path:** **depends_on** controls startup ordering; the tests send HTTP over the network; the API sends Redis commands over TCP; CI reads the exit code. If the database/cache fails after the API is already healthy, **depends_on does not automatically recover the entire graph** — the application and tests still have to handle runtime errors.
 
-### 4. Các yêu cầu đối với một môi trường integration test có thể tái tạo
+### 4. Requirements for a Reproducible Integration Test Environment
 
-| Yêu cầu | Cách thực hiện trong bài lab | Nếu bỏ qua |
+| Requirement | How it is implemented in the lab | If omitted |
 |---|---|---|
-| **Service definition rõ ràng** | Redis, API và tests khai báo bằng Compose | CI cần cài từng phần thủ công hoặc lệch cấu hình |
-| **Runtime gần nhau** | API và tests đều chạy trong Python Linux image | Host/CI có Python hoặc thư viện khác nhau |
-| **Network nội bộ** | Test dùng tên service **api**, API dùng **cache** | Hardcode IP/cổng host, xung đột parallel jobs |
-| **Readiness** | Redis PING, API /health; **service_healthy** | Test bắt đầu khi dependency mới running nhưng chưa ready |
-| **Dữ liệu sạch** | Mỗi lần chạy dùng project name/volume mới | Kết quả phụ thuộc data từ test trước |
-| **Exit code đáng tin** | One-shot tests và **--exit-code-from tests** | Pipeline xanh dù test thất bại |
-| **Bằng chứng điều tra** | **ps -a**, **logs**, thông tin health | Khó biết lỗi nằm ở app, cache hay runner |
-| **Cleanup an toàn** | Cleanup theo project riêng bằng trap trong CI | Bỏ sót container/volume hoặc xóa nhầm dữ liệu |
-| **Secrets & logs** | Không đưa credential vào code/log; lab không dùng secret thật | Lộ thông tin trong CI logs/artifacts |
-| **Phiên bản kiểm soát** | Chọn image version, lưu source và test trong Git | “Chạy được hôm nay” nhưng hôm sau lệch image |
+| **Clear service definitions** | Redis, API, and tests declared in Compose | CI must install parts manually or configuration drifts |
+| **Consistent runtime** | Both API and tests run in Python Linux images | Host/CI has different Python or library versions |
+| **Internal network** | Tests use service name **api**; API uses **cache** | Hardcoded IPs/host ports, parallel job collisions |
+| **Readiness** | Redis PING, API /health; **service_healthy** | Tests start while dependency is running but not ready |
+| **Clean data** | Each run uses a fresh project name/volume | Results depend on data from previous tests |
+| **Reliable exit code** | One-shot tests and **--exit-code-from tests** | Pipeline stays green even when tests fail |
+| **Diagnostic evidence** | **ps -a**, **logs**, health information | Hard to tell if the failure is in the app, cache, or runner |
+| **Safe cleanup** | Cleanup scoped to dedicated project via trap in CI | Leftover containers/volumes or accidental deletion of other data |
+| **Secrets & logs** | No credentials in code/logs; lab uses no real secrets | Sensitive info leaked in CI logs/artifacts |
+| **Controlled versions** | Select image versions, keep source and tests in Git | "Worked today" but image drifts tomorrow |
 
-**Docker Compose là công cụ tạo môi trường**, không phải framework assertion. Kiểm tra hành vi thật phải được thực hiện bởi test runner, ví dụ Python **unittest**, pytest, Jest hoặc công cụ kiểm thử của dự án.
+**Docker Compose is an environment provisioning tool**, not an assertion framework. Verifying real behavior must be performed by a test runner, such as Python **unittest**, pytest, Jest, or the project's testing tool.
 
-### 5. Phân biệt started, healthy và tests passed
+### 5. Distinguishing Started, Healthy, and Tests Passed
 
-Ba cột này không được đánh đồng:
+These three signals must not be equated:
 
-| Tín hiệu | Ý nghĩa | Không chứng minh được |
+| Signal | Meaning | What it does not prove |
 |---|---|---|
-| **Container running** | PID 1 của container đang sống | Service đã nhận kết nối hoặc nghiệp vụ đúng |
-| **Healthcheck healthy** | Lệnh probe mà bạn viết trả thành công | Những hành vi ngoài phạm vi probe đều đúng |
-| **Test runner exit 0** | Bộ assertions đã chạy và đạt theo logic test | Toàn hệ thống không còn lỗi nào khác |
-| **Test runner exit khác 0** | Test thất bại, code lỗi hoặc test process lỗi | Tự xác định chính xác nguyên nhân nếu không xem log |
+| **Container running** | The container's PID 1 is alive | That the service is accepting connections or business logic is correct |
+| **Healthcheck healthy** | The probe command you wrote returned success | That behaviors outside the probe's scope are correct |
+| **Test runner exit 0** | The assertion suite ran and passed per test logic | That the entire system has no other bugs |
+| **Test runner non-zero exit** | A test failed, code errored, or test process errored | The exact root cause without inspecting logs |
 
-Một healthcheck API chỉ gọi **/health** có thể healthy trong khi **POST /counter/increment** sai dữ liệu. Vì vậy **tests** phải xác nhận một tác động thật lên Redis, không chỉ gọi health endpoint.
+An API healthcheck that only calls **/health** can be healthy while **POST /counter/increment** handles data incorrectly. Therefore, **tests** must verify a real effect on Redis, not just hit the health endpoint.
 
-Ngoài ra, **unhealthy không mặc định tự restart container**. Healthcheck là tín hiệu readiness/health do Docker ghi nhận; restart policy của Docker chủ yếu xem vòng đời tiến trình chính. CI nên thất bại rõ ràng khi không đạt readiness, thay vì lặp restart tùy tiện để che lỗi.
+Furthermore, **unhealthy does not automatically restart a container by default**. A healthcheck is a readiness/health signal recorded by Docker; Docker's restart policy primarily watches the main process lifecycle. CI should fail clearly when readiness is not reached rather than restarting blindly to mask failures.
 
-### 6. Chọn thiết kế tệp Compose
+### 6. Choosing the Compose File Layout
 
-Bài lab sử dụng cấu trúc:
+The lab uses this structure:
 
 ~~~text
 compose-integration-lab/
@@ -113,32 +113,32 @@ compose-integration-lab/
     └── test_integration.py
 ~~~
 
-Vai trò các file:
+Role of each file:
 
-- **compose.yaml**: hai service dài hạn **cache** và **api**, network mặc định, named volume Redis, healthcheck và dependency. Không publish cổng ra host.
-- **compose.test.yaml**: thêm service **tests** chỉ phục vụ kiểm thử tích hợp. Không chứa thay đổi database source hoặc cấu hình debug.
-- **api/Dockerfile**: đóng gói API tự chứa bằng Python standard library.
-- **tests/Dockerfile**: đóng gói test code vào image riêng để CI chạy đúng file test đã checkout.
-- **tests/test_integration.py**: assertions thật và exit code chuẩn của Python unittest.
+- **compose.yaml**: two long-running services **cache** and **api**, default network, Redis named volume, healthchecks, and dependencies. No ports published to the host.
+- **compose.test.yaml**: adds the **tests** service dedicated exclusively to integration testing. Contains no database source changes or debug configuration.
+- **api/Dockerfile**: packages the self-contained API using the Python standard library.
+- **tests/Dockerfile**: packages the test code into its own image so CI runs the exact test file checked out.
+- **tests/test_integration.py**: real assertions and standard Python unittest exit codes.
 
-**Tại sao đặt tên compose.test.yaml thay vì compose.override.yaml?** Tệp **compose.test.yaml** là file do nhóm tự đặt, **không được tự ghép chỉ vì tồn tại**. CI phải chỉ định rõ:
+**Why name it compose.test.yaml instead of compose.override.yaml?** The **compose.test.yaml** file is a team-chosen name and **is not automatically merged merely because it exists**. CI must specify it explicitly:
 
 ~~~bash
 docker compose -f compose.yaml -f compose.test.yaml ...
 ~~~
 
-Điều này tránh file dev/override mặc định vô tình tham gia test stack. Với bất kỳ lệnh **config/up/run/down** nào, nên dùng **cùng danh sách file theo cùng thứ tự** và **cùng project name**.
+This prevents default dev/override files from accidentally joining the test stack. For any **config/up/run/down** command, use the **same list of files in the same order** and the **same project name**.
 
-### 7. Chuẩn bị môi trường
+### 7. Preparing the Environment
 
-Cần:
+Requirements:
 
-- Docker Engine đang chạy và Docker Compose plugin v2 hiện đại.
-- Terminal, trình soạn thảo, đủ dung lượng đĩa và Internet để kéo image lần đầu.
-- Một thư mục lab mới, **không chứa dữ liệu production**.
-- Quyền thực thi Docker và tạo network/volume trong project cô lập.
+- A running Docker Engine and a modern Docker Compose v2 plugin.
+- A terminal, an editor, sufficient disk space, and Internet access to pull images on the first run.
+- A new lab directory that **contains no production data**.
+- Permission to run Docker and create networks/volumes in an isolated project.
 
-Kiểm tra:
+Verify:
 
 ~~~bash
 docker version
@@ -146,28 +146,28 @@ docker compose version
 docker info
 ~~~
 
-Các ví dụ dùng **Linux containers** và image:
+The examples use **Linux containers** and images:
 
 ~~~text
 python:3.12-slim
 redis:7-alpine
 ~~~
 
-Các tag này thuận tiện cho bài học nhưng có thể thay đổi bản vá theo thời gian. Với pipeline production đòi tái lập cao, nên **pin digest**, kiểm soát registry và dùng quy trình cập nhật image đã được kiểm thử. Không coi tag phiên bản major/minor là một artifact bất biến.
+These tags are convenient for the lesson but can receive patch changes over time. For production pipelines requiring high reproducibility, **pin digests**, control the registry, and use a tested image update process. Do not treat major/minor version tags as immutable artifacts.
 
-Tạo đúng cấu trúc thư mục ở mục 6. Chạy các lệnh Compose bên dưới **từ thư mục compose-integration-lab**, trừ khi một ví dụ ghi rõ là GitHub Actions.
+Create the exact directory structure from Section 6. Run the Compose commands below **from the compose-integration-lab directory**, unless an example explicitly notes GitHub Actions.
 
-### 8. Viết API: HTTP và Redis thật, không thêm thư viện ngoài
+### 8. Writing the API: Real HTTP and Redis Without External Libraries
 
-Ta dùng Python standard library để giảm phụ thuộc cài đặt, nhưng vẫn giao tiếp Redis qua TCP bằng giao thức RESP. API có ba endpoint:
+We use the Python standard library to minimize installation dependencies while still speaking to Redis over TCP using the RESP protocol. The API has three endpoints:
 
-| Endpoint | Hành vi | Kết quả khi Redis khỏe |
+| Endpoint | Behavior | Result when Redis is healthy |
 |---|---|---|
-| **GET /health** | Gửi **PING** tới Redis, không ghi dữ liệu | HTTP 200 và trạng thái ok |
-| **GET /counter** | Gửi **GET** đọc một key trong Redis; key chưa tồn tại được xem là 0 | HTTP 200, JSON có **value** |
-| **POST /counter/increment** | Gửi **INCR**, Redis thực sự cập nhật giá trị theo cách atomic | HTTP 200, JSON có **value** mới |
+| **GET /health** | Sends **PING** to Redis without writing data | HTTP 200 and ok status |
+| **GET /counter** | Sends **GET** to read a key in Redis; a missing key is treated as 0 | HTTP 200, JSON containing **value** |
+| **POST /counter/increment** | Sends **INCR**; Redis atomically updates the value | HTTP 200, JSON containing the new **value** |
 
-Tạo **api/app.py**:
+Create **api/app.py**:
 
 ~~~python
 import json
@@ -182,7 +182,7 @@ COUNTER_KEY = os.environ.get("COUNTER_KEY", "integration:counter")
 
 
 def redis_command(*parts):
-    # RESP array of bulk strings, chỉ dùng cho các lệnh của lab.
+    # RESP array of bulk strings, only for the lab commands.
     encoded = [str(part).encode("utf-8") for part in parts]
     request = f"*{len(encoded)}\r\n".encode("ascii")
     for item in encoded:
@@ -264,19 +264,19 @@ if __name__ == "__main__":
     ThreadingHTTPServer(("0.0.0.0", 8000), Handler).serve_forever()
 ~~~
 
-**Giải thích các chi tiết quan trọng:**
+**Explanation of key details:**
 
-1. **REDIS_HOST=cache** là tên service Compose, được DNS của Docker phân giải trong project network. Không hardcode IP container.
-2. **redis_command** tạo lệnh RESP và đọc kiểu trả về phù hợp với **PING/GET/INCR**. Đây là client nhỏ phục vụ lab, **không phải Redis client production**: ứng dụng thật nên dùng thư viện hỗ trợ pooling, reconnect, TLS/authentication và xử lý protocol đầy đủ.
-3. **/health** đo Redis thực sự phản hồi PING. Nó không ghi dữ liệu, phù hợp làm probe nhẹ.
-4. **/counter/increment** thay đổi trạng thái Redis; bài test sẽ xác minh trạng thái mới qua một request khác.
-5. Nếu Redis không sẵn sàng, API trả **503** thay vì báo thành công giả.
-6. API lắng nghe **0.0.0.0:8000** trong container để service tests trên network gọi được; **không cần publish port host**.
-7. **COUNTER_KEY** là khóa của test stack. Một project Redis độc lập theo run giúp key ban đầu không bị lần chạy khác làm bẩn.
+1. **REDIS_HOST=cache** is the Compose service name, resolved by Docker DNS inside the project network. Do not hardcode container IPs.
+2. **redis_command** builds RESP commands and parses the return types needed for **PING/GET/INCR**. This is a minimal client for the lab, **not a production Redis client**: real applications should use a library that supports pooling, reconnects, TLS/authentication, and full protocol handling.
+3. **/health** measures whether Redis actually responds to PING. It writes no data, making it suitable as a lightweight probe.
+4. **/counter/increment** mutates Redis state; the test will verify the new state via a separate request.
+5. If Redis is unavailable, the API returns **503** instead of reporting false success.
+6. The API listens on **0.0.0.0:8000** inside the container so the tests service on the network can reach it; **no host port needs to be published**.
+7. **COUNTER_KEY** is the test stack's key. An isolated Redis project per run ensures the initial key is not polluted by another run.
 
-Lưu ý: API này không có authentication và được dùng duy nhất trong mạng test. **Không đặt các endpoint ghi dữ liệu minh họa hoặc Redis không xác thực ra Internet**. Với production cần auth, authorization, input validation, telemetry và xử lý shutdown phù hợp.
+Note: This API has no authentication and is used solely inside the test network. **Do not expose demonstration write endpoints or unauthenticated Redis to the Internet**. Production requires proper auth, authorization, input validation, telemetry, and shutdown handling.
 
-Tạo **api/Dockerfile**:
+Create **api/Dockerfile**:
 
 ~~~dockerfile
 FROM python:3.12-slim
@@ -288,11 +288,11 @@ EXPOSE 8000
 CMD ["python", "-u", "app.py"]
 ~~~
 
-**EXPOSE 8000** chỉ là metadata của image, **không publish host port**. Dòng **ports:** trong Compose mới thực hiện host mapping khi bạn cần, nhưng bài lab cố ý không khai báo ports.
+**EXPOSE 8000** is only image metadata and **does not publish a host port**. The **ports:** field in Compose performs host mapping when needed, which this lab intentionally omits.
 
-### 9. Khai báo compose.yaml: API và Redis
+### 9. Declaring compose.yaml: API and Redis
 
-Tạo **compose.yaml**:
+Create **compose.yaml**:
 
 ~~~yaml
 services:
@@ -334,17 +334,17 @@ volumes:
   cache_data:
 ~~~
 
-**Vì sao không có trường name hoặc container_name?** Chúng ta sẽ truyền **-p/--project-name** từ CLI để tạo namespace tài nguyên riêng theo mỗi test run. Việc hardcode **container_name** dễ gây xung đột khi chạy song song và hạn chế khả năng scale. Không đặt **volumes.cache_data.name** cố định hoặc **external: true** trong lab vì như vậy nhiều project có thể vô tình dùng chung dữ liệu.
+**Why is there no top-level name or container_name?** We will pass **-p/--project-name** from the CLI to namespace resources separately per test run. Hardcoding **container_name** easily causes collisions in parallel runs and limits scaling. Do not set a fixed **volumes.cache_data.name** or **external: true** in the lab, as multiple projects could accidentally share data.
 
-**Vì sao cache có named volume?** Đây là một mô hình có state tương tự nhiều ứng dụng thật. Chúng ta phải quản lý vòng đời volume trong integration tests, chứ không giả định state tự mất sau khi tiến trình test kết thúc. Lệnh **down** mặc định giữ named volume; chỉ trong **project test cô lập đã xác minh**, cleanup mới có thể dùng **--volumes** để reset hoàn toàn.
+**Why does cache have a named volume?** This models stateful behavior similar to many real applications. We must manage the volume lifecycle in integration tests rather than assuming state disappears when the test process exits. By default, **down** preserves named volumes; only in a **verified isolated test project** should cleanup use **--volumes** to reset completely.
 
-**Vì sao healthcheck chạy trong container?** Redis **redis-cli ping** được chạy bên trong service cache. API healthcheck dùng **127.0.0.1:8000** bên trong API container, còn runner sẽ gọi **api:8000** trên network. Đây là hai địa chỉ cho hai ngữ cảnh khác nhau.
+**Why do healthchecks run inside the container?** Redis **redis-cli ping** runs inside the cache service. The API healthcheck uses **127.0.0.1:8000** inside the API container, whereas the runner calls **api:8000** over the network. These are two addresses for two different contexts.
 
-**Không publish Redis 6379 hoặc API 8000 ra host** trong test stack mặc định. Các service vẫn có thể giao tiếp trên default network Compose.
+**Do not publish Redis 6379 or API 8000 to the host** in the default test stack. Services can still communicate on the default Compose network.
 
-### 10. Viết test runner one-shot
+### 10. Writing the One-Shot Test Runner
 
-Tạo **tests/test_integration.py**:
+Create **tests/test_integration.py**:
 
 ~~~python
 import json
@@ -380,7 +380,7 @@ class ApiRedisIntegrationTests(unittest.TestCase):
         status, before = request_json("/counter")
         self.assertEqual(status, 200)
 
-        # Yêu cầu quan trọng: dữ liệu từ project test sạch.
+        # Critical requirement: data must come from a clean test project.
         self.assertEqual(before["value"], 0)
 
         status, incremented = request_json(
@@ -398,18 +398,18 @@ if __name__ == "__main__":
     unittest.main(verbosity=2)
 ~~~
 
-Bộ test này dùng **unittest có sẵn trong Python** nên không cần cài thêm pytest hoặc dependency ngoài. **unittest.main** trả exit code **0** khi test đạt và **khác 0** khi có lỗi assertion hoặc exception không xử lý, làm nguồn tín hiệu đáng tin cho Compose/CI.
+This suite uses Python's built-in **unittest**, so no pytest or external dependencies need to be installed. **unittest.main** returns exit code **0** when tests pass and **non-zero** on assertion failures or unhandled exceptions, providing a reliable signal for Compose/CI.
 
-Hai phép kiểm tra đo **hai điều khác nhau**:
+The two checks measure **two different things**:
 
-- **test_health_uses_real_redis**: HTTP health endpoint thật kết nối tới Redis thật.
-- **test_counter_changes_real_redis_state**: quan sát giá trị ban đầu 0, ghi qua **INCR**, rồi đọc lại 1 ở request khác; kiểm tra đường đi đầy đủ HTTP → API → Redis.
+- **test_health_uses_real_redis**: the real HTTP health endpoint connects to the real Redis instance.
+- **test_counter_changes_real_redis_state**: observes the initial value 0, writes via **INCR**, then reads back 1 in a separate request; verifying the full path HTTP → API → Redis.
 
-**Vì sao assert giá trị ban đầu bằng 0?** Ta muốn bài test đồng thời phát hiện **môi trường không sạch**. Nếu dùng lại named volume sau một lần test thành công, counter có thể đã là 1 và phép kiểm tra sẽ thất bại — đó là bằng chứng test đang dùng lại dữ liệu cũ. Trong CI, mỗi lần chạy phải có project/volume độc lập hoặc fixture reset rõ ràng. Với project thật, nên dùng test fixtures, transaction isolation, tenant/key namespace hoặc database riêng, tránh phụ thuộc thứ tự/chạy lặp ngoài ý muốn.
+**Why assert the initial value equals 0?** We also want the test to detect an **unclean environment**. If a named volume is reused after a passing run, the counter may already be 1 and the check will fail — proving the test is reusing stale data. In CI, each run must have an independent project/volume or an explicit fixture reset. In real projects, use test fixtures, transaction isolation, tenant/key namespaces, or separate databases to avoid unintended ordering/repeat dependencies.
 
-Bộ test không có thao tác reset Redis ở endpoint API, vì một endpoint reset công khai có thể tạo thêm bề mặt nguy hiểm. Việc làm sạch dữ liệu thuộc **lifecycle của môi trường test**, không phải chức năng cần đưa vào ứng dụng production.
+The test suite does not reset Redis through an API endpoint, because a public reset endpoint can create a dangerous attack surface. Data cleanup belongs to the **test environment lifecycle**, not to production application features.
 
-Tạo **tests/Dockerfile**:
+Create **tests/Dockerfile**:
 
 ~~~dockerfile
 FROM python:3.12-slim
@@ -420,11 +420,11 @@ COPY test_integration.py .
 CMD ["python", "-u", "test_integration.py"]
 ~~~
 
-**Test code được đóng gói vào image** bằng Dockerfile. CI build test image từ đúng checkout của commit đang kiểm tra; không cần bind mount đường dẫn test trên workstation. Điều này cũng giúp chạy tests trong network Compose mà không yêu cầu host cài Python.
+**The test code is packaged into an image** via Dockerfile. CI builds the test image from the exact commit checkout being tested; there is no need to bind mount a workstation test path. This also lets tests run on the Compose network without requiring Python on the host.
 
-### 11. compose.test.yaml: thêm test runner
+### 11. compose.test.yaml: Adding the Test Runner
 
-Tạo **compose.test.yaml**:
+Create **compose.test.yaml**:
 
 ~~~yaml
 services:
@@ -440,31 +440,31 @@ services:
     restart: "no"
 ~~~
 
-Không cần copy lại khai báo **cache/api** từ tệp chính. Khi ghép:
+There is no need to copy the **cache/api** definitions from the main file. When combined:
 
 ~~~bash
 docker compose -f compose.yaml -f compose.test.yaml config
 ~~~
 
-Compose sẽ tạo một model có đủ **cache**, **api**, **tests**. **tests** chỉ xuất hiện khi tệp **compose.test.yaml** nằm trong danh sách được chọn; nó không tự được nạp chỉ nhờ có tên giống một quy ước.
+Compose produces a model containing **cache**, **api**, and **tests**. **tests** only appears when **compose.test.yaml** is in the selected list; it is not loaded automatically by a naming convention.
 
-**depends_on condition: service_healthy** giúp tests không được tạo trước khi API có health status healthy trong luồng startup Compose áp dụng dependency. API lại chờ Redis healthy nên tạo thành chuỗi:
+**depends_on condition: service_healthy** ensures tests is not created before the API reaches healthy status during Compose's dependency startup flow. The API in turn waits for Redis to be healthy, forming the chain:
 
 ~~~text
 cache healthy
     ↓
 api created → api healthy
     ↓
-tests created → assertions → process exit 0/khác 0
+tests created → assertions → process exit 0/non-zero
 ~~~
 
-**restart: "no"** có ý nghĩa với runner one-shot: khi test kết thúc, ta muốn giữ kết quả exit code và không tự chạy lại test một cách vô hạn. Redis và API là service dài hạn trong thời gian test, còn **tests** được kỳ vọng **kết thúc**.
+**restart: "no"** matters for a one-shot runner: once tests finish, we want to preserve the exit code and not restart the test suite indefinitely. Redis and the API are long-running services during the test run, while **tests** is expected to **exit**.
 
-**Điều kiện healthy không thay test assertion.** Redis có thể healthy trong khi logic INCR sai; test vẫn phải kiểm tra dữ liệu. Ngoài ra, nếu API mất kết nối sau khi health check đã pass, request trong test có thể fail. Điều đó phải làm pipeline đỏ, không được che bằng việc luôn trả exit 0.
+**The healthy condition does not replace test assertions.** Redis can be healthy while the INCR logic is broken; tests must still verify the data. Also, if the API loses connectivity after passing the healthcheck, test requests can fail. That must turn the pipeline red, not be masked by always returning exit 0.
 
-### 12. Preflight: xem model và service selection trước khi chạy
+### 12. Preflight: Inspecting the Model and Service Selection Before Running
 
-Từ thư mục lab:
+From the lab directory:
 
 ~~~bash
 docker compose -f compose.yaml config --quiet
@@ -474,85 +474,85 @@ docker compose -f compose.yaml -f compose.test.yaml config --quiet
 docker compose -f compose.yaml -f compose.test.yaml config --services
 ~~~
 
-Kỳ vọng:
+Expected:
 
-| Danh sách file | Các service trong model hiệu lực |
+| File list | Services in the effective model |
 |---|---|
 | **-f compose.yaml** | **cache**, **api** |
 | **-f compose.yaml -f compose.test.yaml** | **cache**, **api**, **tests** |
 
-**config --quiet** kiểm tra tính hợp lệ của model Compose, không chạy healthcheck và không chứng minh test code đúng. **config --services** liệt kê tên service trong cấu hình hiệu lực; không khẳng định container đã được tạo.
+**config --quiet** validates the Compose model; it does not run healthchecks and does not prove the test code is correct. **config --services** lists service names in the effective configuration; it does not assert that containers have been created.
 
-Khi dùng nhiều file, **thứ tự -f quan trọng**: base trước, phần test mở rộng sau. Trong repo có **compose.override.yaml** dùng để dev, việc chọn **-f compose.yaml -f compose.test.yaml** tường minh giúp tránh tự nạp override mặc định ngoài ý muốn.
+When using multiple files, **the order of -f matters**: base first, test extensions afterward. In a repo that also has **compose.override.yaml** for development, explicitly passing **-f compose.yaml -f compose.test.yaml** prevents unintended loading of the default override.
 
-### 13. Cô lập theo project name
+### 13. Isolation by Project Name
 
-Compose dùng project name để đặt namespace cho nhiều tài nguyên quản lý, thường gồm network và named volume. Trong lab, không hardcode project name trong YAML để dễ tạo run mới:
+Compose uses the project name to namespace managed resources, typically including networks and named volumes. In the lab, we avoid hardcoding a project name in YAML so creating new runs is easy:
 
 ~~~bash
 docker compose -p it-lab-01 -f compose.yaml -f compose.test.yaml config --quiet
 ~~~
 
-Project **it-lab-01** dùng network/volume riêng với **it-lab-02**, khi không có các tài nguyên external hoặc tên cố định.
+Project **it-lab-01** uses separate networks/volumes from **it-lab-02**, provided there are no external or fixed-name resources.
 
-Ví dụ hai lần chạy độc lập:
+Example of two independent runs:
 
 ~~~bash
 docker compose -p it-lab-01 -f compose.yaml -f compose.test.yaml config --services
 docker compose -p it-lab-02 -f compose.yaml -f compose.test.yaml config --services
 ~~~
 
-Hai lệnh trên chưa tạo tài nguyên, nhưng cho thấy cách chỉ định project trong tất cả các lệnh test.
+The two commands above do not create resources yet, but show how to specify the project across all test commands.
 
-**Những điều -p không tự cô lập:** host ports đã publish, bind mount đến cùng thư mục host, external volumes/networks, resource có **name** cố định hoặc hệ thống bên ngoài như một database chung. Lab cố ý **không publish port** và dùng volume nội bộ không cố định tên để có thể chạy song song mà không xung đột host port.
+**What -p does not automatically isolate:** published host ports, bind mounts to the same host directory, external volumes/networks, resources with a fixed **name**, or external systems like a shared database. The lab intentionally **publishes no ports** and uses internal volumes without fixed names so parallel runs do not collide on host ports.
 
-**Không tạo test data trong database production** hoặc dùng chung Redis volume thật. Một test ghi dữ liệu để kiểm tra cần quyền giới hạn trong môi trường đã cô lập.
+**Do not create test data in a production database** or share a real Redis volume. A test that writes data needs scoped permissions inside an isolated environment.
 
-### 14. Workflow local A: chạy các dependency trước, test sau
+### 14. Local Workflow A: Start Dependencies First, Run Tests Afterward
 
-Workflow này phù hợp khi bạn muốn xem log của từng service và giữ container hoạt động để debug.
+This workflow is useful when you want to inspect per-service logs and keep containers running for debugging.
 
-**Bước 1 — Build hai image.**
+**Step 1 — Build both images.**
 
 ~~~bash
 docker compose -p it-lab-01 -f compose.yaml -f compose.test.yaml build api tests
 ~~~
 
-Redis sử dụng image public và sẽ được pull khi cần. Test image chứa **test_integration.py** tại thời điểm build.
+Redis uses a public image and is pulled as needed. The test image packages **test_integration.py** at build time.
 
-**Bước 2 — Khởi động cache và API, đợi healthy.**
+**Step 2 — Start cache and API, and wait until healthy.**
 
 ~~~bash
 docker compose -p it-lab-01 -f compose.yaml -f compose.test.yaml up -d --wait cache api
 ~~~
 
-Trong Docker Compose plugin v2 hiện đại, **--wait** chờ những service dài hạn được nhắm đạt trạng thái running/healthy phù hợp và trả lỗi khi vượt quá điều kiện chờ. Ở đây ta **chỉ định cache api**, không chạy **tests** như một daemon.
+In modern Docker Compose v2 plugins, **--wait** waits for the targeted long-running services to reach the appropriate running/healthy state and returns an error if the wait fails or times out. Here we **specify cache api**, without running **tests** as a daemon.
 
-Nếu môi trường/phiên bản không hỗ trợ **--wait**, có thể dùng **up -d cache api** rồi quan sát health bằng **docker compose ps** hoặc một readiness loop có giới hạn thời gian. Không thay bằng một lệnh **sleep 30** cố định như cơ chế tin cậy duy nhất.
+If your environment/version does not support **--wait**, you can run **up -d cache api** and observe health via **docker compose ps** or a bounded readiness loop. Do not substitute a fixed **sleep 30** as your sole reliability mechanism.
 
-**Bước 3 — Kiểm tra.**
+**Step 3 — Inspect.**
 
 ~~~bash
 docker compose -p it-lab-01 -f compose.yaml -f compose.test.yaml ps -a
 docker compose -p it-lab-01 -f compose.yaml -f compose.test.yaml logs --tail=60 cache api
 ~~~
 
-Kỳ vọng **cache** và **api** đang chạy và healthy; **tests** chưa được tạo trong workflow này.
+Expect **cache** and **api** to be running and healthy; **tests** has not been created in this workflow.
 
-**Bước 4 — Chạy test runner một lần.**
+**Step 4 — Run the test runner once.**
 
 ~~~bash
 docker compose -p it-lab-01 -f compose.yaml -f compose.test.yaml run --rm --no-deps tests
 ~~~
 
-Giải thích:
+Explanation:
 
-- **run** tạo one-off container từ service **tests** rồi chạy command Python unittest.
-- **--rm** xóa container test one-off sau khi kết thúc, nhưng **không xóa API/Redis**.
-- **--no-deps** có chủ đích vì cache và API **đã được khởi động và xác minh healthy ở bước 2**. Nếu bỏ bước đó, không nên dùng --no-deps một cách máy móc.
-- Lệnh **run** trả mã thoát của process test; test fail phải được xem là một kết quả thất bại trong script/CI.
+- **run** creates a one-off container from the **tests** service and executes the Python unittest command.
+- **--rm** removes the one-off test container upon completion, without removing API/Redis.
+- **--no-deps** is intentional because cache and API **were already started and verified healthy in Step 2**. If you skip that step, do not blindly pass --no-deps.
+- The **run** command returns the test process's exit code; a test failure must be treated as a failure in scripts/CI.
 
-Đầu ra kỳ vọng ở lần chạy đầu tiên của project sạch:
+Expected output on the first run of a clean project:
 
 ~~~text
 test_counter_changes_real_redis_state (...) ... ok
@@ -564,74 +564,74 @@ Ran 2 tests in ...
 OK
 ~~~
 
-Thứ tự test do unittest quyết định; dấu **...** thay cho thời gian/chi tiết có thể khác nhau theo runtime. Nếu test fail, kết quả là **FAIL/ERROR** và process trả mã khác 0.
+Test order is determined by unittest; **...** stands for timings/details that vary by runtime. If a test fails, the output shows **FAIL/ERROR** and the process returns a non-zero exit code.
 
-**Lưu ý quan trọng:** Bài test cố ý assert counter ban đầu 0. **Nếu chạy lại cùng test trên cùng project/volume**, lần hai có thể báo fail vì Redis đã lưu counter bằng 1. Đó không phải lỗi của Compose network; cần một project/fixture sạch cho mỗi lần kiểm thử, hoặc thiết kế test data isolation theo mục tiêu của dự án.
+**Important note:** The test intentionally asserts the initial counter is 0. **If you rerun the same test on the same project/volume**, the second run can fail because Redis already stored counter = 1. That is not a Compose network bug; you need a clean project/fixture per test run, or test data isolation designed for your project's needs.
 
-### 15. Workflow local B: chạy một lệnh và lấy đúng exit code tests
+### 15. Local Workflow B: Single Command Returning the Exact Tests Exit Code
 
-Đây là workflow phù hợp hơn cho CI: Compose dựng dependencies, chạy tests, dừng các service khi test process kết thúc, và trả **exit code của tests**.
+This workflow is better suited for CI: Compose starts dependencies, runs tests, stops services when the test process exits, and returns the **exit code of tests**.
 
-Sử dụng **một project mới** so với workflow local A, chẳng hạn **it-lab-02**:
+Use **a new project** compared to local workflow A, such as **it-lab-02**:
 
 ~~~bash
 docker compose -p it-lab-02 -f compose.yaml -f compose.test.yaml up --build --abort-on-container-exit --exit-code-from tests
 ~~~
 
-Không thêm **-d** vào lệnh này; ta muốn lệnh **foreground** theo dõi tới khi test runner kết thúc và trả kết quả cho terminal.
+Do not add **-d** to this command; we want a **foreground** command that follows execution until the test runner exits and returns the result to the terminal.
 
-Phân tích các cờ:
+Flag breakdown:
 
-| Cờ | Vai trò |
+| Flag | Role |
 |---|---|
-| **-p it-lab-02** | Tạo project riêng, tránh tái sử dụng volume của it-lab-01 |
-| **-f compose.yaml -f compose.test.yaml** | Chọn đúng base và test model |
-| **up --build** | Build image theo cấu hình và tạo/chạy stack |
-| **--abort-on-container-exit** | Dừng các container còn lại khi một container kết thúc |
-| **--exit-code-from tests** | Đưa mã thoát của container **tests** về mã kết quả của lệnh Compose; tùy chọn này cũng hàm ý cơ chế abort khi container exit |
+| **-p it-lab-02** | Creates a separate project, avoiding reuse of it-lab-01's volume |
+| **-f compose.yaml -f compose.test.yaml** | Selects the exact base and test models |
+| **up --build** | Builds configured images and creates/runs the stack |
+| **--abort-on-container-exit** | Stops remaining containers when any container exits |
+| **--exit-code-from tests** | Returns the exit code of the **tests** container as the Compose command's exit status; this option also implies aborting on container exit |
 
-**Kỳ vọng:** Compose chờ Redis healthy, tiếp tục API, chờ API healthy, chạy tests. Khi tests in **OK** và exit 0, lệnh Compose trả mã 0; nếu assertion fail thì kết quả phải khác 0. Sau đó, các service dài hạn được dừng theo lựa chọn **abort-on-container-exit**.
+**Expected:** Compose waits for Redis to become healthy, starts the API, waits for the API to become healthy, and runs tests. When tests print **OK** and exit 0, the Compose command returns 0; if an assertion fails, the result must be non-zero. Afterward, long-running services are stopped due to **abort-on-container-exit**.
 
-**Không nhầm container stopped với test failed.** Trong workflow này, Redis/API bị dừng sau khi tests hoàn tất là hành vi có chủ đích; cần xem **exit code của tests** để đánh giá PASS/FAIL.
+**Do not confuse stopped containers with failed tests.** In this workflow, Redis/API stopping after tests finish is intentional; check the **exit code of tests** to determine PASS/FAIL.
 
-Có thể kiểm tra dấu vết sau đó:
+You can inspect the aftermath:
 
 ~~~bash
 docker compose -p it-lab-02 -f compose.yaml -f compose.test.yaml ps -a
 docker compose -p it-lab-02 -f compose.yaml -f compose.test.yaml logs --tail=100 tests api cache
 ~~~
 
-Các container thường vẫn tồn tại ở trạng thái stopped/exited cho tới khi cleanup. **down** xóa container/network; **down --volumes** thêm việc xóa named volume do project quản lý, chỉ thích hợp khi đây chắc chắn là project test cô lập và không có dữ liệu cần giữ.
+Containers typically remain in stopped/exited state until cleanup. **down** removes containers/networks; **down --volumes** additionally removes project-managed named volumes, appropriate only when you are sure it is an isolated test project with no data to keep.
 
-### 16. Truy cập dịch vụ: nội bộ network, không cần cổng host
+### 16. Accessing Services: Internal Network, No Host Ports Needed
 
-Một lỗi phổ biến là cho rằng phải publish mọi port để integration test gọi được dịch vụ.
+A common mistake is assuming every port must be published for integration tests to reach services.
 
-Trong bài lab:
+In the lab:
 
 ~~~yaml
 services:
   api:
-    # Không có ports
+    # No ports
 
   tests:
     environment:
       API_BASE_URL: http://api:8000
 ~~~
 
-Từ **tests container**, hostname **api** được giải qua Compose network và cổng **8000** là cổng dịch vụ bên trong container. API kết nối Redis qua **cache:6379**. **Không cần published port** để hai service trong cùng network trao đổi.
+From the **tests container**, the hostname **api** resolves via the Compose network and port **8000** is the service port inside the container. The API connects to Redis via **cache:6379**. **No published port is required** for two services on the same network to communicate.
 
-Một số đường dẫn cần phân biệt:
+Key paths to distinguish:
 
-| Nơi gọi | URL/địa chỉ phù hợp | Vì sao |
+| Caller → Target | Appropriate URL/address | Why |
 |---|---|---|
-| **tests → api** | **http://api:8000/** | Docker DNS nhận tên service |
-| **api → cache** | **cache:6379** | Redis nằm trong network Compose |
-| **api healthcheck → chính api** | **http://127.0.0.1:8000/health** | Probe chạy bên trong API container |
-| **host → api** | **Không có mapping mặc định** | Lab không publish cổng ra host |
-| **host → cache** | **Không có mapping mặc định** | Không cần cho test, giảm bề mặt truy cập |
+| **tests → api** | **http://api:8000/** | Docker DNS resolves the service name |
+| **api → cache** | **cache:6379** | Redis is on the Compose network |
+| **api healthcheck → api itself** | **http://127.0.0.1:8000/health** | Probe runs inside the API container |
+| **host → api** | **No default mapping** | The lab publishes no ports to the host |
+| **host → cache** | **No default mapping** | Unnecessary for tests, reduces attack surface |
 
-Nếu muốn xem API bằng browser host trong một phiên debug **có chủ đích**, có thể tạo file bổ sung **compose.debug.yaml** với nội dung:
+If you want to view the API from a host browser during an **intentional** debug session, you can create an extra **compose.debug.yaml** file with:
 
 ~~~yaml
 services:
@@ -640,48 +640,48 @@ services:
       - "127.0.0.1:8086:8000"
 ~~~
 
-Sau đó chỉ định tường minh:
+Then specify it explicitly:
 
 ~~~bash
 docker compose -p it-debug-01 -f compose.yaml -f compose.debug.yaml up -d --build
 ~~~
 
-Trên máy host, URL lúc này là **http://127.0.0.1:8086/health**. Đừng đưa debug override đó vào lệnh CI nếu không cần. Published host port có thể tạo xung đột khi nhiều job chạy song song; cổng loopback giảm phạm vi truy cập nhưng **không thay thế authentication**.
+On the host machine, the URL is then **http://127.0.0.1:8086/health**. Do not include that debug override in CI commands unless needed. Published host ports can cause collisions when multiple jobs run in parallel; binding to loopback reduces exposure but **does not replace authentication**.
 
-### 17. Đảm bảo test trả exit code chính xác
+### 17. Ensuring Tests Return Accurate Exit Codes
 
-Trong CI, thành công/thất bại phải dựa vào **mã thoát của test runner** thay vì chỉ nhìn log.
+In CI, pass/fail must rely on the **test runner's exit code** rather than merely scanning logs.
 
-Ví dụ một test cố ý sai:
+Example of an intentionally failing test:
 
 ~~~python
 self.assertEqual(after["value"], 999)
 ~~~
 
-Nếu thay assertion cuối trong file **tests/test_integration.py** thành 999 rồi chạy lại test với **project mới**, unittest phải báo FAIL và trả mã thoát khác 0. Hãy khôi phục assertion đúng sau khi quan sát; đừng để test cố ý sai trong repository.
+If you change the final assertion in **tests/test_integration.py** to 999 and rerun with a **new project**, unittest must report FAIL and return a non-zero exit code. Restore the correct assertion after observing; do not leave an intentionally broken test in the repository.
 
-Với Compose one-shot:
+With one-shot Compose:
 
 ~~~bash
 docker compose -p it-fail-demo -f compose.yaml -f compose.test.yaml up --build --abort-on-container-exit --exit-code-from tests
 ~~~
 
-Lệnh phải thất bại nếu **tests** thất bại. **Đừng nuốt exit code** bằng cách thêm **|| true** vào lệnh test hoặc chạy test trong shell script luôn kết thúc **exit 0**.
+The command must fail if **tests** fails. **Do not swallow exit codes** by appending **|| true** to the test command or running tests inside a shell script that always finishes with **exit 0**.
 
-Đặc biệt trên shell có pipeline:
+Especially in shells with pipelines:
 
 ~~~bash
-# Ví dụ dễ sai nếu shell/pipeline không truyền lỗi đúng:
+# Example prone to error if the shell/pipeline does not propagate errors properly:
 docker compose ... up ... | tee test.log
 ~~~
 
-Trong một số shell, status mặc định của pipeline phản ánh **tee** chứ không phản ánh lệnh Compose. Nếu cần ghi log ra file trên Bash, hãy bật **set -o pipefail**, hoặc lưu **PIPESTATUS**/exit code đúng cách. Bài lab GitHub Actions phía dưới **không dùng pipeline tee** để tránh phụ thuộc chi tiết shell.
+In some shells, the pipeline's default exit status reflects **tee** rather than the Compose command. If you need to save logs to a file in Bash, enable **set -o pipefail**, or capture **PIPESTATUS**/exit code properly. The GitHub Actions lab below **does not use a tee pipeline** to avoid shell-specific pitfalls.
 
-**--exit-code-from tests** phụ thuộc vào **service name** đúng là **tests**. Nếu gõ nhầm tên hoặc chọn file set không chứa tests, Compose không thể đưa đúng kết quả. Luôn kiểm tra **docker compose ... config --services** trước khi chạy CI.
+**--exit-code-from tests** depends on the **service name** literally being **tests**. If misspelled or if the selected file set omits tests, Compose cannot return the right result. Always check **docker compose ... config --services** before running CI.
 
-### 18. Ví dụ GitHub Actions: build, integration test, log và cleanup
+### 18. GitHub Actions Example: Build, Integration Test, Logs, and Cleanup
 
-Đây là một ví dụ workflow để đặt trong **.github/workflows/compose-integration.yml** của repository **khi tự triển khai ngoài bài học**. Bài học không yêu cầu tạo file workflow thật; đoạn dưới là nội dung minh họa có thể điều chỉnh cho dự án.
+This is an example workflow to place in **.github/workflows/compose-integration.yml** in your repository **when implementing outside this lesson**. The lesson does not require creating an actual workflow file; the snippet below is illustrative content you can adapt for your project.
 
 ~~~yaml
 name: Compose integration tests
@@ -707,7 +707,7 @@ jobs:
         run: |
           set -Eeuo pipefail
 
-          # Tên project riêng cho run/attempt này.
+          # Dedicated project name for this run/attempt.
           project="it-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
           compose=(
             docker compose
@@ -717,7 +717,7 @@ jobs:
           )
 
           cleanup() {
-            # CHỈ an toàn vì project được dành riêng cho CI test.
+            # Safe ONLY because the project is dedicated exclusively to CI tests.
             "${compose[@]}" down --volumes --remove-orphans || true
           }
           trap cleanup EXIT
@@ -736,163 +736,163 @@ jobs:
           "${compose[@]}" ps -a || true
           "${compose[@]}" logs --no-color --tail=150 || true
 
-          # Giữ nguyên kết quả thực của test runner.
+          # Preserve the test runner's real result.
           exit "$result"
 ~~~
 
-**Các điểm quan trọng của workflow:**
+**Key points of the workflow:**
 
-1. **Checkout** để có Compose files, API source, test source và Dockerfiles từ đúng commit được thử.
-2. **Docker Compose version** giúp phân biệt lỗi thiếu plugin với lỗi ứng dụng.
-3. **Project name riêng** tránh dùng lại named volume từ run trước trên cùng host. Nếu nhiều job hoặc matrix cùng sử dụng một Docker Engine, phải thêm một hậu tố duy nhất cho từng job/matrix.
-4. Biến Bash **compose=(...)** giữ cùng project name và file set cho **config**, **up**, **ps**, **logs** và **down**.
-5. **set +e** tạm thời cho phép thu thập result/log sau khi **up** thất bại; **result=$?** giữ đúng exit code.
-6. **ps -a** và **logs** được chạy để chẩn đoán; **|| true chỉ dùng ở phần diagnostics/cleanup**, không dùng để che kết quả test.
-7. **trap cleanup EXIT** chạy khi shell rời bước CI, kể cả khi test trả lỗi thông thường. Nó gọi **down --volumes --remove-orphans** cho **project test riêng**.
-8. **exit "$result"** đưa mã thoát thật của **tests** (qua Compose) về CI, giúp job đỏ khi test fail.
+1. **Checkout** provides the Compose files, API source, test source, and Dockerfiles from the exact commit being tested.
+2. **Docker Compose version** helps distinguish a missing plugin from an application failure.
+3. **A dedicated project name** prevents reusing named volumes from previous runs on the same host. If multiple jobs or matrix entries share a Docker Engine, append a unique suffix per job/matrix entry.
+4. The Bash array **compose=(...)** keeps the same project name and file set across **config**, **up**, **ps**, **logs**, and **down**.
+5. **set +e** temporarily allows collecting results/logs after **up** fails; **result=$?** preserves the exact exit code.
+6. **ps -a** and **logs** run for diagnostics; **|| true is only used in diagnostics/cleanup**, never to mask test results.
+7. **trap cleanup EXIT** runs when the shell leaves the CI step, even when tests return a normal error. It invokes **down --volumes --remove-orphans** for the **dedicated test project**.
+8. **exit "$result"** returns the real exit code of **tests** (via Compose) to CI, turning the job red when tests fail.
 
-**Lưu ý về runner:** GitHub-hosted **ubuntu-latest** thường có Docker/Compose sẵn, nhưng image runner thay đổi theo thời gian. Bước **docker compose version** cho phép phát hiện môi trường thiếu công cụ; với self-hosted runner, tổ chức cần tự quản lý Docker Engine, Compose, quyền và cô lập tác vụ. Không suy rằng mọi nền tảng CI đều có Docker daemon hoặc quyền tạo container.
+**Note on runners:** GitHub-hosted **ubuntu-latest** typically has Docker/Compose preinstalled, though runner images change over time. The **docker compose version** step detects missing tooling; with self-hosted runners, the organization must manage Docker Engine, Compose, permissions, and task isolation. Do not assume every CI platform provides a Docker daemon or permission to create containers.
 
-**Lưu ý về logs:** Bài lab không có credential thật. Trong hệ thống sản xuất, logs hoặc **docker compose config** có thể chứa đường dẫn secrets, biến đã nội suy hoặc output nhạy cảm. Không đăng toàn bộ logs/artifacts công khai mà không rà soát chính sách lưu trữ và truy cập.
+**Note on logs:** The lab has no real credentials. In production systems, logs or **docker compose config** may contain secret paths, interpolated variables, or sensitive output. Do not publish full logs/artifacts publicly without reviewing storage and access policies.
 
-### 19. Tại sao cleanup phải nằm trong kế hoạch ngay từ đầu?
+### 19. Why Must Cleanup Be Planned From the Start?
 
-Integration test thường tạo:
+Integration tests typically create:
 
-- Container của **Redis** và **API**.
-- Container **tests** đã exit.
-- Default network của Compose project.
-- Named volume **cache_data** chứa counter đã được tăng.
-- Images build được Docker giữ trong local cache.
-- Logs và dữ liệu tạm khác theo môi trường.
+- **Redis** and **API** containers.
+- An exited **tests** container.
+- The Compose project's default network.
+- Named volume **cache_data** holding the incremented counter.
+- Built images kept in Docker's local cache.
+- Logs and other temporary data depending on the environment.
 
-Nếu chỉ chạy:
+If you only run:
 
 ~~~bash
 docker compose -p it-lab-02 -f compose.yaml -f compose.test.yaml down
 ~~~
 
-Compose xóa container và network của project nhưng **mặc định giữ named volume cache_data**. Khi chạy lại cùng project name, Redis có thể tiếp tục dùng counter=1; test kỳ vọng giá trị đầu tiên bằng 0 sẽ fail.
+Compose removes the project's containers and networks, but **preserves the named volume cache_data by default**. When rerunning with the same project name, Redis may still hold counter=1; the test expecting an initial value of 0 will fail.
 
-**Hai giải pháp đúng có mục đích rõ:**
+**Two clear, intentional solutions:**
 
-**A — Tạo project name mới mỗi lần:** ví dụ **it-lab-03**, **it-lab-04**, mỗi project có network/volume riêng, sau đó dọn có chủ đích. Cần tránh để vô hạn các volume cũ tồn tại.
+**A — Create a new project name each run:** e.g. **it-lab-03**, **it-lab-04**, each with its own network/volume, then clean up intentionally. Avoid letting old volumes accumulate indefinitely.
 
-**B — Reset đúng project test đã xác nhận không có dữ liệu cần giữ:**
+**B — Reset the exact test project confirmed to hold no data worth keeping:**
 
 ~~~bash
 docker compose -p it-lab-02 -f compose.yaml -f compose.test.yaml down --volumes --remove-orphans
 ~~~
 
-**Chỉ dùng lệnh này nếu it-lab-02 là project thử nghiệm do bạn tạo và không chia sẻ volume với hệ thống khác.** Cờ **--volumes** có khả năng xóa named volumes khai báo của project và anonymous volumes liên quan; nó không phải cách dọn mặc định cho database có dữ liệu thật.
+**Use this command only if it-lab-02 is a test project you created and it shares no volumes with any other system.** The **--volumes** flag can delete the project's declared named volumes and associated anonymous volumes; it is not a default cleanup method for databases with real data.
 
-Trước cleanup, xác định project và volume:
+Before cleanup, identify the project and volumes:
 
 ~~~bash
 docker compose -p it-lab-02 -f compose.yaml -f compose.test.yaml ps -a
 docker volume ls
 ~~~
 
-**Không copy một lệnh down -v từ CI sang production.** Trong production, xóa PostgreSQL/Redis volume có thể phá hủy dữ liệu; cần backup, retention và quy trình riêng.
+**Do not copy a down -v command from CI to production.** In production, deleting PostgreSQL/Redis volumes can destroy data; use backups, retention, and dedicated procedures instead.
 
-### 20. Isolation không chỉ là tên project
+### 20. Isolation Is More Than Just Project Names
 
-Một CI test muốn tái tạo cần kiểm soát nhiều nguồn nhiễm chéo:
+Reproducible CI tests require controlling multiple sources of cross-contamination:
 
-| Nguồn nhiễm chéo | Tình huống | Giải pháp |
+| Source of cross-contamination | Situation | Solution |
 |---|---|---|
-| **Named volume dùng lại** | Counter từ run trước vẫn tồn tại | Project riêng/cleanup volume test có chủ đích |
-| **Host port cố định** | Hai job cùng publish 8080 | Không publish khi runner dùng network nội bộ; nếu cần, cổng cô lập |
-| **container_name cố định** | Hai project cùng muốn container tên api | Tránh hardcode container_name |
-| **external network/volume chung** | Test vô tình dùng hạ tầng production | Không dùng external khi chưa có chủ đích và quyền rõ |
-| **Bind mount chung** | Job này ghi file mà job kia đọc | Tránh shared mutable workspace hoặc dùng thư mục job riêng |
-| **Test data không reset** | Unit/integration test phụ thuộc thứ tự | Fixture/idempotent setup/unique database hoặc key |
-| **Image tag thay đổi** | CI hôm nay dùng dependency khác hôm qua | Pin digest/version, quản lý build cache |
-| **Secret dùng chung** | Nhiều test có quyền quá rộng | Dùng credential test phạm vi hẹp, rotation và log masking |
-| **Runner/daemon dùng chung** | Job khác xóa volumes của project sai | Tên project duy nhất, cleanup đúng tên, tách quyền khi cần |
-| **External API không ổn định** | Test fail do rate limit hoặc hệ thống bên ngoài | Dùng sandbox/fake được kiểm soát khi phù hợp, tách contract test |
+| **Reused named volume** | Counter from previous run still exists | Dedicated project/intentional test volume cleanup |
+| **Fixed host port** | Two jobs both publish 8080 | Avoid publishing when runner uses internal network; otherwise use isolated ports |
+| **Fixed container_name** | Two projects both want container named api | Avoid hardcoding container_name |
+| **Shared external network/volume** | Test accidentally touches production infrastructure | Do not use external without explicit intent and permissions |
+| **Shared bind mount** | One job writes files read by another | Avoid shared mutable workspaces or use per-job directories |
+| **Unreset test data** | Unit/integration tests depend on execution order | Fixtures/idempotent setup/unique databases or keys |
+| **Mutable image tags** | Today's CI pulls a different dependency than yesterday's | Pin digests/versions, manage build cache |
+| **Shared secrets** | Multiple tests have overly broad permissions | Use narrow-scoped test credentials, rotation, and log masking |
+| **Shared runner/daemon** | Another job deletes the wrong project's volumes | Unique project names, scoped cleanup, separate permissions when needed |
+| **Unstable external APIs** | Tests fail due to rate limits or external systems | Use controlled sandboxes/fakes where appropriate, separate contract tests |
 
-**Một project name khác không tự cô lập tài nguyên có tên cố định.** Nếu Compose khai báo **container_name: api**, volume có **name: production_db**, hoặc network **external**, các service có thể vẫn đụng nhau giữa nhiều project. Lab cố ý không có những cấu hình đó.
+**A different project name does not isolate fixed-name resources.** If Compose declares **container_name: api**, a volume with **name: production_db**, or an **external** network, services can still collide across projects. The lab intentionally avoids those settings.
 
-### 21. Dữ liệu test: clean state hay reset fixture?
+### 21. Test Data: Clean State or Fixture Reset?
 
-Có hai chiến lược được sử dụng phổ biến.
+Two strategies are commonly used.
 
-**Clean environment per run:** Mỗi job có namespace project/volume mới, tạo dữ liệu seed ban đầu rồi chạy test. Ưu điểm là dễ suy luận, giảm phụ thuộc lịch sử; nhược điểm là tốn thời gian khởi tạo và dung lượng nếu cleanup không tốt. Lab này dùng cách đó.
+**Clean environment per run:** Each job gets a fresh project/volume namespace, creates initial seed data, and runs tests. Pros: easy to reason about, reduces history dependence; cons: startup time and disk usage if cleanup is poor. This lab uses that approach.
 
-**Reset fixture per test:** Một database dùng trong phạm vi job được làm sạch giữa từng test, chẳng hạn rollback transaction, truncate tables, tạo schema/database riêng hoặc key namespace. Cách này có thể nhanh hơn nhưng phải đảm bảo test không còn side effects bên ngoài transaction (queue, file, Redis key, webhook).
+**Reset fixture per test:** A database scoped to a job is cleaned between individual tests, e.g. transaction rollback, table truncation, per-test schema/database, or key namespacing. This can be faster, but you must ensure tests leave no side effects outside the transaction (queues, files, Redis keys, webhooks).
 
-Với Redis của lab, điều kiện:
+For the lab's Redis, the assertion:
 
 ~~~python
 self.assertEqual(before["value"], 0)
 ~~~
 
-được thiết kế để **phát hiện volume không sạch**. Khi chạy bộ test nhiều lần cùng một project, bạn cần reset đúng cache test hoặc tạo project mới. **Không tự sửa assertion thành “giá trị nào cũng được” chỉ để che việc test dùng chung state** nếu mục tiêu của bạn là kiểm tra dữ liệu ban đầu.
+is designed to **detect a dirty volume**. When running the suite multiple times against the same project, you must reset the test cache properly or create a new project. **Do not loosen the assertion to "any value is fine" just to hide shared test state** if your goal is to verify initial data.
 
-Trong hệ thống có PostgreSQL, database init scripts chỉ chạy trên PGDATA rỗng. **docker compose restart db** không tự reset schema; test fixtures và migration phải được tổ chức có kiểm soát. Mọi lệnh làm sạch database phải giới hạn trong môi trường test và không dùng trùng credential production.
+In systems with PostgreSQL, database init scripts only run against an empty PGDATA. **docker compose restart db** does not reset schemas; test fixtures and migrations must be managed deliberately. All database wipe commands must stay strictly confined to test environments and never share production credentials.
 
-### 22. Làm sao biết healthcheck đủ mạnh?
+### 22. How Do You Know a Healthcheck Is Strong Enough?
 
-Healthcheck nên đo điều kiện **sẵn sàng đủ để bắt đầu test**, không cố làm tất cả integration tests.
+A healthcheck should measure readiness **sufficient to begin testing**, without trying to replace all integration tests.
 
-Ví dụ mức độ bằng chứng:
+Examples of levels of evidence:
 
-| Probe | Chứng minh | Chưa chứng minh |
+| Probe | What it proves | What it does not prove |
 |---|---|---|
-| PID 1 đang chạy | Process tồn tại | Port/Redis/API dùng được |
-| TCP 8000 mở | Server đang lắng nghe | Endpoint nghiệp vụ hoạt động |
-| **GET /health** API trả 200 | API và Redis PING thành công theo code lab | GET/POST counter đúng |
-| **GET /counter** trả 200 | API đọc được Redis key | INCR cập nhật đúng |
-| **POST /counter/increment** rồi GET trả 1 | Luồng ghi/đọc dữ liệu end-to-end của lab đạt | Mọi nghiệp vụ khác đều đúng |
+| PID 1 running | The process exists | Port/Redis/API is usable |
+| TCP 8000 open | The server is listening | Business endpoints work |
+| **GET /health** API returns 200 | API and Redis PING succeed per lab code | GET/POST counter works properly |
+| **GET /counter** returns 200 | API can read Redis keys | INCR updates properly |
+| **POST /counter/increment** then GET returns 1 | The lab's end-to-end data write/read path passes | All other business flows work |
 
-**Đừng dùng một lệnh healthcheck có tác dụng ghi dữ liệu không giới hạn**. Nếu healthcheck chạy mỗi 2 giây và tự tăng counter, nó sẽ làm test mất tính quyết định. Bài lab để **/health chỉ PING** và dành lệnh **INCR** cho test runner một lần.
+**Do not use a healthcheck command that mutates data unboundedly**. If a healthcheck runs every 2 seconds and increments the counter itself, it makes tests non-deterministic. The lab keeps **/health as PING-only** and reserves **INCR** for the one-shot test runner.
 
-**Phân biệt service_healthy với retry:** Gate giảm lỗi startup quá sớm, nhưng sau khi API healthy, Redis có thể dừng hoặc mạng có thể lỗi. Với ứng dụng production và integration suite lớn, cần timeout, retry có giới hạn cho lỗi tạm thời, và không retry vô điều kiện các thao tác POST không idempotent.
+**Distinguishing service_healthy from retries:** The gate reduces premature startup errors, but after the API becomes healthy, Redis can still stop or the network can fail. For production apps and large integration suites, implement timeouts, bounded retries for transient errors, and avoid unconditionally retrying non-idempotent POST operations.
 
-### 23. Các lỗi thường gặp và cách điều tra
+### 23. Common Errors and How to Investigate
 
-| Triệu chứng | Nguyên nhân có thể | Hướng kiểm chứng |
+| Symptom | Possible cause | How to verify |
 |---|---|---|
-| **tests** không được tạo | API hoặc Redis chưa healthy | Xem **ps -a**, **logs api/cache** và healthcheck |
-| Compose báo dependency unhealthy | Probe sai lệnh, Redis chưa ready hoặc API /health trả 503 | Chạy probe thực tế trong container, xem **docker inspect Health.Log** |
-| **Connection refused** từ tests | API chưa lắng nghe, sai hostname/port hoặc app bind 127.0.0.1 | Kiểm tra API bind **0.0.0.0:8000**, DNS **api**, health |
-| **Name or service not known: api** | Tests không nằm cùng network hoặc gọi sai service name | Xem model Compose, networks và tên service |
-| Host curl **localhost:8000** thất bại nhưng tests pass | API không publish host port | Đây là thiết kế; tests gọi **http://api:8000** |
-| **counter ban đầu = 1** | Redis volume còn dữ liệu từ run trước | Tạo project test mới hoặc reset đúng volume test cô lập |
-| Test fail nhưng CI vẫn xanh | Exit code bị nuốt bởi shell, **|| true** hoặc không có **--exit-code-from tests** | Lưu/trả mã lỗi thật của command test |
-| **tests exited (0)** nhưng các container khác stopped | **--abort-on-container-exit** dừng stack sau test | Hành vi bình thường; đánh giá exit code tests |
-| Test image không nhận thay đổi code | Image tests chưa được rebuild | Dùng **--build** hoặc build tests lại |
-| API có code mới nhưng tests cũ | Build/test file set khác hoặc cache image | Kiểm tra context, Dockerfile, commit và build output |
-| Bind mount ghi đè test code/image | Dev override tự nạp hoặc mount sai | Dùng **-f compose.yaml -f compose.test.yaml**, kiểm tra config |
-| Container khỏe nhưng test counter lỗi | Lỗi logic app/Redis data, không phải startup gate | Đọc assertion, response, Redis key và API logs |
-| Service test bị restart lặp | Đặt restart policy cho one-shot runner | Dùng **restart: "no"**, kiểm tra process exit |
-| Hai CI jobs tranh cổng 8080 | Host port cố định trong model | Không publish host port hoặc thiết kế isolation |
-| Hai project vẫn dùng chung data | External volume hoặc name cố định | Xem volumes, project name, mount thật |
-| **docker compose down** rồi dữ liệu vẫn còn | Named volume được giữ mặc định | Hành vi đúng; reset chỉ trong project test riêng khi cần |
-| **down -v** xóa dữ liệu ngoài dự định | Chạy sai project hoặc trên production stack | Kiểm tra project/file set, backup và giới hạn cleanup |
-| GitHub Actions báo docker compose không có | Runner thiếu Compose plugin/daemon | Cài theo quản trị runner hoặc chọn runner hỗ trợ |
-| Log có token/credential | Test/app in biến môi trường hoặc secret | Dừng in dữ liệu, rotate và kiểm soát artifact/log access |
+| **tests** is never created | API or Redis failed to become healthy | Check **ps -a**, **logs api/cache**, and healthchecks |
+| Compose reports dependency unhealthy | Wrong probe command, Redis not ready, or API /health returning 503 | Run the probe inside the container, check **docker inspect Health.Log** |
+| **Connection refused** from tests | API not listening yet, wrong hostname/port, or app bound to 127.0.0.1 | Verify API binds **0.0.0.0:8000**, DNS **api**, health |
+| **Name or service not known: api** | Tests not on the same network or calling wrong service name | Inspect Compose model, networks, and service names |
+| Host curl **localhost:8000** fails while tests pass | API does not publish a host port | Intended design; tests call **http://api:8000** |
+| **Initial counter = 1** | Redis volume still has data from a previous run | Create a new test project or reset the isolated test volume |
+| Tests fail but CI stays green | Exit code swallowed by shell, **|| true**, or missing **--exit-code-from tests** | Capture/return the real exit code of the test command |
+| **tests exited (0)** while other containers stopped | **--abort-on-container-exit** stopped the stack after tests | Normal behavior; evaluate tests exit code |
+| Test image misses code changes | tests image was not rebuilt | Use **--build** or rebuild tests |
+| API has new code but tests are stale | Different build/test file set or image cache | Check context, Dockerfile, commit, and build output |
+| Bind mount overrides test code/image | Dev override auto-loaded or wrong mount | Use **-f compose.yaml -f compose.test.yaml**, inspect config |
+| Containers healthy but counter test fails | App logic or Redis data bug, not startup gate | Read assertions, responses, Redis keys, and API logs |
+| Test service keeps restarting | Restart policy set on one-shot runner | Use **restart: "no"**, check process exit |
+| Two CI jobs fight over port 8080 | Fixed host port in model | Avoid publishing host ports or design isolation |
+| Two projects still share data | External volume or fixed name | Check volumes, project name, actual mounts |
+| **docker compose down** leaves data behind | Named volumes are kept by default | Expected behavior; reset only in dedicated test project when needed |
+| **down -v** deletes unintended data | Run against wrong project or production stack | Verify project/file set, backups, and cleanup scope |
+| GitHub Actions reports missing docker compose | Runner lacks Compose plugin/daemon | Configure per runner administration or pick supported runner |
+| Logs contain tokens/credentials | Test/app printed environment variables or secrets | Stop printing sensitive data, rotate secrets, control artifact/log access |
 
-Một quy trình chẩn đoán nên theo thứ tự:
+Follow this investigation order:
 
-1. **Xác nhận đúng project name và file set** trong mọi lệnh.
-2. **docker compose ... config --quiet / config --services** để xem model.
-3. **docker compose ... ps -a** để biết service nào được tạo, healthy hay exited.
-4. **docker compose ... logs cache api tests** để xem lỗi ứng dụng và assertion.
-5. Kiểm tra health probe thực tế và, khi cần, **docker inspect .State.Health**.
-6. Phân biệt **lỗi startup**, **lỗi kết nối**, **lỗi dữ liệu/fixture**, **lỗi assertion** và **lỗi pipeline truyền exit code**.
-7. Chỉ sửa đúng nguyên nhân, chạy lại trên **project test sạch**; không xóa volume sản xuất.
+1. **Confirm the exact project name and file set** across all commands.
+2. **docker compose ... config --quiet / config --services** to inspect the model.
+3. **docker compose ... ps -a** to see which services were created, healthy, or exited.
+4. **docker compose ... logs cache api tests** to inspect application errors and assertions.
+5. Test the actual health probe and, when needed, **docker inspect .State.Health**.
+6. Separate **startup errors**, **connection errors**, **data/fixture errors**, **assertion errors**, and **pipeline exit-code propagation errors**.
+7. Fix only the root cause and rerun on a **clean test project**; do not delete production volumes.
 
-### 24. Kiểm tra trạng thái và health log từ Docker
+### 24. Inspecting Status and Health Logs from Docker
 
-Lấy container ID theo tên service, ví dụ với project **it-lab-01**:
+Get the container ID by service name, e.g., for project **it-lab-01**:
 
 ~~~bash
 docker compose -p it-lab-01 -f compose.yaml -f compose.test.yaml ps -q api
 ~~~
 
-Thay **CONTAINER_ID** bằng ID thực tế:
+Replace **CONTAINER_ID** with the actual ID:
 
 ~~~bash
 docker inspect --format '{{.State.Status}}' CONTAINER_ID
@@ -900,109 +900,109 @@ docker inspect --format '{{.State.Health.Status}}' CONTAINER_ID
 docker inspect --format '{{json .State.Health.Log}}' CONTAINER_ID
 ~~~
 
-Để kiểm tra API từ chính container:
+To probe the API from inside its own container:
 
 ~~~bash
 docker compose -p it-lab-01 -f compose.yaml -f compose.test.yaml exec api python -c "import urllib.request; print(urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3).status)"
 ~~~
 
-Kỳ vọng **200** khi Redis khỏe. Để kiểm tra Redis:
+Expect **200** when Redis is healthy. To check Redis:
 
 ~~~bash
 docker compose -p it-lab-01 -f compose.yaml -f compose.test.yaml exec cache redis-cli ping
 ~~~
 
-Kỳ vọng **PONG**.
+Expect **PONG**.
 
-Nếu lệnh test **run --rm** đã dọn test one-off container, container đó có thể không còn để inspect. Hãy xem output test runner hoặc chạy lại với project sạch và chiến lược log phù hợp. Với workflow **up --exit-code-from tests**, container tests thường vẫn có thể xuất hiện ở **ps -a** cho tới khi down.
+If **run --rm** already removed the one-off test container, that container may no longer exist for inspection. Check the test runner output or rerun with a clean project and an appropriate logging strategy. With the **up --exit-code-from tests** workflow, the tests container typically remains visible in **ps -a** until down.
 
-**Lưu ý bảo mật:** Health.Log và application logs có thể chứa lỗi kèm đường dẫn, response hoặc dữ liệu nhạy cảm. Bài lab không dùng token thật; với dự án thực, cần lọc/redact logs theo chính sách trước khi lưu hoặc chia sẻ.
+**Security note:** Health.Log and application logs can contain errors with paths, responses, or sensitive data. The lab uses no real tokens; in real projects, filter/redact logs according to policy before storing or sharing.
 
-### 25. Tình huống CI phức tạp hơn bài lab
+### 25. CI Scenarios More Complex Than the Lab
 
-Khi triển khai service thật, có thể cần các bước sau:
+When deploying real services, you may need:
 
-**Migration trước API:** Nếu database như PostgreSQL cần migration job, hãy cân nhắc **depends_on: condition: service_completed_successfully** cho một job one-shot chạy migration thành công trước API. **Database healthy không có nghĩa schema đã ở version mới**. Migration job cần exit code và log rõ ràng; test runner không nên chạy khi schema không khớp.
+**Migrations before the API:** If a database like PostgreSQL needs a migration job, consider **depends_on: condition: service_completed_successfully** for a one-shot job that completes migrations before the API starts. **A healthy database does not mean the schema is on the latest version**. The migration job needs clear exit codes and logs; the test runner should not execute when schemas mismatch.
 
-**Secrets:** Test stack có thể cần mật khẩu database. Tránh commit credentials, tránh in chúng trong YAML output/log và dùng cơ chế cấp secret phù hợp như **secrets** với file nguồn được bảo vệ hoặc CI secret store. Không coi file-backed secrets của local Compose là kho mã hóa tự động.
+**Secrets:** A test stack may require database passwords. Avoid committing credentials, avoid printing them in YAML output/logs, and use an appropriate secret mechanism such as **secrets** with protected source files or a CI secret store. Do not treat local Compose file-backed secrets as an encrypted vault.
 
-**Nhiều database và uploads:** Nếu API viết cả PostgreSQL, Redis và object storage, test cần xác minh tính nhất quán các thành phần. Một test chỉ kiểm tra Redis PING không đủ.
+**Multiple databases and uploads:** If an API writes to PostgreSQL, Redis, and object storage, tests must verify consistency across components. A test checking only Redis PING is insufficient.
 
-**CI test nhiều job:** Một job có thể chạy unit tests độc lập, một job build image, một job integration tests với Compose, rồi một job bảo mật hoặc smoke test. Cần xác định thứ tự/phụ thuộc pipeline và không chia sẻ trạng thái mutable không kiểm soát.
+**Multi-job CI testing:** One job can run standalone unit tests, another builds images, another runs Compose integration tests, and another runs security or smoke tests. Define pipeline ordering/dependencies clearly and avoid uncontrolled shared mutable state.
 
-**Thời gian và flakiness:** Dùng healthchecks, timeout có giới hạn, readiness có ý nghĩa, DNS service và fixed dataset. Không dùng **sleep 30** như cơ chế kiểm tra duy nhất. Nếu test thỉnh thoảng fail, phân loại race condition, timeout và dữ liệu trước khi tăng retries.
+**Timing and flakiness:** Use healthchecks, bounded timeouts, meaningful readiness, service DNS, and fixed datasets. Never use **sleep 30** as your sole check. If tests fail intermittently, classify race conditions, timeouts, and data issues before raising retries.
 
-**Test report:** Với framework hỗ trợ JUnit XML hoặc HTML report, có thể tạo artifact để CI hiển thị; phải đảm bảo file report được đưa khỏi container trước cleanup, quản lý quyền và không chứa secrets. Bài lab dùng unittest console để tập trung vào các cơ chế Compose cốt lõi.
+**Test reports:** With frameworks supporting JUnit XML or HTML reports, you can generate artifacts for CI display; ensure report files are copied out of the container before cleanup, manage permissions, and exclude secrets. The lab uses unittest console output to focus on core Compose mechanisms.
 
-### 26. Bộ bài tập thực hành
+### 26. Practice Exercises
 
-**Bài 1 — Xác định integration boundary.** Trong lab, đâu là thành phần thật: test runner, HTTP API, Redis, network? Nếu bạn mock Redis trong app.py, phép kiểm tra có còn chứng minh giao tiếp API → Redis thật không?
+**Exercise 1 — Identifying the integration boundary.** In the lab, which parts are real: test runner, HTTP API, Redis, network? If you mock Redis inside app.py, does the test still prove real API → Redis communication?
 
-**Bài 2 — File selection.** Vì sao **docker compose -f compose.yaml config --services** không có **tests**, nhưng **-f compose.yaml -f compose.test.yaml** có? Tại sao không dùng tệp compose.override.yaml tự nạp cho test runner CI?
+**Exercise 2 — File selection.** Why does **docker compose -f compose.yaml config --services** omit **tests**, while **-f compose.yaml -f compose.test.yaml** includes it? Why not rely on an automatically loaded compose.override.yaml for the CI test runner?
 
-**Bài 3 — Readiness.** Redis container đã running nhưng Redis PING chưa pass; API có **depends_on: cache: condition: service_healthy**. Khi nào Compose mới khởi tạo API? Tại sao lệnh sleep cố định yếu hơn readiness probe?
+**Exercise 3 — Readiness.** The Redis container is running but Redis PING has not passed yet; the API has **depends_on: cache: condition: service_healthy**. When does Compose create the API? Why is a fixed sleep weaker than a readiness probe?
 
-**Bài 4 — Network.** Test runner ở cùng Compose project muốn gọi API. Nên dùng **http://api:8000** hay **http://localhost:8000**? Nếu không khai báo **ports**, hai service vẫn gọi nhau được không?
+**Exercise 4 — Networking.** The test runner in the same Compose project wants to call the API. Should it use **http://api:8000** or **http://localhost:8000**? Without **ports** declared, can the two services still talk?
 
-**Bài 5 — Viết assertion có side effect.** Bổ sung một test gửi **POST /counter/increment** rồi GET để xác nhận Redis đã thay đổi. Vì sao chỉ kiểm tra HTTP 200 ở POST chưa đủ?
+**Exercise 5 — Writing assertions with side effects.** Add a test that sends **POST /counter/increment** then GET to confirm Redis changed. Why is checking only HTTP 200 on POST not enough?
 
-**Bài 6 — Tái hiện dữ liệu bẩn.** Chạy local workflow A hai lần với cùng **it-lab-01** mà không reset volume. Tại sao test lần hai có thể fail vì expected 0? Đề xuất phương án project mới hoặc fixture reset cô lập.
+**Exercise 6 — Reproducing dirty data.** Run local workflow A twice with the same **it-lab-01** without resetting the volume. Why might the second run fail expecting 0? Propose an isolated new-project or fixture-reset approach.
 
-**Bài 7 — CI exit code.** Bỏ **--exit-code-from tests** rồi xem pipeline có thể nhận sai trạng thái như thế nào. Hãy giải thích vì sao **--abort-on-container-exit** không tự nói test nào phải quyết định kết quả job.
+**Exercise 7 — CI exit code.** Remove **--exit-code-from tests** and see how the pipeline can receive the wrong status. Explain why **--abort-on-container-exit** alone does not specify which test determines the job outcome.
 
-**Bài 8 — Failure injection.** Trong một project lab riêng, tạm sửa assertion thành giá trị sai, chạy **up --exit-code-from tests**. Job trả mã thoát nào? Bạn đọc log nào để phân biệt assertion fail với Redis unavailable? Khôi phục assertion sau thử nghiệm.
+**Exercise 8 — Failure injection.** In a separate lab project, temporarily change an assertion to a wrong value and run **up --exit-code-from tests**. What exit code does the job return? Which logs distinguish an assertion failure from Redis unavailable? Restore the assertion afterward.
 
-**Bài 9 — Parallel isolation.** Hai CI jobs cùng host dùng project khác nhau nhưng đều publish host port 8080. Vì sao vẫn xung đột? Làm sao tổ chức no-ports test network để tránh?
+**Exercise 9 — Parallel isolation.** Two CI jobs on the same host use different project names but both publish host port 8080. Why do they still collide? How do you structure a no-ports test network to avoid this?
 
-**Bài 10 — Cleanup an toàn.** Phân biệt **down** và **down --volumes**. Khi nào dùng được --volumes trong CI? Vì sao không nên chạy lệnh đó trên Compose project production?
+**Exercise 10 — Safe cleanup.** Distinguish **down** from **down --volumes**. When is --volumes acceptable in CI? Why shouldn't it be run against a production Compose project?
 
-**Bài 11 — Tăng độ tái lập.** Hãy nêu các yếu tố ngoài Compose YAML ảnh hưởng kết quả test: image digest, source checkout, lockfile, timezone, phiên bản Docker/Compose, external APIs và seed data.
+**Exercise 11 — Increasing reproducibility.** List factors outside Compose YAML that affect test results: image digests, source checkout, lockfiles, timezone, Docker/Compose versions, external APIs, and seed data.
 
-**Bài 12 — Migration và CI.** Nếu API cần PostgreSQL migration trước khi test, hãy mô tả chuỗi **db healthy → migration completed successfully → api healthy → tests exit code**. Điều kiện Compose nào thích hợp cho từng cạnh và vì sao test runner vẫn cần assertions?
+**Exercise 12 — Migrations and CI.** If the API needs PostgreSQL migrations before tests, describe the chain **db healthy → migration completed successfully → api healthy → tests exit code**. Which Compose condition fits each edge, and why does the test runner still need assertions?
 
-**Bài 13 — Bảo mật.** Đối với test database có credentials và dữ liệu khách hàng giả lập, hãy liệt kê những nội dung không nên in vào logs, artifact hoặc repository; mô tả cách cô lập network và quyền quản trị Docker Engine.
+**Exercise 13 — Security.** For a test database with credentials and synthetic customer data, list what should not be printed into logs, artifacts, or the repository; describe network isolation and Docker Engine admin permissions.
 
-**Bài 14 — Tính đúng của healthcheck.** API healthcheck chỉ gọi endpoint trả 200 cố định, còn Redis đã dừng. Vì sao tests có thể vẫn được tạo nhưng thất bại? Đề xuất probe readiness có ý nghĩa hơn mà không gây thay đổi dữ liệu.
+**Exercise 14 — Healthcheck accuracy.** Suppose the API healthcheck calls an endpoint returning a fixed 200 while Redis is stopped. Why might tests still be created yet fail? Propose a more meaningful readiness probe that does not mutate data.
 
-### 27. Checklist hoàn thành
+### 27. Completion Checklist
 
-- [ ] Tôi phân biệt unit test và integration test theo phụ thuộc thật.
-- [ ] Tôi hiểu Compose tạo môi trường; framework test chịu trách nhiệm assertions và exit code.
-- [ ] Tôi dùng **compose.yaml** cho dependency/application và **compose.test.yaml** cho test runner.
-- [ ] Tôi chọn nhiều file bằng **-f** theo thứ tự có chủ đích.
-- [ ] Tôi không nhầm **config --services** với trạng thái container thực tế.
-- [ ] Tôi viết được healthcheck Redis và API có ý nghĩa.
-- [ ] Tôi dùng **condition: service_healthy** để giảm race lúc startup.
-- [ ] Tôi hiểu healthy không thay thế integration assertions hoặc retry runtime.
-- [ ] Tôi gọi API bằng **api:8000** từ tests, không cần publish host port.
-- [ ] Tôi không hardcode IP container hoặc dùng **localhost** sai namespace.
-- [ ] Tôi viết được test GET/POST kiểm chứng Redis thực sự thay đổi.
-- [ ] Tôi biết runner one-shot thành công phải exit **0**, thất bại phải exit khác 0.
-- [ ] Tôi biết **--exit-code-from tests** để CI nhận đúng kết quả.
-- [ ] Tôi không che test failure bằng **|| true** hoặc pipeline thiếu pipefail.
-- [ ] Tôi dùng **-p** với tên project riêng cho mỗi test run.
-- [ ] Tôi hiểu project name không cô lập host ports và external volumes có tên cố định.
-- [ ] Tôi biết kiểm soát dữ liệu test ban đầu và vì sao reuse Redis volume có thể gây flakiness.
-- [ ] Tôi biết quan sát **ps -a**, **logs** và **docker inspect Health.Log**.
-- [ ] Tôi có cleanup an toàn trong CI, kể cả khi bước test thất bại.
-- [ ] Tôi chỉ dùng **down --volumes** cho project test cô lập đã xác minh.
-- [ ] Tôi không in secrets hoặc dữ liệu nhạy cảm trong logs và reports.
-- [ ] Tôi hiểu các giới hạn của lab và biết mở rộng cho database migration, security, reports khi cần.
+- [ ] I can distinguish unit tests and integration tests by real dependencies.
+- [ ] I understand Compose provisions the environment; the test framework handles assertions and exit codes.
+- [ ] I use **compose.yaml** for dependencies/application and **compose.test.yaml** for the test runner.
+- [ ] I select multiple files with **-f** in an intentional order.
+- [ ] I do not confuse **config --services** with actual container state.
+- [ ] I can write meaningful healthchecks for Redis and the API.
+- [ ] I use **condition: service_healthy** to reduce startup race conditions.
+- [ ] I understand healthy does not replace integration assertions or runtime retries.
+- [ ] I call the API using **api:8000** from tests without publishing host ports.
+- [ ] I do not hardcode container IPs or misuse **localhost** in the wrong namespace.
+- [ ] I can write GET/POST tests proving Redis actually changes state.
+- [ ] I know a passing one-shot runner must exit **0**, and failures must exit non-zero.
+- [ ] I know **--exit-code-from tests** ensures CI receives the right result.
+- [ ] I do not mask test failures with **|| true** or pipelines lacking pipefail.
+- [ ] I use **-p** with a dedicated project name per test run.
+- [ ] I understand project names do not isolate host ports or fixed-name external volumes.
+- [ ] I know how to control initial test data and why reusing a Redis volume causes flakiness.
+- [ ] I know how to inspect **ps -a**, **logs**, and **docker inspect Health.Log**.
+- [ ] I implement safe CI cleanup even when the test step fails.
+- [ ] I only use **down --volumes** on verified isolated test projects.
+- [ ] I do not print secrets or sensitive data in logs or reports.
+- [ ] I understand the lab's limitations and how to extend it for database migrations, security, and reports when needed.
 
-### 28. Kết thúc lab và bảo toàn dữ liệu ngoài phạm vi thử nghiệm
+### 28. Ending the Lab and Protecting Non-Test Data
 
-Sau workflow local A, nếu đây **chắc chắn là project lab it-lab-01** và không có dữ liệu cần giữ, có thể dọn toàn bộ tài nguyên test:
+After local workflow A, if this is **definitely the lab project it-lab-01** with no data to preserve, you can clean up all test resources:
 
 ~~~bash
 docker compose -p it-lab-01 -f compose.yaml -f compose.test.yaml down --volumes --remove-orphans
 ~~~
 
-Sau workflow local B, thực hiện tương tự với project **it-lab-02**:
+After local workflow B, do the same for project **it-lab-02**:
 
 ~~~bash
 docker compose -p it-lab-02 -f compose.yaml -f compose.test.yaml down --volumes --remove-orphans
 ~~~
 
-Cả hai lệnh là **ví dụ cleanup dành riêng cho project integration test cô lập**. Trước khi dùng trên hệ thống khác, xác nhận project name, file set, volumes và dữ liệu. Nếu không muốn xóa dữ liệu, dùng **down** không có **--volumes**. Không dùng lệnh cleanup CI cho database/volume thật trong môi trường production.
+Both commands are **cleanup examples strictly for isolated integration test projects**. Before running on any other system, verify the project name, file set, volumes, and data. If you do not want to delete data, run **down** without **--volumes**. Do not run CI cleanup commands against real databases/volumes in production environments.
 
-**Kết quả mong đợi:** Bạn có thể dựng một stack Compose gồm **Redis, Python API và Python test runner**, chờ readiness theo dependencies, chạy các phép kiểm tra ghi/đọc Redis thật, truyền **exit code của tests** về shell/CI và dọn tài nguyên đúng project. Bạn hiểu rằng integration testing đáng tin đòi hỏi **môi trường cô lập, dữ liệu có kiểm soát, bằng chứng kiểm thử và vòng đời cleanup rõ ràng**, chứ không đơn thuần là “các container đều đã chạy”.
+**Expected outcome:** You can stand up a Compose stack with **Redis, a Python API, and a Python test runner**, wait for dependency readiness, execute tests performing real Redis writes/reads, propagate the **tests exit code** to the shell/CI, and clean up the exact project's resources. You understand that reliable integration testing requires an **isolated environment, controlled data, verifiable test evidence, and a clear cleanup lifecycle**, not merely "all containers are running".

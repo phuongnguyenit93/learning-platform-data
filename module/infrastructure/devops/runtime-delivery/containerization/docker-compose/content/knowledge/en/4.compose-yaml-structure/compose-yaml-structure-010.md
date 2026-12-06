@@ -1,53 +1,53 @@
-# Cấu trúc Compose YAML
+# Compose YAML Structure
 
-## Đọc lỗi schema và xử lý trường cấu hình không được hỗ trợ
+## Reading Schema Errors and Handling Unsupported Configuration Fields
 
-Docker Compose cho phép mô tả ứng dụng nhiều container bằng một hoặc nhiều tệp YAML. Khi một khóa bị viết sai, đặt không đúng cấp, có kiểu dữ liệu không hợp lệ hoặc thuộc tính chưa được phiên bản Compose đang dùng hỗ trợ, công cụ thường dừng ngay ở bước đọc cấu hình. Việc hiểu **lỗi nằm ở cú pháp YAML, schema Compose hay lúc thực thi** giúp sửa đúng nguyên nhân và tránh thay đổi tùy tiện các service khác.
+Docker Compose lets you describe multi-container applications using one or more YAML files. When a key is misspelled, placed at the wrong level, given an invalid data type, or unsupported by your installed Compose version, the tool typically stops right at configuration parsing. Understanding whether **an error lies in YAML syntax, the Compose schema, or runtime execution** helps fix the true cause without arbitrarily altering other services.
 
-Trong module **DEVOPS_DOCKER_COMPOSE**, người học sử dụng Compose để khai báo và vận hành service, network, volume, biến môi trường, healthcheck, phụ thuộc và secrets, hướng tới stack phát triển hoặc kiểm thử tích hợp có thể tái tạo. Bài này xây dựng một quy trình kiểm tra cấu hình trước khi chạy stack, đọc các thông báo lỗi thường gặp và lựa chọn cách sửa đối với **trường cấu hình không được hỗ trợ**.
+In the **DEVOPS_DOCKER_COMPOSE** module, learners use Compose to declare and operate services, networks, volumes, environment variables, healthchecks, dependencies, and secrets, aiming for reproducible development or integration-testing stacks. This lesson establishes a workflow for validating configuration before running a stack, reading common error messages, and choosing fixes for **unsupported configuration fields**.
 
-### 1. Kết quả cần đạt
+### 1. Learning Outcomes
 
-Sau bài này, bạn cần có khả năng:
+After this lesson, you should be able to:
 
-1. Đọc thông báo lỗi và xác định **tệp**, **khóa**, **cấp cấu trúc** và **nhóm lỗi**.
-2. Phân biệt YAML không phân tích được, cấu trúc không khớp schema Compose, tham chiếu tài nguyên sai và lỗi runtime.
-3. Sửa khóa cấu hình sai chính tả, sai cấp, sai kiểu; hiểu quy tắc service-level và top-level.
-4. Xử lý thuộc tính chưa được hỗ trợ do khác phiên bản Compose, hiểu vai trò của Compose Specification và cảnh báo về trường **version**.
-5. Sử dụng **docker compose config** để xác minh cấu hình hiệu lực, rồi mới **up**, **ps** và **logs** khi cần kiểm tra hệ thống đang chạy.
-6. Áp dụng quy trình này trong dự án có nhiều service, network, volume, healthcheck, biến môi trường và secrets mà không làm mất dữ liệu.
+1. Read error messages and identify the **file**, **key**, **structural level**, and **error category**.
+2. Distinguish unparseable YAML, Compose schema mismatches, broken resource references, and runtime errors.
+3. Fix misspelled, misplaced, or mistyped configuration keys; understand service-level vs. top-level rules.
+4. Handle unsupported properties caused by Compose version differences; understand the role of the Compose Specification and warnings about the **version** field.
+5. Use **docker compose config** to verify the effective configuration before running **up**, **ps**, and **logs** to inspect a running system.
+6. Apply this workflow in projects with multiple services, networks, volumes, healthchecks, environment variables, and secrets without losing data.
 
-### 2. Xác định lớp lỗi trước khi sửa
+### 2. Identifying the Error Layer Before Fixing
 
-Có thể xem quá trình kiểm tra một tệp Compose qua bốn bước:
+Checking a Compose file can be viewed in four steps:
 
 ~~~mermaid
 flowchart TD
-    A["Đọc compose.yaml"] --> B{"Cú pháp YAML hợp lệ?"}
-    B -- "Không" --> C["Sửa dấu : / thụt dòng / cấu trúc YAML"]
-    B -- "Có" --> D["Nội suy biến, hợp nhất các tệp Compose"]
-    D --> E{"Schema và quan hệ cấu hình hợp lệ?"}
-    E -- "Không" --> F["Sửa tên khóa, cấp, kiểu, tham chiếu hoặc phiên bản tính năng"]
-    E -- "Có" --> G["docker compose config: hợp lệ"]
+    A["Read compose.yaml"] --> B{"Valid YAML syntax?"}
+    B -- "No" --> C["Fix : / indentation / YAML structure"]
+    B -- "Yes" --> D["Interpolate variables, merge Compose files"]
+    D --> E{"Valid schema and config references?"}
+    E -- "No" --> F["Fix key name, level, type, reference, or feature version"]
+    E -- "Yes" --> G["docker compose config: valid"]
     G --> H["docker compose up"]
-    H --> I{"Container và ứng dụng chạy đúng?"}
-    I -- "Không" --> J["Kiểm tra Engine, image, ports, healthcheck, ps/logs"]
-    I -- "Có" --> K["Stack hoạt động"]
+    H --> I{"Containers and app run properly?"}
+    I -- "No" --> J["Inspect Engine, images, ports, healthchecks, ps/logs"]
+    I -- "Yes" --> K["Stack operational"]
 ~~~
 
-| Lớp lỗi | Dấu hiệu thường thấy | Ví dụ | Công cụ giúp xác định |
+| Error layer | Common symptoms | Examples | Tools to diagnose |
 |---|---|---|---|
-| **Parser YAML** | Báo dòng/cột, không thể phân tích mapping hoặc sequence | Thiếu dấu **:**, sai thụt dòng, trùng khóa | Trình soạn thảo YAML; **docker compose config** |
-| **Schema Compose** | Thông báo kiểu **Additional property ... is not allowed**, **unsupported config option**, **must be a ...** | **port** thay vì **ports**; đặt **environment** sai nơi | **docker compose config --quiet** |
-| **Ngữ nghĩa/tham chiếu** | Báo service hoặc network không tồn tại, định nghĩa xung đột | Service tham chiếu network chưa khai báo | **docker compose config**; kiểm tra tên trong YAML |
-| **Khả năng hỗ trợ theo phiên bản** | Một tùy chọn hợp lệ theo tài liệu mới nhưng CLI cũ không hiểu | Trường mới bổ sung vào Compose Specification | **docker compose version**; đối chiếu tài liệu tương ứng phiên bản |
-| **Runtime** | Cấu hình qua bước kiểm tra nhưng **up** thất bại hoặc container **unhealthy** | Port đã bị chiếm, không pull được image, process lỗi | **docker compose ps**, **docker compose logs** |
+| **YAML parser** | Reports line/column, unable to parse mapping or sequence | Missing **:**, bad indentation, duplicate keys | YAML editor; **docker compose config** |
+| **Compose schema** | Messages like **Additional property ... is not allowed**, **unsupported config option**, **must be a ...** | **port** instead of **ports**; **environment** placed in wrong location | **docker compose config --quiet** |
+| **Semantics / references** | Reports nonexistent service or network, conflicting definitions | Service references an undeclared network | **docker compose config**; check names in YAML |
+| **Version support** | Option is valid in newer docs yet current CLI rejects it | Newly added field in the Compose Specification | **docker compose version**; check docs for matching version |
+| **Runtime** | Config passes validation yet **up** fails or container goes **unhealthy** | Port already allocated, unable to pull image, process crashes | **docker compose ps**, **docker compose logs** |
 
-**Lưu ý:** Nội dung và cách diễn đạt lỗi phụ thuộc vào phiên bản Docker Compose và tình huống cụ thể. Dòng ví dụ trong bài là **mẫu lỗi minh họa**, không phải thông báo phải trùng từng chữ trên mọi máy. Điều quan trọng là nhận ra **đường dẫn đến khóa**, **kiểu cấu hình được đòi hỏi** và **giá trị thực tế**.
+**Note:** Exact error wording depends on the Docker Compose version and situation. Sample lines in this lesson are **illustrative patterns**, not verbatim messages across every machine. What matters is identifying the **key path**, **expected configuration type**, and **actual value**.
 
-### 3. Quy trình chẩn đoán an toàn
+### 3. Safe Diagnostic Workflow
 
-Đầu tiên, đứng tại thư mục chứa cấu hình Compose:
+First, from the directory containing your Compose configuration:
 
 ~~~bash
 docker compose version
@@ -55,11 +55,11 @@ docker compose config --quiet
 docker compose config
 ~~~
 
-- **docker compose version**: xác định Compose plugin đang được gọi.
-- **docker compose config --quiet**: xử lý và kiểm tra cấu hình, chỉ báo lỗi/cảnh báo khi cần; **không khởi chạy container**.
-- **docker compose config**: xem cấu hình hiệu lực sau khi Compose đọc tệp, hợp nhất cấu hình và nội suy các biến môi trường.
+- **docker compose version**: identifies which Compose plugin is being invoked.
+- **docker compose config --quiet**: processes and validates the configuration, reporting only errors/warnings when needed; **does not launch containers**.
+- **docker compose config**: shows the effective configuration after Compose reads files, merges configs, and interpolates environment variables.
 
-Khi dự án sử dụng tệp cụ thể hoặc nhiều tệp, kiểm tra **đúng bộ tệp được dùng để chạy**:
+When a project uses specific or multiple files, validate **the exact set of files used to run**:
 
 ~~~bash
 docker compose -f compose.yaml config --quiet
@@ -67,17 +67,17 @@ docker compose -f compose.yaml -f compose.dev.yaml config --quiet
 docker compose -f compose.yaml -f compose.dev.yaml config
 ~~~
 
-Hai lệnh sau chỉ có ý nghĩa khi dự án **thực sự có** tệp **compose.dev.yaml**; nếu không, dùng lệnh đầu. Các tệp bổ sung có thể ghi đè hoặc mở rộng giá trị của tệp trước đó, vì vậy một tệp hợp lệ khi đứng riêng chưa chắc cho kết quả mong muốn khi ghép với tệp khác.
+The latter two commands only apply when the project **actually has** `compose.dev.yaml`; otherwise use the first. Additional files can override or extend earlier values, so a file that validates on its own may produce unexpected results when merged with another.
 
-Nếu cần định dạng dễ phân tích bằng công cụ, Compose v2 hỗ trợ:
+When machine-parseable output is needed, Compose v2 supports:
 
 ~~~bash
 docker compose config --format json
 ~~~
 
-**Không chia sẻ nguyên văn đầu ra cấu hình nếu có secret hoặc biến nhạy cảm.** Bản cấu hình hiệu lực có thể chứa giá trị từ môi trường hoặc đường dẫn tới tệp secret. Không đưa mật khẩu, token hay nội dung bí mật vào báo cáo lỗi công khai.
+**Do not share raw configuration output if it contains secrets or sensitive variables.** The effective configuration may include values from the environment or paths to secret files. Keep passwords, tokens, and secret content out of public bug reports.
 
-Với lỗi runtime, chỉ sau khi cấu hình hợp lệ mới chuyển sang:
+For runtime errors, move on only after the configuration passes validation:
 
 ~~~bash
 docker compose up -d
@@ -85,11 +85,11 @@ docker compose ps
 docker compose logs --tail=80
 ~~~
 
-Cú pháp hợp lệ **không** đảm bảo image tải được, port host còn trống, container kết nối được database hoặc healthcheck thành công. Hai giai đoạn này có bộ công cụ xử lý khác nhau.
+Valid syntax **does not** guarantee images can be pulled, host ports are free, containers can reach the database, or healthchecks succeed. These two stages use different troubleshooting tools.
 
-### 4. Cấu trúc mẫu hợp lệ để đối chiếu
+### 4. Valid Reference Structure for Comparison
 
-Giả sử ta muốn kiểm tra cấu hình một web server và một Redis dùng chung network, với dữ liệu Redis lưu trong named volume. Tạo tệp **compose.yaml** tại thư mục thực hành:
+Suppose we want to validate a configuration with a web server and Redis sharing a network, with Redis data stored in a named volume. Create `compose.yaml` in your lab directory:
 
 ~~~yaml
 name: schema-lab
@@ -122,30 +122,30 @@ volumes:
   cache_data:
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 docker compose config --quiet
 docker compose config --services
 ~~~
 
-Khi tệp hợp lệ, lệnh thứ nhất không in lỗi; lệnh thứ hai liệt kê **web** và **cache**.
+When the file is valid, the first command prints no errors; the second lists **web** and **cache**.
 
-Hãy quan sát **ba cấp quan trọng** trong ví dụ:
+Observe the **three key levels** in the example:
 
-| Vị trí | Ví dụ | Ý nghĩa |
+| Location | Examples | Meaning |
 |---|---|---|
-| **Gốc (top-level)** | **services**, **networks**, **volumes**, **name** | Định nghĩa toàn project và nhóm tài nguyên |
-| **Dưới từng service** | **services.web.image**, **services.cache.volumes** | Cấu hình riêng cho container của service |
-| **Dưới thuộc tính service** | **services.cache.healthcheck.test** | Tham số cụ thể của thuộc tính đó |
+| **Root (top-level)** | **services**, **networks**, **volumes**, **name** | Defines the overall project and resource groups |
+| **Under each service** | **services.web.image**, **services.cache.volumes** | Container-specific configuration for that service |
+| **Under a service property** | **services.cache.healthcheck.test** | Specific parameters of that property |
 
-Tên **backend** tại **networks.backend** là khai báo tài nguyên mạng. Mục **services.web.networks** và **services.cache.networks** là các chỗ **tham chiếu** đến mạng đã định nghĩa. Tương tự, **volumes.cache_data** khai báo named volume; **services.cache.volumes** chỉ ra vị trí mount volume trong container.
+The name **backend** at **networks.backend** declares the network resource. **services.web.networks** and **services.cache.networks** are **references** to that defined network. Likewise, **volumes.cache_data** declares the named volume; **services.cache.volumes** specifies where the volume mounts inside the container.
 
-**Ghi chú về mục đích ví dụ:** Nginx chưa gọi Redis; hai service được dùng để minh họa cách khai báo đúng cấu trúc và tham chiếu network/volume. Một ứng dụng thực sự sử dụng Redis sẽ cần client Redis và cấu hình hostname **cache** qua mạng chung.
+**Note on example intent:** Nginx does not call Redis yet; the two services illustrate how to declare proper structure and reference networks/volumes. An application actually using Redis would need a Redis client and the hostname **cache** configured over the shared network.
 
-### 5. Lỗi nhóm 1: YAML chưa phân tích được
+### 5. Error Group 1: Unparseable YAML
 
-Đây là lỗi xảy ra **trước** bước đánh giá schema Compose. Ví dụ:
+These errors occur **before** Compose schema evaluation. For example:
 
 ~~~yaml
 services:
@@ -155,7 +155,7 @@ services:
       - "8080:80"
 ~~~
 
-Dòng **image nginx:alpine** thiếu dấu **:** sau tên khóa. Parser có thể báo lỗi kiểu **could not find expected ':'** hoặc **mapping values are not allowed in this context** kèm vị trí dòng/cột. Sửa thành:
+The line **image nginx:alpine** is missing a **:** after the key name. The parser may report **could not find expected ':'** or **mapping values are not allowed in this context** with line/column numbers. Fix to:
 
 ~~~yaml
 services:
@@ -165,7 +165,7 @@ services:
       - "8080:80"
 ~~~
 
-Một lỗi tương tự là đặt **ports** sai mức thụt lề:
+A related mistake is misindenting **ports**:
 
 ~~~yaml
 services:
@@ -175,13 +175,13 @@ services:
     - "8080:80"
 ~~~
 
-Đoạn trên **vẫn có thể là YAML hợp lệ** nhưng lại mang nghĩa **ports là một service mới**, trong khi Compose yêu cầu mỗi service là một mapping cấu hình. Lúc này lỗi đã chuyển sang **schema**. Cần thụt **ports** vào cùng cấp với **image** dưới **web**.
+This snippet **may still be valid YAML** yet means **ports is a new service**, while Compose requires every service to be a configuration mapping. At this point the error becomes a **schema** error. Indent **ports** to align with **image** under **web**.
 
-Khi đọc thông báo YAML, kiểm tra theo thứ tự: dấu **:**, dấu gạch đầu dòng **-**, số khoảng trắng ở mỗi cấp, dấu nháy đóng/mở, rồi các khóa bị lặp. YAML phải dùng **dấu cách** để thụt lề, không dùng tab. Chỉ dựa vào con số dòng lỗi có thể gây nhầm: parser thường phát hiện lỗi tại **dòng sau** vị trí thực sự thiếu ký tự.
+When reading YAML error messages, check in order: colons **:**, list dashes **-**, space count at each level, opening/closing quotes, and duplicate keys. YAML must use **spaces** for indentation, never tabs. Relying solely on the reported line number can mislead you: parsers often detect the error on the **line after** the missing character.
 
-### 6. Lỗi nhóm 2: khóa hợp lệ về YAML nhưng không thuộc schema
+### 6. Error Group 2: Valid YAML Key That Does Not Belong to the Schema
 
-Một tệp YAML có thể được parser chấp nhận nhưng Compose không biết ý nghĩa của khóa đó. Ví dụ lỗi đánh máy:
+A YAML file may pass the parser yet contain a key Compose does not recognize. Example typo:
 
 ~~~yaml
 services:
@@ -191,19 +191,19 @@ services:
       - "8080:80"
 ~~~
 
-Khóa **port** ở đây không phải thuộc tính hợp lệ của service Compose. Tùy phiên bản, thông báo có thể tương tự:
+The key **port** here is not a valid Compose service property. Depending on version, the message may look like:
 
 ~~~text
 validating compose.yaml: services.web Additional property port is not allowed
 ~~~
 
-Phần quan trọng cần đọc là:
+The key parts to read are:
 
-- **services.web**: lỗi nằm trong định nghĩa service **web**, không phải ở top-level.
-- **Additional property port**: trường gây lỗi là **port**.
-- **is not allowed**: schema không chấp nhận khóa này tại vị trí hiện tại.
+- **services.web**: the error is inside the definition of service **web**, not at the top level.
+- **Additional property port**: the offending field is **port**.
+- **is not allowed**: the schema does not permit this key at the current location.
 
-Cách sửa là đổi **port** thành **ports**:
+Fix by changing **port** to **ports**:
 
 ~~~yaml
 services:
@@ -213,23 +213,23 @@ services:
       - "8080:80"
 ~~~
 
-Một số lỗi đánh máy tương tự gồm:
+Similar common typos include:
 
-| Viết sai | Khóa đúng | Đặt ở đâu? |
+| Mistyped | Correct key | Where does it belong? |
 |---|---|---|
 | **service** | **services** | Top-level |
-| **port** | **ports** | Dưới service |
-| **enviroment** | **environment** | Dưới service |
-| **depend_on** | **depends_on** | Dưới service |
-| **healthchecks** | **healthcheck** | Dưới service |
-| **network** | **networks** | Top-level hoặc dưới service, với cấu trúc tương ứng |
-| **volume** | **volumes** | Top-level hoặc dưới service, với cấu trúc tương ứng |
+| **port** | **ports** | Under service |
+| **enviroment** | **environment** | Under service |
+| **depend_on** | **depends_on** | Under service |
+| **healthchecks** | **healthcheck** | Under service |
+| **network** | **networks** | Top-level or under service, with corresponding structure |
+| **volume** | **volumes** | Top-level or under service, with corresponding structure |
 
-**Không sửa lỗi bằng cách tự tạo khóa tương tự bên cạnh khóa sai.** Hãy đối chiếu một thuộc tính với schema ở đúng vị trí nó xuất hiện, sửa khóa gốc và chạy lại **docker compose config --quiet**.
+**Do not fix errors by creating a second similar key alongside the wrong one.** Match each property against the schema at the exact location it appears, fix the original key, and re-run **docker compose config --quiet**.
 
-### 7. Lỗi nhóm 3: trường đúng tên nhưng sai cấp
+### 7. Error Group 3: Right Field Name at the Wrong Level
 
-Ví dụ khai báo định nghĩa mạng ở bên trong service:
+Example declaring a network definition inside a service:
 
 ~~~yaml
 services:
@@ -240,7 +240,7 @@ services:
     backend: {}
 ~~~
 
-Khóa **backend** nằm trực tiếp dưới **services.web** và không phải thuộc tính service hợp lệ. Định nghĩa mạng **backend** phải đặt ở top-level:
+The key **backend** sits directly under **services.web** and is not a valid service property. The **backend** network definition must go at the top level:
 
 ~~~yaml
 services:
@@ -253,18 +253,18 @@ networks:
   backend:
 ~~~
 
-Cần phân biệt:
+Distinguish:
 
-- **networks** dưới **service**: danh sách hoặc mapping những mạng mà service cần tham gia.
-- **networks** ở **top-level**: nơi khai báo cấu hình của từng network (driver, external, name...).
-- **volumes** dưới **service**: danh sách hoặc mapping mount (ví dụ **cache_data:/data**).
-- **volumes** ở **top-level**: nơi khai báo named volume (driver, external, name...).
+- **networks** under **service**: list or mapping of networks the service should join.
+- **networks** at **top-level**: where each network's configuration is declared (driver, external, name...).
+- **volumes** under **service**: list or mapping of mounts (e.g., **cache_data:/data**).
+- **volumes** at **top-level**: where named volumes are declared (driver, external, name...).
 
-Nếu một trường có tên đúng nhưng vẫn nhận thông báo **Additional property ...**, hãy xem **toàn bộ đường dẫn tới nó**. Lỗi thường nằm ở mức thụt lề hoặc cách đặt khối, không nhất thiết ở tên trường.
+If a field is spelled right yet still triggers **Additional property ...**, inspect the **entire path leading to it**. The bug often lies in indentation or block placement rather than field spelling.
 
-### 8. Lỗi nhóm 4: đúng khóa nhưng sai kiểu dữ liệu
+### 8. Error Group 4: Right Key with the Wrong Data Type
 
-Schema định nghĩa kiểu dữ liệu cho từng thuộc tính: chuỗi, số, boolean, danh sách hoặc mapping. Ví dụ:
+The schema defines the data type for every property: string, number, boolean, list, or mapping. For example:
 
 ~~~yaml
 services:
@@ -273,7 +273,7 @@ services:
     ports: "8080:80"
 ~~~
 
-**ports** yêu cầu một **danh sách**, không phải chuỗi đơn. Có thể nhận lỗi kiểu **services.web.ports must be a list** hoặc thông báo kiểm tra kiểu khác. Cấu hình đúng:
+**ports** requires a **list**, not a single string. You may get an error like **services.web.ports must be a list** or another type validation error. Valid configuration:
 
 ~~~yaml
 services:
@@ -283,7 +283,7 @@ services:
       - "8080:80"
 ~~~
 
-Một lỗi kiểu khác là viết sai cấu trúc **environment**:
+Another type error is misstructuring **environment**:
 
 ~~~yaml
 services:
@@ -293,7 +293,7 @@ services:
       - HTTP_PORT: 8080
 ~~~
 
-Danh sách **environment** nếu dùng dạng list thì từng phần tử là chuỗi kiểu **KEY=VALUE**; nếu dùng dạng mapping thì mỗi biến là một khóa riêng. Đoạn sai trên tạo **list chứa mapping**. Hai cách đúng:
+When **environment** uses list form, each item is a **KEY=VALUE** string; when it uses mapping form, each variable is its own key. The wrong snippet above creates a **list containing a mapping**. Two valid forms:
 
 ~~~yaml
 services:
@@ -304,7 +304,7 @@ services:
       LOG_LEVEL: debug
 ~~~
 
-Hoặc:
+Or:
 
 ~~~yaml
 services:
@@ -315,11 +315,11 @@ services:
       - LOG_LEVEL=debug
 ~~~
 
-Quy tắc thực hành: khi giá trị là một danh sách, dùng **-** cho các phần tử; khi là mapping, dùng **tên: giá trị**. Nên đặt giá trị cổng, boolean dạng biến môi trường trong dấu nháy nếu cần bảo toàn như chuỗi, ví dụ **HTTP_PORT: "8080"** hoặc **FEATURE_ENABLED: "false"**.
+Practical rule: when the value is a list, use **-** for elements; when it is a mapping, use **name: value**. Quote port values or boolean-like environment variables when you need to preserve them as strings, e.g., **HTTP_PORT: "8080"** or **FEATURE_ENABLED: "false"**.
 
-### 9. Lỗi nhóm 5: khóa đúng nhưng tham chiếu sai tài nguyên
+### 9. Error Group 5: Valid Key Referencing the Wrong Resource
 
-Ví dụ web tham gia một mạng chưa được khai báo:
+Example where `web` joins an undeclared network:
 
 ~~~yaml
 services:
@@ -332,9 +332,9 @@ networks:
   backend:
 ~~~
 
-**backned** và **backend** là hai tên khác nhau. Compose có thể báo service tham chiếu một **undefined network**. Đây không phải lỗi parser YAML hay schema của tên khóa **networks**; đây là lỗi **tham chiếu**.
+**backned** and **backend** are two different names. Compose may report that the service references an **undefined network**. This is neither a YAML parser error nor a schema error on the **networks** key name; it is a **reference** error.
 
-Sửa giá trị dưới service:
+Fix the value under the service:
 
 ~~~yaml
 services:
@@ -347,7 +347,7 @@ networks:
   backend:
 ~~~
 
-Với **depends_on**, một lỗi tương tự xuất hiện khi service tham chiếu dependency không tồn tại:
+With **depends_on**, a similar error occurs when a service references a nonexistent dependency:
 
 ~~~yaml
 services:
@@ -359,25 +359,25 @@ services:
     image: postgres:16-alpine
 ~~~
 
-Ở đây **databse** là lỗi chính tả của **database**. Sửa tên trong **depends_on** thay vì tự tạo thêm service **databse**. Nếu dùng **depends_on** với điều kiện **service_healthy**, service phụ thuộc phải có healthcheck thích hợp; cấu hình được chấp nhận không có nghĩa rằng phụ thuộc sẽ tự sẵn sàng ở runtime.
+Here **databse** is a typo for **database**. Fix the name inside **depends_on** instead of creating a new **databse** service. If using **depends_on** with **service_healthy**, the target service must have an appropriate healthcheck; an accepted configuration does not mean the dependency will automatically become ready at runtime.
 
-Đối với **volumes**, hãy kiểm tra tên bên trái trong mount và nơi khai báo named volume ở top-level. Nếu cần volume tồn tại sẵn ngoài project, dùng **external** theo đúng cấu trúc và xác minh tài nguyên thực sự tồn tại trên Docker Engine.
+For **volumes**, check the left-hand name in the mount and the top-level named volume declaration. If you need a volume that already exists outside the project, use **external** with proper syntax and verify the resource actually exists on Docker Engine.
 
-### 10. Lỗi nhóm 6: trường không được phiên bản Compose hỗ trợ
+### 10. Error Group 6: Field Unsupported by the Installed Compose Version
 
-Không phải mọi trường được mô tả trong tài liệu hiện hành đều có trong mọi bản Compose đã cài. Compose Specification phát triển theo thời gian; tính năng mới có thể yêu cầu một phiên bản Compose plugin tối thiểu.
+Not every field documented today exists in every installed version of Compose. The Compose Specification evolves over time; newer features may require a minimum Compose plugin version.
 
-Khi gặp thông báo **unsupported config option** hoặc **Additional property ... is not allowed** dù bạn tin rằng trường đã được hỗ trợ, hãy kiểm tra:
+When seeing **unsupported config option** or **Additional property ... is not allowed** even though you believe the field is supported, check:
 
-1. Đang dùng lệnh **docker compose** (Compose v2 plugin) hay CLI cũ **docker-compose**? Đây là hai dòng công cụ khác nhau, có thể hỗ trợ tính năng khác nhau.
-2. **docker compose version** đang trả phiên bản nào? Docker Engine có phiên bản riêng; cập nhật Engine chưa chắc tương đương cập nhật plugin.
-3. Tên trường có đúng, đúng cấp và đúng kiểu không? Phần lớn lỗi **Additional property** là lỗi cấu trúc, không phải do phiên bản.
-4. Tính năng có được hỗ trợ trong phiên bản Compose đang dùng không? Đối chiếu phần yêu cầu phiên bản của tài liệu Compose tương ứng.
-5. Nếu plugin quá cũ, có thể **cập nhật Compose** theo quy trình quản trị môi trường hoặc **viết lại cấu hình bằng các tính năng đã được plugin đó hỗ trợ**.
+1. Are you running **docker compose** (Compose v2 plugin) or the legacy **docker-compose** CLI? These are two different tool lineages and may support different features.
+2. What version does **docker compose version** report? Docker Engine has its own version; upgrading Engine does not necessarily upgrade the plugin.
+3. Is the field name spelled right, at the right level, and with the right type? Most **Additional property** errors are structural mistakes, not version gaps.
+4. Is the feature supported in your installed Compose version? Cross-check the version requirements in the corresponding Compose documentation.
+5. If the plugin is too old, either **upgrade Compose** per your environment management process or **rewrite the configuration using features supported by that plugin**.
 
-**Không sửa bằng cách đoán và thay trường top-level version.** Với Compose v2 hiện đại, trường **version** top-level chỉ còn mang tính tương thích lịch sử và có thể phát cảnh báo **obsolete**; nó không chọn một schema cũ/mới để mở khóa tính năng.
+**Do not try to fix this by guessing and editing the top-level `version` field.** In modern Compose v2, the top-level **version** field remains only for historical compatibility and may trigger an **obsolete** warning; it does not select an older/newer schema to unlock features.
 
-Ví dụ:
+Example:
 
 ~~~yaml
 version: "3.8"
@@ -386,7 +386,7 @@ services:
     image: nginx:alpine
 ~~~
 
-Nếu Compose báo **the attribute version is obsolete**, cách xử lý hợp lý là bỏ dòng **version** nếu dự án không có công cụ cũ phụ thuộc nó:
+If Compose warns **the attribute version is obsolete**, the sensible action is to remove the **version** line if your project has no legacy tools depending on it:
 
 ~~~yaml
 services:
@@ -394,9 +394,9 @@ services:
     image: nginx:alpine
 ~~~
 
-Một cảnh báo **obsolete** không tương đương với lỗi schema và thường không ngăn **config** hoặc **up** chạy. Ngược lại, một plugin quá cũ vẫn có thể không hỗ trợ thuộc tính mới dù tệp ghi **version: "3.8"**.
+An **obsolete** warning is not a schema error and generally does not stop **config** or **up** from running. Conversely, an outdated plugin may still fail to support a newer property even if the file states **version: "3.8"**.
 
-**Trường tự định nghĩa:** Compose cho phép các extension field bắt đầu bằng **x-**, thường để giữ metadata hoặc tái sử dụng cấu hình YAML, ví dụ:
+**Custom fields:** Compose allows extension fields starting with **x-**, commonly to hold metadata or reuse YAML fragments, for example:
 
 ~~~yaml
 x-owner: team-devops
@@ -406,11 +406,11 @@ services:
     image: nginx:alpine
 ~~~
 
-Khóa **x-owner** được chấp nhận như extension, nhưng Compose **không tự biến nó thành hành vi của container**. Không đổi một thuộc tính sai thành **x-...** chỉ để che lỗi nếu bạn thực sự muốn tính năng đó có hiệu lực.
+**x-owner** is accepted as an extension, yet Compose **does not automatically turn it into container behavior**. Do not rename a broken property to **x-...** merely to silence an error if you actually expect that feature to take effect.
 
-### 11. Nội suy biến: lỗi giá trị cấu hình hay lỗi schema?
+### 11. Variable Interpolation: Value Error or Schema Error?
 
-Compose có thể nội suy biến môi trường trong một số giá trị của tệp YAML. Chẳng hạn:
+Compose can interpolate environment variables in certain YAML values. For example:
 
 ~~~yaml
 services:
@@ -420,13 +420,13 @@ services:
       - "127.0.0.1:${WEB_PORT:-8080}:80"
 ~~~
 
-Ở đây **WEB_PORT** được lấy từ môi trường hoặc tệp **.env** mà Compose sử dụng cho quá trình nội suy; nếu không được đặt, giá trị mặc định là **8080**. Nếu muốn override cho lab, tạo **.env**:
+Here **WEB_PORT** is pulled from the environment or the **.env** file Compose uses for interpolation; if unset, it defaults to **8080**. To override for the lab, create **.env**:
 
 ~~~dotenv
 WEB_PORT=8081
 ~~~
 
-Chạy **docker compose config** để xem kết quả hiệu lực. Nếu một biến thiếu **mà không có mặc định**, Compose có thể cảnh báo và thay bằng chuỗi rỗng; một trường như **ports** vì thế có thể trở thành giá trị sai hoặc mang nghĩa không mong muốn. Dùng cú pháp yêu cầu biến bắt buộc khi phù hợp:
+Run **docker compose config** to inspect the effective output. If a variable is missing **without a default**, Compose may warn and substitute an empty string; a field like **ports** can then end up with an invalid or unintended value. Use required-variable syntax when appropriate:
 
 ~~~yaml
 services:
@@ -436,46 +436,46 @@ services:
       - "127.0.0.1:${WEB_PORT:?WEB_PORT is required}:80"
 ~~~
 
-Khi **WEB_PORT** không được thiết lập hoặc rỗng, Compose báo lỗi rõ ràng thay vì tiếp tục với giá trị không phù hợp.
+When **WEB_PORT** is unset or empty, Compose fails with a clear error instead of proceeding with an invalid value.
 
-Đừng nhầm:
+Do not confuse:
 
-- **.env** dùng để cung cấp biến cho bước **nội suy cấu hình Compose**.
-- **environment** dưới một service dùng để truyền biến môi trường cho **tiến trình trong container**.
-- **secrets** được khai báo và cấp quyền cho service để mount dữ liệu bí mật dưới dạng tệp; không nên in thông tin nhạy cảm trong báo cáo cấu hình.
+- **.env** supplies variables for **Compose configuration interpolation**.
+- **environment** under a service passes environment variables to the **process inside the container**.
+- **secrets** are declared and granted to services to mount secret data as files; sensitive data should not be printed in configuration reports.
 
-Nếu **docker compose config** báo biến chưa được đặt, hãy truy vết **tên biến**, **tệp .env/thư mục project được dùng**, **giá trị mặc định** và **các tệp -f**; không tự kết luận schema không hỗ trợ thuộc tính đang chứa biến đó.
+If **docker compose config** reports an unset variable, trace the **variable name**, **the `.env`/project directory in use**, **default values**, and **any `-f` files**; do not jump to concluding the schema rejects the property containing that variable.
 
-### 12. Schema hợp lệ nhưng cấu hình có thể không được áp dụng như mong đợi
+### 12. Valid Schema Yet Configuration May Still Fail Expectations
 
-Đạt **docker compose config --quiet** mới xác nhận Compose đọc và hiểu cấu hình tại thời điểm đó; chưa xác nhận hành vi thực tế:
+Passing **docker compose config --quiet** only confirms Compose parsed and understood the configuration at that point; it does not confirm actual behavior:
 
-- **ports** hợp lệ nhưng cổng host có thể bị chương trình khác chiếm khi **up**.
-- **image** hợp lệ nhưng registry không truy cập được, tag không tồn tại hoặc kiến trúc image không phù hợp.
-- **healthcheck** có cấu trúc đúng nhưng lệnh kiểm tra không tồn tại trong image, dẫn tới **unhealthy**.
-- **depends_on** có thể kiểm soát điều kiện lúc khởi tạo, nhưng không bảo đảm phụ thuộc luôn hoạt động sau đó.
-- **volumes** có thể khai báo đúng nhưng đường dẫn bind mount, quyền truy cập hoặc dữ liệu ứng dụng gặp vấn đề khi chạy.
-- **secrets** có thể khai báo đúng nhưng tệp nguồn thiếu hoặc container không đọc được đường dẫn dự kiến.
+- **ports** is valid, yet another program may already occupy the host port when running **up**.
+- **image** is valid, yet the registry may be unreachable, the tag missing, or the image architecture mismatched.
+- **healthcheck** is structurally valid, yet the probe command may not exist inside the image, leading to **unhealthy**.
+- **depends_on** can coordinate startup conditions, yet cannot guarantee the dependency stays up afterward.
+- **volumes** may be declared properly, yet bind mount paths, permissions, or application data may fail at runtime.
+- **secrets** may be declared properly, yet the source file may be missing or unreadable at the expected container path.
 
-Phân biệt **Compose hiểu cấu hình** và **Docker Engine/ứng dụng vận hành đúng**. Nếu đã qua **config**, hãy chuyển trọng tâm sang **docker compose ps**, **docker compose logs**, healthcheck, filesystem và kết nối mạng, thay vì tiếp tục đổi schema trong vô định.
+Distinguish **Compose understanding the configuration** from **Docker Engine/the application operating properly**. Once past **config**, shift focus to **docker compose ps**, **docker compose logs**, healthchecks, filesystems, and network connectivity instead of endlessly tweaking the schema.
 
-### 13. Bài thực hành sửa lỗi theo từng bước
+### 13. Step-by-Step Troubleshooting Lab
 
-Dùng cấu hình hợp lệ ở mục 4 làm **bản gốc**. Mỗi lần chỉ tạo **một lỗi**, chạy **docker compose config --quiet**, ghi nhận thông báo, sửa lại rồi chạy **config** lần nữa. Không cần xóa container hoặc volume để làm bài này.
+Use the valid configuration in section 4 as your **baseline**. Introduce **one error** at a time, run **docker compose config --quiet**, note the message, fix it, and run **config** again. You do not need to delete containers or volumes for this exercise.
 
-| Lượt | Thay đổi cố ý trong compose.yaml | Cần quan sát | Cách sửa |
+| Round | Intentional edit in `compose.yaml` | What to observe | Fix |
 |---|---|---|---|
-| **A** | Xóa dấu **:** sau **image** | Parser YAML báo lỗi | Khôi phục cú pháp **image: nginx:alpine** |
-| **B** | Đổi **ports** thành **port** trong web | Lỗi thuộc tính không được phép dưới **services.web** | Đổi lại **ports** |
-| **C** | Đổi **ports** từ danh sách thành chuỗi | Lỗi kiểu dữ liệu | Đổi thành **ports: ["127.0.0.1:8080:80"]** |
-| **D** | Chuyển **backend: {}** vào dưới **services.web** | Lỗi sai cấp cấu trúc | Định nghĩa lại ở **networks.backend** top-level |
-| **E** | Đổi tên mạng web dùng thành **backned** | Lỗi tham chiếu network | Dùng lại **backend** |
-| **F** | Thêm **version: "3.8"** ở top-level | Có thể có cảnh báo **obsolete** | Xóa **version** nếu không phụ thuộc công cụ cũ |
-| **G** | Đổi port host 8080 thành biểu thức **${WEB_PORT:?WEB_PORT is required}** khi chưa đặt biến | Lỗi nội suy biến bắt buộc | Đặt **WEB_PORT** hợp lệ hoặc sử dụng mặc định có chủ đích |
+| **A** | Remove the **:** after **image** | YAML parser reports error | Restore **image: nginx:alpine** syntax |
+| **B** | Rename **ports** to **port** in `web` | Disallowed property error under **services.web** | Rename back to **ports** |
+| **C** | Change **ports** from a list to a string | Data type error | Change to **ports: ["127.0.0.1:8080:80"]** |
+| **D** | Move **backend: {}** under **services.web** | Wrong structural level error | Redefine at top-level **networks.backend** |
+| **E** | Change network name used by `web` to **backned** | Network reference error | Switch back to **backend** |
+| **F** | Add **version: "3.8"** at top level | Possible **obsolete** warning | Remove **version** if not depending on legacy tools |
+| **G** | Change host port 8080 to **${WEB_PORT:?WEB_PORT is required}** while unset | Required variable interpolation error | Set a valid **WEB_PORT** or use an explicit default |
 
-**Lưu ý ở lượt A:** nếu xóa dấu **:** mà vô tình tạo một YAML vẫn hợp lệ theo cách diễn giải khác, thông báo có thể ở lớp schema; hãy đọc cấu trúc thực tế thay vì dựa vào giả định. Ở lượt G, cần chắc chắn biến **WEB_PORT** không được đặt trong shell hoặc .env; nếu biến đã tồn tại, lỗi sẽ không xảy ra.
+**Note on Round A:** if removing **:** accidentally produces YAML that is still valid under a different interpretation, the error may surface at the schema layer; inspect the actual structure rather than guessing. In Round G, ensure **WEB_PORT** is unset in both the shell and `.env`; if already set, the error will not trigger.
 
-Lượt kết thúc, khôi phục cấu hình chuẩn và kiểm tra:
+In the final round, restore the valid baseline configuration and verify:
 
 ~~~bash
 docker compose config --quiet
@@ -485,33 +485,33 @@ docker compose ps
 docker compose down
 ~~~
 
-Nếu môi trường cho phép chạy container và cổng 8080 đang trống, **web** phục vụ Nginx trên **http://127.0.0.1:8080**. Service **cache** dùng network chung và volume **cache_data**. **docker compose down** mặc định giữ named volume; **không** dùng **down -v** chỉ để kiểm tra lỗi schema vì tùy chọn này có thể xóa dữ liệu volume.
+If the environment allows running containers and port 8080 is free, **web** serves Nginx at **http://127.0.0.1:8080**. Service **cache** uses the shared network and volume **cache_data**. **docker compose down** preserves named volumes by default; **never** run **down -v** just to debug schema errors because that option can delete volume data.
 
-### 14. Bảng tra nhanh từ thông báo tới hành động
+### 14. Quick Lookup Table from Message to Action
 
-| Thông báo hoặc dấu hiệu | Hiểu thế nào? | Hành động đầu tiên |
+| Message or symptom | How to interpret it? | First action |
 |---|---|---|
-| **mapping values are not allowed**, **could not find expected ...** | YAML parser không đọc được cấu trúc | Kiểm tra dấu **:**, thụt dòng, dấu nháy quanh vị trí lỗi |
-| **Additional property X is not allowed** | Thuộc tính **X** sai tên, sai cấp hoặc chưa được hỗ trợ | Đọc toàn bộ đường dẫn; so tên/cấp/phiên bản với Compose Specification |
-| **unsupported config option for services...** | CLI không nhận thuộc tính ở vị trí chỉ định | Xác nhận dùng Compose v2, đúng tên khóa và phiên bản cần thiết |
-| **must be a list / mapping / string** | Giá trị không đúng kiểu schema yêu cầu | Đổi kiểu YAML, không chỉ sửa tên khóa |
-| **refers to undefined network / service / volume** | Tên tài nguyên được tham chiếu không trùng khai báo | So sánh tên hai bên và vị trí khai báo |
-| **The ... variable is not set** | Biến dùng khi nội suy chưa được cung cấp | Kiểm tra shell, **.env**, giá trị mặc định và các tệp Compose |
-| **version is obsolete** | Trường **version** mang tính lịch sử | Xóa trường nếu dự án dùng Compose v2 và không cần tương thích công cụ cũ |
-| **port is already allocated** | Cấu hình được chấp nhận nhưng Docker không bind được cổng host | Xác định tiến trình chiếm cổng hoặc đổi cổng host |
-| **unhealthy / exited** | Container hoặc healthcheck gặp lỗi runtime | **docker compose ps**, **docker compose logs**, kiểm tra lệnh/ứng dụng |
+| **mapping values are not allowed**, **could not find expected ...** | YAML parser cannot parse structure | Check **:**, indentation, and quotes around the reported location |
+| **Additional property X is not allowed** | Property **X** is misspelled, at the wrong level, or unsupported | Read the full path; compare name/level/version against Compose Specification |
+| **unsupported config option for services...** | CLI does not accept the property at that location | Confirm Compose v2, exact key name, and required version |
+| **must be a list / mapping / string** | Value type does not match schema requirement | Fix the YAML type, not just the key name |
+| **refers to undefined network / service / volume** | Referenced resource name does not match declaration | Compare names on both sides and declaration location |
+| **The ... variable is not set** | Variable used in interpolation was not supplied | Check shell, **.env**, defaults, and Compose files |
+| **version is obsolete** | Legacy **version** field | Remove the field if using Compose v2 without legacy tool dependencies |
+| **port is already allocated** | Config accepted, yet Docker cannot bind host port | Identify the process holding the port or change the host port |
+| **unhealthy / exited** | Container or healthcheck failed at runtime | **docker compose ps**, **docker compose logs**, inspect command/application |
 
-Khi gửi lỗi cho đồng đội, nên cung cấp **phiên bản Compose**, câu lệnh đã chạy, thông báo lỗi đầy đủ, đoạn cấu hình tối thiểu quanh thuộc tính bị lỗi và bước tái hiện. Loại bỏ mật khẩu, token, giá trị secret và dữ liệu nhạy cảm.
+When sharing an error with teammates, include your **Compose version**, the exact command run, the full error message, a minimal configuration snippet around the offending property, and reproduction steps. Strip out passwords, tokens, secret values, and sensitive data.
 
-### 15. Câu hỏi tự kiểm tra
+### 15. Self-Check Questions
 
-1. **Tại sao YAML có thể hợp lệ nhưng Compose vẫn báo lỗi?** Vì cú pháp YAML chỉ xác nhận cấu trúc dữ liệu; Compose còn yêu cầu tên khóa, vị trí và kiểu theo schema cũng như tham chiếu hợp lệ.
-2. **Khi thấy Additional property ports is not allowed, có phải ports luôn sai?** Không. **ports** là khóa hợp lệ dưới một service, nhưng nếu được đặt nhầm ở top-level hoặc dưới nơi không chấp nhận nó thì đường dẫn schema vẫn có thể báo lỗi.
-3. **Có nên đổi version từ "3.8" thành "2" để dùng một thuộc tính mới?** Không. Compose v2 hiện đại dựa trên Compose Specification và trường **version** top-level không phải công tắc chọn schema/tính năng.
-4. **Trường x-custom có chạy cấu hình tùy ý cho container không?** Không. **x-** là extension field; chỉ việc chấp nhận cú pháp không tạo hành vi runtime tương ứng.
-5. **Khi config --quiet thành công nhưng API không kết nối được Redis, cần làm gì?** Kiểm tra service đang chạy, network chung, hostname service, cổng nội bộ, healthcheck và log; đây thường là lỗi vận hành/kết nối, không còn là lỗi schema đơn thuần.
-6. **Tại sao cần xem kết quả hợp nhất nhiều tệp?** Vì cấu hình hiệu lực có thể thay đổi sau khi kết hợp các tệp **-f** và nội suy biến; kiểm tra riêng một tệp có thể không phản ánh stack thực sự được chạy.
+1. **Why can YAML be valid yet Compose still fail with an error?** Because YAML syntax only validates data structure; Compose also requires schema-compliant key names, placement, data types, and valid references.
+2. **When seeing `Additional property ports is not allowed`, is `ports` always wrong?** No. **ports** is a valid key under a service, yet if placed by mistake at the top level or somewhere it is disallowed, the schema path will still report an error.
+3. **Should you change `version` from `"3.8"` to `"2"` to use a newer property?** No. Modern Compose v2 is based on the Compose Specification, and the top-level **version** field is not a schema/feature toggle.
+4. **Does an `x-custom` field execute custom behavior on a container?** No. **x-** marks an extension field; merely accepting the syntax creates no corresponding runtime behavior.
+5. **When `config --quiet` succeeds yet the API cannot connect to Redis, what should you do?** Check running services, shared networks, service hostnames, internal ports, healthchecks, and logs; this is typically an operational/connectivity issue rather than a pure schema error.
+6. **Why should you inspect the merged result of multiple files?** Because the effective configuration can change after combining **-f** files and interpolating variables; inspecting one file in isolation may not reflect the stack actually launched.
 
-**Tiêu chí hoàn thành:** người học xử lý được từng lỗi trong bài thực hành bằng **docker compose config --quiet**, giải thích đúng parser/schema/tham chiếu/phiên bản/runtime và có thể trả lại một **compose.yaml** hợp lệ, rõ cấu trúc, không thay đổi hoặc xóa volume chỉ vì lỗi ở khâu kiểm tra cấu hình.
+**Completion criteria:** learners resolve each error in the lab using **docker compose config --quiet**, accurately explain parser/schema/reference/version/runtime layers, and restore a valid, cleanly structured **compose.yaml** without altering or deleting volumes merely due to configuration validation errors.
 
-Kỹ năng đọc lỗi schema giúp đội ngũ DevOps sửa các tệp Compose có hệ thống, đặc biệt khi mở rộng stack nhiều service, network, volume, biến môi trường, healthcheck và secrets qua nhiều môi trường phát triển và kiểm thử tích hợp.
+Reading schema errors systematically helps DevOps teams repair Compose files reliably, especially as stacks scale across multiple services, networks, volumes, environment variables, healthchecks, and secrets across development and integration-testing environments.

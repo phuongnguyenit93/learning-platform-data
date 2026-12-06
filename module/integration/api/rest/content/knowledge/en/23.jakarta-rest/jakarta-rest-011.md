@@ -1,37 +1,37 @@
-# Đối chiếu cùng hợp đồng HTTP trên Spring MVC và Jakarta REST
+# Comparing the Same HTTP Contract on Spring MVC and Jakarta REST
 
-## 1. Mục tiêu: hai framework, một giao diện nhìn từ client
+## 1. Goal: Two Frameworks, One Client-Facing Interface
 
-Client REST chỉ cần biết **URI, method, status, header, media type, JSON và bảo mật**, không cần biết server viết bằng **Spring MVC** hay **Jakarta REST (JAX-RS)**. Đổi implementation nhưng phá những điều đã hứa với client nghĩa là phá hợp đồng HTTP.
+A REST client only needs to know **URI, method, status, headers, media types, JSON, and security**—never whether the server is built with **Spring MVC** or **Jakarta REST (JAX-RS)**. Switching implementations while breaking promises made to clients breaks the HTTP contract.
 
-Trong module **INTEGRATION_API_REST**, cùng một hợp đồng tạo/đọc đơn được cài đặt bằng:
+In the **INTEGRATION_API_REST** module, the same order-creation and order-reading contract is implemented with:
 
-- **Spring MVC:** controller dùng @RestController, @GetMapping, @PostMapping, @RequestBody, ResponseEntity; framework xử lý binding, message conversion và exception advice.
-- **Jakarta REST:** resource dùng @Path, @GET, @POST, @Consumes, @Produces và jakarta.ws.rs.core.Response; runtime có thể là Jersey, RESTEasy, CXF hoặc implementation tương thích.
+- **Spring MVC:** controllers using `@RestController`, `@GetMapping`, `@PostMapping`, `@RequestBody`, and `ResponseEntity`; the framework handles binding, message conversion, and exception advice.
+- **Jakarta REST:** resources using `@Path`, `@GET`, `@POST`, `@Consumes`, `@Produces`, and `jakarta.ws.rs.core.Response`; the runtime may be Jersey, RESTEasy, CXF, or another compatible implementation.
 
-Khác nhau ở annotation, bootstrap, security/validation và error mapping, **không phải ý nghĩa GET, POST, 201 hay 404**.
+They differ in annotations, bootstrap, security/validation wiring, and error mapping—**not in the meaning of GET, POST, 201, or 404**.
 
-> Mục tiêu: thiết kế một nguồn sự thật OpenAPI/HTTP, dịch từng yêu cầu sang hai cách cài đặt, phân biệt những phần thuộc chuẩn Jakarta REST và những phần phụ thuộc runtime; kiểm chứng bằng cùng một bộ contract tests, bao gồm quyền và retry.
+> Goal: establish a single OpenAPI/HTTP source of truth, translate each requirement into both implementations, distinguish parts governed by the Jakarta REST standard from runtime-dependent pieces, and verify with one shared contract test suite covering permissions and retries.
 
-## 2. Chốt hợp đồng HTTP trước khi chọn framework
+## 2. Lock Down the HTTP Contract Before Picking a Framework
 
-Giả sử OmniOrder hỗ trợ đọc và tạo đơn thuộc một tenant; các endpoint dưới là **quy ước của API mẫu**, không phải ràng buộc bắt buộc cho mọi dự án.
+Suppose OmniOrder supports reading and creating tenant-scoped orders; the endpoints below are **conventions of the sample API**, not mandatory rules for every project.
 
-| Tình huống | HTTP request | HTTP response theo hợp đồng |
+| Scenario | HTTP Request | Contracted HTTP Response |
 |---|---|---|
-| Đọc đơn có quyền | GET /api/orders/{id} | 200 JSON |
-| Đơn không tồn tại hoặc cố ý che giấu | GET /api/orders/{id} | 404 Problem Details |
-| Xem trang đơn | GET /api/orders?limit=20&cursor=... | 200 JSON, nextCursor |
-| Tạo một đơn | POST /api/orders, JSON và Idempotency-Key | 201 Created, Location, JSON |
-| Input sai | POST JSON lỗi cấu trúc/validation | 400 Problem Details |
-| Không đăng nhập hoặc token vô hiệu | Endpoint yêu cầu bearer | 401; challenge phù hợp |
-| Không đủ scope/quyền | Endpoint được bảo vệ | 403 hoặc 404 che giấu theo policy |
-| Key đã dùng với payload khác | POST Idempotency-Key trùng | 409 Problem Details |
-| Tạm không phục vụ được | Database/downstream outage | 5xx; không ngụy trang thành 404 |
+| Read authorized order | `GET /api/orders/{id}` | 200 JSON |
+| Order nonexistent or intentionally hidden | `GET /api/orders/{id}` | 404 Problem Details |
+| Fetch order page | `GET /api/orders?limit=20&cursor=...` | 200 JSON, `nextCursor` |
+| Create an order | `POST /api/orders`, JSON and `Idempotency-Key` | 201 Created, `Location`, JSON |
+| Invalid input | POST malformed or validation-failing JSON | 400 Problem Details |
+| Unauthenticated or invalid token | Endpoint requiring bearer auth | 401; appropriate challenge |
+| Insufficient scope/permissions | Protected endpoint | 403 or concealment 404 per policy |
+| Key reused with different payload | Duplicate POST `Idempotency-Key` | 409 Problem Details |
+| Temporarily unavailable | Database/downstream outage | 5xx; never disguised as 404 |
 
-**GET phải safe**; POST có side effect cần idempotency; GET dữ liệu riêng tư cần ACL. Status 200 không chứng minh quyền đã được kiểm tra.
+**GET must be safe**; POST with side effects needs idempotency; private GETs need ACLs. A 200 status does not prove permissions were checked.
 
-### 2.1. HTTP tạo đơn: ví dụ dùng chung cho hai server
+### 2.1. Create-Order HTTP Flow Shared by Both Servers
 
 ~~~http
 POST /api/orders HTTP/1.1
@@ -47,7 +47,7 @@ Idempotency-Key: intent-741
 }
 ~~~
 
-Khi yêu cầu hợp lệ và lệnh đã commit:
+When the request is valid and the order commits:
 
 ~~~http
 HTTP/1.1 201 Created
@@ -58,9 +58,9 @@ Cache-Control: no-store
 {"id":"ord-741","status":"PENDING_PAYMENT","totalAmount":350000}
 ~~~
 
-Retry **cùng tenant/operation/key/payload** sau khi mất response phải nhận outcome đã lưu, **không tạo đơn thứ hai**; cùng key với payload khác trả 409.
+Retrying with the **same tenant/operation/key/payload** after a lost response must return the saved outcome **without creating a second order**; reusing the key with a different payload returns 409.
 
-### 2.2. GET và lỗi có cấu trúc
+### 2.2. GET and Structured Errors
 
 ~~~http
 GET /api/orders/ord-missing HTTP/1.1
@@ -75,41 +75,41 @@ Cache-Control: no-store
   "type": "https://api.example.test/problems/order-not-found",
   "title": "Order not found",
   "status": 404,
-  "detail": "Không tìm thấy đơn có thể truy cập",
+  "detail": "No accessible order was found",
   "code": "ORDER_NOT_FOUND"
 }
 ~~~
 
-**RFC 9457:** type/title/status/detail/instance là thành viên chuẩn; code là extension. Không trả SQL, stack trace, dữ liệu tenant khác hoặc JWT trong detail.
+**RFC 9457:** `type/title/status/detail/instance` are standard members; `code` is an extension. Never leak SQL, stack traces, other tenants' data, or JWTs in `detail`.
 
-### 2.3. Bất biến cần giữ khi thay nền tảng
+### 2.3. Invariants to Preserve Across Platforms
 
-Tối thiểu phải giữ: **đường dẫn và method; required headers/parameters; request/response JSON; HTTP status; Location/Content-Type/Cache-Control; lỗi Problem Details; authentication/authorization; paging order; idempotency và ETag nếu đã công bố**. Chỉ nói “hai endpoint trả cùng object” là chưa đủ để chứng minh cùng hợp đồng HTTP.
+At minimum, preserve: **paths and methods; required headers/parameters; request/response JSON; HTTP status codes; Location/Content-Type/Cache-Control; Problem Details errors; authentication/authorization; paging order; idempotency and ETags if published**. Claiming "both endpoints return the same object" is insufficient to prove an identical HTTP contract.
 
-## 3. Bảng ánh xạ Spring MVC ↔ Jakarta REST
+## 3. Mapping Table: Spring MVC ↔ Jakarta REST
 
-| Mục đích | Spring MVC | Jakarta REST |
+| Purpose | Spring MVC | Jakarta REST |
 |---|---|---|
-| Đánh dấu endpoint/resource | @RestController | @Path trên resource class |
-| Path/method | @GetMapping, @PostMapping | @GET, @POST + @Path |
-| Media type nhận/trả | consumes/produces | @Consumes/@Produces |
-| Biến trong path | @PathVariable | @PathParam |
-| Query parameter | @RequestParam | @QueryParam, @DefaultValue |
-| Header | @RequestHeader | @HeaderParam |
-| JSON body | @RequestBody DTO | DTO entity parameter, không cần @RequestBody |
-| Kích hoạt Bean Validation | @Valid / @Validated theo ngữ cảnh | @Valid và Jakarta Validation tích hợp với runtime |
-| Status/header/body | ResponseEntity / ResponseStatusException | jakarta.ws.rs.core.Response / WebApplicationException |
-| Path/URI context | Servlet/web request | @Context UriInfo, Request, HttpHeaders |
-| Xử lý exception | @RestControllerAdvice, @ExceptionHandler | @Provider ExceptionMapper<T> |
-| Filter request | Servlet Filter, HandlerInterceptor | ContainerRequestFilter / response filter |
-| Security phổ biến | Spring Security FilterChain | Container/Jakarta Security, JWT integration riêng |
-| Test framework gần runtime | MockMvc | JerseyTest/RESTEasy integration hoặc HTTP client |
+| Mark endpoint/resource | `@RestController` | `@Path` on resource class |
+| Path/method | `@GetMapping`, `@PostMapping` | `@GET`, `@POST` + `@Path` |
+| Input/output media types | `consumes`/`produces` | `@Consumes`/`@Produces` |
+| Path variable | `@PathVariable` | `@PathParam` |
+| Query parameter | `@RequestParam` | `@QueryParam`, `@DefaultValue` |
+| Header | `@RequestHeader` | `@HeaderParam` |
+| JSON body | `@RequestBody DTO` | DTO entity parameter, no `@RequestBody` |
+| Trigger Bean Validation | `@Valid` / `@Validated` by context | `@Valid` with Jakarta Validation runtime integration |
+| Status/headers/body | `ResponseEntity` / `ResponseStatusException` | `jakarta.ws.rs.core.Response` / `WebApplicationException` |
+| Path/URI context | Servlet/web request | `@Context UriInfo`, `Request`, `HttpHeaders` |
+| Exception handling | `@RestControllerAdvice`, `@ExceptionHandler` | `@Provider ExceptionMapper<T>` |
+| Request filtering | Servlet `Filter`, `HandlerInterceptor` | `ContainerRequestFilter` / response filter |
+| Common security | Spring Security `FilterChain` | Container/Jakarta Security, separate JWT integration |
+| Runtime-near tests | `MockMvc` | `JerseyTest`/RESTEasy integration or HTTP client |
 
-**Namespace:** Jakarta REST dùng **jakarta.ws.rs**, Servlet dùng **jakarta.servlet**, Validation dùng **jakarta.validation**. Spring MVC cũng có thể dùng Jakarta Validation nhưng không vì thế trở thành JAX-RS.
+**Namespaces:** Jakarta REST uses **jakarta.ws.rs**, Servlet uses **jakarta.servlet**, and Validation uses **jakarta.validation**. Spring MVC also uses Jakarta Validation without thereby becoming JAX-RS.
 
-### 3.1. Khởi tạo môi trường khác nhau
+### 3.1. Environment Initialization Differs
 
-Với Spring Boot MVC, starter web tạo và cấu hình DispatcherServlet, message converters và servlet container. Với Jakarta REST, Jakarta REST **là specification**, nên ứng dụng cần một **implementation** đã được tích hợp với Jakarta EE container hoặc servlet runtime. Ví dụ bootstrap Jakarta REST:
+With Spring Boot MVC, `spring-boot-starter-web` configures `DispatcherServlet`, message converters, and the servlet container. Because Jakarta REST **is a specification**, the application needs an **implementation** integrated with a Jakarta EE container or servlet runtime. Bootstrap example for Jakarta REST:
 
 ~~~java
 import jakarta.ws.rs.ApplicationPath;
@@ -119,13 +119,13 @@ import jakarta.ws.rs.core.Application;
 public class RestApplication extends Application {}
 ~~~
 
-@ApplicationPath("/api") cộng @Path("/orders") tạo **/api/orders**, không phải /api/api/orders. Package scanning, JSON provider, validation và security phụ thuộc runtime.
+`@ApplicationPath("/api")` plus `@Path("/orders")` produces **/api/orders**, not `/api/api/orders`. Package scanning, JSON provider, validation, and security depend on the runtime.
 
-Chạy **hai ứng dụng tách biệt**, dùng chung OpenAPI và test; tránh đăng ký hai controller trùng route.
+Run **two separate applications** sharing OpenAPI and tests; avoid registering two controllers on overlapping routes.
 
-## 4. Phần dùng chung: DTO, nghiệp vụ và phạm vi quyền
+## 4. Shared Core: DTOs, Business Logic, and Access Scope
 
-Giữ **DTO và quy tắc nghiệp vụ** độc lập với web framework.
+Keep **DTOs and business rules** independent of the web framework.
 
 ~~~java
 import jakarta.validation.Valid;
@@ -158,20 +158,20 @@ class OrderMissing extends RuntimeException {}
 class OrderKeyConflict extends RuntimeException {}
 ~~~
 
-Trong Java thật, **mỗi public top-level type ở một file**. Không dùng JPA entity làm request body để tránh **mass assignment** giá, owner, tenant hoặc trạng thái.
+In real Java, **each public top-level type belongs in its own file**. Never use a JPA entity as a request body to prevent **mass assignment** of price, owner, tenant, or status.
 
-**OrdersUseCase là seam kiến trúc**, phải có implementation, transaction, persistence và exception cụ thể. Hợp đồng gợi ý:
+**`OrdersUseCase` is the architectural seam**, backed by concrete implementation, transactions, persistence, and exceptions. Suggested contract:
 
-- **findVisible** chỉ tìm dữ liệu tenant/owner đã được xác minh; nếu không thấy, ném **OrderMissing** (domain exception), không trả dữ liệu của tenant khác.
-- **create** kiểm tra customer/sku, quy tắc giá, tính hợp lệ trạng thái và Idempotency-Key **trong kho bền vững**; ghi order và outcome idempotency nguyên tử khi phù hợp.
-- **Caller** phải được tạo từ **principal/token đã xác minh** của mỗi framework, không lấy tenant từ JSON hoặc một header do client tùy ý khai.
-- **DTO constraint** phát hiện quantity=0 và customerId trống; nó không chứng minh customer thuộc tenant, giá đúng hay key chưa được dùng.
+- **findVisible** queries only within the verified tenant/owner scope; if missing, throw **OrderMissing** (domain exception) instead of returning another tenant's data.
+- **create** validates customer/sku, pricing rules, state validity, and `Idempotency-Key` **in durable storage**, recording the order and idempotency outcome atomically where appropriate.
+- **Caller** must be constructed from each framework's **verified principal/token**, never from JSON or arbitrary client headers.
+- **DTO constraints** catch `quantity=0` and blank `customerId`; they do not verify that the customer belongs to the tenant, prices are valid, or the key is unused.
 
-Với cùng caller/request, hai implementation phải cho **cùng status/header/JSON**.
+For the same caller and request, both implementations must emit the **same status, headers, and JSON**.
 
-## 5. Cài đặt A — Spring MVC
+## 5. Implementation A — Spring MVC
 
-Spring Boot MVC có thể dùng @RestController và ResponseEntity để giữ status/header tường minh. Đây là ví dụ khung với OrdersUseCase từ phần trước:
+Spring Boot MVC can use `@RestController` and `ResponseEntity` to keep status and headers explicit. Skeleton example wired to `OrdersUseCase` from the previous section:
 
 ~~~java
 import jakarta.validation.Valid;
@@ -182,7 +182,7 @@ import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
 
 interface SpringCallerResolver {
-    // Chỉ tạo Caller từ Authentication đã được xác minh.
+    // Only build Caller from verified Authentication.
     Caller resolve(Authentication auth);
 }
 
@@ -228,13 +228,13 @@ class OrdersMvcController {
 }
 ~~~
 
-Controller khai URI/method, bind JSON, chạy @Valid, đọc header và tạo **201 + Location** hoặc **200**. Nó chưa có persistence, Spring Security, idempotency ledger, mapping 404/409, pagination hay ETag; **Authentication parameter không tự bảo vệ endpoint**.
+The controller declares URI/method, binds JSON, runs `@Valid`, reads the header, and builds **201 + Location** or **200**. It does not yet include persistence, Spring Security, an idempotency ledger, 404/409 mapping, pagination, or ETags; **an `Authentication` parameter does not protect the endpoint by itself**.
 
-### 5.1. Binding và validation đặc trưng Spring
+### 5.1. Spring-Specific Binding and Validation
 
-Với quantity=0, @Valid thường dẫn đến **MethodArgumentNotValidException → 400**; JSON không parse được thường là **HttpMessageNotReadableException → 400**, sai Content-Type → **415**. Phải chuẩn hóa error body theo contract.
+With `quantity=0`, `@Valid` typically raises **`MethodArgumentNotValidException` → 400**; unparseable JSON raises **`HttpMessageNotReadableException` → 400**; wrong `Content-Type` → **415**. Normalize error bodies to match the contract.
 
-Nếu muốn mã lỗi riêng:
+To customize domain error codes:
 
 ~~~java
 import java.net.URI;
@@ -250,7 +250,7 @@ class OrdersMvcAdvice {
         p.setType(URI.create(
             "https://api.example.test/problems/order-not-found"));
         p.setTitle("Order not found");
-        p.setDetail("Không tìm thấy đơn có thể truy cập");
+        p.setDetail("No accessible order was found");
         p.setProperty("code", "ORDER_NOT_FOUND");
         return ResponseEntity.status(HttpStatus.NOT_FOUND)
             .contentType(MediaType.APPLICATION_PROBLEM_JSON)
@@ -260,11 +260,11 @@ class OrdersMvcAdvice {
 }
 ~~~
 
-OrderMissing là **domain exception**; map OrderKeyConflict → 409 và validation → 400 riêng. Advice không tự bao phủ mọi lỗi codec, security filter hoặc DB.
+`OrderMissing` is a **domain exception**; map `OrderKeyConflict` → 409 and validation failures → 400 separately. Advice does not automatically cover every codec, security filter, or DB failure.
 
-## 6. Cài đặt B — Jakarta REST
+## 6. Implementation B — Jakarta REST
 
-Jakarta REST resource dùng @Path và HTTP method annotations; **Response** tạo status, header và entity. Trong cùng ứng dụng Jakarta REST đã có @ApplicationPath("/api"):
+Jakarta REST resources use `@Path` and HTTP method annotations; **`Response`** builds status, headers, and entity. Inside the same Jakarta REST application configured with `@ApplicationPath("/api")`:
 
 ~~~java
 import jakarta.validation.Valid;
@@ -273,7 +273,7 @@ import jakarta.ws.rs.core.*;
 import java.net.URI;
 
 interface JakartaCallerResolver {
-    // Caller từ SecurityContext đã được container kiểm chứng.
+    // Caller from container-verified SecurityContext.
     Caller resolve(SecurityContext security);
 }
 
@@ -319,17 +319,17 @@ public class OrdersJakartaResource {
 }
 ~~~
 
-**Mã minh họa:** cần runtime Jakarta REST, JSON/Validation provider, DI và security. Constructor injection phụ thuộc CDI/container; nếu không được hỗ trợ, đăng ký resource/factory phù hợp.
+**Illustrative code:** requires a Jakarta REST runtime, JSON/Validation providers, DI, and security. Constructor injection depends on CDI/container support; if unavailable, register an appropriate resource/factory.
 
-So với Spring MVC:
+Compared with Spring MVC:
 
-- @POST/@GET và @Path định nghĩa operation; **entity parameter** nhận body, không cần @RequestBody.
-- @HeaderParam có thể nhận null; kiểm required/format và map 400 rõ ràng.
-- @Valid cần Validation integration; **test** để chứng minh.
-- @Produces cho response resource; **ExceptionMapper đặt application/problem+json riêng**.
-- Response và ResponseEntity cùng vai trò dựng HTTP response nhưng API Java khác nhau.
+- `@POST`/`@GET` and `@Path` define operations; the **entity parameter** receives the body without `@RequestBody`.
+- `@HeaderParam` can receive `null`; explicitly check presence/format and map 400.
+- `@Valid` requires Validation integration; **test** to confirm it runs.
+- `@Produces` governs resource responses; **`ExceptionMapper` sets `application/problem+json` separately**.
+- `Response` and `ResponseEntity` serve the same HTTP response role with different Java APIs.
 
-### 6.1. ExceptionMapper trả đúng Problem Details
+### 6.1. ExceptionMapper Returning Exact Problem Details
 
 ~~~java
 import jakarta.ws.rs.core.*;
@@ -350,36 +350,36 @@ public class OrderMissingMapper
                 "https://api.example.test/problems/order-not-found",
                 "title", "Order not found",
                 "status", 404,
-                "detail", "Không tìm thấy đơn có thể truy cập",
+                "detail", "No accessible order was found",
                 "code", "ORDER_NOT_FOUND"))
             .build();
     }
 }
 ~~~
 
-Mapper tạo cùng JSON như Spring advice, giả định JSON provider serialize Map. Kiểm tra registration, priority, **Content-Type và body** theo runtime.
+The mapper emits the same JSON as the Spring advice, assuming a JSON provider serializes `Map`. Verify registration, priority, **Content-Type, and body** on your runtime.
 
-Không map mọi Throwable thành 400: outage/bug vẫn là **5xx**, log nội bộ có correlation ID, response không lộ stack trace. Validation/auth thường đi qua provider/filter riêng.
+Never map `Throwable` broadly to 400: outages and bugs remain **5xx**, logged internally with a correlation ID while keeping stack traces out of responses. Validation and auth typically pass through separate providers/filters.
 
-### 6.2. Jakarta REST không phải một server cụ thể
+### 6.2. Jakarta REST Is Not One Specific Server
 
-Jersey, RESTEasy, CXF và Jakarta EE server có **JSON, error defaults và DI integration** khác nhau. Kiểm ma trận Jakarta REST/JDK/JSON/Validation/Security cùng thời hạn hỗ trợ.
+Jersey, RESTEasy, CXF, and Jakarta EE servers have different **JSON, error defaults, and DI integrations**. Verify the Jakarta REST/JDK/JSON/Validation/Security matrix along with support lifecycles.
 
-Annotation portable không bảo đảm JSON giống nhau: cấu hình **null, BigDecimal, date/time, enum** và test schema cả hai.
+Portable annotations do not guarantee identical JSON: configure **nulls, `BigDecimal`, date/times, and enums**, and schema-test both servers.
 
-## 7. Bảo mật: cùng quyền HTTP, hai cách tích hợp
+## 7. Security: Same HTTP Permissions, Two Integration Paths
 
-### 7.1. Spring Security với Spring MVC
+### 7.1. Spring Security with Spring MVC
 
-Khi REST API nhận bearer JWT, Spring Security Resource Server thường triển khai một filter chain để xác thực token và gán authorities. Ví dụ phần cấu hình cốt lõi:
+When a REST API accepts bearer JWTs, Spring Security Resource Server typically installs a filter chain validating tokens and assigning authorities. Core configuration excerpt:
 
 ~~~java
-// Fragment trong lớp @Configuration có @Bean.
+// Fragment inside a @Configuration class with @Bean.
 SecurityFilterChain ordersSecurity(HttpSecurity http)
         throws Exception {
     http
-        // Chỉ phù hợp nếu API stateless dùng bearer header,
-        // không dựa vào cookie/session để xác thực.
+        // Suitable only for stateless APIs using bearer headers,
+        // not relying on cookies/sessions for authentication.
         .csrf(csrf -> csrf.disable())
         .authorizeHttpRequests(auth -> auth
             .requestMatchers(HttpMethod.GET, "/api/orders/**")
@@ -392,18 +392,18 @@ SecurityFilterChain ordersSecurity(HttpSecurity http)
 }
 ~~~
 
-Fragment cần HttpSecurity, SecurityFilterChain, HttpMethod imports. **JwtDecoder phải kiểm signature/issuer/expiry/audience** và map scopes; không vô hiệu CSRF trong web app dùng cookie/session.
+This fragment requires `HttpSecurity`, `SecurityFilterChain`, and `HttpMethod` imports. **`JwtDecoder` must verify signature/issuer/expiry/audience** and map scopes; never disable CSRF in web apps using cookies/sessions.
 
-### 7.2. Jakarta REST với container security
+### 7.2. Jakarta REST with Container Security
 
-Trong Jakarta REST, **SecurityContext** cho biết principal và roles từ security integration của runtime. Resource có thể dùng:
+In Jakarta REST, **`SecurityContext`** exposes the principal and roles from the runtime's security integration. Resources can use:
 
 ~~~java
 import jakarta.annotation.security.RolesAllowed;
 import jakarta.ws.rs.*;
 import jakarta.ws.rs.core.SecurityContext;
 
-// Fragment trong resource class (khi container hỗ trợ role annotations).
+// Fragment in resource class (when container enforces role annotations).
 @GET
 @Path("/{id}")
 @RolesAllowed("orders.read")
@@ -416,13 +416,13 @@ public Response getAuthorized(
 }
 ~~~
 
-Fragment **thay thế GET mục 6**, không đăng ký hai GET cùng route. @RolesAllowed không tự cài JWT verifier: cần container tích hợp authentication, token/role mapping và enforcement.
+This fragment **replaces the GET in Section 6**—do not register two GETs on the same route. `@RolesAllowed` does not install a JWT verifier: you need container authentication integration, token/role mapping, and enforcement.
 
-Có thể dùng @Provider **ContainerRequestFilter** hoặc container security. Nếu tự set SecurityContext, phải xác minh token trước (không tin Base64 payload). **SecurityContext chuẩn không trực tiếp cung cấp JWT tenant claim**; cần custom principal/identity integration đáng tin. Giữ 401/403 đúng contract.
+You can also use a `@Provider` **`ContainerRequestFilter`** or container security. If populating `SecurityContext` yourself, verify the token fully first (never trust raw Base64 payloads). **Standard `SecurityContext` does not expose JWT tenant claims directly**; wire a trusted custom principal/identity integration. Keep 401/403 true to the contract.
 
-### 7.3. Cả hai vẫn cần kiểm quyền từng resource
+### 7.3. Both Still Need Per-Resource Authorization
 
-Một token có **orders.read** không mặc nhiên được đọc mọi đơn. Để loại bỏ IDOR/BOLA (Broken Object Level Authorization), cả hai use case phải truyền **Caller đã xác minh**:
+Holding an **`orders.read`** token does not automatically authorize reading every order. To prevent IDOR/BOLA (Broken Object Level Authorization), both use cases must pass the **verified `Caller`**:
 
 ~~~sql
 SELECT id, status, total_amount
@@ -432,48 +432,48 @@ WHERE id = :id
   AND owner_subject = :verified_subject;
 ~~~
 
-Query minh họa; nhóm/ủy quyền có thể cần ACL phức tạp hơn. **Không lấy verified_tenant từ header/query client**. Dùng 403/404 theo chính sách che giấu, có audit.
+Illustrative query; teams/delegation may require richer ACLs. **Never read `verified_tenant` from client headers or query params.** Return 403/404 per concealment policy, with auditing.
 
-**Cùng yêu cầu:** sai/thiếu token → 401 với WWW-Authenticate phù hợp; thiếu scope → 403; tenant khác → không tiết lộ order; lỗi auth ở filter → không trả stack trace/PII.
+**Shared requirements:** invalid/missing token → 401 with appropriate `WWW-Authenticate`; missing scope → 403; different tenant → never disclose order; filter auth errors → never leak stack traces or PII.
 
-Advice/ExceptionMapper domain không bao phủ chắc chắn lỗi filter trước resource. Muốn 401/403 dùng Problem Details phải cấu hình security handlers riêng và kiểm header challenge.
+Domain advice/ExceptionMappers do not reliably intercept pre-resource filter errors. To emit Problem Details on 401/403, configure dedicated security handlers and verify challenge headers.
 
-## 8. Validation, binding và lỗi mặc định: không được giả định giống nhau
+## 8. Validation, Binding, and Defaults: Never Assume Parity
 
-### 8.1. Cùng DTO nhưng đường đi khác nhau
+### 8.1. Same DTO, Different Wiring Paths
 
-Các annotation Jakarta Validation dùng chung, nhưng **cách kích hoạt khi binding** khác nhau:
+Jakarta Validation annotations are shared, yet **when and how binding triggers them** differs:
 
-**Những khác biệt cần test:** Spring @Valid @RequestBody thường trả 400 khi DTO sai; Jakarta @Valid entity parameter cần Validation integration. Spring @RequestHeader required thường bắt thiếu key; Jakarta @HeaderParam có thể nhận null. JSON parse sai nên map 400, Content-Type sai → 415, OrderKeyConflict → 409 và outage DB → 5xx trên **cả hai**.
+**Differences to test:** Spring `@Valid @RequestBody` typically returns 400 on invalid DTOs; Jakarta `@Valid` on entity parameters requires Validation integration. Spring `@RequestHeader` (required by default) rejects a missing key; Jakarta `@HeaderParam` may pass `null`. Malformed JSON should map to 400, wrong `Content-Type` → 415, `OrderKeyConflict` → 409, and DB outages → 5xx on **both**.
 
-**Không để default khác nhau thành contract khác nhau.** Chốt 400 + problem+json/code cho input sai; chỉ dùng 422 khi chủ động thiết kế, mô tả và test.
+**Never let differing framework defaults become differing contracts.** Standardize on 400 + `problem+json`/code for invalid input; use 422 only when deliberately designed, documented, and tested.
 
-### 8.2. Null, primitive, ngày giờ và số tiền
+### 8.2. Nulls, Primitives, Dates, and Money
 
-Muốn phân biệt **thiếu quantity** với **0**, dùng Integer + @NotNull/@Min thay cho primitive int. Tiền cần đơn vị/precision rõ; ngày giờ cần RFC 3339/offset; Jackson và JSON-B không nhất thiết cùng cách biểu diễn null, enum, số.
+To distinguish a **missing `quantity`** from **`0`**, use `Integer` + `@NotNull/@Min` instead of primitive `int`. Money needs explicit units/precision; timestamps need RFC 3339/offsets; Jackson and JSON-B do not automatically format nulls, enums, or numbers identically.
 
-**Golden JSON fixtures và schema tests** giúp phát hiện sai khác.
+**Golden JSON fixtures and schema tests** catch discrepancies early.
 
-## 9. Các HTTP feature nâng cao phải được đối chiếu riêng
+## 9. Advanced HTTP Features Must Be Aligned Explicitly
 
-### 9.1. Phân trang và cache policy
+### 9.1. Pagination and Cache Policy
 
-Nếu GET /api/orders?limit=20&cursor=c-2 đã được công bố, hai framework phải:
+If `GET /api/orders?limit=20&cursor=c-2` is published, both frameworks must share:
 
-- Cùng **limit mặc định/tối đa, cursor, sort ổn định và filter**.
-- Cùng schema **items + nextCursor**; danh sách rỗng là **200 với items=[]**.
-- Cùng tenant ACL trên mọi page và Cache-Control theo hợp đồng.
+- Identical **default/max limit, cursor semantics, stable sort, and filters**.
+- Identical **`items + nextCursor` schema**; empty lists return **200 with `items=[]`**.
+- Identical tenant ACLs on every page and contracted `Cache-Control`.
 
-Spring dùng @RequestParam, Jakarta REST dùng @QueryParam + @DefaultValue. Trả **collection DTO ổn định**, không lộ kiểu framework-specific như Page<?>.
+Spring uses `@RequestParam`, Jakarta REST uses `@QueryParam` + `@DefaultValue`. Return a **stable collection DTO**, never framework-specific types like `Page<?>`.
 
-### 9.2. ETag và conditional GET
+### 9.2. ETag and Conditional GET
 
-Nếu API hỗ trợ cache/revalidation, hai framework có khả năng riêng:
+When an API supports caching/revalidation, each framework offers its own tools:
 
-- **Spring MVC:** WebRequest.checkNotModified(etag) hoặc cơ chế conditional response của framework.
-- **Jakarta REST:** jakarta.ws.rs.core.Request.evaluatePreconditions(EntityTag), trả ResponseBuilder cho 304 hoặc 412 khi phù hợp.
+- **Spring MVC:** `WebRequest.checkNotModified(etag)` or framework conditional response support.
+- **Jakarta REST:** `jakarta.ws.rs.core.Request.evaluatePreconditions(EntityTag)`, returning a `ResponseBuilder` for 304 or 412 when applicable.
 
-Ví dụ Jakarta REST (fragment trong GET đã xác thực và kiểm quyền):
+Jakarta REST example (fragment in an authenticated, authorized GET):
 
 ~~~java
 @Context jakarta.ws.rs.core.Request httpRequest;
@@ -486,25 +486,25 @@ public Response getVersioned(String id) {
     Response.ResponseBuilder pre =
         httpRequest.evaluatePreconditions(etag);
     if (pre != null) {
-        return pre.tag(etag).build(); // Ví dụ If-None-Match khớp -> 304
+        return pre.tag(etag).build(); // e.g., If-None-Match matched -> 304
     }
     return Response.ok(found.view()).tag(etag).build();
 }
 ~~~
 
-Ở đây VersionedOrder và readVersioned là **API minh họa cần triển khai**, không nằm trong OrdersUseCase tối thiểu. Để tránh trùng route, fragment này thay GET thông thường khi bật ETag. **Kiểm quyền trước khi so ETag**; nếu caller mất quyền, không trả 304 chỉ vì validator khớp. ETag phải gắn với selected representation của user/tenant, không lộ trạng thái tài nguyên người khác.
+Here `VersionedOrder` and `readVersioned` are **illustrative APIs to implement**, not part of the minimal `OrdersUseCase`. To avoid route collisions, this replaces the regular GET when ETags are enabled. **Check permissions before comparing ETags**; if the caller lost access, never return 304 just because the validator matched. ETags must reflect the selected user/tenant representation and never disclose another user's resource state.
 
-**304 không body; If-Match sai → 412**. Validator phải tính theo cùng selected representation, không hash object Java tùy tiện.
+**304 has no body; mismatched `If-Match` → 412.** Validators must be derived from the same selected representation, never from arbitrary Java object hashes.
 
-### 9.3. Idempotency vẫn thuộc tầng nghiệp vụ
+### 9.3. Idempotency Remains a Business-Layer Concern
 
-Retry POST sau commit không tạo order mới: cả hai framework chỉ đọc header, bảo đảm nằm ở **durable ledger với unique claim, fingerprint, tenant/operation scope và outcome**; không dùng Map trong RAM controller.
+Retrying POST after commit must not create a new order: both frameworks merely read headers, while the guarantee lives in a **durable ledger with unique claim, fingerprint, tenant/operation scope, and outcome**—never an in-memory `Map` inside a controller.
 
-Với payment provider, transaction DB không bảo đảm exactly-once ngoài hệ thống: cần provider key/inquiry/reconciliation, công bố TTL key và conflict.
+With payment providers, DB transactions do not guarantee external exactly-once execution: use provider keys/inquiry/reconciliation, and document key TTLs and conflicts.
 
-## 10. Một OpenAPI làm hợp đồng tham chiếu
+## 10. One OpenAPI Specification as the Reference Contract
 
-Tách đặc tả HTTP khỏi annotation của mỗi framework để client không phụ thuộc công nghệ server. Ví dụ **OpenAPI 3.1 rút gọn** cho hai operation:
+Decouple the HTTP spec from either framework's annotations so clients remain server-agnostic. Condensed **OpenAPI 3.1** for both operations:
 
 ~~~yaml
 openapi: 3.1.0
@@ -589,37 +589,37 @@ components:
         totalAmount: {type: integer, format: int64}
 ~~~
 
-OAS này **tối giản**: trước khi phát hành cần bổ sung Problem Details schema, giới hạn key, paging, ETag, security scopes và response thực tế. OAS không tự thực thi safe GET hay quyền tenant.
+This OAS is **minimal**: before release, add Problem Details schemas, key constraints, paging, ETags, security scopes, and actual responses. OAS does not enforce safe GETs or tenant permissions on its own.
 
-## 11. Kiểm thử cùng một hợp đồng với hai server
+## 11. Testing the Same Contract Against Both Servers
 
-### 11.1. Ma trận black-box dùng chung
+### 11.1. Shared Black-Box Matrix
 
-| Test HTTP từ client | Spring MVC | Jakarta REST |
+| Client HTTP Test | Spring MVC | Jakarta REST |
 |---|---|---|
-| POST đúng JSON + key + token | 201, Location, JSON đúng schema | **Phải giống** |
-| POST JSON thiếu items/quantity=0 | 400 Problem Details | **Phải giống** |
-| POST thiếu Idempotency-Key | 400 theo contract | **Phải giống**, dù @HeaderParam cho null |
-| POST lại cùng key/payload sau mất response | Cùng order ID, chỉ một business effect | **Phải giống** |
-| POST cùng key nhưng payload khác | 409, cùng error code | **Phải giống** |
-| GET ID hiện hữu cùng tenant | 200, body đúng schema | **Phải giống** |
-| GET ID không có/tenant khác | 404 theo policy, không lộ data | **Phải giống** |
-| Thiếu/sai token, scope thiếu | 401/403 và challenge phù hợp | **Phải giống** |
-| GET collection không có dữ liệu | 200, items=[] | **Phải giống** |
-| GET với validator phù hợp nếu hỗ trợ | 304 không body, quyền vẫn được kiểm | **Phải giống** |
-| DB timeout hoặc dependency outage | 5xx và detail an toàn | **Phải giống** |
+| POST valid JSON + key + token | 201, `Location`, schema-valid JSON | **Must match** |
+| POST JSON missing items / `quantity=0` | 400 Problem Details | **Must match** |
+| POST missing `Idempotency-Key` | 400 per contract | **Must match**, even if `@HeaderParam` passes `null` |
+| Retry POST same key/payload after lost response | Same order ID, single business effect | **Must match** |
+| POST same key with different payload | 409, same error code | **Must match** |
+| GET existing ID in same tenant | 200, schema-valid body | **Must match** |
+| GET missing ID / other tenant | 404 per policy, no data leak | **Must match** |
+| Missing/invalid token, missing scope | 401/403 with appropriate challenge | **Must match** |
+| GET empty collection | 200, `items=[]` | **Must match** |
+| GET with matching validator if supported | 304 no body, permissions still checked | **Must match** |
+| DB timeout or dependency outage | 5xx with safe detail | **Must match** |
 
-Assert **Location, media type, JSON schema, error code, ACL và side effects**, không chỉ status.
+Assert **`Location`, media types, JSON schemas, error codes, ACLs, and side effects**—not just status codes.
 
-### 11.2. Hai lớp test bổ sung nhau
+### 11.2. Two Complementary Test Layers
 
-**Framework-specific:** Spring dùng **MockMvc**; Jakarta dùng JerseyTest/RESTEasy integration để kiểm provider, CDI, security và mapper. Unit test gọi trực tiếp method **không chứng minh HTTP behavior**.
+**Framework-specific:** Spring uses **`MockMvc`**; Jakarta uses `JerseyTest`/RESTEasy integration to verify providers, CDI, security, and mappers. Unit tests invoking methods directly **do not prove HTTP behavior**.
 
-**Framework-neutral:** cùng một bộ JUnit/Java HttpClient chạy với **base URL của hai server**:
+**Framework-neutral:** one JUnit/Java `HttpClient` suite run against **both servers' base URLs**:
 
 ~~~java
-// Test fixture khởi tạo baseUri, token hợp lệ và test data độc lập
-// cho TỪNG server; cùng hàm này chạy cho cả hai.
+// Test fixture initializes baseUri, valid token, and isolated test data
+// for EACH server; the same helper runs against both.
 void verifyCreateOrder(URI baseUri, String testToken)
         throws Exception {
     String json = """
@@ -642,36 +642,36 @@ void verifyCreateOrder(URI baseUri, String testToken)
         .firstValue("Location").orElseThrow();
     assertTrue(URI.create(location).getPath()
         .startsWith("/api/orders/"));
-    // Tiếp tục assert JSON schema, số bản ghi và replay response.
+    // Continue asserting JSON schema, record count, and replay response.
 }
 ~~~
 
-Fragment cần imports java.net.URI, java.net.http.*, JUnit assertions và fixtures. **Không dùng production token** hoặc giả định hai server chia sẻ dữ liệu/ID. Kiểm tra path của Location để chấp nhận cả relative/absolute URI, rồi kiểm response schema/replay.
+The fragment needs `java.net.URI`, `java.net.http.*`, JUnit assertions, and fixture imports. **Never use production tokens** or assume both servers share data/IDs. Check the path of `Location` to accept either relative or absolute URIs, then verify the response schema and replay behavior.
 
-### 11.3. Điều gì có thể khác mà không phá contract?
+### 11.3. What Can Differ Without Breaking the Contract?
 
-Tên class, framework exception, dependency injection, cache/repository implementation, thứ tự property JSON **nếu client đọc JSON theo schema chứ không yêu cầu byte-identical**. Không mặc định sự khác biệt về **status, content type, nullability, error code, ACL, Retry-After hoặc ETag** là vô hại.
+Class names, internal framework exceptions, dependency injection wiring, cache/repository implementations, and JSON property ordering **as long as clients parse JSON by schema rather than requiring byte-identical output**. Never assume differences in **status codes, content types, nullability, error codes, ACLs, `Retry-After`, or ETags** are harmless.
 
-## 12. Bài tập và checklist
+## 12. Exercises and Checklist
 
-**Bài 1.** Spring @PostMapping trả 201 + Location; Jakarta @POST trả 200 JSON. Có cùng hợp đồng không? **Đáp án:** Không; dùng Response.created(...).entity(...).build() và kiểm thử Location/status.
+**Exercise 1.** Spring `@PostMapping` returns 201 + Location; Jakarta `@POST` returns 200 JSON. Do they share the same contract? **Answer:** No; use `Response.created(...).entity(...).build()` and test `Location`/status.
 
-**Bài 2.** Spring @RequestHeader bắt thiếu key là lỗi 400; Jakarta @HeaderParam nhận null rồi tạo đơn. **Đáp án:** Thêm validation rõ ở boundary/service Jakarta, cùng Problem Details 400, không chạy side effect.
+**Exercise 2.** Spring `@RequestHeader` rejects a missing key with 400; Jakarta `@HeaderParam` receives `null` and creates the order. **Answer:** Add explicit validation at the Jakarta boundary/service returning the same 400 Problem Details without running side effects.
 
-**Bài 3.** Hai server đều xác thực JWT, nhưng Jakarta cho đọc order tenant khác nếu biết ID. **Đáp án:** Scope/đăng nhập không đủ; truy vấn/service phải giới hạn verified tenant và owner. Thêm negative integration test.
+**Exercise 3.** Both servers verify JWTs, yet Jakarta lets callers read another tenant's order if they know the ID. **Answer:** Scopes/login are insufficient; queries/services must constrain by verified tenant and owner. Add a negative integration test.
 
-**Bài 4.** Jakarta GET trả 304 khi If-None-Match khớp, nhưng token đã mất quyền truy cập. **Đáp án:** Sai; kiểm quyền trước evaluatePreconditions, 304 không được tiết lộ tài nguyên còn tồn tại cho caller trái quyền.
+**Exercise 4.** Jakarta GET returns 304 when `If-None-Match` matches, even though the token lost access permission. **Answer:** Wrong; check permissions before `evaluatePreconditions`—304 must never confirm a resource exists to an unauthorized caller.
 
-**Bài 5.** SDK sinh từ OpenAPI hoạt động với Spring nhưng không deserialize JSON từ Jakarta sau khi đổi provider. **Đáp án:** Chốt serialization schema (date/number/null/enum), cùng contract test, không coi lỗi là “khác framework không tránh được”.
+**Exercise 5.** An SDK generated from OpenAPI works with Spring but fails to deserialize Jakarta JSON after switching providers. **Answer:** Lock down the serialization schema (dates/numbers/nulls/enums) and run shared contract tests rather than treating it as an "unavoidable framework difference".
 
-Checklist bàn giao:
+Handover checklist:
 
-- [ ] Một OpenAPI/HTTP contract làm nguồn sự thật, không để annotation tự quyết định giao diện?
-- [ ] URI, method, status, Location, media type và response schema khớp?
-- [ ] Spring @Valid/@RequestBody và Jakarta @Valid/entity được kiểm chứng bằng request lỗi?
-- [ ] Spring advice và Jakarta ExceptionMapper trả **cùng Problem Details**?
-- [ ] Authentication và authorization **mức tài nguyên** được kiểm thử trên cả hai?
-- [ ] Pagination, cache/ETag và idempotency có cùng ngữ nghĩa khi đã công bố?
-- [ ] Hai app chạy bộ black-box tests giống nhau, ngoài test riêng của từng runtime?
+- [ ] One OpenAPI/HTTP contract serves as the source of truth rather than letting annotations dictate the interface?
+- [ ] URIs, methods, status codes, `Location`, media types, and response schemas match?
+- [ ] Spring `@Valid`/`@RequestBody` and Jakarta `@Valid`/entity are verified with invalid requests?
+- [ ] Spring advice and Jakarta `ExceptionMapper` return the **exact same Problem Details**?
+- [ ] Authentication and **resource-level** authorization are tested on both?
+- [ ] Pagination, cache/ETag, and idempotency share identical semantics where published?
+- [ ] Both apps pass the exact same black-box test suite alongside runtime-specific tests?
 
-**Kết luận:** Spring MVC và Jakarta REST là **hai cách triển khai**, còn HTTP contract là **cam kết với client**. Khi DTO, nghiệp vụ và quyền truy cập được thiết kế rõ, cả hai đều có thể trả cùng 201/404/409, JSON và Problem Details. Giá trị của phép đối chiếu không nằm ở tên annotation tương ứng, mà ở **kiểm thử cho thấy hành vi công khai không thay đổi khi thay framework**.
+**Conclusion:** Spring MVC and Jakarta REST are **two implementation choices**, while the HTTP contract is the **promise to clients**. When DTOs, business rules, and access control are cleanly designed, both can emit the exact same 201/404/409 responses, JSON, and Problem Details. The value of comparing them lies not in matching annotation names, but in **tests proving public behavior stays unchanged when switching frameworks**.

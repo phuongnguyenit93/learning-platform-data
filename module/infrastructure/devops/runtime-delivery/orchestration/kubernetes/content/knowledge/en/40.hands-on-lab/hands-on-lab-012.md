@@ -1,81 +1,81 @@
-# Thu hồi tài nguyên thực hành và tổng hợp bằng chứng vận hành
+# Reclaiming Lab Resources and Compiling Operational Evidence
 
-Một bài thực hành Kubernetes chưa thật sự hoàn tất khi ứng dụng trả về HTTP 200 hoặc Deployment đã rollout thành công. Sau khi thử Pod, Service, Ingress/Gateway, PVC, RBAC và autoscaling, cluster có thể còn **resource đang tính phí, quyền truy cập không còn cần thiết, địa chỉ IP/LB, dữ liệu lưu trữ, Secret hoặc custom resource**. Xóa nhầm các thành phần dùng chung còn nguy hiểm hơn việc để lại tài nguyên lab: cả cluster có thể mất chức năng định tuyến, lưu trữ hoặc điều phối.
+A Kubernetes lab is not truly finished when an application returns HTTP 200 or a Deployment finishes rolling out. After experimenting with Pods, Services, Ingress/Gateway, PVCs, RBAC, and autoscaling, a cluster can still retain **billable resources, unneeded access permissions, IP/LB addresses, persistent data, Secrets, or custom resources**. Accidentally deleting shared components is even worse than leaving lab leftovers behind: the entire cluster can lose routing, storage, or orchestration capabilities.
 
-Vì vậy, bước cuối của một lab không phải chỉ là `kubectl delete namespace ...`. Người vận hành cần **kiểm kê, xác định quyền sở hữu, ghi bằng chứng trước khi xóa, thu hồi theo quan hệ phụ thuộc, kiểm tra kết quả thực tế và lưu báo cáo có thể đối chiếu**. Cách làm này áp dụng trực tiếp cho công việc production: decommission một ứng dụng, kết thúc môi trường review, thu hồi tài nguyên thử nghiệm sau release hoặc kết thúc một diễn tập sự cố.
+Therefore, the final step of a lab is never simply `kubectl delete namespace ...`. Operators must **inventory resources, verify ownership, capture pre-deletion evidence, reclaim in dependency order, verify actual post-cleanup state, and produce an auditable report**. This exact discipline applies directly to production work: decommissioning applications, tearing down review environments, cleaning up post-release test artifacts, or closing incident drills.
 
-Bài thuộc chương **Thực hành tổng hợp** của module **DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES**. Nó kết nối Pod, Deployment, Service, networking, storage, scheduling, RBAC, autoscaling và quan sát hệ thống theo nguyên tắc **trạng thái mong muốn** và **vận hành an toàn**.
+This lab belongs to the **Hands-on Lab** chapter of module **DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES**. It connects Pods, Deployments, Services, networking, storage, scheduling, RBAC, autoscaling, and observability under **desired-state** and **safe-operations** principles.
 
-> **Phạm vi của bài:** Đây là hướng dẫn thực hành, không phải kết quả đã chạy trên một cluster thật. Tên namespace, ứng dụng, controller và địa chỉ ở dưới đều là ví dụ. Không thực hiện lệnh xóa khi chưa xác nhận đúng context, quyền sở hữu và chính sách dữ liệu của môi trường.
+> **Scope of this guide:** This is an instructional runbook, not output captured from a live cluster. Namespace, application, controller, and address names below are examples. Never execute deletion commands without confirming exact context, ownership, and environment data policies.
 
-## 1. Mục tiêu và tiêu chí nghiệm thu
+## 1. Objectives and Acceptance Criteria
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Xác định phạm vi tài nguyên của một bài lab bằng namespace, manifest/GitOps, label, UID, ownerReferences và chứng cứ tạo lập.
-- Phân biệt tài nguyên **namespaced**, **cluster-scoped**, tài nguyên do controller sinh ra và tài nguyên **bên ngoài Kubernetes**.
-- Thu thập bằng chứng về tình trạng ứng dụng trước khi dọn: Deployment, Pod, Service/EndpointSlice, Ingress hoặc Gateway/HTTPRoute, autoscaling, storage, Events và request thật.
-- Lập thứ tự thu hồi an toàn cho route, workload, phụ thuộc, volume, namespace và tài nguyên hạ tầng.
-- Đánh giá trường hợp **không được xóa**: dữ liệu PVC/PV chưa backup, CRD dùng chung, controller còn quản lý tài nguyên, node đang bảo trì, finalizer chưa xử lý, hoặc namespace không độc quyền.
-- Xác nhận không còn tài nguyên lab, không còn endpoint công bố hoặc chi phí ngoài ý muốn, đồng thời không làm ảnh hưởng tài nguyên dùng chung.
-- Viết biên bản có timeline, lệnh kiểm chứng, kết quả mong đợi/thực tế, thay đổi, blocker và bằng chứng hậu kiểm.
+- Determine the resource scope of a lab using namespaces, manifests/GitOps, labels, UIDs, `ownerReferences`, and creation evidence.
+- Distinguish **namespaced**, **cluster-scoped**, controller-generated, and **external (off-cluster)** resources.
+- Collect pre-cleanup application evidence: Deployment, Pod, Service/EndpointSlice, Ingress or Gateway/HTTPRoute, autoscaling, storage, Events, and live requests.
+- Establish a safe reclamation sequence across routes, workloads, dependencies, volumes, namespaces, and infrastructure resources.
+- Identify **do-not-delete** conditions: unbacked-up PVC/PV data, shared CRDs, active managing controllers, nodes in maintenance, unresolved finalizers, or shared namespaces.
+- Verify no lab resources, stray exposed endpoints, or unintended billing remain, while leaving shared resources unharmed.
+- Write a post-cleanup report including timeline, verification commands, expected vs. actual outputs, changes, blockers, and post-check evidence.
 
-**Điều kiện PASS** của lab:
+**Lab PASS criteria:**
 
-1. Có danh sách tài nguyên **trước thu hồi**, kèm nguồn xác định sở hữu và ảnh hưởng nếu xóa.
-2. Có bằng chứng ứng dụng đã được kiểm thử trước khi dọn (hoặc ghi rõ vì sao không thể kiểm thử).
-3. Các tài nguyên được phép xóa biến mất đúng phạm vi; các tài nguyên cần giữ còn nguyên.
-4. Với PVC, snapshot, LoadBalancer hoặc dịch vụ cloud, đã xác nhận **trạng thái dữ liệu và hạ tầng**, không chỉ output của `kubectl delete`.
-5. Có báo cáo hậu kiểm với thời điểm, context, bằng chứng và các khoản tồn đọng được giao người chịu trách nhiệm.
+1. Pre-cleanup resource inventory with ownership evidence and deletion impact.
+2. Evidence that the application was tested prior to cleanup (or clear explanation why testing was not possible).
+3. In-scope resources removed accurately; retained resources preserved intact.
+4. For PVCs, snapshots, LoadBalancers, or cloud services, **actual data and infrastructure states verified**—not merely `kubectl delete` output.
+5. Post-cleanup report noting timestamps, context, evidence, and any open follow-ups assigned to responsible owners.
 
-Không thể gọi là PASS chỉ vì namespace báo `NotFound` trong khi một PersistentVolume `Retain`, load balancer/cloud IP hoặc database vẫn chưa được đối soát.
+Never declare PASS merely because a namespace returns `NotFound` while a `Retain` PersistentVolume, cloud load balancer/IP, or database remains unaccounted for.
 
-## 2. Mô hình thực hành và giới hạn sở hữu
+## 2. Practice Model and Ownership Boundaries
 
-Giả sử trước đó bạn đã triển khai ứng dụng web trong namespace riêng `k8s-publish-lab`, gồm:
+Suppose you previously deployed a web app inside a dedicated namespace `k8s-publish-lab`, containing:
 
-- Deployment `web-echo` với hai Pod chạy nginx;
-- Service `web` kiểu `ClusterIP`;
-- **Một trong hai**: Ingress `web` hoặc Gateway `web-gateway` cùng HTTPRoute `web-route`;
-- Secret `web-tls` nếu có thử HTTPS;
-- Có thể có ConfigMap, ServiceAccount, NetworkPolicy, HPA, PDB và các tài nguyên thử nghiệm khác;
-- Không mặc định ứng dụng này có PVC. Nếu bạn mở rộng lab có PVC, phải xử lý riêng phần lưu trữ.
+- Deployment `web-echo` with two nginx Pods;
+- Service `web` of type `ClusterIP`;
+- **One of two options**: Ingress `web` or Gateway `web-gateway` plus HTTPRoute `web-route`;
+- Secret `web-tls` if HTTPS was tested;
+- Possibly ConfigMaps, ServiceAccounts, NetworkPolicies, HPA, PDBs, and other lab test objects;
+- By default, this app has no PVC. If you extended the lab with a PVC, handle storage separately.
 
-**Đây là mô hình giả định**, không phải lời khẳng định các tài nguyên đã tồn tại trên cluster của bạn. Trước khi dọn, cần kiểm tra danh sách thực tế. Nếu bài học trước dùng namespace khác, thay **toàn bộ** tên trong lệnh bằng namespace đó và kiểm tra người sở hữu.
+**This is an illustrative model**, not an assertion of what exists on your cluster. Always inspect the live cluster inventory before deleting. If an earlier lab used another namespace, replace **every** namespace reference in commands and verify ownership.
 
-### 2.1. Sơ đồ quan hệ tài nguyên
+### 2.1. Resource Dependency Diagram
 
 ```mermaid
 flowchart TD
     USER["Client / DNS"] --> EDGE["Ingress / Gateway data plane"]
-    EDGE --> ROUTE["Ingress hoặc HTTPRoute"]
+    EDGE --> ROUTE["Ingress or HTTPRoute"]
     ROUTE --> SVC["Service web"]
     SVC --> EPS["EndpointSlice"]
-    EPS --> POD["Pod của Deployment web-echo"]
+    EPS --> POD["Pods of Deployment web-echo"]
     DEP["Deployment"] --> RS["ReplicaSet"] --> POD
-    HPA["HPA (nếu có)"] -. "điều chỉnh replicas" .-> DEP
-    PDB["PDB (nếu có)"] -. "giới hạn eviction tự nguyện" .-> POD
-    POD --> PVC["PVC / PV (nếu có)"]
-    ROUTE -. "do class/controller xử lý" .-> SHARED["IngressClass / GatewayClass / controller dùng chung"]
-    EDGE --> CLOUD["LoadBalancer / DNS / IP / firewall ngoài cluster"]
+    HPA["HPA (if any)"] -. "scales replicas" .-> DEP
+    PDB["PDB (if any)"] -. "limits voluntary eviction" .-> POD
+    POD --> PVC["PVC / PV (if any)"]
+    ROUTE -. "handled by class/controller" .-> SHARED["Shared IngressClass / GatewayClass / controller"]
+    EDGE --> CLOUD["External LoadBalancer / DNS / IP / firewall"]
 ```
 
-Điểm cần hiểu: **xóa route của lab** không có nghĩa bạn được xóa controller/class dùng chung. **Xóa Deployment** thường làm các ReplicaSet/Pod do nó sở hữu bị garbage collector dọn theo cơ chế Kubernetes, nhưng Service, HPA, PDB, ConfigMap, Secret, PVC hoặc tài nguyên ngoài Kubernetes có thể còn. Không coi mọi đường nối trong sơ đồ là ownerReference hoặc automatic garbage collection.
+Key distinction: **deleting a lab route** does not entitle you to delete shared controllers/classes. **Deleting a Deployment** triggers Kubernetes garbage collection on its owned ReplicaSets/Pods, yet Services, HPAs, PDBs, ConfigMaps, Secrets, PVCs, or external cloud resources can linger. Never mistake every line in the diagram for an `ownerReference` or automatic garbage collection.
 
-### 2.2. Bốn nhóm quyền sở hữu
+### 2.2. Four Ownership Categories
 
-| Nhóm | Ví dụ | Quyết định mặc định |
+| Category | Examples | Default decision |
 | --- | --- | --- |
-| **Lab-owned, namespaced** | Deployment `web-echo`, Service `web`, Ingress `web`, HTTPRoute `web-route`, Secret `web-tls` do bạn tạo riêng. | Có thể thu hồi theo manifest/đối tượng chính xác sau khi xác nhận owner và retention. |
-| **Lab-owned nhưng có dữ liệu/trạng thái bền vững** | PVC riêng, VolumeSnapshot, Secret chứa khóa, database test. | **Dừng** cho đến khi biết giữ/xóa dữ liệu, đã có backup nếu cần và xác nhận hậu quả. |
-| **Dùng chung hoặc cluster-scoped** | IngressClass, GatewayClass, CRD, StorageClass, CSI driver, Ingress/Gateway controller, ClusterRole, node. | **Không xóa** trong cleanup namespace lab nếu không có ủy quyền rõ ràng và kế hoạch toàn cluster. |
-| **Bên ngoài Kubernetes** | Cloud LoadBalancer, public IP, DNS record, firewall rule, bucket, database managed. | Đối chiếu owner, billing và API của provider; xóa Kubernetes object không luôn đủ. |
+| **Lab-owned, namespaced** | Self-created Deployment `web-echo`, Service `web`, Ingress `web`, HTTPRoute `web-route`, Secret `web-tls`. | Reclaim using exact manifests/objects after confirming owner and retention. |
+| **Lab-owned with persistent data/state** | Dedicated PVC, VolumeSnapshot, key-bearing Secrets, test databases. | **Stop** until keep/delete decision, backups if needed, and impact are confirmed. |
+| **Shared or cluster-scoped** | IngressClass, GatewayClass, CRDs, StorageClasses, CSI drivers, Ingress/Gateway controllers, ClusterRoles, nodes. | **Do not delete** during lab namespace cleanup without explicit cluster-wide authorization and plan. |
+| **External to Kubernetes** | Cloud LoadBalancers, public IPs, DNS records, firewall rules, buckets, managed databases. | Verify owner, billing, and provider APIs; deleting Kubernetes objects is not always sufficient. |
 
-Một label như `app.kubernetes.io/part-of=k8s-learning-lab` rất hữu ích cho inventory, nhưng **label không tự chứng minh quyền sở hữu**. Người khác có thể dùng chung namespace hoặc gắn nhãn giống nhau; cần kết hợp Git/IaC, manifest, thời điểm tạo, ticket lab, annotation và xác nhận từ đội nền tảng.
+Labels like `app.kubernetes.io/part-of=k8s-learning-lab` help inventorying, yet **labels do not prove ownership by themselves**. Others may share namespaces or reuse labels; cross-check Git/IaC, manifests, creation timestamps, lab tickets, annotations, and platform team confirmation.
 
-## 3. Quy tắc an toàn trước mọi lệnh thay đổi
+## 3. Safety Rules Before Any Mutating Command
 
-### 3.1. Kiểm tra đúng context và môi trường
+### 3.1. Verify Context and Environment
 
 ```bash
 kubectl config current-context
@@ -86,11 +86,11 @@ kubectl auth can-i delete deployments -n k8s-publish-lab
 kubectl auth can-i delete services -n k8s-publish-lab
 ```
 
-Lệnh `can-i` trả lời về **quyền API**, không chứng minh bạn **được tổ chức cho phép** xóa đối tượng đó. Hãy xác nhận cluster là lab/staging hay production, maintenance window, người phê duyệt và namespace có thật sự chỉ thuộc bài thực hành không.
+`can-i` answers about **API permissions**, not whether you are **organizationally authorized** to delete those objects. Confirm whether the cluster is lab/staging vs. production, verify maintenance windows, approvers, and confirm the namespace belongs strictly to your lab.
 
-Nếu dùng nhiều kubeconfig/context, có thể thêm `--context CONTEXT_DA_XAC_MINH` vào mỗi lệnh. Không đặt `--all-namespaces` vào lệnh xóa; `-A` trong bài chỉ dùng để **đọc/kiểm kê**, khi RBAC cho phép.
+If managing multiple kubeconfigs/contexts, pass `--context VERIFIED_CONTEXT` on every command. Never combine `--all-namespaces` with delete commands; `-A` in this guide is strictly for **read-only inventory** where RBAC allows.
 
-### 3.2. Xác minh namespace và nhãn
+### 3.2. Verify Namespace and Labels
 
 ```bash
 kubectl get namespace k8s-publish-lab --show-labels
@@ -98,39 +98,39 @@ kubectl get namespace k8s-publish-lab -o yaml
 kubectl get resourcequota,limitrange -n k8s-publish-lab
 ```
 
-Đọc `metadata.name`, `uid`, thời điểm tạo, labels/annotations, `status.phase` và chính sách quota. **UID hữu ích** để phát hiện namespace cùng tên bị xóa rồi tạo lại: cùng tên không có nghĩa cùng đối tượng.
+Inspect `metadata.name`, `uid`, creation timestamp, labels/annotations, `status.phase`, and quota policies. **UID is valuable** to spot whether a namespace with the same name was deleted and recreated: identical names do not mean identical objects.
 
-Nếu namespace không tồn tại, không chạy lại `kubectl delete namespace` rồi gọi là xong. Cần kiểm tra nó đã bị dọn trước đó, còn tài nguyên cluster-scoped/cloud hay không và có bằng chứng lịch sử phù hợp không.
+If the namespace does not exist, do not run `kubectl delete namespace` again and call it done. Verify whether it was cleaned up earlier, whether cluster-scoped/cloud leftovers exist, and capture proper historical evidence.
 
-### 3.3. Các thao tác bị cấm theo mặc định trong lab
+### 3.3. Actions Prohibited by Default in the Lab
 
-- Không dùng `kubectl delete all --all -A`, không xóa mọi namespace hoặc “xóa hết resource cho sạch”.
-- Không xóa `IngressClass`, `GatewayClass`, `CustomResourceDefinition`, `StorageClass`, namespace hệ thống, controller, CSI/CNI hoặc RBAC cluster-wide chỉ vì đã thử chúng.
-- Không chạy `kubectl delete node`, `drain`, `uncordon` hoặc tháo taint trên node nếu đây không phải tài nguyên/hành động được giao và chưa có xác nhận trạng thái bảo trì.
-- Không xóa PVC/PV/VolumeSnapshot khi chưa biết mức giữ dữ liệu, reclaim policy và chủ sở hữu.
-- Không ép xóa Pod/namespace bằng `--force --grace-period=0` hay gỡ finalizer thủ công để vượt một lệnh đang kẹt.
-- Không gỡ controller/operator trước khi xử lý CR có finalizer, conversion webhook và dữ liệu cần bảo tồn.
-- Không xóa một tài nguyên được GitOps/Helm quản lý bằng tay mà bỏ qua **source of truth**: bộ điều khiển có thể tạo lại hoặc prune tiếp tài nguyên.
+- Never run `kubectl delete all --all -A`, delete all namespaces, or "wipe everything to start clean."
+- Never delete `IngressClass`, `GatewayClass`, `CustomResourceDefinition`, `StorageClass`, system namespaces, controllers, CSI/CNI, or cluster-wide RBAC merely because you tested with them.
+- Never run `kubectl delete node`, `drain`, `uncordon`, or strip node taints unless explicitly assigned that node and maintenance state is confirmed.
+- Never delete PVCs/PVs/VolumeSnapshots before confirming retention, reclaim policy, and owner.
+- Never force-delete Pods/namespaces with `--force --grace-period=0` or manually strip finalizers to push through stuck deletions.
+- Never uninstall controllers/operators while CRs with finalizers, conversion webhooks, or protected data still exist.
+- Never manually delete GitOps/Helm-managed resources while ignoring the **source of truth**: controllers will recreate or mis-prune them.
 
-Nếu bất kỳ điều kiện nào chưa rõ, trạng thái đúng là **BLOCKED / NEEDS_REVIEW**, không phải cố xóa để hoàn tất checklist.
+If any condition is unclear, the right status is **BLOCKED / NEEDS_REVIEW**, never forcing deletions to check off a list.
 
-## 4. Thu thập bằng chứng **trước** khi dọn
+## 4. Collecting Evidence **Before** Cleanup
 
-Thứ tự quan trọng: nhiều bằng chứng biến mất khi Deployment/Pod/Ingress bị xóa. Nên thu thập trạng thái vận hành và request thật **trước**, sau đó mới chuyển sang lệnh xóa.
+Order matters: key evidence disappears once Deployments/Pods/Ingresses are deleted. Capture operational state and live request results **first**, then proceed to deletion.
 
-### 4.1. Tạo mốc thời gian và định danh phiên kiểm chứng
+### 4.1. Establish Timestamps and Verification Session Identity
 
 ```bash
-# Lệnh ví dụ trên shell có date -u
+# Example command on shells supporting date -u
 date -u +"%Y-%m-%dT%H:%M:%SZ"
 kubectl config current-context
 kubectl get namespace k8s-publish-lab \
   -o jsonpath='{.metadata.uid}{"\t"}{.metadata.creationTimestamp}{"\n"}'
 ```
 
-Ghi thêm tên người thực hiện hoặc ID automation (theo chính sách bảo mật), mã change/ticket, mục đích lab và cluster identifier được phép lưu. Timestamp nên thống nhất **UTC** và kèm timezone nếu báo cáo dùng giờ địa phương.
+Also record operator name or automation ID (per security policy), change/ticket ID, lab purpose, and authorized cluster identifier. Standardize timestamps in **UTC**, noting local timezone if used alongside.
 
-### 4.2. Chụp inventory workload và đối tượng Namespaced
+### 4.2. Snapshot Workloads and Namespaced Objects
 
 ```bash
 kubectl get deployment,replicaset,pod -n k8s-publish-lab -o wide
@@ -143,18 +143,18 @@ kubectl get events -n k8s-publish-lab \
   --sort-by=.metadata.creationTimestamp
 ```
 
-Một số resource sẽ trả `No resources found`, hoặc `Forbidden` nếu tài khoản không có quyền. Lỗi `Forbidden` **không chứng minh** tài nguyên vắng mặt; ghi rõ giới hạn quyền trong biên bản. Không export nội dung Secret hoặc biến môi trường chứa credential ra báo cáo công khai.
+Some queries return `No resources found`, or `Forbidden` if lacking permissions. A `Forbidden` error **does not prove** resources are absent; document permission gaps in the report. Never export Secret contents or credential-bearing env vars into public reports.
 
-Nếu cluster hỗ trợ Gateway API:
+If the cluster supports Gateway API:
 
 ```bash
 kubectl api-resources --api-group=gateway.networking.k8s.io
 kubectl get gateway,httproute -n k8s-publish-lab -o wide
 ```
 
-Nếu có extension khác, xác định CRD rồi **đọc đúng kind**; không nghĩ `kubectl get all` liệt kê hết CR. Nếu `Gateway`/`HTTPRoute` không tồn tại ở API Server, lệnh cuối có thể lỗi: ghi rõ nhánh Gateway không được cài/không sử dụng, thay vì tự thêm CRD để cho lệnh chạy.
+If other extensions exist, identify CRDs and **query exact kinds**; never assume `kubectl get all` lists CRs. If `Gateway`/`HTTPRoute` do not exist on the API Server, note that the Gateway branch is absent/unused rather than installing CRDs just to make commands run.
 
-### 4.3. Kiểm tra trạng thái Deployment, Pod và Service
+### 4.3. Capture Deployment, Pod, and Service Status
 
 ```bash
 kubectl get deployment web-echo -n k8s-publish-lab
@@ -165,25 +165,25 @@ kubectl get endpointslice -n k8s-publish-lab \
   -l kubernetes.io/service-name=web -o yaml
 ```
 
-Với ứng dụng mẫu 2 replica, kỳ vọng `READY 2/2`, Pod `Ready`, Service `web` có selector khớp và EndpointSlice có backend phù hợp. Trong báo cáo, ghi **giá trị quan sát thực tế**, không ghi “PASS” chỉ vì `kubectl get` trả exit code 0.
+For the 2-replica sample app, expect `READY 2/2`, Ready Pods, matching Service selector, and populated EndpointSlice backends. Record **actual observed values** in the report—never write "PASS" simply because `kubectl get` returned exit code 0.
 
-Nếu cần chứng minh Service hoạt động và cluster cho phép port-forward, ở terminal A:
+To verify Service health where port-forward is allowed, in Terminal A:
 
 ```bash
 kubectl port-forward -n k8s-publish-lab service/web 18080:80
 ```
 
-Ở terminal B:
+In Terminal B:
 
 ```bash
 curl -i --max-time 10 http://127.0.0.1:18080/
 ```
 
-Đây là phép thử đường **Service/backend** qua kết nối debug. Nó không chứng minh Ingress/Gateway hoặc Internet/public DNS hoạt động.
+This tests the **Service/backend** via a debug tunnel. It does not prove Ingress/Gateway or public DNS works.
 
-### 4.4. Thu thập bằng chứng Ingress hoặc Gateway
+### 4.4. Capture Ingress or Gateway Evidence
 
-Nếu lab dùng Ingress:
+If the lab used Ingress:
 
 ```bash
 kubectl get ingress web -n k8s-publish-lab -o yaml
@@ -191,7 +191,7 @@ kubectl describe ingress web -n k8s-publish-lab
 kubectl get ingressclass
 ```
 
-Nếu lab dùng Gateway API:
+If the lab used Gateway API:
 
 ```bash
 kubectl get gateway web-gateway -n k8s-publish-lab -o yaml
@@ -199,9 +199,9 @@ kubectl get httproute web-route -n k8s-publish-lab -o yaml
 kubectl get gatewayclass
 ```
 
-Đối với HTTPRoute, quan sát `status.parents[].conditions` (như `Accepted`, `ResolvedRefs`). Đối với Gateway, xem `Accepted`, `Programmed`, listener conditions và `status.addresses` khi implementation cung cấp. **Conditions được chấp nhận không thay thế bài kiểm tra request thực tế**.
+For HTTPRoute, inspect `status.parents[].conditions` (such as `Accepted`, `ResolvedRefs`). For Gateway, inspect `Accepted`, `Programmed`, listener conditions, and `status.addresses` where populated. **Accepted conditions do not replace live request testing.**
 
-Khi đã biết `ENTRY_HOST_OR_IP` thực sự là địa chỉ Ingress/Gateway dataplane và endpoint lab đang phục vụ HTTP:
+Once `ENTRY_HOST_OR_IP` is verified as the real Ingress/Gateway data plane address and the lab endpoint serves HTTP:
 
 ```bash
 curl -i --max-time 10 \
@@ -209,9 +209,9 @@ curl -i --max-time 10 \
   http://ENTRY_HOST_OR_IP/
 ```
 
-Nếu dùng HTTPS, phải kiểm tra hostname dùng cho **SNI**, chứng chỉ, CA và DNS; chỉ thay HTTP Host header không sửa được lỗi certificate. Ghi response code, thời gian, hostname, route/backend và **tóm tắt** response sau khi loại bỏ cookie/token/PII. `ENTRY_HOST_OR_IP` là placeholder; không chạy nguyên văn.
+For HTTPS, check the **SNI** hostname, certificate, CA, and DNS; overriding the HTTP `Host` header alone will not resolve certificate errors. Record status code, timestamp, hostname, route/backend, and a **summary** of the response with cookies/tokens/PII stripped. `ENTRY_HOST_OR_IP` is a placeholder; do not run literally.
 
-### 4.5. Ghi bằng chứng rollout, sự kiện và tài nguyên
+### 4.5. Capture Rollout, Events, and Resource Usage Evidence
 
 ```bash
 kubectl rollout status deployment/web-echo \
@@ -221,45 +221,45 @@ kubectl get events -n k8s-publish-lab \
   --sort-by=.metadata.creationTimestamp
 ```
 
-Nếu Metrics Server có sẵn:
+If Metrics Server is available:
 
 ```bash
 kubectl top pod -n k8s-publish-lab --containers
 ```
 
-`kubectl top` chỉ là một lát cắt thời điểm, không chứng minh ứng dụng ổn định suốt vòng đời lab. Nếu có dashboard, lấy thêm xu hướng CPU/RAM, restarts, lỗi HTTP, latency, GC hoặc HPA events theo mục tiêu bài. Event của Kubernetes có retention hữu hạn và không phải nhật ký kiểm toán dài hạn; thu thập trước khi đối tượng bị xóa.
+`kubectl top` is a point-in-time snapshot, not proof of stability over the full lab lifecycle. Where dashboards exist, capture CPU/RAM trends, restarts, HTTP errors, latency, GC, or HPA events per lab scope. Kubernetes Events have a finite retention window and are not long-term audit logs; gather them before deleting objects.
 
-## 5. Kiểm kê những thứ `kubectl get all` không cho bạn thấy
+## 5. Inventorying What `kubectl get all` Does Not Show You
 
-Lệnh `kubectl get all -n NAMESPACE` có phạm vi tài nguyên được liệt kê khá hạn chế và **không phải một phép liệt kê toàn bộ resource**. Một namespace có thể trông “trống” theo lệnh này nhưng vẫn còn Secret, ConfigMap, PVC, NetworkPolicy, RoleBinding, custom resource hoặc finalizer.
+`kubectl get all -n NAMESPACE` covers a narrow set of resource types and **is not a full resource inventory**. A namespace can look "empty" under `get all` while still holding Secrets, ConfigMaps, PVCs, NetworkPolicies, RoleBindings, custom resources, or finalizers.
 
-### 5.1. Danh sách cần kiểm tra riêng
+### 5.1. Checklist of Specific Resource Categories
 
-| Nhóm | Ví dụ | Vì sao cần đọc trước khi xóa? |
+| Category | Examples | Why check before deleting? |
 | --- | --- | --- |
-| Workload | Deployment, StatefulSet, DaemonSet, Job, CronJob, Pod lẻ | Có thể tiếp tục tạo Pod/ghi dữ liệu; Job/CR có tác động ngoài cluster. |
-| Network | Service, Ingress, Gateway, HTTPRoute, NetworkPolicy | Có thể còn công bố LB/DNS hoặc network rule; controller dùng chung không được xóa. |
-| Config/identity | ConfigMap, Secret, ServiceAccount, Role, RoleBinding | Có thể chứa credential/giấy phép hoặc cấp quyền không còn cần thiết. |
-| Availability/scaling | HPA, PDB | Có thể tiếp tục thay replica hoặc chặn eviction nếu workload còn. |
-| Storage | PVC, PV, VolumeSnapshot, VolumeSnapshotContent | Có data, reclaim/deletion policy và chi phí lưu trữ không nhất thiết mất khi xóa namespace. |
-| API extensions | CRD, CR, operator, admission/conversion webhook | Xóa CRD lan tới tất cả CR của kind trên toàn cluster; finalizer có thể giữ việc xóa. |
-| Node/platform | Node cordon/taint, IngressClass, GatewayClass, StorageClass, ClusterRole | Thường dùng chung nhiều team; không thuộc phạm vi cleanup ứng dụng lab. |
-| External/cloud | Load balancer, public IP, DNS, object storage, database, firewall | Không thể kết luận đã được dọn chỉ từ kết quả Kubernetes API. |
+| Workloads | Deployment, StatefulSet, DaemonSet, Job, CronJob, bare Pods | May keep spawning Pods/writing data; Jobs/CRs can have off-cluster effects. |
+| Networking | Service, Ingress, Gateway, HTTPRoute, NetworkPolicy | May keep publishing LBs/DNS or network rules; shared controllers must stay intact. |
+| Config / identity | ConfigMap, Secret, ServiceAccount, Role, RoleBinding | May hold credentials/certs or grant permissions no longer needed. |
+| Availability / scaling | HPA, PDB | May keep scaling targets or blocking evictions while workloads exist. |
+| Storage | PVC, PV, VolumeSnapshot, VolumeSnapshotContent | Holds data, reclaim/deletion policies, and storage costs not guaranteed to vanish with namespace deletion. |
+| API extensions | CRD, CR, operators, admission/conversion webhooks | Deleting a CRD destroys every CR of that kind cluster-wide; finalizers can stall deletion. |
+| Node / platform | Node cordons/taints, IngressClass, GatewayClass, StorageClass, ClusterRole | Usually shared across teams; outside lab app cleanup scope. |
+| External / cloud | Load balancers, public IPs, DNS, object storage, databases, firewalls | Cannot confirm cleanup solely from Kubernetes API responses. |
 
-### 5.2. Phát hiện resource không nằm trong danh sách thường dùng
+### 5.2. Discovering Unlisted Resource Types
 
-Khi cần hiểu các loại tài nguyên namespaced mà cluster đang cung cấp:
+To see what namespaced or cluster-scoped resource types the cluster provides:
 
 ```bash
 kubectl api-resources --namespaced=true --verbs=list -o name
 kubectl api-resources --namespaced=false --verbs=list -o name
 ```
 
-Danh sách này là **API discovery**, không tự xác nhận các instance đang tồn tại hoặc bạn có quyền list tất cả. Không viết script tự động xóa mọi kind do discovery trả về; nhiều API do operator/nhà cung cấp sở hữu và có semantics đặc biệt. Dùng discovery để **bổ sung inventory có chọn lọc**, phối hợp với manifest/Helm/GitOps và controller owner.
+This is **API discovery**, not confirmation that instances exist or that you have permission to list all of them. Never write scripts blindly deleting every discovered kind; many APIs belong to operators/providers with special semantics. Use discovery for **targeted inventory checks**, paired with manifests/Helm/GitOps and controller ownership.
 
-### 5.3. Bằng chứng sở hữu cho từng đối tượng
+### 5.3. Ownership Evidence per Object
 
-Với một resource nghi ngờ thuộc lab:
+For any resource suspected to belong to the lab:
 
 ```bash
 kubectl get deployment web-echo -n k8s-publish-lab \
@@ -269,108 +269,108 @@ kubectl get deployment web-echo -n k8s-publish-lab \
 kubectl describe deployment web-echo -n k8s-publish-lab
 ```
 
-Kiểm tra `metadata.ownerReferences`, labels/annotations, nguồn Git/Helm và người chịu trách nhiệm. Đối với child Pod/ReplicaSet do Deployment tạo, **UID của owner** giúp phân biệt với một Deployment trùng tên đã được tạo lại.
+Check `metadata.ownerReferences`, labels/annotations, Git/Helm source, and accountable owner. For child Pods/ReplicaSets created by a Deployment, the **owner UID** distinguishes them from a recreated Deployment with the same name.
 
-Nếu resource chưa xác định owner, đánh dấu **REVIEW**, không đưa vào danh sách delete chỉ vì tên chứa `lab` hoặc `demo`.
+If ownership of a resource is unclear, mark it **REVIEW** rather than deleting it merely because its name includes `lab` or `demo`.
 
-## 6. Phân loại dữ liệu trước khi thu hồi storage
+## 6. Classifying Data Before Reclaiming Storage
 
-**Đây là cổng quyết định bắt buộc** nếu lab có PVC, snapshot hoặc database. Ngay cả dữ liệu thử nghiệm cũng có thể chứa dữ liệu cần chứng minh trong báo cáo, hoặc đã trở thành đầu vào cho một bài lab khác.
+**This is a mandatory decision gate** whenever a lab involves PVCs, snapshots, or databases. Even test data may be required as evidence in reports or serve as input to a subsequent lab.
 
-### 6.1. Đọc reclaim/retention policy
+### 6.1. Inspect Reclaim and Retention Policies
 
 ```bash
 kubectl get pvc -n k8s-publish-lab -o wide
 kubectl get pv -o wide
 kubectl get storageclass
 
-# Thay PVC_NAME và PV_NAME bằng đối tượng đã xác nhận thuộc lab
+# Replace PVC_NAME and PV_NAME with confirmed lab-owned objects
 kubectl get pvc PVC_NAME -n k8s-publish-lab -o yaml
 kubectl get pv PV_NAME -o yaml
 ```
 
-Những điểm cần ghi:
+Record:
 
-- PVC thuộc namespace nào? Có do StatefulSet/volumeClaimTemplates hoặc operator quản lý không?
-- PV nào đang `Bound` với claim đó? `persistentVolumeReclaimPolicy` là `Delete` hay `Retain`?
-- Có `VolumeSnapshot`, bản backup database hoặc WAL/PITR nào cần giữ?
-- Storage là CSI volume nào, có phụ thuộc zone/account/KMS hoặc controller khác không?
-- Tài liệu lab và owner yêu cầu **xóa hẳn dữ liệu**, **giữ dữ liệu**, hay **chưa quyết định**?
+- Which namespace owns the PVC? Is it managed by StatefulSet `volumeClaimTemplates` or an operator?
+- Which PV is `Bound` to it? Is `persistentVolumeReclaimPolicy` `Delete` or `Retain`?
+- Are there `VolumeSnapshots`, database backups, or WAL/PITR archives to keep?
+- Which CSI volume backs it, and does it depend on zone/account/KMS or another controller?
+- Do lab docs and the owner specify **destroy data**, **retain data**, or **undecided**?
 
-Với `Delete`, xóa PVC và giải phóng PV **có thể dẫn đến xóa volume thực trên backend** theo provisioner; việc dọn có thể bất đồng bộ. Với `Retain`, PV có thể chuyển sang `Released` và dữ liệu backend còn, cần owner quản lý/tái sử dụng theo quy trình. **Không suy ra “đã xóa dữ liệu” từ việc PVC không còn.**
+With `Delete`, deleting the PVC and releasing the PV **can trigger deletion of the real backend volume** by the provisioner, possibly asynchronously. With `Retain`, the PV enters `Released` while backend data persists, requiring owner management/reclamation per runbook. **Never infer "data deleted" merely because the PVC object vanished.**
 
-StatefulSet còn có chính sách giữ/xóa PVC liên quan tới việc scale hoặc xóa StatefulSet ở các phiên bản hỗ trợ; không mặc định xóa StatefulSet luôn xóa PVC, hay luôn giữ PVC.
+StatefulSets also support PVC retention policies governing scaling/deleting on newer versions; never assume deleting a StatefulSet always deletes PVCs or always keeps them.
 
-### 6.2. Quyết định theo ba trạng thái
+### 6.2. Decisions Across Three Data States
 
-| Trạng thái dữ liệu | Quyết định thao tác | Tiêu chí kiểm chứng |
+| Data disposition | Operational decision | Verification criterion |
 | --- | --- | --- |
-| **Giữ** để phục hồi hoặc dùng cho lab khác | Không xóa PVC/PV/snapshot nếu runbook retention chưa phê duyệt. Nếu phải di chuyển, dùng backup/migration có kiểm chứng. | Dữ liệu/backup còn truy cập được, owner và kỳ hạn lưu được ghi. |
-| **Xóa** theo chính sách, đã được phê duyệt | Xóa đúng các đối tượng lab theo thứ tự của controller/CSI; đối chiếu resource backend sau khi hoàn tất. | PVC/PV, snapshot và volume cloud được xử lý đúng; không còn billing ngoài kế hoạch. |
-| **Chưa rõ** hoặc không có quyền kiểm chứng | **BLOCKED: DATA_RETENTION_UNCONFIRMED**. | Người chịu trách nhiệm chấp thuận retention/backup trước khi tiếp tục. |
+| **Keep** for recovery or later labs | Do not delete PVC/PV/snapshots without an approved retention runbook. If migrating, use verified backup/migration. | Data/backups remain accessible; owner and retention window documented. |
+| **Delete** per approved policy | Delete exact lab objects in controller/CSI order; verify backend resources afterward. | PVC/PV, snapshots, and cloud volumes handled properly; no unexpected billing remains. |
+| **Unclear** or insufficient permissions to check | **BLOCKED: DATA_RETENTION_UNCONFIRMED**. | Accountable owner signs off on retention/backups before proceeding. |
 
-Không dùng `kubectl delete pvc --all` hoặc `kubectl delete pv --all` trong lab. Cả hai đều có nguy cơ phá dữ liệu không thuộc phạm vi.
+Never run `kubectl delete pvc --all` or `kubectl delete pv --all` in a lab. Both risk destroying out-of-scope data.
 
-### 6.3. Snapshot không thay thế backup hoàn chỉnh
+### 6.3. Snapshots Do Not Replace Complete Backups
 
-VolumeSnapshot chỉ bảo vệ phần dữ liệu trên volume theo khả năng CSI/backend; không tự bảo đảm ứng dụng nhất quán, không lưu toàn bộ Secret, Kubernetes manifests, dữ liệu object storage hay queue. Nếu cần chứng minh khả năng phục hồi, phải có **restore test** dữ liệu và chức năng nghiệp vụ phù hợp.
+VolumeSnapshots protect only volume bytes per CSI/backend capabilities; they do not automatically guarantee app consistency or capture Secrets, Kubernetes manifests, object storage, or queues. Proving recoverability requires a **restore test** verifying both data and business functionality.
 
-Nếu có custom resource do operator quản lý database, **xóa CR** có thể khiến operator xóa cả PVC hoặc cloud database. Xóa **CRD** có thể xóa toàn bộ CR thuộc kind ấy trên cluster. Không dọn CRD hoặc operator dùng chung trong một lab chỉ vì không còn sử dụng một CR.
+For operator-managed database custom resources, **deleting a CR** may cause the operator to delete PVCs or cloud databases. Deleting a **CRD** deletes every CR of that kind across the cluster. Never remove shared CRDs or operators in a lab just because one CR is no longer needed.
 
-## 7. Lập kế hoạch thu hồi theo thứ tự phụ thuộc
+## 7. Planning Reclamation in Dependency Order
 
-Một kế hoạch nên có người phê duyệt, mục tiêu dữ liệu, thứ tự, lệnh xóa chính xác và điều kiện dừng. Không cần xóa cả namespace nếu nhiều nhóm đang dùng chung nó.
+A cleanup plan should name an approver, data disposition, execution order, exact delete commands, and stop conditions. There is no need to delete an entire namespace if multiple teams share it.
 
 ```mermaid
 flowchart TD
-    A["Preflight: context + ownership"] --> B["Capture evidence: workload + route + request"]
-    B --> C{"Có dữ liệu / resource chia sẻ?"}
-    C -->|"Chưa xác minh"| STOP["BLOCKED: review retention / owner"]
-    C -->|"Đã xác minh"| D["Tạm dừng GitOps/automation theo runbook"]
-    D --> E["Ngắt công bố: Ingress/HTTPRoute thuộc lab"]
-    E --> F["Xóa Gateway riêng nếu owned; workload / Service"]
-    F --> G["Dọn config, HPA, PDB, RBAC namespaced chính xác"]
-    G --> H{"PVC / snapshot / cloud resource có thể xóa?"}
-    H -->|"Không"| KEEP["Ghi retention + owner, không phá dữ liệu"]
-    H -->|"Có"| I["Dọn đúng storage resource, kiểm tra backend"]
-    I --> J["Kiểm tra còn tài nguyên/finalizer/cloud bill"]
+    A["Preflight: context + ownership"] --> B["Capture evidence: workload + route + requests"]
+    B --> C{"Shared data or resources present?"}
+    C -->|"Unverified"| STOP["BLOCKED: review retention / owner"]
+    C -->|"Verified"| D["Pause GitOps/automation per runbook"]
+    D --> E["Unpublish: lab-owned Ingress/HTTPRoute"]
+    E --> F["Delete lab-owned Gateway if private; workload / Service"]
+    F --> G["Clean exact namespaced config, HPA, PDB, RBAC"]
+    G --> H{"Safe to delete PVC / snapshot / cloud resource?"}
+    H -->|"No"| KEEP["Record retention + owner, preserve data"]
+    H -->|"Yes"| I["Delete exact storage resource, verify backend"]
+    I --> J["Check leftovers/finalizers/cloud billing"]
     KEEP --> J
-    J --> K{"Namespace là lab-owned độc quyền?"}
-    K -->|"Có, không còn dữ liệu cần giữ"| L["Xóa namespace sau xác nhận"]
-    K -->|"Không"| M["Giữ namespace; kiểm tra chỉ tài nguyên lab"]
-    L --> N["Báo cáo hậu kiểm"]
+    J --> K{"Namespace exclusively lab-owned?"}
+    K -->|"Yes, no data to keep"| L["Delete namespace after confirmation"]
+    K -->|"No"| M["Keep namespace; verify only lab resources gone"]
+    L --> N["Post-cleanup report"]
     M --> N
 ```
 
-**Về thứ tự thực tế:** nếu workload còn xử lý giao dịch/ghi vào database, phải dừng nhận request và hoàn tất thao tác flush/backup bằng quy trình ứng dụng trước khi xóa Pod hoặc PVC. Việc xóa route trước thường giúp ngừng traffic mới, nhưng không tự bảo đảm các kết nối đang xử lý, background job hay queue consumer đã dừng. Cần graceful shutdown và kiểm chứng theo loại workload.
+**Practical ordering:** if a workload still processes transactions or writes to a database, stop inbound traffic and complete flushing/backups per app procedures before deleting Pods or PVCs. Deleting the route first cuts off new external requests, yet does not automatically finish in-flight connections, background jobs, or queue consumers. Ensure graceful shutdown and workload-specific checks.
 
-### 7.1. Matrix quyết định thu hồi
+### 7.1. Reclamation Decision Matrix
 
-| Đối tượng giả định | Owner | Xử lý dự kiến | Điều kiện trước | Cách chứng minh |
+| Assumed object | Owner | Planned action | Preconditions | Verification |
 | --- | --- | --- | --- | --- |
-| Ingress `web` **hoặc** HTTPRoute `web-route` | Lab | Xóa trước để ngừng nhận route lab. | Đã ghi request/status, không có tenant khác dùng chung route. | Object không còn; request Host không đi vào ứng dụng lab sau khi controller đồng bộ. |
-| Gateway `web-gateway` | Lab, nếu lab được phép tạo riêng | Xóa sau HTTPRoute. | Không có HTTPRoute khác tham chiếu Gateway. | Gateway object hết; địa chỉ dataplane nếu riêng được giải phóng theo controller. |
-| IngressClass/GatewayClass/controller | Nền tảng | **Giữ.** | Không thuộc lab. | Class/controller vẫn hoạt động cho ứng dụng khác. |
-| Deployment `web-echo` | Lab | Xóa khi đã kết thúc quan sát. | Không còn request/job cần phục vụ; đã lưu logs/Events cần thiết. | Deployment/ReplicaSet/Pod của lab đã biến mất. |
-| Service `web` | Lab | Xóa sau khi ngừng công bố. | Không còn consumer được phép phụ thuộc. | Không còn Service/EndpointSlice do nó quản lý. |
-| Secret `web-tls` | Lab, nếu do lab tự tạo | Xóa khi không còn sử dụng và đã xác minh nguồn cấp lại. | Không chứa credential của nhóm khác; không còn Gateway/Ingress tham chiếu. | Secret lab không còn; không lộ key trong báo cáo. |
-| HPA/PDB/NetworkPolicy/ServiceAccount/RoleBinding | Lab nếu đã tạo riêng | Thu hồi theo danh sách chính xác. | Không shared giữa ứng dụng; đã ghi evidence. | Không còn các object thuộc lab. |
-| PVC/PV/snapshot | Cần xác minh | **Giữ hoặc xóa riêng theo retention.** | Backup, reclaim/deletion policy, quyền và approval. | Tài nguyên và bytes storage đúng quyết định. |
-| Namespace `k8s-publish-lab` | Lab nếu tạo riêng, độc quyền | Xóa **cuối cùng** khi an toàn. | Không còn resource/data cần giữ và không có owner khác. | Namespace `NotFound`, không còn external residual được giao. |
+| Ingress `web` **or** HTTPRoute `web-route` | Lab | Delete first to stop serving lab route. | Request/status evidence saved; no other tenant shares the route. | Object absent; Host requests no longer hit lab app after controller sync. |
+| Gateway `web-gateway` | Lab, if self-created | Delete after HTTPRoute. | No other HTTPRoute references this Gateway. | Gateway absent; private data-plane address released per controller. |
+| IngressClass/GatewayClass/controller | Platform | **Keep.** | Not lab-owned. | Class/controller remains healthy for other apps. |
+| Deployment `web-echo` | Lab | Delete once observations end. | No active requests/jobs; needed logs/Events saved. | Lab Deployment/ReplicaSet/Pods gone. |
+| Service `web` | Lab | Delete after unpublishing. | No authorized consumers remain. | Service and managed EndpointSlices gone. |
+| Secret `web-tls` | Lab, if self-created | Delete when unused and re-issuable. | Holds no other team's credentials; no Gateway/Ingress references it. | Lab Secret gone; no keys leaked in reports. |
+| HPA/PDB/NetworkPolicy/ServiceAccount/RoleBinding | Lab if self-created | Reclaim by exact list. | Not shared across apps; evidence saved. | Lab objects gone. |
+| PVC/PV/snapshot | Verify first | **Keep or delete separately per retention.** | Backups, reclaim/deletion policy, permissions, and approval. | Storage objects and backend bytes match decision. |
+| Namespace `k8s-publish-lab` | Lab if dedicated and exclusive | Delete **last** when safe. | No remaining data/resources to keep and no other owners. | Namespace `NotFound`; no assigned external leftovers. |
 
-## 8. Thực hành thu hồi **có chọn lọc** một ứng dụng web
+## 8. Practicing **Selective** Reclamation of a Web Application
 
-Các lệnh phần này chỉ là **kịch bản mẫu**. Hãy áp dụng thủ công theo inventory đã xác nhận. Không chạy cả hai nhánh Ingress và Gateway nếu chỉ dùng một. Không xóa nếu manifest đang được GitOps/Helm quản lý mà bạn chưa cập nhật nguồn quản lý.
+Commands in this section are **example patterns**. Apply them manually based on your verified inventory. Never run both Ingress and Gateway steps if you used only one. Never delete resources managed by GitOps/Helm without updating the managing source first.
 
-### Bước 1: Khóa phạm vi và thông báo dừng dịch vụ thử
+### Step 1: Lock Scope and Announce End of Test Service
 
-Ghi lại context, namespace, các object đúng tên/UID và danh sách người sử dụng. Thông báo kết thúc lab, bảo đảm không có request/Job quan trọng đang xử lý. Nếu dùng GitOps, cập nhật cấu hình nguồn hoặc áp dụng cơ chế tạm dừng sync/prune được tổ chức hỗ trợ để tài nguyên không bị tái tạo.
+Record context, namespace, exact object names/UIDs, and user list. Announce lab completion and verify no critical requests/Jobs are running. Under GitOps, update the source config or pause sync/prune via organization-approved mechanisms so deleted objects are not recreated.
 
-Lưu **bằng chứng trước**: Pod Ready, route status, Service EndpointSlice, kết quả `curl`. Nếu một bước không đạt, vẫn ghi “FAIL trước cleanup” thay vì xóa để che mất dấu vết.
+Capture **before-state evidence**: Pod Ready status, route status, Service EndpointSlice, and `curl` output. If a check failed, record "FAIL pre-cleanup" rather than deleting to erase tracks.
 
-### Bước 2: Gỡ route ở **một** nhánh
+### Step 2: Remove the Route on Your Chosen Branch
 
-Nếu đã dùng Ingress và xác minh Ingress `web` là của lab:
+If you used Ingress and verified `web` belongs to the lab:
 
 ```bash
 kubectl delete ingress web -n k8s-publish-lab \
@@ -378,24 +378,24 @@ kubectl delete ingress web -n k8s-publish-lab \
 kubectl get ingress web -n k8s-publish-lab --ignore-not-found
 ```
 
-Nếu đã dùng Gateway API và cả HTTPRoute/Gateway do lab sở hữu:
+If you used Gateway API and both HTTPRoute/Gateway belong to the lab:
 
 ```bash
 kubectl delete httproute web-route -n k8s-publish-lab \
   --wait=true --timeout=120s
 kubectl get httproute web-route -n k8s-publish-lab --ignore-not-found
 
-# Chỉ xóa Gateway nếu do lab tạo riêng, không có route khác dùng chung
+# Delete Gateway ONLY if dedicated to the lab with no shared routes
 kubectl delete gateway web-gateway -n k8s-publish-lab \
   --wait=true --timeout=120s
 kubectl get gateway web-gateway -n k8s-publish-lab --ignore-not-found
 ```
 
-**Chú ý:** việc object bị xóa khỏi API không chứng minh controller đã thu hồi xong listener, cloud LB, public IP hoặc DNS. Kiểm tra controller/Gateway status trong giới hạn có thể, địa chỉ provider và thời gian đồng bộ. Nếu Gateway dùng chung do đội nền tảng quản lý, **chỉ xóa HTTPRoute của lab**, không xóa Gateway.
+**Note:** API deletion of an object does not prove the controller finished tearing down listeners, cloud LBs, public IPs, or DNS. Check controller/Gateway status as permitted, provider addresses, and sync times. For platform-managed shared Gateways, **delete only your lab HTTPRoute**, never the Gateway.
 
-### Bước 3: Xóa workload và Service của lab
+### Step 3: Delete Lab Workload and Service
 
-Sau khi chắc chắn không còn người dùng hoặc giao dịch cần xử lý:
+Once confirmed no users or transactions remain:
 
 ```bash
 kubectl delete deployment web-echo -n k8s-publish-lab \
@@ -410,13 +410,13 @@ kubectl get endpointslice -n k8s-publish-lab \
   -l kubernetes.io/service-name=web
 ```
 
-Lệnh `--wait=true` yêu cầu chờ deletion của object được chọn, **không bảo đảm** mọi child/controller/cloud resource đã hoàn tất cleanup. Nếu Pod còn `Terminating`, kiểm tra `finalizers`, grace period, kubelet/node health và controller thay vì ép `--force`. Với Deployment, garbage collection có thể mất thời gian; xác minh ReplicaSet/Pod do UID Deployment ấy tạo đã được xử lý.
+`--wait=true` waits for deletion of the targeted object, **not guaranteeing** all child/controller/cloud cleanups finished. If Pods stick in `Terminating`, inspect `finalizers`, grace periods, kubelet/node health, and controllers instead of forcing `--force`. Deployment garbage collection can take time; verify the ReplicaSet/Pods owned by that Deployment UID are gone.
 
-Lệnh `kubectl get ... --ignore-not-found` không in gì khi resource không tồn tại. Nên ghi rõ **NotFound/absent** vào báo cáo, không coi output trống là bằng chứng duy nhất; đối chiếu object UID, Events và các hệ thống bên ngoài liên quan.
+`kubectl get ... --ignore-not-found` prints nothing when absent. Explicitly write **NotFound/absent** in your report rather than relying on blank output alone; cross-check object UIDs, Events, and relevant external systems.
 
-### Bước 4: Dọn những object phụ chỉ khi xác nhận đã tạo
+### Step 4: Clean Up Secondary Objects Only If Verified Lab-Created
 
-Ví dụ nếu lab có Secret `web-tls` và bạn đã kiểm tra nó không dùng chung:
+For instance, if the lab created Secret `web-tls` and you confirmed it is unshared:
 
 ```bash
 kubectl get secret web-tls -n k8s-publish-lab --ignore-not-found
@@ -424,48 +424,48 @@ kubectl delete secret web-tls -n k8s-publish-lab \
   --ignore-not-found
 ```
 
-Tương tự, nếu chính lab tạo ConfigMap, HPA, PDB, ServiceAccount, Role hoặc NetworkPolicy, xóa bằng **kind/name chính xác** hay manifest nguồn được kiểm soát. Không dùng `delete --all` theo namespace chia sẻ. Không xóa default ServiceAccount, controller RBAC hoặc Secret do nền tảng cấp nếu không thuộc quyền sở hữu.
+Likewise, if the lab created ConfigMaps, HPAs, PDBs, ServiceAccounts, Roles, or NetworkPolicies, delete them by **exact kind/name** or reviewed source manifest. Never run `delete --all` in a shared namespace. Never delete the `default` ServiceAccount, controller RBAC, or platform-provisioned Secrets you do not own.
 
-Nếu có HPA còn lại, nó có thể cố điều chỉnh `scale` cho target đã mất; cleanup cần đưa HPA/target vào cùng danh sách. Nếu có PDB còn lại, nó có thể phản ánh trạng thái gián đoạn cũ; cleanup có thể xóa khi xác nhận không có workload khác dùng selector ấy.
+A leftover HPA will keep trying to scale a missing target; include HPAs alongside their targets in cleanup. A leftover PDB may reflect stale disruption counts; delete it once confirmed no other workload matches its selector.
 
-### Bước 5: Xử lý storage và external resource **theo quyết định dữ liệu**
+### Step 5: Handle Storage and External Resources **Per Data Decision**
 
-Nếu inventory cho thấy không có PVC/snapshot/database của lab, ghi **N/A — not created** và không chạy lệnh xóa storage. Nếu có:
+If inventory shows zero lab PVCs/snapshots/databases, record **N/A — not created** and run no storage deletions. If present:
 
-1. Đọc PVC/PV/VolumeSnapshot và policy trước; ghi UID, volume handle ở nơi bảo mật và owner.
-2. Xác định mức nhất quán backup, snapshot retention, mã hóa/KMS, yêu cầu RPO/RTO và thời gian lưu trữ.
-3. Khi retention phê duyệt **giữ**, ghi owner và cơ chế quản lý tiếp; **không xóa namespace** nếu chưa có kế hoạch chuyển quyền sở hữu/khôi phục các resource namespaced cần giữ.
-4. Khi retention phê duyệt **xóa**, thực hiện lệnh do runbook storage/DB hỗ trợ với tên cụ thể, rồi kiểm tra backend volume/snapshot/cloud ID không còn hoặc còn đúng hạn lưu.
-5. Nếu CSI/controller thất bại hoặc PV `Released`, tiếp tục đối soát với provider; không tự sửa finalizer/reclaimPolicy để che vấn đề.
+1. Inspect PVC/PV/VolumeSnapshot and policies first; record UIDs, protected volume handles, and owners.
+2. Verify backup consistency, snapshot retention, encryption/KMS, RPO/RTO requirements, and retention duration.
+3. When retention requires **keep**, document owner and ongoing management; **do not delete the namespace** without a plan to preserve or migrate needed namespaced objects.
+4. When retention approves **delete**, run storage/DB runbook commands targeting exact names, then verify backend volumes/snapshots/cloud IDs are gone or within retention policy.
+5. If CSI/controllers fail or a PV turns `Released`, reconcile with the provider rather than editing finalizers/`reclaimPolicy` to mask issues.
 
-**Đây là điểm dừng an toàn:** Không đưa ví dụ `kubectl delete pvc ...` mặc định vì việc xóa có thể phá dữ liệu không phục hồi được. Chỉ chạy thao tác phá hủy storage sau khi đã xác định loại dữ liệu và chính sách được phê duyệt.
+**Safety stop:** This guide intentionally omits a default `kubectl delete pvc ...` example because deleting storage can destroy data irreversibly. Run destructive storage commands only after classifying data and obtaining approval.
 
-### Bước 6: Cân nhắc namespace cuối cùng
+### Step 6: Evaluate Namespace Last
 
-Nếu `k8s-publish-lab` được tạo độc quyền cho bài, không còn dữ liệu/resource cần giữ và đã kiểm tra resource khác trong namespace, có thể thu hồi namespace:
+If `k8s-publish-lab` was created exclusively for this lab, holds no data/resources to keep, and was checked for other objects, you may reclaim it:
 
 ```bash
-# Kiểm kê bổ sung trước khi xóa namespace
+# Additional inventory before deleting namespace
 kubectl get all -n k8s-publish-lab
 kubectl get configmap,secret,serviceaccount,role,rolebinding \
   -n k8s-publish-lab
 kubectl get pvc,networkpolicy,hpa,pdb -n k8s-publish-lab
 
-# CHỈ sau khi đã xác nhận namespace thuộc lab và mọi owner/retention
+# ONLY after confirming exclusive lab ownership and all retention checks
 kubectl delete namespace k8s-publish-lab \
   --wait=true --timeout=180s
 kubectl get namespace k8s-publish-lab --ignore-not-found
 ```
 
-Việc liệt kê ở đây chưa bao phủ hết các CR: nếu có operator/Gateway API hoặc custom resource, phải kiểm tra theo API discovery và manifest tương ứng **trước lệnh xóa namespace**. Xóa namespace sẽ tác động tới mọi tài nguyên namespaced, kể cả resource còn bị ẩn do thiếu quyền list.
+The list above does not cover every CR: if operators, Gateway API, or custom resources exist, inspect via API discovery and corresponding manifests **before deleting the namespace**. Deleting a namespace affects every namespaced resource inside it—even ones hidden from your `list` permissions.
 
-Nếu namespace thuộc nhóm khác hoặc được chia sẻ, **giữ namespace** và chỉ xóa những object cụ thể đã xác nhận của lab. Không “chuyển tên” hoặc recreate namespace để vượt quyền sở hữu.
+If another team owns or shares the namespace, **keep the namespace** and delete only verified lab objects. Never "rename" or recreate a namespace to bypass ownership boundaries.
 
-## 9. Hậu kiểm: chứng minh cleanup đã đạt mục tiêu
+## 9. Post-Check: Proving Cleanup Succeeded
 
-### 9.1. Đối chiếu Kubernetes API
+### 9.1. Reconcile Kubernetes API State
 
-Nếu namespace được giữ lại:
+If the namespace was retained:
 
 ```bash
 kubectl get deployment web-echo -n k8s-publish-lab --ignore-not-found
@@ -475,56 +475,56 @@ kubectl get endpointslice -n k8s-publish-lab \
   -l kubernetes.io/service-name=web
 ```
 
-Đọc riêng Ingress **hoặc** Gateway/HTTPRoute tương ứng với nhánh đã dùng, kiểm tra Secret/config/HPA/PDB/RBAC lab. Nếu namespace đã bị xóa, có thể kiểm tra:
+Also inspect Ingress **or** Gateway/HTTPRoute matching your branch, plus lab Secrets/configs/HPAs/PDBs/RBAC. If the namespace was deleted, check:
 
 ```bash
 kubectl get namespace k8s-publish-lab --ignore-not-found
 ```
 
-**Không nên tiếp tục gọi lệnh liệt kê tài nguyên trong namespace đã mất rồi diễn giải `namespace not found` như từng resource đã được kiểm chứng độc lập.** Chứng minh tài nguyên đã dọn bằng inventory, sự kiện xóa, trạng thái hạ tầng và báo cáo xuyên suốt.
+**Do not keep listing resources inside an already-deleted namespace and treat `namespace not found` as independent proof each resource was verified.** Prove cleanup through your pre-deletion inventory, deletion records, infrastructure status, and end-to-end report.
 
-### 9.2. Kiểm tra endpoint và DNS/LB
+### 9.2. Verify Endpoints and DNS/LB
 
-Sau khi route bị xóa và controller đồng bộ:
+After route deletion and controller sync:
 
-- Request `Host: demo.example.test` đến điểm vào cũ không được trả về **ứng dụng lab** nữa.
-- Nếu điểm vào dùng chung, proxy/Gateway có thể trả `404`, `421` hoặc response từ default route; mã HTTP cụ thể không cố định.
-- Nếu điểm vào thuộc riêng Gateway/Ingress lab, controller/cloud provider có thể cần thời gian giải phóng listener/LB/IP; kiểm tra cả API provider hoặc bảng tài nguyên quản lý.
-- DNS record có thể còn do quản lý ngoài Kubernetes, hoặc client còn DNS cache; cần owner hạ tầng xác nhận xử lý.
-- Không xóa hoặc ngừng controller dùng chung để làm request lab thất bại: điều đó ảnh hưởng dịch vụ khác.
+- Requests with `Host: demo.example.test` to the old entry point must no longer reach the **lab application**.
+- On shared entry points, the proxy/Gateway may return `404`, `421`, or a default route response; exact HTTP code is not fixed.
+- If the entry point belonged exclusively to a lab Gateway/Ingress, the controller/cloud provider may need time to release the listener/LB/IP; check provider APIs or managed resource tables too.
+- External DNS records or client DNS caches may persist outside Kubernetes; have infrastructure owners confirm cleanup.
+- Never stop or delete shared controllers just to make lab requests fail—doing so disrupts other services.
 
-Nếu đã dùng TLS Secret lab, xác nhận certificate/key được xử lý theo chính sách, không còn phụ thuộc nào tham chiếu Secret. Không lưu private key trong bằng chứng.
+If a lab TLS Secret was used, confirm certificates/keys were handled per policy with no dangling references. Never save private keys in evidence.
 
-### 9.3. Kiểm tra storage và chi phí
+### 9.3. Verify Storage and Cost
 
-Với các PVC/PV/snapshot/DB/cloud resource đã ghi trong inventory:
+For PVCs/PVs/snapshots/DBs/cloud resources listed in inventory:
 
-| Câu hỏi hậu kiểm | Bằng chứng cần có |
+| Post-check question | Required evidence |
 | --- | --- |
-| PVC đã biến mất theo kế hoạch? | Object Kubernetes và UID/claim cụ thể không còn, hoặc đã chuyển quyền lưu giữ. |
-| PV dùng `Delete` hay `Retain`? | Reclaim policy trước xóa, tình trạng PV sau xóa và trạng thái volume thực ở backend. |
-| VolumeSnapshot đã được xử lý đúng? | Snapshot/VolumeSnapshotContent và snapshot backend theo `deletionPolicy`/retention. |
-| LoadBalancer/IP có còn tính phí? | Provider resource ID/status, owner/cost tags, billing hoặc báo cáo kiểm kê sau khoảng chờ. |
-| Dữ liệu cần giữ còn khôi phục được? | Backup/restore test, owner, location, KMS key và kỳ hạn retention. |
-| Operator/cloud resource có bị mồ côi? | External ID, audit/control-plane logs, inventory backend và owner quyết định. |
+| Did PVCs disappear as planned? | Kubernetes object and specific UID/claim absent, or custody transferred. |
+| Was PV `Delete` or `Retain`? | Pre-deletion reclaim policy, post-deletion PV status, and real backend volume status. |
+| Were VolumeSnapshots handled properly? | Snapshot/VolumeSnapshotContent and backend snapshot state per `deletionPolicy`/retention. |
+| Are LoadBalancers/IPs still incurring cost? | Provider resource ID/status, owner/cost tags, billing, or post-wait inventory report. |
+| Is retained data still recoverable? | Backup/restore drill, owner, location, KMS key, and retention schedule. |
+| Were operator/cloud resources orphaned? | External IDs, audit/control-plane logs, backend inventory, and owner sign-off. |
 
-Hậu kiểm cloud có thể trễ do API/billing cập nhật bất đồng bộ. Ghi **PENDING_VERIFICATION** với owner và hạn kiểm tra, không tuyên bố “không còn chi phí” khi chưa có bằng chứng.
+Cloud post-checks can lag due to async API/billing updates. Mark **PENDING_VERIFICATION** with an owner and check deadline rather than declaring "zero cost left" without evidence.
 
-### 9.4. Kiểm tra tài nguyên dùng chung còn khỏe
+### 9.4. Confirm Shared Infrastructure Remains Healthy
 
-Một cleanup tốt không chỉ xóa đúng; nó còn **không phá hỏng hệ thống còn lại**. Đối chiếu trạng thái Ingress/Gateway controller, CSI/StorageClass, node, namespace hệ thống và những dịch vụ liên quan **trong phạm vi quyền và tác động đã được phê duyệt**. Không khởi chạy kiểm thử gây tải cao hoặc quét toàn cluster chỉ để “chắc chắn” nếu môi trường không cho phép.
+Good cleanup doesn't just delete the right items; it **leaves everything else unharmed**. Verify the health of Ingress/Gateway controllers, CSI/StorageClass, nodes, system namespaces, and adjacent services **within approved permissions and impact limits**. Never run heavy load tests or cluster-wide scans just "to be sure" if disallowed.
 
-Nếu lab từng cordon node, thêm taint hoặc thay NetworkPolicy/ClusterRole, phải có **bản ghi cấu hình trước thay đổi** để hoàn tác đúng. Không uncordon node theo suy đoán: node có thể đã được người khác cách ly để bảo trì. Việc sửa lại node là một change riêng nếu trạng thái ownership không còn rõ.
+If the lab cordoned nodes, added taints, or altered NetworkPolicies/ClusterRoles, consult your **pre-change snapshot** to revert accurately. Never uncordon a node by guessing: someone else may have cordoned it for maintenance. Restoring unclear node state is a separate change.
 
-## 10. Khi cleanup thất bại: điều tra thay vì ép xóa
+## 10. When Cleanup Fails: Investigate Instead of Force-Deleting
 
-### 10.1. Namespace kẹt `Terminating`
+### 10.1. Namespace Stuck in `Terminating`
 
-**Dấu hiệu:** `kubectl delete namespace` báo chờ lâu hoặc timeout.
+**Symptom:** `kubectl delete namespace` hangs or times out.
 
-**Nguyên nhân có thể:** CR mang finalizer chưa được controller xử lý, API discovery lỗi vì extension/webhook, PVC/VolumeAttachment chưa được dọn, controller không còn hoạt động hoặc còn resource bị chặn xóa.
+**Possible causes:** CRs holding unhandled finalizers, broken API discovery due to extension/webhook, uncleaned PVC/VolumeAttachments, stopped controllers, or protected objects blocking deletion.
 
-**Điều tra:**
+**Investigation:**
 
 ```bash
 kubectl describe namespace k8s-publish-lab
@@ -533,232 +533,232 @@ kubectl get events -n k8s-publish-lab \
   --sort-by=.metadata.creationTimestamp
 ```
 
-Đọc `status.conditions` của namespace, đặc biệt các lý do liên quan discovery, remaining resources và finalizers. Tiếp tục tìm loại resource đang tồn tại bằng API discovery và controller logs phù hợp.
+Read `status.conditions` on the namespace, specifically discovery, remaining resources, and finalizer reasons. Locate lingering resource types using API discovery and controller logs.
 
-**Không** sửa thẳng `spec.finalizers` của Namespace bằng thao tác finalize chỉ để làm Namespace biến mất. Việc ép finalization có thể để lại resource mồ côi, đặc biệt khi CRD/controller đã hỏng.
+**Never** directly strip `spec.finalizers` via the `/finalize` subresource just to make the Namespace disappear. Forcing finalization leaves orphaned cloud/backend resources, especially when CRDs/controllers are broken.
 
-### 10.2. Pod không chịu biến mất
+### 10.2. Pod Refuses to Disappear
 
-**Dấu hiệu:** Deployment đã xóa nhưng Pod ở `Terminating`.
+**Symptom:** Deployment is deleted, yet a Pod stays in `Terminating`.
 
-**Điều tra:** Pod có `deletionTimestamp`, finalizer hay không; kubelet/node có `Ready`; runtime/storage detach có hoạt động; Pod có `terminationGracePeriodSeconds` dài hoặc process không kết thúc; ownerReferences có đúng không.
+**Investigation:** check Pod `deletionTimestamp` and finalizers; check if kubelet/node is `Ready`; check runtime/storage detach; check long `terminationGracePeriodSeconds` or stuck processes; verify `ownerReferences`.
 
-Nếu node mất kết nối, force delete Pod ở API có thể làm mất dấu trong khi process/volume ở node cũ chưa thực sự dừng. Với workload stateful, còn có nguy cơ **hai writer** nếu khởi tạo thay thế quá sớm. Hành động cưỡng bức cần runbook phù hợp, không nằm trong cleanup mặc định.
+If a node lost connectivity, force-deleting the Pod in the API breaks visibility while the old process/volume on the node may still be running. For stateful workloads, premature replacement risks **split-brain dual writers**. Forceful steps belong in specific recovery runbooks, not routine cleanup.
 
-### 10.3. Resource bị GitOps hoặc Helm tạo lại
+### 10.3. Resources Recreated by GitOps or Helm
 
-**Dấu hiệu:** Xóa Service/Ingress xong một lúc sau lại xuất hiện.
+**Symptom:** Deleting a Service/Ingress makes it reappear moments later.
 
-**Nguyên nhân:** Source of truth vẫn khai báo object; GitOps reconciler, Helm controller hoặc operator tự đưa cluster về trạng thái mong muốn.
+**Cause:** the source of truth still declares the object; GitOps reconcilers, Helm controllers, or operators enforce desired state.
 
-**Hướng xử lý:** Xác định đúng ứng dụng/release và nguồn manifest; thay đổi hoặc suspend/prune theo quy trình tổ chức, kiểm tra UID mới để phân biệt object tái tạo. Không lặp `kubectl delete` vô hạn hoặc xóa bộ điều khiển nền tảng.
+**Action:** locate the owning app/release and manifest source; update or pause sync/prune per organizational workflow, using new UIDs to recognize recreated objects. Never loop `kubectl delete` endlessly or delete platform controllers.
 
-### 10.4. Xóa CR nhưng bị finalizer chặn
+### 10.4. CR Deletion Blocked by Finalizer
 
-**Dấu hiệu:** CR có `deletionTimestamp`, `finalizers` và mãi không hoàn tất.
+**Symptom:** CR shows `deletionTimestamp` and `finalizers` indefinitely.
 
-**Nguyên nhân:** Operator cần dọn cloud resource, snapshot hoặc external database nhưng bị thiếu quyền, backend lỗi hoặc operator đã bị uninstall.
+**Cause:** the operator needs to clean up cloud resources, snapshots, or external databases, yet lacks permissions, hits backend errors, or was already uninstalled.
 
-**Hướng xử lý:** Kiểm tra cleanup contract, controller logs, backup và retention; khi phù hợp khôi phục controller tương thích để xử lý finalizer. Không gỡ finalizer mù quáng vì có thể để dữ liệu/credential mồ côi.
+**Action:** review cleanup contracts, controller logs, backups, and retention; restore a compatible controller if appropriate to process the finalizer. Never strip finalizers blindly and orphan data or credentials.
 
-### 10.5. PVC xóa rồi nhưng volume cloud vẫn còn
+### 10.5. PVC Deleted Yet Cloud Volume Remains
 
-**Dấu hiệu:** PVC `NotFound`, nhưng PV `Released` hoặc provider vẫn có disk.
+**Symptom:** PVC is `NotFound`, yet PV is `Released` or the provider still shows a disk.
 
-**Nguyên nhân:** PV `Retain`, CSI provisioner chậm/lỗi, finalizer của PV, resource đã bị orphan, hoặc policy cloud giữ volume.
+**Cause:** `Retain` PV, slow/failing CSI provisioner, PV finalizer, orphaned resource, or cloud retention policy.
 
-**Hướng xử lý:** Đối chiếu PV UID, storage handle, reclaimPolicy, CSI logs và owner cloud. Chỉ xóa disk/volume ở backend sau khi xác định đúng resource và dữ liệu được phép phá hủy.
+**Action:** match PV UID, storage handle, `reclaimPolicy`, CSI logs, and cloud owner. Delete backend disks/volumes only after confirming the exact resource and that data destruction is approved.
 
-### 10.6. Ingress hoặc Gateway biến mất nhưng LB/IP còn
+### 10.6. Ingress or Gateway Gone Yet LB/IP Remains
 
-**Dấu hiệu:** Resource Kubernetes bị xóa, song cloud console còn load balancer/public IP hoặc DNS record.
+**Symptom:** Kubernetes route deleted, yet cloud console still lists a load balancer, public IP, or DNS record.
 
-**Nguyên nhân:** Controller/provisioner bất đồng bộ, cấu hình retention, finalizer, mapping owner sai hoặc LB được tạo độc lập ngoài Kubernetes.
+**Cause:** async controller/provisioner cleanup, retention config, finalizers, mismatched owner tags, or an LB provisioned independently outside Kubernetes.
 
-**Hướng xử lý:** Tìm owner bằng tags/annotations và resource ID, kiểm tra controller/provisioner health, xác nhận hạ tầng dùng chung hay thuộc lab. Không xóa LB chỉ vì hostname giống tên lab; có thể nhiều route/tenant cùng sử dụng.
+**Action:** trace ownership via tags/annotations and resource IDs, inspect controller/provisioner health, and check whether the infra is shared vs. lab-only. Never delete an LB just because a hostname resembles the lab name; multiple routes/tenants may share it.
 
-### 10.7. Thiếu quyền kiểm tra phần còn lại
+### 10.7. Insufficient Permissions to Inspect Remaining State
 
-**Dấu hiệu:** `kubectl get pv` hoặc đọc ClusterRole/CRD báo `Forbidden`.
+**Symptom:** `kubectl get pv` or reading ClusterRoles/CRDs returns `Forbidden`.
 
-**Hướng xử lý:** Ghi nhận phạm vi RBAC, gửi yêu cầu kiểm chứng đến nhóm quản trị; không tự xin `cluster-admin` hoặc suy đoán resource đã được dọn. Một biên bản đúng phải phản ánh **bằng chứng hiện có và phần chưa kiểm chứng**, thay vì tuyên bố thành công tuyệt đối.
+**Action:** document RBAC scope limits and escalate verification to cluster admins; never ask for `cluster-admin` or assume resources are clean. Accurate reports distinguish **verified evidence from unverified gaps**, rather than claiming absolute completion.
 
-## 11. Mẫu báo cáo bằng chứng vận hành
+## 11. Operational Evidence Report Template
 
-Một báo cáo thực hành tốt phải trả lời: **đã làm gì, ở đâu, lúc nào, vì sao, trạng thái trước/sau ra sao, ai chịu trách nhiệm với phần chưa xong?**
+A strong lab report answers: **what was done, where, when, why, before/after state, and who owns remaining follow-ups?**
 
-### 11.1. Mẫu biên bản ngắn
+### 11.1. Short Report Template
 
 ```markdown
-# Báo cáo thu hồi Kubernetes lab
+# Kubernetes Lab Reclamation Report
 
-## Thông tin
-- Mã lab/change: <ID>
-- Cluster/context: <CONTEXT_DA_XAC_MINH>
-- Namespace/UID: <NAMESPACE> / <UID>
-- Người thực hiện: <OWNER_OR_AUTOMATION>
-- Thời gian UTC bắt đầu/kết thúc: <UTC_START> / <UTC_END>
-- Mục tiêu: Thu hồi tài nguyên lab, giữ/xóa dữ liệu theo chính sách
+## Metadata
+- Lab / change ID: <ID>
+- Cluster / context: <VERIFIED_CONTEXT>
+- Namespace / UID: <NAMESPACE> / <UID>
+- Operator: <OWNER_OR_AUTOMATION>
+- Start / end UTC time: <UTC_START> / <UTC_END>
+- Objective: Reclaim lab resources; retain/delete data per policy
 
-## Phạm vi và quyết định dữ liệu
-| Resource kind/name | Namespace | Owner | Giữ/xóa | Lý do | Bằng chứng |
+## Scope and Data Decisions
+| Resource kind/name | Namespace | Owner | Keep/Delete | Reason | Evidence |
 |---|---|---|---|---|---|
-| Deployment/web-echo | k8s-publish-lab | Lab | Xóa | Kết thúc lab | <ref> |
-| Service/web | k8s-publish-lab | Lab | Xóa | Không còn backend | <ref> |
-| Ingress/web HOẶC HTTPRoute/web-route | k8s-publish-lab | Lab | Xóa | Ngừng công bố | <ref> |
-| IngressClass/GatewayClass | cluster | Platform | Giữ | Dùng chung | <ref> |
-| PVC/volume (nếu có) | <scope> | <owner> | <decision> | <retention> | <ref> |
+| Deployment/web-echo | k8s-publish-lab | Lab | Delete | Lab complete | <ref> |
+| Service/web | k8s-publish-lab | Lab | Delete | No backends left | <ref> |
+| Ingress/web OR HTTPRoute/web-route | k8s-publish-lab | Lab | Delete | Unpublish route | <ref> |
+| IngressClass/GatewayClass | cluster | Platform | Keep | Shared | <ref> |
+| PVC/volume (if any) | <scope> | <owner> | <decision> | <retention> | <ref> |
 
-## Bằng chứng trước thu hồi
+## Pre-Reclamation Evidence
 - Deployment Ready / desired: <ACTUAL>
-- Service/EndpointSlice: <BACKEND_COUNT_AND_STATUS>
-- Ingress/Gateway conditions: <STATUS_OR_NA>
-- HTTP/TLS smoke test: <TIME, HOST, STATUS, EXPECTED_BACKEND>
-- HPA/PDB/Events/metrics: <SUMMARY_OR_NA>
+- Service / EndpointSlice: <BACKEND_COUNT_AND_STATUS>
+- Ingress / Gateway conditions: <STATUS_OR_NA>
+- HTTP / TLS smoke test: <TIME, HOST, STATUS, EXPECTED_BACKEND>
+- HPA / PDB / Events / metrics: <SUMMARY_OR_NA>
 
-## Timeline thao tác
-| Thời gian UTC | Hành động | Đối tượng chính xác | Kết quả | Log/evidence ref |
+## Action Timeline
+| UTC Time | Action | Exact Target | Outcome | Log / evidence ref |
 |---|---|---|---|---|
-| <T1> | Xóa route lab | <KIND/NAME> | <RESULT> | <REF> |
-| <T2> | Xóa workload/service | <KIND/NAME> | <RESULT> | <REF> |
-| <T3> | Xác minh storage/cloud | <RESOURCE_IDS> | <RESULT> | <REF> |
+| <T1> | Delete lab route | <KIND/NAME> | <RESULT> | <REF> |
+| <T2> | Delete workload/service | <KIND/NAME> | <RESULT> | <REF> |
+| <T3> | Verify storage/cloud | <RESOURCE_IDS> | <RESULT> | <REF> |
 
-## Bằng chứng sau thu hồi
-- Lab resources trong API: <ABSENT/RETAINED/BLOCKED>
+## Post-Reclamation Evidence
+- Lab resources in API: <ABSENT/RETAINED/BLOCKED>
 - Namespace: <DELETED/RETAINED/TERMINATING>
-- Endpoint của lab: <NOT_ROUTED/UNVERIFIED>
-- PV/PVC/snapshot/cloud cost: <CLEAN/RETAINED/PENDING>
-- Shared controller/nodes: <UNAFFECTED/UNVERIFIED>
+- Lab endpoint: <NOT_ROUTED/UNVERIFIED>
+- PV / PVC / snapshot / cloud cost: <CLEAN/RETAINED/PENDING>
+- Shared controllers / nodes: <UNAFFECTED/UNVERIFIED>
 
-## Kết luận
+## Conclusion
 - STATUS: PASS / PARTIAL / BLOCKED
-- Các điều kiện chưa xác nhận: <NONE_OR_LIST>
-- Rủi ro/tồn đọng: <RISK>
-- Owner/hạn xử lý: <WHO/WHEN>
-- Liên kết nguồn bằng chứng đã được biên tập bảo mật: <REFS>
+- Unverified conditions: <NONE_OR_LIST>
+- Risks / open items: <RISK>
+- Owner / due date: <WHO/WHEN>
+- Redacted evidence links: <REFS>
 ```
 
-**Chú ý:** Khối Markdown trên chỉ là *template*, không phải kết quả đã quan sát. Không điền số replica, mã HTTP hoặc trạng thái cloud theo kỳ vọng thay vì bằng chứng. Mọi log/ảnh/command output cần có thời gian, cluster context và cơ chế lưu trữ đáng tin cậy.
+**Note:** This Markdown block is strictly a *template*, not observed output. Never populate replica counts, HTTP status codes, or cloud statuses from expectation instead of evidence. All logs, screenshots, and command outputs need timestamps, cluster context, and reliable storage.
 
-### 11.2. Ví dụ bảng trước/sau (giả định)
+### 11.2. Example Before/After Summary Table (Hypothetical)
 
-| Chỉ số | Trước cleanup (giả định) | Sau cleanup (mục tiêu) | Kết luận cần có bằng chứng |
+| Metric | Before cleanup (hypothetical) | After cleanup (target) | Evidence required |
 | --- | --- | --- | --- |
-| Deployment `web-echo` | 2/2 Ready | Không tồn tại | Đối chiếu API và UID. |
-| Service `web` | ClusterIP + EndpointSlice 2 backend | Service và backend của lab không còn | Không nhầm với Service tên khác. |
-| Ingress `web` **hoặc** HTTPRoute `web-route` | Accepted/rule phục vụ Host lab | Object không còn; Host không vào app lab | Kiểm tra proxy/controller thực. |
-| Namespace lab | Active | Deleted **nếu độc quyền và không còn data** | Không ép finalize, không ảnh hưởng nhóm khác. |
-| PVC/PV | Không có hoặc có dữ liệu thử | Theo chính sách retention được phê duyệt | Cần chứng cứ storage backend khi có. |
-| Cloud LB/IP | Có thể được tạo hoặc dùng chung | Theo ownership, chi phí không còn ngoài dự kiến | Cần đối soát provider, có thể bất đồng bộ. |
+| Deployment `web-echo` | 2/2 Ready | Does not exist | Cross-check API and UID. |
+| Service `web` | ClusterIP + EndpointSlice 2 backends | Lab Service and backends gone | Do not confuse with other Services. |
+| Ingress `web` **or** HTTPRoute `web-route` | Accepted / serving lab Host | Object gone; Host no longer reaches lab app | Test actual proxy/controller. |
+| Lab namespace | Active | Deleted **if exclusive with no data to keep** | Never force-finalize; never affect other teams. |
+| PVC / PV | None or holding test data | Handled per approved retention policy | Needs backend storage proof when applicable. |
+| Cloud LB / IP | Created or shared | Matches ownership; no unintended billing | Provider reconciliation (may be async). |
 
-Để đánh giá học viên, không chấm điểm bằng việc “xóa nhiều tài nguyên nhất”. Chấm dựa trên khả năng phân biệt tài nguyên cần giữ/xóa, bằng chứng rõ ràng, quy trình an toàn và phần tồn đọng được giao xử lý.
+Grading does not reward "deleting the most resources." It rewards accurately distinguishing what to keep vs. delete, clear evidence, safe execution, and clean handoff of open items.
 
-## 12. Bảo mật và tính tin cậy của bằng chứng
+## 12. Security and Reliability of Evidence
 
-### 12.1. Không xuất thông tin nhạy cảm không cần thiết
+### 12.1. Do Not Expose Unnecessary Sensitive Information
 
-Lệnh `kubectl get secret -o yaml` có thể chứa dữ liệu mã hóa base64 **không phải mã hóa bảo mật thực sự**; việc đưa output lên ticket/chat có thể làm lộ credential. Tương tự, output của CR, Deployment hoặc Pod đôi khi chứa token trong env, tên endpoint nội bộ, đường dẫn certificate hoặc dữ liệu khách hàng.
+`kubectl get secret -o yaml` displays base64-encoded values—**not real encryption**—and pasting it into tickets or chat leaks credentials. Likewise, CR, Deployment, or Pod outputs can contain plaintext tokens in env vars, internal endpoints, certificate paths, or customer data.
 
-Nguyên tắc thu thập:
+Collection rules:
 
-- Lưu tên object, namespace, UID, resourceVersion, status, timestamps khi cần; giới hạn phần `spec` nhạy cảm.
-- Chụp log/Events ở mức vừa đủ và biên tập access token, cookie, private key, database URL có mật khẩu, PII trước khi chia sẻ.
-- Nếu lưu lại output đầy đủ trong hệ thống nội bộ, áp dụng RBAC, encryption, retention và audit phù hợp.
-- Không để heap dump, database snapshot, Secret hoặc private key trong thư mục báo cáo công khai.
-- Ghi công cụ/phiên bản và phương pháp kiểm tra để người khác có thể tái lập mà không cần dùng credential của bạn.
+- Save object names, namespaces, UIDs, `resourceVersion`, status, and timestamps where needed; limit sensitive `spec` dumps.
+- Capture sufficient logs/Events while redacting access tokens, cookies, private keys, password-bearing DB URLs, and PII before sharing.
+- When storing full outputs internally, enforce appropriate RBAC, encryption, retention, and audits.
+- Keep heap dumps, database snapshots, Secrets, and private keys out of public report folders.
+- Record tool versions and check procedures so peers can reproduce steps without using your credentials.
 
-### 12.2. Bằng chứng phải phân biệt “không tồn tại” và “không có quyền”
+### 12.2. Evidence Must Distinguish "Does Not Exist" from "Unauthorized"
 
-`NotFound` từ Kubernetes API, `Forbidden` do RBAC, API discovery lỗi, timeout do control plane, và kết quả rỗng vì label selector sai là **những tình huống khác nhau**. Không quy hết thành “resource đã xóa”. Nếu kết quả không chắc chắn, ghi điều kiện quan sát và hạn chế xác minh.
+`NotFound` from the Kubernetes API, `Forbidden` from RBAC, API discovery errors, control-plane timeouts, and empty output from a wrong label selector are **completely different states**. Never lump them all into "resource deleted." When results are uncertain, record the observation conditions and verification limits.
 
-### 12.3. Lưu timeline và nguyên nhân thay đổi
+### 12.3. Record Timelines and Causes of Change
 
-Một báo cáo đáng tin có thể giúp khôi phục khi cần:
+A trustworthy report supports recovery if needed:
 
-1. Ai và công cụ nào xóa đối tượng?
-2. Đã kiểm tra resource UID/namespace trước khi delete chưa?
-3. Đã quyết định giữ/xóa data theo policy nào?
-4. Controller/GitOps có tạo lại object sau delete không?
-5. Có cần restore gì từ backup? Bản backup nào và đã kiểm chứng chưa?
-6. Có cảnh báo vận hành hoặc chi phí nào chưa được đóng?
+1. Who deleted the objects and using what tool?
+2. Were resource UIDs and namespaces verified before deletion?
+3. Which retention policy governed keeping vs. deleting data?
+4. Did any controller/GitOps recreate objects after deletion?
+5. Does anything need restoring from backup, and which verified backup applies?
+6. Are any operational warnings or billing items still open?
 
-Không chỉnh sửa lịch sử sự kiện để “đạt PASS”. Nếu phát hiện cleanup làm hỏng tài nguyên khác, ghi rõ sự cố, ảnh hưởng và bước khôi phục hoặc chuyển giao.
+Never alter event histories to "force a PASS." If cleanup accidentally broke another resource, document the incident, impact, and recovery or escalation steps clearly.
 
-## 13. Bài thực hành đánh giá
+## 13. Assessment Exercises
 
-### Bài A: Namespace còn nhiều tài nguyên không hiện ở `get all`
+### Exercise A: Namespace Holds Resources Hidden from `get all`
 
-Bạn chạy `kubectl get all -n k8s-publish-lab` và thấy `No resources found`. Tuy nhiên, `kubectl get pvc` vẫn trả một claim, `kubectl get secret` vẫn có TLS Secret và Gateway API còn một HTTPRoute.
+You run `kubectl get all -n k8s-publish-lab` and see `No resources found`. However, `kubectl get pvc` still returns a claim, `kubectl get secret` still shows a TLS Secret, and Gateway API still lists an HTTPRoute.
 
-**Câu hỏi:** Được phép xóa namespace ngay không? Cần ghi bằng chứng gì?
+**Question:** May you delete the namespace immediately? What evidence must be recorded?
 
-**Đáp án định hướng:** Chưa. Phải xác minh PVC/data retention, Secret ownership, HTTPRoute và có tenant/namespace owner khác không. `get all` không phải inventory đầy đủ. Chỉ xóa namespace nếu nó thuộc lab độc quyền, đã xử lý toàn bộ resource/CR và retention hợp lệ; báo cáo phải phân loại từng đối tượng.
+**Guidance:** Not yet. Verify PVC/data retention, Secret ownership, the HTTPRoute, and whether any other tenant/owner uses the namespace. `get all` is not a complete inventory. Delete the namespace only if exclusively lab-owned and all resources/CRs and retention checks are cleared; classify each object in the report.
 
-### Bài B: Route đã biến mất nhưng vẫn truy cập ứng dụng qua IP
+### Exercise B: Route Disappeared Yet App Remains Reachable via IP
 
-Bạn xóa Ingress `web`. Request qua hostname lab không còn match route, nhưng một Service `LoadBalancer` còn xuất hiện trên cloud console.
+You delete Ingress `web`. Requests for the lab hostname no longer match a route, yet a `LoadBalancer` Service still appears in the cloud console.
 
-**Câu hỏi:** Có thể đánh dấu cleanup PASS không?
+**Question:** Can you mark cleanup PASS?
 
-**Đáp án định hướng:** Chưa. Xác định LoadBalancer thuộc riêng lab hay shared/controller; tra resource ID/owner và policy nhà cung cấp. Chỉ xóa LB riêng thuộc lab nếu có quyền, sau đó xác minh IP/cost. Không xóa LB dùng chung để biến một request thành thất bại.
+**Guidance:** Not yet. Determine whether that LoadBalancer is dedicated to the lab or shared/owned by a controller; trace resource ID/owner and provider policy. Delete only a lab-dedicated LB if authorized, then verify IP/billing release. Never delete a shared LB just to make an endpoint fail.
 
-### Bài C: PVC có reclaim policy `Delete` nhưng cần giữ dữ liệu
+### Exercise C: PVC Uses Reclaim Policy `Delete` Yet Data Must Be Kept
 
-StatefulSet thử nghiệm dùng PVC chứa dữ liệu quan trọng cho bài kế tiếp. PV liên quan có `persistentVolumeReclaimPolicy: Delete`. Người vận hành muốn `kubectl delete pvc` cho gọn.
+A test StatefulSet uses a PVC holding important data for the next lab. The bound PV has `persistentVolumeReclaimPolicy: Delete`. An operator wants to run `kubectl delete pvc` to tidy up.
 
-**Câu hỏi:** Hậu quả có thể là gì và quyết định đúng?
+**Question:** What could happen, and what is the right decision?
 
-**Đáp án định hướng:** Xóa PVC có thể kích hoạt deletion volume backend, làm mất dữ liệu. Dừng và xác nhận retention, backup/restore, ownership và quy trình chuyển giao. Không sửa reclaimPolicy hoặc xóa theo suy đoán; phải có runbook storage phù hợp và bằng chứng dữ liệu còn truy cập được.
+**Guidance:** Deleting the PVC can trigger backend volume deletion and destroy data. Stop and verify retention, backups/restores, ownership, and handoff procedures. Never hack `reclaimPolicy` or delete on guesswork; follow storage runbooks and capture evidence data remains accessible.
 
-### Bài D: Cleanup không kết thúc vì finalizer
+### Exercise D: Cleanup Stalls on a Finalizer
 
-Namespace đang `Terminating`, còn custom resource có finalizer của operator đã bị gỡ.
+A namespace is stuck in `Terminating`, holding a custom resource with a finalizer whose operator was already removed.
 
-**Câu hỏi:** Vì sao `--force` hoặc gỡ namespace finalizer là phản ứng nguy hiểm? Bước điều tra nào phù hợp?
+**Question:** Why are `--force` or stripping the namespace finalizer dangerous? What investigation steps apply?
 
-**Đáp án định hướng:** Nó có thể bỏ qua cleanup cần thiết, tạo orphaned resource và che dấu dữ liệu cloud. Đọc namespace conditions, CR/finalizer/owner và log/controller history, xem external IDs và retention. Khôi phục controller tương thích nếu phù hợp hoặc xử lý thủ công có phê duyệt.
+**Guidance:** Forcing bypasses required cleanup, creates orphaned resources, and masks lingering cloud data/costs. Inspect namespace conditions, CR/finalizer/owner, controller logs/history, external IDs, and retention. Restore a compatible controller if appropriate, or execute approved manual cleanup.
 
-### Bài E: Xác định phạm vi sở hữu giữa các nhóm
+### Exercise E: Scoping Ownership Across Teams
 
-Một namespace `team-shared` chứa Deployment `web-echo` của lab và Service `payments` của nhóm khác. Cùng IngressClass và GatewayClass được dùng bởi nhiều namespace. Học viên đề nghị xóa namespace và IngressClass.
+A namespace `team-shared` contains the lab's Deployment `web-echo` alongside another team's Service `payments`. Shared IngressClass and GatewayClass objects serve multiple namespaces. A learner proposes deleting the namespace and IngressClass.
 
-**Câu hỏi:** Cần thu hồi tài nguyên thế nào?
+**Question:** How should resources be reclaimed?
 
-**Đáp án định hướng:** Chỉ xóa các object thuộc lab bằng kind/name hoặc manifest nguồn đã xác nhận; giữ namespace và class/controller dùng chung. Sau đó đối chiếu Deployment/Service lab, route, Secret và cloud resource riêng. Không mở rộng scope vì muốn cleanup nhanh.
+**Guidance:** Delete only lab-owned objects by exact kind/name or verified source manifest; preserve the shared namespace and shared classes/controllers. Then verify lab Deployment/Service, routes, Secrets, and any dedicated cloud resources are gone. Never widen scope for faster cleanup.
 
-### Bài F: Viết kết luận có trách nhiệm
+### Exercise F: Writing an Accountable Conclusion
 
-Sau khi xóa toàn bộ object lab khỏi Kubernetes, cloud provider vẫn hiển thị một disk `Released` cần xác minh owner. Bạn không có quyền đọc billing.
+After deleting all lab Kubernetes objects, the cloud provider still shows a `Released` disk awaiting owner verification. You lack billing permissions.
 
-**Câu hỏi:** Ghi `STATUS=PASS` hay `PARTIAL`?
+**Question:** Should you write `STATUS=PASS` or `PARTIAL`?
 
-**Đáp án định hướng:** Ghi **PARTIAL / PENDING_VERIFICATION**, kèm disk ID/UID được phép lưu, rủi ro chi phí/dữ liệu, owner đội storage và hạn xác minh. Không tuyên bố dọn sạch hạ tầng khi chưa có quyền/bằng chứng.
+**Guidance:** Write **PARTIAL / PENDING_VERIFICATION**, noting the allowed disk ID/UID, cost/data risk, storage team owner, and verification due date. Never claim infrastructure is completely clean without permissions and evidence.
 
-## 14. Checklist cuối cùng
+## 14. Final Checklist
 
-- [ ] Đã xác nhận đúng cluster/context, namespace/UID, người phê duyệt và owner.
-- [ ] Đã phân biệt resource lab với resource chia sẻ hoặc cluster-scoped.
-- [ ] Đã ghi thời điểm UTC, trạng thái Deployment/Pod, Service/EndpointSlice, route, logs/Events và request thật trước khi xóa.
-- [ ] Đã kiểm kê các kind ngoài `kubectl get all`, kể cả Secret, RBAC, NetworkPolicy, PVC và CR khi có.
-- [ ] Đã xác nhận GitOps/Helm/operator không tự tạo lại resource ngoài ý muốn.
-- [ ] Đã xác định data retention, PV reclaim policy, snapshot/backup và external resource ownership trước thao tác có thể phá dữ liệu.
-- [ ] Đã gỡ Ingress hoặc HTTPRoute của lab; không xóa Gateway/controller/Class dùng chung.
-- [ ] Đã thu hồi Deployment, Service và phụ thuộc lab bằng kind/name chính xác.
-- [ ] Đã kiểm tra Pod/EndpointSlice, finalizers và resource còn lại theo scope thay vì mặc định xóa namespace.
-- [ ] Nếu xóa namespace, đã chứng minh namespace độc quyền, không còn dữ liệu cần giữ và resource cleanup hoàn tất.
-- [ ] Đã đối chiếu LB/IP/DNS, PVC/PV/snapshot/cloud storage và các khoản billing còn cần xử lý.
-- [ ] Đã xác nhận hạ tầng/controller/node được dùng chung vẫn ở trạng thái an toàn.
-- [ ] Đã viết báo cáo trước/sau, timeline thao tác, bằng chứng, kết luận và owner cho mọi tồn đọng.
-- [ ] Đã biên tập credential/PII/log nhạy cảm và lưu bằng chứng theo chính sách bảo mật.
+- [ ] Confirmed right cluster/context, namespace/UID, approver, and owner.
+- [ ] Separated lab-owned resources from shared or cluster-scoped resources.
+- [ ] Recorded UTC timestamps, Deployment/Pod status, Service/EndpointSlice, routes, logs/Events, and live requests prior to deletion.
+- [ ] Inventoried kinds omitted by `kubectl get all`, including Secrets, RBAC, NetworkPolicies, PVCs, and CRs if present.
+- [ ] Confirmed GitOps/Helm/operators will not unexpectedly recreate deleted objects.
+- [ ] Verified data retention, PV reclaim policy, snapshots/backups, and external resource ownership before destructive storage actions.
+- [ ] Removed lab Ingress or HTTPRoute without deleting shared Gateways, controllers, or classes.
+- [ ] Reclaimed lab Deployment, Service, and dependencies by exact kind/name.
+- [ ] Checked Pods/EndpointSlices, finalizers, and remaining scoped resources instead of blindly deleting namespaces.
+- [ ] If deleting the namespace, proved exclusive ownership, zero data to retain, and complete resource cleanup.
+- [ ] Reconciled LB/IP/DNS, PVC/PV/snapshots/cloud storage, and any open billing items.
+- [ ] Confirmed shared infrastructure, controllers, and nodes remain healthy.
+- [ ] Produced before/after report, action timeline, evidence, conclusion, and owners for open items.
+- [ ] Redacted credentials, PII, and sensitive logs, storing evidence per security policy.
 
-## 15. Tài liệu tham khảo
+## 15. References
 
-- [Kubernetes — Namespace](https://kubernetes.io/docs/concepts/overview/working-with-objects/namespaces/): phạm vi đối tượng và giới hạn namespace.
-- [Kubernetes — Garbage Collection](https://kubernetes.io/docs/concepts/architecture/garbage-collection/): ownerReferences, dependent objects và propagation policy.
-- [Kubernetes — Finalizers](https://kubernetes.io/docs/concepts/overview/working-with-objects/finalizers/): cơ chế trì hoãn xóa và cleanup.
-- [Kubernetes — Persistent Volumes](https://kubernetes.io/docs/concepts/storage/persistent-volumes/): PVC, PV, reclaim policy và vòng đời volume.
-- [Kubernetes — Ingress](https://kubernetes.io/docs/concepts/services-networking/ingress/): Ingress/IngressClass và controller.
-- [Kubernetes — Gateway API](https://kubernetes.io/docs/concepts/services-networking/gateway/): Gateway, HTTPRoute và cấu hình định tuyến.
-- [Kubernetes — Custom Resources](https://kubernetes.io/docs/concepts/extend-kubernetes/api-extension/custom-resources/): CRD/CR và trách nhiệm của controller.
+- [Kubernetes — Namespace](https://kubernetes.io/docs/concepts/overview/working-with-objects/namespaces/): object scoping and namespace limits.
+- [Kubernetes — Garbage Collection](https://kubernetes.io/docs/concepts/architecture/garbage-collection/): `ownerReferences`, dependent objects, and propagation policies.
+- [Kubernetes — Finalizers](https://kubernetes.io/docs/concepts/overview/working-with-objects/finalizers/): deletion deferral and cleanup hooks.
+- [Kubernetes — Persistent Volumes](https://kubernetes.io/docs/concepts/storage/persistent-volumes/): PVCs, PVs, reclaim policies, and volume lifecycles.
+- [Kubernetes — Ingress](https://kubernetes.io/docs/concepts/services-networking/ingress/): Ingress/IngressClass and controllers.
+- [Kubernetes — Gateway API](https://kubernetes.io/docs/concepts/services-networking/gateway/): Gateway, HTTPRoute, and routing configuration.
+- [Kubernetes — Custom Resources](https://kubernetes.io/docs/concepts/extend-kubernetes/api-extension/custom-resources/): CRDs/CRs and controller responsibilities.
 
-**Ghi nhớ:** Lab Kubernetes chỉ thật sự kết thúc khi **đã kiểm chứng dịch vụ, xác nhận phạm vi sở hữu, thu hồi đúng tài nguyên, bảo vệ dữ liệu cần giữ và lưu bằng chứng vận hành có thể đối chiếu**. Mục tiêu không phải làm cho mọi lệnh `kubectl get` trả trống, mà là giữ cluster **an toàn, kiểm soát được chi phí, không mất dữ liệu ngoài ý muốn và có thể giải thích chính xác mỗi thao tác**.
+**Remember:** A Kubernetes lab truly concludes only when you have **verified the service, confirmed ownership boundaries, reclaimed the exact in-scope resources, protected data meant to survive, and saved auditable operational evidence**. The goal is not making every `kubectl get` output blank—it is keeping the cluster **safe, cost-controlled, free of unintended data loss, and fully explainable for every action taken**.

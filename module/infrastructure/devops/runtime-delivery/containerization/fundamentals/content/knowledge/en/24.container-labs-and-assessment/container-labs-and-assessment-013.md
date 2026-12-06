@@ -1,47 +1,47 @@
-# Bài đánh giá lựa chọn image, mạng, lưu trữ và giới hạn tài nguyên cho một ứng dụng
+# Assessment Designing Image, Network, Storage, and Resource Limits for an Application
 
-Bài đánh giá này yêu cầu thiết kế cách đóng gói và vận hành một ứng dụng web/API bằng container trên một Docker host có tài nguyên hữu hạn. Người học phải lựa chọn image phù hợp, phân tách network, quyết định dữ liệu nào cần lưu bền vững, thiết lập volume và giới hạn CPU/memory/PID, sau đó giải thích cách kiểm chứng cấu hình. Một thiết kế đạt yêu cầu cần cân bằng khả năng chạy, khả năng bảo trì, bảo mật và mức sử dụng tài nguyên; chỉ viết được một file Compose chạy qua cú pháp là chưa đủ.
+This assessment requires designing how to package and operate a web/API application using containers on a Docker host with finite resources. Learners must select appropriate images, segment networks, decide which data needs persistence, configure volumes and CPU/memory/PID limits, and explain how to verify the configuration. A passing design balances runnability, maintainability, security, and resource usage; simply writing a syntactically valid Compose file is not enough.
 
-Trong module **DEVOPS_CONTAINERIZATION_FUNDAMENTALS**, người học hiểu cách container đóng gói và cô lập ứng dụng thông qua image, layers, runtime, namespaces và cgroups, đồng thời thực hành xây dựng, phân phối và chạy image, quản lý mạng, lưu trữ, tài nguyên, bảo mật và vòng đời triển khai. Bài này tổng hợp các năng lực đó trong một tình huống có yêu cầu cụ thể, có sản phẩm cần nộp, tiêu chí chấp nhận và rubric để tự đánh giá.
+In the **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** module, learners learn how containers package and isolate applications through images, layers, runtimes, namespaces, and cgroups, while practicing building, distributing, and running images, managing networking, storage, resources, security, and deployment lifecycles. This assessment synthesizes those competencies into a concrete scenario complete with requirements, deliverables, acceptance criteria, and a self-evaluation rubric.
 
-## 1. Mục tiêu đánh giá
+## 1. Assessment Objectives
 
-Sau bài này, người học có thể:
+After completing this assessment, learners will be able to:
 
-- Chọn image và base image dựa trên runtime, dependency, platform, vòng đời hỗ trợ và bề mặt tấn công.
-- Thiết kế network để chỉ công bố những endpoint cần thiết.
-- Phân biệt dữ liệu tạm, dữ liệu bền vững, named volume và bind mount.
-- Chọn quyền sở hữu dữ liệu phù hợp với user chạy trong container.
-- Phân bổ CPU, memory và PID limit theo ngân sách host.
-- Viết cấu hình Compose có thể đọc, kiểm tra và vận hành.
-- Kiểm chứng image, network, mount và resource limits sau khi tạo container.
-- Giải thích trade-off và những giả định còn cần đo bằng thử nghiệm tải.
+- Select images and base images based on runtime, dependencies, platform, support lifecycle, and attack surface.
+- Design networks that expose only required endpoints.
+- Distinguish temporary data, persistent data, named volumes, and bind mounts.
+- Configure data ownership matching the container runtime user.
+- Allocate CPU, memory, and PID limits within a host budget.
+- Write readable, inspectable, and operable Compose configurations.
+- Verify images, networks, mounts, and resource limits after container creation.
+- Explain trade-offs and assumptions that still require validation via load testing.
 
-## 2. Tình huống
+## 2. Scenario
 
-Bạn được giao triển khai một ứng dụng quản lý đơn hàng nội bộ tên order-api. Ứng dụng có kiến trúc gồm reverse proxy, API và PostgreSQL. API được viết bằng Java 21/Spring Boot; database lưu trạng thái đơn hàng; người dùng tải lên một số tài liệu đính kèm.
+You are tasked with deploying an internal order-management application named `order-api`. The architecture consists of a reverse proxy, an API, and PostgreSQL. The API is written in Java 21 / Spring Boot; the database stores order state; users upload attachments.
 
-Môi trường triển khai có các thông tin:
+Deployment environment specifications:
 
-| Thành phần | Yêu cầu hoặc giới hạn |
+| Component | Requirement or Constraint |
 |---|---|
-| Docker host | Linux, 4 vCPU, RAM 8 GiB |
-| Ngân sách hệ thống | Dành khoảng 2 GiB cho OS, Docker daemon, monitoring và dự phòng vận hành |
-| Ứng dụng | Một API Spring Boot chạy Java 21 |
-| Database | PostgreSQL, dữ liệu hiện tại khoảng 50 GiB |
-| File upload | Dữ liệu đính kèm cần tồn tại sau khi recreate API container |
-| Truy cập | Người dùng đi qua reverse proxy HTTPS |
-| Network | Database không được truy cập trực tiếp từ client bên ngoài |
-| Image | Phải truy vết được source revision và image digest |
-| Bảo mật | Process ứng dụng chạy bằng user không đặc quyền; secret không ghi trong image |
-| Tài nguyên | Không để một container có thể sử dụng không giới hạn CPU hoặc memory trên host dùng chung |
-| Khôi phục | Database và file upload cần có backup theo chính sách của tổ chức |
+| Docker host | Linux, 4 vCPUs, 8 GiB RAM |
+| System budget | Reserve roughly 2 GiB for OS, Docker daemon, monitoring, and operational headroom |
+| Application | A Spring Boot API running on Java 21 |
+| Database | PostgreSQL, current dataset roughly 50 GiB |
+| File uploads | Uploaded attachments must survive API container recreation |
+| Access | Users connect through an HTTPS reverse proxy |
+| Network | Database must not be directly reachable from external clients |
+| Image | Must be traceable to source revision and image digest |
+| Security | Application process runs as an unprivileged user; secrets must not be stored in images |
+| Resources | No single container may consume unbounded CPU or memory on the shared host |
+| Recovery | Database and uploaded files must have backups per organizational policy |
 
-Bạn có thể giả định Docker Compose plugin và Docker Engine đã được cài trên host. Bạn chưa được cung cấp kết quả benchmark, vì vậy mọi resource limit ban đầu phải được xem là cấu hình khởi điểm và cần xác minh bằng đo đạc.
+You may assume the Docker Compose plugin and Docker Engine are installed on the host. No benchmark results have been provided yet, so all initial resource limits must be treated as starting baselines requiring measurement-based validation.
 
-## 3. Sơ đồ kiến trúc cần thiết kế
+## 3. Target Architecture Diagram
 
-Thiết kế tối thiểu gồm ba service:
+The minimum design includes three services:
 
 ~~~text
 Client
@@ -63,66 +63,66 @@ Persistent data:
   Uploads     -> named volume api_uploads
 ~~~
 
-Các nguyên tắc ban đầu:
+Initial principles:
 
-- Chỉ reverse proxy nhận traffic từ host hoặc ingress.
-- API chỉ nhận request từ reverse proxy và giao tiếp với database.
-- PostgreSQL chỉ tham gia network dữ liệu.
-- Database không publish port ra host.
-- Dữ liệu database và file upload không nằm trong writable layer của container.
-- Secret được cấp lúc runtime bằng cơ chế phù hợp.
-- Mỗi service có resource limit phù hợp với vai trò.
+- Only the reverse proxy receives traffic from the host or ingress.
+- The API accepts requests only from the reverse proxy and communicates with the database.
+- PostgreSQL participates only in the data network.
+- The database publishes no ports to the host.
+- Database data and uploaded files do not reside in container writable layers.
+- Secrets are supplied at runtime via an appropriate mechanism.
+- Each service has resource limits aligned with its role.
 
-Bạn có thể đề xuất kiến trúc khác nếu giải thích được cách nó đáp ứng toàn bộ yêu cầu.
+You may propose a different architecture if you explain how it satisfies every requirement.
 
-## 4. Phần A — Lựa chọn image
+## 4. Part A — Image Selection
 
-### 4.1. Nhiệm vụ
+### 4.1. Tasks
 
-Chọn image cho:
+Select images for:
 
-1. order-api.
+1. `order-api`.
 2. PostgreSQL.
 3. Reverse proxy.
 
-Với từng image, ghi rõ:
+For each image, specify:
 
-- Repository và tag dự kiến.
-- OS/architecture hoặc platform.
-- Runtime cần có.
-- Vì sao chọn base image đó.
-- Thành phần nào không cần đưa vào runtime image.
-- Cách pin image bằng digest trong môi trường phát hành.
-- Cách cập nhật bản vá mà không làm mất khả năng truy vết.
+- Proposed repository and tag.
+- OS/architecture or platform.
+- Required runtime.
+- Why that base image was chosen.
+- Components excluded from the runtime image.
+- How to pin images by digest in release environments.
+- How to apply security patches without losing traceability.
 
-### 4.2. Tiêu chí lựa chọn
+### 4.2. Selection Criteria
 
-Đối với API Java:
+For the Java API:
 
-- Dùng JRE runtime image nếu ứng dụng chỉ cần chạy JAR; không đưa Maven/JDK vào runtime stage nếu không cần.
-- Ưu tiên base image được bảo trì và có nguồn phát hành đáng tin cậy.
-- Chọn đúng Java major version và kiến trúc CPU.
-- Chạy bằng UID/GID không đặc quyền.
-- Dùng multi-stage build để tách compile/test khỏi runtime.
-- Không copy .env, private key, credential hoặc thư mục .git vào image.
+- Use a JRE runtime image if the app only runs a JAR; exclude Maven/JDK from the runtime stage unless required.
+- Prefer maintained base images from trusted publishers.
+- Match the exact Java major version and CPU architecture.
+- Run with an unprivileged UID/GID.
+- Use multi-stage builds to separate compile/test from runtime.
+- Do not copy `.env`, private keys, credentials, or `.git` directories into the image.
 
-Đối với PostgreSQL:
+For PostgreSQL:
 
-- Chọn major version đã được ứng dụng hỗ trợ.
-- Xác định chính sách cập nhật minor/patch release.
-- Dùng image chính thức hoặc nguồn đã được tổ chức phê duyệt.
-- Giữ data directory trong volume riêng.
-- Không dùng latest làm định danh phát hành.
+- Select a major version supported by the application.
+- Define a minor/patch release update policy.
+- Use the official image or an organization-approved source.
+- Store the data directory in a dedicated volume.
+- Never use `latest` as a release identifier.
 
-Đối với reverse proxy:
+For the reverse proxy:
 
-- Chọn image có hỗ trợ TLS, cấu hình route và logging cần thiết.
-- Giữ cấu hình ở file được quản lý hoặc image đã version hóa.
-- Chỉ mở cổng cần thiết.
+- Choose an image supporting TLS, routing configuration, and required logging.
+- Keep configuration in managed files or versioned images.
+- Expose only required ports.
 
-### 4.3. Ví dụ Dockerfile cho API
+### 4.3. Sample Dockerfile for the API
 
-Đoạn dưới minh họa multi-stage build. Đường dẫn JAR, phiên bản Maven và base image cần khớp với repository thực tế:
+The snippet below illustrates a multi-stage build. JAR paths, Maven version, and base images must match the actual repository:
 
 ~~~dockerfile
 FROM maven:3.9-eclipse-temurin-21 AS build
@@ -140,9 +140,9 @@ EXPOSE 8080
 ENTRYPOINT ["java", "-jar", "/app/app.jar"]
 ~~~
 
-Trong pipeline phát hành, thay tag base image bằng reference đã xác minh và pin digest. Bước test phải chạy trước build release hoặc được gắn với chính image digest sẽ phát hành. Không dùng build lại một image khác sau khi đã kiểm tra rồi mặc nhiên coi đó là cùng artifact.
+In release pipelines, replace base image tags with verified references pinned by digest. Tests must execute before the release build or against the exact image digest to be released. Do not rebuild a different image after testing and assume it is the same artifact.
 
-File .dockerignore tối thiểu cần xem xét:
+Minimum `.dockerignore` to consider:
 
 ~~~text
 .git
@@ -153,28 +153,28 @@ target
 secrets/
 ~~~
 
-Chỉ ignore các path mà Dockerfile không cần. Nếu dự án dùng Maven Wrapper, file .mvn và mvnw có thể cần được đưa vào build context.
+Ignore only paths the Dockerfile does not need. If the project uses the Maven Wrapper, `.mvn` and `mvnw` may need to stay in the build context.
 
-## 5. Phần B — Thiết kế network
+## 5. Part B — Network Design
 
-### 5.1. Nhiệm vụ
+### 5.1. Tasks
 
-Vẽ network topology và chỉ ra service nào tham gia từng network. Xác định:
+Draw a network topology and show which services join each network. Specify:
 
-- Host port nào được publish.
-- Port nào chỉ tồn tại trong network nội bộ.
-- Service nào có thể phân giải DNS tên service nào.
-- Database có thể nhận kết nối từ client bên ngoài hay không.
-- Traffic HTTPS kết thúc ở reverse proxy hay ở API.
+- Which host ports are published.
+- Which ports exist only on internal networks.
+- Which services can resolve which service DNS names.
+- Whether the database can accept connections from external clients.
+- Whether HTTPS traffic terminates at the reverse proxy or the API.
 
-### 5.2. Thiết kế khuyến nghị
+### 5.2. Recommended Design
 
-Tạo hai user-defined bridge network:
+Create two user-defined bridge networks:
 
-- edge: kết nối reverse proxy với API.
-- data: kết nối API với PostgreSQL, đặt internal: true nếu database network không cần truy cập ra ngoài.
+- `edge`: connects the reverse proxy to the API.
+- `data`: connects the API to PostgreSQL, configured with `internal: true` if the database network needs no outbound connectivity.
 
-Reverse proxy chỉ tham gia edge. API tham gia cả edge và data. PostgreSQL chỉ tham gia data.
+The reverse proxy joins only `edge`. The API joins both `edge` and `data`. PostgreSQL joins only `data`.
 
 ~~~text
                  Host / Ingress
@@ -198,102 +198,102 @@ Reverse proxy chỉ tham gia edge. API tham gia cả edge và data. PostgreSQL c
                  +-----------+
 ~~~
 
-API có thể truy cập database bằng DNS service name db trên network data. Client bên ngoài không có đường truy cập trực tiếp tới database nếu không publish port và firewall/host policy cũng không mở đường khác.
+The API reaches the database via DNS service name `db` on network `data`. External clients have no direct path to the database as long as no ports are published and host firewall/policies open no alternative paths.
 
-### 5.3. Cổng publish
+### 5.3. Published Ports
 
-Chỉ publish cổng reverse proxy theo topology thực tế. Ví dụ:
+Publish only the reverse proxy port per actual topology. For example:
 
 ~~~yaml
 ports:
   - "127.0.0.1:8443:443"
 ~~~
 
-Binding loopback phù hợp khi có ingress hoặc load balancer trên cùng host. Nếu client truy cập trực tiếp host, cần bind vào địa chỉ interface được phép và cấu hình firewall tương ứng. Không mặc định publish 8080:8080 cho API hoặc 5432:5432 cho PostgreSQL.
+Loopback binding suits setups with an ingress or load balancer on the same host. If clients connect directly to the host, bind to an authorized interface address and configure firewall rules accordingly. Do not publish `8080:8080` for the API or `5432:5432` for PostgreSQL by default.
 
-EXPOSE trong Dockerfile là metadata mô tả cổng ứng dụng; nó không tự publish port trên host.
+`EXPOSE` in a Dockerfile is metadata describing the application port; it does not automatically publish ports on the host.
 
-## 6. Phần C — Lựa chọn lưu trữ và quyền sở hữu dữ liệu
+## 6. Part C — Storage Selection and Data Ownership
 
-### 6.1. Nhiệm vụ
+### 6.1. Tasks
 
-Phân loại dữ liệu thành:
+Classify data into:
 
-- Dữ liệu cần tồn tại qua container recreate.
-- Dữ liệu tạm có thể tạo lại.
-- Cấu hình và secret.
-- Log và dữ liệu quan sát.
+- Data that must survive container recreation.
+- Temporary regenerable data.
+- Configuration and secrets.
+- Logs and observability data.
 
-Với mỗi nhóm, chọn writable layer, named volume, bind mount, tmpfs hoặc hệ thống lưu trữ bên ngoài; giải thích lý do.
+For each group, select writable layer, named volume, bind mount, `tmpfs`, or external storage, and explain why.
 
-### 6.2. Thiết kế khuyến nghị
+### 6.2. Recommended Design
 
-| Dữ liệu | Nơi lưu | Lý do |
+| Data | Storage Location | Rationale |
 |---|---|---|
-| PostgreSQL data directory | Named volume db_data | Tách dữ liệu khỏi lifecycle container |
-| File upload | Named volume api_uploads | Giữ file khi API container được thay thế |
-| Cấu hình proxy | Bind mount read-only hoặc image cấu hình riêng | Dễ quản lý phiên bản và giới hạn ghi |
-| Database password | Runtime secret | Không bake vào image hoặc commit vào Git |
-| Temporary files | tmpfs hoặc thư mục tạm trong container | Không cần giữ lâu dài |
-| Application logs | stdout/stderr và logging driver | Dễ thu thập, rotate và giám sát |
+| PostgreSQL data directory | Named volume `db_data` | Decouples data from container lifecycle |
+| Uploaded files | Named volume `api_uploads` | Preserves files when API container is replaced |
+| Proxy configuration | Read-only bind mount or dedicated config image | Easy version control and prevents writes |
+| Database password | Runtime secret | Never baked into images or committed to Git |
+| Temporary files | `tmpfs` or container temp directory | Does not require long-term retention |
+| Application logs | `stdout`/`stderr` and logging driver | Easy collection, rotation, and monitoring |
 
-Không đặt database data trong writable layer. Không dùng anonymous volume cho dữ liệu quan trọng nếu cần quản lý lifecycle rõ ràng.
+Never place database data in the writable layer. Do not use anonymous volumes for important data when explicit lifecycle management is required.
 
-### 6.3. Quyền sở hữu
+### 6.3. Ownership
 
-API image chạy bằng UID/GID 10001:10001 trong ví dụ. Volume upload phải cho phép identity đó đọc/ghi đúng thư mục cần thiết. PostgreSQL image có user riêng; không chown volume database bằng UID của API.
+In the example, the API image runs as UID/GID `10001:10001`. The upload volume must allow that identity to read/write the required directory. The PostgreSQL image uses its own user; never `chown` the database volume to the API's UID.
 
-Trên Linux host, quyền truy cập được kiểm tra bằng UID/GID số, mode bits, ACL và các policy như SELinux. Username trong container không tự động khớp username host.
+On Linux hosts, access permissions are enforced by numeric UID/GID, mode bits, ACLs, and policies such as SELinux. Container usernames do not automatically match host usernames.
 
-Với named volume mới, kiểm tra ownership thực tế sau lần khởi tạo đầu tiên. Với volume đã tồn tại, Dockerfile thay đổi không tự sửa metadata của volume đó.
+For new named volumes, verify actual ownership after initial creation. For pre-existing volumes, changes to the Dockerfile do not automatically alter existing volume metadata.
 
-### 6.4. Backup và khôi phục
+### 6.4. Backup and Recovery
 
-Thiết kế cần ghi rõ:
+The design must specify:
 
-- Công cụ backup native của PostgreSQL hoặc phương án physical backup phù hợp.
-- Cách backup file upload.
-- Cơ chế đảm bảo consistency giữa database metadata và file upload.
-- Nơi lưu backup độc lập với Docker host.
-- Retention, encryption, checksum và người chịu trách nhiệm.
-- Restore test và thứ tự khôi phục.
+- PostgreSQL native backup tools or an appropriate physical backup approach.
+- How uploaded files are backed up.
+- How consistency between database metadata and uploaded files is maintained.
+- An independent backup storage location off the Docker host.
+- Retention, encryption, checksums, and designated owners.
+- Restore testing and restoration sequence.
 
-Nếu database lưu metadata tham chiếu file upload, backup database và upload phải có điểm nhất quán chung hoặc có quy trình đối soát. Hai bản backup được tạo ở hai thời điểm khác nhau có thể làm metadata tham chiếu tới file không có trong bản sao.
+If the database stores metadata referencing uploaded files, database backups and upload backups must share a consistent point-in-time or reconciliation procedure. Two backups taken at different timestamps can leave database metadata referencing files missing from the upload snapshot.
 
-## 7. Phần D — Giới hạn tài nguyên
+## 7. Part D — Resource Limits
 
-### 7.1. Nhiệm vụ
+### 7.1. Tasks
 
-Đề xuất CPU, memory và PID limit cho từng service. Tổng ngân sách cần để lại headroom cho OS, Docker daemon, monitoring, page cache và các tác vụ vận hành.
+Propose CPU, memory, and PID limits for each service. The total budget must preserve headroom for the OS, Docker daemon, monitoring, page cache, and operational tasks.
 
-### 7.2. Ngân sách host
+### 7.2. Host Budget
 
-Host có 4 vCPU và 8 GiB RAM. Giả định khoảng 2 GiB dành cho OS, daemon, monitoring và dự phòng cơ bản. Phần còn lại là ngân sách tối đa tham khảo cho workload; không nên cấp hết phần đó dưới dạng hard limit nếu còn workload khác.
+The host has 4 vCPUs and 8 GiB RAM. Assume roughly 2 GiB is reserved for the OS, daemon, monitoring, and baseline overhead. The remainder is the maximum reference budget for workloads; avoid allocating all of it as hard limits if other workloads may run.
 
-Một cấu hình khởi điểm có thể là:
+A starting configuration could be:
 
-| Service | CPU limit khởi điểm | Memory limit khởi điểm | PID limit khởi điểm |
+| Service | Starting CPU Limit | Starting Memory Limit | Starting PID Limit |
 |---|---:|---:|---:|
-| Reverse proxy | 0,25 CPU | 256 MiB | 64 |
-| Order API | 1 CPU | 1,5 GiB | 128 |
-| PostgreSQL | 1,5 CPU | 2,5 GiB | 256 |
-| Tổng | 2,75 CPU | 4,25 GiB | 448 |
+| Reverse proxy | 0.25 CPU | 256 MiB | 64 |
+| Order API | 1 CPU | 1.5 GiB | 128 |
+| PostgreSQL | 1.5 CPU | 2.5 GiB | 256 |
+| Total | 2.75 CPU | 4.25 GiB | 448 |
 
-Các con số này là giả định để bắt đầu đánh giá, không phải sizing production đã được chứng minh. Cần benchmark, theo dõi peak memory, CPU throttling, số thread/process, connection count và database cache để điều chỉnh.
+These figures are initial assumptions to begin evaluation, not proven production sizing. Benchmark and monitor peak memory, CPU throttling, thread/process counts, connection counts, and database caching to tune them.
 
-### 7.3. Ý nghĩa giới hạn
+### 7.3. Meaning of Limits
 
-- cpus: giới hạn lượng CPU time tương đương số CPU được phép dùng; không phải CPU reservation.
-- mem_limit hoặc memory limit tương ứng: giới hạn cứng; vượt ngưỡng có thể kích hoạt OOM kill.
-- pids_limit: giới hạn số process/task trong cgroup theo semantics của runtime/kernel.
-- CPU shares/weight: trọng số tương đối khi tranh chấp CPU, không tương đương hard quota.
-- Memory reservation: ngưỡng mềm/đảm bảo tương đối tùy runtime; không thay thế hard limit.
+- `cpus`: caps CPU time equivalent to the specified number of CPUs; not a CPU reservation.
+- `mem_limit` or corresponding memory limit: hard limit; exceeding it can trigger OOM kill.
+- `pids_limit`: caps process/task count in the cgroup per runtime/kernel semantics.
+- CPU shares/weight: relative weight during CPU contention, not equivalent to a hard quota.
+- Memory reservation: soft threshold/relative guarantee depending on runtime; does not replace hard limits.
 
-Không chọn memory limit chỉ bằng mức dùng trung bình. Cần tính startup peak, heap, native memory, thread stack, cache và số replica.
+Do not size memory limits solely around average usage. Account for startup peaks, heap, native memory, thread stacks, caches, and replica counts.
 
-## 8. Phần E — Hoàn thiện cấu hình Compose
+## 8. Part E — Finalizing the Compose Configuration
 
-Đây là cấu hình tham khảo để học viên phát triển. Các image reference phải được thay bằng artifact đã build/kiểm tra và tag/digest đã xác minh; secret file phải tồn tại; proxy config và healthcheck của API cần được chuẩn bị theo ứng dụng.
+This is a reference configuration for learners to refine. Image references must be replaced with built/tested artifacts pinned to verified tags/digests; secret files must exist; proxy configs and the API healthcheck must match the application.
 
 ~~~yaml
 services:
@@ -382,40 +382,40 @@ secrets:
     file: ./secrets/db_password.txt
 ~~~
 
-Các điểm cần hoàn thiện trước khi dùng:
+Items to finalize before use:
 
-- Thay image ví dụ bằng image API đã build và các image proxy/database đã kiểm tra; pin digest cho release.
-- Đảm bảo deploy/nginx.conf, deploy/tls và secret file tồn tại trong môi trường Compose.
-- /app/healthcheck phải là chương trình có trong API image và kiểm tra readiness thực sự. Nếu không có, thay bằng healthcheck phù hợp; không giữ một lệnh giả định.
-- Spring Boot cần hỗ trợ đọc cấu hình từ config tree. SPRING_CONFIG_IMPORT yêu cầu property file secret có tên khớp property spring.datasource.password.
-- Chứng thư TLS phải được cấp và rotate theo quy trình riêng.
-- Nếu host ingress không cùng máy, đổi host binding theo địa chỉ được phê duyệt và firewall policy.
-- Cần kiểm tra cấu hình Compose với phiên bản Docker Compose đang dùng; không giả định mọi thuộc tính resource được hỗ trợ giống nhau trên mọi runtime.
+- Replace example images with built API images and verified proxy/database images; pin digests for releases.
+- Ensure `deploy/nginx.conf`, `deploy/tls`, and the secret file exist in the Compose environment.
+- `/app/healthcheck` must be an actual program present inside the API image that checks true readiness. Otherwise, replace it with an appropriate healthcheck; never keep an assumed command.
+- Spring Boot must support reading configuration from a config tree. `SPRING_CONFIG_IMPORT` requires a secret property file matching `spring.datasource.password`.
+- TLS certificates must be provisioned and rotated through a separate lifecycle process.
+- If the ingress host is not the same machine, change the host binding to an approved interface and apply firewall rules.
+- Validate the Compose syntax against your installed Docker Compose version; do not assume all resource properties behave identically across all runtimes.
 
-Database không có ports mapping. API cũng không publish port trực tiếp ra host. API chỉ nhận traffic từ proxy qua network edge, và truy cập database qua network data.
+The database has no `ports` mapping. Nor does the API publish ports directly to the host. The API receives traffic solely from the proxy over the `edge` network and reaches the database over the `data` network.
 
-## 9. Phần F — Kiểm chứng thiết kế
+## 9. Part F — Design Verification
 
-Học viên phải đưa ra các lệnh hoặc bằng chứng tương đương để chứng minh thiết kế hoạt động.
+Learners must provide commands or equivalent evidence demonstrating the design works.
 
-### 9.1. Kiểm tra cấu hình
+### 9.1. Configuration Validation
 
 ~~~bash
 docker compose config
 ~~~
 
-Xác nhận image, volume, network, secret và resource limits được render đúng. Không chia sẻ output nguyên vẹn nếu chứa secret.
+Confirm images, volumes, networks, secrets, and resource limits render cleanly. Never share raw output if it contains secrets.
 
-### 9.2. Pull image và kiểm tra metadata
+### 9.2. Pulling Images and Checking Metadata
 
 ~~~bash
 docker compose pull
 docker image inspect registry.example.com/team/order-api:1.0
 ~~~
 
-Kiểm tra OS, architecture, digest, user, entrypoint, command và labels. Trong pipeline, ghi lại digest cụ thể.
+Verify OS, architecture, digest, user, entrypoint, command, and labels. In pipelines, record exact digests.
 
-### 9.3. Khởi chạy và kiểm tra trạng thái
+### 9.3. Starting and Checking Status
 
 ~~~bash
 docker compose up -d
@@ -423,9 +423,9 @@ docker compose ps
 docker compose logs --tail=100
 ~~~
 
-Xác nhận database healthy trước khi API nhận traffic. Kiểm tra healthcheck API và proxy.
+Verify the database is `healthy` before the API serves traffic. Check API and proxy healthchecks.
 
-### 9.4. Kiểm tra network và port
+### 9.4. Verifying Networks and Ports
 
 ~~~bash
 docker network ls
@@ -434,15 +434,15 @@ docker network inspect <project>_data
 docker port <proxy-container>
 ~~~
 
-Chứng minh:
+Demonstrate:
 
-- Host chỉ publish port của proxy.
-- API không có host port binding.
-- PostgreSQL không có host port binding.
-- API phân giải được db trong network data.
-- Container không thuộc network không thể truy cập endpoint nội bộ theo thiết kế.
+- The host publishes only the proxy port.
+- The API has no host port bindings.
+- PostgreSQL has no host port bindings.
+- The API resolves `db` on the `data` network.
+- Containers outside a network cannot reach internal endpoints per design.
 
-### 9.5. Kiểm tra volume
+### 9.5. Verifying Volumes
 
 ~~~bash
 docker volume ls
@@ -451,137 +451,137 @@ docker volume inspect <project>_api_uploads
 docker inspect --format '{{json .Mounts}}' <api-container>
 ~~~
 
-Tạo một file upload thử, recreate API container rồi xác nhận file vẫn tồn tại. Thực hiện trên dữ liệu test, không thao tác trực tiếp trên dữ liệu production.
+Create a test upload file, recreate the API container, and verify the file persists. Perform this on test data, never directly on production data.
 
-### 9.6. Kiểm tra resource
+### 9.6. Verifying Resources
 
 ~~~bash
 docker stats --no-stream
 docker inspect --format '{{.HostConfig.NanoCpus}} {{.HostConfig.Memory}} {{.HostConfig.PidsLimit}}' <api-container>
 ~~~
 
-Đối chiếu giá trị thực tế với cấu hình mong đợi. Sau đó chạy workload test và quan sát CPU throttling, memory peak, OOM events, PID usage và latency.
+Compare actual values against expected configuration. Then run load tests and monitor CPU throttling, peak memory, OOM events, PID usage, and latency.
 
-## 10. Yêu cầu sản phẩm cần nộp
+## 10. Deliverable Requirements
 
-Nộp một gói thiết kế gồm:
+Submit a design package containing:
 
-1. Bảng lựa chọn image cho proxy, API và database, kèm lý do và chiến lược pin digest.
-2. Sơ đồ network thể hiện service membership, cổng publish và đường truy cập database.
-3. Bảng phân loại dữ liệu, mount type, backup method và data owner.
-4. Bảng CPU, memory và PID limit cho từng service, kèm cách tính ngân sách.
-5. File Compose hoàn chỉnh hoặc cấu hình tương đương.
-6. Danh sách lệnh preflight và kiểm chứng sau khi chạy.
-7. Giải thích các giả định, rủi ro và phép đo còn cần thực hiện.
+1. An image selection table for proxy, API, and database, with rationale and digest-pinning strategy.
+2. A network diagram showing service membership, published ports, and database access paths.
+3. A table classifying data, mount types, backup methods, and data owners.
+4. A table of CPU, memory, and PID limits per service, with budget calculations.
+5. A complete Compose file or equivalent configuration.
+6. A list of preflight and post-deployment verification commands.
+7. An explanation of assumptions, risks, and remaining measurements needed.
 
-Không đưa password, private key hoặc secret thật vào bài nộp. Dùng giá trị giả lập và ghi rõ cách secret được cấp khi runtime.
+Never include real passwords, private keys, or actual secrets in submissions. Use mock values and explain how secrets are injected at runtime.
 
-## 11. Tiêu chí chấp nhận
+## 11. Acceptance Criteria
 
-Thiết kế được xem là đạt khi:
+The design is considered passing when:
 
-- Image phù hợp với runtime và platform, không dùng latest làm định danh release.
-- API chạy bằng user không đặc quyền.
-- Image có thể truy vết tới source revision và digest.
-- Chỉ reverse proxy publish port theo phạm vi được yêu cầu.
-- Database không publish trực tiếp ra host.
-- Network phân tách được traffic edge và data.
-- Database data và uploads nằm trong storage bền vững.
-- Secret không được bake vào image hoặc ghi thẳng vào repository.
-- Resource limits được đặt cho từng service và tổng ngân sách có headroom.
-- Có health check và dependency readiness phù hợp.
-- Có kế hoạch backup/restore cho database và file upload.
-- Có lệnh hoặc bằng chứng xác minh port, mounts và resource limits sau triển khai.
+- Images match runtime and platform, and never use `latest` as a release identifier.
+- The API runs as an unprivileged user.
+- Images are traceable to source revisions and digests.
+- Only the reverse proxy publishes ports within the requested scope.
+- The database is not published directly to the host.
+- Networks separate `edge` and `data` traffic.
+- Database data and uploads reside in persistent storage.
+- Secrets are not baked into images or committed directly to repositories.
+- Resource limits are set per service and the total budget preserves headroom.
+- Health checks and dependency readiness are properly configured.
+- Backup/restore plans exist for both database and uploaded files.
+- Commands or evidence exist to verify ports, mounts, and resource limits post-deployment.
 
-## 12. Rubric chấm điểm
+## 12. Grading Rubric
 
-| Hạng mục | Điểm | Bằng chứng cần có |
+| Category | Points | Required Evidence |
 |---|---:|---|
-| Image và runtime | 20 | Base image phù hợp, multi-stage, non-root, digest và metadata |
-| Network | 20 | Phân tách edge/data, chỉ publish proxy, database không lộ |
-| Storage và ownership | 20 | Named volume phù hợp, quyền đúng, backup/restore và retention |
-| Resource limits | 20 | CPU, memory, PID có cơ sở và tổng ngân sách hợp lý |
-| Kiểm chứng và giải thích | 20 | Compose config, inspect, health, stats, trade-off và rủi ro |
-| **Tổng** | **100** | |
+| Image and runtime | 20 | Suitable base image, multi-stage, non-root, digests, and metadata |
+| Network | 20 | `edge`/`data` segmentation, only proxy published, database unexposed |
+| Storage and ownership | 20 | Suitable named volumes, proper permissions, backup/restore, and retention |
+| Resource limits | 20 | Justified CPU, memory, PIDs and sensible total budget |
+| Verification and explanation | 20 | `compose config`, `inspect`, health, `stats`, trade-offs, and risks |
+| **Total** | **100** | |
 
-Gợi ý mức đánh giá:
+Suggested scoring tiers:
 
-- **90–100:** Thiết kế nhất quán, kiểm chứng được, giải thích rõ trade-off và có kế hoạch vận hành.
-- **75–89:** Đáp ứng yêu cầu chính, còn thiếu một số bằng chứng hoặc chi tiết tối ưu.
-- **60–74:** Chạy được ở mức cơ bản nhưng còn điểm yếu về network, storage, resource hoặc kiểm chứng.
-- **Dưới 60:** Thiếu một hay nhiều yêu cầu cốt lõi hoặc thiết kế có rủi ro vận hành rõ rệt.
+- **90–100:** Consistent, verifiable design with clear trade-off explanations and operational planning.
+- **75–89:** Meets primary requirements; lacks some verification details or optimization explanations.
+- **60–74:** Runs at a basic level but has gaps in networking, storage, resource limits, or verification.
+- **Below 60:** Misses one or more core requirements or introduces significant operational risk.
 
-## 13. Câu hỏi phân tích sau khi hoàn thành
+## 13. Post-Completion Analysis Questions
 
-1. Nếu API chuyển từ Java 21 sang Java 25, những lớp nào của image cần thay đổi và cần kiểm thử lại điều gì?
-2. Vì sao database không nên publish port chỉ để tiện debug? Có thể truy cập database an toàn từ môi trường quản trị bằng cách nào?
-3. Nếu API được scale thành ba replica, named volume local cho uploads còn phù hợp không? Khi nào cần object storage hoặc shared storage?
-4. Nếu database container bị recreate, điều gì bảo đảm dữ liệu vẫn tồn tại?
-5. Nếu memory limit API giảm từ 1,5 GiB xuống 512 MiB, cần quan sát những chỉ số nào để quyết định có phù hợp?
-6. CPU quota khác CPU shares/weight ở điểm nào?
-7. Nếu container bị OOMKilled, cần kiểm tra log, inspect và cgroup metrics nào?
-8. Vì sao docker compose down -v có thể nguy hiểm với dữ liệu database?
-9. Nếu host chỉ có 2 vCPU và 4 GiB RAM, bạn sẽ điều chỉnh topology hoặc resource budget ra sao?
-10. Nếu reverse proxy và API cùng nằm trong một network bridge, rủi ro và trade-off là gì?
+1. If the API upgrades from Java 21 to Java 25, which image layers change and what must be retested?
+2. Why should the database not publish ports merely for debugging convenience? How can administrators safely access the database?
+3. If the API scales to three replicas, are local named volumes still suitable for uploads? When are object storage or shared storage required?
+4. When the database container is recreated, what ensures data persists?
+5. If the API memory limit drops from 1.5 GiB to 512 MiB, which metrics should be monitored to decide if it is viable?
+6. How does CPU quota differ from CPU shares/weight?
+7. If a container is `OOMKilled`, which logs, `inspect` fields, and cgroup metrics should be examined?
+8. Why can `docker compose down -v` be dangerous for database data?
+9. If the host had only 2 vCPUs and 4 GiB RAM, how would you adjust the topology or resource budget?
+10. If the reverse proxy and API shared a single bridge network alongside the database, what are the risks and trade-offs?
 
-## 14. Tình huống mở rộng
+## 14. Extended Scenarios
 
-### Tình huống A — API cần scale ngang
+### Scenario A — API Needs Horizontal Scaling
 
-Lưu lượng tăng và cần chạy ba API replica. Đánh giá:
+Traffic rises and three API replicas are needed. Evaluate:
 
-- Cách reverse proxy cân bằng tải.
-- API có stateless thực sự không.
-- Session được lưu ở đâu.
-- Upload có cần truy cập chung giữa các replica không.
-- Database connection pool và tổng số connection.
-- Tổng CPU/memory budget sau khi nhân số replica.
+- How the reverse proxy load-balances requests.
+- Whether the API is truly stateless.
+- Where user sessions are stored.
+- Whether uploads need shared access across replicas.
+- Database connection pools and total connection counts.
+- Total CPU/memory budget multiplied across replicas.
 
-Nếu uploads nằm trong local named volume của từng container, file do replica A ghi có thể không có trên replica B. Đề xuất object storage hoặc shared storage phù hợp và giải thích consistency.
+If uploads reside in a container-local named volume, a file written by replica A may be unavailable to replica B. Propose suitable object storage or shared storage and explain consistency guarantees.
 
-### Tình huống B — Database tăng trưởng nhanh
+### Scenario B — Rapid Database Growth
 
-Dữ liệu tăng từ 50 GiB lên 300 GiB. Đánh giá:
+Data grows from 50 GiB to 300 GiB. Evaluate:
 
-- Dung lượng filesystem và quota.
-- IOPS/throughput và latency.
-- Backup window và thời gian restore.
-- Snapshot/replication.
-- Retention và chi phí lưu trữ.
-- Kế hoạch migration sang storage phù hợp.
+- Filesystem capacity and quotas.
+- IOPS/throughput and latency.
+- Backup windows and restore durations.
+- Snapshots/replication.
+- Retention and storage costs.
+- Migration plan to appropriate storage.
 
-Không chỉ tăng memory limit để giải quyết vấn đề dung lượng disk.
+Do not try to solve disk capacity limits merely by increasing memory limits.
 
-### Tình huống C — Host thiếu memory
+### Scenario C — Host Memory Exhaustion
 
-Host bắt đầu có OOM events khi API và database cùng chịu tải. Thu thập:
+The host begins experiencing OOM events when API and database are under simultaneous load. Collect:
 
-- docker stats.
-- Container state và OOMKilled.
-- Memory current/max trong cgroup.
-- JVM heap và native memory.
+- `docker stats`.
+- Container state and `OOMKilled`.
+- `memory.current`/`memory.max` in cgroups.
+- JVM heap and native memory.
 - PostgreSQL shared buffers/cache.
-- Tổng memory của các service và host.
+- Total memory across services and host.
 
-Đề xuất điều chỉnh theo bằng chứng đo được, không tăng limit vượt RAM vật lý mà không đánh giá overcommit.
+Propose evidence-based adjustments; never raise limits beyond physical RAM without evaluating overcommit.
 
-### Tình huống D — Khôi phục sau khi xóa nhầm volume
+### Scenario D — Recovering from Accidental Volume Deletion
 
-Volume database bị xóa nhưng backup còn tồn tại. Lập kế hoạch:
+The database volume is deleted while backups still exist. Plan:
 
-1. Xác định backup ID, thời điểm và database version.
-2. Xác minh checksum và encryption key.
-3. Tạo volume mới.
-4. Restore theo phương pháp native.
-5. Kiểm tra consistency và dữ liệu nghiệp vụ.
-6. Khôi phục kết nối ứng dụng trong môi trường cô lập.
-7. Chuyển traffic sau khi xác nhận.
+1. Identify backup ID, timestamp, and database version.
+2. Verify checksums and encryption keys.
+3. Create a new volume.
+4. Restore using the native method.
+5. Validate consistency and business data.
+6. Reconnect the application in an isolated environment.
+7. Shift traffic after confirmation.
 
-Ghi rõ RPO/RTO thực tế và dữ liệu có thể mất.
+State realistic RPO/RTO and potential data loss.
 
-## 15. Mẫu báo cáo quyết định thiết kế
+## 15. Design Decision Report Template
 
-Học viên có thể dùng cấu trúc sau:
+Learners may use the following structure:
 
 ~~~text
 Application:
@@ -623,21 +623,21 @@ Risks and assumptions:
 Next measurements:
 ~~~
 
-## 16. Tự đánh giá trước khi nộp
+## 16. Pre-Submission Self-Check
 
-Trước khi nộp, tự trả lời:
+Before submitting, ask yourself:
 
-- Tôi có giải thích được vì sao chọn từng image không?
-- Tôi có thể chỉ ra chính xác port nào mở trên host không?
-- Database có đường truy cập trực tiếp từ client bên ngoài không?
-- Nếu xóa/recreate API container, upload có còn không?
-- Nếu database container bị thay thế, dữ liệu có còn trong volume không?
-- Tôi có biết ai chịu trách nhiệm dữ liệu và cách restore không?
-- Tổng resource limit có phù hợp host và có headroom không?
-- Tôi có kiểm tra cấu hình thực tế sau khi Compose render không?
-- Tôi có bằng chứng runtime khớp với thiết kế không?
-- Tôi có thể giải thích trade-off và những điều cần benchmark tiếp không?
+- Can I explain why each image was selected?
+- Can I point to the exact ports exposed on the host?
+- Does the database have any direct access path from external clients?
+- If the API container is removed/recreated, do uploads persist?
+- If the database container is replaced, does data remain in the volume?
+- Do I know who owns the data and how to restore it?
+- Do total resource limits fit the host with headroom?
+- Did I inspect the actual rendered Compose configuration?
+- Do I have runtime evidence matching the design?
+- Can I explain trade-offs and what needs benchmarking next?
 
-## Kết luận
+## Conclusion
 
-Bài đánh giá yêu cầu người học đưa ra một thiết kế container có thể giải thích và kiểm chứng từ image đến runtime. Image cần đúng runtime, platform và có digest truy vết; network cần giới hạn đường truy cập và không công bố database; volume phải giữ dữ liệu qua vòng đời container, có ownership và backup rõ ràng; CPU, memory và PID limits phải dựa trên ngân sách host cùng phép đo thực tế. Một thiết kế tốt không chỉ khởi chạy thành công mà còn có thể được kiểm tra, cập nhật, phục hồi và mở rộng mà không làm mất dữ liệu hoặc cấp quyền vượt nhu cầu.
+This assessment requires producing a container design that is explainable and verifiable from image to runtime. Images must match runtime and platform with traceable digests; networks must restrict access paths and keep the database unexposed; volumes must persist data across container lifecycles with clear ownership and backups; and CPU, memory, and PID limits must align with host budgets and real measurements. A solid design does not merely start cleanly—it can also be inspected, updated, restored, and scaled without losing data or granting excessive privileges.

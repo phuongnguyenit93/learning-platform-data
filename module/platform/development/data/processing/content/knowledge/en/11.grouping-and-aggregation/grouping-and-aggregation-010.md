@@ -1,124 +1,124 @@
-# Tổng hợp trên tập rỗng và giá trị thiếu
+# Aggregating Over Empty Sets and Missing Values
 
-Trong pipeline **DATA_PROCESSING**, các phép nhóm và tổng hợp như `count`, `sum`, `average`, `min` và `max` thường tạo ra báo cáo doanh thu, số lượng giao dịch, giá trị đo cảm biến hay thống kê theo cửa sổ thời gian. Nhưng kết quả sẽ có ý nghĩa rất khác nhau giữa các tình huống **không có bản ghi**, **có bản ghi nhưng giá trị cần tính bị thiếu**, và **có bản ghi với giá trị thực sự bằng 0**.
+In **DATA_PROCESSING** pipelines, grouping and aggregation operations such as `count`, `sum`, `average`, `min`, and `max` commonly generate revenue reports, transaction counts, sensor measurements, or time-windowed statistics. Yet the meaning of the result differs dramatically across **having no records**, **having records whose target value is missing**, and **having records whose value is genuinely 0**.
 
-Ví dụ, báo cáo doanh thu của một khu vực hiển thị **0 đồng** có thể nghĩa là khu vực đó không bán được hàng. Nhưng nếu hệ thống chưa nhận được dữ liệu hoặc toàn bộ số tiền đều `null`, con số 0 lại là một khẳng định không có căn cứ. Vấn đề này xuất hiện ở mọi giai đoạn của pipeline: sau chuẩn hóa và lọc, sau khi tách bản ghi thành nhiều phần tử, khi join với nguồn khác, khi gom nhóm trong Java Collections/Stream API, và khi tổng hợp các partition batch, streaming hoặc xử lý phân tán.
+For instance, a regional revenue report displaying **0 VND** might mean that the region recorded no sales. However, if the system has not received data yet or every amount is `null`, reporting 0 is an unfounded claim. This issue surfaces at every stage of a pipeline: after normalization and filtering, after exploding records into multiple elements, during joins with external sources, when grouping with Java Collections/Stream API, and when merging batch partitions, streaming windows, or distributed workers.
 
-Bài thuộc chương **Nhóm và tổng hợp** này hướng dẫn cách xác định ý nghĩa của kết quả trên tập rỗng và dữ liệu thiếu, triển khai đúng bằng Java, phân biệt với SQL, giới hạn trạng thái/tài nguyên và kiểm chứng rằng pipeline không âm thầm biến “chưa biết” thành “bằng không”.
+This lesson in the **Grouping and Aggregation** chapter explains how to define semantics for empty sets and missing data, implement them cleanly in Java, contrast them with SQL, bound state/resources, and verify that the pipeline never silently turns “unknown” into “zero”.
 
-## 1. Bốn tình huống phải phân biệt
+## 1. Four Scenarios That Must Be Distinguished
 
-Giả sử cần tính tổng tiền `amount` theo `region`. Hãy xét bốn trường hợp:
+Suppose we need total `amount` by `region`. Consider four cases:
 
-| Khu vực | Bản ghi trong nhóm | Giá trị `amount` | Tình trạng |
+| Region | Records in group | `amount` values | Status |
 |---|---:|---|---|
-| VN | 3 | `100, null, 50` | Có giá trị hợp lệ **và** giá trị thiếu |
-| SG | 1 | `null` | Có bản ghi nhưng **mọi amount đều thiếu** |
-| JP | 1 | `0` | Có **giá trị 0 hợp lệ** |
-| TH | 0 | Không có bản ghi | **Nhóm không tồn tại** trong đầu vào quan sát |
+| VN | 3 | `100, null, 50` | Has valid values **and** missing values |
+| SG | 1 | `null` | Has records, yet **every amount is missing** |
+| JP | 1 | `0` | Has a **valid value of 0** |
+| TH | 0 | No records | **Group does not exist** in observed input |
 
-Nếu cộng những số đã biết:
+If we sum the known numbers:
 
-- VN có tổng **150** trên **2** giá trị hợp lệ; bản ghi thứ ba vẫn thiếu `amount`.
-- SG chưa có số tiền nào đủ điều kiện để tính tổng có ý nghĩa theo dữ liệu thực tế.
-- JP có tổng **0**, vì đã quan sát một giá trị 0 hợp lệ.
-- TH không có bản ghi; `groupingBy` trên dữ liệu thô sẽ không tự tạo nhóm TH.
+- VN sums to **150** across **2** valid values; the third record is still missing `amount`.
+- SG has no eligible amounts to compute a meaningful sum from actual data.
+- JP sums to **0**, because one valid value of 0 was observed.
+- TH has no records; `groupingBy` on raw data will not automatically create a TH group.
 
-Một giá trị `sum=0` nếu đứng một mình không phân biệt được ba trường hợp sau cùng. Để kết quả có thể kiểm toán, nên giữ **số bản ghi trong nhóm**, **số giá trị hợp lệ** và **số giá trị thiếu** cùng số tổng.
+A bare `sum=0` cannot distinguish the last three cases on its own. To keep results auditable, store **group record count**, **valid value count**, and **missing value count** alongside the sum.
 
-### Bảng phân loại kết quả
+### Result Classification Table
 
-| Trạng thái nhóm | `rowCount` | `knownCount` | `missingCount` | Ý nghĩa |
+| Group status | `rowCount` | `knownCount` | `missingCount` | Meaning |
 |---|---:|---:|---:|---|
-| `NO_ROWS` | 0 | 0 | 0 | Không có bản ghi thuộc nhóm trong phạm vi dữ liệu đã quan sát |
-| `ALL_MISSING` | > 0 | 0 | Bằng `rowCount` | Có bản ghi, nhưng trường cần tổng hợp chưa có giá trị |
-| `PARTIAL_MISSING` | > 0 | > 0 | > 0 | Có một phần giá trị hợp lệ, kết quả cộng được mới là **tổng phần đã biết** |
-| `COMPLETE` | > 0 | Bằng `rowCount` | 0 | Mọi bản ghi trong nhóm có giá trị hợp lệ, có thể báo tổng theo phạm vi đã cam kết |
+| `NO_ROWS` | 0 | 0 | 0 | No records belonging to the group within observed data scope |
+| `ALL_MISSING` | > 0 | 0 | Equal to `rowCount` | Records exist, yet the aggregated field has no populated values |
+| `PARTIAL_MISSING` | > 0 | > 0 | > 0 | Partial valid values exist; the sum is only the **known partial sum** |
+| `COMPLETE` | > 0 | Equal to `rowCount` | 0 | Every record in the group has a valid value; total can be reported for the committed scope |
 
-Bảng này giả định mỗi bản ghi được xét có đúng một trường số tiền và đã phân loại các lỗi kiểu dữ liệu ở bước validation. Nếu bản ghi bị reject, hoặc bị lọc trước khi nhóm, phải đo thêm các chỉ số tương ứng; không thể dùng `rowCount` sau lọc để kết luận rằng nguồn gốc không có dữ liệu.
+This table assumes each examined record has one amount field and type errors were already separated during validation. If records were rejected or filtered prior to grouping, track those counts too; you cannot use post-filter `rowCount` to claim the original source had no data.
 
-## 2. Tổng hợp trên tập rỗng theo toán học
+## 2. Mathematical Aggregation Over Empty Sets
 
-Một phép tổng hợp thường áp dụng toán tử lên nhiều phần tử. Một số phép có **phần tử đơn vị** (*identity*), một số phép không có giá trị hiển nhiên trên tập rỗng.
+An aggregation applies an operator across multiple elements. Some operations have an **identity element**, whereas others have no natural value on an empty set.
 
-| Phép tổng hợp | Tập có dữ liệu | Tập rỗng: kết quả toán học/kiểu trả về |
+| Aggregation | Non-empty set | Empty set: mathematical result / return type |
 |---|---|---|
-| Đếm phần tử `count` | Số phần tử | **0** |
-| Tổng `sum` | Cộng tất cả số | **0** nếu định nghĩa tổng rỗng bằng phần tử đơn vị của phép cộng |
-| Tích `product` | Nhân tất cả số | **1** nếu định nghĩa tích rỗng bằng phần tử đơn vị của phép nhân |
-| Trung bình `average` | Tổng / số phần tử | **Không xác định** vì mẫu số bằng 0 |
-| Nhỏ nhất `min` | Phần tử bé nhất | **Không có giá trị**, trừ khi miền bài toán định nghĩa sentinel đặc biệt |
-| Lớn nhất `max` | Phần tử lớn nhất | **Không có giá trị**, trừ khi miền bài toán định nghĩa sentinel đặc biệt |
-| Trung vị `median` | Giá trị giữa sau khi sắp xếp | **Không xác định** khi không có phần tử |
-| Tỷ lệ `numerator / denominator` | Thương hai đại lượng | **Không xác định** khi mẫu số bằng 0, trừ khi quy tắc nghiệp vụ ghi rõ cách công bố |
+| Element count `count` | Number of elements | **0** |
+| Sum `sum` | Sum of all numbers | **0** if empty sum is defined by the additive identity |
+| Product `product` | Product of all numbers | **1** if empty product is defined by the multiplicative identity |
+| Average `average` | Sum / count | **Undefined** because denominator is 0 |
+| Minimum `min` | Smallest element | **No value**, unless the problem domain defines a special sentinel |
+| Maximum `max` | Largest element | **No value**, unless the problem domain defines a special sentinel |
+| Median `median` | Middle value after sorting | **Undefined** with zero elements |
+| Ratio `numerator / denominator` | Quotient of two quantities | **Undefined** when denominator is 0, unless business rules specify publication handling |
 
-Với phép cộng:
+For addition:
 
 ~~~text
 sum([])               = 0
 sum([100, 50])        = 150
 sum([0])              = 0
 count([])             = 0
-average([])           = không xác định (không thể chia cho 0)
+average([])           = undefined (cannot divide by 0)
 ~~~
 
-**Phân biệt hai tầng:**
+**Distinguish two layers:**
 
-1. Ở tầng **thuật toán**, giá trị đơn vị `0` giúp cộng các phần dữ liệu, kể cả khi một partition không có phần tử.
-2. Ở tầng **báo cáo nghiệp vụ**, “0 giao dịch đã quan sát” không nhất thiết chứng minh “doanh thu thực tế bằng 0”, đặc biệt khi nguồn chưa hoàn tất hoặc dữ liệu đang thiếu.
+1. At the **algorithmic** layer, the identity value `0` lets you combine slices even when one partition has zero elements.
+2. At the **business reporting** layer, “0 observed transactions” does not prove “actual revenue is 0”, especially when sources are incomplete or data is missing.
 
-Vì vậy một accumulator có thể bắt đầu bằng tổng `0`, nhưng đầu ra nên lưu cả **trạng thái đủ dữ liệu** và **phạm vi quan sát**, thay vì luôn công bố 0 như kết quả cuối cùng.
+Therefore, an accumulator can start with sum `0`, while outputs should retain **data completeness status** and **observation scope** instead of blindly publishing 0 as a final answer.
 
-### Vì sao identity quan trọng trong hệ phân tán?
+### Why Does Identity Matter in Distributed Systems?
 
-Một phép tổng hợp hỗ trợ chia nhỏ/ghép lại hiệu quả thường có phép kết hợp thỏa tính kết hợp và phần tử đơn vị, tức cấu trúc dạng *monoid*. Với cộng các số nguyên không tràn:
+An aggregation that supports efficient splitting and re-merging usually relies on an associative combine operation with an identity element—a *monoid* structure. For non-overflowing integer addition:
 
 ~~~text
 (A + B) + C = A + (B + C)
 A + 0 = 0 + A = A
 ~~~
 
-Khi một partition không có bản ghi, tổng cục bộ 0 vẫn ghép được với các tổng khác mà không làm thay đổi số học. Tuy nhiên **thông tin partition đó có dữ liệu hay không không được suy ra chỉ từ tổng 0**; phải chuyển cả các bộ đếm hoặc metadata cần thiết.
+When a partition has zero records, a local sum of 0 merges cleanly with other sums without altering arithmetic. Still, **whether that partition had any data cannot be inferred from sum 0 alone**; carry counts or metadata as well.
 
-## 3. “Thiếu dữ liệu” bao gồm những trường hợp nào?
+## 3. What Counts as “Missing Data”?
 
-Dữ liệu thiếu không chỉ là Java `null`:
+Missing data is more than just Java `null`:
 
-| Trường hợp | Ví dụ | Cách hiểu có thể đúng |
+| Case | Example | Possible right interpretation |
 |---|---|---|
-| Trường vắng mặt | JSON `{"id":"E1"}` không có `amount` | Schema không cung cấp số tiền |
-| Trường explicit null | JSON `{"id":"E1","amount":null}` | Giá trị chưa biết hoặc được xóa theo giao ước |
-| Chuỗi rỗng | CSV có ô tiền trống hoặc `""` | Có thể biểu diễn thiếu theo đặc tả CSV, hoặc là dữ liệu không hợp lệ |
-| Sai kiểu | `{"amount":"abc"}` | Lỗi parse/validation, không phải số 0 |
-| Giá trị không hợp lệ | `amount=-10` khi hợp đồng chỉ cho không âm | Cần phân loại lỗi nghiệp vụ/schema |
-| Bản ghi hoàn toàn không đến | Một file/sự kiện cần có nhưng chưa được nhận | Không thể phát hiện chỉ bằng duyệt các bản ghi đang có |
-| Join không tìm được dữ liệu | `LEFT JOIN` không có bản tham chiếu | Thiếu phía join, khác với giá trị tham chiếu thật sự null |
-| Giá trị số thực đặc biệt | `NaN`, `+Infinity` khi xử lý số thực | Cần chính sách loại, cách ly hoặc xử lý riêng |
+| Absent field | JSON `{"id":"E1"}` without `amount` | Schema did not supply an amount |
+| Explicit null | JSON `{"id":"E1","amount":null}` | Value unknown or cleared per convention |
+| Empty string | CSV with blank cell or `""` | May represent missing per CSV spec, or invalid data |
+| Wrong type | `{"amount":"abc"}` | Parse/validation error, not the number 0 |
+| Invalid value | `amount=-10` when contract requires non-negative | Requires business/schema error classification |
+| Entire record never arrived | Expected file/event not yet received | Cannot be detected merely by scanning present records |
+| Unmatched join | `LEFT JOIN` finds no reference row | Missing on the join side, distinct from a real null reference attribute |
+| Special floating-point values | `NaN`, `+Infinity` in float processing | Needs policy to drop, quarantine, or handle separately |
 
-Quyết định chuẩn hóa phải được đưa ra ở biên nguồn. Đừng tự động viết `null → 0` cho `amount` nếu 0 là một giá trị hợp lệ khác về mặt nghiệp vụ. Tương tự, không nên coi mọi lỗi parse đều thành “bỏ qua bản ghi” vì khi đó tỷ lệ thiếu dữ liệu biến mất khỏi báo cáo.
+Normalization decisions belong at the ingress boundary. Never automatically map `null → 0` for `amount` if 0 is a distinct valid business value. Likewise, do not treat every parse error as “skip record”, which makes missing-data rates vanish from reports.
 
-**Ví dụ quan trọng:** hai sự kiện khác nhau đều có `amount=0`. Chúng vẫn là **hai bản ghi hợp lệ**, vì vậy `count=2` và `sum=0`. Ngược lại, hai bản ghi có `amount=null` cho `rowCount=2`, `knownCount=0` và chưa biết tổng. Số tiền của nhóm này không thể suy ra từ việc máy tính đã xử lý xong hai record.
+**Crucial example:** two distinct events both have `amount=0`. They are still **two valid records**, so `count=2` and `sum=0`. By contrast, two records with `amount=null` give `rowCount=2`, `knownCount=0`, and an unknown sum. The monetary total of that group cannot be inferred merely because the machine finished scanning two records.
 
-## 4. Trong Java Stream API: các toán tử trả gì trên tập rỗng?
+## 4. Java Stream API: What Do Operators Return on Empty Sets?
 
-Java không có một quy tắc duy nhất cho tất cả phép tổng hợp. Cần biết **kiểu trả về của từng API**:
+Java has no single convention across all aggregations. Know the **return type of each API**:
 
-| Biểu thức Java | Tập rỗng | Chi tiết cần nhớ |
+| Java expression | Empty set | Key detail to remember |
 |---|---|---|
-| `Stream.empty().count()` | `0L` | Đếm số phần tử của stream |
-| `IntStream.empty().sum()` | `0` | Identity của phép cộng |
-| `LongStream.empty().sum()` | `0L` | Có thể overflow với dữ liệu lớn |
-| `DoubleStream.empty().sum()` | `0.0` | Floating point có vấn đề về độ chính xác |
-| `IntStream.empty().average()` | `OptionalDouble.empty()` | Không có mẫu để tính trung bình |
-| `IntStream.empty().min()` | `OptionalInt.empty()` | Không tồn tại min trên tập rỗng |
-| `IntStream.empty().max()` | `OptionalInt.empty()` | Không tồn tại max trên tập rỗng |
-| `Stream.<BigDecimal>empty().reduce(BigDecimal.ZERO, BigDecimal::add)` | `BigDecimal.ZERO` | Có identity nên trả về tổng 0 |
-| `Stream.<BigDecimal>empty().reduce(BigDecimal::add)` | `Optional.empty()` | Không có identity nên không có phần tử để trả |
-| `Stream.empty().collect(Collectors.counting())` | `0L` | Không có phần tử sau collector |
-| `Stream.<Integer>empty().collect(Collectors.averagingInt(x -> x))` | `0.0` | **Khác** `IntStream.average()` |
-| `Stream.empty().collect(Collectors.toList())` | List rỗng | Không tự tạo dữ liệu nghiệp vụ |
+| `Stream.empty().count()` | `0L` | Counts stream elements |
+| `IntStream.empty().sum()` | `0` | Additive identity |
+| `LongStream.empty().sum()` | `0L` | Can overflow on large data |
+| `DoubleStream.empty().sum()` | `0.0` | Floating-point precision caveats |
+| `IntStream.empty().average()` | `OptionalDouble.empty()` | No samples to average |
+| `IntStream.empty().min()` | `OptionalInt.empty()` | No minimum exists on empty set |
+| `IntStream.empty().max()` | `OptionalInt.empty()` | No maximum exists on empty set |
+| `Stream.<BigDecimal>empty().reduce(BigDecimal.ZERO, BigDecimal::add)` | `BigDecimal.ZERO` | Identity provided, returns sum 0 |
+| `Stream.<BigDecimal>empty().reduce(BigDecimal::add)` | `Optional.empty()` | No identity, no element to return |
+| `Stream.empty().collect(Collectors.counting())` | `0L` | Zero elements after collector |
+| `Stream.<Integer>empty().collect(Collectors.averagingInt(x -> x))` | `0.0` | **Differs from** `IntStream.average()` |
+| `Stream.empty().collect(Collectors.toList())` | Empty list | Does not invent business data |
 
-### Hai cách tính trung bình có ngữ nghĩa API khác nhau
+### Two Averaging APIs with Different Semantics
 
 ~~~java
 import java.util.List;
@@ -138,11 +138,11 @@ System.out.println(averageWithStream.isEmpty()); // true
 System.out.println(averageWithCollector);        // 0.0
 ~~~
 
-`Collectors.averagingInt` trả `0.0` khi không có phần tử theo hợp đồng API; không nên dùng trực tiếp giá trị đó để kết luận “trung bình bằng 0” trong báo cáo khi dữ liệu rỗng. Nếu cần diễn đạt “không có trung bình”, lưu thêm `count` và chỉ công bố average khi `count > 0`, hoặc dùng kiểu `OptionalDouble` ở phép tính phù hợp.
+`Collectors.averagingInt` returns `0.0` when empty per its API contract; never use that value directly to report “average equals 0” when data is empty. To express “no average”, retain `count` and publish average only when `count > 0`, or use `OptionalDouble` where appropriate.
 
-### Giá trị đặc biệt của statistics
+### Sentinel Values in Summary Statistics
 
-`IntSummaryStatistics` lưu `count`, `sum`, `min`, `max`, `average`. Khi chưa có phần tử, `count=0`, `sum=0`, `average=0.0`, còn `min=Integer.MAX_VALUE` và `max=Integer.MIN_VALUE` là **sentinel kỹ thuật**. Không xuất hai sentinel đó ra dashboard như min/max thực.
+`IntSummaryStatistics` tracks `count`, `sum`, `min`, `max`, and `average`. When empty, `count=0`, `sum=0`, `average=0.0`, while `min=Integer.MAX_VALUE` and `max=Integer.MIN_VALUE` are **technical sentinels**. Never expose those two sentinels on a dashboard as actual min/max values.
 
 ~~~java
 import java.util.IntSummaryStatistics;
@@ -158,19 +158,19 @@ System.out.println(stats.getMin());     // Integer.MAX_VALUE
 System.out.println(stats.getMax());     // Integer.MIN_VALUE
 ~~~
 
-Phải kiểm tra `getCount()>0` trước khi biến `min`, `max` hay `average` của statistics thành số liệu nghiệp vụ.
+Always check `getCount()>0` before turning `min`, `max`, or `average` from summary statistics into business metrics.
 
-## 5. Null trong Java: cách tính tổng giá trị đã biết
+## 5. Nulls in Java: Summing Known Values Deliberately
 
-Một `Stream<BigDecimal>` có thể chứa null nếu dữ liệu nguồn chưa được kiểm tra. Gọi phép cộng trực tiếp lên null dễ gây `NullPointerException`:
+A `Stream<BigDecimal>` can contain nulls if source inputs were not checked. Calling addition directly on null triggers `NullPointerException`:
 
 ~~~java
-// Chưa an toàn nếu source chứa null:
+// Unsafe if source contains null:
 BigDecimal sum = source.stream()
         .reduce(BigDecimal.ZERO, BigDecimal::add);
 ~~~
 
-Một cách **có chủ đích** để cộng các giá trị hiện diện:
+A **deliberate** way to sum present values:
 
 ~~~java
 import java.math.BigDecimal;
@@ -195,32 +195,32 @@ System.out.println(missingCount); // 1
 System.out.println(sumKnown);     // 150
 ~~~
 
-**Lưu ý:** `sumKnown=150` ở ví dụ chỉ là tổng của các giá trị đã biết. Nếu báo cáo yêu cầu **doanh thu chính xác của mọi bản ghi**, chưa thể coi 150 là kết quả đã hoàn tất, vì còn một bản ghi không có tiền. Cần đánh dấu `PARTIAL_MISSING` hoặc chờ sửa/đối soát theo chính sách.
+**Note:** `sumKnown=150` in the example is strictly the sum of known values. If the report requires **exact total revenue across all records**, 150 cannot be considered final yet because one record is missing its amount. Mark it `PARTIAL_MISSING` or await repair/reconciliation per policy.
 
-Các lựa chọn xử lý missing có thể khác nhau:
+Handling options for missing values vary:
 
-| Chính sách | Tác dụng | Khi nào có thể dùng |
+| Policy | Effect | When appropriate |
 |---|---|---|
-| **Bỏ qua null khi cộng, giữ counter** | Có tổng phần đã biết, không mất dấu việc thiếu | Thống kê quan sát và báo cáo chưa chốt |
-| **Quarantine bản ghi thiếu** | Ngăn kết quả chính nhận dữ liệu chưa hợp lệ | Tiền, kiểm toán hoặc trường bắt buộc |
-| **Fail cả nhóm/batch** | Bảo vệ tính toàn vẹn theo hợp đồng nghiêm ngặt | Báo cáo tài chính yêu cầu đầy đủ |
-| **Thay null bằng 0** | Cho tổng tính được nhưng có thể làm sai nghĩa | Chỉ khi schema xác định null tương đương 0 |
-| **Impute giá trị theo phương pháp thống kê** | Có thể hữu ích trong phân tích/máy học | Phải công bố cách ước lượng, độ bất định và không coi là số đo gốc |
+| **Skip null when summing, keep counters** | Gives partial known sum without hiding missingness | Exploratory stats and provisional reports |
+| **Quarantine missing records** | Prevents invalid data from entering primary results | Money, audits, or required fields |
+| **Fail entire group/batch** | Enforces strict completeness contract | Financial reports requiring 100% completeness |
+| **Replace null with 0** | Produces a computable sum yet can distort meaning | Only when schema explicitly defines null as 0 |
+| **Impute statistically** | Helpful in analytics/ML | Must disclose estimation method, uncertainty, and never pass off as raw measurements |
 
-Không trộn **bỏ qua** với **thay bằng 0** khi tính average: `[100, null, 50]` có trung bình của giá trị biết là `75` (chia cho 2), còn `[100, 0, 50]` có trung bình `50` (chia cho 3). Cả hai đều khác “trung bình thật của cả ba bản ghi” khi giá trị thứ ba chưa biết.
+Never mix **skipping** with **zero-filling** when computing averages: `[100, null, 50]` has a known-value average of `75` (divided by 2), whereas `[100, 0, 50]` averages `50` (divided by 3). Neither equals “the true average of all three records” while the third value remains unknown.
 
-## 6. Java 17: mô hình đầy đủ giữ cả trạng thái dữ liệu
+## 6. Java 17: Complete Model Retaining Data Completeness Status
 
-Đây là ví dụ Java 17 có thể đặt trong một file `MissingValueAggregation.java` và chạy độc lập. Nó thể hiện bốn trường hợp trong mục 1, đồng thời phân biệt **tổng kỹ thuật mặc định 0** với **tổng các giá trị đã biết có thể công bố**.
+Below is a Java 17 example you can place in `MissingValueAggregation.java` and run standalone. It demonstrates all four cases from Section 1 while separating the **algorithmic additive identity 0** from the **reportable known sum**.
 
-Hợp đồng minh họa:
+Illustrative contract:
 
-- `region` là khóa bắt buộc, không null và không rỗng. Dữ liệu vùng sai phải bị validate/quarantine ở biên nguồn.
-- `amount` được phép null để biểu diễn số tiền chưa có; bản ghi vẫn được đếm.
-- Không ép null thành 0.
-- Nhóm `TH` là nhóm được **yêu cầu báo cáo** nhưng không có bản ghi nào trong input.
-- Khi có giá trị hiện diện, `knownSum` có thể được công bố với trạng thái `PARTIAL_MISSING` nếu còn missing; không được gắn nhãn `FINAL_TOTAL` trong tình huống đó.
-- Trung bình chỉ tính trên **các giá trị đã biết**, có làm tròn hai chữ số theo `HALF_UP` để minh họa.
+- `region` is a required key, non-null and non-blank. Bad region values must be validated/quarantined at ingress.
+- `amount` may be null to represent an unavailable amount; the record is still counted.
+- Do not coerce null to 0.
+- `TH` is an **expected reporting group** with zero records in the input.
+- When values are present, `knownSum` can be published with status `PARTIAL_MISSING` if nulls remain; do not label it `FINAL_TOTAL` in that case.
+- Average is computed only over **known values**, rounded to two decimal places using `HALF_UP` for illustration.
 
 ~~~java
 import java.math.BigDecimal;
@@ -242,7 +242,7 @@ public final class MissingValueAggregation {
                 throw new IllegalArgumentException(
                         "id and region are required");
             }
-            // amount có thể null theo hợp đồng ví dụ này.
+            // amount may be null under this example's contract.
         }
     }
 
@@ -271,11 +271,11 @@ public final class MissingValueAggregation {
         long known = knownValues.size();
         long missing = rows - known;
 
-        // Identity cho phép cộng. Bằng 0 cả khi knownValues rỗng.
+        // Additive identity. Equals 0 even when knownValues is empty.
         BigDecimal sum = knownValues.stream()
                 .reduce(BigDecimal.ZERO, BigDecimal::add);
 
-        // Không công bố một số tiền khi không có số nào được quan sát.
+        // Do not publish a monetary sum when no numbers were observed.
         Optional<BigDecimal> knownSum = known == 0
                 ? Optional.empty()
                 : Optional.of(sum);
@@ -321,7 +321,7 @@ public final class MissingValueAggregation {
         Map<String, List<Sale>> byRegion = sales.stream()
                 .collect(Collectors.groupingBy(Sale::region));
 
-        // Mục tiêu báo cáo gồm cả vùng không xuất hiện trong input.
+        // Report target includes regions absent from the input.
         for (String region : List.of("VN", "SG", "JP", "TH")) {
             Summary s = summarize(
                     byRegion.getOrDefault(region, List.of()));
@@ -339,7 +339,7 @@ public final class MissingValueAggregation {
 }
 ~~~
 
-Kết quả mong đợi (tên trường rút gọn để dễ đọc):
+Expected output (shortened line wrapping for readability):
 
 ~~~text
 VN: status=PARTIAL_MISSING, rows=3, known=2, missing=1,
@@ -352,52 +352,52 @@ TH: status=NO_ROWS, rows=0, known=0, missing=0,
     identitySum=0, knownSum=N/A, avgKnown=N/A
 ~~~
 
-Trong output thật từ `printf`, mỗi vùng nằm trên **một dòng**; các dòng trong ví dụ được xuống dòng chỉ để dễ đọc.
+In actual `printf` output, each region prints on **a single line**; lines are wrapped here solely for readability.
 
-**Ý nghĩa hai trường tổng:**
+**Meaning of the two sum fields:**
 
-- `sumIdentity` phục vụ thuật toán nội bộ; với SG và TH nó trả `0` vì không có số nào để cộng.
-- `knownSum` là giá trị tùy chọn: chỉ hiện diện khi có ít nhất một số tiền hợp lệ. Với VN, giá trị 150 **chưa phải tổng đầy đủ** vì `completeness=PARTIAL_MISSING`. Với JP, giá trị 0 là số thật vì `knownCount=1`.
+- `sumIdentity` serves internal algorithms; for SG and TH it returns `0` because there are no numbers to add.
+- `knownSum` is optional: present only when at least one valid amount exists. For VN, 150 is **not yet a complete total** because `completeness=PARTIAL_MISSING`. For JP, 0 is a genuine number because `knownCount=1`.
 
-Nếu nghiệp vụ nghiêm ngặt chỉ cho phép công bố tổng **khi `completeness=COMPLETE`**, có thể thêm `reportableTotal` và trả `Optional.empty()` cho cả VN, SG và TH. Chính sách đó nên được ghi rõ trong hợp đồng đầu ra.
+If a strict business rule permits publishing totals **only when `completeness=COMPLETE`**, add a `reportableTotal` returning `Optional.empty()` for VN, SG, and TH alike. Document that policy explicitly in the output contract.
 
-Ví dụ cố ý dùng `BigDecimal` thay vì `double` cho tiền; độ chính xác và cách làm tròn thật phải theo quy tắc tiền tệ của hệ thống. Nếu nguồn số tiền sai định dạng, cần parse/validate trước, không tự biến lỗi thành null để tránh làm mất lý do gốc.
+The example intentionally uses `BigDecimal` instead of `double` for money; production precision and rounding must follow the system's currency rules. If source amounts have invalid syntax, parse/validate upfront rather than silently turning parse errors into null and erasing the root cause.
 
-## 7. Không có group và có group rỗng không phải cùng một kết quả
+## 7. No Group vs. Empty Group Are Not the Same Result
 
-Một trong những khác biệt quan trọng nhất của `groupingBy`:
+One of the most important behaviors of `groupingBy`:
 
 ~~~java
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
 
-// Input hoàn toàn rỗng:
+// Completely empty input:
 Map<String, Long> counts = List.<String>of().stream()
         .collect(Collectors.groupingBy(
                 String::toString, Collectors.counting()));
 
-// counts.isEmpty() == true, KHÔNG có key "VN" với giá trị 0.
+// counts.isEmpty() == true; NO "VN" key with value 0.
 ~~~
 
-`Collectors.groupingBy` tạo những nhóm **đã thực sự có phần tử được nhận qua pipeline**. Một key không hề xuất hiện sẽ không có entry trong Map, trừ khi chương trình chủ động tạo nhóm đó. Vì vậy:
+`Collectors.groupingBy` creates only groups **that actually had elements pass through the pipeline**. A key that never appears has no entry in the Map unless your program explicitly populates it. Thus:
 
 ~~~text
-{}                   -> không có nhóm nào được tạo
-{"VN": 0}            -> nhóm VN có giá trị tổng hợp 0 được công bố
-{"VN": null}         -> nhóm VN có giá trị null, cần hợp đồng diễn giải
-{"VN": 0, "SG": 0}   -> hai nhóm được hiện diện và có tổng 0
+{}                   -> no groups created
+{"VN": 0}            -> VN group exists with published aggregate 0
+{"VN": null}         -> VN group exists with null value, needs contract interpretation
+{"VN": 0, "SG": 0}   -> two groups present with total 0
 ~~~
 
-Chỉ khi bạn biết **danh mục nhóm dự kiến** (ví dụ danh sách 63 tỉnh/thành theo một phiên bản dữ liệu, danh mục vùng hoặc tất cả sản phẩm đang hoạt động), bạn mới có thể tạo đầu ra cho các nhóm không xuất hiện. Cần phân biệt:
+Only when you know the **expected group catalog** (e.g., list of 63 provinces at a data version, region catalog, or all active products) can you emit entries for missing groups. Distinguish:
 
-- Nhóm rỗng nhưng **được phép báo 0** vì đã xác nhận không có bản ghi trong snapshot hoàn chỉnh.
-- Nhóm chưa có dữ liệu **do nguồn chưa hoàn tất**, không thể báo 0 như kết quả cuối.
-- Nhóm không thuộc danh mục hợp lệ, không nên tự tạo.
+- Empty group **permitted to report 0** because zero records were confirmed in a complete snapshot.
+- Group with no data yet **because the source is incomplete**, which must not report 0 as final.
+- Group outside the valid catalog, which should not be fabricated.
 
-### Grouping key null còn là một vấn đề riêng
+### Null Grouping Keys Are a Separate Issue
 
-Trong Java:
+In Java:
 
 ~~~java
 import java.util.List;
@@ -407,17 +407,17 @@ record Row(String region, long amount) {}
 
 List<Row> rows = List.of(new Row(null, 100));
 
-// Sẽ ném NullPointerException ở collector groupingBy
-// vì hàm phân loại trả null:
+// Throws NullPointerException in groupingBy collector
+// because the classifier returns null:
 var byRegion = rows.stream()
         .collect(Collectors.groupingBy(Row::region));
 ~~~
 
-`HashMap` có thể chứa khóa null nhưng `Collectors.groupingBy` trong Java không chấp nhận classifier trả null. Không nên chỉ viết `groupingBy(row -> row.region())` rồi hy vọng tự có “nhóm null”. Trường khóa thiếu cần được **validate** và định tuyến riêng hoặc được ánh xạ có chủ đích sang một kiểu giá trị như `RegionKey.Unknown`. Việc dùng chuỗi `"UNKNOWN"` cần cẩn thận vì có thể va chạm với mã vùng thật cùng tên.
+`HashMap` permits a null key, whereas Java's `Collectors.groupingBy` rejects classifiers returning null. Do not just write `groupingBy(row -> row.region())` hoping for an automatic “null group”. Missing key fields must be **validated** and routed separately, or intentionally mapped to a typed value like `RegionKey.Unknown`. Be cautious with raw strings like `"UNKNOWN"`, as they can collide with a real region code of the same name.
 
-## 8. So sánh ngữ nghĩa với SQL
+## 8. Comparing Semantics with SQL
 
-SQL có cách xử lý `NULL` khác các primitive Stream của Java. Xét bảng:
+SQL handles `NULL` differently from Java primitive Streams. Consider the table:
 
 | region | amount |
 |---|---:|
@@ -427,7 +427,7 @@ SQL có cách xử lý `NULL` khác các primitive Stream của Java. Xét bản
 | SG | NULL |
 | JP | 0 |
 
-Truy vấn:
+Query:
 
 ~~~sql
 SELECT
@@ -443,7 +443,7 @@ GROUP BY region
 ORDER BY region;
 ~~~
 
-Theo ngữ nghĩa SQL phổ biến:
+Under standard SQL semantics:
 
 | region | COUNT(*) | COUNT(amount) | SUM(amount) | AVG(amount) |
 |---|---:|---:|---:|---:|
@@ -451,11 +451,11 @@ Theo ngữ nghĩa SQL phổ biến:
 | SG | 1 | 0 | NULL | NULL |
 | VN | 3 | 2 | 150 | 75 |
 
-`COUNT(*)` đếm **hàng**, kể cả hàng có `amount=NULL`. `COUNT(amount)` chỉ đếm các hàng mà biểu thức `amount` không phải null. `SUM/AVG/MIN/MAX(amount)` bỏ qua các giá trị null, nhưng nếu **không có giá trị khác null nào** thì `SUM/AVG/MIN/MAX` trả `NULL`. Đây là lý do `SUM(amount)` với SG là `NULL`, khác `sumIdentity=0` của Java.
+`COUNT(*)` counts **rows**, including rows with `amount=NULL`. `COUNT(amount)` counts only rows where `amount` is not null. `SUM/AVG/MIN/MAX(amount)` ignore nulls, yet when **zero non-null values exist**, `SUM/AVG/MIN/MAX` return `NULL`. That is why `SUM(amount)` for SG is `NULL`, unlike Java's `sumIdentity=0`.
 
-### SQL trên bảng hoàn toàn rỗng
+### SQL on a Completely Empty Table
 
-Không có `GROUP BY`:
+Without `GROUP BY`:
 
 ~~~sql
 SELECT
@@ -465,9 +465,9 @@ FROM sales
 WHERE 1 = 0;
 ~~~
 
-Kết quả là **một hàng tổng hợp** gồm `total_rows=0` và `total_amount=NULL`. Nhưng khi có `GROUP BY region` trên tập không có hàng, kết quả **không có hàng nhóm** nào. Đây là sự khác nhau giữa **aggregate trên toàn tập** và **aggregate theo từng nhóm có tồn tại**.
+The result is **one aggregate row** with `total_rows=0` and `total_amount=NULL`. With `GROUP BY region` on zero rows, however, the result returns **zero group rows**. That is the difference between **whole-set aggregation** and **per-existing-group aggregation**.
 
-### Cẩn thận với COALESCE
+### Be Careful with COALESCE
 
 ~~~sql
 SELECT
@@ -477,33 +477,33 @@ FROM sales
 GROUP BY region;
 ~~~
 
-`COALESCE(SUM(amount),0)` biến SG từ `NULL` thành `0`, làm mất khả năng phân biệt “mọi giá trị thiếu” với “có doanh thu bằng 0”. Để bảo toàn ý nghĩa, kết quả có thể gồm `COUNT(*)`, `COUNT(amount)`, `SUM(amount)` và trạng thái completeness. Chỉ dùng default 0 khi báo cáo/luật nghiệp vụ **cho phép** cách diễn giải đó.
+`COALESCE(SUM(amount),0)` turns SG from `NULL` into `0`, erasing the distinction between “all values missing” and “observed revenue of 0”. To preserve meaning, include `COUNT(*)`, `COUNT(amount)`, `SUM(amount)`, and completeness status. Use a default of 0 only when the report/business rules explicitly **permit** that interpretation.
 
-Với `LEFT JOIN` từ bảng danh mục vùng sang dữ liệu bán hàng, một vùng không khớp có thể tạo **một hàng kết quả** với các cột fact là `NULL`. Khi đó `COUNT(*)` của kết quả join có thể bằng **1**, dù không có giao dịch nào. Muốn đếm giao dịch phải đếm một khóa fact **không-null** (ví dụ `COUNT(sale.id)`) và phân biệt thật rõ missing join với amount null của giao dịch có tồn tại.
+With a `LEFT JOIN` from a region catalog to sales data, an unmatched region produces **one result row** whose fact columns are `NULL`. Then `COUNT(*)` on the joined result is **1**, even with zero transactions. To count transactions, count a **non-null** fact key (such as `COUNT(sale.id)`) and clearly distinguish a missing join from an existing transaction with a null amount.
 
-Các hệ quản trị có thể khác nhau về cú pháp, kiểu số, cách làm tròn và overflow; cần xác nhận các chi tiết triển khai khi cần Java và SQL trả kết quả trùng nhau.
+Database engines can differ in syntax, numeric types, rounding, and overflow; verify implementation details whenever Java and SQL must match identically.
 
-## 9. Average: không được lấy trung bình của các trung bình không trọng số
+## 9. Average: Never Take the Unweighted Average of Averages
 
-Khi phân tán dữ liệu theo partition, rất dễ tính sai average.
+When distributing data across partitions, averages are easy to get wrong.
 
-Giả sử:
+Suppose:
 
 ~~~text
-Partition A: 2 giá trị [10, 20]
+Partition A: 2 values [10, 20]
     sum = 30, knownCount = 2, avg = 15
 
-Partition B: 1 giá trị [100]
+Partition B: 1 value [100]
     sum = 100, knownCount = 1, avg = 100
 ~~~
 
-**Sai:** `(15 + 100) / 2 = 57.5`.
+**Wrong:** `(15 + 100) / 2 = 57.5`.
 
-**Đúng:** `(30 + 100) / (2 + 1) = 130 / 3 ≈ 43.33`.
+**Right:** `(30 + 100) / (2 + 1) = 130 / 3 ≈ 43.33`.
 
-Thống kê cần ghép là **`(sum, knownCount)`**, không phải chỉ `average`. Nếu có missing, thêm `rowCount`, `missingCount` để biết mẫu số đã loại những bản ghi nào.
+The state to merge is **`(sum, knownCount)`**, not `average` alone. When missing values exist, carry `rowCount` and `missingCount` too so you know which records were excluded from the denominator.
 
-Một accumulator có thể lưu:
+An accumulator can hold:
 
 ~~~text
 Accumulator {
@@ -514,7 +514,7 @@ Accumulator {
 }
 ~~~
 
-Phép kết hợp giữa các accumulator:
+Combine operation across accumulators:
 
 ~~~text
 combine(A, B) = (
@@ -527,9 +527,9 @@ combine(A, B) = (
 empty = (0, 0, 0, 0)
 ~~~
 
-Sau khi combine, phân loại completeness và chỉ tính average nếu `knownCount > 0`. Với giá trị tiền, cần quy tắc precision, rounding ở **bước cuối** phù hợp; làm tròn average cục bộ rồi kết hợp có thể tạo sai lệch.
+After combining, classify completeness and compute average only if `knownCount > 0`. For monetary values, apply agreed precision and rounding at the **final step**; rounding local averages before combining introduces error.
 
-### Java 17: tích lũy từng partition rồi ghép
+### Java 17: Per-Partition Accumulation Followed by Merge
 
 ~~~java
 import java.math.BigDecimal;
@@ -570,74 +570,74 @@ record Partial(long rows, long known, BigDecimal sumKnown) {
 }
 ~~~
 
-Đoạn trên là **một record Java có thể dùng làm phần của lớp hoặc file riêng**, mô tả partial aggregate bất biến. Ví dụ đầy đủ ở mục 6 thể hiện đầu ra; record này chỉ diễn tả quy tắc ghép khi xử lý phân tán.
+This snippet is **a standalone Java record usable inside a class or separate file**, describing an immutable partial aggregate. The full example in Section 6 prints outputs; this record strictly expresses the distributed merge rule.
 
-Nếu dùng `double`, phép cộng dấu phẩy động **không kết hợp tuyệt đối** do làm tròn; thứ tự cộng các partition có thể ảnh hưởng tới vài chữ số cuối. Nếu cần kết quả tiền tệ chính xác, ưu tiên số nguyên theo đơn vị tiền nhỏ nhất có kiểm tra overflow hoặc `BigDecimal` với chính sách scale phù hợp.
+With `double`, floating-point addition is **not strictly associative** due to rounding; partition summation order can alter trailing digits. For exact monetary results, prefer integers in the smallest currency unit with overflow checks or `BigDecimal` with an explicit scale policy.
 
-## 10. Batch: điều kiện để công bố 0 là kết quả cuối
+## 10. Batch: Conditions for Publishing 0 as a Final Result
 
-Batch hữu hạn thường thuận tiện vì có mốc kết thúc rõ ràng, nhưng **đã đọc được 0 bản ghi** chưa chắc có nghĩa dữ liệu nghiệp vụ thực sự rỗng. Ví dụ file input chưa được tạo, kết nối đến nguồn lỗi, truy vấn timeout, hoặc snapshot chưa hoàn tất.
+Bounded batches have clear endpoints, yet **reading 0 records** does not prove business data is truly empty. An input file might not be generated yet, a source connection might fail, a query might time out, or a snapshot might be incomplete.
 
-Để công bố “không có giao dịch hôm nay, tổng = 0” với độ tin cậy phù hợp, cần:
+To publish “no transactions today, total = 0” reliably, you must:
 
-1. **Xác định phạm vi snapshot:** ngày nghiệp vụ, timezone, phiên bản nguồn và cutoff tiếp nhận.
-2. **Xác minh nguồn hoàn tất hợp lệ:** file rỗng có thực sự được phát hành, query thành công và đã đọc hết, hoặc manifest ghi rõ `rowCount=0`.
-3. **Đối soát các nhánh:** đã đọc bao nhiêu hàng, bao nhiêu hàng bị loại theo filter, bao nhiêu hàng lỗi, bao nhiêu amount bị thiếu.
-4. **Áp dụng chính sách tổng hợp:** tổng trên tập rỗng có hiển thị 0 hay hiển thị “không có dữ liệu”?
-5. **Commit kết quả nhất quán:** nếu kết quả của nhiều vùng được ghi cùng kỳ, bảo đảm trạng thái complete/final theo đúng giao thức của hệ thống.
+1. **Define snapshot scope:** business date, timezone, source version, and ingestion cutoff.
+2. **Verify clean source completion:** confirm an empty file was legitimately published, the query completed and read fully, or a manifest states `rowCount=0`.
+3. **Reconcile branches:** rows read, rows filtered out, invalid rows, and missing amounts.
+4. **Apply aggregation policy:** should an empty set display 0 or “no data”?
+5. **Commit results consistently:** when writing multiple regions for a period, ensure final/complete status adheres to the system's commit protocol.
 
-Ví dụ:
+Examples:
 
-| Trường hợp | Nguồn | Kết quả nên công bố |
+| Scenario | Source | Result to publish |
 |---|---|---|
-| File snapshot hợp lệ, chứng minh không có giao dịch trong ngày | Đầu vào 0 bản ghi, manifest đầy đủ | Có thể báo `0` với trạng thái `FINAL_EMPTY` nếu hợp đồng cho phép |
-| Query lỗi timeout, không đọc được bản ghi | Chưa xác nhận phạm vi | `UNKNOWN/FAILED`, **không** phát 0 như số thật |
-| Đọc 100 giao dịch, bộ lọc loại tất cả hợp lệ | `input=100, filtered=100` | `0` cho tập đã chọn, kèm số liệu lọc và trạng thái phù hợp |
-| Đọc 100 giao dịch, toàn bộ `amount=null` | `input=100, known=0, missing=100` | `ALL_MISSING`; tổng chưa xác định theo dữ liệu thực tế |
-| Có 5 dòng tiền bằng 0 hợp lệ | `known=5, missing=0` | Tổng 0 thật, trạng thái `COMPLETE` |
+| Valid snapshot file proving zero transactions for the day | 0 input records, complete manifest | May report `0` with status `FINAL_EMPTY` if contract allows |
+| Query timed out, failed to read records | Unconfirmed scope | `UNKNOWN/FAILED`, **do not** emit 0 as real |
+| Read 100 transactions, filter excludes all validly | `input=100, filtered=100` | `0` for the selected set, alongside filter counts and proper status |
+| Read 100 transactions, all `amount=null` | `input=100, known=0, missing=100` | `ALL_MISSING`; sum is undefined from real data |
+| 5 valid rows with amount equal to 0 | `known=5, missing=0` | Real total 0, status `COMPLETE` |
 
-Nếu chạy lại batch, cùng snapshot và cùng policy phải cho kết quả như nhau; cần tránh cộng lại khi sink dùng thao tác cộng dồn. Tốt nhất ghi theo khóa kỳ báo cáo và phiên bản dữ liệu với cơ chế upsert/idempotent hoặc transaction phù hợp.
+On batch reruns, the same snapshot and policy must yield the same output; avoid double-adding when sinks perform incremental updates. Prefer writing by period key and data version via idempotent upserts or transactions.
 
-## 11. Streaming: cửa sổ không có sự kiện không tự tạo kết quả 0
+## 11. Streaming: Windows Without Events Do Not Automatically Emit 0
 
-Trong streaming, một sự kiện có thể đến muộn và đầu vào có thể tạm không có bản ghi. Nếu dùng phép nhóm theo cửa sổ event time, thông thường engine chỉ tạo state cho **cửa sổ/khóa được kích hoạt bởi sự kiện hoặc nguồn thời gian được cấu hình**. Vì vậy không thể mặc định rằng mỗi phút không có sự kiện đều phát ra một hàng có tổng 0.
+In streaming, events can arrive late and inputs may temporarily go silent. When grouping by event-time windows, engines normally allocate state only for **windows/keys triggered by arriving events or configured timers**. Therefore, do not assume every quiet minute automatically emits a row with total 0.
 
-Ví dụ:
+Example:
 
 ~~~text
-10:00-10:01  Có 2 đơn (100, 50)   -> tổng phần đã biết = 150
-10:01-10:02  Không có sự kiện      -> có thể không có output nào
-10:02-10:03  Có 1 đơn (0)         -> tổng hợp hợp lệ = 0
+10:00-10:01  2 orders (100, 50)    -> known partial sum = 150
+10:01-10:02  No events             -> may produce no output at all
+10:02-10:03  1 order (0)           -> valid aggregate = 0
 ~~~
 
-Nếu dashboard yêu cầu biểu đồ liên tục mỗi phút, cần thiết kế **nguồn nhịp thời gian (tick/calendar)** hoặc phép lấp khoảng (*gap filling*) có chủ đích, đồng thời xác định “không có sự kiện” có tương đương 0 hay không.
+If a dashboard requires a continuous per-minute chart, design an intentional **time tick/calendar source** or *gap-filling* step, and specify whether “no events” equates to 0.
 
-### Dữ liệu đến muộn và cập nhật kết quả cửa sổ
+### Late Data and Window Result Updates
 
-Giả sử cửa sổ `[10:00,10:01)` đã công bố tổng `150` lúc 10:02. Một đơn phát sinh lúc 10:00:55 nhưng nhận lúc 10:05 có `amount=20`. Nếu hợp đồng cho phép nhận sự kiện muộn:
+Suppose window `[10:00,10:01)` published total `150` at 10:02. An order occurring at 10:00:55 arrives at 10:05 with `amount=20`. If the contract permits late events:
 
-- Kết quả đã công bố có thể cần được **cập nhật lên 170**.
-- Nếu cửa sổ đã chốt và state bị dọn, bản ghi phải đi vào luồng đối soát hoặc side output theo chính sách.
-- Không chỉ append thêm hàng `170` mà không có khóa/phiên bản cập nhật, vì người đọc có thể cộng cả `150` và `170`.
-- Một cửa sổ được báo 0 vì “chưa có sự kiện” không được coi là 0 cuối cùng nếu còn khoảng chờ late data.
+- The published result may need an **update to 170**.
+- If the window is closed and state evicted, route the record to reconciliation or a side output per policy.
+- Never merely append another `170` row without an update key/version, or readers may sum both `150` and `170`.
+- A window reported as 0 due to “no events yet” must not be marked final while late data can still arrive.
 
-Nếu một giá trị ban đầu `null` được sửa thành `20`, accumulator phải điều chỉnh **knownCount/missingCount/sum** phù hợp. Với state hỗ trợ cập nhật/thu hồi (*retraction*), cộng lặp 20 mà không trừ hoặc thay trạng thái cũ sẽ làm sai tổng. Không thể xử lý một cập nhật như một sự kiện mới độc lập nếu nghiệp vụ yêu cầu một giá trị cuối cho mỗi ID.
+If a value initially `null` is amended to `20`, the accumulator must update **`knownCount/missingCount/sum`** accordingly. In stateful pipelines supporting updates/retractions, adding 20 again without subtracting or replacing old state corrupts the sum. Never treat an update as a brand-new independent event when the business requires one final value per ID.
 
-### Watermark, state và tuổi dữ liệu
+### Watermarks, State, and Data Age
 
-Watermark phản ánh tiến độ **event time** theo chính sách engine. Cần phối hợp:
+Watermarks reflect **event-time** progress per engine policy. Coordinate:
 
-- Thời điểm công bố kết quả **sơ bộ** và **cuối cùng**.
-- Allowed lateness: chấp nhận/sửa dữ liệu đến trễ đến mức nào.
-- TTL/retention của state: giữ đủ lâu để cập nhật đúng, nhưng không giữ vô hạn.
-- Idle partition và nguồn gián đoạn: không coi thiếu sự kiện đồng nghĩa cửa sổ đã hoàn tất.
-- Cách phát hiện và ghi nhận những cửa sổ **không có kết quả**.
+- When **provisional** vs. **final** results are emitted.
+- Allowed lateness: how long late data is accepted and corrected.
+- State TTL/retention: long enough for accurate updates, yet bounded.
+- Idle partitions and interrupted sources: never treat silence as proof a window is complete.
+- How **empty windows** are detected and recorded.
 
-Việc thêm dữ liệu thiếu sau này cần có ID/version và cơ chế dedup để không tính bản ghi nhiều lần khi retry.
+Late backfill of missing values requires IDs, versioning, and deduplication so retries do not double-count.
 
-## 12. Phân tán: cộng các partial aggregate và bảo toàn thông tin thiếu
+## 12. Distributed Processing: Adding Partials While Preserving Missingness
 
-Trong xử lý phân tán, mỗi worker thường chỉ nhìn thấy một phần dữ liệu. Một partition **không có bản ghi** có thể tạo accumulator rỗng, nhưng nó không được dùng để chứng minh rằng **toàn bộ nhóm** không có dữ liệu.
+In distributed execution, each worker sees only a slice of data. A partition with **zero records** produces an empty accumulator, yet that cannot prove the **entire group** has no data.
 
 ~~~text
 Partition A: [100, null]  -> rows=2, known=1, missing=1, sum=100
@@ -645,83 +645,83 @@ Partition B: []           -> rows=0, known=0, missing=0, sum=0
 Partition C: [50]         -> rows=1, known=1, missing=0, sum=50
                                |
                                v
-                      merge theo đúng key
+                      merge by key
                       rows=3, known=2,
                       missing=1, sum=150
                       status=PARTIAL_MISSING
 ~~~
 
-Chỉ khi mọi partition nằm trong **phạm vi snapshot/cửa sổ** đã hoàn tất hoặc đạt mốc watermark/cutoff được định nghĩa, mới nên xác định trạng thái final.
+Determine final status only after all partitions within the **snapshot/window scope** complete or pass the defined watermark/cutoff.
 
-### Một số rủi ro dễ bị bỏ qua
+### Commonly Overlooked Risks
 
-| Rủi ro | Hậu quả | Biện pháp |
+| Risk | Consequence | Mitigation |
 |---|---|---|
-| Một worker chỉ trả `sum=0`, không trả count | Không phân biệt partition rỗng với tập giá trị 0 | Truyền cả `rowCount/knownCount/missingCount` |
-| Trung bình các average cục bộ | Sai trọng số giữa partition | Ghép `sum` và `count`, chia ở cuối |
-| Dữ liệu trùng sau retry | Đếm và cộng trùng | Dedup theo event ID, checkpoint và sink idempotent |
-| Join nhân bản bản ghi | Tổng/đếm tăng sai | Kiểm tra cardinality join và grain của đầu ra |
-| Khóa nhóm null/sai kiểu | Rơi nhóm hoặc gây exception | Validate/route riêng trước `groupByKey` |
-| Một khóa nóng chiếm phần lớn dữ liệu | Worker quá tải, state lớn | Local pre-aggregation và phân hoạch phù hợp |
-| Tăng số partition dùng `double` | Kết quả số thực khác vài chữ số | Chọn biểu diễn và chính sách sai số chính xác |
-| State bị dọn sớm | Không cập nhật được dữ liệu muộn | TTL/allowed lateness tương thích |
+| Worker returns only `sum=0` without counts | Cannot tell empty partition from zero values | Transmit `rowCount/knownCount/missingCount` too |
+| Averaging local averages | Wrong weights across partitions | Merge `sum` and `count`, divide at the end |
+| Duplicate data after retries | Double counting and summing | Deduplicate by event ID, checkpoints, idempotent sinks |
+| Join multiplies records | Inflated sums and counts | Verify join cardinality and output grain |
+| Null or malformed group key | Dropped group or unexpected exception | Validate/route explicitly before `groupByKey` |
+| Hot key dominates traffic | Overloaded worker, huge state | Local pre-aggregation and appropriate partitioning |
+| Increasing partitions with `double` | Floating-point differences in trailing digits | Pick exact representations and tolerance policies |
+| State evicted too early | Unable to update on late data | Align TTL and allowed lateness |
 
-Không phải mọi phép tổng hợp đều dễ merge:
+Not every aggregation merges as easily:
 
-- `sum` và `count` có thể kết hợp bằng cộng tương ứng.
-- `min/max` kết hợp được khi có giá trị; accumulator phải giữ **hasValue/Optional** để không dùng sentinel làm dữ liệu thật.
-- `average` cần `sum+count`.
-- `distinct count` có thể cần tập khóa hoặc thuật toán gần đúng với sai số được công bố.
-- `median/percentile chính xác` có thể cần dữ liệu hoặc cấu trúc tổng hợp phức tạp; không thể cộng các median cục bộ để có median toàn cục.
+- `sum` and `count` combine via addition.
+- `min/max` combine when present; accumulators must keep **`hasValue`/`Optional`** instead of mistaking sentinels for real data.
+- `average` needs `sum+count`.
+- `distinct count` may need key sets or approximate algorithms with documented error bounds.
+- Exact `median/percentile` may require detailed data or complex summaries; you cannot sum or average local medians for a global median.
 
-Khi có khả năng sự kiện bị **xóa hoặc cập nhật**, min/max khó thu hồi hơn sum: nếu giá trị nhỏ nhất bị xóa, một biến `min` duy nhất không đủ để tìm giá trị nhỏ nhất kế tiếp. Cần cấu trúc có thể theo dõi nhiều giá trị/tần suất hoặc tính lại từ dữ liệu nguồn.
+When events can be **deleted or updated**, `min/max` are harder to retract than `sum`: if the minimum value is removed, a single `min` variable cannot recover the next smallest value. You need structures tracking multiple values/frequencies or source recomputation.
 
-## 13. Thứ tự lọc, join, grouping và định nghĩa “tập rỗng”
+## 13. Ordering Filter, Join, Grouping, and Defining “Empty Set”
 
-Trong pipeline phức tạp, có nhiều thời điểm một tập trở thành rỗng:
+In complex pipelines, a set can become empty at several points:
 
 ~~~text
-[100 bản ghi nguồn]
+[100 source records]
         |
         v
-[Validate] --------> 10 bản ghi lỗi
+[Validate] --------> 10 invalid records
         |
         v
-[90 bản ghi hợp lệ]
+[90 valid records]
         |
         v
-[Filter] ----------> 90 bản ghi ngoài phạm vi
+[Filter] ----------> 90 out-of-scope records
         |
         v
-[0 bản ghi được chọn]
+[0 selected records]
         |
         v
-[Grouping/Aggregation] -> không có nhóm nếu groupingBy
+[Grouping/Aggregation] -> no groups if using groupingBy
 ~~~
 
-Kết quả “0 bản ghi được chọn” không phải “nguồn không có bản ghi”. Đối với báo cáo cần giải thích **vì sao không có kết quả**, phải lưu:
+“0 selected records” is not “source had no records”. For reports that must explain **why no results appeared**, track:
 
-- Số bản ghi nguồn đọc (`sourceCount`).
-- Số bản ghi bị loại vì sai schema (`invalidCount`).
-- Số bản ghi bị lọc theo nghiệp vụ (`filteredCount`).
-- Số bản ghi sau lọc (`selectedCount`).
-- Số bản ghi sau join và tách bản ghi (`postJoinCount`), cùng hệ số nhân nếu có.
-- Số giá trị thuộc nhóm hợp lệ/thiếu (`knownCount/missingCount`).
-- Trạng thái hoàn tất input và commit output.
+- Source records read (`sourceCount`).
+- Records rejected for schema errors (`invalidCount`).
+- Records excluded by business filters (`filteredCount`).
+- Post-filter records (`selectedCount`).
+- Post-join / post-explode records (`postJoinCount`), plus expansion factor if any.
+- Known vs. missing values per group (`knownCount/missingCount`).
+- Input completion and output commit status.
 
-### Join có thể tạo giá trị thiếu mới
+### Joins Can Introduce New Missing Values
 
-Một bảng đơn hàng có `region=VN` và `customerId=C1` được `LEFT JOIN` với bảng khách hàng. Nếu không tìm được C1, `customerTier` phía tham chiếu có thể thành null. Nếu nhóm theo `customerTier` mà không có chính sách, toàn bộ đơn có thể bị đưa vào nhóm “không có tier” hoặc bị loại, khiến tổng theo tier thiếu.
+An orders table with `region=VN` and `customerId=C1` is `LEFT JOIN`ed with a customers table. If C1 is not found, `customerTier` from the reference side becomes null. Grouping by `customerTier` without a policy can dump all such orders into “no tier” or drop them, leaving tier totals short.
 
-Cần phân biệt **không có bản ghi tham chiếu** và **bản ghi tham chiếu tồn tại nhưng trường tier null**; giữ trạng thái join/match nếu hai trường hợp có nghiệp vụ khác nhau.
+Distinguish **no matching reference record** from **reference record matched with null tier**; retain join/match status if the two have different business meanings.
 
-### Phép tách bản ghi có thể tạo tập con rỗng
+### Exploding Records Can Produce Empty Subsets
 
-Một đơn có `items=[]` tạo 0 phần tử con sau `flatMap`. Điều này không tương đương đơn bị thiếu trường `items`, cũng không chứng minh đơn giá trị 0. Hãy đối soát `parentCount`, `childCount`, số cha 0 con và các lỗi null để tính tổng đúng ở độ hạt cần báo cáo.
+An order with `items=[]` produces 0 child items after `flatMap`. This differs from an order missing the `items` field, and does not prove the order amount is 0. Reconcile `parentCount`, `childCount`, zero-child parents, and null errors to sum accurately at the target grain.
 
-## 14. Hợp đồng đầu ra: truyền giá trị và trạng thái cùng nhau
+## 14. Output Contract: Passing Value and Status Together
 
-Một thiết kế đầu ra có khả năng sử dụng lâu dài nên lưu đủ dữ liệu để phân biệt kết quả:
+A durable output design carries enough metadata to distinguish results:
 
 ~~~json
 {
@@ -740,103 +740,103 @@ Một thiết kế đầu ra có khả năng sử dụng lâu dài nên lưu đ�
 }
 ~~~
 
-Ví dụ JSON trên là **mẫu hợp đồng mô tả**, không phải một chuẩn chung. `sumKnown` được biểu diễn bằng chuỗi để không phụ thuộc vào độ chính xác của JSON number khi truyền qua hệ thống có kiểu số khác nhau. `final=false` vì bộ dữ liệu còn thiếu giá trị hoặc nguồn chưa được đối soát đầy đủ theo hợp đồng.
+The JSON above is an **illustrative contract template**, not a universal standard. `sumKnown` is encoded as a string to avoid JSON number precision drift across systems with different numeric types. `final=false` because the dataset still has missing values or the source has not completed full reconciliation per contract.
 
-Bảng quy tắc đầu ra minh họa:
+Illustrative output policy table:
 
-| Trạng thái | `sumKnown` | `reportableTotal` nếu yêu cầu đầy đủ | Cách hiển thị |
+| Status | `sumKnown` | `reportableTotal` if completeness required | Display |
 |---|---|---|---|
-| `NO_ROWS` | Không có số đã quan sát | Có thể là 0 **chỉ khi** snapshot cuối hợp lệ và hợp đồng cho phép | “Không phát sinh” hoặc 0 có ghi chú |
-| `ALL_MISSING` | Không có | Không có | “Thiếu dữ liệu” |
-| `PARTIAL_MISSING` | Có tổng phần đã biết | Không có/đang chờ bổ sung | “Tạm tính”, kèm số thiếu |
-| `COMPLETE` | Có | Có | Tổng đã xác nhận theo phạm vi |
+| `NO_ROWS` | No numbers observed | Can be 0 **only when** final snapshot is valid and contract permits | “No activity” or 0 with note |
+| `ALL_MISSING` | Absent | Absent | “Missing data” |
+| `PARTIAL_MISSING` | Has partial known sum | Absent / awaiting completion | “Provisional”, with missing count |
+| `COMPLETE` | Present | Present | Confirmed total for scope |
 
-Việc **không có một hàng kết quả** khác với **có một hàng, giá trị null** và **có một hàng, giá trị 0**. Với hệ thống API hoặc dashboard, cần thống nhất cả ba trường hợp. Không dùng `0` làm sentinel cho “đang xử lý” nếu tiền thực sự có thể bằng 0.
+**Having no result row** differs from **having a row with null** and **having a row with 0**. For APIs and dashboards, agree on all three cases. Never use `0` as a sentinel for “in progress” when real money can equal 0.
 
-## 15. Quan sát, cảnh báo và giới hạn tài nguyên
+## 15. Observability, Alerting, and Resource Bounds
 
-Để pipeline kiểm chứng được, nên giám sát:
+To keep pipelines verifiable, monitor:
 
-| Metric | Mục đích |
+| Metric | Purpose |
 |---|---|
-| `input_records_total` | Tổng bản ghi đã nhận |
-| `records_valid_total`, `records_filtered_total`, `records_invalid_total` | Phân biệt nguồn rỗng và kết quả bị lọc/rớt |
-| `aggregation_rows_total` | Số bản ghi thực sự đóng góp vào grouping |
-| `aggregation_known_values_total` | Số giá trị có thể tính |
-| `aggregation_missing_values_total` | Số giá trị null/missing |
-| `aggregation_group_count` | Số nhóm xuất hiện |
-| `aggregation_empty_expected_groups` | Số nhóm được yêu cầu nhưng không có đầu vào |
-| `aggregation_partial_groups_total` | Số nhóm thiếu một phần dữ liệu |
-| `aggregation_all_missing_groups_total` | Số nhóm toàn giá trị thiếu |
-| `aggregation_latency_seconds` | Thời gian tính toán/gộp các partial |
-| `state_entries`, `state_bytes` | Dung lượng state theo khóa/cửa sổ |
-| `watermark_lag_seconds`, `late_events_total` | Tiến độ và dữ liệu đến trễ |
-| `output_commit_failures_total` | Kết quả tính xong nhưng chưa ghi được |
-| `source_completion_status` | Đầu vào đã hoàn tất hay còn thiếu |
+| `input_records_total` | Total records received |
+| `records_valid_total`, `records_filtered_total`, `records_invalid_total` | Distinguish empty source from filtered/failed data |
+| `aggregation_rows_total` | Records actually entering grouping |
+| `aggregation_known_values_total` | Computable values |
+| `aggregation_missing_values_total` | Null/missing values |
+| `aggregation_group_count` | Distinct groups observed |
+| `aggregation_empty_expected_groups` | Expected groups lacking input |
+| `aggregation_partial_groups_total` | Groups with partial missing data |
+| `aggregation_all_missing_groups_total` | Groups with all values missing |
+| `aggregation_latency_seconds` | Time to compute/merge partials |
+| `state_entries`, `state_bytes` | State size by key/window |
+| `watermark_lag_seconds`, `late_events_total` | Event-time progress and lateness |
+| `output_commit_failures_total` | Computed results failing to persist |
+| `source_completion_status` | Whether input completed or remains partial |
 
-Nhãn metric nên có cardinality kiểm soát được, chẳng hạn pipeline, stage, loại trạng thái và phiên bản schema. Không dùng `orderId` hay mỗi giá trị khóa động làm nhãn metric vì có thể làm hệ thống giám sát quá tải; dùng trace/log/audit có kiểm soát khi cần truy vết bản ghi.
+Metric labels should have bounded cardinality—such as pipeline, stage, status category, and schema version. Never put `orderId` or unbounded dynamic keys into metric labels, as doing so overloads monitoring backends; use controlled traces, logs, or audit tables for record-level tracing.
 
-### Giới hạn tài nguyên
+### Resource Bounds
 
-`Collectors.groupingBy` giữ state theo số nhóm; số nhóm phân biệt lớn có thể làm tăng RAM. Với streaming, bộ nhớ còn phụ thuộc số **cửa sổ đang mở**, retention, số khóa và dữ liệu đến muộn. Nếu lưu cả danh sách bản ghi của mỗi nhóm (`groupingBy(..., toList())`), mức dùng RAM có thể tăng theo toàn bộ input, không chỉ theo số nhóm.
+`Collectors.groupingBy` retains state per group; high group cardinality increases RAM usage. In streaming, memory also depends on **open windows**, retention, key count, and late data. Storing full element lists per group (`groupingBy(..., toList())`) scales RAM with the entire input rather than group count.
 
-Với phép tổng hợp liên kết được, ưu tiên **accumulator nhỏ theo khóa** như `(rowCount,knownCount,sum)` khi không cần giữ từng bản ghi; phối hợp bounded queue, backpressure, checkpoint/spill có kiểm soát. Nếu dữ liệu cần sửa/retract, accumulator phải có đủ thông tin hoặc kho nguồn để cập nhật đúng, không được tự đánh đổi tính đúng lấy RAM bằng cách xóa state tùy tiện.
+For associative aggregations, prefer **compact per-key accumulators** like `(rowCount,knownCount,sum)` whenever individual records need not be retained; pair with bounded queues, backpressure, and controlled checkpoints/spills. If updates/retractions require modifying past records, accumulators must retain enough state or source access to update accurately—never trade correctness for RAM by arbitrarily evicting active state.
 
-## 16. Các tình huống kiểm thử cần có
+## 16. Essential Test Scenarios
 
-| Tình huống | Input | Kỳ vọng |
+| Scenario | Input | Expected behavior |
 |---|---|---|
-| Tập hoàn toàn rỗng | `[]` | `count=0`, `sumIdentity=0`, average/min/max không có giá trị |
-| Chỉ có giá trị null | `[null,null]` | `rows=2`, `known=0`, `missing=2`; không báo sum 0 là doanh thu thật |
-| Giá trị 0 hợp lệ | `[0]` | `rows=1`, `known=1`, `sumKnown=0`, `average=0` |
-| Có giá trị và null | `[100,null,50]` | `known=2`, `missing=1`, sum phần đã biết 150, average phần biết 75 |
-| Tất cả bị lọc | 100 dòng nguồn, filter về 0 | Đối soát source=100/filtered=100/selected=0 |
-| Nhóm không xuất hiện | Không có key TH | `groupingBy` không tạo TH, trừ khi chủ động fill |
-| Khóa nhóm null | `region=null` | Validate/quarantine hoặc chính sách nhóm Unknown; không để `groupingBy` ném NPE bất ngờ |
-| SQL SUM toàn null | Một nhóm SG có amount NULL | `SUM=NULL`, `COUNT(*)=1`, `COUNT(amount)=0` |
-| SQL query không hàng | `WHERE 1=0` | Aggregate không GROUP BY có một hàng count 0, sum NULL; có GROUP BY không hàng |
-| Left join không khớp | Một vùng không có fact | Không đếm nhầm hàng null-extended là giao dịch thật |
-| Average phân tán | Partition A có 2 giá trị, B có 1 | Ghép sum/count, không trung bình đều hai average |
-| Empty partition | Partition không có bản ghi | Identity gộp đúng, nhưng trạng thái nguồn vẫn phải xác minh |
-| Event đến muộn | Cửa sổ đã ra tổng 150, thêm giá trị 20 | Update/đối soát thành 170 theo hợp đồng |
-| Bản ghi từ null được sửa thành số | Cùng event ID thay amount | Điều chỉnh known/missing/sum và không double count |
-| Source timeout | Chưa đọc được file/broker | Trạng thái UNKNOWN/FAILED, không công bố 0 |
-| Retry sau ghi sink | Worker restart trước checkpoint | Không làm nhân đôi aggregate |
-| Hot key hoặc nhiều cửa sổ | Một khóa chiếm phần lớn dữ liệu | State/backpressure trong hạn mức và kết quả đúng |
-| Số nguyên lớn | Tổng vượt kiểu `int/long` | Kiểm tra overflow/chọn kiểu phù hợp |
+| Completely empty set | `[]` | `count=0`, `sumIdentity=0`, no average/min/max value |
+| Only null values | `[null,null]` | `rows=2`, `known=0`, `missing=2`; do not report sum 0 as real revenue |
+| Valid zero value | `[0]` | `rows=1`, `known=1`, `sumKnown=0`, `average=0` |
+| Mixed values and nulls | `[100,null,50]` | `known=2`, `missing=1`, known sum 150, known avg 75 |
+| All filtered out | 100 source rows, 0 pass filter | Reconcile source=100/filtered=100/selected=0 |
+| Absent group | No TH key | `groupingBy` omits TH unless explicitly filled |
+| Null grouping key | `region=null` | Validate/quarantine or Unknown policy; no unexpected NPE in `groupingBy` |
+| SQL SUM all nulls | Group SG has NULL amounts | `SUM=NULL`, `COUNT(*)=1`, `COUNT(amount)=0` |
+| SQL query zero rows | `WHERE 1=0` | Non-GROUP BY returns 1 row count 0, sum NULL; GROUP BY returns 0 rows |
+| Unmatched Left Join | Region has no fact rows | Do not count null-extended row as a real transaction |
+| Distributed average | Partition A has 2 values, B has 1 | Merge sum/count; do not unweighted-average local averages |
+| Empty partition | Partition has zero records | Identity merges cleanly, yet source status must still be verified |
+| Late event | Window already emitted 150, late 20 arrives | Update/reconcile to 170 per contract |
+| Null amended to number | Same event ID updates amount | Adjust known/missing/sum without double-counting |
+| Source timeout | Failed to read file/broker | `UNKNOWN/FAILED` status; never publish 0 |
+| Retry after sink write | Worker restarts before checkpoint | Does not double-add aggregate |
+| Hot key or many windows | One key dominates traffic | State/backpressure within budget and accurate result |
+| Large integers | Sum exceeds `int/long` | Overflow detected / appropriately sized type used |
 
-**Một bộ test tốt phải kiểm tra cả** số liệu được xuất và metadata: `rowCount`, `knownCount`, `missingCount`, completeness, tình trạng nguồn và trạng thái commit. Chỉ assert rằng một hàm `sum()` trả 0 trên tập rỗng chưa chứng minh pipeline đúng.
+**A good test suite asserts both** output numbers and metadata: `rowCount`, `knownCount`, `missingCount`, completeness, source status, and commit state. Asserting only that `sum()` returns 0 on an empty list does not prove the pipeline is right.
 
-## 17. Những lỗi thường gặp
+## 17. Common Mistakes
 
-1. **Đồng nhất tập rỗng với tổng nghiệp vụ bằng 0.** Giá trị identity của thuật toán không chứng minh dữ liệu đầy đủ.
-2. **Đổi null thành 0 không có hợp đồng.** Làm sai average, số lượng giá trị được đo và ý nghĩa kết quả.
-3. **Không phân biệt không có nhóm với nhóm có tổng 0.** `groupingBy` không tự sinh mọi nhóm dự kiến.
-4. **Dùng `Collectors.averagingInt` trên tập rỗng rồi báo average=0.** API trả 0.0 nhưng average toán học vẫn không xác định.
-5. **Đưa sentinel min/max của SummaryStatistics ra báo cáo.** Phải kiểm tra count > 0.
-6. **Gộp `COUNT(*)` và `COUNT(amount)` trong SQL.** Một cái đếm hàng, một cái đếm giá trị khác null.
-7. **Dùng `COALESCE(SUM(...),0)` quá sớm.** Che mất nhóm all-null.
-8. **Cho null làm khóa `Collectors.groupingBy`.** Có thể gây lỗi; cần định tuyến trước.
-9. **Trung bình các trung bình cục bộ.** Sai khi partition có số lượng quan sát khác nhau.
-10. **Cộng dữ liệu bị lặp sau retry/join 1–N.** Không kiểm chứng grain và idempotency.
-11. **Coi streaming không có sự kiện là đã kết thúc.** Cửa sổ có thể chưa đủ điều kiện final theo watermark.
-12. **Không cập nhật trạng thái missing khi bản ghi được sửa.** Tổng có thể đúng nhưng báo cáo vẫn ghi thiếu, hoặc ngược lại.
-13. **Bỏ các nhánh lỗi/filter khỏi đối soát.** Báo cáo 0 bản ghi sau lọc khiến người đọc tưởng nguồn rỗng.
-14. **Không kiểm soát số nhóm và số cửa sổ.** State tăng, gây trễ và vượt ngân sách RAM.
+1. **Equating an empty set with business total 0.** An algorithmic identity does not prove data completeness.
+2. **Coercing null to 0 without a contract.** Distorts averages, measured counts, and result semantics.
+3. **Confusing an absent group with a zero-sum group.** `groupingBy` does not automatically generate expected groups.
+4. **Using `Collectors.averagingInt` on an empty set and reporting average=0.** The API returns 0.0, yet the mathematical mean remains undefined.
+5. **Exposing `SummaryStatistics` sentinel min/max values in reports.** Always guard with `count > 0`.
+6. **Conflating `COUNT(*)` with `COUNT(amount)` in SQL.** One counts rows; the other counts non-null values.
+7. **Applying `COALESCE(SUM(...),0)` too early.** Masks all-null groups.
+8. **Passing null as a key to `Collectors.groupingBy`.** Throws exceptions; route upfront instead.
+9. **Averaging local partition averages.** Wrong whenever partitions have unequal observation counts.
+10. **Summing duplicates after retries or 1:N joins.** Fails to enforce grain and idempotency.
+11. **Assuming streaming silence means completion.** A window may not yet satisfy watermark completion criteria.
+12. **Failing to update missingness counts when records are amended.** Sum may look right while metadata stays wrong, or vice versa.
+13. **Dropping error/filter branches from reconciliation.** Reporting 0 post-filter records misleads readers into thinking the source was empty.
+14. **Leaving group and window counts unbounded.** State bloats, inflating latency and exhausting RAM.
 
-## 18. Checklist chốt hợp đồng tổng hợp
+## 18. Aggregation Contract Sign-Off Checklist
 
-- [ ] Đã quy định chính xác độ hạt bản ghi và khóa nhóm; kiểm tra null/sai kiểu ở khóa trước grouping.
-- [ ] Đã phân biệt **NO_ROWS**, **ALL_MISSING**, **PARTIAL_MISSING**, **COMPLETE** hoặc trạng thái tương đương.
-- [ ] Đã nêu rõ `sum(empty)` là 0 ở tầng accumulator nhưng không tự quyết định giá trị báo cáo cuối.
-- [ ] Đã xác định `average/min/max` không có giá trị khi tập số hợp lệ rỗng; hiểu kiểu trả về của API Java đang dùng.
-- [ ] Đã có quy tắc xử lý null: quarantine, bỏ qua có đếm, điền mặc định hoặc ước lượng; không làm ngầm.
-- [ ] Đã có `rowCount`, `knownCount`, `missingCount` và trạng thái nguồn để diễn giải tổng.
-- [ ] Đã quyết định có tạo nhóm dự kiến không xuất hiện trong input hay không, và cách biểu diễn chúng.
-- [ ] Đã đối chiếu khác biệt Java Stream API với SQL `COUNT/SUM/AVG/GROUP BY` và `LEFT JOIN`.
-- [ ] Với batch, có snapshot/cutoff, đọc nguồn hoàn tất, đối soát filter/error và commit.
-- [ ] Với streaming, có cửa sổ, event time, watermark, allowed lateness, retraction/upsert và TTL.
-- [ ] Với phân tán, ghép partial bằng sum/count và không lấy average của averages; kiểm soát key skew, replay, overflow và tài nguyên.
-- [ ] Đã có test cho rỗng, all-null, zero hợp lệ, partial missing, thiếu nhóm, lỗi nguồn, retry và dữ liệu muộn.
+- [ ] Defined exact record grain and grouping keys; validated null/bad types on keys before grouping.
+- [ ] Distinguished **NO_ROWS**, **ALL_MISSING**, **PARTIAL_MISSING**, and **COMPLETE** (or equivalent statuses).
+- [ ] Clarified `sum(empty)` is 0 at the accumulator layer without dictating final business display.
+- [ ] Specified `average/min/max` have no value on empty valid sets; verified Java API return types in use.
+- [ ] Established explicit null rules: quarantine, skip with counts, fill default, or impute; never implicit.
+- [ ] Tracked `rowCount`, `knownCount`, `missingCount`, and source status to interpret sums.
+- [ ] Decided whether absent expected groups are materialized and how they are represented.
+- [ ] Reconciled semantic differences between Java Stream API and SQL `COUNT/SUM/AVG/GROUP BY` and `LEFT JOIN`.
+- [ ] For batch: snapshots/cutoffs, clean source completion, filter/error reconciliation, and commits.
+- [ ] For streaming: windows, event time, watermarks, allowed lateness, retractions/upserts, and TTL.
+- [ ] For distributed: merged partials via sum/count without averaging averages; controlled key skew, replays, overflow, and resources.
+- [ ] Tested empty sets, all-nulls, valid zeros, partial missingness, absent groups, source failures, retries, and late data.
 
-**Ghi nhớ:** **Không có bản ghi**, **có bản ghi nhưng không có giá trị hợp lệ** và **có giá trị hợp lệ bằng 0** là ba sự kiện khác nhau. Java có thể dùng identity `0` để ghép tổng hiệu quả, nhưng pipeline DATA_PROCESSING chỉ cho ra kết quả đáng tin cậy khi giữ đủ số lượng, trạng thái thiếu dữ liệu, phạm vi hoàn tất của nguồn và chính sách công bố trong cả batch, streaming và hệ phân tán.
+**Remember:** **No records**, **records with no valid values**, and **records with a valid value of 0** are three distinct facts. Java can use additive identity `0` to merge sums efficiently, yet a DATA_PROCESSING pipeline delivers trustworthy numbers only when it preserves counts, missing-data status, source completion scope, and publication policies across batch, streaming, and distributed execution.

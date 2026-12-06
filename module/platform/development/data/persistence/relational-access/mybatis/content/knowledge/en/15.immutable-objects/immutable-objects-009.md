@@ -1,12 +1,12 @@
-# Xử lý SQL NULL khi constructor không chấp nhận giá trị vắng mặt
+# Handling SQL NULL When Constructors Reject Absent Values
 
-Đối tượng bất biến thường được tạo qua một constructor duy nhất. Nếu constructor từ chối `null`, MyBatis không thể dựng đối tượng hợp lệ từ một dòng có cột bắt buộc đang là SQL `NULL`. Đây là điểm cần quyết định rõ về ý nghĩa dữ liệu: dữ liệu thiếu là lỗi, là trạng thái hợp lệ hay được phép thay bằng một giá trị mặc định cụ thể?
+Immutable objects are usually created through a single constructor. If the constructor rejects `null`, MyBatis cannot construct a valid object from a row where a required column is SQL `NULL`. This is a point where data semantics must be decided clearly: is missing data an error, a valid state, or allowed to be replaced by a specific default value?
 
-Bài học này trình bày cách giữ các điều kiện hợp lệ của đối tượng Java trong khi vẫn chủ động kiểm soát SQL và ánh xạ constructor bằng MyBatis. Mục tiêu không phải làm mọi truy vấn đều trả về một đối tượng bằng mọi giá, mà là bảo đảm mỗi đối tượng được tạo ra đều mang đúng ý nghĩa nghiệp vụ.
+This lesson shows how to preserve the validity rules of Java objects while maintaining explicit control over SQL and constructor mapping in MyBatis. The goal is not to force every query to return an object at all costs, but to ensure every created object carries the right domain meaning.
 
-## 1. Ba trạng thái cần phân biệt
+## 1. Three States to Distinguish
 
-Giả sử ứng dụng đọc một sản phẩm theo mã định danh:
+Suppose the application reads a product by identifier:
 
 ```sql
 SELECT id, display_name, unit_price
@@ -14,21 +14,21 @@ FROM product
 WHERE id = #{id}
 ```
 
-Có ba kết quả khác nhau:
+There are three distinct outcomes:
 
-| Trạng thái | Ý nghĩa | Cách xử lý điển hình |
+| State | Meaning | Typical handling |
 | --- | --- | --- |
-| Không có dòng kết quả | Không tìm thấy sản phẩm | Trả kết quả vắng mặt hoặc báo không tìm thấy ở tầng dịch vụ |
-| Có dòng, `unit_price` là SQL `NULL` | Có sản phẩm nhưng giá chưa được xác định | Giữ trạng thái thiếu hoặc từ chối dựng đối tượng yêu cầu phải có giá |
-| Có dòng, `unit_price = 0` | Sản phẩm có giá bằng không | Xử lý theo quy tắc dành cho giá bằng không |
+| No result row | Product not found | Return absent result or report not found at the service layer |
+| Row exists, `unit_price` is SQL `NULL` | Product exists but price is undetermined | Preserve missing state or reject constructing an object requiring a price |
+| Row exists, `unit_price = 0` | Product has a price of zero | Handle according to rules for zero price |
 
-Thay SQL `NULL` bằng `0` sẽ nhập hai trạng thái cuối thành một. Nếu hệ thống cần phân biệt “chưa có giá” và “miễn phí”, phép thay thế này làm mất thông tin nghiệp vụ.
+Replacing SQL `NULL` with `0` merges the last two states into one. If the system needs to distinguish "unpriced" from "free", that substitution loses domain information.
 
-Tương tự, `NULL`, chuỗi rỗng và chuỗi chỉ gồm khoảng trắng không mặc nhiên giống nhau. `COALESCE(display_name, sku)` xử lý `NULL`; nó không tự thay một tên chỉ gồm khoảng trắng bằng `sku`.
+Similarly, `NULL`, an empty string, and a whitespace-only string are not inherently equivalent. `COALESCE(display_name, sku)` handles `NULL`; it does not automatically replace a whitespace-only name with `sku`.
 
-## 2. Constructor là nơi bảo vệ đối tượng bất biến
+## 2. The Constructor Is Where Immutable Objects Are Guarded
 
-Ví dụ sau dùng Java record và Java 17 trở lên:
+The following example uses a Java record and Java 17 or newer:
 
 ```java
 package example;
@@ -60,13 +60,13 @@ public record ProductSnapshot(
 }
 ```
 
-Record này biểu diễn một sản phẩm đã có đủ dữ liệu để sử dụng trong nghiệp vụ. Constructor không cho phép một đối tượng “được tạo trước, bổ sung giá sau”. Khi đối tượng đã tồn tại, người dùng nó có thể dựa vào các điều kiện: có mã định danh, có tên và có giá không âm.
+This record represents a product with enough data to be used in the domain. The constructor does not allow an object to be "created first, price added later." Once the object exists, consumers can rely on its invariants: it has an identifier, a name, and a non-negative price.
 
-Việc dùng `Long` trong ví dụ giúp minh họa rõ giá trị tham chiếu nhận `null` rồi bị constructor từ chối. Trong thiết kế khác, `long` cũng phù hợp cho mã bắt buộc, nhưng nó không biểu diễn được trạng thái thiếu và đòi hỏi ánh xạ constructor đúng kiểu primitive.
+Using `Long` in the example clearly illustrates a reference value receiving `null` and being rejected by the constructor. In another design, `long` also fits a required identifier, though it cannot represent a missing state and requires mapping the constructor with the exact primitive type.
 
-## 3. Khai báo constructor mapping rõ ràng
+## 3. Declaring Constructor Mapping Explicitly
 
-Một ánh xạ tường minh giúp xác định chính xác cột nào đi vào tham số nào:
+An explicit mapping specifies exactly which column goes into which parameter:
 
 ```xml
 <mapper namespace="example.ProductMapper">
@@ -99,50 +99,50 @@ public interface ProductMapper {
 }
 ```
 
-Các phần tử trong `<constructor>` ở đây được khai báo theo thứ tự tham số constructor: `Long`, `String`, `BigDecimal`. Ánh xạ này không dựa vào tên tham số được giữ lại bởi trình biên dịch. `idArg` đánh dấu tham số định danh trong result map; nó không kiểm tra `NOT NULL` và không sinh giá trị thay thế.
+The elements inside `<constructor>` here are declared in constructor parameter order: `Long`, `String`, `BigDecimal`. This mapping does not rely on parameter names retained by the compiler. `idArg` marks the identifying parameter in the result map; it does not check `NOT NULL` and does not generate fallback values.
 
-Nếu truy vấn trả dòng có `id = 42`, `display_name = 'Bàn phím'`, `unit_price = NULL`, luồng xử lý có thể hình dung như sau:
+If the query returns a row with `id = 42`, `display_name = 'Keyboard'`, `unit_price = NULL`, the execution flow can be pictured as:
 
 ```text
-Dòng ResultSet
-    -> TypeHandler đọc từng cột
-    -> Bộ tham số: [42L, "Bàn phím", null]
-    -> Gọi constructor ProductSnapshot
-    -> Constructor từ chối unitPrice = null
-    -> Lệnh đọc thất bại
+ResultSet row
+    -> TypeHandler reads each column
+    -> Argument array: [42L, "Keyboard", null]
+    -> Invoke ProductSnapshot constructor
+    -> Constructor rejects unitPrice = null
+    -> Read operation fails
 ```
 
-MyBatis có thể bọc lỗi khởi tạo trong các ngoại lệ ánh xạ hoặc truy xuất dữ liệu; khi dùng tích hợp Spring, ngoại lệ còn có thể được dịch tiếp. Khi chẩn đoán, cần đọc chuỗi nguyên nhân để tìm lỗi từ constructor, thay vì chỉ nhìn tên ngoại lệ ngoài cùng.
+MyBatis may wrap instantiation failures inside mapping or data-access exceptions; when using Spring integration, the exception may be translated further. When diagnosing, inspect the cause chain to find the exception from the constructor rather than looking only at the outermost exception name.
 
-Một cột không xuất hiện trong `SELECT` cũng không đồng nghĩa với cột có SQL `NULL`. Nếu `resultMap` tham chiếu tên cột không tồn tại trong `ResultSet`, việc đọc cột có thể thất bại ngay ở JDBC. Cần kiểm tra danh sách cột và alias trước khi kết luận dữ liệu nghiệp vụ đang thiếu.
+A column absent from `SELECT` is not equivalent to a column holding SQL `NULL`. If `resultMap` references a column name missing from `ResultSet`, reading the column can fail right at the JDBC layer. Verify the column list and aliases before concluding domain data is missing.
 
-## 4. Chọn chính sách trước khi chọn kỹ thuật
+## 4. Choose Policy Before Choosing Technique
 
-Có bốn hướng xử lý chính:
+There are four main approaches:
 
-| Tình huống nghiệp vụ | Chính sách phù hợp | Vị trí thường áp dụng |
+| Domain situation | Appropriate policy | Typical place to apply |
 | --- | --- | --- |
-| Giá bắt buộc nhưng dữ liệu hiện tại thiếu giá | Từ chối và sửa dữ liệu hoặc luồng ghi | Constructor, tầng dịch vụ và ràng buộc cơ sở dữ liệu |
-| Tên hiển thị thiếu được phép dùng mã sản phẩm | Chuẩn hóa bằng giá trị thay thế có ý nghĩa | SQL projection hoặc bước chuyển đổi dữ liệu |
-| Dữ liệu đang ở giai đoạn nháp, giá có thể chưa có | Biểu diễn trạng thái thiếu một cách rõ ràng | Mô hình dữ liệu đọc hoặc kiểu nghiệp vụ khác |
-| API chỉ yêu cầu các sản phẩm đã có giá | Chỉ truy vấn những dòng thỏa điều kiện | Mệnh đề `WHERE`, theo đúng hợp đồng API |
+| Price required yet current data lacks price | Reject and fix data or write paths | Constructor, service layer, and database constraints |
+| Missing display name allowed to fall back to SKU | Normalize with a meaningful substitute value | SQL projection or data conversion step |
+| Data is in draft stage, price may be absent | Explicitly represent the missing state | Read data model or different domain type |
+| API only asks for priced products | Query only rows satisfying the condition | `WHERE` clause, matching the API contract |
 
-Không nên quyết định dựa trên việc kỹ thuật nào ít dòng mã nhất. Chính sách phải trả lời được câu hỏi: sau khi ánh xạ xong, ứng dụng có còn phân biệt được các trạng thái mà nghiệp vụ quan tâm hay không?
+Do not decide based on which technique takes the fewest lines of code. Policy must answer the question: after mapping finishes, can the application still distinguish the states the domain cares about?
 
-## 5. Giữ lỗi khi dữ liệu vi phạm điều kiện bắt buộc
+## 5. Keep the Failure When Data Violates Required Rules
 
-Nếu mọi sản phẩm có thể bán đều phải có giá, constructor từ chối `null` là hành vi đúng. Không cần làm constructor dễ dãi hơn chỉ để truy vấn chạy thành công.
+If every sellable product must have a price, having the constructor reject `null` is the right behavior. Do not make the constructor more permissive merely so the query succeeds.
 
-Cách xử lý lâu dài thường gồm:
+Long-term handling typically consists of:
 
-1. Xác định và sửa các dòng hiện có đang thiếu dữ liệu bắt buộc.
-2. Chặn luồng tạo hoặc cập nhật sản phẩm khi chưa đáp ứng điều kiện tương ứng.
-3. Thêm ràng buộc cơ sở dữ liệu phù hợp, chẳng hạn `NOT NULL` cho cột thực sự bắt buộc đối với mọi dòng.
-4. Giữ kiểm tra trong constructor để bảo vệ cả những đối tượng được tạo ngoài MyBatis.
+1. Identifying and repairing existing rows missing required data.
+2. Blocking product creation or update flows when corresponding rules are not met.
+3. Adding appropriate database constraints, such as `NOT NULL` for columns truly required on every row.
+4. Keeping checks in the constructor to guard objects created outside MyBatis as well.
 
-Ràng buộc `NOT NULL` không giải quyết mọi nguồn `NULL`. Một cột của bảng bên phải trong `LEFT JOIN` vẫn có thể xuất hiện dưới dạng `NULL` khi không có dòng khớp, ngay cả khi cột đó được khai báo `NOT NULL` trong bảng gốc.
+A `NOT NULL` constraint does not eliminate every source of `NULL`. A column from the right-hand table in a `LEFT JOIN` can still appear as `NULL` when there is no matching row, even if that column is declared `NOT NULL` in the base table.
 
-Ví dụ:
+Example:
 
 ```sql
 SELECT p.id,
@@ -153,11 +153,11 @@ LEFT JOIN product_price price ON price.product_id = p.id
 WHERE p.id = #{id}
 ```
 
-Nếu sản phẩm chưa có bản ghi giá, kết quả vẫn chứa dòng sản phẩm với `price.unit_price = NULL`. Khi ấy cần chọn rõ một trong các hành vi: trả một mô hình sản phẩm chưa có giá, báo dữ liệu chưa đủ để bán hoặc chỉ truy vấn các sản phẩm đã có giá. Không thể chỉ nhìn định nghĩa cột trong bảng `product_price` để khẳng định constructor luôn nhận giá trị khác `null`.
+If a product has no price record yet, the result still contains the product row with `price.unit_price = NULL`. In that case, choose one behavior explicitly: return a model for an unpriced product, report insufficient data for sale, or query only priced products. You cannot look only at the column definition in `product_price` to claim the constructor will always receive a non-`null` value.
 
-## 6. Dùng COALESCE khi có giá trị thay thế được nghiệp vụ chấp nhận
+## 6. Use COALESCE When a Substitute Value Is Accepted by the Domain
 
-Giả sử quy tắc hiển thị quy định: nếu `display_name` là `NULL`, dùng `sku` làm tên. Đồng thời, `sku` được bảo đảm có giá trị hợp lệ. Khi đó có thể chuẩn hóa ngay trong projection:
+Suppose display rules specify: if `display_name` is `NULL`, use `sku` as the name. Meanwhile, `sku` is guaranteed to hold a valid value. In that case, you can normalize directly in the projection:
 
 ```xml
 <select id="findById" resultMap="productSnapshotMap">
@@ -169,31 +169,31 @@ Giả sử quy tắc hiển thị quy định: nếu `display_name` là `NULL`, 
 </select>
 ```
 
-Alias `display_name` giữ hợp đồng với `resultMap`. Giá trị truyền vào constructor giờ là tên hiển thị hoặc mã sản phẩm theo một quy tắc cụ thể.
+The `display_name` alias preserves the contract with `resultMap`. The value passed into the constructor is now either the display name or the SKU according to an explicit rule.
 
-Điều kiện cần nhớ:
+Conditions to keep in mind:
 
-- Nếu cả `display_name` và `sku` đều là `NULL`, `COALESCE` vẫn trả `NULL`.
-- Nếu `display_name` là chuỗi trắng, biểu thức trên vẫn trả chuỗi trắng. Nếu quy tắc coi chuỗi trắng là thiếu, cần bổ sung bước chuẩn hóa phù hợp với hệ quản trị dữ liệu và yêu cầu bảo toàn nội dung.
-- Khi các đối số khác kiểu dữ liệu, phải kiểm tra quy tắc suy luận kiểu của hệ quản trị; với biểu thức số, có thể cần `CAST` để giữ kiểu và độ chính xác mong muốn.
-- Giá trị mặc định trong projection chỉ ảnh hưởng kết quả đọc, không sửa dữ liệu gốc.
+- If both `display_name` and `sku` are `NULL`, `COALESCE` still returns `NULL`.
+- If `display_name` is a blank string, the expression above still returns that blank string. If the rule treats blank strings as missing, add normalization appropriate to your database engine and content-preservation requirements.
+- When arguments have different data types, verify the database's type-inference rules; for numeric expressions, `CAST` may be needed to preserve desired type and precision.
+- Default values in a projection affect only read results, not the underlying stored data.
 
-Không nên áp dụng máy móc:
+Do not apply mechanically:
 
 ```sql
 COALESCE(unit_price, 0) AS unit_price
 ```
 
-Biểu thức này chỉ đúng nếu nghiệp vụ đã định nghĩa rõ rằng thiếu giá phải được hiểu là giá bằng không. Nếu `NULL` nghĩa là “chưa được định giá”, nó sẽ tạo ra một đối tượng có vẻ hợp lệ nhưng mang thông tin sai.
+This expression is valid only if the domain explicitly defines missing price as zero price. If `NULL` means "not yet priced", it produces an object that looks valid yet carries wrong information.
 
-Tương tự, `DEFAULT` trong định nghĩa cột chủ yếu phục vụ thao tác ghi theo quy tắc của cơ sở dữ liệu. Nó không tự thay mọi `NULL` hiện có trong truy vấn, cũng không ngăn `LEFT JOIN` tạo các giá trị vắng mặt ở phía không khớp.
+Similarly, `DEFAULT` in a column definition primarily serves write operations per database rules. It does not automatically replace existing `NULL` values in queries, nor does it prevent `LEFT JOIN` from producing absent values on unmatched rows.
 
-## 7. Dùng đối tượng dữ liệu trung gian khi cần giữ thông tin thiếu
+## 7. Use an Intermediate Data Object When Missing Information Must Be Preserved
 
-Nếu bảng lưu cả sản phẩm nháp và sản phẩm có thể bán, một constructor yêu cầu giá cho mọi dòng sẽ quá hẹp đối với nhu cầu đọc dữ liệu thô. Có thể tách hai mô hình:
+If a table stores both draft products and sellable products, a constructor requiring a price on every row is too narrow for reading raw data. You can separate two models:
 
-- `ProductRow`: dữ liệu đọc từ SQL, cho phép biểu diễn trạng thái chưa hoàn thiện.
-- `ProductSnapshot`: đối tượng nghiệp vụ chỉ được tạo khi có đủ dữ liệu.
+- `ProductRow`: data read from SQL, allowing incomplete states to be represented.
+- `ProductSnapshot`: domain object instantiated only when complete data is present.
 
 ```java
 package example;
@@ -208,9 +208,9 @@ public record ProductRow(
 }
 ```
 
-Record vẫn là bất biến dù cho phép một số thành phần nhận `null`. Tính bất biến nghĩa là trạng thái không được thay đổi sau khi khởi tạo; nó không tự đồng nghĩa với việc mọi thành phần đều bắt buộc có giá trị.
+A record remains immutable even if some components allow `null`. Immutability means state cannot be changed after initialization; it does not mean every component is required to be non-null.
 
-Ánh xạ dữ liệu thô:
+Mapping the raw data:
 
 ```xml
 <resultMap id="productRowMap" type="example.ProductRow">
@@ -239,7 +239,7 @@ public interface ProductRowMapper {
 }
 ```
 
-Sau đó chuyển đổi tại ranh giới nghiệp vụ:
+Then convert at the domain boundary:
 
 ```java
 package example;
@@ -283,27 +283,27 @@ public final class ProductReader {
 }
 ```
 
-Ví dụ này quy định rõ: không có sản phẩm thì trả `Optional.empty()`; có sản phẩm nhưng thiếu giá thì báo lỗi; tên thiếu hoặc trắng được phép dùng `sku`. Constructor `ProductSnapshot` vẫn kiểm tra lại điều kiện hợp lệ, bao gồm giá không âm.
+This example clearly specifies: no product returns `Optional.empty()`; a product without a price throws an error; missing or blank name falls back to `sku`. The `ProductSnapshot` constructor still re-checks validity rules, including non-negative price.
 
-Chính sách coi tên trắng là thiếu trong đoạn Java rộng hơn chính sách SQL `COALESCE` ở phần trước. Khi chọn một cách triển khai cho ứng dụng, cần thống nhất chính sách thực tế và kiểm thử các trường hợp tương ứng.
+The policy treating blank names as missing in the Java code is broader than the SQL `COALESCE` policy earlier. When choosing an implementation for an application, align the actual policy and test the corresponding cases.
 
-Nếu API cần trả cả sản phẩm nháp, hãy trả mô hình đọc phù hợp với trạng thái nháp hoặc một kiểu kết quả phân biệt trạng thái, thay vì ép mọi dòng thành `ProductSnapshot` có đầy đủ giá.
+If the API must also return draft products, return a read model suited for draft state or a result type distinguishing states, rather than forcing every row into a `ProductSnapshot` requiring a full price.
 
-## 8. Wrapper, primitive và Optional không thay thế quyết định nghiệp vụ
+## 8. Wrappers, Primitives, and Optional Do Not Replace Domain Decisions
 
-### Wrapper giúp giữ dấu hiệu vắng mặt
+### Wrappers Help Preserve the Signal of Absence
 
-`Integer`, `Long`, `Boolean` có thể mang `null`; `int`, `long`, `boolean` thì không. Một kiểu wrapper trong mô hình dữ liệu trung gian cho phép phân biệt `NULL` với `0` hoặc `false` trước khi chuyển sang đối tượng nghiệp vụ.
+`Integer`, `Long`, and `Boolean` can hold `null`; `int`, `long`, and `boolean` cannot. A wrapper type in an intermediate data model lets you distinguish `NULL` from `0` or `false` before converting into a domain object.
 
-Không nên đổi tham số từ `Long` sang `long` để hy vọng `NULL` tự trở thành `0`. Constructor nhận primitive không thể nhận tham số `null`; việc dựng đối tượng có thể thất bại. Ngược lại, một số cách đọc JDBC dùng primitive có thể trả `0` cho SQL `NULL`, khiến custom code mất dấu hiệu vắng mặt nếu không kiểm tra đúng.
+Do not change a parameter from `Long` to `long` hoping `NULL` automatically becomes `0`. A constructor taking a primitive cannot receive a `null` argument; instantiation can fail. Conversely, some primitive JDBC reads can return `0` for SQL `NULL`, causing custom code to lose the signal of absence if not checked properly.
 
-Khi dùng constructor primitive trong MyBatis, cần chú ý kiểu khai báo của `<arg>`. Ví dụ, alias `_long` biểu diễn primitive `long`, còn alias `long` biểu diễn wrapper `Long`. Khai báo sai kiểu có thể làm MyBatis không tìm được constructor phù hợp, độc lập với vấn đề SQL `NULL`.
+When using a primitive constructor in MyBatis, pay attention to the declared type of `<arg>`. For example, the `_long` alias represents primitive `long`, while the `long` alias represents wrapper `Long`. Declaring the wrong type can prevent MyBatis from finding the right constructor, independent of SQL `NULL`.
 
-### Optional phù hợp ở ranh giới có ý nghĩa
+### Optional Fits at Meaningful Boundaries
 
-`Optional<ProductSnapshot>` trong ví dụ dịch vụ biểu diễn việc không tìm thấy sản phẩm. Nó không biểu diễn việc một sản phẩm tồn tại nhưng thiếu giá.
+`Optional<ProductSnapshot>` in the service example represents not finding a product. It does not represent a product existing without a price.
 
-Nếu muốn cung cấp `Optional<BigDecimal>` ở API của mô hình đọc, có thể tạo nó từ giá trị nullable trong Java:
+If you want to expose `Optional<BigDecimal>` in a read model's API, you can derive it from a nullable value in Java:
 
 ```java
 public Optional<BigDecimal> priceIfPresent() {
@@ -311,13 +311,13 @@ public Optional<BigDecimal> priceIfPresent() {
 }
 ```
 
-Đây có thể là phương thức bổ sung của `ProductRow`, với import `java.util.Optional`. Không nên chỉ đổi tham số constructor thành `Optional<BigDecimal>` rồi kỳ vọng MyBatis tự chuyển mọi cột số thành `Optional`. Việc ánh xạ một giá trị cột vào kiểu `Optional` cần được thiết kế riêng; nó khác với khả năng hỗ trợ `Optional` cho kết quả một phương thức mapper.
+This can be an additional method on `ProductRow`, importing `java.util.Optional`. Do not merely change a constructor parameter to `Optional<BigDecimal>` and expect MyBatis to automatically wrap every numeric column into `Optional`. Mapping a column value into `Optional` requires dedicated handling; it differs from supporting `Optional` as the return type of a mapper method.
 
-## 9. Vai trò và giới hạn của TypeHandler
+## 9. Role and Limits of TypeHandler
 
-TypeHandler phù hợp để chuyển biểu diễn giữa JDBC và Java, ví dụ chuyển một mã chuỗi thành value object hoặc chuyển một kiểu thời gian theo quy ước. Một TypeHandler cũng có thể định nghĩa quy tắc đối với SQL `NULL`, nhưng quy tắc đó phải phù hợp với tất cả nơi handler được áp dụng.
+TypeHandler is suited for converting representations between JDBC and Java, such as converting a string code into a value object or converting a temporal type by convention. A TypeHandler can also define a rule for SQL `NULL`, though that rule must suit every place the handler is applied.
 
-Khi viết handler đọc kiểu JDBC primitive, phải giữ dấu hiệu `NULL`:
+When writing a handler that reads a primitive JDBC type, preserve the `NULL` signal:
 
 ```java
 @Override
@@ -329,27 +329,27 @@ public Integer getNullableResult(
 }
 ```
 
-Đây chỉ là một phương thức trong custom handler cho `Integer`; một handler đầy đủ còn phải triển khai các phương thức đọc theo chỉ số, đọc từ `CallableStatement` và phương thức ghi tham số theo kiểu cơ sở được kế thừa. Với `BaseTypeHandler` của MyBatis hiện hành, phần cài đặt đọc chịu trách nhiệm xử lý SQL `NULL` đúng cách; không được giả định lớp cơ sở luôn tự gọi `wasNull()` sau phương thức custom.
+This is just one method in a custom handler for `Integer`; a complete handler must also implement index-based reading, `CallableStatement` reading, and parameter-setting methods per its base class. In current MyBatis `BaseTypeHandler`, the read implementation is responsible for handling SQL `NULL` properly; do not assume the base class automatically calls `wasNull()` after custom methods.
 
-Nếu bỏ `wasNull()`, cả SQL `NULL` và số `0` đều có thể trở thành `Integer.valueOf(0)`. Constructor kiểm tra `null` lúc ấy không phát hiện được dữ liệu thiếu nữa.
+If `wasNull()` is omitted, both SQL `NULL` and `0` can become `Integer.valueOf(0)`. A constructor checking `null` can then no longer detect missing data.
 
-Không nên đăng ký một handler toàn cục biến mọi giá trị số `NULL` thành `0` chỉ để sửa một truy vấn. Nó có thể làm sai ý nghĩa các trường tổng tiền, số lượng, tỷ lệ và số liệu thống kê ở những mapper khác. Nếu quy tắc chỉ dành cho một projection cụ thể, thể hiện trực tiếp trong SQL hoặc trong bước chuyển đổi sang domain sẽ dễ đọc và kiểm tra hơn.
+Do not register a global handler turning every numeric `NULL` into `0` just to fix one query. It can corrupt the semantics of amounts, quantities, rates, and statistics in other mappers. If a rule belongs only to one specific projection, expressing it directly in SQL or in the domain conversion step is easier to read and test.
 
-## 10. Các cấu hình không tự giải quyết được constructor từ chối null
+## 10. Settings That Do Not Solve a Null-Rejecting Constructor on Their Own
 
-| Cấu hình hoặc kỹ thuật | Vai trò thực tế | Vì sao không thay thế chính sách xử lý thiếu dữ liệu |
+| Setting or technique | Actual role | Why it does not replace missing-data policy |
 | --- | --- | --- |
-| `callSettersOnNulls` | Điều khiển việc gọi setter hoặc đưa giá trị null vào map khi ánh xạ thuộc tính | Không tạo giá trị mặc định cho tham số constructor của đối tượng bất biến |
-| `jdbcType` trong `#{...}` | Hỗ trợ bind tham số SQL, đặc biệt khi tham số là null | Không sửa SQL `NULL` đã được trả về từ `SELECT` |
-| `javaType` trong `<arg>` | Chọn kiểu tham số và hỗ trợ chọn TypeHandler | Không biến dữ liệu thiếu thành giá trị hợp lệ |
-| `returnInstanceForEmptyRow` | Ảnh hưởng việc trả đối tượng cho một dòng mà các giá trị ánh xạ đều null | Không giúp constructor nhận được dữ liệu bắt buộc; có thể khiến việc khởi tạo với toàn null được thực hiện |
-| Constructor không tham số và setter | Cho phép ánh xạ theo cách mutable | Không tự duy trì các điều kiện hợp lệ của thiết kế bất biến |
+| `callSettersOnNulls` | Controls calling setters or putting null values into maps during property mapping | Does not supply default values for immutable constructor parameters |
+| `jdbcType` in `#{...}` | Assists SQL parameter binding, especially when a parameter is null | Does not modify SQL `NULL` returned from `SELECT` |
+| `javaType` in `<arg>` | Selects parameter type and assists TypeHandler selection | Does not turn missing data into a valid value |
+| `returnInstanceForEmptyRow` | Affects returning an object for a row where all mapped values are null | Does not help the constructor receive required data; may trigger instantiation with all nulls |
+| No-arg constructor and setters | Enables mutable mapping | Does not automatically enforce the validity conditions of an immutable design |
 
-Cần đặc biệt thận trọng với dòng có toàn bộ cột ánh xạ là `NULL`: tùy cấu hình và đường ánh xạ, MyBatis có thể coi kết quả là `null` thay vì tạo một đối tượng. Một projection lấy kèm mã định danh không null thường giúp phân biệt rõ “có dòng thực” với các giá trị vắng mặt do join. Trong mọi trường hợp, cấu hình tạo đối tượng không nên được dùng để che giấu một hợp đồng dữ liệu chưa rõ.
+Exercise special caution with rows where all mapped columns are `NULL`: depending on settings and mapping path, MyBatis may treat the result as `null` instead of creating an object. A projection that includes a non-null identifier usually helps distinguish "an actual row exists" from absent values caused by a join. In all cases, object-creation settings should not be used to mask an unclear data contract.
 
-## 11. Lọc NULL chỉ khi hợp đồng truy vấn cho phép
+## 11. Filter NULL Only When the Query Contract Permits It
 
-Nếu phương thức được định nghĩa là “tìm sản phẩm đã có giá”, việc thêm điều kiện là hợp lý:
+If the method is defined as "find a priced product", adding a filter condition is reasonable:
 
 ```sql
 SELECT id, display_name, unit_price
@@ -358,34 +358,34 @@ WHERE id = #{id}
   AND unit_price IS NOT NULL
 ```
 
-Nhưng sau thay đổi này, kết quả không có dòng có thể mang hai nghĩa: sản phẩm không tồn tại hoặc sản phẩm tồn tại nhưng chưa có giá. Nếu ứng dụng cần trả hai thông báo khác nhau, truy vấn này làm mất thông tin cần thiết và nên được thay bằng mô hình đọc hoặc truy vấn trạng thái phù hợp.
+However, after this change, an empty result can carry two meanings: the product does not exist, or the product exists without a price. If the application needs to return two distinct messages, this query drops necessary information and should be replaced by an appropriate read model or status query.
 
-Với `LEFT JOIN`, điều kiện `WHERE price.unit_price IS NOT NULL` cũng loại các dòng sản phẩm không có giá ở phía join. Cần đánh giá theo tập kết quả mà API muốn trả, không thêm điều kiện chỉ để tránh lỗi constructor.
+With a `LEFT JOIN`, `WHERE price.unit_price IS NOT NULL` also eliminates product rows lacking prices on the joined side. Evaluate against the result set the API intends to return rather than adding filters just to avoid constructor errors.
 
-## 12. Các tình huống cần kiểm thử
+## 12. Scenarios to Test
 
-Một bài kiểm thử ánh xạ có giá trị nên chạy với cơ sở dữ liệu dùng trong dự án hoặc môi trường có cùng hành vi kiểu dữ liệu quan trọng. Chỉ kiểm thử `new ProductSnapshot(...)` chưa đủ để xác minh SQL projection, alias, JDBC và `resultMap` phối hợp đúng.
+A valuable mapping test should run against the project's database or an environment with matching behavior for key data types. Testing only `new ProductSnapshot(...)` does not verify that SQL projection, aliases, JDBC, and `resultMap` work together properly.
 
-| Dữ liệu hoặc truy vấn | Điều cần xác nhận |
+| Data or query | What to verify |
 | --- | --- |
-| Không có dòng ứng với `id` | Kết quả vắng mặt được phân biệt với lỗi dữ liệu |
-| Tất cả trường bắt buộc hợp lệ | MyBatis gọi đúng constructor và giữ nguyên giá trị |
-| `unit_price = NULL` | Chính sách từ chối hoặc giữ trạng thái thiếu được thực hiện, không thành `0` ngoài ý muốn |
-| `unit_price = 0` | Giá bằng không được xử lý như một giá trị thực |
-| `display_name = NULL`, `sku` hợp lệ | Nhận giá trị thay thế đúng nếu chính sách cho phép |
-| Tên là chuỗi trắng | Kết quả đúng với quy tắc chuẩn hóa đã chọn |
-| Không có dòng khớp trong `LEFT JOIN` | Không giả định ràng buộc `NOT NULL` ở bảng gốc loại được null trong kết quả |
-| Có TypeHandler custom | SQL `NULL` vẫn được nhận diện đúng trước khi chuyển đổi |
+| No row matching `id` | Absent result is distinguished from data error |
+| All required fields valid | MyBatis invokes the right constructor and preserves values |
+| `unit_price = NULL` | Policy of rejection or preserving missing state is enforced, never silently becoming `0` |
+| `unit_price = 0` | Zero price is handled as an actual value |
+| `display_name = NULL`, valid `sku` | Receives substitute value properly if policy allows |
+| Name is a blank string | Result matches the chosen normalization rule |
+| No matching row in `LEFT JOIN` | Does not assume base-table `NOT NULL` prevents null in the result |
+| Custom TypeHandler present | SQL `NULL` is still recognized properly before conversion |
 
-Nếu kiểm tra ngoại lệ, nên xác nhận nguyên nhân có liên quan tới trường bắt buộc hoặc lỗi domain mong đợi. Việc buộc test phụ thuộc vào nguyên văn mọi lớp bọc ngoại lệ dễ làm test hỏng khi thay tích hợp mà hành vi nghiệp vụ vẫn đúng.
+When asserting exceptions, verify the cause relates to the expected required field or domain error. Making tests depend verbatim on every wrapping exception layer easily breaks tests when integration changes while domain behavior remains right.
 
-## 13. Quy trình áp dụng vào một mapper hiện có
+## 13. Steps to Apply to an Existing Mapper
 
-1. Xác định cột hoặc biểu thức nào có thể trả SQL `NULL`, kể cả do join và biểu thức tính toán.
-2. Ghi rõ mỗi giá trị thiếu có ý nghĩa gì đối với đối tượng đang được dựng.
-3. Kiểm tra `resultMap`, thứ tự và kiểu tham số constructor; xác nhận tên cột hoặc alias tồn tại.
-4. Chọn giữ lỗi, dùng mặc định có nghĩa, giữ trạng thái thiếu qua mô hình trung gian hoặc lọc dòng theo hợp đồng truy vấn.
-5. Giữ constructor bảo vệ các điều kiện hợp lệ cuối cùng của đối tượng nghiệp vụ.
-6. Kiểm thử ít nhất ba trường hợp: không có dòng, có dòng chứa SQL `NULL` và có dòng chứa giá trị biên hợp lệ như `0`.
+1. Identify which columns or expressions can return SQL `NULL`, including from joins and computed expressions.
+2. Document what each missing value means for the object being built.
+3. Inspect `resultMap`, constructor parameter order and types; verify column names or aliases exist.
+4. Choose to keep the failure, use a meaningful default, retain missing state via an intermediate model, or filter rows per the query contract.
+5. Keep the constructor guarding the final invariants of the domain object.
+6. Test at least three cases: no row, a row containing SQL `NULL`, and a row containing a valid boundary value such as `0`.
 
-Khi constructor từ chối giá trị vắng mặt, lỗi ánh xạ là một tín hiệu cần đối chiếu hợp đồng giữa SQL và domain. Giải pháp đúng làm rõ hợp đồng đó, bảo toàn các trạng thái cần thiết và chỉ tạo đối tượng bất biến khi các điều kiện của nó đã được đáp ứng.
+When a constructor rejects absent values, a mapping error is a signal to reconcile the contract between SQL and the domain. The right solution clarifies that contract, preserves required states, and creates an immutable object only when its invariants are met.

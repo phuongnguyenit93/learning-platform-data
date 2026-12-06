@@ -1,67 +1,67 @@
-# Phân biệt xử lý trong bộ nhớ với xử lý qua hệ thống lưu trữ
+# Distinguishing in-memory processing from storage-backed processing
 
-> **Định hướng · DATA_PROCESSING** — Khi thiết kế pipeline dữ liệu, không chỉ cần biết **chuẩn hóa, lọc, biến đổi, join, gom nhóm và tổng hợp như thế nào**, mà còn phải quyết định **thực hiện các phép đó ở đâu**. Có thể đưa dữ liệu vào bộ nhớ ứng dụng Java và dùng Collections/Stream API; cũng có thể để cơ sở dữ liệu hoặc một hệ thống lưu trữ có khả năng tính toán thực hiện phần lớn công việc. Lựa chọn này ảnh hưởng đến bộ nhớ, I/O, tốc độ, khả năng mở rộng, xử lý lỗi và độ tin cậy của kết quả.
+> **Orientation · DATA_PROCESSING** — When designing a data pipeline, you not only need to know **how to normalize, filter, transform, join, group, and aggregate**, but also decide **where to execute those operations**. You can load data into Java application memory and use Collections/Stream API; or you can let a database or a compute-capable storage system do most of the work. This choice affects memory, I/O, speed, scalability, error handling, and result reliability.
 
-## 1. Bạn sẽ học được gì?
+## 1. What Will You Learn?
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích rõ sự khác nhau giữa **xử lý trong bộ nhớ ứng dụng** (*in-memory processing*) và **xử lý tại hoặc thông qua hệ thống lưu trữ** (*storage-backed processing*).
-2. Thiết kế cùng một pipeline báo cáo bằng Java Collections/Stream API và bằng truy vấn SQL; giải thích dữ liệu được di chuyển qua từng ranh giới.
-3. Ước lượng yếu tố quyết định tài nguyên: số dòng đầu vào, số nhóm, kích thước bộ nhớ, lượng dữ liệu truyền qua mạng, đĩa và số lần quét.
-4. Chọn vị trí thực thi phù hợp cho chuẩn hóa, lọc, join, tổng hợp; hiểu khi nào cần kết hợp cả hai phương án.
-5. Liên hệ cách xử lý với batch, streaming, xử lý phân tán, quản lý trạng thái, backpressure, khôi phục sau lỗi và kiểm chứng kết quả.
+1. Clearly explain the difference between **in-application-memory processing** (*in-memory processing*) and **processing at or through a storage system** (*storage-backed processing*).
+2. Design the same reporting pipeline using Java Collections/Stream API and SQL queries; explain how data moves across each boundary.
+3. Estimate resource-determining factors: input row count, group count, memory size, network/disk transfer volume, and scan count.
+4. Choose an appropriate execution location for normalization, filtering, joining, and aggregation; understand when to combine both approaches.
+5. Relate processing choices to batch, streaming, distributed processing, state management, backpressure, failure recovery, and result verification.
 
-## 2. Hai cách đặt cùng một phép tính
+## 2. Two Ways to Place the Same Computation
 
-Giả sử công ty có hàng triệu đơn hàng trong database và muốn biết **doanh thu của đơn đã thanh toán theo ngày và khu vực**. Mỗi đơn có `orderId`, `customerId`, `day`, `amount`, `status`; bảng khách hàng ánh xạ `customerId` sang `region`. Các phép tính nghiệp vụ giống nhau: lọc `PAID`, join khu vực, nhóm theo `(day, region)`, đếm đơn và cộng tiền.
+Suppose a company has millions of orders in a database and wants to know **revenue of paid orders by date and region**. Each order has `orderId`, `customerId`, `day`, `amount`, `status`; the customers table maps `customerId` to `region`. The business calculations are identical: filter `PAID`, join region, group by `(day, region)`, count orders, and sum amounts.
 
-**Cách A — xử lý trong bộ nhớ ứng dụng:** ứng dụng Java đọc các dòng dữ liệu cần thiết vào `List`/`Map`, thực hiện phép `filter`, `map`, `groupingBy`, `reduce` và có thể ghi kết quả trở lại hệ thống lưu trữ. Các đối tượng trung gian tồn tại trong vùng nhớ của tiến trình Java.
+**Approach A — in-application-memory processing:** the Java application reads required rows into `List`/`Map`, executes `filter`, `map`, `groupingBy`, `reduce`, and may write results back to storage. Intermediate objects live inside the Java process's memory space.
 
-**Cách B — xử lý thông qua hệ thống lưu trữ:** ứng dụng gửi một truy vấn có `WHERE`, `JOIN`, `GROUP BY`, `SUM` đến cơ sở dữ liệu. Bộ máy database đọc trang dữ liệu, dùng chỉ mục hoặc thực hiện quét, tính toán trong tài nguyên của chính nó, rồi trả về **các dòng đã tổng hợp**. Ứng dụng không cần nạp mọi đơn hàng vào `List`.
+**Approach B — storage-backed processing:** the application sends a query with `WHERE`, `JOIN`, `GROUP BY`, `SUM` to the database. The database engine reads data pages, uses indexes or scans, computes within its own resources, and returns **the aggregated rows**. The application does not need to load every order into a `List`.
 
 ```mermaid
 flowchart TB
-    S[("Nguồn lưu trữ: orders, customers")]
-    subgraph A["Cách A: tính trong ứng dụng Java"]
-        A1["Đọc bản ghi qua JDBC / tệp"] --> A2["List / Map trong RAM của JVM"]
-        A2 --> A3["Stream API: lọc, join, nhóm, cộng"]
-        A3 --> A4["Kết quả"]
+    S[("Storage source: orders, customers")]
+    subgraph A["Approach A: compute in Java application"]
+        A1["Read records via JDBC / file"] --> A2["List / Map in JVM RAM"]
+        A2 --> A3["Stream API: filter, join, group, sum"]
+        A3 --> A4["Results"]
     end
-    subgraph B["Cách B: đẩy phép tính xuống database"]
-        B1["SQL: WHERE, JOIN, GROUP BY, SUM"] --> B2["Bộ máy database tính toán"]
-        B2 --> B3["Chỉ trả các dòng kết quả"]
+    subgraph B["Approach B: push computation down to database"]
+        B1["SQL: WHERE, JOIN, GROUP BY, SUM"] --> B2["Database engine computes"]
+        B2 --> B3["Return only result rows"]
     end
     S --> A1
     S --> B1
 ```
 
-Điểm cần phân biệt là **nơi thực hiện phép tính và nơi giữ trạng thái trung gian**. Cả hai cách đều có thể sử dụng RAM và đĩa. Database thường có bộ đệm RAM, bảng băm, khu vực sắp xếp và vùng tạm trên đĩa; ứng dụng Java vẫn có thể đọc từ đĩa, ghi file và gọi database. Vì vậy, “xử lý qua hệ thống lưu trữ” **không có nghĩa mọi phép tính đều diễn ra trực tiếp trên đĩa**, và “trong bộ nhớ” **không có nghĩa dữ liệu không được lưu bền vững ở đâu đó**.
+The key distinction is **where computation runs and where intermediate state is kept**. Both approaches can use RAM and disk. Databases typically have RAM buffers, hash tables, sort areas, and temporary disk spill areas; Java applications can still read from disk, write files, and call databases. Therefore, "storage-backed processing" **does not mean every calculation runs directly on disk**, and "in-memory" **does not mean data is not durably stored somewhere**.
 
-### So sánh các đặc tính chính
+### Comparing Key Characteristics
 
-| Tiêu chí | Xử lý trong bộ nhớ ứng dụng | Xử lý qua hệ thống lưu trữ có engine tính toán |
+| Criterion | In-application-memory processing | Processing via storage system with compute engine |
 |---|---|---|
-| **Nơi thực hiện** | Tiến trình Java (heap, CPU của ứng dụng) | Database/engine truy vấn trên dữ liệu lưu trữ |
-| **Đường đi dữ liệu** | Đọc bản ghi về ứng dụng trước khi tính phần lớn phép toán | Đẩy điều kiện và phép tính vào engine; trả phần kết quả cần thiết |
-| **Trạng thái trung gian** | `List`, `Map`, đối tượng, nhóm và accumulator trong JVM | Buffer, index, hash/sort/aggregate, có thể spill ra lưu trữ tạm |
-| **Chi phí đáng chú ý** | RAM của JVM, tạo đối tượng, GC, truyền nhiều dòng qua mạng | I/O của nguồn, CPU/database memory, truy vấn, khóa hoặc cạnh tranh tài nguyên |
-| **Dữ liệu lớn** | Dễ vượt heap nếu nạp toàn bộ; có thể đọc cuốn chiếu/phân mảnh | Có cơ chế quét, lập kế hoạch, chỉ mục, phân trang, spill; vẫn có giới hạn |
-| **Tính linh hoạt** | Thuận tiện với logic Java phức tạp, cấu trúc dữ liệu riêng | Mạnh với lọc, join, sort, aggregate mà engine hỗ trợ |
-| **Tính nhất quán** | Phụ thuộc thời điểm đọc, nhiều lần truy vấn và cách đồng bộ | Có thể dùng transaction/snapshot theo khả năng và mức cô lập của database |
-| **Độ bền** | RAM của tiến trình có thể mất khi dừng hoặc crash | Dữ liệu đã commit theo cơ chế lưu trữ bền vững của hệ thống |
-| **Kiểm chứng** | Dễ kiểm tra các bước trung gian trên tập nhỏ | Dễ đối chiếu bằng truy vấn COUNT/SUM và execution plan; cần quan sát dữ liệu bị bỏ qua |
+| **Execution location** | Java process (application heap, CPU) | Database/query engine over stored data |
+| **Data path** | Reads records into application before computing most operations | Pushes predicates and computations to engine; returns needed result slice |
+| **Intermediate state** | `List`, `Map`, objects, groups, and accumulators in JVM | Buffers, indexes, hash/sort/aggregate state, may spill to temporary storage |
+| **Notable costs** | JVM RAM, object allocation, GC, transferring many rows over network | Source I/O, database CPU/memory, query locks, or resource contention |
+| **Large data** | Easily exceeds heap if loaded whole; can use streaming reads/chunking | Has scanning, query planning, indexing, paging, spill mechanisms; still has limits |
+| **Flexibility** | Convenient for complex Java logic and custom data structures | Strong for filtering, joining, sorting, aggregating supported by the engine |
+| **Consistency** | Depends on read timing, multiple queries, and synchronization | Can use transactions/snapshots per database capability and isolation level |
+| **Durability** | Process RAM can be lost on stop or crash | Committed data follows the system's durable storage mechanism |
+| **Verification** | Easy to inspect intermediate steps on small sets | Easy to reconcile with COUNT/SUM queries and execution plans; must monitor skipped data |
 
-**Không có quy tắc “cách nào luôn nhanh hơn”.** Một `HashMap` trên vài nghìn dòng đã nạp trong RAM có thể rất nhanh; một truy vấn có chỉ mục tốt có thể nhanh hơn nhiều so với tải hàng triệu dòng qua mạng; một truy vấn `GROUP BY` không có bộ nhớ đủ vẫn có thể chậm vì phải dùng đĩa tạm. Cần đo **toàn bộ thời gian từ đọc đến có kết quả**, không chỉ thời gian gọi `stream()` hay thời gian của riêng câu SQL.
+**There is no rule that "one approach is always faster".** A `HashMap` over a few thousand rows already in RAM can be very fast; a well-indexed query can be far faster than transferring millions of rows over the network; a `GROUP BY` query without enough memory can still be slow due to temporary disk spills. Always measure **end-to-end time from read to result**, not just the `stream()` call duration or the SQL execution time alone.
 
-## 3. Ví dụ đối chiếu: tính cùng một báo cáo
+## 3. Side-by-Side Example: Computing the Same Report
 
-Đặt quy tắc chung để kết quả của hai cách có thể so sánh công bằng:
+Establish shared rules so results from both approaches can be fairly compared:
 
-- Đầu vào đã **chuẩn hóa**: mã khách hàng viết hoa, ngày có kiểu `LocalDate`/`DATE`, tiền không âm được lưu kiểu số thập phân chính xác, trạng thái chỉ sử dụng giá trị thống nhất.
-- Chỉ lấy đơn có `status = PAID`; một mã đơn ứng với một đơn duy nhất.
-- **Inner join** với bảng khách hàng có `customerId` duy nhất: đơn không tìm được khu vực sẽ không có trong báo cáo và phải được thống kê riêng.
-- Mỗi nhóm `(day, region)` cho ra `orderCount` và `revenue`; số tiền được cộng bằng số thập phân, không dùng `double`.
+- Inputs are **normalized**: uppercase customer IDs, `LocalDate`/`DATE` dates, non-negative amounts stored in exact decimal type, statuses using standardized values only.
+- Select only orders with `status = PAID`; each order ID corresponds to one unique order.
+- **Inner join** with a customers table having unique `customerId`: orders without a matching region are excluded from the report and must be tracked separately.
+- Each `(day, region)` group outputs `orderCount` and `revenue`; amounts are summed in decimal arithmetic, never `double`.
 
 | orderId | customerId | day | amount | status |
 |---|---|---|---:|---|
@@ -72,18 +72,18 @@ flowchart TB
 | O-005 | C99 | 2026-11-01 | 45000 | PAID |
 | O-006 | C02 | 2026-11-01 | 10000 | PAID |
 
-Bảng khách hàng có `C01 → Bắc` và `C02 → Nam`; không có `C99`.
+The customers table has `C01 → Bắc` and `C02 → Nam`; `C99` is absent.
 
-Kết quả đúng theo quy tắc trên:
+Expected result under these rules:
 
 | day | region | orderCount | revenue |
 |---|---|---:|---:|
 | 2026-11-01 | Bắc | 2 | 200000 |
 | 2026-11-01 | Nam | 2 | 90000 |
 
-### 3.1. Cách A: nạp dữ liệu, dùng Collections và Stream API
+### 3.1. Approach A: load data, use Collections and Stream API
 
-Ví dụ Java 17+ có thể lưu thành `MemoryReportDemo.java` và chạy độc lập. Dữ liệu được giả lập trong bộ nhớ; trong ứng dụng thực tế, nó thường được đọc từ file, JDBC hoặc API trước đó.
+This Java 17+ example can be saved as `MemoryReportDemo.java` and run standalone. Data is simulated in memory; in real applications, it is typically read from files, JDBC, or APIs beforehand.
 
 ```java
 import java.math.BigDecimal;
@@ -116,7 +116,7 @@ public class MemoryReportDemo {
             "C01", "Bắc", "C02", "Nam"
         );
 
-        // Lọc, sau đó inner join bằng tra cứu Map trong bộ nhớ.
+        // Filter, then inner join via in-memory Map lookup.
         List<Order> paid = orders.stream()
             .filter(o -> "PAID".equals(o.status()))
             .toList();
@@ -126,7 +126,7 @@ public class MemoryReportDemo {
                 .stream())
             .toList();
 
-        // Gom nhóm theo (ngày, khu vực), đếm và cộng tiền cùng lúc.
+        // Group by (date, region), counting and summing amounts together.
         Map<Key, Totals> report = joined.stream().collect(
             Collectors.groupingBy(
                 s -> new Key(s.day(), s.region()),
@@ -153,7 +153,7 @@ public class MemoryReportDemo {
 }
 ```
 
-Kết quả dự kiến:
+Expected output:
 
 ```text
 input=6 paid=5 joined=4 groups=2
@@ -161,13 +161,13 @@ input=6 paid=5 joined=4 groups=2
 2026-11-01 | Nam | 2 | 90000
 ```
 
-Ở đây, `List<Order>` giữ toàn bộ sáu đơn; `List<Order> paid`, `List<Sale> joined` và `Map<Key, Totals>` là các kết quả trung gian. `Stream API` giúp diễn đạt các phép biến đổi nhưng không tự làm cho dữ liệu được lưu bền vững hoặc tự phân phối công việc ra nhiều máy.
+Here, `List<Order>` holds all six orders; `List<Order> paid`, `List<Sale> joined`, and `Map<Key, Totals>` are intermediate results. `Stream API` expresses transformations cleanly, but does not automatically persist data durably or distribute work across machines.
 
-**Đặc tính tài nguyên:** nếu có `N` đơn, việc nạp `List<Order>` thường cần bộ nhớ tăng theo `N` (*O(N)*); các `List` trung gian cũng có thể chiếm thêm *O(N)* tham chiếu/đối tượng. `Map` khách hàng dùng bộ nhớ theo số khách, bảng nhóm dùng bộ nhớ theo số cặp `(ngày, khu vực)` khác nhau. Việc tạo `Stream` không xóa chi phí các cấu trúc đã được nạp.
+**Resource characteristics:** with `N` orders, loading `List<Order>` typically requires memory scaling with `N` (*O(N)*); intermediate `List`s can also occupy an additional *O(N)* references/objects. The customer `Map` uses memory proportional to the customer count, and the group table uses memory proportional to distinct `(date, region)` pairs. Creating a `Stream` does not eliminate the cost of already-loaded data structures.
 
-### 3.2. Cách B: để database lọc, join và tổng hợp
+### 3.2. Approach B: let the database filter, join, and aggregate
 
-Với một database quan hệ hỗ trợ SQL tiêu chuẩn, ta có thể tạo dữ liệu tương đương như sau:
+With a relational database supporting standard SQL, equivalent data can be created as follows:
 
 ```sql
 CREATE TABLE customers (
@@ -205,43 +205,43 @@ GROUP BY o.order_day, c.region
 ORDER BY o.order_day, c.region;
 ```
 
-Truy vấn tạo **hai dòng kết quả**, tương ứng bảng báo cáo ở trên. Database chọn cách thực thi các phép lọc, đọc bảng, join và tổng hợp; ứng dụng chỉ nhận những dòng cuối. Nếu đơn hàng đã nằm trong database, cách này thường tránh việc truyền từng đơn đến Java chỉ để cộng số tiền. `DECIMAL(18,2)` thể hiện tiền tới hai chữ số thập phân; kết quả hiển thị có thể là `200000.00` và `90000.00` tùy hệ quản trị.
+The query produces **two result rows**, matching the report table above. The database chooses how to execute filtering, table reads, joins, and aggregation; the application receives only the final rows. If orders already live in the database, this approach typically avoids shipping every individual order to Java just to sum amounts. `DECIMAL(18,2)` represents money to two decimal places; displayed output may be `200000.00` and `90000.00` depending on the DBMS.
 
-**Chú ý tính đúng:** ví dụ cố ý không khai báo khóa ngoại từ `orders.customer_id` để giữ được đơn `C99` thiếu tham chiếu và minh họa inner join. Trong hệ thống thật, có thể đặt ràng buộc khóa ngoại, kiểm tra dữ liệu nhập hoặc sử dụng cách xử lý khác cho đơn chưa khớp. Nếu bảng tham chiếu có nhiều bản ghi trên một khóa khách hàng, cả SQL join và join Java dựa trên danh sách nhiều giá trị đều có nguy cơ nhân bản đơn và tổng tiền; `PRIMARY KEY` trong bảng `customers` giúp loại nguy cơ này.
+**Correctness note:** the example intentionally omits a foreign key from `orders.customer_id` to retain the unreferenced `C99` order and illustrate an inner join. In real systems, you can enforce foreign key constraints, validate ingested data, or handle unmatched orders explicitly. If the reference table contains multiple records per customer key, both SQL joins and multi-valued Java joins risk multiplying orders and total amounts; `PRIMARY KEY` on `customers` eliminates this risk.
 
-Khi yêu cầu ngày hoặc trạng thái đến từ người dùng, ứng dụng nên dùng **prepared statement và tham số**, thay vì ghép chuỗi vào SQL. Có thể thêm điều kiện phạm vi ngày ngay trong `WHERE` để chỉ đọc đúng dữ liệu cần thiết. Câu lệnh `EXPLAIN`/execution plan, thống kê bảng và chỉ mục phù hợp giúp đánh giá database thực sự quét bao nhiêu dữ liệu.
+When date or status criteria come from users, applications should use **prepared statements and bound parameters** rather than concatenating strings into SQL. Date-range predicates can be added directly in `WHERE` to read only needed data. `EXPLAIN`/execution plans, table statistics, and suitable indexes help assess how much data the database actually scans.
 
-### 3.3. Đối chiếu đầu ra và số bản ghi
+### 3.3. Reconciling Outputs and Record Counts
 
-| Chặng | Cả hai cách đều cần giải thích |
+| Stage | Both approaches must explain |
 |---|---|
-| Đầu vào | 6 đơn |
-| `status = PAID` | 5 đơn; `O-003` bị loại |
-| Inner join theo `customerId` | 4 đơn; `O-005` thiếu khách hàng `C99` |
-| Gom nhóm | 2 nhóm `(day, region)` |
-| Tổng tiền đã join | `200000 + 90000 = 290000` |
-| Tổng tiền trước join của 5 đơn PAID | `335000`; chênh lệch `45000` là đơn không khớp |
+| Input | 6 orders |
+| `status = PAID` | 5 orders; `O-003` excluded |
+| Inner join by `customerId` | 4 orders; `O-005` missing customer `C99` |
+| Grouping | 2 `(day, region)` groups |
+| Joined amount total | `200000 + 90000 = 290000` |
+| Pre-join total of 5 PAID orders | `335000`; `45000` difference is the unmatched order |
 
-Hai cách **chỉ thực sự tương đương** khi cùng đọc một phiên bản đầu vào, cùng quy tắc lọc, chuẩn hóa, join, xử lý `NULL`, số trùng và độ chính xác số tiền. Đừng so sánh chỉ hai con số cuối rồi bỏ qua những bản ghi biến mất ở bước trung gian.
+The two approaches are **truly equivalent only when** reading the same input snapshot, using identical rules for filtering, normalization, joining, `NULL` handling, duplicate counts, and monetary precision. Never compare only the final two totals while ignoring records dropped in intermediate steps.
 
-## 4. Không nhất thiết phải nạp tất cả dữ liệu vào RAM
+## 4. You Do Not Always Have to Load Everything into RAM
 
-Giữa hai cách trên còn nhiều thiết kế kết hợp. Việc đọc dữ liệu từ file hoặc database **từng dòng** giúp giảm bộ nhớ dù phép tính vẫn chạy trong Java:
+Between the two approaches lie many hybrid designs. Reading data from files or databases **row by row** reduces memory usage even when computations run in Java:
 
 ```text
-Tệp / ResultSet / message source
-          │ đọc theo phần nhỏ
+File / ResultSet / message source
+          │ read in small chunks
           ▼
-   chuẩn hóa → lọc → tra cứu hoặc join → cập nhật Map<khóa, tổng>
+   normalize → filter → lookup or join → update Map<key, total>
                                         │
                                         ▼
-                               ghi các nhóm kết quả
+                               write grouped results
 ```
 
-Nếu chỉ cần cộng theo từng nhóm, không cần giữ toàn bộ bản ghi trong một `List`. Thay vào đó, ứng dụng giữ một accumulator cho mỗi khóa nhóm. Ví dụ cách cập nhật một nhóm trong Java:
+If you only need sums per group, there is no need to retain every record in a `List`. Instead, the application keeps one accumulator per grouping key. Example of updating a group in Java:
 
 ```java
-// rows là luồng bản ghi đã được chuẩn hóa, lọc và gắn khu vực.
+// rows is a stream of records already normalized, filtered, and enriched with region.
 // Map<Key, Totals> totals = new HashMap<>();
 // for (Sale sale : rows) {
 //     Key key = new Key(sale.day(), sale.region());
@@ -253,122 +253,122 @@ Nếu chỉ cần cộng theo từng nhóm, không cần giữ toàn bộ bản 
 // }
 ```
 
-Đoạn mã trên minh họa phép cập nhật state, sử dụng các `record` đã định nghĩa ở ví dụ trước; `rows` là nguồn bản ghi có thể đọc tuần tự, **không nhất thiết là một `List`**. Với cách này, lượng bộ nhớ cho phần tổng hợp tỷ lệ với **số nhóm đang tồn tại**, không trực tiếp tỷ lệ với tổng số bản ghi đã đi qua. Tuy nhiên, nếu mỗi bản ghi có khóa khác nhau thì số nhóm cũng có thể tăng gần bằng số dòng. Join với bảng khách hàng lớn có thể cần bộ nhớ riêng, tra cứu database theo khóa, hoặc đưa phép join xuống hệ thống lưu trữ.
+The snippet above illustrates state updates using the `record` types defined in the earlier example; `rows` is a sequentially readable record source, **not necessarily a `List`**. With this approach, memory for aggregation scales with the **number of active groups**, not directly with total records processed. However, if every record has a distinct key, the group count can still approach the row count. Joining against a large customer table may need separate memory, keyed database lookups, or pushing the join down to the storage system.
 
-Đối với file, `Files.lines(path)` hay `BufferedReader` có thể đọc cuốn chiếu; phải đóng stream/reader đúng cách. Đối với JDBC, fetch size, cursor, transaction và hành vi nạp dữ liệu phụ thuộc driver/database: gọi `ResultSet.next()` không tự bảo đảm toàn bộ kết quả luôn được stream với bộ nhớ nhỏ. Trước khi thiết kế, cần kiểm tra cấu hình và quan sát mức dùng heap thực tế.
+For files, `Files.lines(path)` or `BufferedReader` can stream reads; streams/readers must be closed properly. For JDBC, fetch size, cursors, transactions, and buffering behavior depend on the driver/database: calling `ResultSet.next()` does not guarantee the entire result is streamed with low memory. Before designing, inspect configurations and measure actual heap usage.
 
-**Phân biệt ba ý dễ nhầm:**
+**Distinguishing three easily confused ideas:**
 
-| Thuật ngữ | Nghĩa trong bài | Không nên suy ra |
+| Term | Meaning in this lesson | Do not infer |
 |---|---|---|
-| `Stream API` trong Java | Chuỗi toán tử trên một nguồn dữ liệu, có thể xử lý phần tử theo yêu cầu | Tự động là hệ thống sự kiện thời gian thực |
-| Đọc file/JDBC từng dòng | Hạn chế số bản ghi giữ cùng lúc trong ứng dụng | Không cần bộ nhớ cho nhóm, sắp xếp hoặc join |
-| Streaming system | Xử lý luồng sự kiện liên tục, có thể quản lý state, window và checkpoint | Mọi phép tính đều chạy chỉ trong RAM hay không bao giờ dùng đĩa |
+| Java `Stream API` | A chain of operators on a data source, processing elements on demand | Automatically a real-time event system |
+| Row-by-row file/JDBC reading | Bounds how many records are held simultaneously in the app | Needs zero memory for grouping, sorting, or joining |
+| Streaming system | Processes continuous event streams, may manage state, windows, and checkpoints | Every computation runs solely in RAM or never touches disk |
 
-## 5. Đặt phép biến đổi ở đâu trong một pipeline?
+## 5. Where Should Transformations Sit in a Pipeline?
 
-Một pipeline thực tế thường đi qua nhiều tầng: đọc dữ liệu từ storage, tính toán một phần ở engine truy vấn, chuyển phần nhỏ sang Java để xử lý nghiệp vụ riêng, rồi ghi kết quả vào storage.
+A real pipeline typically spans multiple layers: reading data from storage, computing part of the work in a query engine, pulling a smaller subset into Java for specialized business logic, and writing results back to storage.
 
-| Công việc | Vị trí thường phù hợp | Câu hỏi trước khi chọn |
-|---|---|---|
-| **Lọc theo ngày/trạng thái/cột** | Đẩy xuống SQL `WHERE` hoặc công cụ đọc file hỗ trợ predicate pushdown | Có giảm được số dòng đọc/truyền không? |
-| **Chỉ lấy trường cần dùng** | SQL `SELECT` hoặc projection pushdown | Có đang truyền các cột lớn mà báo cáo không dùng? |
-| **Chuẩn hóa đơn giản** | SQL expression hoặc Java `map()` | Quy tắc có nhất quán, có dùng chung với hệ thống khác? |
-| **Join bảng lớn** | Database/query engine hoặc distributed engine gần nơi lưu dữ liệu | Khóa có duy nhất? Phân phối dữ liệu và chỉ mục ra sao? |
-| **Gom nhóm và `SUM`/`COUNT`** | `GROUP BY` tại database nếu dữ liệu nằm ở đó | Engine có đủ tài nguyên và trả ít dòng hơn không? |
-| **Logic Java đặc thù** | Java sau khi giảm tập dữ liệu, hoặc UDF nếu có kiểm soát | Có thể biểu diễn đúng, kiểm thử và tái sử dụng ở engine không? |
-| **Ghi báo cáo** | Storage đích, có khóa duy nhất và cập nhật idempotent | Chạy lại có tạo bản ghi trùng không? |
+| Task | Typically suitable location | Questions before choosing |
+| --- | --- | --- |
+| **Filter by date/status/column** | Push down to SQL `WHERE` or file readers supporting predicate pushdown | Does it reduce rows read/transferred? |
+| **Select only needed fields** | SQL `SELECT` or projection pushdown | Are we transferring large columns unused by the report? |
+| **Simple normalization** | SQL expressions or Java `map()` | Is the rule consistent and shared with other systems? |
+| **Large table joins** | Database/query engine or distributed engine near storage | Is the key unique? What are data distribution and indexes like? |
+| **Grouping and `SUM`/`COUNT`** | `GROUP BY` in database if data resides there | Does the engine have capacity and return fewer rows? |
+| **Custom Java logic** | Java after reducing dataset size, or controlled UDFs | Can it be expressed accurately, tested, and reused in the engine? |
+| **Writing reports** | Target storage, with unique keys and idempotent updates | Will reruns create duplicate records? |
 
-### Vì sao giảm dữ liệu trước khi chuyển qua mạng?
+### Why Reduce Data Before Network Transfer?
 
-Giả sử 10 triệu đơn, mỗi bản ghi truyền về Java tốn trung bình 200 byte. Chỉ riêng dữ liệu thô đã khoảng **2 GB** trước overhead của giao thức và đối tượng. Nếu truy vấn gom nhóm thành 200 dòng, lượng dữ liệu trả về ứng dụng có thể nhỏ hơn rất nhiều. Dù vậy, **database vẫn phải thực hiện công việc đọc/tính trên dữ liệu gốc**; ta đang tiết kiệm truyền tải và bộ nhớ ứng dụng, không làm biến mất toàn bộ chi phí xử lý.
+Suppose 10 million orders cost an average of 200 bytes per record transferred to Java. Raw data alone is roughly **2 GB** before protocol and object overhead. If a query groups them into 200 rows, the data returned to the application is drastically smaller. Still, **the database must perform the work of reading/computing over the original data**; we save network transfer and application memory, rather than eliminating all compute cost.
 
-Ngược lại, nếu ứng dụng cần chạy mô hình tính toán Java phức tạp trên vài nghìn bản ghi được lọc sẵn, tải tập dữ liệu nhỏ về RAM rồi xử lý có thể dễ phát triển và kiểm thử hơn. Cần đo thực tế theo quy mô và mục tiêu độ trễ, thay vì chọn chỉ theo thói quen.
+Conversely, if an application must run complex Java calculation models on a few thousand pre-filtered records, loading that small dataset into RAM for processing can be easier to develop and test. Measure realistically at target scale and latency goals, rather than choosing out of habit.
 
-### Đừng tạo truy vấn cho từng phần tử
+### Do Not Query Per Element
 
-Một bẫy phổ biến: đọc `N` đơn về Java, rồi gọi SQL một lần **cho mỗi đơn** để lấy khu vực khách hàng (*N+1 queries*). Khi `N` lớn, chi phí vòng mạng và query lặp có thể rất cao. Nếu phù hợp, hãy dùng SQL join, nạp bảng tham chiếu nhỏ một lần vào `Map`, hoặc truy vấn nhiều khóa theo lô và có chính sách cache rõ ràng.
+A common pitfall: reading `N` orders into Java, then issuing one SQL query **per order** to fetch customer region (*N+1 queries*). When `N` is large, network round-trips and repeated query overhead become severe. Where appropriate, use SQL joins, load small reference tables once into a `Map`, or batch key lookups with an explicit caching policy.
 
-## 6. Bộ nhớ, I/O, tính bền vững và tính nhất quán
+## 6. Memory, I/O, Durability, and Consistency
 
-### 6.1. Độ lớn dữ liệu và lượng trạng thái
+### 6.1. Data Volume and State Size
 
-Cần phân biệt **khối lượng đầu vào `N`** với **số nhóm/khóa đang giữ `K`**:
+Distinguish **input volume `N`** from **active group/key count `K`**:
 
-- `List` toàn bộ dữ liệu: bộ nhớ thường tăng theo `N`; overhead Java object, chuỗi và mảng có thể lớn hơn kích thước file gốc.
-- Đọc cuốn chiếu + tổng hợp: không cần giữ mọi đơn, nhưng cần bộ nhớ cho `K` accumulator; `K` có thể rất lớn nếu khóa quá chi tiết.
-- Sort hoặc join lớn: thường cần buffer, bảng băm hoặc dữ liệu tạm; database và các engine phân tán có thể dùng cơ chế **spill** từ RAM xuống đĩa khi không đủ bộ nhớ.
-- Khi làm việc với dữ liệu lớn, cần quan sát peak memory, GC, bytes read/written, dữ liệu shuffle, độ trễ và số lượng nhóm; không suy luận từ tên API.
+- Full-data `List`: memory generally grows with `N`; Java object, string, and array overhead can exceed raw file size.
+- Streaming read + aggregation: no need to hold every order, but memory is needed for `K` accumulators; `K` can still be huge if keys are overly granular.
+- Large sorts or joins: typically need buffers, hash tables, or temporary workspace; databases and distributed engines can **spill** from RAM to disk when memory is insufficient.
+- When working with big data, observe peak memory, GC, bytes read/written, shuffle data, latency, and group counts; do not guess from API names.
 
-### 6.2. Độ bền và khả năng chạy lại
+### 6.2. Durability and Rerunnability
 
-`Map` được cập nhật trong RAM sẽ mất khi tiến trình chết nếu chưa được lưu/checkpoint. Database lưu dữ liệu đã commit theo cơ chế bền vững của nó, nhưng điều đó **không tự bảo đảm** một pipeline đọc → tính → ghi ở nhiều hệ thống sẽ hoàn thành trọn vẹn hoặc đúng một lần.
+An in-RAM `Map` is lost if the process dies before saving/checkpointing. A database persists committed data according to its durability guarantees, but that **does not automatically ensure** a multi-system read → compute → write pipeline completes atomically or exactly once.
 
-Ví dụ: tác vụ tính xong doanh thu ngày 1/11 rồi ghi kết quả, nhưng bị mất kết nối trước khi nhận xác nhận. Chạy lại bằng thao tác `INSERT` có thể tạo hai dòng báo cáo. Một cách xử lý là dùng **khóa báo cáo duy nhất** `(day, region)` và `UPSERT`/thay thế kết quả của lần chạy theo hợp đồng dữ liệu; khi cần lịch sử, thêm `snapshotId` hoặc `runId` phù hợp.
+For example, a job finishes computing Nov 1 revenue and writes the result, but loses connection before receiving confirmation. Rerunning with an `INSERT` could produce two report rows. One remedy is using a **unique report key** `(day, region)` and `UPSERT`/replacing the run's output per the data contract; when history is needed, include an appropriate `snapshotId` or `runId`.
 
-### 6.3. Snapshot và dữ liệu thay đổi trong khi đọc
+### 6.3. Snapshots and Data Mutating During Reads
 
-Nếu ứng dụng truy vấn trang 1 lúc 10:00 và trang 2 lúc 10:05, dữ liệu nguồn có thể đã bị cập nhật. Hai lần đọc khác thời điểm có thể tạo báo cáo không nhất quán hoặc bỏ/sao chép bản ghi khi phân trang theo offset. Database có thể hỗ trợ **transaction isolation**, snapshot hoặc truy vấn có mốc phiên bản; cơ chế và mức bảo đảm tùy hệ thống. Nếu xử lý từ file, nên xác định phiên bản/manifest của tập file. Để kiểm chứng, ghi lại nguồn và phạm vi dữ liệu thực sự đã sử dụng.
+If an application queries page 1 at 10:00 and page 2 at 10:05, source data may have changed in between. Reading at two different points in time can yield inconsistent reports or skip/duplicate rows under offset pagination. Databases may support **transaction isolation**, snapshots, or versioned queries; mechanisms and guarantees vary by system. When processing files, specify a file-set version/manifest. For verification, record the exact source and data range consumed.
 
-### 6.4. Chuẩn hóa phải nhất quán giữa Java và storage
+### 6.4. Normalization Must Be Consistent Between Java and Storage
 
-Một số khác biệt có thể khiến hai cách cho kết quả khác nhau dù công thức nhìn giống hệt:
+Several differences can cause the two approaches to yield different outputs even when formulas look identical:
 
-- **Chuỗi:** quy tắc `trim`, chữ hoa/chữ thường, collation và so sánh ký tự có thể khác nhau; mã `" c01 "` phải được chuẩn hóa theo hợp đồng chung.
-- **`NULL`:** `SUM` thường bỏ qua giá trị `NULL`, còn `COUNT(*)` đếm số dòng; Java cần quyết định rõ null có hợp lệ và được tính hay không.
-- **Tiền:** dùng `BigDecimal`/`DECIMAL` và quy tắc làm tròn, scale phù hợp; `double` dễ tạo sai số nhị phân.
-- **Thời gian:** `Instant` và `LocalDate` không tương đương; khi tạo ngày báo cáo từ timestamp, phải chỉ rõ múi giờ nghiệp vụ.
-- **Khóa join:** duplicate, mất khóa, khác định dạng và thời điểm cập nhật bảng tham chiếu đều có thể làm đổi doanh thu.
+- **Strings:** `trim` rules, case sensitivity, collation, and character comparisons can differ; codes like `" c01 "` must follow a shared contract.
+- **`NULL`:** `SUM` typically ignores `NULL` while `COUNT(*)` counts rows; Java must explicitly decide whether nulls are valid and counted.
+- **Money:** use `BigDecimal`/`DECIMAL` with matching rounding and scale rules; `double` introduces binary precision errors.
+- **Time:** `Instant` and `LocalDate` are not equivalent; when deriving report dates from timestamps, specify the business time zone.
+- **Join keys:** duplicates, missing keys, format mismatches, and reference-table update timing can all alter revenue.
 
-## 7. Liên hệ batch, streaming và xử lý phân tán
+## 7. Relating Batch, Streaming, and Distributed Processing
 
-**Batch hay streaming mô tả cách dữ liệu đến và khi nào xử lý**; **trong bộ nhớ hay storage-backed mô tả vị trí thực thi và lưu trạng thái**. Hai cặp khái niệm này có thể phối hợp với nhau.
+**Batch vs. streaming describes how data arrives and when it is processed**; **in-memory vs. storage-backed describes where execution runs and state is stored**. These two pairs of concepts can be combined.
 
-| Mô hình | Ví dụ đặt phép tính và trạng thái |
+| Model | Example placement of computation and state |
 |---|---|
-| **Batch trong Java** | Mỗi đêm đọc một tập đơn hữu hạn, đưa vào `List`, `groupingBy` và ghi báo cáo |
-| **Batch qua storage** | Chạy `INSERT INTO report ... SELECT ... GROUP BY ...` trong database hoặc data warehouse |
-| **Streaming với state trong RAM** | Nhận sự kiện `PAID`, cập nhật tổng trong `Map` cho từng khu vực và cửa sổ; cần checkpoint nếu muốn khôi phục |
-| **Streaming với state backend** | Bộ xử lý liên tục duy trì state ở một backend có khả năng checkpoint, lưu ngoài RAM hoặc phân vùng theo khóa |
-| **Batch/streaming phân tán** | Nhiều nút chia dữ liệu theo khóa, tính phần cục bộ và kết hợp kết quả; phải quản lý shuffle, lỗi nút và tính nhất quán |
+| **Batch in Java** | Nightly read of a finite order set into a `List`, `groupingBy`, and write report |
+| **Batch via storage** | Run `INSERT INTO report ... SELECT ... GROUP BY ...` in a database or data warehouse |
+| **Streaming with in-RAM state** | Receive `PAID` events, update totals in a `Map` per region and window; needs checkpoints for recovery |
+| **Streaming with state backend** | Continuous processor maintains state in a backend supporting checkpoints, out-of-RAM storage, or key partitioning |
+| **Distributed batch/streaming** | Multiple nodes partition data by key, compute local partials, and merge results; must manage shuffle, node failures, and consistency |
 
-Trong streaming, một luồng sự kiện **không có điểm kết thúc tự nhiên**. Không thể chờ toàn bộ sự kiện rồi mới báo cáo; ta thường nhóm theo **cửa sổ thời gian** (ví dụ năm phút), giữ state theo `(region, window)` và xác định quy tắc cho sự kiện đến trễ. **Event time** là thời điểm nghiệp vụ xảy ra; **processing time** là lúc hệ thống xử lý; **watermark** giúp quyết định khi nào một cửa sổ có thể công bố với mức trễ đã chọn.
+In streaming, an event stream **has no natural endpoint**. You cannot wait for all events before reporting; typically you group by **time windows** (e.g., five minutes), maintain state per `(region, window)`, and define rules for late-arriving events. **Event time** is when the business event happened; **processing time** is when the system processes it; **watermarks** help decide when a window can emit results given a chosen lateness tolerance.
 
-Khi nguồn đến nhanh hơn năng lực xử lý hoặc lưu trạng thái, cần cơ chế **backpressure/điều tiết tải**, batching phù hợp, giới hạn đồng thời, quan sát độ trễ và kích thước hàng đợi. Streaming engine có thể checkpoint và phục hồi state, nhưng vẫn phải xác định cách xử lý sự kiện trùng, ghi lại đầu ra và sự kiện sửa/hủy. Cách dùng Java `Stream API` trên một `List` không tự giải quyết những yêu cầu này.
+When sources arrive faster than processing or state storage capacity, you need **backpressure**, appropriate batching, concurrency limits, and monitoring of latency and queue sizes. Streaming engines can checkpoint and recover state, yet you must still specify how duplicate events, output rewrites, and update/cancellation events are handled. Using the Java `Stream API` on a `List` does not solve these requirements on its own.
 
-## 8. Chọn phương án cho tình huống cụ thể
+## 8. Choosing an Approach for Specific Scenarios
 
-| Tình huống | Hướng bắt đầu hợp lý | Lý do |
+| Scenario | Reasonable starting direction | Reason |
 |---|---|---|
-| Vài nghìn bản ghi từ API, cần quy tắc Java phức tạp | Xử lý trong bộ nhớ Java | Dữ liệu vừa bộ nhớ, logic dễ viết, dễ kiểm thử |
-| Vài chục triệu dòng đang nằm trong database, cần `WHERE + JOIN + GROUP BY` | Đẩy tính toán vào database | Giảm dữ liệu truyền về ứng dụng, tận dụng query engine |
-| File lớn hơn RAM nhưng tổng chỉ theo vài chục khóa | Đọc cuốn chiếu, giữ accumulator theo khóa | Bộ nhớ phụ thuộc số nhóm, không cần `List` toàn bộ |
-| Dữ liệu nằm ở nhiều nguồn, cần enrich và kiểm tra nghiệp vụ riêng | Thiết kế pipeline kết hợp, chia rõ từng ranh giới | Mỗi phép tính ở nơi có dữ liệu và công cụ phù hợp |
-| Báo cáo cập nhật mỗi vài giây từ sự kiện liên tục | Streaming có state/window và nơi lưu kết quả | Cần tính tăng dần, xử lý trễ/trùng và khôi phục |
-| Dữ liệu lớn vượt một máy và deadline ngắn | Engine xử lý phân tán, có đo lường | Có thể chia tính toán, chấp nhận chi phí phối hợp/shuffle |
+| A few thousand records from an API needing complex Java rules | Process in Java memory | Data fits in memory, logic is easy to write and test |
+| Tens of millions of rows already in a database needing `WHERE + JOIN + GROUP BY` | Push computation down to database | Reduces data transferred to the app, leverages query engine |
+| File larger than RAM, but totals only over a few dozen keys | Streaming read, keep per-key accumulators | Memory depends on group count, no need for full `List` |
+| Data across multiple sources needing enrichment and custom business checks | Hybrid pipeline design with clear boundaries | Each operation runs where its data and suited tools live |
+| Report updated every few seconds from continuous events | Streaming with state/windows and result sink | Requires incremental calculation, late/duplicate handling, and recovery |
+| Data exceeding a single machine with a tight deadline | Distributed processing engine with measurement | Can parallelize computation while accepting coordination/shuffle costs |
 
-Trước khi ra quyết định, hãy xác định **quy mô `N`, số nhóm `K`, tính chọn lọc của filter, vị trí dữ liệu, SLA độ trễ, yêu cầu consistency và khả năng chạy lại**. Sau đó thử với dữ liệu đại diện và đo cả chi phí đọc, truyền, tính, ghi. Một giải pháp lai thường hiệu quả: **lọc/join/tổng hợp phần lớn ở database → lấy kết quả nhỏ về Java xử lý quy tắc đặc thù → ghi báo cáo có thể chạy lại an toàn**.
+Before deciding, determine **scale `N`, group count `K`, filter selectivity, data locality, latency SLA, consistency requirements, and rerunnability**. Then test on representative data and measure read, transfer, compute, and write costs. A hybrid approach is often effective: **filter/join/aggregate the bulk in the database → pull small results into Java for specialized rules → write idempotently rerunnable reports**.
 
-## 9. Kiểm chứng pipeline bất kể thực thi ở đâu
+## 9. Verifying Pipelines Regardless of Execution Location
 
-Một kết quả tính nhanh vẫn vô nghĩa nếu thiếu dữ liệu hoặc đếm trùng. Khi chuyển từ Java sang SQL (hoặc ngược lại), hãy giữ bộ kiểm tra sau:
+Fast calculation means nothing if data is missing or double-counted. When porting from Java to SQL (or vice versa), preserve these checks:
 
-1. **Đầu vào cố định:** dùng cùng snapshot/phạm vi ngày, cùng bảng khách hàng, ghi lại số bản ghi nguồn và khóa trùng.
-2. **Chuẩn hóa và kiểm tra:** thống kê dòng sai kiểu, thiếu trường, sai định dạng ngày/tiền; không im lặng bỏ qua.
-3. **Sau filter:** đếm đơn `PAID`, so với số đơn giữ lại; trong ví dụ là 5.
-4. **Sau join:** đếm số khóa không khớp, số khóa có nhiều kết quả; trong ví dụ có 1 đơn `C99` không khớp, còn lại 4 đơn.
-5. **Sau aggregate:** `SUM(orderCount)=4`, `SUM(revenue)=290000`; từng nhóm khớp giữa Java và SQL.
-6. **Khi ghi kết quả:** kiểm tra khóa duy nhất, chạy lại cùng snapshot cho kết quả tương đương và không nhân đôi dòng.
-7. **Khi vận hành:** quan sát peak heap, GC, số dòng truyền, truy vấn chậm, disk spill, số lần retry; streaming thêm lag, watermark và kích thước state.
+1. **Fixed inputs:** use the same snapshot/date range and customer table; log source record counts and duplicate keys.
+2. **Normalization and validation:** track malformed rows, missing fields, invalid date/amount formats; never silently drop them.
+3. **After filter:** count `PAID` orders and compare against kept orders; 5 in the example.
+4. **After join:** count unmatched keys and multi-match keys; in the example, 1 `C99` order did not match, leaving 4 orders.
+5. **After aggregate:** `SUM(orderCount)=4`, `SUM(revenue)=290000`; each group matches between Java and SQL.
+6. **When writing results:** verify unique keys, ensure rerunning on the same snapshot produces equivalent results without duplicating rows.
+7. **In operations:** monitor peak heap, GC, rows transferred, slow queries, disk spill, retry counts; for streaming add lag, watermarks, and state size.
 
-Nếu đổi sang **left join**, đơn `C99` có thể được giữ ở nhóm `UNKNOWN` tùy quy tắc đã định nghĩa; doanh thu tổng có thể tăng thành `335000`. Đó là **đổi hợp đồng nghiệp vụ**, không phải lỗi của SQL hay Java. Tương tự, việc khử trùng theo `orderId`, thay đổi cách gán ngày hoặc đổi tập khách hàng tham chiếu đều có thể làm thay đổi báo cáo hợp lệ.
+If switched to a **left join**, order `C99` can be kept in an `UNKNOWN` group depending on defined rules; total revenue may rise to `335000`. That is a **change in business contract**, not a bug in SQL or Java. Similarly, deduplicating by `orderId`, changing date assignment, or changing the reference customer set can legitimately change the report.
 
-## 10. Tự luyện tập
+## 10. Self-Practice
 
-1. Có 8 triệu đơn trong database, chỉ 1% thuộc ngày cần báo cáo. Bạn sẽ thực hiện lọc ở database hay sau khi nạp vào Java? Bạn cần đo số liệu nào để xác minh lựa chọn?
-2. Bạn có file 100 GB nhưng chỉ cần cộng doanh thu theo ba khu vực. Có bắt buộc tạo `List<Order>` chứa toàn bộ file không? Những cấu trúc dữ liệu nào vẫn phải tồn tại trong bộ nhớ?
-3. Giả sử bản ghi `C99` được bổ sung vào bảng khách hàng trong lúc pipeline chạy. Làm sao để hai lần chạy có thể đối chiếu đúng nguồn dữ liệu?
-4. Bảng khách hàng có hai hàng cho `C01`. Điều gì xảy ra với `SUM(amount)` sau join? Dùng kiểm tra gì để tìm nguyên nhân?
-5. Trong streaming, vì sao state ở RAM mà không có checkpoint có thể làm mất kết quả sau khi tiến trình dừng? Khôi phục state và ghi đầu ra cần phối hợp ra sao để hạn chế đếm trùng?
+1. There are 8 million orders in a database, and only 1% belong to the report date. Will you filter in the database or after loading into Java? Which metrics should you measure to verify your choice?
+2. You have a 100 GB file but only need to sum revenue across three regions. Is it mandatory to create a `List<Order>` holding the entire file? Which data structures must still exist in memory?
+3. Suppose record `C99` is added to the customers table while the pipeline is running. How can two runs accurately reconcile against the same data source?
+4. The customers table has two rows for `C01`. What happens to `SUM(amount)` after joining? What check detects the cause?
+5. In streaming, why can in-RAM state without checkpoints lose results after a process stops? How must state recovery and output writing coordinate to limit double-counting?
 
-**Ghi nhớ:** Mọi pipeline đều chuyển dữ liệu qua các bước **chuẩn hóa → lọc → biến đổi → join → gom nhóm → tổng hợp → kiểm chứng**. Xử lý **trong bộ nhớ** và xử lý **thông qua hệ thống lưu trữ** là hai cách tổ chức nơi thực hiện các bước đó. Chọn dựa trên tính đúng của hợp đồng dữ liệu, kích thước đầu vào và state, chi phí I/O, yêu cầu thời gian, khả năng chịu lỗi và đặc tính thực tế của hệ thống; không chọn chỉ theo tên công nghệ.
+**Key takeaway:** Every pipeline moves data through **normalization → filtering → transformation → join → grouping → aggregation → verification**. **In-memory** processing and **storage-backed** processing are two ways to organize where those steps execute. Choose based on data contract correctness, input and state sizes, I/O cost, latency requirements, fault tolerance, and actual system characteristics—not solely by technology name.

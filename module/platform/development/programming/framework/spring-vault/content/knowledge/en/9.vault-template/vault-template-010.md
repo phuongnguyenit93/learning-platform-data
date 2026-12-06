@@ -1,54 +1,54 @@
-# Gọi endpoint chưa có abstraction chuyên biệt bằng `VaultTemplate`
+# Calling Endpoints Without Dedicated Abstractions Using `VaultTemplate`
 
-Spring Vault cung cấp các nhóm thao tác thuận tiện như `opsForKeyValue()`, `opsForTransit()` và `opsForPki()`. Dù vậy, HashiCorp Vault còn có nhiều endpoint hệ thống, chức năng nâng cao, plugin tự phát triển hoặc tính năng mới mà **phiên bản Spring Vault trong dự án chưa có abstraction chuyên biệt**. Khi đó, ứng dụng Java vẫn có thể truy cập Vault an toàn qua các API mức thấp của **`VaultTemplate`**, miễn là người viết code hiểu chính xác HTTP method, đường dẫn, request body, response schema và quyền cần thiết.
+Spring Vault provides convenient operation groups like `opsForKeyValue()`, `opsForTransit()`, and `opsForPki()`. Even so, HashiCorp Vault includes many system endpoints, advanced capabilities, custom plugins, and newer features for which **the Spring Vault version in your project may lack a dedicated abstraction**. In those cases, a Java application can still access Vault safely via the low-level APIs of **`VaultTemplate`**, provided the developer understands the exact HTTP method, path, request body, response schema, and required permissions.
 
-Bài thuộc chương **VaultTemplate** của module **SPRING_VAULT**: ứng dụng Java truy cập HashiCorp Vault bằng `VaultTemplate`, xác thực theo workload, áp dụng policy phân quyền, thực hành KV secrets, vòng đời token/lease, Transit encryption, PKI, xử lý lỗi, giám sát và kiểm thử tích hợp. Trọng tâm bài này là **gọi endpoint chưa có abstraction chuyên biệt** mà không bỏ qua các bảo đảm về xác thực, bảo mật và tính đúng đắn của Vault API.
+This lesson belongs to the **VaultTemplate** chapter of the **SPRING_VAULT** module: Java applications accessing HashiCorp Vault via `VaultTemplate`, workload authentication, authorization policies, KV secrets, token/lease lifecycles, Transit encryption, PKI, error handling, monitoring, and integration testing. The focus of this lesson is **calling endpoints without dedicated abstractions** without bypassing Vault API authentication, security, and correctness guarantees.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau khi hoàn thành bài, bạn có thể:
+After completing this lesson, you will be able to:
 
-1. Quyết định khi nào nên dùng `opsFor...` và khi nào cần gọi endpoint trực tiếp bằng `VaultTemplate`.
-2. Ghép đúng đường dẫn API tương đối, chọn thao tác `read()`, `write()`, `delete()` hoặc `list()` theo **HTTP contract của endpoint**.
-3. Chuẩn bị JSON body, bóc `VaultResponse.getData()` và xử lý phản hồi thành công nhưng không có body.
-4. Nhận diện giới hạn của API mức thấp, nhất là khi endpoint cần `PATCH`/`PUT`, raw HTTP response hoặc kiểu xác thực đặc biệt.
-5. Viết Java service với validation, phân quyền tối thiểu, phân loại lỗi và kiểm thử tích hợp.
+1. Decide when to use `opsFor...` and when to call an endpoint directly with `VaultTemplate`.
+2. Construct the exact relative API path and choose `read()`, `write()`, `delete()`, or `list()` according to the **endpoint's HTTP contract**.
+3. Prepare JSON bodies, unwrap `VaultResponse.getData()`, and handle successful responses that return no body.
+4. Recognize the limits of low-level APIs, especially when an endpoint needs `PATCH`/`PUT`, raw HTTP responses, or special authentication modes.
+5. Write a Java service with validation, minimal permissions, error classification, and integration tests.
 
-## 1. Khi nào cần gọi trực tiếp endpoint?
+## 1. When Do You Need to Call an Endpoint Directly?
 
-Một abstraction chuyên biệt giúp đóng gói các chi tiết lặp lại, chẳng hạn KV v2 có lớp JSON `data` và đường dẫn `/data/`, còn Transit có định dạng input/output mật mã. Tuy nhiên, có ít nhất bốn tình huống khiến code cần đi xuống mức HTTP endpoint:
+Dedicated abstractions encapsulate repetitive details—for example, KV v2 has a `data` JSON layer and `/data/` path, while Transit has cryptographic input/output formats. However, at least four situations require dropping down to the HTTP endpoint level:
 
-- **Vault API mới hơn Spring Vault dependency:** Vault server cung cấp chức năng mới nhưng facade của phiên bản client chưa có method tương ứng.
-- **Endpoint bổ sung của engine đã biết:** một thao tác metadata, cấu hình, kiểm tra hoặc quản trị cụ thể không được interface bạn đang dùng biểu diễn.
-- **Custom secrets engine/plugin:** tổ chức triển khai plugin ở mount riêng, có API path và JSON schema do plugin công bố.
-- **Cần kiểm soát request/response đặc biệt:** endpoint trả cấu trúc khác `data` chuẩn, yêu cầu HTTP method khác, header riêng hoặc mã trạng thái đặc biệt.
+- **Vault API is newer than the Spring Vault dependency:** Vault server provides a new feature whose method is not yet present on your client version's facade.
+- **Additional endpoints on a known engine:** a specific metadata, configuration, inspection, or administrative operation not exposed by the interface you are using.
+- **Custom secrets engines/plugins:** your organization deploys a plugin on a dedicated mount with its own published API paths and JSON schemas.
+- **Special request/response control needed:** the endpoint returns a structure outside standard `data`, requires a different HTTP method, custom headers, or special status codes.
 
-Không có abstraction không có nghĩa được phép tự đoán API. Cần dựa vào **contract của phiên bản Vault server hoặc plugin thực sự triển khai**, bao gồm path, method, dữ liệu và capability ACL.
+Lacking an abstraction does not permit guessing the API. Always rely on the **contract of the Vault server or plugin version actually deployed**, including path, method, data shapes, and ACL capabilities.
 
-| Tình huống | Lựa chọn trước tiên | Khi nào xuống API mức thấp? |
+| Situation | First Choice | When to Drop to Low-Level API? |
 |---|---|---|
-| KV v1/v2 cơ bản | `opsForKeyValue(mount, backend)` | Endpoint đặc biệt hoặc tính năng chưa được facade hỗ trợ |
-| Transit encrypt/decrypt | `opsForTransit(mount)` | Operation/method không có trong facade đang dùng |
-| PKI certificate operations | `opsForPki(mount)` | Endpoint PKI mới hoặc dữ liệu riêng của cấu hình |
-| Token và hệ thống | `opsForToken()`, `opsForSys()` khi phù hợp | API chưa có method tương ứng hoặc cần raw response |
-| Custom plugin | API của plugin qua `VaultTemplate` | Thường phải dùng mức thấp ngay từ đầu |
-| Dynamic secrets | API read tương ứng hoặc cơ chế lease phù hợp | Endpoint/role không được abstraction cụ thể hỗ trợ |
+| Basic KV v1/v2 | `opsForKeyValue(mount, backend)` | Specialized endpoint or feature not yet supported by facade |
+| Transit encrypt/decrypt | `opsForTransit(mount)` | Operation/method unavailable in your facade version |
+| PKI certificate operations | `opsForPki(mount)` | Newer PKI endpoint or custom configuration data |
+| Tokens and system | `opsForToken()`, `opsForSys()` when suitable | API lacks a matching method or raw response is needed |
+| Custom plugin | Plugin API via `VaultTemplate` | Usually requires low-level calls from the start |
+| Dynamic secrets | Matching read API or lease mechanism | Endpoint/role lacks a specific abstraction |
 
-**Không tự giả định** `opsFor<Engine>()` tồn tại với mọi secrets engine. Đồng thời, không nên chuyển tất cả hoạt động KV/Transit/PKI sang request thủ công chỉ vì `VaultTemplate` có thể gọi HTTP: facade có sẵn thường giúp giảm lỗi về path và serialization.
+**Never assume** `opsFor<Engine>()` exists for every secrets engine. At the same time, do not rewrite all KV/Transit/PKI operations as manual requests just because `VaultTemplate` can make HTTP calls: built-in facades reduce path and serialization bugs.
 
-## 2. Bốn thao tác mức thấp thường dùng
+## 2. Four Common Low-Level Operations
 
-`VaultTemplate` cung cấp các thao tác theo path tương đối. Bảng sau diễn giải **ý định chung** và ngữ nghĩa HTTP phổ biến; endpoint cụ thể quyết định phương thức nào được hỗ trợ.
+`VaultTemplate` provides operations taking relative paths. The table below summarizes **general intent** and common HTTP semantics; the target endpoint determines which methods are supported.
 
-| Lời gọi Java | HTTP tương ứng thường gặp | Vai trò | Kiểu kết quả |
+| Java Call | Typical HTTP Equivalent | Role | Result Type |
 |---|---|---|---|
-| `read(path)` | `GET /v1/{path}` | Lấy thông tin từ endpoint | `VaultResponse` hoặc `null` |
-| `read(path, Type.class)` | `GET /v1/{path}` | Đọc phần `data` vào kiểu Java | `VaultResponseSupport<Type>` hoặc `null` |
-| `write(path, body)` | `POST /v1/{path}` | Gửi JSON body đến endpoint | `VaultResponse` hoặc `null` |
-| `delete(path)` | `DELETE /v1/{path}` | Gọi thao tác xóa endpoint | `void` hoặc exception |
-| `list(path)` | Vault `LIST` / biến thể list được hỗ trợ | Lấy tên các phần tử con | `List<String>` hoặc `null` |
+| `read(path)` | `GET /v1/{path}` | Retrieve information from endpoint | `VaultResponse` or `null` |
+| `read(path, Type.class)` | `GET /v1/{path}` | Read `data` portion into a Java type | `VaultResponseSupport<Type>` or `null` |
+| `write(path, body)` | `POST /v1/{path}` | Send JSON body to endpoint | `VaultResponse` or `null` |
+| `delete(path)` | `DELETE /v1/{path}` | Invoke endpoint delete action | `void` or exception |
+| `list(path)` | Vault `LIST` / supported list variant | Retrieve child entry names | `List<String>` or `null` |
 
-Ví dụ:
+Examples:
 
 ```java
 VaultResponse info = vaultTemplate.read("some-mount/object");
@@ -62,70 +62,70 @@ vaultTemplate.delete("some-mount/object");
 List<String> names = vaultTemplate.list("some-mount/children");
 ```
 
-Các path `some-mount/...` là **giả định minh họa**, không phải endpoint được HashiCorp Vault bảo đảm tồn tại. Trước khi đưa vào ứng dụng, phải thay chúng bằng endpoint có thật trên mount đã cấu hình và chỉ chọn method mà endpoint đó công bố.
+The `some-mount/...` paths are **illustrative placeholders**, not endpoints guaranteed to exist in HashiCorp Vault. Before deploying in an application, replace them with real endpoints on configured mounts and use only methods documented by those endpoints.
 
-### Path tương đối và key logic không giống nhau
+### Relative Paths and Logical Keys Are Not the Same
 
-Giả sử mount KV v2 tên `secret` và key logic `app/db`:
+Suppose KV v2 mount is named `secret` and logical key is `app/db`:
 
 ```java
-// API mức thấp: bao gồm mount + đoạn /data/ bắt buộc của KV v2.
+// Low-level API: includes mount + mandatory KV v2 /data/ segment.
 VaultResponse raw = vaultTemplate.read("secret/data/app/db");
 
-// Facade KV v2: mount được truyền lúc tạo facade,
-// còn get() nhận key logic.
+// KV v2 facade: mount is passed when creating the facade,
+// while get() takes the logical key.
 VaultKeyValueOperations kv2 = vaultTemplate.opsForKeyValue(
         "secret", KeyValueBackend.KV_2);
 VaultResponse logical = kv2.get("app/db");
 ```
 
-Điều này đặc biệt quan trọng khi chuyển từ facade sang API mức thấp: **không bê nguyên đối số `get("app/db")` vào `read("app/db")`**, cũng không chuyển `secret/data/app/db` vào `kv2.get()`. Với endpoint khác KV, quy tắc đường dẫn có thể hoàn toàn khác.
+This is especially important when switching from a facade to the low-level API: **do not copy `get("app/db")` directly into `read("app/db")`**, and do not pass `secret/data/app/db` into `kv2.get()`. For non-KV endpoints, path rules can differ completely.
 
-### Không tự thêm hostname hoặc `/v1/`
+### Do Not Add Hostnames or `/v1/` Manually
 
-`VaultTemplate` đã được cấu hình endpoint Vault và lớp HTTP phù hợp, nên `path` là chuỗi **tương đối** như `"sys/tools/random/16"` hoặc `"my-plugin/actions/check"`. Thông thường không truyền URL `https://vault.example/v1/...` vào `read()`/`write()` hay ghép thêm `/v1/` một lần nữa.
+`VaultTemplate` is already configured with the Vault endpoint and HTTP layer, so `path` is a **relative** string like `"sys/tools/random/16"` or `"my-plugin/actions/check"`. Ordinarily, do not pass `https://vault.example/v1/...` into `read()`/`write()` or prepend another `/v1/`.
 
-Khi tạo path động từ đầu vào bên ngoài, phải ràng buộc mount, prefix, tập ký tự hợp lệ và quyền nghiệp vụ; không ghép raw URL từ dữ liệu người dùng.
+When building dynamic paths from external inputs, constrain the mount, prefix, allowed characters, and business authorization; never assemble raw URLs from user input.
 
-## 3. Chọn đúng HTTP contract trước khi gọi
+## 3. Determine the Exact HTTP Contract Before Calling
 
-Trước khi viết Java, hãy lập một bảng hợp đồng cho endpoint:
+Before writing Java code, draft a contract checklist for the endpoint:
 
-| Câu hỏi | Ví dụ cần xác định |
+| Question | Example to Determine |
 |---|---|
-| Endpoint được mount ở đâu? | `sys/tools/random/16`, `secret/metadata/app/db` hoặc `plugin-name/actions/...` |
-| HTTP method nào? | `GET`, `POST`, `DELETE`, `LIST`, hoặc `PATCH` |
-| Request body có cấu trúc nào? | JSON với `input`, `format`, `versions`, `options`... |
-| Phản hồi đặt kết quả ở đâu? | `data.random_bytes`, `data.metadata`, top-level field hoặc không có body |
-| Cần policy nào? | `read`, `update`, `delete`, `list` theo path thực tế |
-| Có tác dụng phụ không? | Tạo secret, thay đổi metadata, phát hành chứng chỉ, revoke lease |
-| Có an toàn khi retry không? | Phụ thuộc idempotency và điều kiện cạnh tranh |
-| Đối tượng được quản lý theo vòng đời nào? | KV version, dynamic lease, token, certificate hoặc hoàn toàn không có lease |
+| Where is the endpoint mounted? | `sys/tools/random/16`, `secret/metadata/app/db`, or `plugin-name/actions/...` |
+| Which HTTP method? | `GET`, `POST`, `DELETE`, `LIST`, or `PATCH` |
+| What is the request body structure? | JSON with `input`, `format`, `versions`, `options`, etc. |
+| Where does the response put its result? | `data.random_bytes`, `data.metadata`, top-level fields, or no body |
+| Which policy is required? | `read`, `update`, `delete`, `list` on the actual path |
+| Are there side effects? | Creating secrets, modifying metadata, issuing certificates, revoking leases |
+| Is retrying safe? | Depends on idempotency and concurrency conditions |
+| Which lifecycle governs the object? | KV version, dynamic lease, token, certificate, or no lease at all |
 
-Ví dụ, một endpoint yêu cầu `POST` với JSON body **không thể** được gọi đúng bằng `read()` chỉ vì “mình muốn lấy kết quả”. Tác vụ có đầu ra là dữ liệu không đồng nghĩa với HTTP `GET`; một số phép tính từ phía Vault nhận input bằng `POST` và trả dữ liệu cho caller.
+For example, an endpoint requiring `POST` with a JSON body **cannot** be called properly via `read()` just because "I want to fetch a result". Having output data does not equate to HTTP `GET`; several Vault computation endpoints accept inputs via `POST` and return data to the caller.
 
 ```mermaid
 flowchart TD
-    A["Có nhu cầu gọi Vault API"] --> B{"Đã có opsFor chuyên biệt?"}
-    B -->|"Có"| C["Ưu tiên facade đúng engine"]
-    B -->|"Không hoặc chưa đủ"| D["Đọc contract của endpoint"]
+    A["Need to call a Vault API"] --> B{"Dedicated opsFor available?"}
+    B -->|"Yes"| C["Prefer matching engine facade"]
+    B -->|"No or insufficient"| D["Read endpoint contract"]
     D --> E{"HTTP method?"}
     E -->|"GET"| F["VaultTemplate.read"]
     E -->|"POST"| G["VaultTemplate.write"]
     E -->|"DELETE"| H["VaultTemplate.delete"]
     E -->|"LIST"| I["VaultTemplate.list"]
-    E -->|"PATCH / PUT / method khác"| J["HTTP client/session API phù hợp"]
-    F --> K["Kiểm tra response + policy"]
+    E -->|"PATCH / PUT / other method"| J["Appropriate HTTP client/session API"]
+    F --> K["Validate response + policy"]
     G --> K
     H --> K
     I --> K
     J --> K
-    K --> L["Validation, logging an toàn, integration test"]
+    K --> L["Validation, safe logging, integration tests"]
 ```
 
-## 4. Ví dụ thực tế: gọi `sys/tools/random` qua `write()`
+## 4. Practical Example: Calling `sys/tools/random` via `write()`
 
-Vault có endpoint hệ thống **`sys/tools/random`** để sinh dữ liệu ngẫu nhiên. Ví dụ này minh họa cách gọi một endpoint trả dữ liệu bằng **`POST`**, thay vì sử dụng một abstraction giả định. Trong môi trường có policy phù hợp, yêu cầu:
+Vault has the **`sys/tools/random`** system endpoint to generate random bytes. This example demonstrates calling an endpoint that returns data via **`POST`**, rather than inventing a fictional abstraction. In an environment with proper policies, the request is:
 
 ```http
 POST /v1/sys/tools/random/16
@@ -136,7 +136,7 @@ Content-Type: application/json
 }
 ```
 
-Phản hồi thành công có thể chứa:
+A successful response might contain:
 
 ```json
 {
@@ -146,11 +146,11 @@ Phản hồi thành công có thể chứa:
 }
 ```
 
-Giá trị Base64 trên là **chuỗi minh họa gồm các byte có quy luật**, không phải dữ liệu ngẫu nhiên thực và không nên dùng làm key bảo mật. Trong thực tế, giá trị `random_bytes` do Vault trả về sẽ khác nhau theo từng yêu cầu.
+The Base64 value above is an **illustrative sequence of deterministic bytes**, not real randomness, and must never be used as a security key. In reality, `random_bytes` returned by Vault differs on every request.
 
-### Java service: validate cả request lẫn response
+### Java Service: Validate Both Request and Response
 
-Ví dụ dùng Java 17+, `VaultTemplate` được inject từ cấu hình ứng dụng. Service chỉ cho phép lấy đúng **16 byte** để làm nonce trong luồng thử nghiệm; không nhận path từ caller và không log kết quả.
+The example uses Java 17+ and a `VaultTemplate` injected from application configuration. The service only permits requesting exactly **16 bytes** to serve as a nonce in a test flow; it does not accept arbitrary paths from callers and never logs the result.
 
 ```java
 import java.util.Base64;
@@ -173,51 +173,51 @@ public class VaultRandomService {
     }
 
     public byte[] nextNonce() {
-        // Endpoint sử dụng POST, mặc dù mục tiêu là nhận output.
+        // Endpoint uses POST even though the goal is to receive output.
         VaultResponse response = vaultTemplate.write(
                 ENDPOINT,
                 Map.of("format", "base64"));
 
         if (response == null || response.getData() == null) {
             throw new IllegalStateException(
-                    "Vault random endpoint không trả data");
+                    "Vault random endpoint returned no data");
         }
 
         Object raw = response.getData().get("random_bytes");
         if (!(raw instanceof String encoded) || encoded.isBlank()) {
             throw new IllegalStateException(
-                    "Vault random endpoint thiếu random_bytes");
+                    "Vault random endpoint missing random_bytes");
         }
 
         final byte[] bytes;
         try {
             bytes = Base64.getDecoder().decode(encoded);
         } catch (IllegalArgumentException ex) {
-            // Không đưa Base64 đầu vào vào exception/log.
+            // Do not include input Base64 in exceptions or logs.
             throw new IllegalStateException(
-                    "Vault random endpoint trả Base64 không hợp lệ");
+                    "Vault random endpoint returned invalid Base64");
         }
 
         if (bytes.length != EXPECTED_SIZE) {
             throw new IllegalStateException(
-                    "Vault random endpoint trả sai số byte");
+                    "Vault random endpoint returned wrong byte count");
         }
         return bytes;
     }
 }
 ```
 
-Service này thực hiện đủ ba bước của một tích hợp endpoint mức thấp:
+This service fulfills all three pillars of a low-level endpoint integration:
 
-1. **Đúng contract:** `POST`, path `sys/tools/random/16` và body `{"format":"base64"}`.
-2. **Đúng schema:** kiểm tra `response`, `data`, `random_bytes`, Base64 và độ dài sau giải mã; không coi mọi phản hồi HTTP thành công đều là dữ liệu đúng.
-3. **Đúng ranh giới bảo mật:** không log output nhạy cảm, không nhận path tùy ý và không chuyển mọi lỗi sang `null`.
+1. **Right contract:** `POST`, path `sys/tools/random/16`, and body `{"format":"base64"}`.
+2. **Right schema:** validates `response`, `data`, `random_bytes`, Base64 decoding, and decoded length; does not treat every 2xx HTTP response as valid data.
+3. **Right security boundary:** does not log sensitive output, does not accept arbitrary paths, and does not turn every error into `null`.
 
-Trong môi trường sản xuất, phải xác định mục đích mật mã cụ thể, cách dùng byte sinh ra và yêu cầu entropy. Nếu chỉ cần số ngẫu nhiên trong JVM, `SecureRandom` có thể là giải pháp phù hợp hơn; ví dụ Vault ở đây dùng để minh họa **tích hợp API**, không nhằm khẳng định mọi ứng dụng đều cần gọi Vault để lấy nonce.
+In production, determine the exact cryptographic purpose, how generated bytes are consumed, and entropy requirements. If you only need random numbers inside the JVM, `SecureRandom` may be more suitable; the Vault example here illustrates **API integration**, not a claim that every application must call Vault for nonces.
 
-### Policy tương ứng
+### Corresponding Policy
 
-Yêu cầu `POST` tới endpoint này thường cần capability `update` trên path API:
+A `POST` request to this endpoint typically requires the `update` capability on the API path:
 
 ```hcl
 path "sys/tools/random/16" {
@@ -225,11 +225,11 @@ path "sys/tools/random/16" {
 }
 ```
 
-Đừng mở `sys/*` hoặc cấp `sudo` chỉ để dùng chức năng random. Nếu trong tổ chức có policy mặc định hoặc ràng buộc đặc biệt đối với `sys/tools`, hãy kiểm tra policy thực sự gắn với workload và audit path trước khi kết luận quyền bị thiếu.
+Never open `sys/*` or grant `sudo` just to use the random endpoint. If your organization has default policies or special restrictions on `sys/tools`, verify the actual policy bound to the workload and audit path before assuming permissions are missing.
 
-## 5. Ví dụ khác: đọc metadata KV v2 bằng path mức thấp
+## 5. Another Example: Reading KV v2 Metadata via Low-Level Path
 
-Một facade KV giúp đọc/ghi key logic, nhưng khi một tác vụ cần đọc **metadata của key** và phiên bản thư viện đang sử dụng không bộc lộ đủ thuộc tính cần thiết, có thể gọi trực tiếp endpoint metadata.
+A KV facade handles reading/writing logical keys, yet when a task needs to read **key metadata** and your library version does not expose all required attributes, you can call the metadata endpoint directly.
 
 ```java
 VaultResponse response =
@@ -237,7 +237,7 @@ VaultResponse response =
 
 if (response == null || response.getData() == null) {
     throw new IllegalStateException(
-            "Không có metadata KV v2 khả dụng");
+            "No KV v2 metadata available");
 }
 
 Object rawCurrentVersion =
@@ -245,29 +245,29 @@ Object rawCurrentVersion =
 
 if (!(rawCurrentVersion instanceof Number number)) {
     throw new IllegalStateException(
-            "Metadata thiếu current_version hợp lệ");
+            "Metadata missing valid current_version");
 }
 ```
 
-Đối với endpoint metadata KV v2, `response.getData()` là **metadata của key**, không phải map dữ liệu secret `username`/`password`. Các trường có thể bao gồm `current_version`, `max_versions`, `cas_required`, `versions` và metadata tùy chỉnh. Cần kiểm tra schema cụ thể trước khi chuyển đổi sang DTO.
+For the KV v2 metadata endpoint, `response.getData()` is **the key's metadata**, not the `username`/`password` secret map. Fields may include `current_version`, `max_versions`, `cas_required`, `versions`, and custom metadata. Verify the exact schema before mapping to a DTO.
 
-Lưu ý phân biệt:
+Important distinctions:
 
-| Mục tiêu | API path KV v2 | Capability thường dùng |
+| Goal | KV v2 API Path | Typical Capability |
 |---|---|---|
-| Đọc giá trị phiên bản hiện hành | `secret/data/app/database` | `read` |
-| Đọc metadata và lịch sử version | `secret/metadata/app/database` | `read` |
-| Liệt kê tên các key dưới `app` | `secret/metadata/app` | `list` |
-| Ghi nội dung secret | `secret/data/app/database` | `create`/`update` |
-| Xóa mềm latest version | `secret/data/app/database` | `delete` |
+| Read current version values | `secret/data/app/database` | `read` |
+| Read metadata and version history | `secret/metadata/app/database` | `read` |
+| List key names under `app` | `secret/metadata/app` | `list` |
+| Write secret content | `secret/data/app/database` | `create`/`update` |
+| Soft-delete latest version | `secret/data/app/database` | `delete` |
 
-Không cấp quyền đọc metadata chỉ để ứng dụng có thể đọc giá trị của một key. Ngược lại, nếu ứng dụng **thực sự** cần biết history/version/CAS, phải định nghĩa policy riêng cho thao tác metadata; không cho rằng quyền `read` trên `secret/data/...` tự bao gồm `secret/metadata/...`.
+Do not grant metadata read permission just so an application can read a key's secret value. Conversely, if an application **truly** needs history/version/CAS details, define a separate policy for metadata access; never assume `read` on `secret/data/...` automatically includes `secret/metadata/...`.
 
-## 6. Trường hợp endpoint không khớp `read/write/delete/list`
+## 6. When an Endpoint Does Not Fit `read/write/delete/list`
 
-Không phải mọi endpoint có thể mô hình hóa bằng bốn thao tác trên. Một số endpoint yêu cầu `PATCH`, `PUT`, header đặc biệt, query parameter, raw body hoặc phản hồi HTTP không nằm trong cấu trúc `VaultResponse.data`.
+Not every endpoint can be modeled with those four operations. Some endpoints require `PATCH`, `PUT`, special headers, query parameters, raw bodies, or HTTP responses that do not fit `VaultResponse.data`.
 
-Ví dụ một endpoint theo contract yêu cầu:
+Example of a hypothetical endpoint whose contract requires:
 
 ```http
 PATCH /v1/custom-mount/items/example
@@ -278,122 +278,122 @@ Content-Type: application/merge-patch+json
 }
 ```
 
-Đây là **endpoint giả định** chỉ để minh họa một yêu cầu `PATCH`; không phải API Vault mặc định. Gọi `vaultTemplate.write("custom-mount/items/example", body)` sẽ gửi `POST`, **không tự đổi thành `PATCH`**. Vì vậy code có thể nhận HTTP 405, 404 hoặc bị xử lý bởi một thao tác khác nếu endpoint dùng cùng path cho nhiều method.
+This is a **hypothetical endpoint** purely illustrating a `PATCH` request; it is not a built-in Vault API. Calling `vaultTemplate.write("custom-mount/items/example", body)` sends `POST` and **does not automatically switch to `PATCH`**. As a result, your code may receive HTTP 405 or 404, or trigger a different operation if the endpoint multiplexes methods on the same path.
 
-Cách tiếp cận phù hợp:
+Appropriate approach:
 
-1. Kiểm tra abstraction/hỗ trợ có sẵn của phiên bản Spring Vault, kể cả các nhóm operations khác hoặc API callback cho RestOperations.
-2. Nếu cần HTTP method tùy chỉnh, sử dụng lớp **HTTP client gắn với Vault session** mà thư viện cung cấp (chẳng hạn callback `doWithSession(...)` ở phiên bản có hỗ trợ), hoặc một client được cấu hình TLS/xác thực đúng chuẩn. Xác nhận tên method/chữ ký theo dependency thực tế trước khi triển khai.
-3. Với HTTP method thủ công, tạo URI từ **VaultEndpoint đã cấu hình**; không hardcode host, token hay xây URL từ input không được kiểm soát.
-4. Đặt `HttpMethod`, `Content-Type`, body và kiểu response đúng contract của endpoint; nếu nhận raw response, kiểm tra cả mã HTTP lẫn JSON.
-5. Không dùng `doWithVault(...)` hoặc HTTP client **không có session authentication** cho endpoint bảo vệ chỉ vì nó gọi được server. Phân biệt callback có session với callback chỉ thực hiện request đến Vault.
-6. Tái sử dụng timeout, TLS trust, proxy, observability và error handling theo chính sách ứng dụng.
+1. Check built-in abstractions/support in your Spring Vault version, including other operation groups or `RestOperations` callback APIs.
+2. If a custom HTTP method is required, use the **Vault-session-bound HTTP client** provided by the library (such as `doWithSession(...)` in versions that support it), or a client properly configured with TLS/authentication. Verify exact method names/signatures against your dependency before implementing.
+3. For manual HTTP methods, build URIs from the **configured `VaultEndpoint`**; never hardcode hosts, tokens, or construct URLs from untrusted input.
+4. Set `HttpMethod`, `Content-Type`, body, and response type per the endpoint's contract; if inspecting raw responses, check both HTTP status codes and JSON.
+5. Never use `doWithVault(...)` or an **unauthenticated** HTTP client for protected endpoints just because it can reach the server. Distinguish session callbacks from unauthenticated Vault requests.
+6. Reuse timeouts, TLS trust, proxies, observability, and error handling per application policy.
 
-> **Nguyên tắc thực hành:** Chỉ dùng `VaultTemplate.write()` cho endpoint mà contract chấp nhận `POST`. Không nên đánh tráo HTTP method vì tên method Java là “write”, cũng không dựa vào `write()` để thực hiện PATCH/PUT.
+> **Practice rule:** Only use `VaultTemplate.write()` for endpoints whose contract accepts `POST`. Never swap HTTP methods simply because the Java method is named "write", and never rely on `write()` to execute PATCH/PUT.
 
-### Phản hồi không theo cấu trúc `data`
+### Responses That Do Not Follow the `data` Structure
 
-Một số endpoint trả JSON với trường ở cấp cao nhất, trả text/binary, trả `204 No Content` hoặc có thông tin quan trọng trong header. `VaultResponse` không phải kiểu dữ liệu thích hợp cho **mọi** HTTP response có thể xuất hiện từ Vault hay plugin. Khi chọn HTTP client/callback mức thấp:
+Some endpoints return top-level JSON fields, plain text/binary, `204 No Content`, or critical data in headers. `VaultResponse` is not suitable for **every** HTTP response Vault or a plugin can produce. When using low-level HTTP clients/callbacks:
 
-- Khai báo loại response tương ứng, ví dụ DTO riêng hoặc `ResponseEntity<byte[]>` nếu contract trả dữ liệu nhị phân.
-- Xem HTTP 2xx và nội dung response một cách độc lập: thành công không body **không** có nghĩa lỗi.
-- Không ép `response.getData()` nếu endpoint không có field JSON `data`.
-- Ánh xạ lỗi chính xác; không coi mọi 404 là “key KV chưa tồn tại”.
-- Hạn chế kích thước body, timeout và logging của response.
+- Declare the matching response type, such as a custom DTO or `ResponseEntity<byte[]>` if the contract returns binary data.
+- Evaluate HTTP 2xx and response body independently: success without a body **does not** mean failure.
+- Do not call `response.getData()` if the endpoint has no `data` JSON field.
+- Map errors accurately; never treat every 404 as "KV key does not exist".
+- Bound response body sizes, timeouts, and logging.
 
-Ví dụ API `sys/health` có mục đích và cách biểu diễn khác với `secret/data/...`. Nếu cần các mã trạng thái sức khỏe đặc thù của Vault, hãy dùng API/client được thiết kế để quan sát **status code** thay vì giả định `VaultResponse.getData()` luôn mang ý nghĩa trạng thái máy chủ.
+For instance, `sys/health` serves a different purpose and representation from `secret/data/...`. If you need Vault's specific health status codes, use an API/client designed to inspect **HTTP status codes** rather than assuming `VaultResponse.getData()` always carries server health status.
 
-## 7. Thao tác có tác dụng phụ và vấn đề retry
+## 7. Operations with Side Effects and Retry Concerns
 
-Các endpoint `POST` có thể thực hiện nhiều loại hành động: sinh dữ liệu ngẫu nhiên, tạo/ghi secret, cấp phát credential động, phát hành chứng chỉ PKI, ký dữ liệu bằng Transit, thay đổi cấu hình hoặc thu hồi lease. Chúng **không đồng nhất về tính idempotent**.
+`POST` endpoints can perform many kinds of actions: generating random bytes, creating/writing secrets, issuing dynamic credentials, issuing PKI certificates, signing data with Transit, changing config, or revoking leases. They are **not uniformly idempotent**.
 
-| Tình huống | Rủi ro khi retry không kiểm soát | Hướng xử lý |
+| Situation | Risk of Uncontrolled Retries | Handling Strategy |
 |---|---|---|
-| POST sinh random | Mỗi retry có thể sinh output khác, không cùng nonce | Xác định lại mục tiêu; chỉ sử dụng response của lần hoàn tất |
-| POST ghi KV v2 | Có thể tạo thêm version hoặc gây CAS conflict | Dùng CAS hoặc đọc lại metadata khi cần |
-| POST phát hành PKI certificate | Có thể phát hành thêm certificate/serial mới | Kiểm tra kết quả/audit và quy trình issuance trước khi retry |
-| POST tạo dynamic credentials | Có thể sinh credential và lease khác | Quản lý lease đã phát hành, tránh tạo tài nguyên rác |
-| POST cập nhật plugin | Có thể có tác dụng phụ phụ thuộc endpoint | Dựa vào contract idempotency của plugin |
-| DELETE xóa latest KV v2 | Retry sau khi writer khác tạo version mới có thể xóa nhầm | Dùng API version-specific nếu cần tính chính xác |
+| POST generating random bytes | Each retry may generate different output, not the same nonce | Clarify goal; use only the completed call's response |
+| POST writing KV v2 | Can create extra versions or cause CAS conflicts | Use CAS or re-read metadata when needed |
+| POST issuing a PKI certificate | Can issue extra certificates/serials | Check outcome/audit and issuance workflow before retrying |
+| POST creating dynamic credentials | Can allocate extra credentials and leases | Manage issued leases and avoid orphaned resources |
+| POST updating a plugin | May have endpoint-dependent side effects | Follow the plugin's idempotency contract |
+| DELETE removing latest KV v2 | Retrying after another writer creates a new version may delete the wrong version | Use version-specific APIs when precision matters |
 
-**Timeout sau khi gửi request không chứng minh rằng Vault chưa xử lý thao tác.** Tầng retry phải biết tác vụ thuộc loại đọc thuần, tạo tài nguyên, cập nhật có CAS hay tác vụ không idempotent. Không tự động retry mọi 400, 403, 404 hoặc mọi timeout bằng cùng một chính sách.
+**A timeout after sending a request does not prove Vault failed to process it.** The retry layer must distinguish pure reads, resource creation, CAS-guarded updates, and non-idempotent actions. Never apply one retry policy to all 400, 403, 404, or timeout responses.
 
-Nếu plugin hỗ trợ idempotency key hoặc điều kiện phiên bản theo contract riêng, sử dụng đúng cơ chế đó; đừng tự đặt header `Idempotency-Key` rồi cho rằng Vault mặc định xử lý nó trên mọi endpoint.
+If a plugin supports an idempotency key or version condition per its contract, use that exact mechanism; never invent an `Idempotency-Key` header and assume Vault honors it across all endpoints.
 
-## 8. Phân quyền và xác thực theo workload
+## 8. Workload Authorization and Authentication
 
-Một request thành công cần cả **danh tính hợp lệ** lẫn **policy phù hợp**. `VaultTemplate` thường sử dụng session manager được cấu hình trong ứng dụng để lấy token cho yêu cầu. Ví dụ Kubernetes Auth/AppRole giúp gắn identity với workload, còn Vault ACL kiểm tra capability trên **đường dẫn API đã gọi**.
+A successful request requires both a **valid identity** and a **matching policy**. `VaultTemplate` typically uses the application's configured session manager to obtain tokens for requests. For example, Kubernetes Auth/AppRole binds an identity to a workload, while Vault ACLs check capabilities on the **called API path**.
 
-Ví dụ ba quyền tách biệt:
+Example of three separated permissions:
 
 ```hcl
-# Lấy random theo endpoint POST cụ thể.
+# Generate random bytes via the specific POST endpoint.
 path "sys/tools/random/16" {
   capabilities = ["update"]
 }
 
-# Đọc metadata KV v2, không đồng nghĩa đọc giá trị secret.
+# Read KV v2 metadata; does not grant reading secret values.
 path "secret/metadata/app/database" {
   capabilities = ["read"]
 }
 
-# Đọc giá trị secret KV v2, không đồng nghĩa đọc metadata.
+# Read KV v2 secret values; does not grant reading metadata.
 path "secret/data/app/database" {
   capabilities = ["read"]
 }
 ```
 
-Đây là **ví dụ các capability theo tác vụ**, không nhất thiết nên gộp tất cả vào một workload. Mỗi service chỉ nhận những path thực sự cần. Với custom plugin, capability thường phụ thuộc HTTP method và quy tắc plugin/API (GET tương ứng `read`, POST thường `update` hoặc `create` tùy endpoint; LIST dùng `list`, DELETE dùng `delete`). Kiểm tra policy và path thực tế bằng audit/kiểm thử, không đoán từ tên operation trong Java.
+These are **examples of per-task capabilities** and should not necessarily be combined on one workload. Each service should receive only the paths it genuinely needs. For custom plugins, capabilities usually follow HTTP methods and plugin/API rules (GET maps to `read`, POST usually maps to `update` or `create` depending on the endpoint; LIST uses `list`, DELETE uses `delete`). Verify actual policies and paths via audits/tests rather than guessing from Java method names.
 
-**Không cần quyền `sudo`** chỉ để giải quyết lỗi 403 một cách tùy tiện. Một số system endpoints có yêu cầu đặc biệt, và phải được quản trị theo nguyên tắc least privilege. Hạn chế wildcard rộng như `path "sys/*"` hoặc `path "+/*"` vì chúng có thể mở quyền ngoài mục đích ban đầu.
+**`sudo` is not needed** to casually work around 403 errors. Certain system endpoints have special requirements and must be governed under least privilege. Avoid broad wildcards like `path "sys/*"` or `path "+/*"` because they can expose unintended access.
 
-Cách xác thực cũng cần tách bạch: token dùng để gọi `VaultTemplate` có TTL và vòng đời riêng. Một endpoint sinh dynamic credentials có thể trả `lease_id`/`lease_duration` của **secret đã cấp**, không phải thời hạn token gọi API. KV v2 có versioning độc lập với cả hai.
+Authentication lifecycles must also remain separate: the token used by `VaultTemplate` has its own TTL and lifecycle. An endpoint issuing dynamic credentials may return `lease_id`/`lease_duration` for the **issued secret**, not the lifetime of the calling token. KV v2 versioning is independent of both.
 
-## 9. Chuẩn hóa lỗi và xử lý phản hồi an toàn
+## 9. Standardizing Errors and Safe Response Handling
 
-Ứng dụng cần xử lý **trạng thái HTTP, schema và lỗi nghiệp vụ** như các lớp riêng biệt.
+Applications should treat **HTTP status, schema, and business errors** as distinct layers.
 
-| Dấu hiệu | Khả năng | Ứng xử gợi ý |
+| Symptom | Possibility | Recommended Handling |
 |---|---|---|
-| `response == null` sau `write()` | Endpoint thành công nhưng không trả body, hoặc tình huống riêng của client | Dựa vào contract/exception; không mặc định thất bại |
-| Có `response` nhưng `data == null` | Endpoint không có dữ liệu hoặc schema khác kỳ vọng | Kiểm tra endpoint; không gọi `getData().get(...)` |
-| `data.random_bytes` thiếu/sai kiểu | Phản hồi không đúng contract random | Báo lỗi tích hợp; không dùng giá trị mặc định |
-| HTTP 400 | Body/field/method/điều kiện chưa đúng | Sửa request; thường không retry nguyên trạng |
-| HTTP 403 | Token/policy không cho phép | Kiểm tra identity và ACL path; không tự nâng quyền |
-| HTTP 404 | Mount/route/key không tồn tại, tùy API | Xác minh endpoint và path; phân biệt với dữ liệu KV vắng mặt |
-| HTTP 405 | HTTP method không được endpoint chấp nhận | Kiểm tra `read/write/delete/list` và contract |
-| HTTP 429/5xx | Hạn mức hoặc sự cố tạm thời | Retry có giới hạn/backoff theo operation và hướng dẫn server |
-| Timeout/TLS/network | Có thể request chưa gửi hoặc đã được xử lý | Đối soát hậu trạng thái khi có tác dụng phụ |
-| JSON không parse được | Contract, content type hoặc serializer sai | Báo lỗi schema, giới hạn log raw response |
+| `response == null` after `write()` | Endpoint succeeded with no body, or client-specific behavior | Rely on contract/exceptions; do not assume failure |
+| `response` exists, `data == null` | Endpoint returned no data or unexpected schema | Check endpoint; do not call `getData().get(...)` |
+| `data.random_bytes` missing/wrong type | Response violates random contract | Report integration error; never use default values |
+| HTTP 400 | Malformed body/field/method/condition | Fix request; typically do not retry unchanged |
+| HTTP 403 | Token/policy forbids access | Check identity and ACL path; never escalate privileges |
+| HTTP 404 | Mount/route/key does not exist, depending on API | Verify endpoint and path; distinguish from absent KV data |
+| HTTP 405 | HTTP method not accepted by endpoint | Check `read/write/delete/list` and contract |
+| HTTP 429/5xx | Rate limit or transient outage | Bounded retries/backoff per operation and server guidance |
+| Timeout/TLS/network | Request may not have been sent or may already have been processed | Reconcile post-call state when side effects exist |
+| Unparseable JSON | Contract, content type, or serializer mismatch | Report schema error; restrict logging raw responses |
 
-Ví dụ kiểm tra response ngắn gọn:
+Concise response check example:
 
 ```java
 VaultResponse response = vaultTemplate.write(endpoint, requestBody);
 
 if (response == null || response.getData() == null) {
     throw new IllegalStateException(
-            "Endpoint không trả payload bắt buộc");
+            "Endpoint did not return required payload");
 }
 
 Object result = response.getData().get("result");
 if (!(result instanceof String value) || value.isBlank()) {
     throw new IllegalStateException(
-            "Endpoint trả result không hợp lệ");
+            "Endpoint returned invalid result");
 }
 ```
 
-Đoạn trên chỉ đúng **khi contract của endpoint bắt buộc trả `data.result` dạng chuỗi**. Không áp dụng kiểm tra này với endpoint thành công không body như nhiều thao tác cấu hình/xóa, hoặc endpoint có schema khác.
+The snippet above applies **only when the endpoint's contract mandates returning a string `data.result`**. Do not apply this check to endpoints that succeed with no body—such as many configuration/delete calls—or endpoints with a different schema.
 
-### Không lộ secret trong log và metric
+### Never Expose Secrets in Logs and Metrics
 
-Cần theo dõi operation, engine/mount đã chuẩn hóa, HTTP status class, độ trễ, tỷ lệ lỗi, số lần retry và correlation ID khi phù hợp. **Không log** raw token, password, khóa riêng PKI, plaintext Transit, raw JSON request/response hay lease ID không cần thiết. Tên path đôi khi cũng tiết lộ thông tin tenant và cấu trúc hệ thống; cân nhắc che tên động và hạn chế labels có cardinality cao.
+Track operation name, normalized engine/mount, HTTP status class, latency, error rate, retry count, and correlation ID where appropriate. **Never log** raw tokens, passwords, PKI private keys, Transit plaintext, raw JSON requests/responses, or unnecessary lease IDs. Path names can also reveal tenant details and system structure; mask dynamic names and avoid high-cardinality metric labels.
 
-Nếu `VaultResponse` chứa `request_id` hoặc `warnings`, chỉ trích xuất thông tin phục vụ điều tra sau khi cân nhắc mức độ nhạy cảm của dữ liệu. Warning không nhất thiết là lỗi; không nên phân nhánh nghiệp vụ dựa hoàn toàn vào chuỗi cảnh báo tự do.
+If `VaultResponse` contains `request_id` or `warnings`, extract details for investigation only after considering data sensitivity. A warning is not necessarily an error; do not branch business logic solely on free-form warning strings.
 
-## 10. Thiết kế lớp adapter thay vì rải path khắp code
+## 10. Designing Adapters Instead of Scattering Paths Across Code
 
-API mức thấp mang tính linh hoạt nhưng cũng dễ khiến các chuỗi path và JSON field bị lặp ở nhiều service. Nên gom endpoint chưa có facade vào **adapter nhỏ**, đặt một contract rõ ràng và trả kiểu dữ liệu phù hợp.
+Low-level APIs are flexible, yet they easily cause path strings and JSON field names to be duplicated across many services. Encapsulate endpoints lacking a facade inside a **small adapter**, defining a clean contract and returning typed values.
 
 ```java
 import java.util.Base64;
@@ -419,13 +419,13 @@ public class VaultRandomAdapter {
 
         if (response == null || response.getData() == null) {
             throw new VaultIntegrationException(
-                    "Thiếu payload random");
+                    "Missing random payload");
         }
 
         Object raw = response.getData().get("random_bytes");
         if (!(raw instanceof String encoded)) {
             throw new VaultIntegrationException(
-                    "Sai schema random_bytes");
+                    "Invalid random_bytes schema");
         }
 
         byte[] result;
@@ -433,12 +433,12 @@ public class VaultRandomAdapter {
             result = Base64.getDecoder().decode(encoded);
         } catch (IllegalArgumentException ex) {
             throw new VaultIntegrationException(
-                    "Dữ liệu random không phải Base64");
+                    "Random data is not valid Base64");
         }
 
         if (result.length != 16) {
             throw new VaultIntegrationException(
-                    "Sai kích thước random");
+                    "Invalid random byte size");
         }
         return result;
     }
@@ -452,91 +452,91 @@ public class VaultRandomAdapter {
 }
 ```
 
-Adapter ở trên chọn **một endpoint cố định**, body có cấu trúc rõ và validation dễ kiểm thử. Nếu ứng dụng cần gọi nhiều endpoint, có thể tạo các adapter chuyên biệt (ví dụ metadata reader, custom plugin client) thay vì một “generic Vault proxy” nhận bất kỳ URL/path/method nào từ HTTP request bên ngoài.
+The adapter above targets **one fixed endpoint** with a structured body and easily testable validation. If your application needs to call several endpoints, build dedicated adapters (such as a metadata reader or custom plugin client) rather than a "generic Vault proxy" accepting arbitrary URLs/paths/methods from external HTTP requests.
 
-**Không đưa `VaultTemplate` thẳng vào controller như một proxy mở.** Nếu caller có thể điều khiển path tùy ý, một lỗi xác thực/phân quyền ở tầng ứng dụng có thể khiến service dùng token của chính nó để truy cập nhầm secret của tenant khác. Cần validation segment, kiểm tra quyền nghiệp vụ và ACL tại Vault.
+**Never expose `VaultTemplate` directly in a controller as an open proxy.** If callers can supply arbitrary paths, an application-layer authorization bug can cause the service to use its own token to access another tenant's secrets. Enforce segment validation, business-level authorization checks, and Vault ACLs.
 
-## 11. Thực hành trong môi trường thử nghiệm
+## 11. Hands-On Practice in a Test Environment
 
-Thí nghiệm đầu tiên không cần tạo KV mount hay cấu hình plugin; chỉ cần Vault test với policy cho endpoint random. Dùng identity thử nghiệm được cấp đúng quyền và có thể kiểm tra response với Vault CLI:
+The first experiment requires no KV mount or plugin setup—just a test Vault with a policy for the random endpoint. Use a test identity granted the exact permission and verify the response with the Vault CLI:
 
 ```bash
-# Chỉ dùng Vault thử nghiệm và token có policy phù hợp.
+# Use only a test Vault and a token with a matching policy.
 vault write sys/tools/random/16 format=base64
 ```
 
-Sau đó gọi `VaultRandomService.nextNonce()` từ ứng dụng Java để xác minh:
+Then invoke `VaultRandomService.nextNonce()` from your Java application to confirm:
 
-- API path là `sys/tools/random/16` và dùng `write()` vì endpoint cần `POST`.
-- `response.getData().get("random_bytes")` là chuỗi Base64 có thể giải mã.
-- Kết quả sau giải mã có đúng 16 byte.
-- Không có raw random bytes, token hay toàn bộ response trong log.
+- The API path is `sys/tools/random/16` and uses `write()` because the endpoint requires `POST`.
+- `response.getData().get("random_bytes")` is a decodable Base64 string.
+- The decoded result has exactly 16 bytes.
+- No raw random bytes, tokens, or full responses appear in logs.
 
-Để thử endpoint metadata KV v2, chỉ thực hiện trên mount `secret` phiên bản 2 trong môi trường tách biệt:
+To test the KV v2 metadata endpoint, run only against a version-2 `secret` mount in an isolated environment:
 
 ```bash
-# Chỉ tạo mount khi chưa có; Vault dev có thể đã có secret.
+# Create mount only if missing; Vault dev may already have secret.
 vault secrets enable -path=secret -version=2 kv
 
-# Dữ liệu demo; không nhập credential thật.
+# Demo data; never enter real credentials.
 vault kv put -mount=secret app/database \
   username=demo_user password=demo-only
 
-# Kiểm tra metadata bằng CLI.
+# Inspect metadata with CLI.
 vault kv metadata get -mount=secret app/database
 ```
 
-Sau đó dùng `vaultTemplate.read("secret/metadata/app/database")` để truy xuất `data.current_version`. CLI có abstraction riêng nên lệnh `vault kv metadata get` nhận mount và key logic; Java raw API dùng đúng path metadata.
+Then use `vaultTemplate.read("secret/metadata/app/database")` to retrieve `data.current_version`. The CLI has its own abstraction, so `vault kv metadata get` takes the mount and logical key; the Java raw API takes the exact metadata path.
 
-Trên Windows PowerShell, ký tự `\` cuối dòng của lệnh Bash không phải ký tự nối dòng của PowerShell; dùng lệnh một dòng hoặc cú pháp shell tương ứng.
+In Windows PowerShell, trailing `\` in Bash commands is not PowerShell's line continuation character; use a single-line command or PowerShell-compatible syntax.
 
-### Ma trận kiểm thử
+### Test Matrix
 
-| Bài thử | Kết quả cần kiểm chứng |
+| Test Case | Result to Verify |
 |---|---|
-| Random endpoint hợp lệ, policy có `update` | Trả `byte[16]`, không log nội dung |
-| Response `null` hoặc `getData() == null` | Báo lỗi response khi contract yêu cầu payload |
-| `random_bytes` thiếu, `null`, số hoặc Base64 lỗi | Báo lỗi schema an toàn |
-| Random trả sai số byte | Phát hiện và từ chối |
-| Token thiếu quyền `update` | Nhận lỗi 403, không coi là output rỗng |
-| Sai endpoint hoặc sai HTTP method | Nhận lỗi 404/405 thích hợp, kiểm tra contract |
-| Đọc KV v2 metadata đúng path | Lấy `current_version` từ map metadata |
-| Cố tình dùng `secret/data/...` để hỏi metadata | Test phát hiện nhầm path/contract |
-| Plugin trả HTTP 204 thành công không body | Adapter dựa vào contract, không báo lỗi chỉ vì `null` |
-| PATCH yêu cầu mà gọi `write()` | Không giả định `POST` thay thế `PATCH` |
-| Timeout sau POST có tác dụng phụ | Không retry mù; có phương án đối soát |
-| TLS hoặc Vault không sẵn sàng | Phân loại lỗi hạ tầng và retry có giới hạn |
-| Log/metrics | Không lộ secrets, token, lease ID hay dynamic path nhạy cảm |
+| Valid random endpoint, policy has `update` | Returns `byte[16]`, logs no contents |
+| `null` response or `getData() == null` | Reports response error when contract requires a payload |
+| `random_bytes` missing, `null`, numeric, or invalid Base64 | Reports safe schema error |
+| Random returns wrong byte count | Detected and rejected |
+| Token lacks `update` permission | Receives 403 error rather than treating as empty output |
+| Wrong endpoint or wrong HTTP method | Receives appropriate 404/405; check contract |
+| Read KV v2 metadata on exact path | Extracts `current_version` from metadata map |
+| Intentionally query `secret/data/...` for metadata | Test catches path/contract mismatch |
+| Plugin returns HTTP 204 success with no body | Adapter follows contract instead of failing merely on `null` |
+| Endpoint requires PATCH, `write()` called | Does not assume `POST` substitutes for `PATCH` |
+| Timeout after POST with side effects | Does not retry blindly; reconciles state |
+| TLS failure or Vault unavailable | Classifies infrastructure error with bounded retries |
+| Logs/metrics | Expose no secrets, tokens, lease IDs, or sensitive dynamic paths |
 
-**Unit test:** mock `VaultTemplate` để thử đúng path, body, các cấu trúc `VaultResponse` và validation, nhưng mock không chứng minh endpoint thực sự chấp nhận method hoặc policy. **Integration test:** dùng Vault test/container và policy thật để xác minh HTTP, serialization, response schema, auth/ACL, trạng thái 403/404 và hành vi có/không có body. Đối với custom plugin, phải triển khai chính plugin/phiên bản tương ứng trong môi trường kiểm thử.
+**Unit tests:** mock `VaultTemplate` to test exact paths, bodies, `VaultResponse` structures, and validation, though mocks do not prove the endpoint actually accepts the method or policy. **Integration tests:** use a real test Vault/container and real policies to verify HTTP, serialization, response schemas, auth/ACLs, 403/404 statuses, and with-body/without-body behavior. For custom plugins, deploy the matching plugin/version in the test environment.
 
-## 12. Những lỗi thiết kế thường gặp
+## 12. Common Design Pitfalls
 
-**“Không có `opsFor...` nghĩa là không thể dùng Spring Vault.”** Sai. `VaultTemplate` có các API mức thấp cho nhiều endpoint; với method/response đặc biệt có thể cần HTTP client được tích hợp đúng Vault session.
+**"No `opsFor...` means Spring Vault cannot be used."** False. `VaultTemplate` provides low-level APIs for many endpoints; for specialized methods/responses you can use an HTTP client integrated with the Vault session.
 
-**“`write()` tương đương mọi thao tác ghi HTTP.”** Sai. `write()` thường dùng `POST`; endpoint yêu cầu `PATCH` hoặc `PUT` cần cách gọi tương ứng.
+**"`write()` covers every HTTP write operation."** False. `write()` typically sends `POST`; endpoints requiring `PATCH` or `PUT` need a matching invocation mechanism.
 
-**“Endpoint trả output thì luôn dùng `read()`.”** Sai. Một số endpoint tính toán nhận input qua `POST` rồi trả dữ liệu, ví dụ sinh random qua `sys/tools/random`.
+**"Endpoints that return output always use `read()`."** False. Some computation endpoints accept inputs via `POST` and return data, such as generating random bytes via `sys/tools/random`.
 
-**“`response != null` chứng minh dữ liệu hợp lệ.”** Sai. Cần kiểm tra `data` và từng field theo contract; endpoint không có body còn phải được xử lý riêng.
+**"`response != null` proves the data is valid."** False. Validate `data` and individual fields per contract; bodyless endpoints must also be handled explicitly.
 
-**“Truyền key logic vào raw API sẽ được ghép mount tự động.”** Sai. `VaultTemplate.read/write` nhận **API path tương đối**; `opsForKeyValue` nhận mount và key logic theo các đối số khác nhau.
+**"Passing a logical key to the raw API prepends the mount automatically."** False. `VaultTemplate.read/write` take **relative API paths**; `opsForKeyValue` takes the mount and logical key as separate arguments.
 
-**“Dùng token của ứng dụng là đủ, không cần kiểm tra quyền caller.”** Sai. Nếu input quyết định path, service có thể trở thành proxy vượt phạm vi của caller. Bắt buộc kiểm tra authorization ở tầng nghiệp vụ và least-privilege ACL.
+**"Using the application's token is enough; no need to check caller permissions."** False. If caller input determines the path, the service can become a proxy bypassing caller boundaries. Enforce business-layer authorization and least-privilege ACLs.
 
-**“Mọi POST đều retry được nếu timeout.”** Sai. Vault có thể đã thực hiện thao tác; issuance, dynamic credentials và cập nhật cấu hình có hậu quả khác nhau.
+**"Every POST can be retried on timeout."** False. Vault may have already executed the operation; issuance, dynamic credentials, and config updates have distinct consequences.
 
-**“Có thể in cả VaultResponse để debug.”** Sai. Response có thể chứa password, private key, ciphertext, đường dẫn nội bộ hoặc metadata nhạy cảm.
+**"You can print the full `VaultResponse` to debug."** False. Responses may include passwords, private keys, ciphertext, internal paths, or sensitive metadata.
 
-## Câu hỏi tự kiểm tra
+## Self-Check Questions
 
-1. Khi nào nên ưu tiên `opsForKeyValue()` thay vì `VaultTemplate.read()` trực tiếp?
-2. Vì sao lệnh `vaultTemplate.write("sys/tools/random/16", body)` phù hợp dù kết quả mong đợi là dữ liệu ngẫu nhiên?
-3. Với KV v2, đường dẫn `secret/data/app/database` và `secret/metadata/app/database` khác nhau về ý nghĩa và policy như thế nào?
-4. Vì sao không thể gọi endpoint yêu cầu `PATCH` bằng `write()` rồi giả định Vault hiểu đúng?
-5. Cần kiểm tra những trường hợp `null`/sai schema nào khi đọc `response.getData()`?
-6. Tại sao token xác thực thành công vẫn có thể nhận HTTP 403?
-7. Trường hợp timeout sau một POST tạo credential động cần xử lý khác ra sao so với một GET thuần?
-8. Lợi ích của việc đóng gói raw endpoint trong adapter riêng thay vì cho caller nhập path tự do là gì?
+1. When should you prefer `opsForKeyValue()` over calling `VaultTemplate.read()` directly?
+2. Why is `vaultTemplate.write("sys/tools/random/16", body)` appropriate even though the desired result is random data?
+3. For KV v2, how do the paths `secret/data/app/database` and `secret/metadata/app/database` differ in meaning and policy?
+4. Why can't you call an endpoint requiring `PATCH` via `write()` and assume Vault understands?
+5. Which `null`/malformed-schema cases must be checked when reading `response.getData()`?
+6. Why can a successfully authenticated token still receive HTTP 403?
+7. How must a timeout after a POST creating dynamic credentials be handled differently from a pure GET?
+8. What is the benefit of encapsulating raw endpoints in dedicated adapters instead of letting callers supply arbitrary paths?
 
-**Gợi ý đối chiếu:** Khi không có abstraction chuyên biệt, hãy dùng `VaultTemplate` theo **contract thật của endpoint**: `read` cho GET, `write` cho POST, `delete` cho DELETE và `list` cho LIST. Với PATCH/PUT hoặc response đặc biệt, dùng API HTTP thích hợp gắn với Vault session; không đánh tráo method. Luôn xác minh path, body, schema, ACL, idempotency, cách xử lý lỗi và bảo vệ log. Nhờ đó, ứng dụng Java có thể tích hợp các chức năng Vault mới hoặc plugin riêng mà vẫn giữ nguyên tắc an toàn của Spring Vault.
+**Reference Hints:** When no dedicated abstraction exists, use `VaultTemplate` according to the **endpoint's real contract**: `read` for GET, `write` for POST, `delete` for DELETE, and `list` for LIST. For PATCH/PUT or special responses, use an appropriate HTTP API bound to the Vault session without swapping methods. Always verify path, body, schema, ACL, idempotency, error handling, and log hygiene. This allows Java applications to integrate new Vault features or custom plugins while upholding Spring Vault's safety principles.

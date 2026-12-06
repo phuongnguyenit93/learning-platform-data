@@ -1,32 +1,32 @@
-# Đánh giá tính khả chuyển và tránh phụ thuộc provider ngoài ý muốn khi dùng Native SQL trong JPA
+# Evaluating Portability and Avoiding Unintended Provider Dependencies When Using Native SQL in JPA
 
-**Native SQL** là một công cụ hữu ích trong Jakarta Persistence (JPA): thay vì chỉ dùng JPQL hoặc Criteria API, ứng dụng có thể gửi câu SQL trực tiếp tới database. Nhờ đó, ta tận dụng được các tính năng như truy vấn phân tích, cú pháp cập nhật hàng loạt, JSON, cơ chế khóa hoặc tối ưu riêng của hệ quản trị.
+**Native SQL** is a useful tool in Jakarta Persistence (JPA): instead of using only JPQL or the Criteria API, an application can send SQL directly to the database. This allows taking advantage of analytical queries, bulk update syntax, JSON features, locking mechanisms, or RDBMS-specific optimizations.
 
-Đổi lại, **cú pháp và kết quả native query thường có mức phụ thuộc môi trường cao hơn JPQL**. Một câu truy vấn chạy trên Hibernate + PostgreSQL có thể không chạy được trên EclipseLink + PostgreSQL, hoặc chạy được trên Hibernate + MySQL nhưng trả kiểu Java khác. Ngay cả khi query hoạt động với một provider và một database, điều đó chưa chứng minh truy vấn **khả chuyển** (*portable*) hay không chứa **phụ thuộc provider ngoài ý muốn**.
+In return, **native query syntax and results generally carry much higher environment coupling than JPQL**. A query that runs on Hibernate + PostgreSQL might fail on EclipseLink + PostgreSQL, or run on Hibernate + MySQL while returning a different Java type. Even when a query works with one provider and one database, that does not prove it is **portable** or free of **unintended provider dependencies**.
 
-Bài học thuộc chương **Native SQL** trong module *Data Persistence Relational Access ORM JPA*, tập trung vào ba câu hỏi:
+This lesson, in the **Native SQL** chapter of the *Data Persistence Relational Access ORM JPA* module, focuses on three questions:
 
-1. **Đang phụ thuộc vào thứ gì?** Đặc tả JPA, JPA provider, SQL dialect, JDBC driver, schema hay cấu hình hạ tầng?
-2. **Mức phụ thuộc đó có chủ đích không?** Hệ thống có thật sự cần khả năng chạy trên nhiều provider/database, hay chỉ cần tránh những extension bị dùng vô tình?
-3. **Làm thế nào để kiểm soát?** Chọn abstraction phù hợp, cô lập SQL đặc thù, chuẩn hóa kết quả, thiết kế kiểm thử và ghi nhận quyết định kỹ thuật.
+1. **What does the code depend on?** The JPA specification, the JPA provider, the SQL dialect, the JDBC driver, the schema, or infrastructure configuration?
+2. **Is that dependency intentional?** Does the system truly need to run across multiple providers/databases, or simply avoid accidentally using vendor extensions?
+3. **How should it be controlled?** Choosing appropriate abstractions, isolating vendor-specific SQL, normalizing results, designing tests, and documenting technical decisions.
 
-> **Thông điệp chính:** Không phải mọi phụ thuộc vào database hoặc provider đều xấu. Vấn đề là **không biết mình đang phụ thuộc**, để SQL đặc thù lan khắp business logic rồi bất ngờ phát hiện rằng việc nâng phiên bản, đổi driver, chuyển môi trường test hoặc thay database gây lỗi.
+> **Core takeaway:** Not every database or provider dependency is bad. The problem is **not knowing what you depend on**, letting vendor-specific SQL leak throughout business logic, and unexpectedly discovering that upgrading versions, swapping drivers, changing test environments, or switching databases breaks the system.
 
 ---
 
-## 1. Phân biệt năm lớp tính khả chuyển
+## 1. Distinguishing Five Layers of Portability
 
-Trong JPA, “portable” không phải một thuộc tính có/không đơn giản. Cần xem theo nhiều lớp.
+In JPA, “portable” is not a simple yes/no attribute. It spans multiple layers.
 
-| Lớp | Câu hỏi cần trả lời | Ví dụ phụ thuộc |
+| Layer | Question to answer | Dependency examples |
 |---|---|---|
-| **API JPA** | Code có dùng API chuẩn `jakarta.persistence` không? | `EntityManager.createNativeQuery` so với `Session#createNativeQuery` của Hibernate |
-| **JPA provider** | Hành vi có giống giữa Hibernate, EclipseLink hoặc provider khác không? | Cách suy ra scalar types, alias, entity hydration, auto-flush |
-| **Database/dialect** | SQL có chạy trên PostgreSQL, MySQL, Oracle, SQL Server...? | `ILIKE`, `ON CONFLICT`, `LIMIT`, JSON operators |
-| **JDBC driver và kiểu dữ liệu** | ResultSet và parameter binding có được diễn giải giống nhau? | `COUNT(*)` trả một subtype `Number` khác, UUID/JSON/Boolean |
-| **Schema, cấu hình và vận hành** | Query có phụ thuộc cấu trúc và thiết lập cụ thể? | Quoted identifiers, schema search path, collation, timezone, isolation, index |
+| **JPA API** | Does the code use standard `jakarta.persistence` APIs? | `EntityManager.createNativeQuery` vs. Hibernate's `Session#createNativeQuery` |
+| **JPA provider** | Is behavior identical across Hibernate, EclipseLink, or other providers? | How scalar types, aliases, entity hydration, and auto-flush are inferred |
+| **Database / dialect** | Does the SQL run on PostgreSQL, MySQL, Oracle, SQL Server...? | `ILIKE`, `ON CONFLICT`, `LIMIT`, JSON operators |
+| **JDBC driver & data types** | Are ResultSets and parameter bindings interpreted identically? | `COUNT(*)` returning a different `Number` subtype, UUID/JSON/Boolean |
+| **Schema, configuration & ops** | Does the query rely on specific structures and settings? | Quoted identifiers, schema search paths, collations, timezones, isolation, indexes |
 
-Một ví dụ:
+Example:
 
 ```java
 Query query = em.createNativeQuery(
@@ -37,47 +37,47 @@ Query query = em.createNativeQuery(
     """);
 ```
 
-Ở đây:
+Here:
 
-- `EntityManager.createNativeQuery` là **API chuẩn JPA**.
-- `ILIKE` là cú pháp thường gắn với **PostgreSQL**, không phải một toán tử SQL có thể giả định trên mọi database.
-- Kết quả scalar `id`/`sku` phụ thuộc kiểu JDBC và cấu hình ResultSet.
-- Bảng `catalog_product` và cột `name` là phụ thuộc schema.
-- Nếu ứng dụng ép kết quả về một provider-specific tuple transformer, nó còn phụ thuộc provider.
+- `EntityManager.createNativeQuery` is **standard JPA API**.
+- `ILIKE` is syntax typically associated with **PostgreSQL**, not an SQL operator you can assume exists on every database.
+- Scalar `id`/`sku` results depend on JDBC types and `ResultSet` behavior.
+- The `catalog_product` table and `name` column are schema dependencies.
+- If the application casts results via a provider-specific tuple transformer, it also introduces a provider dependency.
 
-**Đạt tính khả chuyển API không đồng nghĩa đạt tính khả chuyển SQL.**
+**API portability does not imply SQL portability.**
 
-### 1.1. “Native” không có nghĩa mọi thứ bỏ qua JPA
+### 1.1. “Native” Does Not Mean Bypassing JPA Altogether
 
-Dù chuỗi SQL do ứng dụng viết, JPA provider vẫn có thể tham gia:
+Even when the application supplies the SQL string, the JPA provider can still participate in:
 
-- Quản lý transaction và persistence context.
-- Bind parameters.
-- Chuyển kết quả sang entity hoặc scalar.
-- Phân trang qua `setFirstResult`/`setMaxResults`.
-- Xử lý flush mode trước query.
-- Áp dụng result mappings.
-- Xử lý exception.
-- Đưa hints xuống JDBC hoặc database.
+- Managing transactions and the persistence context.
+- Binding parameters.
+- Mapping results to entities or scalars.
+- Applying pagination via `setFirstResult`/`setMaxResults`.
+- Handling flush mode prior to query execution.
+- Applying result mappings.
+- Translating exceptions.
+- Passing hints down to JDBC or the database.
 
-Vì thế vẫn cần hiểu **JPA contract** ngay cả khi SQL hoàn toàn do ứng dụng kiểm soát.
+Therefore, you still need to understand the **JPA contract** even when SQL is completely hand-written.
 
-### 1.2. Khả chuyển nên gắn với mục tiêu triển khai
+### 1.2. Tie Portability to Deployment Goals
 
-Hai dự án có thể chọn khác nhau:
+Two projects can make different choices:
 
-**Dự án A:** Chỉ chạy PostgreSQL với Hibernate trong nhiều năm. SQL `ON CONFLICT` có thể là quyết định hợp lý, miễn được cô lập, có test và có tài liệu.
+**Project A:** Runs solely on PostgreSQL with Hibernate for years. Using SQL `ON CONFLICT` can be a sound choice as long as it is isolated, tested, and documented.
 
-**Dự án B:** Sản phẩm đóng gói phải chạy PostgreSQL, MySQL và Oracle. SQL `ON CONFLICT` trong tầng service chung là rủi ro cần loại bỏ hoặc phải có nhánh triển khai theo dialect.
+**Project B:** A packaged product must support PostgreSQL, MySQL, and Oracle. Putting SQL `ON CONFLICT` inside a shared service layer is a risk that must be removed or branched by dialect.
 
-Do đó, không nên tuyên bố mọi query native phải được viết theo “SQL chung cho mọi database”. Hãy xác định **ma trận môi trường được hỗ trợ**, rồi đánh giá mức portable theo ma trận đó.
+Thus, do not claim every native query must use “lowest-common-denominator SQL for all databases”. Define the **supported environment matrix**, then evaluate portability against that matrix.
 
-## 2. JPA chuẩn, phần mở rộng provider và SQL dialect: ba nhóm phải tách riêng
+## 2. Standard JPA, Provider Extensions, and SQL Dialects: Keep These Three Groups Separate
 
-Một codebase có thể trộn cả ba nhóm:
+A codebase can mix all three:
 
 ```java
-// JPA chuẩn:
+// Standard JPA:
 Query query = em.createNativeQuery(sql);
 
 // Provider extension:
@@ -93,19 +93,19 @@ String sql = """
     """;
 ```
 
-Các thành phần này tạo ba loại phụ thuộc khác nhau:
+These create three distinct categories of dependencies:
 
-1. **`jakarta.persistence.Query`:** API JPA chuẩn.
-2. **`org.hibernate.Session`:** API Hibernate, không phải hợp đồng JPA chung.
-3. **`ON CONFLICT`:** Cú pháp PostgreSQL trong hình thức minh họa, không phải giải pháp upsert SQL chuẩn được mọi database hỗ trợ giống nhau.
+1. **`jakarta.persistence.Query`:** standard JPA API.
+2. **`org.hibernate.Session`:** Hibernate API, not part of the general JPA contract.
+3. **`ON CONFLICT`:** PostgreSQL syntax in this illustration, not a standard SQL upsert supported uniformly by every database.
 
-Nếu tổ chức chỉ cho phép thư viện JPA chuẩn ở module nghiệp vụ, code có `org.hibernate.Session` trong service là dấu hiệu cần xem lại. Nếu tổ chức có chiến lược sử dụng PostgreSQL lâu dài, `ON CONFLICT` có thể được chấp nhận trong module hạ tầng tương ứng.
+If an organization permits only standard JPA libraries in business modules, seeing `org.hibernate.Session` in a service signals a need for review. If an organization commits long-term to PostgreSQL, `ON CONFLICT` can be accepted inside the corresponding infrastructure module.
 
-**Tách nguồn phụ thuộc giúp ra quyết định hợp lý:** không nên đổ lỗi cho provider khi thực chất query dùng cú pháp DB đặc thù, cũng không nên thay đổi SQL khi lỗi đến từ cách provider map ResultSet.
+**Separating dependency sources leads to better decisions:** do not blame the provider when the query uses vendor-specific DB syntax, and do not rewrite SQL when the bug stems from how a provider maps a `ResultSet`.
 
-## 3. Bắt đầu từ giải pháp portable hơn khi yêu cầu cho phép
+## 3. Start with More Portable Options When Requirements Allow
 
-Trong JPA, một số tác vụ diễn đạt tốt bằng JPQL:
+In JPA, many tasks are well expressed in JPQL:
 
 ```java
 List<Product> products = em.createQuery(
@@ -122,7 +122,7 @@ List<Product> products = em.createQuery(
 .getResultList();
 ```
 
-Một câu SQL tương đương về ý định:
+An equivalent SQL statement in intent:
 
 ```sql
 SELECT
@@ -138,27 +138,27 @@ WHERE p.product_status = ?
 ORDER BY p.created_at DESC, p.id DESC;
 ```
 
-Nếu query chỉ cần lọc và sắp xếp entity thông thường, **JPQL/Criteria API thường giảm phụ thuộc tên bảng/cột và dialect**. Nó còn giúp provider chọn SQL tương thích database được cấu hình.
+When a query only filters and sorts ordinary entities, **JPQL/Criteria API reduces coupling to physical table/column names and dialects**, while letting the provider emit SQL tailored to the configured database.
 
-Lựa chọn gợi ý:
+Suggested guide:
 
-| Yêu cầu | Công cụ nên cân nhắc trước |
+| Requirement | Tool to consider first |
 |---|---|
-| Đọc entity và quan hệ theo mapping | JPQL, Criteria API, EntityGraph |
-| Query động nhiều điều kiện tùy chọn | Criteria API hoặc query builder dựa trên JPA |
-| Tổng hợp `COUNT`/`SUM`/`AVG` thông thường | JPQL aggregate |
-| DTO projection với vài thuộc tính mapped | JPQL constructor projection |
-| Batch DML theo entity với logic đơn giản | JPQL bulk UPDATE/DELETE nếu semantics phù hợp |
-| Window functions, recursive CTE hoặc JSON chuyên biệt | Native SQL khi tính năng được hỗ trợ |
-| Upsert atomic theo constraint DB | SQL dialect-specific hoặc API DB tương ứng |
-| Bulk import cực lớn | JDBC, batch API hoặc native SQL sau khi đo nhu cầu |
-| Cần kiểm soát locking/phân vùng/index hint chuyên sâu | Native SQL có thiết kế và test theo database |
+| Reading mapped entities and associations | JPQL, Criteria API, `EntityGraph` |
+| Dynamic queries with optional predicates | Criteria API or JPA-based query builders |
+| Standard `COUNT`/`SUM`/`AVG` aggregations | JPQL aggregates |
+| DTO projections over mapped attributes | JPQL constructor expressions |
+| Simple entity batch DML | JPQL bulk `UPDATE`/`DELETE` if semantics fit |
+| Window functions, recursive CTEs, or specialized JSON | Native SQL where supported |
+| Atomic upsert by DB constraint | Dialect-specific SQL or DB API |
+| Very large bulk imports | JDBC, batch APIs, or native SQL after measurement |
+| Fine-grained locking, partitioning, or index hints | Native SQL designed and tested per database |
 
-**Không nhất thiết thay mọi native query thành JPQL.** Nếu logic cần một tính năng SQL mạnh, sử dụng native có chủ đích có thể rõ ràng, hiệu quả và ít phức tạp hơn cách vòng vèo qua entity graph.
+**You do not have to force every native query into JPQL.** When business logic relies on strong SQL features, deliberate native SQL is often clearer, faster, and less convoluted than working around entity graphs.
 
-## 4. Ví dụ xuyên suốt: Product và Order
+## 4. Running Example: `Product` and `Order`
 
-Giả sử có bảng:
+Suppose we have tables:
 
 ```sql
 CREATE TABLE catalog_product (
@@ -180,9 +180,9 @@ CREATE TABLE sales_order (
 );
 ```
 
-DDL này cố ý đơn giản hóa để tập trung vào portability. Các hệ quản trị có thể có khác biệt về `TIMESTAMP`, khóa sinh tự động, kiểu Boolean, index, constraint và cú pháp migration.
+This DDL is intentionally simplified to focus on portability. RDBMS engines differ in `TIMESTAMP`, auto-generated keys, Boolean types, indexes, constraints, and migration syntax.
 
-Entity Product:
+`Product` entity:
 
 ```java
 package com.example.shop.persistence;
@@ -248,14 +248,14 @@ public enum ProductStatus {
 }
 ```
 
-Ở phần lớn ví dụ, `Product` được đọc từ DB. Nếu dự án cần tạo Product, hãy bổ sung constructor/domain methods, ID generator và transaction rules thích hợp.
+In most examples, `Product` is read from the DB. If a project needs to create `Product` instances, add constructors/domain methods, an ID generator, and appropriate transaction rules.
 
-## 5. Kiểm tra tính khả chuyển của chính chuỗi SQL
+## 5. Evaluating Portability of the SQL String Itself
 
-So sánh hai câu:
+Compare two statements:
 
 ```sql
--- Câu A: cú pháp SQL tương đối phổ biến.
+-- Query A: relatively common SQL syntax.
 SELECT p.id, p.sku
 FROM catalog_product p
 WHERE p.product_status = ?
@@ -263,15 +263,15 @@ ORDER BY p.id;
 ```
 
 ```sql
--- Câu B: sử dụng toán tử đặc thù PostgreSQL.
+-- Query B: uses PostgreSQL-specific operator.
 SELECT p.id, p.sku
 FROM catalog_product p
 WHERE p.display_name ILIKE ?;
 ```
 
-Câu A có **mức phụ thuộc thấp hơn về cú pháp**. Câu B dùng `ILIKE`, nên cần đánh dấu “phụ thuộc PostgreSQL” hoặc có triển khai thay thế.
+Query A has **lower syntactic coupling**. Query B uses `ILIKE`, so it should be flagged as PostgreSQL-dependent or have an alternative implementation.
 
-Một phương án dùng hàm phổ biến hơn:
+A more widely supported function variant:
 
 ```sql
 SELECT p.id, p.sku
@@ -279,58 +279,58 @@ FROM catalog_product p
 WHERE LOWER(p.display_name) LIKE LOWER(?);
 ```
 
-Nhưng **ngay cả phương án LOWER/LIKE không đảm bảo cùng kết quả trên mọi DB**:
+Yet **even `LOWER`/`LIKE` does not guarantee identical results across all DBs**:
 
-- Collation và quy tắc so sánh chữ hoa/thường có thể khác.
-- Unicode normalization và dấu tiếng Việt ảnh hưởng kết quả.
-- Escaping `%` và `_` phải đúng.
-- Khả năng dùng index phụ thuộc biểu thức và database.
-- Kiểu parameter/driver có thể ảnh hưởng kế hoạch thực thi.
+- Collations and case-folding rules can differ.
+- Unicode normalization and diacritics (such as Vietnamese accents) affect matching.
+- Escaping `%` and `_` must be handled properly.
+- Index usage depends on expression support and database engine.
+- Parameter/driver types can alter the execution plan.
 
-Do đó phân biệt **portable syntax** và **portable semantics**. Cú pháp được nhiều DB hiểu chưa chắc kết quả hoặc hiệu năng giống nhau.
+Distinguish **portable syntax** from **portable semantics**. Syntax understood by multiple engines does not guarantee matching results or performance.
 
-## 6. Bảng một số tính năng SQL dễ tạo vendor lock-in
+## 6. SQL Features Commonly Causing Vendor Lock-In
 
-| Tính năng/cú pháp | Môi trường thường gặp | Câu hỏi khi muốn chuyển DB |
+| Feature / syntax | Common environment | Questions when switching DBs |
 |---|---|---|
-| `ILIKE` | PostgreSQL | Có giải pháp case-insensitive tương đương với collation dự án? |
-| `ON CONFLICT ... DO UPDATE` | PostgreSQL và một số hệ có cú pháp tương tự | Database đích hỗ trợ upsert qua cú pháp/giao thức nào? |
-| `ON DUPLICATE KEY UPDATE` | MySQL/MariaDB | Có phương án upsert tương đương, cùng concurrency semantics? |
-| `MERGE` | Một số hệ quản trị | Cú pháp và hành vi khi nhiều rows match có giống không? |
-| `RETURNING` | PostgreSQL và các DB có hỗ trợ ở mức khác nhau | Provider/JDBC có thể đọc kết quả DML như thế nào? |
-| `LIMIT ... OFFSET` | Phổ biến nhưng không phải mọi dialect như nhau | Dùng JPA pagination hoặc variant theo DB? |
-| `TOP` | SQL Server và một số dialect | Query có phiên bản dùng `FETCH FIRST`/JPA pagination? |
-| `FOR UPDATE SKIP LOCKED` | Nhiều DB hiện đại ở mức hỗ trợ khác nhau | Locking, timeout, isolation và starvation ra sao? |
-| `jsonb_path_query`, `->>` | PostgreSQL JSON/JSONB | DB đích có JSON type/function/operator tương đương? |
-| `JSON_EXTRACT` | Các hệ hỗ trợ JSON khác nhau | Path syntax và kiểu scalar trả về có giống không? |
-| `DATE_TRUNC` | PostgreSQL và vài DB khác | Cách nhóm ngày/giờ có đúng timezone yêu cầu? |
-| `TRUNC` hoặc `TO_CHAR` trên timestamp | Oracle và các hệ có biến thể | Function và format model có tương đồng? |
-| `NVL`/`IFNULL` | Oracle/MySQL và môi trường liên quan | Có thể dùng `COALESCE` theo mục tiêu không? |
-| Index hints như `USE INDEX` | Database-specific | Có thể bỏ hint và để optimizer chọn hoặc tạo strategy riêng? |
-| Recursive CTE `WITH RECURSIVE` | Nhiều DB, nhưng cú pháp/giới hạn khác | Có cần thêm keyword, kiểu dữ liệu hay syntax theo DB? |
-| Window function `ROW_NUMBER() OVER (...)` | Nhiều DB hiện đại | Hỗ trợ frame/order semantics và null ordering có tương đương? |
+| `ILIKE` | PostgreSQL | Is there a case-insensitive equivalent matching project collation? |
+| `ON CONFLICT ... DO UPDATE` | PostgreSQL and engines with similar syntax | What upsert syntax/protocol does the target DB support? |
+| `ON DUPLICATE KEY UPDATE` | MySQL / MariaDB | Does an equivalent upsert preserve concurrency semantics? |
+| `MERGE` | Several RDBMS engines | Are syntax and behavior when multiple rows match identical? |
+| `RETURNING` | PostgreSQL and varying DB support | How can the provider/JDBC consume DML outputs? |
+| `LIMIT ... OFFSET` | Widespread, not universal across all dialects | Use JPA pagination or per-DB variants? |
+| `TOP` | SQL Server and some dialects | Does `FETCH FIRST` or JPA pagination work cleanly? |
+| `FOR UPDATE SKIP LOCKED` | Modern DBs with varying support | How do locking, timeouts, isolation, and starvation behave? |
+| `jsonb_path_query`, `->>` | PostgreSQL JSON/JSONB | Does the target DB have equivalent JSON types/functions/operators? |
+| `JSON_EXTRACT` | Various JSON-capable engines | Do path syntax and returned scalar types match? |
+| `DATE_TRUNC` | PostgreSQL and a few DBs | Does date/time truncation honor the required timezone? |
+| `TRUNC` or `TO_CHAR` on timestamps | Oracle and related engines | Are functions and format models equivalent? |
+| `NVL` / `IFNULL` | Oracle / MySQL and similar | Can `COALESCE` be used across targets? |
+| Index hints like `USE INDEX` | Database-specific | Can hints be dropped for optimizer selection or isolated per strategy? |
+| Recursive CTE `WITH RECURSIVE` | Many DBs with syntax/limit differences | Are keywords, types, or recursion limits different per DB? |
+| Window function `ROW_NUMBER() OVER (...)` | Most modern DBs | Are frame/order semantics and null ordering consistent? |
 
-Bảng này **không phải ma trận hỗ trợ phiên bản chính xác**. Tính năng có thể được bổ sung, thay đổi hoặc có syntax khác giữa các phiên bản. Khi cần tuyên bố “hỗ trợ DB X phiên bản Y”, phải kiểm chứng trong tài liệu/version và integration test tương ứng.
+This table is **not an exact version-support matrix**. Features are added, changed, or adjusted in syntax across releases. Before claiming support for DB X version Y, verify against official documentation and integration tests.
 
-### 6.1. “SQL chuẩn” cũng chưa bảo đảm chạy ở mọi database
+### 6.1. Even “Standard SQL” Is Not Guaranteed on Every Database
 
-Một đặc tính có thể nằm trong chuẩn SQL nhưng database đích chưa triển khai, chỉ triển khai một phần hoặc yêu cầu cấu hình riêng. Vì vậy định nghĩa portable theo **tập database/version được dự án cam kết**, không chỉ nhãn “ANSI SQL”.
+A construct can exist in the SQL standard while a target database omits it, implements it partially, or requires specific configuration. Define portability against **the specific databases and versions committed by the project**, rather than relying on the label “ANSI SQL”.
 
-### 6.2. Nguy cơ đặc thù của quoted identifiers
+### 6.2. Specific Risks of Quoted Identifiers
 
-Ví dụ:
+Example:
 
 ```sql
 SELECT "DisplayName" FROM "Product";
 ```
 
-Tên identifier có dấu nháy và phân biệt chữ hoa/thường có thể được xử lý khác nhau giữa DB, còn cơ chế quoted identifiers cũng không hoàn toàn thống nhất.
+Quoted, case-sensitive identifiers are handled differently across databases, and quoting syntax itself is not identical everywhere (`"`, `` ` ``, `[ ]`).
 
-Với SQL native, không chỉ query string mà **DDL và naming convention** ảnh hưởng portability. Ưu tiên schema đặt tên nhất quán, tránh từ khóa SQL dành riêng và chỉ quote khi thực sự cần.
+In native SQL, not only query strings but **DDL and naming conventions** impact portability. Prefer consistent unquoted lowercase naming, avoid SQL reserved words, and quote identifiers only when truly necessary.
 
-## 7. API chuẩn JPA không đảm bảo SQL logic portable
+## 7. Standard JPA APIs Do Not Guarantee Portable SQL Logic
 
-Đoạn code:
+Code:
 
 ```java
 List<?> rows = em.createNativeQuery(
@@ -344,41 +344,41 @@ List<?> rows = em.createNativeQuery(
 .getResultList();
 ```
 
-dùng `EntityManager` và `Query` chuẩn. Tuy nhiên chính chuỗi SQL vẫn phụ thuộc database.
+uses standard `EntityManager` and `Query`. However, the SQL string itself remains database-dependent.
 
-Câu hỏi đánh giá cần hỏi cả hai:
+Ask both evaluation questions:
 
-- **API này có chạy với JPA provider khác?**
-- **Chuỗi SQL này có chạy với DB khác?**
+- **Does this API run on another JPA provider?**
+- **Does this SQL string run on another database?**
 
-Không kết luận một đoạn code portable chỉ vì mọi Java import đều thuộc `jakarta.persistence`.
+Do not call code portable solely because all Java imports come from `jakarta.persistence`.
 
-### 7.1. Tách lỗi SQL khỏi lỗi provider
+### 7.1. Separating SQL Errors from Provider Errors
 
-Một cách điều tra:
+Diagnostic flow:
 
 ```text
-Query thất bại
+Query fails
      |
      v
-SQL chạy trực tiếp trên database đích không?
-   /                                 \
- Không                               Có
-  |                                   |
-  v                                   v
-Kiểm tra syntax,                Kiểm tra bind params,
-schema, type, dialect           result mapping, provider
-                                      |
-                                      v
-                              Kiểm tra driver/JDBC types,
-                              flush/context/transaction
+Does the SQL run directly on the target database?
+   /                                   \
+  No                                   Yes
+  |                                     |
+  v                                     v
+Check syntax,                     Check bind params,
+schema, types, dialect            result mapping, provider
+                                        |
+                                        v
+                                  Check driver/JDBC types,
+                                  flush/context/transaction
 ```
 
-Không thay toàn bộ Hibernate sang provider khác để “sửa lỗi” khi thực chất SQL có toán tử PostgreSQL nhưng đang chạy trên MySQL.
+Do not swap Hibernate for another provider trying to “fix a bug” when the real cause is PostgreSQL syntax executing against MySQL.
 
-## 8. Native query parameters: phân biệt chuẩn JPA và extension
+## 8. Native Query Parameters: Distinguishing Standard JPA from Extensions
 
-Với JPQL, named parameters được hỗ trợ rõ ràng:
+In JPQL, named parameters are explicitly standardized:
 
 ```java
 em.createQuery(
@@ -387,7 +387,7 @@ em.createQuery(
 ).setParameter("sku", sku);
 ```
 
-Với **native SQL**, mức portable của cách tham số hóa khác. Theo hướng thận trọng, hãy dùng **positional binding** của JPA cho SQL native khi cần hỗ trợ nhiều provider:
+For **native SQL**, parameter portability differs. Taking a conservative approach, use JPA **positional binding** for native SQL when targeting multiple providers:
 
 ```java
 Query query = em.createNativeQuery(
@@ -402,11 +402,11 @@ query.setParameter(1, requestedSku);
 query.setParameter(2, "ACTIVE");
 ```
 
-Cú pháp placeholder mà provider chuyển đến JDBC cần được kiểm chứng với bộ JPA/provider đang dùng; một số môi trường native SQL sử dụng dấu hỏi theo JDBC, trong khi một số provider hỗ trợ biến thể số thứ tự.
+Verify the placeholder syntax forwarded to JDBC with your JPA/provider stack; some native environments use JDBC `?` markers while providers vary on numbered placeholders.
 
-### 8.1. Named parameters trong native SQL
+### 8.1. Named Parameters in Native SQL
 
-Hibernate và các provider có thể hỗ trợ:
+Hibernate and some other providers support:
 
 ```java
 em.createNativeQuery(
@@ -418,13 +418,13 @@ em.createNativeQuery(
 .setParameter("sku", requestedSku);
 ```
 
-Nhưng **không xem hỗ trợ named parameters trong native SQL là cam kết portable giữa mọi JPA provider**. Dùng được trong một provider không chứng minh đặc tả bắt mọi provider phải hỗ trợ giống vậy.
+However, **do not treat named parameters in native SQL as a universal portability promise across all JPA providers**. Working in one provider does not mean the specification guarantees identical behavior everywhere.
 
-Nếu tổ chức chọn named parameters vì tính dễ đọc và chỉ hỗ trợ một provider, hãy ghi rõ đây là **provider extension có chủ đích** và đặt nó trong repository adapter tương ứng.
+If a team chooses named parameters for readability on a single supported provider, document this as an **intentional provider extension** and keep it inside the corresponding repository adapter.
 
-### 8.2. Collection parameter trong IN
+### 8.2. Collection Parameters in `IN`
 
-Một ví dụ được dùng nhiều:
+A common pattern:
 
 ```java
 String sql = """
@@ -436,17 +436,17 @@ String sql = """
 query.setParameter("ids", List.of(1L, 2L, 3L));
 ```
 
-Không nên giả định **native SQL collection expansion** sẽ được mọi JPA provider xử lý như JPQL `IN :ids`.
+Do not assume **native SQL collection expansion** behaves like JPQL `IN :ids` across every JPA provider.
 
-Hướng kiểm soát:
+Ways to keep control:
 
-1. Nếu có thể, dùng JPQL collection parameter.
-2. Nếu native SQL bắt buộc, dùng provider-specific list binding **có tài liệu** trong adapter.
-3. Hoặc dựng đúng số lượng positional placeholders từ kích thước danh sách đã validate, bind từng scalar.
-4. Khi danh sách rỗng, xử lý trước, không sinh `IN ()`.
-5. Cân nhắc giới hạn số placeholders và hiệu năng với danh sách rất lớn.
+1. Use JPQL collection parameters whenever possible.
+2. When native SQL is unavoidable, use provider-specific list binding **documented** in the adapter.
+3. Or generate exact positional placeholders from the validated list length and bind each scalar individually.
+4. Short-circuit empty lists upfront to avoid generating `IN ()`.
+5. Consider placeholder limits and query-plan impact for very large lists.
 
-Ví dụ xây placeholders an toàn theo dữ liệu đã kiểm soát:
+Example generating positional placeholders safely from validated input:
 
 ```java
 public List<Long> findIds(EntityManager em, List<Long> ids) {
@@ -477,17 +477,17 @@ public List<Long> findIds(EntityManager em, List<Long> ids) {
 }
 ```
 
-Ở đây số lượng dấu hỏi do code tạo từ **số phần tử**, không phải nối ID trực tiếp vào chuỗi SQL. Kết quả scalar `Number` vẫn cần kiểm tra theo driver/provider. Với môi trường không hỗ trợ cú pháp `?1` như kỳ vọng, adapter cần dùng placeholder/binding format được provider bảo đảm.
+Here placeholders are constructed from the **element count**, never by concatenating IDs into SQL. Scalar `Number` results still need verification against the driver and provider. Where `?1` syntax is unsupported as expected, the adapter must use a provider-guaranteed placeholder format.
 
-### 8.3. Không bind tên bảng, cột hoặc ORDER BY field
+### 8.3. Do Not Bind Table Names, Column Names, or `ORDER BY` Fields
 
 ```sql
 SELECT * FROM ?1 WHERE ?2 = ?3
 ```
 
-Không thể dùng value parameter để thay identifier SQL theo cách JDBC thông thường.
+Value parameters cannot substitute SQL identifiers in standard JDBC.
 
-Để hỗ trợ user chọn sort field, dùng whitelist:
+To let callers choose sort fields, enforce a whitelist:
 
 ```java
 String sortColumn = switch (sortKey) {
@@ -506,9 +506,9 @@ String sql = """
     """ + sortColumn;
 ```
 
-Đây là **cấu trúc SQL động có kiểm soát**, không phải SQL injection vì fragment được lấy từ danh sách literal tin cậy. Vẫn phải bind giá trị điều kiện bằng tham số.
+This is **controlled dynamic SQL assembly**, not SQL injection, because fragments come strictly from trusted server literals. Filter values must still be bound via parameters.
 
-## 9. Mapping scalar: đừng phụ thuộc kiểu Number ngầm định
+## 9. Scalar Mapping: Do Not Depend on Implicit `Number` Subtypes
 
 Native query:
 
@@ -518,29 +518,29 @@ Object raw = em.createNativeQuery(
 ).getSingleResult();
 ```
 
-Một số người viết:
+Some developers write:
 
 ```java
 Long count = (Long) raw;
 ```
 
-Đây là phụ thuộc không cần thiết vào kiểu cụ thể do provider/driver trả. Cùng `COUNT(*)` có thể được ánh xạ thành những subtype `Number` khác nhau giữa DB/JDBC/provider hoặc cấu hình.
+This creates an unnecessary dependency on the exact concrete type returned by the provider/driver. Even `COUNT(*)` can return different `Number` subclasses depending on DB, JDBC driver, provider, or configuration.
 
-Cách chịu được nhiều numeric types hơn:
+A variant more resilient to numeric subtype differences:
 
 ```java
 Number countNumber = (Number) raw;
 long count = countNumber.longValue();
 ```
 
-Tuy nhiên, cách này cũng cần hiểu giới hạn:
+Still, recognize its limits:
 
-- Nếu số lượng vượt phạm vi `long`, `longValue()` có thể làm mất thông tin.
-- Nếu provider trả kiểu không phải `Number`, vẫn lỗi.
-- Nếu giá trị aggregate có thể NULL (`SUM` trên tập rỗng), phải xử lý `null`.
-- Nếu yêu cầu kiểu cố định, nên dùng result mapping chuẩn hoặc DTO mapping tường minh.
+- If a count exceeds `long` range, `longValue()` can truncate.
+- If the provider returns a non-`Number` object, it still fails.
+- If an aggregate can be `NULL` (`SUM` on an empty set), handle `null`.
+- When a fixed type is required, use a standard result mapping or explicit DTO mapping.
 
-### 9.1. @ColumnResult giúp diễn tả kiểu mong muốn
+### 9.1. `@ColumnResult` Expresses the Desired Type
 
 ```java
 @SqlResultSetMapping(
@@ -559,29 +559,29 @@ SELECT COUNT(*) AS product_count
 FROM catalog_product;
 ```
 
-`@ColumnResult(type=Long.class)` chỉ định kiểu chuyển đổi theo contract JPA/result mapping. Nhưng vẫn phải kiểm chứng trên provider/driver và không dùng nó để che những kết quả không thể biểu diễn chính xác trong kiểu mong muốn.
+`@ColumnResult(type=Long.class)` requests conversion per JPA result-mapping rules. Still test on your target provider/driver, and do not use it to mask values that cannot fit in the requested type accurately.
 
-### 9.2. Boolean, UUID, JSON và thời gian khó portable hơn số nguyên
+### 9.2. Booleans, UUIDs, JSON, and Temporal Types Are Less Portable Than Integers
 
-Các kiểu phổ biến nhưng có khác biệt:
+Common types with frequent differences:
 
-| Dữ liệu nghiệp vụ | Điểm dễ khác nhau |
+| Domain data | Common divergence points |
 |---|---|
-| Boolean | Cột `BOOLEAN`, `BIT`, `TINYINT`, số 0/1, ký tự Y/N |
-| UUID | `UUID` native, `CHAR(36)`, `BINARY(16)` |
-| JSON | `JSON`, `JSONB`, text, object JDBC đặc thù |
-| Timestamp | Có hoặc không timezone, độ chính xác fractional seconds |
-| Enum | DB enum native, VARCHAR, ordinal, converter |
-| Decimal | Precision/scale, kiểu `BigDecimal`, overflow |
-| Large object | BLOB/CLOB/byte[], streaming, transaction lifetime |
+| Boolean | `BOOLEAN`, `BIT`, `TINYINT`, `0/1` integers, `'Y'/'N'` chars |
+| UUID | Native `UUID`, `CHAR(36)`, `BINARY(16)` |
+| JSON | `JSON`, `JSONB`, text strings, driver-specific JDBC objects |
+| Timestamp | With or without timezone, millisecond/microsecond/nanosecond precision |
+| Enum | Native DB enum, `VARCHAR`, integer ordinal, converter |
+| Decimal | Precision/scale, `BigDecimal` formatting, overflow |
+| Large objects | `BLOB`/`CLOB`/`byte[]`, streaming, transaction lifetime |
 
-Nếu query trả **entity đầy đủ**, JPA mapping được áp theo provider. Nếu query trả **scalar**, bạn thường phải tự nhận và chuẩn hóa kiểu hoặc dùng `@ColumnResult`/`@ConstructorResult` rõ ràng.
+When a query returns **full entities**, JPA entity mappings apply through the provider. When a query returns **scalars**, you typically must receive and normalize types manually or configure `@ColumnResult`/`@ConstructorResult` explicitly.
 
-Một lớp DTO ngay sau repository nên đổi kết quả kỹ thuật thành **Java domain types ổn định**, để business service không cần biết JDBC trả `BigInteger` hay `Long`.
+A DTO boundary right after the repository should convert technical results into **stable Java domain types**, insulating business services from whether JDBC returned `BigInteger` or `Long`.
 
-## 10. Mapping về entity: một nguồn phụ thuộc provider dễ bị bỏ sót
+## 10. Entity Mapping: An Easily Overlooked Source of Provider Coupling
 
-Native SQL trả entity:
+Native SQL returning an entity:
 
 ```java
 String sql = """
@@ -603,16 +603,16 @@ Product p = (Product) em
     .getSingleResult();
 ```
 
-Ý tưởng `createNativeQuery(sql, Product.class)` là API JPA chuẩn. Nhưng **độ đầy đủ của ResultSet** vẫn là yêu cầu quan trọng:
+`createNativeQuery(sql, Product.class)` is standard JPA API, yet **ResultSet completeness** remains critical:
 
-- Có primary key `id`.
-- Có các cột persistent cần hydrate.
-- Có `@Version` nếu entity dùng optimistic locking.
-- Có cột FK nếu mapping entity có association yêu cầu.
-- Có discriminator/secondary-table/subtype columns khi inheritance/mapping cần.
-- Tên cột hoặc alias phù hợp metadata/result mapping.
+- Primary key `id` present.
+- Persistent attributes needed for hydration present.
+- `@Version` column present if optimistic locking is used.
+- FK columns present if required by entity association mappings.
+- Discriminator / secondary-table / subtype columns present for inheritance/secondary mappings.
+- Column names or aliases aligned with metadata/result mappings.
 
-### 10.1. Đừng dùng partial SELECT rồi gắn Entity.class
+### 10.1. Do Not Combine Partial `SELECT` with `Entity.class`
 
 ```java
 em.createNativeQuery(
@@ -621,11 +621,11 @@ em.createNativeQuery(
 );
 ```
 
-Nếu Product mapping có `display_name`, `unit_price`, `status`, `version`, `created_at`, query trên **không đủ dữ liệu cho một entity đầy đủ**. Một số provider có extension hỗ trợ partial loading, nhưng đừng xem đó là hợp đồng portable.
+When `Product` maps `display_name`, `unit_price`, `status`, `version`, and `created_at`, this query **lacks sufficient columns for a complete entity**. Some providers offer extensions supporting partial loading, but do not treat that as a portable contract.
 
-Nếu chỉ cần id/sku, dùng DTO/scalar projection.
+When only `id` and `sku` are needed, use a DTO or scalar projection.
 
-### 10.2. JOIN nhiều bảng: alias trùng làm mapping mơ hồ
+### 10.2. Multi-Table JOINs: Duplicate Aliases Cause Ambiguous Mapping
 
 ```sql
 SELECT p.*, o.*
@@ -633,26 +633,26 @@ FROM catalog_product p
 JOIN order_line o ON o.product_id = p.id;
 ```
 
-Cả hai bảng có thể có `id`, `created_at` hoặc cột khác trùng label. Một provider có thể chọn nhầm hoặc báo lỗi mapping.
+Both tables may share `id`, `created_at`, or other column labels. Providers can pick the wrong column or throw a mapping error.
 
-Nếu chỉ muốn Product, chọn `p.*` khi mapping đơn giản phù hợp; tốt hơn là chọn **đủ Product columns rõ ràng**. Nếu muốn hai entity, dùng alias phân biệt và result mapping tường minh.
+If only `Product` is needed, select `p.*` when simple mapping applies — or better yet, list **every `Product` column explicitly**. If both entities are needed, define distinct aliases and an explicit result mapping.
 
-### 10.3. Native resultClass vẫn là managed entity
+### 10.3. Native `resultClass` Still Produces Managed Entities
 
-Trong persistence context đang hoạt động, một Product được hydrate từ native query theo entity mapping hợp lệ là một **managed entity**. Nó không tự là POJO detached chỉ vì SQL do ứng dụng viết.
+Inside an active persistence context, a `Product` hydrated from a native entity query is a **managed entity**. It does not become a detached POJO merely because you wrote the SQL.
 
-Do đó:
+Therefore:
 
-- `em.contains(p)` thường là true khi entity vẫn được context quản lý.
-- `@Version`/dirty checking có ý nghĩa khi thực hiện thay đổi managed state trong transaction.
-- First-level cache có thể trả cùng instance nếu entity cùng ID đã được load.
-- Native SELECT **không tự là refresh** của entity đã managed.
+- `em.contains(p)` is normally `true` while managed in context.
+- `@Version` and dirty checking apply when mutating managed state in a transaction.
+- First-level caching may return an existing instance if that ID is already loaded.
+- A native `SELECT` **does not automatically refresh** an already-managed entity.
 
-Những hành vi này thuộc JPA lifecycle, không nên bị hiểu sai thành “native SQL không liên quan JPA”.
+These belong to the JPA lifecycle; do not misinterpret native SQL as unrelated to JPA entity management.
 
-## 11. @SqlResultSetMapping giúp giảm phụ thuộc vào suy đoán alias
+## 11. `@SqlResultSetMapping` Reduces Reliance on Alias Guessing
 
-Giả sử query muốn đổi alias để tránh trùng cột:
+Suppose a query renames aliases to avoid column collisions:
 
 ```sql
 SELECT
@@ -666,7 +666,7 @@ SELECT
 FROM catalog_product p;
 ```
 
-Một result mapping chuẩn JPA:
+A standard JPA result mapping:
 
 ```java
 @SqlResultSetMapping(
@@ -686,7 +686,7 @@ Một result mapping chuẩn JPA:
 )
 ```
 
-Đặt annotation trên entity phù hợp trong persistence unit, rồi:
+Place the annotation on a scanned entity in the persistence unit, then run:
 
 ```java
 List<?> values = em.createNativeQuery(
@@ -695,18 +695,18 @@ List<?> values = em.createNativeQuery(
 ).getResultList();
 ```
 
-Điểm cần nhớ:
+Key points:
 
-- `FieldResult.name` là **tên persistent attribute Java**.
-- `FieldResult.column` là **cột/alias của ResultSet**.
-- `EntityResult.entityClass` xác định entity cần hydrate.
-- Không dùng `name = "display_name"` nếu field Java tên `name`.
-- Result mapping không sửa SQL, không cung cấp cột thiếu và không tự làm câu SQL portable.
-- Các mapping phức tạp (composite FK, inheritance, secondary table) có thể có yêu cầu bổ sung theo provider.
+- `FieldResult.name` is the **Java persistent attribute name**.
+- `FieldResult.column` is the **`ResultSet` column/alias**.
+- `EntityResult.entityClass` identifies the entity to hydrate.
+- Do not write `name = "display_name"` if the Java field is named `name`.
+- Result mappings do not fix broken SQL, supply missing columns, or make vendor SQL portable.
+- Complex mappings (composite FKs, inheritance, secondary tables) may impose additional provider-specific rules.
 
-### 11.1. DTO sẽ portable hơn trong một số truy vấn báo cáo
+### 11.1. DTOs Are More Portable in Many Reporting Queries
 
-Nếu chỉ chọn ba cột:
+When selecting only three columns:
 
 ```sql
 SELECT
@@ -716,7 +716,7 @@ SELECT
 FROM catalog_product p;
 ```
 
-Thay vì ép thành Product managed, định nghĩa:
+Instead of forcing a managed `Product`, define:
 
 ```java
 public record ProductBrief(
@@ -726,7 +726,7 @@ public record ProductBrief(
 ) { }
 ```
 
-Dùng `@ConstructorResult`:
+Use `@ConstructorResult`:
 
 ```java
 @SqlResultSetMapping(
@@ -745,44 +745,44 @@ Dùng `@ConstructorResult`:
 )
 ```
 
-`ProductBrief` không phải entity, không tham gia dirty checking. Kết quả có contract rõ, giảm nguy cơ phụ thuộc vào partial entity behavior của provider.
+`ProductBrief` is not an entity and does not undergo dirty checking. The output contract is explicit and avoids relying on provider-specific partial entity loading.
 
-### 11.2. DTO mapping vẫn cần kiểm tra contract
+### 11.2. DTO Mappings Still Require Contract Verification
 
-`@ConstructorResult` phụ thuộc thứ tự và kiểu constructor parameters. Nếu database trả giá trị DECIMAL không tương thích kiểu mong đợi, hoặc alias không khớp `@ColumnResult`, result mapping vẫn có thể lỗi.
+`@ConstructorResult` depends strictly on parameter order and types. If the database returns a `DECIMAL` incompatible with the expected type, or an alias mismatches `@ColumnResult`, result mapping still fails.
 
-**Chuẩn hóa kiểu không có nghĩa loại bỏ hoàn toàn rủi ro; nó chỉ tập trung rủi ro tại một lớp mapping được kiểm soát.**
+**Standardizing types does not eliminate all risks; it concentrates them in one controlled mapping layer.**
 
-## 12. Case sensitivity và alias normalization: lỗi khó nhận biết
+## 12. Case Sensitivity and Alias Normalization: Subtle Failures
 
-Cùng một câu:
+With:
 
 ```sql
 SELECT p.id AS ProductId
 FROM catalog_product p;
 ```
 
-driver/database có thể báo metadata label theo cách normalize chữ hoa/chữ thường khác nhau, đặc biệt khi dùng quoted identifiers:
+drivers and databases may report metadata labels using different case-folding rules, especially with quoted identifiers:
 
 ```sql
 SELECT p.id AS "ProductId"
 FROM catalog_product p;
 ```
 
-Nếu `@ColumnResult(name = "ProductId")` hoặc `@FieldResult(column = "ProductId")` chỉ chạy trên một DB, cần kiểm chứng **ResultSet column labels thực tế** trên các database/provider được hỗ trợ.
+If `@ColumnResult(name = "ProductId")` or `@FieldResult(column = "ProductId")` works on only one database, check the **actual `ResultSet` column labels** across supported databases and providers.
 
-Phương án giảm rủi ro:
+Risk-reduction practices:
 
-1. Áp naming convention cho aliases: `product_id`, `order_id`, `customer_name`.
-2. Hạn chế quoted mixed-case aliases nếu không cần.
-3. Luôn chỉ định alias rõ khi JOIN nhiều bảng.
-4. Dùng mapping tường minh khi aliases khác mapped column names.
-5. Tạo integration test cho các query có aliases phức tạp.
-6. Không chỉ kiểm tra SQL chạy, còn kiểm tra các field Java nhận đúng dữ liệu.
+1. Standardize alias naming conventions: `product_id`, `order_id`, `customer_name`.
+2. Avoid quoted mixed-case aliases unless genuinely necessary.
+3. Always assign explicit aliases in multi-table JOINs.
+4. Use explicit mappings whenever aliases differ from mapped column names.
+5. Write integration tests for queries with complex aliases.
+6. Verify not only that SQL executes, but that Java fields hold accurate values.
 
-## 13. Pagination: API JPA có thể portable, SQL và ngữ nghĩa chưa chắc
+## 13. Pagination: JPA APIs May Be Portable, SQL and Semantics Might Not Be
 
-Thay vì tự viết:
+Instead of hardcoding:
 
 ```sql
 SELECT ... FROM catalog_product
@@ -790,7 +790,7 @@ ORDER BY created_at DESC
 LIMIT 20 OFFSET 40;
 ```
 
-JPA cho phép:
+JPA allows:
 
 ```java
 List<?> rows = em.createNativeQuery(
@@ -808,20 +808,20 @@ List<?> rows = em.createNativeQuery(
 .getResultList();
 ```
 
-`setFirstResult` và `setMaxResults` là API chuẩn, tạo cơ hội để provider áp dụng cách phân trang tương thích dialect. Nhưng vẫn phải xét:
+`setFirstResult` and `setMaxResults` are standard APIs enabling the provider to emit dialect-appropriate pagination. Still evaluate:
 
-- Provider có thể gặp giới hạn khi sửa native SQL phức tạp (CTE, UNION, function, stored procedure).
-- Database khác có thể dùng execution plan khác.
-- Offset lớn có thể chậm dù cú pháp hợp lệ.
-- Không có ORDER BY ổn định thì các trang có thể lặp/mất rows.
-- Query JOIN collection có thể trả nhiều SQL rows cho một entity identity, khiến “20 rows” khác “20 entities”.
-- Nếu native SQL đã có `LIMIT/OFFSET` và JPA lại đặt pagination, có thể tạo tương tác không mong muốn.
+- Providers may struggle when rewriting complex native SQL (CTEs, `UNION`, functions, stored procedures).
+- Different databases may select different execution plans.
+- Large offsets remain slow despite valid syntax.
+- Without a deterministic `ORDER BY`, pages can duplicate or skip rows.
+- Collection JOINs can yield multiple SQL rows per entity identity, making “20 rows” different from “20 entities”.
+- Combining hardcoded `LIMIT`/`OFFSET` inside native SQL with JPA pagination can produce unexpected interactions.
 
-**Tính khả chuyển của API phân trang không bảo đảm tính chính xác nghiệp vụ của pagination.**
+**API-level pagination portability does not guarantee business-correct pagination.**
 
-### 13.1. Keyset pagination cũng phụ thuộc semantics
+### 13.1. Keyset Pagination Still Depends on Semantics
 
-Với sort `created_at desc, id desc`, có thể viết điều kiện:
+For sort order `created_at desc, id desc`:
 
 ```sql
 SELECT
@@ -834,63 +834,63 @@ WHERE
 ORDER BY created_at DESC, id DESC;
 ```
 
-Đây là một mô hình keyset pagination. Dù dùng toán tử SQL thông dụng, vẫn cần hiểu:
+This illustrates keyset pagination. Even using common SQL operators, check:
 
-- Các cột sort có nullable không?
-- Kiểu timestamp có precision/timezone thống nhất?
-- So sánh timestamp/ID có thứ tự ổn định không?
-- Concurrent inserts/deletes ảnh hưởng tính liên tục trang như thế nào?
-- Database có index phù hợp hay không?
+- Can any sort column be nullable?
+- Do timestamp precision and timezones remain consistent?
+- Is the timestamp/ID comparison ordering deterministic?
+- How do concurrent inserts/deletes affect page continuity?
+- Does the database have a matching composite index?
 
-Nội dung query và kết quả nghiệp vụ vẫn cần test, ngay cả khi mọi provider chấp nhận API.
+Query logic and business outcomes still require testing even when every provider accepts the API calls.
 
-## 14. Function, JSON và kiểu tùy biến: phụ thuộc thường xuất hiện muộn
+## 14. Functions, JSON, and Custom Types: Late-Emerging Dependencies
 
-Một hệ thống bắt đầu với query đơn giản rồi thêm điều kiện JSON:
+A system starts with plain queries and later adds JSON filters:
 
 ```sql
--- Ví dụ chuyên biệt cho PostgreSQL JSONB:
+-- PostgreSQL JSONB-specific example:
 SELECT id, sku
 FROM catalog_product
 WHERE attributes_json ->> 'color' = ?;
 ```
 
-Phụ thuộc mới xuất hiện:
+New dependencies emerge:
 
-- Kiểu cột `JSONB`.
-- Toán tử `->>`.
-- Cách biểu diễn JSON null/missing property.
-- Index JSON.
-- JDBC result type của field JSON.
-- Cách bind tham số JSON, có thể cần database-specific type.
+- `JSONB` column type.
+- `->>` operator.
+- Representation of JSON null vs missing property.
+- JSON indexing strategies.
+- JDBC result type for JSON fields.
+- JSON parameter binding, potentially needing vendor-specific types.
 
-Không nên đặt JSON operator tùy ý trong service chung và kỳ vọng Hibernate/JPA tự chuyển nó sang cú pháp JSON của database khác.
+Do not scatter arbitrary JSON operators inside shared services expecting Hibernate/JPA to translate them into another database's JSON syntax.
 
-### 14.1. Ba hướng khi cần dùng JSON
+### 14.1. Three Strategies When JSON Is Needed
 
-**Hướng A — Chấp nhận ràng buộc database:** Nếu PostgreSQL là lựa chọn chính thức, viết adapter PostgreSQL, document và test tính năng JSONB.
+**Option A — Embrace database commitment:** If PostgreSQL is the official choice, write a PostgreSQL adapter, document it, and test `JSONB` behavior thoroughly.
 
-**Hướng B — Dùng field quan hệ:** Nếu dữ liệu như `color` là điều kiện lọc quan trọng và phải portable, cân nhắc một cột quan hệ hoặc bảng thuộc tính được mapping rõ.
+**Option B — Model as relational fields:** When attributes like `color` are critical portable filters, promote them to relational columns or explicitly mapped attribute tables.
 
-**Hướng C — Dùng capability abstraction:** Định nghĩa giao diện truy vấn metadata, mỗi database adapter thực hiện theo cú pháp và index riêng.
+**Option C — Capability abstraction:** Define a metadata query interface and implement each database adapter with its own syntax and indexes.
 
-Không có hướng nào luôn đúng; đánh đổi gồm chi phí schema, latency, tính linh hoạt và yêu cầu di chuyển.
+None is universally best; trade-offs span schema cost, latency, flexibility, and migration effort.
 
-### 14.2. Boolean và UUID
+### 14.2. Booleans and UUIDs
 
-Một ứng dụng dùng:
+Code containing:
 
 ```sql
 WHERE is_active = TRUE
 ```
 
-có thể gặp khác biệt nếu DB biểu diễn Boolean bằng `BIT`, `NUMBER(1)` hoặc kiểu riêng. Tương tự, UUID có thể nằm ở `UUID`, `VARCHAR(36)`, `BINARY(16)`.
+can behave differently where databases represent booleans using `BIT`, `NUMBER(1)`, or custom types. Likewise, UUIDs may live in `UUID`, `VARCHAR(36)`, or `BINARY(16)` columns.
 
-Đừng suy ra vì Java entity dùng `boolean` hoặc `UUID` nên native SQL type/parameter/ResultSet portable tuyệt đối. Provider mapping và JDBC driver quyết định các bước chuyển đổi tương ứng.
+Do not assume that because Java entities use `boolean` or `UUID`, native SQL parameters and `ResultSet` columns are automatically portable. Provider mappings and JDBC drivers dictate conversion rules.
 
-## 15. Thời gian, timezone và precision: SQL chạy được vẫn có thể sai dữ liệu
+## 15. Time, Timezones, and Precision: Valid SQL Can Still Produce Wrong Data
 
-Một báo cáo:
+Report query:
 
 ```sql
 SELECT COUNT(*)
@@ -899,25 +899,25 @@ WHERE created_at >= ?
   AND created_at < ?;
 ```
 
-Cú pháp cơ bản có thể chạy trên nhiều DB, nhưng kết quả vẫn có thể khác vì:
+Basic syntax runs across many DBs, yet answers can still diverge due to:
 
-- Cột `TIMESTAMP` có hoặc không kèm timezone.
-- Driver chuyển `Instant`/`LocalDateTime` khác nhau.
-- Độ chính xác mili/micro/nanosecond khác nhau.
-- Session timezone và database timezone khác nhau.
-- Ngày nghiệp vụ được xác định theo timezone khách hàng hay theo UTC.
-- Database collation/cast từ String sang timestamp nếu bind sai kiểu.
+- `TIMESTAMP` columns with or without timezone.
+- Different driver conversions for `Instant` vs `LocalDateTime`.
+- Differences in millisecond/microsecond/nanosecond precision.
+- Mismatched session timezone vs database timezone.
+- Whether business dates follow customer local timezones or UTC.
+- Database collation/casts from Strings if parameters are bound with wrong types.
 
-### 15.1. Cách giảm phụ thuộc
+### 15.1. Reducing Coupling
 
-- Định nghĩa loại thời gian ở domain (`Instant` cho một mốc thời gian tuyệt đối, `LocalDate` cho ngày nghiệp vụ).
-- Dùng khoảng nửa mở `[startInclusive, endExclusive)` khi lọc kỳ.
-- Chuẩn hóa chính sách lưu và đọc timezone.
-- Bind đúng Java/JDBC temporal type, không nối string ngày vào SQL.
-- Kiểm thử dữ liệu sát ranh giới ngày, DST và precision theo DB đích.
-- Tránh function như `DATE(created_at)` hoặc `TRUNC(created_at)` trong query chung nếu làm mất khả năng tận dụng index hoặc phụ thuộc dialect.
+- Define temporal types cleanly in the domain (`Instant` for absolute timestamps, `LocalDate` for business calendar dates).
+- Use half-open intervals `[startInclusive, endExclusive)` for range filters.
+- Standardize storage and read timezone policies.
+- Bind proper Java/JDBC temporal types instead of concatenating date strings into SQL.
+- Test boundary timestamps, DST transitions, and precision on target databases.
+- Avoid functions like `DATE(created_at)` or `TRUNC(created_at)` in shared queries if they block indexes or introduce dialect coupling.
 
-Ví dụ Java chuẩn hóa ranh giới theo múi giờ kinh doanh:
+Java example computing range boundaries in a business timezone:
 
 ```java
 ZoneId zone = ZoneId.of("Asia/Ho_Chi_Minh");
@@ -927,16 +927,16 @@ Instant start = day.atStartOfDay(zone).toInstant();
 Instant end = day.plusDays(1).atStartOfDay(zone).toInstant();
 ```
 
-Đối với native query, cách bind Instant sang SQL timestamp vẫn phải được xác nhận với driver/provider và schema. Việc tạo ranh giới đúng theo Java time chưa tự giải quyết mọi khác biệt mapping JDBC.
+For native queries, still verify how `Instant` binds to SQL timestamp columns on your driver, provider, and schema. Computing clean `java.time` boundaries does not automatically solve JDBC mapping differences.
 
-## 16. Native query và transaction: đừng phụ thuộc auto-flush ngầm định
+## 16. Native Queries and Transactions: Avoid Relying Implicitly on Auto-Flush
 
-Một transaction JPA có thể đang quản lý Product được sửa:
+A JPA transaction may hold a modified managed `Product`:
 
 ```java
 Product product = em.find(Product.class, productId);
 
-// Giả sử Product có domain method cập nhật giá.
+// Assume Product has a domain method updating price.
 product.changePrice(new BigDecimal("450000"));
 
 Number count = (Number) em.createNativeQuery(
@@ -950,22 +950,22 @@ Number count = (Number) em.createNativeQuery(
 .getSingleResult();
 ```
 
-Câu hỏi: Query `COUNT` có thấy giá vừa đổi không?
+Question: Does the `COUNT` query observe the newly updated price?
 
-Câu trả lời phụ thuộc:
+The answer depends on:
 
-- Transaction đang hoạt động và EntityManager đã join transaction chưa.
-- Flush mode (`AUTO`, `COMMIT`).
-- Provider nhận biết SQL native liên quan bảng nào.
-- Thời điểm provider flush pending state.
-- Database isolation.
-- Cách ứng dụng thực hiện native query.
+- Whether a transaction is active and the `EntityManager` is joined to it.
+- Flush mode (`AUTO` vs `COMMIT`).
+- Whether the provider detects which tables the native SQL touches.
+- When the provider flushes pending state.
+- Database transaction isolation.
+- Which API executes the native query.
 
-Với `AUTO`, JPA có các yêu cầu về khả năng query phản ánh thay đổi theo hợp đồng, nhưng **cách provider đồng bộ dữ liệu trước native query không nên bị ngầm coi là giống nhau trong mọi implementation**, đặc biệt khi kết hợp API/hints/provider-specific query synchronization.
+Under `AUTO`, JPA requires queries to reflect relevant changes per contract, yet **how providers synchronize before native queries should not be assumed identical across all implementations**, especially when combined with provider-specific APIs, hints, or query synchronization settings.
 
-### 16.1. Khi cần đồng bộ rõ ràng
+### 16.1. When Explicit Synchronization Is Required
 
-Trong transaction ghi phù hợp:
+Within an active write transaction:
 
 ```java
 product.changePrice(new BigDecimal("450000"));
@@ -982,19 +982,19 @@ Number count = (Number) em.createNativeQuery(
 .getSingleResult();
 ```
 
-`em.flush()` là cách yêu cầu đồng bộ pending persistence context changes tại mốc có chủ đích, tránh đặt tất cả kỳ vọng vào cơ chế auto-flush ngầm định.
+`em.flush()` explicitly pushes pending persistence context edits at an intentional point, avoiding total reliance on implicit auto-flush rules.
 
-Tuy nhiên:
+However:
 
-- **Flush không phải commit**.
-- Query trong transaction khác không mặc nhiên thấy thay đổi chưa commit.
-- Flush có thể phát hiện lỗi database sớm.
-- Khi entity đã managed, native entity query có thể trả managed instance cũ thay vì refresh.
-- Nếu không có transaction phù hợp, flush có thể ném exception.
+- **Flush is not commit**.
+- Queries in separate transactions do not automatically see uncommitted changes.
+- Flushing can surface database constraint errors earlier.
+- If an entity is already managed, a native entity query may return the stale managed instance rather than refreshing it.
+- Without an active joined transaction, `flush()` throws an exception.
 
-### 16.2. Đừng dựa vào extension “query knows affected tables”
+### 16.2. Do Not Rely on “Query Knows Affected Tables” Extensions Blindly
 
-Một số provider có API khai báo các query spaces/tables ảnh hưởng auto-flush hoặc cache synchronization. Nếu code làm:
+Some providers expose APIs declaring query spaces or tables for auto-flush and cache synchronization. Writing:
 
 ```java
 org.hibernate.query.NativeQuery<?> query = em
@@ -1002,13 +1002,13 @@ org.hibernate.query.NativeQuery<?> query = em
     .unwrap(org.hibernate.query.NativeQuery.class);
 ```
 
-rồi gọi API Hibernate-specific về synchronization, đó là phụ thuộc Hibernate, không phải JPA standard.
+and calling Hibernate synchronization methods introduces a Hibernate dependency outside standard JPA.
 
-Nếu chọn tính năng này, cô lập trong **Hibernate adapter** và ghi rõ phiên bản/hợp đồng. Không để service nghiệp vụ phụ thuộc vào Hibernate query type mà không có lý do.
+When using this capability, isolate it inside a **Hibernate adapter** and document the version and contract. Do not tie business services to Hibernate query interfaces unnecessarily.
 
-## 17. Native bulk UPDATE/DELETE có rủi ro phụ thuộc lifecycle
+## 17. Native Bulk `UPDATE`/`DELETE` Carries Lifecycle Coupling Risks
 
-Ví dụ:
+Example:
 
 ```java
 int updated = em.createNativeQuery(
@@ -1023,20 +1023,20 @@ int updated = em.createNativeQuery(
 .executeUpdate();
 ```
 
-Native DML gửi SQL trực tiếp tới database. Nó không hoạt động như một vòng lặp Java gọi setter trên từng managed entity.
+Native DML sends SQL straight to the database rather than iterating in Java and calling setters across managed entities.
 
-Hệ quả:
+Consequences:
 
-- Managed Product trong persistence context có thể giữ state cũ.
-- Entity-level lifecycle callbacks không tự chạy như `em.remove`/dirty checking cho từng row.
-- `@Version` không tự được tăng theo mapping entity-level nếu SQL không thực hiện điều đó.
-- Cascade JPA không tự áp cho từng entity từ native UPDATE/DELETE.
-- Database constraints, FK và triggers vẫn có hiệu lực theo DB.
-- Số rows returned từ `executeUpdate()` phụ thuộc lệnh/dialect/driver trong những trường hợp đặc biệt.
+- Managed `Product` instances in the persistence context can retain stale state.
+- Entity-level lifecycle callbacks do not run per row as with `em.remove` or dirty checking.
+- `@Version` is not incremented automatically unless SQL performs it.
+- JPA cascades do not apply per entity on native `UPDATE`/`DELETE`.
+- Database constraints, FKs, and triggers still apply at the DB level.
+- Affected row counts from `executeUpdate()` can vary in special dialect/driver cases.
 
-### 17.1. Ví dụ optimistic version cần có chủ đích
+### 17.1. Explicit Optimistic Versioning Example
 
-Nếu native SQL cập nhật giá, người lập trình có thể cần:
+When updating prices via native SQL, you may need:
 
 ```sql
 UPDATE catalog_product
@@ -1047,11 +1047,11 @@ WHERE id = ?2
   AND version = ?3;
 ```
 
-Nếu số row được cập nhật bằng 0, có thể do record không tồn tại hoặc version đã khác; service phải quyết định có báo conflict, retry hay tải lại.
+If affected rows equals 0, either the record is missing or the version changed; the service must decide whether to report a conflict, retry, or reload.
 
-**Không coi việc thêm `version = version + 1` là một giải pháp universal** cho mọi mapping/version strategy. Cần đồng bộ với cơ chế optimistic lock của provider/entity và tránh giữ stale managed instances.
+**Do not treat adding `version = version + 1` as a universal fix** for all mapping/version strategies. Align with provider optimistic-locking conventions and prevent stale managed instances from persisting afterward.
 
-### 17.2. Clear/refresh với nhận thức rõ
+### 17.2. Intentional `clear()` / `refresh()`
 
 ```java
 em.flush();
@@ -1059,11 +1059,11 @@ int rows = em.createNativeQuery(sql).executeUpdate();
 em.clear();
 ```
 
-`clear()` detach **toàn bộ** entities trong context. Đây là cách có thể giúp tránh stale state sau bulk SQL, nhưng có thể làm mất những pending changes chưa flush hoặc khiến code sau đó thao tác trên detached object. Không thêm `clear` bừa bãi vào library/helper toàn cục.
+`clear()` detaches **all** entities in the context. While effective at preventing stale reads after bulk SQL, it can discard unflushed edits or leave subsequent code holding detached references. Never sprinkle `clear()` arbitrarily into shared utilities.
 
-### 17.3. Tránh provider-native bulk query khi JPQL đủ dùng
+### 17.3. Avoid Native Bulk Queries When JPQL Suffices
 
-Nếu chỉ cần:
+If all you need is:
 
 ```jpql
 update Product p
@@ -1071,11 +1071,11 @@ set p.status = :newStatus
 where p.status = :oldStatus
 ```
 
-JPQL bulk DML có thể giảm phụ thuộc tên bảng/cột. Nhưng nó vẫn có các giới hạn lifecycle/optimistic locking riêng. Chọn JPQL không có nghĩa bỏ qua correctness của bulk operation.
+JPQL bulk DML reduces coupling to physical table and column names, though it still shares lifecycle and optimistic-locking limitations. Using JPQL does not absolve bulk operations from correctness checks.
 
-## 18. Locking: tính khả chuyển cú pháp khác tính khả chuyển concurrency
+## 18. Locking: Syntax Portability Differs from Concurrency Portability
 
-Một worker lấy nhiệm vụ từ database:
+A worker claims jobs from a database table:
 
 ```sql
 SELECT *
@@ -1084,20 +1084,20 @@ WHERE status = 'PENDING'
 FOR UPDATE SKIP LOCKED;
 ```
 
-Cú pháp locking như `FOR UPDATE SKIP LOCKED` rất hữu ích nhưng cách hỗ trợ khác nhau theo DB/version. Thậm chí cùng cú pháp, ý nghĩa chờ lock, transaction isolation, ordering và starvation có thể khác.
+Locking clauses like `FOR UPDATE SKIP LOCKED` are powerful yet vary across databases and versions. Even with identical syntax, lock wait semantics, transaction isolation, ordering, and row starvation can differ.
 
-Không nên thay bằng một query khác chỉ vì “chạy được” mà bỏ qua semantic của claim:
+Never swap in another query simply because it “executes cleanly” without verifying claim semantics:
 
-- Hai worker có thể lấy cùng event không?
-- Có lock/claim atomic không?
-- Nếu worker crash, event có được retry không?
-- Có lease và fencing token không?
-- Có giới hạn độ dài transaction không?
-- Query có thể bỏ qua cùng một row mãi mãi do starvation không?
+- Can two workers claim the same event?
+- Is lock/claim atomic?
+- If a worker crashes, does the event recover for retry?
+- Are leases and fencing tokens needed?
+- Are transaction durations bounded?
+- Could starvation skip certain rows indefinitely?
 
-### 18.1. API JPA lock mode không tự thay thế mọi native SQL lock
+### 18.1. JPA Lock Modes Cannot Replace All Native SQL Locks
 
-Với entity-based read, JPA có:
+For entity reads, JPA provides:
 
 ```java
 Product product = em.find(
@@ -1107,62 +1107,62 @@ Product product = em.find(
 );
 ```
 
-Đây là API chuẩn JPA biểu đạt nhu cầu khóa ghi bi quan. Nhưng:
+This standard API expresses pessimistic write locking, yet:
 
-- Database vẫn quyết định locking semantics thực tế.
-- Không phải mọi lock timeout/hint đều được thực thi giống nhau.
-- Những nhu cầu như `SKIP LOCKED` cho queue worker có thể không có tương đương portable qua API JPA chuẩn.
-- Không giả định `Query.setLockMode` trên một **native SQL query** có hỗ trợ hoặc ngữ nghĩa giống JPQL entity query giữa các provider.
+- The database still determines actual locking semantics.
+- Lock timeouts and hints are not enforced identically everywhere.
+- Needs like `SKIP LOCKED` for worker queues may have no portable standard JPA equivalent.
+- Do not assume `Query.setLockMode` on a **native SQL query** works or carries identical semantics across all providers like JPQL entity queries.
 
-Nếu concurrency invariant quan trọng, hãy test trên **database thực và các transaction đồng thời**, không chỉ compile Java code hoặc assert một result set.
+Whenever concurrency invariants matter, test under **real concurrent transactions against the target database**, rather than merely compiling Java or checking a single result set.
 
-## 19. Query hints: có chuẩn không đồng nghĩa hiệu lực giống nhau
+## 19. Query Hints: Standardized Calls Do Not Guarantee Identical Effects
 
-JPA hỗ trợ `Query.setHint(name, value)`. Một ví dụ standard hint thường gặp:
+JPA supports `Query.setHint(name, value)`. A common standard hint:
 
 ```java
 Query query = em.createNativeQuery(sql)
     .setHint("jakarta.persistence.query.timeout", 3000);
 ```
 
-Hint này diễn đạt mong muốn timeout tính bằng mili giây theo quy tắc được đặc tả/hỗ trợ. Nhưng hiệu lực thực tế có thể chịu ảnh hưởng:
+This expresses a desired timeout in milliseconds under specification rules. Actual runtime enforcement depends on:
 
-- Provider có nhận và chuyển hint không.
-- Driver có hỗ trợ cancel/timeout hay không.
-- Database có đang chờ lock/network không.
-- Runtime, transaction manager hoặc request deadline có timeout khác.
-- Hệ thống đã dùng `javax.persistence.*` cũ hay `jakarta.persistence.*` mới.
+- Whether the provider honors and forwards the hint.
+- Whether the JDBC driver supports statement cancellation/timeouts.
+- Whether the database is blocked on locks or network I/O.
+- Whether runtime, transaction manager, or request deadlines apply different timeouts.
+- Whether the project uses legacy `javax.persistence.*` or `jakarta.persistence.*` hint names.
 
-Một số JPA hints **có thể bị bỏ qua** nếu không được hỗ trợ, và provider-specific hints có tên/semantics riêng.
+Some JPA hints **may be ignored silently** when unsupported, and vendor-specific hints follow their own naming and semantics.
 
-### 19.1. Dấu hiệu provider lock-in từ hints
+### 19.1. Signs of Provider Lock-In in Hints
 
 ```java
 query.setHint("org.hibernate.readOnly", true);
 ```
 
-Tên hint dạng `org.hibernate...` cho thấy đây là một tính năng Hibernate-specific trong một số môi trường/version, không phải một JPA standard contract. Đừng xem nó là portable chỉ vì gọi qua `Query.setHint`.
+Hint names prefixed with `org.hibernate...` indicate a Hibernate-specific feature in certain versions/environments, not a standard JPA contract. Calling it via `Query.setHint` does not make it portable.
 
-### 19.2. Cách kiểm soát
+### 19.2. Keeping Control
 
-- Dùng standard JPA hints khi đáp ứng yêu cầu.
-- Khi dùng vendor hint, đặt tập trung ở adapter/config và ghi rõ provider.
-- Test hành vi **thật**, không chỉ test rằng `setHint` không ném exception.
-- Có fallback hoặc giới hạn triển khai nếu hint không được hỗ trợ.
-- Quan sát timeout và SQL execution ở production, tránh phụ thuộc “hint chắc chắn có tác dụng”.
+- Prefer standard JPA hints whenever they meet requirements.
+- Centralize vendor hints inside adapters/config and document the provider.
+- Test **actual runtime behavior**, not merely that `setHint` throws no exception.
+- Define fallbacks or limits when hints are unsupported.
+- Monitor timeouts and SQL execution in production instead of trusting hints blindly.
 
-## 20. Unwrap provider API: sử dụng có chủ đích và khoanh vùng
+## 20. Unwrapping Provider APIs: Use Deliberately and Isolate
 
-JPA `EntityManager.unwrap(...)` cho phép truy cập đối tượng provider underlying khi cần. Điều đó **không có nghĩa API nhận được sẽ portable**.
+`EntityManager.unwrap(...)` lets you access underlying provider objects when needed. Doing so **does not make the resulting API portable**.
 
-Ví dụ Hibernate-specific:
+Hibernate-specific example:
 
 ```java
 org.hibernate.Session session =
     em.unwrap(org.hibernate.Session.class);
 ```
 
-Nếu service cần Hibernate native query transformer:
+If a service needs a Hibernate native query transformer:
 
 ```java
 org.hibernate.query.NativeQuery<?> nativeQuery =
@@ -1170,11 +1170,11 @@ org.hibernate.query.NativeQuery<?> nativeQuery =
       .unwrap(org.hibernate.query.NativeQuery.class);
 ```
 
-Đoạn này có thể phụ thuộc version, vì API Hibernate thay đổi qua các major versions và cách gọi transformer/query options cũng thay đổi.
+This can be version-sensitive, as Hibernate APIs evolve across major versions along with transformer and query options.
 
-### 20.1. Hạn chế extension ở một ranh giới
+### 20.1. Contain Extensions Behind a Boundary
 
-**Không nên:**
+**Avoid:**
 
 ```text
 CheckoutService  -> Hibernate Session/NativeQuery
@@ -1183,7 +1183,7 @@ ReportService    -> Hibernate scalar transformer
 InventoryService -> Hibernate Session
 ```
 
-**Nên:**
+**Prefer:**
 
 ```text
 Business services
@@ -1198,13 +1198,13 @@ JPA adapter / Hibernate-specific adapter
 Native SQL, provider hints, JDBC normalization
 ```
 
-Cách này giảm chỗ phải sửa khi đổi provider hoặc nâng cấp Hibernate. Nó không xóa chi phí chuyển đổi, nhưng **giữ phụ thuộc ở nơi có thể thấy và kiểm soát**.
+This shrinks the blast radius when switching providers or upgrading Hibernate. It does not remove migration effort entirely, yet **keeps dependencies visible and contained**.
 
-## 21. Thiết kế một repository port và hai triển khai
+## 21. Designing One Repository Port with Two Implementations
 
-Giả sử business logic cần tìm sản phẩm theo từ khóa, chỉ trả danh sách rút gọn.
+Suppose business logic searches products by keyword and returns a compact list.
 
-Định nghĩa contract độc lập provider:
+Define a provider-agnostic contract:
 
 ```java
 package com.example.shop.catalog;
@@ -1231,7 +1231,7 @@ public record ProductSummary(
 ) { }
 ```
 
-### 21.1. Triển khai bằng JPQL: lựa chọn mặc định
+### 21.1. JPQL Implementation: Default Choice
 
 ```java
 @Repository
@@ -1269,11 +1269,11 @@ public class JpaProductLookup implements ProductLookup {
 }
 ```
 
-Ví dụ dùng annotation Spring (`@Repository`, `@Transactional`), không phải API JPA chuẩn. Phần JPA bên trong vẫn dùng entity properties và DTO projection.
+This example uses Spring annotations (`@Repository`, `@Transactional`), which are outside standard JPA. The JPA body uses entity attributes and DTO constructor projection.
 
-Trong production cần thêm xử lý null/blank keyword, escape `%`/`_`, authorization/tenant filter và quy tắc collation. Ở đây mục đích là minh họa ranh giới giữa interface và adapter.
+In production, add null/blank keyword handling, `%`/`_` escaping, authorization/tenant filters, and collation checks. Here the focus is the boundary between interface and adapter.
 
-### 21.2. Triển khai chuyên PostgreSQL khi cần ILIKE
+### 21.2. PostgreSQL-Specific Implementation When `ILIKE` Is Needed
 
 ```java
 @Repository
@@ -1326,28 +1326,28 @@ public class PostgresProductLookup implements ProductLookup {
 }
 ```
 
-**Đây là adapter mang phụ thuộc PostgreSQL có chủ đích.** DTO giúp business service không biết SQL dialect, nhưng các cast JDBC scalar ở adapter vẫn phải được kiểm chứng. Có thể dùng `@ConstructorResult` để giảm mapping thủ công nếu provider/type support phù hợp.
+**This adapter carries an intentional PostgreSQL dependency.** The DTO shields business services from SQL dialects, though JDBC scalar casts inside the adapter still require verification. `@ConstructorResult` can replace manual array indexing if provider/type support fits.
 
-Hệ thống chọn một adapter dựa trên **cấu hình triển khai rõ ràng**, không tạo hai `@Repository` beans cùng interface mà không có bean selection phù hợp.
+Activate one adapter per **explicit deployment configuration**, avoiding two active `@Repository` beans implementing the same interface without bean selection rules.
 
-### 21.3. So sánh hai adapter
+### 21.3. Comparing Both Adapters
 
-| Đặc tính | JpaProductLookup | PostgresProductLookup |
+| Characteristic | `JpaProductLookup` | `PostgresProductLookup` |
 |---|---|---|
-| Truy vấn | JPQL | Native SQL với `ILIKE` |
-| Tên trong query | Entity và Java properties | Bảng và cột SQL |
-| Phụ thuộc cú pháp PostgreSQL | Không trực tiếp | Có |
-| Phụ thuộc provider | Thấp hơn, nhưng vẫn cần test | Native scalar mapping vẫn cần test |
-| Kiểu kết quả business | `ProductSummary` | `ProductSummary` |
-| Nơi chứa đặc thù DB | Không | Bên trong adapter |
-| Chuyển DB | Chủ yếu kiểm tra behavior/performance | Thêm/đổi adapter |
-| Đòi hỏi test DB thật | Có | Đặc biệt quan trọng |
+| Query form | JPQL | Native SQL with `ILIKE` |
+| Names in query | Entity and Java properties | SQL table and column names |
+| PostgreSQL syntax coupling | Not directly | Yes |
+| Provider coupling | Lower, still needs testing | Native scalar mapping still needs testing |
+| Business return type | `ProductSummary` | `ProductSummary` |
+| Location of DB specifics | None | Inside the adapter |
+| Switching databases | Mostly behavior/performance verification | Add or swap adapter |
+| Requires real-DB tests | Yes | Especially important |
 
-**Một interface không tự làm SQL portable**. Nó chỉ ngăn phụ thuộc lan ra business layer, giảm chi phí thay đổi.
+**An interface does not make SQL portable by itself.** It simply prevents dependencies from leaking into the business layer and contains the cost of change.
 
-## 22. Chiến lược dialect adapter cho nhiều database
+## 22. Dialect Adapter Strategy for Multiple Databases
 
-Nếu phải hỗ trợ hai database có cú pháp upsert khác nhau, đừng rải câu lệnh điều kiện khắp service:
+If you must support two databases with different upsert syntax, do not scatter conditionals throughout services:
 
 ```java
 if (dbVendor.equals("postgres")) {
@@ -1357,7 +1357,7 @@ if (dbVendor.equals("postgres")) {
 }
 ```
 
-Thay vào đó, định nghĩa một port:
+Instead, define a port:
 
 ```java
 public interface ProductUpsertPort {
@@ -1369,7 +1369,7 @@ public interface ProductUpsertPort {
 }
 ```
 
-Các adapter có thể khác nhau:
+Adapter implementations can differ:
 
 ```text
 ProductService
@@ -1384,14 +1384,14 @@ ProductUpsertPort
     |      INSERT ... ON DUPLICATE KEY UPDATE ...
     |
     +-- PortableJpaProductAdapter
-           Strategy khác theo transaction/constraint
+           Alternative strategy by transaction/constraint
 ```
 
-Quan trọng: **không mặc định SELECT trước rồi INSERT/UPDATE sau là upsert atomic**. Hai transaction có thể đồng thời thấy row chưa có và cùng INSERT, gây unique conflict. Nếu concurrency là invariant trọng yếu, adapter phải có cơ chế atomic phù hợp DB hoặc retry dựa trên constraint với transaction boundaries đúng.
+Crucially: **do not treat a SELECT followed by INSERT/UPDATE as an atomic upsert**. Two transactions can both see no row and attempt concurrent INSERTs, causing unique constraint failures. Where concurrency matters, adapters must use database-native atomic mechanisms or constraint-based retries with proper transaction boundaries.
 
-### 22.1. Chọn capability thay vì suy diễn từ tên database khi cần
+### 22.1. Check Capabilities Instead of Guessing from Database Names When Needed
 
-Đôi khi thiết kế cần:
+Sometimes design calls for explicit flags:
 
 ```text
 supportsSkipLocked
@@ -1401,101 +1401,101 @@ supportsNativeUpsert
 supportsWindowFunctions
 ```
 
-Các capability nên được khai báo/tính toán theo database+version mà deployment thực sự hỗ trợ, có test xác nhận. Không suy luận quá rộng rằng “PostgreSQL” hoặc “MySQL” là một tập khả năng bất biến cho mọi version.
+Capabilities should reflect the verified database engines and versions actually supported in deployment and backed by tests. Never assume “PostgreSQL” or “MySQL” implies an unchanging set of features across all versions.
 
-### 22.2. Không thêm quá nhiều abstractions khi không cần
+### 22.2. Do Not Over-Abstract Unnecessarily
 
-Nếu deployment chỉ sử dụng PostgreSQL có cam kết dài hạn, một repository adapter rõ tên `Postgres...` là đủ. Không cần tạo framework dialect đa tầng với hàng chục interface trống chỉ để đạt cảm giác “portable”.
+If deployment is strictly committed to PostgreSQL long-term, a clearly named `Postgres...` repository adapter is enough. Do not invent multi-layered dialect frameworks full of empty interfaces just to chase an illusion of portability.
 
-Mục tiêu là **phụ thuộc có chủ đích và khoanh vùng**, không phải loại bỏ mọi khác biệt hệ thống bằng abstraction giả.
+The goal is **intentional, bounded dependency**, not hiding every difference behind artificial abstractions.
 
-## 23. Schema và migration là một phần portability
+## 23. Schemas and Migrations Are Part of Portability
 
-Một native query có thể phụ thuộc trực tiếp:
+A native query directly couples to physical structure:
 
 ```sql
 SELECT p.sku, p.unit_price
 FROM catalog_product p;
 ```
 
-Khi migration đổi `unit_price` thành `price_amount`:
+When a migration renames `unit_price` to `price_amount`:
 
-- Entity mapping có thể cập nhật bằng `@Column(name="price_amount")`.
-- JPQL `p.price` có thể giữ nguyên.
-- Native SQL `p.unit_price` **phải được cập nhật**.
+- Entity mappings update via `@Column(name="price_amount")`.
+- JPQL `p.price` remains untouched.
+- Native SQL `p.unit_price` **must be updated**.
 
-Vì vậy, nhiều native queries phân tán có thể làm chi phí thay schema tăng mạnh.
+Thus, scattered native queries significantly increase schema refactoring costs.
 
-### 23.1. Những phụ thuộc ngoài truy vấn
+### 23.1. Dependencies Beyond the Query String
 
-- Identity/sequence/auto-increment syntax.
+- Identity / sequence / auto-increment syntax.
 - Data types: `UUID`, `JSONB`, `TEXT`, `CLOB`, `BLOB`, timezone types.
 - Partial indexes, expression indexes, computed columns.
-- Trigger, stored procedure và transaction semantics.
-- Collation/character set.
-- Constraint deferrability và null uniqueness rules.
-- Schema namespaces/search path.
-- Partitioning, table inheritance, views/materialized views.
+- Triggers, stored procedures, and transaction semantics.
+- Collations and character sets.
+- Constraint deferrability and NULL uniqueness rules.
+- Schema namespaces and search paths.
+- Partitioning, table inheritance, views, materialized views.
 - Quoted identifier capitalization.
-- Database functions nằm trong default schema/extension.
+- Database functions living in specific schemas or extensions.
 
-Đổi JPA provider nhưng giữ DB vẫn có thể vướng mappings/DDL tự sinh. Đổi DB nhưng giữ provider có thể vướng rất nhiều migration và SQL đặc thù.
+Changing JPA providers on the same DB can still expose DDL/mapping quirks; changing DBs with the same provider exposes migration and dialect SQL differences.
 
-### 23.2. Quản lý migration theo môi trường được hỗ trợ
+### 23.2. Managing Migrations Across Supported Environments
 
-Với dự án nhiều DB, có thể dùng các migration riêng cho từng dialect (Flyway/Liquibase hoặc công cụ khác), hoặc lựa chọn schema chung trong khả năng thực tế.
+Multi-DB projects can maintain dialect-specific migrations (with Flyway, Liquibase, or similar tools) or restrict DDL to practically shared subsets.
 
-Không nên dùng một DDL chỉ được test trên H2 rồi tuyên bố production PostgreSQL/MySQL/Oracle sẽ hoạt động giống nhau. Mỗi database target cần migration và schema verification riêng.
+Never validate DDL solely on H2 and declare production PostgreSQL, MySQL, or Oracle compatible. Each target database requires its own migration and schema verification.
 
-## 24. Test tính khả chuyển theo “ma trận môi trường”
+## 24. Testing Portability Against an “Environment Matrix”
 
-Khả chuyển là một yêu cầu **có thể kiểm chứng**, không chỉ là lời bình luận trong code review.
+Portability is a **testable requirement**, not merely a code-review opinion.
 
-Ví dụ một ma trận:
+Sample matrix:
 
-| Cấu hình test | Provider | Database | Mục tiêu |
+| Test configuration | Provider | Database | Purpose |
 |---|---|---|---|
-| A | Hibernate | PostgreSQL | Cấu hình production chính |
-| B | EclipseLink | PostgreSQL | Đánh giá phụ thuộc provider |
-| C | Hibernate | MySQL | Đánh giá SQL dialect/database |
-| D | EclipseLink | MySQL | Kiểm tra tương tác provider + DB nếu chính thức hỗ trợ |
+| A | Hibernate | PostgreSQL | Primary production configuration |
+| B | EclipseLink | PostgreSQL | Evaluate provider coupling |
+| C | Hibernate | MySQL | Evaluate SQL dialect/database compatibility |
+| D | EclipseLink | MySQL | Verify provider + DB interaction if officially supported |
 
-Ma trận này chỉ là mẫu. Không cần chạy đủ 4 cấu hình nếu sản phẩm chính thức chỉ hỗ trợ cấu hình A. Nhưng phải **ghi rõ phạm vi được kiểm thử**; không dùng A để chứng minh tương thích B/C/D.
+This matrix is illustrative. You do not need all four combinations if the product only officially supports Configuration A. Still, **state the tested scope clearly**; never use A as proof of compatibility for B, C, or D.
 
-### 24.1. Hãy kiểm tra ít nhất bốn tầng kết quả
+### 24.1. Verify at Least Four Outcome Layers
 
-1. **SQL parse/execute:** câu SQL chạy được, bảng/cột/parameter đúng.
-2. **Result mapping:** scalar/DTO/entity nhận đúng kiểu và giá trị, không chỉ không ném lỗi.
-3. **Semantics:** filtering, NULL, sorting, duplicates, concurrency đúng theo nghiệp vụ.
-4. **Operational behavior:** transaction, lock timeout, isolation, performance ở mức chấp nhận được.
+1. **SQL parse/execution:** SQL executes; tables, columns, and parameters match.
+2. **Result mapping:** scalars/DTOs/entities receive exact expected types and values, not just zero exceptions.
+3. **Semantics:** filtering, NULLs, sorting, duplicates, and concurrency match business rules.
+4. **Operational behavior:** transactions, lock timeouts, isolation, and performance remain acceptable.
 
-Một test chỉ làm:
+A test asserting only:
 
 ```java
 assertDoesNotThrow(() -> query.getResultList());
 ```
 
-là chưa đủ. Query có thể chạy mà tổng tiền sai, thiếu tenant filter hoặc ánh xạ nhầm `id` khi JOIN.
+is insufficient. The query may succeed while computing wrong sums, omitting tenant filters, or mapping the wrong `id` across a JOIN.
 
-### 24.2. Fixture nên chứa những trường hợp dễ lộ khác biệt
+### 24.2. Fixtures Should Include Cases That Expose Differences
 
-- Có giá trị NULL và giá trị 0.
-- Có Unicode/tiếng Việt có dấu và case variants.
-- Có nhiều rows cùng sort key.
-- Có một-to-many tạo duplicate rows.
-- Có enum/Boolean/UUID/JSON columns.
-- Có timestamp sát ranh giới ngày.
-- Có số DECIMAL lớn và scale khác nhau.
-- Có entity `@Version` và association FK.
-- Có tenant khác và soft-deleted records.
-- Có thao tác concurrent insert/upsert/locking.
-- Có query trả tập rỗng.
+- Both `NULL` values and `0`.
+- Unicode / Vietnamese diacritics and case variants.
+- Multiple rows tied on sort keys.
+- One-to-many JOINs producing duplicate rows.
+- Enum, Boolean, UUID, and JSON columns.
+- Timestamps near day/timezone boundaries.
+- Large `DECIMAL` numbers and mixed scales.
+- Entities with `@Version` and foreign-key associations.
+- Multiple tenants and soft-deleted records.
+- Concurrent inserts, upserts, and row locking.
+- Empty result sets.
 
-Các fixture này giúp kiểm tra **độ đúng dữ liệu**, không chỉ tính hợp lệ cú pháp.
+Such fixtures test **data correctness**, not merely syntactic validity.
 
-## 25. Contract test cho repository port
+## 25. Contract Tests for Repository Ports
 
-Nếu có hai adapter khác nhau, hãy chạy cùng một bộ contract tests:
+When maintaining two adapters, run the same contract test suite against both:
 
 ```java
 interface ProductLookupContract {
@@ -1517,70 +1517,70 @@ interface ProductLookupContract {
 }
 ```
 
-Đây là skeleton JUnit-style; triển khai thực tế cần fixture setup/teardown, test database và cách tạo `ProductLookup` cho từng môi trường. Các static imports/class annotations được lược bỏ để tập trung vào ý tưởng.
+This is a JUnit-style skeleton; real suites need fixture setup/teardown, target test databases, and environment-specific `ProductLookup` wiring. Static imports and annotations are omitted to highlight the structure.
 
-Hãy thêm assertions cho:
+Add assertions covering:
 
-- Thứ tự trả về khi cùng `createdAt`/giá.
-- Giới hạn result count.
-- Không lộ dữ liệu tenant khác.
-- Không nhân bản Product khi JOIN.
-- Kiểu `BigDecimal`/`Long` đúng.
-- Kết quả với keyword rỗng và ký tự wildcard.
-- Hành vi Unicode/collation theo contract ứng dụng.
+- Ordering when `createdAt` or prices tie.
+- Enforced result limits.
+- Zero cross-tenant leakage.
+- Zero duplicated `Product` rows across JOINs.
+- Accurate `BigDecimal`/`Long` types.
+- Empty keywords and wildcard characters.
+- Unicode/collation behavior per application contract.
 
-**Cùng contract, khác implementation** giúp thấy nơi native SQL có semantics khác JPQL.
+**Same contract, different implementations** immediately reveals where native SQL diverges semantically from JPQL.
 
-### 25.1. Testcontainers không tự làm một query portable
+### 25.1. Testcontainers Does Not Automatically Make Queries Portable
 
-Testcontainers có thể hỗ trợ khởi động database mục tiêu cho integration tests. Nhưng container chỉ giúp chạy database thật dễ hơn; cần cấu hình đúng:
+Testcontainers simplifies launching target database instances for integration tests, yet proper configuration still requires:
 
-- Phiên bản database mong muốn.
-- Migration tương ứng.
-- JDBC driver/provider thật.
-- Timezone/collation liên quan.
-- Dữ liệu fixture và trạng thái transaction.
-- Assertions về behavior.
+- Matching target DB version.
+- Exact migrations.
+- Real JDBC driver and JPA provider.
+- Matching timezone and collation settings.
+- Realistic fixtures and transaction boundaries.
+- Behavioral assertions.
 
-Không chạy test trên H2 rồi cho rằng có tính đại diện đầy đủ với PostgreSQL chỉ vì đều là relational database.
+Do not run tests on H2 and treat them as valid proof for PostgreSQL simply because both speak SQL.
 
-## 26. Portability review: cách chấm mức rủi ro theo bối cảnh
+## 26. Portability Review: Context-Based Risk Assessment Matrix
 
-Để một nhóm dễ đánh giá thay vì tranh luận chung chung, có thể dùng bảng đánh giá định tính sau.
+To ground team reviews in concrete criteria rather than vague debate, use this qualitative assessment table.
 
-| Tiêu chí | Thấp | Trung bình | Cao |
+| Criterion | Low | Medium | High |
 |---|---|---|---|
-| SQL syntax | Tính năng phổ biến, đã test các target | Một số function có biến thể | Dialect-specific syntax không có fallback |
-| Provider API | Chỉ dùng chuẩn JPA | Có hint được kiểm soát | Unwrap/provider APIs rải khắp services |
-| Result mapping | DTO/`@SqlResultSetMapping` rõ ràng | Một số native scalar casts | Partial entity, alias giả định |
-| Type conversion | Kiểu JPA/JDBC cơ bản | UUID/Boolean/temporal có khác biệt | JSON/custom type/LOB gắn driver |
-| Schema coupling | Nằm trong một repository | Nhiều truy vấn phụ thuộc DDL | SQL lặp nhiều module, migration khó |
-| Transaction semantics | Có contract và test | Phụ thuộc auto-flush/lock timing | Race/lock assumptions không kiểm chứng |
-| Test matrix | Đúng tập cấu hình cam kết | Chỉ test production chính | Tuyên bố multi-DB nhưng không có test |
-| Security | Tenant/permission filter rõ | Một phần dựa provider filter | Native query bỏ qua authorization |
+| SQL syntax | Common features, tested on targets | Some dialect-variant functions | Dialect-specific syntax with no fallback |
+| Provider API | Standard JPA only | Controlled hints | `unwrap`/provider APIs scattered across services |
+| Result mapping | Explicit DTO/`@SqlResultSetMapping` | Few native scalar casts | Partial entities or guessed aliases |
+| Type conversion | Basic JPA/JDBC types | Minor UUID/Boolean/temporal differences | Driver-bound JSON/custom types/LOBs |
+| Schema coupling | Contained in one repository | Several DDL-coupled queries | Duplicated SQL across modules; brittle migrations |
+| Transaction semantics | Documented contract and tests | Relies on auto-flush/lock timing | Unverified concurrency/lock assumptions |
+| Test matrix | Covers committed targets | Covers primary prod DB only | Multi-DB claims with zero cross-DB tests |
+| Security | Explicit tenant/permission filters | Partial reliance on provider filters | Native query bypasses authorization |
 
-**Mức rủi ro phải đánh giá theo cam kết dự án.** Ví dụ SQL PostgreSQL-specific nằm trong `PostgresOutboxAdapter`, có concurrency tests trên PostgreSQL và không quảng cáo chạy database khác có thể là **rủi ro được chấp nhận**, không phải một bug.
+**Evaluate risk relative to project commitments.** PostgreSQL-specific SQL inside `PostgresOutboxAdapter`, verified with concurrency tests on PostgreSQL for a PostgreSQL-only deployment, can be an **accepted architectural choice**, not a bug.
 
-### 26.1. Tạo quyết định kỹ thuật ngắn
+### 26.1. Write a Concise Technical Decision Record
 
-Một bản ghi quyết định (*ADR*) có thể gồm:
+An *ADR* entry can capture:
 
 ```text
-Decision: Dùng PostgreSQL ON CONFLICT cho Product upsert.
-Scope: PostgresProductRepository, không lộ ra domain.
-Reason: Cần atomic upsert cạnh tranh cao.
-Portability: Không chuyển trực tiếp sang MySQL/Oracle.
-Supported stack: Provider và DB/version trong ma trận chính thức.
-Tests: Duplicate SKU dưới nhiều transaction, rollback, retry.
-Fallback: Thêm adapter mới nếu hỗ trợ database khác.
-Owner: Nhóm Catalog.
+Decision: Use PostgreSQL ON CONFLICT for Product upserts.
+Scope: PostgresProductRepository; not exposed to domain layer.
+Reason: High-concurrency atomic upsert required.
+Portability: Does not port directly to MySQL/Oracle.
+Supported stack: Provider and DB/version listed in official matrix.
+Tests: Duplicate SKU concurrency, rollback, retry behavior.
+Fallback: Implement new adapter if another DB is added.
+Owner: Catalog Team.
 ```
 
-Một ADR như vậy giúp người nâng cấp/migrate biết đúng vùng bị ràng buộc, thay vì phải tìm ngẫu nhiên trong toàn codebase.
+Such records immediately tell maintainers where coupling lives rather than forcing blind codebase searches during upgrades or migrations.
 
-## 27. Phân biệt compile-time portability với runtime portability
+## 27. Distinguish Compile-Time Portability from Runtime Portability
 
-Code có thể compile ngay cả khi SQL không hợp lệ:
+Code compiles cleanly even with invalid SQL:
 
 ```java
 String sql = """
@@ -1591,47 +1591,47 @@ String sql = """
 em.createNativeQuery(sql).getResultList();
 ```
 
-Java compiler không phân tích cú pháp SQL bên trong chuỗi. Ngay cả khi provider compile query lúc startup, SQL dialect hoặc schema target có thể chỉ được xác minh khi chạy thật.
+The Java compiler never parses SQL inside string literals. Even if the JPA provider validates metadata at startup, dialect compatibility and physical schema alignment often surface only at runtime.
 
-### 27.1. Ba thời điểm phát hiện lỗi
+### 27.1. Three Stages Where Errors Surface
 
 ```text
 Java compilation
    |
-   | kiểm tra chữ ký JPA API, Java types
+   | checks JPA API signatures, Java types
    v
 JPA provider query preparation
    |
-   | có thể phát hiện tham số/result mapping/hints
+   | may catch parameter / result mapping / hint issues
    v
 Database execution
    |
-   | xác nhận SQL syntax, schema, type, locks
+   | validates SQL syntax, schema, types, locks
    v
 Result hydration + transaction completion
    |
-   | xác nhận mapped fields, enum, IDs, commit
+   | validates mapped fields, enums, IDs, commit
 ```
 
-Nhiều lỗi portability xuất hiện **sau compile**, nên cần integration tests trên target matrix.
+Many portability bugs appear **after compilation**, making integration tests on the target matrix indispensable.
 
-### 27.2. Thay provider có thể gây lỗi dù SQL không đổi
+### 27.2. Switching Providers Can Break Unchanged SQL
 
-Giữ PostgreSQL và chuỗi SQL, nhưng đổi Hibernate sang EclipseLink có thể làm lộ:
+Keeping PostgreSQL and identical SQL while switching Hibernate to EclipseLink can expose:
 
-- Named native parameters không được hỗ trợ giống nhau.
-- Result aliases được diễn giải khác.
-- Cách ép kiểu scalar khác.
-- Flush timing/hints khác.
-- Native result mapping với compound relationships khác.
-- Cách xử lý paginated native query khác.
-- Provider-specific custom type không có tương đương.
+- Different support for named native parameters.
+- Different interpretation of result aliases.
+- Different scalar type coercions.
+- Different flush timing and hint handling.
+- Different native mapping behavior for compound associations.
+- Different paginated native query rewriting.
+- Unavailable provider-specific custom types.
 
-Đây là lý do **portability provider** là một trục riêng so với **portability database**.
+This is why **provider portability** is an independent axis from **database portability**.
 
-## 28. Không phụ thuộc vô thức vào first-level cache và native query hydration
+## 28. Do Not Rely Unwittingly on First-Level Cache and Native Query Hydration
 
-Một ví dụ:
+Example:
 
 ```java
 Product first = em.find(Product.class, productId);
@@ -1650,42 +1650,42 @@ Product second = (Product) em.createNativeQuery(
 .getSingleResult();
 ```
 
-JPA persistence context quản lý identity của entity. Khi cả hai là cùng persistent identity trong một context, chúng thường là cùng managed instance. Nhưng nếu database đã được transaction khác cập nhật, native SELECT không tự có nghĩa “refresh mọi persistent fields”.
+The JPA persistence context manages entity identity. When both lookups share the same persistent identity in one context, they typically resolve to the exact same managed instance. Yet if another transaction updated the DB, a native `SELECT` does not automatically mean “refresh all persistent fields”.
 
-**Sai lầm:** Dùng native SQL để “bỏ qua cache JPA”, rồi ngạc nhiên khi object vẫn có state cũ.
+**Mistake:** Using native SQL to “bypass the JPA cache”, then being surprised when getters still return old state.
 
-Nếu cần state mới:
+To retrieve fresh state:
 
-- Xác định transaction isolation.
-- Xem `em.refresh(entity)` với ý nghĩa rõ.
-- Hoặc dùng EntityManager/transaction mới khi phù hợp.
-- Kiểm tra whether write pending needs flush or rollback.
-- Không dùng `em.clear()` tùy tiện nếu còn managed changes.
+- Account for transaction isolation.
+- Call `em.refresh(entity)` intentionally where appropriate.
+- Or open a fresh `EntityManager`/transaction.
+- Check whether pending edits need flushing or rollback.
+- Never call `em.clear()` indiscriminately if managed edits remain.
 
-Vấn đề ở đây không phải provider sai, mà là ứng dụng **đang kỳ vọng một hành vi ngoài hợp đồng explicit**.
+The issue here is not a broken provider, but **expecting behavior outside the explicit JPA contract**.
 
-## 29. Native SQL và cache cấp hai/query cache
+## 29. Native SQL and Second-Level / Query Caches
 
-Provider có thể có second-level cache hoặc query cache với behavior riêng.
+Providers may enable second-level entity caches or query caches with provider-specific semantics.
 
-Một câu native `UPDATE catalog_product ...` chạy trực tiếp không nhất thiết khiến mọi cache layer hiểu chính xác những rows/entities bị thay đổi, đặc biệt nếu dùng API hoặc công cụ ngoài JPA.
+Running a direct native `UPDATE catalog_product ...` does not always inform every cache layer accurately about which rows or entities changed, particularly when invoking external tools or raw JDBC/native APIs.
 
-Rủi ro:
+Risks:
 
-- Trả entity stale từ cache.
-- Cache query chưa được invalidated theo bảng liên quan.
-- Native query bypass một provider filter hoặc cache synchronization.
-- Thay provider làm khác cơ chế cache invalidation.
+- Serving stale entities from cache.
+- Query caches remaining uninvalidated for touched tables.
+- Native queries bypassing provider filters or cache synchronization.
+- Invalidation behavior changing across JPA providers.
 
-Giảm rủi ro:
+Mitigations:
 
-1. Dùng contract chuẩn và thiết kế transaction/mapping nhất quán.
-2. Cô lập native DML, định nghĩa cache invalidation rõ.
-3. Khi cần, dùng `Cache` API chuẩn của JPA để evict có chủ đích, hoặc API provider-specific tại adapter.
-4. Kiểm thử đọc lại sau native DML dưới cấu hình cache giống production.
-5. Không bật cache/disable cache như một cách “chữa” vấn đề mà chưa hiểu đúng invalidation path.
+1. Use standard contracts and consistent transaction/mapping designs.
+2. Isolate native DML and document cache invalidation rules explicitly.
+3. When needed, evict selectively using JPA's `Cache` API or provider cache APIs inside the adapter.
+4. Test read-back after native DML under production-matching cache settings.
+5. Never toggle caching blindly as a “fix” without understanding invalidation paths.
 
-Ví dụ API chuẩn:
+Standard API example:
 
 ```java
 em.getEntityManagerFactory()
@@ -1693,40 +1693,40 @@ em.getEntityManagerFactory()
   .evict(Product.class, productId);
 ```
 
-Việc evict second-level cache không đồng nghĩa clear first-level persistence context hoặc giải quyết mọi query cache của provider. Đây là hai lớp khác nhau.
+Evicting the second-level cache neither clears the first-level persistence context nor handles every proprietary query cache; the two cache layers operate independently.
 
-## 30. Security: native SQL có thể bỏ qua quy ước ứng dụng
+## 30. Security: Native SQL Can Bypass Application Conventions
 
-Một query repository JPQL có thể luôn kèm:
+A JPQL repository query might consistently include:
 
 ```jpql
 where p.tenantId = :tenantId
   and p.deletedAt is null
 ```
 
-Nhưng native SQL:
+By contrast, native SQL:
 
 ```sql
 SELECT id, sku, display_name
 FROM catalog_product;
 ```
 
-nếu chạy không lọc tenant hoặc soft-delete, có thể lộ dữ liệu. Entity mapping về `Product.class` không đảm bảo tự thêm những predicate mà service đã quên.
+running without tenant or soft-delete predicates leaks restricted data. Mapping results to `Product.class` does not automatically inject filters omitted from the native query.
 
-Một số provider có filter annotation riêng; không giả định chúng được áp cho mọi native SQL giống JPQL.
+Even if a provider offers entity filter annotations, do not assume they apply to every native SQL statement identically to JPQL.
 
-### 30.1. Cách giảm nguy cơ
+### 30.1. Risk Reduction
 
-- Lấy `authorizedTenantId` từ security context đáng tin.
-- Đặt filter tenant/soft-delete trong repository/SQL đúng contract.
-- Với hệ thống hỗ trợ DB Row-Level Security, xác minh session/transaction context được thiết lập đúng.
-- Đảm bảo integration tests có ít nhất hai tenant.
-- Kiểm tra native SQL trong cả read/query, bulk DML và các báo cáo aggregate.
-- Không coi chỉ số tổng hợp như `SUM(revenue)` là “không nhạy cảm” vì không trả dữ liệu row.
+- Obtain `authorizedTenantId` from a trusted security context.
+- Enforce tenant and soft-delete predicates inside repositories/SQL per contract.
+- When using DB Row-Level Security, verify session/transaction context initialization.
+- Include at least two distinct tenants in integration tests.
+- Audit native SQL across reads, bulk DML, and aggregate reports.
+- Never treat aggregate metrics like `SUM(revenue)` as “non-sensitive” just because row details are omitted.
 
-### 30.2. SQL injection cũng là vấn đề portability của kiến trúc
+### 30.2. SQL Injection Is Also an Architectural Portability Problem
 
-Không nối:
+Never concatenate:
 
 ```java
 String sql = "SELECT * FROM catalog_product WHERE sku = '" +
@@ -1734,23 +1734,23 @@ String sql = "SELECT * FROM catalog_product WHERE sku = '" +
     "'";
 ```
 
-Ngoài lỗ hổng injection, cách này còn gây khác biệt quoting/escaping giữa DB. Dùng parameter binding cho **giá trị**, whitelist cho **identifier/SQL fragments**.
+Beyond injection vulnerabilities, string concatenation also breaks across differing DB quoting and escaping rules. Bind **values** via parameters and enforce whitelists for **identifiers and SQL fragments**.
 
-## 31. Performance portability: chạy đúng chưa chắc chạy tốt
+## 31. Performance Portability: Running Correctly Does Not Mean Running Fast
 
-Một query có thể trả kết quả đúng trên cả PostgreSQL và MySQL, nhưng khác biệt:
+A query can return identical results on PostgreSQL and MySQL while behaving very differently in performance due to:
 
-- Statistics và optimizer.
-- Index-only scan, covering index, bitmap scan.
-- Join order và join algorithm.
-- Function-based indexes.
+- Table statistics and query optimizers.
+- Index-only scans, covering indexes, bitmap scans.
+- Join orders and join algorithms.
+- Function-based index support.
 - Cardinality estimates.
-- Locking và MVCC behavior.
-- Collation/selectivity.
-- CTE materialization/inlining.
-- Execution plan caching và parameter sniffing.
+- Locking and MVCC mechanics.
+- Collation and selectivity.
+- CTE materialization vs inlining.
+- Execution plan caching and parameter sniffing.
 
-Ví dụ:
+Example:
 
 ```sql
 SELECT id, sku
@@ -1758,181 +1758,181 @@ FROM catalog_product
 WHERE LOWER(display_name) LIKE ?;
 ```
 
-Có thể khó dùng index thông thường trên `display_name`. Một DB có expression index phù hợp, DB khác cần generated column hoặc full-text index.
+may fail to use a standard index on `display_name`. One database may support expression indexes, while another needs generated columns or full-text indexes.
 
-**Không xóa native SQL có lý do hiệu năng chỉ vì JPQL “portable hơn” về cú pháp**, nếu việc chuyển đổi gây mất tính năng quan trọng. Hãy đo hai hướng và ghi nhận lựa chọn.
+**Do not delete performance-critical native SQL purely because JPQL is “more portable” in syntax** if switching loses essential query capabilities. Benchmark both options and document the decision.
 
-### 31.1. Benchmark và EXPLAIN theo từng DB
+### 31.1. Benchmarking and `EXPLAIN` per Database
 
-Thực hành:
+Practical checklist:
 
-1. Chuẩn bị dữ liệu đại diện (không chỉ 10 rows).
-2. Chạy query thực sự qua JPA/provider/driver.
-3. Đo latency p50/p95, rows read, memory, network bytes.
-4. Dùng `EXPLAIN`/execution plan theo DB.
-5. Kiểm tra index/partition/hints.
-6. Tách chi phí SQL từ chi phí entity hydration.
-7. Kiểm tra số SQL statements do lazy relationships sinh ra.
-8. Ghi lại plan/performance baseline khi nâng DB/provider.
+1. Prepare representative data volumes (never just 10 rows).
+2. Execute queries through the real JPA/provider/driver stack.
+3. Measure p50/p95 latency, rows scanned, memory, and network payload.
+4. Inspect `EXPLAIN` / execution plans per database engine.
+5. Verify index, partition, and hint usage.
+6. Separate SQL execution time from entity hydration overhead.
+7. Count extra SQL statements triggered by lazy associations.
+8. Record plan and performance baselines across DB and provider upgrades.
 
-Không hứa một index hoặc một SQL hint cho kết quả giống nhau trên mọi database.
+Never assume an index or SQL hint yields identical gains on every database.
 
-## 32. Quy trình review một native query trước khi merge
+## 32. Structured Review Process Before Merging a Native Query
 
-Một review có cấu trúc có thể đi theo thứ tự:
+Follow a systematic checklist:
 
-### Bước 1 — Có cần Native SQL thật không?
+### Step 1 — Is Native SQL Truly Needed?
 
-- JPQL/Criteria có biểu đạt được mục đích không?
-- Query có cần JSON/window/recursive/upsert/locking chuyên biệt không?
-- Nếu vì hiệu năng, đã có bằng chứng đo và query plan chưa?
+- Could JPQL or Criteria satisfy the requirement cleanly?
+- Does the query rely on specialized JSON, window, recursive CTE, upsert, or locking features?
+- If chosen for performance, do measurements and execution plans confirm the gain?
 
-### Bước 2 — Xác định target matrix
+### Step 2 — Define the Target Matrix
 
-- Provider nào được hỗ trợ?
-- Database và version nào được hỗ trợ?
-- JDBC driver và Java/Jakarta Persistence version nào?
-- Cấu hình schema, timezone, collation, isolation nào có liên quan?
+- Which JPA providers are supported?
+- Which database engines and versions are supported?
+- Which JDBC driver and Java/Jakarta Persistence versions apply?
+- Which schema, timezone, collation, and isolation settings matter?
 
-### Bước 3 — Tách phần SQL-specific
+### Step 3 — Isolate SQL-Specific Constructs
 
-- Có `ON CONFLICT`, `ILIKE`, `RETURNING`, `JSONB`, `SKIP LOCKED` không?
-- Có quoted identifiers, function, cast hoặc hints đặc thù không?
-- Có dependency vào view, trigger hoặc stored procedure nào?
-- Những khác biệt có nằm trong một adapter hay rải khắp services?
+- Does it use `ON CONFLICT`, `ILIKE`, `RETURNING`, `JSONB`, or `SKIP LOCKED`?
+- Does it rely on quoted identifiers, vendor functions, casts, or hints?
+- Does it depend on views, triggers, or stored procedures?
+- Are those specifics isolated in an adapter rather than scattered through services?
 
-### Bước 4 — Kiểm tra ResultSet contract
+### Step 4 — Verify the `ResultSet` Contract
 
-- Query trả entity hay DTO?
-- Nếu entity, đủ ID/version/FK/mapped columns chưa?
-- Alias có trùng khi JOIN không?
-- Scalar type có được suy đoán tùy provider không?
-- Có dùng `@SqlResultSetMapping`/`@ColumnResult` khi cần không?
+- Does it return an entity or a DTO?
+- If an entity, are all IDs, `@Version`, FKs, and mapped columns selected?
+- Are JOIN column aliases distinct?
+- Are scalar numeric/temporal types explicitly normalized rather than guessed?
+- Are `@SqlResultSetMapping` / `@ColumnResult` applied where helpful?
 
-### Bước 5 — Kiểm tra state và transaction
+### Step 5 — Verify State and Transaction Semantics
 
-- Auto-flush có bị giả định không?
-- Native DML có làm managed state stale không?
-- Có cần optimistic version/lock handling không?
-- Có query cache/second-level cache không?
-- Các transaction concurrent có thể tạo race condition không?
+- Does logic rely on implicit auto-flush?
+- Could native DML leave managed entities stale?
+- Are optimistic versioning and locking handled explicitly?
+- How do query caches and second-level caches interact?
+- Could concurrent transactions trigger race conditions?
 
-### Bước 6 — Kiểm tra security
+### Step 6 — Verify Security
 
-- SQL có tenant/ownership/soft-delete filter?
-- Mọi SQL fragments động đều whitelist?
-- Input values đều parameterized?
-- Có nguy cơ lộ dữ liệu trong log SQL/bind params?
+- Are tenant, ownership, and soft-delete filters included?
+- Are any dynamic SQL fragments strictly whitelisted?
+- Are all input values bound via parameters?
+- Could SQL/parameter logs leak sensitive data?
 
-### Bước 7 — Kiểm chứng
+### Step 7 — Verify Through Tests
 
-- Có integration tests trên supported DB/provider matrix?
-- Có test NULL, duplicates, Unicode, timestamps và concurrency?
-- Có assertion đúng dữ liệu, không chỉ assert không lỗi?
-- Có query plan/performance check nếu là hot path?
-- Có mô tả lựa chọn nếu phụ thuộc vendor là có chủ đích?
+- Do integration tests cover the supported DB/provider matrix?
+- Do fixtures cover NULLs, duplicates, Unicode, boundary timestamps, and concurrency?
+- Do assertions validate business correctness rather than just “no exception thrown”?
+- Were query plans and latency verified for hot paths?
+- Is intentional vendor coupling documented clearly?
 
-## 33. Những hiểu lầm phổ biến
+## 33. Common Misconceptions
 
-### 33.1. “Dùng EntityManager API là portable”
+### 33.1. “Using the `EntityManager` API makes it portable”
 
-**Chưa đủ.** Chuỗi native SQL, alias, JDBC types và database schema có thể vẫn phụ thuộc môi trường.
+**Insufficient.** Native SQL strings, aliases, JDBC types, and schemas can remain environment-coupled.
 
-### 33.2. “Native SQL luôn không portable”
+### 33.2. “Native SQL is never portable”
 
-**Quá tuyệt đối.** Nhiều câu SQL đơn giản chạy trên nhiều DB. Cần đánh giá cụ thể mức khả chuyển cú pháp, dữ liệu và behavior, không dán nhãn toàn bộ native SQL.
+**Too absolute.** Many simple SQL statements run across multiple engines. Evaluate syntax, data types, and runtime behavior specifically instead of labeling all native SQL identically.
 
-### 33.3. “JPQL luôn nhanh hơn hoặc chậm hơn native SQL”
+### 33.3. “JPQL is always faster — or always slower — than native SQL”
 
-**Sai.** Hiệu năng phụ thuộc SQL sinh ra, index, data distribution và cách fetch. Đo trên workload thực.
+**False.** Performance depends on generated SQL, indexes, data distribution, and fetching strategy. Measure under real workloads.
 
-### 33.4. “Hibernate có hỗ trợ thì JPA chuẩn bắt EclipseLink hỗ trợ”
+### 33.4. “Because Hibernate supports it, Jakarta Persistence forces EclipseLink to support it”
 
-**Sai.** Một API/query option của Hibernate có thể là extension. Cần xem contract Jakarta Persistence và target provider.
+**False.** Hibernate options and APIs may be proprietary extensions. Distinguish the Jakarta Persistence specification from provider extensions.
 
-### 33.5. “Named parameter native SQL portable như JPQL”
+### 33.5. “Native SQL named parameters are just as portable as in JPQL”
 
-**Không nên giả định.** Named native parameters có thể là hỗ trợ thêm của provider; lựa chọn thận trọng là dùng binding được target matrix xác nhận.
+**Do not assume this.** Named native parameters may be a provider extension; verify binding style against your target matrix.
 
-### 33.6. “IN (:ids) với List luôn chạy”
+### 33.6. “`IN (:ids)` with a `List` always works”
 
-**Sai về tính portable native SQL.** Việc mở rộng collection parameters là provider-specific hoặc cần xử lý bằng adapter.
+**False for portable native SQL.** Collection expansion is provider-specific or needs explicit adapter handling.
 
-### 33.7. “COUNT(*) luôn là Long”
+### 33.7. “`COUNT(*)` is always a `Long`”
 
-**Không chắc trong native scalar result.** Kiểu JDBC/driver/provider khác nhau. Normalize qua Number hoặc result mapping typed có kiểm chứng.
+**Uncertain in raw native scalars.** JDBC drivers and providers vary. Normalize via `Number` or a verified typed result mapping.
 
-### 33.8. “ResultClass tự hydrate khi SELECT thiếu vài field”
+### 33.8. “`resultClass` hydrates cleanly even if `SELECT` omits a few fields”
 
-**Không portable.** Entity cần đủ thông tin theo mapping; dùng DTO nếu chỉ cần một phần.
+**Not portable.** Entities require sufficient columns matching their mapping; use DTOs when selecting subsets.
 
-### 33.9. “SELECT * luôn là an toàn nhất”
+### 33.9. “`SELECT *` is always safest”
 
-**Không đúng trong JOIN nhiều bảng hoặc mapping phức tạp.** Có thể gây duplicate aliases, tải thừa dữ liệu và thiếu cột secondary/inheritance.
+**False in multi-table JOINs or complex mappings.** It risks duplicate aliases, excess payload, and missing secondary/inheritance columns.
 
-### 33.10. “@SqlResultSetMapping làm SQL độc lập DB”
+### 33.10. “`@SqlResultSetMapping` makes SQL database-independent”
 
-**Sai.** Mapping điều khiển ResultSet→Java; cú pháp SQL và schema vẫn có thể vendor-specific.
+**False.** Mappings govern `ResultSet`→Java conversion; SQL syntax and schema coupling can still remain vendor-specific.
 
-### 33.11. “Native JOIN tự fetch mọi association”
+### 33.11. “A native JOIN automatically fetches associations”
 
-**Sai.** SQL JOIN dùng lọc không tự xác định JPA association fetch plan trừ khi result mapping tương ứng.
+**False.** SQL JOINs used in queries do not automatically define JPA fetch plans unless matching result mappings handle them.
 
-### 33.12. “Native query trả POJO detached”
+### 33.12. “Native queries return detached POJOs”
 
-**Sai khi query ánh xạ entity.** Result có thể là entity managed trong persistence context.
+**False when mapping to entities.** Results can become managed entities in the persistence context.
 
-### 33.13. “Native query luôn đọc state mới nhất, bỏ qua first-level cache”
+### 33.13. “Native queries always read fresh DB state, bypassing first-level cache”
 
-**Sai.** Entity identity và managed state vẫn có hiệu lực; native SELECT không tự là `refresh`.
+**False.** Entity identity and managed state still apply; a native `SELECT` is not automatically a `refresh`.
 
-### 33.14. “Bulk native UPDATE sẽ tự tăng @Version”
+### 33.14. “Bulk native `UPDATE` automatically increments `@Version`”
 
-**Không nên giả định.** SQL phải được thiết kế cho version/concurrency đúng theo mapping và nghiệp vụ.
+**Never assume this.** SQL must explicitly enforce version predicates and increments per mapping and business rules.
 
-### 33.15. “Chỉ cần đổi provider dialect setting thì mọi SQL native tự được viết lại”
+### 33.15. “Changing the provider dialect automatically rewrites all native SQL”
 
-**Sai.** Dialect có thể hỗ trợ pagination/type rendering, nhưng không phải trình biên dịch chuyển mọi PostgreSQL-specific SQL sang mọi database.
+**False.** Dialects adjust ORM SQL generation and pagination/type rendering, not arbitrary hand-written PostgreSQL SQL strings.
 
-### 33.16. “LIKE/LOWER tương đương tuyệt đối trên mọi DB”
+### 33.16. “`LIKE`/`LOWER` behaves identically across all DBs”
 
-**Sai.** Collation, Unicode và index tạo khác biệt về semantics/performance.
+**False.** Collations, Unicode handling, and index support create semantic and performance differences.
 
-### 33.17. “SQL query chạy trên H2 chứng minh production compatibility”
+### 33.17. “Passing on H2 proves production compatibility”
 
-**Sai.** H2 có syntax modes và behavior riêng; cần test target DB/provider.
+**False.** H2 has its own compatibility modes and semantics; test against the real target DB and provider.
 
-### 33.18. “Chỉ cần pass compile Java là query hợp lệ”
+### 33.18. “Compiling cleanly in Java means the query is valid”
 
-**Sai.** Native SQL trong String thường không được Java compiler kiểm tra. DB/runtime mới xác nhận nhiều lỗi.
+**False.** Native SQL strings are not checked by the Java compiler; many bugs appear only at runtime on the DB.
 
-### 33.19. “Có adapter interface là không còn vendor lock-in”
+### 33.19. “Having an adapter interface eliminates vendor lock-in”
 
-**Sai.** Adapter chỉ khoanh vùng phụ thuộc. Khi chuyển DB vẫn phải viết/test implementation khác và migrations tương ứng.
+**False.** Adapters only isolate coupling. Migrating databases still requires writing and testing new implementations and migrations.
 
-### 33.20. “Portability là mục tiêu cao nhất trong mọi dự án”
+### 33.20. “Maximum portability is the top goal of every project”
 
-**Không phải luôn.** Sản phẩm một DB có thể ưu tiên tính năng/hiệu năng, miễn phụ thuộc được ghi nhận, test và cô lập.
+**Not always.** Single-DB products can reasonably prioritize database features and performance when coupling is documented, tested, and isolated.
 
-### 33.21. “Provider filter luôn áp lên native SQL”
+### 33.21. “Provider filters always apply to native SQL”
 
-**Không nên giả định.** Tenant, soft-delete và authorization cần được bảo vệ theo contract có kiểm chứng.
+**Never assume this.** Enforce tenant, soft-delete, and authorization filters under an explicitly tested contract.
 
-### 33.22. “Query timeout hint chắc chắn dừng SQL đúng mili giây”
+### 33.22. “The query timeout hint guarantees SQL cancels to the exact millisecond”
 
-**Không đảm bảo.** Provider/driver/database và transaction timeout có thể ảnh hưởng cách cancellation hoạt động.
+**No guarantee.** Providers, drivers, DB engines, and transaction timeouts all influence cancellation behavior.
 
-### 33.23. “Native SQL có setMaxResults sẽ phân trang 20 entity duy nhất”
+### 33.23. “Native SQL with `setMaxResults` always paginates 20 distinct entities”
 
-**Không chắc nếu JOIN làm nhiều result rows trên một entity.** Cần phân trang đúng grain.
+**Uncertain when JOINs emit multiple rows per entity.** Paginate at the proper grain.
 
-### 33.24. “Sau native bulk update, tất cả managed entities đồng bộ ngay”
+### 33.24. “After a native bulk update, all managed entities sync immediately”
 
-**Sai.** Persistence context có thể stale; cần chiến lược flush/clear/refresh/context boundary đúng.
+**False.** The persistence context can go stale; apply proper flush, clear, refresh, and context boundaries.
 
-## 34. Bài tập thực hành
+## 34. Practice Exercises
 
-### Bài 1 — Phân loại phụ thuộc
+### Exercise 1 — Classifying Dependencies
 
 ```java
 em.createNativeQuery(
@@ -1940,30 +1940,30 @@ em.createNativeQuery(
 );
 ```
 
-**Câu hỏi:** Thành phần nào chuẩn JPA, thành phần nào phụ thuộc database?
+**Question:** Which part is standard JPA, and which part is database-dependent?
 
-**Gợi ý:** `createNativeQuery` là JPA API; `ILIKE` là SQL-specific.
+**Hint:** `createNativeQuery` is standard JPA API; `ILIKE` is SQL-dialect-specific.
 
-### Bài 2 — So sánh portability với JPQL
+### Exercise 2 — Comparing Portability with JPQL
 
-Một truy vấn chỉ lọc Product theo `status` và sắp xếp `createdAt`.
+A query only filters `Product` by `status` and sorts by `createdAt`.
 
-**Câu hỏi:** Có nên ưu tiên native SQL không?
+**Question:** Should native SQL be preferred?
 
-**Gợi ý:** Nếu không cần tính năng/hiệu năng đặc thù, JPQL hoặc Criteria thường giảm phụ thuộc schema/dialect.
+**Hint:** Without specialized SQL or proven performance needs, JPQL or Criteria reduces schema and dialect coupling.
 
-### Bài 3 — Phụ thuộc provider bị giấu
+### Exercise 3 — Hidden Provider Dependency
 
 ```java
 em.createNativeQuery(sql)
   .unwrap(org.hibernate.query.NativeQuery.class);
 ```
 
-**Câu hỏi:** Có portable giữa Hibernate và EclipseLink không?
+**Question:** Is this portable between Hibernate and EclipseLink?
 
-**Gợi ý:** Không. `unwrap` sang Hibernate-specific type cần adapter/cấu hình/hợp đồng rõ.
+**Hint:** No. Unwrapping to a Hibernate-specific class needs isolation in an adapter and explicit documentation.
 
-### Bài 4 — Scalar type
+### Exercise 4 — Scalar Types
 
 ```java
 Long count = (Long) em
@@ -1971,11 +1971,11 @@ Long count = (Long) em
     .getSingleResult();
 ```
 
-**Câu hỏi:** Vấn đề tiềm ẩn là gì?
+**Question:** What is the potential bug?
 
-**Gợi ý:** JDBC/provider có thể trả subtype Number khác. Dùng `Number` hoặc typed result mapping.
+**Hint:** JDBC/providers can return another `Number` subtype. Use `Number` or a verified typed result mapping.
 
-### Bài 5 — Native IN list
+### Exercise 5 — Native `IN` List
 
 ```java
 em.createNativeQuery(
@@ -1983,26 +1983,26 @@ em.createNativeQuery(
 ).setParameter("ids", List.of(1L, 2L));
 ```
 
-**Câu hỏi:** Có được coi là portable mặc định không?
+**Question:** Can this be treated as portable by default?
 
-**Gợi ý:** Không. Named native parameters và list expansion cần kiểm chứng/provider adapter; hoặc tạo scalar positional binds.
+**Hint:** No. Native named parameters and list expansion require verification/provider adapters, or explicit scalar positional bindings.
 
-### Bài 6 — Alias ResultSet
+### Exercise 6 — `ResultSet` Aliases
 
-SQL có:
+SQL:
 
 ```sql
 SELECT id AS product_id, display_name AS product_name
 FROM catalog_product;
 ```
 
-**Câu hỏi:** Muốn map Product entity đầy đủ có vấn đề gì?
+**Question:** What goes wrong if mapping to a full `Product` entity?
 
-**Gợi ý:** Thiếu nhiều mapped columns; aliases khác mapping. Phải SELECT đầy đủ và có explicit `@FieldResult` hoặc dùng DTO nếu chỉ cần hai cột.
+**Hint:** Required mapped columns are missing and aliases differ from mapping defaults. Select all needed columns with explicit `@FieldResult`, or use a DTO if only two columns are needed.
 
-### Bài 7 — Upsert
+### Exercise 7 — Upsert
 
-Đoạn:
+Snippet:
 
 ```sql
 INSERT INTO catalog_product (id, sku)
@@ -2010,155 +2010,155 @@ VALUES (?, ?)
 ON CONFLICT (sku) DO NOTHING;
 ```
 
-**Câu hỏi:** Nếu ứng dụng phải hỗ trợ MySQL, nên làm gì?
+**Question:** What should you do if the application must also support MySQL?
 
-**Gợi ý:** Định nghĩa adapter/capability theo dialect, bảo vệ atomicity/concurrency và test. Không chỉ thay chuỗi `ON CONFLICT` bằng `IF` ngoài transaction.
+**Hint:** Define a dialect adapter/capability preserving atomicity and concurrency with tests, rather than replacing `ON CONFLICT` with a non-transactional check-then-insert.
 
-### Bài 8 — Unicode
+### Exercise 8 — Unicode
 
-Cần tìm tên có dấu tiếng Việt không phân biệt hoa thường. Query dùng `LOWER(name) LIKE LOWER(?)`.
+You need case-insensitive search over Vietnamese text with diacritics using `LOWER(name) LIKE LOWER(?)`.
 
-**Câu hỏi:** Đã đảm bảo cùng semantics trên mọi DB chưa?
+**Question:** Does this guarantee identical semantics across all databases?
 
-**Gợi ý:** Chưa. Phải xác định collation, normalization, wildcard escaping và test dữ liệu tiếng Việt.
+**Hint:** No. Check collations, normalization, wildcard escaping, and test against Vietnamese fixtures.
 
-### Bài 9 — Quản lý timestamp
+### Exercise 9 — Managing Timestamps
 
-Hệ thống thống kê đơn trong một ngày theo múi giờ Việt Nam.
+A system aggregates orders per day in Vietnam's timezone.
 
-**Câu hỏi:** Những điều gì cần test khi đổi DB?
+**Question:** What must be tested when switching databases?
 
-**Gợi ý:** ZoneId, conversion sang Instant, kiểu timestamp, precision, ranh giới `[start,end)` và session timezone.
+**Hint:** `ZoneId`, `Instant` conversion, timestamp column type, fractional precision, `[start, end)` bounds, and session timezone.
 
-### Bài 10 — Native bulk UPDATE
+### Exercise 10 — Native Bulk `UPDATE`
 
-Query cập nhật `unit_price` bằng SQL trực tiếp, Product entity cùng ID đang managed.
+A query updates `unit_price` directly via SQL while a `Product` with the same ID is managed.
 
-**Câu hỏi:** Có thể đọc Product managed thấy giá cũ không?
+**Question:** Can reading the managed `Product` still show the old price?
 
-**Gợi ý:** Có. Native DML không cập nhật instance JPA đã managed theo dirty checking. Cần chiến lược đồng bộ context rõ.
+**Hint:** Yes. Native DML does not update already-managed JPA instances via dirty checking; apply an explicit context synchronization strategy.
 
-### Bài 11 — Row locking
+### Exercise 11 — Row Locking
 
-Worker dùng `FOR UPDATE SKIP LOCKED` để lấy outbox events.
+Workers claim outbox events using `FOR UPDATE SKIP LOCKED`.
 
-**Câu hỏi:** Kiểm thử như thế nào ngoài query chạy được?
+**Question:** What should be tested beyond checking that the query compiles and runs?
 
-**Gợi ý:** Chạy hai workers concurrent, xác minh claim không trùng, timeout, crash/retry, isolation và starvation trên DB đích.
+**Hint:** Run concurrent workers, verify zero duplicate claims, timeouts, crash/retry recovery, isolation levels, and starvation on the target DB.
 
-### Bài 12 — Query hint
+### Exercise 12 — Query Hints
 
 `query.setHint("org.hibernate.readOnly", true)`.
 
-**Câu hỏi:** Vì sao cần ghi nhận trong dependency review?
+**Question:** Why flag this in a dependency review?
 
-**Gợi ý:** Tên hint provider-specific; ý nghĩa/hỗ trợ có thể đổi giữa provider/version.
+**Hint:** The hint name is provider-specific; its meaning and support can change across providers and versions.
 
-### Bài 13 — API phân trang
+### Exercise 13 — Pagination API
 
-Native query JOIN Product với OrderLine rồi `setMaxResults(20)`.
+A native query joins `Product` to `OrderLine` and applies `setMaxResults(20)`.
 
-**Câu hỏi:** Có chắc lấy 20 Product khác nhau?
+**Question:** Does this guarantee returning 20 distinct `Product` entities?
 
-**Gợi ý:** Không. JOIN có thể nhân bản rows; phân trang theo ID Product trước khi tải entity.
+**Hint:** No. The JOIN can multiply rows per product; paginate at the `Product` ID grain before hydrating entities.
 
-### Bài 14 — Thay tên cột
+### Exercise 14 — Renaming a Column
 
-Migration đổi `unit_price` thành `price_amount`, entity Java vẫn là `price`.
+A migration renames `unit_price` to `price_amount` while the Java field remains `price`.
 
-**Câu hỏi:** Điều gì thay đổi?
+**Question:** What breaks and needs updating?
 
-**Gợi ý:** Cần cập nhật mapping `@Column` và SQL native tham chiếu tên cột vật lý. JPQL `p.price` có thể giữ nguyên.
+**Hint:** Update `@Column` mapping and every native SQL query referencing the physical column name. JPQL `p.price` can remain unchanged.
 
-### Bài 15 — Kiểm thử provider
+### Exercise 15 — Testing Providers
 
-Query thành công với Hibernate/PostgreSQL. Team tuyên bố hỗ trợ EclipseLink/PostgreSQL.
+A query succeeds on Hibernate/PostgreSQL, and the team claims support for EclipseLink/PostgreSQL.
 
-**Câu hỏi:** Đã có đủ bằng chứng chưa?
+**Question:** Is there sufficient evidence?
 
-**Gợi ý:** Chưa. Cần integration/contract tests trên EclipseLink, nhất là named parameters, result mapping, pagination, flush/hints.
+**Hint:** No. Run integration/contract tests on EclipseLink, checking named parameters, result mappings, pagination, flush timing, and hints.
 
-### Bài 16 — Multiple tenants
+### Exercise 16 — Multiple Tenants
 
-Một native SQL report quên filter `tenant_id`, chỉ trả SUM.
+A native SQL report omits the `tenant_id` filter and returns only a `SUM`.
 
-**Câu hỏi:** Có phải vấn đề bảo mật không?
+**Question:** Is this a security vulnerability?
 
-**Gợi ý:** Có. Aggregate có thể lộ dữ liệu tenant khác; bảo vệ query hoặc DB RLS theo security context.
+**Hint:** Yes. Aggregates can leak other tenants' data; enforce tenant predicates or DB RLS from a trusted security context.
 
-### Bài 17 — Phụ thuộc có chủ đích
+### Exercise 17 — Intentional Coupling
 
-Một sản phẩm chỉ deploy PostgreSQL, dùng JSONB query trong `PostgresCatalogRepository`, có test.
+A PostgreSQL-only product uses `JSONB` queries inside `PostgresCatalogRepository` with tests.
 
-**Câu hỏi:** Có nhất thiết phải loại bỏ JSONB để “portable” không?
+**Question:** Must `JSONB` be removed just to be “portable”?
 
-**Gợi ý:** Không. Đánh giá theo cam kết môi trường; document/cô lập/test là điều quan trọng.
+**Hint:** No. Evaluate against environment commitments; documenting, isolating, and testing it makes the coupling intentional and manageable.
 
-### Bài 18 — SQL function với không có index
+### Exercise 18 — SQL Function Without Index
 
-`WHERE LOWER(display_name) LIKE ?` chậm trên database mới.
+`WHERE LOWER(display_name) LIKE ?` becomes slow on a new database engine.
 
-**Câu hỏi:** Câu SQL hợp lệ có đủ coi tính khả chuyển đạt yêu cầu không?
+**Question:** Is valid SQL execution enough to call portability acceptable?
 
-**Gợi ý:** Chưa. Còn performance portability; cần query plan, index/collation strategy theo database.
+**Hint:** No. Consider performance portability; evaluate execution plans, expression indexes, and collation strategies per database.
 
-### Bài 19 — Entity identity
+### Exercise 19 — Entity Identity
 
-Native query trả Product#100 đã managed.
+A native query returns `Product #100`, which is already managed.
 
-**Câu hỏi:** Có phải một detached snapshot mới không?
+**Question:** Is this a fresh detached snapshot?
 
-**Gợi ý:** Không. First-level cache/entity identity vẫn tham gia; nếu muốn fresh state, xem refresh/context/isolation.
+**Hint:** No. First-level cache/entity identity still applies; use `refresh`, a new context, and proper isolation if you need fresh state.
 
-### Bài 20 — Bảng đánh giá rủi ro
+### Exercise 20 — Risk Assessment Comparison
 
-Đánh giá hai lựa chọn:
+Evaluate two designs:
 
-- A: JPQL lọc status, dùng `ProductSummary` DTO, test trên hai DB.
-- B: Native SQL dùng JSON operator, named params, custom Hibernate transformer trong service, chỉ test H2.
+- A: JPQL filtering by status, returning `ProductSummary` DTOs, tested on two DBs.
+- B: Native SQL using JSON operators, named parameters, a custom Hibernate transformer inside the service layer, tested only on H2.
 
-**Gợi ý:** A có portability cao hơn theo ma trận này. B có nhiều phụ thuộc database/provider và lỗ hổng kiểm thử; nếu tính năng JSON cần thiết thì cô lập vào adapter và test target DB.
+**Hint:** A exhibits much higher portability under this matrix. B carries heavy database/provider coupling and test blind spots; if JSON features are genuinely needed, isolate them inside an adapter and test on the real target database.
 
-## 35. Checklist trước khi chấp nhận một phụ thuộc provider/database
+## 35. Checklist Before Accepting a Provider/Database Dependency
 
-Một native query nên được xem là có trách nhiệm khi nhóm phát triển có thể trả lời rõ:
+A native query is responsibly managed when the team can clearly confirm:
 
-- [ ] **Tại sao cần native SQL?** Có lý do kỹ thuật hoặc nghiệp vụ cụ thể.
-- [ ] **Đang hỗ trợ provider nào?** Có cấu hình/version rõ.
-- [ ] **Đang hỗ trợ database nào?** Có version và migration tương ứng.
-- [ ] **SQL-specific syntax đã được nhận diện?** Function, JSON, locking, upsert, pagination, hints.
-- [ ] **Provider extensions được khoanh vùng?** Không rải `org.hibernate.*` khắp business service.
-- [ ] **Result mapping rõ ràng?** Entity đủ cột hoặc DTO/scalar contract phù hợp.
-- [ ] **Parameter binding an toàn?** Dùng binds cho values; whitelist identifiers.
-- [ ] **NULL, numeric, UUID, Boolean, temporal mapping đã test?**
-- [ ] **Alias/quoted identifier behavior đã test?**
-- [ ] **Native DML và persistence context đã xử lý?** Version/flush/clear/cache.
-- [ ] **Concurrency và locking đã test trên DB thật khi cần?**
-- [ ] **Tenant, authorization, soft-delete không bị bỏ qua?**
-- [ ] **Pagination/sorting ổn định, không nhân bản entity ngoài ý định?**
-- [ ] **Bộ integration tests phản ánh target matrix?**
-- [ ] **Performance baseline được đo khi query là hot path?**
-- [ ] **Có ADR/tài liệu quyết định và phương án chuyển đổi khi phụ thuộc vendor?**
+- [ ] **Why is native SQL needed?** A concrete technical or business reason exists.
+- [ ] **Which providers are supported?** Versions and configurations are documented.
+- [ ] **Which databases are supported?** Target versions and migrations match.
+- [ ] **Is SQL-specific syntax identified?** Functions, JSON, locking, upserts, pagination, hints.
+- [ ] **Are provider extensions isolated?** No `org.hibernate.*` leaking into business services.
+- [ ] **Is the result mapping explicit?** Full entity columns or clear DTO/scalar contracts.
+- [ ] **Is parameter binding safe?** Values bound via parameters; structural identifiers whitelisted.
+- [ ] **Are NULL, numeric, UUID, Boolean, and temporal mappings tested?**
+- [ ] **Is alias/quoted identifier behavior tested?**
+- [ ] **Are native DML and persistence context interactions handled?** Versioning, flush, clear, cache.
+- [ ] **Are concurrency and locking tested on the real DB when applicable?**
+- [ ] **Are tenant, authorization, and soft-delete filters preserved?**
+- [ ] **Are pagination and sorting deterministic without unintentional entity duplication?**
+- [ ] **Do integration tests reflect the committed target matrix?**
+- [ ] **Was a performance baseline measured for hot-path queries?**
+- [ ] **Is there an ADR/documentation record with migration guidance when vendor coupling is accepted?**
 
-Đây là checklist để người học áp dụng trong review công việc, **không phải kết quả kiểm thử tự động của một dự án cụ thể**.
+This checklist is meant for engineering review, **not as automated test output for any specific project**.
 
-## 36. Tổng kết
+## 36. Summary
 
-Những nguyên tắc cần ghi nhớ:
+Key principles to remember:
 
-1. **Portability có nhiều trục:** JPA API, JPA provider, database dialect, JDBC type, schema và semantics vận hành.
-2. **`EntityManager.createNativeQuery` là API chuẩn**, nhưng chuỗi SQL bên trong vẫn có thể phụ thuộc PostgreSQL/MySQL/Oracle/SQL Server.
-3. **Không nhầm tính khả chuyển cú pháp với tính khả chuyển kết quả và hiệu năng.** `LOWER`/`LIKE` chạy được chưa chắc cùng collation hoặc index behavior.
-4. **Ưu tiên JPQL/Criteria** khi yêu cầu chỉ là truy vấn entity/association thông thường; dùng native khi có nhu cầu rõ.
-5. **Đừng phụ thuộc ngầm vào provider extensions** như native list binding, query transformers, hints, auto-flush synchronization hoặc scalar coercion.
-6. **Nếu dùng `unwrap` hoặc `org.hibernate.*`, hãy cô lập trong adapter** và ghi lại lý do, provider/version, test/fallback.
-7. **ResultSet mapped về entity cần đủ dữ liệu** theo ID/version/FK/attribute/inheritance; chỉ lấy vài cột nên dùng DTO.
-8. **`@SqlResultSetMapping` là công cụ chuẩn giúp khai báo alias và kiểu kết quả**, nhưng không làm SQL vendor-specific trở thành SQL portable.
-9. **Native bulk DML có thể làm persistence context stale** và không tự thực hiện entity-level lifecycle/version semantics.
-10. **JPA pagination và hints không thay thế thử nghiệm trên target dialect**, nhất là query complex, JOIN collections và locking.
-11. **Native SQL phải được bảo vệ khỏi injection và thiếu tenant/soft-delete predicates**; provider filters không phải bảo đảm cho mọi query.
-12. **Portability phải được xác nhận bằng integration/contract tests trên ma trận được cam kết**, không chỉ qua Java compile hay H2.
-13. **Một phụ thuộc vendor có chủ đích, được cô lập và được kiểm thử có thể hoàn toàn hợp lý.** Không nên xây abstraction giả nếu chỉ hỗ trợ một database.
-14. **Ghi nhận quyết định kỹ thuật** giúp lần nâng cấp provider, thay driver hoặc chuyển DB có ranh giới thay đổi dễ xác định.
+1. **Portability spans multiple axes:** JPA API, JPA provider, database dialect, JDBC types, schema, and operational semantics.
+2. **`EntityManager.createNativeQuery` is standard API**, yet the SQL string inside can still depend on PostgreSQL, MySQL, Oracle, or SQL Server.
+3. **Do not confuse syntactic portability with semantic or performance portability.** `LOWER`/`LIKE` running cleanly does not imply matching collations or index plans.
+4. **Prefer JPQL/Criteria** for standard entity and association queries; reserve native SQL for clear needs.
+5. **Avoid accidental reliance on provider extensions** such as native list binding, proprietary query transformers, vendor hints, implicit auto-flush spaces, or scalar type coercion.
+6. **When using `unwrap` or `org.hibernate.*`, isolate them in adapters** and record rationale, provider/version, tests, and fallbacks.
+7. **Entity-mapped ResultSets must supply complete columns** covering IDs, versions, FKs, attributes, and inheritance; select subsets via DTOs instead.
+8. **`@SqlResultSetMapping` standardizes alias and type mapping**, without making vendor-specific SQL portable.
+9. **Native bulk DML can leave the persistence context stale** and bypasses entity-level lifecycle and `@Version` semantics.
+10. **JPA pagination and hints do not replace testing on target dialects**, especially for complex queries, collection JOINs, and locking.
+11. **Protect native SQL from injection and missing tenant/soft-delete predicates**; provider filters do not protect every query automatically.
+12. **Validate portability via integration and contract tests across the committed matrix**, not merely Java compilation or H2.
+13. **Intentional, isolated, well-tested vendor dependencies are completely valid.** Avoid fake abstractions for single-database deployments.
+14. **Document architectural decisions** so future provider upgrades, driver swaps, or database migrations have clear boundaries.
 
-**Kết luận:** Đánh giá tính khả chuyển của Native SQL trong JPA không phải tìm cách cấm mọi tính năng đặc thù, mà là **nhận diện đúng nguồn phụ thuộc, xác định mức hỗ trợ được cam kết và cô lập các khác biệt có chủ đích**. Hãy dùng JPA chuẩn khi nó đáp ứng nhu cầu; khi cần native SQL hoặc API provider riêng, đưa chúng vào tầng hạ tầng, chuẩn hóa result mapping, đảm bảo transaction/security semantics và kiểm thử trên database/provider thực tế. Làm như vậy giúp ứng dụng tận dụng được sức mạnh SQL mà không để những phụ thuộc vô tình chi phối toàn bộ kiến trúc JPA.
+**Conclusion:** Evaluating Native SQL portability in JPA is not about forbidding vendor-specific capabilities, but about **identifying dependency sources accurately, committing to a clear support matrix, and isolating intentional differences**. Use standard JPA where it fits; whenever native SQL or provider APIs are justified, place them in infrastructure adapters, standardize result mappings, enforce transaction and security invariants, and verify against real databases and providers. That lets your application harness SQL power without allowing hidden coupling to dictate your JPA architecture.

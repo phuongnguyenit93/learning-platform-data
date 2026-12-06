@@ -1,360 +1,360 @@
-# Tìm plugin chính thức hoặc cộng đồng theo trường hợp sử dụng
+# Finding Official or Community Plugins by Use Case
 
-> **Chương: Hệ sinh thái plugin.** Trong **DEVOPS_BACKSTAGE**, plugin giúp đưa các công cụ phát triển, CI/CD, quan sát hệ thống, bảo mật và quản trị vào một trải nghiệm portal thống nhất. Hệ sinh thái có plugin do dự án Backstage duy trì, plugin trong Community Plugins, package do nhà cung cấp hoặc cá nhân phát hành và plugin nội bộ của tổ chức. Mỗi nguồn có cách phát hành, mức độ hỗ trợ và trách nhiệm bảo trì khác nhau. Bài này hướng dẫn bắt đầu từ nhu cầu thực tế, tìm ứng viên, thẩm định mức độ phù hợp, cài đặt và quản lý vòng đời plugin.
+> **Chapter: Plugin Ecosystem.** In **DEVOPS_BACKSTAGE**, plugins bring developer tools, CI/CD, observability, security, and governance into a unified portal experience. The ecosystem includes plugins maintained by the Backstage project, plugins in Community Plugins, packages published by vendors or individuals, and organization-internal plugins. Each source has different release practices, support levels, and maintenance responsibilities. This lesson guides you through starting from real needs, finding candidates, evaluating fit, installing, and managing the plugin lifecycle.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt core plugin, community plugin, third-party plugin và internal plugin.
-2. Tìm plugin trong Backstage Plugin Directory, Community Plugins repository và package registry.
-3. Chuyển yêu cầu của developer thành tiêu chí lựa chọn plugin.
-4. Đánh giá tính năng, mức độ duy trì, license, bảo mật và tương thích.
-5. Kiểm tra plugin hỗ trợ old/new frontend system và old/new backend system.
-6. Phân biệt frontend plugin, backend plugin, backend module và package dùng chung.
-7. Cài plugin vào đúng workspace của Backstage monorepo.
-8. Cấu hình plugin, provider credentials và entity integration an toàn.
-9. Thử nghiệm plugin trong môi trường cô lập trước khi rollout.
-10. Quản lý inventory, nâng cấp, thay thế và gỡ bỏ plugin có kiểm soát.
+1. Distinguish core plugins, community plugins, third-party plugins, and internal plugins.
+2. Search for plugins in the Backstage Plugin Directory, the Community Plugins repository, and package registries.
+3. Translate developer needs into plugin selection criteria.
+4. Evaluate functionality, maintenance activity, licensing, security, and compatibility.
+5. Check whether a plugin supports the old/new frontend system and the old/new backend system.
+6. Distinguish frontend plugins, backend plugins, backend modules, and shared packages.
+7. Install plugins into the right workspace of a Backstage monorepo.
+8. Safely configure plugins, provider credentials, and entity integration.
+9. Test a plugin in an isolated environment before rollout.
+10. Manage plugin inventory, upgrades, replacements, and removal in a controlled manner.
 
-## 2. Bản đồ hệ sinh thái plugin Backstage
+## 2. Backstage Plugin Ecosystem Map
 
-Plugin là đơn vị đóng gói chức năng để mở rộng Backstage. Một plugin có thể thêm trang, navigation item, entity card, API, backend route hoặc khả năng tích hợp với hệ thống bên ngoài. Một số chức năng cần cả frontend và backend; một số chỉ cần một phía.
+A plugin is a packaged unit of functionality that extends Backstage. A plugin can add pages, navigation items, entity cards, APIs, backend routes, or integrations with external systems. Some capabilities require both frontend and backend; others only require one side.
 
-### 2.1 Core plugin do dự án Backstage duy trì
+### 2.1 Core Plugins Maintained by the Backstage Project
 
-Core plugins nằm trong repository chính `backstage/backstage` và thường được phát hành dưới scope `@backstage/plugin-*`.
+Core plugins live in the main `backstage/backstage` repository and are typically published under the `@backstage/plugin-*` scope.
 
-Ví dụ:
+Examples:
 
-| Nhu cầu | Plugin/core feature thường dùng |
+| Need | Common core plugin/feature |
 |---|---|
-| Quản lý software entities | `@backstage/plugin-catalog` |
-| Tạo service từ template | `@backstage/plugin-scaffolder` |
-| Tài liệu kỹ thuật | `@backstage/plugin-techdocs` |
-| Tìm kiếm portal | `@backstage/plugin-search` |
-| Hiển thị Kubernetes resources | `@backstage/plugin-kubernetes` |
-| Quản lý API definitions | `@backstage/plugin-api-docs` |
+| Managing software entities | `@backstage/plugin-catalog` |
+| Creating services from templates | `@backstage/plugin-scaffolder` |
+| Technical documentation | `@backstage/plugin-techdocs` |
+| Portal search | `@backstage/plugin-search` |
+| Displaying Kubernetes resources | `@backstage/plugin-kubernetes` |
+| Managing API definitions | `@backstage/plugin-api-docs` |
 
-Core plugin là điểm bắt đầu tự nhiên cho các năng lực nền tảng. Tuy vậy, vẫn cần kiểm tra phiên bản, cấu hình và feature set thực tế trước khi tích hợp.
+Core plugins are a natural starting point for foundational capabilities. However, you still need to verify the actual version, configuration, and feature set before integrating.
 
 ### 2.2 Community Plugins
 
-Community Plugins là repository riêng nơi thành viên cộng đồng cùng phát triển, duy trì và phát hành plugin. Plugin được nhóm theo workspace/chủ đề, ví dụ GitHub, Azure DevOps, Kubernetes, TechDocs và nhiều tích hợp khác.
+Community Plugins is a separate repository where community members collaboratively develop, maintain, and release plugins. Plugins are grouped by workspace/topic, such as GitHub, Azure DevOps, Kubernetes, TechDocs, and many other integrations.
 
-Package thường có scope `@backstage-community/plugin-*`, nhưng cần xác minh repository và README của package để biết nguồn gốc thực. Community Plugins có quy trình đóng góp và phát hành dùng Changesets; các workspace có thể được phát hành độc lập.
+Packages usually use the `@backstage-community/plugin-*` scope, though you should verify the package repository and README to confirm their actual origin. Community Plugins uses Changesets for contributions and releases; workspaces can be released independently.
 
-Một plugin trong Community Plugins không tự động có cùng mức độ trưởng thành, mức hỗ trợ hoặc lịch phát hành với core plugin. Hãy xem compatibility matrix và README riêng của đúng plugin.
+A plugin in Community Plugins does not automatically have the same maturity level, support level, or release schedule as a core plugin. Review the compatibility matrix and the specific plugin's README.
 
-### 2.3 Third-party plugin
+### 2.3 Third-Party Plugins
 
-Third-party plugin được một công ty, nhà cung cấp công cụ hoặc cá nhân phát hành ngoài repository core và Community Plugins. Có thể tìm thấy chúng trong Plugin Directory hoặc package registry.
+A third-party plugin is published by a company, tool vendor, or individual outside the core repository and Community Plugins. You can find them in the Plugin Directory or package registries.
 
-Nguồn này có thể cung cấp tích hợp chuyên biệt, nhưng trách nhiệm hỗ trợ thường thuộc về tác giả hoặc nhà cung cấp. Kiểm tra license, repository, release history, issue response, package ownership và cách xử lý security report trước khi sử dụng.
+This source can provide specialized integrations, but support responsibility generally belongs to the author or vendor. Check the license, repository, release history, issue responsiveness, package ownership, and security report handling before using one.
 
-### 2.4 Internal plugin
+### 2.4 Internal Plugins
 
-Internal plugin do tổ chức tự phát triển, thường nằm trong workspace của Backstage app hoặc repository riêng của công ty.
+Internal plugins are developed in-house by the organization, typically located within the Backstage app's workspace or a dedicated company repository.
 
-Ví dụ:
+Examples:
 
-- Trang hiển thị trạng thái compliance nội bộ.
-- Entity card kết nối CMDB hoặc hệ thống ticket riêng.
-- Backend plugin chuyển đổi identity của Backstage sang credential nội bộ.
-- Scaffolder module cung cấp action theo chuẩn nền tảng của công ty.
+- A page displaying internal compliance status.
+- An entity card connecting to an internal CMDB or ticketing system.
+- A backend plugin exchanging Backstage identity for internal credentials.
+- A Scaffolder module providing actions aligned with company platform standards.
 
-Internal plugin phù hợp khi không có plugin bên ngoài đáp ứng yêu cầu hoặc khi logic gắn chặt với hệ thống độc quyền. Đổi lại, tổ chức phải sở hữu bảo trì, kiểm thử, bảo mật và nâng cấp.
+Internal plugins are appropriate when no external plugin meets the requirements or when logic is tightly coupled to proprietary systems. In return, the organization must own maintenance, testing, security, and upgrades.
 
-### 2.5 Phân biệt nguồn phát hành và mức độ tin cậy
+### 2.5 Distinguishing Release Sources and Trust Levels
 
-| Nguồn | Đặc điểm | Cách đánh giá |
+| Source | Characteristics | How to evaluate |
 |---|---|---|
-| Core Backstage | Được duy trì trong dự án Backstage | Kiểm tra tài liệu chính thức, release notes và compatibility |
-| Community Plugins | Cộng đồng cùng phát triển, có quy trình phát hành chung | Kiểm tra workspace README, maintainer, compatibility matrix và issue |
-| Third-party | Nhà cung cấp/cá nhân tự phát hành | Thẩm định publisher, source, license, security và support contract |
-| Internal | Do tổ chức sở hữu | Kiểm tra owner nội bộ, SLA bảo trì, test và release process |
+| Core Backstage | Maintained within the Backstage project | Check official documentation, release notes, and compatibility |
+| Community Plugins | Co-developed by the community with a shared release process | Check workspace README, maintainers, compatibility matrix, and issues |
+| Third-party | Self-published by a vendor or individual | Vet publisher, source, license, security, and support contract |
+| Internal | Owned by the organization | Check internal owner, maintenance SLA, tests, and release process |
 
-Tên package hoặc vị trí trong directory chỉ là dấu hiệu ban đầu. Không coi scope npm, số lượt download hay việc được liệt kê trong directory là bằng chứng đủ về chất lượng hoặc an toàn.
+The package name or listing in the directory is only an initial indicator. Do not treat an npm scope, download count, or directory listing as sufficient proof of quality or security.
 
-## 3. Bắt đầu từ trường hợp sử dụng
+## 3. Starting from the Use Case
 
-Đừng bắt đầu bằng việc duyệt danh sách plugin dài rồi cố tìm nơi để cài chúng. Hãy viết rõ công việc developer cần hoàn thành, dữ liệu cần hiển thị và hành động portal cần hỗ trợ.
+Do not begin by browsing a long list of plugins and trying to find places to install them. Clearly write down the job the developer needs to get done, the data to display, and the actions the portal needs to support.
 
-### 3.1 Chuyển nhu cầu thành yêu cầu cụ thể
+### 3.1 Turning Needs into Concrete Requirements
 
-Một yêu cầu tốt trả lời được:
+A well-defined requirement answers:
 
-- **Người dùng:** Developer, service owner, SRE, security engineer hay platform administrator?
-- **Thời điểm:** Họ cần thông tin này khi tạo service, review code, deploy hay xử lý incident?
-- **Đối tượng:** Component, API, Resource, System, Team hay toàn portal?
-- **Nguồn dữ liệu:** Git provider, CI, Kubernetes, cloud, observability, security scanner hay hệ thống nội bộ?
-- **Hành động:** Chỉ đọc, tạo mới, retry, approve, deploy hay thay đổi cấu hình?
-- **Quyền:** Ai được xem và ai được thao tác?
-- **Kết quả:** Giảm thao tác chuyển tab, tăng khả năng tự phục vụ hay cải thiện ownership?
+- **User:** Developer, service owner, SRE, security engineer, or platform administrator?
+- **Timing:** Do they need this information when creating a service, reviewing code, deploying, or handling an incident?
+- **Target entity:** Component, API, Resource, System, Team, or the whole portal?
+- **Data source:** Git provider, CI, Kubernetes, cloud, observability, security scanner, or internal system?
+- **Actions:** Read-only, create, retry, approve, deploy, or modify configuration?
+- **Permissions:** Who can view and who can act?
+- **Outcome:** Reduce tab switching, increase self-service, or improve ownership?
 
-Ví dụ, yêu cầu “cần plugin Kubernetes” còn quá rộng. Yêu cầu cụ thể hơn là: “Service owner cần xem Deployment, Pod, trạng thái rollout và log của workload gắn với Component trong Catalog; thao tác chỉ đọc; truy cập cluster phải qua backend có service account giới hạn namespace.”
+For example, the request "we need a Kubernetes plugin" is too broad. A more concrete requirement is: "Service owners need to view Deployments, Pods, rollout status, and logs for workloads associated with a Component in the Catalog; operations are read-only; cluster access must go through the backend using a namespace-scoped service account."
 
-### 3.2 Ma trận nhu cầu và nhóm plugin
+### 3.2 Use-Case and Plugin Group Matrix
 
-| Trường hợp sử dụng | Nhóm plugin cần tìm | Câu hỏi cần xác minh |
+| Use case | Plugin group to look for | Questions to verify |
 |---|---|---|
-| Khám phá service và owner | Catalog, catalog entity providers | Entity được import từ đâu? Metadata nào được đồng bộ? |
-| Tạo service mới | Scaffolder, template actions | Có hỗ trợ SCM, secrets, approval và custom actions không? |
-| Xem tài liệu | TechDocs, documentation integrations | Build/publish diễn ra ở đâu? Storage nào được hỗ trợ? |
-| Theo dõi build | CI/CD | Có hiển thị run, logs, retry và nhiều pipeline không? |
-| Theo dõi deployment | Kubernetes, GitOps, deployment | Có phân biệt desired state và runtime health không? |
-| Quan sát hệ thống | Monitoring, tracing, logging | Có liên kết entity với dashboard/service identifier không? |
-| Quản lý bảo mật | Vulnerability, code quality, policy | Dữ liệu nào được hiển thị? Có giới hạn quyền theo entity không? |
-| Quản lý cloud | Cloud inventory, cost, infrastructure | Có hỗ trợ account/project nhiều môi trường không? |
-| Tìm kiếm và khám phá | Search, discovery | Nguồn index, quyền lọc và ranking được cấu hình thế nào? |
-| Quản trị tổ chức | Identity, RBAC, announcements | Có tương thích identity provider và policy hiện tại không? |
+| Service and owner discovery | Catalog, catalog entity providers | Where are entities imported from? Which metadata is synchronized? |
+| Creating new services | Scaffolder, template actions | Does it support SCM, secrets, approvals, and custom actions? |
+| Viewing documentation | TechDocs, documentation integrations | Where do build/publish run? Which storage backends are supported? |
+| Tracking builds | CI/CD | Does it display runs, logs, retries, and multiple pipelines? |
+| Tracking deployments | Kubernetes, GitOps, deployment | Does it distinguish desired state from runtime health? |
+| System observability | Monitoring, tracing, logging | Does it link entities to dashboard/service identifiers? |
+| Security management | Vulnerability, code quality, policy | What data is displayed? Can access be scoped per entity? |
+| Cloud management | Cloud inventory, cost, infrastructure | Does it support multiple accounts/projects across environments? |
+| Search and discovery | Search, discovery | How are index sources, permission filtering, and ranking configured? |
+| Organizational governance | Identity, RBAC, announcements | Is it compatible with existing identity providers and policies? |
 
-### 3.3 Xác định plugin hay tính năng cấu hình sẵn
+### 3.3 Determining Whether You Need a Plugin or Built-in Configuration
 
-Trước khi tìm package mới, kiểm tra khả năng có sẵn trong core Backstage hoặc plugin đã cài. Một yêu cầu đôi khi chỉ cần:
+Before searching for a new package, check what is already available in core Backstage or installed plugins. Sometimes a requirement only needs:
 
-- Thêm annotation vào entity.
-- Bật extension đã có.
-- Cấu hình proxy hoặc integration.
-- Thêm một Scaffolder action module.
-- Điều chỉnh permission policy.
-- Tạo link tới hệ thống nguồn thay vì nhúng toàn bộ UI.
+- Adding an annotation to an entity.
+- Enabling an existing extension.
+- Configuring a proxy or integration.
+- Adding a Scaffolder action module.
+- Adjusting a permission policy.
+- Creating a link to the source system instead of embedding an entire UI.
 
-Không phải mọi liên kết với công cụ ngoài đều cần một plugin mới. Nếu chỉ cần mở dashboard đã có, entity link có thể đủ. Nếu cần đọc dữ liệu, mapping entity, filter theo quyền hoặc thao tác, plugin có thể phù hợp hơn.
+Not every link to an external tool requires a new plugin. If you only need to open an existing dashboard, an entity link may suffice. If you need to read data, map entities, filter by permissions, or perform actions, a plugin may be a better fit.
 
-## 4. Tìm plugin từ nguồn đáng tin cậy
+## 4. Finding Plugins from Trusted Sources
 
 ### 4.1 Backstage Plugin Directory
 
-Mở [Backstage Plugin Directory](https://backstage.io/plugins/) và tìm theo category hoặc tên công cụ. Directory nhóm plugin theo lĩnh vực như Catalog, CI/CD, Infrastructure, Monitoring, Discovery, Security và API Management.
+Open the [Backstage Plugin Directory](https://backstage.io/plugins/) and search by category or tool name. The directory groups plugins into areas such as Catalog, CI/CD, Infrastructure, Monitoring, Discovery, Security, and API Management.
 
-Directory phân loại plugin thành các nhóm như Core Features, Active Plugins và Inactive Plugins. Theo mô tả của directory, plugin Inactive là package không có cập nhật NPM trong hơn 365 ngày; chúng được giữ để tham khảo và có thể không hoạt động với phiên bản Backstage mới.
+The directory classifies plugins into groups such as Core Features, Active Plugins, and Inactive Plugins. According to the directory description, Inactive plugins are packages with no NPM updates for over 365 days; they are kept for reference and may not work with newer Backstage versions.
 
-Directory cũng nhắc rằng plugin open source được đóng góp chưa được đội core Backstage kiểm định đầy đủ. Vì vậy, một kết quả xuất hiện trong danh mục chỉ là ứng viên để thẩm định, không phải khuyến nghị cài đặt tự động.
+The directory also notes that contributed open-source plugins have not been thoroughly vetted by the Backstage core team. Therefore, appearing in the directory only makes a plugin a candidate for evaluation, not an automatic recommendation to install.
 
-### 4.2 Community Plugins repository
+### 4.2 Community Plugins Repository
 
-Dùng [Backstage Community Plugins](https://github.com/backstage/community-plugins) để tìm plugin thuộc cộng đồng.
+Use [Backstage Community Plugins](https://github.com/backstage/community-plugins) to find community-maintained plugins.
 
-Quy trình:
+Process:
 
-1. Tìm workspace theo chủ đề hoặc provider.
-2. Mở README của đúng plugin package.
-3. Xác định frontend package, backend package và module đi kèm.
-4. Đọc phần installation, configuration, permissions và limitations.
-5. Mở compatibility documentation.
-6. Kiểm tra issues, pull requests, releases và maintainer.
-7. Ghi lại phiên bản và ngày kiểm tra trong quyết định lựa chọn.
+1. Find the workspace by topic or provider.
+2. Open the README of the specific plugin package.
+3. Identify the frontend package, backend package, and accompanying modules.
+4. Read the installation, configuration, permissions, and limitations sections.
+5. Open the compatibility documentation.
+6. Check issues, pull requests, releases, and maintainers.
+7. Record the version and inspection date in your selection decision.
 
-README workspace có thể chứa nhiều package. Đừng cài package backend hoặc module chỉ dựa trên tên gần giống; kiểm tra chính xác chức năng của từng package.
+A workspace README may cover multiple packages. Do not install a backend package or module based solely on a similar name; verify the exact role of each package.
 
-### 4.3 Kiểm tra compatibility matrix
+### 4.3 Checking the Compatibility Matrix
 
-Community Plugins công bố các bảng hỗ trợ:
+Community Plugins publishes support tables for:
 
 - Backstage version compatibility.
 - New Frontend System support.
 - New Backend System support.
 
-Bảng New Frontend System cho biết package có hỗ trợ frontend mới hay không, phiên bản Backstage đã được kiểm thử và export có nằm dưới subpath `/alpha` hay không.
+The New Frontend System table shows whether a package supports the new frontend system, which Backstage version was tested, and whether the export is under the `/alpha` subpath.
 
-Bảng compatibility là snapshot tại thời điểm cập nhật. Nó không thay thế việc kiểm tra `peerDependencies`, README, changelog và thử build trong chính repository của tổ chức.
+The compatibility table is a point-in-time snapshot. It does not replace checking `peerDependencies`, the README, changelog, and testing a build in your organization's own repository.
 
-### 4.4 Kiểm tra package registry và repository
+### 4.4 Checking Package Registries and Repositories
 
-Khi tìm thấy package, đối chiếu:
+Once you find a package, cross-check:
 
-- Tên package chính xác và npm scope.
-- Repository URL trong package metadata.
-- Phiên bản mới nhất và lịch sử phát hành.
-- `peerDependencies` và `dependencies`.
-- License được công bố.
-- Maintainer và publisher.
-- Release notes, deprecation và security advisories.
-- README có chỉ dẫn cài đặt rõ ràng không.
+- Exact package name and npm scope.
+- Repository URL in package metadata.
+- Latest version and release history.
+- `peerDependencies` and `dependencies`.
+- Declared license.
+- Maintainers and publisher.
+- Release notes, deprecations, and security advisories.
+- Whether the README provides clear installation instructions.
 
-Nếu package trỏ tới repository không tồn tại, source không công khai hoặc publisher không xác định được, cần làm rõ trước khi đưa vào portal có quyền truy cập hệ thống nội bộ.
+If a package points to a nonexistent repository, closed source, or an unidentifiable publisher, clarify this before introducing it into a portal with access to internal systems.
 
-## 5. Đánh giá chất lượng plugin trước khi chọn
+## 5. Evaluating Plugin Quality Before Selection
 
-Một plugin phù hợp phải đáp ứng use case, tương thích với kiến trúc Backstage và có thể được tổ chức duy trì lâu dài.
+A suitable plugin must satisfy the use case, be compatible with your Backstage architecture, and be maintainable by the organization over the long term.
 
-### 5.1 Tính năng và mức độ phù hợp
+### 5.1 Functionality and Fit
 
-Đối chiếu requirement với tính năng thực tế:
+Compare requirements against actual capabilities:
 
-- Plugin có cung cấp đúng entity card, page, API hoặc action cần dùng không?
-- Có hỗ trợ entity kinds và annotations mà Catalog đang sử dụng không?
-- Có hỗ trợ nhiều organization, project, cluster hoặc instance không?
-- Có filter theo namespace, owner, environment hoặc branch không?
-- Có thực hiện thao tác ghi/thay đổi trạng thái không?
-- Có giới hạn hoặc thiếu tính năng quan trọng nào không?
+- Does the plugin provide the exact entity card, page, API, or action needed?
+- Does it support the entity kinds and annotations currently used in the Catalog?
+- Does it support multiple organizations, projects, clusters, or instances?
+- Does it filter by namespace, owner, environment, or branch?
+- Does it perform write/state-changing operations?
+- Are there critical limitations or missing features?
 
-Đọc README và xem demo/source. Không suy luận tính năng từ tên package hoặc ảnh chụp màn hình.
+Read the README and inspect demos or source code. Do not infer features from the package name or screenshots.
 
-### 5.2 Hoạt động bảo trì
+### 5.2 Maintenance Activity
 
-Kiểm tra các dấu hiệu:
+Check the following signals:
 
-| Dấu hiệu | Cần xem gì? |
+| Signal | What to look for? |
 |---|---|
-| Release | Có release gần đây? Có changelog và migration notes? |
-| Issues | Bug quan trọng được phản hồi và xử lý không? |
-| Pull requests | PR có review, test và được merge đều không? |
-| Maintainers | Có maintainer rõ ràng hoặc tổ chức chịu trách nhiệm không? |
-| CI | Có build/test/lint workflow cho package không? |
-| Deprecation | Có cảnh báo package hoặc API sắp bị loại bỏ không? |
+| Releases | Are there recent releases? Are there changelogs and migration notes? |
+| Issues | Are critical bugs acknowledged and addressed? |
+| Pull requests | Are PRs reviewed, tested, and regularly merged? |
+| Maintainers | Is there a clear maintainer or responsible organization? |
+| CI | Are there build/test/lint workflows for the package? |
+| Deprecation | Are there warnings that the package or API is about to be removed? |
 
-Không dùng riêng ngày commit gần nhất để kết luận chất lượng. Một plugin ổn định có thể ít thay đổi; ngược lại, commit mới liên tục không đảm bảo release an toàn.
+Do not rely on the latest commit date alone to judge quality. A stable plugin may change infrequently; conversely, frequent commits do not guarantee safe releases.
 
-### 5.3 Tương thích kỹ thuật
+### 5.3 Technical Compatibility
 
-Kiểm tra bốn nhóm tương thích:
+Check four compatibility areas:
 
-1. Phiên bản Backstage app và framework APIs.
-2. Frontend system: old, new hoặc cả hai.
-3. Backend system: old, new hoặc cả hai.
-4. Node.js, React, TypeScript, package manager và peer dependencies của repository.
+1. Backstage app version and framework APIs.
+2. Frontend system: old, new, or both.
+3. Backend system: old, new, or both.
+4. Node.js, React, TypeScript, package manager, and repository peer dependencies.
 
-Không nâng framework của toàn app chỉ để dùng một plugin nếu chưa đánh giá chi phí migration. Nếu plugin chỉ hỗ trợ frontend cũ, cân nhắc conversion utility cho third-party legacy plugin hoặc chọn package khác. Compatibility wrapper là giải pháp chuyển tiếp; cần kiểm tra behavior và test kỹ trước production.
+Do not upgrade the entire app framework just to adopt a single plugin without evaluating migration costs. If a plugin only supports the old frontend, consider the conversion utility for legacy third-party plugins or choose another package. Compatibility wrappers are transitional solutions; verify behavior and test thoroughly before production.
 
-### 5.4 License và nguồn cung ứng phần mềm
+### 5.4 Licensing and Software Supply Chain
 
-Xác minh license của package và dependency transitive theo chính sách tổ chức. Không mặc định mọi plugin trong cùng repository có cùng license nếu package metadata hoặc notice quy định khác.
+Verify the licenses of the package and transitive dependencies against organizational policy. Do not assume every plugin in the same repository shares the same license if package metadata or notices state otherwise.
 
-Kiểm tra:
+Check:
 
-- License và nghĩa vụ phân phối/notice.
-- Package có được phát hành từ repository đã xác minh không.
-- Dependency tree và package có post-install scripts không.
-- Quy trình pin version và lockfile.
-- Vulnerability/advisory của dependency.
-- Quy trình tiếp nhận security report.
-- Quyền truy cập mà plugin yêu cầu ở provider ngoài.
+- License and distribution/notice obligations.
+- Whether the package is published from a verified repository.
+- Dependency tree and whether packages contain post-install scripts.
+- Version pinning and lockfile practices.
+- Dependency vulnerabilities/advisories.
+- Security report intake process.
+- Access permissions the plugin requires from external providers.
 
-Plugin chạy trong Backstage có thể đọc Catalog, log, token hoặc gọi API backend. Cần thẩm định quyền và data flow tương xứng với mức nhạy cảm của dữ liệu.
+A plugin running in Backstage can read the Catalog, logs, tokens, or call backend APIs. Vet permissions and data flows proportionally to the sensitivity of the data.
 
-### 5.5 Bảo mật và quyền
+### 5.5 Security and Permissions
 
-Đặc biệt kiểm tra:
+Specifically check:
 
-- Token nằm ở browser hay backend?
-- Plugin dùng user OAuth delegation hay shared service account?
-- Backend route có xác thực và authorization không?
-- Entity annotation có thể thay đổi target host hoặc URL không?
-- Có nguy cơ SSRF, injection, open redirect hoặc lộ secret không?
-- Logs có ghi token, request body hoặc dữ liệu nhạy cảm không?
-- Plugin có thao tác retry, deploy, delete hoặc approve không?
-- Có permission framework hoặc policy hook để giới hạn thao tác không?
+- Do tokens live in the browser or the backend?
+- Does the plugin use user OAuth delegation or a shared service account?
+- Do backend routes enforce authentication and authorization?
+- Can entity annotations alter the target host or URL?
+- Are there risks of SSRF, injection, open redirect, or secret exposure?
+- Do logs record tokens, request bodies, or sensitive data?
+- Does the plugin perform retry, deploy, delete, or approve actions?
+- Is there a permission framework integration or policy hook to restrict actions?
 
-Nếu plugin chỉ ẩn nút thao tác ở frontend mà backend không kiểm tra quyền, không xem đó là cơ chế authorization đầy đủ.
+If a plugin only hides action buttons on the frontend without enforcing checks on the backend, do not treat that as proper authorization.
 
-### 5.6 Chi phí vận hành
+### 5.6 Operational Cost
 
-Plugin có thể làm tăng:
+A plugin can increase:
 
-- Thời gian build frontend và backend.
-- Bundle size và thời gian tải trang.
-- Số request tới API provider và rate limit.
-- Số credential/service account phải quản lý.
-- Database, cache và storage requirements.
-- Độ phức tạp khi nâng cấp Backstage.
-- Khối lượng on-call khi integration lỗi.
+- Frontend and backend build times.
+- Bundle size and page load times.
+- API requests to providers and rate limit consumption.
+- Number of credentials/service accounts to manage.
+- Database, cache, and storage requirements.
+- Complexity during Backstage upgrades.
+- On-call load when integrations fail.
 
-Ưu tiên plugin giải quyết một nhu cầu rõ ràng và có owner chịu trách nhiệm. Tránh cài nhiều plugin hiển thị cùng một nguồn dữ liệu nhưng không có người bảo trì.
+Prefer plugins that solve a clear need and have an accountable owner. Avoid installing multiple plugins that display the same data source with no one maintaining them.
 
-## 6. Phiếu đánh giá và quyết định lựa chọn
+## 6. Evaluation Scorecard and Selection Decision
 
-Có thể dùng scorecard sau để so sánh hai hoặc nhiều ứng viên. Điểm số là phương pháp đánh giá nội bộ, không phải chứng nhận của Backstage.
+You can use the following scorecard to compare two or more candidates. Scores are an internal evaluation method, not a Backstage certification.
 
-| Tiêu chí | Trọng số gợi ý | Câu hỏi |
+| Criterion | Suggested weight | Question |
 |---|---:|---|
-| Functional fit | 25% | Có giải quyết đủ use case bắt buộc không? |
-| Compatibility | 20% | Hợp Backstage/frontend/backend version hiện tại không? |
-| Maintenance | 15% | Có owner, release và xử lý issue không? |
-| Security | 15% | Credential, permission và data flow có an toàn không? |
-| License/supply chain | 10% | License và dependency có chấp nhận được không? |
-| Documentation/testing | 10% | README, setup, tests và troubleshooting có đủ không? |
-| Operational cost | 5% | Có thể vận hành và nâng cấp trong nguồn lực hiện có không? |
+| Functional fit | 25% | Does it adequately solve the mandatory use cases? |
+| Compatibility | 20% | Does it match the current Backstage/frontend/backend versions? |
+| Maintenance | 15% | Are there owners, releases, and issue handling? |
+| Security | 15% | Are credentials, permissions, and data flows safe? |
+| License/supply chain | 10% | Are the license and dependencies acceptable? |
+| Documentation/testing | 10% | Are README, setup, tests, and troubleshooting sufficient? |
+| Operational cost | 5% | Can it be operated and upgraded within current capacity? |
 
-Thang điểm đề xuất:
+Suggested scoring scale:
 
-- 0: Không đáp ứng hoặc không có bằng chứng.
-- 1: Đáp ứng rất ít; rủi ro cao.
-- 2: Đáp ứng một phần; cần workaround đáng kể.
-- 3: Đáp ứng use case chính; còn hạn chế có thể chấp nhận.
-- 4: Đáp ứng tốt; tài liệu và bằng chứng tương đối đầy đủ.
-- 5: Đáp ứng đầy đủ; đã kiểm thử trong môi trường tương tự production.
+- 0: Does not meet requirements or no evidence.
+- 1: Minimal fit; high risk.
+- 2: Partially meets requirements; significant workarounds needed.
+- 3: Meets core use cases; acceptable limitations remain.
+- 4: Good fit; relatively complete documentation and evidence.
+- 5: Full fit; tested in a production-like environment.
 
-Các yêu cầu bắt buộc như license không chấp nhận, không tương thích framework hoặc có rủi ro bảo mật chưa xử lý là điều kiện loại trừ. Không dùng điểm tổng cao để bù cho một blocker nghiêm trọng.
+Mandatory requirements such as unacceptable licenses, framework incompatibility, or unresolved security risks are hard blockers. Do not use a high total score to offset a critical blocker.
 
-### 6.1 Ví dụ so sánh ứng viên
+### 6.1 Candidate Comparison Example
 
-Giả sử cần hiển thị deployment và trạng thái GitOps cho Component:
+Suppose you need to display deployment and GitOps status for a Component:
 
-| Ứng viên | Phù hợp khi | Cần kiểm tra |
+| Candidate | Good fit when | What to check |
 |---|---|---|
-| Core Kubernetes plugin | Cần xem Kubernetes resources gắn với entity | Cluster access, entity annotations, RBAC và log exposure |
-| Community Argo CD plugin | Cần xem Application, sync và health từ Argo CD | Instance mapping, auth, permission và frontend compatibility |
-| Internal deployment plugin | Cần hợp nhất nhiều hệ thống deploy hoặc policy riêng | Chi phí tự xây, API contract, owner và test coverage |
+| Core Kubernetes plugin | You need to view Kubernetes resources linked to an entity | Cluster access, entity annotations, RBAC, and log exposure |
+| Community Argo CD plugin | You need to view Application sync and health from Argo CD | Instance mapping, auth, permissions, and frontend compatibility |
+| Internal deployment plugin | You need to unify multiple deploy systems or custom policies | Custom build cost, API contract, owner, and test coverage |
 
-Không kết luận plugin nào tốt nhất chỉ dựa trên tên. Chọn ứng viên sau khi đối chiếu hệ thống thực tế, dữ liệu, quyền và phiên bản Backstage.
+Do not conclude which plugin is best by name alone. Select a candidate after cross-checking actual systems, data, permissions, and Backstage versions.
 
-## 7. Hiểu cấu trúc package trước khi cài
+## 7. Understanding Package Structure Before Installing
 
-Một tích hợp có thể được phát hành thành nhiều package. Backstage architecture mô tả một plugin thường có thể gồm frontend plugin, frontend module, backend plugin, backend module và isomorphic package.
+An integration may be published across multiple packages. The Backstage architecture describes how a plugin can typically consist of a frontend plugin, frontend module, backend plugin, backend module, and isomorphic packages.
 
-| Loại package | Vai trò | Nơi thường cài |
+| Package type | Role | Typical install location |
 |---|---|---|
-| Frontend plugin | Trang, tab, card, navigation và UI | `packages/app` |
-| Frontend module | Mở rộng một frontend plugin khác | `packages/app` |
-| Backend plugin | API route và xử lý server-side | `packages/backend` |
-| Backend module | Thêm tính năng qua extension point của backend plugin | Cùng backend instance với plugin được mở rộng |
-| Isomorphic/shared package | Type, schema hoặc logic dùng chung | Dependency của package cần dùng |
+| Frontend plugin | Pages, tabs, cards, navigation, and UI | `packages/app` |
+| Frontend module | Extends another frontend plugin | `packages/app` |
+| Backend plugin | API routes and server-side processing | `packages/backend` |
+| Backend module | Adds capabilities via a backend plugin's extension point | Same backend instance as the extended plugin |
+| Isomorphic/shared package | Shared types, schemas, or logic | Dependency of packages that use it |
 
-Backend module thường mở rộng một plugin đích thông qua extension point và phải được triển khai cùng plugin đó trong cùng backend instance. Nó không phải một backend service độc lập.
+A backend module typically extends a target plugin via an extension point and must be deployed alongside that plugin in the same backend instance. It is not a standalone backend service.
 
-### 7.1 Plugin frontend không đồng nghĩa plugin backend
+### 7.1 Frontend Plugins Do Not Equal Backend Plugins
 
-Một frontend plugin có thể gọi:
+A frontend plugin can call:
 
-- Backstage backend API.
-- Backstage proxy.
-- API bên ngoài có CORS và authentication phù hợp.
-- Custom backend plugin do tổ chức xây dựng.
+- A Backstage backend API.
+- The Backstage proxy.
+- External APIs with appropriate CORS and authentication.
+- Custom backend plugins built by the organization.
 
-Nếu plugin README yêu cầu backend package hoặc module, cài riêng frontend package là chưa đủ. Ngược lại, backend package không tự làm xuất hiện UI nếu frontend package chưa được cài và gắn vào app.
+If the plugin README requires a backend package or module, installing only the frontend package is not enough. Conversely, a backend package will not automatically surface UI if the frontend package has not been installed and wired into the app.
 
-## 8. Cài plugin vào Backstage app
+## 8. Installing Plugins into a Backstage App
 
-Backstage app thường là Yarn workspace monorepo với package entry point `packages/app` và `packages/backend`.
+A Backstage app is typically a Yarn workspace monorepo with entry point packages `packages/app` and `packages/backend`.
 
-### 8.1 Cài frontend plugin
+### 8.1 Installing a Frontend Plugin
 
-Ví dụ cài Tech Radar community plugin:
+Example of installing the Tech Radar community plugin:
 
 ```bash
 yarn --cwd packages/app add @backstage-community/plugin-tech-radar
 ```
 
-Frontend plugin được thêm vào dependencies của app package, không phải root `package.json`. Kiểm tra README để biết có cần cấu hình thêm extension, route, API hoặc entity card không.
+Frontend plugins are added to the app package's dependencies, not the root `package.json`. Check the README to see whether you need to configure additional extensions, routes, APIs, or entity cards.
 
-### 8.2 Feature discovery trong new frontend system
+### 8.2 Feature Discovery in the New Frontend System
 
-New frontend system hỗ trợ tự phát hiện frontend plugins từ dependencies của app package. Cấu hình phổ biến:
+The new frontend system supports automatically discovering frontend plugins from the app package's dependencies. Common configuration:
 
 ```yaml
 app:
   packages: all
 ```
 
-Với feature discovery, plugin được cài trong app package có thể tự được phát hiện và thêm vào app. Có thể dùng include/exclude filters để giới hạn package được phát hiện.
+With feature discovery, plugins installed in the app package can be automatically discovered and added to the app. You can use include/exclude filters to restrict which packages are discovered.
 
-Feature discovery cần app được build bằng Backstage CLI, đây là cấu hình mặc định của app Backstage mới. Nếu plugin không xuất hiện, kiểm tra package có bị exclude và app có bật feature discovery hay không.
+Feature discovery requires the app to be built with the Backstage CLI, which is the default setup for new Backstage apps. If a plugin does not appear, check whether the package is excluded and whether feature discovery is enabled in the app.
 
-### 8.3 Cài thủ công trong new frontend system
+### 8.3 Manual Installation in the New Frontend System
 
-Nếu muốn kiểm soát thứ tự hoặc app chưa bật feature discovery, import plugin export rồi truyền vào `createApp`:
+If you want to control ordering or the app does not have feature discovery enabled, import the plugin export and pass it into `createApp`:
 
 ```tsx
 import { createApp } from '@backstage/frontend-defaults';
@@ -370,30 +370,30 @@ const app = createApp({
 export default app.createRoot();
 ```
 
-Một số plugin chỉ export hỗ trợ new frontend system dưới subpath `/alpha`. Chỉ dùng export mà README và compatibility matrix của phiên bản package công bố.
+Some plugins only export new frontend system support under the `/alpha` subpath. Only use exports published in the README and compatibility matrix for that package version.
 
-### 8.4 Cài trong old frontend system
+### 8.4 Installing in the Old Frontend System
 
-Old frontend system thường cần import plugin hoặc extension và gắn vào route/entity page trong `App.tsx` hoặc `EntityPage.tsx`. Cách gắn phụ thuộc plugin:
+The old frontend system typically requires importing plugins or extensions and attaching them to routes or entity pages in `App.tsx` or `EntityPage.tsx`. Attachment depends on the plugin:
 
-- Plugin page có thể cần route và navigation item.
-- Entity plugin có thể cần card/tab trong EntityPage.
-- Plugin cung cấp API có thể cần register API vào app.
-- Plugin có frontend module có thể cần thêm extension vào plugin mà nó mở rộng.
+- Page plugins may need a route and navigation item.
+- Entity plugins may need a card or tab in EntityPage.
+- Plugins providing APIs may need API registration in the app.
+- Plugins with frontend modules may need extensions added to the plugin they extend.
 
-Không copy ví dụ new frontend vào old frontend app hoặc ngược lại. Đọc đúng phần hướng dẫn của hệ thống app đang dùng.
+Do not copy new frontend examples into an old frontend app or vice versa. Read the exact section of documentation matching your app system.
 
-Plugin là một phần của bundle ứng dụng đã build. Backstage không tự tải và cài một plugin bất kỳ tại runtime chỉ bằng cách thêm một dòng cấu hình; muốn dùng plugin mới, cần thêm package vào app/backend, cấu hình, build và triển khai lại theo quy trình phát hành của tổ chức.
+Plugins are part of the built application bundle. Backstage does not dynamically download and install arbitrary plugins at runtime simply by adding a configuration line; to use a new plugin, you must add the package to the app/backend, configure, build, and redeploy according to your organization's release process.
 
-## 9. Cài backend plugin và module
+## 9. Installing Backend Plugins and Modules
 
-Backend plugin được thêm vào package backend:
+Backend plugins are added to the backend package:
 
 ```bash
 yarn --cwd packages/backend add @backstage/plugin-kubernetes-backend
 ```
 
-Với new backend system, đăng ký plugin hoặc module trong backend entry point:
+With the new backend system, register the plugin or module in the backend entry point:
 
 ```ts
 backend.add(
@@ -401,9 +401,9 @@ backend.add(
 );
 ```
 
-Nếu plugin có module riêng, cài module theo README và đăng ký cùng backend instance. Module mở rộng plugin đích; bảo đảm plugin đích đã được cài và khởi tạo.
+If a plugin has separate modules, install the module per the README and register it in the same backend instance. A module extends a target plugin; ensure the target plugin is already installed and initialized.
 
-Ví dụ cấu trúc đăng ký:
+Example registration structure:
 
 ```ts
 backend.add(
@@ -414,241 +414,241 @@ backend.add(
 );
 ```
 
-Đây là minh họa mối quan hệ giữa plugin và module. Tên module, dependency và cách cấu hình thực tế cần lấy từ README của package tương ứng.
+This illustrates the relationship between a plugin and a module. Actual module names, dependencies, and configuration must be taken from the respective package README.
 
-Với old backend system, plugin có thể được khởi tạo và mount qua router theo hướng dẫn cũ. Không trộn registration style của hai backend systems trong cùng một ví dụ.
+With the old backend system, plugins can be initialized and mounted via routers according to legacy instructions. Do not mix registration styles of the two backend systems in the same setup.
 
-## 10. Cấu hình và tích hợp plugin
+## 10. Configuring and Integrating Plugins
 
-Cài package chỉ là bước đầu. Một plugin thường cần cấu hình provider, annotation, credentials, route hoặc permission.
+Installing the package is only the first step. A plugin typically requires configuring providers, annotations, credentials, routes, or permissions.
 
-### 10.1 Đọc cấu hình của chính plugin
+### 10.1 Reading the Plugin's Own Configuration
 
-Kiểm tra README và source configuration schema để biết:
+Check the README and source configuration schema to determine:
 
-- Key nào nằm trong `app-config.yaml`.
-- Key nào cần environment variable hoặc secret store.
-- Có nhiều provider instances không.
-- Cần annotation nào trên entity.
-- Có backend URL hoặc proxy endpoint không.
-- Có feature flags hoặc extension settings không.
-- Có permission policy riêng không.
+- Which keys go into `app-config.yaml`.
+- Which keys require environment variables or a secret store.
+- Whether multiple provider instances are supported.
+- Which annotations are needed on entities.
+- Whether there is a backend URL or proxy endpoint.
+- Whether there are feature flags or extension settings.
+- Whether there is a dedicated permission policy.
 
-Không tự đặt tên config key dựa trên suy đoán. Dùng đúng schema của phiên bản package đã cài.
+Do not invent config key names by guessing. Use the exact schema for the installed package version.
 
-### 10.2 Gắn plugin với entity
+### 10.2 Binding Plugins to Entities
 
-Nhiều plugin dùng entity annotation để tìm repository, cluster, dashboard, project hoặc service identifier.
+Many plugins use entity annotations to locate repositories, clusters, dashboards, projects, or service identifiers.
 
-Ví dụ annotation chỉ ra Grafana dashboard hoặc CI repository phải được đọc từ README plugin. Annotation là metadata tham chiếu; nó không thay thế credential hoặc authorization của provider.
+Annotations such as those pointing to a Grafana dashboard or CI repository must be read from the plugin README. Annotations are reference metadata; they do not replace provider credentials or authorization.
 
-Nếu annotation có thể chứa URL/host do entity author kiểm soát, kiểm tra plugin có allowlist hoặc validation không. Backend không nên gửi credential tới host tùy ý lấy từ metadata.
+If an annotation can contain a URL/host controlled by entity authors, check whether the plugin enforces an allowlist or validation. The backend should not send credentials to arbitrary hosts taken from metadata.
 
-### 10.3 Quản lý secrets và identity
+### 10.3 Managing Secrets and Identity
 
-- Lưu API token và OAuth Client Secret trong secret store hoặc environment variable.
-- Không đưa secret vào Catalog descriptor, template output hoặc frontend config công khai.
-- Dùng service account riêng cho từng integration.
-- Cấp quyền tối thiểu theo repository/project/namespace.
-- Ưu tiên short-lived token hoặc workload identity nếu provider hỗ trợ.
-- Có quy trình rotate và revoke credential.
-- Không log Authorization header, private key hoặc raw secret.
+- Store API tokens and OAuth Client Secrets in a secret store or environment variables.
+- Never put secrets in Catalog descriptors, template outputs, or public frontend config.
+- Use a dedicated service account per integration.
+- Grant least-privilege permissions scoped by repository/project/namespace.
+- Prefer short-lived tokens or workload identity if supported by the provider.
+- Maintain a process for rotating and revoking credentials.
+- Never log Authorization headers, private keys, or raw secrets.
 
-### 10.4 Phân quyền theo chức năng
+### 10.4 Separating Permissions by Function
 
-Phân biệt quyền đọc và quyền ghi:
+Distinguish read permissions from write permissions:
 
-- Đọc dashboard hoặc build status có thể cần read-only credential.
-- Retry build, deploy, approve hoặc delete cần permission riêng.
-- Kiểm tra authorization ở backend/provider, không chỉ ẩn button trên UI.
-- Xác định dữ liệu nào có thể xuất hiện trong logs và ai được đọc.
-- Ghi audit cho các thao tác thay đổi trạng thái.
+- Reading dashboards or build status may require only read-only credentials.
+- Retrying builds, deploying, approving, or deleting requires dedicated permissions.
+- Enforce authorization in the backend/provider, not merely by hiding UI buttons.
+- Identify what data may appear in logs and who can read them.
+- Record audit logs for state-changing operations.
 
-## 11. Thử nghiệm plugin trước khi rollout
+## 11. Testing Plugins Before Rollout
 
-Không cài trực tiếp vào production chỉ vì package cài được. Hãy thử trong môi trường phát triển hoặc staging có dữ liệu đại diện.
+Do not deploy directly to production just because a package installs cleanly. Test in a development or staging environment with representative data.
 
-### 11.1 Kiểm tra build và runtime
+### 11.1 Build and Runtime Checks
 
-1. Cài package với version tương thích.
-2. Chạy package manager install và kiểm tra dependency resolution.
-3. Build frontend/backend.
-4. Chạy type checking và lint theo scripts của repository.
-5. Khởi động app và backend.
-6. Kiểm tra route, extension, entity card hoặc backend endpoint.
-7. Kiểm tra log khởi động và request tới provider.
-8. Kiểm tra plugin không làm hỏng các route hoặc extension hiện có.
+1. Install the package at a compatible version.
+2. Run package manager install and verify dependency resolution.
+3. Build frontend and backend.
+4. Run type checking and linting using repository scripts.
+5. Start the app and backend.
+6. Verify routes, extensions, entity cards, or backend endpoints.
+7. Inspect startup logs and requests to providers.
+8. Verify the plugin does not break existing routes or extensions.
 
-### 11.2 Kiểm thử use case và quyền
+### 11.2 Testing Use Cases and Permissions
 
-Dùng một entity test có metadata giống production:
+Use a test entity with production-like metadata:
 
-- Entity có annotation hợp lệ.
-- Entity thiếu annotation.
-- Provider không khả dụng.
-- Credential hết hạn hoặc thiếu quyền.
-- User có quyền đọc và user không có quyền đọc.
-- Thao tác ghi bị từ chối.
-- Provider API rate limited hoặc timeout.
-- Dữ liệu lớn, nhiều entity hoặc nhiều provider instance.
+- Entity with valid annotations.
+- Entity missing annotations.
+- Provider unavailable.
+- Expired or under-privileged credentials.
+- Authorized reader vs. unauthorized user.
+- Denied write operation.
+- Provider API rate limited or timed out.
+- Large datasets, many entities, or multiple provider instances.
 
-Đảm bảo lỗi provider không làm toàn bộ Catalog hoặc entity page không thể sử dụng.
+Ensure provider failures do not render the entire Catalog or entity page unusable.
 
-### 11.3 Rollout có kiểm soát
+### 11.3 Controlled Rollout
 
-- Bật plugin cho nhóm thử nghiệm hoặc một tập entity trước.
-- Theo dõi frontend errors, backend logs và provider API quota.
-- Đánh giá thời gian tải trang và độ mới của dữ liệu.
-- Xác nhận permission policy và audit.
-- Chuẩn bị cách disable extension hoặc rollback package version.
-- Chỉ mở rộng sau khi owner của plugin và team tích hợp xác nhận kết quả.
+- Enable the plugin for a pilot group or a subset of entities first.
+- Monitor frontend errors, backend logs, and provider API quotas.
+- Evaluate page load times and data freshness.
+- Verify permission policies and auditing.
+- Prepare a way to disable extensions or roll back package versions.
+- Expand only after the plugin owner and integration team confirm results.
 
-## 12. Quản lý vòng đời plugin
+## 12. Managing the Plugin Lifecycle
 
-Mỗi plugin cần có owner và lý do tồn tại rõ ràng. Nên duy trì inventory:
+Every plugin needs a clear owner and rationale. Maintain an inventory:
 
-| Trường inventory | Nội dung |
+| Inventory field | Contents |
 |---|---|
-| Plugin/package | Tên và phiên bản đang dùng |
-| Use case | Công việc plugin giải quyết |
-| Source | Core, Community, third-party hoặc internal |
-| Owner | Team chịu trách nhiệm |
-| Frontend/backend support | Hệ thống và package được dùng |
-| Provider/credentials | Hệ thống ngoài và credential reference |
-| Permission/data | Quyền và loại dữ liệu plugin truy cập |
-| License | License và ghi chú tuân thủ |
-| Compatibility | Backstage version đã kiểm tra |
-| Upgrade path | Phiên bản mục tiêu, migration và rollback |
-| Status | Proposed, trial, active, deprecated hoặc removed |
+| Plugin/package | Name and version currently in use |
+| Use case | Job the plugin solves |
+| Source | Core, Community, third-party, or internal |
+| Owner | Responsible team |
+| Frontend/backend support | Systems and packages used |
+| Provider/credentials | External system and credential reference |
+| Permission/data | Permissions and types of data the plugin accesses |
+| License | License and compliance notes |
+| Compatibility | Tested Backstage version |
+| Upgrade path | Target version, migration, and rollback |
+| Status | Proposed, trial, active, deprecated, or removed |
 
-### 12.1 Nâng cấp
+### 12.1 Upgrading
 
-Trước khi nâng cấp:
+Before upgrading:
 
-1. Đọc release notes của plugin và Backstage.
-2. Kiểm tra peer dependencies và compatibility matrix.
-3. Đọc breaking changes và migration guide.
-4. Cập nhật package và lockfile trên branch riêng.
-5. Build/test frontend/backend.
-6. Kiểm tra cấu hình và permission.
-7. Thử trong staging với provider thật hoặc sandbox.
-8. Rollout và theo dõi logs.
+1. Read release notes for both the plugin and Backstage.
+2. Check peer dependencies and the compatibility matrix.
+3. Read breaking changes and migration guides.
+4. Update packages and lockfile on a separate branch.
+5. Build and test frontend/backend.
+6. Verify configuration and permissions.
+7. Test in staging against a real or sandbox provider.
+8. Roll out and monitor logs.
 
-Không nâng cấp hàng loạt plugin chỉ vì có version mới. Ưu tiên security fixes, compatibility và lỗi ảnh hưởng use case thực tế.
+Do not mass-upgrade plugins just because new versions exist. Prioritize security fixes, compatibility, and bugs affecting actual use cases.
 
-### 12.2 Thay thế hoặc gỡ plugin
+### 12.2 Replacing or Removing Plugins
 
-Trước khi gỡ:
+Before removing:
 
-- Xác định page, extension, API và backend route đang được dùng.
-- Tìm entity annotations và config chỉ dành cho plugin đó.
-- Xác định template actions hoặc module phụ thuộc.
-- Kiểm tra link từ plugin khác hoặc custom code.
-- Lập kế hoạch thay thế dữ liệu/feature nếu cần.
-- Gỡ frontend package, backend package/module và config tương ứng.
-- Build/test lại app và kiểm tra route/permissions.
-- Dọn credentials sau khi xác nhận không còn consumer.
+- Identify pages, extensions, APIs, and backend routes currently in use.
+- Locate entity annotations and configuration dedicated to that plugin.
+- Identify dependent template actions or modules.
+- Check links from other plugins or custom code.
+- Plan replacement data/features if needed.
+- Remove frontend packages, backend packages/modules, and corresponding configuration.
+- Rebuild/retest the app and verify routes/permissions.
+- Clean up credentials after confirming no consumers remain.
 
-Gỡ package mà bỏ config hoặc entity annotations có thể để lại metadata chết và gây nhầm lẫn cho người bảo trì.
+Removing packages while leaving behind config or entity annotations creates dead metadata and confuses maintainers.
 
-## 13. Lỗi thường gặp và cách xử lý
+## 13. Common Errors and Troubleshooting
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | How to resolve |
 |---|---|---|
-| Không tìm thấy plugin trong directory | Tên tìm kiếm khác category hoặc plugin chưa được liệt kê | Tìm Community Plugins và package registry, xác minh repository |
-| Plugin trong directory nhưng không hoạt động | Package inactive hoặc không tương thích | Kiểm tra inactive status, release và compatibility |
-| Cài package nhưng page không xuất hiện | Chưa enable feature discovery hoặc chưa mount extension/route | Kiểm tra `app.packages`, include/exclude và frontend wiring |
-| Plugin chỉ có UI trống | Backend package/module chưa cài hoặc provider config thiếu | Kiểm tra README và backend logs |
-| Build lỗi peer dependency | Backstage/plugin version không tương thích | Kiểm tra peerDependencies và compatibility matrix |
-| New frontend không nhận plugin cũ | Chưa có export hỗ trợ new frontend system | Kiểm tra alpha export hoặc compatibility wrapper |
-| Backend module không khởi động | Plugin đích chưa được cài hoặc module sai backend instance | Đăng ký plugin và module cùng backend |
-| Provider trả 401/403 | Credential hết hạn hoặc thiếu scope/permission | Kiểm tra service account, token và provider policy |
-| Plugin không tìm thấy entity | Annotation sai key hoặc entity chưa refresh | Đối chiếu README và Catalog metadata |
-| Plugin làm entity page chậm | Nhiều request, payload lớn hoặc provider API chậm | Kiểm tra network, cache, pagination và lazy loading |
-| Plugin lộ dữ liệu ngoài phạm vi | Backend không lọc theo caller hoặc credential quá rộng | Sửa authorization và thu hẹp credential |
-| Nâng cấp gây lỗi runtime | Breaking change hoặc migration thiếu | Đọc changelog, rollback và nâng cấp theo bước |
-| Package không rõ nguồn gốc | Repository/publisher metadata không khớp | Dừng cài, xác minh publisher và source |
-| Plugin bị bỏ hoang | Không có maintainer hoặc release lâu không cập nhật | Fork có owner, thay thế hoặc gỡ khỏi inventory |
+| Plugin not found in directory | Search term differs from category or plugin is unlisted | Search Community Plugins and package registries; verify repository |
+| Plugin is in directory but does not work | Inactive or incompatible package | Check inactive status, releases, and compatibility |
+| Package installed but page does not appear | Feature discovery not enabled or extension/route not mounted | Check `app.packages`, include/exclude, and frontend wiring |
+| Plugin only shows an empty UI | Backend package/module not installed or provider config missing | Check README and backend logs |
+| Build fails on peer dependency | Incompatible Backstage/plugin versions | Check peerDependencies and compatibility matrix |
+| New frontend does not pick up old plugin | No export supporting new frontend system | Check for alpha export or compatibility wrapper |
+| Backend module fails to start | Target plugin not installed or module in wrong backend instance | Register plugin and module in the same backend |
+| Provider returns 401/403 | Expired credentials or missing scope/permission | Check service account, token, and provider policy |
+| Plugin cannot find entity | Incorrect annotation key or entity not refreshed | Cross-check README and Catalog metadata |
+| Plugin slows down entity page | Too many requests, large payloads, or slow provider API | Check network, caching, pagination, and lazy loading |
+| Plugin leaks out-of-scope data | Backend does not filter by caller or credentials are overly broad | Fix authorization and narrow credentials |
+| Upgrade causes runtime error | Breaking change or missed migration | Read changelog, roll back, and upgrade step by step |
+| Package of unclear origin | Repository/publisher metadata mismatch | Halt installation; verify publisher and source |
+| Abandoned plugin | No maintainer or no releases for a long time | Fork with an owner, replace, or remove from inventory |
 
-## 14. Bài thực hành: chọn plugin theo use case deployment
+## 14. Lab Exercise: Selecting a Plugin for a Deployment Use Case
 
-### Bối cảnh
+### Scenario
 
-Một team Platform muốn hiển thị trạng thái triển khai cho Component trong DEVOPS_BACKSTAGE. Họ đang dùng Kubernetes và Argo CD. Developer cần xem workload health, trạng thái sync và link tới hệ thống nguồn. Quyền thao tác deploy vẫn thuộc pipeline/Argo CD policy.
+A Platform team wants to display deployment status for Components in DEVOPS_BACKSTAGE. They use Kubernetes and Argo CD. Developers need to view workload health, sync status, and links to source systems. Deployment execution permissions remain governed by pipeline/Argo CD policies.
 
-### Phần A — Viết yêu cầu
+### Part A — Write Requirements
 
-1. Xác định đối tượng là Component và Resource trong Catalog.
-2. Ghi dữ liệu cần hiển thị: cluster, namespace, workload, sync status, health status và timestamp.
-3. Xác định ai được xem logs hoặc resource details.
-4. Xác định portal chỉ đọc hay cần thao tác.
-5. Xác định provider API có thể truy cập từ Backstage backend hay không.
+1. Identify target entities as Component and Resource in the Catalog.
+2. List required display data: cluster, namespace, workload, sync status, health status, and timestamp.
+3. Define who can view logs or resource details.
+4. Decide whether the portal is read-only or needs write actions.
+5. Verify whether provider APIs are reachable from the Backstage backend.
 
-### Phần B — Tìm ứng viên
+### Part B — Find Candidates
 
-1. Kiểm tra core Kubernetes plugin.
-2. Tìm Argo CD plugin trong Plugin Directory và Community Plugins.
-3. Mở README của từng package.
-4. Kiểm tra frontend/backend package và annotation.
-5. Đọc compatibility matrix cho Backstage version hiện tại.
-6. Kiểm tra release, issues, license và security model.
+1. Inspect the core Kubernetes plugin.
+2. Search for Argo CD plugins in the Plugin Directory and Community Plugins.
+3. Open each package's README.
+4. Check frontend/backend packages and annotations.
+5. Read the compatibility matrix for the current Backstage version.
+6. Check releases, issues, license, and security model.
 
-### Phần C — So sánh và quyết định
+### Part C — Compare and Decide
 
-| Tiêu chí | Kubernetes plugin | Argo CD plugin |
+| Criterion | Kubernetes plugin | Argo CD plugin |
 |---|---|---|
-| Nguồn dữ liệu | Kubernetes API | Argo CD API |
-| Trạng thái chính | Workload/runtime resources | GitOps application sync/health |
-| Mapping | Entity metadata và Kubernetes annotations/labels | Application identifier/annotation theo plugin |
-| Quyền | Kubernetes RBAC/service account | Argo CD account/token và policy |
-| Câu hỏi trả lời | Workload đang chạy thế nào? | Desired state đã sync và healthy chưa? |
+| Data source | Kubernetes API | Argo CD API |
+| Primary status | Workload/runtime resources | GitOps application sync/health |
+| Mapping | Entity metadata and Kubernetes annotations/labels | Application identifier/annotation per plugin |
+| Permissions | Kubernetes RBAC/service account | Argo CD account/token and policy |
+| Question answered | How is the workload running? | Is the desired state synced and healthy? |
 
-Có thể cài cả hai nếu chúng bổ sung thông tin. Không coi chúng là hai nguồn thay thế hoàn toàn cho nhau.
+Both can be installed if they provide complementary information. Do not treat them as complete drop-in replacements for each other.
 
-### Phần D — Thử nghiệm
+### Part D — Test
 
-1. Cài plugin trong branch thử nghiệm.
-2. Cấu hình credential read-only.
-3. Liên kết một Component test với Kubernetes workload và Argo CD application.
-4. Kiểm tra entity card và detail page.
-5. Thử entity thiếu annotation.
-6. Thử provider unavailable và credential hết hạn.
-7. Xác minh user không có quyền không đọc được dữ liệu nhạy cảm.
-8. Kiểm tra link mở đúng cluster/application trong hệ thống nguồn.
+1. Install plugins on a test branch.
+2. Configure read-only credentials.
+3. Link a test Component to a Kubernetes workload and an Argo CD application.
+4. Check the entity card and detail page.
+5. Test an entity missing annotations.
+6. Test provider unavailability and expired credentials.
+7. Verify unauthorized users cannot read sensitive data.
+8. Verify links open the correct cluster/application in the source system.
 
-### Phần E — Quyết định rollout
+### Part E — Rollout Decision
 
-Ghi lại plugin được chọn, lý do, giới hạn, owner, version, permission, credential reference và kế hoạch nâng cấp. Chỉ mở rộng khi dữ liệu hiển thị đúng và team Platform nhận trách nhiệm vận hành integration.
+Document the selected plugins, rationale, limitations, owner, versions, permissions, credential references, and upgrade plan. Expand only after displayed data is verified accurate and the Platform team accepts operational ownership of the integration.
 
-### Tiêu chí hoàn thành
+### Completion Criteria
 
-- Chuyển use case thành yêu cầu cụ thể.
-- Phân biệt core, community, third-party và internal plugin.
-- Biết tìm plugin trong Plugin Directory và Community Plugins.
-- Kiểm tra compatibility matrix và package dependencies.
-- Đánh giá maintenance, license, security và permission.
-- Chọn đúng frontend/backend packages.
-- Cài plugin vào đúng workspace và frontend/backend system.
-- Thử nghiệm trong môi trường riêng trước rollout.
-- Có inventory, owner và upgrade path.
-- Có quyết định rõ ràng khi plugin không còn được duy trì.
+- Translate use cases into concrete requirements.
+- Distinguish core, community, third-party, and internal plugins.
+- Know how to search for plugins in the Plugin Directory and Community Plugins.
+- Check compatibility matrices and package dependencies.
+- Evaluate maintenance, licensing, security, and permissions.
+- Select the right frontend/backend packages.
+- Install plugins into the right workspace and frontend/backend system.
+- Test in an isolated environment before rollout.
+- Maintain inventory, ownership, and an upgrade path.
+- Have clear decisions when a plugin is no longer maintained.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Core plugin khác Community Plugin ở nguồn duy trì như thế nào?
-2. Vì sao plugin xuất hiện trong Plugin Directory chưa đủ để quyết định cài?
-3. Directory đánh dấu plugin Inactive dựa trên dấu hiệu nào?
-4. Community Plugins compatibility matrix giúp kiểm tra điều gì?
-5. Frontend plugin và backend plugin được cài vào workspace nào?
-6. Backend module khác backend plugin ở đâu?
-7. Khi nào feature discovery tự động phát hiện plugin?
-8. Khi nào cần manual installation hoặc compatibility wrapper?
-9. Vì sao peerDependencies và Backstage version quan trọng?
-10. Tại sao license và dependency tree cần được thẩm định?
-11. Vì sao ẩn nút trên frontend không đủ để bảo vệ thao tác ghi?
-12. Cần ghi những gì vào plugin inventory trước khi rollout?
+1. How do Core plugins differ from Community Plugins in terms of maintenance source?
+2. Why is appearing in the Plugin Directory not sufficient to decide to install a plugin?
+3. What indicator does the Directory use to mark a plugin as Inactive?
+4. What does the Community Plugins compatibility matrix help verify?
+5. Which workspaces are frontend plugins and backend plugins installed into?
+6. How does a backend module differ from a backend plugin?
+7. When does feature discovery automatically detect a plugin?
+8. When do you need manual installation or a compatibility wrapper?
+9. Why do peerDependencies and the Backstage version matter?
+10. Why must licenses and the dependency tree be vetted?
+11. Why is hiding buttons on the frontend insufficient to protect write operations?
+12. What should be recorded in the plugin inventory before rollout?
 
-## 15. Tài liệu tham khảo
+## 15. References
 
 - [Backstage Plugin Directory](https://backstage.io/plugins/)
 - [Backstage — Configuring App with Plugins](https://backstage.io/docs/getting-started/configure-app-with-plugins/)
@@ -662,6 +662,4 @@ Ghi lại plugin được chọn, lý do, giới hạn, owner, version, permissi
 - [Community Plugins — Compatibility Documentation](https://github.com/backstage/community-plugins/tree/main/docs/compatibility)
 - [Community Plugins — Contributing Guide](https://github.com/backstage/community-plugins/blob/main/CONTRIBUTING.md)
 
-> **Lưu ý phiên bản:** Plugin Directory, Community Plugins compatibility matrix, package README và peer dependencies được cập nhật độc lập. Hãy kiểm tra lại chúng tại thời điểm cài đặt và pin phiên bản đã thử nghiệm trong lockfile. Các điểm số trong scorecard là gợi ý đánh giá nội bộ. Bài này tập trung vào tìm và lựa chọn plugin; chưa thực hiện vòng Content QA chuyên môn.
-
-
+> **Version Note:** The Plugin Directory, Community Plugins compatibility matrix, package READMEs, and peer dependencies are updated independently. Re-verify them at installation time and pin tested versions in the lockfile. Scorecard numbers are internal evaluation suggestions. This lesson focuses on finding and selecting plugins; a dedicated technical Content QA pass has not yet been performed.

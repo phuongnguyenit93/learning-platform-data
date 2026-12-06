@@ -1,10 +1,10 @@
-# Multicast và sao chép thông điệp đến các queue đăng ký
+# Multicast and replicating messages to subscribed queues
 
-## 1. Multicast trong Artemis thực sự “sao chép” điều gì?
+## 1. What does Multicast in Artemis actually "replicate"?
 
-Trong **Apache ActiveMQ Artemis**, producer gửi message đến một **address**. Address có routing type **MULTICAST** sẽ định tuyến message đó tới **tất cả queue được bind với address theo kiểu MULTICAST và thỏa điều kiện lọc**. Mỗi queue được chọn sẽ có **một bản phân phối logic** của message; consumer trên từng queue xác nhận và xử lý bản phân phối của mình một cách độc lập.
+In **Apache ActiveMQ Artemis**, a producer sends a message to an **address**. An address with routing type **MULTICAST** routes that message to **all queues bound to the address with type MULTICAST that satisfy filter conditions**. Each selected queue receives **one logical delivery copy** of the message; consumers on each queue acknowledge and process their own copy independently.
 
-Xét dịch vụ Đơn hàng phát sự kiện **OrderPaid** đến address **orders.events**:
+Consider the Order service publishing an **OrderPaid** event to address **orders.events**:
 
 ~~~mermaid
 flowchart LR
@@ -17,49 +17,49 @@ flowchart LR
     QA --> U["Audit consumer"]
 ~~~
 
-Ở thời điểm gửi **một** message OrderPaid, nếu cả ba queue đều được bind phù hợp, mỗi queue có một cơ hội xử lý message đó. **Inventory commit** không làm message tự biến mất khỏi **Billing** hoặc **Audit**. Vì vậy multicast tạo một **fan-out theo queue**, khác với việc nhiều consumer cùng tranh việc trên **một queue**.
+At the moment **one** OrderPaid message is sent, if all three queues are properly bound, each queue gets an opportunity to process that message. **Inventory committing** does not make the message disappear from **Billing** or **Audit**. Thus multicast creates **queue-based fan-out**, distinct from multiple consumers competing for work on **a single queue**.
 
-Đặc biệt, từ “sao chép” ở đây là **sao chép trách nhiệm giao nhận**, không bắt buộc broker tạo ba bản byte payload vật lý độc lập trên đĩa. Artemis có thể quản lý phần dữ liệu message và **các queue reference** riêng để tối ưu lưu trữ; chi tiết persistence phụ thuộc phiên bản, kích thước message và cơ chế storage. Điều ứng dụng phải dựa vào là **mỗi queue có trạng thái giao/ACK riêng**, không phải số bản copy vật lý.
+In particular, "replicating" here means **replicating delivery responsibility**, without requiring the broker to create three independent physical payload byte copies on disk. Artemis can manage the shared message body and separate **queue references** to optimize storage; persistence details depend on version, message size, and storage mechanisms. What applications must rely on is that **each queue has its own delivery/ACK state**, not the number of physical copies.
 
-Bài thuộc chương **Định tuyến Artemis** của module **INTEGRATION_MESSAGING_MESSAGE_BROKER_ACTIVEMQ**. Trọng tâm là cách **MULTICAST routing** tạo các bản phân phối đến queue đăng ký, cách cấu hình, kiểm chứng bằng Java/JMS và cách xử lý khi các queue có tiến độ khác nhau.
+This lesson belongs to the **Artemis Routing** chapter of module **INTEGRATION_MESSAGING_MESSAGE_BROKER_ACTIVEMQ**. The focus is how **MULTICAST routing** creates deliveries to subscribed queues, how to configure it, verify it with Java/JMS, and handle differing progress across queues.
 
-## 2. Quy tắc định tuyến: address, routing type, queue binding
+## 2. Routing rules: address, routing type, queue binding
 
-Artemis phân biệt rõ ba đối tượng:
+Artemis clearly distinguishes these entities:
 
-| Đối tượng | Chức năng | Trong ví dụ |
+| Entity | Function | In the example |
 | --- | --- | --- |
-| **Address** | Đích mà producer gửi message đến | **orders.events** |
-| **Routing type** | Quy tắc chọn queue nhận message | **MULTICAST** |
-| **Queue** | Nơi chứa các message reference chờ consumer | **inventory.events**, **billing.paid**, **audit.events** |
-| **Queue binding** | Liên hệ queue với address và routing type | Ba queue được bind vào **orders.events** với kiểu MULTICAST |
-| **Filter** | Điều kiện chọn message cho queue/subscription | **billing.paid** chỉ nhận **eventType = 'OrderPaid'** |
-| **Consumer** | Đọc và ACK message của một queue | Inventory, Billing và Audit chạy độc lập |
+| **Address** | Target where the producer sends messages | **orders.events** |
+| **Routing type** | Rule selecting queues to receive messages | **MULTICAST** |
+| **Queue** | Container holding message references waiting for consumers | **inventory.events**, **billing.paid**, **audit.events** |
+| **Queue binding** | Associates a queue with an address and routing type | Three queues bound to **orders.events** as MULTICAST |
+| **Filter** | Condition selecting messages for a queue/subscription | **billing.paid** only receives **eventType = 'OrderPaid'** |
+| **Consumer** | Reads and ACKs messages from one queue | Inventory, Billing, and Audit run independently |
 
-Một queue thuộc một address, trong khi một address có thể có **nhiều queue**. Với MULTICAST, Artemis kiểm tra các queue phù hợp tại thời điểm route và tạo phân phối cho **từng queue**. Nếu chỉ có **một queue** dưới address, nhiều consumer cùng đọc queue đó vẫn chia nhau công việc; không có một bản phân phối cho từng consumer.
+A queue belongs to one address, while an address can have **multiple queues**. With MULTICAST, Artemis evaluates matching queues at routing time and creates a delivery for **each queue**. If there is only **one queue** under the address, multiple consumers reading that queue still share work; there is no separate copy per consumer.
 
-### Ví dụ cụ thể với hai sự kiện
+### Concrete example with two events
 
-Giả sử address **orders.events** có ba queue:
+Suppose address **orders.events** has three queues:
 
-- **inventory.events**: không filter, nhận mọi event của address.
+- **inventory.events**: no filter, receives every event on the address.
 - **billing.paid**: filter **eventType = 'OrderPaid'**.
-- **audit.events**: không filter, nhận mọi event của address.
+- **audit.events**: no filter, receives every event on the address.
 
-Producer gửi hai message theo thứ tự:
+The producer sends two messages in sequence:
 
-- **M1 — OrderPlaced** với property **eventType = OrderPlaced**.
-- **M2 — OrderPaid** với property **eventType = OrderPaid**.
+- **M1 — OrderPlaced** with property **eventType = OrderPlaced**.
+- **M2 — OrderPaid** with property **eventType = OrderPaid**.
 
-Bảng phân phối mong đợi:
+Expected distribution matrix:
 
-| Queue nhận | M1: OrderPlaced | M2: OrderPaid | Vì sao? |
+| Receiving queue | M1: OrderPlaced | M2: OrderPaid | Why? |
 | --- | --- | --- | --- |
-| **inventory.events** | Có | Có | Queue không có filter, nhận cả hai |
-| **billing.paid** | Không | Có | Filter chỉ khớp OrderPaid |
-| **audit.events** | Có | Có | Queue không có filter, nhận cả hai |
+| **inventory.events** | Yes | Yes | Queue has no filter, receives both |
+| **billing.paid** | No | Yes | Filter only matches OrderPaid |
+| **audit.events** | Yes | Yes | Queue has no filter, receives both |
 
-Như vậy **2 lần producer gửi** có thể tạo **5 bản phân phối logic** trên ba queue. Không nên diễn giải rằng producer đã gọi send 5 lần; broker thực hiện fan-out theo binding và filter.
+Thus **2 producer sends** can produce **5 logical deliveries** across three queues. Do not interpret this as the producer calling send 5 times; the broker performs fan-out according to bindings and filters.
 
 ~~~mermaid
 flowchart TD
@@ -67,33 +67,33 @@ flowchart TD
     M2["M2: OrderPaid"] --> R2{"MULTICAST route"}
     R1 --> I1["inventory.events: M1"]
     R1 --> A1["audit.events: M1"]
-    R1 -. "Filter không khớp" .-> X["billing.paid: không có M1"]
+    R1 -. "Filter mismatch" .-> X["billing.paid: no M1"]
     R2 --> I2["inventory.events: M2"]
     R2 --> B2["billing.paid: M2"]
     R2 --> A2["audit.events: M2"]
 ~~~
 
-**Điều kiện tiên quyết:** queue phải tồn tại hoặc subscription phù hợp phải được tạo **trước thời điểm message được route**. Queue tạo sau không tự nhận lịch sử, trừ khi hệ thống chủ động cung cấp cơ chế replay/retroactive riêng. Một address tồn tại sẵn mà chưa có queue phù hợp không tự giữ mọi message cho các queue xuất hiện trong tương lai.
+**Prerequisite:** the queue must exist or a matching subscription must be created **before the message is routed**. A queue created later does not automatically receive past history unless the system explicitly provides a separate replay/retroactive mechanism. An existing address without matching queues does not automatically retain all messages for future queues.
 
-## 3. So sánh MULTICAST và ANYCAST tại cùng một address
+## 3. Comparing MULTICAST and ANYCAST on the same address
 
-Artemis có hai routing type cốt lõi:
+Artemis has two core routing types:
 
-| Tình huống | MULTICAST | ANYCAST |
+| Scenario | MULTICAST | ANYCAST |
 | --- | --- | --- |
-| Có ba queue phù hợp dưới một address | Message được route đến **cả ba queue** | Message thường được chọn route đến **một queue phù hợp** |
-| Ba consumer cùng đọc **một queue** | Các consumer vẫn cạnh tranh trong queue đó | Các consumer cũng cạnh tranh trong queue đó |
-| Muốn ba dịch vụ độc lập cùng nhận một event | Tạo **ba queue MULTICAST** | ANYCAST đơn thuần không cung cấp fan-out đến cả ba |
-| Muốn ba worker cùng xử lý một hàng tác vụ | Một queue với ba consumers, không cần ba queue | Một queue ANYCAST với ba consumers |
-| Queue A chậm, queue B nhanh | A có backlog/ACK riêng; B có thể xử lý xong trước | Phụ thuộc queue được chọn, không phải bản sao cho mọi queue |
+| Three matching queues under one address | Message is routed to **all three queues** | Message is normally routed to **one matching queue** |
+| Three consumers reading **one queue** | Consumers still compete on that queue | Consumers also compete on that queue |
+| Three independent services must each receive an event | Create **three MULTICAST queues** | Plain ANYCAST does not fan out to all three |
+| Three workers must share one task queue | One queue with three consumers, no need for three queues | One ANYCAST queue with three consumers |
+| Queue A is slow, queue B is fast | A has independent backlog/ACK; B can finish first | Depends on the chosen queue, not a copy for every queue |
 
-Lưu ý **address có thể được cấu hình hỗ trợ cả ANYCAST và MULTICAST**. Khi đó, kết quả phụ thuộc **routing type của message**, giao thức client và cách destination được tạo. Không nên chỉ nhìn tên address rồi khẳng định producer đang fan-out.
+Note that **an address can be configured to support both ANYCAST and MULTICAST**. In that case, the result depends on **the message's routing type**, client protocol, and how the destination is created. Never assume a producer is fanning out solely by looking at the address name.
 
-Với **JMS**, **Topic** thường được ánh xạ đến MULTICAST; **Queue** thường được ánh xạ đến ANYCAST. Khi ứng dụng dùng Artemis Core API, AMQP hoặc các giao thức khác, cần xác định rõ message routing type và binding; một protocol có thể ánh xạ khác JMS. Với bài thực hành này, producer dùng **JMS Topic** tới **orders.events**, còn consumer truy cập trực tiếp từng queue đã bind qua **fully qualified queue name**.
+With **JMS**, a **Topic** is typically mapped to MULTICAST; a **Queue** is typically mapped to ANYCAST. When applications use the Artemis Core API, AMQP, or other protocols, verify the message routing type and bindings explicitly; another protocol may map differently from JMS. In this hands-on lab, the producer uses a **JMS Topic** to **orders.events**, while consumers access each bound queue directly via its **fully qualified queue name**.
 
-## 4. Khai báo address MULTICAST và các queue đăng ký trong broker.xml
+## 4. Declaring a MULTICAST address and subscribed queues in broker.xml
 
-Để kết quả thử nghiệm có thể lặp lại, tạo trước address và các queue trong broker. Đặt phần sau **bên trong phần tử addresses hiện hữu** của **broker.xml** thuộc broker Artemis:
+For repeatable test results, pre-create the address and queues in the broker. Place the following **inside the existing addresses element** of **broker.xml** on the Artemis broker:
 
 ~~~xml
 <address name="orders.events">
@@ -107,51 +107,51 @@ Với **JMS**, **Topic** thường được ánh xạ đến MULTICAST; **Queue*
 </address>
 ~~~
 
-Đây là **đoạn cấu hình**, chưa phải tệp **broker.xml** hoàn chỉnh. Không thêm phần tử **addresses** thứ hai bên ngoài cấu trúc cấu hình hiện tại; phải tích hợp theo schema và quy tắc cấu hình của release Artemis đang sử dụng.
+This is a **configuration snippet**, not a complete **broker.xml** file. Do not add a second **addresses** element outside the existing configuration structure; integrate it per the schema and config rules of your Artemis release.
 
-Các thuộc tính có ý nghĩa:
+Meaning of attributes:
 
-- **address name="orders.events"**: đích publish duy nhất cho producer.
-- **multicast**: route đến mỗi queue MULTICAST thỏa điều kiện.
-- **queue name="..."**: tạo binding của từng nhóm nhận; ba queue có tiến độ ACK riêng.
-- **durable="true"**: queue được cấu hình bền vững. Để message còn qua restart còn cần delivery mode, storage, broker policy và điều kiện lưu trữ phù hợp.
-- **filter** trên **billing.paid**: chỉ các message có property **eventType** bằng chuỗi **OrderPaid** mới được đưa vào queue này.
+- **address name="orders.events"**: single publish target for the producer.
+- **multicast**: routes to each MULTICAST queue meeting conditions.
+- **queue name="..."**: creates each receiving group's binding; the three queues have independent ACK progress.
+- **durable="true"**: the queue is configured as durable. For messages to survive restarts, delivery mode, storage, broker policies, and persistence settings must also match.
+- **filter** on **billing.paid**: only messages whose **eventType** property equals the string **OrderPaid** are placed into this queue.
 
-**Điểm khác biệt rất dễ nhầm:** **filter của queue** quyết định message có được route/enqueue vào queue đó hay không. Một **JMS message selector của consumer** dùng để chọn message mà consumer nhận trong một queue/subscription; việc đặt selector ở consumer không tự xóa các message khác khỏi một queue dùng chung. Với một số API tạo topic subscription, broker có thể hiện thực selector dưới dạng filter của queue subscription. Vì thế khi cần giảm bản phân phối ngay ở khâu routing, hãy chủ động đặt filter vào **queue binding** hoặc tạo đúng subscription selector.
+**An easily confused distinction:** a **queue filter** decides whether a message is routed/enqueued into that queue. A **JMS consumer selector** selects which messages a consumer receives from a queue/subscription; setting a selector on a consumer does not automatically remove non-matching messages from a shared queue. For some APIs creating topic subscriptions, the broker may implement the selector as a filter on the subscription queue. Therefore, when you need to reduce deliveries right at routing time, proactively place the filter on the **queue binding** or create an appropriate subscription selector.
 
-### Không cần ba producer
+### No need for three producers
 
-Producer gửi **một message** đến **orders.events**. Broker lựa chọn các queue tại thời điểm routing. Không triển khai ba lần gọi send lần lượt tới ba queue nếu mục đích là một sự kiện broadcast chuẩn, vì điều đó thêm rủi ro chỉ gửi thành công một phần khi producer lỗi giữa các lần gửi.
+The producer sends **one message** to **orders.events**. The broker selects queues at routing time. Do not implement three sequential send calls to three queues when the goal is a standard event broadcast, as that introduces partial-send risks if the producer fails mid-sequence.
 
-Multicast cũng **không** có nghĩa broker sẽ đảm bảo mọi side effect của ba dịch vụ hoàn thành đồng thời. Sau khi message được route, Inventory, Billing và Audit làm việc độc lập; hệ thống nghiệp vụ phải chấp nhận độ trễ khác nhau hoặc có cơ chế phối hợp nếu cần.
+Multicast also does **not** mean the broker guarantees all side effects of the three services complete simultaneously. Once routed, Inventory, Billing, and Audit work independently; the business system must tolerate differing latencies or add coordination if needed.
 
-### Nếu queue được thêm sau khi đã có message
+### If a queue is added after messages were already sent
 
-Giả sử message **M0** được gửi khi chỉ có **inventory.events**; sau đó quản trị viên thêm **audit.events**. Queue Audit mới sẽ nhận các **message phù hợp tiếp theo**, không mặc nhiên nhận M0. Để Audit xử lý M0, cần nguồn lưu lịch sử (event log/outbox, snapshot, archive hoặc cơ chế replay đã thiết kế trước). Cấu hình một durable queue **sau** khi sự kiện đã được phát không làm xuất hiện bản phân phối của sự kiện quá khứ.
+Suppose message **M0** is sent when only **inventory.events** exists; later an administrator adds **audit.events**. The new Audit queue will receive **subsequent matching messages**, not M0 by default. For Audit to process M0, a historical source (event log/outbox, snapshot, archive, or pre-designed replay mechanism) is required. Configuring a durable queue **after** an event was published does not materialize deliveries for past events.
 
-## 5. Subscription queue tự tạo: JMS Topic khác với queue cấu hình tĩnh
+## 5. Auto-created subscription queues vs. statically configured queues
 
-Trong JMS Topic, **mỗi subscription** có thể tương ứng với một queue phía Artemis. Có hai kiểu lifecycle quan trọng:
+With JMS Topics, **each subscription** typically corresponds to a queue on the Artemis side. There are two key lifecycles:
 
 ### Non-durable subscription
 
-Khi client tạo consumer thông thường trên Topic, Artemis có thể tạo **queue subscription không bền** với tên do broker/client quản lý. Message được route vào queue đó khi subscription đang hoạt động; đóng subscription làm mất quyền nhận các message phát trong thời gian offline. Điều này thích hợp cho UI live, dashboard, thông báo thay đổi trạng thái có thể bỏ lỡ.
+When a client creates a regular consumer on a Topic, Artemis may create a **non-durable subscription queue** named/managed by the broker/client. Messages are routed to that queue while the subscription is active; closing the subscription loses eligibility to receive messages published while offline. This fits live UIs, dashboards, and state-change notifications that can be missed.
 
 ~~~java
 Topic topic = context.createTopic("orders.events");
 JMSConsumer liveConsumer = context.createConsumer(topic);
-// Non-durable subscription thông thường, không tự có offline backlog.
+// Standard non-durable subscription, no offline backlog retained.
 ~~~
 
-Trong mô hình này, **một consumer mới** ở Topic thường là **một subscription khác**, do đó hai consumer ở hai session độc lập có thể nhận cùng event khi cả hai đang subscribe.
+In this model, **a new consumer** on a Topic usually creates **a separate subscription**, so two consumers in two independent sessions can both receive the same event while both are subscribed.
 
 ### Durable subscription
 
-Với một subscription durable được đăng ký đúng và duy trì bởi broker, queue subscription có thể giữ message publish lúc consumer tạm offline. Client nhận lại backlog khi mở đúng subscription identity, theo TTL/retention và policy của broker.
+With a properly registered durable subscription maintained by the broker, the subscription queue can retain messages published while the consumer is temporarily offline. The client receives the backlog when reopening with the exact subscription identity, subject to TTL/retention and broker policies.
 
 ~~~java
-// factory, user, password đã được cấu hình.
-// context.setClientID phải thực hiện trước khi bắt đầu dùng connection.
+// factory, user, password already configured.
+// context.setClientID must be called before using the connection.
 JMSContext context = factory.createContext(
         user, password, JMSContext.AUTO_ACKNOWLEDGE);
 context.setClientID("inventory-service-v1");
@@ -161,13 +161,13 @@ JMSConsumer consumer =
         context.createDurableConsumer(topic, "inventory-orders");
 ~~~
 
-Đoạn này chỉ minh họa **đăng ký durable**; code thực tế cần đóng consumer/context, xử lý lỗi và quản lý đúng clientID/subscriptionName. Durable subscription không chia sẻ phải tuân thủ quy tắc định danh và kết nối đồng thời của JMS/provider; khi cần nhiều consumer trên **cùng một subscription**, sử dụng khả năng shared durable subscription nếu broker/client hỗ trợ và thiết kế phù hợp.
+This snippet only illustrates **durable registration**; real code must close consumers/contexts, handle errors, and properly manage clientID/subscriptionName. Non-shared durable subscriptions must obey JMS/provider identity and concurrent connection rules; when multiple consumers are needed on **the same subscription**, use shared durable subscriptions if supported by the broker/client and appropriate for the design.
 
-**Quan trọng:** Ba queue cấu hình tĩnh ở mục 4 là **ba queue bền vững gắn với MULTICAST address**, không phải ba JMS durable subscriptions tự động sinh từ đoạn **createDurableConsumer** này. Nếu chạy đồng thời code tạo durable subscriber mới và ba queue tĩnh, sẽ xuất hiện **thêm một queue subscription** và **thêm một bản phân phối** cho nó nếu đủ điều kiện. Tránh cấu hình trùng listener khiến bạn tưởng broker “nhân đôi message ngoài dự kiến”.
+**Important:** The three statically configured queues in Section 4 are **three durable queues attached to the MULTICAST address**, not three JMS durable subscriptions auto-generated by this **createDurableConsumer** snippet. If you simultaneously run code creating a new durable subscriber alongside the three static queues, **one additional subscription queue** and **one extra delivery** will be created for it when eligible. Avoid duplicate listener setups that make you think the broker is "unexpectedly duplicating messages".
 
-### Một queue có nhiều consumer không phải multicast đến từng consumer
+### One queue with multiple consumers is not multicast to each consumer
 
-Giả sử **inventory.events** có ba replica Inventory:
+Suppose **inventory.events** has three Inventory replicas:
 
 ~~~mermaid
 flowchart LR
@@ -179,17 +179,17 @@ flowchart LR
     QA --> AU["Audit"]
 ~~~
 
-Artemis route một bản phân phối tới **inventory.events**. Trong queue đó, các replica **Inventory-1/2/3** là **competing consumers**: thông thường một message chỉ được giao cho **một** instance tại một thời điểm, và có thể được giao lại nếu instance không ACK. **Audit** là queue khác nên nhận bản phân phối riêng. Để mỗi replica Inventory đều nhận event, cần mỗi replica có subscription queue độc lập, nhưng đó thường không phải mong muốn với service scale ngang.
+Artemis routes one delivery to **inventory.events**. Inside that queue, replicas **Inventory-1/2/3** are **competing consumers**: normally each message is delivered to **one** instance at a time, and may be redelivered if the instance fails to ACK. **Audit** is a different queue so it receives its own delivery. For every Inventory replica to receive every event, each replica would need an independent subscription queue, which is usually undesirable for horizontally scaled services.
 
-## 6. Truy cập queue cụ thể bằng FQQN
+## 6. Accessing a specific queue via FQQN
 
-**Fully Qualified Queue Name (FQQN)** của Artemis có dạng:
+Artemis's **Fully Qualified Queue Name (FQQN)** has the form:
 
 ~~~text
 <address>::<queue>
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~text
 orders.events::inventory.events
@@ -197,32 +197,32 @@ orders.events::billing.paid
 orders.events::audit.events
 ~~~
 
-FQQN giúp client chỉ định rõ queue nào trong nhiều queue cùng address. Đây là cách thuận tiện để kiểm chứng fan-out đã cấu hình sẵn bằng API JMS:
+FQQN lets a client specify which queue among multiple queues under one address it wants. This is a convenient way to verify preconfigured fan-out using the JMS API:
 
 ~~~java
-Topic destination = context.createTopic("orders.events"); // Publish tới address.
+Topic destination = context.createTopic("orders.events"); // Publish to address.
 Queue inventory = context.createQueue(
-        "orders.events::inventory.events");                // Consume đúng queue.
+        "orders.events::inventory.events");                // Consume exact queue.
 Queue billing = context.createQueue(
         "orders.events::billing.paid");
 ~~~
 
-FQQN **không phải tên topic thứ hai** và cũng không ngụ ý tự tạo ba queue. Các queue đã được định nghĩa trong **broker.xml**; client sử dụng FQQN để truy cập. Một số protocol hoặc phiên bản client có quy tắc destination khác nhau; phải kiểm tra FQQN của đúng Artemis client khi chuyển sang Core/AMQP hoặc thư viện khác.
+FQQN **is not a second topic name** and does not imply auto-creating three queues. The queues are already defined in **broker.xml**; the client uses FQQN to access them. Different protocols or client versions have different destination rules; verify FQQN support on the exact Artemis client when switching to Core/AMQP or another library.
 
-Nếu đổi sang **createQueue("orders.events")** không kèm FQQN, client có thể tương tác với queue cùng tên address hoặc kích hoạt auto-create/ANYCAST theo cấu hình. Đây là một lỗi khá phổ biến khi một ứng dụng mong multicast nhưng lại đọc queue khác queue subscription dự định.
+If you switch to **createQueue("orders.events")** without FQQN, the client may interact with a queue sharing the address name or trigger auto-create/ANYCAST depending on config. This is a common mistake when an application expects multicast yet reads a queue other than the intended subscription queue.
 
-## 7. Thực hành Java JMS: hai sự kiện, ba queue, năm bản phân phối
+## 7. Java JMS hands-on: two events, three queues, five deliveries
 
-Đoạn demo sau kiểm chứng đúng ma trận ở mục 2 trên Artemis, dùng **Jakarta Messaging** và JMS transaction.
+The following demo verifies the exact matrix in Section 2 on Artemis, using **Jakarta Messaging** and JMS transactions.
 
-### Chuẩn bị môi trường
+### Environment setup
 
-- Khởi động một broker **Apache ActiveMQ Artemis** và áp dụng cấu hình MULTICAST address cùng ba queue ở mục 4.
-- Client kết nối tới **tcp://127.0.0.1:61616** hoặc cổng host mà bạn đã publish. Nếu chạy hai broker Classic/Artemis đồng thời và Artemis được map tới **61617**, đặt **BROKER_URL=tcp://127.0.0.1:61617**.
-- Cung cấp **BROKER_USER**, **BROKER_PASSWORD** và quyền **send** trên address, **consume** trên ba queue. Broker không được tự chuyển message vào ANYCAST do destination cấu hình sai.
-- Dùng JDK 17+, Maven và dependency **org.apache.activemq:artemis-jakarta-client** phù hợp broker. Không trộn namespace **jakarta.jms** và **javax.jms** trong cùng code demo này.
+- Start an **Apache ActiveMQ Artemis** broker and apply the MULTICAST address and three-queue configuration from Section 4.
+- Connect the client to **tcp://127.0.0.1:61616** or the host port you published. If running Classic and Artemis brokers simultaneously and Artemis is mapped to **61617**, set **BROKER_URL=tcp://127.0.0.1:61617**.
+- Provide **BROKER_USER**, **BROKER_PASSWORD**, plus **send** permission on the address and **consume** permission on the three queues. The broker must not route messages into ANYCAST due to misconfigured destinations.
+- Use JDK 17+, Maven, and **org.apache.activemq:artemis-jakarta-client** compatible with the broker. Do not mix **jakarta.jms** and **javax.jms** namespaces in this demo code.
 
-Ví dụ **pom.xml** độc lập:
+Standalone **pom.xml** example:
 
 ~~~xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -261,9 +261,9 @@ Ví dụ **pom.xml** độc lập:
 </project>
 ~~~
 
-Phiên bản Maven dependency trên là **một phiên bản tham chiếu** phục vụ minh họa; trong môi trường triển khai hãy pin client artifact tương thích phiên bản broker và xác minh support matrix chính thức. Code không yêu cầu thư viện JSON: payload dùng **TextMessage** đơn giản, còn routing dựa vào JMS properties.
+The Maven dependency version above is **a reference version** for illustration; in deployment environments pin a client artifact compatible with your broker version and verify the official support matrix. The code requires no JSON library: payloads use plain **TextMessage**, while routing relies on JMS properties.
 
-Tạo **src/main/java/ArtemisMulticastProbe.java**:
+Create **src/main/java/ArtemisMulticastProbe.java**:
 
 ~~~java
 import jakarta.jms.DeliveryMode;
@@ -293,7 +293,7 @@ public final class ArtemisMulticastProbe {
         ActiveMQConnectionFactory factory =
                 new ActiveMQConnectionFactory(url);
 
-        // Mỗi queue được tiêu thụ bằng một JMS transaction/session riêng.
+        // Each queue is consumed with its own JMS transaction/session.
         try (JMSContext producer = factory.createContext(
                         user, password, JMSContext.SESSION_TRANSACTED);
              JMSContext inventory = factory.createContext(
@@ -305,8 +305,8 @@ public final class ArtemisMulticastProbe {
 
             Topic topic = producer.createTopic("orders.events");
 
-            // Send trước khi tạo consumer: các queue durable đã tồn tại
-            // trong broker.xml, nên chúng vẫn có thể tích lũy message.
+            // Send before creating consumers: durable queues already exist
+            // in broker.xml, so they can still accumulate messages.
             send(producer, topic, runId, "evt-placed", "OrderPlaced");
             send(producer, topic, runId, "evt-paid", "OrderPaid");
             producer.commit();
@@ -325,13 +325,13 @@ public final class ArtemisMulticastProbe {
             JMSConsumer auditConsumer =
                     audit.createConsumer(auditQueue, selector);
 
-            // Inventory nhận đủ M1 và M2.
+            // Inventory receives both M1 and M2.
             expect(inventory, invConsumer, "OrderPlaced", "evt-placed",
                     "inventory.events");
             expect(inventory, invConsumer, "OrderPaid", "evt-paid",
                     "inventory.events");
 
-            // Billing chỉ nhận M2 do filter trên queue.
+            // Billing only receives M2 due to the queue filter.
             expect(billing, billConsumer, "OrderPaid", "evt-paid",
                     "billing.paid");
             if (billConsumer.receive(1500) != null) {
@@ -340,7 +340,7 @@ public final class ArtemisMulticastProbe {
                         "billing.paid unexpectedly received extra message");
             }
 
-            // Audit nhận đủ M1 và M2, độc lập với commit của Inventory.
+            // Audit receives both M1 and M2, independent of Inventory's commit.
             expect(audit, auditConsumer, "OrderPlaced", "evt-placed",
                     "audit.events");
             expect(audit, auditConsumer, "OrderPaid", "evt-paid",
@@ -386,7 +386,7 @@ public final class ArtemisMulticastProbe {
                         + actualType + "/" + actualId);
             }
 
-            // Ứng dụng thực phải commit side effect bền vững trước bước này.
+            // Real applications must commit durable side effects before this step.
             tx.commit();
             System.out.println("ACK " + queueName + " <- "
                     + actualType + "/" + actualId);
@@ -398,9 +398,9 @@ public final class ArtemisMulticastProbe {
 }
 ~~~
 
-Trong ví dụ này, **producer.commit()** xác nhận hai lần send trong cùng JMS transaction. Từng **expect()** xác nhận message trên **session của queue tương ứng**; commit của Inventory không làm Audit tự ACK. **billing.paid** không nhận OrderPlaced ngay từ giai đoạn route vì queue filter. Selector **labRun** trên consumer chỉ phục vụ cách ly những lần chạy lab khác nhau.
+In this example, **producer.commit()** confirms both sends in the same JMS transaction. Each **expect()** acknowledges the message on **its queue's corresponding session**; Inventory's commit does not automatically ACK for Audit. **billing.paid** never receives OrderPlaced at routing time because of the queue filter. Selector **labRun** on the consumers serves solely to isolate separate lab runs.
 
-Chạy trong PowerShell tại thư mục Maven chứa ví dụ:
+Run in PowerShell inside the Maven directory containing the example:
 
 ~~~powershell
 $env:BROKER_URL = "tcp://127.0.0.1:61616"
@@ -410,9 +410,9 @@ $env:BROKER_PASSWORD = "your-artemis-password"
 mvn -q compile exec:java "-Dexec.mainClass=ArtemisMulticastProbe"
 ~~~
 
-Nếu broker Artemis được publish trên cổng **61617** thì sửa **BROKER_URL** tương ứng; ứng dụng chạy trong cùng Compose network dùng hostname service và cổng nội bộ của broker thay vì localhost của host. Mật khẩu ở đoạn mẫu là placeholder, cần thay bằng credential thực.
+If the Artemis broker is published on port **61617**, update **BROKER_URL** accordingly; applications running inside the same Compose network use the service hostname and internal broker port instead of the host's localhost. The passwords in the snippet are placeholders and must be replaced with real credentials.
 
-### Kết quả mong đợi
+### Expected output
 
 ~~~text
 SENT OrderPlaced eventId=evt-placed
@@ -425,13 +425,13 @@ ACK audit.events <- OrderPaid/evt-paid
 PASS multicast fan-out runId=...
 ~~~
 
-Trong lab chỉ có một producer tuần tự, các message cùng priority, không có lỗi và mỗi queue một consumer; thứ tự mong đợi trên từng queue ổn định. Ở hệ thống thực có nhiều producer, priority, rollback, redelivery, failover hoặc nhiều consumer, không nên suy ra có một **thứ tự xử lý tổng thể duy nhất** giữa các queue.
+In the lab there is a single sequential producer, messages share the same priority, there are no errors, and each queue has one consumer; expected ordering on each queue is stable. In real systems with multiple producers, priorities, rollbacks, redeliveries, failovers, or multiple consumers, do not assume a single **global processing order** across queues.
 
-**Lưu ý khi chạy lại:** các queue **durable** có thể chứa message từ lần lab trước. Mẫu dùng consumer selector **labRun** nên chỉ đọc đúng lượt hiện tại; các message cũ không bị selector tự xóa khỏi queue. Hãy dùng queue/instance thử nghiệm riêng và quản trị backlog cũ một cách có chủ đích, tránh dùng lệnh purge trên queue production.
+**Note on re-running:** **durable** queues can retain messages from prior lab runs. The sample uses consumer selector **labRun** so it reads only the current run; old messages are not automatically deleted from the queue by the selector. Use dedicated test queues/instances and manage old backlogs deliberately—avoid running purge commands on production queues.
 
-## 8. ACK và rollback có phạm vi của từng queue
+## 8. ACK and rollback are scoped per queue
 
-Sau khi multicast, mỗi queue có trạng thái giao nhận riêng. Không tồn tại một ACK toàn cục với nghĩa “mọi subscriber đều xong”.
+After multicast, each queue maintains its own delivery state. There is no global ACK meaning "all subscribers are done".
 
 ~~~mermaid
 sequenceDiagram
@@ -444,46 +444,46 @@ sequenceDiagram
     participant CA as Audit consumer
 
     P->>A: Publish OrderPaid
-    A->>QI: Tạo phân phối cho Inventory
-    A->>QA: Tạo phân phối cho Audit
+    A->>QI: Create delivery for Inventory
+    A->>QA: Create delivery for Audit
     QI->>CI: Dispatch
     QA->>CA: Dispatch
-    CI->>CI: Commit nghiệp vụ
+    CI->>CI: Business commit
     CI-->>QI: JMS ACK / commit
-    Note over QA: Audit vẫn chưa ACK
-    CA->>CA: Lỗi nghiệp vụ
+    Note over QA: Audit has not ACKed yet
+    CA->>CA: Business error
     CA-->>QA: rollback
-    QA->>CA: Redelivery theo policy
-    CA-->>QA: ACK khi xử lý lại thành công
+    QA->>CA: Redelivery per policy
+    CA-->>QA: ACK when retry succeeds
 ~~~
 
-| Trường hợp | Inventory queue | Audit queue |
+| Scenario | Inventory queue | Audit queue |
 | --- | --- | --- |
-| Inventory ACK, Audit chưa nhận | Không còn bản chưa ACK của Inventory | Message vẫn chờ Audit |
-| Inventory ACK, Audit rollback | Không redeliver cho Inventory chỉ vì Audit lỗi | Audit có thể được redeliver |
-| Inventory consumer offline, Audit online | Queue Inventory durable có thể tích lũy backlog | Audit vẫn có thể xử lý |
-| Inventory queue bị xóa | Không còn backlog thuộc queue đó sau khi xóa | Audit queue không bị xóa theo mặc định |
-| Broker gặp giới hạn tài nguyên chung | Backlog/flow control có thể ảnh hưởng producer hoặc cả address | Độc lập ACK không đồng nghĩa hoàn toàn độc lập tài nguyên |
+| Inventory ACKs, Audit has not received yet | No unACKed copy left for Inventory | Message still waiting for Audit |
+| Inventory ACKs, Audit rolls back | Not redelivered to Inventory just because Audit failed | Audit can be redelivered |
+| Inventory consumer offline, Audit online | Durable Inventory queue can accumulate backlog | Audit can still process |
+| Inventory queue is deleted | No backlog left on that queue after deletion | Audit queue is not deleted by default |
+| Broker hits shared resource limits | Backlog/flow control can affect producers or the entire address | ACK independence does not mean complete resource independence |
 
-**Phạm vi transaction:** JMS transaction trên một session gom các send/receive thuộc session đó. Nó không tạo distributed transaction giữa database của Inventory và database của Audit. Nếu một subscriber đã commit database nhưng mất kết nối trước JMS commit, message có thể được giao lại **trong queue đó**. Consumer phải dùng **idempotency key** như eventId ổn định để tránh side effect lặp.
+**Transaction scope:** A JMS transaction on one session groups sends/receives belonging to that session. It does not create a distributed transaction across Inventory's database and Audit's database. If a subscriber commits its database yet loses connection before JMS commit, the message may be redelivered **within that queue**. Consumers must use an **idempotency key** such as a stable eventId to prevent duplicate side effects.
 
-### Tại sao cần quan sát từng queue?
+### Why observe each queue individually?
 
-Ví dụ một message được route tới ba queue; hai queue đã ACK, một queue tồn đọng. Số lượng pending của address không thể được diễn giải như số “sự kiện chưa xử lý trên toàn hệ thống” nếu không biết cách metric cộng các queue reference. Để xác định nhóm nhận bị kẹt, xem ít nhất:
+Suppose one message is routed to three queues; two queues have ACKed, and one queue has backlog. An address-level pending count cannot be interpreted as "unprocessed system-wide events" without knowing how metrics sum queue references. To identify a stuck receiving group, inspect at least:
 
-- **Message count / pending** của từng queue.
-- **Delivering/in-flight** và consumer count theo queue.
-- **Oldest message age** hoặc độ trễ backlog.
-- Redelivery, expired, DLQ và lỗi xử lý của từng nhóm.
-- Journal/paging và giới hạn tài nguyên ở cấp address/broker.
+- **Message count / pending** per queue.
+- **Delivering/in-flight** and consumer count per queue.
+- **Oldest message age** or backlog lag.
+- Redelivery, expired, DLQ, and processing errors per group.
+- Journal/paging and resource limits at the address/broker level.
 
-Một subscriber chậm **không khiến ACK của subscriber khác bị hoàn tác**. Nhưng vì các queue cùng chia tài nguyên broker, backlog quá lớn của một queue vẫn có thể làm tăng memory/disk pressure hoặc kích hoạt flow control đối với producer.
+One slow subscriber **does not undo another subscriber's ACK**. However, because queues share broker resources, an excessive backlog in one queue can still increase memory/disk pressure or trigger flow control on producers.
 
-## 9. Phân phối có filter: route-time và receive-time
+## 9. Filtered distribution: route-time vs. receive-time
 
-Filter thường được áp dụng ở hai tầng có mục đích khác nhau:
+Filters are commonly applied at two layers with distinct purposes:
 
-**Queue filter tại binding**:
+**Queue filter at binding**:
 
 ~~~xml
 <queue name="billing.paid" durable="true">
@@ -491,7 +491,7 @@ Filter thường được áp dụng ở hai tầng có mục đích khác nhau:
 </queue>
 ~~~
 
-Khi OrderPlaced được publish, **billing.paid không có bản phân phối** của message này. Điều đó giúp tránh tích lũy message không liên quan trong queue Billing.
+When OrderPlaced is published, **billing.paid receives no delivery** of that message. This avoids accumulating irrelevant messages in the Billing queue.
 
 **JMS consumer selector**:
 
@@ -500,61 +500,61 @@ JMSConsumer consumer =
         context.createConsumer(queue, "region = 'VN'");
 ~~~
 
-Selector này giới hạn những message consumer nhận trên queue được chọn. Message không khớp selector **không mặc nhiên bị xóa khỏi queue**; một consumer khác có thể nhận message đó tùy thuộc selector và policy. Nếu chỉ có một consumer với selector quá hẹp, queue có thể tích lũy thông điệp không ai nhận.
+This selector restricts which messages a consumer receives from the selected queue. Non-matching messages **are not automatically deleted from the queue**; another consumer may receive them depending on its selector and policies. If there is only one consumer with an overly narrow selector, the queue can accumulate unconsumed messages.
 
-Nếu ứng dụng muốn **hai nhóm xử lý độc lập cùng lọc theo điều kiện khác nhau**, hãy tạo **hai queue MULTICAST độc lập với filter tương ứng** để tách quyền sở hữu backlog và hành vi ACK. Không tạo một queue rồi đặt hai selectors khác nhau trên hai consumer và kỳ vọng cả hai cùng nhận message phù hợp; trong một queue chúng vẫn cạnh tranh tiêu thụ.
+If an application wants **two independent processing groups filtering on different conditions**, create **two independent MULTICAST queues with respective filters** to separate backlog ownership and ACK behavior. Do not create one queue and attach two different selectors to two consumers expecting both to receive matching messages; within a single queue they still compete for consumption.
 
-Ví dụ phân nhánh:
+Branching example:
 
 ~~~text
 orders.events (MULTICAST)
   ├─ billing.paid      filter: eventType = 'OrderPaid'
   ├─ shipping.created  filter: eventType = 'OrderPlaced'
-  └─ audit.events      không filter
+  └─ audit.events      no filter
 ~~~
 
-Những message có property **eventType** thiếu/sai kiểu có thể không khớp filter; cần schema và kiểu property nhất quán khi producer gửi. Ví dụ **OrderPaid** trong payload JSON nhưng **không có JMS property eventType** sẽ không tự động khớp queue filter: Artemis lọc theo message properties/headers, không tự đọc trường JSON theo quy tắc filter này.
+Messages with a missing or mistyped **eventType** property may fail to match the filter; schema and property types must stay consistent when the producer sends. For instance, having **OrderPaid** in the JSON payload **without a JMS eventType property** will not automatically match the queue filter: Artemis filters on message properties/headers, not by parsing JSON fields under this filter rule.
 
-## 10. Kết hợp MULTICAST với subscriptions động và vòng đời offline
+## 10. Combining MULTICAST with dynamic subscriptions and offline lifecycles
 
-Một địa chỉ MULTICAST có thể đồng thời có **queue tĩnh** và **queue subscription do JMS client tạo**, miễn chính sách broker cho phép.
+A MULTICAST address can simultaneously hold **static queues** and **subscription queues created by JMS clients**, provided broker policy allows it.
 
-| Đường nhận | Khi consumer tạm ngoại tuyến | Điều kiện để vẫn có backlog |
+| Receiving path | When consumer goes temporarily offline | Condition to retain backlog |
 | --- | --- | --- |
-| Queue tĩnh **durable=true** | Queue vẫn tồn tại | Queue không bị xóa; message phù hợp, độ bền/storage và policy đáp ứng |
-| JMS **durable subscription** | Broker duy trì subscription | Subscription đã được đăng ký, identity giữ ổn định, quota/TTL cho phép |
-| JMS **non-durable subscription** | Subscription kết thúc khi consumer đóng/ngắt theo lifecycle | Không có bảo đảm nhận lại message publish lúc subscription không hoạt động |
-| Queue tĩnh không bền hoặc auto-delete | Có thể bị xóa theo policy | Không được dựa vào queue còn tồn tại sau restart/offline |
+| Static queue **durable=true** | Queue continues to exist | Queue is not deleted; message matches, durability/storage and policy satisfied |
+| JMS **durable subscription** | Broker maintains subscription | Subscription was already registered, identity stays stable, quota/TTL allow |
+| JMS **non-durable subscription** | Subscription ends when consumer closes/disconnects per lifecycle | No guarantee of receiving messages published while subscription was inactive |
+| Non-durable or auto-delete static queue | May be deleted per policy | Cannot rely on queue surviving restart/offline period |
 
-Điểm quyết định việc fan-out ở lúc publish là: **queue/subscription có tồn tại và được bind phù hợp hay không**. Một durable queue tạo trước sẽ nhận phân phối dù consumer không kết nối; khi consumer sau này mở lại, nó có thể nhận backlog. Một non-durable subscription vừa đóng không tiếp tục nhận message mới chỉ vì topic/address còn tồn tại.
+What decides fan-out at publish time is: **whether the queue/subscription exists and is properly bound**. A pre-created durable queue receives deliveries even while consumers are disconnected; when the consumer later reconnects, it can drain the backlog. A closed non-durable subscription does not keep receiving new messages just because the topic/address still exists.
 
-**Phân biệt “queue durable” với “message persistent”:** Queue bền vững là về **lifecycle của queue**. **DeliveryMode.PERSISTENT** là yêu cầu độ bền của message theo hợp đồng JMS và cấu hình broker. Để khôi phục backlog qua restart, cần thiết kế cả queue, message, storage và chính sách hạn lưu phù hợp. Trong mọi trường hợp, PERSISTENT không tự sinh một subscription mới cho một client chưa đăng ký.
+**Distinguishing "durable queue" from "persistent message":** A durable queue pertains to **queue lifecycle**. **DeliveryMode.PERSISTENT** is the message durability requirement under the JMS contract and broker settings. To recover backlog across restarts, queue, message, storage, and retention policies must all be designed appropriately. In any case, PERSISTENT does not automatically create a new subscription for an unregistered client.
 
-### Kiểm tra qua restart
+### Testing across restarts
 
-Một phép thử tốt:
+A good test:
 
-1. Tạo address cùng ba **durable queues** như mục 4.
-2. Publish một message persistent có **eventId** riêng.
-3. **Không chạy consumer** trên **audit.events**; cho Inventory và Billing xử lý phần của họ.
-4. Restart broker **mà vẫn giữ đúng journal/storage**, không xóa volume dữ liệu.
-5. Mở consumer **audit.events** và nhận lại message còn chờ.
+1. Create the address with three **durable queues** as in Section 4.
+2. Publish one persistent message with a unique **eventId**.
+3. **Do not run a consumer** on **audit.events**; let Inventory and Billing process their parts.
+4. Restart the broker **while preserving the journal/storage**, without deleting data volumes.
+5. Start the **audit.events** consumer and receive the waiting message.
 
-Kết quả dự kiến: Audit có thể nhận backlog bền vững của chính queue Audit. Thử nghiệm này không chứng minh replay cho một **non-durable subscriber được tạo sau khi publish** — đó là hai cơ chế khác nhau.
+Expected result: Audit can retrieve its own queue's durable backlog. This test does not prove replay for a **non-durable subscriber created after publish** — those are two different mechanisms.
 
-## 11. Bảo mật và quản trị queue MULTICAST
+## 11. Security and governance of MULTICAST queues
 
-Khi nhiều ứng dụng dùng chung **orders.events**, cần kiểm soát **ai được publish** và **ai được consume từng queue**. Có user đăng nhập thành công không có nghĩa được quyền gửi/nhận mọi destination.
+When multiple applications share **orders.events**, you must control **who may publish** and **who may consume each queue**. Successfully authenticating a user does not mean they are authorized to send/receive on every destination.
 
-Quyền có thể liên quan tới:
+Permissions may involve:
 
-- **send** trên address cho producer.
-- **consume** trên queue/subscription của từng dịch vụ.
-- **browse** để giám sát mà không tiêu thụ.
-- **createDurableQueue**, **createNonDurableQueue**, **deleteDurableQueue**, **deleteNonDurableQueue** cho subscriber động nếu cho phép.
-- **manage** cho quản trị viên, hạn chế cấp cho ứng dụng thông thường.
+- **send** on the address for producers.
+- **consume** on each service's queue/subscription.
+- **browse** for monitoring without consuming.
+- **createDurableQueue**, **createNonDurableQueue**, **deleteDurableQueue**, **deleteNonDurableQueue** for dynamic subscribers if allowed.
+- **manage** for administrators, restricted from regular applications.
 
-Ví dụ minh họa **security-setting** theo address, đặt bên trong phần security-settings của broker với các **role đã được tạo**:
+Illustrative **security-setting** example by address, placed inside the broker's security-settings section using **existing roles**:
 
 ~~~xml
 <security-setting match="orders.events">
@@ -564,80 +564,80 @@ Ví dụ minh họa **security-setting** theo address, đặt bên trong phần 
 </security-setting>
 ~~~
 
-Đây chỉ là mô hình quyền tối thiểu theo address; **chưa cô lập** Inventory khỏi Billing nếu cả hai cùng có role **orders_consumers**. Muốn tách quyền ở cấp queue, cần thiết kế chính sách áp dụng cho **FQQN** hoặc cơ chế phân quyền tương ứng trên release Artemis triển khai, rồi kiểm thử bằng từng user. Không dán đè một cấu hình security rộng hơn hoặc mặc định broker khi chưa đánh giá đầy đủ tác động.
+This is only a minimal address-level permission model; it **does not isolate** Inventory from Billing if both hold the **orders_consumers** role. To isolate permissions at the queue level, design policies targeting **FQQN** or the corresponding authorization mechanism in your deployed Artemis release, then test with each user. Never paste over a broader security configuration or broker defaults without fully assessing the impact.
 
-### Rủi ro tự tạo queue tràn lan
+### Risk of uncontrolled queue auto-creation
 
-Nếu producer hoặc client tùy ý tạo durable subscriptions/queues, một MULTICAST address có thể xuất hiện rất nhiều queue có backlog không ai xử lý. Mỗi queue phù hợp làm tăng số bản phân phối logic cần quản lý. Giới hạn quyền create queue, dùng tên subscription rõ chủ sở hữu, theo dõi queue không có consumer kéo dài và thiết lập quy trình xóa queue an toàn.
+If producers or clients arbitrarily create durable subscriptions/queues, a MULTICAST address can accumulate many queues with unattended backlogs. Each matching queue increases the number of logical deliveries to manage. Restrict queue creation permissions, use clear owner-based subscription names, monitor queues with prolonged zero-consumer states, and establish safe queue deletion procedures.
 
-Không xóa queue đang còn message nghiệp vụ mà chưa có chính sách chuyển giao/replay. Cũng không dùng **auto-delete-queues** thiếu kiểm soát để “dọn” mọi queue khi service tạm offline, vì có thể làm mất backlog mà durable subscriber cần giữ.
+Never delete a queue still holding business messages without a handoff or replay policy. Likewise, do not use **auto-delete-queues** indiscriminately to "clean up" queues when a service goes temporarily offline, as doing so can destroy backlog that durable subscribers need to preserve.
 
-## 12. Các lỗi thường gặp khi kiểm chứng multicast
+## 12. Common pitfalls when verifying multicast
 
-| Triệu chứng | Nguyên nhân có khả năng | Cách kiểm tra |
+| Symptom | Likely cause | How to check |
 | --- | --- | --- |
-| Publish thành công nhưng chỉ một dịch vụ nhận | Có một queue/ANYCAST hoặc hai consumer cùng queue tranh nhau message | Kiểm tra address, routing type và tên queue mà từng client consume |
-| Consumer dùng đúng address nhưng không thấy message | Đọc queue sai hoặc không dùng FQQN | Kiểm tra **orders.events::queueName** |
-| **billing.paid** không nhận OrderPaid | Producer thiếu JMS property **eventType**, sai kiểu/chữ hoa hoặc filter không khớp | Đọc message properties và queue filter thực tế |
-| **billing.paid** nhận cả OrderPlaced | Filter chưa được áp dụng trên queue đang dùng, hoặc queue tồn tại từ config cũ | Kiểm tra binding/filter của queue trong broker, không chỉ file cấu hình nguồn |
-| Một queue đã ACK, queue kia còn backlog | Hành vi MULTICAST độc lập bình thường | Quan sát message count và consumer của từng queue |
-| Queue mới không nhận các event cũ | Queue được tạo sau thời điểm publish | Dùng event replay/outbox nếu cần dữ liệu lịch sử |
-| Backlog còn sau consumer restart | Queue durable vẫn tồn tại và message chưa ACK | Đúng kỳ vọng; kiểm tra TTL, journal và consumer state |
-| Backlog biến mất khi consumer đóng | Có thể đang dùng non-durable subscription/auto-delete queue | Xác định lifecycle của subscription queue |
-| Message phát lặp sau rollback | At-least-once delivery; transaction chưa ACK | Kiểm tra redelivery, idempotency và retry policy |
-| Publish bị chậm hoặc bị chặn khi một queue ngừng xử lý | Storage/paging/address limits hoặc flow control ảnh hưởng chung | Quan sát queue size, journal, disk, address policy và producer latency |
-| Một consumer nhận message của “lần test cũ” | Queue durable vẫn giữ backlog từ lần trước | Dùng selector **labRun** hoặc reset **queue test** có chủ đích |
+| Publish succeeds yet only one service receives | Only one queue/ANYCAST exists, or two consumers on the same queue compete for messages | Inspect address, routing type, and the queue name each client consumes |
+| Consumer uses the right address yet sees no messages | Reading the wrong queue or missing FQQN | Check **orders.events::queueName** |
+| **billing.paid** does not receive OrderPaid | Producer missing **eventType** JMS property, wrong type/case, or filter mismatch | Inspect message properties and actual queue filter |
+| **billing.paid** also receives OrderPlaced | Filter not applied to the active queue, or queue persisted from old config | Inspect queue binding/filter in the broker, not just source config files |
+| One queue ACKed, the other still has backlog | Normal independent MULTICAST behavior | Check message count and consumers of each queue |
+| New queue does not receive old events | Queue was created after publish time | Use event replay/outbox if historical data is needed |
+| Backlog remains after consumer restart | Durable queue still exists and messages were unACKed | Expected; check TTL, journal, and consumer state |
+| Backlog disappears when consumer closes | May be using non-durable subscription or auto-delete queue | Identify the subscription queue's lifecycle |
+| Message redelivered after rollback | At-least-once delivery; transaction was not ACKed | Check redelivery, idempotency, and retry policy |
+| Publish slows down or blocks when one queue stops processing | Storage/paging/address limits or shared flow control | Monitor queue size, journal, disk, address policy, and producer latency |
+| Consumer receives messages from an "old test run" | Durable queue still holds backlog from earlier runs | Use **labRun** selector or deliberately reset the **test queue** |
 
-### Chẩn đoán theo đúng trật tự routing
+### Diagnosing in the exact routing order
 
-Khi thấy “producer đã gửi nhưng Billing không nhận”, kiểm tra từ trên xuống:
+When seeing "producer sent but Billing didn't receive", check top-down:
 
-1. Producer gửi đến **đúng address** chưa? Destination thực tế là **JMS Topic** hay nhầm thành JMS Queue?
-2. Message mang **MULTICAST routing type** chưa? Address có binding MULTICAST tương ứng không?
-3. **billing.paid** đã tồn tại **trước lúc gửi** và bind đúng address chưa?
-4. Queue filter có chấp nhận **eventType** và các properties khác không?
-5. Queue có message pending/in-flight hay đã được consumer nào ACK?
-6. User của consumer có quyền consume đúng FQQN và đang kết nối đúng broker không?
-7. Message có thể đã **expired, redelivered hoặc chuyển DLQ** theo policy không?
+1. Did the producer send to the **right address**? Is the actual destination a **JMS Topic**, or was it mistakenly a JMS Queue?
+2. Does the message carry **MULTICAST routing type**? Does the address have a matching MULTICAST binding?
+3. Did **billing.paid** exist **before sending** and bind to the right address?
+4. Does the queue filter accept **eventType** and the other properties?
+5. Does the queue have pending/in-flight messages, or did some consumer already ACK them?
+6. Does the consumer's user have consume permission on the exact FQQN and connect to the right broker?
+7. Could the message have **expired, redelivered, or moved to DLQ** per policy?
 
-Không kết luận “Artemis chỉ phát một bản” từ việc quan sát một JMS listener; hãy kiểm tra **cấu trúc queue bindings** trước.
+Do not conclude "Artemis only delivers one copy" from observing a single JMS listener; inspect the **queue bindings structure** first.
 
-## 13. Thí nghiệm nâng cao để hiểu fan-out
+## 13. Advanced experiments to understand fan-out
 
-### Thí nghiệm A — Hai consumer cùng một queue
+### Experiment A — Two consumers on one queue
 
-Khởi chạy hai instance **Inventory** cùng đọc **orders.events::inventory.events**. Publish 20 event có eventId khác nhau. Kiểm tra tổng message được ACK trên cả hai instance, và xác minh mỗi event bình thường được xử lý bởi một instance trong queue đó, không phải hai. Đối chiếu với **audit.events**: Audit có bản phân phối riêng của 20 event.
+Start two **Inventory** instances both reading **orders.events::inventory.events**. Publish 20 events with distinct eventIds. Check total ACKed messages across both instances and verify each event is normally processed by one instance in that queue, not both. Compare with **audit.events**: Audit has its own delivery of all 20 events.
 
-### Thí nghiệm B — Một queue chậm, một queue nhanh
+### Experiment B — One slow queue, one fast queue
 
-Tạm dừng consumer Audit, giữ Inventory đang hoạt động. Publish 50 event OrderPlaced. Queue **audit.events** tích lũy 50 bản phân phối nếu không có filter/TTL khác; Inventory có thể ACK các bản phân phối của mình. Mở Audit sau và kiểm tra eventIds, độ trễ oldest-message. Theo dõi hạn mức tài nguyên nếu tăng lưu lượng.
+Pause the Audit consumer while keeping Inventory active. Publish 50 OrderPlaced events. Queue **audit.events** accumulates 50 deliveries if no other filter/TTL applies; Inventory can ACK its own deliveries. Start Audit later and inspect eventIds and oldest-message age. Monitor resource limits if traffic increases.
 
-### Thí nghiệm C — Thay filter
+### Experiment C — Changing filters
 
-Tạo queue **shipping.created** dưới MULTICAST address với filter **eventType = 'OrderPlaced'**. Publish hỗn hợp **OrderPlaced** và **OrderPaid**. Chứng minh queue này chỉ nhận event phù hợp; nếu thêm queue sau khi gửi một batch thì batch trước không được hồi tố.
+Create queue **shipping.created** under the MULTICAST address with filter **eventType = 'OrderPlaced'**. Publish a mix of **OrderPlaced** and **OrderPaid**. Prove this queue only receives matching events; adding the queue after sending a batch does not retroactively include the previous batch.
 
-### Thí nghiệm D — Đếm bản phân phối khi thay số queue
+### Experiment D — Counting deliveries when changing queue count
 
-Từ một address có hai queue không filter, tăng thành bốn queue không filter, publish cùng **N** message ở mỗi cấu hình. So sánh số message references/enqueues trên tất cả queue (không nhầm với số lời gọi send). Thảo luận chi phí storage/dispatch và nguy cơ backlog tăng khi thêm consumer group.
+Starting from an address with two unfiltered queues, increase to four unfiltered queues, publishing the same **N** messages in each setup. Compare message references/enqueues across all queues (without confusing them with send call counts). Discuss storage/dispatch overhead and the risk of growing backlog when adding consumer groups.
 
-### Thí nghiệm E — ACK độc lập và replay an toàn
+### Experiment E — Independent ACKs and safe replay
 
-Publish một **OrderPaid** vào hai queue. Consumer A commit JMS sau khi ghi database; consumer B rollback có chủ đích một lần. Kiểm tra việc B được redeliver theo policy mà A không bị phát lại chỉ vì B thất bại. Nếu B đã commit side effect rồi mất JMS commit, dùng eventId làm idempotency key trước khi retry để không tạo thay đổi nghiệp vụ hai lần.
+Publish one **OrderPaid** to two queues. Consumer A commits JMS after writing its database; consumer B intentionally rolls back once. Verify B gets redelivered per policy while A is not redelivered just because B failed. If B already committed its side effect before losing JMS commit, use eventId as an idempotency key before retrying so no duplicate business change occurs.
 
-## 14. Tự kiểm tra thiết kế
+## 14. Design self-check
 
-Một thiết kế multicast Artemis đúng cần trả lời rõ:
+A sound Artemis multicast design must clearly answer:
 
-| Câu hỏi | Câu trả lời phải có |
+| Question | Required answer |
 | --- | --- |
-| Producer gửi đến đâu? | Một **address** cụ thể, ví dụ orders.events |
-| Đường đi là MULTICAST thật chưa? | Message routing type phù hợp và có queue binding MULTICAST |
-| Ai cần bản phân phối độc lập? | Mỗi **consumer group** cần một queue riêng; các replica cùng nhóm dùng chung queue |
-| Message nào được đưa vào queue? | Queue filter và JMS properties xác định được |
-| Khi service offline có giữ backlog không? | Queue/subscription lifecycle, durability, TTL, persistence và retention |
-| Khi một service ACK thì service khác ra sao? | ACK/rollback riêng trên từng queue |
-| Khi thêm consumer group mới thì nhận dữ liệu từ lúc nào? | Từ khi queue/subscription được tạo và nhận routing; replay quá khứ cần thiết kế riêng |
-| Khi backlog của một queue lớn lên? | Có metrics, quota, paging, cảnh báo và quy trình xử lý |
-| Ai được phép send/consume/create/delete? | Security roles và quyền theo address/queue |
+| Where does the producer send? | A specific **address**, e.g. orders.events |
+| Is the path truly MULTICAST? | Matching message routing type and MULTICAST queue bindings |
+| Who needs an independent delivery copy? | Each **consumer group** needs its own queue; replicas in the same group share a queue |
+| Which messages enter the queue? | Definable queue filter and JMS properties |
+| Is backlog retained when a service is offline? | Queue/subscription lifecycle, durability, TTL, persistence, and retention |
+| What happens to other services when one ACKs? | Independent ACK/rollback per queue |
+| From when does a newly added consumer group receive data? | From when its queue/subscription is created and receives routing; past replay requires separate design |
+| What if one queue's backlog grows large? | Metrics, quotas, paging, alerts, and handling procedures |
+| Who is allowed to send/consume/create/delete? | Security roles and permissions per address/queue |
 
-Cốt lõi của **MULTICAST trong Artemis** là **một message gửi tới address có thể sinh nhiều bản phân phối logic độc lập**, mỗi bản thuộc về **một queue phù hợp**. Queue là đơn vị lưu chờ, giao lại và ACK; consumer chỉ làm việc trên queue đã chọn. Cách nhìn này giải thích chính xác cả fan-out, filter, offline backlog, tách tiến độ xử lý và chi phí vận hành khi số lượng subscription queue tăng.
+The core of **MULTICAST in Artemis** is that **one message sent to an address can produce multiple independent logical deliveries**, each belonging to **one matching queue**. The queue is the unit of buffering, redelivery, and ACK; consumers operate only on their chosen queue. This perspective accurately explains fan-out, filtering, offline backlog, decoupled processing progress, and operational cost as the number of subscription queues grows.

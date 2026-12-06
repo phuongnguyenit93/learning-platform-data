@@ -1,59 +1,59 @@
-# Tiền tệ, đơn vị đo và giá trị cần bộ chuyển đổi riêng
+# Currencies, Units of Measurement, and Values Requiring Custom Converters
 
-## 1. Vì sao dữ liệu “có kiểu” cần được biểu diễn có chủ đích?
+## 1. Why Must "Typed" Business Data Be Represented Intentionally?
 
-Khi lưu một chuỗi hoặc số nguyên vào MongoDB, Redis, Cassandra hay Neo4j, ứng dụng Java thường có thể dùng trực tiếp kiểu do driver hỗ trợ. Nhưng nhiều giá trị nghiệp vụ **không chỉ là một con số**:
+When storing a string or integer in MongoDB, Redis, Cassandra, or Neo4j, a Java application can often use driver-supported types directly. Yet many business values are **more than bare numbers**:
 
-- `19.95 USD` là một **số tiền**, có đơn vị tiền tệ, quy tắc độ chính xác và làm tròn.
-- `2.5 kg` là một **đại lượng đo**, có thứ nguyên và đơn vị; không thể cộng trực tiếp với `2.5 m`.
-- `0.075` có thể là **tỷ lệ 7,5%** hoặc một hệ số khác; ý nghĩa phải do mô hình nghiệp vụ xác định.
-- Một ID, mốc thời gian, tọa độ hoặc trạng thái có thể có quy tắc xác thực và định dạng đặc biệt.
+- `19.95 USD` is a **monetary amount**, carrying a currency, precision rules, and rounding policies.
+- `2.5 kg` is a **measurement quantity**, carrying a dimension and a unit; it cannot be added directly to `2.5 m`.
+- `0.075` might be a **7.5% rate** or another coefficient; its meaning must be defined by the domain model.
+- An ID, timestamp, coordinate, or status may carry special validation and formatting rules.
 
-Nếu adapter chỉ lưu `double`, `String` hoặc `Map<String, Object>` mà không ghi nhận ngữ nghĩa, dữ liệu dễ bị làm tròn sai, mất đơn vị, chuyển đổi không nhất quán hoặc không thể truy vấn chính xác sau khi đổi driver.
+If an adapter simply stores `double`, `String`, or `Map<String, Object>` without capturing semantics, data can easily be rounded incorrectly, lose units, convert inconsistently, or become unqueryable after a driver change.
 
-Bài này thuộc chương **Biểu diễn dữ liệu** của module `DATA_PERSISTENCE_NON_RELATIONAL_ACCESS`. Trọng tâm là cách ứng dụng Java tạo **value object** cho tiền tệ và đơn vị đo, sau đó chuyển đổi an toàn sang các mô hình document, key–value, wide-column và graph của MongoDB, Redis, Cassandra và Neo4j.
+This lesson belongs to the **Data Representation** chapter of the `DATA_PERSISTENCE_NON_RELATIONAL_ACCESS` module. It focuses on how Java applications build **value objects** for money and measurement units, then convert them safely to the document, key–value, wide-column, and graph models of MongoDB, Redis, Cassandra, and Neo4j.
 
-Mục tiêu sau bài học:
+Learning objectives for this lesson:
 
-1. Giải thích vì sao `BigDecimal`, `long`, `Currency`, đơn vị đo và quy tắc làm tròn cần được chọn có ý thức.
-2. Xây dựng value object chứa bất biến nghiệp vụ thay vì truyền số trần qua các tầng.
-3. Phân biệt **chuyển đổi biểu diễn** (codec/mapper) với **chuyển đổi nghiệp vụ** (đổi tiền, đổi đơn vị, định giá).
-4. Thiết kế representation tương ứng cho BSON/Decimal128, Redis JSON hoặc chuỗi, CQL `decimal` và thuộc tính Neo4j.
-5. Kiểm thử chuyển đổi hai chiều, schema version, giới hạn độ chính xác và dữ liệu cũ.
+1. Explain why `BigDecimal`, `long`, `Currency`, units of measurement, and rounding rules must be chosen deliberately.
+2. Build value objects that enforce business invariants instead of passing raw numbers across layers.
+3. Distinguish **representation conversion** (codec/mapper) from **business conversion** (currency exchange, unit conversion, pricing).
+4. Design corresponding representations for BSON/Decimal128, Redis JSON or strings, CQL `decimal`, and Neo4j properties.
+5. Test bidirectional conversion, schema versioning, precision limits, and legacy data.
 
-## 2. Những lỗi phổ biến khi biểu diễn tiền hoặc đơn vị đo
+## 2. Common Pitfalls When Representing Money or Measurement Units
 
-### 2.1. Sai số số thực nhị phân
+### 2.1. Binary Floating-Point Error
 
-`double` và `float` dùng biểu diễn dấu chấm động nhị phân nên nhiều số thập phân không có biểu diễn chính xác tuyệt đối:
+`double` and `float` use binary floating-point representation, so many decimal fractions cannot be represented with exact precision:
 
 ```java
 double total = 0.1 + 0.2;
-System.out.println(total); // Thường hiển thị 0.30000000000000004
+System.out.println(total); // Typically prints 0.30000000000000004
 ```
 
-Vấn đề không chỉ là cách in ra: khi tính giá, chiết khấu, thuế hoặc so sánh bằng số thực, phần sai số có thể ảnh hưởng đến kết quả cuối.
+The issue goes beyond display formatting: when calculating prices, discounts, taxes, or comparing floating-point values, rounding errors can alter the final result.
 
-Trong Java, dùng `BigDecimal` từ **chuỗi thập phân** hoặc số nguyên:
+In Java, construct `BigDecimal` from **decimal strings** or integers:
 
 ```java
 BigDecimal good = new BigDecimal("0.10");
 BigDecimal alsoGood = BigDecimal.valueOf(10, 2); // 0.10
 
-BigDecimal avoid = new BigDecimal(0.1); // Mang sai số nhị phân của double
+BigDecimal avoid = new BigDecimal(0.1); // Carries binary error from double
 ```
 
-`BigDecimal` lưu một số thập phân với hệ số và scale; nó giúp tính thập phân chính xác trong giới hạn cách dùng, nhưng **không tự quyết định** quy tắc làm tròn hoặc số chữ số lẻ mà nghiệp vụ cho phép.
+`BigDecimal` stores a decimal number with an unscaled value and a scale; it enables exact decimal arithmetic within its usage limits, yet **it does not automatically choose** the rounding policy or fractional digits permitted by the business.
 
-### 2.2. Số tiền không có mã tiền tệ
+### 2.2. Monetary Amounts Without a Currency Code
 
-Giá trị `1500` có thể là 1.500 VND, 1.500 JPY, 15,00 USD nếu lưu bằng cent, hoặc 1.500 “đơn vị nội bộ”. Khi mất metadata, người đọc không thể khôi phục chắc chắn ý nghĩa.
+The value `1500` could mean 1,500 VND, 1,500 JPY, 15.00 USD if stored in cents, or 1,500 "internal points." Without metadata, readers cannot reliably recover its meaning.
 
-Nên mô hình hóa **lượng tiền + mã tiền tệ + quy tắc độ chính xác**. Nếu hệ chỉ giao dịch bằng một loại tiền, vẫn cần nêu rõ đó là giả định được kiểm soát; đừng để nó chỉ tồn tại trong suy đoán của người lập trình.
+Model **amount + currency code + precision policy**. Even if a system transacts in only one currency, state that assumption explicitly as a controlled rule rather than leaving it implicit in developer assumptions.
 
-### 2.3. Mất đơn vị đo và thứ nguyên
+### 2.3. Losing Measurement Units and Dimensions
 
-Một bản ghi như:
+A record like:
 
 ```json
 {
@@ -62,9 +62,9 @@ Một bản ghi như:
 }
 ```
 
-không cho biết khối lượng là kg hay g, chiều dài là m hay cm. Nếu ứng dụng cũ dùng g và ứng dụng mới dùng kg, dữ liệu có thể bị hiểu lệch một nghìn lần.
+does not say whether weight is in kg or g, or whether length is in m or cm. If an older app used grams and a newer app assumes kilograms, the data can be misread by a factor of a thousand.
 
-Biểu diễn tốt hơn khi đầu vào đa nguồn:
+A better representation for multi-source inputs:
 
 ```json
 {
@@ -73,21 +73,21 @@ Biểu diễn tốt hơn khi đầu vào đa nguồn:
 }
 ```
 
-Ở tầng lưu trữ chuẩn hóa, có thể chọn một đơn vị cơ sở cố định và đặt tên trường rõ, ví dụ `weightGrams`, `lengthMillimeters`. Việc chọn dạng lưu **giá trị + unit** hay **đơn vị chuẩn cố định** phụ thuộc cách đọc, truy vấn và yêu cầu chuyển đổi.
+At the normalized storage layer, you can choose a fixed base unit and name the fields explicitly, such as `weightGrams` and `lengthMillimeters`. Choosing **value + unit** versus a **fixed canonical unit** depends on read patterns, queries, and conversion needs.
 
-### 2.4. Bộ chuyển đổi âm thầm làm mất thông tin
+### 2.4. Converters Silently Dropping Information
 
-Các phép biến đổi như `BigDecimal -> double -> JSON -> BigDecimal`, hoặc `"1.2300" -> 1.23`, có thể làm mất độ chính xác hay scale trình bày. Tương tự, đổi mọi đơn vị sang số nguyên mà không kiểm tra phần thập phân có thể cắt mất dữ liệu.
+Transformations such as `BigDecimal -> double -> JSON -> BigDecimal`, or `"1.2300" -> 1.23`, can lose precision or display scale. Similarly, converting every unit to an integer without checking fractional parts can truncate data.
 
-Bộ chuyển đổi cần trả lời rõ: **giá trị có được khôi phục tương đương không, scale có ý nghĩa không, giới hạn nào gây lỗi và khi nào được phép làm tròn?**
+Converters must answer explicitly: **can the value be restored equivalently, does scale carry meaning, what bounds trigger an error, and when is rounding allowed?**
 
-## 3. Value object `Money` trong Java
+## 3. A `Money` Value Object in Java
 
-Value object là kiểu đại diện cho **giá trị và quy tắc của nó**, thường bất biến và so sánh theo nội dung thay vì định danh. Với tiền tệ, kiểu `Money` nên cấm việc cộng hai đồng tiền khác nhau mà không qua nghiệp vụ chuyển đổi.
+A value object represents **a value and its rules**, is typically immutable, and compares by content rather than identity. For currency, a `Money` type should forbid adding two different currencies without an explicit business conversion.
 
-### 3.1. Định nghĩa một chính sách đơn giản
+### 3.1. Defining a Simple Policy
 
-Ví dụ Java 17 dưới đây áp dụng chính sách: giá trị tiền được lưu ở số chữ số thập phân mặc định của `java.util.Currency`, **không tự làm tròn** khi tạo đối tượng.
+The Java 17 example below applies a policy: monetary values are stored using `java.util.Currency`'s default fraction digits, with **no automatic rounding** on instantiation.
 
 ```java
 import java.math.BigDecimal;
@@ -107,8 +107,8 @@ public record Money(BigDecimal amount, Currency currency) {
             );
         }
 
-        // Thất bại nếu amount có nhiều chữ số lẻ có ý nghĩa
-        // hơn quy tắc lưu tiền đã chọn.
+        // Fail if amount has more significant fractional digits
+        // than the chosen storage policy allows.
         amount = amount.setScale(digits, RoundingMode.UNNECESSARY);
     }
 
@@ -138,7 +138,7 @@ public record Money(BigDecimal amount, Currency currency) {
 }
 ```
 
-Ví dụ dùng:
+Usage example:
 
 ```java
 Money first = new Money(
@@ -152,13 +152,13 @@ Money total = first.plus(second); // 20.00 USD
 long minor = total.toMinorUnitsExact(); // 2000
 ```
 
-**Phạm vi của chính sách ví dụ:** `Currency.getDefaultFractionDigits()` phản ánh thông tin đơn vị tiền tệ trong môi trường Java, có thể trả số khác nhau theo từng mã và có thể không phù hợp với mọi quy tắc thị trường, tiền mặt, tỷ giá, giá theo đơn vị hay dữ liệu lịch sử. Số chữ số lẻ của USD, JPY và các đồng tiền có đơn vị nhỏ khác nhau không nên bị mã hóa cứng thành “luôn 2”. Nếu nghiệp vụ cần chính sách khác, hãy cung cấp một `MoneyPolicy` hay kiểu giá riêng và phiên bản hóa quy tắc.
+**Scope of the example policy:** `Currency.getDefaultFractionDigits()` reflects currency metadata in the Java runtime, can vary across codes, and may not match every market rule, cash-handling rule, FX rate, unit price, or historical data requirement. Fractional digits for USD, JPY, and other currencies differ and must never be hardcoded to "always 2." When the domain requires another policy, introduce a `MoneyPolicy` or separate price type and version the rule.
 
-Trong một số nghiệp vụ, số tiền âm là hợp lệ (hoàn tiền, bút toán điều chỉnh); trong nghiệp vụ khác, giá bán không được âm. **Đặt ràng buộc âm/dương ở kiểu đúng phạm vi**, chẳng hạn `NonNegativePrice`, thay vì cấm mọi `Money` âm.
+In some domains, negative amounts are valid (refunds, adjusting entries); in others, selling prices must be non-negative. **Place sign constraints on the appropriately scoped type**, such as `NonNegativePrice`, rather than forbidding negative `Money` everywhere.
 
-### 3.2. So sánh `BigDecimal` và chuẩn hóa scale
+### 3.2. `BigDecimal` Comparison and Scale Normalization
 
-`BigDecimal.equals` xét cả giá trị và scale, còn `compareTo` xét giá trị số học:
+`BigDecimal.equals` checks both value and scale, whereas `compareTo` checks numeric value:
 
 ```java
 BigDecimal a = new BigDecimal("1.0");
@@ -168,29 +168,29 @@ System.out.println(a.equals(b));    // false
 System.out.println(a.compareTo(b)); // 0
 ```
 
-Một `Money` constructor chuẩn hóa scale giúp các giá trị cùng currency và cùng lượng tiền có representation ổn định trước khi đưa vào record. Nếu domain **cần giữ số chữ số lẻ nhập ban đầu** để hiển thị hoặc kiểm toán, nên lưu thêm thông tin đầu vào đó; không ép value object tài chính phải đồng thời làm kiểu trình bày.
+Having the `Money` constructor normalize scale ensures values with the same currency and amount have a consistent representation inside records. If the domain **must retain the originally entered fractional digits** for display or auditing, store that input metadata separately rather than forcing the financial value object to also serve as a presentation type.
 
-### 3.3. Làm tròn ở ranh giới nghiệp vụ
+### 3.3. Rounding at Business Boundaries
 
-Tính chiết khấu hoặc đổi tiền có thể tạo số chữ số lẻ vượt khả năng lưu thành số tiền cuối. Quy tắc phải được chỉ định:
+Computing discounts or currency conversions can produce more fractional digits than the final monetary amount allows. The rule must be specified:
 
 ```java
 BigDecimal subtotal = new BigDecimal("19.99");
-BigDecimal rate = new BigDecimal("0.075"); // 7,5%
+BigDecimal rate = new BigDecimal("0.075"); // 7.5%
 
 BigDecimal rawDiscount = subtotal.multiply(rate); // 1.49925
 BigDecimal discount = rawDiscount.setScale(
     2, RoundingMode.HALF_EVEN
-); // 1.50 theo chính sách minh họa
+); // 1.50 per illustrative policy
 ```
 
-Cần quyết định làm tròn **theo dòng hóa đơn** hay **ở tổng hóa đơn**, cách chia phần dư, thời điểm tính thuế, chính sách quy đổi tiền mặt. Hai quy tắc hợp lệ nhưng khác nhau có thể cho kết quả khác nhau; một codec không được tự thay đổi chính sách này.
+Decide whether rounding happens **per invoice line** or **on the invoice total**, how remainders are split, when tax is computed, and how cash rounding works. Two valid rules can yield different amounts; a codec must never silently alter this policy.
 
-### 3.4. Đổi tiền là nghiệp vụ, không phải codec
+### 3.4. Currency Exchange Is Business Logic, Not a Codec
 
-Đổi từ đồng A sang đồng B cần **tỷ giá, chiều tỷ giá, thời điểm hiệu lực và chính sách làm tròn**. Nó khác việc chuyển `Money` từ Java sang BSON.
+Converting from currency A to currency B requires an **exchange rate, rate direction, effective timestamp, and rounding policy**. It is not the same as converting `Money` from Java to BSON.
 
-Ví dụ giả định `rate` là “số đơn vị tiền đích nhận được từ một đơn vị tiền nguồn”:
+Example assuming `rate` means "target currency units received per one source currency unit":
 
 ```java
 static Money exchange(
@@ -215,37 +215,37 @@ static Money exchange(
 }
 ```
 
-Mã chỉ minh họa công thức. Hệ thống thực tế cần biết nguồn tỷ giá, timestamp, cách tính phí, tỷ giá mua/bán, chính sách kiểm toán và xử lý việc tỷ giá thay đổi giữa các thao tác.
+This code illustrates only the formula. A real system needs the rate source, timestamp, fee calculation, bid/ask spread, audit policy, and handling for rates changing between operations.
 
-## 4. Hai chiến lược lưu tiền: decimal và integer minor units
+## 4. Two Money Storage Strategies: Decimal and Integer Minor Units
 
-Không có một biểu diễn duy nhất tốt nhất cho mọi kho và mọi nghiệp vụ.
+There is no single best representation for every store and every use case.
 
-| Biểu diễn | Ví dụ | Ưu điểm | Giới hạn / lưu ý |
+| Representation | Example | Advantages | Limits / Notes |
 | --- | --- | --- | --- |
-| **Decimal số học chính xác** | `amount = 19.95`, `currency = USD` | Trực quan khi truy vấn số học; giữ giá trị thập phân | Kho phải hỗ trợ kiểu decimal với độ chính xác phù hợp |
-| **Số nguyên đơn vị nhỏ** | `minor = 1995`, `currency = USD` | Dùng phép toán số nguyên chính xác; phù hợp nhiều driver | Phải biết số chữ số nhỏ của đồng tiền; có thể tràn `long` |
-| **Chuỗi thập phân chuẩn hóa** | `"19.95"`, `"USD"` | Giữ chuỗi số chính xác qua JSON/Redis hoặc hệ không hỗ trợ decimal | Lọc/sắp xếp chuỗi không tương đương sắp xếp số; phải parse |
-| **Binary/codec riêng** | Bytes có schema/version | Kiểm soát kích thước và định dạng trên wire | Khó debug, bắt buộc có kiểm thử/di trú schema |
+| **Exact numeric decimal** | `amount = 19.95`, `currency = USD` | Intuitive for numeric queries; preserves decimal value | Store must support decimal with sufficient precision |
+| **Integer minor units** | `minor = 1995`, `currency = USD` | Uses exact integer arithmetic; works well across many drivers | Must know currency minor digits; can overflow `long` |
+| **Canonical decimal string** | `"19.95"`, `"USD"` | Preserves exact digit string over JSON/Redis or stores lacking decimal types | String filtering/sorting differs from numeric sorting; must parse |
+| **Custom binary/codec** | Versioned bytes | Controls size and wire format | Harder to debug; requires schema migration and testing |
 
-Với integer minor units, **không suy ra số cent bằng cách nhân mọi loại tiền với 100**. Ví dụ:
+With integer minor units, **do not derive minor units by multiplying every currency by 100**. For example:
 
 ```text
-USD 19.95 -> 1995 đơn vị nhỏ (theo chính sách 2 chữ số)
-JPY  150  ->  150 đơn vị nhỏ (theo chính sách 0 chữ số)
+USD 19.95 -> 1995 minor units (per 2-digit policy)
+JPY  150  ->  150 minor units (per 0-digit policy)
 ```
 
-Đây là ví dụ minh họa quy tắc metadata theo đồng tiền; dữ liệu phải lưu cùng mã `currency` và chính sách scale tương ứng. Với một loại tiền có ba chữ số nhỏ hoặc một quy tắc scale nghiệp vụ khác, công thức phải thay đổi.
+This illustrates a currency-specific metadata rule; data must be stored alongside the `currency` code and corresponding scale policy. For a currency with three minor digits or a different business scale rule, the conversion formula must change accordingly.
 
-Đối với dữ liệu rất lớn, `longValueExact()` sẽ báo lỗi khi số nguyên vượt phạm vi `long`. Đây là **tín hiệu bảo vệ dữ liệu**, không nên bắt lỗi rồi cắt bớt chữ số.
+For very large amounts, `longValueExact()` throws when the integer exceeds `long` bounds. That is a **data-protection signal**—never catch it and truncate digits.
 
-## 5. Chuyển đổi Money sang MongoDB: BSON Decimal128
+## 5. Converting Money to MongoDB: BSON Decimal128
 
-MongoDB BSON có kiểu `Decimal128` để lưu số thập phân với tối đa **34 chữ số có nghĩa** và phạm vi số mũ theo định dạng Decimal128. Nó phù hợp với nhiều số tiền, nhưng **không chứa được mọi giá trị `BigDecimal` tùy ý**.
+MongoDB BSON provides the `Decimal128` type for storing decimals with up to **34 significant digits** and an exponent range defined by the Decimal128 format. It works well for many monetary amounts, though **it cannot hold every arbitrary `BigDecimal` value**.
 
-### 5.1. Tài liệu có ý nghĩa đầy đủ
+### 5.1. Self-Describing Document
 
-Ví dụ khái niệm về một tài liệu sản phẩm:
+Conceptual example of a product document:
 
 ```json
 {
@@ -257,11 +257,11 @@ Ví dụ khái niệm về một tài liệu sản phẩm:
 }
 ```
 
-`$numberDecimal` là cách **Extended JSON** biểu diễn BSON Decimal128 khi chuyển ra JSON; trong MongoDB, trường `amount` là kiểu BSON Decimal128. Nếu gửi JSON API cho frontend, không nên tự coi mọi đối tượng có `$numberDecimal` là schema của ứng dụng: API có thể trả riêng `amount` dạng chuỗi và `currency`.
+`$numberDecimal` is how **Extended JSON** represents BSON Decimal128 when exported to JSON; inside MongoDB, `amount` is a BSON Decimal128 field. When serving a JSON API to a frontend, do not treat `$numberDecimal` objects as your application schema: the API can return a decimal string `amount` and `currency`.
 
-### 5.2. Mapper thủ công tại storage adapter
+### 5.2. Manual Mapper at the Storage Adapter
 
-Giả định `Money` từ phần 3:
+Assuming `Money` from Section 3:
 
 ```java
 import org.bson.Document;
@@ -290,15 +290,15 @@ static Money fromBsonMoney(Document doc) {
 }
 ```
 
-Đặt mapper trong adapter hoặc module serialization dùng chung có kiểm soát, **không** để domain import `Document` hay `Decimal128`. `new Decimal128(amount)` có thể thất bại nếu giá trị vượt giới hạn định dạng; phải phát hiện tại boundary, ghi log có ngữ cảnh an toàn và xử lý như lỗi lưu trữ/validation phù hợp, tránh đổi sang `double` để “lưu cho được”.
+Place mappers in the adapter or a controlled shared serialization module—**never** let the domain import `Document` or `Decimal128`. `new Decimal128(amount)` can fail if the value exceeds the format's bounds; catch this at the boundary, log safely with context, and handle it as a persistence/validation error rather than downgrading to `double` "just to make it save."
 
-Không tự động làm tròn trong mapper: tiền đã được validate và làm tròn theo chính sách nghiệp vụ **trước khi** chuyển thành BSON.
+Never auto-round inside a mapper: monetary values must be validated and rounded per business policy **before** conversion to BSON.
 
-### 5.3. Khi nào viết `Codec<Money>`?
+### 5.3. When to Write a `Codec<Money>`?
 
-Nếu nhiều POJO MongoDB chứa `Money`, có thể hiện thực `org.bson.codecs.Codec<Money>` và đăng ký vào `CodecRegistry`. Codec chịu trách nhiệm viết/đọc đúng hai trường và kiểm tra dữ liệu không hợp lệ.
+If many MongoDB POJOs embed `Money`, you can implement `org.bson.codecs.Codec<Money>` and register it in a `CodecRegistry`. The codec is responsible for writing and reading both fields and validating invalid data.
 
-Ví dụ lõi một codec (lược bỏ import):
+Core example of a codec (imports omitted):
 
 ```java
 public final class MoneyCodec implements Codec<Money> {
@@ -353,11 +353,11 @@ public final class MoneyCodec implements Codec<Money> {
 }
 ```
 
-Cách dùng codec cần **đăng ký CodecRegistry tương thích** với POJO provider hoặc cách đọc/ghi hiện tại. Không mặc định viết codec là đủ để một `Document` lồng nhau tự biến thành `Money` trong mọi đường đi. Với hệ nhỏ, mapper tường minh dễ kiểm tra và migration hơn; dùng codec khi lợi ích tái sử dụng thực sự rõ.
+Using a codec requires **registering a compatible `CodecRegistry`** with your POJO provider or read/write path. Do not assume that writing a codec automatically makes nested `Document` reads return `Money` everywhere. In smaller systems, explicit mappers are easier to inspect and migrate; use codecs when reuse clearly pays off.
 
-### 5.4. Chỉ mục và truy vấn số tiền
+### 5.4. Indexing and Querying Monetary Amounts
 
-Nếu thường lọc sản phẩm theo đồng tiền và khoảng giá, một đường truy vấn có thể cần chỉ mục ghép:
+If products are frequently filtered by currency and price range, the query path may benefit from a compound index:
 
 ```javascript
 db.products.createIndex({
@@ -366,13 +366,13 @@ db.products.createIndex({
 })
 ```
 
-Chỉ mục giúp truy vấn phù hợp có cơ hội lọc/sắp xếp theo giá trị numeric Decimal128; vẫn cần xem `explain` và phân bố dữ liệu thật. Khi giá được lưu thành chuỗi, sắp xếp từ điển `"100"` và `"20"` sẽ cho thứ tự khác thứ tự số học. Khi lưu bằng minor units, query cũng cần biết scale và đồng tiền. **Không so sánh trực tiếp khoảng giá giữa USD và VND** nếu chưa chuyển đổi theo quy tắc nghiệp vụ.
+The index enables matching queries to filter and sort by numeric Decimal128 values; still check `explain` and actual data distribution. When prices are stored as strings, lexicographical sorting orders `"100"` and `"20"` differently from numeric order. When stored in minor units, queries must also account for scale and currency. **Never compare price ranges directly across USD and VND** without converting according to business rules.
 
-## 6. Chuyển đổi Money sang Redis: xác định rõ serialization contract
+## 6. Converting Money to Redis: Define the Serialization Contract Explicitly
 
-Redis thường lưu dữ liệu cache theo khóa, ví dụ `product:P-104`. Dù Redis có nhiều kiểu dữ liệu, kết quả của thao tác GET chuỗi thông thường là byte/chuỗi; ứng dụng phải tự xác định định dạng của object.
+Redis commonly stores cached data by key, such as `product:P-104`. While Redis offers multiple data structures, an ordinary string `GET` returns bytes/strings; the application must define the object format.
 
-Một JSON wire format dễ kiểm tra:
+An easy-to-inspect JSON wire format:
 
 ```json
 {
@@ -382,9 +382,9 @@ Một JSON wire format dễ kiểm tra:
 }
 ```
 
-Lưu `amount` dưới dạng **chuỗi thập phân chuẩn** là cách an toàn khi producer/consumer đi qua nhiều ngôn ngữ hoặc JSON parser có thể chuyển JSON number thành floating point.
+Storing `amount` as a **canonical decimal string** is safe when producers and consumers span multiple languages or JSON parsers that turn JSON numbers into floating-point values.
 
-Ví dụ Java với Jackson (phiên bản hỗ trợ Java records):
+Java example with Jackson (version supporting Java records):
 
 ```java
 public record MoneyWire(
@@ -426,13 +426,13 @@ public final class MoneyJsonConverter {
 }
 ```
 
-Ở adapter Lettuce, có thể dùng:
+In a Lettuce adapter:
 
 ```java
 String key = "price:v1:" + productId;
 String wire = converter.encode(price);
 
-// TTL minh họa, phụ thuộc chính sách cache:
+// Illustrative TTL, depending on cache policy:
 redis.setex(key, 60, wire);
 
 String cached = redis.get(key);
@@ -441,17 +441,17 @@ Money restored = cached == null
         : converter.decode(cached);
 ```
 
-Cache miss khác với **parse lỗi**: không nên âm thầm coi mọi JSON hỏng là “không có cache” nếu lỗi đó cần phát hiện, vì nó có thể biểu hiện một producer đang ghi sai schema. Với cache không có quyền sở hữu dữ liệu, chính sách có thể xóa bản lỗi, ghi metric và lấy lại từ nguồn; nhưng cần theo dõi để tránh vòng lặp tái tạo giá trị sai.
+A cache miss differs from a **parse error**: do not silently treat corrupted JSON as "cache miss" when the error needs detection, because it may signal a producer writing the wrong schema. For non-authoritative caches, policy may allow deleting the bad entry, recording a metric, and reloading from the source—while monitoring to avoid a loop of regenerating bad entries.
 
-### Redis Hash có tốt hơn chuỗi JSON?
+### Is a Redis Hash Better Than a JSON String?
 
-Có thể lưu `amount` và `currency` thành hai field của Redis Hash. Tuy nhiên, nếu các field được cập nhật độc lập, người đọc có thể quan sát trạng thái tạm thời không nhất quán. Nên cập nhật bằng thao tác nhiều field phù hợp, Lua hoặc transaction khi yêu cầu; đặc biệt cần giữ **amount và currency đi cùng nhau**. JSON là một giá trị đơn giản cho tính nhất quán của một lần `SET`, đổi lại phải serialize toàn bộ object khi cập nhật.
+You can store `amount` and `currency` as two fields in a Redis Hash. However, if fields are updated independently, readers could observe a temporarily inconsistent state. Update them together via multi-field operations, Lua, or transactions when required; in particular, **keep `amount` and `currency` together**. A JSON value is simple for atomic single-`SET` consistency, at the cost of re-serializing the whole object on updates.
 
-Cũng cần namespace và schema version cho khóa, TTL, giới hạn kích thước, chiến lược invalidation và chống đọc giá cache cũ khi nghiệp vụ cần giá chính xác tức thời.
+Also establish key namespaces and schema versions, TTLs, size limits, invalidation strategies, and protections against reading stale cached prices when business operations require exact live prices.
 
-## 7. Chuyển đổi Money sang Cassandra: kiểu CQL `decimal`
+## 7. Converting Money to Cassandra: The CQL `decimal` Type
 
-Cassandra có kiểu CQL `decimal`, ánh xạ sang Java `BigDecimal` trong Java Driver. Một bảng minh họa:
+Cassandra provides the CQL `decimal` type, which maps to Java `BigDecimal` in the Java Driver. Illustrative table:
 
 ```sql
 CREATE TABLE product_prices_by_id (
@@ -461,7 +461,7 @@ CREATE TABLE product_prices_by_id (
 );
 ```
 
-Adapter Java:
+Java adapter:
 
 ```java
 PreparedStatement insert = session.prepare(
@@ -480,7 +480,7 @@ session.execute(insert.bind(
 ));
 ```
 
-Và chiều đọc:
+And the read side:
 
 ```java
 PreparedStatement select = session.prepare(
@@ -502,17 +502,17 @@ if (row != null) {
 }
 ```
 
-Ví dụ giả định đã khởi tạo, chia sẻ `CqlSession` dài hạn, dùng keyspace phù hợp và các cột bắt buộc không null. `decimal` khác `double`: nó có thể biểu diễn thập phân chính xác theo mô hình CQL, nhưng một `BigDecimal` cực lớn vẫn có tác động đến dung lượng, băng thông và hiệu năng. Giới hạn nghiệp vụ về độ lớn và scale vẫn nên được validate.
+This assumes a pre-initialized, long-lived shared `CqlSession`, an appropriate keyspace, and non-null required columns. `decimal` differs from `double`: it can represent exact decimals per the CQL model, though extremely large `BigDecimal` values still impact storage, bandwidth, and performance. Domain limits on magnitude and scale should still be validated.
 
-**Chú ý thiết kế:** Cassandra tối ưu truy vấn theo partition key; không phải cứ có cột `amount` là có thể lọc/sắp xếp toàn bộ hàng theo giá như một công cụ tìm kiếm tổng quát. Để phục vụ “tất cả sản phẩm USD giá từ A đến B”, phải thiết kế một đường truy cập/bảng phù hợp hoặc cân nhắc hệ lưu trữ khác.
+**Design note:** Cassandra optimizes queries by partition key; merely having an `amount` column does not let you efficiently filter or sort all rows by price like a general-purpose search engine. To serve "all USD products priced between A and B," design an appropriate access path/table or consider another store.
 
-Nếu biểu diễn tiền có thể sử dụng `long` minor units, CQL `bigint` là lựa chọn; nhưng phải lưu mã tiền và quy tắc scale rõ ràng. Việc chuyển `decimal` sang `bigint` sau này cần kiểm tra tính chuyển đổi chính xác trước khi di trú.
+If money can be represented using `long` minor units, CQL `bigint` is an option—provided currency code and scale rules are stored explicitly. Switching from `decimal` to `bigint` later requires verifying exact convertibility before migration.
 
-## 8. Chuyển đổi Money sang Neo4j: tránh mặc định có Decimal128
+## 8. Converting Money to Neo4j: Never Assume Decimal128 Exists
 
-Các kiểu thuộc tính được Neo4j Java Driver hỗ trợ **không đồng nhất** với các kiểu BSON và CQL. Không nên giả định có thể truyền trực tiếp một `BigDecimal` và được lưu như decimal có precision tùy ý.
+Property types supported by the Neo4j Java Driver are **not identical** to BSON and CQL types. Do not assume you can pass a `BigDecimal` directly and have it stored as an arbitrary-precision decimal.
 
-Một lựa chọn khi tiền **nằm trong phạm vi `long` theo minor units**:
+One option when monetary values **fit within `long` in minor units**:
 
 ```cypher
 MERGE (p:Product {id: $productId})
@@ -520,7 +520,7 @@ SET p.priceMinor = $priceMinor,
     p.priceCurrency = $currency
 ```
 
-Mã Java tại adapter:
+Java code in the adapter:
 
 ```java
 Money price = new Money(
@@ -545,7 +545,7 @@ try (Session neo4jSession = driver.session()) {
 }
 ```
 
-Khi đọc:
+On read:
 
 ```java
 long minor = record.get("priceMinor").asLong();
@@ -556,25 +556,25 @@ Money restored = Money.fromMinorUnits(
 );
 ```
 
-Đây là biểu diễn đúng với **chính sách tiền và phạm vi `long` đã chọn**. Nếu giá trị vượt miền `long`, hoặc lưu tỷ giá/đơn giá có precision lớn hơn đơn vị tiền, không ép thành integer minor units một cách mất mát. Có thể cân nhắc chuỗi thập phân và tự parse, hoặc tránh sao chép tiền vào graph nếu graph chỉ cần mã sản phẩm/quan hệ; đổi lại truy vấn phạm vi tiền bằng chuỗi không tương đương truy vấn số.
+This representation is accurate for the **chosen money policy and `long` range**. If values can exceed `long`, or if storing exchange rates or unit prices with higher precision than the currency's minor unit, do not lossily coerce them to integer minor units. Consider decimal strings with explicit parsing, or avoid copying monetary values into the graph if the graph only needs product IDs and relationships—keeping in mind that string price range queries are not equivalent to numeric queries.
 
-Neo4j thường thích hợp để truy vấn mối quan hệ. Nếu MongoDB là nguồn giá chuẩn, giá trong Neo4j là một **projection có thể trễ**. Quyết định chốt tiền không nên dùng giá projection chưa được xác nhận từ nguồn nghiệp vụ.
+Neo4j is typically well suited for relationship queries. If MongoDB is the authoritative price source, a price in Neo4j is an **eventually consistent projection**. Payment finalization decisions should not rely on an unverified projection instead of the authoritative source.
 
-## 9. Đại lượng đo: tách magnitude, unit và dimension
+## 9. Measurement Quantities: Separate Magnitude, Unit, and Dimension
 
-### 9.1. Ba ý niệm khác nhau
+### 9.1. Three Distinct Concepts
 
-- **Magnitude (trị số):** `2.5`, `100`, `0.001`.
-- **Unit (đơn vị):** `kg`, `g`, `m`, `cm`, `s`.
-- **Dimension (thứ nguyên):** khối lượng, chiều dài, thời gian, nhiệt độ...
+- **Magnitude:** `2.5`, `100`, `0.001`.
+- **Unit:** `kg`, `g`, `m`, `cm`, `s`.
+- **Dimension:** mass, length, time, temperature, etc.
 
-Chuyển `1 m` thành `100 cm` là hợp lệ vì chúng cùng thứ nguyên. Cộng `2 kg` với `3 m` là vô nghĩa. Tỷ lệ chuyển đổi có thể là nhân/chia với hằng số, nhưng không phải mọi đơn vị đều tuyến tính quanh số 0.
+Converting `1 m` to `100 cm` is valid because both share the length dimension. Adding `2 kg` to `3 m` is meaningless. Conversion factors can be multiplicative/divisive constants, though not every unit scale is linear around zero.
 
-**Tránh dùng một enum duy nhất chứa cả `METER` và `KILOGRAM` rồi cho phép convert bất kỳ:** kiểu miền nên ngăn chuyển đổi giữa thứ nguyên khác nhau.
+**Avoid putting both `METER` and `KILOGRAM` into a single enum and allowing arbitrary conversions:** domain types should prevent conversions across different dimensions.
 
-### 9.2. Value object `Length` dùng đơn vị chuẩn
+### 9.2. A `Length` Value Object Using a Canonical Unit
 
-Ví dụ Java 17:
+Java 17 example:
 
 ```java
 import java.math.BigDecimal;
@@ -631,63 +631,63 @@ public record Length(BigDecimal meters) {
 }
 ```
 
-Sử dụng:
+Usage:
 
 ```java
 Length length = Length.of(
     new BigDecimal("125"), LengthUnit.CENTIMETER
 );
-// Bên trong: 1.25 mét.
+// Internally: 1.25 meters.
 
 BigDecimal millimeters = length.in(
     LengthUnit.MILLIMETER, 0, RoundingMode.UNNECESSARY
 ); // 1250
 ```
 
-Value object bên trong luôn dùng **mét**. Việc người dùng nhập centimet hay kilomet chỉ ảnh hưởng bước parse; việc hiển thị bằng đơn vị nào tùy use case. `in(...)` đòi hỏi scale và quy tắc làm tròn từ caller để tránh làm tròn bất ngờ. Khi đơn vị là bội số mười, những phép chuyển trong phạm vi thích hợp có thể chính xác; vẫn cần kiểm tra giới hạn scale/precision và trường hợp dữ liệu không phù hợp.
+Internally, the value object always stores **meters**. Whether the user enters centimeters or kilometers affects only parsing; which unit is displayed depends on the use case. `in(...)` requires an explicit scale and rounding mode from the caller to prevent unexpected rounding. When units are powers of ten, conversions within appropriate bounds can be exact; still check scale/precision limits and invalid inputs.
 
-**Giới hạn ví dụ:** chỉ cho phép chiều dài không âm. Với tọa độ hoặc độ dời (*displacement*) có thể âm, nên dùng kiểu khác, không tái sử dụng bất biến “không âm” của `Length`.
+**Example scope:** this type permits only non-negative lengths. For coordinates or *displacement* that can be negative, define a separate type rather than reusing `Length`'s non-negative invariant.
 
-### 9.3. Nhiệt độ là ví dụ conversion không thể chỉ nhân
+### 9.3. Temperature Is an Example Where Multiplication Alone Fails
 
-Celsius và Fahrenheit có độ lệch gốc:
+Celsius and Fahrenheit have a zero-point offset:
 
 ```text
 °F = °C × 9 / 5 + 32
 K  = °C + 273.15
 ```
 
-Vì thế một generic converter chỉ có `factorToBase` sẽ sai với nhiệt độ tuyệt đối. Với các đại lượng có gốc lệch hoặc đơn vị phi tuyến, cần strategy riêng, cùng quy định precision và rounding.
+Thus, a generic converter relying solely on `factorToBase` fails for absolute temperatures. For quantities with offsets or non-linear units, implement a dedicated conversion strategy alongside explicit precision and rounding rules.
 
-### 9.4. Khối lượng, thể tích và dữ liệu từ thiết bị
+### 9.4. Mass, Volume, and Sensor Data
 
-Một kho nhận dữ liệu từ nhiều cảm biến có thể gửi `2500 g`, `2.5 kg`, `0.0025 t`. Có hai chiến lược hợp lệ:
+A warehouse receiving data from multiple sensors might see `2500 g`, `2.5 kg`, and `0.0025 t`. Two valid strategies exist:
 
-1. **Chuẩn hóa ngay tại ingestion:** chuyển sang một đơn vị nội bộ (`massGrams` hoặc `massKg`) và lưu metadata nguồn riêng nếu cần kiểm toán.
-2. **Lưu cả gốc và chuẩn hóa:** lưu `rawValue`, `rawUnit` và `canonicalValue`, `canonicalUnit`, có version của công thức chuyển đổi.
+1. **Normalize at ingestion:** convert to a single internal unit (`massGrams` or `massKg`) and store source metadata separately if needed for auditing.
+2. **Store both raw and canonical:** store `rawValue`, `rawUnit` alongside `canonicalValue`, `canonicalUnit`, plus the conversion formula version.
 
-Chiến lược thứ hai hữu ích khi dữ liệu gốc phải được tái xử lý hoặc khi độ chính xác/độ phân giải của cảm biến có ý nghĩa. Ví dụ cảm biến báo `2.5 kg` với độ phân giải `0.1 kg` không tự nhiên trở thành phép đo chính xác đến microgram khi nhân sang số microgram.
+The second strategy is valuable when raw data may need reprocessing or when sensor resolution carries meaning. For instance, a sensor reporting `2.5 kg` at `0.1 kg` resolution does not suddenly become microgram-accurate simply by multiplying out to micrograms.
 
-## 10. Biểu diễn đại lượng đo trong các hệ NoSQL
+## 10. Representing Measurement Quantities in NoSQL Systems
 
-| Kho | Dạng lưu đề xuất | Câu hỏi cần giải quyết |
+| Store | Recommended Storage Form | Questions to Resolve |
 | --- | --- | --- |
-| **MongoDB** | Tài liệu lồng `{value: Decimal128, unit: "kg"}` hoặc trường chuẩn `massKg: Decimal128` | Chỉ mục số, lọc theo cùng đơn vị, schema evolution |
-| **Redis** | JSON `{"value":"2.5","unit":"kg"}` hoặc chuỗi/binary có version | TTL, cache invalidation, codec tương thích |
-| **Cassandra** | Cột `value decimal` + `unit text` hoặc một cột canonical theo thiết kế bảng | Partition key theo truy vấn; đơn vị có thống nhất trước khi tổng hợp? |
-| **Neo4j** | Property `massGrams` kiểu integer khi đủ miền, hoặc chuỗi chính xác kèm unit | Có cần lọc numeric trên graph? Có thật sự cần sao chép đại lượng? |
+| **MongoDB** | Nested document `{value: Decimal128, unit: "kg"}` or canonical field `massKg: Decimal128` | Numeric indexing, filtering on a single unit, schema evolution |
+| **Redis** | Versioned JSON `{"value":"2.5","unit":"kg"}` or string/binary | TTL, cache invalidation, codec compatibility |
+| **Cassandra** | Columns `value decimal` + `unit text` or a canonical column per table design | Partition key matching queries; are units uniform before aggregation? |
+| **Neo4j** | Integer property `massGrams` when range fits, or exact string + unit | Is numeric filtering needed in the graph? Does the quantity truly need replication here? |
 
-### 10.1. Quy tắc quan trọng khi truy vấn và tổng hợp
+### 10.1. Critical Rule for Queries and Aggregations
 
-Nếu một collection có cả `100 cm` và `1 m` thì truy vấn `length.value > 50` không có ý nghĩa chung khi không xét unit. Hãy:
+If a collection contains both `100 cm` and `1 m`, querying `length.value > 50` is meaningless without considering the unit. Either:
 
-- Chuẩn hóa về cùng đơn vị trước khi truy vấn, hoặc
-- Thêm điều kiện theo unit và chuyển đổi kết quả có kiểm soát, hoặc
-- Thiết kế chỉ mục/field canonical để truy vấn phạm vi hiệu quả.
+- Normalize to a common unit before querying, or
+- Filter by unit and convert results explicitly, or
+- Design an index/canonical field for efficient range queries.
 
-Không so sánh giá trị đã chuyển đổi từ nhiều đơn vị bằng chuỗi text. Cũng không nên kết hợp phép lọc “khối lượng” vào cột đang chứa cả khối lượng và chiều dài chỉ vì cùng có kiểu dữ liệu số.
+Never compare converted values across units using text strings. Nor should you mix a "mass" filter onto a column holding both mass and length simply because both share a numeric data type.
 
-### 10.2. Ví dụ BSON cho chiều dài chuẩn
+### 10.2. BSON Example for Canonical Length
 
 ```java
 static Document toBsonLength(Length value) {
@@ -710,13 +710,13 @@ static Length fromBsonLength(Document doc) {
 }
 ```
 
-Đây là mapper có quy tắc rõ ràng: dữ liệu trong kho luôn là **mét**, dù API có thể nhận centimet, kilomet hoặc millimet. `Decimal128` có giới hạn riêng; lỗi vượt phạm vi phải được xử lý trước khi ghi.
+This mapper follows an explicit contract: stored data is always in **meters**, even though the API may accept centimeters, kilometers, or millimeters. `Decimal128` has its own limits; out-of-range errors must be handled before writing.
 
-## 11. Đơn giá theo đơn vị khác với Money
+## 11. Unit Price Differs from Money
 
-Một giá bán **19.95 USD** cho cả sản phẩm là số tiền. Nhưng **1.235 USD/kg** là một **đơn giá**, có thể mang nhiều chữ số thập phân hơn đơn vị tiền nhỏ nhất vì khi nhân với lượng hàng mới tạo ra số tiền phải trả.
+A selling price of **19.95 USD** for an item is a monetary amount. However, **1.235 USD/kg** is a **unit price**, which can carry more decimal places than the currency's smallest unit because multiplying by quantity produces the payable amount.
 
-Không ép đơn giá trực tiếp vào `Money` nếu chính sách `Money` chỉ cho phép hai chữ số cho USD. Dùng kiểu riêng:
+Do not force unit prices into `Money` if the `Money` policy permits only two decimal places for USD. Use a dedicated type:
 
 ```java
 public record UnitPricePerKg(
@@ -749,22 +749,22 @@ public record UnitPricePerKg(
 }
 ```
 
-Ví dụ:
+Example:
 
 ```text
-Đơn giá:      1.235 USD/kg
-Khối lượng:   0.5 kg
-Thành tiền:   0.6175 USD
-Làm tròn:     0.62 USD (ví dụ HALF_EVEN ở 2 chữ số)
+Unit price:   1.235 USD/kg
+Mass:         0.5 kg
+Extended:     0.6175 USD
+Rounded:      0.62 USD (e.g., HALF_EVEN at 2 decimal places)
 ```
 
-Nếu làm tròn đơn giá `1.235` thành `1.24` trước khi nhân, kết quả có thể khác. Nơi áp dụng rounding nên do nghiệp vụ xác định và có kiểm thử; codec chỉ chuyển biểu diễn và **không tự làm tròn giá trị chưa được phép**.
+Rounding the unit price `1.235` to `1.24` before multiplying can change the result. Where rounding applies should be determined by the business domain and covered by tests; codecs only translate representations and **never round values without authorization**.
 
-Các kiểu cần phân biệt tương tự: `Percentage`, `TaxRate`, `ExchangeRate`, `Distance`, `Mass`, `Volume` và `Temperature`. Dù cùng dùng `BigDecimal`, chúng không cùng đơn vị hay ràng buộc.
+Similar distinct types include `Percentage`, `TaxRate`, `ExchangeRate`, `Distance`, `Mass`, `Volume`, and `Temperature`. Even though all use `BigDecimal`, they have different units and constraints.
 
-## 12. Bộ chuyển đổi riêng nên nằm ở đâu trong kiến trúc Java?
+## 12. Where Should Custom Converters Live in a Java Architecture?
 
-Một cách tổ chức:
+One clean organization:
 
 ```text
 domain/
@@ -791,9 +791,9 @@ adapter/out/neo4j/
   Neo4jPriceProjection.java
 ```
 
-Domain sở hữu **ý nghĩa, quy tắc tính toán và bất biến**. Adapter sở hữu **cách ghi/đọc BSON, Redis wire, CQL, Cypher**. Application service điều phối nghiệp vụ và sử dụng domain value object, không tự parse JSON tiền tệ hay gọi `getDecimal128`.
+The domain owns **meaning, calculation rules, and invariants**. Adapters own **how BSON, Redis wire formats, CQL, and Cypher are read and written**. Application services coordinate business workflows using domain value objects rather than parsing monetary JSON or calling `getDecimal128`.
 
-Luồng chuyển đổi:
+Conversion flow:
 
 ```mermaid
 flowchart LR
@@ -806,49 +806,49 @@ flowchart LR
     Adapter --> Domain
 ```
 
-Một quy tắc thực tế: **converter giữ nguyên ý nghĩa; service quyết định nghiệp vụ**. Ví dụ:
+A practical rule: **converters preserve meaning; services enforce business rules**. For example:
 
-- `MoneyJsonConverter.decode` chuyển từ `"19.95"` và `"USD"` thành `Money`.
-- `PricingService.applyDiscount` tính giảm giá và chọn rounding.
-- `Length.of` đổi `cm` sang `m` theo thứ nguyên.
-- `MongoMoneyMapper` lưu `Money` thành BSON decimal, không tự đổi USD sang EUR.
+- `MoneyJsonConverter.decode` translates `"19.95"` and `"USD"` into `Money`.
+- `PricingService.applyDiscount` computes discounts and chooses rounding.
+- `Length.of` converts `cm` to `m` within the length dimension.
+- `MongoMoneyMapper` stores `Money` as BSON decimal and never converts USD to EUR on its own.
 
-Nếu cần codec dùng chung cho nhiều adapter, chỉ nên tái sử dụng phần **biểu diễn trung gian không phụ thuộc driver** (ví dụ DTO `MoneyWire`) và tránh để một adapter nhập lớp BSON của adapter khác.
+If sharing serialization logic across adapters, reuse only **driver-independent intermediate representations** (such as a `MoneyWire` DTO) and avoid having one adapter import another adapter's BSON classes.
 
-## 13. Lỗi dữ liệu phải được xử lý công khai
+## 13. Data Errors Must Be Surfaced Explicitly
 
-### 13.1. Phân biệt lỗi input, lỗi kho và lỗi converter
+### 13.1. Distinguishing Input Errors, Store Errors, and Converter Errors
 
-| Tình huống | Nguyên nhân | Hành vi phù hợp |
+| Situation | Cause | Appropriate Behavior |
 | --- | --- | --- |
-| `"amount": "hello"` | Input không phải số thập phân | Báo lỗi validation, không ghi |
-| `currency = "???"` | Mã tiền không hợp lệ | Báo lỗi mã tiền, không dùng mặc định ngầm |
-| `19.999 USD` vào chính sách chỉ cho phép cent | Scale nghiệp vụ không phù hợp | Yêu cầu làm tròn rõ hoặc từ chối |
-| Giá trị vượt `long` khi chuyển minor units | Overflow | Từ chối/đổi representation có chủ đích |
-| `BigDecimal` vượt phạm vi Decimal128 | Giới hạn BSON | Không âm thầm chuyển sang double |
-| Bản ghi thiếu `currency` | Schema cũ/hỏng | Migration hoặc xử lý version rõ |
-| Tài liệu có `lengthUnit = "kg"` | Sai thứ nguyên | Từ chối, không gán trị số vào kiểu Length |
-| JSON Redis bị lỗi | Cache hỏng/codec không tương thích | Metric + invalidation/fallback theo use case |
-| Consumer nhận schemaVersion chưa hỗ trợ | Producer/consumer triển khai không tương thích | Giữ sự kiện, cảnh báo và nâng cấp/convert có kế hoạch |
+| `"amount": "hello"` | Input is not a decimal number | Report validation error; do not write |
+| `currency = "???"` | Invalid currency code | Report currency error; do not apply hidden default |
+| `19.999 USD` into cent-only policy | Business scale mismatch | Require explicit rounding or reject |
+| Value exceeds `long` on minor-unit conversion | Overflow | Reject or intentionally switch representation |
+| `BigDecimal` exceeds Decimal128 range | BSON limit | Do not silently downgrade to double |
+| Record missing `currency` | Legacy/corrupted schema | Explicit migration or version handling |
+| Document has `lengthUnit = "kg"` | Wrong dimension | Reject; do not feed number into `Length` |
+| Malformed Redis JSON | Corrupted cache / incompatible codec | Metric + invalidation/fallback per use case |
+| Consumer receives unsupported `schemaVersion` | Incompatible producer/consumer rollout | Hold event, alert, and perform planned upgrade/conversion |
 
-Không trả `Optional.empty()` cho mọi lỗi parse: “không tồn tại” khác với “có dữ liệu nhưng không đọc được”.
+Never return `Optional.empty()` for every parse error: "does not exist" is fundamentally different from "exists but cannot be decoded."
 
-### 13.2. Giới hạn kích thước và độ chính xác
+### 13.2. Size and Precision Limits
 
-`BigDecimal` có thể biểu diễn số với nhiều chữ số và scale lớn. Đầu vào không tin cậy chứa chuỗi thập phân cực dài có thể tiêu tốn bộ nhớ/CPU và làm lưu trữ thất bại.
+`BigDecimal` can represent numbers with vast digits and scale. Untrusted input containing huge decimal strings can exhaust memory/CPU and fail storage writes.
 
-Ở boundary cần đặt giới hạn hợp lý, chẳng hạn:
+Enforce reasonable bounds at the boundary, such as:
 
-- Chiều dài tối đa của chuỗi số và giới hạn precision/scale theo nghiệp vụ.
-- Miền giá trị: đơn giá không âm, lượng hàng trong phạm vi hợp lệ, tỷ lệ thuế trong giới hạn.
-- Mã tiền và mã đơn vị nằm trong danh sách được hỗ trợ.
-- Quy tắc hiển thị, làm tròn và bảo vệ dữ liệu không hợp lệ thống nhất giữa các API.
+- Maximum character length of numeric strings and domain bounds on precision/scale.
+- Value ranges: non-negative unit prices, valid item quantities, bounded tax rates.
+- Currency and unit codes restricted to an allowlist of supported codes.
+- Consistent formatting, rounding, and invalid-data protections across APIs.
 
-Các giới hạn này cần lấy từ yêu cầu thật, không dựa đơn thuần vào miền mà driver có thể lưu.
+Derive these bounds from real business requirements rather than simply relying on what the driver happens to store.
 
-## 14. Thay đổi schema và tương thích dữ liệu cũ
+## 14. Schema Changes and Legacy Data Compatibility
 
-Giả sử phiên bản 1 lưu:
+Suppose version 1 stored:
 
 ```json
 {
@@ -857,7 +857,7 @@ Giả sử phiên bản 1 lưu:
 }
 ```
 
-Giả định trước đây `price` là số cent USD. Sang phiên bản 2, hệ thống hỗ trợ nhiều đồng tiền:
+Assume `price` previously meant USD cents. In version 2, the system supports multiple currencies:
 
 ```json
 {
@@ -869,47 +869,47 @@ Giả định trước đây `price` là số cent USD. Sang phiên bản 2, h�
 }
 ```
 
-Nếu chỉ đổi mapper rồi đọc `1995` như `1995 USD`, giá sẽ sai một trăm lần. Một kế hoạch di trú an toàn cần:
+If you simply change the mapper and read `1995` as `1995 USD`, prices will be off by a factor of one hundred. A safe migration plan requires:
 
-1. **Ghi nhận chính xác nghĩa schema cũ:** `1995` là cent, không phải USD; xác định nguồn xác thực giả định đó và các trường hợp ngoại lệ.
-2. **Mở rộng reader:** hỗ trợ có kiểm soát `priceV1` và `priceV2`, hoặc dùng `schemaVersion`. Khi phát hiện cả hai, phải định nghĩa nguồn ưu tiên và kiểm tra nhất quán.
-3. **Đổi writer:** ghi schema mới, hoặc dual-write tạm thời theo kế hoạch triển khai có khả năng rollback; không duy trì hai sự thật độc lập lâu dài.
-4. **Backfill:** di trú dữ liệu cũ, kiểm tra số lượng bản ghi, tổng giá trị theo currency và lỗi converter.
-5. **Thu hẹp reader:** chỉ bỏ hỗ trợ v1 sau khi các producer, consumer, cache, bản chiếu và dữ liệu tồn đọng đã tương thích.
-6. **Quản lý replay:** event cũ có schema riêng; converter cần biết phiên bản để tránh tạo lại dữ liệu sai sau khi projection đã được nâng cấp.
+1. **Document legacy schema semantics accurately:** `1995` is cents, not USD; verify the assumption's source and any exceptions.
+2. **Expand the reader:** support `priceV1` and `priceV2` in a controlled manner, or use `schemaVersion`. When both appear, define precedence and check consistency.
+3. **Switch the writer:** write the new schema, or perform temporary dual-writes under a rollback-capable rollout plan; never maintain two independent sources of truth long-term.
+4. **Backfill:** migrate legacy records and verify record counts, total amounts per currency, and converter errors.
+5. **Contract the reader:** drop v1 support only after all producers, consumers, caches, projections, and historical records are compatible.
+6. **Handle replays:** old events carry old schemas; converters must remain version-aware to avoid regenerating corrupted data after projections have been upgraded.
 
-Với nhiều kho, một giá trị có thể nằm trong MongoDB (nguồn), Redis (cache), Cassandra (bản ghi lịch sử) và Neo4j (projection). Chuyển schema nguồn **không** có nghĩa mọi bản sao chuyển cùng lúc. Nên phát event có schema/version rõ ràng và bảo đảm consumer có thể xử lý dữ liệu hợp lệ trong cửa sổ triển khai.
+Across multiple stores, a value may exist in MongoDB (source), Redis (cache), Cassandra (historical records), and Neo4j (projection). Migrating the source schema **does not** upgrade all replicas simultaneously. Emit events with explicit schema/version metadata and ensure consumers can process valid data throughout the rollout window.
 
-Thay đổi **chính sách tiền tệ** hoặc số chữ số nhỏ theo thời gian còn khó hơn thay đổi field. Nếu ý nghĩa của dữ liệu lịch sử phụ thuộc một policy cũ, phải lưu hoặc tái dựng chính xác policy có hiệu lực khi dữ liệu được ghi, thay vì âm thầm diễn giải mọi giao dịch cũ theo cấu hình hiện tại.
+Changing a **currency policy** or minor-digit count over time is even harder than changing field structure. If historical data depends on a prior policy, persist or reconstruct the exact policy effective at write time rather than silently reinterpreting all past transactions under current settings.
 
-## 15. Kiểm thử round-trip và tính bất biến của converter
+## 15. Round-Trip Testing and Converter Invariants
 
-Một converter tốt thường cần thỏa mãn:
+A sound converter should satisfy:
 
 ```text
-decode(encode(value)) tương đương value
+decode(encode(value)) is equivalent to value
 ```
 
-“Tương đương” nên dùng **quy tắc miền**, không chỉ so sánh byte hay `BigDecimal.equals` ở một scale bất kỳ. Với `Money` chuẩn hóa scale, có thể kiểm tra đối tượng sau vòng encode/decode bằng `equals`. Với `Length`, so sánh giá trị số học trong đơn vị chuẩn; nếu yêu cầu giữ nguyên cách nhập, phải kiểm tra metadata đầu vào.
+"Equivalence" should follow **domain rules**, not merely byte equality or `BigDecimal.equals` at arbitrary scales. For scale-normalized `Money`, objects after an encode/decode round-trip can be asserted with `equals`. For `Length`, compare numeric values in the canonical unit; if preserving original input units is required, verify that input metadata as well.
 
-### 15.1. Ma trận kiểm thử quan trọng
+### 15.1. Essential Test Matrix
 
-| Ca kiểm thử | Điều cần xác minh |
+| Test Case | What to Verify |
 | --- | --- |
-| `12.35 USD` round-trip qua BSON/Redis/CQL/Neo4j | Giữ nguyên amount và currency trong representation đã chọn |
-| Tiền có 0 chữ số lẻ | Không nhân/ngầm chia cho 100 |
-| Tiền có 3 chữ số lẻ | Không cắt thành 2 chữ số |
-| `0.1 + 0.2` bằng decimal | Không xuất hiện lỗi float nhị phân |
-| Giá trị âm hợp lệ | Chính sách domain cho phép và converter giữ dấu |
-| Đơn giá có nhiều chữ số lẻ | Không bị ép thành Money quá sớm |
-| Giá trị vượt `long` hoặc Decimal128 | Báo lỗi rõ, không tràn/cắt ngầm |
-| `125 cm -> m -> mm` | Giá trị canonical đúng và không mất độ chính xác được yêu cầu |
-| `2 kg` sang `m` | Không cho phép đổi khác thứ nguyên |
-| Celsius sang Fahrenheit | Có cả hệ số và offset |
-| Dữ liệu cũ thiếu schemaVersion | Chỉ được đọc khi có quy tắc migration rõ |
-| Redis JSON lỗi hoặc bản ghi sai currency | Không che mất lỗi quan trọng |
+| `12.35 USD` round-trip via BSON/Redis/CQL/Neo4j | Amount and currency preserved in chosen representation |
+| Zero-decimal currency | Never multiplied or divided by 100 implicitly |
+| Three-decimal currency | Never truncated to 2 decimal places |
+| `0.1 + 0.2` using decimal | No binary floating-point error |
+| Valid negative amounts | Domain policy permits and converter preserves sign |
+| Unit prices with extra decimal digits | Not prematurely coerced into `Money` |
+| Values exceeding `long` or Decimal128 | Explicit error; no silent overflow or truncation |
+| `125 cm -> m -> mm` | Canonical value accurate with no unintended precision loss |
+| `2 kg` to `m` | Cross-dimension conversion disallowed |
+| Celsius to Fahrenheit | Includes both factor and offset |
+| Legacy records missing `schemaVersion` | Read only under an explicit migration rule |
+| Corrupted Redis JSON or invalid currency | Critical errors are never swallowed |
 
-### 15.2. Ví dụ JUnit cho Money
+### 15.2. JUnit Example for `Money`
 
 ```java
 @Test
@@ -952,22 +952,22 @@ void excessiveFractionIsNotSilentlyRounded() {
 }
 ```
 
-Ví dụ sử dụng JUnit 5 và chính sách `Money` ở phần 3. Test round-trip nên được bổ sung với **driver/kho thật** trong integration tests cho BSON Decimal128, CQL decimal, Redis serialization và Neo4j property. Unit test chỉ chứng minh logic trong Java, chưa chứng minh schema/codec tương thích với dữ liệu thực.
+This example uses JUnit 5 and the `Money` policy from Section 3. Round-trip tests should be complemented by **integration tests against real drivers/stores** for BSON Decimal128, CQL decimal, Redis serialization, and Neo4j properties. Unit tests prove Java logic only, not schema/codec compatibility with real data stores.
 
-### 15.3. Kiểm tra theo thuộc tính
+### 15.3. Property-Based Checks
 
-Ngoài các giá trị mẫu, có thể tạo nhiều dữ liệu hợp lệ để kiểm tra:
+Beyond fixed examples, generate varied valid inputs to verify:
 
-- Với mọi `Money` hợp lệ trong miền `long`, `fromMinorUnits(toMinorUnits(m), currency)` trả cùng giá trị.
-- Với mọi `Length` hợp lệ, đổi qua một đơn vị rồi quay lại bằng phép chia chính xác hoặc quy tắc rounding cho phép không vượt sai số quy định.
-- Codec không làm đổi mã tiền/đơn vị.
-- Parser luôn từ chối input sai mã, sai dimension hoặc vượt giới hạn.
+- For every valid `Money` within `long` bounds, `fromMinorUnits(toMinorUnits(m), currency)` yields the same value.
+- For every valid `Length`, converting to another unit and back via exact division or allowed rounding stays within specified tolerance.
+- Codecs never alter currency or unit codes.
+- Parsers always reject invalid codes, mismatched dimensions, or out-of-bounds inputs.
 
-Cần nêu **sai số chấp nhận** cho đo đạc khi rounding được phép, không cố đòi equality byte của hai cách biểu diễn thập phân có scale khác nhau.
+Specify **acceptable tolerance** for measurements when rounding is permitted, rather than demanding byte-level equality between decimal representations of differing scales.
 
-## 16. Bài tập vận dụng: dữ liệu giá và kích thước sản phẩm đa kho
+## 16. Practice Exercise: Multi-Store Product Price and Dimension Data
 
-Hệ thống Java có các dữ liệu đầu vào:
+A Java system receives the following input data:
 
 ```json
 {
@@ -978,38 +978,38 @@ Hệ thống Java có các dữ liệu đầu vào:
 }
 ```
 
-Yêu cầu nghiệp vụ:
+Business requirements:
 
-- Giá thanh toán phải chính xác và có mã tiền tệ.
-- Trang sản phẩm đọc Redis cache, MongoDB lưu sản phẩm gốc.
-- Cassandra ghi lại lịch sử cân nặng kiện hàng theo thiết bị/ngày.
-- Neo4j chủ yếu lưu quan hệ giữa sản phẩm để gợi ý; nếu có bản sao giá, nó chỉ phục vụ hiển thị và có thể trễ.
+- Payment prices must be exact and include a currency code.
+- Product pages read from a Redis cache; MongoDB stores the authoritative product.
+- Cassandra records parcel weight history by device and day.
+- Neo4j primarily stores product relationships for recommendations; if a price copy exists there, it is display-only and may lag.
 
-**Nhiệm vụ:**
+**Tasks:**
 
-1. Phác thảo các value object Java cho `Money`, `Mass` và `Length`. Chỉ ra ranh giới cho phép rounding.
-2. Chọn representation MongoDB cho ba giá trị. Chỉ ra trường nào nên dùng Decimal128, trường nào cần unit/schemaVersion.
-3. Đề xuất Redis JSON schema có version, tránh biến giá thành `double`.
-4. Nếu Cassandra nhận cân nặng từ nhiều đơn vị, hãy quyết định lưu giá trị gốc, giá trị canonical hay cả hai; giải thích cách truy vấn đúng.
-5. Giải thích vì sao chỉ sao chép `priceMinor` sang Neo4j có thể đủ với một số truy vấn, nhưng không nên là nguồn xác nhận thanh toán.
-6. Thiết kế một test chứng minh `2500 g = 2.5 kg` và một test đảm bảo `2.5 kg` không bị so với `2.5 m` như cùng đại lượng.
-7. Giả sử dữ liệu cũ lưu `price=1995` với ý nghĩa cent. Viết các bước migration sang biểu diễn amount + currency mà không nhân sai giá.
+1. Sketch Java value objects for `Money`, `Mass`, and `Length`. Indicate where rounding is permitted.
+2. Choose MongoDB representations for all three values. Identify which fields should use `Decimal128` and which need `unit`/`schemaVersion`.
+3. Propose a versioned Redis JSON schema that avoids turning prices into `double`.
+4. If Cassandra receives weights in multiple units, decide whether to store raw values, canonical values, or both; explain how to query accurately.
+5. Explain why copying only `priceMinor` to Neo4j may suffice for certain queries yet must not serve as the payment-confirmation source.
+6. Design one test proving `2500 g = 2.5 kg` and another ensuring `2.5 kg` cannot be compared to `2.5 m` as the same quantity.
+7. Suppose legacy records store `price=1995` meaning cents. Outline the migration steps to `amount + currency` without mis-scaling prices.
 
-**Gợi ý triển khai:**
+**Implementation hints:**
 
-- `Money` giữ `amount=19.95` và `currency=USD`; trong MongoDB lưu Decimal128 và mã currency, hoặc `minor=1995` với policy scale rõ.
-- `Mass` chuẩn hóa `2500 g` thành `2.5 kg` hoặc `2500 g` theo một đơn vị thống nhất; `Length` chuẩn hóa `125 cm` thành `1.25 m`.
-- Redis dùng `"amount":"19.95"`; chỉ cache các trường cần cho màn hình và có TTL/schemaVersion.
-- Bản ghi Cassandra cần key theo truy vấn (thiết bị, ngày, thời gian...), không chỉ theo trường weight; nếu lưu giá trị canonical thì tên field/metadata thể hiện đơn vị.
-- Neo4j không nên được ưu tiên lưu toàn bộ số tiền nếu graph chỉ dùng quan hệ. Nếu lưu, cần conversion rõ và đồng bộ từ nguồn.
-- Bước migration đầu tiên là xác nhận `1995` mang nghĩa **minor units USD**, rồi mới chuyển sang `19.95 USD`.
+- `Money` holds `amount=19.95` and `currency=USD`; MongoDB stores Decimal128 plus currency code, or `minor=1995` with an explicit scale policy.
+- `Mass` normalizes `2500 g` to `2.5 kg` or `2500 g` under a single unit; `Length` normalizes `125 cm` to `1.25 m`.
+- Redis uses `"amount":"19.95"`; cache only the fields needed for display, with TTL and `schemaVersion`.
+- Cassandra records require keys aligned to queries (device, day, timestamp, etc.), not just weight; if storing canonical values, field names/metadata must declare the unit.
+- Neo4j should not be forced to store full financial data when the graph serves relationships. If stored, use explicit conversions and sync from the authoritative source.
+- The first migration step is verifying that `1995` means **USD minor units**, before converting to `19.95 USD`.
 
-## 17. Ghi nhớ
+## 17. Key Takeaways
 
-- **Tiền tệ không chỉ là một số.** Luôn diễn đạt lượng tiền, mã tiền và chính sách precision/rounding; không dùng `double` để tính giá có yêu cầu chính xác.
-- **Đơn vị đo cần thứ nguyên.** Chuyển đổi length/mass/time theo đơn vị chuẩn; không trộn các đơn vị khác thứ nguyên và không giả định mọi phép đổi là nhân một hệ số.
-- **Value object bảo vệ ngữ nghĩa ở Java.** `Money`, `Length`, `UnitPrice` giữ bất biến; codec/mapper chỉ chuyển sang dạng lưu trữ.
-- **Mỗi NoSQL có giới hạn representation khác nhau.** MongoDB Decimal128, Redis wire/JSON, Cassandra `decimal` và Neo4j property integer/string cần converter tương ứng.
-- **Không chuyển tiền như một thao tác serialization.** Tỷ giá, nguồn, thời điểm, làm tròn và phí là quy tắc nghiệp vụ riêng.
-- **Lưu đủ metadata để đọc lại và truy vấn đúng:** currency code, unit, schemaVersion, precision policy nếu cần; tránh suy đoán từ một số trần.
-- **Converter phải round-trip có kiểm soát**, phát hiện overflow, sai scale, dữ liệu hỏng và schema cũ; kiểm thử cả giá trị biên và môi trường driver thực.
+- **Money is never just a bare number.** Always express amount, currency code, and precision/rounding policies; never use `double` for prices requiring exactness.
+- **Measurements require dimensions.** Convert length, mass, and time via canonical units; never mix units across dimensions and never assume every conversion is a simple multiplication factor.
+- **Value objects protect semantics in Java.** `Money`, `Length`, and `UnitPrice` enforce invariants; codecs and mappers only translate to storage forms.
+- **Each NoSQL engine has different representation limits.** MongoDB Decimal128, Redis wire/JSON, Cassandra `decimal`, and Neo4j integer/string properties each require dedicated converters.
+- **Do not treat currency exchange as serialization.** Exchange rates, sources, effective times, rounding, and fees are separate business rules.
+- **Store enough metadata to read back and query accurately:** currency code, unit, `schemaVersion`, and precision policy where needed—avoid guessing from bare numbers.
+- **Converters must round-trip under control**, catching overflow, invalid scale, corrupted data, and legacy schemas, and must be tested with boundary values against real drivers.

@@ -1,64 +1,64 @@
-# Phân biệt cấu hình nền tảng máy chủ và triển khai phiên bản ứng dụng
+# Distinguishing Server Baseline Configuration and Application Release Deployment
 
-Một máy chủ đã được cài gói hệ điều hành, tạo tài khoản dịch vụ và cấu hình tường lửa **chưa đồng nghĩa** ứng dụng trên đó đang chạy đúng phiên bản. Ngược lại, đưa một bản ứng dụng mới lên máy **không thay thế** việc bảo đảm máy có runtime, quyền truy cập, thư mục và chính sách bảo mật phù hợp. Trong Ansible, cần hiểu rõ hai luồng công việc: **cấu hình nền tảng máy chủ** (*server baseline*) và **triển khai phiên bản ứng dụng** (*application release deployment*).
+A server that has OS packages installed, a service account created, and a firewall configured **does not automatically mean** the application on it is running the right version. Conversely, pushing a new application release onto a host **does not replace** ensuring the host has the appropriate runtime, permissions, directories, and security policies. In Ansible, it is essential to clearly understand two workflows: **server baseline configuration** (*server baseline*) and **application release deployment** (*application release deployment*).
 
-Bài học thuộc chương **Triển khai ứng dụng**, trong lộ trình tự động hóa cấu hình hạ tầng bằng Ansible: inventory, kết nối host, playbook, module, biến Jinja2, roles, collections, Vault, kiểm tra trước khi chạy và vận hành nhiều máy nhất quán. Chủ đề tập trung vào cách phân định trách nhiệm và phối hợp hai luồng khi triển khai dịch vụ thật.
+This lesson belongs to the **Application Deployment** chapter in the Ansible infrastructure configuration automation track: inventory, host connections, playbooks, modules, Jinja2 variables, roles, collections, Vault, pre-run checks, and consistent multi-host operations. The topic focuses on separating responsibilities and coordinating both workflows when deploying real services.
 
-## 1. Kết quả học tập
+## 1. Learning Outcomes
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân loại một thay đổi thuộc **nền tảng máy chủ**, **phiên bản ứng dụng** hay cần phối hợp cả hai.
-- Tổ chức playbook/role và biến Ansible theo vòng đời thay đổi.
-- Phân biệt cấu hình theo môi trường, artifact theo phiên bản và bí mật cần bảo vệ.
-- Triển khai một release có version và checksum rõ ràng, kiểm tra sức khỏe và giới hạn rollout nhiều máy.
-- Hiểu điểm mạnh, giới hạn của idempotency, `--check` và rollback.
+- Classify a change as belonging to the **server baseline**, **application release**, or requiring coordination between both.
+- Organize Ansible playbooks/roles and variables according to change lifecycle.
+- Distinguish environment-specific configuration, versioned artifacts, and secrets that must be protected.
+- Deploy a release with an explicit version and checksum, run health checks, and limit multi-host rollouts.
+- Understand the strengths and limitations of idempotency, `--check`, and rollback.
 
-## 2. Hai mục đích, hai nhịp thay đổi
+## 2. Two Purposes, Two Cadences of Change
 
-**Cấu hình nền tảng máy chủ** trả lời: «Máy chủ cần đáp ứng những điều kiện gì để chạy và quản lý ứng dụng an toàn?»
+**Server baseline configuration** answers: "What conditions must a server meet to run and manage applications safely?"
 
-Ví dụ: gói OS, runtime nền, tài khoản hệ thống, thư mục và quyền file, mạng/tường lửa, hệ thống log, monitoring agent và service unit.
+Examples: OS packages, base runtime, system accounts, directories and file permissions, networking/firewall, logging system, monitoring agents, and service units.
 
-**Triển khai phiên bản ứng dụng** trả lời: «Máy/nhóm máy này cần chạy chính xác bản ứng dụng nào, và làm sao đưa bản đó vào phục vụ?»
+**Application release deployment** answers: "Which exact version of the application does this host/host group need to run, and how do we bring that version into service?"
 
-Ví dụ: nhận version và digest từ CI, tải artifact bất biến, kiểm tra checksum, chuẩn bị một release directory, kích hoạt version, restart/reload theo điều kiện, xác minh sức khỏe và dừng rollout nếu có lỗi.
+Examples: receiving a version and digest from CI, downloading an immutable artifact, verifying checksums, preparing a release directory, activating the version, conditionally restarting/reloading, verifying health, and halting the rollout on failure.
 
-| Tiêu chí | Nền tảng máy chủ | Phiên bản ứng dụng |
+| Criterion | Server Baseline | Application Release |
 | --- | --- | --- |
-| Mục tiêu | Tạo điều kiện chạy ứng dụng | Đưa một release cụ thể vào phục vụ |
-| Đối tượng | Host, OS, runtime, user, service unit, network | Artifact, version, checksum, process, traffic |
-| Nhịp thay đổi | Tương đối ít, gắn với vòng đời hạ tầng | Thường xuyên, gắn với phát hành phần mềm |
-| Đầu vào chính | OS, nhóm host, baseline policy, runtime version | Release version, digest, môi trường |
-| Kiểm tra đạt | Host đáp ứng baseline và đúng quyền | Process chạy đúng bản, health check đạt |
-| Phương án quay lui | Hoàn nguyên cấu hình hoặc tái tạo host | Chuyển về release đã biết tốt, xử lý traffic |
-| Rủi ro | Thay đổi runtime làm hỏng ứng dụng cũ | Lỗi release, downtime, schema không tương thích |
+| Goal | Establish conditions to run the application | Bring a specific release into service |
+| Scope | Host, OS, runtime, user, service unit, network | Artifact, version, checksum, process, traffic |
+| Change cadence | Relatively infrequent, tied to infrastructure lifecycle | Frequent, tied to software releases |
+| Primary inputs | OS, host group, baseline policy, runtime version | Release version, digest, environment |
+| Success check | Host meets baseline and has correct permissions | Process runs the right version, health check passes |
+| Rollback approach | Revert configuration or rebuild host | Switch back to a known-good release, handle traffic |
+| Risk | Runtime changes break older applications | Broken release, downtime, incompatible schema |
 
-Một nhóm có thể triển khai nhiều release mỗi tuần nhưng chỉ nâng cấp baseline vài lần một quý. Trộn hai luồng làm mỗi lần phát hành trở thành một thay đổi rộng lên OS, khó đánh giá rủi ro và khó quay lui.
+A team may deploy multiple releases per week while upgrading the baseline only a few times per quarter. Mixing both workflows turns every release into a broad change to the OS, making risk hard to assess and rollback difficult.
 
-## 3. Phân loại công việc thường gặp
+## 3. Classifying Common Tasks
 
-| Công việc | Luồng phù hợp | Giải thích |
+| Task | Suitable Workflow | Explanation |
 | --- | --- | --- |
-| Tạo user `widget` và thư mục `/var/lib/widget` | Nền tảng | Điều kiện ổn định qua nhiều bản phát hành |
-| Cài `ca-certificates`, `tar` và monitoring agent | Nền tảng | Phụ thuộc hệ điều hành và chính sách host |
-| Cài runtime Java/Node.js/Python dùng chung trên host | Nền tảng | Nếu runtime được chuẩn hóa và nâng cấp riêng |
-| Đóng gói runtime vào container image có digest | Release | Runtime là một phần của artifact được phát hành |
-| Cài unit `systemd` với chính sách restart | Nền tảng | Hợp đồng chạy ứng dụng ở host |
-| Thay `ExecStart` do định dạng binary đổi | Phối hợp | Cần baseline và release tương thích |
-| Tải `widget-1.8.3.tar.gz` theo SHA-256 | Release | Gắn với version cụ thể |
-| Đổi symlink `current` và restart ứng dụng | Release | Kích hoạt mã ứng dụng mới |
-| Thay firewall, proxy, load balancer route nền | Nền tảng | Chính sách kết nối của hạ tầng |
-| Thay API port hoặc config format trong version mới | Phối hợp | Phải bảo đảm bên cung cấp và bên tiêu thụ đồng bộ |
-| Đổi token truy cập database | Quản trị bí mật, phối hợp | Cần cập nhật dịch vụ cấp và dịch vụ sử dụng |
-| Database schema migration | Phát hành có kế hoạch riêng | Tác động dữ liệu bền vững, rollback khó |
-| Kiểm tra `/health` sau kích hoạt | Release | Xác minh ứng dụng mới sẵn sàng |
+| Create `widget` user and `/var/lib/widget` directory | Baseline | Condition that stays stable across many releases |
+| Install `ca-certificates`, `tar`, and monitoring agent | Baseline | Depends on the OS and host policy |
+| Install shared Java/Node.js/Python runtime on host | Baseline | If the runtime is standardized and upgraded separately |
+| Package runtime into a container image with digest | Release | Runtime is part of the released artifact |
+| Install `systemd` unit with restart policy | Baseline | Contract for running the application on the host |
+| Change `ExecStart` due to binary format change | Coordinated | Requires baseline and release compatibility |
+| Download `widget-1.8.3.tar.gz` by SHA-256 | Release | Tied to a specific version |
+| Switch `current` symlink and restart application | Release | Activates the new application code |
+| Change firewall, proxy, or base load balancer route | Baseline | Infrastructure connectivity policy |
+| Change API port or config format in a new version | Coordinated | Must ensure providers and consumers stay in sync |
+| Rotate database access token | Secret management, coordinated | Requires updating both issuer and consumer services |
+| Database schema migration | Separately planned release | Impacts persistent data, hard to roll back |
+| Check `/health` after activation | Release | Verifies the new application is ready |
 
-Quy tắc thực tế: **phân loại theo vòng đời, quyền sở hữu và mức độ gắn với version**, không dựa vào tên module Ansible. Một task `ansible.builtin.template` có thể render unit hệ thống (nền tảng) hoặc cấu hình tương thích một release mới (phát hành).
+Practical rule: **classify by lifecycle, ownership, and coupling to a version**, not by the Ansible module name. An `ansible.builtin.template` task can render a system unit (baseline) or a config compatible with a new release (release).
 
-## 4. Kiến trúc playbook và role tham chiếu
+## 4. Reference Playbook and Role Architecture
 
-Một dự án Ansible có thể tách hai luồng rõ ràng:
+An Ansible project can cleanly separate the two workflows:
 
 ~~~text
 ansible-project/
@@ -71,16 +71,16 @@ ansible-project/
 │       ├── hosts.yml
 │       └── group_vars/
 ├── playbooks/
-│   ├── platform.yml              # Baseline của host
-│   └── deploy-widget.yml         # Phiên bản ứng dụng
+│   ├── platform.yml              # Host baseline
+│   └── deploy-widget.yml         # Application release
 ├── roles/
 │   ├── host_baseline/            # OS, user, SSH, logging
 │   ├── widget_platform/          # Runtime, layout, service unit
 │   └── widget_release/           # Artifact, activation, health check
-└── requirements.yml              # Collections/roles cần dùng
+└── requirements.yml              # Required collections/roles
 ~~~
 
-Luồng triển khai:
+Deployment flow:
 
 ~~~text
    Inventory + group_vars
@@ -89,7 +89,7 @@ Luồng triển khai:
        Platform playbook
              |
              v
-   Host sẵn sàng chạy ứng dụng
+   Host ready to run application
              |
              +-------------------------+
                                        |
@@ -99,42 +99,42 @@ Luồng triển khai:
   Artifact + digest  ---------->  Release playbook
                                        |
                                        v
-                                Kích hoạt từng host
+                                Activate per host
                                        |
-                                Health check đạt?
+                                Health check passed?
                                  /           \
-                               Có            Không
+                               Yes            No
                                |               |
                                v               v
-                         Host kế tiếp     Dừng rollout/
-                                         xử lý rollback
+                          Next host       Stop rollout /
+                                         handle rollback
 ~~~
 
-Build artifact một lần trong CI, kiểm tra và công bố **cùng một digest** để dùng ở staging và production. Hạn chế build lại từ mã nguồn riêng trên từng host vì như vậy cùng tên version có thể cho ra binary khác nhau.
+Build the artifact once in CI, test it, and publish **the exact same digest** for use in staging and production. Avoid rebuilding from source individually on each host, because doing so can produce different binaries under the same version name.
 
-## 5. Ví dụ: ứng dụng `widget` chạy trên Linux với `systemd`
+## 5. Example: `widget` Application Running on Linux with `systemd`
 
-Giả sử ứng dụng được phát hành dạng archive:
+Suppose the application is released as an archive:
 
 ~~~text
 widget-linux-amd64.tar.gz
 └── bin/
-    └── widget-server    # Binary chạy HTTP trên cổng 8080
+    └── widget-server    # Binary serving HTTP on port 8080
 ~~~
 
-Pipeline build đưa artifact vào kho có đường dẫn gồm version, đồng thời công bố SHA-256. Hệ thống cần:
+The build pipeline pushes the artifact to a repository under a versioned path and publishes its SHA-256. The system requires:
 
-- Tài khoản `widget` không có shell tương tác.
-- Các release tại `/opt/widget/releases/<version>`.
-- `/opt/widget/current` trỏ tới release đang phục vụ.
-- Unit `systemd` dùng `/opt/widget/current/bin/widget-server`.
-- Nhiều host được cập nhật theo batch và chỉ tiếp tục khi health check đạt.
+- A `widget` account without an interactive shell.
+- Releases under `/opt/widget/releases/<version>`.
+- `/opt/widget/current` pointing to the active release.
+- A `systemd` unit using `/opt/widget/current/bin/widget-server`.
+- Multiple hosts updated in batches, continuing only when health checks pass.
 
-Đây là ví dụ cho Linux có `systemd`; trên container/Kubernetes, việc kích hoạt và kiểm tra phiên bản có công cụ khác. Giả định kết nối SSH, interpreter Python phục vụ Ansible và quyền `become` đã được chuẩn bị trước.
+This is an example for Linux with `systemd`; on containers/Kubernetes, activating and verifying versions uses different tools. It assumes SSH connectivity, a Python interpreter for Ansible, and `become` privileges are already set up.
 
-### 5.1. Inventory và cấu hình theo môi trường
+### 5.1. Inventory and Environment Configuration
 
-Ví dụ `inventories/staging/hosts.yml`:
+Example `inventories/staging/hosts.yml`:
 
 ~~~yaml
 ---
@@ -148,7 +148,7 @@ all:
           ansible_host: 192.0.2.12
 ~~~
 
-Địa chỉ `192.0.2.0/24` và tên miền `.invalid` chỉ để minh họa, không phải máy chủ thật. Tệp `inventories/staging/group_vars/widget_servers.yml`:
+The `192.0.2.0/24` addresses and `.invalid` domain are for illustration only, not real servers. File `inventories/staging/group_vars/widget_servers.yml`:
 
 ~~~yaml
 ---
@@ -157,28 +157,28 @@ widget_health_path: /health
 widget_artifact_base_url: https://artifacts.example.invalid/widget
 ~~~
 
-Các biến dùng chung cho host có thể đặt ở `group_vars`. Secret như database password hay API token phải dùng Ansible Vault/secret manager với quyền hạn phù hợp, không đưa vào URL artifact hoặc tham số CLI dễ lưu trong log.
+Variables shared across hosts can live in `group_vars`. Secrets such as database passwords or API tokens must use Ansible Vault or a secret manager with appropriate permissions, rather than being placed in artifact URLs or CLI arguments easily captured in logs.
 
-### 5.2. Playbook cấu hình nền tảng
+### 5.2. Baseline Configuration Playbook
 
-Ví dụ `playbooks/platform.yml`:
+Example `playbooks/platform.yml`:
 
 ~~~yaml
 ---
-- name: Chuẩn bị nền tảng chạy widget
+- name: Prepare platform to run widget
   hosts: widget_servers
   become: true
   gather_facts: true
 
   tasks:
-    - name: Cài công cụ OS cần thiết
+    - name: Install required OS tools
       ansible.builtin.package:
         name:
           - ca-certificates
           - tar
         state: present
 
-    - name: Tạo service account
+    - name: Create service account
       ansible.builtin.user:
         name: widget
         system: true
@@ -186,7 +186,7 @@ Ví dụ `playbooks/platform.yml`:
         shell: /usr/sbin/nologin
         state: present
 
-    - name: Tạo thư mục chứa release
+    - name: Create release directories
       ansible.builtin.file:
         path: "{{ item }}"
         state: directory
@@ -197,7 +197,7 @@ Ví dụ `playbooks/platform.yml`:
         - /opt/widget
         - /opt/widget/releases
 
-    - name: Tạo thư mục dữ liệu của ứng dụng
+    - name: Create application data directory
       ansible.builtin.file:
         path: /var/lib/widget
         state: directory
@@ -205,7 +205,7 @@ Ví dụ `playbooks/platform.yml`:
         group: widget
         mode: "0750"
 
-    - name: Cài systemd unit ổn định qua các release
+    - name: Install systemd unit stable across releases
       ansible.builtin.copy:
         dest: /etc/systemd/system/widget.service
         owner: root
@@ -235,17 +235,17 @@ Ví dụ `playbooks/platform.yml`:
         daemon_reload: true
 ~~~
 
-Playbook chuẩn bị **điều kiện chạy**, chưa khởi động ứng dụng: đường dẫn `current` có thể chưa tồn tại trước lần deploy đầu tiên. Khi dùng thật, cấu hình `--port` nên được render từ biến đầu vào đã kiểm tra, và cần quản lý tường lửa/reverse proxy, quyền file cũng như những package phụ thuộc chính xác cho distro.
+The playbook prepares **runtime prerequisites** without starting the application yet: the `current` path may not exist before the first deploy. In real usage, `--port` should be rendered from validated input variables, and you should manage firewall/reverse proxy rules, file permissions, and exact package dependencies for the distro.
 
-Lần cài đặt đầu chạy platform trước release; các lần nâng cấp OS/runtime về sau có thể được kiểm tra và áp dụng theo nhịp riêng, sau khi xác minh tương thích với phiên bản đang chạy.
+During initial provisioning, run the platform playbook before the release playbook; later OS/runtime upgrades can be tested and applied on their own cadence after verifying compatibility with the running version.
 
-### 5.3. Playbook triển khai version
+### 5.3. Version Deployment Playbook
 
-Ví dụ `playbooks/deploy-widget.yml`:
+Example `playbooks/deploy-widget.yml`:
 
 ~~~yaml
 ---
-- name: Đưa widget release vào phục vụ theo từng host
+- name: Deploy widget release per host
   hosts: widget_servers
   become: true
   gather_facts: false
@@ -259,21 +259,21 @@ Ví dụ `playbooks/deploy-widget.yml`:
       {{ widget_artifact_base_url }}/{{ widget_version }}/widget-linux-amd64.tar.gz
 
   tasks:
-    - name: Xác thực dữ liệu nhận từ release manifest
+    - name: Validate data received from release manifest
       ansible.builtin.assert:
         that:
           - (widget_version | default('')) is match('^[0-9]+[.][0-9]+[.][0-9]+$')
           - (widget_sha256 | default('')) is match('^[0-9a-fA-F]{64}$')
-        fail_msg: "Cần widget_version dạng x.y.z và SHA-256 hợp lệ"
+        fail_msg: "Requires widget_version in x.y.z format and a valid SHA-256"
 
-    - name: Tải artifact và đối chiếu SHA-256
+    - name: Download artifact and verify SHA-256
       ansible.builtin.get_url:
         url: "{{ widget_artifact_url }}"
         dest: "{{ widget_archive }}"
         checksum: "sha256:{{ widget_sha256 }}"
         mode: "0644"
 
-    - name: Tạo thư mục release của phiên bản
+    - name: Create versioned release directory
       ansible.builtin.file:
         path: "{{ widget_release_dir }}"
         state: directory
@@ -281,14 +281,14 @@ Ví dụ `playbooks/deploy-widget.yml`:
         group: root
         mode: "0755"
 
-    - name: Giải nén release
+    - name: Extract release
       ansible.builtin.unarchive:
         src: "{{ widget_archive }}"
         dest: "{{ widget_release_dir }}"
         remote_src: true
         creates: "{{ widget_release_dir }}/bin/widget-server"
 
-    - name: Kích hoạt phiên bản mới
+    - name: Activate new version
       ansible.builtin.file:
         src: "{{ widget_release_dir }}"
         dest: /opt/widget/current
@@ -297,22 +297,22 @@ Ví dụ `playbooks/deploy-widget.yml`:
         follow: false
       notify: Restart widget
 
-    - name: Chạy handler restart trước health check
+    - name: Run restart handler before health check
       ansible.builtin.meta: flush_handlers
 
-    - name: Đảm bảo service được khởi động
+    - name: Ensure service is started
       ansible.builtin.systemd_service:
         name: widget
         enabled: true
         state: started
 
-    - name: Chờ socket lắng nghe
+    - name: Wait for listening socket
       ansible.builtin.wait_for:
         host: 127.0.0.1
         port: 8080
         timeout: 60
 
-    - name: Kiểm tra sức khỏe ứng dụng
+    - name: Check application health
       ansible.builtin.uri:
         url: "http://127.0.0.1:8080{{ widget_health_path }}"
         status_code: 200
@@ -329,95 +329,95 @@ Ví dụ `playbooks/deploy-widget.yml`:
         state: restarted
 ~~~
 
-Các bước đáng chú ý:
+Notable steps:
 
-1. `widget_version` và `widget_sha256` do pipeline phát hành cung cấp; digest phải được kiểm chứng từ nguồn artifact đáng tin cậy.
-2. `get_url` tải đúng artifact và từ chối nội dung có checksum khác.
-3. Mỗi version dùng một thư mục riêng, giúp giữ lại các release cũ để xem xét rollback.
-4. Symlink `current` chọn bản đang chạy; thay symlink sẽ thông báo handler restart.
-5. `meta: flush_handlers` thực thi restart **trước** `wait_for`/`uri`. Nếu để handler chạy cuối play, health check có thể kiểm tra process cũ.
-6. `serial: 1` triển khai tuần tự; `any_errors_fatal: true` giúp dừng rollout khi có lỗi, nhưng không tự hoàn nguyên host đã cập nhật.
+1. `widget_version` and `widget_sha256` are supplied by the release pipeline; the digest must be verified from a trusted artifact source.
+2. `get_url` downloads the exact artifact and rejects content with a mismatched checksum.
+3. Each version uses a separate directory, preserving older releases for potential rollback.
+4. The `current` symlink selects the active version; changing the symlink notifies the restart handler.
+5. `meta: flush_handlers` executes the restart **before** `wait_for`/`uri`. If the handler were left until the end of the play, the health check could test the old process.
+6. `serial: 1` deploys sequentially; `any_errors_fatal: true` halts the rollout on error, though it does not automatically revert already-updated hosts.
 
-Chạy minh họa:
+Example run:
 
 ~~~bash
 ansible-playbook -i inventories/staging/hosts.yml playbooks/deploy-widget.yml \
   -e widget_version=1.8.3 \
-  -e widget_sha256=<sha256-64-ky-tu-da-kiem-chung>
+  -e widget_sha256=<verified-64-char-sha256>
 ~~~
 
-Chuỗi `<sha256-64-ky-tu-da-kiem-chung>` là placeholder, phải thay bằng checksum 64 ký tự hex của đúng artifact. Với PowerShell, dùng lệnh một dòng hoặc ký tự nối dòng phù hợp thay vì `\\` của Bash.
+The string `<verified-64-char-sha256>` is a placeholder and must be replaced with the 64-character hex checksum of the actual artifact. In PowerShell, use a single-line command or the appropriate line continuation character instead of Bash's `\`.
 
-**Giới hạn của mẫu:** artifact cần chứa file thực thi ở `bin/widget-server`; quyền thực thi và kiến trúc CPU phải đúng. `unarchive` dùng `creates` chỉ là cách đơn giản tránh giải nén lại, nhưng file có thể xuất hiện từ lần giải nén dở dang. Môi trường sản xuất nên giải nén vào thư mục staging riêng, kiểm tra đầy đủ và chỉ đánh dấu hoàn tất sau khi xác minh toàn bộ release. Kiểm tra `127.0.0.1` chưa chứng minh ứng dụng truy cập được từ load balancer hay người dùng cuối.
+**Limitations of this sample:** the artifact must contain an executable at `bin/widget-server`; execute permissions and CPU architecture must match. Using `creates` with `unarchive` is only a simple way to skip re-extraction, as the file might exist from an interrupted extraction. Production environments should extract into a separate staging directory, verify everything thoroughly, and mark completion only after validating the entire release. Checking `127.0.0.1` does not prove the application is reachable from a load balancer or end users.
 
-## 6. Idempotency ở hai luồng có ý nghĩa gì?
+## 6. What Does Idempotency Mean Across Both Workflows?
 
-Với baseline, `ansible.builtin.user` và `ansible.builtin.package` mô tả **trạng thái cần có**. Chạy lại khi host đã đúng trạng thái thường không gây thay đổi.
+For the baseline, `ansible.builtin.user` and `ansible.builtin.package` describe the **desired state**. Re-running when the host is already in that state usually causes no changes.
 
-Với release, nếu `/opt/widget/current` đã trỏ đúng `/opt/widget/releases/1.8.3`, task `file` không cần đổi symlink; handler restart không được gọi từ task này. Ngược lại, đổi `widget_version` sẽ chuyển symlink và kích hoạt phiên bản khác.
+For a release, if `/opt/widget/current` already points to `/opt/widget/releases/1.8.3`, the `file` task does not need to change the symlink; the restart handler is not triggered by that task. Conversely, changing `widget_version` switches the symlink and activates a different version.
 
-Tuy nhiên, **idempotency không đồng nghĩa với phát hành an toàn**:
+However, **idempotency does not equal safe releasing**:
 
-- Artifact bị ghi đè dù giữ nguyên tên version làm nội dung khó dự đoán. Nên phát hành artifact bất biến và xác thực bằng digest.
-- Một task `shell: systemctl restart widget` chạy vô điều kiện sẽ restart mọi lần, kể cả khi không đổi version.
-- Một playbook báo `ok` hoặc `changed` chưa chứng minh API hoạt động đúng nghiệp vụ.
-- Database migration, queue consumer hoặc tác động ngoài hệ thống có thể tiếp tục thay đổi trạng thái dù Ansible đã hoàn thành.
+- Overwriting an artifact while keeping the same version name makes contents unpredictable. Publish immutable artifacts and validate them by digest.
+- An unconditional `shell: systemctl restart widget` task will restart every time, even when the version did not change.
+- A playbook reporting `ok` or `changed` does not prove the API works properly at the business logic level.
+- Database migrations, queue consumers, or external side effects can continue altering state even after Ansible finishes.
 
-Ansible kiểm soát thao tác cấu hình; tiêu chí **release thành công** còn cần health checks, logs, metrics và kiểm tra chức năng.
+Ansible controls configuration actions; **release success** criteria still require health checks, logs, metrics, and functional verification.
 
-## 7. Phân biệt artifact, config và secret
+## 7. Distinguishing Artifacts, Config, and Secrets
 
-| Nhóm dữ liệu | Ví dụ | Nơi quản lý phù hợp |
+| Data Category | Examples | Appropriate Management Place |
 | --- | --- | --- |
-| Baseline host | OS user, runtime, thư mục, giới hạn tài nguyên | Inventory, group/host vars, roles nền tảng |
-| Release metadata | Version `1.8.3`, artifact URL, checksum/digest | CI/CD, manifest phát hành, release role |
-| Cấu hình theo môi trường | DB hostname, port, feature flags | Inventory hoặc hệ thống cấu hình được kiểm soát |
-| Secret | DB password, API token, private key | Ansible Vault hoặc secret manager với quyền tách biệt |
+| Host baseline | OS user, runtime, directories, resource limits | Inventory, group/host vars, baseline roles |
+| Release metadata | Version `1.8.3`, artifact URL, checksum/digest | CI/CD, release manifest, release role |
+| Environment configuration | DB hostname, port, feature flags | Inventory or controlled configuration system |
+| Secrets | DB password, API token, private key | Ansible Vault or secret manager with separated access |
 
-Một artifact **được build một lần** có thể đi qua nhiều môi trường; các tham số theo staging/production được cấp riêng. Nếu build lại binary khác nhau cho mỗi môi trường mà vẫn dùng chung version, khó kiểm toán và rollback.
+An artifact **built once** can move through multiple environments; parameters for staging/production are supplied separately. Rebuilding different binaries for each environment while sharing the same version makes auditing and rollback difficult.
 
-Không đưa mật khẩu vào artifact, repository, lệnh shell được log, output `debug` hoặc bản diff cấu hình. Các task đọc/render bí mật cần đánh giá việc sử dụng `no_log: true` và quyền truy cập file đã triển khai. Vault bảo vệ dữ liệu ở trạng thái lưu trữ, nhưng không tự che plaintext do playbook in ra khi chạy.
+Never put passwords in artifacts, repositories, logged shell commands, `debug` output, or configuration diffs. Tasks that read/render secrets must evaluate `no_log: true` and deployed file permissions. Vault protects data at rest, but does not automatically hide plaintext printed by a playbook during execution.
 
-## 8. Triển khai nhiều host: rolling, canary và blue/green
+## 8. Multi-Host Deployment: Rolling, Canary, and Blue/Green
 
-**Rolling deployment** thay đổi từng host hoặc từng nhóm nhỏ. Trình tự điển hình:
+**Rolling deployment** updates one host or a small group at a time. Typical sequence:
 
 ~~~text
-Host 1: Rút khỏi LB -> Triển khai -> Health check -> Cho nhận traffic
-Host 2: Rút khỏi LB -> Triển khai -> Health check -> Cho nhận traffic
-Host 3: Rút khỏi LB -> Triển khai -> Health check -> Cho nhận traffic
+Host 1: Drain from LB -> Deploy -> Health check -> Rejoin traffic
+Host 2: Drain from LB -> Deploy -> Health check -> Rejoin traffic
+Host 3: Drain from LB -> Deploy -> Health check -> Rejoin traffic
 ~~~
 
-`serial: 1` giúp giới hạn số host thực thi trong một batch nhưng **không tự rút host khỏi load balancer**. Phải dùng module/API của LB để drain/rejoin và kiểm soát đủ capacity phục vụ người dùng trong lúc nâng cấp.
+`serial: 1` limits how many hosts execute in a batch, but **does not automatically remove a host from the load balancer**. You must use the LB's module/API to drain/rejoin and ensure sufficient capacity remains to serve users during upgrades.
 
-**Canary** đưa một phần nhỏ traffic vào version mới và so sánh error rate/latency trước khi mở rộng; **blue/green** chuẩn bị cả cụm cũ và cụm mới rồi chuyển traffic khi đạt tiêu chí. Ansible có thể chuẩn bị máy và điều phối API, nhưng cơ chế traffic routing phụ thuộc hạ tầng phục vụ.
+**Canary** sends a small portion of traffic to the new version and compares error rate/latency before expanding; **blue/green** prepares both old and new clusters and switches traffic once criteria are met. Ansible can prepare machines and orchestrate APIs, while traffic routing mechanics depend on the serving infrastructure.
 
-Rolling/canary chỉ an toàn nếu các version cũ/mới và database/API cùng tồn tại tương thích trong giai đoạn chuyển tiếp. Nếu ứng dụng dùng session lưu cục bộ, cần giải pháp duy trì trạng thái khi chuyển host.
+Rolling/canary is safe only if old/new versions and the database/APIs can coexist compatibly during the transition window. If the application stores sessions locally, you need a way to preserve state when shifting hosts.
 
-## 9. Rollback phiên bản và giới hạn
+## 9. Version Rollback and Its Limits
 
-Nếu release `1.8.2` vẫn tồn tại, có thể chạy lại playbook với version và digest của `1.8.2` để cập nhật `current`, restart và kiểm tra sức khỏe:
+If release `1.8.2` is still present, you can re-run the playbook with the version and digest of `1.8.2` to update `current`, restart, and verify health:
 
 ~~~bash
 ansible-playbook -i inventories/staging/hosts.yml playbooks/deploy-widget.yml \
   -e widget_version=1.8.2 \
-  -e widget_sha256=<sha256-thuc-te-cua-1.8.2>
+  -e widget_sha256=<actual-sha256-of-1.8.2>
 ~~~
 
-Phải giữ release manifest/digest trước đó và có quyền đọc artifact cũ. Rollback symlink hoặc container digest chỉ đảo **mã đang chạy**; nó không tự đảo ngược:
+You must retain the previous release manifest/digest and have read access to the older artifact. Rolling back a symlink or container digest only reverts **the running code**; it does not automatically undo:
 
-- Database schema/data migration đã thực hiện.
-- Giao dịch gửi tới hệ thống khác, job nền, queue message đã xử lý.
-- Secret, API contract, cấu hình, OS/runtime đã nâng cấp không tương thích với bản cũ.
-- Traffic/session và dữ liệu đã được ghi bởi version mới.
+- Database schema/data migrations already executed.
+- Transactions sent to external systems, background jobs, or queue messages already processed.
+- Secrets, API contracts, configurations, or OS/runtime upgrades incompatible with the old version.
+- Traffic/sessions and data already written by the new version.
 
-Với database, nên thiết kế migration theo hướng **expand–migrate–contract**, hỗ trợ tồn tại song song các phiên bản khi cần; có kế hoạch backup/restore hoặc forward fix và kiểm tra kỹ trước khi thu hẹp schema.
+For databases, design migrations using **expand–migrate–contract**, supporting parallel versions when needed; have a backup/restore or forward-fix plan and verify thoroughly before contracting the schema.
 
-## 10. Kiểm tra trước mỗi loại thay đổi
+## 10. Checks Before Each Type of Change
 
-### 10.1. Kiểm tra nền tảng
+### 10.1. Baseline Checks
 
-Trước khi áp dụng baseline, đối chiếu inventory, OS/distro, package, runtime, quyền user, firewall, connection và dịch vụ đang chạy. Lệnh tham khảo:
+Before applying a baseline, verify inventory, OS/distro, packages, runtime, user permissions, firewall, connectivity, and running services. Reference commands:
 
 ~~~bash
 ansible-inventory -i inventories/staging/hosts.yml --graph
@@ -427,95 +427,95 @@ ansible-playbook -i inventories/staging/hosts.yml \
   playbooks/platform.yml --check --diff
 ~~~
 
-`--syntax-check` kiểm tra các vấn đề cú pháp/khả năng phân tích playbook; `--check --diff` mô phỏng thay đổi ở các module hỗ trợ, không chứng minh mọi thay đổi sẽ chạy thành công. Hãy kiểm tra trên staging hoặc tập host đại diện trước.
+`--syntax-check` checks playbook syntax/parsing issues; `--check --diff` simulates changes for modules that support it, without proving every change will succeed. Test on staging or a representative host set first.
 
-### 10.2. Kiểm tra release
+### 10.2. Release Checks
 
-Trước khi deploy, xác minh version/digest, kết quả build/test/scan, khả năng tương thích với runtime và schema, health endpoint, batch size, kế hoạch xử lý lỗi/rollback. Kiểm tra cú pháp:
+Before deploying, verify version/digest, build/test/scan results, runtime and schema compatibility, health endpoints, batch size, and error/rollback plans. Syntax check:
 
 ~~~bash
 ansible-playbook -i inventories/staging/hosts.yml \
   playbooks/deploy-widget.yml \
   -e widget_version=1.8.3 \
-  -e widget_sha256=<sha256-64-ky-tu-da-kiem-chung> \
+  -e widget_sha256=<verified-64-char-sha256> \
   --syntax-check
 ~~~
 
-Với playbook release, `--check` có giới hạn: task mô phỏng tạo thư mục/tải artifact có thể không tạo điều kiện để task sau chạy, đặc biệt ở lần cài đầu. Cần triển khai thử có kiểm soát trong môi trường tương đương. `--diff` có nguy cơ lộ nội dung template chứa secret; bảo vệ output phù hợp.
+For release playbooks, `--check` has limitations: simulated tasks that create directories or download artifacts may not establish the preconditions needed for subsequent tasks, especially on initial install. Controlled trial deployments in an equivalent environment are necessary. `--diff` risks exposing template contents containing secrets; protect output appropriately.
 
-## 11. Khi hai luồng bắt buộc phối hợp
+## 11. When Both Workflows Must Coordinate
 
-Có những thay đổi không thể tách hoàn toàn. Ví dụ `widget 2.0` yêu cầu runtime và cổng mới:
+Some changes cannot be separated completely. For example, `widget 2.0` requires a new runtime and a new port:
 
-1. Kiểm tra mức độ tương thích giữa runtime cũ/mới và khả năng chạy song song.
-2. Chuẩn bị baseline hoặc nhóm host mới đáp ứng runtime mới; thêm cổng/tuyến mạng mới trước.
-3. Kiểm tra version hiện hành còn chạy được trên baseline trong giai đoạn chuyển tiếp.
-4. Triển khai `widget 2.0` theo canary/batch, kiểm tra endpoint và quan sát metrics.
-5. Chuyển traffic, giữ đường quay lui rồi mới loại bỏ cổng/runtime cũ khi an toàn.
+1. Check compatibility between old/new runtimes and whether they can coexist side by side.
+2. Prepare a new baseline or host group meeting the new runtime; add the new port/network route first.
+3. Verify the current version still runs on the baseline during the transition period.
+4. Deploy `widget 2.0` via canary/batches, check endpoints, and observe metrics.
+5. Shift traffic, keep a rollback path, and only remove the old port/runtime once safe.
 
-Nếu runtime mới không tương thích với version cũ, nâng OS package tại chỗ rồi mới deploy có thể gây downtime. Khi đó dựng nhóm host mới hoặc đóng gói runtime cùng container image có thể phù hợp hơn.
+If the new runtime is incompatible with the old version, upgrading OS packages in place before deploying can cause downtime. In that case, provisioning a new host group or packaging the runtime inside a container image may be a better fit.
 
-Tương tự, thay database schema phải thiết kế thứ tự tương thích cho cả bản cũ và bản mới. Không nên coi việc «Ansible chạy xanh» là đủ để kết luận quá trình thay đổi đã an toàn.
+Similarly, database schema changes must be ordered to remain compatible with both old and new versions. Do not treat "Ansible turned green" as sufficient proof that the transition is safe.
 
-## 12. Chẩn đoán lỗi theo đúng lớp
+## 12. Diagnosing Failures at the Right Layer
 
-| Triệu chứng | Nghi ngờ | Cách xử lý |
+| Symptom | Suspected Layer | How to Handle |
 | --- | --- | --- |
-| Không SSH/become được | Kết nối, baseline | Inventory, user, key, quyền, network |
-| Không tìm thấy module | Ansible collection/EE | FQCN, collection paths, phiên bản |
-| Thiếu `tar`, user hoặc thư mục | Baseline | Role OS package, user, file permissions |
-| URL artifact lỗi hoặc SHA-256 sai | Release | Artifact repository, manifest, digest |
-| Không có `current/bin/widget-server` | Release/contract artifact | Layout archive, giải nén, symlink, executable bit |
-| Unit `systemd` còn `ExecStart` cũ | Baseline/phối hợp | Template unit, `daemon_reload`, restart |
-| Service active nhưng `/health` thất bại | Release hoặc phụ thuộc | Logs, DB/API, config, startup time |
-| Một nhóm host chạy, nhóm khác lỗi | Drift baseline | OS/runtime/package versions, host vars |
-| Rollback binary nhưng DB không tương thích | Phối hợp/schema | Migration contract, quy trình khôi phục |
-| Deploy báo thành công nhưng khách hàng lỗi | Quan sát vận hành | Kiểm tra end-to-end, traffic, metrics, logs |
+| Cannot SSH or `become` | Connectivity, baseline | Inventory, user, key, permissions, network |
+| Module not found | Ansible collection/EE | FQCN, collection paths, versions |
+| Missing `tar`, user, or directory | Baseline | OS package role, user, file permissions |
+| Bad artifact URL or wrong SHA-256 | Release | Artifact repository, manifest, digest |
+| Missing `current/bin/widget-server` | Release/artifact contract | Archive layout, extraction, symlink, executable bit |
+| `systemd` unit still has old `ExecStart` | Baseline/coordination | Unit template, `daemon_reload`, restart |
+| Service active but `/health` fails | Release or dependency | Logs, DB/API, config, startup time |
+| One host group works, another fails | Baseline drift | OS/runtime/package versions, host vars |
+| Binary rolled back but DB incompatible | Coordination/schema | Migration contract, recovery procedure |
+| Deploy reports success but users see errors | Operational observability | End-to-end checks, traffic, metrics, logs |
 
-Để sửa một cách bền vững, ghi lại **host, expected version, observed version, lỗi cụ thể và trạng thái baseline**. Sửa từ nguồn biến/playbook/manifest để các lần chạy tiếp theo hội tụ; hạn chế SSH sửa tay từng máy làm tăng drift.
+To fix issues sustainably, record **host, expected version, observed version, exact error, and baseline state**. Fix from the source variables/playbooks/manifests so subsequent runs converge; avoid manually SSHing into individual hosts to patch things, which increases drift.
 
-## 13. Thực hành tốt khi tổ chức Ansible
+## 13. Good Practices for Organizing Ansible
 
-- **Tách role theo trách nhiệm:** `host_baseline` quản OS, `widget_platform` quản runtime/unit/layout; `widget_release` quản version/artifact/activation/health. Có thể khai báo hợp đồng biến bằng `meta/argument_specs.yml`.
-- **Version và digest bất biến:** kiểm tra checksum, ghi lại artifact đã triển khai và không ghi đè nội dung cùng version.
-- **Chỉ cấp quyền cần thiết:** `become` cho thay đổi cần đặc quyền; ứng dụng chạy bằng service account hạn chế quyền; bảo vệ file bí mật.
-- **Theo dõi version thực tế:** kiểm tra endpoint version, log, metrics hoặc trạng thái tiến trình. Symlink đúng chưa bảo đảm process đã restart đúng.
-- **Giảm phạm vi ảnh hưởng:** thử staging, đặt `serial`/ngưỡng dừng, phối hợp drain/rejoin traffic trước khi đi rộng.
-- **Chọn orchestration phù hợp:** với Kubernetes, deployment controller, readiness probe và rollout API quản nhiều phần vòng đời app; Ansible vẫn có thể chuẩn bị cluster, quản cấu hình hoặc gọi API tương ứng.
+- **Separate roles by responsibility:** `host_baseline` manages OS, `widget_platform` manages runtime/unit/layout; `widget_release` manages version/artifact/activation/health. Declare variable contracts using `meta/argument_specs.yml`.
+- **Immutable versions and digests:** verify checksums, record deployed artifacts, and never overwrite contents under the same version.
+- **Least-privilege permissions:** `become` for privileged changes; run the application under a restricted service account; protect secret files.
+- **Track the actual running version:** check version endpoints, logs, metrics, or process status. A correct symlink does not guarantee the process restarted properly.
+- **Reduce blast radius:** test in staging, set `serial`/stop thresholds, and coordinate traffic drain/rejoin before rolling out widely.
+- **Choose the right orchestrator:** with Kubernetes, deployment controllers, readiness probes, and rollout APIs manage much of the app lifecycle; Ansible can still provision clusters, manage configuration, or call the corresponding APIs.
 
-## 14. Tình huống thực tế: hậu quả khi trộn hai luồng
+## 14. Real-World Scenario: Consequences of Mixing Both Workflows
 
-Đội vận hành dùng một playbook vừa nâng runtime/OS package, vừa đổi firewall, vừa tải `widget 1.9.0` và restart đồng loạt 12 máy. Sau khi một số host đã cập nhật, lỗi tương thích với runtime mới xuất hiện. Quay lại artifact `1.8.3` vẫn không cứu được service vì baseline trên các máy đó đã đổi.
+An operations team used a single playbook that upgraded runtime/OS packages, modified the firewall, downloaded `widget 1.9.0`, and restarted all 12 hosts simultaneously. After several hosts updated, compatibility errors with the new runtime appeared. Rolling back to artifact `1.8.3` did not restore the service because the baseline on those machines had already changed.
 
-Phương án cải tiến: tách nâng runtime thành thay đổi **nền tảng** có kiểm tra compatibility riêng; kiểm thử cả `1.8.3` và `1.9.0` trên baseline mới hoặc dựng host mới nếu không thể chạy song song. Sau đó triển khai artifact `1.9.0` theo batch có health checks, giữ digest bản cũ và kế hoạch rollback tính cả DB, config và traffic.
+Improved approach: separate the runtime upgrade into a **baseline** change with its own compatibility checks; test both `1.8.3` and `1.9.0` on the new baseline or provision new hosts if side-by-side operation is impossible. Then deploy artifact `1.9.0` in batches with health checks, keeping the old version's digest and a rollback plan covering DB, config, and traffic.
 
-Khi hai nhịp thay đổi được kiểm soát riêng, nhóm biết rõ **cần quay lui phiên bản, cấu hình nền hay cả hai** nếu có sự cố.
+When the two change cadences are controlled independently, the team knows clearly **whether to roll back the application version, the baseline configuration, or both** during an incident.
 
-## 15. Bài tập thực hành
+## 15. Hands-On Exercises
 
-1. **Phân loại:** Với tạo user, cài `nginx`, thay proxy port, tải artifact `v2.3.1`, đổi symlink, chạy migration và kiểm tra `/health`, hãy phân vào baseline/release/phối hợp và giải thích.
-2. **Thiết kế role:** Xác định input, task, output và điều kiện tiền đề của `host_baseline`, `widget_platform` và `widget_release`. Đề xuất tham số `widget_version`, `widget_sha256`.
-3. **Triển khai thử:** Với host/VM và artifact thử nghiệm không chứa bí mật, chạy playbook nền tảng rồi release, kiểm tra service, symlink và endpoint.
-4. **Kiểm tra idempotency:** Chạy lại cùng version, ghi nhận task `ok`/`changed` và handler; sau đó đổi version và giải thích sự khác biệt.
-5. **Thử lỗi:** Cung cấp SHA-256 sai hoặc artifact không có binary; xác minh rollout dừng. Đề xuất cách bổ sung staging directory, kiểm tra nội dung và marker hoàn tất để tránh giải nén dở dang.
-6. **Lên kế hoạch tương thích:** Nếu version mới đổi runtime, port và schema database, hãy vẽ thứ tự chuẩn bị nền tảng, deploy, chuyển traffic, kiểm tra và khôi phục.
+1. **Classification:** Classify creating a user, installing `nginx`, changing a proxy port, downloading artifact `v2.3.1`, switching a symlink, running a migration, and checking `/health` into baseline/release/coordinated, and explain why.
+2. **Role design:** Define the inputs, tasks, outputs, and preconditions for `host_baseline`, `widget_platform`, and `widget_release`. Propose parameters for `widget_version` and `widget_sha256`.
+3. **Trial deployment:** Using test hosts/VMs and a secret-free test artifact, run the baseline playbook then the release playbook, and verify the service, symlink, and endpoint.
+4. **Idempotency check:** Re-run with the same version, noting `ok`/`changed` tasks and handlers; then change the version and explain the difference.
+5. **Failure test:** Provide an invalid SHA-256 or an artifact missing the binary; verify the rollout stops. Propose how to add a staging directory, content validation, and a completion marker to prevent partial extraction.
+6. **Compatibility planning:** If a new version changes the runtime, port, and database schema, outline the order of baseline preparation, deployment, traffic shifting, verification, and recovery.
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-Check Questions
 
-**Hỏi:** Đã cài OS package và systemd unit thành công thì ứng dụng đã được triển khai chưa?
+**Q:** Once OS packages and the systemd unit are installed successfully, has the application been deployed?
 
-**Đáp:** Chưa chắc. Host mới đạt điều kiện chạy; vẫn cần artifact/version, bước kích hoạt và kiểm tra ứng dụng.
+**A:** Not necessarily. The host only meets runtime prerequisites; the artifact/version, activation step, and application verification are still required.
 
-**Hỏi:** Vì sao không đặt version ứng dụng cố định trong role baseline?
+**Q:** Why shouldn't a fixed application version be hardcoded inside a baseline role?
 
-**Đáp:** Vì release có vòng đời thay đổi nhanh hơn baseline; tách ra giúp deploy và rollback độc lập.
+**A:** Because releases change much faster than the baseline; separating them enables independent deployment and rollback.
 
-**Hỏi:** `serial: 1` đủ để đạt zero-downtime?
+**Q:** Is `serial: 1` enough to achieve zero-downtime?
 
-**Đáp:** Không. Còn cần đủ capacity, cơ chế drain/rejoin traffic, readiness, kiểm soát session và khả năng tương thích bản cũ/mới.
+**A:** No. You also need sufficient capacity, traffic drain/rejoin mechanisms, readiness checks, session handling, and old/new version compatibility.
 
-**Hỏi:** Rollback symlink có khôi phục toàn bộ hệ thống?
+**Q:** Does rolling back a symlink restore the entire system?
 
-**Đáp:** Không. Nó chỉ thay code đang chạy; dữ liệu, database migration, secret, traffic và thay đổi OS có thể vẫn ở trạng thái mới.
+**A:** No. It only swaps the running code; data, database migrations, secrets, traffic, and OS changes may remain in the new state.
 
-**Ghi nhớ:** **Cấu hình nền tảng máy chủ** tạo điều kiện cho ứng dụng chạy ổn định; **triển khai phiên bản ứng dụng** chọn, kích hoạt và xác minh một release cụ thể. Tách trách nhiệm, nhịp thay đổi, kiểm tra sức khỏe và kế hoạch rollback trong Ansible giúp vận hành nhiều host nhất quán và giảm rủi ro khi phát hành.
+**Takeaway:** **Server baseline configuration** establishes conditions for the application to run reliably; **application release deployment** selects, activates, and verifies a specific release. Separating responsibilities, change cadences, health checks, and rollback plans in Ansible enables consistent multi-host operations and reduces release risk.

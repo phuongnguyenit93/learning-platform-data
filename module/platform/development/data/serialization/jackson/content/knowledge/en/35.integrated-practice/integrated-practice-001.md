@@ -1,55 +1,55 @@
-# Thiết kế hợp đồng JSON cho khách hàng, đơn hàng và thanh toán
+# Designing JSON Contracts for Customers, Orders, and Payments
 
-Một API thương mại điện tử thường trao đổi dữ liệu qua nhiều bước: tạo hoặc cập nhật khách hàng, lập đơn hàng, tính giá, khởi tạo thanh toán và theo dõi kết quả. Mỗi bước có dữ liệu, quyền và vòng đời riêng. Nếu các endpoint cùng dùng một entity Java hoặc một DTO tổng quát, contract dễ bị rò rỉ field nội bộ, client có thể gửi dữ liệu không được phép quyết định và thay đổi ở một luồng có thể làm hỏng luồng khác.
+An e-commerce API typically exchanges data across multiple steps: creating or updating a customer, placing an order, calculating prices, initiating a payment, and tracking the result. Each step has its own data, permissions, and lifecycle. If endpoints share a single Java entity or a generic DTO, the contract easily leaks internal fields, clients may send data they are not allowed to determine, and a change in one flow can break another flow.
 
-Thiết kế hợp đồng JSON tốt cần trả lời rõ:
+Good JSON contract design must clearly answer:
 
-- Client được gửi những field nào?
-- Server tự tính hoặc tự quản lý những field nào?
-- ID, tiền tệ, ngày giờ và trạng thái được biểu diễn ra sao?
-- Missing, null và giá trị rỗng có ý nghĩa gì?
-- Làm sao để retry request không tạo đơn hàng hoặc khoản thanh toán trùng?
-- API phản hồi lỗi thế nào để client sửa request?
-- Khi thêm field hoặc trạng thái mới, phiên bản client cũ có tiếp tục hoạt động an toàn không?
+- Which fields are clients allowed to send?
+- Which fields does the server compute or manage itself?
+- How are IDs, currencies, dates/times, and statuses represented?
+- What do missing, null, and empty values mean?
+- How can request retries avoid creating duplicate orders or payments?
+- How does the API report errors so clients can fix requests?
+- When adding new fields or statuses, can older client versions continue operating safely?
 
-Bài thực hành này xây dựng contract xuyên suốt cho Customer, Order, OrderItem và Payment, dùng Jackson để ánh xạ JSON trong Spring. Trọng tâm là ranh giới giữa dữ liệu do client cung cấp và dữ liệu do server xác định.
+This practice builds an end-to-end contract for Customer, Order, OrderItem, and Payment, using Jackson to map JSON in Spring. The focus is the boundary between client-supplied data and server-determined data.
 
-## 1. Bắt đầu từ nghiệp vụ và các tài nguyên API
+## 1. Start from the Business Domain and API Resources
 
-Không nên bắt đầu bằng cách serialize toàn bộ entity database. Hãy bắt đầu từ các hành động mà client được phép thực hiện.
+Do not start by serializing an entire database entity. Start from the actions that clients are allowed to perform.
 
-Một luồng đơn giản:
+A simple flow:
 
 ~~~mermaid
 flowchart TD
-    A[Client tạo hoặc chọn Customer] --> B[POST /orders]
-    B --> C[Server kiểm tra Customer và Product]
-    C --> D[Server tính giá, thuế và phí]
-    D --> E[Order được tạo ở trạng thái PENDING_PAYMENT]
+    A[Client creates or selects Customer] --> B[POST /orders]
+    B --> C[Server verifies Customer and Product]
+    C --> D[Server calculates price, tax, and fees]
+    D --> E[Order created in PENDING_PAYMENT status]
     E --> F[POST /orders/id/payments]
-    F --> G[Server tạo Payment với provider]
-    G --> H{Kết quả thanh toán}
-    H -->|Được chấp thuận| I[Payment AUTHORIZED hoặc SUCCEEDED]
-    H -->|Cần hành động| J[REQUIRES_ACTION]
-    H -->|Thất bại| K[FAILED]
-    I --> L[Order chuyển sang PAID]
-    J --> M[Client hoàn tất bước xác thực]
+    F --> G[Server creates Payment with provider]
+    G --> H{Payment result}
+    H -->|Approved| I[Payment AUTHORIZED or SUCCEEDED]
+    H -->|Requires action| J[REQUIRES_ACTION]
+    H -->|Failed| K[FAILED]
+    I --> L[Order transitions to PAID]
+    J --> M[Client completes verification step]
 ~~~
 
-Các tài nguyên có trách nhiệm riêng:
+Resources have distinct responsibilities:
 
-| Tài nguyên | Trách nhiệm | Ví dụ dữ liệu |
+| Resource | Responsibility | Example Data |
 |---|---|---|
-| Customer | Danh tính và thông tin liên hệ | ID, tên, email, địa chỉ |
-| Order | Yêu cầu mua hàng và trạng thái xử lý | ID, customer ID, items, totals, status |
-| OrderItem | Một sản phẩm và số lượng trong đơn | Product ID, quantity, unit price snapshot |
-| Payment | Một lần hoặc một phương thức thử thanh toán | ID, order ID, amount, currency, status, provider reference |
+| Customer | Identity and contact information | ID, name, email, address |
+| Order | Purchase request and processing status | ID, customer ID, items, totals, status |
+| OrderItem | A product and quantity in an order | Product ID, quantity, unit price snapshot |
+| Payment | A payment attempt or method attempt | ID, order ID, amount, currency, status, provider reference |
 
-Order mô tả việc mua hàng; Payment mô tả giao dịch tiền. Một order có thể có nhiều payment attempt nếu lần đầu thất bại hoặc cần phương thức khác. Không nên gộp mọi trạng thái thanh toán vào một field mơ hồ của order.
+Order describes the purchase; Payment describes the money transaction. An order can have multiple payment attempts if the first fails or another method is needed. Do not merge all payment states into one ambiguous field on order.
 
-## 2. Tách request DTO, response DTO và entity
+## 2. Separate Request DTOs, Response DTOs, and Entities
 
-Entity thường chứa field phục vụ persistence và logic nội bộ:
+Entities often contain fields for persistence and internal logic:
 
 ~~~java
 public class CustomerEntity {
@@ -60,31 +60,31 @@ public class CustomerEntity {
     private String internalRiskLevel;
     private Instant createdAt;
     private Instant updatedAt;
-    // Quan hệ, getter và setter.
+    // Relationships, getters, and setters.
 }
 ~~~
 
-Không nên nhận trực tiếp CustomerEntity từ JSON hoặc serialize nó nguyên trạng. Nếu làm vậy, client có thể cố gửi active, internalRiskLevel hoặc các field mà API không công bố. Quan hệ lazy cũng có thể làm response kéo theo object graph lớn hoặc vòng tham chiếu.
+Do not receive `CustomerEntity` directly from JSON or serialize it as-is. Doing so lets clients try sending `active`, `internalRiskLevel`, or fields the API does not expose. Lazy relationships can also cause responses to pull in large object graphs or circular references.
 
-Hãy tạo DTO theo use case:
+Create DTOs by use case:
 
-- CreateCustomerRequest: field client được phép cung cấp khi đăng ký.
-- UpdateCustomerRequest hoặc CustomerPatchRequest: field được phép sửa.
-- CustomerResponse: field được phép công khai.
-- CreateOrderRequest: sản phẩm, số lượng và địa chỉ giao hàng.
-- OrderResponse: dữ liệu đơn hàng do server xác nhận.
-- CreatePaymentRequest: token/phương thức thanh toán được cấp bởi provider.
-- PaymentResponse: trạng thái và mã tham chiếu an toàn.
+- CreateCustomerRequest: fields the client is allowed to provide upon registration.
+- UpdateCustomerRequest or CustomerPatchRequest: fields allowed to be modified.
+- CustomerResponse: fields allowed to be publicly exposed.
+- CreateOrderRequest: products, quantities, and shipping address.
+- OrderResponse: server-confirmed order data.
+- CreatePaymentRequest: provider-issued payment token/method.
+- PaymentResponse: safe status and reference codes.
 
-DTO riêng giúp contract ổn định khi entity thay đổi và ngăn mass assignment. Một field đã biết trong entity vẫn có thể là field client không được quyền thay đổi; FAIL_ON_UNKNOWN_PROPERTIES không giải quyết trường hợp đó.
+Separate DTOs keep the contract stable when entities change and prevent mass assignment. A known field on an entity can still be a field the client is not authorized to change; `FAIL_ON_UNKNOWN_PROPERTIES` does not solve that case.
 
-## 3. Quy ước chung cho JSON contract
+## 3. Common Conventions for JSON Contracts
 
-Trước khi định nghĩa từng tài nguyên, hãy chọn các quy ước dùng chung.
+Before defining each resource, choose shared conventions.
 
-### 3.1. Tên field
+### 3.1. Field Names
 
-Ví dụ này dùng snake_case trên wire và camelCase trong Java:
+This example uses snake_case on the wire and camelCase in Java:
 
 ~~~json
 {
@@ -93,7 +93,7 @@ Ví dụ này dùng snake_case trên wire và camelCase trong Java:
 }
 ~~~
 
-Có thể cấu hình naming strategy cho mapper Spring:
+A naming strategy can be configured for the Spring mapper:
 
 ~~~yaml
 spring:
@@ -101,13 +101,13 @@ spring:
     property-naming-strategy: SNAKE_CASE
 ~~~
 
-Khi đó customerId được ánh xạ thành customer_id. Nếu một field có tên đặc biệt hoặc phải giữ nguyên wire name qua nhiều lần refactor, dùng @JsonProperty trên property đó.
+With that, `customerId` maps to `customer_id`. If a field has a special name or must keep its wire name across multiple refactors, use `@JsonProperty` on that property.
 
-Không đổi naming strategy toàn cục giữa các lần deploy nếu chưa đánh giá ảnh hưởng tới tất cả endpoint dùng mapper đó.
+Do not change the global naming strategy across deployments without evaluating the impact on all endpoints using that mapper.
 
-### 3.2. ID
+### 3.2. IDs
 
-Dùng ID ổn định, không phụ thuộc vị trí của record trong database. UUID thường được biểu diễn thành JSON string:
+Use stable IDs that do not depend on a record's position in the database. UUIDs are usually represented as JSON strings:
 
 ~~~json
 {
@@ -115,17 +115,17 @@ Dùng ID ổn định, không phụ thuộc vị trí của record trong databas
 }
 ~~~
 
-Không dùng array index hoặc số thứ tự hiển thị làm ID tài nguyên. ID trong request cũng không chứng minh client có quyền truy cập tài nguyên đó; server vẫn phải kiểm tra quyền sở hữu và authorization.
+Do not use array indexes or display sequence numbers as resource IDs. An ID in a request also does not prove the client has permission to access that resource; the server must still verify ownership and authorization.
 
-### 3.3. Ngày giờ
+### 3.3. Dates and Times
 
-Dùng kiểu Java theo semantics:
-- LocalDate cho ngày lịch, ví dụ ngày sinh hoặc ngày giao dự kiến.
-- Instant cho thời điểm tuyệt đối như created_at hoặc paid_at.
-- OffsetDateTime khi offset client gửi có ý nghĩa trong contract.
-- LocalDateTime chỉ khi timezone được quy định ở nơi khác.
+Use Java types according to their semantics:
+- LocalDate for calendar dates, such as birth date or expected delivery date.
+- Instant for absolute points in time such as `created_at` or `paid_at`.
+- OffsetDateTime when the client-sent offset has meaning in the contract.
+- LocalDateTime only when the timezone is specified elsewhere.
 
-Ví dụ thời điểm:
+Example point in time:
 
 ~~~json
 {
@@ -133,13 +133,13 @@ Ví dụ thời điểm:
 }
 ~~~
 
-Nên dùng ISO-8601 và UTC cho timestamp hệ thống. Không dùng chuỗi ngày giờ không có offset cho một sự kiện cần xác định chính xác trên timeline.
+Use ISO-8601 and UTC for system timestamps. Do not use a date-time string without an offset for an event that must be pinpointed accurately on a timeline.
 
-### 3.4. Tiền tệ và số tiền
+### 3.4. Currencies and Monetary Amounts
 
-Không dùng double hoặc float để tính tiền. Dùng BigDecimal trong Java hoặc biểu diễn số nguyên theo đơn vị nhỏ nhất của currency.
+Do not use `double` or `float` for monetary calculations. Use `BigDecimal` in Java or an integer representation in the currency's smallest unit.
 
-Ví dụ contract dùng amount_minor:
+Example contract using `amount_minor`:
 
 ~~~json
 {
@@ -148,9 +148,9 @@ Ví dụ contract dùng amount_minor:
 }
 ~~~
 
-amount_minor là số nguyên theo exponent của currency: USD thường có hai chữ số thập phân, trong khi VND không có đơn vị thập phân theo quy ước tiền tệ thông dụng. Vì vậy không được mặc định mọi currency đều chia cho 100. Quy tắc exponent cần được định nghĩa theo ISO 4217 hoặc catalog currency mà hệ thống sử dụng.
+`amount_minor` is an integer according to the currency's exponent: USD typically has two decimal digits, whereas VND has no decimal subunit under common currency conventions. Therefore, never assume every currency divides by 100. Exponent rules must be defined per ISO 4217 or the currency catalog used by the system.
 
-Với VND:
+For VND:
 
 ~~~json
 {
@@ -159,13 +159,13 @@ Với VND:
 }
 ~~~
 
-Đối với giá trị có thể vượt giới hạn integer an toàn của JavaScript, hoặc cần độ lớn lớn hơn long, cân nhắc biểu diễn amount dưới dạng decimal string với scale và rounding rule được công bố. Không thay đổi representation giữa endpoint mà không version contract.
+For values that may exceed JavaScript's safe integer limit, or require magnitudes larger than `long`, consider representing the amount as a decimal string with published scale and rounding rules. Do not change representations across endpoints without versioning the contract.
 
-## 4. Thiết kế Customer
+## 4. Designing Customer
 
-Customer chứa thông tin nhận diện và liên hệ. Contract công khai chỉ nên gồm field cần thiết cho use case.
+Customer holds identity and contact information. The public contract should only include fields needed for the use case.
 
-### 4.1. Tạo khách hàng
+### 4.1. Creating a Customer
 
 Request:
 
@@ -199,11 +199,11 @@ public record CreateCustomerRequest(
 }
 ~~~
 
-Các điểm cần chú ý:
-- name và email là input cần validation.
-- birthDate là LocalDate, không phải timestamp.
-- id, active, createdAt và các field kiểm soát nội bộ không xuất hiện trong request đăng ký.
-- Email format hợp lệ không đồng nghĩa email đã được xác minh hoặc duy nhất; service/database xử lý các quy tắc đó.
+Points to note:
+- `name` and `email` are inputs requiring validation.
+- `birthDate` is `LocalDate`, not a timestamp.
+- `id`, `active`, `createdAt`, and internal control fields do not appear in the registration request.
+- A valid email format does not mean the email is verified or unique; the service/database handles those rules.
 
 Response:
 
@@ -232,13 +232,13 @@ public record CustomerResponse(
 }
 ~~~
 
-Server tạo ID và timestamp. Client không được chọn createdAt hoặc trạng thái active qua request đăng ký.
+The server generates the ID and timestamp. Clients cannot choose `createdAt` or the `active` status via the registration request.
 
-### 4.2. Cập nhật khách hàng
+### 4.2. Updating a Customer
 
-Nếu chỉ hỗ trợ cập nhật toàn bộ một nhóm field, dùng PUT và mô tả rõ field nào bắt buộc. Nếu hỗ trợ cập nhật một phần, dùng PATCH với semantics rõ ràng.
+If only full updates of a group of fields are supported, use PUT and clearly document which fields are required. If partial updates are supported, use PATCH with clear semantics.
 
-Ví dụ PATCH:
+Example PATCH:
 
 ~~~json
 {
@@ -246,16 +246,16 @@ Ví dụ PATCH:
 }
 ~~~
 
-Có thể quy ước:
-- Field không xuất hiện: giữ nguyên.
-- Field xuất hiện với null: xóa giá trị nếu field cho phép xóa.
-- Field có giá trị: thay bằng giá trị mới.
+You can adopt the convention:
+- Field absent: keep unchanged.
+- Field present with null: clear the value if the field allows clearing.
+- Field with a value: replace with the new value.
 
-Không nên để client tự suy đoán semantics này. Với field bắt buộc như email, null có thể bị từ chối; với phone tùy chọn, null có thể có nghĩa xóa.
+Do not leave clients to guess these semantics. For required fields like `email`, `null` may be rejected; for an optional `phone`, `null` may mean clear.
 
-## 5. Thiết kế địa chỉ giao hàng
+## 5. Designing Shipping Addresses
 
-Địa chỉ nên là object có cấu trúc để server kiểm tra và sử dụng cho tính phí vận chuyển.
+An address should be a structured object so the server can validate it and use it for shipping fee calculation.
 
 ~~~json
 {
@@ -290,15 +290,15 @@ public record ShippingAddressRequest(
 }
 ~~~
 
-countryCode dùng mã quốc gia hai chữ cái theo quy ước đã chọn, ví dụ VN. Regex chỉ kiểm tra hình dạng; service nên kiểm tra code có nằm trong danh mục được hỗ trợ hay không.
+`countryCode` uses a two-letter country code per the chosen convention, such as `VN`. The regex only checks the shape; the service should verify whether the code is in the supported catalog.
 
-Địa chỉ cần được snapshot vào order tại thời điểm đặt hàng. Nếu chỉ lưu quan hệ đến địa chỉ hiện tại của Customer, việc khách hàng sửa địa chỉ sau đó có thể làm thay đổi thông tin của một order cũ.
+The address must be snapshotted onto the order at the time of placement. If only a reference to the Customer's current address is stored, a customer editing their address later could alter information on a past order.
 
-## 6. Thiết kế Order và OrderItem
+## 6. Designing Order and OrderItem
 
-Order request nên mô tả ý định mua hàng. Server chịu trách nhiệm xác định giá, giảm giá, thuế, phí vận chuyển và tổng tiền.
+An order request should describe purchase intent. The server is responsible for determining prices, discounts, taxes, shipping fees, and totals.
 
-### 6.1. Request tạo đơn hàng
+### 6.1. Create Order Request
 
 ~~~json
 {
@@ -351,20 +351,20 @@ public record OrderItemRequest(
 }
 ~~~
 
-Không nhận unit_price, discount_amount, tax_amount hoặc total_amount như dữ liệu có thẩm quyền từ client. Client có thể hiển thị giá tham khảo, nhưng server phải lấy giá từ catalog/pricing service và tính lại trước khi tạo order.
+Do not accept `unit_price`, `discount_amount`, `tax_amount`, or `total_amount` as authoritative data from the client. The client may display a reference price, but the server must fetch prices from the catalog/pricing service and recalculate before creating the order.
 
-Nếu business cho phép client gửi coupon code, đó là input để server kiểm tra eligibility; không nhận số tiền giảm giá do client tự tính.
+If the business allows clients to send a coupon code, that is an input for the server to verify eligibility; do not accept a client-calculated discount amount.
 
-### 6.2. Server tính tiền và snapshot giá
+### 6.2. Server-Side Calculation and Price Snapshotting
 
-Giả sử catalog trả về:
+Suppose the catalog returns:
 
-| Sản phẩm | Đơn giá | Số lượng | Thành tiền |
+| Product | Unit Price | Quantity | Line Total |
 |---|---:|---:|---:|
 | Keyboard | 1.200.000 VND | 2 | 2.400.000 VND |
 | Mouse | 350.000 VND | 1 | 350.000 VND |
 
-Server tạo snapshot:
+The server creates a snapshot:
 
 ~~~json
 {
@@ -395,9 +395,9 @@ Server tạo snapshot:
 }
 ~~~
 
-Snapshot giữ lại tên và giá tại thời điểm mua, kể cả khi catalog thay đổi sau này. Cần thống nhất rounding, thuế, discount và currency exponent. Mọi phép tính tiền nên thực hiện bằng kiểu decimal/integer chính xác, không dùng floating-point.
+The snapshot preserves the name and price at the time of purchase, even if the catalog changes later. Rounding, taxes, discounts, and currency exponents must be standardized. All monetary arithmetic should use exact decimal/integer types, never floating-point.
 
-### 6.3. Response tạo order
+### 6.3. Create Order Response
 
 ~~~json
 {
@@ -424,11 +424,11 @@ Snapshot giữ lại tên và giá tại thời điểm mua, kể cả khi catal
 }
 ~~~
 
-Response là trạng thái server đã xác nhận. Không phản chiếu nguyên request rồi giả định tất cả field gửi lên đều được chấp nhận.
+The response represents the server-confirmed state. Do not echo the raw request back and assume all submitted fields were accepted.
 
-## 7. Định nghĩa enum status ổn định
+## 7. Defining Stable Status Enums
 
-Trạng thái là một phần của contract. Dùng tên wire value rõ ràng và không dùng ordinal.
+Statuses are part of the contract. Use explicit wire value names and do not use ordinals.
 
 ~~~java
 public enum OrderStatus {
@@ -452,7 +452,7 @@ public enum OrderStatus {
 }
 ~~~
 
-Một enum status riêng cho payment:
+A separate status enum for payment:
 
 ~~~java
 public enum PaymentStatus {
@@ -479,32 +479,32 @@ public enum PaymentStatus {
 }
 ~~~
 
-Không dùng cùng một enum cho Order và Payment chỉ vì cả hai có chữ status. Hai state machine có thể tiến triển khác nhau. Ví dụ payment SUCCEEDED có thể làm order chuyển PAID, nhưng payment REFUNDED không nhất thiết làm order chuyển CANCELLED.
+Do not share the same enum for Order and Payment just because both have a `status` property. The two state machines can evolve differently. For example, a `SUCCEEDED` payment may transition an order to `PAID`, but a `REFUNDED` payment does not necessarily transition an order to `CANCELLED`.
 
-### 7.1. Trạng thái do server điều khiển
+### 7.1. Server-Controlled Statuses
 
-Client không nên gửi status: "paid" trong request tạo order hoặc cập nhật hồ sơ. Trạng thái được thay đổi bởi command hợp lệ và logic server.
+Clients should not send `status: "paid"` in an order creation or profile update request. Statuses are changed by valid commands and server logic.
 
-Một số chuyển trạng thái cần điều kiện:
-- PENDING_PAYMENT sang PAID khi payment được xác nhận.
-- PAID sang PROCESSING khi fulfillment bắt đầu.
-- PROCESSING sang SHIPPED khi có thông tin giao vận.
-- SHIPPED sang COMPLETED khi hoàn tất.
-- CANCELLED chỉ được chấp nhận nếu order đang ở trạng thái cho phép hủy và chính sách hoàn tiền được xử lý.
+Some transitions require conditions:
+- `PENDING_PAYMENT` to `PAID` when payment is confirmed.
+- `PAID` to `PROCESSING` when fulfillment begins.
+- `PROCESSING` to `SHIPPED` when shipping information is available.
+- `SHIPPED` to `COMPLETED` upon completion.
+- `CANCELLED` is only accepted if the order is in a cancellable state and refund policies are handled.
 
-Không chỉ kiểm tra enum có giá trị hợp lệ; service phải kiểm tra transition có hợp lệ từ trạng thái hiện tại hay không.
+Do not just check whether the enum has a valid value; the service must verify whether the transition is valid from the current state.
 
-### 7.2. Unknown enum trong response/event
+### 7.2. Unknown Enums in Responses/Events
 
-Khi thêm status mới, consumer cũ có thể gặp giá trị chưa biết. Với command input, thường nên strict để tránh client yêu cầu một trạng thái không được hỗ trợ. Với event consumer cần forward compatibility, có thể dùng UNKNOWN hoặc lưu raw event theo chính sách rõ ràng.
+When new statuses are added, older consumers may encounter unknown values. For command inputs, it is usually best to be strict to avoid clients requesting unsupported statuses. For event consumers requiring forward compatibility, you can use `UNKNOWN` or store the raw event under an explicit policy.
 
-Không ánh xạ một trạng thái chưa biết thành PAID, SUCCEEDED hoặc bất kỳ trạng thái có ý nghĩa tài chính nào. Unknown status phải được xử lý an toàn, theo dõi và không kích hoạt hành động nhạy cảm.
+Never map an unknown status to `PAID`, `SUCCEEDED`, or any financially significant state. An unknown status must be handled safely, monitored, and must not trigger sensitive actions.
 
-## 8. Thiết kế Payment: chỉ nhận thông tin phương thức đã token hóa
+## 8. Designing Payment: Accept Only Tokenized Method Information
 
-Thanh toán là ranh giới nhạy cảm. Không nên thiết kế API để client gửi toàn bộ dữ liệu thẻ rồi lưu vào entity hoặc log.
+Payment is a sensitive boundary. Do not design an API where clients send raw card data to be stored in entities or logs.
 
-Một request thanh toán có thể dùng token/payment method reference do payment provider cấp:
+A payment request can use a token/payment method reference issued by the payment provider:
 
 ~~~json
 {
@@ -527,13 +527,13 @@ public record CreatePaymentRequest(
 }
 ~~~
 
-Token vẫn là dữ liệu nhạy cảm: không ghi vào log, không đưa vào URL hoặc analytics, và chỉ truyền đến thành phần được phép xử lý. Không nhận hoặc lưu CVV/CVC. Ưu tiên hosted checkout hoặc tokenization của provider để thông tin thẻ được xử lý trong phạm vi phù hợp.
+The token is still sensitive data: do not write it to logs, put it in URLs or analytics, and only pass it to authorized components. Do not accept or store CVV/CVC. Prefer hosted checkout or provider tokenization so card details are handled within the appropriate scope.
 
-Request không có amount hoặc currency. Server lấy tổng tiền đã chốt từ order và xác nhận order có thể được thanh toán. Nếu client gửi amount riêng, không được dùng nó làm nguồn sự thật.
+The request has no `amount` or `currency`. The server retrieves the finalized total from the order and verifies that the order can be paid. If a client sends an `amount` separately, never use it as the source of truth.
 
-### 8.1. Tạo payment cho một order
+### 8.1. Creating a Payment for an Order
 
-Endpoint ví dụ:
+Example endpoint:
 
 ~~~http
 POST /api/v1/orders/{orderId}/payments
@@ -550,17 +550,17 @@ Body:
 }
 ~~~
 
-Server cần:
-1. Xác thực người gọi và quyền truy cập order.
-2. Kiểm tra order thuộc customer phù hợp.
-3. Kiểm tra trạng thái order cho phép thanh toán.
-4. Tính amount/currency từ snapshot order.
-5. Xử lý idempotency key.
-6. Gọi provider bằng amount/currency server đã xác định.
-7. Lưu provider reference và trạng thái payment.
-8. Trả response không chứa secret của provider.
+The server must:
+1. Authenticate the caller and verify permission to access the order.
+2. Verify the order belongs to the appropriate customer.
+3. Check that the order status allows payment.
+4. Determine amount/currency from the order snapshot.
+5. Process the idempotency key.
+6. Call the provider with the server-determined amount/currency.
+7. Save the provider reference and payment status.
+8. Return a response containing no provider secrets.
 
-### 8.2. Payment response
+### 8.2. Payment Response
 
 ~~~json
 {
@@ -578,57 +578,57 @@ Server cần:
 }
 ~~~
 
-next_action chỉ xuất hiện khi cần client hoàn tất một bước, ví dụ redirect hoặc xác thực bổ sung. URL phải được tạo/kiểm soát từ provider đã tin cậy; không cho client tùy ý cung cấp URL callback để server điều hướng đến.
+`next_action` only appears when the client needs to complete a step, such as a redirect or additional verification. The URL must be generated/controlled by a trusted provider; do not let clients supply arbitrary callback URLs for the server to redirect to.
 
-Không trả:
-- PAN đầy đủ.
+Do not return:
+- Full PAN.
 - CVV/CVC.
-- Secret key.
-- Access token nội bộ của provider.
-- Raw provider response chứa dữ liệu nhạy cảm.
+- Secret keys.
+- Internal provider access tokens.
+- Raw provider responses containing sensitive data.
 
-### 8.3. Một order có thể có nhiều payment attempt
+### 8.3. An Order Can Have Multiple Payment Attempts
 
-Không giả định Order luôn có đúng một Payment. Nếu payment đầu thất bại, khách hàng có thể thử lại bằng phương thức khác. Nên có:
-- Order: tổng tiền phải thu và trạng thái fulfillment.
-- Payment: từng attempt, provider reference, amount, currency và status.
-- Một quy tắc đảm bảo không có hai payment thành công cùng thu cho một order ngoài chủ đích.
+Do not assume an Order always has exactly one Payment. If the first payment fails, the customer may retry with a different method. You should have:
+- Order: total amount to collect and fulfillment status.
+- Payment: each attempt, provider reference, amount, currency, and status.
+- A rule ensuring two successful payments do not unintentionally collect for the same order.
 
-Nếu provider hỗ trợ authorization/capture, phân biệt AUTHORIZED với SUCCEEDED/CAPTURED. Không đánh dấu order đã thanh toán chỉ vì provider mới authorize mà chưa capture, trừ khi nghiệp vụ định nghĩa như vậy.
+If the provider supports authorization/capture, distinguish `AUTHORIZED` from `SUCCEEDED`/`CAPTURED`. Do not mark an order as paid just because the provider authorized without capturing, unless the business logic defines it that way.
 
-## 9. Idempotency để retry không tạo giao dịch trùng
+## 9. Idempotency So Retries Do Not Create Duplicate Transactions
 
-Client có thể không nhận được response do timeout dù server đã tạo payment. Nếu client gửi lại request, server cần nhận diện đây là cùng một ý định.
+A client may fail to receive a response due to a timeout even though the server created the payment. If the client resends the request, the server must recognize this as the same intent.
 
-Dùng header Idempotency-Key với giá trị duy nhất cho một thao tác logic. Server lưu:
+Use an `Idempotency-Key` header with a unique value per logical operation. The server stores:
 - Key.
-- Phạm vi customer/merchant/endpoint.
-- Hash hoặc fingerprint của request đã chuẩn hóa.
-- Trạng thái xử lý.
-- Kết quả/response đã tạo.
-- Thời hạn lưu key theo contract.
+- Customer/merchant/endpoint scope.
+- Hash or fingerprint of the canonicalized request.
+- Processing status.
+- Created result/response.
+- Key retention period per contract.
 
-Quy tắc thường dùng:
-- Cùng key và cùng payload: trả lại kết quả trước đó hoặc trạng thái đang xử lý.
-- Cùng key nhưng payload khác: từ chối conflict.
-- Key mới: tạo thao tác mới nếu order còn đủ điều kiện.
+Common rules:
+- Same key and same payload: return the previous result or in-progress status.
+- Same key with different payload: reject as a conflict.
+- New key: create a new operation if the order is still eligible.
 
-Không dùng idempotency key làm authorization. Kẻ gọi vẫn phải xác thực và có quyền truy cập order.
+Do not use the idempotency key as authorization. The caller must still authenticate and have permission to access the order.
 
-Ví dụ response khi request đang được xử lý:
+Example response when a request is currently being processed:
 
 ~~~http
 HTTP/1.1 202 Accepted
 Location: /api/v1/payments/2e9eab90-82b8-4c3a-aed8-bccfb8d5c6f4
 ~~~
 
-Idempotency cần được thực thi ở server/database, không chỉ giữ trong bộ nhớ một instance vì ứng dụng có thể chạy nhiều node hoặc restart.
+Idempotency must be enforced on the server/database, not just kept in a single instance's memory, because the application can run across multiple nodes or restart.
 
-## 10. Webhook thanh toán là một contract riêng
+## 10. Payment Webhooks Are a Separate Contract
 
-Payment provider có thể gửi webhook khi giao dịch thay đổi trạng thái. Webhook không phải response đồng bộ của endpoint tạo payment.
+The payment provider can send webhooks when a transaction changes state. A webhook is not the synchronous response of the payment creation endpoint.
 
-Ví dụ event:
+Example event:
 
 ~~~json
 {
@@ -644,20 +644,20 @@ Ví dụ event:
 }
 ~~~
 
-Webhook handler cần:
-- Xác minh chữ ký theo hướng dẫn provider trên raw request bytes.
-- Kiểm tra timestamp/replay window nếu provider hỗ trợ.
-- Deduplicate theo event_id.
-- Kiểm tra amount/currency và merchant reference khớp payment nội bộ.
-- Chuyển trạng thái theo state machine hợp lệ.
-- Xử lý event trùng hoặc đến sai thứ tự.
-- Trả acknowledgement theo giao thức provider và xử lý bất đồng bộ khi cần.
+The webhook handler needs to:
+- Verify the signature per provider instructions on the raw request bytes.
+- Check the timestamp/replay window if supported by the provider.
+- Deduplicate by `event_id`.
+- Verify that amount/currency and merchant reference match the internal payment.
+- Transition states according to a valid state machine.
+- Handle duplicate or out-of-order events.
+- Return an acknowledgement per the provider protocol and process asynchronously when needed.
 
-Không tin field status chỉ vì JSON hợp lệ. Một webhook chưa xác minh chữ ký không được phép đánh dấu order đã thanh toán.
+Do not trust the `status` field just because the JSON is valid. An unverified webhook must never be allowed to mark an order as paid.
 
-## 11. Tổ chức DTO Java cho toàn bộ luồng
+## 11. Organizing Java DTOs for the Entire Flow
 
-Một nhóm DTO minh họa:
+An illustrative set of DTOs:
 
 ~~~java
 public record CreateCustomerRequest(
@@ -710,13 +710,13 @@ public record PaymentResponse(
 }
 ~~~
 
-Đây là DTO rút gọn để thể hiện ranh giới contract. Dự án thực tế cần thêm DTO cho địa chỉ, order response, item snapshot, next action và các lỗi validation theo use case.
+These are condensed DTOs to illustrate contract boundaries. A real project needs additional DTOs for addresses, order responses, item snapshots, next actions, and validation errors per use case.
 
-Không nên tạo một OrderDto dùng chung cho create, update, detail response, admin operation và webhook. Mỗi luồng có quyền và semantics khác nhau.
+Do not create a single `OrderDto` shared across create, update, detail response, admin operations, and webhooks. Each flow has different permissions and semantics.
 
-## 12. Spring Controller thể hiện contract ở ranh giới HTTP
+## 12. Spring Controllers Expressing the Contract at the HTTP Boundary
 
-Ví dụ endpoint tạo order:
+Example order creation endpoint:
 
 ~~~java
 @RestController
@@ -752,7 +752,7 @@ public class OrderController {
 }
 ~~~
 
-Ví dụ tạo payment:
+Example payment creation:
 
 ~~~java
 @RestController
@@ -784,11 +784,11 @@ public class PaymentController {
 }
 ~~~
 
-Controller nhận DTO đã được Jackson ánh xạ, trigger validation và chuyển cho service. Service mới là nơi kiểm tra quyền, giá, trạng thái order và idempotency. Không đặt logic tính tiền hoặc gọi provider trực tiếp trong DTO/deserializer.
+The controller receives the DTO mapped by Jackson, triggers validation, and passes it to the service. The service is where permissions, pricing, order status, and idempotency are checked. Do not place pricing calculation logic or direct provider calls inside DTOs/deserializers.
 
-## 13. Cấu hình Jackson trong Spring
+## 13. Configuring Jackson in Spring
 
-Nếu API dùng snake_case và Java Time:
+If the API uses snake_case and Java Time:
 
 ~~~yaml
 spring:
@@ -802,32 +802,32 @@ spring:
       adjust-dates-to-context-time-zone: false
 ~~~
 
-Spring Boot thường tự cấu hình Java Time module khi dependency phù hợp có trên classpath. Nếu tự tạo ObjectMapper mới trong controller/service, mapper đó có thể không dùng cùng module, naming strategy hoặc customizer của Spring.
+Spring Boot usually auto-configures the Java Time module when the appropriate dependency is on the classpath. If you manually instantiate a new `ObjectMapper` inside a controller/service, that mapper may not use the same modules, naming strategy, or Spring customizers.
 
-Nên để Spring quản lý mapper và kiểm thử JSON thực tế qua endpoint. Nếu một tích hợp ngoài cần naming hoặc date format khác, tạo DTO/reader/converter riêng theo contract đó thay vì thay đổi mapper global giữa các request.
+Let Spring manage the mapper and test actual JSON through the endpoint. If an external integration needs a different naming or date format, create a dedicated DTO/reader/converter for that contract rather than changing the global mapper across requests.
 
-### 13.1. Unknown property policy
+### 13.1. Unknown Property Policy
 
-Có hai chiến lược phổ biến:
+There are two common strategies:
 
-- Strict command API: từ chối field lạ để phát hiện lỗi chính tả và request gửi field không được hỗ trợ.
-- Forward-compatible event consumer: cho phép field mở rộng hoặc giữ unknown payload theo schema đã công bố.
+- Strict command API: reject unknown fields to catch typos and requests sending unsupported fields.
+- Forward-compatible event consumer: allow extension fields or retain unknown payloads per the published schema.
 
-Không bật ignoreUnknown = true cho mọi DTO chỉ để tránh lỗi. Ngược lại, cũng không giả định strict unknown property là giải pháp duy nhất cho mọi event version. Hãy chọn theo loại contract và kiểm thử với producer/consumer thực tế.
+Do not enable `ignoreUnknown = true` for all DTOs just to avoid errors. Conversely, do not assume strict unknown properties is the only solution for every event version. Choose based on the contract type and test with real producers/consumers.
 
-## 14. Null, missing và PATCH
+## 14. Null, Missing, and PATCH
 
-JSON có thể biểu diễn:
-- Field không xuất hiện.
-- Field xuất hiện với null.
-- Field xuất hiện với giá trị rỗng như "" hoặc [].
-- Field có giá trị bình thường.
+JSON can represent:
+- An absent field.
+- A field present with `null`.
+- A field present with an empty value such as `""` or `[]`.
+- A field with a normal value.
 
-Với POST /customers, có thể yêu cầu name/email không null và không rỗng. Với PATCH /customers/{id}, semantics thường khác: missing có nghĩa giữ nguyên, null có thể có nghĩa xóa field tùy chọn.
+For `POST /customers`, `name`/`email` may be required to be non-null and non-empty. For `PATCH /customers/{id}`, semantics usually differ: missing means keep unchanged, and `null` may mean clear an optional field.
 
-Jackson @JsonInclude(NON_NULL) chỉ điều khiển field null có được đưa ra JSON output hay không. Nó không tự quyết định cách đọc null input.
+Jackson's `@JsonInclude(NON_NULL)` only controls whether null fields are emitted in JSON output. It does not determine how null input is read.
 
-Một DTO PATCH có thể giữ presence flag:
+A PATCH DTO can hold a presence flag:
 
 ~~~java
 public class CustomerPatchRequest {
@@ -852,22 +852,22 @@ public class CustomerPatchRequest {
 ~~~
 
 Service:
-- phoneProvided == false: giữ nguyên phone.
-- phoneProvided == true và phone == null: xóa phone nếu được phép.
-- Có giá trị: cập nhật phone sau khi validate.
+- `phoneProvided == false`: keep `phone` unchanged.
+- `phoneProvided == true` and `phone == null`: clear `phone` if allowed.
+- Has value: update `phone` after validation.
 
-Với email hoặc customer ID, có thể cấm null hoặc không cho PATCH field đó. Không dùng một null policy cho tất cả property.
+For `email` or `customer ID`, `null` may be forbidden or patching that field disallowed. Do not use a single null policy for all properties.
 
-## 15. Lỗi API có cấu trúc và ổn định
+## 15. Structured and Stable API Errors
 
-Một response lỗi nên cho client biết:
+An error response should tell the client:
 - HTTP status.
-- Error code ổn định.
-- Field/path gây lỗi nếu xác định được.
-- Message có thể hành động.
+- Stable error code.
+- Causing field/path if identifiable.
+- Actionable message.
 - Request/correlation ID.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -881,103 +881,103 @@ Ví dụ:
 }
 ~~~
 
-Có thể dùng ProblemDetail của Spring để xây dựng response theo Problem Details format, đồng thời bổ sung extension field như code và field.
+You can use Spring's `ProblemDetail` to construct responses in the Problem Details format while adding extension fields such as `code` and `field`.
 
-Không trả stack trace, SQL, provider secret, raw payment token hoặc toàn bộ request body. Với lỗi mapping của Jackson, tránh trả nguyên văn exception message nếu nó có thể chứa giá trị input. Error code nên là contract ổn định; message có thể được cải thiện mà không làm client phải sửa logic.
+Do not return stack traces, SQL, provider secrets, raw payment tokens, or the entire request body. For Jackson mapping errors, avoid returning the raw exception message if it might contain input values. Error codes should be a stable contract; messages can be improved without breaking client logic.
 
-## 16. Validation theo từng lớp
+## 16. Layered Validation
 
-Không nên dồn mọi kiểm tra vào Jackson.
+Do not push all checks into Jackson.
 
-| Lớp | Ví dụ kiểm tra |
+| Layer | Example Checks |
 |---|---|
-| JSON parser/Jackson | JSON hợp lệ, token đúng kiểu, field ánh xạ được |
-| Bean Validation | Email có hình dạng hợp lệ, quantity dương, name không blank |
-| Service/domain | Customer tồn tại, product còn bán, order có thể thanh toán |
-| Authorization | Người gọi có quyền xem/sửa order của customer |
-| Payment integration | Token hợp lệ, amount/currency khớp, provider response được xác minh |
-| Database | Unique constraint, foreign key, transaction consistency |
+| JSON parser/Jackson | Valid JSON, matching token types, mappable fields |
+| Bean Validation | Valid email format, positive quantity, non-blank name |
+| Service/domain | Customer exists, product is on sale, order is payable |
+| Authorization | Caller has permission to view/edit the customer's order |
+| Payment integration | Valid token, matching amount/currency, verified provider response |
+| Database | Unique constraints, foreign keys, transaction consistency |
 
-Ví dụ @Positive chỉ xác nhận quantity dương. Nó không xác nhận product tồn tại hoặc khách hàng có quyền mua product đó. Tương tự, @Email không xác minh người dùng sở hữu địa chỉ email.
+For example, `@Positive` only verifies that quantity is positive. It does not verify that the product exists or that the customer is allowed to buy that product. Similarly, `@Email` does not verify that the user owns the email address.
 
-## 17. Quy tắc trạng thái và tính nhất quán
+## 17. State Rules and Consistency
 
-Order và Payment có state machine riêng. Một bảng đơn giản:
+Order and Payment have separate state machines. A simple table:
 
-| Order status | Điều kiện chuyển tiếp ví dụ |
+| Order Status | Example Transition Condition |
 |---|---|
-| PENDING_PAYMENT | Đơn đã tạo, chưa xác nhận thanh toán |
-| PAID | Payment được xác nhận thành công theo chính sách |
-| PROCESSING | Fulfillment bắt đầu |
-| SHIPPED | Có thông tin vận chuyển |
-| COMPLETED | Đơn hoàn tất |
-| CANCELLED | Hủy theo điều kiện nghiệp vụ |
+| PENDING_PAYMENT | Order created, payment not yet confirmed |
+| PAID | Payment confirmed successful per policy |
+| PROCESSING | Fulfillment started |
+| SHIPPED | Shipping details available |
+| COMPLETED | Order completed |
+| CANCELLED | Cancelled per business conditions |
 
-| Payment status | Ý nghĩa |
+| Payment Status | Meaning |
 |---|---|
-| PENDING | Đang tạo/xử lý |
-| REQUIRES_ACTION | Cần client thực hiện bước bổ sung |
-| AUTHORIZED | Provider đã authorize |
-| SUCCEEDED | Thu tiền thành công theo contract |
-| FAILED | Thất bại |
-| CANCELLED | Hủy attempt |
-| REFUNDED | Đã hoàn tiền |
+| PENDING | Being created/processed |
+| REQUIRES_ACTION | Client needs to perform an additional step |
+| AUTHORIZED | Provider has authorized |
+| SUCCEEDED | Funds collected successfully per contract |
+| FAILED | Failed |
+| CANCELLED | Attempt cancelled |
+| REFUNDED | Refunded |
 
-Không cập nhật order thành PAID chỉ dựa trên response từ browser redirect. Kết quả cuối cần được xác nhận qua response server-to-server đáng tin cậy hoặc webhook đã xác minh, theo flow provider.
+Do not update an order to `PAID` based solely on a browser redirect response. The final result must be confirmed via a trusted server-to-server response or a verified webhook, per the provider flow.
 
-Nếu webhook đến trùng hoặc sai thứ tự, service cần kiểm tra transition và deduplicate event. Không cho một event cũ chuyển payment từ SUCCEEDED về PENDING.
+If webhooks arrive duplicated or out of order, the service must validate transitions and deduplicate events. Do not let an old event revert a payment from `SUCCEEDED` back to `PENDING`.
 
-## 18. Versioning và tương thích contract
+## 18. Versioning and Contract Compatibility
 
-Khi API đã có client bên ngoài, thay đổi JSON cần được đánh giá theo mức độ tương thích.
+Once an API has external clients, JSON changes must be evaluated for compatibility.
 
-Thường ít rủi ro hơn:
-- Thêm response field tùy chọn.
-- Thêm endpoint mới.
-- Thêm alias để đọc tên field cũ trong thời gian migration.
-- Thêm enum value khi mọi consumer có chính sách unknown an toàn.
+Usually lower risk:
+- Adding an optional response field.
+- Adding a new endpoint.
+- Adding an alias to read an old field name during migration.
+- Adding an enum value when all consumers have a safe unknown policy.
 
-Có thể phá tương thích:
-- Đổi tên field hiện tại.
-- Đổi kiểu string thành number hoặc ngược lại.
-- Đổi null thành missing hoặc ngược lại.
-- Đổi đơn vị amount.
-- Đổi timezone semantics.
-- Xóa enum value hoặc thay ý nghĩa status.
-- Thay đổi cách tính total mà không version.
+Potentially breaking:
+- Renaming an existing field.
+- Changing string to number or vice versa.
+- Changing null to missing or vice versa.
+- Changing the amount unit.
+- Changing timezone semantics.
+- Removing an enum value or altering status meaning.
+- Changing total calculation without versioning.
 
-Quy trình đổi tên field:
-1. Consumer chấp nhận cả tên cũ và mới qua alias.
-2. Server chỉ serialize tên canonical mới hoặc theo version.
-3. Theo dõi client còn gửi tên cũ.
-4. Thông báo thời hạn chuyển đổi.
-5. Gỡ alias khi client cũ đã được loại bỏ.
+Process for renaming a field:
+1. Consumer accepts both old and new names via alias.
+2. Server serializes only the new canonical name or per version.
+3. Monitor clients still sending the old name.
+4. Announce a deprecation/transition deadline.
+5. Remove the alias once old clients are retired.
 
-Không tái sử dụng một enum value cũ cho ý nghĩa mới. Không đổi đơn vị amount_minor mà vẫn giữ nguyên tên field.
+Do not reuse an old enum value for a new meaning. Do not change the unit of `amount_minor` while keeping the same field name.
 
-## 19. Bảo mật dữ liệu khách hàng và thanh toán
+## 19. Securing Customer and Payment Data
 
-JSON hợp lệ không đồng nghĩa request đáng tin cậy. Cần bảo vệ dữ liệu ở nhiều lớp:
+Valid JSON does not mean a trustworthy request. Data must be protected across multiple layers:
 
-- Chỉ nhận field client được phép cung cấp.
-- Kiểm tra quyền truy cập customer/order theo authenticated principal.
-- Không tin customer_id trong body nếu nó không khớp danh tính hoặc phạm vi quyền của caller.
-- Tính giá và tổng tiền phía server.
-- Dùng tokenization/hosted checkout cho dữ liệu thẻ.
-- Không nhận hoặc lưu CVV/CVC.
-- Không log payment token, access token, thông tin xác thực hoặc raw payload.
-- Giới hạn request size, số item và độ dài chuỗi.
-- Xác minh chữ ký webhook và chống replay/deduplicate event.
-- Dùng HTTPS và chính sách lưu trữ dữ liệu phù hợp.
-- Không trả field nội bộ như risk score, internal notes hoặc provider secret trong response.
+- Accept only fields clients are permitted to provide.
+- Check customer/order access permissions against the authenticated principal.
+- Do not trust `customer_id` in the body if it does not match the caller's identity or permission scope.
+- Calculate prices and totals on the server.
+- Use tokenization/hosted checkout for card data.
+- Never accept or store CVV/CVC.
+- Never log payment tokens, access tokens, credentials, or raw payloads.
+- Limit request size, item count, and string lengths.
+- Verify webhook signatures and prevent replays/deduplicate events.
+- Use HTTPS and appropriate data retention policies.
+- Never return internal fields such as risk scores, internal notes, or provider secrets in responses.
 
-Đặc biệt, @JsonIgnore hoặc READ_ONLY là biện pháp mapping, không thay thế authorization. Service vẫn phải kiểm tra quyền trước khi thay đổi dữ liệu.
+Specifically, `@JsonIgnore` or `READ_ONLY` are mapping measures, not substitutes for authorization. The service must still check permissions before modifying data.
 
-## 20. Kiểm thử contract JSON
+## 20. Testing JSON Contracts
 
-Một contract test nên kiểm tra JSON thực tế, không chỉ gọi getter của DTO.
+A contract test should verify the actual JSON, not just call DTO getters.
 
-### 20.1. Test tên field và date format
+### 20.1. Testing Field Names and Date Formats
 
 ~~~java
 @Test
@@ -998,9 +998,9 @@ void serializesCustomerUsingSnakeCaseAndIsoDate() throws Exception {
 }
 ~~~
 
-Nếu mapper dùng NON_NULL, test có thể xác nhận phone không xuất hiện. Nếu contract yêu cầu phone: null, cấu hình/annotation cần được điều chỉnh và test phải phản ánh điều đó.
+If the mapper uses `NON_NULL`, the test can verify `phone` does not appear. If the contract requires `phone: null`, configuration/annotations need to be adjusted and tests must reflect that.
 
-### 20.2. Test không nhận field server quản lý
+### 20.2. Testing Rejection of Server-Managed Fields
 
 ~~~java
 @Test
@@ -1020,9 +1020,9 @@ void rejectsClientSuppliedOrderStatus() {
 }
 ~~~
 
-Test này phù hợp khi command DTO dùng strict unknown property policy. Nếu API chọn ignore unknown, hãy bảo đảm field status vẫn không thể thay đổi entity; test service phải chứng minh status được server quyết định.
+This test fits when command DTOs use a strict unknown property policy. If the API chooses to ignore unknown properties, ensure the `status` field still cannot modify the entity; service tests must prove `status` is determined by the server.
 
-### 20.3. Test validation quantity
+### 20.3. Testing Quantity Validation
 
 ~~~java
 @Test
@@ -1056,36 +1056,36 @@ void rejectsNonPositiveOrderQuantity() throws Exception {
 }
 ~~~
 
-### 20.4. Test payment request không nhận amount
+### 20.4. Testing That Payment Requests Do Not Accept Amount
 
-CreatePaymentRequest không có amount field. Với strict mapper, client gửi thêm amount_minor phải bị từ chối. Nếu API bỏ qua unknown field, service vẫn phải lấy amount từ order và test cần xác nhận client không thể thay số tiền.
+`CreatePaymentRequest` has no `amount` field. With a strict mapper, a client sending `amount_minor` must be rejected. If the API ignores unknown fields, the service must still take the amount from the order and tests must verify the client cannot alter the monetary amount.
 
-### 20.5. Ma trận test nên có
+### 20.5. Recommended Test Matrix
 
-| Nhóm | Trường hợp |
+| Category | Cases |
 |---|---|
-| Customer | Email sai, name rỗng, birth date sai format |
-| Order | Customer không tồn tại, item rỗng, quantity âm/0 |
-| Price | Client gửi unit price/total khác giá server |
-| Currency | Currency không hỗ trợ hoặc exponent không phù hợp |
-| Payment | Token thiếu, token không hợp lệ, amount không lấy từ client |
-| Idempotency | Cùng key/cùng body, cùng key/khác body, key mới |
-| Authorization | Caller truy cập order của customer khác |
-| Status | Transition không hợp lệ, enum mới/unknown |
-| Null/PATCH | Missing, null, empty string và giá trị hợp lệ |
-| Webhook | Signature sai, event trùng, event đến sai thứ tự |
-| Response | Không lộ field nội bộ, secret hoặc dữ liệu thanh toán nhạy cảm |
+| Customer | Invalid email, blank name, malformed birth date |
+| Order | Non-existent customer, empty items, negative/zero quantity |
+| Price | Client sends unit price/total different from server price |
+| Currency | Unsupported currency or mismatched exponent |
+| Payment | Missing token, invalid token, amount not taken from client |
+| Idempotency | Same key/same body, same key/different body, new key |
+| Authorization | Caller accesses another customer's order |
+| Status | Invalid transition, new/unknown enum |
+| Null/PATCH | Missing, null, empty string, and valid value |
+| Webhook | Invalid signature, duplicate event, out-of-order event |
+| Response | No internal fields, secrets, or sensitive payment data leaked |
 
-## 21. Ví dụ tổng hợp: luồng tạo order và payment
+## 21. Comprehensive Example: Order Creation and Payment Flow
 
-Một contract end-to-end có thể tóm tắt:
+An end-to-end contract can be summarized as:
 
-1. **Tạo order** — POST /api/v1/orders. Client gửi customer_id, items, shipping_address và note tùy chọn. Server xác thực customer/product, tính tiền và trả OrderResponse với status pending_payment.
-2. **Khởi tạo payment** — POST /api/v1/orders/{id}/payments. Client gửi payment method token và idempotency key. Server lấy amount/currency từ order đã lưu và gọi provider.
-3. **Hoàn tất payment** — Provider trả kết quả hoặc gửi webhook đã xác minh. Server cập nhật Payment và chuyển Order theo state machine.
-4. **Đọc trạng thái** — GET /api/v1/orders/{id}. Client nhận trạng thái order, totals và payment summary đã được server xác nhận.
+1. **Create order** — `POST /api/v1/orders`. Client sends `customer_id`, `items`, `shipping_address`, and optional `note`. Server validates customer/product, calculates prices, and returns `OrderResponse` with status `pending_payment`.
+2. **Initiate payment** — `POST /api/v1/orders/{id}/payments`. Client sends payment method token and idempotency key. Server fetches amount/currency from the saved order and calls the provider.
+3. **Complete payment** — Provider returns a result or sends a verified webhook. Server updates Payment and transitions Order according to the state machine.
+4. **Read status** — `GET /api/v1/orders/{id}`. Client receives the server-confirmed order status, totals, and payment summary.
 
-Ví dụ order response sau khi thanh toán:
+Example order response after payment:
 
 ~~~json
 {
@@ -1103,79 +1103,78 @@ Ví dụ order response sau khi thanh toán:
 }
 ~~~
 
-Đây là snapshot response của trạng thái hiện tại. API có thể trả danh sách payment attempts riêng nếu khách hàng đã thử nhiều lần; không nên giả định một order chỉ có một giao dịch.
+This is a response snapshot of the current state. The API can return a separate list of payment attempts if the customer tried multiple times; do not assume an order has only one transaction.
 
-## 22. Những lỗi thiết kế thường gặp
+## 22. Common Design Mistakes
 
-| Cách làm | Rủi ro | Cách thiết kế tốt hơn |
+| Practice | Risk | Better Design |
 |---|---|---|
-| Deserialize trực tiếp vào entity | Mass assignment và lộ field nội bộ | Request/response DTO riêng |
-| Client gửi total_amount làm nguồn sự thật | Có thể sửa giá | Server tính từ catalog và order |
-| Dùng double cho tiền | Sai số làm tròn | Integer minor units hoặc BigDecimal |
-| Mặc định currency có hai chữ số lẻ | Sai với currency exponent khác | Quy định exponent theo currency |
-| Dùng Date cho ngày sinh | Có thể lệch ngày do timezone | LocalDate |
-| Dùng một status cho Order và Payment | State machine nhập nhằng | Enum riêng theo tài nguyên |
-| Cho client gửi status: paid | Bỏ qua quy trình thanh toán | Server quản lý transition |
-| Gộp payment token vào URL/log | Lộ credential | Gửi body qua HTTPS, redaction log |
-| Nhận PAN/CVV trực tiếp | Tăng phạm vi dữ liệu nhạy cảm | Hosted checkout/tokenization |
-| Không có idempotency | Retry có thể tạo payment trùng | Idempotency key được lưu bền vững |
-| Tin redirect từ browser là đã trả tiền | Có thể giả mạo kết quả | Xác nhận server-to-server/webhook |
-| Dùng NON_NULL để định nghĩa PATCH | Nhầm output với input semantics | Presence flag/tri-state rõ ràng |
-| Đổi wire name hoặc amount unit âm thầm | Client cũ đọc sai | Alias, versioning và migration |
-| Trả entity/provider response nguyên trạng | Lộ thông tin nội bộ | Response DTO allowlist |
+| Deserializing directly into entity | Mass assignment and leaking internal fields | Separate request/response DTOs |
+| Client sending `total_amount` as truth | Price tampering | Server calculates from catalog and order |
+| Using `double` for money | Rounding errors | Integer minor units or `BigDecimal` |
+| Assuming all currencies have 2 decimals | Wrong for currencies with other exponents | Define exponent per currency |
+| Using `Date` for birth date | Date shifts due to timezone | `LocalDate` |
+| Using one status for Order and Payment | Ambiguous state machine | Separate enums per resource |
+| Letting client send `status: paid` | Bypassing payment workflow | Server-managed transitions |
+| Putting payment tokens in URLs/logs | Credential exposure | Send in body over HTTPS, redact logs |
+| Accepting PAN/CVV directly | Increases sensitive data scope | Hosted checkout/tokenization |
+| No idempotency | Retries can create duplicate payments | Persistently stored idempotency keys |
+| Trusting browser redirect as paid | Result can be spoofed | Server-to-server/webhook verification |
+| Using `NON_NULL` to define PATCH | Confusing output with input semantics | Explicit presence flag/tri-state |
+| Silently changing wire names or amount units | Old clients misread data | Aliases, versioning, and migration |
+| Returning entity/provider response as-is | Exposes internal info | Response DTO allowlist |
 
-## 23. Checklist trước khi công bố API contract
+## 23. Checklist Before Publishing an API Contract
 
 **Customer**
-- [ ] Request chỉ chứa field client được phép gửi.
-- [ ] Response không lộ field nội bộ.
-- [ ] Ngày sinh dùng LocalDate.
-- [ ] Email/phone có validation và quy tắc xác minh riêng.
-- [ ] Quyền truy cập customer được kiểm tra ở service.
+- [ ] Request contains only fields the client is allowed to send.
+- [ ] Response does not leak internal fields.
+- [ ] Birth date uses `LocalDate`.
+- [ ] Email/phone have validation and separate verification rules.
+- [ ] Customer access permissions are checked in the service.
 
 **Order**
-- [ ] Items có product ID và quantity hợp lệ.
-- [ ] Giá, discount, tax, shipping và total do server tính.
-- [ ] Địa chỉ được snapshot tại thời điểm đặt.
-- [ ] Currency và amount unit được quy định.
-- [ ] Order status do server điều khiển.
-- [ ] State transition được kiểm tra.
+- [ ] Items have valid product IDs and quantities.
+- [ ] Prices, discounts, taxes, shipping, and totals are calculated by the server.
+- [ ] Address is snapshotted at placement time.
+- [ ] Currency and amount unit are specified.
+- [ ] Order status is server-controlled.
+- [ ] State transitions are validated.
 
 **Payment**
-- [ ] Request dùng token/payment method reference, không nhận CVV/CVC.
-- [ ] Amount/currency lấy từ order.
-- [ ] Có idempotency cho thao tác tạo payment.
-- [ ] Provider reference và secret không bị lộ.
-- [ ] Webhook được xác minh chữ ký và deduplicate.
-- [ ] Payment state tách biệt order state.
+- [ ] Request uses token/payment method reference, never accepting CVV/CVC.
+- [ ] Amount/currency come from the order.
+- [ ] Payment creation has idempotency.
+- [ ] Provider references and secrets are not leaked.
+- [ ] Webhooks are signature-verified and deduplicated.
+- [ ] Payment state is separated from order state.
 
 **Jackson/Spring**
-- [ ] Naming strategy và date format được kiểm thử.
-- [ ] Java Time module được cấu hình đúng.
-- [ ] Missing/null/empty có semantics rõ.
-- [ ] Unknown property policy được chọn theo loại contract.
-- [ ] Bean Validation được kích hoạt bằng @Valid.
-- [ ] Error response có code ổn định và không echo secret.
-- [ ] Contract test chạy qua mapper/converter thực tế của Spring.
+- [ ] Naming strategy and date format are tested.
+- [ ] Java Time module is configured properly.
+- [ ] Missing/null/empty have clear semantics.
+- [ ] Unknown property policy is chosen according to contract type.
+- [ ] Bean Validation is triggered with `@Valid`.
+- [ ] Error responses have stable codes and do not echo secrets.
+- [ ] Contract tests run through Spring's actual mapper/converter.
 
-## 24. Những điểm cần nhớ
+## 24. Key Takeaways
 
-- Thiết kế JSON từ use case và quyền của client, không serialize thẳng entity database.
-- Tách request DTO, response DTO và entity để kiểm soát field được đọc/ghi.
-- Dùng UUID hoặc ID ổn định cho tài nguyên; ID không thay thế authorization.
-- Dùng LocalDate cho ngày lịch và Instant cho thời điểm tuyệt đối; thống nhất ISO-8601.
-- Dùng integer minor units hoặc BigDecimal cho tiền; không dùng double/float.
-- Không giả định mọi currency có hai chữ số thập phân.
-- Server tính giá, thuế, discount, shipping và total từ nguồn đáng tin cậy.
-- Order và Payment có state machine riêng.
-- Client không được tự đặt order thành PAID hoặc payment thành SUCCEEDED.
-- Dùng payment tokenization/hosted checkout; không nhận hoặc lưu CVV/CVC.
-- Dùng idempotency key để xử lý retry an toàn.
-- Xác minh webhook, chống replay và deduplicate event.
-- Phân biệt missing, null và empty, nhất là với PATCH.
-- Jackson mapping, Bean Validation, domain validation và authorization là các lớp khác nhau.
-- Dùng error code ổn định, response DTO allowlist và log đã redaction.
-- Version contract có kế hoạch; không đổi tên field, đơn vị tiền hoặc semantics timezone âm thầm.
+- Design JSON from use cases and client permissions; do not serialize database entities directly.
+- Separate request DTOs, response DTOs, and entities to control readable/writable fields.
+- Use UUIDs or stable IDs for resources; IDs do not replace authorization.
+- Use `LocalDate` for calendar dates and `Instant` for absolute timestamps; standardize on ISO-8601.
+- Use integer minor units or `BigDecimal` for money; never use `double`/`float`.
+- Never assume every currency has two decimal digits.
+- The server computes prices, taxes, discounts, shipping, and totals from trusted sources.
+- Order and Payment have separate state machines.
+- Clients must never be allowed to directly set an order to `PAID` or a payment to `SUCCEEDED`.
+- Use payment tokenization/hosted checkout; never accept or store CVV/CVC.
+- Use idempotency keys to handle retries safely.
+- Verify webhooks, prevent replays, and deduplicate events.
+- Distinguish missing, null, and empty, especially in PATCH requests.
+- Jackson mapping, Bean Validation, domain validation, and authorization are distinct layers.
+- Use stable error codes, response DTO allowlists, and redacted logs.
+- Version contracts intentionally; never silently change field names, currency units, or timezone semantics.
 
-Một hợp đồng JSON tốt cho khách hàng, đơn hàng và thanh toán làm rõ dữ liệu nào đến từ client, dữ liệu nào chỉ server được quyết định và mỗi tài nguyên chuyển trạng thái theo quy tắc nào. Khi DTO được tách theo use case, tiền và ngày giờ có representation chính xác, null/unknown value có semantics rõ ràng, và payment được bảo vệ bằng tokenization cùng idempotency, API sẽ dễ tích hợp, kiểm thử và tiến hóa hơn mà không làm suy yếu tính toàn vẹn của đơn hàng hoặc giao dịch.
-
+A good JSON contract for customers, orders, and payments makes clear which data comes from the client, which data only the server can decide, and the rules governing how each resource transitions states. When DTOs are separated by use case, monetary amounts and dates/times have exact representations, null/unknown values have unambiguous semantics, and payments are protected by tokenization and idempotency, the API becomes easier to integrate, test, and evolve without weakening order or transaction integrity.

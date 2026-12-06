@@ -1,52 +1,52 @@
-# Quan hệ giữa Spring Boot, Spring AMQP và RabbitMQ Java Client
+# Relationship Between Spring Boot, Spring AMQP, and RabbitMQ Java Client
 
-## 1. Vì sao cần phân biệt ba thành phần này?
+## 1. Why Distinguish These Three Components?
 
-Trong một hệ thống gửi nhận thông điệp bất đồng bộ, lập trình viên Java có thể thao tác trực tiếp với RabbitMQ bằng `com.rabbitmq.client.Channel`, hoặc dùng `RabbitTemplate`, `@RabbitListener` và các bean cấu hình của Spring. Các API này cùng phục vụ RabbitMQ nhưng nằm ở **những tầng khác nhau**. Hiểu rõ vai trò của từng tầng giúp chọn đúng nơi cấu hình connection, khai báo topology, xử lý xác nhận thông điệp và khắc phục sự cố.
+In an asynchronous messaging system, Java developers can interact directly with RabbitMQ using `com.rabbitmq.client.Channel`, or use `RabbitTemplate`, `@RabbitListener`, and Spring configuration beans. These APIs all serve RabbitMQ, but they sit at **different layers**. Understanding the role of each layer helps you choose the right place to configure connections, declare topology, handle message acknowledgements, and troubleshoot issues.
 
-Đây là bài mở đầu chương **Spring Boot và topology** trong module `INTEGRATION_MESSAGING_MESSAGE_BROKER_RABBITMQ`. Module hướng đến xây dựng hệ thống nhắn tin bất đồng bộ với exchange, queue, binding, routing, Java hoặc Spring AMQP; các nội dung tiếp theo bao gồm publisher confirm, consumer acknowledgement, retry, dead-letter, quorum queue, giới hạn tải, bảo mật và vận hành cụm.
+This is the opening lesson of the **Spring Boot and topology** chapter in the `INTEGRATION_MESSAGING_MESSAGE_BROKER_RABBITMQ` module. The module aims to build asynchronous messaging systems with exchanges, queues, bindings, routing, and Java or Spring AMQP; subsequent topics include publisher confirms, consumer acknowledgement, retry, dead-lettering, quorum queues, load limiting, security, and cluster operations.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt RabbitMQ broker, RabbitMQ Java Client, Spring AMQP và Spring Boot.
-- Giải thích đường đi từ `RabbitTemplate`/`@RabbitListener` xuống AMQP và ngược lại.
-- Hiểu tại sao thường chỉ cần `spring-boot-starter-amqp` trong ứng dụng Spring Boot.
-- Khai báo một exchange, queue, binding và kiểm tra việc định tuyến thông điệp bằng Spring AMQP.
-- Chỉ ra nơi áp dụng connection, acknowledgement, publisher confirm, retry và bảo mật.
+- Distinguish between the RabbitMQ broker, RabbitMQ Java Client, Spring AMQP, and Spring Boot.
+- Explain the path from `RabbitTemplate`/`@RabbitListener` down to AMQP and back.
+- Understand why `spring-boot-starter-amqp` is usually all you need in a Spring Boot application.
+- Declare an exchange, queue, and binding and verify message routing using Spring AMQP.
+- Identify where connections, acknowledgements, publisher confirms, retries, and security apply.
 
-## 2. Kiến trúc các tầng
+## 2. Layered Architecture
 
 ```mermaid
 flowchart TB
-    APP[Code nghiệp vụ của ứng dụng] --> BOOT[Spring Boot<br/>Auto-configuration và cấu hình ứng dụng]
+    APP[Application business code] --> BOOT[Spring Boot<br/>Auto-configuration and application configuration]
     BOOT --> AMQP[Spring AMQP / Spring Rabbit<br/>RabbitTemplate, @RabbitListener, RabbitAdmin]
     AMQP --> CLIENT[RabbitMQ Java Client<br/>ConnectionFactory, Connection, Channel]
-    CLIENT <-->|AMQP 0-9-1 qua TCP/TLS| BROKER[(RabbitMQ broker)]
+    CLIENT <-->|AMQP 0-9-1 over TCP/TLS| BROKER[(RabbitMQ broker)]
     BROKER --> EX[Exchange]
     EX -->|Binding + routing key| Q[Queue]
-    Q --> CONSUMER[Consumer nhận thông điệp]
+    Q --> CONSUMER[Consumer receives messages]
 ```
 
-Sơ đồ cho thấy **quan hệ phụ thuộc điển hình khi ứng dụng dùng Spring Boot starter**. Nó không có nghĩa Spring Boot trực tiếp gửi frame AMQP, và cũng không có nghĩa RabbitMQ broker là một thành phần chạy bên trong JVM của ứng dụng.
+The diagram shows the **typical dependency relationship when an application uses a Spring Boot starter**. It does not mean Spring Boot sends AMQP frames directly, nor does it mean the RabbitMQ broker runs inside the application's JVM.
 
-| Thành phần | Bản chất và vai trò | Các API/khái niệm cần nhớ |
+| Component | Nature and role | Key APIs/concepts to remember |
 | --- | --- | --- |
-| **RabbitMQ broker** | Máy chủ nhận, định tuyến, lưu giữ và phân phối thông điệp theo cấu hình. Chạy độc lập với ứng dụng Java. | Exchange, queue, binding, routing key, vhost, policy, user/permission. |
-| **RabbitMQ Java Client** | Thư viện Java giao tiếp trực tiếp với broker bằng AMQP 0-9-1, quản lý kết nối và kênh AMQP. | `com.rabbitmq.client.ConnectionFactory`, `Connection`, `Channel`, `basicPublish`, `basicConsume`, `basicAck`. |
-| **Spring AMQP** | Bộ abstraction tích hợp messaging với hệ sinh thái Spring; **Spring Rabbit** là phần hỗ trợ RabbitMQ. Bọc và sử dụng Java Client ở tầng thấp hơn. | `RabbitTemplate`, `@RabbitListener`, listener container, `RabbitAdmin`, `Queue`, `Exchange`, `Binding`. |
-| **Spring Boot** | Thiết lập ứng dụng Spring, dependency management và auto-configuration dựa trên starter/property/bean hiện diện; giúp giảm cấu hình thủ công. | `spring-boot-starter-amqp`, `spring.rabbitmq.*`, auto-configured connection factory/template/listener infrastructure. |
+| **RabbitMQ broker** | Server that receives, routes, stores, and distributes messages as configured. Runs independently of the Java application. | Exchange, queue, binding, routing key, vhost, policy, user/permission. |
+| **RabbitMQ Java Client** | Java library communicating directly with the broker over AMQP 0-9-1, managing AMQP connections and channels. | `com.rabbitmq.client.ConnectionFactory`, `Connection`, `Channel`, `basicPublish`, `basicConsume`, `basicAck`. |
+| **Spring AMQP** | Abstraction suite integrating messaging with the Spring ecosystem; **Spring Rabbit** provides RabbitMQ support. Wraps and uses the Java Client at a lower layer. | `RabbitTemplate`, `@RabbitListener`, listener container, `RabbitAdmin`, `Queue`, `Exchange`, `Binding`. |
+| **Spring Boot** | Sets up the Spring application, dependency management, and auto-configuration based on present starters/properties/beans; reduces manual configuration. | `spring-boot-starter-amqp`, `spring.rabbitmq.*`, auto-configured connection factory/template/listener infrastructure. |
 
-**Một câu dễ nhớ:** Broker thực hiện việc nhận và định tuyến; Java Client nói chuyện với broker; Spring AMQP cung cấp API ứng dụng thuận tiện; Spring Boot lắp ghép và cấu hình các thành phần Spring đó.
+**An easy sentence to remember:** The broker performs receiving and routing; the Java Client talks to the broker; Spring AMQP provides convenient application APIs; Spring Boot assembles and configures those Spring components.
 
-### Phân biệt Spring AMQP và Spring Rabbit
+### Distinguishing Spring AMQP and Spring Rabbit
 
-*Spring AMQP* là tên dự án tích hợp Spring với AMQP. Trong đó, `spring-amqp` cung cấp các abstraction chung như `Message`, `MessageProperties`, `AmqpTemplate` và các đối tượng biểu diễn topology. `spring-rabbit` cung cấp implementation và infrastructure cho RabbitMQ, ví dụ `RabbitTemplate`, listener container, `RabbitAdmin`, `CachingConnectionFactory`. Còn artifact `com.rabbitmq:amqp-client` là client nền tảng do hệ sinh thái RabbitMQ cung cấp.
+*Spring AMQP* is the name of the project integrating Spring with AMQP. Within it, `spring-amqp` provides general abstractions such as `Message`, `MessageProperties`, `AmqpTemplate`, and objects representing topology. `spring-rabbit` provides the implementation and infrastructure for RabbitMQ, such as `RabbitTemplate`, listener containers, `RabbitAdmin`, and `CachingConnectionFactory`. Meanwhile, the `com.rabbitmq:amqp-client` artifact is the foundational client provided by the RabbitMQ ecosystem.
 
-Trong một ứng dụng Spring Boot dùng RabbitMQ, dependency thông thường được đưa vào qua starter thay vì tự khai báo từng artifact một.
+In a Spring Boot application using RabbitMQ, the dependency is normally brought in via the starter rather than declaring each artifact individually.
 
-## 3. Dependency: vì sao chỉ cần starter?
+## 3. Dependencies: Why Only the Starter Is Needed
 
-Với dự án đã sử dụng Spring Boot và dependency management tương ứng, thêm Maven dependency:
+For a project already using Spring Boot and its corresponding dependency management, add the Maven dependency:
 
 ```xml
 <dependency>
@@ -55,7 +55,7 @@ Với dự án đã sử dụng Spring Boot và dependency management tương �
 </dependency>
 ```
 
-Hoặc dùng Gradle (Groovy DSL):
+Or using Gradle (Groovy DSL):
 
 ```groovy
 dependencies {
@@ -63,7 +63,7 @@ dependencies {
 }
 ```
 
-Đối với Gradle Kotlin DSL:
+For Gradle Kotlin DSL:
 
 ```kotlin
 dependencies {
@@ -71,39 +71,39 @@ dependencies {
 }
 ```
 
-Starter này kéo theo Spring AMQP/Spring Rabbit và các dependency cần thiết của RabbitMQ Java Client theo phiên bản Spring Boot quản lý. Ví dụ **không ghi phiên bản trực tiếp** vì giả định dự án đã dùng Spring Boot parent/BOM hoặc plugin cấu hình dependency management phù hợp. Nếu không dùng cơ chế quản lý phiên bản của Spring Boot, cần cấu hình phiên bản dependency rõ ràng, tương thích nhau.
+This starter pulls in Spring AMQP/Spring Rabbit and the required RabbitMQ Java Client dependencies according to the version managed by Spring Boot. The example **does not specify a version directly** because it assumes the project already uses the Spring Boot parent/BOM or an appropriate dependency management plugin. If you do not use Spring Boot's version management mechanism, you must explicitly configure compatible dependency versions.
 
-**Không nên thêm một phiên bản `amqp-client` riêng chỉ để dùng `RabbitTemplate`**: dự án có thể vô tình ghi đè dependency được Spring Boot quản lý, dẫn đến lệch API hoặc lỗi tương thích. Nếu cần truy cập Java Client trực tiếp ở một luồng công việc đặc biệt, hãy kiểm tra dependency tree trước; phần lớn dự án dùng starter đã có thư viện này trên classpath.
+**Do not add a separate `amqp-client` version just to use `RabbitTemplate`**: the project may accidentally override the dependency managed by Spring Boot, leading to API mismatches or compatibility errors. If you need direct access to the Java Client in a special workflow, check the dependency tree first; most projects using the starter already have this library on the classpath.
 
-## 4. Hai loại `ConnectionFactory` dễ nhầm lẫn
+## 4. Two Easily Confused `ConnectionFactory` Types
 
-Một trong những lỗi phổ biến nhất khi học cùng lúc Java Client và Spring AMQP là import nhầm `ConnectionFactory`.
+One of the most common mistakes when learning both the Java Client and Spring AMQP at the same time is importing the wrong `ConnectionFactory`.
 
 ```java
-// RabbitMQ Java Client: cấu hình kết nối ở tầng AMQP gốc.
+// RabbitMQ Java Client: configures connections at the native AMQP layer.
 com.rabbitmq.client.ConnectionFactory nativeFactory =
         new com.rabbitmq.client.ConnectionFactory();
 
-// Spring AMQP: abstraction cho kết nối, được dùng bởi RabbitTemplate,
-// RabbitAdmin và listener container.
+// Spring AMQP: connection abstraction, used by RabbitTemplate,
+// RabbitAdmin, and listener containers.
 org.springframework.amqp.rabbit.connection.ConnectionFactory springFactory;
 ```
 
-| Thuộc tính | Java Client `ConnectionFactory` | Spring AMQP `ConnectionFactory` |
+| Attribute | Java Client `ConnectionFactory` | Spring AMQP `ConnectionFactory` |
 | --- | --- | --- |
 | Package | `com.rabbitmq.client` | `org.springframework.amqp.rabbit.connection` |
-| Kiểu | Lớp cụ thể cấu hình và tạo native connection. | Interface; một implementation phổ biến là `CachingConnectionFactory`. |
-| Đối tượng được tạo/quản lý | `com.rabbitmq.client.Connection`, `Channel`. | Kết nối/kênh qua abstraction và vòng đời do Spring quản lý. |
-| Ai sử dụng? | Code dùng Java Client trực tiếp. | `RabbitTemplate`, listener container, `RabbitAdmin` và các thành phần Spring Rabbit. |
-| Có tự cache channel không? | Không tự biến mọi channel thành channel pool dùng chung an toàn. | `CachingConnectionFactory` có cơ chế cache channel và quản lý cách dùng channel cho Spring. |
+| Type | Concrete class that configures and creates native connections. | Interface; a common implementation is `CachingConnectionFactory`. |
+| Objects created/managed | `com.rabbitmq.client.Connection`, `Channel`. | Connections/channels via an abstraction with lifecycle managed by Spring. |
+| Who uses it? | Code using the Java Client directly. | `RabbitTemplate`, listener containers, `RabbitAdmin`, and Spring Rabbit components. |
+| Does it cache channels automatically? | Does not automatically turn every channel into a safely shared channel pool. | `CachingConnectionFactory` has a channel caching mechanism and manages channel usage for Spring. |
 
-Khi có starter và cấu hình thông thường, Spring Boot có thể tự tạo một `CachingConnectionFactory` (kiểu Spring) bằng các property `spring.rabbitmq.*`, rồi dùng bean đó để cung cấp `RabbitTemplate` và listener infrastructure. Bạn thường **không cần** tự gọi `new com.rabbitmq.client.ConnectionFactory()`.
+When the starter and standard configuration are present, Spring Boot can automatically create a `CachingConnectionFactory` (Spring type) using the `spring.rabbitmq.*` properties, and then use that bean to supply `RabbitTemplate` and the listener infrastructure. You usually **do not need** to call `new com.rabbitmq.client.ConnectionFactory()` yourself.
 
-Nếu ứng dụng cần nhiều vhost, nhiều broker hoặc chính sách connection khác nhau, có thể khai báo các bean Spring connection factory riêng và cấu hình từng template/listener container tương ứng. Khi tự tạo bean, cần hiểu điều kiện auto-configuration của Boot để tránh các bean trùng hoặc được chọn sai.
+If the application needs multiple vhosts, multiple brokers, or different connection policies, you can declare separate Spring connection factory beans and configure each corresponding template/listener container. When creating beans manually, you need to understand Boot's auto-configuration conditions to avoid duplicate beans or the wrong bean being selected.
 
-## 5. Cấu hình broker trong Spring Boot
+## 5. Broker Configuration in Spring Boot
 
-Tạo `src/main/resources/application.yml` cho dự án Spring Boot hiện có:
+Create `src/main/resources/application.yml` for an existing Spring Boot project:
 
 ```yaml
 spring:
@@ -115,17 +115,17 @@ spring:
     virtual-host: ${RABBITMQ_VHOST:/}
 ```
 
-Các biến `RABBITMQ_USERNAME` và `RABBITMQ_PASSWORD` cần được cấp qua môi trường chạy hoặc secret manager. Broker thường nhận kết nối AMQP không mã hóa trên port `5672`; khi bật TLS và broker cấu hình listener tương ứng, thường sử dụng `5671` cùng cấu hình SSL phù hợp. Port quản trị `15672` (nếu bật plugin management) **không phải port kết nối AMQP**.
+The `RABBITMQ_USERNAME` and `RABBITMQ_PASSWORD` variables must be supplied via the runtime environment or a secret manager. The broker normally accepts unencrypted AMQP connections on port `5672`; when TLS is enabled and the broker configures the corresponding listener, port `5671` is commonly used along with appropriate SSL settings. The management port `15672` (if the management plugin is enabled) **is not an AMQP connection port**.
 
-Các property trên giúp Boot cấu hình factory của Spring; Spring Rabbit dùng Java Client để mở kết nối tới broker. `localhost` chỉ phù hợp khi broker truy cập được từ **môi trường chạy ứng dụng**; trong Docker/Kubernetes phải dùng hostname/service DNS của broker. Đồng thời kiểm tra tài khoản có quyền trên đúng vhost, nhất là khi không dùng vhost `/`.
+These properties help Boot configure Spring's factory; Spring Rabbit uses the Java Client to open connections to the broker. `localhost` is only suitable when the broker is reachable from the **application's runtime environment**; in Docker/Kubernetes you must use the broker's hostname/DNS service. Also verify that the account has permissions on the right vhost, especially when not using the `/` vhost.
 
-Quá trình tạo bean Spring không luôn đồng nghĩa broker đã sẵn sàng. Kết nối thực tế có thể được mở khi template được dùng, listener bắt đầu hoạt động hoặc `RabbitAdmin` thực hiện khai báo. Vì thế một ứng dụng có thể khởi tạo được vài bean nhưng vẫn thất bại khi kết nối, xác thực hoặc khai báo topology.
+Creating Spring beans does not always mean the broker is ready. The actual connection may be opened when the template is used, when listeners start, or when `RabbitAdmin` performs declarations. Therefore, an application may initialize several beans yet still fail during connection, authentication, or topology declaration.
 
-## 6. Topology là gì và ai sở hữu nó?
+## 6. What Is Topology and Who Owns It?
 
-**Topology RabbitMQ** mô tả các exchange, queue, binding và các thuộc tính liên quan (durable, auto-delete, arguments, dead-letter, TTL, loại queue...). Những thực thể này được quản lý tại **broker**, không nằm trong `RabbitTemplate` hoặc `Channel` của một ứng dụng cụ thể.
+**RabbitMQ topology** describes exchanges, queues, bindings, and related properties (durable, auto-delete, arguments, dead-letter, TTL, queue type, etc.). These entities are managed on the **broker**, not inside `RabbitTemplate` or a specific application's `Channel`.
 
-Ví dụ chức năng xử lý đơn hàng:
+Order processing feature example:
 
 ```mermaid
 flowchart LR
@@ -134,11 +134,11 @@ flowchart LR
     Q --> L[Notification Service<br/>@RabbitListener]
 ```
 
-Trong ví dụ này, publisher gửi một thông điệp tới exchange `orders.events.x` với routing key `orders.created`. Broker dựa vào binding để chuyển bản sao thông điệp tới queue `orders.created.q`. Consumer đọc từ queue. **Publisher không cần biết cụ thể consumer nào đang nhận**.
+In this example, the publisher sends a message to the exchange `orders.events.x` with routing key `orders.created`. The broker uses the binding to forward a copy of the message to the queue `orders.created.q`. The consumer reads from the queue. **The publisher does not need to know which specific consumer is receiving**.
 
-### Khai báo topology bằng Spring bean
+### Declaring Topology with Spring Beans
 
-Trong cùng ứng dụng Spring Boot, tạo file `OrderTopologyConfig.java`:
+In the same Spring Boot application, create the file `OrderTopologyConfig.java`:
 
 ```java
 package example.orders;
@@ -177,16 +177,16 @@ public class OrderTopologyConfig {
 }
 ```
 
-Đoạn code trên tạo **các bean mô tả topology** trong ApplicationContext. Khi `RabbitAdmin`/`AmqpAdmin` được cấu hình và có kết nối phù hợp, Spring Rabbit có thể thực thi các lệnh khai báo AMQP tương ứng trên broker. Với cấu hình Spring Boot thông thường, cơ chế khai báo tự động thường được bật (`spring.rabbitmq.dynamic`); nếu quản lý topology hoàn toàn bên ngoài ứng dụng, phải điều chỉnh cơ chế khai báo/ownership phù hợp.
+The code above creates **beans describing the topology** in the `ApplicationContext`. When `RabbitAdmin`/`AmqpAdmin` is configured and has a suitable connection, Spring Rabbit can execute the corresponding AMQP declaration commands on the broker. With standard Spring Boot configuration, the automatic declaration mechanism is usually enabled (`spring.rabbitmq.dynamic`); if topology is managed completely outside the application, you must adjust declaration/ownership accordingly.
 
-Phân biệt hai thời điểm:
+Distinguish two points in time:
 
-1. **Khởi tạo context:** Spring biết các bean `TopicExchange`, `Queue` và `Binding`.
-2. **Khai báo với broker:** RabbitAdmin dùng connection/channel để gửi lệnh `exchangeDeclare`, `queueDeclare`, `queueBind`; có thể xảy ra khi connection được thiết lập và phụ thuộc vào cấu hình admin.
+1. **Context initialization:** Spring knows about the `TopicExchange`, `Queue`, and `Binding` beans.
+2. **Broker declaration:** `RabbitAdmin` uses a connection/channel to send `exchangeDeclare`, `queueDeclare`, and `queueBind` commands; this can happen when the connection is established and depends on the admin configuration.
 
-Việc thêm bean **không ép broker âm thầm sửa một queue đã có thuộc tính khác**. Nếu queue cùng tên tồn tại với `durable`, `x-queue-type` hoặc một số argument không tương thích, RabbitMQ có thể trả lỗi `PRECONDITION_FAILED` và đóng channel khai báo. Thay đổi kiểu queue classic/quorum cần một kế hoạch migration cụ thể; không đổi kiểu bằng cách sửa bean rồi kỳ vọng broker cập nhật tại chỗ.
+Adding a bean **does not force the broker to silently modify an existing queue with different properties**. If a queue with the same name already exists with incompatible `durable`, `x-queue-type`, or certain arguments, RabbitMQ may return a `PRECONDITION_FAILED` error and close the declaring channel. Changing between classic and quorum queue types requires a concrete migration plan; do not change the type by editing the bean and expecting the broker to update in place.
 
-## 7. Publisher và consumer với Spring AMQP
+## 7. Publisher and Consumer with Spring AMQP
 
 ### Publisher: `RabbitTemplate`
 
@@ -214,9 +214,9 @@ public class OrderPublisher {
 }
 ```
 
-`convertAndSend` nhận đối tượng Java, dùng `MessageConverter` để tạo AMQP message rồi gửi qua connection/channel được Spring Rabbit quản lý. Với payload `String` trong ví dụ, converter mặc định phù hợp để bắt đầu; khi gửi POJO/JSON cần thống nhất format, content type và `MessageConverter` giữa publisher/consumer.
+`convertAndSend` takes a Java object, uses a `MessageConverter` to create an AMQP message, and sends it over a connection/channel managed by Spring Rabbit. With a `String` payload in the example, the default converter is suitable to start with; when sending POJOs/JSON, you need to agree on the format, content type, and `MessageConverter` between publisher and consumer.
 
-**Không nhầm lẫn:** `convertAndSend()` thực thi mà không ném lỗi **không chứng minh consumer đã xử lý thành công**. Để biết broker có xác nhận publish, cần cấu hình publisher confirms và quan sát kết quả; để biết message không định tuyến được, cần quan tâm mandatory/returns hoặc các cơ chế phù hợp. Đảm bảo xử lý thành công ở consumer lại là một vòng xác nhận khác.
+**Do not confuse:** `convertAndSend()` executing without throwing an exception **does not prove the consumer processed the message successfully**. To know whether the broker confirmed the publish, you need to configure publisher confirms and observe the result; to know whether a message could not be routed, you need to handle mandatory/returns or appropriate mechanisms. Ensuring successful consumer processing is yet another confirmation loop.
 
 ### Consumer: `@RabbitListener`
 
@@ -232,108 +232,108 @@ public class OrderConsumer {
     @RabbitListener(queues = OrderTopologyConfig.QUEUE)
     public void onOrderCreated(String orderId) {
         System.out.println("Received order: " + orderId);
-        // Xử lý nghiệp vụ tại đây.
+        // Business processing here.
     }
 }
 ```
 
-Trong dự án Spring Boot có starter AMQP, auto-configuration cung cấp infrastructure cho listener và các cấu hình container thông thường. Có thể thêm `@EnableRabbit` trong cấu hình Spring nếu ứng dụng không bật sẵn cơ chế xử lý `@RabbitListener` hoặc cần cấu hình tường minh.
+In a Spring Boot project with the AMQP starter, auto-configuration provides the listener infrastructure and typical container settings. You can add `@EnableRabbit` in Spring configuration if the application does not have `@RabbitListener` processing enabled by default or requires explicit configuration.
 
-Ví dụ này yêu cầu package `example.orders` nằm trong vùng component scan của Spring Boot và broker/vhost đã sẵn sàng. Sau khi gọi `publishCreated("order-1001")` từ một luồng nghiệp vụ, listener có thể nhận `order-1001` nếu queue đã được khai báo và consumer đang chạy. Phương thức publisher trong ví dụ không được tự gọi ở startup, vì vậy cần chủ động gọi nó qua endpoint, service hoặc test integration để kiểm tra luồng cuối đến cuối.
+This example requires the `example.orders` package to be within Spring Boot's component scan and the broker/vhost to be ready. After calling `publishCreated("order-1001")` from a business flow, the listener can receive `order-1001` if the queue has been declared and the consumer is running. The publisher method in the example is not called automatically at startup, so you need to invoke it explicitly via an endpoint, service, or integration test to verify the end-to-end flow.
 
-### So sánh cùng một nghiệp vụ ở hai tầng API
+### Comparing the Same Operation Across Two API Layers
 
-| Việc cần làm | RabbitMQ Java Client thuần | Spring AMQP/Spring Rabbit |
+| Task | Pure RabbitMQ Java Client | Spring AMQP / Spring Rabbit |
 | --- | --- | --- |
-| Mở kết nối | `nativeFactory.newConnection()` | Spring `ConnectionFactory` và lifecycle do framework quản lý. |
-| Mở channel | `connection.createChannel()` | Template/container mượn/quản lý channel qua factory. |
-| Gửi thông điệp | `channel.basicPublish(exchange, key, props, body)` | `rabbitTemplate.convertAndSend(exchange, key, payload)` |
-| Đăng ký consumer | `channel.basicConsume(...)` và callback | `@RabbitListener` cùng listener container. |
-| Khai báo exchange | `channel.exchangeDeclare(...)` | `TopicExchange` bean và `RabbitAdmin`; hoặc gọi admin tường minh. |
-| Khai báo queue/binding | `queueDeclare(...)`, `queueBind(...)` | `Queue`/`Binding` bean và `RabbitAdmin`. |
-| Xác nhận consumer | `basicAck`/`basicNack` do code chủ động dùng khi manual ack | Container có `AcknowledgeMode`; có thể chọn auto, manual hoặc none theo nhu cầu. |
+| Open connection | `nativeFactory.newConnection()` | Spring `ConnectionFactory` with lifecycle managed by the framework. |
+| Open channel | `connection.createChannel()` | Template/container borrows/manages channels through the factory. |
+| Send message | `channel.basicPublish(exchange, key, props, body)` | `rabbitTemplate.convertAndSend(exchange, key, payload)` |
+| Register consumer | `channel.basicConsume(...)` and callback | `@RabbitListener` with listener container. |
+| Declare exchange | `channel.exchangeDeclare(...)` | `TopicExchange` bean and `RabbitAdmin`; or explicit admin call. |
+| Declare queue/binding | `queueDeclare(...)`, `queueBind(...)` | `Queue`/`Binding` beans and `RabbitAdmin`. |
+| Consumer acknowledgement | `basicAck`/`basicNack` explicitly called by code under manual ack | Container has `AcknowledgeMode`; choose auto, manual, or none as needed. |
 
-## 8. Ack, confirm, concurrency và retry nằm ở tầng nào?
+## 8. Which Layer Do Ack, Confirm, Concurrency, and Retry Belong To?
 
-Nhiều hành vi có liên quan nhau nhưng **không tương đương**:
+Several mechanisms are related but **not equivalent**:
 
-| Cơ chế | Ý nghĩa | Nơi cấu hình/chịu trách nhiệm |
+| Mechanism | Meaning | Where configured / responsible |
 | --- | --- | --- |
-| **Publisher confirm** | Broker xác nhận đã xử lý publish ở mức broker theo cơ chế confirms. | Java Client `confirmSelect`/confirm callbacks; Spring Rabbit qua `RabbitTemplate` và cấu hình confirms của connection factory. |
-| **Consumer acknowledgement** | Consumer xác nhận delivery đã được xử lý để broker có thể loại nó khỏi trạng thái unacked. | Java Client `basicAck`/`basicNack`; Spring listener container theo ack mode và kết quả callback. |
-| **Retry** | Quy tắc thử lại sau lỗi tạm thời. | Ứng dụng/Spring retry interceptor, cơ chế DLX/TTL/delayed exchange hoặc điều phối riêng; không tự phát sinh chỉ vì dùng starter. |
-| **Dead-letter** | Chuyển message bị reject, hết TTL hoặc các điều kiện được broker hỗ trợ sang đường xử lý khác. | Chủ yếu ở topology/policy RabbitMQ; Spring có thể khai báo arguments hoặc chọn chiến lược reject. |
-| **Prefetch/concurrency** | Giới hạn số delivery chưa ack và số consumer xử lý song song. | `basicQos`/consumer channel ở Java Client; listener container và property Spring Rabbit ở Spring. |
-| **Quorum queue** | Loại queue được RabbitMQ triển khai bằng cơ chế sao chép/đồng thuận phù hợp. | Khai báo queue arguments/policy trên broker, không phải một biến thể `RabbitTemplate`. |
+| **Publisher confirm** | Broker confirms it has handled the publish at the broker level per confirm semantics. | Java Client `confirmSelect`/confirm callbacks; Spring Rabbit via `RabbitTemplate` and connection factory confirms configuration. |
+| **Consumer acknowledgement** | Consumer confirms a delivery has been processed so the broker can remove it from unacked state. | Java Client `basicAck`/`basicNack`; Spring listener container according to ack mode and callback outcome. |
+| **Retry** | Rules for retrying after transient errors. | Application/Spring retry interceptor, DLX/TTL/delayed exchange, or custom orchestration; does not happen automatically just from using the starter. |
+| **Dead-letter** | Moves rejected, TTL-expired, or otherwise broker-supported messages to another processing path. | Primarily in RabbitMQ topology/policy; Spring can declare arguments or choose rejection strategies. |
+| **Prefetch/concurrency** | Limits unacked deliveries and the number of parallel processing consumers. | `basicQos`/consumer channel in Java Client; listener container and Spring Rabbit properties in Spring. |
+| **Quorum queue** | Queue type implemented by RabbitMQ using an appropriate replication/consensus mechanism. | Declared via queue arguments/policy on the broker, not a `RabbitTemplate` variant. |
 
-### Cảnh báo quan trọng: hai nghĩa của từ “auto ack”
+### Important Warning: Two Meanings of "Auto Ack"
 
-Trong RabbitMQ Java Client, `basicConsume(queue, true, ...)` nghĩa là **broker auto-ack**: delivery được broker coi như đã xử lý mà không chờ ứng dụng gửi ack. Ngược lại, `AcknowledgeMode.AUTO` của Spring listener container thường nghĩa là **container gửi ack sau khi listener trả về thành công**, và xử lý reject/nack khi listener lỗi theo cấu hình. Đừng hiểu `AUTO` của Spring là `autoAck=true` ở `basicConsume`.
+In the RabbitMQ Java Client, `basicConsume(queue, true, ...)` means **broker auto-ack**: deliveries are considered processed by the broker without waiting for the application to send an ack. Conversely, `AcknowledgeMode.AUTO` in a Spring listener container typically means **the container sends an ack after the listener returns normally**, and handles reject/nack when the listener throws according to configuration. Do not mistake Spring's `AUTO` for `autoAck=true` in `basicConsume`.
 
-`AcknowledgeMode.MANUAL` cho phép code listener chủ động gửi ack/nack, cần chú ý delivery tag và channel; `AcknowledgeMode.NONE` thường tương ứng với broker auto-ack. Khi handler lỗi, cơ chế retry/requeue/reject chịu ảnh hưởng của container, exception handler và broker; mặc định không đảm bảo đã có retry theo backoff hoặc DLQ. Một message lỗi cố định có thể bị giao lại liên tục nếu cấu hình requeue không phù hợp.
+`AcknowledgeMode.MANUAL` allows listener code to explicitly send ack/nack, requiring attention to delivery tags and channels; `AcknowledgeMode.NONE` typically corresponds to broker auto-ack. When a handler fails, retry/requeue/reject behavior depends on the container, exception handler, and broker; by default, backoff retry or a DLQ is not guaranteed. A permanently failing message can be redelivered repeatedly if requeue is not configured properly.
 
-### Thread safety của channel: Spring giúp gì?
+### Channel Thread Safety: What Does Spring Help With?
 
-Với Java Client thuần, **không nên chia sẻ một `Channel` để nhiều thread publish đồng thời**. `RabbitTemplate` được thiết kế để các luồng ứng dụng gọi publish thông qua cơ chế quản lý channel của Spring, và `CachingConnectionFactory` có thể tái sử dụng channel khi thích hợp. Điều đó **không biến một native `Channel` bất kỳ thành thread-safe**. Nếu truy cập `Channel` trực tiếp (ví dụ qua callback cấp thấp), vẫn phải tuân thủ quy tắc ownership, lifecycle và tránh publish đồng thời không kiểm soát.
+With the pure Java Client, **you should not share a single `Channel` across multiple threads publishing concurrently**. `RabbitTemplate` is designed so application threads can call publish through Spring's channel management, and `CachingConnectionFactory` can reuse channels when appropriate. That **does not make an arbitrary native `Channel` thread-safe**. If you access `Channel` directly (for example via a low-level callback), you must still follow ownership and lifecycle rules and avoid uncontrolled concurrent publishing.
 
-Consumer `@RabbitListener` được quản lý bởi listener container, bao gồm thread và channel tương ứng. Khi tăng `concurrency` hoặc `prefetch`, cần đo throughput, CPU và các phụ thuộc downstream; tăng số consumer không đồng nghĩa xử lý sẽ nhanh hơn nếu database hoặc API đã bão hòa.
+A `@RabbitListener` consumer is managed by a listener container, including its threads and channels. When increasing `concurrency` or `prefetch`, measure throughput, CPU, and downstream dependencies; adding more consumers does not mean faster processing if the database or API is already saturated.
 
-## 9. Quyền sở hữu topology trong hệ thống nhiều service
+## 9. Topology Ownership in a Multi-Service System
 
-Giả sử `Order Service` publish sự kiện còn `Notification Service` lắng nghe. Cả hai có thể có dependency Spring AMQP, nhưng **không nhất thiết cả hai đều có quyền khai báo hoặc chỉnh sửa cùng một queue**.
+Suppose `Order Service` publishes events and `Notification Service` listens. Both may have the Spring AMQP dependency, but **both do not necessarily have permission to declare or modify the same queue**.
 
-Các mô hình thường gặp:
+Common patterns:
 
-1. **Ứng dụng tự khai báo:** Bean topology và RabbitAdmin tạo exchange/queue/binding khi khởi động/kết nối. Phù hợp môi trường demo hoặc topology do chính service sở hữu, với quyền được cấp rõ ràng.
-2. **Topology do hạ tầng quản lý:** Queue, exchange, binding và policy được cấp trước bằng automation/Infrastructure as Code. Ứng dụng chỉ publish/consume theo contract; cần kiểm soát tính nhất quán tên, loại và quyền giữa môi trường.
-3. **Phân chia trách nhiệm:** Service phát sự kiện sở hữu exchange; service tiêu thụ quản lý queue và binding của mình, theo quy ước chung. Cách này hỗ trợ thêm consumer mới mà không buộc publisher biết chi tiết mỗi queue.
+1. **Application self-declaration:** Topology beans and `RabbitAdmin` create exchanges/queues/bindings at startup/connection time. Suitable for demo environments or topology owned by the service itself, with clearly granted permissions.
+2. **Infrastructure-managed topology:** Queues, exchanges, bindings, and policies are pre-provisioned via automation/Infrastructure as Code. Applications only publish/consume according to contract; name, type, and permission consistency across environments must be controlled.
+3. **Split responsibility:** The event-emitting service owns the exchange; consuming services manage their own queues and bindings under shared conventions. This supports adding new consumers without forcing the publisher to know the details of each queue.
 
-Một vhost chứa các tên exchange/queue có thể trùng giữa môi trường nếu dùng chung broker; vì vậy nên tổ chức vhost, quyền user và convention đặt tên rõ ràng. Khi dùng quorum queue, TTL, dead-letter hay giới hạn chiều dài queue, hãy đồng thuận nơi khai báo các thuộc tính đó trước khi triển khai. Sai khác giữa khai báo ứng dụng và cấu hình hiện tại của broker thường gây `PRECONDITION_FAILED`, không phải broker tự di chuyển hoặc nâng cấp dữ liệu.
+A vhost containing exchange/queue names can collide across environments if a broker is shared; therefore organize vhosts, user permissions, and naming conventions clearly. When using quorum queues, TTL, dead-lettering, or queue length limits, agree on where those properties are declared before deployment. Discrepancies between application declarations and current broker configuration usually cause `PRECONDITION_FAILED`, rather than the broker migrating or upgrading data automatically.
 
-## 10. Quy trình kiểm chứng từ đầu đến cuối
+## 10. End-to-End Verification Procedure
 
-Với một ứng dụng Spring Boot đã có starter, cấu hình broker và các lớp Java bên trên, thực hiện theo thứ tự:
+With a Spring Boot application that already has the starter, broker configuration, and the Java classes above, proceed in order:
 
-1. Khởi động RabbitMQ broker, kiểm tra listener AMQP, credentials và vhost; cấp quyền thích hợp cho tài khoản ứng dụng.
-2. Chạy Spring Boot; kiểm tra log của connection factory, RabbitAdmin và listener container. Xác minh exchange `orders.events.x`, queue `orders.created.q` và binding `orders.created` tồn tại trên broker.
-3. Gọi `orderPublisher.publishCreated("order-1001")` từ một endpoint/test/command của ứng dụng. Xác nhận không có exception ở phía publisher, sau đó quan sát queue và listener.
-4. Kiểm tra log `Received order: order-1001`. Nếu consumer đang chạy, message có thể được xử lý rất nhanh nên queue không giữ message ở trạng thái ready lâu.
-5. Dừng consumer, gửi thêm một message và kiểm tra message chờ trong queue; khởi động lại consumer và quan sát message được nhận. Với queue durable cùng dữ liệu persistent thích hợp, việc tồn tại qua broker restart còn tùy điều kiện đảm bảo lưu trữ/durability của message.
-6. Chủ động thử một tình huống lỗi ở listener tại môi trường phát triển và quan sát trạng thái redelivery/unacked theo cấu hình. Không mặc định đó là một dead-letter workflow đã được thiết kế.
+1. Start the RabbitMQ broker, check the AMQP listener, credentials, and vhost; grant appropriate permissions to the application account.
+2. Run Spring Boot; check logs from the connection factory, `RabbitAdmin`, and listener container. Verify that exchange `orders.events.x`, queue `orders.created.q`, and binding `orders.created` exist on the broker.
+3. Call `orderPublisher.publishCreated("order-1001")` from an application endpoint/test/command. Confirm there is no exception on the publisher side, then observe the queue and listener.
+4. Check for the log `Received order: order-1001`. If the consumer is running, the message may be processed very quickly so the queue does not hold it in `ready` state for long.
+5. Stop the consumer, send another message, and verify the message is waiting in the queue; restart the consumer and observe the message being received. With a durable queue and properly persistent messages, survival across a broker restart also depends on the conditions ensuring message storage/durability.
+6. Intentionally test an error scenario in the listener in a development environment and observe redelivery/unacked state according to configuration. Do not assume that this already constitutes a designed dead-letter workflow.
 
-Nếu gặp lỗi, xác định tầng phát sinh thay vì chỉ kiểm tra dependency:
+If an error occurs, identify the layer where it originated instead of only checking dependencies:
 
-| Triệu chứng | Tầng nghi vấn | Hướng kiểm tra |
+| Symptom | Suspected layer | What to check |
 | --- | --- | --- |
-| `RabbitTemplate`/`@RabbitListener` bean không hoạt động | Spring Boot / Spring AMQP | Starter, component scan, auto-configuration, `@EnableRabbit` khi cần. |
-| `Connection refused`, authentication failure | Java Client ↔ broker | Host/port, network, credential, vhost, TLS, quyền truy cập. |
-| `PRECONDITION_FAILED` khi declare | Topology trên broker | Kiểu queue, durable, auto-delete, arguments, quyền và định nghĩa cũ. |
-| Publish không lỗi nhưng queue rỗng | Routing/exchange/binding | Exchange, routing key, bindings, message bị unroutable, listener đã tiêu thụ nhanh. |
-| Listener nhận rồi xử lý lại message | Ack/requeue/reconnect | Ack mode, exception, redelivery, idempotency và chính sách retry. |
-| Queue `unacked` tăng, throughput giảm | Consumer/concurrency | Prefetch, thread/container, thời gian xử lý, database/API downstream. |
+| `RabbitTemplate`/`@RabbitListener` beans not working | Spring Boot / Spring AMQP | Starter, component scan, auto-configuration, `@EnableRabbit` when needed. |
+| `Connection refused`, authentication failure | Java Client ↔ broker | Host/port, network, credentials, vhost, TLS, access permissions. |
+| `PRECONDITION_FAILED` during declare | Topology on broker | Queue type, durable, auto-delete, arguments, permissions, and existing definition. |
+| Publish succeeds without error but queue is empty | Routing/exchange/binding | Exchange, routing key, bindings, unroutable message, or listener consumed it quickly. |
+| Listener receives and reprocesses message | Ack/requeue/reconnect | Ack mode, exceptions, redelivery, idempotency, and retry policy. |
+| Queue `unacked` grows, throughput drops | Consumer/concurrency | Prefetch, threads/container, processing time, downstream database/API. |
 
-Một số nguyên tắc khi đưa vào production: không đưa password vào Git/log; cân nhắc TLS và hostname verification; phân quyền user/vhost tối thiểu; theo dõi publish confirms, returns, `ready`/`unacked`, connection/channel, latency xử lý và broker resource alarms. Lựa chọn Java Client trực tiếp hay Spring AMQP không thay thế cho yêu cầu thiết kế **idempotency, retry, dead-letter và quan sát vận hành**.
+Some principles when moving to production: do not put passwords in Git/logs; consider TLS and hostname verification; grant least-privilege user/vhost permissions; monitor publish confirms, returns, `ready`/`unacked`, connections/channels, processing latency, and broker resource alarms. Choosing direct Java Client or Spring AMQP does not replace the design requirements for **idempotency, retry, dead-lettering, and operational observability**.
 
-## 11. Khi nào chọn Spring AMQP và khi nào dùng Java Client trực tiếp?
+## 11. When to Choose Spring AMQP vs. Direct Java Client?
 
-| Bối cảnh | Lựa chọn thường phù hợp | Lý do |
+| Context | Usually suitable choice | Reason |
 | --- | --- | --- |
-| REST/service nền Spring Boot cần gửi sự kiện và nhận queue | Spring AMQP/Spring Rabbit qua starter | Tích hợp DI, cấu hình, lifecycle, listener và converter nhất quán. |
-| Cần khai báo exchange/queue/binding bằng Java config | Spring AMQP với `Queue`, `Exchange`, `Binding`, `RabbitAdmin` | Mô tả topology rõ trong Spring context và tận dụng cơ chế quản lý. |
-| Ứng dụng Java thuần không dùng Spring | RabbitMQ Java Client | Không cần container Spring; điều khiển connection/channel trực tiếp. |
-| Cần sử dụng API AMQP rất thấp hoặc một khả năng chưa được wrapper hỗ trợ | Java Client trực tiếp trong phạm vi được quản lý cẩn thận | Truy cập API gốc, đồng thời tự chịu trách nhiệm thread safety, lifecycle và error handling. |
-| Ứng dụng Spring vừa cần phần lớn thao tác thường gặp vừa có một tác vụ đặc biệt | Spring Rabbit làm tầng chính; callback/native API khi thực sự cần | Giữ kiến trúc thống nhất nhưng vẫn có đường xuống thấp hơn có kiểm soát. |
+| Spring Boot-based REST/service needing to emit events and consume queues | Spring AMQP/Spring Rabbit via starter | Consistent DI, configuration, lifecycle, listeners, and converters. |
+| Need to declare exchanges/queues/bindings via Java config | Spring AMQP with `Queue`, `Exchange`, `Binding`, `RabbitAdmin` | Clear topology description in Spring context and leverages management mechanisms. |
+| Pure Java application without Spring | RabbitMQ Java Client | No Spring container needed; direct connection/channel control. |
+| Need very low-level AMQP APIs or a capability not supported by wrappers | Direct Java Client within a carefully managed scope | Access to native API while taking direct responsibility for thread safety, lifecycle, and error handling. |
+| Spring app needing mostly standard operations plus one special task | Spring Rabbit as main layer; callback/native API only when genuinely needed | Keeps architecture unified while offering a controlled path down to lower layers. |
 
-Lưu ý phạm vi: RabbitMQ **Streams** sử dụng mô hình/API riêng khi làm việc với stream protocol và các thư viện tương ứng. Không được mặc định mọi trường hợp dùng “RabbitMQ” đều gửi qua API `Channel` của AMQP 0-9-1.
+Scope note: RabbitMQ **Streams** use a separate model/API when working with the stream protocol and corresponding libraries. Do not assume every "RabbitMQ" use case sends over the AMQP 0-9-1 `Channel` API.
 
-## 12. Câu hỏi tự kiểm tra
+## 12. Self-Check Questions
 
-1. Khi ứng dụng gọi `RabbitTemplate.convertAndSend()`, thành phần nào thực sự gửi frame AMQP tới broker? Spring Boot có trực tiếp xử lý routing không?
-2. `com.rabbitmq.client.ConnectionFactory` khác `org.springframework.amqp.rabbit.connection.ConnectionFactory` ở điểm nào? `CachingConnectionFactory` thuộc tầng nào?
-3. Vì sao tạo một `@Bean Queue` không nhất thiết đã tạo queue tương ứng trên RabbitMQ ngay tại thời điểm khởi tạo bean?
-4. Khi `@RabbitListener` dùng chế độ `AUTO`, nó khác gì `basicConsume(..., autoAck=true, ...)` của Java Client?
-5. Publisher confirm có chứng minh consumer đã lưu đơn hàng vào database không? Nếu không, cần thêm cơ chế nào?
-6. Tại sao đổi `QueueBuilder.durable(...).build()` sang cấu hình quorum queue có thể thất bại nếu queue cùng tên đã tồn tại?
-7. Với hệ thống gồm nhiều microservice, ai nên sở hữu việc tạo exchange, queue và binding? Hãy nêu một phương án phù hợp với quyền truy cập và vòng đời triển khai.
+1. When the application calls `RabbitTemplate.convertAndSend()`, which component actually sends the AMQP frame to the broker? Does Spring Boot handle routing directly?
+2. How does `com.rabbitmq.client.ConnectionFactory` differ from `org.springframework.amqp.rabbit.connection.ConnectionFactory`? Which layer does `CachingConnectionFactory` belong to?
+3. Why does creating a `@Bean Queue` not necessarily create the corresponding queue on RabbitMQ at the moment the bean is instantiated?
+4. When `@RabbitListener` uses `AUTO` mode, how does it differ from `basicConsume(..., autoAck=true, ...)` in the Java Client?
+5. Does a publisher confirm prove that the consumer has saved the order to the database? If not, what additional mechanisms are needed?
+6. Why might changing `QueueBuilder.durable(...).build()` to a quorum queue configuration fail if a queue with the same name already exists?
+7. In a system with multiple microservices, who should own creating exchanges, queues, and bindings? Give an approach aligned with access permissions and deployment lifecycle.
 
-**Tiêu chí hoàn thành:** giải thích chính xác mối quan hệ **Spring Boot → Spring AMQP/Spring Rabbit → RabbitMQ Java Client → RabbitMQ broker**, hiểu nơi topology được khai báo và thực thi, cấu hình starter và một luồng publish/consume đơn giản, đồng thời phân biệt được consumer acknowledgement, publisher confirm và khả năng định tuyến. Đây là nền tảng để triển khai các bài thực hành RabbitMQ nâng cao theo đúng tầng trách nhiệm.
+**Completion criteria:** accurately explain the relationship **Spring Boot → Spring AMQP/Spring Rabbit → RabbitMQ Java Client → RabbitMQ broker**, understand where topology is declared and executed, configure the starter and a simple publish/consume flow, and distinguish consumer acknowledgement, publisher confirm, and routing behavior. This forms the foundation for implementing advanced RabbitMQ labs at the proper responsibility layers.

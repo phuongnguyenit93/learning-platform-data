@@ -1,22 +1,22 @@
-# Trách nhiệm của broker, controller và client
+# Responsibilities of the broker, controller, and client
 
-Một Kafka cluster gồm các tiến trình broker, một quorum controller theo kiến trúc KRaft và các ứng dụng client. Ba thành phần phối hợp để lưu trữ sự kiện, quản lý metadata và cung cấp giao diện gửi/đọc dữ liệu. Hiểu ranh giới trách nhiệm giúp xác định đúng nơi cần kiểm tra khi producer gửi lỗi, consumer mất partition hoặc cluster không ổn định.
+A Kafka cluster consists of broker processes, a controller quorum under the KRaft architecture, and client applications. These three components work together to store events, manage metadata, and provide interfaces for sending and reading data. Understanding responsibility boundaries helps identify the right place to inspect when a producer fails to send, a consumer loses partitions, or the cluster becomes unstable.
 
-Có thể hình dung Kafka thành hai mặt phẳng hoạt động:
+Kafka can be envisioned as two operating planes:
 
-- **Data plane:** broker nhận, lưu, sao chép và phục vụ các bản ghi trong topic partition.
-- **Control plane:** controller quản lý metadata của cluster, trạng thái broker, replica và lãnh đạo partition.
-- **Client:** ứng dụng producer, consumer hoặc AdminClient sử dụng metadata để gửi yêu cầu trực tiếp đến broker phù hợp.
+- **Data plane:** brokers receive, store, replicate, and serve records in topic partitions.
+- **Control plane:** controllers manage cluster metadata, broker status, replicas, and partition leadership.
+- **Client:** producer, consumer, or AdminClient applications use metadata to send requests directly to the appropriate broker.
 
-Trong Kafka hiện đại dùng KRaft, controller quorum quản lý metadata ngay trong Kafka bằng cơ chế consensus dựa trên Raft. ZooKeeper không còn là thành phần điều phối bắt buộc của kiến trúc này.
+In modern Kafka using KRaft, the controller quorum manages metadata directly inside Kafka through a Raft-based consensus mechanism. ZooKeeper is no longer a required coordination component of this architecture.
 
-## 1. Nhìn tổng thể kiến trúc
+## 1. Architectural overview
 
-Một cluster thường có nhiều broker để lưu trữ partition và có một quorum controller để duy trì metadata. Ứng dụng kết nối đến cluster thông qua Kafka client library.
+A cluster typically has multiple brokers to store partitions and a controller quorum to maintain metadata. Applications connect to the cluster through the Kafka client library.
 
 ```mermaid
 flowchart TB
-    subgraph Apps["Ứng dụng"]
+    subgraph Apps["Applications"]
         P["Producer"]
         C["Consumer"]
         A["AdminClient"]
@@ -34,129 +34,129 @@ flowchart TB
         K3["Controller follower"]
     end
 
-    P -->|"Produce đến leader"| B1
-    C -->|"Fetch từ broker sở hữu partition"| B2
+    P -->|"Produce to leader"| B1
+    C -->|"Fetch from broker owning partition"| B2
     A -->|"Admin requests"| B3
     B1 <-->|"Replica fetch / replication"| B2
     B2 <-->|"Replica fetch / replication"| B3
     K1 <-->|"Replicate metadata log"| K2
     K1 <-->|"Replicate metadata log"| K3
-    K1 -.->|"Metadata và thay đổi trạng thái"| B1
-    K1 -.->|"Metadata và thay đổi trạng thái"| B2
-    K1 -.->|"Metadata và thay đổi trạng thái"| B3
+    K1 -.->|"Metadata and state changes"| B1
+    K1 -.->|"Metadata and state changes"| B2
+    K1 -.->|"Metadata and state changes"| B3
 ```
 
-Sơ đồ mang tính khái niệm: một broker có thể đồng thời là leader của partition này và follower của partition khác. Controller leader điều phối metadata; controller không đứng giữa để chuyển tiếp từng bản ghi producer gửi hoặc consumer đọc.
+The diagram is conceptual: a broker can simultaneously be the leader of one partition and a follower of another. The controller leader coordinates metadata; the controller does not sit in the middle to forward every record sent by a producer or read by a consumer.
 
-## 2. Broker: lưu trữ và phục vụ dữ liệu
+## 2. Broker: storing and serving data
 
-Broker là một Kafka server tham gia cluster. Mỗi broker có định danh node riêng, lưu dữ liệu partition được phân công và phục vụ các request từ client hoặc broker khác.
+A broker is a Kafka server participating in the cluster. Each broker has a unique node identifier, stores assigned partition data, and serves requests from clients or other brokers.
 
-### 2.1. Quản lý partition và log
+### 2.1. Managing partitions and logs
 
-Topic được chia thành các partition. Một partition là log chỉ ghi nối tiếp, trong đó mỗi bản ghi có offset theo thứ tự trong partition đó. Broker có thể lưu nhiều partition của nhiều topic trên ổ đĩa.
+A topic is divided into partitions. A partition is an append-only log in which each record has a sequential offset within that partition. A broker can store multiple partitions from multiple topics on disk.
 
-Với mỗi partition replica:
+For each partition replica:
 
-- **Leader replica** nhận các request ghi từ producer và thường phục vụ các request đọc.
-- **Follower replica** lấy dữ liệu từ leader để duy trì bản sao.
-- **ISR (In-Sync Replicas)** là tập replica đang theo kịp leader theo tiêu chí Kafka sử dụng tại thời điểm đó.
+- **Leader replica** receives write requests from producers and typically serves read requests.
+- **Follower replica** fetches data from the leader to maintain a copy.
+- **ISR (In-Sync Replicas)** is the set of replicas keeping up with the leader according to the criteria Kafka uses at that time.
 
-Ví dụ, topic `orders` có partition 0 với replication factor bằng 3. Ba replica có thể nằm trên ba broker khác nhau. Nếu broker 1 giữ leader, producer gửi bản ghi của partition 0 đến broker 1; các follower trên broker khác sao chép dữ liệu từ leader.
+For example, topic `orders` has partition 0 with a replication factor of 3. The three replicas may reside on three different brokers. If broker 1 holds the leader, producers send records for partition 0 to broker 1; followers on the other brokers replicate data from the leader.
 
-Broker leader gán offset cho bản ghi trong partition. Offset không phải số thứ tự toàn topic và không được dùng để so sánh thứ tự giữa hai partition khác nhau.
+The broker leader assigns offsets to records in the partition. An offset is not a topic-wide sequence number and must not be used to compare order between two different partitions.
 
-### 2.2. Nhận ghi và phục vụ đọc
+### 2.2. Receiving writes and serving reads
 
-Khi nhận Produce request, broker leader kiểm tra request, append bản ghi vào log và xử lý yêu cầu xác nhận theo cấu hình producer cùng trạng thái replication. Với `acks=all`, phản hồi được gửi sau khi các điều kiện xác nhận theo ISR và `min.insync.replicas` được đáp ứng. Cấu hình này giúp kiểm soát độ bền dữ liệu nhưng có thể làm request thất bại khi số ISR thấp hơn ngưỡng yêu cầu.
+When receiving a Produce request, the broker leader validates the request, appends the records to the log, and processes the acknowledgment requirement according to producer configuration and replication state. With `acks=all`, the response is sent after acknowledgment conditions based on ISR and `min.insync.replicas` are met. This configuration helps control data durability but can cause requests to fail when the ISR count drops below the required threshold.
 
-Khi nhận Fetch request, broker phục vụ dữ liệu từ partition mà client cần đọc. Consumer thường fetch từ broker đang là leader của partition; tùy phiên bản và cấu hình, Kafka cũng hỗ trợ các cơ chế đọc từ replica phù hợp.
+When receiving a Fetch request, the broker serves data from the partition the client needs to read. Consumers typically fetch from the broker that is the partition leader; depending on the version and configuration, Kafka also supports mechanisms to read from an eligible replica.
 
-Broker còn chịu trách nhiệm:
+A broker is also responsible for:
 
-- Ghi và đọc các segment log, index và metadata cục bộ của partition.
-- Áp dụng retention hoặc log compaction theo cấu hình topic.
-- Theo dõi replica và trao đổi dữ liệu replication với broker khác.
-- Áp dụng xác thực, phân quyền, quota và giới hạn request theo cấu hình.
-- Thực hiện một số vai trò điều phối gắn với partition, chẳng hạn group coordinator hoặc transaction coordinator.
+- Writing and reading log segments, indexes, and local partition metadata.
+- Applying retention or log compaction according to topic configuration.
+- Tracking replicas and exchanging replication data with other brokers.
+- Enforcing authentication, authorization, quotas, and request limits as configured.
+- Performing certain partition-bound coordination roles, such as group coordinator or transaction coordinator.
 
-### 2.3. Broker leader không phải controller
+### 2.3. A broker leader is not the controller
 
-Hai khái niệm leader này có phạm vi khác nhau:
+These two leader concepts have different scopes:
 
-| Khái niệm | Phạm vi | Trách nhiệm |
+| Concept | Scope | Responsibility |
 |---|---|---|
-| Controller leader | Toàn cluster metadata quorum | Điều phối metadata, broker và trạng thái partition |
-| Partition leader | Một partition cụ thể | Nhận ghi và phục vụ dữ liệu cho partition đó |
+| Controller leader | Entire cluster metadata quorum | Coordinates metadata, brokers, and partition state |
+| Partition leader | A specific partition | Receives writes and serves data for that partition |
 
-Một cluster có một controller leader tại một thời điểm trong quorum KRaft, nhưng có nhiều partition leader cùng lúc. Partition leader có thể nằm trên các broker khác nhau để phân tán tải.
+A cluster has one controller leader at a time in the KRaft quorum, but has many partition leaders simultaneously. Partition leaders can reside on different brokers to distribute load.
 
-Khi một broker gặp sự cố, controller xử lý thay đổi metadata và quá trình chọn leader mới theo trạng thái replica. Broker được chọn làm partition leader sau đó tiếp tục phục vụ request dữ liệu. Controller không tự trở thành nơi lưu trữ hoặc xử lý toàn bộ dữ liệu của partition.
+When a broker fails, the controller handles metadata changes and the process of electing a new leader based on replica state. The broker elected as partition leader then continues serving data requests. The controller itself does not become the storage or processing place for all partition data.
 
-## 3. Controller: quản lý metadata và trạng thái cluster
+## 3. Controller: managing metadata and cluster state
 
-Controller đảm nhiệm control plane. Trong kiến trúc KRaft, các node có vai trò controller tạo thành một quorum và duy trì metadata log bằng cơ chế Raft.
+The controller handles the control plane. In the KRaft architecture, nodes with the controller role form a quorum and maintain the metadata log using the Raft mechanism.
 
-### 3.1. Metadata gồm những gì?
+### 3.1. What does metadata include?
 
-Metadata mô tả cấu trúc và trạng thái của cluster, ví dụ:
+Metadata describes the structure and state of the cluster, for example:
 
-- Broker nào đang tham gia cluster và thông tin định danh của chúng.
-- Topic nào tồn tại và topic có những partition nào.
-- Replica của từng partition được đặt trên broker nào.
-- Broker nào hiện là leader của mỗi partition và replica nào thuộc ISR.
-- Cấu hình topic, cấu hình cluster và các metadata quản trị liên quan.
+- Which brokers are participating in the cluster and their identifying information.
+- Which topics exist and which partitions each topic has.
+- Which broker each partition's replicas are placed on.
+- Which broker is currently the leader of each partition and which replicas belong to the ISR.
+- Topic configurations, cluster configurations, and related administrative metadata.
 
-Metadata khác với dữ liệu sự kiện. Một bản ghi `OrderCreated` thuộc log của partition trên broker; thông tin partition 0 thuộc topic `orders` và replica của nó nằm trên broker nào là metadata do controller quản lý.
+Metadata is distinct from event data. An `OrderCreated` record belongs to a partition's log on a broker; the information that partition 0 belongs to topic `orders` and which brokers hold its replicas is metadata managed by the controller.
 
 ### 3.2. KRaft controller quorum
 
-Trong KRaft, các controller duy trì một bản ghi metadata có thứ tự. Một controller được bầu làm leader của quorum; các controller còn lại theo dõi và sao chép metadata log. Thay đổi metadata được ghi nhận theo cơ chế quorum trước khi được xem là đã cam kết.
+In KRaft, controllers maintain an ordered metadata log. One controller is elected as the quorum leader; the remaining controllers follow and replicate the metadata log. Metadata changes are recorded via the quorum mechanism before being considered committed.
 
-Quorum cần đa số node để tiếp tục chấp nhận thay đổi metadata. Ví dụ:
+The quorum requires a majority of nodes to continue accepting metadata changes. For example:
 
-| Số controller voter | Số phiếu tối thiểu để có đa số | Số node có thể mất mà vẫn còn đa số |
+| Number of controller voters | Minimum votes for majority | Number of nodes that can be lost while retaining majority |
 |---:|---:|---:|
 | 1 | 1 | 0 |
 | 3 | 2 | 1 |
 | 5 | 3 | 2 |
 
-Bảng trên giả định các voter hoạt động độc lập và không có vấn đề mạng phân vùng phức tạp. Mất đa số controller có thể làm cluster không thể cam kết thay đổi metadata mới, dù các broker vẫn đang chạy và một phần dữ liệu đã lưu vẫn có thể được phục vụ. Khả năng phục vụ cụ thể còn phụ thuộc trạng thái cluster, broker, partition và request.
+The table above assumes voters operate independently without complex network partition issues. Losing a controller majority can prevent the cluster from committing new metadata changes, even if brokers are still running and some already-stored data can still be served. Exact serving capability depends on the state of the cluster, brokers, partitions, and requests.
 
-Số controller voter không phải replication factor của topic. Controller quorum bảo vệ metadata; replication factor bảo vệ các bản sao dữ liệu của từng partition. Hai cơ chế có mục tiêu và cách vận hành riêng.
+The number of controller voters is not the topic replication factor. The controller quorum protects metadata; the replication factor protects the data copies of each partition. The two mechanisms have separate goals and modes of operation.
 
-### 3.3. Các công việc chính của controller
+### 3.3. Main tasks of the controller
 
-Controller phối hợp những thay đổi ở cấp cluster, bao gồm:
+The controller coordinates cluster-level changes, including:
 
-1. Tiếp nhận và quản lý thông tin đăng ký, trạng thái của broker.
-2. Quản lý metadata topic, partition, replica assignment và cấu hình.
-3. Theo dõi trạng thái partition, cập nhật leader và ISR theo thông tin broker báo về.
-4. Điều phối chuyển đổi partition leader khi broker dừng, phục hồi hoặc cần reassignment.
-5. Phân phối thay đổi metadata để broker và client có thể cập nhật cách định tuyến request.
+1. Receiving and managing broker registration information and status.
+2. Managing topic, partition, replica assignment, and configuration metadata.
+3. Monitoring partition state, updating leaders and ISR based on broker reports.
+4. Coordinating partition leader transitions when a broker stops, recovers, or requires reassignment.
+5. Propagating metadata changes so brokers and clients can update how they route requests.
 
-Khi một broker mất kết nối, controller phát hiện trạng thái broker thay đổi theo cơ chế heartbeat và timeout của cluster. Tùy replica còn sẵn sàng và chính sách cấu hình, controller điều phối leader election hoặc cập nhật trạng thái partition. Broker mới làm leader sẽ tiếp tục nhận ghi cho partition sau khi metadata được cập nhật.
+When a broker disconnects, the controller detects the broker state change via the cluster's heartbeat and timeout mechanisms. Depending on available replicas and configuration policies, the controller coordinates leader election or updates partition state. The new broker acting as leader will continue accepting writes for the partition after metadata is updated.
 
-Controller không đọc từng sự kiện để quyết định nghiệp vụ, không chạy logic xử lý đơn hàng và không làm thay consumer.
+The controller does not read individual events to make business decisions, does not run order-processing logic, and does not replace consumers.
 
-## 4. Client: ứng dụng sử dụng Kafka
+## 4. Client: applications using Kafka
 
-Client là thành phần nằm ngoài Kafka server, thường dùng Kafka client library để giao tiếp với cluster. Ba nhóm phổ biến là producer, consumer và AdminClient.
+A client is a component outside the Kafka server, typically using the Kafka client library to communicate with the cluster. The three common groups are producer, consumer, and AdminClient.
 
 ### 4.1. Producer client
 
-Producer chịu trách nhiệm chuyển dữ liệu ứng dụng thành Kafka record và gửi đến topic. Các việc chính gồm:
+The producer is responsible for converting application data into Kafka records and sending them to a topic. Key tasks include:
 
-- Serialize key và value thành byte.
-- Chọn partition theo partitioner, key hoặc chỉ định của ứng dụng.
-- Gom bản ghi thành batch và có thể nén trước khi gửi.
-- Kết nối đến broker leader của partition đích.
-- Xử lý retry, timeout, metadata refresh và phản hồi lỗi.
-- Quản lý idempotence hoặc transaction nếu ứng dụng bật các cơ chế tương ứng.
+- Serializing keys and values into bytes.
+- Selecting a partition based on the partitioner, key, or explicit application specification.
+- Grouping records into batches and optionally compressing them before sending.
+- Connecting to the broker leader of the target partition.
+- Handling retries, timeouts, metadata refreshes, and error responses.
+- Managing idempotence or transactions if the application enables those mechanisms.
 
-Producer không gửi mọi record đến controller để controller chọn broker. Client lấy metadata của topic, xác định partition đích rồi gửi request trực tiếp đến broker đang là leader của partition đó.
+The producer does not send every record to the controller so the controller can pick a broker. The client fetches topic metadata, determines the target partition, and sends the request directly to the broker that is the leader of that partition.
 
-Ví dụ Java producer:
+Java producer example:
 
 ```java
 Properties props = new Properties();
@@ -187,22 +187,22 @@ try (KafkaProducer<String, String> producer =
 }
 ```
 
-Đoạn mã minh họa cách producer gửi record có key đến topic và nhận metadata kết quả. Trong ứng dụng thực tế, cần quản lý lỗi, timeout, callback và vòng đời producer phù hợp với framework đang dùng.
+The snippet illustrates how a producer sends a keyed record to a topic and receives the resulting metadata. In a real application, error handling, timeouts, callbacks, and producer lifecycle must be managed appropriately for the framework in use.
 
 ### 4.2. Consumer client
 
-Consumer đọc bản ghi từ partition và chuyển dữ liệu thành đối tượng ứng dụng. Consumer chịu trách nhiệm:
+The consumer reads records from partitions and converts the data into application objects. The consumer is responsible for:
 
-- Lấy metadata và gửi Fetch request đến broker phù hợp.
-- Gọi `poll()` để nhận record.
-- Deserialize key và value.
-- Theo dõi vị trí đọc hiện tại và commit offset theo chính sách.
-- Tham gia consumer group, gửi heartbeat và xử lý rebalance.
-- Thực hiện logic nghiệp vụ của ứng dụng.
+- Fetching metadata and sending Fetch requests to the appropriate broker.
+- Calling `poll()` to receive records.
+- Deserializing keys and values.
+- Tracking the current read position and committing offsets according to policy.
+- Joining a consumer group, sending heartbeats, and handling rebalances.
+- Executing the application's business logic.
 
-Trong consumer group, partition được phân phối cho các consumer thành viên theo assignment protocol. Consumer xử lý dữ liệu của partition được giao và commit offset vào Kafka khi phù hợp. Group coordinator chạy trên một broker quản lý trạng thái thành viên và offset của group; đây là vai trò ở cấp broker, không phải controller leader của KRaft.
+In a consumer group, partitions are distributed among member consumers according to the assignment protocol. A consumer processes data for its assigned partitions and commits offsets to Kafka when appropriate. The group coordinator running on a broker manages group membership and offsets; this is a broker-level role, not the KRaft controller leader.
 
-Ví dụ Java consumer rút gọn:
+Condensed Java consumer example:
 
 ```java
 Properties props = new Properties();
@@ -232,53 +232,53 @@ try (KafkaConsumer<String, String> consumer =
 }
 ```
 
-Đây là ví dụ minh họa luồng đọc và commit đồng bộ. Nếu `processOrder()` thất bại, ứng dụng cần xác định rõ cách xử lý lỗi trước khi commit. Trong production, cần cân nhắc retry, dead-letter topic, idempotency và thời gian xử lý giữa các lần poll.
+This is an example illustrating a synchronous read-and-commit flow. If `processOrder()` fails, the application needs to clearly define how to handle the error before committing. In production, retries, dead-letter topics, idempotency, and processing time between polls must be considered.
 
 ### 4.3. AdminClient
 
-AdminClient thực hiện thao tác quản trị thông qua Kafka protocol, ví dụ:
+AdminClient performs administrative operations through the Kafka protocol, for example:
 
-- Tạo, xóa hoặc mô tả topic.
-- Đọc cấu hình topic và cluster.
-- Kiểm tra consumer group và offset.
-- Yêu cầu thay đổi partition hoặc replica assignment khi được hỗ trợ.
-- Thực hiện các thao tác quản trị khác theo phiên bản broker và quyền được cấp.
+- Creating, deleting, or describing topics.
+- Reading topic and cluster configurations.
+- Inspecting consumer groups and offsets.
+- Requesting partition or replica assignment changes when supported.
+- Performing other administrative operations according to broker version and granted permissions.
 
-AdminClient là client library trong ứng dụng hoặc công cụ quản trị. Nó gửi request đến broker; broker xử lý hoặc chuyển tiếp yêu cầu điều khiển phù hợp đến controller. AdminClient không phải một node controller và không tự duy trì metadata quorum.
+AdminClient is a client library inside an application or administrative tool. It sends requests to a broker; the broker handles them or forwards the appropriate control request to the controller. AdminClient is not a controller node and does not maintain the metadata quorum itself.
 
-## 5. Client kết nối đến broker như thế nào?
+## 5. How does a client connect to a broker?
 
-### 5.1. Bootstrap chỉ là điểm vào ban đầu
+### 5.1. Bootstrap is only the initial entry point
 
-Cấu hình `bootstrap.servers` cung cấp một hoặc nhiều địa chỉ broker để client bắt đầu kết nối. Client không cần biết trước toàn bộ broker và leader của từng partition.
+The `bootstrap.servers` configuration provides one or more broker addresses for the client to initiate a connection. The client does not need to know all brokers and the leader of each partition in advance.
 
-Luồng kết nối phổ biến:
+Common connection flow:
 
-1. Client kết nối đến một broker có trong `bootstrap.servers`.
-2. Client yêu cầu metadata về cluster, topic và partition cần dùng.
-3. Broker trả metadata cần thiết, gồm thông tin leader và địa chỉ broker được quảng bá.
-4. Producer hoặc consumer kết nối trực tiếp đến broker phục vụ partition tương ứng.
-5. Khi metadata thay đổi, client cập nhật metadata và định tuyến lại request.
+1. The client connects to a broker listed in `bootstrap.servers`.
+2. The client requests metadata about the cluster, topics, and partitions it needs to use.
+3. The broker returns the necessary metadata, including leader information and advertised broker addresses.
+4. The producer or consumer connects directly to the broker serving the corresponding partition.
+5. When metadata changes, the client updates its metadata and reroutes requests.
 
-Vì vậy, broker được dùng để bootstrap không nhất thiết là broker nhận tất cả Produce hoặc Fetch request. Nếu broker bootstrap ngừng hoạt động sau khi client đã lấy metadata, client có thể tiếp tục làm việc với các broker khác; khi cần refresh metadata, client dùng các địa chỉ còn truy cập được.
+Therefore, the broker used for bootstrapping is not necessarily the broker receiving all Produce or Fetch requests. If the bootstrap broker stops after the client has fetched metadata, the client can continue working with other brokers; when a metadata refresh is needed, the client uses the remaining reachable addresses.
 
-### 5.2. Listener và địa chỉ quảng bá
+### 5.2. Listeners and advertised addresses
 
-Broker có thể mở nhiều listener cho các mạng hoặc mục đích khác nhau. `advertised.listeners` xác định địa chỉ mà broker công bố cho client sau khi client lấy metadata. Địa chỉ này phải có thể truy cập từ mạng của client tương ứng.
+A broker can open multiple listeners for different networks or purposes. `advertised.listeners` defines the addresses that the broker publishes to clients after clients fetch metadata. These addresses must be reachable from the corresponding client's network.
 
-Một lỗi thường gặp là client kết nối được đến bootstrap broker nhưng sau đó không kết nối được leader broker vì metadata trả về hostname hoặc port không thể định tuyến từ môi trường client. Khi gặp lỗi kiểu này, kiểm tra:
+A common error is when a client can connect to the bootstrap broker but subsequently cannot connect to the leader broker because metadata returns a hostname or port that is not routable from the client environment. When encountering this kind of error, check:
 
-- Địa chỉ và port trong `bootstrap.servers`.
-- Listener mà broker đang mở.
-- Địa chỉ `advertised.listeners` được trả về.
-- DNS, firewall, NAT, container network và TLS hostname verification.
-- Client đang sử dụng listener nội bộ hay listener bên ngoài.
+- The addresses and ports in `bootstrap.servers`.
+- The listeners the broker is opening.
+- The `advertised.listeners` addresses returned.
+- DNS, firewalls, NAT, container networking, and TLS hostname verification.
+- Whether the client is using an internal listener or an external listener.
 
-Trong KRaft, listener dành cho controller quorum là kênh điều phối giữa các controller và broker theo cấu hình cluster. Ứng dụng producer/consumer thông thường kết nối qua listener dành cho client hoặc inter-broker theo thiết kế mạng; không dùng controller listener làm bootstrap endpoint cho ứng dụng.
+In KRaft, the listener dedicated to the controller quorum is the coordination channel between controllers and brokers per cluster configuration. Normal producer/consumer applications connect through a client or inter-broker listener per network design; do not use the controller listener as a bootstrap endpoint for applications.
 
-## 6. Luồng phối hợp khi producer gửi một bản ghi
+## 6. Coordination flow when a producer sends a record
 
-Giả sử producer gửi một sự kiện `OrderCreated` đến topic `orders` với key `order-1001`:
+Suppose a producer sends an `OrderCreated` event to topic `orders` with key `order-1001`:
 
 ```mermaid
 sequenceDiagram
@@ -288,21 +288,21 @@ sequenceDiagram
     participant B2 as Follower broker
     participant K as KRaft controller
 
-    P->>B0: Kết nối và yêu cầu metadata
+    P->>B0: Connect and request metadata
     B0-->>P: Topic metadata, partition leader
-    P->>B1: Produce record đến partition leader
+    P->>B1: Produce record to partition leader
     B1->>B2: Replicate record
-    B2-->>B1: Replica fetch / xác nhận tiến độ
-    B1-->>P: Produce response theo acks
-    Note over K: Controller quản lý metadata và trạng thái cluster
-    K-->>B1: Metadata cập nhật khi có thay đổi
+    B2-->>B1: Replica fetch / acknowledge progress
+    B1-->>P: Produce response per acks
+    Note over K: Controller manages metadata and cluster state
+    K-->>B1: Updated metadata when changes occur
 ```
 
-Trình tự thực tế của replication và phản hồi phụ thuộc `acks`, ISR, `min.insync.replicas`, phiên bản và trạng thái cluster. Sơ đồ nhấn mạnh vai trò: producer chọn đích dựa trên metadata, broker leader xử lý record, follower sao chép, còn controller duy trì trạng thái cluster.
+The actual sequence of replication and responses depends on `acks`, ISR, `min.insync.replicas`, version, and cluster state. The diagram highlights the roles: the producer chooses the target based on metadata, the broker leader processes the record, followers replicate, and the controller maintains cluster state.
 
-## 7. Luồng phối hợp khi consumer đọc dữ liệu
+## 7. Coordination flow when a consumer reads data
 
-Với consumer group, consumer đầu tiên kết nối đến broker để lấy metadata và tham gia group. Group coordinator quản lý thành viên và quá trình rebalance. Sau khi nhận partition assignment, consumer fetch record từ broker sở hữu partition tương ứng.
+With a consumer group, the consumer first connects to a broker to fetch metadata and join the group. The group coordinator manages membership and the rebalance process. After receiving a partition assignment, the consumer fetches records from the broker owning the corresponding partition.
 
 ```mermaid
 sequenceDiagram
@@ -311,89 +311,88 @@ sequenceDiagram
     participant B as Partition leader broker
 
     C->>G: Join group / heartbeat
-    G-->>C: Group coordination và assignment
-    C->>B: Fetch từ partition được gán
-    B-->>C: Records và offset
+    G-->>C: Group coordination and assignment
+    C->>B: Fetch from assigned partition
+    B-->>C: Records and offsets
     C->>G: Commit offset
     G-->>C: Commit response
 ```
 
-Group coordinator và controller có trách nhiệm khác nhau:
+The group coordinator and the controller have different responsibilities:
 
-- Group coordinator là vai trò do một broker đảm nhiệm cho một consumer group; nó theo dõi thành viên, điều phối rebalance và lưu offset group.
-- KRaft controller quản lý metadata ở cấp cluster, gồm trạng thái broker, topic và partition.
-- Consumer client thực hiện xử lý nghiệp vụ, poll record và quyết định thời điểm commit theo cấu hình ứng dụng.
+- The group coordinator is a role performed by a broker for a consumer group; it tracks members, coordinates rebalances, and stores group offsets.
+- The KRaft controller manages cluster-level metadata, including broker, topic, and partition states.
+- The consumer client executes business processing, polls records, and decides when to commit according to application configuration.
 
-Không nên đồng nhất group coordinator với controller leader chỉ vì cả hai đều có chữ “coordinator” hoặc “controller” trong tên vai trò.
+Do not equate the group coordinator with the controller leader just because both have "coordinator" or "controller" in their role names.
 
-## 8. Broker và controller được triển khai trên node ra sao?
+## 8. How are brokers and controllers deployed on nodes?
 
-KRaft cho phép node chạy vai trò broker, controller hoặc kết hợp cả hai. Việc chọn mô hình phụ thuộc quy mô cluster, yêu cầu sẵn sàng và cách vận hành.
+KRaft allows a node to run the broker role, controller role, or both combined. Choosing a model depends on cluster scale, availability requirements, and operations.
 
-| Mô hình | Đặc điểm | Phù hợp |
+| Model | Characteristics | Suitable for |
 |---|---|---|
-| Combined broker/controller | Một node vừa phục vụ dữ liệu vừa tham gia controller quorum | Local development, thử nghiệm hoặc môi trường nhỏ |
-| Dedicated broker | Node tập trung lưu trữ partition và phục vụ client | Cluster cần mở rộng năng lực data plane độc lập |
-| Dedicated controller | Node tập trung duy trì metadata quorum | Môi trường production cần cô lập tải điều phối và dữ liệu |
+| Combined broker/controller | A single node both serves data and participates in the controller quorum | Local development, testing, or small environments |
+| Dedicated broker | Node focuses on storing partitions and serving clients | Clusters needing to scale data plane capacity independently |
+| Dedicated controller | Node focuses on maintaining the metadata quorum | Production environments needing to isolate coordination and data load |
 
-Trong production, thường nên bố trí một nhóm controller riêng, thường là 3 hoặc 5 voter, và các broker riêng. Cách này giúp tải đọc/ghi dữ liệu không cạnh tranh trực tiếp tài nguyên với controller quorum. Tuy nhiên, thiết kế thực tế còn phụ thuộc yêu cầu độ sẵn sàng, vùng lỗi, tài nguyên và khuyến nghị của phiên bản Kafka.
+In production, it is usually advisable to deploy a dedicated group of controllers, typically 3 or 5 voters, and separate brokers. This prevents data read/write load from competing directly for resources with the controller quorum. However, actual design also depends on availability requirements, failure domains, resources, and recommendations for the Kafka version.
 
-Với mô hình kết hợp, một node vừa lưu partition vừa tham gia quorum. Nó thuận tiện cho máy cá nhân và lab, nhưng khi node bị quá tải hoặc dừng, cả data plane và control plane đều có thể chịu ảnh hưởng.
+With the combined model, a single node both stores partitions and participates in the quorum. It is convenient for personal machines and labs, but when the node is overloaded or stops, both the data plane and control plane can be affected.
 
-Khi cấu hình KRaft, mỗi node cần định danh duy nhất và khai báo role phù hợp với mô hình triển khai. Các node controller phải thống nhất cấu hình quorum và thông tin kết nối theo phiên bản Kafka. Không trộn cấu hình ZooKeeper mode với cấu hình KRaft trong cùng một cluster.
+When configuring KRaft, each node needs a unique identifier and must declare roles matching the deployment model. Controller nodes must agree on quorum configuration and connection details per the Kafka version. Do not mix ZooKeeper mode configuration with KRaft configuration in the same cluster.
 
-## 9. Điều gì xảy ra khi một thành phần gặp sự cố?
+## 9. What happens when a component fails?
 
-| Sự cố | Thành phần chịu trách nhiệm chính | Ảnh hưởng có thể thấy |
+| Failure | Primary responsible component | Observable impact |
 |---|---|---|
-| Một broker dừng | Controller theo dõi trạng thái và điều phối metadata; broker khác tiếp tục phục vụ replica còn lại | Partition leader có thể được bầu lại; client refresh metadata và retry |
-| Partition leader dừng | Controller điều phối leader election; follower được chọn có thể tiếp quản | Produce/Fetch tạm gián đoạn trong thời gian chuyển đổi |
-| Một follower không theo kịp | Broker replication và controller metadata phối hợp cập nhật trạng thái ISR | ISR giảm; request yêu cầu `acks=all` có thể bị từ chối nếu không đạt `min.insync.replicas` |
-| Controller leader dừng nhưng quorum còn đa số | Controller quorum bầu leader mới | Control plane có thể gián đoạn ngắn trong lúc bầu; broker đang chạy có thể tiếp tục một số hoạt động dữ liệu |
-| Mất đa số controller voter | KRaft quorum không thể cam kết metadata mới | Thao tác metadata và một số hoạt động cluster bị hạn chế; cần khôi phục quorum |
-| Producer mất kết nối broker | Producer client và broker | Client retry, refresh metadata hoặc trả lỗi sau timeout |
-| Consumer rời group | Group coordinator và consumer group | Rebalance và partition assignment thay đổi |
+| A broker stops | Controller monitors state and coordinates metadata; other brokers continue serving remaining replicas | Partition leaders may be re-elected; clients refresh metadata and retry |
+| A partition leader stops | Controller coordinates leader election; an elected follower can take over | Produce/Fetch temporarily interrupted during the transition |
+| A follower falls behind | Broker replication and controller metadata coordinate to update ISR state | ISR shrinks; requests requiring `acks=all` may be rejected if `min.insync.replicas` is not met |
+| Controller leader stops while quorum keeps majority | Controller quorum elects a new leader | Control plane may be briefly interrupted during election; running brokers can continue some data operations |
+| Loss of controller voter majority | KRaft quorum cannot commit new metadata | Metadata operations and some cluster activities are restricted; quorum must be restored |
+| Producer loses connection to broker | Producer client and broker | Client retries, refreshes metadata, or returns an error after timeout |
+| Consumer leaves group | Group coordinator and consumer group | Rebalance occurs and partition assignments change |
 
-Cần phân biệt khả năng phục vụ dữ liệu với khả năng thay đổi metadata. Một broker vẫn có thể đang chạy và lưu dữ liệu khi controller quorum gặp sự cố, nhưng cluster không thể thực hiện đầy đủ mọi thao tác quản trị hoặc phản ứng với thay đổi trạng thái mới.
+Distinguish between the ability to serve data and the ability to change metadata. A broker may still be running and storing data when the controller quorum encounters an issue, but the cluster cannot perform all administrative operations or react to new state changes.
 
-Khả năng đọc/ghi trong từng tình huống phụ thuộc trạng thái partition leader, ISR, cấu hình acknowledgment, phiên bản Kafka và thời điểm xảy ra sự cố. Không nên suy ra rằng mất controller quorum đồng nghĩa mọi request dữ liệu lập tức dừng, hoặc broker còn chạy đồng nghĩa cluster vẫn có thể phục hồi mọi partition.
+Read/write availability in each scenario depends on the state of the partition leader, ISR, acknowledgment configuration, Kafka version, and timing of the failure. Do not assume that losing the controller quorum immediately stops all data requests, or that a running broker means the cluster can still recover every partition.
 
-## 10. Ma trận phân công trách nhiệm
+## 10. Responsibility assignment matrix
 
-| Công việc | Broker | Controller | Client |
+| Task | Broker | Controller | Client |
 |---|---|---|---|
-| Lưu log partition | Chính | Không lưu user record như broker | Không |
-| Nhận Produce/Fetch request | Chính | Không đứng trong data path thông thường | Gửi request |
-| Sao chép partition replica | Leader/follower thực hiện | Quản lý metadata và trạng thái liên quan | Không |
-| Quản lý metadata cluster | Nhận và áp dụng metadata | Chính | Đọc metadata để định tuyến |
-| Quản lý partition leader | Phục vụ khi đang giữ leader | Điều phối trạng thái và thay đổi leader | Cập nhật định tuyến |
-| Consumer group | Broker có thể đảm nhiệm group coordinator | Không phải group coordinator | Tham gia group và xử lý record |
-| Serialize/deserialize record | Lưu và chuyển byte | Không | Chính |
-| Logic nghiệp vụ | Không | Không | Chính |
-| Tạo topic hoặc xem cấu hình | Xử lý Admin request | Thực hiện thay đổi metadata phù hợp | AdminClient gửi yêu cầu |
+| Store partition logs | Primary | Does not store user records like a broker | No |
+| Receive Produce/Fetch requests | Primary | Not in the normal data path | Sends requests |
+| Replicate partition replicas | Leader/followers perform this | Manages related metadata and state | No |
+| Manage cluster metadata | Receives and applies metadata | Primary | Reads metadata for routing |
+| Manage partition leaders | Serves when holding leader | Coordinates state and leader changes | Updates routing |
+| Consumer group | Broker can act as group coordinator | Not the group coordinator | Joins group and processes records |
+| Serialize/deserialize records | Stores and transfers bytes | No | Primary |
+| Business logic | No | No | Primary |
+| Create topics or inspect configs | Handles Admin requests | Performs appropriate metadata changes | AdminClient sends requests |
 
-## 11. Những nhầm lẫn cần tránh
+## 11. Misconceptions to avoid
 
-**Nhầm controller leader với partition leader.** Controller leader điều phối metadata cho toàn cluster; partition leader phục vụ dữ liệu của một partition. Một cluster có một controller leader nhưng nhiều partition leader.
+**Confusing the controller leader with a partition leader.** The controller leader coordinates metadata for the entire cluster; a partition leader serves data for one partition. A cluster has one controller leader but many partition leaders.
 
-**Cho rằng client luôn gửi record đến bootstrap broker.** Bootstrap broker chỉ là điểm vào để lấy metadata. Producer gửi record đến broker leader của partition đích.
+**Assuming clients always send records to the bootstrap broker.** A bootstrap broker is only an entry point to fetch metadata. Producers send records to the broker leader of the target partition.
 
-**Cho rằng controller xử lý từng bản ghi.** Controller xử lý metadata và trạng thái cluster. Broker mới là nơi nhận, lưu, sao chép và phục vụ record.
+**Assuming the controller processes every record.** The controller processes metadata and cluster state. Brokers are what receive, store, replicate, and serve records.
 
-**Cho rằng group coordinator là KRaft controller.** Group coordinator là vai trò ở cấp broker cho consumer group; KRaft controller quản lý metadata quorum.
+**Assuming the group coordinator is the KRaft controller.** The group coordinator is a broker-level role for consumer groups; the KRaft controller manages the metadata quorum.
 
-**Cho rằng replication factor và số controller voter là một.** Replication factor xác định số replica của partition; controller voter xác định quy mô quorum metadata.
+**Assuming replication factor and controller voter count are the same.** Replication factor determines the number of replicas for a partition; controller voters determine the size of the metadata quorum.
 
-**Cho rằng client không cần refresh metadata.** Khi broker hoặc partition leader thay đổi, metadata cũ có thể không còn đúng. Client cần refresh và định tuyến lại request, thường kết hợp retry theo chính sách của client library.
+**Assuming clients do not need to refresh metadata.** When a broker or partition leader changes, stale metadata may no longer be accurate. Clients need to refresh and reroute requests, typically combined with retries according to client library policy.
 
-## 12. Kết luận
+## 12. Conclusion
 
-Khi phân tích một Kafka cluster, hãy xác định thành phần nào đang chịu trách nhiệm cho vấn đề:
+When analyzing a Kafka cluster, identify which component is responsible for the issue:
 
-- Lỗi ghi/đọc record, disk, replica hoặc request latency: bắt đầu từ broker và partition liên quan.
-- Thay đổi topic, broker membership, leader election hoặc metadata quorum: xem controller và KRaft.
-- Lỗi serialize, partitioning, retry, poll, commit hoặc xử lý nghiệp vụ: kiểm tra producer/consumer client.
-- Lỗi tham gia group, rebalance hoặc commit offset: xem cả consumer client và broker đang đảm nhiệm group coordinator.
+- Record write/read errors, disk, replicas, or request latency: start with the relevant broker and partitions.
+- Topic changes, broker membership, leader election, or metadata quorum: look at the controller and KRaft.
+- Serialization, partitioning, retry, poll, commit, or business processing errors: check the producer/consumer client.
+- Group join, rebalance, or offset commit errors: check both the consumer client and the broker acting as group coordinator.
 
-Broker cung cấp data plane, controller duy trì control plane và client kết nối hai phần đó với ứng dụng. Ranh giới này là nền tảng để triển khai, giám sát và xử lý sự cố Kafka một cách có hệ thống.
-
+Brokers provide the data plane, the controller maintains the control plane, and clients connect those two parts with applications. This boundary is the foundation for systematically deploying, monitoring, and troubleshooting Kafka.

@@ -1,17 +1,17 @@
-# ACL theo topic, group, cluster và transactional.id
+# ACLs by Topic, Group, Cluster, and `transactional.id`
 
-Kafka ACL (Access Control List) xác định principal nào được phép thực hiện operation nào trên resource nào và từ host nào. Sau khi client đã xác thực bằng TLS hoặc SASL, broker dùng ACL để quyết định client có được đọc topic, ghi topic, tham gia consumer group, quản trị cluster hay dùng một `transactional.id` cụ thể hay không.
+A Kafka ACL (Access Control List) specifies which principal is allowed to perform which operation on which resource and from which host. Once a client authenticates via TLS or SASL, the broker uses ACLs to decide whether the client may read a topic, write to a topic, join a consumer group, administer the cluster, or use a specific `transactional.id`.
 
-ACL cần được cấp theo đúng resource mà Kafka kiểm tra. Một consumer thông thường cần quyền `Read` trên topic và quyền `Read` trên group; một producer cần `Write` trên topic; producer dùng transaction cần thêm `Write` trên `TransactionalId`; producer idempotent không dùng transaction ID cần `IdempotentWrite` trên resource `Cluster`. Cấp `All` trên cluster cho ứng dụng chỉ để sửa lỗi authorization sẽ mở rộng quyền quá mức và làm mất ranh giới bảo mật.
+ACLs must be granted on the exact resources Kafka checks. A typical consumer needs `Read` on the topic and `Read` on the group; a producer needs `Write` on the topic; a transactional producer needs `Write` on `TransactionalId` as well; an idempotent producer without a transaction ID needs `IdempotentWrite` on the `Cluster` resource. Granting `All` on the cluster to an application just to fix an authorization error over-exposes privileges and breaks security boundaries.
 
-## 1. Authentication và authorization là hai bước khác nhau
+## 1. Authentication and Authorization Are Two Separate Steps
 
-Kafka bảo vệ kết nối qua hai lớp:
+Kafka protects connections with two layers:
 
-1. **Authentication:** xác định client là ai. Ví dụ SASL/SCRAM xác thực username/password, SASL/OAUTHBEARER dùng token, còn SSL client authentication dùng certificate.
-2. **Authorization:** kiểm tra principal đã xác thực có được thực hiện operation trên resource hay không. ACL là cơ chế authorization phổ biến của Kafka.
+1. **Authentication:** determines who the client is. For instance, SASL/SCRAM authenticates username/password, SASL/OAUTHBEARER uses tokens, and SSL client authentication uses certificates.
+2. **Authorization:** checks whether the authenticated principal is permitted to execute an operation on a resource. ACLs are Kafka's standard authorization mechanism.
 
-Ví dụ client kết nối bằng SASL/SCRAM thành công với username `orders-reader`. Broker có thể tạo principal `User:orders-reader`. Principal này vẫn bị từ chối đọc topic nếu không có ACL phù hợp.
+For example, a client connects via SASL/SCRAM successfully using username `orders-reader`. The broker may create principal `User:orders-reader`. That principal is still denied from reading a topic if no matching ACL exists.
 
 ```mermaid
 flowchart TD
@@ -22,106 +22,106 @@ flowchart TD
     D -->|Deny| F[Authorization exception]
 ```
 
-Authentication không tự cấp quyền truy cập dữ liệu. Ngược lại, ACL không thay thế TLS/SASL: ACL không mã hóa traffic và không chứng minh danh tính của client.
+Authentication does not grant data access. Conversely, ACLs do not replace TLS/SASL: ACLs neither encrypt traffic nor prove the client's identity.
 
-## 2. ACL gồm những thành phần nào?
+## 2. What Components Make Up an ACL?
 
-Một ACL có thể được hiểu qua các thành phần:
+An ACL can be understood through its components:
 
-| Thành phần | Ý nghĩa | Ví dụ |
+| Component | Meaning | Examples |
 |---|---|---|
-| Principal | Danh tính đã xác thực | `User:orders-reader` |
-| Permission type | Cho phép hoặc từ chối | `ALLOW`, `DENY` |
-| Operation | Hành động được kiểm tra | `Read`, `Write`, `Alter` |
-| Resource type | Loại đối tượng được bảo vệ | `Topic`, `Group`, `Cluster`, `TransactionalId` |
-| Resource name/pattern | Tên hoặc quy tắc khớp resource | `orders.events`, `orders-`, `*` |
-| Pattern type | Cách so khớp tên | `LITERAL`, `PREFIXED` |
-| Host | Địa chỉ nguồn được áp dụng ACL | `*`, `198.51.100.20` |
+| Principal | Authenticated identity | `User:orders-reader` |
+| Permission type | Allow or deny | `ALLOW`, `DENY` |
+| Operation | Action being checked | `Read`, `Write`, `Alter` |
+| Resource type | Type of protected object | `Topic`, `Group`, `Cluster`, `TransactionalId` |
+| Resource name/pattern | Name or matching rule for the resource | `orders.events`, `orders-`, `*` |
+| Pattern type | How the name is matched | `LITERAL`, `PREFIXED` |
+| Host | Source address to which the ACL applies | `*`, `198.51.100.20` |
 
-Ví dụ diễn giải: `User:orders-reader` được `ALLOW Read` trên topic `orders.events` từ mọi host. Một ACL khác có thể cho phép principal này `Read` trên group `orders-reader-v1` để consumer tham gia group và lưu tiến độ.
+Interpretation example: `User:orders-reader` is granted `ALLOW Read` on topic `orders.events` from any host. Another ACL can allow this principal `Read` on group `orders-reader-v1` so the consumer can join the group and store progress.
 
-Principal phải khớp với danh tính broker nhìn thấy sau bước mapping. Với SASL/SCRAM, principal thường chứa username. Với SSL, principal mặc định có thể là distinguished name của certificate; `ssl.principal.mapping.rules` có thể rút gọn hoặc chuẩn hóa tên đó. Khi dùng Kerberos, `sasl.kerberos.principal.to.local.rules` có thể biến đổi principal. Vì vậy, hãy kiểm tra principal thực tế trong broker log trước khi tạo ACL.
+The principal must match the identity seen by the broker after mapping. With SASL/SCRAM, the principal typically includes the username. With SSL, the default principal may be the certificate's distinguished name; `ssl.principal.mapping.rules` can shorten or normalize it. When using Kerberos, `sasl.kerberos.principal.to.local.rules` can transform the principal. Therefore, check the actual principal in broker logs before creating ACLs.
 
-`User` trong `User:orders-reader` phân biệt chữ hoa/chữ thường. `User:Orders-Reader` là principal khác với `User:orders-reader`.
+`User` in `User:orders-reader` is case-sensitive. `User:Orders-Reader` is a different principal from `User:orders-reader`.
 
-## 3. Các resource chính trong Kafka ACL
+## 3. Main Resources in Kafka ACLs
 
-| Resource | Bảo vệ | Ví dụ tên resource |
+| Resource | Protects | Example resource name |
 |---|---|---|
-| `Topic` | Dữ liệu và thao tác trên topic/partition | `orders.events` |
-| `Group` | Consumer group, group membership và offset liên quan | `orders-reader-v1` |
-| `Cluster` | Thao tác ở phạm vi toàn cluster | Resource cluster duy nhất, dùng `--cluster` |
-| `TransactionalId` | Producer transaction và transaction coordinator | `orders-tx-instance-1` |
+| `Topic` | Data and operations on topics/partitions | `orders.events` |
+| `Group` | Consumer groups, group membership, and related offsets | `orders-reader-v1` |
+| `Cluster` | Cluster-wide operations | Single cluster resource, specified via `--cluster` |
+| `TransactionalId` | Producer transactions and transaction coordinator | `orders-tx-instance-1` |
 
-Kafka còn có resource như `DelegationToken` và `User` cho các chức năng token. Bài này tập trung vào bốn resource được dùng thường xuyên trong ứng dụng producer/consumer và quản trị cluster.
+Kafka also has resources such as `DelegationToken` and `User` for token features. This lesson focuses on the four resources routinely used in producer/consumer applications and cluster administration.
 
-### Topic
+### `Topic`
 
-Topic ACL kiểm soát việc đọc, ghi, tạo, xóa, thay đổi cấu hình và mô tả topic. ACL được áp dụng cho resource topic, không tự động cấp quyền trên consumer group hoặc transactional ID có cùng tên.
+Topic ACLs control reading, writing, creating, deleting, modifying configuration, and describing topics. ACLs apply to the topic resource and do not automatically grant permissions on a consumer group or transactional ID sharing the same name.
 
-### Group
+### `Group`
 
-Group ACL kiểm soát việc join/heartbeat/leave group, commit/fetch offset và mô tả/xóa group. Consumer đọc được topic nhưng thiếu quyền group vẫn có thể thất bại khi join group hoặc commit offset.
+Group ACLs control joining/heartbeating/leaving a group, committing/fetching offsets, and describing/deleting groups. A consumer permitted to read a topic can still fail when joining a group or committing offsets if it lacks group permissions.
 
-### Cluster
+### `Cluster`
 
-Cluster ACL dành cho thao tác ảnh hưởng toàn cluster, ví dụ cấp quyền quản lý ACL, tạo topic ở phạm vi cluster, xem metadata cluster, thay đổi cấu hình broker hoặc thao tác nội bộ theo API. Đây là resource có phạm vi rộng; chỉ cấp quyền cần thiết cho admin/operator hoặc service chuyên trách.
+Cluster ACLs govern operations affecting the whole cluster, such as managing ACLs, cluster-scoped topic creation, viewing cluster metadata, modifying broker configs, or internal API operations. This resource has wide scope; grant only required permissions to admins/operators or dedicated services.
 
-### TransactionalId
+### `TransactionalId`
 
-TransactionalId ACL kiểm soát producer dùng `transactional.id` để khởi tạo và hoàn tất transaction. Tên này độc lập với topic và consumer group. Hai ứng dụng dùng chung topic nhưng có transactional ID khác nhau vẫn cần ACL riêng cho transactional ID tương ứng.
+TransactionalId ACLs control producers using a `transactional.id` to initialize and complete transactions. This name is independent of topics and consumer groups. Two applications sharing a topic with different transactional IDs still need separate ACLs for their respective transactional IDs.
 
-## 4. Operation nào thường dùng trên từng resource?
+## 4. Which Operations Are Commonly Used on Each Resource?
 
-Bảng dưới đây tóm tắt các operation thường gặp trong Kafka 4.4. Một số API quản trị hoặc tính năng mới có thể bổ sung kiểm tra authorization khác; khi cấp quyền cho một công cụ cụ thể, đối chiếu API protocol và tài liệu đúng phiên bản.
+The table below summarizes common operations in Kafka 4.4. Certain admin APIs or newer features may introduce additional authorization checks; when granting permissions for a specific tool, consult the API protocol and documentation for that exact version.
 
-| Resource | Operation thường dùng | Mục đích |
+| Resource | Common operations | Purpose |
 |---|---|---|
-| Topic | `Read` | Fetch record từ topic |
-| Topic | `Write` | Produce record vào topic |
-| Topic | `Create` | Tạo topic khi API cho phép kiểm tra ACL trên topic |
-| Topic | `Delete` | Xóa topic hoặc xóa record theo API tương ứng |
-| Topic | `Alter` | Thay đổi partition hoặc một số thuộc tính topic |
-| Topic | `Describe` | Đọc metadata topic; cũng được ngầm cho phép bởi một số operation khác |
-| Topic | `DescribeConfigs`, `AlterConfigs` | Xem hoặc sửa cấu hình topic |
-| Group | `Read` | Join, heartbeat, leave group và các thao tác offset cần quyền đọc group |
-| Group | `Describe` | Mô tả consumer group hoặc fetch offset theo API |
-| Group | `Delete` | Xóa group hoặc xóa offset theo API |
-| Cluster | `Create` | Một số thao tác tạo topic ở phạm vi cluster |
-| Cluster | `Alter` | Thay đổi cluster hoặc quản lý ACL |
-| Cluster | `Describe` | Mô tả cluster và một số thao tác liệt kê |
-| Cluster | `ClusterAction` | Các API cluster/internal action; thường dành cho broker hoặc operator |
-| Cluster | `IdempotentWrite` | Cho phép producer idempotent không dùng transactional ID |
-| Cluster | `DescribeConfigs`, `AlterConfigs` | Xem hoặc sửa cấu hình broker/cluster |
-| TransactionalId | `Write` | Khởi tạo, thêm partition vào transaction, commit/abort transaction |
-| TransactionalId | `Describe` | Tìm transaction coordinator hoặc mô tả transaction |
+| `Topic` | `Read` | Fetch records from a topic |
+| `Topic` | `Write` | Produce records to a topic |
+| `Topic` | `Create` | Create topics when API permits topic-level ACL checks |
+| `Topic` | `Delete` | Delete a topic or delete records per corresponding API |
+| `Topic` | `Alter` | Modify partitions or certain topic properties |
+| `Topic` | `Describe` | Read topic metadata; also implied by certain other operations |
+| `Topic` | `DescribeConfigs`, `AlterConfigs` | View or modify topic configuration |
+| `Group` | `Read` | Join, heartbeat, leave group, and offset operations needing group read access |
+| `Group` | `Describe` | Describe consumer groups or fetch offsets per API |
+| `Group` | `Delete` | Delete groups or delete offsets per API |
+| `Cluster` | `Create` | Certain cluster-scoped topic creation operations |
+| `Cluster` | `Alter` | Alter cluster or manage ACLs |
+| `Cluster` | `Describe` | Describe cluster and certain listing operations |
+| `Cluster` | `ClusterAction` | Cluster/internal action APIs; typically for brokers or operators |
+| `Cluster` | `IdempotentWrite` | Permit idempotent producers without a transactional ID |
+| `Cluster` | `DescribeConfigs`, `AlterConfigs` | View or modify broker/cluster configurations |
+| `TransactionalId` | `Write` | Initialize, add partitions to transaction, commit/abort transaction |
+| `TransactionalId` | `Describe` | Locate transaction coordinator or describe transactions |
 
-Kafka có các operation implication. Một ACL `ALLOW Read` cũng cho phép `Describe`; `ALLOW Write`, `Delete` và `Alter` cũng ngầm cho phép `Describe`; `ALLOW AlterConfigs` ngầm cho phép `DescribeConfigs`. Điều này không có nghĩa mọi operation đều được suy ra từ nhau. Ví dụ `Write` trên topic không cấp `Write` trên transactional ID hoặc `IdempotentWrite` trên cluster.
+Kafka has operation implications. An `ALLOW Read` ACL also permits `Describe`; `ALLOW Write`, `Delete`, and `Alter` also implicitly permit `Describe`; `ALLOW AlterConfigs` implicitly permits `DescribeConfigs`. This does not mean every operation implies others. For example, `Write` on a topic does not grant `Write` on a transactional ID or `IdempotentWrite` on the cluster.
 
-## 5. Quy tắc allow, deny và mặc định từ chối
+## 5. Allow, Deny, and Default-Deny Rules
 
-Khi authorizer được bật:
+When the authorizer is enabled:
 
-- Nếu có ACL `ALLOW` phù hợp và không có ACL `DENY` phù hợp, operation được phép.
-- Nếu có ACL `DENY` phù hợp, operation bị từ chối ngay cả khi có một ACL `ALLOW` khác cũng khớp.
-- Nếu không có ACL nào phù hợp, mặc định access bị từ chối.
-- Principal nằm trong `super.users` bỏ qua kiểm tra ACL; đây là quyền đặc biệt cần được bảo vệ nghiêm ngặt.
+- If a matching `ALLOW` ACL exists and no matching `DENY` ACL exists, the operation is allowed.
+- If a matching `DENY` ACL exists, the operation is denied even if another `ALLOW` ACL also matches.
+- If no matching ACL exists, access is denied by default.
+- Principals listed in `super.users` bypass ACL checks; this is a special privilege that must be strictly protected.
 
-Không cấu hình `allow.everyone.if.no.acl.found=true` cho production thông thường. Tùy chọn này cho phép mọi principal truy cập resource chưa có ACL nào; một topic mới tạo mà chưa kịp cấp ACL có thể trở thành resource mở. Nó chỉ phù hợp với giai đoạn chuyển đổi có kiểm soát hoặc môi trường thử nghiệm.
+Do not set `allow.everyone.if.no.acl.found=true` in normal production. This option lets any principal access any resource without ACLs; a newly created topic before ACLs are applied becomes open. It is suitable only for controlled migration phases or test environments.
 
-Nếu không cấu hình authorizer, authentication vẫn có thể diễn ra nhưng broker không thực thi ACL authorization; không được hiểu rằng bật SASL hoặc TLS tự động bật phân quyền.
+If no authorizer is configured, authentication can still occur, but the broker does not enforce ACL authorization; do not assume enabling SASL or TLS automatically enables authorization.
 
-## 6. Literal, wildcard và prefixed resource pattern
+## 6. Literal, Wildcard, and Prefixed Resource Patterns
 
-Kafka hỗ trợ các kiểu pattern để quản lý ACL:
+Kafka supports several pattern types for managing ACLs:
 
-| Pattern | Ví dụ | Phạm vi |
+| Pattern | Example | Scope |
 |---|---|---|
-| `LITERAL` | `orders.events` | Chỉ resource có tên chính xác `orders.events` |
-| `LITERAL` với tên `*` | `*` | Mọi resource cùng loại, ví dụ mọi topic nếu resource type là Topic |
-| `PREFIXED` | `orders.` | Mọi resource cùng loại có tên bắt đầu bằng `orders.` |
+| `LITERAL` | `orders.events` | Only the resource named exactly `orders.events` |
+| `LITERAL` with name `*` | `*` | All resources of that type, e.g., all topics when resource type is `Topic` |
+| `PREFIXED` | `orders.` | All resources of that type starting with `orders.` |
 
-Ví dụ cấp quyền ghi cho mọi topic có prefix `orders.`:
+Example granting write permission to all topics prefixed with `orders.`:
 
 ```bash
 kafka-acls.sh --bootstrap-server kafka-1:9092 \
@@ -133,40 +133,40 @@ kafka-acls.sh --bootstrap-server kafka-1:9092 \
   --resource-pattern-type prefixed
 ```
 
-Prefix ACL giúp tránh tạo ACL riêng cho mỗi topic mới, nhưng cũng tự động cấp quyền cho topic tương lai có cùng prefix. Hãy chọn namespace rõ ràng, ví dụ `team-a.orders.`; tránh prefix chung như `app.` nếu nhiều team có thể tạo topic dưới đó.
+Prefix ACLs avoid creating a separate ACL for each new topic, but they also automatically grant access to future topics sharing that prefix. Choose clear namespaces such as `team-a.orders.`; avoid generic prefixes like `app.` if multiple teams can create topics under them.
 
-Wildcard `*` rất rộng. Không cấp `--topic '*' --operation Write` cho một producer nghiệp vụ trừ khi thật sự cần ghi mọi topic trong cluster.
+The `*` wildcard is very broad. Do not grant `--topic '*' --operation Write` to a business producer unless it genuinely needs to write to every topic in the cluster.
 
-## 7. Cấu hình StandardAuthorizer trên KRaft
+## 7. Configuring `StandardAuthorizer` on KRaft
 
-Với KRaft, Kafka cung cấp `org.apache.kafka.metadata.authorizer.StandardAuthorizer`. Cấu hình authorizer phải được áp dụng nhất quán trên các node liên quan (broker, controller hoặc node kết hợp broker/controller) theo topology cluster.
+For KRaft, Kafka provides `org.apache.kafka.metadata.authorizer.StandardAuthorizer`. Authorizer configuration must be applied consistently across relevant nodes (brokers, controllers, or combined broker/controller nodes) per cluster topology.
 
-Ví dụ trong `server.properties`:
+Example in `server.properties`:
 
 ```properties
 authorizer.class.name=org.apache.kafka.metadata.authorizer.StandardAuthorizer
 
-# Phân tách bằng dấu chấm phẩy.
-# Chỉ liệt kê principal quản trị/break-glass thật sự cần thiết.
+# Separated by semicolons.
+# List only genuinely required admin/break-glass principals.
 super.users=User:kafka-admin;User:kafka-ops
 
-# Giữ mặc định deny khi resource chưa có ACL.
+# Keep default deny when a resource has no ACLs.
 allow.everyone.if.no.acl.found=false
 ```
 
-ACL của StandardAuthorizer được lưu trong KRaft metadata log. Khi cấp ACL, dùng công cụ Kafka tương thích với cluster để tạo/xóa/liệt kê rule. Không sửa trực tiếp metadata log.
+`StandardAuthorizer` ACLs are stored in the KRaft metadata log. When managing ACLs, use Kafka tools compatible with the cluster to create/delete/list rules. Never edit the metadata log directly.
 
-Nếu tùy biến `principal.builder.class` trong KRaft, principal builder phải hỗ trợ serialize/deserialize principal qua `KafkaPrincipalSerde`, vì một số admin request được broker forward tới controller kèm principal của client. Nếu không, request quản trị có thể lỗi dù authentication phía client thành công.
+If customizing `principal.builder.class` in KRaft, the principal builder must support serializing/deserializing principals via `KafkaPrincipalSerde`, because brokers forward certain admin requests to controllers along with the client's principal. Otherwise, administrative requests can fail even when client authentication succeeds.
 
-### `super.users` là quyền break-glass
+### `super.users` Is a Break-Glass Privilege
 
-`super.users` không phải danh sách user ứng dụng. Principal trong danh sách này bỏ qua ACL checks. Giữ danh sách nhỏ, bảo vệ credential/certificate tương ứng, ghi audit khi sử dụng và có quy trình luân chuyển thông tin xác thực. Dấu phân cách là `;` vì tên principal SSL có thể chứa dấu phẩy.
+`super.users` is not a list of application users. Principals in this list bypass ACL checks. Keep the list small, protect corresponding credentials/certificates, audit its usage, and maintain credential rotation procedures. The delimiter is `;` because SSL principal names can contain commas.
 
-## 8. Cấu hình xác thực cho lệnh quản trị ACL
+## 8. Configuring Authentication for ACL Admin Commands
 
-`kafka-acls.sh` cần kết nối tới cluster. Nếu listener yêu cầu SASL/SSL, truyền file cấu hình client qua `--command-config`.
+`kafka-acls.sh` must connect to the cluster. If the listener requires SASL/SSL, pass a client config file via `--command-config`.
 
-Ví dụ `admin.properties` (thay placeholder bằng secret lấy từ secret manager):
+Example `admin.properties` (replace placeholders with secrets from a secret manager):
 
 ```properties
 security.protocol=SASL_SSL
@@ -176,18 +176,18 @@ ssl.truststore.location=/etc/kafka/secrets/admin.truststore.jks
 ssl.truststore.password=<truststore-password>
 ```
 
-Không commit password thật vào Git hoặc ghi secret vào shell history. Với môi trường mTLS, cấu hình truststore/keystore và principal mapping phù hợp thay cho SASL/SCRAM.
+Never commit real passwords to Git or record secrets in shell history. In mTLS environments, configure appropriate truststores/keystores and principal mapping instead of SASL/SCRAM.
 
-Để tạo hoặc xóa ACL, principal chạy lệnh cần quyền quản trị ACL tương ứng trên resource Cluster (thường là `Alter`); để liệt kê ACL cần quyền `Describe` trên Cluster hoặc dùng `super.users`. Không dùng principal ứng dụng thông thường làm tài khoản quản trị ACL.
+To create or delete ACLs, the principal running the command needs ACL admin permissions on the `Cluster` resource (typically `Alter`); to list ACLs, it needs `Describe` on `Cluster` or membership in `super.users`. Do not use ordinary application principals as ACL administration accounts.
 
-## 9. ACL tối thiểu cho consumer đọc topic và dùng group
+## 9. Minimal ACLs for a Consumer Reading Topics and Using a Group
 
-Một consumer group truyền thống cần hai quyền độc lập:
+A traditional consumer group needs two independent permissions:
 
-1. `Read` trên mỗi topic được fetch.
-2. `Read` trên group ID được dùng để join group, heartbeat và commit offset.
+1. `Read` on each fetched topic.
+2. `Read` on the group ID used to join the group, heartbeat, and commit offsets.
 
-Ví dụ principal `User:orders-reader` đọc `orders.events` với group `orders-reader-v1`:
+Example allowing principal `User:orders-reader` to read `orders.events` with group `orders-reader-v1`:
 
 ```bash
 kafka-acls.sh --bootstrap-server kafka-1:9092 \
@@ -205,13 +205,13 @@ kafka-acls.sh --bootstrap-server kafka-1:9092 \
   --group orders-reader-v1
 ```
 
-Nếu consumer cần đọc nhiều topic, cấp `Read` cho từng topic hoặc một prefix hẹp được quản lý. Không cấp `Read` trên mọi topic chỉ để consumer có thể đọc thêm topic mới ngoài phạm vi.
+If a consumer needs to read multiple topics, grant `Read` per topic or on a narrow managed prefix. Do not grant `Read` on all topics just so the consumer can read out-of-scope new topics.
 
-Group ID cũng là resource được bảo vệ. Hai consumer có cùng principal nhưng dùng group ID khác nhau có thể có kết quả authorization khác nhau.
+Group IDs are also protected resources. Two consumers with the same principal using different group IDs can get different authorization results.
 
-## 10. ACL tối thiểu cho producer ghi topic
+## 10. Minimal ACLs for a Producer Writing to a Topic
 
-Producer thông thường cần `Write` trên topic đích:
+A typical producer needs `Write` on the target topic:
 
 ```bash
 kafka-acls.sh --bootstrap-server kafka-1:9092 \
@@ -222,15 +222,15 @@ kafka-acls.sh --bootstrap-server kafka-1:9092 \
   --topic orders.events
 ```
 
-`Write` đã bao hàm `Describe` theo operation implication. Nếu topic đã được provision bởi platform/admin, producer không cần quyền `Create` chỉ để gửi record.
+`Write` already implies `Describe` via operation implication. If topics are pre-provisioned by platform/admin, the producer does not need `Create` permission just to send records.
 
-Kafka CLI có convenience option `--producer`, nhưng option này cấp `Write`, `Describe` và `Create` trên topic. Với least privilege, hãy cân nhắc dùng `--operation Write` tường minh để không cấp thêm quyền tạo topic ngoài nhu cầu.
+The Kafka CLI offers convenience option `--producer`, but that option grants `Write`, `Describe`, and `Create` on the topic. For least privilege, consider using `--operation Write` explicitly so you do not grant topic creation permission unnecessarily.
 
-Nếu bật auto topic creation, broker có thể kiểm tra `Create` trên Cluster hoặc fallback sang `Create` trên Topic tùy request/config. Trong production nên provision topic trước bằng IaC/Admin workflow và tắt auto-create nếu không cần.
+If auto topic creation is enabled, the broker may check `Create` on `Cluster` or fall back to `Create` on `Topic` depending on the request/config. In production, pre-provision topics via IaC/Admin workflows and disable auto-create unless needed.
 
-## 11. Producer idempotent và quyền trên Cluster
+## 11. Idempotent Producers and Cluster Permissions
 
-Producer idempotent không dùng `transactional.id` cần quyền `IdempotentWrite` trên resource Cluster, ngoài `Write` trên topic đích.
+An idempotent producer without a `transactional.id` needs `IdempotentWrite` on the `Cluster` resource in addition to `Write` on the target topic.
 
 ```bash
 kafka-acls.sh --bootstrap-server kafka-1:9092 \
@@ -241,15 +241,15 @@ kafka-acls.sh --bootstrap-server kafka-1:9092 \
   --cluster
 ```
 
-Quyền `IdempotentWrite` trên Cluster không phải quyền ghi mọi topic. Nó cho phép producer dùng giao thức idempotent; quyền `Write` trên từng topic vẫn quyết định producer được ghi dữ liệu vào đâu.
+`IdempotentWrite` on `Cluster` is not permission to write to every topic. It permits the producer to use the idempotent protocol; `Write` on each individual topic still decides where the producer may write data.
 
-Nếu producer dùng `transactional.id` được cấp quyền phù hợp, Kafka tự bật idempotence theo cơ chế transactional producer. Khi đó, hãy cấp `Write` trên transactional ID cụ thể và `Write` trên các topic; không cấp cluster-wide `IdempotentWrite` rộng hơn nếu không cần.
+If a producer uses a properly authorized `transactional.id`, Kafka enables idempotence automatically under transactional producer semantics. In that case, grant `Write` on the specific transactional ID and `Write` on topics; do not grant broader cluster-wide `IdempotentWrite` unnecessarily.
 
-## 12. ACL cho transactional producer
+## 12. ACLs for Transactional Producers
 
-Transactional producer cần quyền trên cả `TransactionalId` và các topic mà nó ghi.
+A transactional producer needs permissions on both `TransactionalId` and the topics it writes to.
 
-Ví dụ ứng dụng `orders-service` dùng transactional ID `orders-tx-instance-1` và ghi `orders.events`:
+For example, application `orders-service` uses transactional ID `orders-tx-instance-1` and writes to `orders.events`:
 
 ```bash
 kafka-acls.sh --bootstrap-server kafka-1:9092 \
@@ -267,11 +267,11 @@ kafka-acls.sh --bootstrap-server kafka-1:9092 \
   --topic orders.events
 ```
 
-`Write` trên TransactionalId cho phép producer thực hiện các thao tác transaction liên quan như khởi tạo producer ID, thêm partition vào transaction và kết thúc transaction. `Write` cũng ngầm cho phép `Describe`, cần cho một số bước tìm transaction coordinator.
+`Write` on `TransactionalId` allows the producer to execute transaction operations such as initializing the producer ID, adding partitions to transactions, and ending transactions. `Write` also implies `Describe`, which is required for certain transaction coordinator lookup steps.
 
-### Transactional ID theo prefix
+### Prefixed Transactional IDs
 
-Nếu mỗi instance có transactional ID riêng, có thể cấp ACL theo prefix:
+If each instance has its own transactional ID, you can grant ACLs by prefix:
 
 ```bash
 kafka-acls.sh --bootstrap-server kafka-1:9092 \
@@ -283,85 +283,85 @@ kafka-acls.sh --bootstrap-server kafka-1:9092 \
   --resource-pattern-type prefixed
 ```
 
-Ví dụ các ID `orders-tx-pod-0`, `orders-tx-pod-1` cùng khớp prefix `orders-tx-`. Prefix phải đủ riêng cho ứng dụng; tránh cấp `--transactional-id '*'` cho principal dùng chung.
+For example, IDs `orders-tx-pod-0` and `orders-tx-pod-1` both match the `orders-tx-` prefix. The prefix must be specific to the application; avoid granting `--transactional-id '*'` to shared principals.
 
-Không cấu hình nhiều producer đang hoạt động cùng dùng một transactional ID chỉ vì chúng cùng thuộc một service. Kafka dùng transactional ID để nhận diện/fence producer instance cũ; mỗi producer logic cần ID ổn định và không xung đột theo chiến lược triển khai.
+Do not configure multiple active producers to share the same transactional ID merely because they belong to one service. Kafka uses the transactional ID to identify and fence older producer instances; each logical producer needs a stable, non-conflicting ID matching your deployment strategy.
 
-## 13. Transactional producer gửi offset của consumer vào transaction
+## 13. Transactional Producers Sending Consumer Offsets in a Transaction
 
-Một workflow consume-process-produce có thể gửi output record và offset input trong cùng Kafka transaction bằng `sendOffsetsToTransaction()`. Ngoài quyền đọc topic nguồn, consumer group và ghi topic đích, principal còn cần:
+A consume-process-produce workflow can send output records and input offsets inside the same Kafka transaction via `sendOffsetsToTransaction()`. Beyond reading the source topic, consumer group, and writing to the target topic, the principal also needs:
 
-- `Write` trên TransactionalId.
-- `Write` trên topic output.
-- `Read` trên group có offset được đưa vào transaction.
-- `Read` trên topic nguồn theo yêu cầu fetch/transactional offset commit.
+- `Write` on `TransactionalId`.
+- `Write` on output topics.
+- `Read` on the group whose offsets are included in the transaction.
+- `Read` on source topics as required for fetching/transactional offset commits.
 
-Ví dụ ACL cho service vừa đọc `orders.in`, vừa ghi `orders.out`, đồng thời commit offset vào group `orders-transformer-v1`:
+Example ACLs for a service reading `orders.in`, writing `orders.out`, and committing offsets to group `orders-transformer-v1`:
 
 ```bash
-# Đọc topic nguồn
+# Read source topic
 kafka-acls.sh --bootstrap-server kafka-1:9092 --command-config admin.properties \
   --add --allow-principal User:orders-transformer \
   --operation Read --topic orders.in
 
-# Ghi topic kết quả
+# Write output topic
 kafka-acls.sh --bootstrap-server kafka-1:9092 --command-config admin.properties \
   --add --allow-principal User:orders-transformer \
   --operation Write --topic orders.out
 
-# Đọc/commit tiến độ của group
+# Read/commit group progress
 kafka-acls.sh --bootstrap-server kafka-1:9092 --command-config admin.properties \
   --add --allow-principal User:orders-transformer \
   --operation Read --group orders-transformer-v1
 
-# Dùng transaction ID
+# Use transaction ID
 kafka-acls.sh --bootstrap-server kafka-1:9092 --command-config admin.properties \
   --add --allow-principal User:orders-transformer \
   --operation Write --transactional-id orders-transformer-tx-
 ```
 
-Các lệnh trên minh họa quyền chính. Một ứng dụng thật có thể cần quyền bổ sung tùy API, topic nội bộ, AdminClient và cách tạo resource. Dùng broker authorization log để xác định chính xác resource/operation bị từ chối, rồi cấp đúng quyền còn thiếu.
+These commands illustrate the primary permissions. A real application may need extra permissions depending on APIs, internal topics, `AdminClient`, and resource creation behavior. Use broker authorization logs to pinpoint the exact denied resource/operation, then grant only the missing permission.
 
-## 14. ACL cho Cluster và quản trị viên
+## 14. ACLs for Cluster and Administrators
 
-Cluster ACL bảo vệ thao tác toàn cluster. Ví dụ:
+Cluster ACLs protect cluster-wide operations. For example:
 
 ```bash
-# Cho phép platform principal tạo topic ở phạm vi cluster
+# Allow platform principal to create topics cluster-wide
 kafka-acls.sh --bootstrap-server kafka-1:9092 \
   --command-config admin.properties \
   --add --allow-principal User:topic-provisioner \
   --operation Create --cluster
 
-# Cho phép operator mô tả cluster
+# Allow operator to describe the cluster
 kafka-acls.sh --bootstrap-server kafka-1:9092 \
   --command-config admin.properties \
   --add --allow-principal User:kafka-observer \
   --operation Describe --cluster
 ```
 
-Các operation như `Alter`, `AlterConfigs` hoặc `ClusterAction` có thể cho phép thay đổi hoặc thao tác ở phạm vi lớn. Không cấp các quyền này cho producer/consumer chỉ vì ứng dụng gặp lỗi đọc hoặc ghi topic.
+Operations such as `Alter`, `AlterConfigs`, or `ClusterAction` permit sweeping modifications or actions. Never grant these permissions to producers/consumers just because an application encountered topic read/write errors.
 
-Đặc biệt, tạo/xóa ACL được kiểm tra trên Cluster: `Alter` Cluster cho thao tác tạo/xóa ACL; `Describe` Cluster cho thao tác mô tả ACL. Vì vậy, tài khoản chạy `kafka-acls.sh --add` hoặc `--remove` cần quyền quản trị ACL, không phải quyền `Write` trên topic nghiệp vụ.
+Specifically, creating/deleting ACLs is checked on `Cluster`: `Alter` Cluster for creating/deleting ACLs; `Describe` Cluster for listing ACLs. Therefore, the account running `kafka-acls.sh --add` or `--remove` needs ACL admin permissions, not `Write` on business topics.
 
-## 15. Bảng quyền tham khảo theo vai trò
+## 15. Reference Permission Matrix by Role
 
-| Vai trò | Topic | Group | Cluster | TransactionalId |
+| Role | `Topic` | `Group` | `Cluster` | `TransactionalId` |
 |---|---|---|---|---|
-| Consumer thông thường | `Read` trên topic nguồn | `Read` trên group | Không cần quyền cluster-wide | Không cần |
-| Producer thông thường | `Write` trên topic đích | Không cần | Không cần nếu không dùng idempotence cần ACL riêng | Không cần |
-| Producer idempotent không transaction ID | `Write` trên topic đích | Không cần | `IdempotentWrite` | Không cần |
-| Transactional producer | `Write` trên topic đích | `Read` nếu gửi consumer offset trong transaction | Không cần cấp `IdempotentWrite` cluster-wide khi đã dùng transactional ID đúng cách | `Write` trên ID/prefix của ứng dụng |
-| Kafka Streams EOS application | `Read` source, `Write` output và internal topic theo topology | `Read` trên `application.id`/group | Có thể cần quyền tạo internal topic nếu broker tự tạo | `Write` trên transactional ID/prefix do Streams sử dụng |
-| Kafka Connect source connector | `Write` trên topic đích và quyền tạo topic nếu connector/worker cần | Group có thể không dùng cho source offset của connector | Worker có thể cần quyền quản trị/internal resource riêng | Chỉ cần nếu connector producer dùng transaction ID |
-| Kafka Connect sink connector | `Read` trên topic nguồn | `Read` trên group ID của connector | Thường không cần | Không cần |
-| ACL administrator | Tùy thao tác quản trị topic | Tùy thao tác group | `Alter` để quản lý ACL, `Describe` để list ACL | Tùy quản trị transaction |
+| Regular consumer | `Read` on source topics | `Read` on group | No cluster-wide permissions needed | Not needed |
+| Regular producer | `Write` on target topics | Not needed | Not needed unless using idempotence requiring separate ACL | Not needed |
+| Idempotent producer without transaction ID | `Write` on target topics | Not needed | `IdempotentWrite` | Not needed |
+| Transactional producer | `Write` on target topics | `Read` if sending consumer offsets in transaction | Do not grant cluster-wide `IdempotentWrite` when using transactional ID properly | `Write` on application ID/prefix |
+| Kafka Streams EOS application | `Read` source, `Write` output and internal topics per topology | `Read` on `application.id`/group | May need internal topic creation permission if broker auto-creates | `Write` on transactional ID/prefix used by Streams |
+| Kafka Connect source connector | `Write` on target topics and topic creation if connector/worker requires it | Group may not be used for connector source offsets | Worker may need separate admin/internal resource permissions | Needed only if connector producer uses transaction ID |
+| Kafka Connect sink connector | `Read` on source topics | `Read` on connector's group ID | Usually not needed | Not needed |
+| ACL administrator | Per topic admin tasks | Per group tasks | `Alter` to manage ACLs, `Describe` to list ACLs | Per transaction admin |
 
-Đây là bảng định hướng. Kafka Streams và Kafka Connect còn dùng internal topics, application/connector group IDs, Config/Offset/Status topics và Admin API. Hãy cấp ACL theo đúng topology và worker configuration thay vì chỉ dựa trên tên vai trò.
+This table is directional. Kafka Streams and Kafka Connect also use internal topics, application/connector group IDs, Config/Offset/Status topics, and Admin APIs. Grant ACLs based on the exact topology and worker configuration rather than role names alone.
 
-## 16. Xem ACL đang áp dụng cho resource
+## 16. Viewing Active ACLs for a Resource
 
-Liệt kê ACL trên một topic:
+List ACLs on a topic:
 
 ```bash
 kafka-acls.sh --bootstrap-server kafka-1:9092 \
@@ -369,7 +369,7 @@ kafka-acls.sh --bootstrap-server kafka-1:9092 \
   --list --topic orders.events
 ```
 
-Lệnh trên liệt kê ACL của pattern chính xác được chỉ định; nó có thể không hiện ACL wildcard hoặc prefix đang ảnh hưởng tới topic. Để xem các ACL matching topic:
+This command lists ACLs matching the exact pattern specified; it may omit wildcard or prefix ACLs affecting the topic. To view all ACLs matching the topic:
 
 ```bash
 kafka-acls.sh --bootstrap-server kafka-1:9092 \
@@ -378,7 +378,7 @@ kafka-acls.sh --bootstrap-server kafka-1:9092 \
   --resource-pattern-type match
 ```
 
-Liệt kê ACL theo principal:
+List ACLs by principal:
 
 ```bash
 kafka-acls.sh --bootstrap-server kafka-1:9092 \
@@ -386,11 +386,11 @@ kafka-acls.sh --bootstrap-server kafka-1:9092 \
   --list --principal User:orders-reader
 ```
 
-`match` hữu ích khi điều tra quyền hiệu lực do literal, wildcard và prefixed pattern cùng tác động. Khi dùng `--remove` với pattern type `match`, hãy kiểm tra kỹ vì lệnh có thể xóa nhiều ACL hơn dự định.
+`match` is helpful when investigating effective permissions across literal, wildcard, and prefixed patterns. When using `--remove` with pattern type `match`, check carefully because it can delete more ACLs than intended.
 
-## 17. Xóa ACL có kiểm soát
+## 17. Removing ACLs Safely
 
-Ví dụ xóa đúng quyền `Write` của `User:orders-writer` trên topic `orders.events`:
+Example removing specifically `Write` for `User:orders-writer` on topic `orders.events`:
 
 ```bash
 kafka-acls.sh --bootstrap-server kafka-1:9092 \
@@ -402,13 +402,13 @@ kafka-acls.sh --bootstrap-server kafka-1:9092 \
   --resource-pattern-type literal
 ```
 
-Sau khi xóa, chạy `--list` với `--resource-pattern-type match` để xác nhận không còn wildcard/prefix ACL khác cấp quyền tương tự. Xóa một literal ACL không có nghĩa principal chắc chắn mất quyền nếu một ACL prefix hoặc wildcard vẫn cho phép.
+After removal, run `--list` with `--resource-pattern-type match` to confirm no other wildcard/prefix ACL still grants equivalent permission. Deleting a literal ACL does not guarantee the principal lost access if a prefix or wildcard ACL still permits it.
 
-Không xóa ACL `super.users` bằng `kafka-acls.sh`; `super.users` là cấu hình broker. Thay đổi danh sách này cần quy trình cấu hình và restart/rollout phù hợp.
+You cannot remove `super.users` with `kafka-acls.sh`; `super.users` is a broker configuration. Changing that list requires an appropriate configuration change and restart/rollout workflow.
 
-## 18. Deny ACL và xung đột pattern
+## 18. Deny ACLs and Pattern Conflicts
 
-Có thể dùng `--deny-principal` hoặc `--deny-host` để từ chối một principal/host trong khi một rule rộng hơn cho phép. Ví dụ cho phép mọi user đọc topic nhưng từ chối một principal cụ thể:
+You can use `--deny-principal` or `--deny-host` to reject a principal/host while a broader rule permits access. For example, allow all users to read a topic while denying one specific principal:
 
 ```bash
 kafka-acls.sh --bootstrap-server kafka-1:9092 \
@@ -419,55 +419,55 @@ kafka-acls.sh --bootstrap-server kafka-1:9092 \
   --operation Read --topic public.events
 ```
 
-Deny ACL có thể tạo ra tình huống khó điều tra khi một ACL prefix cho phép nhưng một ACL literal từ chối. Với production, ưu tiên mô hình default-deny và chỉ tạo allow ACL cần thiết. Dùng deny khi có yêu cầu rõ ràng, ghi lại lý do, chủ sở hữu và thời hạn gỡ bỏ.
+Deny ACLs can create hard-to-diagnose situations when a prefix ACL allows while a literal ACL denies. In production, prefer a default-deny model and create only needed allow ACLs. Use deny only for explicit requirements, documenting the reason, owner, and removal deadline.
 
-`--allow-host` và `--deny-host` nhận IP address, không nhận hostname. Khi ứng dụng chạy sau NAT, proxy hoặc container network, hãy xác minh địa chỉ nguồn mà broker thực sự nhìn thấy.
+`--allow-host` and `--deny-host` accept IP addresses, not hostnames. When applications run behind NAT, proxies, or container networks, verify the actual source address seen by the broker.
 
-## 19. Xử lý lỗi authorization thường gặp
+## 19. Troubleshooting Common Authorization Errors
 
-| Lỗi | Resource thường liên quan | Cách kiểm tra |
+| Error | Typically involved resource | What to check |
 |---|---|---|
-| `TOPIC_AUTHORIZATION_FAILED` | Topic | Principal có `Read`/`Write` đúng topic không? Có wildcard/prefix deny không? |
-| `GROUP_AUTHORIZATION_FAILED` | Group | Group ID runtime có khớp ACL không? Consumer có `Read` trên group không? |
-| `CLUSTER_AUTHORIZATION_FAILED` | Cluster | Admin API có yêu cầu `Create`, `Alter`, `Describe`, `ClusterAction` hoặc operation khác trên Cluster không? |
-| `TRANSACTIONAL_ID_AUTHORIZATION_FAILED` | TransactionalId | `transactional.id` runtime có khớp literal/prefix ACL và có `Write` không? |
-| Lỗi khi `sendOffsetsToTransaction()` | Group, Topic, TransactionalId | Kiểm tra `Write` TransactionalId, `Read` Group, `Read` topic nguồn và quyền topic liên quan |
-| Không list được ACL | Cluster | Principal quản trị có `Describe` Cluster hoặc nằm trong `super.users` không? |
-| Không tạo/xóa được ACL | Cluster | Principal quản trị có `Alter` Cluster không? |
-| Principal không khớp ACL dù username đúng | Principal mapping | Kiểm tra SASL username, SSL DN, `ssl.principal.mapping.rules` hoặc Kerberos mapping |
+| `TOPIC_AUTHORIZATION_FAILED` | `Topic` | Does the principal have `Read`/`Write` on the right topic? Are there wildcard/prefix denies? |
+| `GROUP_AUTHORIZATION_FAILED` | `Group` | Does the runtime group ID match the ACL? Does the consumer have `Read` on the group? |
+| `CLUSTER_AUTHORIZATION_FAILED` | `Cluster` | Does the Admin API require `Create`, `Alter`, `Describe`, `ClusterAction`, or another operation on `Cluster`? |
+| `TRANSACTIONAL_ID_AUTHORIZATION_FAILED` | `TransactionalId` | Does runtime `transactional.id` match a literal/prefix ACL with `Write`? |
+| Error during `sendOffsetsToTransaction()` | `Group`, `Topic`, `TransactionalId` | Check `Write` on `TransactionalId`, `Read` on `Group`, `Read` on source topic, and related topic permissions |
+| Cannot list ACLs | `Cluster` | Does the admin principal have `Describe` on `Cluster` or membership in `super.users`? |
+| Cannot create/delete ACLs | `Cluster` | Does the admin principal have `Alter` on `Cluster`? |
+| Principal does not match ACL despite correct username | Principal mapping | Check SASL username, SSL DN, `ssl.principal.mapping.rules`, or Kerberos mapping |
 
-Quy trình chẩn đoán:
+Diagnostic workflow:
 
-1. Lấy principal thực tế từ broker log hoặc thông tin kết nối đã xác thực.
-2. Ghi lại operation, resource type và resource name trong authorization failure log.
-3. Liệt kê ACL theo resource với `--resource-pattern-type match`.
-4. Kiểm tra literal, wildcard, prefixed pattern và deny ACL.
-5. Xác nhận `group.id`, topic name và `transactional.id` trong runtime config đúng với ACL.
-6. Cấp đúng operation trên đúng resource, không cấp `All` để thử nhanh.
-7. Kiểm thử lại bằng chính principal của ứng dụng.
+1. Retrieve the effective principal from broker logs or authenticated connection details.
+2. Note the operation, resource type, and resource name in the authorization failure log.
+3. List ACLs for the resource using `--resource-pattern-type match`.
+4. Inspect literal, wildcard, prefixed patterns, and deny ACLs.
+5. Confirm runtime `group.id`, topic name, and `transactional.id` match the ACLs.
+6. Grant only the missing operation on the exact resource; never grant `All` as a quick test.
+7. Retest using the application's actual principal.
 
-## 20. Nguyên tắc least privilege cho production
+## 20. Least-Privilege Principles for Production
 
-- Mỗi ứng dụng/service nên có principal riêng; không chia sẻ credential giữa producer, consumer và admin.
-- Dùng ACL literal cho topic/group/transactional ID nếu danh sách resource ổn định.
-- Dùng prefixed pattern chỉ khi namespace được quản lý và phạm vi prefix đủ hẹp.
-- Không cấp wildcard `*` hoặc `All` cho principal nghiệp vụ.
-- Producer chỉ cần `Write` trên output topic; consumer chỉ cần `Read` trên input topic và `Read` trên group của mình.
-- Không cấp `Create` topic cho producer nếu topic do platform provision.
-- Không cấp `Alter`/`ClusterAction` cho ứng dụng thông thường.
-- Producer idempotent không transaction ID cần `IdempotentWrite` trên Cluster; transactional producer cần `Write` trên TransactionalId tương ứng.
-- Tách ACL cho topic nguồn, topic output, internal topic và DLQ.
-- Giữ `allow.everyone.if.no.acl.found=false` và giới hạn `super.users`.
-- Audit thay đổi ACL, principal mapping, host và pattern; có quy trình revoke khi service ngừng hoạt động.
-- Kiểm thử ACL sau khi đổi tên topic, group ID, transactional ID hoặc triển khai thêm instance.
+- Each application/service should have its own principal; never share credentials across producers, consumers, and admins.
+- Use `LITERAL` ACLs for topics/groups/transactional IDs when resource lists are stable.
+- Use `PREFIXED` patterns only when namespaces are governed and prefix scope is narrow.
+- Never grant `*` wildcards or `All` to business principals.
+- Producers need only `Write` on output topics; consumers need only `Read` on input topics and `Read` on their own groups.
+- Do not grant topic `Create` to producers if the platform provisions topics.
+- Do not grant `Alter`/`ClusterAction` to ordinary applications.
+- Idempotent producers without a transaction ID need `IdempotentWrite` on `Cluster`; transactional producers need `Write` on the matching `TransactionalId`.
+- Separate ACLs across source topics, output topics, internal topics, and DLQs.
+- Keep `allow.everyone.if.no.acl.found=false` and limit `super.users`.
+- Audit ACL changes, principal mappings, hosts, and patterns; maintain a revocation process when services are decommissioned.
+- Retest ACLs after renaming topics, group IDs, transactional IDs, or deploying additional instances.
 
-## 21. Ghi nhớ
+## 21. Key Takeaways
 
-Kafka ACL là rule gắn principal, operation, resource pattern, permission và host. `Topic` bảo vệ dữ liệu; `Group` bảo vệ membership/offset; `Cluster` bảo vệ thao tác toàn cluster và quản trị ACL; `TransactionalId` bảo vệ producer transaction. Consumer cần `Read` trên topic và group; producer cần `Write` trên topic; producer idempotent không transaction ID cần `IdempotentWrite` trên Cluster; transactional producer cần `Write` trên transactional ID và topic đích.
+Kafka ACLs are rules binding principal, operation, resource pattern, permission, and host. `Topic` protects data; `Group` protects membership/offsets; `Cluster` protects cluster-wide operations and ACL administration; `TransactionalId` protects producer transactions. Consumers need `Read` on topics and groups; producers need `Write` on topics; idempotent producers without transaction IDs need `IdempotentWrite` on `Cluster`; transactional producers need `Write` on their transactional ID and target topics.
 
-Trên KRaft, dùng `StandardAuthorizer` và quản lý ACL qua `kafka-acls.sh` hoặc AdminClient. Mặc định không có ACL phù hợp là từ chối; `super.users` bỏ qua ACL và cần được giữ rất nhỏ. Literal, wildcard và prefixed pattern có phạm vi khác nhau; khi điều tra phải liệt kê ACL matching chứ không chỉ ACL literal. Cấp quyền theo least privilege, kiểm tra principal thực tế và không dùng `All` để chữa lỗi authorization.
+On KRaft, use `StandardAuthorizer` and manage ACLs through `kafka-acls.sh` or `AdminClient`. By default, having no matching ACL denies access; `super.users` bypass ACLs and must be kept tiny. Literal, wildcard, and prefixed patterns differ in scope; when investigating, list matching ACLs rather than only literal ones. Grant least-privilege permissions, verify the effective principal, and never use `All` to silence authorization errors.
 
-## Tài liệu tham khảo
+## References
 
 - [Apache Kafka 4.4 – Authorization and ACLs](https://kafka.apache.org/44/security/authorization-and-acls/)
 - [Apache Kafka 4.4 – Security Model](https://kafka.apache.org/44/security/security-model/)

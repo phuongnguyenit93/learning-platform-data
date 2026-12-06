@@ -1,215 +1,215 @@
-# Định nghĩa mục tiêu độ trễ, tỷ lệ lỗi và quy trình ứng phó sự cố
+# Defining Latency Targets, Error Rates, and Incident Response Procedures
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Một dịch vụ RSocket có thể vẫn giữ nhiều kết nối hoạt động nhưng người dùng không nhận được phản hồi đúng thời hạn, stream cập nhật chậm hoặc request bị lỗi. Để vận hành có trách nhiệm, đội ngũ cần định nghĩa rõ điều gì được xem là dịch vụ tốt, ngưỡng nào cần cảnh báo và ai sẽ làm gì khi chất lượng suy giảm.
+An RSocket service can maintain many active connections while users miss responses on time, streams lag behind, or requests fail. To operate responsibly, teams must define what counts as good service, which thresholds trigger alerts, and who acts when quality degrades.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Chọn Service Level Indicator (SLI) phản ánh trải nghiệm thực tế của client.
-- Định nghĩa Service Level Objective (SLO) cho độ trễ, tỷ lệ lỗi và tính sẵn sàng.
-- Tính error budget và tốc độ tiêu thụ ngân sách lỗi (burn rate).
-- Thiết kế cảnh báo dựa trên nhiều cửa sổ thời gian thay vì chỉ dùng ngưỡng CPU hoặc một spike ngắn.
-- Phân biệt mục tiêu của request-response, fire-and-forget, request-stream và request-channel.
-- Tổ chức ứng phó sự cố với vai trò, mức độ nghiêm trọng, kênh liên lạc và runbook.
-- Giảm tác động trước, tìm nguyên nhân trong khi sự cố được kiểm soát, rồi xác nhận phục hồi bằng SLI.
-- Viết postmortem không đổ lỗi và chuyển bài học thành hành động có người phụ trách.
+- Choose Service Level Indicators (SLIs) reflecting actual client experience.
+- Define Service Level Objectives (SLOs) for latency, error rates, and availability.
+- Compute error budgets and error budget consumption speeds (burn rates).
+- Design multi-window alerts rather than relying solely on CPU thresholds or brief spikes.
+- Distinguish targets for request-response, fire-and-forget, request-stream, and request-channel.
+- Organize incident response with clear roles, severities, communication channels, and runbooks.
+- Mitigate impact first, find root causes while stabilized, and verify recovery using SLIs.
+- Write blameless postmortems and convert lessons into owned action items.
 
-## SLI, SLO và SLA
+## SLI, SLO, and SLA
 
-Ba khái niệm thường đi cùng nhau nhưng có ý nghĩa khác nhau:
+These three concepts go together but carry distinct meanings:
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 |---|---|---|
-| SLI (Service Level Indicator) | Chỉ số đo chất lượng thực tế mà người dùng cảm nhận | Tỷ lệ request hợp lệ hoàn tất thành công trong 200 ms |
-| SLO (Service Level Objective) | Mục tiêu nội bộ cho SLI trong một cửa sổ thời gian | 99,9% request đủ điều kiện hoàn tất thành công trong 200 ms trong 30 ngày |
-| SLA (Service Level Agreement) | Cam kết dịch vụ với khách hàng, có thể kèm điều khoản hoặc tín dụng dịch vụ | Hợp đồng quy định availability tối thiểu theo tháng |
+| SLI (Service Level Indicator) | Metric measuring actual user-perceived quality | Share of valid requests completing successfully within 200 ms |
+| SLO (Service Level Objective) | Internal target for an SLI over a time window | 99.9% of eligible requests complete successfully within 200 ms over 30 days |
+| SLA (Service Level Agreement) | Customer-facing commitment, potentially with penalties or service credits | Contract stipulating minimum monthly availability |
 
-SLO giúp đội ngũ ra quyết định kỹ thuật và ưu tiên độ tin cậy. SLA là cam kết bên ngoài có hệ quả thương mại/pháp lý. Không nên lấy một con số SLA làm mục tiêu vận hành duy nhất nếu nó không đủ nhạy để phát hiện suy giảm sớm.
+SLOs guide engineering decisions and reliability prioritization. SLAs are external commitments with commercial/legal consequences. Never rely on an SLA number as the sole operational target if it is too coarse to catch degradation early.
 
 ~~~mermaid
 flowchart TD
-    A[Trải nghiệm người dùng] --> B[SLI: đo chất lượng]
-    B --> C[SLO: đặt mục tiêu theo cửa sổ]
+    A[User experience] --> B[SLI: measure quality]
+    B --> C[SLO: set windowed target]
     C --> D[Error budget]
-    D --> E{Ngân sách còn đủ?}
-    E -->|Có| F[Tiếp tục thay đổi có kiểm soát]
-    E -->|Sắp cạn hoặc hết| G[Ưu tiên độ tin cậy và giảm rủi ro]
+    D --> E{Enough budget remaining?}
+    E -->|Yes| F[Continue controlled changes]
+    E -->|Low or exhausted| G[Prioritize reliability and reduce risk]
 ~~~
 
-Một SLI tốt phải có định nghĩa đo lường rõ ràng: sự kiện nào được tính, thời điểm bắt đầu/kết thúc, mẫu số, mẫu số có loại trừ trường hợp nào và nguồn dữ liệu nào là chuẩn. Nếu hai dashboard tính cùng một SLI bằng hai mẫu số khác nhau, đội vận hành không thể dùng chúng để ra quyết định nhất quán.
+A good SLI needs an unambiguous measurement definition: which events count, start/end timestamps, the denominator, any exclusions from the denominator, and the authoritative data source. If two dashboards compute the same SLI with different denominators, operations cannot use them for consistent decisions.
 
-## Xác định SLI cho RSocket
+## Defining SLIs for RSocket
 
-RSocket có nhiều interaction model và stream có thể sống lâu. Vì vậy, không nên dùng một phép đo latency duy nhất cho mọi loại tương tác.
+RSocket has multiple interaction models and long-lived streams. Therefore, do not apply a single latency metric across every interaction type.
 
-| Interaction | SLI độ trễ phù hợp | SLI kết quả phù hợp |
+| Interaction | Appropriate Latency SLI | Appropriate Outcome SLI |
 |---|---|---|
-| Request-response | Thời gian từ lúc server nhận request đến lúc response hoàn tất; đối chiếu thêm client end-to-end latency | Tỷ lệ request hoàn tất thành công |
-| Fire-and-forget | Thời gian server tiếp nhận hoặc ghi nhận command, nếu có đo được | Tỷ lệ command được tiếp nhận/xử lý theo hợp đồng ứng dụng |
-| Request-stream | Time-to-first-item và độ trễ/freshness giữa các event | Tỷ lệ stream thiết lập thành công; tỷ lệ event đến đúng hạn |
-| Request-channel | Thời gian phản hồi từng message hoặc time-to-first-response; thời lượng channel là chỉ số vòng đời riêng | Tỷ lệ message được xử lý/acknowledge theo hợp đồng |
+| Request-response | Time from server receiving request to response completion; cross-check with client end-to-end latency | Share of requests completing successfully |
+| Fire-and-forget | Time for server to accept or persist command, if measurable | Share of commands accepted/processed per application contract |
+| Request-stream | Time-to-first-item and inter-event latency/freshness | Share of streams established successfully; share of events arriving on time |
+| Request-channel | Per-message response time or time-to-first-response; channel duration is a separate lifecycle metric | Share of messages processed/acknowledged per contract |
 
-### Request-response latency
+### Request-Response Latency
 
-Định nghĩa một request đủ điều kiện khi server nhận được interaction thuộc route đang đo và có thể xác định kết quả. Có thể đo:
+Define an eligible request as one received by the server on the measured route whose outcome can be determined. Measure:
 
-- Client end-to-end: từ khi client phát request tới khi nhận response/error.
-- Server duration: từ lúc server bắt đầu xử lý request tới khi handler kết thúc.
-- Dependency duration: thời gian gọi database hoặc service khác bên trong handler.
+- Client end-to-end: from when the client sends the request until receiving the response/error.
+- Server duration: from when the server starts handling the request until the handler finishes.
+- Dependency duration: time spent calling databases or external services inside the handler.
 
-Client latency và server latency trả lời hai câu hỏi khác nhau. Nếu client thấy 500 ms nhưng server handler chỉ mất 30 ms, cần điều tra transport, proxy, client queue hoặc phần encode/decode. Nếu cả hai đều cao, trace phía server giúp tìm chặng chậm.
+Client latency and server latency answer different questions. If clients see 500 ms while the server handler takes only 30 ms, investigate transport, proxies, client queues, or encode/decode overhead. If both are high, server-side traces pinpoint the slow step.
 
-### Stream latency và freshness
+### Stream Latency and Freshness
 
-Một request-stream có thể mở trong nhiều giờ. Dùng toàn bộ stream duration làm latency SLO sẽ tạo ra chỉ số vô nghĩa: stream càng khỏe và sống lâu thì duration càng lớn.
+A request-stream may remain open for hours. Using total stream duration as a latency SLO creates a meaningless metric: the healthier and longer-lived a stream is, the higher its duration climbs.
 
-Thay vào đó, đo:
+Instead, measure:
 
-- Time-to-first-item: thời gian từ khi request stream được chấp nhận tới event đầu tiên.
-- Inter-event delay: thời gian giữa các event liên tiếp nếu ứng dụng yêu cầu nhịp cập nhật ổn định.
-- Data freshness: tuổi của dữ liệu khi client nhận, thường dựa trên event timestamp hoặc source timestamp.
-- Stream termination rate: tỷ lệ stream kết thúc bất thường hoặc bị reset.
+- Time-to-first-item: time from stream request acceptance to the first emitted event.
+- Inter-event delay: gap between consecutive events if the application requires a steady update cadence.
+- Data freshness: age of data when the client receives it, usually derived from event or source timestamps.
+- Stream termination rate: rate at which streams end abnormally or get reset.
 
-Một stream có thể giữ kết nối thành công nhưng không phát dữ liệu mới. Nếu nghiệp vụ yêu cầu cập nhật realtime, freshness thường có ý nghĩa hơn việc socket vẫn mở.
+A stream can keep its connection healthy while emitting no fresh updates. When business logic demands real-time updates, freshness matters more than whether the socket stays open.
 
-### Fire-and-forget cần hợp đồng đo rõ ràng
+### Fire-and-Forget Requires an Explicit Measurement Contract
 
-Fire-and-forget không trả response nghiệp vụ cho requester. Việc gửi publisher hoàn tất không chứng minh command đã được lưu bền vững hoặc xử lý thành công.
+Fire-and-forget returns no business response to the requester. Publisher completion on the sender does not prove the command was durably saved or successfully processed.
 
-Nếu muốn đặt SLO cho fire-and-forget, hãy đo một mốc mà server có thể xác nhận:
+To set an SLO for fire-and-forget, measure a milestone the server can verify:
 
-- Command đã được handler nhận.
-- Command đã được ghi vào durable queue/database.
-- Command đã được xử lý hoàn tất.
+- Command received by the handler.
+- Command persisted to a durable queue/database.
+- Command processed to completion.
 
-Chọn đúng mốc theo hợp đồng. Nếu cần chứng minh durable acceptance, ứng dụng cần acknowledgement riêng, receipt, outbox hoặc trạng thái command có thể truy vấn.
+Pick the milestone matching your contract. To prove durable acceptance, the application needs a separate acknowledgement, receipt, outbox, or queryable command status.
 
-## Định nghĩa SLO độ trễ và tỷ lệ lỗi
+## Defining Latency and Error-Rate SLOs
 
-Một mẫu SLO thực tế cho route request-response:
+A practical SLO template for a request-response route:
 
-> Trong cửa sổ 30 ngày, ít nhất 99,9% request đủ điều kiện tới route inventory.lookup phải hoàn tất thành công trong 200 ms.
+> Over a 30-day window, at least 99.9% of eligible requests to route `inventory.lookup` must complete successfully within 200 ms.
 
-Cách định nghĩa này kết hợp thành công và latency trong cùng một good event:
+This definition combines success and latency into a single good event:
 
-- Mẫu số: tất cả request đủ điều kiện đã được server nhận.
-- Tử số: request kết thúc thành công và có duration không vượt 200 ms.
-- Request lỗi, timeout hoặc thành công nhưng vượt 200 ms đều là bad event.
+- Denominator: all eligible requests received by the server.
+- Numerator: requests that succeed with duration at or below 200 ms.
+- Failed requests, timeouts, and successful requests exceeding 200 ms are all bad events.
 
-Có thể định nghĩa riêng SLO tỷ lệ lỗi:
+You can define a separate error-rate SLO:
 
-> Tỷ lệ request kết thúc bằng lỗi ứng dụng hoặc lỗi hệ thống không vượt 0,1% trong 30 ngày.
+> The ratio of requests ending in application or system errors must not exceed 0.1% over 30 days.
 
-Định nghĩa error cần thống nhất. Ví dụ, lỗi validation do người dùng gửi dữ liệu sai có thể được phân loại riêng với lỗi server. Tuy nhiên, không loại bỏ lỗi chỉ vì nó khó xử lý hoặc làm SLO xấu đi. Nếu lỗi đó khiến thao tác mà người dùng mong muốn không thực hiện được, hãy quyết định dựa trên trải nghiệm và hợp đồng dịch vụ.
+Error definitions must stay consistent. For example, client-input validation errors can be classified separately from server errors. However, never exclude errors simply because they are hard to fix or worsen the SLO. If an error prevents users from completing their intended action, decide inclusion based on user experience and service contracts.
 
-### Ví dụ SLI dạng tỷ lệ
+### Ratio SLI Example
 
-Với SLO 99,9%, tính SLI theo công thức:
+For a 99.9% SLO, compute the SLI as:
 
 ~~~text
 SLI = (Good events / Eligible events) x 100%
 ~~~
 
-Trong đó good event là request thành công trong ngưỡng latency đã định nghĩa.
+Where a good event is a successful request within the defined latency threshold.
 
 ~~~text
 Error budget ratio = 1 - 0.999 = 0.001 = 0.1%
 ~~~
 
-Nếu có 1.000.000 request đủ điều kiện trong cửa sổ, ngân sách cho phép tối đa 1.000 bad event. Đây là ngân sách theo tỷ lệ sự kiện, không phải lời hứa rằng mọi giờ đều được phép có một số lỗi cố định.
+With 1,000,000 eligible requests in the window, the budget permits at most 1,000 bad events. This is an event-ratio budget over the window, not a promise that every hour gets a fixed allowance of errors.
 
-### Ví dụ mục tiêu khởi đầu
+### Starter Target Examples
 
-Các con số dưới đây chỉ là ví dụ để bắt đầu thảo luận; hãy điều chỉnh bằng dữ liệu tải, trải nghiệm người dùng và cam kết sản phẩm.
+The numbers below are conversation starters only; tune them with load data, user expectations, and product commitments.
 
-| SLI | Ví dụ SLO 30 ngày | Ghi chú |
+| SLI | Example 30-Day SLO | Notes |
 |---|---:|---|
-| Request-response success trong 200 ms | 99,9% | Tính lỗi và request chậm là bad event |
-| Request-response error rate | Không quá 0,1% | Phân loại lỗi theo hợp đồng |
-| Time-to-first-item của stream trong 500 ms | 99,5% | Đo riêng theo route stream |
-| Event freshness dưới 2 giây | 99% event | Phù hợp luồng cập nhật trạng thái |
-| Command được durable-accepted trong 300 ms | 99,9% | Chỉ dùng nếu có receipt sau commit |
+| Request-response success within 200 ms | 99.9% | Counts both errors and slow requests as bad events |
+| Request-response error rate | At most 0.1% | Classify errors per contract |
+| Stream time-to-first-item within 500 ms | 99.5% | Measured per stream route |
+| Event freshness under 2 seconds | 99% of events | Suited to state update feeds |
+| Command durably accepted within 300 ms | 99.9% | Use only when a post-commit receipt exists |
 
-Không áp dụng cùng ngưỡng 200 ms cho mọi route. Một route đọc cache, route gọi nhiều service và route tạo báo cáo có đặc tính khác nhau. Đặt mục tiêu theo mức quan trọng nghiệp vụ và trải nghiệm mà client cần.
+Do not apply the same 200 ms threshold to every route. A cache-read route, a fan-out aggregation route, and a reporting route have different profiles. Set targets according to business criticality and required client experience.
 
-## Chọn mẫu số và phân loại lỗi
+## Choosing Denominators and Classifying Errors
 
-Một SLI có thể bị sai lệch nếu mẫu số không được định nghĩa cẩn thận.
+An SLI becomes misleading if the denominator is carelessly defined.
 
-| Trường hợp | Cách xử lý cần quyết định |
+| Case | Decision Required |
 |---|---|
-| Request được server nhận và trả lỗi 5xx tương đương | Thường tính là bad event |
-| Handler timeout | Tính là bad event nếu người dùng không nhận được kết quả đúng hạn |
-| Request bị từ chối do quota của service | Thường là bad event đối với SLO của service |
-| Client gửi route không tồn tại | Có thể phân loại là lỗi hợp đồng/client; công bố rõ có tính vào SLO hay không |
-| Client hủy request trước khi server xử lý | Xác định theo hợp đồng; theo dõi riêng cancellation |
-| Mạng phía client mất trước khi server nhận request | Không xuất hiện trong server-side denominator; cần client-side SLI nếu trải nghiệm đầu-cuối phải bao gồm trường hợp này |
-| Request test/health check | Chỉ loại nếu đã quy định rõ và không dùng health check để thay thế traffic thật |
+| Server receives request and returns 5xx equivalent | Usually counted as a bad event |
+| Handler timeout | Counted as a bad event if the user does not receive a timely result |
+| Request rejected by service quota | Usually a bad event for the service's SLO |
+| Client sends nonexistent route | May be classified as a client/contract error; document explicitly whether it counts toward the SLO |
+| Client cancels request before server processes it | Define per contract; track cancellations separately |
+| Client network drops before server receives request | Absent from server-side denominator; use client-side SLI if end-to-end experience must include this |
+| Test/health-check requests | Exclude only if explicitly specified, and never use synthetic health checks to dilute real traffic |
 
-Đối với SLO trải nghiệm người dùng, client-side SLI thường phản ánh đầy đủ hơn server-side SLI. Có thể dùng cả hai: client SLI làm mục tiêu người dùng, server SLI để chẩn đoán trách nhiệm của service.
+For user-experience SLOs, client-side SLIs typically paint a fuller picture than server-side SLIs. You can track both: client SLIs as the user target, server SLIs to isolate service responsibility.
 
-## Error budget và burn rate
+## Error Budgets and Burn Rates
 
-Error budget là phần bad event được phép xảy ra trong cửa sổ SLO.
+The error budget is the share of bad events allowed during the SLO window.
 
-Với SLO 99,9%, error budget ratio là 0,1%. Khi service sử dụng hết ngân sách, đội ngũ đã không đạt mục tiêu độ tin cậy của cửa sổ đó.
+With a 99.9% SLO, the error budget ratio is 0.1%. Once a service consumes its full budget, the team has missed that window's reliability objective.
 
-Burn rate cho biết tốc độ tiêu thụ ngân sách so với tốc độ cho phép:
+Burn rate measures how fast budget is being consumed relative to the sustainable rate:
 
 ~~~text
 Burn rate = Observed error ratio / Allowed error ratio
 ~~~
 
-Ví dụ:
+Example:
 
-- SLO 99,9% cho phép error ratio 0,1%.
-- Error ratio thực tế trong một cửa sổ là 0,5%.
-- Burn rate là 0,5% / 0,1% = 5x.
+- A 99.9% SLO permits a 0.1% error ratio.
+- Observed error ratio in a window is 0.5%.
+- Burn rate is 0.5% / 0.1% = 5x.
 
-Nếu tốc độ này duy trì liên tục, service đang tiêu thụ error budget nhanh gấp năm lần tốc độ cho phép trong toàn kỳ.
+If this rate persists, the service burns its error budget five times faster than the window allows.
 
-### Ví dụ tính ngân sách
+### Budget Calculation Example
 
-Giả sử có 10 triệu request đủ điều kiện trong 30 ngày:
+Suppose there are 10 million eligible requests over 30 days:
 
-| Mục | Giá trị |
+| Item | Value |
 |---|---:|
-| SLO | 99,9% |
-| Error budget ratio | 0,1% |
-| Eligible events | 10.000.000 |
-| Bad events tối đa theo ngân sách | 10.000 |
-| Bad events quan sát được | 2.000 |
-| Budget đã tiêu thụ | 20% |
+| SLO | 99.9% |
+| Error budget ratio | 0.1% |
+| Eligible events | 10,000,000 |
+| Max bad events in budget | 10,000 |
+| Observed bad events | 2,000 |
+| Budget consumed | 20% |
 
-Không chỉ xem budget còn bao nhiêu. Hãy xem tốc độ tiêu thụ gần đây: 2.000 lỗi trải đều trong tháng khác với 2.000 lỗi xảy ra trong 10 phút.
+Do not look solely at remaining budget. Watch recent consumption speed: 2,000 errors spread evenly across a month differ drastically from 2,000 errors occurring in 10 minutes.
 
-## Cảnh báo theo burn rate nhiều cửa sổ
+## Multi-Window Burn-Rate Alerting
 
-Cảnh báo chỉ dựa trên error rate tuyệt đối có thể tạo nhiều false positive khi traffic thấp hoặc có một spike ngắn. Cảnh báo burn-rate kết hợp:
+Alerting on raw error rates alone generates false positives during low traffic or brief spikes. Burn-rate alerting combines:
 
-- Cửa sổ dài để xác nhận mức tiêu thụ ngân sách đáng kể.
-- Cửa sổ ngắn để xác nhận vấn đề vẫn đang xảy ra.
-- Ngưỡng burn rate để quyết định mức độ khẩn cấp.
+- A long window to confirm significant budget consumption.
+- A short window to confirm the problem is still active.
+- A burn-rate threshold to determine urgency.
 
-Google SRE Workbook đưa ra các cấu hình mẫu cho SLO 99,9%, chẳng hạn:
+The Google SRE Workbook provides sample configurations for a 99.9% SLO, such as:
 
-| Mức cảnh báo | Cửa sổ dài | Cửa sổ ngắn | Burn rate mẫu | Ý nghĩa |
+| Alert Level | Long Window | Short Window | Sample Burn Rate | Meaning |
 |---|---:|---:|---:|---|
-| Page | 1 giờ | 5 phút | 14,4x | Tiêu thụ nhanh, cần người trực xử lý ngay |
-| Page | 6 giờ | 30 phút | 6x | Suy giảm kéo dài và vẫn đang diễn ra |
-| Ticket | 3 ngày | 6 giờ | 1x | Vấn đề dài hạn cần điều tra theo quy trình |
+| Page | 1 hour | 5 minutes | 14.4x | Rapid consumption; page on-call immediately |
+| Page | 6 hours | 30 minutes | 6x | Sustained ongoing degradation |
+| Ticket | 3 days | 6 hours | 1x | Long-term issue to investigate via normal workflow |
 
-Đây là điểm bắt đầu, không phải ngưỡng phù hợp cho mọi dịch vụ. Hãy điều chỉnh theo độ dài cửa sổ SLO, traffic, mức độ quan trọng và khả năng trực vận hành.
+These are starting points, not universal thresholds for every service. Adjust for SLO window length, traffic volume, criticality, and on-call staffing.
 
-### PromQL minh họa
+### Illustrative PromQL
 
-Giả sử instrumentation xuất ra:
+Suppose instrumentation exports:
 
-- `rsocket_server_requests_total{outcome="success"}` và `rsocket_server_requests_total{outcome="error"}` (hai giá trị tag riêng)
+- `rsocket_server_requests_total{outcome="success"}` and `rsocket_server_requests_total{outcome="error"}` (two distinct tag values)
 - `rsocket_server_request_duration_seconds_bucket{route="..."}`
 
-Tỷ lệ lỗi trong 5 phút:
+5-minute error ratio:
 
 ~~~promql
 sum(rate(rsocket_server_requests_total{outcome="error"}[5m]))
@@ -217,13 +217,13 @@ sum(rate(rsocket_server_requests_total{outcome="error"}[5m]))
 sum(rate(rsocket_server_requests_total[5m]))
 ~~~
 
-Tốc độ request:
+Request rate:
 
 ~~~promql
 sum(rate(rsocket_server_requests_total[5m]))
 ~~~
 
-p95 latency theo route từ histogram:
+p95 latency by route from a histogram:
 
 ~~~promql
 histogram_quantile(
@@ -234,7 +234,7 @@ histogram_quantile(
 )
 ~~~
 
-Với SLO latency dạng good-event ratio, có thể đếm request thành công và nằm dưới bucket ngưỡng. Ví dụ nếu ngưỡng là 0,2 giây:
+For a good-event-ratio latency SLO, count successful requests under the threshold bucket. For instance, with a 0.2-second threshold:
 
 ~~~promql
 sum(rate(rsocket_server_request_duration_seconds_bucket{le="0.2",outcome="success"}[5m]))
@@ -242,13 +242,13 @@ sum(rate(rsocket_server_request_duration_seconds_bucket{le="0.2",outcome="succes
 sum(rate(rsocket_server_requests_total[5m]))
 ~~~
 
-Tên metric và tag trong các truy vấn là ví dụ. Kiểm tra tên thật ở registry/Prometheus; Micrometer có thể chuẩn hóa tên và đơn vị khi export. Nếu histogram không có bucket đúng ngưỡng, hãy cấu hình bucket phù hợp trước khi dùng SLI này.
+Metric and tag names in these queries are illustrative. Check actual names in your registry/Prometheus; Micrometer may normalize names and units on export. If the histogram lacks a bucket matching your threshold, configure appropriate buckets before adopting this SLI.
 
-Không tính trung bình p95 của từng instance để ra p95 toàn cụm. Với Prometheus histogram, hãy cộng bucket theo các dimension cần giữ rồi mới gọi `histogram_quantile`.
+Never average per-instance p95 values to estimate cluster-wide p95. For Prometheus histograms, sum buckets across the dimensions you want to keep before calling `histogram_quantile`.
 
-### Alert rule mẫu
+### Sample Alert Rule
 
-Ví dụ biểu thức burn rate 14,4x trên cả cửa sổ 1 giờ và 5 phút:
+Example 14.4x burn-rate expression across both 1-hour and 5-minute windows:
 
 ~~~yaml
 groups:
@@ -279,263 +279,263 @@ groups:
           description: "Error ratio is above the 14.4x burn-rate threshold."
 ~~~
 
-Rule này chỉ minh họa. Cần thêm điều kiện traffic tối thiểu, xử lý mẫu số bằng zero, phân nhóm theo service/route phù hợp và kiểm tra alert trong staging trước khi page production. Với SLO khác 99,9%, phải tính lại ngưỡng từ error budget ratio của mục tiêu đó.
+This rule is illustrative only. Add minimum traffic guards, handle zero denominators, group by appropriate service/route labels, and test alerts in staging before paging production. For SLOs other than 99.9%, recalculate thresholds from that target's error budget ratio.
 
-## Dashboard SLO cho RSocket
+## RSocket SLO Dashboard
 
-Một dashboard phục vụ cả người trực và người quản lý dịch vụ nên có các panel sau:
+A dashboard serving both on-call engineers and service owners should include these panels:
 
-| Panel | Nội dung |
+| Panel | Contents |
 |---|---|
-| SLO status | SLI hiện tại, mục tiêu và khoảng cách tới SLO |
-| Error budget | Budget còn lại và phần đã tiêu thụ trong cửa sổ |
-| Burn rate | Burn rate theo cửa sổ 5 phút, 1 giờ, 6 giờ và 24 giờ |
-| Latency | p50/p95/p99 theo route và interaction model |
-| Success/error | Request rate, error ratio và phân loại lỗi |
-| Streams | Active stream, time-to-first-item, event freshness, cancellation |
-| Connections | Connection đang mở, connect/disconnect và resume |
-| Saturation | CPU, heap, direct memory, GC pause, event-loop pending tasks |
-| Dependencies | Latency, error, retry và pool wait của database/service phụ thuộc |
+| SLO status | Current SLI, target, and distance to SLO |
+| Error budget | Remaining budget and consumed share in the window |
+| Burn rate | Burn rate across 5m, 1h, 6h, and 24h windows |
+| Latency | p50/p95/p99 by route and interaction model |
+| Success/error | Request rate, error ratio, and error breakdown |
+| Streams | Active streams, time-to-first-item, event freshness, cancellations |
+| Connections | Open connections, connects/disconnects, and resumes |
+| Saturation | CPU, heap, direct memory, GC pauses, event-loop pending tasks |
+| Dependencies | Latency, errors, retries, and pool wait times of databases/dependencies |
 
-Đặt các panel SLI ở phần đầu. Các metric CPU, heap hoặc connection là tín hiệu chẩn đoán, không thay thế mục tiêu người dùng. Một service có CPU thấp vẫn có thể vi phạm latency SLO vì database hoặc mạng chậm.
+Place SLI panels at the top. CPU, heap, or connection counts are diagnostic signals, not substitutes for user targets. A service with low CPU can still violate its latency SLO due to slow databases or network congestion.
 
-## Phân loại mức độ nghiêm trọng của sự cố
+## Classifying Incident Severity
 
-Severity phải phản ánh tác động người dùng và phạm vi ảnh hưởng, không chỉ dựa trên một metric kỹ thuật.
+Severity must reflect user impact and blast radius, not merely a single technical metric.
 
-| Mức | Tác động | Ví dụ RSocket | Hành động |
+| Level | Impact | RSocket Example | Action |
 |---|---|---|---|
-| SEV-1 | Mất dịch vụ diện rộng hoặc rủi ro dữ liệu/an toàn nghiêm trọng | Hầu hết route không thể kết nối; lệnh quan trọng bị mất hoặc xử lý sai | Kích hoạt incident command, page ngay, cập nhật liên tục |
-| SEV-2 | Suy giảm lớn ở chức năng hoặc nhóm khách hàng quan trọng | p99 vượt xa SLO, tỷ lệ lỗi cao ở route thanh toán/đặt hàng | Gọi nhóm trực và owner dependency, mitigation khẩn |
-| SEV-3 | Ảnh hưởng giới hạn, có workaround | Một route phụ chậm hoặc một vùng gặp lỗi | Tạo incident/ticket, xử lý trong giờ làm việc hoặc theo SLA |
-| SEV-4 | Vấn đề nhỏ, chưa có ảnh hưởng người dùng đáng kể | Metric bất thường đơn lẻ, cảnh báo capacity sớm | Ghi nhận và xử lý theo backlog |
+| SEV-1 | Widespread outage or severe data/security risk | Most routes unreachable; critical commands lost or misprocessed | Activate incident command, page immediately, continuous updates |
+| SEV-2 | Major degradation in critical functionality or customer segment | p99 far exceeds SLO, high error rate on payment/order routes | Page on-call and dependency owners, urgent mitigation |
+| SEV-3 | Limited impact with workaround | A secondary route is slow or one region sees errors | Open incident/ticket, handle during business hours or per SLA |
+| SEV-4 | Minor issue with no material user impact | Isolated metric anomaly, early capacity warning | Log and address via backlog |
 
-Mỗi tổ chức cần quy định thời gian phản hồi, người có quyền tuyên bố severity và điều kiện nâng/hạ mức. Nếu sự cố ảnh hưởng đến bảo mật hoặc tính toàn vẹn dữ liệu, không xếp mức thấp chỉ vì tỷ lệ request bị ảnh hưởng nhỏ.
+Each organization must define response times, who can declare severity, and escalation/de-escalation criteria. If an incident impacts security or data integrity, do not classify it low merely because a small fraction of requests was affected.
 
-## Quy trình ứng phó sự cố
+## Incident Response Procedure
 
 ~~~mermaid
 flowchart TD
-    A[Alert hoặc báo cáo người dùng] --> B[Xác nhận và phân loại]
-    B --> C[Declare incident, chỉ định vai trò]
-    C --> D[Đánh giá phạm vi và timeline]
-    D --> E[Mitigate: giảm tác động]
-    E --> F{SLI đã phục hồi ổn định?}
-    F -->|Chưa| E
-    F -->|Rồi| G[Recover và theo dõi]
+    A[Alert or user report] --> B[Confirm and triage]
+    B --> C[Declare incident, assign roles]
+    C --> D[Assess scope and timeline]
+    D --> E[Mitigate: reduce impact]
+    E --> F{Has SLI recovered stably?}
+    F -->|No| E
+    F -->|Yes| G[Recover and monitor]
     G --> H[Resolve incident]
-    H --> I[Postmortem và action items]
+    H --> I[Postmortem and action items]
 ~~~
 
-### 1. Phát hiện và xác nhận
+### 1. Detection and Verification
 
-- Kiểm tra alert có phản ánh SLI thật hay là lỗi telemetry.
-- Xác định route, interaction model, region, tenant hoặc phiên bản bị ảnh hưởng.
-- So sánh client latency với server handler latency.
-- Xem error ratio, burn rate và traffic tối thiểu.
-- Tìm thời điểm bắt đầu và thay đổi triển khai gần nhất.
+- Check whether the alert reflects a real SLI breach or a telemetry flaw.
+- Identify affected routes, interaction models, regions, tenants, or versions.
+- Compare client latency against server handler latency.
+- Check error ratio, burn rate, and minimum traffic.
+- Find the start time and most recent deployment changes.
 
-Không mất thời gian tranh luận nguyên nhân trước khi xác định phạm vi và tác động.
+Do not spend time debating root causes before establishing scope and impact.
 
-### 2. Declare incident và phân vai
+### 2. Declare Incident and Assign Roles
 
-Một incident có thể dùng các vai trò sau:
+An incident can use these roles:
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibility |
 |---|---|
-| Incident Commander (IC) | Điều phối, đặt ưu tiên, phân công, quyết định severity và kết thúc incident |
-| Operations/Tech Lead | Điều tra kỹ thuật, chọn mitigation, theo dõi SLI |
-| Communications Lead | Cập nhật trạng thái cho khách hàng, support và stakeholder |
-| Scribe | Ghi timeline, quyết định, bằng chứng và action item |
-| Subject Matter Expert | Hỗ trợ sâu về RSocket, database, network, security hoặc dependency |
+| Incident Commander (IC) | Coordinates, prioritizes, delegates, sets severity, and closes the incident |
+| Operations/Tech Lead | Leads technical investigation, selects mitigations, monitors SLIs |
+| Communications Lead | Provides status updates to customers, support, and stakeholders |
+| Scribe | Records timeline, decisions, evidence, and action items |
+| Subject Matter Expert | Deep expertise in RSocket, databases, networking, security, or dependencies |
 
-Ở sự cố nhỏ, một người có thể kiêm nhiều vai trò. Với SEV-1/SEV-2, tách vai trò giúp người điều tra không phải vừa sửa hệ thống vừa quản lý thông tin.
+In small incidents, one person may wear multiple hats. For SEV-1/SEV-2, separating roles keeps investigators from simultaneously fixing systems and managing communications.
 
-### 3. Đánh giá tác động
+### 3. Impact Assessment
 
-Trả lời nhanh:
+Answer quickly:
 
-- Ai bị ảnh hưởng: toàn bộ khách hàng, một tenant, một region hay một loại client?
-- Chức năng nào bị ảnh hưởng: request-response, stream, channel hay fire-and-forget?
-- Số request, stream hoặc command bị ảnh hưởng?
-- Có nguy cơ mất, trùng hoặc xử lý sai dữ liệu không?
-- SLO/error budget đang bị tiêu thụ ở tốc độ nào?
-- Có thay đổi gần đây về code, cấu hình, certificate, routing hoặc dependency?
+- Who is affected: all customers, one tenant, one region, or one client type?
+- Which capabilities are affected: request-response, stream, channel, or fire-and-forget?
+- How many requests, streams, or commands are impacted?
+- Is there risk of lost, duplicated, or corrupted data?
+- How fast are the SLO and error budget burning?
+- Were there recent changes to code, config, certificates, routing, or dependencies?
 
-Ghi lại thời điểm phát hiện, thời điểm bắt đầu, các mốc thay đổi và nguồn dữ liệu.
+Record detection time, start time, change timestamps, and data sources.
 
-### 4. Mitigation trước khi sửa nguyên nhân gốc
+### 4. Mitigate Before Fixing Root Cause
 
-Ưu tiên hành động có thể giảm tác động nhanh và có thể rollback:
+Prioritize actions that reduce impact quickly and are reversible:
 
-- Rollback release hoặc cấu hình vừa triển khai nếu có tương quan rõ.
-- Giảm admission/concurrency cho route đang quá tải.
-- Tạm ngừng tính năng không thiết yếu hoặc route có lỗi.
-- Giới hạn payload size và tốc độ producer để bảo vệ consumer.
-- Chuyển traffic sang instance/region khỏe nếu kiến trúc hỗ trợ.
-- Mở circuit breaker hoặc bulkhead cho dependency đang lỗi.
-- Tăng timeout chỉ khi đã hiểu hệ quả; timeout dài hơn có thể giữ stream và tài nguyên lâu hơn.
-- Tạm tắt retry gây khuếch đại tải hoặc điều chỉnh backoff/jitter.
-- Dùng fallback/cached response khi nghiệp vụ cho phép.
-- Bảo vệ command bằng idempotency key nếu cần replay sau lỗi.
+- Roll back a just-deployed release or config if strongly correlated.
+- Lower admission/concurrency for overloaded routes.
+- Temporarily disable non-essential features or failing routes.
+- Cap payload sizes and producer rates to protect consumers.
+- Shift traffic to healthy instances/regions if architecture permits.
+- Open circuit breakers or bulkheads for failing dependencies.
+- Increase timeouts only after understanding side effects; longer timeouts hold streams and resources longer.
+- Temporarily curb load-amplifying retries or tune backoff/jitter.
+- Serve fallbacks/cached responses when business rules allow.
+- Protect commands with idempotency keys if replaying after errors.
 
-Đừng xóa queue hoặc reset session hàng loạt khi chưa biết dữ liệu đang nằm ở đâu. RSocket resumption giúp tiếp tục session trong điều kiện phù hợp, nhưng không thay thế durable queue hoặc event log. Khi cần restart, drain connection có kiểm soát và bảo đảm client có chính sách reconnect/replay.
+Never purge queues or mass-reset sessions without knowing where data resides. RSocket resumption helps continue sessions under suitable conditions, yet does not replace durable queues or event logs. When restarts are necessary, drain connections cleanly and ensure clients have reconnect/replay policies.
 
-### 5. Khôi phục và xác nhận
+### 5. Recovery and Verification
 
-Sau mitigation:
+After mitigation:
 
-- Xác nhận error ratio và latency trở lại trong ngưỡng.
-- Theo dõi burn rate trên cả cửa sổ ngắn và dài.
-- Kiểm tra active stream, connection và queue depth có giảm về mức bình thường.
-- Xác nhận dependency đã phục hồi và retry không còn tăng.
-- Kiểm tra dữ liệu: command chưa xử lý, event trùng, sequence gap hoặc outbox backlog.
-- Theo dõi đủ lâu để phát hiện tái phát trước khi resolve.
+- Confirm error ratios and latency return within thresholds.
+- Watch burn rates across both short and long windows.
+- Check that active streams, connections, and queue depths fall back to normal levels.
+- Confirm dependencies recovered and retries stopped climbing.
+- Verify data integrity: unprocessed commands, duplicate events, sequence gaps, or outbox backlogs.
+- Monitor long enough to catch regressions before resolving.
 
-Không đóng incident chỉ vì alert tự clear trong vài phút. Hãy xác nhận SLI phục hồi ổn định và các tác vụ tồn đọng đã được xử lý.
+Do not close an incident just because an alert auto-cleared for a few minutes. Confirm sustained SLI recovery and backlog clearance.
 
-## Runbook ứng phó cho RSocket
+## RSocket Response Runbooks
 
-Một runbook tốt phải chỉ ra hành động cụ thể, dashboard cần mở, lệnh an toàn và điều kiện dừng. Bảng sau là khung ban đầu; điền service name, owner, dashboard và command thực tế của môi trường.
+A solid runbook specifies concrete actions, dashboards to open, safe commands, and stop conditions. The table below is a starting template; fill in your environment's service names, owners, dashboards, and real commands.
 
-| Triệu chứng | Kiểm tra đầu tiên | Mitigation có thể cân nhắc |
+| Symptom | First Checks | Candidate Mitigations |
 |---|---|---|
-| Request-response p99 tăng | Client/server duration, route, dependency span | Rollback, giới hạn concurrency, fallback |
-| Error rate tăng sau deploy | Release marker, exception group, route mới | Rollback phiên bản hoặc cấu hình |
-| Stream không phát event | Time-to-first-item, source lag, subscription state | Khôi phục producer, replay từ cursor |
-| Connection reset hàng loạt | TCP/WebSocket close, proxy, certificate, server restart | Sửa proxy/certificate, chuyển traffic |
-| Resume thất bại tăng | Session retention, resume buffer, process restart | Reconnect và phục hồi từ durable cursor |
-| Queue/outbox backlog tăng | Publish rate, consumer lag, downstream health | Giảm admission, tăng consumer trong capacity |
-| Memory/direct buffer tăng | Heap, direct memory, connection/stream count | Giới hạn stream/payload, kiểm tra leak, rollout có kiểm soát |
-| Dependency timeout | Pool wait, remote p95/p99, circuit breaker | Bulkhead, cache/fallback, giảm retry |
+| Request-response p99 spikes | Client/server duration, route, dependency spans | Roll back, cap concurrency, fallback |
+| Error rate jumps after deploy | Release markers, exception groups, new routes | Roll back version or config |
+| Streams stop emitting events | Time-to-first-item, source lag, subscription state | Restore producer, replay from cursor |
+| Mass connection resets | TCP/WebSocket close codes, proxy, certs, server restarts | Fix proxy/certs, shift traffic |
+| Resume failures spike | Session retention, resume buffer, process restarts | Reconnect and recover from durable cursor |
+| Queue/outbox backlog grows | Publish rate, consumer lag, downstream health | Lower admission, scale consumers within capacity |
+| Memory/direct buffer climbs | Heap, direct memory, connection/stream counts | Bound streams/payloads, check leaks, controlled rollout |
+| Dependency timeouts | Pool wait time, remote p95/p99, circuit breakers | Bulkhead, cache/fallback, reduce retries |
 
-### Khi latency SLO bị vi phạm
+### When Latency SLO Is Breached
 
-1. Mở dashboard SLO và xem route/interaction nào vi phạm.
-2. So sánh client end-to-end với server duration.
-3. Mở trace mẫu để xác định handler hay dependency chậm.
-4. Kiểm tra release/configuration marker.
-5. Nếu có thay đổi tương quan, đánh giá rollback.
-6. Nếu dependency chậm, áp dụng bulkhead/circuit breaker và giới hạn concurrency.
-7. Theo dõi burn rate tới khi ổn định.
+1. Open the SLO dashboard and identify which route/interaction is breaching.
+2. Compare client end-to-end latency with server duration.
+3. Inspect sample traces to tell whether the handler or a dependency is slow.
+4. Check release/configuration markers.
+5. If a correlated change exists, evaluate rolling back.
+6. If a dependency is slow, apply bulkheads/circuit breakers and cap concurrency.
+7. Monitor burn rates until stable.
 
-### Khi error rate tăng
+### When Error Rate Rises
 
-1. Phân loại lỗi theo transport, setup, decode, authorization, application và dependency.
-2. Kiểm tra lỗi có tập trung vào một route hoặc một phiên bản client không.
-3. Xác định lỗi có làm command bị xử lý một phần hoặc không rõ kết quả không.
-4. Giảm tải hoặc rollback nếu lỗi do release/cấu hình.
-5. Với command có unknown outcome, tra cứu trạng thái bằng command ID trước khi retry.
-6. Kiểm tra outbox/inbox, duplicate và event sequence sau khi phục hồi.
+1. Group errors across transport, setup, decode, authorization, application, and dependency layers.
+2. Check whether errors concentrate on one route or one client version.
+3. Determine whether errors leave commands partially processed or with unknown outcomes.
+4. Shed load or roll back if caused by a release/config change.
+5. For commands with unknown outcomes, look up status by command ID before retrying.
+6. Check outbox/inbox, duplicates, and event sequences after recovery.
 
-### Khi stream hoặc connection tăng bất thường
+### When Streams or Connections Surge Abnormally
 
-1. So sánh active streams với connection count và traffic.
-2. Kiểm tra stream duration, cancellation và time-to-first-item.
-3. Tìm client không cancel subscription hoặc không đọc dữ liệu.
-4. Kiểm tra event-loop pending tasks, direct memory và buffer.
-5. Giới hạn số stream/connection theo tenant hoặc client nếu cần.
-6. Dùng drain/graceful close để client reconnect có kiểm soát.
+1. Compare active streams against connection counts and traffic.
+2. Inspect stream durations, cancellations, and time-to-first-item.
+3. Look for clients failing to cancel subscriptions or failing to read data.
+4. Check event-loop pending tasks, direct memory, and buffers.
+5. Cap streams/connections per tenant or client if necessary.
+6. Use drain/graceful close so clients reconnect cleanly.
 
-## Giao tiếp trong incident
+## Incident Communication
 
-Thông tin trạng thái cần ngắn, nhất quán và tập trung vào tác động.
+Status updates should be brief, consistent, and impact-focused.
 
-Mẫu cập nhật nội bộ:
+Internal update template:
 
 ~~~text
 Incident: RSocket inventory latency
 Severity: SEV-2
 Status: Investigating / Mitigating / Monitoring / Resolved
 Started: 10:05 UTC
-Impact: 18% request inventory.lookup tại region A vượt 200 ms
-Current evidence: Server handler p95 ổn định; pricing dependency p99 tăng
-Mitigation: Đã bật bulkhead và fallback cache
+Impact: 18% of inventory.lookup requests in region A exceed 200 ms
+Current evidence: Server handler p95 steady; pricing dependency p99 elevated
+Mitigation: Enabled bulkhead and fallback cache
 Next update: 10:20 UTC
 Owner: Incident Commander
 ~~~
 
-Mẫu thông báo khách hàng:
+Customer notice template:
 
 ~~~text
-Chúng tôi đang điều tra tình trạng chậm phản hồi khi truy vấn tồn kho tại một số khu vực.
-Một số request có thể mất nhiều thời gian hơn bình thường hoặc phải thử lại.
-Dữ liệu tồn kho đã ghi nhận không bị ảnh hưởng theo kiểm tra hiện tại.
-Chúng tôi đang áp dụng biện pháp giảm tác động và sẽ cập nhật khi có thông tin xác nhận.
+We are investigating elevated response times for inventory queries in some regions.
+Some requests may take longer than usual or require retrying.
+Recorded inventory data has not been impacted based on current checks.
+We are applying mitigations and will update as soon as more details are confirmed.
 ~~~
 
-Chỉ đưa ra khẳng định về dữ liệu hoặc phạm vi ảnh hưởng khi đã có bằng chứng. Không công bố suy đoán nguyên nhân như kết luận cuối cùng.
+Make claims about data integrity or impact scope only when backed by evidence. Never publish unverified root-cause guesses as final conclusions.
 
-## Postmortem không đổ lỗi
+## Blameless Postmortems
 
-Sau khi incident được resolve, tổ chức postmortem để tìm điều kiện hệ thống cho phép sự cố xảy ra và vì sao cơ chế phát hiện/mitigation chưa đủ nhanh.
+Once the incident is resolved, hold a postmortem to uncover the systemic conditions that allowed the failure and why detection/mitigation was not fast enough.
 
-Một postmortem nên có:
+A postmortem should cover:
 
-1. **Summary:** điều gì xảy ra và tác động tới ai.
-2. **Impact:** số request, thời lượng, vùng, tenant, dữ liệu hoặc doanh thu bị ảnh hưởng.
-3. **Detection:** alert nào phát hiện, alert có trễ hoặc thiếu tín hiệu nào?
-4. **Timeline:** các mốc phát hiện, declare, mitigation, recovery và resolve.
-5. **Contributing factors:** code, cấu hình, capacity, dependency, quy trình hoặc thiếu guardrail.
-6. **What went well:** cơ chế nào giúp giảm tác động.
-7. **What made it harder:** tín hiệu thiếu, quyền hạn không rõ, runbook lỗi thời.
-8. **Action items:** hành động cụ thể, owner, due date và cách xác minh.
+1. **Summary:** what happened and who was impacted.
+2. **Impact:** affected request counts, duration, regions, tenants, data, or revenue.
+3. **Detection:** which alert fired, whether it lagged, or what signals were missing.
+4. **Timeline:** detection, declaration, mitigation, recovery, and resolution timestamps.
+5. **Contributing factors:** code, configuration, capacity, dependencies, processes, or missing guardrails.
+6. **What went well:** mechanisms that helped limit impact.
+7. **What made it harder:** missing signals, unclear ownership, outdated runbooks.
+8. **Action items:** concrete steps, owners, due dates, and verification methods.
 
-Tránh viết “người vận hành quên kiểm tra” như nguyên nhân gốc. Hãy hỏi vì sao quy trình, công cụ hoặc thiết kế cho phép một lỗi đơn lẻ tạo tác động lớn. Ví dụ: “Một route có thể mở số stream không giới hạn vì chưa có quota theo tenant” là mô tả điều kiện hệ thống có thể cải thiện.
+Avoid writing "operator forgot to check" as a root cause. Ask why the process, tooling, or design allowed a single mistake to cause wide impact. For example: "A route could open unbounded streams because no per-tenant quota existed" describes an improvable systemic condition.
 
-Action item tốt có kết quả kiểm chứng được, ví dụ:
+Good action items have verifiable outcomes, such as:
 
-- Thêm SLI time-to-first-item cho route event stream.
-- Thêm burn-rate alert 1h/5m và 6h/30m.
-- Đặt giới hạn active stream theo tenant.
-- Bổ sung test reconnect và replay sau server restart.
-- Thêm release marker vào dashboard latency.
-- Cập nhật runbook để xác định outbox backlog và command unknown outcome.
+- Add a time-to-first-item SLI for the event stream route.
+- Add 1h/5m and 6h/30m burn-rate alerts.
+- Enforce per-tenant active stream limits.
+- Add reconnect and replay tests after server restarts.
+- Add release markers to latency dashboards.
+- Update runbooks to inspect outbox backlogs and unknown-outcome commands.
 
-## Diễn tập sự cố và kiểm chứng quy trình
+## Incident Drills and Process Verification
 
-Không chờ production có sự cố mới thử runbook. Thực hiện game day hoặc chaos exercise trong môi trường kiểm thử/staging:
+Do not wait for a production outage to test runbooks. Run game days or chaos exercises in test/staging environments:
 
-| Kịch bản | Kết quả cần xác minh |
+| Scenario | Outcome to Verify |
 |---|---|
-| Dependency tăng latency | SLO alert kích hoạt, bulkhead/fallback giảm tác động |
-| Server restart | Client reconnect, resume hoặc replay theo thiết kế |
-| Certificate hết hạn/sai chain | Alert phát hiện, runbook xác định TLS failure |
-| Một route trả lỗi tăng | Dashboard phân biệt route và error type |
-| Stream consumer chậm | Backpressure/limit hoạt động, memory không tăng vô hạn |
-| Outbox publisher dừng | Backlog được phát hiện, event không mất |
-| Release gây regression | Release marker và burn-rate alert giúp rollback sớm |
+| Dependency latency spike | SLO alert fires; bulkhead/fallback limits impact |
+| Server restart | Clients reconnect, resume, or replay per design |
+| Expired certificate / bad chain | Alert catches issue; runbook isolates TLS failure |
+| One route returns elevated errors | Dashboard distinguishes route and error type |
+| Slow stream consumer | Backpressure/limits engage; memory does not grow unboundedly |
+| Outbox publisher stalls | Backlog detected; zero events lost |
+| Release causes regression | Release marker and burn-rate alert trigger early rollback |
 
-Sau diễn tập, ghi lại thời gian phát hiện (MTTD), thời gian mitigation (TTM) và thời gian phục hồi (MTTR) để tìm điểm cần cải thiện. Không dùng MTTR làm thước đo cá nhân; dùng nó để đánh giá khả năng của hệ thống và quy trình.
+After drills, record Mean Time to Detect (MTTD), Time to Mitigate (TTM), and Mean Time to Recover (MTTR) to identify improvements. Never use MTTR to evaluate individuals; use it to evaluate system and process capability.
 
-## Checklist định nghĩa SLO và ứng phó sự cố
+## SLO and Incident Response Checklist
 
 ### SLO
 
-1. SLI có phản ánh trải nghiệm client không?
-2. Mẫu số và good event được định nghĩa rõ chưa?
-3. Request-response, stream và fire-and-forget có SLI phù hợp riêng chưa?
-4. Latency threshold có dựa trên dữ liệu và nhu cầu nghiệp vụ không?
-5. Error classification có nhất quán giữa client và server không?
-6. Cửa sổ SLO và error budget đã được công bố cho owner chưa?
-7. Histogram có bucket phù hợp với latency objective không?
-8. Có dashboard theo route, interaction và region với cardinality giới hạn không?
+1. Do SLIs reflect actual client experience?
+2. Are denominators and good events clearly defined?
+3. Do request-response, stream, and fire-and-forget have tailored SLIs?
+4. Are latency thresholds grounded in data and business needs?
+5. Is error classification consistent across client and server?
+6. Have SLO windows and error budgets been published to owners?
+7. Do histograms have buckets matching latency objectives?
+8. Are dashboards broken down by route, interaction, and region with bounded cardinality?
 
-### Incident response
+### Incident Response
 
-1. Alert có thể hành động và có runbook đi kèm không?
-2. Severity và người có quyền declare incident đã rõ chưa?
-3. Incident Commander, Tech Lead và Communications Lead có thể được chỉ định không?
-4. Có bước đánh giá tác động và kiểm tra dữ liệu không?
-5. Mitigation có thể rollback và không làm mất command/event không?
-6. Client retry có backoff/jitter và idempotency không?
-7. Có điều kiện xác nhận phục hồi trước khi resolve không?
-8. Postmortem có owner và deadline cho action item không?
-9. Runbook đã được diễn tập gần đây chưa?
+1. Are alerts actionable and paired with runbooks?
+2. Are severities and declaration authorities clear?
+3. Can Incident Commander, Tech Lead, and Communications Lead be assigned?
+4. Are there steps for impact assessment and data verification?
+5. Are mitigations reversible without dropping commands/events?
+6. Do client retries enforce backoff/jitter and idempotency?
+7. Are recovery verification criteria required before resolving?
+8. Do postmortems assign owners and due dates to action items?
+9. Have runbooks been rehearsed recently?
 
-SLO biến chất lượng RSocket thành mục tiêu có thể đo và quản lý. Error budget giúp cân bằng tốc độ phát hành với độ tin cậy; burn-rate alert giúp phát hiện khi ngân sách bị tiêu thụ quá nhanh. Khi có sự cố, ưu tiên xác định tác động, phân vai rõ ràng, giảm ảnh hưởng và xác nhận SLI phục hồi. Postmortem và game day giúp chuyển sự cố thành cải tiến cụ thể cho kiến trúc, telemetry và quy trình vận hành.
+SLOs turn RSocket quality into measurable, manageable targets. Error budgets balance release velocity with reliability; burn-rate alerts detect rapid budget depletion early. During incidents, prioritize assessing impact, assigning clear roles, mitigating user pain, and verifying SLI recovery. Postmortems and game days convert incidents into concrete improvements to architecture, telemetry, and operational processes.
 
-## Tài liệu tham khảo
+## References
 
 - [Google SRE Workbook: Implementing SLOs](https://sre.google/workbook/implementing-slos/)
 - [Google SRE Workbook: Alerting on SLOs](https://sre.google/workbook/alerting-on-slos/)
@@ -547,4 +547,3 @@ SLO biến chất lượng RSocket thành mục tiêu có thể đo và quản l
 - [OpenTelemetry: Semantic conventions for RPC metrics](https://opentelemetry.io/docs/specs/semconv/rpc/rpc-metrics/)
 - [Spring Boot: Metrics and Micrometer](https://docs.spring.io/spring-boot/reference/actuator/metrics.html)
 - [RSocket Protocol](https://rsocket.io/about/protocol/)
-

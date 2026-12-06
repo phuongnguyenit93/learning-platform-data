@@ -1,27 +1,27 @@
-# Sử dụng getObject với lớp đích và kiểm tra hỗ trợ trong JDBC
+# Using getObject with a Target Class and Checking Support in JDBC
 
-Trong chương **Kiểu dữ liệu và NULL**, khi đọc một cột bằng `ResultSet`, ứng dụng thường muốn nhận ngay giá trị theo kiểu Java cần sử dụng: `Integer` cho số nguyên có thể `NULL`, `BigDecimal` cho tiền, `LocalDate` cho ngày hoặc `OffsetDateTime` cho thời điểm có thông tin múi giờ. JDBC cung cấp `getObject(column, Class<T>)` để **yêu cầu driver chuyển giá trị SQL sang lớp đích cụ thể**, giúp mã ánh xạ dữ liệu rõ ràng hơn.
+In the **Data Types and NULLs** chapter, when reading a column via `ResultSet`, applications often want to receive the value directly as the needed Java type: `Integer` for a nullable integer, `BigDecimal` for money, `LocalDate` for a date, or `OffsetDateTime` for a timestamp with time zone information. JDBC provides `getObject(column, Class<T>)` to **request the driver to convert the SQL value to a specific target class**, making data-mapping code clearer.
 
-Tuy nhiên, **không phải mọi driver JDBC đều hỗ trợ mọi lớp đích trên mọi kiểu cột SQL**. Việc driver báo hỗ trợ một phiên bản API JDBC cũng không bảo đảm từng phép chuyển đổi đều hoạt động. Bài này hướng dẫn sử dụng API đúng cách, kiểm tra `NULL`, kiểm chứng hỗ trợ trên driver và cơ sở dữ liệu thật, đồng thời chuẩn bị phương án thay thế khi cần.
+However, **not every JDBC driver supports every target class for every SQL column type**. A driver advertising support for a JDBC API version also does not guarantee that every individual conversion works. This lesson explains how to use the API properly, handle `NULL`, verify support on real drivers and databases, and prepare fallback approaches when needed.
 
-**JDBC (Java Database Connectivity)** là API Java để truy cập cơ sở dữ liệu quan hệ. Các ví dụ dưới đây sử dụng Java, `java.sql.ResultSet`, `java.sql.DatabaseMetaData` và `java.sql.ResultSetMetaData`; mức độ hỗ trợ thực tế phụ thuộc vào phiên bản Java, driver, SQL type và DBMS.
+**JDBC (Java Database Connectivity)** is the Java API for accessing relational databases. The examples below use Java, `java.sql.ResultSet`, `java.sql.DatabaseMetaData`, and `java.sql.ResultSetMetaData`; actual support depends on the Java version, driver, SQL type, and DBMS.
 
-## 1. getObject với lớp đích dùng để làm gì?
+## 1. What is getObject with a target class used for?
 
-`ResultSet` cung cấp hai overload quan trọng:
+`ResultSet` provides two key overloads:
 
 ```java
 <T> T getObject(int columnIndex, Class<T> type) throws SQLException;
 <T> T getObject(String columnLabel, Class<T> type) throws SQLException;
 ```
 
-Khi gọi, bạn chỉ định:
+When calling it, you specify:
 
-1. **Cột cần đọc**: số thứ tự `columnIndex` bắt đầu từ **1**, hoặc `columnLabel` là nhãn cột của kết quả SQL, gồm cả alias từ `AS`.
-2. **Lớp Java đích**: `Integer.class`, `BigDecimal.class`, `LocalDate.class`, v.v.
-3. **Kết quả**: đối tượng kiểu `T` khi phép chuyển đổi được hỗ trợ; **Java `null` nếu giá trị SQL là `NULL`**.
+1. **Column to read**: 1-based `columnIndex`, or `columnLabel`, which is the SQL result column label including `AS` aliases.
+2. **Target Java class**: `Integer.class`, `BigDecimal.class`, `LocalDate.class`, etc.
+3. **Result**: an object of type `T` when the conversion is supported; **Java `null` if the SQL value is `NULL`**.
 
-Ví dụ:
+Example:
 
 ```java
 Integer points = resultSet.getObject("points", Integer.class);
@@ -29,35 +29,35 @@ BigDecimal creditLimit = resultSet.getObject("credit_limit", BigDecimal.class);
 LocalDate joinDate = resultSet.getObject("join_date", LocalDate.class);
 ```
 
-Khi phù hợp với kiểu SQL và driver, cách đọc này giúp tránh ép kiểu thủ công từ `Object`, đồng thời giữ được trạng thái `NULL` của cột.
+When compatible with the SQL type and driver, this approach avoids manual casting from `Object` while preserving the column's `NULL` state.
 
-### So sánh ba cách đọc
+### Comparing three ways to read
 
-Giả sử cột `points` là SQL `INTEGER` và cho phép `NULL`:
+Suppose the `points` column is SQL `INTEGER` and allows `NULL`:
 
-| Lời gọi | Kiểu trả về | Khi cột SQL là `NULL` | Điều cần lưu ý |
+| Call | Return type | When SQL column is `NULL` | What to note |
 |---|---|---|---|
-| `getInt("points")` | `int` | `0` | Phải gọi `wasNull()` ngay sau getter |
-| `getObject("points")` | `Object` | `null` | Kiểu Java cụ thể do ánh xạ mặc định của driver quyết định |
-| `getObject("points", Integer.class)` | `Integer` | `null` | Cần driver hỗ trợ chuyển đổi SQL type sang `Integer` |
+| `getInt("points")` | `int` | `0` | Must call `wasNull()` right after the getter |
+| `getObject("points")` | `Object` | `null` | Specific Java class is determined by the driver's default mapping |
+| `getObject("points", Integer.class)` | `Integer` | `null` | Requires driver support for converting SQL type to `Integer` |
 
-Hai trường hợp khác nhau rõ rệt:
+Two distinct cases stand out clearly:
 
 ```java
-// Khi SQL points = NULL và driver hỗ trợ typed getObject:
+// When SQL points = NULL and driver supports typed getObject:
 Integer unknown = resultSet.getObject("points", Integer.class); // null
 
-// Khi SQL points = 0:
+// When SQL points = 0:
 Integer knownZero = resultSet.getObject("points", Integer.class); // 0
 ```
 
-Đây là điểm mạnh của lớp wrapper: `Integer` có thể biểu diễn cả giá trị số và tình trạng thiếu giá trị, còn `int` thì không.
+This is the strength of wrapper classes: `Integer` can represent both a numeric value and the absence of a value, whereas `int` cannot.
 
-## 2. Hiểu đúng Class<T> và kết quả nullable
+## 2. Understanding Class<T> and nullable results properly
 
-### 2.1. Lớp đích phải phù hợp với ngữ nghĩa của dữ liệu
+### 2.1. The target class must match the data semantics
 
-Lớp đích chỉ định **kiểu Java ứng dụng muốn nhận**. Nó không thay đổi kiểu cột trong cơ sở dữ liệu, không tự nâng cấp driver và không cam kết driver có thể chuyển đổi tùy ý.
+The target class specifies **the Java type the application wants to receive**. It does not alter the database column type, does not automatically upgrade the driver, and does not guarantee the driver can convert arbitrarily.
 
 ```java
 Integer quantity = rs.getObject("quantity", Integer.class);
@@ -66,73 +66,73 @@ BigDecimal amount = rs.getObject("amount", BigDecimal.class);
 String description = rs.getObject("description", String.class);
 ```
 
-Nên chọn lớp có khả năng biểu diễn đầy đủ dữ liệu. Ví dụ, nếu SQL `BIGINT` có thể lớn hơn phạm vi `Integer`, hãy dùng `Long.class`. Nếu SQL `DECIMAL(18, 2)` chứa giá trị tiền, `BigDecimal.class` an toàn hơn `Double.class` vì tránh mất độ chính xác do số thực nhị phân.
+Choose a class capable of representing the full data range. For example, if SQL `BIGINT` can exceed the `Integer` range, use `Long.class`. If SQL `DECIMAL(18, 2)` holds monetary values, `BigDecimal.class` is safer than `Double.class` because it avoids binary floating-point precision loss.
 
-**Không dùng `int.class` hay `boolean.class` như lựa chọn mặc định** khi dữ liệu có thể `NULL`. Tham số kiểu nguyên thủy không có khả năng biểu diễn Java `null`; cách dùng tương thích, rõ nghĩa là `Integer.class`, `Boolean.class` và các lớp wrapper khác.
+**Do not use `int.class` or `boolean.class` as a default choice** when data can be `NULL`. Primitive class literals cannot represent Java `null`; the compatible, unambiguous choices are `Integer.class`, `Boolean.class`, and the other wrapper classes.
 
-### 2.2. SQL NULL được giữ thành Java null
+### 2.2. SQL NULL is preserved as Java null
 
-Khi driver hỗ trợ `getObject(column, Class<T>)` và chuyển đổi tương ứng, nếu giá trị của cột là SQL `NULL`, kết quả trả về là Java `null`:
+When the driver supports `getObject(column, Class<T>)` and the corresponding conversion, if the column value is SQL `NULL`, the return value is Java `null`:
 
 ```java
 Integer retries = rs.getObject("retry_count", Integer.class);
 
 if (retries == null) {
-    System.out.println("Chưa có số lần thử lại");
+    System.out.println("Retry count not yet recorded");
 } else if (retries == 0) {
-    System.out.println("Đã xác định: 0 lần");
+    System.out.println("Confirmed: 0 times");
 } else {
-    System.out.println("Đã thử lại: " + retries + " lần");
+    System.out.println("Retried: " + retries + " times");
 }
 ```
 
-Đối với getter trả về đối tượng, so sánh trực tiếp với `null` thường là đủ; không cần gọi thêm `wasNull()` để phân biệt với `0` hay `false`. `wasNull()` đặc biệt hữu ích cho những getter trả về kiểu nguyên thủy, chẳng hạn `getInt()`, `getLong()` và `getBoolean()`.
+For getters returning objects, comparing directly against `null` is usually sufficient; you do not need to call `wasNull()` as well to distinguish from `0` or `false`. `wasNull()` is specifically useful for getters returning primitive types, such as `getInt()`, `getLong()`, and `getBoolean()`.
 
-Một giá trị `null` của trường trong đối tượng Java **khác** với trường hợp truy vấn không có dòng. `ResultSet.next() == false` nghĩa là **không có bản ghi để đọc**; còn một hàng tồn tại với cột SQL `NULL` có thể cho `getObject(...) == null`.
+A Java object field's `null` value **differs** from a query returning no rows. `ResultSet.next() == false` means **there is no record to read**; whereas a row existing with a SQL `NULL` column yields `getObject(...) == null`.
 
-### 2.3. Đừng tự động unbox một giá trị có thể null
+### 2.3. Do not auto-unbox a nullable value
 
-`Integer` và `Boolean` là kiểu tham chiếu; Java có thể tự chuyển chúng thành `int` hoặc `boolean` khi gán hoặc so sánh. Nếu giá trị đang là `null`, thao tác unboxing sẽ gây `NullPointerException`:
+`Integer` and `Boolean` are reference types; Java can automatically convert them to `int` or `boolean` during assignment or comparison. If the value is `null`, unboxing throws `NullPointerException`:
 
 ```java
 Integer points = rs.getObject("points", Integer.class);
 
-// Nguy hiểm khi points == null:
+// Dangerous when points == null:
 // int count = points;
 // if (points > 0) { ... }
 
 if (points != null && points > 0) {
-    System.out.println("Điểm đang dương");
+    System.out.println("Points are positive");
 }
 ```
 
-Với Boolean nullable, `Boolean.TRUE.equals(value)` chỉ kiểm tra trạng thái đúng; nếu nghiệp vụ cần phân biệt cả `null`, `true` và `false`, hãy dùng ba nhánh rõ ràng.
+For nullable `Boolean`, `Boolean.TRUE.equals(value)` only checks the true state; if business logic needs to distinguish `null`, `true`, and `false`, use three explicit branches.
 
-## 3. Bảng ánh xạ kiểu SQL sang Class<T>
+## 3. Mapping table from SQL types to Class<T>
 
-Bảng dưới là những lớp Java đích **thường phù hợp** với SQL type tương ứng. Khả năng thực thi của `getObject(column, Class<T>)` vẫn phải được xác minh trên driver và DBMS cụ thể.
+The table below lists Java target classes **generally appropriate** for the corresponding SQL types. Whether `getObject(column, Class<T>)` executes successfully must still be verified on the specific driver and DBMS.
 
-| SQL type điển hình | Lớp Java đích nên cân nhắc | Lưu ý |
+| Typical SQL type | Target Java class to consider | Notes |
 |---|---|---|
-| `SMALLINT` | `Short.class` | Giữ đúng phạm vi số nhỏ |
-| `INTEGER` | `Integer.class` | Có thể `null` nếu cột nullable |
-| `BIGINT` | `Long.class` | Tránh ép xuống `Integer` gây tràn hoặc lỗi chuyển đổi |
-| `DECIMAL` / `NUMERIC` | `BigDecimal.class` | Giữ độ chính xác thập phân |
-| `REAL` / `FLOAT` / `DOUBLE` | `Float.class` / `Double.class` theo SQL type | Có sai số biểu diễn số thực nhị phân |
-| `CHAR` / `VARCHAR` | `String.class` | Hỗ trợ chuỗi; xử lý khác biệt `NULL`/chuỗi rỗng theo DBMS |
-| `BOOLEAN` / `BIT` | `Boolean.class` nếu DBMS có mapping phù hợp | DBMS có thể mô phỏng boolean qua kiểu số |
-| `DATE` | `LocalDate.class` | Mapping thời gian của JDBC 4.2; cần kiểm tra driver |
-| `TIME` | `LocalTime.class` | Thời gian trong ngày không có ngày/múi giờ |
-| `TIMESTAMP` | `LocalDateTime.class` | Ngày giờ không mang offset trong đối tượng |
-| `TIME_WITH_TIMEZONE` | `OffsetTime.class` | Chỉ khi DBMS/driver hỗ trợ SQL type và chuyển đổi này |
-| `TIMESTAMP_WITH_TIMEZONE` | `OffsetDateTime.class` | Lưu và hiểu offset theo DBMS/driver |
-| `BINARY` / `VARBINARY` | `byte[].class` trong trường hợp được driver hỗ trợ | Với dữ liệu lớn thường có API stream phù hợp |
+| `SMALLINT` | `Short.class` | Preserves small-integer range |
+| `INTEGER` | `Integer.class` | Can be `null` if column is nullable |
+| `BIGINT` | `Long.class` | Avoid narrowing to `Integer`, which risks overflow or conversion errors |
+| `DECIMAL` / `NUMERIC` | `BigDecimal.class` | Preserves decimal precision |
+| `REAL` / `FLOAT` / `DOUBLE` | `Float.class` / `Double.class` per SQL type | Has binary floating-point representation error |
+| `CHAR` / `VARCHAR` | `String.class` | Supports strings; handle `NULL`/empty-string differences by DBMS |
+| `BOOLEAN` / `BIT` | `Boolean.class` if DBMS has an appropriate mapping | DBMS may emulate boolean via numeric types |
+| `DATE` | `LocalDate.class` | JDBC 4.2 temporal mapping; verify driver support |
+| `TIME` | `LocalTime.class` | Time of day without date/time zone |
+| `TIMESTAMP` | `LocalDateTime.class` | Date and time without carrying an offset in the object |
+| `TIME_WITH_TIMEZONE` | `OffsetTime.class` | Only when DBMS/driver supports this SQL type and conversion |
+| `TIMESTAMP_WITH_TIMEZONE` | `OffsetDateTime.class` | Stores and interprets offset according to DBMS/driver |
+| `BINARY` / `VARBINARY` | `byte[].class` when supported by the driver | For large data, stream APIs are typically appropriate |
 
-Những kiểu **vendor-specific** như PostgreSQL `UUID`, JSON/JSONB, các kiểu mảng hoặc cấu trúc đặc biệt thường có quy tắc riêng; chẳng hạn `getObject("id", UUID.class)` có thể dùng được với một driver phù hợp nhưng **không phải bảo đảm chuẩn chung cho mọi SQL type hoặc mọi DBMS**. Đọc tài liệu driver trước khi yêu cầu lớp như `UUID.class` hoặc lớp JSON riêng.
+**Vendor-specific** types such as PostgreSQL `UUID`, JSON/JSONB, array types, or custom structs often have specific rules; for example, `getObject("id", UUID.class)` may work with a compatible driver, but is **not a universal guarantee for every SQL type or every DBMS**. Read driver documentation before requesting classes like `UUID.class` or custom JSON classes.
 
-### JDBC 4.2 và java.time
+### JDBC 4.2 and java.time
 
-JDBC 4.2 mở rộng hỗ trợ các kiểu Java 8 Date and Time API. Ví dụ:
+JDBC 4.2 expanded support for Java 8 Date and Time API types. Example:
 
 ```java
 LocalDate businessDate = rs.getObject("business_date", LocalDate.class);
@@ -142,18 +142,18 @@ OffsetDateTime createdWithOffset =
         rs.getObject("created_with_offset", OffsetDateTime.class);
 ```
 
-Những lớp trên biểu diễn các ý nghĩa khác nhau:
+These classes represent different meanings:
 
-- `LocalDate` chỉ có ngày.
-- `LocalTime` chỉ có giờ trong ngày.
-- `LocalDateTime` có ngày và giờ, **không mang offset hoặc múi giờ**.
-- `OffsetDateTime` có ngày, giờ và offset UTC; điều này không đồng nghĩa giữ nguyên tên vùng giờ như `Asia/Ho_Chi_Minh`.
+- `LocalDate` has only a date.
+- `LocalTime` has only a time of day.
+- `LocalDateTime` has date and time, **carrying no offset or time zone**.
+- `OffsetDateTime` has date, time, and a UTC offset; this does not mean preserving a zone ID like `Asia/Ho_Chi_Minh`.
 
-Đặc biệt không nên mặc định có thể lấy `OffsetDateTime` trực tiếp từ bất kỳ cột `TIMESTAMP` nào. Cần kiểm tra schema, loại timestamp của DBMS, cách driver đọc offset và yêu cầu nghiệp vụ. Một số DBMS lưu giá trị theo múi giờ của session hoặc chuẩn hóa timestamp thay vì giữ nguyên offset đầu vào.
+In particular, do not assume you can read `OffsetDateTime` directly from any `TIMESTAMP` column. Check the schema, the DBMS's timestamp type, how the driver reads offsets, and business requirements. Some DBMSs store values in the session time zone or normalize timestamps rather than preserving the input offset.
 
-## 4. Ví dụ đầy đủ: đọc DTO bằng typed getObject
+## 4. Complete example: reading a DTO with typed getObject
 
-Giả sử ứng dụng quản lý hồ sơ khách hàng sử dụng bảng:
+Suppose a customer profile management application uses the table:
 
 ```sql
 CREATE TABLE customer_profiles (
@@ -166,14 +166,14 @@ CREATE TABLE customer_profiles (
 );
 ```
 
-Để minh họa các trạng thái dữ liệu, hai dòng mẫu có thể có giá trị như sau:
+To illustrate data states, two sample rows might contain the following values:
 
 | `profile_id` | `loyalty_points` | `credit_limit` | `joined_on` | `last_seen_at` |
 |---|---|---|---|---|
 | `1` | `NULL` | `NULL` | `NULL` | `NULL` |
-| `2` | `0` | `0.00` | Ngày hợp lệ | Thời điểm hợp lệ |
+| `2` | `0` | `0.00` | Valid date | Valid timestamp |
 
-Ví dụ Java dưới đây dùng `DataSource` đã cấu hình sẵn, `PreparedStatement` để tránh nối giá trị vào SQL và `record` để biểu diễn DTO. `record` yêu cầu Java 16 trở lên; API `java.time` có từ Java 8. Driver JDBC cần hỗ trợ các chuyển đổi lớp đích được yêu cầu.
+The Java example below uses a preconfigured `DataSource`, `PreparedStatement` to avoid concatenating values into SQL, and `record` to represent the DTO. `record` requires Java 16 or later; the `java.time` API requires Java 8+. The JDBC driver must support the requested target-class conversions.
 
 ```java
 import javax.sql.DataSource;
@@ -211,7 +211,7 @@ public final class CustomerProfileReader {
 
             try (ResultSet rs = statement.executeQuery()) {
                 if (!rs.next()) {
-                    // Không có dòng khớp với profileId.
+                    // No row matching profileId.
                     return Optional.empty();
                 }
 
@@ -230,65 +230,65 @@ public final class CustomerProfileReader {
 }
 ```
 
-Ở đây, `profile_id` là khóa chính không cho phép `NULL`, nên `getLong(...)` phù hợp; các cột còn lại có thể `NULL`. Khi cột `loyalty_points` là `NULL`, thuộc tính `Integer loyaltyPoints` của record cũng là `null`; nếu cột bằng 0 thật, thuộc tính là `0`. Với `credit_limit`, `BigDecimal` giúp giữ phần thập phân chính xác.
+Here, `profile_id` is a non-null primary key, so `getLong(...)` fits; the remaining columns can be `NULL`. When `loyalty_points` is `NULL`, the record's `Integer loyaltyPoints` component is `null`; if the column is actually 0, the component is `0`. For `credit_limit`, `BigDecimal` preserves exact decimal digits.
 
-Sự khác biệt giữa **không tìm thấy dòng** và **dòng có cột NULL** thể hiện rõ:
+The difference between **row not found** and **row with NULL column** is clear:
 
 ```java
 Optional<CustomerProfileReader.Profile> found =
         CustomerProfileReader.findById(dataSource, 1L);
 
 if (found.isEmpty()) {
-    System.out.println("Không tìm thấy hồ sơ");
+    System.out.println("Profile not found");
 } else {
     Integer points = found.get().loyaltyPoints();
 
     if (points == null) {
-        System.out.println("Hồ sơ có tồn tại nhưng chưa có điểm");
+        System.out.println("Profile exists but has no points yet");
     } else {
-        System.out.println("Điểm hiện tại: " + points);
+        System.out.println("Current points: " + points);
     }
 }
 ```
 
-`Optional.empty()` ở ví dụ này biểu thị **không tồn tại bản ghi**. Nó không nên được dùng thay thế trực tiếp cho mỗi giá trị nullable của từng cột khi ánh xạ entity/DTO.
+`Optional.empty()` in this example represents **no record exists**. It should not be used directly as a substitute for every nullable column value when mapping entities/DTOs.
 
-### Dùng tên cột hay chỉ số cột?
+### Using column name or column index?
 
-Có thể viết:
+You can write:
 
 ```java
 Integer pointsByName = rs.getObject("loyalty_points", Integer.class);
 Integer pointsByIndex = rs.getObject(2, Integer.class);
 ```
 
-Chỉ số là **1-based** và phụ thuộc thứ tự cột trong `SELECT`. Với tên cột, nếu SQL dùng alias:
+Indices are **1-based** and depend on column order in `SELECT`. With column names, if SQL uses an alias:
 
 ```sql
 SELECT loyalty_points AS points FROM customer_profiles;
 ```
 
-thì `rs.getObject("points", Integer.class)` dùng **column label** `points`. Không mặc định driver nhận mọi biến thể tên cột gốc/alias giống nhau; nên chọn alias rõ ràng và dùng nhất quán.
+then `rs.getObject("points", Integer.class)` uses the **column label** `points`. Do not assume drivers handle every original column-name vs. alias variant identically; choose clear aliases and use them consistently.
 
-## 5. Điều gì xảy ra nếu driver không hỗ trợ chuyển đổi?
+## 5. What happens if the driver does not support the conversion?
 
-Khi một phép chuyển đổi được yêu cầu, ứng dụng có thể gặp:
+When a conversion is requested, the application may encounter:
 
-- **`SQLFeatureNotSupportedException`**: driver không hỗ trợ phương thức/tính năng được yêu cầu. Đây là lớp con của `SQLException`.
-- **`SQLException` khác**: driver không thể chuyển SQL type sang lớp Java mong muốn, lỗi truy cập cột, lỗi dữ liệu, lỗi kết nối hoặc lỗi máy chủ.
-- **`ClassCastException`** khi lập trình viên ép kiểu không phù hợp từ kết quả `getObject(column)` không typed. `getObject(column, Class<T>)` giúp khai báo loại mong đợi nhưng không làm mọi phép chuyển đổi đều hợp lệ.
+- **`SQLFeatureNotSupportedException`**: the driver does not support the requested method/feature. This is a subclass of `SQLException`.
+- **Other `SQLException`**: the driver cannot convert the SQL type to the desired Java class, column access error, data error, connection error, or server error.
+- **`ClassCastException`** when a developer performs an improper cast on the untyped `getObject(column)` result. `getObject(column, Class<T>)` declares the expected type, though it does not make every conversion valid.
 
-Ví dụ có thể thất bại trên driver/DBMS không cung cấp chuyển đổi sang `LocalDate`:
+Example that can fail on a driver/DBMS not providing conversion to `LocalDate`:
 
 ```java
 LocalDate joined = rs.getObject("joined_on", LocalDate.class);
 ```
 
-Đây là **lỗi khả năng tương thích**, không phải dấu hiệu cột đang `NULL`. Một giá trị SQL `NULL` bình thường phải được biểu diễn bằng Java `null` khi phương thức hỗ trợ chuyển đổi đúng.
+This is a **compatibility error**, not an indication that the column is `NULL`. A normal SQL `NULL` value must be represented as Java `null` when the method supports the conversion properly.
 
-### 5.1. Fallback cho cột số nullable
+### 5.1. Fallback for nullable numeric columns
 
-Khi driver báo rõ không hỗ trợ typed `getObject`, có thể quay về getter nguyên thủy và `wasNull()`:
+When the driver explicitly reports typed `getObject` is unsupported, you can fall back to a primitive getter and `wasNull()`:
 
 ```java
 import java.sql.ResultSet;
@@ -306,18 +306,18 @@ public static Integer readNullableInt(ResultSet rs, String columnLabel)
 }
 ```
 
-`wasNull()` phải được gọi **ngay sau** `getInt(...)`; nếu đọc thêm cột khác trước đó, cờ `NULL` có thể phản ánh sai cột.
+`wasNull()` must be called **immediately after** `getInt(...)`; if another column is read in between, the `NULL` flag may reflect the wrong column.
 
-Không viết:
+Do not write:
 
 ```java
 int value = rs.getInt("loyalty_points");
-Integer points = value == 0 ? null : value; // Sai: 0 thật bị coi là NULL.
+Integer points = value == 0 ? null : value; // Wrong: real 0 is treated as NULL.
 ```
 
-### 5.2. Fallback cho java.time
+### 5.2. Fallback for java.time
 
-Với cột SQL `DATE` và `TIMESTAMP` không mang offset, có thể đọc bằng các getter JDBC truyền thống rồi chuyển đổi, nếu kiểu SQL/driver phù hợp:
+For standard SQL `DATE` and `TIMESTAMP` columns without offset, you can read using traditional JDBC getters and convert, if suitable for the SQL type/driver:
 
 ```java
 import java.sql.ResultSet;
@@ -342,30 +342,30 @@ public static LocalDateTime readNullableTimestamp(
 }
 ```
 
-Đây là phương án chuyển đổi cho **DATE/TIMESTAMP thông thường**. Không áp dụng máy móc cho `TIMESTAMP WITH TIME ZONE` hoặc dữ liệu yêu cầu giữ offset/instant: cách driver chuyển timestamp qua timezone của JVM/session có thể làm thay đổi ý nghĩa thời gian. Đối với dữ liệu thời điểm tuyệt đối, cần chọn loại cột, kiểu Java và chính sách múi giờ một cách nhất quán.
+This is a conversion approach for **plain DATE/TIMESTAMP**. Do not apply it mechanically to `TIMESTAMP WITH TIME ZONE` or data requiring offset/instant preservation: how the driver converts timestamps through the JVM/session time zone can alter temporal meaning. For absolute-instant data, choose column types, Java types, and time zone policies consistently.
 
-### 5.3. Fallback cần có điều kiện
+### 5.3. Fallbacks must be conditional
 
-Mẫu `catch (SQLFeatureNotSupportedException ...)` chỉ xử lý khi driver **báo rõ** tính năng không được hỗ trợ. Trong thực tế, có driver dùng một `SQLException` chung để báo lỗi chuyển đổi sang một lớp cụ thể. Khi đó, cần đọc `SQLState`, mã lỗi driver và tài liệu trước khi quyết định chuyển sang getter truyền thống.
+The `catch (SQLFeatureNotSupportedException ...)` pattern only handles cases where the driver **explicitly reports** the feature is unsupported. In practice, some drivers throw a generic `SQLException` when failing to convert to a specific class. In that case, inspect `SQLState`, vendor error codes, and documentation before falling back to traditional getters.
 
-**Không bắt tất cả `SQLException` rồi âm thầm fallback**, vì có thể che mất lỗi thật như kết nối hỏng, cột không tồn tại hoặc truy vấn thất bại:
+**Do not catch all `SQLException`s and silently fall back**, because that can mask genuine failures like broken connections, missing columns, or failed queries:
 
 ```java
-// Không nên làm:
+// Do NOT do this:
 // try {
 //     return rs.getObject("loyalty_points", Integer.class);
 // } catch (SQLException ignored) {
-//     return 0; // Làm mất NULL và che mọi lỗi.
+//     return 0; // Loses NULL and hides all errors.
 // }
 ```
 
-Một cách tổ chức tốt là ghi nhận khả năng driver ở thời điểm kiểm thử tích hợp và chọn mã đọc phù hợp ngay từ đầu, thay vì thử lại nhiều cách sau mọi `SQLException` trong môi trường sản xuất.
+A good organization strategy is recording driver capabilities during integration testing and picking the appropriate read code upfront, rather than retrying multiple paths after every `SQLException` in production.
 
-## 6. Kiểm tra khả năng hỗ trợ: metadata giúp gì và không giúp gì?
+## 6. Checking support: what metadata helps with and what it does not
 
-Không có một phương thức JDBC metadata phổ quát kiểu `supportsGetObject(Class<T>)` cho biết **mọi** chuyển đổi SQL type → lớp Java đích đều được hỗ trợ. Vì vậy, phải kết hợp **thông tin driver**, **kiểu SQL thực tế** và **phép thử đọc giá trị**.
+There is no universal JDBC metadata method like `supportsGetObject(Class<T>)` stating whether **every** SQL type → target Java class conversion is supported. Therefore, combine **driver information**, **actual SQL types**, and **value-reading tests**.
 
-### 6.1. Nhận diện driver, DBMS và mức API JDBC
+### 6.1. Identifying the driver, DBMS, and JDBC API level
 
 ```java
 import java.sql.Connection;
@@ -384,13 +384,13 @@ try (Connection connection = dataSource.getConnection()) {
 }
 ```
 
-Đoạn mã giả định đã có `DataSource dataSource`, cùng import `javax.sql.DataSource` và `java.sql.SQLException` nếu đặt trong phương thức có `throws SQLException`. Những thông tin này giúp tra tài liệu đúng phiên bản driver/DBMS.
+This snippet assumes `DataSource dataSource`, along with importing `javax.sql.DataSource` and `java.sql.SQLException` if placed inside a method declaring `throws SQLException`. This information helps look up documentation for the exact driver/DBMS version.
 
-Typed `getObject(column, Class<T>)` được bổ sung trong JDBC 4.1; hỗ trợ ánh xạ các kiểu `java.time` tiêu chuẩn được mở rộng ở JDBC 4.2. **Số phiên bản JDBC do driver công bố không phải cam kết mọi phép chuyển đổi Class<T> đều thành công.**
+Typed `getObject(column, Class<T>)` was added in JDBC 4.1; support for mapping standard `java.time` types was expanded in JDBC 4.2. **The JDBC version number advertised by a driver is not a guarantee that every `Class<T>` conversion succeeds.**
 
-### 6.2. Đọc kiểu cột của ResultSet bằng ResultSetMetaData
+### 6.2. Reading ResultSet column types with ResultSetMetaData
 
-`ResultSetMetaData` giúp biết một cột trả về từ SQL có kiểu gì:
+`ResultSetMetaData` helps determine what type a column returned from SQL has:
 
 ```java
 import java.sql.ResultSet;
@@ -411,46 +411,46 @@ public static void describeColumns(ResultSet rs) throws SQLException {
 }
 ```
 
-| Phương thức | Ý nghĩa |
+| Method | Meaning |
 |---|---|
-| `getColumnType(i)` | Mã JDBC/SQL type (đối chiếu `java.sql.Types`) |
-| `getColumnTypeName(i)` | Tên SQL type do driver báo cáo |
-| `getColumnClassName(i)` | Tên lớp Java dự kiến trả về từ `getObject(i)` dạng không typed |
-| `getColumnLabel(i)` | Tên/alias cột để truy cập bằng label |
-| `isNullable(i)` | Metadata về khả năng cho phép `NULL`, nếu driver cung cấp được |
+| `getColumnType(i)` | JDBC/SQL type code (match against `java.sql.Types`) |
+| `getColumnTypeName(i)` | SQL type name reported by the driver |
+| `getColumnClassName(i)` | Expected Java class name returned by untyped `getObject(i)` |
+| `getColumnLabel(i)` | Column name/alias for label-based access |
+| `isNullable(i)` | Metadata about `NULL` nullability, if provided by the driver |
 
-**Cảnh báo quan trọng:** `getColumnClassName(i)` nói về kiểu Java của `getObject(i)` **không truyền lớp đích**. Nó **không phải danh sách những `Class<T>` mà typed `getObject` chấp nhận**. Driver cũng có thể báo khả năng nullable ở mức metadata nhưng dữ liệu thực tế hay kết quả biểu thức `JOIN` vẫn cần được kiểm tra theo nghiệp vụ.
+**Important warning:** `getColumnClassName(i)` describes the Java type of `getObject(i)` **without a target class**. It is **not a list of `Class<T>` classes accepted by typed `getObject`**. A driver may also report nullability at the metadata level, yet actual data or `JOIN` expression results must still be checked against business rules.
 
-### 6.3. DatabaseMetaData.getTypeInfo() và supportsConvert()
+### 6.3. DatabaseMetaData.getTypeInfo() and supportsConvert()
 
-`DatabaseMetaData.getTypeInfo()` liệt kê thông tin các kiểu SQL mà DBMS/driver khai báo. Một số driver còn cung cấp:
+`DatabaseMetaData.getTypeInfo()` lists details of SQL types declared by the DBMS/driver. Some drivers also support:
 
 ```java
 boolean sqlTypeConversion = meta.supportsConvert(
         java.sql.Types.INTEGER, java.sql.Types.BIGINT);
 ```
 
-Nhưng `supportsConvert(fromType, toType)` hỏi về **chuyển đổi giữa các mã SQL/JDBC type**, không phải phép kiểm tra trực tiếp `rs.getObject("points", Integer.class)` có hoạt động hay không. `getTypeInfo()` cũng không bảo đảm phép chuyển đổi SQL DATE → `LocalDate` trên driver đang sử dụng.
+However, `supportsConvert(fromType, toType)` asks about **conversions between SQL/JDBC type codes**, not directly whether `rs.getObject("points", Integer.class)` works. Nor does `getTypeInfo()` guarantee a SQL DATE → `LocalDate` conversion on the driver in use.
 
-Thông tin metadata nên được sử dụng để **khoanh vùng khả năng và phân tích lỗi**, còn câu trả lời chắc chắn nhất cho nhu cầu ứng dụng nằm ở phép thử typed getter với dữ liệu và schema đại diện.
+Metadata should be used to **narrow down capabilities and analyze failures**, while the most reliable answer for application needs lies in testing typed getters with representative data and schemas.
 
-## 7. Thử nghiệm thực tế để xác nhận typed getObject
+## 7. Practical testing to confirm typed getObject
 
-Một kiểm tra có ý nghĩa cần thực thi **đúng SQL**, **đúng SQL type**, **đúng Class<T>**, **đúng driver/DBMS** và **đúng dữ liệu nullable**. Một trường hợp thành công không bảo đảm mọi kiểu cột khác đều thành công.
+A meaningful test must run against the **exact SQL**, **exact SQL type**, **exact `Class<T>`**, **exact driver/DBMS**, and **nullable data**. One passing case does not guarantee all other column types succeed.
 
-### 7.1. Bảng dữ liệu và các trường hợp cần kiểm tra
+### 7.1. Table data and test cases needed
 
-Với bảng `customer_profiles` ở mục 4, hãy tạo các dòng có:
+With the `customer_profiles` table in section 4, create rows containing:
 
-- `profile_id = 1`: `loyalty_points`, `credit_limit`, `joined_on` và `last_seen_at` đều SQL `NULL`.
-- `profile_id = 2`: `loyalty_points = 0`, `credit_limit = 0.00` và có ngày giờ hợp lệ.
-- `profile_id = 3`: `loyalty_points` là số dương, `credit_limit` có phần thập phân, ngày giờ hợp lệ.
+- `profile_id = 1`: `loyalty_points`, `credit_limit`, `joined_on`, and `last_seen_at` are all SQL `NULL`.
+- `profile_id = 2`: `loyalty_points = 0`, `credit_limit = 0.00`, and valid date/time values.
+- `profile_id = 3`: `loyalty_points` is positive, `credit_limit` has fractional digits, and valid date/time values.
 
-Việc có cả `NULL` và `0` thật cho phép phát hiện lỗi biến `NULL` thành mặc định. Trường hợp ngày giờ giúp xác nhận `LocalDate.class`/`LocalDateTime.class`, còn `BigDecimal` cần bảo toàn số lẻ và scale theo yêu cầu dữ liệu.
+Having both `NULL` and a real `0` detects bugs that turn `NULL` into a default. The date/time cases verify `LocalDate.class`/`LocalDateTime.class`, while `BigDecimal` must preserve fractional digits and scale per data requirements.
 
-### 7.2. Ví dụ kiểm tra nhỏ bằng JDBC
+### 7.2. Small JDBC verification example
 
-Đoạn dưới kiểm tra phép chuyển đổi `INTEGER → Integer` trên một dòng đã biết, không thay đổi dữ liệu:
+The snippet below verifies the `INTEGER → Integer` conversion on a known row without modifying data:
 
 ```java
 import javax.sql.DataSource;
@@ -472,13 +472,13 @@ public static void verifyNullableInteger(
         statement.setLong(1, id);
         try (ResultSet rs = statement.executeQuery()) {
             if (!rs.next()) {
-                throw new IllegalStateException("Thiếu dữ liệu thử id=" + id);
+                throw new IllegalStateException("Missing test data id=" + id);
             }
 
             Integer actual = rs.getObject("loyalty_points", Integer.class);
             if (!java.util.Objects.equals(expected, actual)) {
                 throw new IllegalStateException(
-                        "Sai chuyển đổi: expected=" + expected
+                        "Conversion mismatch: expected=" + expected
                                 + ", actual=" + actual);
             }
         }
@@ -486,39 +486,39 @@ public static void verifyNullableInteger(
 }
 ```
 
-Khi dữ liệu mẫu được chuẩn bị:
+Once sample data is prepared:
 
 ```java
 verifyNullableInteger(dataSource, 1L, null);
 verifyNullableInteger(dataSource, 2L, 0);
-verifyNullableInteger(dataSource, 3L, 12); // Nếu dòng 3 chứa đúng 12.
+verifyNullableInteger(dataSource, 3L, 12); // If row 3 contains exactly 12.
 ```
 
-Đây là phép thử đọc thuần túy, cần đặt trong class/method Java phù hợp và cung cấp `DataSource`. Trước khi gọi dòng thứ ba, hãy tạo dữ liệu có `loyalty_points = 12`. Nếu phép chuyển đổi không được hỗ trợ, `SQLException` là kết quả cần được phân tích, **không phải tự động coi bài kiểm tra thành công**.
+This is a read-only check that must be placed inside a suitable Java class/method with a `DataSource`. Before calling the third line, insert test data with `loyalty_points = 12`. If the conversion is unsupported, `SQLException` is a result to analyze, **not something to automatically treat as a passing test**.
 
-### 7.3. Tiêu chí đánh giá
+### 7.3. Evaluation criteria
 
-| Kiểm tra | Kết quả mong đợi |
+| Check | Expected outcome |
 |---|---|
 | `INTEGER NULL → Integer.class` | Java `null` |
 | `INTEGER 0 → Integer.class` | Java `Integer(0)` |
-| `DECIMAL 12.30 → BigDecimal.class` | Giá trị chính xác `12.30` theo ý nghĩa và scale của DBMS |
-| `DATE → LocalDate.class` | Ngày không bị lệch |
-| `TIMESTAMP → LocalDateTime.class` | Ngày giờ tương ứng với kiểu cột/cấu hình thời gian |
-| Kiểu đích không hỗ trợ | Ngoại lệ rõ ràng, không âm thầm dùng giá trị mặc định |
-| Query không có bản ghi | `rs.next() == false`, không phải một giá trị cột `null` |
+| `DECIMAL 12.30 → BigDecimal.class` | Exact value `12.30` per DBMS semantics and scale |
+| `DATE → LocalDate.class` | Date without shift |
+| `TIMESTAMP → LocalDateTime.class` | Date and time matching column type/time configuration |
+| Unsupported target class | Explicit exception, not silently using a default value |
+| Query with no matching row | `rs.next() == false`, not a `null` column value |
 
-Nên chạy lại bộ thử khi nâng cấp driver, Java runtime, DBMS hoặc thay đổi schema/kiểu cột. Nếu ứng dụng có nhiều `DataSource`, cần thử từng kết nối thực tế.
+Re-run the verification suite when upgrading the driver, Java runtime, DBMS, or changing schema/column types. If the application uses multiple `DataSource`s, test each real connection.
 
-## 8. CallableStatement cũng có typed getObject
+## 8. CallableStatement also has typed getObject
 
-Ngoài `ResultSet`, `CallableStatement` có overload `getObject(index, Class<T>)` và `getObject(name, Class<T>)` cho các tham số OUT phù hợp. Trước khi đọc OUT parameter, cần đăng ký kiểu SQL và thực thi stored procedure/function theo cú pháp DBMS:
+Besides `ResultSet`, `CallableStatement` has `getObject(index, Class<T>)` and `getObject(name, Class<T>)` overloads for appropriate OUT parameters. Before reading an OUT parameter, register the SQL type and execute the stored procedure/function using DBMS syntax:
 
 ```java
 import java.sql.CallableStatement;
 import java.sql.Types;
 
-// SQL gọi procedure ở đây chỉ là ví dụ; cú pháp khác nhau theo DBMS.
+// Procedure call SQL here is illustrative; syntax varies by DBMS.
 try (CallableStatement call =
              connection.prepareCall("{call read_customer_points(?)}")) {
 
@@ -526,65 +526,65 @@ try (CallableStatement call =
     call.execute();
 
     Integer points = call.getObject(1, Integer.class);
-    // points có thể null nếu OUT parameter trả SQL NULL.
+    // points can be null if the OUT parameter returns SQL NULL.
 }
 ```
 
-Ví dụ giả định procedure `read_customer_points` đã tồn tại và có một tham số OUT kiểu `INTEGER`; không thể chạy nguyên mẫu nếu DBMS không hỗ trợ kiểu khai báo/cú pháp đó. Với driver không hỗ trợ typed getter cho OUT parameter, có thể đọc bằng `call.getInt(1)` rồi `call.wasNull()`, nhưng phải kiểm tra cờ ngay sau getter.
+The example assumes procedure `read_customer_points` exists and has one `INTEGER` OUT parameter; it cannot run verbatim if the DBMS does not support that declaration/call syntax. For drivers not supporting typed getters on OUT parameters, you can read via `call.getInt(1)` followed by `call.wasNull()`, checking the flag immediately after the getter.
 
-Phần lớn quy tắc về **lớp đích, NULL, chuyển đổi kiểu và kiểm tra driver** cũng áp dụng cho `CallableStatement`.
+Most rules regarding **target class, NULL, type conversion, and driver verification** also apply to `CallableStatement`.
 
-## 9. Sai lầm thường gặp
+## 9. Common mistakes
 
-| Sai lầm | Hệ quả | Cách sửa |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Dùng `(Integer) rs.getObject("points")` với mọi DBMS | Driver có thể trả lớp số khác; ép kiểu lỗi | Dùng typed getter nếu hỗ trợ, hoặc getter SQL cụ thể |
-| Cho rằng `getObject(column, Class<T>)` chuyển được mọi SQL type | Nhận `SQLException` hoặc `SQLFeatureNotSupportedException` | Đối chiếu mapping và thử trên DBMS thật |
-| Dùng `int.class` cho cột SQL nullable | Không thể biểu diễn `null` bằng primitive | Chọn `Integer.class` và xử lý `null` |
-| Gán `Integer` nullable vào `int` ngay | Có thể `NullPointerException` khi unbox | Kiểm tra `null` hoặc chọn giá trị mặc định theo nghiệp vụ |
-| Đọc `DECIMAL` thành `Double` cho tiền | Sai số số thực nhị phân | Dùng `BigDecimal.class` / `getBigDecimal()` |
-| Đọc `BIGINT` thành `Integer` mà không xét phạm vi | Tràn số hoặc lỗi chuyển đổi | Dùng `Long.class` khi phù hợp |
-| Cho rằng JDBC 4.2 bảo đảm mọi driver đều đọc được `OffsetDateTime` | Một số SQL type/driver không hỗ trợ | Xác minh loại cột và integration test |
-| Dùng `getColumnClassName()` để quyết định mọi `Class<T>` có thể dùng | Metadata này mô tả getter không typed | Thử trực tiếp phép chuyển đổi cần dùng |
-| Bắt mọi `SQLException` và trả `null` | Che lỗi mạng/cột/driver và làm sai dữ liệu | Chỉ fallback cho trường hợp đã phân loại rõ |
-| Nhầm `rs.next() == false` với cột SQL `NULL` | Không phân biệt thiếu dòng với thiếu giá trị | Xử lý kết quả truy vấn và thuộc tính nullable ở hai lớp khác nhau |
-| Gọi `wasNull()` sau getter của cột khác | Kiểm tra trạng thái NULL sai cột | Gọi ngay sau primitive getter liên quan |
-| Coi `Timestamp` với `OffsetDateTime` luôn tương đương | Có thể mất offset và thay đổi thời điểm | Dùng kiểu SQL/Java phù hợp yêu cầu múi giờ |
+| Using `(Integer) rs.getObject("points")` across all DBMSs | Driver may return a different numeric class; cast fails | Use typed getter if supported, or a specific SQL getter |
+| Assuming `getObject(column, Class<T>)` converts every SQL type | Throws `SQLException` or `SQLFeatureNotSupportedException` | Check mapping and test against the real DBMS |
+| Using `int.class` for a nullable SQL column | Primitive cannot represent `null` | Choose `Integer.class` and handle `null` |
+| Assigning nullable `Integer` directly to `int` | Risk of `NullPointerException` on unboxing | Check `null` or choose a default per business rules |
+| Reading `DECIMAL` as `Double` for money | Binary floating-point rounding error | Use `BigDecimal.class` / `getBigDecimal()` |
+| Reading `BIGINT` as `Integer` without checking range | Overflow or conversion error | Use `Long.class` when appropriate |
+| Assuming JDBC 4.2 guarantees all drivers read `OffsetDateTime` | Some SQL types/drivers lack support | Verify column type and run integration tests |
+| Using `getColumnClassName()` to decide all usable `Class<T>` types | That metadata describes the untyped getter | Test the specific conversion needed directly |
+| Catching all `SQLException`s and returning `null` | Masks network/column/driver errors and corrupts data | Only fall back for clearly categorized cases |
+| Confusing `rs.next() == false` with SQL `NULL` column | Fails to separate missing row from missing attribute | Handle query results and nullable attributes at separate layers |
+| Calling `wasNull()` after reading another column | Checks NULL status of the wrong column | Call immediately after the relevant primitive getter |
+| Treating `Timestamp` and `OffsetDateTime` as always equivalent | Can lose offset and shift the instant | Use SQL/Java types matching time zone requirements |
 
-## 10. Bài tập tự kiểm tra
+## 10. Self-check exercises
 
-**Câu 1.** Vì sao `Integer points = rs.getObject("points", Integer.class)` có thể thích hợp hơn `int points = rs.getInt("points")` khi cột SQL cho phép `NULL`?
+**Question 1.** Why can `Integer points = rs.getObject("points", Integer.class)` be preferable to `int points = rs.getInt("points")` when the SQL column allows `NULL`?
 
-**Đáp án:** `Integer` có thể mang Java `null` tương ứng SQL `NULL`, còn `getInt()` trả `0` cho SQL `NULL` và cần `wasNull()` để phân biệt với số 0 thật, với điều kiện driver hỗ trợ typed `getObject`.
+**Answer:** `Integer` can hold Java `null` corresponding to SQL `NULL`, whereas `getInt()` returns `0` for SQL `NULL` and requires `wasNull()` to distinguish it from a real 0, provided the driver supports typed `getObject`.
 
-**Câu 2.** Khi `getObject("joined_on", LocalDate.class)` thất bại với `SQLFeatureNotSupportedException`, có thể làm gì?
+**Question 2.** When `getObject("joined_on", LocalDate.class)` fails with `SQLFeatureNotSupportedException`, what can you do?
 
-**Đáp án:** Kiểm tra tài liệu driver/DBMS; nếu cột là `DATE` thông thường, có thể đọc `java.sql.Date date = rs.getDate("joined_on")` rồi dùng `date == null ? null : date.toLocalDate()`.
+**Answer:** Check the driver/DBMS documentation; if the column is a standard `DATE`, you can read `java.sql.Date date = rs.getDate("joined_on")` and use `date == null ? null : date.toLocalDate()`.
 
-**Câu 3.** `ResultSetMetaData.getColumnClassName(i)` có chứng minh `rs.getObject(i, LocalDate.class)` chạy được không?
+**Question 3.** Does `ResultSetMetaData.getColumnClassName(i)` prove `rs.getObject(i, LocalDate.class)` will work?
 
-**Đáp án:** Không. Metadata mô tả lớp Java cho `getObject(i)` không typed; hỗ trợ chuyển đổi sang `Class<T>` cụ thể phải được xác minh riêng.
+**Answer:** No. That metadata describes the Java class for untyped `getObject(i)`; support for converting to a specific `Class<T>` must be verified separately.
 
-**Câu 4.** Driver công bố JDBC 4.2, có thể kết luận mọi cột ngày giờ của mọi DBMS đều hỗ trợ `OffsetDateTime.class` không?
+**Question 4.** If a driver advertises JDBC 4.2, can you conclude every date/time column in every DBMS supports `OffsetDateTime.class`?
 
-**Đáp án:** Không. Phải xét đúng SQL type, cách DBMS xử lý timezone, driver và phép thử thực tế.
+**Answer:** No. You must consider the exact SQL type, how the DBMS handles time zones, the driver, and practical testing.
 
-**Câu 5.** Có nên bắt mọi `SQLException` khi đọc typed getter rồi trả về `null` để tránh gián đoạn ứng dụng không?
+**Question 5.** Should you catch all `SQLException`s when calling a typed getter and return `null` to avoid interrupting the application?
 
-**Đáp án:** Không. `SQLException` có thể báo lỗi kết nối, tên cột sai hoặc dữ liệu không chuyển đổi được; trả `null` âm thầm sẽ làm mất lỗi và sai nghiệp vụ.
+**Answer:** No. `SQLException` may indicate connection failure, wrong column name, or unconvertible data; silently returning `null` hides errors and breaks business logic.
 
-**Câu 6.** Một truy vấn không trả dòng nào. `getObject(...)` có trả `null` để thông báo “không tìm thấy” không?
+**Question 6.** A query returns no rows. Does `getObject(...)` return `null` to indicate “not found”?
 
-**Đáp án:** Không. Cần gọi `rs.next()`; nếu trả `false` thì không có dòng để đọc. Chỉ gọi getter khi con trỏ đang đứng trên một hàng hợp lệ.
+**Answer:** No. You must call `rs.next()`; if it returns `false`, there is no row to read. Only call getters when the cursor is positioned on a valid row.
 
-**Câu 7.** `rs.getObject("price", BigDecimal.class)` có thể tránh điều gì so với `rs.getDouble("price")`?
+**Question 7.** What does `rs.getObject("price", BigDecimal.class)` avoid compared to `rs.getDouble("price")`?
 
-**Đáp án:** `BigDecimal` giúp bảo toàn giá trị thập phân chính xác theo dữ liệu/driver và có thể mang `null`, trong khi `double` là kiểu số thực nhị phân không chứa `null` và có sai số biểu diễn.
+**Answer:** `BigDecimal` preserves exact decimal values per the data/driver and can hold `null`, whereas `double` is a binary floating-point type that cannot hold `null` and has representation error.
 
-**Câu 8.** Khi cùng một typed getter hoạt động trên máy phát triển nhưng lỗi sau nâng driver ở máy chủ, cần thu thập thông tin gì?
+**Question 8.** When the same typed getter works on a development machine but fails after a driver upgrade on a server, what information should be collected?
 
-**Đáp án:** Phiên bản Java runtime, tên/phiên bản driver thực đang dùng, DBMS/server, SQL type từ `ResultSetMetaData`, lớp `Class<T>` được yêu cầu, `SQLState`/mã lỗi và kết quả thử trên máy chủ mục tiêu.
+**Answer:** Java runtime version, actual driver name/version in use, DBMS/server version, SQL type from `ResultSetMetaData`, requested `Class<T>`, `SQLState`/vendor error code, and test results on the target server.
 
-## 11. Ghi nhớ
+## 11. Key takeaways
 
-`getObject(column, Class<T>)` là cách rõ ràng để yêu cầu **đúng lớp Java đích** khi đọc dữ liệu từ JDBC, đồng thời giữ SQL `NULL` thành Java `null` với kiểu tham chiếu phù hợp. Hãy chọn lớp theo **SQL type và nghiệp vụ**, xác minh **hỗ trợ thực tế của driver** bằng metadata, tài liệu và integration test, rồi dùng getter truyền thống cùng `wasNull()` hoặc các phương án chuyển đổi ngày giờ có kiểm soát khi cần. Việc bảo toàn cả kiểu dữ liệu và ý nghĩa `NULL` giúp tầng Java tránh những lỗi âm thầm khi làm việc với cơ sở dữ liệu quan hệ.
+`getObject(column, Class<T>)` is a clear way to request the **exact target Java class** when reading data from JDBC, while preserving SQL `NULL` as Java `null` for appropriate reference types. Pick the class based on **SQL type and business logic**, verify **actual driver support** with metadata, documentation, and integration tests, and use traditional getters with `wasNull()` or controlled date/time conversion fallbacks when needed. Preserving both data types and `NULL` semantics helps the Java layer avoid silent bugs when working with relational databases.

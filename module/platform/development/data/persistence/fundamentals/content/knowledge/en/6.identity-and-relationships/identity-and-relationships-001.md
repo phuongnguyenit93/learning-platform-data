@@ -1,96 +1,96 @@
-# Định danh bản ghi và khóa truy cập
+# Record Identity and Access Keys
 
-Khi một ứng dụng Java lưu thông tin khách hàng hoặc đơn hàng, hệ thống cần trả lời hai câu hỏi rất gần nhau nhưng không giống nhau: **bản ghi nào là bản ghi đang được nói tới** và **phải dùng giá trị nào để tìm đến bản ghi đó**. Nếu chọn khóa sai, hệ thống có thể tạo trùng khách hàng, cập nhật nhầm đơn của tenant khác, trả kết quả chậm khi dữ liệu tăng hoặc đánh mất liên kết khi người dùng đổi email.
+When a Java application stores customer or order information, the system must answer two very close yet distinct questions: **which record is being referred to** and **which value should be used to locate that record**. Choosing the wrong key can cause the system to create duplicate customers, mistakenly update an order belonging to another tenant, return slow query results as data grows, or lose links when a user changes their email.
 
-Bài học thuộc chương **Định danh và quan hệ** của module **DATA_PERSISTENCE_FUNDAMENTALS**. Trong phạm vi lưu trữ dữ liệu bền vững, từ thiết kế mô hình dữ liệu, lược đồ, truy vấn và chỉ mục đến giao dịch, cô lập, kiểm soát đồng thời, tiến hóa schema và bảo mật, việc xác định đúng khóa là nền tảng để ứng dụng Java lưu, liên kết, đọc và thay đổi dữ liệu đáng tin cậy.
+This lesson belongs to the **Identity and Relationships** chapter of the **DATA_PERSISTENCE_FUNDAMENTALS** module. Within the scope of durable data persistence—from data modeling, schemas, queries, and indexes to transactions, isolation, concurrency control, schema evolution, and security—defining the right keys is the foundation for a Java application to store, link, read, and modify data reliably.
 
-Sau bài này, người học cần biết cách:
+After this lesson, learners should know how to:
 
-1. Phân biệt định danh logic, khóa nghiệp vụ, khóa tra cứu, khóa của chỉ mục và vị trí vật lý của bản ghi.
-2. Chọn khóa chính, khóa ứng viên, khóa thay thế và khóa ghép với **phạm vi duy nhất** rõ ràng.
-3. Dùng ràng buộc database để bảo vệ tính duy nhất và toàn vẹn tham chiếu, kể cả khi nhiều request chạy đồng thời.
-4. Thiết kế chỉ mục theo cách ứng dụng thực sự tìm và sắp xếp dữ liệu.
-5. Kết nối định danh trong Java/JPA, SQL, API và các hệ lưu trữ khác mà vẫn bảo vệ quyền truy cập.
-6. Duy trì tham chiếu tới cùng một bản ghi khi dữ liệu đổi tên, di chuyển, xóa mềm, phục hồi hoặc thay đổi schema.
+1. Distinguish logical identity, business keys, lookup keys, index keys, and the physical location of a record.
+2. Choose primary keys, candidate keys, surrogate keys, and composite keys with a clear **uniqueness scope**.
+3. Use database constraints to protect uniqueness and referential integrity, even when multiple requests run concurrently.
+4. Design indexes around how the application actually searches and sorts data.
+5. Connect identities across Java/JPA, SQL, APIs, and other storage systems while preserving access control.
+6. Maintain references to the same record when data is renamed, moved, soft-deleted, restored, or undergoes schema changes.
 
-## 1. Định danh bản ghi và khóa truy cập khác nhau ở đâu?
+## 1. Where Do Record Identity and Access Keys Differ?
 
-Giả sử ứng dụng có một khách hàng:
+Suppose an application has a customer:
 
-| Thuộc tính | Giá trị minh họa | Vai trò |
+| Attribute | Illustrative Value | Role |
 | --- | --- | --- |
-| `customer_id` | `f894...` (UUID) | Định danh nội bộ ổn định của khách hàng |
-| `email` | `mai@example.test` | Thuộc tính nghiệp vụ, có thể dùng để tìm kiếm |
-| `crm_customer_code` | `CRM-01482` | Khóa do hệ thống CRM cấp để đối soát |
-| `tenant_id` | `t-17` (ký hiệu minh họa) | Phạm vi tổ chức chứa bản ghi |
-| `display_name` | `Nguyễn Mai` | Thông tin hiển thị, không nên làm khóa định danh |
-| `page/row location` | Vị trí nội bộ do storage engine quản lý | Vị trí vật lý có thể thay đổi |
-| `access_token` | Chuỗi bí mật cấp cho phiên truy cập | Bằng chứng xác thực, không phải ID khách hàng |
+| `customer_id` | `f894...` (UUID) | Stable internal identity of the customer |
+| `email` | `mai@example.test` | Business attribute, usable for searching |
+| `crm_customer_code` | `CRM-01482` | Key issued by the CRM system for reconciliation |
+| `tenant_id` | `t-17` (illustrative symbol) | Organizational scope containing the record |
+| `display_name` | `Nguyễn Mai` | Display information, should not be an identifying key |
+| `page/row location` | Internal location managed by the storage engine | Physical location that can change |
+| `access_token` | Secret string issued for an access session | Authentication credential, not a customer ID |
 
-**Định danh logic** (*identity*) cho phép khẳng định hai lần đọc ở thời điểm khác nhau đang nói về cùng một thực thể nghiệp vụ. **Khóa truy cập** (*access key/lookup key*) là giá trị hoặc tập giá trị dùng để tìm nhanh dữ liệu. Một bản ghi có thể có một định danh ổn định và nhiều khóa tra cứu: theo ID, theo email hiện tại, theo mã CRM hoặc theo số điện thoại đã xác thực.
+**Logical identity** (*identity*) makes it possible to assert that two reads at different points in time refer to the same business entity. An **access key / lookup key** is a value or set of values used to find data quickly. A record can have one stable identity and multiple lookup keys: by ID, by current email, by CRM code, or by verified phone number.
 
-Ví dụ người dùng đổi email, `customer_id` vẫn không đổi. Chỉ mục tra cứu theo email phải phản ánh email mới; lịch sử đơn hàng không được chuyển sang một khách hàng khác chỉ vì địa chỉ email đã thay đổi.
+For example, when a user changes their email, `customer_id` remains unchanged. The lookup index by email must reflect the new email; order history must not shift to another customer merely because the email address changed.
 
-**Điểm phân biệt quan trọng:** cụm từ “access key” trong ngữ cảnh hệ thống lưu trữ đôi khi còn dùng để chỉ **khóa bí mật cấp quyền truy cập dịch vụ** (như khóa API). Trong bài này, **khóa truy cập dữ liệu** chủ yếu nghĩa là giá trị dùng để tìm bản ghi. ID của bản ghi **không** được coi là bằng chứng người gọi có quyền xem hoặc sửa bản ghi đó.
+**Important distinction:** the term "access key" in storage system contexts is also sometimes used to mean **a secret key granting access to a service** (such as an API key). In this lesson, a **data access key** primarily means a value used to locate a record. A record's ID must **not** be treated as proof that the caller has permission to view or modify that record.
 
-### Bốn lớp cần tách bạch
+### Four Layers to Separate
 
 ```mermaid
 flowchart TD
-    A["Yêu cầu nghiệp vụ<br/>Xem đơn hàng của khách"] --> B["Xác định identity<br/>(tenant_id, order_id)"]
-    B --> C["Chọn access path<br/>PK / index / truy vấn"]
-    C --> D[("Đối tượng lưu trữ vật lý<br/>page, row, file, object")]
-    D --> E["Kiểm tra và trả dữ liệu<br/>theo quyền và hợp đồng API"]
+    A["Business request<br/>View customer's orders"] --> B["Identify identity<br/>(tenant_id, order_id)"]
+    B --> C["Choose access path<br/>PK / index / query"]
+    C --> D[("Physical storage object<br/>page, row, file, object")]
+    D --> E["Verify and return data<br/>per permissions and API contract"]
 ```
 
-- **Identity:** biết **bản ghi nào** phải được thao tác.
-- **Access path:** biết **đường truy xuất hiệu quả** tới bản ghi.
-- **Physical location:** storage engine quyết định byte nằm ở trang đĩa, page cache hoặc vị trí nào.
-- **Authorization:** ứng dụng và/hoặc database quyết định **ai được phép** thực hiện thao tác.
+- **Identity:** knowing **which record** must be operated on.
+- **Access path:** knowing the **efficient retrieval path** to the record.
+- **Physical location:** the storage engine decides which disk page, page cache, or position holds the bytes.
+- **Authorization:** the application and/or database decides **who is allowed** to perform the operation.
 
-Một khóa chính hoàn hảo vẫn không ngăn lộ dữ liệu nếu API không kiểm tra tenant và quyền của người gọi.
+A perfect primary key still does not prevent data leaks if the API fails to check the caller's tenant and permissions.
 
-## 2. Các loại khóa trong mô hình dữ liệu
+## 2. Key Types in a Data Model
 
-| Thuật ngữ | Định nghĩa | Ví dụ | Cần lưu ý |
+| Term | Definition | Example | Notes |
 | --- | --- | --- | --- |
-| **Superkey** | Tập thuộc tính phân biệt duy nhất một hàng theo các ràng buộc của quan hệ | `(customer_id, email)` khi `customer_id` đã duy nhất | Có thể chứa thuộc tính thừa |
-| **Candidate key** | Superkey tối thiểu, không thể bỏ một thuộc tính mà vẫn duy nhất | `customer_id` hoặc một mã khách ổn định, duy nhất | Có thể có nhiều khóa ứng viên |
-| **Primary key (PK)** | Khóa ứng viên được chọn để định danh hàng trong bảng | `customer_id` hoặc `(tenant_id, customer_id)` | Cần duy nhất và không NULL |
-| **Alternate key** | Khóa ứng viên không được chọn làm PK | `(tenant_id, loyalty_number)` nếu ổn định và luôn tồn tại | Thường bảo vệ bằng `UNIQUE` |
-| **Natural/business key** | Thuộc tính có ý nghĩa từ nghiệp vụ hoặc hệ thống ngoài | Mã đơn do doanh nghiệp cấp | Có thể thay đổi hoặc chỉ duy nhất trong một phạm vi |
-| **Surrogate key** | Giá trị kỹ thuật được tạo riêng để định danh | UUID, sequence-generated integer | Không tự thay thế ràng buộc duy nhất của nghiệp vụ |
-| **Composite key** | Khóa gồm nhiều thuộc tính | `(tenant_id, order_id)` | Thứ tự cột ảnh hưởng truy cập qua index |
-| **Foreign key (FK)** | Tham chiếu từ hàng ở bảng này tới khóa được phép tham chiếu ở bảng khác | `orders.customer_id → customers.customer_id` | Phải bảo vệ phạm vi tenant và hành vi xóa/cập nhật |
-| **External key** | ID được cấp bởi nguồn bên ngoài | `(partner_id, external_order_id)` | Cần namespace của nơi cấp |
-| **Index/search key** | Thuộc tính dùng để tìm/lọc/sắp xếp nhờ index | `(tenant_id, created_at)` | Có thể không duy nhất và không phải identity |
-| **Partition/shard key** | Thuộc tính quyết định vị trí phân chia dữ liệu | `tenant_id`, ngày tạo hoặc hash ID | Phục vụ phân bố dữ liệu, không nhất thiết định danh |
+| **Superkey** | Set of attributes that uniquely distinguishes a row under the relation's constraints | `(customer_id, email)` when `customer_id` is already unique | May contain redundant attributes |
+| **Candidate key** | Minimal superkey; no attribute can be removed while remaining unique | `customer_id` or a stable, unique customer code | There can be multiple candidate keys |
+| **Primary key (PK)** | Candidate key chosen to identify rows in a table | `customer_id` or `(tenant_id, customer_id)` | Must be unique and non-NULL |
+| **Alternate key** | Candidate key not chosen as the PK | `(tenant_id, loyalty_number)` if stable and always present | Typically protected with `UNIQUE` |
+| **Natural/business key** | Attribute carrying meaning from the business domain or an external system | Enterprise-issued order code | May change or be unique only within a scope |
+| **Surrogate key** | Technical value generated specifically for identification | UUID, sequence-generated integer | Does not automatically replace business uniqueness constraints |
+| **Composite key** | Key consisting of multiple attributes | `(tenant_id, order_id)` | Column order affects index-based access |
+| **Foreign key (FK)** | Reference from a row in this table to a referenceable key in another table | `orders.customer_id → customers.customer_id` | Must protect tenant scope and delete/update behavior |
+| **External key** | ID issued by an external source | `(partner_id, external_order_id)` | Needs the issuer's namespace |
+| **Index/search key** | Attribute used to find/filter/sort via an index | `(tenant_id, created_at)` | May be non-unique and is not identity |
+| **Partition/shard key** | Attribute determining where data is partitioned | `tenant_id`, creation date, or ID hash | Serves data distribution, not necessarily identification |
 
-Các loại khóa có thể **trùng giá trị nhưng khác trách nhiệm**. Ví dụ `customer_id` đồng thời là PK và được lập chỉ mục để truy cập nhanh. Ngược lại, `created_at` được index để sắp xếp nhưng không thể là PK: nhiều đơn có thể tạo cùng một thời điểm.
+Key types can **overlap in value while differing in responsibility**. For example, `customer_id` is both a PK and indexed for fast access. Conversely, `created_at` is indexed for sorting but cannot be a PK: multiple orders can be created at the same timestamp.
 
-### Khóa ứng viên và quy tắc duy nhất
+### Candidate Keys and Uniqueness Rules
 
-Một thuộc tính chỉ là khóa ứng viên khi **ngữ nghĩa nghiệp vụ bảo đảm duy nhất**, không phải chỉ vì bộ dữ liệu hôm nay chưa có giá trị trùng. Chẳng hạn email trong một bảng có thể hiện chưa trùng, nhưng người dùng có thể thay đổi email, chưa cung cấp email, có email dùng chung hoặc tổ chức cho phép tái sử dụng email. Khi đó email không đáp ứng yêu cầu của một identity ổn định.
+An attribute is a candidate key only when **business semantics guarantee uniqueness**, not merely because today's dataset happens to contain no duplicates. For instance, emails in a table might currently have no duplicates, yet users can change their email, omit an email, share an email, or an organization might allow email reuse. In that case, email does not meet the requirements of a stable identity.
 
-Ngược lại, một số mã nghiệp vụ được định nghĩa rõ là bất biến, duy nhất và luôn có thể dùng làm khóa. Quyết định chọn khóa dựa trên **quy tắc lâu dài** và hệ quả khi thay đổi, không dựa hoàn toàn vào sở thích UUID hay số tăng dần.
+Conversely, some business codes are clearly defined as immutable, unique, and can always serve as a key. Choosing a key should be based on **long-term rules** and the consequences of change, not purely on a preference for UUIDs or auto-incrementing numbers.
 
-## 3. Tiêu chí chọn khóa định danh tốt
+## 3. Criteria for Choosing a Good Identifying Key
 
-Một khóa định danh cần được đánh giá theo các tiêu chí:
+An identifying key should be evaluated against these criteria:
 
-1. **Tính duy nhất:** không có hai thực thể khác nhau cùng một khóa trong phạm vi đã định.
-2. **Tính ổn định:** tránh thay đổi theo tên, vị trí, email, trạng thái hoặc logic hiển thị.
-3. **Tính bắt buộc:** mỗi bản ghi cần được định danh ngay khi được coi là tồn tại; PK trong SQL không được NULL.
-4. **Phạm vi:** xác định rõ khóa duy nhất trong cả hệ thống, trong một tenant, trong một nguồn hoặc trong một giai đoạn.
-5. **Tính tối giản:** không đưa thêm thuộc tính không cần thiết vào khóa, trừ khi dùng để thể hiện đúng phạm vi.
-6. **Khả năng tham chiếu:** dễ được dùng ổn định trong FK, API, log và dữ liệu đồng bộ.
-7. **Tác động vận hành:** kích thước khóa, thứ tự phát sinh, tần suất ghi và topology ảnh hưởng index, shard và hiệu năng.
+1. **Uniqueness:** no two distinct entities share the same key within the defined scope.
+2. **Stability:** avoid changing with name, location, email, status, or display logic.
+3. **Mandatory presence:** every record must be identified as soon as it is considered to exist; a PK in SQL cannot be NULL.
+4. **Scope:** clearly define whether the key is unique system-wide, within a tenant, within a source, or within a period.
+5. **Minimality:** do not include unnecessary attributes in the key unless used to accurately express scope.
+6. **Referenceability:** easy to use reliably across FKs, APIs, logs, and synchronized data.
+7. **Operational impact:** key size, generation order, write frequency, and topology affect indexes, shards, and performance.
 
-Không nên dùng **thứ tự dòng trong file CSV**, vị trí trong mảng, số thứ tự hiển thị, số trang hoặc địa chỉ vật lý của row để nhận diện bản ghi lâu dài. Các giá trị đó có thể thay đổi sau khi import lại, compact dữ liệu, xóa hoặc sắp xếp.
+Do **not** use **CSV line order**, array position, display sequence numbers, page numbers, or a row's physical address for long-term record identification. Those values can change after re-import, data compaction, deletion, or sorting.
 
-### Định danh toàn cục và theo phạm vi
+### Global vs. Scoped Identity
 
-Hai cửa hàng khác nhau có thể cùng phát mã đơn `ORD-001`. Nếu mã chỉ duy nhất **trong mỗi cửa hàng**, định danh đúng có thể là:
+Two different stores might both issue the order code `ORD-001`. If the code is unique only **within each store**, the right identity may be:
 
 ```text
 (store_id, order_number)
@@ -98,45 +98,45 @@ Hai cửa hàng khác nhau có thể cùng phát mã đơn `ORD-001`. Nếu mã 
 (tenant_id, document_id)
 ```
 
-Đừng tự giả định một chuỗi là “unique toàn cầu”. Tên `external_id` không làm rõ ai cấp và phạm vi nào bảo đảm duy nhất. Thiếu namespace có thể gây **ghi đè hoặc nối nhầm dữ liệu giữa các tổ chức**.
+Do not assume a string is "globally unique." A name like `external_id` does not clarify who issued it or which scope guarantees uniqueness. Missing a namespace can cause **overwriting or mis-linking data across organizations**.
 
-Trong hệ thống nhiều tenant, khóa ghép `(tenant_id, entity_id)` là một cách rõ ràng để bảo vệ quan hệ dữ liệu. Dù `entity_id` là UUID có xác suất trùng cực thấp, bao gồm `tenant_id` trong FK và truy vấn vẫn giúp diễn đạt ranh giới sở hữu. Nếu dùng UUID duy nhất toàn cục cho PK, vẫn phải có cơ chế đáng tin cậy khác để ràng buộc mọi liên kết và quyền truy cập theo tenant.
+In a multi-tenant system, a composite key `(tenant_id, entity_id)` is an explicit way to protect data relationships. Even if `entity_id` is a UUID with extremely low collision probability, including `tenant_id` in FKs and queries still expresses ownership boundaries. If using a globally unique UUID as the PK, there must still be another reliable mechanism to enforce tenant boundaries on all links and access checks.
 
-## 4. Khóa tự nhiên, khóa thay thế và các kiểu ID thường dùng
+## 4. Natural Keys, Surrogate Keys, and Common ID Types
 
-### 4.1. So sánh lựa chọn
+### 4.1. Comparing Options
 
-| Lựa chọn | Điểm mạnh | Đánh đổi |
+| Option | Strengths | Trade-offs |
 | --- | --- | --- |
-| Số nguyên tăng dần (sequence/identity) | Khóa gọn, thuận lợi cho nhiều chỉ mục và các kiểu ghi tuần tự | Có thể lộ quy mô hoặc thứ tự phát sinh nếu công khai; cấp ID phân tán cần thiết kế |
-| UUID ngẫu nhiên | Tạo độc lập giữa các tiến trình; ít cần phối hợp nơi cấp | Khóa dài hơn số nguyên; tính ngẫu nhiên có thể giảm locality của B-tree |
-| ID có yếu tố thời gian | Có thể thuận lợi cho sắp xếp/ghi theo thời gian | Cần kiểm tra cách cấp ID, khả năng trùng và thông tin thời gian bị lộ |
-| Mã nghiệp vụ ổn định | Hữu ích cho đối soát và giao tiếp với hệ thống ngoài | Có thể dài, thay đổi quy tắc, chỉ duy nhất theo namespace |
-| Khóa ghép theo tenant + local ID | Diễn đạt rõ phạm vi sở hữu và FK | Nhiều cột trong JOIN/INDEX; mọi đường đọc/ghi phải thống nhất |
+| Sequential integer (sequence/identity) | Compact key, favorable for many indexes and sequential write patterns | May reveal scale or generation order if exposed publicly; distributed ID generation requires design |
+| Random UUID | Generated independently across processes; little coordination needed at the issuer | Longer key than integers; randomness can reduce B-tree locality |
+| Time-ordered ID | Can be favorable for time-based sorting/writes | Must inspect ID generation method, collision potential, and leaked timing metadata |
+| Stable business code | Useful for reconciliation and communicating with external systems | Can be long, subject to rule changes, and unique only within a namespace |
+| Composite key of tenant + local ID | Clearly expresses ownership scope and FKs | More columns in JOINs/INDEXes; all read/write paths must stay consistent |
 
-Không có kiểu khóa nào tự giải quyết đầy đủ bảo mật, truy vấn, tính nhất quán hoặc retry. UUID là một cách tạo ID, **không phải cơ chế phân quyền hay khóa idempotency**. Với mọi chiến lược cấp ID, database vẫn phải dùng ràng buộc khóa chính hoặc unique constraint để bảo vệ invariant.
+No key type automatically solves security, querying, consistency, or retries on its own. A UUID is a way of generating an ID, **not an authorization mechanism or an idempotency key**. Regardless of ID generation strategy, the database must still use primary key or unique constraints to protect invariants.
 
-### 4.2. Khóa surrogate không bỏ qua uniqueness nghiệp vụ
+### 4.2. Surrogate Keys Do Not Bypass Business Uniqueness
 
-Giả sử bảng khách hàng dùng `customer_id` là UUID. Nếu nghiệp vụ quy định **mỗi tenant chỉ có một tài khoản thành viên cho mỗi số hội viên**, DB vẫn cần ràng buộc duy nhất trên `(tenant_id, membership_number)`. Nếu chỉ có PK UUID, hai request cạnh tranh có thể tạo hai khách hàng với cùng mã hội viên nhưng UUID khác nhau.
+Suppose the customer table uses a UUID `customer_id`. If business rules state that **each tenant can only have one member account per membership number**, the DB still needs a unique constraint on `(tenant_id, membership_number)`. With only a UUID PK, two concurrent requests could create two customers with the same membership number but different UUIDs.
 
-Ngược lại, đừng đặt `UNIQUE(email)` trên toàn bộ hệ thống nếu một người dùng được phép có tài khoản ở nhiều tenant hoặc quy tắc email áp dụng khác nhau. Phạm vi constraint phải khớp hợp đồng nghiệp vụ.
+Conversely, do not place `UNIQUE(email)` system-wide if a single user is allowed to have accounts in multiple tenants or if email rules differ. Constraint scope must match the business contract.
 
-### 4.3. Chuẩn hóa khóa trước khi so sánh
+### 4.3. Normalizing Keys Before Comparison
 
-Một số khóa đầu vào cần chuẩn hóa:
+Some input keys require normalization:
 
-- Trim khoảng trắng theo hợp đồng.
-- Chuẩn hóa Unicode khi hệ thống cấp mã xác định cách tương đương.
-- Quy định rõ có phân biệt chữ hoa/thường không.
-- Giữ số 0 đầu nếu mã `000123` khác `123`.
-- Không tự chuyển mã chứa dấu gạch ngang thành mã không dấu khi chưa được phép.
+- Trim whitespace according to contract.
+- Normalize Unicode when the issuing system defines equivalence rules.
+- Explicitly specify case sensitivity.
+- Preserve leading zeros if code `000123` differs from `123`.
+- Do not automatically strip hyphens from codes without authorization.
 
-Ví dụ với địa chỉ email, sản phẩm có thể yêu cầu tìm kiếm không phân biệt chữ hoa/thường trong một phạm vi, nhưng **không được mặc nhiên áp dụng mọi cách viết thường hoặc bỏ dấu chấm/plus tag** cho mọi nhà cung cấp email. Một chính sách chuẩn hóa sai có thể hợp nhất hai địa chỉ khác biệt. Hãy lưu quy tắc và kiểm chứng với nguồn cấp dữ liệu.
+For example, with email addresses, a product might require case-insensitive lookup within a scope, yet **must not blindly apply arbitrary lowercasing or strip dots/plus tags** across every email provider. A wrong normalization policy can merge two distinct addresses. Document the rule and verify it with the data source.
 
-## 5. Thiết kế khóa trong PostgreSQL: một ví dụ xuyên suốt
+## 5. Key Design in PostgreSQL: An End-to-End Example
 
-Giả sử một nền tảng có nhiều tenant. Mỗi tenant lưu khách hàng và đơn hàng; mã khách từ CRM của các đối tác có thể trùng nhau. Ví dụ dưới đây dùng PostgreSQL để minh họa **khóa, FK và phạm vi duy nhất**.
+Suppose a multi-tenant platform stores customers and orders; CRM customer codes from different partners may collide. The PostgreSQL example below illustrates **keys, FKs, and uniqueness scope**.
 
 ```sql
 CREATE TABLE customers (
@@ -186,35 +186,35 @@ CREATE TABLE order_lines (
 );
 ```
 
-Các ràng buộc trên bảo vệ các điều sau:
+These constraints protect the following:
 
-- Trong một tenant, một `customer_id` và một `order_id` xác định duy nhất một bản ghi tương ứng.
-- Đơn hàng chỉ tham chiếu tới khách hàng **cùng tenant** vì FK gồm cả `tenant_id`.
-- Một mã CRM được phân giải theo `(tenant_id, source_system, external_customer_id)`.
-- Mỗi dòng hàng thuộc một đơn và có số dòng duy nhất **trong đơn đó**.
-- Cơ sở dữ liệu bảo vệ tính duy nhất ngay cả khi hai luồng Java chạy đồng thời.
+- Within a tenant, a `customer_id` and an `order_id` each uniquely identify one corresponding record.
+- An order can only reference a customer **in the same tenant** because the FK includes `tenant_id`.
+- A CRM code is resolved by `(tenant_id, source_system, external_customer_id)`.
+- Each order line belongs to an order and has a unique line number **within that order**.
+- The database enforces uniqueness even when two Java threads execute concurrently.
 
-**Lưu ý:** FK bảo vệ tồn tại và quan hệ giữa dữ liệu. Nó không tự chứng minh người gọi API có quyền đọc đơn đó. Truy vấn truy cập vẫn phải tuân thủ tenant, quyền và nghiệp vụ.
+**Note:** An FK protects existence and relationships between data. It does not prove that an API caller is authorized to read that order. Access queries must still enforce tenant, permission, and business rules.
 
-### 5.1. Khi nào đặt UNIQUE ngoài primary key?
+### 5.1. When to Add UNIQUE Outside the Primary Key?
 
-Giả sử sản phẩm quy định mỗi tenant có thể gắn một email duy nhất cho một tài khoản khách hàng đang hoạt động. Nếu `email_lookup` đã được chuẩn hóa theo chính sách được chấp thuận, có thể cân nhắc:
+Suppose the product specifies that each tenant can assign a unique email to an active customer account. If `email_lookup` is already normalized under an approved policy, you might consider:
 
 ```sql
--- Chỉ có ý nghĩa nếu nghiệp vụ thật sự yêu cầu email
--- không trùng giữa các khách hàng đang được xem là hoạt động.
+-- Only meaningful if the business genuinely requires emails
+-- not to duplicate across customers considered active.
 CREATE UNIQUE INDEX uq_customer_active_email
 ON customers (tenant_id, email_lookup)
 WHERE email_lookup IS NOT NULL;
 ```
 
-Đây là **ví dụ ràng buộc cho mọi khách hàng có email**; tên `active` trong ví dụ chỉ có ý nghĩa nếu bảng không lưu trạng thái inactive riêng. Nếu có `is_active` và chỉ muốn uniqueness cho tài khoản còn hoạt động, điều kiện index phải bổ sung đúng thuộc tính trạng thái đó và hệ thống phải xử lý việc đổi trạng thái. Không nên copy nguyên tên index để suy ra rằng đã có quy tắc “active”.
+This is an **example constraint for all customers that have an email**; the name `active` in the example is only meaningful if the table does not store a separate inactive status. If there is an `is_active` column and you only want uniqueness for active accounts, the index predicate must include that status attribute and the system must handle status changes. Do not copy the index name verbatim and assume an "active" rule is already enforced.
 
-Theo semantics thông thường của PostgreSQL, `UNIQUE` cho phép nhiều giá trị `NULL` ở vị trí khóa vì `NULL` không được xem là bằng nhau theo mặc định. Nếu nghiệp vụ đòi hỏi chặn nhiều `NULL`, phải thiết kế thêm ràng buộc phù hợp, ví dụ `NOT NULL` hoặc cơ chế uniqueness có hỗ trợ `NULLS NOT DISTINCT` trên phiên bản phù hợp.
+Under standard PostgreSQL semantics, `UNIQUE` allows multiple `NULL` values in the key position because `NULL` values are not considered equal by default. If the business requires blocking multiple `NULL`s, you must add an appropriate constraint, such as `NOT NULL` or a uniqueness mechanism supporting `NULLS NOT DISTINCT` on a compatible version.
 
-Nếu email có thể dùng chung, được thay đổi, hoặc không phải mã danh tính đáng tin, bỏ uniqueness email và tìm phương án định danh nghiệp vụ khác.
+If emails can be shared, changed, or are not a reliable identity attribute, drop email uniqueness and find another business identification approach.
 
-### 5.2. Truy vấn bằng khóa chính
+### 5.2. Querying by Primary Key
 
 ```sql
 SELECT tenant_id, order_id, customer_id, status, row_version
@@ -223,30 +223,30 @@ WHERE tenant_id = :tenant_id
   AND order_id = :order_id;
 ```
 
-Khóa chính `(tenant_id, order_id)` đã có chỉ mục phục vụ phép tìm bằng bộ khóa đó trong PostgreSQL. Không cần tự tạo một chỉ mục trùng hệt.
+The primary key `(tenant_id, order_id)` already has a backing index for lookups using that key tuple in PostgreSQL. There is no need to create an identical duplicate index.
 
-Nếu ứng dụng chỉ gửi `order_id` mà bỏ tenant, cơ sở dữ liệu có thể phải quét nhiều phần dữ liệu hơn và đặc biệt có nguy cơ truy xuất sai phạm vi quyền. Nên thiết kế API nhận định danh tài nguyên **trong ngữ cảnh tenant xác thực**, thay vì lấy tenant trực tiếp từ đầu vào người dùng chưa kiểm tra.
+If the application sends only `order_id` without the tenant, the database may have to scan more data and, crucially, risks accessing records outside the authorized scope. Design APIs to accept resource identifiers **within an authenticated tenant context**, rather than taking the tenant directly from unverified user input.
 
-## 6. Khóa truy cập, index và đường truy xuất
+## 6. Access Keys, Indexes, and Access Paths
 
-Một **khóa chính** đảm bảo hàng duy nhất. Một **chỉ mục** hỗ trợ DB tìm một tập hàng theo điều kiện hoặc thứ tự. Nhiều truy vấn thực tế không tra cứu theo PK:
+A **primary key** guarantees row uniqueness. An **index** helps the DB locate a set of rows by predicate or order. Many real-world queries do not look up by PK:
 
-- Lấy 50 đơn gần đây của một khách.
-- Tìm đơn có trạng thái `PAID` trong một khoảng ngày.
-- Tra một khách bằng số hội viên.
-- Lấy danh sách các dòng của một đơn.
-- Tìm đơn theo external ID của đối tác.
+- Fetch the 50 most recent orders of a customer.
+- Find orders with status `PAID` within a date range.
+- Look up a customer by membership number.
+- Fetch the line items of an order.
+- Find an order by partner external ID.
 
-Không phải mọi điều kiện truy vấn đều phải trở thành PK. Hãy giữ identity ổn định và thiết kế **access paths** phục vụ truy vấn quan trọng.
+Not every query predicate has to become a PK. Keep identity stable and design **access paths** to serve important queries.
 
-### 6.1. Ví dụ index theo truy vấn lịch sử
+### 6.1. Index Example for History Queries
 
 ```sql
 CREATE INDEX ix_orders_customer_recent
 ON orders (tenant_id, customer_id, created_at DESC, order_id DESC);
 ```
 
-Câu truy vấn:
+Query:
 
 ```sql
 SELECT order_id, created_at, status
@@ -257,24 +257,24 @@ ORDER BY created_at DESC, order_id DESC
 LIMIT 50;
 ```
 
-Index có thể giúp DB nhanh chóng tìm đơn của tenant và khách đang xét, rồi đọc theo thứ tự mới nhất. Cột `order_id` ở cuối tạo **thứ tự ổn định khi hai đơn có cùng `created_at`**.
+The index helps the DB quickly locate orders for the target tenant and customer, then read them in most-recent order. The trailing `order_id` column provides a **deterministic order when two orders share the same `created_at`**.
 
-Tuy nhiên, index không bảo đảm DB luôn dùng nó. Planner cân nhắc số hàng, độ chọn lọc, thống kê, bộ nhớ và chi phí thực thi. Query chỉ trả ít dòng hoặc bảng nhỏ đôi khi dùng sequential scan sẽ hợp lý hơn.
+However, having an index does not guarantee the DB will always use it. The planner weighs row count, selectivity, statistics, memory, and execution cost. A query returning few rows or hitting a small table may appropriately choose a sequential scan.
 
-### 6.2. Thứ tự các cột trong khóa index
+### 6.2. Column Order in an Index Key
 
-Với B-tree index `(tenant_id, customer_id, created_at DESC, order_id DESC)`:
+With the B-tree index `(tenant_id, customer_id, created_at DESC, order_id DESC)`:
 
-- Truy vấn lọc bằng cả `tenant_id` và `customer_id` có thể tận dụng tiền tố index tốt.
-- Truy vấn chỉ lọc theo `customer_id` không có tenant có thể không tận dụng được hiệu quả tương tự.
-- Truy vấn theo trạng thái `status` mà không lọc hai cột đầu cần đánh giá access path khác.
-- Đặt điều kiện bằng và điều kiện phạm vi/sắp xếp theo đúng mẫu truy cập thường giúp giảm scan, nhưng thiết kế index phải dựa trên planner và workload thực tế.
+- Queries filtering on both `tenant_id` and `customer_id` can leverage the index prefix well.
+- Queries filtering only on `customer_id` without tenant may not achieve the same efficiency.
+- Queries filtering by `status` without the first two columns require evaluating another access path.
+- Ordering equality predicates before range/sort columns according to the access pattern often reduces scanning, but index design must be grounded in the planner and actual workload.
 
-Index theo cột được sắp xếp khác nhau về hiệu quả với các truy vấn khác nhau. Một hệ thống có nhiều tenant nên cân nhắc **tần suất, độ phân bố và phạm vi lọc** trước khi chọn thứ tự key. Không xem “cột nào selectivity cao nhất thì luôn đứng đầu” là quy tắc tuyệt đối cho composite index.
+Column ordering in an index affects different queries differently. A multi-tenant system should evaluate **frequency, data distribution, and filter scope** before picking key order. Do not treat "always put the highest-selectivity column first" as an absolute rule for composite indexes.
 
-### 6.3. Keyset pagination dùng khóa ổn định
+### 6.3. Keyset Pagination Using Stable Keys
 
-Với dữ liệu lớn, `OFFSET` càng sâu có thể khiến DB phải duyệt nhiều hàng trước khi trả trang tiếp. Nếu sắp xếp theo `created_at DESC, order_id DESC`, có thể dùng keyset pagination:
+At large data volumes, deep `OFFSET` forces the DB to scan past many rows before returning the next page. When sorting by `created_at DESC, order_id DESC`, keyset pagination can be used:
 
 ```sql
 SELECT order_id, created_at, status
@@ -286,30 +286,30 @@ ORDER BY created_at DESC, order_id DESC
 LIMIT 50;
 ```
 
-Trang đầu bỏ điều kiện cursor; trang sau nhận cặp `(created_at, order_id)` của dòng cuối trang trước. Cả hai trường phải có giá trị thích hợp để so sánh và sắp xếp nhất quán. Trong ví dụ, chúng đều `NOT NULL` và `order_id` duy nhất trong phạm vi tenant.
+The first page omits the cursor predicate; subsequent pages take the `(created_at, order_id)` pair from the last row of the previous page. Both fields must have suitable values for consistent comparison and ordering. In the example, both are `NOT NULL` and `order_id` is unique within the tenant.
 
-Nếu dữ liệu thay đổi giữa hai request phân trang, kết quả vẫn có thể biến động; keyset pagination **không tự cung cấp một snapshot nhất quán xuyên nhiều HTTP request**. Với báo cáo yêu cầu dữ liệu cố định, có thể cần snapshot logic, điều kiện giới hạn thời điểm hoặc cơ chế transaction/isolation tương ứng.
+If data changes between two pagination requests, results can still shift; keyset pagination **does not automatically provide a consistent snapshot across multiple HTTP requests**. For reports requiring fixed data, a logical snapshot, point-in-time cutoff condition, or appropriate transaction/isolation mechanism may be needed.
 
-### 6.4. Khóa tra cứu dẫn tới nhiều hàng
+### 6.4. Lookup Keys Leading to Multiple Rows
 
-Chỉ mục trên `status` hoặc `created_at` có thể trả nhiều bản ghi. Đó là **search key**, không phải entity identity. Đừng dùng giá trị `status = PAID` làm `Map` key duy nhất trong Java nếu ứng dụng phải lưu nhiều đơn cùng trạng thái.
+An index on `status` or `created_at` can return multiple records. That is a **search key**, not an entity identity. Do not use `status = PAID` as a unique `Map` key in Java if the application must hold multiple orders sharing that status.
 
-Các kiểu truy cập thường gặp:
+Common access patterns:
 
-| Loại truy cập | Ví dụ điều kiện | Cấu trúc nên xem xét |
+| Access Type | Predicate Example | Structure to Consider |
 | --- | --- | --- |
-| Tìm đúng một thực thể | `tenant_id + order_id` | PK hoặc UNIQUE |
-| Tra cứu bằng mã ngoài | `tenant_id + source + external_id` | PK/UNIQUE trên bảng mapping |
-| Tìm một tập theo khoảng | `created_at BETWEEN ...` | B-tree/composite index phù hợp |
-| Tra cứu văn bản | Tên, mô tả, từ khóa | Full-text index/search engine theo workload |
-| Truy xuất theo thời gian | Khách + ngày + thứ tự | Composite index phù hợp với ORDER BY |
-| Phân tích tổng hợp lớn | Nhiều dòng, GROUP BY | Materialized view, warehouse hoặc index theo truy vấn |
+| Find a single exact entity | `tenant_id + order_id` | PK or UNIQUE |
+| Lookup by external code | `tenant_id + source + external_id` | PK/UNIQUE on a mapping table |
+| Find a range set | `created_at BETWEEN ...` | Appropriate B-tree/composite index |
+| Text search | Name, description, keywords | Full-text index/search engine per workload |
+| Time-ordered retrieval | Customer + date + tie-breaker | Composite index matching ORDER BY |
+| Large analytical aggregation | Many rows, GROUP BY | Materialized view, warehouse, or query-specific index |
 
-Đừng tự tạo một index riêng cho mọi cột: mỗi index tăng dung lượng, chi phí ghi, WAL, backup và bảo trì. Tập trung vào truy vấn quan trọng, đo plan và đánh đổi.
+Do not blindly create a separate index for every column: each index increases storage, write cost, WAL, backup size, and maintenance overhead. Focus on important queries, inspect plans, and evaluate trade-offs.
 
-## 7. Truy vấn an toàn trong Java: biết khóa và ranh giới tenant
+## 7. Safe Queries in Java: Knowing Keys and Tenant Boundaries
 
-Ví dụ Java 17 dùng JDBC. Khi tra đơn bằng ID nội bộ, ứng dụng cần có tenant đã xác thực từ ngữ cảnh bảo mật.
+A Java 17 example using JDBC. When looking up an order by internal ID, the application needs the authenticated tenant from the security context.
 
 ```java
 import java.sql.Connection;
@@ -359,19 +359,19 @@ public final class OrderLookup {
 }
 ```
 
-Ví dụ này cho thấy:
+This example demonstrates:
 
-- Sử dụng `PreparedStatement` để truyền tham số; không nối ID từ URL thành chuỗi SQL.
-- Kết hợp `tenant_id` với `order_id` để truy vấn trong đúng phạm vi.
-- Trả về `Optional.empty()` nếu không có hàng phù hợp.
-- Đóng `PreparedStatement` và `ResultSet` bằng `try-with-resources`.
-- Nhận `authorizedTenantId` do tầng xác thực và phân quyền cung cấp; việc có tenant đúng trong truy vấn **chưa thay thế kiểm tra người dùng có quyền đối với đơn cụ thể**.
+- Using `PreparedStatement` to bind parameters; never concatenating an ID from a URL into a SQL string.
+- Combining `tenant_id` with `order_id` to query within the proper scope.
+- Returning `Optional.empty()` when no matching row exists.
+- Closing `PreparedStatement` and `ResultSet` with `try-with-resources`.
+- Accepting `authorizedTenantId` provided by the authentication and authorization layer; having the right tenant in the query **does not replace checking whether the user has permission for that specific order**.
 
-`Connection` do lớp gọi quản lý trong ví dụ; trách nhiệm mở/đóng connection và transaction phải rõ ràng trong kiến trúc ứng dụng.
+`Connection` is managed by the caller in this example; responsibility for opening/closing connections and managing transactions must be clear in the application architecture.
 
-### 7.1. ID trong Java và tính bằng nhau
+### 7.1. IDs in Java and Equality
 
-Có thể dùng kiểu ID rõ nghĩa để tránh truyền nhầm UUID khách hàng vào chỗ cần UUID đơn:
+Dedicated ID types can prevent accidentally passing a customer UUID where an order UUID is expected:
 
 ```java
 import java.util.Objects;
@@ -397,24 +397,24 @@ public record TenantOrderKey(UUID tenantId, OrderId orderId) {
 }
 ```
 
-`record` trong Java so sánh theo giá trị các thành phần. Hai `TenantOrderKey` có cùng tenant và `OrderId` đại diện cho cùng khóa logic. Nhưng hai DTO đơn hàng có cùng ID mà khác trạng thái vẫn là **cùng một thực thể ở hai thời điểm khác nhau**; so sánh toàn bộ các field của DTO không phải là quy tắc nhận diện thực thể.
+A Java `record` compares by component values. Two `TenantOrderKey` instances with the same tenant and `OrderId` represent the same logical key. However, two order DTOs with the same ID and different statuses are still **the same entity at two different points in time**; comparing all fields of a DTO is not an entity identification rule.
 
-Nếu ứng dụng dùng JPA/Hibernate, cần phân biệt:
+If the application uses JPA/Hibernate, distinguish:
 
-- **Java object identity** (`==`): cùng instance trong bộ nhớ.
-- **Domain/entity identity**: cùng bản ghi theo PK, kể cả khi nạp trong hai `EntityManager` khác nhau.
-- **Value equality** (`equals` của value object/DTO): các thành phần dữ liệu bằng nhau.
-- **JPA persistence context**: quản lý các entity theo identity trong phạm vi session/context của nó, không tạo quy tắc toàn hệ thống cho mọi JVM.
+- **Java object identity** (`==`): same instance in memory.
+- **Domain/entity identity**: same record by PK, even when loaded in two different `EntityManager`s.
+- **Value equality** (`equals` of a value object/DTO): equal data components.
+- **JPA persistence context**: manages entities by identity within its session/context scope, rather than defining a system-wide rule across all JVMs.
 
-### 7.2. Cẩn thận với equals/hashCode của JPA entity
+### 7.2. Be Careful with equals/hashCode on JPA Entities
 
-Một entity có ID được database cấp **sau khi INSERT** có thể chuyển từ `id = null` sang ID mới khi persist. Nếu `hashCode()` phụ thuộc trực tiếp vào ID thay đổi, entity đang nằm trong `HashSet` có thể không tìm thấy nữa. Nếu `equals()` chỉ so sánh null ID, hai entity mới chưa lưu có thể bị xem là bằng nhau nhầm.
+An entity whose ID is assigned by the database **after INSERT** can transition from `id = null` to a newly assigned ID upon persist. If `hashCode()` directly depends on that mutable ID, an entity already inside a `HashSet` may no longer be found. If `equals()` simply compares null IDs, two new unsaved entities may be mistakenly treated as equal.
 
-Quy tắc phù hợp phụ thuộc chiến lược cấp ID, proxy của ORM, inheritance và vòng đời entity. Cần nhất quán theo dự án; cân nhắc cấp UUID trước khi persist khi hợp lý, tránh đưa thuộc tính nghiệp vụ có thể đổi vào equality của entity. Không dùng `record` làm thay thế trực tiếp entity JPA có vòng đời mutable/proxy nếu chưa kiểm tra hỗ trợ và yêu cầu của ORM.
+The right rule depends on the ID generation strategy, ORM proxies, inheritance, and entity lifecycle. Stay consistent across the project; consider assigning UUIDs before persist when appropriate, and avoid putting mutable business attributes into entity equality. Do not use a `record` as a direct replacement for a mutable/proxied JPA entity without verifying ORM support and requirements.
 
-## 8. Khóa ngoại thể hiện quan hệ, không chỉ tăng tốc JOIN
+## 8. Foreign Keys Express Relationships, Not Just Faster JOINs
 
-Giữa khách hàng và đơn hàng là quan hệ **một-nhiều**. Giữa đơn và dòng hàng cũng là quan hệ **một-nhiều**. FK thể hiện rằng bản ghi con phải tham chiếu một bản ghi cha hợp lệ.
+Between customer and order is a **one-to-many** relationship. Between order and order lines is also a **one-to-many** relationship. An FK expresses that a child record must reference a valid parent record.
 
 ```mermaid
 erDiagram
@@ -447,9 +447,9 @@ erDiagram
     }
 ```
 
-Sơ đồ trên minh họa quan hệ logic; điều kiện “một đơn luôn có ít nhất một dòng hàng” **không được bảo đảm chỉ bằng FK từ dòng hàng đến đơn**. Nếu nghiệp vụ yêu cầu, phải áp dụng kiểm tra tại thời điểm chốt đơn hoặc cơ chế constraint/transaction phù hợp.
+The diagram illustrates logical relationships; the rule "an order always has at least one order line" **is not enforced solely by an FK from order lines to orders**. If the business requires it, enforce it at order finalization time or via an appropriate constraint/transaction mechanism.
 
-### 8.1. FK bảo vệ tính toàn vẹn tham chiếu
+### 8.1. FKs Protect Referential Integrity
 
 ```sql
 SELECT
@@ -464,13 +464,13 @@ WHERE o.tenant_id = :tenant_id
   AND o.order_id = :order_id;
 ```
 
-Việc JOIN theo **đầy đủ khóa** ngăn nối một đơn của tenant này với khách hàng có cùng local ID ở tenant khác. Đây là một ràng buộc quan trọng khi chuyển từ mô hình một tenant sang nhiều tenant.
+Joining on the **full key** prevents linking an order of one tenant to a customer with the same local ID in another tenant. This is an important constraint when migrating from a single-tenant to a multi-tenant model.
 
-Đặt FK không đồng nghĩa database tự tạo index ở cột **bên tham chiếu** trong mọi engine. PostgreSQL không tự tạo index trên các cột FK của bảng con chỉ vì có ràng buộc FK; khi JOIN, xóa/đổi khóa cha hoặc tìm các hàng con thường xuyên, cần xem xét index phù hợp.
+Defining an FK does not mean the database automatically creates an index on the **referencing** columns in every engine. PostgreSQL does not automatically create an index on child-table FK columns solely because an FK constraint exists; when frequently joining, deleting/updating parent keys, or looking up child rows, consider adding an appropriate index.
 
-### 8.2. Quan hệ nhiều-nhiều
+### 8.2. Many-to-Many Relationships
 
-Giả sử một khách hàng có thể thuộc nhiều nhóm phân loại và một nhóm chứa nhiều khách. Dùng bảng liên kết:
+Suppose a customer can belong to multiple classification groups and a group contains multiple customers. Use a join table:
 
 ```sql
 CREATE TABLE customer_groups (
@@ -493,15 +493,15 @@ CREATE TABLE customer_group_memberships (
 );
 ```
 
-Bảng liên kết có khóa ghép thể hiện **mỗi khách chỉ thuộc một nhóm một lần** theo cùng tenant. Nếu nghiệp vụ cho phép một người tham gia cùng nhóm nhiều giai đoạn, cần thay đổi mô hình: khóa của **lần tham gia** có thể bao gồm ID hoặc thời gian bắt đầu riêng, đồng thời quy định cách bảo đảm các giai đoạn không chồng chéo.
+A join table with a composite key expresses that **each customer belongs to a group at most once** within the same tenant. If business rules allow a person to join the same group across multiple periods, adjust the model: the **membership** key can include its own ID or start timestamp, along with rules ensuring periods do not overlap.
 
-### 8.3. Cẩn thận với ON DELETE CASCADE
+### 8.3. Be Careful with ON DELETE CASCADE
 
-`ON DELETE CASCADE` có thể tiện cho dữ liệu phụ được phép xóa cùng cha, nhưng nếu quan hệ chứa chứng từ, audit hoặc lịch sử thanh toán thì xóa dây chuyền có thể vi phạm nghĩa vụ lưu trữ. Chọn `RESTRICT`, `NO ACTION`, `SET NULL` hoặc `CASCADE` theo vòng đời dữ liệu, cấu trúc FK và yêu cầu nghiệp vụ. Đừng bật cascade chỉ để tránh lỗi khi xóa một bản ghi cha.
+`ON DELETE CASCADE` can be convenient for auxiliary data allowed to be deleted alongside its parent, but if the relationship involves financial records, audits, or payment history, cascading deletes can violate retention obligations. Choose `RESTRICT`, `NO ACTION`, `SET NULL`, or `CASCADE` based on data lifecycle, FK structure, and business requirements. Do not enable cascade merely to avoid errors when deleting a parent record.
 
-## 9. Ràng buộc duy nhất và giao dịch khi nhiều request chạy đồng thời
+## 9. Unique Constraints and Transactions Under Concurrent Requests
 
-Một pattern nguy hiểm:
+A dangerous pattern:
 
 ```java
 if (!repository.existsByExternalId(source, externalId)) {
@@ -509,16 +509,16 @@ if (!repository.existsByExternalId(source, externalId)) {
 }
 ```
 
-Hai request có thể cùng thấy `exists == false`, rồi cùng tạo hai hàng. Đây là lỗi **check-then-act** khi thiếu ràng buộc tại tầng lưu trữ.
+Two requests can both observe `exists == false`, then both insert a row. This is a **check-then-act** bug caused by missing storage-layer constraints.
 
-Cách giải quyết thường bao gồm:
+Common solutions include:
 
-- Đặt `PRIMARY KEY` hoặc `UNIQUE` theo khóa nghiệp vụ thực sự.
-- Thực hiện `INSERT` và xử lý xung đột bằng transaction hoặc lệnh upsert có điều kiện.
-- Xác định khi nào xung đột nghĩa là **cùng một thực thể**, khi nào là **hai lệnh nghiệp vụ khác nhau tranh cùng khóa**.
-- Không bắt mọi lỗi database rồi trả “đã tồn tại”: lỗi FK, CHECK, kết nối hay syntax có nguyên nhân khác.
+- Place `PRIMARY KEY` or `UNIQUE` on the true business key.
+- Execute `INSERT` and handle conflicts via transactions or conditional upserts.
+- Define when a conflict means **the same entity** versus **two distinct business commands competing for the same key**.
+- Do not catch all database errors and return "already exists": FK, CHECK, connection, or syntax errors have different causes.
 
-Ví dụ đăng ký mapping cho khách hàng CRM đã có bản ghi `customers`:
+Example of registering a mapping for a CRM customer that already has a `customers` record:
 
 ```sql
 INSERT INTO external_customer_ids (
@@ -531,11 +531,11 @@ ON CONFLICT (tenant_id, source_system, external_customer_id)
 DO NOTHING;
 ```
 
-Nếu không chèn được vì conflict, ứng dụng **phải đọc lại ánh xạ đang tồn tại** và kiểm tra xem nó dẫn tới đúng khách hàng mong muốn. Không được coi `DO NOTHING` là bằng chứng hai request tương đương. Nếu source ID đã thuộc khách hàng khác, đó có thể là dữ liệu mâu thuẫn cần điều tra.
+If the insert fails due to conflict, the application **must re-read the existing mapping** and verify that it points to the expected customer. Do not treat `DO NOTHING` as proof that the two requests are equivalent. If the source ID already belongs to another customer, that may indicate conflicting data requiring investigation.
 
-### 9.1. Kiểm soát optimistic concurrency theo định danh
+### 9.1. Optimistic Concurrency Control by Identity
 
-Khóa giúp tìm đúng đơn; `row_version` giúp xác định đơn có bị người khác sửa kể từ lúc đọc hay không:
+Keys locate the exact order; `row_version` determines whether the order has been modified by someone else since it was read:
 
 ```sql
 UPDATE orders
@@ -546,28 +546,28 @@ WHERE tenant_id = :tenant_id
   AND row_version = :expected_version;
 ```
 
-Nếu cập nhật 0 dòng, cần phân biệt không tìm thấy bản ghi, thiếu quyền hoặc conflict version. Với logic nghiệp vụ nhạy cảm, quyết định retry hay báo xung đột tùy trạng thái và hành động; **không tự động ghi đè** bằng cách bỏ điều kiện version.
+If 0 rows are updated, distinguish among record not found, missing permissions, or version conflict. For sensitive business logic, decide whether to retry or report a conflict based on state and action; **never silently overwrite** by dropping the version condition.
 
-### 9.2. Identity không thay thế idempotency
+### 9.2. Identity Does Not Replace Idempotency
 
-Một `order_id` ổn định không tự ngăn một request thanh toán bị thực hiện hai lần. Idempotency key nhận diện **ý định/thao tác client gửi lại**, còn `order_id` nhận diện **thực thể đơn hàng**. Tương tự, `event_id` nhận diện một thông điệp; nhiều event khác nhau có thể thay đổi cùng một đơn.
+A stable `order_id` does not automatically prevent a payment request from executing twice. An idempotency key identifies **the client's retried intent/operation**, whereas `order_id` identifies **the order entity**. Similarly, `event_id` identifies a single message; many different events can modify the same order.
 
-Ở những thao tác có retry, cần bổ sung:
+For operations subject to retries, add:
 
-- Khóa idempotency trong phạm vi client/tenant/request theo hợp đồng.
-- Chống xử lý trùng event theo consumer và message ID.
-- Transaction cho trạng thái nghiệp vụ và dấu vết đã xử lý.
-- Version/sequence để chặn sự kiện đến muộn ghi đè dữ liệu mới.
+- An idempotency key scoped by client/tenant/request per contract.
+- Duplicate event prevention per consumer and message ID.
+- Transactions covering both business state and processed-message tracking.
+- Version/sequence checks to prevent late events from overwriting newer data.
 
-Phân biệt rõ các khóa này giúp giữ lịch sử bản ghi chính xác qua nhiều lần xử lý.
+Clearly separating these keys keeps record history accurate across multiple processing attempts.
 
-## 10. Khóa truy cập ở các mô hình lưu trữ khác
+## 10. Access Keys Across Other Storage Models
 
-SQL không phải môi trường duy nhất có khóa. Ý nghĩa và phạm vi bảo đảm của khóa thay đổi theo mô hình lưu trữ.
+SQL is not the only environment with keys. Key semantics and guarantees change with the storage model.
 
-### 10.1. Key-value store
+### 10.1. Key-Value Stores
 
-Trong key-value store, ứng dụng thường truy xuất bằng một key hoàn chỉnh:
+In a key-value store, the application typically retrieves data using a complete key:
 
 ```text
 key:   tenant:17:session:6d32...
@@ -577,182 +577,182 @@ key:   tenant:17:cart:customer-42
 value: {"items":[...], "version":12}
 ```
 
-Ưu điểm: tra cứu theo key trực tiếp, mô hình đơn giản và thường có hiệu năng cao khi phân vùng hợp lý. Nhưng:
+Advantages: direct key lookup, simple model, and often high performance when properly partitioned. However:
 
-- Không mặc định hỗ trợ truy vấn tùy ý theo thuộc tính bên trong value.
-- Key có thể là kết quả ghép nhiều thành phần; cần quy tắc escape/encoding tránh mơ hồ.
-- TTL và eviction phù hợp với dữ liệu có thể mất hoặc tái tạo, không mặc nhiên phù hợp với dữ liệu nghiệp vụ bắt buộc giữ.
-- Atomic update, compare-and-set, transaction nhiều key và consistency giữa các node **phụ thuộc sản phẩm cụ thể**.
+- Arbitrary queries against attributes inside the value are not supported by default.
+- Keys may be concatenated from multiple components; escaping/encoding rules are needed to avoid ambiguity.
+- TTL and eviction suit disposable or reconstructible data, not necessarily mandatory business records.
+- Atomic updates, compare-and-set, multi-key transactions, and cross-node consistency **depend on the specific product**.
 
-Không để dấu phân cách đơn thuần như `:` trong thành phần ID chưa escape gây hai bộ định danh ghép ra cùng một chuỗi key.
+Do not allow an unescaped delimiter like `:` inside an ID component to cause two distinct identifier tuples to serialize into the same key string.
 
-### 10.2. Object storage
+### 10.2. Object Storage
 
-Object storage thường dùng **bucket/container + object key** để định vị object:
+Object storage typically uses **bucket/container + object key** to locate an object:
 
 ```text
 bucket: company-documents
 key:    tenants/t17/invoices/2026/11/{documentId}/v2.pdf
 ```
 
-Object key là tên truy xuất trong một namespace; nó không nhất thiết là ID nghiệp vụ bất biến. Khi đổi đường dẫn hoặc phiên bản, tài liệu có thể vẫn là cùng một thực thể theo `documentId`. Một bảng metadata trong database có thể ánh xạ `documentId` sang object key, checksum, trạng thái, version và quyền.
+An object key is an access name within a namespace; it is not necessarily an immutable business ID. When paths or versions change, the document may still represent the same entity under `documentId`. A metadata table in a database can map `documentId` to object key, checksum, status, version, and permissions.
 
-Không mặc định “đổi tên object” là một thao tác nguyên tử trong object storage; nhiều dịch vụ triển khai bằng copy + delete. Tính nhất quán khi đọc/ghi/xóa, hỗ trợ ETag/conditional write, versioning và danh sách object phụ thuộc nhà cung cấp. Khi cần đồng bộ metadata và blob, phải có trạng thái trung gian và quy trình đối soát khi một bước thành công còn bước khác lỗi.
+Do not assume "renaming an object" is an atomic operation in object storage; many services implement it as copy + delete. Read/write/delete consistency, ETag/conditional write support, versioning, and object listing depend on the provider. When synchronizing metadata and blobs, design intermediate states and reconciliation workflows for cases where one step succeeds and the other fails.
 
-### 10.3. File và directory
+### 10.3. Files and Directories
 
-Đường dẫn như `/data/customers/42.json` có thể giúp tìm tệp, nhưng là **storage locator**. Việc di chuyển hoặc đổi tên thư mục không nên làm mất domain identity của khách. Nếu cần truy cập theo email, theo ngày hoặc theo quan hệ, ứng dụng phải quản lý thêm chỉ mục hoặc chọn database phù hợp.
+A path like `/data/customers/42.json` helps locate a file, but it is a **storage locator**. Moving or renaming a directory should not lose the customer's domain identity. If you need lookups by email, date, or relationship, the application must manage additional indexes or pick an appropriate database.
 
-Một tên tệp tạo trực tiếp từ đầu vào user cũng mang nguy cơ path traversal, ghi đè hoặc rò rỉ thông tin. Dùng tên kỹ thuật do server cấp và xác minh quyền trước khi mở tài nguyên.
+A filename constructed directly from user input also carries path traversal, overwrite, or information-leak risks. Use server-assigned technical names and verify permissions before opening resources.
 
-### 10.4. Khóa phân vùng và shard
+### 10.4. Partition Keys and Shard Keys
 
-Trong database phân tán, shard/partition key quyết định vị trí dữ liệu. Có thể chọn `tenant_id` để gom dữ liệu cùng tenant, hoặc hash của ID để phân bố tải. Nhưng việc gom theo tenant có thể tạo **hot shard** nếu một tenant rất lớn; chia ngẫu nhiên quá mạnh có thể khiến JOIN hoặc transaction xuyên shard đắt hơn.
+In a distributed database, the shard/partition key determines data placement. You can choose `tenant_id` to colocate a tenant's data, or hash an ID to distribute load. However, grouping by tenant can create a **hot shard** if one tenant is very large; overly aggressive random hashing can make cross-shard JOINs or transactions more expensive.
 
-Với uniqueness trên toàn hệ thống, cần kiểm tra engine bảo đảm unique constraint trong phạm vi nào. Một UNIQUE cục bộ ở mỗi shard **không tự bảo đảm duy nhất toàn cụm** nếu cùng khóa có thể được ghi ở nhiều shard. Thiết kế cần quy tắc cấp phát ID, định tuyến hoặc cơ chế ràng buộc toàn cục tương ứng.
+For system-wide uniqueness, verify the scope within which the engine enforces unique constraints. A local UNIQUE per shard **does not automatically guarantee cluster-wide uniqueness** if the same key can be written to multiple shards. The design needs corresponding ID allocation rules, routing, or global constraint mechanisms.
 
-## 11. Khóa và quyền truy cập là hai vấn đề khác nhau
+## 11. Keys and Access Control Are Two Separate Concerns
 
-Biết `order_id` có nghĩa là biết **cách chỉ đến đơn hàng**, không có nghĩa được phép xem đơn đó. Lỗ hổng điển hình là **IDOR (insecure direct object reference)**: API lấy ID từ URL, truy vấn theo ID và trả bản ghi mà không kiểm tra quyền sở hữu.
+Knowing `order_id` means knowing **how to point to an order**, not having permission to view it. A classic vulnerability is **IDOR (insecure direct object reference)**: an API takes an ID from the URL, queries by ID, and returns the record without checking ownership.
 
-Ví dụ API:
+API example:
 
 ```text
 GET /api/orders/{orderId}
 
-Không an toàn:
+Unsafe:
     SELECT * FROM orders WHERE order_id = :orderId;
 
-Hướng thiết kế:
-    1. Xác thực actor và tenant được phép.
-    2. Truy vấn trong phạm vi tenant.
-    3. Kiểm tra actor được đọc đơn cụ thể theo nghiệp vụ.
-    4. Trả dữ liệu tối thiểu phù hợp quyền.
+Design approach:
+    1. Authenticate the actor and authorized tenant.
+    2. Query within tenant scope.
+    3. Verify the actor is authorized to read that specific order per business rules.
+    4. Return minimal data appropriate to permissions.
 ```
 
-Các biện pháp bổ sung:
+Additional safeguards:
 
-- Phân quyền ở tầng ứng dụng và cân nhắc **row-level security** của DB nếu phù hợp; cấu hình RLS phải được kiểm thử với vai trò và connection pooling thực tế.
-- Dùng FK ghép tenant để tránh liên kết nhầm chéo tenant.
-- Không ghi token, session secret, private key hoặc thông tin cá nhân nhạy cảm vào log vì tưởng đó chỉ là “ID”.
-- Với ID tuần tự có thể đoán, vẫn phải kiểm soát quyền; đổi sang UUID không sửa được một lỗ hổng phân quyền.
-- Trong API công khai, cân nhắc khả năng suy đoán quy mô kinh doanh, thời điểm tạo và tính riêng tư của khóa, nhưng **không** dùng sự khó đoán làm biện pháp bảo mật duy nhất.
-- Khi cache theo khóa, đưa đủ phạm vi tenant/authorization vào chiến lược cache hoặc kiểm tra quyền trước khi trả dữ liệu, tránh cache chung làm lộ bản ghi.
+- Enforce authorization in the application layer and consider DB **row-level security (RLS)** where appropriate; RLS configurations must be tested with actual roles and connection pooling.
+- Use tenant-composite FKs to prevent accidental cross-tenant links.
+- Do not log tokens, session secrets, private keys, or sensitive personal data thinking they are just "IDs."
+- Even with predictable sequential IDs, access control is required; switching to UUIDs does not fix a broken authorization check.
+- In public APIs, consider inference risks regarding business volume, creation time, and key privacy, but **never** rely on unpredictability as the sole security control.
+- When caching by key, include sufficient tenant/authorization scope in the cache strategy or check permissions before returning data to avoid leaking records through a shared cache.
 
-Để giảm rủi ro lộ dữ liệu, không được trả chi tiết bản ghi “tồn tại nhưng bạn không có quyền” cho mọi người dùng nếu hợp đồng sản phẩm cần che giấu sự tồn tại của tài nguyên. Chọn mã trạng thái HTTP và thông điệp theo chính sách API nhất quán.
+To reduce data-exposure risk, avoid returning details indicating "the record exists but you lack permission" to arbitrary users if the product contract requires hiding resource existence. Choose HTTP status codes and messages according to a consistent API policy.
 
-## 12. Vòng đời của khóa: thay đổi, hợp nhất, xóa và phục hồi
+## 12. Key Lifecycle: Change, Merge, Delete, and Restore
 
-Định danh của bản ghi cần sống bền vững qua nhiều thao tác:
+A record's identity must endure across many operations:
 
 ```mermaid
 flowchart LR
-    A["Tạo identity"] --> B["Lưu bản ghi và FK"]
-    B --> C["Tra cứu qua nhiều access key"]
-    C --> D["Cập nhật thuộc tính, giữ identity"]
-    D --> E["Archive / xóa mềm"]
-    E --> F["Xóa theo chính sách / khôi phục"]
-    D --> G["Đổi mã ngoài / schema"]
+    A["Create identity"] --> B["Store record & FKs"]
+    B --> C["Lookup via multiple access keys"]
+    C --> D["Update attributes, keep identity"]
+    D --> E["Archive / soft delete"]
+    E --> F["Delete per policy / restore"]
+    D --> G["Change external code / schema"]
     G --> C
 ```
 
-### 12.1. Khi thuộc tính tra cứu thay đổi
+### 12.1. When a Lookup Attribute Changes
 
-Khách hàng đổi email từ `mai@example.test` sang `mai.new@example.test`. Ứng dụng cập nhật email và index tương ứng nhưng giữ nguyên `customer_id`; FK từ đơn hàng vẫn không thay đổi.
+A customer changes email from `mai@example.test` to `mai.new@example.test`. The application updates the email and corresponding index while keeping `customer_id` intact; FKs from orders remain unchanged.
 
-Nếu cần lưu lịch sử email để phục vụ đối soát, tạo bảng lịch sử có mốc hiệu lực và chính sách quyền riêng tư phù hợp. Đừng coi mọi email cũ là alias hợp lệ vĩnh viễn: địa chỉ có thể được tái sử dụng cho người khác.
+If email history is needed for reconciliation, create a history table with effective timestamps and appropriate privacy policies. Do not treat every old email as a permanent valid alias: addresses can be reassigned to someone else.
 
-### 12.2. Khi mã từ hệ thống ngoài thay đổi
+### 12.2. When an External System Code Changes
 
-Nếu CRM đổi `CRM-01482` thành `CRM-08219`, phải xác định:
+If a CRM changes `CRM-01482` to `CRM-08219`, determine:
 
-- Có còn nhận event với mã cũ không?
-- Mã cũ có được CRM cấp lại cho người khác không?
-- Bản mapping cũ cần giữ bao lâu và trong phạm vi nào?
-- Việc đổi mã có được xác thực từ nguồn tin cậy không?
+- Will events still arrive with the old code?
+- Can the old code be reissued by the CRM to someone else?
+- How long and within what scope must the old mapping be retained?
+- Is the code change verified from a trusted source?
 
-Để không làm mất tham chiếu, có thể dùng bảng mapping với trạng thái hoặc mốc hiệu lực. Thao tác đổi mapping phải được audit và bảo vệ bằng transaction; không cập nhật trực tiếp PK của toàn bộ các bảng nghiệp vụ chỉ vì mã ngoài đổi.
+To avoid losing references, a mapping table with status or effective timestamps can be used. Mapping changes must be audited and protected by transactions; do not directly update PKs across all business tables simply because an external code changed.
 
-### 12.3. Khi hai bản ghi bị tạo trùng và cần hợp nhất
+### 12.3. When Two Duplicate Records Must Be Merged
 
-Giả sử `customer_id=A` và `customer_id=B` sau đối soát được xác nhận cùng một khách hàng. Gộp dữ liệu là **thao tác nghiệp vụ**:
+Suppose `customer_id=A` and `customer_id=B` are confirmed after reconciliation to be the same customer. Merging data is a **business operation**:
 
-1. Xác định bản ghi chính và nguồn bằng chứng.
-2. Kiểm tra FK, lịch sử thanh toán, quyền truy cập và liên kết ở downstream.
-3. Chọn cách chuyển FK hoặc giữ alias từ ID cũ đến ID chính theo yêu cầu.
-4. Kiểm tra xung đột uniqueness của mã ngoài và dữ liệu tham chiếu.
-5. Cập nhật index, cache và projection; audit quyết định gộp.
-6. Ngăn các bản import cũ tạo lại duplicate.
+1. Identify the surviving primary record and the supporting evidence.
+2. Inspect FKs, payment history, access permissions, and downstream links.
+3. Choose how to repoint FKs or keep aliases from the old ID to the primary ID as required.
+4. Check uniqueness conflicts on external codes and referenced data.
+5. Update indexes, caches, and projections; audit the merge decision.
+6. Prevent old imports from recreating the duplicate.
 
-Không tự động gộp hai người chỉ vì trùng email, tên hoặc số điện thoại; một sai lầm có thể làm lộ dữ liệu của người khác.
+Never auto-merge two people solely based on matching email, name, or phone number; a mistake can expose another person's data.
 
-### 12.4. Xóa mềm và tombstone
+### 12.4. Soft Delete and Tombstones
 
-Khi bản ghi được đánh dấu `deleted_at`, ID có thể vẫn cần tồn tại trong lịch sử, audit hoặc event. Nếu có thông điệp cũ đến sau khi xóa, cơ chế import “không thấy hàng hoạt động thì tạo mới” có thể vô tình khôi phục dữ liệu bị xóa. Có thể cần **tombstone**, phiên bản hoặc chính sách reject/reconcile event cũ.
+When a record is marked with `deleted_at`, its ID may still need to persist in history, audits, or events. If an old message arrives after deletion, an import rule saying "if no active row is found, create a new one" can accidentally resurrect deleted data. A **tombstone**, version, or policy to reject/reconcile stale events may be required.
 
-Hãy phân biệt **không tái sử dụng ID** với **giữ thông tin cá nhân vô thời hạn**. Tombstone nên chứa tối thiểu dữ liệu cần để chống tạo lại, có thời hạn và tuân thủ chính sách lưu giữ/xóa phù hợp.
+Distinguish **not reusing IDs** from **retaining personal data indefinitely**. A tombstone should contain only the minimum data needed to prevent recreation, have a retention period, and comply with applicable retention/deletion policies.
 
-### 12.5. Backup và restore phải giữ tính nhất quán của khóa
+### 12.5. Backups and Restores Must Preserve Key Consistency
 
-Nếu restore bảng `orders` đến một thời điểm nhưng bảng mapping ID ngoài hoặc bảng `customers` đến thời điểm khác, các FK và ánh xạ có thể lệch. Kế hoạch backup cần xác định điểm khôi phục nhất quán, cách replay log, đối soát với nguồn ngoài và bảo vệ unique constraint sau recovery.
+If you restore the `orders` table to one point in time but the external ID mapping table or `customers` table to another point in time, FKs and mappings can drift out of sync. A backup plan must define consistent recovery points, log replay procedures, external-source reconciliation, and post-recovery unique constraint protection.
 
-**RPO** mô tả mức mất dữ liệu tối đa chấp nhận được; **RTO** mô tả thời gian khôi phục. Chỉ restore tệp dữ liệu mà không kiểm tra các mối quan hệ và index chưa chứng minh được hệ thống phục hồi nghiệp vụ thành công.
+**RPO** describes the maximum acceptable data loss; **RTO** describes recovery time. Merely restoring data files without checking relationships and indexes does not prove the system has recovered business integrity.
 
-## 13. Tiến hóa schema và chuyển đổi khóa
+## 13. Schema Evolution and Key Migration
 
-Khóa ảnh hưởng đến nhiều bảng, API, event, cache và hệ tích hợp. Thay đổi cấu trúc khóa cần có lộ trình rõ ràng.
+Keys affect many tables, APIs, events, caches, and integrations. Changing key structure requires a clear roadmap.
 
-Ví dụ ứng dụng ban đầu dùng `email` làm PK khách hàng, nhưng sau đó cần cho phép đổi email và nhiều tenant. Có thể chuyển sang `(tenant_id, customer_id)` theo các bước:
+For instance, an application initially used `email` as the customer PK, but later needs to allow email changes and multi-tenancy. Migrating to `(tenant_id, customer_id)` can follow these steps:
 
-1. **Định nghĩa khóa mới:** cấp `customer_id` cho từng khách hàng hiện có; chuẩn hóa và đối soát các trường hợp trùng/mâu thuẫn.
-2. **Mở rộng schema:** thêm cột và ràng buộc, backfill theo batch có checkpoint; tránh khóa bảng lâu ngoài kế hoạch.
-3. **Bổ sung FK mới:** cập nhật bảng đơn, giao dịch, audit và mapping để tham chiếu khóa mới, bảo toàn tenant.
-4. **Chuyển đường ghi:** cập nhật dịch vụ Java, dùng identity mới; trong giai đoạn chuyển đổi phải xác định một nguồn chân lý và kiểm tra tính nhất quán giữa hai cách biểu diễn.
-5. **Chuyển đường đọc:** API, repository, cache và consumer dùng khóa mới; giữ adapter tương thích khi cần.
-6. **Kiểm tra và cắt chuyển:** đối chiếu row count, uniqueness, orphan records, truy vấn, transaction, backup/restore và sự kiện đến muộn.
-7. **Thu hồi phần cũ:** chỉ xóa index/cột/adapter cũ khi toàn bộ caller và dữ liệu lịch sử đã chuyển thành công.
+1. **Define the new key:** assign `customer_id` to each existing customer; normalize and reconcile duplicates/conflicts.
+2. **Expand schema:** add columns and constraints, backfill in checkpointed batches; avoid unexpected long table locks.
+3. **Add new FKs:** update order, transaction, audit, and mapping tables to reference the new key while preserving tenant scope.
+4. **Switch write paths:** update Java services to use the new identity; during transition, define a single source of truth and verify consistency between the two representations.
+5. **Switch read paths:** APIs, repositories, caches, and consumers switch to the new key; keep compatibility adapters where needed.
+6. **Verify and cut over:** reconcile row counts, uniqueness, orphan records, queries, transactions, backup/restore, and late-arriving events.
+7. **Retire legacy parts:** remove old indexes/columns/adapters only after all callers and historical data have transitioned successfully.
 
-Trong những DB phân vùng hoặc rất lớn, thao tác tạo UNIQUE/FK và cập nhật PK có thể có hạn chế hoặc yêu cầu bảo trì khác nhau. Cần kiểm tra khả năng online migration của phiên bản DB thực tế và chọn phương án có rollback.
+In partitioned or very large DBs, creating UNIQUE/FK constraints and updating PKs can carry restrictions or differing maintenance requirements. Check the online migration capabilities of your actual DB version and choose a plan with rollback.
 
-**Lưu ý:** việc mở rộng schema rồi cùng lúc ghi hai nguồn identity mà không có cơ chế đồng bộ có thể tạo một dạng dual-write inconsistency. Nếu cần tương thích tạm thời, hãy chỉ rõ thứ tự, transaction, quy tắc đối soát và thời điểm chuyển nguồn chân lý.
+**Note:** expanding a schema and writing two identity sources simultaneously without a synchronization mechanism can introduce dual-write inconsistency. If temporary compatibility is needed, specify the ordering, transaction boundaries, reconciliation rules, and the exact cutover point for the source of truth.
 
-## 14. Tình huống hoàn chỉnh: nhập khách hàng từ nhiều CRM
+## 14. End-to-End Scenario: Importing Customers from Multiple CRMs
 
-Một nền tảng SaaS Java nhận thông tin khách từ **CRM-A** và **CRM-B**. Hai hệ thống đều có thể cấp mã `C-001`. Nền tảng có nhiều tenant; mỗi khách có đơn hàng, có thể đổi email và có thể được import lại nhiều lần.
+A Java SaaS platform receives customer records from **CRM-A** and **CRM-B**. Both systems can issue the code `C-001`. The platform is multi-tenant; each customer has orders, can change email, and may be re-imported multiple times.
 
-### Thiết kế đề xuất
+### Proposed Design
 
-| Nhu cầu | Khóa/ràng buộc | Mục đích |
+| Requirement | Key / Constraint | Purpose |
 | --- | --- | --- |
-| Định danh khách nội bộ | `(tenant_id, customer_id)` là PK | Không phụ thuộc mã CRM hoặc email |
-| Tra khách theo CRM | `(tenant_id, source_system, external_customer_id)` là PK mapping | Ngăn collision giữa các nguồn |
-| Tìm khách theo email | Index hoặc UNIQUE theo chính sách thực tế | Phục vụ truy vấn, không mặc nhiên là ID bất biến |
-| Liên kết đơn hàng | FK `(tenant_id, customer_id)` | Giữ quan hệ đúng tenant |
-| Tải đơn gần đây | Index `(tenant_id, customer_id, created_at DESC, order_id DESC)` | Truy vấn/phân trang theo access pattern |
-| Chống ghi đè đồng thời | `row_version` và conditional UPDATE | Phát hiện lost update |
-| Chống nhập trùng | UNIQUE mapping, transaction và xử lý xung đột | Hai request song song không tạo hai mapping cho cùng khóa |
-| Phân quyền | Tenant/actor kiểm tra ở service và DB khi phù hợp | Biết ID chưa đủ để đọc dữ liệu |
+| Internal customer identity | `(tenant_id, customer_id)` as PK | Independent of CRM code or email |
+| Lookup customer by CRM | `(tenant_id, source_system, external_customer_id)` as mapping PK | Prevent collisions across sources |
+| Find customer by email | Index or UNIQUE per actual policy | Serves lookup, not assumed to be immutable ID |
+| Link orders | FK `(tenant_id, customer_id)` | Enforce same-tenant relationship |
+| Load recent orders | Index `(tenant_id, customer_id, created_at DESC, order_id DESC)` | Query/pagination matching access pattern |
+| Prevent concurrent overwrites | `row_version` and conditional UPDATE | Detect lost updates |
+| Prevent duplicate imports | UNIQUE mapping, transaction, and conflict handling | Two parallel requests do not create two mappings for the same key |
+| Authorization | Tenant/actor checked in service and DB where appropriate | Knowing an ID is insufficient to read data |
 
-Một luồng nhập hợp lý:
+A sensible ingestion flow:
 
 ```mermaid
 flowchart TD
-    A["Nhận bản ghi CRM"] --> B["Xác thực tenant/nguồn"]
-    B --> C["Chuẩn hóa khóa ngoài theo hợp đồng"]
-    C --> D{"Đã có ánh xạ?"}
-    D -->|Có| E["Lấy customer_id nội bộ"]
-    D -->|Chưa| F["Tạo customer_id + mapping<br/>trong transaction có UNIQUE"]
+    A["Receive CRM record"] --> B["Authenticate tenant / source"]
+    B --> C["Normalize external key per contract"]
+    C --> D{"Mapping exists?"}
+    D -->|Yes| E["Retrieve internal customer_id"]
+    D -->|No| F["Create customer_id + mapping<br/>in transaction with UNIQUE"]
     F --> E
-    E --> G["Kiểm tra version và dữ liệu hợp lệ"]
-    G --> H["Cập nhật bản ghi / ghi event"]
-    H --> I["Commit và làm mới access indexes/projections"]
+    E --> G["Check version and valid data"]
+    G --> H["Update record / write event"]
+    H --> I["Commit and refresh access indexes/projections"]
 ```
 
-**Đường đua cần xử lý:** hai luồng cùng nhận CRM-A/C-001 và không thấy mapping. Hai luồng phải cạnh tranh qua một uniqueness constraint. Một luồng chèn thành công; luồng còn lại cần nhận diện conflict, rollback nếu cần và đọc ánh xạ đã commit. Nếu hệ thống đã tạo một bản ghi khách mồ côi trong transaction lỗi, phải bảo đảm rollback hoặc quy trình dọn; không dùng hai thao tác commit độc lập thiếu cơ chế bù trừ.
+**Race condition to handle:** two threads both receive CRM-A/C-001 and find no mapping. Both must contend through a uniqueness constraint. One thread inserts successfully; the other must detect the conflict, roll back if needed, and read the committed mapping. If the system created an orphan customer record inside a failing transaction, ensure rollback or cleanup; do not use two independent committed operations without compensation.
 
-### Bốn truy vấn minh họa
+### Four Illustrative Queries
 
-**Tra theo ID nội bộ:**
+**Lookup by internal ID:**
 
 ```sql
 SELECT customer_id, display_name, email_original
@@ -761,7 +761,7 @@ WHERE tenant_id = :tenant_id
   AND customer_id = :customer_id;
 ```
 
-**Tra từ external ID:**
+**Lookup from external ID:**
 
 ```sql
 SELECT c.customer_id, c.display_name
@@ -774,7 +774,7 @@ WHERE m.tenant_id = :tenant_id
   AND m.external_customer_id = :external_id;
 ```
 
-**Liệt kê đơn của khách:**
+**List a customer's orders:**
 
 ```sql
 SELECT order_id, created_at, status
@@ -785,7 +785,7 @@ ORDER BY created_at DESC, order_id DESC
 LIMIT 50;
 ```
 
-**Cập nhật có version:**
+**Versioned update:**
 
 ```sql
 UPDATE orders
@@ -796,53 +796,53 @@ WHERE tenant_id = :tenant_id
   AND row_version = :expected_version;
 ```
 
-Những câu truy vấn này minh họa sự phân công rõ ràng: **PK cho identity**, **mapping cho ID ngoài**, **secondary index cho access pattern** và **version cho concurrency**.
+These queries illustrate clear separation of duties: **PK for identity**, **mapping for external IDs**, **secondary indexes for access patterns**, and **version for concurrency**.
 
-## 15. Những sai lầm thường gặp
+## 15. Common Pitfalls
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Pitfall | Consequence | Fix |
 | --- | --- | --- |
-| Dùng email hoặc tên người làm PK bất biến | Thay đổi thuộc tính làm gãy FK/lịch sử | Dùng ID ổn định; email là thuộc tính tra cứu theo chính sách |
-| Dùng số thứ tự dòng hoặc vị trí lưu trữ làm identity | Import/rewrite/compact làm thay đổi vị trí | Sinh khóa logic riêng |
-| Bỏ namespace khỏi external ID | Hai đối tác cùng mã bị nối nhầm | Dùng `(tenant, source, external_id)` |
-| Có UUID PK nên bỏ UNIQUE nghiệp vụ | Hai bản ghi khác ID vẫn trùng mã hội viên | Bổ sung constraint đúng phạm vi |
-| Tin `SELECT exists` rồi `INSERT` sẽ không bao giờ trùng | Race tạo dữ liệu trùng | Unique constraint và xử lý conflict |
-| Dùng index key không duy nhất làm entity ID | Một trạng thái/ngày khớp nhiều bản ghi | Dùng PK và secondary index đúng vai trò |
-| Bỏ `tenant_id` trong FK/JOIN | Có thể nối dữ liệu xuyên tenant | Ràng buộc FK và truy vấn theo đủ scope |
-| Tin UUID khó đoán là đủ bảo mật | API IDOR vẫn lộ bản ghi | Xác thực, authorization và kiểm tra tenant |
-| Cộng index không theo query plan | Tăng write cost, WAL và dung lượng | Đo workload, chỉ tạo index cần thiết |
-| Dùng `equals()` theo toàn bộ field entity | Đổi trạng thái làm thay đổi quan hệ equality | Tách entity identity khỏi value equality |
-| Đồng nhất `order_id` với idempotency key | Request retry có thể lặp thanh toán | Thiết kế khóa thao tác riêng |
-| Bỏ version khi cập nhật | Lost update hoặc event cũ ghi đè | Optimistic locking/state transition |
-| Đổi khóa mà không cập nhật downstream | Cache, event, FK và backup lệch | Migration có backfill, adapter, đối soát |
+| Using email or person name as an immutable PK | Attribute changes break FKs/history | Use stable ID; email is a policy-governed lookup attribute |
+| Using row line numbers or storage location as identity | Import/rewrite/compaction changes position | Generate a separate logical key |
+| Omitting namespace from external IDs | Two partners with the same code get mis-linked | Use `(tenant, source, external_id)` |
+| Skipping business UNIQUE because a UUID PK exists | Two records with different IDs duplicate the same member code | Add properly scoped constraints |
+| Trusting `SELECT exists` then `INSERT` to prevent duplicates | Race creates duplicate rows | Unique constraint and conflict handling |
+| Using a non-unique index key as entity ID | One status/date matches many records | Use PKs and secondary indexes in their proper roles |
+| Omitting `tenant_id` in FKs/JOINs | Can join data across tenants | Scoped FK constraints and queries |
+| Treating unpredictable UUIDs as sufficient security | IDOR APIs still leak records | Authentication, authorization, and tenant checks |
+| Adding indexes without checking query plans | Increases write cost, WAL, and storage | Measure workload; create only needed indexes |
+| Implementing `equals()` over all entity fields | Status changes alter equality semantics | Separate entity identity from value equality |
+| Equating `order_id` with an idempotency key | Retried requests can duplicate payments | Design a separate operation key |
+| Omitting version on updates | Lost updates or stale events overwrite newer state | Optimistic locking / state transitions |
+| Changing keys without updating downstream systems | Caches, events, FKs, and backups drift | Migration with backfill, adapters, reconciliation |
 
-## 16. Bài tập áp dụng và câu hỏi tự kiểm tra
+## 16. Practice Exercise and Self-Check Questions
 
-**Bài tập:** thiết kế persistence cho một thư viện học trực tuyến. Mỗi tenant có học viên, khóa học và lượt đăng ký. Một email có thể thuộc hai tenant; một học viên có thể đổi email; học viên có thể đăng ký nhiều khóa học; API cần liệt kê 20 đăng ký mới nhất của một học viên. Hãy xác định:
+**Exercise:** design persistence for an online learning library. Each tenant has students, courses, and enrollments. One email can belong to two tenants; a student can change their email; a student can enroll in multiple courses; the API needs to list a student's 20 most recent enrollments. Determine:
 
-1. PK cho học viên, khóa học và lượt đăng ký; phạm vi duy nhất của từng khóa.
-2. FK bảo vệ việc đăng ký không tham chiếu sai tenant.
-3. Ràng buộc ngăn học viên đăng ký cùng một khóa hai lần **nếu** nghiệp vụ chỉ cho phép một lượt đăng ký đang hoạt động; cách thay đổi mô hình nếu cho phép học lại.
-4. Secondary index cho truy vấn đăng ký mới nhất, kèm cột chống hòa thời gian.
-5. Cách xử lý hai request đăng ký cùng lúc, mã idempotency và version nếu cần.
-6. Kiểm tra quyền khi người dùng gọi API với enrollment ID của học viên khác.
-7. Kế hoạch đổi từ khóa email sang ID nội bộ mà không làm mất lịch sử.
+1. PKs for students, courses, and enrollments; uniqueness scope of each key.
+2. FKs protecting enrollments from referencing the wrong tenant.
+3. Constraint preventing a student from enrolling in the same course twice **if** business rules allow only one active enrollment; how to change the model if retaking courses is permitted.
+4. Secondary index for the most-recent enrollments query, including a tie-breaker column for equal timestamps.
+5. How to handle two concurrent enrollment requests, idempotency keys, and versioning if needed.
+6. Authorization checks when a user calls the API with another student's enrollment ID.
+7. Plan to migrate from email keys to internal IDs without losing history.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Một bản ghi được định danh bằng PK có thể có bao nhiêu khóa tra cứu khác? Cho ví dụ.
-2. Tại sao một cột có index không có nghĩa nó là khóa định danh duy nhất?
-3. Khi nào khóa tự nhiên phù hợp làm PK, khi nào nên chọn surrogate key?
-4. Vì sao phải xác định phạm vi duy nhất trước khi dùng `UNIQUE`?
-5. UUID có giúp thay thế kiểm tra quyền truy cập hay không? Vì sao?
-6. Làm thế nào một FK ghép giúp giảm nguy cơ tham chiếu chéo tenant?
-7. Tại sao một kiểm tra `exists` trước `INSERT` không đủ trong hệ thống nhiều request?
-8. Vì sao index `(tenant_id, customer_id, created_at)` không bảo đảm tối ưu truy vấn chỉ lọc theo `created_at`?
-9. Khi keyset pagination sắp theo ngày tạo, tại sao nên thêm ID làm tie-breaker?
-10. Vì sao hai DTO cùng ID nhưng khác trạng thái vẫn có thể đại diện cho cùng một thực thể?
-11. Nếu CRM đổi mã khách hàng, bộ phận nào của hệ thống phải thay đổi và bộ phận nào nên giữ nguyên?
-12. Với dữ liệu được shard, vì sao cần kiểm tra phạm vi UNIQUE của engine?
-13. Khi restore từ backup, làm sao kiểm tra ánh xạ ID ngoài và FK vẫn nhất quán?
-14. Vì sao khóa của object storage không nên mặc định là ID nghiệp vụ vĩnh viễn?
+1. How many lookup keys can a record identified by a PK have? Give an example.
+2. Why does an indexed column not automatically qualify as a unique identifying key?
+3. When is a natural key appropriate as a PK, and when should a surrogate key be chosen?
+4. Why must uniqueness scope be defined before applying `UNIQUE`?
+5. Do UUIDs replace access control checks? Why or why not?
+6. How does a composite FK reduce the risk of cross-tenant references?
+7. Why is an `exists` check before `INSERT` insufficient in a multi-request system?
+8. Why does an index `(tenant_id, customer_id, created_at)` not guarantee optimization for queries filtering only by `created_at`?
+9. When keyset pagination sorts by creation date, why should an ID be added as a tie-breaker?
+10. Why can two DTOs with the same ID but different statuses still represent the same entity?
+11. If a CRM changes a customer code, which parts of the system must change and which should stay unchanged?
+12. With sharded data, why must you check the engine's UNIQUE enforcement scope?
+13. When restoring from backup, how do you verify external ID mappings and FKs remain consistent?
+14. Why should an object storage key not be assumed to be a permanent business ID?
 
-Định danh bản ghi đúng giúp hệ thống biết **dữ liệu nào là cùng một thực thể** qua nhiều lần đọc, ghi và tích hợp. Khóa truy cập và chỉ mục giúp **tìm dữ liệu theo cách phù hợp với truy vấn**, còn ràng buộc và transaction giữ tính nhất quán khi có cạnh tranh hoặc lỗi. Khi phân biệt được những trách nhiệm này, ứng dụng Java có thể thiết kế schema rõ ràng, truy cập hiệu quả, quản lý quan hệ an toàn và tiến hóa persistence mà không làm mất lịch sử nghiệp vụ.
+Proper record identification lets the system know **which data represents the same entity** across multiple reads, writes, and integrations. Access keys and indexes help **locate data in ways that fit queries**, while constraints and transactions preserve consistency under contention or failure. By separating these responsibilities, a Java application can design clear schemas, query efficiently, manage relationships safely, and evolve persistence without losing business history.

@@ -1,29 +1,29 @@
-# Rò rỉ payload, giải phóng sớm và lỗi đếm tham chiếu
+# Payload Leaks, Premature Releases, and Reference-Counting Errors
 
-RSocket Java chạy trên Netty có thể dùng các buffer được quản lý bằng reference counting để giảm cấp phát và tái sử dụng direct memory. Khi ứng dụng bật zero-copy hoặc thao tác trực tiếp với `Payload`/`ByteBuf`, mỗi lần nhận, giữ, chuyển giao và giải phóng buffer đều phải tuân theo quyền sở hữu rõ ràng. Một lần `release()` thiếu có thể giữ bộ nhớ ngoài heap; một lần `release()` thừa có thể làm hỏng dữ liệu mà stream khác vẫn đang sử dụng.
+RSocket Java running on Netty can use reference-counted buffers to reduce allocations and reuse direct memory. When an application enables zero-copy or works directly with `Payload`/`ByteBuf`, every receive, retain, handoff, and release of a buffer must follow clear ownership rules. A single missed `release()` can hold off-heap memory indefinitely; a single extra `release()` can corrupt data another stream is still reading.
 
-Ba lỗi thường gặp là **leak** (không trả reference), **premature release** (trả reference khi nơi khác còn dùng) và **double release** (trả cùng một reference hai lần). Bài này trình bày cách đọc `refCnt`, hiểu ownership của `Payload`, phân biệt `slice` với `retainedSlice`, xử lý cancellation/discard và dùng Netty leak detector để tìm vị trí gây lỗi trong ứng dụng RSocket.
+Three common mistakes are **leaks** (failing to release a reference), **premature releases** (releasing while another component still reads), and **double releases** (releasing the same reference twice). This article explains how to read `refCnt`, understand `Payload` ownership, distinguish `slice` from `retainedSlice`, handle cancellation/discards, and use Netty's leak detector to pinpoint bugs in RSocket applications.
 
-## 1. Vì sao Payload cần reference counting?
+## 1. Why Does Payload Need Reference Counting?
 
-Một `Payload` RSocket chứa data và metadata. Trong transport Netty, nội dung có thể nằm trong `ByteBuf` cấp phát từ heap hoặc direct memory pool. Thay vì chờ Garbage Collector xác định object không còn được tham chiếu, Netty dùng bộ đếm tham chiếu để biết khi nào vùng nhớ có thể được giải phóng hoặc trả về pool.
+An RSocket `Payload` holds data and metadata. On Netty transports, that content may reside in a `ByteBuf` allocated from heap or direct memory pools. Instead of waiting for the Garbage Collector to determine an object is unreachable, Netty uses reference counting to know immediately when memory can be freed or returned to the pool.
 
-Điều này giúp giảm chi phí cấp phát và copy, nhưng JVM không tự hiểu reference count của Netty. Một `ByteBuf` có thể đã không còn reference Java nào nhưng `refCnt` vẫn lớn hơn 0; vùng nhớ khi đó không được trả về allocator và tạo thành leak. Ngược lại, nếu `refCnt` về 0 trong khi code vẫn giữ một view trỏ vào vùng nhớ, thao tác tiếp theo có thể ném `IllegalReferenceCountException` hoặc đọc dữ liệu không còn hợp lệ.
+This cuts allocation and copy overhead, yet the JVM does not understand Netty reference counts automatically. A `ByteBuf` can have zero Java references left while `refCnt` stays above 0; that memory never returns to the allocator and becomes a leak. Conversely, if `refCnt` hits 0 while code still holds a view into that memory, subsequent reads can throw `IllegalReferenceCountException` or observe corrupted bytes.
 
-Trong RSocket, rủi ro tăng lên khi bật `PayloadDecoder.ZERO_COPY`: payload nhận được là các retained slice của frame gốc. Đây là tối ưu giảm copy, nhưng ứng dụng phải giải phóng payload sau khi dùng xong. `PayloadDecoder.DEFAULT` tạo các bản sao độc lập của data và metadata; theo contract của RSocket Java, các payload được decode theo cách mặc định không cần ứng dụng theo dõi và release thủ công.
+In RSocket, risk increases when enabling `PayloadDecoder.ZERO_COPY`: received payloads are retained slices of the underlying frame buffer. That optimization avoids copying, yet requires the application to release payloads after use. `PayloadDecoder.DEFAULT` creates independent copies of data and metadata; per RSocket Java's contract, payloads decoded in default mode do not need manual tracking and release by the application.
 
-## 2. Quy tắc reference count cơ bản
+## 2. Basic Reference-Counting Rules
 
-Với một object reference-counted mới được cấp phát, giá trị ban đầu thường là `refCnt() == 1`.
+For a newly allocated reference-counted object, the initial value is typically `refCnt() == 1`.
 
-| Thao tác | Thay đổi | Ý nghĩa |
+| Operation | Change | Meaning |
 | --- | --- | --- |
-| `retain()` | Tăng 1 | Tạo thêm một quyền giữ vùng nhớ. |
-| `release()` | Giảm 1 | Trả một quyền giữ vùng nhớ. |
-| `refCnt() == 0` | Không còn quyền giữ | Buffer được giải phóng hoặc trả về pool. |
-| `release()` khi count đã 0 | Không hợp lệ | Có thể ném `IllegalReferenceCountException`. |
+| `retain()` | +1 | Acquires an additional hold on the memory region. |
+| `release()` | -1 | Returns one hold on the memory region. |
+| `refCnt() == 0` | No holds remaining | Buffer is freed or returned to the pool. |
+| `release()` when count is already 0 | Invalid | May throw `IllegalReferenceCountException`. |
 
-Ví dụ:
+Example:
 
 ~~~java
 import io.netty.buffer.ByteBuf;
@@ -42,33 +42,33 @@ buffer.release();
 assert buffer.refCnt() == 0;
 ~~~
 
-Mỗi lần `retain()` phải có đúng một lần `release()` tương ứng. Không dựa vào Garbage Collector để trả pooled direct memory. `refCnt()` hữu ích khi debug hoặc viết test, nhưng không nên dùng nó làm cơ chế đồng bộ trong production vì một thread khác có thể thay đổi count ngay sau khi bạn đọc.
+Every `retain()` must be paired with exactly one matching `release()`. Never rely on the Garbage Collector to return pooled direct memory. `refCnt()` is helpful during debugging or tests, yet should never be used as a synchronization mechanism in production because another thread may change the count right after you read it.
 
-## 3. Ownership: ai chịu trách nhiệm release?
+## 3. Ownership: Who Is Responsible for Releasing?
 
-Trước khi gọi `retain()` hoặc `release()`, hãy xác định ai đang sở hữu reference hiện tại. Một quy tắc thực dụng là: nơi tạo buffer sở hữu reference ban đầu; khi chuyển quyền sở hữu cho thành phần khác, hợp đồng API phải nói rõ bên nhận sẽ release; nếu hai bên cùng cần giữ dữ liệu, bên tạo thêm một reference bằng `retain()`.
+Before calling `retain()` or `release()`, establish who currently owns the reference. A practical rule is: whoever allocates or receives the buffer owns the initial reference; when transferring ownership to another component, the API contract must state clearly that the receiver releases it; if two components both need to retain access, create another reference with `retain()`.
 
-| Tình huống | Trách nhiệm cần xác định |
+| Situation | Responsibility to verify |
 | --- | --- |
-| Ứng dụng tự tạo `Payload`/`ByteBuf` | Ứng dụng sở hữu reference ban đầu cho tới khi chuyển giao theo API. |
-| RSocket nhận payload từ transport với `ZERO_COPY` | Payload chứa retained slice; code nhận payload ở tầng raw phải release khi dùng xong. |
-| RSocket nhận payload với `PayloadDecoder.DEFAULT` | Data/metadata là bản sao; không cần quản lý release thủ công cho payload decode đó. |
-| `RSocket` phát `Payload` response cho subscriber | Subscriber tiêu thụ payload cần release khi đã đọc xong nếu decoder dùng zero-copy. |
-| Một task bất đồng bộ cần dùng payload sau khi handler hiện tại kết thúc | Task phải có reference riêng bằng `retain()` và release khi task kết thúc. |
-| API đã nhận quyền sở hữu payload để gửi | Không release thêm từ caller sau khi chuyển giao, trừ khi contract của API yêu cầu rõ. |
+| Application allocates `Payload`/`ByteBuf` | Application owns the initial reference until transferred per API. |
+| RSocket receives payload from transport with `ZERO_COPY` | Payload holds retained slices; raw receiving code must release when finished. |
+| RSocket receives payload with `PayloadDecoder.DEFAULT` | Data/metadata are copies; no manual release needed for that decoded payload. |
+| `RSocket` emits response `Payload` to subscriber | Subscriber consuming the payload must release once read if decoder uses zero-copy. |
+| An async task needs payload after current handler returns | Task must acquire its own reference via `retain()` and release when the task ends. |
+| An API takes ownership of payload to send | Caller must not release afterward unless the API contract explicitly requires it. |
 
-Không suy đoán ownership chỉ từ kiểu Java. Kiểm tra contract của phiên bản RSocket Java/Netty đang dùng, đặc biệt ở adapter, interceptor và custom `RSocket`. Tránh viết một `finally { payload.release(); }` chung quanh mọi lời gọi nếu payload đã được chuyển quyền cho RSocket stack; thao tác đó có thể trở thành double release.
+Do not guess ownership from Java types alone. Check the contract for your exact RSocket Java/Netty version, especially in adapters, interceptors, and custom `RSocket` implementations. Avoid wrapping arbitrary calls in `finally { payload.release(); }` if ownership was already handed off to the RSocket stack; doing so causes double releases.
 
-## 4. PayloadDecoder.DEFAULT và ZERO_COPY
+## 4. PayloadDecoder.DEFAULT and ZERO_COPY
 
-RSocket Java có hai cách giải mã payload phổ biến:
+RSocket Java provides two common payload decoding modes:
 
-| Decoder | Cách tạo payload | Ứng dụng có cần release payload nhận được? |
+| Decoder | How payload is created | Does application need to release received payload? |
 | --- | --- | --- |
-| `PayloadDecoder.DEFAULT` | Copy data và metadata ra các buffer độc lập. | Không cần quản lý reference count của payload đã decode theo mặc định. |
-| `PayloadDecoder.ZERO_COPY` | Tạo retained slice từ `ByteBuf` frame gốc. | Có. Release payload khi không còn sử dụng. |
+| `PayloadDecoder.DEFAULT` | Copies data and metadata into independent buffers. | No manual reference-count management required for decoded payloads by default. |
+| `PayloadDecoder.ZERO_COPY` | Creates retained slices from the underlying frame `ByteBuf`. | Yes. Release the payload when no longer used. |
 
-Cấu hình zero-copy ở server:
+Configuring zero-copy on the server:
 
 ~~~java
 import io.rsocket.core.RSocketServer;
@@ -81,7 +81,7 @@ RSocketServer.create(socketAcceptor)
     .block();
 ~~~
 
-Client cần cấu hình decoder tương ứng nếu muốn tối ưu chiều nhận:
+Clients must also configure the matching decoder to optimize their receiving path:
 
 ~~~java
 import io.rsocket.core.RSocketConnector;
@@ -94,11 +94,11 @@ RSocketConnector.create()
     .block();
 ~~~
 
-Không bật zero-copy chỉ vì muốn giảm latency. Trước tiên hãy đo allocation, GC và throughput. Nếu phần lớn handler chỉ chuyển đổi payload thành String/DTO rồi bỏ buffer, chế độ copy mặc định có thể đơn giản và ít rủi ro hơn. Chỉ bật zero-copy khi ứng dụng có quy trình ownership và test leak rõ ràng.
+Do not enable zero-copy merely hoping to cut latency. Measure allocation, GC, and throughput first. If most handlers immediately convert payloads to Strings or DTOs and discard buffers, default copying can be simpler and safer. Enable zero-copy only when the application has clear ownership rules and leak tests.
 
-## 5. Giải phóng Payload trong raw RSocket handler
+## 5. Releasing Payloads in Raw RSocket Handlers
 
-Khi triển khai trực tiếp `RSocket` hoặc `SocketAcceptor` và nhận `Payload` ở tầng thấp, với `PayloadDecoder.ZERO_COPY`, hãy đọc nội dung rồi release payload đúng một lần:
+When implementing `RSocket` or `SocketAcceptor` directly and receiving raw `Payload` instances under `PayloadDecoder.ZERO_COPY`, read the content and release the payload exactly once:
 
 ~~~java
 import io.rsocket.Payload;
@@ -112,13 +112,13 @@ String readData(Payload payload) {
 }
 ~~~
 
-`getDataUtf8()` trả về `String` độc lập với buffer, vì vậy có thể sử dụng chuỗi sau khi payload được release. Nếu cần giữ `ByteBuf`, `ByteBuffer` hoặc một view trỏ vào vùng nhớ gốc, không release payload trước khi việc sử dụng view kết thúc; hãy tạo bản copy hoặc giữ một reference riêng.
+`getDataUtf8()` produces a `String` independent of the buffer, so the string remains safe after the payload is released. If you need to hold onto a `ByteBuf`, `ByteBuffer`, or a view pointing into underlying memory, do not release the payload until usage of the view finishes; either copy the bytes or retain a separate reference.
 
-Không release riêng `payload.getData()` rồi tiếp tục release `payload`. Data và metadata thuộc cùng payload ownership; hãy release owner theo contract, tránh giảm reference hai lần cho cùng vùng nhớ.
+Never release `payload.getData()` separately and then also release `payload`. Data and metadata share payload ownership; release the owner per contract to avoid decrementing the reference count twice for the same region.
 
-## 6. Tiêu thụ Payload từ Flux và xử lý cancellation
+## 6. Consuming Payloads from Flux and Handling Cancellation
 
-Khi dùng raw `RSocket.requestStream`, subscriber nhận từng `Payload`. Với zero-copy, hãy giải phóng từng payload sau khi chuyển dữ liệu sang kiểu độc lập:
+When calling raw `RSocket.requestStream`, subscribers receive each `Payload`. Under zero-copy, release every payload after converting data to an independent type:
 
 ~~~java
 import io.rsocket.Payload;
@@ -141,13 +141,13 @@ Flux<String> readEvents(RSocket socket) {
 }
 ~~~
 
-`map` giải phóng payload ngay cả khi việc đọc/giải mã phát sinh exception. `doOnDiscard` là lớp bảo vệ bổ sung cho các operator hỗ trợ discard, ví dụ queue bị bỏ khi cancel hoặc filter loại phần tử. Đặt hook ở sau operator có thể discard và kiểm tra hành vi của phiên bản Reactor đang dùng.
+`map` releases the payload even if reading/decoding throws an exception. `doOnDiscard` adds extra protection for operators supporting discard, such as queued items dropped on cancel or items rejected by filters. Place the hook after operators that can discard and check the behavior of your Reactor version.
 
-`doOnDiscard` không thay thế việc release phần tử đã được phát tới `map`, cũng không tự động xử lý mọi queue của thư viện bên ngoài. Mỗi payload đã được nhận trong callback vẫn cần một đường giải phóng rõ ràng. Với cancellation, hãy kiểm tra operator queue, publisher và custom adapter để bảo đảm phần tử chưa phát được discard đúng cách.
+`doOnDiscard` does not replace releasing items delivered to `map`, nor does it automatically clean every external library queue. Each payload delivered to a callback still requires an explicit release path. On cancellation, audit operator queues, publishers, and custom adapters to ensure undelivered items are discarded cleanly.
 
-## 7. Giải phóng sớm: use-after-release
+## 7. Premature Release: Use-After-Release
 
-Giải phóng sớm xảy ra khi code release payload nhưng một thành phần khác vẫn đang đọc vùng nhớ. Ví dụ sai:
+Premature release happens when code releases a payload while another component is still reading its memory. Wrong example:
 
 ~~~java
 import io.netty.buffer.ByteBuf;
@@ -159,9 +159,9 @@ payload.release();
 return Mono.fromCallable(() -> decode(data));
 ~~~
 
-Đoạn code giữ một view tới vùng nhớ gốc rồi release owner trước khi `decode` chạy. Khi task thực thi, buffer có thể đã về pool hoặc `refCnt` đã bằng 0.
+This snippet captures a view into the underlying memory and releases the owner before `decode` ever runs. By the time the task executes, the buffer may already be back in the pool or at `refCnt == 0`.
 
-Cách sửa an toàn nhất nếu dữ liệu nhỏ là copy sang kiểu độc lập trước khi release:
+For small payloads, the safest fix is copying into an independent type before releasing:
 
 ~~~java
 String text;
@@ -174,11 +174,11 @@ try {
 return Mono.fromCallable(() -> decodeText(text));
 ~~~
 
-Nếu cần giữ zero-copy qua ranh giới bất đồng bộ, phải retain thêm một reference cho task và release reference đó khi task hoàn tất. Đừng giữ một view không-retain sau khi owner đã release.
+If zero-copy must span an asynchronous boundary, retain an extra reference for the task and release that reference when the task finishes. Never keep an unretained view past the owner's release.
 
-## 8. retain khi chuyển giao sang task khác
+## 8. Retaining When Handing Off to Another Task
 
-Ví dụ dưới đây minh họa chuyển một payload từ handler raw sang executor. Handler giữ reference ban đầu; task nhận thêm một reference và tự release khi xử lý xong:
+The example below illustrates handing a payload from a raw handler to an executor. The handler holds the initial reference; the task takes an additional reference and releases it upon completion:
 
 ~~~java
 import java.util.concurrent.Executor;
@@ -204,28 +204,28 @@ void dispatch(Payload payload, Executor executor) {
 }
 ~~~
 
-Luồng ownership:
+Ownership flow:
 
-1. Payload đi vào handler với count 1.
-2. `retain()` tạo reference cho task, count thành 2.
-3. Handler kết thúc và release reference ban đầu, count còn 1.
-4. Task xử lý xong và release reference riêng, count về 0.
-5. Nếu executor từ chối task, nhánh catch release reference đã retain để không leak.
+1. Payload enters the handler with count 1.
+2. `retain()` adds a reference for the task, bringing count to 2.
+3. Handler exits and releases its initial reference, leaving count at 1.
+4. Task finishes processing and releases its own reference, bringing count to 0.
+5. If the executor rejects the task, the catch block releases the retained reference to avoid a leak.
 
-Đây là ví dụ cho raw handler mà ứng dụng chịu trách nhiệm release inbound payload. Nếu đang ở Spring annotated handler với DTO đã decode, không áp dụng đoạn code này cho object DTO; hãy quản lý `Payload`/`DataBuffer` theo đúng tầng API mà ứng dụng thực sự sở hữu.
+This example applies to raw handlers where the application is responsible for releasing inbound payloads. Inside Spring annotated handlers receiving decoded DTOs, never apply this pattern to DTO objects; manage `Payload`/`DataBuffer` only at API layers your application truly owns.
 
-## 9. slice, duplicate, retainedSlice và copy
+## 9. slice, duplicate, retainedSlice, and copy
 
-Các phương thức tạo view không giống nhau:
+View-creation methods behave very differently:
 
-| Phương thức | Vùng nhớ | Tăng refCnt? | Khi nào dùng |
+| Method | Memory backing | Increments refCnt? | When to use |
 | --- | --- | --- | --- |
-| `slice()` / `readSlice()` | Chia sẻ vùng nhớ gốc | Không | Dùng tạm trong cùng lifetime của owner. |
-| `duplicate()` | Chia sẻ toàn bộ vùng nhớ gốc, index riêng | Không | Cần view với reader/writer index riêng nhưng cùng lifetime. |
-| `retainedSlice()` / `retainedDuplicate()` | Chia sẻ vùng nhớ gốc | Có | Chuyển view sang owner khác hoặc giữ lâu hơn owner hiện tại. |
-| `copy()` | Cấp vùng nhớ độc lập | Có reference riêng ban đầu | Cần dữ liệu sống độc lập với buffer gốc. |
+| `slice()` / `readSlice()` | Shares underlying memory | No | Temporary use strictly within the owner's lifetime. |
+| `duplicate()` | Shares entire underlying memory, separate indices | No | Need separate reader/writer indices within the same lifetime. |
+| `retainedSlice()` / `retainedDuplicate()` | Shares underlying memory | Yes | Passing a view to another owner or extending past current owner's lifetime. |
+| `copy()` | Allocates independent memory | Starts with its own initial reference | Need data whose lifecycle is completely independent of the original buffer. |
 
-Ví dụ:
+Example:
 
 ~~~java
 import io.netty.buffer.ByteBuf;
@@ -234,33 +234,33 @@ import io.netty.buffer.Unpooled;
 ByteBuf parent = Unpooled.buffer().writeByte(7);
 
 ByteBuf view = parent.slice();
-// view và parent chia sẻ refCnt; slice() không retain.
+// view and parent share refCnt; slice() does not retain.
 
 ByteBuf retainedView = parent.retainedSlice();
-// retainedView giữ thêm một reference.
+// retainedView holds an additional reference.
 
 ByteBuf independentCopy = parent.copy();
-// independentCopy có vùng nhớ và vòng đời riêng.
+// independentCopy has its own memory and lifecycle.
 
 retainedView.release();
 independentCopy.release();
 parent.release();
 ~~~
 
-Nếu chuyển `view` sang callback bất đồng bộ nhưng không retain, callback có thể dùng vùng nhớ đã bị giải phóng. Nếu dùng `retainedSlice`, phải release retained view riêng; release parent không thay thế việc đó.
+If you hand `view` to an asynchronous callback without retaining, the callback can read freed memory. When using `retainedSlice`, you must release the retained view separately; releasing the parent does not substitute for releasing the retained view.
 
-## 10. Leak do thiếu release trên nhánh lỗi
+## 10. Leaks from Missing Releases on Error Paths
 
-Một lỗi phổ biến là chỉ release ở happy path:
+A common bug is releasing only on the happy path:
 
 ~~~java
-// Sai: nếu decode() ném exception, payload không được release.
+// Wrong: if decode() throws, payload is never released.
 String value = payload.getDataUtf8();
 validate(value);
 payload.release();
 ~~~
 
-Đưa release vào `finally`:
+Move release into `finally`:
 
 ~~~java
 String value;
@@ -272,38 +272,38 @@ try {
 }
 ~~~
 
-Khi một pipeline có nhiều bước có thể lỗi, hãy đặt ownership boundary quanh toàn bộ phần xử lý payload. Các đường complete, error, cancel và executor rejection đều phải có cleanup. Đừng chỉ kiểm tra nhánh trả response thành công.
+When a pipeline has multiple fallible stages, wrap the entire payload-handling boundary with clear ownership rules. Completion, error, cancellation, and executor-rejection paths must all clean up. Never test only the successful response branch.
 
-## 11. Double release và IllegalReferenceCountException
+## 11. Double Release and IllegalReferenceCountException
 
-Double release thường xuất hiện khi hai thành phần cùng nghĩ mình sở hữu reference ban đầu:
+Double releases usually occur when two components both believe they own the initial reference:
 
-- Handler release payload sau khi dùng, nhưng adapter downstream cũng release.
-- Code gọi `payload.release()` và tiếp tục gọi `payload.getData().release()`.
-- Một nhánh error release payload, sau đó `doFinally` lại release cùng reference.
-- `doOnNext` release payload, nhưng một helper được gọi bên trong cũng release.
-- Dùng `safeRelease` ở nhiều lớp để che việc ownership không rõ.
+- A handler releases the payload after reading, yet a downstream adapter releases it too.
+- Code calls `payload.release()` and also calls `payload.getData().release()`.
+- An error branch releases the payload, and then `doFinally` releases the same reference again.
+- `doOnNext` releases the payload while a helper called inside it also releases it.
+- Calling `safeRelease` across multiple layers to hide unclear ownership.
 
-Khi `refCnt` giảm về 0, lần truy cập tiếp theo có thể ném `IllegalReferenceCountException: refCnt: 0`. Nếu release quá số lần retain, count có thể âm hoặc phát exception tương tự.
+Once `refCnt` reaches 0, subsequent access can throw `IllegalReferenceCountException: refCnt: 0`. Over-releasing past retained counts can drive counts negative or trigger similar exceptions.
 
-Đừng dùng `ReferenceCountUtil.safeRelease()` như cách sửa mặc định. Hàm này có thể che exception ở nhánh release nhưng không sửa được thiết kế ownership sai; dữ liệu vẫn có thể bị giải phóng sớm hoặc một nhánh khác tiếp tục dùng buffer đã hết lifetime.
+Never rely on `ReferenceCountUtil.safeRelease()` as a default fix. It can mask exceptions on a release call without fixing broken ownership; memory can still be freed prematurely while another branch keeps reading an expired buffer.
 
-## 12. Spring RSocket: Payload, DataBuffer và DTO
+## 12. Spring RSocket: Payload, DataBuffer, and DTOs
 
-Trong Spring annotated handler, ứng dụng thường nhận DTO, `String`, hoặc `Flux<DTO>` qua `@MessageMapping`. Spring giải mã payload qua `RSocketStrategies` và encoder/decoder; ứng dụng làm việc với object đã decode thay vì quản lý raw `Payload` ở tầng transport.
+In Spring annotated handlers, applications typically receive DTOs, `String`, or `Flux<DTO>` via `@MessageMapping`. Spring decodes payloads via `RSocketStrategies` and codecs; application code works with decoded objects rather than managing raw transport `Payload` instances.
 
-Vì vậy:
+Therefore:
 
-- Nếu handler nhận DTO/String đã decode, không gọi `release()` trên DTO.
-- Nếu code tự thao tác với raw `Payload` trong custom `RSocket`/`SocketAcceptor`, áp dụng quy tắc ownership của RSocket Java, nhất là khi bật zero-copy.
-- Nếu code trực tiếp giữ `DataBuffer` pooled, dùng API `DataBufferUtils.retain/release` theo contract của Spring.
-- Không gọi cả `Payload.release()` và `DataBufferUtils.release()` trên cùng vùng nhớ nếu chưa xác định rõ hai object có chia sẻ ownership hay không.
+- If a handler receives decoded DTOs/Strings, never call `release()` on DTOs.
+- If code handles raw `Payload` directly in custom `RSocket`/`SocketAcceptor` implementations, follow RSocket Java ownership rules, especially with zero-copy enabled.
+- If code retains pooled Spring `DataBuffer` instances directly, use `DataBufferUtils.retain/release` per Spring's contract.
+- Never call both `Payload.release()` and `DataBufferUtils.release()` on the same underlying memory without verifying whether the two objects share ownership.
 
-Spring có các hook nội bộ để xử lý payload/data buffer bị discard trong quá trình encode/decode. Khi viết custom adapter, interceptor hoặc bridge giữa Reactor và API khác, đừng mặc định framework sẽ cleanup một reference mà ứng dụng đã retain thêm.
+Spring uses internal hooks to clean up discarded payloads/data buffers during encoding and decoding. When writing custom adapters, interceptors, or bridges between Reactor and external APIs, never assume the framework cleans up an extra reference retained manually by your application.
 
-## 13. DataBufferUtils và Netty ByteBuf
+## 13. DataBufferUtils and Netty ByteBuf
 
-Spring `DataBuffer` có thể bọc một Netty `ByteBuf` pooled. Khi ứng dụng tự giữ một `DataBuffer` qua callback hoặc queue, cần tuân thủ quy tắc retain/release của implementation:
+A Spring `DataBuffer` can wrap a pooled Netty `ByteBuf`. When application code passes a `DataBuffer` across callbacks or queues, follow the implementation's retain/release contract:
 
 ~~~java
 import java.util.concurrent.Executor;
@@ -330,34 +330,34 @@ void processLater(DataBuffer buffer, Executor executor) {
 }
 ~~~
 
-Ví dụ giả định method nhận quyền sở hữu reference ban đầu của buffer và task nhận một reference riêng. Nếu buffer không phải pooled hoặc implementation có contract khác, hãy kiểm tra hành vi retain/release cụ thể. Không áp dụng đồng thời quy tắc release của `Payload` và `DataBuffer` cho cùng một reference nếu framework đã chuyển đổi/giải phóng nó.
+This example assumes the method receives initial ownership of `buffer` and the task receives its own retained reference. If the buffer is unpooled or the implementation follows another contract, check exact retain/release semantics. Never apply both `Payload` and `DataBuffer` release calls to the same reference if the framework already converted or freed it.
 
-## 14. Diagnosing leak bằng Netty ResourceLeakDetector
+## 14. Diagnosing Leaks with Netty ResourceLeakDetector
 
-Netty có `ResourceLeakDetector` để lấy dấu vết buffer bị garbage collect khi reference count chưa về 0. Các mức phổ biến:
+Netty provides `ResourceLeakDetector` to capture traces when buffers are garbage-collected before their reference count hits 0. Common levels:
 
-| Mức | Phạm vi | Cách dùng |
+| Level | Scope | Usage |
 | --- | --- | --- |
-| `DISABLED` | Tắt phát hiện | Không dùng khi điều tra leak. |
-| `SIMPLE` | Lấy mẫu allocation, chi phí thấp | Có thể dùng ở môi trường chạy bình thường. |
-| `ADVANCED` | Báo cáo access record chi tiết hơn | Dùng khi đã khoanh vùng được môi trường có leak. |
-| `PARANOID` | Kiểm tra mọi allocation | Dùng trong test hoặc tái hiện có kiểm soát; overhead cao. |
+| `DISABLED` | Disables detection | Do not use while investigating leaks. |
+| `SIMPLE` | Samples allocations with low overhead | Safe for routine runtime environments. |
+| `ADVANCED` | Reports detailed access records | Use once a leaking environment is isolated. |
+| `PARANOID` | Tracks every single allocation | Use in tests or controlled repros; high overhead. |
 
-Có thể bật leak detector bằng JVM option:
+Enable the leak detector via JVM option:
 
 ~~~text
 -Dio.netty.leakDetection.level=advanced
 ~~~
 
-Tên property cũ io.netty.leakDetectionLevel vẫn có thể xuất hiện ở các phiên bản Netty trước; hãy dùng tên property được tài liệu của phiên bản dependency đang chạy hỗ trợ.
+The older property name io.netty.leakDetectionLevel may still appear in earlier Netty versions; use the property name documented for your dependency version.
 
-Trong test cần bắt leak khó tái hiện:
+In tests trying to catch elusive leaks:
 
 ~~~text
 -Dio.netty.leakDetection.level=paranoid
 ~~~
 
-Hoặc cấu hình trong test:
+Or configure programmatically in tests:
 
 ~~~java
 import io.netty.util.ResourceLeakDetector;
@@ -365,41 +365,41 @@ import io.netty.util.ResourceLeakDetector;
 ResourceLeakDetector.setLevel(ResourceLeakDetector.Level.PARANOID);
 ~~~
 
-Khi thấy log dạng `LEAK: ByteBuf.release() was not called before it's garbage-collected`, đọc allocation/access record để tìm nơi tạo và nơi sử dụng cuối cùng. Leak detector lấy mẫu ở các mức thấp nên không có log không chứng minh hệ thống không leak. Chạy `PARANOID` chỉ trong thời gian test vì chi phí đáng kể.
+When seeing `LEAK: ByteBuf.release() was not called before it's garbage-collected`, read the allocation and access records to trace creation and last use. Because lower levels sample allocations, seeing no logs does not prove there are no leaks. Run `PARANOID` only during tests due to its significant overhead.
 
-## 15. Phân biệt leak, direct memory pressure và heap leak
+## 15. Distinguish Leaks, Direct Memory Pressure, and Heap Leaks
 
-Các hiện tượng có thể giống nhau nhưng nguyên nhân khác nhau:
+Symptoms can look alike while having different root causes:
 
-| Triệu chứng | Khả năng nguyên nhân | Cách kiểm tra |
+| Symptom | Likely cause | How to verify |
 | --- | --- | --- |
-| Log `LEAK: ByteBuf.release() was not called` | Reference-counted buffer không được release. | Bật ADVANCED/PARANOID, đọc access record. |
-| `IllegalReferenceCountException` | Release thừa hoặc truy cập sau release. | Tìm mọi retain/release và điểm chuyển ownership. |
-| `OutOfDirectMemoryError` | Direct memory bị giữ lâu, allocator pressure hoặc cấu hình direct memory không đủ. | Đối chiếu Netty allocator metrics, leak logs, tải và số payload đang giữ. |
-| Heap tăng liên tục | DTO, queue, cache hoặc subscriber giữ object graph. | Heap dump, dominator tree và queue/subscription metrics. |
-| Direct memory tăng nhưng heap ổn định | ByteBuf/DataBuffer pooled hoặc native allocation. | Theo dõi Netty allocator và native memory, không chỉ heap dump. |
+| `LEAK: ByteBuf.release() was not called` log | Reference-counted buffer not released. | Enable ADVANCED/PARANOID and inspect access records. |
+| `IllegalReferenceCountException` | Over-release or access after release. | Audit every retain/release and ownership handoff. |
+| `OutOfDirectMemoryError` | Direct memory held long, allocator pressure, or undersized direct memory cap. | Compare Netty allocator metrics, leak logs, load, and retained payloads. |
+| Heap climbs steadily | DTOs, queues, caches, or subscribers retaining object graphs. | Heap dumps, dominator trees, and queue/subscription metrics. |
+| Direct memory climbs while heap stays flat | Pooled ByteBuf/DataBuffer or native allocations. | Monitor Netty allocator and native memory, not just heap dumps. |
 
-Leak detector không phát hiện mọi loại memory leak. Một queue giữ payload còn reachable có thể không bị báo là leak vì GC chưa thu hồi object; nhưng queue đó vẫn làm memory tăng. Cần kết hợp leak logs với metric số connection/stream, queue depth, direct memory và heap.
+Leak detectors do not catch every memory leak. A queue still holding reachable payloads will not trigger GC leak warnings because the objects have not been collected; yet that queue still grows memory usage. Combine leak logs with connection/stream counts, queue depths, direct memory, and heap metrics.
 
-## 16. Quy trình điều tra sự cố
+## 16. Incident Investigation Workflow
 
-Khi production có direct memory tăng, `LEAK` warning hoặc `IllegalReferenceCountException`, thực hiện theo thứ tự:
+When production shows rising direct memory, `LEAK` warnings, or `IllegalReferenceCountException`, proceed in order:
 
-1. Ghi nhận phiên bản Netty, RSocket Java, Reactor và Spring đang chạy; xác định `PayloadDecoder.DEFAULT` hay `ZERO_COPY`.
-2. Xác định lỗi xuất hiện ở chiều inbound hay outbound, route nào và interaction nào.
-3. Bật leak detector ở mức ADVANCED trên một instance canary hoặc môi trường tái hiện.
-4. Giảm tải hoặc cô lập route để xác định payload/stream gây tăng bộ nhớ.
-5. Đọc access record, lần theo mọi nhánh complete/error/cancel và điểm chuyển payload sang executor/queue.
-6. Lập ownership ledger: ai tạo, ai retain, ai nhận ownership, ai release và release ở signal nào.
-7. Kiểm tra `slice`, `duplicate`, `DataBuffer`, `ByteBuf` và adapter có giữ view qua lifetime của owner không.
-8. Sửa một ownership boundary, tái hiện cùng workload và xác nhận warning không còn.
-9. Chạy test leak với PARANOID và test cancellation/error trước khi triển khai rộng.
+1. Record running versions of Netty, RSocket Java, Reactor, and Spring; verify whether `PayloadDecoder.DEFAULT` or `ZERO_COPY` is active.
+2. Identify whether failures occur inbound or outbound, and on which route and interaction.
+3. Enable leak detection at ADVANCED on a canary instance or reproduction environment.
+4. Reduce load or isolate routes to pinpoint which payload/stream grows memory.
+5. Read access records and trace all complete/error/cancel paths plus handoffs to executors/queues.
+6. Build an ownership ledger: who allocates, who retains, who takes ownership, who releases, and on which signal.
+7. Audit `slice`, `duplicate`, `DataBuffer`, `ByteBuf`, and adapters for views outliving their owner.
+8. Fix one ownership boundary, replay the same workload, and verify warnings disappear.
+9. Run leak tests under PARANOID alongside cancellation/error tests before broad rollout.
 
-Nếu chỉ xuất hiện khi bật ZERO_COPY, hãy so sánh lại với DEFAULT. Đây là cách khoanh vùng nhanh để xác định lỗi liên quan tới reference management, nhưng không nên coi việc tắt zero-copy là thay thế cho việc sửa ownership nếu ứng dụng vẫn cần zero-copy.
+If the issue only occurs with ZERO_COPY enabled, compare against DEFAULT. That quickly confirms reference-management bugs, yet turning off zero-copy should not replace fixing ownership if your workload requires zero-copy.
 
-## 17. Kiểm thử retain/release và các nhánh kết thúc
+## 17. Testing retain/release and Termination Paths
 
-Test nên xác nhận ref count sau mỗi ranh giới ownership:
+Tests should assert reference counts across every ownership boundary:
 
 ~~~java
 import io.netty.buffer.ByteBuf;
@@ -422,69 +422,69 @@ void retainedSliceHasIndependentOwnershipReference() {
 }
 ~~~
 
-Test cho pipeline zero-copy nên bao phủ:
+Zero-copy pipeline tests should cover:
 
-- Handler thành công và release đúng một lần.
-- Decoder ném exception nhưng `finally` vẫn release.
-- Subscriber cancel khi queue còn payload.
-- Operator filter/drop/discard kích hoạt cleanup.
-- Executor từ chối task sau khi retain.
-- Một task bất đồng bộ kết thúc bình thường hoặc lỗi đều release reference riêng.
-- Không có code nào truy cập buffer sau khi `refCnt` về 0.
+- Happy-path handler execution releasing exactly once.
+- Decoder throwing exceptions while `finally` still releases.
+- Subscriber cancelling while payloads sit in queues.
+- Filter/drop/discard operators triggering cleanup.
+- Executor rejecting tasks after retain.
+- Async tasks finishing normally or failing while releasing their own references.
+- No code reading buffers after `refCnt` reaches 0.
 
-Không chỉ assert `refCnt()` ở happy path. Leak thường nằm ở nhánh hiếm như timeout, disconnect, retry, cancel hoặc lỗi decode.
+Never assert `refCnt()` on the happy path alone. Leaks frequently hide on rare paths like timeouts, disconnects, retries, cancellations, or decode errors.
 
-## 18. Checklist ownership trước khi bật ZERO_COPY
+## 18. Ownership Checklist Before Enabling ZERO_COPY
 
-- [ ] Xác định chính xác API nào tạo hoặc nhận `Payload`/`ByteBuf`.
-- [ ] Ghi rõ owner ban đầu và điểm chuyển quyền sở hữu.
-- [ ] Mỗi `retain()` có một `release()` ở mọi đường kết thúc.
-- [ ] Mỗi payload inbound zero-copy được release sau khi tiêu thụ.
-- [ ] Payload outbound không bị release trước khi RSocket stack hoàn tất sử dụng.
-- [ ] Không giữ `slice()`/`duplicate()` qua lifetime của parent nếu chưa retain.
-- [ ] Không release cùng lúc `Payload` và các buffer con của nó.
-- [ ] Có cleanup cho error, cancellation, timeout, discard và executor rejection.
-- [ ] Có leak detector trong integration test và test tải có kiểm soát.
-- [ ] Theo dõi direct memory, heap, connection, stream và queue metrics.
+- [ ] Identify exact APIs creating or receiving `Payload`/`ByteBuf`.
+- [ ] Document initial owner and every ownership transfer point.
+- [ ] Pair every `retain()` with one `release()` across every termination path.
+- [ ] Release every zero-copy inbound payload once consumed.
+- [ ] Avoid releasing outbound payloads before the RSocket stack finishes using them.
+- [ ] Never hold `slice()`/`duplicate()` past the parent's lifetime without retaining.
+- [ ] Never release both `Payload` and its inner buffers simultaneously.
+- [ ] Cover cleanup on errors, cancellations, timeouts, discards, and executor rejections.
+- [ ] Run leak detection in integration tests and controlled load tests.
+- [ ] Monitor direct memory, heap, connection, stream, and queue metrics.
 
-## 19. Những lỗi thường gặp
+## 19. Common Mistakes
 
-**Bật ZERO_COPY nhưng không release payload inbound.** Payload dùng retained slice; sau khi đọc xong phải release đúng một lần.
+**Enabling ZERO_COPY without releasing inbound payloads.** Payloads use retained slices; once read, release exactly once.
 
-**Release payload trước khi callback bất đồng bộ đọc xong.** Task cần reference riêng bằng retain hoặc phải nhận một bản copy độc lập.
+**Releasing payloads before async callbacks finish reading.** Tasks need their own reference via retain or an independent copy.
 
-**Gọi release cả Payload và data/metadata ByteBuf.** Hai thao tác có thể trả cùng ownership hai lần; release đúng owner theo contract.
+**Releasing both Payload and its data/metadata ByteBuf.** Both calls decrement the same ownership twice; release only the proper owner per contract.
 
-**Dùng slice/duplicate như thể chúng đã retain.** Các view này chia sẻ ref count và không tăng count; dùng retainedSlice/retainedDuplicate khi cần giữ riêng.
+**Treating slice/duplicate as retained views.** Those views share ref count without incrementing it; use retainedSlice/retainedDuplicate when extending lifetimes.
 
-**Thiếu release ở nhánh exception.** Đặt cleanup trong finally hoặc cơ chế lifecycle tương đương.
+**Missing releases on exception paths.** Put cleanup in finally or equivalent lifecycle hooks.
 
-**Quên payload bị discard khi cancel.** Bổ sung discard hook ở đúng vị trí và xác minh operator có hỗ trợ discard.
+**Forgetting payloads discarded on cancel.** Add discard hooks in the right place and verify operators support discard.
 
-**Dùng safeRelease để che double release.** Sửa ownership boundary thay vì bỏ qua exception.
+**Using safeRelease to mask double releases.** Fix the ownership boundary rather than suppressing exceptions.
 
-**Cho rằng heap dump luôn thấy leak Netty.** Direct memory có thể nằm ngoài heap; dùng Netty leak detector và allocator metrics.
+**Assuming heap dumps always reveal Netty leaks.** Direct memory sits off-heap; use Netty leak detection and allocator metrics.
 
-**Cho rằng không có log LEAK nghĩa là không có vấn đề.** Detector lấy mẫu ở mức SIMPLE; object còn reachable trong queue cũng có thể gây memory pressure mà chưa thành leak warning.
+**Assuming zero LEAK logs means zero leaks.** SIMPLE sampling misses allocations, and reachable objects held in queues create memory pressure without triggering leak warnings.
 
-## 20. Ghi nhớ
+## 20. Takeaways
 
-- Netty reference count bắt đầu từ 1; `retain()` tăng và `release()` giảm; về 0 thì vùng nhớ được giải phóng/trả về pool.
-- `PayloadDecoder.DEFAULT` copy data/metadata; `ZERO_COPY` dùng retained slice và yêu cầu release khi dùng xong.
-- Chỉ release reference mà code đang sở hữu; không release thêm sau khi đã chuyển quyền cho API khác.
-- `slice()` và `duplicate()` không retain; `retainedSlice()` và `retainedDuplicate()` tạo thêm reference; `copy()` tạo vùng nhớ độc lập.
-- Khi chuyển payload qua async boundary, retain trước khi owner hiện tại release và release reference mới ở task.
-- Xử lý cả complete, error, cancel, timeout, discard và executor rejection.
-- Spring handler nhận DTO đã decode không cần tự release DTO; raw `Payload` và pooled `DataBuffer` có quy tắc riêng.
-- Dùng Netty `ResourceLeakDetector` ADVANCED/PARANOID, đọc access record và theo dõi direct memory để tìm leak.
-- `IllegalReferenceCountException` thường báo release thừa hoặc truy cập sau release; `LEAK` warning báo reference chưa được trả.
-- Bật zero-copy chỉ khi ownership đã được kiểm thử trên cả happy path lẫn các đường kết thúc bất thường.
+- Netty reference counts start at 1; `retain()` increments and `release()` decrements; at 0, memory is freed or returned to the pool.
+- `PayloadDecoder.DEFAULT` copies data/metadata; `ZERO_COPY` uses retained slices and requires releasing once used.
+- Only release references your code owns; never release again after transferring ownership to another API.
+- `slice()` and `duplicate()` do not retain; `retainedSlice()` and `retainedDuplicate()` acquire extra references; `copy()` allocates independent memory.
+- Across async boundaries, retain before the current owner releases and release the new reference inside the task.
+- Handle complete, error, cancel, timeout, discard, and executor-rejection paths.
+- Spring handlers receiving decoded DTOs never release DTOs manually; raw `Payload` and pooled `DataBuffer` follow distinct rules.
+- Use Netty `ResourceLeakDetector` at ADVANCED/PARANOID, inspect access records, and monitor direct memory to locate leaks.
+- `IllegalReferenceCountException` typically signals over-release or use-after-release; `LEAK` warnings indicate unreleased references.
+- Enable zero-copy only after ownership has been tested across both happy paths and abnormal termination paths.
 
-## Tài liệu tham khảo
+## References
 
 - [Netty — Reference counted objects](https://netty.io/wiki/reference-counted-objects.html)
 - [Netty 4.1 — ByteBuf API](https://netty.io/4.1/api/io/netty/buffer/ByteBuf.html)
-- [RSocket Java — Zero-copy và PayloadDecoder](https://github.com/rsocket/rsocket-java)
+- [RSocket Java — Zero-copy and PayloadDecoder](https://github.com/rsocket/rsocket-java)
 - [RSocket Java 1.1.5 — RSocket API](https://javadoc.io/static/io.rsocket/rsocket-core/1.1.5/io/rsocket/RSocket.html)
 - [Spring Framework — RSocket support](https://docs.spring.io/spring-framework/reference/rsocket.html)
 - [Spring Framework — DataBufferUtils API](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/core/io/buffer/DataBufferUtils.html)

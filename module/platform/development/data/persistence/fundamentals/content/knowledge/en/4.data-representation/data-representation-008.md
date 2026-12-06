@@ -1,20 +1,20 @@
-# Phân biệt null, thiếu trường, chuỗi rỗng và giá trị mặc định
+# Distinguishing Null, Missing Fields, Empty Strings, and Default Values
 
-Trong chương **Biểu diễn dữ liệu** của mô-đun **DATA_PERSISTENCE_FUNDAMENTALS**, một quyết định nhỏ về giá trị của trường dữ liệu có thể ảnh hưởng đến tính đúng đắn của toàn bộ luồng lưu trữ. Một trường **không xuất hiện** trong yêu cầu, xuất hiện với giá trị **`null`**, chứa **chuỗi rỗng `""`**, hoặc nhận **giá trị mặc định** có thể dẫn tới bốn hành động nghiệp vụ khác nhau. Nếu ứng dụng Java gom chúng làm một, hệ thống có thể xóa nhầm thông tin, áp dụng cấu hình sai, bỏ sót validation hoặc mất dấu nguồn gốc dữ liệu khi tiến hóa lược đồ.
+Within the **Data Representation** chapter of the **DATA_PERSISTENCE_FUNDAMENTALS** module, a small decision about a field's state can affect the correctness of an entire persistence pipeline. A field being **absent** from a request, present with **`null`**, holding an **empty string `""`**, or receiving a **default value** can trigger four distinct business actions. If a Java application collapses them into one, the system may unintentionally erase information, apply wrong settings, skip validation, or lose data provenance during schema evolution.
 
-Bài học này nối kết biểu diễn dữ liệu ở API/JSON, kiểu dữ liệu Java, schema và truy vấn SQL, cũng như ranh giới persistence. Việc phân biệt các trạng thái giúp thiết kế giao dịch chính xác, xử lý lỗi kết nối và cập nhật đồng thời, đồng thời hỗ trợ kiểm toán, bảo mật, migration và tối ưu hiệu năng theo mục tiêu của mô-đun.
+This lesson connects data representation across API/JSON contracts, Java types, SQL schemas and queries, and persistence boundaries. Separating these states supports accurate transactions, connection-failure handling, concurrent updates, auditing, security, migrations, and performance tuning per module objectives.
 
-**Kết quả cần đạt:** sau bài học, người học có thể:
+**Learning outcomes:** after this lesson, learners will be able to:
 
-- Giải thích ngữ nghĩa của `null`, *thiếu trường*, `""` và *giá trị mặc định* ở từng lớp.
-- Nhận ra khi nào chuyển đổi JSON → Java → SQL làm mất thông tin về trạng thái đầu vào.
-- Thiết kế hợp đồng `POST`, `PUT` và `PATCH` rõ ràng, đặc biệt đối với xóa giá trị và cập nhật một phần.
-- Dùng JDBC và ràng buộc database để lưu các trạng thái hợp lệ mà không gây ghi đè vô ý.
-- Xử lý schema migration, truy vấn `NULL`, validation và kiểm thử các trường hợp biên.
+- Explain the semantics of `null`, *missing field*, `""`, and *default value* at each layer.
+- Recognize when JSON → Java → SQL conversions lose information about input state.
+- Design clear `POST`, `PUT`, and `PATCH` contracts, particularly for clearing values and partial updates.
+- Use JDBC and database constraints to persist valid states without accidental overwrites.
+- Handle schema migrations, `NULL` queries, validation, and boundary test cases.
 
-## 1. Bốn khái niệm có ý nghĩa khác nhau
+## 1. Four Concepts with Distinct Meanings
 
-Giả sử ứng dụng quản lý hồ sơ người dùng có trường `bio` (giới thiệu bản thân) và `locale` (ngôn ngữ giao diện). Các payload sau **không tương đương**:
+Suppose a user profile service manages `bio` (self-introduction) and `locale` (UI language). The following payloads are **not equivalent**:
 
 ~~~json
 {}
@@ -32,91 +32,91 @@ Giả sử ứng dụng quản lý hồ sơ người dùng có trường `bio` (
 {"locale": "vi-VN"}
 ~~~
 
-| Trạng thái | Biểu diễn minh họa | Ý nghĩa tiềm năng | Điểm cần làm rõ |
+| State | Illustrative Representation | Potential Meaning | What Must Be Clarified |
 | --- | --- | --- | --- |
-| **Thiếu trường (absent/missing)** | JSON không có key `bio` | Bên gửi không cung cấp trường này | Khi tạo mới có thể áp dụng default; khi PATCH thường giữ nguyên |
-| **`null` tường minh** | `"bio": null` | Không có giá trị, chưa biết hoặc yêu cầu xóa giá trị | Các ý nghĩa khác nhau cần được quy định trong hợp đồng |
-| **Chuỗi rỗng** | `"bio": ""` | Có một giá trị kiểu chuỗi với độ dài bằng 0 | Có thể hợp lệ, hoặc bị từ chối nếu nghiệp vụ yêu cầu nội dung |
-| **Giá trị mặc định** | `"locale": "vi-VN"` hoặc do hệ thống tự gán | Giá trị được chọn theo chính sách khi thiếu đầu vào | Cần biết ai áp dụng và vào thời điểm nào |
+| **Missing / absent field** | JSON lacks key `bio` | Sender did not supply this field | On create, may apply default; on PATCH, usually leaves unchanged |
+| **Explicit `null`** | `"bio": null` | No value, unknown, or request to clear value | Distinct meanings must be specified in the contract |
+| **Empty string** | `"bio": ""` | A string value of length 0 exists | May be valid, or rejected if business requires content |
+| **Default value** | `"locale": "vi-VN"` or system-assigned | Policy-selected value when input is omitted | Must know who applies it and when |
 
-**Giá trị mặc định không phải một kiểu dữ liệu thứ tư tương tự `null` hay `""`.** Nó là *quy tắc lựa chọn giá trị*. Sau khi áp dụng mặc định, giá trị được lưu có thể là chuỗi, số, boolean, hoặc thậm chí `NULL` nếu thiết kế cho phép. Ví dụ `"locale": "vi-VN"` có thể đến từ người dùng chủ động chọn hoặc từ chính sách mặc định; **không thể biết nguồn gốc chỉ từ chuỗi đã lưu**.
+**A default value is not a fourth data state alongside `null` or `""`.** It is a *value-selection rule*. Once the default is applied, the stored value may be a string, number, boolean, or even `NULL` if designed that way. For example, `"locale": "vi-VN"` could come from explicit user choice or default policy; **provenance cannot be told solely from the stored string**.
 
-### 1.1. Ví dụ nghiệp vụ để tránh đồng nhất sai
+### 1.1. Business Examples to Avoid Wrongly Equating States
 
-- **Tiểu sử:** thiếu `bio` trong một bản cập nhật có thể nghĩa là “giữ nguyên”; `null` nghĩa “xóa tiểu sử”; `""` là “tiểu sử có nội dung rỗng” nếu hợp đồng chấp nhận.
-- **Mã giảm giá:** thiếu `couponCode` nghĩa “không gửi mã”; `""` có thể là input không hợp lệ; `null` có thể nghĩa “bỏ mã đã chọn”. Cần quy định riêng ở từng API.
-- **Số lượng:** `quantity = 0` là số không, khác với `null` hoặc thiếu trường. Không được gán mặc định 1 khi người dùng cố ý gửi 0 nếu 0 có ý nghĩa.
-- **Cờ cấu hình:** `enabled = false` là một lựa chọn tường minh, khác với “chưa cung cấp”. Java primitive `boolean` mặc định `false` có thể làm mất phân biệt này khi deserialize.
-- **Giá trị không biết và không áp dụng:** ngày giao hàng “chưa biết” và “không giao hàng vì lấy tại cửa hàng” có thể cần trạng thái riêng; dùng `NULL` cho cả hai sẽ khó phân tích và báo cáo.
+- **Biography:** omitting `bio` in an update can mean "keep existing"; `null` means "clear biography"; `""` means "empty biography content" if allowed by contract.
+- **Discount code:** omitting `couponCode` means "no code sent"; `""` may be invalid input; `null` may mean "remove applied code." Specify explicitly per API.
+- **Quantity:** `quantity = 0` is numeric zero, distinct from `null` or missing. Never default to 1 when the user explicitly sent 0 if 0 is meaningful.
+- **Configuration flags:** `enabled = false` is an explicit choice, different from "not provided." A Java primitive `boolean` defaulting to `false` can erase this distinction during deserialization.
+- **Unknown vs. not applicable:** delivery date "not yet known" vs. "no delivery because of in-store pickup" may need distinct states; using `NULL` for both complicates analytics and reporting.
 
-Việc chọn ngữ nghĩa là quyết định **của miền nghiệp vụ**. Không có quy tắc chung rằng mọi `null` đều xóa, mọi chuỗi rỗng đều sai hoặc mọi trường vắng mặt đều phải nhận default.
+Semantics are a **business domain decision**. There is no universal rule that every `null` clears, every empty string is invalid, or every missing field gets a default.
 
-## 2. Trạng thái thay đổi khi đi qua nhiều lớp
+## 2. State Changes as Data Crosses Layers
 
 ~~~mermaid
 flowchart LR
     A["JSON request: missing / null / empty / value"] --> B["API parse + validation"]
     B --> C["Java DTO / command"]
-    C --> D["Domain policy: giữ, xóa, đặt, mặc định"]
+    C --> D["Domain policy: keep, clear, set, default"]
     D --> E["Repository / SQL"]
-    E --> F[("Database: NULL hoặc giá trị đã lưu")]
-    F --> G["Đọc / serialization"]
+    E --> F[("Database: NULL or stored value")]
+    F --> G["Read / serialization"]
     G --> H["JSON response"]
 ~~~
 
-**Vị trí có đủ thông tin nhất để phân biệt “thiếu” với “`null`” thường là ngay khi phân tích payload đầu vào**. Nếu deserialize cả hai thành một trường Java mang giá trị `null`, các lớp phía sau không thể biết ban đầu người gửi có cung cấp key hay không. Tương tự, sau khi database đã áp dụng default `vi-VN`, ta không thể suy ra người dùng đã chọn hay hệ thống chọn nếu không lưu thêm metadata.
+**The place with the richest information to distinguish "missing" from "`null`" is right while parsing the input payload.** If both deserialize into a Java field holding `null`, downstream layers can no longer tell whether the sender included the key. Likewise, once the database applies default `vi-VN`, you cannot tell whether the user chose it or the system defaulted it without extra metadata.
 
-| Lớp | Thiếu trường có tồn tại không? | Có gì dễ bị mất? |
+| Layer | Can a Field Be Absent? | What Is Easily Lost? |
 | --- | --- | --- |
-| JSON object | Có: không có key | Một serializer có thể bỏ key null nên làm thay đổi hợp đồng |
-| Java DTO thông thường | Thường không còn phân biệt nếu dùng một field `String` | Key thiếu và JSON null cùng thành Java `null` |
-| Java `Map` / JSON tree | Có thể dùng `containsKey` hoặc kiểm tra key | `map.get(key) == null` không phân biệt hai trường hợp |
-| Bảng SQL quan hệ | Bản ghi có cột thuộc schema; giá trị cột có thể `NULL` | Không lưu được “key vắng mặt ở request” nếu không có metadata |
-| Document store | Tùy hệ quản trị, có thể lưu field vắng mặt và field null riêng | Truy vấn, index và schema của từng sản phẩm có thể xử lý khác nhau |
-| JSON response | Tùy quy tắc serialize | `null` có thể bị lược bỏ, khiến client hiểu là chưa gửi |
+| JSON object | Yes: key omitted | A serializer dropping null keys can alter contract meaning |
+| Typical Java DTO | Often indistinguishable with a plain `String` field | Missing key and JSON `null` both become Java `null` |
+| Java `Map` / JSON tree | Can use `containsKey` or inspect node presence | `map.get(key) == null` blurs both cases |
+| Relational SQL table | Rows have fixed schema columns; values can be `NULL` | Cannot store "key omitted in request" without extra metadata |
+| Document store | Engine-dependent; may distinguish omitted vs. null fields | Queries, indexes, and schemas may handle them differently |
+| JSON response | Depends on serialization rules | Stripping `null` may lead clients to think a value was never sent |
 
-**Thiếu trường là thuộc tính của cấu trúc đầu vào hoặc tài liệu**, còn `NULL` là dấu hiệu giá trị SQL chưa xác định/không có theo ngữ nghĩa ba giá trị của SQL. Đừng xem hai khái niệm giống nhau chỉ vì một ORM biểu diễn cả hai bằng Java `null`.
+**Field absence is a property of an input structure or document**, whereas `NULL` is SQL's marker for an undefined/absent value under SQL three-valued logic. Never treat them as identical simply because an ORM represents both as Java `null`.
 
-## 3. Hợp đồng tạo mới, thay thế và cập nhật một phần
+## 3. Contracts for Create, Replace, and Partial Update
 
-Ý nghĩa của một payload phụ thuộc **loại thao tác**. Giả sử đã có hồ sơ:
+Payload meaning depends on **the operation type**. Suppose a profile already exists:
 
 ~~~json
-{"bio": "Lập trình Java", "locale": "en-US"}
+{"bio": "Java programming", "locale": "en-US"}
 ~~~
 
-### 3.1. POST: tạo bản ghi mới
+### 3.1. POST: Creating a New Record
 
-Khi tạo mới:
+On creation:
 
-- Thiếu `locale`: hệ thống có thể áp dụng mặc định `vi-VN` theo chính sách đã công bố.
-- `"locale": null`: nếu trường bắt buộc không null thì trả lỗi validation; không tự động coi như thiếu nếu hợp đồng không nói vậy.
-- `"locale": ""`: là chuỗi rỗng, thường không hợp lệ với mã ngôn ngữ.
-- `"locale": "en-US"`: chọn giá trị do client gửi nếu hợp lệ.
+- Missing `locale`: system may apply default `vi-VN` per published policy.
+- `"locale": null`: if required non-null, fail validation; do not silently treat as missing unless contracted.
+- `"locale": ""`: empty string, typically invalid for a language tag.
+- `"locale": "en-US"`: use client-provided value if valid.
 
-Với `bio` không bắt buộc, có thể cho phép cả thiếu và `null` khi tạo mới, nhưng cả hai có thể cùng trở thành SQL `NULL`. Nếu cần theo dõi sự khác biệt ban đầu, phải lưu một thuộc tính bổ sung như `bio_provided`, sự kiện yêu cầu hoặc nhật ký nguồn gốc.
+For optional `bio`, both missing and `null` may be permitted on creation, and both may persist as SQL `NULL`. If tracking the original difference matters, store an extra attribute like `bio_provided`, request events, or provenance logs.
 
-### 3.2. PUT: thay thế biểu diễn tài nguyên
+### 3.2. PUT: Replacing Resource Representation
 
-`PUT` thường được dùng cho thao tác thay thế toàn bộ biểu diễn tài nguyên tại URI, nhưng hành vi cụ thể đối với thuộc tính thiếu phải được quy định bởi **hợp đồng API**. Một API có thể yêu cầu mọi trường bắt buộc đều hiện diện; trường không bắt buộc bị bỏ qua có thể nhận default hoặc bị xóa khi thay thế. **Không mặc nhiên lấy quy tắc của PATCH áp cho PUT.**
+`PUT` typically replaces the entire resource representation at a URI, yet exact handling of omitted attributes must be defined by the **API contract**. An API may require all mandatory fields; omitted optional fields may reset to defaults or clear upon replacement. **Never implicitly apply PATCH rules to PUT.**
 
-Ví dụ, nếu API quy định PUT cần `locale` và `bio`, việc thiếu `bio` phải được xử lý theo hợp đồng thay thế đó, thay vì lặng lẽ giữ giá trị cũ như một PATCH.
+For instance, if an API defines PUT as taking `locale` and `bio`, omitting `bio` must follow replacement semantics rather than quietly retaining the previous value as in PATCH.
 
-### 3.3. PATCH: sửa một phần
+### 3.3. PATCH: Partial Update
 
-Với một **hợp đồng PATCH do ứng dụng định nghĩa** cho `bio`, có thể quy định:
+With an **application-defined PATCH contract** for `bio`, rules might specify:
 
-| Payload PATCH | Kết quả `bio` từ giá trị cũ `"Lập trình Java"` |
+| PATCH Payload | Resulting `bio` from Prior `"Java programming"` |
 | --- | --- |
-| `{}` | Giữ `"Lập trình Java"`; không tăng version nếu không có trường nào đổi |
-| `{"bio": null}` | Xóa giá trị, lưu SQL `NULL` |
-| `{"bio": ""}` | Lưu chuỗi rỗng nếu nghiệp vụ cho phép |
-| `{"bio": "Học persistence"}` | Lưu giá trị mới |
-| `{"bio": 123}` | Trả lỗi kiểu dữ liệu, không ghi |
+| `{}` | Keep `"Java programming"`; do not bump version if no field changed |
+| `{"bio": null}` | Clear value, store SQL `NULL` |
+| `{"bio": ""}` | Store empty string if permitted by business rules |
+| `{"bio": "Learning persistence"}` | Store new value |
+| `{"bio": 123}` | Return type validation error, do not write |
 
-Ở chuẩn **JSON Merge Patch (RFC 7396)**, key vắng mặt thường giữ nguyên, còn key có `null` nghĩa là loại bỏ thành viên khỏi tài liệu JSON đích. Nếu trường được ánh xạ xuống SQL, API có thể diễn giải hành động loại bỏ đó thành `NULL` hoặc một trạng thái khác theo domain. **Không nên dùng Merge Patch nếu cần thể hiện một giá trị `null` thực sự là dữ liệu cần lưu mà không xóa field.** Trong trường hợp ấy, có thể dùng **JSON Patch (RFC 6902)** với các thao tác phân biệt `remove` và `replace` (giá trị `null`), hoặc một hợp đồng command riêng.
+Under **JSON Merge Patch (RFC 7396)**, omitted keys remain untouched while `null` keys remove members from the target JSON document. When mapped to SQL, an API can interpret removal as setting `NULL` or another domain state. **Avoid Merge Patch if you need to store a literal `null` value without deleting the field.** In such cases, use **JSON Patch (RFC 6902)** distinguishing `remove` from `replace` (with value `null`), or a dedicated command contract.
 
-Ví dụ JSON Patch:
+JSON Patch example:
 
 ~~~json
 [
@@ -124,7 +124,7 @@ Ví dụ JSON Patch:
 ]
 ~~~
 
-Khác với:
+Contrasts with:
 
 ~~~json
 [
@@ -132,11 +132,11 @@ Khác với:
 ]
 ~~~
 
-Ý nghĩa khi chuyển sang cột quan hệ vẫn cần do ứng dụng xác định. Cần khai báo đúng kiểu nội dung (media type) và tránh trộn lẫn các ngữ nghĩa PATCH trong cùng endpoint.
+How those map to relational columns still rests with the application. Declare the proper media type and avoid mixing PATCH semantics on the same endpoint.
 
-## 4. Phân biệt thiếu key và JSON null trong Java
+## 4. Distinguishing Missing Keys from JSON `null` in Java
 
-Giả sử dùng Jackson JSON Tree. Phương thức `get("bio")` trả **Java `null`** nếu key không tồn tại, nhưng trả một `NullNode` nếu JSON có `"bio": null`. Đây là lúc có thể giữ đúng ý định.
+Suppose we use Jackson's JSON Tree. Calling `get("bio")` returns **Java `null`** when the key is absent, but returns a `NullNode` when JSON contains `"bio": null`. This is where input intent is preserved.
 
 ~~~java
 import com.fasterxml.jackson.databind.JsonNode;
@@ -166,34 +166,34 @@ public final class BioInputParser {
 }
 ~~~
 
-Với cách này:
+With this approach:
 
 - `{}` → `UNCHANGED`.
 - `{"bio": null}` → `CLEAR`.
-- `{"bio": ""}` → `SET` với giá trị `""`; `textValue()` không biến nó thành null.
-- `{"bio": "abc"}` → `SET` với `"abc"`.
+- `{"bio": ""}` → `SET` with value `""`; `textValue()` does not turn it into null.
+- `{"bio": "abc"}` → `SET` with `"abc"`.
 
-Quy tắc business có thể kiểm tra độ dài, danh sách ký tự hoặc cho phép `""` ở bước sau. Tránh viết `request.path("bio").asText()` rồi coi kết quả là đầy đủ thông tin: `path()` có thể trả `MissingNode`, còn `asText()` làm mất thông tin về kiểu gốc và sự hiện diện khi xử lý thiếu/null một cách không cẩn thận.
+Business rules can validate length, allowed characters, or whether `""` is permitted in subsequent steps. Avoid writing `request.path("bio").asText()` and treating the result as complete: `path()` returns `MissingNode`, and `asText()` loses original type and presence distinctions when carelessly handling missing/null fields.
 
-### 4.1. Vì sao DTO một trường có thể không đủ?
+### 4.1. Why a Single-Field DTO May Not Suffice
 
 ~~~java
 record UpdateProfileRequest(String bio) {}
 ~~~
 
-Khi deserialize thông thường, `{}` và `{"bio": null}` đều có thể cho `bio() == null`. Sau bước ấy, đoạn code `if (request.bio() != null) update(...)` sẽ **không thể xóa giá trị bằng null tường minh**. Ngược lại, đoạn code `update(request.bio())` sẽ **xóa nhầm khi key vắng mặt**.
+Under ordinary deserialization, `{}` and `{"bio": null}` both yield `bio() == null`. Afterward, `if (request.bio() != null) update(...)` **cannot clear values via explicit null**. Conversely, `update(request.bio())` **accidentally erases the value when the key was omitted**.
 
-Nếu API cần phân biệt, hãy dùng JSON tree, một kiểu *field presence* riêng (ví dụ `Missing`, `ExplicitNull`, `Value<T>`), hoặc cơ chế binding đã được kiểm chứng có lưu trạng thái field. `Optional<T>` có ích để biểu thị có/không có giá trị ở một số API nội bộ, nhưng bản thân nó **không tự phân biệt đủ ba trạng thái: thiếu, null tường minh và giá trị** khi được dùng như một field DTO.
+When the API must distinguish them, use a JSON tree, an explicit *field-presence* wrapper (e.g., `Missing`, `ExplicitNull`, `Value<T>`), or a verified binding mechanism tracking field presence. `Optional<T>` is useful for signaling present/absent values in internal APIs, yet by itself **cannot distinguish all three states—missing, explicit null, and value—when used as a plain DTO field**.
 
-### 4.2. Primitive và wrapper khi JSON đầu vào là số/boolean
+### 4.2. Primitives and Wrappers When JSON Input Is Number/Boolean
 
-Java `int` có giá trị mặc định `0`, `boolean` có `false`; chúng không chứa `null`. Nếu DTO dùng primitive, đầu vào thiếu hoặc `null` có thể bị ánh xạ thành giá trị mặc định hoặc bị từ chối tùy cấu hình thư viện, làm lẫn với người dùng cố ý gửi `0`/`false`.
+Java `int` defaults to `0` and `boolean` defaults to `false`; they cannot hold `null`. If a DTO uses primitives, missing or `null` inputs may bind as defaults or fail depending on library settings, blurring omitted input with deliberate `0`/`false`.
 
-Với các trường cần phân biệt “không cung cấp”, ưu tiên biểu diễn giữ được presence, ví dụ `JsonNode`, wrapper kết hợp cờ hiện diện, hoặc một loại command riêng. Cấu hình deserializer phải quy định rõ hành vi khi gặp `null` cho primitive và số không hợp lệ.
+For fields that must distinguish "not provided," prefer presence-preserving representations such as `JsonNode`, presence wrappers, or dedicated command objects. Deserializer config must explicitly state how `null` for primitives and invalid numbers are handled.
 
-## 5. SQL: NULL khác chuỗi rỗng, DEFAULT khác NULL
+## 5. SQL: `NULL` Differs from Empty Strings, `DEFAULT` Differs from `NULL`
 
-Trong hệ quản trị quan hệ, giá trị **SQL `NULL` không phải chuỗi `'NULL'`, không phải `''` và không phải số 0**. Khi dùng PostgreSQL, có thể minh họa:
+In relational systems, **SQL `NULL` is not the string `'NULL'`, not `''`, and not the number 0**. Using PostgreSQL to illustrate:
 
 ~~~sql
 CREATE TABLE profile_settings (
@@ -207,67 +207,67 @@ CREATE TABLE profile_settings (
 );
 ~~~
 
-Giả sử các ID hợp lệ và chưa tồn tại:
+Assuming valid, non-existing IDs:
 
 ~~~sql
--- Bỏ qua bio và locale: bio thành NULL; locale nhận default.
+-- Omit bio and locale: bio becomes NULL; locale gets default.
 INSERT INTO profile_settings(profile_id) VALUES (:id_a);
 
--- Gửi NULL tường minh cho bio, locale được áp default.
+-- Pass explicit NULL for bio; locale gets default.
 INSERT INTO profile_settings(profile_id, bio)
 VALUES (:id_b, NULL);
 
--- Lưu chuỗi rỗng cho bio: bio IS NOT NULL.
+-- Store empty string for bio: bio IS NOT NULL.
 INSERT INTO profile_settings(profile_id, bio)
 VALUES (:id_c, '');
 
--- Chỉ định dùng default của locale một cách tường minh.
+-- Explicitly request locale's default.
 INSERT INTO profile_settings(profile_id, locale)
 VALUES (:id_d, DEFAULT);
 
--- Lỗi NOT NULL: gửi NULL tường minh cho locale không kích hoạt default.
+-- NOT NULL error: explicit NULL for locale does not trigger default.
 INSERT INTO profile_settings(profile_id, locale)
 VALUES (:id_e, NULL);
 ~~~
 
-Các `:id_*` là ký hiệu tham số minh họa, không phải cú pháp JDBC trực tiếp; với JDBC dùng `?` và bind giá trị. Trong PostgreSQL, **default của cột được áp dụng khi cột không được đưa vào INSERT hoặc khi dùng `DEFAULT`**, còn gửi SQL `NULL` tường minh không có nghĩa “lấy default”. Khi `bio` không có default riêng, giá trị được điền là SQL `NULL` nếu cột cho phép.
+The `:id_*` placeholders are illustrative parameter notation, not direct JDBC syntax; in JDBC use `?` and bind parameters. In PostgreSQL, **column defaults apply when a column is omitted from INSERT or when `DEFAULT` is specified**, whereas passing explicit SQL `NULL` does not mean "use default." Since `bio` has no default, it receives SQL `NULL` when nullable.
 
-**Lưu ý tính di động:** một số DBMS, đáng chú ý Oracle Database ở nhiều phiên bản, xử lý chuỗi ký tự rỗng như `NULL` với kiểu chuỗi thông thường. Vì vậy **không áp dụng máy móc kết luận PostgreSQL `'' != NULL` cho mọi hệ quản trị**; cần kiểm chứng ngữ nghĩa của database đang dùng.
+**Portability note:** some DBMSs, notably Oracle Database in many versions, treat empty strings as `NULL` for standard character types. Hence **do not mechanically generalize PostgreSQL's `'' != NULL` behavior to every DBMS**; verify semantics for the database in use.
 
-### 5.1. SQL có logic ba giá trị
+### 5.1. SQL Uses Three-Valued Logic
 
-So sánh với `NULL` bằng `=` hoặc `<>` không trả `TRUE`/ `FALSE` như so sánh chuỗi bình thường mà thường trả **UNKNOWN**:
+Comparing against `NULL` with `=` or `<>` does not yield `TRUE`/`FALSE` like normal string comparisons, but instead evaluates to **UNKNOWN**:
 
 ~~~sql
--- Sai khi muốn chọn các hàng có bio là SQL NULL:
+-- Wrong when selecting rows where bio is SQL NULL:
 SELECT profile_id FROM profile_settings WHERE bio = NULL;
 
--- Đúng:
+-- Right:
 SELECT profile_id FROM profile_settings WHERE bio IS NULL;
 
--- Chọn chuỗi rỗng (trên PostgreSQL):
+-- Select empty string (in PostgreSQL):
 SELECT profile_id FROM profile_settings WHERE bio = '';
 
--- Chọn có bio và không rỗng:
+-- Select present and non-empty bio:
 SELECT profile_id
 FROM profile_settings
 WHERE bio IS NOT NULL AND bio <> '';
 ~~~
 
-Trong điều kiện `WHERE`, chỉ hàng có predicate đánh giá thành `TRUE` mới được chọn; `FALSE` và `UNKNOWN` đều không được chọn. Cũng cần phân biệt:
+In a `WHERE` clause, only rows whose predicate evaluates to `TRUE` are returned; both `FALSE` and `UNKNOWN` are excluded. Also distinguish:
 
-| Biểu thức | Ý nghĩa |
+| Expression | Meaning |
 | --- | --- |
-| `COUNT(*)` | Đếm mọi hàng thỏa `WHERE` |
-| `COUNT(bio)` | Đếm hàng có `bio IS NOT NULL`; chuỗi rỗng được tính là có giá trị theo PostgreSQL |
-| `COALESCE(bio, '')` | Thay null thành chuỗi rỗng **trong kết quả biểu thức**, làm mất phân biệt ở tầng truy vấn đó |
-| `NULLIF(bio, '')` | Chuyển chuỗi rỗng thành NULL trong kết quả biểu thức; chỉ dùng khi yêu cầu nghiệp vụ chủ động gộp |
+| `COUNT(*)` | Counts all rows matching `WHERE` |
+| `COUNT(bio)` | Counts rows where `bio IS NOT NULL`; empty string counts as a value in PostgreSQL |
+| `COALESCE(bio, '')` | Substitutes null with empty string **in that expression's output**, erasing distinction in that query layer |
+| `NULLIF(bio, '')` | Converts empty string to NULL in the expression output; use only when business intentionally merges them |
 
-Không nên dùng `COALESCE` hoặc `NULLIF` chỉ để “đỡ xử lý null” nếu báo cáo cần phân biệt *không có dữ liệu* và *đã cung cấp chuỗi rỗng*. Tùy kiểu truy vấn và DBMS, bọc cột trong hàm cũng có thể ảnh hưởng khả năng dùng index; hãy kiểm tra execution plan.
+Avoid sprinkling `COALESCE` or `NULLIF` just to "skip handling nulls" if reports must distinguish *no data* from *empty string supplied*. Depending on query and DBMS, wrapping columns in functions can also impact index usage; inspect execution plans.
 
-## 6. Ghi PATCH xuống JDBC mà không làm mất trạng thái
+## 6. Executing PATCH via JDBC Without Losing State
 
-Sau khi phân tích JSON thành `BioChange`, tầng persistence có thể xử lý ba hành động riêng biệt. Ví dụ dưới dùng `profile_settings` trong PostgreSQL, có kiểm soát phiên bản để chống cập nhật đè lên dữ liệu mới. Nó chỉ cập nhật `bio`; những trường khác phải có command và validation riêng.
+Once JSON is parsed into `BioChange`, the persistence layer handles the three actions cleanly. The example below uses `profile_settings` in PostgreSQL with optimistic version control to prevent overwriting newer changes. It updates only `bio`; other fields need dedicated commands and validation.
 
 ~~~java
 import java.sql.Connection;
@@ -311,7 +311,7 @@ public final class ProfileWriter {
                     if (change.action() == BioInputParser.Action.CLEAR) {
                         statement.setNull(1, Types.VARCHAR);
                     } else {
-                        statement.setString(1, change.value()); // "" vẫn là chuỗi rỗng
+                        statement.setString(1, change.value()); // "" stays empty string
                     }
                     statement.setObject(2, profileId);
                     statement.setLong(3, expectedVersion);
@@ -337,92 +337,92 @@ public final class ProfileWriter {
 }
 ~~~
 
-**Điều đoạn mã bảo đảm:** key thiếu không dẫn đến câu lệnh UPDATE; null tường minh đặt cột `bio` thành SQL `NULL`; chuỗi rỗng được bind nguyên dạng; cập nhật chỉ xảy ra khi phiên bản khớp. Giao dịch rollback nếu câu lệnh lỗi; việc tăng `version` và đổi `updated_at` là một phần của cùng UPDATE.
+**What this guarantees:** an omitted key issues no UPDATE; explicit null sets `bio` to SQL `NULL`; empty strings bind verbatim; updates apply only if the version matches. The transaction rolls back on SQL failure; incrementing `version` and updating `updated_at` happen atomically in the same UPDATE.
 
-**Điều chưa được minh họa đầy đủ:** xác thực và phân quyền, giới hạn độ dài, xác nhận `bio` có thật sự thay đổi hay không, audit/outbox và xử lý retry. Nếu giá trị mới giống giá trị cũ, ví dụ trên vẫn tăng version; sản phẩm cần quy ước rõ có coi đó là một thay đổi nghiệp vụ hay không. `NOT_FOUND_OR_CONFLICT` cần được tầng ứng dụng phân biệt nếu API muốn trả 404 hoặc 409. Lỗi kết nối ngay lúc `COMMIT` có thể khiến client không biết lệnh đã thành công hay chưa; với thao tác cần idempotency, hãy dùng request ID và đọc lại trạng thái đáng tin cậy thay vì gửi lại mù quáng.
+**What is outside this snippet's scope:** authentication and authorization, length limits, checking whether the new `bio` actually differs from the stored value, auditing/outbox, and retry handling. If the new value equals the old value, this snippet still increments `version`; products must define whether no-op updates count as business changes. `NOT_FOUND_OR_CONFLICT` must be disambiguated by the application layer if the API returns 404 vs. 409. Network loss right during `COMMIT` can leave the client unsure whether the write succeeded; for idempotent operations, use request IDs and look up authoritative state before retrying blindly.
 
-### 6.1. ORM và SQL default không luôn phối hợp như mong đợi
+### 6.1. ORMs and SQL Defaults Do Not Always Cooperate as Expected
 
-Ví dụ, một entity có `locale == null` khi tạo mới **không bảo đảm** ORM sẽ bỏ cột `locale` khỏi `INSERT`; nhiều ORM đưa cột đó vào SQL với giá trị `NULL`. Khi đó ràng buộc `NOT NULL` có thể báo lỗi dù database khai báo `DEFAULT 'vi-VN'`.
+For example, creating a new entity with `locale == null` **does not guarantee** an ORM omits `locale` from `INSERT`; many ORMs include the column in SQL with `NULL`. That can trigger a `NOT NULL` error even when the database declares `DEFAULT 'vi-VN'`.
 
-Nếu muốn gán mặc định ở tầng ứng dụng, hãy làm trong chính sách tạo mới với giá trị đã xác thực. Nếu muốn dùng default của database, cần xác minh SQL mà ORM phát ra và cơ chế lấy lại giá trị được database sinh. Không để default của controller, ORM và DB xung đột âm thầm; chọn một điểm sở hữu quy tắc và diễn giải rõ với các điểm còn lại.
+If assigning defaults in the application layer, apply them inside creation policies using validated values. If relying on database defaults, verify the SQL emitted by the ORM and how generated values are read back. Never let controller, ORM, and DB defaults conflict silently; pick one owner for the rule and align the others explicitly.
 
-## 7. Validation: thiếu, null, rỗng và trắng không cùng một lỗi
+## 7. Validation: Missing, Null, Empty, and Whitespace Are Not the Same Error
 
-Một trường `displayName` bắt buộc có thể có những quy tắc khác `bio` tự chọn:
+A required `displayName` field follows different rules from an optional `bio`:
 
-| Input cho `displayName` khi tạo mới | Cách xử lý minh họa | Lý do |
+| Input for `displayName` on Create | Illustrative Handling | Reason |
 | --- | --- | --- |
-| Thiếu key | Trả lỗi thiếu trường | Không có thông tin bắt buộc |
-| `null` | Trả lỗi không được null | Trường bắt buộc có giá trị |
-| `""` | Trả lỗi rỗng | Chuỗi không có ký tự |
-| `"   "` | Trả lỗi toàn khoảng trắng | Có độ dài nhưng không có nội dung có nghĩa |
-| `" An "` | Có thể chuẩn hóa thành `"An"` theo hợp đồng | Chính sách trim phải nhất quán |
-| `"An"` | Chấp nhận | Đáp ứng yêu cầu |
+| Missing key | Missing-field error | Required field not provided |
+| `null` | Non-null violation error | Required field cannot be null |
+| `""` | Empty-string error | String contains zero characters |
+| `"   "` | Blank-whitespace error | Non-zero length but lacks meaningful text |
+| `" An "` | May trim to `"An"` per contract | Trimming policy must be explicit and consistent |
+| `"An"` | Accepted | Meets requirements |
 
-Tránh dùng quy tắc `if (value == null || value.isBlank())` cho mọi trường. Nó có thể phù hợp với tên hiển thị bắt buộc nhưng sai với `bio` nếu chuỗi rỗng được phép, hoặc sai với mã xác thực nơi khoảng trắng là ký tự có ý nghĩa. Java `String.isBlank()` kiểm tra chuỗi rỗng/toàn ký tự whitespace theo quy tắc của Java; nó không thay thế đầy đủ chuẩn hóa Unicode và validation nghiệp vụ.
+Avoid applying `if (value == null || value.isBlank())` blindly to every field. It may fit a required display name yet break an optional `bio` where `""` is allowed, or break verification codes where whitespace matters. Java's `String.isBlank()` checks empty or Java-whitespace-only strings; it does not replace Unicode normalization or business validation.
 
-Với số và boolean, **`0` và `false` là các giá trị hợp lệ về mặt kiểu**. Validation phải kiểm tra ranh giới nghiệp vụ (`quantity > 0`, hay `discountRate >= 0`), không coi các giá trị “falsy” là thiếu. Khi biểu diễn trong JSON, chuỗi `"0"` và số `0` cũng là hai kiểu khác nhau; việc tự động ép kiểu cần được quản lý.
+For numbers and booleans, **`0` and `false` are type-valid values**. Validation must check business bounds (`quantity > 0`, or `discountRate >= 0`), never treating "falsy" values as missing. In JSON, string `"0"` and number `0` are also different types; manage any automatic coercion deliberately.
 
-## 8. Giá trị mặc định: ai quyết định và vào lúc nào?
+## 8. Default Values: Who Decides and When?
 
-Mặc định có thể xuất hiện ở nhiều nơi:
+Defaults can enter at multiple points:
 
-| Vị trí áp dụng | Ví dụ | Rủi ro nếu dùng thiếu kiểm soát |
+| Application Point | Example | Risk When Uncontrolled |
 | --- | --- | --- |
-| Giao diện | Form chọn `vi-VN` trước khi người dùng thao tác | Backend tưởng người dùng đã chủ động chọn |
-| API / application service | Khi tạo hồ sơ thiếu `locale`, gán `vi-VN` | Các đường ghi qua batch/import có thể dùng quy tắc khác |
-| ORM / mapping | Khởi tạo giá trị trong constructor/entity | Khi object được map từ request có thể ghi đè ý định null |
-| Database | `locale TEXT DEFAULT 'vi-VN'` | Default chỉ áp dụng trong những trường hợp DB định nghĩa; UPDATE/NULL tường minh khác |
-| Đọc / hiển thị | `COALESCE(locale, 'vi-VN')` | Chỉ che dữ liệu thiếu ở phía đọc, không sửa nguồn |
+| UI | Form pre-selects `vi-VN` before user interaction | Backend assumes user actively chose it |
+| API / application service | Assigns `vi-VN` when profile creation omits `locale` | Batch/import paths may apply different rules |
+| ORM / mapping | Field initializer in constructor/entity | Mapping a partial request may overwrite intended null |
+| Database | `locale TEXT DEFAULT 'vi-VN'` | Applies only under DB-defined insert conditions; UPDATE/explicit NULL differ |
+| Read / display | `COALESCE(locale, 'vi-VN')` | Masks missing data on read without fixing source |
 
-Để nhất quán, hãy định nghĩa **ai có thẩm quyền chọn default**, dùng cùng chính sách cho API, công việc nhập dữ liệu và migration. Nếu default có thể đổi theo thời gian (ví dụ ngôn ngữ mặc định thay từ `vi-VN` sang `en-US`), cần quyết định **lưu giá trị đã chốt** hay **tính theo chính sách hiện hành mỗi lần đọc**:
+For consistency, define **who owns default selection** and apply the same policy across APIs, batch imports, and migrations. If a default can change over time (e.g., default language shifting from `vi-VN` to `en-US`), decide between **materializing the chosen value** vs. **evaluating the current policy on read**:
 
-- **Default được chốt khi tạo:** lưu `locale = 'vi-VN'`; các bản ghi cũ giữ nguyên sau khi chính sách đổi.
-- **Default được tính khi đọc:** lưu trạng thái “chưa chọn” và khi hiển thị lấy chính sách hiện tại; người dùng có thể thấy giá trị đổi khi chính sách đổi.
-- **Default có nguồn gốc:** nếu cần phân biệt lựa chọn của người dùng và mặc định, lưu thêm `locale_origin` (ví dụ `USER`, `DEFAULT_POLICY`) hoặc một biểu diễn tương đương.
+- **Materialized at creation:** stores `locale = 'vi-VN'`; older records keep it when policy changes.
+- **Evaluated on read:** stores "unset" state and resolves current policy on display; users may see values shift when policy changes.
+- **Tracked provenance:** when distinguishing user choice from default matters, store `locale_origin` (e.g., `USER`, `DEFAULT_POLICY`) or equivalent.
 
-Không có cách nào suy ra chính xác nguồn của `'vi-VN'` từ chính giá trị `'vi-VN'` mà không có dữ liệu bổ sung.
+There is no way to deduce how `'vi-VN'` originated from the bare value `'vi-VN'` without additional data.
 
-## 9. Tiến hóa schema và dữ liệu lịch sử
+## 9. Schema Evolution and Historical Data
 
-Giả sử hệ thống trước đây không lưu `locale`. Sau khi thêm trường với mặc định `vi-VN`, cần tránh kết luận mọi khách hàng cũ **đã chọn** tiếng Việt. Đó là giá trị được gán theo quy tắc mới, không phải dữ kiện lịch sử đã được xác thực.
+Suppose the system previously did not store `locale`. After adding the column with default `vi-VN`, avoid concluding every existing customer **chose** Vietnamese. That value reflects a new rule, not a verified historical fact.
 
-Quy trình migration nên được thiết kế theo từng giai đoạn:
+Design migrations in phases:
 
-1. **Mở rộng schema:** thêm cột theo cách tương thích với mã ứng dụng cũ; ban đầu có thể cho phép `NULL`.
-2. **Định nghĩa semantics:** phân biệt trường chưa từng được cung cấp, giá trị hiện không biết và người dùng chủ động chọn giá trị. Nếu cần, bổ sung trường nguồn gốc.
-3. **Cập nhật đường ghi:** yêu cầu mới và dữ liệu import gán giá trị theo cùng một quy tắc; không để mỗi service tự đặt một default khác nhau.
-4. **Backfill có bằng chứng:** nếu có dấu vết lựa chọn thực tế, điền theo nguồn; nếu không có, dùng trạng thái unknown hoặc default đã công bố mà không gán nhầm “user-selected”.
-5. **Ràng buộc và triển khai:** chỉ siết `NOT NULL` sau khi dữ liệu và các phiên bản ứng dụng đã tương thích. Thử rolling deployment và rollback.
-6. **Đối soát:** đo số hàng `NULL`, số hàng rỗng, số được gán default, số bị validation từ chối; theo dõi ảnh hưởng đến báo cáo và chỉ mục.
+1. **Expand schema:** add columns compatibly with existing application code; allow `NULL` initially.
+2. **Define semantics:** distinguish never-provided, currently unknown, and actively user-selected. Add provenance fields if needed.
+3. **Update write paths:** new requests and imports apply the same unified rule; never let services invent conflicting defaults.
+4. **Evidence-based backfill:** populate from verified sources if available; otherwise use an explicit unknown state or documented default without falsely tagging it "user-selected."
+5. **Tighten and roll out:** enforce `NOT NULL` only once data and all running app versions are compatible. Test rolling deployments and rollbacks.
+6. **Reconcile:** count `NULL` rows, empty rows, defaulted rows, and validation rejections; monitor reporting and index effects.
 
-Trong một số DBMS, thêm cột `NOT NULL DEFAULT ...` có thể điền hoặc biểu diễn giá trị mặc định cho dữ liệu cũ mà không qua từng lệnh UPDATE theo cách thông thường. Điều đó có thể hợp lệ về kỹ thuật nhưng vẫn không chứng minh người dùng cũ đã cung cấp giá trị; **migration của schema không tự giải quyết provenance của dữ liệu**.
+In some DBMSs, adding a `NOT NULL DEFAULT ...` column populates or represents default values for old rows without rewriting rows in the traditional way. While technically valid, it still does not prove historical users supplied that value; **schema migrations do not create data provenance**.
 
-### 9.1. Nếu chuyển từ `""` sang `NULL`
+### 9.1. Migrating from `""` to `NULL`
 
-Đội phát triển có thể muốn chuẩn hóa cột `bio`: trước đây chuỗi rỗng biểu thị “không có tiểu sử”, giờ muốn dùng SQL `NULL`.
+A team may want to standardize `bio`: previously `""` meant "no bio," and now SQL `NULL` should be used.
 
 ~~~sql
--- Ví dụ PostgreSQL; chỉ chạy sau khi xác nhận nghiệp vụ cho phép gộp hai trạng thái.
+-- PostgreSQL example; run only after confirming business allows merging both states.
 UPDATE profile_settings
 SET bio = NULL
 WHERE bio = '';
 ~~~
 
-Câu lệnh **làm mất phân biệt** giữa chuỗi rỗng và null trong dữ liệu đã lưu. Trước khi chạy, phải xác định ứng dụng, dashboard, xuất dữ liệu và API có phụ thuộc vào sự phân biệt ấy hay không; sao lưu, thử trên dữ liệu đại diện và có kế hoạch rollback. Đó là migration ngữ nghĩa, không chỉ chỉnh kiểu cột.
+This statement **destroys the distinction** between empty string and null in persisted data. Before running it, verify whether applications, dashboards, exports, or APIs depend on that distinction; back up, dry-run on representative data, and prepare a rollback plan. That is a semantic migration, not just a column tweak.
 
-## 10. Truy vấn, chỉ mục và chi phí của cách biểu diễn
+## 10. Queries, Indexes, and Representation Costs
 
-Việc có nhiều trạng thái ảnh hưởng đến điều kiện truy vấn và thống kê:
+Multiple states affect query predicates and analytics:
 
-- **Báo cáo:** `COUNT(bio)` không đếm SQL `NULL` nhưng có thể đếm chuỗi rỗng, gây hiểu lầm “bao nhiêu hồ sơ đã có tiểu sử”.
-- **Bộ lọc:** `WHERE bio IS NULL` khác `WHERE bio = ''`. Nếu cả hai mang nghĩa “chưa có tiểu sử” thì hãy định nghĩa quy tắc hợp nhất trong truy vấn hoặc làm sạch nguồn một cách có chủ đích.
-- **Chỉ mục:** tùy DBMS, index có cách xử lý `NULL` và điều kiện độc nhất khác nhau. PostgreSQL hỗ trợ partial index như `WHERE bio IS NOT NULL`; không nên giả định mọi hệ quản trị có cùng semantics.
-- **Tính chọn lọc:** nếu 99% hàng có giá trị `NULL`, một truy vấn tìm số ít hàng có dữ liệu có thể hưởng lợi từ chỉ mục phù hợp, nhưng hiệu quả phải được kiểm tra bằng query plan và số liệu thật.
-- **Phân tích đầu vào:** lưu được trạng thái thiếu/null/rỗng có thể làm tăng số loại giá trị nhưng giúp giải thích chất lượng dữ liệu; nếu gộp vô điều kiện, thông tin sẽ mất.
+- **Reporting:** `COUNT(bio)` skips SQL `NULL` yet counts empty strings, distorting "how many profiles have a bio."
+- **Filtering:** `WHERE bio IS NULL` differs from `WHERE bio = ''`. If both mean "no bio," normalize intentionally in queries or clean the source cleanly.
+- **Indexes:** DBMSs handle `NULL` indexing and uniqueness differently. PostgreSQL supports partial indexes like `WHERE bio IS NOT NULL`; never assume identical semantics across engines.
+- **Selectivity:** if 99% of rows are `NULL`, queries targeting the few populated rows can benefit from an appropriate index—verify via query plans and real data.
+- **Input diagnostics:** preserving missing/null/empty expands value states yet explains data quality; merging them unconditionally throws away diagnostic signal.
 
-Ví dụ truy vấn tình trạng hồ sơ trên PostgreSQL:
+Example profile-state query in PostgreSQL:
 
 ~~~sql
 SELECT
@@ -433,66 +433,66 @@ SELECT
 FROM profile_settings;
 ~~~
 
-Nếu hợp đồng quy định chỉ chuỗi không rỗng và không toàn khoảng trắng mới là “đã điền”, cần bổ sung điều kiện phù hợp. Nhưng thay đổi định nghĩa chỉ số phải được thảo luận với chủ sở hữu nghiệp vụ, không âm thầm đổi một câu SQL trong dashboard.
+If the contract states only non-empty, non-whitespace strings count as "filled," adjust conditions accordingly. Always agree on metric definitions with business owners rather than silently altering SQL inside dashboards.
 
-## 11. Bảo mật, audit và khôi phục
+## 11. Security, Auditing, and Recovery
 
-Phân biệt trạng thái đầu vào cũng liên quan đến an toàn dữ liệu:
+Distinguishing input states also matters for data security:
 
-- **Chỉ cho phép sửa trường đã được cấp quyền:** client gửi `{"isAdmin": null}` hay bỏ trường đó không được tự động vượt qua kiểm soát quyền. Dùng allowlist field và xác thực ở application service.
-- **Không ghi payload nhạy cảm bừa bãi:** token, mật khẩu, dữ liệu cá nhân có thể xuất hiện trong JSON; nếu cần audit, ghi loại thao tác, actor, thời gian, request ID và sự khác biệt đã được che/mã hóa theo chính sách.
-- **Ghi đúng ý định:** log nên phân biệt “không sửa”, “xóa giá trị” và “đặt giá trị rỗng” khi nghiệp vụ cần truy vết. Chỉ lưu giá trị cuối có thể không đủ để giải thích thay đổi.
-- **Đồng thời:** với PATCH nhiều trường, hãy dùng version hoặc cơ chế khóa thích hợp để không ghi đè thao tác của người dùng khác. Việc thiếu key không được làm thay đổi cột đó.
-- **Sao lưu/khôi phục:** nếu đã ghi đè dữ liệu bằng default sai hoặc biến hàng loạt `""` thành `NULL`, khôi phục có thể cần backup/PITR và nhật ký audit. Replica có thể đã nhận và đồng bộ sai lầm tương tự.
-- **Xử lý lỗi kết nối:** nếu client không biết PATCH đã commit hay chưa, hãy đối soát bằng request ID/phiên bản, áp dụng idempotency khi cần, rồi mới thử lại.
+- **Allow updates only to authorized fields:** sending `{"isAdmin": null}` or omitting it must not bypass authorization checks. Enforce field allowlists and authorization in application services.
+- **Avoid dumping sensitive payloads carelessly:** tokens, passwords, and personal data can appear in JSON; audit logs should capture action type, actor, timestamp, request ID, and redacted/protected diffs per policy.
+- **Record true intent:** audit trails should distinguish "unchanged," "cleared," and "set to empty" when traceability is required. Storing only final values can hide what actually happened.
+- **Concurrency:** on partial PATCH updates, use versioning or appropriate locking so concurrent updates do not overwrite each other. An omitted key must never alter its column.
+- **Backup/recovery:** if bad defaults overwrite rows or `""` is bulk-converted to `NULL`, recovery may require backups/PITR and audit logs. Replicas will replicate the same mistake.
+- **Connection errors:** if the client does not know whether a PATCH committed, reconcile by request ID/version and apply idempotency before retrying.
 
-**Ghi nhớ về audit:** “payload không có key” và “yêu cầu đặt key thành null” là hai hành động khác nhau. Nếu hệ thống bắt buộc điều tra ai đã xóa trường, log phải giữ được sự phân biệt này ngay khi nhận command, trước khi nó bị rút gọn vào một cột SQL nullable.
+**Audit takeaway:** "payload omits key" and "request sets key to null" are two distinct actions. If the system must audit who cleared a field, logs must capture that distinction when receiving the command, before it collapses into a nullable SQL column.
 
-## 12. Bài tập tình huống: cập nhật hồ sơ và thay đổi default
+## 12. Case Study: Profile Update and Default Policy Change
 
-Ứng dụng Java có dữ liệu hiện tại:
+A Java application currently holds:
 
 ~~~json
-{"bio": "Thích đọc sách", "locale": "en-US", "marketingOptIn": false}
+{"bio": "Likes reading", "locale": "en-US", "marketingOptIn": false}
 ~~~
 
-Tổ chức yêu cầu:
+Organizational requirements:
 
-1. Endpoint PATCH phải cho phép giữ nguyên, xóa và đặt `bio` thành chuỗi rỗng.
-2. Người dùng có thể chọn `marketingOptIn = false` và hệ thống không được hiểu là “chưa chọn”.
-3. Từ tháng tới, giá trị mặc định của `locale` khi tạo hồ sơ mới sẽ chuyển từ `vi-VN` sang `en-US`.
-4. Cần thống kê số người **chủ động chọn** ngôn ngữ, tách khỏi số người được gán mặc định.
+1. The PATCH endpoint must support keeping, clearing, and setting `bio` to an empty string.
+2. Users can choose `marketingOptIn = false`, and the system must not mistake it for "not chosen."
+3. Next month, the default `locale` for newly created profiles changes from `vi-VN` to `en-US`.
+4. Analytics must count users who **actively selected** a language separately from those assigned a default.
 
-**Câu hỏi:**
+**Questions:**
 
-- Với các PATCH `{}`, `{"bio": null}`, `{"bio": ""}` và `{"bio": "A"}`, trạng thái `bio` cuối cùng nên là gì?
-- Nếu JSON `{"marketingOptIn": false}` được gán vào primitive `boolean`, thông tin nào có thể mất khi đem so với `{}`?
-- Có thể dùng duy nhất cột `locale` để biết liệu người dùng chủ động chọn `en-US` hay ứng dụng chọn default không?
-- Sau khi chính sách default đổi, có nên tự động cập nhật tất cả hồ sơ đang lưu `vi-VN` thành `en-US` không?
-- Chọn ít nhất sáu ca kiểm thử bảo đảm xử lý đúng yêu cầu và cập nhật đồng thời.
+- For PATCH payloads `{}`, `{"bio": null}`, `{"bio": ""}`, and `{"bio": "A"}`, what should the resulting `bio` be?
+- If `{"marketingOptIn": false}` binds to a primitive `boolean`, what information is lost compared to `{}`?
+- Can a single `locale` column tell whether the user actively selected `en-US` vs. received the default?
+- When the default policy changes, should existing profiles storing `vi-VN` automatically update to `en-US`?
+- Pick at least six test cases verifying the requirements and concurrent updates.
 
-**Hướng giải:**
+**Solution guide:**
 
-| PATCH `bio` | Kết quả từ `"Thích đọc sách"` | SQL tương ứng |
+| PATCH `bio` | Result from `"Likes reading"` | Corresponding SQL |
 | --- | --- | --- |
-| `{}` | Giữ `"Thích đọc sách"` | Không ghi cột `bio` |
+| `{}` | Keep `"Likes reading"` | Do not write `bio` column |
 | `{"bio": null}` | SQL `NULL` | `SET bio = NULL` |
 | `{"bio": ""}` | `""` | `SET bio = ''` |
 | `{"bio": "A"}` | `"A"` | `SET bio = 'A'` |
 
-Đối với `marketingOptIn`, cần biểu diễn presence để không gộp vắng mặt với `false`. Đối với `locale`, muốn biết nguồn lựa chọn phải lưu `locale_origin` hoặc sự kiện tương đương. Không tự động sửa giá trị cũ nếu ngữ nghĩa đã chốt của hồ sơ là “giữ lựa chọn hiện tại”; chính sách default mới có thể chỉ áp dụng khi tạo hồ sơ sau thời điểm thay đổi. Các bài test cần gồm **thiếu/null/rỗng/giá trị hợp lệ/kiểu không hợp lệ**, cập nhật cạnh tranh bằng version, xử lý khi mất kết nối lúc commit và kiểm tra truy vấn thống kê.
+For `marketingOptIn`, use a presence-preserving representation so omitted is not merged with `false`. For `locale`, tracking provenance requires `locale_origin` or equivalent events. Do not overwrite existing values if persisted profiles mean "retain current selection"; apply the new default policy only to profiles created after the cutover. Tests must cover **missing/null/empty/valid/invalid-type**, concurrent updates with `version`, connection loss during commit, and reporting query verification.
 
-## 13. Checklist khi thiết kế trường dữ liệu
+## 13. Field Design Checklist
 
-- [ ] Đã định nghĩa **thiếu**, **null**, **rỗng**, **mặc định** và giá trị thông thường cho trường này.
-- [ ] Có hợp đồng rõ ràng cho POST, PUT và PATCH; quy định trường bị bỏ qua có được giữ nguyên không.
-- [ ] Input parser/DTO còn giữ presence khi nghiệp vụ cần phân biệt missing với null.
-- [ ] Validation kiểm tra kiểu và nghĩa nghiệp vụ; không gộp `0` hoặc `false` với thiếu.
-- [ ] Java và SQL có quy tắc null/default nhất quán, được xác minh với ORM/driver và DBMS đang dùng.
-- [ ] Giao dịch và cơ chế đồng thời bảo vệ việc cập nhật một phần; không vô ý ghi đè trường khác.
-- [ ] Có quy ước lưu nguồn default khi cần biết user-selected hay system-assigned.
-- [ ] Truy vấn, `COUNT`, `COALESCE`, index và báo cáo giữ đúng ngữ nghĩa các trạng thái.
-- [ ] Migration/backfill không tự suy đoán dữ liệu lịch sử và có kiểm thử rollback/restore.
-- [ ] Audit, phân quyền, retry và backup bảo vệ dữ liệu khỏi thay đổi sai hoặc mất thông tin.
+- [ ] Defined **missing**, **null**, **empty**, **default**, and normal values for the field.
+- [ ] Clear contracts for POST, PUT, and PATCH; explicit rules on whether omitted fields stay untouched.
+- [ ] Input parser/DTO preserves presence whenever business rules separate missing from null.
+- [ ] Validation verifies types and domain meaning; never conflates `0` or `false` with missing.
+- [ ] Java and SQL null/default rules align and are verified against the active ORM/driver and DBMS.
+- [ ] Transactions and concurrency controls protect partial updates; never overwrite unrelated fields accidentally.
+- [ ] Default provenance is persisted whenever distinguishing user-selected from system-assigned matters.
+- [ ] Queries, `COUNT`, `COALESCE`, indexes, and reports preserve state semantics.
+- [ ] Migrations/backfills never fabricate historical intent and include rollback/restore testing.
+- [ ] Auditing, authorization, retries, and backups protect data against wrong edits or information loss.
 
-**Ghi nhớ:** **Thiếu trường** mô tả dữ liệu chưa được cung cấp trong cấu trúc; **`null`** thể hiện một giá trị chưa xác định/không có theo hợp đồng; **`""`** là một chuỗi hợp lệ về kiểu nhưng có độ dài bằng 0; **mặc định** là quy tắc chọn giá trị khi điều kiện đã định thỏa mãn. Với persistence trong Java, điều quan trọng là giữ được phân biệt đó tới khi nghiệp vụ quyết định **giữ nguyên, xóa, đặt giá trị hay áp dụng mặc định**, rồi ghi một cách nhất quán và có thể kiểm chứng.
+**Remember:** **Missing field** means data was not supplied in the structure; **`null`** denotes an undefined/absent value per contract; **`""`** is a type-valid zero-length string; a **default** is a rule choosing a value when defined conditions hold. For persistence in Java, the key is preserving those distinctions until business logic decides to **keep, clear, set, or apply a default**, and then persisting consistently and verifiably.

@@ -1,96 +1,96 @@
-# Phép biến đổi không trạng thái trên luồng
+# Stateless Transformations on Streams
 
-> **Chương:** Luồng sự kiện  
+> **Chapter:** Event Streams  
 > **Module:** DATA_PROCESSING  
-> **Mục tiêu:** Hiểu và xây dựng các phép biến đổi xử lý riêng từng sự kiện như map, filter, flatMap, chuẩn hóa và định tuyến; phân biệt tính không trạng thái với tính thuần khiết, tính xác định và bảo đảm truyền nhận; vận dụng Java Collections/Stream API để mô phỏng một pipeline hữu hạn, rồi suy rộng đúng sang batch, streaming và hệ phân tán.
+> **Objective:** Understand and build per-event transformations such as map, filter, flatMap, normalization, and routing; distinguish statelessness from purity, determinism, and delivery guarantees; apply Java Collections/Stream API to simulate a finite pipeline, then generalize properly to batch, streaming, and distributed systems.
 
-Một luồng thanh toán có thể liên tục nhận các sự kiện mới. Mỗi khi một sự kiện đến, pipeline cần đọc thông tin, chuẩn hóa kiểu dữ liệu, kiểm tra hợp lệ, lọc những trạng thái chưa cần xử lý, tính một thuộc tính mới và định tuyến đến nhánh phù hợp.
+A payment stream continuously receives incoming events. Whenever an event arrives, the pipeline must read its fields, normalize types, validate constraints, filter out statuses not yet due for processing, derive new attributes, and route it to the proper branch.
 
-Nhiều thao tác trên có thể được thực hiện **độc lập đối với từng sự kiện**, không cần nhớ sự kiện trước hay lưu kết quả của sự kiện sau. Đó là các **phép biến đổi không trạng thái** (*stateless transformations*).
+Many of those operations can execute **independently per event**, without remembering previous events or saving state for future events. These are **stateless transformations**.
 
-Tuy nhiên, “không trạng thái” **không** có nghĩa hệ thống không cần offset, checkpoint, bộ đệm, retry hoặc bảo đảm ghi dữ liệu. Nó chỉ mô tả nhu cầu **trạng thái logic của phép biến đổi**: để tính kết quả cho sự kiện hiện tại, toán tử không cần lịch sử các sự kiện khác.
+However, "stateless" does **not** mean the system requires no offsets, checkpoints, buffers, retries, or write guarantees. It describes only the **logical state requirement of the transformation itself**: to compute output for the current event, the operator needs no history of other events.
 
-## 1. Định nghĩa và ranh giới của một toán tử không trạng thái
+## 1. Definition and Boundaries of a Stateless Operator
 
-Một phép ánh xạ không trạng thái thường có dạng:
+A stateless mapping typically has the form:
 
 \[
 f : E \longrightarrow R
 \]
 
-với **E** là bản ghi đầu vào và **R** là bản ghi kết quả. Kết quả cho E tại một phiên bản cấu hình xác định không phụ thuộc vào việc trước đó đã xử lý những sự kiện nào.
+where **E** is an input record and **R** is the result record. The output for E under a fixed configuration version does not depend on which events were processed earlier.
 
-Các phép phổ biến:
+Common operations:
 
-- **map:** Một sự kiện đầu vào tạo một kết quả đầu ra; ví dụ chuẩn hóa amount thành BigDecimal.
-- **filter:** Với mỗi sự kiện, quyết định giữ hay bỏ dựa trên chính thuộc tính của nó.
-- **flatMap:** Một sự kiện có thể tạo 0, 1 hoặc nhiều bản ghi; ví dụ tách một sự kiện chứa danh sách mặt hàng thành các dòng con.
-- **project/select:** Chọn, đổi tên hoặc tái cấu trúc các trường của một sự kiện.
-- **derive/mapValues:** Tính một trường mới như tier theo amount hoặc amountMinorUnits từ amount.
-- **route/branch:** Chọn một hoặc nhiều nhánh dựa trên thuộc tính hiện tại, chẳng hạn HIGH, STANDARD, INVALID.
-- **assign key / timestamp:** Suy ra khóa định tuyến hoặc event time từ nội dung bản ghi hiện tại.
+- **map:** One input event produces one output record; e.g., normalizing amount into BigDecimal.
+- **filter:** For each event, decide whether to keep or drop based strictly on its own properties.
+- **flatMap:** One event produces 0, 1, or many records; e.g., splitting an event containing an item list into child line records.
+- **project/select:** Select, rename, or restructure fields of an event.
+- **derive/mapValues:** Compute a new field such as tier from amount or amountMinorUnits from amount.
+- **route/branch:** Pick one or more output branches from current attributes, e.g., HIGH, STANDARD, INVALID.
+- **assign key / timestamp:** Derive a routing key or event time from the current record's content.
 
-Nếu biến đổi cố định chỉ dựa vào input và cấu hình đã chốt, ta có thể biểu diễn:
+If the transformation depends solely on input and pinned config, we can write:
 
 \[
 r_i=f(e_i,c_v)
 \]
 
-trong đó **c_v** là cấu hình phiên bản v. Không có phép cập nhật trạng thái kiểu:
+where **c_v** is configuration version v. There is no state-transition update of the form:
 
 \[
 (s_{i+1},r_i)=g(s_i,e_i)
 \]
 
-như một toán tử đếm, dedup, join hai luồng hoặc tổng hợp cửa sổ.
+as in counting, deduplication, two-stream joins, or windowed aggregations.
 
-**Tính không trạng thái là một thuộc tính về phụ thuộc dữ liệu, không phải việc trong code không có biến cục bộ.** Một hàm parse vẫn có biến tạm, đối tượng BigDecimal mới hoặc kết quả Optional, nhưng không giữ lịch sử cần cho lần gọi tiếp theo.
+**Statelessness is a property of data dependency, not the absence of local variables in code.** A parse helper still allocates temporary variables, new BigDecimal instances, or Optional wrappers, yet keeps no cross-invocation history.
 
-### Cần phân biệt ba khái niệm
+### Three Concepts to Distinguish
 
-| Khái niệm | Câu hỏi | Có được suy ra từ “không trạng thái”? |
+| Concept | Question | Implied by "stateless"? |
 | --- | --- | --- |
-| Stateless | Xử lý sự kiện hiện tại có cần lịch sử của sự kiện khác không? | Chính là định nghĩa |
-| Pure | Hàm có tránh thay đổi bên ngoài, phụ thuộc ẩn và side effect không? | Không bắt buộc; nên ưu tiên |
-| Deterministic | Cùng input và cùng ngữ cảnh phiên bản có luôn ra kết quả tương đương không? | Không bắt buộc; nên có để replay |
+| Stateless | Does processing the current event need history of other events? | That is the definition |
+| Pure | Does the function avoid external mutations, hidden dependencies, and side effects? | Not strictly required; strongly preferred |
+| Deterministic | Do identical inputs and versioned context always yield equivalent outputs? | Not strictly required; essential for replay |
 
-Ví dụ gọi một API bên ngoài cho mỗi event có thể **không lưu state bên trong toán tử**, nhưng kết quả phụ thuộc trạng thái hiện tại của API và thời điểm gọi. Đó không phải một phép biến đổi thuần khiết, xác định và có thể tái lập chỉ từ event.
+For example, calling an external API per event might **store no state inside the operator**, yet its result depends on the API's current state and call time. That is neither pure, deterministic, nor reproducibly replayable from the event alone.
 
-Một phép không trạng thái gọi Instant.now() để gắn thời gian xử lý cũng có thể ra kết quả khác khi retry. Phải xác định liệu thời gian ấy là metadata vận hành hay một giá trị nghiệp vụ cần tái lập.
+A stateless operator calling Instant.now() to attach processing time can also emit different outputs on retry. Decide whether that timestamp is operational metadata or a business value requiring reproducibility.
 
-## 2. Đâu là stateless và đâu là stateful?
+## 2. Which Operations Are Stateless vs. Stateful?
 
-| Thao tác | Thường là | Tại sao |
+| Operation | Usually Is | Why |
 | --- | --- | --- |
-| Trim trường ID theo hợp đồng | Stateless | Chỉ nhìn trường hiện tại |
-| Parse số tiền, kiểm tra schema | Stateless | Không cần sự kiện trước |
-| Chỉ giữ event có status PAID | Stateless | Predicate trên từng event |
-| Tính tier HIGH nếu amount lớn hơn ngưỡng | Stateless | Điều kiện trên amount và config |
-| Chuyển event chứa lines thành nhiều line events | Stateless nếu mọi line nằm trong event hiện tại | Không phải đọc dữ liệu của event khác |
-| Gắn productId làm partition key | Stateless | Key lấy từ event hiện tại |
-| Tính windowStart từ eventTime | Stateless | Chỉ tính khóa thời gian |
-| Đếm số event trong một window | Stateful | Phải cộng dồn nhiều sự kiện |
-| Sum(amount) theo productId | Stateful | Phải giữ hoặc gộp partial aggregate |
-| Distinct/dedup theo eventId xuyên luồng | Stateful | Phải biết ID nào đã xuất hiện |
-| Giữ sự kiện mới nhất theo orderId | Stateful | Phải so phiên bản với trạng thái trước |
-| Temporal JOIN với bản tham chiếu động | Thường stateful hoặc phụ thuộc external state | Cần lịch sử/đối ứng và semantics thời gian |
-| Sort toàn bộ luồng theo eventTime | Stateful và không khả thi vô hạn nếu không có ranh giới | Cần buffer và điều kiện chốt |
-| Tính running average | Stateful | Cần count và sum từ sự kiện trước |
+| Trim ID fields per contract | Stateless | Inspects only the current field |
+| Parse amounts, validate schema | Stateless | Needs no prior events |
+| Keep only PAID events | Stateless | Per-event predicate |
+| Assign HIGH tier if amount exceeds threshold | Stateless | Condition on amount and config |
+| Expand event containing lines into line events | Stateless if all lines reside in the current event | Reads no data from other events |
+| Attach productId as partition key | Stateless | Key comes from current event |
+| Compute windowStart from eventTime | Stateless | Computes time bucket key only |
+| Count events in a window | Stateful | Must accumulate across events |
+| Sum(amount) per productId | Stateful | Must retain or merge partial aggregates |
+| Distinct/dedup by eventId across stream | Stateful | Must remember seen IDs |
+| Keep latest event per orderId | Stateful | Must compare versions against prior state |
+| Temporal JOIN with dynamic reference | Usually stateful or externally state-dependent | Needs history/counterpart and time semantics |
+| Sort entire stream by eventTime | Stateful and infeasible unboundedly without boundaries | Needs buffers and closure criteria |
+| Compute running average | Stateful | Needs count and sum from prior events |
 
-**Đừng đánh đồng cú pháp với tính chất.** Tên hàm map thường ám chỉ ánh xạ từng phần tử, nhưng nếu callback tự ghi vào Map chung rồi dùng dữ liệu đã ghi để quyết định event tiếp theo, logic đã phụ thuộc vào trạng thái dù được đặt bên trong một thao tác map.
+**Do not equate syntax with semantics.** A function named map implies per-element mapping, yet if its callback writes into a shared Map and consults earlier entries for the next event, the logic depends on state despite living inside a map call.
 
-Ngược lại, phép chọn **key** cho một window có thể stateless; nhưng phép tổng hợp theo key/window vẫn stateful. Hai toán tử có thể nằm cạnh nhau trong một pipeline.
+Conversely, extracting a window **key** can be stateless, while aggregating by key/window remains stateful. Both operators often sit side-by-side in a pipeline.
 
-## 3. Bộ dữ liệu mẫu cho một luồng thanh toán
+## 3. Sample Dataset for a Payment Stream
 
-Giả sử các sự kiện đến từ một nguồn duy nhất, có eventId được giữ nguyên qua retry. Pipeline chỉ quan tâm những thanh toán **PAID**, đơn vị **USD**. Tier được tính theo amount:
+Suppose events come from a single source whose eventId remains stable across retries. The pipeline cares only about **PAID** payments in **USD**. Tiers are assigned by amount:
 
-- HIGH nếu amount lớn hơn hoặc bằng **100.00 USD**.
-- STANDARD nếu 0 < amount < 100.00 USD.
+- HIGH if amount is greater than or equal to **100.00 USD**.
+- STANDARD if 0 < amount < 100.00 USD.
 
-Bản ghi có amount không thể parse hoặc không dương là **INVALID_INPUT**. Trạng thái PENDING hợp lệ nhưng chưa thuộc metric thanh toán là **FILTER_STATUS**. Đơn vị EUR hợp lệ nhưng không thuộc nhánh USD là **FILTER_CURRENCY**. Đây là quy tắc định tuyến minh họa, không có ý nói mọi dữ liệu EUR đều lỗi.
+Records with unparseable or non-positive amounts are **INVALID_INPUT**. PENDING status is valid yet outside payment metrics (**FILTER_STATUS**). EUR currency is valid yet outside the USD branch (**FILTER_CURRENCY**). These are illustrative routing rules, not a claim that EUR data is defective.
 
-| Thứ tự nhận | eventId | orderId | status | amountText | currency | Kết quả |
+| Receipt Order | eventId | orderId | status | amountText | currency | Result |
 | ---: | --- | --- | --- | --- | --- | --- |
 | 1 | E01 | O01 | PAID | 120.00 | USD | HIGH |
 | 2 | E02 | O02 | PAID | 40.00 | USD | STANDARD |
@@ -99,53 +99,53 @@ Bản ghi có amount không thể parse hoặc không dương là **INVALID_INPU
 | 5 | E05 | O05 | PAID | abc | USD | INVALID_INPUT |
 | 6 | E06 | O06 | PAID | 200.00 | USD | HIGH |
 | 7 | E07 | O07 | PAID | 75.50 | USD | STANDARD |
-| 8 | E02 | O02 | PAID | 40.00 | USD | STANDARD — **bản phát lại** |
+| 8 | E02 | O02 | PAID | 40.00 | USD | STANDARD — **replayed copy** |
 | 9 | E08 | O08 | PAID | 0.00 | USD | INVALID_INPUT |
 | 10 | E09 | O09 | PAID | 110.00 | USD | HIGH |
 | 11 | E10 | O10 | PAID | 10.25 | USD | STANDARD |
 
-Mỗi bản ghi còn có eventTime theo UTC, được minh họa trong mã Java bên dưới.
+Each record also carries a UTC eventTime, shown in the Java code below.
 
-**Lưu ý:** Vì pipeline này chỉ dùng phép biến đổi không trạng thái, hai bản E02 giống nhau vẫn tạo **hai output STANDARD**. Điều đó không nhất thiết là lỗi của map/filter/route. **Loại bản gửi lại cần toán tử dedup riêng** hoặc ràng buộc idempotency ở sink.
+**Note:** Because this pipeline uses only stateless transformations, two identical E02 deliveries produce **two STANDARD outputs**. That is not a bug in map/filter/route. **Eliminating redeliveries requires a dedicated dedup operator** or sink-side idempotency constraints.
 
-Kết quả nếu **đếm số lần nhận/delivery**:
+Results when **counting deliveries**:
 
-| Nhánh kết quả | Số bản tin | Tổng amount của ACCEPT (USD) |
+| Outcome Branch | Message Count | ACCEPTED Amount Sum (USD) |
 | --- | ---: | ---: |
 | HIGH | 3 | 430.00 |
 | STANDARD | 4 | 165.75 |
-| FILTER_STATUS | 1 | Không cộng |
-| FILTER_CURRENCY | 1 | Không cộng |
-| INVALID_INPUT | 2 | Không cộng |
-| **Tổng** | **11** | **595.75** |
+| FILTER_STATUS | 1 | Not summed |
+| FILTER_CURRENCY | 1 | Not summed |
+| INVALID_INPUT | 2 | Not summed |
+| **Total** | **11** | **595.75** |
 
-Nếu **sau đó** một tầng dedup chính xác loại bản replay E02, thì còn **6 thanh toán logic** được chấp nhận, với tổng **555.75 USD**, tức 595.75 − 40.00. Kết quả này **không** do riêng pipeline không trạng thái tạo ra.
+If a subsequent exact dedup layer removes the replayed E02, **6 logical payments** remain accepted, totaling **555.75 USD**, i.e., 595.75 − 40.00. That result is **not** produced by the stateless pipeline alone.
 
-## 4. Thiết kế pipeline mà không làm rơi dữ liệu âm thầm
+## 4. Designing a Pipeline Without Silently Dropping Data
 
-Một thiết kế dễ đối soát phân loại **mỗi bản tin đã nhận** vào đúng một kết quả chính:
+A reconcilable design classifies **every received message** into exactly one primary outcome:
 
 ~~~mermaid
 flowchart TD
     A["Raw event"] --> B["Parse + validate + normalize"]
-    B -->|"Sai dữ liệu"| X["INVALID_INPUT"]
-    B -->|"Hợp lệ"| C{"status = PAID?"}
-    C -->|"Không"| D["FILTER_STATUS"]
-    C -->|"Có"| E{"currency = USD?"}
-    E -->|"Không"| F["FILTER_CURRENCY"]
-    E -->|"Có"| G{"amount >= 100.00?"}
-    G -->|"Có"| H["ACCEPT HIGH"]
-    G -->|"Không"| I["ACCEPT STANDARD"]
+    B -->|"Invalid data"| X["INVALID_INPUT"]
+    B -->|"Valid"| C{"status = PAID?"}
+    C -->|"No"| D["FILTER_STATUS"]
+    C -->|"Yes"| E{"currency = USD?"}
+    E -->|"No"| F["FILTER_CURRENCY"]
+    E -->|"Yes"| G{"amount >= 100.00?"}
+    G -->|"Yes"| H["ACCEPT HIGH"]
+    G -->|"No"| I["ACCEPT STANDARD"]
     H --> J["Downstream keyed/stateful processing"]
     I --> J
 ~~~
 
-Có hai quyết định quan trọng:
+Two key design decisions:
 
-1. **Validation đứng trước business filtering:** Một bản có amount = abc sẽ được phân loại INVALID_INPUT thay vì bị bỏ như một bản đã lọc, kể cả status là PENDING. Đây là **thứ tự ưu tiên được chọn cho ví dụ**, không phải mặc định của mọi hệ.
-2. **Kết quả là một đối tượng quyết định, không phải side effect trong callback:** Từng event tạo Accepted hoặc Dropped có reason. Một downstream collector hoặc sink sẽ đưa nó tới nhánh thích hợp.
+1. **Validation precedes business filtering:** A message with amount = abc is classified INVALID_INPUT rather than dropped as filtered, even if status is PENDING. This is **the priority order chosen for this example**, not a universal default.
+2. **Output is a decision value, not a side effect inside a callback:** Each event produces Accepted or Dropped with a reason. A downstream collector or sink routes it to the right destination.
 
-Bất biến cho fixture:
+Fixture invariant:
 
 \[
 N_{\mathrm{raw}}=
@@ -158,13 +158,13 @@ N_{\mathrm{invalid}}
 11=3+4+1+1+2.
 \]
 
-Một bản tin chỉ được đếm một lần ở **reason chính**, kể cả nó có nhiều vấn đề. Có thể ghi nhận thêm các findings phụ nhưng không được cộng chúng vào mẫu số phân loại chính rồi gọi là số bản tin.
+A message is counted once under its **primary reason**, even if it has multiple issues. Secondary findings may be logged, yet must not inflate the primary classification denominator.
 
-### Ghi nhớ sự khác biệt của filter và loại bỏ không dấu vết
+### Remember the Difference Between Filtering and Untracked Discarding
 
-Một Java Stream gọi filter(predicate) rồi bỏ các phần tử không qua được. Nếu cần đối soát production, thường nên **phân loại trước**, lưu lý do và chỉ sau đó lọc các đối tượng Accepted cho nhánh nghiệp vụ.
+A Java Stream calls filter(predicate) and drops non-matching items. For production reconciliation, **classify first**, record the reason, and only then filter Accepted objects for the business path.
 
-Một flow như:
+A flow like:
 
 ~~~text
 raw -> parse -> Decision(accepted / dropped with reason)
@@ -172,66 +172,66 @@ raw -> parse -> Decision(accepted / dropped with reason)
     -> accepted events -> next operator
 ~~~
 
-giúp đo tỷ lệ lọc, phát hiện drift schema và tránh nhầm một lỗi parse với một quyết định kinh doanh hợp lệ.
+helps measure filter rates, detect schema drift, and avoid mistaking parse errors for valid business exclusions.
 
-## 5. Thuộc tính quan trọng: Có thể lặp lại từ cùng dữ liệu
+## 5. Key Property: Reproducibility from Identical Data
 
-Đối với một biến đổi không trạng thái tốt, giá trị output phải là hàm của:
+For a well-designed stateless transformation, output must be a function of:
 
 \[
 \mathrm{output}=f(\mathrm{event},\mathrm{ruleVersion},\mathrm{schemaVersion}).
 \]
 
-Những hành vi nên tránh bên trong hàm:
+Behaviors to avoid inside the function:
 
-- Gọi random không có seed ổn định để quyết định tier hoặc route.
-- Lấy đồng hồ hệ thống để quyết định event thuộc ngày nào nếu nghiệp vụ cần eventTime.
-- Đọc một biến cấu hình mutable được cập nhật giữa lúc xử lý mà không ghi phiên bản.
-- Dùng Set/Map toàn cục để “nhớ sự kiện đã thấy” trong callback vốn được quảng bá stateless.
-- Gọi một external service mutable rồi mặc định replay trả cùng kết quả.
-- Sửa trực tiếp bản ghi input hoặc chia sẻ mutable accumulator giữa các worker.
-- Ghi database, gửi email hoặc xác nhận offset trực tiếp từ hàm map mà không có giao thức idempotency.
+- Calling unseeded random generators to choose tiers or routes.
+- Reading the system clock to decide which business day an event belongs to when eventTime is required.
+- Reading mutable config variables updated mid-flight without versioning.
+- Using global Sets/Maps to "remember seen events" inside callbacks advertised as stateless.
+- Calling mutable external services and assuming replays return identical results.
+- Mutating input records in place or sharing mutable accumulators across workers.
+- Writing databases, sending emails, or acknowledging offsets directly inside map without an idempotency protocol.
 
-**Tính xác định giúp replay an toàn hơn nhưng không đủ cho exactly-once effect.** Cùng sự kiện E02 được gửi lại hai lần vẫn tạo hai kết quả giống nhau; nếu downstream append cả hai thì tổng có thể tăng hai lần. Cần tách tính toán thuần khỏi chuyện đảm bảo delivery và ghi đích.
+**Determinism makes replays safer, yet is insufficient for an exactly-once effect.** The same E02 delivered twice produces two identical outputs; if downstream unconditionally appends both, totals double. Separate pure computation from delivery and sink-write guarantees.
 
-## 6. Chuẩn hóa từng event: Chính xác nhưng không làm mất danh tính
+## 6. Per-Event Normalization: Precise Without Losing Identity
 
-Các thao tác stateless có thể bao gồm:
+Stateless steps can include:
 
-| Trường | Quy tắc ví dụ | Rủi ro nếu tự đoán |
+| Field | Example Rule | Risk of Guessing |
 | --- | --- | --- |
-| eventId | Trim khoảng trắng rìa theo hợp đồng | Lowercase có thể gộp hai ID khác nhau |
-| orderId | Giữ case; kiểm tra không trống | Chuẩn hóa sai làm join nhầm thực thể |
-| status | Uppercase bằng Locale.ROOT nếu nguồn tuyên bố không phân biệt case | “PAID” và “paid” có thể mang nghĩa khác nếu contract phân biệt |
-| currency | Uppercase ISO code trong nguồn đã xác minh | Không được cộng USD và EUR |
-| amount | Parse BigDecimal, bắt buộc 2 chữ số thập phân ở đầu ra | double gây sai biểu diễn tiền |
-| eventTime | Parse ISO 8601 thành Instant | Timezone mơ hồ dẫn tới window sai |
-| tier | Tính bằng so sánh BigDecimal với 100.00 | Dùng float hoặc làm tròn trước có thể sai ngưỡng |
+| eventId | Trim outer whitespace per contract | Lowercasing may merge two distinct IDs |
+| orderId | Preserve case; check non-blank | Wrong normalization misjoins entities |
+| status | Uppercase with Locale.ROOT if source declares case-insensitivity | "PAID" and "paid" may differ if contract is case-sensitive |
+| currency | Uppercase ISO code in verified sources | Never sum USD and EUR |
+| amount | Parse BigDecimal, require 2 decimal places at output | double introduces monetary representation errors |
+| eventTime | Parse ISO 8601 into Instant | Ambiguous timezones corrupt windows |
+| tier | Compare BigDecimal against 100.00 | Using float or early rounding flips boundary thresholds |
 
-**Validation stateless** có thể dùng schema, định dạng hoặc biểu thức chính quy đã công bố. Nhưng kiểm tra “eventId chưa xuất hiện” là một yêu cầu **stateful**, không giải quyết được chỉ với kiểm tra format.
+**Stateless validation** checks schemas, formats, and published regexes. Checking "eventId unseen so far" is **stateful** and cannot be solved by format validation alone.
 
-### Biến đổi trường tiền
+### Transforming Monetary Fields
 
-Với amountText = 75.50 và currency = USD:
+Given amountText = 75.50 and currency = USD:
 
-- BigDecimal biểu diễn chính xác giá trị thập phân.
-- Nếu contract bắt buộc cent, có thể dùng setScale(2, UNNECESSARY) để từ chối số có phần lẻ không thể biểu diễn trong 2 chữ số; 75.5 có thể chuẩn hóa thành 75.50.
-- Một giá trị 75.505 không được tự động cắt thành 75.50 nếu hợp đồng không cho làm tròn ở bước parse.
-- Không dùng tỷ giá trực tuyến ở hiện tại để “tự động” chuyển EUR sang USD nếu báo cáo yêu cầu tỷ giá tại eventTime.
+- BigDecimal represents decimal values accurately.
+- If the contract requires exact cents, use setScale(2, UNNECESSARY) to reject numbers with sub-cent digits; 75.5 normalizes to 75.50.
+- A value like 75.505 must not silently truncate to 75.50 unless the contract allows rounding during parsing.
+- Never fetch live spot exchange rates to "automatically" convert EUR to USD when reports require rates as of eventTime.
 
-Một phép chuẩn hóa có thể stateless ngay cả khi tạo object mới cho mỗi event. Điều quan trọng là kết quả không cần đọc/cập nhật trạng thái của các event khác.
+Normalization remains stateless even when allocating a new object per event. What matters is that results neither read nor update state from other events.
 
-## 7. Java 17: Biểu diễn quyết định bằng dữ liệu bất biến
+## 7. Java 17: Representing Decisions as Immutable Data
 
-Để tránh nhầm giữa “đã quyết định” và “đã gửi ra sink”, ta dùng:
+To avoid conflating "decided" with "written to sink," define:
 
-- **RawEvent:** thông điệp nguồn.
-- **Payment:** bản ghi thanh toán canonical sau parse/validate.
-- **Decision:** kiểu kết quả được phân loại thành Accepted hoặc Dropped.
-- **Tier:** nhánh HIGH hoặc STANDARD cho bản được chấp nhận.
-- **DropReason:** lý do chính với bộ nhãn hữu hạn.
+- **RawEvent:** source message.
+- **Payment:** canonical payment record after parse/validate.
+- **Decision:** classified result, either Accepted or Dropped.
+- **Tier:** HIGH or STANDARD branch for accepted records.
+- **DropReason:** primary reason from a finite enum.
 
-Hàm decide(RawEvent) **không giữ state xuyên lần gọi**, không sửa input và không ghi sink. Java Stream API được dùng trên một **List hữu hạn** để mô phỏng kết quả của phép biến đổi theo từng sự kiện. Phần sau sẽ phân biệt rõ Stream API với engine xử lý luồng vô hạn.
+The decide(RawEvent) function **holds no cross-call state**, mutates no input, and writes no sink. Java's Stream API runs over a **finite List** to simulate per-event transformation results. Later sections contrast the Stream API with unbounded streaming engines.
 
 ~~~java
 import java.math.BigDecimal;
@@ -290,7 +290,7 @@ public class StatelessEventTransformDemo {
     static Decision decide(RawEvent raw) {
         Objects.requireNonNull(raw, "raw");
 
-        // ID dùng để truy vết cả khi validate thất bại.
+        // ID for tracing even when validation fails.
         String traceId =
             raw.eventId() == null ? "<missing>" : raw.eventId();
 
@@ -339,7 +339,7 @@ public class StatelessEventTransformDemo {
         } catch (IllegalArgumentException |
                  ArithmeticException |
                  DateTimeException ex) {
-            // Trong production: log/quarantine reason có cấu trúc.
+            // In production: structured log/quarantine reason.
             return new Dropped(
                 traceId, DropReason.INVALID_INPUT
             );
@@ -371,7 +371,7 @@ public class StatelessEventTransformDemo {
             e("E10","O10","PAID","10.25","USD","09:10")
         );
 
-        // Mỗi input tạo một Decision không phụ thuộc lịch sử.
+        // Each input yields a Decision independent of history.
         List<Decision> decisions = raw.stream()
             .map(StatelessEventTransformDemo::decide)
             .toList();
@@ -444,7 +444,7 @@ public class StatelessEventTransformDemo {
 }
 ~~~
 
-Kết quả trọng tâm dự kiến:
+Expected key output:
 
 ~~~text
 raw=11
@@ -455,24 +455,24 @@ dropCounts={FILTER_STATUS=1, FILTER_CURRENCY=1, INVALID_INPUT=2}
 acceptedSum=595.75
 ~~~
 
-**Diễn giải:**
+**Explanation:**
 
-- E01, E06 và E09 thuộc nhánh HIGH; tổng 430.00.
-- E02 hai lần, E07 và E10 thuộc nhánh STANDARD; tổng 165.75.
-- E03 bị lọc do PENDING; E04 bị lọc vì EUR nằm ngoài nhánh USD.
-- E05 không parse được amount; E08 có amount 0.00; cả hai thuộc INVALID_INPUT.
-- Số bản tin được phân loại là 11; số **event logic duy nhất** không được quyết định bởi phép map này.
+- E01, E06, and E09 belong to HIGH; sum 430.00.
+- E02 twice, E07, and E10 belong to STANDARD; sum 165.75.
+- E03 filtered due to PENDING; E04 filtered because EUR is outside USD branch.
+- E05 failed amount parsing; E08 has amount 0.00; both classified INVALID_INPUT.
+- 11 messages were classified; the count of **unique logical events** is not decided by this map step.
 
-### Ranh giới của ví dụ Java
+### Boundaries of the Java Example
 
-Java Stream API xử lý một **collection hữu hạn** và không tự thực hiện việc kết nối broker, theo dõi offset, checkpoint, watermark hay exactly-once effect. Các phép groupingBy/reducing cuối ví dụ chỉ dùng cho **thống kê kiểm chứng batch**, là thao tác cần tổng hợp nhiều bản ghi và vì thế **không phải biến đổi stateless trên luồng vô hạn**.
+Java Stream API operates over a **finite collection** and does not handle broker connections, offset tracking, checkpoints, watermarks, or exactly-once effects. The groupingBy/reducing collectors at the end are purely for **batch verification statistics**; they aggregate across multiple records and are therefore **not stateless transforms over an unbounded stream**.
 
-Hàm decide cố tình không lưu E02 đã gặp. Nếu yêu cầu doanh thu chính xác theo event logic, phải thêm tầng dedup trước aggregate hoặc cơ chế idempotent ở nơi nhận. Không sửa decide bằng cách thêm một HashSet static rồi tuyên bố toàn bộ pipeline vẫn stateless.
-## 8. flatMap: Một sự kiện có thể sinh nhiều bản ghi mà vẫn stateless
+The decide function intentionally does not remember seeing E02. If exact revenue per logical event is required, add a dedup layer before aggregation or sink-side idempotency. Never modify decide to stash IDs in a static HashSet and claim the whole pipeline remains stateless.
+## 8. flatMap: One Event Can Yield Multiple Records and Stay Stateless
 
-Không trạng thái **không có nghĩa luôn một-vào-một**. Nếu một sự kiện đã chứa đủ thông tin để tạo nhiều bản ghi con, toán tử flatMap có thể xử lý độc lập mà không phải nhìn các sự kiện trước.
+Stateless **does not always mean one-to-one**. If a single event already embeds everything needed to emit multiple child records, flatMap processes it independently without inspecting earlier events.
 
-Giả sử event OrderPlaced chứa hai order lines:
+Suppose OrderPlaced contains two order lines:
 
 ~~~text
 OrderPlaced:
@@ -482,14 +482,14 @@ OrderPlaced:
     - lineId = L02, quantity = 1, unitPrice = 25.00
 ~~~
 
-Một phép flatMap có thể tạo:
+A flatMap can produce:
 
 ~~~text
 LineEvent(OEV01, L01, lineTotal=20.00)
 LineEvent(OEV01, L02, lineTotal=25.00)
 ~~~
 
-Java 17 minh họa trên collection:
+Java 17 illustration over a collection:
 
 ~~~java
 import java.math.BigDecimal;
@@ -527,29 +527,29 @@ List<LineEvent> result = source.stream()
     .toList();
 ~~~
 
-Output có hai phần tử, tương ứng hai line của input. Phép biến đổi vẫn stateless **đối với các sự kiện khác**, vì danh sách line nằm bên trong chính event hiện tại.
+The output has two items corresponding to the two input lines. The transform remains stateless **with respect to other events**, since the line list sits inside the current event itself.
 
-### Định danh đầu ra sau fan-out
+### Output Identity After Fan-Out
 
-Nếu retry lại OEV01, flatMap sẽ sinh lại cả L01 và L02. Để sink ghi idempotent, logical key có thể là:
+If OEV01 retries, flatMap regenerates both L01 and L02. For idempotent sink writes, a logical key can be:
 
 ~~~text
 (parentEventId, lineId)
 ~~~
 
-Điều kiện: lineId duy nhất và ổn định trong mỗi OrderPlaced; nếu upstream cho phép cùng lineId xuất hiện nhiều lần với ý nghĩa khác nhau, cần một thành phần identity khác được bảo đảm.
+Precondition: lineId is unique and stable within each OrderPlaced; if upstream allows duplicate lineIds with different meanings, another guaranteed identity component is needed.
 
-Không tự dùng chỉ số ngẫu nhiên hoặc UUID sinh mới cho từng output trong mỗi lần retry. Một child key không ổn định khiến sink khó nhận biết hai lần phát là cùng một tác động logic.
+Never generate random indices or fresh UUIDs per child output on every retry. Unstable child keys stop sinks from recognizing two emissions as the same logical effect.
 
-### Kiểm chứng thay đổi số lượng bản ghi
+### Verifying Record Count Changes
 
-Với map một-vào-một, có thể dùng:
+For one-to-one map, we have:
 
 \[
 N_{\mathrm{output}}=N_{\mathrm{input}}.
 \]
 
-Với flatMap, bất biến phù hợp hơn là:
+For flatMap, the proper invariant is:
 
 \[
 N_{\mathrm{output}}
@@ -557,50 +557,50 @@ N_{\mathrm{output}}
 \sum_{e\in\mathrm{input}}N_{\mathrm{children}}(e).
 \]
 
-Không áp một công thức đối soát một-vào-một cho mọi phép flatMap. Một phép filter có thể tạo **0 đầu ra** cho một event, nhưng cần ghi nhận reason nếu nghiệp vụ yêu cầu đối soát mọi bản tin.
+Never force a one-to-one reconciliation formula onto every flatMap. Similarly, filter may produce **0 outputs** for an event, yet should record a reason if business reconciliation tracks every message.
 
-### Khi nào flatMap trở thành stateful?
+### When Does flatMap Become Stateful?
 
-Nếu sự kiện đầu vào chỉ có orderId, còn danh sách lines phải ghép từ **những sự kiện OrderLine khác** hoặc tra cứu bảng có phiên bản, toán tử cần state hoặc dependency ngoài. Đó không còn là một flatMap độc lập hoàn toàn theo từng event.
+If the input carries only orderId while lines must be joined from **separate OrderLine events** or looked up in a versioned table, the operator needs state or external dependencies. It is no longer a purely per-event stateless flatMap.
 
-## 9. Routing: Một kết quả chính, nhiều nhánh kỹ thuật
+## 9. Routing: One Primary Result, Multiple Technical Branches
 
-Một event có thể đi tới nhiều nhánh để phục vụ các mục đích khác nhau:
+An event may go to several branches for distinct purposes:
 
-- Nhánh thanh toán đã chấp nhận để tiếp tục xử lý.
-- Nhánh dữ liệu không đúng phạm vi nghiệp vụ nhưng hợp lệ.
-- Nhánh invalid/quarantine để sửa nguồn.
-- Nhánh monitoring/audit theo chính sách.
+- Accepted payments branch for further processing.
+- Out-of-scope yet valid records branch.
+- Invalid/quarantine branch for source remediation.
+- Monitoring/audit branch per policy.
 
-Tuy nhiên, **một bản tin được gửi tới hai sink khác nhau** không nên tự được đếm là hai bản tin nguồn. Hãy phân biệt:
+However, **one message sent to two different sinks** must not be counted as two source messages. Distinguish:
 
-- **Input decision count:** Một reason chính cho mỗi event đã phân loại.
-- **Output delivery count:** Số lần gửi thực tế sang từng sink, có thể lớn hơn 1 và bao gồm retry.
-- **Logical business effect:** Số tác động nghiệp vụ đã cam kết sau dedup/idempotency.
+- **Input decision count:** One primary reason per classified event.
+- **Output delivery count:** Actual sends to each sink, which can exceed 1 and include retries.
+- **Logical business effect:** Committed business effects after dedup/idempotency.
 
-Ví dụ một event HIGH đồng thời được gửi tới payment processor và hệ thống cảnh báo. Nó có **một quyết định ACCEPT_HIGH**, nhưng **hai delivery targets**. Nếu một target gửi lỗi và retry, số delivery attempts tăng mà số input decision không đổi.
+For instance, a HIGH event routed to both the payment processor and an alert system has **one ACCEPT_HIGH decision**, yet **two delivery targets**. If one target fails and retries, delivery attempts rise while input decision count stays fixed.
 
-### Sự khác biệt giữa filter và reject
+### Difference Between Filter and Reject
 
-**FILTER_STATUS** trong fixture là một bản PENDING hợp lệ nhưng không thuộc metric PAID; nó không phải dữ liệu lỗi.
+**FILTER_STATUS** in the fixture is a valid PENDING record excluded from PAID metrics; it is not bad data.
 
-**FILTER_CURRENCY** là bản EUR hợp lệ nhưng nằm ngoài nhánh USD. Có thể có nhánh EUR riêng, hoặc giữ trong side output cho báo cáo toàn cục.
+**FILTER_CURRENCY** is a valid EUR record outside the USD branch. It may feed an EUR branch or go to a side output for global reporting.
 
-**INVALID_INPUT** là bản không đáp ứng hợp đồng schema/amount. Nó cần điều tra hoặc quarantine.
+**INVALID_INPUT** fails schema/amount contracts. It requires investigation or quarantine.
 
-Không ghi cả ba loại vào một bộ đếm dropped_total rồi kết luận nguồn đã bị mất dữ liệu sai định dạng. Ngược lại, không coi mọi bản bị loại là hành vi đúng và bỏ toàn bộ lý do.
+Never lump all three into one dropped_total counter and claim the source lost malformed data. Conversely, never assume every dropped message is normal and discard reasons altogether.
 
-### Kiểm soát thứ tự ưu tiên reason
+### Controlling Reason Precedence
 
-Một bản vừa có amount = abc, vừa currency = EUR được ghi INVALID_INPUT vì ví dụ **validate trước, filter sau**. Nếu nhu cầu nghiệp vụ đòi kiểm tra currency trước parse amount, có thể định nghĩa policy khác, nhưng khi đổi policy cần version hóa và kiểm tra số lượng từng reason.
+A record with both amount = abc and currency = EUR gets INVALID_INPUT because the example **validates before filtering**. If business requires checking currency before parsing amount, define a different policy, version it, and verify counts per reason when changing policies.
 
-Quy tắc ưu tiên là một phần của **processing contract**: kết quả và thống kê có thể thay đổi khi đổi thứ tự validate/filter, ngay cả khi số dòng Accepted không đổi.
+Precedence rules belong to the **processing contract**: counts and stats can shift when validation/filter order changes, even if Accepted row counts stay constant.
 
-## 10. Event time: Trích xuất timestamp có thể stateless
+## 10. Event Time: Timestamp Extraction Can Be Stateless
 
-Mỗi event có thể chứa eventTime. Việc parse timestamp, chuyển sang Instant và tính **khóa cửa sổ** từ eventTime là phép biến đổi từng phần tử.
+Events carry eventTime. Parsing the timestamp, converting to Instant, and deriving a **window key** from eventTime are per-element transforms.
 
-Ví dụ cửa sổ cố định 5 phút theo UTC:
+Example 5-minute fixed UTC windows:
 
 \[
 \mathrm{windowStart}(t)
@@ -608,7 +608,7 @@ Ví dụ cửa sổ cố định 5 phút theo UTC:
 \left\lfloor\frac{\mathrm{epochSecond}(t)}{300}\right\rfloor\times300.
 \]
 
-Những event vào các mốc 09:00:00, 09:04:59 thuộc cửa sổ **[09:00,09:05)**; event lúc 09:05:00 thuộc **[09:05,09:10)**.
+Events at 09:00:00 and 09:04:59 belong to **[09:00,09:05)**; an event at 09:05:00 belongs to **[09:05,09:10)**.
 
 Java 17:
 
@@ -624,35 +624,35 @@ static Instant windowStartUtc(Instant eventTime) {
 }
 ~~~
 
-**Math.floorDiv** giữ semantics floor cả với epochSeconds âm (trước 1970) và **Math.multiplyExact** giúp phát hiện tràn số; việc chọn epoch-based fixed window là một hợp đồng thời gian cụ thể. Với cửa sổ theo ngày địa phương, phải dùng ZoneId và quy tắc daylight saving phù hợp, không tự chia epochSeconds cho 86.400 rồi gọi là ngày ở mọi múi giờ.
+**Math.floorDiv** preserves floor semantics even for negative epochSeconds (before 1970), and **Math.multiplyExact** catches overflow; choosing epoch-based fixed windows is a specific time contract. For local calendar-day windows, use ZoneId and proper daylight-saving rules rather than dividing epochSeconds by 86,400 across time zones.
 
-### Gắn window key không giống aggregate window
+### Assigning a Window Key Differs from Window Aggregation
 
-Ánh xạ một event thành:
+Mapping an event to:
 
 ~~~text
 (eventId=E01, productId=A, windowStart=09:00)
 ~~~
 
-có thể stateless vì chỉ dựa vào event hiện tại.
+can be stateless since it uses only the current event.
 
-Nhưng phép:
+Yet:
 
 ~~~text
 windowTotals[(productId=A, windowStart=09:00)] += amount
 ~~~
 
-là **stateful**, vì phải nhớ tổng các event đã xử lý. Việc kết thúc cửa sổ còn phụ thuộc watermark, allowed lateness, retention, late correction và chính sách publish.
+is **stateful**, because it must remember the sum across processed events. Closing the window further depends on watermarks, allowed lateness, retention, late corrections, and publish policies.
 
-### Event time và processing time khác nhau
+### Event Time and Processing Time Differ
 
-Một sự kiện phát sinh 09:04 có thể đến lúc 09:12. Nếu nghiệp vụ tính cửa sổ theo event time, nó vẫn thuộc cửa sổ 09:00–09:05. Dùng Instant.now() trong map sẽ đưa nó vào khoảng hiện tại và có thể đổi nhóm khi replay.
+An event occurring at 09:04 may arrive at 09:12. Under event-time windowing, it still belongs to 09:00–09:05. Calling Instant.now() inside map moves it to the current interval and shifts groups on replay.
 
-Watermark **không cần thiết** để trích xuất eventTime trên từng event; nó là một cơ chế tiến độ của runtime/windowing logic. Việc hỗ trợ sự kiện đến muộn nằm ở downstream stateful operator, không tự xuất hiện từ hàm map.
+Watermarks are **unnecessary** to extract eventTime per event; they are progress markers in windowing runtimes. Supporting late data lives in downstream stateful operators, never in the map function itself.
 
-## 11. Tách rõ stateless stage và stateful stage
+## 11. Clearly Separating Stateless and Stateful Stages
 
-Một pipeline thực tế có thể kết hợp hai loại toán tử:
+A real pipeline combines both operator kinds:
 
 ~~~mermaid
 flowchart LR
@@ -664,67 +664,67 @@ flowchart LR
     F --> G["Sink: upsert/revision"]
 ~~~
 
-Điều này giúp thiết kế rõ ràng:
+This keeps responsibilities clear:
 
-- **Stateless stage:** Có thể tái chạy từ từng event, dễ test độc lập, thường dễ phân phối và mở rộng ngang.
-- **Stateful dedup:** Phải giữ identity đã gặp trong phạm vi replay/TTL.
-- **Stateful join:** Có thể phải lưu hoặc tra version của dữ liệu đối ứng và pending events.
-- **Stateful aggregate:** Giữ sum/count hoặc các trạng thái cửa sổ.
-- **Sink:** Cần idempotency/transaction hoặc upsert để xử lý retry.
+- **Stateless stage:** Re-runnable per event, easy to unit test, straightforward to distribute and scale horizontally.
+- **Stateful dedup:** Must retain seen identities over the replay/TTL horizon.
+- **Stateful join:** May store or query versions of counterparts and pending events.
+- **Stateful aggregate:** Holds sums/counts or window states.
+- **Sink:** Needs idempotency/transactions or upserts to handle retries.
 
-### Đừng dùng productId làm thay eventId khi dedup
+### Never Substitute productId for eventId in Dedup
 
-Trong fixture, nhiều thanh toán có thể thuộc cùng sản phẩm hoặc order; việc group/route theo sản phẩm không chứng minh chúng trùng nhau. Dedup phải dựa trên danh tính sự kiện logic do nguồn bảo đảm.
+In the fixture, many payments share a product or order; grouping/routing by product does not prove duplicates. Dedup must rely on source-guaranteed logical event identity.
 
-Tương tự, một phép biến đổi stateless có thể tạo khóa:
+Similarly, a stateless transform can build the key:
 
 ~~~text
 (source, eventId)
 ~~~
 
-nhưng thao tác **kiểm tra khóa đó đã thấy chưa** vẫn yêu cầu state hoặc unique index ngoài.
+yet **checking whether that key was already seen** still requires state or an external unique index.
 
-### Stateful downstream có thể thay đổi kết quả khi dữ liệu đến muộn
+### Stateful Downstream Can Revise Results on Late Data
 
-Nếu window aggregate đã phát tổng 100.00, sau đó có thêm một thanh toán hợp lệ thuộc cùng event-time window, cần cộng/trừ theo chính sách revision. Stateless mapper chỉ tạo cùng bản ghi canonical; nó không quyết định liệu cửa sổ đã final hay có thể sửa.
+If a window aggregate emitted 100.00 and later a valid payment arrives for the same event-time window, adjust it per revision policy. The stateless mapper emits the same canonical record; it does not decide whether the window is final or editable.
 
-## 12. Batch Java Stream API không phải một streaming engine
+## 12. Batch Java Stream API Is Not a Streaming Engine
 
-Java **Stream API** làm việc trên nguồn như Collection, array hoặc generator; các phép lazy intermediate operation chỉ thực thi khi có terminal operation. Nó là một công cụ xử lý dữ liệu theo pipeline trong JVM.
+Java's **Stream API** works over Collections, arrays, or generators; lazy intermediate operations run only upon a terminal operation. It is a pipeline-processing tool inside a JVM.
 
-Một **streaming engine** sản xuất thường còn có:
+A production **streaming engine** also handles:
 
-- Kết nối nguồn phát liên tục như broker/CDC.
-- Theo dõi partition, cursor, source offset và consumer ownership.
-- Serialization/deserialization và schema evolution.
-- Keyed state, state store và checkpoint.
-- Event-time windows, watermark và allowed lateness.
-- Điều tiết tải, backpressure, batching và retry.
-- Cơ chế phục hồi sau crash, rebalance và failover.
-- Semantics của sink và khả năng ghi/commit.
+- Connecting continuous sources like brokers/CDC.
+- Tracking partitions, cursors, source offsets, and consumer ownership.
+- Serialization/deserialization and schema evolution.
+- Keyed state, state stores, and checkpoints.
+- Event-time windows, watermarks, and allowed lateness.
+- Load regulation, backpressure, batching, and retries.
+- Crash recovery, rebalancing, and failover.
+- Sink semantics and commit protocols.
 
-Vì vậy:
+Thus:
 
 ~~~java
 List<Decision> decisions =
     rawEvents.stream().map(StatelessEventTransformDemo::decide).toList();
 ~~~
 
-là một mô phỏng hợp lý cho **tập hữu hạn**. Nhưng nó không biến List thành topic Kafka, không hỗ trợ watermark tự động và không giữ progress qua restart.
+is a reasonable simulation for **finite sets**. It does not turn a List into a Kafka topic, add automatic watermarks, or persist progress across restarts.
 
-### Lazy evaluation và side effect
+### Lazy Evaluation and Side Effects
 
-Trong Java Stream API, intermediate operations như map/filter có thể lazy và không chạy nếu không có terminal operation. Việc nhét ghi database hoặc gửi email vào map/peek dẫn đến hành vi khó suy luận khi pipeline đổi hoặc tối ưu, đặc biệt trong xử lý song song.
+In Java Streams, intermediate operations like map/filter are lazy and do not execute without a terminal operation. Embedding DB writes or emails inside map/peek yields unpredictable behavior when pipelines change or parallelize.
 
-**Cách phù hợp:** Biến đổi dữ liệu thành Decision/command mô tả tác động cần thực hiện, rồi giao nó cho một tầng sink có cơ chế ghi và retry rõ. Tách **định nghĩa kết quả** khỏi **thực thi side effect**.
+**Proper pattern:** Transform data into immutable Decision/command values describing intended effects, and hand them to a sink layer with explicit write and retry logic. Separate **defining outcomes** from **executing side effects**.
 
-### Collectors là các phép tích lũy
+### Collectors Are Accumulating Operations
 
-Collectors.groupingBy, counting và reducing trong ví dụ **cần xây trạng thái trung gian** để tạo bảng thống kê. Chúng thuộc phần kiểm chứng batch, không chứng minh chuỗi xử lý thuần map/filter là stateful. Một hàm riêng có thể stateless dù pipeline bao quanh nó có stateful collectors.
+Collectors.groupingBy, counting, and reducing in the demo **build intermediate state** to compute summary tables. They belong to batch verification, not proof that pure map/filter chains are stateful. An individual function can be stateless even when its surrounding driver uses stateful collectors.
 
-## 13. Phân tán: Stateless dễ mở rộng, không phải không có ràng buộc
+## 13. Distributed Systems: Stateless Scales Easily, Not Without Constraints
 
-Khi không cần chia sẻ lịch sử các event, một processor có thể áp hàm map/filter độc lập trên nhiều partition:
+When no cross-event history is needed, processors can run map/filter independently across partitions:
 
 ~~~mermaid
 flowchart TB
@@ -736,31 +736,31 @@ flowchart TB
     W3 --> O
 ~~~
 
-Nhưng vẫn có các yêu cầu:
+Requirements remain:
 
-1. **Cùng ruleVersion/schemaVersion:** Nếu worker 1 dùng threshold 100 còn worker 2 dùng threshold 200, kết quả khác dù cả hai hàm đều stateless.
-2. **Thread safety:** Không chia sẻ formatter hoặc mutable cache không an toàn giữa nhiều thread.
-3. **Order semantics:** Worker có thể hoàn tất các event theo thứ tự khác nguồn, kể cả mỗi hàm đều độc lập.
-4. **Stable routing key:** Nếu downstream aggregate theo productId, mọi đóng góp cần được hợp nhất đúng khóa sau shuffle.
-5. **Idempotent output:** Bản tin có thể được xử lý lại khi một worker lỗi hoặc bị rebalance.
-6. **Bounded queue/buffer:** Không lưu state nghiệp vụ không có nghĩa runtime không dùng RAM cho dữ liệu đang inflight.
-7. **Nhất quán cấu hình:** Khi deploy phiên bản mới, cần kế hoạch chuyển đổi hoặc manifest xác định event nào được tính theo version nào.
+1. **Same ruleVersion/schemaVersion:** If worker 1 uses threshold 100 and worker 2 uses 200, outputs diverge even though both functions are stateless.
+2. **Thread safety:** Never share unsafe formatters or mutable caches across threads.
+3. **Order semantics:** Workers can finish events out of source order even when each function is independent.
+4. **Stable routing keys:** If downstream aggregates by productId, contributions must merge cleanly after shuffling.
+5. **Idempotent outputs:** Messages may be reprocessed on worker crashes or rebalances.
+6. **Bounded queues/buffers:** Having no business state does not mean the runtime uses zero RAM for in-flight records.
+7. **Config consistency:** During rollouts, plan transitions or manifests specifying which version governs which events.
 
-### Thứ tự hoàn thành không còn là thứ tự nhận
+### Completion Order Differs from Receipt Order
 
-Giả sử E01 mất 20 ms để parse, E02 mất 2 ms. Trong môi trường song song, E02 có thể ra trước E01. Điều đó không làm kết quả của từng event sai, nhưng nếu sink hoặc doanh nghiệp yêu cầu thứ tự, phải có **điều kiện thứ tự riêng**.
+Suppose E01 takes 20 ms to parse and E02 takes 2 ms. Under parallel execution, E02 can finish before E01. Each event's output remains valid, yet if the sink or business requires ordering, add **explicit ordering guarantees**.
 
-Phép nối chuỗi, first/last hay các cập nhật trạng thái phụ thuộc thứ tự không thể tự được bảo đảm bởi một nhóm map worker không trạng thái chạy tự do.
+Sequence concatenation, first/last, or order-sensitive state updates are never guaranteed by free-running stateless map workers alone.
 
-### Tái phân vùng theo khóa
+### Keyed Repartitioning
 
-Việc tính productId từ event có thể stateless; việc chuyển những event cùng productId về một keyed operator có thể gây **shuffle mạng** và tạo hot key. Phải tính throughput, phân phối khóa và khả năng stateful downstream chịu tải; không gọi toàn bộ pipeline là stateless chỉ vì giai đoạn đầu là map.
+Computing productId from an event can be stateless; shipping same-productId events to one keyed operator triggers a **network shuffle** and potential hot keys. Account for throughput, key distribution, and downstream stateful load; never call an entire pipeline stateless just because stage one is map.
 
-## 14. Replay, checkpoint và sink: Runtime vẫn có trạng thái
+## 14. Replay, Checkpoints, and Sinks: The Runtime Still Has State
 
-Khi worker crash, source có thể gửi lại bản tin chưa được ack. Hàm decide vẫn trả cùng kết quả cho cùng event, nhưng nếu sink ghi append vô điều kiện, kết quả nghiệp vụ có thể bị nhân đôi.
+When a worker crashes, the source may redeliver unacknowledged messages. decide still returns the same output for the same event, yet an unconditional append sink can double business totals.
 
-Tình huống:
+Scenario:
 
 ~~~text
 E02 at source position 101
@@ -772,196 +772,196 @@ E02 at source position 101
   -> append 40.00 again
 ~~~
 
-Cả hai lần decide đều **đúng và stateless**, nhưng tổng sink bị sai nếu không có idempotency hoặc dedup.
+Both decide runs are **accurate and stateless**, yet the sink total breaks without idempotency or dedup.
 
-### Các chiến lược xử lý
+### Handling Strategies
 
-| Chiến lược | Tác dụng | Ranh giới cần chú ý |
+| Strategy | Effect | Boundary to Watch |
 | --- | --- | --- |
-| Dedup theo eventId | Chặn xử lý lặp logic | Phải giữ state/TTL/namespace đúng |
-| Unique constraint ở sink | Một logical key chỉ có một bản hiện hành | Cần xử lý conflict payload và migration |
-| Upsert theo eventId + version | Replay ghi lại cùng kết quả | Không phù hợp mọi dạng side effect append |
-| Transactional output | Liên kết output với tiến độ khi nền tảng hỗ trợ | Phải xác nhận sink thực sự tham gia |
-| Outbox/inbox | Ghi business effect và dấu giao tiếp trong transaction DB | Delivery attempts có thể vẫn trùng |
-| Atomic batch replacement | Chạy lại cùng snapshot không cộng dồn | Cần publish gate và revision |
+| Dedup by eventId | Blocks logical reprocessing | Must maintain state/TTL/namespace properly |
+| Unique constraint at sink | One logical key has one active record | Handle conflicting payloads and migrations |
+| Upsert by eventId + version | Replays overwrite with same result | Unsuited for append-only side effects |
+| Transactional output | Ties outputs to progress if platform supports | Confirm sink actually participates |
+| Outbox/inbox | Records business effect and outbox mark in DB transaction | Delivery attempts may still repeat |
+| Atomic batch replacement | Re-running same snapshot avoids accumulation | Needs publish gate and revisions |
 
-**Không trạng thái ở toán tử không loại bỏ nhu cầu checkpoint** của engine. Nguồn vẫn cần biết partition, offset hoặc cursor đã được xử lý an toàn. Downstream có thể có keyed state, window và join history. Sink vẫn cần biết thao tác nào được thực hiện bền vững.
+**Operator statelessness does not eliminate the engine's need for checkpoints.** The source still tracks which partitions, offsets, or cursors finished safely. Downstream may hold keyed state, windows, and join history. The sink still needs durable commit tracking.
 
-### Ack và trạng thái thực sự đã ghi
+### Ack and Actual Persisted State
 
-Nếu nguồn được ack trước khi sink commit, crash có thể làm mất tác động. Nếu sink commit trước khi ack, crash có thể dẫn tới replay; cần idempotency. Thiết kế chính xác phải quy định thứ tự, transaction scope và trạng thái retry, không suy từ tên “map” hay “stateless”.
+Acking the source before sink commit risks losing effects on crash. Committing the sink before acking risks replays; idempotency is required. Sound design specifies ordering, transaction scope, and retry state—never inferred from the word "map" or "stateless."
 
-**Exactly-once effect** là thuộc tính của đường dữ liệu từ nguồn qua state đến sink trong một phạm vi đã xác định, không phải thuộc tính tự thân của một hàm biến đổi không trạng thái.
-## 15. Lỗi dữ liệu: Phân loại đúng trước khi retry hoặc quarantine
+**Exactly-once effect** is a property of the end-to-end path from source through state to sink within a defined scope, never an intrinsic trait of a stateless transform function.
+## 15. Data Errors: Classify Properly Before Retry or Quarantine
 
-Một phép biến đổi stateless vẫn có thể thất bại vì input không hợp lệ hoặc dependency bên ngoài gặp lỗi. Quan trọng là **phân biệt lỗi có thể sửa bằng dữ liệu mới** với lỗi hệ thống có thể phục hồi bằng retry.
+A stateless transform can fail due to invalid inputs or failing external dependencies. Crucially, **separate errors unfixable by retrying from transient system errors recoverable via retry**.
 
-| Tình huống | Loại lỗi | Hành động đề xuất |
+| Scenario | Error Type | Recommended Action |
 | --- | --- | --- |
-| amount = abc | Dữ liệu không đúng schema | INVALID_INPUT, quarantine có reason |
-| amount = 0 khi policy yêu cầu > 0 | Vi phạm hợp đồng nghiệp vụ | INVALID_INPUT hoặc business rejection rõ ràng |
-| eventTime sai ISO format | Lỗi parse | Ghi row/event identity để sửa |
-| currency EUR ngoài nhánh USD | Bản ghi hợp lệ ngoài phạm vi | FILTER_CURRENCY/route riêng, không quarantine như lỗi |
-| status PENDING | Không thuộc metric PAID | FILTER_STATUS, không coi là mất dữ liệu |
-| eventId thiếu | Không thể định danh logic | INVALID_INPUT và truy vết source position |
-| Chưa kết nối được broker | Lỗi hạ tầng | Retry/reconnect theo backoff |
-| Sink timeout | Không rõ tác động đã commit hay chưa | Tra idempotency key hoặc retry an toàn |
-| Config rule chưa tải được | Lỗi phụ thuộc triển khai | Không tự áp một rule ngẫu nhiên |
-| JSON/schema mới chưa hỗ trợ | Có thể là schema evolution | Side output/blocked; cập nhật parser có version |
+| amount = abc | Malformed schema | INVALID_INPUT, quarantine with reason |
+| amount = 0 when policy requires > 0 | Business contract violation | INVALID_INPUT or explicit business rejection |
+| eventTime bad ISO format | Parse error | Record row/event identity for remediation |
+| currency EUR outside USD branch | Valid out-of-scope record | FILTER_CURRENCY/separate route, never error-quarantine |
+| status PENDING | Outside PAID metric | FILTER_STATUS, never count as lost data |
+| Missing eventId | Cannot logically identify | INVALID_INPUT and trace source position |
+| Broker unreachable | Infrastructure error | Retry/reconnect with backoff |
+| Sink timeout | Unknown whether effect committed | Query idempotency key or retry safely |
+| Config rule failed to load | Deployment dependency error | Never fall back to arbitrary rules |
+| Unsupported new JSON/schema | Possible schema evolution | Side output/blocked; deploy versioned parser |
 
-Trong Java demo, decide biến lỗi parse thành Dropped(INVALID_INPUT). Đây là cách **tách quyết định dữ liệu khỏi lỗi hạ tầng**: mã không nuốt mọi RuntimeException như thể mọi thứ đều là input lỗi.
+In the Java demo, decide maps parse errors to Dropped(INVALID_INPUT). This **separates data decisions from infrastructure failures**: the code does not swallow arbitrary RuntimeExceptions as if everything were bad input.
 
-### Đừng retry vô hạn một poison message
+### Never Retry a Poison Message Infinitely
 
-Một bản amount = abc sẽ không trở thành số hợp lệ sau 1.000 lần retry với cùng parser và input. Nên có policy về quarantine/dead-letter, lưu:
+A record with amount = abc will not become a valid number after 1,000 retries with the same parser and input. Define quarantine/dead-letter policies recording:
 
 ~~~text
 source name + partition/offset or file/row
-eventId (nếu đọc được)
+eventId (if readable)
 schemaVersion / ruleVersion
 reasonCode
 receivedAt or attempt metadata
 raw payload reference with controlled access
 ~~~
 
-Khi ghi quarantine là yêu cầu bắt buộc, không được ack source trước khi **quyết định loại/quarantine** được lưu bền vững. Nếu quarantine sink bị lỗi, việc coi input là đã xử lý thành công có thể làm mất bằng chứng.
+When quarantine writes are mandatory, never ack the source before the **reject/quarantine decision** is durably saved. If the quarantine sink fails, marking the input processed destroys evidence.
 
-### Không lộ thông tin nhạy cảm trong thông báo lỗi
+### Do Not Expose Sensitive Data in Error Messages
 
-Thông điệp có thể chứa định danh khách hàng hoặc dữ liệu nhạy cảm. Với log/metrics, ghi reasonCode, eventId phù hợp chính sách và traceId; payload đầy đủ nên lưu ở nơi có quyền truy cập, mã hóa và retention cụ thể. Không lấy toàn bộ raw payload làm nhãn metric.
+Messages can carry customer IDs or PII. In logs/metrics, record reasonCode, policy-compliant eventId, and traceId; keep full payloads in encrypted, access-controlled storage with explicit retention. Never put raw payloads into metric labels.
 
-## 16. Backpressure: Không có state nghiệp vụ vẫn có hàng đợi
+## 16. Backpressure: Zero Business State Still Needs Queues
 
-Một lỗi suy luận phổ biến là: “Phép map/filter không giữ state, vậy luồng có thể chạy vô hạn mà không dùng bộ nhớ.” Thực tế hệ thống có:
+A common fallacy: "map/filter holds no state, so the stream runs forever with zero memory." In reality, systems allocate:
 
-- Buffer nhận từ broker/network.
-- Batch đầu vào chưa parse.
-- Hàng đợi chờ worker CPU.
-- Buffer đang chờ ghi sink.
-- Inflight requests, retry và thông tin theo dõi progress.
-- Bộ nhớ tạm cho đối tượng canonical được tạo.
+- Broker/network receive buffers.
+- Unparsed input batches.
+- Worker CPU queues.
+- Sink-write buffers.
+- In-flight requests, retries, and progress trackers.
+- Temporary canonical objects.
 
-Nếu tốc độ nguồn \(\lambda\) lớn hơn khả năng xử lý cuối đường ống \(\mu\), backlog có thể tăng xấp xỉ:
-
-\[
-\frac{dQ}{dt}=\lambda-\mu,\quad\text{khi }\lambda>\mu.
-\]
-
-Giả sử nguồn gửi **15.000 event/s**, sink chỉ commit **12.000 event/s**. Nếu không có điều tiết, backlog tăng **3.000 event/s**. Sau 60 giây:
+If source rate \(\lambda\) exceeds end-of-pipeline capacity \(\mu\), backlog grows roughly as:
 
 \[
-Q(60)\approx 3.000\times60=180.000\ \text{events}.
+\frac{dQ}{dt}=\lambda-\mu,\quad\text{when }\lambda>\mu.
 \]
 
-Nếu mỗi message trung bình **1 KiB raw**, chỉ phần payload đã xấp xỉ **175,8 MiB**, chưa tính object overhead, queue nodes, decoder và các bản copy. Đây là **ước lượng minh họa**, không phải giới hạn bộ nhớ thật.
+Suppose a source sends **15,000 events/s** while the sink commits **12,000 events/s**. Without throttling, backlog rises **3,000 events/s**. After 60 seconds:
 
-### Các biện pháp điều tiết
+\[
+Q(60)\approx 3{,}000\times60=180{,}000\ \text{events}.
+\]
 
-- **Bounded queue:** Giới hạn số event/byte đang chờ; có chính sách đầy queue.
-- **Backpressure đến nguồn:** Ngừng/tạm giảm đọc khi downstream không bắt kịp, nếu nguồn hỗ trợ.
-- **Bounded concurrency:** Giới hạn số worker và số ghi sink đồng thời.
-- **Batching vừa đủ:** Gộp các lần ghi theo số dòng/byte/time để giảm overhead nhưng không làm transaction quá lớn.
-- **Rate limiting:** Đảm bảo không vượt quota hoặc gây quá tải reference API/sink.
-- **Retry with backoff:** Giảm retry storm khi hệ thống ngoài lỗi.
-- **Load shedding có hợp đồng:** Chỉ bỏ dữ liệu khi có chính sách rõ; thanh toán không thể âm thầm bỏ để tăng throughput.
+At **1 KiB raw** per message on average, raw payloads alone hit ~**175.8 MiB**, excluding object overhead, queue nodes, decoders, and copies. This is an **illustrative estimate**, not a fixed memory limit.
 
-**Backpressure không phải phép biến đổi stateful của từng event.** Nó là cơ chế vận hành điều chỉnh tốc độ và số lượng công việc inflight. Kết quả quyết định từ hàm map vẫn nên giữ nguyên khi tốc độ xử lý thay đổi.
+### Regulation Measures
 
-### Kết quả có thể đúng nhưng SLA vẫn không đạt
+- **Bounded queues:** Cap pending event counts/bytes with full-queue policies.
+- **Upstream backpressure:** Pause/slow reading when downstream lags, if supported.
+- **Bounded concurrency:** Cap worker threads and concurrent sink writes.
+- **Measured batching:** Group writes by row/byte/time to cut overhead without oversized transactions.
+- **Rate limiting:** Respect quotas on reference APIs and sinks.
+- **Retry with backoff:** Prevent retry storms during outages.
+- **Contracted load shedding:** Drop data only under explicit policy; payments cannot silently drop for throughput.
 
-Một pipeline xử lý đúng từng event nhưng chậm 15 phút so với nguồn vẫn không đáp ứng báo cáo thời gian thực. Hãy theo dõi throughput cuối đường, source-to-sink lag, queue depth, p95/p99 latency, lỗi sink và thời gian khôi phục, không chỉ số lần hàm decide chạy thành công.
+**Backpressure is not a stateful per-event transformation.** It is an operational mechanism regulating pace and in-flight work. Decisions returned by map must stay invariant as processing speeds vary.
 
-## 17. Kiểm thử thuộc tính của phép biến đổi không trạng thái
+### Results Can Be Accurate Yet Still Miss SLAs
 
-Bên cạnh fixture cố định, nên kiểm tra những thuộc tính phù hợp với ý nghĩa stateless.
+A pipeline transforming every event accurately yet lagging 15 minutes behind the source still fails real-time reporting. Monitor end-of-pipe throughput, source-to-sink lag, queue depth, p95/p99 latency, sink errors, and recovery times—not just decide call counts.
 
-### 17.1. Cùng input, cùng rule, cùng kết quả
+## 17. Property Testing for Stateless Transformations
 
-Với event E01:
+Beyond fixed fixtures, verify properties matching stateless semantics.
+
+### 17.1. Same Input, Same Rule, Same Result
+
+For event E01:
 
 \[
 f(E01,c_v)=f(E01,c_v).
 \]
 
-Trên hai lần chạy cùng dữ liệu và cấu hình, kết quả Accepted(HIGH, 120.00) phải tương đương. Nếu kết quả khác nhau, kiểm tra phụ thuộc ẩn như clock, random, locale, external lookup hoặc config mutable.
+Across two runs with identical data and configuration, Accepted(HIGH, 120.00) must match. If results differ, hunt hidden dependencies: clocks, randomness, locales, external lookups, or mutable configs.
 
-**Không hiểu công thức này thành khẳng định sink được ghi một lần.** Hàm được gọi hai lần có thể tạo **hai output giống nhau**; việc loại tác động trùng là trách nhiệm ở tầng khác.
+**Never read this formula as proving the sink wrote once.** Calling the function twice produces **two identical outputs**; deduplicating effects belongs to another layer.
 
-### 17.2. Kết quả từng event không phụ thuộc thứ tự nhận
+### 17.2. Per-Event Results Are Independent of Receipt Order
 
-Với hàm thật sự độc lập, đổi thứ tự input có thể thay **thứ tự output**, nhưng **đa tập (multiset) các Decision** phải tương đương khi có cùng phiên bản cấu hình.
+For truly independent functions, reordering inputs may change **output order**, yet the **multiset of Decisions** must match under the same config version.
 
-Ví dụ raw = [E01, E02, E03] và raw = [E03, E01, E02] có cùng các Decision sau khi so bằng khóa/giá trị, dù output list được sắp khác. Đây là một phép kiểm thử mạnh khi chuyển từ xử lý tuần tự sang nhiều worker.
+For instance, raw = [E01, E02, E03] and raw = [E03, E01, E02] yield identical Decisions by key/value despite differing list positions. This is a strong regression test when moving from serial to parallel workers.
 
-**Không dùng Set để so nếu fixture có replay** vì Set sẽ tự loại bản lặp và che lỗi. Phải so multiset hoặc Map theo decision fingerprint kèm multiplicity.
+**Never compare with a Set if fixtures include replays**, as a Set collapses duplicates and hides bugs. Compare multisets or Maps of decision fingerprints to multiplicities.
 
-### 17.3. Cardinality của map, filter và flatMap
+### 17.3. Cardinality of map, filter, and flatMap
 
-| Loại | Bất biến đúng | Ví dụ |
+| Type | Correct Invariant | Example |
 | --- | --- | --- |
-| map một-vào-một | Một Decision cho mỗi input | 11 raw → 11 Decisions |
-| filter | Accepted + Dropped = input sau phân loại | 7 accepted + 4 dropped = 11 |
-| flatMap | Output = tổng số children mỗi input | Một order 2 lines → 2 LineEvents |
-| route fan-out nhiều sink | Tổng delivery có thể lớn hơn số input | Một HIGH phát tới payment + alert |
-| dedup riêng | Số logical unique có thể ít hơn số deliveries | E02 replay xuất hiện hai lần |
+| One-to-one map | One Decision per input | 11 raw → 11 Decisions |
+| filter | Accepted + Dropped = classified inputs | 7 accepted + 4 dropped = 11 |
+| flatMap | Output = sum of children per input | One 2-line order → 2 LineEvents |
+| Multi-sink routing fan-out | Total deliveries can exceed inputs | One HIGH sent to payment + alert |
+| Dedicated dedup | Logical uniques can be fewer than deliveries | Replayed E02 appears twice |
 
-Đừng áp công thức “raw = accepted + invalid” nếu còn những nhánh lọc hợp lệ, duplicate và các tuyến nghiệp vụ khác.
+Never enforce "raw = accepted + invalid" when valid filtered branches, duplicates, and other routes exist.
 
-### 17.4. Tính thành phần và phiên bản hóa
+### 17.4. Composition and Versioning
 
-Nếu có hai phép stateless \(f\) và \(g\), composition \(g(f(e))\) cũng có thể stateless, miễn cả hai không dùng hidden cross-event state. Nhưng **đổi thứ tự** \(g(f(e))\) thành \(f(g(e))\) thường không hợp lệ vì kiểu dữ liệu và ngữ nghĩa khác.
+Given two stateless transforms \(f\) and \(g\), composition \(g(f(e))\) can also be stateless, provided neither hides cross-event state. Yet **swapping order** from \(g(f(e))\) to \(f(g(e))\) is usually invalid because types and semantics differ.
 
-Một thay đổi nhỏ như đưa filter trước validation có thể đổi reason chính. Vì vậy cần pin ruleVersion và thử regression khi cấu trúc pipeline thay đổi.
+A small change such as filtering before validation shifts primary drop reasons. Pin ruleVersion and run regression tests whenever pipeline topology changes.
 
-### 17.5. Idempotent transform không đồng nghĩa stateless transform
+### 17.5. Idempotent Transform Does Not Mean Stateless Transform
 
-Một phép chuẩn hóa như trim có thể **idempotent**:
+Normalization like trim can be **idempotent**:
 
 \[
 trim(trim(s))=trim(s).
 \]
 
-Nhưng nhiều phép map thông thường không idempotent. Ví dụ tăng giá trị amount thêm 10 ở mỗi lần gọi thì \(f(f(x))\ne f(x)\), dù mỗi lần chỉ nhìn input hiện tại. Không yêu cầu mọi phép stateless phải idempotent theo nghĩa \(f(f(x))=f(x)\).
+Yet many normal map functions are not idempotent. For instance, adding 10 to amount on every call yields \(f(f(x))\ne f(x)\), even though each call sees only the current input. Never demand that every stateless function be idempotent in the sense \(f(f(x))=f(x)\).
 
-Trong streaming, điều cần thiết khi replay là **cùng event logic tạo output tương đương**, còn sink/dedup đảm bảo **tác động cuối** không nhân bản.
+In streaming, replay requires **the same logical event to produce equivalent output**, while sinks/dedup ensure **final effects** do not multiply.
 
-## 18. Bộ kiểm thử đầy đủ cho fixture và các tình huống lỗi
+## 18. Comprehensive Test Matrix for Fixtures and Error Scenarios
 
-| Kiểm thử | Đầu vào/điều kiện | Kết quả kỳ vọng |
+| Test | Input / Condition | Expected Result |
 | --- | --- | --- |
-| HIGH ở ngưỡng | amount=100.00, PAID, USD | HIGH |
-| STANDARD sát ngưỡng | amount=99.99 | STANDARD |
-| Amount rất nhỏ hợp lệ | amount=0.01 | STANDARD |
-| Amount bằng 0 | amount=0.00 | INVALID_INPUT |
-| Amount âm | amount=-1.00 | INVALID_INPUT theo contract ví dụ |
-| Amount thừa phần lẻ có nghĩa | 75.505 | INVALID_INPUT, không âm thầm làm tròn |
-| Amount sai format | abc | INVALID_INPUT |
-| Status PENDING | Dữ liệu hợp lệ | FILTER_STATUS |
-| Currency EUR | Status PAID, amount hợp lệ | FILTER_CURRENCY |
-| Currency viết thường | usd | USD sau normalize nếu hợp đồng cho phép |
-| eventId thiếu | null hoặc chỉ khoảng trắng | INVALID_INPUT |
-| timestamp sai | Chuỗi không parse được thành Instant | INVALID_INPUT |
-| E02 gửi lại y hệt | Hai thông điệp | Hai Decision STANDARD, không tự dedup |
-| EventId trùng nhưng payload khác | Hai thông điệp khác nhau | Stateless mapping tạo hai Decisions; conflict phải được phát hiện ở tầng dedup |
-| Đảo thứ tự input | Cùng multiset events | Cùng multiset Decisions |
-| Chạy parallel | Cùng input/rule | Giá trị từng Decision tương đương; output order theo contract |
-| Thay rule threshold | 100.00 → 200.00 | Kết quả đổi theo ruleVersion được ghi nhận |
-| flatMap order hai dòng | L01, L02 | Hai child events có identity ổn định |
-| flatMap empty list | Không có line | Không có child event, vẫn có quyết định input nếu cần audit |
-| Worker crash trước ack | Event xử lý lại | Hàm cho cùng Decision, sink bảo vệ hiệu lực |
-| Sink tạm lỗi | Timeout | Retry/backoff, không gán INVALID_INPUT |
-| Quarantine sink lỗi | Không ghi được rejected decision | Không ack như đã xử lý thành công nếu contract yêu cầu lưu reject |
-| EventTime đến không theo thứ tự | 09:04 đến sau 09:06 | windowStart từ eventTime không đổi |
-| Window aggregate | Nhiều event cùng khóa | Cần state ở downstream, không coi map là đủ |
-| Backpressure | Sink chậm hơn nguồn | Buffer có giới hạn, lag được giám sát |
-| Partition/rebalance | Event chuyển worker | Cùng quyết định theo ruleVersion |
-| Đổi locale máy | Chạy trên node khác | Parse/canonicalization ổn định |
-| Input null | Null RawEvent | Lỗi/hành vi theo contract, không che lỗi hệ thống |
-| Output schema evolution | Thêm trường mới | Mapping version và consumer compatibility rõ ràng |
+| HIGH at threshold | amount=100.00, PAID, USD | HIGH |
+| STANDARD near threshold | amount=99.99 | STANDARD |
+| Minimal valid amount | amount=0.01 | STANDARD |
+| Zero amount | amount=0.00 | INVALID_INPUT |
+| Negative amount | amount=-1.00 | INVALID_INPUT per example contract |
+| Extra significant decimals | 75.505 | INVALID_INPUT, no silent rounding |
+| Non-numeric amount | abc | INVALID_INPUT |
+| Status PENDING | Valid data | FILTER_STATUS |
+| Currency EUR | Status PAID, valid amount | FILTER_CURRENCY |
+| Lowercase currency | usd | USD after normalize if contract permits |
+| Missing eventId | null or whitespace only | INVALID_INPUT |
+| Malformed timestamp | Unparseable Instant string | INVALID_INPUT |
+| E02 exact redelivery | Two messages | Two STANDARD Decisions, no auto-dedup |
+| Same eventId, different payload | Two differing messages | Stateless map emits two Decisions; dedup layer must flag conflict |
+| Permuted input order | Same event multiset | Same Decision multiset |
+| Parallel execution | Same input/rule | Equivalent per-Decision values; output order per contract |
+| Changed rule threshold | 100.00 → 200.00 | Output reflects recorded ruleVersion |
+| flatMap two-line order | L01, L02 | Two child events with stable identities |
+| flatMap empty list | No lines | Zero child events, input decision still tracked if audited |
+| Worker crash before ack | Reprocessed event | Function yields same Decision, sink protects effect |
+| Transient sink error | Timeout | Retry/backoff, never assign INVALID_INPUT |
+| Quarantine sink error | Failed to persist rejected decision | Do not ack as processed if reject logging is mandatory |
+| Out-of-order EventTime | 09:04 arrives after 09:06 | windowStart from eventTime unchanged |
+| Window aggregate | Multiple events sharing key | Requires downstream state; map alone isn't enough |
+| Backpressure | Sink slower than source | Bounded buffers, monitored lag |
+| Partition/rebalance | Event moves workers | Same decision per ruleVersion |
+| Machine locale change | Run on different node | Stable parsing/canonicalization |
+| Null input | Null RawEvent | Contract-defined error/handling, never mask system bugs |
+| Output schema evolution | New field added | Clear version mapping and consumer compatibility |
 
-### Các bất biến số học
+### Arithmetic Invariants
 
-Trên 11 thông điệp đã phân loại:
+Across the 11 classified messages:
 
 \[
 11=7\ \mathrm{Accepted}+4\ \mathrm{Dropped}.
@@ -977,104 +977,99 @@ Trên 11 thông điệp đã phân loại:
 +2\ \mathrm{INVALID\_INPUT}.
 \]
 
-Tổng amount ở nhánh Accepted **theo lần nhận**:
+Accepted branch amount sum **by delivery count**:
 
 \[
 430{,}00+165{,}75=595{,}75\ \mathrm{USD}.
 \]
 
-Sau dedup thật sự E02 ở downstream:
+After true downstream dedup of E02:
 
 \[
 595{,}75-40{,}00=555{,}75\ \mathrm{USD}.
 \]
 
-Đây là **hai thước đo khác nhau**: tổng theo deliveries đã qua stateless transform và tổng theo unique logical events. Phải đặt tên rõ ràng cho metric để tránh công bố 595.75 như doanh thu thực.
+These are **two distinct metrics**: sum over stateless-accepted deliveries vs. sum over unique logical events. Name metrics clearly to avoid publishing 595.75 as actual revenue.
 
-### Kiểm tra bằng full batch và các mini-batch
+### Verifying with Full Batch vs. Mini-Batches
 
-Chia cùng 11 dòng thành các đoạn [1–3], [4–7], [8–11], rồi chạy decide độc lập trên từng đoạn. Ghép các Decision và so với một lần map trên cả 11 dòng.
+Split the same 11 rows into segments [1–3], [4–7], [8–11], and run decide independently per segment. Concatenate Decisions and compare against mapping all 11 rows at once.
 
-Nếu ruleVersion và input giữ nguyên, giá trị các Decision phải tương đương. Nhưng nếu dùng một Set eventId **chỉ sống trong từng mini-batch**, E02 ở hai đoạn khác nhau vẫn bị cộng hai lần: đó là bằng chứng **không thể** triển khai dedup xuyên luồng bằng một hàm local stateless.
+With ruleVersion and inputs unchanged, Decision values must match. Yet if you keep an eventId Set **scoped only inside each mini-batch**, E02 across two segments still gets counted twice: proving you **cannot** implement cross-stream dedup inside a local stateless function.
 
-## 19. Bài thực hành tăng dần
+## 19. Progressive Practice Exercises
 
-### Bài 1 — Phân loại stateless/stateful
+### Exercise 1 — Classify Stateless vs. Stateful
 
-Đánh dấu từng thao tác là stateless hoặc stateful: parse Instant, filter PAID, tính tier, dedup eventId, tính windowStart, sum theo product/window, chọn latest version, flatMap danh sách line trong cùng event.
+Label each operation as stateless or stateful: parse Instant, filter PAID, compute tier, dedup eventId, compute windowStart, sum per product/window, select latest version, flatMap inline order lines.
 
-**Đạt khi:** Giải thích được vì sao tính windowStart có thể stateless còn sum của cửa sổ phải giữ state.
+**Pass when:** You can explain why computing windowStart is stateless while summing the window requires state.
 
-### Bài 2 — Chạy ví dụ Java 17
+### Exercise 2 — Run the Java 17 Demo
 
-Chạy StatelessEventTransformDemo với 11 dòng fixture. Thêm E11=PAID, 99.99 USD và E12=PAID, 100.00 USD. Kiểm tra kết quả ở hai phía ngưỡng.
+Run StatelessEventTransformDemo with the 11 fixture rows. Add E11=PAID, 99.99 USD and E12=PAID, 100.00 USD. Check results on both sides of the threshold.
 
-**Đạt khi:** Đối soát raw = accepted + dropped, có quy tắc phân loại reason xác định và không làm tròn tiền ngoài policy.
+**Pass when:** Reconciles raw = accepted + dropped with deterministic reason classification and no unapproved monetary rounding.
 
-### Bài 3 — Viết flatMap một-vào-nhiều
+### Exercise 3 — Implement One-to-Many flatMap
 
-Tạo OrderPlaced chứa 3 order lines; flatMap thành các LineEvent với parentEventId + lineId ổn định. Thử replay cùng OrderPlaced.
+Create OrderPlaced with 3 order lines; flatMap into LineEvents with stable parentEventId + lineId. Replay the same OrderPlaced.
 
-**Đạt khi:** Tính đúng child count, chỉ rõ vì sao replay sinh lại child events và nơi nào cần idempotency.
+**Pass when:** Child counts match, and you explain why replay re-emits child events and where idempotency applies.
 
-### Bài 4 — Đổi thứ tự và chạy song song
+### Exercise 4 — Permute Order and Run in Parallel
 
-Hoán vị một tập events và chạy các phép map/filter ở chế độ tuần tự lẫn parallelStream. So kết quả theo multiset, không so thứ tự tùy tiện khi hệ thống cho phép reorder.
+Shuffle an event set and run map/filter both sequentially and via parallelStream. Compare multisets rather than assuming fixed list order when reordering is allowed.
 
-**Đạt khi:** Cùng input và ruleVersion tạo Decision tương đương, không dùng mutable Map chia sẻ để làm nhiệm vụ map.
+**Pass when:** Identical inputs and ruleVersion yield equivalent Decisions without any shared mutable Map inside map.
 
-### Bài 5 — Tính khóa cửa sổ mà không gộp
+### Exercise 5 — Compute Window Keys Without Aggregating
 
-Viết hàm windowStartUtc cho fixed windows 5 phút. Cho hai sự kiện có eventTime 09:04:59 và 09:05:00, cùng processingTime 09:10.
+Write windowStartUtc for fixed 5-minute windows. Feed two events with eventTime 09:04:59 and 09:05:00, both having processingTime 09:10.
 
-**Đạt khi:** Event thứ nhất ở cửa sổ 09:00, thứ hai ở 09:05; không nhầm processing time với event time.
+**Pass when:** First maps to window 09:00, second to 09:05, without confusing processing time for event time.
 
-### Bài 6 — Bổ sung tầng stateful cần thiết
+### Exercise 6 — Add the Required Stateful Layer
 
-Sau stateless decide, thêm một tầng dedup theo eventId trên một batch hữu hạn bằng Java Collections. Đối soát tổng 595.75 trước dedup và 555.75 sau dedup, đồng thời báo conflict khi cùng eventId nhưng nội dung khác.
+After stateless decide, add a dedup layer by eventId over a finite batch using Java Collections. Reconcile 595.75 pre-dedup and 555.75 post-dedup, flagging conflicts on same eventId with differing payloads.
 
-**Đạt khi:** Phân biệt hai tầng theo semantics, và không đặt bộ Set dùng xuyên các event vào trong hàm decide.
+**Pass when:** Both layers are separated semantically, without putting cross-event Sets inside decide.
 
-### Bài 7 — Mô phỏng crash và sink idempotent
+### Exercise 7 — Simulate Crash and Idempotent Sink
 
-Giả sử E02 được gửi tới sink nhưng worker crash trước ack source. Cho event được xử lý lại, thiết kế một khóa idempotency cho bản thanh toán và lưu output bằng upsert hoặc unique constraint.
+Suppose E02 writes to the sink yet the worker crashes before acking the source. Reprocess the event, design a payment idempotency key, and persist via upsert or unique constraint.
 
-**Đạt khi:** Hai attempts tạo một logical effect; bộ đếm attempts tách khỏi số thanh toán duy nhất.
+**Pass when:** Two attempts produce one logical effect; attempt counters remain separate from unique payment counts.
 
-### Bài 8 — Backpressure và fault injection
+### Exercise 8 — Backpressure and Fault Injection
 
-Nguồn 15.000 event/s, sink 12.000 event/s. Tính backlog sau 60 giây, đề xuất bounded queue và concurrency limit, sau đó gây sink timeout hoặc quarantine failure.
+Source 15,000 events/s, sink 12,000 events/s. Compute backlog after 60 seconds, propose bounded queues and concurrency limits, then inject sink timeouts or quarantine failures.
 
-**Đạt khi:** Giải thích được vì sao stateless mapper không tự giải quyết bộ nhớ/lag, và khi nào tiến source offset được xem là an toàn.
+**Pass when:** You explain why stateless mappers don't solve memory/lag on their own and when advancing source offsets is safe.
 
-## 20. Checklist trước khi triển khai phép biến đổi không trạng thái
+## 20. Pre-Deployment Checklist for Stateless Transformations
 
-- [ ] Xác định chính xác thao tác cần xử lý độc lập trên từng event.
-- [ ] Phân biệt stateless với pure, deterministic và idempotent.
-- [ ] Có schema/contract cho ID, status, currency, amount và eventTime.
-- [ ] Chuẩn hóa đúng kiểu, đơn vị, timezone, decimal và case theo hợp đồng.
-- [ ] Không dùng mutable state xuyên event trong map/filter mà vẫn gọi là stateless.
-- [ ] Không dùng đồng hồ hiện tại hoặc config mutable cho output nghiệp vụ cần replay.
-- [ ] Trả Decision/command rõ ràng thay vì ghi sink ngay trong callback.
-- [ ] Phân loại accepted, filtered và invalid với reason có ưu tiên rõ.
-- [ ] Có đường xử lý/quarantine cho input lỗi, không bỏ âm thầm.
-- [ ] FlatMap có cardinality và child identity ổn định khi retry.
-- [ ] Hiểu key/windowStart mapping khác keyed/window aggregation.
-- [ ] Phân biệt Java Stream API hữu hạn với runtime streaming có broker/checkpoint.
-- [ ] Dedup, join, count, sum, latest state được giao đúng tầng stateful.
-- [ ] Không coi bản replay là unique event chỉ vì map tạo cùng output.
-- [ ] Sink và source progress có chiến lược retry/ack/idempotency thích hợp.
-- [ ] Có quy tắc ordering và partitioning khi chạy nhiều worker.
-- [ ] Đồng bộ schemaVersion/ruleVersion giữa các worker khi rollout.
-- [ ] Có bounded buffers, rate limit, backpressure và metric latency.
-- [ ] Test determinism, đảo thứ tự và so multiset các Decision.
-- [ ] Test invalid input, retry, DLQ failure, late event và sink timeout.
-- [ ] Đối soát riêng số input deliveries, logical unique events và committed effects.
-- [ ] Không tuyên bố exactly-once end-to-end chỉ vì hàm biến đổi không có state.
+- [ ] Identified exact per-event operations suitable for independent processing.
+- [ ] Distinguished stateless from pure, deterministic, and idempotent.
+- [ ] Contracted schemas for ID, status, currency, amount, and eventTime.
+- [ ] Normalized types, units, timezones, decimals, and casing per contract.
+- [ ] Never hid mutable cross-event state inside map/filter while calling it stateless.
+- [ ] Never used wall-clock time or unversioned mutable config for replayable business outputs.
+- [ ] Returned explicit Decisions/commands instead of writing sinks inside callbacks.
+- [ ] Classified accepted, filtered, and invalid records with clear reason precedence.
+- [ ] Provided quarantine/error paths for invalid inputs, never dropping silently.
+- [ ] Verified flatMap cardinality and stable child identities across retries.
+- [ ] Recognized key/windowStart mapping differs from keyed/window aggregation.
+- [ ] Distinguished finite Java Stream API from broker/checkpoint streaming runtimes.
+- [ ] Delegated dedup, joins, counts, sums, and latest state to proper stateful layers.
+- [ ] Never treated replays as unique events just because map emits identical outputs.
+- [ ] Paired sinks and source progress with retry/ack/idempotency strategies.
+- [ ] Defined ordering and partitioning rules across multiple workers.
+- [ ] Synchronized schemaVersion/ruleVersion across workers during rollouts.
+- [ ] Configured bounded buffers, rate limits, backpressure, and latency metrics.
+- [ ] Tested determinism, input permutation, and Decision multiset equivalence.
+- [ ] Tested invalid inputs, retries, DLQ failures, late events, and sink timeouts.
+- [ ] Reconciled input deliveries, logical unique events, and committed effects separately.
+- [ ] Never claimed end-to-end exactly-once solely from stateless transform functions.
 
-**Điểm cốt lõi:** Phép biến đổi không trạng thái biến mỗi event thành kết quả dựa trên **chính nội dung event và quy tắc đã chốt**. Nó rất phù hợp với chuẩn hóa, map, filter, flatMap, định tuyến và tính khóa thời gian, giúp pipeline DATA_PROCESSING dễ kiểm thử, tái lập và mở rộng ngang. Nhưng **không trạng thái ở phép biến đổi không đồng nghĩa không có trạng thái ở toàn hệ thống**: dedup, join, grouping, cửa sổ, checkpoint, nguồn và sink vẫn cần hợp đồng tiến độ, backpressure, idempotency và phục hồi. Thiết kế đúng là tách rõ trách nhiệm từng tầng, bảo toàn dữ liệu và kiểm chứng kết quả cả khi luồng đến muộn, sai thứ tự hoặc được phát lại.
-
-
-
-
-
+**Core takeaway:** Stateless transformations convert each event based strictly on **its own content and pinned rules**. They excel at normalization, map, filter, flatMap, routing, and time-key derivation, keeping DATA_PROCESSING pipelines easy to test, reproduce, and scale horizontally. Yet **stateless operators do not mean a stateless system**: dedup, joins, grouping, windows, checkpoints, sources, and sinks still need progress contracts, backpressure, idempotency, and recovery. Sound engineering separates layer responsibilities clearly, preserves data, and verifies results even under late, out-of-order, or replayed streams.

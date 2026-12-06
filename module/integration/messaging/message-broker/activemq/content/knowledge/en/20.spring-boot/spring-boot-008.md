@@ -1,25 +1,25 @@
-# Cấu hình nhiều broker hoặc nhiều ConnectionFactory trong một ứng dụng
+# Configuring Multiple Brokers or Multiple ConnectionFactories in One Application
 
-> **Chương:** Spring Boot  
-> **Phạm vi:** Spring Boot 3.x, Spring JMS/Jakarta Messaging và ActiveMQ Classic/Artemis. Ví dụ triển khai chính dùng **hai broker Artemis độc lập**; tích hợp Classic được giải thích riêng để không trộn API JMS hoặc wire protocol.
+> **Chapter:** Spring Boot  
+> **Scope:** Spring Boot 3.x, Spring JMS/Jakarta Messaging, and ActiveMQ Classic/Artemis. The main implementation example uses **two independent Artemis brokers**; Classic integration is explained separately to avoid mixing JMS APIs or wire protocols.
 
-Một dịch vụ có thể nhận **OrderCreated** từ broker Orders, rồi phát lệnh **ChargePayment** sang broker Billing. Nếu ứng dụng chỉ dùng một **JmsTemplate** mặc định, hoặc một listener không chỉ rõ ConnectionFactory, rất dễ gửi nhầm broker khi hai phía có cùng tên queue. Nguy hiểm hơn, nếu Billing đã nhận lệnh còn Orders chưa commit ACK thì một lần crash có thể khiến lệnh được gửi lại.
+A service might receive **OrderCreated** from an Orders broker and then send a **ChargePayment** command to a Billing broker. If the application relies on a single default **JmsTemplate**, or a listener does not specify a ConnectionFactory, it is easy to send to the wrong broker when both sides share queue names. Worse, if Billing receives the command while Orders has not yet committed its ACK, a crash can cause the command to be sent again.
 
-Bài này giải quyết ba vấn đề thực hành: **định danh từng broker bằng nhóm bean riêng**, **gắn đúng producer và listener với từng nhóm**, và **quản lý lỗi/giao dịch ở ranh giới hai broker**. Không cần ôn lại toàn bộ JMS; các ví dụ chỉ dùng những API cần cho cấu hình nhiều nguồn kết nối.
+This article addresses three practical problems: **identifying each broker with a dedicated group of beans**, **binding the right producers and listeners to each group**, and **managing errors/transactions across the two-broker boundary**. There is no need to review all of JMS; examples use only the APIs needed to configure multiple connection sources.
 
-## 1. Xác định bài toán: nhiều broker, nhiều factory hay nhiều queue?
+## 1. Framing the problem: multiple brokers, multiple factories, or multiple queues?
 
-| Tình huống | Cần tách ConnectionFactory? | Lý do |
+| Scenario | Separate ConnectionFactory needed? | Rationale |
 |---|---|---|
-| Orders và Billing là hai Artemis broker độc lập | **Có** | URL, credential, vòng đời kết nối và failure domain khác nhau |
-| Một ActiveMQ Classic và một Artemis | **Có** | Cần client và protocol phù hợp từng broker |
-| Một broker, hai JMS Queue, cùng tài khoản | **Thường không** | Một factory và JmsTemplate có thể gửi tới nhiều destination |
-| Một broker nhưng hai tài khoản/quyền khác nhau | **Có thể** | Tách security principal và pool/timeout |
-| Một logical broker có active/backup HA | **Không nhất thiết** | Dùng cơ chế failover/HA của client, không tùy tiện coi hai node là hai broker nghiệp vụ |
-| Một broker có cả queue và topic | **Thường không** | Có thể tách JmsTemplate và listener container theo pubSubDomain nhưng dùng cùng ConnectionFactory |
-| Broker được thêm/bớt động cho nhiều tenant | **Có thể cần registry động** | Hai bean tĩnh không đáp ứng lifecycle và isolation động |
+| Orders and Billing are two independent Artemis brokers | **Yes** | URLs, credentials, connection lifecycles, and failure domains differ |
+| One ActiveMQ Classic and one Artemis | **Yes** | Each broker requires its matching client and protocol |
+| One broker, two JMS Queues, same account | **Usually no** | One factory and JmsTemplate can send to multiple destinations |
+| One broker with two distinct accounts/permissions | **Possibly** | Separates security principals and pool/timeouts |
+| One logical broker with active/backup HA | **Not necessarily** | Use the client's failover/HA mechanism rather than treating two nodes as two business brokers |
+| One broker with both queues and topics | **Usually no** | Can separate JmsTemplate and listener containers by `pubSubDomain` while sharing the ConnectionFactory |
+| Brokers added/removed dynamically across many tenants | **May need a dynamic registry** | Two static beans cannot satisfy dynamic lifecycles and isolation |
 
-**ConnectionFactory quyết định kết nối đến broker nào.** Một JMS Destination tên **orders.events.v1** không chứa thông tin host; hai broker có thể có hai queue cùng tên mà hoàn toàn độc lập.
+**ConnectionFactory determines which broker you connect to.** A JMS Destination named **orders.events.v1** carries no host information; two brokers can host identically named queues completely independently.
 
 ~~~mermaid
 flowchart LR
@@ -30,7 +30,7 @@ flowchart LR
     BC --> BB["Billing Artemis<br/>billing.commands.v1"]
 ~~~
 
-Đề xuất naming convention:
+Recommended naming convention:
 
 ~~~text
 Orders side:
@@ -46,43 +46,43 @@ Billing side:
     billing credentials + health + DLQ
 ~~~
 
-Nếu Billing chỉ nhận message từ ứng dụng mà không có @JmsListener phía ứng dụng, có thể không cần billingListenerContainerFactory. Nguyên tắc là **khai báo những tài nguyên cần dùng và đặt tên tường minh**, không nhân đôi cho đẹp sơ đồ.
+If Billing only receives messages from the application without any `@JmsListener` on the application side, `billingListenerContainerFactory` may be omitted. The rule is to **declare the resources actually needed and name them explicitly**, rather than duplicating beans just for diagram symmetry.
 
-## 2. Những điều Spring Boot auto-configuration không tự làm
+## 2. What Spring Boot auto-configuration does not do automatically
 
-Spring Boot có JMS auto-configuration thuận tiện cho trường hợp **một ConnectionFactory mặc định**. Khi làm việc với nhiều broker:
+Spring Boot provides convenient JMS auto-configuration for **one default ConnectionFactory**. When working with multiple brokers:
 
-- Các thuộc tính **spring.artemis.*** hoặc **spring.activemq.*** thường phục vụ factory tự động mặc định; chúng **không tự sinh ra hai factory Orders/Billing**.
-- Khi ứng dụng khai báo nhiều bean **jakarta.jms.ConnectionFactory** cùng kiểu, injection không có **@Qualifier** có thể báo **NoUniqueBeanDefinitionException**.
-- Auto-configuration có thể **back off** khi đã có bean cùng loại do người dùng định nghĩa. Vì vậy không nên dựa vào việc Boot sẽ luôn tạo thêm một JmsTemplate hoặc listener factory ngầm.
-- **@Primary** chỉ giúp chọn một bean mặc định ở những injection không có qualifier. Nó không làm mọi listener tự kết nối đúng broker theo tên destination.
-- **@JmsListener** không chỉ rõ **containerFactory** thường cần một factory mặc định mang tên **jmsListenerContainerFactory**; nếu bean này vắng mặt, startup có thể lỗi; nếu trỏ sai broker, lỗi khó thấy hơn.
+- Properties under **spring.artemis.*** or **spring.activemq.*** typically serve the single auto-configured factory; they **do not automatically generate both Orders and Billing factories**.
+- Once an application declares multiple **jakarta.jms.ConnectionFactory** beans of the same type, injection without **@Qualifier** can throw **NoUniqueBeanDefinitionException**.
+- Auto-configuration may **back off** when user-defined beans of the same type exist. Therefore, never assume Boot will still create an implicit JmsTemplate or listener factory.
+- **@Primary** only designates a default bean for unqualified injections. It does not magically route every listener to the right broker by destination name.
+- **@JmsListener** without an explicit **containerFactory** typically looks for a default factory named **jmsListenerContainerFactory**; if missing, startup can fail; if pointing to the wrong broker, the bug is much harder to spot.
 
-**Chiến lược minh bạch:** tự khai báo hai ConnectionFactory, hai JmsTemplate và hai listener container factory; cấu hình ứng dụng nằm dưới **app.messaging.orders** và **app.messaging.billing**.
+**Explicit strategy:** declare two ConnectionFactories, two JmsTemplates, and two listener container factories; keep application configuration under **app.messaging.orders** and **app.messaging.billing**.
 
-### 2.1. Không trộn javax.jms với jakarta.jms
+### 2.1. Do not mix javax.jms with jakarta.jms
 
-| Stack | Namespace | Điều kiện |
+| Stack | Namespace | Condition |
 |---|---|---|
-| Spring Boot 3.x / Spring Framework 6 | **jakarta.jms** | Client phải triển khai Jakarta Messaging |
-| Spring Boot 2.x / Spring Framework 5 | **javax.jms** | Dùng client thuộc thế hệ javax phù hợp |
-| Artemis Jakarta client trong Boot 3 | **jakarta.jms** | Core protocol acceptor/client phù hợp |
-| Classic trong Boot 3 | **jakarta.jms** | Cần Classic client có Jakarta support tương thích với phiên bản broker |
+| Spring Boot 3.x / Spring Framework 6 | **jakarta.jms** | Client must implement Jakarta Messaging |
+| Spring Boot 2.x / Spring Framework 5 | **javax.jms** | Use clients from the matching `javax` generation |
+| Artemis Jakarta client in Boot 3 | **jakarta.jms** | Compatible Core protocol acceptor/client |
+| Classic in Boot 3 | **jakarta.jms** | Needs a Classic client with Jakarta support compatible with the broker version |
 
-Hai namespace không phải hai alias của cùng kiểu Java. Không ép cast một **javax.jms.ConnectionFactory** vào Spring JMS 6. Nếu tích hợp cả Classic và Artemis, chọn đúng dependency và kiểm tra classpath trước khi khởi động.
+The two namespaces are not aliases for the same Java types. Never force-cast a **javax.jms.ConnectionFactory** into Spring JMS 6. If integrating both Classic and Artemis, choose matching dependencies and inspect the classpath before startup.
 
-## 3. Hai broker Artemis: dependency và application.yml
+## 3. Two Artemis brokers: dependencies and application.yml
 
-Giả sử môi trường lab có hai Artemis instance tách biệt:
+Assume the lab environment has two separate Artemis instances:
 
 ~~~text
 Orders  → tcp://127.0.0.1:61616 → queue lab.orders.events.v1
 Billing → tcp://127.0.0.1:61626 → queue lab.billing.commands.v1
 ~~~
 
-Hai cổng chỉ là **ví dụ**. Trên mỗi broker phải có acceptor Core phù hợp, queue ANYCAST tương ứng, user có quyền send/consume và chính sách redelivery/DLQ của riêng broker.
+These two ports are **examples**. Each broker must have a matching Core acceptor, corresponding ANYCAST queue, user with send/consume permissions, and its own redelivery/DLQ policies.
 
-### 3.1. Dependency Maven dưới Spring Boot 3 BOM/parent
+### 3.1. Maven dependencies under Spring Boot 3 BOM/parent
 
 ~~~xml
 <dependencies>
@@ -97,9 +97,9 @@ Hai cổng chỉ là **ví dụ**. Trên mỗi broker phải có acceptor Core p
 </dependencies>
 ~~~
 
-Starter Artemis giúp đưa Spring JMS và Artemis Jakarta client phù hợp với BOM của Boot. Actuator không bắt buộc để gửi/nhận, nhưng hữu ích cho vận hành; **health theo từng broker cần cấu hình chủ động**, không mặc định coi một health UP là cả hai khỏe.
+The Artemis starter supplies Spring JMS and the Artemis Jakarta client matching Boot's BOM. Actuator is not required for send/receive, though it helps operations; **per-broker health checks must be configured actively**, rather than assuming a single health `UP` means both brokers are healthy.
 
-### 3.2. Custom properties cho hai broker
+### 3.2. Custom properties for both brokers
 
 ~~~yaml
 app:
@@ -116,13 +116,13 @@ app:
       queue: "lab.billing.commands.v1"
 ~~~
 
-**Chú ý:** không commit mật khẩu thật vào YAML. Hai password không có fallback; production nên cấp qua secret manager/environment. URI ví dụ chưa mã hóa, chỉ phù hợp lab cục bộ; production cần TLS, xác minh hostname/certificate và secret riêng cho hai broker.
+**Attention:** never commit real passwords into YAML. Neither password has a fallback; production must supply them via a secret manager/environment. The example URIs are unencrypted and fit only local labs; production requires TLS, hostname/certificate verification, and separate secrets per broker.
 
-Custom properties này được đọc bởi cấu hình Java ở mục kế tiếp. Thay đổi **spring.artemis.broker-url** mà không đổi **app.messaging.orders.broker-url** sẽ **không** đổi URL do code tự tạo trong ví dụ này.
+These custom properties are read by the Java configuration in the next section. Changing **spring.artemis.broker-url** without updating **app.messaging.orders.broker-url** will **not** alter the URL built by this example's custom configuration.
 
-### 3.3. Bind properties vào record
+### 3.3. Binding properties to a record
 
-Tập tin **BrokerTopology.java**:
+File **BrokerTopology.java**:
 
 ~~~java
 package com.example.multijms;
@@ -141,11 +141,11 @@ public record BrokerTopology(Broker orders, Broker billing) {
 }
 ~~~
 
-Spring Boot 3 hỗ trợ constructor binding đối với record theo quy tắc ConfigurationProperties. Trong production nên bổ sung Bean Validation (**@NotBlank**, @Validated và dependency validation) hoặc validation riêng để phát hiện thiếu URL, username, password, queue **lúc startup**, không đợi đến khi nhận event mới thất bại.
+Spring Boot 3 supports constructor binding for records per `ConfigurationProperties` rules. In production, add Bean Validation (**@NotBlank**, `@Validated`, and the validation dependency) or custom validation to catch missing URL, username, password, or queue **at startup**, rather than failing when the first event arrives.
 
-## 4. Khai báo ConnectionFactory, template và listener factory
+## 4. Declaring ConnectionFactories, templates, and listener factories
 
-Tập tin **BrokerJmsConfiguration.java**:
+File **BrokerJmsConfiguration.java**:
 
 ~~~java
 package com.example.multijms;
@@ -237,25 +237,25 @@ public class BrokerJmsConfiguration {
 }
 ~~~
 
-### 4.1. Vì sao không đặt @Primary trong ví dụ?
+### 4.1. Why omit @Primary in the example?
 
-Khi có hai ConnectionFactory/JmsTemplate ngang hàng, không có broker mặc định an toàn. **@Primary** có thể che một lỗi injection: service định gửi Billing nhưng quên qualifier lại gửi Orders. Để lập trình viên phải chỉ định rõ ranh giới, bài này **không dùng @Primary**.
+When two ConnectionFactories/JmsTemplates are peers, there is no safe default broker. **@Primary** can hide an injection mistake: a service intending to send to Billing forgets its qualifier and quietly sends to Orders. To force developers to specify boundaries explicitly, this article **omits @Primary**.
 
-Nếu một thư viện thực sự yêu cầu default ConnectionFactory, có thể chọn @Primary có chủ đích và ghi rõ phạm vi; mọi listener nghiệp vụ vẫn nên khai báo **containerFactory** cụ thể.
+If a library genuinely requires a default ConnectionFactory, you may designate `@Primary` deliberately with a documented scope; all business listeners should still specify an explicit **containerFactory**.
 
-### 4.2. Hai local JMS transactions là hai tài nguyên
+### 4.2. Two local JMS transactions are two separate resources
 
-**setSessionTransacted(true)** trên listener container khiến việc nhận message từ **broker của factory đó** được commit/rollback theo callback. **setSessionTransacted(true)** trên JmsTemplate khiến việc send qua template có local JMS transaction phù hợp. Hai transaction cục bộ **không tự kết hợp thành một transaction phân tán** khi factory trỏ tới hai broker độc lập.
+**setSessionTransacted(true)** on a listener container ensures message receipt from **that factory's broker** commits or rolls back with the callback. **setSessionTransacted(true)** on `JmsTemplate` gives template sends an appropriate local JMS transaction. Two local transactions **do not merge into a distributed transaction** when their factories target two independent brokers.
 
-Ngoài ra, **setConcurrency("1-3")** có thể tạo nhiều sessions/consumers. Không hứa giữ đúng total order của queue khi callback xử lý song song. Nếu xử lý yêu cầu ordering theo orderId hoặc paymentAttemptId, phải thiết kế phân vùng/serialization và idempotency phù hợp.
+Additionally, **setConcurrency("1-3")** can spin up multiple sessions/consumers. Do not promise strict global queue ordering when callbacks run concurrently. If processing requires ordering by `orderId` or `paymentAttemptId`, design partitioning/serialization and idempotency accordingly.
 
-### 4.3. Khi nào cần cấu hình thêm?
+### 4.3. When is additional configuration needed?
 
-Mẫu trên dùng queue và String/TextMessage. Nếu ứng dụng dùng topic, phải cấu hình **pubSubDomain=true** trên template/container thích hợp. Nếu muốn parse JSON thẳng thành object, cài **MessageConverter** được kiểm soát và cấu hình cho **đúng template và đúng listener factory**; một converter gắn cho Orders không tự áp sang Billing.
+The pattern above uses queues and `String`/`TextMessage`. If the application uses topics, configure **pubSubDomain=true** on the corresponding template/container. If parsing JSON straight into objects, install a controlled **MessageConverter** on **both the right template and the right listener factory**; a converter attached to Orders does not automatically apply to Billing.
 
-## 5. Gửi đúng broker qua JmsTemplate có qualifier
+## 5. Sending to the right broker via qualified JmsTemplate
 
-Tập tin **OrderEventPublisher.java**:
+File **OrderEventPublisher.java**:
 
 ~~~java
 package com.example.multijms;
@@ -295,11 +295,11 @@ public class OrderEventPublisher {
 }
 ~~~
 
-**JmsTemplate là bean được cấu hình sẵn, có thể được gọi từ nhiều service/thread theo mô hình Spring;** không chia sẻ trực tiếp một raw **jakarta.jms.Session** giữa các thread. Tên destination của phương thức **convertAndSend** là queue **trên broker mà ordersTemplate đã gắn qua ConnectionFactory**.
+**`JmsTemplate` is a configured bean meant to be called across services/threads in the Spring model;** never share a raw **jakarta.jms.Session** across threads. The destination string passed to **convertAndSend** resolves to the queue **on the broker bound to `ordersTemplate` via its ConnectionFactory**.
 
-Ví dụ tạo eventId cho một sự kiện demo. Trong production, khi retry vì timeout, phải **giữ lại eventId đã được lưu** (outbox hoặc nguồn dữ liệu nghiệp vụ). Gọi lại method và sinh UUID mới cho cùng một event logic sẽ phá idempotency.
+The example generates `eventId` for a demo event. In production, when retrying after a timeout, you must **reuse the persisted `eventId`** (from an outbox or business source of truth). Calling this method again and generating a fresh UUID for the same logical event breaks idempotency.
 
-## 6. Gắn @JmsListener với broker đúng bằng containerFactory
+## 6. Binding @JmsListener to the right broker via containerFactory
 
 ~~~mermaid
 sequenceDiagram
@@ -317,9 +317,9 @@ sequenceDiagram
     L->>O: Orders listener local TX commit
 ~~~
 
-### 6.1. Listener phía Orders chuyển tiếp sang Billing
+### 6.1. Orders listener forwarding to Billing
 
-Tập tin **OrdersToBillingBridge.java**:
+File **OrdersToBillingBridge.java**:
 
 ~~~java
 package com.example.multijms;
@@ -352,9 +352,9 @@ public class OrdersToBillingBridge {
 
         String commandId = "bill-" + eventId;
 
-        // Lab chỉ chuyển tiếp body để minh họa wiring.
-        // Production phải validate schema và chuyển đổi event
-        // thành command nghiệp vụ, không charge trực tiếp từ raw JSON.
+        // Lab forwards body as-is to illustrate wiring.
+        // Production must validate schema and map event
+        // to a business command, never charge directly from raw JSON.
         billingTemplate.convertAndSend(
             topology.billing().queue(),
             orderJson,
@@ -371,16 +371,16 @@ public class OrdersToBillingBridge {
 }
 ~~~
 
-Hai ranh giới độc lập:
+Two independent boundaries:
 
-- **@JmsListener.containerFactory** xác định consumer nhận từ **Orders**. Chỉ ghi **destination=orders queue** không đủ vì queue name không chứa broker.
-- **billingJmsTemplate** được inject bằng qualifier, nên send đi **Billing**. Nhầm template sẽ gửi sang broker khác dù destination string nhìn hợp lý.
+- **@JmsListener.containerFactory** determines that the consumer reads from **Orders**. Specifying only **destination=orders queue** is insufficient because a queue name carries no broker address.
+- **billingJmsTemplate** is injected with a qualifier, so sends go to **Billing**. Using the wrong template sends to the other broker even when the destination string looks plausible.
 
-**_AMQ_DUPL_ID** là thuộc tính duplicate detection của Artemis, chỉ dùng để giảm bản publish trùng khi ID còn trong cache đúng address. Không dùng nó làm bằng chứng một hiệu ứng thanh toán được thực hiện đúng một lần; Billing consumer vẫn phải có business idempotency.
+**_AMQ_DUPL_ID** is Artemis's duplicate-detection property, useful only to reduce duplicate publishes while the ID remains in that address's duplicate cache. Never treat it as proof that a payment effect happened once; the Billing consumer still requires business idempotency.
 
-### 6.2. Listener phía Billing nhận qua factory khác
+### 6.2. Billing listener receiving via the other factory
 
-Tập tin **BillingCommandsListener.java**:
+File **BillingCommandsListener.java**:
 
 ~~~java
 package com.example.multijms;
@@ -400,41 +400,41 @@ public class BillingCommandsListener {
             String body,
             @Header("commandId") String commandId) {
 
-        // Chỉ là lab. Production: idempotent inbox/commandId,
-        // commit side effect an toàn rồi trả về để container
-        // commit JMS receive của Billing.
+        // Lab only. Production: idempotent inbox/commandId,
+        // safely commit side effect, then return so the container
+        // commits Billing's JMS receive.
         System.out.println("Billing commandId=" + commandId
             + ", payload length=" + body.length());
     }
 }
 ~~~
 
-Spring JMS xử lý TextMessage → String qua converter phù hợp và đưa JMS properties vào Spring message headers để **@Header** truy cập. Với payload class JSON, cần converter/schema được cài trên **từng container factory** thay vì giả định converter của template khác được chia sẻ.
+Spring JMS converts `TextMessage` → `String` via the configured converter and exposes JMS properties as Spring message headers for **@Header**. For JSON POJO payloads, install the converter/schema on **each container factory** instead of assuming a template's converter is shared.
 
-### 6.3. Lỗi rất dễ mắc
+### 6.3. A very easy mistake to make
 
 ~~~java
-// Không rõ default listener factory trỏ tới broker nào:
+// Unclear which broker the default listener factory points to:
 @JmsListener(destination = "lab.orders.events.v1")
 public void onMessage(String body) {
     // ...
 }
 ~~~
 
-Annotation không chỉ rõ containerFactory sẽ cần **default jmsListenerContainerFactory**. Nếu thiếu, application có thể lỗi startup; nếu trỏ sang Billing, listener có thể tiêu thụ nhầm queue cùng tên trên Billing. Trong hệ multi-broker nên yêu cầu mọi listener ghi rõ **containerFactory**.
+An annotation omitting `containerFactory` expects a **default `jmsListenerContainerFactory`**. If missing, startup may fail; if wired to Billing, the listener could consume from an identically named queue on Billing. In multi-broker setups, require every listener to declare **containerFactory** explicitly.
 
-Đến đây ứng dụng đã có **hai ConnectionFactory, hai template và hai listener containers độc lập**; phần tiếp theo đánh giá điều gì xảy ra nếu một broker hoặc một transaction thất bại.
+At this point the application has **two ConnectionFactories, two templates, and two independent listener containers**; the next section examines what happens when one broker or transaction fails.
 
 
-## 7. Hai local JMS transactions không tạo distributed transaction
+## 7. Two local JMS transactions do not form a distributed transaction
 
-**setSessionTransacted(true)** trên Orders listener và Billing JmsTemplate tạo ra **hai local JMS transactions** ở hai broker độc lập. Trong ví dụ ở mục 6:
+**setSessionTransacted(true)** on the Orders listener and Billing `JmsTemplate` creates **two local JMS transactions** across two independent brokers. In section 6's flow:
 
-1. Orders dispatch event trong session nhận của listener Orders.
-2. Listener gọi billingTemplate để gửi command. Billing send hoàn tất transaction cục bộ trước khi lệnh convertAndSend trả về bình thường.
-3. Listener Orders trở về; container Orders mới commit receive trên Orders.
+1. Orders dispatches the event inside the Orders listener's receive session.
+2. The listener invokes `billingTemplate` to send the command. The Billing send commits its local transaction before `convertAndSend` returns normally.
+3. The Orders listener returns; only then does the Orders container commit the Orders receive.
 
-**Có cửa sổ lỗi sau bước 2, trước bước 3.** Nếu process crash, Billing đã có command nhưng Orders có thể giao lại event.
+**A failure window exists after step 2 and before step 3.** If the process crashes there, Billing already has the command while Orders may redeliver the event.
 
 ~~~mermaid
 sequenceDiagram
@@ -444,43 +444,43 @@ sequenceDiagram
     O->>S: Deliver evt-42 (Orders TX)
     S->>B: Send bill-evt-42 (Billing TX)
     B-->>S: Billing commit OK
-    Note over S,O: JVM crash trước Orders commit
+    Note over S,O: JVM crash before Orders commit
     O->>S: Redeliver evt-42
-    S->>B: Send bill-evt-42 lần hai
-    Note over B: Có thể có duplicate command
+    S->>B: Send bill-evt-42 a second time
+    Note over B: Duplicate command possible
 ~~~
 
-### 7.1. Ma trận lỗi
+### 7.1. Failure matrix
 
-| Tình huống | Orders | Billing | Phương án |
+| Scenario | Orders | Billing | Mitigation |
 |---|---|---|---|
-| Billing không kết nối được, send throw | Listener Orders rollback theo transaction container | Không có commit Billing được xác nhận | Orders redelivery/backoff có giới hạn |
-| Billing commit rồi app crash | Orders receive chưa commit; có thể redeliver | Đã nhận command | Giữ commandId và Billing idempotency |
-| Billing send bị timeout, kết quả chưa rõ | Orders có thể rollback | **Không biết chắc** command đã được nhận chưa | Retry cùng business ID, reconcile |
-| Orders commit, Billing consumer lỗi | Orders đã ACK | Billing retry/DLQ độc lập | Quan sát trên broker Billing |
-| Billing outage kéo dài | Orders backlog/DLQ tăng | Không xử lý | Timeout, backpressure, kế hoạch recovery |
+| Billing unreachable, send throws | Orders listener rolls back per container transaction | No Billing commit confirmed | Bounded Orders redelivery/backoff |
+| Billing commits then app crashes | Orders receive uncommitted; may redeliver | Command received | Preserve `commandId` and Billing idempotency |
+| Billing send times out, uncertain outcome | Orders may roll back | **Uncertain** whether command arrived | Retry with same business ID, reconcile |
+| Orders commits, Billing consumer fails | Orders ACKed | Billing retries/DLQ independently | Monitor on Billing broker |
+| Prolonged Billing outage | Orders backlog/DLQ grows | Not processing | Timeouts, backpressure, recovery plan |
 
-### 7.2. @Transactional có giải quyết được không?
+### 7.2. Does @Transactional solve it?
 
-Một annotation **@Transactional** thông thường chỉ chọn một **PlatformTransactionManager**. Nó không tự gom:
+A standard **@Transactional** annotation picks a single **PlatformTransactionManager**. It does not automatically combine:
 
 - Orders JMS session.
 - Billing JMS session.
-- Transaction PostgreSQL.
-- Lời gọi external payment API.
+- PostgreSQL transaction.
+- External payment API calls.
 
-Có thể dùng **JmsTransactionManager** cho từng ConnectionFactory nhưng hai local managers không tương đương **XA two-phase commit**. Nếu thật sự cần atomicity xuyên broker phải đánh giá **XA-capable connection factories, JTA coordinator, transaction recovery, broker support và chi phí vận hành**. Không coi đây là một thay đổi chỉ cần thêm một annotation.
+You can define a **JmsTransactionManager** per ConnectionFactory, yet two local managers do not equal **XA two-phase commit**. If cross-broker atomicity is truly required, evaluate **XA-capable connection factories, a JTA coordinator, transaction recovery, broker support, and operational overhead**. Never treat it as a one-annotation change.
 
-### 7.3. Thiết kế at-least-once + idempotency
+### 7.3. At-least-once + idempotency design
 
-Trong nhiều dịch vụ, cách tiếp cận thực tế là:
+In many services, the practical design is:
 
-- Tạo **eventId** ổn định trước publish; giữ nguyên qua retry/redelivery.
-- Tạo **commandId** ổn định cho Billing, ví dụ **bill-evt-42**, không sinh UUID mới trong mỗi callback.
-- Với Artemis, dùng **_AMQ_DUPL_ID** trên lần publish Billing để chặn resend khi ID còn trong duplicate cache của address. Cơ chế này có giới hạn, **không thay business idempotency**.
-- Billing consumer lưu commandId hoặc paymentAttemptId vào inbox/unique constraint cùng transaction cập nhật nghiệp vụ.
-- Với payment API ngoài database, truyền idempotency key khi có hỗ trợ, lưu trạng thái và đối soát lúc timeout/commit chưa rõ.
-- Nếu database và publish phải phối hợp an toàn, dùng **transactional outbox** thay vì giả định hai local commits là nguyên tử.
+- Generate a stable **eventId** before publishing; preserve it across retries/redeliveries.
+- Derive a deterministic **commandId** for Billing, e.g., **bill-evt-42**, rather than generating a new UUID inside each callback.
+- On Artemis, set **_AMQ_DUPL_ID** on the Billing publish to curb resends while the ID sits in the address's duplicate cache. This mechanism has bounds and **does not replace business idempotency**.
+- Billing consumer records `commandId` or `paymentAttemptId` in an inbox/unique constraint within the same transaction updating business state.
+- For external payment APIs outside the DB, pass an idempotency key if supported, persist state, and reconcile uncertain timeouts/commits.
+- When DB writes and publishing must stay consistent, use a **transactional outbox** instead of assuming two local commits are atomic.
 
 ~~~sql
 CREATE TABLE processed_billing_commands (
@@ -491,65 +491,65 @@ CREATE TABLE processed_billing_commands (
 );
 ~~~
 
-**Chú ý:** marker đã xử lý và update nghiệp vụ trong cùng database phải commit chung một transaction. Nếu side effect đi qua payment provider bên ngoài, SQL transaction không tự bao trùm provider; cần idempotency/reconciliation ở tầng đó.
+**Note:** the processed marker and business update in the same database must commit in a single transaction. If a side effect calls an external payment provider, SQL transactions do not span that provider; enforce idempotency/reconciliation at that layer too.
 
-## 8. Error handling và DLQ tách theo broker
+## 8. Per-broker error handling and DLQ
 
-Không có một DLQ toàn cục cho Spring Boot application khi dùng hai broker.
+There is no global DLQ for a Spring Boot application spanning two brokers.
 
 ~~~text
 Orders:
   orders.events.v1
      → Orders listener rollback
      → Orders redelivery policy
-     → Orders DLQ nếu đạt ngưỡng
+     → Orders DLQ if threshold reached
 
 Billing:
   billing.commands.v1
      → Billing listener rollback
      → Billing redelivery policy
-     → Billing DLQ nếu đạt ngưỡng
+     → Billing DLQ if threshold reached
 ~~~
 
-Nếu Billing đã nhận command nhưng consumer ở Billing bị lỗi, Orders không tự rollback một event đã commit. Khi Orders listener thất bại trước commit, broker Orders quản lý việc giao lại event theo policy riêng.
+If Billing already accepted the command yet the Billing consumer fails, Orders does not automatically roll back an already committed event. When the Orders listener fails before commit, the Orders broker handles event redelivery under its own policy.
 
-### 8.1. Không bắt exception rồi trả về bình thường
+### 8.1. Do not catch exceptions and return normally
 
 ~~~java
 try {
     billingTemplate.convertAndSend(targetQueue, body);
 } catch (Exception failure) {
     log.error("Billing unavailable", failure);
-    // Nếu không có outbox đã ghi bền vững thì return
-    // ở đây làm Orders listener có thể commit sai.
+    // Without a durable outbox already written, returning here
+    // lets the Orders listener commit erroneously.
 }
 ~~~
 
-Với mẫu listener transacted, nếu send sang Billing lỗi mà chưa có nguồn recovery bền vững, hãy để exception thoát khỏi callback để container rollback receive của Orders. Nếu đã lưu công việc vào outbox bền vững thì có thể ACK Orders sau khi commit outbox, để publisher riêng xử lý retry.
+With a transacted listener pattern, if sending to Billing fails and no durable recovery record exists, let the exception escape the callback so the container rolls back the Orders receive. If work was safely persisted to a durable outbox, you may ACK Orders after committing the outbox and let a dedicated publisher handle retries.
 
-### 8.2. Chặn retry nóng và resource exhaustion
+### 8.2. Preventing hot retries and resource exhaustion
 
-- Đặt **connection timeout, reconnect/backoff** cho Billing theo client/version. Nếu Billing down, một send không nên chiếm listener thread vô thời hạn.
-- Giới hạn **Orders listener concurrency** theo năng lực Billing; concurrency quá cao khi down chỉ nhân thêm số thread bị block.
-- Cấu hình **redelivery policy/DLQ Orders** để không đưa cùng message vào callback liên tục.
-- Không chồng **@Retryable vô hạn** trong callback lên broker redelivery mà không tính tổng số lần thử.
-- Khi Billing phục hồi, replay Orders DLQ có kiểm soát và kiểm tra commandId đã được xử lý hay chưa.
-- Theo dõi riêng backlog, consumer lag, DLQ, failover của Orders và Billing.
+- Configure **connection timeouts and reconnect/backoff** for Billing per client/version. When Billing is down, one send must not block a listener thread indefinitely.
+- Cap **Orders listener concurrency** to match Billing's capacity; excessive concurrency during an outage only multiplies blocked threads.
+- Configure **Orders redelivery policies/DLQ** so poison/blocked messages do not spin endlessly in callbacks.
+- Never stack unbounded **@Retryable** inside callbacks on top of broker redelivery without accounting for total attempts.
+- When Billing recovers, replay the Orders DLQ in a controlled manner and check whether each `commandId` was already processed.
+- Monitor backlog, consumer lag, DLQ, and failover separately for Orders and Billing.
 
-**setSessionTransacted(true)** trên DefaultJmsListenerContainerFactory giúp rollback local JMS receive khi listener thất bại; khoảng redelivery, số lượt thử và DLQ còn do broker policy quyết định. Không giả định một thuộc tính **spring.jms.listener.acknowledge-mode** sẽ tự áp cho factory tùy chỉnh ở mục 4.
+**setSessionTransacted(true)** on `DefaultJmsListenerContainerFactory` rolls back the local JMS receive on listener failure; redelivery intervals, max attempts, and DLQ routing also depend on broker policies. Do not assume `spring.jms.listener.acknowledge-mode` automatically applies to the custom factories in section 4.
 
-## 9. Khi dùng đồng thời ActiveMQ Classic và Artemis
+## 9. Using ActiveMQ Classic and Artemis simultaneously
 
-Ví dụ trước dùng hai broker Artemis với cùng class **org.apache.activemq.artemis.jms.client.ActiveMQConnectionFactory**. Trường hợp Classic + Artemis, phần kết nối phải dùng client/protocol tương ứng.
+The earlier example used two Artemis brokers with the same class **org.apache.activemq.artemis.jms.client.ActiveMQConnectionFactory**. For Classic + Artemis, each side must use its matching client and protocol.
 
-| Phía | Client phù hợp | Không được giả định |
+| Side | Appropriate client | Do not assume |
 |---|---|---|
-| Artemis + Spring Boot 3 | Artemis Jakarta client với Core acceptor (hoặc protocol tương thích) | Không copy URI failover của Classic |
-| Classic + Spring Boot 3 | Classic Jakarta-compatible client được phiên bản Classic hỗ trợ | Không trộn artifact chỉ dùng javax.jms với Spring JMS 6 |
-| Classic + Spring Boot 2 | Classic javax.jms client | Không dùng thẳng import jakarta.jms của bài này |
-| AMQP/bridge | Client, header mapping, routing đã kiểm chứng | JMSReplyTo, selector, transaction không tự bảo toàn mọi trường hợp |
+| Artemis + Spring Boot 3 | Artemis Jakarta client with Core acceptor (or compatible protocol) | Do not copy Classic failover URIs |
+| Classic + Spring Boot 3 | Jakarta-compatible Classic client supported by your Classic version | Do not mix `javax.jms`-only artifacts with Spring JMS 6 |
+| Classic + Spring Boot 2 | Classic `javax.jms` client | Do not reuse this article's `jakarta.jms` imports directly |
+| AMQP/bridge | Verified client, header mapping, and routing | `JMSReplyTo`, selectors, and transactions are not preserved automatically in all cases |
 
-**Bean graph vẫn giống nhau** nếu mỗi client cung cấp đúng interface **jakarta.jms.ConnectionFactory**:
+**The bean graph stays the same** as long as each client implements **jakarta.jms.ConnectionFactory**:
 
 ~~~text
 classicConnectionFactory
@@ -561,24 +561,24 @@ artemisConnectionFactory
   → artemisListenerContainerFactory
 ~~~
 
-Nhưng constructor/URI của Classic phải theo Classic client; **không sử dụng Artemis Core client để kết nối một Classic broker chỉ chấp nhận OpenWire**. Với Spring Boot 3, một số phiên bản Classic có dòng **activemq-client-jakarta**; xác minh Jakarta support, OpenWire, TLS và các giới hạn tính năng của phiên bản cụ thể trước khi chọn.
+However, Classic constructors/URIs must follow the Classic client; **do not use the Artemis Core client to connect to a Classic broker accepting only OpenWire**. For Spring Boot 3, some Classic releases offer **activemq-client-jakarta**; verify Jakarta support, OpenWire, TLS, and version-specific limitations before choosing.
 
-Thêm đồng thời hai starter **không có nghĩa** Boot tự sinh hai named ConnectionFactory chính xác. Khai báo bean theo namespace rõ ràng như bài mẫu và kiểm tra dependency conflict.
+Adding both starters **does not mean** Boot automatically creates two accurate named ConnectionFactories. Declare explicit beans per namespace as shown and check for dependency conflicts.
 
-### 9.1. Hai queue cùng tên ở hai broker là hai tài nguyên khác nhau
+### 9.1. Identically named queues on two brokers are two distinct resources
 
 ~~~text
 Orders broker:  events.incoming
 Billing broker: events.incoming
 ~~~
 
-Destination string **events.incoming** không chứa địa chỉ broker. Nếu service inject nhầm template hoặc listener factory, code có thể gửi thành công sang broker sai và khó phát hiện. Log cần cả **logicalBrokerName** và destination, ngoài message/business ID.
+The destination string **events.incoming** contains no broker address. If a service injects the wrong template or listener factory, code may succeed in sending to the wrong broker, making bugs hard to spot. Logs should include both **logicalBrokerName** and destination, alongside message/business IDs.
 
-## 10. Connection/session caching và HA
+## 10. Connection/session caching and HA
 
-Nhiều ConnectionFactory không có nghĩa mỗi message phải khởi tạo TCP socket mới. Spring JmsTemplate và listener container có lifecycle riêng; có thể dùng connection/session caching hoặc pool nhưng phải tách theo broker.
+Multiple ConnectionFactories do not mean opening a fresh TCP socket per message. Spring `JmsTemplate` and listener containers have distinct lifecycles; connection/session caching or pooling can be used, separated per broker.
 
-### 10.1. Helper minh họa CachingConnectionFactory
+### 10.1. Illustrative CachingConnectionFactory helper
 
 ~~~java
 import jakarta.jms.ConnectionFactory;
@@ -598,42 +598,42 @@ public final class JmsConnectionCache {
 }
 ~~~
 
-Helper trên **không tự được đăng ký trong BrokerJmsConfiguration**. Nếu chọn dùng, tạo một wrapper Orders và một wrapper Billing, truyền đúng wrapper đến template/listener tương ứng. Kiểm tra bean destruction, reconnect/failover và giới hạn sessions.
+This helper **is not wired automatically in BrokerJmsConfiguration**. If you adopt it, create one wrapper for Orders and one for Billing, passing each to its matching template/listener. Verify bean destruction, reconnect/failover, and session limits.
 
-**DefaultMessageListenerContainer** đã có caching/recovery riêng. Chồng pool/cache lên có thể gây stale sessions/consumer, đặc biệt khi restart broker. Benchmark và fault-test trước khi dùng. **JmsTemplate** được thiết kế dùng như bean được chia sẻ sau khi cấu hình, nhưng raw **JMS Session/JMSContext** không nên bị nhiều thread dùng đồng thời.
+**DefaultMessageListenerContainer** already performs its own caching/recovery. Stacking pooling/caching underneath can cause stale sessions/consumers, especially across broker restarts. Benchmark and fault-test before enabling. **JmsTemplate** is designed to be shared as a configured bean, whereas raw **JMS Session/JMSContext** instances must never be shared across threads concurrently.
 
-### 10.2. HA node không phải broker nghiệp vụ thứ hai
+### 10.2. An HA node is not a second business broker
 
-Nếu Orders có hai node active/backup của **cùng logical broker**, dùng cấu hình HA/failover theo **Artemis client**. Với Classic, cú pháp và hành vi failover khác. Không thêm Billing URL vào danh sách failover của Orders để “không mất kết nối”: broker đó sở hữu queue và nghĩa nghiệp vụ khác.
+If Orders has active/backup nodes belonging to the **same logical broker**, use **Artemis client** HA/failover configuration. Classic uses different failover syntax and behavior. Never add the Billing URL to Orders' failover list "to stay connected": that broker owns entirely different queues and business semantics.
 
 
-## 11. Health, security và observability phải có tên broker
+## 11. Health, security, and observability must name the broker
 
-### 11.1. Một health JMS UP chưa đủ
+### 11.1. One JMS health UP is not enough
 
-Spring Boot Actuator hoặc custom health indicator có thể chỉ theo dõi một ConnectionFactory mặc định, tùy phiên bản và cách wiring. Trong ứng dụng hai broker phải có bằng chứng từng kết nối đều khỏe:
+Spring Boot Actuator or a custom health indicator may watch only one default ConnectionFactory, depending on version and wiring. In a two-broker app, prove each connection is healthy independently:
 
-| Kiểm tra | Orders | Billing |
+| Check | Orders | Billing |
 |---|---|---|
-| TCP/TLS/hostname verification | Riêng | Riêng |
-| JMS connection/session/authentication | ordersConnectionFactory | billingConnectionFactory |
-| Queue tồn tại và ACL | orders.events.v1 | billing.commands.v1 |
-| Send latency/error count | ordersJmsTemplate | billingJmsTemplate |
+| TCP/TLS/hostname verification | Separate | Separate |
+| JMS connection/session/authentication | `ordersConnectionFactory` | `billingConnectionFactory` |
+| Queue existence and ACLs | `orders.events.v1` | `billing.commands.v1` |
+| Send latency/error count | `ordersJmsTemplate` | `billingJmsTemplate` |
 | Listener backlog, delivering, ACK | Orders consumer | Billing consumer |
 | DLQ/oldest message age | Orders | Billing |
 | Certificate rotation | Orders truststore/cert | Billing truststore/cert |
 
-Không chạy health probe bằng cách gửi message vào queue thanh toán thật. Nếu muốn kiểm tra end-to-end, dùng queue health test riêng với tần suất và retention có giới hạn.
+Never run health probes by sending messages into live payment queues. If end-to-end checks are needed, use a dedicated health-test queue with bounded frequency and retention.
 
-### 11.2. Tách secret và quyền
+### 11.2. Separating secrets and permissions
 
-- **ORDERS_MQ_USER/PASSWORD** và **BILLING_MQ_USER/PASSWORD** thuộc hai miền bảo mật độc lập.
-- Cấp quyền send/consume tối thiểu trên từng destination; không dùng tài khoản admin chung.
-- Với TLS, broker có thể cần truststore/CA, hostname verification và client certificate khác nhau.
-- Không ghi password trong URL, process arguments, trace hoặc exception message được đưa lên dashboard.
-- Nếu một consumer phục vụ nhiều tenant, kiểm tra **business authorization** trước khi route, dù JMS ACL đã đúng.
+- **ORDERS_MQ_USER/PASSWORD** and **BILLING_MQ_USER/PASSWORD** belong to two independent security domains.
+- Grant least-privilege send/consume permissions per destination; never share a common admin account.
+- With TLS, brokers may require separate truststores/CAs, hostname verification, and client certificates.
+- Never expose passwords in URLs, process arguments, traces, or exception messages shown on dashboards.
+- When one consumer serves multiple tenants, enforce **business authorization** before routing, even when JMS ACLs pass.
 
-### 11.3. Log theo nguồn, đích và business ID
+### 11.3. Log by source, target, and business ID
 
 ~~~json
 {
@@ -648,105 +648,105 @@ Không chạy health probe bằng cách gửi message vào queue thanh toán th�
 }
 ~~~
 
-**JMSMessageID** trên Orders và JMSMessageID của command mới trên Billing không nhất thiết giống nhau. Dùng **eventId/commandId/JMSCorrelationID** ổn định để liên hệ hành trình xuyên broker. Các ID có cardinality cao thuộc **log/trace**, không nên thành label metric Prometheus; label ổn định nên là **logicalBroker, operation, destinationGroup, outcome**.
+**JMSMessageID** on Orders and the new command's `JMSMessageID` on Billing will not necessarily match. Use stable **eventId/commandId/JMSCorrelationID** values to correlate journeys across brokers. High-cardinality IDs belong in **logs/traces**, never as Prometheus metric labels; stable metric labels should be **logicalBroker, operation, destinationGroup, outcome**.
 
-## 12. Bài lab kiểm chứng toàn bộ cấu hình
+## 12. Lab to verify the entire configuration
 
-Chuẩn bị hai broker Artemis **sandbox** độc lập, mỗi broker một cổng và data directory, queue ANYCAST được provision. Không dùng credentials, queue hoặc payment provider production.
+Prepare two independent **sandbox** Artemis brokers, each with its own port, data directory, and pre-provisioned ANYCAST queues. Never use production credentials, queues, or payment providers.
 
-### Lab A — Kiểm tra bean wiring trước khi gửi
+### Lab A — Verify bean wiring before sending
 
-1. Khởi động Spring Boot với **ORDERS_MQ_*** và **BILLING_MQ_*** đúng.
-2. Kiểm tra có bean **ordersConnectionFactory**, **billingConnectionFactory** riêng.
-3. Đọc **ordersJmsTemplate.getConnectionFactory()** và **billingJmsTemplate.getConnectionFactory()**; đối chiếu tới đúng bean.
-4. Kiểm tra mọi @JmsListener đều chỉ rõ **containerFactory** đúng.
-5. Kiểm tra không có injection ConnectionFactory/JmsTemplate mơ hồ thiếu @Qualifier.
+1. Start Spring Boot with valid **ORDERS_MQ_*** and **BILLING_MQ_*** settings.
+2. Verify distinct **ordersConnectionFactory** and **billingConnectionFactory** beans exist.
+3. Inspect **ordersJmsTemplate.getConnectionFactory()** and **billingJmsTemplate.getConnectionFactory()**, confirming each points to its matching bean.
+4. Verify every `@JmsListener` declares the right **containerFactory**.
+5. Confirm no ambiguous ConnectionFactory/JmsTemplate injection lacks `@Qualifier`.
 
-**Đạt:** tên broker–template–listener tạo thành hai chuỗi wiring riêng. Khi test bean mà chưa chạy broker, có thể cần cấu hình listener không auto-start hoặc test context giới hạn, vì full listener container có thể chủ động kết nối lúc startup.
+**Pass:** broker–template–listener names form two distinct wiring chains. When testing beans without running brokers, you may need to disable listener auto-startup or limit the test context because full listener containers actively connect at startup.
 
-### Lab B — Gửi event qua hai broker
+### Lab B — Send events across both brokers
 
-1. Start Orders broker và Billing broker, xác nhận broker identity.
-2. Gọi **OrderEventPublisher.publishDemoOrderEvent** với payload JSON demo, ghi eventId được trả.
-3. Quan sát listener **OrdersToBillingBridge** nhận từ queue Orders.
-4. Quan sát **BillingCommandsListener** nhận commandId dạng **bill-eventId** trên Billing.
-5. Đọc enqueue/dequeue counters của hai broker.
-6. Kiểm tra không có command tương ứng trên một queue cùng tên ở broker sai.
+1. Start the Orders broker and Billing broker, verifying broker identities.
+2. Call **OrderEventPublisher.publishDemoOrderEvent** with a demo JSON payload and record the returned `eventId`.
+3. Observe **OrdersToBillingBridge** receiving from the Orders queue.
+4. Observe **BillingCommandsListener** receiving `commandId` formatted as **bill-eventId** on Billing.
+5. Check enqueue/dequeue counters on both brokers.
+6. Verify no matching command appears on an identically named queue on the wrong broker.
 
-**Đạt:** message thực sự qua hai network endpoints khác nhau, không chỉ qua hai queue trên một broker.
+**Pass:** messages actually traverse two separate network endpoints, not two queues on a single broker.
 
 ### Lab C — Billing outage
 
-1. Dừng **chỉ Billing broker** trong sandbox.
-2. Gửi event mới vào Orders.
-3. Quan sát billingTemplate send fail; Orders listener rollback/redelivery theo policy.
-4. Ghi backlog, DLQ, retry delay và số thread Orders bị chờ.
-5. Khởi động lại Billing; đối chiếu kết quả bằng eventId/commandId.
-6. Xác minh consumer Billing không tạo side effect trùng.
+1. Stop **only the Billing broker** in the sandbox.
+2. Send a new event to Orders.
+3. Observe `billingTemplate` sends failing and the Orders listener rolling back/redelivering per policy.
+4. Record backlog, DLQ, retry delay, and blocked Orders threads.
+5. Restart Billing and reconcile outcomes via `eventId`/`commandId`.
+6. Verify the Billing consumer produces no duplicate side effects.
 
-**Đạt:** không nuốt lỗi Billing làm Orders ACK sai, có giới hạn retry và backoff.
+**Pass:** Billing failures are not swallowed into false Orders ACKs, and retries/backoff remain bounded.
 
-### Lab D — Crash giữa hai commits
+### Lab D — Crash between two commits
 
-1. Trong test, cho Billing nhận và commit command.
-2. Dừng JVM trước khi Orders listener commit receive.
-3. Khởi động lại app để Orders redeliver event.
-4. Ghi nhận commandId xuất hiện lại trong callback; Billing có thể thấy resend.
-5. Bật inbox/unique constraint ở Billing và chứng minh chỉ có **một hiệu ứng nghiệp vụ**.
+1. In a test, let Billing receive and commit the command.
+2. Kill the JVM before the Orders listener commits its receive.
+3. Restart the app so Orders redelivers the event.
+4. Observe `commandId` reappearing in the callback; Billing may see a resend.
+5. Enable the inbox/unique constraint on Billing and prove only **one business effect** occurs.
 
-**Đạt:** giải thích được ranh giới của local JMS transaction thay vì mặc định giao dịch nguyên tử.
+**Pass:** clearly explain the boundaries of local JMS transactions rather than assuming atomic delivery.
 
-### Lab E — Sai containerFactory, hai broker có queue trùng tên
+### Lab E — Wrong containerFactory with identically named queues
 
-1. Tạo queue test **events.incoming** trên cả hai broker.
-2. Cố ý cho một listener test tham chiếu billingListenerContainerFactory dù dự định đọc Orders.
-3. Quan sát message tới sai phía hoặc listener không nhận event Orders.
-4. Sửa containerFactory, thêm assertion và log logical broker.
+1. Create test queue **events.incoming** on both brokers.
+2. Intentionally point a test listener at `billingListenerContainerFactory` even though it aims to read Orders.
+3. Observe messages arriving from the wrong side or the listener missing Orders events.
+4. Fix `containerFactory`, add assertions, and log the logical broker.
 
-**Đạt:** xác nhận **Destination string không quyết định connection**.
+**Pass:** confirm **destination strings do not determine the connection**.
 
-### Lab F — Restart một broker và kiểm tra isolation
+### Lab F — Restarting one broker and verifying isolation
 
-1. Restart Orders khi Billing vẫn hoạt động, ghi thời gian hồi phục của Orders.
-2. Restart Billing khi Orders vẫn hoạt động, kiểm tra send timeout/backoff.
-3. Đo connection/session count, threads, memory và health indicators theo broker.
-4. Lặp lại nếu dùng cache/pool; tìm stale sessions hoặc session leaks.
-5. Đối soát business ID sau recovery.
+1. Restart Orders while Billing remains healthy; measure Orders recovery time.
+2. Restart Billing while Orders remains active; check send timeouts/backoff.
+3. Measure per-broker connection/session counts, threads, memory, and health indicators.
+4. Repeat if using caching/pooling; check for stale sessions or session leaks.
+5. Reconcile business IDs after recovery.
 
-**Đạt:** một broker outage không kéo theo resource exhaustion không kiểm soát ở broker còn lại.
+**Pass:** an outage on one broker does not trigger uncontrolled resource exhaustion on the other.
 
-## 13. Lỗi cấu hình thường gặp
+## 13. Common configuration failures
 
-| Triệu chứng | Nguyên nhân khả dĩ | Hành động |
+| Symptom | Likely cause | Action |
 |---|---|---|
-| **NoUniqueBeanDefinitionException** | Nhiều bean cùng interface, injection thiếu qualifier | Thêm **@Qualifier** rõ từng service |
-| @JmsListener không khởi động | Thiếu default factory hoặc tên containerFactory sai | Khai báo đúng factory trong annotation |
-| Listener đọc nhầm queue | Queue trùng tên, chọn ConnectionFactory sai | Xem broker URL/identity và bean graph |
-| Đổi spring.artemis.broker-url mà không có tác dụng | Bean custom đọc **app.messaging.*** | Sửa đúng custom properties |
-| Billing nhận command trùng sau crash | Billing commit trước Orders commit | Idempotent Billing và commandId ổn định |
-| Orders event mất khi Billing lỗi | Callback catch rồi return, Orders commit | Throw để rollback hoặc ghi outbox trước ACK |
-| Outage làm cạn listener threads | Reconnect/send timeout dài, retry quá nhanh | Timeout, concurrency, backoff và DLQ |
-| Code không compile với Spring JMS 6 | Trộn **javax.jms** và **jakarta.jms** | Chọn client Jakarta đúng phiên bản |
-| TLS Orders UP, Billing FAIL | Truststore/hostname/credential khác nhau | Kiểm tra cấu hình Billing riêng |
-| Health báo UP nhưng Billing down | Indicator chỉ quan sát factory mặc định | Health checks riêng từng broker |
-| Tăng concurrency làm lệch thứ tự | Nhiều consumer/session xử lý song song | Ordering strategy và idempotency |
-| Reconnect sang broker sai domain | Coi hai broker độc lập là HA endpoints | Phân lại topology/URI theo logical broker |
+| **NoUniqueBeanDefinitionException** | Multiple beans of the same interface, unqualified injection | Add explicit **@Qualifier** per service |
+| `@JmsListener` fails to start | Missing default factory or wrong `containerFactory` name | Declare exact factory in annotation |
+| Listener reads wrong queue | Duplicate queue names, wrong ConnectionFactory selected | Check broker URL/identity and bean graph |
+| Changing `spring.artemis.broker-url` has no effect | Custom beans read **app.messaging.*** | Update the custom properties instead |
+| Billing receives duplicate commands after crash | Billing committed before Orders committed | Idempotent Billing and stable `commandId` |
+| Orders event lost when Billing fails | Callback caught exception and returned, committing Orders | Rethrow to roll back or write outbox before ACK |
+| Outage exhausts listener threads | Long reconnect/send timeouts, overly fast retries | Set timeouts, concurrency, backoff, and DLQ |
+| Fails to compile with Spring JMS 6 | Mixed **javax.jms** and **jakarta.jms** | Choose matching Jakarta client version |
+| Orders TLS UP, Billing FAIL | Different truststores/hostnames/credentials | Check Billing configuration separately |
+| Health reports UP while Billing is down | Indicator inspects only a single default factory | Add per-broker health checks |
+| Raising concurrency breaks ordering | Multiple concurrent consumers/sessions | Design ordering strategy and idempotency |
+| Reconnects to wrong domain broker | Two independent brokers configured as HA failover endpoints | Re-split topology/URIs per logical broker |
 
-## 14. Checklist trước triển khai production
+## 14. Pre-production checklist
 
-- [ ] Phân biệt **hai broker độc lập** với **hai node thuộc cùng HA logical broker**.
-- [ ] Mỗi broker có ConnectionFactory/JmsTemplate/listener factory được đặt tên nhất quán khi cần.
-- [ ] Mọi injection cần phân biệt broker đều dùng **@Qualifier**; không có default mơ hồ.
-- [ ] Mọi **@JmsListener** chỉ rõ **containerFactory** và destination đúng broker.
-- [ ] Spring Boot 3 dùng **jakarta.jms**, Artemis/Classic client đúng wire protocol và phiên bản.
-- [ ] Custom properties, TLS, credentials và quyền được tách theo broker; không hardcode secret.
-- [ ] Queue/topic/routing/ACL được provision và xác minh trên đúng broker.
-- [ ] Hai local JMS transactions không bị diễn giải thành distributed XA transaction.
-- [ ] Có ID nghiệp vụ ổn định cho retry/replay, inbox/outbox hoặc idempotency khi chuyển broker.
-- [ ] Redelivery, DLQ, timeout, reconnect và concurrency được đo/cấu hình riêng.
-- [ ] Caching/pooling được kiểm thử với restart từng broker; không chia sẻ raw Session đa luồng.
-- [ ] Health, logs và metrics có nhãn **logical broker** rõ ràng.
-- [ ] Đã thử Billing outage, crash giữa hai commit, sai factory, queue trùng tên và duplicate.
-- [ ] Nếu dùng Classic và Artemis chung JVM, đã kiểm tra classpath, namespace JMS và mapping protocol.
+- [ ] Distinguished **two independent brokers** from **two HA nodes of the same logical broker**.
+- [ ] Each broker has consistently named ConnectionFactory/JmsTemplate/listener factory beans as needed.
+- [ ] Every cross-broker injection uses **@Qualifier**; no ambiguous defaults.
+- [ ] Every **@JmsListener** specifies its **containerFactory** and broker-matching destination.
+- [ ] Spring Boot 3 uses **jakarta.jms**, with Artemis/Classic clients matching wire protocol and version.
+- [ ] Custom properties, TLS, credentials, and permissions are separated per broker; no hard-coded secrets.
+- [ ] Queues/topics/routing/ACLs provisioned and verified on the right broker.
+- [ ] Two local JMS transactions are never misinterpreted as a distributed XA transaction.
+- [ ] Stable business IDs exist for retries/replays, inbox/outbox, or idempotency across brokers.
+- [ ] Redelivery, DLQ, timeouts, reconnects, and concurrency sized/configured separately.
+- [ ] Caching/pooling tested across per-broker restarts; raw Sessions never shared across threads.
+- [ ] Health checks, logs, and metrics carry clear **logical broker** labels.
+- [ ] Tested Billing outage, crash between commits, wrong factory, duplicate queue names, and duplicates.
+- [ ] If running Classic and Artemis in the same JVM, verified classpath, JMS namespace, and protocol mappings.
 
-**Kết luận:** Nhiều broker trong Spring Boot là bài toán **định danh connection resources và quản lý các failure domain**, không đơn giản là thêm URL. Khi mỗi broker có ConnectionFactory, JmsTemplate và listener container rõ ràng, ứng dụng tránh được việc gửi/nhận nhầm destination. Nhưng chuyển từ Orders sang Billing vẫn đi qua **hai local transactions độc lập**; một thiết kế đáng tin cậy phải giữ business ID qua retry, chống lặp ở consumer, có backoff/DLQ và kiểm chứng phục hồi từng broker.
+**Conclusion:** Multi-broker Spring Boot integration is an exercise in **identifying connection resources and isolating failure domains**, not merely adding another URL. Giving each broker explicit ConnectionFactory, JmsTemplate, and listener container beans prevents cross-sending or mis-consuming destinations. Yet bridging Orders to Billing still traverses **two independent local transactions**; reliable systems must preserve business IDs across retries, deduplicate on the consumer, enforce backoff/DLQs, and test per-broker recovery.

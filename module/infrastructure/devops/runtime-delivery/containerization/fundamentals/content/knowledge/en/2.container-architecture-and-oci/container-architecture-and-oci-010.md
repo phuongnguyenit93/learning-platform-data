@@ -1,30 +1,30 @@
-# Đọc sơ đồ tổng thể từ mã nguồn đến image và container đang chạy
+# Reading the End-to-End Diagram from Source Code to Image and Running Container
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and Scope
 
-Để hiểu container hoạt động như thế nào, cần theo dõi toàn bộ đường đi của ứng dụng: từ mã nguồn và các tệp phụ thuộc, qua quá trình build để tạo image, phân phối image qua registry, rồi đến lúc runtime tạo và khởi chạy container trên máy chủ. Mỗi giai đoạn có đầu vào, đầu ra và thành phần chịu trách nhiệm riêng.
+To understand how containers work, it is necessary to trace an application's full journey: from source code and dependency files, through the build process to produce an image, distributing the image via a registry, and finally to the runtime creating and launching a container on a host. Each stage has its own inputs, outputs, and responsible components.
 
-Bài học thuộc module **DEVOPS_CONTAINERIZATION_FUNDAMENTALS**, tập trung vào cách container đóng gói và cô lập ứng dụng thông qua image, layers, runtime, namespaces và cgroups, đồng thời phân biệt container với máy ảo. Sơ đồ tổng thể cần giúp người học nhận ra image là sản phẩm được build và phân phối, còn container là một phiên chạy được runtime tạo từ image cùng cấu hình cụ thể.
+This lesson belongs to the **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** module, which focuses on how containers package and isolate applications through images, layers, runtimes, namespaces, and cgroups, while distinguishing containers from virtual machines. The end-to-end diagram should help learners recognize that an image is a built and distributed artifact, whereas a container is a running instance created by a runtime from an image combined with a specific configuration.
 
-Khi đọc sơ đồ, hãy luôn đặt ba câu hỏi: **thành phần nào đang xử lý**, **nó nhận và tạo ra dữ liệu gì**, và **ranh giới nào chuyển giao trách nhiệm cho thành phần kế tiếp**. Cách đọc này áp dụng được cho Docker Engine, containerd, CRI-O và các nền tảng điều phối như Kubernetes.
+When reading a diagram, always ask three questions: **which component is doing the work**, **what data does it receive and produce**, and **what boundary hands responsibility off to the next component**. This reading approach applies to Docker Engine, `containerd`, CRI-O, and orchestration platforms like Kubernetes.
 
-## 2. Phân biệt mã nguồn, image và container
+## 2. Distinguishing Source Code, Image, and Container
 
-Ba khái niệm này liên quan trực tiếp nhưng không thể dùng thay thế cho nhau.
+These three concepts are directly connected yet cannot be used interchangeably.
 
-| Thành phần | Nội dung | Vòng đời |
+| Component | Contents | Lifecycle |
 |---|---|---|
-| Mã nguồn (source code) | Mã ứng dụng, tệp build, dependency manifest, cấu hình build và các tài nguyên cần thiết | Được phát triển, quản lý phiên bản và thay đổi trong repository |
-| Image | Gói bất biến gồm metadata và các lớp filesystem chứa ứng dụng cùng phụ thuộc cần thiết | Được build, gắn tag hoặc digest, lưu trữ và phân phối qua registry |
-| Container | Một phiên chạy được tạo từ image, kèm cấu hình về tiến trình, mạng, mount, người dùng và tài nguyên | Được tạo, khởi động, theo dõi, dừng và xóa bởi runtime hoặc nền tảng điều phối |
+| Source code | Application code, build files, dependency manifests, build config, and required assets | Developed, version-controlled, and changed in a repository |
+| Image | Immutable package comprising metadata and filesystem layers containing the app and needed dependencies | Built, tagged or given a digest, stored, and distributed via a registry |
+| Container | A running instance created from an image, accompanied by configs for process, network, mounts, user, and resources | Created, started, monitored, stopped, and removed by a runtime or orchestration platform |
 
-Mã nguồn chưa phải là image. Quá trình build đọc mã nguồn cùng build context và chỉ thị build để tạo ra image. Image cũng chưa phải container đang chạy: runtime cần lấy image, chuẩn bị filesystem, áp dụng cấu hình cô lập và khởi chạy tiến trình.
+Source code is not yet an image. The build process reads source code along with the build context and build instructions to produce an image. Nor is an image a running container: the runtime must obtain the image, prepare the filesystem, apply isolation settings, and launch the process.
 
-Có thể tạo nhiều container từ cùng một image. Chúng dùng chung nội dung image theo cơ chế lưu trữ của runtime nhưng có trạng thái chạy, cấu hình, mạng và writable layer riêng. Một image đã build có thể được phân phối mà không cần mang theo tiến trình đang chạy trên máy build.
+Multiple containers can be created from the same image. They share the image's contents via the runtime's storage mechanism while having separate runtime state, configs, networking, and writable layers. A built image can be distributed without carrying along any running processes from the build machine.
 
-## 3. Sơ đồ tổng thể từ repository đến tiến trình
+## 3. End-to-End Diagram from Repository to Process
 
-Sơ đồ dưới đây mô tả luồng phổ biến khi dùng Docker để build image và chạy container trên một máy Linux. Các sản phẩm khác có thể thay đổi cách tổ chức thành phần nội bộ, nhưng các bước chính vẫn tương tự.
+The diagram below depicts a common flow when using Docker to build an image and run a container on a Linux host. Other products may alter how internal components are organized, though the core steps remain similar.
 
 ~~~mermaid
 flowchart TD
@@ -35,27 +35,27 @@ flowchart TD
     E --> F["Registry: push / pull"]
     F --> G["Image store + snapshotter"]
     G --> H["OCI runtime bundle"]
-    H --> I["OCI runtime: runc hoặc runtime tương thích"]
+    H --> I["OCI runtime: runc or compatible runtime"]
     I --> J["Container process"]
     J --- K["Linux kernel: namespaces, cgroups"]
 ~~~
 
-Có thể đọc sơ đồ thành bốn chặng:
+The diagram can be read in four stages:
 
-1. **Build:** mã nguồn và build context được builder xử lý theo Dockerfile để tạo filesystem layers và metadata.
-2. **Đóng gói và phân phối:** các thành phần được tổ chức thành image theo định dạng OCI hoặc định dạng tương thích, sau đó được đẩy lên hoặc kéo xuống từ registry.
-3. **Chuẩn bị chạy:** runtime lấy image, giải nén hoặc mount các layer qua image store và snapshotter, rồi tạo filesystem cùng cấu hình cho container.
-4. **Khởi chạy:** OCI runtime tạo môi trường thực thi và bắt đầu tiến trình. Kernel của host cung cấp các cơ chế cô lập và giới hạn tài nguyên.
+1. **Build:** source code and build context are processed by the builder per the Dockerfile to create filesystem layers and metadata.
+2. **Packaging and distribution:** components are organized into an image in OCI or compatible format, then pushed to or pulled from a registry.
+3. **Run preparation:** the runtime fetches the image, unpacks or mounts layers via the image store and snapshotter, and creates the container's filesystem and configuration.
+4. **Launch:** the OCI runtime creates the execution environment and starts the process. The host kernel provides isolation and resource-limiting mechanisms.
 
-Một số luồng chạy image đã có sẵn trên máy nên không cần truy cập registry. Registry là nơi phân phối image, không phải thành phần bắt buộc phải được gọi mỗi lần container khởi động.
+Some workflows run an image already present on the host and thus do not need to access a registry. A registry is an image distribution point, not a component that must be called every time a container starts.
 
-## 4. Chặng 1: từ mã nguồn đến build context
+## 4. Stage 1: From Source Code to Build Context
 
-### 4.1. Repository chứa những gì?
+### 4.1. What Does a Repository Contain?
 
-Một repository ứng dụng thường có mã nguồn, dependency manifest, script build, kiểm thử, tài nguyên tĩnh và một Dockerfile. Dockerfile mô tả cách tạo image: chọn image nền, thiết lập thư mục làm việc, sao chép tệp, cài đặt phụ thuộc, khai báo cổng hoặc lệnh mặc định.
+An application repository typically contains source code, dependency manifests, build scripts, tests, static assets, and a Dockerfile. The Dockerfile describes how to construct the image: selecting a base image, setting a working directory, copying files, installing dependencies, and declaring ports or default commands.
 
-Ví dụ, một dự án Java đã tạo sẵn tệp app.jar có thể dùng Dockerfile đơn giản:
+For example, a Java project with a pre-built `app.jar` file might use a simple Dockerfile:
 
 ~~~dockerfile
 FROM eclipse-temurin:21-jre
@@ -66,19 +66,19 @@ EXPOSE 8080
 ENTRYPOINT ["java", "-jar", "/app/app.jar"]
 ~~~
 
-Dockerfile này tạo image từ image nền có JRE, chép artifact vào image, chọn user không phải root và khai báo lệnh chạy mặc định. Trong quy trình build thực tế, app.jar phải được tạo trước hoặc được tạo trong một stage build riêng. Không nên đưa khóa bí mật, token hay dữ liệu môi trường riêng vào Dockerfile hoặc build context.
+This Dockerfile creates an image from a JRE base image, copies the artifact into the image, selects a non-root user, and declares the default run command. In real build workflows, `app.jar` must be built beforehand or built in a separate build stage. Do not place secret keys, tokens, or private environment data inside a Dockerfile or build context.
 
-### 4.2. Build context là gì?
+### 4.2. What Is a Build Context?
 
-Khi chạy lệnh build, client gửi Dockerfile cùng build context đến builder. Build context là tập tệp mà quá trình build được phép tham chiếu, thường là thư mục được chỉ định ở cuối lệnh:
+When running a build command, the client sends the Dockerfile and build context to the builder. The build context is the set of files the build process is allowed to reference, usually the directory specified at the end of the command:
 
 ~~~bash
 docker build -t orders-api:1.0 .
 ~~~
 
-Dấu chấm cuối lệnh có nghĩa là thư mục hiện tại được dùng làm build context. Các chỉ thị COPY và ADD có thể lấy dữ liệu từ context theo quy tắc của builder. Nếu context quá lớn, quá trình gửi dữ liệu và kiểm tra cache có thể chậm, đồng thời làm tăng nguy cơ đưa nhầm tệp vào image.
+The trailing dot means the current directory is used as the build context. `COPY` and `ADD` instructions can pull files from the context according to builder rules. If the context is too large, transferring data and checking cache can become slow while increasing the risk of accidentally putting unwanted files into the image.
 
-Tệp .dockerignore loại các đường dẫn không cần gửi trong context, ví dụ:
+A `.dockerignore` file excludes paths that should not be sent in the context, for example:
 
 ~~~text
 .git
@@ -89,72 +89,72 @@ target/
 *.log
 ~~~
 
-Cần kiểm tra quy tắc ignore để chắc chắn artifact cần thiết vẫn có trong context và secret không bị đưa vào. .dockerignore giúp thu hẹp context; nó không phải cơ chế quản lý secret thay cho secret store.
+Verify ignore rules to ensure required artifacts remain inside the context and secrets are excluded. `.dockerignore` helps shrink the context; it is not a secret management mechanism replacing a secret store.
 
-### 4.3. Builder và BuildKit
+### 4.3. Builder and BuildKit
 
-Docker CLI thường gửi yêu cầu đến Docker Engine. Engine có thể sử dụng BuildKit làm backend build. BuildKit phân tích Dockerfile, giải quyết các phụ thuộc giữa các bước, thực thi những bước cần thiết và tận dụng cache khi đầu vào của một bước không thay đổi.
+The Docker CLI typically sends requests to Docker Engine. The Engine may use BuildKit as its build backend. BuildKit parses the Dockerfile, resolves dependencies between steps, executes necessary steps, and leverages cache when a step's inputs have not changed.
 
-Ví dụ, nếu dependency manifest ít thay đổi hơn mã nguồn, có thể sao chép manifest và tải dependency trước, rồi mới sao chép mã nguồn. Khi chỉ sửa mã nguồn, builder có cơ hội tái sử dụng cache của bước tải dependency. Cache giúp giảm thời gian build; nó không làm thay đổi yêu cầu rằng image cuối cùng phải chứa đúng nội dung và phụ thuộc cần thiết.
+For instance, if a dependency manifest changes less often than source code, you can copy the manifest and download dependencies first before copying source code. When only source code changes, the builder gets a chance to reuse the cached dependency download step. Caching shortens build times; it does not alter the requirement that the final image contain the right contents and required dependencies.
 
-Dockerfile nhiều stage thường dùng một stage để biên dịch và một stage khác để chạy artifact. Nhờ vậy, image runtime có thể không chứa compiler, source tree và các công cụ chỉ cần trong lúc build. Tuy nhiên, phải bảo đảm stage cuối sao chép đủ artifact, chứng thư hoặc thư viện runtime mà ứng dụng thực sự cần.
+Multi-stage Dockerfiles commonly use one stage for compiling and another for running the artifact. Thus, the runtime image can omit compilers, source trees, and build-only tools. However, ensure the final stage copies all artifacts, certificates, or runtime libraries the application genuinely requires.
 
-## 5. Chặng 2: từ kết quả build đến OCI image
+## 5. Stage 2: From Build Output to OCI Image
 
-### 5.1. Image được cấu tạo như thế nào?
+### 5.1. How Is an Image Structured?
 
-Một OCI image không đơn giản là một tệp nén chứa toàn bộ máy tính. Nó là tập hợp các đối tượng có liên kết bằng descriptor và digest. Với một image manifest thông thường, những thành phần quan trọng gồm:
+An OCI image is not simply a compressed archive of an entire computer. It is a set of objects linked by descriptors and digests. For a standard image manifest, key components include:
 
-- **Image config:** mô tả cấu hình mặc định như môi trường, user, working directory, entrypoint, command và lịch sử build.
-- **Filesystem layers:** các thay đổi filesystem được đóng gói theo từng lớp, thường được lưu dưới dạng blob.
-- **Image manifest:** tham chiếu đến config và danh sách layer, đồng thời khai báo media type và digest của các đối tượng.
-- **Image index (manifest list):** có thể tham chiếu nhiều manifest cho các nền tảng khác nhau, chẳng hạn linux/amd64 và linux/arm64.
+- **Image config:** describes default settings such as environment, user, working directory, entrypoint, command, and build history.
+- **Filesystem layers:** filesystem changes packaged layer by layer, usually stored as blobs.
+- **Image manifest:** references the config and layer list while declaring media types and digests of objects.
+- **Image index (manifest list):** can reference multiple manifests for different platforms, such as `linux/amd64` and `linux/arm64`.
 
-Digest là mã định danh nội dung được tính từ dữ liệu. Khi một descriptor tham chiếu đến blob bằng digest, hệ thống có thể kiểm tra nội dung nhận được có khớp với nội dung được tham chiếu hay không. Tag như orders-api:1.0 là tên dễ đọc và có thể được cập nhật để trỏ sang manifest khác; digest xác định nội dung cụ thể hơn, phù hợp khi cần triển khai bất biến và truy vết.
+A digest is a content identifier computed from data. When a descriptor references a blob by digest, the system can verify that received content matches referenced content. A tag like `orders-api:1.0` is a human-readable name that can be updated to point to a different manifest; a digest identifies concrete content more strictly, suited for immutable deployments and traceability.
 
-### 5.2. Layers và filesystem
+### 5.2. Layers and Filesystems
 
-Các chỉ thị build có thể tạo ra những thay đổi filesystem được lưu thành layer. Khi image được sử dụng, các layer được ghép theo thứ tự để tạo thành filesystem nhìn thấy bởi container. Việc chia layer cho phép nhiều image dùng chung các lớp giống nhau và tránh truyền lại dữ liệu đã có khi phân phối.
+Build instructions can produce filesystem changes saved as layers. When an image is used, layers are stacked in order to form the filesystem visible to the container. Layering lets multiple images share identical layers and avoids retransmitting already present data during distribution.
 
-Một layer được xem như nội dung bất biến sau khi tạo. Nếu một bước sau thay đổi hoặc xóa tệp, layer mới lưu phần thay đổi tương ứng; nội dung cũ vẫn tồn tại trong layer trước đó. Vì vậy, xóa một tệp ở layer sau không nhất thiết làm giảm kích thước image nếu tệp lớn vẫn còn trong layer trước. Cách sắp xếp chỉ thị build có ảnh hưởng đến cache, khả năng tái sử dụng layer và kích thước image.
+A layer is treated as immutable content once created. If a later step modifies or deletes a file, the new layer records the corresponding delta; old content still exists in the earlier layer. Consequently, deleting a file in a later layer does not necessarily shrink the image size if a large file remains in an earlier layer. Instruction ordering affects cache efficiency, layer reuse, and image size.
 
-Khi container được tạo, runtime thường bổ sung một writable layer cho các thay đổi phát sinh trong phiên chạy. Dữ liệu trong lớp ghi này thuộc vòng đời container và có thể mất khi container bị xóa. Dữ liệu cần tồn tại lâu dài nên được lưu qua volume hoặc hệ thống lưu trữ bên ngoài theo thiết kế ứng dụng.
+When a container is created, the runtime typically adds a writable layer for changes made during the run session. Data in this writable layer belongs to the container's lifecycle and can be lost when the container is removed. Data needing long-term persistence should be stored via volumes or external storage systems per application design.
 
-### 5.3. OCI giải quyết phần nào của quy trình?
+### 5.3. Which Part of the Workflow Does OCI Solve?
 
-Open Container Initiative (OCI) duy trì các đặc tả mở để các công cụ khác nhau có thể trao đổi image và tạo môi trường chạy tương thích. Ba đặc tả thường gặp là:
+The Open Container Initiative (OCI) maintains open specifications so different tools can exchange images and create compatible execution environments. Three common specifications are:
 
-| Đặc tả OCI | Vai trò | Câu hỏi nó trả lời |
+| OCI Specification | Role | Question It Answers |
 |---|---|---|
-| Image Specification | Quy định cấu trúc image, config, manifest, index và layer | Image được đóng gói và mô tả như thế nào? |
-| Distribution Specification | Quy định cách phân phối nội dung image giữa client và registry qua API | Image được trao đổi với registry như thế nào? |
-| Runtime Specification | Quy định cấu hình và vòng đời môi trường chạy container | Runtime nhận cấu hình nào để tạo và chạy container? |
+| Image Specification | Defines image structure, config, manifest, index, and layers | How is an image packaged and described? |
+| Distribution Specification | Defines how image content is distributed between client and registry via API | How are images exchanged with a registry? |
+| Runtime Specification | Defines container runtime environment config and lifecycle | What config does a runtime receive to create and run a container? |
 
-OCI không phải một container engine duy nhất. Docker Engine, containerd, CRI-O và các công cụ khác có thể triển khai hoặc tích hợp các thành phần theo cách riêng, miễn là đáp ứng những giao diện và đặc tả tương ứng.
+OCI is not a single container engine. Docker Engine, `containerd`, CRI-O, and other tools can implement or integrate components in their own way, provided they adhere to the corresponding interfaces and specifications.
 
-### 5.4. Build, tag, inspect và push image
+### 5.4. Build, Tag, Inspect, and Push an Image
 
-Một luồng lệnh minh họa:
+An illustrative command flow:
 
 ~~~bash
-# Build image từ Dockerfile và build context hiện tại
+# Build an image from the Dockerfile and current build context
 docker build -t registry.example.com/team/orders-api:1.0 .
 
-# Xem metadata image
+# Inspect image metadata
 docker image inspect registry.example.com/team/orders-api:1.0
 
-# Đăng nhập registry bằng cơ chế xác thực phù hợp
+# Authenticate to registry using an appropriate mechanism
 docker login registry.example.com
 
-# Đẩy image lên registry
+# Push the image to the registry
 docker push registry.example.com/team/orders-api:1.0
 ~~~
 
-Trong môi trường production, cần lưu lại digest của image sau khi push và triển khai theo digest khi muốn bảo đảm mọi máy chạy cùng một nội dung. Quyền truy cập registry, xác thực, chính sách lưu trữ, quét lỗ hổng và nguồn gốc image đều là một phần của chuỗi cung ứng phần mềm.
+In production environments, save the image digest after pushing and deploy by digest when you want to guarantee every host runs the exact same content. Registry access control, authentication, retention policies, vulnerability scanning, and image provenance are all part of the software supply chain.
 
-## 6. Chặng 3: registry phân phối image đến máy chạy
+## 6. Stage 3: Registry Distributes the Image to the Host
 
-Registry là dịch vụ lưu và phân phối image. Một repository trong registry có thể chứa nhiều tag hoặc manifest. Khi client hoặc runtime yêu cầu một image, nó tra cứu manifest, xác định config và các layer cần thiết, rồi tải những blob chưa có trong kho cục bộ.
+A registry is a service that stores and distributes images. A repository in a registry can contain multiple tags or manifests. When a client or runtime requests an image, it looks up the manifest, identifies the required config and layers, and downloads blobs missing from the local store.
 
 ~~~mermaid
 sequenceDiagram
@@ -162,184 +162,184 @@ sequenceDiagram
     participant R as Registry
     participant H as Host image store
     participant C as Container runtime
-    B->>R: Push manifest và các blob
-    C->>R: Pull manifest theo tag hoặc digest
-    R-->>C: Trả manifest và descriptor
-    C->>R: Lấy các layer còn thiếu
-    R-->>C: Trả config và layer blobs
-    C->>H: Lưu, kiểm tra và chuẩn bị image
+    B->>R: Push manifest and blobs
+    C->>R: Pull manifest by tag or digest
+    R-->>C: Return manifest and descriptors
+    C->>R: Fetch missing layers
+    R-->>C: Return config and layer blobs
+    C->>H: Store, verify, and prepare image
 ~~~
 
-Một image có thể gồm nhiều layer đã tồn tại trên máy. Runtime hoặc image service có thể chỉ tải những blob còn thiếu, dựa trên digest và nội dung đã lưu. Vì vậy, dung lượng truyền qua mạng có thể nhỏ hơn tổng kích thước logic của image.
+An image may contain several layers that already exist on the host. The runtime or image service can download only the missing blobs based on digests and locally stored content. Therefore, network transfer volume can be smaller than the image's total logical size.
 
-Với image đa nền tảng, tag có thể trỏ đến một image index. Client chọn manifest phù hợp với nền tảng máy đích, ví dụ hệ điều hành Linux và kiến trúc CPU ARM64. Nếu không có manifest phù hợp, việc pull hoặc chạy image có thể thất bại, trừ khi có cơ chế giả lập hoặc biện pháp tương thích khác được cấu hình.
+For multi-platform images, a tag may point to an image index. The client selects the manifest matching the target host platform, such as Linux OS and ARM64 CPU architecture. If no matching manifest exists, pulling or running the image can fail unless emulation or another compatibility mechanism is configured.
 
-Registry không chạy ứng dụng. Nó chỉ phân phối artifact. Sau khi image được tải và chuẩn bị trên host, runtime mới tạo container từ image đó.
+A registry does not run applications. It only distributes artifacts. Once the image is downloaded and prepared on the host, the runtime creates a container from that image.
 
-## 7. Chặng 4: từ image đến container đang chạy
+## 7. Stage 4: From Image to Running Container
 
-### 7.1. Image store và snapshotter
+### 7.1. Image Store and Snapshotter
 
-Khi nhận yêu cầu chạy image, container manager cần bảo đảm image có trên máy. Các layer có thể được lưu dưới dạng blob và được giải nén hoặc mount thông qua snapshotter. Snapshotter quản lý các snapshot filesystem và hỗ trợ tạo một filesystem có thể ghi cho container từ các lớp image chỉ đọc.
+Upon receiving a request to run an image, the container manager ensures the image is on the machine. Layers can be stored as blobs and unpacked or mounted through a snapshotter. The snapshotter manages filesystem snapshots and helps build a writable filesystem for the container atop read-only image layers.
 
-Tùy runtime và snapshotter, cách lưu trữ có thể khác nhau: giải nén layer thành thư mục, dùng filesystem hỗ trợ snapshot hoặc áp dụng cơ chế lazy-pull. Điểm chung là container cần có một root filesystem phù hợp để tiến trình nhìn thấy các tệp ứng dụng và thư viện.
+Depending on the runtime and snapshotter, storage implementation can vary: unpacking layers into directories, using snapshot-capable filesystems, or applying lazy-pull mechanisms. What they have in common is that the container needs a proper root filesystem so the process sees application files and libraries.
 
-### 7.2. OCI runtime bundle
+### 7.2. OCI Runtime Bundle
 
-Trước khi gọi OCI runtime, thành phần quản lý container chuẩn bị một bundle theo OCI Runtime Specification. Bundle thường bao gồm:
+Before calling the OCI runtime, the container management component prepares a bundle per the OCI Runtime Specification. The bundle typically includes:
 
-- **config.json:** mô tả process cần chạy, root filesystem, mount, namespace, giới hạn tài nguyên, thiết bị và các thiết lập liên quan.
-- **Thư mục root filesystem:** filesystem đã được ghép từ image layers và cấu hình writable phù hợp.
+- **`config.json`:** describes the process to run, root filesystem, mounts, namespaces, resource limits, devices, and related settings.
+- **Root filesystem directory:** the filesystem assembled from image layers along with appropriate writable settings.
 
-OCI runtime nhận bundle để tạo và chạy container. Ví dụ phổ biến là runc, một runtime cấp thấp triển khai OCI Runtime Specification. Runtime cấp thấp thực hiện các thao tác gần hệ điều hành như tạo namespace, thiết lập cgroups, mount filesystem và khởi chạy tiến trình.
+The OCI runtime takes the bundle to create and run the container. A common example is `runc`, a low-level runtime implementing the OCI Runtime Specification. The low-level runtime performs OS-level operations such as creating namespaces, configuring cgroups, mounting filesystems, and starting the process.
 
-### 7.3. Runtime không phải toàn bộ container engine
+### 7.3. The Runtime Is Not the Entire Container Engine
 
-Cần phân biệt các lớp runtime:
+Distinguish the runtime layers:
 
-- **Container engine hoặc container manager:** cung cấp giao diện người dùng/API và điều phối vòng đời container, image, network, volume.
-- **Containerd hoặc CRI-O:** quản lý các tác vụ container cấp cao hơn như image, snapshot và vòng đời container; có thể tích hợp runtime cấp thấp.
-- **OCI runtime như runc:** thực hiện việc tạo môi trường thực thi và khởi chạy tiến trình theo cấu hình OCI.
-- **Kernel host:** cung cấp cơ chế tiến trình, filesystem, network, namespace, cgroups và các tính năng bảo mật.
+- **Container engine or container manager:** provides user/API interfaces and orchestrates container, image, network, and volume lifecycles.
+- **containerd or CRI-O:** manages higher-level container tasks such as images, snapshots, and container lifecycle; can integrate a low-level runtime.
+- **OCI runtime such as `runc`:** creates the execution environment and launches processes per OCI configuration.
+- **Host kernel:** provides processes, filesystems, networking, namespaces, cgroups, and security features.
 
-Trong kiến trúc Docker Engine phổ biến, Docker CLI gửi yêu cầu qua API đến Docker daemon (dockerd). Daemon phối hợp với BuildKit cho build và với containerd để quản lý vòng đời container; containerd có thể dùng runc để tạo container. Các thành phần phụ trợ như containerd shim giúp quản lý tiến trình container sau khi runtime cấp thấp đã hoàn thành thao tác khởi tạo.
+In the common Docker Engine architecture, the Docker CLI sends requests via API to the Docker daemon (`dockerd`). The daemon coordinates with BuildKit for builds and with `containerd` for container lifecycle management; `containerd` can use `runc` to create containers. Auxiliary components like `containerd-shim` help manage container processes after the low-level runtime completes initialization.
 
-Sơ đồ khái quát:
+Generalized diagram:
 
 ~~~mermaid
 flowchart TD
     U["docker CLI / API client"] --> D["Docker daemon (dockerd)"]
     D --> B["BuildKit: build image"]
-    D --> C["containerd: image và container lifecycle"]
+    D --> C["containerd: image and container lifecycle"]
     C --> S["Snapshotter: root filesystem"]
     C --> H["containerd shim"]
     H --> R["runc: OCI runtime"]
     R --> P["Container process"]
     P --> K["Host Linux kernel"]
-    K --> N["namespaces và cgroups"]
+    K --> N["namespaces and cgroups"]
 ~~~
 
-Sơ đồ này mô tả một cách tích hợp phổ biến của Docker trên Linux. Phiên bản, nền tảng và cấu hình có thể làm thay đổi chi tiết triển khai; không nên giả định mọi lệnh Docker luôn gọi cùng một chuỗi tiến trình nội bộ trên mọi hệ điều hành.
+This diagram depicts a common Docker integration on Linux. Versions, platforms, and configurations can alter implementation details; do not assume every Docker command invokes the exact same internal process chain on every operating system.
 
-### 7.4. Kernel tạo môi trường cô lập như thế nào?
+### 7.4. How Does the Kernel Create the Isolated Environment?
 
-Container thông thường không khởi động một kernel riêng. Tiến trình container chạy trên kernel của host và sử dụng các cơ chế kernel để có góc nhìn tài nguyên và giới hạn riêng.
+Standard containers do not boot their own kernel. Container processes run on the host kernel and use kernel mechanisms to receive separate resource views and limits.
 
-- **Namespaces** cô lập góc nhìn của tiến trình đối với các tài nguyên như process ID, network, mount, hostname, IPC và user ID. Một namespace không tự tạo ra kernel mới.
-- **Cgroups** tổ chức tiến trình theo nhóm để theo dõi và giới hạn tài nguyên như CPU và bộ nhớ; tùy cấu hình còn có thể áp dụng cho I/O và các tài nguyên khác.
-- **Capabilities** chia nhỏ một số quyền quản trị của root thành các quyền riêng, giúp cấp đúng quyền cần thiết cho tiến trình.
-- **Seccomp** có thể lọc các system call mà tiến trình được phép thực hiện.
-- **Linux Security Modules**, ví dụ SELinux hoặc AppArmor, có thể áp dụng chính sách kiểm soát truy cập bổ sung.
+- **Namespaces** isolate a process's view of resources such as process IDs, networking, mounts, hostname, IPC, and user IDs. A namespace does not create a new kernel.
+- **Cgroups** group processes to track and limit resources such as CPU and memory; depending on config, they can also apply to I/O and other resources.
+- **Capabilities** divide root administrative powers into discrete privileges, allowing only needed permissions to be granted to processes.
+- **Seccomp** can filter which system calls a process is permitted to make.
+- **Linux Security Modules**, such as SELinux or AppArmor, can enforce additional access control policies.
 
-Các cơ chế này phối hợp để tạo môi trường thực thi được giới hạn. Hiệu quả bảo vệ phụ thuộc vào cấu hình host, runtime, quyền được cấp, kernel và chính sách bảo mật. Chạy container với quyền privileged, mount các đường dẫn host nhạy cảm hoặc cấp quá nhiều capability có thể làm suy yếu đáng kể ranh giới cô lập.
+These mechanisms combine to form a constrained execution environment. Protection effectiveness depends on host config, runtime, granted privileges, kernel, and security policy. Running containers in privileged mode, mounting sensitive host paths, or granting excessive capabilities can substantially weaken isolation boundaries.
 
-## 8. Đọc lệnh chạy và theo dõi container
+## 8. Reading Run and Monitoring Commands for Containers
 
-Sau khi image có sẵn trên máy, có thể tạo container:
+Once an image is available locally, a container can be created:
 
 ~~~bash
 docker run -d --name orders-api --publish 8080:8080 --memory 512m --cpus 1.0 registry.example.com/team/orders-api:1.0
 ~~~
 
-Các tùy chọn có ý nghĩa như sau:
+The options mean:
 
-- **-d** chạy container ở chế độ nền.
-- **--name** đặt tên dễ nhận biết cho container.
-- **--publish 8080:8080** ánh xạ cổng host sang cổng container theo cấu hình mạng của engine.
-- **--memory 512m** đặt giới hạn bộ nhớ.
-- **--cpus 1.0** giới hạn mức CPU theo cách Docker hỗ trợ trên host.
-- Đối số cuối là image dùng để tạo container.
+- **`-d`** runs the container in the background.
+- **`--name`** gives the container an identifiable name.
+- **`--publish 8080:8080`** maps a host port to a container port per engine network configuration.
+- **`--memory 512m`** sets a memory limit.
+- **`--cpus 1.0`** caps CPU usage as supported by Docker on the host.
+- The final argument is the image used to create the container.
 
-Lệnh này yêu cầu Docker tạo container từ image. Nếu image chưa có trên máy, Docker có thể pull từ registry trước. Sau khi runtime tạo môi trường và khởi chạy tiến trình mặc định của image, container được xem là đang chạy khi tiến trình chính còn hoạt động.
+This command instructs Docker to create a container from the image. If the image is missing locally, Docker may pull it from the registry first. After the runtime sets up the environment and launches the image's default process, the container is considered running as long as its main process stays active.
 
-Các lệnh thường dùng để quan sát vòng đời:
+Common commands to observe the lifecycle:
 
 ~~~bash
-# Liệt kê container đang chạy
+# List running containers
 docker ps
 
-# Xem log của container
+# View container logs
 docker logs orders-api
 
-# Xem cấu hình và trạng thái chi tiết
+# Inspect detailed configuration and state
 docker inspect orders-api
 
-# Mở shell hoặc chạy lệnh trong container (nếu image có shell)
+# Open a shell or run a command inside the container (if the image has a shell)
 docker exec -it orders-api sh
 
-# Gửi yêu cầu dừng container
+# Request stopping the container
 docker stop orders-api
 
-# Xóa container đã dừng
+# Remove a stopped container
 docker rm orders-api
 ~~~
 
-Container có vòng đời gắn với cấu hình tạo ra nó. Khi cần đổi biến môi trường, giới hạn tài nguyên, port mapping hoặc cấu hình mount, thông thường cần tạo container mới với cấu hình mong muốn. Image có thể được giữ lại và dùng để tạo nhiều container khác.
+A container's lifecycle is tied to the configuration that created it. When you need to change environment variables, resource limits, port mappings, or mount configurations, you typically need to create a new container with the desired configuration. The image can be retained and used to create many other containers.
 
-## 9. Một luồng triển khai hoàn chỉnh và các điểm cần kiểm tra
+## 9. A Complete Deployment Flow and Checkpoints
 
-Bảng sau nối các bước trong sơ đồ với dữ liệu và lỗi thường gặp:
+The table below connects steps in the diagram to data and common failures:
 
-| Bước | Thành phần chính | Đầu vào | Đầu ra hoặc kết quả | Điều cần kiểm tra |
+| Step | Primary Component | Input | Output or Result | What to Check |
 |---|---|---|---|---|
-| 1. Quản lý mã | Repository, hệ thống quản lý phiên bản | Source code và dependency manifest | Một phiên bản mã nguồn có thể truy vết | Commit, dependency lock, artifact build |
-| 2. Chuẩn bị build | Dockerfile, build context, .dockerignore | Mã nguồn, Dockerfile và tệp được phép truy cập | Context gửi đến builder | Context không quá lớn, không chứa secret |
-| 3. Build | BuildKit hoặc builder tương thích | Context, chỉ thị build, base image | Filesystem layers và image metadata | Cache, stage build, lỗi phụ thuộc, reproducibility |
-| 4. Đóng gói | OCI image tooling | Config và layer blobs | Manifest hoặc image index cùng descriptor | Media type, digest, kiến trúc CPU, tag |
-| 5. Phân phối | Registry | Manifest và blob | Image được lưu và có thể pull | Xác thực, quyền truy cập, TLS, digest, retention |
-| 6. Chuẩn bị host | Image service, snapshotter | Manifest, config, layers | Image cục bộ và root filesystem | Dung lượng đĩa, blob integrity, nền tảng tương thích |
-| 7. Tạo container | Container manager, OCI runtime | Image, cấu hình chạy, OCI bundle | Container được tạo và tiến trình được khởi chạy | User, namespace, cgroups, mount, network, capability |
-| 8. Vận hành | Runtime, kernel, hệ thống quan sát | Tiến trình và yêu cầu ứng dụng | Container hoạt động hoặc kết thúc | Log, health, tài nguyên, tín hiệu dừng, cleanup |
+| 1. Code management | Repository, version control system | Source code and dependency manifests | Traceable source code version | Commits, dependency locks, build artifacts |
+| 2. Build prep | Dockerfile, build context, `.dockerignore` | Source code, Dockerfile, permitted files | Context sent to builder | Context not oversized, contains no secrets |
+| 3. Build | BuildKit or compatible builder | Context, build instructions, base image | Filesystem layers and image metadata | Caching, build stages, dependency errors, reproducibility |
+| 4. Packaging | OCI image tooling | Config and layer blobs | Manifest or image index with descriptors | Media types, digests, CPU architecture, tags |
+| 5. Distribution | Registry | Manifests and blobs | Stored, pullable image | Authentication, permissions, TLS, digests, retention |
+| 6. Host prep | Image service, snapshotter | Manifest, config, layers | Local image and root filesystem | Disk space, blob integrity, platform compatibility |
+| 7. Container creation | Container manager, OCI runtime | Image, run config, OCI bundle | Container created and process launched | User, namespaces, cgroups, mounts, network, capabilities |
+| 8. Operations | Runtime, kernel, observability systems | Process and application requests | Running or exited container | Logs, health, resources, stop signals, cleanup |
 
-Một số tình huống lỗi giúp xác định đúng giai đoạn cần điều tra:
+Several failure scenarios help pinpoint the exact stage to investigate:
 
-- **Build không tìm thấy tệp:** kiểm tra build context, .dockerignore, đường dẫn và thứ tự các chỉ thị COPY.
-- **Image build thành công nhưng không pull được:** kiểm tra tên repository, tag hoặc digest, thông tin xác thực registry, TLS và quyền truy cập.
-- **Image pull thành công nhưng container không khởi động:** kiểm tra kiến trúc image, entrypoint, command, quyền tệp, biến môi trường và log lỗi khởi chạy.
-- **Container khởi động rồi thoát:** kiểm tra tiến trình chính, exit code và log. Container thường kết thúc khi tiến trình chính kết thúc.
-- **Ứng dụng chạy nhưng không truy cập được từ bên ngoài:** kiểm tra ứng dụng có bind đúng interface/cổng trong container hay không, port mapping, network policy, firewall và đường định tuyến.
-- **Container bị dừng do thiếu bộ nhớ:** kiểm tra giới hạn cgroups, mức sử dụng bộ nhớ và dấu hiệu OOM; xác định ứng dụng có cần điều chỉnh heap hoặc giới hạn hay không.
-- **Mất dữ liệu sau khi tạo container mới:** kiểm tra dữ liệu có đang nằm trong writable layer hay chưa được gắn volume hoặc chuyển sang hệ thống lưu trữ bền vững.
+- **Build cannot find files:** check build context, `.dockerignore`, paths, and ordering of `COPY` instructions.
+- **Image builds successfully but cannot be pulled:** check repository name, tag or digest, registry credentials, TLS, and permissions.
+- **Image pulls successfully but container fails to start:** check image architecture, entrypoint, command, file permissions, environment variables, and startup error logs.
+- **Container starts then exits:** check the main process, exit code, and logs. Containers usually exit when their main process exits.
+- **Application is running but unreachable externally:** check whether the app binds the right interface/port inside the container, port mapping, network policies, firewalls, and routing.
+- **Container killed for out of memory:** check cgroup limits, memory usage, and OOM signs; determine whether the app needs heap tuning or adjusted limits.
+- **Data lost after recreating container:** check whether data lived in the writable layer instead of an attached volume or persistent storage system.
 
-## 10. Khi Kubernetes tham gia vào sơ đồ
+## 10. When Kubernetes Enters the Diagram
 
-Trên một máy dùng Docker Engine trực tiếp, người vận hành có thể gọi Docker API để tạo container. Trong Kubernetes, người dùng thường khai báo Pod và workload mong muốn; kubelet trên node phối hợp với container runtime thông qua Container Runtime Interface (CRI).
+On a host using Docker Engine directly, an operator can call the Docker API to create containers. In Kubernetes, users typically declare Pods and desired workloads; `kubelet` on each node coordinates with the container runtime via the Container Runtime Interface (CRI).
 
-Một luồng khái quát trên node Kubernetes:
+Generalized flow on a Kubernetes node:
 
 ~~~mermaid
 flowchart TD
-    A["Pod spec từ API server"] --> B["kubelet"]
+    A["Pod spec from API server"] --> B["kubelet"]
     B --> C["CRI: runtime service"]
-    C --> D["containerd hoặc CRI-O"]
+    C --> D["containerd or CRI-O"]
     D --> E["Image service: pull image"]
-    D --> F["Pod sandbox và container lifecycle"]
-    F --> G["OCI runtime như runc"]
+    D --> F["Pod sandbox and container lifecycle"]
+    F --> G["OCI runtime such as runc"]
     G --> H["Container processes"]
     H --> I["Host kernel"]
 ~~~
 
-Kubelet quản lý trạng thái mong muốn của Pod và gọi CRI để yêu cầu runtime tạo sandbox, tải image và khởi chạy container. containerd hoặc CRI-O đảm nhiệm phần tích hợp runtime trên node; OCI runtime cấp thấp tạo tiến trình container. Kubernetes không cần Docker daemon làm runtime node mặc định trong các phiên bản hiện đại, nhưng image được tạo bằng Docker vẫn có thể được dùng nếu tuân thủ định dạng tương thích.
+`kubelet` manages the desired state of Pods and calls CRI to ask the runtime to create sandboxes, pull images, and launch containers. `containerd` or CRI-O handles node-level runtime integration; the low-level OCI runtime creates container processes. Kubernetes does not require the Docker daemon as the default node runtime in modern releases, yet Docker-built images can still be used if they conform to compatible formats.
 
-Cần phân biệt hai giao diện: CRI là giao diện giữa kubelet và container runtime; OCI Runtime Specification là đặc tả cấu hình mà runtime cấp thấp dùng để tạo container. Chúng nằm ở các tầng khác nhau của kiến trúc.
+Distinguish the two interfaces: CRI is the interface between `kubelet` and the container runtime; the OCI Runtime Specification is the configuration spec used by the low-level runtime to create containers. They sit at different layers of the architecture.
 
-## 11. Checklist đọc một sơ đồ container bất kỳ
+## 11. Checklist for Reading Any Container Diagram
 
-Khi gặp sơ đồ của một nền tảng hoặc sản phẩm mới, có thể lần lượt xác định:
+When encountering a diagram for a new platform or product, identify each layer in turn:
 
-1. **Nguồn đầu vào:** mã nguồn, Dockerfile, build context và dependency được lấy từ đâu?
-2. **Bộ phận build:** công cụ nào phân tích chỉ thị build, thực thi bước build và quản lý cache?
-3. **Định dạng artifact:** image có manifest, config, layers và digest ra sao? Có hỗ trợ image đa nền tảng không?
-4. **Kênh phân phối:** registry nào lưu image, cách xác thực và pull image như thế nào?
-5. **Kho lưu trữ trên host:** image layers được lưu và ghép thành root filesystem bằng thành phần nào?
-6. **Bộ phận tạo tiến trình:** container manager, runtime cấp cao và OCI runtime cấp thấp phối hợp ra sao?
-7. **Cơ chế kernel:** namespaces, cgroups, capabilities và chính sách bảo mật được áp dụng ở đâu?
-8. **Quan sát và vòng đời:** log, trạng thái, health check, restart, stop và cleanup được quản lý bởi thành phần nào?
+1. **Source inputs:** where do source code, Dockerfile, build context, and dependencies come from?
+2. **Builder:** which tool parses build instructions, executes build steps, and manages cache?
+3. **Artifact format:** what do the image's manifest, config, layers, and digest look like? Are multi-platform images supported?
+4. **Distribution channel:** which registry stores the image, and how are authentication and pulls handled?
+5. **Host storage:** which component stores image layers and assembles them into a root filesystem?
+6. **Process creation:** how do the container manager, high-level runtime, and low-level OCI runtime coordinate?
+7. **Kernel mechanisms:** where are namespaces, cgroups, capabilities, and security policies applied?
+8. **Observability and lifecycle:** which components manage logs, status, health checks, restarts, stops, and cleanup?
 
-Nếu sơ đồ không ghi tên Docker, containerd hay runc, vẫn có thể đọc theo vai trò: builder, registry, image store, container manager, OCI runtime và kernel. Tên sản phẩm có thể thay đổi nhưng luồng trách nhiệm vẫn có thể nhận diện.
+If a diagram does not name Docker, `containerd`, or `runc`, you can still read it by roles: builder, registry, image store, container manager, OCI runtime, and kernel. Product names may change, yet the flow of responsibilities remains recognizable.
 
-## 12. Kết luận
+## 12. Conclusion
 
-Đường đi từ mã nguồn đến container đang chạy gồm hai quy trình lớn. Quy trình build biến source code và build context thành OCI image có metadata, manifest và filesystem layers. Quy trình runtime phân phối hoặc lấy image về host, chuẩn bị root filesystem và cấu hình OCI, sau đó dùng runtime cùng kernel để tạo và khởi chạy tiến trình container.
+The path from source code to a running container comprises two major processes. The build process transforms source code and a build context into an OCI image with metadata, a manifest, and filesystem layers. The runtime process distributes or pulls the image to a host, prepares the root filesystem and OCI configuration, and uses the runtime along with the kernel to create and start the container process.
 
-Khi hiểu rõ ranh giới giữa các giai đoạn, có thể xác định lỗi ở đúng lớp: lỗi build thuộc builder hoặc context; lỗi phân phối thuộc registry và image; lỗi tạo tiến trình thuộc container manager, OCI runtime hoặc kernel; lỗi ứng dụng thuộc tiến trình và cấu hình khi chạy. Đây là nền tảng để đọc sơ đồ Docker, containerd, CRI-O và Kubernetes một cách có hệ thống, đồng thời hiểu vì sao image có thể di chuyển giữa các môi trường tương thích trong khi container là một phiên chạy gắn với host và cấu hình cụ thể.
+When you clearly understand the boundaries between stages, you can pinpoint errors at the right layer: build errors belong to the builder or context; distribution errors belong to the registry and image; process creation errors belong to the container manager, OCI runtime, or kernel; application errors belong to the process and runtime configuration. This forms the foundation for reading Docker, `containerd`, CRI-O, and Kubernetes diagrams systematically, while explaining why images are portable across compatible environments whereas containers are execution instances bound to a specific host and configuration.

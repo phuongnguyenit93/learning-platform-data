@@ -1,26 +1,26 @@
-# Xử lý cập nhật đồng thời bằng phiên bản và số hàng bị ảnh hưởng
+# Handling Concurrent Updates Using Versions and Affected Row Counts
 
-Hai người có thể cùng đọc một bản ghi rồi ghi lại hai giá trị khác nhau. Nếu mỗi câu UPDATE chỉ lọc theo id, người ghi sau có thể ghi đè thay đổi của người trước mà không biết mình đang dùng dữ liệu cũ.
+Two users can read the same record and then write back two different values. If each UPDATE filters only by id, the second writer can overwrite the first writer's change without realizing it operated on stale data.
 
-Bài thực hành này dùng một cột `version` và số hàng bị ảnh hưởng để phát hiện tình huống đó trong MyBatis. Hai tác vụ sẽ đọc cùng một phiên bản trước khi được phép cập nhật; chương trình kiểm tra rằng chỉ một tác vụ thành công và tác vụ còn lại nhận xung đột rõ ràng.
+This hands-on exercise uses a `version` column and affected row counts to detect that condition in MyBatis. Two tasks will read the same version before being allowed to update; the program verifies that only one task succeeds and the other receives an explicit conflict.
 
-Ví dụ dùng Java 17, MyBatis thuần và H2. Mỗi thao tác có session riêng, transaction ghi được commit/rollback tường minh và phép thử dùng latch để phối hợp hai tác vụ thay vì phụ thuộc vào một khoảng sleep ngẫu nhiên.
+The example uses Java 17, plain MyBatis, and H2. Each operation has its own session, write transactions commit or roll back explicitly, and the test uses latches to coordinate the two tasks instead of relying on arbitrary sleep durations.
 
-## 1. Hiểu lỗi mất cập nhật
+## 1. Understanding the Lost-Update Bug
 
-Giả sử quản trị viên chỉnh số lượng tồn kho bằng một giá trị tuyệt đối:
+Suppose an administrator sets inventory quantity to an absolute value:
 
 ```text
-Ban đầu: available = 10, version = 0
+Initial: available = 10, version = 0
 
-A đọc: 10, version 0
-B đọc: 10, version 0
+A reads: 10, version 0
+B reads: 10, version 0
 
-A muốn đặt available = 7
-B muốn đặt available = 12
+A wants to set available = 7
+B wants to set available = 12
 ```
 
-Nếu dùng:
+If using:
 
 ```sql
 UPDATE inventory
@@ -29,9 +29,9 @@ WHERE tenant_id = ?
   AND product_id = ?
 ```
 
-cả hai có thể thành công. Kết quả cuối do thứ tự ghi quyết định; không ai biết dữ liệu mình đã đọc không còn là bản mới nhất.
+both can succeed. The final outcome depends on write order; neither side knows the data it read was no longer current.
 
-Với kiểm tra phiên bản:
+With a version check:
 
 ```sql
 UPDATE inventory
@@ -42,28 +42,28 @@ WHERE tenant_id = ?
   AND version = ?
 ```
 
-người ghi đầu tiên chuyển version từ 0 sang 1. Người còn lại vẫn yêu cầu version 0 nên không có hàng phù hợp.
+the first writer advances version from 0 to 1. The other writer still requires version 0, so no row matches.
 
-Điều kiện version và việc tăng version nằm trong cùng một UPDATE. Không thay bằng một SELECT kiểm tra rồi một UPDATE không có điều kiện version, vì một transaction khác có thể chen vào giữa hai câu.
+Both the version check and the version increment reside in the same UPDATE. Do not replace this with a checking SELECT followed by an unversioned UPDATE, because another transaction can interleave between the two statements.
 
-## 2. Đọc đúng số hàng bị ảnh hưởng
+## 2. Interpreting Affected Row Counts Accurately
 
-Trong cách thực thi thông thường của bài:
+Under the standard execution mode of this exercise:
 
-| Kết quả UPDATE | Cách xử lý |
+| UPDATE result | How to handle |
 | --- | --- |
-| `1` | Điều kiện đã khớp và statement cập nhật một hàng; tiếp tục đơn vị công việc rồi commit |
-| `0` | Không có hàng khớp đầy đủ điều kiện; từ chối cập nhật theo hợp đồng |
-| Lớn hơn `1` | Bất thường với khóa duy nhất của bài; kiểm tra SQL/schema |
-| Exception | Lỗi thực thi/giao dịch; phân loại riêng, không đổi mọi lỗi thành xung đột version |
+| `1` | Condition matched and statement updated one row; continue unit of work and commit |
+| `0` | No row matched the full predicate; reject update per contract |
+| Greater than `1` | Anomalous for the exercise's unique key; inspect SQL/schema |
+| Exception | Execution/transaction error; classify separately rather than turning every error into version conflict |
 
-`0` không tự chứng minh duy nhất một nguyên nhân là version cũ. Bản ghi có thể đã bị xóa, tenant không khớp hoặc điều kiện nghiệp vụ khác không đạt nếu SQL có thêm điều kiện.
+`0` does not uniquely prove the sole cause was a stale version. The record might have been deleted, the tenant might not match, or another business predicate might have failed if the SQL adds more conditions.
 
-`1` cũng chưa chứng minh giao dịch đã commit. Một bước ghi tiếp theo có thể thất bại và rollback cả thay đổi available lẫn version.
+`1` also does not prove the transaction has committed. A subsequent write step could fail and roll back both the `available` change and the `version` increment.
 
-Bài dùng executor `SIMPLE`, không dùng JDBC batch. Với `ExecutorType.BATCH`, giá trị trả về ngay từ method cập nhật không phải luôn là số hàng thực tế để kiểm tra `== 1`; cần xử lý kết quả flush/batch theo cơ chế riêng.
+This exercise uses the `SIMPLE` executor, not JDBC batching. With `ExecutorType.BATCH`, the immediate return value from an update method is not always the actual row count to check `== 1`; flush/batch results must be handled via their own mechanism.
 
-## 3. Cấu trúc dự án và dependency
+## 3. Project Structure and Dependencies
 
 ```text
 mybatis-optimistic-update/
@@ -81,7 +81,7 @@ mybatis-optimistic-update/
         └── mappers/InventoryMapper.xml
 ```
 
-POM cho bộ ví dụ:
+POM for the example set:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -122,11 +122,11 @@ POM cho bộ ví dụ:
 </project>
 ```
 
-Các version cố định ví dụ. Kiểm tra lại driver/database mục tiêu khi chuyển môi trường, đặc biệt với isolation, chờ khóa và lỗi cạnh tranh.
+Versions pin the example. Re-verify against the target driver/database when switching environments, especially regarding isolation, lock waits, and concurrency errors.
 
-## 4. Schema và dữ liệu ban đầu
+## 4. Schema and Initial Data
 
-Tạo `schema.sql`:
+Create `schema.sql`:
 
 ```sql
 CREATE TABLE inventory (
@@ -143,13 +143,13 @@ VALUES
     (9, 100, 99, 0);
 ```
 
-Khóa ghép và điều kiện tenant được giữ trong mọi truy vấn. Trong ứng dụng thật, tenant phải xuất phát từ ngữ cảnh được phép truy cập, không chỉ là một giá trị client tự gửi mà hệ thống tin ngay.
+The composite key and tenant predicate are enforced in every query. In a real application, tenant must originate from an authorized context, never merely a client-supplied value trusted blindly.
 
-`version` là số không null. Mọi đường ghi làm thay đổi dữ liệu thuộc hợp đồng phiên bản phải cập nhật version tương ứng; một script hoặc tác vụ khác sửa available nhưng giữ nguyên version có thể làm mất khả năng phát hiện snapshot cũ.
+`version` is a non-null number. Every write path modifying data covered by the version contract must increment version accordingly; another script or job altering `available` while leaving `version` unchanged can break stale-snapshot detection.
 
-## 5. Mô hình snapshot bất biến
+## 5. Immutable Snapshot Model
 
-Tạo `InventorySnapshot.java`:
+Create `InventorySnapshot.java`:
 
 ```java
 package com.example.inventory;
@@ -177,11 +177,11 @@ public record InventorySnapshot(
 }
 ```
 
-Snapshot giữ version mà người gọi đã đọc. Không tự thay version của snapshot bằng một lần đọc mới ngay trước khi ghi, vì thao tác đó có thể làm mất ý nghĩa kiểm tra xem dữ liệu đã thay đổi từ lúc người dùng đọc hay chưa.
+The snapshot holds the version the caller read. Do not silently replace the snapshot's version with a fresh read right before writing, as doing so defeats checking whether the data changed since the user read it.
 
-## 6. Mapper và SQL cập nhật có điều kiện
+## 6. Mapper and Conditional Update SQL
 
-Tạo `InventoryMapper.java`:
+Create `InventoryMapper.java`:
 
 ```java
 package com.example.inventory;
@@ -203,7 +203,7 @@ public interface InventoryMapper {
 }
 ```
 
-Tạo `mappers/InventoryMapper.xml`:
+Create `mappers/InventoryMapper.xml`:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8" ?>
@@ -240,15 +240,15 @@ Tạo `mappers/InventoryMapper.xml`:
 </mapper>
 ```
 
-Trong bài, mỗi lệnh cập nhật được chấp nhận tăng version, kể cả nếu newAvailable bằng giá trị hiện tại. Nhờ version thực sự thay đổi, statement không phụ thuộc vào cách diễn giải một phép gán không đổi giá trị để xác định lần ghi được chấp nhận.
+In this exercise, every accepted update increments version even if `newAvailable` equals the current value. Because version genuinely changes, the statement does not depend on how an engine interprets a no-op assignment when deciding whether the write took effect.
 
-Nếu nghiệp vụ muốn bỏ qua lệnh không làm đổi dữ liệu, cần thiết kế quy tắc riêng và kiểm tra lại ý nghĩa của kết quả affected rows.
+If business logic wants to skip no-op updates, design a separate rule and re-verify the meaning of affected row counts.
 
-Optimistic locking không có nghĩa database không lấy khóa. UPDATE vẫn dùng khóa theo cơ chế của hệ quản trị và có thể chờ một transaction khác; điều kiện version giúp phát hiện snapshot cũ khi câu lệnh được xử lý.
+Optimistic locking does not mean the database takes no locks. UPDATE still acquires locks per the engine's mechanics and can wait on another transaction; the version condition detects stale snapshots when the statement is evaluated.
 
-## 7. Xử lý xung đột ở ranh giới giao dịch
+## 7. Handling Conflicts at the Transaction Boundary
 
-Tạo `OptimisticConflictException.java`:
+Create `OptimisticConflictException.java`:
 
 ```java
 package com.example.inventory;
@@ -267,9 +267,9 @@ public final class OptimisticConflictException extends RuntimeException {
 }
 ```
 
-Tên exception thể hiện kết quả bị từ chối theo điều kiện snapshot; thông báo không khẳng định đã chứng minh duy nhất một nguyên nhân.
+The exception name reflects rejection by the snapshot condition; the message avoids claiming a single proven root cause.
 
-Tạo `InventoryRepository.java`:
+Create `InventoryRepository.java`:
 
 ```java
 package com.example.inventory;
@@ -353,19 +353,19 @@ public final class InventoryRepository {
 }
 ```
 
-Các điểm quan trọng:
+Key points:
 
-- Chia sẻ factory và repository, mỗi thao tác có session riêng.
-- Snapshot là object độc lập sau khi session đọc đóng; không giữ transaction trong lúc người dùng quyết định sửa.
-- Version mới chỉ được trả như kết quả thành công sau khi commit không báo lỗi.
-- Bất kỳ lỗi runtime nào cũng đi qua nhánh rollback, không bị đổi thành thành công.
-- Xung đột affected rows được tách khỏi lỗi JDBC, timeout hoặc lỗi commit.
+- Share the factory and repository; each operation gets its own session.
+- The snapshot is a standalone object after the read session closes; do not hold a transaction open while the user decides what to edit.
+- The new version is returned as a successful result only after commit succeeds without error.
+- Any runtime failure enters the rollback branch rather than being turned into success.
+- Affected-rows conflicts are separated from JDBC errors, timeouts, or commit errors.
 
-`Math.addExact` tránh một phép tăng version Java bị tràn số âm mà không được phát hiện. Cột BIGINT cũng có giới hạn; thiết kế cần coi tràn version là lỗi, không quay version về 0.
+`Math.addExact` prevents silent negative overflow of the Java version increment. A BIGINT column also has a bound; treat version overflow as an error rather than wrapping version back to 0.
 
-## 8. Cấu hình MyBatis
+## 8. MyBatis Configuration
 
-Tạo `mybatis-config.xml`:
+Create `mybatis-config.xml`:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8" ?>
@@ -394,13 +394,13 @@ Tạo `mybatis-config.xml`:
 </configuration>
 ```
 
-Repository mở session `READ_COMMITTED` cho thí nghiệm. Trên database hoặc isolation khác, cạnh tranh còn có thể xuất hiện dưới dạng serialization failure/deadlock theo cơ chế của hệ quản trị. Cần phân loại các lỗi đó riêng khi chuyển môi trường.
+The repository opens `READ_COMMITTED` sessions for the experiment. On other databases or isolation levels, contention may also surface as serialization failures or deadlocks per engine mechanics. Classify those errors separately when switching environments.
 
-Bài không dùng cache cấp hai hoặc plugin tự thêm optimistic locking; điều kiện SQL và số hàng được nhìn thấy trực tiếp.
+This exercise uses neither second-level cache nor plugins that inject optimistic locking; the SQL predicate and row count are observed directly.
 
-## 9. Phối hợp hai tác vụ đọc cùng phiên bản
+## 9. Coordinating Two Tasks Reading the Same Version
 
-Tạo `Main.java`:
+Create `Main.java`:
 
 ```java
 package com.example.inventory;
@@ -559,60 +559,60 @@ public final class Main {
 }
 ```
 
-Chạy từ thư mục POM, ví dụ PowerShell:
+Run from the POM directory, for example PowerShell:
 
 ```powershell
 mvn compile org.codehaus.mojo:exec-maven-plugin:3.3.0:java "-Dexec.mainClass=com.example.inventory.Main"
 ```
 
-Kết quả có dạng:
+Output looks like:
 
 ```text
 Accepted writer: A
 Optimistic update: OK
 ```
 
-Writer thắng có thể là B. Phép kiểm tra không phụ thuộc A hay B chạy nhanh hơn; nó chỉ yêu cầu đúng một người được chấp nhận và dữ liệu cuối cùng khớp người đó.
+The winning writer could also be B. The verification does not depend on whether A or B runs faster; it only requires exactly one writer to be accepted and the final data to match that writer.
 
-### Latch bảo đảm điều gì?
+### What Do the Latches Guarantee?
 
-Cả hai tác vụ đọc xong và đóng session đọc trước khi `allowWrites` mở. Vì chưa tác vụ nào được cập nhật, chúng có cùng version 0.
+Both tasks finish reading and close their read sessions before `allowWrites` opens. Because neither task has updated yet, both hold the same version 0.
 
-Sau đó chúng ghi bằng hai session/transaction độc lập. Database quyết định thứ tự thực thi; người cập nhật thành công đầu tiên làm version tăng nên người dùng snapshot cũ không ghi đè được.
+Then they write using two independent sessions/transactions. The database determines execution order; the first writer to succeed advances the version so the stale-snapshot writer cannot overwrite it.
 
-Đây là cách mô phỏng hai lượt chỉnh sửa chồng lấn mà không giữ một transaction đọc lâu trong lúc chờ người dùng. Không chia sẻ một `SqlSession` giữa hai worker.
+This simulates two overlapping edit attempts without holding a read transaction open while waiting on users. Never share one `SqlSession` between two workers.
 
-## 10. Những lỗi mà phép thử cần phát hiện
+## 10. Bugs This Test Must Catch
 
-| Thay đổi sai | Kết quả kiểm tra dự kiến |
+| Broken change | Expected verification outcome |
 | --- | --- |
-| Bỏ điều kiện version khỏi WHERE | Cả hai writer có thể thành công; kiểm tra successes thất bại |
-| Giữ WHERE version nhưng không tăng version | Writer sau vẫn có thể khớp; kiểm tra số thành công/version thất bại |
-| Bỏ tenant khỏi WHERE | Có thể cập nhật nhiều hàng hoặc đổi dữ liệu tenant khác |
-| Bỏ commit trong repository | Dữ liệu cuối hoặc version không phản ánh lần thành công |
-| Nuốt affected rows bằng cách luôn trả thành công | Không phân biệt người thua; kiểm tra successes thất bại |
-| Đổi mọi exception thành conflict | Có thể che lỗi JDBC/schema; phép thử cần giữ lỗi bất ngờ ra ngoài |
+| Remove version condition from WHERE | Both writers can succeed; `successes` check fails |
+| Keep WHERE version but do not increment version | Second writer can still match; `successes`/version check fails |
+| Remove tenant from WHERE | Can update multiple rows or alter another tenant's data |
+| Omit commit in repository | Final data or version fails to reflect the accepted write |
+| Swallow affected rows by always returning success | Loser is not distinguished; `successes` check fails |
+| Turn every exception into conflict | Can mask JDBC/schema errors; test must let unexpected errors surface |
 
-Các `Future.get` và latch đều có timeout để một lỗi phối hợp không làm chương trình chờ vô hạn. Các timeout này phục vụ phép thử, không thay cho chính sách timeout database của ứng dụng thật.
+Both `Future.get` and latches have timeouts so a coordination bug does not hang the program indefinitely. These timeouts serve the test harness and do not replace database timeouts in real applications.
 
-## 11. Khi có xung đột, người gọi cần làm gì?
+## 11. On Conflict, What Must the Caller Do?
 
-Với thao tác đặt một giá trị tuyệt đối từ màn hình chỉnh sửa:
+For setting an absolute value from an edit screen:
 
-1. Báo rằng dữ liệu đã thay đổi hoặc không còn thỏa điều kiện cập nhật.
-2. Đọc trạng thái hiện tại theo quyền truy cập của người gọi.
-3. Cho người dùng đối chiếu hoặc tính lại thao tác nghiệp vụ.
-4. Gửi lại yêu cầu với version mới khi đã xác nhận ý định phù hợp.
+1. Report that the data changed or no longer meets the update condition.
+2. Re-read the current state per the caller's permissions.
+3. Let the user reconcile or recompute the business action.
+4. Resubmit the request with the new version once intent is confirmed.
 
-Không chỉ đọc version mới rồi tự gửi lại cùng giá trị cũ để “cho update thành công”. Việc đó có thể biến một xung đột đã được phát hiện thành ghi đè mất thay đổi của người khác.
+Do not simply fetch the new version and blindly resubmit the same old value just "to make the update succeed". That can turn a detected conflict into an overwrite that destroys someone else's change.
 
-Một truy vấn đọc bổ sung sau affected rows 0 có thể giúp chẩn đoán bản ghi đã mất hay version khác, nhưng dữ liệu vẫn có thể thay đổi giữa hai câu. Không coi phép đọc bổ sung là bằng chứng nguyên tử cho mọi nguyên nhân.
+An extra read query after 0 affected rows can help diagnose whether the record disappeared or the version changed, though data can still change between the two statements. Do not treat that follow-up read as atomic proof of every cause.
 
-Trong API, version có thể được trả cùng dữ liệu hoặc dùng trong một cơ chế điều kiện như ETag/If-Match theo thiết kế. Dù biểu diễn ở tầng giao tiếp thế nào, điều kiện cuối cùng vẫn phải được bảo vệ trong câu ghi database.
+In an API, version can be returned alongside data or mapped into a conditional mechanism like ETag/If-Match per design. Regardless of how it is expressed at the transport layer, the final check must still be enforced in the database write statement.
 
-## 12. Phân biệt chỉnh tồn kho với nghiệp vụ trừ tồn
+## 12. Distinguishing Inventory Adjustments from Stock Deduction
 
-Bài mô phỏng quản trị viên đặt số lượng tuyệt đối dựa trên snapshot. Một nghiệp vụ đặt hàng muốn trừ `quantity` có thể phù hợp với câu lệnh nguyên tử khác:
+This exercise models an administrator setting an absolute quantity from a snapshot. An order workflow deducting `quantity` may fit a different atomic statement:
 
 ```sql
 UPDATE inventory
@@ -623,39 +623,39 @@ WHERE tenant_id = ?
   AND available >= ?
 ```
 
-Câu này thể hiện điều kiện đủ tồn và phép trừ ngay tại database. Affected rows 0 lúc này còn có thể nghĩa là không đủ tồn, không chỉ version cũ.
+This statement enforces sufficient stock and performs the deduction directly in the database. Here, 0 affected rows can also mean insufficient stock, not only a stale version.
 
-Có thêm điều kiện expected version hay không phụ thuộc hợp đồng nghiệp vụ. Không áp một cách xử lý xung đột chung cho mọi loại UPDATE chỉ vì chúng cùng dùng bảng inventory.
+Whether an expected-version predicate is also included depends on the business contract. Do not apply a single generic conflict handler to every UPDATE merely because they touch the same inventory table.
 
-Quan trọng là mọi đường ghi cùng tham gia quy tắc version đã chọn. Nếu một thao tác trừ tồn không làm tăng version trong khi thao tác đặt tồn dựa vào version, một snapshot cũ có thể không nhận ra thay đổi đó.
+Crucially, every write path must participate in the chosen version discipline. If a stock-deduction operation fails to increment version while an absolute-set operation relies on version, a stale snapshot can fail to notice that change.
 
-## 13. Giao dịch nhiều bước, retry và quan sát
+## 13. Multi-Step Transactions, Retries, and Observability
 
-Nếu sau UPDATE thành công còn ghi audit hoặc dữ liệu liên quan, đặt chúng trong cùng session/giao dịch nếu yêu cầu nguyên tử. Kiểm thử rằng một lỗi ở bước sau rollback cả available và version.
+If an audit log or related data must also be written after the UPDATE succeeds, place them in the same session/transaction when atomicity is required. Test that a failure in the later step rolls back both `available` and `version`.
 
-Khi tích hợp Spring, dùng transaction manager đúng datasource và kiểm tra affected rows trong method nghiệp vụ; không gọi commit thủ công qua `SqlSessionTemplate`.
+With Spring integration, use the transaction manager for the right datasource and inspect affected rows inside the business method; do not call manual commit via `SqlSessionTemplate`.
 
-Tách các loại thất bại:
+Separate failure classes:
 
-- Xung đột điều kiện: affected rows bằng 0 theo hợp đồng.
-- Deadlock/serialization failure: lỗi cạnh tranh do database, có thể cần chạy lại cả giao dịch theo chính sách phù hợp.
-- Timeout/mất kết nối: cần biết trạng thái và khả năng xác nhận kết quả, không tự coi là chưa commit.
-- Validation/constraint: lỗi dữ liệu hoặc quy tắc nghiệp vụ, không sửa bằng retry mù.
+- Predicate conflict: 0 affected rows per contract.
+- Deadlock/serialization failure: database concurrency error, which may warrant replaying the whole transaction per policy.
+- Timeout/connection loss: outcome is indeterminate and requires status reconciliation, never assumed uncommitted.
+- Validation/constraint violation: data or business-rule error, never fixed by blind retries.
 
-Retry cần có giới hạn, backoff và tính idempotent phù hợp. Với lệnh đặt giá trị từ snapshot, thường cần giải quyết lại ý định thay vì tự thử cho tới khi ghi đè được.
+Retries require bounded attempts, backoff, and appropriate idempotency. For absolute-value updates from a snapshot, user intent typically needs resolution rather than retrying until an overwrite succeeds.
 
-Theo dõi số lần thử, số cập nhật được chấp nhận, số affected rows 0, lỗi SQL và lock wait theo nhóm nghiệp vụ. Tỷ lệ xung đột cao có thể cho thấy dữ liệu nóng hoặc ranh giới thao tác chưa phù hợp; không tự chứng minh database hỏng.
+Track attempt counts, accepted updates, 0-affected-rows counts, SQL errors, and lock waits by business operation. A high conflict rate may indicate hot rows or poorly scoped operations; it does not by itself prove database malfunction.
 
-## 14. Tiêu chí hoàn tất
+## 14. Completion Criteria
 
-Bài đạt yêu cầu khi:
+The exercise meets requirements when:
 
-- SQL kiểm tra và tăng version trong một UPDATE.
-- Chỉ một writer dùng version ban đầu được chấp nhận trong phép thử.
-- Giá trị cuối và version được đọc lại bằng session mới và khớp lần ghi đã commit.
-- Bản ghi của tenant khác không thay đổi.
-- Affected rows 0 và lỗi thực thi được xử lý riêng.
-- Session/transaction của các worker độc lập và kết thúc đúng.
-- Chính sách xử lý xung đột không âm thầm biến thành ghi đè dữ liệu mới.
+- SQL checks and increments version within a single UPDATE.
+- Only one writer using the initial version is accepted in the test.
+- Final value and version are re-read in a fresh session and match the committed write.
+- Other tenants' records remain untouched.
+- Zero affected rows and execution errors are handled distinctly.
+- Worker sessions/transactions are independent and closed properly.
+- Conflict-handling policy never silently turns into overwriting newer data.
 
-Cột version cung cấp cơ chế so sánh và cập nhật có điều kiện; số hàng bị ảnh hưởng cho ứng dụng biết điều kiện đó đã được chấp nhận hay chưa. Tính đúng hoàn chỉnh còn nằm ở ranh giới commit, mọi đường ghi liên quan và cách người gọi xử lý một snapshot đã cũ.
+The version column provides a compare-and-increment mechanism; affected row counts tell the application whether that condition was accepted. Complete correctness also depends on the commit boundary, every participating write path, and how callers handle stale snapshots.

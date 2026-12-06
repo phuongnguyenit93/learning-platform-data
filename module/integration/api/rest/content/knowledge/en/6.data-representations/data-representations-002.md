@@ -1,19 +1,19 @@
-# Media type, structured syntax suffix và media type tùy chỉnh
+# Media Types, Structured Syntax Suffixes, and Custom Media Types
 
-Trong chương **Biểu diễn dữ liệu** của module **INTEGRATION_API_REST**, một vấn đề quan trọng là làm cho bên gửi và bên nhận hiểu cùng một tài liệu. URI xác định resource, phương thức HTTP mô tả thao tác, còn media type giúp xác định cách diễn giải nội dung được truyền. Chọn media type phù hợp làm rõ hợp đồng REST API, từ phản hồi thành công đến tài liệu lỗi và yêu cầu cập nhật dữ liệu.
+In the **Data Representations** chapter of the **INTEGRATION_API_REST** module, a key challenge is ensuring sender and receiver interpret the same document identically. The URI identifies the resource, the HTTP method describes the operation, and the media type determines how the transferred content is interpreted. Choosing the right media type clarifies the REST API contract, from success responses to error documents and data update requests.
 
-Bài này tập trung vào cấu trúc media type, ý nghĩa của hậu tố như `+json`, và cách thiết kế media type tùy chỉnh. Ví dụ dùng HTTP, OpenAPI và Java/Spring; các nguyên tắc thiết kế cũng áp dụng cho công nghệ tương đương.
+This lesson focuses on media type structure, the meaning of suffixes such as `+json`, and how to design custom media types. Examples use HTTP, OpenAPI, and Java/Spring; the design principles apply equally to equivalent technologies.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân tích type, subtype, parameter và structured syntax suffix.
-- Phân biệt khả năng phân tích cú pháp với khả năng hiểu ngữ nghĩa nghiệp vụ.
-- Chọn giữa media type có sẵn và media type tùy chỉnh.
-- Khai báo hợp đồng và cấu hình Spring để tránh nhầm `Content-Type`, `Accept`, `consumes` và `produces`.
+- Parse type, subtype, parameters, and structured syntax suffixes.
+- Distinguish syntactic parsing capability from business-semantic understanding.
+- Choose between standard and custom media types.
+- Declare contracts and configure Spring to avoid confusing `Content-Type`, `Accept`, `consumes`, and `produces`.
 
-## 1. Resource có thể có nhiều biểu diễn
+## 1. A resource can have multiple representations
 
-Giả sử `/orders/42` xác định một đơn hàng. Một biểu diễn của đơn hàng có thể là:
+Suppose `/orders/42` identifies an order. One representation of the order might be:
 
 ```json
 {
@@ -26,99 +26,99 @@ Giả sử `/orders/42` xác định một đơn hàng. Một biểu diễn củ
 }
 ```
 
-Các byte JSON chưa tự giải thích hết ý nghĩa của dữ liệu. Bên nhận còn cần biết `amount` dùng đơn vị nào, `status` có những giá trị nào, và liệu tài liệu này là toàn bộ biểu diễn đơn hàng hay chỉ là phần thay đổi.
+The JSON bytes alone do not explain the full meaning of the data. The receiver still needs to know what unit `amount` uses, what values `status` can take, and whether this document is a full order representation or only a partial change.
 
-Cùng một resource có thể được biểu diễn bằng JSON cho ứng dụng, HTML cho người dùng hoặc PDF cho việc in. Việc thay đổi biểu diễn không nhất thiết làm thay đổi resource hay URI của nó.
+The same resource can be represented as JSON for an application, HTML for a user, or PDF for printing. Changing the representation does not necessarily change the resource or its URI.
 
-Cần phân biệt ba lớp:
+Three layers must be distinguished:
 
-| Lớp | Ví dụ | Câu hỏi được giải đáp |
+| Layer | Example | Question answered |
 | --- | --- | --- |
-| Resource | `/orders/42` | Đang nói đến đối tượng nào? |
-| Cú pháp dữ liệu | JSON | Các byte được phân tích thành cấu trúc gì? |
-| Ngữ nghĩa biểu diễn | Tài liệu đơn hàng phiên bản 1 | Các trường có ý nghĩa và quy tắc xử lý nào? |
+| Resource | `/orders/42` | Which object are we referring to? |
+| Data syntax | JSON | What structure are the bytes parsed into? |
+| Representation semantics | Order document version 1 | What do the fields mean and what processing rules apply? |
 
-Media type giúp bên nhận chọn cách xử lý. Schema và đặc tả đi kèm tiếp tục mô tả những chi tiết mà tên media type không thể chứa hết.
+The media type helps the receiver choose how to process the payload. Accompanying schemas and specifications describe details that the media type name alone cannot convey.
 
-## 2. Đọc cấu trúc một media type
+## 2. Reading the structure of a media type
 
-Dạng tổng quát là:
+The general form is:
 
 ```text
 type/subtype; parameter=value
 ```
 
-Ví dụ minh họa xuyên suốt bài:
+Running example throughout this lesson:
 
 ```http
 Content-Type: application/vnd.acme.order.v1+json
 ```
 
-Tên `application/vnd.acme.order.v1+json` được đặt giả định cho bài học; ví dụ này không khẳng định rằng tên đó đã được đăng ký với IANA.
+The name `application/vnd.acme.order.v1+json` is invented for this lesson; this example does not claim that the name is registered with IANA.
 
-| Thành phần | Giá trị trong ví dụ | Ý nghĩa |
+| Component | Value in example | Meaning |
 | --- | --- | --- |
-| Top-level type | `application` | Nhóm nội dung được phần mềm xử lý |
-| Subtype đầy đủ | `vnd.acme.order.v1+json` | Định danh cụ thể của media type |
-| Registration tree | `vnd.` | Cách đặt tên thuộc vendor tree |
-| Phần tên do người thiết kế chọn | `acme.order.v1` | Nhận diện định dạng theo quy ước của ví dụ |
-| Structured syntax suffix | `+json` | Cú pháp nền là JSON |
+| Top-level type | `application` | Category of content processed by software |
+| Full subtype | `vnd.acme.order.v1+json` | Specific identifier of the media type |
+| Registration tree | `vnd.` | Naming convention belonging to the vendor tree |
+| Designer-chosen name | `acme.order.v1` | Format identifier per the example's convention |
+| Structured syntax suffix | `+json` | Underlying syntax is JSON |
 
-`vnd.` và `+json` đều nằm trong subtype. Chúng không phải các header độc lập. Riêng chuỗi `v1` là quy ước của hợp đồng, không phải cơ chế phiên bản do HTTP tự hiểu.
+Both `vnd.` and `+json` are part of the subtype. They are not independent headers. Specifically, `v1` is a contract convention, not a versioning mechanism natively understood by HTTP.
 
-Tên type, subtype và tên parameter không phân biệt chữ hoa, chữ thường; giá trị parameter tuân theo định nghĩa riêng. Nên dùng chữ thường để tài liệu và log nhất quán. Quy tắc đặt tên, registration tree và parameter được mô tả trong [RFC 6838](https://www.rfc-editor.org/rfc/rfc6838.html#section-4.2).
+Type names, subtype names, and parameter names are case-insensitive; parameter values follow their own definitions. Lowercase should be used for consistency in documentation and logs. Naming rules, registration trees, and parameters are described in [RFC 6838](https://www.rfc-editor.org/rfc/rfc6838.html#section-4.2).
 
-### 2.1. Parameter bổ sung thông tin cho media type
+### 2.1. Parameters provide supplemental information for a media type
 
-Ví dụ:
+Example:
 
 ```http
 Content-Type: text/plain; charset=utf-8
 ```
 
-Ở đây `charset` là parameter, còn `text/plain` là type/subtype. Parameter phải có ý nghĩa được đặc tả; không nên tự thêm một parameter rồi kỳ vọng mọi client hay framework đều hiểu nó.
+Here `charset` is a parameter, while `text/plain` is the type/subtype. Parameters must have specified semantics; do not invent an arbitrary parameter and expect every client or framework to understand it.
 
-Với `application/json`, đăng ký media type không định nghĩa parameter `charset`. JSON trao đổi giữa các hệ thống ngoài một hệ sinh thái đóng phải dùng UTF-8. Khi thiết kế API JSON thông thường, có thể gửi `Content-Type: application/json` và mã hóa nội dung bằng UTF-8; việc gắn `charset` không thay thế nghĩa vụ mã hóa đúng. Xem [RFC 8259, mục 8.1 và 11](https://www.rfc-editor.org/rfc/rfc8259.html#section-8.1).
+For `application/json`, the media type registration does not define a `charset` parameter. JSON exchanged between systems outside a closed ecosystem must use UTF-8. When designing typical JSON APIs, you can send `Content-Type: application/json` and encode the content as UTF-8; attaching `charset` does not replace the obligation to encode properly. See [RFC 8259, Sections 8.1 and 11](https://www.rfc-editor.org/rfc/rfc8259.html#section-8.1).
 
-### 2.2. Media type khác tên file và cơ chế nén
+### 2.2. Media type differs from filename and compression
 
-Ba khái niệm này có mục đích khác nhau:
+These three concepts serve different purposes:
 
 ```http
 Content-Type: application/vnd.acme.order.v1+json
 Content-Encoding: gzip
 ```
 
-Nội dung trên là một biểu diễn đơn hàng có cú pháp JSON và được nén bằng gzip. Sau khi giải nén, bên nhận mới phân tích tài liệu theo media type đã khai báo.
+The content above is an order representation with JSON syntax compressed using gzip. Only after decompressing does the receiver parse the document according to the declared media type.
 
-Phần mở rộng `.json` trong tên file hoặc đường dẫn là một quy ước khác. Không nên chỉ nhìn vào đường dẫn để bỏ qua `Content-Type` của thông điệp thực tế. Trong thiết kế này, resource vẫn có URI `/orders/42`, còn header mô tả biểu diễn.
+A `.json` extension in a filename or path is a separate convention. Do not look only at the path and ignore the `Content-Type` of the actual message. In this design, the resource still has the URI `/orders/42`, while headers describe the representation.
 
-## 3. Structured syntax suffix cho biết điều gì?
+## 3. What does a structured syntax suffix tell you?
 
-Structured syntax suffix là phần hậu tố có ý nghĩa đã được định nghĩa, chẳng hạn `+json` hoặc `+xml`. Nó cho phép bộ xử lý tổng quát nhận biết cú pháp nền mà không cần biết toàn bộ ngữ nghĩa của media type cụ thể. Đây là mục đích được nêu trong [RFC 6839](https://www.rfc-editor.org/rfc/rfc6839.html#section-2).
+A structured syntax suffix is a suffix with a defined meaning, such as `+json` or `+xml`. It allows generic processors to recognize the underlying syntax without knowing all the semantics of the specific media type. This is the purpose stated in [RFC 6839](https://www.rfc-editor.org/rfc/rfc6839.html#section-2).
 
-Ví dụ, công cụ xem dữ liệu có thể đọc `application/vnd.acme.order.v1+json` thành cây JSON và hiển thị các trường. Tuy nhiên, chỉ nhờ `+json`, công cụ đó chưa biết:
+For example, a data inspector tool can read `application/vnd.acme.order.v1+json` into a JSON tree and display its fields. However, from `+json` alone, that tool does not know:
 
-- `status: "PAID"` có cho phép hủy đơn hàng hay không.
-- `total.amount` là chuỗi thập phân theo đơn vị tiền tệ hay số đơn vị nhỏ nhất.
-- Trường nào bắt buộc, trường nào chỉ xuất hiện với một nhóm quyền.
-- Cách áp dụng tài liệu khi nó được gửi trong một yêu cầu cập nhật.
+- Whether `status: "PAID"` allows cancelling the order.
+- Whether `total.amount` is a decimal string in the currency unit or a count of minor units.
+- Which fields are required and which appear only for certain permission roles.
+- How to apply the document when it is sent in an update request.
 
-Một parser JSON hoạt động thành công mới chứng minh rằng cú pháp đọc được. Để xử lý đúng, ứng dụng vẫn phải nhận diện hợp đồng cụ thể và kiểm tra schema, quy tắc nghiệp vụ.
+A JSON parser succeeding only proves the syntax is readable. To process correctly, the application must still recognize the specific contract and validate the schema and business rules.
 
-### 3.1. Cùng hậu tố, khác cách xử lý
+### 3.1. Same suffix, different processing semantics
 
-| Media type | Cú pháp nền | Mục đích xử lý |
+| Media type | Underlying syntax | Processing purpose |
 | --- | --- | --- |
-| `application/json` | JSON | JSON tổng quát; hợp đồng endpoint cung cấp ngữ nghĩa cụ thể |
-| `application/problem+json` | JSON | Mô tả lỗi theo Problem Details |
-| `application/json-patch+json` | JSON | Danh sách thao tác để thay đổi tài liệu |
-| `application/merge-patch+json` | JSON | Tài liệu thay đổi theo quy tắc JSON Merge Patch |
-| `application/vnd.acme.order.v1+json` | JSON | Biểu diễn đơn hàng giả định của bài học |
+| `application/json` | JSON | Generic JSON; endpoint contract supplies specific semantics |
+| `application/problem+json` | JSON | Describe errors per Problem Details |
+| `application/json-patch+json` | JSON | List of operations to modify a document |
+| `application/merge-patch+json` | JSON | Change document according to JSON Merge Patch rules |
+| `application/vnd.acme.order.v1+json` | JSON | Hypothetical order representation in this lesson |
 
-`application/json` là tên media type hoàn chỉnh; nó không có hậu tố `+json`. Một tài liệu JSON cũng không nhất thiết có giá trị gốc là object.
+`application/json` is a complete media type name; it does not have a `+json` suffix. A JSON document also does not necessarily have an object as its root value.
 
-Chẳng hạn, JSON Patch dùng một array các thao tác:
+For instance, JSON Patch uses an array of operations:
 
 ```http
 PATCH /orders/42 HTTP/1.1
@@ -127,13 +127,13 @@ Content-Type: application/json-patch+json
 Accept: application/vnd.acme.order.v1+json
 
 [
-  { "op": "replace", "path": "/deliveryNote", "value": "Giao buổi chiều" }
+  { "op": "replace", "path": "/deliveryNote", "value": "Deliver in the afternoon" }
 ]
 ```
 
-Ví dụ này giả định endpoint hỗ trợ JSON Patch và đơn hàng có trường `deliveryNote` được phép sửa. Máy chủ phải thực hiện ngữ nghĩa thao tác `replace`; chỉ deserialize array rồi lưu nguyên array làm đơn hàng sẽ sai. Định dạng này được mô tả trong [RFC 6902](https://www.rfc-editor.org/rfc/rfc6902.html#section-3).
+This example assumes the endpoint supports JSON Patch and the order has an editable `deliveryNote` field. The server must execute the semantics of the `replace` operation; merely deserializing the array and saving the raw array as the order would be wrong. This format is described in [RFC 6902](https://www.rfc-editor.org/rfc/rfc6902.html#section-3).
 
-Với JSON Merge Patch:
+With JSON Merge Patch:
 
 ```http
 PATCH /orders/42 HTTP/1.1
@@ -145,29 +145,29 @@ Content-Type: application/merge-patch+json
 }
 ```
 
-Theo định dạng này, giá trị `null` trong một object patch biểu thị việc loại bỏ thành viên tương ứng. Vì vậy, cần cân nhắc khi mô hình dữ liệu có nhu cầu lưu `null` như một giá trị có ý nghĩa riêng. Xem [RFC 7396](https://www.rfc-editor.org/rfc/rfc7396.html#section-2).
+Under this format, a `null` value in a patch object indicates removing the corresponding member. Therefore, consider carefully if the data model needs to store `null` as a value with its own meaning. See [RFC 7396](https://www.rfc-editor.org/rfc/rfc7396.html#section-2).
 
-Hai ví dụ PATCH là minh họa riêng về ngữ nghĩa media type; chúng không có nghĩa controller GET ở phần sau đã triển khai PATCH.
+The two PATCH examples are standalone illustrations of media type semantics; they do not mean the GET controller shown later implements PATCH.
 
-### 3.2. Không tự bịa hoặc ghép hậu tố theo cảm tính
+### 3.2. Do not invent or stack suffixes arbitrarily
 
-Các hậu tố có registry riêng tại [IANA Structured Syntax Suffixes](https://www.iana.org/assignments/media-type-structured-suffix/media-type-structured-suffix.xhtml). Khi cần một cú pháp nền, hãy kiểm tra định nghĩa được đăng ký.
+Suffixes have their own registry at [IANA Structured Syntax Suffixes](https://www.iana.org/assignments/media-type-structured-suffix/media-type-structured-suffix.xhtml). When an underlying syntax is needed, check the registered definitions.
 
-Không tự suy ra rằng một tên như `application/vnd.acme.order+json+gzip` có nghĩa là “JSON được gzip”. Đối với HTTP, nén thông thường được diễn đạt bằng `Content-Encoding`. Hậu tố phải phản ánh đúng cú pháp mà bộ xử lý tổng quát có thể đọc theo định nghĩa của nó.
+Do not assume that a name like `application/vnd.acme.order+json+gzip` means "gzipped JSON." In HTTP, compression is normally expressed via `Content-Encoding`. A suffix must accurately reflect the syntax that generic processors can read according to its definition.
 
-## 4. Đặt media type đúng chiều trong HTTP
+## 4. Placing media types in the right HTTP direction
 
-Đối với request có nội dung và response có nội dung, hãy tách hai câu hỏi:
+For requests with content and responses with content, separate two questions:
 
-| Header | Khi xuất hiện ở đâu | Ý nghĩa trong trao đổi client–server đang xét |
+| Header | Where it appears | Meaning in this client–server exchange |
 | --- | --- | --- |
-| `Content-Type` | Request | Nội dung client đang gửi có media type nào? |
-| `Accept` | Request | Client chấp nhận những media type nào cho response? |
-| `Content-Type` | Response | Nội dung server thực sự gửi có media type nào? |
+| `Content-Type` | Request | What media type is the content the client is sending? |
+| `Accept` | Request | Which media types does the client accept for the response? |
+| `Content-Type` | Response | What media type is the content the server actually sent? |
 
-`Accept` không mô tả request body. `Content-Type` của request cũng không bắt buộc response phải có cùng media type.
+`Accept` does not describe the request body. The request `Content-Type` also does not require the response to have the same media type.
 
-Ví dụ một hợp đồng tạo đơn hàng có thể nhận JSON thông thường và trả biểu diễn tùy chỉnh:
+For example, an order creation contract can accept plain JSON and return a custom representation:
 
 ```http
 POST /orders HTTP/1.1
@@ -196,127 +196,127 @@ Content-Type: application/vnd.acme.order.v1+json
 }
 ```
 
-Schema đầu vào tạo đơn và schema đầu ra biểu diễn đơn là hai hợp đồng khác nhau dù cả hai đều dùng JSON. Hợp đồng còn phải nêu rõ client không được tự quyết định các giá trị do server tính như tổng tiền.
+The order creation input schema and the order representation output schema are two different contracts even though both use JSON. The contract must also state clearly that clients cannot dictate server-computed values such as the total amount.
 
-Một GET không gửi body thường chỉ cần `Accept` cho mục đích chọn biểu diễn. Thêm `Content-Type` vào GET không khiến response chuyển thành định dạng đó.
+A GET with no body usually only needs `Accept` for representation selection. Adding `Content-Type` to a GET does not cause the response to switch to that format.
 
-### 4.1. Hậu tố không tạo ra wildcard HTTP tự động
+### 4.1. Suffixes do not create automatic HTTP wildcards
 
-Giả sử server chỉ cung cấp `application/vnd.acme.order.v1+json`. Không thể kết luận rằng request sau đã chấp nhận media type đó:
+Suppose the server only provides `application/vnd.acme.order.v1+json`. You cannot conclude that the following request already accepts that media type:
 
 ```http
 Accept: application/json
 ```
 
-Theo quy tắc media range của HTTP, `application/json` chỉ rõ một subtype. Quan hệ “cùng dùng cú pháp JSON” không biến hai media type thành cùng một lựa chọn thương lượng.
+Under HTTP media range rules, `application/json` specifies a single subtype. The relationship "both use JSON syntax" does not turn two media types into the same negotiation match.
 
-Các wildcard HTTP thông dụng là `application/*` và `*/*`. Không nên dựa vào `Accept: application/*+json` như một wildcard hậu tố có tính tương thích phổ quát. Một số thư viện hỗ trợ mẫu đó trong bộ so khớp riêng; đó không phải bảo đảm rằng mọi HTTP client, proxy và server đều xử lý như nhau. Xem [RFC 9110, mục 12.5.1](https://www.rfc-editor.org/rfc/rfc9110.html#section-12.5.1).
+Standard HTTP wildcards are `application/*` and `*/*`. Do not rely on `Accept: application/*+json` as a universally compatible suffix wildcard. Some libraries support that pattern in their own matching logic; that does not guarantee all HTTP clients, proxies, and servers handle it identically. See [RFC 9110, Section 12.5.1](https://www.rfc-editor.org/rfc/rfc9110.html#section-12.5.1).
 
-Client nên liệt kê tên cụ thể mà nó thực sự xử lý được:
+Clients should list the specific names they can actually process:
 
 ```http
 Accept: application/vnd.acme.order.v1+json, application/json;q=0.5, application/problem+json
 ```
 
-Trong ví dụ này, `q=0.5` thể hiện mức ưu tiên thấp hơn cho JSON thông thường; mục không có `q` có trọng số mặc định là 1. Trọng số không có nghĩa client hiểu mọi schema có cùng cú pháp.
+In this example, `q=0.5` indicates lower preference for plain JSON; entries without `q` default to weight 1. Weight does not mean the client understands every schema with the same syntax.
 
-### 4.2. Phân biệt lỗi lựa chọn định dạng và lỗi nội dung
+### 4.2. Distinguish format-selection errors from content errors
 
-Trong một API chọn chính sách tôn trọng `Accept` và từ chối định dạng không hỗ trợ, có thể thiết kế:
+In an API that adopts a policy of honoring `Accept` and rejecting unsupported formats, you can design:
 
-| Tình huống | Kết quả dự kiến theo hợp đồng |
+| Situation | Expected outcome per contract |
 | --- | --- |
-| POST gửi `text/plain`, endpoint chỉ nhận `application/json` | `415 Unsupported Media Type` |
-| GET chỉ chấp nhận XML, endpoint chỉ xuất JSON | `406 Not Acceptable` |
-| Media type đầu vào được hỗ trợ nhưng JSON bị thiếu dấu ngoặc | `400 Bad Request` |
-| JSON hợp lệ nhưng vi phạm quy tắc dữ liệu | Mã lỗi validation được API quy định, chẳng hạn `400` hoặc `422` |
+| POST sends `text/plain`, endpoint only accepts `application/json` | `415 Unsupported Media Type` |
+| GET accepts only XML, endpoint only outputs JSON | `406 Not Acceptable` |
+| Input media type is supported, but JSON is missing a brace | `400 Bad Request` |
+| Valid JSON, but violates data rules | Validation error code defined by the API, e.g. `400` or `422` |
 
-Không biến mọi lỗi JSON thành `415`. Đồng thời, HTTP có cho phép server bỏ qua ưu tiên `Accept` trong một số trường hợp; vì vậy chính sách trả `406` cần được xác định rõ trong API thay vì mô tả như một kết quả bắt buộc cho mọi server.
+Do not turn every JSON error into `415`. At the same time, HTTP allows servers to ignore `Accept` preferences in some situations; therefore, the policy of returning `406` should be explicitly defined in the API rather than described as mandatory for every server.
 
-## 5. Khi nào nên dùng media type tùy chỉnh?
+## 5. When should you use a custom media type?
 
-Một REST API có thể dùng `application/json` cùng schema và tài liệu endpoint rõ ràng. Không có yêu cầu phải tạo media type riêng cho từng bảng, từng DTO hoặc từng resource.
+A REST API can use `application/json` with clear schemas and endpoint documentation. There is no requirement to create a separate media type for every table, DTO, or resource.
 
-Media type tùy chỉnh đáng cân nhắc khi có một định dạng cần được nhận diện độc lập: nhiều ứng dụng trao đổi cùng hợp đồng, cần phân biệt những ngữ nghĩa dễ nhầm lẫn, hoặc cần duy trì nhiều biểu diễn không tương thích tại cùng resource.
+Custom media types are worth considering when a format needs independent identification: multiple applications exchange the same contract, easily confused semantics must be distinguished, or multiple incompatible representations must coexist on the same resource.
 
-| Nhu cầu | Hướng lựa chọn |
+| Need | Recommended direction |
 | --- | --- |
-| CRUD đơn giản trong một hệ thống, schema đã được quản lý | `application/json` thường đủ |
-| Phản hồi lỗi theo Problem Details | Dùng `application/problem+json` |
-| Danh sách thao tác JSON Patch | Dùng `application/json-patch+json` |
-| Định dạng đơn hàng riêng được nhiều bên tiêu thụ độc lập | Cân nhắc media type tùy chỉnh và đặc tả đi kèm |
-| Đổi tên một field nội bộ chưa được công bố | Xử lý trong mô hình nội bộ; không cần tạo media type mới |
+| Simple CRUD within one system, managed schemas | `application/json` is usually sufficient |
+| Error responses per Problem Details | Use `application/problem+json` |
+| List of JSON Patch operations | Use `application/json-patch+json` |
+| Dedicated order format consumed independently by multiple parties | Consider a custom media type and accompanying specification |
+| Renaming an unpublished internal field | Handle in the internal model; no new media type needed |
 
-Bắt đầu bằng cách xem định dạng có sẵn có giải quyết đúng nhu cầu hay không. Việc đặt tên mới kéo theo chi phí tài liệu, kiểm thử tương thích, cấu hình gateway, công cụ tạo SDK và vận hành.
+Start by checking whether an existing format solves the need cleanly. Creating a new name incurs costs in documentation, compatibility testing, gateway configuration, SDK generation tools, and operations.
 
-### 5.1. Hiểu registration tree trước khi đặt tên
+### 5.1. Understand registration trees before naming
 
-Các tiền tố như `vnd.` và `prs.` biểu thị registration tree. `vnd.` không có nghĩa là dữ liệu bí mật, độc quyền bắt buộc hay đã được một cơ quan chứng nhận an toàn.
+Prefixes such as `vnd.` and `prs.` denote registration trees. `vnd.` does not mean confidential data, mandatory proprietary status, or certification by a security authority.
 
-Tự viết một tên bắt đầu bằng `vnd.` không đồng nghĩa đã đăng ký nó. Nếu cần sử dụng rộng rãi, người sở hữu định dạng phải xem quy trình đăng ký phù hợp và tránh xung đột tên. Không nên chọn tên mới với `x-` như một quy ước mặc định cho API công khai; `x-` cũng không đồng nhất với `x.` tree. Các cây đăng ký và hạn chế được trình bày tại [RFC 6838, mục 3](https://www.rfc-editor.org/rfc/rfc6838.html#section-3).
+Writing a name starting with `vnd.` does not mean it has been registered. For broad use, the format owner must review the appropriate registration process and avoid name collisions. Avoid choosing new names with `x-` as a default convention for public APIs; `x-` is not identical to the `x.` tree either. Registration trees and restrictions are described in [RFC 6838, Section 3](https://www.rfc-editor.org/rfc/rfc6838.html#section-3).
 
-Trong bài, `acme` chỉ là tổ chức giả định. Khi áp dụng thực tế, chọn tên có chủ sở hữu rõ ràng, dễ đối chiếu với đặc tả và không giả mạo một media type đã tồn tại.
+In this lesson, `acme` is purely a hypothetical organization. In real usage, choose a name with clear ownership, easy cross-referencing to specifications, and never impersonate an existing media type.
 
-## 6. Tên tùy chỉnh phải đi cùng hợp đồng cụ thể
+## 6. Custom names must come with a concrete contract
 
-Với `application/vnd.acme.order.v1+json`, một bản đặc tả tối thiểu của ví dụ có thể quy định:
+For `application/vnd.acme.order.v1+json`, a minimal specification for the example might stipulate:
 
-| Nội dung hợp đồng | Quy định của ví dụ |
+| Contract item | Example specification |
 | --- | --- |
-| Cú pháp | JSON, mã hóa UTF-8 |
-| Giá trị gốc | Object |
-| `id` | Chuỗi định danh; không suy diễn thành số để tính toán |
-| `status` | Một trong `CREATED`, `PAID`, `CANCELLED` |
-| `total.amount` | Chuỗi gồm các chữ số, biểu diễn số tiền nguyên không âm theo đơn vị tiền tệ |
-| `total.currency` | `VND` trong phạm vi hợp đồng minh họa này |
-| Trường bắt buộc | `id`, `status`, `total`; trong `total` có `amount`, `currency` |
-| Trường bổ sung | Client đọc response phải bỏ qua trường chưa biết; server vẫn kiểm soát dữ liệu được công bố |
-| Dữ liệu nhạy cảm | Không có thông tin thanh toán bí mật trong biểu diễn này |
+| Syntax | JSON, UTF-8 encoded |
+| Root value | Object |
+| `id` | Identifier string; do not interpret as a number for arithmetic |
+| `status` | One of `CREATED`, `PAID`, `CANCELLED` |
+| `total.amount` | String of digits representing a non-negative integer amount in the currency unit |
+| `total.currency` | `VND` within the scope of this illustrative contract |
+| Required fields | `id`, `status`, `total`; inside `total`: `amount`, `currency` |
+| Additional fields | Clients reading responses must ignore unknown fields; server still controls published data |
+| Sensitive data | No confidential payment details in this representation |
 
-Đây là quyết định của ví dụ, không phải quy tắc chung của mọi media type `+json`. Nếu cần nhiều loại tiền hoặc phần thập phân, phải thiết kế lại biểu diễn số tiền và mô tả rõ độ chính xác, cách làm tròn.
+These are decisions of the example, not universal rules for all `+json` media types. If multiple currencies or fractional amounts are needed, redesign the monetary representation and explicitly document precision and rounding rules.
 
-Với tài liệu đầu vào, quy tắc chấp nhận trường chưa biết có thể khác đầu ra. Ví dụ, server có thể từ chối trường đầu vào không được phép để tránh việc client tưởng rằng một giá trị đã được cập nhật. Không nên áp dụng cùng một chính sách một cách máy móc cho cả hai chiều.
+For input documents, the rule for accepting unknown fields may differ from output. For example, the server may reject disallowed input fields to prevent clients from believing a value was updated. Do not apply the exact same policy mechanically in both directions.
 
-Đặc tả đầy đủ còn cần ví dụ hợp lệ, ví dụ bị từ chối, các giới hạn kích thước, quy tắc validation, chủ sở hữu và chính sách tương thích. OpenAPI mô tả schema và media type; ý nghĩa nghiệp vụ như “khi nào đơn được hủy” cần thêm mô tả và quy tắc xử lý.
+A complete specification also needs valid examples, rejected examples, size limits, validation rules, ownership, and compatibility policy. OpenAPI describes schemas and media types; business semantics such as "when an order can be cancelled" need additional prose and processing rules.
 
-## 7. Phiên bản trong media type là lựa chọn của hợp đồng
+## 7. Versioning inside a media type is a contract choice
 
-Ví dụ có thể công bố hai biểu diễn:
+An example might publish two representations:
 
 ```text
 application/vnd.acme.order.v1+json
 application/vnd.acme.order.v2+json
 ```
 
-HTTP không tự chuyển đổi giữa v1 và v2, cũng không suy ra v2 tốt hơn cho mọi client. Server phải có bộ ánh xạ dữ liệu cho từng biểu diễn, còn client phải yêu cầu loại mà nó hiểu.
+HTTP does not automatically convert between v1 and v2, nor does it assume v2 is better for every client. The server must maintain data mappers for each representation, and the client must request the type it understands.
 
-Một thay đổi từ `amount` dạng chuỗi theo đơn vị tiền tệ sang `amount` dạng số theo đơn vị nhỏ nhất có thể làm số tiền bị hiểu sai dù tài liệu vẫn là JSON hợp lệ. Giữ nguyên tên media type cho thay đổi đó sẽ phá vỡ giả định của client cũ.
+Changing `amount` from a string in major currency units to a number in minor units can cause amounts to be misinterpreted even though the document remains valid JSON. Keeping the same media type name for such a change will break old clients' assumptions.
 
-Ngược lại, thêm một trường tùy chọn có thể tương thích nếu hợp đồng đã yêu cầu client bỏ qua trường chưa biết. Thêm giá trị enum mới chưa chắc tương thích: ứng dụng có thể dùng nhánh xử lý chỉ chấp nhận các giá trị đã biết.
+Conversely, adding an optional field may be compatible if the contract already requires clients to ignore unknown fields. Adding a new enum value is not necessarily compatible: applications might use switch logic that only accepts known values.
 
-Một cách khác là định nghĩa parameter như `version=2` cho media type riêng. Đây cũng là quy ước cần được đặc tả, hỗ trợ và kiểm thử rõ ràng. Không tự thêm `version=2` vào `application/json` rồi coi đó là cơ chế phiên bản chuẩn sẵn có.
+Another approach is defining a parameter such as `version=2` for a custom media type. That is also a convention requiring clear specification, support, and testing. Do not add `version=2` to `application/json` and treat it as a built-in standard versioning mechanism.
 
-Nếu hỗ trợ cả `application/json` lẫn media type tùy chỉnh, cần xác định:
+If both `application/json` and a custom media type are supported, determine:
 
-1. Chúng có cùng schema và ngữ nghĩa hay không.
-2. `application/json` gắn với hợp đồng ổn định nào.
-3. Server chọn loại nào khi client không gửi `Accept` hoặc gửi `*/*`.
-4. Khi hết hỗ trợ một loại, client nhận phản hồi gì và có lộ trình chuyển đổi nào.
+1. Whether they share the same schema and semantics.
+2. Which stable contract `application/json` is bound to.
+3. Which type the server chooses when the client omits `Accept` or sends `*/*`.
+4. What response clients receive when a type is retired and what migration path exists.
 
-Không âm thầm đổi ý nghĩa của `application/json` theo “phiên bản mới nhất” nếu các client đang dựa vào hợp đồng cũ.
+Do not silently change the meaning of `application/json` to "the latest version" if existing clients rely on the old contract.
 
-## 8. Ánh xạ đúng trong Java/Spring MVC
+## 8. Correct mapping in Java/Spring MVC
 
-Trong Spring MVC, hai thuộc tính mapping phục vụ hai chiều khác nhau:
+In Spring MVC, the two mapping attributes serve opposite directions:
 
-| Thuộc tính | Header liên quan | Vai trò |
+| Attribute | Related header | Role |
 | --- | --- | --- |
-| `consumes` | `Content-Type` của request | Giới hạn loại nội dung đầu vào mà endpoint nhận |
-| `produces` | `Accept` của request và loại response | Khai báo các media type endpoint có thể tạo |
+| `consumes` | Request `Content-Type` | Restricts the input content types an endpoint accepts |
+| `produces` | Request `Accept` and response type | Declares the media types an endpoint can produce |
 
-Đây là các điều kiện lựa chọn handler, không phải lệnh tự chuyển mọi dữ liệu thành định dạng tương ứng. Cách khai báo được mô tả tại [Spring MVC: Mapping Requests](https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-controller/ann-requestmapping.html#mapping-consumes).
+These are handler selection conditions, not instructions to automatically convert any data into the matching format. Declaration syntax is described in [Spring MVC: Mapping Requests](https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-controller/ann-requestmapping.html#mapping-consumes).
 
-Ví dụ dưới đây là controller minh họa cho một ứng dụng đã có Spring MVC và bộ chuyển đổi JSON. Nó cung cấp duy nhất đơn hàng mẫu `42`, dùng Java 17 trở lên để khai báo `record`, không triển khai lưu trữ hoặc nghiệp vụ đơn hàng:
+The example below is an illustrative controller for an application already configured with Spring MVC and a JSON converter. It serves only sample order `42`, uses Java 17 or later for `record` declarations, and does not implement persistence or order business logic:
 
 ```java
 import org.springframework.http.CacheControl;
@@ -361,14 +361,14 @@ public class OrderRepresentationController {
 }
 ```
 
-Các quyết định đáng chú ý:
+Notable design decisions:
 
-- `produces` và `contentType(...)` cùng khai báo một media type, tránh nói một kiểu ở mapping nhưng gửi kiểu khác.
-- Chỉ `id=42` có dữ liệu mẫu; các định danh khác trả `404` không có body trong controller này.
-- `noStore()` giữ ví dụ ngoài phạm vi lưu cache; chính sách cache thực tế cần được thiết kế theo độ nhạy và vòng đời dữ liệu.
-- `Vary: Accept` ghi nhận chiều thương lượng của biểu diễn. Nếu sau này cho phép cache và nhiều loại biểu diễn, cấu hình cache phải tiếp tục xét chiều này.
+- `produces` and `contentType(...)` declare the exact same media type, avoiding claiming one type in the mapping while sending another.
+- Only `id=42` has sample data; other identifiers return `404` with no body in this controller.
+- `noStore()` keeps the example out of caching scope; real caching policies must be designed around data sensitivity and lifecycle.
+- `Vary: Accept` records the representation negotiation dimension. If caching and multiple representations are enabled later, cache configuration must continue accounting for this dimension.
 
-Khi tạo một endpoint nhận JSON thông thường nhưng xuất biểu diễn đơn hàng riêng, phần annotation có thể là:
+When creating an endpoint that accepts plain JSON and returns the custom order representation, the annotation could be:
 
 ```java
 @PostMapping(
@@ -378,41 +378,41 @@ Khi tạo một endpoint nhận JSON thông thường nhưng xuất biểu diễ
 )
 ```
 
-Đây chỉ là phần khai báo mapping cho một method tạo đơn hàng, không phải phần triển khai bổ sung vào controller mẫu. Method thực tế cần DTO đầu vào, validation, nghiệp vụ tạo đơn, `201 Created` và `Location` phù hợp.
+This is only the mapping declaration for an order-creation method, not code added directly to the sample controller. A real method needs an input DTO, validation, order creation logic, `201 Created`, and an appropriate `Location`.
 
-### 8.1. Converter đọc được chưa có nghĩa endpoint chấp nhận
+### 8.1. A readable converter does not mean the endpoint accepts it
 
-Đường đi khái quát của một request có body là:
+The general path of a request with a body is:
 
 ```text
-Content-Type của request
-    -> điều kiện consumes của handler
-    -> message converter đọc nội dung
-    -> DTO và validation
-    -> xử lý nghiệp vụ
+Request Content-Type
+    -> handler consumes condition
+    -> message converter reads content
+    -> DTO and validation
+    -> business processing
 ```
 
-Đầu ra cũng cần cả điều kiện `produces` phù hợp với `Accept` và converter có thể ghi đối tượng dưới media type được chọn.
+Output likewise requires both a `produces` condition matching `Accept` and a converter able to write the object under the selected media type.
 
-Ví dụ cụ thể, `MappingJackson2HttpMessageConverter` của Spring Framework 6.2 mặc định hỗ trợ `application/json` và mẫu `application/*+json` trong danh sách media type của converter. Đây là khả năng của converter được nêu trong [Javadoc chính thức](https://docs.spring.io/spring-framework/docs/6.2.x/javadoc-api/org/springframework/http/converter/json/MappingJackson2HttpMessageConverter.html).
+Concretely, Spring Framework 6.2's `MappingJackson2HttpMessageConverter` supports `application/json` and the `application/*+json` pattern by default in the converter's media type list. That converter capability is stated in the [official Javadoc](https://docs.spring.io/spring-framework/docs/6.2.x/javadoc-api/org/springframework/http/converter/json/MappingJackson2HttpMessageConverter.html).
 
-Tuy nhiên, handler chỉ khai báo `consumes = "application/json"` không tự trở thành handler cho mọi subtype kết thúc bằng `+json`. Điều kiện mapping và khả năng converter là hai bước riêng.
+However, a handler declaring only `consumes = "application/json"` does not automatically become a handler for every subtype ending in `+json`. Mapping conditions and converter capabilities are two separate steps.
 
-Khi đổi phiên bản Spring, thư viện JSON hoặc cấu hình converter, cần kiểm tra cấu hình thực tế. Không suy ra từ một converter rằng tất cả môi trường Java/Spring đều có cùng hành vi.
+When changing Spring versions, JSON libraries, or converter configurations, verify actual configuration. Do not infer from one converter that all Java/Spring environments share identical behavior.
 
-### 8.2. Tránh mở quá rộng đầu vào
+### 8.2. Avoid overly broad input acceptance
 
-Một endpoint có thể được cấu hình nhận nhiều media type cụ thể nếu hợp đồng của chúng đã được hỗ trợ. Không nên cho phép tất cả `application/*+json` rồi mặc định mọi tài liệu đều là DTO đơn hàng.
+An endpoint can be configured to accept multiple specific media types if their contracts are supported. Do not allow all `application/*+json` and assume every document is an order DTO.
 
-Ví dụ, tài liệu `application/problem+json` và `application/json-patch+json` đều đọc được bằng parser JSON, nhưng chúng không phải biểu diễn đơn hàng. Bộ xử lý cần chọn đúng ngữ nghĩa trước khi chấp nhận dữ liệu cho nghiệp vụ.
+For example, `application/problem+json` and `application/json-patch+json` documents can both be read by a JSON parser, but they are not order representations. The processor must select the right semantics before accepting data for business execution.
 
-Tương tự, việc đổi annotation thành `produces = "*/*"` không làm ứng dụng có khả năng tạo mọi định dạng. Khả năng đó còn phụ thuộc vào bộ chuyển đổi và mã tạo biểu diễn.
+Similarly, changing an annotation to `produces = "*/*"` does not make the application capable of producing every format. That capability still depends on converters and representation-building code.
 
-## 9. Ghi rõ media type trong OpenAPI
+## 9. Explicitly document media types in OpenAPI
 
-Trong OpenAPI, từng khóa trong `content` mô tả một media type và gắn với schema, ví dụ tương ứng. Không chỉ ghi “trả JSON” nếu client cần một media type cụ thể. Xem [OpenAPI 3.1.1, Media Type Object](https://spec.openapis.org/oas/v3.1.1.html#media-type-object).
+In OpenAPI, each key under `content` describes a media type paired with its corresponding schema and examples. Do not just write "returns JSON" if clients need a specific media type. See [OpenAPI 3.1.1, Media Type Object](https://spec.openapis.org/oas/v3.1.1.html#media-type-object).
 
-Đặc tả rút gọn sau mô tả GET mẫu ở trên:
+The abbreviated specification below describes the sample GET above:
 
 ```yaml
 openapi: 3.1.1
@@ -423,8 +423,8 @@ info:
 paths:
   /orders/{id}:
     get:
-      summary: Đọc đơn hàng mẫu
-      description: Chỉ định danh 42 có dữ liệu trong ví dụ.
+      summary: Read sample order
+      description: Only identifier 42 has data in this example.
       parameters:
         - name: id
           in: path
@@ -433,7 +433,7 @@ paths:
             type: string
       responses:
         '200':
-          description: Biểu diễn đơn hàng phiên bản 1
+          description: Order representation version 1
           content:
             application/vnd.acme.order.v1+json:
               schema:
@@ -445,9 +445,9 @@ paths:
                   amount: '125000'
                   currency: VND
         '404':
-          description: Không có đơn hàng mẫu mang định danh này
+          description: No sample order found with this identifier
         '406':
-          description: Không có biểu diễn phù hợp với Accept
+          description: No representation matches Accept
 
 components:
   schemas:
@@ -471,24 +471,24 @@ components:
         amount:
           type: string
           pattern: '^[0-9]+$'
-          description: Số tiền nguyên không âm theo đơn vị VND
+          description: Non-negative integer amount in VND
         currency:
           type: string
           enum: [VND]
       additionalProperties: true
 ```
 
-Trong ví dụ, `additionalProperties: true` biểu đạt việc schema cho phép trường bổ sung. Điều đó không tự buộc một SDK sinh ra phải bỏ qua trường chưa biết; cấu hình và kiểm thử client vẫn phải thống nhất với hợp đồng.
+In this example, `additionalProperties: true` expresses that the schema allows additional fields. That does not automatically force a generated SDK to ignore unknown fields; client configuration and testing must still align with the contract.
 
-Nếu endpoint nhận body, khai báo media type đầu vào dưới `requestBody.content`. Nếu vừa hỗ trợ JSON thông thường vừa hỗ trợ media type tùy chỉnh ở đầu ra, liệt kê từng loại dưới `responses.<status>.content` và bảo đảm server thực sự tạo được chúng.
+If an endpoint accepts a body, declare input media types under `requestBody.content`. If both plain JSON and a custom media type are supported on output, list each under `responses.<status>.content` and ensure the server can actually produce them.
 
-Không cần tạo header parameter tên `Accept` hoặc `Content-Type` để thay thế các khai báo `content`. Điều cần mô tả là những loại nội dung mà operation thực sự nhận và trả.
+Do not create header parameters named `Accept` or `Content-Type` to replace `content` declarations. What needs describing are the content types the operation actually accepts and returns.
 
-## 10. Phản hồi lỗi cũng có media type riêng
+## 10. Error responses also have their own media type
 
-Một API có thể trả biểu diễn đơn hàng khi thành công và Problem Details khi lỗi. Định dạng JSON của Problem Details được nhận diện bằng `application/problem+json`, theo [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457.html#section-3).
+An API can return an order representation on success and Problem Details on error. The JSON format for Problem Details is identified by `application/problem+json`, per [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457.html#section-3).
 
-Ví dụ hợp đồng của một API đầy đủ, độc lập với phần xử lý lỗi tối giản trong controller mẫu:
+Example contract for a complete API, independent of the minimal error handling in the sample controller:
 
 ```http
 GET /orders/999 HTTP/1.1
@@ -503,92 +503,92 @@ Cache-Control: no-store
 
 {
   "type": "https://api.example.test/problems/order-not-found",
-  "title": "Không tìm thấy đơn hàng",
+  "title": "Order not found",
   "status": 404,
-  "detail": "Không có đơn hàng phù hợp với yêu cầu.",
+  "detail": "No order matched the request.",
   "instance": "/orders/999"
 }
 ```
 
-Các URI trong ví dụ là giả định. API thực tế phải quyết định nội dung nào có thể công bố cho người gọi, đặc biệt khi định danh có thể được dùng để dò dữ liệu.
+The URIs in the example are hypothetical. A real API must decide what details can be safely disclosed to callers, especially when identifiers could be used for data probing.
 
-Client cần xét mã trạng thái và `Content-Type` của response trước khi ánh xạ body. Không deserialize mọi response thành `OrderDocument` chỉ vì endpoint nằm dưới `/orders`.
+Clients must inspect the response status code and `Content-Type` before mapping the body. Do not deserialize every response into `OrderDocument` simply because the endpoint is under `/orders`.
 
-Đưa `application/problem+json` vào `Accept` cũng chưa đủ để server tự có bộ xử lý lỗi đó. Ứng dụng cần cấu hình xử lý exception và khai báo schema lỗi trong hợp đồng tương ứng. Controller GET của phần 8 chỉ minh họa phản hồi thành công và `404` không body.
+Including `application/problem+json` in `Accept` is not enough for the server to automatically have that error handler. The application must configure exception handling and declare error schemas in the corresponding contract. The GET controller in Section 8 only illustrates the success response and a bodyless `404`.
 
-## 11. Cache, quyền truy cập và xác thực không được suy ra từ tên
+## 11. Caching, permissions, and authentication cannot be inferred from the name
 
-Khi cùng URI có nhiều biểu diễn được chọn theo `Accept` và response có thể được cache, cần xem xét `Vary: Accept` cùng cấu hình cache hoặc CDN. Nếu bỏ qua chiều chọn biểu diễn, client có thể nhận lại tài liệu được lưu cho một yêu cầu khác.
+When the same URI has multiple representations selected via `Accept` and responses can be cached, consider `Vary: Accept` together with cache or CDN configuration. If the representation-selection dimension is ignored, clients may receive a document stored for a different request.
 
-Chỉ thêm `Vary` không tự giải quyết việc cache dữ liệu riêng tư. Chọn `Cache-Control` phù hợp, kiểm soát cache dùng chung và bảo đảm kết quả phân quyền không bị trộn giữa những người gọi. Với ví dụ có dữ liệu riêng và chưa thiết kế cache, `no-store` là một lựa chọn minh họa đơn giản.
+Adding `Vary` alone does not solve caching of private data. Choose an appropriate `Cache-Control`, govern shared caches, and ensure authorization outcomes are never mixed across callers. For examples with private data where caching is not designed yet, `no-store` is a simple illustrative choice.
 
-Media type cũng không cấp quyền. Người gọi gửi `Content-Type: application/vnd.acme.order.v1+json` không chứng minh rằng họ được sửa đơn, đã xác thực, hoặc dữ liệu an toàn để tin cậy.
+Media types also do not grant permissions. A caller sending `Content-Type: application/vnd.acme.order.v1+json` does not prove they are allowed to edit the order, are authenticated, or that the data is safe to trust.
 
-Ở đầu vào, vẫn phải giới hạn kích thước, độ sâu cấu trúc và trường được cập nhật. Ở đầu ra, dùng DTO có các trường được phép công bố; không trả nguyên entity chứa trường nội bộ chỉ vì serializer có thể ghi JSON.
+On input, still limit payload size, structural depth, and updatable fields. On output, use DTOs containing publishable fields; do not return raw entities with internal fields just because a serializer can write JSON.
 
-Nếu xử lý endpoint cần idempotency, media type không thay thế hợp đồng idempotency. Máy chủ cần xác định cách so sánh các yêu cầu gửi lại; cùng dữ liệu nghiệp vụ có thể được serialize thành những chuỗi byte JSON khác nhau do thứ tự thuộc tính hoặc khoảng trắng.
+If endpoint processing requires idempotency, the media type does not replace an idempotency contract. The server must define how retried requests are compared; the same business data can serialize into different JSON byte sequences due to property order or whitespace.
 
-## 12. Thực hành quan sát hành vi của hợp đồng
+## 12. Hands-on observation of contract behavior
 
-Các lệnh sau dành cho môi trường người học tự chạy controller mẫu, giả định ứng dụng ở cổng `8080`. Trong PowerShell, dùng `curl.exe` để gọi chương trình curl.
+The following commands are for learners running the sample controller themselves, assuming the application listens on port `8080`. In PowerShell, use `curl.exe` to invoke the curl executable.
 
-### 12.1. Yêu cầu đúng media type
+### 12.1. Requesting the right media type
 
 ```powershell
 curl.exe -i -H "Accept: application/vnd.acme.order.v1+json" "http://localhost:8080/orders/42"
 ```
 
-Kỳ vọng từ controller mẫu: `200`, `Content-Type: application/vnd.acme.order.v1+json`, `Cache-Control` có `no-store`, `Vary` có `Accept`, và body đúng schema đã mô tả.
+Expected from the sample controller: `200`, `Content-Type: application/vnd.acme.order.v1+json`, `Cache-Control` containing `no-store`, `Vary` containing `Accept`, and a body matching the described schema.
 
-Không dựa vào thứ tự xuất hiện của header hay thứ tự các thuộc tính JSON để xác định thành công.
+Do not rely on header appearance order or JSON property order to determine success.
 
-### 12.2. Thử yêu cầu JSON thông thường
+### 12.2. Testing a plain JSON request
 
 ```powershell
 curl.exe -i -H "Accept: application/json" "http://localhost:8080/orders/42"
 ```
 
-Với mapping chỉ `produces = ORDER_V1`, Spring MVC thông thường trả `406` khi không có biểu diễn phù hợp. Đây là cách quan sát rằng hậu tố `+json` không tự mở rộng lựa chọn của handler thành `application/json`.
+With a mapping having only `produces = ORDER_V1`, standard Spring MVC returns `406` when no matching representation exists. This demonstrates that the `+json` suffix does not automatically expand handler selection to `application/json`.
 
-Nếu ứng dụng có cấu hình content negotiation hoặc bộ xử lý lỗi riêng, đối chiếu kết quả với cấu hình đó. Không coi sự khác biệt của một môi trường là lý do để bỏ qua hợp đồng.
+If the application has custom content negotiation or error-handler configuration, compare results against that configuration. Do not treat an environment-specific difference as a reason to ignore the contract.
 
-### 12.3. Yêu cầu một kiểu không được hỗ trợ
+### 12.3. Requesting an unsupported type
 
 ```powershell
 curl.exe -i -H "Accept: application/xml" "http://localhost:8080/orders/42"
 ```
 
-Theo chính sách của ví dụ, kết quả mong đợi là `406`. Việc chỉ thay header `Content-Type` của response sang XML sẽ không sửa được lỗi: server cần thực sự tạo nội dung XML nếu muốn công bố hỗ trợ XML.
+Under the example's policy, the expected result is `406`. Merely changing the response `Content-Type` header to XML will not fix this error: the server must actually produce XML content if it intends to publish XML support.
 
-### 12.4. Kiểm tra các trường hợp đầu vào khi mở rộng POST
+### 12.4. Checking input cases when extending to POST
 
-Sau khi tự triển khai POST theo hợp đồng ở phần 4, người học nên kiểm tra các tình huống sau:
+After implementing POST yourself according to the contract in Section 4, check the following scenarios:
 
-| Đầu vào | Điều cần quan sát |
+| Input | What to observe |
 | --- | --- |
-| `application/json`, JSON hợp lệ | Tạo đơn theo nghiệp vụ và trả đúng media type đầu ra |
-| `text/plain`, nội dung trông giống JSON | Bị từ chối theo chính sách `consumes`, không tự đoán định dạng |
-| `application/json`, JSON sai cú pháp | Báo lỗi đọc nội dung, không nhầm thành loại nội dung không hỗ trợ |
-| `application/problem+json`, object có vài trường trùng DTO | Không nhận như yêu cầu tạo đơn chỉ vì parser đọc được |
-| `Accept` chỉ chấp nhận loại server không tạo được | Xử lý đúng chính sách thương lượng đã công bố |
+| `application/json`, valid JSON | Creates the order per business rules and returns the right output media type |
+| `text/plain`, content looking like JSON | Rejected per `consumes` policy, without guessing the format |
+| `application/json`, malformed JSON | Reports a content-reading error, not confused with unsupported media type |
+| `application/problem+json`, object with some fields matching DTO | Not accepted as an order creation request just because the parser can read it |
+| `Accept` accepting only types the server cannot produce | Handled per published negotiation policy |
 
-Đây là bài thực hành dành cho người học; các endpoint POST và PATCH cần được triển khai riêng trước khi chạy các tình huống tương ứng.
+This is a practical exercise for the learner; the POST and PATCH endpoints must be implemented separately before running the corresponding cases.
 
-## 13. Những lỗi thiết kế thường gặp
+## 13. Common design mistakes
 
-| Lỗi | Hệ quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Dùng `Accept` để mô tả request body | Endpoint hoặc client chọn nhầm định dạng | Đặt loại body gửi đi trong `Content-Type` |
-| Cho rằng mọi `+json` có cùng schema | Đọc được JSON nhưng xử lý sai ý nghĩa | Nhận diện media type cụ thể và áp dụng hợp đồng tương ứng |
-| Tạo subtype mới nhưng không viết đặc tả | Client không biết trường và quy tắc tương thích | Viết schema, ngữ nghĩa, ví dụ và chính sách thay đổi |
-| Chỉ đổi header để “hỗ trợ” XML hoặc PDF | Nội dung thực tế không khớp khai báo | Tạo biểu diễn đúng bằng converter hoặc bộ sinh phù hợp |
-| Cho rằng `vnd.` đồng nghĩa đã đăng ký | Công bố sai trạng thái của định dạng | Tách việc đặt tên với thủ tục đăng ký |
-| Dùng `application/*+json` như bảo đảm wildcard HTTP | Hành vi khác nhau giữa các thành phần | Liệt kê loại cụ thể hoặc kiểm soát và kiểm thử cơ chế mở rộng |
-| Dùng tên v1 cho nội dung đã đổi đơn vị tiền | Client cũ hiểu sai dữ liệu | Duy trì hợp đồng cũ hoặc công bố biểu diễn mới |
-| Chỉ kiểm tra body khi kiểm thử | Bỏ sót `Content-Type`, thương lượng và cache | Kiểm tra status, header và schema cùng nhau |
+| Using `Accept` to describe the request body | Endpoint or client chooses the wrong format | Put the outbound body type in `Content-Type` |
+| Assuming all `+json` types share the same schema | Reads JSON successfully but misinterprets semantics | Identify the specific media type and apply its contract |
+| Creating a new subtype without writing a specification | Clients do not know fields or compatibility rules | Write schemas, semantics, examples, and change policies |
+| Only changing headers to "support" XML or PDF | Actual content does not match declaration | Generate the proper representation via a converter or generator |
+| Assuming `vnd.` means already registered | Misstates the status of the format | Separate naming from registration procedures |
+| Using `application/*+json` as a guaranteed HTTP wildcard | Behavior differs across components | List concrete types or govern and test extension mechanisms |
+| Reusing the v1 name for content with changed currency units | Old clients misinterpret the data | Maintain the old contract or publish a new representation |
+| Checking only the body in tests | Misses `Content-Type`, negotiation, and caching | Verify status, headers, and schema together |
 
-## 14. Ghi nhớ khi thiết kế biểu diễn
+## 14. Takeaways for representation design
 
-Media type xác định cách diễn giải một nội dung. Structured syntax suffix giúp nhận biết cú pháp nền để xử lý tổng quát; hợp đồng của media type cụ thể mới giải thích các quy tắc đặc thù.
+A media type defines how content is interpreted. A structured syntax suffix helps identify the underlying syntax for generic processing; the specific media type contract explains the domain-specific rules.
 
-Với một REST API Java/Spring, hãy bắt đầu từ biểu diễn cần trao đổi, tìm media type có sẵn phù hợp, rồi mô tả schema và ngữ nghĩa. Chỉ thêm media type tùy chỉnh khi nó tạo ra giá trị nhận diện rõ ràng và có thể được duy trì xuyên suốt tài liệu, code, client, xử lý lỗi và kiểm thử.
+For a Java/Spring REST API, start from the representation to be exchanged, look for an existing suitable media type, and then document its schema and semantics. Only add a custom media type when it provides clear identification value and can be maintained consistently across documentation, code, clients, error handling, and tests.

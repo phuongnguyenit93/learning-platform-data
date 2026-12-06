@@ -1,63 +1,63 @@
-# Chia dữ liệu thành các tập theo điều kiện
+# Partitioning Data into Conditional Sets
 
-> **Chương:** Nhóm và tổng hợp  
-> **Module:** DATA_PROCESSING — Thiết kế pipeline xử lý dữ liệu qua chuẩn hóa, lọc, biến đổi, gom nhóm, join và tổng hợp bằng Java Collections và Stream API; mở rộng từ batch sang streaming, xử lý phân tán, trạng thái, cửa sổ thời gian, điều tiết tải, xử lý lỗi và kiểm chứng kết quả.
+> **Chapter:** Grouping and Aggregation  
+> **Module:** DATA_PROCESSING — Design data processing pipelines through normalization, filtering, transformation, grouping, joining, and aggregation using Java Collections and the Stream API; extend from batch to streaming, distributed processing, state, time windows, backpressure, error handling, and result verification.
 
-Một hệ thống bán hàng nhận hàng triệu sự kiện mỗi ngày. Bộ phận vận hành cần chia chúng thành các nhóm: giao dịch **đã thanh toán** và **chưa thanh toán**, giao dịch theo **khu vực**, theo **cửa sổ thời gian 5 phút**, hoặc theo **đồng thời nhiều tiêu chí** như khu vực và trạng thái. Từ các nhóm ấy, hệ thống tính số lượng, doanh thu, khoản hoàn tiền và tỷ lệ lỗi.
+A sales system receives millions of events daily. Operations needs to split them into groups: **paid** and **unpaid** transactions, transactions by **region**, by **5-minute time windows**, or by **multiple criteria simultaneously** such as region and status. From those groups, the system computes counts, revenue, refunds, and error rates.
 
-Cụm từ “chia dữ liệu thành các tập theo điều kiện” nghe đơn giản, nhưng mỗi cách chia mang một hợp đồng khác nhau. Một giao dịch có thể thuộc **duy nhất một nhóm**, **nhiều nhóm đồng thời**, hoặc **không thuộc nhóm nào**. Nếu không xác định hợp đồng đó, cùng một tập dữ liệu có thể bị đếm trùng, bỏ sót hoặc tổng hợp sai, đặc biệt khi pipeline có lọc, join, khử trùng lặp và xử lý song song.
+The phrase “partitioning data into conditional sets” sounds simple, yet each partitioning scheme carries a different contract. A transaction may belong to **exactly one group**, **multiple groups simultaneously**, or **no group at all**. Without defining that contract, the same dataset can be double-counted, dropped, or mis-aggregated, especially when the pipeline involves filtering, joining, deduplication, and parallel processing.
 
-## 1. Kết quả cần đạt
+## 1. Learning Outcomes
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt lọc dữ liệu, phân hoạch hai nhánh, nhóm theo khóa và phân loại bằng nhiều điều kiện.
-2. Xác định lúc nào các nhóm phải **loại trừ nhau** và **bao phủ toàn bộ** dữ liệu; lúc nào một bản ghi được phép thuộc nhiều nhóm.
-3. Sử dụng `filter`, `Collectors.partitioningBy`, `Collectors.groupingBy`, `Collectors.mapping`, `Collectors.counting` và `Collectors.reducing` trong Java.
-4. Thiết kế khóa nhóm nhất quán sau các bước parse, chuẩn hóa, khử trùng lặp và join.
-5. Tổng hợp đúng số đếm, doanh thu và hoàn tiền, tránh mất dữ liệu do `null`, điều kiện chồng lấp hoặc cộng nhiều lần.
-6. Phân nhóm theo event time/window và giải thích trạng thái, xử lý late event, backpressure, tái xử lý trong batch/streaming/phân tán.
-7. Kiểm thử tính đầy đủ của phép chia, tính xác định của phép gộp và khả năng đối soát kết quả.
+1. Distinguish data filtering, two-way partitioning, key-based grouping, and multi-condition classification.
+2. Identify when groups must be **mutually exclusive** and **collectively exhaustive**, and when a record may belong to multiple groups.
+3. Use `filter`, `Collectors.partitioningBy`, `Collectors.groupingBy`, `Collectors.mapping`, `Collectors.counting`, and `Collectors.reducing` in Java.
+4. Design consistent grouping keys after parsing, normalization, deduplication, and join steps.
+5. Aggregate counts, revenue, and refunds accurately, avoiding data loss from `null`, overlapping conditions, or double counting.
+6. Group by event time/window and explain state, late-event handling, backpressure, and reprocessing in batch, streaming, and distributed processing.
+7. Test partition completeness, merge determinism, and result reconcilability.
 
-## 2. Bốn khái niệm cần phân biệt
+## 2. Four Concepts to Distinguish
 
-Giả sử đầu vào là một tập hoặc dãy bản ghi `D`, và `P(x)` là một điều kiện đúng/sai cho bản ghi `x`.
+Suppose the input is a set or sequence of records `D`, and `P(x)` is a true/false predicate on record `x`.
 
-| Phép xử lý | Ý nghĩa | Mỗi bản ghi có thể xuất hiện trong kết quả thế nào? |
+| Operation | Meaning | How can each record appear in the result? |
 | --- | --- | --- |
-| **Lọc** (*filter*) | Giữ riêng những bản ghi thỏa `P` | 0 hoặc 1 lần trong luồng đã lọc |
-| **Phân hoạch theo một điều kiện** (*partition*) | Tách `D` thành hai nhánh `P` và `¬P` | Đúng 1 nhánh nếu điều kiện luôn có kết quả Boolean hợp lệ |
-| **Nhóm theo khóa** (*group by*) | Phân mỗi bản ghi vào nhóm mang khóa `key(x)` | Đúng 1 nhóm nếu mỗi bản ghi tạo đúng một khóa hợp lệ |
-| **Gắn nhiều nhãn / nhiều tập** (*multi-label grouping*) | Kiểm tra nhiều predicate độc lập `P₁, P₂, ...` | 0, 1 hoặc nhiều nhóm, theo chính sách |
+| **Filter** | Keep only records satisfying `P` | 0 or 1 time in the filtered stream |
+| **Partition by one condition** | Split `D` into two branches `P` and `¬P` | Exactly 1 branch if the predicate always yields a valid Boolean |
+| **Group by key** | Place each record into the group with key `key(x)` | Exactly 1 group if each record produces one valid key |
+| **Multi-label grouping** | Evaluate multiple independent predicates `P₁, P₂, ...` | 0, 1, or many groups, per policy |
 
-Với một điều kiện Boolean xác định cho mọi bản ghi:
+With a Boolean condition defined for every record:
 
 \[
 D_{\mathrm{true}}=\{x\in D\mid P(x)\}, \quad
 D_{\mathrm{false}}=\{x\in D\mid \neg P(x)\}.
 \]
 
-Hai tập phải **rời nhau** và hợp lại thành toàn bộ `D`. Nếu đếm theo số lần xuất hiện của bản ghi (kể cả khi cùng nội dung xuất hiện nhiều lần):
+The two sets must be **disjoint** and their union equals all of `D`. When counting by record occurrences (even if identical content appears multiple times):
 
 \[
 N_{\mathrm{true}}+N_{\mathrm{false}}=N_{\mathrm{input}}.
 \]
 
-Công thức này chỉ đúng khi mỗi bản ghi được xét một lần, predicate xác định và chưa có bước khác sinh thêm/xóa bớt bản ghi. Trong pipeline có `flatMap`, join một-nhiều, khử trùng lặp hoặc quarantine, cần xác định **ranh giới** áp dụng công thức, thay vì so số dòng ở hai giai đoạn khác nhau.
+This equation holds only when each record is evaluated once, the predicate is deterministic, and no other step adds or removes records. In pipelines with `flatMap`, one-to-many joins, deduplication, or quarantine, specify the **boundary** where the formula applies rather than comparing row counts from different stages.
 
-### Nhóm là khóa, không nhất thiết là một bước sắp xếp
+### Grouping Is Key-Based, Not Necessarily Sorting
 
-`groupingBy` đưa các bản ghi có cùng khóa vào chung một nhóm; nó **không mặc nhiên sắp xếp các nhóm**. Với `HashMap`, thứ tự duyệt khóa không có cam kết. Nếu báo cáo cần các khu vực theo doanh thu giảm dần, hãy tính tổng trước rồi sắp kết quả theo comparator rõ ràng.
+`groupingBy` puts records sharing the same key into a group; it **does not sort the groups by default**. With `HashMap`, key iteration order is unspecified. If a report requires regions ordered by descending revenue, compute totals first and then sort the output with an explicit comparator.
 
-### “Đủ điều kiện” không phải luôn là “hợp lệ”
+### “Eligible” Does Not Always Mean “Valid”
 
-Một bản ghi không thỏa điều kiện `amount >= 100` có thể vẫn **hoàn toàn hợp lệ**. Nó chỉ không thuộc tập giao dịch giá trị cao. Ngược lại, `amount = null` hoặc chuỗi `"1,250"` không có thông tin locale có thể là **thiếu** hoặc **sai định dạng**, cần được xử lý theo hợp đồng chất lượng trước khi so ngưỡng. Không nên cho `INVALID` vào nhánh “dưới 100” chỉ vì parse thất bại.
+A record failing `amount >= 100` can still be **completely valid**. It simply does not belong to the high-value transactions set. Conversely, `amount = null` or the string `"1,250"` without locale info may be **missing** or **malformed**, needing quality-contract handling before threshold comparisons. Never route `INVALID` into the “under 100” branch just because parsing failed.
 
-## 3. Phân hoạch loại trừ nhau, tập chồng lấp và dữ liệu không được gán nhóm
+## 3. Mutually Exclusive Partitions, Overlapping Sets, and Unassigned Data
 
-Xét sáu giao dịch minh họa:
+Consider six illustrative transactions:
 
-| ID | Khu vực | Trạng thái | Số tiền |
+| ID | Region | Status | Amount |
 | --- | --- | --- | ---: |
 | o1 | HCM | PAID | 100.00 |
 | o2 | HN | PAID | 50.00 |
@@ -66,59 +66,59 @@ Xét sáu giao dịch minh họa:
 | o5 | HN | PAID | 40.00 |
 | o6 | HCM | PAID | 60.00 |
 
-### 3.1. Phân hoạch hai nhánh
+### 3.1. Two-Way Partitioning
 
-Điều kiện `status == PAID` tạo hai nhánh:
+The predicate `status == PAID` creates two branches:
 
-- `true`: o1, o2, o5, o6 (4 giao dịch).
-- `false`: o3, o4 (2 giao dịch).
+- `true`: o1, o2, o5, o6 (4 transactions).
+- `false`: o3, o4 (2 transactions).
 
-Không bản ghi nào ở cả hai nhánh; tổng số bản ghi vẫn là 6. Nhưng nhánh `false` gồm **hai loại khác nhau**: hủy và hoàn tiền. Nếu cần biết chính xác mỗi loại, dùng nhóm theo `status` hoặc một bộ phân loại có nhiều nhãn riêng.
+No record appears in both branches; total records remain 6. Yet the `false` branch mixes **two different categories**: cancelled and refunded. If you need separate counts for each, group by `status` or use a multi-category classifier.
 
-### 3.2. Nhóm theo khóa duy nhất
+### 3.2. Grouping by a Unique Key
 
-`key(order) = region` tạo hai nhóm:
+`key(order) = region` creates two groups:
 
-- `HCM`: o1, o3, o4, o6 (4 bản ghi).
-- `HN`: o2, o5 (2 bản ghi).
+- `HCM`: o1, o3, o4, o6 (4 records).
+- `HN`: o2, o5 (2 records).
 
-Mỗi bản ghi được gán vào đúng một vùng **với điều kiện region đã hợp lệ và có một giá trị xác định**. Nếu region thiếu, hệ thống phải quyết định: giữ nhóm `UNASSIGNED` riêng, quarantine, hay không đưa vào phép nhóm theo vùng; không được đoán `HCM` chỉ để đủ số lượng.
+Each record maps to exactly one region **provided `region` is valid and has one deterministic value**. If `region` is missing, the system must decide: keep a separate `UNASSIGNED` group, quarantine, or exclude from regional grouping; never guess `HCM` just to make counts match.
 
-### 3.3. Điều kiện chồng lấp
+### 3.3. Overlapping Conditions
 
-Nếu định nghĩa hai nhãn độc lập:
+If two independent labels are defined:
 
-- `isHcm(order)`: giao dịch thuộc HCM.
-- `isPaid(order)`: giao dịch đã thanh toán.
+- `isHcm(order)`: transaction is in HCM.
+- `isPaid(order)`: transaction is paid.
 
-Giao dịch o1 và o6 thỏa **cả hai**. Nếu cộng số lượng của nhãn HCM với nhãn PAID, hai bản ghi đó bị đếm hai lần; phép cộng này không thể dùng làm tổng số giao dịch duy nhất.
+Transactions o1 and o6 satisfy **both**. Summing the HCM label count and the PAID label count double-counts those two records; that sum cannot serve as the unique transaction total.
 
-Ví dụ thực tế tương tự: một khách hàng có thể đồng thời thuộc nhóm `VIP`, `newCustomer` và `highRisk`. Đây là bài toán **nhiều nhãn**, không phải phân hoạch. Nếu doanh nghiệp yêu cầu “mỗi khách hàng chỉ thuộc một phân khúc”, phải định nghĩa **thứ tự ưu tiên hoặc quy tắc loại trừ**.
+A similar real-world case: one customer can simultaneously hold `VIP`, `newCustomer`, and `highRisk` tags. That is a **multi-label** problem, not a partition. If the business requires “each customer belongs to exactly one segment”, define **precedence rules or mutual exclusion**.
 
-### 3.4. Không phân vào nhóm nào
+### 3.4. Belonging to No Group
 
-Với ba điều kiện `amount > 100`, `region == HN`, `status == REFUNDED`, giao dịch o3 (HCM, CANCELLED, 70) không thuộc nhóm nào. Khi dùng multi-label grouping, “không nhóm nào” có thể hợp lệ. Khi dùng phân hoạch yêu cầu đầy đủ, đây là lỗi thiết kế hoặc một nhóm `OTHER` cần được định nghĩa.
+Under three predicates `amount > 100`, `region == HN`, and `status == REFUNDED`, transaction o3 (HCM, CANCELLED, 70) belongs to none. In multi-label grouping, “zero groups” can be valid. In an exhaustive partition, this indicates either a design bug or a missing `OTHER` bucket definition.
 
-## 4. Chuẩn bị dữ liệu trước khi chia nhóm
+## 4. Preparing Data Before Partitioning into Groups
 
-Phép chia nhóm thường là stage sau validate, parse, normalize và đôi khi sau dedup. Hợp đồng của stage nhóm cần nêu rõ:
+Grouping is typically a stage after validation, parsing, normalization, and sometimes deduplication. The grouping stage contract should specify:
 
-| Vấn đề | Câu hỏi phải giải quyết | Lý do |
+| Concern | Question to resolve | Why |
 | --- | --- | --- |
-| Khóa nhóm | `" hcm "` và `"HCM"` có cùng khu vực không? | Nếu có, chuẩn hóa trước `groupingBy` |
-| Giá trị thiếu | `region=null` nên bị cách ly hay vào `UNASSIGNED`? | `groupingBy` không nhận classifier trả `null` |
-| Trạng thái nguồn | `PAID`, `CANCELLED`, `REFUNDED` có nghĩa gì? | Không đồng nhất hủy, trả lại và chưa thanh toán |
-| Trùng lặp | Retry có cùng `eventId` đã được khử trùng chưa? | Cộng cả hai lần sẽ nhân số đếm và doanh thu |
-| Đơn vị | Amount đã cùng đơn vị tiền tệ và scale chưa? | Không cộng USD và VND dưới cùng con số |
-| Join | Một giao dịch có thể khớp nhiều dòng tham chiếu không? | Join một-nhiều có thể nhân số bản ghi trước khi group |
-| Thời gian | Group theo event time hay processing time? | Đổi thời điểm sẽ đổi cửa sổ và số liệu |
-| Đầu ra | Giữ từng dòng hay chỉ tính số đếm/tổng? | Ảnh hưởng bộ nhớ, khả năng đối soát và tái xử lý |
+| Grouping key | Do `" hcm "` and `"HCM"` represent the same region? | If yes, normalize before `groupingBy` |
+| Missing values | Should `region=null` be quarantined or placed in `UNASSIGNED`? | `groupingBy` rejects classifiers returning `null` |
+| Source statuses | What do `PAID`, `CANCELLED`, `REFUNDED` mean? | Never conflate cancelled, refunded, and unpaid |
+| Duplicates | Have retries sharing `eventId` been deduplicated? | Counting both multiplies counts and revenue |
+| Units | Are amounts in the same currency and scale? | Never sum USD and VND as plain numbers |
+| Joins | Can one transaction match multiple reference rows? | One-to-many joins multiply records before grouping |
+| Time | Group by event time or processing time? | Switching timestamps shifts windows and numbers |
+| Output | Keep individual rows or only counts/sums? | Impacts memory, reconciliation, and reprocessing |
 
-**Một quy tắc quan trọng:** chuẩn hóa không đồng nghĩa điền giá trị thiếu bằng phỏng đoán. Nếu `customerRegion` chỉ được suy ra từ hồ sơ khách hàng, hãy giữ nhãn `INFERRED` và cho phép báo cáo phân biệt số liệu theo khu vực quan sát với số liệu gán bằng ước lượng.
+**An important rule:** normalization does not mean filling missing values by guessing. If `customerRegion` is merely inferred from a customer profile, retain an `INFERRED` flag and let reports distinguish observed regional figures from inferred ones.
 
-## 5. Dùng Java Collections và Stream API
+## 5. Using Java Collections and the Stream API
 
-### 5.1. `filter`: lấy một tập con
+### 5.1. `filter`: Taking a Subset
 
 ```java
 List<Order> paidOrders = orders.stream()
@@ -126,9 +126,9 @@ List<Order> paidOrders = orders.stream()
     .toList();
 ```
 
-`filter` chỉ trả về những bản ghi thỏa điều kiện. Nếu cần thống kê cả nhánh không thỏa, sử dụng thêm một phép lọc có thể duyệt dữ liệu hai lần; `partitioningBy` chia trong **một phép collect**.
+`filter` returns only matching records. If you also need statistics on the non-matching branch, running a second filter scans the data twice; `partitioningBy` splits in **a single collect pass**.
 
-### 5.2. `partitioningBy`: chia thành hai tập
+### 5.2. `partitioningBy`: Splitting into Two Sets
 
 ```java
 Map<Boolean, List<Order>> paidVsOther = orders.stream()
@@ -140,18 +140,18 @@ List<Order> paid = paidVsOther.get(true);
 List<Order> other = paidVsOther.get(false);
 ```
 
-`partitioningBy` tạo map có hai khóa Boolean `true` và `false`, kể cả khi một nhánh không có bản ghi. Điều kiện phải thật sự biểu diễn hai phía của **cùng một quyết định**. Nếu cần ba trạng thái nghiệp vụ, Boolean thường là quá nghèo thông tin.
+`partitioningBy` always creates a map with both Boolean keys `true` and `false`, even if one branch is empty. The predicate should genuinely represent two sides of **one decision**. When three business states matter, Boolean is too coarse.
 
-### 5.3. `groupingBy`: nhiều nhóm theo khóa
+### 5.3. `groupingBy`: Multiple Groups by Key
 
 ```java
 Map<String, List<Order>> byRegion = orders.stream()
     .collect(Collectors.groupingBy(Order::region));
 ```
 
-Mặc định `groupingBy` gom các phần tử vào `List` theo khóa classifier, nhưng không bảo đảm loại map hoặc thứ tự duyệt các khóa. Với `region` đã chuẩn hóa và khác `null`, mỗi giao dịch thuộc đúng một nhóm.
+By default `groupingBy` collects elements into a `List` per classifier key, without guaranteeing map type or key iteration order. With normalized, non-`null` `region` values, each transaction falls into exactly one group.
 
-Nếu muốn đếm số dòng của từng khu vực mà không giữ cả danh sách:
+To count rows per region without keeping the full lists:
 
 ```java
 Map<String, Long> counts = orders.stream()
@@ -161,9 +161,9 @@ Map<String, Long> counts = orders.stream()
     ));
 ```
 
-`groupingBy` còn có thể nhận *downstream collector* như `mapping`, `reducing`, `summarizingInt`, `toSet` hoặc một collector tùy biến để tổng hợp trực tiếp.
+`groupingBy` also accepts a *downstream collector* such as `mapping`, `reducing`, `summarizingInt`, `toSet`, or a custom collector for direct aggregation.
 
-### 5.4. `mapping`: chỉ giữ thông tin cần thiết
+### 5.4. `mapping`: Keeping Only Needed Information
 
 ```java
 Map<String, List<String>> idsByRegion = orders.stream()
@@ -173,9 +173,9 @@ Map<String, List<String>> idsByRegion = orders.stream()
     ));
 ```
 
-Không nên giữ toàn bộ object nếu kết quả chỉ cần danh sách ID; ngược lại, nếu cần giải trình số tiền sau này, chỉ lưu ID có thể chưa đủ nếu nguồn gốc không còn truy cập được. Chọn cấu trúc đầu ra dựa trên yêu cầu lưu trữ, kiểm toán và quyền sở hữu.
+Do not retain full objects when only ID lists are needed; conversely, if you later need to audit amounts, storing only IDs is insufficient if the original source becomes unavailable. Choose output structures based on storage, auditing, and ownership needs.
 
-### 5.5. `groupingBy` đa chiều bằng khóa tổng hợp
+### 5.5. Multi-Dimensional `groupingBy` with Composite Keys
 
 ```java
 record RegionStatus(String region, Status status) {}
@@ -187,20 +187,20 @@ Map<RegionStatus, Long> counts = orders.stream()
     ));
 ```
 
-Khóa `record` dùng các thành phần bất biến nên có `equals` và `hashCode` phù hợp cho `HashMap`. Không nên dùng object khóa khả biến rồi sửa trường dùng trong `hashCode` sau khi thêm vào map.
+A `record` key uses immutable components, providing `equals` and `hashCode` suitable for `HashMap`. Never use mutable key objects and mutate fields used in `hashCode` after insertion into a map.
 
-## 6. Java 17: ví dụ hoàn chỉnh phân nhóm và tổng hợp
+## 6. Java 17: Complete Grouping and Aggregation Example
 
-Mục tiêu ví dụ:
+Example goals:
 
-1. Dữ liệu đã được parse, chuẩn hóa khu vực và kiểm tra số tiền/`eventTime`.
-2. Chia giao dịch thành hai nhánh `PAID` và **không PAID**.
-3. Nhóm theo khu vực và tổng hợp **số bản ghi**, **số giao dịch thanh toán**, **tiền đã thanh toán** và **tiền hoàn**.
-4. Tính **doanh thu ròng** bằng `paidAmount - refundedAmount`. Số tiền giao dịch hủy chỉ có ý nghĩa kiểm toán; không cộng doanh thu.
-5. Nhóm thêm theo khu vực và cửa sổ 5 phút dựa trên **event time**.
-6. Kiểm tra kết quả theo khóa, không dựa vào thứ tự của map.
+1. Data is already parsed, region-normalized, and checked for amount/`eventTime`.
+2. Partition transactions into `PAID` and **non-PAID**.
+3. Group by region and aggregate **total record count**, **paid count**, **paid amount**, and **refunded amount**.
+4. Compute **net revenue** as `paidAmount - refundedAmount`. Cancelled transaction amounts are for audit only and do not enter revenue.
+5. Also group by region and 5-minute **event-time** windows.
+6. Verify outputs by key without relying on map iteration order.
 
-Đoạn mã có thể lưu thành `ConditionalGroupingDemo.java` và chạy bằng Java 17:
+The code can be saved as `ConditionalGroupingDemo.java` and run with Java 17:
 
 ```java
 import java.math.BigDecimal;
@@ -409,7 +409,7 @@ public class ConditionalGroupingDemo {
 }
 ```
 
-Kết quả mong đợi:
+Expected output:
 
 ```text
 PAID: 4
@@ -418,30 +418,30 @@ HCM net: 140.00
 HN net: 90.00
 ```
 
-### Giải thích các quyết định thiết kế
+### Explanation of Design Decisions
 
-- `Order` là một `record` có thành phần bất biến: `String`, `enum`, `BigDecimal` và `Instant`. Danh sách đầu vào được tạo bằng `List.of` nên không bị đổi cấu trúc trong ví dụ.
-- `partitioningBy` trả hai nhóm theo Boolean `status == PAID`. Nhóm `false` có cả `CANCELLED` và `REFUNDED`; **không nên đặt tên nhánh đó là “hủy”**.
-- `groupingBy(Order::region)` giữ danh sách theo vùng để minh họa việc chia tập, còn `groupingBy(..., reducing(...))` tính tổng trực tiếp để không phải giữ toàn bộ các list trong kết quả.
-- `Summary.of` tạo phần đóng góp của một bản ghi. `CANCELLED` tăng `totalCount` nhưng không tăng doanh thu; `REFUNDED` tăng khoản hoàn để trừ khi tính `netAmount`.
-- `Summary.plus` gộp hai kết quả trung gian bằng phép cộng số đếm và `BigDecimal`. Đây là phép toán phù hợp để gộp các phần dữ liệu; các số tiền **đã cùng đơn vị tiền tệ** theo giả định của ví dụ.
-- `fiveMinuteWindow` dựa vào epoch seconds và `Math.floorDiv` để xác định cửa sổ bắt đầu ở bội số 300 giây, kể cả timestamp trước epoch. Mỗi bản ghi đi vào đúng một cửa sổ **tumbling 5 phút**.
-- `Map.copyOf` giúp công đoạn tiếp theo không sửa map kết quả; bản thân `Summary` cũng bất biến. Không phụ thuộc thứ tự duyệt các khóa của map.
-- Các kiểm tra so sánh giá trị `BigDecimal` bằng `compareTo`, vì `equals` còn phân biệt scale (ví dụ `1.0` và `1.00`).
+- `Order` is a `record` with immutable components: `String`, `enum`, `BigDecimal`, and `Instant`. The input list is created via `List.of` so its structure cannot be mutated in the example.
+- `partitioningBy` returns two groups for the Boolean `status == PAID`. The `false` group includes both `CANCELLED` and `REFUNDED`; **do not label that branch “cancelled”**.
+- `groupingBy(Order::region)` retains per-region lists to illustrate set splitting, whereas `groupingBy(..., reducing(...))` aggregates directly so the result does not hold all lists.
+- `Summary.of` builds a single record's contribution. `CANCELLED` increments `totalCount` without adding revenue; `REFUNDED` increments refunded amounts to subtract when computing `netAmount`.
+- `Summary.plus` merges two intermediate results by adding counts and `BigDecimal` amounts. This is valid for merging data chunks, assuming amounts **already share the same currency unit** per the example.
+- `fiveMinuteWindow` uses epoch seconds and `Math.floorDiv` to find window starts at multiples of 300 seconds, even for timestamps before the epoch. Each record lands in exactly one **5-minute tumbling window**.
+- `Map.copyOf` prevents downstream stages from mutating the result map; `Summary` itself is immutable. Nothing relies on map key iteration order.
+- `BigDecimal` value assertions use `compareTo` because `equals` also checks scale (e.g., `1.0` vs `1.00`).
 
-**Giới hạn của ví dụ:** không giải quyết khử trùng lặp event ID, tỷ giá nhiều tiền tệ, hoàn tiền một phần liên kết với giao dịch gốc hay rollback khi phát lại. Các yếu tố ấy phải được định nghĩa ở stage đầu vào/sink nếu nghiệp vụ yêu cầu. Việc coi `REFUNDED` là một sự kiện giảm doanh thu và `CANCELLED` không phát sinh doanh thu là hợp đồng **cụ thể của ví dụ**; hệ thống thực tế có thể chọn hạch toán khác.
+**Example limitations:** it does not handle event ID deduplication, multi-currency FX rates, partial refunds linked to original transactions, or rollbacks on replay. Those belong in ingestion/sink stages if required by the business. Treating `REFUNDED` as a revenue-reducing event and `CANCELLED` as generating zero revenue is **specific to this example's contract**; production systems may account differently.
 
-## 7. Phân loại theo nhiều điều kiện bằng thứ tự ưu tiên
+## 7. Multi-Condition Classification via Priority Order
 
-Khi các điều kiện có thể chồng lấp nhưng đầu ra phải là **một nhóm duy nhất**, hãy tạo classifier có thứ tự ưu tiên.
+When predicates can overlap yet output must assign **one single group**, build a priority-ordered classifier.
 
-Ví dụ phân loại giao dịch theo mức cần xử lý:
+For example, classifying transactions by review priority:
 
 ```java
 enum ReviewBucket { INVALID, HIGH_VALUE, REFUND, NORMAL }
 
 static ReviewBucket classify(Order order) {
-    // Trong hệ thống thực, INVALID được phát hiện ở validate.
+    // In production, INVALID is caught during validation.
     if (order == null) return ReviewBucket.INVALID;
 
     if (order.status() == Status.REFUNDED) {
@@ -456,9 +456,9 @@ static ReviewBucket classify(Order order) {
 }
 ```
 
-`if/else` hoặc `switch` có nhánh ưu tiên tạo **phân hoạch loại trừ nhau**. Với quy tắc trên, giao dịch hoàn tiền trị giá 150 vẫn vào `REFUND` vì chính sách đặt hoàn tiền trước giá trị lớn. Nếu đổi thứ tự kiểm tra, có thể đổi nhóm; thứ tự phải được xem là quy tắc nghiệp vụ, không phải chi tiết “tối ưu code”.
+Priority-ordered `if/else` or `switch` branches create a **mutually exclusive partition**. Under these rules, a 150 refund still lands in `REFUND` because policy prioritizes refunds ahead of high value. Reordering checks changes group assignments; precedence is a business rule, not a “code optimization” detail.
 
-Có thể nhóm theo classifier ấy:
+You can then group by this classifier:
 
 ```java
 Map<ReviewBucket, Long> bucketCounts = orders.stream()
@@ -468,18 +468,18 @@ Map<ReviewBucket, Long> bucketCounts = orders.stream()
     ));
 ```
 
-Với `groupingBy`, nhóm không xuất hiện trong dữ liệu thường **không có khóa trong map**. Nếu báo cáo yêu cầu luôn có cả bốn nhóm, hãy khởi tạo kết quả `0` cho các `ReviewBucket.values()` rồi điền các số đếm; đừng hiểu `map.get(bucket) == null` là số lượng bằng 0 mà không nêu quy ước.
+With `groupingBy`, a bucket absent from the data typically **has no key in the map**. If a report requires all four buckets, pre-populate `0` for `ReviewBucket.values()` and overwrite with counts; never interpret `map.get(bucket) == null` as zero without an explicit convention.
 
-### Một điểm khác biệt: ba trạng thái đúng/sai/chưa biết
+### A Key Distinction: Three-Valued Logic (True / False / Unknown)
 
-Predicate Boolean chỉ có hai trạng thái. Trong dữ liệu nghiệp vụ, “không biết” thường **khác** với `false`. Nếu `amount` thiếu, kết quả `amount >= 100` phải là một quyết định ba nhánh như `HIGH_VALUE`, `LOW_VALUE`, `UNKNOWN`, hoặc bản ghi được đưa qua luồng lỗi trước khi phân nhóm. Không tự đưa missing vào `LOW_VALUE`.
+Boolean predicates have only two states. In business data, “unknown” is usually **distinct** from `false`. If `amount` is missing, `amount >= 100` should be a three-way decision such as `HIGH_VALUE`, `LOW_VALUE`, `UNKNOWN`, or the record should route to an error flow before grouping. Never silently drop missing values into `LOW_VALUE`.
 
-## 8. Các tập chồng lấp: một bản ghi có nhiều nhãn
+## 8. Overlapping Sets: One Record with Multiple Labels
 
-Nếu mục tiêu là phân tích nhiều chiều độc lập, gắn nhiều nhãn có thể đúng:
+When the goal is multi-dimensional independent analysis, multi-label assignment can be right:
 
 ```java
-// Sử dụng Order và Status ở ví dụ Java 17.
+// Uses Order and Status from the Java 17 example.
 record Labeled(String label, Order order) {}
 
 List<Labeled> labels = orders.stream()
@@ -507,27 +507,27 @@ Map<String, Long> labelCounts = labels.stream()
     ));
 ```
 
-Giao dịch o1 thuộc ba nhãn: `IN_HCM`, `PAID`, `AMOUNT_AT_LEAST_100`. Kết quả `labelCounts` là **số lần thuộc mỗi tập**, không thể cộng lại để tìm số giao dịch duy nhất.
+Transaction o1 receives three labels: `IN_HCM`, `PAID`, and `AMOUNT_AT_LEAST_100`. `labelCounts` reports **memberships per set** and cannot be summed to obtain unique transactions.
 
-Nếu cần số giao dịch duy nhất thỏa ít nhất một nhãn, hãy tính theo identity của bản ghi sau dedup hoặc theo predicate OR trên tập nguồn. Nếu cần số bản ghi thỏa **cả ba nhãn**, hãy dùng predicate AND. Đừng nhầm “tổng số lượt gắn nhãn” với “tổng số bản ghi”.
+To find unique transactions matching at least one label, count by deduplicated record identity or evaluate an OR predicate over the source set. To count records matching **all three labels**, use an AND predicate. Never confuse “total label assignments” with “total records”.
 
-### Chống nhân dòng khi mở rộng thành nhiều nhãn
+### Preventing Row Multiplication When Expanding to Multiple Labels
 
-`flatMap` có thể tạo 0–N dòng từ một đầu vào; join một-nhiều cũng có hiệu ứng tương tự. Vì vậy mọi đối soát phải ghi cả:
+`flatMap` can emit 0–N rows from one input; one-to-many joins have the same effect. Therefore, every reconciliation should track:
 
-- `inputCount`: số dòng nguồn sau các bước đã được quy định;
-- `assignedUniqueCount`: số identity xuất hiện trong ít nhất một nhóm;
-- `assignmentCount`: tổng số lần gán nhãn;
-- `unassignedCount`: số identity không thuộc nhãn nào;
-- `overlapCount`: số identity thuộc hai nhãn trở lên.
+- `inputCount`: source rows after specified upstream steps;
+- `assignedUniqueCount`: unique identities appearing in at least one group;
+- `assignmentCount`: total label assignments emitted;
+- `unassignedCount`: unique identities assigned to zero labels;
+- `overlapCount`: unique identities assigned to two or more labels.
 
-Không thể dùng công thức `sum(groupCounts) == inputCount` cho multi-label; thay vào đó `assignmentCount >= assignedUniqueCount`, và `assignedUniqueCount + unassignedCount == inputCount` khi input không chứa identity trùng và mọi dòng được đánh giá đúng một lần.
+You cannot apply `sum(groupCounts) == inputCount` to multi-label outputs; instead `assignmentCount >= assignedUniqueCount`, and `assignedUniqueCount + unassignedCount == inputCount` when inputs contain no duplicate identities and every row is evaluated once.
 
-## 9. Phân nhóm lồng nhau và khóa tổng hợp
+## 9. Nested Grouping and Composite Keys
 
-Có hai cách biểu diễn nhóm nhiều chiều:
+There are two ways to represent multi-dimensional groups:
 
-**Map lồng nhau:**
+**Nested maps:**
 
 ```java
 Map<String, Map<Status, Long>> byRegionAndStatus =
@@ -540,7 +540,7 @@ Map<String, Map<Status, Long>> byRegionAndStatus =
     ));
 ```
 
-**Khóa tổng hợp:**
+**Composite key:**
 
 ```java
 record RegionStatus(String region, Status status) {}
@@ -553,15 +553,15 @@ Map<RegionStatus, Long> flat =
     ));
 ```
 
-Hai cách giữ **cùng thông tin nhóm theo cặp** `(region, status)` nếu dùng cùng nguồn và điều kiện. Map lồng nhau thuận tiện khi duyệt “mỗi vùng, rồi mỗi trạng thái”; khóa tổng hợp đơn giản hơn khi xây bảng kết quả phẳng, dùng trong `join` hoặc xuất key/value cho distributed state.
+Both preserve the **exact same per-`(region, status)` group information** when fed the same source and predicates. Nested maps are handy when traversing “for each region, then each status”; composite keys are simpler for building flat result tables, joins, or keyed distributed state.
 
-Chọn representation theo consumer. Nếu sink cần sắp thứ tự vùng và trạng thái, hãy viết comparator/tạo `LinkedHashMap` theo quy tắc, không dựa vào thứ tự ngẫu nhiên của `HashMap`.
+Choose the representation based on the consumer. If a sink expects ordered regions and statuses, sort via comparator or build a `LinkedHashMap` explicitly rather than relying on `HashMap`'s arbitrary iteration order.
 
-### `groupingBy` khác `toMap`
+### `groupingBy` vs. `toMap`
 
-`groupingBy(keyExtractor, downstream)` cho phép **nhiều phần tử** có cùng key và gom chúng. `Collectors.toMap(key, value)` nếu không cung cấp hàm merge sẽ ném `IllegalStateException` khi hai phần tử tạo cùng key. Với dữ liệu giao dịch, có nhiều đơn hàng trong cùng vùng là điều bình thường; `groupingBy` phù hợp hơn nếu muốn số đếm/tổng tiền.
+`groupingBy(keyExtractor, downstream)` allows **multiple elements** per key and aggregates them. `Collectors.toMap(key, value)` without a merge function throws `IllegalStateException` when two elements yield the same key. In transactional data, multiple orders per region are normal; `groupingBy` fits when computing counts or sums.
 
-Nếu chỉ muốn `Map<String, BigDecimal>` doanh thu theo vùng, cũng có thể dùng:
+If you only need `Map<String, BigDecimal>` for revenue by region, you can also use:
 
 ```java
 Map<String, BigDecimal> paidTotals = orders.stream()
@@ -573,95 +573,95 @@ Map<String, BigDecimal> paidTotals = orders.stream()
     ));
 ```
 
-Hàm gộp `BigDecimal::add` làm rõ cách xử lý khóa trùng. Tuy nhiên, kết quả không chứa nhóm chỉ có giao dịch `CANCELLED`/`REFUNDED`; nếu báo cáo yêu cầu mọi vùng và số tiền 0, phải khởi tạo đủ nhóm hoặc tổng hợp theo một cấu trúc chứa số đếm của tất cả trạng thái.
+The merge function `BigDecimal::add` explicitly handles duplicate keys. Still, the output omits regions that have only `CANCELLED`/`REFUNDED` orders; if the report requires all regions with zero amounts, pre-initialize all keys or aggregate into a structure holding counts for every status.
 
-## 10. Giữ tính đúng đắn của phép tổng hợp
+## 10. Preserving Aggregation Correctness
 
-Khi chia dữ liệu thành các nhóm rồi gộp song song, phép tổng hợp cần có **phần tử đơn vị**, **phép kết hợp** và **chính sách thứ tự** phù hợp.
+When splitting data into groups and merging in parallel, aggregation needs a proper **identity element**, **associative combine**, and **ordering policy**.
 
-Ví dụ với `Summary`:
+For `Summary`:
 
 \[
 S=(n,\ n_{\mathrm{paid}},\ \mathrm{paidAmount},\ \mathrm{refundedAmount}).
 \]
 
-Tổng hợp hai phần `S₁` và `S₂` bằng cộng từng thành phần:
+Combining two partial summaries `S₁` and `S₂` adds component-wise:
 
 \[
 S_1 \oplus S_2 =
 (n_1+n_2,\ p_1+p_2,\ a_1+a_2,\ r_1+r_2).
 \]
 
-Với số nguyên không tràn và số thập phân chính xác, phép cộng thành phần mang tính kết hợp; có thể gộp từng partition rồi hợp nhất. `Summary.empty()` là phần tử đơn vị. Nếu dùng `double`, thứ tự cộng dấu phẩy động có thể gây chênh lệch nhỏ do làm tròn nhị phân. Với `BigDecimal`, phải có chính sách scale/rounding rõ trước khi so sánh kết quả tài chính.
+With non-overflowing integers and exact decimals, component-wise addition is associative; partitions can be aggregated locally and merged. `Summary.empty()` is the identity element. With `double`, floating-point addition order can cause minor discrepancies from binary rounding. With `BigDecimal`, establish scale/rounding rules before comparing financial outputs.
 
-### Trung bình không được lấy trung bình của các trung bình tùy tiện
+### Never Arbitrarily Average Group Averages
 
-Giả sử nhóm A có 2 giá trị `[10,20]` (trung bình 15), nhóm B có 1 giá trị `[100]` (trung bình 100). Lấy `(15+100)/2 = 57,5` là sai nếu cần trung bình của **3 bản ghi**.
+Suppose group A has 2 values `[10,20]` (average 15) and group B has 1 value `[100]` (average 100). Taking `(15+100)/2 = 57.5` is wrong if you want the average over **all 3 records**.
 
-Tổng đúng: `(10+20+100)/3 = 43,333...`.
+Right calculation: `(10+20+100)/3 = 43.333...`.
 
-Accumulator phải giữ `sum` và `count`, sau đó tính `sum / count` ở bước kết thúc với chính sách chia/scale. Đây là yêu cầu đặc biệt quan trọng khi tổng hợp trên nhiều partition hoặc streaming state.
+Accumulators must retain `sum` and `count`, computing `sum / count` at finalization under division/scale rules. This is crucial across multiple partitions or streaming state.
 
-### Nhóm có số tiền khác đơn vị
+### Groups with Mixed Currency Units
 
-Nếu đầu vào gồm `100 USD` và `100 VND`, phép tổng `200` không có ý nghĩa. Có thể nhóm theo khóa tổng hợp `(region, currency)` hoặc chuyển đổi bằng tỷ giá có thời điểm/nguồn rõ ràng trước khi cộng; quyết định quy đổi phải có thể giải thích, tái lập và kiểm toán.
+If inputs include `100 USD` and `100 VND`, a sum of `200` is meaningless. Either group by composite key `(region, currency)` or convert using exchange rates tied to an explicit timestamp and source before summing; conversion rules must be explainable, reproducible, and auditable.
 
-### Khóa trạng thái phải phản ánh ý nghĩa
+### State Keys Must Reflect Semantics
 
-Nếu một sự kiện `REFUNDED` chỉ là trạng thái hiện tại của **cùng đơn đã thanh toán**, không được cộng `PAID` cũ và trừ `REFUNDED` mới như hai sự kiện độc lập trừ khi mô hình là sổ cái có delta được định nghĩa. Trước khi aggregate, cần biết đầu vào là **event log** hay **current state snapshots** và cách dedup/correction.
+If a `REFUNDED` event simply reflects the updated state of **the same paid order**, you must not add the old `PAID` and subtract the new `REFUNDED` as two independent events unless the model is a defined delta ledger. Before aggregating, verify whether the input is an **event log** or **current-state snapshots**, and how deduplication/corrections work.
 
-## 11. Phân nhóm trong pipeline: khi nào đặt trước hoặc sau filter, join và dedup?
+## 11. Grouping in the Pipeline: Before or After Filter, Join, and Dedup?
 
-Một thứ tự điển hình:
+A typical order:
 
 ```mermaid
 flowchart TD
-    A["Nguồn sự kiện / batch"] --> B["Validate & parse"]
-    B -->|Sai| E["Quarantine + metric lỗi"]
-    B -->|Hợp lệ| C["Normalize khóa, đơn vị, thời gian"]
-    C --> D["Dedup / resolve revision"]
-    D --> F["Enrich / join đúng thời điểm"]
+    A["Event source / batch"] --> B["Validate & parse"]
+    B -->|Invalid| E["Quarantine + error metrics"]
+    B -->|Valid| C["Normalize keys, units, timestamps"]
+    C --> D["Dedup / resolve revisions"]
+    D --> F["Point-in-time enrich / join"]
     F --> G["Classify / group key / partition"]
-    G --> H["Aggregate hoặc giữ danh sách"]
-    H --> I["Snapshot kết quả + metric"]
+    G --> H["Aggregate or retain lists"]
+    H --> I["Result snapshot + metrics"]
     I --> J["Sink / dashboard / API"]
 ```
 
-Đây là **thứ tự tham khảo**; có thể đẩy filter sớm nếu predicate độc lập với các phép bị vượt qua và không làm mất số liệu audit. Nhưng một số phép không thể hoán đổi:
+This is a **reference order**; filters can be pushed earlier if the predicate is independent of skipped stages and does not drop required audit counts. However, some steps cannot be swapped:
 
-- **Chuẩn hóa khóa trước nhóm:** nếu `" hcm "` và `"HCM"` là một vùng, group trước chuẩn hóa tạo hai khóa sai.
-- **Dedup trước tổng hợp:** retry event thanh toán không được tăng doanh thu hai lần.
-- **Join phải xét quan hệ một-nhiều:** một `orderId` join với nhiều dòng sản phẩm có thể hợp lý nếu tổng theo dòng; lại sai nếu chỉ muốn đếm số đơn duy nhất.
-- **Biến đổi số tiền trước filter theo tiền ròng:** một đơn 105 giảm 10% còn 94,50 không thuộc nhóm `net >= 100` dù tiền gốc 105.
-- **Gán window theo event time trước khi aggregate theo cửa sổ:** dùng processing time hoặc gán cửa sổ sau khi đã mất timestamp chi tiết sẽ làm sai nhóm.
-- **Quarantine trước nhóm nghiệp vụ:** lỗi schema không được tự rơi vào một nhóm hợp lệ chỉ do fallback ngầm.
+- **Normalize keys before grouping:** if `" hcm "` and `"HCM"` are one region, grouping before normalization splits them wrongly.
+- **Deduplicate before aggregating:** payment event retries must not double revenue.
+- **Inspect one-to-many joins:** joining an `orderId` to multiple product lines makes sense for line-level sums, yet is wrong if counting unique orders.
+- **Transform amounts before filtering on net amount:** an order of 105 with a 10% discount becomes 94.50 and no longer satisfies `net >= 100` despite gross 105.
+- **Assign event-time windows before windowed aggregation:** using processing time or assigning windows after discarding detailed timestamps breaks grouping.
+- **Quarantine before business grouping:** schema errors must never fall into a valid group via implicit fallbacks.
 
-Mỗi stage tạo một loại dữ liệu nên nếu được hãy dùng `record` trung gian khác nhau (`RawOrder`, `ParsedOrder`, `CanonicalOrder`, `GroupedSummary`) để compiler hỗ trợ ngăn lẫn lộn dữ liệu thô với dữ liệu đã xử lý.
+Since each stage produces a distinct data shape, use separate intermediate `record` types (`RawOrder`, `ParsedOrder`, `CanonicalOrder`, `GroupedSummary`) where possible so the compiler helps prevent mixing raw and processed data.
 
-## 12. Batch: kiểm soát bộ nhớ và đối soát
+## 12. Batch: Memory Control and Reconciliation
 
-Trong batch hữu hạn, `groupingBy(key)` với downstream `toList` giữ mọi phần tử theo nhóm; chi phí bộ nhớ có thể tiến tới `O(N)` theo số bản ghi. Nếu chỉ cần tổng tiền, giữ accumulator theo nhóm sẽ thường cần bộ nhớ tỷ lệ với **số khóa nhóm** thay vì số sự kiện.
+In bounded batch, `groupingBy(key)` with default `toList` keeps every element per group; memory can approach `O(N)` in record count. If only totals are needed, per-key accumulators typically require memory proportional to **group key count** rather than event count.
 
-| Nhu cầu | Cách xử lý | Bộ nhớ/đặc điểm |
+| Requirement | Approach | Memory / characteristics |
 | --- | --- | --- |
-| Giữ toàn bộ giao dịch mỗi vùng | `groupingBy(region)` | Giữ các list của phần tử; thuận tiện drill-down |
-| Chỉ đếm bản ghi | `groupingBy(region, counting())` | Duy trì số đếm theo key |
-| Chỉ tính tổng tiền | `groupingBy(region, reducing(...))` hoặc `toMap` có merge | Duy trì accumulator theo key |
-| Thống kê nhiều chỉ số | Collector/`Summary` tự định nghĩa | Tính một lượt, giữ trạng thái có cấu trúc |
-| Báo cáo cần mọi nhóm kể cả nhóm rỗng | Khởi tạo miền khóa và điền giá trị đơn vị | Tránh hiểu khóa thiếu là nhóm bằng 0 |
-| Số nhóm rất lớn không vừa RAM | Hash partition/external aggregation/DB | Cần cơ chế merge trạng thái theo key |
+| Keep all transactions per region | `groupingBy(region)` | Keeps lists of elements; convenient for drill-down |
+| Count records only | `groupingBy(region, counting())` | Maintains a counter per key |
+| Sum amounts only | `groupingBy(region, reducing(...))` or `toMap` with merge | Maintains an accumulator per key |
+| Multiple statistical metrics | Custom collector / `Summary` | Single pass, structured state |
+| Report needs all groups including empty | Initialize key domain and populate identity | Avoids treating missing keys as zero-count groups |
+| Key count too large for RAM | Hash partition / external aggregation / DB | Requires key-based state merging |
 
-Nếu số lượng key quá lớn, ví dụ group theo ID người dùng hàng chục triệu giá trị, ngay cả accumulator theo key cũng có thể tiêu thụ nhiều bộ nhớ. Khi đó cần phân vùng, spill ra đĩa hoặc dùng engine xử lý phân tán.
+When key cardinality is huge—such as grouping across tens of millions of user IDs—even per-key accumulators can exhaust RAM. Use partitioning, disk spill, or a distributed engine.
 
-### Đối soát số lượng
+### Count Reconciliation
 
-Với phân hoạch loại trừ trên `N` bản ghi hợp lệ:
+For a mutually exclusive partition of `N` valid records:
 
 \[
 \sum_{\text{group }g}\operatorname{count}(g)=N.
 \]
 
-Nếu áp dụng filter, `N` phải là **số dòng sau filter**, không phải tổng số dòng đọc từ nguồn. Nếu có invalid/quarantine, lập đối soát rõ:
+If filters apply, `N` must be **post-filter row count**, not raw source rows read. When invalid/quarantined records exist, reconcile explicitly:
 
 ```text
 rawReceived
@@ -674,67 +674,67 @@ validAccepted
   + explicitlyUnassigned
 ```
 
-Công thức tùy ranh giới và hệ thống có thể tái xử lý cùng bản ghi; khi kiểm toán phải định nghĩa số lượng là **lượt thông điệp**, **bản ghi sau dedup**, hay **định danh nghiệp vụ duy nhất**. Không cộng các metric có mẫu số hoặc đơn vị khác nhau.
+Formulas depend on boundaries and whether records can be reprocessed; during audits, clarify whether counts measure **message deliveries**, **post-dedup records**, or **unique business identities**. Never add metrics with different denominators or units.
 
-## 13. Streaming: phân nhóm theo khóa và cửa sổ thời gian
+## 13. Streaming: Partitioning by Key and Time Window
 
-Trong streaming, `groupingBy` của Java trên một luồng **vô hạn** không thể đợi đến khi kết thúc để trả một `Map` hoàn chỉnh; thao tác terminal sẽ không hoàn thành nếu nguồn liên tục phát. Các hệ thống streaming dùng **keyed state**, cửa sổ và cơ chế phát cập nhật.
+In streaming, Java's `groupingBy` on an **unbounded** stream cannot wait for stream end to return a complete `Map`; terminal operations never finish if sources emit continuously. Streaming engines rely on **keyed state**, windows, and update emission mechanisms.
 
-Một mô hình khái niệm:
+Conceptual model:
 
 ```text
-Event bất biến
+Immutable event
   -> validate / normalize / deduplicate
   -> keyBy(region, status)
-  -> assign event-time window (5 phút)
-  -> update Summary trong state(key, window)
+  -> assign event-time window (5 min)
+  -> update Summary in state(key, window)
   -> watermark / trigger
-  -> emit snapshot hoặc delta/retraction có version
+  -> emit versioned snapshot or delta/retraction
 ```
 
-### Event time và processing time
+### Event Time vs. Processing Time
 
-- **Event time:** lúc sự kiện thực sự xảy ra, theo dữ liệu nguồn đã parse đúng timezone.
-- **Processing time:** lúc hệ thống xử lý. Backpressure và retry có thể làm thời điểm này cách xa event time.
-- **Window:** ví dụ `[01:00, 01:05)` chứa sự kiện có event time từ 01:00:00.000 đến trước 01:05:00.000; sự kiện chính xác 01:05:00 thuộc cửa sổ kế tiếp.
+- **Event time:** when the event actually happened, parsed from source data with proper timezone handling.
+- **Processing time:** when the system processes it. Backpressure and retries can push this far behind event time.
+- **Window:** e.g., `[01:00, 01:05)` holds events with event time from 01:00:00.000 up to just before 01:05:00.000; an event at exactly 01:05:00 belongs to the next window.
 
-Việc một sự kiện đến lúc 01:07 không khiến nó tự thuộc cửa sổ 01:05 nếu event time của nó là 01:03. Quy tắc cửa sổ phải dựa trên đồng hồ được chọn và được công bố.
+An event arriving at 01:07 does not belong to window 01:05 if its event time is 01:03. Window assignment must follow the chosen, documented clock.
 
-### Sự kiện đến muộn và điều chỉnh nhóm
+### Late Events and Group Adjustments
 
-Ví dụ một sự kiện bán hàng `o7` có event time 01:04 nhưng đến sau khi hệ thống đã phát kết quả cửa sổ 01:00. Cần chính sách:
+Suppose sale `o7` has event time 01:04 but arrives after the 01:00 window has emitted. Policy must choose:
 
-1. Bỏ hoặc quarantine nếu đã quá ngưỡng lateness, đồng thời đếm sự kiện bị loại.
-2. Chấp nhận và **cập nhật** cửa sổ cũ, phát `upsert` có phiên bản mới.
-3. Phát `retraction/delta` để consumer điều chỉnh kết quả đã công bố.
+1. Drop or quarantine if past allowed lateness, counting dropped events.
+2. Accept and **update** the old window, emitting a newly versioned `upsert`.
+3. Emit a `retraction/delta` so consumers adjust published outputs.
 
-Nếu một bản cập nhật sửa cả `region` hoặc `eventTime` của một giao dịch trước đó, phải **trừ đóng góp ở nhóm/cửa sổ cũ** và **cộng đóng góp ở nhóm/cửa sổ mới**. Chỉ cộng giá trị mới sẽ dẫn tới double count.
+If an update changes a prior transaction's `region` or `eventTime`, **subtract the contribution from the old group/window** and **add it to the new group/window**. Adding only the new value causes double counting.
 
-### Tính duy nhất và state TTL
+### Uniqueness and State TTL
 
-Khử trùng lặp theo `eventId` cần xác định phạm vi thời gian. Sau khi TTL xóa khóa khỏi state, cùng event phát lại có thể đi qua lần nữa; không được hứa chống trùng vĩnh viễn nếu thực tế state chỉ lưu trong một khoảng thời gian. Việc chọn TTL liên hệ trực tiếp với retry, độ trễ, watermark và giới hạn bộ nhớ.
+Deduplicating by `eventId` requires defining a time horizon. Once TTL evicts a key from state, a replayed event can pass through again; never promise eternal deduplication when state is bounded in time. TTL choices interact directly with retries, lateness, watermarks, and memory budgets.
 
-### Điều tiết tải
+### Load Regulation
 
-Một số nhóm có thể xuất hiện thường xuyên hơn nhiều so với các nhóm khác, chẳng hạn mọi sự kiện đều rơi vào khu vực HCM. Đây là **key skew**: một partition phải xử lý nhiều tải và giữ state nóng. Có thể cân nhắc chia nhỏ cục bộ để tổng hợp trước rồi merge, miễn phép gộp kết hợp đúng và trạng thái được cập nhật chính xác.
+Some groups appear far more frequently than others—for instance, most events landing in HCM. This is **key skew**: one partition bears heavy load and hot state. Consider local sub-splitting for partial pre-aggregation followed by merging, provided the combine operation is associative and state updates remain exact.
 
-Backpressure có thể kéo dài thời gian lưu state của cửa sổ, tăng độ trễ công bố và độ trễ lookup tham chiếu. Cần theo dõi số key đang hoạt động, state bytes, số cửa sổ mở, event-time lag, processing lag và tỷ lệ lỗi/quarantine.
+Backpressure can lengthen window state retention, raise emission latency, and delay reference lookups. Monitor active key counts, state bytes, open windows, event-time lag, processing lag, and error/quarantine rates.
 
-## 14. Xử lý phân tán và stream song song
+## 14. Distributed Processing and Parallel Streams
 
 ### Java `parallelStream`
 
-Java Stream API có thể gom theo `groupingBy` trong parallel stream nếu collector tuân theo hợp đồng; runtime có thể tạo accumulator riêng rồi kết hợp kết quả. Không tự cập nhật `HashMap` dùng chung bên trong `forEach`:
+Java's Stream API supports `groupingBy` in parallel streams when the collector satisfies contract requirements; the runtime creates separate accumulators and merges them. Never mutate a shared `HashMap` inside `forEach`:
 
 ```java
-// Không an toàn: nhiều luồng cùng sửa một HashMap thường.
+// Unsafe: multiple threads mutating a plain HashMap concurrently.
 Map<String, Long> shared = new java.util.HashMap<>();
 orders.parallelStream().forEach(order ->
     shared.merge(order.region(), 1L, Long::sum)
 );
 ```
 
-Cách phù hợp hơn là:
+A proper approach is:
 
 ```java
 Map<String, Long> counts = orders.parallelStream()
@@ -744,11 +744,11 @@ Map<String, Long> counts = orders.parallelStream()
     ));
 ```
 
-`Collectors.groupingByConcurrent` có thể giảm một số chi phí gộp trong trường hợp thích hợp và dùng concurrent map, nhưng kết quả có thể **không bảo toàn encounter order trong các list downstream**. Chọn nó khi thứ tự không phải hợp đồng đầu ra, sau khi kiểm tra hiệu năng và tính đúng đắn.
+`Collectors.groupingByConcurrent` can reduce merging overhead in suitable cases using a concurrent map, though it may **not preserve encounter order in downstream lists**. Use it only when ordering is not part of the output contract, after verifying both performance and correctness.
 
-### Hợp nhất giữa các partition
+### Merging Across Partitions
 
-Nếu mỗi worker tính `Summary` cho một phần dữ liệu, việc merge đúng có dạng:
+When each worker computes `Summary` for a data slice, proper merging takes the form:
 
 ```text
 Partition A: HCM -> (count=3, paid=2, refunded=20)
@@ -758,58 +758,58 @@ Merge HCM:
   count = 3 + 2 = 5
   paidCount = 2 + 1 = 3
   refundedAmount = 20 + 0 = 20
-  paidAmount được cộng tương tự
+  paidAmount summed similarly
 ```
 
-Đừng merge chỉ những giá trị hiển thị cuối như trung bình hoặc tỷ lệ mà không giữ mẫu số. Với nhiều đơn vị tiền, cần giữ currency trong khóa hoặc đổi đơn vị theo chính sách có thời điểm và version cụ thể.
+Never merge only display-level values such as averages or rates without denominators. With multiple currencies, include currency in the key or convert under rules tied to an explicit timestamp and version.
 
-**Tính xác định:** số nhóm và tổng tiền có thể ổn định dù thứ tự trả map thay đổi. Khi xuất báo cáo, nếu cần thứ tự, sắp danh sách kết quả theo `region`, `windowStart` hoặc `netAmount DESC` kèm tie-break xác định. Không dùng thứ tự hoàn thành task hay thứ tự duyệt `HashMap` làm nghiệp vụ.
+**Determinism:** group counts and sums stay stable even if map iteration order varies. When outputting reports, sort results by `region`, `windowStart`, or `netAmount DESC` with deterministic tie-breakers. Never let task completion order or `HashMap` traversal dictate business ordering.
 
-### Đảm bảo kết quả sau sự cố
+### Ensuring Correctness After Failures
 
-Trong xử lý phân tán, keyed state, checkpoint, source offset và sink cần phối hợp với nhau. Nếu kết quả đã được ghi nhưng checkpoint chưa hoàn thành, replay có thể phát lại. Sink dùng khóa như `(region, windowStart, ruleVersion)` để `upsert` hoặc event hiệu chỉnh có ID rõ ràng sẽ giúp tránh nhân tổng; nhưng **exactly-once end-to-end** phụ thuộc toàn bộ hệ thống, không chỉ `groupBy`.
+In distributed processing, keyed state, checkpoints, source offsets, and sinks must coordinate. If outputs are written before a checkpoint completes, recovery replays data. Sinks keyed by `(region, windowStart, ruleVersion)` for `upsert` or explicitly identified correction events prevent double-summing; however, **end-to-end exactly-once** depends on the full system, not `groupBy` alone.
 
-## 15. Các sai lầm thường gặp
+## 15. Common Pitfalls
 
-| Sai lầm | Hệ quả | Cách xử lý |
+| Pitfall | Consequence | Fix |
 | --- | --- | --- |
-| Dùng hai `filter` độc lập rồi cộng số dòng | Dòng thỏa cả hai điều kiện bị đếm hai lần | Phân biệt multi-label với partition loại trừ |
-| Dùng một Boolean `isPaid` để đại diện mọi trạng thái | Mất khác biệt giữa CANCELLED, REFUNDED và PENDING | Dùng enum classifier hoặc nhiều nhánh có nghĩa |
-| `groupingBy` trả `null` key | Exception khi collect | Chính sách `UNASSIGNED`/quarantine trước group |
-| Group trước normalize key | `" hcm "` và `"HCM"` bị tách nhóm | Canonicalize theo schema trước |
-| Dùng `amount == 0` để nhận diện missing | Làm mất giao dịch giá trị 0 thực | Phân biệt missing, invalid và zero |
-| Group sau join một-nhiều rồi đếm đơn hàng | Số lượng đơn tăng theo số bản ghi khớp join | Đếm distinct identity hoặc chỉnh cardinality join |
-| Aggregate tất cả retry của event | Doanh thu bị nhân đôi | Dedup/idempotency/correction trước aggregate |
-| `toMap(key, value)` không có merge khi key trùng | Exception với dữ liệu bình thường | `groupingBy` hoặc `toMap` có merge đúng |
-| Dựa vào thứ tự `HashMap` khi xuất báo cáo | Thứ tự hiển thị không xác định | Sort kết quả và tie-break |
-| Dùng danh sách nhóm lớn trong streaming vô hạn | State và bộ nhớ tăng không kiểm soát | Window/TTL và accumulator có kích thước giới hạn |
-| Cộng trung bình nhóm để ra trung bình toàn cục | Sai trọng số | Merge `sum` và `count` |
-| Phát bảng tổng rồi tiếp tục sửa cùng object | Consumer quan sát kết quả thay đổi ngầm | Xuất snapshot bất biến với version |
+| Running two independent `filter`s and summing row counts | Rows matching both conditions get counted twice | Distinguish multi-label from mutually exclusive partitions |
+| Using one Boolean `isPaid` for all statuses | Loses distinction among CANCELLED, REFUNDED, and PENDING | Use an enum classifier or meaningful branches |
+| `groupingBy` returning a `null` key | Runtime exception during collect | `UNASSIGNED` / quarantine policy before grouping |
+| Grouping before normalizing keys | `" hcm "` and `"HCM"` split into separate groups | Canonicalize per schema first |
+| Using `amount == 0` to detect missing data | Drops legitimate zero-value transactions | Distinguish missing, invalid, and zero |
+| Grouping after a 1:N join and counting orders | Order count inflates with joined rows | Count distinct identities or fix join cardinality |
+| Aggregating all event retries | Revenue is doubled | Deduplicate / enforce idempotency / corrections before aggregating |
+| `toMap(key, value)` without merge on duplicate keys | Exception on normal datasets | `groupingBy` or `toMap` with a merge function |
+| Relying on `HashMap` iteration order in reports | Non-deterministic display order | Sort outputs with explicit tie-breakers |
+| Keeping huge group lists in unbounded streaming | Uncontrolled state and memory growth | Windows/TTL and bounded accumulators |
+| Averaging group averages for the global average | Wrong weighting | Merge `sum` and `count` |
+| Emitting a summary map and continuing to mutate it | Consumers observe silent mutations | Emit immutable, versioned snapshots |
 
-## 16. Kiểm thử việc chia tập và tổng hợp
+## 16. Testing Partitioning and Aggregation
 
-Một phép thử tốt phải kiểm tra **tập nào chứa những ID nào**, rồi mới kiểm tra số tiền/tổng.
+A thorough test checks **which IDs belong to which sets** before checking monetary totals.
 
-| Tình huống | Đầu vào | Điều phải đúng |
+| Scenario | Input | Required outcome |
 | --- | --- | --- |
-| Hai nhánh Boolean | PAID và không PAID | Mỗi bản ghi ở một nhánh; tổng hai count bằng input |
-| Ba trạng thái | PAID/CANCELLED/REFUNDED | Không nhầm REFUNDED với CANCELLED |
-| Nhóm rỗng | Không có giao dịch REFUNDED | Có quy ước rõ cho nhóm không tồn tại / 0 |
-| Khóa alias | `" hcm "` và `"HCM"` | Cùng nhóm sau chuẩn hóa hợp lệ |
-| Khóa thiếu | `region=null` | Không exception ngoài ý muốn hoặc gán nhầm vùng |
-| Nhóm chồng lấp | Một PAID tại HCM | Được đếm trong hai nhãn nếu multi-label; không cộng để ra unique count |
-| Số 0 | PAID amount 0 | Vẫn là PAID hợp lệ, không bị xem là missing |
-| Bản lặp | Hai event cùng eventId | Theo hợp đồng dedup, không tự nhân tổng |
-| Ranh giới window | 01:04:59.999Z và 01:05:00Z | Nằm ở hai cửa sổ liên tiếp |
-| Dữ liệu đến muộn | Event 01:03 đến khi đã phát window 01:00 | Upsert/retraction/drop theo policy có thể kiểm chứng |
-| Thay khóa nhóm | Rev mới chuyển HCM sang HN | Trừ nhóm cũ, cộng nhóm mới đúng một lần |
-| Parallel/replay | Cùng multiset sau dedup | Cùng count/amount theo khóa dù thứ tự duyệt map khác |
-| Join một-nhiều | Một đơn khớp hai dòng sản phẩm | Không vô tình đếm hai đơn nếu metric là số đơn |
-| Số tiền khác currency | USD và VND | Không tổng trực tiếp khi chưa xử lý đơn vị |
+| Two Boolean branches | PAID and non-PAID | Each record in one branch; sum of counts equals input |
+| Three statuses | PAID/CANCELLED/REFUNDED | Never confuse REFUNDED with CANCELLED |
+| Empty group | No REFUNDED transactions | Clear convention for absent / zero group |
+| Key aliases | `" hcm "` and `"HCM"` | Same group after valid normalization |
+| Missing key | `region=null` | No unexpected exception or misassignment |
+| Overlapping groups | One PAID in HCM | Counted in both labels if multi-label; not summed as unique count |
+| Zero | PAID amount 0 | Valid PAID, not treated as missing |
+| Duplicates | Two events with same eventId | Handled per dedup contract; never auto-multiplied |
+| Window boundary | 01:04:59.999Z and 01:05:00Z | Land in two consecutive windows |
+| Late data | 01:03 event arriving after 01:00 window emitted | Verifiable upsert/retraction/drop per policy |
+| Changing group key | New rev moves HCM to HN | Subtract from old group, add to new group once |
+| Parallel / replay | Same deduplicated multiset | Identical count/amount per key regardless of map order |
+| One-to-many join | One order matches two line items | Do not accidentally count two orders if metric is order count |
+| Mixed currencies | USD and VND | Never sum directly without unit conversion |
 
-### Kiểm tra bất biến đối soát
+### Checking Reconciliation Invariants
 
-Với ví dụ `ConditionalGroupingDemo`, có thể xác minh thêm:
+For `ConditionalGroupingDemo`, you can additionally verify:
 
 ```java
 long partitionCount = partition.values().stream()
@@ -831,9 +831,9 @@ if (partitionCount != orders.size()
 }
 ```
 
-Ba phép đối soát có ý nghĩa ở đây vì mỗi `Order` được đưa đúng một lần vào mỗi cách phân hoạch, và không có bản ghi không hợp lệ hoặc chưa gán khóa. Chúng không thể được áp dụng nguyên xi khi một sự kiện được mở rộng thành nhiều nhãn hoặc nhiều cửa sổ trượt.
+These three checks are valid here because each `Order` enters each partition scheme exactly once, with no invalid or unassigned keys. They do not apply verbatim when an event expands into multiple labels or multiple sliding windows.
 
-### Kiểm tra tính kết hợp của `Summary.plus`
+### Verifying Associativity of `Summary.plus`
 
 ```java
 Summary a = Summary.of(orders.get(0));
@@ -848,28 +848,27 @@ if (!left.equals(right)) {
 }
 ```
 
-Đây là một tình huống minh họa; để dùng với tập dữ liệu thực, kiểm thử thêm nhiều tổ hợp, số lượng lớn, giới hạn kiểu `long` và quy tắc scale của `BigDecimal`. Với hệ thống tài chính, xác định cách xử lý tràn số đếm hoặc dữ liệu tiền tệ vượt miền hợp lệ trước khi triển khai.
+This is an illustrative case; for production datasets, test many combinations, large volumes, `long` bounds, and `BigDecimal` scale rules. For financial systems, define how counter overflows or out-of-range monetary values are handled prior to deployment.
 
-## 17. Bài tập vận dụng
+## 17. Practice Exercise
 
-Một nền tảng thương mại điện tử nhận các sự kiện `OrderEvent` gồm `eventId`, `orderId`, `customerId`, `region`, `status`, `amount`, `currency`, `eventTime` và `revision`. Nguồn có thể gửi lại event, cập nhật revision và thay đổi trạng thái từ `PAID` sang `REFUNDED`. Dashboard cần số đơn, doanh thu ròng theo khu vực, trạng thái và cửa sổ 5 phút; nhóm marketing cần các nhãn `VIP`, `NEW` và `HIGH_VALUE`.
+An e-commerce platform receives `OrderEvent` records containing `eventId`, `orderId`, `customerId`, `region`, `status`, `amount`, `currency`, `eventTime`, and `revision`. Sources may replay events, emit new revisions, and transition status from `PAID` to `REFUNDED`. Dashboards require order counts and net revenue by region, status, and 5-minute windows; marketing requires `VIP`, `NEW`, and `HIGH_VALUE` labels.
 
-Yêu cầu:
+Requirements:
 
-1. Vẽ sơ đồ `ingest → parse → normalize → dedup/resolve → classify → group → aggregate → sink`. Xác định stage nào có thể tạo thêm hoặc loại bản ghi.
-2. Thiết kế classifier tạo **một bucket** trong các nhóm `PAID`, `CANCELLED`, `REFUNDED`, `UNKNOWN`. Xác định điều kiện nào bắt buộc và cách xử lý `status=null`.
-3. Viết Java `partitioningBy` cho điều kiện “đã thanh toán”, `groupingBy` theo `(region, status)` và downstream collector tính `count`, `paidAmount`, `refundedAmount`.
-4. Thiết kế phép gắn nhiều nhãn marketing. Giải thích vì sao không được cộng số lượng `VIP + NEW + HIGH_VALUE` để suy ra số khách hàng duy nhất.
-5. Với một đơn ở HCM có rev 1 PAID amount 100 và rev 2 REFUNDED amount 20, đề xuất chính sách cập nhật aggregate tùy cách nguồn biểu diễn trạng thái hay delta; ghi rõ trường hợp nào cần trừ phần đóng góp cũ.
-6. Mô tả cách phân nhóm cửa sổ 5 phút theo event time, handling late event, watermark, TTL và sink hỗ trợ cập nhật kết quả.
-7. Thiết kế kiểm thử tính đầy đủ của phân hoạch, bảo toàn số lượng theo group, thay đổi alias, retry, duplicate event, nhiều partition và currency khác nhau.
-8. Đề xuất metric cho độ phủ nhóm, số giao dịch chưa gán vùng, tỷ lệ lỗi parse, số nhãn trung bình trên bản ghi và độ trễ xử lý.
+1. Diagram `ingest → parse → normalize → dedup/resolve → classify → group → aggregate → sink`. Identify which stages can add or remove records.
+2. Design a classifier producing **a single bucket** among `PAID`, `CANCELLED`, `REFUNDED`, `UNKNOWN`. Define required preconditions and `status=null` handling.
+3. Write Java `partitioningBy` for “is paid”, `groupingBy` by `(region, status)`, and a downstream collector computing `count`, `paidAmount`, and `refundedAmount`.
+4. Design multi-label marketing tagging. Explain why `VIP + NEW + HIGH_VALUE` counts cannot be summed to obtain unique customers.
+5. For an HCM order with rev 1 PAID amount 100 and rev 2 REFUNDED amount 20, propose an aggregate update policy depending on whether the source emits state snapshots or deltas; state explicitly when the old contribution must be subtracted.
+6. Describe 5-minute event-time window grouping, late-event handling, watermarks, TTL, and update-capable sinks.
+7. Design tests for partition exhaustiveness, per-group count conservation, alias normalization, retries, duplicate events, multi-partitioning, and mixed currencies.
+8. Propose observability metrics for group coverage, unassigned-region count, parse error rate, average labels per record, and processing latency.
 
-**Tiêu chí hoàn thành:** một người đọc hợp đồng biết một bản ghi có thể xuất hiện ở bao nhiêu tập, điều kiện nào có quyền ưu tiên, tổng từng nhóm được tính theo mẫu số nào, trường hợp nào bị quarantine, và làm sao đối soát được tổng cuối cùng với đầu vào.
+**Completion criteria:** anyone reading the contract knows how many sets a record can belong to, which predicate takes precedence, which denominator backs each group total, which cases are quarantined, and how final totals reconcile with inputs.
 
-## Ghi nhớ
+## Remember
 
-**Chia dữ liệu thành các tập theo điều kiện** là một quyết định về ngữ nghĩa, không chỉ là thao tác gọi `filter` hoặc `groupingBy`. Cần xác định các tập có loại trừ nhau hay chồng lấp, liệu chúng bao phủ toàn bộ dữ liệu, nguồn nào cung cấp khóa và bản ghi thiếu/sai được xử lý ở đâu.
+**Partitioning data into conditional sets** is a semantic decision, not just calling `filter` or `groupingBy`. Determine whether sets are mutually exclusive or overlapping, whether they cover the entire dataset, where keys originate, and where missing/invalid records are handled.
 
-Trong DATA_PROCESSING, hãy chuẩn hóa khóa trước group, giải quyết retry/revision trước tính tổng, dùng `partitioningBy` cho hai nhánh Boolean, `groupingBy` cho các nhóm theo khóa, `flatMap` khi thật sự cần nhiều nhãn, và accumulator có phép gộp đúng khi làm việc theo batch, streaming hoặc phân tán. Kết quả phải đi kèm các bất biến đối soát, chính sách cửa sổ/late event và ranh giới trạng thái rõ ràng để có thể kiểm chứng và tái lập.
-
+In DATA_PROCESSING, normalize keys before grouping, resolve retries/revisions before summing, use `partitioningBy` for Boolean splits, `groupingBy` for key-based groups, `flatMap` when multiple labels are genuinely needed, and accumulators with sound combine operations across batch, streaming, or distributed execution. Results must include reconciliation invariants, window/late-event policies, and explicit state boundaries so they remain verifiable and reproducible.

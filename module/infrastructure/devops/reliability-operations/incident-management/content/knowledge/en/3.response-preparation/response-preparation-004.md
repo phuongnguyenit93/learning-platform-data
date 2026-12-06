@@ -1,280 +1,280 @@
-# Xây dựng chính sách ứng phó và tiêu chí tuyên bố sự cố
+# Building Response Policies and Incident Declaration Criteria
 
-> **Chương:** Chuẩn bị ứng phó  
-> **Học phần:** DEVOPS_INCIDENT_MANAGEMENT — Quản lý sự cố dịch vụ
+> **Chapter:** Response Preparation  
+> **Module:** DEVOPS_INCIDENT_MANAGEMENT — Service Incident Management
 
-Một cảnh báo CPU cao có thể tự hết sau vài phút. Nhưng tỷ lệ thanh toán thành công giảm mạnh trong một sự kiện bán hàng, dữ liệu đơn hàng có dấu hiệu sai lệch hoặc một dịch vụ xác thực không thể cấp phiên cho khách hàng lại cần cơ chế ứng phó có điều phối ngay. Nếu từng người trực tự quyết định theo cảm tính khi nào “đã là incident”, đội kỹ thuật có thể chậm gọi người hỗ trợ, bỏ sót truyền thông hoặc ngược lại kích hoạt báo động lớn cho mọi sự kiện nhỏ.
+A high-CPU alert may clear on its own after a few minutes. However, a sharp drop in successful payments during a sales event, signs of inconsistent order data, or an authentication service failing to issue customer sessions requires an immediate, coordinated response. If each on-call responder decides by gut feel when something "is an incident", the engineering team may be slow to mobilize help, miss communications, or conversely trigger major alarms for every minor event.
 
-**Chính sách ứng phó sự cố** (incident response policy) là tập quy tắc đã được tổ chức chấp thuận về **khi nào kích hoạt quy trình incident, ai được tuyên bố và phân cấp, vai trò được huy động, cách truyền thông, các quyền hạn cần thiết, tiêu chí khôi phục và cách học từ sự cố**. Chính sách cần đủ rõ để người trực hành động khi chưa biết nguyên nhân gốc; đủ linh hoạt để điều chỉnh khi bằng chứng mới xuất hiện.
+An **incident response policy** is an organizationally approved set of rules defining **when to activate the incident workflow, who may declare and triage severity, which roles are mobilized, how communication works, required authorities, recovery criteria, and how to learn from incidents**. The policy must be clear enough for responders to act before knowing root cause, yet flexible enough to adapt as new evidence emerges.
 
-Bài học này tập trung vào việc **thiết kế và áp dụng** chính sách trong bối cảnh dịch vụ DevOps/SRE. Việc phát hiện, phân cấp ảnh hưởng, tổ chức Incident Command, điều tra, giảm thiểu, xác nhận khôi phục, truyền thông khẩn cấp, postmortem không đổ lỗi và cải tiến runbook đều cần các điểm ra quyết định rõ từ giai đoạn chuẩn bị.
+This lesson focuses on **designing and applying** policy in a DevOps/SRE service context. Detection, impact triage, Incident Command organization, investigation, mitigation, recovery verification, emergency communication, blameless postmortems, and runbook improvements all rely on clear decision points established during preparation.
 
-**Sau bài học, người học có thể:**
+**After this lesson, learners will be able to:**
 
-1. Phân biệt cảnh báo, sự kiện bất thường, incident và hành động **tuyên bố incident**.
-2. Đặt tiêu chí kích hoạt theo ảnh hưởng người dùng/nghiệp vụ, rủi ro dữ liệu và tín hiệu kỹ thuật với ngưỡng minh bạch.
-3. Xây dựng ma trận severity tham khảo, có cơ chế xử lý trường hợp chưa chắc chắn và thay đổi mức độ theo thời gian.
-4. Xác định quyền tuyên bố, quyền điều phối, tuyến trực, leo thang và trách nhiệm của Incident Commander (IC).
-5. Quy định nhịp truyền thông, giới hạn quyền thực hiện thay đổi khẩn, tiêu chí khôi phục và đóng incident.
-6. Áp dụng chính sách trong tình huống thực tế, ghi nhận quyết định có thể kiểm chứng và diễn tập để cải tiến.
+1. Distinguish alerts, anomalies, incidents, and the act of **incident declaration**.
+2. Set activation criteria based on user/business impact, data risk, and technical signals with transparent thresholds.
+3. Build a reference severity matrix with mechanisms for handling uncertainty and severity changes over time.
+4. Define declaration authority, coordination authority, on-call routes, escalation, and Incident Commander (IC) responsibilities.
+5. Specify communication cadences, emergency-change authority boundaries, and incident recovery and closure criteria.
+6. Apply policy in realistic scenarios, record verifiable decisions, and run drills to improve.
 
-## 1. Chính sách trả lời những câu hỏi nào?
+## 1. What Questions Does the Policy Answer?
 
-Trong một ca trực, người mới cần tìm được câu trả lời cho các câu hỏi sau trong **một tài liệu chính sách dễ tra cứu**:
+During an on-call shift, a newcomer must be able to find answers to the following questions in **one easily searchable policy document**:
 
-| Câu hỏi | Nội dung cần có trong chính sách |
+| Question | Required policy content |
 | --- | --- |
-| Đây có phải incident cần tuyên bố không? | Định nghĩa phạm vi, điều kiện kích hoạt định lượng và định tính |
-| Có cần biết chính xác nguyên nhân rồi mới tuyên bố không? | Quy tắc quyết định khi bằng chứng còn thiếu, khai báo tạm thời |
-| Mức nghiêm trọng là gì? | Ma trận severity theo ảnh hưởng hiện tại, không chỉ theo tên dịch vụ |
-| Ai được phép tuyên bố và điều chỉnh severity? | Quyền của người trực, IC, người quản lý trực và cơ chế thay thế |
-| Nếu không ai phản hồi, ai chịu trách nhiệm tiếp tục? | Primary/backup on-call, giới hạn thời gian và tuyến leo thang |
-| Ai chỉ huy, ai điều tra và ai thông báo? | Vai trò, nguyên tắc phân công và quyền quyết định |
-| Khi nào cần thông tin cho khách hàng hoặc bộ phận liên quan? | Ngưỡng kích hoạt, người duyệt, kênh và lịch cập nhật |
-| Khi nào có thể hạ mức hoặc đóng incident? | Điều kiện bằng chứng khôi phục end-to-end và công việc còn tồn |
-| Sau khi đóng thì làm gì? | Lưu timeline, postmortem không đổ lỗi và theo dõi cải tiến |
+| Is this an incident that must be declared? | Scope definition, quantitative and qualitative activation conditions |
+| Do we need to know the exact cause before declaring? | Decision rules when evidence is incomplete; provisional declaration |
+| What is the severity level? | Severity matrix based on ongoing impact, not service name alone |
+| Who is permitted to declare and adjust severity? | Authority of on-call responders, IC, duty manager, and fallback mechanisms |
+| If nobody responds, who remains accountable? | Primary/backup on-call, time limits, and escalation paths |
+| Who commands, who investigates, and who communicates? | Roles, delegation principles, and decision authority |
+| When must customers or stakeholders be informed? | Activation thresholds, approvers, channels, and update cadence |
+| When can severity be downgraded or the incident closed? | End-to-end recovery evidence conditions and remaining work |
+| What happens after closure? | Timeline archival, blameless postmortem, and improvement tracking |
 
-Chính sách là **quy tắc ra quyết định và trách nhiệm chung**. Runbook là **hướng dẫn thao tác cụ thể** cho một loại lỗi hoặc dịch vụ. Dashboard, alert rule, service catalog và lịch trực cung cấp dữ liệu để thực hiện chính sách. Cần liên kết các phần này nhưng không sao chép thông tin dễ thay đổi thành nhiều nguồn mâu thuẫn.
+Policy provides **shared decision rules and accountability**. Runbooks provide **step-by-step operational instructions** for a failure mode or service. Dashboards, alert rules, the service catalog, and on-call schedules supply the data to execute policy. Link these pieces together without copying volatile information into conflicting sources.
 
-### 1.1. Phân biệt các khái niệm
+### 1.1. Distinguishing Key Concepts
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 | --- | --- | --- |
-| **Signal / Alert (tín hiệu/cảnh báo)** | Một điều kiện giám sát vượt ngưỡng hoặc hành vi bất thường đã được phát hiện | Tỷ lệ 5xx vượt ngưỡng trong 5 phút |
-| **Event / Anomaly (sự kiện/bất thường)** | Thay đổi quan sát được, có thể bình thường hoặc cần điều tra | Tải tăng đột ngột do chiến dịch marketing |
-| **Incident (sự cố dịch vụ)** | Gián đoạn, suy giảm hoặc rủi ro có ý nghĩa đối với khả năng cung cấp dịch vụ, dữ liệu hay nghĩa vụ vận hành | Người dùng không đặt được đơn; dữ liệu thanh toán không nhất quán |
-| **Incident declaration (tuyên bố sự cố)** | Hành động chính thức kích hoạt cơ chế điều phối, ghi nhận và truyền thông theo chính sách | Mở incident, chỉ định IC và thông báo nhóm liên quan |
-| **Severity (mức nghiêm trọng)** | Mức độ ảnh hưởng/khẩn cấp của incident đang diễn ra theo tiêu chí tổ chức | SEV-1, SEV-2, SEV-3 |
-| **Priority (ưu tiên xử lý)** | Thứ tự phân bổ công việc hoặc ticket; có thể liên quan nhưng không đồng nhất severity | P1 trong backlog có thể chưa phải một incident đang diễn ra |
-| **Major incident** | Nhóm sự cố lớn cần quy trình điều phối, truyền thông hoặc phê duyệt đặc biệt | Sự cố trên nhiều vùng làm gián đoạn một chức năng cốt lõi |
-| **Mitigated / Recovered / Resolved** | Đã giảm tác động / đã đạt tiêu chí phục hồi / đã hoàn tất điều kiện kết thúc quản lý incident | Rollback giảm lỗi, kiểm thử hành trình thành công, đóng timeline sau khi xác minh |
+| **Signal / Alert** | A monitoring condition crossing a threshold or detected anomalous behavior | 5xx rate exceeds threshold for 5 minutes |
+| **Event / Anomaly** | An observable change, potentially normal or warranting investigation | Sudden traffic spike from a marketing campaign |
+| **Incident** | A disruption, degradation, or meaningful risk to service delivery, data, or operational obligations | Users cannot place orders; payment data is inconsistent |
+| **Incident declaration** | The formal act of activating coordination, logging, and communication workflows per policy | Open an incident, assign an IC, and notify relevant teams |
+| **Severity** | Impact/urgency tier of an ongoing incident per organizational criteria | SEV-1, SEV-2, SEV-3 |
+| **Priority** | Ordering of work or tickets; may relate to but does not equal severity | P1 in a backlog may not be an active ongoing incident |
+| **Major incident** | Large incident class requiring special coordination, communication, or approval workflows | Multi-region outage disrupting a core function |
+| **Mitigated / Recovered / Resolved** | Impact reduced / recovery criteria met / incident management closure conditions satisfied | Rollback reduced errors, journey tests pass, timeline closed after verification |
 
-**Một cảnh báo không tự động là một incident.** Ngược lại, **một incident có thể tồn tại trước khi hệ thống phát cảnh báo**, chẳng hạn khách hàng phản ánh đã bị thu tiền nhưng không nhận đơn. Không yêu cầu biết nguyên nhân gốc mới được tuyên bố; điều đó làm chậm khả năng điều phối khi cần nhất.
+**An alert is not automatically an incident.** Conversely, **an incident can exist before any monitoring alert fires**, such as customers reporting they were charged without receiving an order. Never require knowing root cause before declaring; that delays coordination when it is needed most.
 
-### 1.2. Độ trọng yếu của dịch vụ và severity là hai trục khác nhau
+### 1.2. Service Criticality and Severity Are Two Separate Axes
 
-**Service criticality** mô tả mức độ quan trọng của dịch vụ để quyết định đầu tư chuẩn bị từ trước: mức giám sát, lịch trực, RTO/RPO, runbook, diễn tập. **Incident severity** phản ánh ảnh hưởng, rủi ro và tính cấp bách **tại thời điểm sự cố**.
+**Service criticality** describes how important a service is in order to determine upfront preparation investments: monitoring depth, on-call coverage, RTO/RPO, runbooks, and drills. **Incident severity** reflects impact, risk, and urgency **at the time of the incident**.
 
-Ví dụ, dịch vụ thanh toán được xếp C1 nhưng lỗi chỉ xảy ra trên một giao dịch thử nghiệm không đại diện lưu lượng thật thì có thể chưa cần kích hoạt SEV-1. Trong khi đó, một dịch vụ báo cáo được xếp C2 nhưng mất khả năng xuất dữ liệu đúng thời hạn pháp lý có thể trở thành sự cố nghiêm trọng. Chính sách phải cho phép đánh giá theo **người dùng, phạm vi, thời gian và hậu quả thực tế**.
+For example, a payment service may be rated C1, yet a failure affecting only a synthetic test account unrepresentative of real traffic may not require declaring a SEV-1. Meanwhile, a C2 reporting service losing the ability to export data before a legal filing deadline can become a severe incident. Policy must allow assessment based on **users, scope, duration, and actual consequences**.
 
-## 2. Các nguyên tắc thiết kế chính sách khả thi
+## 2. Principles for Designing a Workable Policy
 
-1. **Ưu tiên ảnh hưởng và tính đúng đắn:** Tính thành công của hành trình người dùng, an toàn và toàn vẹn dữ liệu quan trọng hơn số node đỏ hay CPU cao.
-2. **Quyết định sớm khi nguy cơ lớn:** Khi có bằng chứng rủi ro đáng kể dù chưa xác minh đầy đủ, cho phép tuyên bố tạm thời và nâng/hạ mức sau.
-3. **Một đầu mối điều phối rõ ràng:** Trong major incident phải có IC được chỉ định; việc phân công không chặn đội kỹ thuật giảm thiểu tác động khẩn theo thẩm quyền.
-4. **Phân quyền gần nơi phát hiện:** Người trực phát hiện vấn đề phải có đường kích hoạt quy trình nhanh mà không chờ qua nhiều cấp duyệt.
-5. **Dựa trên dữ kiện có ghi thời điểm:** Mỗi quyết định phân cấp, giảm cấp, truyền thông và đóng incident cần lý do kiểm chứng được.
-6. **An toàn trước tốc độ khi rủi ro cao:** Không bỏ qua kiểm soát bảo mật, toàn vẹn dữ liệu hoặc quyền thao tác chỉ vì đang có incident; chính sách phải nêu cơ chế phê duyệt khẩn phù hợp.
-7. **Kênh thông tin có nhịp rõ:** Khi chưa có kết luận, vẫn cập nhật điều đã biết, điều chưa rõ, tác động và lần cập nhật kế tiếp.
-8. **Không đổ lỗi:** Phân tích cách hệ thống, quy trình và tín hiệu dẫn đến quyết định; ghi nhận điều kiện thực tế thay vì quy trách nhiệm cá nhân.
-9. **Kiểm thử được:** Mọi bước quan trọng phải sử dụng được trong tabletop, game day hoặc tình huống giả lập; người trực mới đọc được và làm theo.
+1. **Prioritize impact and correctness:** User journey completion, safety, and data integrity matter more than red node counts or high CPU.
+2. **Decide early when risk is high:** When credible evidence indicates significant risk despite incomplete verification, allow provisional declaration and adjust later.
+3. **One clear coordination lead:** Major incidents must have a designated IC; delegation does not block engineers from executing pre-authorized emergency mitigations.
+4. **Delegate authority close to detection:** Responders who detect an issue must have a fast path to activate the process without waiting through multiple approval layers.
+5. **Ground in timestamped evidence:** Every triage, downgrade, communication, and closure decision requires verifiable rationale.
+6. **Safety over speed when risk is high:** Never bypass security, data integrity, or operational controls simply because an incident is active; policy must specify appropriate emergency approvals.
+7. **Clear communication cadence:** Even before conclusions exist, share what is known, what is unknown, impact, and the next update time.
+8. **Blameless:** Examine how systems, workflows, and signals led to decisions; document real conditions rather than blaming individuals.
+9. **Testable:** Every key step must work in tabletops, game days, or simulated scenarios; new on-call responders must be able to read and follow it.
 
-Không nên chỉ chép mẫu chính sách của tổ chức khác. Quy tắc phải phù hợp quy mô đội trực, giờ hỗ trợ, cam kết với khách hàng, đặc thù dữ liệu và mức độ chấp nhận rủi ro của tổ chức.
+Do not simply copy another organization's policy template. Rules must fit on-call team size, support hours, customer commitments, data characteristics, and organizational risk tolerance.
 
-## 3. Xác định phạm vi chính sách và đầu vào
+## 3. Defining Policy Scope and Inputs
 
-### 3.1. Phạm vi dịch vụ, người dùng và môi trường
+### 3.1. Service, User, and Environment Scope
 
-Trước khi đặt ngưỡng, cần định nghĩa:
+Before setting thresholds, define:
 
-- **Dịch vụ chịu quản lý:** Dịch vụ production, nền tảng dùng chung, tích hợp với nhà cung cấp ngoài, pipeline dữ liệu ảnh hưởng kết quả nghiệp vụ.
-- **Người dùng bị ảnh hưởng:** Khách hàng, đối tác, nhân viên nội bộ, hệ thống khác gọi API hoặc người phụ thuộc vào dữ liệu đã xuất.
-- **Môi trường:** Production là phạm vi chính; staging/pre-production cũng có thể cần quy trình incident nếu làm mất khả năng khôi phục production, chặn phát hành khẩn hoặc chứa dữ liệu có nghĩa vụ bảo vệ.
-- **Vùng và đối tượng áp dụng:** Region, tenant, phương thức thanh toán, nhóm khách hàng, phiên bản ứng dụng, thời điểm nhạy cảm.
-- **Ranh giới trách nhiệm:** Dịch vụ bên thứ ba vẫn cần owner nội bộ điều phối; sự cố có dấu hiệu an ninh hoặc quyền riêng tư phải kích hoạt kênh chuyên trách theo chính sách riêng.
+- **Managed services:** Production services, shared platforms, external vendor integrations, and data pipelines impacting business outcomes.
+- **Affected users:** Customers, partners, internal staff, external API callers, or consumers of exported data.
+- **Environments:** Production is primary; staging/pre-production may also trigger incident workflows if it breaks production recovery capability, blocks emergency releases, or holds protected data.
+- **Regions and cohorts:** Region, tenant, payment method, customer tier, app version, and sensitive time windows.
+- **Accountability boundaries:** Third-party services still require an internal owner to coordinate; incidents showing security or privacy signs must trigger dedicated channels per separate policy.
 
-Danh mục dịch vụ và bản đồ hành trình/phụ thuộc giúp xác định **owner, người dùng bị ảnh hưởng, đường bắt buộc, phụ thuộc chung**. Nếu bản đồ chưa hoàn thiện, chính sách phải có đường xử lý khi không rõ owner: người tiếp nhận ban đầu tiếp tục giữ trách nhiệm phối hợp cho đến khi bên nhận chính thức xác nhận.
+The service catalog and journey/dependency maps help determine **owners, affected users, mandatory paths, and shared dependencies**. Where maps are incomplete, policy must handle unclear ownership: the initial responder retains coordination responsibility until a receiving party formally confirms handoff.
 
-### 3.2. Phân loại nguồn phát hiện
+### 3.2. Classifying Detection Sources
 
-| Nguồn | Tín hiệu điển hình | Cách xác minh nhanh |
+| Source | Typical signals | Fast verification method |
 | --- | --- | --- |
-| **Giám sát SLI hành trình** | Tỷ lệ checkout thành công giảm; latency đầu cuối vượt mục tiêu | Đối chiếu phân đoạn, lưu lượng, lỗi client/server |
-| **Cảnh báo phụ thuộc** | Payment provider timeout; database commit lỗi; queue age tăng | Kiểm tra upstream, thời điểm bắt đầu, mức lan truyền |
-| **Synthetic / canary test** | Kiểm thử đăng nhập hoặc thanh toán thất bại | Kiểm tra tính đại diện, tránh gây giao dịch thật |
-| **Hỗ trợ khách hàng** | Nhiều phản ánh không vào được ứng dụng hoặc bị thu tiền trùng | Gom phản ánh theo dấu hiệu, giờ và nhóm khách hàng |
-| **Đối tác/nhà cung cấp** | Vendor báo gián đoạn khu vực hoặc quá tải | Xác định lưu lượng của tổ chức sử dụng vendor đó |
-| **Bảo mật / toàn vẹn dữ liệu** | Nghi rò rỉ, xóa nhầm, ghi sai, kiểm soát truy cập lỗi | Kích hoạt đúng tuyến chuyên trách, bảo toàn bằng chứng |
-| **Thay đổi triển khai** | Rollout hoặc cấu hình mới liên quan tăng lỗi | So sánh trước/sau, định lượng ảnh hưởng và khả năng rollback |
+| **Journey SLI monitoring** | Checkout completion rate drops; end-to-end latency exceeds target | Cross-check segments, traffic volume, client/server errors |
+| **Dependency alerts** | Payment provider timeouts; DB commit errors; rising queue age | Check upstreams, start time, propagation scope |
+| **Synthetic / canary tests** | Login or checkout checks fail | Verify representativeness, avoid real-transaction side effects |
+| **Customer support** | Multiple complaints of inability to enter app or double charges | Group reports by symptom, timestamp, and customer cohort |
+| **Partners / vendors** | Vendor reports regional outage or overload | Determine internal traffic using that vendor |
+| **Security / data integrity** | Suspected leak, accidental deletion, corrupted writes, access-control failure | Trigger specialized escalation path, preserve evidence |
+| **Deployment changes** | Rollout or new config correlates with rising errors | Compare before/after, quantify impact, check rollback readiness |
 
-Một signal ở mức thành phần chỉ là **bằng chứng ban đầu**. Ví dụ queue sâu 10.000 message có thể bình thường nếu consumer xử lý kịp hạn; queue age vượt thời hạn giao hàng mới phản ánh tác động người dùng rõ hơn.
+A component-level signal is only **initial evidence**. For instance, a queue depth of 10,000 messages might be normal if consumers drain it within deadlines; queue age exceeding delivery commitments reflects user impact far better.
 
-## 4. Xây dựng tiêu chí tuyên bố incident
+## 4. Establishing Incident Declaration Criteria
 
-Chính sách tốt thường kết hợp **tác nhân kích hoạt rõ ràng**, **đánh giá theo ảnh hưởng** và **quy tắc dự phòng khi thiếu dữ liệu**. Các ngưỡng số dưới đây là **ví dụ thiết kế cho một hệ thống giả định**, không phải ngưỡng phổ quát hoặc SLA chuẩn ngành.
+Good policies combine **explicit triggers**, **impact-based assessment**, and **fallback rules when data is missing**. The numeric thresholds below are **design examples for a hypothetical system**, not universal thresholds or industry-standard SLAs.
 
-### 4.1. Nhóm điều kiện cần kích hoạt ngay
+### 4.1. Conditions Requiring Immediate Activation
 
-Đây là những điều kiện không nên đợi đủ cửa sổ quan sát thông thường:
+These conditions should not wait for a standard observation window:
 
-| Tình huống | Lý do kích hoạt nhanh | Hành động đầu tiên |
+| Situation | Why activate immediately | First action |
 | --- | --- | --- |
-| Hành trình lõi ngừng hoạt động hoặc suy giảm rất lớn trên phạm vi đáng kể | Tác động đang diễn ra, có thể tăng nhanh | Tuyên bố incident, gọi owner và đánh giá severity |
-| Nghi dữ liệu sai lệch, mất mát hoặc giao dịch tính tiền trùng | Hậu quả có thể lan rộng và khó hoàn tác | Kích hoạt điều phối và tuyến chuyên trách dữ liệu; bảo toàn chứng cứ |
-| Dấu hiệu xâm phạm an ninh, lộ dữ liệu hoặc sai quyền truy cập | Nguy cơ cho khách hàng, pháp lý, bảo mật | Báo tuyến security/privacy theo quy trình riêng và phối hợp incident dịch vụ |
-| Mất hoàn toàn một phụ thuộc dùng chung quan trọng | Nhiều dịch vụ có khả năng bị ảnh hưởng, kể cả khi chưa báo lỗi đồng thời | Huy động owner nền tảng, xem blast radius |
-| Lỗi tiến triển nhanh có nguy cơ gây ảnh hưởng diện rộng | Trì hoãn xác minh có thể tăng thiệt hại | Tuyên bố tạm thời nếu hợp lý, kiểm tra theo thời gian thực |
-| Vi phạm nghĩa vụ thời gian then chốt sắp xảy ra | Khó bù trừ nếu quá hạn xử lý/đối soát | Gọi owner nghiệp vụ và IC khi cần điều phối nhiều đội |
+| Core journey completely down or severely degraded across a substantial scope | Impact is active and may escalate rapidly | Declare incident, page owners, and assess severity |
+| Suspected data corruption, loss, or duplicate payment charges | Consequences can spread and are hard to reverse | Activate coordination and specialized data team; preserve evidence |
+| Signs of security breach, data exposure, or broken access controls | Customer, legal, and security risk | Notify security/privacy per dedicated process and coordinate service incident |
+| Total loss of a critical shared dependency | Many services may be impacted even before simultaneous alerts fire | Mobilize platform owner, inspect blast radius |
+| Rapidly worsening failure risking widespread impact | Delaying verification increases damage | Declare provisionally if reasonable, verify in real time |
+| Imminent breach of a critical time-bound obligation | Hard to compensate once processing/reconciliation deadlines pass | Page business owner and IC if multi-team coordination is needed |
 
-Điểm chung là **hậu quả lớn hoặc rủi ro khó đảo ngược**. Không nên trì hoãn để chờ “ba lần cảnh báo liên tiếp” trong tình huống nghi mất dữ liệu hoặc gián đoạn rõ ràng của hành trình cốt lõi.
+The common thread is **major consequences or hard-to-reverse risk**. Do not wait for "three consecutive alerts" when facing suspected data loss or obvious disruption of a core journey.
 
-### 4.2. Nhóm tiêu chí định lượng thường dùng
+### 4.2. Commonly Used Quantitative Criteria
 
-| Chỉ số | Ví dụ điều kiện kích hoạt xem xét | Điều phải xác minh |
+| Metric | Example review trigger condition | What must be verified |
 | --- | --- | --- |
-| **Tỷ lệ hoàn tất hành trình** | Checkout hợp lệ thành công dưới 90% trong 5 phút, khi có đủ lưu lượng | Mẫu số đúng, loại trừ từ chối hợp lệ, nhóm người dùng và xu hướng |
-| **Tỷ lệ lỗi** | HTTP 5xx từ API quan trọng trên 10% yêu cầu hợp lệ trong 5 phút | Lỗi có thực sự ngăn kết quả người dùng, hay retry che giấu? |
-| **Độ trễ** | p95 latency lớn hơn 3 lần mức tham chiếu trong 10 phút | Có ảnh hưởng tới deadline, timeout client hoặc trải nghiệm không? |
-| **Xử lý bất đồng bộ** | Tuổi message chờ lâu nhất vượt thời hạn giao hàng cho tác vụ quan trọng | Backlog có gây mất/trễ kết quả nghiệp vụ không? |
-| **Phạm vi địa lý** | Một region không phục vụ được traffic đã được định tuyến | Có failover thực sự và an toàn không? |
-| **Tính đúng đắn dữ liệu** | Bất kỳ dấu hiệu lặp thanh toán hoặc ghi nhận đơn không nhất quán đáng tin cậy | Có bao nhiêu bản ghi liên quan, trạng thái giao dịch thực tế? |
+| **Journey completion rate** | Valid checkout succeeds below 90% over 5 minutes with sufficient traffic | Valid denominator, excluding legitimate declines, user segments, and trend |
+| **Error rate** | HTTP 5xx from critical API above 10% of valid requests over 5 minutes | Do errors truly block user outcomes, or do retries mask them? |
+| **Latency** | p95 latency exceeds 3x baseline over 10 minutes | Does it break deadlines, client timeouts, or user experience? |
+| **Async processing** | Oldest waiting message age exceeds delivery SLA for critical task | Does backlog cause lost or delayed business outcomes? |
+| **Geographic scope** | A region cannot serve routed traffic | Is failover actually working and safe? |
+| **Data correctness** | Any credible sign of duplicate payments or inconsistent order persistence | How many records are involved and what is actual transaction state? |
 
-Các giá trị 90%, 5 phút, 10% và 3 lần **chỉ là ví dụ**; ngưỡng thực tế phải dựa trên SLO, mức traffic, tính thời vụ, ngân sách lỗi và mức thiệt hại nếu chậm kích hoạt. Có thể dùng nhiều cửa sổ để cân bằng nhiễu với tốc độ phản ứng. Tuy nhiên **không dùng một cửa sổ cứng để cản trở người trực tuyên bố khi ảnh hưởng đã rõ**.
+Values like 90%, 5 minutes, 10%, and 3x are **examples only**; real thresholds must reflect SLOs, traffic levels, seasonality, error budgets, and the cost of delayed activation. Multiple windows can balance noise against response speed. However, **never let a rigid window stop an on-call responder from declaring when impact is already obvious**.
 
-### 4.3. Kết hợp điều kiện định tính và định lượng
+### 4.3. Combining Qualitative and Quantitative Conditions
 
-Có những sự cố không tạo tỷ lệ lỗi lớn: giao dịch tài chính sai trên một tập khách hàng nhỏ, webhook đối tác mất dữ liệu, hoặc một chức năng chỉ chạy cuối tháng. Bên cạnh alert thresholds, chính sách cần ghi:
+Some incidents never generate a high error percentage: miscalculated financial transactions for a small customer subset, dropped partner webhooks, or a month-end batch failure. Alongside alert thresholds, policy should include:
 
-- Bằng chứng từ khách hàng/đối tác cho thấy **kết quả nghiệp vụ sai**.
-- Tác động tới **dữ liệu, bảo mật, an toàn** dù số request lỗi thấp.
-- Nguy cơ một phụ thuộc quan trọng **làm lỗi dây chuyền**.
-- Sự cố **chưa có metric đầy đủ** nhưng tác động đã được hai nguồn độc lập xác nhận hoặc có cơ sở đáng tin cậy.
-- Trường hợp **không rõ người chịu trách nhiệm** khiến việc ứng phó phải huy động nhiều đội.
+- Evidence from customers/partners showing **wrong business outcomes**.
+- Impact on **data, security, or safety** despite low failing request counts.
+- Risk of a critical dependency **causing cascading failures**.
+- Incidents **lacking complete metrics** whose impact is confirmed by two independent sources or credible evidence.
+- Cases with **unclear ownership** requiring multi-team mobilization.
 
-Nếu dữ liệu còn thiếu, có thể mở một **incident tạm thời (provisional incident)** kèm ghi rõ “đang xác minh phạm vi và severity”. Người tuyên bố không cần chứng minh giả thuyết nguyên nhân; họ cần nêu **dấu hiệu nào khiến chậm phản ứng trở nên rủi ro**.
+If data is incomplete, open a **provisional incident** clearly marked "verifying scope and severity". The declarer does not need to prove a causal hypothesis; they need to state **which signs make waiting risky**.
 
-### 4.4. Trường hợp chưa cần tuyên bố
+### 4.4. Cases Not Requiring Immediate Declaration
 
-Một số tình huống có thể tiếp tục xử lý như cảnh báo hoặc ticket nếu **ảnh hưởng người dùng không đáng kể, không có rủi ro dữ liệu/an toàn, đã có owner xử lý và không cần điều phối khẩn**:
+Certain situations may continue as alerts or tickets if **user impact is negligible, there is no data/safety risk, an owner is already handling it, and emergency coordination is unnecessary**:
 
-- CPU cao ngắn hạn nhưng SLI hành trình và độ trễ vẫn bình thường, không có xu hướng cạn tài nguyên;
-- một lần synthetic test thất bại do chính công cụ kiểm thử, đã đối chiếu bằng tín hiệu độc lập;
-- lỗi ở môi trường thử nghiệm không ảnh hưởng production, khả năng phục hồi hoặc nghĩa vụ bảo vệ dữ liệu;
-- backlog nền tăng theo lịch xử lý bình thường nhưng vẫn nằm trong thời hạn cam kết.
+- Brief CPU spikes while journey SLIs and latency remain normal with no exhaustion trend;
+- a single synthetic test failure caused by the test runner itself, cross-checked via independent signals;
+- non-production environment errors that do not impact production, recovery capability, or data protection duties;
+- expected background backlog spikes during scheduled processing that stay within committed deadlines.
 
-**Không tuyên bố** vẫn là một quyết định có thể phải ghi nhận: ai đánh giá, thời điểm, dữ liệu quan sát, lý do và ngưỡng xem xét lại. Nếu có tín hiệu mới hoặc vượt ngưỡng, quyết định phải được đánh giá lại. Chính sách không nên tạo áp lực “ít incident là thành tích tốt” vì dễ dẫn tới trì hoãn khai báo.
+**Not declaring** is still a decision worth recording: who evaluated, timestamp, observed data, rationale, and re-evaluation threshold. If new signals appear or thresholds are crossed, re-evaluate immediately. Policy must never incentivize "fewer declared incidents" as a performance goal, as that encourages under-reporting.
 
-## 5. Ma trận severity dựa trên tác động
+## 5. Impact-Based Severity Matrix
 
-Tổ chức có thể chọn tên khác như P0/P1 hoặc Major/Minor, nhưng phải làm rõ **ý nghĩa của nhãn và hành động đi kèm**. Ma trận ba mức dưới đây là ví dụ dành cho đào tạo.
+Organizations may choose other names such as P0/P1 or Major/Minor, but must clarify **label meanings and required actions**. The three-tier matrix below is an example for training.
 
-| Tiêu chí | **SEV-1 — Rất nghiêm trọng** | **SEV-2 — Nghiêm trọng** | **SEV-3 — Giới hạn** |
+| Criterion | **SEV-1 — Critical** | **SEV-2 — Major** | **SEV-3 — Limited** |
 | --- | --- | --- | --- |
-| Tác động người dùng | Hành trình cốt lõi ngừng hoặc suy giảm diện rộng, có nguy cơ tăng nhanh | Một phần đáng kể người dùng hoặc tính năng quan trọng suy giảm | Ảnh hưởng nhỏ, cục bộ, có phương án thay thế được xác minh |
-| Dữ liệu, an toàn, bảo mật | Mất/sai dữ liệu đáng kể hoặc nguy cơ cao cần kích hoạt khẩn | Rủi ro có thể kiểm soát nhưng cần điều phối và kiểm tra nhanh | Không có bằng chứng rủi ro nghiêm trọng; vẫn phải theo dõi |
-| Khả năng giảm ảnh hưởng | Không có fallback tin cậy hoặc fallback không đủ | Có biện pháp tạm thời, vẫn còn ảnh hưởng | Có hướng khắc phục do một nhóm thực hiện |
-| Điều phối | Kích hoạt major incident, chỉ định IC và các vai trò cần thiết | Chỉ định điều phối theo mức ảnh hưởng; mở rộng đội khi cần | Owner trực quản lý, có thể nâng cấp nếu lan rộng |
-| Truyền thông | Nội bộ khẩn; đánh giá nghĩa vụ cập nhật khách hàng/đối tác ngay | Cập nhật cho bên bị ảnh hưởng theo quy tắc tổ chức | Ghi nhận nội bộ hoặc thông báo có mục tiêu |
-| Theo dõi | Liên tục trong giai đoạn cấp bách; lịch cập nhật rõ | Theo nhịp phù hợp tác động | Theo lịch theo dõi/ticket đã cam kết |
+| User impact | Core journey stopped or widely degraded, high risk of rapid escalation | Significant portion of users or key functionality degraded | Small, localized impact with a verified workaround |
+| Data, safety, security | Significant data loss/corruption or high risk requiring emergency activation | Controllable risk requiring rapid coordination and verification | No evidence of severe risk; continued monitoring required |
+| Mitigability | No reliable fallback or fallback insufficient | Interim workaround exists, impact persists | Remediation path handled by a single team |
+| Coordination | Activate major incident, assign IC and required roles | Assign coordination proportional to impact; expand teams if needed | On-call owner manages, can escalate if it spreads |
+| Communication | Urgent internal; assess customer/partner notification duties immediately | Update affected parties per organizational rules | Internal log or targeted notice |
+| Tracking | Continuous during acute phase; explicit update cadence | Cadence matching impact | Committed ticket/tracking schedule |
 
-**Severity không phải phép tính thuần túy từ một metric.** Cần xét đồng thời:
+**Severity is not a pure formula from one metric.** Consider simultaneously:
 
-1. **Mức độ ảnh hưởng:** Bao nhiêu người, giao dịch, dịch vụ, region hoặc nhóm khách hàng quan trọng bị ảnh hưởng?
-2. **Loại ảnh hưởng:** Chậm, không sử dụng được, dữ liệu sai, mất an toàn, gián đoạn quy trình bắt buộc?
-3. **Thời gian và xu hướng:** Đã kéo dài bao lâu, đang cải thiện hay lan rộng, có gần hạn nghiệp vụ?
-4. **Khả năng giảm thiểu:** Có fallback được kiểm thử và an toàn hay không?
-5. **Mức độ chắc chắn:** Có dữ liệu đo đúng không, còn vùng mù nào đáng kể?
+1. **Magnitude of impact:** How many users, transactions, services, regions, or VIP customers are affected?
+2. **Type of impact:** Slowness, unavailability, wrong data, safety breach, disrupted mandatory workflow?
+3. **Duration and trend:** How long has it lasted, is it improving or spreading, is a business deadline near?
+4. **Mitigation availability:** Is there a tested, safe fallback?
+5. **Certainty level:** Are metrics accurate, or are there major blind spots?
 
-Ví dụ, **5% giao dịch lỗi** có thể là SEV-1 nếu là nhóm giao dịch pháp lý không thể bù đắp trong thời hạn vài phút; **30% lỗi** có thể cần phân tích xem đó là request không hợp lệ do bot hoặc giao dịch giả. Không giảm severity chỉ vì “chưa tìm ra nguyên nhân”.
+For example, **5% failing transactions** can be SEV-1 if they are legal filings that cannot be recovered after a few-minute deadline; **30% errors** may need analysis to check whether they are invalid bot requests or synthetic probes. Never downgrade severity merely because "we haven't found the cause yet".
 
-### 5.1. Quy tắc phân loại khi chưa chắc chắn
+### 5.1. Classification Rules Under Uncertainty
 
-**Chọn mức tạm thời hợp lý để có thể huy động đúng người**, ghi nhãn mức độ tin cậy và thời điểm phải đánh giá lại. Khi dữ liệu nghiêm trọng có khả năng đáng tin và hậu quả chậm xử lý cao, **ưu tiên kích hoạt** rồi điều chỉnh sau. Nếu một chức năng lớn có rủi ro nhưng chưa ảnh hưởng thực tế, có thể dùng chế độ **điều phối phòng ngừa** thay vì khẳng định sự cố đã gây gián đoạn; cách gọi cụ thể tùy chính sách tổ chức.
+**Pick a reasonable provisional tier to mobilize the right people**, labeling confidence level and a mandatory re-evaluation time. When severe signals appear credible and delay carries high cost, **bias toward activating** and adjust later. If a major function faces high risk without actual impact yet, a **precautionary coordination** mode can be used rather than asserting active disruption, depending on policy.
 
-**Nâng mức** khi phạm vi ảnh hưởng lan rộng, thời gian vượt dự kiến, fallback thất bại hoặc xuất hiện rủi ro dữ liệu. **Hạ mức** khi có bằng chứng tác động giảm bền vững và rủi ro đã kiểm soát, sau khi IC ghi lý do và thông báo các nhóm liên quan. Nâng/hạ mức không xóa lịch sử severity trước đó.
+**Escalate** when blast radius widens, duration exceeds expectations, fallback fails, or data risk emerges. **Downgrade** when sustained evidence shows impact has dropped and risks are controlled, after the IC records rationale and notifies involved teams. Upgrades/downgrades must not erase prior severity history.
 
-### 5.2. Tuyên bố, phân cấp và đóng sự cố là ba quyết định khác nhau
+### 5.2. Declaration, Triage, and Closure Are Three Distinct Decisions
 
-- **Tuyên bố:** Kích hoạt cơ chế ứng phó vì có ảnh hưởng/rủi ro đáng kể.
-- **Phân cấp severity:** Xác định cường độ điều phối và truyền thông theo tác động hiện tại; có thể thay đổi.
-- **Đóng incident:** Xác nhận điều kiện phục hồi và nghĩa vụ cập nhật đã hoàn thành, các việc tồn đọng đã có owner.
+- **Declaration:** Activating the response process due to meaningful impact or risk.
+- **Severity triage:** Setting coordination and communication intensity based on current impact; may change over time.
+- **Incident closure:** Confirming recovery conditions and notification duties are met, and remaining items have owners.
 
-Một incident có thể tuyên bố ngay với mức SEV-2, sau đó nâng SEV-1 trong vài phút; sau rollback giảm SEV-2 để theo dõi, rồi đóng khi kiểm tra giao dịch và dữ liệu hoàn tất. Không cần hạ mức về SEV-3 như thủ tục bắt buộc trước khi đóng nếu tổ chức không quy định.
+An incident may be declared at SEV-2, upgraded to SEV-1 within minutes, reduced to SEV-2 after rollback for monitoring, and then closed once transaction and data checks finish. Do not force stepping down to SEV-3 as mandatory bureaucracy before closure unless organizational policy requires it.
 
-## 6. Quy trình ra quyết định tuyên bố
+## 6. Declaration Decision Workflow
 
-Một cây quyết định ngắn giúp người trực tránh chờ chỉ thị trong tình huống áp lực.
+A concise decision tree keeps responders from waiting for permission under pressure.
 
 ~~~mermaid
 flowchart TD
-    A["Nhận tín hiệu hoặc phản ánh"] --> B{"Có bằng chứng rủi ro lớn về dữ liệu, bảo mật, an toàn hoặc gián đoạn diện rộng?"}
-    B -->|"Có / đáng tin cậy"| C["Tuyên bố incident ngay; gọi tuyến chuyên trách khi phù hợp"]
-    B -->|"Chưa rõ"| D["Xác minh nhanh tác động người dùng và xu hướng"]
-    D --> E{"Đã vượt tiêu chí ảnh hưởng hoặc cần phối hợp khẩn?"}
-    E -->|"Có"| C
-    E -->|"Chưa"| F{"Thiếu dữ liệu nhưng trì hoãn có nguy cơ hậu quả lớn?"}
-    F -->|"Có"| G["Tuyên bố tạm thời và đặt mốc đánh giá lại"]
-    F -->|"Không"| H["Theo dõi / xử lý alert hoặc ticket với owner và ngưỡng xem xét lại"]
-    C --> I["Ghi incident ID, severity ban đầu, owner/IC, ảnh hưởng và kênh cập nhật"]
+    A["Receive signal or report"] --> B{"Credible evidence of major data, security, safety risk or widespread outage?"}
+    B -->|"Yes / credible"| C["Declare incident immediately; page specialized paths as appropriate"]
+    B -->|"Unclear"| D["Quickly verify user impact and trend"]
+    D --> E{"Impact criteria met or urgent coordination needed?"}
+    E -->|"Yes"| C
+    E -->|"Not yet"| F{"Missing data, yet delay risks major consequences?"}
+    F -->|"Yes"| G["Declare provisionally and set re-evaluation checkpoint"]
+    F -->|"No"| H["Monitor / handle as alert or ticket with owner and review threshold"]
+    C --> I["Record incident ID, initial severity, owner/IC, impact, and update channel"]
     G --> I
-    I --> J["Điều phối, điều tra, giảm thiểu, truyền thông"]
-    J --> K["Đánh giá lại severity và xác nhận khôi phục"]
-    H --> L["Nếu xuất hiện tác động mới, quay lại đánh giá"]
+    I --> J["Coordinate, investigate, mitigate, communicate"]
+    J --> K["Re-evaluate severity and verify recovery"]
+    H --> L["If new impact appears, return to assessment"]
     L --> D
 ~~~
 
-### 6.1. Checklist quyết định trong những phút đầu
+### 6.1. First-Minutes Decision Checklist
 
-1. **Tôi biết chắc điều gì?** Tín hiệu, nguồn, thời điểm, môi trường, dịch vụ hoặc hành trình.
-2. **Ai bị ảnh hưởng?** Người dùng, khách hàng, đối tác, chức năng, region, dữ liệu hoặc việc vận hành production.
-3. **Nguy cơ lớn không thể trì hoãn?** Mất/sai dữ liệu, quyền truy cập sai, tiền, an toàn hoặc khả năng lỗi dây chuyền.
-4. **Chính sách nói gì?** Có ngưỡng định lượng/định tính áp dụng không; cửa sổ đánh giá có được bỏ qua trong trường hợp khẩn?
-5. **Tôi có đủ quyền tuyên bố không?** Nếu không, ai là người dự phòng và cơ chế tạm kích hoạt?
-6. **Ai điều phối và ai điều tra?** Chỉ định owner chính, IC theo mức; liên hệ downstream/upstream.
-7. **Tôi cần ghi gì trước khi đi sâu?** Thời điểm, ảnh hưởng, severity ban đầu, mức độ chắc chắn và lần cập nhật kế tiếp.
+1. **What do I know for sure?** Signal, source, timestamp, environment, service, or journey.
+2. **Who is affected?** Users, customers, partners, functions, regions, data, or production operations.
+3. **Is there a major un-delayable risk?** Data loss/corruption, wrong access permissions, money, safety, or cascading failure.
+4. **What does policy say?** Do quantitative/qualitative triggers apply; are observation windows waived for emergencies?
+5. **Am I authorized to declare?** If not, who is the backup and provisional activation mechanism?
+6. **Who coordinates and who investigates?** Designate primary owner, IC per tier; contact downstreams/upstreams.
+7. **What must I record before diving deeper?** Start time, impact, initial severity, certainty level, and next update time.
 
-Để tránh kéo dài thời gian chờ, chính sách nên có **giới hạn thời gian xác minh ban đầu** phù hợp với hệ thống và quyền “kích hoạt trước, cập nhật thông tin sau”. Một mốc **vài phút** có thể dùng trong diễn tập; con số cụ thể là quyết định của tổ chức, không phải tiêu chuẩn chung.
+To prevent prolonged waiting, policy should include a **time limit for initial verification** suited to the system and a "declare first, update details later" right. A window of **a few minutes** works well in drills; the exact number is an organizational choice, not a universal standard.
 
-### 6.2. Khi ai đó tuyên bố nhầm
+### 6.2. When Someone Declares by Mistake
 
-Một incident được mở sớm rồi hạ mức/đóng vì phát hiện cảnh báo giả là **cơ hội cải thiện tín hiệu và quy trình**. Chính sách không nên trừng phạt người trực vì tuyên bố thiện chí theo thông tin có sẵn. Ghi lại lý do, cách phát hiện false positive và cải tiến alert rule. Ngược lại, nếu liên tục mở incident vì thiếu định nghĩa, cần sửa ngưỡng, điều kiện xác minh và đào tạo thay vì chỉ yêu cầu người trực “cẩn thận hơn”.
+An incident opened early and then downgraded/closed as a false alarm is an **opportunity to improve signals and workflows**. Policy must never punish responders for declaring in good faith with available information. Record the rationale, how the false positive was detected, and refine alert rules. Conversely, if incidents are repeatedly declared due to vague definitions, fix thresholds, verification conditions, and training rather than telling responders to "be more careful".
 
-## 7. Quyền hạn và trách nhiệm khi kích hoạt ứng phó
+## 7. Authority and Responsibilities Upon Activation
 
-Chính sách phải ghi rõ **quyền tuyên bố**, **quyền điều phối**, **quyền thao tác kỹ thuật** và **quyền phê duyệt truyền thông**. Đây là các quyền khác nhau.
+Policy must explicitly distinguish **declaration authority**, **coordination authority**, **technical execution authority**, and **communication approval authority**. These are separate powers.
 
-| Vai trò | Trách nhiệm khi sự cố diễn ra | Quyền cần làm rõ trong chính sách |
+| Role | Responsibilities during an incident | Authority to clarify in policy |
 | --- | --- | --- |
-| **Người phát hiện / on-call đầu tiên** | Xác minh tín hiệu, bảo toàn dữ kiện đầu tiên, kích hoạt quy trình, gọi đúng owner | Có thể tuyên bố incident theo tiêu chí nào và kích hoạt tạm thời ra sao |
-| **Incident Commander (IC)** | Giữ nhận thức tình huống chung, phân công, chọn mục tiêu khôi phục, theo dõi thời gian và quyết định leo thang phối hợp | Chỉ định vai trò, thay đổi severity, quyết định nhịp cập nhật theo chính sách |
-| **Technical Lead / Operations Lead** | Điều tra và lựa chọn biện pháp kỹ thuật, điều phối thay đổi và kiểm tra sau thay đổi | Những thao tác được ủy quyền trước; thao tác nào phải xin phê duyệt |
-| **Communications Lead** | Soạn và phân phối thông tin đã xác minh cho nội bộ/khách hàng theo quyền | Kênh, lịch, ai duyệt thông báo bên ngoài |
-| **Scribe / Timeline Keeper** | Ghi mốc thời gian, giả thuyết, bằng chứng, thay đổi và quyết định | Truy cập ticket/timeline; dữ liệu nào cần bảo vệ |
-| **Service Owner / Team On-call** | Chịu trách nhiệm năng lực vận hành của dịch vụ, xử lý trong phạm vi sở hữu | Quyền rollback/failover, route trực và tuyến dự phòng |
-| **Product / Business Owner** | Xác nhận tác động và thời hạn nghiệp vụ, hỗ trợ quyết định đánh đổi dịch vụ | Thẩm quyền chấp nhận rủi ro nghiệp vụ, ưu tiên người dùng |
-| **Security / Privacy / Legal (khi cần)** | Xử lý rủi ro an ninh, dữ liệu và nghĩa vụ thông báo theo chính sách chuyên ngành | Điều kiện được gọi, quyết định hạn chế truy cập và kênh riêng |
+| **Detector / first on-call** | Verify signal, preserve initial facts, activate workflow, page right owners | Under which criteria they can declare and provisionally activate |
+| **Incident Commander (IC)** | Maintain shared situational awareness, assign roles, set recovery goals, track time, decide coordination escalations | Assign roles, adjust severity, set update cadence per policy |
+| **Technical Lead / Operations Lead** | Investigate and select technical measures, coordinate changes and post-change checks | Which actions are pre-authorized; which require approval |
+| **Communications Lead** | Draft and distribute verified updates internally/externally per authority | Channels, cadence, who approves external notices |
+| **Scribe / Timeline Keeper** | Record timestamps, hypotheses, evidence, changes, and decisions | Access to ticket/timeline; which data needs protection |
+| **Service Owner / Team On-call** | Accountable for service operability, execute within ownership scope | Rollback/failover rights, on-call routes, and backup paths |
+| **Product / Business Owner** | Confirm impact and business deadlines, support service trade-off decisions | Authority to accept business risk, user prioritization |
+| **Security / Privacy / Legal (as needed)** | Handle security/data risk and notification duties per specialized policy | Activation conditions, access restrictions, and private channels |
 
-Đối với sự cố nhỏ do một đội xử lý, một người có thể đảm nhận nhiều vai trò. Khi sự cố ảnh hưởng nhiều đội hoặc cần truyền thông liên tục, **tách vai trò IC khỏi người trực tiếp thao tác** để người kỹ thuật không bị gián đoạn trong lúc điều tra. Chính sách cần chỉ định **người thay thế IC** khi IC hết ca hoặc mất liên lạc.
+For small single-team incidents, one person may hold multiple roles. When an incident crosses teams or demands continuous communication, **separate the IC role from hands-on operators** so engineers are not interrupted during investigation. Policy must designate an **IC backup** if the IC ends shift or becomes unreachable.
 
-### 7.1. Ví dụ phân định quyền quyết định
+### 7.1. Example Authority Allocation
 
-| Quyết định | Người có thể khởi xướng | Người chịu trách nhiệm cuối cùng theo ví dụ | Ghi chú |
+| Decision | Who may initiate | Example final accountable party | Notes |
 | --- | --- | --- | --- |
-| Tuyên bố incident theo trigger đã công bố | Người trực đầu tiên, owner | IC hoặc người chịu trách nhiệm trực được ủy quyền | Không buộc chờ quản lý nếu tiêu chí khẩn đã rõ |
-| Chọn / thay severity | Người trực, technical lead đề xuất | IC hoặc người được giao quyền | Ghi dữ kiện, thời điểm và lý do |
-| Rollback bản phát hành theo runbook an toàn | Technical lead / owner | Người phê duyệt thay đổi được định nghĩa | IC điều phối tác động, không mặc nhiên là người có quyền kỹ thuật |
-| Cô lập hoặc đổi tuyến traffic làm thay đổi rủi ro dữ liệu | Technical lead đề xuất | Người có quyền vận hành/phê duyệt theo chính sách | Kiểm tra failover, tính nhất quán và phương án hoàn tác |
-| Đưa thông báo ra ngoài | Communications lead soạn | Vai trò duyệt theo chính sách truyền thông | Tránh lộ dữ liệu nhạy cảm và suy đoán nguyên nhân |
-| Xác nhận khôi phục và đóng incident | Technical lead cung cấp bằng chứng | IC/chủ thể chịu trách nhiệm quy trình | Cần kiểm tra hành trình, dữ liệu và các việc tồn đọng |
+| Declare incident per published triggers | First on-call, owner | IC or delegated duty authority | No waiting for management when emergency criteria are clear |
+| Select / change severity | On-call, Technical Lead proposes | IC or delegated authority | Record facts, timestamp, and rationale |
+| Safe release rollback per runbook | Technical Lead / owner | Defined change approver | IC coordinates impact, not automatically holding technical rights |
+| Isolate or reroute traffic altering data risk | Technical Lead proposes | Authorized operations/change approver | Check failover, consistency, and rollback plan |
+| Send external communication | Communications Lead drafts | Approver per comms policy | Avoid leaking sensitive data or speculating cause |
+| Verify recovery and close incident | Technical Lead provides evidence | IC / policy-accountable owner | Check journeys, data, and remaining work |
 
-Bảng là **minh họa phân quyền**, phải được tổ chức phê duyệt. Không nên dùng nhãn “IC” để mặc định cho phép một người vượt qua quyền hạ tầng, bỏ kiểm soát thanh toán hoặc quyết định thay đổi chính sách an toàn dữ liệu.
+This table **illustrates delegation** and must be approved by the organization. Never treat the "IC" label as blanket permission to bypass infrastructure controls, skip payment safeguards, or override data-safety policies.
 
-### 7.2. Tuyến trực và leo thang
+### 7.2. On-Call Routes and Escalation
 
-Một policy hoạt động được phải dẫn tới lịch on-call **đang có hiệu lực**, kênh xác nhận và phương án khi người nhận không phản hồi. Ví dụ cấu hình cho một dịch vụ cần hỗ trợ khẩn 24/7:
+An actionable policy must resolve to an **active on-call schedule**, an acknowledgement channel, and non-response handling. Example configuration for a service requiring 24/7 emergency support:
 
-1. Người trực chính được gọi khi alert hoặc người trực đầu tiên tuyên bố incident.
-2. Nếu sau **5 phút** chưa xác nhận, hệ thống gọi tuyến dự phòng.
-3. Nếu sau thêm **5 phút** vẫn không có người nhận, leo thang người quản lý trực/đội điều phối.
-4. Khi được tiếp nhận, người đầu tiên **chuyển giao rõ ràng** thông tin và trách nhiệm, không âm thầm thoát vai.
+1. Primary on-call is paged when an alert fires or the first responder declares an incident.
+2. If unacknowledged after **5 minutes**, the system pages the backup route.
+3. If still unacknowledged after another **5 minutes**, escalate to the duty manager / coordination team.
+4. Once picked up, the initial responder performs an **explicit handoff** of context and responsibility rather than silently dropping off.
 
-Các mốc **5 + 5 phút chỉ là ví dụ**. Với dịch vụ không trực 24/7, cần ghi **khung hỗ trợ, điều kiện kích hoạt ngoài giờ, tuyến xử lý khẩn và trách nhiệm liên hệ**. Một group chat không được giám sát hay một địa chỉ email chung không đương nhiên là kênh paging đáng tin cậy.
+The **5 + 5 minute timings are examples only**. For non-24/7 services, document **support hours, after-hours activation conditions, emergency handling paths, and contact responsibilities**. An unmonitored group chat or shared email alias is not automatically a reliable paging channel.
 
-## 8. Từ tuyên bố đến vận hành Incident Command
+## 8. From Declaration to Operating Incident Command
 
-Mục tiêu ngay sau khi tuyên bố là tạo **một điểm phối hợp chính thức** cho điều tra, giảm thiểu, thông tin và quyết định tiếp theo.
+The immediate goal after declaration is creating **one official coordination point** for investigation, mitigation, communication, and subsequent decisions.
 
-### 8.1. Trình tự tối thiểu
+### 8.1. Minimum Sequence
 
 ~~~mermaid
 sequenceDiagram
@@ -282,151 +282,151 @@ sequenceDiagram
     participant I as Incident Commander
     participant T as Technical Lead
     participant C as Communications
-    O->>I: Tuyên bố / chuyển giao incident ID và tác động ban đầu
-    I->>T: Giao điều tra và đề xuất giảm thiểu
-    I->>C: Giao thông báo tình trạng ban đầu
-    T-->>I: Giả thuyết, bằng chứng, rủi ro thao tác
-    I->>I: Đánh giá severity và ưu tiên khôi phục
-    C-->>I: Trạng thái đã xác minh và lịch cập nhật
-    T-->>I: Kết quả giảm thiểu và kiểm tra hành trình
-    I->>C: Cập nhật tình trạng và các phần còn tồn đọng
-    I->>O: Xác nhận điều kiện khôi phục, bàn giao theo dõi
+    O->>I: Declare / hand off incident ID and initial impact
+    I->>T: Assign investigation and mitigation proposals
+    I->>C: Assign initial status update
+    T-->>I: Hypotheses, evidence, operational risks
+    I->>I: Assess severity and recovery priorities
+    C-->>I: Verified status and update cadence
+    T-->>I: Mitigation outcome and journey verification
+    I->>C: Update status and remaining backlog items
+    I->>O: Confirm recovery criteria, hand off monitoring
 ~~~
 
-Sơ đồ mô tả **vai trò và điểm phối hợp**, không quy định mọi incident đều có bốn người riêng. Đối với sự cố cần nhiều đội, IC nên đặt một mục tiêu hành động rõ như “khôi phục tạo đơn trả trước an toàn” và giao **một owner cho mỗi đầu việc**, thay vì cùng lúc có nhiều người độc lập thay cấu hình liên quan.
+The diagram depicts **roles and coordination points**, not a requirement for four distinct individuals in every incident. For multi-team incidents, the IC should set a crisp operational goal like "safely restore prepaid order creation" and assign **one owner per work item**, avoiding multiple people independently changing related configs at once.
 
-### 8.2. Các giai đoạn và điểm ra quyết định
+### 8.2. Phases and Decision Points
 
-| Giai đoạn | Quyết định và bằng chứng đầu vào | Đầu ra |
+| Phase | Decisions and input evidence | Output |
 | --- | --- | --- |
-| **Detect / Triage** | Tín hiệu, tác động, độ tin cậy, khả năng lan rộng | Đề xuất tuyên bố hoặc tiếp tục theo dõi |
-| **Declare** | Điều kiện kích hoạt và quyền của người tuyên bố | Incident ID, severity ban đầu, thời gian, kênh điều phối |
-| **Mobilize** | Dịch vụ, phụ thuộc, vai trò và giới hạn quyền truy cập | IC, technical owner, truyền thông, tuyến hỗ trợ |
-| **Investigate** | Telemetry, thay đổi gần đây, dấu hiệu từ khách hàng | Các giả thuyết có kiểm chứng và mức tin cậy |
-| **Mitigate** | Mức ảnh hưởng, biện pháp trong runbook, rủi ro dữ liệu | Giảm tác động có kiểm soát và ghi lại quyết định |
-| **Recover / Verify** | SLI người dùng, giao dịch mẫu, backlog, dữ liệu | Bằng chứng trạng thái ổn định và vấn đề còn tồn |
-| **Resolve / Close** | Tiêu chí đóng, người tiếp nhận việc tồn, thông tin cuối | Thời điểm đóng và phạm vi hậu xử lý |
-| **Learn** | Timeline, tín hiệu thiếu, điểm nghẽn quy trình | Postmortem không đổ lỗi, action item có owner/hạn |
+| **Detect / Triage** | Signals, impact, reliability, spread potential | Recommendation to declare or keep monitoring |
+| **Declare** | Trigger criteria and declarer authority | Incident ID, initial severity, timestamp, coordination channel |
+| **Mobilize** | Services, dependencies, roles, and access bounds | IC, technical owner, comms, supporting routes |
+| **Investigate** | Telemetry, recent changes, customer symptoms | Testable hypotheses and confidence levels |
+| **Mitigate** | Impact level, runbook actions, data risk | Controlled impact reduction with recorded decisions |
+| **Recover / Verify** | User SLIs, synthetic checks, backlogs, data | Evidence of stable state and remaining issues |
+| **Resolve / Close** | Closure criteria, owners for remaining work, final notice | Closure timestamp and post-incident scope |
+| **Learn** | Timeline, missing signals, workflow bottlenecks | Blameless postmortem, owned/dated action items |
 
-**Không cần chờ hoàn tất điều tra nguyên nhân gốc trước khi giảm thiểu** nếu có phương án an toàn đã được phép. Nhưng các thao tác có nguy cơ tạo giao dịch trùng, xóa dữ liệu hoặc mở rộng quyền truy cập phải theo quy trình đánh giá và phê duyệt đã định.
+**Never wait for full root-cause investigation before mitigating** if an approved safe measure exists. However, actions risking duplicate transactions, data deletion, or expanded access must follow defined review and approval workflows.
 
-### 8.3. Mốc thời gian nên ghi riêng
+### 8.3. Timestamps to Record Separately
 
-Trong timeline cần phân biệt:
+In the timeline, distinguish:
 
-- **First impact:** Thời điểm sớm nhất có bằng chứng người dùng bắt đầu bị ảnh hưởng.
-- **Detected at:** Thời điểm đội/hệ thống phát hiện vấn đề.
-- **Declared at:** Thời điểm kích hoạt incident; có thể muộn hơn lúc ảnh hưởng bắt đầu.
-- **Mitigation started / effective:** Thời điểm bắt đầu và khi tác động giảm có bằng chứng.
-- **Recovered at:** Thời điểm các tiêu chí khôi phục được đáp ứng.
-- **Resolved / Closed at:** Thời điểm hoàn tất quyết định đóng theo chính sách.
+- **First impact:** Earliest timestamp with evidence that users began experiencing impact.
+- **Detected at:** When the team or system detected the issue.
+- **Declared at:** When the incident workflow was formally activated; may be later than first impact.
+- **Mitigation started / effective:** When mitigation began and when impact visibly dropped with evidence.
+- **Recovered at:** When recovery criteria were met.
+- **Resolved / Closed at:** When formal closure occurred per policy.
 
-Các mốc không nên điền ngược từ trí nhớ hoặc giả định tất cả bằng nhau. Với sự cố phát hiện muộn, đánh dấu **ước lượng** và nguồn chứng cứ. Tách mốc thời gian cho phép xem vì sao alert chậm, thủ tục tuyên bố mất thời gian hay phương án giảm thiểu kém hiệu quả.
+Never backfill timestamps from memory or assume they are all identical. For late-detected incidents, mark **estimated** along with the evidence source. Separating timestamps reveals why alerts were slow, why declaration took time, or why mitigations underperformed.
 
-## 9. Biên bản tuyên bố incident cần ghi gì?
+## 9. What Must an Incident Declaration Record Capture?
 
-Để người đến sau tiếp nhận nhanh, ngay khi tuyên bố nên tạo bản ghi tối thiểu:
+So latecomers catch up quickly, create a minimum record upon declaration:
 
-| Trường | Yêu cầu |
+| Field | Requirement |
 | --- | --- |
-| **incident_id** | Mã duy nhất, liên kết tới kênh/ticket chính thức |
-| **declared_at** | Thời điểm có múi giờ, người tuyên bố |
-| **trigger / evidence** | Tín hiệu hoặc phản ánh đủ căn cứ kích hoạt |
-| **affected_services / journeys** | Dịch vụ, hành trình, nhóm người dùng, vùng đã biết; đánh dấu phần đang xác minh |
-| **severity / confidence** | Mức tạm thời, căn cứ và độ tin cậy của đánh giá |
-| **IC / technical_owner** | Người điều phối và người chủ trì điều tra đã xác nhận |
-| **channels** | Kênh điều phối nội bộ, link dashboard, runbook và trạng thái công khai nếu có |
-| **current_impact** | Mức tác động quan sát được, phân biệt giả thuyết và sự thật |
-| **next_update_at** | Thời điểm cập nhật tiếp theo theo nhịp đã cam kết |
-| **actions / decisions** | Công việc đang làm, người nhận, thời điểm và rủi ro cần xem xét |
+| **incident_id** | Unique ID linked to official channel/ticket |
+| **declared_at** | Timestamp with timezone, declarer |
+| **trigger / evidence** | Signal or report sufficient to justify activation |
+| **affected_services / journeys** | Known services, journeys, user segments, regions; mark areas still under verification |
+| **severity / confidence** | Provisional tier, basis, and assessment confidence |
+| **IC / technical_owner** | Confirmed coordinator and investigation lead |
+| **channels** | Internal coordination channel, dashboard/runbook links, and public status if any |
+| **current_impact** | Observed impact, separating hypotheses from facts |
+| **next_update_at** | Next update timestamp per committed cadence |
+| **actions / decisions** | Active work, assignees, timestamps, and risks to monitor |
 
-### Mẫu tuyên bố ban đầu
+### Sample Initial Declaration
 
-> **INC-2026-042 — SEV-2 (tạm thời)**, tuyên bố lúc 09:08 ICT. Từ khoảng 09:03, tỷ lệ hoàn tất đơn trả trước giảm tại vùng A; đang xác minh mức ảnh hưởng theo nhà cung cấp thanh toán. Checkout và Payment Adapter đã được paging, IC đã được chỉ định. Chưa kết luận nguyên nhân. Ưu tiên hiện tại: xác định giao dịch có trạng thái chưa rõ và giảm ảnh hưởng mà không thu tiền trùng. Cập nhật kế tiếp lúc 09:23 ICT.
+> **INC-2026-042 — SEV-2 (provisional)**, declared at 09:08 ICT. Since approximately 09:03, prepaid order completion rate has dropped in Region A; verifying impact by payment provider. Checkout and Payment Adapter have been paged; IC is assigned. Root cause not yet confirmed. Current priority: identify transactions with unknown status and mitigate impact without double charging. Next update at 09:23 ICT.
 
-Thông điệp mẫu **không yêu cầu biết root cause**. Nó công khai điều đã xác minh và điều còn thiếu, có người điều phối, mục tiêu cụ thể và lịch cập nhật. Trong hệ thống thật, thông tin nhạy cảm, giao dịch hoặc dữ liệu cá nhân phải được ghi ở kênh có quyền phù hợp, không đưa vào thông báo rộng.
+This sample message **does not require knowing root cause**. It states what is verified and what is missing, names a coordinator, sets a concrete goal, and commits to an update time. In live systems, sensitive transaction or personal details must stay in appropriately restricted channels rather than broad announcements.
 
-## 10. Chính sách truyền thông trong tình huống khẩn cấp
+## 10. Emergency Communication Policy
 
-Truyền thông không phải việc thực hiện sau cùng khi “đã sửa xong”. Người chịu tác động cần biết **cái gì không hoạt động, quy mô đã xác minh, biện pháp tạm thời nếu có và khi nào được cập nhật**.
+Communication is not a final step done after "everything is fixed". Affected stakeholders need to know **what is broken, verified scale, safe workarounds if any, and when the next update arrives**.
 
-### 10.1. Đối tượng và kênh
+### 10.1. Audiences and Channels
 
-| Đối tượng | Nội dung trọng tâm | Trách nhiệm/kênh |
+| Audience | Core content | Responsibility / channel |
 | --- | --- | --- |
-| **Đội ứng phó** | Tình trạng tức thời, giả thuyết, lệnh thao tác, bằng chứng và người phụ trách | Kênh incident và timeline chung do IC điều phối |
-| **Lãnh đạo/on-call quản lý** | Mức ảnh hưởng, rủi ro, quyết định cần hỗ trợ | Tóm tắt ngắn theo severity và chu kỳ phù hợp |
-| **Chăm sóc khách hàng/kinh doanh** | Chức năng bị ảnh hưởng, hướng dẫn tiếp nhận phản ánh, điều chưa được xác minh | Kênh nội bộ có cập nhật rõ nguồn |
-| **Khách hàng/đối tác** | Trải nghiệm bị ảnh hưởng, thời gian bắt đầu ước lượng, hướng dẫn an toàn, lần cập nhật tiếp | Status page, email hoặc kênh đã được chấp thuận |
-| **Security/privacy/legal** | Bằng chứng và nghĩa vụ chuyên trách, phạm vi dữ liệu, thời điểm phát hiện | Kênh hạn chế quyền theo chính sách liên quan |
+| **Response team** | Immediate status, hypotheses, operational commands, evidence, and owners | Incident channel and shared timeline coordinated by IC |
+| **Leadership / duty manager** | Impact level, risks, decisions needing support | Concise summary scaled by severity and cadence |
+| **Customer support / business** | Affected functions, guidance for handling reports, unverified items | Internal channel with clear source updates |
+| **Customers / partners** | Affected experience, estimated start time, safety guidance, next update | Status page, email, or approved channel |
+| **Security / privacy / legal** | Evidence and specialized duties, data scope, detection time | Access-restricted channel per relevant policy |
 
-Chính sách phải nêu **ai được phép duyệt thông báo bên ngoài**, không phụ thuộc vào việc người kỹ thuật có quyền đăng status page. Với incident về bảo mật hoặc dữ liệu, thông tin cần phối hợp với đội chuyên trách để đáp ứng nghĩa vụ thông báo áp dụng mà không lộ chi tiết điều tra.
+Policy must state **who approves external notices**, independent of whether an engineer has technical login access to the status page. For security or data incidents, coordinate with specialized teams to fulfill applicable notification duties without exposing investigation details.
 
-### 10.2. Nhịp cập nhật ví dụ
+### 10.2. Example Update Cadences
 
-Trong một tổ chức giả định, có thể định nghĩa:
+In a hypothetical organization, you might define:
 
-- **SEV-1:** Có thông báo khởi đầu sau khi tuyên bố, cập nhật nội bộ thường xuyên và trạng thái bên ngoài theo lịch đã công bố, ví dụ mỗi 15–30 phút trong giai đoạn cấp.
-- **SEV-2:** Cập nhật theo tình hình và các cột mốc quan trọng, ví dụ mỗi 30–60 phút.
-- **SEV-3:** Báo tới bên liên quan khi cần, ghi tiến độ trong ticket.
+- **SEV-1:** Initial notice right after declaration, frequent internal updates, and external status on a published schedule, e.g., every 15–30 minutes during the acute phase.
+- **SEV-2:** Updates matching situation and key milestones, e.g., every 30–60 minutes.
+- **SEV-3:** Inform stakeholders as needed, log progress in the ticket.
 
-Đây là **ví dụ để thiết kế**, không phải chuẩn áp dụng ở mọi tổ chức. Mốc thật phải dựa trên yêu cầu hợp đồng, pháp lý, đội ngũ và thời gian ứng phó; sự kiện lớn cần cập nhật đột xuất khi phạm vi thay đổi. Nếu chưa có dữ kiện mới, vẫn có thể cập nhật “đang tiếp tục điều tra, mức ảnh hưởng không thay đổi, mốc tiếp theo…”.
+These are **design examples**, not universal standards. Real cadences must reflect contracts, regulations, staffing, and response timelines; major incidents require ad-hoc updates whenever scope shifts. When no new facts exist, still update with "investigation continues, impact unchanged, next update at...".
 
-### 10.3. Quy tắc nội dung
+### 10.3. Content Rules
 
-1. **Không giả định nguyên nhân:** “Đang xem xét ảnh hưởng của Payment Provider” khác “Payment Provider gây lỗi”.
-2. **Nêu tác động trước:** Hành trình nào lỗi, nhóm người dùng/vùng nào, từ khi nào nếu có bằng chứng.
-3. **Phân biệt đã xác nhận và chưa rõ:** Tránh từ khẳng định mạnh khi dữ liệu chưa đủ.
-4. **Không công bố thời gian khôi phục chắc chắn** nếu chưa có cơ sở; có thể nêu lần cập nhật tiếp theo.
-5. **Giữ nhất quán:** Nội bộ, CS và status page cần cùng bản ghi nguồn; lưu cả bản cập nhật cũ trong timeline.
-6. **Bảo vệ dữ liệu:** Không chia sẻ token, log chứa thông tin cá nhân hoặc chi tiết tấn công trên kênh rộng.
+1. **Do not assume causality:** "Reviewing potential impact from Payment Provider" differs from "Payment Provider caused the outage".
+2. **Lead with impact:** Which journey is failing, which users/regions, and since when if evidenced.
+3. **Separate confirmed from unknown:** Avoid strong assertions without sufficient data.
+4. **Never publish a firm recovery ETA** without solid basis; state the next update time instead.
+5. **Stay consistent:** Internal teams, CS, and status pages must draw from the same source record; retain past updates in the timeline.
+6. **Protect data:** Never share tokens, logs with PII, or attack details in broad channels.
 
-**Ví dụ thông tin sau giảm thiểu:**
+**Sample post-mitigation update:**
 
-> Tỷ lệ hoàn tất đơn trả trước ở vùng A đã cải thiện sau biện pháp giảm ảnh hưởng và đang được theo dõi. Chúng tôi tiếp tục đối soát các giao dịch có kết quả chưa rõ; khách hàng gặp tình trạng đã thanh toán nhưng chưa có mã đơn không nên lặp lại giao dịch trước khi kiểm tra trạng thái qua kênh hỗ trợ. Cập nhật tiếp theo theo lịch đã công bố.
+> Prepaid order completion rates in Region A have improved following mitigation measures and are being monitored. We continue reconciling transactions with uncertain outcomes; customers who saw payment deducted without receiving an order ID should not repeat payment before checking status via support. Next update per published schedule.
 
-## 11. Phê duyệt thay đổi khẩn và ranh giới an toàn
+## 11. Emergency Change Approval and Safety Boundaries
 
-Chính sách ứng phó cần định nghĩa **những thao tác được thực hiện ngay theo runbook**, **thao tác phải có phê duyệt**, và **cách hoàn tác/kiểm chứng**. Nếu không, đội có thể vừa chậm phản ứng vì không rõ quyền vừa gây thiệt hại khi tự thay đổi cấu hình quan trọng.
+Response policy must define **actions allowed immediately per runbook**, **actions requiring approval**, and **how to roll back/verify**. Without this, teams either move too slowly out of uncertainty or inflict damage through uncoordinated critical config changes.
 
-| Biện pháp | Điều kiện trước khi thực hiện | Rủi ro cần cân nhắc |
+| Measure | Preconditions before execution | Risks to weigh |
 | --- | --- | --- |
-| **Rollback bản phát hành** | Có phiên bản ổn định, runbook và quyền thực hiện; kiểm tra migration tương thích | Schema dữ liệu đã thay đổi, phiên bản cũ không đọc được dữ liệu mới |
-| **Bật/tắt feature flag** | Rõ nhóm traffic bị ảnh hưởng, người phê duyệt và tác động ngoài ý muốn | Thay đổi hành trình, bỏ bước bắt buộc hoặc sai chính sách |
-| **Chuyển traffic vùng khác** | Region dự phòng thật sự sẵn sàng, dữ liệu nhất quán, đủ công suất | Mất dữ liệu, split-brain, tăng tải ngoài dự kiến |
-| **Chuyển nhà cung cấp thanh toán** | Đã thử tích hợp, idempotency và trạng thái giao dịch được kiểm soát | Thu tiền trùng, khó đối soát, nghĩa vụ hợp đồng |
-| **Giảm tải/cô lập tác vụ** | Có giới hạn đối tượng, ảnh hưởng nghiệp vụ được hiểu | Giảm chức năng thiết yếu hoặc chặn khách hàng không phù hợp |
-| **Replay queue / reprocess dữ liệu** | Có idempotency, dead-letter handling và kế hoạch đối soát | Xử lý trùng, thứ tự sai hoặc tăng tải gây tái phát |
+| **Release rollback** | Known-good version, runbook, and execution rights; schema compatibility verified | Data schema changed; old version cannot read new data |
+| **Toggle feature flag** | Clear affected traffic cohort, approver, and side effects | Alters journey, skips mandatory steps, or violates policy |
+| **Shift traffic to another region** | Backup region truly ready, data consistent, sufficient capacity | Data loss, split-brain, unexpected load spike |
+| **Switch payment provider** | Tested integration, idempotency and transaction states controlled | Double charging, reconciliation complexity, contractual duties |
+| **Load shedding / isolation** | Bounded targets, business impact understood | Cuts essential functions or blocks wrong customers |
+| **Replay queue / reprocess data** | Idempotency, dead-letter handling, and reconciliation plan | Duplicate processing, wrong ordering, or load-induced recurrence |
 
-**Quyết định giảm thiểu cần ghi:** giả thuyết được kiểm chứng, kết quả mong đợi, giới hạn rủi ro, người thực hiện, người phê duyệt, thời điểm, cách giám sát và điều kiện rollback. IC điều phối nhịp và rủi ro tổng thể nhưng không mặc nhiên thay quyền của chủ sở hữu dữ liệu, bảo mật hoặc người phê duyệt kỹ thuật.
+**Mitigation decisions must record:** tested hypothesis, expected result, risk bounds, executor, approver, timestamp, monitoring plan, and rollback conditions. The IC coordinates pace and overall risk, but does not automatically supersede data owners, security, or technical approvers.
 
-## 12. Tiêu chí khôi phục, hạ mức và đóng incident
+## 12. Recovery, Downgrade, and Incident Closure Criteria
 
-Một incident không nên được coi là khôi phục chỉ vì process đã Running, dashboard hết đỏ hoặc giao diện trả HTTP 200. Tiêu chí cần gắn với **người dùng và tính đúng đắn kết quả**.
+An incident should never be deemed recovered simply because processes are Running, dashboards turned green, or UI returns HTTP 200. Criteria must tie to **users and outcome correctness**.
 
-### 12.1. Bộ bằng chứng khôi phục
+### 12.1. Recovery Evidence Set
 
-- **SLI đầu cuối:** Tỷ lệ hoàn tất hành trình, latency và lỗi theo phân đoạn bị ảnh hưởng đã trở lại mức chấp nhận được.
-- **Kiểm thử thực tế/synthetic:** Đăng nhập, tạo đơn, thanh toán hoặc luồng nghiệp vụ có liên quan hoàn tất đúng.
-- **Tính nhất quán:** Không còn giao dịch trùng/mất dữ liệu chưa được kiểm soát; các khoản đã thu nhưng chưa có đơn có kế hoạch đối soát.
-- **Bất đồng bộ:** Queue age, consumer lag, DLQ, webhook hoặc báo cáo nền đã xử lý đúng trong phạm vi cam kết.
-- **Phạm vi địa lý/khách hàng:** Các region, tenant, phiên bản và nhóm người dùng đã bị ảnh hưởng đều được kiểm tra.
-- **Độ ổn định:** Theo dõi đủ lâu để phát hiện tái phát hoặc retry storm sau biện pháp giảm thiểu.
-- **Tình trạng công việc tồn:** Việc chưa hoàn tất có owner và hạn, tác động còn lại được công bố rõ.
+- **End-to-end SLIs:** Journey completion rate, latency, and errors across affected segments returned to acceptable levels.
+- **Live / synthetic checks:** Login, order creation, payment, or relevant business flow completes accurately.
+- **Consistency:** No uncontrolled duplicate transactions or lost data; payments collected without orders have a reconciliation plan.
+- **Async processing:** Queue age, consumer lag, DLQs, webhooks, or background reports processed within commitments.
+- **Geographic / customer scope:** Every previously affected region, tenant, version, and user cohort is verified.
+- **Stability:** Observed long enough to catch recurrences or post-mitigation retry storms.
+- **Remaining work status:** Open follow-up items have owners and due dates; residual impact is clearly communicated.
 
-### 12.2. Hạ mức khi nào?
+### 12.2. When to Downgrade Severity
 
-Có thể xem xét **de-escalate** khi tác động đã giảm rõ theo dữ liệu và không còn điều kiện kích hoạt mức cao. IC cần ghi lý do, nhận định rủi ro tái phát, những công việc tiếp tục theo dõi và người chịu trách nhiệm. Không hạ mức chỉ vì đội sắp hết ca hay muốn giảm tần suất báo cáo.
+Consider **de-escalating** when data clearly shows impact has dropped and high-tier triggers no longer hold. The IC must record rationale, recurrence risk assessment, ongoing monitoring tasks, and accountable owners. Never downgrade simply because a shift is ending or to reduce reporting frequency.
 
-### 12.3. Phân biệt khôi phục dịch vụ và hoàn thành xử lý hậu quả
+### 12.3. Distinguishing Service Recovery from Consequence Cleanup
 
-Ví dụ lưu lượng checkout đã trở lại bình thường sau rollback, nhưng còn 400 giao dịch pending từ giai đoạn lỗi. Có thể tuyên bố **luồng nhận đơn mới đã được khôi phục**, trong khi incident còn mở hoặc chuyển sang **giai đoạn xử lý tồn đọng** theo chính sách. Cần chỉ định đội đối soát, cập nhật khách hàng bị ảnh hưởng và ghi rõ điều kiện đóng cuối cùng.
+For example, checkout traffic returns to normal after a rollback, yet 400 transactions remain pending from the outage window. You can declare **new order intake recovered**, while keeping the incident open or transitioning to a **backlog cleanup phase** per policy. Assign a reconciliation team, update affected customers, and state explicit final-closure conditions.
 
-**Đóng incident** khi: mức ảnh hưởng đã giải quyết theo tiêu chí, các vấn đề tồn đọng có kế hoạch riêng và người nhận việc, thông tin cuối đã gửi cho bên cần biết, timeline có các mốc trọng yếu. **Postmortem và action item cải tiến thường được thực hiện sau khi đóng**, với hạn và owner cụ thể; không phải đợi hoàn thành toàn bộ cải tiến mới được đóng incident.
+**Close the incident** when impact meets recovery criteria, remaining work has separate plans and assignees, final notices are sent, and the timeline contains key milestones. **Postmortems and preventive action items typically happen after closure**, with concrete due dates and owners; do not hold an incident open waiting for every long-term improvement to finish.
 
-## 13. Ví dụ chính sách dưới dạng cấu hình có cấu trúc
+## 13. Example Policy as Structured Configuration
 
-Mẫu YAML sau nhằm **minh họa cách mô tả chính sách** trong tài liệu hoặc hệ thống nội bộ. Nó **không phải schema được công cụ on-call tự hiểu**, và các ngưỡng chỉ là giả định. Khi áp dụng cần review bởi chủ sở hữu vận hành, sản phẩm, bảo mật và bên có trách nhiệm về hợp đồng.
+The YAML template below illustrates **how to structure policy** in documentation or internal tooling. It is **not a schema natively parsed by an on-call tool**, and all thresholds are hypothetical. Real adoption requires review by operational owners, product, security, and contract stakeholders.
 
 ~~~yaml
 policy_id: service-incident-response
@@ -465,8 +465,8 @@ declaration:
       operator: exceeds
       threshold: "business_deadline_for_journey"
   override_rule: >
-    Tuyen bo ngay khi co dau hieu rui ro nghiem trong;
-    khong doi du cua so do neu hau qua tri hoan cao.
+    Declare immediately when signs of severe risk appear;
+    do not wait for full measurement windows if delay carries high cost.
 
 severity:
   sev1:
@@ -511,172 +511,172 @@ review:
   exercise_required_for_major_changes: true
 ~~~
 
-**Cách dùng mẫu:** Người trực đọc chính sách để biết quyền tuyên bố; hệ thống alert chỉ tham chiếu **policy_id**, **service_id**, nguồn on-call và runbook. Các route/timer phải đồng bộ với hệ thống paging thật. Nhãn cảnh báo “critical” là một chỉ báo để ưu tiên kiểm tra, **không tự thay quyết định severity**. Khi có cập nhật, lưu bản chính sách được áp dụng tại thời điểm incident để phục vụ hậu kiểm.
+**How to use the template:** Responders read the policy to understand declaration authority; alert systems only reference **policy_id**, **service_id**, on-call source, and runbook. Routes and timers must stay synced with the live paging system. An alert label of "critical" is a triage hint, **never replacing incident severity decisions**. When updated, archive the policy version active at incident time for post-incident review.
 
-### 13.1. Một biểu mẫu áp dụng thực tế
+### 13.1. A Practical Implementation Form
 
-Đối với từng dịch vụ hoặc hành trình trọng yếu, cần tối thiểu một **phụ lục chính sách ứng phó**:
+For each critical service or journey, maintain at least one **response policy addendum**:
 
-| Trường | Ví dụ nội dung |
+| Field | Example content |
 | --- | --- |
-| Dịch vụ/hành trình | checkout-api / paid-checkout |
-| Owner và tuyến trực | commerce-reliability / route chính–dự phòng từ hệ thống on-call |
-| Kỳ vọng nghiệp vụ | Người dùng tạo được đơn trả trước và không bị thu tiền trùng |
-| SLI và điều kiện kích hoạt | Tỷ lệ hoàn tất đơn hợp lệ, sai lệch thanh toán/đơn hàng |
-| Dấu hiệu rủi ro phải tuyên bố ngay | Giao dịch bị thu tiền nhưng thiếu đơn, nghi ghi trùng |
-| Nhánh suy giảm được phép | Ẩn gợi ý sản phẩm, chuyển provider nếu đã được kiểm thử/phê duyệt |
-| Quyền thao tác và phê duyệt | Technical owner quyết định trong giới hạn runbook; escalations cho thao tác rủi ro |
-| Tiêu chí khôi phục | Hoàn tất giao dịch mẫu, SLI phục hồi, pending được đối soát |
-| Liên kết | Bản đồ phụ thuộc, dashboard, runbook, status page, policy hiện hành |
+| Service / journey | checkout-api / paid-checkout |
+| Owner and on-call routes | commerce-reliability / primary–backup routes from on-call system |
+| Business expectation | Users can create prepaid orders without being double-charged |
+| SLIs and triggers | Valid order completion rate, payment/order mismatch |
+| Risk signals requiring immediate declaration | Payment charged without order, suspected duplicate writes |
+| Permitted degraded branches | Hide product recommendations, switch provider if tested/approved |
+| Operational & approval authority | Technical owner decides within runbook bounds; escalate risky actions |
+| Recovery criteria | Sample transaction completes, SLIs recover, pending items reconciled |
+| Links | Dependency map, dashboards, runbook, status page, active policy |
 
-## 14. Tình huống minh họa: thanh toán suy giảm trong giờ cao điểm
+## 14. Illustrative Scenario: Peak-Hour Payment Degradation
 
-### 14.1. Bối cảnh và dữ kiện ban đầu
+### 14.1. Context and Initial Facts
 
-Hệ thống đặt hàng có hai phương thức: thanh toán trả trước qua Payment Adapter và trả sau khi nhận hàng. Lúc 09:00 có một thay đổi cấu hình ở tầng Payment Adapter. Đến 09:04, dashboard cho thấy:
+An ordering system offers two methods: prepaid via Payment Adapter and cash-on-delivery. At 09:00, a config change occurs in the Payment Adapter layer. By 09:04, dashboards show:
 
-- **Tỷ lệ hoàn tất đơn trả trước** giảm từ khoảng 98% xuống 82% trong 5 phút.
-- Tỷ lệ timeout tới một payment provider tăng; một số giao dịch được đối tác báo đã chấp thuận nhưng checkout không trả được mã đơn.
-- **Trả sau** vẫn hoạt động gần mức bình thường.
-- Bộ phận hỗ trợ có nhiều phản ánh “đã trả tiền nhưng chưa thấy đơn”.
-- Chưa rõ đây là lỗi payment provider, thay đổi cấu hình hay lỗi ghi Order Database.
+- **Prepaid order completion rate** drops from ~98% to 82% over 5 minutes.
+- Timeout rate to one payment provider spikes; some transactions were approved by the partner, yet Checkout failed to return an order ID.
+- **Cash-on-delivery** continues operating near baseline.
+- Support receives multiple reports of "paid but no order shown".
+- It is unclear whether this is a payment provider outage, the config change, or an Order Database write failure.
 
-Các dữ kiện đủ chỉ ra **nguy cơ tính đúng đắn thanh toán/đơn hàng** và tác động lên hành trình lõi. Không cần kết luận nguyên nhân để tuyên bố.
+These facts suffice to indicate **payment/order correctness risk** and core journey impact. No root-cause conclusion is required to declare.
 
-### 14.2. Áp dụng chính sách theo thời gian
+### 14.2. Applying Policy Over Time
 
-| Mốc minh họa | Quyết định | Lý do hoặc bằng chứng |
+| Illustrative time | Decision | Rationale or evidence |
 | --- | --- | --- |
-| **09:04** | Người trực nhận alert, đối chiếu SLI và phản ánh khách hàng | Ảnh hưởng thật; có dấu hiệu giao dịch chưa rõ trạng thái |
-| **09:06** | Tuyên bố incident tạm thời, khởi tạo ticket/kênh, paging payments và checkout | Có trigger định tính về sai lệch giao dịch, không chờ đủ xác định root cause |
-| **09:08** | Chỉ định IC, technical lead và người theo dõi đối soát; phân loại severity ban đầu | Tác động trên một phương thức thanh toán và nguy cơ dữ liệu cần phối hợp |
-| **09:12** | Cập nhật nội bộ/CS, kiểm tra blast radius theo phương thức, vùng, nhóm khách | Truyền thông theo dữ kiện, chưa quy nguyên nhân cho vendor |
-| **09:16** | Đánh giá rollback/chuyển provider theo runbook, kiểm tra idempotency và giao dịch pending | Không tạo thêm giao dịch trùng khi trạng thái chưa rõ |
-| **09:23** | Sau biện pháp, tỷ lệ tạo đơn mới tăng lại; tiếp tục quan sát | Đã giảm ảnh hưởng nhưng chưa đủ điều kiện kết luận toàn bộ đã khôi phục |
-| **09:40** | Kiểm thử trả trước/trả sau và đối chiếu giao dịch pending; báo trạng thái phần còn lại | Có bằng chứng end-to-end, vấn đề tồn đọng có owner |
-| **Sau khôi phục** | Quyết định hạ mức/đóng theo chính sách, tạo postmortem không đổ lỗi | Tập trung điều kiện hệ thống và điểm thiếu trong runbook/alert |
+| **09:04** | On-call receives alert, cross-checks SLIs and customer reports | Real impact; signs of uncertain transaction states |
+| **09:06** | Declares provisional incident, opens ticket/channel, pages Payments and Checkout | Qualitative trigger for transaction mismatch; does not wait for root cause |
+| **09:08** | Assigns IC, Technical Lead, and reconciliation tracker; sets initial severity | Impact on one payment method and data risk require coordination |
+| **09:12** | Updates internal/CS, checks blast radius by method, region, customer cohort | Fact-based comms, not blaming vendor yet |
+| **09:16** | Evaluates rollback/provider switch per runbook, checks idempotency and pending txns | Avoid creating duplicate charges while state is unclear |
+| **09:23** | Post-mitigation, new order rate rises; continues monitoring | Impact reduced, not yet meeting full recovery conditions |
+| **09:40** | Tests prepaid/COD flows and reconciles pending transactions; reports residual status | End-to-end evidence available; remaining backlog has an owner |
+| **Post-recovery** | Decides downgrade/closure per policy, opens blameless postmortem | Focuses on system conditions and runbook/alert gaps |
 
-Mốc giờ là **ví dụ đào tạo**, không phải SLO hay cam kết phải đạt. Nếu phát hiện giao dịch trùng diện rộng hoặc dữ liệu sai lệch nghiêm trọng, cần **nâng severity và đưa nhóm dữ liệu/bảo mật hoặc các bên phù hợp vào cuộc** theo chính sách.
+Timestamps are **training examples**, not SLAs or mandatory targets. If widespread duplicate transactions or severe data corruption emerges, **upgrade severity and pull in data/security or appropriate teams** per policy.
 
-### 14.3. Phân tích những quyết định dễ sai
+### 14.3. Analyzing Common Bad Decisions
 
-**Sai lầm 1 — Chờ tìm đúng nguyên nhân trước khi tuyên bố.** Trong lúc chờ, nhiều giao dịch có thể bị thu tiền nhưng thiếu đơn. Chính sách cho phép tuyên bố bằng **tác động và rủi ro đã quan sát**.
+**Mistake 1 — Waiting for exact root cause before declaring.** While waiting, many transactions may be charged without orders. Policy enables declaring on **observed impact and risk**.
 
-**Sai lầm 2 — Tuyên bố SEV-1 chỉ vì Checkout là dịch vụ C1.** Cần xem tỷ lệ ảnh hưởng, hậu quả giao dịch, phân đoạn khách và mức lan rộng; severity có thể điều chỉnh khi có dữ liệu.
+**Mistake 2 — Declaring SEV-1 solely because Checkout is C1.** Examine impact rate, transaction consequences, customer segments, and spread; severity adjusts as data arrives.
 
-**Sai lầm 3 — Retry mọi giao dịch timeout.** Khi provider đã chấp thuận mà phản hồi tới Checkout bị mất, retry thiếu idempotency có thể thu tiền lần nữa. Cần đối soát bằng định danh giao dịch và quy trình được phê duyệt.
+**Mistake 3 — Retrying every timed-out transaction.** When the provider approved a charge whose response to Checkout timed out, retrying without idempotency can double-charge. Reconcile using transaction IDs and approved workflows.
 
-**Sai lầm 4 — Đóng incident khi 5xx về bình thường.** Các khoản thanh toán đang chờ và đơn chưa ghi có thể tiếp tục ảnh hưởng. Cần kiểm tra tính đúng đắn và công việc tồn trước khi đóng.
+**Mistake 4 — Closing the incident when 5xx returns to normal.** Pending payments and unrecorded orders continue affecting users. Verify correctness and open follow-ups before closing.
 
-**Sai lầm 5 — Truyền thông “vendor gây lỗi” ngay từ đầu.** Hai hiện tượng xảy ra cùng lúc không đủ kết luận nhân quả. Cập nhật trạng thái phải phân biệt bằng chứng với giả thuyết.
+**Mistake 5 — Communicating "vendor caused outage" from the start.** Simultaneous events do not prove causality. Status updates must separate evidence from hypotheses.
 
-## 15. Kiểm thử chính sách bằng tabletop và game day
+## 15. Testing Policy with Tabletops and Game Days
 
-Chính sách dễ tạo ra những câu mơ hồ như “báo cấp quản lý nếu nghiêm trọng” hoặc “thông báo kịp thời”. Diễn tập là cách phát hiện rằng người trực hiểu khác nhau hoặc không thể thực thi trong ca thật.
+Policies easily breed vague phrases like "notify management if serious" or "inform promptly". Drills uncover where responders interpret rules differently or cannot execute during real shifts.
 
-### 15.1. Một buổi tabletop mẫu
+### 15.1. Sample Tabletop Session
 
-**Người tham gia:** On-call mới, owner dịch vụ, IC dự bị, người truyền thông và đại diện nghiệp vụ. Người dẫn đọc tình huống theo từng mốc mà không cung cấp toàn bộ thông tin ngay.
+**Participants:** New on-call, service owner, backup IC, communications, and business representative. The facilitator reads scenario injects step by step without revealing everything upfront.
 
-1. **Inject A:** Một alert 5xx tăng 8% trong 2 phút, chưa thấy phản ánh người dùng. Hỏi quyết định ban đầu, nguồn kiểm chứng và mốc xem lại.
-2. **Inject B:** Sau 3 phút, tỷ lệ checkout thành công còn 75%, đã có phản ánh thu tiền không nhận đơn. Hỏi trigger tuyên bố, mức severity tạm thời và ai được quyền kích hoạt.
-3. **Inject C:** On-call chính không phản hồi, backup nhận cuộc gọi nhưng không xem được runbook. Kiểm tra tuyến leo thang và quyền truy cập khẩn.
-4. **Inject D:** Technical lead đề xuất chuyển traffic sang vùng dự phòng nhưng chưa rõ replication lag. Hỏi ai đánh giá rủi ro, quyền phê duyệt và cách bảo vệ dữ liệu.
-5. **Inject E:** Giám đốc hỏi thời điểm khôi phục chắc chắn; khách hàng cần thông báo. Hỏi cách trả lời khi chưa có ETA.
-6. **Inject F:** Lỗi mới hết, nhưng queue và pending transaction chưa xử lý xong. Hỏi tiêu chí hạ mức, khôi phục và đóng incident.
-7. **Inject G:** Sau khi kết thúc, xem lại điều kiện nào khiến đội do dự hoặc chồng quyền; tạo action item và sửa policy/runbook.
+1. **Inject A:** An alert shows 5xx up 8% for 2 minutes, no user complaints yet. Ask initial decision, verification sources, and review checkpoint.
+2. **Inject B:** Three minutes later, checkout success drops to 75%, with reports of charges lacking orders. Ask declaration trigger, provisional severity, and who can activate.
+3. **Inject C:** Primary on-call does not respond; backup answers but cannot view the runbook. Test escalation path and emergency access.
+4. **Inject D:** Technical Lead proposes shifting traffic to the backup region, though replication lag is unknown. Ask who evaluates risk, approval authority, and data protection.
+5. **Inject E:** An executive demands a firm recovery time; customers want updates. Ask how to respond without an ETA.
+6. **Inject F:** New errors stop, yet queues and pending transactions remain unprocessed. Ask criteria for downgrading, recovering, and closing.
+7. **Inject G:** Afterward, review what caused hesitation or overlapping authority; create action items and revise policy/runbooks.
 
-Không dùng diễn tập để “đánh rớt” cá nhân; mục đích là kiểm tra **hệ thống và quy tắc ra quyết định**. Mọi phát hiện cần owner, hạn xử lý và lần thử lại.
+Never use drills to "fail" individuals; the goal is testing **systems and decision rules**. Every finding needs an owner, due date, and re-test.
 
-### 15.2. Phiếu chấm theo khả năng thực thi
+### 15.2. Executability Scorecard
 
-| Tiêu chí | Dấu hiệu đạt | Điều chỉnh nếu chưa đạt |
+| Criterion | Pass indicator | Adjustment if failed |
 | --- | --- | --- |
-| **Phân biệt alert và incident** | Nêu được trigger tác động/rủi ro, không dựa một metric đơn lẻ | Bổ sung ví dụ biên và quy tắc quyết định |
-| **Tuyên bố đúng quyền** | Người trực biết ai có quyền, có thể kích hoạt trong tình huống khẩn | Rút bớt cấp duyệt, bổ sung quyền dự phòng |
-| **Chọn severity có căn cứ** | Ghi mức, ảnh hưởng, độ tin cậy và mốc đánh giá lại | Sửa bảng severity và thang ví dụ |
-| **Điều phối** | IC, technical owner, communications và backup rõ ràng | Làm rõ vai trò và chuyển giao |
-| **Truyền thông** | Thông báo nói điều đã biết/chưa biết, hẹn lần cập nhật | Tạo mẫu và quyền duyệt |
-| **Quyết định kỹ thuật** | Có runbook, quyền phê duyệt và kiểm tra an toàn | Bổ sung điều kiện/cơ chế hoàn tác |
-| **Khôi phục** | Dùng SLI đầu cuối, dữ liệu, backlog và phân đoạn ảnh hưởng | Thêm phép kiểm tra recovery |
-| **Hậu kiểm** | Có timeline và action item có người phụ trách | Gắn review vào vòng đời policy |
+| **Distinguish alert vs. incident** | Cites impact/risk triggers rather than single-metric rules | Add edge examples and decision rules |
+| **Authorized declaration** | Responders know who has authority and can activate in emergencies | Trim approval layers, add backup authority |
+| **Evidence-based severity** | Records tier, impact, confidence, and re-evaluation checkpoint | Revise severity matrix and example scale |
+| **Coordination** | Clear IC, technical owner, comms, and backups | Clarify roles and handoffs |
+| **Communication** | Updates state known/unknown and next update time | Provide templates and approval paths |
+| **Technical decisions** | Runbook, approval authority, and safety checks present | Add preconditions and rollback rules |
+| **Recovery** | Uses end-to-end SLIs, data, backlogs, and affected segments | Add recovery verification steps |
+| **Post-incident review** | Timeline and owned action items exist | Tie reviews into policy lifecycle |
 
-### 15.3. Chỉ số cải tiến chính sách
+### 15.3. Policy Improvement Metrics
 
-Các chỉ số nên đi kèm cách định nghĩa mẫu số và bối cảnh:
+Metrics should carry denominator definitions and context:
 
-- **Thời gian phát hiện đến tuyên bố:** Declared at – Detected at; xem sự chậm trễ đến từ thiếu quyền, tiêu chí mơ hồ hay không có người trực.
-- **Thời gian bắt đầu ảnh hưởng đến phát hiện:** Detected at – First impact; dùng nguồn dữ liệu để đánh giá khả năng quan sát.
-- **Tỷ lệ incident có severity được ghi căn cứ:** Có mức, nguồn ảnh hưởng, người quyết định và thời điểm đánh giá lại.
-- **Tỷ lệ paging thành công:** Đội cần thiết xác nhận trong thời hạn hỗ trợ của dịch vụ.
-- **Độ đúng nhịp cập nhật:** Tỷ lệ bản cập nhật được gửi đúng lịch đã công bố, kèm thay đổi có ý nghĩa.
-- **Tỷ lệ đóng incident với bằng chứng khôi phục:** Có kết quả người dùng, tình trạng dữ liệu và owner của vấn đề còn tồn.
-- **Tỷ lệ hành động cải tiến hoàn thành:** Action item từ tabletop/postmortem có người chịu trách nhiệm và được kiểm thử.
+- **Time from detection to declaration:** Declared at – Detected at; check whether delays stem from missing authority, vague criteria, or unstaffed shifts.
+- **Time from impact start to detection:** Detected at – First impact; assess observability gaps.
+- **Rate of incidents with documented severity rationale:** Includes tier, impact source, decision-maker, and re-evaluation time.
+- **Paging success rate:** Required teams acknowledge within the service's support window.
+- **Update cadence adherence:** Percentage of updates sent on published schedule with meaningful deltas.
+- **Rate of incidents closed with recovery evidence:** Includes user outcomes, data state, and owners for residual issues.
+- **Improvement action completion rate:** Tabletop/postmortem action items owned and tested.
 
-Không khuyến khích giảm **số lượng incident được tuyên bố** như mục tiêu độc lập: có thể tạo động cơ che giấu gián đoạn. Hãy xem **chất lượng phát hiện, tốc độ phối hợp, tác động người dùng, khả năng khôi phục và mức độ học hỏi**.
+Never incentivize reducing **declared incident counts** as an isolated metric: that encourages hiding disruptions. Track **detection quality, coordination speed, user impact, recovery capability, and learning**.
 
-## 16. Quản trị, phê duyệt và cập nhật chính sách
+## 16. Governance, Approval, and Policy Updates
 
-Một chính sách đang có hiệu lực cần:
+An active policy requires:
 
-| Thành phần | Yêu cầu |
+| Element | Requirement |
 | --- | --- |
-| **Policy owner** | Người/nhóm chịu trách nhiệm cập nhật và giải quyết tranh chấp nội dung |
-| **Approver** | Vai trò có thẩm quyền chấp thuận điều kiện và quyền hạn; có phối hợp bảo mật/nghiệp vụ khi liên quan |
-| **Version / effective date** | Biết bản nào áp dụng tại thời điểm incident; lưu lịch sử để hậu kiểm |
-| **Scope / exceptions** | Phạm vi dịch vụ và ngoại lệ được phê duyệt, kèm thời hạn xem lại |
-| **Reference links** | Danh mục dịch vụ, severity matrix, on-call, runbook, status page và tài liệu bảo mật liên quan |
-| **Review cadence / triggers** | Rà soát định kỳ và sau thay đổi lớn, incident hoặc diễn tập phát hiện điểm mơ hồ |
-| **Training and access** | Người mới trực, IC dự bị và nhóm truyền thông tiếp cận được; có cách truy cập khẩn |
+| **Policy owner** | Person/team responsible for updates and resolving content disputes |
+| **Approver** | Authority approving conditions and powers; coordinates with security/business where relevant |
+| **Version / effective date** | Know which version governed at incident time; retain history for review |
+| **Scope / exceptions** | Covered services and approved exceptions with review dates |
+| **Reference links** | Service catalog, severity matrix, on-call, runbooks, status page, and security docs |
+| **Review cadence / triggers** | Scheduled reviews and triggers after major changes, incidents, or drills revealing ambiguity |
+| **Training and access** | Accessible to new on-call responders, backup ICs, and comms; emergency access available |
 
-Phải có quy trình xử lý **xung đột giữa các chính sách**: ví dụ tổ chức có quy trình security incident riêng cho nghi lộ dữ liệu, quy trình khôi phục thảm họa và quy định pháp lý/hợp đồng. Chính sách ứng phó dịch vụ cần **chỉ rõ điểm chuyển tuyến và điều phối song song**, không tự ghi đè trách nhiệm của đội chuyên trách.
+Define a process for **policy conflicts**: e.g., separate security incident workflows for suspected data leaks, disaster recovery procedures, and legal/contractual rules. Service response policy must **specify handoff points and parallel coordination**, never unilaterally overriding specialized teams.
 
-Khi thay đổi mức severity, lịch truyền thông hoặc quyền thao tác khẩn, nên tổ chức diễn tập ngắn trước ngày có hiệu lực. Tránh chỉ công bố một tệp policy rồi kỳ vọng mọi người nhớ: cần liên kết trực tiếp từ alert, service catalog, runbook và quy trình onboarding trực.
+When changing severity tiers, comms schedules, or emergency change powers, run a short drill before the effective date. Do not just publish a policy file and expect everyone to memorize it: link directly from alerts, the service catalog, runbooks, and on-call onboarding.
 
-## 17. Bài tập áp dụng
+## 17. Applied Exercise
 
-**Bối cảnh:** Bạn xây dựng chính sách cho một nền tảng SaaS gồm **Login, Checkout, Analytics Dashboard và Notification Worker**. Checkout cần Login với người dùng đã đăng nhập; Notification Worker xử lý sự kiện bất đồng bộ; Analytics Dashboard phục vụ báo cáo doanh nghiệp. Giờ cao điểm có các sự kiện:
+**Context:** You are building a policy for a SaaS platform consisting of **Login, Checkout, Analytics Dashboard, and Notification Worker**. Checkout requires Login for signed-in users; Notification Worker handles async events; Analytics Dashboard serves enterprise reporting. During peak hours, these events occur:
 
-- **A:** CPU của Checkout 92% trong 4 phút, nhưng tỷ lệ thành công và latency hành trình bình thường.
-- **B:** Login lỗi với 25% người dùng ở region A, không có fallback đã được kiểm chứng.
-- **C:** Notification Worker trễ email 40 phút; mã xác thực trong email là bước bắt buộc của người dùng mới, còn email xác nhận đơn chỉ là hậu xử lý.
-- **D:** Một số doanh nghiệp phản ánh số liệu Analytics Dashboard sai trong ngày cuối kỳ báo cáo, trong khi HTTP response vẫn 200.
-- **E:** Một payment provider báo sự cố, nhưng hệ thống chưa đo được ảnh hưởng thực tế do thiếu metric theo phương thức thanh toán.
+- **A:** Checkout CPU hits 92% for 4 minutes, while journey completion rate and latency remain normal.
+- **B:** Login fails for 25% of users in Region A, with no verified fallback.
+- **C:** Notification Worker delays emails by 40 minutes; verification codes in emails are mandatory for new users, whereas order confirmation emails are post-processing.
+- **D:** Several enterprise customers report wrong numbers on Analytics Dashboard on the last day of the reporting period, while HTTP responses remain 200.
+- **E:** A payment provider reports an outage, yet the system cannot measure real impact due to missing per-payment-method metrics.
 
-**Yêu cầu:**
+**Tasks:**
 
-1. Xác định tình huống nào cần tuyên bố incident ngay, tình huống nào cần xác minh và mốc xem lại; nêu rõ lý do theo ảnh hưởng/rủi ro.
-2. Đề xuất bảng severity ba mức áp dụng cho SaaS này, nhưng **không gán severity tự động từ tên dịch vụ**.
-3. Xác định người được quyền tuyên bố, quy tắc khi người trực chính không phản hồi, và cách chỉ định IC khi cần ba đội cùng phối hợp.
-4. Viết một **biên bản tuyên bố tạm thời** cho tình huống D, gồm dữ kiện đã biết, điều chưa rõ, người phụ trách và lịch cập nhật.
-5. Với tình huống C, giải thích vì sao cùng một Notification Worker có thể **chặn đăng ký mới** nhưng không chặn tạo đơn đã thành công.
-6. Xây dựng điều kiện khôi phục riêng cho B, C và D; đưa thêm tiêu chí dữ liệu hoặc xử lý tồn đọng.
-7. Viết bản cập nhật khách hàng cho tình huống E khi chưa rõ provider có thực sự gây lỗi; không suy đoán nguyên nhân hoặc hứa ETA.
-8. Tạo ba inject tabletop nhằm kiểm tra quyền phê duyệt rollback/failover, công bố thông tin và quyết định đóng incident.
+1. Identify which situations require immediate declaration, which require verification with a review checkpoint, and justify using impact/risk.
+2. Propose a three-tier severity table for this SaaS without **auto-assigning severity from service names**.
+3. Define who can declare, rules when primary on-call fails to respond, and how an IC is assigned when three teams must coordinate.
+4. Draft a **provisional declaration record** for situation D, covering known facts, unknowns, assignees, and update cadence.
+5. For situation C, explain why the same Notification Worker can **block new signups** without blocking already-succeeded order creation.
+6. Define separate recovery criteria for B, C, and D, including data or backlog cleanup requirements.
+7. Write a customer update for situation E while it is unclear whether the provider is truly causing failures; do not speculate cause or promise an ETA.
+8. Design three tabletop injects testing rollback/failover approval, public communication, and closure decisions.
 
-**Gợi ý tự đối chiếu:**
+**Self-check hints:**
 
-- A chưa đủ cơ sở tuyên bố nếu không có ảnh hưởng/rủi ro đáng kể; vẫn cần theo dõi xu hướng tài nguyên và SLO.
-- B cho thấy ảnh hưởng trực tiếp đến đăng nhập, cần kích hoạt theo chính sách; mức severity dựa trên phạm vi và hậu quả thực tế.
-- C yêu cầu phân tách theo **hành trình cần OTP** và **hành trình chỉ gửi email hậu xử lý**.
-- D có nguy cơ **sai dữ liệu nghiệp vụ** dù HTTP 200; có thể cần tuyên bố và huy động owner dữ liệu/nghiệp vụ.
-- E là tín hiệu đáng chú ý từ vendor; cần đánh giá người dùng thực tế, khai báo tạm thời khi rủi ro cao và tạo thêm tín hiệu đo theo provider.
+- A lacks grounds for declaration without meaningful impact/risk; continue tracking resource trends and SLOs.
+- B shows direct login impact requiring activation per policy; severity depends on actual scope and consequences.
+- C requires separating **OTP-dependent journeys** from **post-order email journeys**.
+- D carries **business data corruption** risk despite HTTP 200; likely requires declaration and mobilizing data/business owners.
+- E is a credible vendor warning; assess real user impact, declare provisionally if risk is high, and add per-provider telemetry.
 
-## 18. Checklist nghiệm thu chính sách ứng phó
+## 18. Acceptance Checklist for a Response Policy
 
-- [ ] Định nghĩa rõ **alert, incident, tuyên bố, severity, major incident, khôi phục và đóng sự cố**.
-- [ ] Có **phạm vi dịch vụ, môi trường, hành trình người dùng, dữ liệu và phụ thuộc ngoài tổ chức**.
-- [ ] Có **tiêu chí tuyên bố định lượng lẫn định tính**, bao gồm trường hợp dữ liệu/an toàn/rủi ro lớn cần kích hoạt ngay.
-- [ ] Có quy tắc **tuyên bố tạm thời khi thiếu dữ liệu** và mốc bắt buộc đánh giá lại.
-- [ ] Ma trận severity dựa trên **tác động thực tế**, có ví dụ biên, hướng dẫn nâng/hạ mức và không nhầm criticality.
-- [ ] Người trực biết **ai có quyền tuyên bố, ai chỉ định IC, ai thay thế và tuyến leo thang** khi không ai xác nhận.
-- [ ] Đã phân định **quyền điều phối, thao tác kỹ thuật, phê duyệt thay đổi khẩn và thông báo bên ngoài**.
-- [ ] Có **mẫu biên bản tuyên bố**, incident ID, timeline, bằng chứng, severity và lịch cập nhật.
-- [ ] Có chính sách **truyền thông khẩn**, chỉ công bố điều đã xác minh và bảo vệ thông tin nhạy cảm.
-- [ ] Có tiêu chí **giảm thiểu, xác nhận khôi phục end-to-end, kiểm tra dữ liệu/backlog và đóng incident**.
-- [ ] Có kênh phối hợp riêng cho **an ninh, quyền riêng tư, pháp lý hoặc khôi phục thảm họa** khi phù hợp.
-- [ ] Chính sách được **phê duyệt, gắn phiên bản, có owner, đường tra cứu và khả năng truy cập khẩn**.
-- [ ] Đã qua **tabletop/game day**; điểm mơ hồ được sửa và người trực mới có thể áp dụng độc lập.
-- [ ] Postmortem và các số đo chất lượng giúp **cập nhật tiêu chí, runbook, cảnh báo và quy trình ứng phó**.
+- [ ] Clearly defines **alert, incident, declaration, severity, major incident, recovery, and closure**.
+- [ ] Covers **services, environments, user journeys, data, and external dependencies**.
+- [ ] Provides **quantitative and qualitative declaration criteria**, including immediate triggers for data/safety/high-risk events.
+- [ ] Includes rules for **provisional declaration under incomplete data** and mandatory re-evaluation checkpoints.
+- [ ] Severity matrix relies on **actual impact**, includes edge examples, upgrade/downgrade guidance, and avoids confusing criticality.
+- [ ] Responders know **who can declare, who assigns IC, who backs up, and escalation paths** on non-response.
+- [ ] Distinguishes **coordination, technical execution, emergency change approval, and external communication authority**.
+- [ ] Provides a **declaration record template**, incident ID, timeline, evidence, severity, and update cadence.
+- [ ] Defines an **emergency communication policy** publishing only verified facts and protecting sensitive info.
+- [ ] Defines **mitigation, end-to-end recovery verification, data/backlog checks, and incident closure** criteria.
+- [ ] Has dedicated coordination paths for **security, privacy, legal, or disaster recovery** where appropriate.
+- [ ] Policy is **approved, versioned, owned, easily searchable, and accessible in emergencies**.
+- [ ] Tested via **tabletops/game days**; ambiguities fixed and new responders can apply it independently.
+- [ ] Postmortems and quality metrics feed back to **update criteria, runbooks, alerts, and response workflows**.
 
-**Ghi nhớ:** Tuyên bố incident là một hành động **huy động và điều phối dựa trên ảnh hưởng/rủi ro**, không phải kết luận nguyên nhân hay bản án đối với người vận hành. Một chính sách tốt giúp người trực biết **khi nào kích hoạt, ai chịu trách nhiệm, cần thông tin gì và dựa vào bằng chứng nào để giảm thiểu rồi xác nhận khôi phục**. Sự rõ ràng đó tạo nền tảng cho Incident Command hiệu quả, truyền thông đáng tin cậy và học hỏi không đổ lỗi sau mỗi sự cố.
+**Key takeaway:** Declaring an incident is an act of **mobilization and coordination based on impact and risk**, not a root-cause verdict or blame against operators. A strong policy tells responders **when to activate, who is accountable, what info is needed, and which evidence drives mitigation and recovery verification**. That clarity underpins effective Incident Command, trustworthy communication, and blameless learning after every incident.

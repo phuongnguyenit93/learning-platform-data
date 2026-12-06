@@ -1,21 +1,21 @@
-# Kiểm thử nghiệp vụ thuần và kiểm thử endpoint là các phạm vi khác nhau
+# Pure Business Testing and Endpoint Testing Are Different Scopes
 
-Trong ứng dụng Spring Web Services, một test gọi service Java trực tiếp có thể xác nhận quy tắc nghiệp vụ đúng, nhưng chưa chứng minh SOAP endpoint thực sự nhận thông điệp và gọi đúng service. Ngược lại, test gửi SOAP request qua endpoint có thể xác nhận dispatch, JAXB mapping và SOAP Fault, nhưng chưa chứng minh mọi quy tắc nghiệp vụ đúng ở các biên dữ liệu.
+In a Spring Web Services application, a test that calls a Java service directly can confirm that business rules are correct, but it does not prove that the SOAP endpoint actually receives the message and invokes the right service. Conversely, a test that sends a SOAP request through the endpoint can verify dispatch, JAXB mapping, and SOAP Faults, but it does not prove that all business rules hold across data boundaries.
 
-**Kiểm thử nghiệp vụ thuần** và **kiểm thử endpoint** trả lời hai nhóm câu hỏi khác nhau:
+**Pure business testing** and **endpoint testing** answer two different sets of questions:
 
-- Kiểm thử nghiệp vụ: với input và trạng thái miền cụ thể, service có tính toán, kiểm tra điều kiện và thay đổi trạng thái đúng không?
-- Kiểm thử endpoint: SOAP message được Spring-WS tiếp nhận, dispatch, unmarshal, validate, chuyển thành lời gọi ứng dụng và marshal response/Fault theo hợp đồng không?
+- Business testing: given specific domain inputs and state, does the service compute, check conditions, and mutate state correctly?
+- Endpoint testing: is the SOAP message received by Spring-WS, dispatched, unmarshalled, validated, translated into an application call, and marshalled into a response/Fault according to the contract?
 
-Bài thuộc chương **Kiểm thử máy chủ** của module **SPRING_WEB_SERVICES**. Module học phát triển SOAP theo hướng contract-first, thiết kế XSD/WSDL, ánh xạ JAXB, xây endpoint và SOAP client, xử lý SOAP Fault, interceptor, XML security, WS-Security, certificates và kiểm thử tương thích. Các lớp test phải bao phủ cả **domain behavior** và **hợp đồng SOAP/server pipeline**, đồng thời giữ ranh giới rõ ràng để test nhanh, ổn định và dễ chẩn đoán.
+This lesson belongs to the **Server Testing** chapter of the **SPRING_WEB_SERVICES** module. The module covers contract-first SOAP development, XSD/WSDL design, JAXB mapping, building endpoints and SOAP clients, SOAP Fault handling, interceptors, XML security, WS-Security, certificates, and interoperability testing. Test layers must cover both **domain behavior** and the **SOAP/server pipeline contract**, while keeping clear boundaries so tests stay fast, stable, and easy to diagnose.
 
-Ví dụ dùng JUnit 5, Mockito, Spring-WS Test và Spring Boot 3/Jakarta ở mức khái niệm. Tên class domain/JAXB là minh họa; API chính xác cần khớp phiên bản Spring-WS của dự án.
+Examples use JUnit 5, Mockito, Spring-WS Test, and Spring Boot 3/Jakarta conceptually. Domain and JAXB class names are illustrative; exact APIs must match your project's Spring-WS version.
 
-## 1. Hai phạm vi kiểm thử khác nhau
+## 1. Two different testing scopes
 
-### 1.1. Kiểm thử nghiệp vụ thuần (business/service test)
+### 1.1. Pure business testing (business/service test)
 
-Business test gọi application/domain service trực tiếp, không tạo SOAP Envelope và không cần chạy Spring-WS message dispatcher.
+A business test invokes an application/domain service directly without constructing a SOAP Envelope and without running the Spring-WS message dispatcher.
 
 ```mermaid
 flowchart LR
@@ -26,54 +26,54 @@ flowchart LR
     S --> A["OrderView / domain exception"]
 ```
 
-Lớp này phù hợp để kiểm:
+This layer is well suited for checking:
 
-- Quy tắc trạng thái đơn hàng, tính giá, giới hạn và điều kiện nghiệp vụ.
-- Tenant/resource authorization ở tầng service nếu thuộc trách nhiệm use case.
-- Dependency được gọi đúng hoặc không được gọi khi điều kiện không đạt.
-- Thay đổi trạng thái đúng trong tình huống thành công/thất bại.
-- Idempotency/duplicate ở mức application/domain nếu là yêu cầu use case.
-- Mapping lỗi miền sang exception có ý nghĩa ở tầng ứng dụng.
+- Order state rules, pricing calculations, limits, and business preconditions.
+- Tenant/resource authorization at the service layer when it is part of the use case responsibility.
+- Whether dependencies are called appropriately or skipped when conditions are not met.
+- Proper state transitions in success and failure scenarios.
+- Idempotency/duplicate handling at the application/domain level if required by the use case.
+- Mapping domain errors into meaningful application-layer exceptions.
 
-Business test không cần biết SOAP namespace, @PayloadRoot, SOAP 1.1/1.2, JAXB annotation hoặc WS-Addressing Header, trừ khi logic miền thực sự phụ thuộc dữ liệu ấy đã được adapter chuyển thành kiểu miền.
+A business test does not need to know about SOAP namespaces, @PayloadRoot, SOAP 1.1/1.2, JAXB annotations, or WS-Addressing Headers, unless domain logic genuinely depends on data that an adapter has already converted into domain types.
 
-### 1.2. Kiểm thử endpoint (endpoint/adapter test)
+### 1.2. Endpoint testing (endpoint/adapter test)
 
-Endpoint test gửi SOAP message vào Spring-WS dispatcher, thường qua MockWebServiceClient, để xác minh:
+An endpoint test sends a SOAP message into the Spring-WS dispatcher, typically via MockWebServiceClient, to verify:
 
-- QName payload dispatch tới đúng @Endpoint/@PayloadRoot.
-- SOAP Body được unmarshal vào JAXB request đúng.
-- Header, SOAP Action hoặc WS-Addressing metadata được đọc theo contract.
-- Interceptor, schema validation và security hooks chạy đúng.
-- Endpoint gọi application service với dữ liệu đã chuyển đổi.
-- Response được marshal đúng QName/namespace/element.
-- Exception được ánh xạ thành SOAP Fault đúng version/code/reason/detail đã thỏa thuận.
+- The payload QName dispatches to the right @Endpoint/@PayloadRoot.
+- The SOAP Body is unmarshalled into the right JAXB request.
+- Headers, SOAP Action, or WS-Addressing metadata are read according to contract.
+- Interceptors, schema validation, and security hooks execute properly.
+- The endpoint calls the application service with the converted data.
+- The response is marshalled with the expected QName/namespace/elements.
+- Exceptions are mapped to SOAP Faults matching the agreed version/code/reason/detail.
 
-Endpoint test kiểm **hợp đồng và bộ chuyển đổi**, không nên lặp lại hàng loạt tổ hợp quy tắc domain vốn đã thuộc business tests.
+Endpoint tests verify **the contract and adapter**, and should not repeat dozens of domain rule combinations that already belong in business tests.
 
-### 1.3. Bảng phân biệt
+### 1.3. Comparison table
 
-| Câu hỏi | Business test | Endpoint test |
+| Question | Business test | Endpoint test |
 | --- | --- | --- |
-| Partner A chỉ có quyền tenant A? | Có | Chỉ nếu endpoint/security adapter chịu trách nhiệm truyền principal |
-| Order thuộc tenant khác có bị chặn? | Có | Có thể thêm ca xuyên tầng |
-| XML orderId được unmarshal đúng? | Không | Có |
-| Payload QName sai bị reject? | Không | Có |
-| Header RequestedTenant thiếu/trùng? | Không nếu đã chuyển thành input hợp lệ | Có |
-| @PayloadRoot mapping đúng? | Không | Có |
-| Fault code/reason SOAP đúng? | Không | Có |
-| Tính phí đúng mọi edge cases? | Có | Không nên nhân bản toàn bộ |
-| TLS/mTLS handshake thật? | Không | Cần HTTP/TLS integration test |
+| Does Partner A only have access to tenant A? | Yes | Only if the endpoint/security adapter is responsible for forwarding the principal |
+| Are orders belonging to another tenant blocked? | Yes | Cross-layer cases may be added |
+| Is the XML orderId unmarshalled properly? | No | Yes |
+| Is a wrong payload QName rejected? | No | Yes |
+| Is a missing/duplicate RequestedTenant Header handled? | No, if already converted into valid input | Yes |
+| Is @PayloadRoot mapping correct? | No | Yes |
+| Are SOAP Fault code/reason correct? | No | Yes |
+| Are fees calculated correctly for all edge cases? | Yes | Should not duplicate the full matrix |
+| Does real TLS/mTLS handshake work? | No | Requires an HTTP/TLS integration test |
 
-## 2. Vì sao không thể dùng một loại test thay loại kia?
+## 2. Why cannot one test type replace the other?
 
-Test gọi trực tiếp OrderQueryService có thể pass dù @PayloadRoot sai namespace, JAXB mapping làm mất field, Header reader dùng sai namespace URI, WSS4J interceptor chưa đăng ký, schema validation không chạy, exception resolver trả Fault sai hoặc MessageDispatcherServlet chưa map đúng URL.
+A test calling OrderQueryService directly can pass even when @PayloadRoot has the wrong namespace, JAXB mapping drops a field, a Header reader uses the wrong namespace URI, a WSS4J interceptor is not registered, schema validation does not run, an exception resolver returns the wrong Fault, or MessageDispatcherServlet is mapped to the wrong URL.
 
-Endpoint test chỉ gửi happy path có thể pass dù repository query không scope tenant, business policy cho phép trạng thái sai, retry ghi dữ liệu hai lần, amount/limit sai ở giá trị biên hoặc nhánh nghiệp vụ hiếm chưa được kiểm thử.
+An endpoint test that only sends a happy path can pass even when a repository query is not tenant-scoped, a business policy allows an invalid state, retries write data twice, amounts/limits fail at boundary values, or a rare business branch is untested.
 
-**Không có test nào tự động bao gồm test kia.** Business test chứng minh logic miền; endpoint test chứng minh adapter SOAP và luồng dispatcher trong phạm vi test; HTTP/TLS integration test chứng minh transport thực.
+**Neither test automatically covers the other.** Business tests prove domain logic; endpoint tests prove the SOAP adapter and dispatcher pipeline within test scope; HTTP/TLS integration tests prove real transport.
 
-## 3. Bản đồ các lớp kiểm thử server Spring-WS
+## 3. Map of Spring-WS server testing layers
 
 ```mermaid
 flowchart TD
@@ -91,21 +91,21 @@ flowchart TD
     U3["HTTP integration tests"] -.-> H
 ```
 
-| Lớp | Công cụ thường dùng | Mục tiêu |
+| Layer | Common tools | Goal |
 | --- | --- | --- |
-| Domain/business unit | JUnit, Mockito, AssertJ | Quy tắc nghiệp vụ nhanh, cô lập |
-| Application integration | Spring Test, test database/fakes | Wiring, transaction, repository |
-| Spring-WS endpoint | MockWebServiceClient | Dispatch, JAXB, Header, interceptor, Fault |
-| SOAP client adapter | MockWebServiceServer | Request/response của WebServiceTemplate |
+| Domain/business unit | JUnit, Mockito, AssertJ | Fast, isolated business rules |
+| Application integration | Spring Test, test database/fakes | Wiring, transactions, repositories |
+| Spring-WS endpoint | MockWebServiceClient | Dispatch, JAXB, Headers, interceptors, Faults |
+| SOAP client adapter | MockWebServiceServer | Request/response behavior of WebServiceTemplate |
 | HTTP server integration | SpringBootTest + HTTP client | Servlet mapping, filter chain, sender/receiver |
-| TLS/mTLS/security integration | Test PKI, HTTP/TLS server, WSS4J fixtures | Certificate, signature, trust |
-| Partner interoperability | Contract fixtures/staging | Serializer, SOAP version, WS-* khác biệt |
+| TLS/mTLS/security integration | Test PKI, HTTP/TLS server, WSS4J fixtures | Certificates, signatures, trust |
+| Partner interoperability | Contract fixtures/staging | Serializer, SOAP version, WS-* differences |
 
-Chọn tầng test theo rủi ro và ranh giới cần chứng minh; không phải mọi bài toán đều cần mọi tầng.
+Choose test layers based on the risks and boundaries you need to prove; not every problem requires every layer.
 
-## 4. Business test tập trung vào hành vi
+## 4. Behavior-focused business tests
 
-Giả sử service nhận tenant và order ID đã được endpoint adapter đọc; caller là identity đã xác minh. Tenant policy do server quản lý, repository truy vấn theo tenant scope.
+Suppose the service receives a tenant and order ID already read by the endpoint adapter; the caller is a verified identity. Tenant policy is managed by the server, and the repository queries with tenant scope.
 
 ### 4.1. Domain contracts
 
@@ -132,9 +132,9 @@ public enum OrderStatus {
 }
 ```
 
-Ví dụ dùng số nguyên theo đơn vị tiền nhỏ nhất để tránh sai số floating point; domain tiền thực tế cần currency và scale rõ ràng.
+The example uses integers in minor currency units to avoid floating-point precision errors; real monetary domains need explicit currency and scale.
 
-### 4.2. Service chứa quy tắc ứng dụng
+### 4.2. Service holding application rules
 
 ```java
 package com.example.orders;
@@ -169,7 +169,7 @@ public class OrderQueryService {
 }
 ```
 
-Kiểu phụ:
+Supporting types:
 
 ```java
 package com.example.orders;
@@ -186,9 +186,9 @@ public final class OrderNotFoundException
         extends RuntimeException { }
 ```
 
-Trong dự án thật, mỗi public type nằm trong file riêng. VerifiedPartner phải đến từ identity đã xác minh, không lấy trực tiếp từ SOAP Header.
+In a real project, each public type lives in its own file. VerifiedPartner must come from a verified identity, not directly from a SOAP Header.
 
-### 4.3. Unit test với JUnit và Mockito
+### 4.3. Unit tests with JUnit and Mockito
 
 ```java
 package com.example.orders;
@@ -262,27 +262,27 @@ class OrderQueryServiceTest {
 }
 ```
 
-Test không dựng SOAP message vì đang kiểm service. verifyNoInteractions chứng minh policy từ chối trước khi đọc dữ liệu. Repository method mang cả tenant và order ID để thể hiện data scope. Không mock chính service vì như vậy chỉ kiểm setup mock.
+These tests do not construct SOAP messages because they test the service. verifyNoInteractions proves the policy rejects access before reading data. The repository method takes both tenant and order ID to enforce data scope. Do not mock the service under test itself, as that only verifies mock setup.
 
-## 5. Business test và Spring Method Security
+## 5. Business tests and Spring Method Security
 
-Nếu service dùng @PreAuthorize, phân biệt test policy/domain thuần với test method security integration. Unit test tạo object bằng new không chạy Spring AOP proxy, do đó không chứng minh annotation hoạt động.
+If a service uses @PreAuthorize, distinguish pure policy/domain tests from method-security integration tests. A unit test instantiating objects with `new` does not run through the Spring AOP proxy, so it does not prove that annotations work.
 
-Method-security test cần Spring context có @EnableMethodSecurity, service bean và dependency. Cài SecurityContext bằng Spring Security Test support hoặc test authentication provider, rồi clear context sau test.
+Method-security tests require a Spring context with @EnableMethodSecurity, the service bean, and its dependencies. Populate SecurityContext using Spring Security Test support or a test authentication provider, then clear the context after the test.
 
-Các điểm dễ bỏ sót:
+Commonly missed details:
 
-- Method security phải được bật.
-- Self-invocation qua this.protectedMethod() có thể không đi qua proxy.
-- @WithMockUser tạo principal giả cho authorization test; không kiểm JWT signature, issuer, mTLS hay WS-Security.
-- Không gán authority từ SOAP Header tự khai.
-- Kiểm repository/object policy độc lập để ngăn IDOR/cross-tenant query.
+- Method security must actually be enabled.
+- Self-invocation via `this.protectedMethod()` can bypass the proxy.
+- @WithMockUser creates a mock principal for authorization tests; it does not verify JWT signatures, issuers, mTLS, or WS-Security.
+- Never assign authorities from self-asserted SOAP Headers.
+- Verify repository/object policies independently to prevent IDOR/cross-tenant queries.
 
-## 6. Kiểm thử endpoint bằng MockWebServiceClient
+## 6. Endpoint testing with MockWebServiceClient
 
-Spring-WS Test có MockWebServiceClient để gửi SOAP message qua Spring-WS MessageDispatcher trong test context. Nó phù hợp kiểm endpoint adapter mà không cần mở HTTP server.
+Spring-WS Test provides MockWebServiceClient to send SOAP messages through the Spring-WS MessageDispatcher inside a test context. It is ideal for testing endpoint adapters without starting an HTTP server.
 
-### 6.1. Cấu hình test endpoint
+### 6.1. Configuring the endpoint test
 
 ```java
 import org.junit.jupiter.api.BeforeEach;
@@ -304,9 +304,9 @@ class OrdersEndpointTest {
 }
 ```
 
-OrdersEndpointTestConfiguration là test configuration của dự án, cung cấp endpoint, schema/JAXB marshaller, interceptors và mock application service. Ví dụ thể hiện cách tạo client, không định nghĩa toàn bộ dependency graph.
+OrdersEndpointTestConfiguration is the project's test configuration providing the endpoint, schema/JAXB marshaller, interceptors, and mock application service. This example shows how to create the client, not the full dependency graph.
 
-### 6.2. Gửi SOAP request và kiểm response
+### 6.2. Sending a SOAP request and asserting the response
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -316,7 +316,7 @@ import static org.springframework.ws.test.server.ResponseMatchers.noFault;
 import static org.springframework.ws.test.server.ResponseMatchers.payload;
 
 class OrdersEndpointPayloadTest {
-    // client được cấu hình trong Spring test context.
+    // client is configured in the Spring test context.
     @Test
     void mapsGetOrderPayloadToResponse() {
         String request = """
@@ -340,20 +340,20 @@ class OrdersEndpointPayloadTest {
 }
 ```
 
-Đây là fragment minh họa; context cần mock service trả OrderView và Header nếu endpoint yêu cầu. API matcher cần đối chiếu Spring-WS Test version. So payload XML theo semantics thay vì string toàn Envelope vì prefix/whitespace có thể khác nhưng nội dung tương đương.
+This is an illustrative fragment; the context needs a mocked service returning OrderView and Headers if the endpoint requires them. Matcher APIs should be checked against your Spring-WS Test version. Compare XML payloads semantically rather than comparing the entire Envelope as a string, since prefixes and whitespace can differ while content remains equivalent.
 
-### 6.3. Xác minh endpoint gọi đúng service
+### 6.3. Verifying the endpoint calls the right service
 
 ```java
 verify(orderQueryService).getOrder(
         verifiedPartner, "TENANT-A", "ORD-1001");
 ```
 
-Assertion chứng minh endpoint chuyển đúng input xuống application boundary, không chứng minh domain logic. Business test xác minh logic; integration test khác có thể nối service thật với test repository.
+This assertion proves the endpoint passes the right inputs across the application boundary; it does not prove domain logic. Business tests verify the logic; other integration tests can wire the real service with a test repository.
 
-## 7. Kiểm thử SOAP Header riêng với Body
+## 7. Testing SOAP Headers separately from the Body
 
-SOAP Header không mặc nhiên là payload JAXB ánh xạ từ Body. Nếu endpoint đọc RequestedTenant hoặc CorrelationId qua MessageContext, endpoint test cần gửi Envelope:
+A SOAP Header is not automatically part of the JAXB payload mapped from the Body. If an endpoint reads RequestedTenant or CorrelationId via MessageContext, the endpoint test needs to send a full Envelope:
 
 ```xml
 <s:Envelope
@@ -372,15 +372,15 @@ SOAP Header không mặc nhiên là payload JAXB ánh xạ từ Body. Nếu endp
 </s:Envelope>
 ```
 
-Kiểm Header đúng QName/namespace; prefix khác nhưng URI giống; local name giống nhưng namespace khác; Header bắt buộc thiếu; Header trùng/mơ hồ; độ dài/format; nested XML; mustUnderstand và SOAP role/actor. Context Header vẫn là input; principal/authority đến từ security layer.
+Test Headers for exact QName/namespace; different prefix with the same URI; same local name with a different namespace; missing required Header; duplicate/ambiguous Headers; length/format; nested XML; mustUnderstand and SOAP role/actor. Context Headers remain inputs; principal/authority must come from the security layer.
 
-Một reader unit test nhanh hơn, nhưng cần ít nhất một endpoint test bảo đảm reader được gọi đúng trong pipeline.
+A reader unit test is faster, but at least one endpoint test is needed to ensure the reader is invoked properly in the pipeline.
 
-## 8. Kiểm thử JAXB marshalling và unmarshalling
+## 8. Testing JAXB marshalling and unmarshalling
 
-Contract-first thường sinh JAXB classes từ XSD. Lỗi thường gặp gồm namespace URI/elementFormDefault không khớp, optional/nillable sai, minOccurs/maxOccurs hoặc sequence order không đúng, date/time/decimal/enum/timezone mapping không thống nhất và generated classes không đồng bộ khi XSD đổi.
+Contract-first development typically generates JAXB classes from XSD. Common errors include mismatched namespace URI/elementFormDefault, wrong optional/nillable settings, incorrect minOccurs/maxOccurs or sequence order, inconsistent date/time/decimal/enum/timezone mappings, and generated classes going out of sync when the XSD changes.
 
-Nên có mapping tests nhỏ cho kiểu/schema nhạy cảm và endpoint tests xác minh tích hợp trong SOAP Body:
+You should have small mapping tests for sensitive types/schemas and endpoint tests verifying integration in the SOAP Body:
 
 ```java
 @Test
@@ -398,199 +398,199 @@ void unmarshalsOrderRequestWithExpectedNamespace() throws Exception {
 }
 ```
 
-Fragment cần marshaller cấu hình với XSD/generated classes và imports tương ứng. Nó kiểm JAXB mapping, chưa kiểm Envelope, dispatch hay interceptor.
+This fragment requires a marshaller configured with the XSD/generated classes and corresponding imports. It tests JAXB mapping, not the Envelope, dispatch, or interceptors.
 
-## 9. Kiểm thử XSD validation và lỗi payload
+## 9. Testing XSD validation and payload errors
 
-Nếu server dùng PayloadValidatingInterceptor, test cả:
+If the server uses PayloadValidatingInterceptor, test all of the following:
 
-| Input | Kỳ vọng |
+| Input | Expected behavior |
 | --- | --- |
-| Payload hợp lệ | Đi tiếp endpoint |
-| Thiếu orderId bắt buộc | Validation fault |
-| orderId sai type/pattern | Validation fault |
-| Element không thuộc schema | Reject theo cấu hình |
-| Namespace sai | Không dispatch/validation fault |
-| XML well-formed nhưng schema-invalid | Reject |
-| Envelope malformed | SOAP parse/protocol fault ở tầng phù hợp |
+| Valid payload | Proceeds to endpoint |
+| Missing required orderId | Validation fault |
+| orderId with invalid type/pattern | Validation fault |
+| Element not in schema | Rejected per configuration |
+| Wrong namespace | Not dispatched / validation fault |
+| Well-formed XML that is schema-invalid | Rejected |
+| Malformed Envelope | SOAP parse/protocol fault at the appropriate layer |
 
-Schema validation không phải business validation. orderId đúng format nhưng không tồn tại là lỗi domain; amount hợp lệ kiểu decimal nhưng vượt hạn mức vẫn bị business policy từ chối.
+Schema validation is not business validation. An orderId with a valid format that does not exist is a domain error; a decimal-valid amount that exceeds a limit is still rejected by business policy.
 
-Với payload sai schema, endpoint test nên xác minh service không được gọi:
+For schema-invalid payloads, the endpoint test should verify that the service is never called:
 
 ```java
 verifyNoInteractions(orderQueryService);
 ```
 
-Kiểm pipeline thực tế thay vì giả định interceptor nào cũng chạy ở vị trí đã định.
+Test the actual pipeline rather than assuming every interceptor runs in its intended position.
 
-## 10. Kiểm thử SOAP Fault và exception mapping
+## 10. Testing SOAP Faults and exception mapping
 
-Business test xác nhận service ném đúng domain exception; endpoint test xác nhận exception được chuyển thành SOAP Fault đúng SOAP version, code/subcode, reason và detail được phép công khai.
+Business tests verify that the service throws the right domain exception; endpoint tests verify that exceptions are translated into SOAP Faults with the right SOAP version, code/subcode, reason, and publicly allowed detail.
 
-| Tình huống | Business test | Endpoint test |
+| Scenario | Business test | Endpoint test |
 | --- | --- | --- |
-| Order không tồn tại | OrderNotFoundException | Fault code/reason theo contract |
-| Caller không có quyền | Access denied | Fault/HTTP behavior an toàn |
-| XML không hợp lệ | Không thuộc domain service | SOAP parse/validation Fault |
-| Header bắt buộc thiếu | Không thuộc domain service nếu adapter validate | Client/Sender Fault |
+| Order does not exist | OrderNotFoundException | Fault code/reason per contract |
+| Caller lacks permission | Access denied | Safe Fault/HTTP behavior |
+| Invalid XML | Outside domain service scope | SOAP parse/validation Fault |
+| Missing required Header | Outside domain service if validated by adapter | Client/Sender Fault |
 | Dependency timeout | Application error mapping/retry | Fault/HTTP response contract |
-| Lỗi lập trình bất ngờ | Không lộ stack ra API | Generic server Fault, không lộ nội bộ |
+| Unexpected programming error | Do not leak stack trace to API | Generic server Fault without internal leaks |
 
-Không assert stack trace/detail nội bộ. Client cần mã lỗi ổn định; log nội bộ dùng correlation ID. HTTP filter/TLS handshake có thể từ chối trước SOAP dispatcher nên không nhất thiết có SOAP Fault.
+Do not assert internal stack traces or internal details. Clients need stable error codes; internal logs use correlation IDs. HTTP filters or TLS handshakes may reject requests before the SOAP dispatcher, so a SOAP Fault is not always produced.
 
-## 11. Kiểm thử interceptor và WS-Security
+## 11. Testing interceptors and WS-Security
 
-Endpoint test có thể xác minh interceptor được đăng ký và hành vi cơ bản:
+Endpoint tests can verify that interceptors are registered and test their basic behavior:
 
-- Request thiếu security action bị từ chối nếu policy yêu cầu.
-- XML Signature sai hoặc cert không trusted bị từ chối.
-- Timestamp hết hạn/replay được xử lý theo policy.
-- SOAP Body/Header bắt buộc thực sự được ký.
-- Schema validation chạy theo cấu hình.
-- Request bị reject không gọi service và không có side effect.
+- Requests missing a required security action are rejected if policy requires it.
+- Invalid XML Signatures or untrusted certificates are rejected.
+- Expired timestamps or replays are handled according to policy.
+- Required SOAP Body/Headers are actually signed.
+- Schema validation runs as configured.
+- Rejected requests do not invoke the service and produce no side effects.
 
-Không chỉ kiểm có ds:Signature hoặc một SOAP Fault. Với XML Signature, dùng test fixture ký bằng test key; thêm ca **signature math hợp lệ nhưng Body không được ký** nếu policy yêu cầu Body signed. Kiểm signer trust, actual signed parts và đúng DOM node endpoint tiêu thụ để phòng XML Signature Wrapping.
+Do not merely check for the presence of ds:Signature or any SOAP Fault. For XML Signatures, use fixtures signed with test keys; include a case where **signature math is valid but the Body is unsigned** if policy requires a signed Body. Verify signer trust, actual signed parts, and that the exact DOM node verified is the one consumed by the endpoint to prevent XML Signature Wrapping.
 
-### 11.1. MockWebServiceClient không thay HTTP/TLS test
+### 11.1. MockWebServiceClient does not replace HTTP/TLS tests
 
-MockWebServiceClient chạy qua Spring-WS MessageDispatcher trong test context; nó không tự chứng minh servlet mapping URL, Spring Security FilterChain/HTTP 401-403, TLS/mTLS handshake, proxy header stripping, DNS rebinding hoặc egress policy. Các ranh giới này cần HTTP/server/network integration tests.
+MockWebServiceClient runs through the Spring-WS MessageDispatcher inside a test context; it does not prove servlet URL mappings, Spring Security FilterChain/HTTP 401-403 handling, TLS/mTLS handshakes, proxy header stripping, DNS rebinding, or egress policies. Those boundaries require HTTP/server/network integration tests.
 
-## 12. Phối hợp business test và endpoint test
+## 12. Combining business tests and endpoint tests
 
-Một bộ test hợp lý cho GetOrder:
+A balanced test suite for GetOrder:
 
-1. **Business unit tests:** tenant policy, object ownership, order missing, status, amount và edge cases.
-2. **Endpoint tests:** request QName, JAXB field mapping, tenant Header, dispatch, service invocation và response XML.
-3. **Fault tests:** exception mapping và SOAP 1.1/1.2 behavior.
-4. **Security integration tests:** JWT/WS-Security/mTLS, signed parts và authorization theo principal.
-5. **HTTP contract tests:** đi qua servlet/filter chain, kiểm URL, media type, status và SOAP Envelope.
-6. **Partner interoperability tests:** fixtures/response của stack đối tác để phát hiện khác biệt namespace, encoding, SOAP Action và WS-*.
+1. **Business unit tests:** tenant policy, object ownership, missing order, status, amount, and edge cases.
+2. **Endpoint tests:** request QName, JAXB field mapping, tenant Header, dispatch, service invocation, and response XML.
+3. **Fault tests:** exception mapping and SOAP 1.1/1.2 behavior.
+4. **Security integration tests:** JWT/WS-Security/mTLS, signed parts, and principal-based authorization.
+5. **HTTP contract tests:** traversing the servlet/filter chain, checking URL, media type, status, and SOAP Envelope.
+6. **Partner interoperability tests:** fixtures/responses from partner stacks to catch differences in namespaces, encoding, SOAP Action, and WS-*.
 
-Không chuyển mọi business edge case thành SOAP endpoint test; setup lớn làm suite chậm và khó xác định lỗi. Cũng không chỉ có business tests rồi kết luận WSDL/JAXB/endpoint mapping đúng.
+Do not turn every business edge case into a SOAP endpoint test; heavy setup slows the suite down and makes failures harder to pinpoint. Conversely, do not rely solely on business tests and assume WSDL/JAXB/endpoint mapping is right.
 
-## 13. So sánh XML response bền vững
+## 13. Robust XML response comparison
 
-SOAP/XML tương đương về ngữ nghĩa có thể khác prefix namespace, vị trí khai báo namespace, indentation/whitespace, attribute ordering hoặc XML declaration. So string thô dễ false-negative.
+Semantically equivalent SOAP/XML can differ in namespace prefixes, namespace declaration placement, indentation/whitespace, attribute ordering, or XML declaration. Raw string comparison easily causes false negatives.
 
-Dùng XML-aware matcher hoặc parse DOM và assert QName, attributes, text values, child order theo contract. Không normalize bằng cách bỏ qua khác biệt có ý nghĩa như namespace URI, element order khi XSD dùng sequence hoặc nil/absent.
+Use XML-aware matchers or parse the DOM and assert QNames, attributes, text values, and child order per contract. Do not normalize away meaningful differences such as namespace URIs, element order when XSD uses `sequence`, or `nil` vs absent elements.
 
-Một response test nên kiểm SOAP version, payload QName, namespace URI, required elements/attributes, optional/nillable semantics, Fault/normal response và Header Action/RelatesTo nếu hợp đồng yêu cầu.
+A response test should verify the SOAP version, payload QName, namespace URI, required elements/attributes, optional/nillable semantics, Fault vs normal response, and Action/RelatesTo Headers if required by contract.
 
-## 14. Fixtures và tính độc lập
+## 14. Fixtures and test isolation
 
-- Dùng factory/helper tạo Order, VerifiedPartner và JAXB request hợp lệ.
-- Dữ liệu deterministic, không phụ thuộc giờ hệ thống hoặc thứ tự chạy.
-- Reset mock/database/context sau mỗi test.
-- Không dùng certificate/private key production; tạo test PKI riêng.
-- Không gọi đối tác thật trong unit/endpoint tests thông thường.
-- Lưu XML fixture theo tên phản ánh case: valid request, invalid namespace, missing header, invalid signature.
+- Use factories/helpers to create valid Order, VerifiedPartner, and JAXB request objects.
+- Keep data deterministic, independent of system clock or execution order.
+- Reset mocks, databases, and contexts after every test.
+- Never use production certificates or private keys; generate dedicated test PKI.
+- Do not call real partners in standard unit/endpoint tests.
+- Name XML fixture files after the case they represent: valid request, invalid namespace, missing header, invalid signature.
 
-Không chia sẻ mutable SOAP message/JAXB object giữa các test chạy song song. Tránh phụ thuộc dữ liệu test khác tạo.
+Do not share mutable SOAP messages or JAXB objects across parallel tests. Avoid depending on data created by other tests.
 
-## 15. Lỗi thiết kế test thường gặp
+## 15. Common test design mistakes
 
-| Cách làm | Vấn đề | Cải thiện |
+| Practice | Problem | Improvement |
 | --- | --- | --- |
-| Chỉ test service Java | Bỏ sót dispatch/JAXB/Header/interceptor | Thêm endpoint tests |
-| Chỉ test endpoint happy path | Thiếu business edge cases | Unit test service riêng |
-| Mock toàn bộ endpoint và service | Không chạy logic thực | Mock boundary ngoài |
-| So response bằng string toàn Envelope | Prefix/whitespace gây nhiễu | XML-aware assertions |
-| new service rồi tin @PreAuthorize | Không chạy proxy | Method-security test qua Spring context |
-| MockWebServiceClient chứng minh TLS | Không có handshake thật | HTTP/TLS integration test |
-| Chỉ assert Fault xuất hiện | Không biết Fault mapping đúng | Assert SOAP Fault contract |
-| Không kiểm no-interaction với invalid input | Service vẫn có thể bị gọi | Assert không có side effect |
-| Dùng production key làm fixture | Lộ private key | Test PKI riêng |
-| Endpoint test quá nhiều domain logic | Suite chậm, khó chẩn đoán | Tách business và adapter tests |
+| Testing only the Java service | Misses dispatch/JAXB/Header/interceptors | Add endpoint tests |
+| Testing only the endpoint happy path | Misses business edge cases | Unit test the service separately |
+| Mocking both endpoint and service | Real logic never executes | Mock only external boundaries |
+| Comparing responses as full Envelope strings | Prefix/whitespace noise | Use XML-aware assertions |
+| Calling `new Service()` and trusting @PreAuthorize | Proxy does not run | Test method security via Spring context |
+| Using MockWebServiceClient to prove TLS | No real handshake happens | Run HTTP/TLS integration tests |
+| Asserting only that a Fault occurred | Cannot confirm Fault mapping is right | Assert the SOAP Fault contract |
+| Not checking no-interaction on invalid input | Service might still be invoked | Assert no side effects occur |
+| Using production keys in fixtures | Leaks private keys | Use dedicated test PKI |
+| Testing too much domain logic in endpoint tests | Slow suite, hard to diagnose | Separate business and adapter tests |
 
-## 16. Ma trận kiểm thử đề xuất
+## 16. Recommended test matrix
 
-| Nhóm | Ca thành công | Ca từ chối/lỗi |
+| Group | Success cases | Rejection/error cases |
 | --- | --- | --- |
-| Business | Tenant được phép, order tồn tại | Tenant sai, order thiếu, state sai |
-| Mapping | Payload QName/field hợp lệ | Namespace sai, required field thiếu |
-| Header | RequestedTenant đúng định dạng | Thiếu, duplicate, namespace lạ |
-| XSD | Body đúng schema | Schema-invalid, element lạ |
-| Dispatch | Đúng operation/action | QName/action mismatch |
+| Business | Allowed tenant, existing order | Wrong tenant, missing order, invalid state |
+| Mapping | Valid payload QName/fields | Wrong namespace, missing required field |
+| Header | Well-formed RequestedTenant | Missing, duplicate, unknown namespace |
+| XSD | Schema-valid Body | Schema-invalid, unknown element |
+| Dispatch | Right operation/action | QName/action mismatch |
 | SOAP Fault | Success response | Domain/validation/security exception |
-| WS-Security | Trusted signer, parts signed | Signature sai, cert lạ, Body unsigned, replay |
-| Authorization | Principal có quyền tenant/object | Cross-tenant, scope thiếu |
-| HTTP/TLS | URL/hostname/client cert đúng | 401/403, hostname mismatch, mTLS fail |
-| Reliability | Retry/idempotency đúng | Timeout, duplicate, dependency failure |
+| WS-Security | Trusted signer, signed parts | Bad signature, unknown cert, unsigned Body, replay |
+| Authorization | Principal has tenant/object rights | Cross-tenant, missing scope |
+| HTTP/TLS | Valid URL/hostname/client cert | 401/403, hostname mismatch, mTLS fail |
+| Reliability | Correct retry/idempotency | Timeout, duplicate, dependency failure |
 
-Không cần nhân Cartesian product của toàn bộ nhóm. Chọn ca độc lập cho từng policy và một số ca xuyên tầng ở ranh giới có thể tương tác.
+You do not need the Cartesian product of all groups. Select independent cases per policy plus targeted cross-layer cases at boundaries where interactions can occur.
 
-## 17. Quy trình viết test mới
+## 17. Workflow for writing a new test
 
-1. Xác định câu hỏi: domain rule, mapping hay transport?
-2. Chọn tầng test nhỏ nhất có thể chứng minh câu hỏi.
-3. Chuẩn bị fixture hợp lệ tối thiểu.
-4. Chỉ mock dependency nằm ngoài phạm vi kiểm thử.
-5. Assert output, exception/Fault và side effect quan trọng.
-6. Thêm negative case đối xứng cho ranh giới bảo mật/validation.
-7. Nếu behavior phụ thuộc Spring config, chạy qua context/proxy thật.
-8. Nếu behavior phụ thuộc HTTP/TLS, chạy integration test qua transport thực.
-9. Khi fail, phân loại domain, adapter, dispatcher, security, transport hay partner compatibility.
+1. Identify the question: domain rule, mapping, or transport?
+2. Pick the smallest test layer capable of proving the question.
+3. Prepare minimal valid fixtures.
+4. Mock only dependencies outside the scope under test.
+5. Assert outputs, exceptions/Faults, and key side effects.
+6. Add symmetric negative cases for security and validation boundaries.
+7. If behavior depends on Spring configuration, run through the real context/proxy.
+8. If behavior depends on HTTP/TLS, run an integration test over real transport.
+9. When a test fails, classify whether the root cause is domain, adapter, dispatcher, security, transport, or partner compatibility.
 
-Một test tốt thất bại vì một lý do đọc được. Tránh assert nhiều implementation details không thuộc contract.
+A good test fails for one clear, readable reason. Avoid asserting implementation details that are not part of the contract.
 
-## 18. Bài tập tự kiểm tra
+## 18. Self-check exercises
 
-**Câu 1.** Unit test gọi OrderQueryService thành công. Nó chứng minh @PayloadRoot mapping đúng không?
+**Question 1.** A unit test calling OrderQueryService passes. Does that prove @PayloadRoot mapping is correct?
 
-**Đáp án:** Không. Unit test không chạy Spring-WS dispatcher; cần endpoint test gửi SOAP payload QName.
+**Answer:** No. Unit tests do not run the Spring-WS dispatcher; you need an endpoint test sending the SOAP payload QName.
 
-**Câu 2.** MockWebServiceClient test endpoint thành công có chứng minh business edge cases đúng?
+**Question 2.** Does a passing MockWebServiceClient endpoint test prove that all business edge cases are correct?
 
-**Đáp án:** Không. Nó kiểm adapter theo fixture; edge cases thuộc business tests.
+**Answer:** No. It verifies the adapter against fixtures; edge cases belong in business tests.
 
-**Câu 3.** Vì sao không gửi full SOAP Envelope cho mọi test?
+**Question 3.** Why not send a full SOAP Envelope for every test?
 
-**Đáp án:** Setup lớn, chậm và khó xác định lỗi. Logic miền có thể kiểm trực tiếp; chỉ dùng SOAP test khi ranh giới SOAP cần xác minh.
+**Answer:** Heavy setup makes tests slow and failures harder to diagnose. Domain logic can be tested directly; reserve SOAP tests for verifying SOAP boundaries.
 
-**Câu 4.** Test new Service có kiểm @PreAuthorize không?
+**Question 4.** Does testing `new Service()` verify @PreAuthorize?
 
-**Đáp án:** Không nếu gọi object ngoài Spring proxy. Cần context có method security và gọi bean qua proxy.
+**Answer:** No, if called outside the Spring proxy. You need a Spring context with method security enabled and must call the bean through the proxy.
 
-**Câu 5.** JAXB unmarshalling test pass đã chứng minh endpoint dispatch đúng chưa?
+**Question 5.** Does a passing JAXB unmarshalling test prove endpoint dispatch works?
 
-**Đáp án:** Chưa. Cần endpoint test qua MockWebServiceClient.
+**Answer:** Not yet. You still need an endpoint test through MockWebServiceClient.
 
-**Câu 6.** Payload đúng XSD nhưng order không tồn tại. Lỗi thuộc schema hay nghiệp vụ?
+**Question 6.** A payload is schema-valid against XSD, but the order does not exist. Is this a schema or business error?
 
-**Đáp án:** Nghiệp vụ/domain. XSD kiểm cấu trúc và kiểu dữ liệu.
+**Answer:** Business/domain. XSD checks structure and data types.
 
-**Câu 7.** Vì sao endpoint test cần verifyNoInteractions(service) khi request sai schema?
+**Question 7.** Why should an endpoint test call `verifyNoInteractions(service)` on schema-invalid requests?
 
-**Đáp án:** Chứng minh validation chặn request trước khi business logic được gọi.
+**Answer:** To prove validation blocks the request before business logic is invoked.
 
-**Câu 8.** Có thể so response SOAP bằng string không?
+**Question 8.** Can you compare SOAP responses using plain strings?
 
-**Đáp án:** Có thể ở format cố định, nhưng XML-aware assertion thường bền hơn và vẫn kiểm namespace/structure.
+**Answer:** You can if the format is strictly fixed, but XML-aware assertions are usually more resilient while still checking namespaces and structure.
 
-**Câu 9.** noFault() đủ kiểm Fault contract chưa?
+**Question 9.** Is `noFault()` enough to test the Fault contract?
 
-**Đáp án:** Không. Khi test lỗi cần assert Fault code/reason/detail và không lộ nội bộ.
+**Answer:** No. When testing error paths, assert the Fault code/reason/detail and verify no internal details leak.
 
-**Câu 10.** MockWebServiceClient chứng minh HTTP 401 của Spring Security không?
+**Question 10.** Does MockWebServiceClient prove Spring Security HTTP 401 behavior?
 
-**Đáp án:** Không nhất thiết; nó thường gọi dispatcher mà không qua servlet filter chain. Cần HTTP integration test.
+**Answer:** Not necessarily; it typically invokes the dispatcher without going through the servlet filter chain. An HTTP integration test is needed.
 
-**Câu 11.** Test ký SOAP có cần kiểm actual signed Body không?
+**Question 11.** Should a SOAP signature test check that the Body was actually signed?
 
-**Đáp án:** Có. Signature hiện diện chưa chứng minh Body/Headers được ký hoặc signer trusted.
+**Answer:** Yes. The mere presence of a signature does not prove the Body/Headers were signed or that the signer is trusted.
 
-**Câu 12.** Business test dùng principal giả có chứng minh JWT decoder verify issuer/audience đúng?
+**Question 12.** Does a business test using a mock principal prove the JWT decoder verifies issuer and audience properly?
 
-**Đáp án:** Không. Nó chỉ kiểm policy với principal fixture; cần resource-server integration test.
+**Answer:** No. It only tests policy against a principal fixture; you need a resource-server integration test.
 
-## Ghi nhớ
+## Key takeaways
 
-- **Business/service test** xác minh quy tắc nghiệp vụ, policy, trạng thái và dependency; không kiểm SOAP dispatch/JAXB/interceptor.
-- **Endpoint test** xác minh Spring-WS nhận SOAP message, dispatch, mapping, Header, validation, service invocation và response/Fault; không thay thế toàn bộ business edge-case tests.
-- **MockWebServiceClient** kiểm message dispatcher trong test context; không tự chứng minh HTTP filter chain, TLS/mTLS, DNS hoặc proxy.
-- **MockWebServiceServer** kiểm SOAP client request/response; không chứng minh endpoint server hoặc authorization.
-- **XSD validation không phải business validation**; JAXB mapping không phải authorization.
-- Test method security phải đi qua Spring proxy; object khởi tạo trực tiếp không chứng minh @PreAuthorize.
-- Kiểm SOAP/XML bằng QName, namespace và cấu trúc thay vì phụ thuộc prefix/whitespace; test Fault theo contract.
-- Thêm negative tests cho Header, schema, signature, tenant và side effects; chọn tầng test nhỏ nhất có thể chứng minh hành vi.
+- **Business/service tests** verify business rules, policies, state, and dependencies; they do not test SOAP dispatch, JAXB, or interceptors.
+- **Endpoint tests** verify that Spring-WS receives SOAP messages, dispatches, maps, handles Headers, validates, invokes services, and returns responses/Faults; they do not replace full business edge-case testing.
+- **MockWebServiceClient** tests the message dispatcher in a test context; it does not prove HTTP filter chains, TLS/mTLS, DNS, or proxies.
+- **MockWebServiceServer** tests SOAP client requests/responses; it does not prove the server endpoint or authorization.
+- **XSD validation is not business validation**; JAXB mapping is not authorization.
+- Method security tests must run through the Spring proxy; directly instantiated objects do not prove @PreAuthorize.
+- Assert SOAP/XML by QName, namespace, and structure rather than relying on prefixes/whitespace; test Faults against the contract.
+- Add negative tests for Headers, schema, signatures, tenants, and side effects; choose the smallest test layer that proves the behavior.

@@ -1,15 +1,15 @@
-# Chính sách đồng bộ đĩa và đánh đổi độ trễ với độ bền
+# Disk Sync Policies and the Latency vs. Durability Trade-off
 
-> **Chương:** Lưu trữ Classic  
-> **Phạm vi:** Apache ActiveMQ **Classic** với persistence adapter **KahaDB**, tập trung vào chính sách đồng bộ journal xuống đĩa, chi phí trên đường gửi/commit và khả năng mất message khi sự cố xảy ra. Ví dụ cấu hình dành cho `activemq.xml` của Classic, **không áp dụng trực tiếp cho `broker.xml` của Artemis**.
+> **Chapter:** Classic Storage  
+> **Scope:** Apache ActiveMQ **Classic** with the **KahaDB** persistence adapter, focusing on journal disk sync policies, costs on the send/commit path, and message loss exposure when failures occur. Configuration examples target Classic's `activemq.xml` and **do not apply directly to Artemis's `broker.xml`**.
 
-Một producer gửi `PaymentRequested` ở chế độ `PERSISTENT`. Broker ghi dữ liệu vào journal và trả kết quả thành công. Ngay sau đó máy chủ mất điện, và sau restart có một số message không còn trong queue. Vậy là JMS `PERSISTENT` “không hoạt động” hay sao?
+A producer sends `PaymentRequested` in `PERSISTENT` mode. The broker writes data to the journal and returns a success result. Immediately afterward, the server loses power, and after restart some messages are missing from the queue. Does that mean JMS `PERSISTENT` "didn't work"?
 
-Để trả lời, phải phân biệt **ghi vào bộ đệm của tiến trình/OS**, **yêu cầu OS đồng bộ xuống thiết bị lưu trữ** và **dữ liệu thực sự bền vững trước loại lỗi đang xét**. Trong KahaDB, chính sách `journalDiskSyncStrategy` chính là một trong những nút điều chỉnh quan trọng nhất cho sự đánh đổi giữa **độ trễ ghi** và **khả năng phục hồi sau lỗi**.
+To answer this, we must distinguish **writing to process/OS buffers**, **requesting the OS to sync to the storage device**, and **data actually being durable against the failure type under consideration**. In KahaDB, the `journalDiskSyncStrategy` policy is one of the most important knobs controlling the trade-off between **write latency** and **post-failure recoverability**.
 
-Bài học này không bàn rộng về JMS hay toàn bộ kiến trúc storage; mục tiêu là biết **chính xác chính sách nào đang có hiệu lực, khoảng mất dữ liệu nằm ở đâu, cách đo và khi nào không được đánh đổi độ bền lấy tốc độ**.
+This lesson does not cover JMS broadly or the full storage architecture; the goal is to know **which exact policy is active, where the data-loss window lies, how to measure it, and when durability must not be traded for speed**.
 
-## 1. Đường đi của một persistent message
+## 1. Path of a persistent message
 
 ```mermaid
 sequenceDiagram
@@ -21,63 +21,63 @@ sequenceDiagram
     P->>B: send(PERSISTENT) / transaction commit
     B->>J: Append journal record
     J->>OS: Write bytes
-    Note over OS: Dữ liệu đã vào bộ đệm<br/>chưa chắc nằm trên stable storage
-    opt Strategy yêu cầu disk sync
+    Note over OS: Data is in buffers<br/>not necessarily on stable storage
+    opt Strategy requires disk sync
         J->>OS: fsync / force
-        OS->>D: Flush theo ngữ nghĩa hệ điều hành / thiết bị
+        OS->>D: Flush per OS / device semantics
         D-->>OS: Completion
         OS-->>J: Sync completed
     end
-    B-->>P: Send/commit completion theo đường xử lý thực tế
+    B-->>P: Send/commit completion per actual processing path
 ```
 
-**Đừng đọc sơ đồ như cam kết rằng mọi bản Classic đều dùng cùng một thứ tự nội bộ.** Việc producer nhận phản hồi trước hay sau một lệnh đồng bộ còn phụ thuộc chính sách KahaDB, cấu hình gửi đồng bộ/bất đồng bộ, giao dịch và version. Sơ đồ cho thấy **những ranh giới cần kiểm tra**, không phải trace gọi hàm cố định.
+**Do not read the diagram as a promise that every Classic version uses the exact same internal ordering.** Whether the producer receives a response before or after a sync command depends on KahaDB policy, sync/async send settings, transactions, and version. The diagram shows **the boundaries that need inspection**, not a fixed call trace.
 
-| Mốc | Thực chất | Điều chưa thể kết luận |
+| Milestone | Reality | What cannot yet be concluded |
 |---|---|---|
-| JVM producer gọi `send()` | Ứng dụng yêu cầu gửi message. | Broker chắc chắn đã nhận, chưa nói đến lưu bền. |
-| Broker append journal | KahaDB ghi record vào đường ghi journal; có thể qua buffer/cache. | Thiết bị đã ghi bền toàn bộ record sau mất điện. |
-| OS nhận lệnh write | Các byte có thể nằm trong page cache. | Không còn khả năng mất nếu OS crash/mất điện. |
-| Disk sync hoàn tất | Broker yêu cầu flush/sync theo cơ chế OS/storage. | Storage hoặc hypervisor luôn trung thực, RAID không có volatile cache, hay toàn cluster đã có replica. |
-| Producer nhận kết quả thành công | Lời gọi gửi/commit đã hoàn tất theo **cơ chế client + broker đang dùng**. | Nghiệp vụ ở consumer đã chạy, không có duplicate hoặc không thể mất dưới mọi loại sự cố. |
+| Producer JVM calls `send()` | Application requests sending the message. | That the broker definitely received or durably stored it. |
+| Broker appends journal | KahaDB writes the record to the journal write path; may pass through buffers/caches. | That the device durably persisted the full record against power loss. |
+| OS receives write call | Bytes may reside in the page cache. | That data cannot be lost on OS crash/power loss. |
+| Disk sync completes | Broker requested flush/sync per OS/storage semantics. | That storage or hypervisor is honest, RAID lacks volatile cache, or the cluster has replicas. |
+| Producer receives success | The send/commit call completed per **the active client + broker mechanism**. | That consumer business logic ran, no duplicates exist, or nothing can be lost under any failure. |
 
-Một lần `write()` nhanh thường chỉ phản ánh **đường ghi vào cache**. Chi phí `fsync()/force()` có thể cao hơn đáng kể vì phải chờ các tầng bên dưới xác nhận flush; khi thiết bị hoặc hệ thống ảo hóa còn bộ đệm không an toàn, ngay cả thông báo sync hoàn tất cũng phải được đặt trong giả định phần cứng phù hợp.
+A fast `write()` call often reflects only **writing into cache**. The cost of `fsync()/force()` can be significantly higher because it must wait for underlying layers to confirm the flush; when a device or virtualization layer retains an unsafe buffer, even a sync completion notice must be interpreted within appropriate hardware assumptions.
 
-### 1.1. Journal, index và checkpoint không cùng vai trò
+### 1.1. Journal, index, and checkpoint have different roles
 
-KahaDB ghi những thay đổi quan trọng vào **journal dạng append** và duy trì cấu trúc chỉ mục/phục hồi. Khi broker restart, nó dùng trạng thái đã lưu cùng journal để khôi phục các record và tham chiếu message phù hợp.
+KahaDB writes significant state changes to an **append-style journal** and maintains index/recovery structures. When the broker restarts, it uses stored state together with the journal to recover appropriate records and message references.
 
-- **Journal disk sync:** quyết định thời điểm yêu cầu đồng bộ **dữ liệu journal** về stable storage; chủ đề chính của bài.
-- **Index/checkpoint:** quản lý trạng thái chỉ mục, snapshot/checkpoint và công việc housekeeping; có thể ảnh hưởng hiệu năng và thời gian recovery, nhưng **không được xem là cùng một công tắc với journal disk sync**.
-- **Journal cleanup/compaction:** thu hồi file journal không còn cần thiết theo trạng thái broker; không phải lựa chọn bảo đảm message luôn sống sót sau crash.
+- **Journal disk sync:** determines when to request syncing **journal data** to stable storage; the main topic of this lesson.
+- **Index/checkpoint:** manages index state, snapshots/checkpoints, and housekeeping; can affect performance and recovery time, but **must not be treated as the same switch as journal disk sync**.
+- **Journal cleanup/compaction:** reclaims journal files no longer needed per broker state; not an option guaranteeing messages always survive crashes.
 
-Việc thấy có file trong thư mục `kahadb` sau restart **không đủ** để chứng minh mọi message vừa được broker báo đã gửi thành công đều có record phục hồi hợp lệ.
+Seeing files in the `kahadb` directory after a restart is **not sufficient** to prove every message reported as sent by the broker has a valid recoverable record.
 
-## 2. Ba chiến lược `journalDiskSyncStrategy` của KahaDB
+## 2. Three `journalDiskSyncStrategy` options in KahaDB
 
-Các bản ActiveMQ Classic có hỗ trợ thuộc tính KahaDB `journalDiskSyncStrategy` nhận các giá trị thường dùng **`always`**, **`periodic`** và **`never`**. Cấu hình mặc định và mức hỗ trợ cụ thể phải được đối chiếu với **phiên bản Classic thực tế**; đừng suy từ một tài liệu phiên bản khác khi ra quyết định production.
+ActiveMQ Classic versions supporting the KahaDB `journalDiskSyncStrategy` attribute commonly accept **`always`**, **`periodic`**, and **`never`**. The default and exact support level must be checked against your **actual Classic version**; do not extrapolate from another version's docs for production decisions.
 
-| Strategy | Ý nghĩa đường ghi journal | Điểm mạnh | Đánh đổi/rủi ro |
+| Strategy | Meaning for journal write path | Strengths | Trade-offs / risks |
 |---|---|---|---|
-| **`always`** | KahaDB yêu cầu đồng bộ journal trên đường ghi cần sync theo cơ chế của strategy, thay vì đợi một lịch sync nền. | Mức bảo vệ mạnh hơn cho các persistent journal record đã hoàn tất theo đường ghi đồng bộ, khi storage đáp ứng đúng sync. | Chịu chi phí đồng bộ đĩa, tăng latency nhất là với ghi nhỏ, fsync chậm và thiết bị bận. |
-| **`periodic`** | Journal được sync theo chu kỳ cấu hình bởi `journalDiskSyncInterval`, thay vì ép sync cho mỗi đường ghi như `always`. | Giảm số lần phải đợi sync trong hot path, có thể tăng throughput và giảm latency. | Những record đã được broker xử lý thành công nhưng **chưa tới lần sync** có nguy cơ mất khi OS/storage crash. |
-| **`never`** | KahaDB không chủ động yêu cầu disk sync cho journal theo strategy này. | Tối thiểu hóa overhead đồng bộ từ KahaDB. | Không thể dựa vào việc journal được flush kịp trước mất điện/kernel crash; độ bền phụ thuộc hoạt động flush khác của OS/storage. |
+| **`always`** | KahaDB requests a journal disk sync on write paths requiring sync per strategy mechanics, rather than waiting for a background sync schedule. | Stronger protection for persistent journal records completed along synchronous write paths, provided storage honors syncs. | Incurs disk sync cost, increasing latency especially on small writes, slow fsyncs, and busy devices. |
+| **`periodic`** | Journal is synced on a cycle configured by `journalDiskSyncInterval`, rather than forcing sync on every write path like `always`. | Fewer sync waits on the hot path, which can increase throughput and lower latency. | Records successfully handled by the broker that **have not reached the next sync** risk loss on OS/storage crash. |
+| **`never`** | KahaDB does not actively request journal disk syncs under this strategy. | Minimizes KahaDB-initiated sync overhead. | Cannot rely on timely journal flushes before power loss/kernel crash; durability depends on other OS/storage flushing. |
 
-### 2.1. `always`: ưu tiên độ bền trên đường ghi
+### 2.1. `always`: prioritizing durability on the write path
 
-Với một persistent message gửi đồng bộ, KahaDB thường được dùng để **append journal và thực hiện disk sync theo strategy trước khi hoàn tất bước ghi cần được xác nhận**. Lựa chọn `always` phù hợp làm **mốc chuẩn cho workload không chấp nhận mất message đã được báo nhận thành công**, nhưng bảo đảm vẫn phụ thuộc vào:
+For a synchronously sent persistent message, KahaDB is typically used to **append the journal and perform disk sync per the strategy before completing the write step requiring confirmation**. Choosing `always` serves as a **baseline for workloads that cannot accept losing messages acknowledged as received**, though guarantees still depend on:
 
-1. Broker thật sự dùng KahaDB và đã bật persistence.
-2. Client không bật một cơ chế **async send** khiến `send()` phía producer trả về trước khi biết broker chấp nhận message.
-3. Storage/OS/hypervisor thực hiện đúng ý nghĩa flush, không xác nhận sớm trong volatile cache không được bảo vệ.
-4. Dữ liệu không bị expiry, purge, DLQ, acknowledge hợp lệ hoặc thay thế do chính sách khác.
-5. Kiểu failure đang xét nằm trong giả định của persistence; journal sync **không tự tạo HA/replication**.
+1. The broker actually using KahaDB with persistence enabled.
+2. The client not enabling an **async send** mode causing producer `send()` to return before knowing the broker accepted the message.
+3. Storage/OS/hypervisor honoring flush semantics rather than acknowledging early from unprotected volatile cache.
+4. Data not being removed by expiry, purge, DLQ, valid acknowledgment, or replaced by another policy.
+5. The failure mode falling within persistence assumptions; journal sync **does not automatically create HA/replication**.
 
-**Đừng chuyển `always` thành tuyên bố “exactly-once”.** Nếu producer mất phản hồi hoặc consumer chết sau side effect trước ack, message vẫn có thể được gửi/giao lại. `always` bảo vệ một phần trạng thái lưu trữ, không phối hợp transaction với database hoặc hệ thống thanh toán bên ngoài.
+**Do not turn `always` into an "exactly-once" claim.** If the producer loses a response or the consumer dies after a side effect before ACKing, messages can still be re-sent or redelivered. `always` protects part of storage state; it does not coordinate transactions with external databases or payment systems.
 
-### 2.2. `periodic`: độ trễ tốt hơn, cửa sổ rủi ro rõ ràng
+### 2.2. `periodic`: better latency, explicit risk window
 
-Ví dụ cấu hình:
+Configuration example:
 
 ```xml
 <kahaDB directory="/var/lib/activemq-lab/kahadb"
@@ -85,62 +85,62 @@ Ví dụ cấu hình:
         journalDiskSyncInterval="1000"/>
 ```
 
-`journalDiskSyncInterval` được tính bằng **millisecond**; `1000` là một giây. Khoảng rủi ro không thể diễn giải đơn giản thành “chắc chắn mất đúng một giây message”: thời điểm write, timing của sync thread, I/O backlog, pause của JVM, trạng thái OS và thiết bị đều ảnh hưởng lượng record có thể mất.
+`journalDiskSyncInterval` is measured in **milliseconds**; `1000` is one second. The risk window cannot simply be interpreted as "guaranteed to lose at most one exact second of messages": write timing, sync thread scheduling, I/O backlogs, JVM pauses, OS state, and device behavior all affect how many records can be lost.
 
-**Trường hợp đáng chú ý:** Producer A thấy `send()` hoàn thành ở thời điểm T0, broker ở chế độ periodic. OS crash ở T0+200ms, trước lần sync journal phù hợp. Message vừa được báo thành công **có thể không được khôi phục**. Nếu hệ thống đã hứa “một send thành công là không mất trong mọi power failure”, thì `periodic` có thể **không đáp ứng** hợp đồng đó.
+**Notable case:** Producer A observes `send()` complete at time T0 with the broker in periodic mode. The OS crashes at T0+200ms before the relevant journal sync. The message just reported as successful **may not be recovered**. If the system promised "every successful send survives any power failure," `periodic` may **fail to meet** that contract.
 
-Giảm interval từ 1000ms xuống 100ms có thể thu hẹp cửa sổ không sync, nhưng thường tăng tần suất flush, cạnh tranh I/O và tail latency; không có lý do để kết luận nó “an toàn tương đương always”.
+Lowering the interval from 1000ms to 100ms can narrow the unsynced window, but typically increases flush frequency, I/O contention, and tail latency; there is no basis to conclude it is "as safe as always."
 
-### 2.3. `never`: không phải “ghi bền nhưng nhanh hơn”
+### 2.3. `never`: not "durable writes, just faster"
 
-`never` không đồng nghĩa ghi vào RAM hoàn toàn; journal vẫn có thể được ghi qua hệ điều hành, và OS có thể chủ động flush cache theo chính sách riêng. Vì vậy **một lần restart sạch vẫn thấy message** là kết quả có thể xảy ra với `never`. Nó **không chứng minh** rằng dữ liệu sẽ sống sót sau kernel panic, mất điện hoặc sự cố hạ tầng.
+`never` does not mean writing purely to RAM; the journal may still be written through the operating system, and the OS may proactively flush caches under its own policies. Therefore, **seeing messages still present after a clean restart** can happen with `never`. It **does not prove** data will survive a kernel panic, power loss, or infrastructure outage.
 
-Chỉ cân nhắc `never` trong **bài benchmark cô lập hoặc workload cho phép mất dữ liệu** và đã định nghĩa rõ phạm vi được phép mất; không dùng cho lệnh thanh toán, đơn hàng hay audit bắt buộc chỉ vì một phép đo throughput tăng.
+Consider `never` only in **isolated benchmarks or loss-tolerant workloads** with a clearly defined acceptable loss scope; do not use it for payment instructions, orders, or mandatory audits simply because a throughput metric rises.
 
-### 2.4. Cấu hình cũ `enableJournalDiskSyncs`
+### 2.4. Legacy setting `enableJournalDiskSyncs`
 
-Một số phiên bản/hướng dẫn Classic cũ sử dụng thuộc tính boolean `enableJournalDiskSyncs`. Ở các phiên bản hỗ trợ `journalDiskSyncStrategy`, thuộc tính boolean này đã được **thay thế/deprecate** trong cấu hình KahaDB; cần kiểm tra version và **không đặt lẫn hai kiểu với giả định thứ tự ưu tiên bất biến**.
+Some older Classic versions/guides used the boolean attribute `enableJournalDiskSyncs`. In versions supporting `journalDiskSyncStrategy`, this boolean attribute has been **superseded/deprecated** in KahaDB configuration; check your version and **do not mix both styles assuming an invariant precedence order**.
 
-Lựa chọn trong tài liệu thực hành này là dùng **`journalDiskSyncStrategy` tường minh**. Nếu đang nâng cấp từ file XML cũ, cần kiểm tra log và hiệu lực runtime; đừng chỉ thêm một attribute mới và mặc định bảo đảm cũ còn được giữ.
+The choice in this practical guide is to use explicit **`journalDiskSyncStrategy`**. When upgrading from an old XML file, verify startup logs and effective runtime settings; do not merely add a new attribute and assume old guarantees remain intact.
 
-## 3. Đánh đổi latency, throughput và durability
+## 3. Latency, throughput, and durability trade-offs
 
-Một producer có thể gửi được nhiều message/giây hơn khi tránh chờ disk sync, nhưng số đó **không thể so sánh công bằng** nếu hợp đồng về durability của hai cấu hình khác nhau.
+A producer can send more messages/second when skipping disk sync waits, but those numbers **cannot be compared fairly** when the durability contracts of the two configurations differ.
 
 ```mermaid
 flowchart TD
-    W["Ghi persistent message"] --> S{"KahaDB sync strategy"}
-    S -->|"always"| A["Đồng bộ journal ở đường ghi cần sync"]
-    S -->|"periodic"| P["Xếp vào journal, sync theo lịch"]
-    S -->|"never"| N["Không ép journal sync từ KahaDB"]
-    A --> L["Chi phí fsync/force trên hot path<br/>thường cao hơn, bảo vệ mạnh hơn"]
-    P --> M["Ít sync trên hot path hơn<br/>có cửa sổ unflushed records"]
-    N --> R["Ít chi phí sync nhất<br/>không có cam kết flush chủ động"]
+    W["Write persistent message"] --> S{"KahaDB sync strategy"}
+    S -->|"always"| A["Sync journal on write paths requiring sync"]
+    S -->|"periodic"| P["Append to journal, sync on schedule"]
+    S -->|"never"| N["Do not force journal sync from KahaDB"]
+    A --> L["Hot-path fsync/force cost<br/>typically higher latency, stronger protection"]
+    P --> M["Fewer hot-path syncs<br/>window of unflushed records"]
+    N --> R["Lowest sync overhead<br/>no active flush guarantee"]
 ```
 
-| Metric | Cách đo đúng | Điểm cần tránh |
+| Metric | Proper measurement method | Pitfall to avoid |
 |---|---|---|
-| **Send latency p50/p95/p99** | Tính `nanoTime` quanh lời gọi `send()` có cùng delivery mode và đường gửi. | So `send()` đồng bộ của `always` với async send của `periodic`; kết quả bị lệch về semantics. |
-| **Commit latency** | Với transacted `Session`, đo riêng `session.commit()`. | Gán thời gian mỗi `producer.send()` trong transaction là thời gian durable commit. |
-| **Throughput** | Số message đã được provider báo hoàn tất trên giây ở tải ổn định. | Đếm số `send()` được gọi trước khi connection mất hoặc transaction chưa commit. |
-| **CPU/I/O/iowait** | Theo dõi latency của flush, journal disk utilization và throughput hệ thống file. | Kết luận chỉ từ CPU; bottleneck có thể nằm ở block device hoặc fsync queue. |
-| **Recovery/result audit** | So các message đã được producer báo nhận và message còn khôi phục sau failure test cô lập. | Dùng mỗi một lần shutdown sạch làm bằng chứng chịu được power loss. |
+| **Send latency p50/p95/p99** | Measure `nanoTime` around `send()` calls with identical delivery mode and send path. | Comparing synchronous `send()` under `always` against async send under `periodic`; semantics are mismatched. |
+| **Commit latency** | With a transacted `Session`, measure `session.commit()` separately. | Attributing per-`producer.send()` time inside a transaction as durable commit time. |
+| **Throughput** | Messages reported completed by the provider per second under steady load. | Counting `send()` invocations before connection loss or uncommitted transactions. |
+| **CPU/I/O/iowait** | Track flush latency, journal disk utilization, and filesystem throughput. | Concluding from CPU alone; bottlenecks may lie in the block device or fsync queue. |
+| **Recovery/result audit** | Reconcile messages acknowledged to producers against messages recovered after an isolated failure test. | Using a single clean shutdown as proof of power-loss resilience. |
 
-Một vài nguyên nhân làm khác biệt giữa các lần đo:
+Several factors cause variance across runs:
 
-- **Phần cứng:** SSD NVMe, SATA, SAN, RAID controller, cloud block device có latency flush khác nhau; throughput write tuần tự không đại diện trực tiếp cho latency fsync.
-- **Tần suất và kích thước message:** 1.000 message 1KB khác với một message 1MB; batching có thể thay đổi số round-trip và tần suất commit.
-- **JVM/OS:** GC pause, scheduler, filesystem, mount options và page-cache pressure ảnh hưởng p99.
-- **Broker traffic:** Consumer ack, transaction, queue index và message paging cạnh tranh cùng persistence adapter/thiết bị.
-- **Tình trạng warmed-up:** Khởi động lạnh/recovery khác steady-state; ghi ít message vào cache không đo được hành vi khi disk gần đầy.
+- **Hardware:** NVMe SSD, SATA, SAN, RAID controllers, and cloud block devices have different flush latencies; sequential write throughput does not directly represent fsync latency.
+- **Frequency and message size:** 1,000 messages of 1KB differ from one 1MB message; batching changes round-trip counts and commit frequency.
+- **JVM/OS:** GC pauses, scheduler, filesystem, mount options, and page-cache pressure impact p99.
+- **Broker traffic:** Consumer ACKs, transactions, queue indexes, and message paging contend for the same persistence adapter/device.
+- **Warm-up state:** Cold start/recovery differs from steady state; writing a few messages into cache does not measure behavior when disk is nearly full.
 
-**So sánh có giá trị** cần giữ cùng phiên bản Classic, KahaDB, producer mode, message size/count, storage device, số producer/consumer, queue, QoS, kiểu transaction, heap và CPU quota; chỉ thay strategy/interval theo từng lượt chạy.
+A **valid comparison** holds constant the Classic version, KahaDB, producer mode, message size/count, storage device, producer/consumer counts, queue, QoS, transaction style, heap, and CPU quota; change only the strategy/interval per run.
 
-## 4. Phạm vi bảo đảm từ producer đến consumer
+## 4. Guarantee scope from producer to consumer
 
-### 4.1. Gửi đồng bộ hay bất đồng bộ là một trục độc lập
+### 4.1. Synchronous vs. asynchronous send is an independent axis
 
-Classic JMS client có các tùy chọn mở rộng như `useAsyncSend` và `alwaysSyncSend`. Nếu muốn đo thời gian một `send()` hoàn tất **sau khi nhận phản hồi phù hợp từ broker**, hãy cấu hình theo hướng gửi đồng bộ và kiểm tra hành vi của đúng version/client. Ví dụ:
+The Classic JMS client has extended options such as `useAsyncSend` and `alwaysSyncSend`. If you want to measure how long a `send()` takes to complete **after receiving an appropriate broker response**, configure synchronous sending and verify behavior for your specific version/client. Example:
 
 ```java
 ActiveMQConnectionFactory factory =
@@ -149,25 +149,25 @@ factory.setUseAsyncSend(false);
 factory.setAlwaysSyncSend(true);
 ```
 
-Hai setter trên là **extension của ActiveMQ Classic**, không phải method của JMS `ConnectionFactory` chung và **không ép KahaDB fsync**: chính sách flush vẫn nằm ở broker. Nếu bật async send, một lời gọi `send()` rất nhanh **không phải thước đo cho thời gian broker lưu bền**.
+These two setters are **ActiveMQ Classic extensions**, not standard methods on `javax.jms.ConnectionFactory`, and they **do not force KahaDB to fsync**: flush policy remains on the broker. If async send is enabled, a very fast `send()` call **is not a measurement of broker durable storage time**.
 
-### 4.2. `PERSISTENT` khác journal sync
+### 4.2. `PERSISTENT` differs from journal sync
 
-`DeliveryMode.PERSISTENT` là yêu cầu của JMS provider đối với lưu giữ message. `journalDiskSyncStrategy` là cách **KahaDB thực hiện đồng bộ journal** theo một chiến lược cụ thể. Chúng tác động ở hai tầng khác nhau:
+`DeliveryMode.PERSISTENT` is a requirement placed on the JMS provider for message retention. `journalDiskSyncStrategy` is how **KahaDB performs journal syncing** under a chosen strategy. They act at two different layers:
 
-| Tầng | Điều khiển | Ví dụ |
+| Layer | Control | Example |
 |---|---|---|
 | **Producer** | `DeliveryMode.PERSISTENT` / `NON_PERSISTENT`. | `producer.setDeliveryMode(DeliveryMode.PERSISTENT)`. |
-| **Broker persistence adapter** | KahaDB, JDBC hoặc lựa chọn khác. | `<persistenceAdapter><kahaDB .../></persistenceAdapter>`. |
-| **Journal sync** | `always`/`periodic`/`never` cho KahaDB. | `journalDiskSyncStrategy="always"`. |
+| **Broker persistence adapter** | KahaDB, JDBC, or other option. | `<persistenceAdapter><kahaDB .../></persistenceAdapter>`. |
+| **Journal sync** | `always`/`periodic`/`never` for KahaDB. | `journalDiskSyncStrategy="always"`. |
 | **OS/storage** | Cache, flush, durable write, controller/battery, filesystem. | `fsync`, RAID protected write cache, block device semantics. |
-| **Consumer** | Ack/transaction và nghiệp vụ. | `session.commit()` sau xử lý; bảo vệ idempotency. |
+| **Consumer** | ACK/transaction and business logic. | `session.commit()` after processing; idempotency protection. |
 
-Một message `NON_PERSISTENT` không trở thành persistent chỉ vì KahaDB được đặt `always`. Ngược lại, một message gửi `PERSISTENT` **không tự bỏ qua** rủi ro do strategy `periodic`/`never` tạo ra trong điều kiện crash.
+A `NON_PERSISTENT` message does not become persistent simply because KahaDB is set to `always`. Conversely, sending `PERSISTENT` **does not bypass** the risk introduced by `periodic`/`never` under crash conditions.
 
-### 4.3. JMS transaction và thời điểm trả lời
+### 4.3. JMS transactions and response timing
 
-Trong một transacted producer `Session`:
+In a transacted producer `Session`:
 
 ```java
 Session session = connection.createSession(
@@ -179,38 +179,38 @@ producer.setDeliveryMode(DeliveryMode.PERSISTENT);
 for (int i = 0; i < 50; i++) {
     producer.send(session.createTextMessage("order-" + i));
 }
-session.commit();  // Đây là ranh giới hoàn tất transaction gửi JMS.
+session.commit();  // This is the completion boundary of the JMS send transaction.
 ```
 
-Các lệnh `send()` trong transaction **chưa phải giao dịch được commit**. Nếu process hoặc broker lỗi trước `commit()`, đừng coi 50 message đã được chấp nhận hoàn tất. Ngược lại, khi `commit()` ném `JMSException` vì mất phản hồi, cần coi kết quả **có thể chưa xác định**: broker có thể đã commit và chỉ mất response.
+The `send()` calls inside a transaction **are not yet a committed transaction**. If the process or broker fails before `commit()`, do not treat the 50 messages as completely accepted. Conversely, when `commit()` throws `JMSException` due to a lost response, treat the outcome as **potentially uncertain**: the broker may have committed and only the response was lost.
 
-**Batching** có thể giảm chi phí tính trên mỗi message do gom nhiều thao tác vào một transaction/round-trip, nhưng cũng tăng phạm vi một lần commit và khả năng phải xử lý duplicate sau lỗi. Phải đo cả latency của `commit()` và kích thước batch, không chỉ số message/giây.
+**Batching** can reduce per-message overhead by grouping multiple operations into one transaction/round-trip, but it also widens the blast radius of a single commit and increases potential duplicate handling after failures. Measure both `commit()` latency and batch size, not just messages/second.
 
-## 5. Cấu hình KahaDB trong `activemq.xml`
+## 5. Configuring KahaDB in `activemq.xml`
 
-Trong một bản cài ActiveMQ Classic độc lập, cấu hình broker thường được nạp từ `<instance>/conf/activemq.xml` hoặc đường dẫn được launcher chỉ định. Trước khi chỉnh, phải xác định **file runtime thực sự được nạp**; trên hệ thống dùng `ACTIVEMQ_BASE` khác `ACTIVEMQ_HOME`, sửa file trong thư mục cài đặt có thể không tác động đến broker đang chạy.
+In a standalone ActiveMQ Classic installation, broker configuration is typically loaded from `<instance>/conf/activemq.xml` or a path specified by the launcher. Before editing, verify **which runtime file is actually loaded**; on systems where `ACTIVEMQ_BASE` differs from `ACTIVEMQ_HOME`, editing the file in the installation directory may have no effect on the running broker.
 
-Tìm `<persistenceAdapter>` hiện hữu bên trong phần tử `<broker>`. Trong bản lab, chọn **một** cấu hình KahaDB; không thêm hai persistence adapter hoặc hai phần tử `<kahaDB>` cùng vận hành trên một store.
+Locate the existing `<persistenceAdapter>` inside the `<broker>` element. In the lab, choose **one** KahaDB configuration; do not add two persistence adapters or two `<kahaDB>` elements operating on the same store.
 
-### 5.1. Phương án A — ưu tiên độ bền
+### 5.1. Option A — prioritizing durability
 
-Đây là điểm xuất phát cho pipeline xử lý đơn hàng, thanh toán hoặc event có yêu cầu lưu bền cao:
+This is the starting point for order-processing, payment, or high-durability event pipelines:
 
 ```xml
-<!-- Đoạn con bên trong <broker> của activemq.xml (Classic). -->
+<!-- Fragment inside <broker> of activemq.xml (Classic). -->
 <persistenceAdapter>
     <kahaDB directory="/var/lib/activemq-lab/kahadb"
             journalDiskSyncStrategy="always"/>
 </persistenceAdapter>
 ```
 
-Thay `/var/lib/activemq-lab/kahadb` bằng thư mục dữ liệu được phép ghi của **instance lab**. Trên Windows, dùng đường dẫn hợp lệ với launcher/Java đang chạy. Đường dẫn phải nằm trên volume phù hợp, có đủ dung lượng và không bị một broker khác dùng chung không kiểm soát.
+Replace `/var/lib/activemq-lab/kahadb` with a writable data directory of your **lab instance**. On Windows, use a path valid for the active launcher/Java runtime. The path must reside on a suitable volume with sufficient space and must not be shared uncontrolled with another broker.
 
-**Không kết luận hiệu lực chỉ bằng file XML:** kiểm tra log startup, persistence adapter, data directory và thông số KahaDB của process đúng trước khi chạy benchmark.
+**Do not assume effect from the XML file alone:** check startup logs, persistence adapter, data directory, and KahaDB parameters of the exact process before running benchmarks.
 
-### 5.2. Phương án B — đồng bộ theo chu kỳ
+### 5.2. Option B — periodic syncing
 
-Chỉ dùng khi đã có quyết định rõ ràng về **mức rủi ro mất các record chưa được sync**:
+Use only when an explicit decision has been made regarding the **risk of losing unsynced records**:
 
 ```xml
 <persistenceAdapter>
@@ -220,11 +220,11 @@ Chỉ dùng khi đã có quyết định rõ ràng về **mức rủi ro mất c
 </persistenceAdapter>
 ```
 
-Ví dụ `500` nghĩa là chu kỳ mục tiêu **500ms**. Đây là tham số lịch flush, **không** phải SLA bảo đảm “mất tối đa đúng 500ms dữ liệu”. Nếu broker/OS bị nghẽn, scheduling chậm, hoặc storage không tuân thủ flush semantics, cửa sổ thực tế có thể khác.
+For example, `500` means a **500ms** target interval. This is a flush schedule parameter, **not** an SLA guaranteeing "at most 500ms of data loss." If the broker/OS stalls, scheduling lags, or storage ignores flush semantics, the actual window can differ.
 
-Khi thử nhiều strategy trên cùng một bộ dữ liệu, **dừng broker và restart đúng quy trình** sau khi thay XML. Nếu đang dùng nhiều instance để đo song song, dùng data directory và port riêng. Đừng thay strategy của một broker production đang chứa backlog quan trọng chỉ để quan sát số message/giây.
+When testing multiple strategies on the same dataset, **stop and restart the broker properly** after changing XML. If running multiple instances in parallel, use separate data directories and ports. Never change the strategy on a production broker holding important backlogs just to observe messages/second.
 
-### 5.3. Phương án C — không chủ động sync journal
+### 5.3. Option C — not actively syncing the journal
 
 ```xml
 <persistenceAdapter>
@@ -233,45 +233,45 @@ Khi thử nhiều strategy trên cùng một bộ dữ liệu, **dừng broker v
 </persistenceAdapter>
 ```
 
-Đây là một phương án để **đo giới hạn hiệu năng** hoặc dùng khi nghiệp vụ chấp nhận mất message trong crash window. Không diễn giải `never` là tương đương `NON_PERSISTENT` ở JMS: persistent journal vẫn có thể được ghi, nhưng KahaDB không chủ động yêu cầu journal sync theo strategy này. Nếu ứng dụng buộc phải có bằng chứng lưu bền trước khi trả HTTP 200 cho một đơn hàng quan trọng, cấu hình này thường không phù hợp.
+This option is for **measuring performance ceilings** or workloads where the business accepts message loss in crash windows. Do not interpret `never` as equivalent to JMS `NON_PERSISTENT`: the persistent journal may still be written, but KahaDB does not actively request journal syncs under this strategy. If an application must have durable storage proof before returning HTTP 200 for a critical order, this setting is usually unsuitable.
 
-### 5.4. Ranh giới cấu hình: KahaDB, JDBC và Artemis
+### 5.4. Configuration boundaries: KahaDB, JDBC, and Artemis
 
-`journalDiskSyncStrategy` là cấu hình của **KahaDB**. Nó **không** điều khiển `COMMIT`/fsync của một RDBMS nếu Classic đang dùng **JDBC persistence adapter**. Với JDBC store, độ bền phụ thuộc transaction và chính sách flush/WAL của database phía sau; không thể áp attribute KahaDB lên JDBC rồi chờ database thay đổi.
+`journalDiskSyncStrategy` is a **KahaDB** setting. It **does not** control `COMMIT`/fsync of an RDBMS if Classic uses the **JDBC persistence adapter**. With a JDBC store, durability depends on the underlying database's transactions and WAL/flush settings; you cannot put KahaDB attributes on JDBC and expect the database to change.
 
-Artemis sử dụng cơ chế journal và cấu hình storage riêng trong `broker.xml`. Đừng chuyển nguyên các thuộc tính KahaDB sang Artemis hay dùng kết quả benchmark KahaDB để kết luận Artemis có mức bảo đảm tương tự.
+Artemis uses its own journal mechanism and storage configuration in `broker.xml`. Do not copy KahaDB attributes onto Artemis or use KahaDB benchmark results to conclude Artemis has identical guarantees.
 
-### 5.5. Các điều kiện trước khi thay đổi
+### 5.5. Pre-change checks
 
-| Kiểm tra | Câu hỏi cần trả lời |
+| Check | Question to answer |
 |---|---|
-| Instance | Process đang dùng đúng `activemq.xml` nào, `ACTIVEMQ_BASE`/`ACTIVEMQ_CONF` nào? |
-| Persistence | Broker `persistent` có bật và đang sử dụng `kahaDB` thật không? |
-| Store | Data directory nằm trên thiết bị nào, có thể dùng chung với instance khác không, còn bao nhiêu dung lượng? |
-| Safety | Có sao lưu và khả năng khôi phục dữ liệu lab? Có message nghiệp vụ thật còn pending không? |
-| Version | Release Classic có hỗ trợ `journalDiskSyncStrategy`/`journalDiskSyncInterval` không? Log báo giá trị hiệu lực nào? |
-| Client | Producer đang dùng `PERSISTENT` và gửi đồng bộ hay async? Có transaction/commit batching không? |
-| Observability | Có metric send/commit latency, disk latency, journal size và queue backlog để so sánh không? |
+| Instance | Which exact `activemq.xml`, `ACTIVEMQ_BASE`/`ACTIVEMQ_CONF` is the process using? |
+| Persistence | Is broker `persistent` enabled and genuinely using `kahaDB`? |
+| Store | Which device hosts the data directory, could another instance share it, how much free space remains? |
+| Safety | Are lab data backups and recovery ready? Are real business messages still pending? |
+| Version | Does this Classic release support `journalDiskSyncStrategy`/`journalDiskSyncInterval`? What effective values appear in logs? |
+| Client | Is the producer using `PERSISTENT` and sync or async send? Is there transaction/commit batching? |
+| Observability | Do you have send/commit latency, disk latency, journal size, and queue backlog metrics for comparison? |
 
-**Một lỗi dễ mắc:** thay `journalDiskSyncInterval` nhưng để `journalDiskSyncStrategy="always"`, rồi thấy số liệu không đổi. Interval chỉ có ý nghĩa khi strategy là **`periodic`**; nó không phải “độ trễ mặc định” cho tất cả đường ghi.
+**A common mistake:** changing `journalDiskSyncInterval` while leaving `journalDiskSyncStrategy="always"`, then wondering why numbers didn't change. The interval only applies when the strategy is **`periodic`**; it is not a "default latency" for all write paths.
 
-## 6. Phân biệt các loại sự cố trước khi đo “mất message”
+## 6. Distinguishing failure types before measuring "message loss"
 
-Không phải mọi “tắt broker” đều thử được tính bền vững đối với disk sync.
+Not every "broker stop" tests durability with respect to disk sync.
 
-| Cách broker ngừng hoạt động | OS page cache có thể còn? | Phép thử nói được điều gì? |
+| How the broker stopped | Can OS page cache survive? | What does the test tell you? |
 |---|---|---|
-| **Shutdown sạch** của Classic | OS/broker thường có cơ hội flush và đóng store. | Kiểm tra startup/recovery bình thường; **không chứng minh** chịu mất điện khi chưa sync. |
-| **Chết riêng process JVM** nhưng OS vẫn chạy | **Có**; page cache thường vẫn tồn tại và có thể được OS flush. | Kiểm tra recovery khỏi process crash; **không tương đương** power loss/kernel crash. |
-| **Kernel crash / mất điện của host** | Page cache có thể mất; chỉ dữ liệu đã thực sự bền vững mới an toàn. | Phù hợp hơn để đánh giá rủi ro chưa sync, nhưng phải kiểm thử bằng môi trường riêng và phương pháp fault injection an toàn. |
-| **Storage controller/volume fault** | Tùy hạ tầng, cache và replica. | KahaDB sync một mình không sửa được corruption, volume loss hoặc controller xác nhận flush sai. |
-| **Network partition / client mất kết nối** | Broker có thể vẫn đang chạy và lưu dữ liệu. | Kết quả `send/commit` có thể **UNKNOWN** do mất response; không suy ra message đã mất. |
+| **Clean shutdown** of Classic | OS/broker typically gets to flush and close the store. | Tests normal startup/recovery; **does not prove** power-loss survival when unsynced. |
+| **Only the JVM process died**, OS stays up | **Yes**; page cache usually remains intact and may be flushed by the OS. | Tests process crash recovery; **not equivalent** to power loss/kernel crash. |
+| **Kernel crash / host power loss** | Page cache may be lost; only durably persisted data is safe. | Better suited for evaluating unsynced risk, but must be tested in an isolated environment with safe fault injection. |
+| **Storage controller/volume fault** | Depends on infrastructure, caches, and replicas. | KahaDB sync alone cannot fix corruption, volume loss, or lying controller flushes. |
+| **Network partition / client disconnect** | Broker may still be running and persisting data. | `send/commit` outcome may be **UNKNOWN** due to lost response; do not assume the message was lost. |
 
-Đặc biệt, **đừng dùng một lần kết thúc process Java rồi thấy message vẫn còn để tuyên bố `periodic` hay `never` an toàn**. OS page cache vẫn có thể mang các record chưa được KahaDB yêu cầu sync và sau đó flush chúng khi broker đã chết.
+In particular, **do not kill the Java process once, see messages still present, and declare `periodic` or `never` safe**. The OS page cache can still hold records KahaDB never asked to sync and flush them after the broker dies.
 
-Với một bài thử chịu power loss thật sự, chỉ thực hiện trên **VM/host thử nghiệm cô lập**, có snapshot/backup và không dùng dữ liệu người khác. Bài học này **không đưa lệnh ép tắt máy/volume**; thao tác đó cần quy trình kiểm thử hạ tầng riêng.
+For a true power-loss test, perform it only on an **isolated test VM/host** with snapshots/backups and no one else's data. This lesson **does not provide commands to force-kill machines/volumes**; that requires a dedicated infrastructure testing procedure.
 
-### 6.1. Ba cửa sổ không nên gộp
+### 6.1. Three windows not to conflate
 
 ```text
 Producer                     Broker                         Storage
@@ -281,23 +281,23 @@ Producer                     Broker                         Storage
    |                             +-----------> OS page cache     |
    |                             |                               |
    |                             | [strategy: always / periodic] |
-   |                             |     sync tới stable storage   |
+   |                             |     sync to stable storage    |
    |                             |                               |
    | <---- success response ----- |                               |
    |                             |                               |
    |      (a) broker accepted    (b) in OS cache     (c) durably flushed
 ```
 
-Ở `always`, mục tiêu là rút ngắn/kết thúc khoảng (b) chưa bền vững **trước khi broker hoàn tất những đường ghi cần sync**. Ở `periodic` và `never`, phản hồi thành công không nhất thiết là bằng chứng đã đi tới mốc (c). Thời điểm phản hồi cũng phụ thuộc việc client sử dụng gửi đồng bộ hay bất đồng bộ.
+With `always`, the goal is to close/complete the non-durable interval (b) **before the broker finishes the write paths requiring sync**. With `periodic` and `never`, a success response is not necessarily evidence of reaching milestone (c). Response timing also depends on whether the client uses synchronous or asynchronous send.
 
-## 7. Java/JMS: phép đo độ trễ send và kiểm tra tồn tại message
+## 7. Java/JMS: measuring send latency and checking message presence
 
-Để tập trung vào KahaDB, bài lab dùng **ActiveMQ Classic client 5.x**, `javax.jms` và một queue riêng `lab.classic.sync`. Java client có hai việc:
+To focus on KahaDB, the lab uses **ActiveMQ Classic client 5.x**, `javax.jms`, and a dedicated queue `lab.classic.sync`. The Java client does two things:
 
-- `send N`: gửi **N persistent messages** theo đường gửi đồng bộ, ghi nhận latency từng lần `send()` và in `runId`, `sequence` cho phép đối chiếu.
-- `browse`: duyệt message còn tồn tại trên queue **không consume/ack**, phân nhóm theo `runId` để chuẩn bị đối chiếu sau recovery.
+- `send N`: sends **N persistent messages** synchronously, records each `send()` latency, and prints `runId` and `sequence` for reconciliation.
+- `browse`: inspects messages still on the queue **without consuming/acking**, grouped by `runId` for post-recovery reconciliation.
 
-**Giới hạn benchmark:** Code có ghi console từng message gửi thành công để lưu vết acceptance; console I/O và kích thước mẫu nhỏ ảnh hưởng throughput. Các số latency từ `nanoTime` chỉ là phép đo client-side **của cấu hình trong bài**, không thay thế benchmark chuyên dụng dưới tải ổn định.
+**Benchmark limitations:** The code prints to console for each successful message to leave an acceptance trail; console I/O and small sample sizes affect throughput. Latencies from `nanoTime` are only client-side measurements **for this setup**, not a substitute for dedicated steady-state load benchmarks.
 
 ### 7.1. `pom.xml`
 
@@ -338,11 +338,11 @@ Producer                     Broker                         Storage
 </project>
 ```
 
-Version `5.18.4` ở đây chỉ minh họa API trong nhánh Classic 5.x, không phải tuyên bố là phiên bản hiện hành hoặc production-safe. Với môi trường thật, chọn bản đã được vá, kiểm tra compatibility và JVM trước khi đưa vào vận hành.
+Version `5.18.4` here only illustrates the Classic 5.x branch API, not a claim that it is current or production-safe. For real environments, choose a patched release and check compatibility and JVM requirements before operating.
 
 ### 7.2. `KahaDbSyncProbe.java`
 
-Tạo `src/main/java/lab/KahaDbSyncProbe.java`:
+Create `src/main/java/lab/KahaDbSyncProbe.java`:
 
 ```java
 package lab;
@@ -370,7 +370,7 @@ public final class KahaDbSyncProbe {
     public static void main(String[] args) throws Exception {
         if (args.length == 0) {
             throw new IllegalArgumentException(
-                "Dùng: send [messageCount] | browse");
+                "Usage: send [messageCount] | browse");
         }
 
         String url = System.getenv("ACTIVEMQ_BROKER_URL");
@@ -378,8 +378,8 @@ public final class KahaDbSyncProbe {
             url = "tcp://127.0.0.1:61616";
         }
 
-        // Các tùy chọn này là extension của Classic client.
-        // Mục tiêu: không đo nhầm latency của async send phía client.
+        // These options are Classic client extensions.
+        // Goal: avoid accidentally measuring client-side async send latency.
         ActiveMQConnectionFactory factory =
                 new ActiveMQConnectionFactory(url);
         factory.setUseAsyncSend(false);
@@ -402,7 +402,7 @@ public final class KahaDbSyncProbe {
                                 ? Integer.parseInt(args[1]) : 100;
                         if (n <= 0 || n > 10000) {
                             throw new IllegalArgumentException(
-                                "messageCount từ 1 đến 10000");
+                                "messageCount must be from 1 to 10000");
                         }
                         sendAndMeasure(session, n);
                         break;
@@ -411,7 +411,7 @@ public final class KahaDbSyncProbe {
                         break;
                     default:
                         throw new IllegalArgumentException(
-                            "Mode không hợp lệ: " + args[0]);
+                            "Invalid mode: " + args[0]);
                 }
             } finally {
                 session.close();
@@ -439,7 +439,7 @@ public final class KahaDbSyncProbe {
                 producer.send(message);
                 durations[i - 1] = System.nanoTime() - start;
 
-                // Ghi sau send() thành công; lưu log trên máy client.
+                // Logged after send() succeeds; stored on client host.
                 System.out.println("SEND_OK run=" + runId
                         + " seq=" + i
                         + " jmsId=" + message.getJMSMessageID());
@@ -489,22 +489,22 @@ public final class KahaDbSyncProbe {
             browser.close();
         }
         System.out.println("BROWSED total=" + total);
-        // QueueBrowser không acknowledge hoặc consume message.
+        // QueueBrowser does not acknowledge or consume messages.
     }
 }
 ```
 
-**Vì sao phép đo này có ý nghĩa và vẫn có giới hạn?**
+**Why is this measurement meaningful yet limited?**
 
-- Producer đặt `DeliveryMode.PERSISTENT` và chủ động yêu cầu Classic client dùng đường `send` đồng bộ. `SEND_OK` có nghĩa **lời gọi gửi hoàn tất theo đường JMS đang cấu hình**, không phải lời hứa universal về power-loss recovery.
-- `System.nanoTime()` chỉ bao lấy lời gọi `producer.send()`; in console diễn ra **sau** phép đo. Tuy nhiên việc in từng message vẫn ảnh hưởng khoảng cách giữa các lần gửi và tải tổng thể.
-- Queue `lab.classic.sync` phải được dùng riêng, không có consumer khác, không TTL/expiry/purge; nếu không, `browse` không thể đối chiếu “còn/không còn” theo từng `runId` một cách đơn giản.
-- `QueueBrowser` cho phép quan sát message chưa tiêu thụ, **không chứng minh chúng đã được fsync**. Một message trong page cache cũng có thể được broker browse thành công trước crash.
-- Với một failure test nghiêm túc, bảng `SEND_OK` phải được lưu **ngoài host/volume của broker**, có quy trình ghi log đáng tin cậy; stdout đơn lẻ không tự tạo sổ cái audit bền vững.
+- The producer sets `DeliveryMode.PERSISTENT` and explicitly requests synchronous sends on the Classic client. `SEND_OK` means **the send call completed along the configured JMS path**, not a universal promise of power-loss recovery.
+- `System.nanoTime()` wraps only `producer.send()`; console printing happens **after** the measurement. However, printing per message still affects inter-send spacing and overall load.
+- Queue `lab.classic.sync` must be dedicated, with no other consumers, no TTL/expiry/purge; otherwise `browse` cannot cleanly reconcile "present/missing" per `runId`.
+- `QueueBrowser` observes unconsumed messages; **it does not prove they were fsynced**. A message in the page cache can also be browsed successfully by the broker before a crash.
+- For a serious failure test, the `SEND_OK` log must be persisted **off the broker's host/volume** via a reliable logging mechanism; stdout alone does not constitute a durable audit ledger.
 
-### 7.3. Đo độ trễ của JMS transaction tách khỏi send
+### 7.3. Measuring JMS transaction latency separately from send
 
-Khi ứng dụng dùng transacted session, đừng gán từng `send()` là một giao dịch hoàn tất. Một phép đo riêng cần bao lấy `commit()`:
+When an application uses a transacted session, do not label each `send()` as a completed transaction. A separate measurement must wrap `commit()`:
 
 ```java
 Session tx = connection.createSession(
@@ -526,214 +526,214 @@ p.close();
 tx.close();
 ```
 
-Đây là **đoạn code tách riêng** giả định `connection` đã được tạo và broker có queue tương ứng. Trong ứng dụng thật, sử dụng `try/finally` cho tài nguyên và xử lý `JMSException`, nhất là khi commit trả trạng thái chưa xác định. So sánh `batch size=25` với `batch size=1` phải báo cả **số lần commit, latency p99 của commit và thời gian chờ từ message đầu tiên trong batch đến commit**.
+This is a **standalone code snippet** assuming `connection` already exists and the broker has the corresponding queue. In real applications, use `try/finally` for resources and handle `JMSException`, especially when commit returns an uncertain state. Comparing `batch size=25` against `batch size=1` must report **commit count, commit p99 latency, and wait time from the first message in the batch until commit**.
 
-## 8. Quy trình benchmark và diễn giải kết quả
+## 8. Benchmark procedure and interpreting results
 
-### 8.1. Chạy một cấu hình trước
+### 8.1. Run one configuration first
 
-1. Chuẩn bị broker Classic **chỉ dùng cho lab**, với KahaDB, disk/volume xác định, message queue sạch và logging phù hợp.
-2. Đặt `journalDiskSyncStrategy="always"` trong file `activemq.xml` **đang có hiệu lực**; restart broker theo quy trình an toàn.
-3. Kiểm tra broker đã load đúng persistence adapter và client dùng đường `send` đồng bộ.
-4. Từ thư mục dự án Maven, chạy:
+1. Prepare a **lab-only** Classic broker with KahaDB, a known disk/volume, a clean queue, and proper logging.
+2. Set `journalDiskSyncStrategy="always"` in the **active** `activemq.xml`; safely restart the broker.
+3. Verify the broker loaded the right persistence adapter and the client uses synchronous sends.
+4. From the Maven project directory, run:
 
 ```bash
 mvn -q compile exec:java "-Dexec.mainClass=lab.KahaDbSyncProbe" "-Dexec.args=send 200"
 mvn -q compile exec:java "-Dexec.mainClass=lab.KahaDbSyncProbe" "-Dexec.args=browse"
 ```
 
-5. Ghi `runId`, p50/p95/p99, trạng thái disk và số message. Nếu có consumer nào đó đang đọc queue, không dùng lần đo đó để kết luận persistence.
-6. Thay lần lượt `periodic` (với interval được công bố rõ) và `never` **trên bản thử nghiệm cho phép mất dữ liệu**, khởi động lại và lặp lại cùng workload. Để số liệu có ý nghĩa hơn, chạy nhiều lần, có warm-up và so sánh cùng điều kiện thiết bị.
+5. Record `runId`, p50/p95/p99, disk state, and message count. If any consumer is reading the queue, do not use that run to draw persistence conclusions.
+6. Switch in turn to `periodic` (with an explicitly documented interval) and `never` **on a test instance where data loss is acceptable**, restart, and repeat the same workload. For meaningful numbers, run multiple trials with warm-up and compare under identical device conditions.
 
-**Không chạy cả ba cấu hình trong cùng một process đang hoạt động rồi giả định attribute tự hot-reload.** Cần xác minh broker thực sự dùng strategy mới sau mỗi lần restart/đổi instance.
+**Do not test all three configurations in the same running process assuming the attribute hot-reloads.** Confirm the broker actually uses the new strategy after each restart/instance switch.
 
-### 8.2. Bảng ghi nhận nên có
+### 8.2. Recommended recording table
 
-| Trial | KahaDB strategy | Interval | Client mode | Send p50 | Send p99 | Throughput | Nhận xét |
+| Trial | KahaDB strategy | Interval | Client mode | Send p50 | Send p99 | Throughput | Notes |
 |---|---|---|---|---|---|---|---|
-| A | `always` | Không áp dụng | `PERSISTENT` + sync send | Đo thực tế | Đo thực tế | Đo thực tế | Mốc độ bền ưu tiên. |
-| B | `periodic` | 500ms | `PERSISTENT` + sync send | Đo thực tế | Đo thực tế | Đo thực tế | Có rủi ro unflushed window. |
-| C | `never` | Không áp dụng | `PERSISTENT` + sync send | Đo thực tế | Đo thực tế | Đo thực tế | Không yêu cầu journal sync từ KahaDB. |
+| A | `always` | N/A | `PERSISTENT` + sync send | Measured | Measured | Measured | Priority durability baseline. |
+| B | `periodic` | 500ms | `PERSISTENT` + sync send | Measured | Measured | Measured | Has unflushed window risk. |
+| C | `never` | N/A | `PERSISTENT` + sync send | Measured | Measured | Measured | No KahaDB-initiated journal sync. |
 
-Các ô “Đo thực tế” **không có số benchmark giả định**: hiệu năng phụ thuộc storage và tải. Để so sánh công bằng, không đổi đồng thời message size, số producer, transaction mode hoặc queue topology.
+The "Measured" cells **have no fabricated benchmark numbers**: performance depends on storage and load. For a fair comparison, do not simultaneously change message size, producer count, transaction mode, or queue topology.
 
-### 8.3. Phép thử recovery hợp lệ
+### 8.3. Valid recovery test
 
-Trong môi trường fault injection **cô lập và được cho phép**, nếu muốn đo mất dữ liệu do sync:
+In an **isolated and authorized** fault-injection environment, if you want to measure sync-related data loss:
 
-1. Tạo danh sách `(runId, sequence)` các send được client **báo thành công**, giữ bằng phương tiện audit đáng tin cậy **khác host/volume** của broker.
-2. Đảm bảo queue không có consumer, không TTL, không purge và không có chính sách evict.
-3. Phát sinh failure bằng công cụ kiểm thử hạ tầng có kế hoạch phục hồi và backup, **phân biệt process crash, OS crash và power loss**.
-4. Khởi động lại cùng store, chờ KahaDB recovery hoàn tất, browse queue bằng `runId`.
-5. Đối chiếu tập message đã được client xác nhận với tập còn tồn tại sau recovery; tách riêng các send/commit có kết quả **UNKNOWN**.
+1. Build a list of `(runId, sequence)` pairs for sends **reported successful** by the client, stored via reliable audit logging **off the broker's host/volume**.
+2. Ensure the queue has no consumers, no TTL, no purge, and no eviction policies.
+3. Induce failure using an infrastructure testing tool with a recovery plan and backup, **distinguishing process crash, OS crash, and power loss**.
+4. Restart with the same store, wait for KahaDB recovery to finish, and browse the queue by `runId`.
+5. Reconcile the client-confirmed message set against the surviving set post-recovery; separate out sends/commits with **UNKNOWN** outcomes.
 
-Chỉ có thể rút kết luận từ **loại lỗi đã thử** và storage đã dùng. Một bài test graceful shutdown hoặc dừng riêng JVM **không** định lượng được độ mất dữ liệu do OS page cache chưa flush.
+Conclusions apply only to the **tested failure type** and storage used. A graceful shutdown test or killing only the JVM **does not** quantify data loss from an unflushed OS page cache.
 
-### 8.4. Khi số liệu “quá đẹp”
+### 8.4. When numbers look "too good"
 
-Nếu cả ba strategy có latency gần bằng nhau, không tự suy ra `always` miễn phí. Có thể:
+If all three strategies show nearly identical latency, do not assume `always` is free. Possible reasons:
 
-- Benchmark chưa tạo đủ áp lực; filesystem/device flush vốn rất nhanh.
-- Producer đang async hoặc transacted, và bạn đang đo `send()` thay vì `commit()`.
-- Một số lần `send` không phải persistent hoặc broker không dùng KahaDB.
-- Config đang sửa không phải file runtime, strategy không thay đổi như tưởng.
-- Console output, network RTT hoặc một bottleneck khác đang che chi phí disk sync.
+- The benchmark did not generate enough pressure; filesystem/device flush is intrinsically very fast.
+- Producer is async or transacted, and you are measuring `send()` instead of `commit()`.
+- Some sends are not persistent, or the broker is not using KahaDB.
+- The edited config is not the runtime file, so the strategy never changed.
+- Console output, network RTT, or another bottleneck is masking disk sync cost.
 
-Nếu `periodic` nhanh hơn nhưng không mất message sau một lần restart sạch, đó **không bác bỏ** cửa sổ mất dữ liệu. Cần kiểm tra đúng failure model và thời điểm sync.
+If `periodic` is faster and loses no messages after a clean restart, that **does not disprove** the data-loss window. Check the proper failure model and sync timing.
 
-## 9. Không chỉ message mới bị mất: trạng thái acknowledge cũng quan trọng
+## 9. Not only new messages get lost: acknowledgment state matters too
 
-KahaDB phải lưu các thay đổi liên quan tới **vòng đời message**, không chỉ bản ghi gửi ban đầu. Nếu các thay đổi chưa được sync đúng lúc, sau crash trạng thái được phục hồi có thể khác trạng thái đã nhìn thấy trước đó.
+KahaDB must persist changes across the **message lifecycle**, not just initial send records. If changes are not synced in time, the state recovered after a crash can differ from what was previously observed.
 
-### 9.1. Message mới chưa được journal sync
-
-```text
-T0: Producer send M1, broker append journal.
-T1: Producer nhận phản hồi thành công.
-T2: OS/power failure trước khi journal record liên quan được sync.
-T3: Broker restart, KahaDB recovery.
-
-Rủi ro của periodic/never: M1 có thể không còn trong trạng thái khôi phục.
-```
-
-Đây là rủi ro **mất một message đã được producer báo hoàn tất**, trong trường hợp client dùng đường phản hồi mà strategy chưa yêu cầu durable flush. Với `always` và thiết bị tuân thủ fsync, rủi ro cụ thể này được giảm mạnh; không vì thế mà tuyên bố bất khả xâm phạm trước hỏng volume hoặc thao tác quản trị.
-
-### 9.2. Acknowledgment chưa được journal sync
+### 9.1. New message not yet journal-synced
 
 ```text
-T0: M2 đã được lưu bền trong queue.
-T1: Consumer xử lý và xác nhận M2; broker cập nhật journal.
-T2: OS/power failure trước khi trạng thái ACK được đồng bộ bền vững.
-T3: Broker restart.
+T0: Producer sends M1, broker appends journal.
+T1: Producer receives success response.
+T2: OS/power failure before the relevant journal record is synced.
+T3: Broker restarts, KahaDB recovery.
 
-Rủi ro: trạng thái đã ACK có thể không được phục hồi đầy đủ;
-        M2 có thể xuất hiện lại và được consumer xử lý thêm một lần.
+Risk of periodic/never: M1 may be absent from recovered state.
 ```
 
-Điều này lý giải vì sao đánh đổi sync có thể dẫn tới **cả mất message mới lẫn giao lại message tưởng đã hoàn tất**. Không chỉ đếm số message bị thiếu sau recovery; còn phải kiểm tra **duplicate business effects** khi consumer đã hoạt động trước failure.
+This is the risk of **losing a message reported complete to the producer**, when the client receives a response before the strategy forces a durable flush. With `always` on fsync-compliant storage, this specific risk is greatly reduced; still, do not claim invulnerability against volume loss or administrative mistakes.
 
-Ngay cả với `always`, duplicate vẫn có thể xảy ra nếu **ack/commit đã được broker ghi nhận nhưng phản hồi không về tới client**, hoặc nếu producer retry một yêu cầu nghiệp vụ thành message mới. Chính sách disk sync **không thay thế idempotency**.
+### 9.2. Acknowledgment not yet journal-synced
 
-### 9.3. Dữ liệu journal và nghiệp vụ bên ngoài
+```text
+T0: M2 is durably stored in the queue.
+T1: Consumer processes and acknowledges M2; broker updates journal.
+T2: OS/power failure before ACK state is durably synced.
+T3: Broker restarts.
 
-Một JMS local transaction gom các thao tác gửi/nhận JMS trong một ranh giới provider; nó không tự bao gồm transaction JDBC hay REST service. Nếu consumer đã ghi database rồi mới `session.commit()`, khoảng lỗi giữa hai hệ thống vẫn tồn tại cho dù KahaDB là `always`.
+Risk: ACKed state may not be fully recovered;
+      M2 may reappear and be processed by a consumer one more time.
+```
 
-Vì vậy một hợp đồng “không được mất đơn hàng và không được tính tiền hai lần” thường cần:
+This explains why sync trade-offs can cause **both loss of new messages and redelivery of seemingly completed messages**. Do not merely count missing messages after recovery; also check for **duplicate business effects** when consumers operated before the failure.
 
-- Producer gửi persistent theo đường hoàn tất có thể giám sát.
-- Store KahaDB và hạ tầng lưu trữ đáp ứng RPO đã cam kết.
-- Consumer ack/commit sau xử lý, redelivery/DLQ có giới hạn và cảnh báo.
-- Khóa idempotency của nghiệp vụ, hoặc inbox/outbox/transaction phối hợp thích hợp.
+Even with `always`, duplicates can still happen if **the ACK/commit was persisted by the broker but the response failed to reach the client**, or if the producer retried a business request as a new message. Disk sync policy **does not replace idempotency**.
 
-Đó là **bốn phần bổ trợ**, không thể thay bằng một thuộc tính XML.
+### 9.3. Journal data and external business state
 
-## 10. Chọn chính sách theo yêu cầu nghiệp vụ và SLO
+A JMS local transaction groups JMS sends/receives within one provider boundary; it does not automatically encompass a JDBC or REST service transaction. If a consumer writes to a database and then calls `session.commit()`, a failure gap between the two systems still exists even with KahaDB set to `always`.
 
-Đi từ **điều được phép mất** tới chiến lược sync, thay vì bắt đầu từ bảng benchmark:
+Therefore, a contract like "no lost orders and no double charging" typically requires:
 
-| Workload | Mục tiêu dữ liệu | Hướng mặc định cần cân nhắc | Việc phải xác minh |
+- Producer sending persistent messages along a monitorable completion path.
+- KahaDB store and storage infrastructure meeting the committed RPO.
+- Consumer ACKing/committing after processing, with bounded redelivery/DLQ and alerts.
+- Business idempotency keys, or an appropriate inbox/outbox/coordinated transaction.
+
+Those are **four complementary parts**, which cannot be replaced by a single XML attribute.
+
+## 10. Choosing a policy based on business requirements and SLOs
+
+Work backward from **what is allowed to be lost** to the sync strategy, rather than starting from a benchmark table:
+
+| Workload | Data goal | Default direction to consider | What must be verified |
 |---|---|---|---|
-| Thanh toán, tạo đơn hàng, lệnh kho | Không chấp nhận mất message đã được broker xác nhận trong failure model quy định. | **`always`**, persistent send, lưu trữ tin cậy; xem xét HA/replication. | SLO send/commit p99, sync latency của volume, recovery, idempotency. |
-| Audit bắt buộc, sự kiện kế toán | Cần giữ record chưa tiêu thụ ngay cả sau host failure. | **`always`** và retention/backup riêng. | Quyền purge, TTL, store health, khả năng kiểm toán sau recovery. |
-| Telemetry có thể lấy mẫu lại | Có thể mất một số sample gần đây, ưu tiên ingest. | `periodic` **chỉ sau khi** có chính sách chấp nhận rủi ro rõ. | Khoảng mất dữ liệu tối đa chấp nhận (RPO), thời gian sync thực tế, backlog và drop rate. |
-| Dữ liệu cache được tạo lại | Mất message sau crash có thể phục hồi từ source of truth. | `periodic` hoặc `never` có thể cân nhắc trong môi trường cô lập phù hợp. | Phương án rebuild, thời gian phục hồi, dữ liệu nhạy cảm, tác động đến downstream. |
-| Test throughput/giới hạn thiết bị | Không dùng như bằng chứng durability production. | So sánh `always`, `periodic`, `never` ở lab. | Cố định workload và đo cả RPO/recovery lẫn throughput. |
+| Payments, order creation, warehouse commands | Zero loss of broker-acknowledged messages under the specified failure model. | **`always`**, persistent send, reliable storage; consider HA/replication. | Send/commit p99 SLO, volume sync latency, recovery, idempotency. |
+| Mandatory audit, accounting events | Must retain unconsumed records even after host failure. | **`always`** plus separate retention/backups. | Purge permissions, TTL, store health, post-recovery auditability. |
+| Resamplable telemetry | Losing a few recent samples is acceptable; prioritize ingest. | `periodic` **only after** an explicit risk-acceptance policy. | Maximum acceptable loss window (RPO), actual sync timing, backlog, drop rate. |
+| Reconstructible cached data | Lost messages after crash can be rebuilt from source of truth. | `periodic` or `never` may be considered in suitable isolated environments. | Rebuild plan, recovery time, sensitive data, downstream impact. |
+| Throughput/device limit testing | Not for production durability claims. | Compare `always`, `periodic`, `never` in lab. | Fix workload and measure both RPO/recovery and throughput. |
 
-**RPO (Recovery Point Objective)** là mức mất dữ liệu tối đa chấp nhận trong một kịch bản thảm họa được định nghĩa. Cấu hình `journalDiskSyncInterval=500` không tự chuyển thành “RPO bảo đảm = 500ms”. Mỗi cam kết RPO phải xét failover, ổ đĩa, file system, disk controller và cơ chế recovery thực tế.
+**RPO (Recovery Point Objective)** is the maximum acceptable data loss in a defined disaster scenario. Setting `journalDiskSyncInterval=500` does not automatically translate into "guaranteed RPO = 500ms." Every RPO commitment must account for failover, disks, filesystems, disk controllers, and actual recovery mechanisms.
 
-### 10.1. Một sơ đồ quyết định ngắn
+### 10.1. A short decision flowchart
 
 ```mermaid
 flowchart TD
-    A["Workload có thể mất message vừa được báo nhận thành công sau power loss?"]
-    A -->|"Không"| B["Ưu tiên always + persistent sync send<br/>xác minh hạ tầng stable storage"]
-    A -->|"Có, được định nghĩa rõ"| C{"Cần một giới hạn mất dữ liệu có thể đo?"}
-    C -->|"Có"| D["Cân nhắc periodic<br/>đo interval, RPO, p99 và recovery"]
-    C -->|"Chỉ dữ liệu có thể tái tạo"| E["never có thể cân nhắc trên workload phù hợp<br/>không dùng cho lệnh bắt buộc"]
-    B --> F["Kiểm thử failure model + idempotency"]
+    A["Can the workload lose a message just acknowledged as received after power loss?"]
+    A -->|"No"| B["Prefer always + persistent sync send<br/>verify stable storage infrastructure"]
+    A -->|"Yes, explicitly defined"| C{"Need a measurable data-loss bound?"}
+    C -->|"Yes"| D["Consider periodic<br/>measure interval, RPO, p99, and recovery"]
+    C -->|"Only regenerable data"| E["never may be considered for suitable workloads<br/>do not use for mandatory commands"]
+    B --> F["Test failure model + idempotency"]
     D --> F
     E --> F
 ```
 
-Lựa chọn cuối cùng không chỉ là hiệu năng mà còn là **hợp đồng với producer**: nếu API của bạn trả “đơn hàng đã được tiếp nhận an toàn”, cần xác định trạng thái nào của broker/storage làm căn cứ để trả câu đó.
+The final choice is not just about performance, it is the **contract with the producer**: if your API returns "order safely accepted," you must define which broker/storage state serves as the basis for returning that response.
 
-## 11. Vận hành: khi disk sync làm hệ thống chậm hoặc có lỗi
+## 11. Operations: when disk sync slows down or errors
 
-### 11.1. Dấu hiệu bottleneck và cách xử lý
+### 11.1. Bottleneck symptoms and remediation
 
-| Triệu chứng | Nguyên nhân có thể | Việc nên kiểm tra |
+| Symptom | Possible cause | What to check |
 |---|---|---|
-| `send()` p99 tăng mạnh khi đặt `always` | Flush latency cao; storage bị I/O contention hoặc queue trên device chậm. | Device p99 flush latency, iowait, journal disk metrics, throughput và commit size. |
-| `periodic` nhanh hơn nhiều nhưng tail latency thất thường | Background sync cạnh tranh I/O, GC/scheduler, page-cache pressure. | Lịch sync, OS metrics, tài nguyên chung và tình trạng device. |
-| Broker báo đã start nhưng persistent send treo | Disk full, volume chậm/không sẵn sàng, store lock, flow control hoặc broker I/O errors. | Broker log, filesystem free space, permissions, KahaDB lock và store health. |
-| Producer báo timeout/exception khi broker vẫn chạy | Queue/persistence bị nghẽn, TCP timeout, broker failover, backpressure. | Tách lỗi network, send/commit outcome UNKNOWN và disk path. |
-| Thấy message sau graceful restart với `never` | OS đã flush cache trong lúc chạy hoặc shutdown. | Không suy ra khả năng chịu power failure. |
-| Sau crash có duplicate nhưng không thiếu message | Trạng thái ACK/commit chưa khôi phục, producer retry hoặc business effect chưa idempotent. | Dựa trên business key, JMSMessageID, log commit/ack và recovery journal. |
-| Sửa XML nhưng latency không đổi | Sai instance/config, client dùng async send, benchmark đo sai stage. | Xác nhận KahaDB runtime, launcher, sync strategy và client mode. |
+| `send()` p99 spikes under `always` | High flush latency; storage experiencing I/O contention or queueing on a slow device. | Device p99 flush latency, iowait, journal disk metrics, throughput, commit size. |
+| `periodic` is much faster overall but erratic tail latency | Background sync contends for I/O, GC/scheduler, page-cache pressure. | Sync schedule, OS metrics, shared resources, device health. |
+| Broker reports started but persistent sends hang | Disk full, volume slow/unavailable, store lock, flow control, or broker I/O errors. | Broker logs, filesystem free space, permissions, KahaDB lock, store health. |
+| Producer reports timeout/exception while broker is alive | Queue/persistence congested, TCP timeout, broker failover, backpressure. | Separate network errors, UNKNOWN send/commit outcomes, and disk path. |
+| Messages survive clean restart with `never` | OS flushed cache during runtime or shutdown. | Do not infer power-failure resilience. |
+| Duplicates after crash with no missing messages | Unpersisted ACK/commit state, producer retries, or non-idempotent business effects. | Reconcile using business key, `JMSMessageID`, commit/ack logs, recovery journal. |
+| Edited XML but latency unchanged | Wrong instance/config, client using async send, benchmark measuring wrong stage. | Confirm runtime KahaDB, launcher, sync strategy, and client mode. |
 
-Đừng “chữa” disk latency bằng cách đổi thẳng sang `never` khi chưa xác định vì sao disk sync chậm. Những lựa chọn an toàn hơn có thể là:
+Do not "fix" disk latency by switching straight to `never` before identifying why disk sync is slow. Safer alternatives include:
 
-- Dùng thiết bị lưu trữ có **flush latency** thấp và đủ IOPS cho workload.
-- Tách workload không quan trọng sang broker/store khác để bảo vệ latency của hàng đợi quan trọng.
-- Cân nhắc transaction batching có giới hạn nếu thay đổi semantics được chấp nhận; theo dõi p99 của commit.
-- Giảm message size hoặc chuyển blob lớn ra object storage, giữ tham chiếu/idempotency key trong JMS message khi phù hợp.
-- Kiểm tra quota, filesystem health, free space và storage contention trước khi tăng timeout.
+- Using storage with low **flush latency** and sufficient IOPS for the workload.
+- Isolating non-critical workloads onto separate brokers/stores to protect critical queue latency.
+- Considering bounded transaction batching if the semantic change is acceptable; monitor commit p99.
+- Reducing message size or offloading large blobs to object storage while keeping references/idempotency keys in JMS messages when appropriate.
+- Checking quotas, filesystem health, free space, and storage contention before raising timeouts.
 
-### 11.2. Đừng tin hoàn toàn vào “fsync completed” nếu phần cứng không an toàn
+### 11.2. Do not blindly trust "fsync completed" on unsafe hardware
 
-Hệ điều hành có thể báo thành công sau khi bộ điều khiển thiết bị/hypervisor xác nhận ghi. Nếu bộ điều khiển có write-back cache không được bảo vệ hoặc thiết bị không tôn trọng flush/barrier, vẫn có thể mất dữ liệu khi mất điện dù broker đã yêu cầu sync. Ở hệ thống cần độ bền cao, hãy làm rõ:
+The operating system may report success once the device controller/hypervisor acknowledges the write. If the controller has an unprotected write-back cache or the device ignores flushes/barriers, data can still be lost on power outage even though the broker requested sync. In high-durability systems, clarify:
 
-1. Volume có nằm trên thiết bị/RAID/SAN/cloud block với **stable-write semantics** đã được nhà cung cấp cam kết không?
-2. Write cache của controller có nguồn điện dự phòng hay được cấu hình an toàn không?
-3. Hệ thống backup/snapshot có kế hoạch khôi phục thử nghiệm và không làm mất các journal file liên quan không?
-4. Một failure của cả host/availability zone có thể làm mất volume dù journal đã sync không? Có cần HA/replication?
+1. Does the volume reside on a device/RAID/SAN/cloud block store with provider-committed **stable-write semantics**?
+2. Is the controller write cache battery-backed or safely configured?
+3. Does the backup/snapshot system have a tested restore plan without dropping needed journal files?
+4. Can a failure of the entire host/availability zone lose the volume even if the journal synced? Is HA/replication needed?
 
-**Journal sync ≠ backup ≠ replication.** Một journal đã sync trên đúng một volume vẫn không chống lại mất toàn bộ volume hoặc xóa nhầm dữ liệu.
+**Journal sync ≠ backup ≠ replication.** A synced journal on a single volume still does not protect against losing the entire volume or accidental data deletion.
 
-### 11.3. Quy trình thay đổi policy production
+### 11.3. Procedure for changing production policy
 
-Nếu business owner đã duyệt đánh đổi RPO/latency:
+If the business owner has approved the RPO/latency trade-off:
 
-1. Ghi nhận cấu hình hiện tại, client send mode, p50/p95/p99, backlog, disk health và failure model.
-2. Kiểm thử trên broker **tương đương production nhưng tách dữ liệu**, đo cả recovery, duplicate và message loss trong điều kiện fault injection thích hợp.
-3. Xác định rollback plan về `always` và khả năng khôi phục message đã mất — **đổi lại config không làm dữ liệu đã mất xuất hiện trở lại**.
-4. Triển khai có kiểm soát, ghi log version/config, theo dõi error rate và send/commit tail latency.
-5. Nếu có dấu hiệu bất thường, ưu tiên dừng đường ghi không tin cậy và điều tra store health trước khi tiếp tục gửi.
+1. Record current configuration, client send mode, p50/p95/p99, backlog, disk health, and failure model.
+2. Test on a **production-equivalent broker with isolated data**, measuring recovery, duplicates, and message loss under appropriate fault injection.
+3. Establish a rollback plan back to `always` and a recovery path for lost messages — **reverting config does not bring already-lost data back**.
+4. Roll out in a controlled manner, log version/config, and monitor error rates and send/commit tail latency.
+5. If anomalies appear, prioritize halting the unreliable write path and investigating store health before resuming sends.
 
-Không dùng môi trường production làm nơi chạy những phép thử cố tình mất điện, xóa journal hoặc kill storage để “xem có mất message không”.
+Never use production as a testbed for intentionally cutting power, deleting journals, or killing storage "to see if messages are lost."
 
-## 12. Bài tập tư duy và đáp án ngắn
+## 12. Thought exercises and short answers
 
-**1. Đã đặt `DeliveryMode.PERSISTENT` nhưng KahaDB dùng `journalDiskSyncStrategy="periodic"`. Client nhận `send()` thành công, sau đó host mất điện trước lần sync tiếp theo. Có thể mất message không?**
+**1. `DeliveryMode.PERSISTENT` is set, yet KahaDB uses `journalDiskSyncStrategy="periodic"`. The client gets `send()` success, and then the host loses power before the next sync. Can messages be lost?**
 
-**Có thể.** `PERSISTENT` và journal sync strategy tác động ở hai tầng khác nhau. Trong một đường gửi đồng bộ, broker có thể đã chấp nhận bản ghi nhưng journal chưa được buộc flush bền vững theo strategy periodic. Rủi ro phải được đánh giá theo bản Classic và storage cụ thể.
+**Yes.** `PERSISTENT` and the journal sync strategy act at different layers. On a synchronous send path, the broker may accept the record while the journal has not yet been forced to durable flush under `periodic`. Risk must be evaluated for your specific Classic version and storage.
 
-**2. Chạy `never`, gọi shutdown broker sạch rồi restart; toàn bộ 10.000 message còn nguyên. Có thể kết luận hệ thống chịu được mất điện không?**
+**2. Running `never`, cleanly shut down the broker and restart; all 10,000 messages remain intact. Can you conclude the system survives power loss?**
 
-**Không.** Shutdown sạch và OS page cache có thể flush dữ liệu. Muốn kiểm tra power-loss durability cần kịch bản lỗi liên quan host/storage và bằng chứng bên ngoài broker.
+**No.** Clean shutdown and the OS page cache can flush data. Testing power-loss durability requires host/storage-level failure scenarios and external audit evidence outside the broker.
 
-**3. Với `always`, một consumer xử lý thanh toán thành công rồi `session.commit()` báo lỗi do mất mạng. Có thể xử lý lại mà không kiểm tra nghiệp vụ không?**
+**3. With `always`, a consumer processes a payment successfully and then `session.commit()` errors due to network loss. Can it re-process without a business check?**
 
-**Không.** Kết quả JMS commit có thể chưa xác định; ngay cả khi storage an toàn, duplicate processing vẫn có thể xảy ra. Dùng business idempotency key và đối soát.
+**No.** The JMS commit outcome may be uncertain; even when storage is safe, duplicate processing can occur. Use a business idempotency key and reconciliation.
 
-**4. Chạy `periodic` với interval 200ms nghĩa là broker bảo đảm không mất quá đúng 200ms message?**
+**4. Does running `periodic` with a 200ms interval guarantee losing at most 200ms of messages?**
 
-**Không.** Interval là mục tiêu thời gian chạy sync; lượng dữ liệu có thể mất phụ thuộc scheduling, thời điểm write, I/O và thiết bị. Không phải RPO được broker chứng thực.
+**No.** The interval is a target schedule for running sync; actual data at risk depends on scheduling, write timing, I/O, and device behavior. It is not a broker-certified RPO.
 
-**5. Producer dùng `useAsyncSend=true`; đo `producer.send()` trên `always` chỉ 0,1ms. Đó có phải latency disk sync không?**
+**5. Producer uses `useAsyncSend=true`; measuring `producer.send()` on `always` yields 0.1ms. Is that disk sync latency?**
 
-**Không.** Lời gọi ở client có thể trả về trước khi broker hoàn tất lưu giữ. Phải xác định đường đồng bộ và đo `send/commit` ở đúng ranh giới provider.
+**No.** The client call may return before the broker completes durable persistence. Confirm the synchronous path and measure `send/commit` at the actual provider boundary.
 
-**6. Sau crash, source queue có lại một message consumer đã ack trước đó. Đó có luôn là lỗi broker “sinh thêm message” không?**
+**6. After a crash, a source queue contains a message a consumer previously ACKed. Is that always a broker bug "inventing extra messages"?**
 
-**Không nhất thiết.** Trạng thái ack chưa bền vững, response commit bị mất hoặc transaction khác đang pending có thể dẫn đến redelivery. Cần đối chiếu JMS ID, business key, journal recovery và policy sync; consumer phải idempotent.
+**Not necessarily.** Unpersisted ACK state, a lost commit response, or another pending transaction can cause redelivery. Check JMS ID, business key, recovery journal, and sync policy; consumers must be idempotent.
 
-**7. Classic dùng JDBC persistence adapter. Có nên thêm `journalDiskSyncStrategy="always"` vào `<jdbcPersistenceAdapter>` không?**
+**7. Classic uses the JDBC persistence adapter. Should you add `journalDiskSyncStrategy="always"` to `<jdbcPersistenceAdapter>`?**
 
-**Không.** Thuộc tính thuộc KahaDB. Với JDBC, phải đánh giá transaction và WAL/durability setting của database.
+**No.** That attribute belongs to KahaDB. With JDBC, evaluate the database's transaction and WAL/durability settings.
 
-## 13. Ghi nhớ
+## 13. Key takeaways
 
-**`always`, `periodic` và `never` không phải ba mức “tốc độ” đơn thuần; chúng thay đổi cách KahaDB yêu cầu đồng bộ journal, từ đó thay đổi mức tin cậy của trạng thái lưu trữ sau sự cố.** `always` ưu tiên flush trên đường ghi cần bảo vệ; `periodic` giảm số lần sync và chấp nhận cửa sổ chưa flush; `never` không chủ động sync journal theo strategy. Không suy mức mất dữ liệu chỉ từ một lần shutdown sạch hay một phép đo `send()` rất nhanh.
+**`always`, `periodic`, and `never` are not simply three "speed" levels; they change how KahaDB requests journal syncing, thereby changing the post-failure reliability of persisted state.** `always` prioritizes flushing on protected write paths; `periodic` reduces sync frequency and accepts an unflushed window; `never` does not actively sync the journal under the strategy. Never infer data-loss exposure from a single clean shutdown or a very fast `send()` benchmark.
 
-Muốn lựa chọn đúng cho ActiveMQ Classic, cần xác nhận **đúng file `activemq.xml`, đúng KahaDB store, đúng đường gửi JMS, loại lỗi cần chống và đặc tính stable storage**. Sau đó đo **latency p95/p99, throughput, recovery outcome và duplicate processing**. Với lệnh nghiệp vụ bắt buộc, thường ưu tiên `PERSISTENT` + sync strategy mạnh + acknowledgment có kiểm soát + idempotency, thay vì đánh đổi độ bền lấy throughput mà không có cam kết RPO được phê duyệt.
+To make the right choice for ActiveMQ Classic, verify the **exact `activemq.xml`, exact KahaDB store, exact JMS send path, failure modes to defend against, and stable-storage characteristics**. Then measure **p95/p99 latency, throughput, recovery outcomes, and duplicate processing**. For mandatory business commands, generally favor `PERSISTENT` + a strong sync strategy + controlled acknowledgment + idempotency, rather than trading away durability for throughput without an approved RPO commitment.

@@ -1,93 +1,93 @@
-# Phân biệt bộ nhớ đệm .m2 cục bộ với bộ nhớ đệm Nexus
+# Distinguishing Local .m2 Cache from Nexus Cache
 
-> **Chương:** Maven client  
+> **Chapter:** Maven client  
 > **Module:** `DEVOPS_DELIVERY_AUTOMATION_ARTIFACT_MANAGEMENT_NEXUS`  
-> **Bối cảnh:** Sonatype Nexus Repository giúp chuỗi CI/CD quản lý, phân phối và kiểm soát artifact qua Maven hosted/proxy/group. Khi Maven tải sai bản dependency, không thấy release mới hoặc SNAPSHOT cũ, phải phân biệt hai tầng cache trước khi can thiệp.  
-> **Phạm vi:** Maven 3.x/Resolver và Nexus Repository 3, có lưu ý cho Maven/Gradle trên máy developer, runner CI và container. Các đường dẫn/hostname trong ví dụ đều giả định.
+> **Context:** Sonatype Nexus Repository helps CI/CD pipelines manage, distribute, and govern artifacts across Maven hosted/proxy/group repositories. When Maven downloads the wrong dependency version, misses a new release, or pulls a stale SNAPSHOT, you must distinguish the two cache layers before intervening.  
+> **Scope:** Maven 3.x/Resolver and Nexus Repository 3, with notes for Maven/Gradle on developer workstations, CI runners, and containers. Paths and hostnames in examples are illustrative.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Giải thích vì sao `~/.m2/repository` của Maven **khác hoàn toàn** blob store/cache của Nexus Repository.
-2. Mô tả đường đi của dependency từ Maven local repository, qua Nexus group/proxy, đến upstream như Maven Central.
-3. Hiểu vai trò **release, SNAPSHOT, Maven metadata, updatePolicy, local failure markers**, **Maximum Component Age**, **Maximum Metadata Age** và **Negative Cache**.
-4. Khoanh vùng chính xác lỗi cache bằng phép thử trên client, HTTP GET và giao diện quản trị Nexus.
-5. Sử dụng `-U`, `-o`, local repo tạm, `dependency:purge-local-repository` và `Invalidate Cache` đúng mục đích.
-6. Tổ chức cache CI/CD an toàn, tối ưu băng thông mà vẫn bảo đảm tính lặp lại, versioning, quyền truy cập và khả năng phục hồi.
+1. Explain why Maven's `~/.m2/repository` is **completely different** from Nexus Repository's blob store/cache.
+2. Trace a dependency's path from the Maven local repository, through Nexus group/proxy, to an upstream such as Maven Central.
+3. Understand the roles of **releases, SNAPSHOTs, Maven metadata, `updatePolicy`, local failure markers**, **Maximum Component Age**, **Maximum Metadata Age**, and **Negative Cache**.
+4. Isolate cache issues accurately using client tests, HTTP GET checks, and the Nexus admin UI.
+5. Use `-U`, `-o`, temporary local repos, `dependency:purge-local-repository`, and `Invalidate Cache` for their intended purposes.
+6. Organize CI/CD caching safely to optimize bandwidth while preserving reproducibility, versioning, access control, and recoverability.
 
-**Nguyên tắc thực hành:** Có **ít nhất hai nơi có thể lưu lại dữ liệu hoặc trạng thái “đã tìm thấy/không tìm thấy”**. Xóa cache ở một tầng không mặc nhiên xóa hay làm mới tầng còn lại.
+**Operational principle:** There are **at least two places that can store data or a "found / not found" state**. Clearing cache at one layer does not automatically clear or refresh the other layer.
 
-## 2. Hai tầng cache nằm ở đâu?
+## 2. Where Do the Two Cache Layers Live?
 
 ```mermaid
 flowchart LR
-  M["Maven/Gradle client\nDeveloper hoặc CI runner"] --> L["Local repository\n~/.m2/repository\nJAR · POM · metadata"]
-  L -->|"Thiếu hoặc cần kiểm tra cập nhật"| G["Nexus Maven group\nmaven-public"]
+  M["Maven/Gradle client\nDeveloper or CI runner"] --> L["Local repository\n~/.m2/repository\nJAR · POM · metadata"]
+  L -->|"Missing or update check required"| G["Nexus Maven group\nmaven-public"]
   G --> H["Hosted\nmaven-releases / snapshots"]
   G --> P["Proxy cache\nmaven-central"]
-  P -->|"Cache miss / stale theo policy"| U["Upstream\nMaven Central"]
+  P -->|"Cache miss / stale per policy"| U["Upstream\nMaven Central"]
 ```
 
-Hình trên mô tả **thứ tự tra cứu logic**, không có nghĩa mọi dependency đều tạo request qua toàn bộ các nút. Trường hợp artifact hợp lệ đã có trong local repository, Maven có thể dùng lại ngay. Nếu local cần lấy từ remote, Maven gọi URL group; Nexus chọn hosted hoặc proxy member theo cấu hình. Nếu artifact thuộc proxy, Nexus tra cache server rồi mới quyết định có cần gọi upstream.
+The diagram above illustrates the **logical lookup order**; not every dependency triggers requests through every node. When a valid artifact already resides in the local repository, Maven can reuse it immediately. If the local repository needs to fetch from remote, Maven calls the group URL; Nexus selects a hosted or proxy member per configuration. If the artifact belongs to a proxy, Nexus checks its server cache before deciding whether to contact upstream.
 
-| Câu hỏi | Maven local repository | Nexus proxy cache |
+| Question | Maven Local Repository | Nexus Proxy Cache |
 |---|---|---|
-| **Nằm ở đâu?** | Thư mục trên máy chạy Maven, thường `~/.m2/repository` | Blob store và metadata database trên **server Nexus** |
-| **Phục vụ ai?** | Maven process sử dụng đúng đường local repository, thường một user/runner | Nhiều developer/CI runner được cấp quyền truy cập cùng Nexus |
-| **Ai điều khiển?** | Maven Resolver, Maven CLI, `settings.xml`, Maven dependency plugin | Nexus proxy settings, task, group, blob store, administrator |
-| **Lưu những gì?** | Artifact download, plugin, metadata, file theo dõi origin/failure, artifact do `mvn install` tạo | Component/asset cache từ upstream, metadata, trạng thái cache âm |
-| **Khi thiếu dữ liệu?** | Maven kiểm tra remote theo chính sách local/update | Nexus proxy xem có trong cache không; khi thiếu hoặc stale có thể gọi upstream |
-| **Cơ chế làm mới?** | `-U`, update policy, xóa có chọn lọc, dùng local repo mới | Cache ages, TTL của Not Found Cache, `Invalidate Cache` |
-| **Có phải source of truth cho release nội bộ?** | Không: máy developer có thể bị xóa, thay đổi tùy người dùng | **Proxy không**; **hosted repository** trên Nexus mới là nơi tổ chức publish |
-| **Có tác dụng giữa các CI runner?** | Chỉ khi dùng chung/persist cache đúng cách | Có, cùng một Nexus URL với quyền phù hợp |
-| **Có thể dùng để build offline?** | `mvn -o` chỉ dùng những thứ client đã có và Resolver chấp nhận | Nexus có cache vẫn không giúp được client **đang chạy offline** |
+| **Where is it stored?** | A directory on the machine running Maven, usually `~/.m2/repository` | Blob store and metadata database on the **Nexus server** |
+| **Who does it serve?** | Maven processes using that local repository path, typically one user/runner | Many developers/CI runners granted access to the same Nexus |
+| **Who controls it?** | Maven Resolver, Maven CLI, `settings.xml`, Maven dependency plugin | Nexus proxy settings, tasks, groups, blob stores, administrator |
+| **What does it store?** | Downloaded artifacts, plugins, metadata, origin/failure tracking files, artifacts built by `mvn install` | Cached components/assets from upstream, metadata, negative cache state |
+| **When data is missing?** | Maven checks remote per local/update policy | Nexus proxy checks its cache; if missing or stale, may query upstream |
+| **Refresh mechanism?** | `-U`, update policy, selective deletion, using a new local repo | Cache ages, Not Found Cache TTL, `Invalidate Cache` |
+| **Is it the source of truth for internal releases?** | No: developer machines can be wiped or modified per user | **Proxy is not**; a **hosted repository** on Nexus is where the org publishes |
+| **Shared across CI runners?** | Only if explicitly persisted/shared as CI cache | Yes, via a shared Nexus URL with appropriate permissions |
+| **Usable for offline builds?** | `mvn -o` uses only what the client has and Resolver accepts | A warm Nexus cache cannot help a client **running offline** |
 
-**Phân biệt thêm một tầng thứ ba:** CI platform có thể nén và lưu `~/.m2/repository` làm **cache giữa các job**, hoặc gắn persistent volume cho runner. Đây vẫn là **bản sao local của Maven**, không biến thành cache server Nexus. Ngược lại, khi build job tạo trên máy hoàn toàn mới, local trống nhưng Nexus proxy có thể đã nóng từ những người dùng khác.
+**Distinguishing a third layer:** a CI platform can archive and restore `~/.m2/repository` as a **cross-job cache**, or attach a persistent volume to a runner. That remains a **local Maven copy**, not a Nexus server cache. Conversely, when a build job starts on a brand-new machine, the local repo is empty while the Nexus proxy may already be warm from other users.
 
-## 3. Cấu trúc thư mục .m2 và dữ liệu bên trong
+## 3. Structure of the .m2 Directory and Its Contents
 
-Trên Linux/macOS, đường mặc định:
+On Linux/macOS, the default path is:
 
 ```text
 /home/<user>/.m2/
-├── settings.xml                 # CẤU HÌNH: mirror, servers, credentials
+├── settings.xml                 # CONFIGURATION: mirrors, servers, credentials
 ├── repository/                  # LOCAL REPOSITORY (cache + installed artifacts)
 │   └── org/example/demo/1.2.3/
 │       ├── demo-1.2.3.jar
 │       ├── demo-1.2.3.pom
 │       ├── _remote.repositories
-│       └── ... .lastUpdated nếu từng gặp lỗi tải
-└── ...                          # Các file khác tùy Maven/plugin
+│       └── ... .lastUpdated if download errors occurred
+└── ...                          # Other files depending on Maven/plugins
 ```
 
-Trên Windows, mặc định tương đương `C:\Users\<user>\.m2\repository`. Trên container runner, `user.home` có thể là `/root`, `/home/jenkins` hoặc thư mục service account khác. Không đoán đường dẫn theo máy chủ: phải xem process Maven thực sự đang chạy dưới account nào và `localRepository` có bị override không.
+On Windows, the default corresponds to `C:\Users\<user>\.m2\repository`. On container runners, `user.home` may be `/root`, `/home/jenkins`, or another service account directory. Never guess the path from the host OS: verify which account the Maven process actually runs as and whether `localRepository` was overridden.
 
-### 3.1. .m2 không đồng nghĩa repository
+### 3.1. .m2 Is Not Synonymous with Repository
 
-- `~/.m2/settings.xml` chứa cấu hình mirror, proxy, thông tin server và có thể chứa credentials. Nó **không phải dữ liệu cache**; xóa cả `~/.m2` có thể làm mất thông tin đăng nhập và thay đổi đường truy cập Maven.
-- `~/.m2/repository` là local repository; nó vừa cache artifact tải từ remote, vừa chứa artifact do `mvn install` tạo ra. Cần phân biệt hai nguồn.
-- `target/` trong project là **output build**. `mvn clean` thường dọn `target/`, **không xóa** `~/.m2/repository`.
-- `.mvn/` trong project là nơi cấu hình Maven wrapper, `maven.config` hoặc cài đặt theo project tùy phiên bản. Không phải thư mục `.m2/repository`.
+- `~/.m2/settings.xml` stores mirror, proxy, server settings, and potentially credentials. It is **not cache data**; deleting all of `~/.m2` can destroy credentials and alter Maven routing.
+- `~/.m2/repository` is the local repository; it both caches artifacts fetched from remote and holds artifacts built via `mvn install`. Distinguish those two sources.
+- `target/` inside a project is **build output**. `mvn clean` normally cleans `target/`, and **does not delete** `~/.m2/repository`.
+- `.mvn/` inside a project holds the Maven Wrapper, `maven.config`, or project-level settings depending on version. It is not `.m2/repository`.
 
-### 3.2. Những file quản lý trạng thái không phải JAR
+### 3.2. Non-JAR State-Tracking Files
 
-Maven Resolver hiện đại dùng *Enhanced Local Repository Manager* để theo dõi nguồn gốc và bối cảnh của artifact tải về. Bên cạnh file `.jar`/`.pom`, có thể thấy:
+Modern Maven Resolver uses an *Enhanced Local Repository Manager* to track the origin and context of downloaded artifacts. Alongside `.jar`/`.pom` files, you may see:
 
-| File/định dạng | Ý nghĩa thường gặp | Lưu ý |
+| File / Format | Common Meaning | Notes |
 |---|---|---|
-| `_remote.repositories` | Theo dõi artifact đã được lấy từ remote repository nào | Artifact có file trên đĩa nhưng Maven có thể yêu cầu tải lại khi context remote khác |
-| `*.lastUpdated` | Theo dõi lần thử tải/metadata và một số lỗi nhận được | Maven có thể chặn retry cho đến khi chính sách cập nhật cho phép |
-| `maven-metadata-<repoId>.xml` | Metadata gắn với remote repository cụ thể | Khác `maven-metadata-local.xml` hoặc file upstream `maven-metadata.xml` |
-| `resolver-status.properties` | Trạng thái kiểm tra metadata ở một số phiên bản Maven/Resolver | Không phải định dạng public API ổn định |
-| `*.sha1`, `*.md5` hoặc checksum khác | Kiểm tra integrity theo artifact/repository support | Không dùng việc có checksum file làm bằng chứng bản đã được ký tin cậy |
-| `*.jar` / `*.pom` | Binaries và mô tả dependency đã resolve | Với SNAPSHOT, metadata có thể trỏ tới timestamped build |
+| `_remote.repositories` | Tracks which remote repository an artifact came from | Files exist on disk, yet Maven may re-download if the remote context differs |
+| `*.lastUpdated` | Tracks download/metadata attempts and certain errors | Maven can block retries until the update interval elapses |
+| `maven-metadata-<repoId>.xml` | Metadata tied to a specific remote repository | Distinct from `maven-metadata-local.xml` or upstream `maven-metadata.xml` |
+| `resolver-status.properties` | Metadata check status in some Maven/Resolver versions | Not a stable public API format |
+| `*.sha1`, `*.md5`, or other checksums | Integrity verification per artifact/repository support | Presence of a checksum file is not proof of a trusted signature |
+| `*.jar` / `*.pom` | Resolved binaries and dependency descriptors | For SNAPSHOTs, metadata may point to timestamped builds |
 
-Không viết script phụ thuộc tuyệt đối vào cấu trúc file nội bộ vì thay đổi theo Maven/Resolver version và chế độ local repository. Resolver còn có các tùy chọn tách cache theo nguồn gốc; mặc định các cấu hình split không nhất thiết bật.
+Do not write scripts tightly coupled to internal file layouts, as they change across Maven/Resolver versions and local repository modes. Resolver also supports split-cache options by origin; split settings are not necessarily enabled by default.
 
-### 3.3. Local repo có thể khác nhau giữa các build
+### 3.3. Local Repositories Can Differ Across Builds
 
-Maven cho phép đổi local repository thông qua `<localRepository>` trong `settings.xml` hoặc `-Dmaven.repo.local=...` khi chạy. Ví dụ:
+Maven lets you change the local repository via `<localRepository>` in `settings.xml` or `-Dmaven.repo.local=...` at runtime. Example:
 
 ```xml
 <settings xmlns="http://maven.apache.org/SETTINGS/1.2.0">
@@ -95,93 +95,93 @@ Maven cho phép đổi local repository thông qua `<localRepository>` trong `se
 </settings>
 ```
 
-Trong Linux, thử bằng một local repo riêng (không làm mất cache mặc định):
+On Linux, test using an isolated local repo (without wiping the default cache):
 
 ```bash
 mvn -B -ntp -Dmaven.repo.local=/tmp/nexus-cache-lab-m2 \
   -s ci-settings.xml dependency:tree
 ```
 
-Ở máy dùng chung, đặt tên thư mục test riêng cho từng lần để tránh dữ liệu cũ. Nếu thư mục đích đã tồn tại, test có thể vẫn dùng lại artifact ở đó; **không coi nó là cold cache**. Đường `-Dmaven.repo.local` phải trỏ tới vị trí tuyệt đối hợp lệ và có quyền ghi. Maven wrapper hoặc tool khác có thể chạy bằng JVM/user khác; xác minh effective settings và output thực tế.
+On shared machines, give each test run a unique directory name to avoid leftover data. If the target directory already exists, the test can still reuse artifacts inside it; **do not treat it as a cold cache**. `-Dmaven.repo.local` must point to a valid writable location. Maven Wrapper or other tools may execute under a different JVM/user; inspect effective settings and actual outputs.
 
-Nguồn: [Maven Settings Reference](https://maven.apache.org/settings.html), [Maven Resolver — Local Repository](https://maven.apache.org/resolver/local-repository.html).
+Sources: [Maven Settings Reference](https://maven.apache.org/settings.html), [Maven Resolver — Local Repository](https://maven.apache.org/resolver/local-repository.html).
 
-## 4. Cache trên Nexus có loại nào?
+## 4. What Types of Caching Exist in Nexus?
 
-Nexus phân biệt ba repository type:
+Nexus distinguishes three repository types:
 
-| Type trên Nexus | Vai trò | “Cache” có nghĩa gì? |
+| Nexus Type | Role | What Does "Cache" Mean? |
 |---|---|---|
-| **Hosted** | Source of truth của release/SNAPSHOT do tổ chức phát hành | Không phải cache upstream; Nexus lưu artifact được upload |
-| **Proxy** | Trung gian tới Maven Central hoặc Nexus upstream khác | **Có cache** component, metadata và negative result |
-| **Group** | Một URL tổng hợp hosted/proxy members | Có thể giữ metadata nhóm và định tuyến kết quả, nhưng không tạo bản sao nhị phân đầy đủ của từng member |
+| **Hosted** | Source of truth for organization-published releases/SNAPSHOTs | Not an upstream cache; Nexus stores uploaded artifacts |
+| **Proxy** | Intermediary to Maven Central or another upstream Nexus | **Caches** components, metadata, and negative results |
+| **Group** | Single URL aggregating hosted/proxy members | May maintain group metadata and route results, without creating a full binary copy of every member |
 
-Ví dụ:
+Example:
 
 ```text
 maven-public (group)
-    ├── maven-releases  (hosted, release nội bộ)
-    ├── maven-snapshots (hosted, bản phát triển)
+    ├── maven-releases  (hosted, internal releases)
+    ├── maven-snapshots (hosted, development builds)
     └── maven-central   (proxy Maven Central)
 ```
 
-Developer cấu hình Maven mirror về `https://nexus.example.internal/repository/maven-public/`. Nếu JUnit chưa tồn tại trong local .m2 và chưa có trong proxy cache Nexus, request sẽ đi tới Maven Central, sau đó Nexus lưu thành phần vừa tải để các client sau dùng lại. Nếu internal release đã được publish vào `maven-releases`, Nexus group có thể phục vụ nó trực tiếp từ hosted member, **không phải qua proxy cache**.
+A developer configures a Maven mirror to `https://nexus.example.internal/repository/maven-public/`. If JUnit is missing from local `.m2` and from the Nexus proxy cache, the request goes to Maven Central, and Nexus stores the downloaded component for subsequent clients. If an internal release was published to `maven-releases`, the Nexus group serves it directly from the hosted member, **not via a proxy cache**.
 
 ### 4.1. Maximum Component Age
 
-Trên **proxy repository**, `Maximum Component Age` (phút) quy định sau bao lâu Nexus cần kiểm tra remote để biết component đã được redeploy/thay đổi hay chưa.
+On a **proxy repository**, `Maximum Component Age` (in minutes) governs how long Nexus waits before checking remote to see if a cached component was redeployed or changed.
 
-- `-1`: không kiểm tra thay đổi component đã cache. Thường phù hợp với remote Maven **release bất biến**, giúp tránh request thừa.
-- `0`: luôn có thể kiểm tra upstream khi có request; tăng độ mới nhưng tốn mạng/upstream.
-- Số dương, ví dụ `1440`: thời gian khoảng 24 giờ.
+- `-1`: never re-check cached components for changes. Typically suitable for immutable remote Maven **releases**, avoiding redundant requests.
+- `0`: always eligible to check upstream on request; maximizes freshness at the cost of network/upstream traffic.
+- Positive number, e.g., `1440`: approximately 24 hours.
 
-**Không gán age=0 cho tất cả proxy chỉ để “nhanh thấy artifact mới”**: tăng outbound requests có thể gây chậm build hoặc quá tải upstream. Cần phân biệt kiểm tra **file đã có** với metadata báo **version mới**.
+**Do not set age=0 on all proxies just to "see new artifacts faster"**: excessive outbound requests slow down builds and overload upstreams. Distinguish checking **an existing file** from checking metadata announcing **a new version**.
 
 ### 4.2. Maximum Metadata Age
 
-`Maximum Metadata Age` điều khiển chu kỳ kiểm tra metadata mới ở upstream; metadata Maven có thể liệt kê phiên bản release và các timestamp của SNAPSHOT. Giá trị nhỏ giúp proxy thấy version mới nhanh hơn, nhưng tốn request. `-1` ngăn tự kiểm tra metadata mới, không phù hợp proxy theo dõi các release/SNAPSHOT mới liên tục. `0` yêu cầu kiểm tra thường xuyên hơn.
+`Maximum Metadata Age` controls how often the proxy checks upstream for fresh metadata; Maven metadata lists release versions and SNAPSHOT timestamps. Smaller values let the proxy discover new versions sooner, at higher request cost. `-1` stops automatic checks for new metadata, unsuitable for proxies tracking continuous releases/SNAPSHOTs. `0` checks more frequently.
 
-Trong [Repository Types](https://help.sonatype.com/en/repository-types.html), Sonatype lưu ý việc recheck component metadata có thể theo **giá trị lớn hơn** giữa Maximum Component Age và Maximum Metadata Age, tùy loại metadata và nội dung đã cache. Do đó chỉnh một trường về 0 không luôn khiến mọi response làm mới ngay. Đối chiếu version, cấu hình chính xác và log khi cần.
+In [Repository Types](https://help.sonatype.com/en/repository-types.html), Sonatype notes that re-checking component metadata can follow the **greater value** between Maximum Component Age and Maximum Metadata Age, depending on metadata type and cached state. Thus setting only one field to 0 does not always refresh every response immediately. Check your exact version, settings, and logs when needed.
 
 ### 4.3. Negative Cache / Not Found Cache
 
-Khi client hỏi một artifact **chưa có trên proxy**, Nexus gọi upstream. Nếu upstream trả “không tồn tại”, proxy có thể lưu **kết quả không tìm thấy** trong **Negative Cache (Not Found Cache)** với TTL, thường mặc định `1440` phút (24 giờ).
+When a client requests an artifact **not yet in the proxy**, Nexus queries upstream. If upstream responds "not found," the proxy can store that **not-found result** in its **Negative Cache (Not Found Cache)** with a TTL, often defaulting to `1440` minutes (24 hours).
 
-Ví dụ:
+Example:
 
-1. 09:00, Maven yêu cầu `com.vendor:lib:2.1.0`; upstream chưa publish → proxy ghi nhận 404.
-2. 09:05, upstream mới publish version đó.
-3. 09:10, client khác gọi lại qua Nexus → **vẫn có thể nhận 404** vì negative cache chưa hết hạn.
-4. Hết TTL hoặc admin invalidate cache đúng proxy → Nexus mới có cơ hội hỏi lại upstream.
+1. 09:00: Maven requests `com.vendor:lib:2.1.0`; upstream has not published it yet → proxy records 404.
+2. 09:05: upstream publishes that version.
+3. 09:10: another client requests it via Nexus → **may still receive 404** because the negative cache has not expired.
+4. Once TTL expires or an admin invalidates cache on that proxy → Nexus can query upstream again.
 
-Mục đích negative cache là giảm những yêu cầu vô ích, bảo vệ Nexus và upstream khỏi các lần tra cứu lặp. Không tắt toàn cục chỉ vì một gói vừa phát hành chậm; cần cân nhắc tốc độ upstream cập nhật và chi phí request.
+Negative caching cuts futile requests and shields Nexus and upstream from repeated lookups. Do not disable it globally just because one package arrived late; weigh upstream update frequency against request cost.
 
-### 4.4. Invalidate Cache trên Nexus làm gì?
+### 4.4. What Does Invalidate Cache in Nexus Do?
 
-Trong **Settings → Repositories → chọn proxy → Invalidate Cache**, hành động này:
+Under **Settings → Repositories → select proxy → Invalidate Cache**, this action:
 
-- Làm **hết hiệu lực** thời gian cache metadata/component để request tiếp theo có thể kiểm tra upstream.
-- Xóa **Not Found Cache** của proxy.
-- **Không xóa** các binary/JAR/POM đã cache và **không** tự tải lại mọi component.
-- Nếu invalidate **group**, có thể tác động đến cache của member và merged metadata. Phạm vi ảnh hưởng rộng hơn một proxy.
+- **Expires** metadata/component cache timers so the next request can check upstream.
+- Clears the proxy's **Not Found Cache**.
+- **Does not delete** cached binaries/JARs/POMs and **does not** pre-fetch all components.
+- If run on a **group**, can affect member caches and merged metadata. Its blast radius is wider than a single proxy.
 
-Đây là thao tác quản trị **trên Nexus**, không đụng `~/.m2/repository` của developer hay runner. Không nhầm nó với **Delete Component**, **Cleanup Policy**, **Compact Blob Store** hoặc **Rebuild Search Index**. Các thao tác này có tác dụng khác và có thể ảnh hưởng dữ liệu/tài nguyên.
+This is a **Nexus server** administrative action; it does not touch `~/.m2/repository` on developers' machines or runners. Do not confuse it with **Delete Component**, **Cleanup Policy**, **Compact Blob Store**, or **Rebuild Search Index**. Those actions do different things and can modify stored data or resources.
 
-Theo Sonatype, invalidate có thể làm tăng outbound requests, nên nên **nhắm vào proxy liên quan** thay vì toàn bộ group nếu đã biết lỗi ở đâu.
+Per Sonatype, invalidation can increase outbound requests, so **target the specific proxy involved** rather than the entire group once you know where the issue resides.
 
-Nguồn: [Repository Actions](https://help.sonatype.com/en/repository-actions.html), [Proxy Cache Settings — Sonatype Support](https://support.sonatype.com/hc/en-us/articles/115010182627-How-should-I-configure-Proxy-Repository-Cache-setting), [Configurable Repository Fields](https://help.sonatype.com/en/configurable-repository-fields.html).
+Sources: [Repository Actions](https://help.sonatype.com/en/repository-actions.html), [Proxy Cache Settings — Sonatype Support](https://support.sonatype.com/hc/en-us/articles/115010182627-How-should-I-configure-Proxy-Repository-Cache-setting), [Configurable Repository Fields](https://help.sonatype.com/en/configurable-repository-fields.html).
 
-## 5. Release và SNAPSHOT được cache khác nhau ra sao?
+## 5. How Releases and SNAPSHOTs Are Cached Differently
 
-### 5.1. Release: version nên bất biến
+### 5.1. Releases: Versions Should Be Immutable
 
-Maven release thường mang version cố định như `1.5.0`; Nexus **hosted release** nên đặt **Disable redeploy**, để không thay bytes của cùng GAV sau khi phát hành. Với proxy Maven Central, phần lớn release cũng được coi là bất biến.
+Maven releases carry fixed versions like `1.5.0`; Nexus **hosted release** repositories should enforce **Disable redeploy** so bytes for the same GAV never change after publishing. On a Maven Central proxy, most releases are likewise treated as immutable.
 
-**Hệ quả:** nếu ai đó “sửa” release bằng cách ghi đè cùng version trên server upstream, Maven local hoặc Nexus proxy có thể tiếp tục dùng bản cũ. Việc chỉnh TTL để buộc update một release bị thay đổi làm giảm tính tái lập build và không giải quyết gốc vấn đề. Cách đúng là **xuất bản version mới**, ghim version trong POM và kiểm soát provenance/checksum.
+**Consequence:** if someone "fixes" a release by overwriting the same version on an upstream server, Maven local or Nexus proxy caches may keep serving the old copy. Lowering TTL to force updates for a mutated release undermines build reproducibility without fixing the root issue. The proper fix is to **publish a new version**, pin versions in POMs, and verify provenance/checksums.
 
-### 5.2. SNAPSHOT: tọa độ logic và bản timestamped
+### 5.2. SNAPSHOTs: Logical Coordinates and Timestamped Builds
 
-Một artifact có version `2.0.0-SNAPSHOT` có thể có nhiều bản timestamped; Maven dùng `maven-metadata.xml` để xác định bản SNAPSHOT mới nhất:
+An artifact at version `2.0.0-SNAPSHOT` can have many timestamped builds; Maven reads `maven-metadata.xml` to determine the latest SNAPSHOT:
 
 ```text
 com/acme/billing/billing-client/2.0.0-SNAPSHOT/
@@ -191,55 +191,55 @@ com/acme/billing/billing-client/2.0.0-SNAPSHOT/
     ...
 ```
 
-Số timestamp/build ở trên chỉ minh họa, không phải artifact có thật.
+The timestamps and build numbers above are illustrative only, not real artifacts.
 
-Nếu developer nói “đã deploy SNAPSHOT mới nhưng Maven vẫn lấy bản cũ”, cần kiểm tra **cả**:
+When a developer reports "a new SNAPSHOT was deployed yet Maven still pulls the old one," inspect **all** of these:
 
-1. Maven local .m2 đang dùng metadata nào? `updatePolicy`/lệnh CLI có cho phép hỏi remote không?
-2. Group Nexus có trỏ đúng hosted snapshot hoặc proxy snapshot member không?
-3. Nếu SNAPSHOT đi qua **proxy** (remote Nexus khác), `Maximum Metadata Age` và Negative Cache còn hiệu lực không?
-4. Phiên bản Nexus có vấn đề merged metadata của group không?
-5. Version thực sự đã được publish/permission OK ở upstream chưa?
+1. Which metadata is Maven local `.m2` using? Does `updatePolicy` or the CLI command allow querying remote?
+2. Does the Nexus group include the right hosted snapshot or proxy snapshot member?
+3. If the SNAPSHOT passes through a **proxy** (another remote Nexus), are `Maximum Metadata Age` and Negative Cache still active?
+4. Does that Nexus version have a group merged metadata bug?
+5. Was the version actually published with proper permissions upstream?
 
-**Đừng gọi tất cả là “Nexus cache lỗi”** khi release mới có thể chưa được deploy vào đúng hosted, hoặc group chưa chứa repository.
+**Do not label everything a "Nexus cache bug"** when the new build may never have been deployed to the right hosted repo, or the group lacks the repository.
 
-### 5.3. Maven updatePolicy và CLI switches
+### 5.3. Maven updatePolicy and CLI Switches
 
-Trong Maven POM hoặc profile settings, repository releases/snapshots có thể khai báo `updatePolicy`:
+In a Maven POM or settings profile, repository `<releases>`/`<snapshots>` can declare `updatePolicy`:
 
-| Giá trị updatePolicy | Ý nghĩa |
+| updatePolicy Value | Meaning |
 |---|---|
-| `always` | Mỗi khi Maven cần kiểm tra, hỏi remote thay vì chờ |
-| `daily` | Kiểm tra theo chu kỳ một ngày (thường là mặc định) |
-| `interval:15` | Kiểm tra sau khoảng 15 phút |
-| `never` | Không tự kiểm tra cập nhật theo policy đó |
+| `always` | Query remote whenever Maven evaluates the artifact instead of waiting |
+| `daily` | Check once per day (typically the default) |
+| `interval:15` | Check after a 15-minute interval |
+| `never` | Never check for updates automatically under this policy |
 
-`updatePolicy` này là **quyết định phía Maven client**, khác `Maximum Metadata Age` của **Nexus proxy**. Các điều kiện khác như local repository đã có artifact, origin tracking, offline mode và group cache vẫn ảnh hưởng kết quả.
+This `updatePolicy` is a **Maven client decision**, distinct from **Nexus proxy's** `Maximum Metadata Age`. Other conditions like local repository presence, origin tracking, offline mode, and group caching also influence the outcome.
 
-| Lệnh Maven | Tác dụng thực tế |
+| Maven Command | Actual Effect |
 |---|---|
-| `mvn -U verify` | Buộc kiểm tra **release còn thiếu** và **SNAPSHOT mới** trên remote theo CLI Maven 3.9.x |
-| `mvn -o verify` | Chạy **offline**; chỉ dùng artifact local hợp lệ, không gọi Nexus |
-| `mvn -nsu verify` | Không cập nhật SNAPSHOT trong lượt chạy |
-| `mvn clean` | Dọn output build (thường `target/`); **không xóa** local `.m2/repository` |
-| `mvn dependency:purge-local-repository` | Xóa có kiểm soát các dependencies local của project, mặc định cố resolve lại |
-| `mvn -Dmaven.repo.local=/path/new-repo verify` | Dùng local repo riêng cho lượt build; hữu ích để chẩn đoán cold client |
+| `mvn -U verify` | Forces remote checks for **missing releases** and **updated SNAPSHOTs** per Maven 3.9.x CLI |
+| `mvn -o verify` | Runs **offline**; uses only valid local artifacts, never contacts Nexus |
+| `mvn -nsu verify` | Suppresses SNAPSHOT updates during the run |
+| `mvn clean` | Cleans build output (usually `target/`); **does not delete** local `.m2/repository` |
+| `mvn dependency:purge-local-repository` | Selectively removes project dependencies locally and by default re-resolves them |
+| `mvn -Dmaven.repo.local=/path/new-repo verify` | Uses an isolated local repo for the build; useful for diagnosing cold clients |
 
-**`-U` không phải “clear cache”.** Nó không xóa các JAR release đã có hay vô hiệu hóa Nexus negative cache. Nếu Nexus đang trả 404 do Not Found Cache, Maven ép thử lại vẫn có thể nhận đúng 404 đó.
+**`-U` is not "clear cache."** It does not delete existing release JARs or invalidate Nexus negative caches. If Nexus returns 404 from its Not Found Cache, forcing Maven to retry will still receive that same 404.
 
-**`-o` không có nghĩa “dùng cache Nexus nhưng bỏ qua Maven Central”.** Khi offline, Maven không gọi Nexus luôn. Một runner local trống sẽ fail ngay cả khi Nexus proxy đã có dependency.
+**`-o` does not mean "use Nexus cache while skipping Maven Central."** When offline, Maven does not contact Nexus at all. A runner with an empty local repo will fail even if the Nexus proxy already caches the dependency.
 
-Nguồn: [Maven CLI Options](https://maven.apache.org/ref/3.9.8/maven-embedder/cli.html), [Maven Introduction to Repositories](https://maven.apache.org/guides/introduction/introduction-to-repositories.html).
+Sources: [Maven CLI Options](https://maven.apache.org/ref/3.9.8/maven-embedder/cli.html), [Maven Introduction to Repositories](https://maven.apache.org/guides/introduction/introduction-to-repositories.html).
 
-## 6. Chuẩn hóa Nexus Maven group trong settings.xml
+## 6. Standardizing the Nexus Maven Group in settings.xml
 
-Giả sử:
+Assume:
 
 - Nexus base URL: `https://nexus.example.internal`.
-- `maven-public`: group chứa hosted releases, snapshots và proxy Maven Central theo nhu cầu.
-- Account đọc chỉ có `browse/read` tại group; account publish khác có `add` vào hosted.
+- `maven-public`: group containing hosted releases, snapshots, and Maven Central proxy as needed.
+- Read account has only `browse/read` on the group; a separate publish account has `add` on hosted repos.
 
-Cấu hình `settings.xml` mẫu cho developer hoặc CI:
+Sample `settings.xml` for developers or CI:
 
 ```xml
 <settings xmlns="http://maven.apache.org/SETTINGS/1.2.0">
@@ -260,156 +260,156 @@ Cấu hình `settings.xml` mẫu cho developer hoặc CI:
 </settings>
 ```
 
-**Giải thích:**
+**Explanation:**
 
-- `mirrorOf=*` điều hướng Maven remote repository requests qua group; chỉ dùng khi group bao gồm tất cả nguồn cần dùng, tránh phá trường hợp repository đặc thù.
-- `server.id` phải trùng `mirror.id` (`nexus-read`) để Maven tìm đúng credential.
-- Token/secret phải được CI inject an toàn, không commit vào Git hoặc in ra console.
-- Cấu hình mirror không tự làm trống .m2: artifact cached trước khi chuyển sang Nexus vẫn có thể được Maven dùng lại theo quy tắc Resolver/origin.
-- Với Maven 4 và cấu hình project `.mvn/settings.xml`, cần phân biệt setting nào được phép khai báo ở cấp project; secret/user settings nên được giữ riêng ở runner.
+- `mirrorOf=*` routes Maven remote repository requests through the group; use only when the group covers all needed sources, avoiding breaking special-purpose repositories.
+- `server.id` must match `mirror.id` (`nexus-read`) so Maven locates the right credentials.
+- Tokens/secrets must be securely injected by CI, never committed to Git or printed to console.
+- Configuring a mirror does not empty `.m2`: artifacts cached before switching to Nexus may still be reused by Maven according to Resolver/origin rules.
+- With Maven 4 and project-level `.mvn/settings.xml`, distinguish which settings are allowed at project scope; secrets and user settings should stay separate on the runner.
 
-### 6.1. Cách kiểm tra đường remote Maven thực sự sử dụng
+### 6.1. Checking Which Remote Path Maven Actually Uses
 
-Trong project kiểm thử, chạy:
+In a test project, run:
 
 ```bash
-# Đọc effective settings để kiểm tra mirror và localRepository.
+# Inspect effective settings to verify mirrors and localRepository.
 mvn -B -ntp -s ci-settings.xml help:effective-settings
 
-# Quan sát resolve dependency; bật debug ở lab nếu cần.
+# Observe dependency resolution; enable debug in lab if needed.
 mvn -B -ntp -s ci-settings.xml -X dependency:tree
 ```
 
-**Cảnh báo vận hành:** `help:effective-settings` và `-X` có thể in thông tin môi trường/cấu hình và log rất lớn. Chỉ chạy với file settings test, kiểm tra dữ liệu nhạy cảm trước khi chia sẻ output; không đưa log chưa lọc vào ticket công khai.
+**Operational warning:** `help:effective-settings` and `-X` can print environment/configuration details and very large logs. Run only with test settings, review for sensitive data before sharing output, and never paste unfiltered logs into public tickets.
 
-Điều cần tìm trong log:
+What to look for in logs:
 
-- Maven có đang dùng **đúng settings file** và đúng local repository không?
-- URL download/plugin đã được mirror về `maven-public` chưa?
-- Có `Downloading from nexus-read`, `Downloaded from ...` hoặc báo lỗi prior attempt cached in local repository không?
-- Nếu Maven không gọi HTTP, có thể nó đã dùng local artifact hoặc đang offline.
-- Nếu Maven gọi Nexus nhưng Nexus không gọi upstream, có thể proxy cache còn hợp lệ hoặc negative cache được áp dụng.
+- Is Maven using the **intended settings file** and local repository?
+- Are download/plugin URLs mirrored to `maven-public`?
+- Do you see `Downloading from nexus-read`, `Downloaded from ...`, or messages about a prior failed attempt cached in the local repository?
+- If Maven makes no HTTP calls, it either used a local artifact or is running offline.
+- If Maven calls Nexus yet Nexus does not call upstream, the proxy cache may still be valid or negative cache is active.
 
-## 7. Mô hình thời gian: tại sao hai client thấy hai kết quả?
+## 7. Timeline Model: Why Do Two Clients See Different Results?
 
-Giả sử một tổ chức xây library `com.acme:billing-api:3.0.0-SNAPSHOT`. Có hai máy:
+Suppose an organization builds `com.acme:billing-api:3.0.0-SNAPSHOT`. There are two machines:
 
-- Developer A đã tải SNAPSHOT hôm qua; `~/.m2/repository` có POM/JAR/metadata cũ.
-- Runner B là ephemeral, mỗi job có local repository trống.
-- Nexus `maven-public` chứa hosted snapshot vừa được publish; hoặc proxy tới upstream Nexus khác.
+- Developer A downloaded the SNAPSHOT yesterday; `~/.m2/repository` holds older POM/JAR/metadata.
+- Runner B is ephemeral; each job starts with an empty local repository.
+- Nexus `maven-public` includes the newly published hosted snapshot, or proxies another upstream Nexus.
 
-| Thời điểm | Sự kiện | Developer A | Runner B |
+| Time | Event | Developer A | Runner B |
 |---|---|---|---|
-| 08:00 | Bản SNAPSHOT #10 đã có | .m2 lưu #10 | Chưa chạy |
-| 09:00 | CI publish SNAPSHOT #11 | Client A chưa tự hỏi lại | Chưa có local cache |
-| 09:05 | Cùng build bắt đầu | Có thể dùng #10 tùy updatePolicy/metadata | Hỏi Nexus vì local trống |
-| 09:06 | Nexus group trả metadata | Nếu client có hỏi, phụ thuộc group/hosted/proxy cache | Có thể nhận #11 nếu Nexus thấy bản mới |
-| 09:10 | Developer A chạy `-U` | Buộc client thử kiểm tra remote | Không liên quan nếu job đã xong |
+| 08:00 | SNAPSHOT #10 available | `.m2` stores #10 | Not running yet |
+| 09:00 | CI publishes SNAPSHOT #11 | Client A has not re-queried yet | No local cache |
+| 09:05 | Same build starts | May use #10 depending on `updatePolicy`/metadata | Queries Nexus since local is empty |
+| 09:06 | Nexus group returns metadata | If client queries, depends on group/hosted/proxy cache | May receive #11 if Nexus sees the new build |
+| 09:10 | Developer A runs `-U` | Forces client to check remote | Irrelevant if job finished |
 
-Một client có thể “mới hơn” vì cold cache, không phải Nexus phục vụ tùy ý. Nếu Nexus proxy còn stale, **cả A và B** có thể nhận bản cũ dù chạy `-U` hoặc xóa local repo. Điều này cho thấy cần thử từng tầng độc lập.
+One client can appear "fresher" because of a cold cache, not because Nexus serves arbitrary versions. If the Nexus proxy is stale, **both A and B** can receive the older build even after `-U` or wiping local repos. This demonstrates why each layer must be tested independently.
 
-### 7.1. Tình huống local negative cache
+### 7.1. Local Negative Cache Scenario
 
-1. Maven local từng thử lấy một GAV chưa có, nhận lỗi và ghi file theo dõi `*.lastUpdated`.
-2. Upstream hoặc hosted sau đó đã publish GAV này.
-3. Maven vẫn báo lỗi cũ với nội dung tương đương “resolution will not be reattempted until update interval has elapsed”.
-4. `-U` có thể khiến Maven thử lại, nhưng nếu Nexus proxy negative cache chưa hết TTL thì response vẫn 404.
-5. Xử lý đúng là phân biệt **client còn chặn retry** hay **Nexus/server trả 404**, rồi mới chọn hành động.
+1. Maven local previously tried fetching an unpublished GAV, got an error, and wrote a `*.lastUpdated` tracking file.
+2. Upstream or hosted later published this GAV.
+3. Maven keeps reporting the old error stating roughly "resolution will not be reattempted until update interval has elapsed."
+4. `-U` can make Maven retry, yet if the Nexus proxy's negative cache TTL has not expired, the response remains 404.
+5. The right fix is distinguishing whether the **client is blocking retries** or **Nexus/server is returning 404**, before acting.
 
-### 7.2. Tình huống local có artifact do `mvn install` tạo
+### 7.2. Local Artifact Created by `mvn install` Scenario
 
-Một developer chạy `mvn install` bản `com.acme:billing-api:3.0.0` trước khi server hosted nhận release chính thức. Local repo có artifact do build trên máy developer. Build ở chính máy này có thể dùng artifact đó thay vì binary do CI publish.
+A developer runs `mvn install` for `com.acme:billing-api:3.0.0` before the hosted server receives the official release. The local repo contains the developer's locally built artifact. Builds on that machine can pick up that local build instead of the CI-published binary.
 
-Đây là khác biệt quan trọng: local repository **không chỉ là cache từ Nexus**. Để xác minh binary phát hành, dùng một **local repo mới/cách ly** hoặc so checksum theo nguồn đáng tin, tránh kết luận “Nexus đã phục vụ bản đúng” chỉ vì một máy build thành công.
+This is a critical distinction: the local repository is **not merely a cache from Nexus**. To verify a published binary, use a **fresh/isolated local repo** or compare checksums from a trusted source instead of assuming "Nexus served the right build" just because one machine built cleanly.
 
-## 8. Chẩn đoán từng tầng mà không xóa dữ liệu diện rộng
+## 8. Diagnosing Layer by Layer Without Broad Deletion
 
-Dùng quy trình theo thứ tự an toàn từ ít tác động đến nhiều tác động.
+Follow a safe order from lowest impact to highest impact.
 
 ```mermaid
 flowchart TD
-  A["Build tải thiếu/cũ một Maven GAV"] --> B["Xác nhận GAV, version, Maven settings/mirror"]
-  B --> C["Kiểm tra local .m2, Maven offline/updatePolicy"]
-  C --> D["Thử local repository mới chỉ trên máy test"]
-  D --> E{"Local mới lấy đúng artifact?"}
-  E -->|Có| F["Khoanh vùng cache/origin/failure ở .m2 cũ"]
-  E -->|Không| G["GET trực tiếp Nexus group với đúng account"]
-  G --> H{"GET group đúng artifact?"}
-  H -->|Có| I["Xem Maven settings, quyền, URL, metadata"]
-  H -->|Không| J["Kiểm tra group members / hosted hoặc proxy"]
-  J --> K["Kiểm tra Nexus proxy TTL, negative cache, upstream"]
-  K --> L["Nếu phù hợp: invalidate đúng proxy, thử lại"]
+  A["Build downloads missing/stale Maven GAV"] --> B["Confirm GAV, version, Maven settings/mirror"]
+  B --> C["Check local .m2, Maven offline/updatePolicy"]
+  C --> D["Test with fresh local repository on test machine only"]
+  D --> E{"Does fresh local get right artifact?"}
+  E -->|Yes| F["Isolate cache/origin/failure state in old .m2"]
+  E -->|No| G["Direct GET against Nexus group with proper account"]
+  G --> H{"Does group GET return right artifact?"}
+  H -->|Yes| I["Check Maven settings, permissions, URL, metadata"]
+  H -->|No| J["Check group members / hosted or proxy"]
+  J --> K["Check Nexus proxy TTL, negative cache, upstream"]
+  K --> L["If justified: invalidate right proxy, retry"]
 ```
 
-### Bước 1 — xác minh tọa độ và nguồn mong muốn
+### Step 1 — Verify Coordinates and Intended Source
 
-Ghi **`groupId:artifactId:version:packaging[:classifier]`**, ví dụ:
+Write down **`groupId:artifactId:version:packaging[:classifier]`**, e.g.:
 
 ```text
 com.acme:billing-api:2.5.1:jar
 ```
 
-Kiểm tra:
+Check:
 
-- POM `dependencyManagement`, BOM, parent, transitive dependency và plugin dependency có đang thay version thực tế không?
-- Có **`-SNAPSHOT`** hay release immutable?
-- Endpoint là `maven-public` group, `maven-releases` hosted, `maven-snapshots` hosted hay `maven-central` proxy?
-- Content selector, role hoặc group member có thể che giấu component không?
-- Client đang offline hay có mirror khác override không?
+- Do POM `dependencyManagement`, BOMs, parent POMs, transitive dependencies, or plugin dependencies alter the effective version?
+- Is it a **`-SNAPSHOT`** or an immutable release?
+- Is the endpoint `maven-public` group, `maven-releases` hosted, `maven-snapshots` hosted, or `maven-central` proxy?
+- Could content selectors, roles, or group member ordering hide the component?
+- Is the client offline or overridden by another mirror?
 
-### Bước 2 — đọc hiện trạng local, chưa xóa
+### Step 2 — Inspect Local State Before Deleting Anything
 
-Ví dụ Unix/Linux:
+Unix/Linux example:
 
 ```bash
-# Chỉ đọc thông tin các file liên quan tới GAV đang điều tra.
+# Inspect only files related to the GAV under investigation.
 ls -la "$HOME/.m2/repository/com/acme/billing/billing-api/2.5.1/"
-# Nếu cần, xem file marker và metadata. Nội dung có thể khác theo phiên bản Maven.
+# If needed, inspect marker files and metadata. Contents may vary by Maven version.
 ```
 
-Không dùng `rm -rf ~/.m2` như bước đầu tiên. Xóa cả `.m2` có thể mất `settings.xml`, certificates/tooling config, credentials và artifacts `mvn install` chưa publish.
+Never run `rm -rf ~/.m2` as a first step. Deleting all of `.m2` can wipe `settings.xml`, certificates/tooling configs, credentials, and unpublished `mvn install` artifacts.
 
-**Windows PowerShell** dùng:
+**Windows PowerShell** equivalent:
 
 ```powershell
 Get-ChildItem "$env:USERPROFILE\.m2\repository\com\acme\billing\billing-api\2.5.1" -Force
 ```
 
-### Bước 3 — thử với local repository mới, độc lập
+### Step 3 — Test with a Fresh, Independent Local Repository
 
-Trong một project test có sẵn POM/settings và quyền đọc:
+In a test project with valid POM/settings and read permissions:
 
 ```bash
-# Linux: tạo một đường local repository riêng cho phép thử.
+# Linux: create an isolated local repository path for the test.
 TEST_REPO="$(mktemp -d)"
 mvn -B -ntp -s ci-settings.xml \
   -Dmaven.repo.local="$TEST_REPO" \
   dependency:tree
 ```
 
-**Kết quả diễn giải:**
+**Interpreting results:**
 
-- Local repo mới build **đúng** trong khi local cũ build **sai**: nhiều khả năng stale artifact/metadata/origin/failure state phía client.
-- Cả hai cùng **sai**: cần kiểm tra Maven settings/URL, Nexus group, proxy/hosted hoặc upstream.
-- Local mới fail vì thiếu plugin hoặc bị network policy chặn: chưa thể kết luận cache server; cần đọc log chính xác.
+- Fresh local repo builds **correctly** while old local builds **wrongly**: likely stale artifact/metadata/origin/failure state on the client.
+- Both **fail**: inspect Maven settings/URL, Nexus group, proxy/hosted, or upstream.
+- Fresh local fails due to missing plugin or network policy block: cannot conclude server cache fault yet; read exact logs.
 
-Phép thử cold client có thể tải rất nhiều dependency/plugin, tốn băng thông và I/O. Chạy trong môi trường test hoặc ở thời gian được phép; không dùng lệnh này để xóa dữ liệu cũ.
+A cold-client test can download many dependencies/plugins, consuming bandwidth and I/O. Run in a test environment or approved window; never use this command as a way to wipe old data.
 
-### Bước 4 — dùng Maven -U có chủ đích
+### Step 4 — Use Maven -U Purposefully
 
 ```bash
-# Khuyến khích cho SNAPSHOT mới hoặc release từng báo missing.
+# Recommended for fresh SNAPSHOTs or releases previously marked missing.
 mvn -B -ntp -s ci-settings.xml -U dependency:tree
 ```
 
-Theo Maven 3.9 CLI, `-U` buộc kiểm tra remote cho **missing releases** và **updated snapshots**. Nó **không** tự xóa artifact đã tải và không bypass TTL của Nexus. Nếu dùng Nexus proxy và upstream vừa publish mới, kiểm tra cache Nexus khi `-U` chưa đủ.
+Per Maven 3.9 CLI, `-U` forces remote checks for **missing releases** and **updated snapshots**. It does **not** delete already-downloaded artifacts and does not bypass Nexus TTLs. If using a Nexus proxy and upstream just published a new build, check Nexus cache when `-U` is not enough.
 
-### Bước 5 — purge có chọn lọc local repository
+### Step 5 — Selectively Purge the Local Repository
 
-Maven Dependency Plugin có goal được hỗ trợ:
+Maven Dependency Plugin offers a supported goal:
 
 ```bash
-# Ví dụ lab: làm mới dependency trực tiếp có tên/namespace chỉ định.
+# Lab example: refresh direct dependencies matching the specified coordinates.
 mvn -B -ntp -s ci-settings.xml \
   org.apache.maven.plugins:maven-dependency-plugin:3.11.0:purge-local-repository \
   -Dinclude=com.acme:billing-api \
@@ -417,20 +417,20 @@ mvn -B -ntp -s ci-settings.xml \
   -DreResolve=true
 ```
 
-Lệnh sẽ xóa artifact trong **local repository của job hiện tại**, sau đó mặc định re-resolve. `include` giới hạn theo `groupId:artifactId`; `resolutionFuzziness=version` điều khiển mức xóa. **Vẫn cần xem dependency tree thực tế**: plugin không thể biết một file thủ công bất kỳ trong .m2 là dữ liệu bạn muốn giữ.
+This deletes artifacts inside **the current job's local repository**, then re-resolves by default. `include` scopes by `groupId:artifactId`; `resolutionFuzziness=version` controls deletion granularity. **Always review the actual dependency tree**: the plugin cannot tell whether an arbitrary manual file in `.m2` is data you wanted to keep.
 
-Với parent POM/plugin không nằm trong dependency graph hiện tại, tài liệu Maven còn có `-DmanualInclude=...` và `-DreResolve=false`. Không kết hợp `manualInclude` với `include/exclude` vì mục đích khác nhau.
+For parent POMs/plugins outside the current dependency graph, Maven docs provide `-DmanualInclude=...` and `-DreResolve=false`. Do not combine `manualInclude` with `include/exclude`, as they serve different purposes.
 
-Phiên bản plugin `3.11.0` trong ví dụ là phiên bản tài liệu Apache Maven được đối chiếu; khi dùng môi trường doanh nghiệp, hãy pin version đã được kiểm thử với Maven/JDK của đội.
+Plugin version `3.11.0` in the example matches current Apache Maven documentation; in enterprise environments, pin the version tested with your team's Maven/JDK.
 
-**Ưu tiên:** thử local repo mới trước khi purge/can thiệp trạng thái của máy developer. Purge local không thể sửa dữ liệu bị thiếu/sai tại hosted, Nexus group hay upstream.
+**Preference:** test with a fresh local repo before purging or altering a developer machine's state. Purging local cache cannot fix missing or wrong data in hosted repos, Nexus groups, or upstreams.
 
-### Bước 6 — dùng HTTP GET để tách Maven client khỏi Nexus
+### Step 6 — Use HTTP GET to Separate the Maven Client from Nexus
 
-Ví dụ lấy file POM của một release **đã xác nhận tồn tại**:
+Example fetching the POM of a release **confirmed to exist**:
 
 ```bash
-# NEXUS_URL và NEXUS_NETRC đã được cấp an toàn.
+# NEXUS_URL and NEXUS_NETRC are securely provisioned.
 curl --fail --silent --show-error \
   --netrc-file "$NEXUS_NETRC" \
   -o /dev/null \
@@ -438,192 +438,192 @@ curl --fail --silent --show-error \
   "$NEXUS_URL/repository/maven-public/com/acme/billing/billing-api/2.5.1/billing-api-2.5.1.pom"
 ```
 
-Lưu ý:
+Notes:
 
-- `curl` **không đi qua Maven local repository**; nó trực tiếp kiểm tra URL Nexus.
-- Nếu group trả 200 và đúng POM, nhưng Maven fail, kiểm tra mirror, credentials, local failure state, update policy và dependency transitive.
-- Nếu group trả 404, thử **direct hosted hoặc proxy member** tương ứng bằng identity đủ quyền; nếu direct hosted 200 nhưng group 404, lỗi có thể do group membership, quyền hoặc metadata.
-- Nếu proxy member 404 nhưng upstream đã có, xem cache ages, Negative Cache và trạng thái proxy remote.
-- HTTP 200 từ endpoint không bảo đảm JAR đúng checksum/version; khi điều tra sai nội dung, so checksum và metadata, không chỉ status.
+- `curl` **bypasses the Maven local repository**; it tests the Nexus URL directly.
+- If the group returns 200 with the right POM yet Maven fails, check mirrors, credentials, local failure state, update policy, and transitive dependencies.
+- If the group returns 404, test the **direct hosted or proxy member** using an authorized identity; if direct hosted returns 200 while group returns 404, check group membership, permissions, or metadata.
+- If the proxy member returns 404 while upstream has it, check cache ages, Negative Cache, and remote proxy status.
+- HTTP 200 from an endpoint does not guarantee the JAR matches checksum/version; when investigating wrong content, verify checksums and metadata, not status alone.
 
-**Quan trọng:** GET vào proxy có thể gây **cache miss fetch** và ghi artifact lên Nexus nếu chưa cache. Đây là thay đổi dữ liệu cache thông thường; không dùng nó để tuyên bố đã đo trạng thái thuần read-only của server.
+**Important:** a GET against a proxy can trigger a **cache-miss fetch** and store the artifact in Nexus if uncached. That is normal cache mutation; do not claim it was a purely read-only server measurement.
 
-### Bước 7 — invalidate đúng proxy khi có đủ bằng chứng
+### Step 7 — Invalidate Only the Relevant Proxy When Evidence Supports It
 
-Quản trị viên Nexus mở **Settings → Repositories → proxy liên quan → Invalidate Cache** khi chứng cứ cho thấy metadata stale hoặc negative cache, rồi thử lại với Maven client mới/`-U` nếu cần.
+A Nexus administrator opens **Settings → Repositories → relevant proxy → Invalidate Cache** when evidence confirms stale metadata or negative cache, then retries with a fresh Maven client or `-U` as needed.
 
-Trước khi invalidate group, đánh giá tải ở upstream và ảnh hưởng toàn bộ member. Đây **không** phải bước đầu tiên khi một developer có .m2 cũ. Không xóa cache blob, component hoặc chạy cleanup để xử lý lỗi metadata một cách mù quáng.
+Before invalidating a group, assess upstream load and impact across all members. This is **not** the first step when one developer has a stale `.m2`. Never blindly delete cache blobs, components, or run cleanup tasks to fix metadata issues.
 
-## 9. Bảng quyết định: cache nào phải xử lý?
+## 9. Decision Table: Which Cache Needs Attention?
 
-| Triệu chứng | Kiểm tra phân biệt | Cách xử lý phù hợp |
+| Symptom | Diagnostic Check | Appropriate Action |
 |---|---|---|
-| Developer A lỗi, CI runner mới build được | So local repo, `*.lastUpdated`, `settings.xml` và Maven version | Thử `-U`, local repo tạm, purge có chọn lọc |
-| Maven nói lần lỗi trước đã được cache | Có `*.lastUpdated`, log chỉ retry sau interval | `-U` hoặc chờ update policy; sau đó kiểm tra Nexus nếu vẫn 404 |
-| Local cũ và local mới đều nhận 404 từ Nexus proxy | GET group/proxy và kiểm tra remote | Xác minh upstream; xem Negative Cache/TTL, invalidate proxy khi hợp lý |
-| Upstream vừa có version nhưng Nexus chưa thấy | Proxy metadata age, Not Found Cache; metadata group | Chờ TTL hoặc invalidate đúng nơi, kiểm tra Nexus version |
-| SNAPSHOT mới đã deploy vào hosted nhưng consumer còn bản cũ | Local Maven SNAPSHOT update + group member + metadata | `-U` với client, xác minh group/hosted trước khi sửa server |
-| Direct hosted đọc được nhưng group 404 | Group membership, thứ tự và quyền | Sửa cấu hình group theo quy trình; không xóa .m2 hàng loạt |
-| Máy developer build thành công, runner fail vì thiếu artifact | Developer từng `mvn install` nhưng chưa publish | Publish bản chính thức vào hosted và consume qua group |
-| `mvn -o` fail dù Nexus cache nóng | Local repo client thiếu plugin/dependency | Preload local hoặc cho phép online trước; `-o` không gọi Nexus |
-| `mvn clean` không làm dependency tải lại | `clean` chỉ dọn `target/` | Dùng local repo mới/purge nếu thực sự cần |
-| Invalidate Cache trên Nexus không đổi JAR local cũ | .m2 còn file JAR đã dùng | Làm mới phía client theo policy, không đoán Nexus hỏng |
-| Invalidate Nexus nhưng JAR cache server vẫn còn | Invalidate chỉ hết hạn, không xóa binary | Đúng thiết kế; nếu cần sửa release đã bị ghi đè, dùng phiên bản mới và quy trình artifact integrity |
-| Cùng GAV trả binary khác ở hai môi trường | Origin tracking, group order, namespace collision, repository mirror | So GAV + SHA-256, effective settings và group membership |
-| Cache CI tăng vô hạn | Runner cache có quá nhiều phiên bản local, plugin, snapshot | Thiết kế TTL/quota/key cho CI cache; không đụng blob server |
-| Proxy blob store đầy | Nexus cache, retention và dung lượng server | Điều chỉnh cleanup policy phù hợp proxy và storage capacity, không xóa .m2 để chữa disk Nexus |
+| Developer A fails, fresh CI runner builds cleanly | Compare local repos, `*.lastUpdated`, `settings.xml`, and Maven versions | Try `-U`, temporary local repo, or selective purge |
+| Maven says previous failure was cached | `*.lastUpdated` exists; log says retry waits until interval elapses | `-U` or wait out update policy; check Nexus if still 404 |
+| Both old and fresh local repos get 404 from Nexus proxy | GET group/proxy and check remote | Verify upstream; inspect Negative Cache/TTL, invalidate proxy if justified |
+| Upstream just published version, Nexus does not see it | Proxy metadata age, Not Found Cache; group metadata | Wait for TTL or selectively invalidate; check Nexus version |
+| New SNAPSHOT deployed to hosted, consumer still gets old one | Local Maven SNAPSHOT update + group member + metadata | Run `-U` on client; verify group/hosted before touching server |
+| Direct hosted readable yet group returns 404 | Group membership, order, and permissions | Fix group config via change workflow; do not bulk-wipe `.m2` |
+| Developer machine builds, runner fails with missing artifact | Developer ran `mvn install` without publishing | Publish official artifact to hosted and consume via group |
+| `mvn -o` fails despite warm Nexus cache | Client local repo missing plugin/dependency | Preload local or allow online build first; `-o` never calls Nexus |
+| `mvn clean` does not re-download dependencies | `clean` only clears `target/` | Use a fresh local repo or purge if genuinely needed |
+| Invalidate Cache in Nexus does not change old local JAR | `.m2` still holds previously used JAR | Refresh client side per policy; do not assume Nexus is broken |
+| Invalidate Nexus yet server cached JAR remains | Invalidate only expires freshness, does not delete binaries | Expected by design; if an overwritten release must be fixed, release a new version and enforce artifact integrity |
+| Same GAV returns different bytes in two environments | Origin tracking, group order, namespace collision, repository mirror | Compare GAV + SHA-256, effective settings, and group membership |
+| CI cache grows unbounded | Runner cache accumulates local versions, plugins, snapshots | Configure TTL/quota/keys for CI cache; leave server blobs alone |
+| Proxy blob store full | Nexus cache, retention, and server disk capacity | Tune proxy cleanup policies and storage capacity; wiping `.m2` does not free Nexus disk |
 
-## 10. Cache trong CI/CD: tăng tốc nhưng vẫn tái lập được build
+## 10. Caching in CI/CD: Speeding Up Builds While Preserving Reproducibility
 
-### 10.1. Ephemeral runner và shared runner
+### 10.1. Ephemeral Runners vs. Shared Runners
 
-| Kiểu runner | Maven local repo | Hệ quả |
+| Runner Type | Maven Local Repo | Consequence |
 |---|---|---|
-| **Ephemeral** (container/pod mới mỗi job) | Trống nếu không restore cache | Phải tải dependency từ Nexus; Nexus proxy giảm tải upstream |
-| **Ephemeral + CI cache** | Restore từ artifact/cache store CI | Nhanh hơn, nhưng có thể mang theo stale metadata, lock và file lỗi |
-| **Persistent self-hosted runner** | `.m2` tồn tại qua nhiều job | Tiết kiệm tải, nhưng cần quản trị disk, quyền file và tránh tranh chấp |
-| **Runner chung nhiều repo/team** | Có thể share local repo hoặc dùng volume | Nguy cơ lẫn namespace, file permissions, race condition hoặc cache poisoning; cân nhắc cách ly |
+| **Ephemeral** (fresh container/pod per job) | Empty unless cache is restored | Must download dependencies from Nexus; Nexus proxy reduces upstream load |
+| **Ephemeral + CI cache** | Restored from CI artifact/cache store | Faster, yet can carry over stale metadata, locks, and failed markers |
+| **Persistent self-hosted runner** | `.m2` persists across jobs | Saves bandwidth, yet requires disk management, file permissions, and concurrency care |
+| **Runner shared across repos/teams** | May share local repo or volume | Risks namespace mixing, file permission errors, race conditions, or cache poisoning; consider isolation |
 
-**Không dùng chung writable .m2 giữa nhiều process/container** nếu chưa có cơ chế lock và chiến lược hỗ trợ của Maven/Resolver. Cùng một artifact đang tải hoặc bị purge bởi job khác có thể gây lỗi ngẫu nhiên. Với runner đa tenant, ưu tiên **local repo riêng theo job/nhóm tin cậy** và cache CI được quản lý; server Nexus vẫn cung cấp cache dùng chung qua HTTP.
+**Never share a writable `.m2` across concurrent processes/containers** without locking and supported Maven/Resolver strategies. Downloading or purging the same artifact simultaneously across jobs causes intermittent failures. On multi-tenant runners, prefer **per-job or trust-scoped local repos** and managed CI caches; Nexus still serves as the shared cache over HTTP.
 
-### 10.2. Chiến lược cân bằng tốc độ và tính ổn định
+### 10.2. Strategy to Balance Speed and Stability
 
-1. **Nexus group** là URL remote thống nhất cho Maven/Gradle; kiểm soát nguồn public/private bằng proxy/hosted, quyền và thành viên.
-2. **Cache Maven CI** phục vụ tốc độ cục bộ; đặt key theo OS/JDK/Maven version và chính sách dependency nếu cần. Không dùng chung secret settings.xml trong gói cache.
-3. **Release immutable** và version cố định; thay đổi artifact phải phát hành GAV mới. Tránh dynamic version/LATEST/RELEASE tùy tiện.
-4. **SNAPSHOT** chỉ dùng ở nhánh thử nghiệm; xác nhận policy làm mới, giảm thời gian cache nếu cần phản hồi nhanh nhưng cân nhắc request lên proxy.
-5. **Kiểm thử cold client định kỳ** (Maven local repo mới) để bảo đảm build không chỉ thành công nhờ artifact `mvn install` trên một runner.
-6. **Giám sát cả hai tầng**: cache size của CI, số download từ Nexus, hit/miss proxy, request 404, upstream latency, blob store usage, thời gian build.
-7. **Không cache credentials**; cấp qua CI secret manager, rotate/revoke và lọc log/debug trước khi lưu artifact.
-8. **Tách quyền đọc/ghi**: Maven build đọc qua group, publisher deploy lên hosted đúng repository. Không dùng admin account cho pipeline.
+1. **Nexus group** is the unified remote URL for Maven/Gradle; govern public/private sources via proxies/hosted repos, permissions, and members.
+2. **Maven CI cache** optimizes local speed; key caches by OS/JDK/Maven version and dependency manifests as needed. Never include secret `settings.xml` files inside cached archives.
+3. **Immutable releases** and fixed versions; artifact changes require publishing a new GAV. Avoid arbitrary dynamic versions / `LATEST` / `RELEASE`.
+4. **SNAPSHOTs** belong on development/test branches only; verify refresh policies and lower metadata cache ages if faster feedback is needed, while watching proxy request load.
+5. **Periodic cold-client tests** (fresh Maven local repo) ensure builds do not pass solely because of `mvn install` leftovers on a runner.
+6. **Monitor both layers**: CI cache size, Nexus download counts, proxy hit/miss rates, 404 rates, upstream latency, blob store usage, and build durations.
+7. **Never cache credentials**; supply them via the CI secret manager, rotate/revoke regularly, and scrub logs/debug output before archiving artifacts.
+8. **Separate read/write permissions**: Maven builds read via groups, publishers deploy to specific hosted repositories. Never use admin accounts in pipelines.
 
-### 10.3. Quy trình kiểm tra cache trong sự cố production
+### 10.3. Cache Inspection Worksheet for Production Incidents
 
-Khi một pipeline release báo “dependency không tìm thấy”, ghi lại:
+When a release pipeline reports "dependency not found," record:
 
 ```text
-Ngày giờ, múi giờ: _________________________________________
+Date, time, timezone: ______________________________________
 CI job/run, Maven/Java version: ____________________________
-GAV/type/classifier bị lỗi: ________________________________
-Local repository thực dùng: ________________________________
-Local repo persistent hay restored từ CI cache: ____________
-Maven settings.xml path, mirror URL và server ID: __________
-Chính sách Maven updatePolicy / offline / -U: ______________
-Lần thử trên local repo mới: _______________________________
-HTTP GET trên Nexus group: _________________________________
-Direct hosted/proxy GET (nếu được phép): ___________________
-Proxy remote URL và trạng thái kết nối: _____________________
+Failing GAV/type/classifier: _______________________________
+Actual local repository used: ______________________________
+Persistent local repo or restored from CI cache: ___________
+Maven settings.xml path, mirror URL, and server ID: ________
+Maven updatePolicy / offline / -U flags: ___________________
+Result on fresh local repo: ________________________________
+HTTP GET against Nexus group: ______________________________
+Direct hosted/proxy GET (if permitted): ____________________
+Proxy remote URL and connection status: ____________________
 Metadata Max Age / Component Max Age: ______________________
-Negative Cache TTL / có hit 404 trước đó: __________________
-Group members và thứ tự: ___________________________________
-Checksum artifact kỳ vọng/thực tế (nếu có): ________________
-Hành động ở client hay Nexus / owner: ______________________
-Kết quả đọc lại và thời gian: ______________________________
+Negative Cache TTL / prior 404 hits: _______________________
+Group members and order: ___________________________________
+Expected/actual artifact checksum (if available): __________
+Action taken on client or Nexus / owner: ___________________
+Re-read result and timestamp: ______________________________
 ```
 
-Biên bản này giúp tránh “sửa cả Nexus” khi lỗi chỉ ở một .m2 cá nhân và tránh xóa cache trên hàng trăm runner khi lỗi nằm ở một proxy/gateway.
+This worksheet avoids "fixing all of Nexus" when only one personal `.m2` is stale, and avoids wiping caches on hundreds of runners when the fault lies in a single proxy/gateway.
 
-## 11. Bốn bài thực hành kiểm chứng cơ chế
+## 11. Four Hands-On Labs to Verify Behavior
 
-### Bài thực hành A — cold Maven, warm Nexus
+### Lab A — Cold Maven, Warm Nexus
 
-**Tiền đề:** Nexus `maven-central` proxy đã cache một GAV hợp lệ như `junit:junit:4.13.2` từ lần tải trước. CI runner test có Internet ra Nexus và quyền read group.
+**Premise:** Nexus `maven-central` proxy has already cached a valid GAV such as `junit:junit:4.13.2` from a prior download. The test CI runner can reach Nexus and has group read permission.
 
-1. Tạo local repo test mới và chạy Maven resolve qua `maven-public`.
-2. Quan sát Maven tải JAR/POM vào local repo.
-3. Chạy lại với cùng local repo: Maven có thể dùng file local, ít request hơn.
-4. Dùng một local repo test khác: Maven lại gọi Nexus; proxy đã warm nên thường không cần tải upstream.
-5. So thời gian, HTTP logs và bytes truyền thay vì chỉ nhìn `BUILD SUCCESS`.
+1. Create a fresh test local repo and run Maven resolve via `maven-public`.
+2. Observe Maven downloading the JAR/POM into the local repo.
+3. Re-run with the same local repo: Maven reuses local files with fewer requests.
+4. Use a second fresh test local repo: Maven calls Nexus again; since the proxy is warm, Nexus usually avoids contacting upstream.
+5. Compare timings, HTTP logs, and transferred bytes instead of looking only at `BUILD SUCCESS`.
 
-**Kết luận cần chứng minh:** hai local repo độc lập có thể dùng **chung Nexus proxy cache** trên server.
+**Takeaway to prove:** two independent local repos share the **server-side Nexus proxy cache**.
 
-### Bài thực hành B — stale local negative result
+### Lab B — Stale Local Negative Result
 
-1. Trên repository lab, thử resolve một GAV chưa publish và ghi nhận response/`*.lastUpdated`.
-2. Publish cùng GAV qua Maven hosted release **được phép** và bảo đảm group có hosted member.
-3. Trên client cũ, chạy lại để xem Maven có còn giữ failure state không.
-4. Thử `-U` và một local repo mới; so với GET trực tiếp Nexus group.
-5. Không invalidate Nexus nếu GET group đã trả đúng component mới.
+1. In a lab repository, attempt to resolve an unpublished GAV and record the response/`*.lastUpdated`.
+2. Publish that GAV to an **authorized** Maven release hosted repo and confirm the group includes the hosted member.
+3. On the old client, re-run to observe whether Maven retains the failure state.
+4. Test `-U` and a fresh local repo; compare with a direct HTTP GET against the Nexus group.
+5. Do not invalidate Nexus if the group GET already returns the new component.
 
-**Kết luận:** Maven local có thể giữ **lịch sử thử tải thất bại**, không chỉ file JAR/POM.
+**Conclusion:** Maven local caches **failed resolution history**, not just JAR/POM files.
 
-### Bài thực hành C — Not Found Cache phía Nexus proxy
+### Lab C — Not Found Cache on Nexus Proxy
 
-1. Dùng một **upstream Nexus lab** và một Nexus proxy lab, chọn artifact chưa có.
-2. Gọi GET artifact qua proxy để tạo negative cache.
-3. Publish GAV này lên **upstream lab**, giữ nguyên GAV.
-4. Gọi lại proxy trước khi TTL hết; kiểm tra logs/response.
-5. Invalidate **đúng proxy**, gọi GET lại; xem có tải được artifact không.
-6. So sánh với local Maven mới để loại trừ local failure state.
+1. Using an **upstream lab Nexus** and a proxy lab Nexus, pick an artifact that does not yet exist.
+2. Issue a GET through the proxy to populate the negative cache.
+3. Publish that GAV to the **upstream lab**, keeping the GAV unchanged.
+4. Call the proxy again before TTL expires; inspect logs/responses.
+5. Invalidate **only that proxy**, then re-run GET; confirm whether the artifact downloads.
+6. Compare with a fresh local Maven repo to rule out client failure state.
 
-**Kết luận:** xóa local Maven không tự loại bỏ **negative cache trên Nexus**.
+**Conclusion:** clearing local Maven cache does not clear **negative cache on Nexus**.
 
-### Bài thực hành D — SNAPSHOT và metadata
+### Lab D — SNAPSHOTs and Metadata
 
-1. Publish `1.0.0-SNAPSHOT` #1 vào upstream/hosted lab.
-2. Dùng Maven client A tải SNAPSHOT, ghi lại timestamped build.
-3. Publish SNAPSHOT #2; dùng client A với/không `-U`, client B local rỗng.
-4. Nếu có proxy giữa client và upstream, đo cache metadata age; nếu qua group, kiểm tra merged metadata/group members.
-5. Ghi bản nào được resolve và nguyên nhân theo tầng.
+1. Publish `1.0.0-SNAPSHOT` #1 to a lab upstream/hosted repo.
+2. Have Maven client A download the SNAPSHOT and record the timestamped build.
+3. Publish SNAPSHOT #2; run client A with/without `-U`, and client B with an empty local repo.
+4. If a proxy sits between client and upstream, measure metadata cache age; if via a group, inspect merged metadata/group members.
+5. Record which build resolved and why at each layer.
 
-**Kết luận:** SNAPSHOT cần quản trị cả **Maven updatePolicy** lẫn **Nexus metadata freshness**. Không cố tình redeploy cùng release để mô phỏng SNAPSHOT.
+**Conclusion:** SNAPSHOTs require managing both **Maven `updatePolicy`** and **Nexus metadata freshness**. Never deliberately redeploy the same release to simulate SNAPSHOT behavior.
 
-## 12. Những hiểu nhầm phải tránh
+## 12. Misconceptions to Avoid
 
-| Nhận định sai | Cách hiểu đúng |
+| Misconception | Accurate Understanding |
 |---|---|
-| “Nexus cache nằm trong thư mục .m2 của developer.” | .m2 là local repository **trên client**, Nexus proxy cache nằm **trên server**. |
-| “Xóa .m2 sẽ xóa artifact khỏi Nexus.” | Xóa local chỉ buộc Maven tải lại khi cần; blob/cache server không bị thay đổi. |
-| “Invalidate Cache Nexus sẽ xóa mọi JAR đã cache.” | Invalidate hết hạn metadata/component ages và negative cache, **không xóa binary**. |
-| “mvn clean làm mới dependency.” | `clean` dọn output project, không xóa Maven local repository. |
-| “mvn -U làm Nexus hỏi lại Maven Central bất chấp cấu hình.” | `-U` tác động lên quyết định Maven; Nexus vẫn áp cache age và negative cache. |
-| “mvn -o sẽ lấy dependency từ Nexus đang ở LAN.” | Offline chặn mọi remote request, kể cả Nexus nội bộ. |
-| “Repo local chứa mọi thứ đều tải từ Nexus.” | `mvn install` cũng ghi artifact được build nội bộ vào local. |
-| “Nếu curl tới Nexus trả 200 thì Maven nhất định resolve đúng.” | Maven còn settings, mirror, coordinates, metadata, authentication và local state. |
-| “Nếu group trả 404 thì proxy luôn sai.” | Group có thể thiếu member, sai quyền, sai GAV hoặc upstream chưa có dữ liệu. |
-| “Metadata Max Age=0 là thuốc chữa mọi stale package.” | Còn Maven local policy, negative cache, group metadata, remote behavior và Nexus version. |
+| "Nexus cache lives inside the developer's `.m2` folder." | `.m2` is the **client-side** local repository; Nexus proxy cache lives **on the server**. |
+| "Deleting `.m2` removes artifacts from Nexus." | Clearing local only forces Maven to re-download when needed; server blobs/caches are untouched. |
+| "Invalidate Cache in Nexus deletes all cached JARs." | Invalidate expires metadata/component ages and negative caches; it **does not delete binaries**. |
+| "`mvn clean` refreshes dependencies." | `clean` clears project build outputs, not the Maven local repository. |
+| "`mvn -U` forces Nexus to query Maven Central regardless of settings." | `-U` controls Maven's client decision; Nexus still enforces its cache ages and negative cache. |
+| "`mvn -o` fetches dependencies from a LAN Nexus server." | Offline mode blocks all remote requests, including internal Nexus. |
+| "Everything in the local repo came from Nexus." | `mvn install` also writes locally built artifacts into the local repository. |
+| "If `curl` to Nexus returns 200, Maven will definitely resolve it." | Maven also depends on settings, mirrors, coordinates, metadata, auth, and local state. |
+| "If the group returns 404, the proxy is always broken." | The group may lack a member, lack permissions, have the wrong GAV, or upstream may lack the artifact. |
+| "Metadata Max Age=0 cures every stale package." | Maven local policy, negative cache, group metadata, remote behavior, and Nexus version still matter. |
 
-### 12.1. Trường hợp đặc biệt: merged Maven metadata trên một số bản Nexus
+### 12.1. Special Case: Stale Merged Maven Metadata in Certain Nexus Versions
 
-Sonatype ghi nhận trong release notes rằng một số bản **Nexus Repository 3.90.x–3.92.x** có lỗi khiến **Maven group có proxy trực tiếp** tiếp tục trả merged `maven-metadata.xml` cũ, ngay cả khi proxy metadata age bằng 0. Hướng khắc phục là **nâng lên 3.93.0 hoặc mới hơn**; trong lúc chưa nâng, admin có thể invalidate group cache sau upstream deployment.
+Sonatype noted in its release notes that certain **Nexus Repository 3.90.x–3.92.x** releases had a bug causing **Maven groups with direct proxies** to continue returning stale merged `maven-metadata.xml` even when proxy metadata age was 0. The fix is to **upgrade to 3.93.0 or newer**; prior to upgrading, admins can invalidate the group cache after upstream deployments.
 
-Đây là ví dụ vì sao phải kiểm tra **phiên bản Nexus** khi cả Maven local cache lẫn cấu hình TTL trông hợp lý nhưng SNAPSHOT vẫn cũ. Không áp dụng workaround này cho mọi version mà không kiểm tra symptoms và release notes.
+This illustrates why checking the **Nexus version** is essential when both Maven local cache and TTL settings look right yet SNAPSHOTs stay stale. Never apply this workaround to every version without verifying symptoms and release notes.
 
-Nguồn: [Nexus Repository 3.90.x Release Notes](https://help.sonatype.com/en/sonatype-nexus-repository-3-90-0-release-notes.html).
+Source: [Nexus Repository 3.90.x Release Notes](https://help.sonatype.com/en/sonatype-nexus-repository-3-90-0-release-notes.html).
 
-## 13. Câu hỏi tự kiểm tra
+## 13. Self-Check Questions
 
-1. Maven client sử dụng `~/.m2/repository` để làm gì? File `~/.m2/settings.xml` có phải cache không?
-2. Vì sao một CI runner local trống vẫn tải dependency nhanh khi nhiều developer đã từng build qua Nexus?
-3. Phân biệt `mvn install` và `mvn deploy` về nơi artifact được ghi.
-4. Một developer build thành công với GAV chưa từng publish trên Nexus. Có thể do điều gì trong .m2?
-5. `-U` và `Invalidate Cache` lần lượt tác động ở tầng nào?
-6. Nếu Nexus đã cache 404 cho package chưa có, xóa .m2 có giúp lấy ngay version vừa publish không?
-7. Tại sao `-o` có thể fail dù Nexus proxy đã có đủ artifact?
-8. Khi nào nên dùng `Maximum Component Age=-1`? Khi nào metadata age thấp sẽ hợp lý hơn?
-9. Vì sao cùng tọa độ SNAPSHOT có thể resolve ra binary khác giữa hai thời điểm dù không sửa POM?
-10. `dependency:purge-local-repository` có thay đổi dữ liệu Nexus hosted/proxy hay không?
-11. Direct hosted GET 200 nhưng group GET 404; bạn kiểm tra các yếu tố gì trước?
-12. Dùng cache CI chia sẻ giữa nhiều job có lợi ích và rủi ro gì?
-13. Để chứng minh issue nằm tại Maven local repository, cần những phép thử độc lập nào?
-14. Release bị redeploy cùng version làm ảnh hưởng gì đến tính tái lập của build và cache hai tầng?
-15. Khi gặp stale `maven-metadata.xml`, vì sao cần kiểm tra Nexus version trước khi chỉnh cache TTL?
+1. What does the Maven client use `~/.m2/repository` for? Is `~/.m2/settings.xml` a cache?
+2. Why can a CI runner with an empty local repo still download dependencies quickly when many developers have already built through Nexus?
+3. Distinguish `mvn install` and `mvn deploy` in terms of where artifacts are written.
+4. A developer builds successfully with a GAV never published to Nexus. What in `.m2` could explain this?
+5. Which layer do `-U` and `Invalidate Cache` affect respectively?
+6. If Nexus cached a 404 for an unpublished package, will deleting `.m2` immediately retrieve a newly published version?
+7. Why can `-o` fail even when the Nexus proxy holds all required artifacts?
+8. When should `Maximum Component Age=-1` be used? When does a low metadata age make more sense?
+9. Why can the same SNAPSHOT coordinates resolve to different binaries at two times without editing the POM?
+10. Does `dependency:purge-local-repository` modify Nexus hosted/proxy data?
+11. Direct hosted GET returns 200 yet group GET returns 404; what factors do you check first?
+12. What are the benefits and risks of sharing a CI cache across multiple jobs?
+13. Which independent tests prove an issue resides in the Maven local repository?
+14. How does redeploying a release under the same version affect build reproducibility and two-tier caching?
+15. When encountering stale `maven-metadata.xml`, why verify the Nexus version before tuning cache TTLs?
 
-## 14. Tài liệu chính thức đối chiếu
+## 14. Official Reference Documentation
 
-Các nguồn dưới đây giải thích hành vi ở **hai hệ thống khác nhau**. Khi Maven hoặc Nexus nâng cấp, kiểm tra lại tài liệu đúng phiên bản và schema hiện hành.
+The resources below document behavior across **two distinct systems**. Whenever Maven or Nexus is upgraded, re-check docs for your exact version and active schema.
 
-1. [Apache Maven — Introduction to Repositories](https://maven.apache.org/guides/introduction/introduction-to-repositories.html) — local/remote repository, cơ chế dùng cache và offline.
-2. [Apache Maven — Settings Reference](https://maven.apache.org/settings.html) — `localRepository`, `settings.xml`, mirror, servers và credentials.
-3. [Apache Maven — Configuring Maven](https://maven.apache.org/guides/mini/guide-configuring-maven.html) — vị trí local repository, cách cấu hình ở client.
-4. [Apache Maven Resolver — Local Repository](https://maven.apache.org/resolver/local-repository.html) — Enhanced Local Repository Manager, cache origin và dữ liệu do install.
-5. [Apache Maven — CLI Options](https://maven.apache.org/ref/3.9.8/maven-embedder/cli.html) — `-U`, `-o`, `-nsu` và debug.
-6. [Apache Maven Dependency Plugin — purge-local-repository](https://maven.apache.org/plugins/maven-dependency-plugin/purge-local-repository-mojo.html) — cách purge và re-resolve dependencies có chọn lọc.
-7. [Sonatype — Repository Types](https://help.sonatype.com/en/repository-types.html) — hosted/proxy/group và server cache.
-8. [Sonatype — Configurable Repository Fields](https://help.sonatype.com/en/configurable-repository-fields.html) — Component/Metadata Age và Negative Cache.
-9. [Sonatype — Repository Actions](https://help.sonatype.com/en/repository-actions.html) — Invalidate Cache và tác động với group/proxy.
-10. [Sonatype Support — Proxy Repository Cache Settings](https://support.sonatype.com/hc/en-us/articles/115010182627-How-should-I-configure-Proxy-Repository-Cache-setting) — cách chọn age/TTL theo workload.
-11. [Sonatype Support — Troubleshooting Artifact Download Failures](https://support.sonatype.com/hc/en-us/articles/23865666617747-Repository-Troubleshooting-Artifact-Download-Failures) — NFC, group, 404 và nguyên nhân.
-12. [Sonatype Nexus Repository 3.90.x Release Notes](https://help.sonatype.com/en/sonatype-nexus-repository-3-90-0-release-notes.html) — lỗi stale merged Maven metadata đã sửa trong 3.93.0.
+1. [Apache Maven — Introduction to Repositories](https://maven.apache.org/guides/introduction/introduction-to-repositories.html) — local/remote repositories, caching mechanics, and offline mode.
+2. [Apache Maven — Settings Reference](https://maven.apache.org/settings.html) — `localRepository`, `settings.xml`, mirrors, servers, and credentials.
+3. [Apache Maven — Configuring Maven](https://maven.apache.org/guides/mini/guide-configuring-maven.html) — local repository location and client-side configuration.
+4. [Apache Maven Resolver — Local Repository](https://maven.apache.org/resolver/local-repository.html) — Enhanced Local Repository Manager, origin tracking, and locally installed data.
+5. [Apache Maven — CLI Options](https://maven.apache.org/ref/3.9.8/maven-embedder/cli.html) — `-U`, `-o`, `-nsu`, and debugging flags.
+6. [Apache Maven Dependency Plugin — purge-local-repository](https://maven.apache.org/plugins/maven-dependency-plugin/purge-local-repository-mojo.html) — selectively purging and re-resolving dependencies.
+7. [Sonatype — Repository Types](https://help.sonatype.com/en/repository-types.html) — hosted/proxy/group repositories and server-side caching.
+8. [Sonatype — Configurable Repository Fields](https://help.sonatype.com/en/configurable-repository-fields.html) — Component/Metadata Age and Negative Cache.
+9. [Sonatype — Repository Actions](https://help.sonatype.com/en/repository-actions.html) — Invalidate Cache and its impact on groups/proxies.
+10. [Sonatype Support — Proxy Repository Cache Settings](https://support.sonatype.com/hc/en-us/articles/115010182627-How-should-I-configure-Proxy-Repository-Cache-setting) — choosing ages/TTLs by workload.
+11. [Sonatype Support — Troubleshooting Artifact Download Failures](https://support.sonatype.com/hc/en-us/articles/23865666617747-Repository-Troubleshooting-Artifact-Download-Failures) — NFC, groups, 404s, and root causes.
+12. [Sonatype Nexus Repository 3.90.x Release Notes](https://help.sonatype.com/en/sonatype-nexus-repository-3-90-0-release-notes.html) — stale merged Maven metadata bug fixed in 3.93.0.
 
-> **Tiêu chí đạt:** khi một dependency thiếu hoặc cũ, chỉ rõ **cache Maven local**, **Nexus proxy/group**, **hosted** hay **upstream** là nơi cần kiểm tra; chọn hành động tối thiểu và chứng minh kết quả bằng GAV, metadata, HTTP response và checksum, thay vì xóa hàng loạt cache.
+> **Passing criteria:** when a dependency is missing or stale, pinpoint whether **Maven local cache**, **Nexus proxy/group**, **hosted**, or **upstream** is the layer to inspect; choose the minimal intervention and prove the outcome using GAV, metadata, HTTP responses, and checksums rather than wiping caches wholesale.

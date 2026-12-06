@@ -1,70 +1,70 @@
-# AbstractAction và các phương thức tạo kết quả
+# AbstractAction and Result Helper Methods
 
-> **Chương:** Action-state  
+> **Chapter:** Action-state  
 > **Module:** SPRING_WEB_FLOW
 
-Trong module **SPRING_WEB_FLOW**, bạn học cách mô hình hóa hành trình web nhiều bước bằng state, event, transition và subflow; tổ chức form binding, validation, scope và phiên; tích hợp Spring Web Flow với Spring MVC; đồng thời kiểm thử và phục hồi luồng khi có lỗi. Trong chương **Action-state**, một action thực hiện công việc phía máy chủ rồi trả về kết quả để flow quyết định bước tiếp theo. **AbstractAction** giúp viết loại action này theo một khuôn mẫu thống nhất, còn các phương thức tạo kết quả giúp biểu đạt rõ action đã thành công, thất bại hay đưa ra một quyết định nghiệp vụ.
+In the **SPRING_WEB_FLOW** module, you learn how to model multi-step web journeys using states, events, transitions, and subflows; organize form binding, validation, scopes, and sessions; integrate Spring Web Flow with Spring MVC; and test and recover flows when errors occur. In the **Action-state** chapter, an action performs server-side work and returns a result so the flow can decide the next step. **AbstractAction** provides a consistent template for writing such actions, while its result helper methods clearly express whether an action succeeded, failed, or made a business decision.
 
-Bài học đi từ hợp đồng của Action đến cách cài đặt **doExecute(RequestContext)**, cách tạo Event bằng các phương thức tiện ích, cách nối event với transition, cách truyền dữ liệu qua scope và cách kiểm thử từng nhánh kết quả.
+This lesson moves from the `Action` contract to implementing **doExecute(RequestContext)**, creating Events with helper methods, wiring events to transitions, passing data through scopes, and testing each outcome branch.
 
-## Mục tiêu
+## Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vai trò của Action, AbstractAction, RequestContext và Event.
-- Cài đặt một action bằng cách kế thừa AbstractAction và ghi đè doExecute.
-- Chọn đúng success(), error(), yes(), no() hoặc result(String) theo ý nghĩa của kết quả.
-- Ánh xạ event id do action trả về với transition của action-state.
-- Truyền dữ liệu nghiệp vụ qua flow scope hoặc dịch vụ lưu trữ thay vì nhầm dữ liệu với event id.
-- Xử lý riêng kết quả nghiệp vụ dự kiến và ngoại lệ kỹ thuật.
-- Viết kiểm thử cho các nhánh kết quả của action.
+- Explain the roles of `Action`, `AbstractAction`, `RequestContext`, and `Event`.
+- Implement an action by extending `AbstractAction` and overriding `doExecute`.
+- Choose appropriately among `success()`, `error()`, `yes()`, `no()`, or `result(String)` based on the meaning of the outcome.
+- Map event IDs returned by an action to transitions in an `action-state`.
+- Pass business data via flow scope or persistence services instead of confusing data with event IDs.
+- Separate expected business outcomes from technical exceptions.
+- Write tests for every outcome branch of an action.
 
-## 1. Action nằm ở đâu trong một flow?
+## 1. Where does an Action sit in a flow?
 
-Spring Web Flow dùng **Action** để thực thi một công việc trong quá trình điều khiển flow. Công việc đó có thể kiểm tra điều kiện, gọi service, lưu dữ liệu, tính toán kết quả hoặc chuẩn bị dữ liệu cho view tiếp theo.
+Spring Web Flow uses an **Action** to execute a unit of work while orchestrating a flow. That work might check conditions, invoke a service, persist data, compute results, or prepare data for the next view.
 
-Một action được gọi trong ngữ cảnh của flow hiện tại. Ngữ cảnh này được biểu diễn bởi **RequestContext**, cho phép action truy cập dữ liệu của request, các scope, thông tin flow và message context. Sau khi xử lý, action trả về một **Event**. Event cho biết action vừa tạo ra kết quả nào; flow dùng id của event để chọn transition phù hợp.
+An action is invoked within the context of the active flow. This context is represented by **RequestContext**, allowing the action to access request data, scopes, flow metadata, and the message context. After processing, the action returns an **Event**. The Event indicates which outcome the action just produced; the flow uses the event ID to pick the matching transition.
 
-Có thể hình dung chuỗi thực thi như sau:
+You can visualize the execution sequence as follows:
 
 ~~~mermaid
 flowchart TD
-    A[Action-state được kích hoạt] --> B[Spring Web Flow gọi Action]
+    A[Action-state triggered] --> B[Spring Web Flow invokes Action]
     B --> C[AbstractAction.execute]
     C --> D[doExecute RequestContext]
-    D --> E[Tạo Event]
+    D --> E[Create Event]
     E --> F{Event id}
-    F -->|success| G[Transition thành công]
-    F -->|error| H[Transition lỗi]
-    F -->|yes / no| I[Nhánh quyết định]
-    F -->|custom id| J[Transition nghiệp vụ riêng]
+    F -->|success| G[Success transition]
+    F -->|error| H[Error transition]
+    F -->|yes / no| I[Decision branch]
+    F -->|custom id| J[Custom business transition]
 ~~~
 
-Các thành phần có trách nhiệm riêng:
+Each component has a distinct responsibility:
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 |---|---|
-| **Action** | Hợp đồng thực thi một thao tác và trả về Event. |
-| **AbstractAction** | Lớp cơ sở cung cấp khuôn mẫu thực thi và các phương thức tiện ích tạo Event. |
-| **RequestContext** | Cung cấp ngữ cảnh của lần thực thi hiện tại, bao gồm scope và thông tin request/flow. |
-| **Event** | Mang id kết quả do action phát ra cùng nguồn tạo event. |
-| **action-state** | Gọi action và chọn transition dựa trên event nhận được. |
+| **Action** | Contract to execute an operation and return an Event. |
+| **AbstractAction** | Base class providing the execution template and convenience Event factory methods. |
+| **RequestContext** | Provides the context of the current execution, including scopes and request/flow information. |
+| **Event** | Carries the outcome ID emitted by the action along with the event source. |
+| **action-state** | Invokes the action and selects a transition based on the received event. |
 
-Điểm cần nhớ là action không tự quyết định view tiếp theo. Action báo kết quả; định nghĩa flow mới quyết định kết quả đó dẫn đến state nào.
+Key point: an action does not decide the next view on its own. The action reports an outcome; the flow definition decides which state that outcome leads to.
 
-## 2. Hợp đồng của AbstractAction
+## 2. The AbstractAction contract
 
-Một action có thể được cài đặt trực tiếp theo giao diện Action, nhưng khi logic cần một lớp cơ sở có sẵn khuôn mẫu thì **AbstractAction** là lựa chọn thuận tiện.
+An action can implement the `Action` interface directly, but when the logic benefits from a template base class, **AbstractAction** is a convenient choice.
 
-Khi kế thừa AbstractAction, lớp con tập trung vào phương thức:
+When extending `AbstractAction`, subclasses focus on this method:
 
 ~~~java
 protected Event doExecute(RequestContext context) throws Exception
 ~~~
 
-Spring Web Flow gọi action thông qua hợp đồng thực thi của lớp cơ sở. Phần xử lý cụ thể nằm trong doExecute. Phương thức này nhận RequestContext và phải trả về một Event mô tả kết quả thực thi.
+Spring Web Flow invokes the action through the base class execution contract. The specific work lives inside `doExecute`. This method receives a `RequestContext` and must return an `Event` describing the execution result.
 
-Một lớp action tối thiểu có cấu trúc:
+A minimal action class looks like:
 
 ~~~java
 import org.springframework.webflow.action.AbstractAction;
@@ -75,56 +75,56 @@ public class CheckAction extends AbstractAction {
 
     @Override
     protected Event doExecute(RequestContext context) throws Exception {
-        // Đọc dữ liệu từ context, thực hiện công việc,
-        // sau đó trả về một Event.
+        // Read data from context, perform work,
+        // then return an Event.
         return success();
     }
 }
 ~~~
 
-Trong ví dụ này, success() tạo một event có id là **success**. Khi action được gọi thành công, action-state có thể chọn transition có event tương ứng.
+In this example, `success()` creates an event with ID **success**. When the action executes successfully, the `action-state` can follow a transition matching that event.
 
-Không cần tự viết lại toàn bộ cơ chế thực thi của Action. Hãy đặt logic nghiệp vụ trong doExecute và để lớp cơ sở xử lý phần khuôn mẫu mà nó cung cấp. Cách này giúp các action trong module có cấu trúc nhất quán, dễ đọc và dễ kiểm thử.
+There is no need to reimplement the entire `Action` execution scaffold. Put business logic inside `doExecute` and let the base class handle the template mechanics it provides. This keeps actions across the module uniform, readable, and easy to test.
 
-### RequestContext là đầu vào quan trọng
+### RequestContext is a critical input
 
-RequestContext đại diện cho ngữ cảnh của lần xử lý hiện tại. Một action thường dùng context để:
+`RequestContext` represents the current execution turn's context. An action typically uses it to:
 
-- Đọc dữ liệu flow đã chuẩn bị ở bước trước.
-- Ghi kết quả trung gian vào flow scope hoặc scope thích hợp.
-- Đọc tham số request khi đó thực sự là đầu vào của thao tác.
-- Truy cập message context để phối hợp thông báo cho view.
-- Làm việc với thông tin flow và conversation khi cần.
+- Read flow data prepared in earlier steps.
+- Write intermediate results into flow scope or another appropriate scope.
+- Read request parameters when they genuinely serve as operation inputs.
+- Access the message context to coordinate user notifications for views.
+- Interact with flow and conversation metadata when needed.
 
-Ví dụ, lấy một đối tượng Booking từ flow scope:
+For example, retrieving a `Booking` object from flow scope:
 
 ~~~java
 Booking booking =
     (Booking) context.getFlowScope().get("booking");
 ~~~
 
-Nếu action tạo ra dữ liệu cần dùng ở state kế tiếp, có thể lưu dữ liệu đó vào scope phù hợp:
+If the action produces data needed in the next state, store it in the appropriate scope:
 
 ~~~java
 context.getFlowScope().put("availabilityChecked", Boolean.TRUE);
 ~~~
 
-Flow scope giữ dữ liệu trong vòng đời flow hiện tại, nên phù hợp với dữ liệu trung gian cần đi qua nhiều state. Nếu dữ liệu chỉ phục vụ một view, hãy cân nhắc view scope; nếu dữ liệu cần tồn tại lâu dài hoặc được dùng ngoài vòng đời flow, hãy lưu qua service và kho dữ liệu nghiệp vụ.
+Flow scope retains data for the duration of the current flow execution, making it suitable for intermediate data spanning multiple states. If data serves only a single view, consider view scope; if it must persist long-term or outside the flow lifecycle, save it through a service and business data store.
 
-Không giữ dữ liệu của một lần chạy trong field có thể thay đổi của action bean. Action thường được Spring quản lý như một bean dùng chung; nhiều request hoặc flow có thể gọi cùng một instance. Đưa dữ liệu theo từng lần chạy vào RequestContext và scope của flow để tránh việc các phiên ghi đè dữ liệu của nhau.
+Never store per-execution data in mutable fields on the action bean. Actions are typically managed by Spring as shared singleton beans; multiple requests or flows may invoke the same instance. Keep per-execution data inside `RequestContext` and flow scopes so concurrent sessions never overwrite each other's data.
 
-## 3. Event và event id quyết định nhánh nào được chọn
+## 3. Event and event ID determine which branch is taken
 
-**Event** là kết quả mà action trả về. Trong đó, **id** là tên kết quả mà flow dùng để tìm transition. Ví dụ:
+An **Event** is the result returned by an action. Within it, the **id** is the outcome name the flow uses to find a transition. For example:
 
-- Event id **success** biểu thị action hoàn thành theo nhánh thành công.
-- Event id **error** biểu thị action trả về nhánh lỗi đã được mô hình hóa.
-- Event id **yes** hoặc **no** biểu thị một quyết định có hai khả năng.
-- Một event id tùy chỉnh biểu thị kết quả nghiệp vụ cụ thể, chẳng hạn **available**, **unavailable** hoặc **requiresReview**.
+- Event ID **success** indicates the action completed along its happy path.
+- Event ID **error** indicates the action returned a modeled error branch.
+- Event ID **yes** or **no** represents a binary decision.
+- A custom event ID represents a specific business outcome, such as **available**, **unavailable**, or **requiresReview**.
 
-Event id phải khớp với giá trị trong thuộc tính on của transition. Nếu action trả về event id không có transition tương ứng trong state hiện tại, flow không thể đi theo nhánh mong muốn. Vì vậy, tên event là một phần của hợp đồng giữa code Java và flow definition.
+The event ID must match the `on` attribute of a transition. If an action returns an event ID with no matching transition in the current state, the flow cannot follow the intended branch. Thus, event names are part of the contract between Java code and the flow definition.
 
-Ví dụ flow:
+Flow example:
 
 ~~~xml
 <action-state id="check">
@@ -134,25 +134,25 @@ Ví dụ flow:
 </action-state>
 ~~~
 
-Ở đây, action có thể trả về success hoặc error. Transition được chọn theo event id thực tế. Nếu code đổi sang event id **completed** mà XML vẫn chỉ khai báo **success**, hai phần không còn thống nhất.
+Here, the action may return `success` or `error`. Transitions are selected by the actual event ID. If Java code changes to return event ID **completed** while XML still only declares **success**, the two sides are out of sync.
 
-Hãy thống nhất tên event trong code và flow definition. Tên event nên ngắn, có ý nghĩa, nhất quán về cách viết và thể hiện kết quả của action thay vì tên một thao tác giao diện.
+Keep event names consistent between code and flow definitions. Event names should be concise, meaningful, consistently formatted, and describe the action's outcome rather than a UI action.
 
-## 4. Các phương thức tiện ích tạo kết quả
+## 4. Convenience methods for creating results
 
-AbstractAction cung cấp những phương thức tiện ích để tạo Event. Các phương thức này giúp tránh phải khởi tạo Event trực tiếp cho những kết quả phổ biến.
+`AbstractAction` provides convenience methods for creating Events. These avoid constructing `Event` objects manually for common outcomes.
 
-| Phương thức | Event id được tạo | Khi nào nên dùng |
+| Method | Generated Event ID | When to use |
 |---|---|---|
-| **success()** | success | Công việc hoàn tất bình thường và flow cần đi theo nhánh thành công. |
-| **error()** | error | Action muốn trả về nhánh lỗi đã được thiết kế trong flow. |
-| **yes()** | yes | Kết quả là một quyết định đúng/có. |
-| **no()** | no | Kết quả là một quyết định sai/không. |
-| **result(String)** | Chuỗi được truyền vào | Cần một event id riêng có ý nghĩa nghiệp vụ. |
+| **success()** | `success` | Work completed normally and the flow should take the success branch. |
+| **error()** | `error` | Action wants to return an error branch modeled in the flow. |
+| **yes()** | `yes` | Result is a true/affirmative decision. |
+| **no()** | `no` | Result is a false/negative decision. |
+| **result(String)** | The passed string | Need a custom event ID with business meaning. |
 
 ### success()
 
-Dùng success() khi action đã hoàn thành công việc và muốn flow tiếp tục theo nhánh thành công.
+Use `success()` when the action has completed its task and wants the flow to proceed along the success branch.
 
 ~~~java
 protected Event doExecute(RequestContext context) throws Exception {
@@ -161,17 +161,17 @@ protected Event doExecute(RequestContext context) throws Exception {
 }
 ~~~
 
-Flow có thể khai báo:
+The flow can declare:
 
 ~~~xml
 <transition on="success" to="confirmation"/>
 ~~~
 
-success() chỉ biểu đạt kết quả của action. Nó không tự lưu dữ liệu, không tự chuyển state và cũng không thay thế transaction của service. Việc lưu dữ liệu phải do service hoặc tầng nghiệp vụ chịu trách nhiệm.
+`success()` only communicates the action's outcome. It does not save data on its own, transition states by itself, or replace service transactions. Data persistence must be handled by the service or business layer.
 
 ### error()
 
-Dùng error() khi action có một kết quả lỗi có thể được flow xử lý theo nhánh đã định nghĩa.
+Use `error()` when an action encounters a failure outcome that the flow can handle through a defined branch.
 
 ~~~java
 protected Event doExecute(RequestContext context) throws Exception {
@@ -182,20 +182,20 @@ protected Event doExecute(RequestContext context) throws Exception {
 }
 ~~~
 
-Flow có thể định nghĩa:
+The flow can define:
 
 ~~~xml
 <transition on="success" to="confirmation"/>
 <transition on="error" to="cannotConfirm"/>
 ~~~
 
-error() tạo một event có id là **error**. Đây là kết quả do action trả về, không đồng nghĩa với việc Java đã ném một exception. Một exception chưa được xử lý vẫn đi theo cơ chế xử lý exception của flow và ứng dụng.
+`error()` creates an event with ID **error**. This is a return value chosen by the action, not the same as Java throwing an exception. An unhandled exception still follows the flow and application's exception-handling mechanism.
 
-Hãy dùng error() cho trường hợp action có thể chủ động biểu diễn bằng một nhánh lỗi. Với lỗi kỹ thuật bất ngờ như database mất kết nối hoặc lỗi lập trình, cần cân nhắc để exception được ghi nhận và xử lý ở tầng phù hợp. Không nên bắt mọi exception rồi trả error() một cách im lặng vì điều đó có thể che khuất nguyên nhân thật.
+Use `error()` when an action can deliberately represent failure via a modeled error branch. For unexpected technical failures such as lost database connections or programming bugs, allow exceptions to be logged and handled at the appropriate layer. Avoid silently catching all exceptions and returning `error()`, as doing so can mask the real root cause.
 
-### yes() và no()
+### yes() and no()
 
-Hai phương thức này hữu ích khi action kiểm tra một điều kiện có hai kết quả. Chúng tạo event id lần lượt là **yes** và **no**.
+These two methods are useful when an action evaluates a binary condition. They create event IDs **yes** and **no**, respectively.
 
 ~~~java
 protected Event doExecute(RequestContext context) throws Exception {
@@ -204,7 +204,7 @@ protected Event doExecute(RequestContext context) throws Exception {
 }
 ~~~
 
-Flow định nghĩa hai nhánh:
+The flow defines two branches:
 
 ~~~xml
 <action-state id="checkEligibility">
@@ -214,11 +214,11 @@ Flow định nghĩa hai nhánh:
 </action-state>
 ~~~
 
-Dùng yes/no khi ý nghĩa quyết định thực sự là có hoặc không. Nếu kết quả có nhiều trạng thái, chẳng hạn cần bổ sung hồ sơ, bị từ chối hoặc chờ duyệt, hãy dùng các event id riêng để sơ đồ thể hiện đúng nghiệp vụ.
+Use `yes`/`no` when the decision truly means yes or no. If the outcome has multiple statuses—such as incomplete documentation, rejected, or pending review—use distinct event IDs so the diagram accurately captures the domain.
 
 ### result(String)
 
-Khi kết quả không thuộc nhóm success, error, yes hoặc no, dùng result(String) để tạo event với id tùy chỉnh.
+When an outcome does not fit `success`, `error`, `yes`, or `no`, use `result(String)` to produce an event with a custom ID.
 
 ~~~java
 protected Event doExecute(RequestContext context) throws Exception {
@@ -229,7 +229,7 @@ protected Event doExecute(RequestContext context) throws Exception {
 }
 ~~~
 
-Flow định nghĩa:
+The flow defines:
 
 ~~~xml
 <action-state id="checkInventory">
@@ -239,21 +239,21 @@ Flow định nghĩa:
 </action-state>
 ~~~
 
-Event id tùy chỉnh làm cho sơ đồ dễ hiểu hơn khi kết quả là một khái niệm nghiệp vụ. Với action kiểm tra kho, **available** và **unavailable** diễn đạt rõ điều kiện hơn một cặp yes/no chung chung.
+Custom event IDs make diagrams easier to read when outcomes represent domain concepts. For an inventory check action, **available** and **unavailable** express the condition more clearly than generic `yes`/`no`.
 
-Nếu cần tạo Event trực tiếp, có thể sử dụng constructor của Event với nguồn tạo event và id kết quả:
+If you need to instantiate an Event directly, you can use the `Event` constructor with the event source and outcome ID:
 
 ~~~java
 return new Event(this, "requiresReview");
 ~~~
 
-Trong phần lớn trường hợp, result(String) dễ đọc hơn vì thể hiện rõ đây là phương thức tạo kết quả của AbstractAction. Dù tạo bằng cách nào, event id vẫn phải khớp với transition mà flow mong đợi.
+In most cases, `result(String)` is more readable because it clearly uses `AbstractAction`'s result factory method. Either way, the event ID must still match the transition expected by the flow.
 
-## 5. Ví dụ hoàn chỉnh: kiểm tra khả năng đặt chỗ
+## 5. Complete example: checking reservation availability
 
-Giả sử flow đặt chỗ có một state nhập thông tin. Sau khi người dùng gửi form, action kiểm tra xem khung giờ còn chỗ hay không. Nếu còn chỗ, flow đi đến màn hình xem lại; nếu hết chỗ, flow yêu cầu người dùng chọn khung giờ khác.
+Suppose a reservation flow has an input state. After the user submits the form, an action checks whether the time slot still has capacity. If capacity remains, the flow moves to the review screen; if full, the flow asks the user to choose another slot.
 
-Service nghiệp vụ:
+Business service:
 
 ~~~java
 public interface InventoryService {
@@ -297,7 +297,7 @@ public class InventoryAction extends AbstractAction {
 }
 ~~~
 
-Đoạn code sử dụng constructor injection để nhận InventoryService. Action đọc Booking từ flow scope, gọi service kiểm tra, lưu kết quả cần dùng ở state kế tiếp rồi trả về event tương ứng.
+The code uses constructor injection to receive `InventoryService`. The action reads `Booking` from flow scope, calls the service to check availability, stores results needed by subsequent states, and returns the matching event.
 
 Flow definition:
 
@@ -310,38 +310,38 @@ Flow definition:
 </action-state>
 ~~~
 
-Đọc chuỗi thực thi:
+Reading the execution sequence:
 
-1. Người dùng gửi form và flow đi đến action-state **checkInventory**.
-2. Spring Web Flow gọi inventoryAction trong RequestContext hiện tại.
-3. Action lấy Booking từ flow scope và gọi InventoryService.
-4. Action lưu các dữ liệu trung gian cần thiết vào flow scope.
-5. Action trả về Event có id **available**, **unavailable** hoặc **invalidBooking**.
-6. Flow chọn transition có thuộc tính on khớp với event id và đi đến state tương ứng.
+1. The user submits the form and the flow moves to `action-state` **checkInventory**.
+2. Spring Web Flow invokes `inventoryAction` within the current `RequestContext`.
+3. The action retrieves `Booking` from flow scope and calls `InventoryService`.
+4. The action saves needed intermediate data into flow scope.
+5. The action returns an Event with ID **available**, **unavailable**, or **invalidBooking**.
+6. The flow selects the transition whose `on` attribute matches the event ID and moves to the corresponding state.
 
-Ví dụ này cũng cho thấy event và dữ liệu là hai khái niệm riêng. Event id dùng để điều hướng. Các giá trị bookingAvailable và availabilityChecked được lưu trong flow scope để state khác đọc được. Không nên cố nhét toàn bộ đối tượng nghiệp vụ vào tên event.
+This example also illustrates that events and data are separate concepts. The event ID drives navigation. The `bookingAvailable` and `availabilityChecked` values are saved in flow scope so later states can read them. Never try to cram entire business objects into an event name.
 
-## 6. Chọn kết quả theo ý nghĩa nghiệp vụ
+## 6. Choosing outcomes by business meaning
 
-Một action nên trả về kết quả phản ánh điều mà flow cần quyết định. Chọn event quá chung chung làm sơ đồ khó hiểu; tạo quá nhiều event cho chi tiết kỹ thuật nhỏ lại làm flow phức tạp không cần thiết.
+An action should return an outcome reflecting the decision the flow needs to make. Choosing overly generic events makes diagrams hard to understand; creating too many events for tiny technical details makes flows needlessly complex.
 
-Một số quy tắc chọn kết quả:
+Guidelines for choosing outcomes:
 
-- Dùng **success** khi thao tác hoàn tất và flow có một nhánh thành công rõ ràng.
-- Dùng **error** khi action chủ động báo một kết quả lỗi mà flow có thể xử lý.
-- Dùng **yes/no** cho quyết định nhị phân đơn giản.
-- Dùng **result(String)** khi nghiệp vụ có nhiều kết quả hoặc cần tên event cụ thể.
-- Dùng exception cho lỗi kỹ thuật hoặc trạng thái bất thường cần cơ chế xử lý exception, ghi log và phục hồi thích hợp.
+- Use **success** when an operation completes and the flow has a single clear happy path.
+- Use **error** when the action deliberately signals a failure outcome that the flow can handle.
+- Use **yes/no** for simple binary decisions.
+- Use **result(String)** when business logic has multiple outcomes or needs specific event names.
+- Use exceptions for technical errors or abnormal states requiring proper exception handling, logging, and recovery.
 
-Ví dụ kiểm tra điều kiện đặt chỗ có thể dùng yes/no nếu flow chỉ cần biết còn chỗ hay không. Nếu flow phải phân biệt **available**, **soldOut**, **temporarilyUnavailable** và **invalidRequest**, event id riêng sẽ giúp transition biểu đạt đầy đủ hơn.
+For example, checking reservation availability can use `yes`/`no` if the flow only needs to know whether spots remain. If the flow must distinguish **available**, **soldOut**, **temporarilyUnavailable**, and **invalidRequest**, dedicated event IDs let transitions express the domain fully.
 
-Đừng dùng event id như mã lỗi chi tiết hoặc thông điệp hiển thị cho người dùng. Event là tín hiệu điều khiển nội bộ. Nội dung thông báo nên được quản lý qua message context, message bundle hoặc dữ liệu view thích hợp.
+Never use event IDs as detailed error codes or user-facing display messages. An event is an internal control signal. Notification text belongs in the message context, message bundles, or appropriate view data.
 
-## 7. Truyền dữ liệu cùng với kết quả action
+## 7. Passing data alongside action outcomes
 
-Một action thường vừa trả về kết quả điều khiển, vừa tạo ra dữ liệu mà state tiếp theo cần sử dụng. Hãy quyết định rõ dữ liệu sẽ được lưu ở đâu.
+An action often both returns a control outcome and produces data for the next state. Decide explicitly where that data will be stored.
 
-### Dùng flow scope cho dữ liệu trong vòng đời flow
+### Use flow scope for data spanning the flow lifecycle
 
 ~~~java
 AvailabilityResult availability =
@@ -354,56 +354,56 @@ return availability.isAvailable()
     : result("unavailable");
 ~~~
 
-State tiếp theo có thể đọc availabilityResult từ flow scope. Dữ liệu được giữ trong vòng đời flow hiện tại và có thể đi qua nhiều state.
+The next state can read `availabilityResult` from flow scope. The data persists throughout the current flow execution and across multiple states.
 
-### Dùng view scope cho dữ liệu gắn với một màn hình
+### Use view scope for data tied to one screen
 
-Nếu kết quả chỉ phục vụ một view-state, có thể dùng view scope. Khi người dùng rời view-state, dữ liệu này không nên được xem như dữ liệu dùng chung cho toàn bộ hành trình.
+If a result serves only one `view-state`, use view scope. Once the user leaves that `view-state`, such data should not be treated as shared across the entire journey.
 
-### Dùng service và kho dữ liệu cho dữ liệu nghiệp vụ lâu dài
+### Use services and data stores for durable business data
 
-Nếu action lưu đơn đặt chỗ, thanh toán hoặc cập nhật hồ sơ, hãy thực hiện qua service và transaction phù hợp. Scope của flow chỉ quản lý dữ liệu trong quá trình điều hướng; nó không thay thế kho dữ liệu bền vững.
+If an action saves a booking, processes payment, or updates a profile, do so through a service and proper transaction. Flow scopes only manage navigation-time state; they do not replace persistent storage.
 
-### Không coi Event là nơi lưu toàn bộ model
+### Do not treat Event as storage for the whole model
 
-Event trả về chủ yếu giúp flow nhận biết kết quả. Khi state sau cần dữ liệu nghiệp vụ, hãy lưu dữ liệu đó vào scope phù hợp hoặc truy vấn lại từ service. Việc này làm cho hợp đồng giữa action và flow rõ ràng, đồng thời tránh phụ thuộc vào chi tiết không cần thiết của đối tượng Event.
+Returned Events primarily inform the flow of an outcome. When downstream states need business data, put that data in the right scope or query it again from a service. This keeps the action-to-flow contract clean and avoids coupling to unnecessary details of `Event` objects.
 
-## 8. Phân biệt kết quả nghiệp vụ với exception
+## 8. Distinguishing business outcomes from exceptions
 
-Không phải mọi trường hợp không thành công đều là exception.
+Not every unsuccessful case is an exception.
 
-| Tình huống | Cách biểu đạt phù hợp |
+| Situation | Appropriate representation |
 |---|---|
-| Khung giờ đã hết chỗ | Event nghiệp vụ như **unavailable** hoặc **no**. |
-| Người dùng chưa đủ điều kiện | Event nghiệp vụ như **notEligible** hoặc **no**. |
-| Dữ liệu đầu vào thiếu theo quy tắc của flow | Event có ý nghĩa như **invalidBooking**, hoặc để validation xử lý ở bước form phù hợp. |
-| Dịch vụ bên ngoài tạm thời không khả dụng | Có thể phát sinh exception; xử lý theo cơ chế lỗi kỹ thuật của ứng dụng hoặc chuyển thành kết quả có kiểm soát nếu hợp đồng nghiệp vụ quy định rõ. |
-| Lỗi lập trình hoặc trạng thái không thể xảy ra | Để lỗi được ghi nhận và xử lý như exception, không che giấu bằng một event thành công. |
+| Time slot is full | Business event such as **unavailable** or **no**. |
+| User does not meet eligibility criteria | Business event such as **notEligible** or **no**. |
+| Input data missing per flow rules | Meaningful event such as **invalidBooking**, or let validation handle it at the form step. |
+| External service temporarily unavailable | May throw an exception; handle via application technical error mechanism or translate into a controlled outcome if specified by the business contract. |
+| Programming bug or impossible state | Let the error be logged and handled as an exception; do not disguise it with a success event. |
 
-Ví dụ, hết chỗ là kết quả nghiệp vụ bình thường. Action trả về unavailable để flow đề nghị người dùng chọn giờ khác. Ngược lại, database không thể kết nối có thể là lỗi kỹ thuật; ứng dụng cần log, áp dụng chính sách retry hoặc đưa người dùng đến trang lỗi phù hợp.
+For instance, running out of slots is a normal business outcome. The action returns `unavailable` so the flow prompts the user to pick another time. Conversely, an unreachable database is a technical error; the application needs logging, retry policies, or an appropriate error page.
 
-Nếu bắt exception, hãy chỉ bắt những loại mà action có thể xử lý có chủ đích. Ghi nhận nguyên nhân và giữ thông tin chẩn đoán cần thiết. Không trả success() sau khi một thao tác lưu dữ liệu thất bại, và không dùng error() như cách che mọi lỗi không phân loại.
+If you catch exceptions, catch only types the action knows how to handle deliberately. Log the cause and preserve diagnostic details. Never return `success()` after a persistence failure, and never use `error()` as a blanket cover for unclassified errors.
 
-## 9. Những lỗi thường gặp khi tạo kết quả
+## 9. Common mistakes when creating results
 
-| Biểu hiện | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | How to fix |
 |---|---|---|
-| Action chạy nhưng flow không đi đúng nhánh | Event id không khớp transition | So sánh chuỗi id trong Java với thuộc tính on trong XML. |
-| Luôn đi nhánh success | Code luôn trả success() dù quyết định nghiệp vụ khác nhau | Trả event theo kết quả thật của service hoặc quy tắc nghiệp vụ. |
-| Transition không tìm thấy event | result(String) dùng tên khác với flow definition | Chuẩn hóa tên event ở cả hai phía. |
-| State tiếp theo không thấy dữ liệu | Action chỉ trả event mà chưa lưu dữ liệu vào scope | Ghi dữ liệu vào flow/view scope hoặc lưu qua service. |
-| Dữ liệu của hai phiên bị lẫn | Action bean giữ dữ liệu request trong field dùng chung | Chuyển dữ liệu theo từng lần chạy vào RequestContext và scope. |
-| Lỗi kỹ thuật bị biến thành nhánh nghiệp vụ chung | Catch exception quá rộng rồi trả error() | Chỉ chuyển lỗi đã phân loại; giữ log và cơ chế xử lý exception cho lỗi bất ngờ. |
-| Action được gọi nhiều lần | Refresh, submit lặp hoặc flow tiếp tục lại | Kiểm tra hành vi request và thiết kế thao tác ghi có tính idempotent khi cần. |
-| Flow báo lỗi dù action đã làm xong một phần | Service cập nhật dữ liệu trước khi action thất bại | Thiết kế transaction và cơ chế phục hồi ở tầng nghiệp vụ. |
+| Action runs but flow takes the wrong branch | Event ID does not match transition | Compare Java event ID string with XML `on` attribute. |
+| Always takes the success branch | Code always returns `success()` regardless of business decision | Return events reflecting actual service outcomes or business rules. |
+| Transition cannot find event | `result(String)` uses a different name from the flow definition | Standardize event names on both sides. |
+| Next state does not see data | Action returned an event without writing data to scope | Write data to flow/view scope or persist via service. |
+| Data leaks between two sessions | Action bean stores request data in shared fields | Move per-run data into `RequestContext` and scopes. |
+| Technical errors collapse into generic business branch | Catching overly broad exception and returning `error()` | Translate only categorized errors; keep logging and exception handling for unexpected failures. |
+| Action runs multiple times | Page refresh, duplicate submit, or flow resume | Review request behavior and make write operations idempotent when needed. |
+| Flow reports error after partial action side effects | Service updated data before action failed | Design transactions and recovery mechanisms in the business layer. |
 
-Khi điều tra lỗi, hãy xác minh theo thứ tự: action có được gọi không, dữ liệu đầu vào có đúng không, service trả về gì, event id thực tế là gì và transition nào được chọn. Đừng chỉ nhìn trang cuối cùng rồi kết luận action đã trả kết quả sai.
+When debugging, verify in order: did the action run, were the inputs right, what did the service return, what was the actual event ID, and which transition was selected. Never look only at the final screen and assume the action returned the wrong outcome.
 
-## 10. Kiểm thử các phương thức tạo kết quả
+## 10. Testing result helper methods
 
-Kiểm thử action nên xác nhận cả event id và tác động lên context. Với action kiểm tra chỗ, có thể dùng MockRequestContext trong bộ test của Spring Web Flow và mock InventoryService.
+Action tests should verify both the event ID and side effects on the context. For the availability-check action, you can use `MockRequestContext` from Spring Web Flow's test utilities alongside a mocked `InventoryService`.
 
-Ví dụ kiểm thử nhánh còn chỗ:
+Example testing the in-stock branch:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -437,35 +437,35 @@ class InventoryActionTest {
 }
 ~~~
 
-Trong test thực tế, thay mockInventoryService() và sampleBooking() bằng fixture hoặc mock tương ứng của dự án; thêm import Mockito cần thiết. Có thể viết test tương tự cho nhánh unavailable và invalidBooking.
+In real tests, replace `mockInventoryService()` and `sampleBooking()` with your project's fixtures or mocks and add the needed Mockito imports. You can write similar tests for the `unavailable` and `invalidBooking` branches.
 
-Ngoài kiểm thử từng action, cần kiểm thử tích hợp flow để xác nhận event id thực sự chọn đúng transition. Kiểm thử action trả về **available** chưa chứng minh action-state đã chuyển đến **reviewBooking**; điều đó còn phụ thuộc flow definition.
+Beyond unit-testing individual actions, write flow integration tests to verify event IDs actually select the right transitions. Testing that an action returns **available** does not yet prove the `action-state` transitions to **reviewBooking**; that also depends on the flow definition.
 
-Các trường hợp nên được bao phủ:
+Cases to cover:
 
-- Dữ liệu đầu vào hợp lệ và service trả kết quả thành công.
-- Điều kiện nghiệp vụ không đạt.
-- Đầu vào thiếu hoặc không hợp lệ.
-- Service phát sinh lỗi kỹ thuật.
-- Dữ liệu được lưu vào scope và được state sau đọc đúng.
-- Event id có transition tương ứng trong flow.
-- Gọi action nhiều lần không gây tác dụng phụ ngoài dự kiến.
+- Valid input and service returns success.
+- Business condition not met.
+- Missing or invalid input.
+- Service throws a technical error.
+- Data is stored in scope and read properly by downstream states.
+- Event ID has a matching transition in the flow.
+- Repeated action invocations cause no unintended side effects.
 
-## 11. Checklist khi xây dựng một AbstractAction
+## 11. Checklist when building an AbstractAction
 
-Trước khi đưa action vào flow, hãy rà soát:
+Before wiring an action into a flow, review:
 
-- [ ] Action kế thừa đúng AbstractAction và ghi đè doExecute.
-- [ ] doExecute luôn trả về một Event có ý nghĩa cho mọi kết quả được dự kiến.
-- [ ] Event id được thống nhất với transition trong action-state.
-- [ ] success/error/yes/no/result(String) được chọn đúng theo ý nghĩa nghiệp vụ.
-- [ ] Dữ liệu trung gian được đặt trong scope phù hợp.
-- [ ] Dữ liệu nghiệp vụ bền vững được xử lý qua service và transaction.
-- [ ] Action bean không giữ dữ liệu của request trong field dùng chung.
-- [ ] Kết quả nghiệp vụ và exception kỹ thuật được phân biệt rõ.
-- [ ] Các nhánh chính và nhánh lỗi có kiểm thử.
-- [ ] Flow tích hợp đã được kiểm tra để bảo đảm event dẫn đến đúng state.
+- [ ] Action extends `AbstractAction` properly and overrides `doExecute`.
+- [ ] `doExecute` always returns a meaningful `Event` for every expected outcome.
+- [ ] Event IDs align with transitions in the `action-state`.
+- [ ] `success`/`error`/`yes`/`no`/`result(String)` are chosen according to business meaning.
+- [ ] Intermediate data is placed in the appropriate scope.
+- [ ] Persistent business data is handled through services and transactions.
+- [ ] Action bean keeps no per-request data in shared fields.
+- [ ] Business outcomes and technical exceptions are cleanly separated.
+- [ ] Main branches and error branches have tests.
+- [ ] Flow integration has been verified to ensure events route to the right states.
 
-## Kết luận
+## Conclusion
 
-AbstractAction cung cấp khuôn mẫu để cài đặt action trong Spring Web Flow: lớp con xử lý nghiệp vụ trong doExecute(RequestContext) rồi trả về Event. Các phương thức success(), error(), yes(), no() và result(String) giúp biểu đạt kết quả rõ ràng; event id được action-state dùng để chọn transition. Khi kết hợp event với scope phù hợp, xử lý exception có chủ đích và kiểm thử cả action lẫn flow, bạn có thể xây dựng các bước xử lý dễ hiểu, dễ phục hồi và nhất quán trong hành trình web nhiều bước.
+`AbstractAction` provides a clean template for implementing actions in Spring Web Flow: subclasses perform business logic in `doExecute(RequestContext)` and return an `Event`. The `success()`, `error()`, `yes()`, `no()`, and `result(String)` methods express outcomes clearly; the event ID is used by `action-state` to choose transitions. By combining events with proper scopes, intentional exception handling, and tests for both actions and flows, you can build processing steps that are easy to understand, resilient, and consistent across multi-step web journeys.

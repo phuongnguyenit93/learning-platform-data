@@ -1,172 +1,172 @@
-# Lập kế hoạch nâng phiên bản provider và Jakarta Persistence
+# Planning Provider and Jakarta Persistence Version Upgrades
 
-Khi ứng dụng dùng Java Persistence API (JPA) hoặc Jakarta Persistence nhiều năm, thay đổi persistence provider (ví dụ một phiên bản Hibernate ORM sang phiên bản mới hơn, hoặc chuyển sang EclipseLink) có thể tác động tới toàn bộ đường đi của dữ liệu. Việc nâng từ nền tảng `javax.persistence` sang `jakarta.persistence` còn thay đổi ranh giới API, thư viện phụ thuộc và môi trường chạy.
+When an application uses Java Persistence API (JPA) or Jakarta Persistence for years, changing the persistence provider (for example, moving from an older Hibernate ORM release to a newer one, or switching to EclipseLink) can impact the entire data path. Upgrading from the `javax.persistence` platform to `jakarta.persistence` also changes API boundaries, transitive libraries, and runtime environments.
 
-Không nên coi nâng phiên bản là việc **đổi một dependency, sửa imports và khởi động lại ứng dụng**. Một ứng dụng có thể biên dịch thành công nhưng đọc sai enum, tạo ID bị trùng trong rolling deployment, thực hiện bulk UPDATE thiếu điều kiện tenant, hoặc sinh SQL khác khiến thời gian phản hồi tăng mạnh. Ngược lại, nhiều thay đổi SQL, proxy hoặc thứ tự flush là khác biệt triển khai hợp lệ và không nhất thiết làm sai nghiệp vụ.
+An upgrade should never be treated as **swapping one dependency, fixing imports, and restarting the app**. An application can compile cleanly yet misread enums, generate duplicate IDs during a rolling deployment, execute bulk UPDATEs missing tenant predicates, or emit different SQL that spikes response times. Conversely, many changes in SQL, proxies, or flush ordering are valid implementation differences that do not necessarily break business behavior.
 
-Bài học thuộc chương **Vận hành và di trú** của chủ đề **Data Persistence Relational Access ORM JPA**, tập trung vào cách **lập kế hoạch nâng cấp thực tế**: xác định phạm vi, kiểm kê dependencies, chọn tổ hợp phiên bản, phân tích rủi ro dữ liệu, thử nghiệm trên schema và dữ liệu cũ, chuẩn bị triển khai từng giai đoạn, theo dõi production và quay lui an toàn.
+This lesson belongs to the **Operations and Migration** chapter of **Data Persistence Relational Access ORM JPA**, focusing on **practical upgrade planning**: defining scope, inventorying dependencies, selecting a supported version stack, analyzing data risks, rehearsing on legacy schemas and data, preparing phased rollouts, monitoring production, and rolling back safely.
 
-Các nguyên tắc xuyên suốt:
+Overarching principles:
 
-1. **Lấy bất biến dữ liệu và nghiệp vụ làm tiêu chuẩn**, không lấy việc ứng dụng khởi động được làm tiêu chuẩn duy nhất.
-2. **Chốt một tổ hợp stack được hỗ trợ**, gồm Jakarta Persistence API, provider, framework, JDK, JDBC driver, database, transaction manager.
-3. **Tách nâng library khỏi di trú schema khi có thể**, giảm số biến thay đổi trong một lần.
-4. **Không để hai bộ sinh ID không tương thích cùng ghi database** khi có rolling deployment.
-5. **Migration phải xử lý dữ liệu hiện hữu**; test với schema trống là chưa đủ.
-6. **Rollback phải xét cả code, schema và dữ liệu mới được ghi**, không chỉ triển khai lại binary cũ.
-7. **Mỗi bước có điều kiện go/no-go**, bằng chứng test, telemetry và chủ sở hữu quyết định.
+1. **Use data and business invariants as the benchmark**, not merely whether the app starts up.
+2. **Pin a supported stack combination**, covering Jakarta Persistence API, provider, framework, JDK, JDBC driver, database, and transaction manager.
+3. **Decouple library upgrades from schema migrations when possible**, reducing variables changing at once.
+4. **Never let two incompatible ID generators write to the database concurrently** during a rolling deployment.
+5. **Migrations must handle existing data**; testing only against an empty schema is insufficient.
+6. **Rollbacks must account for code, schema, and newly written data**, not just redeploying the old binary.
+7. **Every step requires go/no-go criteria**, test evidence, telemetry, and a decision owner.
 
 ---
 
-## 1. Phân biệt nâng provider, nâng đặc tả và nâng platform
+## 1. Distinguishing Provider, Specification, and Platform Upgrades
 
-Có ít nhất bốn loại thay đổi thường được gộp vào một yêu cầu “upgrade JPA”:
+At least four kinds of changes are often lumped into a single "upgrade JPA" request:
 
-| Thay đổi | Ví dụ khái niệm | Thành phần chịu ảnh hưởng |
+| Change | Conceptual Example | Affected Components |
 |---|---|---|
-| Provider implementation | Hibernate bản cũ → Hibernate bản mới | SQL, dialect, generators, cache, query parser, proxies |
-| Provider switch | Hibernate → EclipseLink | Extensions, enhancement/weaving, cấu hình và runtime behavior |
+| Provider implementation | Older Hibernate → newer Hibernate | SQL, dialect, generators, cache, query parser, proxies |
+| Provider switch | Hibernate → EclipseLink | Extensions, enhancement/weaving, config, and runtime behavior |
 | API/specification | JPA `javax.persistence` → Jakarta Persistence `jakarta.persistence` | Imports, binary types, XML namespaces, metamodel, annotations |
-| Platform/framework | Spring Boot/Spring Data hoặc Jakarta EE runtime đổi generation | Dependency alignment, transaction integration, class loading, JDK |
+| Platform/framework | Spring Boot/Spring Data or Jakarta EE runtime generation bump | Dependency alignment, transaction integration, class loading, JDK |
 
-Một đợt nâng cấp có thể chứa cả bốn, nhưng kế hoạch phải ghi rõ **từng trục**, để biết lỗi phát sinh từ đâu.
+A single upgrade may combine all four, yet the plan must track **each axis** separately so errors can be attributed accurately.
 
-### 1.1. Đổi API không nhất thiết thay business behavior
+### 1.1. Changing the API Does Not Inherently Alter Business Behavior
 
-Một entity vẫn được persist, load và remove theo JPA semantics. Tuy nhiên, nếu application code dùng Jakarta APIs trong khi một third-party module vẫn dùng `javax.persistence.EntityManager`, hệ thống có thể không link hoặc khởi tạo được.
+An entity still persists, loads, and removes per JPA semantics. However, if application code uses Jakarta APIs while a third-party module still uses `javax.persistence.EntityManager`, the system may fail to link or bootstrap.
 
-### 1.2. Đổi provider có thể giữ nguyên API
+### 1.2. Switching Providers May Preserve the API
 
-Nếu hai providers implement cùng Jakarta Persistence generation, nhiều repository/service interfaces vẫn compile. Nhưng custom annotations, query hints, custom types hoặc DDL generation có thể không portable.
+If two providers implement the same Jakarta Persistence generation, many repository/service interfaces still compile. Yet custom annotations, query hints, custom types, or DDL generation may not be portable.
 
-### 1.3. Đổi framework có thể kéo provider mới
+### 1.3. Upgrading the Framework Can Pull In a New Provider
 
-Một framework BOM/dependency management có thể thay provider version và transitives. Không nên nâng framework mà không kiểm kê thực tế persistence implementation sau dependency resolution.
-
----
-
-## 2. Kết quả cần bàn giao của một kế hoạch nâng cấp
-
-Một migration plan có thể review cần có các artifacts sau:
-
-1. **Current-state inventory**: phiên bản thực đang chạy, không chỉ những gì khai báo trong build.
-2. **Target-state matrix**: những tổ hợp API/provider/JDK/framework/driver/DB được hỗ trợ.
-3. **Dependency and extension impact report**: những APIs, annotations và SQL riêng provider cần sửa.
-4. **Data/schema impact report**: bảng, indexes, constraints, sequences, type mappings, data compatibility.
-5. **Test/benchmark evidence**: baseline, compatibility suite, regression và performance budgets.
-6. **Execution plan**: từng environment, bước chuyển đổi, owner, điểm kiểm tra, thời gian bảo trì nếu cần.
-7. **Backward/forward compatibility strategy**: bảo đảm old/new binaries có thể cùng sống khi rolling deploy.
-8. **Rollback/roll-forward strategy**: xác định khi nào có thể đảo ngược, khi nào phải phục hồi từ backup hoặc sửa dữ liệu.
-9. **Production monitoring and runbook**: metrics, alerts, trigger dừng rollout, người chịu trách nhiệm.
-10. **Post-migration closure**: xác minh dữ liệu, loại bỏ cấu hình cũ, cập nhật documentation và ownership.
-
-Kế hoạch thiếu rollback khả thi hoặc không nêu phạm vi database writes trong giai đoạn chuyển phiên bản thường chưa đủ để đưa vào production.
+A framework BOM/dependency management update can change provider versions and transitives. Never upgrade a framework without inventorying the actual resolved persistence implementation.
 
 ---
 
-## 3. Xác định phạm vi và mức độ rủi ro trước khi bắt đầu
+## 2. Deliverables of an Upgrade Plan
 
-Các câu hỏi đầu tiên:
+A reviewable migration plan should produce these artifacts:
 
-- Có bao nhiêu services dùng chung database hoặc cùng entities?
-- Có bao nhiêu applications/jobs độc lập vẫn chạy provider cũ?
-- Có zero-downtime SLA hay được phép maintenance window?
-- Có multi-tenant shared tables, schema per tenant hay database per tenant?
-- Có dữ liệu tài chính, ledger, audit hoặc quy định retention đặc biệt?
-- Có distributed transactions/JTA/XA hay chỉ local DB transaction?
-- Có event/outbox và consumers phụ thuộc entity IDs/schema?
-- Có nhiều database engines/dialects cần hỗ trợ?
-- Có dữ liệu legacy do thủ tục SQL, batch jobs hoặc dịch vụ ngoài JPA ghi?
-- Có API clients lệ thuộc ID format, enum values hoặc sort order không?
+1. **Current-state inventory**: actual running versions, not only build declarations.
+2. **Target-state matrix**: supported API/provider/JDK/framework/driver/DB combinations.
+3. **Dependency and extension impact report**: provider-specific APIs, annotations, and SQL requiring updates.
+4. **Data/schema impact report**: tables, indexes, constraints, sequences, type mappings, data compatibility.
+5. **Test/benchmark evidence**: baselines, compatibility suites, regression runs, and performance budgets.
+6. **Execution plan**: per environment, cutover steps, owners, checkpoints, and maintenance windows if needed.
+7. **Backward/forward compatibility strategy**: ensuring old/new binaries coexist during rolling deploys.
+8. **Rollback/roll-forward strategy**: defining when reversal is possible vs. backup restore or forward data repair.
+9. **Production monitoring and runbook**: metrics, alerts, rollout-halt triggers, and responsible owners.
+10. **Post-migration closure**: data verification, retiring legacy configs, updating documentation and ownership.
 
-### 3.1. Phân loại service theo tác động
+Plans lacking a viable rollback or failing to scope database writes during version transition are rarely ready for production.
 
-Một admin application ít dữ liệu với downtime cho phép có thể nâng đơn giản. Một order/payment service ghi liên tục, nhiều pods, nhiều consumers và ràng buộc tính đúng cao cần di trú theo giai đoạn, kiểm tương thích old/new và reconciliation.
+---
 
-### 3.2. Định nghĩa bất biến không được phá
+## 3. Scoping and Risk Assessment Before Starting
 
-Ví dụ:
+Initial questions:
+
+- How many services share the same database or entities?
+- How many independent applications/jobs still run the older provider?
+- Is there a zero-downtime SLA or is a maintenance window allowed?
+- Are there multi-tenant shared tables, schema-per-tenant, or database-per-tenant layouts?
+- Is there financial, ledger, audit, or retention-regulated data?
+- Are distributed JTA/XA transactions used or only local DB transactions?
+- Do events/outboxes and consumers depend on entity IDs/schemas?
+- Must multiple database engines/dialects be supported?
+- Is legacy data written by SQL procedures, batch jobs, or non-JPA services?
+- Do API clients rely on ID formats, enum values, or sort ordering?
+
+### 3.1. Classifying Services by Impact
+
+A low-volume admin app allowing downtime can upgrade simply. An order/payment service handling continuous writes across many pods, consumers, and strict correctness guarantees requires phased migration, old/new compatibility checks, and reconciliation.
+
+### 3.2. Defining Non-Negotiable Invariants
+
+Example:
 
 ~~~text
-Invariant A: Một order_request_id chỉ tạo tối đa một Order trong tenant.
-Invariant B: Tổng debit/credit trong một transfer phải cân bằng.
-Invariant C: Mọi OrderLine phải tham chiếu đúng Order.
-Invariant D: User không thấy row tenant khác.
-Invariant E: Versioned update không ghi đè stale state.
-Invariant F: Consumer không xử lý lại event như business effect mới.
+Invariant A: One order_request_id creates at most one Order per tenant.
+Invariant B: Debit/credit totals in a transfer must balance.
+Invariant C: Every OrderLine references a valid Order.
+Invariant D: A user never sees another tenant's rows.
+Invariant E: Versioned updates never overwrite stale state.
+Invariant F: Consumers never reprocess an event as a new business effect.
 ~~~
 
-Những bất biến này là tiêu chuẩn mạnh hơn “tất cả HTTP endpoints trả 200”.
+These invariants are a stronger standard than "all HTTP endpoints return 200."
 
 ---
 
-## 4. Kiểm kê phiên bản hiện hữu
+## 4. Inventorying Existing Versions
 
-Lưu một baseline từ môi trường đang chạy:
+Capture a baseline from the running environment:
 
-| Thành phần | Cần ghi | Lý do |
+| Component | What to Record | Why |
 |---|---|---|
 | JDK | Version, vendor/runtime image | Bytecode, reflection, instrumentation |
-| JPA/Jakarta API | Artifact và version | Package/API/feature contract |
+| JPA/Jakarta API | Artifact and version | Package/API/feature contract |
 | Provider | Exact implementation/version | SQL, generators, hints, mappings |
-| Framework | Spring Boot/Data hoặc Jakarta EE version | Transaction, dependency BOM |
+| Framework | Spring Boot/Data or Jakarta EE version | Transactions, dependency BOM |
 | JDBC driver | Artifact/version | Generated keys, batching, type conversion |
 | Database | Engine, major/minor, topology | Dialect, SQL, isolation, failover |
-| Migration tool | Flyway/Liquibase version | Schema state và rollout |
+| Migration tool | Flyway/Liquibase version | Schema state and rollout |
 | Cache | L2/query cache provider/config | Eviction, serialization, tenant keys |
-| Enhancement | Build-time/Load-time weaving plugin | Lazy loading, dirty tracking |
-| Transaction owner | RESOURCE_LOCAL/JTA/Spring TM | Flush/commit boundaries |
+| Enhancement | Build-time/load-time weaving plugin | Lazy loading, dirty tracking |
+| Transaction owner | `RESOURCE_LOCAL`/JTA/Spring TM | Flush/commit boundaries |
 | App topology | Pods/nodes, background workers | Rolling compatibility |
 | Native SQL | Queries/stored procedures/views | Dialect coupling |
 
-### 4.1. Xác minh runtime thay vì chỉ đọc build file
+### 4.1. Verify Runtime Instead of Reading Build Files Alone
 
-Khi ứng dụng có nhiều dependencies, version thực được load có thể khác version được khai báo trong module. Ghi runtime banner/class/package metadata, dependency resolution và persistence unit/provider thực.
+When an application pulls many dependencies, the loaded runtime version can differ from a module declaration. Record runtime banners, class/package metadata, dependency resolution trees, and the active persistence unit/provider.
 
-### 4.2. Tìm transitive dependencies
+### 4.2. Hunt for Transitive Dependencies
 
-Một thư viện cũ kéo `javax.persistence-api` vào app dùng `jakarta.persistence-api` có thể gây conflict/mismatch. Kiểm classpath/module path, annotation processors và dependency BOM.
+An old library pulling `javax.persistence-api` into an app using `jakarta.persistence-api` causes conflicts/mismatches. Inspect the classpath/module path, annotation processors, and dependency BOMs.
 
-### 4.3. Đặc biệt chú ý thư viện ít được nhìn thấy
+### 4.3. Pay Extra Attention to Easily Overlooked Libraries
 
-Audit listeners, custom Hibernate types, metamodel generator, JSON mappings, spatial modules, validation integration, cache plugin và migration scripts có thể bị quên trong code review chính.
+Audit listeners, custom Hibernate types, metamodel generators, JSON mappings, spatial modules, validation integrations, cache plugins, and migration scripts are often missed during main code reviews.
 
 ---
 
-## 5. Chọn tổ hợp target, không chọn từng phiên bản độc lập
+## 5. Selecting a Target Combination Rather Than Independent Versions
 
-Ví dụ bảng ra quyết định:
+Example decision table:
 
-| Trục | Baseline | Target đề xuất | Bằng chứng cần có |
+| Axis | Baseline | Proposed Target | Required Evidence |
 |---|---|---|---|
-| API | JPA/Jakarta hiện tại | Jakarta target | Provider thực sự hỗ trợ API |
+| API | Current JPA/Jakarta | Target Jakarta | Provider genuinely supports API |
 | Provider | Current runtime | Target runtime | Compatibility notes + integration |
 | Framework | Current | Supported release line | BOM alignment |
-| JDK | Current | Supported JDK | Build và runtime compatibility |
-| Driver | Current | Driver tương thích | Vendor matrix + DB test |
-| Database | Current | Giữ nguyên hoặc migrate riêng | Dialect/DDL/SQL tests |
+| JDK | Current | Supported JDK | Build and runtime compatibility |
+| Driver | Current | Compatible driver | Vendor matrix + DB tests |
+| Database | Current | Keep unchanged or migrate separately | Dialect/DDL/SQL tests |
 | Transaction manager | Current | Target compatible | Commit/rollback/timeout tests |
 | Cache | Current cache stack | Target compatible | Provider cache integration |
 
-### 5.1. “Mới nhất” không phải mục tiêu tự thân
+### 5.1. "Latest" Is Not a Goal in Itself
 
-Mục tiêu là phiên bản được vendor/framework hỗ trợ, còn nằm trong vòng hỗ trợ bảo mật, đáp ứng feature và vận hành. Không tự ép một Hibernate version vào framework BOM nếu dependency integration không hỗ trợ.
+The goal is a combination supported by the vendor/framework, still receiving security updates, and meeting feature/operational needs. Never force a Hibernate version into a framework BOM if dependency integration does not support it.
 
-### 5.2. Không đoán compatibility theo major number
+### 5.2. Never Guess Compatibility from Major Numbers
 
-Một provider có thể implement một API generation nhưng vẫn yêu cầu JDK/runtime/driver cụ thể. Cần xác nhận combination trên tài liệu chính thức của từng thành phần tại thời điểm lập kế hoạch và thử nghiệm trên target thực.
+A provider may implement an API generation yet still require specific JDK/runtime/driver versions. Confirm combinations against official documentation at planning time and validate against the real target.
 
-### 5.3. Lập compatibility matrix được ký duyệt
+### 5.3. Produce a Signed-Off Compatibility Matrix
 
-Ghi rõ **supported**, **unsupported**, **needs experiment** cho từng combination. Một job fail trên tổ hợp không được hỗ trợ không chứng minh provider mới có bug.
+Mark each combination explicitly as **supported**, **unsupported**, or **needs experiment**. A job failing on an unsupported combination does not prove a bug in the new provider.
 
 ---
 
-## 6. Các thay đổi giữa JPA và Jakarta Persistence cần nhận diện
+## 6. Changes Between JPA and Jakarta Persistence to Identify
 
-Từ các generations cũ dùng `javax.persistence` sang Jakarta Persistence 3.x dùng `jakarta.persistence`, thay đổi quan trọng nhất là package namespace và ecosystem alignment.
+Moving from older `javax.persistence` generations to Jakarta Persistence 3.x (`jakarta.persistence`) primarily shifts package namespaces and ecosystem alignment.
 
-Trước:
+Before:
 
 ~~~java
 import javax.persistence.Entity;
@@ -174,7 +174,7 @@ import javax.persistence.EntityManager;
 import javax.persistence.GeneratedValue;
 ~~~
 
-Sau:
+After:
 
 ~~~java
 import jakarta.persistence.Entity;
@@ -182,37 +182,37 @@ import jakarta.persistence.EntityManager;
 import jakarta.persistence.GeneratedValue;
 ~~~
 
-### 6.1. Không chỉ search-replace source imports
+### 6.1. More Than Search-and-Replace on Source Imports
 
-Phải xét:
+Audit all of the following:
 - Entity annotations.
-- Entity listeners và converters.
-- Criteria API và static metamodel.
+- Entity listeners and converters.
+- Criteria API and static metamodels.
 - `persistence.xml` version/namespace.
-- `orm.xml` nếu dùng.
+- `orm.xml` if used.
 - Reflection strings/annotation scanning.
 - Bytecode enhancement/weaving.
 - JPA metamodel processors.
-- Bean Validation, CDI, JTA, Servlet nếu cả platform chuyển generation.
-- Third-party library APIs và method signatures.
+- Bean Validation, CDI, JTA, Servlet if the entire platform transitions generations.
+- Third-party library APIs and method signatures.
 
-### 6.2. `javax.persistence.EntityManager` và `jakarta.persistence.EntityManager` là hai types
+### 6.2. `javax.persistence.EntityManager` and `jakarta.persistence.EntityManager` Are Different Types
 
-Một module nhận `javax.persistence.EntityManager` không tự có binary compatibility với `jakarta.persistence.EntityManager`. Việc để cả hai API jars cạnh nhau không giải quyết type incompatibility.
+A module accepting `javax.persistence.EntityManager` is not binary-compatible with `jakarta.persistence.EntityManager`. Putting both API JARs side by side does not resolve type incompatibility.
 
-### 6.3. Đừng nhầm mọi javax package đều đổi
+### 6.3. Do Not Blindly Rename Every `javax` Package
 
-Các Java SE packages như `javax.sql.DataSource` vẫn có vai trò riêng. Chỉ thay packages thuộc các Jakarta EE APIs tương ứng khi migration yêu cầu; không thực hiện global string replacement `javax` thành `jakarta`.
+Java SE packages like `javax.sql.DataSource` keep their own roles. Replace only packages belonging to the migrating Jakarta EE APIs; never run a global string replace of `javax` to `jakarta`.
 
-### 6.4. XML cần đổi có chủ đích
+### 6.4. XML Must Be Updated Deliberately
 
-Namespace, schema version và entity mappings trong persistence descriptors phải tương thích API/provider target. Một file XML version cũ có thể khiến bootstrap fail dù annotation Java đã đổi.
+Namespaces, schema versions, and entity mappings in persistence descriptors must match the target API/provider. An outdated XML version can break bootstrap even after Java annotations are updated.
 
 ---
 
-## 7. Xây kế hoạch module-by-module cho namespace migration
+## 7. Building a Module-by-Module Plan for Namespace Migration
 
-Một ứng dụng nhiều modules:
+A multi-module application:
 
 ~~~text
 platform/
@@ -226,108 +226,108 @@ platform/
   integration-tests/
 ~~~
 
-### 7.1. Lập thứ tự dependency
+### 7.1. Establish Dependency Ordering
 
-- Kiểm JDK/framework target.
-- Nâng libraries dùng trực tiếp Jakarta.
-- Chuyển domain entity annotations/converters/listeners.
-- Chuyển repository/EntityManager/Criteria APIs.
-- Nâng JPA processor/weaving/compiler plugins.
-- Chuyển Spring/Jakarta EE transaction integration.
-- Chuyển tests và fixture bootstrap.
-- Chuyển background workers và modules đọc model.
-- Kiểm packaging/runtime ở container.
+- Check target JDK/framework.
+- Upgrade libraries directly using Jakarta.
+- Migrate domain entity annotations/converters/listeners.
+- Migrate repositories/EntityManager/Criteria APIs.
+- Upgrade JPA processors/weaving/compiler plugins.
+- Migrate Spring/Jakarta EE transaction integration.
+- Migrate tests and fixture bootstraps.
+- Migrate background workers and model-reading modules.
+- Verify container packaging and runtime behavior.
 
-### 7.2. Không duy trì một module entity hỗn hợp hai API tùy ý
+### 7.2. Avoid Maintaining Hybrid Dual-API Entity Modules Arbitrarily
 
-Nếu cả old/new runtimes phải tồn tại tạm thời, cân nhắc tách deployables/adapters rõ ràng, build riêng theo profile, hoặc một compatibility layer được thiết kế có test. Không mặc định một JAR entity dùng annotations của cả hai generations sẽ hoạt động đúng ở mọi provider.
+If old/new runtimes must coexist temporarily, consider separating deployables/adapters cleanly, building per profile, or designing a tested compatibility layer. Never assume a single entity JAR carrying annotations from both generations works reliably across providers.
 
-### 7.3. Giữ bước build reproducible
+### 7.3. Keep Builds Reproducible
 
-Dependency locks/BOM, container image tags và migration version phải được pin đủ để tái tạo lỗi. Tránh floating versions trong rollout.
-
----
-
-## 8. Những API mới không mặc định tồn tại trong version cũ
-
-Một số ví dụ mang tính version-sensitive:
-
-- `GenerationType.UUID` được chuẩn hóa từ **Jakarta Persistence 3.1**.
-- `Query.getSingleResultOrNull()` thuộc **Jakarta Persistence 3.2**.
-- Các vendor có thể cung cấp UUID generators hoặc nullable result alternatives sớm hơn bằng extensions.
-
-### 8.1. Định nghĩa compatibility floor
-
-Nếu một library cần chạy trên Jakarta Persistence 3.0, source code của module portable không thể tùy ý gọi API 3.2 rồi trông mong runtime cũ đáp ứng.
-
-### 8.2. Feature adapters
-
-Tách những use cases cần API mới khỏi core compatibility modules. Các method khác nhau về API shape có thể được bọc bằng adapter được compile/test trên profile tương ứng.
-
-### 8.3. Không dùng fallback reflection không kiểm soát
-
-Reflection có thể che compile incompatibility và biến lỗi thành runtime failure. Nếu cần compatibility động, phải định nghĩa behavior/tests rõ.
+Pin dependency locks/BOMs, container image tags, and migration versions closely enough to reproduce failures. Avoid floating versions during rollout.
 
 ---
 
-## 9. Kiểm kê và phân loại provider-specific extensions
+## 8. Newer APIs Do Not Automatically Exist in Older Versions
 
-Những thành phần có thể phụ thuộc Hibernate hoặc EclipseLink:
+Version-sensitive examples:
 
-| Nhóm | Ví dụ loại phụ thuộc | Hướng di trú |
+- `GenerationType.UUID` was standardized in **Jakarta Persistence 3.1**.
+- `Query.getSingleResultOrNull()` belongs to **Jakarta Persistence 3.2**.
+- Vendors may offer UUID generators or nullable single-result alternatives earlier as extensions.
+
+### 8.1. Define a Compatibility Floor
+
+If a library must run on Jakarta Persistence 3.0, portable module source code cannot arbitrarily call 3.2 APIs and expect older runtimes to support them.
+
+### 8.2. Feature Adapters
+
+Isolate use cases needing newer APIs from core compatibility modules. Methods differing in API shape can sit behind adapters compiled/tested per target profile.
+
+### 8.3. Avoid Uncontrolled Reflection Fallbacks
+
+Reflection hides compile-time incompatibilities and turns them into runtime failures. If dynamic compatibility is needed, define explicit behavior and tests.
+
+---
+
+## 9. Inventorying and Classifying Provider-Specific Extensions
+
+Components potentially coupled to Hibernate or EclipseLink:
+
+| Group | Example Dependency | Migration Path |
 |---|---|---|
-| Annotations | `@Filter`, `@BatchSize`, custom fetch | JPA equivalent hoặc adapter |
-| Custom types | `UserType`, JDBC type descriptor | Chuyển type system target |
-| Generators | Sequence optimizers, UUID custom generator | Audit DDL và ID collisions |
-| Query language | HQL extensions, vendor functions | JPQL portable/native query |
-| Hints | Fetch/timeout/cache/lock hints | Map target features hoặc bỏ có kiểm |
-| Cache | L2 region factory, query cache | Reconfigure và test invalidation |
-| Enhancement | Hibernate enhancement/EclipseLink weaving | Cập nhật build/runtime |
+| Annotations | `@Filter`, `@BatchSize`, custom fetches | JPA equivalent or adapter |
+| Custom types | `UserType`, JDBC type descriptors | Port to target type system |
+| Generators | Sequence optimizers, custom UUID generators | Audit DDL and ID collisions |
+| Query language | HQL extensions, vendor functions | Portable JPQL or native query |
+| Hints | Fetch/timeout/cache/lock hints | Map target features or drop carefully |
+| Cache | L2 region factories, query cache | Reconfigure and test invalidation |
+| Enhancement | Hibernate enhancement/EclipseLink weaving | Update build/runtime setup |
 | Statistics | Vendor metrics | Adapt telemetry |
-| Schema | Auto-DDL, naming strategies | Migration scripts là source of truth |
-| APIs | Unwrap `Session`, provider query APIs | Adapter riêng |
+| Schema | Auto-DDL, naming strategies | Migration scripts as source of truth |
+| APIs | Unwrapping `Session`, provider query APIs | Dedicated adapter |
 
-### 9.1. Chia thành ba danh mục
+### 9.1. Split Into Three Categories
 
-- **Có thể bỏ**: extension không còn nhu cầu.
-- **Có thay thế chuẩn**: chuyển sang `EntityGraph`, Criteria, `AttributeConverter`, JPA locks...
-- **Bắt buộc vendor-specific**: giữ adapter hoặc chấp nhận thay đổi kiến trúc.
+- **Removable**: extensions no longer needed.
+- **Standard-replaceable**: migrate to `EntityGraph`, Criteria, `AttributeConverter`, JPA locks, etc.
+- **Required vendor-specific**: isolate behind an adapter or accept an architectural trade-off.
 
-### 9.2. Không ép provider mới hiểu property cũ
+### 9.2. Never Force a New Provider to Understand Old Properties
 
-Một config như `hibernate.jdbc.batch_size` không phải thuộc tính chuẩn JPA; một provider khác có thể bỏ qua hoặc xử lý khác. Bỏ qua mà ứng dụng vẫn chạy chưa chắc là an toàn về throughput.
+A setting like `hibernate.jdbc.batch_size` is not a standard JPA property; another provider may ignore or interpret it differently. An app running despite ignored properties may suffer silent throughput regressions.
 
-### 9.3. Ghi hiệu quả sau chuyển đổi
+### 9.3. Verify Security Equivalence After Conversion
 
-Nếu một Hibernate `@Filter` được thay bằng application-scoped JPQL predicate, phải chứng minh mọi path — kể cả find, native query, count, bulk DML — vẫn giữ tenant authorization.
+If a Hibernate `@Filter` is replaced by an application-scoped JPQL predicate, prove every path—including `find`, native queries, counts, and bulk DML—still preserves tenant authorization.
 
 ---
 
-## 10. Những mapping cần được review trước nâng
+## 10. Mappings Requiring Pre-Upgrade Review
 
-Danh sách ưu tiên:
+Priority checklist:
 
 1. `@Id`, `@GeneratedValue`, sequence/table/identity generators.
 2. `@EmbeddedId`, `@IdClass`, `@MapsId`.
 3. `@OneToOne`, `@ManyToOne`, `@OneToMany`, `@ManyToMany`.
-4. Owning side, join columns/tables và cascades.
-5. `orphanRemoval`, delete semantics và FK constraints.
+4. Owning sides, join columns/tables, and cascades.
+5. `orphanRemoval`, delete semantics, and FK constraints.
 6. `@Inheritance`, discriminators, mapped superclasses.
 7. `@Access` field/property modes.
 8. `@Version` optimistic locking.
 9. `@Enumerated`, `@Convert`, `@Lob`, column definitions.
 10. Temporal/decimal/UUID/JSON/custom types.
-11. Entity listeners, validation và lifecycle callbacks.
+11. Entity listeners, validation, and lifecycle callbacks.
 12. Fetch graphs, lazy proxies, bytecode enhancement.
 13. Named queries, native mappings, stored procedures.
 
-### 10.1. Không sửa mapping chỉ để test green
+### 10.1. Never Edit Mappings Just to Make Tests Green
 
-Nếu provider cũ chấp nhận mapping không portable, provider mới báo lỗi có thể là cơ hội sửa mapping đúng chuẩn. Nhưng thay đổi phải bảo toàn data schema và business semantics, không xóa field/constraint bất ngờ để vượt bootstrap.
+If an older provider tolerated a non-portable mapping, a newer provider flagging an error may be an opportunity to fix the mapping properly. Changes must still preserve data schemas and business semantics rather than dropping fields/constraints just to pass bootstrap.
 
 ---
 
-## 11. Ví dụ entity dùng để xác định phạm vi di trú
+## 11. Sample Entity for Scoping Migration Impact
 
 ~~~java
 @Entity
@@ -367,57 +367,57 @@ public class PurchaseOrder {
 }
 ~~~
 
-Cùng một mapping kéo theo nhiều quyết định khi nâng:
+This single mapping drives multiple upgrade decisions:
 
-- Provider mới có mapping `SEQUENCE` tương thích DB sequence hiện tại?
-- `allocationSize` có dùng pooled optimizer cùng DDL/INCREMENT không?
-- Trong rolling deployment, provider cũ và mới có thể cùng cấp ID an toàn?
-- Enum strings trong DB có tương thích names sau refactor?
-- Generated DDL có đổi precision/column type không?
-- Unique constraint còn tồn tại, tenant/request scope được giữ?
-- `@Version` có bảo vệ concurrent updates theo cùng nghiệp vụ?
+- Does the new provider map `SEQUENCE` compatibly with the existing DB sequence?
+- Does `allocationSize` use a pooled optimizer matching the DDL/`INCREMENT`?
+- During rolling deployment, can old and new providers allocate IDs safely together?
+- Are DB enum strings compatible with names after refactoring?
+- Does generated DDL alter column precision/types?
+- Does the unique constraint remain intact, preserving tenant/request scoping?
+- Does `@Version` protect concurrent updates under identical semantics?
 
-### 11.1. Schema không được suy ra chỉ từ annotation
+### 11.1. Never Infer Schema Solely from Annotations
 
-Nếu production dùng migrations, phải kiểm database DDL thực và dữ liệu đang lưu, không chỉ review Java code.
+When production uses migrations, inspect actual database DDL and stored data—not just Java source files.
 
 ---
 
-## 12. Rủi ro bộ sinh ID khi rolling deployment
+## 12. ID Generator Risks During Rolling Deployment
 
-Đây là một trong những vùng rủi ro cao nhất của provider upgrade.
+This is one of the highest-risk areas in a provider upgrade.
 
-Giả sử provider cũ cấp ID bằng database sequence theo một thuật toán, provider mới chuyển sang pooled allocation khác. Nếu old/new pods cùng hoạt động:
+Suppose the old provider allocates IDs from a database sequence using one algorithm while the new provider uses a different pooled allocation strategy. If old and new pods run together:
 
 ~~~text
-Pod old: đọc sequence, cấp ID theo rule A
-Pod new: đọc sequence, cấp block theo rule B
+Old pod: reads sequence, allocates IDs per rule A
+New pod: reads sequence, allocates blocks per rule B
                       |
                       v
-             Có thể overlap / duplicate IDs
+             Potential overlap / duplicate IDs
 ~~~
 
-### 12.1. Không đổi allocationSize độc lập với sequence DDL
+### 12.1. Never Change `allocationSize` Independently of Sequence DDL
 
-Một số pooled optimizers yêu cầu database sequence `INCREMENT BY` khớp allocation size. Không có một quy tắc universal cho mọi provider; phải kiểm generator algorithm, database state và từng version.
+Some pooled optimizers require database sequence `INCREMENT BY` to match allocation size. There is no universal rule across all providers; verify the generator algorithm, database state, and exact versions.
 
-### 12.2. Không chỉ test từng version riêng
+### 12.2. Do Not Test Only Each Version in Isolation
 
-Một test old-only và new-only pass vẫn chưa chứng minh **mixed-version coexistence** an toàn. Thử concurrent inserts old/new trên cùng DB/sequence với schema đại diện.
+Old-only and new-only tests passing do not prove **mixed-version coexistence** is safe. Test concurrent old/new inserts against the same DB/sequence with representative schemas.
 
-### 12.3. Không điều chỉnh sequence trong khi traffic đang ghi mà thiếu kế hoạch
+### 12.3. Never Adjust Sequences While Live Traffic Writes Without a Plan
 
-Thay sequence start/increment/cache trên database production phải xét locks, in-flight allocations, pods giữ unused ID blocks và rollback behavior.
+Altering sequence start/increment/cache in production must account for locks, in-flight allocations, pods holding cached unused ID blocks, and rollback behavior.
 
-### 12.4. Có thể cần quiesce writes
+### 12.4. Quiescing Writes May Be Necessary
 
-Nếu không chứng minh được hai allocators tương thích, chọn **write freeze / single-writer cutover** thay vì rolling mixed writes. Một maintenance window có thể an toàn hơn việc cố zero downtime không có bằng chứng.
+If two allocators cannot be proven compatible, choose a **write freeze / single-writer cutover** instead of rolling mixed writes. A maintenance window is safer than attempting zero downtime without proof.
 
 ---
 
-## 13. Phân biệt ID kỹ thuật và business identifier
+## 13. Distinguishing Technical IDs from Business Identifiers
 
-Một Order có thể có:
+An Order may carry:
 
 ~~~text
 id = 108922                   (surrogate PK)
@@ -425,100 +425,100 @@ request_id = "req-abc-123"     (idempotency key)
 order_number = "SO-2026-052"  (business reference)
 ~~~
 
-### 13.1. Primary key không bắt buộc gapless
+### 13.1. Primary Keys Need Not Be Gapless
 
-Sequence/identity caching, rollback và pooling có thể tạo khoảng trống. Upgrade không nên chạy script “điền khoảng trống ID” nếu không có business justification cụ thể.
+Sequence/identity caching, rollbacks, and pooling naturally create gaps. Upgrades should not run scripts to "fill ID gaps" without an explicit business justification.
 
-### 13.2. Unique business key vẫn cần
+### 13.2. Unique Business Keys Remain Essential
 
-Hai requests retry có thể tạo hai technical IDs khác nhau; unique `(tenant_id,request_id)` mới bảo vệ idempotency của command.
+Two retried requests may receive two distinct technical IDs; a unique `(tenant_id, request_id)` constraint is what enforces command idempotency.
 
-### 13.3. Đổi type PK là migration lớn
+### 13.3. Changing PK Types Is a Major Migration
 
-Long → UUID ảnh hưởng primary keys, foreign keys, join tables, DTOs, APIs, events, analytics và cache keys. Tách khỏi provider upgrade nếu có thể.
+Switching Long → UUID touches primary keys, foreign keys, join tables, DTOs, APIs, events, analytics, and cache keys. Decouple it from provider upgrades whenever possible.
 
 ---
 
-## 14. Kiểu dữ liệu: Vùng rủi ro có thể làm hỏng dữ liệu âm thầm
+## 14. Data Types: Where Silent Data Corruption Happens
 
-Mapping cũ và mới có thể khác cách lưu:
+Old and new mappings can differ in storage representation:
 
-| Java type | Cần kiểm | Rủi ro |
+| Java Type | What to Check | Risk |
 |---|---|---|
-| `String` | Length, Unicode, collation | Truncation, sort khác |
-| `BigDecimal` | Precision, scale | Làm tròn tiền |
-| `Instant` | Timestamp precision, timezone | Lệch thời gian |
-| `LocalDateTime` | Session timezone semantics | Trôi thời gian |
-| `Enum` | STRING/ORDINAL | Đọc sai status |
-| `UUID` | Native UUID/BINARY/CHAR | Sai column size/order |
-| `Boolean` | DB representation | Chuyển 0/1/null sai |
-| `@Lob` | CLOB/BLOB strategy | Lỗi encoding/stream |
-| JSON/custom | Type descriptor/JDBC mapping | Không đọc được payload |
-| `@Convert` | Auto apply, null behavior | Đổi ciphertext/value |
+| `String` | Length, Unicode, collation | Truncation, altered sorting |
+| `BigDecimal` | Precision, scale | Monetary rounding |
+| `Instant` | Timestamp precision, timezone | Time skew |
+| `LocalDateTime` | Session timezone semantics | Time drift |
+| `Enum` | STRING/ORDINAL | Misread status |
+| `UUID` | Native UUID/BINARY/CHAR | Wrong column size/ordering |
+| `Boolean` | DB representation | 0/1/null misconversion |
+| `@Lob` | CLOB/BLOB strategy | Encoding/stream failures |
+| JSON/custom | Type descriptors/JDBC mappings | Unreadable payloads |
+| `@Convert` | Auto-apply, null handling | Altered ciphertext/values |
 
-### 14.1. Không thay EnumType.ORDINAL sang STRING mà không migrate data
+### 14.1. Never Switch `EnumType.ORDINAL` to `STRING` Without Migrating Data
 
-Một DB lưu `1` không tự biến thành `"ACTIVE"` khi đổi annotation. Cần migration dữ liệu rõ, reversible khi có thể.
+A database storing `1` does not turn into `"ACTIVE"` just by editing an annotation. Execute an explicit data migration, reversible if possible.
 
-### 14.2. Thời gian phải có policy
+### 14.2. Time Handling Requires an Explicit Policy
 
-Cùng một `Instant` đọc lại có thể mất phần sub-millisecond tùy DB. Quy tắc test cần phản ánh storage precision và timezone contract; không đơn giản disable assertions.
+Reading back an `Instant` may lose sub-millisecond precision depending on the DB. Test rules must reflect storage precision and timezone contracts rather than disabling assertions.
 
-### 14.3. Tiền tệ cần giữ numeric integrity
+### 14.3. Monetary Fields Must Preserve Numeric Integrity
 
-Một provider mới chọn JDBC type khác có thể làm `BigDecimal` scale hoặc rounding thay đổi. Dùng representative edge cases và DB-readback tests.
+A new provider picking a different JDBC type can alter `BigDecimal` scale or rounding. Use representative edge cases and DB-readback tests.
 
 ---
 
-## 15. Kế hoạch đối với JPQL, Criteria và native SQL
+## 15. Planning for JPQL, Criteria, and Native SQL
 
-Có ba lớp query:
+There are three query layers:
 
-1. **JPQL** theo mô hình entity, có contract chuẩn.
-2. **Criteria API** dựng query tree bằng typed/untyped APIs.
-3. **Native SQL** phụ thuộc database engine/dialect.
+1. **JPQL** targeting the entity model under a standard contract.
+2. **Criteria API** constructing typed/untyped query trees.
+3. **Native SQL** coupled to a database engine/dialect.
 
-### 15.1. Inventory queries
+### 15.1. Inventory Queries
 
-Gom danh mục:
+Catalog all:
 - Named queries.
-- Spring Data `@Query`.
+- Spring Data `@Query` methods.
 - Derived repository methods.
 - Criteria/Specification builders.
-- QueryDSL hoặc DSL của ứng dụng.
-- Native SQL trong repositories/services.
+- QueryDSL or custom DSLs.
+- Native SQL in repositories/services.
 - Stored procedures/functions.
-- Bulk UPDATE/DELETE.
+- Bulk `UPDATE`/`DELETE`.
 - Locks/hints.
-- Page/count/search/export.
+- Paginated/count/search/export queries.
 
-### 15.2. HQL extension không tự là JPQL portable
+### 15.2. HQL Extensions Are Not Portable JPQL
 
-Một Hibernate HQL query có thể dùng syntax/function mà EclipseLink không hỗ trợ. Đặt mục tiêu chuyển sang JPQL chuẩn hoặc giữ vendor adapter. Không xử lý lỗi parser bằng cách đổi ngẫu nhiên entity mapping.
+A Hibernate HQL query may rely on syntax/functions unsupported by EclipseLink. Aim to convert to standard JPQL or isolate in vendor adapters. Never fix parser errors by arbitrarily mutating entity mappings.
 
-### 15.3. Query result cardinality
+### 15.3. Query Result Cardinality
 
-Kiểm 0/1/many rows, `getSingleResult` exceptions, `getResultList`, GROUP BY và aggregate null semantics. Một query join collection có thể nhân rows; không dựa vào provider de-duplication ngầm để viết business code.
+Verify 0/1/many rows, `getSingleResult` exceptions, `getResultList`, `GROUP BY`, and aggregate null semantics. Collection join fetches can multiply rows; do not write business code relying on implicit provider deduplication.
 
-### 15.4. Pagination và stable ordering
+### 15.4. Pagination and Stable Ordering
 
-Count query và data query phải có cùng filters; pageable query nên có deterministic ORDER BY. Khi nâng provider, collection fetch join + pagination cần được kiểm SQL plans và memory usage.
+Count queries and data queries must share identical filters; pageable queries need deterministic `ORDER BY` clauses. When upgrading providers, inspect SQL plans and memory usage for collection fetch joins combined with pagination.
 
-### 15.5. Security predicates không được mất
+### 15.5. Security Predicates Must Never Disappear
 
-Nếu ứng dụng nhiều tenants, JPQL/native/bulk paths đều cần tenant/owner/ACL filters. Một đổi provider làm vendor filter ngừng hoạt động là **lỗi bảo mật**, không chỉ query regression.
+In multi-tenant apps, JPQL/native/bulk paths all require tenant/owner/ACL filters. A provider change that disables a vendor filter is a **security vulnerability**, not merely a query regression.
 
 ---
 
-## 16. Schema: Ưu tiên migration scripts, không tự động tái tạo
+## 16. Schema: Prefer Reviewed Migration Scripts Over Auto-Generation
 
-Trong production, schema thường được quản lý bằng Flyway, Liquibase hoặc một quy trình DDL có review.
+In production, schemas are usually governed by Flyway, Liquibase, or reviewed DDL workflows.
 
-### 16.1. Không bật create-drop khi provider mới khởi động
+### 16.1. Never Enable `create-drop` When Booting a New Provider
 
-Một cấu hình như `create-drop` thích hợp cho một số tests disposable, **không** cho production. Auto-DDL có thể xóa bảng/dữ liệu hoặc đổi column types ngoài kế hoạch.
+Settings like `create-drop` belong in disposable tests, **never** in production. Auto-DDL can wipe tables/data or alter column types unexpectedly.
 
-### 16.2. Quá trình chuẩn
+### 16.2. Standard Workflow
 
 ~~~text
 Existing schema + existing data
@@ -536,52 +536,52 @@ Existing schema + existing data
        Execute compatibility tests
 ~~~
 
-### 16.3. Diff schema phải được phân loại
+### 16.3. Classify Schema Diffs
 
-Những khác biệt đáng chú ý:
-- Identity/sequence naming và increments.
+Key differences to check:
+- Identity/sequence naming and increments.
 - Default schema/catalog.
 - Quoted identifiers.
 - Unicode/text column widths.
 - Temporal precision.
 - Decimal/numeric types.
 - Join table naming.
-- FK ON DELETE rules.
+- FK `ON DELETE` rules.
 - Unique constraints/indexes.
 - Partial indexes.
 - Nullable/default values.
 
-### 16.4. Dùng nguồn sự thật nhất quán
+### 16.4. Maintain a Single Source of Truth
 
-Nếu migration files là source of truth, provider schema validation nên so với chúng. Không thay đổi DDL production chỉ vì provider đề xuất một auto-generated schema khác.
+When migration files are the source of truth, provider schema validation should verify against them. Never alter production DDL solely because a provider suggests a different auto-generated layout.
 
 ---
 
-## 17. Expand–migrate–contract khi cần zero downtime
+## 17. Expand–Migrate–Contract for Zero Downtime
 
-Một chiến lược chuẩn cho schema không tương thích ngay là **expand–migrate–contract**.
+A standard strategy for immediately incompatible schemas is **expand–migrate–contract**.
 
 ~~~text
 Phase 1: EXPAND
-    Thêm column/table/index mới
-    Không xóa column cũ
-    Old app vẫn đọc/ghi được
+    Add new columns/tables/indexes
+    Do not drop old columns
+    Old app still reads/writes safely
 
 Phase 2: MIGRATE
-    Chạy backfill, dual-read/dual-write nếu cần
-    Đối soát số lượng/checksum/business invariants
+    Run backfill, dual-read/dual-write if needed
+    Reconcile counts/checksums/business invariants
 
 Phase 3: CUT OVER
-    New app đọc path mới
-    Old app dừng dùng path cũ
+    New app reads new path
+    Old app stops using old path
 
 Phase 4: CONTRACT
-    Xóa old schema sau khi hết rollback window
+    Drop old schema after rollback window closes
 ~~~
 
-### 17.1. Ví dụ đổi một cột status
+### 17.1. Example: Converting a Status Column
 
-Ban đầu:
+Initial state:
 
 ~~~sql
 CREATE TABLE purchase_order (
@@ -590,14 +590,14 @@ CREATE TABLE purchase_order (
 );
 ~~~
 
-Muốn chuyển sang string status:
+Target string status:
 
 ~~~sql
 ALTER TABLE purchase_order
 ADD COLUMN status_name VARCHAR(32);
 ~~~
 
-Backfill có mappings được duyệt:
+Backfill with approved mappings:
 
 ~~~sql
 UPDATE purchase_order
@@ -611,38 +611,38 @@ SET status_name =
 WHERE status_name IS NULL;
 ~~~
 
-### 17.2. Không bật NOT NULL ngay nếu còn backfill
+### 17.2. Do Not Enforce `NOT NULL` While Backfilling
 
-Sau backfill, kiểm không còn unexpected nulls, mọi writers đã hỗ trợ column mới và constraints đã sẵn. Mới sau đó siết NOT NULL/unique hoặc drop old column.
+After backfill, confirm zero unexpected nulls, all writers populate the new column, and constraints are ready. Only then tighten `NOT NULL`/unique or drop the old column.
 
-### 17.3. Dual-write có rủi ro
+### 17.3. Dual-Write Carries Risks
 
-Nếu old/new columns phải được ghi cùng transaction, cần logic nhất quán, idempotent, có reconciliation. Dual-write qua hai systems không atomically commit thì phải có recovery strategy.
+When old/new columns must be written in the same transaction, ensure consistent, idempotent logic and reconciliation. Dual-writing across two systems without atomic commits requires an explicit recovery strategy.
 
-### 17.4. Chỉ contract sau rollback window
+### 17.4. Contract Only After the Rollback Window Closes
 
-Xóa old column sớm khiến rollback code cũ không chạy được. Mốc contract nên là một release có approval riêng, không mặc định gắn vào cùng deploy cutover.
+Dropping old columns prematurely prevents old code from running on rollback. Contract should be an independent release with separate approval rather than bundled with cutover.
 
 ---
 
-## 18. Migration của dữ liệu cũ phải có kiểm chứng
+## 18. Migrating Legacy Data Must Be Verified
 
-Một target schema mới được tạo từ đầu có thể pass toàn bộ CRUD tests, nhưng production data chứa:
+A freshly created target schema may pass every CRUD test, while production data contains:
 
-- Enum ordinals cũ.
-- Nulls không còn hợp lệ.
-- Trùng business keys đã bị legacy job tạo.
-- Timestamps ngoài miền mong đợi.
-- ID sequence lệch max PK.
-- FK orphans.
+- Legacy enum ordinals.
+- Newly invalid nulls.
+- Duplicate business keys created by legacy jobs.
+- Out-of-range timestamps.
+- ID sequences lagging behind max PK.
+- Orphan FKs.
 - Invalid encodings.
 - Unknown discriminator values.
-- Serialized custom types dạng cũ.
-- Data rows được ghi từ native SQL bên ngoài JPA.
+- Legacy serialized custom types.
+- Rows inserted by native SQL outside JPA.
 
-### 18.1. Inventory data quality
+### 18.1. Inventory Data Quality
 
-Chạy queries đối soát (trên môi trường được phép), ví dụ:
+Run reconciliation queries (in permitted environments), for example:
 
 ~~~sql
 SELECT status_code, COUNT(*)
@@ -650,32 +650,32 @@ FROM purchase_order
 GROUP BY status_code;
 ~~~
 
-và:
+and:
 
 ~~~sql
 SELECT MAX(id)
 FROM purchase_order;
 ~~~
 
-### 18.2. Dùng sanitized production-like snapshot
+### 18.2. Use Sanitized Production-Like Snapshots
 
-Không đưa PII, tokens hoặc payment details vào CI. Snapshot phải đại diện giá trị/size/cardi­nality và constraints, có cơ chế masking/anonymization.
+Never bring PII, tokens, or payment details into CI. Snapshots must reflect representative values/sizes/cardinality and constraints using proper masking/anonymization.
 
-### 18.3. Backfill phải resumable
+### 18.3. Backfills Must Be Resumable
 
-Một migration hàng triệu rows có thể cần chia batch, có checkpoint, idempotent retries, lock timeout và throttling. Nếu script bị gián đoạn, chạy lại không được làm sai dữ liệu.
+Migrations spanning millions of rows may need chunked batches, checkpoints, idempotent retries, lock timeouts, and throttling. Re-running an interrupted script must never corrupt data.
 
-### 18.4. Reconciliation sau backfill
+### 18.4. Post-Backfill Reconciliation
 
-So row counts, business aggregates, uniqueness, FK integrity, null rates và checksums/hashes của fields quan trọng; không chỉ dựa vào SQL affected count.
+Compare row counts, business aggregates, uniqueness, FK integrity, null rates, and checksums/hashes of key fields—never rely solely on SQL affected-row counts.
 
 ---
 
-## 19. Transaction semantics và @Transactional
+## 19. Transaction Semantics and `@Transactional`
 
-Kế hoạch nâng phải xác định **ai sở hữu transaction**.
+The upgrade plan must clarify **who owns transactions**.
 
-### 19.1. RESOURCE_LOCAL
+### 19.1. `RESOURCE_LOCAL`
 
 ~~~java
 EntityTransaction tx = em.getTransaction();
@@ -691,50 +691,50 @@ try {
 }
 ~~~
 
-Đây là mẫu ở JPA RESOURCE_LOCAL, không áp trực tiếp cho mọi Spring/JTA-managed EntityManager.
+This applies to JPA `RESOURCE_LOCAL`, not directly to Spring/JTA-managed `EntityManager`s.
 
-### 19.2. Spring @Transactional
+### 19.2. Spring `@Transactional`
 
-Khi gọi qua Spring proxy, commit thường xảy ra **sau khi method body return**. Commit exception có thể được caller nhận tại proxy boundary. Migration cần test rollback rules, checked/unchecked exception policies, transaction propagation và self-invocation.
+When invoked through a Spring proxy, commit normally happens **after the method body returns**. Commit exceptions surface to the caller at the proxy boundary. Migrations must test rollback rules, checked/unchecked exception policies, transaction propagation, and self-invocation.
 
 ### 19.3. JTA
 
-JTA transaction manager có recovery/status contract riêng. Không tự gọi `em.getTransaction()` trên JTA-managed EntityManager. Những applications có XA/distributed resources cần migration/recovery plan sâu hơn.
+JTA transaction managers have their own recovery/status contracts. Never call `em.getTransaction()` on a JTA-managed `EntityManager`. Applications using XA/distributed resources need deeper migration/recovery plans.
 
-### 19.4. Flush không phải commit
+### 19.4. Flush Is Not Commit
 
-`em.flush()` đồng bộ changes trong transaction, không xác nhận đã committed. Nếu provider mới flush ở thời điểm khác nhưng business state đúng sau commit, chưa chắc là regression.
+`em.flush()` synchronizes changes inside a transaction without guaranteeing commit. If a new provider flushes at a different point while post-commit business state remains accurate, that is not necessarily a regression.
 
-### 19.5. Mất COMMIT ACK
+### 19.5. Lost `COMMIT` ACK
 
-Connection loss tại commit boundary có thể tạo outcome không rõ. Không retry tạo order bằng operation key mới; cần idempotency, durable receipt/outbox và fresh connection reconciliation khi nghiệp vụ yêu cầu.
+Connection drops at the commit boundary can leave outcomes ambiguous. Never retry order creation with a fresh operation key; use idempotency, durable receipts/outboxes, and fresh-connection reconciliation where required.
 
 ---
 
-## 20. Locking và concurrent updates
+## 20. Locking and Concurrent Updates
 
-Hai lớp concurrency phải được kiểm:
+Verify two concurrency layers:
 
 - **Optimistic**: `@Version`, `OptimisticLockException`.
-- **Pessimistic**: `LockModeType.PESSIMISTIC_WRITE` và related lock/timeouts.
+- **Pessimistic**: `LockModeType.PESSIMISTIC_WRITE` and related locks/timeouts.
 
-### 20.1. Upgrade có thể đổi exception timing
+### 20.1. Upgrades Can Shift Exception Timing
 
-Stale version conflict có thể xuất hiện tại `merge`, `flush` hoặc `commit`. Tests nên bao toàn transaction và kiểm root cause, không bắt exception phải phát ở đúng một Java statement nếu spec cho phép nhiều thời điểm.
+Stale version conflicts may surface at `merge`, `flush`, or `commit`. Tests should span the full transaction and inspect root causes rather than asserting an exception occurs on one exact Java line when the spec permits multiple points.
 
-### 20.2. DB locking behavior có thể khác
+### 20.2. DB Locking Behavior May Differ
 
-Một provider mới có thể đổi generated lock SQL hoặc query plans. Kiểm lock waits, deadlocks, isolation, timeout mapping và rollback behavior trên DB thật.
+A new provider can emit different lock SQL or execution plans. Test lock waits, deadlocks, isolation, timeout mapping, and rollback behavior against the real DB.
 
-### 20.3. Race trong quyền truy cập
+### 20.3. Access-Control Races
 
-Nếu policy ACL thay đổi khi một transaction đang update row, `@Version` trên row không tự phát hiện membership revoke. Giữ security contract và DB policy khi nâng provider.
+If ACL policies change while a transaction updates a row, `@Version` on the row does not detect membership revocation. Preserve security contracts and DB policies across provider upgrades.
 
 ---
 
-## 21. Caches, sessions và enhancement
+## 21. Caches, Sessions, and Enhancement
 
-Tách:
+Separate:
 
 - First-level persistence context cache.
 - Second-level entity cache.
@@ -742,32 +742,32 @@ Tách:
 - Application/HTTP caches.
 - Bytecode enhancement/weaving.
 
-### 21.1. L1 là theo EntityManager
+### 21.1. L1 Is Scoped per `EntityManager`
 
-`find` cùng PK trong một context có thể trả managed instance từ cache. Một fresh-transaction readback cần hiểu L2 cache nếu mục tiêu là xác nhận DB state.
+Calling `find` for the same PK within one context returns the cached managed instance. A fresh-transaction readback must account for L2 caching if verifying DB state.
 
-### 21.2. L2/query caches là provider-dependent
+### 21.2. L2/Query Caches Are Provider-Dependent
 
-Hibernate và EclipseLink có integrations/settings khác nhau. Không coi region factory, concurrency strategy hoặc query cache TTL là portable configuration.
+Hibernate and EclipseLink use different integrations and settings. Never treat region factories, concurrency strategies, or query cache TTLs as portable configuration.
 
-### 21.3. Cache invalidation correctness
+### 21.3. Cache Invalidation Correctness
 
 Test:
-- Update rồi read sau commit.
-- Delete rồi không trả stale result.
-- Cross-tenant IDs không collision.
-- Bulk UPDATE/DELETE không để stale cached state ngoài chính sách.
-- Rolling old/new instances dùng cache serializer/key version tương thích.
+- Update followed by post-commit read.
+- Delete not returning stale results.
+- Cross-tenant IDs never colliding.
+- Bulk `UPDATE`/`DELETE` not leaving stale cached state out of policy.
+- Rolling old/new instances using compatible cache serializers/key versions.
 
-### 21.4. Lazy loading và enhancement
+### 21.4. Lazy Loading and Enhancement
 
-Khi provider đổi, cơ chế proxies/weaving/bytecode enhancement có thể khác. Những entity classes final, constructors, access strategy và lazy basic attributes cần được kiểm theo spec và provider target.
+Switching providers can change proxy/weaving/bytecode enhancement mechanics. Final entity classes, constructors, access strategies, and lazy basic attributes must be verified against the target spec and provider.
 
 ---
 
-## 22. Tương thích với các services không dùng JPA
+## 22. Compatibility with Non-JPA Services
 
-Một database thường được truy cập bởi:
+A database is frequently accessed by:
 - SQL ETL jobs.
 - Reporting/BI.
 - CDC pipelines.
@@ -777,51 +777,51 @@ Một database thường được truy cập bởi:
 - Admin scripts.
 - External integrations.
 
-### 22.1. Không chỉ migrate ORM application
+### 22.1. Do Not Migrate Only the ORM Application
 
-Đổi column/sequence hoặc enum mapping có thể làm một SQL job khác fail dù toàn bộ JPA test pass. Inventory upstream/downstream dependencies theo bảng và field.
+Changing columns/sequences or enum mappings can break an external SQL job even when every JPA test passes. Inventory upstream/downstream dependencies by table and field.
 
-### 22.2. Event schemas có thể phụ thuộc ID/data types
+### 22.2. Event Schemas May Depend on ID/Data Types
 
-Nếu Order ID đổi Long sang UUID, consumers cần migration riêng. Giữ event compatibility/serialization contract qua rolling deployment.
+Changing Order IDs from `Long` to `UUID` requires separate consumer migrations. Maintain event compatibility/serialization contracts across rolling deployments.
 
-### 22.3. Database triggers và defaults
+### 22.3. Database Triggers and Defaults
 
-Provider mới có thể gửi explicit NULL thay vì bỏ column, làm DB default không chạy. Test với actual schema/triggers.
+A new provider may send explicit `NULL` instead of omitting a column, preventing DB defaults from firing. Test against the actual schema and triggers.
 
 ---
 
-## 23. Lập ma trận kiểm thử tối thiểu
+## 23. Building a Minimum Test Matrix
 
-| Lớp test | Mục tiêu | Điều kiện pass |
+| Test Layer | Objective | Pass Condition |
 |---|---|---|
-| Compile/dependency | API/framework alignment | Không có class/type mismatch |
-| Bootstrap | Persistence unit thực | Đúng provider, entity set |
-| Mapping | Id/basic/relationships | DB readback và FKs đúng |
-| CRUD | persist/find/merge/remove | Transaction mới thấy expected state |
-| Transaction | rollback/commit/timeout | Không partial writes |
-| Constraints | PK/unique/FK | Cấm duplicate/orphan |
-| Versioning | Concurrent stale update | Không lost update |
-| JPQL/Criteria | Search/projection/count | Đúng cardinality/filter |
-| Native SQL | Dialect integration | Kết quả/schema types đúng |
-| Pagination | Stable sort/count | Không missing/duplicate tùy contract |
-| Fetch/cache | Lazy/graph/L2 | Không stale/unauthorized rows |
-| Security | Tenant/owner/ACL | Không cross-tenant leak |
-| Migration data | Legacy read/write | Không semantic corruption |
-| Performance | SQL/N+1/batching/latency | Nằm trong SLO/budgets |
-| Operational | Canary/rollback | Fail-fast và phục hồi được |
+| Compile/dependency | API/framework alignment | Zero class/type mismatches |
+| Bootstrap | Real persistence unit | Right provider and entity set |
+| Mapping | ID/basic/relationships | DB readback and FKs accurate |
+| CRUD | persist/find/merge/remove | New transaction sees expected state |
+| Transaction | rollback/commit/timeout | No partial writes |
+| Constraints | PK/unique/FK | Duplicates/orphans rejected |
+| Versioning | Concurrent stale updates | No lost updates |
+| JPQL/Criteria | Search/projection/count | Correct cardinality/filters |
+| Native SQL | Dialect integration | Results/schema types accurate |
+| Pagination | Stable sort/count | No missing/duplicate rows per contract |
+| Fetch/cache | Lazy/graph/L2 | No stale/unauthorized rows |
+| Security | Tenant/owner/ACL | Zero cross-tenant leaks |
+| Migration data | Legacy read/write | Zero semantic corruption |
+| Performance | SQL/N+1/batching/latency | Within SLO/budgets |
+| Operational | Canary/rollback | Fail-fast and recoverable |
 
-### 23.1. Test với DB target
+### 23.1. Test Against the Target DB
 
-H2 có thể hỗ trợ smoke tests, nhưng những vấn đề sequence, locking, native SQL, collation và generated keys cần database tương đương production.
+H2 can cover smoke tests, but sequences, locking, native SQL, collations, and generated keys require a production-equivalent database.
 
-### 23.2. Test không chỉ exception class
+### 23.2. Test Beyond Exact Exception Classes
 
-Spring/provider có thể dịch errors sang types khác. Trong domain-level tests, assert business meaning và DB effect; ở integration layer kiểm cause/SQLSTATE khi cần.
+Spring/providers may translate errors into different exception types. In domain-level tests, assert business meaning and DB effects; at the integration layer check causes/SQLState as needed.
 
 ---
 
-## 24. JPA contract test mẫu bằng JUnit 5
+## 24. Sample JPA Contract Test with JUnit 5
 
 ~~~java
 final class JpaTestTx {
@@ -854,9 +854,9 @@ final class JpaTestTx {
 }
 ~~~
 
-Imports gồm `jakarta.persistence.*` và `java.util.function.Function`. Helper này dành cho RESOURCE_LOCAL tests; không sử dụng trên EntityManager do JTA/Spring quản lý transaction.
+Imports include `jakarta.persistence.*` and `java.util.function.Function`. This helper is for `RESOURCE_LOCAL` tests; do not use it on JTA/Spring-managed `EntityManager`s.
 
-Một test business contract:
+A business contract test:
 
 ~~~java
 @Test
@@ -892,21 +892,21 @@ void committedOrderCanBeReadFromNewContext() {
 }
 ~~~
 
-`buildOrderForTenant` là test fixture factory tự tạo Order fields hợp lệ, không phải JPA API. Test phải chạy trên provider target và DB schema thật.
+`buildOrderForTenant` is a test fixture factory creating valid Order fields, not a JPA API. Tests must run against the target provider and real DB schema.
 
-### 24.1. Tại sao fresh transaction?
+### 24.1. Why a Fresh Transaction?
 
-Để tránh việc `em.find()` trong cùng L1 cache che lỗi flush/commit hoặc mapping.
+To prevent `em.find()` in the same L1 cache from hiding flush/commit or mapping bugs.
 
-### 24.2. Không trộn API mới trong portable core test nếu target cũ
+### 24.2. Avoid Mixing Newer APIs in Portable Core Tests Targeting Older Specs
 
-Nếu cần hỗ trợ Jakarta Persistence 3.0, không gọi `getSingleResultOrNull()` trong code test chung compile với API đó. Đặt feature tests theo API version.
+If supporting Jakarta Persistence 3.0, avoid calling `getSingleResultOrNull()` in shared test code compiled against that API. Isolate version-specific tests by API profile.
 
 ---
 
-## 25. Testcontainers và ma trận database
+## 25. Testcontainers and Database Matrix
 
-Testcontainers cho phép chạy DB engine phù hợp trong integration tests. Một Spring Boot test ví dụ:
+Testcontainers runs the real DB engine in integration tests. A Spring Boot test example:
 
 ~~~java
 @Testcontainers
@@ -940,21 +940,21 @@ class OrderPersistenceTest {
 }
 ~~~
 
-Phiên bản image trong ví dụ không phải khuyến nghị cố định; dùng DB engine/version tương ứng production. Cấu hình Spring dependencies/annotation imports theo phiên bản framework target.
+The image version in this example is not a fixed recommendation; use the DB engine/version matching production. Align Spring dependencies/annotation imports with the target framework version.
 
-### 25.1. @DataJpaTest thường rollback theo mặc định
+### 25.1. `@DataJpaTest` Usually Rolls Back by Default
 
-`flush()` trong một `@DataJpaTest` không chứng minh durable commit. Với committed-state tests, dùng `TransactionTemplate` hoặc `TestTransaction`/test-level transaction configuration phù hợp.
+`flush()` inside a `@DataJpaTest` does not prove durable commit. For committed-state tests, use `TransactionTemplate` or `TestTransaction`/appropriate test-level transaction configuration.
 
-### 25.2. Một container không mô phỏng mọi thứ
+### 25.2. One Container Does Not Simulate Everything
 
-Primary/replica lag, failover, sharding, network partition và XA recovery cần môi trường/thử nghiệm riêng nếu ứng dụng phụ thuộc.
+Primary/replica lag, failover, sharding, network partitions, and XA recovery require dedicated test environments if the application depends on them.
 
 ---
 
-## 26. Chiến lược chạy hai providers để so sánh
+## 26. Strategy for Running Two Providers Side by Side to Compare
 
-Một hướng an toàn ở non-production:
+A safe non-production workflow:
 
 ~~~text
 Baseline build/profile
@@ -967,7 +967,7 @@ Baseline build/profile
         Baseline results
 
 Target build/profile
-   API target + Provider B + cùng schema S
+   Target API + Provider B + same schema S
              |
              v
       Shared contract suite
@@ -976,180 +976,180 @@ Target build/profile
         Compare results
 ~~~
 
-### 26.1. Đừng nhét cả hai providers vào runtime vô tình
+### 26.1. Never Put Both Providers on the Runtime Classpath Accidentally
 
-Nếu classpath chứa hai implementations, service discovery có thể chọn provider không mong đợi. Chọn explicit provider và assert runtime identity.
+If the classpath contains two implementations, service discovery may pick an unexpected provider. Specify an explicit provider and assert runtime identity.
 
-### 26.2. Chạy test fixture tương đương
+### 26.2. Run Equivalent Test Fixtures
 
-Schema, data distributions, transaction boundaries, feature flags và DB version phải cùng một basis nếu muốn so sánh meaningful.
+Schemas, data distributions, transaction boundaries, feature flags, and DB versions must share the same baseline for meaningful comparison.
 
-### 26.3. Phân biệt khác biệt hợp lệ
+### 26.3. Distinguish Valid Differences from Regressions
 
-Provider A chạy 3 queries, B chạy 4 queries có thể là performance finding, chưa phải behavioral bug nếu dữ liệu đúng. Ngược lại, B bỏ tenant predicate là security regression dù queries ít hơn.
+Provider A emitting 3 queries vs. B emitting 4 queries may be a performance finding rather than a behavioral bug if data is accurate. Conversely, B dropping a tenant predicate is a security regression even with fewer queries.
 
 ---
 
-## 27. Performance baseline trước migration
+## 27. Performance Baseline Before Migration
 
-Chọn use cases đại diện:
+Select representative use cases:
 
-- Tạo 1 Order + 10 Lines + Outbox.
-- Đọc Order details.
-- List 50 Orders bằng DTO projection.
-- Search filter nhiều điều kiện.
-- Export 100.000 rows theo chunk.
-- Bulk update 1.000 rows.
+- Create 1 Order + 10 Lines + Outbox.
+- Load Order details.
+- List 50 Orders via DTO projection.
+- Multi-criteria search filter.
+- Export 100,000 rows in chunks.
+- Bulk update 1,000 rows.
 - Concurrent order creation.
-- Optimistic lock conflict.
-- Soft-delete và count.
-- Cache warm/cold read.
+- Optimistic lock conflicts.
+- Soft-deletes and counts.
+- Warm/cold cache reads.
 
-### 27.1. Đo các thành phần
+### 27.1. Metrics to Measure
 
-| Metric | Vì sao |
+| Metric | Why |
 |---|---|
-| Requests/s và p95/p99 latency | Trải nghiệm khách hàng |
-| JDBC SQL executions/batches | N+1 và write-path regression |
-| DB CPU/WAL/redo | Giá thành ghi dữ liệu |
+| Requests/s and p95/p99 latency | Customer experience |
+| JDBC SQL executions/batches | N+1 and write-path regressions |
+| DB CPU/WAL/redo | Data write cost |
 | Lock waits/deadlocks | Transaction contention |
-| Connection pool wait | Saturation |
-| Heap/GC | Entity graph/cache |
+| Connection pool waits | Saturation |
+| Heap/GC | Entity graphs/caches |
 | Sequence allocations | ID generator compatibility/performance |
-| SQL errors/rollback rate | Persistence correctness |
-| Cache hit/staleness | Read consistency |
+| SQL errors/rollback rates | Persistence correctness |
+| Cache hits/staleness | Read consistency |
 | Outbox lag | Downstream consistency |
 
-### 27.2. Đặt ngưỡng trước khi đo
+### 27.2. Set Thresholds Before Measuring
 
-Ví dụ minh họa:
+Illustrative example:
 
 ~~~text
-- Không có cross-tenant leakage hoặc duplicate Order.
-- P95 order-create latency không vượt ngưỡng SLO đã ký.
-- SQL count cho list endpoint không tăng quá guardrail.
-- DB CPU/locks không vượt safe operating band.
-- Error/retry rate không vượt canary baseline đáng kể.
+- Zero cross-tenant leakage or duplicate Orders.
+- P95 order-create latency stays within signed SLO threshold.
+- SQL count for list endpoint stays within guardrail.
+- DB CPU/locks remain in safe operating band.
+- Error/retry rates stay within canary baseline tolerance.
 ~~~
 
-Ngưỡng thực tế phải dựa vào service SLO/load tests; không lấy những con số tùy ý áp cho mọi ứng dụng.
+Real thresholds must reflect service SLOs/load tests; never copy arbitrary numbers across applications.
 
-### 27.3. Nhận diện driver/provider batching
+### 27.3. Verify Driver/Provider Batching
 
-`IDENTITY` thường hạn chế ORM INSERT batching trong một số Hibernate paths; `SEQUENCE` được cấu hình pooling có thể thuận lợi hơn. Kiểm actual batch executions, không chỉ property `batch_size`.
+`IDENTITY` often restricts ORM INSERT batching in certain Hibernate paths; `SEQUENCE` with pooled allocation can perform better. Verify actual batch executions rather than assuming `batch_size` works automatically.
 
 ---
 
-## 28. Readiness gates: Có bằng chứng mới cho đi tiếp
+## 28. Readiness Gates: Advance Only with Evidence
 
-Một kế hoạch theo giai đoạn:
+A phased plan:
 
-| Gate | Mục tiêu | Không được qua nếu |
+| Gate | Objective | Blockers (Do Not Proceed If) |
 |---|---|---|
-| G0 – Scope | Chốt target/bất biến/rủi ro | Thiếu owner hoặc architecture inventory |
-| G1 – Compile/Bootstrap | Chạy đúng stack | API/provider mismatch |
+| G0 – Scope | Lock target/invariants/risks | Missing owner or architecture inventory |
+| G1 – Compile/Bootstrap | Run right stack | API/provider mismatch |
 | G2 – Correctness | Portable/extension tests pass | Data/transaction/security regression |
-| G3 – Migration rehearsal | Schema/data cũ chuyển được | Backfill không đối soát |
-| G4 – Performance | Đạt budgets | N+1/lock/latency vượt SLO |
-| G5 – Rollback | Quay lại/roll forward được | Không có recovery path |
-| G6 – Canary | Production evidence ổn | Error/correctness alerts |
-| G7 – Cutover | Chuyển toàn bộ traffic | Mixed-version gap/collision |
-| G8 – Contract | Gỡ old schema/config | Còn old consumers/rollback window |
+| G3 – Migration rehearsal | Legacy schema/data migrate cleanly | Backfill fails reconciliation |
+| G4 – Performance | Meet budgets | N+1/locks/latency breach SLO |
+| G5 – Rollback | Able to revert/roll forward | No recovery path |
+| G6 – Canary | Stable production evidence | Error/correctness alerts |
+| G7 – Cutover | Shift 100% traffic | Mixed-version gap/collision |
+| G8 – Contract | Remove old schema/config | Old consumers remain / rollback window open |
 
-### 28.1. Go/no-go phải có người chịu trách nhiệm
+### 28.1. Go/No-Go Requires Accountable Owners
 
-Database migration owner, service owner, SRE và security/compliance nếu liên quan phải biết họ xác nhận điều gì. Không để “tests xanh” tự thay business approval cho thay đổi irreversible.
+Database migration owners, service owners, SRE, and security/compliance where relevant must understand what they are approving. Never let "green tests" substitute for business sign-off on irreversible changes.
 
-### 28.2. Không vượt gate vì deadline
+### 28.2. Never Bypass a Gate for a Deadline
 
-Nếu sequence optimizer mixed writes chưa được chứng minh tương thích, không chuyển sang rolling deployment vì muốn zero downtime. Chọn maintenance cutover hoặc redesign.
+If mixed-version sequence allocator writes are not proven compatible, do not force a rolling deployment just for zero downtime. Choose a maintenance cutover or redesign.
 
 ---
 
-## 29. Kế hoạch triển khai theo môi trường
+## 29. Environment-by-Environment Rollout Plan
 
-Một lộ trình:
+A progression:
 
-1. **Developer sandbox**: compile, bootstrap, chỉnh APIs/extensions.
-2. **Ephemeral integration DB**: portable JPA contracts và constraints.
-3. **Staging production-like**: migration scripts, sanitized legacy data, load tests.
+1. **Developer sandbox**: compile, bootstrap, adjust APIs/extensions.
+2. **Ephemeral integration DB**: portable JPA contracts and constraints.
+3. **Production-like staging**: migration scripts, sanitized legacy data, load tests.
 4. **Pre-production rehearsal**: cutover sequence, rollback, operational runbook.
-5. **Canary production**: một subset traffic nếu architecture cho phép.
-6. **Progressive rollout**: tăng traffic hoặc pods, quan sát metrics.
-7. **Post-cutover monitoring**: duy trì cảnh báo và reconciliation.
-8. **Contract cleanup**: xóa old paths sau rollback window.
+5. **Production canary**: small traffic subset if architecture allows.
+6. **Progressive rollout**: scale traffic or pods while watching metrics.
+7. **Post-cutover monitoring**: maintain alerts and reconciliation.
+8. **Contract cleanup**: remove legacy paths once the rollback window closes.
 
-### 29.1. Không mirror production PII sang staging tùy tiện
+### 29.1. Never Mirror Production PII to Staging Arbitrarily
 
-Sử dụng synthetic/sanitized datasets và access controls. Security của dữ liệu test là một phần của migration plan.
+Use synthetic/sanitized datasets with access controls. Test data security is part of the migration plan.
 
-### 29.2. Không nên coi environment tên “staging” là đủ
+### 29.2. An Environment Named "Staging" Is Not Automatically Enough
 
-Cần so sánh DB version, collation, constraints, indexes, pool, load pattern và transaction manager. Một staging nhỏ có thể không phát hiện hotspot sequence/locks.
+Compare DB versions, collations, constraints, indexes, pools, load patterns, and transaction managers. A tiny staging instance can miss sequence/lock hotspots.
 
 ---
 
-## 30. Canary khi nhiều app instances cùng dùng một DB
+## 30. Canary When Multiple App Instances Share One DB
 
-Canary không phải luôn an toàn cho persistence upgrade.
+Canary is not always safe for persistence upgrades.
 
 ~~~text
 Production:
-   Pod old A ─┐
-   Pod old B ─┤
-   Pod new C ─┴──> Shared database
+   Old pod A ─┐
+   Old pod B ─┤
+   New pod C ─┴──> Shared database
 ~~~
 
-### 30.1. Rủi ro mixed writes
+### 30.1. Mixed-Write Risks
 
-Pod new có thể:
-- Cấp IDs theo generator khác.
-- Ghi status format mới.
-- Bỏ update old column.
-- Publish event schema mới.
-- Thay lock/version semantics.
-- Thao tác cache chung không tương thích.
+The new pod may:
+- Allocate IDs via a different generator.
+- Write a new status format.
+- Omit updating a legacy column.
+- Publish a new event schema.
+- Change lock/version semantics.
+- Write incompatible entries to shared caches.
 
-### 30.2. Điều kiện trước canary
+### 30.2. Prerequisites for Canary
 
-- Schema backward/forward compatible.
-- ID generators tương thích khi đồng thời.
-- Old code đọc được rows do new code ghi.
-- New code đọc được rows do old code ghi.
-- Event/DTO/cache formats tương thích.
-- Transaction/business invariants được kiểm bằng mixed-version tests.
+- Backward/forward compatible schema.
+- Concurrently compatible ID generators.
+- Old code can read rows written by new code.
+- New code can read rows written by old code.
+- Compatible event/DTO/cache formats.
+- Transaction/business invariants verified via mixed-version tests.
 
-### 30.3. Nếu không đủ điều kiện
+### 30.3. When Prerequisites Are Not Met
 
-Dùng write-quiesce, blue/green với controlled switchover, hoặc maintenance window có rollback. Không mặc định “canary = ít traffic nên ít rủi ro” cho lỗi dữ liệu.
-
----
-
-## 31. Feature flags, dark launch và shadow reads
-
-Một số trường hợp có thể chạy target provider để **đọc thử** cùng dữ liệu nhưng không ghi production.
-
-### 31.1. Shadow reads
-
-So sánh normalized DTO results giữa baseline và target, bỏ fields không ổn định như internal proxy class, SQL alias hoặc thời điểm thực thi.
-
-### 31.2. Tránh lộ dữ liệu qua shadow pipeline
-
-Shadow requests cần authentication/tenant scope, logging redaction và data access permissions tương đương production. Không phát bản sao raw PII sang monitoring ngoài policy.
-
-### 31.3. Shadow writes nguy hiểm
-
-Không “thử ghi” vào production rồi hy vọng rollback mọi thứ: triggers, sequences, external side effects hoặc locks có thể tạo ảnh hưởng. Nếu cần shadow write, dùng isolated DB, disposable tenant hoặc transaction-safe sandbox với threat assessment riêng.
-
-### 31.4. Feature flag không thay schema migration
-
-Tắt feature code không tự khôi phục old column khi nó đã bị drop. Phải giữ versioning/rollback plan độc lập.
+Use write-quiesce, blue/green with controlled switchover, or a maintenance window with rollback. Never assume "canary = low traffic so low risk" for data corruption.
 
 ---
 
-## 32. Kịch bản zero downtime có một schema expand-only
+## 31. Feature Flags, Dark Launches, and Shadow Reads
 
-Một phương án minh họa:
+Sometimes the target provider can be run to **shadow-read** the same data without writing to production.
+
+### 31.1. Shadow Reads
+
+Compare normalized DTO outputs between baseline and target, stripping unstable fields like internal proxy classes, SQL aliases, or execution timestamps.
+
+### 31.2. Avoid Data Leaks via Shadow Pipelines
+
+Shadow requests require production-equivalent authentication/tenant scoping, log redaction, and data-access controls. Never copy raw PII to out-of-policy monitoring stores.
+
+### 31.3. Shadow Writes Are Dangerous
+
+Do not "trial write" to production hoping to roll everything back: triggers, sequences, external side effects, or locks leave real impact. Use isolated DBs, disposable tenants, or transaction-safe sandboxes with dedicated threat assessments if shadow writes are needed.
+
+### 31.4. Feature Flags Do Not Replace Schema Migrations
+
+Toggling off a feature flag does not restore a dropped column. Keep independent versioning/rollback plans.
+
+---
+
+## 32. Zero-Downtime Scenario with an Expand-Only Schema
+
+An illustrative plan:
 
 ~~~text
 Release N:
@@ -1158,7 +1158,7 @@ Release N:
    Verify old apps continue working
 
 Release N+1:
-   Deploy code that can read old+new
+   Deploy code reading old+new
    Backfill gradually
    Compare old/new fields
 
@@ -1175,173 +1175,173 @@ Release N+4:
    Drop legacy schema/config
 ~~~
 
-Các release labels là ví dụ. Một hệ thống nhỏ có thể gộp bước khi không có concurrency risk; một hệ thống phức tạp có thể cần nhiều giai đoạn hơn.
+Release labels are illustrative. Smaller systems may merge steps without concurrency risk; complex systems may need extra phases.
 
-### 32.1. Thêm index không luôn tức thời
+### 32.1. Adding Indexes Is Not Always Instantaneous
 
-Một số DB hỗ trợ online/concurrent index creation với điều kiện riêng. Kiểm lock behavior và resource usage; đừng giả định một `CREATE INDEX` lớn không ảnh hưởng traffic.
+Some DBs support online/concurrent index builds with caveats. Verify lock behavior and resource usage; never assume a large `CREATE INDEX` leaves live traffic untouched.
 
-### 32.2. Backfill cần pacing
+### 32.2. Backfills Need Pacing
 
-Backfill hàng triệu rows có thể làm replication lag, WAL, lock contention và cache pressure tăng. Giới hạn batch sizes, concurrency, checkpoint và metrics.
-
----
-
-## 33. Quy trình write freeze khi không thể mixed-version
-
-Nếu provider versions dùng ID allocator/schema không tương thích:
-
-1. Đưa hệ thống vào chế độ không nhận **new writes** theo business contract.
-2. Dừng workers, schedulers và async consumers ghi DB liên quan.
-3. Đợi in-flight transactions hoàn tất hoặc xử lý timeout an toàn.
-4. Ghi checkpoint: DB backup/snapshot, sequence state, migration version.
-5. Apply migration cấu hình/schema cần thiết.
-6. Deploy target binary đồng nhất cho writers.
-7. Smoke test create/update/delete với controlled data.
-8. Chạy reconciliation/uniqueness/foreign-key checks.
-9. Mở lại writes từng phần và theo dõi.
-10. Nếu fail, thực thi rollback/restore plan đã rehearsal.
-
-### 33.1. Read-only HTTP không có nghĩa toàn hệ thống không ghi
-
-Background workers, CDC repair, scheduled maintenance, retry queues và integration jobs vẫn có thể tạo writes. Inventory mọi writer.
-
-### 33.2. Không làm mất operations ở hàng đợi
-
-Khi stop workers, cần biết jobs đang in-flight, ack status, idempotency keys và replay behavior để resume an toàn.
+Backfilling millions of rows can spike replication lag, WAL, lock contention, and cache pressure. Cap batch sizes and concurrency, checkpoint progress, and monitor metrics.
 
 ---
 
-## 34. Rollback: Ba cấp độ khác nhau
+## 33. Write-Freeze Procedure When Mixed-Version Writes Are Unsafe
 
-1. **Rollback binary**: redeploy app/provider version cũ.
-2. **Rollback configuration**: quay lại settings, flags, datasource routing, cache region options.
-3. **Rollback data/schema**: reverse migrations hoặc restore snapshot/PITR/roll forward repair.
+If provider versions use incompatible ID allocators/schemas:
 
-### 34.1. Binary rollback chỉ an toàn khi old code đọc được new writes
+1. Switch the system to reject **new writes** per business contract.
+2. Stop workers, schedulers, and async consumers writing to the target DB.
+3. Wait for in-flight transactions to finish or time out safely.
+4. Record checkpoints: DB backup/snapshot, sequence state, migration version.
+5. Apply required config/schema migrations.
+6. Deploy the target binary uniformly across writers.
+7. Smoke-test create/update/delete with controlled data.
+8. Run reconciliation/uniqueness/foreign-key checks.
+9. Re-open writes progressively and monitor.
+10. On failure, execute the rehearsed rollback/restore plan.
 
-Nếu target provider đã ghi một enum representation mới hoặc thay primary key schema, redeploy old binary có thể khởi động nhưng xử lý dữ liệu sai.
+### 33.1. Read-Only HTTP Does Not Mean Zero System Writes
 
-### 34.2. Data rollback có thể làm mất writes hợp lệ
+Background workers, CDC repair jobs, scheduled maintenance, retry queues, and integration jobs can still write. Inventory every writer.
 
-Restore snapshot từ 10 phút trước có thể làm mất các Orders/Payments hợp lệ trong khoảng đó. Cần RPO/RTO, event replay, reconciliation và business decision, không coi restore là thao tác vô hại.
+### 33.2. Do Not Lose Queued Operations
 
-### 34.3. Forward-fix có thể an toàn hơn reverse DDL
-
-Khi schema/data migration đã irreversible, giữ compatibility layer và sửa lỗi trên target có thể ít rủi ro hơn việc drop new fields/restore old types.
-
-### 34.4. Viết điều kiện “không thể rollback tự động”
-
-Ví dụ:
-- New rows không tương thích old binary.
-- Sequence allocator đã thay và old pod không được phép cấp ID nữa.
-- Old column đã bị drop.
-- Provider-specific serialized cache format đã chuyển.
-- Data transform mất thông tin nguồn.
-
-Các điều kiện này phải có trong rollback runbook trước production.
+When stopping workers, track in-flight jobs, ack status, idempotency keys, and replay behavior to resume safely.
 
 ---
 
-## 35. Phân tích rủi ro theo xác suất × tác động
+## 34. Rollback: Three Distinct Levels
 
-Một risk register minh họa:
+1. **Binary rollback**: redeploy the old app/provider version.
+2. **Configuration rollback**: revert settings, flags, datasource routing, cache region options.
+3. **Data/schema rollback**: reverse migrations or restore snapshot/PITR/roll-forward repair.
 
-| Rủi ro | Dấu hiệu sớm | Tác động | Giảm thiểu |
+### 34.1. Binary Rollback Is Safe Only When Old Code Reads New Writes
+
+If the target provider wrote a new enum representation or altered primary key schemas, redeploying the old binary may boot yet misprocess data.
+
+### 34.2. Data Rollback Can Lose Valid Writes
+
+Restoring a snapshot from 10 minutes earlier can wipe valid Orders/Payments committed in that window. Evaluate RPO/RTO, event replay, reconciliation, and business approval—never treat restore as harmless.
+
+### 34.3. Forward-Fix Can Be Safer Than Reverse DDL
+
+Once a schema/data migration is irreversible, preserving a compatibility layer and shipping a forward-fix on the target may carry less risk than dropping new fields/reverting types.
+
+### 34.4. Document "Point of No Automatic Rollback" Criteria
+
+Examples:
+- New rows are incompatible with the old binary.
+- Sequence allocator changed and old pods must no longer allocate IDs.
+- Old column was dropped.
+- Provider-specific serialized cache format changed.
+- Data transform discarded source information.
+
+These criteria must be documented in the rollback runbook prior to production.
+
+---
+
+## 35. Risk Analysis by Likelihood × Impact
+
+Illustrative risk register:
+
+| Risk | Early Signal | Impact | Mitigation |
 |---|---|---|---|
-| javax/jakarta mismatch | NoClassDefFoundError/bootstrap fail | Service unavailable | Dependency alignment + smoke |
-| Provider chọn nhầm | Wrong runtime implementation | Tests báo xanh giả | Assert provider identity |
-| Sequence allocator overlap | Duplicate PK/unique error | Data correctness | Mixed-version test/write freeze |
-| Enum mapping đổi | Status đọc sai | Business corruption | Data migration/readback |
-| N+1 sau upgrade | SQL count/p99 tăng | Performance | Fetch plans + benchmark |
-| ACL filter bị bỏ | Cross-tenant result | Security incident | Negative authorization tests |
-| Bulk DML semantics đổi | Missing audit/version checks | Data consistency | Explicit DML contract tests |
-| Query parser chặt hơn | Startup/query exception | Endpoint errors | Named query execution suite |
-| Cache key không hợp | Stale/cross-tenant cache | Data leak | Cache migration/namespace/disable |
-| Rolling schema incompatibility | Old pod fail với new row | Outage | Expand-contract |
-| Backfill gây locks | Waits/replica lag | Latency/outage | Throttle, monitor, pause |
-| Rollback không chạy | Old code không đọc new data | Prolonged incident | Rehearsal + forward-fix plan |
+| javax/jakarta mismatch | `NoClassDefFoundError`/bootstrap fail | Service unavailable | Dependency alignment + smoke tests |
+| Wrong provider chosen | Wrong runtime implementation | False-green tests | Assert provider identity |
+| Sequence allocator overlap | Duplicate PK/unique error | Data correctness | Mixed-version tests/write freeze |
+| Enum mapping change | Misread statuses | Business corruption | Data migration/readback |
+| N+1 after upgrade | SQL count/p99 spike | Performance | Fetch plans + benchmarks |
+| ACL filter dropped | Cross-tenant results | Security incident | Negative authorization tests |
+| Bulk DML semantics shift | Missing audit/version checks | Data consistency | Explicit DML contract tests |
+| Stricter query parser | Startup/query exceptions | Endpoint errors | Named query execution suite |
+| Incompatible cache keys | Stale/cross-tenant cache | Data leak | Cache migration/namespacing/disable |
+| Rolling schema incompatibility | Old pods fail on new rows | Outage | Expand–contract |
+| Backfill causes locks | Waits/replica lag | Latency/outage | Throttle, monitor, pause |
+| Rollback fails | Old code cannot read new data | Prolonged incident | Rehearsal + forward-fix plan |
 
-### 35.1. Gán owner cho từng risk
+### 35.1. Assign an Owner to Every Risk
 
-Mỗi rủi ro quan trọng cần người chịu trách nhiệm, status và evidence giảm thiểu. Không để một dòng “team sẽ kiểm tra” không có owner/cách đo.
+Each major risk needs an accountable person, status, and mitigation evidence. Avoid vague entries like "team will check" lacking an owner or metric.
 
 ---
 
-## 36. Runbook điều tra khi canary có lỗi
+## 36. Investigation Runbook When Canary Fails
 
-### Bước 1. Xác định layer
+### Step 1. Identify the Layer
 
 - Compile/bootstrap?
 - Datasource/driver?
-- Query parse?
-- Schema/sequence?
-- Transaction/locking?
-- Cache/fetch?
-- Security/tenant?
+- Query parsing?
+- Schema/sequences?
+- Transactions/locking?
+- Cache/fetching?
+- Security/tenants?
 - Data representation?
 
-### Bước 2. Khoanh vùng
+### Step 2. Isolate
 
-So sánh baseline và target với cùng request/tenant/schema và correlation ID. Không log raw secrets hoặc PII.
+Compare baseline and target with matching requests/tenants/schemas and correlation IDs. Never log raw secrets or PII.
 
-### Bước 3. Xác nhận correctness
+### Step 3. Verify Correctness
 
-Nếu có dấu hiệu duplicate business effect, unauthorized access hoặc dữ liệu bị ghi sai, **dừng tăng traffic/writes ngay theo runbook**. Performance lỗi nhỏ có thể được điều chỉnh, nhưng data corruption/leak là no-go.
+If there are signs of duplicate business effects, unauthorized access, or corrupted writes, **halt traffic/write scaling immediately per runbook**. Minor performance bugs can be tuned, whereas data corruption/leaks are an immediate no-go.
 
-### Bước 4. Kiểm operational metrics
+### Step 4. Inspect Operational Metrics
 
-DB error rate, locks, sequence usage, slow queries, p99, connection pool, CPU/GC, outbox lag.
+DB error rate, locks, sequence usage, slow queries, p99, connection pools, CPU/GC, outbox lag.
 
-### Bước 5. Quyết định
+### Step 5. Decide
 
-- Giữ canary để điều tra nếu impact được giới hạn và an toàn.
-- Rollback binary nếu schema/data tương thích.
-- Tắt write path nếu mixed-version/collision risk.
-- Thực thi forward-fix có kiểm soát nếu rollback không an toàn.
-- Khôi phục dữ liệu bằng quy trình DBA/business reconciliation nếu có corruption.
+- Keep canary isolated for investigation if impact is bounded and safe.
+- Roll back binary if schema/data remain compatible.
+- Disable write paths if mixed-version/collision risk exists.
+- Execute controlled forward-fix if rollback is unsafe.
+- Recover data via DBA/business reconciliation if corruption occurred.
 
-### Bước 6. Ghi postmortem evidence
+### Step 6. Record Postmortem Evidence
 
-Version combination, migration ID, time, fault window, data impact, fix/rollback và regression test mới.
+Version combination, migration ID, timestamps, fault window, data impact, fix/rollback, and new regression tests.
 
 ---
 
-## 37. Điều kiện go/no-go trước khi triển khai production
+## 37. Production Go/No-Go Criteria
 
-Một release chỉ nên được duyệt khi:
+A release should be approved only when:
 
-- Runtime implementation và API versions được xác minh.
-- Portable contract suite pass trên target.
-- Vendor extension changes đã được review.
-- Production migration scripts đã chạy rehearsal.
-- Old data được đọc/ghi đúng.
-- ID generators có mixed-version plan hoặc write freeze.
+- Runtime implementation and API versions are verified.
+- Portable contract suite passes on target.
+- Vendor extension changes are reviewed.
+- Production migration scripts have been rehearsed.
+- Legacy data reads/writes accurately.
+- ID generators have a mixed-version plan or write freeze.
 - Query/count/pagination/ACL tests pass.
-- Optimistic locks và DB constraints pass.
-- Không có known data corruption/security blocker.
-- Load/performance budgets đạt mục tiêu.
-- Cache/connection pool metrics phù hợp.
-- Backfill có checkpoint và pause/resume path.
-- Rollback hoặc roll-forward runbook được thực hành.
-- Owners/SRE/DBA biết cách theo dõi và dừng rollout.
+- Optimistic locks and DB constraints pass.
+- No known data corruption/security blockers exist.
+- Load/performance budgets meet targets.
+- Cache/connection pool metrics are healthy.
+- Backfill has checkpoints and pause/resume paths.
+- Rollback or roll-forward runbook has been rehearsed.
+- Owners/SRE/DBA know how to monitor and halt rollout.
 
-### 37.1. “Đã test manual một endpoint” không đủ
+### 37.1. "Manually Tested One Endpoint" Is Insufficient
 
-Persistence layer phục vụ nhiều paths: workers, exports, bulk jobs, scheduled tasks và events. Mọi writer/reader quan trọng phải được đưa vào kế hoạch.
+The persistence layer serves many paths: workers, exports, bulk jobs, scheduled tasks, and events. Every critical writer/reader must be covered in the plan.
 
 ---
 
-## 38. Lộ trình minh họa theo các đợt công việc
+## 38. Illustrative Work-Stream Roadmap
 
-Không bắt buộc thời lượng cụ thể, nhưng công việc có thể chia theo pha:
+Exact timelines are not mandatory, yet work can be divided into phases:
 
-| Pha | Việc chính | Deliverable |
+| Phase | Key Activities | Deliverable |
 |---|---|---|
-| Khởi động | Scope, owners, invariants, risk | Approved charter |
-| Inventory | Dependencies, schema, extensions | Current-state report |
+| Kickoff | Scope, owners, invariants, risks | Approved charter |
+| Inventory | Dependencies, schemas, extensions | Current-state report |
 | Target selection | Supported compatibility combinations | Target matrix |
-| Refactor chuẩn | javax→jakarta, remove extensions | Build/runtime profiles |
+| Standard refactor | javax→jakarta, remove extensions | Build/runtime profiles |
 | Data planning | DDL, ID generators, backfill | Migration scripts |
 | Compatibility testing | CRUD/queries/transactions/ACL | Test evidence |
 | Performance testing | SQL/p95/p99/lock budgets | Performance report |
@@ -1349,13 +1349,13 @@ Không bắt buộc thời lượng cụ thể, nhưng công việc có thể ch
 | Canary/rollout | Progressive deployment/monitoring | Production telemetry |
 | Closure | Contract old schema, docs | Final sign-off |
 
-### 38.1. Không gắn chặt theo lịch nếu gate chưa pass
+### 38.1. Never Ship on Schedule Alone If Gates Fail
 
-Khi gặp blocker dữ liệu, quay lại điều tra và test; không chuyển sang rollout chỉ vì đã đến mốc thời gian dự kiến.
+When hitting a data blocker, return to investigation and testing; never proceed to rollout solely because a target date arrived.
 
 ---
 
-## 39. Mẫu kế hoạch thay đổi ngắn gọn để review
+## 39. Concise Change Plan Template for Review
 
 ~~~text
 CHANGE ID:
@@ -1410,227 +1410,227 @@ POST-CUTOVER:
   - Lessons learned:
 ~~~
 
-Mẫu này giúp một reviewer không phải đoán “nâng provider có đổi DB sequence không?” hoặc “ai chịu trách nhiệm kiểm tra dữ liệu cũ?”.
+This template spares reviewers from guessing "does upgrading the provider change DB sequences?" or "who owns verifying legacy data?"
 
 ---
 
-## 40. Những anti-pattern thường gặp
+## 40. Common Anti-Patterns
 
-| Anti-pattern | Vì sao nguy hiểm | Phương án phù hợp |
+| Anti-Pattern | Why Dangerous | Proper Alternative |
 |---|---|---|
-| Đổi dependency rồi deploy ngay | Không biết runtime/DDL effects | Inventory + gates |
-| Chỉ sửa javax imports | Thiếu framework/metamodel/XML alignment | Migration theo modules |
-| Trộn nhiều provider jars | Runtime có thể chọn nhầm | Explicit implementation |
-| Tin API version là đủ | Provider/driver/DB có support matrix | Target combination |
-| Upgrade DB và provider cùng lúc | Khó cô lập lỗi | Tách trục khi có thể |
-| Bật create-drop để “sửa schema” | Có thể xóa production data | Reviewed migrations |
-| Đổi allocationSize khi rolling | ID collision risk | Generator compatibility proof |
-| Chỉ test schema sạch | Legacy data không được kiểm | Data rehearsal |
-| Dùng H2 làm bằng chứng tất cả DB | Dialect/locks khác | Production-like DB |
-| Chỉ test GET | Mutations/rollback có thể sai | Full CRUD/transaction |
-| Không test bulk/native queries | Bypass filters/callbacks | Explicit coverage |
-| Bỏ qua ACL after provider switch | Data leak | Tenant negative tests |
-| Chỉ so exact SQL text | False regression | Behavioral contract |
-| Không đặt performance budget | N+1 lộ khi production | SQL + latency budgets |
-| Canary mixed writes không test | Key/schema compatibility gap | Mixed-version tests |
-| Rollback chỉ là redeploy | Old code không hiểu new data | Data/schema rollback plan |
-| Drop old column sớm | Mất rollback path | Expand–contract |
-| Backfill một transaction khổng lồ | Locks/WAL/rollback cost | Chunk/checkpoint |
-| Không quan sát cache | Stale/cross-tenant data | Cache migration tests |
-| Bỏ qua background workers | Writers cũ vẫn ghi | Full writer inventory |
-| Tắt failed test để qua gate | Che correctness regression | Root-cause + fix |
+| Swapping dependency and deploying at once | Unknown runtime/DDL effects | Inventory + gates |
+| Changing only `javax` imports | Misses framework/metamodel/XML alignment | Module-by-module migration |
+| Mixing multiple provider JARs | Runtime may pick wrong one | Explicit implementation |
+| Assuming API version alone suffices | Provider/driver/DB require support matrices | Target combination |
+| Upgrading DB and provider simultaneously | Hard to isolate regressions | Separate axes when possible |
+| Enabling `create-drop` to "fix schema" | Can wipe production data | Reviewed migrations |
+| Changing `allocationSize` during rolling deploy | ID collision risk | Proven generator compatibility |
+| Testing only on clean schemas | Legacy data goes untested | Data rehearsal |
+| Using H2 as proof for all DBs | Dialects/locks differ | Production-like DB |
+| Testing only GET endpoints | Mutations/rollbacks may fail | Full CRUD/transactions |
+| Skipping bulk/native query tests | Bypass filters/callbacks | Explicit coverage |
+| Ignoring ACL after provider switch | Data leaks | Tenant negative tests |
+| Comparing exact SQL text only | False regressions | Behavioral contracts |
+| Skipping performance budgets | N+1 surfaces in production | SQL + latency budgets |
+| Skipping canary mixed-write tests | Key/schema compatibility gaps | Mixed-version tests |
+| Treating rollback as just binary redeploy | Old code misreads new data | Data/schema rollback plan |
+| Dropping old columns too early | Loses rollback path | Expand–contract |
+| Backfilling in one giant transaction | Locks/WAL/rollback cost | Chunks/checkpoints |
+| Ignoring cache observability | Stale/cross-tenant data | Cache migration tests |
+| Overlooking background workers | Old writers keep writing | Full writer inventory |
+| Disabling failing tests to pass gates | Masks correctness regressions | Root-cause + fix |
 
 ---
 
-## 41. Bài tập thực hành
+## 41. Practice Exercises
 
-### Bài 1. Nâng provider có phải chỉ đổi Maven/Gradle dependency?
+### Exercise 1. Is upgrading a provider just changing a Maven/Gradle dependency?
 
-**Đáp án:** Không. Cần kiểm API/framework/driver/DB combination, mappings, SQL, transactions, schema, caches, performance và rollback.
+**Answer:** No. Check API/framework/driver/DB combinations, mappings, SQL, transactions, schemas, caches, performance, and rollbacks.
 
-### Bài 2. Đổi `javax.persistence.EntityManager` thành `jakarta.persistence.EntityManager`
+### Exercise 2. Changing `javax.persistence.EntityManager` to `jakarta.persistence.EntityManager`
 
-Một thư viện cũ vẫn nhận type javax. Có thể dùng trực tiếp không?
+An older library still accepts the `javax` type. Can it be used directly?
 
-**Đáp án:** Không có binary compatibility giữa hai types; cần version/module/adapter tương thích.
+**Answer:** There is no binary compatibility between the two types; a compatible version/module/adapter is required.
 
-### Bài 3. Mọi package javax đều phải đổi thành jakarta?
+### Exercise 3. Must every `javax` package change to `jakarta`?
 
-**Đáp án:** Không. Những Java SE packages như `javax.sql.DataSource` không phải một phần namespace migration của Jakarta Persistence.
+**Answer:** No. Java SE packages such as `javax.sql.DataSource` are not part of the Jakarta Persistence namespace migration.
 
-### Bài 4. Provider mới khởi động thành công
+### Exercise 4. The new provider boots successfully
 
-Đã đủ go/no-go?
+Is that enough for go/no-go?
 
-**Đáp án:** Chưa. Cần tests CRUD/queries, schema/data, locks, security và performance evidence.
+**Answer:** Not yet. Test CRUD/queries, schema/data, locks, security, and performance evidence.
 
-### Bài 5. Provider mới thay `GenerationType.AUTO`
+### Exercise 5. The new provider alters `GenerationType.AUTO`
 
-**Đáp án:** Kiểm actual generator và sequence/identity DDL, IDs, batches và mixed-version behavior.
+**Answer:** Inspect the actual generator and sequence/identity DDL, IDs, batching, and mixed-version behavior.
 
-### Bài 6. `allocationSize` đổi từ 1 sang 50
+### Exercise 6. `allocationSize` changes from 1 to 50
 
-Có thể rollout old/new pods đồng thời luôn không?
+Can old and new pods roll out concurrently right away?
 
-**Đáp án:** Không nếu chưa chứng minh allocators/DB sequence settings tương thích. Có thể cần write freeze.
+**Answer:** No, unless allocators and DB sequence settings are proven compatible. A write freeze may be required.
 
-### Bài 7. Enum cũ lưu ordinal
+### Exercise 7. Legacy enums stored as ordinals
 
-Đổi sang STRING chỉ bằng annotation được không?
+Can switching to `STRING` be done solely via annotation?
 
-**Đáp án:** Không. Cần data backfill/mapping và rollback plan.
+**Answer:** No. Requires data backfill/mapping and a rollback plan.
 
-### Bài 8. Legacy data có nulls nhưng target mapping NOT NULL
+### Exercise 8. Legacy data has nulls while target mapping is `NOT NULL`
 
-**Đáp án:** Kiểm data quality và xử lý/backfill trước siết constraint.
+**Answer:** Audit data quality and fix/backfill before tightening constraints.
 
-### Bài 9. Một Hibernate `@Filter` không có bên provider mới
+### Exercise 9. A Hibernate `@Filter` does not exist in the new provider
 
-**Đáp án:** Thay bằng portable query/security layer hoặc DB RLS có test mọi read/write paths.
+**Answer:** Replace with a portable query/security layer or DB RLS tested across all read/write paths.
 
-### Bài 10. JPQL query trước đây dùng HQL extension
+### Exercise 10. A JPQL query previously used an HQL extension
 
-**Đáp án:** Đổi sang JPQL portable hoặc cô lập trong provider adapter; test parse và behavior trên target.
+**Answer:** Rewrite as portable JPQL or isolate in a provider adapter; test parsing and behavior on target.
 
-### Bài 11. Đổi provider thấy ít SQL hơn
+### Exercise 11. Switching providers reduces SQL count
 
-Có chắc nhanh hơn không?
+Is it guaranteed faster?
 
-**Đáp án:** Không. Cần p95/p99, DB CPU, locks, network, memory và correctness.
+**Answer:** No. Measure p95/p99, DB CPU, locks, network, memory, and correctness.
 
-### Bài 12. `@DataJpaTest` flush rồi clear
+### Exercise 12. `@DataJpaTest` flushes then clears
 
-Đã commit test data chưa?
+Has test data committed?
 
-**Đáp án:** Thường chưa; test transaction mặc định rollback cuối test.
+**Answer:** Usually not; test transactions roll back by default at test end.
 
-### Bài 13. Target provider khác thứ tự INSERT
+### Exercise 13. Target provider changes `INSERT` order
 
-**Đáp án:** Chỉ là regression nếu phá FK/constraints/business state hoặc budgets; không ép exact SQL order không được spec bảo đảm.
+**Answer:** It is a regression only if it violates FKs/constraints/business state or budgets; do not enforce exact SQL order unguaranteed by the spec.
 
-### Bài 14. Old app không đọc được status mới
+### Exercise 14. Old app cannot read new statuses
 
-**Đáp án:** Không thể binary rollback an toàn. Cần expand-contract/dual-read hoặc forward-fix plan.
+**Answer:** Binary rollback is unsafe. Require expand–contract/dual-read or a forward-fix plan.
 
-### Bài 15. Data backfill đang chạy thì bị ngắt
+### Exercise 15. Data backfill is interrupted mid-run
 
-**Đáp án:** Dùng checkpoints/chunks/idempotent retry, không chạy lại mù quáng gây duplicate/corruption.
+**Answer:** Use checkpoints/chunks/idempotent retries rather than re-running blindly and risking duplicates/corruption.
 
-### Bài 16. User T1 nhìn thấy row T2 sau upgrade
+### Exercise 16. User T1 sees T2's row after upgrade
 
-**Đáp án:** Security no-go; dừng rollout, kiểm vendor filter/native/cache/tenant scoping và remediation.
+**Answer:** Security no-go; halt rollout, inspect vendor filters/native SQL/cache/tenant scoping, and remediate.
 
-### Bài 17. Testcontainers với H2 thay PostgreSQL
+### Exercise 17. Testcontainers using H2 instead of PostgreSQL
 
-**Đáp án:** H2 không đủ chứng minh PostgreSQL-specific SQL/locks. Dùng DB engine/version đại diện.
+**Answer:** H2 cannot prove PostgreSQL-specific SQL/locks. Use a representative DB engine/version.
 
-### Bài 18. Chuyển Long PK sang UUID cùng đợt nâng
+### Exercise 18. Switching `Long` PK to `UUID` in the same upgrade
 
-**Đáp án:** Đây là data/API migration lớn; tách release nếu có thể, xét FK/event/cache/mixed writers.
+**Answer:** Major data/API migration; separate releases if possible, accounting for FKs/events/caches/mixed writers.
 
-### Bài 19. `@Version` stale update fail tại commit thay vì merge
+### Exercise 19. `@Version` stale update fails at commit instead of merge
 
-**Đáp án:** Có thể là timing khác; test bao toàn transaction và xác nhận final DB state.
+**Answer:** Timing can differ; test across the entire transaction and verify final DB state.
 
-### Bài 20. Old/new providers cùng dùng shared L2 cache
+### Exercise 20. Old/new providers share an L2 cache
 
-**Đáp án:** Cần kiểm format/keys/invalidation; có thể tách cache namespace và warm-up lại.
+**Answer:** Verify formats/keys/invalidation; consider separating cache namespaces and warming up cleanly.
 
-### Bài 21. Canary ít traffic nhưng cùng sequence
+### Exercise 21. Low-traffic canary sharing a sequence
 
-**Đáp án:** Dù ít requests vẫn có thể collision/mixed allocator risk; cần test trước canary.
+**Answer:** Even low traffic carries collision/mixed-allocator risk; test before canary.
 
-### Bài 22. Một background worker bị bỏ quên
+### Exercise 22. A background worker was forgotten
 
-**Đáp án:** Có thể tiếp tục ghi legacy schema/IDs; inventory mọi writer và đưa vào cutover plan.
+**Answer:** It may keep writing legacy schema/IDs; inventory all writers and include them in the cutover plan.
 
-### Bài 23. Restore database snapshot
+### Exercise 23. Restoring a database snapshot
 
-**Đáp án:** Có thể mất writes mới hợp lệ, cần RPO/RTO, reconciliation/approval; không coi là rollback vô hại.
+**Answer:** Can lose valid new writes; requires RPO/RTO, reconciliation/approval, and must never be viewed as a harmless rollback.
 
-### Bài 24. New provider query count tăng 4 → 104
+### Exercise 24. New provider query count jumps from 4 → 104
 
-**Đáp án:** Điều tra N+1/fetch plan, so latency và SLO; không chỉ quan tâm CRUD test pass.
+**Answer:** Investigate N+1/fetch plans, compare latency and SLOs; do not stop at passing CRUD tests.
 
-### Bài 25. Xóa old column ngay sau cutover
+### Exercise 25. Dropping old columns right after cutover
 
-**Đáp án:** Có thể chặn rollback. Chỉ contract sau khi hết rollback window và đã dừng old readers/writers.
+**Answer:** Blocks rollbacks. Contract only after the rollback window closes and legacy readers/writers stop.
 
-### Bài 26. Provider property bị bỏ qua nhưng app vẫn chạy
+### Exercise 26. Provider property is ignored yet the app still runs
 
-**Đáp án:** Kiểm behavior thật như batching/fetch/timeout; vendor-specific config không tự portable.
+**Answer:** Verify real behavior such as batching/fetch/timeouts; vendor-specific configs are not portable.
 
-### Bài 27. Chỉ test một tenant
+### Exercise 27. Testing only a single tenant
 
-**Đáp án:** Không phát hiện cross-tenant leaks; seed T1/T2 và owner/ACL negative cases.
+**Answer:** Misses cross-tenant leaks; seed T1/T2 and owner/ACL negative cases.
 
-### Bài 28. JPA API mới nhưng metamodel compiler vẫn dùng javax
+### Exercise 28. New JPA API while metamodel compiler still uses `javax`
 
-**Đáp án:** Annotation processor mismatch; nâng processor và rebuild generated sources.
+**Answer:** Annotation processor mismatch; upgrade the processor and rebuild generated sources.
 
-### Bài 29. Kiểm toán schema bằng auto-DDL của provider mới
+### Exercise 29. Auditing schema using the new provider's auto-DDL
 
-**Đáp án:** Không xem generated DDL là source of truth nếu migrations quản lý schema; diff và review với schema thực.
+**Answer:** Never treat generated DDL as the source of truth if migrations manage the schema; diff and review against the real schema.
 
-### Bài 30. Cần quyết định go/no-go
+### Exercise 30. Making the go/no-go decision
 
-**Đáp án:** Dựa trên correctness, data reconciliation, compatibility, performance, rollout/rollback readiness và sign-off owners, không chỉ deadline.
+**Answer:** Base it on correctness, data reconciliation, compatibility, performance, rollout/rollback readiness, and owner sign-off—not deadlines alone.
 
 ---
 
-## 42. Checklist trước khi phê duyệt nâng cấp
+## 42. Pre-Approval Upgrade Checklist
 
-1. Đã định nghĩa đúng loại thay đổi: API/provider/platform/DB?
-2. Có owner, business invariants và phạm vi services?
-3. Đã kiểm kê tất cả writers/readers?
-4. Có target support matrix được xác minh?
-5. Có ghi exact runtime versions?
-6. Có dependency BOM/lock reproducible?
-7. Có xử lý javax→jakarta packages/XML/metamodel?
-8. Có inventory provider extensions?
-9. Có plan cho custom types/converters/listeners?
-10. Có mapping review ID/composite keys/associations?
-11. Có schema diff và migration scripts?
-12. Có kế hoạch cho enum/timezone/decimal/UUID data?
-13. Có kiểm dữ liệu legacy trên staging?
-14. Có backfill checkpoint và reconciliation?
-15. Có bảo đảm sequence/generator compatibility?
-16. Có chứng minh mixed-version writes an toàn hoặc chọn write freeze?
-17. Có portable CRUD/transaction tests?
-18. Có test optimistic locking và unique/FK constraints?
-19. Có JPQL/Criteria/native/bulk suites?
-20. Có tenant/ACL negative tests?
-21. Có test fetching, caches và lazy behavior?
-22. Có test Spring/JTA transaction boundary?
-23. Có database Testcontainers production-like?
-24. Có baseline và target performance measurement?
-25. Có ngưỡng SQL/N+1/p95/p99/lock budgets?
-26. Có staging rehearsal và representative data?
-27. Có canary/rollout plan với triggers dừng?
-28. Có rollback binary/config/schema/data phù hợp?
-29. Có RPO/RTO và ownership cho data restore?
-30. Có kiểm old app đọc được new writes nếu rollback dự kiến?
-31. Có kế hoạch outbox/consumer/event compatibility?
-32. Có audit và security logging thích hợp?
-33. Có runbook incident/reconciliation?
-34. Có monitor producer/consumer/DB metrics?
-35. Có go/no-go approval rõ ràng?
-36. Có xác định thời điểm được drop old schema/config?
-37. Có post-cutover verification và incident review?
-38. Có tài liệu hóa các vendor dependencies còn lại?
+1. Is the change category clearly defined: API/provider/platform/DB?
+2. Are owners, business invariants, and service scope documented?
+3. Are all writers/readers inventoried?
+4. Is the target support matrix verified?
+5. Are exact runtime versions recorded?
+6. Is the dependency BOM/lock reproducible?
+7. Are `javax`→`jakarta` packages/XML/metamodels addressed?
+8. Are provider extensions inventoried?
+9. Is there a plan for custom types/converters/listeners?
+10. Have ID/composite key/association mappings been reviewed?
+11. Are schema diffs and migration scripts ready?
+12. Is there a plan for enum/timezone/decimal/UUID data?
+13. Has legacy data been checked on staging?
+14. Are backfill checkpoints and reconciliation ready?
+15. Is sequence/generator compatibility assured?
+16. Are mixed-version writes proven safe or is a write freeze planned?
+17. Are portable CRUD/transaction tests present?
+18. Are optimistic locking and unique/FK constraints tested?
+19. Are JPQL/Criteria/native/bulk suites present?
+20. Are tenant/ACL negative tests present?
+21. Are fetching, caches, and lazy behavior tested?
+22. Are Spring/JTA transaction boundaries tested?
+23. Are production-like Testcontainers databases used?
+24. Are baseline and target performance measurements captured?
+25. Are SQL/N+1/p95/p99/lock budgets set?
+26. Has staging rehearsal run on representative data?
+27. Does the canary/rollout plan have halt triggers?
+28. Are binary/config/schema/data rollbacks addressed?
+29. Are RPO/RTO and data-restore ownership defined?
+30. Is old-app readability of new writes tested if binary rollback is planned?
+31. Are outbox/consumer/event compatibility plans ready?
+32. Are auditing and security logging in place?
+33. Is an incident/reconciliation runbook ready?
+34. Are producer/consumer/DB metrics monitored?
+35. Is go/no-go approval explicit?
+36. Is the timing for dropping old schemas/configs defined?
+37. Are post-cutover verification and incident reviews scheduled?
+38. Are remaining vendor dependencies documented?
 
 ---
 
-## 43. Quy trình tổng thể
+## 43. End-to-End Workflow
 
 ~~~text
-                 Yêu cầu nâng provider / Jakarta Persistence
+                 Provider / Jakarta Persistence upgrade request
                                     |
                                     v
                           Inventory + business invariants
                                     |
                                     v
-                          Chọn supported target stack
+                          Select supported target stack
                                     |
                                     v
                           Compatibility impact analysis
@@ -1670,31 +1670,31 @@ Có chắc nhanh hơn không?
                                 Contract obsolete schema/config
 ~~~
 
-### 43.1. Zero downtime không phải mục tiêu cao hơn tính đúng
+### 43.1. Zero Downtime Never Outranks Correctness
 
-Nếu hai providers không thể ghi an toàn trên cùng sequence/schema, một maintenance window có kiểm soát là lựa chọn đúng đắn hơn mixed deployment gây duplicate keys hoặc mất dữ liệu.
+If two providers cannot write safely against the same sequence/schema, a controlled maintenance window is the right choice over a mixed deployment risking duplicate keys or lost data.
 
-### 43.2. Kết thúc migration chỉ sau dữ liệu được đối soát
+### 43.2. Close the Migration Only After Data Reconciliation
 
-Một deployment xanh trong orchestration platform chưa có nghĩa migration đã hoàn thành. Chỉ đóng thay đổi khi invariants, queries, transaction behavior, security, performance và rollback/closure plan đã được xác nhận.
+A green deployment in the orchestration platform does not mean the migration is finished. Close the change only after invariants, queries, transaction behavior, security, performance, and rollback/closure plans are verified.
 
 ---
 
-## 44. Tổng kết
+## 44. Summary
 
-**Lập kế hoạch nâng phiên bản JPA provider hoặc Jakarta Persistence là một thay đổi của hệ thống dữ liệu, không chỉ là một thay đổi build dependency.** Những việc quan trọng:
+**Planning a JPA provider or Jakarta Persistence upgrade is a data-system change, not merely a build dependency update.** Key takeaways:
 
-1. Tách rõ **API**, **provider**, **framework/platform**, **JDK**, **driver** và **database**; chọn tổ hợp được hỗ trợ thay vì những versions rời rạc.
-2. Kiểm kê runtime/dependency thực tế, bao gồm module cũ, jobs, custom types, caches, query hints và build-time enhancement.
-3. Chuyển `javax.persistence` sang `jakarta.persistence` có chủ đích; cập nhật XML/metamodel/third-party integrations chứ không chỉ source imports.
-4. Review mapping, generated IDs, sequence allocation, enum/time/decimal types và native queries trên **schema production hiện hữu**.
-5. Dùng **migrations được duyệt**, expand–migrate–contract nếu cần tương thích old/new binaries.
-6. Kiểm tra **mixed-version writes**, đặc biệt ID generators và event/data representations, trước khi dùng canary/rolling deployment.
-7. Có portable contract suite, provider/database-specific suite, Testcontainers và concurrency tests; đọc lại dữ liệu từ transaction mới khi kiểm durable state.
-8. Duy trì tenant/ACL predicates, uniqueness, FK integrity, optimistic locking và idempotency như những bất biến không thể thương lượng.
-9. Đo SQL counts, batching, locks, p95/p99, cache và DB resource usage để chặn regression hiệu năng.
-10. Thiết kế rollback **cho binary, cấu hình, schema và dữ liệu mới ghi**, với RPO/RTO/reconciliation rõ ràng; không coi redeploy old code là đủ.
-11. Gắn từng giai đoạn với điều kiện go/no-go, owners, observability, incident runbook và thời điểm contract old schema.
-12. Không xóa cấu hình/column cũ cho đến khi hết rollback window và mọi consumers/writers đã chuyển.
+1. Separate **API**, **provider**, **framework/platform**, **JDK**, **driver**, and **database**; select supported combinations rather than isolated versions.
+2. Inventory actual runtime/dependency graphs, including legacy modules, jobs, custom types, caches, query hints, and build-time enhancement.
+3. Transition `javax.persistence` to `jakarta.persistence` deliberately; update XML/metamodels/third-party integrations beyond source imports.
+4. Review mappings, generated IDs, sequence allocations, enum/time/decimal types, and native queries against the **existing production schema**.
+5. Use **reviewed migrations**, plus expand–migrate–contract when old/new binaries must coexist.
+6. Test **mixed-version writes**, especially ID generators and event/data representations, before canary/rolling deployments.
+7. Maintain portable contract suites, provider/database-specific suites, Testcontainers, and concurrency tests; verify durable state from a fresh transaction.
+8. Enforce tenant/ACL predicates, uniqueness, FK integrity, optimistic locking, and idempotency as non-negotiable invariants.
+9. Measure SQL counts, batching, locks, p95/p99, caches, and DB resource usage to block performance regressions.
+10. Design rollbacks **for binaries, configuration, schemas, and newly written data**, with explicit RPO/RTO/reconciliation; never assume redeploying old code suffices.
+11. Gate each stage on go/no-go criteria, owners, observability, incident runbooks, and explicit contract timing for legacy schemas.
+12. Keep legacy configs/columns until the rollback window expires and all consumers/writers have moved off them.
 
-Một upgrade thành công là upgrade mà **ứng dụng tiếp tục đọc đúng, ghi đúng, kiểm soát concurrency đúng, không lộ dữ liệu và có thể phục hồi khi gặp sự cố**. Khi kế hoạch xác định rõ cách chứng minh từng điều đó trước production, việc thay provider hay nâng Jakarta Persistence trở thành một thay đổi kỹ thuật có kiểm soát thay vì một cuộc thử nghiệm trên dữ liệu thật.
+A successful upgrade is one where **the application continues reading accurately, writing accurately, enforcing concurrency properly, leaking zero data, and recovering cleanly on failure**. When a plan defines how to prove each of those properties before production, changing providers or upgrading Jakarta Persistence becomes a controlled engineering change rather than an experiment on live data.

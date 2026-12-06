@@ -1,57 +1,57 @@
-# Hiểu vai trò agent trong kết nối mạng riêng
+# Understanding the Role of Agents in Private Network Connectivity
 
-## 1. Bài toán kết nối mạng riêng khi chạy Terraform
+## 1. The private networking challenge when running Terraform
 
-Nhiều hệ thống hạ tầng không có endpoint công khai. API quản trị có thể chỉ truy cập được từ VPC, mạng nội bộ, private endpoint hoặc data center của tổ chức. Ví dụ:
+Many infrastructure systems have no public endpoints. Management APIs may be reachable only from a VPC, internal network, private endpoint, or the organization's data center. For example:
 
-- Kubernetes API chỉ mở trong mạng riêng.
-- Database và dịch vụ nội bộ không có public address.
-- Cloud API được truy cập qua private endpoint.
-- DNS nội bộ chỉ phân giải được từ mạng doanh nghiệp.
-- Hệ thống ảo hóa hoặc thiết bị mạng chỉ cho phép kết nối từ subnet quản trị.
-- Registry, module source hoặc API nội bộ cần route và certificate riêng.
+- Kubernetes API exposed only on a private network.
+- Internal databases and services with no public addresses.
+- Cloud APIs accessed through private endpoints.
+- Internal DNS resolving only inside the corporate network.
+- Virtualization systems or network appliances permitting connections only from management subnets.
+- Internal registries, module sources, or APIs requiring private routes and certificates.
 
-HCP Terraform cung cấp control plane để quản lý workspace, state, run queue, policy, approval và lịch sử. Tuy nhiên, nếu Terraform chạy ở môi trường không có đường mạng tới các hệ thống riêng, provider hoặc data source sẽ không thể truy cập chúng.
+HCP Terraform provides the control plane to manage workspaces, state, run queues, policies, approvals, and history. However, if Terraform runs in an environment lacking network paths to those private systems, providers and data sources cannot reach them.
 
-**HCP Terraform agent** giải quyết bài toán này bằng cách chạy Terraform trong môi trường do tổ chức kiểm soát, nơi đã có kết nối mạng tới các hệ thống cần quản lý. Agent chủ động kết nối ra HCP Terraform để nhận công việc và gửi trạng thái, còn các lệnh Terraform chạy từ môi trường mạng riêng của agent.
+**HCP Terraform agents** solve this by running Terraform inside an organization-controlled environment that already has network connectivity to the systems being managed. The agent initiates outbound connections to HCP Terraform to pick up work and send back status, while Terraform commands run from inside the agent's private network environment.
 
-Cách làm này cho phép giữ control plane ở HCP Terraform nhưng đặt execution environment gần các tài nguyên riêng.
+This approach keeps the control plane in HCP Terraform while placing the execution environment close to private resources.
 
-## 2. Agent là gì và agent làm nhiệm vụ nào?
+## 2. What is an agent and what does it do?
 
-Agent là một tiến trình chạy trong hạ tầng của tổ chức. Nó xác thực với HCP Terraform thông qua agent token, tham gia một agent pool và nhận các run được phân công cho pool đó.
+An agent is a process running within the organization's infrastructure. It authenticates with HCP Terraform using an agent token, joins an agent pool, and picks up runs assigned to that pool.
 
-Trong execution mode dùng agent:
+In agent execution mode:
 
-- HCP Terraform tiếp tục quản lý workspace, state, run lifecycle, quyền và approval.
-- Agent nhận cấu hình và công việc thực thi từ HCP Terraform.
-- Terraform CLI chạy trong môi trường của agent.
-- Provider và data source gọi API từ network mà agent có thể truy cập.
-- Agent gửi log, trạng thái và kết quả về HCP Terraform.
-- State vẫn được quản lý theo mô hình remote state của HCP Terraform.
+- HCP Terraform continues managing workspaces, state, run lifecycle, permissions, and approvals.
+- The agent receives configurations and execution jobs from HCP Terraform.
+- Terraform CLI executes inside the agent's environment.
+- Providers and data sources call APIs from the network reachable by the agent.
+- The agent streams logs, status, and results back to HCP Terraform.
+- State continues to be managed under HCP Terraform's remote state model.
 
-Agent là cầu nối thực thi giữa control plane và mạng riêng. Nó không phải VPN server, không tự tạo route vào VPC và không làm cho mọi hệ thống nội bộ tự động truy cập được.
+An agent is an execution bridge between the control plane and a private network. It is not a VPN server, does not create routes into a VPC on its own, and does not automatically make all internal systems reachable.
 
-## 3. Phân biệt control plane và execution environment
+## 3. Distinguishing control plane and execution environment
 
-Hai thành phần cần được hiểu riêng:
+Two components must be understood separately:
 
-| Thành phần | Trách nhiệm | Vị trí |
+| Component | Responsibility | Location |
 |---|---|---|
-| HCP Terraform control plane | Workspace, state, run queue, policy, approval, RBAC và lịch sử | Dịch vụ HCP Terraform |
-| Agent | Nhận run, khởi chạy Terraform và truyền log/trạng thái | Máy ảo, container hoặc compute trong mạng tổ chức |
-| Provider | Gọi API để đọc/tạo/cập nhật/xóa tài nguyên | Chạy trong execution environment của agent |
-| Private services | API, cluster, database hoặc endpoint nội bộ được Terraform quản lý | Mạng riêng của tổ chức |
+| HCP Terraform control plane | Workspaces, state, run queue, policies, approvals, RBAC, and history | HCP Terraform service |
+| Agent | Receive runs, launch Terraform, and stream logs/status | VM, container, or compute inside the organization's network |
+| Provider | Call APIs to read/create/update/delete resources | Runs inside the agent's execution environment |
+| Private services | Internal APIs, clusters, databases, or endpoints managed by Terraform | Organization's private network |
 
-Khi dùng remote execution thông thường, Terraform chạy trong execution environment do HCP Terraform cung cấp. Khi dùng agent execution, Terraform chạy trên agent trong mạng mà tổ chức quản lý.
+When using standard remote execution, Terraform runs in an execution environment provided by HCP Terraform. When using agent execution, Terraform runs on an agent inside a network managed by the organization.
 
-Agent không chuyển toàn bộ control plane vào VPC. HCP Terraform vẫn điều phối run và lưu state; agent chỉ cung cấp nơi thực thi có network reachability phù hợp.
+Agents do not move the entire control plane into the VPC. HCP Terraform still orchestrates runs and stores state; the agent simply provides an execution site with appropriate network reachability.
 
-## 4. Luồng kết nối của agent
+## 4. Agent connection flow
 
-Agent chủ động mở kết nối outbound tới HCP Terraform. Mô hình này thường không yêu cầu HCP Terraform mở kết nối inbound trực tiếp vào VPC của tổ chức.
+The agent initiates outbound connections to HCP Terraform. This model usually avoids requiring HCP Terraform to open direct inbound connections into the organization's VPC.
 
-Luồng khái quát:
+High-level flow:
 
 ~~~mermaid
 flowchart LR
@@ -60,7 +60,7 @@ flowchart LR
       S["Remote state / Policy / Approval"]
     end
 
-    subgraph PRIVATE["Mạng riêng của tổ chức"]
+    subgraph PRIVATE["Organization private network"]
       A["HCP Terraform agent"]
       T["Terraform CLI"]
       P["Provider / Data source"]
@@ -74,42 +74,42 @@ flowchart LR
     T -. "State operations through HCP run context" .-> S
 ~~~
 
-Tùy cách triển khai và dịch vụ được dùng, agent cần truy cập các endpoint HCP Terraform và các nguồn dependency cần thiết. Đường mạng từ agent đến provider API hoặc dịch vụ riêng là đường mạng của tổ chức.
+Depending on deployment and enabled services, the agent must reach HCP Terraform endpoints and required dependency sources. The network path from the agent to provider APIs or private services stays on the organization's own network.
 
-Không nên hiểu sơ đồ là agent tạo một tunnel hai chiều để HCP Terraform truy cập trực tiếp mọi địa chỉ private. Agent nhận việc qua kết nối do chính nó khởi tạo; provider chạy từ agent mới là thành phần gọi các API nội bộ.
+Do not read the diagram as the agent building a bidirectional tunnel allowing HCP Terraform to reach arbitrary private addresses directly. The agent pulls work over connections it initiates itself; providers running from the agent are what call internal APIs.
 
-## 5. Vì sao không cần mở inbound từ Internet vào VPC?
+## 5. Why is no inbound access from the Internet into the VPC required?
 
-Trong mô hình agent, tiến trình agent khởi tạo kết nối ra HCP Terraform qua TLS. Agent duy trì kết nối hoặc cơ chế liên lạc được dịch vụ hỗ trợ để nhận run và gửi kết quả.
+In the agent model, the agent process initiates TLS connections outbound to HCP Terraform. The agent maintains a connection or service-supported communication channel to receive runs and return results.
 
-Nhờ đó, tổ chức thường có thể:
+As a result, organizations can typically:
 
-- Giữ private API không có public ingress.
-- Không mở cổng quản trị từ Internet vào VPC chỉ để HCP Terraform gọi provider.
-- Dùng firewall egress policy để kiểm soát đích kết nối.
-- Đặt agent trong subnet quản trị hoặc network segment riêng.
-- Dùng private DNS và route nội bộ cho các endpoint của provider.
+- Keep private APIs without public ingress.
+- Avoid opening management ports from the Internet into the VPC just for HCP Terraform to call providers.
+- Use egress firewall policies to control connection destinations.
+- Place agents inside dedicated management subnets or network segments.
+- Use private DNS and internal routes for provider endpoints.
 
-Điều này không có nghĩa mạng agent không cần firewall. Agent vẫn cần outbound tới HCP Terraform, provider registry hoặc mirror, module source và các dịch vụ mà cấu hình cần dùng.
+This does not mean the agent's network needs no firewall. The agent still requires outbound access to HCP Terraform, provider registries or mirrors, module sources, and services required by configurations.
 
-Nếu môi trường yêu cầu proxy outbound, TLS inspection hoặc egress allowlist, hãy cấu hình theo yêu cầu mạng của tổ chức và tài liệu phiên bản agent đang chạy.
+If the environment requires an outbound proxy, TLS inspection, or egress allowlist, configure them according to organizational network standards and documentation for the agent version running.
 
-## 6. Agent pool là gì?
+## 6. What is an agent pool?
 
-Agent pool là nhóm logic chứa các agent được đăng ký trong một tổ chức HCP Terraform. Workspace được cấu hình để sử dụng một pool cụ thể khi execution mode là Agent.
+An agent pool is a logical group containing agents registered within an HCP Terraform organization. A workspace is configured to use a specific pool when its execution mode is set to Agent.
 
-Một pool có thể có nhiều agent để tăng khả năng xử lý run đồng thời. Mỗi agent thực hiện một công việc tại một thời điểm; khi không còn agent sẵn sàng, run có thể phải chờ cho đến khi có capacity.
+A pool can contain multiple agents to increase concurrent run capacity. Each agent executes one job at a time; when no agents are available, runs wait until capacity frees up.
 
-Có thể phân pool theo ranh giới:
+Pools can be separated along boundaries such as:
 
-- Mạng production và mạng non-production.
-- Cloud account hoặc subscription.
-- Khu vực địa lý hoặc data center.
-- Nhóm vận hành hoặc domain ứng dụng.
-- Mức độ nhạy cảm và quyền truy cập của workload.
-- Mạng có private endpoint hoặc proxy khác nhau.
+- Production vs. non-production networks.
+- Cloud accounts or subscriptions.
+- Geographic regions or data centers.
+- Operational teams or application domains.
+- Workload sensitivity and access levels.
+- Networks with distinct private endpoints or proxies.
 
-Ví dụ:
+Example:
 
 ~~~text
 Organization
@@ -123,104 +123,104 @@ Organization
     └── agent-prod-02
 ~~~
 
-Mỗi workspace nên gắn với pool có network access và quyền phù hợp. Không gắn workspace production vào pool chỉ có route tới dev hoặc ngược lại.
+Each workspace should be attached to a pool with matching network access and permissions. Never attach a production workspace to a pool that only has routes to dev, or vice versa.
 
-## 7. Agent token và xác thực agent
+## 7. Agent tokens and agent authentication
 
-Khi tạo agent pool, HCP Terraform cung cấp cơ chế tạo token để agent đăng ký và xác thực với pool. Token này là bí mật vận hành và phải được bảo vệ như credential.
+When creating an agent pool, HCP Terraform provides a mechanism to generate tokens for agents to register and authenticate with the pool. This token is an operational secret and must be protected like a credential.
 
-Cần phân biệt:
+Distinguish clearly:
 
-- **Agent token:** xác thực tiến trình agent với HCP Terraform và pool.
-- **Cloud credential:** xác thực provider với AWS, Azure, Google Cloud hoặc API khác.
-- **Backend credential:** xác thực tới state backend nếu kiến trúc có backend riêng.
-- **Application secret:** bí mật mà workload được triển khai sẽ dùng.
+- **Agent token:** authenticates the agent process with HCP Terraform and the pool.
+- **Cloud credential:** authenticates providers with AWS, Azure, Google Cloud, or other APIs.
+- **Backend credential:** authenticates to a state backend if the architecture uses a separate backend.
+- **Application secret:** secrets used by deployed workloads.
 
-Agent token không tự cấp quyền tạo EC2, cập nhật Kubernetes hoặc đọc database. Các quyền đó đến từ credential và policy mà Terraform/provider sử dụng trong execution environment.
+An agent token does not grant permission to create EC2 instances, update Kubernetes, or read databases. Those permissions come from the credentials and policies Terraform/providers use in the execution environment.
 
-Một agent token bị lộ có thể cho phép một tiến trình khác tham gia pool. Vì vậy:
+A leaked agent token could allow another process to join the pool. Therefore:
 
-- Không commit token vào Git.
-- Không ghi token vào Dockerfile hoặc image layer.
-- Không đưa token vào log hoặc output debug.
-- Dùng secret store hoặc cơ chế secret injection của nền tảng chạy agent.
-- Giới hạn quyền đọc secret cho đúng service identity.
-- Thu hồi hoặc tạo lại token khi nghi ngờ bị lộ.
-- Không dùng chung token giữa các tổ chức hoặc môi trường có ranh giới tin cậy khác nhau.
+- Never commit tokens to Git.
+- Never bake tokens into Dockerfiles or image layers.
+- Never print tokens in logs or debug outputs.
+- Use a secret store or the secret injection mechanism of the platform running the agent.
+- Restrict secret read access to the exact service identity.
+- Revoke or regenerate tokens if exposure is suspected.
+- Never share tokens across organizations or environments with different trust boundaries.
 
-## 8. Đặt agent ở đâu trong mạng riêng?
+## 8. Where should agents be placed in a private network?
 
-Agent cần chạy ở vị trí có đủ route và quyền truy cập tới cả control plane lẫn tài nguyên mục tiêu.
+An agent must run somewhere with sufficient routes and access to both the control plane and target resources.
 
-Một số vị trí triển khai:
+Common placement options:
 
-| Vị trí | Khi phù hợp | Lưu ý |
+| Location | When suitable | Considerations |
 |---|---|---|
-| VM trong private subnet | Cần môi trường ổn định và dễ quản trị | Quản lý OS, patch, disk và service lifecycle |
-| Container trên VM | Muốn đóng gói runtime và dependency | Quản lý image, volume, secret và update |
-| Kubernetes trong cluster quản trị | Tổ chức đã có nền tảng orchestration | Cần giới hạn service account, namespace và egress |
-| Compute trong data center | Quản lý hệ thống on-premises | Cần route tới HCP Terraform qua firewall/proxy |
-| Mạng quản trị chuyên dụng | Resource có quyền truy cập nhạy cảm | Cần tách pool và policy theo trust boundary |
+| VM in a private subnet | Need a stable, straightforward environment to manage | Manage OS, patching, disk, and service lifecycle |
+| Container on a VM | Want packaged runtime and dependencies | Manage images, volumes, secrets, and updates |
+| Kubernetes in a management cluster | Organization already operates orchestration | Restrict service accounts, namespaces, and egress |
+| Compute in a data center | Managing on-premises systems | Needs routes to HCP Terraform through firewalls/proxies |
+| Dedicated management network | Resources with sensitive access requirements | Separate pools and policies by trust boundary |
 
-Đặt agent gần hệ thống cần quản lý giúp giảm phụ thuộc vào public ingress hoặc các jump host thủ công. Tuy nhiên, không nên đặt agent vào subnet có quyền truy cập rộng hơn mức cần thiết.
+Placing agents near managed systems reduces reliance on public ingress or manual jump hosts. However, do not place agents inside subnets with broader reachability than necessary.
 
-## 9. Các luồng mạng cần kiểm tra
+## 9. Network flows to verify
 
-Trước khi đăng ký agent, hãy vẽ rõ luồng kết nối:
+Before registering an agent, map out the connection flows explicitly:
 
-| Nguồn | Đích | Mục đích |
+| Source | Destination | Purpose |
 |---|---|---|
-| Agent | HCP Terraform service | Nhận run, gửi log và trạng thái |
-| Agent | Provider API/private endpoint | Terraform quản lý cloud resource hoặc hệ thống nội bộ |
-| Agent | Provider registry hoặc mirror | Tải provider plugin khi init |
-| Agent | Module registry/Git source | Lấy module dependency nếu execution cần |
-| Agent | Internal DNS | Phân giải private hostname |
-| Agent | Proxy hoặc certificate service | Tuân thủ chính sách outbound của tổ chức |
-| Agent | Secret manager | Lấy credential nếu module/provider cần và được cấp quyền |
+| Agent | HCP Terraform service | Pick up runs, stream logs, and send status |
+| Agent | Provider APIs/private endpoints | Terraform manages cloud resources or internal systems |
+| Agent | Provider registry or mirror | Download provider plugins during init |
+| Agent | Module registry/Git sources | Fetch module dependencies during execution |
+| Agent | Internal DNS | Resolve private hostnames |
+| Agent | Proxy or certificate service | Comply with organizational outbound policies |
+| Agent | Secret manager | Fetch credentials if needed and authorized by modules/providers |
 
-Các hostname và endpoint cụ thể phụ thuộc HCP Terraform region, dịch vụ, registry, VCS source và cấu hình mạng. Hãy dùng tài liệu kết nối của nền tảng đang triển khai để tạo allowlist chính xác.
+Exact hostnames and endpoints depend on HCP Terraform region, services, registries, VCS sources, and network setup. Use connectivity documentation for your deployed platform to build an accurate allowlist.
 
-Không mở toàn bộ outbound Internet chỉ để agent chạy được. Hãy xác định đích thực sự cần thiết và kiểm tra log firewall/DNS khi có lỗi.
+Do not open unrestricted outbound Internet access just to get an agent running. Identify truly required destinations and inspect firewall/DNS logs when troubleshooting failures.
 
-## 10. Phân biệt đường điều khiển và đường dữ liệu
+## 10. Distinguishing the control path from the data path
 
-Có hai nhóm kết nối chính:
+There are two main connection groups:
 
-- **Control channel:** agent liên lạc với HCP Terraform để nhận nhiệm vụ và gửi trạng thái.
-- **Execution/data path:** Terraform CLI và provider truy cập API, registry, module source, DNS và dịch vụ nội bộ.
+- **Control channel:** the agent communicates with HCP Terraform to pick up jobs and report status.
+- **Execution/data path:** Terraform CLI and providers access APIs, registries, module sources, DNS, and internal services.
 
-Hai đường này có thể có chính sách mạng khác nhau. Một agent có thể đăng ký thành công với HCP Terraform nhưng plan vẫn thất bại vì không truy cập được Kubernetes API hoặc private DNS.
+These two paths can have different network policies. An agent may successfully register with HCP Terraform while plans still fail because it cannot reach the Kubernetes API or internal DNS.
 
-Ngược lại, agent có thể truy cập provider API nhưng không nhận được run nếu firewall chặn kết nối tới HCP Terraform.
+Conversely, an agent may reach provider APIs yet receive no runs if a firewall blocks connections to HCP Terraform.
 
-Khi troubleshooting, hãy kiểm tra riêng từng đường thay vì chỉ kiểm tra một lệnh ping hoặc một kết nối HTTPS.
+When troubleshooting, test each path separately rather than relying on a single ping or single HTTPS check.
 
-## 11. Cấu hình workspace sử dụng agent pool
+## 11. Configuring a workspace to use an agent pool
 
-Sau khi pool và agent sẵn sàng, workspace cần được cấu hình dùng execution mode Agent và chọn pool phù hợp.
+Once the pool and agents are ready, configure the workspace to use Agent execution mode and select the appropriate pool.
 
-Quy trình khái quát:
+General steps:
 
-1. Tạo agent pool trong organization.
-2. Tạo token cho pool.
-3. Triển khai một hoặc nhiều agent trong mạng phù hợp.
-4. Xác nhận agent xuất hiện ở trạng thái sẵn sàng trong pool.
-5. Mở workspace cần chạy Terraform.
-6. Chọn execution mode là Agent.
-7. Gán workspace vào agent pool đã tạo.
-8. Chạy một plan thử nghiệm.
-9. Xác minh log, provider connectivity và state behavior.
-10. Mở rộng sang các workspace khác sau khi kiểm chứng.
+1. Create an agent pool in the organization.
+2. Create a token for the pool.
+3. Deploy one or more agents inside the appropriate network.
+4. Confirm agents appear ready/online in the pool.
+5. Open the workspace that needs to run Terraform.
+6. Set execution mode to Agent.
+7. Assign the workspace to the created agent pool.
+8. Run a test plan.
+9. Verify logs, provider connectivity, and state behavior.
+10. Expand to additional workspaces after verification.
 
-Một workspace dùng agent pool cần có pool hoạt động và đủ capacity. Nếu pool không có agent sẵn sàng, run có thể chờ hoặc không được xử lý.
+A workspace using an agent pool requires an active pool with sufficient capacity. If the pool has no available agents, runs may queue or remain unprocessed.
 
-Tên mục cài đặt có thể thay đổi theo giao diện HCP Terraform và Terraform Enterprise. Hãy kiểm tra hướng dẫn sản phẩm hiện hành khi cấu hình organization/workspace.
+Settings menu names may vary across HCP Terraform and Terraform Enterprise UIs. Consult current product guides when configuring organizations/workspaces.
 
-## 12. Chạy Terraform trong mạng riêng
+## 12. Running Terraform inside a private network
 
-Khi run được phân công, agent nhận cấu hình và khởi chạy Terraform trong execution environment của nó. Các provider và data source thực hiện kết nối từ máy agent.
+When assigned a run, the agent pulls configuration and launches Terraform in its execution environment. Providers and data sources initiate connections from the agent machine.
 
-Ví dụ cấu hình provider Kubernetes:
+Example Kubernetes provider configuration:
 
 ~~~hcl
 provider "kubernetes" {
@@ -230,31 +230,31 @@ provider "kubernetes" {
 }
 ~~~
 
-Nếu API endpoint chỉ phân giải và truy cập được từ private network, agent phải có:
+If the API endpoint only resolves and accepts traffic from a private network, the agent must have:
 
-- Route tới subnet hoặc private endpoint.
-- DNS resolver có bản ghi nội bộ phù hợp.
-- Firewall cho phép kết nối tới port API.
-- Certificate chain được tin cậy.
-- Credential có quyền cần thiết.
-- Phiên bản provider tương thích với API.
+- A route to the subnet or private endpoint.
+- A DNS resolver with appropriate internal records.
+- Firewall rules allowing traffic to the API port.
+- A trusted certificate chain.
+- Credentials with required permissions.
+- A provider version compatible with the API.
 
-Ví dụ này chỉ minh họa network requirement. Không nên truyền token Kubernetes tĩnh qua variable nếu có thể dùng workload identity hoặc cơ chế credential ngắn hạn phù hợp.
+This example illustrates network requirements only. Avoid passing static Kubernetes tokens via variables when workload identity or suitable short-lived credential mechanisms can be used.
 
-## 13. Agent không thay thế provider credential
+## 13. Agents do not replace provider credentials
 
-Agent token chỉ xác thực agent với HCP Terraform. Nó không đại diện cho quyền cloud mà Terraform cần.
+An agent token only authenticates the agent to HCP Terraform. It does not represent the cloud permissions Terraform needs.
 
-Provider credential có thể đến từ:
+Provider credentials can come from:
 
-- Workload identity hoặc OIDC federation.
-- IAM role gắn với VM/compute identity.
-- Service account hoặc managed identity.
-- Credential chain của SDK.
-- Secret store được bảo vệ.
-- Cơ chế xác thực nội bộ của provider.
+- Workload identity or OIDC federation.
+- An IAM role attached to the VM/compute identity.
+- A service account or managed identity.
+- The SDK's credential chain.
+- A protected secret store.
+- A provider's internal authentication mechanism.
 
-Ví dụ AWS provider có thể dùng credential chain của SDK:
+For example, the AWS provider can use the SDK's credential chain:
 
 ~~~hcl
 provider "aws" {
@@ -262,47 +262,47 @@ provider "aws" {
 }
 ~~~
 
-Nếu agent chạy trên compute có IAM role phù hợp, AWS SDK có thể lấy credential từ môi trường đó theo cấu hình. Cần bảo đảm role chỉ có quyền cho đúng resource và account.
+If the agent runs on compute holding an appropriate IAM role, the AWS SDK can obtain credentials from that environment per configuration. Ensure the role holds permissions only for the intended resources and account.
 
-Không đưa static cloud access key vào agent image hoặc Terraform code. Một agent có thể phục vụ nhiều workspace; vì vậy cần cân nhắc rất kỹ quyền mặc định của machine identity.
+Never embed static cloud access keys in agent images or Terraform code. Because a single agent can serve multiple workspaces, carefully scrutinize default permissions on the machine identity.
 
-## 14. Tách agent pool theo trust boundary
+## 14. Separating agent pools by trust boundary
 
-Một agent có thể có đường mạng tới nhiều hệ thống. Nếu dùng chung pool cho workspace có mức độ tin cậy khác nhau, một cấu hình không đáng tin có thể khai thác quyền network hoặc credential mà agent host có thể truy cập.
+An agent may have network routes to multiple systems. Sharing one pool across workspaces with different trust levels risks an untrusted configuration exploiting network access or credentials reachable from the agent host.
 
-Nên tách pool theo các ranh giới như:
+Separate pools by boundaries such as:
 
-- Production so với non-production.
-- Tenant hoặc business unit.
+- Production vs. non-production.
+- Tenant or business unit.
 - Account/subscription.
-- Mạng quản trị và mạng ứng dụng.
-- Workload có quyền đọc secret so với workload không cần.
-- Hệ thống có yêu cầu compliance khác nhau.
+- Management networks vs. application networks.
+- Workloads authorized to read secrets vs. workloads that are not.
+- Systems with differing compliance requirements.
 
-Ví dụ, agent pool production chỉ nên có route tới các endpoint production cần quản lý, và chỉ workspace được phê duyệt mới được gán vào pool đó.
+For instance, a production agent pool should only have routes to the production endpoints it needs to manage, and only approved workspaces should be assigned to that pool.
 
-Không xem agent pool chỉ là cách tăng concurrency. Pool còn là ranh giới thực thi và network trust.
+Do not treat agent pools solely as a way to add concurrency. A pool is also an execution and network trust boundary.
 
-## 15. Least privilege cho agent host
+## 15. Least privilege for the agent host
 
-Agent host cần quyền để:
+An agent host needs permissions to:
 
-- Chạy tiến trình agent.
-- Đọc agent token từ secret injection.
-- Tải cấu hình và dependency cần thiết.
-- Chạy Terraform CLI và provider plugin.
-- Kết nối tới endpoint được cho phép.
-- Ghi log và dữ liệu tạm trong phạm vi cần thiết.
+- Run the agent process.
+- Read the agent token from secret injection.
+- Download required configurations and dependencies.
+- Execute Terraform CLI and provider plugins.
+- Connect to permitted endpoints.
+- Write logs and temporary data within needed paths.
 
-Agent không nên chạy bằng quyền root nếu không cần. Trên VM hoặc container, hãy dùng user riêng, filesystem permission hẹp, hạn chế capabilities và không mount Docker socket hoặc host path nhạy cảm nếu không có lý do rõ ràng.
+Agents should not run as root unless necessary. On VMs or containers, use a dedicated user, narrow filesystem permissions, restrict capabilities, and avoid mounting the Docker socket or sensitive host paths without clear justification.
 
-Cũng cần kiểm soát quyền của workload trên agent. Provider plugin, module, provisioner và external data source có thể thực thi mã trong context của agent. Vì vậy, người có quyền thay đổi cấu hình được chạy trên pool thực chất có thể tác động tới execution environment và network mà pool truy cập.
+Also control what workloads can run on agents. Provider plugins, modules, provisioners, and external data sources can execute code in the agent's context. Anyone authorized to change configurations executed on a pool can effectively act inside the execution environment and networks that pool reaches.
 
-## 16. Chạy agent bằng container
+## 16. Running agents in containers
 
-Container giúp chuẩn hóa môi trường và dễ quản lý phiên bản. Có thể chạy agent bằng image chính thức của HashiCorp, với version được pin theo chính sách của tổ chức.
+Containers standardize environments and simplify version management. You can run agents using HashiCorp's official image, pinning versions per organizational policy.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ~~~bash
 docker run -d \
@@ -312,114 +312,114 @@ docker run -d \
   hashicorp/tfc-agent:<pinned-version>
 ~~~
 
-Trong ví dụ, biến môi trường `TFC_AGENT_TOKEN` đã được cung cấp an toàn cho Docker daemon. Không thay placeholder bằng token thật trong tài liệu hoặc commit file chứa secret.
+In this example, the `TFC_AGENT_TOKEN` environment variable is passed securely to the Docker daemon. Never replace placeholders with real tokens in documentation or commit files containing secrets.
 
-Các điểm cần chú ý:
+Points to watch:
 
-- Pin agent image version hoặc digest thay vì dùng tag mutable.
-- Lấy token từ secret manager hoặc secret injection.
-- Giới hạn quyền container.
-- Dùng filesystem tạm hoặc volume được bảo vệ.
-- Giới hạn CPU/memory để tránh ảnh hưởng workload khác.
-- Cấu hình restart policy và health monitoring.
-- Thu thập log mà không lộ token.
-- Cập nhật agent theo quy trình có kiểm thử.
+- Pin the agent image version or digest instead of using mutable tags.
+- Supply tokens from a secret manager or secret injection.
+- Restrict container privileges.
+- Use ephemeral filesystems or protected volumes.
+- Limit CPU/memory to prevent affecting adjacent workloads.
+- Configure restart policies and health monitoring.
+- Collect logs without exposing tokens.
+- Update agents through a tested rollout process.
 
-Không bake token vào image bằng `ENV` hoặc `ARG` trong Dockerfile vì token có thể tồn tại trong image metadata hoặc layer.
+Never bake tokens into images via `ENV` or `ARG` in a Dockerfile, as tokens remain inside image metadata or layers.
 
-## 17. Triển khai nhiều agent để tăng capacity
+## 17. Deploying multiple agents for higher capacity
 
-Một agent xử lý một run tại một thời điểm. Khi nhiều workspace cùng gửi run vào một pool, số agent sẵn sàng ảnh hưởng trực tiếp tới thời gian chờ.
+One agent processes one run at a time. When multiple workspaces submit runs to a pool concurrently, the number of available agents directly affects wait time.
 
-Ví dụ:
+Example:
 
 ~~~text
 agent-pool-production
-  agent-prod-01  -> đang xử lý run A
-  agent-prod-02  -> đang xử lý run B
-  agent-prod-03  -> sẵn sàng nhận run C
+  agent-prod-01  -> running run A
+  agent-prod-02  -> running run B
+  agent-prod-03  -> idle and ready for run C
 ~~~
 
-Khi pool có nhiều agent, HCP Terraform có thể phân phối công việc tới agent có capacity. Điều này tăng khả năng xử lý song song giữa các workspace, nhưng không có nghĩa một workspace sẽ tự động chạy nhiều apply đồng thời trên cùng state.
+When a pool has multiple agents, HCP Terraform can distribute work to idle agents. This increases parallelism across workspaces, though it does not mean a single workspace automatically runs multiple concurrent applies against the same state.
 
-Hãy xác định capacity dựa trên:
+Size capacity based on:
 
-- Số workspace có run thường xuyên.
-- Thời gian trung bình của plan/apply.
-- Tần suất VCS-triggered run.
-- Giờ cao điểm.
-- Tài nguyên CPU, RAM và network của agent host.
-- Quota API và giới hạn dịch vụ nội bộ.
-- Yêu cầu cách ly môi trường.
+- Number of active workspaces with frequent runs.
+- Average plan/apply duration.
+- Frequency of VCS-triggered runs.
+- Peak hours.
+- CPU, RAM, and network resources of agent hosts.
+- API quotas and internal service limits.
+- Environment isolation requirements.
 
-Không scale agent chỉ dựa vào số lượng workspace. Cần theo dõi queue time, agent utilization, run duration và lỗi provider.
+Do not scale agents based on workspace count alone. Monitor queue times, agent utilization, run durations, and provider errors.
 
-## 18. Availability và vận hành agent pool
+## 18. Availability and operating an agent pool
 
-Agent là thành phần trong đường thực thi. Nếu tất cả agent trong pool dừng, run có thể bị chờ dù HCP Terraform control plane vẫn hoạt động bình thường.
+Agents sit directly in the execution path. If every agent in a pool stops, runs will wait even when the HCP Terraform control plane is healthy.
 
-Các biện pháp:
+Practices:
 
-- Chạy nhiều agent khi workload cần high availability hoặc concurrency.
-- Đặt agent trên host hoặc failure domain khác nhau.
-- Theo dõi trạng thái agent và tiến trình.
-- Dùng process supervisor hoặc orchestration restart policy.
-- Giám sát disk, memory, CPU và network.
-- Có quy trình thay agent bị lỗi.
-- Giữ agent version tương thích với nền tảng.
-- Kiểm tra token và connectivity sau khi restart.
+- Run multiple agents when workloads require high availability or concurrency.
+- Place agents across distinct hosts or failure domains.
+- Monitor agent and process health.
+- Use a process supervisor or orchestration restart policy.
+- Monitor disk, memory, CPU, and networking.
+- Maintain procedures to replace failed agents.
+- Keep agent versions compatible with the platform.
+- Verify tokens and connectivity after restarts.
 
-Nhiều agent trong cùng một host không bảo vệ khỏi sự cố host. Nếu cần chịu lỗi máy hoặc zone, đặt agent trên các failure domain khác nhau.
+Multiple agents on the same host do not protect against host failure. To tolerate machine or zone outages, place agents across distinct failure domains.
 
-## 19. Agent và private DNS
+## 19. Agents and private DNS
 
-Private API thường dùng hostname chỉ phân giải trong mạng nội bộ. Agent cần dùng đúng DNS resolver và search domain của môi trường.
+Private APIs typically use hostnames resolving only inside internal networks. Agents need the environment's proper DNS resolvers and search domains.
 
-Một số lỗi phổ biến:
+Common issues:
 
-- Agent dùng DNS public nên không tìm thấy private hostname.
-- Split-horizon DNS trả địa chỉ khác với môi trường mong đợi.
-- Resolver không có route tới DNS server nội bộ.
-- Certificate hostname không khớp tên truy cập.
-- TTL hoặc cache DNS khiến agent dùng địa chỉ cũ.
-- Container không kế thừa DNS config như host.
+- Agent uses public DNS and cannot resolve private hostnames.
+- Split-horizon DNS returns an address different from the expected environment.
+- Resolver lacks routes to internal DNS servers.
+- Certificate hostname mismatches the accessed name.
+- DNS TTL or caching causes the agent to use stale addresses.
+- Containers fail to inherit host DNS settings.
 
-Khi kiểm tra, hãy thực hiện từ chính execution environment của agent. Việc hostname phân giải được trên laptop developer không chứng minh container/VM agent cũng phân giải được.
+When testing, run diagnostics from inside the agent's exact execution environment. Resolving a hostname on a developer laptop does not prove the agent container/VM can resolve it.
 
-Không sửa provider endpoint thành IP tĩnh chỉ để vượt lỗi DNS nếu kiến trúc yêu cầu hostname và TLS validation.
+Never hard-code provider endpoints to static IPs merely to bypass DNS issues if the architecture relies on hostnames and TLS validation.
 
-## 20. Proxy, firewall và TLS
+## 20. Proxies, firewalls, and TLS
 
-Môi trường enterprise thường yêu cầu agent đi qua outbound proxy hoặc firewall egress.
+Enterprise environments often require agents to traverse outbound proxies or egress firewalls.
 
-Cần kiểm tra:
+Verify:
 
-- Agent có kết nối TLS tới HCP Terraform endpoints không?
-- Proxy có hỗ trợ các kiểu kết nối mà agent cần không?
-- Certificate chain của proxy có được trust trong agent runtime không?
-- Firewall có chặn provider API/private endpoint không?
-- DNS có phân giải đúng khi đi qua proxy không?
-- Provider plugin có cần truy cập registry hoặc mirror không?
-- Internal API có yêu cầu client certificate hoặc custom CA không?
+- Can the agent establish TLS connections to HCP Terraform endpoints?
+- Does the proxy support the connection types the agent requires?
+- Is the proxy's certificate chain trusted inside the agent runtime?
+- Do firewalls block provider APIs/private endpoints?
+- Does DNS resolve accurately when traversing the proxy?
+- Do provider plugins need access to a registry or mirror?
+- Do internal APIs require client certificates or custom CAs?
 
-Không tắt TLS verification để xử lý lỗi certificate. Hãy cài CA certificate phù hợp và cấu hình trust store của runtime/provider.
+Never disable TLS verification to work around certificate errors. Install the appropriate CA certificates and configure the runtime/provider trust store.
 
-Nếu bật TLS inspection, cần xác minh agent và mọi công cụ chạy bên trong có thể xác minh certificate chain được proxy phát hành. Không đưa private key CA vào image dùng chung.
+If TLS inspection is enabled, verify the agent and all tools running inside it can validate proxy-issued certificate chains. Never embed CA private keys inside shared images.
 
-## 21. Agent truy cập provider registry và module source
+## 21. Agent access to provider registries and module sources
 
-Agent cần chạy Terraform CLI, vì vậy execution environment phải có dependency cần thiết:
+Agents run Terraform CLI, so the execution environment needs required dependencies:
 
-- Terraform CLI version đúng.
-- Provider plugin theo `.terraform.lock.hcl`.
-- Module source theo cấu hình.
-- Private registry credential nếu cần.
-- Network access tới registry hoặc mirror.
-- CA/proxy phù hợp.
+- Accurate Terraform CLI version.
+- Provider plugins per `.terraform.lock.hcl`.
+- Module sources per configuration.
+- Private registry credentials if needed.
+- Network access to registries or mirrors.
+- Appropriate CA/proxy settings.
 
-Nếu mạng private không cho phép truy cập public registry, tổ chức có thể dùng provider mirror hoặc registry nội bộ theo kiến trúc được hỗ trợ.
+If private networks block public registries, organizations can use a provider mirror or internal registry under a supported architecture.
 
-Ví dụ cấu hình provider installation mirror trong CLI configuration:
+Example configuring a provider installation mirror in CLI configuration:
 
 ~~~hcl
 provider_installation {
@@ -434,147 +434,147 @@ provider_installation {
 }
 ~~~
 
-File CLI configuration này thuộc môi trường agent, không phải Terraform module HCL. Cần bảo đảm mirror có đủ provider version và checksum theo lock file.
+This CLI configuration file belongs to the agent environment, not Terraform module HCL. Ensure the mirror contains all required provider versions and checksums matching the lock file.
 
-Module source cũng cần được truy cập từ agent hoặc được cung cấp qua cơ chế phù hợp. Không giả định agent tự có quyền đọc mọi private Git repository chỉ vì agent đã đăng ký với HCP Terraform.
+Module sources must also be reachable from the agent or supplied via an appropriate mechanism. Never assume an agent automatically has permission to read every private Git repository simply because it is registered with HCP Terraform.
 
-## 22. Agent không tự giải quyết private VCS connectivity
+## 22. Agents do not automatically solve private VCS connectivity
 
-Cần phân biệt nguồn cấu hình và execution network.
+Distinguish configuration sources from the execution network.
 
-HCP Terraform có thể tích hợp VCS để nhận thay đổi từ repository và tạo run. Agent giúp Terraform thực thi trong mạng riêng, nhưng không nên giả định việc có agent tự động giải quyết mọi vấn đề kết nối từ HCP Terraform control plane tới VCS server riêng.
+HCP Terraform can integrate with VCS to receive repository changes and trigger runs. Agents let Terraform execute inside a private network, yet do not assume having an agent automatically resolves every connectivity issue between the HCP Terraform control plane and a private VCS server.
 
-Nếu VCS server chỉ truy cập nội bộ, hãy kiểm tra phương thức tích hợp VCS được hỗ trợ, yêu cầu network connectivity và cách phân phối configuration version. Agent execution và private VCS integration là hai vấn đề kiến trúc liên quan nhưng khác nhau.
+If a VCS server is reachable only internally, check supported VCS integration methods, network connectivity requirements, and how configuration versions are delivered. Agent execution and private VCS integration are related but distinct architectural concerns.
 
-Đối với private module source hoặc provider mirror mà Terraform CLI cần tải trong lúc run, hãy kiểm tra kết nối từ agent tới nguồn đó.
+For private module sources or provider mirrors that Terraform CLI fetches during runs, verify connectivity from the agent to those sources.
 
-## 23. Agent và remote state
+## 23. Agents and remote state
 
-Khi workspace dùng HCP Terraform làm remote state, HCP Terraform tiếp tục quản lý state version và locking theo run context. Agent thực thi Terraform trong mạng riêng nhưng không biến state thành local state lâu dài trên agent host.
+When a workspace uses HCP Terraform as remote state, HCP Terraform continues managing state versions and locking within the run context. The agent executes Terraform inside the private network without turning state into persistent local state on the agent host.
 
-Điều này có một số lợi ích:
+Benefits include:
 
-- State và lịch sử run tập trung ở control plane.
-- Quyền truy cập workspace và state vẫn theo RBAC của HCP Terraform.
-- Agent không cần trở thành nơi lưu trữ state lâu dài.
-- Nhiều agent trong pool có thể thực thi các run theo cơ chế điều phối của HCP Terraform.
+- State and run history stay centralized in the control plane.
+- Workspace and state access follow HCP Terraform RBAC.
+- Agents do not become long-term state storage locations.
+- Multiple agents in a pool can execute runs under HCP Terraform coordination.
 
-Tuy nhiên, execution environment vẫn có thể tạm thời xử lý dữ liệu nhạy cảm từ cấu hình, provider hoặc plan. Cần bảo vệ filesystem, log, cache và host lifecycle.
+Nevertheless, the execution environment temporarily processes sensitive data from configurations, providers, or plans. Protect filesystems, logs, caches, and host lifecycles.
 
-Nếu cấu hình dùng backend khác ngoài HCP Terraform, credential và network requirement của backend đó cần được thiết kế riêng. Agent không tự cấp quyền backend.
+If configurations use a backend other than HCP Terraform, design that backend's credentials and network requirements separately. Agents do not confer backend permissions on their own.
 
-## 24. Quyền cloud và quyền truy cập private service
+## 24. Cloud permissions and private service access
 
-Agent host có network route không đồng nghĩa Terraform có quyền gọi API. Cần đồng thời thỏa mãn:
+An agent host having a network route does not mean Terraform holds API permissions. All of the following must hold simultaneously:
 
-1. Có route và firewall path.
-2. DNS phân giải đúng.
-3. TLS certificate được xác minh.
-4. Credential hợp lệ.
-5. IAM/RBAC cho phép hành động.
-6. Provider endpoint và version đúng.
+1. Valid routes and firewall paths.
+2. Proper DNS resolution.
+3. Verified TLS certificates.
+4. Valid credentials.
+5. IAM/RBAC allowing the action.
+6. Matching provider endpoints and versions.
 
-Ví dụ, agent có thể kết nối tới Kubernetes API nhưng provider bị từ chối vì token thiếu quyền đọc namespace. Hoặc credential có quyền đầy đủ nhưng route tới private endpoint bị firewall chặn.
+For instance, an agent can reach the Kubernetes API yet the provider fails because its token lacks permission to read a namespace. Or credentials may hold full permissions while a firewall blocks routes to the private endpoint.
 
-Hãy phân loại lỗi theo network, DNS, TLS, authentication, authorization và provider schema để tìm đúng nguyên nhân.
+Classify errors by network, DNS, TLS, authentication, authorization, and provider schema to pinpoint root causes.
 
-## 25. Quan sát agent và run
+## 25. Observing agents and runs
 
-Cần theo dõi cả trạng thái agent lẫn trạng thái run:
+Monitor both agent status and run status:
 
 **Agent health**
 
-- Agent có đang online/ready không?
-- Agent version có phù hợp không?
-- Agent có kết nối HCP Terraform ổn định không?
-- Host còn đủ CPU, RAM và disk không?
-- Token có bị thu hồi hoặc cấu hình sai không?
-- Có lỗi DNS, proxy hoặc TLS không?
+- Is the agent online/ready?
+- Is the agent version appropriate?
+- Is the agent maintaining stable connectivity to HCP Terraform?
+- Does the host have sufficient CPU, RAM, and disk?
+- Was the token revoked or misconfigured?
+- Are there DNS, proxy, or TLS errors?
 
 **Run health**
 
-- Run có được đưa vào queue không?
-- Pool có agent sẵn sàng không?
-- Terraform init có tải được provider/module không?
-- Provider có kết nối được private endpoint không?
-- Plan/apply có bị từ chối do IAM/RBAC không?
-- State lock có được lấy và nhả đúng không?
-- Log có chỉ ra lỗi ở control channel hay execution path không?
+- Is the run entering the queue?
+- Does the pool have an available agent?
+- Does `terraform init` download providers/modules?
+- Can providers connect to private endpoints?
+- Is plan/apply rejected due to IAM/RBAC?
+- Are state locks acquired and released properly?
+- Do logs point to control-channel or execution-path errors?
 
-Không chỉ dựa vào trạng thái “agent online”. Agent online chứng minh nó liên lạc được với control plane ở mức cần thiết, không chứng minh mọi private API đều truy cập được.
+Do not rely solely on an "agent online" indicator. An online agent proves control-plane communication works as needed; it does not prove every private API is reachable.
 
-## 26. Troubleshooting theo lớp
+## 26. Layered troubleshooting
 
-| Triệu chứng | Lớp cần kiểm tra | Hướng xử lý |
+| Symptom | Layer to inspect | Troubleshooting direction |
 |---|---|---|
-| Agent không xuất hiện trong pool | Token/control channel | Kiểm tra token, organization/pool và outbound TLS |
-| Agent online nhưng run chờ lâu | Pool capacity/queue | Kiểm tra số agent, run queue và workspace assignment |
-| Agent nhận run nhưng init thất bại | Registry/module dependency | Kiểm tra DNS, proxy, mirror, lock file và credentials |
-| Provider timeout | Network path | Kiểm tra route, firewall, private endpoint và DNS |
-| TLS handshake failure | Certificate/proxy | Kiểm tra CA trust, hostname và TLS inspection |
-| API trả 401 | Authentication | Kiểm tra token hoặc cloud credential |
-| API trả 403 | Authorization | Kiểm tra IAM/RBAC và resource scope |
-| Private hostname không resolve | DNS | Kiểm tra resolver từ chính agent runtime |
-| Agent dừng giữa run | Host/runtime | Kiểm tra OOM, disk, process supervisor và host events |
-| Run bị lock hoặc stale | State/run lifecycle | Kiểm tra workspace queue, state lock và run trước đó |
+| Agent missing from pool | Token/control channel | Check token, organization/pool, and outbound TLS |
+| Agent online but runs wait long | Pool capacity/queue | Check agent count, run queue, and workspace assignment |
+| Agent picks up run but init fails | Registry/module dependencies | Check DNS, proxy, mirrors, lock file, and credentials |
+| Provider timeouts | Network path | Check routes, firewalls, private endpoints, and DNS |
+| TLS handshake failure | Certificates/proxy | Check CA trust, hostnames, and TLS inspection |
+| API returns 401 | Authentication | Check tokens or cloud credentials |
+| API returns 403 | Authorization | Check IAM/RBAC and resource scope |
+| Private hostname does not resolve | DNS | Check resolver from inside the agent runtime |
+| Agent stops mid-run | Host/runtime | Check OOM, disk, process supervisor, and host events |
+| Run locked or stale | State/run lifecycle | Check workspace queue, state locks, and previous runs |
 
-Khi troubleshooting, ghi nhận run ID, workspace, agent name, thời điểm và lớp lỗi. Không gửi agent token, cloud credential hoặc raw state vào ticket/log công khai.
+When troubleshooting, record the run ID, workspace, agent name, timestamp, and failure layer. Never post agent tokens, cloud credentials, or raw state into public tickets/logs.
 
-## 27. Những giới hạn cần hiểu
+## 27. Limitations to understand
 
-Agent giúp đưa execution vào mạng riêng, nhưng không giải quyết mọi vấn đề kết nối hoặc bảo mật:
+Agents bring execution into private networks, yet they do not solve every connectivity or security challenge:
 
-- Không tự tạo VPN hoặc route tới private subnet.
-- Không tự cấp credential cho provider.
-- Không thay thế IAM/RBAC.
-- Không làm cho HCP Terraform control plane truy cập trực tiếp mọi private endpoint.
-- Không tự giải quyết private VCS integration.
-- Không loại bỏ nhu cầu truy cập registry/module source.
-- Không thay thế state locking hoặc workspace access control.
-- Không làm cho provider plugin và mã cấu hình trở nên đáng tin.
-- Không bảo đảm high availability nếu chỉ có một agent/host.
-- Không bảo vệ dữ liệu tạm nếu agent host và filesystem không được bảo vệ.
+- Do not automatically create VPNs or routes into private subnets.
+- Do not automatically provision provider credentials.
+- Do not replace IAM/RBAC.
+- Do not allow the HCP Terraform control plane direct access to arbitrary private endpoints.
+- Do not automatically solve private VCS integration.
+- Do not eliminate the need to access registries/module sources.
+- Do not replace state locking or workspace access controls.
+- Do not make provider plugins or configuration code inherently trustworthy.
+- Do not ensure high availability with only a single agent/host.
+- Do not protect temporary data if the agent host and filesystem are unsecured.
 
-Cần thiết kế network, identity, execution và state như các lớp độc lập nhưng phối hợp với nhau.
+Design networking, identity, execution, and state as independent yet coordinated layers.
 
-## 28. Checklist triển khai agent cho mạng riêng
+## 28. Checklist for deploying agents in private networks
 
-**Kiến trúc**
+**Architecture**
 
-- Đã xác định API/private endpoint nào Terraform cần truy cập chưa?
-- Agent được đặt trong subnet hoặc network segment phù hợp chưa?
-- Control plane và execution path đã được phân biệt chưa?
-- Workspace đã được gán đúng agent pool chưa?
-- Có tách pool theo production/non-production và trust boundary không?
+- Have all APIs/private endpoints Terraform needs to reach been identified?
+- Are agents placed in appropriate subnets or network segments?
+- Are control plane and execution paths clearly distinguished?
+- Are workspaces assigned to the right agent pools?
+- Are pools separated by production/non-production and trust boundaries?
 
-**Kết nối**
+**Connectivity**
 
-- Agent có outbound TLS tới HCP Terraform không?
-- DNS, proxy và CA trust đã đúng chưa?
-- Có route tới provider API/private endpoint không?
-- Provider registry, module source hoặc mirror có truy cập được không?
-- VCS connectivity đã được đánh giá riêng chưa?
+- Do agents have outbound TLS to HCP Terraform?
+- Are DNS, proxies, and CA trust configured accurately?
+- Are routes open to provider APIs/private endpoints?
+- Are provider registries, module sources, or mirrors reachable?
+- Has VCS connectivity been evaluated separately?
 
-**Danh tính và quyền**
+**Identity and permissions**
 
-- Agent token được lưu an toàn và có quy trình thu hồi chưa?
-- Cloud credential có tách khỏi agent token không?
-- Agent host và provider role có least privilege không?
-- Workspace được phép dùng pool đã được kiểm soát chưa?
-- Có tránh chạy mã không tin cậy trên pool production không?
+- Are agent tokens stored securely with revocation procedures?
+- Are cloud credentials separated from agent tokens?
+- Do agent hosts and provider roles follow least privilege?
+- Are workspaces allowed to use the pool strictly controlled?
+- Is untrusted code prevented from running on production pools?
 
-**Vận hành**
+**Operations**
 
-- Agent có monitoring và restart policy không?
-- Capacity có đáp ứng số run đồng thời không?
-- Có nhiều agent trên các failure domain khi cần HA không?
-- Agent version có được quản lý và cập nhật không?
-- Có log và runbook cho network, DNS, TLS, IAM và cleanup không?
+- Do agents have monitoring and restart policies?
+- Does capacity match concurrent run volume?
+- Are multiple agents spread across failure domains when HA is needed?
+- Are agent versions managed and updated?
+- Are logs and runbooks in place for networking, DNS, TLS, IAM, and cleanup?
 
-## 29. Ghi nhớ
+## 29. Key takeaways
 
-HCP Terraform agent cho phép Terraform chạy trong mạng riêng do tổ chức kiểm soát, trong khi HCP Terraform tiếp tục quản lý workspace, run lifecycle, policy, approval và remote state. Agent chủ động kết nối outbound tới control plane, nhận run và gửi log/trạng thái; Terraform CLI và provider chạy từ môi trường agent nên có thể truy cập private API, DNS và endpoint mà mạng của agent cho phép.
+HCP Terraform agents let Terraform execute inside an organization-controlled private network while HCP Terraform continues managing workspaces, run lifecycles, policies, approvals, and remote state. Agents initiate outbound connections to the control plane, pull runs, and stream logs/status; Terraform CLI and providers run from the agent environment so they can reach private APIs, DNS, and endpoints allowed by the agent's network.
 
-Agent pool là ranh giới nhóm thực thi và capacity. Hãy gán workspace vào pool phù hợp, tách pool theo trust boundary, bảo vệ agent token, cấp cloud credential riêng với quyền tối thiểu và kiểm soát outbound network. Agent online không chứng minh provider API đã truy cập được; cần kiểm tra riêng control channel, registry/module source, DNS, route, TLS, authentication và authorization.
+An agent pool is an execution grouping and capacity boundary. Assign workspaces to matching pools, separate pools by trust boundaries, protect agent tokens, issue separate least-privilege cloud credentials, and control outbound networking. An online agent does not prove provider APIs are reachable; separately verify the control channel, registry/module sources, DNS, routes, TLS, authentication, and authorization.
 
-Agent không phải VPN, không tự cấp quyền provider và không làm HCP Terraform control plane truy cập trực tiếp vào mạng nội bộ. Thiết kế tốt kết hợp agent placement, egress policy, identity federation, state/RBAC, monitoring và quy trình vận hành để triển khai hạ tầng riêng một cách có kiểm soát.
+Agents are not VPNs, do not grant provider permissions automatically, and do not give the HCP Terraform control plane direct access into internal networks. Good designs combine agent placement, egress policies, identity federation, state/RBAC controls, monitoring, and operational procedures to deploy private infrastructure under control.

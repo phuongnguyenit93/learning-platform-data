@@ -1,12 +1,12 @@
-# Ánh xạ thuộc tính cơ bản bằng @Basic và @Column trong JPA
+# Mapping Basic Attributes with @Basic and @Column in JPA
 
-## 1. Thuộc tính cơ bản là gì?
+## 1. What Is a Basic Attribute?
 
-Trong Jakarta Persistence (JPA), một **entity** là đối tượng Java có danh tính bền vững, được ánh xạ vào dữ liệu trong cơ sở dữ liệu quan hệ. Ngoài khóa chính và các quan hệ với entity khác, entity còn chứa những thuộc tính đơn giản như tên, giá, số lượng, ngày tạo, trạng thái, hoặc một đoạn văn bản. Những thuộc tính đó thường được ánh xạ thành **các cột của bảng**.
+In Jakarta Persistence (JPA), an **entity** is a Java object with a persistent identity, mapped to data in a relational database. In addition to its primary key and associations with other entities, an entity contains simple attributes such as a name, price, quantity, creation date, status, or a piece of text. Those attributes are typically mapped to **table columns**.
 
-Ví dụ, một sản phẩm có dữ liệu như sau:
+For example, a product has the following data:
 
-| Thuộc tính trong Java | Kiểu Java | Cột trong bảng |
+| Java Attribute | Java Type | Table Column |
 |---|---|---|
 | id | Long | id |
 | sku | String | sku |
@@ -15,18 +15,18 @@ Ví dụ, một sản phẩm có dữ liệu như sau:
 | stockQuantity | int | stock_quantity |
 | active | boolean | active |
 
-Trong trường hợp cơ bản, một thuộc tính Java tương ứng với một cột SQL; JPA đọc giá trị cột thành thuộc tính và ghi giá trị thuộc tính trở lại cột khi persistence context được đồng bộ. Hai annotation quan trọng để điều chỉnh hành vi đó là:
+In the basic case, one Java attribute corresponds to one SQL column; JPA reads the column value into the attribute and writes the attribute value back to the column when the persistence context is synchronized. Two important annotations for adjusting that behavior are:
 
-- **@Basic**: mô tả cách JPA quản lý một thuộc tính cơ bản, chủ yếu qua các tùy chọn tải dữ liệu và tính tùy chọn của giá trị.
-- **@Column**: mô tả cột vật lý tương ứng trong bảng, như tên cột, khả năng nhận NULL, độ dài, độ chính xác, khả năng ghi khi INSERT hoặc UPDATE.
+- **@Basic**: describes how JPA manages a basic attribute, primarily through data loading options and value optionality.
+- **@Column**: describes the corresponding physical column in the table, such as column name, nullability, length, precision, and writability during INSERT or UPDATE.
 
-Hai annotation này có thể đặt cùng một thuộc tính, vì chúng giải quyết **hai lớp vấn đề khác nhau**. Đặc biệt, phần lớn thuộc tính cơ bản không bắt buộc viết cả hai annotation; JPA có các giá trị mặc định.
+Both annotations can be placed on the same attribute because they address **two different layers of concerns**. In particular, most basic attributes do not require writing both annotations; JPA provides default values.
 
-> Bài học tập trung vào ánh xạ thuộc tính cơ bản của entity bằng Jakarta Persistence. Tên package trong các ví dụ là **jakarta.persistence**, phù hợp với các phiên bản JPA hiện đại. Dự án dùng JPA 2.x cũ có thể dùng package **javax.persistence**; không nên trộn hai hệ annotation trong một dự án.
+> This lesson focuses on mapping basic entity attributes with Jakarta Persistence. The package name in the examples is **jakarta.persistence**, suitable for modern JPA versions. Projects using older JPA 2.x may use the **javax.persistence** package; the two annotation systems should not be mixed in a single project.
 
-## 2. Cơ chế ánh xạ mặc định
+## 2. Default Mapping Mechanism
 
-Xét entity tối giản:
+Consider a minimal entity:
 
 ~~~java
 import jakarta.persistence.Entity;
@@ -52,20 +52,20 @@ public class Product {
 }
 ~~~
 
-Ở đây, **name** và **quantity** không có @Basic hoặc @Column. Vì là những trường có kiểu dữ liệu cơ bản được JPA hỗ trợ, chúng vẫn được xem là thuộc tính lưu trữ theo quy tắc ánh xạ mặc định. Theo mặc định, JPA sử dụng tên thuộc tính để suy ra tên cột; provider và naming strategy có thể điều chỉnh tên vật lý thực tế.
+Here, **name** and **quantity** do not have @Basic or @Column. Because they are fields with basic data types supported by JPA, they are still treated as persistent attributes according to the default mapping rules. By default, JPA uses the attribute name to derive the column name; the provider and naming strategy may adjust the actual physical name.
 
-Điều này có nghĩa:
+This means:
 
-1. Không cần viết **@Basic** chỉ để một String hoặc int được lưu xuống database.
-2. Không cần viết **@Column** nếu các giá trị mặc định đã phù hợp với schema.
-3. Nên viết **@Column** khi cần diễn đạt rõ hợp đồng dữ liệu: ví dụ cột **product_name** dài tối đa 150 ký tự hoặc **unit_price** có độ chính xác 13 chữ số.
-4. Khi đang dùng database có sẵn, cần kiểm tra tên cột thực tế. Không nên phụ thuộc vào naming strategy suy đoán.
+1. You do not need to write **@Basic** just to persist a String or int to the database.
+2. You do not need to write **@Column** if the default values already match the schema.
+3. You should write **@Column** when you need to express the data contract explicitly: for example, the **product_name** column has a maximum length of 150 characters or **unit_price** has a precision of 13 digits.
+4. When working with an existing database, you must verify the actual column names. Do not rely on guessing the naming strategy.
 
-### 2.1. JPA nhận biết field hay getter như thế nào?
+### 2.1. How Does JPA Determine Field or Getter Access?
 
-Vị trí đặt annotation định danh, thường là **@Id**, quyết định cách truy cập mặc định của entity:
+The placement of the identifier annotation, usually **@Id**, determines the default access type of the entity:
 
-**Field access**: @Id đặt trên trường; JPA làm việc trực tiếp với trường.
+**Field access**: @Id is placed on a field; JPA works directly with fields.
 
 ~~~java
 @Entity
@@ -84,7 +84,7 @@ public class Customer {
 }
 ~~~
 
-**Property access**: @Id đặt trên getter; các annotation ánh xạ được đặt trên getter.
+**Property access**: @Id is placed on a getter; mapping annotations are placed on getters.
 
 ~~~java
 @Entity
@@ -114,11 +114,11 @@ public class Customer {
 }
 ~~~
 
-Nếu dùng field access mà đặt @Column chỉ trên getter, kỳ vọng mapping của getter đó có hiệu lực là sai về cách tổ chức annotation. Việc trộn field và property access không được xác định nhất quán có thể dẫn đến mapping khó dự đoán; khi thật sự cần phối hợp, phải dùng **@Access** để chỉ rõ chiến lược cho phần thích hợp.
+If you use field access and place @Column only on a getter, expecting the getter's mapping to take effect is a mistake in how annotations are organized. Mixing field and property access without consistent specification can lead to unpredictable mapping; when combining them is genuinely needed, **@Access** must be used to explicitly specify the strategy for the appropriate part.
 
-## 3. Annotation @Basic
+## 3. The @Basic Annotation
 
-@Basic đánh dấu một thuộc tính có kiểu cơ bản được JPA quản lý. Cú pháp:
+@Basic marks an attribute that has a basic type managed by JPA. Syntax:
 
 ~~~java
 import jakarta.persistence.Basic;
@@ -128,14 +128,14 @@ import jakarta.persistence.FetchType;
 private String title;
 ~~~
 
-Các thuộc tính cấu hình chính:
+Main configuration attributes:
 
-| Thuộc tính @Basic | Giá trị mặc định | Ý nghĩa |
+| @Basic Attribute | Default Value | Meaning |
 |---|---|---|
-| **optional** | **true** | Giá trị thuộc tính có được phép vắng mặt/null ở mức mapping JPA hay không |
-| **fetch** | **FetchType.EAGER** | Gợi ý cách provider tải thuộc tính: eager hoặc lazy |
+| **optional** | **true** | Whether the attribute value is allowed to be absent/null at the JPA mapping level |
+| **fetch** | **FetchType.EAGER** | Hints to the provider how to load the attribute: eager or lazy |
 
-Ví dụ sau tương đương về mặt khai báo mặc định:
+The following examples are equivalent in terms of default declaration:
 
 ~~~java
 private String title;
@@ -147,7 +147,7 @@ private String title;
 private String title;
 ~~~
 
-Ba dòng trên là **ba cách khai báo thay thế**, không phải ba trường trong cùng một entity. Có thể bỏ @Basic nếu không cần thay đổi hành vi mặc định.
+The three lines above are **three alternative ways to declare it**, not three fields in the same entity. You can omit @Basic if you do not need to change the default behavior.
 
 ### 3.1. optional = false
 
@@ -156,9 +156,9 @@ Ba dòng trên là **ba cách khai báo thay thế**, không phải ba trường
 private String title;
 ~~~
 
-Khai báo này nói rằng đối với thuộc tính cơ bản có kiểu tham chiếu, **JPA không coi null là giá trị hợp lệ theo mapping**. Đây là thông tin để provider áp dụng các ràng buộc liên quan. Tuy nhiên, không nên coi nó như một lệnh kiểm tra đầu vào Java có thông báo lỗi thống nhất trước khi chạy SQL; hành vi phát hiện lỗi phụ thuộc provider, thời điểm flush và cấu hình xác thực.
+This declaration states that for a basic attribute of a reference type, **JPA does not consider null a valid value according to the mapping**. This is information for the provider to apply related constraints. However, it should not be treated as a Java input validation command with a uniform error message before SQL execution; error detection behavior depends on the provider, flush timing, and validation configuration.
 
-Nếu muốn ràng buộc rõ ở tầng cơ sở dữ liệu, thường khai báo thêm:
+If you want to specify the constraint explicitly at the database layer as well, it is common to also declare:
 
 ~~~java
 @Basic(optional = false)
@@ -166,9 +166,9 @@ Nếu muốn ràng buộc rõ ở tầng cơ sở dữ liệu, thường khai b�
 private String title;
 ~~~
 
-Đối với kiểu nguyên thủy như **int**, **long** và **boolean**, giá trị không thể là Java null, nên thuộc tính optional của @Basic về bản chất không có ý nghĩa giống như đối với String, Long hoặc BigDecimal. Nếu ứng dụng cần phân biệt “không biết số lượng” với “số lượng bằng 0”, hãy dùng **Integer**, không dùng int.
+For primitive types such as **int**, **long**, and **boolean**, the value cannot be Java null, so the optional attribute of @Basic essentially does not have the same meaning as it does for String, Long, or BigDecimal. If the application needs to distinguish between "quantity unknown" and "quantity equals 0", use **Integer**, not int.
 
-### 3.2. fetch = EAGER và LAZY
+### 3.2. fetch = EAGER and LAZY
 
 ~~~java
 @Basic(fetch = FetchType.EAGER)
@@ -178,12 +178,12 @@ private String title;
 private String longDescription;
 ~~~
 
-- **EAGER**: provider phải đáp ứng yêu cầu tải thuộc tính theo cách bảo đảm dữ liệu sẵn sàng khi entity được tải.
-- **LAZY**: là **gợi ý** cho provider về việc trì hoãn tải thuộc tính; provider được phép tải eager. Với thuộc tính cơ bản, hỗ trợ lazy có thể cần bytecode enhancement/weaving tùy provider.
+- **EAGER**: the provider must satisfy the requirement to load the attribute so that the data is ready when the entity is loaded.
+- **LAZY**: is a **hint** to the provider to defer loading the attribute; the provider is allowed to load eagerly. For basic attributes, lazy support may require bytecode enhancement/weaving depending on the provider.
 
-Không nên viết code dựa trên giả định rằng @Basic(fetch = LAZY) **chắc chắn** làm cột bị loại khỏi câu SELECT đầu tiên. Để xác định lượng dữ liệu thực sự được truy vấn, có thể dùng DTO projection, query chọn trường cần thiết hoặc tính năng fetch phù hợp với provider.
+You should not write code assuming that @Basic(fetch = LAZY) **definitely** excludes the column from the initial SELECT statement. To determine how much data is actually queried, use a DTO projection, a query selecting only the needed fields, or provider-appropriate fetch features.
 
-Một ví dụ có ý nghĩa về mặt thiết kế:
+A design-meaningful example:
 
 ~~~java
 @Entity
@@ -203,28 +203,28 @@ public class Document {
 }
 ~~~
 
-Nếu **rawContent** lớn, lazy basic attribute có thể giúp giảm dữ liệu tải trong một số cấu hình, nhưng ứng dụng vẫn cần xác nhận khả năng lazy thực tế của ORM và hành vi khi truy cập entity sau khi context đã đóng.
+If **rawContent** is large, a lazy basic attribute can help reduce loaded data in some configurations, but the application still needs to verify the actual lazy capability of the ORM and the behavior when accessing the entity after the context has closed.
 
-### 3.3. Những kiểu dữ liệu thường dùng với @Basic
+### 3.3. Data Types Commonly Used with @Basic
 
-Các kiểu cơ bản phổ biến bao gồm:
+Common basic types include:
 
-| Nhóm | Ví dụ Java | Gợi ý thiết kế |
+| Group | Java Examples | Design Suggestions |
 |---|---|---|
-| Chuỗi | String, char/Character | Dùng @Column(length = ...) nếu lưu VARCHAR có giới hạn |
-| Số nguyên | byte, short, int, long và wrapper tương ứng | Wrapper cho phép null; primitive không cho phép |
-| Số thập phân | BigDecimal, BigInteger | BigDecimal phù hợp số tiền; khai báo precision/scale thích hợp |
-| Số thực | float, double và wrapper | Cẩn trọng sai số biểu diễn khi tính tiền |
-| Boolean | boolean, Boolean | Boolean biểu diễn được trạng thái null nếu nghiệp vụ cần |
-| Ngày/giờ | LocalDate, LocalTime, LocalDateTime và các kiểu thời gian được phiên bản JPA hỗ trợ | Chọn đúng ngữ nghĩa ngày, giờ và múi giờ |
-| Dữ liệu nhị phân | byte[] và các kiểu được provider hỗ trợ | Dữ liệu rất lớn có thể cần @Lob hoặc chiến lược lưu riêng |
-| Enum | Enum Java | Nên định nghĩa @Enumerated hoặc converter thay vì dựa vào thứ tự ordinal |
+| Strings | String, char/Character | Use @Column(length = ...) if storing in bounded VARCHAR |
+| Integers | byte, short, int, long and corresponding wrappers | Wrappers allow null; primitives do not |
+| Decimal numbers | BigDecimal, BigInteger | BigDecimal suits monetary values; declare appropriate precision/scale |
+| Floating-point | float, double and wrappers | Beware of representation errors when calculating money |
+| Boolean | boolean, Boolean | Boolean can represent a null state if business logic requires |
+| Date/Time | LocalDate, LocalTime, LocalDateTime and temporal types supported by the JPA version | Choose the right date, time, and time zone semantics |
+| Binary data | byte[] and types supported by the provider | Very large data may require @Lob or a separate storage strategy |
+| Enum | Java Enum | Define @Enumerated or a converter instead of relying on ordinal order |
 
-Danh sách các kiểu được chuẩn hóa có thay đổi theo phiên bản Jakarta Persistence. Khi dùng một kiểu Java đặc biệt, cần xác nhận nó là **basic type chuẩn**, một mapping do provider hỗ trợ hay phải dùng **AttributeConverter**.
+The list of standardized types varies by Jakarta Persistence version. When using a specialized Java type, confirm whether it is a **standard basic type**, a provider-supported mapping, or requires an **AttributeConverter**.
 
-## 4. Annotation @Column
+## 4. The @Column Annotation
 
-@Column mô tả **cột SQL lưu thuộc tính**. Nó chỉ định chi tiết schema và cách JPA đưa giá trị vào lệnh INSERT/UPDATE.
+@Column describes **the SQL column storing the attribute**. It specifies schema details and how JPA includes the value in INSERT/UPDATE statements.
 
 ~~~java
 import jakarta.persistence.Column;
@@ -237,24 +237,24 @@ import jakarta.persistence.Column;
 private String name;
 ~~~
 
-### 4.1. Các tham số quan trọng
+### 4.1. Important Parameters
 
-| Thuộc tính @Column | Mặc định thường gặp theo annotation | Tác dụng |
+| @Column Attribute | Common Annotation Default | Effect |
 |---|---|---|
-| **name** | Tên thuộc tính Java | Tên cột được ánh xạ; có thể bị naming strategy xử lý |
-| **unique** | false | Chỉ định ràng buộc duy nhất trên cột; shortcut cho unique constraint một cột khi sinh schema |
-| **nullable** | true | Cột có chấp nhận SQL NULL khi JPA sinh schema hay không |
-| **insertable** | true | Có đưa cột vào những lệnh INSERT do JPA tạo cho mapping đó hay không |
-| **updatable** | true | Có đưa cột vào những lệnh UPDATE do JPA tạo cho mapping đó hay không |
-| **length** | 255 | Độ dài dùng cho cột chuỗi có độ dài xác định, điển hình là VARCHAR |
-| **precision** | 0 (chưa chỉ định) | Tổng số chữ số cho cột số chính xác như DECIMAL/NUMERIC |
-| **scale** | 0 (chưa chỉ định) | Số chữ số phần thập phân cho cột số chính xác |
-| **columnDefinition** | Chuỗi rỗng | Định nghĩa SQL cột được yêu cầu khi tạo schema |
-| **table** | Bảng chính của entity | Chỉ định bảng chứa cột khi entity có mapping đến bảng phụ |
+| **name** | Java attribute name | Mapped column name; may be processed by a naming strategy |
+| **unique** | false | Specifies a unique constraint on the column; shortcut for a single-column unique constraint during schema generation |
+| **nullable** | true | Whether the column accepts SQL NULL when JPA generates schema |
+| **insertable** | true | Whether to include the column in INSERT statements generated by JPA for that mapping |
+| **updatable** | true | Whether to include the column in UPDATE statements generated by JPA for that mapping |
+| **length** | 255 | Length used for fixed/bounded-length string columns, typically VARCHAR |
+| **precision** | 0 (unspecified) | Total number of digits for exact numeric columns such as DECIMAL/NUMERIC |
+| **scale** | 0 (unspecified) | Number of fractional digits for exact numeric columns |
+| **columnDefinition** | Empty string | Requested SQL column definition when creating schema |
+| **table** | Entity's primary table | Specifies the table containing the column when the entity maps to secondary tables |
 
-Lưu ý: giá trị **0** mặc định của precision/scale là trạng thái chưa cung cấp chỉ dẫn cụ thể; không nên hiểu rằng cột tiền tệ mặc định là DECIMAL(0,0). DDL cuối cùng tùy kiểu Java, dialect và quy tắc sinh schema.
+Note: the default value **0** for precision/scale represents a state where no specific guidance is provided; do not interpret it as meaning monetary columns default to DECIMAL(0,0). Final DDL depends on the Java type, dialect, and schema-generation rules.
 
-Một annotation có thể khai báo nhiều tham số:
+One annotation can declare multiple parameters:
 
 ~~~java
 @Column(
@@ -268,17 +268,17 @@ Một annotation có thể khai báo nhiều tham số:
 private BigDecimal unitPrice;
 ~~~
 
-@Column không tự biến một trường thành persistent nếu trường đó bị loại khỏi mapping, chẳng hạn đánh dấu **@Transient** hoặc **transient** theo quy tắc JPA. Ngược lại, có nhiều trường cơ bản vẫn được lưu nếu không khai báo @Column.
+@Column does not automatically make a field persistent if that field is excluded from mapping, for instance marked with **@Transient** or Java **transient** according to JPA rules. Conversely, many basic fields are still persisted even without declaring @Column.
 
-## 5. Ví dụ entity đầy đủ với @Basic và @Column
+## 5. Complete Entity Example with @Basic and @Column
 
-Giả sử xây dựng chức năng quản lý danh mục sản phẩm. Ta muốn đảm bảo:
+Suppose we are building a product catalog management feature. We want to ensure:
 
-- SKU không được để trống ở mức dữ liệu và phải duy nhất.
-- Tên sản phẩm bắt buộc có, tối đa 160 ký tự theo schema.
-- Giá sản phẩm dùng số thập phân chính xác với 13 chữ số, trong đó 2 chữ số thập phân.
-- Số lượng tồn kho mặc định theo đối tượng là 0.
-- Ghi chú cho phép null và có độ dài tối đa 1000 ký tự theo DDL.
+- SKU cannot be empty at the data level and must be unique.
+- Product name is required, up to 160 characters according to the schema.
+- Product price uses an exact decimal number with 13 total digits, of which 2 are fractional digits.
+- Stock quantity defaults to 0 at the object level.
+- Internal note allows null and has a maximum length of 1000 characters in DDL.
 
 ~~~java
 package com.example.catalog;
@@ -323,7 +323,7 @@ public class Product {
     private String internalNote;
 
     protected Product() {
-        // Constructor dành cho JPA.
+        // Constructor for JPA.
     }
 
     public Product(String sku, String displayName, BigDecimal unitPrice) {
@@ -377,9 +377,9 @@ public class Product {
 }
 ~~~
 
-Đây là field access vì @Id đặt trên trường. Việc không có setter public cho tất cả thuộc tính **không ngăn** JPA thao tác các trường đã ánh xạ khi dùng field access.
+This uses field access because @Id is placed on a field. Not having public setters for all attributes **does not prevent** JPA from manipulating mapped fields when using field access.
 
-Một DDL minh họa cho PostgreSQL, nếu schema được thiết kế tương ứng với các yêu cầu trên, có thể là:
+An illustrative DDL for PostgreSQL, if the schema is designed to match the requirements above, might be:
 
 ~~~sql
 CREATE TABLE catalog_products (
@@ -393,22 +393,22 @@ CREATE TABLE catalog_products (
 );
 ~~~
 
-DDL này là **minh họa độc lập**, không phải cam kết chính xác về SQL Hibernate hoặc provider bất kỳ sẽ sinh. Cách đặt tên, kiểu cột và cú pháp sinh khóa phụ thuộc dialect, provider, schema-generation settings và cơ sở dữ liệu. Dữ liệu thật nên được quản lý bằng schema migration được kiểm soát.
+This DDL is an **independent illustration**, not an exact guarantee of the SQL Hibernate or any provider will generate. Naming, column types, and key generation syntax depend on the dialect, provider, schema-generation settings, and database. Real data should be managed using controlled schema migrations.
 
-## 6. Khác biệt giữa @Basic(optional = false) và @Column(nullable = false)
+## 6. Differences Between @Basic(optional = false) and @Column(nullable = false)
 
-Hai lựa chọn này thường được dùng chung, nhưng không phải một:
+These two options are often used together, but they are not the same:
 
-| Khía cạnh | @Basic(optional = false) | @Column(nullable = false) |
+| Aspect | @Basic(optional = false) | @Column(nullable = false) |
 |---|---|---|
-| Tầng biểu đạt | Mapping tính tùy chọn của basic attribute trong JPA | Mapping tính cho phép NULL của cột |
-| Ý nghĩa chính | Giá trị basic attribute không được xem là optional | Đề xuất ràng buộc NOT NULL khi sinh schema |
-| Kiểm tra Java trước khi ghi | Có thể ảnh hưởng cách provider kiểm tra trạng thái | Không bảo đảm có kiểm tra Java trước SQL |
-| Tác động đến schema generation | Có thể được provider dùng khi suy ra ràng buộc | Nêu rõ yêu cầu nullable cho cột |
-| Thay thế Bean Validation? | Không | Không |
-| Bảo đảm database hiện có đã có NOT NULL? | Không | Không, nếu chưa áp dụng DDL tương ứng |
+| Expression layer | Mapping the optionality of a basic attribute in JPA | Mapping the nullability of a column |
+| Primary meaning | The basic attribute value must not be considered optional | Suggests a NOT NULL constraint during schema generation |
+| Java check before write | May affect how the provider validates state | Does not guarantee a Java check before SQL |
+| Impact on schema generation | May be used by the provider when inferring constraints | Explicitly states the nullable requirement for the column |
+| Replaces Bean Validation? | No | No |
+| Guarantees existing DB already has NOT NULL? | No | No, unless the corresponding DDL has been applied |
 
-Ví dụ:
+Example:
 
 ~~~java
 @Basic(optional = false)
@@ -416,9 +416,9 @@ Ví dụ:
 private String email;
 ~~~
 
-Ở đây, cả mapping entity và mong muốn đối với cột DB đều được diễn đạt rõ ràng. Nhưng nếu ứng dụng đang dùng schema cũ có cột **email** cho phép NULL, chỉ thêm annotation **không tự sửa schema** trong mọi môi trường.
+Here, both the entity mapping and the expectation for the DB column are clearly expressed. However, if the application is using an existing schema where the **email** column allows NULL, merely adding annotations **does not automatically alter the schema** in every environment.
 
-Nếu muốn kiểm tra đầu vào ở tầng ứng dụng, có thể kết hợp Jakarta Validation:
+If you want to validate input at the application layer, you can combine Jakarta Validation:
 
 ~~~java
 import jakarta.validation.constraints.NotBlank;
@@ -431,13 +431,13 @@ import jakarta.validation.constraints.Size;
 private String email;
 ~~~
 
-**@NotBlank** kiểm tra String phải có ký tự không phải khoảng trắng; **@Size(max = 254)** kiểm tra độ dài theo ngữ nghĩa Bean Validation. **@Column(length = 254)** là mô tả schema cho cột, không phải lệnh tự cắt chuỗi hoặc một validator chuẩn trên mọi đường ghi.
+**@NotBlank** checks that the String contains at least one non-whitespace character; **@Size(max = 254)** checks length according to Bean Validation semantics. **@Column(length = 254)** is a schema description for the column, not a command to truncate strings or a standard validator across all write paths.
 
-Khi bật tích hợp Bean Validation với JPA, kiểm tra có thể được chạy tự động ở những thời điểm vòng đời entity thích hợp. Nhưng validator, JPA và ràng buộc DB vẫn thuộc các lớp trách nhiệm khác nhau; ứng dụng nên xử lý lỗi ở từng lớp.
+When Bean Validation integration with JPA is enabled, checks can run automatically at appropriate entity lifecycle points. Still, validators, JPA, and DB constraints belong to different layers of responsibility; the application should handle errors at each layer.
 
-### 6.1. Null, chuỗi rỗng và giá trị mặc định
+### 6.1. Null, Empty Strings, and Default Values
 
-Các trạng thái sau khác nhau:
+The following states are different:
 
 ~~~java
 String a = null;
@@ -445,20 +445,20 @@ String b = "";
 String c = "   ";
 ~~~
 
-- **null** là không có giá trị Java; khi ánh xạ thông thường sẽ tương ứng SQL NULL.
-- **""** là chuỗi rỗng, không đồng nghĩa NULL trong tất cả DB. Ví dụ một số hệ quản trị có quy tắc xử lý chuỗi rỗng đặc biệt; phải xét dialect và schema đang dùng.
-- **"   "** là một chuỗi gồm khoảng trắng; **nullable = false** không cấm nó.
+- **null** represents the absence of a Java value; in standard mapping it corresponds to SQL NULL.
+- **""** is an empty string, which is not synonymous with NULL in all DBs. For example, some DBMSs have special rules for handling empty strings; you must check the dialect and schema in use.
+- **"   "** is a string consisting of whitespace; **nullable = false** does not forbid it.
 
-Với **int quantity**, giá trị Java mặc định là 0, không có nghĩa DB có DEFAULT 0. Nếu SQL INSERT bỏ qua cột vì **insertable = false**, số 0 trong object Java không tự làm DB ghi 0. Cần hiểu rõ khác biệt giữa **default của Java**, **giá trị do ORM gửi** và **DEFAULT của database**.
+With **int quantity**, the default Java value is 0, which does not mean the DB has DEFAULT 0. If a SQL INSERT omits the column because of **insertable = false**, the 0 in the Java object does not automatically cause the DB to write 0. You must clearly understand the difference between **a Java default**, **a value sent by the ORM**, and **a database DEFAULT**.
 
-## 7. Đặt tên cột bằng @Column(name = ...)
+## 7. Naming Columns with @Column(name = ...)
 
 ~~~java
 @Column(name = "created_at")
 private LocalDateTime createdAt;
 ~~~
 
-Tên field là **createdAt**, nhưng cột DB là **created_at**. Trong JPQL, ta truy vấn qua **tên thuộc tính entity**, không dùng tên cột vật lý:
+The field name is **createdAt**, while the DB column is **created_at**. In JPQL, you query using the **entity attribute name**, not the physical column name:
 
 ~~~java
 List<Product> products = em.createQuery(
@@ -468,7 +468,7 @@ List<Product> products = em.createQuery(
  .getResultList();
 ~~~
 
-JPQL dùng **p.unitPrice**, không dùng **p.unit_price**. SQL native lại dùng tên cột thật:
+JPQL uses **p.unitPrice**, not **p.unit_price**. Native SQL, on the other hand, uses the actual column name:
 
 ~~~sql
 SELECT product_id, unit_price
@@ -476,26 +476,26 @@ FROM catalog_products
 WHERE unit_price >= 100.00;
 ~~~
 
-Cần đặc biệt chú ý khi làm việc với schema do người khác thiết kế: tên trường Java có thể dùng camelCase, còn cột SQL dùng snake_case. Nếu database sử dụng chữ hoa/chữ thường nhạy cảm hoặc tên là từ khóa SQL, cân nhắc đặt lại tên ở schema hoặc cấu hình quoting theo provider/dialect. Không nên cho rằng một tên được quote ở mọi DB sẽ có cùng ngữ nghĩa.
+Pay special attention when working with a schema designed by someone else: Java field names may use camelCase while SQL columns use snake_case. If the database is case-sensitive or a name is a SQL keyword, consider renaming it in the schema or configuring quoting according to the provider/dialect. Do not assume that a quoted identifier will have the same semantics in every DB.
 
-## 8. length, precision và scale
+## 8. length, precision, and scale
 
-### 8.1. length cho chuỗi
+### 8.1. length for Strings
 
 ~~~java
 @Column(name = "short_code", length = 32, nullable = false)
 private String shortCode;
 ~~~
 
-**length = 32** mô tả độ dài cột chuỗi trong schema generation (thường tương ứng VARCHAR(32) nếu mapping phù hợp). Nó không có tác dụng tự động:
+**length = 32** describes the string column length in schema generation (typically corresponding to VARCHAR(32) when the mapping fits). It does not automatically:
 
-- Cắt String dài hơn 32 ký tự trước khi INSERT.
-- Bảo đảm kiểm tra đầu vào của form hoặc API.
-- Đổi cột đang tồn tại từ VARCHAR(255) thành VARCHAR(32) khi schema migration không chạy.
+- Truncate Strings longer than 32 characters before INSERT.
+- Guarantee form or API input validation.
+- Alter an existing column from VARCHAR(255) to VARCHAR(32) when schema migration is not run.
 
-Độ dài tính bằng ký tự, byte, code point hay giới hạn cụ thể của DB có thể khác nhau theo hệ quản trị và encoding. Nếu có yêu cầu nghiêm ngặt về Unicode hoặc kích thước lưu trữ, kiểm tra quy định của database đang dùng.
+Whether length is measured in characters, bytes, code points, or subject to DB-specific limits can vary by DBMS and encoding. If there are strict requirements around Unicode or storage size, verify the rules of the database in use.
 
-### 8.2. precision và scale cho số thập phân
+### 8.2. precision and scale for Decimals
 
 ~~~java
 @Column(
@@ -507,37 +507,37 @@ private String shortCode;
 private BigDecimal amount;
 ~~~
 
-Với kiểu SQL DECIMAL/NUMERIC, **precision** là tổng số chữ số và **scale** là số chữ số sau dấu thập phân. Chẳng hạn NUMERIC(12,2) có thể biểu diễn các giá trị trong phạm vi phù hợp, gồm tối đa 10 chữ số phần nguyên và 2 chữ số phần thập phân.
+For SQL DECIMAL/NUMERIC types, **precision** is the total number of digits and **scale** is the number of digits after the decimal point. For example, NUMERIC(12,2) can represent values within the corresponding range, consisting of at most 10 integer digits and 2 fractional digits.
 
-| Giá trị | Phù hợp về số chữ số với NUMERIC(12,2)? | Lưu ý |
+| Value | Fits NUMERIC(12,2) digit count? | Notes |
 |---|---|---|
-| 123.45 | Có | 5 chữ số có nghĩa |
-| 9999999999.99 | Có | Giới hạn dương điển hình |
-| 10000000000.00 | Không | 11 chữ số phần nguyên |
-| 12.345 | Cần xét quy tắc làm tròn | DB/provider có thể làm tròn hoặc từ chối, tùy hệ thống |
+| 123.45 | Yes | 5 significant digits |
+| 9999999999.99 | Yes | Typical positive upper bound |
+| 10000000000.00 | No | 11 integer digits |
+| 12.345 | Depends on rounding rules | DB/provider may round or reject, depending on the system |
 
-Không nên dựa vào DB để tự động xử lý số tiền nhiều hơn 2 chữ số thập phân. Có thể chuẩn hóa **BigDecimal** theo chính sách làm tròn rõ ràng trước khi lưu:
+Do not rely on the DB to automatically handle monetary amounts with more than 2 decimal places. You can normalize **BigDecimal** according to an explicit rounding policy before saving:
 
 ~~~java
 BigDecimal normalized = input.setScale(2, RoundingMode.HALF_UP);
 ~~~
 
-Ví dụ này cần import **java.math.RoundingMode** và chọn chế độ làm tròn theo nghiệp vụ. Không dùng **double** làm nguồn tính toán tiền chính xác nếu có thể tránh, vì double lưu dạng nhị phân và có sai số biểu diễn.
+This example requires importing **java.math.RoundingMode** and choosing a rounding mode aligned with business rules. Do not use **double** as the basis for exact monetary calculations if avoidable, because double is stored in binary and suffers from representation errors.
 
-### 8.3. Thuộc tính chưa được hỗ trợ giống nhau trên mọi kiểu
+### 8.3. Attributes Not Supported Uniformly Across All Types
 
-Đặt **precision/scale** trên String không khiến String thành DECIMAL. Tương tự, đặt **length** trên BigDecimal không dùng để quyết định số chữ số. Cách provider diễn giải các tham số phụ thuộc loại Java, JDBC mapping và SQL dialect.
+Setting **precision/scale** on a String does not turn the String into a DECIMAL. Similarly, setting **length** on a BigDecimal is not used to determine the number of digits. How a provider interprets these parameters depends on the Java type, JDBC mapping, and SQL dialect.
 
-## 9. unique và ràng buộc dữ liệu
+## 9. unique and Data Constraints
 
 ~~~java
 @Column(name = "sku", unique = true, nullable = false, length = 40)
 private String sku;
 ~~~
 
-**unique = true** biểu đạt mong muốn giá trị của cột này là duy nhất trong bảng khi sinh schema. Nó không có nghĩa rằng JPA sẽ truy vấn trước để kiểm tra mọi SKU trùng và báo lỗi nghiệp vụ đẹp. Ràng buộc UNIQUE ở DB mới là nơi có thể bảo vệ dữ liệu khỏi hai giao dịch đồng thời cùng chèn một SKU.
+**unique = true** expresses the expectation that values in this column are unique within the table during schema generation. It does not mean JPA will query beforehand to check every duplicate SKU and produce a nice business error. A UNIQUE constraint in the DB is what actually protects the data when two concurrent transactions insert the same SKU.
 
-Nếu unique kết hợp nhiều cột, ví dụ **tenant_id + code**, có thể khai báo constraint tại @Table:
+If uniqueness spans multiple columns, such as **tenant_id + code**, you can declare the constraint on @Table:
 
 ~~~java
 @Entity
@@ -562,31 +562,31 @@ public class TenantProduct {
 }
 ~~~
 
-**columnNames** ở đây là tên cột trong bảng, không phải thuộc tính JPQL. Để dùng ví dụ cần import các annotation phù hợp từ **jakarta.persistence**.
+**columnNames** here refers to column names in the table, not JPQL properties. To use this example, import the appropriate annotations from **jakarta.persistence**.
 
-Quy tắc của UNIQUE với các giá trị NULL có thể khác nhau giữa các DB và chế độ constraint. Nếu nghiệp vụ muốn đúng một record theo khóa cụ thể, kết hợp constraint, NOT NULL và khóa tương ứng. Khi truy cập đồng thời, phải bắt lỗi vi phạm unique từ DB và chuyển thành thông báo nghiệp vụ phù hợp.
+UNIQUE rules for NULL values can vary across DBs and constraint modes. If business logic requires exactly one record per specific key, combine constraints, NOT NULL, and the appropriate key design. Under concurrent access, catch unique violation errors from the DB and translate them into an appropriate business message.
 
-## 10. insertable và updatable
+## 10. insertable and updatable
 
-Hai thuộc tính của @Column tác động trực tiếp đến SQL mà JPA tạo cho mapping:
+These two @Column attributes directly affect the SQL JPA generates for the mapping:
 
 ~~~java
 @Column(name = "external_ref", insertable = false, updatable = false)
 private String externalReference;
 ~~~
 
-| Cấu hình | INSERT do JPA tạo | UPDATE do JPA tạo | Ứng dụng nào phù hợp? |
+| Configuration | INSERT generated by JPA | UPDATE generated by JPA | Suitable Use Case |
 |---|---|---|---|
-| insertable=true, updatable=true | Có thể bao gồm cột | Có thể bao gồm cột | Thuộc tính đọc/ghi bình thường |
-| insertable=true, updatable=false | Có thể bao gồm cột | Bỏ cột khỏi UPDATE | Giá trị ghi ban đầu rồi không sửa qua mapping này |
-| insertable=false, updatable=true | Bỏ cột khỏi INSERT | Có thể bao gồm cột khi UPDATE | Cột do DB cấp ban đầu nhưng có thể chỉnh sau |
-| insertable=false, updatable=false | Bỏ cột khỏi cả hai | Bỏ cột khỏi cả hai | Cột do DB tính, trigger quản lý, hoặc mapping chỉ đọc |
+| insertable=true, updatable=true | May include the column | May include the column | Normal read/write attribute |
+| insertable=true, updatable=false | May include the column | Excludes the column from UPDATE | Value written initially and not modified through this mapping |
+| insertable=false, updatable=true | Excludes the column from INSERT | May include the column on UPDATE | Column initially populated by DB but editable afterward |
+| insertable=false, updatable=false | Excludes the column from both | Excludes the column from both | DB-computed column, trigger-managed column, or read-only mapping |
 
-**Cảnh báo:** “không updatable” không có nghĩa object Java bất biến. Setter vẫn có thể làm giá trị trường trong bộ nhớ thay đổi; chỉ là thay đổi đó **không được JPA ghi vào cột bằng UPDATE thông thường**. Lúc đọc lại hoặc refresh, giá trị có thể khác giá trị đã gán trong Java.
+**Warning:** "not updatable" does not mean the Java object is immutable. A setter can still change the field value in memory; it only means that change **is not written to the column by JPA via a standard UPDATE**. Upon reloading or refreshing, the value may differ from what was assigned in Java.
 
-### 10.1. Cột do database sinh
+### 10.1. Database-Generated Columns
 
-Ví dụ, DB có:
+For example, the DB has:
 
 ~~~sql
 CREATE TABLE audit_records (
@@ -596,7 +596,7 @@ CREATE TABLE audit_records (
 );
 ~~~
 
-Entity có thể ánh xạ:
+The entity can map this as:
 
 ~~~java
 @Entity
@@ -624,7 +624,7 @@ public class AuditRecord {
 }
 ~~~
 
-JPA bỏ **created_at** khỏi câu INSERT, để DB áp dụng DEFAULT CURRENT_TIMESTAMP. Không được giả định trường **createdAt** trong entity Java sẽ tự có giá trị mới ngay lập tức sau **persist()**: có thể cần **flush()** và **refresh()** trong transaction phù hợp hoặc tính năng đọc giá trị sinh tự động của provider.
+JPA omits **created_at** from the INSERT statement, letting the DB apply DEFAULT CURRENT_TIMESTAMP. Do not assume the **createdAt** field in the Java entity will automatically have the new value immediately after **persist()**: you may need **flush()** and **refresh()** inside an appropriate transaction, or provider-specific generated-value retrieval features.
 
 ~~~java
 tx.begin();
@@ -636,15 +636,15 @@ LocalDateTime valueFromDatabase = record.getCreatedAt();
 tx.commit();
 ~~~
 
-Nếu DB không có DEFAULT hoặc trigger tương ứng, insertable=false không tự tạo giá trị cột. Khi cột còn ràng buộc NOT NULL, INSERT có thể thất bại.
+If the DB has no matching DEFAULT or trigger, insertable=false does not generate a column value by itself. When the column also has a NOT NULL constraint, the INSERT may fail.
 
-### 10.2. insertable/updatable không phải bảo mật
+### 10.2. insertable/updatable Is Not Security
 
-Đặt **updatable=false** trên entity chỉ ngăn ORM ghi cột theo mapping đó. Nó không ngăn truy cập bằng native SQL, database tool hoặc một service khác. Muốn bảo vệ dữ liệu cần quyền DB, API authorization, ràng buộc nghiệp vụ và thiết kế cập nhật phù hợp.
+Setting **updatable=false** on an entity only prevents the ORM from writing the column via that mapping. It does not prevent access via native SQL, a database tool, or another service. Protecting data requires DB privileges, API authorization, business constraints, and proper update design.
 
-## 11. columnDefinition và tính phụ thuộc SQL dialect
+## 11. columnDefinition and SQL Dialect Dependency
 
-**columnDefinition** cho phép cung cấp chuỗi SQL dùng trong định nghĩa cột khi provider sinh schema:
+**columnDefinition** allows supplying a SQL fragment used in the column definition when the provider generates the schema:
 
 ~~~java
 @Column(
@@ -655,20 +655,20 @@ Nếu DB không có DEFAULT hoặc trigger tương ứng, insertable=false khôn
 private String status;
 ~~~
 
-Ưu điểm: có thể dùng cú pháp SQL riêng của một database, ví dụ DEFAULT hoặc một kiểu cột cụ thể.
+Advantage: you can use database-specific SQL syntax, such as DEFAULT or a specific column type.
 
-Hạn chế:
+Limitations:
 
-- Định nghĩa có thể **không portable** giữa PostgreSQL, Oracle, MySQL, SQL Server...
-- Phần khai báo có thể xung đột với các thuộc tính khác (length, nullable) hoặc với schema đang tồn tại.
-- Giá trị DEFAULT chỉ phát huy khi DB xử lý cột theo ngữ nghĩa mặc định; nếu JPA gửi explicit NULL trong INSERT, DB thường không tự áp dụng DEFAULT như khi cột bị bỏ khỏi INSERT.
-- Sửa columnDefinition trong code không tự cập nhật schema của hệ thống đã triển khai.
+- The definition may **not be portable** across PostgreSQL, Oracle, MySQL, SQL Server, etc.
+- The declaration may conflict with other attributes (length, nullable) or with an existing schema.
+- The DEFAULT value only takes effect when the DB handles the column under default semantics; if JPA sends an explicit NULL in INSERT, the DB typically does not apply DEFAULT as it would when the column is omitted from INSERT.
+- Editing columnDefinition in code does not automatically update the schema of an already deployed system.
 
-Nếu mục tiêu là vận hành sản phẩm lâu dài, thường dùng migration SQL rõ ràng (Flyway, Liquibase hoặc quy trình tương đương) và để annotation phản ánh schema đã chốt. Chỉ dùng columnDefinition khi sự phụ thuộc database là chủ đích.
+If the goal is long-term production operation, it is common to use explicit SQL migrations (Flyway, Liquibase, or an equivalent workflow) and let annotations reflect the finalized schema. Use columnDefinition only when database dependency is intentional.
 
-## 12. Thuộc tính table và bảng phụ
+## 12. The table Attribute and Secondary Tables
 
-Thông thường, thuộc tính cơ bản nằm trong bảng chính của entity. Tham số **table** trên @Column có thể trỏ tới bảng phụ khi entity dùng **@SecondaryTable**:
+Normally, a basic attribute resides in the entity's primary table. The **table** parameter on @Column can point to a secondary table when the entity uses **@SecondaryTable**:
 
 ~~~java
 import jakarta.persistence.Column;
@@ -694,26 +694,26 @@ public class Employee {
 }
 ~~~
 
-Ở đây, **displayName** lưu trong bảng **employee**, còn **biography** lưu trong bảng **employee_details** được liên kết bằng định danh theo mapping bảng phụ. Ví dụ giả định khóa ngoại/khóa chính dùng quy tắc mặc định tương thích; schema đặc biệt có thể phải cấu hình **@PrimaryKeyJoinColumn** hoặc tùy chọn liên quan.
+Here, **displayName** is stored in the **employee** table, while **biography** is stored in the **employee_details** table linked by the identifier according to the secondary table mapping. The example assumes the foreign key/primary key uses compatible default rules; special schemas may require configuring **@PrimaryKeyJoinColumn** or related options.
 
-Chỉ đặt **@Column(table = "employee_details")** mà không khai báo bảng phụ phù hợp sẽ không tạo ra một mô hình lưu hợp lệ. Đây là ánh xạ **các cột của cùng một entity trải trên nhiều bảng**, khác với quan hệ **@ManyToOne**, **@OneToMany** giữa nhiều entity.
+Simply setting **@Column(table = "employee_details")** without declaring the matching secondary table will not produce a valid persistence model. This maps **columns of the same entity spread across multiple tables**, which is different from **@ManyToOne** or **@OneToMany** associations between multiple entities.
 
-## 13. @Basic và @Column khác những annotation liên quan như thế nào?
+## 13. How Do @Basic and @Column Differ from Related Annotations?
 
-Một thuộc tính dùng cả @Basic lẫn @Column vẫn là **basic attribute**. Tuy nhiên, một số giá trị cần kiểu mapping bổ sung:
+An attribute using both @Basic and @Column is still a **basic attribute**. However, certain values require additional mapping styles:
 
-| Nhu cầu | Annotation/cơ chế thường dùng | Quan hệ với @Basic/@Column |
+| Need | Commonly Used Annotation/Mechanism | Relationship to @Basic/@Column |
 |---|---|---|
-| Không lưu một trường vào database | @Transient hoặc transient Java theo quy tắc mapping | Trường bị loại khỏi persistence; @Column không áp dụng cho nó |
-| Lưu enum theo tên | @Enumerated(EnumType.STRING) | @Column đặt tên cột/độ dài; @Enumerated quyết định biểu diễn |
-| Lưu dữ liệu lớn | @Lob | Mô tả lưu dạng large object; @Column có thể cung cấp tên cột |
-| Chuyển kiểu domain sang kiểu DB | @Convert và AttributeConverter | Converter chuyển giá trị; @Column mô tả cột |
-| Ánh xạ thuộc tính tới bảng khác của cùng entity | @SecondaryTable, @Column(table=...) | Vẫn có thể là basic attribute |
-| Ánh xạ quan hệ với entity khác | @ManyToOne, @OneToMany, ... | Dùng association mapping, không coi đơn giản là @Basic |
-| Định danh của entity | @Id, @GeneratedValue | Khóa chính có thể dùng @Column cho tên cột nhưng có quy tắc riêng |
-| Kiểm tra dữ liệu đầu vào | @NotNull, @NotBlank, @Size và validation layer | Bổ sung, không phải cơ chế mapping cột |
+| Do not store a field in the database | @Transient or Java transient per mapping rules | Field is excluded from persistence; @Column does not apply to it |
+| Store an enum by name | @Enumerated(EnumType.STRING) | @Column sets column name/length; @Enumerated determines representation |
+| Store large data | @Lob | Describes large-object storage; @Column can provide the column name |
+| Convert domain type to DB type | @Convert and AttributeConverter | Converter transforms the value; @Column describes the column |
+| Map attribute to another table of the same entity | @SecondaryTable, @Column(table=...) | Can still be a basic attribute |
+| Map relationship to another entity | @ManyToOne, @OneToMany, ... | Uses association mapping, not treated simply as @Basic |
+| Entity identifier | @Id, @GeneratedValue | Primary key can use @Column for column name but has its own rules |
+| Validate input data | @NotNull, @NotBlank, @Size and validation layer | Complementary, not a column mapping mechanism |
 
-Ví dụ enum:
+Enum example:
 
 ~~~java
 public enum ProductStatus {
@@ -725,9 +725,9 @@ public enum ProductStatus {
 private ProductStatus status;
 ~~~
 
-Lưu theo **EnumType.STRING** thường dễ hiểu và ổn định hơn ordinal khi thêm hoặc sắp xếp lại các giá trị enum; vẫn cần quản lý quá trình đổi tên enum vì chuỗi lưu trong DB cũng cần tương thích.
+Storing with **EnumType.STRING** is usually easier to understand and more stable than ordinal when adding or reordering enum values; renaming enum constants still needs to be managed because the strings stored in the DB must remain compatible.
 
-Ví dụ converter để ánh xạ kiểu domain:
+Converter example for mapping a domain type:
 
 ~~~java
 @Converter(autoApply = false)
@@ -750,11 +750,11 @@ public class YesNoConverter implements AttributeConverter<Boolean, String> {
 private Boolean enabled;
 ~~~
 
-Converter chuyển dữ liệu Boolean ↔ String; **length = 1** mô tả cột lưu ký hiệu. Việc áp dụng converter với các loại thuộc tính hoặc annotation mapping khác có giới hạn được đặc tả; cần xác nhận cấu hình khi dùng @Convert cùng @Enumerated hoặc các mapping đặc biệt.
+The converter translates data between Boolean ↔ String; **length = 1** describes the column storing the indicator character. Applying converters with other attribute types or mapping annotations has specification limits; verify configuration when using @Convert alongside @Enumerated or special mappings.
 
-## 14. Cách thay đổi thuộc tính được đồng bộ xuống database
+## 14. How Attribute Changes Are Synchronized to the Database
 
-Trong Unit of Work, một entity đang **managed** sẽ được JPA theo dõi. Khi ứng dụng đổi một thuộc tính ánh xạ cơ bản:
+Within a Unit of Work, a **managed** entity is tracked by JPA. When the application changes a basic mapped attribute:
 
 ~~~java
 EntityTransaction tx = em.getTransaction();
@@ -766,119 +766,119 @@ if (product == null) {
 }
 
 product.changePrice(new BigDecimal("149.90"));
-product.setInternalNote("Giá cập nhật theo đợt nhập mới");
+product.setInternalNote("Price updated for new stock batch");
 
 tx.commit();
 ~~~
 
-Đoạn mã giả định **em** là EntityManager RESOURCE_LOCAL đã tạo hợp lệ, được đóng tại tầng gọi và có cơ chế rollback khi lỗi. Không cần **em.update(product)** vì JPA không có API như vậy; dirty checking sẽ kiểm tra trạng thái các thuộc tính được ánh xạ khi đồng bộ.
+The snippet assumes **em** is a validly created RESOURCE_LOCAL EntityManager, closed by the caller, with rollback handling on errors. There is no need for **em.update(product)** because JPA has no such API; dirty checking inspects the state of mapped attributes upon synchronization.
 
-Sơ đồ khái quát:
+Overview diagram:
 
 ~~~mermaid
 flowchart LR
-    A[Entity Product managed] --> B[Thay đổi thuộc tính Java]
-    B --> C[Persistence Context theo dõi]
+    A[Managed Product Entity] --> B[Modify Java Attribute]
+    B --> C[Tracked by Persistence Context]
     C --> D[Flush]
-    D --> E[SQL UPDATE các cột được ghi]
-    E --> F[Commit hoặc Rollback]
+    D --> E[SQL UPDATE Writable Columns]
+    E --> F[Commit or Rollback]
 ~~~
 
-Nếu thuộc tính có **updatable = false**, provider không cập nhật cột đó bằng SQL UPDATE thông thường ngay cả khi thuộc tính đã bị thay đổi trong Java. Nếu entity đã **detached**, sửa thuộc tính cũng không tự sinh UPDATE; khi cần hợp nhất trạng thái, dùng **merge()** đúng cách và thao tác trên entity managed được trả về.
+If an attribute has **updatable = false**, the provider does not update that column with a standard SQL UPDATE even when the attribute is modified in Java. If the entity is **detached**, modifying an attribute does not automatically trigger an UPDATE either; when state needs to be merged, use **merge()** properly and work with the returned managed entity.
 
-Không nên suy ra provider luôn tạo SQL UPDATE chứa duy nhất trường đã đổi: chiến lược tạo SQL, dirty checking và dynamic update là chi tiết triển khai của ORM. Điều chuẩn cần dựa vào là **ngữ nghĩa của mapping và transaction**.
+Do not assume the provider always generates a SQL UPDATE containing only the changed fields: SQL generation strategies, dirty checking, and dynamic updates are ORM implementation details. What you should rely on as standard is the **semantics of the mapping and transaction**.
 
-## 15. Schema generation, migrations và dữ liệu đang tồn tại
+## 15. Schema Generation, Migrations, and Existing Data
 
-Các thuộc tính **nullable**, **unique**, **length**, **precision**, **scale** và **columnDefinition** đặc biệt hữu ích khi **JPA tạo schema** hoặc khi một provider dùng chúng để suy ra SQL. Chúng **không phải công cụ migration đầy đủ** cho một database đã có dữ liệu.
+Attributes **nullable**, **unique**, **length**, **precision**, **scale**, and **columnDefinition** are especially useful when **JPA generates the schema** or when a provider uses them to infer SQL. They are **not a complete migration tool** for a database that already contains data.
 
-Phân biệt ba lớp:
+Distinguish three layers:
 
-1. **Java/JPA mapping:** định nghĩa thuộc tính nào thuộc entity và chúng tương ứng với cột nào.
-2. **Cơ sở dữ liệu:** các cột, kiểu dữ liệu, constraints, indexes hiện có mới thực thi các giới hạn ở DB.
-3. **Quy trình triển khai:** tạo hoặc thay đổi schema bằng migration và kiểm tra tương thích dữ liệu cũ.
+1. **Java/JPA mapping:** defines which attributes belong to the entity and which columns they correspond to.
+2. **Database:** existing columns, data types, constraints, and indexes are what enforce limits in the DB.
+3. **Deployment workflow:** creating or modifying the schema via migrations and verifying compatibility with legacy data.
 
-Giả sử ban đầu **sku** lưu trong VARCHAR(255), sau đó sửa thành:
+Suppose **sku** was originally stored in VARCHAR(255), and later changed to:
 
 ~~~java
 @Column(name = "sku", length = 40, nullable = false, unique = true)
 private String sku;
 ~~~
 
-Trong hệ thống đã chạy, cần xác định có SKU hiện tại dài hơn 40 ký tự không, có giá trị NULL không, có dữ liệu trùng không và cần migration nào để thay đổi cột, thêm constraint. Chỉ sửa annotation không giải quyết tự động các vấn đề đó.
+In a running system, you must check whether existing SKUs are longer than 40 characters, whether NULL values exist, whether duplicates exist, and which migration is needed to alter the column and add constraints. Merely editing the annotation does not automatically resolve those issues.
 
-Khi phát triển, tính năng tự tạo/kiểm tra schema của provider có thể hữu ích. Trong production, thường nên dùng migration có phiên bản và kiểm soát rõ những thay đổi làm mất hoặc biến đổi dữ liệu.
+During development, the provider's schema auto-generation/validation features can be helpful. In production, it is generally best to use versioned migrations and explicitly control changes that drop or transform data.
 
-## 16. Những lỗi thường gặp khi dùng @Basic và @Column
+## 16. Common Pitfalls When Using @Basic and @Column
 
-### 16.1. Nghĩ rằng @Column(nullable = false) là validator cho HTTP request
+### 16.1. Assuming @Column(nullable = false) Is an HTTP Request Validator
 
 ~~~java
 @Column(nullable = false)
 private String name;
 ~~~
 
-Mapping thể hiện yêu cầu cột không chấp nhận NULL, nhưng không đảm bảo người dùng nhận lỗi “Tên không được trống” ngay khi nhập. Hãy xác thực request/DTO, quy tắc nghiệp vụ, đồng thời giữ constraint ở DB.
+The mapping expresses that the column does not accept NULL, but does not ensure the user immediately receives a "Name must not be empty" error upon input. Validate the request/DTO and business rules while keeping the constraint in the DB.
 
-### 16.2. Dùng @Column(length) để giới hạn giá trị trong bộ nhớ
+### 16.2. Using @Column(length) to Restrict In-Memory Values
 
 ~~~java
 @Column(length = 20)
 private String code;
 ~~~
 
-Một String dài 200 ký tự vẫn có thể được gán vào **code** trong Java. Lỗi có thể chỉ xuất hiện lúc flush/commit, hoặc provider/DB có hành vi khác nhau. Cần kiểm tra độ dài trước khi lưu khi hợp đồng API yêu cầu.
+A 200-character String can still be assigned to **code** in Java. An error might only appear at flush/commit time, or the provider/DB might behave differently. Validate length before saving when required by the API contract.
 
-### 16.3. Dùng double cho số tiền
+### 16.3. Using double for Monetary Amounts
 
 ~~~java
 @Column(precision = 13, scale = 2)
 private double amount;
 ~~~
 
-Chỉ đặt precision/scale không sửa được sai số biểu diễn nhị phân của **double**. Ưu tiên **BigDecimal** cho số tiền, đồng thời quy định cách làm tròn và đơn vị tiền tệ.
+Merely setting precision/scale does not fix the binary representation errors of **double**. Prefer **BigDecimal** for money, and specify the rounding policy and currency.
 
-### 16.4. Dùng fetch = LAZY rồi cho rằng truy vấn chắc chắn nhẹ
+### 16.4. Using fetch = LAZY and Assuming Queries Are Guaranteed to Be Lightweight
 
 ~~~java
 @Basic(fetch = FetchType.LAZY)
 private String largeText;
 ~~~
 
-Đây là hint cho basic attribute, có thể yêu cầu bytecode enhancement mới trì hoãn tải thật sự. Nếu cần tối ưu chắc chắn, dùng query projection chỉ lấy cột cần thiết và đo SQL thực tế ở môi trường triển khai.
+This is a hint for basic attributes and may require bytecode enhancement to actually defer loading. If guaranteed optimization is needed, use a query projection selecting only the required columns and measure the actual SQL in the deployment environment.
 
-### 16.5. Đặt annotation sai phía access
+### 16.5. Placing Annotations on the Wrong Access Side
 
-Nếu @Id đặt trên field nhưng @Column đặt trên getter, mapping không nên được kỳ vọng tuân theo getter. Hãy thống nhất field access hoặc property access, hoặc chỉ rõ **@Access** theo quy tắc JPA.
+If @Id is on a field while @Column is on a getter, the mapping should not be expected to follow the getter. Standardize on field access or property access, or specify **@Access** explicitly per JPA rules.
 
-### 16.6. Hiểu sai insertable = false
+### 16.6. Misunderstanding insertable = false
 
-**insertable = false** không có nghĩa cột sẽ tự có giá trị. Nếu DB không sinh giá trị và cột NOT NULL, INSERT có thể thất bại. Nếu DB có default, đối tượng Java không nhất thiết nhìn thấy default cho đến khi tải lại/refresh.
+**insertable = false** does not mean the column will automatically receive a value. If the DB does not generate a value and the column is NOT NULL, the INSERT may fail. If the DB has a default, the Java object does not necessarily see that default until it is reloaded/refreshed.
 
-### 16.7. Dùng unique = true thay thế ràng buộc duy nhất nhiều cột
+### 16.7. Using unique = true Instead of a Multi-Column Unique Constraint
 
-**unique = true** phù hợp shortcut cho một cột. Nghiệp vụ như “mỗi tenant có mã sản phẩm riêng” phải khai báo unique gồm **tenant_id, product_code** ở cấp bảng và bảo đảm ràng buộc thật sự tồn tại ở DB.
+**unique = true** works as a shortcut for a single column. Business rules like "each tenant has its own unique product code" must declare a unique constraint over **tenant_id, product_code** at the table level and ensure the constraint actually exists in the DB.
 
-### 16.8. Nhầm tên field với tên cột trong JPQL
+### 16.8. Confusing Field Names with Column Names in JPQL
 
-Trong **select p from Product p where p.displayName = :name**, **displayName** là tên thuộc tính Java. Trong SQL native, cột thực là **display_name** theo @Column. Dùng sai tên gây lỗi parse truy vấn hoặc sai kết quả.
+In **select p from Product p where p.displayName = :name**, **displayName** is the Java attribute name. In native SQL, the actual column is **display_name** per @Column. Using the wrong name causes a query parse error or incorrect results.
 
-### 16.9. Đọc lại entity managed sau cập nhật trực tiếp bằng SQL
+### 16.9. Re-reading Managed Entities After Direct SQL Updates
 
-Nếu một câu native SQL hoặc JPQL bulk UPDATE sửa bảng, instance entity đang managed có thể vẫn giữ giá trị cũ. @Column không tự làm refresh. Khi trộn bulk DML với persistence context, cần chủ động đồng bộ hoặc làm mới context đúng thời điểm.
+If a native SQL statement or JPQL bulk UPDATE modifies the table, already managed entity instances may still hold stale values. @Column does not trigger automatic refreshes. When mixing bulk DML with a persistence context, proactively synchronize or clear/refresh the context at the appropriate point.
 
-## 17. Bài tập thực hành
+## 17. Practice Exercises
 
-### Bài 1: Ánh xạ khách hàng
+### Exercise 1: Mapping a Customer
 
-Yêu cầu tạo entity **Customer** với:
+Create a **Customer** entity with:
 
-- Khóa chính **id** kiểu Long, do DB sinh.
-- **fullName**: bắt buộc, cột **full_name**, tối đa 120 ký tự.
-- **email**: bắt buộc, cột **email_address**, tối đa 254 ký tự, duy nhất.
-- **loyaltyPoints**: kiểu int, cột **loyalty_points**, không cho SQL NULL.
+- Primary key **id** of type Long, generated by the DB.
+- **fullName**: required, column **full_name**, max 120 characters.
+- **email**: required, column **email_address**, max 254 characters, unique.
+- **loyaltyPoints**: type int, column **loyalty_points**, SQL NULL not allowed.
 
-Một lời giải minh họa:
+An illustrative solution:
 
 ~~~java
 @Entity
@@ -914,9 +914,9 @@ public class Customer {
 }
 ~~~
 
-Với dữ liệu đầu vào từ API, nên bổ sung validation phù hợp. Hãy kiểm tra DDL và unique constraint đã tồn tại trước khi dựa vào ràng buộc DB.
+For input data coming from an API, appropriate validation should be added. Verify that the DDL and unique constraint exist before relying on DB constraints.
 
-### Bài 2: Giải thích mapping
+### Exercise 2: Explaining a Mapping
 
 ~~~java
 @Basic(optional = false, fetch = FetchType.LAZY)
@@ -924,35 +924,35 @@ Với dữ liệu đầu vào từ API, nên bổ sung validation phù hợp. H�
 private String summary;
 ~~~
 
-**Câu hỏi:** Có thể khẳng định thuộc tính chỉ tải khi gọi getter không?
+**Question:** Can we guarantee the attribute is only loaded when calling the getter?
 
-**Trả lời:** Không. LAZY đối với basic attribute là hint và có thể cần hỗ trợ bytecode enhancement của provider. **optional = false** và **nullable = false** liên quan tính hợp lệ của giá trị null ở tầng mapping/schema, không làm lazy loading được bảo đảm.
+**Answer:** No. LAZY on a basic attribute is a hint and may require provider bytecode enhancement support. **optional = false** and **nullable = false** relate to null value validity at the mapping/schema layer, and do not guarantee lazy loading.
 
-### Bài 3: Phân tích cấu hình thiếu nhất quán
+### Exercise 3: Analyzing Inconsistent Configuration
 
 ~~~java
 @Column(name = "price", nullable = false, precision = 10, scale = 2)
 private BigDecimal price;
 ~~~
 
-Nếu bảng thật có cột **price VARCHAR(30)**, ứng dụng có chắc ghi/đọc đúng không?
+If the actual table has a column **price VARCHAR(30)**, is the application guaranteed to read/write properly?
 
-**Trả lời:** Không. Mapping Java dự kiến một giá trị BigDecimal với cách chuyển JDBC phù hợp, nhưng schema thực lại dùng chuỗi. Nhà cung cấp có thể không tương thích hoặc DB phải chuyển kiểu với rủi ro lỗi. Cần làm cho mapping và schema phù hợp qua migration hoặc mapping/converter rõ ràng.
+**Answer:** No. The Java mapping expects a BigDecimal value with appropriate JDBC conversion, whereas the actual schema uses a string. The provider may be incompatible, or the DB may perform type conversion with a risk of errors. You need to align the mapping and schema via migrations or an explicit mapping/converter.
 
-### Bài 4: Cột ngày do database tạo
+### Exercise 4: Database-Generated Date Column
 
-Yêu cầu **created_at** do DB tự đặt khi INSERT và ứng dụng không tự UPDATE. Cách khai báo nào hợp lý?
+Requirement: **created_at** is set automatically by the DB on INSERT and the application does not UPDATE it. What is a reasonable declaration?
 
 ~~~java
 @Column(name = "created_at", insertable = false, updatable = false)
 private LocalDateTime createdAt;
 ~~~
 
-**Giải thích:** Cần thêm DEFAULT/trigger tương ứng ở DB. Sau INSERT, cần tải lại giá trị theo cách thích hợp nếu mã Java muốn dùng ngay ngày tạo.
+**Explanation:** A corresponding DEFAULT/trigger must be added in the DB. After INSERT, the value must be reloaded appropriately if Java code needs to use the creation date immediately.
 
-### Bài 5: Chọn mapping cho mã định danh hiển thị
+### Exercise 5: Choosing a Mapping for a Display Identifier
 
-Một hệ thống bán hàng có **orderNumber** là chuỗi dễ đọc, tối đa 30 ký tự; mỗi số đơn hàng phải duy nhất. Khóa chính kỹ thuật vẫn là **id** Long.
+An e-commerce system has **orderNumber** as a human-readable string, up to 30 characters; each order number must be unique. The technical primary key remains **id** of type Long.
 
 ~~~java
 @Basic(optional = false)
@@ -960,23 +960,23 @@ Một hệ thống bán hàng có **orderNumber** là chuỗi dễ đọc, tối
 private String orderNumber;
 ~~~
 
-**Giải thích:** **orderNumber** là business key có unique constraint riêng, không nhất thiết thay thế khóa chính kỹ thuật **id**. Hãy bảo đảm quy trình phát số đơn tránh xung đột đồng thời và xử lý lỗi unique từ DB.
+**Explanation:** **orderNumber** is a business key with its own unique constraint, not necessarily replacing the technical primary key **id**. Ensure the order number generation process avoids concurrent collisions and handles unique errors from the DB.
 
-## 18. Bảng ghi nhớ
+## 18. Quick Reference Table
 
-| Muốn làm gì? | Nên dùng gì? |
+| What do you want to do? | What should you use? |
 |---|---|
-| Lưu một String/int/BigDecimal theo mapping mặc định | Không nhất thiết cần @Basic hay @Column |
-| Thông báo giá trị basic attribute không được null | @Basic(optional = false), thường kết hợp @Column(nullable = false) |
-| Đổi tên cột trong DB | @Column(name = "...") |
-| Giới hạn độ dài cột VARCHAR khi sinh schema | @Column(length = ...) |
-| Xác định số chữ số cho DECIMAL | @Column(precision = ..., scale = ...) với BigDecimal |
-| Ràng buộc unique một cột | @Column(unique = true) và bảo đảm constraint ở DB |
-| Ràng buộc unique nhiều cột | @Table(uniqueConstraints = ...) |
-| Bỏ cột khỏi INSERT/UPDATE do ORM sinh | @Column(insertable = false/updatable = false) |
-| Gợi ý tải chậm một thuộc tính cơ bản | @Basic(fetch = LAZY), lưu ý phụ thuộc provider |
-| Dùng định nghĩa cột SQL đặc thù | @Column(columnDefinition = "..."), cân nhắc tính portable |
-| Lưu thuộc tính ở bảng phụ của cùng entity | @SecondaryTable + @Column(table = "...") |
-| Kiểm tra dữ liệu trước khi lưu | Validation, logic nghiệp vụ và DB constraints |
+| Persist a String/int/BigDecimal with default mapping | Neither @Basic nor @Column is strictly required |
+| Indicate a basic attribute value cannot be null | @Basic(optional = false), often combined with @Column(nullable = false) |
+| Rename a column in the DB | @Column(name = "...") |
+| Limit VARCHAR column length during schema generation | @Column(length = ...) |
+| Specify digit counts for DECIMAL | @Column(precision = ..., scale = ...) with BigDecimal |
+| Single-column unique constraint | @Column(unique = true) and ensure the constraint exists in the DB |
+| Multi-column unique constraint | @Table(uniqueConstraints = ...) |
+| Exclude column from ORM-generated INSERT/UPDATE | @Column(insertable = false/updatable = false) |
+| Hint lazy loading for a basic attribute | @Basic(fetch = LAZY), noting provider dependency |
+| Use a specific SQL column definition | @Column(columnDefinition = "..."), considering portability |
+| Store attribute in a secondary table of the same entity | @SecondaryTable + @Column(table = "...") |
+| Validate data before saving | Validation, business logic, and DB constraints |
 
-Khi thiết kế một thuộc tính JPA, hãy xác định **kiểu Java**, **kiểu cột SQL**, **quy tắc null/unique/độ dài**, **cách tải**, **quyền tham gia INSERT/UPDATE** và **schema hiện hành**. @Basic mô tả ngữ nghĩa của basic attribute trong JPA; @Column điều chỉnh cách thuộc tính gắn với cột vật lý. Hiểu rõ hai phần này giúp mapping dễ bảo trì và tránh nhiều lỗi chỉ xuất hiện khi ứng dụng flush hoặc commit dữ liệu.
+When designing a JPA attribute, identify the **Java type**, **SQL column type**, **null/unique/length rules**, **fetch behavior**, **INSERT/UPDATE participation**, and **current schema**. @Basic describes the semantics of a basic attribute in JPA; @Column refines how the attribute binds to a physical column. Understanding both parts clearly makes mappings easier to maintain and prevents many errors that only surface when the application flushes or commits data.

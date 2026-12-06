@@ -1,8 +1,8 @@
-# Secure và giới hạn gửi cookie trên kết nối
+# Secure and Restricting Cookie Transmission to Secure Connections
 
-Một cookie được dùng làm **session credential** có thể giúp server nhận diện người dùng qua nhiều HTTP request. Nếu credential bị gửi trên kết nối HTTP không được bảo vệ, người nghe lén trên đường truyền có thể thu thập nó và tìm cách sử dụng lại. Thuộc tính **`Secure` của `Set-Cookie`** yêu cầu user agent chỉ gửi cookie trên **kênh được coi là an toàn**, trong thực tế trình duyệt thông thường là **HTTPS**. Đây là một lớp phòng vệ quan trọng nhưng **không có nghĩa cookie tự được mã hóa khi lưu, không cấm JavaScript đọc cookie, không ngăn CSRF và không bảo đảm server đã xác thực người dùng**.
+A cookie used as a **session credential** allows the server to identify a user across multiple HTTP requests. If that credential is sent over an unprotected HTTP connection, an eavesdropper on the path can capture it and attempt to reuse it. The **`Secure` attribute of `Set-Cookie`** instructs the user agent to send the cookie only over a **channel considered secure**, which in ordinary browser practice means **HTTPS**. This is an important layer of defense, yet **it does not mean the cookie is encrypted when stored, does not prevent JavaScript from reading the cookie, does not stop CSRF, and does not prove the server has authenticated the user**.
 
-Ví dụ, khi browser gọi `https://app.example.com/login`, server có thể trả:
+For example, when the browser calls `https://app.example.com/login`, the server can return:
 
 ```http
 HTTP/1.1 303 See Other
@@ -12,7 +12,7 @@ Cache-Control: no-store
 
 ```
 
-Sau đó, với request HTTPS đủ điều kiện:
+Afterward, on an eligible HTTPS request:
 
 ```http
 GET /account HTTP/1.1
@@ -21,63 +21,63 @@ Cookie: __Host-sid=opaque-random-session-id
 
 ```
 
-Nếu client chuyển sang `http://app.example.com/account` trên một kết nối HTTP không bảo mật thông thường, trình duyệt **không được gửi cookie có Secure** trong request ấy. Tuy nhiên, request HTTP vẫn có thể để lộ những dữ liệu **khác** hoặc bị thay đổi nội dung nếu ứng dụng không dùng HTTPS đúng cách. Và khi cookie được gửi qua HTTPS tới server/proxy hợp lệ, bên nhận vẫn thấy giá trị `Cookie` để xử lý — `Secure` không mã hóa nó thêm một lớp độc lập bên trong TLS.
+If the client switches to `http://app.example.com/account` over an ordinary insecure HTTP connection, the browser **must not send a `Secure` cookie** in that request. However, the HTTP request can still expose **other** data or have its content altered if the application fails to enforce HTTPS properly. Furthermore, when the cookie is sent over HTTPS to a valid server/proxy, the recipient still sees the `Cookie` value for processing — `Secure` does not add another independent encryption layer inside TLS.
 
-Bài thuộc chương **Cookie và trạng thái** trong module `INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS`. Bài gắn cơ chế `Secure` với toàn bộ hành trình HTTP request–response: URL và scheme, method, status, header, body, các phiên bản HTTP và kết nối, redirect, cache, content negotiation và lỗi truyền tải; từ đó giúp thiết kế giao tiếp client–server đúng ngữ nghĩa và an toàn.
+This lesson belongs to the **Cookies and State** chapter in the `INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS` module. The lesson ties the `Secure` mechanism into the full HTTP request–response journey: URLs and schemes, methods, statuses, headers, bodies, HTTP versions and connections, redirects, caching, content negotiation, and transport errors—helping you design semantically accurate and secure client–server communication.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Đọc `Set-Cookie` để nhận diện chính xác thuộc tính `Secure` và phân biệt nó với `Cookie` request header.
-2. Giải thích lý do **HTTP không bảo mật không nên mang session cookie**, cùng ngoại lệ phát triển trên `localhost` phụ thuộc user agent.
-3. Phân biệt `Secure` với **HTTPS/TLS, `HttpOnly`, `SameSite`, `Domain`, `Path`, `Max-Age`/`Expires`** và cookie prefix.
-4. Phân tích hành vi cookie khi **chuyển từ HTTP sang HTTPS, redirect ngược HTTPS → HTTP, nhiều host/subdomain hoặc port**.
-5. Hiểu vai trò **HSTS, TLS certificate validation, reverse proxy/TLS termination** và `X-Forwarded-Proto` trong ứng dụng.
-6. Chẩn đoán cookie không được lưu/gửi, cookie có mặt nhưng server vẫn `401`/`403`, CORS/third-party blocking và lỗi gateway/transport.
-7. Thực hành kiểm tra bằng request–response mẫu, browser DevTools, cURL và Java `HttpClient`/Jakarta Servlet.
-8. Không coi một cookie có `Secure` là bằng chứng đăng nhập hợp lệ hoặc là biện pháp bảo vệ duy nhất.
+1. Read `Set-Cookie` to accurately spot the `Secure` attribute and distinguish it from the `Cookie` request header.
+2. Explain why **insecure HTTP should not carry session cookies**, along with user-agent-dependent development exceptions on `localhost`.
+3. Distinguish `Secure` from **HTTPS/TLS, `HttpOnly`, `SameSite`, `Domain`, `Path`, `Max-Age`/`Expires`**, and cookie prefixes.
+4. Analyze cookie behavior during **HTTP-to-HTTPS upgrades, HTTPS → HTTP downgrades, multiple hosts/subdomains, or ports**.
+5. Understand the roles of **HSTS, TLS certificate validation, reverse proxies/TLS termination**, and `X-Forwarded-Proto` in applications.
+6. Diagnose cookies not stored/sent, cookies present yet servers returning `401`/`403`, CORS/third-party blocking, and gateway/transport errors.
+7. Practice verification using sample request–response traces, browser DevTools, cURL, and Java `HttpClient`/Jakarta Servlet.
+8. Avoid treating a `Secure` cookie as proof of valid login or as a standalone security control.
 
-## 1. Secure là thuộc tính của Set-Cookie ở response, không phải request header riêng
+## 1. Secure is an attribute of response Set-Cookie, not a separate request header
 
-Cú pháp thông dụng:
+Common syntax:
 
 ```http
 Set-Cookie: <name>=<value>; Path=/; Secure; HttpOnly; SameSite=Lax
 ```
 
-Trong đó `Secure` là một **cookie attribute** có dạng *flag* (không cần `=true`). Server yêu cầu user agent lưu cookie với dấu hiệu chỉ gửi qua các kết nối mà user agent coi là an toàn.
+Here `Secure` is a **cookie attribute** in the form of a *flag* (no `=true` needed). The server asks the user agent to store the cookie marked to be sent only over connections the user agent considers secure.
 
-Khi request đích phù hợp, browser gửi lại **chỉ cặp cookie name/value**:
+When the target request qualifies, the browser sends back **only the cookie name/value pair**:
 
 ```http
 Cookie: __Host-sid=opaque-random-session-id
 ```
 
-**Không gửi lại `Secure` trong Cookie request header.** Tương tự `Path`, `Domain`, `HttpOnly`, `SameSite`, `Max-Age` và `Expires` là metadata mà browser dùng để quyết định lưu/chọn cookie, không phải danh sách các cặp cần gửi lên server.
+**Do not send `Secure` back in the Cookie request header.** Likewise, `Path`, `Domain`, `HttpOnly`, `SameSite`, `Max-Age`, and `Expires` are metadata used by the browser to decide storage/selection, not pairs to transmit to the server.
 
-### 1.1. So sánh đúng hai chiều
+### 1.1. Accurate two-way comparison
 
-| Thành phần | Xuất hiện ở | Tác dụng |
+| Component | Appears In | Effect |
 |---|---|---|
-| `Set-Cookie: sid=...; Secure` | HTTP **response** | Server yêu cầu browser lưu cookie có Secure flag |
-| `Cookie: sid=...` | HTTP **request** | Browser gửi name/value nếu các điều kiện cho phép |
-| `Authorization: Bearer ...` | HTTP **request** | Truyền credential theo một cơ chế khác cookie |
-| `Strict-Transport-Security` | HTTPS **response** | Chỉ dẫn HSTS cho user agent hỗ trợ, khác Secure |
-| `Location: https://...` | HTTP response redirect | Xác định URI tiếp theo, không biến cookie thành Secure |
-| TLS certificate | Tầng kết nối HTTPS | Giúp xác thực endpoint và bảo vệ dữ liệu trên đường truyền |
+| `Set-Cookie: sid=...; Secure` | HTTP **response** | Server asks browser to store cookie with Secure flag |
+| `Cookie: sid=...` | HTTP **request** | Browser sends name/value if conditions allow |
+| `Authorization: Bearer ...` | HTTP **request** | Transmits credential via a mechanism other than cookies |
+| `Strict-Transport-Security` | HTTPS **response** | HSTS directive for supporting user agents, distinct from Secure |
+| `Location: https://...` | HTTP redirect response | Specifies next URI, does not turn a cookie Secure |
+| TLS certificate | HTTPS connection layer | Helps authenticate endpoint and protect data in transit |
 
-### 1.2. Secure là cờ hiện diện, không phải boolean JSON
+### 1.2. Secure is a presence flag, not a JSON boolean
 
-Đúng và được khuyến nghị:
+Correct and recommended:
 
 ```http
 Set-Cookie: sid=abc; Path=/; Secure; HttpOnly
 ```
 
-Không dùng biểu thức `Secure=false` với ý định tắt Secure: **về mặt cú pháp cookie, việc thuộc tính `Secure` hiện diện mới là điều đáng kể; giá trị gắn thêm không phải cách bật/tắt chuẩn**. Nếu thật sự bỏ cờ Secure thì không phát thuộc tính đó, nhưng **đừng bỏ Secure cho authentication cookies ở production**.
+Do not write `Secure=false` intending to disable Secure: **in cookie syntax, the mere presence of the `Secure` attribute is what matters; an attached value is not a standard toggle**. To truly omit the Secure flag, omit that attribute—yet **never omit Secure for production authentication cookies**.
 
-Không viết `Set-Cookie: sid=abc; HttpOnly` rồi giả định `HttpOnly` tự kéo cookie sang HTTPS. Hai cờ giải quyết hai rủi ro khác nhau.
+Never write `Set-Cookie: sid=abc; HttpOnly` assuming `HttpOnly` automatically restricts the cookie to HTTPS. The two flags address two different risks.
 
-### 1.3. Nhiều cookies — nhiều trường Set-Cookie
+### 1.3. Multiple cookies — multiple Set-Cookie fields
 
 ```http
 HTTP/1.1 200 OK
@@ -86,33 +86,33 @@ Set-Cookie: locale=vi; Path=/; Max-Age=2592000; Secure; SameSite=Lax
 
 ```
 
-Không gộp nhiều `Set-Cookie` bằng dấu phẩy: thuộc tính `Expires` của cookie cũng có thể chứa dấu phẩy. HTTP/2/HTTP/3 không làm thay đổi ràng buộc này.
+Never fold multiple `Set-Cookie` headers with commas: a cookie's `Expires` attribute can also contain commas. HTTP/2 and HTTP/3 do not change this constraint.
 
-## 2. Trường hợp cơ bản: HTTPS được xét gửi, HTTP không bảo mật bị chặn
+## 2. Basic behavior: HTTPS eligible to send, insecure HTTP blocked
 
-Giả sử browser đã lưu cookie sau một response từ `https://app.example.com`:
+Suppose the browser stored a cookie from a response from `https://app.example.com`:
 
 ```http
 Set-Cookie: sid=opaque-id; Path=/; Secure; HttpOnly; SameSite=Lax
 ```
 
-Xét các request sau, giả sử chưa hết hạn, host/path khớp, SameSite và policy cho phép:
+Consider the following requests, assuming unexpired, host/path match, and SameSite and policy permit:
 
-| URL đích | Scheme/kênh | Secure cookie có thể đi theo? | Giải thích |
+| Target URL | Scheme/Channel | Can Secure Cookie Go Along? | Explanation |
 |---|---|---|---|
-| `https://app.example.com/account` | HTTPS hợp lệ | **Có** | Kênh được user agent xem là an toàn |
-| `https://app.example.com/cart` | HTTPS hợp lệ | **Có** | `Path=/` khớp |
-| `https://app.example.com:8443/account` | HTTPS hợp lệ, port khác | **Có thể** | Cookie không tách theo port như origin |
-| `http://app.example.com/account` | HTTP không bảo mật | **Không** | `Secure` chặn gửi ở kênh này |
-| `https://api.example.com/account` | HTTPS, host khác | **Không** cho cookie host-only ví dụ | Host không khớp, dù kênh an toàn |
-| `https://app.example.com.evil.invalid/account` | HTTPS, host khác | **Không** | Host khác hoàn toàn, không domain-match |
-| `https://app.example.com/account` nhưng browser chặn theo policy | HTTPS | **Không thể bảo đảm** | Secure chỉ là một trong nhiều điều kiện |
+| `https://app.example.com/account` | Valid HTTPS | **Yes** | Channel considered secure by user agent |
+| `https://app.example.com/cart` | Valid HTTPS | **Yes** | `Path=/` matches |
+| `https://app.example.com:8443/account` | Valid HTTPS, different port | **Possibly** | Cookies do not split by port like origins |
+| `http://app.example.com/account` | Insecure HTTP | **No** | `Secure` forbids sending on this channel |
+| `https://api.example.com/account` | HTTPS, different host | **No** for this host-only example | Host mismatches, even though channel is secure |
+| `https://app.example.com.evil.invalid/account` | HTTPS, different host | **No** | Completely different host, does not domain-match |
+| `https://app.example.com/account` blocked by browser policy | HTTPS | **Cannot guarantee** | Secure is only one of several conditions |
 
-**`Secure` là điều kiện cần về kênh, không phải điều kiện đủ để gửi cookie.** Browser còn áp dụng Domain/host-only, Path, tuổi cookie, SameSite, partition/third-party rules và credentials mode của một số API.
+**`Secure` is a necessary channel condition, not a sufficient condition to send a cookie.** Browsers also check Domain/host-only, Path, cookie age, SameSite, partition/third-party rules, and credentials mode of certain APIs.
 
-### 2.1. Ví dụ song song hai request HTTP/HTTPS
+### 2.1. Side-by-side HTTP vs HTTPS request example
 
-Một request HTTP chưa có cookie Secure:
+An HTTP request without the Secure cookie:
 
 ```http
 GET /account HTTP/1.1
@@ -121,7 +121,7 @@ Accept: text/html
 
 ```
 
-Request HTTPS sau đó, khi đủ điều kiện:
+Subsequent HTTPS request, when conditions allow:
 
 ```http
 GET /account HTTP/1.1
@@ -131,23 +131,23 @@ Cookie: sid=opaque-id
 
 ```
 
-Cả hai đều là những HTTP **request messages**; khác biệt là **URI scheme và kênh truyền**. Nếu request HTTPS có Cookie và server trả `401`, lỗi có thể nằm ở SID/session store, không phải vì Secure đã chặn cookie.
+Both are HTTP **request messages**; the difference is **URI scheme and transport channel**. If the HTTPS request includes Cookie and the server returns `401`, the bug likely lies in the SID/session store, not Secure blocking the cookie.
 
-### 2.2. HTTP qua loopback/localhost là tình huống riêng
+### 2.2. HTTP over loopback/localhost is a special case
 
-Một số browser coi `http://localhost` là ngoại lệ phát triển đối với một số quy tắc secure-context/cookie, nên **không thể dùng kết quả trên localhost để kết luận chắc chắn hành vi production**. Sự hỗ trợ khác nhau giữa browser, `localhost`, `127.0.0.1`, IPv6 loopback, tên host tùy biến và các phiên bản.
+Some browsers treat `http://localhost` as a development exception for certain secure-context/cookie rules, so **results on localhost cannot definitively predict production behavior**. Support varies across browsers, `localhost`, `127.0.0.1`, IPv6 loopback, custom hostnames, and versions.
 
-Khi thử hệ thống thật, dùng **hostname HTTPS có chứng chỉ hợp lệ**. Không thiết kế một chính sách đăng nhập phụ thuộc ngoại lệ loopback.
+When testing real systems, use **an HTTPS hostname with a valid certificate**. Never design a login policy that relies on loopback exceptions.
 
-## 3. Vì sao Secure cần thiết: bảo vệ bearer credential khỏi đường truyền HTTP
+## 3. Why Secure is essential: protecting bearer credentials from plain HTTP
 
-Nhiều ứng dụng dùng cookie chứa **opaque session ID**:
+Many applications use cookies containing an **opaque session ID**:
 
 ```http
 Set-Cookie: __Host-sid=random-opaque-string; Path=/; Secure; HttpOnly; SameSite=Lax
 ```
 
-Backend có thể lưu:
+The backend may store:
 
 ```text
 random-opaque-string -> {
@@ -158,27 +158,27 @@ random-opaque-string -> {
 }
 ```
 
-Người nắm SID hợp lệ có thể tìm cách dùng lại nó nếu hệ thống coi SID là bearer credential. Trên HTTP không mã hóa, kẻ có vị trí quan sát/sửa lưu lượng có thể **đọc hoặc can thiệp** vào các dữ liệu đang truyền, bao gồm Cookie nếu client gửi.
+Anyone holding a valid SID can attempt to reuse it if the system treats the SID as a bearer credential. Over unencrypted HTTP, an attacker positioned to observe/alter traffic can **read or tamper with** data in transit, including Cookie if sent by the client.
 
-`Secure` giúp giảm rủi ro bằng cách ngăn user agent tuân thủ gửi cookie đó qua kênh HTTP thông thường. Tuy nhiên, để bảo vệ toàn bộ thông điệp và endpoint cần **TLS/HTTPS được cấu hình đúng**.
+`Secure` reduces risk by preventing compliant user agents from sending that cookie over plain HTTP. However, protecting the entire message and endpoint requires **properly configured TLS/HTTPS**.
 
-### 3.1. Định nghĩa đúng ba lớp bảo vệ
+### 3.1. Defining three distinct protection layers
 
-| Lớp | Câu hỏi cần trả lời | Cơ chế chính |
+| Layer | Question to Answer | Primary Mechanism |
 |---|---|---|
-| **Kênh vận chuyển** | Dữ liệu có bị đọc/sửa trên đường tới endpoint không? | HTTPS/TLS, certificate validation, cấu hình transport |
-| **Lựa chọn cookie** | Browser có tự đính kèm SID vào request HTTP không an toàn không? | `Secure` trên cookie |
-| **Xác thực/phân quyền** | SID có hợp lệ, chưa hết hạn và user có quyền không? | Server session/token validation + authorization |
+| **Transport channel** | Can data be read/altered en route to the endpoint? | HTTPS/TLS, certificate validation, transport configuration |
+| **Cookie selection** | Will the browser attach the SID to insecure HTTP requests? | `Secure` on the cookie |
+| **Authentication/authorization** | Is the SID valid, unexpired, and is the user permitted? | Server session/token validation + authorization |
 
-**Không được suy `Secure` = TLS hoàn chỉnh**. Một header cookie không tạo ra mã hóa; TLS làm việc đó cho byte trên kết nối. `Secure` cũng không kiểm tra vai trò `admin` hoặc quyền đọc resource.
+**Never equate `Secure` = complete TLS.** A cookie attribute does not create encryption; TLS does that for bytes on the connection. Nor does `Secure` verify the `admin` role or resource read permissions.
 
-### 3.2. Secure không tự bảo vệ token đã bị đánh cắp
+### 3.2. Secure does not protect an already-stolen token
 
-Nếu SID bị lộ qua log, database, extension, thiết bị mất kiểm soát hoặc server compromise, người giữ SID có thể thử gửi nó **qua HTTPS** và vượt qua điều kiện Secure ở phía browser. Cần token entropy, session expiry, revocation/rotation, monitoring và access control.
+If an SID leaks through logs, databases, extensions, a compromised device, or server compromise, someone holding the SID can send it **over HTTPS** and satisfy the browser's Secure check. You need token entropy, session expiry, revocation/rotation, monitoring, and access controls.
 
-### 3.3. Cookie không phải danh tính không thể giả mạo
+### 3.3. A cookie is not an unforgeable identity
 
-Một chương trình HTTP client có thể tự gửi:
+A programmatic HTTP client can send:
 
 ```http
 GET /admin HTTP/1.1
@@ -187,140 +187,140 @@ Cookie: sid=made-up-value
 
 ```
 
-`Secure` là thuộc tính do user agent dùng, **không phải chữ ký mật mã của cookie value**. Server phải kiểm tra SID bằng nguồn đáng tin; có `Cookie` không chứng minh user đã login.
+`Secure` is a user-agent attribute, **not a cryptographic signature over the cookie value**. The server must check the SID against a trusted source; having `Cookie` does not prove a user logged in.
 
-## 4. HTTPS/TLS bảo vệ gì, Secure bảo vệ gì?
+## 4. What does HTTPS/TLS protect vs what does Secure protect?
 
-TLS chuẩn được cấu hình đúng giúp bảo vệ **tính bí mật và tính toàn vẹn** của dữ liệu trên đoạn kết nối được mã hóa, đồng thời xác thực server theo certificate validation. Cookie là một phần của HTTP headers, nên khi truyền trên HTTPS, header `Cookie` đi trong luồng dữ liệu được TLS bảo vệ.
+Properly configured standard TLS protects **confidentiality and integrity** of data on the encrypted connection segment, while authenticating the server via certificate validation. Cookies are part of HTTP headers, so when sent over HTTPS, the `Cookie` header travels inside the TLS-protected stream.
 
-`Secure` không:
+`Secure` does not:
 
-- Tự cấp chứng chỉ TLS cho hostname.
-- Tự sửa một certificate hết hạn, không hợp lệ hoặc không khớp tên miền.
-- Tự nâng mọi `http://` URL thành `https://`.
-- Bắt buộc mọi request của ứng dụng phải dùng HTTPS.
-- Mã hóa cookie ở ổ đĩa/backup/browser storage.
-- Ngăn server hoặc reverse proxy HTTPS nhận và đọc giá trị Cookie.
-- Ngăn browser lưu một cookie không có `Secure` khác.
-- Ngăn người dùng hoặc HTTP client cố ý tự gửi cùng một chuỗi SID qua kênh riêng.
-- Thay session validation/authorization, CSRF protection hoặc kiểm soát logging.
+- Issue TLS certificates for a hostname.
+- Fix an expired, invalid, or hostname-mismatched certificate.
+- Automatically upgrade every `http://` URL to `https://`.
+- Force every application request to use HTTPS.
+- Encrypt cookies on disk/in backups/in browser storage.
+- Prevent an HTTPS server or reverse proxy from receiving and reading the Cookie value.
+- Prevent browsers from storing another cookie without `Secure`.
+- Stop a user or custom HTTP client from intentionally sending the same SID over another channel.
+- Replace session validation/authorization, CSRF protection, or logging controls.
 
-### 4.1. “Bảo mật kết nối” khác “an toàn tất cả các hop”
+### 4.1. "Securing a connection" differs from "securing every hop"
 
-Một hệ thống có thể có nhiều đoạn:
+A system may span multiple segments:
 
 ```mermaid
 flowchart LR
     B["Browser"] -->|"HTTPS/TLS"| E["CDN / Load Balancer"]
-    E -->|"HTTPS hoặc HTTP nội bộ"| A["Application Server"]
+    E -->|"Internal HTTPS or HTTP"| A["Application Server"]
     A -->|"Internal transport"| D["Session Store / Database"]
 ```
 
-`Secure` giúp browser chọn cookie cho kết nối đến **CDN/load balancer** theo HTTPS. Khi TLS kết thúc ở proxy, proxy **giải mã headers** và có thể chuyển chúng về application server qua HTTP nội bộ. Vì vậy:
+`Secure` governs the browser selecting the cookie for the HTTPS connection to the **CDN/load balancer**. When TLS terminates at the proxy, the proxy **decrypts headers** and may forward them to the application server over internal HTTP. Therefore:
 
-- Không kết luận mọi hop đều đã mã hóa chỉ vì browser dùng HTTPS.
-- Đánh giá trust boundary, service-to-service TLS/mTLS nếu cần, firewall, network segmentation và logging hygiene.
-- Không log Cookie/Set-Cookie chứa SID ở proxy hoặc backend dưới dạng plaintext không được kiểm soát.
+- Never conclude every hop is encrypted just because the browser uses HTTPS.
+- Evaluate trust boundaries, service-to-service TLS/mTLS if needed, firewalls, network segmentation, and logging hygiene.
+- Never log Cookie/Set-Cookie containing SIDs at proxies or backends in uncontrolled plaintext.
 
-### 4.2. SNI, ALPN và URL scheme không tạo session tự động
+### 4.2. SNI, ALPN, and URL scheme do not create automatic sessions
 
-TLS handshake có thể dùng SNI và ALPN để chọn hostname/protocol; HTTP/2 và HTTP/3 còn có đặc điểm connection multiplexing/coalescing nhất định. Nhưng **cookie selection dựa trên request URL/cookie policy, không dựa trên suy đoán “cùng một socket = cùng user”**.
+The TLS handshake can use SNI and ALPN to choose hostname/protocol; HTTP/2 and HTTP/3 also feature connection multiplexing/coalescing. Yet **cookie selection relies on request URL/cookie policy, not assuming "same socket = same user."**
 
-## 5. Secure cookie vẫn cần Domain, Path và thời hạn đúng
+## 5. Secure cookies still need accurate Domain, Path, and lifetime
 
-Một cookie được đặt:
+A cookie set as:
 
 ```http
 Set-Cookie: sid=A; Path=/checkout; Max-Age=1800; Secure; HttpOnly; SameSite=Lax
 ```
 
-từ `https://shop.example.com` là host-only, chỉ có thể được chọn cho host `shop.example.com` và request path khớp `/checkout` trong khoảng thời hạn yêu cầu, qua kết nối đủ an toàn.
+from `https://shop.example.com` is host-only, eligible only for host `shop.example.com` and request paths matching `/checkout` during the requested lifetime over a sufficiently secure connection.
 
-| Request URL | Có thể gửi? | Điều kiện chặn nếu không |
+| Request URL | Can Be Sent? | Blocking Condition If Not |
 |---|---|---|
-| `https://shop.example.com/checkout` | Có thể | Các policy khác |
-| `https://shop.example.com/checkout/step-2` | Có thể | Các policy khác |
-| `https://shop.example.com/checkout2` | Không | Path-match không khớp |
-| `https://shop.example.com/profile` | Không | Path không khớp |
-| `https://api.example.com/checkout` | Không | Host-only khác host |
-| `http://shop.example.com/checkout` | Không trong HTTP thông thường | Secure yêu cầu kênh an toàn |
-| `https://shop.example.com/checkout` sau 31 phút không refresh | Thường không | Max-Age khoảng 30 phút |
+| `https://shop.example.com/checkout` | Possibly | Other policies |
+| `https://shop.example.com/checkout/step-2` | Possibly | Other policies |
+| `https://shop.example.com/checkout2` | No | Path-match fails |
+| `https://shop.example.com/profile` | No | Path mismatch |
+| `https://api.example.com/checkout` | No | Host-only host mismatch |
+| `http://shop.example.com/checkout` | No over plain HTTP | Secure requires secure channel |
+| `https://shop.example.com/checkout` after 31 min without refresh | Usually no | Max-Age ~30 minutes |
 
-**Không được chữa lỗi Path/Domain bằng cách bỏ `Secure`**. Mỗi attribute là một phép kiểm tra khác nhau; hãy chẩn đoán dựa trên request URL và cookie jar.
+**Never "fix" Path/Domain errors by removing `Secure`.** Each attribute is a separate check; diagnose using the request URL and cookie jar.
 
-### 5.1. Domain cookie có Secure vẫn được chia tới nhiều HTTPS subdomains
+### 5.1. Secure Domain cookies still go to multiple HTTPS subdomains
 
 ```http
 Set-Cookie: locale=vi; Domain=example.com; Path=/; Secure; Max-Age=2592000
 ```
 
-Khi đặt từ host hợp lệ, cookie có thể tới `https://app.example.com` và `https://docs.example.com` nếu đáp ứng các điều kiện khác. Nhưng `Secure` **không giới hạn nó chỉ một host**. Với session ID, Domain rộng có thể khiến nhiều server nhận secret không cần thiết.
+When set from a valid host, the cookie can reach `https://app.example.com` and `https://docs.example.com` if other conditions hold. Yet `Secure` **does not confine it to a single host**. For session IDs, a broad Domain can expose secrets to servers that do not need them.
 
-### 5.2. Secure không dùng port làm ranh giới
+### 5.2. Secure does not use port as a boundary
 
-`https://app.example.com:443` và `https://app.example.com:8443` là hai **origin khác port**, nhưng cookie không tách theo port như origin. Cookie `Secure; Path=/` host-only có thể được browser chọn cho cả hai HTTPS ports, nếu các điều kiện khác thỏa. Không dùng port để cách ly ứng dụng có mức tin cậy khác nhau.
+`https://app.example.com:443` and `https://app.example.com:8443` are two **origins with different ports**, yet cookies do not split by port like origins. A host-only `Secure; Path=/` cookie can be selected by the browser for both HTTPS ports if other conditions hold. Never use ports to isolate applications with differing trust levels.
 
-### 5.3. Expires/Max-Age độc lập với Secure
+### 5.3. Expires/Max-Age are independent of Secure
 
-`Max-Age=3600` chỉ điều khiển thời hạn khoảng 1 giờ; `Expires` chỉ mốc tuyệt đối. Cookie có Secure vẫn có thể hết hạn hoặc bị browser xóa sớm. Cookie còn hạn vẫn không được gửi nếu scheme/kênh không an toàn.
+`Max-Age=3600` only governs a ~1-hour lifetime; `Expires` sets an absolute timestamp. A Secure cookie can still expire or be deleted early by the browser. An unexpired cookie is still withheld if the scheme/channel is insecure.
 
-## 6. Secure không phải HttpOnly, SameSite hay cookie prefix
+## 6. Secure is not HttpOnly, SameSite, or a cookie prefix
 
-| Thuộc tính/cơ chế | Vấn đề chính | Giới hạn |
+| Attribute / Mechanism | Primary Concern | Limitation |
 |---|---|---|
-| **`Secure`** | Chặn gửi cookie qua kênh không an toàn | Không ngăn JS đọc nếu thiếu HttpOnly |
-| **`HttpOnly`** | Hạn chế JS đọc/sửa cookie qua document.cookie | Không ngăn XSS phát request được cấp quyền |
-| **`SameSite=Lax/Strict`** | Hạn chế gửi trong các ngữ cảnh cross-site | Không thay CSRF protection |
-| **`SameSite=None; Secure`** | Cho phép xem xét gửi trong cross-site contexts | Third-party cookie policy vẫn có thể chặn |
-| **`Path`/`Domain`** | Giới hạn URL/host đủ điều kiện | Không thay authentication/authorization |
-| **`Max-Age`/`Expires`** | Quyết định thời hạn lưu cookie | Không thay TTL/revocation phía server |
-| **`__Secure-`** | Yêu cầu Secure và ngữ cảnh bảo mật ở UA hỗ trợ | Không bắt buộc host-only |
-| **`__Host-`** | Yêu cầu Secure, Path=/ và không có Domain | Không tự xác thực user |
-| **HSTS** | Chính sách user agent nâng cấp yêu cầu HTTP đến host đã học | Không kiểm tra quyền và không thay cookie flags |
-| **HTTPS/TLS** | Mã hóa/xác thực kết nối | Không quyết định nghiệp vụ, cookie lifetime |
+| **`Secure`** | Blocks sending cookie over insecure channels | Does not stop JS reading if HttpOnly is missing |
+| **`HttpOnly`** | Restricts JS reading/modifying via document.cookie | Does not stop XSS from sending authenticated requests |
+| **`SameSite=Lax/Strict`** | Restricts sending in cross-site contexts | Does not replace CSRF protection |
+| **`SameSite=None; Secure`** | Allows considering in cross-site contexts | Third-party cookie policies may still block |
+| **`Path`/`Domain`** | Restricts eligible URL/host | Does not replace authentication/authorization |
+| **`Max-Age`/`Expires`** | Governs cookie storage lifetime | Does not replace server-side TTL/revocation |
+| **`__Secure-`** | Requires Secure and secure context in supporting UAs | Does not require host-only |
+| **`__Host-`** | Requires Secure, Path=/, and no Domain | Does not itself authenticate users |
+| **HSTS** | UA policy upgrading HTTP requests to known host | Does not verify permissions or replace cookie flags |
+| **HTTPS/TLS** | Connection encryption/authentication | Does not decide business logic or cookie lifetime |
 
-### 6.1. Secure + HttpOnly là bổ sung, không thay thế nhau
+### 6.1. Secure + HttpOnly complement, not replace, each other
 
 ```http
 Set-Cookie: sid=opaque-id; Secure; HttpOnly; Path=/; SameSite=Lax
 ```
 
-- `Secure`: browser không đưa SID lên HTTP không bảo mật thông thường.
-- `HttpOnly`: script JS không đọc SID qua `document.cookie`.
-- `SameSite`: browser giới hạn một số cross-site requests.
-- Server: vẫn phải xác minh SID, kiểm tra expiry/revocation/authorization.
+- `Secure`: browser withholds SID from plain insecure HTTP.
+- `HttpOnly`: JS scripts cannot read SID via `document.cookie`.
+- `SameSite`: browser limits certain cross-site requests.
+- Server: must still verify SID, expiry/revocation, and authorization.
 
-XSS chạy trên origin có thể vẫn phát request cùng origin có Cookie được browser đính kèm nếu đủ điều kiện; `HttpOnly` không làm XSS vô hại.
+XSS running on the origin can still trigger same-origin requests carrying browser-attached cookies when eligible; `HttpOnly` does not render XSS harmless.
 
-### 6.2. SameSite=None thường cần Secure
+### 6.2. SameSite=None usually requires Secure
 
-Nhiều browser hiện đại yêu cầu cookie với `SameSite=None` **có `Secure`** mới được chấp nhận:
+Many modern browsers require cookies with `SameSite=None` to **include `Secure`** to be accepted:
 
 ```http
 Set-Cookie: widget=opaque-id; Path=/; SameSite=None; Secure; HttpOnly
 ```
 
-Nếu bỏ Secure:
+If Secure is omitted:
 
 ```http
 Set-Cookie: widget=opaque-id; Path=/; SameSite=None
 ```
 
-cookie có thể bị từ chối. Nhưng **đặt SameSite=None; Secure vẫn không buộc browser gửi cookie trong mọi third-party iframe** do privacy restrictions và partitioning.
+the cookie can be rejected. However, **setting SameSite=None; Secure still does not force browsers to send the cookie in every third-party iframe** due to privacy restrictions and partitioning.
 
-## 7. Cookie prefix __Secure- và __Host- kết hợp Secure
+## 7. Cookie prefixes __Secure- and __Host- combined with Secure
 
 ```http
 Set-Cookie: __Secure-auth=opaque-id; Path=/; Secure; HttpOnly; SameSite=Lax
 Set-Cookie: __Host-sid=opaque-id; Path=/; Secure; HttpOnly; SameSite=Lax
 ```
 
-Trong các browser hỗ trợ prefix rules:
+In browsers supporting prefix rules:
 
-- **`__Secure-`** yêu cầu `Secure` và phải được đặt từ một ngữ cảnh bảo mật thích hợp. `Domain` hợp lệ vẫn có thể được sử dụng.
-- **`__Host-`** yêu cầu `Secure`, `Path=/`, **không có `Domain`**, và nguồn đặt cookie đủ an toàn. Mục tiêu là ràng buộc cookie với host gốc và Path root.
+- **`__Secure-`** requires `Secure` and must be set from an appropriate secure context. A valid `Domain` is still allowed.
+- **`__Host-`** requires `Secure`, `Path=/`, **no `Domain`**, and a secure issuing source. The goal is binding the cookie to the origin host and root Path.
 
-Sai với `__Host-`:
+Wrong for `__Host-`:
 
 ```http
 Set-Cookie: __Host-sid=x; Domain=example.com; Path=/; Secure
@@ -328,17 +328,17 @@ Set-Cookie: __Host-sid=x; Path=/admin; Secure
 Set-Cookie: __Host-sid=x; Path=/; HttpOnly
 ```
 
-### 7.1. Prefix không đồng nghĩa chữ ký mật mã
+### 7.1. Prefixes are not cryptographic signatures
 
-Tên `__Host-sid` không chứng minh cookie value chưa bị sửa, phiên chưa bị thu hồi hoặc user có quyền. Một client tự viết có thể gửi `Cookie: __Host-sid=whatever`. Server vẫn xác minh credential từ nguồn đáng tin.
+The name `__Host-sid` does not prove the cookie value was unaltered, the session was unrevoked, or the user has permission. A custom client can send `Cookie: __Host-sid=whatever`. The server still verifies credentials against a trusted source.
 
-### 7.2. Host-only và Domain là sự lựa chọn kiến trúc
+### 7.2. Host-only and Domain are architectural choices
 
-Nếu không có `Domain`, cookie được lưu **host-only** với host phát cookie. `Domain=app.example.com` **không phải host-only**, dù trùng hostname hiện tại; nó có thể bao phủ subdomains của `app.example.com` theo domain-match. `Secure` chỉ giải quyết điều kiện kênh, **không thu hẹp Domain**.
+Without `Domain`, the cookie is stored **host-only** for the issuing host. `Domain=app.example.com` **is not host-only**, even if equal to the current hostname; it can cover subdomains of `app.example.com` per domain-match. `Secure` addresses only the channel condition, **not narrowing Domain**.
 
-## 8. Bảo vệ kết nối trước khi có HTTPS: redirect HTTP → HTTPS và HSTS
+## 8. Protecting connections before HTTPS: HTTP → HTTPS redirects and HSTS
 
-Một website có thể nhận request đầu tiên đến `http://app.example.com` và trả:
+A site might receive an initial request to `http://app.example.com` and return:
 
 ```http
 HTTP/1.1 308 Permanent Redirect
@@ -346,11 +346,11 @@ Location: https://app.example.com/
 
 ```
 
-Browser sau đó có thể request HTTPS; khi đến đích, cookie Secure phù hợp **mới có thể được gửi**. Nhưng request HTTP ban đầu vẫn diễn ra trên kết nối không mã hóa, nên có nguy cơ bị quan sát/chỉnh sửa (và không được giả định redirect luôn được attacker cho đi đúng đích).
+The browser can then request HTTPS; upon reaching the destination, eligible Secure cookies **can be sent**. However, the initial HTTP request still happened over an unencrypted connection, exposing it to observation/modification (and you cannot assume an attacker allows the redirect to reach the right target).
 
-### 8.1. HSTS giúp giảm nguy cơ downgrade
+### 8.1. HSTS reduces downgrade risks
 
-Khi website đã phục vụ HTTPS hợp lệ, server có thể phát:
+Once a site serves valid HTTPS, the server can emit:
 
 ```http
 HTTP/1.1 200 OK
@@ -358,21 +358,21 @@ Strict-Transport-Security: max-age=31536000; includeSubDomains
 
 ```
 
-User agent hỗ trợ HSTS sẽ ghi nhớ chính sách và tự nâng cấp những request HTTP tương ứng sang HTTPS trong thời hạn đã được học. Cần nhớ:
+HSTS-aware user agents remember the policy and automatically upgrade matching HTTP requests to HTTPS for the learned duration. Remember:
 
-1. HSTS header phải được nhận qua **kết nối HTTPS được xác thực phù hợp** để được tin cậy theo quy tắc.
-2. HSTS không bảo vệ tuyệt đối **lần truy cập HTTP đầu tiên** trước khi browser học chính sách, trừ cơ chế preload hoặc trạng thái đã biết tương ứng.
-3. `includeSubDomains` có thể ảnh hưởng mọi subdomain; chỉ dùng khi toàn bộ host liên quan đáp ứng được HTTPS và policy.
-4. `max-age` trong `Strict-Transport-Security` **khác** `Max-Age` của cookie, cũng khác HTTP cache `Cache-Control: max-age`.
-5. HSTS không thay `Secure` trên cookie; **dùng phối hợp** để bảo vệ đường truyền/điều kiện gửi.
+1. The HSTS header must be received over a **properly authenticated HTTPS connection** to be trusted per rules.
+2. HSTS does not fully protect the **very first HTTP visit** before the browser learns the policy, absent preloading or equivalent prior state.
+3. `includeSubDomains` affects all subdomains; enable it only when every related host supports HTTPS and that policy.
+4. `max-age` in `Strict-Transport-Security` **differs from** cookie `Max-Age` and from HTTP cache `Cache-Control: max-age`.
+5. HSTS does not replace `Secure` on cookies; **use them together** to protect transport and sending conditions.
 
-### 8.2. HSTS preload không phải cài đặt tự động
+### 8.2. HSTS preload is not automatic
 
-Một host có thể được đưa vào danh sách preload của một số browser nếu đáp ứng chính sách của họ; không mặc định mọi HSTS host đều được preload. Không cấu hình `includeSubDomains`/`preload` nếu còn subdomains không phục vụ HTTPS hoặc có phụ thuộc HTTP cũ.
+A host can be submitted to certain browsers' preload lists if it meets their policies; never assume every HSTS host is preloaded. Never configure `includeSubDomains`/`preload` if any subdomains lack HTTPS or have legacy HTTP dependencies.
 
-## 9. Redirect HTTPS → HTTP: Secure cookie không đi tiếp, nhưng dữ liệu khác vẫn rủi ro
+## 9. HTTPS → HTTP redirects: Secure cookie stops, yet other data stays at risk
 
-Một HTTPS endpoint có thể phản hồi:
+An HTTPS endpoint might respond:
 
 ```http
 HTTP/1.1 302 Found
@@ -380,36 +380,36 @@ Location: http://app.example.com/legacy
 
 ```
 
-Nếu browser follow sang HTTP không bảo mật, **cookie có Secure không được gửi trong HTTP request đó**. Nhưng:
+If the browser follows to insecure HTTP, **the Secure cookie is not sent in that HTTP request**. However:
 
-- URL path/query có thể lộ trên HTTP nếu chứa dữ liệu nhạy cảm.
-- Một số request bodies/headers không phải Cookie có thể bị lộ tùy cách redirect.
-- Nội dung HTTP có thể bị sửa, khiến user đi đến nơi không mong muốn.
-- Cơ chế xác thực khác (ví dụ token được app tự gắn) có thể vẫn bị lộ nếu client thiết kế sai.
-- Browser có thể chặn mixed content hoặc áp dụng HSTS/upgrade; hành vi cụ thể phụ thuộc client/context.
+- URL path/query can leak over HTTP if containing sensitive data.
+- Certain non-Cookie request bodies/headers can leak depending on redirect mechanics.
+- HTTP responses can be tampered with, sending the user to an unintended destination.
+- Other auth mechanisms (e.g., app-attached tokens) can still leak if the client is misdesigned.
+- Browsers may block mixed content or apply HSTS/upgrades; exact behavior varies by client/context.
 
-**Secure cookie không làm redirect downgrade thành an toàn**. Nên sử dụng HTTPS từ đầu đến cuối và tránh redirect từ HTTPS tới HTTP cho luồng có credential.
+**Secure cookies do not make downgrade redirects safe.** Use HTTPS end-to-end and avoid redirecting from HTTPS to HTTP in credentialed flows.
 
-### 9.1. Method khi follow redirect vẫn quan trọng
+### 9.1. Method matters when following redirects
 
-| Status | Lưu ý ngữ nghĩa khi follow |
+| Status | Semantic Note When Following |
 |---|---|
-| `301`, `302` | Có quy tắc tương thích lịch sử cho POST ở một số client |
-| `303 See Other` | Thường chuyển sang GET để xem kết quả sau POST |
-| `307 Temporary Redirect` | Giữ method và body khi follow |
-| `308 Permanent Redirect` | Giữ method và body; chuyển lâu dài |
+| `301`, `302` | Legacy compatibility rules for POST in some clients |
+| `303 See Other` | Typically switches to GET to read result after POST |
+| `307 Temporary Redirect` | Preserves method and body when following |
+| `308 Permanent Redirect` | Preserves method and body; permanent move |
 
-Nếu một `POST` chứa password/body nhạy cảm nhận `307/308` tới một HTTP URL, client auto-follow thiếu kiểm tra có thể lộ body **dù cookie Secure bị chặn**. Hãy xác minh scheme/host đích trước khi tự động follow redirect với unsafe methods.
+If a `POST` carrying a password/sensitive body receives `307/308` to an HTTP URL, unchecked auto-following can leak the body **even though the Secure cookie was withheld**. Verify target scheme/host before automatically following redirects for unsafe methods.
 
-## 10. Cookie Secure không được gửi tới mọi HTTPS host
+## 10. Secure cookies are not sent to every HTTPS host
 
-`Secure` không làm một cookie vượt qua **Domain** hoặc **Path**. Ví dụ response từ `https://auth.example.com` có:
+`Secure` does not let a cookie bypass **Domain** or **Path**. For example, a response from `https://auth.example.com` contains:
 
 ```http
 Set-Cookie: sid=idp-session; Path=/; Secure; HttpOnly; SameSite=Lax
 ```
 
-Cookie không có Domain là host-only cho `auth.example.com`. Response cũng có thể redirect:
+The cookie without Domain is host-only for `auth.example.com`. The response may also redirect:
 
 ```http
 HTTP/1.1 303 See Other
@@ -417,39 +417,39 @@ Location: https://app.example.com/account
 
 ```
 
-Browser **không tự gửi** host-only cookie của auth tới app, dù cả hai đều HTTPS và same-site. Một flow SSO cần thiết lập session riêng ở app hoặc cơ chế chia sẻ có chủ đích theo trust model.
+The browser **does not automatically send** auth's host-only cookie to app, even though both are HTTPS and same-site. An SSO flow must establish a separate session on app or use an intentional sharing mechanism under a threat model.
 
-### 10.1. Domain cookie có Secure cũng có giới hạn
+### 10.1. Secure Domain cookies still have boundaries
 
-`Set-Cookie: lang=vi; Domain=example.com; Secure; Path=/` có thể được chọn cho các HTTPS subdomains phù hợp, nhưng không cho `notexample.com` và không cho host không liên quan.
+`Set-Cookie: lang=vi; Domain=example.com; Secure; Path=/` can be selected for matching HTTPS subdomains, yet not for `notexample.com` or unrelated hosts.
 
-### 10.2. Path không phải authorization
+### 10.2. Path is not authorization
 
-`Path=/admin` khiến browser thường không tự đính kèm cookie vào `/public`, nhưng một HTTP client tự viết vẫn có thể gửi chuỗi `Cookie` bất kỳ. Server phải xác minh user/role/ownership; không dựa trên Path hoặc Secure như một bằng chứng quyền.
+`Path=/admin` means normal browsers do not attach the cookie to `/public`, yet a custom HTTP client can still send any `Cookie` string. The server must verify user/role/ownership; never rely on Path or Secure as proof of permission.
 
-## 11. Ngữ cảnh localhost và môi trường development/test
+## 11. Localhost contexts and development/test environments
 
-Trên localhost, browser có thể áp dụng một số ngoại lệ đối với Secure cookies, secure contexts hoặc chính sách mixed-content. Điều này giúp phát triển, nhưng dễ khiến test sai khi deploy.
+On localhost, browsers may apply exceptions for Secure cookies, secure contexts, or mixed-content policies. This helps development, yet easily leads to deployment surprises.
 
-| Tình huống | Khuyến nghị |
+| Situation | Recommendation |
 |---|---|
-| `http://localhost:8080` trong lab | Ghi rõ browser/version và ngoại lệ, không áp dụng cho production |
-| `http://127.0.0.1:8080` | Kiểm thử riêng, không suy tự động từ localhost |
-| `http://app.test` trỏ tới 127.0.0.1 | Không coi mọi custom hostname là localhost exception |
-| `https://app.local.test` với chứng chỉ tin cậy | Tốt hơn cho lab mô phỏng production HTTPS |
-| Production `https://app.example.com` | TLS hợp lệ, Secure/HttpOnly/SameSite, session validation |
-| Dùng cURL `-k` để bỏ kiểm tra chứng chỉ | **Không dùng làm tiêu chuẩn an toàn** cho production |
+| `http://localhost:8080` in a lab | Document browser/version and exception; never apply to production |
+| `http://127.0.0.1:8080` | Test separately; never assume identical to localhost |
+| `http://app.test` pointing to 127.0.0.1 | Never assume custom hostnames get the localhost exception |
+| `https://app.local.test` with trusted cert | Better for labs simulating production HTTPS |
+| Production `https://app.example.com` | Valid TLS, Secure/HttpOnly/SameSite, session validation |
+| Using cURL `-k` to skip cert checks | **Never use as a safety baseline** for production |
 
-**Không giải quyết lỗi localhost bằng cách phát cookie session không Secure ra production.** Thay vào đó cấu hình HTTPS lab, reverse proxy phù hợp hoặc tách chính sách dev được kiểm soát.
+**Never fix localhost issues by shipping insecure session cookies without Secure to production.** Instead, set up lab HTTPS, a proper reverse proxy, or a controlled dev-only policy split.
 
-### 11.1. Secure context và cookie rules không hoàn toàn cùng một API
+### 11.1. Secure contexts and cookie rules are not the exact same API
 
-Browser có khái niệm *potentially trustworthy origin* cho một số Web APIs; cookie Secure còn chịu quy tắc cookie riêng và các ngoại lệ thực tế của từng user agent. Đừng tuyên bố mọi origin được Web API coi là trustworthy sẽ có hành vi Set-Cookie Secure giống hệt. Kiểm thử trình duyệt và hostname đích.
+Browsers define *potentially trustworthy origins* for certain Web APIs; Secure cookies also follow dedicated cookie rules and per-user-agent exceptions. Never claim every origin considered trustworthy by a Web API behaves identically for Set-Cookie Secure. Test target browsers and hostnames.
 
 
-## 12. Khi đặt Secure cookie: nguồn HTTPS và chính sách user agent
+## 12. Setting Secure cookies: HTTPS origin and user agent policy
 
-Trình duyệt hiện đại thường không cho một response đến từ một website **HTTP không an toàn** đặt cookie có `Secure` theo cách thông thường (ngoại lệ localhost có thể tồn tại). Ví dụ từ `http://app.example.com`:
+Modern browsers generally refuse to let responses from **insecure HTTP** websites set `Secure` cookies normally (localhost exceptions may exist). For example, from `http://app.example.com`:
 
 ```http
 HTTP/1.1 200 OK
@@ -457,64 +457,64 @@ Set-Cookie: sid=opaque-id; Secure; HttpOnly; Path=/
 
 ```
 
-**Không nên kỳ vọng cookie này được lưu như một Secure cookie hợp lệ.** Một browser có thể báo trong DevTools rằng Set-Cookie bị block do nguồn không an toàn. Nếu một client phi trình duyệt chấp nhận, đó không chứng minh browser production cũng chấp nhận.
+**Do not expect this cookie to be stored as a valid Secure cookie.** A browser may report in DevTools that Set-Cookie was blocked due to an insecure origin. If a non-browser client accepts it, that does not prove production browsers will.
 
-### 12.1. Tạo Secure cookie từ server trên HTTPS
+### 12.1. Creating Secure cookies from an HTTPS server
 
-Một phương án tốt:
+A sound sequence:
 
 ```text
-1. Browser gọi https://app.example.com/login.
-2. Kết nối TLS tới endpoint được xác thực.
-3. Server kiểm tra thông tin đăng nhập.
-4. Server phát Set-Cookie: __Host-sid=...; Path=/; Secure; HttpOnly; SameSite=Lax.
-5. Browser chấp nhận cookie (nếu không vi phạm chính sách khác).
-6. Request HTTPS /account phù hợp được browser đính kèm Cookie.
-7. Server kiểm tra SID và quyền của resource trước khi trả dữ liệu.
+1. Browser calls https://app.example.com/login.
+2. TLS connects to an authenticated endpoint.
+3. Server verifies login credentials.
+4. Server emits Set-Cookie: __Host-sid=...; Path=/; Secure; HttpOnly; SameSite=Lax.
+5. Browser accepts cookie (if no other policy blocks it).
+6. Eligible HTTPS /account requests get Cookie attached by browser.
+7. Server checks SID and resource permissions before returning data.
 ```
 
-### 12.2. Secure không bảo đảm tính toàn vẹn tuyệt đối của cookie store
+### 12.2. Secure does not guarantee absolute cookie store integrity
 
-Trong lịch sử, cơ chế cookie có những giới hạn về tính toàn vẹn: một attacker có vị trí thao túng lưu lượng HTTP hoặc một subdomain ít tin cậy có thể tìm cách **chèn hoặc gây nhầm cookie tên giống nhau**. Browser hiện đại có thêm các biện pháp hạn chế origin không an toàn ghi đè Secure cookie, nhưng không được coi mọi phiên bản/client đều có cùng bảo vệ.
+Historically, cookie mechanisms have integrity limits: an attacker able to tamper with HTTP traffic or control a low-trust subdomain could try **injecting or shadowing a same-named cookie**. Modern browsers add defenses restricting insecure origins from overwriting Secure cookies, yet never assume every version/client provides identical protection.
 
-Giảm rủi ro bằng cách kết hợp:
+Reduce risk by combining:
 
-- HTTPS mặc định và HSTS phù hợp để tránh downgrade.
-- `Secure` và `HttpOnly` cho session cookies.
-- Cookie host-only/`__Host-` nếu kiến trúc cho phép.
-- Kiểm soát subdomain và tránh cookie domain rộng.
-- Rotate SID sau login/privilege change, validate session ở server.
-- Không dựa vào thứ tự duplicate-name cookies để nhận diện user.
+- Default HTTPS and appropriate HSTS to prevent downgrades.
+- `Secure` and `HttpOnly` for session cookies.
+- Host-only/`__Host-` cookies where architecture allows.
+- Subdomain control and avoiding broad domain cookies.
+- Rotating SIDs after login/privilege changes and validating sessions server-side.
+- Never relying on the order of duplicate-named cookies to identify users.
 
-**Một attribute `Secure` đơn lẻ không biến cookie thành dữ liệu có chữ ký hay miền bảo mật tuyệt đối.**
+**A single `Secure` attribute does not turn a cookie into cryptographically signed data or an absolute security boundary.**
 
-## 13. HTTPS kết thúc ở reverse proxy: ứng dụng phải phát Set-Cookie đúng
+## 13. HTTPS terminating at a reverse proxy: app must still emit Secure Set-Cookie
 
-Mẫu kiến trúc phổ biến:
+Common architecture pattern:
 
 ```mermaid
 sequenceDiagram
     participant B as Browser
     participant E as HTTPS Edge / Load Balancer
     participant A as Backend App
-    B->>E: POST https://app.example.com/login qua TLS
-    E->>A: Forward request, có thể bằng HTTP nội bộ
-    Note over A: App cần biết external scheme là HTTPS một cách đáng tin
+    B->>E: POST https://app.example.com/login over TLS
+    E->>A: Forward request, possibly over internal HTTP
+    Note over A: App must reliably know external scheme is HTTPS
     A-->>E: 303 + Set-Cookie sid; Secure; HttpOnly
-    E-->>B: 303 + Set-Cookie qua HTTPS
+    E-->>B: 303 + Set-Cookie over HTTPS
     B->>E: GET https://app.example.com/account + Cookie sid
-    E->>A: Forward request có Cookie theo chính sách
-    A-->>E: 200 nếu session hợp lệ và đủ quyền
+    E->>A: Forward request with Cookie per policy
+    A-->>E: 200 if session valid and authorized
     E-->>B: 200 + representation
 ```
 
-Điểm dễ sai: backend nhận kết nối HTTP từ load balancer và suy `request.isSecure() == false`, rồi phát một session cookie **không có Secure**, dù user thực sự đang truy cập website qua HTTPS. Hệ quả là cookie có thể tiếp tục được gửi khi client truy cập HTTP URL đến host đó, nếu các thuộc tính khác cho phép.
+Common pitfall: the backend receives an HTTP connection from the load balancer, infers `request.isSecure() == false`, and emits a session cookie **without Secure**, even though the user actually visited the site over HTTPS. Consequently, the cookie can later be sent if the client visits an HTTP URL for that host, if other attributes allow.
 
-### 13.1. Cấu hình cookie tại backend
+### 13.1. Configuring cookies on the backend
 
-Tùy framework, cần **cấu hình session cookie Secure chủ động** cho môi trường production hoặc đảm bảo xác định external scheme qua reverse proxy **đáng tin**.
+Depending on the framework, **proactively configure session cookies as Secure** for production or ensure the external scheme is identified via a **trusted** reverse proxy.
 
-Ví dụ luồng logic:
+Logical flow example:
 
 ```text
 Incoming browser request: https://app.example.com/login
@@ -529,40 +529,40 @@ App returns:
 Edge forwards Set-Cookie unchanged over HTTPS
 ```
 
-**Client vẫn nhận Set-Cookie trên response HTTPS**, mặc dù đường app–proxy có thể là HTTP nội bộ. Có cần bảo vệ hop nội bộ bằng TLS/mTLS hay không tùy trust boundary và yêu cầu hệ thống; không coi HTTP nội bộ là tự an toàn ở mọi môi trường.
+**The client still receives Set-Cookie on an HTTPS response**, even if the app–proxy hop uses internal HTTP. Whether internal hops need TLS/mTLS depends on trust boundaries and system requirements; never assume internal HTTP is automatically safe everywhere.
 
-### 13.2. X-Forwarded-Proto và header provenance
+### 13.2. X-Forwarded-Proto and header provenance
 
-Một reverse proxy có thể chuyển thông tin external scheme qua:
+A reverse proxy can pass external scheme information via:
 
 ```http
 X-Forwarded-Proto: https
 ```
 
-Nhưng đây là **header có thể bị client tự gửi nếu ứng dụng tin mù quáng dữ liệu đầu vào**. Chỉ dùng nó khi có chính sách tin cậy proxy rõ ràng: edge **xóa/ghi đè** giá trị từ client không đáng tin, backend chỉ nhận traffic từ proxy tin cậy, và framework được cấu hình proxy trust đúng.
+However, this is a **header clients can forge if the app blindly trusts input headers**. Use it only with a clear proxy trust policy: the edge **strips/overwrites** untrusted client values, the backend accepts traffic only from trusted proxies, and the framework has proxy trust configured properly.
 
-Sai về tư duy:
-
-```text
-Nếu X-Forwarded-Proto == "https", bất kể request đến từ đâu:
-    bỏ kiểm tra kết nối/tin cậy proxy
-```
-
-Đúng hơn là:
+Flawed logic:
 
 ```text
-Nếu kết nối đến từ edge được tin cậy và edge đã xác thực external TLS:
-    dùng canonical forwarded scheme được edge đặt
-    đồng thời luôn cấu hình cookie security policy ở server
+If X-Forwarded-Proto == "https", regardless of where request came from:
+    skip connection/proxy trust checks
 ```
 
-### 13.3. Đừng “sửa” bằng cách bỏ Secure
+Better logic:
 
-Nếu cookie không được lưu trong production, nguyên nhân có thể là external URL HTTP, cấu hình edge, redirect sai scheme hoặc trình duyệt từ chối Set-Cookie. **Không nên bỏ Secure để che lỗi**. Tìm root cause và cấu hình HTTPS/proxy/session cookie nhất quán.
+```text
+If connection comes from a trusted edge and edge validated external TLS:
+    use canonical forwarded scheme set by edge
+    while still enforcing server-side cookie security policy
+```
 
-## 14. Jakarta Servlet: phát cookie Secure/HttpOnly
+### 13.3. Never "fix" by dropping Secure
 
-Ví dụ một helper **minh họa việc thiết lập thuộc tính**, không tự tạo giá trị SID hay thay thế session management production:
+If cookies fail to store in production, the root cause may be an HTTP external URL, edge configuration, wrong-scheme redirect, or browser rejection of Set-Cookie. **Never remove Secure to mask the bug.** Find the root cause and configure HTTPS/proxy/session cookies consistently.
+
+## 14. Jakarta Servlet: emitting Secure/HttpOnly cookies
+
+Example helper **illustrating attribute configuration**—it does not generate SIDs or replace production session management:
 
 ```java
 import jakarta.servlet.http.Cookie;
@@ -571,16 +571,16 @@ import jakarta.servlet.http.HttpServletResponse;
 public final class SessionCookieWriter {
     private SessionCookieWriter() {}
 
-    // sid phải được sinh/xác minh bởi session manager an toàn.
+    // sid must be generated/verified by a secure session manager.
     public static void writeSessionCookie(
             HttpServletResponse response, String sid) {
 
         Cookie cookie = new Cookie("__Host-sid", sid);
         cookie.setPath("/");
-        cookie.setSecure(true);    // Secure trong Set-Cookie
-        cookie.setHttpOnly(true);  // HttpOnly trong Set-Cookie
+        cookie.setSecure(true);    // Secure in Set-Cookie
+        cookie.setHttpOnly(true);  // HttpOnly in Set-Cookie
         cookie.setAttribute("SameSite", "Lax"); // Jakarta Servlet 6.0+
-        // Không setDomain để giữ host-only theo __Host-.
+        // Do not call setDomain to preserve host-only per __Host-.
         response.addCookie(cookie);
     }
 
@@ -591,39 +591,39 @@ public final class SessionCookieWriter {
         cookie.setPath("/");
         cookie.setSecure(true);
         cookie.setHttpOnly(true);
-        cookie.setMaxAge(0); // Xóa tại browser, không revoke SID ở server.
+        cookie.setMaxAge(0); // Deletes at browser, does not revoke SID on server.
         cookie.setAttribute("SameSite", "Lax");
         response.addCookie(cookie);
     }
 }
 ```
 
-Khi browser nhận response HTTPS phù hợp, mô tả tương đương:
+When a browser receives the matching HTTPS response, the equivalent header is:
 
 ```http
 Set-Cookie: __Host-sid=opaque-id; Path=/; Secure; HttpOnly; SameSite=Lax
 ```
 
-### 14.1. Session cookie do container quản lý
+### 14.1. Container-managed session cookies
 
-Nếu dùng `HttpSession`, servlet container thường tự quản lý cookie session như `JSESSIONID`. Không tự tạo cùng tên cookie một cách xung đột. Hãy cấu hình các thuộc tính session cookie ở container/framework:
+When using `HttpSession`, the servlet container typically manages the session cookie such as `JSESSIONID`. Never manually create a conflicting cookie with the same name. Configure session cookie attributes in the container/framework:
 
-- `Secure` luôn bật trên production HTTPS.
-- `HttpOnly` cho session ID.
-- `SameSite` theo yêu cầu luồng app/CSRF.
-- `Path` và Domain/host-only theo kiến trúc.
-- Idle/absolute timeout và invalidation phía backend.
-- Rotate session ID khi chuyển anonymous → authenticated.
+- `Secure` always enabled on production HTTPS.
+- `HttpOnly` for session IDs.
+- `SameSite` per app flow/CSRF needs.
+- `Path` and Domain/host-only per architecture.
+- Idle/absolute timeouts and backend invalidation.
+- Rotate session ID when transitioning anonymous → authenticated.
 
-Khả năng cấu hình `SameSite`, prefix, cookie name và những API liên quan tùy phiên bản Servlet/container; cần kiểm tra tài liệu framework đang dùng.
+Support for configuring `SameSite`, prefixes, cookie names, and related APIs varies by Servlet/container version; check documentation for your framework.
 
-### 14.2. Không lấy cookie Secure làm kết quả xác thực
+### 14.2. Never treat a Secure cookie as authentication proof
 
-Trong Servlet, `request.getCookies()` chỉ trả các name/value nhận được. App phải xác minh session hoặc kiểm tra context xác thực của framework; nó **không thể biết chắc browser đã gửi Cookie qua TLS chỉ bằng tên cookie**. Một HTTP client có thể tự tạo request headers.
+In Servlet, `request.getCookies()` returns only received name/value pairs. The app must verify the session or check the framework's authentication context; it **cannot know for certain the browser sent the Cookie over TLS solely from the cookie's name**. An HTTP client can craft request headers directly.
 
-## 15. Java 11+ HttpClient: nhận Set-Cookie và gửi Cookie
+## 15. Java 11+ HttpClient: receiving Set-Cookie and sending Cookie
 
-`java.net.http.HttpClient` có thể dùng `CookieManager` để lưu/chọn cookie. Ví dụ dưới đây minh họa HTTPS và không tự ghép Cookie request:
+`java.net.http.HttpClient` can use `CookieManager` to store/select cookies. The example below demonstrates HTTPS without manually concatenating Cookie requests:
 
 ```java
 import java.io.IOException;
@@ -663,7 +663,7 @@ public class SecureCookieClient {
                         StandardCharsets.UTF_8));
 
         System.out.println("Login status: " + loginResponse.statusCode());
-        // Không log Cookie, Set-Cookie, SID hoặc password.
+        // Never log Cookie, Set-Cookie, SID, or passwords.
 
         if (loginResponse.statusCode() != 200
                 && loginResponse.statusCode() != 204
@@ -684,28 +684,28 @@ public class SecureCookieClient {
 
         System.out.println("Account status: " + result.statusCode());
         if (result.statusCode() == 401) {
-            System.out.println("Phiên thiếu/hết hạn/không hợp lệ.");
+            System.out.println("Session missing/expired/invalid.");
         } else if (result.statusCode() == 403) {
-            System.out.println("Không đủ quyền đối với resource.");
+            System.out.println("Insufficient permission for resource.");
         }
     }
 }
 ```
 
-**Phân tích:**
+**Analysis:**
 
-1. `.cookieHandler(jar)` đưa cookie store vào client; không gắn SID thủ công bằng `.header("Cookie", ...)`.
-2. `https://` là scheme của request; Java HTTP client dùng TLS và certificate validation theo cấu hình phù hợp.
-3. `Redirect.NEVER` giữ riêng response 303 để thấy Set-Cookie trước khi tạo GET mới.
-4. `CookieManager` và `CookiePolicy` là cơ chế Java, **không hứa tái hiện đúng toàn bộ browser cookie rules hiện đại** (prefix, SameSite, partition, third-party blocking, localhost).
-5. `401`/`403` không chứng minh cookie bị Secure chặn; xem request headers (đã redact) và session validation.
-6. `IOException` có thể xảy ra trước HTTP response, khi đó không có status để đánh giá.
+1. `.cookieHandler(jar)` attaches the cookie store to the client; never manually attach SID via `.header("Cookie", ...)`.
+2. `https://` is the request scheme; Java HTTP client uses TLS and certificate validation per proper configuration.
+3. `Redirect.NEVER` isolates the 303 response to inspect Set-Cookie before creating the next GET.
+4. `CookieManager` and `CookiePolicy` are Java mechanisms, **not promising to replicate all modern browser cookie rules** (prefixes, SameSite, partitioning, third-party blocking, localhost).
+5. `401`/`403` do not prove Secure blocked the cookie; inspect redacted request headers and session validation.
+6. `IOException` can happen before any HTTP response, leaving no status to evaluate.
 
-**Không thay trust manager của Java bằng “trust all certificates” chỉ để demo chạy được**. Một kết nối TLS không xác thực server đúng cách có thể làm mất mục tiêu bảo vệ credential.
+**Never replace Java's trust manager with "trust all certificates" just to make a demo run.** A TLS connection without proper server verification defeats credential protection.
 
 ### 15.1. Java HttpCookie secure flag
 
-Trong thư viện Java có thể thao tác trên một cookie object:
+In the Java library you can inspect/set flags on a cookie object:
 
 ```java
 import java.net.HttpCookie;
@@ -722,11 +722,11 @@ public final class CookieFlagDemo {
 }
 ```
 
-Đây là biểu diễn của Java `HttpCookie`, **không phải bảo chứng cookie sẽ được browser lưu/gửi**. User agent/browser có thêm security và privacy policy; còn server phải kiểm tra quyền riêng.
+This is a Java `HttpCookie` representation, **not a guarantee browsers will store/send the cookie**. Browsers enforce extra security and privacy policies, while servers must check permissions independently.
 
-## 16. Browser Fetch, CORS và Secure cookie giữa frontend–API
+## 16. Browser Fetch, CORS, and Secure cookies between frontend and API
 
-Giả sử SPA tại `https://app.example.com` gọi API `https://api.example.com`:
+Suppose an SPA at `https://app.example.com` calls API `https://api.example.com`:
 
 ```javascript
 const response = await fetch("https://api.example.com/account", {
@@ -743,9 +743,9 @@ if (!response.ok) {
 const account = await response.json();
 ```
 
-Để cookie host-only của API được gửi, cookie **phải do API host phát hoặc được đặt ở scope bao phủ API một cách hợp lệ**. `Secure` yêu cầu HTTPS, nhưng **HTTPS không biến cookie host-only của app thành cookie của API**.
+For the API's host-only cookie to be sent, the cookie **must be issued by the API host or placed in a scope validly covering the API**. `Secure` requires HTTPS, yet **HTTPS does not turn app's host-only cookie into an API cookie**.
 
-Với credentialed cross-origin response, backend thường cần:
+For credentialed cross-origin responses, the backend typically needs:
 
 ```http
 Access-Control-Allow-Origin: https://app.example.com
@@ -753,73 +753,73 @@ Access-Control-Allow-Credentials: true
 Vary: Origin
 ```
 
-**Không dùng `Access-Control-Allow-Origin: *`** để frontend script đọc credentialed response theo CORS thông thường. Việc CORS thành công không có nghĩa SID hợp lệ hoặc người dùng có quyền.
+**Never use `Access-Control-Allow-Origin: *`** to let frontend scripts read credentialed responses under standard CORS. Successful CORS does not mean the SID is valid or the user is authorized.
 
-### 16.1. Credentials mode không vượt qua Secure
+### 16.1. Credentials mode does not override Secure
 
-`credentials: "include"` chỉ là một phần điều kiện. Nếu request URL là `http://api.example.com` trên kết nối không bảo mật thông thường, cookie có Secure **không được gửi**, dù fetch dùng include. Nếu API chạy HTTPS nhưng Path/Domain không khớp, cookie cũng không được gửi.
+`credentials: "include"` is only one condition. If the request URL is `http://api.example.com` over ordinary insecure connections, a Secure cookie **is not sent**, even with `include`. If the API runs HTTPS yet Path/Domain mismatch, the cookie is also withheld.
 
 ### 16.2. Same-site vs same-origin
 
-`https://app.example.com` và `https://api.example.com` khác origin nhưng có thể same-site. Điều đó **không** yêu cầu mọi cross-origin API cookie phải đặt `SameSite=None`: một cookie `SameSite=Lax` có thể được gửi trong same-site requests phù hợp. Tuy nhiên CORS vẫn cần giải quyết đối với browser Fetch cross-origin.
+`https://app.example.com` and `https://api.example.com` have different origins yet can be same-site. That **does not** require every cross-origin API cookie to set `SameSite=None`: a `SameSite=Lax` cookie can be sent on eligible same-site requests. However, CORS still needs to be configured for cross-origin browser Fetch.
 
-### 16.3. Preflight không xác thực user
+### 16.3. Preflight does not authenticate the user
 
-Một browser có thể gửi `OPTIONS` CORS preflight trước một PATCH/POST dùng custom headers. Một response `204` cho preflight **không có nghĩa thao tác thực đã chạy hoặc cookie session còn hợp lệ**. Browser có preflight cache riêng với `Access-Control-Max-Age`; nó khác HTTP response cache và cookie lifetime.
+A browser may send an `OPTIONS` CORS preflight before a PATCH/POST using custom headers. A `204` preflight response **does not mean the actual operation ran or the session cookie is valid**. Browsers have a separate preflight cache via `Access-Control-Max-Age`; it differs from HTTP response caching and cookie lifetime.
 
-### 16.4. Browser script không đọc được Set-Cookie
+### 16.4. Browser scripts cannot read Set-Cookie
 
-Trong Fetch API của browser, `Set-Cookie` là một **forbidden response-header name**. Do đó:
+In the browser Fetch API, `Set-Cookie` is a **forbidden response-header name**. Hence:
 
 ```javascript
 const response = await fetch("/account", {
   credentials: "same-origin"
 });
-console.log(response.headers.get("Set-Cookie")); // null trong browser Fetch
+console.log(response.headers.get("Set-Cookie")); // null in browser Fetch
 ```
 
-**`null` không có nghĩa cookie không được lưu.** Dùng Network/Storage DevTools kiểm tra cookie blocked reasons. `HttpOnly` ngăn đọc session cookie qua `document.cookie` nhưng không ngăn browser tự gửi Cookie request phù hợp.
+**`null` does not mean the cookie was not stored.** Use Network/Storage DevTools to inspect blocked-cookie reasons. `HttpOnly` prevents reading session cookies via `document.cookie` yet does not stop browsers from attaching eligible request Cookies automatically.
 
-## 17. Client-side JavaScript và giới hạn của Secure
+## 17. Client-side JavaScript and the limits of Secure
 
-Trong trang HTTPS, frontend JavaScript có thể đặt một cookie preference không HttpOnly:
+On an HTTPS page, frontend JavaScript can set a non-HttpOnly preference cookie:
 
 ```javascript
-// Chỉ là preference, không đặt secret session token ở đây.
+// Preference only; never set secret session tokens here.
 document.cookie = "theme=dark; Path=/; Secure; SameSite=Lax";
 ```
 
-Cookie này có Secure nhưng **nếu thiếu HttpOnly**, JavaScript trong document được phép có thể đọc giá trị đó qua `document.cookie` (theo scope/policy). Vì vậy **`Secure` không có nghĩa “JS không đọc được”**.
+This cookie has Secure, yet **if HttpOnly is missing**, JavaScript within the permitted document can read its value via `document.cookie` (per scope/policy). Therefore **`Secure` does not mean "unreadable by JS."**
 
-Cookie session nên được tạo từ server/framework với HttpOnly khi phù hợp. JavaScript `document.cookie` không thể đặt HttpOnly theo API web tiêu chuẩn.
+Session cookies should be created by the server/framework with HttpOnly when appropriate. JavaScript `document.cookie` cannot set HttpOnly under standard web APIs.
 
-### 17.1. XSS vẫn có thể thao tác qua HTTP requests
+### 17.1. XSS can still act via HTTP requests
 
-Ngay cả khi SID có Secure + HttpOnly, mã độc được chạy trong origin qua XSS có thể gọi các endpoint cùng origin; browser tự đính kèm cookie khi đủ điều kiện. Cần phòng XSS bằng escaping/templating, tránh injection, CSP phù hợp và authorization/CSRF controls.
+Even when an SID has Secure + HttpOnly, malicious script running on the origin via XSS can call same-origin endpoints; the browser automatically attaches cookies when eligible. Prevent XSS with context-aware escaping/templating, avoiding injection, proper CSP, and authorization/CSRF controls.
 
-### 17.2. Cookie Secure không cấm một server thấy giá trị
+### 17.2. Secure cookies do not prevent a server from seeing the value
 
-Một server tại HTTPS endpoint nhận request có:
+A server at an HTTPS endpoint receives a request containing:
 
 ```http
 Cookie: __Host-sid=opaque-id
 ```
 
-Server đọc được giá trị để tra session. Điều này là **chức năng chủ đích**. Bảo vệ log và mã nguồn server, không cố “ẩn SID khỏi backend” bằng Secure.
+The server reads the value to look up the session. That is **intended functionality**. Protect server logs and source code rather than trying to "hide the SID from the backend" using Secure.
 
-## 18. CSRF: Secure không có nghĩa thao tác được người dùng chấp thuận
+## 18. CSRF: Secure does not mean the user intended the action
 
-Cookie `Secure` là **ambient credential** khi browser tự gửi trên các HTTPS requests phù hợp. Kẻ tấn công có thể tìm cách gây request từ trang khác mà không cần đọc giá trị SID; `Secure` không biết user có chủ ý thao tác hay không.
+A `Secure` cookie is an **ambient credential** automatically attached by browsers on eligible HTTPS requests. An attacker can try triggering a request from another site without needing to read the SID value; `Secure` does not know whether the user intended the operation.
 
-### 18.1. Bảo vệ unsafe requests
+### 18.1. Protecting unsafe requests
 
-- Giữ GET/HEAD và các method được định nghĩa safe không thực hiện thao tác ghi do user yêu cầu.
-- Dùng CSRF token hoặc biện pháp bảo vệ tương ứng cho cookie-based authentication.
-- Cân nhắc SameSite, Origin/Referer checks và Fetch Metadata headers như các lớp bổ sung.
-- Kiểm tra quyền với resource/tenant, không chỉ “có cookie”.
-- Không coi CORS là thay thế CSRF: một trang ngoài có thể gây một số kiểu request mà không đọc được response.
+- Keep GET/HEAD and safe-defined methods free of user-initiated write actions.
+- Use CSRF tokens or equivalent protections for cookie-based authentication.
+- Consider SameSite, Origin/Referer checks, and Fetch Metadata headers as defense-in-depth layers.
+- Check permissions against the resource/tenant, not just "has cookie."
+- Never treat CORS as a replacement for CSRF protection: an external page can trigger certain requests without reading responses.
 
-### 18.2. Một endpoint GET nguy hiểm
+### 18.2. A dangerous GET endpoint
 
 ```http
 GET /orders/42/cancel HTTP/1.1
@@ -828,11 +828,11 @@ Cookie: __Host-sid=opaque-id
 
 ```
 
-Nếu request này thực sự hủy đơn, ứng dụng đã thiết kế **GET có side effect không phù hợp safe semantics**. Browser có thể gửi Lax cookie trên một số top-level cross-site navigations bằng safe method. `Secure` chỉ kiểm tra kênh, không ngăn kịch bản đó.
+If this request actually cancels an order, the application designed a **GET with side effects violating safe semantics**. Browsers can send Lax cookies on certain top-level cross-site navigations using safe methods. `Secure` only checks the channel; it does not prevent that scenario.
 
-## 19. Cookie Secure và cache/logging ở các proxy HTTPS
+## 19. Secure cookies and caching/logging at HTTPS proxies
 
-Một reverse proxy hoặc CDN nhận request HTTPS có thể thấy Cookie sau khi giải mã TLS:
+A reverse proxy or CDN receiving HTTPS requests sees the Cookie after TLS termination:
 
 ```http
 GET /account HTTP/1.1
@@ -841,14 +841,14 @@ Cookie: __Host-sid=opaque-id
 
 ```
 
-Nguy cơ nếu:
+Risks arise if:
 
-- Access logs ghi toàn bộ `Cookie`/`Set-Cookie` chứa SID thật.
-- Observability/tracing thu headers nhạy cảm mà không redact.
-- CDN shared cache response user A và trả cho user B do cache key/policy sai.
-- Edge TLS termination đưa headers plaintext tới mạng không đủ tin cậy.
+- Access logs record raw `Cookie`/`Set-Cookie` containing real SIDs.
+- Observability/tracing captures sensitive headers without redaction.
+- Shared CDNs cache user A's response and return it to user B due to wrong cache keys/policies.
+- Edge TLS termination sends plaintext headers over an insufficiently trusted internal network.
 
-### 19.1. Response cá nhân cần cache policy riêng
+### 19.1. Personal responses need explicit cache policies
 
 ```http
 HTTP/1.1 200 OK
@@ -858,25 +858,25 @@ Cache-Control: private, no-store
 {"userId":"u42","displayName":"Linh"}
 ```
 
-`private` ngăn shared cache lưu theo quy tắc; `no-store` yêu cầu cache không lưu request/response liên quan. `Secure` **không quyết định HTTP cacheability**; `Set-Cookie` xuất hiện cũng không tự làm mọi response uncacheable tuyệt đối.
+`private` stops shared caches from storing per rules; `no-store` forbids caches from storing the request/response. `Secure` **does not control HTTP cacheability**; `Set-Cookie` being present also does not automatically make every response completely uncacheable.
 
-### 19.2. Cookie header không tự chặn shared cache
+### 19.2. A Cookie header does not automatically block shared caches
 
-Một `GET` có `Cookie` không bảo đảm mọi CDN bỏ qua cache. Cần xét Cache-Control, Vary, Authorization, status, cache key và hệ thống. Đừng coi “session cookie Secure” là biện pháp chống rò rỉ representation qua cache.
+A `GET` with `Cookie` does not guarantee every CDN skips caching. Consider Cache-Control, Vary, Authorization, status, cache keys, and system behavior. Never treat a "Secure session cookie" as protection against leaking representations via caches.
 
-### 19.3. Mã hóa giữa proxy và origin
+### 19.3. Encryption between proxy and origin
 
-Nếu CDN/edge đi tới origin qua HTTP, `Secure` không tự bảo vệ hop đó. Với hệ thống có dữ liệu nhạy cảm, cần đánh giá origin HTTPS, mTLS nếu thích hợp, secrets in logs và quyền truy cập hệ thống edge.
+If a CDN/edge connects to the origin over HTTP, `Secure` does not protect that hop. For systems handling sensitive data, evaluate origin HTTPS, mTLS if appropriate, secrets in logs, and edge system access controls.
 
-## 20. Secure và content negotiation: nội dung không tự phụ thuộc kênh
+## 20. Secure and content negotiation: content does not automatically depend on channel
 
-Một preference cookie:
+A preference cookie:
 
 ```http
 Set-Cookie: locale=vi; Domain=example.com; Path=/; Secure; SameSite=Lax
 ```
 
-Request HTTPS tới `docs.example.com` có thể mang:
+An HTTPS request to `docs.example.com` may carry:
 
 ```http
 GET /help HTTP/1.1
@@ -887,7 +887,7 @@ Cookie: locale=vi
 
 ```
 
-Server có thể dùng locale cookie để chọn tiếng Việt thay vì Accept-Language, **theo hợp đồng ứng dụng**. Ví dụ:
+The server can use the locale cookie to select Vietnamese instead of Accept-Language, **per application contract**. For example:
 
 ```http
 HTTP/1.1 200 OK
@@ -896,25 +896,25 @@ Content-Language: vi
 Cache-Control: private, max-age=60
 Vary: Accept-Language, Cookie
 
-<html><body>Hướng dẫn</body></html>
+<html><body>Guide</body></html>
 ```
 
-Nếu user truy cập HTTP thông thường và cookie có Secure, cookie không được gửi; server có thể chọn ngôn ngữ khác. Nhưng **đây không phải cách thiết kế content negotiation an toàn**: nên ép HTTPS cho cả website và cân nhắc URI ngôn ngữ riêng cho dữ liệu công khai/cacheable.
+If a user visits over plain HTTP and the cookie has Secure, the cookie is withheld; the server might choose another language. Yet **this is not a safe way to design content negotiation**: enforce HTTPS sitewide and consider dedicated language URIs for public/cacheable content.
 
-## 21. HTTP/1.1, HTTP/2, HTTP/3: Secure phụ thuộc kênh chứ không phải dòng chữ HTTP/x
+## 21. HTTP/1.1, HTTP/2, HTTP/3: Secure depends on channel, not the HTTP/x label
 
-HTTP semantics của `Set-Cookie`/`Cookie` giữ nguyên qua các phiên bản:
+The HTTP semantics of `Set-Cookie`/`Cookie` hold across versions:
 
-| Phiên bản | Kiểu truyền | Điều `Secure` cần |
+| Version | Transport Type | What `Secure` Requires |
 |---|---|---|
-| HTTP/1.1 | Request/response headers/body; có thể qua HTTP hoặc HTTPS | Cookie chỉ gửi trên kênh được UA coi an toàn |
-| HTTP/2 | Pseudo-headers, HEADERS/DATA frames, multiplex streams | Thực tế browser dùng HTTPS cho web traffic; cookie policy vẫn áp dụng |
-| HTTP/3 | HTTP streams trên QUIC, kết hợp bảo mật vận chuyển QUIC/TLS | Cookie policy vẫn áp dụng theo scheme/kênh |
-| h2c / cleartext HTTP/2 ở một số môi trường | HTTP/2 không dùng TLS | **Không mặc định là kênh an toàn chỉ vì version 2** |
+| HTTP/1.1 | Request/response headers/body; over HTTP or HTTPS | Cookie sent only on channel considered secure by UA |
+| HTTP/2 | Pseudo-headers, HEADERS/DATA frames, multiplexed streams | Browsers use HTTPS in practice for web traffic; cookie policy still applies |
+| HTTP/3 | HTTP streams over QUIC, paired with QUIC/TLS transport security | Cookie policy still applies by scheme/channel |
+| h2c / cleartext HTTP/2 in some environments | HTTP/2 without TLS | **Never assume it is a secure channel just because version is 2** |
 
-**HTTP version không thay thế HTTPS.** Một HTTP/2 plaintext connection không tự đủ điều kiện gửi Secure cookie chỉ nhờ dùng giao thức 2.
+**HTTP version does not replace HTTPS.** A plaintext HTTP/2 connection does not automatically qualify to carry Secure cookies merely for using protocol version 2.
 
-### 21.1. Pseudo-headers minh họa HTTP/2
+### 21.1. Illustrative HTTP/2 pseudo-headers
 
 ```text
 :method = GET
@@ -924,32 +924,32 @@ HTTP semantics của `Set-Cookie`/`Cookie` giữ nguyên qua các phiên bản:
 cookie = __Host-sid=opaque-id
 ```
 
-`:scheme` thuộc request URL; browser phải xét kết nối an toàn và cookie scope. Connection reuse/multiplexing không tự gộp user session.
+`:scheme` belongs to the request URL; the browser must check connection security and cookie scope. Connection reuse/multiplexing never merges user sessions.
 
-### 21.2. HTTP/3 QUIC không đồng nghĩa giữ phiên login
+### 21.2. HTTP/3 QUIC does not mean keeping a login session
 
-QUIC connection ID được dùng cho vận chuyển, **không là session ID đăng nhập**. Browser đổi mạng/connection mà vẫn giữ cookie jar có thể tiếp tục gửi Cookie trên request HTTPS phù hợp; ngược lại một client không lưu cookie có thể gửi request mới mà không còn session app.
+QUIC connection IDs belong to transport, **not login session IDs**. A browser switching networks/connections while retaining its cookie jar can keep sending Cookie on matching HTTPS requests; conversely, a client that stores no cookies can send new requests with no app session.
 
-## 22. Lỗi mạng, status HTTP và cookie: ba nguyên nhân phải tách
+## 22. Network errors, HTTP status, and cookies: three causes to separate
 
-Khi login hoặc GET /account thất bại, xem đủ HTTP outcome:
+When login or GET `/account` fails, inspect the full HTTP outcome:
 
-| Hiện tượng | Có HTTP response/status? | Diễn giải khả dĩ |
+| Symptom | Has HTTP Response/Status? | Possible Interpretation |
 |---|---|---|
-| `401 Unauthorized` | Có | Thiếu/sai/hết hiệu lực credential |
-| `403 Forbidden` | Có | Không đủ quyền với resource |
-| `400 Bad Request` | Có | Cú pháp/request contract sai |
-| `431 Request Header Fields Too Large` | Có | Header quá lớn, có thể gồm nhiều cookies |
-| `502 Bad Gateway` | Có | Gateway/upstream error |
-| `504 Gateway Timeout` | Có | Gateway timeout; origin có thể đã xử lý |
-| DNS failure | Không | Không phân giải host |
-| TLS certificate failure | Thường không có HTTP response tin cậy | Kết nối bảo mật thất bại |
-| TCP reset/QUIC transport error | Có thể không | Không được suy ra status code |
-| CORS error trong JS | Có thể server đã trả response nhưng script không được đọc | Cần Network/Origin/credentials diagnostics |
+| `401 Unauthorized` | Yes | Missing/wrong/invalidated credential |
+| `403 Forbidden` | Yes | Insufficient permission for resource |
+| `400 Bad Request` | Yes | Syntax/request contract error |
+| `431 Request Header Fields Too Large` | Yes | Headers too large, possibly too many cookies |
+| `502 Bad Gateway` | Yes | Gateway/upstream error |
+| `504 Gateway Timeout` | Yes | Gateway timeout; origin may have processed |
+| DNS failure | No | Host failed to resolve |
+| TLS certificate failure | Usually no trusted HTTP response | Secure connection failed |
+| TCP reset/QUIC transport error | Possibly none | Must not fabricate a status code |
+| CORS error in JS | Server may have responded yet script cannot read | Need Network/Origin/credentials diagnostics |
 
-**Cookie không được gửi** vì HTTP không bảo mật là một nguyên nhân, **session bị server từ chối** là nguyên nhân khác; **TLS handshake không thành** lại là lỗi tầng kết nối. Đừng sửa tất cả bằng cách tắt Secure.
+**A cookie withheld** due to insecure HTTP is one cause, **a session rejected by the server** is another, and **a failed TLS handshake** is a connection-layer error. Never fix all of them by turning off Secure.
 
-### 22.1. Timeout của POST không có nghĩa transaction thất bại
+### 22.1. A POST timeout does not mean the transaction failed
 
 ```mermaid
 sequenceDiagram
@@ -960,62 +960,62 @@ sequenceDiagram
     C->>E: POST /orders (HTTPS + Cookie sid)
     E->>S: Forward request
     S->>D: Commit order O-101
-    D-->>S: Thành công
-    S--xE: Response timeout/mất
+    D-->>S: Success
+    S--xE: Response timeout/lost
     E-->>C: 504 Gateway Timeout
-    C->>E: Retry POST cùng Cookie sid
-    E->>S: Forward lại
-    S->>D: Có thể tạo order O-102
+    C->>E: Retry POST with same Cookie sid
+    E->>S: Forward again
+    S->>D: May create order O-102
 ```
 
-Cookie xác định caller, **không phải idempotency key**. Cần operation ID/Idempotency-Key theo hợp đồng, unique constraints hoặc endpoint đối soát trước khi retry một request có side effect. `Secure` không thể giải quyết lỗi trùng giao dịch.
+Cookies identify the caller, **not an idempotency key**. You need operation IDs/Idempotency-Key per contract, unique constraints, or a reconciliation endpoint before retrying requests with side effects. `Secure` cannot prevent duplicate transactions.
 
-## 23. Checklist đánh giá một hệ thống production
+## 23. Checklist for evaluating a production system
 
-1. URL public đều dùng **HTTPS** với chứng chỉ tin cậy và hostnames chính xác?
-2. Session/refresh/remember-me cookies đều có `Secure` và các thuộc tính cần thiết?
-3. Backend sau reverse proxy có phát Set-Cookie Secure **ngay cả khi internal connection là HTTP**?
-4. Proxy trust/`X-Forwarded-Proto` được cấu hình tránh spoofing?
-5. HSTS có hợp lý với toàn bộ domain/subdomains, đã cân nhắc lần truy cập đầu và preload?
-6. Redirect có bao giờ hạ cấp `https://` xuống `http://` ở login, callback, checkout, file download?
-7. Cùng host nhưng port khác có thể nhận cookie; có trust boundary bị phá vỡ không?
-8. Cookie có host-only/`__Host-` thay vì Domain quá rộng khi đó là SID nhạy cảm?
-9. `HttpOnly` và `SameSite` phù hợp auth/CSRF model? Có CSRF protection cho unsafe requests?
-10. Có server-side expiry, revocation, session rotation và authorization mỗi request?
-11. Có giới hạn Cookie/Set-Cookie logging và masking trong CDN/APM?
-12. Response cá nhân có cache policy, cache key và Vary phù hợp?
-13. Frontend–API khác origin đã cấu hình cookie owner, credentials mode và CORS đúng?
-14. Đã kiểm thử browser thực trên production hostname, không chỉ cURL/localhost?
-15. Đã phân biệt HTTP status `401/403`, CORS error, TLS exception, cookie blocked reason?
-16. Đã có quy trình rollback/certificate renewal để tránh phải tắt TLS/Secure khi sự cố?
+1. Do all public URLs use **HTTPS** with trusted certificates and matching hostnames?
+2. Do session/refresh/remember-me cookies all have `Secure` and required attributes?
+3. Does the backend behind a reverse proxy emit Secure Set-Cookie **even when internal connections are HTTP**?
+4. Is proxy trust/`X-Forwarded-Proto` configured to prevent spoofing?
+5. Is HSTS sensible across the whole domain/subdomains, accounting for first visits and preload?
+6. Do redirects ever downgrade `https://` to `http://` during login, callbacks, checkout, or file downloads?
+7. Different ports on the same host can receive the cookie; are any trust boundaries broken?
+8. Are sensitive SIDs host-only/`__Host-` rather than overly broad Domains?
+9. Do `HttpOnly` and `SameSite` align with auth/CSRF models? Is CSRF protection present for unsafe requests?
+10. Are server-side expiry, revocation, session rotation, and per-request authorization enforced?
+11. Are Cookie/Set-Cookie logging and masking restricted in CDNs/APMs?
+12. Do personal responses have proper cache policies, cache keys, and Vary?
+13. For cross-origin frontend–API setups, are cookie ownership, credentials mode, and CORS configured correctly?
+14. Has testing run in real browsers on production-like hostnames, not just cURL/localhost?
+15. Are HTTP statuses `401/403`, CORS errors, TLS exceptions, and cookie blocked reasons distinguished?
+16. Are rollback/certificate renewal processes in place so incidents never tempt disabling TLS/Secure?
 
-**Mục tiêu bảo mật là giữ credential trên đường truyền an toàn và quản lý nó đúng suốt vòng đời**, không phải chỉ nhìn thấy chữ Secure trong một header rồi kết luận hệ thống đã hoàn tất.
+**The security goal is keeping credentials on a secure transport and managing them properly throughout their lifecycle**, not merely seeing the word Secure in a header and declaring the system complete.
 
 
-## 24. Thực hành cURL: quan sát Set-Cookie, HTTPS và các redirect
+## 24. Practicing with cURL: observing Set-Cookie, HTTPS, and redirects
 
-Các host `app.example.com` ở phần này chỉ để minh họa **cú pháp**, không khẳng định endpoint đang tồn tại. Chỉ thử trên hệ thống lab được cấp quyền. Cookie jar có thể chứa SID, vì vậy **không gửi jar/log thô lên Git, ticket hoặc chat**.
+The host `app.example.com` here illustrates **syntax only**, without claiming endpoints exist. Test only on authorized lab systems. Cookie jars can hold SIDs, so **never upload raw jars/logs to Git, tickets, or chat**.
 
-### 24.1. Kiểm tra HTTPS và response headers
+### 24.1. Checking HTTPS and response headers
 
 ```bash
 curl -i 'https://app.example.com/login'
 ```
 
-`-i` in response headers và body (nếu có). Quan sát status, `Set-Cookie`, `Location`, `Cache-Control` và `Strict-Transport-Security`. Không phải mọi `GET /login` đều trả Set-Cookie.
+`-i` prints response headers and body (if any). Inspect status, `Set-Cookie`, `Location`, `Cache-Control`, and `Strict-Transport-Security`. Not every `GET /login` returns Set-Cookie.
 
-Nếu muốn chỉ kiểm tra headers qua HEAD:
+If you want to inspect headers only via HEAD:
 
 ```bash
 curl -I 'https://app.example.com/login'
 ```
 
-`-I` gửi **HEAD** (không phải GET) và chỉ nhận headers. Server không bắt buộc phát cookie giống hệt ở GET/HEAD theo logic ứng dụng, mặc dù HEAD có ngữ nghĩa response tương ứng GET và không có response body. `-i` chỉ in response headers, **không đổi method**.
+`-I` sends **HEAD** (not GET) and receives only headers. Servers are not required to emit identical cookies on GET/HEAD per application logic, though HEAD shares response semantics with GET and omits the response body. `-i` only prints response headers and **does not change the method**.
 
-### 24.2. Lưu cookie jar từ response login
+### 24.2. Saving a cookie jar from a login response
 
 ```bash
-# Dữ liệu giả, chỉ dùng trong lab được phép.
+# Synthetic data; use only in authorized labs.
 curl -i \
   --cookie-jar secure-cookies-lab.txt \
   -H 'Content-Type: application/json' \
@@ -1023,9 +1023,9 @@ curl -i \
   'https://app.example.com/login'
 ```
 
-`--data-binary` thường chọn POST; `--cookie-jar` ghi các cookie được cURL chấp nhận vào file khi request kết thúc. **Credential thật trên dòng lệnh có thể lộ qua shell history/process list**, cần nhập an toàn trong production.
+`--data-binary` usually selects POST; `--cookie-jar` writes cURL-accepted cookies to the file when the request finishes. **Real credentials on the command line can leak via shell history/process lists** and require secure input in production.
 
-### 24.3. Gửi lại cookie từ jar tới URL HTTPS
+### 24.3. Resending cookies from the jar to an HTTPS URL
 
 ```bash
 curl -i \
@@ -1033,9 +1033,9 @@ curl -i \
   'https://app.example.com/account'
 ```
 
-`--cookie` với đường dẫn file yêu cầu cURL đọc cookie jar rồi chọn cookies theo URL, expiry, Secure và các quy tắc mà **cURL** hỗ trợ.
+`--cookie` with a file path tells cURL to read the cookie jar and select cookies according to URL, expiry, Secure, and rules supported by **cURL**.
 
-Nếu server muốn gia hạn cookie trong response, cập nhật jar bằng cả hai options:
+If the server renews cookies in the response, update the jar with both options:
 
 ```bash
 curl -i \
@@ -1044,9 +1044,9 @@ curl -i \
   'https://app.example.com/account'
 ```
 
-### 24.4. Quan sát redirect và chặn redirect xuống HTTP
+### 24.4. Observing redirects and blocking downgrades to HTTP
 
-Trong một lab, `--location` yêu cầu cURL follow redirects. Chỉ cho phép redirects tới HTTPS:
+In a lab, `--location` tells cURL to follow redirects. Restrict redirects to HTTPS only:
 
 ```bash
 curl -i --location \
@@ -1056,20 +1056,20 @@ curl -i --location \
   'https://app.example.com/account'
 ```
 
-Option `--proto-redir '=https'` hạn chế các scheme được phép ở đích redirect cho phiên bản cURL hỗ trợ; nó **không thay việc xác minh host/URI mong muốn trước các request nhạy cảm**. Khi dùng `--location` với POST/307/308, cần tránh tự gửi lại body hoặc credentials tới host ngoài tin cậy.
+The `--proto-redir '=https'` option limits allowed redirect destination schemes in supporting cURL versions; it **does not replace verifying the intended host/URI before sensitive requests**. When using `--location` with POST/307/308, avoid automatically sending bodies or credentials to untrusted hosts.
 
-### 24.5. Không dùng -k hoặc --insecure để “sửa” TLS
+### 24.5. Never use -k or --insecure to "fix" TLS
 
-Một lệnh như:
+A command like:
 
 ```bash
-# KHÔNG dùng trong kiểm thử bảo mật production:
+# DO NOT use in production security testing:
 curl --insecure 'https://app.example.com/account'
 ```
 
-bỏ qua một phần quan trọng của TLS certificate validation. Việc nó trả status `200` không chứng minh đường truyền được xác thực an toàn. Hãy sửa certificate/trust store/hostname hoặc môi trường lab, thay vì tắt xác minh.
+bypasses a critical part of TLS certificate validation. Getting a `200` status does not prove the channel is securely authenticated. Fix the certificate, trust store, hostname, or lab environment rather than disabling verification.
 
-### 24.6. Cẩn trọng với verbose logs
+### 24.6. Be careful with verbose logs
 
 ```bash
 curl -v --max-time 10 \
@@ -1077,269 +1077,269 @@ curl -v --max-time 10 \
   'https://app.example.com/account'
 ```
 
-`-v` có thể in `Cookie`, `Set-Cookie` và `Authorization`, làm lộ SID. Nếu cần chia sẻ lỗi, chỉ giữ status, hostname, method, timing, blocked reason và headers đã được **redact**.
+`-v` can print `Cookie`, `Set-Cookie`, and `Authorization`, exposing SIDs. If sharing an error report, include only status, hostname, method, timings, blocked reasons, and **redacted** headers.
 
-### 24.7. cURL khác browser
+### 24.7. cURL differs from a browser
 
-cURL không có mô hình CORS của trình duyệt và không nhất thiết áp dụng SameSite, third-party blocking, partitioning, HSTS history/localhost exceptions giống các browser. **cURL gửi được một cookie không bảo đảm Chrome/Safari/Firefox sẽ gửi cookie trong iframe hoặc fetch cross-origin tương ứng**.
+cURL lacks a browser's CORS model and does not necessarily apply SameSite, third-party blocking, partitioning, HSTS history, or localhost exceptions like browsers do. **cURL sending a cookie does not guarantee Chrome/Safari/Firefox will send it inside an iframe or cross-origin fetch.**
 
-Trên Windows PowerShell 5.1, dùng `curl.exe` nếu `curl` là alias khác; dấu `\` nối dòng ở ví dụ là cú pháp shell Unix.
+On Windows PowerShell 5.1, use `curl.exe` if `curl` is a different alias; `\` line continuations in examples are Unix shell syntax.
 
-## 25. Browser DevTools: xác định cookie Secure bị chặn ở bước nào
+## 25. Browser DevTools: finding where a Secure cookie got blocked
 
-Với trình duyệt hiện đại, có thể dùng **Network** cùng **Application/Storage → Cookies** (tên UI tùy browser).
+With modern browsers, use **Network** alongside **Application/Storage → Cookies** (UI names vary by browser).
 
-### 25.1. Quy trình 10 bước
+### 25.1. 10-step workflow
 
-1. Mở **Network** trước khi truy cập login; bật chế độ giữ log qua redirects nếu cần.
-2. Chọn response chứa `Set-Cookie`; ghi nhận **Request URL** bắt đầu `https://` hay `http://`, status code và `Location`.
-3. Kiểm tra cookie có `Secure`, `HttpOnly`, `SameSite`, `Path`, `Domain`, `Max-Age`/`Expires` không.
-4. Kiểm tra browser **đã chấp nhận cookie vào storage chưa**, có cảnh báo bị chặn do nguồn không bảo mật, SameSite=None thiếu Secure, prefix sai, expiry hoặc privacy policy không.
-5. Trong cookie storage, kiểm tra Secure flag, scope, thời hạn và domain/host-only nếu UI cho biết.
-6. Chọn request kế tiếp; xem URL scheme/host/path/port và **Cookie request header** thực tế đã được gửi chưa.
-7. Nếu cookie thiếu, phân biệt **HTTP scheme không an toàn** với **Domain/Path, expiry, SameSite, partition, credentials mode** hoặc user settings.
-8. Nếu cookie có mặt mà server trả `401`, kiểm tra SID/session TTL/rotation/revocation; nếu `403`, kiểm tra authorization.
-9. Nếu có HTTPS edge, kiểm tra app response có mất Secure do proxy scheme misconfiguration không; xem chỉ dẫn HSTS/redirect.
-10. Chỉ lưu log đã ẩn SID, password và token; tránh đưa screenshot chứa cookie value thật vào hệ thống không được bảo vệ.
+1. Open **Network** before visiting login; enable preserve log across redirects if needed.
+2. Select the response containing `Set-Cookie`; note whether **Request URL** starts with `https://` or `http://`, status code, and `Location`.
+3. Check whether the cookie has `Secure`, `HttpOnly`, `SameSite`, `Path`, `Domain`, `Max-Age`/`Expires`.
+4. Check whether the browser **accepted the cookie into storage**, or warned it was blocked due to insecure origin, SameSite=None without Secure, wrong prefix, expiry, or privacy policy.
+5. In cookie storage, inspect the Secure flag, scope, expiration, and domain/host-only if shown by the UI.
+6. Select the next request; inspect URL scheme/host/path/port and whether the **Cookie request header** was actually sent.
+7. If the cookie is missing, distinguish **insecure HTTP scheme** from **Domain/Path, expiry, SameSite, partition, credentials mode**, or user settings.
+8. If the cookie is present yet the server returns `401`, check SID/session TTL/rotation/revocation; if `403`, check authorization.
+9. If behind an HTTPS edge, check whether the app response lost Secure due to proxy scheme misconfiguration; inspect HSTS/redirect directives.
+10. Save only logs with SIDs, passwords, and tokens masked; avoid posting screenshots showing real cookie values in unprotected systems.
 
-### 25.2. Nhìn thấy Set-Cookie trong Network chưa có nghĩa browser đã lưu
+### 25.2. Seeing Set-Cookie in Network does not mean the browser stored it
 
-Một response HTTP có thể hiển thị `Set-Cookie: sid=...; Secure` trong Network, nhưng browser từ chối cookie vì nguồn không bảo mật hoặc policy khác. Phải kiểm tra **blocked reason** và jar thực tế.
+An HTTP response may display `Set-Cookie: sid=...; Secure` in Network, yet the browser rejects the cookie due to an insecure origin or another policy. Always check **blocked reasons** and the actual jar.
 
-### 25.3. JavaScript đọc headers không xác minh được Secure
+### 25.3. Reading headers in JavaScript cannot verify Secure
 
-Ví dụ:
+Example:
 
 ```javascript
 const r = await fetch("/account", { credentials: "same-origin" });
-console.log(r.headers.get("Set-Cookie")); // null theo browser Fetch
+console.log(r.headers.get("Set-Cookie")); // null per browser Fetch
 ```
 
-Header `Set-Cookie` bị lọc khỏi response headers cho JS, ngay cả khi browser đã lưu cookie hợp lệ. `document.cookie` cũng **không hiển thị cookie HttpOnly**, dù browser có thể gửi nó trong request. Dùng DevTools thay vì gỡ HttpOnly chỉ để quan sát.
+`Set-Cookie` is filtered from JS-visible response headers, even when the browser stored a valid cookie. `document.cookie` also **hides HttpOnly cookies**, even though the browser sends them on requests. Use DevTools rather than stripping HttpOnly just to observe.
 
-### 25.4. HSTS có thể làm test HTTP không thực sự gửi HTTP
+### 25.4. HSTS can stop an HTTP test from actually sending HTTP
 
-Nếu browser đã ghi nhớ HSTS hoặc preload cho hostname, việc nhập `http://app.example.com` có thể được **nâng cấp trước khi tạo HTTP request không an toàn**. Nếu bạn kiểm tra “cookie có gửi qua HTTP không” mà Network cho thấy HTTPS, đó không phải phép thử HTTP không bảo mật.
+If a browser remembers HSTS or preloads a hostname, typing `http://app.example.com` can be **upgraded before any insecure HTTP request is sent**. If you test "is the cookie sent over HTTP?" and Network shows HTTPS, that was not an insecure HTTP test.
 
-Thử behavior này trên môi trường lab/tên host kiểm soát được, **dùng cookie giả**, không cố loại HSTS hoặc gửi credential thật trên HTTP để kiểm thử.
+Test such behavior in a controlled lab/hostname **using synthetic cookies**; never try stripping HSTS or sending real credentials over HTTP to test.
 
-## 26. Ma trận kiểm thử Secure cookie trong môi trường lab
+## 26. Lab test matrix for Secure cookies
 
-Giả sử một server lab ở `https://app.example.com` đặt:
+Suppose a lab server at `https://app.example.com` sets:
 
 ```http
 Set-Cookie: __Host-sid=synthetic-test-token; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=300
 ```
 
-Chỉ dùng **token giả không có quyền** cho thử nghiệm truyền tải. Kiểm thử theo các biến:
+Use only **unprivileged synthetic tokens** for transport testing. Test across variables:
 
-| Test | URL/ngữ cảnh | Kỳ vọng | Nếu khác kỳ vọng, kiểm tra |
+| Test | URL/Context | Expectation | If Different, Check |
 |---|---|---|---|
-| T1 | `https://app.example.com/account` | Cookie có thể được chọn | Browser store, thời hạn, Path, SameSite |
-| T2 | `http://app.example.com/account` thật sự qua HTTP | Cookie Secure không được gửi | HSTS upgrade/localhost/UA policy |
-| T3 | `https://api.example.com/account` | Không gửi cookie host-only của app | Domain scope |
-| T4 | `https://app.example.com:8443/account` | Có thể gửi dù port khác | HTTPS/cookie không tách theo port |
-| T5 | `https://app.example.com/docs` với `Path=/account` | Không gửi | Path-match |
-| T6 | HTTPS sau khi cookie hết `Max-Age` | Không còn cookie này | Expiry/cookie refresh |
-| T7 | Cross-origin fetch HTTPS, credentials omitted | Thường không gửi credentials của origin khác | Fetch credentials mode |
-| T8 | Cross-origin fetch HTTPS, credentials include | Có thể gửi nếu scope/policy hợp lệ | CORS/SameSite/third-party policy |
-| T9 | Browser JS gọi `document.cookie` | Không thấy SID HttpOnly | Đây là bảo vệ đúng |
-| T10 | HTTPS session có SID nhưng `401` | Cookie có thể đã gửi, server không chấp nhận | Session validation/expiry |
-| T11 | Response từ HTTP ngoài localhost cố set Secure | Có thể bị browser từ chối | Blocked reason/secure context |
-| T12 | Redirect HTTPS → HTTP, request đích thực sự HTTP | Không kèm Secure cookie; dữ liệu khác có thể rủi ro | Redirect chain và HSTS |
+| T1 | `https://app.example.com/account` | Cookie can be selected | Browser store, lifetime, Path, SameSite |
+| T2 | `http://app.example.com/account` truly over HTTP | Secure cookie withheld | HSTS upgrade/localhost/UA policy |
+| T3 | `https://api.example.com/account` | App's host-only cookie omitted | Domain scope |
+| T4 | `https://app.example.com:8443/account` | Possibly sent despite different port | HTTPS/cookies do not split by port |
+| T5 | `https://app.example.com/docs` with `Path=/account` | Withheld | Path-match |
+| T6 | HTTPS after cookie `Max-Age` expires | Cookie gone | Expiry/cookie refresh |
+| T7 | Cross-origin HTTPS fetch, credentials omitted | Normally omits other origin's credentials | Fetch credentials mode |
+| T8 | Cross-origin HTTPS fetch, credentials include | Possibly sent if scope/policies allow | CORS/SameSite/third-party policy |
+| T9 | Browser JS calls `document.cookie` | HttpOnly SID hidden | Proper protection working |
+| T10 | HTTPS session with SID yet `401` | Cookie may have been sent, server rejected | Session validation/expiry |
+| T11 | HTTP response outside localhost tries setting Secure | May be rejected by browser | Blocked reason/secure context |
+| T12 | HTTPS → HTTP redirect, target request truly HTTP | Omits Secure cookie; other data at risk | Redirect chain and HSTS |
 
-**Không thực hiện T2/T11/T12 bằng credential thật**. Một bài test cố ý dùng HTTP có thể rò rỉ thông tin khác ngoài cookie, nên chỉ làm trong môi trường độc lập, có quyền và dùng dữ liệu tổng hợp.
+**Never run T2/T11/T12 with real credentials.** An intentional HTTP test can leak other information besides cookies, so run only in isolated, authorized environments with synthetic data.
 
-### 26.1. Tiêu chí pass không phải lúc nào cũng là 200
+### 26.1. Pass criteria are not always 200
 
-T1 có thể nhận `401` nếu SID giả hoặc server chưa tạo session; phép thử vẫn hữu ích nếu bạn chỉ xác minh **browser có chọn/gửi cookie hay không**. Đánh giá status và cookie selection **riêng biệt**. Tương tự T2 có thể nhận redirect hoặc bị HSTS nâng cấp; kiểm tra scheme **trên request thật** trước khi kết luận.
+T1 might receive `401` if the SID is synthetic or the server has not created a session; the test is still useful if you are verifying **whether the browser selected/sent the cookie**. Evaluate status and cookie selection **separately**. Likewise, T2 may receive a redirect or HSTS upgrade; verify the scheme **on the actual request** before concluding.
 
-### 26.2. Không dùng HTTPS với chứng chỉ bỏ xác minh
+### 26.2. Never test HTTPS by skipping certificate verification
 
-Một URL hiển thị `https://` chưa đủ làm phép thử security nếu client bỏ qua certificate validation. Môi trường lab tốt cần hostname, certificate chain/trust phù hợp. Đừng mặc định `--insecure` hoặc custom trust-all SSL context là cách thiết lập test tốt.
+Seeing `https://` in a URL is not enough for a security test if the client ignores certificate validation. A good lab needs proper hostnames and certificate chains/trust. Never treat `--insecure` or a custom trust-all SSL context as good test setup.
 
-## 27. Bảng chẩn đoán lỗi thường gặp
+## 27. Common troubleshooting table
 
-| Triệu chứng | Nguyên nhân khả dĩ | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Production login có cookie nhưng HTTP vẫn nhận SID | Server phát cookie không có Secure | Kiểm tra Set-Cookie thực, HTTPS policy và proxy config |
-| Backend sau proxy phát Set-Cookie thiếu Secure | App nhìn internal scheme HTTP | Cấu hình Secure bắt buộc, trusted proxy scheme |
-| Browser chặn Secure cookie trên HTTP host | Nguồn không đủ an toàn | Dùng HTTPS/certificate hợp lệ; không tắt Secure |
-| Localhost chạy được nhưng staging hostname HTTP không | Browser có ngoại lệ localhost | Mô phỏng staging bằng HTTPS |
-| Cookie Secure không gửi HTTP sau login HTTPS | **Đúng** theo Secure policy | Không “sửa” bằng bỏ Secure |
-| Cookie không gửi tới API subdomain HTTPS | Host-only cookie thuộc app | Cho API phát host-only cookie hoặc BFF/SSO phù hợp |
-| HTTPS port khác vẫn nhận cookie | Cookie không phân tách theo port | Không dùng port làm trust boundary |
-| Cookie có Secure, JS vẫn đọc được | Cookie không có HttpOnly | Phát SID với HttpOnly từ server |
-| Cookie HttpOnly không hiện trong document.cookie | HttpOnly đang hoạt động | Xem Network/Storage |
-| `SameSite=None` bị từ chối | Thiếu Secure hoặc privacy policy | Sửa flags, test browser policies |
-| Cookie Secure trong iframe cross-site không gửi | SameSite/third-party/partition restrictions | Kiểm tra context và chính sách browser |
-| `__Host-sid` bị chặn | Thiếu Secure/Path=/, có Domain hoặc nguồn không phù hợp | Đáp ứng prefix constraints |
-| HTTPS redirect tới HTTP, mất SID | Secure không gửi trên HTTP | Không downgrade, giữ HTTPS |
-| Có HTTPS nhưng certificate lỗi | TLS trust/hostname/chain sai | Sửa certificate, không bypass verification |
-| HTTPS qua edge nhưng hop nội bộ plaintext | TLS termination không bảo vệ mọi hop | Đánh giá nội bộ, TLS/mTLS/segmentation |
-| SID lộ trong CDN/access log | Proxy thấy Cookie sau giải mã TLS | Redact headers, bảo vệ logs |
-| User A thấy data user B | Shared cache key/policy sai | `private`/`no-store`, authorization/CDN config |
-| Cookie có mặt nhưng `401` | SID sai/hết hạn/đã revoke | Kiểm tra session store, expiry, rotation |
-| Cookie có mặt nhưng `403` | Identity thiếu quyền resource | Kiểm tra authorization/tenant |
-| API JavaScript báo lỗi CORS | CORS/credentials policy | Xem Network và response headers, không bỏ Secure |
-| `431 Request Header Fields Too Large` | Header Cookie quá lớn | Giảm số lượng/kích thước cookie |
-| `502`/`504` sau POST | Proxy/upstream issue, commit có thể xảy ra | Đối soát operation, idempotency |
-| HSTS không nâng cấp lần đầu | Browser chưa biết chính sách | Cân nhắc preload và HTTPS redirect threat model |
-| Xóa SID cookie không hết | Xóa sai Path/Domain/prefix | Xóa đúng scope; revoke ở server |
-| cURL thành công nhưng browser không nhận Secure | Browser policies/localhost/CORS khác | Test user agent thực |
+| Production login sets cookie yet HTTP still gets SID | Server emits cookie without Secure | Inspect actual Set-Cookie, HTTPS policy, and proxy config |
+| Backend behind proxy emits Set-Cookie lacking Secure | App sees internal HTTP scheme | Force Secure config, trusted proxy scheme |
+| Browser blocks Secure cookie on HTTP host | Insecure origin | Use HTTPS/valid cert; never disable Secure |
+| Works on localhost, fails on HTTP staging hostname | Browser localhost exception | Simulate staging with HTTPS |
+| Secure cookie omitted over HTTP after HTTPS login | **Correct** per Secure policy | Never "fix" by removing Secure |
+| Cookie omitted on HTTPS API subdomain | App's host-only cookie | Have API issue host-only cookie, or proper BFF/SSO |
+| Different HTTPS port still receives cookie | Cookies do not isolate by port | Never use ports as trust boundaries |
+| Cookie has Secure, JS still reads it | Cookie lacks HttpOnly | Emit SID with HttpOnly from server |
+| HttpOnly cookie missing from document.cookie | HttpOnly is active | Inspect Network/Storage |
+| `SameSite=None` rejected | Missing Secure or privacy policy | Fix flags, test browser policies |
+| Secure cookie in cross-site iframe omitted | SameSite/third-party/partition restrictions | Check context and browser policies |
+| `__Host-sid` blocked | Lacks Secure/Path=/, has Domain, or insecure source | Satisfy prefix constraints |
+| HTTPS redirects to HTTP, SID missing | Secure withheld over HTTP | Do not downgrade; keep HTTPS |
+| HTTPS fails certificate validation | Wrong TLS trust/hostname/chain | Fix certificate, never bypass verification |
+| HTTPS at edge yet plaintext internal hop | TLS termination leaves hop unencrypted | Evaluate internal network, TLS/mTLS/segmentation |
+| SID leaks in CDN/access logs | Proxy sees Cookie after TLS termination | Redact headers, protect logs |
+| User A sees User B's data | Wrong shared cache key/policy | `private`/`no-store`, authorization/CDN config |
+| Cookie present yet `401` | Invalid/expired/revoked SID | Check session store, expiry, rotation |
+| Cookie present yet `403` | Identity lacks resource permission | Check authorization/tenant |
+| JavaScript API throws CORS error | CORS/credentials policy | Inspect Network and response headers, never drop Secure |
+| `431 Request Header Fields Too Large` | Cookie header too big | Reduce cookie count/size |
+| `502`/`504` after POST | Proxy/upstream issue, commit may have happened | Reconcile operation, idempotency |
+| HSTS does not upgrade first visit | Browser has not learned policy yet | Consider preload and HTTPS redirect threat model |
+| Deleting SID cookie leaves it behind | Wrong Path/Domain/prefix on delete | Delete with exact scope; revoke on server |
+| cURL succeeds yet browser rejects Secure | Browser policies/localhost/CORS differ | Test with real user agent |
 
-### 27.1. Quy trình chẩn đoán 12 bước
+### 27.1. 12-step diagnostic workflow
 
-1. Xác định **URL đích thực**: `http` hay `https`, hostname, port, path.
-2. Kiểm tra TLS certificate validation nếu dùng HTTPS.
-3. Đọc **response Set-Cookie** gốc, không suy từ source code hay config.
-4. Có `Secure` trong response? Cookie có prefix yêu cầu gì?
-5. Response đến browser qua HTTPS hay HTTP? Browser có chặn Set-Cookie không?
-6. Kiểm tra cookie jar: scope, expiry, Secure, HttpOnly, SameSite, partition.
-7. Kiểm tra request tiếp theo có `Cookie` không, và request đã bị HSTS nâng cấp chưa?
-8. Nếu reverse proxy, xem external scheme, trusted forwarded headers và end-to-end hop.
-9. Nếu cross-origin, xét credentials mode, CORS, same-site/third-party policies.
-10. Nếu đã gửi Cookie, kiểm tra session/token validation, expiry, revoke, authorization.
-11. Nếu data sai/stale, kiểm tra Cache-Control/Vary/CDN cache key và headers logging.
-12. Nếu lỗi vận chuyển/timeout, phân loại transport failure, gateway status và operation result trước retry.
+1. Identify the **actual target URL**: `http` or `https`, hostname, port, path.
+2. Verify TLS certificate validation if HTTPS is used.
+3. Read the raw **Set-Cookie response**, rather than guessing from source code or config.
+4. Is `Secure` in the response? What prefix constraints exist?
+5. Did the response arrive over HTTPS or HTTP? Did the browser block Set-Cookie?
+6. Check the cookie jar: scope, expiry, Secure, HttpOnly, SameSite, partitioning.
+7. Check whether the next request carries `Cookie`, and whether HSTS upgraded it.
+8. If using a reverse proxy, check external scheme, trusted forwarded headers, and end-to-end hops.
+9. If cross-origin, check credentials mode, CORS, and same-site/third-party policies.
+10. If Cookie was sent, check session/token validation, expiry, revocation, and authorization.
+11. If stale/wrong data appears, check Cache-Control/Vary/CDN cache keys and header logging.
+12. If transport/timeout fails, classify transport failures, gateway statuses, and operation results before retrying.
 
-## 28. Câu hỏi tự kiểm tra
+## 28. Self-check questions
 
-**Câu 1.** Thuộc tính `Secure` đi trong `Set-Cookie` hay `Cookie`?
+**Q1.** Does the `Secure` attribute travel in `Set-Cookie` or `Cookie`?
 
-*Đáp án:* `Secure` là thuộc tính trong response `Set-Cookie`. Request `Cookie` chỉ mang name/value phù hợp.
+*Answer:* `Secure` is an attribute in the response `Set-Cookie`. Request `Cookie` carries only eligible name/value pairs.
 
-**Câu 2.** Cookie `sid=abc; Secure` có tự được gửi trên HTTP không bảo mật thông thường không?
+**Q2.** Is `sid=abc; Secure` automatically sent over ordinary insecure HTTP?
 
-*Đáp án:* Không. Browser tuân thủ chỉ gửi qua kênh được xem an toàn, thường HTTPS; có thể có ngoại lệ localhost tùy user agent.
+*Answer:* No. Compliant browsers send it only over channels considered secure, usually HTTPS; localhost exceptions may exist depending on user agent.
 
-**Câu 3.** `Secure` có tự mã hóa cookie trên ổ đĩa không?
+**Q3.** Does `Secure` encrypt the cookie on disk?
 
-*Đáp án:* Không. TLS bảo vệ dữ liệu trên kết nối, còn lưu trữ cần cơ chế bảo mật khác.
+*Answer:* No. TLS protects data on the connection, whereas storage requires separate security mechanisms.
 
-**Câu 4.** Cookie có Secure nhưng không HttpOnly, frontend JS có thể đọc `document.cookie` trong phạm vi cho phép không?
+**Q4.** If a cookie has Secure without HttpOnly, can frontend JS read `document.cookie` within allowed scope?
 
-*Đáp án:* Có thể. Secure chỉ giới hạn kênh gửi; HttpOnly mới hạn chế JS đọc cookie.
+*Answer:* Possibly. Secure only restricts the transport channel; HttpOnly restricts JS reading cookies.
 
-**Câu 5.** Cookie có HttpOnly nhưng không Secure có được coi an toàn để truyền trên HTTP production không?
+**Q5.** Is a cookie with HttpOnly without Secure considered safe for plain HTTP in production?
 
-*Đáp án:* Không. HttpOnly không ngăn browser gửi cookie qua HTTP; cần Secure và HTTPS.
+*Answer:* No. HttpOnly does not stop browsers from sending the cookie over HTTP; Secure and HTTPS are required.
 
-**Câu 6.** `Secure=false` có phải cách chuẩn tắt Secure không?
+**Q6.** Is `Secure=false` the standard way to disable Secure?
 
-*Đáp án:* Không. Secure là flag dựa trên sự hiện diện attribute; muốn bỏ flag là bỏ attribute, nhưng không làm vậy với session production.
+*Answer:* No. Secure is a flag based on attribute presence; to omit the flag, omit the attribute, yet never do so for production sessions.
 
-**Câu 7.** Cookie host-only của `app.example.com` có Secure có tự gửi tới `api.example.com` HTTPS không?
+**Q7.** Is a host-only cookie of `app.example.com` with Secure automatically sent to HTTPS `api.example.com`?
 
-*Đáp án:* Không. HTTPS không bỏ qua host-only scope.
+*Answer:* No. HTTPS does not bypass host-only scope.
 
-**Câu 8.** Cookie Secure host-only `app.example.com` có thể gửi tới HTTPS port 8443 cùng host không?
+**Q8.** Can a host-only Secure cookie for `app.example.com` be sent to HTTPS port 8443 on the same host?
 
-*Đáp án:* Có thể, vì cookie không dùng port làm boundary như origin; vẫn phải khớp các policy khác.
+*Answer:* Possibly, because cookies do not use port as a boundary like origins; other policies still must match.
 
-**Câu 9.** `SameSite=None` có thường cần `Secure` không?
+**Q9.** Does `SameSite=None` normally require `Secure`?
 
-*Đáp án:* Có trong browser hiện đại; nhưng vẫn có thể bị third-party/privacy policies chặn.
+*Answer:* Yes in modern browsers; yet it can still be blocked by third-party/privacy policies.
 
-**Câu 10.** `__Host-sid` hợp lệ có được dùng `Domain=example.com` không?
+**Q10.** Can a valid `__Host-sid` use `Domain=example.com`?
 
-*Đáp án:* Không với browser hỗ trợ prefix. Phải có Secure, Path=/, không Domain và được đặt từ secure origin thích hợp.
+*Answer:* No in prefix-aware browsers. It must have Secure, Path=/, no Domain, and be set from an eligible secure origin.
 
-**Câu 11.** `__Secure-auth` có yêu cầu host-only không?
+**Q11.** Does `__Secure-auth` require host-only?
 
-*Đáp án:* Không. Nó yêu cầu Secure/nguồn bảo mật, không cấm Domain hợp lệ.
+*Answer:* No. It requires Secure/secure origin, without forbidding a valid Domain.
 
-**Câu 12.** Redirect từ HTTP sang HTTPS có làm request HTTP ban đầu tự an toàn không?
+**Q12.** Does redirecting HTTP to HTTPS make the initial HTTP request safe?
 
-*Đáp án:* Không. Request ban đầu có thể bị quan sát/sửa; HSTS đã được học hoặc preload có thể giúp nâng cấp trước request.
+*Answer:* No. The initial request can be observed/altered; learned or preloaded HSTS helps upgrade before sending.
 
-**Câu 13.** HSTS có thay thế việc đặt Secure trên session cookie không?
+**Q13.** Does HSTS replace setting Secure on session cookies?
 
-*Đáp án:* Không. Hai cơ chế bổ sung nhau; HSTS quản lý chính sách HTTPS còn Secure quản lý việc browser gửi cookie.
+*Answer:* No. The two mechanisms complement each other; HSTS governs HTTPS policy while Secure governs browser cookie transmission.
 
-**Câu 14.** HSTS `max-age` và Set-Cookie `Max-Age` có cùng ý nghĩa không?
+**Q14.** Do HSTS `max-age` and Set-Cookie `Max-Age` mean the same thing?
 
-*Đáp án:* Không. Một cái quy định thời hạn chính sách HSTS, cái kia thời hạn cookie.
+*Answer:* No. One specifies HSTS policy duration, while the other specifies cookie lifetime.
 
-**Câu 15.** Vì sao app sau load balancer HTTPS có thể phát cookie thiếu Secure?
+**Q15.** Why might an app behind an HTTPS load balancer emit cookies lacking Secure?
 
-*Đáp án:* Backend nhận HTTP nội bộ và suy scheme không bảo mật. Cần cấu hình cookie Secure và trusted proxy scheme đúng.
+*Answer:* The backend sees internal HTTP and infers an insecure scheme. Configure Secure cookies and trusted proxy scheme properly.
 
-**Câu 16.** Có nên tin `X-Forwarded-Proto: https` từ bất kỳ client nào không?
+**Q16.** Should you trust `X-Forwarded-Proto: https` from any arbitrary client?
 
-*Đáp án:* Không. Chỉ tin khi giá trị được proxy tin cậy thiết lập và backend không nhận header spoofed trực tiếp.
+*Answer:* No. Trust it only when set by a trusted proxy and the backend does not accept spoofed headers directly.
 
-**Câu 17.** Browser gửi cookie Secure qua HTTPS tới CDN, CDN có thể thấy SID không?
+**Q17.** Browser sends a Secure cookie over HTTPS to a CDN; can the CDN see the SID?
 
-*Đáp án:* Có, tại điểm kết thúc TLS; cần bảo vệ proxy logs, edge config và hop đến backend.
+*Answer:* Yes, at TLS termination; protect proxy logs, edge configs, and hops to the backend.
 
-**Câu 18.** Nếu TLS certificate không hợp lệ, dùng cURL `--insecure` có chứng minh HTTPS credential an toàn không?
+**Q18.** If the TLS certificate is invalid, does cURL `--insecure` prove HTTPS credentials are safe?
 
-*Đáp án:* Không. Certificate validation là phần quan trọng của bảo mật endpoint.
+*Answer:* No. Certificate validation is a core part of endpoint security.
 
-**Câu 19.** Cookie Secure có ngăn XSS phát request có quyền không?
+**Q19.** Does a Secure cookie stop XSS from sending privileged requests?
 
-*Đáp án:* Không. XSS trên origin có thể tạo request; cần phòng XSS và authorization/CSRF riêng.
+*Answer:* No. XSS on the origin can issue requests; separate XSS defenses and authorization/CSRF controls are required.
 
-**Câu 20.** Cookie Secure có tự ngăn CSRF không?
+**Q20.** Does a Secure cookie automatically prevent CSRF?
 
-*Đáp án:* Không. Secure chỉ hạn chế kênh; CSRF liên quan ý định request và ambient credentials.
+*Answer:* No. Secure only restricts the channel; CSRF involves request intent and ambient credentials.
 
-**Câu 21.** Có Cookie SID trong GET nhưng server trả `401`, có chắc Secure lỗi không?
+**Q21.** A GET includes the SID cookie yet the server returns `401`; is Secure definitely broken?
 
-*Đáp án:* Không. Server có thể từ chối SID hết hạn, đã revoke hoặc không hợp lệ.
+*Answer:* No. The server may be rejecting an expired, revoked, or invalid SID.
 
-**Câu 22.** `403` khi cookie đã gửi cho biết gì?
+**Q22.** What does `403` indicate when the cookie was sent?
 
-*Đáp án:* Caller không được phép thao tác theo chính sách server; cần kiểm tra authorization.
+*Answer:* The caller is denied by server policy; check authorization.
 
-**Câu 23.** `response.headers.get("Set-Cookie")` trả null trong browser Fetch có chứng minh browser chưa lưu cookie không?
+**Q23.** Does `response.headers.get("Set-Cookie")` returning null in browser Fetch prove the browser did not store the cookie?
 
-*Đáp án:* Không. Set-Cookie bị lọc khỏi frontend JS; cần kiểm tra DevTools Network/Storage.
+*Answer:* No. Set-Cookie is filtered from frontend JS; check DevTools Network/Storage.
 
-**Câu 24.** HTTP/2 plaintext có tự đủ “secure” cho cookie chỉ vì là HTTP/2 không?
+**Q24.** Is plaintext HTTP/2 automatically "secure" enough for cookies just because it is HTTP/2?
 
-*Đáp án:* Không. Phiên bản HTTP không thay bảo mật kênh; cần HTTPS/TLS theo user agent policy.
+*Answer:* No. HTTP version does not replace channel security; HTTPS/TLS is needed per user agent policy.
 
-**Câu 25.** HTTP/3 dùng QUIC có làm Secure cookie gắn với một connection ID không?
+**Q25.** Does HTTP/3 over QUIC bind a Secure cookie to a single connection ID?
 
-*Đáp án:* Không. Cookie jar và chính sách URL/kênh quyết định cookie, không phải QUIC connection ID.
+*Answer:* No. The cookie jar and URL/channel policies govern cookies, not the QUIC connection ID.
 
-**Câu 26.** `Cache-Control: no-store` có phải thuộc tính cookie Secure không?
+**Q26.** Is `Cache-Control: no-store` a Secure cookie attribute?
 
-*Đáp án:* Không. Nó là HTTP caching directive; Secure là Set-Cookie attribute, hai lớp khác nhau.
+*Answer:* No. It is an HTTP caching directive; Secure is a Set-Cookie attribute—two separate layers.
 
-**Câu 27.** Cookie Secure bị cURL gửi được trong lab, có đủ chứng minh browser production cũng gửi không?
+**Q27.** A Secure cookie is sent by cURL in the lab; is that enough to prove production browsers will send it?
 
-*Đáp án:* Không. Browser có policy SameSite, HSTS, third-party/partitioning và localhost rules riêng.
+*Answer:* No. Browsers enforce their own SameSite, HSTS, third-party/partitioning, and localhost rules.
 
-**Câu 28.** POST qua HTTPS timeout sau khi server tạo đơn, retry cùng Secure cookie có bảo đảm không trùng đơn không?
+**Q28.** A POST over HTTPS times out after the server creates an order; does retrying with the same Secure cookie prevent duplicate orders?
 
-*Đáp án:* Không. Cookie là context caller; cần đối soát operation/idempotency key theo API contract.
+*Answer:* No. Cookies provide caller context; operation reconciliation/idempotency keys per API contract are needed.
 
-## 29. Ghi nhớ để áp dụng
+## 29. Key takeaways
 
-**`Secure` trong `Set-Cookie` yêu cầu browser chỉ gửi cookie trên kênh được xem an toàn, thường HTTPS.** Nó là thuộc tính **chiều response**; request `Cookie` chỉ mang `name=value`, không mang `Secure` hoặc các thuộc tính khác. Cookie có Secure vẫn cần khớp Domain/host-only, Path, expiry, SameSite, partition/credentials mode và browser policy.
+**`Secure` in `Set-Cookie` instructs the browser to send a cookie only over channels considered secure, typically HTTPS.** It is a **response-side** attribute; request `Cookie` carries only `name=value`, without `Secure` or other attributes. A Secure cookie still must match Domain/host-only, Path, expiry, SameSite, partitioning/credentials mode, and browser policy.
 
-**`Secure` không bằng TLS, không bằng HttpOnly và không bằng authentication.** HTTPS/TLS bảo vệ kết nối; Secure hạn chế cookie không lọt vào request HTTP; HttpOnly hạn chế JavaScript đọc cookie; SameSite/CSRF controls hạn chế ngữ cảnh gửi hành động; server xác thực SID/token, expiry/revocation và quyền. Session có Secure vẫn có thể bị lộ nếu log/CDN/server xử lý sai.
+**`Secure` does not equal TLS, does not equal HttpOnly, and does not equal authentication.** HTTPS/TLS protects the connection; Secure keeps cookies out of plain HTTP requests; HttpOnly keeps JavaScript from reading cookies; SameSite/CSRF controls limit action-sending contexts; the server validates SIDs/tokens, expiry/revocation, and permissions. Even a Secure session can leak if logs, CDNs, or servers mishandle it.
 
-**Đừng dùng HTTP redirect để “bù” cho thiếu HTTPS ở bước đầu.** Cần HTTPS mặc định, certificate validation, HSTS khi thích hợp, tránh downgrade và cấu hình reverse proxy để backend phát Secure cookie đúng. Browser có thể có ngoại lệ localhost; kiểm thử trên hostname/HTTPS production-like, không sửa lỗi bằng cách bỏ Secure.
+**Never rely on HTTP redirects to "compensate" for missing HTTPS on the first step.** Use HTTPS by default, certificate validation, HSTS where appropriate, avoid downgrades, and configure reverse proxies so backends emit Secure cookies reliably. Browsers may have localhost exceptions; test on production-like hostnames/HTTPS, and never fix bugs by dropping Secure.
 
-Khi gặp lỗi, lần theo **request URL/scheme → TLS/redirect → response Set-Cookie → cookie jar/blocked reason → request Cookie → server session validation → status/body**, đồng thời xét CORS, cache, proxy và lỗi transport. HTTP/1.1, HTTP/2, HTTP/3 khác framing/connection, **không thay thế ngữ nghĩa Secure cookie hoặc quyền ứng dụng**.
+When troubleshooting, trace **request URL/scheme → TLS/redirect → Set-Cookie response → cookie jar/blocked reason → Cookie request → server session validation → status/body**, while checking CORS, caching, proxies, and transport errors. HTTP/1.1, HTTP/2, and HTTP/3 change framing/connections, **yet do not replace Secure cookie semantics or application permissions**.
 
-### Tài liệu chuẩn và nguồn tham khảo
+### Standards and reference materials
 
-- [RFC 6265 — HTTP State Management Mechanism](https://www.rfc-editor.org/rfc/rfc6265.html): cookie scope, Secure attribute, lưu/chọn cookie và hạn chế bảo mật.
-- [RFC 6265 — mục 4.1.2.5 The Secure Attribute](https://www.rfc-editor.org/rfc/rfc6265.html#section-4.1.2.5): ngữ nghĩa Secure trên cookie.
-- [RFC 6265 — mục 8.6 Weak Integrity](https://www.rfc-editor.org/rfc/rfc6265.html#section-8.6): giới hạn bảo vệ integrity của cơ chế cookie.
-- [RFC 6797 — HTTP Strict Transport Security (HSTS)](https://www.rfc-editor.org/rfc/rfc6797.html): nâng cấp HTTPS theo chính sách user agent.
-- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110.html): method, status, redirect, URL và HTTPS.
-- [RFC 9111 — HTTP Caching](https://www.rfc-editor.org/rfc/rfc9111.html): Cache-Control, no-store, private và shared cache.
-- [MDN — Set-Cookie](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Set-Cookie): Secure, HttpOnly, SameSite, prefix, localhost behavior.
-- [MDN — HTTP Strict Transport Security](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Strict-Transport-Security): HSTS, max-age, includeSubDomains và browser behavior.
-- [MDN — Secure contexts](https://developer.mozilla.org/en-US/docs/Web/Security/Defenses/Secure_Contexts): ngữ cảnh bảo mật và ngoại lệ môi trường phát triển.
-- [Fetch Standard](https://fetch.spec.whatwg.org/): credentials mode, CORS và forbidden response headers.
-- [OWASP — Session Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html): bảo vệ SID, Secure/HttpOnly, timeout và revocation.
-- [OWASP — Transport Layer Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Transport_Layer_Security_Cheat_Sheet.html): cấu hình và xác thực TLS.
-- [OWASP — CSRF Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html): CSRF protection cho cookie-based authentication.
-- [RFC 9113 — HTTP/2](https://www.rfc-editor.org/rfc/rfc9113.html) và [RFC 9114 — HTTP/3](https://www.rfc-editor.org/rfc/rfc9114.html): các phiên bản giao thức có cùng HTTP cookie semantics.
+- [RFC 6265 — HTTP State Management Mechanism](https://www.rfc-editor.org/rfc/rfc6265.html): cookie scope, Secure attribute, storing/selecting cookies, and security limitations.
+- [RFC 6265 — Section 4.1.2.5 The Secure Attribute](https://www.rfc-editor.org/rfc/rfc6265.html#section-4.1.2.5): semantics of Secure on cookies.
+- [RFC 6265 — Section 8.6 Weak Integrity](https://www.rfc-editor.org/rfc/rfc6265.html#section-8.6): integrity protection limitations of the cookie mechanism.
+- [RFC 6797 — HTTP Strict Transport Security (HSTS)](https://www.rfc-editor.org/rfc/rfc6797.html): upgrading to HTTPS per user agent policy.
+- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110.html): methods, status, redirects, URLs, and HTTPS.
+- [RFC 9111 — HTTP Caching](https://www.rfc-editor.org/rfc/rfc9111.html): Cache-Control, no-store, private, and shared caches.
+- [MDN — Set-Cookie](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Set-Cookie): Secure, HttpOnly, SameSite, prefixes, localhost behavior.
+- [MDN — HTTP Strict Transport Security](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Strict-Transport-Security): HSTS, max-age, includeSubDomains, and browser behavior.
+- [MDN — Secure contexts](https://developer.mozilla.org/en-US/docs/Web/Security/Defenses/Secure_Contexts): secure contexts and development environment exceptions.
+- [Fetch Standard](https://fetch.spec.whatwg.org/): credentials mode, CORS, and forbidden response headers.
+- [OWASP — Session Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html): protecting SIDs, Secure/HttpOnly, timeouts, and revocation.
+- [OWASP — Transport Layer Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Transport_Layer_Security_Cheat_Sheet.html): configuring and validating TLS.
+- [OWASP — CSRF Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html): CSRF protection for cookie-based authentication.
+- [RFC 9113 — HTTP/2](https://www.rfc-editor.org/rfc/rfc9113.html) and [RFC 9114 — HTTP/3](https://www.rfc-editor.org/rfc/rfc9114.html): protocol versions sharing HTTP cookie semantics.

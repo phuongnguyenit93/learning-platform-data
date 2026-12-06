@@ -1,428 +1,428 @@
-# Thu thập thông tin tối thiểu trước khi chuyển cấp
+# Gathering Minimum Information Before Escalating
 
-Khi có cảnh báo hoặc người dùng báo dịch vụ gặp vấn đề, đội tiếp nhận thường phải chuyển thông tin cho on-call, technical lead hoặc Incident Commander (IC) trong thời gian ngắn. Một cuộc gọi chỉ nói “API đang lỗi” khiến người nhận phải hỏi lại từ đầu; một bản bàn giao dài nhưng không có thời điểm, phạm vi, impact hay bằng chứng cũng không giúp quyết định nhanh hơn. Ngược lại, nếu đội trực cố thu thập mọi chi tiết trước khi chuyển cấp, incident nghiêm trọng có thể tiếp tục gây hại trong lúc mọi người điền biểu mẫu.
+When an alert fires or users report a service issue, the intake team often has to hand off information to the on-call engineer, technical lead, or Incident Commander (IC) within a short window. A call that merely says "the API is failing" forces the recipient to ask everything from scratch; a long handoff missing timestamps, scope, impact, or evidence does not help decide any faster. Conversely, if the on-call team tries to collect every detail before escalating, a severe incident may keep causing harm while everyone fills out forms.
 
-**Thu thập thông tin tối thiểu trước khi chuyển cấp** là kỹ năng tạo một gói thông tin ngắn, đáng tin và có thể hành động được để người có trách nhiệm tiếp theo hiểu chuyện gì đang xảy ra, ai hoặc điều gì bị ảnh hưởng, mức độ khẩn cấp ra sao, bằng chứng nằm ở đâu và bước tiếp theo cần ai thực hiện. Mục tiêu là giảm vòng hỏi lại, giữ nguyên ngữ cảnh và chuyển quyền điều phối đúng lúc.
+**Gathering minimum information before escalating** is the skill of assembling a concise, reliable, and actionable packet so the next responsible party understands what is happening, who or what is affected, how urgent it is, where the evidence lives, and who needs to take the next step. The goal is to reduce back-and-forth clarification, preserve context, and transfer coordination ownership promptly.
 
-Thông tin tối thiểu không có nghĩa là thông tin hoàn hảo. Nó là **tập dữ kiện đủ để quyết định và tiếp tục điều tra**, có phân biệt facts, estimates, hypotheses và unknowns. Với dấu hiệu nghiêm trọng như mất an toàn, rò rỉ dữ liệu, giao dịch sai, dịch vụ cốt lõi ngừng hoạt động hoặc impact đang lan rộng, hãy chuyển cấp ngay theo policy và bổ sung dữ liệu song song.
+Minimum information does not mean perfect information. It means a **sufficient set of facts to decide and continue investigating**, distinguishing facts, estimates, hypotheses, and unknowns. When severe indicators appear—safety hazards, data leaks, corrupted transactions, core service outages, or spreading impact—escalate immediately per policy and gather additional data in parallel.
 
-Bài học thuộc chương **Tiếp nhận và đánh giá** của module `DEVOPS_INCIDENT_MANAGEMENT`. Module xây dựng năng lực quản lý sự cố dịch vụ từ phát hiện, phân cấp mức độ ảnh hưởng và tổ chức Incident Command đến điều tra, giảm thiểu, xác nhận khôi phục, truyền thông khẩn cấp, postmortem không đổ lỗi, cải tiến runbook và diễn tập. Bài học này tập trung vào **minimum viable incident handoff trong intake/triage**, không thay thế chính sách SEV, quy trình Security/Privacy hay quyền quyết định của IC.
+This lesson belongs to the **Intake and Triage** chapter of module `DEVOPS_INCIDENT_MANAGEMENT`. The module builds service incident management capabilities from detection, impact classification, and Incident Command organization through investigation, mitigation, recovery verification, emergency communications, blameless postmortems, runbook improvement, and drills. This lesson focuses on **minimum viable incident handoff during intake/triage**, and does not replace SEV policies, Security/Privacy procedures, or the IC's decision authority.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After completing this lesson, learners can:
 
-1. Xác định bộ thông tin cốt lõi cần có khi chuyển một tín hiệu thành incident/escalation.
-2. Thu thập service, môi trường, triệu chứng, user journey, onset, scope, impact và trạng thái hiện tại.
-3. Ghi bằng chứng có nguồn, thời gian, query/link và giới hạn quan sát.
-4. Phân biệt facts, estimates, hypotheses và unknowns; không biến suy đoán thành kết luận.
-5. Nêu hành động đã thực hiện, kết quả, rủi ro và thao tác đang diễn ra.
-6. Xác định owner, người liên hệ, mức hỗ trợ cần thiết và thời điểm cập nhật tiếp.
-7. Chuyển cấp sớm khi có trigger nghiêm trọng, ngay cả khi dữ liệu chưa đầy đủ.
-8. Thực hiện handoff có xác nhận, read-back và ownership rõ ràng.
-9. Ghi nhận dữ liệu an toàn, tránh đưa secret hoặc thông tin nhạy cảm vào kênh không phù hợp.
+1. Identify the core information set needed when escalating a signal into an incident/escalation.
+2. Gather service, environment, symptom, user journey, onset, scope, impact, and current state.
+3. Record evidence with sources, timestamps, queries/links, and observation limitations.
+4. Separate facts, estimates, hypotheses, and unknowns; avoid turning speculation into conclusions.
+5. State actions already taken, outcomes, risks, and in-progress operations.
+6. Identify owners, contacts, required support level, and next update time.
+7. Escalate early when severe triggers occur, even when data is incomplete.
+8. Perform confirmed handoffs with acknowledgment, read-back, and clear ownership.
+9. Record data safely, keeping secrets or sensitive details out of inappropriate channels.
 
-## 1. Vì sao cần một gói thông tin tối thiểu?
+## 1. Why Is a Minimum Information Packet Needed?
 
-Một incident thường đi qua nhiều người và nhiều đội: người phát hiện, service on-call, người triage, IC, technical lead, business owner, Support và các chuyên gia dependency. Mỗi lần chuyển giao có nguy cơ:
+An incident often passes across multiple people and teams: detector, service on-call, triage responder, IC, technical lead, business owner, Support, and dependency specialists. Every handoff risks:
 
-- Mất mốc thời gian hoặc nhầm detection time với impact onset.
-- Nhầm request attempts với số người dùng/giao dịch.
-- Không biết impact đang diễn ra hay đã giảm.
-- Bỏ sót giao dịch pending, data integrity hoặc security risk.
-- Lặp lại query hoặc thao tác đã thực hiện.
-- Một hành động đang chạy bị người khác thay đổi hoặc hủy.
-- Không có người chịu trách nhiệm cập nhật tiếp.
-- Người nhận tưởng giả thuyết là nguyên nhân đã xác minh.
+- Losing timestamps or confusing detection time with impact onset.
+- Confusing request attempts with user or transaction counts.
+- Not knowing whether impact is ongoing or receding.
+- Missing pending transactions, data integrity issues, or security risks.
+- Repeating queries or actions already performed.
+- Someone modifying or canceling an action currently in flight.
+- Having no owner responsible for the next update.
+- Recipients mistaking a hypothesis for a verified cause.
 
-Gói handoff tốt giúp người nhận trả lời nhanh:
+A good handoff packet helps the recipient answer quickly:
 
-1. **What happened?** Triệu chứng và hành trình nào bị ảnh hưởng?
-2. **Who/what is affected?** Scope, impact và độ nghiêm trọng?
-3. **Since when?** Onset/detection và trạng thái hiện tại?
-4. **What evidence supports it?** Nguồn, số liệu, link và giới hạn?
-5. **What has been done?** Hành động, kết quả và rủi ro?
-6. **What is needed next?** Quyết định, owner, escalation và next update?
+1. **What happened?** What symptom and which journey are affected?
+2. **Who/what is affected?** Scope, impact, and severity?
+3. **Since when?** Onset/detection and current state?
+4. **What evidence supports it?** Sources, numbers, links, and limitations?
+5. **What has been done?** Actions, outcomes, and risks?
+6. **What is needed next?** Decisions, owners, escalation, and next update?
 
-Không cần mọi câu trả lời đều hoàn chỉnh. Cần ghi rõ câu nào chưa biết và ai đang xác minh.
+Not every answer must be complete. Explicitly state which answers are unknown and who is verifying them.
 
-## 2. Minimum viable handoff: bộ trường cốt lõi
+## 2. Minimum Viable Handoff: Core Fields
 
-Một handoff ban đầu thường cần các nhóm thông tin sau:
+An initial handoff typically needs these information groups:
 
-| Nhóm | Thông tin tối thiểu | Vì sao cần |
+| Group | Minimum Information | Why It Is Needed |
 |---|---|---|
-| Identity | Incident/reference ID nếu có; service/system; environment | Xác định đúng đối tượng và record |
-| Signal | Alert/customer/operator report; triệu chứng cụ thể | Biết điều gì kích hoạt việc chuyển cấp |
-| User/business impact | Journey, kết quả người dùng, hậu quả nghiệp vụ | Đánh giá ưu tiên theo impact |
-| Time | First observed, onset estimate/interval, detected at, as-of | Dựng timeline và độ mới của thông tin |
-| Scope | Region, tenant/cohort, client, operation hoặc nhóm chưa rõ | Xác định blast radius |
-| Magnitude | Numerator/denominator/unit/window nếu có | Tránh con số không có ngữ nghĩa |
-| State | Ongoing/degraded/intermittent/mitigated/monitoring/unknown | Biết tác động hiện tại |
-| Evidence | Dashboard/query/log/trace/case ID và nguồn | Người nhận có thể kiểm chứng |
-| Actions | Việc đã làm, người làm, thời gian, kết quả | Tránh lặp hoặc xung đột thao tác |
-| Risks | Data/payment/security/privacy/safety/deadline | Kích hoạt đúng chuyên gia |
-| Ownership | Reporter, current owner, requested role/decision | Không để incident vô chủ |
-| Next update | Mốc cập nhật hoặc trigger; người chịu trách nhiệm | Duy trì nhịp điều phối |
+| Identity | Incident/reference ID if assigned; service/system; environment | Identifies the exact target and record |
+| Signal | Alert/customer/operator report; specific symptom | Shows what triggered the escalation |
+| User/business impact | Journey, user outcome, business consequence | Prioritizes response by impact |
+| Time | First observed, onset estimate/interval, detected at, as-of | Builds timeline and indicates data freshness |
+| Scope | Region, tenant/cohort, client, operation, or unclear segments | Defines blast radius |
+| Magnitude | Numerator/denominator/unit/window if available | Prevents meaningless numbers |
+| State | Ongoing/degraded/intermittent/mitigated/monitoring/unknown | Shows current impact status |
+| Evidence | Dashboard/query/log/trace/case ID and source | Lets the recipient verify |
+| Actions | Actions taken, actor, timestamp, outcome | Avoids duplication or conflicting actions |
+| Risks | Data/payment/security/privacy/safety/deadline | Mobilizes the right specialists |
+| Ownership | Reporter, current owner, requested role/decision | Prevents unowned incidents |
+| Next update | Update time or trigger; responsible owner | Maintains coordination cadence |
 
-### 2.1. Thông tin bắt buộc và thông tin bổ sung
+### 2.1. Required Information vs. Follow-Up Information
 
-Không phải mọi trường đều có thể biết ngay. Hãy phân loại:
+Not every field can be known right away. Categorize them:
 
-**Cần có nếu biết được tại thời điểm handoff:**
+**Must include if known at handoff time:**
 
-- Service/system và môi trường.
-- Triệu chứng quan sát được, nguồn phát hiện và thời điểm.
-- Impact hoặc lý do nghi ngờ impact; ghi “chưa xác minh” nếu chưa biết.
-- Trạng thái hiện tại: còn tiếp diễn, gián đoạn, đã giảm hay chưa rõ.
-- Rủi ro rõ ràng và hành động đang chạy.
-- Người/đội đang giữ việc và yêu cầu chuyển cấp.
+- Service/system and environment.
+- Observed symptom, detection source, and timestamp.
+- Impact or reason impact is suspected; write "unverified" if unknown.
+- Current state: ongoing, intermittent, reduced, or unknown.
+- Clear risks and in-progress actions.
+- Person/team holding ownership and the escalation request.
 
-**Cần bổ sung sớm khi phù hợp:**
+**Add promptly as appropriate:**
 
-- Scope theo region/tenant/client/journey.
-- Số liệu có mẫu số, baseline và cửa sổ.
-- Onset interval và confidence.
-- Change/dependency/active incident liên quan.
-- Trace IDs, correlation IDs, error signature.
-- Workaround, mitigation options và recovery criteria.
-- Business deadline, SLA hoặc stakeholder cần thông báo.
+- Scope by region/tenant/client/journey.
+- Metrics with denominators, baselines, and windows.
+- Onset interval and confidence.
+- Related changes/dependencies/active incidents.
+- Trace IDs, correlation IDs, error signatures.
+- Workarounds, mitigation options, and recovery criteria.
+- Business deadlines, SLAs, or stakeholders needing notification.
 
-**Không được trì hoãn chuyển cấp chỉ vì thiếu:**
+**Never delay escalation for lack of:**
 
 - Root cause.
-- Số user chính xác.
-- Toàn bộ tenant list.
-- Một dashboard hoàn chỉnh.
-- Kết quả điều tra mọi dependency.
-- Postmortem hoặc giải pháp khắc phục lâu dài.
+- Exact user count.
+- Complete tenant list.
+- A polished dashboard.
+- Investigation results for every dependency.
+- Postmortem or permanent fix.
 
-### 2.2. Nguyên tắc “known, unknown, owner”
+### 2.2. The "Known, Unknown, Owner" Principle
 
-Mỗi thông tin quan trọng nên rơi vào một trong ba trạng thái:
+Every critical item should fall into one of three states:
 
-- **Known:** đã có bằng chứng hoặc nguồn đáng tin.
-- **Unknown:** chưa có dữ liệu hoặc chưa thể kết luận.
-- **Owner:** ai đang chịu trách nhiệm biến unknown thành known, và khi nào cập nhật.
+- **Known:** backed by evidence or a reliable source.
+- **Unknown:** missing data or inconclusive.
+- **Owner:** who is responsible for turning the unknown into known, and when they will update.
 
-Một dòng ghi rõ “scope chưa xác định” hữu ích hơn một con số đoán. Một dòng “payment pending — Payment on-call đang đối soát ledger — cập nhật sau khi có kết quả” hữu ích hơn câu “đang kiểm tra”.
+A line stating "scope undetermined" is far more useful than a guessed figure. A line stating "payment pending — Payment on-call reconciling ledger — update upon results" is far more useful than "checking."
 
-## 3. Mô tả triệu chứng có thể hành động được
+## 3. Writing Actionable Symptom Descriptions
 
-Tránh mô tả chung như “dịch vụ lỗi”, “hệ thống chậm” hoặc “khách hàng phàn nàn”. Mô tả nên cho biết:
+Avoid vague descriptions like "service failing," "system slow," or "customers complaining." Descriptions should clarify:
 
-- Thành phần/hành trình nào?
-- Người dùng đang làm gì?
-- Kết quả mong đợi và kết quả thực tế khác nhau ra sao?
-- Lỗi xảy ra liên tục hay gián đoạn?
-- Thông báo/mã lỗi nào xuất hiện?
-- Có nhóm nào vẫn hoạt động bình thường?
+- Which component or journey?
+- What is the user doing?
+- How do expected and actual outcomes differ?
+- Are errors continuous or intermittent?
+- What error messages/codes appear?
+- Are any groups still working normally?
 
-### 3.1. Mẫu symptom statement
+### 3.1. Symptom Statement Template
 
-> **[Service/journey]** tại **[environment/scope]** đang **[triệu chứng quan sát được]** khi người dùng **[thao tác]**. Kết quả thực tế là **[outcome]** thay vì **[expected outcome]**. Tín hiệu được phát hiện bởi **[source]** lúc **[timestamp/timezone]**; trạng thái hiện tại **[ongoing/intermittent/mitigated/unknown]**.
+> **[Service/journey]** in **[environment/scope]** is experiencing **[observed symptom]** when users **[action]**. Actual result is **[outcome]** instead of **[expected outcome]**. Signal detected by **[source]** at **[timestamp/timezone]**; current state is **[ongoing/intermittent/mitigated/unknown]**.
 
-Ví dụ tốt:
+Good example:
 
-> Checkout production tại region A có tỷ lệ tạo đơn timeout tăng từ khoảng 09:02 UTC. Người dùng có thể không biết đơn đã được tạo hay chưa; 70 logical payment operations đang pending/unknown trong snapshot 09:15. Alert gateway firing lúc 09:12. Chưa xác định số user duy nhất; Payment Owner đang đối soát ledger.
+> Production Checkout in region A is experiencing elevated order-creation timeouts since ~09:02 UTC. Users may not know whether their order was created; 70 logical payment operations are pending/unknown in the 09:15 snapshot. Gateway alert fired at 09:12. Unique user count is undetermined; Payment Owner is reconciling the ledger.
 
-Ví dụ chưa tốt:
+Poor example:
 
-> Checkout down từ 9 giờ, khoảng 70 khách hàng bị lỗi do database.
+> Checkout down since 9 AM, ~70 customers failing because of database.
 
-Ví dụ chưa tốt trộn onset không rõ, số khách hàng không có nguồn và root cause chưa được xác minh.
+The poor example mixes an unclear onset, an unsourced customer count, and an unverified root cause.
 
-### 3.2. Dùng ngôn ngữ trung tính
+### 3.2. Use Neutral Language
 
-Ghi điều quan sát được, không gán lỗi cho cá nhân hoặc đội:
+Record what is observed without blaming individuals or teams:
 
-- “Connection acquisition timeout tăng” thay vì “DB team làm hỏng hệ thống”.
-- “Revision v2 có scope overlap với cohort lỗi” thay vì “Release v2 gây outage”.
-- “Payment status chưa có kết quả cuối” thay vì “Payment bị mất”.
-- “Chưa quan sát được mobile legacy” thay vì “Mobile không bị ảnh hưởng”.
+- "Connection acquisition timeouts increased" instead of "DB team broke the system."
+- "Revision v2 has scope overlap with the failing cohort" instead of "Release v2 caused the outage."
+- "Payment status lacks a final result" instead of "Payments were lost."
+- "Legacy mobile is unobserved" instead of "Mobile is unaffected."
 
-## 4. Ghi thời gian đủ để người nhận dựng timeline
+## 4. Recording Enough Time Context to Build a Timeline
 
-Một handoff nên phân biệt các mốc:
+A handoff should distinguish these milestones:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| First observed | Lần đầu reporter hoặc nguồn cụ thể quan sát thấy triệu chứng |
-| Impact onset | Khoảng ước tính tác động bắt đầu |
-| Detected at | Alert/đội phát hiện |
-| Declared at | Incident được declare nếu đã có |
-| Last known good | Cửa sổ cuối được xác nhận bình thường |
-| Current as-of | Thời điểm snapshot đang mô tả |
-| Mitigation applied/effective | Lệnh và lúc hành vi thực tế đổi |
+| First observed | When the reporter or a specific source first observed the symptom |
+| Impact onset | Estimated interval when impact began |
+| Detected at | When the alert/team detected it |
+| Declared at | When the incident was declared, if applicable |
+| Last known good | Last window confirmed normal |
+| Current as-of | Time the snapshot describes |
+| Mitigation applied/effective | Command sent and time behavior actually changed |
 
-Ví dụ:
+Example:
 
-> Last known good: 09:00–09:05 UTC. Impact onset: sau 09:05 và không muộn hơn 09:10 UTC, confidence medium. Alert firing: 09:12 UTC. Snapshot as-of: 09:15 UTC.
+> Last known good: 09:00–09:05 UTC. Impact onset: after 09:05 and no later than 09:10 UTC, medium confidence. Alert fired: 09:12 UTC. Snapshot as-of: 09:15 UTC.
 
-Không ghi “bắt đầu 09:12” nếu 09:12 chỉ là alert firing. Nếu không biết onset, ghi “chưa xác định” và giao owner kiểm tra.
+Do not write "started 09:12" if 09:12 was only alert firing. If onset is unknown, write "undetermined" and assign an owner to check.
 
-### 4.1. Timestamp có timezone
+### 4.1. Timestamps with Timezones
 
-Ưu tiên ISO 8601, ví dụ `2026-12-01T09:15:00Z`. Nếu dùng giờ địa phương, ghi offset, ví dụ `2026-12-01T16:15:00+07:00`. Đối với nhiều region, UTC giúp đối chiếu các nguồn.
+Prefer ISO 8601, e.g., `2026-12-01T09:15:00Z`. If using local time, include the offset, e.g., `2026-12-01T16:15:00+07:00`. Across multiple regions, UTC makes cross-source comparison straightforward.
 
-### 4.2. Ghi độ mới của số liệu
+### 4.2. Record Metric Freshness
 
-Một số liệu cần có as-of và time window. Snapshot payment lúc 09:15 có thể khác snapshot lúc 09:25 do callback tới muộn. Đừng đưa số liệu cũ vào handoff mới mà không ghi thời điểm.
+A figure needs both an as-of timestamp and a time window. A payment snapshot at 09:15 may differ from 09:25 as late callbacks arrive. Never carry an old figure into a new handoff without its timestamp.
 
-## 5. Scope và magnitude: ghi đúng đơn vị
+## 5. Scope and Magnitude: Use the Right Units
 
-Scope có thể theo:
+Scope can be sliced by:
 
-- Service, component, endpoint hoặc user journey.
-- Region, zone, cluster hoặc tenant.
+- Service, component, endpoint, or user journey.
+- Region, zone, cluster, or tenant.
 - Client/platform/app version.
 - Operation: create/read/update/payment/callback/report.
-- Data class, queue/partition hoặc dependency.
+- Data class, queue/partition, or dependency.
 
-Magnitude cần ghi đơn vị:
+Magnitude must include units:
 
 - Requests/attempts.
 - Logical operations.
-- Unique users/accounts nếu có nguồn phù hợp.
+- Unique users/accounts if backed by an appropriate source.
 - Tenants/customers.
 - Transactions/orders/jobs/records.
-- Queue backlog và oldest age.
+- Queue backlog and oldest age.
 
-Ví dụ:
+Example:
 
-> 180/1.000 logical checkout operations failed definitive trong 09:10–09:15 UTC tại region A; 70/1.000 pending/unknown. Không thể suy ra số user duy nhất từ nguồn này.
+> 180/1,000 logical checkout operations failed definitively during 09:10–09:15 UTC in region A; 70/1,000 pending/unknown. Unique users cannot be inferred from this source.
 
-Không ghi “18% người dùng bị ảnh hưởng” nếu mẫu số thực tế là logical operations.
+Never write "18% of users affected" when the actual denominator is logical operations.
 
-### 5.1. Khi chưa có số liệu
+### 5.1. When Quantitative Data Is Not Yet Available
 
-Ghi phạm vi định tính có giới hạn:
+Record bounded qualitative scope:
 
-> Đã xác nhận ảnh hưởng trên web checkout tại region A qua business SLI và 3 Support cases đã khử trùng lặp. Tenant-level scope chưa có; mobile telemetry đang thiếu. Chưa có ước tính user count đáng tin.
+> Impact confirmed on web checkout in region A via business SLI and 3 deduplicated Support cases. Tenant-level scope unavailable; mobile telemetry missing. No reliable user-count estimate yet.
 
-Đây là handoff hợp lệ nếu impact có thể đáng kể. Người nhận biết phải tiếp tục việc gì.
+This is a valid handoff if impact may be significant. The recipient knows exactly what to investigate next.
 
-### 5.2. Tách affected và unknown
+### 5.2. Separate Affected and Unknown
 
-| Nhóm | Trạng thái | Cơ sở |
+| Group | Status | Basis |
 |---|---|---|
-| Web checkout / region A | Confirmed affected | Business completion giảm |
-| Payment status | Likely affected | Pending tăng |
-| Mobile / region B | Unknown | Chưa có telemetry đủ |
-| Order history read | Checked unaffected trong cửa sổ đo | Synthetic + business metric |
+| Web checkout / region A | Confirmed affected | Business completion dropped |
+| Payment status | Likely affected | Pending count increased |
+| Mobile / region B | Unknown | Insufficient telemetry |
+| Order history read | Checked unaffected in measured window | Synthetic + business metrics |
 
-Không chuyển unknown thành unaffected chỉ vì không có alert.
+Never turn unknown into unaffected just because no alert fired.
 
-## 6. Evidence: đưa nguồn, không chỉ đưa kết luận
+## 6. Evidence: Provide Sources, Not Just Conclusions
 
-Một handoff tốt giúp người nhận kiểm tra lại kết luận mà không phải hỏi “bằng chứng ở đâu?”.
+A good handoff lets the recipient verify conclusions without asking "where is the evidence?"
 
-### 6.1. Evidence record tối thiểu
+### 6.1. Minimum Evidence Record
 
-Mỗi evidence nên ghi:
+Each evidence item should record:
 
 - Source type: alert, dashboard, metric, trace, log, ledger, Support, vendor.
-- Link/ID hoặc query reference có quyền truy cập.
-- Timestamp và timezone.
+- Accessible link/ID or query reference.
+- Timestamp and timezone.
 - Time range.
-- Service, region, tenant/cohort và operation.
-- Numerator/denominator/unit nếu là metric.
-- Sampling, retention, ingestion delay hoặc giới hạn.
-- Điều evidence hỗ trợ hoặc phản đối.
+- Service, region, tenant/cohort, and operation.
+- Numerator/denominator/unit if metric-based.
+- Sampling, retention, ingestion lag, or limitations.
+- What the evidence supports or contradicts.
 
-### 6.2. Evidence và interpretation
+### 6.2. Evidence vs. Interpretation
 
-Tách riêng:
+Keep separate:
 
-- **Fact:** 180/1.000 logical operations failed definitive.
-- **Observation:** Support nhận 3 case về trạng thái đơn không rõ.
-- **Hypothesis:** Checkout v2 hoặc shared DB path có thể liên quan.
-- **Unknown:** Chưa biết 70 pending đã commit hay chưa.
-- **Action:** Payment Owner kiểm tra ledger/provider.
+- **Fact:** 180/1,000 logical operations failed definitively.
+- **Observation:** Support received 3 cases regarding unclear order status.
+- **Hypothesis:** Checkout v2 or shared DB path may be involved.
+- **Unknown:** Unclear whether the 70 pending operations committed.
+- **Action:** Payment Owner checks ledger/provider.
 
-Không viết “database gây lỗi” nếu evidence chỉ cho thấy connection wait tăng cùng thời gian.
+Never write "database caused errors" if evidence only shows connection wait rose over the same period.
 
-### 6.3. Tránh link không thể mở
+### 6.3. Avoid Unopenable Links
 
-Nếu người nhận không có quyền dashboard hoặc log:
+If recipients lack access to a dashboard or log view:
 
-- Ghi tên query và workspace phù hợp.
-- Yêu cầu quyền qua kênh đã phê duyệt.
-- Đưa số liệu tổng hợp an toàn trong handoff.
-- Không copy dữ liệu nhạy cảm vào kênh rộng hơn.
+- Record the query name and appropriate workspace.
+- Request access via approved channels.
+- Include safe aggregated figures in the handoff.
+- Do not copy sensitive data into broader channels.
 
-Không đưa token, password, private key, raw secret, PII hoặc payment data vào nội dung handoff. Dùng evidence store có phân quyền và tham chiếu ID.
+Never put tokens, passwords, private keys, raw secrets, PII, or payment data into handoff text. Use access-controlled evidence stores and reference IDs.
 
-## 7. Rủi ro đặc biệt phải nêu ngay
+## 7. Special Risks That Must Be Highlighted Immediately
 
-Một số rủi ro không thể chờ hoàn tất scope hoặc root-cause analysis.
+Some risks cannot wait for complete scope or root-cause analysis.
 
-### 7.1. Data integrity và giao dịch
+### 7.1. Data Integrity and Transactions
 
-- Giao dịch/đơn hàng trùng hoặc thiếu.
-- Timeout nhưng side effect có thể đã commit.
-- Payment/order ở trạng thái pending/unknown.
-- Dữ liệu bị ghi sai, stale hoặc không nhất quán.
-- Queue message bị drop, DLQ hoặc sắp hết TTL.
-- Replication/failover có nguy cơ mất consistency.
+- Duplicate or missing transactions/orders.
+- Timeouts where side effects may have committed.
+- Payments/orders in pending/unknown state.
+- Data written incorrectly, stale, or inconsistent.
+- Queue messages dropped, DLQed, or nearing TTL.
+- Replication/failover risking consistency loss.
 
-Handoff cần nêu domain owner và biện pháp tránh retry/replay mù quáng.
+Handoffs must name the domain owner and warn against blind retries/replays.
 
-### 7.2. Security và privacy
+### 7.2. Security and Privacy
 
-- Unauthorized access hoặc access control sai.
-- Token/session/key/certificate bị lộ hoặc bị sử dụng sai.
-- Dữ liệu cá nhân/nhạy cảm xuất hiện sai nơi.
-- Audit/monitoring không đáng tin hoặc bị vô hiệu.
-- Nghi ngờ exfiltration hoặc privilege escalation.
+- Unauthorized access or misconfigured access controls.
+- Tokens/sessions/keys/certificates exposed or misused.
+- Personal/sensitive data appearing in the wrong place.
+- Auditing/monitoring unreliable or disabled.
+- Suspected exfiltration or privilege escalation.
 
-Kích hoạt quy trình Security/Privacy theo policy ngay khi trigger xuất hiện. Không đợi xác định chính xác số record hay user mới chuyển cấp. Hạn chế người nhận và nội dung evidence theo nguyên tắc cần biết.
+Trigger Security/Privacy procedures per policy as soon as triggers appear. Do not wait to count exact records or users before escalating. Restrict recipients and evidence details on a need-to-know basis.
 
-### 7.3. Safety, availability và disaster recovery
+### 7.3. Safety, Availability, and Disaster Recovery
 
-- Hệ thống điều khiển có thể gây tác động vật lý/an toàn.
-- Mất cả primary và dự phòng.
-- Failover có nguy cơ split-brain.
-- Backup/restore không đáp ứng mục tiêu.
-- Không còn headroom hoặc có nguy cơ outage lan rộng.
+- Control systems capable of physical/safety impact.
+- Loss of both primary and standby.
+- Failover carrying split-brain risk.
+- Backups/restores failing recovery targets.
+- Exhausted headroom or risk of cascading outage.
 
-Nêu rõ chuyên gia/owner cần tham gia và thao tác nguy hiểm cần tránh.
+Clearly name required specialists/owners and hazardous operations to avoid.
 
-### 7.4. Business deadline và nghĩa vụ
+### 7.4. Business Deadlines and Obligations
 
-- Payment cutoff, settlement hoặc reconciliation.
-- SLA/contract deadline.
-- Batch báo cáo/regulatory.
-- Fulfillment, booking hoặc quyền lợi khách hàng.
-- Đối tác phụ thuộc callback hoặc file delivery.
+- Payment cutoffs, settlements, or reconciliations.
+- SLA/contract deadlines.
+- Regulatory/reporting batches.
+- Fulfillment, bookings, or customer entitlements.
+- Partners depending on callbacks or file deliveries.
 
-Không tự đưa ra kết luận pháp lý hoặc ước lượng thiệt hại tài chính thiếu nguồn. Nêu trigger và owner chuyên môn cần xác minh.
+Do not draw legal conclusions or estimate financial losses without sourced authority. State the trigger and the specialist owner needed to verify.
 
-## 8. Những gì đã làm và đang làm
+## 8. What Has Been Done and What Is In Progress
 
-Người nhận cần biết các thao tác đã thực hiện để tránh lặp, đảo ngược hoặc xung đột.
+Recipients need to know actions already taken so they do not repeat, undo, or collide with them.
 
-### 8.1. Ghi action log ngắn
+### 8.1. Brief Action Log
 
-| Thời điểm | Hành động | Người/role | Kết quả | Trạng thái |
+| Time | Action | Person/Role | Result | Status |
 |---|---|---|---|---|
-| 09:14 UTC | Kiểm tra business SLI | On-call | Completion giảm ở region A | Done |
-| 09:16 UTC | Đối chiếu revision | Service owner | Cohort v2 trùng scope một phần | Done; chưa kết luận |
-| 09:18 UTC | Gọi Payment Owner | On-call | Đang đối soát pending | In progress |
-| 09:20 UTC | Đề xuất giảm canary | Technical Lead | Chờ IC quyết định | Proposed |
+| 09:14 UTC | Checked business SLI | On-call | Completion drop in region A | Done |
+| 09:16 UTC | Compared revisions | Service owner | Cohort v2 overlaps partially with scope | Done; inconclusive |
+| 09:18 UTC | Paged Payment Owner | On-call | Reconciling pending items | In progress |
+| 09:20 UTC | Proposed reducing canary | Technical Lead | Awaiting IC decision | Proposed |
 
-### 8.2. Phân biệt proposed, approved, applied và effective
+### 8.2. Distinguish Proposed, Approved, Applied, and Effective
 
-- **Proposed:** đã nêu phương án.
-- **Approved:** đúng authority đã đồng ý.
-- **Applied/requested:** lệnh đã gửi hoặc controller nhận.
-- **Effective:** runtime/traffic thực sự thay đổi.
-- **Verified:** user/business outcome đạt tiêu chí đã định.
+- **Proposed:** option raised.
+- **Approved:** appropriate authority agreed.
+- **Applied/requested:** command sent or accepted by controller.
+- **Effective:** runtime/traffic actually changed.
+- **Verified:** user/business outcome met defined criteria.
 
-Không viết “đã rollback” nếu mới chỉ có lệnh được chấp nhận. Không coi một action in progress là việc đã hoàn tất.
+Do not write "rolled back" if the command was merely accepted. Do not treat an in-progress action as completed.
 
-### 8.3. Rủi ro của action đang chạy
+### 8.3. Risks of In-Flight Actions
 
-Ghi:
+Record:
 
-- Ai đang thực hiện?
-- Tác động dự kiến?
-- Stop condition?
-- Có thể đảo ngược không?
-- Ai đang quan sát?
-- Có incident/IC khác điều phối shared resource không?
+- Who is executing?
+- Expected effect?
+- Stop conditions?
+- Is it reversible?
+- Who is observing?
+- Is another incident/IC coordinating the shared resource?
 
-Nếu action chưa rõ owner hoặc trạng thái, hãy xác minh trước khi người khác thực hiện lại.
+If an action's owner or status is unclear, verify before someone else reruns it.
 
-## 9. Xác định đúng nơi và mức chuyển cấp
+## 9. Routing to the Right Escalation Target and Level
 
-Không phải mọi tín hiệu đều cần cùng một nhóm. Chuyển đúng vai trò giúp xử lý nhanh hơn.
+Not every signal needs the same responders. Routing to the right role speeds up resolution.
 
-| Trigger | Nơi/role cần chuyển cấp theo policy |
+| Trigger | Escalation Target/Role per Policy |
 |---|---|
-| Critical user journey gián đoạn hoặc impact lan rộng | Service on-call, IC/incident manager |
-| Nhiều service cùng lỗi hoặc shared resource bão hòa | Platform/dependency owner và IC liên quan |
-| Payment/data state unknown, duplicate hoặc corruption | Payment/Data owner; IC |
-| Nghi ngờ unauthorized access/PII exposure | Security/Privacy incident process ngay |
-| Vendor/provider outage | Dependency owner/vendor liaison; IC nếu impact đạt trigger |
-| Một tenant/customer trọng yếu bị chặn | Service owner, account/business owner và IC theo policy |
-| Capacity headroom cạn, outage có thể lan rộng | SRE/platform/on-call và IC |
-| Chỉ có technical alert, user impact chưa xác minh | Service on-call/triage owner để xác minh; nâng cấp nếu risk tăng |
+| Critical user journey disrupted or impact spreading | Service on-call, IC/incident manager |
+| Multiple services failing or shared resource saturated | Platform/dependency owner and relevant IC |
+| Payment/data state unknown, duplicate, or corrupted | Payment/Data owner; IC |
+| Suspected unauthorized access/PII exposure | Security/Privacy incident process immediately |
+| Vendor/provider outage | Dependency owner/vendor liaison; IC if impact meets trigger |
+| Critical tenant/customer blocked | Service owner, account/business owner, and IC per policy |
+| Capacity headroom exhausted, cascading outage risk | SRE/platform/on-call and IC |
+| Technical alert only, user impact unverified | Service on-call/triage owner to verify; escalate if risk grows |
 
-### 9.1. SEV theo policy, không tự tạo thang mới
+### 9.1. Follow Policy for SEV; Do Not Invent New Scales
 
-Handoff nên cung cấp:
+Handoffs should provide:
 
-- User/business impact và criticality.
-- Scope, magnitude, duration và trend.
-- Data/security/safety risk.
-- Workaround và recoverability.
-- Shared dependency/blast radius.
-- Confidence và unknowns.
+- User/business impact and criticality.
+- Scope, magnitude, duration, and trend.
+- Data/security/safety risks.
+- Workarounds and recoverability.
+- Shared dependencies/blast radius.
+- Confidence and unknowns.
 
-IC hoặc role được ủy quyền phân cấp theo SEV policy của tổ chức. Không tự đổi severity chỉ dựa trên một bảng điểm tự tạo trong bài học.
+The IC or authorized role assigns severity per the organization's SEV policy. Never alter severity based solely on an ad-hoc scoring table from a lesson.
 
-### 9.2. Escalate song song khi có nhiều loại rủi ro
+### 9.2. Escalate in Parallel Across Multiple Risk Types
 
-Một incident payment có thể cần IC và Payment Owner; nếu có nghi ngờ PII, Security/Privacy cần được gọi theo quy trình chuyên biệt ngay. Không chờ nhóm này trả lời xong mới gọi nhóm kia khi các rủi ro cùng đang diễn ra.
+A payment incident may require both the IC and Payment Owner; if PII is suspected, Security/Privacy must be paged immediately via their dedicated process. Do not wait for one group to reply before paging another when multiple risks are active.
 
-## 10. Khi nào chuyển cấp ngay dù thông tin chưa đủ?
+## 10. When to Escalate Immediately Despite Incomplete Information
 
-**Completeness không được đứng trước safety và containment.** Chuyển cấp ngay khi có trigger theo policy, ví dụ:
+**Completeness must never come ahead of safety and containment.** Escalate immediately when policy triggers are met, such as:
 
-- Có dấu hiệu mất an toàn hoặc tác động vật lý.
-- Nghi ngờ truy cập trái phép, lộ dữ liệu hoặc credential compromise.
-- Giao dịch có side effect không rõ, duplicate hoặc data corruption đang tiếp diễn.
-- Critical journey bị chặn diện rộng hoặc impact lan nhanh.
-- Nhiều service/region cùng suy giảm, shared dependency có thể đang sụp.
-- Primary và failover path cùng không sẵn sàng.
-- Có nguy cơ vượt deadline/SLA nghiêm trọng hoặc mất khả năng phục hồi.
-- Không xác định được owner trong khi impact đang tăng.
+- Indications of safety hazard or physical impact.
+- Suspected unauthorized access, data leak, or credential compromise.
+- Ongoing uncertain side effects, duplicates, or data corruption.
+- Broad disruption to a critical journey or fast-spreading impact.
+- Multiple services/regions degrading, potential shared dependency collapse.
+- Both primary and failover paths unavailable.
+- Risk of missing a severe deadline/SLA or losing recoverability.
+- No identifiable owner while impact grows.
 
-Trong trường hợp này, gửi gói handoff ngắn:
+In these cases, send a brief handoff packet:
 
-1. Service/system và trigger nghiêm trọng.
-2. Triệu chứng/impact đã xác nhận.
-3. Mốc phát hiện và onset ước tính nếu có.
-4. Scope đã biết và unknown quan trọng.
-5. Rủi ro đang diễn ra.
-6. Hành động đang chạy và người thực hiện.
-7. Vai trò cần tham gia ngay.
+1. Service/system and critical trigger.
+2. Confirmed symptom/impact.
+3. Detection timestamp and estimated onset if known.
+4. Known scope and key unknowns.
+5. Active risks.
+6. In-flight actions and actor.
+7. Roles needed immediately.
 
-Phần còn thiếu được giao owner sau khi escalation đã bắt đầu.
+Assign owners to the remaining gaps once escalation is underway.
 
-## 11. Handoff có xác nhận: chuyển thông tin và chuyển ownership
+## 11. Confirmed Handoff: Transferring Information and Ownership
 
-Gửi tin nhắn không đồng nghĩa người nhận đã nhận trách nhiệm. Một handoff cần có xác nhận.
+Sending a message does not mean the recipient has accepted responsibility. A handoff requires confirmation.
 
-### 11.1. Các bước handoff
+### 11.1. Handoff Steps
 
-1. **Prepare:** tạo tóm tắt theo mẫu, đính kèm evidence và ghi unknowns.
-2. **Route:** gửi đúng kênh/role theo policy, nêu rõ yêu cầu.
-3. **Acknowledge:** người nhận xác nhận đã nhận và nắm mức ưu tiên.
-4. **Read-back:** người nhận nhắc lại impact, rủi ro, action đang chạy và next step.
-5. **Assign:** ghi rõ ai là owner tiếp theo, ai giữ các workstream khác.
-6. **Close the loop:** reporter biết handoff đã hoàn tất, incident record/canonical channel ở đâu.
+1. **Prepare:** draft summary per template, attach evidence, list unknowns.
+2. **Route:** send to the right channel/role per policy, stating the request clearly.
+3. **Acknowledge:** recipient confirms receipt and grasps priority.
+4. **Read-back:** recipient restates impact, risks, in-progress actions, and next steps.
+5. **Assign:** explicitly record who owns the incident next and who holds other workstreams.
+6. **Close the loop:** reporter knows handoff is complete and where the canonical incident record/channel is.
 
-### 11.2. Khi chưa có người nhận
+### 11.2. When No One Responds
 
-- Dùng escalation path/on-call fallback theo policy.
-- Giữ ownership hiện tại cho tới khi có acknowledgement hoặc chuyển giao được xác nhận.
-- Cập nhật IC/manager nếu quá thời hạn phản hồi của quy trình.
-- Không bỏ incident ở trạng thái “đã gửi” mà không có người tiếp nhận.
+- Follow escalation paths/on-call fallbacks per policy.
+- Retain current ownership until acknowledgment or confirmed transfer.
+- Escalate to IC/manager if response times exceed procedure limits.
+- Never leave an incident in a "sent" state without an accepting owner.
 
-### 11.3. Read-back mẫu
+### 11.3. Sample Read-Back
 
-Người nhận xác nhận:
+The recipient confirms:
 
-> “Tôi nhận handoff cho INC-[ID]. Impact hiện được xác nhận trên [scope/journey], onset [interval], snapshot [as-of]. Rủi ro chưa rõ là [unknown]. Action đang chạy là [action/owner]. Tôi nhận vai trò [role] và sẽ kiểm tra [next action], cập nhật lúc [time/trigger].”
+> "I acknowledge handoff for INC-[ID]. Impact is currently confirmed on [scope/journey], onset [interval], snapshot [as-of]. Key unknown risk is [unknown]. In-progress action is [action/owner]. I am taking the [role] role and will check [next action], updating at [time/trigger]."
 
-Read-back giúp phát hiện nhầm lẫn sớm, nhất là với giao dịch pending, rollback đang chạy hoặc nhiều incident liên quan.
+Read-back catches misunderstandings early—especially around pending transactions, ongoing rollbacks, or linked incidents.
 
-## 12. Mẫu handoff ngắn có thể dùng trong incident channel
+## 12. Short Handoff Template for Incident Channels
 
 ```text
-INCIDENT HANDOFF — [ID hoặc NEW INTAKE]
+INCIDENT HANDOFF — [ID or NEW INTAKE]
 As of: [ISO 8601 timestamp + timezone]
 
 SERVICE / ENVIRONMENT
@@ -473,11 +473,11 @@ HANDOFF REQUEST
 - Canonical incident channel / record:
 ```
 
-Mẫu này có thể rút gọn tùy kênh, nhưng phải giữ các trường liên quan đến impact, risk, action và ownership.
+This template may be shortened depending on the channel, while retaining fields related to impact, risk, actions, and ownership.
 
-## 13. Mẫu YAML cho minimum viable handoff
+## 13. YAML Template for Minimum Viable Handoff
 
-Đây là **khung tham khảo minh họa**, không phải schema production. Ánh xạ field và enum theo incident system của tổ chức; bỏ trường không áp dụng nhưng giữ rõ unknown.
+This is an **illustrative reference framework**, not a production schema. Map fields and enums to your organization's incident system; omit inapplicable fields while explicitly keeping unknowns.
 
 ```yaml
 handoff:
@@ -576,309 +576,309 @@ handoff:
     version: 1
 ```
 
-Không dùng ví dụ ID, timestamp hoặc số liệu làm dữ liệu thật. Không lưu thông tin khách hàng/PII/secret trong YAML nếu kho incident không được phân quyền phù hợp.
+Never use example IDs, timestamps, or metrics as real data. Do not store customer info/PII/secrets in YAML unless the incident repository has appropriate access controls.
 
-## 14. Cấu trúc handoff theo mức độ khẩn cấp
+## 14. Structuring Handoffs by Urgency
 
-Có thể dùng ba độ dài khác nhau, nhưng cùng một nguyên tắc: rủi ro cao được chuyển cấp ngay.
+Three lengths can be used under one principle: high risks escalate immediately.
 
-### 14.1. Handoff khẩn cấp (30–60 giây)
+### 14.1. Urgent Handoff (30–60 Seconds)
 
-Dùng khi có safety/security/data risk, critical journey outage hoặc impact lan nhanh:
+Use when facing safety/security/data risk, critical journey outage, or rapidly spreading impact:
 
-> “Cần IC/Security ngay cho [service/environment]. [Journey] đang [symptom] tại [confirmed scope] từ khoảng [onset/first observed]. [Business/security/data risk] đang diễn ra. Bằng chứng đầu tiên: [source]. Action đang chạy: [action/owner]. Unknown quan trọng: [unknown]. Tôi cần [role/decision] ngay; chi tiết sẽ cập nhật trong incident record.”
+> "Need IC/Security immediately for [service/environment]. [Journey] is experiencing [symptom] in [confirmed scope] since ~[onset/first observed]. [Business/security/data risk] is active. Initial evidence: [source]. In-progress action: [action/owner]. Key unknown: [unknown]. I need [role/decision] immediately; details will follow in the incident record."
 
-### 14.2. Handoff tiêu chuẩn
+### 14.2. Standard Handoff
 
-Dùng khi có đủ vài phút để tổng hợp impact, scope, timeline, evidence, actions và owner. Dùng mẫu ở mục 12.
+Use when there are a few minutes to compile impact, scope, timeline, evidence, actions, and owner. Use the template in Section 12.
 
-### 14.3. Handoff bổ sung sau chuyển cấp
+### 14.3. Supplemental Follow-Up After Escalation
 
-Khi đã có IC, bổ sung:
+Once an IC is active, add:
 
-- Scope theo cohort/tenant/region.
-- Onset interval thu hẹp.
+- Cohort/tenant/region scope.
+- Narrowed onset interval.
 - Change/dependency correlation.
 - Business/data reconciliation.
-- Mitigation results và side effects.
-- Recovery criteria và residual risk.
+- Mitigation results and side effects.
+- Recovery criteria and residual risk.
 
-Đừng gửi lại toàn bộ bản đầu mỗi lần. Nêu điều gì mới, điều gì đã đổi và snapshot time.
+Do not resend the entire initial packet every time. State what is new, what changed, and the snapshot time.
 
-## 15. Phân công việc cần làm sau handoff
+## 15. Assigning Follow-Up Work After Handoff
 
-Một handoff hữu ích gắn unknown với người phụ trách:
+A useful handoff binds each unknown to an accountable owner:
 
-| Câu hỏi | Owner phù hợp | Evidence cần có |
+| Question | Appropriate Owner | Evidence Needed |
 |---|---|---|
-| Impact bao phủ tenant nào? | Service/Product analyst | Business SLI theo tenant |
-| Payment pending đã commit chưa? | Payment owner | Ledger/provider reconciliation |
-| Shared DB có ảnh hưởng nhiều caller? | Platform/DB owner | Connection, lock, shard và caller metrics |
-| Release/config nào có liên quan? | Change owner/Technical Lead | Audit, effective state, cohort |
-| Có security/privacy trigger? | Security/Privacy | Quy trình điều tra và evidence được bảo vệ |
-| Khách hàng cần thông báo gì? | Comms/Support + IC | Scope đã xác minh, approved message |
-| Khi nào có thể xác nhận recovery? | Service owner/SRE | Business SLI và recovery gate |
+| Which tenants does impact cover? | Service/Product analyst | Business SLI by tenant |
+| Did pending payments commit? | Payment owner | Ledger/provider reconciliation |
+| Is the shared DB affecting multiple callers? | Platform/DB owner | Connections, locks, shards, and caller metrics |
+| Is a release/config involved? | Change owner/Technical Lead | Audit, effective state, cohort |
+| Is there a security/privacy trigger? | Security/Privacy | Investigation procedure and protected evidence |
+| What should customers be told? | Comms/Support + IC | Verified scope, approved message |
+| When can recovery be confirmed? | Service owner/SRE | Business SLI and recovery gate |
 
-Không giao “điều tra thêm” cho một nhóm chung chung. Ghi tên role/owner, kết quả cần có và trigger cập nhật.
+Never assign "investigate further" to a generic group. Record the role/owner, expected deliverable, and update trigger.
 
-## 16. Thực hành: chuyển cấp một incident Checkout
+## 16. Practice: Escalating a Checkout Incident
 
-**Tình huống giả định:** Alert gateway firing lúc 09:12 UTC. Business SLI cho thấy logical checkout completion giảm ở region A từ khoảng 09:04. Support có ba case đã khử trùng lặp. Có 70 payment operations pending/unknown. Checkout v2 đang canary 20%; shared DB incident cũng đang Mitigating.
+**Hypothetical scenario:** Gateway alert fires at 09:12 UTC. Business SLI shows logical checkout completion dropped in region A around 09:04. Support has three deduplicated cases. 70 payment operations are pending/unknown. Checkout v2 is at 20% canary; a shared DB incident is also in Mitigating state.
 
-### 16.1. Gói thông tin ban đầu
+### 16.1. Initial Information Packet
 
-| Trường | Nội dung |
+| Field | Content |
 |---|---|
 | Service/environment | Checkout / production |
 | Signal | Gateway alert + business SLI + Support |
 | Journey | Create order / payment status |
-| Onset | Ước tính 09:02–09:05 UTC; confidence medium |
+| Onset | Estimated 09:02–09:05 UTC; medium confidence |
 | Detected | 09:12 UTC |
-| Scope | Region A, web cohort; tenant-level scope đang kiểm tra |
-| Magnitude | 180/1.000 failed definitive; 70 pending/unknown trong ví dụ window |
-| Business risk | Người dùng không rõ trạng thái order/payment |
-| Change | Checkout v2 canary 20%; scope overlap cần xác minh |
-| Related incident | Shared DB incident đang Mitigating; cần liên hệ Platform IC |
-| Action | Payment reconciliation in progress; chưa có rollback được phê duyệt |
-| Requested | IC tiếp nhận, đánh giá SEV theo policy, điều phối Platform/Payment |
+| Scope | Region A, web cohort; tenant-level scope under check |
+| Magnitude | 180/1,000 failed definitively; 70 pending/unknown in example window |
+| Business risk | Users unsure of order/payment status |
+| Change | Checkout v2 20% canary; scope overlap being verified |
+| Related incident | Shared DB incident in Mitigating; need to contact Platform IC |
+| Action | Payment reconciliation in progress; no rollback approved yet |
+| Requested | IC takes coordination, assesses SEV per policy, coordinates Platform/Payment |
 
-### 16.2. Handoff 30 giây
+### 16.2. 30-Second Handoff
 
-> “Cần IC cho Checkout production. Create-order tại region A đang suy giảm từ khoảng 09:02–09:05 UTC; alert firing 09:12. Trong cửa sổ 09:10–09:15 có 180/1.000 logical operations failed definitive và 70 pending/unknown. Checkout v2 canary và một shared DB incident đang được kiểm tra; chưa kết luận nguyên nhân. Payment Owner đang đối soát. Đề nghị IC nhận điều phối và kết nối Platform IC.”
+> "Need IC for production Checkout. Create-order in region A has been degraded since ~09:02–09:05 UTC; alert fired at 09:12. In the 09:10–09:15 window, 180/1,000 logical operations failed definitively and 70 are pending/unknown. Checkout v2 canary and a shared DB incident are being checked; cause not concluded. Payment Owner is reconciling. Requesting IC to take coordination and connect with Platform IC."
 
-### 16.3. Những việc không nên chờ
+### 16.3. What Not to Wait For
 
-- Không chờ biết chính xác unique user count.
-- Không chờ xác định Checkout v2 hay database là root cause.
-- Không chờ tenant list đầy đủ nếu impact đang diễn ra.
-- Không khuyên khách hàng retry giao dịch pending.
-- Không tự rollback hoặc tăng quota shared DB trước khi xác định authority và safety.
+- Do not wait to know exact unique user counts.
+- Do not wait to determine whether Checkout v2 or the database is root cause.
+- Do not wait for a full tenant list while impact is ongoing.
+- Do not advise customers to retry pending transactions.
+- Do not roll back or raise shared DB quotas before confirming authority and safety.
 
-## 17. Các tình huống handoff khác
+## 17. Other Handoff Scenarios
 
-### Tình huống A — Chỉ có alert kỹ thuật
+### Scenario A — Technical Alert Only
 
-CPU một pod tăng 95%, chưa thấy business impact và các replica khác bình thường.
+One pod hits 95% CPU, no business impact seen yet, other replicas normal.
 
-*Handoff:* Ghi technical signal, service/environment, pod/region, onset/detection, user impact chưa xác minh, evidence và owner tiếp tục kiểm tra. Không gọi là user outage nếu chưa có bằng chứng.
+*Handoff:* Record technical signal, service/environment, pod/region, onset/detection, unverified user impact, evidence, and owner continuing to monitor. Do not call it a user outage without evidence.
 
-### Tình huống B — Nghi ngờ data corruption
+### Scenario B — Suspected Data Corruption
 
-Một report API trả 200 nhưng dữ liệu sai; chưa biết có bao nhiêu tenant đã tải.
+A report API returns 200 yet serves wrong data; unknown how many tenants downloaded it.
 
-*Handoff:* Chuyển Data owner và IC theo policy; nêu data class, time range, report/version, nguồn phát hiện, scope unknown và biện pháp ngăn phát hành thêm nếu đã được phê duyệt. Không chờ đếm đủ mọi người đã tải.
+*Handoff:* Escalate to Data owner and IC per policy; state data class, time range, report/version, detection source, unknown scope, and any approved hold on further publication. Do not wait to count every downloader.
 
-### Tình huống C — Security alert
+### Scenario C — Security Alert
 
-Một account có thể truy cập dữ liệu ngoài tenant.
+An account appears able to read records outside its tenant.
 
-*Handoff:* Kích hoạt Security/Privacy process ngay; ghi account/reference theo kênh được phép, resource/data class, thời điểm, access evidence ID, hành động containment đã phê duyệt và người nhận. Không gửi raw PII/token vào kênh chung.
+*Handoff:* Trigger the Security/Privacy process immediately; record account/reference in approved channels, resource/data class, timestamp, access evidence ID, approved containment actions, and recipient. Never send raw PII/tokens to general channels.
 
-### Tình huống D — Vendor outage
+### Scenario D — Vendor Outage
 
-Payment provider báo degradation; nội bộ có callback backlog nhưng API request vẫn trả 200.
+Payment provider reports degradation; internal callbacks are backlogged while API requests still return 200.
 
-*Handoff:* Ghi provider event/source, affected operation, region/account scope nếu biết, pending transactions, queue age, reconciliation owner và next update. Không tuyên bố payment thành công chỉ từ HTTP 200.
+*Handoff:* Record provider event/source, affected operation, region/account scope if known, pending transactions, queue age, reconciliation owner, and next update. Do not declare payments successful from HTTP 200 alone.
 
-### Tình huống E — Chưa biết service owner
+### Scenario E — Unknown Service Owner
 
-Alert đến từ một shared endpoint, service catalog không xác định owner.
+An alert fires on a shared endpoint; the service catalog has no clear owner.
 
-*Handoff:* Ghi endpoint/route, consumer nếu có, impact, evidence và owner lookup đang thực hiện. Escalate theo platform/on-call fallback; giữ một người điều phối intake cho tới khi có acknowledgement.
+*Handoff:* Record endpoint/route, known consumers, impact, evidence, and ongoing owner lookup. Escalate via platform/on-call fallback; retain an intake coordinator until acknowledged.
 
-### Tình huống F — Incident đang được team khác xử lý
+### Scenario F — Incident Already Handled by Another Team
 
-Một nhóm báo database incident đang Mitigating; Checkout vừa thấy timeout.
+Another group reports a database incident is Mitigating; Checkout just started seeing timeouts.
 
-*Handoff:* Ghi incident ID, IC hiện tại, mitigation, scope và câu hỏi về shared resource. Liên hệ IC/liaison; không tạo một workstream thay đổi quota độc lập.
+*Handoff:* Record incident ID, current IC, mitigation, scope, and shared-resource questions. Contact IC/liaison; do not spin up a separate workstream changing quotas independently.
 
-### Tình huống G — Không có số lượng đáng tin
+### Scenario G — No Reliable Counts Available
 
-Khách hàng báo “nhiều người” không đăng nhập được; telemetry bị thiếu.
+Customers report "many people" cannot log in; telemetry is missing.
 
-*Handoff:* Ghi nguồn customer report, thời điểm, nhóm/tenant đã xác minh, login journey, telemetry gap và owner kiểm tra. Không bịa user count.
+*Handoff:* Record customer report source, time, verified cohorts/tenants, login journey, telemetry gap, and inspecting owner. Never fabricate a user count.
 
-### Tình huống H — Impact đã giảm nhưng residual work còn
+### Scenario H — Impact Decreased While Backlog Remains
 
-API phục hồi nhưng queue callback còn backlog và payment status chưa cập nhật.
+The API recovered, yet the callback queue remains backlogged and payment statuses have not updated.
 
-*Handoff:* Ghi current API state, residual business impact, queue age/oldest message, payment owner, replay/reconciliation state và recovery criteria. Không gọi resolved chỉ vì endpoint xanh.
+*Handoff:* Record current API state, residual business impact, queue age/oldest message, payment owner, replay/reconciliation state, and recovery criteria. Do not mark resolved just because endpoints are green.
 
-### Tình huống I — Change đang rollout
+### Scenario I — Change Still Rolling Out
 
-Canary vẫn tiếp tục mở rộng trong lúc lỗi xuất hiện.
+A canary continues expanding while errors appear.
 
-*Handoff:* Nêu change ID, cohort, rollout/effective state, onset và scope overlap; yêu cầu IC/change authority quyết định hold/stop theo policy. Không tự thay đổi rollout nếu không có quyền.
+*Handoff:* State change ID, cohort, rollout/effective state, onset, and scope overlap; request IC/change authority to decide on hold/stop per policy. Do not alter the rollout without authority.
 
-### Tình huống J — Nhiều region cùng suy giảm
+### Scenario J — Multiple Regions Degrading
 
-Latency tăng ở ba region nhưng một region không có telemetry.
+Latency rises in three regions while one region has no telemetry.
 
-*Handoff:* Tách confirmed regions và unknown region; ghi mẫu số/time window và nguồn; nêu khả năng shared dependency và owner kiểm tra. Không báo toàn cầu bị ảnh hưởng nếu chưa có dữ liệu.
+*Handoff:* Separate confirmed regions from the unknown region; include denominators/time windows and sources; note potential shared dependency and verifying owner. Never claim global impact without data.
 
-### Tình huống K — Không rõ pending hay failed
+### Scenario K — Unclear Pending vs. Failed
 
-Request timeout sau khi gọi provider, không có response cuối.
+Requests time out after calling the provider, with no final response.
 
-*Handoff:* Ghi trạng thái pending/unknown, logical operation reference trong kho có quyền, không hướng dẫn retry mù, giao domain owner đối soát.
+*Handoff:* Record pending/unknown state, logical operation reference in an authorized store, do not advise blind retries, and assign domain owner to reconcile.
 
-### Tình huống L — Không liên hệ được on-call
+### Scenario L — Unable to Reach On-Call
 
-Impact nghiêm trọng nhưng primary on-call không phản hồi.
+Severe impact while primary on-call does not respond.
 
-*Handoff:* Dùng escalation fallback/manager/IC path theo policy, ghi timestamp lần liên hệ và trạng thái acknowledgement. Giữ ownership cho tới khi có người nhận xác nhận.
+*Handoff:* Use escalation fallback/manager/IC path per policy, log contact attempt timestamps and acknowledgment state. Retain ownership until a recipient confirms.
 
-## 18. Các lỗi thường gặp khi thu thập thông tin
+## 18. Common Mistakes When Gathering Information
 
-| Sai lầm | Vì sao gây hại | Cách cải thiện |
+| Mistake | Why It Causes Harm | How to Improve |
 |---|---|---|
-| Chờ root cause rồi mới chuyển cấp | Trì hoãn containment | Chuyển với facts và hypotheses rõ ràng |
-| Chỉ gửi “service down” | Người nhận không biết journey/scope | Mô tả expected vs actual outcome |
-| Gửi số liệu không có mẫu số | Dễ hiểu sai magnitude | Ghi numerator/denominator/unit/window |
-| Gọi request là user | Phóng đại hoặc giảm impact | Dùng logical operations hoặc unique user có nguồn |
-| Dùng detection time làm onset | Timeline và duration sai | Tách onset interval và detected_at |
-| Không ghi snapshot time | Số liệu nhanh lỗi thời | Có as-of và time range |
-| Ghi hypothesis như fact | Dẫn dắt sai quyết định | Tách facts/estimates/hypotheses/unknowns |
-| Bỏ qua data/security risk | Escalate sai hoặc quá muộn | Có risk trigger riêng |
-| Không ghi action đã làm | Lặp thao tác hoặc phá trạng thái | Action log có owner/time/result |
-| Không phân biệt proposed và effective | Tưởng hệ thống đã đổi | Ghi lifecycle của action |
-| Chuyển tin nhắn nhưng không có ack | Incident có thể vô chủ | Read-back và owner acceptance |
-| Gửi toàn bộ log vào kênh chung | Lộ secret/PII, gây nhiễu | Link evidence có phân quyền |
-| Mẫu quá dài trong phút đầu | Người nhận bỏ lỡ trigger | Handoff ngắn, bổ sung sau |
-| Mẫu quá ngắn không có next action | Không ai biết phải làm gì | Nêu requested role/decision/owner |
-| Gộp nhiều incident không rõ quan hệ | Mất ownership và scope | Ghi IDs và relationship theo evidence |
-| Không cập nhật khi scope đổi | Người ra quyết định dùng snapshot cũ | Version/update và nêu delta |
-| Ghi “đã gửi” là “đã bàn giao” | Không có người nhận trách nhiệm | Acknowledgement/read-back |
-| Không nói rõ phần chưa biết | Người nhận hiểu nhầm là không có impact | Dùng unknown và giao owner |
+| Waiting for root cause before escalating | Delays containment | Escalate with clear facts and hypotheses |
+| Sending only "service down" | Recipients do not know journey/scope | Describe expected vs. actual outcome |
+| Sending numbers without denominators | Easy to misjudge magnitude | Include numerator/denominator/unit/window |
+| Calling requests users | Inflates or distorts impact | Use logical operations or sourced unique users |
+| Using detection time as onset | Distorts timeline and duration | Separate onset interval and `detected_at` |
+| Omitting snapshot time | Numbers go stale quickly | Include as-of and time range |
+| Writing hypotheses as facts | Misleads decisions | Separate facts/estimates/hypotheses/unknowns |
+| Omitting data/security risks | Wrong or late escalation | Maintain explicit risk triggers |
+| Not logging actions taken | Duplicated work or broken state | Action log with owner/time/result |
+| Not separating proposed vs. effective | False belief system changed | Record action lifecycle |
+| Sending a message without ack | Incident may remain unowned | Require read-back and owner acceptance |
+| Dumping full logs into general channels | Leaks secrets/PII, adds noise | Link access-controlled evidence |
+| Overly long template in first minute | Recipients miss the trigger | Send short handoff, supplement later |
+| Too brief with no next action | Nobody knows what to do | State requested role/decision/owner |
+| Merging incidents with unclear ties | Loses ownership and scope | Record IDs and evidence-backed relationships |
+| Not updating when scope shifts | Decision-makers use stale snapshots | Version/update and highlight delta |
+| Treating "sent" as "handed off" | Nobody accepted responsibility | Require acknowledgment/read-back |
+| Omitting unknowns | Recipients assume no impact | Explicitly list unknowns and assign owners |
 
-## 19. Cách viết một handoff tốt trong ba độ dài
+## 19. Writing a Good Handoff in Three Lengths
 
-### 19.1. Một câu mở đầu
+### 19.1. Single Opening Sentence
 
-> “Cần [role] tiếp nhận [service/incident] vì [impact/risk] đang diễn ra tại [scope], được xác nhận bởi [source] lúc [time]; hiện cần quyết định/hỗ trợ [next action].”
+> "Need [role] to take [service/incident] because [impact/risk] is occurring in [scope], confirmed by [source] at [time]; currently need decision/support on [next action]."
 
-### 19.2. Bản tóm tắt năm dòng
+### 19.2. Five-Line Summary
 
-1. **Service/journey:** điều gì đang lỗi?
-2. **Impact/scope:** ai hoặc hoạt động nào bị ảnh hưởng?
-3. **Time/state:** onset/detection/as-of và trạng thái hiện tại?
-4. **Evidence/risk:** nguồn nào hỗ trợ, rủi ro đặc biệt nào?
-5. **Owner/ask:** ai đang làm gì, cần người nhận quyết định gì, cập nhật khi nào?
+1. **Service/journey:** what is failing?
+2. **Impact/scope:** who or which operation is affected?
+3. **Time/state:** onset/detection/as-of and current state?
+4. **Evidence/risk:** which sources support it, what special risks exist?
+5. **Owner/ask:** who is doing what, what decision is needed, when is the next update?
 
-### 19.3. Bản đầy đủ
+### 19.3. Full Packet
 
-Dùng mẫu mục 12 hoặc YAML mục 13, đính kèm evidence register và action log. Không sao chép dữ liệu nhạy cảm vào nơi không được phép.
+Use the Section 12 template or Section 13 YAML, attaching the evidence register and action log. Never copy sensitive data into unauthorized locations.
 
-## 20. Đo chất lượng handoff
+## 20. Measuring Handoff Quality
 
-Handoff có thể đánh giá bằng khả năng giúp người nhận bắt đầu hành động mà không cần vòng hỏi lại cơ bản.
+Handoff quality can be judged by how well it enables the recipient to take the right action immediately without basic clarifying rounds.
 
-### 20.1. Các tiêu chí chất lượng
+### 20.1. Quality Criteria
 
-| Tiêu chí | Câu hỏi kiểm tra |
+| Criterion | Check Question |
 |---|---|
-| Clarity | Có hiểu symptom và user outcome không? |
-| Impact | Có biết ai/điều gì bị ảnh hưởng và mức độ không? |
-| Time | Có onset/detection/as-of và timezone không? |
-| Evidence | Có nguồn/link/query có thể kiểm chứng không? |
-| Uncertainty | Facts, estimates, hypotheses và unknowns có tách biệt không? |
-| Risk | Data/security/safety/payment/deadline có được nêu không? |
-| Actions | Biết việc đã làm, đang làm và kết quả không? |
-| Ownership | Có người nhận, acknowledgement và next update không? |
-| Safety | Không lộ secret/PII và không đề xuất hành động vượt quyền không? |
+| Clarity | Are symptom and user outcome clear? |
+| Impact | Are affected parties/operations and severity clear? |
+| Time | Are onset/detection/as-of and timezone present? |
+| Evidence | Are verifiable sources/links/queries provided? |
+| Uncertainty | Are facts, estimates, hypotheses, and unknowns separated? |
+| Risk | Are data/security/safety/payment/deadline risks stated? |
+| Actions | Are completed actions, in-flight actions, and results clear? |
+| Ownership | Are receiving owner, acknowledgment, and next update present? |
+| Safety | No leaked secrets/PII and no unauthorized action proposals? |
 
-### 20.2. Các chỉ số cải tiến quy trình
+### 20.2. Process Improvement Metrics
 
-Tổ chức có thể theo dõi:
+Organizations can track:
 
-- Tỷ lệ handoff có đầy đủ service, impact, time, evidence và owner.
-- Số vòng hỏi lại để làm rõ thông tin cơ bản.
-- Thời gian từ first signal tới đúng owner acknowledgement.
-- Tỷ lệ handoff không có receiving owner.
-- Tỷ lệ action log phân biệt proposed/applied/effective.
-- Số incident phải sửa lại scope/onset vì handoff ban đầu không rõ.
-- Số trường hợp escalation trễ do chờ đủ dữ liệu.
+- Rate of handoffs containing service, impact, time, evidence, and owner.
+- Number of clarifying rounds needed for basic context.
+- Time from first signal to right owner acknowledgment.
+- Rate of handoffs lacking a receiving owner.
+- Rate of action logs distinguishing proposed/applied/effective.
+- Incidents needing scope/onset corrections due to unclear initial handoffs.
+- Delayed escalations caused by waiting for complete data.
 
-Các chỉ số này dùng để cải thiện template, telemetry và training; không dùng để đổ lỗi cho responder. Một incident phức tạp có thể có dữ liệu chưa biết dù người trực làm đúng quy trình.
+These metrics are used to improve templates, telemetry, and training—never to blame responders. Complex incidents can legitimately have unknowns even when responders follow the process properly.
 
-## 21. Bài tập thực hành: hoàn thiện handoff
+## 21. Practice Exercises: Completing a Handoff
 
-**Bài tập 1 — Alert và Support không khớp.** Alert báo 5xx ở gateway; Support nói người dùng không tạo được đơn; business SLI chưa có dữ liệu.
+**Exercise 1 — Alert and Support mismatch.** Alert shows gateway 5xx; Support says users cannot place orders; business SLI has no data yet.
 
-*Yêu cầu:* Viết symptom statement; tách facts và unknowns; nêu owner kiểm tra business outcome; quyết định có trigger chuyển cấp theo policy không.
+*Task:* Write a symptom statement; separate facts and unknowns; name who checks business outcomes; decide whether policy escalation triggers apply.
 
-**Bài tập 2 — Số request tăng gấp ba do retry.** Có 3.000 attempts, 1.000 logical operations, 100 failed và 50 pending.
+**Exercise 2 — Retries triple request volume.** 3,000 attempts, 1,000 logical operations, 100 failed, 50 pending.
 
-*Yêu cầu:* Ghi magnitude đúng đơn vị, time window và giới hạn; không suy ra unique user.
+*Task:* Record magnitude with proper unit, time window, and limitations; do not infer unique users.
 
-**Bài tập 3 — Payment unknown.** 20 request timeout sau khi gửi provider; chưa rõ provider đã capture.
+**Exercise 3 — Payment unknown.** 20 requests time out after sending to provider; unclear whether provider captured.
 
-*Yêu cầu:* Nêu data/payment risk, không khuyên retry mù, giao Payment Owner và chỉ rõ evidence cần có.
+*Task:* State data/payment risk, warn against blind retries, assign Payment Owner, and specify required evidence.
 
-**Bài tập 4 — Một tenant bị chặn.** Tenant lớn không checkout được; global error rate chỉ 0,5%.
+**Exercise 4 — Single tenant blocked.** Large tenant cannot check out; global error rate is only 0.5%.
 
-*Yêu cầu:* Ghi tenant scope, criticality/deadline và lý do cần escalation theo policy.
+*Task:* Record tenant scope, criticality/deadline, and reason for policy escalation.
 
-**Bài tập 5 — Nghi ngờ security.** Một user có thể đọc record ngoài tenant.
+**Exercise 5 — Suspected security issue.** A user may be able to read records outside their tenant.
 
-*Yêu cầu:* Viết handoff khẩn cấp cho Security/Privacy và IC; tránh đưa PII/token vào kênh chung.
+*Task:* Write an urgent handoff to Security/Privacy and IC; avoid placing PII/tokens in general channels.
 
-**Bài tập 6 — Active incident đã có IC.** Platform đang xử lý shared DB; service team muốn tăng quota.
+**Exercise 6 — Active incident already has an IC.** Platform is handling a shared DB incident; service team wants to raise quota.
 
-*Yêu cầu:* Viết yêu cầu phối hợp, impact evidence và trade-off; không tự thay đổi shared mitigation.
+*Task:* Write a coordination request with impact evidence and trade-offs; do not alter shared mitigation unilaterally.
 
-**Bài tập 7 — Onset không rõ.** Alert 10:15, dữ liệu business chỉ có bucket 10:00–10:10 và 10:15–10:20.
+**Exercise 7 — Unclear onset.** Alert at 10:15; business data only has buckets for 10:00–10:10 and 10:15–10:20.
 
-*Yêu cầu:* Ghi onset interval hoặc unknown phù hợp; không gán 10:15 làm onset.
+*Task:* Record an onset interval or appropriate unknown; do not assign 10:15 as onset.
 
-**Bài tập 8 — Action đang chạy.** Một engineer đã gửi rollback command, controller chưa xác nhận traffic.
+**Exercise 8 — Action in progress.** An engineer sent a rollback command; controller has not confirmed traffic shifted.
 
-*Yêu cầu:* Ghi proposed/requested/applied/effective state; chỉ rõ owner và verification.
+*Task:* Record proposed/requested/applied/effective states; specify owner and verification.
 
-**Bài tập 9 — Không có owner.** Một endpoint dùng chung báo lỗi, catalog không xác định team.
+**Exercise 9 — No owner.** A shared endpoint is throwing errors; catalog lists no owning team.
 
-*Yêu cầu:* Ghi technical scope, escalation fallback và cách giữ ownership tới khi acknowledgement.
+*Task:* Record technical scope, escalation fallback, and how ownership is held until acknowledged.
 
-**Bài tập 10 — Impact giảm nhưng backlog còn.** API xanh trở lại, queue age 40 phút và report stale.
+**Exercise 10 — Impact dropped while backlog remains.** API is green again, queue age is 40 minutes, and reports are stale.
 
-*Yêu cầu:* Ghi current state và residual impact; không tuyên bố resolved chỉ theo endpoint.
+*Task:* Record current state and residual impact; do not declare resolved based solely on endpoints.
 
-## 22. Checklist trước khi bấm chuyển cấp
+## 22. Pre-Escalation Checklist
 
-**Nhận diện và triệu chứng**
+**Identification and Symptom**
 
-- [ ] Có service/system, environment và incident/reference ID nếu đã có.
-- [ ] Mô tả được expected vs actual outcome và user journey.
-- [ ] Nêu nguồn phát hiện và thời điểm quan sát.
-- [ ] Trạng thái hiện tại rõ: ongoing/intermittent/degraded/mitigated/unknown.
+- [ ] Service/system, environment, and incident/reference ID (if assigned) are included.
+- [ ] Expected vs. actual outcome and user journey are described.
+- [ ] Detection source and observation timestamp are stated.
+- [ ] Current state is clear: ongoing/intermittent/degraded/mitigated/unknown.
 
-**Impact và thời gian**
+**Impact and Time**
 
-- [ ] Có impact đã xác nhận hoặc nói rõ chưa xác minh.
-- [ ] Scope phân biệt confirmed/likely/unaffected/unknown.
-- [ ] Số liệu có numerator/denominator/unit/window hoặc ghi chưa có số đáng tin.
-- [ ] Onset/detection/as-of được tách; timestamp có timezone.
-- [ ] Nêu data/payment/security/privacy/safety/deadline risk nếu có.
+- [ ] Confirmed impact is stated, or explicitly marked unverified.
+- [ ] Scope separates confirmed/likely/unaffected/unknown.
+- [ ] Figures include numerator/denominator/unit/window or state no reliable count exists.
+- [ ] Onset/detection/as-of are separated; timestamps include timezone.
+- [ ] Data/payment/security/privacy/safety/deadline risks are noted if present.
 
-**Evidence và actions**
+**Evidence and Actions**
 
-- [ ] Có source/link/query/ID và giới hạn sampling/telemetry.
-- [ ] Facts, estimates, hypotheses và unknowns tách biệt.
-- [ ] Có change/active incident liên quan nếu đã biết.
-- [ ] Action log có owner, time, result và trạng thái proposed/applied/effective.
-- [ ] Không gửi secret, token, private key, PII hoặc raw payment data vào kênh không phù hợp.
+- [ ] Source/link/query/ID and sampling/telemetry limitations are included.
+- [ ] Facts, estimates, hypotheses, and unknowns are separated.
+- [ ] Related changes/active incidents are included if known.
+- [ ] Action log includes owner, time, result, and proposed/applied/effective state.
+- [ ] No secrets, tokens, private keys, PII, or raw payment data are posted in inappropriate channels.
 
-**Ownership và handoff**
+**Ownership and Handoff**
 
-- [ ] Gửi đúng role/kênh theo policy và nêu rõ requested decision.
-- [ ] Có current owner và receiving owner.
-- [ ] Người nhận acknowledgement/read-back.
-- [ ] Unknown quan trọng có DRI và next update.
-- [ ] Canonical incident record/channel được chỉ rõ.
-- [ ] Không trì hoãn escalation vì thiếu root cause hoặc số liệu hoàn hảo.
+- [ ] Sent to the right role/channel per policy with a clear requested decision.
+- [ ] Current owner and receiving owner are identified.
+- [ ] Recipient acknowledged/read back.
+- [ ] Critical unknowns have a DRI and next update.
+- [ ] Canonical incident record/channel is specified.
+- [ ] Escalation is not delayed for lack of root cause or perfect data.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Một handoff tốt giúp người nhận hành động đúng ngay từ lần đầu: hiểu triệu chứng, impact, thời gian, bằng chứng, rủi ro, hành động đã làm và việc cần tiếp theo.** Thu thập thông tin tối thiểu theo service/journey, scope, onset/detection/as-of, magnitude có đơn vị, evidence và ownership. Tách facts khỏi hypotheses, nêu unknowns cùng người chịu trách nhiệm xác minh.
+**A strong handoff lets the recipient act correctly on the first try: understanding symptoms, impact, timing, evidence, risks, actions taken, and next steps.** Gather minimum information covering service/journey, scope, onset/detection/as-of, magnitude with units, evidence, and ownership. Separate facts from hypotheses, and list unknowns alongside who is verifying them.
 
-Khi có dấu hiệu security, privacy, safety, data integrity, payment hoặc critical journey outage, chuyển cấp ngay theo policy rồi bổ sung thông tin song song. Handoff chỉ hoàn tất khi người nhận xác nhận, read-back đúng trọng điểm và ownership tiếp theo rõ ràng. Cách làm này giúp Incident Command nhận đúng bối cảnh, giảm vòng hỏi lại, tránh thao tác xung đột và duy trì lịch sử đáng tin cho quá trình ứng cứu.
+When signs of security, privacy, safety, data integrity, payment, or critical journey outage appear, escalate immediately per policy and enrich details in parallel. A handoff is complete only when the recipient acknowledges, reads back key points accurately, and next ownership is clear. This practice equips Incident Command with accurate context, cuts down clarifying loops, prevents conflicting actions, and maintains a trustworthy record throughout response.

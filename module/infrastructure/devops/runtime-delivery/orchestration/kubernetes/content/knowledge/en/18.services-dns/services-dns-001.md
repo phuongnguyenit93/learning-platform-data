@@ -1,105 +1,105 @@
-# Service cung cấp điểm truy cập ổn định cho các Pod thay đổi
+# Services Provide a Stable Access Point for Changing Pods
 
-Giả sử một Deployment vận hành ba replica của ứng dụng đặt hàng. Hôm nay các Pod tên `orders-api-7d8b...` có IP `10.244.1.12`, `10.244.2.18` và `10.244.3.21`. Ngày mai, sau một đợt rollout hoặc sự cố node, ReplicaSet tạo Pod mới với tên và IP khác. Nếu ứng dụng thanh toán kết nối trực tiếp đến một trong các Pod IP cũ, kết nối có thể thất bại dù API đặt hàng đã được Kubernetes khôi phục trên Pod mới.
+Suppose a Deployment runs three replicas of an ordering application. Today, the Pods named `orders-api-7d8b...` have IPs `10.244.1.12`, `10.244.2.18`, and `10.244.3.21`. Tomorrow, after a rollout or node failure, the ReplicaSet creates new Pods with different names and IPs. If the payment application connects directly to one of the old Pod IPs, the connection can fail even though Kubernetes has already restored the ordering API on new Pods.
 
-**Service giải quyết vấn đề danh tính mạng của một nhóm Pod thay đổi:** client gọi **một tên DNS và/hoặc một địa chỉ Service ổn định trong vòng đời của Service**, còn Kubernetes duy trì danh sách backend phù hợp để kết nối được chuyển tới các Pod đang phục vụ.
+**A Service solves the network identity problem for a changing set of Pods:** clients call **a DNS name and/or a Service address that remains stable over the Service's lifetime**, while Kubernetes maintains the list of eligible backends so connections are forwarded to serving Pods.
 
-Đây không phải phép thuật làm Pod IP bất biến, cũng không phải cam kết mọi request đều thành công. **Service tạo một điểm truy cập logic ổn định, không bảo đảm Pod khỏe, kết nối hiện tại không đứt, hoặc dữ liệu nghiệp vụ được sao chép.** Các giới hạn này quyết định cách thiết kế readiness, retry, graceful shutdown, networking và monitoring.
+This is not magic that makes Pod IPs immutable, nor is it a guarantee that every request will succeed. **A Service creates a stable logical access point; it does not guarantee that Pods are healthy, that existing connections will not drop, or that business data is replicated.** These boundaries determine how readiness, retries, graceful shutdown, networking, and monitoring must be designed.
 
-Bài thuộc chương **Service và DNS** trong mô-đun Kubernetes về điều phối từ Pod, Deployment và Service tới networking, lưu trữ, scheduling, RBAC và autoscaling. Mục tiêu là hiểu cơ chế **trạng thái mong muốn và vận hành an toàn**, thực hành triển khai, cập nhật, giám sát và điều tra workload thay đổi liên tục trên cluster.
+This lesson belongs to the **Services and DNS** chapter in the Kubernetes orchestration module covering Pods, Deployments, and Services through networking, storage, scheduling, RBAC, and autoscaling. The goal is to understand **desired state and safe operations**, and to practice deploying, updating, monitoring, and investigating continuously changing workloads on a cluster.
 
-Sau bài học, bạn sẽ:
+After this lesson, you will be able to:
 
-- Giải thích vì sao Pod IP không phải địa chỉ dịch vụ bền vững.
-- Mô tả chuỗi **Service selector → EndpointSlice → dataplane → Pod** và vai trò DNS.
-- Đọc đúng `clusterIP`, `port`, `targetPort`, `protocol`, tên port và điều kiện readiness của backend.
-- Phân biệt **ClusterIP, NodePort, LoadBalancer, headless Service và ExternalName** theo nhu cầu kết nối.
-- Thực hành Service tiếp tục hoạt động qua scale và rolling restart của Deployment.
-- Chẩn đoán lỗi DNS, selector, EndpointSlice, readiness, NetworkPolicy, port và ứng dụng bằng lệnh đọc an toàn.
-- Xác định đúng những gì Service **không** bảo đảm: retry, session affinity tuyệt đối, HTTP load balancing, HA dữ liệu hay bảo mật truy cập.
+- Explain why a Pod IP is not a durable service address.
+- Describe the **Service selector → EndpointSlice → dataplane → Pod** chain and the role of DNS.
+- Correctly read `clusterIP`, `port`, `targetPort`, `protocol`, port names, and backend readiness conditions.
+- Distinguish **ClusterIP, NodePort, LoadBalancer, headless Services, and ExternalName** based on connectivity needs.
+- Practice keeping a Service working across Deployment scaling and rolling restarts.
+- Diagnose DNS, selector, EndpointSlice, readiness, NetworkPolicy, port, and application errors using safe read-only commands.
+- Correctly identify what a Service does **not** guarantee: retries, absolute session affinity, HTTP load balancing, data high availability, or access security.
 
-## 1. Vấn đề gốc: Pod là thực thể có vòng đời, không phải địa chỉ cố định
+## 1. The Core Problem: A Pod Has a Lifecycle, Not a Fixed Address
 
-Kubernetes quản lý Pod để đạt trạng thái mong muốn. Khi rollout image, scale replica, Pod bị eviction, node chết hoặc Pod bị thay thế, các đặc tính sau **có thể thay đổi**:
+Kubernetes manages Pods to reach the desired state. During an image rollout, replica scaling, Pod eviction, node failure, or Pod replacement, the following attributes **can change**:
 
-- Tên Pod do Deployment/ReplicaSet tạo.
-- `metadata.uid` của Pod thay thế.
-- Địa chỉ `status.podIP` và node đang chạy Pod.
-- Thời điểm Pod sẵn sàng nhận lưu lượng.
-- Tập các Pod thực tế đủ điều kiện phục vụ client.
+- The Pod name generated by the Deployment/ReplicaSet.
+- The replacement Pod's `metadata.uid`.
+- The `status.podIP` address and the node running the Pod.
+- The moment the Pod becomes ready to receive traffic.
+- The set of actual Pods eligible to serve clients.
 
-Ví dụ:
+For example:
 
 ~~~text
-Trước rollout:
+Before rollout:
   Pod orders-api-abc-1  10.244.1.12  Ready
   Pod orders-api-abc-2  10.244.2.18  Ready
 
-Sau rollout:
+After rollout:
   Pod orders-api-def-1  10.244.1.43  Ready
   Pod orders-api-def-2  10.244.3.27  Ready
 
-Client kết nối thẳng 10.244.1.12 → có thể thất bại.
-Client kết nối orders-api Service → dùng backend hiện hành.
+Client connects directly to 10.244.1.12 → may fail.
+Client connects to orders-api Service → uses current backends.
 ~~~
 
-Các tên và địa chỉ IP trên chỉ để minh họa, không phải kết quả cluster thật. **Pod IP không phải định danh ổn định qua lần tạo Pod mới.** Thậm chí nếu một Pod mới tình cờ được cấp lại đúng IP cũ, ứng dụng vẫn không được phép dựa trên việc tái sử dụng địa chỉ đó.
+The names and IP addresses above are illustrative only, not actual cluster output. **A Pod IP is not a stable identity across Pod recreations.** Even if a new Pod happens to be assigned the exact same old IP, the application must never rely on that address reuse.
 
-### 1.1. Stable endpoint nghĩa là ổn định ở lớp nào?
+### 1.1. At Which Layer Is a Stable Endpoint Actually Stable?
 
-Khi tồn tại một Service bình thường loại ClusterIP:
+When a normal ClusterIP Service exists:
 
-1. **Service name/namespace** là định danh logic có thể dùng trong DNS cluster.
-2. **`spec.clusterIP`** là địa chỉ ảo được cấp cho Service, thường ổn định **trong vòng đời đối tượng Service**.
-3. **`spec.ports[]`** mô tả cổng mà client gọi và cổng backend đích.
-4. **Danh sách EndpointSlice** có thể thay đổi liên tục theo Pod label, readiness và vòng đời.
+1. **Service name/namespace** is a logical identity usable in cluster DNS.
+2. **`spec.clusterIP`** is a virtual address allocated to the Service, typically stable **for the lifetime of the Service object**.
+3. **`spec.ports[]`** describes the port clients call and the target backend port.
+4. **The EndpointSlice list** can change continuously according to Pod labels, readiness, and lifecycle.
 
-Nếu **xóa rồi tạo lại Service**, ClusterIP có thể thay đổi nếu không được yêu cầu giữ theo các ràng buộc và chính sách cấp IP hợp lệ. Do đó không xem ClusterIP là một hằng số vĩnh viễn qua tái tạo cluster hoặc đối tượng.
+If you **delete and recreate a Service**, the ClusterIP may change unless preserved under valid IP allocation constraints and policies. Therefore, do not treat a ClusterIP as a permanent constant across cluster or object recreations.
 
-### 1.2. Khi nào không nên gọi Pod IP trực tiếp?
+### 1.2. When Should You Avoid Calling a Pod IP Directly?
 
-Với traffic ứng dụng stateless thông thường, client nên gọi Service. Truy cập Pod IP trực tiếp làm client phải tự:
+For typical stateless application traffic, clients should call the Service. Accessing a Pod IP directly forces the client to handle on its own:
 
-- Phát hiện Pod mới/cũ.
-- Theo dõi readiness.
-- Chọn backend và xử lý backend chết.
-- Làm mới thông tin khi Pod IP thay đổi.
+- Discovering new and old Pods.
+- Tracking readiness.
+- Selecting a backend and handling dead backends.
+- Refreshing endpoint information when Pod IPs change.
 
-Tuy nhiên một số hệ thống stateful cần kết nối tới **một thành viên cụ thể**: ví dụ follower của database, peer quorum hoặc một Pod StatefulSet có ordinal rõ ràng. Khi đó có thể dùng headless Service và DNS danh tính Pod, nhưng phải có cơ chế replication, leader discovery và retry đúng với phần mềm. **Không phải mọi dịch vụ đều nên ẩn hoàn toàn danh tính từng Pod.**
+However, some stateful systems need to connect to **a specific member**: for example, a database follower, a quorum peer, or a StatefulSet Pod with a clear ordinal. In those cases, you can use a headless Service and Pod identity DNS, but you must still have replication, leader discovery, and retry mechanisms appropriate for the software. **Not every service should completely hide individual Pod identities.**
 
-## 2. Ba lớp của Service: danh tính, backend và đường chuyển lưu lượng
+## 2. Three Layers of a Service: Identity, Backends, and Traffic Forwarding
 
-Một Service có selector là mô tả **nhóm Pod logic** cần phục vụ dưới một tên/cổng chung. Hệ thống có nhiều thành phần cộng tác:
+A Service with a selector describes a **logical group of Pods** to be served under a shared name/port. Multiple components collaborate in the system:
 
 ~~~mermaid
 flowchart TD
-    C["Client trong cluster"] -->|DNS: orders-api| DNS["CoreDNS / DNS add-on"]
-    DNS -->|Trả ClusterIP| VIP["Service ClusterIP:80"]
-    VIP --> DP["Dataplane: kube-proxy hoặc CNI/eBPF"]
-    DP --> E["Backend endpoint hiện hành"]
+    C["In-cluster client"] -->|DNS: orders-api| DNS["CoreDNS / DNS add-on"]
+    DNS -->|Returns ClusterIP| VIP["Service ClusterIP:80"]
+    VIP --> DP["Dataplane: kube-proxy or CNI/eBPF"]
+    DP --> E["Current backend endpoints"]
     E --> P1["Pod A: 10.244.x.x:8080"]
     E --> P2["Pod B: 10.244.y.y:8080"]
     E --> P3["Pod C: 10.244.z.z:8080"]
     S["Service selector"] --> ES["EndpointSlice controller"]
-    PODS["Labels, readiness và vòng đời Pod"] --> ES
+    PODS["Pod labels, readiness, and lifecycle"] --> ES
     ES --> E
 ~~~
 
-Sơ đồ mô tả ý tưởng, không phải mọi gói tin phải đi qua một tiến trình mang tên “Dataplane” riêng. Trong cluster thường gặp, kube-proxy lập trình luật mạng; một số nền tảng thay thế bằng dataplane eBPF hoặc công nghệ khác. **Đường dữ liệu thực tế phụ thuộc CNI, kube-proxy mode và dịch vụ mạng của cluster**.
+The diagram illustrates the concept; not every packet passes through a separate process literally named "Dataplane." In typical clusters, kube-proxy programs network rules; some platforms replace it with an eBPF dataplane or another technology. **The actual data path depends on the CNI, kube-proxy mode, and cluster networking services.**
 
-| Lớp | Nguồn trạng thái | Trách nhiệm | Không đảm bảo |
+| Layer | Source of State | Responsibility | What It Does Not Guarantee |
 | --- | --- | --- | --- |
-| **Service API object** | `metadata.name`, `spec.type`, `clusterIP`, `ports`, `selector` | Danh tính/cổng và nhóm backend mong muốn | Không chạy container, không tự bảo đảm endpoint healthy |
-| **EndpointSlice** | Các endpoint, địa chỉ, port, điều kiện endpoint | Mô tả backend đang được công bố cho Service | Không trực tiếp thực thi health probe ứng dụng |
-| **DNS** | Tên Service và bản ghi do DNS add-on cung cấp | Giúp client tìm ClusterIP hoặc endpoint của headless Service | Không tự route HTTP và không thay thế readiness |
-| **Dataplane** | Service/EndpointSlice và chính sách traffic | Chuyển kết nối/lưu lượng tới backend phù hợp | Không đảm bảo transaction thành công hay retry request |
-| **Kubelet và app** | Pod Conditions/probes, tiến trình trên node | Chạy backend và báo readiness | Không giữ Pod IP cố định qua Pod thay thế |
+| **Service API object** | `metadata.name`, `spec.type`, `clusterIP`, `ports`, `selector` | Identity/ports and desired backend group | Does not run containers; does not ensure healthy endpoints |
+| **EndpointSlice** | Endpoints, addresses, ports, endpoint conditions | Describes backends currently published for the Service | Does not directly execute application health probes |
+| **DNS** | Service name and records served by the DNS add-on | Helps clients find the ClusterIP or headless Service endpoints | Does not route HTTP itself and does not replace readiness |
+| **Dataplane** | Service/EndpointSlice and traffic policies | Forwards connections/traffic to eligible backends | Does not guarantee transaction success or request retries |
+| **Kubelet and app** | Pod Conditions/probes, process on the node | Runs the backend and reports readiness | Does not keep Pod IPs fixed across Pod replacements |
 
-Điểm then chốt: **Service object có thể vẫn tồn tại khi không còn backend nào Ready**. Khi đó DNS có thể vẫn trả Service ClusterIP, nhưng request không có đích phục vụ phù hợp và thất bại.
+Key takeaway: **A Service object can still exist when no Ready backends remain.** In that case, DNS may still return the Service ClusterIP, but requests have no eligible destination to serve them and will fail.
 
-## 3. Cấu hình Service với selector: Pod nào sẽ trở thành backend?
+## 3. Configuring a Service with a Selector: Which Pods Become Backends?
 
-Ví dụ một Deployment có Pod template:
+Example of a Deployment with a Pod template:
 
 ~~~yaml
 apiVersion: apps/v1
@@ -124,9 +124,9 @@ spec:
               containerPort: 8080
 ~~~
 
-Manifest **minh họa cấu trúc**, không sử dụng được ngay vì `example.invalid` là image giả. Trong production còn cần probe, resources, securityContext và các cấu hình khác.
+This manifest **illustrates the structure** and cannot be used directly because `example.invalid` is a dummy image. In production, you also need probes, resources, `securityContext`, and other settings.
 
-Service tương ứng:
+Corresponding Service:
 
 ~~~yaml
 apiVersion: v1
@@ -144,40 +144,40 @@ spec:
       targetPort: http
 ~~~
 
-Trong manifest này:
+In this manifest:
 
-- `spec.selector.app: orders-api` yêu cầu các Pod có **label `app=orders-api`**. Đây là **Service selector**, không phải Deployment `matchLabels` dù hai bên thường dùng cùng bộ nhãn.
-- `spec.ports[0].port: 80` là **cổng của Service** mà client gọi.
-- `targetPort: http` là **tên cổng trên từng Pod backend**, được đối chiếu với container port tên `http` (ở ví dụ: 8080).
-- `protocol: TCP` nói rõ giao thức transport.
-- `type: ClusterIP` tạo điểm truy cập nội bộ cluster thông thường.
+- `spec.selector.app: orders-api` selects Pods carrying the **label `app=orders-api`**. This is the **Service selector**, not the Deployment's `matchLabels`, even though both often use the same label set.
+- `spec.ports[0].port: 80` is the **Service port** that clients call.
+- `targetPort: http` is the **port name on each backend Pod**, matched against the container port named `http` (in the example: 8080).
+- `protocol: TCP` explicitly specifies the transport protocol.
+- `type: ClusterIP` creates a standard internal cluster access point.
 
-Một request đến `orders-api:80` có thể được dataplane chuyển tới `PodIP:8080` của một Pod được công bố làm backend.
+A request to `orders-api:80` can be forwarded by the dataplane to `PodIP:8080` of a Pod published as a backend.
 
-### 3.1. Selector là tập nhãn, không phải tên Deployment
+### 3.1. A Selector Matches Labels, Not a Deployment Name
 
-Kubernetes Service **không mặc định tìm Deployment cùng tên**. Nếu Service đặt tên `orders-api` nhưng selector là:
+A Kubernetes Service **does not automatically look for a Deployment with the same name**. If a Service is named `orders-api` but its selector is:
 
 ~~~yaml
 selector:
   app: payment-worker
 ~~~
 
-Service sẽ trỏ tới những Pod mang `app=payment-worker`, không phải Pod từ Deployment `orders-api`. Nếu không có Pod khớp, Service vẫn có thể tồn tại, vẫn có ClusterIP và DNS, nhưng **không có backend phù hợp**.
+the Service will point to Pods carrying `app=payment-worker`, not Pods from the `orders-api` Deployment. If no Pods match, the Service can still exist with a ClusterIP and DNS name, but **it will have no eligible backends**.
 
-Tương tự, Pod chỉ cần khớp selector của Service; nó **không nhất thiết được cùng một Deployment tạo ra**. Vì vậy thiết kế label phải tránh selector quá rộng khiến Service trộn Pod khác ứng dụng, môi trường hoặc phiên bản không tương thích.
+Likewise, a Pod only needs to match the Service selector; it **does not have to be created by the same Deployment**. Therefore, design labels carefully to avoid overly broad selectors that mix incompatible applications, environments, or versions behind one Service.
 
-### 3.2. Selector của Service và selector của Deployment khác vai trò
+### 3.2. Service Selector and Deployment Selector Serve Different Roles
 
-| Trường | Ai sử dụng? | Ý nghĩa |
+| Field | Who Uses It? | Meaning |
 | --- | --- | --- |
-| `Deployment.spec.selector.matchLabels` | Deployment/ReplicaSet controller | Xác định Pod thuộc workload controller |
-| `Deployment.spec.template.metadata.labels` | Pod được tạo | Gắn nhãn lên Pod |
-| `Service.spec.selector` | EndpointSlice controller/Service discovery | Chọn Pod backend cho Service |
+| `Deployment.spec.selector.matchLabels` | Deployment/ReplicaSet controller | Identifies Pods owned by the workload controller |
+| `Deployment.spec.template.metadata.labels` | Created Pods | Attaches labels to each Pod |
+| `Service.spec.selector` | EndpointSlice controller / Service discovery | Selects backend Pods for the Service |
 
-Thông thường nhãn Pod phải khớp **cả** Deployment selector và Service selector. Nhưng không nên sửa selector Deployment đã tồn tại tùy tiện: selector trong `apps/v1` có ràng buộc bất biến và việc chọn nhầm nhóm Pod có thể gây lỗi quản lý workload.
+Usually, Pod labels must match **both** the Deployment selector and the Service selector. However, never arbitrarily modify an existing Deployment's selector: selectors in `apps/v1` have immutability constraints, and selecting the wrong group of Pods can break workload management.
 
-### 3.3. Port khác targetPort
+### 3.3. Port vs. targetPort
 
 ~~~text
 Client:
@@ -193,14 +193,14 @@ Pod:
   10.244.1.12:8080
 ~~~
 
-**`port`** là cổng client truy cập qua Service. **`targetPort`** là cổng của backend. Nếu `targetPort` bị bỏ qua, giá trị mặc định theo ngữ nghĩa Service thường tương ứng `port`; không nên mặc định container luôn nghe cùng cổng với Service.
+**`port`** is the port clients connect to on the Service. **`targetPort`** is the port on the backend. If `targetPort` is omitted, Service semantics default it to match `port`; do not assume the container always listens on the same port as the Service.
 
-`containerPort` trong Pod spec là **metadata khai báo cổng**, không tự mở socket trong ứng dụng. Container phải thật sự chạy server lắng nghe đúng cổng; readiness probe giúp phát hiện việc ứng dụng chưa thể phục vụ.
+`containerPort` in a Pod spec is **port declaration metadata**; it does not open a socket inside the application. The container must actually run a server listening on that port; a readiness probe helps detect when the application is not yet able to serve.
 
-### 3.4. targetPort dạng số so với tên
+### 3.4. Numeric vs. Named targetPort
 
 ~~~yaml
-# Cách A: port backend được ghi trực tiếp
+# Option A: backend port specified directly
 ports:
   - name: http
     port: 80
@@ -208,20 +208,20 @@ ports:
 ~~~
 
 ~~~yaml
-# Cách B: port backend theo tên
+# Option B: backend port specified by name
 ports:
   - name: http
     port: 80
     targetPort: http
 ~~~
 
-Khi dùng tên, mỗi Pod backend có thể ánh xạ tên `http` tới số cổng thực tế khác nhau, nếu template/phiên bản được thiết kế phù hợp. Điều này hữu ích khi rollout chuyển ứng dụng từ cổng 8080 sang 9090 mà vẫn giữ **Service port 80**. Cần đảm bảo tên cổng được khai báo hợp lệ và container thật sự nghe cổng tương ứng; tên không tự bảo đảm listener tồn tại.
+When using a name, each backend Pod can map the name `http` to a different actual port number if the templates/versions are designed accordingly. This is useful during a rollout that moves an application from port 8080 to 9090 while keeping **Service port 80**. Ensure the port name is validly declared and the container actually listens on the corresponding port; the name itself does not guarantee a listener exists.
 
-Với Service có **nhiều port**, mỗi Service port phải được đặt tên duy nhất theo quy tắc API. Các giao thức TCP/UDP/SCTP có đặc điểm khác nhau; không suy rằng mọi traffic đều là HTTP/TCP.
+For a Service with **multiple ports**, each Service port must be uniquely named according to API rules. TCP/UDP/SCTP protocols behave differently; do not assume all traffic is HTTP/TCP.
 
-## 4. ClusterIP: điểm truy cập ổn định bên trong cluster
+## 4. ClusterIP: A Stable Access Point Inside the Cluster
 
-Với `type: ClusterIP`, Kubernetes cấp một **địa chỉ ảo** thuộc dải Service CIDR, ví dụ:
+With `type: ClusterIP`, Kubernetes allocates a **virtual address** from the Service CIDR range, for example:
 
 ~~~text
 Service name: orders-api
@@ -234,18 +234,18 @@ Pod B:        10.244.2.18:8080
 Pod C:        10.244.3.21:8080
 ~~~
 
-Đây là **ví dụ địa chỉ**, không phải địa chỉ từ cluster của bạn. Client trong cluster có thể truy cập `10.96.44.17:80` hoặc DNS tương ứng. Khi Pod A bị thay thế, `spec.clusterIP` của Service **không cần đổi**.
+These are **example addresses**, not addresses from your cluster. In-cluster clients can reach `10.96.44.17:80` or the corresponding DNS name. When Pod A is replaced, `spec.clusterIP` on the Service **does not need to change**.
 
-### 4.1. ClusterIP không phải IP của một Pod cụ thể
+### 4.1. A ClusterIP Is Not the IP of a Specific Pod
 
-- Nó đại diện cho một **Service**.
-- Nó thường không được một container thông thường gắn trực tiếp vào network interface của Pod như Pod IP.
-- Dataplane trong cluster xử lý lưu lượng tới địa chỉ Service và chuyển tới backend theo cơ chế phù hợp.
-- Nó không phải lời hứa có thể gọi trực tiếp từ Internet hoặc từ một mạng ngoài cluster không có route thích hợp.
+- It represents a **Service**.
+- It is generally not attached directly to a normal container's Pod network interface like a Pod IP.
+- The cluster dataplane handles traffic sent to the Service address and forwards it to a backend through the appropriate mechanism.
+- It is not a promise that it can be called directly from the Internet or from an external network without proper routing.
 
-**Đừng hardcode ClusterIP trong cấu hình ứng dụng nếu có thể dùng DNS name**. Tên `orders-api.commerce.svc.<cluster-domain>` thể hiện rõ định danh logic, dễ di chuyển qua cluster hoặc tái tạo Service; IP được cấp tự động có thể khác.
+**Do not hardcode a ClusterIP in application configuration when you can use a DNS name.** A name like `orders-api.commerce.svc.<cluster-domain>` expresses a clear logical identity and is portable across clusters or Service recreations; an auto-allocated IP may differ.
 
-### 4.2. Có Service chưa chắc có backend
+### 4.2. Having a Service Does Not Guarantee Having Backends
 
 ~~~text
 kubectl get service orders-api
@@ -253,24 +253,24 @@ kubectl get service orders-api
   orders-api   ClusterIP   10.96.44.17   80/TCP
 
 kubectl get endpointslices ...
-  Không có endpoint Ready phù hợp
+  No eligible Ready endpoints
 
-Client gọi orders-api:
-  DNS có thể phân giải được.
-  Kết nối không tới được backend phục vụ.
+Client calls orders-api:
+  DNS may resolve.
+  Connection cannot reach a serving backend.
 ~~~
 
-Vì vậy phân biệt **Service tồn tại**, **DNS hoạt động**, **EndpointSlice có backend** và **ứng dụng backend thực sự phục vụ**. Chúng là bốn trạng thái khác nhau.
+Therefore, distinguish **Service exists**, **DNS works**, **EndpointSlice has backends**, and **backend application actually serves traffic**. They are four separate states.
 
-### 4.3. IPv4, IPv6 và dual-stack
+### 4.3. IPv4, IPv6, and Dual-Stack
 
-Một Service có thể dùng IPv4, IPv6 hoặc dual-stack nếu cluster được cấu hình hỗ trợ. Những trường như `ipFamilies`, `ipFamilyPolicy` và `clusterIPs` liên quan cách cấp địa chỉ Service. DNS có thể trả bản ghi A, AAAA tùy kiểu Service và khả năng mạng.
+A Service can use IPv4, IPv6, or dual-stack if the cluster is configured to support it. Fields such as `ipFamilies`, `ipFamilyPolicy`, and `clusterIPs` control how Service addresses are allocated. DNS may return A and/or AAAA records depending on the Service type and network capabilities.
 
-Không giả định mọi cluster đều dùng `10.96.0.0/12` hoặc mọi client đều hỗ trợ IPv6. Khi chẩn đoán kết nối, kiểm tra **IP family của client, Service và endpoint**.
+Do not assume every cluster uses `10.96.0.0/12` or that every client supports IPv6. When diagnosing connectivity, check the **IP family of the client, Service, and endpoints**.
 
-## 5. DNS: tên Service giúp client không phải nhớ IP
+## 5. DNS: Service Names Free Clients from Remembering IPs
 
-Kubernetes thường triển khai một DNS add-on (phổ biến là **CoreDNS**). Trong một Pod sử dụng cấu hình DNS cluster thông thường, có thể gọi Service bằng:
+Kubernetes typically deploys a DNS add-on (commonly **CoreDNS**). Inside a Pod using standard cluster DNS configuration, you can call a Service using:
 
 ~~~text
 orders-api
@@ -279,35 +279,35 @@ orders-api.commerce.svc
 orders-api.commerce.svc.cluster.local
 ~~~
 
-Với Service tên `orders-api` trong namespace `commerce` và cluster domain mặc định `cluster.local`:
+For a Service named `orders-api` in namespace `commerce` with default cluster domain `cluster.local`:
 
-| Tên | Ý nghĩa thực tế |
+| Name | Practical Meaning |
 | --- | --- |
-| `orders-api` | Tên ngắn, thường tìm Service **trong cùng namespace** với Pod client nhờ DNS search path |
-| `orders-api.commerce` | Thường được resolver tìm như Service trong namespace `commerce` |
-| `orders-api.commerce.svc` | Cụ thể hơn về Service và namespace |
-| `orders-api.commerce.svc.cluster.local` | FQDN phổ biến nếu cluster domain là `cluster.local` |
+| `orders-api` | Short name; typically looks up a Service **in the same namespace** as the client Pod via the DNS search path |
+| `orders-api.commerce` | Typically resolved as a Service in the `commerce` namespace |
+| `orders-api.commerce.svc` | More explicit about Service and namespace |
+| `orders-api.commerce.svc.cluster.local` | Common FQDN when the cluster domain is `cluster.local` |
 
-**`cluster.local` là giá trị phổ biến chứ không bắt buộc.** Cluster có thể dùng domain khác. Để biết resolver của Pod được cấu hình ra sao, có thể đọc `/etc/resolv.conf` bên trong Pod và cấu hình DNS do tổ chức quản lý.
+**`cluster.local` is a common default, not mandatory.** A cluster may use a different domain. To see how a Pod's resolver is configured, inspect `/etc/resolv.conf` inside the Pod and the DNS configuration managed by your organization.
 
-### 5.1. Tên ngắn phụ thuộc namespace và search domain
+### 5.1. Short Names Depend on Namespace and Search Domains
 
-Pod ở namespace `commerce` gọi `http://orders-api` thường tìm Service cùng namespace nhờ search domains. Nhưng Pod ở `payments` gọi tên ngắn `orders-api` có thể tìm Service tên `orders-api` trong **namespace payments**, hoặc thất bại nếu không có Service phù hợp.
+A Pod in namespace `commerce` calling `http://orders-api` usually finds the Service in the same namespace thanks to search domains. However, a Pod in `payments` calling the short name `orders-api` may look up a Service named `orders-api` in the **payments namespace**, or fail if no such Service exists.
 
-Khi gọi xuyên namespace, ưu tiên tên đầy đủ tương đối:
+When calling across namespaces, prefer a clearer qualified name:
 
 ~~~text
 http://orders-api.commerce.svc:80
 ~~~
 
-hoặc FQDN đúng theo cluster domain. Cấu hình client DNS, `dnsPolicy`, `dnsConfig`, `ndots` và hệ điều hành còn ảnh hưởng thứ tự/độ trễ phân giải.
+or the full FQDN matching the actual cluster domain. Client DNS configuration, `dnsPolicy`, `dnsConfig`, `ndots`, and the OS also affect resolution order and latency.
 
-### 5.2. DNS trả gì cho ClusterIP Service?
+### 5.2. What Does DNS Return for a ClusterIP Service?
 
-Với Service ClusterIP bình thường, DNS thường trả **ClusterIP** (A/AAAA tùy IP family), **không phải toàn bộ Pod IP**. Dataplane mới xử lý chọn endpoint thực tế.
+For a normal ClusterIP Service, DNS typically returns the **ClusterIP** (A/AAAA depending on IP family), **not all Pod IPs**. The dataplane handles selecting the actual endpoint.
 
 ~~~text
-Client resolve:
+Client resolves:
   orders-api.commerce.svc.cluster.local
               |
               v
@@ -316,37 +316,37 @@ Client resolve:
               v
      Service network dataplane
               |
-         Pod backend
+         Backend Pod
 ~~~
 
-Một câu trả lời DNS thành công **không chứng minh** Service có endpoint Ready. DNS đang xác nhận tên Service, không thực hiện health check nghiệp vụ cho từng backend.
+A successful DNS answer **does not prove** the Service has Ready endpoints. DNS confirms the Service name; it does not perform business health checks on individual backends.
 
-### 5.3. TTL DNS và cache không đồng nghĩa endpoint selection
+### 5.3. DNS TTL and Caching Do Not Mean Endpoint Selection
 
-Client, thư viện DNS, runtime JVM, sidecar hoặc node DNS cache có thể giữ kết quả phân giải trong một khoảng thời gian. Với ClusterIP, việc Pod IP thay đổi **không đòi client phải tra DNS lại sau mỗi Pod replacement** vì tên và ClusterIP vẫn giữ ổn định trong vòng đời Service.
+Clients, DNS libraries, JVM runtimes, sidecars, or node DNS caches may retain resolution results for some time. With ClusterIP, Pod IP changes **do not require clients to re-query DNS after every Pod replacement**, because the Service name and ClusterIP remain stable over the Service's lifetime.
 
-Tuy vậy, nếu **Service bị xóa/tạo lại** hoặc tên đổi, DNS cache có thể khiến client tiếp tục dùng IP cũ tạm thời. Với headless Service, DNS trả endpoint Pod IP nên caching có thể ảnh hưởng trực tiếp hơn khi Pod thay đổi.
+However, if a **Service is deleted and recreated** or its name changes, DNS caching may temporarily cause clients to use the old IP. With headless Services, DNS returns endpoint Pod IPs, so caching affects Pod changes more directly.
 
-**DNS cache và dataplane connection tracking là hai lớp khác nhau.** Client có thể cache Service IP ổn định nhưng một TCP connection cũ vẫn bị ngắt khi backend Pod chết.
+**DNS caching and dataplane connection tracking are two different layers.** A client may cache a stable Service IP while an existing TCP connection still breaks when the backend Pod dies.
 
-### 5.4. Bản ghi SRV cho cổng có tên
+### 5.4. SRV Records for Named Ports
 
-Với Service có port name `http`, một số DNS record SRV trong Kubernetes có dạng:
+For a Service with a port named `http`, Kubernetes DNS can serve SRV records of the form:
 
 ~~~text
 _http._tcp.orders-api.commerce.svc.cluster.local
 ~~~
 
-Record SRV mô tả dịch vụ theo **tên port và protocol** theo quy tắc DNS; không nên suy từ việc nó tồn tại rằng ứng dụng đang khỏe hoặc hỗ trợ discovery SRV. Phần lớn client HTTP thông thường chỉ dùng hostname và port đã biết.
+SRV records describe a service by **port name and protocol** per DNS rules; do not infer from its existence that the application is healthy or supports SRV discovery. Most standard HTTP clients only use the hostname and a known port.
 
-## 6. EndpointSlice: danh sách backend thực sự của Service
+## 6. EndpointSlice: The Actual Backend List of a Service
 
-**EndpointSlice** là tài nguyên Kubernetes mô tả các endpoint mạng cho một Service. Khi Service có selector, controller theo dõi Pod phù hợp và cập nhật những EndpointSlice liên quan khi Pod được tạo, xóa, thay đổi địa chỉ hoặc trạng thái readiness.
+**EndpointSlice** is a Kubernetes resource describing the network endpoints for a Service. When a Service has a selector, a controller watches matching Pods and updates the associated EndpointSlices whenever Pods are created, deleted, change addresses, or change readiness state.
 
-Các thành phần quan trọng của một EndpointSlice:
+Key parts of an EndpointSlice:
 
 ~~~yaml
-# VÍ DỤ RÚT GỌN TRẠNG THÁI; không apply thủ công lên Service đang quản lý
+# ABBREVIATED STATE EXAMPLE; do not manually apply to a controller-managed Service
 apiVersion: discovery.k8s.io/v1
 kind: EndpointSlice
 metadata:
@@ -371,64 +371,64 @@ endpoints:
       name: orders-api-abc-1
 ~~~
 
-Ví dụ không phải output chính xác bắt buộc của mọi controller/phiên bản. Mỗi EndpointSlice có thể chứa **nhiều endpoint**, và một Service có thể có **nhiều EndpointSlice**. Không chỉ đọc slice đầu tiên để kết luận số backend.
+This example is not guaranteed to match exact output across every controller/version. Each EndpointSlice can hold **multiple endpoints**, and a single Service can have **multiple EndpointSlices**. Never inspect only the first slice to determine the total number of backends.
 
-### 6.1. Service selector và endpoint readiness
+### 6.1. Service Selector and Endpoint Readiness
 
-Một Pod cần thỏa điều kiện nhãn để thuộc nhóm backend. Nhưng để được chọn phục vụ thông thường, Pod còn cần sẵn sàng theo cơ chế endpoint readiness.
+A Pod must satisfy the label condition to belong to the backend set. However, to be selected for normal serving traffic, the Pod must also be ready according to endpoint readiness rules.
 
 ~~~text
-Pod có app=orders-api
+Pod has app=orders-api
     |
     v
-Được EndpointSlice controller nhận diện
+Detected by EndpointSlice controller
     |
     v
-Readiness / trạng thái terminating được theo dõi
+Readiness / terminating state tracked
     |
     v
-EndpointSlice conditions cập nhật
+EndpointSlice conditions updated
     |
     v
-Dataplane chọn backend theo chính sách traffic
+Dataplane selects backends per traffic policy
 ~~~
 
-**Readiness probe không do Service thực hiện.** Kubelet chạy probe/đánh giá Pod Ready, rồi trạng thái Pod và EndpointSlice được cập nhật bất đồng bộ.
+**Readiness probes are not executed by the Service.** Kubelet runs the probe and evaluates Pod Ready status, then Pod status and EndpointSlices are updated asynchronously.
 
-Khi Pod vừa chuyển sang Ready, có thể có độ trễ trước khi dataplane công bố backend. Khi Pod NotReady hoặc terminating, cơ chế loại khỏi tập endpoint phục vụ cũng cần thời gian đồng bộ.
+When a Pod just transitions to Ready, there may be a delay before the dataplane publishes the backend. When a Pod becomes NotReady or terminating, removing it from the serving endpoint set also takes time to synchronize.
 
-### 6.2. ready, serving và terminating khác nhau thế nào?
+### 6.2. How Do ready, serving, and terminating Differ?
 
-| EndpointSlice condition | Ý nghĩa vận hành |
+| EndpointSlice Condition | Operational Meaning |
 | --- | --- |
-| `ready` | Endpoint được đánh dấu sẵn sàng cho việc chọn phục vụ thông thường theo quy tắc của controller |
-| `serving` | Phản ánh khả năng phục vụ, hữu ích kể cả khi endpoint đang terminating |
-| `terminating` | Cho biết endpoint thuộc quá trình chấm dứt; cần xem cùng `serving` và policy traffic |
+| `ready` | Endpoint is marked ready for normal serving selection per controller rules |
+| `serving` | Reflects ability to serve, useful even while the endpoint is terminating |
+| `terminating` | Indicates the endpoint is in termination; inspect alongside `serving` and traffic policies |
 
-Khi Pod đang terminating, `ready` thường được đặt `false` để tránh đưa kết nối mới tới Pod đó trong lựa chọn thông thường, nhưng `serving` có thể vẫn `true` cho biết Pod đang phục vụ các kết nối cần drain. Một số cơ chế traffic policy có thể xử lý endpoint terminating theo cách riêng để giảm gián đoạn.
+When a Pod is terminating, `ready` is usually set to `false` to avoid sending new connections to it during normal selection, while `serving` may stay `true` to indicate the Pod is still serving connections that need to drain. Some traffic policy mechanisms handle terminating endpoints specially to reduce disruption.
 
-**Không diễn giải `ready=false` luôn luôn bằng “process đã chết”.** Ngược lại, một endpoint `ready=true` cũng không chứng minh logic ứng dụng không có lỗi.
+**Never interpret `ready=false` as always meaning "the process is dead."** Conversely, `ready=true` does not prove application logic is bug-free.
 
-### 6.3. Ngoại lệ: publishNotReadyAddresses
+### 6.3. Exception: publishNotReadyAddresses
 
-Với một số mô hình bootstrap như StatefulSet/peer discovery, Service có thể khai báo:
+For certain bootstrap models such as StatefulSet peer discovery, a Service can declare:
 
 ~~~yaml
 spec:
   publishNotReadyAddresses: true
 ~~~
 
-Tùy chọn này nhằm công bố địa chỉ Pod dù chưa Ready, hỗ trợ peer discovery trước khi cluster dữ liệu khởi tạo xong. **Nó thay đổi ngữ nghĩa công bố readiness của endpoint**, không bảo đảm Pod có thể phục vụ request nghiệp vụ.
+This option publishes Pod addresses even before they are Ready, supporting peer discovery before a data cluster finishes initializing. **It changes endpoint readiness publication semantics**; it does not guarantee the Pod can serve business requests.
 
-Không nên bật tùy chọn này cho Service HTTP bình thường chỉ để “sửa” lỗi backend không Ready. Cần sửa readiness probe, ứng dụng hoặc dependency trước.
+Do not enable this option on a normal HTTP Service just to "fix" unhealthy backends. Fix the readiness probe, application, or dependencies first.
 
-### 6.4. Pod không khớp selector sẽ không vào nhóm backend
+### 6.4. Pods Not Matching the Selector Will Not Join the Backend Set
 
-Nếu Pod có nhãn `app=orders-api-v2` nhưng Service selector đòi `app=orders-api`, Pod không được chọn. Pod vẫn có thể `Running` và `Ready=True`, nhưng Service này **không route tới nó**.
+If a Pod has label `app=orders-api-v2` while the Service selector requires `app=orders-api`, the Pod is not selected. The Pod may be `Running` and `Ready=True`, yet this Service **does not route to it**.
 
-Ngược lại, nếu một Pod phụ mang cùng nhãn `app=orders-api` nhưng không nghe cổng đúng, EndpointSlice có thể chứa Pod khiến một phần traffic lỗi. Hãy thiết kế labels chính xác, tránh selector trộn môi trường/version không tương thích.
+Conversely, if an unrelated Pod happens to carry `app=orders-api` without listening on the right port, EndpointSlice may include that Pod and cause part of the traffic to fail. Design labels accurately to avoid selectors that mix incompatible environments or versions.
 
-### 6.5. Đọc EndpointSlice đúng cách
+### 6.5. Reading EndpointSlices Properly
 
 ~~~bash
 kubectl -n TEN_NAMESPACE get service TEN_SERVICE -o wide
@@ -439,135 +439,135 @@ kubectl -n TEN_NAMESPACE get endpointslices \
   -l kubernetes.io/service-name=TEN_SERVICE -o yaml
 ~~~
 
-Các lệnh trên chỉ đọc. `kubectl get endpointslices` có thể yêu cầu RBAC đọc resource `endpointslices.discovery.k8s.io`. Nếu bị `Forbidden`, không tự nâng quyền cluster-wide; dùng `describe service` và Pod/Service metadata được phép xem, hoặc nhờ đội nền tảng cung cấp bằng chứng phù hợp.
+These commands are read-only. `kubectl get endpointslices` may require RBAC permission to read `endpointslices.discovery.k8s.io`. If you get `Forbidden`, do not grant yourself cluster-wide privileges; use `describe service` and permitted Pod/Service metadata, or ask the platform team for the relevant evidence.
 
-Các object `Endpoints` legacy có thể vẫn xuất hiện tùy phiên bản, nhưng EndpointSlice là nơi quan trọng để phân tích backend và các điều kiện endpoint hiện đại. Không mặc định một Endpoints object duy nhất mô tả đầy đủ mọi backend ở quy mô lớn.
+Legacy `Endpoints` objects may still appear depending on the version, but EndpointSlice is the authoritative place to analyze modern backends and endpoint conditions. Do not assume a single Endpoints object fully describes all backends at scale.
 
-## 7. Traffic thực sự được chuyển đến Pod như thế nào?
+## 7. How Does Traffic Actually Reach a Pod?
 
-Client gọi **Service VIP và port**. Dataplane đã được lập trình từ Service/EndpointSlice sẽ chọn backend và chuyển lưu lượng đến một Pod IP/target port thích hợp.
+Clients call the **Service VIP and port**. The dataplane, programmed from the Service and EndpointSlices, selects a backend and forwards traffic to an eligible Pod IP and target port.
 
-Tùy cluster, điều này có thể thông qua:
+Depending on the cluster, this may happen via:
 
-- Luật do **kube-proxy** quản lý trên node (ví dụ một trong các chế độ iptables, nftables hoặc các triển khai cũ khác).
-- Dataplane mạng của CNI/proxy dùng eBPF hay cơ chế khác thay thế một phần hoặc toàn bộ kube-proxy.
-- Thành phần cân bằng tải/cloud networking khác cho Service loại LoadBalancer.
+- Rules managed by **kube-proxy** on nodes (for example, iptables, nftables, or older modes).
+- A CNI/proxy network dataplane using eBPF or another mechanism replacing part or all of kube-proxy.
+- Other load balancer / cloud networking components for LoadBalancer-type Services.
 
-**Không coi kube-proxy là HTTP reverse proxy mặc định.** Đối với Service TCP thông thường, việc chọn backend và NAT thường diễn ra ở mức kết nối/flow, không parse URL path hay cookie.
+**Do not assume kube-proxy is an HTTP reverse proxy by default.** For standard TCP Services, backend selection and NAT usually operate at the connection/flow level without parsing URL paths or cookies.
 
-### 7.1. Kết nối TCP mới khác request HTTP mới
+### 7.1. New TCP Connections Differ from New HTTP Requests
 
-Một HTTP client có thể giữ **keep-alive** và gửi nhiều request trên cùng kết nối TCP. Nếu flow đã được chuyển tới Pod A, nhiều request HTTP qua kết nối đó có thể tiếp tục tới Pod A, thay vì “round-robin mỗi request” qua A/B/C.
+An HTTP client may keep a **keep-alive** connection open and send many requests over the same TCP connection. Once that flow is routed to Pod A, subsequent HTTP requests over that connection continue going to Pod A rather than round-robining each request across A/B/C.
 
 ~~~text
 Client TCP connection 1 → Service → Pod A
   HTTP GET /first       → Pod A
-  HTTP GET /second      → Pod A  (cùng keep-alive connection)
+  HTTP GET /second      → Pod A  (same keep-alive connection)
 
-Client TCP connection 2 → Service → Pod B (có thể)
+Client TCP connection 2 → Service → Pod B (possible)
 ~~~
 
-Đừng kết luận Service hỏng chỉ vì thử nhiều HTTP request trong **một** kết nối và chỉ thấy một backend. Ngược lại, thử nhiều kết nối mới vẫn **không bảo đảm** backend nào cũng nhận đúng tỷ lệ 1/N.
+Do not conclude a Service is broken just because multiple HTTP requests over **one** connection hit only one backend. Conversely, opening multiple new connections still **does not guarantee** an exact 1/N split across backends.
 
-### 7.2. Service không tự làm layer-7 routing
+### 7.2. Services Do Not Perform Layer-7 Routing
 
-Service cơ bản không dùng URL path để điều hướng như:
+A basic Service does not route by URL path such as:
 
 ~~~text
-/api  → backend A
+/api   → backend A
 /admin → backend B
 ~~~
 
-Muốn định tuyến HTTP theo host/path, TLS termination, rate limiting hay các chính sách layer 7, có thể cần **Gateway API, Ingress controller, reverse proxy hoặc service mesh** tùy kiến trúc. Service thường là lớp backend ổn định để những thành phần đó gọi.
+If you need HTTP routing by host/path, TLS termination, rate limiting, or other layer-7 policies, you typically need **Gateway API, an Ingress controller, a reverse proxy, or a service mesh** depending on your architecture. A Service usually serves as the stable backend layer called by those components.
 
-### 7.3. sessionAffinity không phải bảo đảm phiên làm việc tuyệt đối
+### 7.3. sessionAffinity Is Not an Absolute Session Guarantee
 
-Service có thể cấu hình:
+A Service can configure:
 
 ~~~yaml
 spec:
   sessionAffinity: ClientIP
 ~~~
 
-Mục tiêu là ưu tiên giữ những kết nối từ một địa chỉ IP client tới cùng backend trong thời gian hiệu lực và theo dataplane. Nhưng:
+Its goal is to prefer routing connections from a given client IP address to the same backend within the configured timeout and dataplane behavior. However:
 
-- Nhiều người dùng có thể cùng IP do NAT.
-- Backend có thể bị xóa/không Ready.
-- Timeouts, dataplane, topology và thay đổi tập endpoint có thể làm ánh xạ thay đổi.
-- Nó không thay thế session store, sticky cookie layer 7 hoặc cơ chế đăng nhập phân tán đúng chuẩn.
+- Multiple users may share the same IP behind NAT.
+- A backend may be deleted or become NotReady.
+- Timeouts, dataplane changes, topology, and endpoint set changes can alter the mapping.
+- It does not replace a session store, layer-7 sticky cookies, or proper distributed login state.
 
-Nếu ứng dụng stateless yêu cầu phiên đăng nhập, nên lưu session ở nơi phù hợp (có tính bền vững/copy cần thiết) thay vì dựa hoàn toàn vào một Pod.
+If a stateless application requires user sessions, store sessions in an appropriate shared/persistent backend instead of relying entirely on a single Pod.
 
-### 7.4. Node-local policies và topology ảnh hưởng backend
+### 7.4. Node-Local Policies and Topology Affect Backend Selection
 
-Một số Service có thể cấu hình `internalTrafficPolicy`, `externalTrafficPolicy` hoặc cơ chế phân bố traffic theo topology. Chẳng hạn `internalTrafficPolicy: Local` có thể chỉ cho phép backend trên node cục bộ đối với traffic nội bộ tương ứng. Khi node đó không có backend cục bộ, client có thể thất bại dù Service còn Pod Ready ở node khác.
+Some Services configure `internalTrafficPolicy`, `externalTrafficPolicy`, or topology-based traffic distribution. For example, `internalTrafficPolicy: Local` restricts internal traffic to backends on the local node. When that node has no local backend, clients can fail even though the Service has Ready Pods on other nodes.
 
-Những lựa chọn này phục vụ mục tiêu latency, source IP hoặc locality, nhưng **không phải giá trị mặc định cần bật cho mọi ứng dụng**. Khi điều tra Service có EndpointSlice Ready nhưng vẫn không nhận traffic từ một node, phải xem traffic policies hiện hành.
+These options serve latency, source IP, or locality goals, but **are not defaults to enable for every application**. When investigating a Service with Ready EndpointSlices that still fails from a specific node, inspect active traffic policies.
 
-## 8. Pod thay đổi nhưng Service giữ nguyên: vai trò của rolling update
+## 8. Pods Change While the Service Remains Constant: Role of Rolling Updates
 
-Xem một Deployment có `replicas: 3` và chiến lược RollingUpdate. Khi đổi image:
+Consider a Deployment with `replicas: 3` and a RollingUpdate strategy. When updating the image:
 
-1. Deployment controller tạo ReplicaSet mới.
-2. Scheduler đặt các Pod mới lên node phù hợp.
-3. Kubelet chạy container và readiness probes.
-4. EndpointSlice controller công bố các Pod mới khi đủ điều kiện phục vụ.
-5. Pod cũ được loại khỏi tập backend phù hợp và kết thúc theo quy trình rollout.
-6. **Service name và ClusterIP vẫn như trước** nếu Service không bị xóa/thay đổi những trường liên quan.
+1. The Deployment controller creates a new ReplicaSet.
+2. The scheduler places the new Pods on eligible nodes.
+3. Kubelet starts containers and runs readiness probes.
+4. The EndpointSlice controller publishes the new Pods once they become eligible to serve.
+5. Old Pods are removed from the eligible backend set and terminated according to the rollout sequence.
+6. **The Service name and ClusterIP remain unchanged** as long as the Service is not deleted or modified in relevant fields.
 
 ~~~mermaid
 flowchart LR
     C["Client"] --> S["Service orders-api:80"]
-    S -->|Trước rollout| OLD["Pod v1 A/B/C"]
-    S -->|Trong rollout| BOTH["Pod v1 + Pod v2<br/>đang Ready"]
-    S -->|Sau rollout| NEW["Pod v2 D/E/F"]
+    S -->|Before rollout| OLD["Pod v1 A/B/C"]
+    S -->|During rollout| BOTH["Pod v1 + Pod v2<br/>when Ready"]
+    S -->|After rollout| NEW["Pod v2 D/E/F"]
 ~~~
 
-Ba thời điểm này minh họa **backend thay đổi**, không phải ba hướng routing đồng thời cố định. Client gọi cùng Service endpoint ở mọi giai đoạn.
+These three moments illustrate **changing backends**, not three simultaneous fixed routes. Clients call the same Service endpoint throughout every stage.
 
-### 8.1. Readiness quyết định khi nào backend được dùng
+### 8.1. Readiness Determines When a Backend Is Used
 
-Một Pod vừa `Running` chưa chắc Ready:
+A Pod that just became `Running` is not necessarily Ready:
 
 ~~~text
 Pod v2:
   phase: Running
   readiness: false
-  EndpointSlice ready: false / chưa xuất hiện ở tập phục vụ
+  EndpointSlice ready: false / not yet in serving set
 ~~~
 
-Khi readiness probe thành công, Pod có thể bắt đầu nhận traffic qua Service sau quá trình đồng bộ. Nếu readiness probe báo thành công quá sớm trước khi ứng dụng khởi tạo xong, Service vẫn có thể đưa traffic tới backend chưa thực sự phục vụ tốt.
+Once the readiness probe succeeds, the Pod can begin receiving traffic through the Service after synchronization. If a readiness probe reports success too early before the application finishes initializing, the Service may send traffic to a backend not yet ready to serve properly.
 
-**Đừng bật `publishNotReadyAddresses` hoặc xóa readiness probe để tạo báo cáo “xanh”**. Hãy làm readiness phản ánh khả năng nhận request thực sự.
+**Do not enable `publishNotReadyAddresses` or delete the readiness probe just to get "green" status.** Make readiness reflect actual ability to handle requests.
 
-### 8.2. Graceful termination và kết nối đang mở
+### 8.2. Graceful Termination and Open Connections
 
-Khi Pod bị xóa/thu hẹp:
+When a Pod is deleted or scaled down:
 
-- EndpointSlice có thể đánh dấu endpoint `terminating` và giảm mức sẵn sàng cho traffic mới.
-- Kubelet thực hiện quy trình chấm dứt Pod, có thể chạy `preStop` và gửi SIGTERM theo vòng đời container.
-- Ứng dụng nên dừng nhận công việc mới, hoàn tất công việc đang xử lý và đóng kết nối an toàn trong `terminationGracePeriodSeconds`.
-- Client phải chuẩn bị cho lỗi mạng/connection reset khi backend biến mất.
+- EndpointSlice may mark the endpoint `terminating` and reduce eligibility for new traffic.
+- Kubelet runs the Pod termination sequence, potentially executing `preStop` and sending SIGTERM per the container lifecycle.
+- The application should stop accepting new work, finish in-flight work, and close connections cleanly within `terminationGracePeriodSeconds`.
+- Clients must be prepared for network errors or connection resets when a backend disappears.
 
-**Service không chuyển một TCP connection đang chạy từ Pod A sang Pod B mà vẫn giữ nguyên state giao thức.** Cần client timeout/retry và thao tác idempotent khi phù hợp. Với request có side effect (thanh toán, ghi dữ liệu), retry mù quáng có thể tạo thao tác trùng; dùng idempotency key hoặc cơ chế transaction ứng dụng.
+**A Service does not transparently migrate an active TCP connection from Pod A to Pod B while preserving protocol state.** Client timeouts/retries and idempotent operations are required where appropriate. For requests with side effects (payments, data writes), blind retries can cause duplicate operations; use idempotency keys or application transactions.
 
-### 8.3. Service không sửa rollout bị kẹt
+### 8.3. A Service Cannot Fix a Stalled Rollout
 
-Nếu các Pod v2 không Ready, Service có thể vẫn gửi traffic tới Pod v1 Ready trong lúc rollout, nhưng Deployment chưa hoàn thành. Điều này giúp availability trong nhiều tình huống nhưng **không làm v2 tự hoạt động đúng**.
+If v2 Pods fail readiness, the Service may keep sending traffic to Ready v1 Pods during the rollout, while the Deployment remains incomplete. This preserves availability in many cases, but **does not make v2 work**.
 
-Đọc `Deployment.status.updatedReplicas`, `readyReplicas`, `availableReplicas` và `Progressing` để biết rollout đang tới đâu; Service/EndpointSlice cho biết **backend có khả năng nhận traffic**. Hai lớp trạng thái khác nhau.
+Inspect `Deployment.status.updatedReplicas`, `readyReplicas`, `availableReplicas`, and `Progressing` to see rollout progress; Service/EndpointSlice indicate **which backends can accept traffic**. They are two different status layers.
 
-## 9. Các loại Service: cùng ý tưởng danh tính nhưng cách truy cập khác nhau
+## 9. Service Types: Same Identity Concept, Different Access Paths
 
-| Loại/kiểu | Cách truy cập | Trường cấu hình chính | Khi phù hợp |
+| Type / Mode | How It Is Accessed | Key Configuration Fields | When Appropriate |
 | --- | --- | --- | --- |
-| **ClusterIP** | DNS/ClusterIP trong mạng cluster | `type: ClusterIP` | Giao tiếp service-to-service nội bộ |
-| **NodePort** | IP node và cổng NodePort, cùng điểm truy cập nội bộ theo cấu hình | `type: NodePort` | Kết nối qua node/network khi kiến trúc cho phép |
-| **LoadBalancer** | Địa chỉ hoặc hostname LB do hạ tầng triển khai cấp, thường kèm ClusterIP | `type: LoadBalancer` | Công bố dịch vụ qua LB tích hợp với cloud/on-prem |
-| **ExternalName** | DNS CNAME tới tên ngoài | `type: ExternalName`, `externalName` | Alias tên DNS, không proxy tới Pod nội bộ |
-| **Headless** | DNS trả địa chỉ endpoint thay vì một ClusterIP ảo | `clusterIP: None` | Peer discovery, StatefulSet, client-side selection |
+| **ClusterIP** | DNS/ClusterIP inside cluster network | `type: ClusterIP` | Internal service-to-service communication |
+| **NodePort** | Node IP and NodePort, plus internal access per config | `type: NodePort` | Access via node/network when architecture permits |
+| **LoadBalancer** | Infrastructure-provisioned LB address or hostname, usually with ClusterIP | `type: LoadBalancer` | Exposing services via integrated cloud/on-prem LB |
+| **ExternalName** | DNS CNAME to an external name | `type: ExternalName`, `externalName` | DNS name alias, does not proxy to internal Pods |
+| **Headless** | DNS returns endpoint addresses instead of a virtual ClusterIP | `clusterIP: None` | Peer discovery, StatefulSets, client-side selection |
 
-### 9.1. ClusterIP: mặc định cho API nội bộ
+### 9.1. ClusterIP: Default for Internal APIs
 
 ~~~yaml
 apiVersion: v1
@@ -584,9 +584,9 @@ spec:
       targetPort: 8080
 ~~~
 
-Không cần NodePort hoặc LoadBalancer nếu chỉ có những client **trong cluster** sử dụng API. Giảm bề mặt công bố, nhưng **ClusterIP không phải cơ chế authentication/authorization**: các Pod khác có khả năng mạng và không bị NetworkPolicy chặn có thể thử gọi Service.
+You do not need NodePort or LoadBalancer if only **in-cluster** clients consume the API. This reduces exposure surface, though **ClusterIP is not an authentication/authorization mechanism**: other Pods with network reachability and not blocked by NetworkPolicy can attempt to call the Service.
 
-### 9.2. NodePort không phải một DNS endpoint mới cho Pod
+### 9.2. NodePort Is Not a New DNS Endpoint for Pods
 
 ~~~yaml
 spec:
@@ -599,11 +599,11 @@ spec:
       nodePort: 30080
 ~~~
 
-Đây là **đoạn spec minh họa**; cổng NodePort phải nằm trong khoảng được cluster cấu hình và được phép cấp. NodePort sử dụng port trên node theo các điều kiện network/exposure của cluster. Nó **không tự tạo public IP**, không tự mở firewall Internet và không bảo đảm mọi node nhận kết nối trong mọi cấu hình traffic policy.
+This is an **illustrative spec snippet**; the NodePort must lie within the cluster's configured range and be available. NodePort opens a port on nodes subject to cluster networking and exposure conditions. It **does not automatically create a public IP**, open Internet firewalls, or guarantee every node accepts connections under every traffic policy.
 
-Đừng mở NodePort cho production chỉ vì client ngoài cluster cần gọi API mà chưa có đánh giá ingress, TLS, firewall, authentication và logging.
+Do not expose a NodePort in production simply because external clients need to call an API without evaluating ingress, TLS, firewalls, authentication, and logging.
 
-### 9.3. LoadBalancer phụ thuộc controller/hạ tầng
+### 9.3. LoadBalancer Depends on Controller/Infrastructure Integration
 
 ~~~yaml
 spec:
@@ -615,11 +615,11 @@ spec:
       targetPort: 8080
 ~~~
 
-Nếu cluster có tích hợp load balancer, hệ thống có thể cấp địa chỉ/hostname bên ngoài và cấu hình đường traffic phù hợp. Trên cluster không có controller LB tương ứng, Service có thể giữ `EXTERNAL-IP: <pending>`.
+If the cluster has load balancer integration, the system can provision an external IP/hostname and configure the forwarding path. On a cluster without an LB controller, the Service may remain at `EXTERNAL-IP: <pending>`.
 
-**LoadBalancer không tự có TLS, WAF, xác thực và chính sách cấp quyền ứng dụng** trừ khi hạ tầng/đơn vị quản trị cung cấp. Với production phải biết ai sở hữu tài nguyên LB, chi phí, nguồn IP và firewall.
+**A LoadBalancer does not automatically provide TLS, WAF, authentication, or application authorization** unless provided by infrastructure/platform configuration. For production, you must know who owns the LB resource, its cost, IP sources, and firewall rules.
 
-### 9.4. Headless Service không có VIP để kube-proxy chọn backend
+### 9.4. Headless Services Have No VIP for kube-proxy Backend Selection
 
 ~~~yaml
 apiVersion: v1
@@ -636,18 +636,18 @@ spec:
       targetPort: 7000
 ~~~
 
-DNS headless Service có thể trả về **địa chỉ các endpoint** phù hợp, thay vì một ClusterIP duy nhất. Client có thể cần tự chọn backend, nhận diện thành viên và xử lý IP thay đổi.
+DNS for a headless Service can return the **eligible endpoint addresses** directly instead of a single ClusterIP. Clients may need to pick backends themselves, track membership, and handle IP changes.
 
-Đối với StatefulSet, tên Pod có thể được công bố theo mẫu:
+For a StatefulSet, individual Pod names can be published as:
 
 ~~~text
 database-0.database-peers.data.svc.cluster.local
 database-1.database-peers.data.svc.cluster.local
 ~~~
 
-Với namespace `data` và cluster domain mặc định. Để DNS Pod identity hoạt động đúng cần cấu hình StatefulSet `serviceName`, headless Service/labels và trạng thái endpoint phù hợp. **Tên ổn định không tự bảo đảm database replication/quorum/leader**.
+assuming namespace `data` and the default cluster domain. For Pod identity DNS to work properly, configure StatefulSet `serviceName`, headless Service/labels, and endpoint readiness appropriately. **Stable names do not automatically guarantee database replication, quorum, or leader election.**
 
-### 9.5. ExternalName chỉ là DNS alias
+### 9.5. ExternalName Is Only a DNS Alias
 
 ~~~yaml
 apiVersion: v1
@@ -659,57 +659,57 @@ spec:
   externalName: reporting.example.org
 ~~~
 
-Đây là ví dụ DNS tên ngoài, không yêu cầu selector hoặc EndpointSlice do Pod tạo. DNS sẽ trả alias theo cơ chế ExternalName; **không tự proxy kết nối hoặc thay HTTP Host header/TLS SNI**. Một client HTTPS dùng tên Service nội bộ để kiểm tra certificate của đích bên ngoài có thể gặp lỗi tên chứng chỉ nếu không cấu hình đúng.
+This is an external DNS alias example requiring neither a selector nor Pod-generated EndpointSlices. DNS returns an alias per ExternalName semantics; **it does not proxy connections or rewrite HTTP Host headers or TLS SNI**. An HTTPS client using the internal Service name to verify the external target's certificate may hit a certificate name mismatch unless configured properly.
 
-Không dùng ExternalName để “giấu” quyền truy cập hoặc bảo đảm host ngoài đáng tin; DNS và TLS vẫn cần kiểm chứng.
+Do not use ExternalName to "hide" access permissions or imply an external host is trusted; DNS and TLS still require verification.
 
-## 10. An toàn mạng: Service không thay thế NetworkPolicy và RBAC
+## 10. Network Security: Services Do Not Replace NetworkPolicy and RBAC
 
-Service cung cấp **đường kết nối**, không tự quy định ứng dụng nào được quyền gọi. Nếu mọi Pod trong cluster đều có thể tới Service, một API không có authentication vẫn có nguy cơ bị gọi ngoài ý định.
+A Service provides a **connection path**; it does not control which applications are authorized to call it. If any Pod in the cluster can reach a Service, an unauthenticated API remains exposed to unintended callers.
 
-Phải tách:
+You must separate:
 
-- **RBAC:** quyền gọi Kubernetes API (`get service`, `create pod`, v.v.), không phải quyền gửi HTTP tới mọi ClusterIP.
-- **NetworkPolicy:** quy tắc lưu lượng ingress/egress áp cho Pod theo hỗ trợ của CNI và cấu hình network.
-- **Service selector:** lựa chọn backend bằng nhãn, **không phải access-control list**.
-- **TLS/mTLS:** bảo vệ và/hoặc xác thực kết nối ứng dụng.
-- **Authorization ứng dụng:** xác định ai được gọi API, đọc dữ liệu hoặc thực hiện giao dịch.
+- **RBAC:** permissions to call the Kubernetes API (`get service`, `create pod`, etc.), not permission to send HTTP traffic to any ClusterIP.
+- **NetworkPolicy:** ingress/egress traffic rules applied to Pods as supported by the CNI and network configuration.
+- **Service selector:** backend selection by labels, **not an access-control list**.
+- **TLS/mTLS:** protects and/or authenticates application connections.
+- **Application authorization:** determines who may call an API, read data, or execute transactions.
 
-Ví dụ, một Pod hoàn toàn **không được RBAC `get services`** vẫn có thể kết nối tới `http://orders-api` nếu DNS và đường mạng cho phép. Ngược lại, một người có quyền đọc Service YAML có thể vẫn không kết nối được backend vì NetworkPolicy hoặc firewall.
+For example, a Pod completely **lacking RBAC `get services`** can still connect to `http://orders-api` if DNS and the network path allow it. Conversely, someone authorized to read Service YAML may still be unable to reach the backend due to NetworkPolicy or firewalls.
 
-### 10.1. NetworkPolicy thường áp lên Pod, không chỉ Service name
+### 10.1. NetworkPolicy Typically Applies to Pods, Not Just Service Names
 
-Khi client gọi Service ClusterIP, dataplane chuyển traffic tới backend Pod. Việc NetworkPolicy được áp trước/sau NAT và cơ chế chọn địa chỉ phụ thuộc CNI và implementation; **không viết policy dựa trên giả định thiếu kiểm chứng về thứ tự NAT**.
+When a client calls a Service ClusterIP, the dataplane forwards traffic to a backend Pod. Whether NetworkPolicy is evaluated before or after NAT and how address matching works depend on the CNI implementation; **do not write policies based on unverified assumptions about NAT ordering**.
 
-Trong production:
+In production:
 
-1. Xác định Pod đích bằng namespace/labels.
-2. Cho phép ingress từ nhóm Pod nguồn đã được phê duyệt.
-3. Cho phép egress cần thiết, gồm DNS khi áp default-deny egress.
-4. Giới hạn port/protocol.
-5. Kiểm thử từ cả client được phép và client bị chặn.
+1. Identify target Pods using namespace/labels.
+2. Allow ingress only from approved source Pod groups.
+3. Allow necessary egress, including DNS when default-deny egress is enforced.
+4. Restrict ports and protocols.
+5. Test from both allowed clients and blocked clients.
 
-**Không dỡ NetworkPolicy chỉ để làm bài lab Service DNS thành công.** Nếu cluster có default-deny, sử dụng namespace được cấp kèm chính sách hợp lệ hoặc ghi rõ BLOCKED.
+**Never remove a NetworkPolicy just to make a Service DNS lab succeed.** If the cluster enforces default-deny, use an assigned namespace with valid policies or mark the step `BLOCKED`.
 
-### 10.2. Service xuyên namespace không tự xuyên chính sách bảo mật
+### 10.2. Cross-Namespace Services Do Not Bypass Security Policies
 
-Client ở namespace `billing` có thể phân giải tên `orders-api.commerce.svc`, nhưng vẫn phải được phép về **lưu lượng mạng** và **authorization của ứng dụng**. DNS resolve thành công không phải xác nhận truy cập hợp lệ.
+A client in namespace `billing` can resolve `orders-api.commerce.svc`, yet it must still be permitted by **network traffic policies** and **application authorization**. Successful DNS resolution is not authorization to access the service.
 
-## 11. Thực hành: Service ổn định khi hai Pod được thay thế
+## 11. Hands-on Lab: Stable Service While Two Pods Are Replaced
 
-Lab này sử dụng **BusyBox HTTP server** để các Pod trả về tên riêng của mình. Tất cả đối tượng nằm trong namespace riêng `service-lab`, không chỉnh node labels/taints hoặc Service hệ thống. Bạn sẽ đọc Service ClusterIP, DNS, EndpointSlice rồi **scale/rolling restart** Deployment và quan sát Service vẫn giữ tên/IP.
+This lab uses a **BusyBox HTTP server** so each Pod returns its own name. All objects reside in a dedicated namespace `service-lab`, without modifying node labels, taints, or system Services. You will inspect the Service ClusterIP, DNS, and EndpointSlices, then **scale and rolling-restart** the Deployment and observe that the Service retains its name and IP.
 
-**Không chạy trên cluster production.** Nếu tổ chức có image mirror thay vì Docker Hub, thay bằng image BusyBox đã được phép và kiểm tra tính năng `httpd` có sẵn.
+**Do not run on a production cluster.** If your organization uses an image mirror instead of Docker Hub, substitute an approved BusyBox image and verify `httpd` is included.
 
-### 11.1. Điều kiện và kiểm tra context
+### 11.1. Prerequisites and Context Check
 
-Cần có:
+You need:
 
-- `kubectl` kết nối cluster thử nghiệm; quyền tạo namespace hoặc namespace lab được cấp.
-- Quyền tạo/đọc Deployment, Service, Pod và quyền `pods/exec`.
-- Cluster có DNS add-on và dataplane Service hoạt động.
-- Ít nhất một node phù hợp, đủ tài nguyên nhỏ để chạy 2–3 Pod.
-- Image `busybox:1.36` truy cập được hoặc bản mirror tương đương có `httpd` và `wget`.
+- `kubectl` connected to a test cluster; permission to create a namespace or an assigned lab namespace.
+- Permission to create/read Deployments, Services, Pods, and `pods/exec`.
+- A cluster with a working DNS add-on and Service dataplane.
+- At least one suitable node with enough minimal resources for 2–3 Pods.
+- Accessible `busybox:1.36` image or an equivalent mirror with `httpd` and `wget`.
 
 ~~~bash
 kubectl config current-context
@@ -717,7 +717,7 @@ kubectl get nodes -o wide
 kubectl get namespace service-lab
 ~~~
 
-Lệnh cuối có thể trả `NotFound` khi namespace chưa được tạo. Nếu namespace đã tồn tại và không thuộc quyền kiểm soát của bạn, **không sử dụng hay xóa nó**. Sau khi xác nhận context là cluster thử nghiệm:
+The last command may return `NotFound` if the namespace has not been created yet. If the namespace already exists and is not under your control, **do not use or delete it**. After confirming the context is a test cluster:
 
 ~~~bash
 kubectl create namespace service-lab
@@ -728,11 +728,11 @@ kubectl auth can-i create pods/exec -n service-lab
 kubectl auth can-i get endpointslices.discovery.k8s.io -n service-lab
 ~~~
 
-Nếu không có quyền namespace hoặc EndpointSlice, sử dụng namespace/quan sát được quản trị viên cho phép. **Không thêm ClusterRoleBinding** để vượt qua giới hạn của bài lab.
+If you lack namespace creation or EndpointSlice permissions, use an administrator-assigned namespace and permitted read scopes. **Do not add a ClusterRoleBinding** to bypass lab permission boundaries.
 
-### 11.2. Deployment có hai backend HTTP độc lập
+### 11.2. Deployment with Two Independent HTTP Backends
 
-Tạo tệp `echo-api.yaml`:
+Create `echo-api.yaml`:
 
 ~~~yaml
 apiVersion: apps/v1
@@ -817,19 +817,19 @@ spec:
       targetPort: http
 ~~~
 
-**Giải thích thiết kế:**
+**Design notes:**
 
-- Mỗi Pod ghi tên Pod của chính mình vào `/work/www/index.html`, nên client biết backend nào đã trả lời.
-- BusyBox `httpd` phục vụ HTTP trên **8080**, tránh cổng đặc quyền `80` trong container.
-- Service cung cấp cổng **80** và `targetPort: http` trỏ tới named port **8080**.
-- `readinessProbe` kiểm tra endpoint HTTP thực, không chỉ trạng thái tiến trình.
-- `emptyDir` chỉ chứa HTML **giả** tạm thời, không phải storage bền vững. `fsGroup: 10001` giúp tiến trình non-root có quyền ghi cần thiết vào volume theo cơ chế ownership của kubelet.
-- Pod chạy UID non-root, không cần token Kubernetes API; cấu hình security context là một ví dụ hạn chế đặc quyền.
-- `maxSurge: 1` cho phép một Pod bổ sung tạm thời trong rollout, nên cluster cần capacity cho tới ba Pod.
+- Each Pod writes its own Pod name to `/work/www/index.html`, letting clients see which backend responded.
+- BusyBox `httpd` serves HTTP on **8080**, avoiding privileged port `80` inside the container.
+- The Service exposes port **80** and `targetPort: http` points to the named port **8080**.
+- `readinessProbe` checks the real HTTP endpoint, not just process status.
+- `emptyDir` holds temporary **dummy** HTML, not persistent storage. `fsGroup: 10001` gives the non-root process write permissions to the volume via kubelet ownership handling.
+- Pods run with a non-root UID and do not need a Kubernetes API token; the security context demonstrates least-privilege hardening.
+- `maxSurge: 1` allows one temporary extra Pod during a rollout, so the cluster needs capacity for up to three Pods.
 
-Ứng dụng thực tế có thể có đường dẫn, security policy và nhu cầu tài nguyên khác. Đừng áp cấu hình BusyBox lab cho workload production mà không thử nghiệm tương thích.
+Real applications may have different paths, security policies, and resource needs. Do not apply BusyBox lab settings to production workloads without compatibility testing.
 
-Áp dụng:
+Apply:
 
 ~~~bash
 kubectl -n service-lab apply -f echo-api.yaml
@@ -837,9 +837,9 @@ kubectl -n service-lab rollout status deployment/echo-api --timeout=180s
 kubectl -n service-lab get deployment,pods,services -o wide
 ~~~
 
-**PASS khởi tạo:** hai Pod `Ready`, Service `echo-api` có ClusterIP và `80/TCP`. Nếu Pod `ImagePullBackOff`, `FailedMount` hoặc không Ready, xử lý theo Events trước khi đánh giá mạng Service.
+**Initial PASS:** two Pods `Ready`, Service `echo-api` has a ClusterIP and `80/TCP`. If Pods are in `ImagePullBackOff`, `FailedMount`, or NotReady, resolve them via Events before evaluating Service networking.
 
-### 11.3. Đọc ClusterIP và các Pod IP
+### 11.3. Inspect ClusterIP and Pod IPs
 
 ~~~bash
 kubectl -n service-lab get service echo-api -o wide
@@ -849,27 +849,27 @@ kubectl -n service-lab get pods -l app=echo-api -o wide
 kubectl -n service-lab describe service echo-api
 ~~~
 
-Ghi lại trong sổ lab:
+Record in your lab log:
 
-| Thông tin | Trước scale/rollout |
+| Item | Before Scale/Rollout |
 | --- | --- |
 | Service name | `echo-api` |
 | Service namespace | `service-lab` |
-| Service ClusterIP | Giá trị thực từ `get service` |
-| Số replica Ready | Giá trị thực từ `get deployment` |
-| Pod names và Pod UIDs | Các đối tượng Pod hiện tại |
-| Pod IPs | Địa chỉ có thể thay đổi |
+| Service ClusterIP | Actual value from `get service` |
+| Ready replica count | Actual value from `get deployment` |
+| Pod names and Pod UIDs | Current Pod objects |
+| Pod IPs | Addresses that may change |
 
-**Không sao chép IP minh họa trong bài vào ghi chú như kết quả thật.** Nếu muốn so sánh UID:
+**Do not copy illustrative IPs from this lesson into your notes as real output.** To compare UIDs:
 
 ~~~bash
 kubectl -n service-lab get pods -l app=echo-api \
   -o custom-columns=NAME:.metadata.name,UID:.metadata.uid,IP:.status.podIP
 ~~~
 
-Cột `UID` giúp phân biệt Pod cũ và mới ngay cả khi IP tình cờ được tái sử dụng. Để đọc readiness, dùng `kubectl get pods -l app=echo-api` hoặc condition `Ready` theo tên, không đoán theo vị trí phần tử trong mảng `status.conditions`.
+The `UID` column distinguishes old and new Pods even if an IP happens to be reused. To check readiness, inspect `kubectl get pods -l app=echo-api` or the `Ready` condition by name rather than guessing array index positions in `status.conditions`.
 
-### 11.4. Quan sát EndpointSlice
+### 11.4. Inspect EndpointSlices
 
 ~~~bash
 kubectl -n service-lab get endpointslices \
@@ -878,13 +878,13 @@ kubectl -n service-lab get endpointslices \
   -l kubernetes.io/service-name=echo-api -o yaml
 ~~~
 
-Tìm các mục `endpoints[].addresses`, `targetRef.name` và `conditions.ready`. Với hai Pod khỏe, EndpointSlice nên có những địa chỉ Pod phù hợp; có thể nhiều slice hoặc một slice. Sau scale/rollout, theo dõi thay đổi **endpoint addresses, targetRef, conditions**, không chỉ Service ClusterIP.
+Look for `endpoints[].addresses`, `targetRef.name`, and `conditions.ready`. With two healthy Pods, EndpointSlices should contain the corresponding Pod addresses, across one or multiple slices. After scaling or rolling out, observe changes in **endpoint addresses, targetRef, and conditions**, not just the Service ClusterIP.
 
-Nếu bạn không có quyền đọc EndpointSlice, ghi `BLOCKED: EndpointSlice RBAC` cho phép đo này; vẫn có thể quan sát một phần qua `describe service` và Pod đã được phép truy vấn.
+If you lack permission to read EndpointSlices, note `BLOCKED: EndpointSlice RBAC` for this measurement; you can still partially observe endpoints via `describe service` and permitted Pod queries.
 
-### 11.5. Tạo một Pod client trong cùng namespace
+### 11.5. Create a Client Pod in the Same Namespace
 
-Tạo tệp `client.yaml`:
+Create `client.yaml`:
 
 ~~~yaml
 apiVersion: v1
@@ -924,9 +924,9 @@ kubectl -n service-lab apply -f client.yaml
 kubectl -n service-lab wait --for=condition=Ready pod/http-client --timeout=120s
 ~~~
 
-Client này ở **cùng namespace** với Service. Không cần cài curl trong máy cá nhân vì lệnh `wget` chạy bên trong container.
+This client is in the **same namespace** as the Service. You do not need to install `curl` locally because `wget` runs inside the container.
 
-### 11.6. Kiểm tra DNS và HTTP qua Service
+### 11.6. Verify DNS and HTTP Through the Service
 
 ~~~bash
 kubectl -n service-lab exec http-client -- nslookup echo-api
@@ -934,24 +934,24 @@ kubectl -n service-lab exec http-client -- nslookup echo-api.service-lab.svc
 kubectl -n service-lab exec http-client -- wget -qO- http://echo-api/
 ~~~
 
-**Kỳ vọng:** `nslookup` trả ClusterIP Service (theo cấu hình DNS/IP family); `wget` in một dòng:
+**Expected:** `nslookup` returns the Service ClusterIP (per DNS/IP family configuration); `wget` prints a line:
 
 ~~~text
 served-by=echo-api-<pod-suffix>
 ~~~
 
-Đây là placeholder nội dung minh họa, không phải tên Pod thực tế. Để thử nhiều kết nối ngắn trong **một lần exec**:
+This is an illustrative placeholder, not an actual Pod name. To test multiple short connections in **one exec**:
 
 ~~~bash
 kubectl -n service-lab exec http-client -- sh -c \
   'for n in 1 2 3 4 5 6 7 8 9 10; do wget -qO- http://echo-api/; done'
 ~~~
 
-**Có thể** thấy nhiều Pod trả lời, nhưng **không bắt buộc** thấy cả hai hoặc phân bố đều 5/5. Mỗi lệnh wget thường mở một kết nối mới, nhưng dataplane/session policies và trạng thái backend quyết định kết quả.
+You **may** see multiple Pods respond, though it is **not mandatory** to see both or an even 5/5 split. Each `wget` command typically opens a new connection, while dataplane/session policies and backend state determine the outcome.
 
-Trên PowerShell, ký pháp nối dòng `\` không áp dụng như Bash; viết mỗi lệnh `kubectl` trên một dòng và kiểm tra quoting đúng với shell của bạn.
+On PowerShell, `\` line continuation does not behave like Bash; put each `kubectl` command on a single line and verify quoting for your shell.
 
-### 11.7. Mở rộng replica: Service không đổi, EndpointSlice thay đổi
+### 11.7. Scale Replicas: Service Unchanged, EndpointSlice Updated
 
 ~~~bash
 kubectl -n service-lab scale deployment/echo-api --replicas=3
@@ -964,9 +964,9 @@ kubectl -n service-lab get endpointslices \
 kubectl -n service-lab exec http-client -- wget -qO- http://echo-api/
 ~~~
 
-Kỳ vọng số backend Ready tăng từ hai lên ba. `spec.clusterIP` vẫn giữ giá trị đã ghi ban đầu. Nếu Pod thứ ba `Pending` vì thiếu capacity, Service vẫn có thể phục vụ bằng những Pod cũ Ready; bài lab scale chưa PASS nhưng ổn định điểm truy cập có thể quan sát được.
+Expected: Ready backends increase from two to three, while `spec.clusterIP` keeps its initially recorded value. If the third Pod stays `Pending` due to insufficient capacity, the Service can still serve via the existing Ready Pods; the scale lab step does not pass, yet access-point stability remains observable.
 
-Giảm lại về hai replica:
+Scale back down to two replicas:
 
 ~~~bash
 kubectl -n service-lab scale deployment/echo-api --replicas=2
@@ -976,9 +976,9 @@ kubectl -n service-lab get endpointslices \
   -l kubernetes.io/service-name=echo-api
 ~~~
 
-Địa chỉ của Pod bị loại khỏi backend phù hợp; Service name/IP không cần đổi. Không giả định Pod nào bị xóa nếu không kiểm tra Events/replica state.
+The removed Pod's address leaves the eligible backend set; the Service name and IP do not need to change. Do not assume which Pod was deleted without checking Events and replica state.
 
-### 11.8. Rolling restart: Pod UID mới, Service vẫn là điểm truy cập cũ
+### 11.8. Rolling Restart: New Pod UIDs, Same Service Access Point
 
 ~~~bash
 kubectl -n service-lab get pods -l app=echo-api \
@@ -992,15 +992,15 @@ kubectl -n service-lab get service echo-api \
 kubectl -n service-lab exec http-client -- wget -qO- http://echo-api/
 ~~~
 
-**PASS chính:** sau rollout, ít nhất những Pod đã được thay thế có UID mới; tên/IP Pod **có thể** khác (IP có thể được tái sử dụng), trong khi **Service ClusterIP vẫn giống trước**. Client vẫn sử dụng `http://echo-api/`, không phải cập nhật danh sách Pod IP.
+**Main PASS:** after the rollout, replaced Pods have new UIDs; Pod names/IPs **may** differ (though IPs can be reused), while **the Service ClusterIP remains the same as before**. Clients continue calling `http://echo-api/` without updating any list of Pod IPs.
 
-Trong thời gian rollout, một request riêng lẻ vẫn **có thể thất bại** nếu backend chưa drain đúng, cluster quá tải hoặc xảy ra lỗi mạng. Service là điểm truy cập ổn định, không phải SLA không mất request. Nếu lab thất bại do image/permission/kubelet, đọc Events thay vì khẳng định Service lỗi.
+During a rollout, individual requests can still **fail** if backends do not drain properly, the cluster is overloaded, or network errors occur. A Service is a stable access point, not a zero-packet-loss SLA. If the lab fails due to image/permission/kubelet errors, check Events rather than claiming the Service is broken.
 
-## 12. Lab bổ sung: Service có selector sai vẫn có DNS/ClusterIP
+## 12. Bonus Lab: A Service with a Wrong Selector Still Has DNS/ClusterIP
 
-Để minh họa sự khác nhau giữa **Service tồn tại** và **có backend**, tạo Service thứ hai trỏ tới nhãn không xuất hiện.
+To illustrate the difference between **a Service existing** and **having backends**, create a second Service pointing to a nonexistent label.
 
-Tạo file `empty-service.yaml`:
+Create `empty-service.yaml`:
 
 ~~~yaml
 apiVersion: v1
@@ -1017,7 +1017,7 @@ spec:
       targetPort: 8080
 ~~~
 
-Sau khi xác nhận **không Pod nào trong namespace lab mang nhãn ấy**:
+After confirming **no Pod in the lab namespace carries that label**:
 
 ~~~bash
 kubectl -n service-lab get pods \
@@ -1029,25 +1029,25 @@ kubectl -n service-lab get endpointslices \
 kubectl -n service-lab exec http-client -- nslookup echo-empty
 ~~~
 
-**Kỳ vọng:** Service được cấp ClusterIP và tên DNS có thể phân giải; EndpointSlice không chứa backend Ready do selector không khớp. Nếu thử:
+**Expected:** the Service receives a ClusterIP and its DNS name resolves; EndpointSlice contains no Ready backends because the selector matches nothing. If you test:
 
 ~~~bash
 kubectl -n service-lab exec http-client -- wget -T 3 -qO- http://echo-empty/
 ~~~
 
-lệnh có thể **thất bại hoặc timeout** thay vì in response, tùy dataplane và lỗi được trả. Đây là **phép thử lỗi có chủ đích** trên Service lab, không ảnh hưởng `echo-api` đã hoạt động.
+the command is expected to **fail or time out** rather than printing a response, depending on the dataplane and returned error. This is an **intentional fault test** on a lab Service and does not affect the working `echo-api`.
 
-Xóa Service không có backend sau thử nghiệm:
+Delete the backendless Service after testing:
 
 ~~~bash
 kubectl -n service-lab delete service echo-empty --ignore-not-found
 ~~~
 
-Đừng tạo một Service selector sai với tên trùng ứng dụng production: việc thay selector Service thật có thể cắt traffic của người dùng.
+Never create a broken-selector Service with the name of a production application: changing a real Service's selector can cut off user traffic.
 
-## 13. Service không có selector và endpoint do người vận hành quản lý
+## 13. Selectorless Services and Operator-Managed Endpoints
 
-Không phải Service nào cũng chọn Pod bằng `spec.selector`. Một Service **không có selector** có thể sử dụng các EndpointSlice được tạo/quản lý riêng với nhãn liên kết Service, ví dụ để đại diện một backend không thuộc tập Pod selector thông thường.
+Not every Service selects Pods via `spec.selector`. A **selectorless Service** can use separately created/managed EndpointSlices labeled for that Service, for instance to represent a backend outside the normal Pod selector set.
 
 ~~~yaml
 apiVersion: v1
@@ -1061,49 +1061,49 @@ spec:
       targetPort: 9000
 ~~~
 
-**Manifest này chỉ tạo Service, không tạo backend.** Vì không có `selector`, controller không tự suy ra Pod nào để tạo EndpointSlice. Việc quản lý EndpointSlice tương ứng là trách nhiệm của hệ thống hoặc người vận hành được chỉ định.
+**This manifest creates only the Service, not the backend.** Because there is no `selector`, the controller does not infer any Pods to generate EndpointSlices. Managing the corresponding EndpointSlice is the responsibility of a dedicated system or designated operator.
 
-### 13.1. Vì sao không nên tạo tay EndpointSlice cho Service có selector?
+### 13.1. Why You Should Not Manually Create EndpointSlices for a Selector-Based Service
 
-Với Service có selector, controller quản lý những EndpointSlice liên quan. Tạo tay các EndpointSlice giả vào cùng Service mà không hiểu ownership/controller có thể gây routing không mong muốn và xung đột trạng thái.
+For a Service with a selector, the controller manages the associated EndpointSlices. Manually creating artificial EndpointSlices for the same Service without understanding ownership/controllers can cause unintended routing and state conflicts.
 
-EndpointSlice do người vận hành quản lý cần:
+Operator-managed EndpointSlices must have:
 
-- `metadata.labels["kubernetes.io/service-name"]` trỏ đúng Service.
-- Địa chỉ và port thật sự hợp lệ, phù hợp IP family.
-- Ownership/controller labels theo quy định để tránh tranh chấp.
-- Cơ chế cập nhật endpoint khi backend chết/đổi IP.
-- Kiểm soát an toàn, vì một endpoint sai có thể làm lộ traffic tới sai đích.
+- `metadata.labels["kubernetes.io/service-name"]` pointing to the exact Service.
+- Valid IP addresses and ports matching the IP family.
+- Proper ownership/controller labels per convention to avoid contention.
+- A mechanism to update endpoints when backends die or change IPs.
+- Security controls, since a wrong endpoint can leak traffic to the wrong destination.
 
-Ví dụ này **không triển khai trong lab**, tránh vô tình chuyển traffic tới địa chỉ ngoài cluster hoặc vi phạm chính sách mạng.
+This example is **not deployed in the lab** to avoid accidentally routing traffic to external addresses or violating network policies.
 
-### 13.2. Port-forward tới Service không có selector
+### 13.2. Port-Forwarding to a Selectorless Service
 
-Không phải mọi thao tác API server proxy/`kubectl port-forward service/...` đều được hỗ trợ giống Service có selector Pod. Kubernetes hạn chế một số cách proxy tới endpoint không được gắn với Pod nhằm tránh biến API server thành cầu nối tới địa chỉ tùy ý.
+Not all API server proxy / `kubectl port-forward service/...` operations work the same way as with Pod-selector Services. Kubernetes restricts certain proxying to endpoints not backed by Pods to prevent turning the API server into a tunnel to arbitrary addresses.
 
-Vì thế, khi Service selectorless truy cập qua một đường mạng thành công nhưng `kubectl port-forward service/...` thất bại, không nên lập tức kết luận Service/dataplane hỏng. Kiểm tra mô hình backend và giới hạn của công cụ.
+Therefore, if a selectorless Service works over a normal network path while `kubectl port-forward service/...` fails, do not immediately conclude the Service or dataplane is broken. Check the backend model and tool limitations.
 
-## 14. Quy trình chẩn đoán Service không kết nối được
+## 14. Diagnostic Workflow When a Service Is Unreachable
 
-Hãy tách **DNS**, **Service configuration**, **EndpointSlice**, **dataplane**, **NetworkPolicy** và **ứng dụng**.
+Separate **DNS**, **Service configuration**, **EndpointSlice**, **dataplane**, **NetworkPolicy**, and **application**.
 
 ~~~mermaid
 flowchart TD
-    A["Client không gọi được Service"] --> B{"DNS resolve được?"}
-    B -->|Không| C["Kiểm tra tên/namespace,<br/>resolv.conf, CoreDNS, DNS egress"]
-    B -->|Có| D{"Service đúng port/selector?"}
-    D -->|Không| E["Sửa Service spec theo nguồn quản lý"]
-    D -->|Có| F{"Có EndpointSlice Ready?"}
-    F -->|Không| G["Pod labels, readiness,<br/>terminating, targetPort"]
-    F -->|Có| H{"Kết nối trực tiếp backend theo quyền test?"}
-    H -->|Không| I["App listener, Pod IP,<br/>policy, CNI, network"]
-    H -->|Có| J["Dataplane Service, kube-proxy/CNI,<br/>traffic policy, conntrack"]
-    J --> K["Kiểm tra timeout, TLS/HTTP,<br/>client retry và app logs"]
+    A["Client cannot reach Service"] --> B{"Does DNS resolve?"}
+    B -->|No| C["Check name/namespace,<br/>resolv.conf, CoreDNS, DNS egress"]
+    B -->|Yes| D{"Are Service port/selector right?"}
+    D -->|No| E["Fix Service spec at source of truth"]
+    D -->|Yes| F{"Are there Ready EndpointSlices?"}
+    F -->|No| G["Pod labels, readiness,<br/>terminating, targetPort"]
+    F -->|Yes| H{"Does direct backend connect succeed if permitted?"}
+    H -->|No| I["App listener, Pod IP,<br/>policy, CNI, network"]
+    H -->|Yes| J["Service dataplane, kube-proxy/CNI,<br/>traffic policy, conntrack"]
+    J --> K["Check timeouts, TLS/HTTP,<br/>client retries, and app logs"]
 ~~~
 
-Đây là cây điều tra, không phải khuyến nghị mở tường lửa hay bypass policy. Trong cluster production, kiểm tra Pod IP trực tiếp chỉ thực hiện **khi được phép**, vì có thể bỏ qua một số tầng proxy/auth hoặc tuyến luồng chuẩn.
+This is an investigation tree, not a recommendation to open firewalls or bypass policies. In production clusters, direct Pod IP testing should only be done **when authorized**, since it may bypass proxy/auth layers or standard traffic paths.
 
-### 14.1. Bước 1 — Đúng tên và namespace?
+### 14.1. Step 1 — Right Name and Namespace?
 
 ~~~bash
 kubectl config current-context
@@ -1111,36 +1111,36 @@ kubectl -n TEN_NAMESPACE get service TEN_SERVICE -o wide
 kubectl -n TEN_NAMESPACE describe service TEN_SERVICE
 ~~~
 
-Đối chiếu:
+Verify:
 
-- `metadata.name` và namespace.
+- `metadata.name` and namespace.
 - `spec.type`, `spec.clusterIP`, `spec.selector`.
-- `spec.ports[].port`, `targetPort`, `protocol` và tên port.
-- `internalTrafficPolicy`, `externalTrafficPolicy` và `sessionAffinity` nếu được khai báo.
+- `spec.ports[].port`, `targetPort`, `protocol`, and port names.
+- `internalTrafficPolicy`, `externalTrafficPolicy`, and `sessionAffinity` if set.
 
-Nếu client ở namespace khác, thử FQDN tương ứng. Đừng giả định tên ngắn có cùng đích ở mọi namespace.
+If the client is in another namespace, test with the appropriate FQDN. Never assume a short name resolves to the same target across all namespaces.
 
-### 14.2. Bước 2 — DNS hoạt động không?
+### 14.2. Step 2 — Does DNS Work?
 
-Từ một Pod client đã được cấp quyền:
+From an authorized client Pod:
 
 ~~~bash
 kubectl -n TEN_CLIENT_NS exec TEN_CLIENT_POD -- cat /etc/resolv.conf
 kubectl -n TEN_CLIENT_NS exec TEN_CLIENT_POD -- nslookup TEN_SERVICE.TEN_SERVICE_NS.svc
 ~~~
 
-Nếu tên không phân giải:
+If the name does not resolve:
 
-- Pod có `dnsPolicy: ClusterFirst` (hoặc chính sách phù hợp) không?
-- DNS search path và cluster domain có đúng không?
-- DNS add-on có khỏe không?
-- Egress policy có chặn UDP/TCP tới DNS resolver không?
-- NodeLocal DNSCache (nếu có) đang hoạt động không?
-- Có vấn đề IPv4/IPv6, timeout hoặc cache DNS không?
+- Does the Pod have `dnsPolicy: ClusterFirst` (or the appropriate policy)?
+- Are the DNS search paths and cluster domain right?
+- Is the DNS add-on healthy?
+- Does an egress policy block UDP/TCP to the DNS resolver?
+- Is NodeLocal DNSCache (if used) healthy?
+- Are there IPv4/IPv6, timeout, or DNS caching issues?
 
-Đừng thay đổi CoreDNS toàn cluster chỉ vì một Pod dùng `dnsPolicy: None` với cấu hình DNS sai.
+Never modify cluster-wide CoreDNS just because one Pod uses `dnsPolicy: None` with a misconfigured resolver.
 
-### 14.3. Bước 3 — EndpointSlice có backend phù hợp không?
+### 14.3. Step 3 — Does EndpointSlice Have Eligible Backends?
 
 ~~~bash
 kubectl -n TEN_SERVICE_NS get pods --show-labels
@@ -1148,17 +1148,17 @@ kubectl -n TEN_SERVICE_NS get endpointslices \
   -l kubernetes.io/service-name=TEN_SERVICE -o yaml
 ~~~
 
-Nếu không có endpoint:
+If there are no endpoints:
 
-1. Selector của Service có khớp labels Pod không?
-2. Pod có tồn tại trong **cùng namespace** của Service không?
-3. Pod có `Ready=True`, có đang terminating không?
-4. EndpointSlice controller/Service có cảnh báo hoặc giới hạn quyền không?
-5. Service có selector hay là selectorless phải quản lý EndpointSlice thủ công?
+1. Does the Service selector match Pod labels?
+2. Do the Pods exist in the **same namespace** as the Service?
+3. Are Pods `Ready=True` and not terminating?
+4. Are there warnings or permission limits on the EndpointSlice controller/Service?
+5. Does the Service have a selector, or is it selectorless requiring manual EndpointSlice management?
 
-Nếu endpoint có port sai, đối chiếu named `targetPort`, tên containerPort và ứng dụng thực tế lắng nghe.
+If endpoints have the wrong port, compare named `targetPort`, containerPort names, and what the app actually listens on.
 
-### 14.4. Bước 4 — Pod có thực sự phục vụ?
+### 14.4. Step 4 — Is the Pod Actually Serving?
 
 ~~~bash
 kubectl -n TEN_SERVICE_NS get pods -o wide
@@ -1166,142 +1166,142 @@ kubectl -n TEN_SERVICE_NS describe pod TEN_BACKEND_POD
 kubectl -n TEN_SERVICE_NS logs TEN_BACKEND_POD -c TEN_CONTAINER
 ~~~
 
-Một Pod `Running` nhưng readiness HTTP trả 503 thường không được chọn cho Service thông thường. Một Pod `Ready` nhưng ứng dụng lỗi logic có thể vẫn nhận traffic, vì readiness probe chưa phản ánh đúng chất lượng dịch vụ.
+A Pod that is `Running` while its readiness HTTP probe returns 503 will typically not be chosen for a normal Service. A `Ready` Pod with an application logic bug may still receive traffic if its readiness probe does not accurately reflect service quality.
 
-**Không sửa Service để thêm Pod NotReady vào tập backend** chỉ nhằm làm lệnh connect tạm thành công. Cần điều tra startup, probe, dependency và hiệu năng ứng dụng.
+**Do not modify the Service to include NotReady Pods in the backend set** just to make a connect check pass temporarily. Investigate startup, probes, dependencies, and application performance.
 
-### 14.5. Bước 5 — Kiểm tra dataplane và NetworkPolicy
+### 14.5. Step 5 — Check the Dataplane and NetworkPolicy
 
-Nếu DNS đúng, Service/EndpointSlice có backend Ready, app backend hoạt động nhưng client qua ClusterIP vẫn thất bại:
+If DNS is right, Service/EndpointSlices have Ready backends, and the backend app works yet clients still fail via ClusterIP:
 
-- Xem NetworkPolicy ingress/egress của namespace/Pod nguồn và đích.
-- Kiểm tra khả năng chuyển traffic giữa node/Pod qua CNI.
-- Xác nhận kube-proxy hoặc dataplane eBPF đang lập trình thông tin Service/EndpointSlice.
-- Kiểm tra traffic policy Local, IP family, firewall hoặc conntrack saturation.
-- Thử từ nhiều client Pod/nodes để xác định lỗi theo node hoặc phạm vi cluster.
-- Đọc logs/metrics của thành phần mạng qua đội quản trị được cấp quyền.
+- Inspect ingress/egress NetworkPolicies on source and destination namespaces/Pods.
+- Verify Pod-to-Pod traffic across nodes via the CNI.
+- Confirm kube-proxy or the eBPF dataplane is programming Service/EndpointSlice state.
+- Check Local traffic policy, IP family, firewalls, or conntrack saturation.
+- Test from multiple client Pods/nodes to determine whether the issue is node-scoped or cluster-wide.
+- Review network component logs/metrics through authorized administrators.
 
-Không cần trực tiếp chỉnh iptables/nftables/eBPF maps trên node production nếu chưa có runbook chính thức và tác động được đánh giá.
+Do not directly edit iptables/nftables/eBPF maps on production nodes without an official runbook and impact assessment.
 
-## 15. Ma trận lỗi thường gặp khi Service có vẻ “không ổn định”
+## 15. Failure Matrix When a Service Appears "Unstable"
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm chứng đầu tiên |
+| Symptom | Possible Cause | First Check |
 | --- | --- | --- |
-| `Service not found` trong DNS | Sai tên, namespace, DNS search hoặc Service chưa tồn tại | `get service -n`, resolver của Pod |
-| DNS trả ClusterIP nhưng request timeout | Không có endpoint Ready, NetworkPolicy hoặc dataplane lỗi | EndpointSlice, Pod readiness, policies |
-| Service có ClusterIP nhưng không có backend | Selector không khớp hoặc không có Pod Ready | Labels và `EndpointSlice.conditions` |
-| Một phần request lỗi | Trộn Pod backend sai phiên bản/cổng/probe báo Ready sớm | EndpointSlice targetRefs, Pod logs, named ports |
-| `Connection refused` | Backend không listen port đúng hoặc dataplane không có endpoint | Service `targetPort`, app listener, Events |
-| Truy cập qua Pod IP được nhưng Service IP không | Service mapping/dataplane, policy hoặc port mismatch | Service spec, EndpointSlice, traffic policy |
-| Trong namespace A gọi tên ngắn ra sai app | DNS search namespace | Dùng `service.namespace.svc` |
-| Pod mới Running nhưng chưa nhận traffic | Readiness chưa đạt hoặc EndpointSlice chưa cập nhật | Pod Conditions, readiness probe, EndpointSlice |
-| Pod đang terminating vẫn còn connection | Connection tracking và graceful drain | Termination sequence, EndpointSlice conditions, client behavior |
-| Request không phân đều giữa replica | Keep-alive, session affinity, topology, flow selection | Kết nối mới, Service policies, app identity |
-| NodePort không truy cập được từ ngoài | Firewall/routing/exposure, NodePort range, policy | Node reachability, LB/firewall, Service type |
-| `LoadBalancer EXTERNAL-IP: pending` | Không có controller LB hoặc cấp phát thất bại | Controller/events/cloud integration |
-| `ExternalName` HTTPS lỗi TLS | Alias DNS không đổi SNI/Host mặc định | Certificate hostname và client TLS config |
-| Headless DNS trả nhiều Pod IP | Thiết kế headless không có ClusterIP VIP | `clusterIP: None`, EndpointSlice, client discovery |
-| Service hoạt động trước rollout nhưng chết sau rollout | Labels/port/readiness hoặc ứng dụng mới không tương thích | So Pod templates và Service/EndpointSlice |
-| Service tên còn nhưng IP đổi sau rebuild | Service đã bị xóa/tạo lại | Audit/GitOps history, DNS/name, clusterIP lifecycle |
+| `Service not found` in DNS | Wrong name, namespace, DNS search, or Service does not exist | `get service -n`, Pod resolver |
+| DNS returns ClusterIP but requests time out | No Ready endpoints, NetworkPolicy, or dataplane issue | EndpointSlice, Pod readiness, policies |
+| Service has ClusterIP but no backends | Selector mismatch or no Ready Pods | Labels and `EndpointSlice.conditions` |
+| Partial request failures | Mixed incompatible backend versions/ports or overly optimistic readiness probe | EndpointSlice targetRefs, Pod logs, named ports |
+| `Connection refused` | Backend not listening on the right port or dataplane has no endpoints | Service `targetPort`, app listener, Events |
+| Pod IP works but Service IP fails | Service mapping/dataplane, policy, or port mismatch | Service spec, EndpointSlice, traffic policy |
+| Short name in namespace A hits wrong app | DNS search namespace | Use `service.namespace.svc` |
+| New Pod Running but receives no traffic | Readiness not met or EndpointSlice not yet synced | Pod Conditions, readiness probe, EndpointSlice |
+| Terminating Pod still has connections | Connection tracking and graceful drain | Termination sequence, EndpointSlice conditions, client behavior |
+| Requests unevenly distributed across replicas | Keep-alive, session affinity, topology, flow selection | New connections, Service policies, app identity |
+| NodePort unreachable from outside | Firewall/routing/exposure, NodePort range, policy | Node reachability, LB/firewall, Service type |
+| `LoadBalancer EXTERNAL-IP: pending` | Missing LB controller or provisioning failure | Controller/events/cloud integration |
+| `ExternalName` HTTPS TLS error | DNS alias does not change default SNI/Host | Certificate hostname and client TLS config |
+| Headless DNS returns multiple Pod IPs | Headless design without a ClusterIP VIP | `clusterIP: None`, EndpointSlice, client discovery |
+| Service worked before rollout, fails after | Labels/ports/readiness or new app incompatibility | Compare Pod templates and Service/EndpointSlice |
+| Service name kept but IP changed after rebuild | Service was deleted and recreated | Audit/GitOps history, DNS/name, clusterIP lifecycle |
 
-## 16. Những hiểu lầm cần tránh
+## 16. Common Misconceptions to Avoid
 
-**“Service giữ nguyên IP của từng Pod.”** Sai. Service có điểm truy cập riêng; Pod IP có thể thay đổi.
+**"Services keep each Pod's IP constant."** False. A Service has its own access point; Pod IPs can change.
 
-**“Service có ClusterIP nghĩa là đang có backend khỏe.”** Sai. Service vẫn tồn tại khi không có endpoint Ready.
+**"Having a ClusterIP means healthy backends exist."** False. A Service still exists when no Ready endpoints are present.
 
-**“Service tự tìm Deployment cùng tên.”** Sai. Với Service có selector, backend được chọn theo **Pod labels**.
+**"Services automatically find a Deployment of the same name."** False. For selector-based Services, backends are selected by **Pod labels**.
 
-**“Đổi image Deployment thì phải sửa ClusterIP.”** Không trong rollout bình thường của cùng một Service.
+**"Changing the Deployment image requires changing the ClusterIP."** Not during normal rollouts of the same Service.
 
-**“CoreDNS chọn Pod cho từng request.”** Không đối với ClusterIP Service thông thường. DNS trả Service IP, dataplane chọn endpoint.
+**"CoreDNS picks a Pod for each request."** Not for standard ClusterIP Services. DNS returns the Service IP; the dataplane picks the endpoint.
 
-**“Mỗi request HTTP sẽ luân phiên sang Pod khác.”** Không. Keep-alive và load balancing theo flow/kết nối có thể giữ nhiều request trên cùng Pod.
+**"Every HTTP request round-robins to a different Pod."** False. Keep-alive and flow/connection-based load balancing can keep many requests on the same Pod.
 
-**“Kube-proxy luôn là tiến trình proxy HTTP.”** Không. Tùy dataplane có thể là luật mạng hoặc eBPF, chủ yếu phục vụ chuyển traffic cấp transport.
+**"kube-proxy is always an HTTP proxy process."** False. Depending on the dataplane, it may use network rules or eBPF, primarily handling transport-level forwarding.
 
-**“Pod Running sẽ tự động thành endpoint nhận traffic.”** Không nếu readiness hoặc các điều kiện endpoint không đạt trong Service thông thường.
+**"A Running Pod automatically becomes a traffic-serving endpoint."** False if readiness or endpoint conditions are not met in a normal Service.
 
-**“publishNotReadyAddresses làm ứng dụng khỏe.”** Không. Nó thay chính sách công bố địa chỉ, hữu ích cho một số bootstrap nhưng rủi ro nếu dùng để che lỗi readiness.
+**"publishNotReadyAddresses makes the app healthy."** False. It alters address publication policy, useful for some bootstraps but risky if used to hide readiness failures.
 
-**“Service thay thế NetworkPolicy hoặc authentication.”** Không. Tên ổn định không phải kiểm soát truy cập.
+**"Services replace NetworkPolicy or authentication."** False. A stable name is not access control.
 
-**“ClusterIP được kết nối trực tiếp từ mọi mạng ngoài cluster.”** Không. Cần route/exposure phù hợp; thường dùng LB/Ingress/Gateway hoặc cơ chế được quản trị.
+**"ClusterIPs are directly reachable from any external network."** False. Proper routing/exposure is required; usually LB/Ingress/Gateway or managed access is used.
 
-**“NodePort tự có public IP.”** Không. Khả năng truy cập phụ thuộc mạng node, firewall và hạ tầng.
+**"NodePort automatically provides a public IP."** False. Reachability depends on node networking, firewalls, and infrastructure.
 
-**“Headless Service vẫn cho một VIP để cân bằng tải.”** Không. Headless không có ClusterIP ảo thông thường; client nhận endpoint addresses theo DNS.
+**"Headless Services still provide a load-balancing VIP."** False. Headless Services have no normal virtual ClusterIP; clients receive endpoint addresses via DNS.
 
-**“SessionAffinity ClientIP giúp phiên đăng nhập không bao giờ đổi Pod.”** Không. Client IP/NAT, timeout, lỗi backend và churn vẫn ảnh hưởng.
+**"SessionAffinity ClientIP guarantees login sessions never switch Pods."** False. Client IP/NAT, timeouts, backend failures, and churn still affect routing.
 
-**“Service bảo đảm request không mất khi Pod bị xóa.”** Không. Cần readiness/graceful drain, timeout, retry và idempotency phù hợp.
+**"Services guarantee zero dropped requests when Pods are deleted."** False. Readiness/graceful draining, timeouts, retries, and idempotency are still needed.
 
-## 17. Bài tập vận dụng
+## 17. Practice Exercises
 
-1. Deployment có hai Pod IP `10.244.1.10` và `10.244.2.20`. Sau rollout hai Pod bị thay bằng IP mới, nhưng Service `orders-api` không bị xóa. Client nên gọi địa chỉ nào và tại sao?
-2. Service có `port: 80`, `targetPort: 8080`. Client gọi cổng nào, backend cần listen cổng nào?
-3. Service selector là `app: payments`, trong khi Pod template gắn `app: billing`. Điều gì xảy ra với EndpointSlice và DNS ClusterIP?
-4. Vì sao `nslookup orders-api` trả IP thành công nhưng `wget http://orders-api` vẫn có thể thất bại?
-5. Pod mới `Running` nhưng readiness probe trả HTTP 503. Service thông thường có nên route traffic đến nó không?
-6. Client ở namespace `payments` muốn gọi Service `orders-api` trong namespace `commerce`. Tên DNS nào rõ ràng hơn `orders-api`?
-7. Service có `targetPort: http`. Pod phiên bản cũ khai báo named port `http=8080`, phiên bản mới khai báo `http=9090`. Điều kiện nào giúp Service có thể phục vụ cả hai trong rolling update?
-8. Vì sao thử 20 HTTP request bằng một kết nối keep-alive không chứng minh thuật toán round-robin theo request?
-9. Service có ba backend Ready nhưng không thể gọi từ một namespace do NetworkPolicy. Vì sao RBAC `get services` không giải quyết lỗi?
-10. Pod bị xóa có SIGTERM và bắt đầu terminating. EndpointSlice `ready` và `serving` có thể phản ánh những trạng thái gì?
-11. `headless Service` khác ClusterIP Service ra sao về DNS và backend selection?
-12. `ExternalName` có tự proxy HTTPS, đổi Host header hoặc cấp chứng chỉ cho tên Service không?
-13. Với một ClusterIP Service tồn tại, làm sao kiểm tra Service chỉ đang tồn tại hay đã có backend Ready?
-14. Khi mở rộng Deployment từ 2 thành 5 replica, vì sao Service ClusterIP không cần thay đổi?
-15. Nếu xóa Service rồi tạo lại với cùng tên, tại sao không nên dựa trên IP của Service cũ?
-16. Một Service có `internalTrafficPolicy: Local`, client chạy trên node không có backend cục bộ. Vì sao client có thể không kết nối được dù cluster có Pod Ready trên node khác?
-17. Khi backend lỗi sau rollout, vì sao không nên lập tức bật `publishNotReadyAddresses: true`?
-18. Nêu ba dấu hiệu để phân biệt lỗi DNS, lỗi endpoint selector/readiness và lỗi ứng dụng sau khi backend đã được chọn.
+1. A Deployment has two Pods with IPs `10.244.1.10` and `10.244.2.20`. After a rollout, both Pods are replaced with new IPs, while the `orders-api` Service is not deleted. Which address should clients call and why?
+2. A Service has `port: 80` and `targetPort: 8080`. Which port do clients call, and which port must the backend listen on?
+3. A Service selector is `app: payments`, while the Pod template sets `app: billing`. What happens to EndpointSlices and ClusterIP DNS?
+4. Why can `nslookup orders-api` succeed in returning an IP while `wget http://orders-api` still fails?
+5. A new Pod is `Running` but its readiness probe returns HTTP 503. Should a normal Service route traffic to it?
+6. A client in namespace `payments` wants to call Service `orders-api` in namespace `commerce`. Which DNS name is clearer than `orders-api`?
+7. A Service has `targetPort: http`. Old Pods declare named port `http=8080`, and new Pods declare `http=9090`. What conditions allow the Service to serve both during a rolling update?
+8. Why does sending 20 HTTP requests over a single keep-alive connection fail to test per-request round-robin behavior?
+9. A Service has three Ready backends but cannot be called from another namespace due to NetworkPolicy. Why does RBAC `get services` not fix this error?
+10. A Pod is deleted with SIGTERM and enters terminating state. What states might EndpointSlice `ready` and `serving` reflect?
+11. How does a `headless Service` differ from a ClusterIP Service in DNS and backend selection?
+12. Does `ExternalName` proxy HTTPS, rewrite the Host header, or issue certificates for the Service name?
+13. Given an existing ClusterIP Service, how do you verify whether the Service merely exists or actually has Ready backends?
+14. When scaling a Deployment from 2 to 5 replicas, why does the Service ClusterIP not need to change?
+15. If a Service is deleted and recreated with the same name, why should you not rely on the old Service IP?
+16. A Service has `internalTrafficPolicy: Local`, and a client runs on a node with no local backend. Why can the client fail to connect even though Ready Pods exist on other nodes?
+17. When backends fail after a rollout, why should you not immediately enable `publishNotReadyAddresses: true`?
+18. Name three signs that distinguish a DNS failure, a selector/readiness endpoint failure, and an application failure after a backend is chosen.
 
-### Gợi ý đáp án
+### Suggested Answers
 
-- **Câu 1:** dùng tên Service/DNS hoặc ClusterIP trong vòng đời Service, không giữ Pod IP.
-- **Câu 2:** client gọi Service port 80; backend phải listen 8080.
-- **Câu 3:** Service không chọn được Pod theo nhãn; DNS ClusterIP vẫn có thể tồn tại.
-- **Câu 4:** DNS chỉ giải tên; backend có thể rỗng/không Ready, port hoặc mạng lỗi.
-- **Câu 5:** không theo lựa chọn endpoint thông thường; cần readiness đúng và đợi Pod sẵn sàng.
-- **Câu 6:** `orders-api.commerce.svc` hoặc FQDN theo cluster domain.
-- **Câu 7:** Pod có port name `http` đúng và listener tương ứng; EndpointSlice/ready conditions được cập nhật.
-- **Câu 8:** Service thường chọn theo flow/kết nối và có thể giữ backend cho HTTP keep-alive.
-- **Câu 9:** RBAC kiểm soát API server; NetworkPolicy/CNI kiểm soát traffic giữa Pod.
-- **Câu 10:** ready thường false khi terminating; serving có thể true trong lúc Pod tiếp tục drain.
-- **Câu 11:** headless trả địa chỉ endpoint, không cung cấp VIP ClusterIP bình thường.
-- **Câu 12:** không; chỉ là DNS alias, client/TLS phải tự xử lý tên đích.
-- **Câu 13:** đọc Service selector, EndpointSlice addresses/conditions và Pod readiness.
-- **Câu 14:** Service tách danh tính mạng khỏi tập backend được cập nhật động.
-- **Câu 15:** IP cấp lại có thể khác; DNS/tên là định danh logic phù hợp hơn.
-- **Câu 16:** policy Local có thể chỉ chọn endpoint trên node của client, nên không có endpoint địa phương.
-- **Câu 17:** không sửa lỗi readiness/app, còn có thể đưa traffic tới backend chưa phục vụ.
-- **Câu 18:** DNS: lookup lỗi; selector/readiness: DNS được nhưng endpoint rỗng; app: endpoint Ready nhưng listener/log/HTTP sai hoặc backend timeout.
+- **Q1:** Use the Service name/DNS or ClusterIP over the Service's lifetime; do not store Pod IPs.
+- **Q2:** Clients call Service port 80; the backend must listen on 8080.
+- **Q3:** The Service selects no Pods by label; ClusterIP DNS can still exist.
+- **Q4:** DNS only resolves names; backends may be empty/NotReady, or ports/networking may be misconfigured.
+- **Q5:** Not under normal endpoint selection; fix readiness and wait for the Pod to become Ready.
+- **Q6:** `orders-api.commerce.svc` or the FQDN matching the cluster domain.
+- **Q7:** Pods have the matching `http` port name and corresponding listener; EndpointSlice/ready conditions are updated.
+- **Q8:** Services typically select per flow/connection and keep the same backend across HTTP keep-alive.
+- **Q9:** RBAC governs API server access; NetworkPolicy/CNI governs traffic between Pods.
+- **Q10:** `ready` is usually false while terminating; `serving` may be true while the Pod drains.
+- **Q11:** Headless returns endpoint addresses rather than providing a normal ClusterIP VIP.
+- **Q12:** No; it is only a DNS alias, so client/TLS must handle the target name.
+- **Q13:** Inspect the Service selector, EndpointSlice addresses/conditions, and Pod readiness.
+- **Q14:** Services decouple network identity from the dynamically updated backend set.
+- **Q15:** Reallocated IPs can differ; DNS/Service names are the proper logical identity.
+- **Q16:** Local policy restricts selection to endpoints on the client's node, so no local endpoint exists.
+- **Q17:** It does not fix readiness/app issues and can send traffic to unready backends.
+- **Q18:** DNS: lookup fails; selector/readiness: DNS succeeds but endpoints are empty; app: Ready endpoints exist, but listener/logs/HTTP fail or the backend times out.
 
-## 18. Checklist thiết kế Service an toàn cho production
+## 18. Production Service Design Checklist
 
-| Kiểm tra | Bằng chứng cần có |
+| Check | Required Evidence |
 | --- | --- |
-| Tên/namespace rõ ràng | Service name, namespace, DNS convention, cross-namespace calls |
-| Service type đúng nhu cầu | Chỉ dùng ClusterIP khi nội bộ; đánh giá LB/NodePort exposure |
-| Selector chính xác, không quá rộng | Pod labels từ Deployment/StatefulSet khớp và không lẫn ứng dụng khác |
-| Port mapping đúng | `port`, `targetPort`, named ports, protocol và listener thực tế |
-| Backend readiness có ý nghĩa | Probe phản ánh khả năng phục vụ ứng dụng |
-| Có cơ chế graceful shutdown | SIGTERM, readiness drain, terminationGracePeriodSeconds, timeout |
-| Client có timeout/retry phù hợp | Idempotency cho thao tác có side effect, không retry mù quáng |
-| DNS hoạt động và có cache policy | Cluster domain, resolver, CoreDNS health, DNS egress |
-| EndpointSlice được quan sát | Endpoint addresses, ready/serving/terminating và độ trễ cập nhật |
-| Dataplane đáng tin cậy | kube-proxy/CNI/eBPF, Service routing metrics, NetworkPolicy |
-| Không lạm dụng session affinity | Session store hoặc thiết kế stateless hợp lý |
-| Có kiểm soát mạng và xác thực | NetworkPolicy, TLS/mTLS và authorization ứng dụng |
-| Traffic policy phù hợp | Local/Cluster/topology, source IP và failure domains |
-| Sẵn sàng scale và rollout | maxSurge/maxUnavailable, capacity, readiness, EndpointSlice cập nhật |
-| Không hardcode Pod/ClusterIP tùy tiện | Dùng DNS service name và quản lý vòng đời Service |
-| Có cảnh báo và runbook | DNS lookup, empty endpoint, request errors, latency, backend readiness |
+| Clear name/namespace | Service name, namespace, DNS conventions, cross-namespace calls |
+| Appropriate Service type | Use ClusterIP for internal traffic; review LB/NodePort exposure |
+| Precise, non-overbroad selector | Pod labels from Deployment/StatefulSet match without mixing other apps |
+| Correct port mapping | `port`, `targetPort`, named ports, protocol, and actual listener |
+| Meaningful backend readiness | Probes reflect real application ability to serve |
+| Graceful shutdown implemented | SIGTERM, readiness drain, `terminationGracePeriodSeconds`, timeouts |
+| Client timeouts and retries | Idempotency for side-effecting operations; no blind retries |
+| Working DNS and cache policy | Cluster domain, resolver, CoreDNS health, DNS egress |
+| EndpointSlices observed | Endpoint addresses, ready/serving/terminating, update latency |
+| Reliable dataplane | kube-proxy/CNI/eBPF, Service routing metrics, NetworkPolicy |
+| No abuse of session affinity | External session store or proper stateless design |
+| Network controls and auth | NetworkPolicy, TLS/mTLS, and application authorization |
+| Appropriate traffic policy | Local/Cluster/topology, source IP, and failure domains |
+| Ready for scaling and rollouts | maxSurge/maxUnavailable, capacity, readiness, EndpointSlice updates |
+| No hardcoded Pod/ClusterIPs | Use Service DNS names and manage Service lifecycle |
+| Alerts and runbooks | DNS lookups, empty endpoints, request errors, latency, backend readiness |
 
-## 19. Dọn dẹp bài thực hành
+## 19. Lab Cleanup
 
-Trước khi xóa, xác nhận namespace chỉ có tài nguyên thử nghiệm do bạn sở hữu:
+Before deleting, verify the namespace contains only test resources you own:
 
 ~~~bash
 kubectl -n service-lab get deployment,pods,services
@@ -1310,7 +1310,7 @@ kubectl -n service-lab get pvc
 kubectl -n service-lab get secrets,configmaps
 ~~~
 
-Nếu đang dùng **namespace dùng chung**, chỉ xóa các tài nguyên lab:
+If using a **shared namespace**, delete only the lab resources:
 
 ~~~bash
 kubectl -n service-lab delete pod http-client --ignore-not-found
@@ -1318,14 +1318,14 @@ kubectl -n service-lab delete deployment echo-api --ignore-not-found
 kubectl -n service-lab delete service echo-api echo-empty --ignore-not-found
 ~~~
 
-Nếu `service-lab` là namespace **do bạn tạo riêng**, đã xác minh không có dữ liệu hoặc workload khác cần giữ, có thể xóa namespace:
+If `service-lab` is a namespace **you created exclusively** and you verified there is no other data or workload to keep, you can delete the namespace:
 
 ~~~bash
 kubectl delete namespace service-lab
 ~~~
 
-**Không xóa namespace của người khác.** Xóa namespace có thể dọn nhiều loại tài nguyên namespaced, kể cả PVC và Secret; `kubectl get all` không liệt kê đầy đủ các loại đối tượng. Bài này không cần sửa Service mặc định, CoreDNS, node networking, kube-proxy, firewall hoặc NetworkPolicy của cluster.
+**Never delete someone else's namespace.** Deleting a namespace removes many types of namespaced resources, including PVCs and Secrets; `kubectl get all` does not list every object type. This lesson does not require modifying default Services, CoreDNS, node networking, kube-proxy, firewalls, or cluster NetworkPolicies.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Service cung cấp một điểm truy cập logic ổn định cho nhóm Pod thay đổi:** client gọi tên DNS/ClusterIP của Service; `spec.selector` chọn Pod theo labels, EndpointSlice công bố địa chỉ/cổng và điều kiện endpoint, còn dataplane chuyển traffic tới backend phù hợp. Khi Deployment scale hoặc rolling update, Pod names/UID/IP có thể đổi, nhưng **Service name và ClusterIP vẫn giữ trong vòng đời Service**, không cần client biết từng Pod. DNS phân giải tên, không xác minh ứng dụng khỏe; Service có ClusterIP không đồng nghĩa có endpoint Ready. Readiness, graceful termination, NetworkPolicy, timeouts, retries và thiết kế idempotent vẫn cần thiết. ClusterIP, NodePort, LoadBalancer, headless Service và ExternalName có ngữ nghĩa khác nhau, phải chọn theo nhu cầu networking. **Hiểu tách biệt danh tính Service, danh sách backend và vòng đời Pod là nền tảng để triển khai workload Kubernetes linh hoạt, quan sát được và vận hành an toàn.**
+**A Service provides a stable logical access point for a changing set of Pods:** clients call the Service's DNS name or ClusterIP; `spec.selector` selects Pods by labels, EndpointSlice publishes addresses/ports and endpoint conditions, and the dataplane forwards traffic to eligible backends. When a Deployment scales or performs a rolling update, Pod names, UIDs, and IPs may change, while **the Service name and ClusterIP remain stable for the Service's lifetime**, freeing clients from tracking individual Pods. DNS resolves names without verifying application health; a Service having a ClusterIP does not imply Ready endpoints exist. Readiness, graceful termination, NetworkPolicy, timeouts, retries, and idempotent design remain essential. ClusterIP, NodePort, LoadBalancer, headless Services, and ExternalName have distinct semantics and must be chosen according to networking needs. **Understanding the separation between Service identity, backend lists, and Pod lifecycles is fundamental to deploying flexible, observable, and safely operated Kubernetes workloads.**

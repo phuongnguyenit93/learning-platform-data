@@ -1,30 +1,30 @@
-# Đăng ký catalog descriptor của thành phần mới
+# Registering the Catalog Descriptor of a New Component
 
-> **Học phần:** DEVOPS_BACKSTAGE  
-> **Chương:** Quy trình Scaffolder  
-> **Mục tiêu:** Hoàn thiện vòng đời tạo thành phần bằng Backstage Software Templates: sinh descriptor trong repository, publish mã nguồn lên SCM, đăng ký descriptor với Software Catalog và xác minh entity đã được tiếp nhận. Bài học tập trung vào action catalog:register, dữ liệu đầu vào/đầu ra, repository con trong monorepo, quyền truy cập và xử lý lỗi.
+> **Module:** DEVOPS_BACKSTAGE  
+> **Chapter:** Scaffolder Workflows  
+> **Objective:** Complete the component creation lifecycle using Backstage Software Templates: generate the descriptor in the repository, publish source code to SCM, register the descriptor with the Software Catalog, and verify that the entity has been ingested. This lesson focuses on the `catalog:register` action, its inputs/outputs, nested paths in monorepos, access permissions, and error handling.
 
-## 1. Vai trò của bước đăng ký trong Scaffolder workflow
+## 1. Role of the Registration Step in a Scaffolder Workflow
 
-Một Software Template thường thực hiện nhiều bước liên tiếp: thu thập thông tin, tạo nội dung từ skeleton, publish repository và đăng ký component vào Software Catalog. Bước đăng ký kết nối repository vừa được tạo với Catalog để component có thể được tìm kiếm, xem owner, quan hệ System, API và các liên kết vận hành.
+A Software Template typically performs several consecutive steps: collecting information, generating content from a skeleton, publishing a repository, and registering the component in the Software Catalog. The registration step connects the newly created repository with the Catalog so the component can be searched and its owner, System relationships, APIs, and operational links can be viewed.
 
-Một workflow điển hình:
+A typical workflow:
 
-1. Người dùng chọn template và nhập tên, owner, system cùng repository đích.
-2. Scaffolder tạo workspace cho lần chạy.
-3. Action fetch:template dựng các file từ skeleton và thay placeholder.
-4. Action publish:github hoặc provider tương ứng tạo repository và đẩy nội dung lên SCM.
-5. Action catalog:register đăng ký URL của file descriptor với Catalog.
-6. Catalog tiếp nhận, đọc và xử lý descriptor để tạo entity.
-7. Scaffolder trả liên kết repository và entity Catalog cho người dùng.
+1. The user selects a template and enters the name, owner, system, and target repository.
+2. Scaffolder creates a workspace for the run.
+3. The `fetch:template` action builds files from the skeleton and replaces placeholders.
+4. The `publish:github` action (or equivalent provider action) creates the repository and pushes the contents to SCM.
+5. The `catalog:register` action registers the descriptor file's URL with the Catalog.
+6. The Catalog ingests, reads, and processes the descriptor to create the entity.
+7. Scaffolder returns the repository link and Catalog entity link to the user.
 
-Bước register thường nằm sau publish vì Catalog cần một URL có thể truy cập tới descriptor đã được lưu ở SCM. Nếu đăng ký trước khi file tồn tại hoặc trước khi repository được publish, Catalog có thể không đọc được nguồn.
+The register step typically comes after publish because the Catalog needs an accessible URL pointing to the descriptor already stored in SCM. If registration runs before the file exists or before the repository is published, the Catalog cannot read the source.
 
 ~~~mermaid
 flowchart TD
-  User["Người dùng điền template"]
+  User["User fills out template"]
   Form["Validate parameters"]
-  Fetch["fetch:template<br/>Tạo workspace"]
+  Fetch["fetch:template<br/>Create workspace"]
   Publish["publish:github / gitlab / bitbucket"]
   Register["catalog:register"]
   Location["Catalog Location"]
@@ -37,19 +37,19 @@ flowchart TD
   Publish --> Output
 ~~~
 
-## 2. Phân biệt catalog descriptor, Location và Catalog entity
+## 2. Distinguishing Catalog Descriptor, Location, and Catalog Entity
 
-Ba đối tượng thường xuất hiện trong workflow nhưng có vai trò khác nhau:
+Three objects commonly appear in the workflow but serve different roles:
 
-| Đối tượng | Ý nghĩa | Nơi tồn tại |
+| Object | Meaning | Where It Exists |
 | --- | --- | --- |
-| Catalog descriptor | File YAML mô tả Component, API, Resource, System hoặc Location | Repository hoặc URL nguồn |
-| Location registration | Bản ghi cho Catalog biết URL nào cần tiếp nhận | Software Catalog |
-| Catalog entity | Entity đã được đọc, validate, xử lý và lưu trong Catalog | Catalog database/API |
+| Catalog descriptor | YAML file describing a Component, API, Resource, System, or Location | Repository or source URL |
+| Location registration | Record telling the Catalog which URL to ingest | Software Catalog |
+| Catalog entity | Entity that has been read, validated, processed, and stored in the Catalog | Catalog database/API |
 
-Ví dụ file catalog-info.yaml mô tả Component payments-api. Action catalog:register đăng ký URL tới file này. Catalog đọc file và tạo entity component:default/payments-api.
+For example, `catalog-info.yaml` describes the Component `payments-api`. The `catalog:register` action registers the URL to this file. The Catalog reads the file and creates the entity `component:default/payments-api`.
 
-Đăng ký descriptor không có nghĩa action ghi trực tiếp một Component vào database. Nó tạo Location để Catalog tiếp nhận dữ liệu từ source of truth. File YAML vẫn được quản lý trong Git; thay đổi metadata về sau cần được commit vào repository và Catalog refresh/ingest lại.
+Registering a descriptor does not mean the action writes a Component directly to the database. It creates a Location so the Catalog ingests data from the source of truth. The YAML file remains managed in Git; later metadata changes need to be committed to the repository and refreshed/re-ingested by the Catalog.
 
 ~~~mermaid
 flowchart LR
@@ -60,13 +60,13 @@ flowchart LR
   Entity --> UI["Catalog UI / API"]
 ~~~
 
-Điều này giúp giữ lịch sử thay đổi descriptor trong Git, hỗ trợ code review và cho phép Catalog tái tạo dữ liệu từ nguồn có thẩm quyền.
+This keeps descriptor change history in Git, supports code review, and enables the Catalog to reconstruct data from the authoritative source.
 
-## 3. Chuẩn bị descriptor trước khi đăng ký
+## 3. Preparing the Descriptor Before Registration
 
-Một Component descriptor tối thiểu thường khai báo apiVersion, kind, metadata.name và spec.type. Với thành phần được vận hành trong tổ chức, nên khai báo owner, lifecycle và System nếu đã có entity tương ứng.
+A minimal Component descriptor typically declares `apiVersion`, `kind`, `metadata.name`, and `spec.type`. For components operated within an organization, `owner`, `lifecycle`, and `System` should also be declared if corresponding entities exist.
 
-Ví dụ catalog-info.yaml:
+Example `catalog-info.yaml`:
 
 ~~~yaml
 apiVersion: backstage.io/v1alpha1
@@ -74,7 +74,7 @@ kind: Component
 metadata:
   name: payments-api
   title: Payments API
-  description: API xử lý giao dịch thanh toán
+  description: API for processing payment transactions
   tags:
     - java
     - spring-boot
@@ -88,23 +88,23 @@ spec:
   system: system:default/commerce
 ~~~
 
-Ý nghĩa các trường:
+Field meanings:
 
-- apiVersion xác định phiên bản descriptor schema.
-- kind xác định loại entity; ví dụ Component.
-- metadata.name là định danh ổn định của entity trong namespace.
-- metadata.title và description giúp Catalog hiển thị thông tin dễ đọc.
-- spec.type phân loại component, ví dụ service, website hoặc library.
-- spec.lifecycle thể hiện giai đoạn vòng đời theo quy ước tổ chức.
-- spec.owner trỏ tới User hoặc Group chịu trách nhiệm.
-- spec.system gắn component với System.
-- annotations cung cấp metadata cho plugin, ví dụ TechDocs.
+- `apiVersion` specifies the descriptor schema version.
+- `kind` specifies the entity kind; for example, `Component`.
+- `metadata.name` is the stable identifier of the entity within its namespace.
+- `metadata.title` and `description` help the Catalog display readable information.
+- `spec.type` classifies the component, such as `service`, `website`, or `library`.
+- `spec.lifecycle` represents the lifecycle stage per organizational conventions.
+- `spec.owner` points to the responsible User or Group.
+- `spec.system` associates the component with a System.
+- `annotations` provide metadata for plugins, such as TechDocs.
 
-Entity reference đầy đủ của ví dụ là component:default/payments-api. Group và System được tham chiếu phải tồn tại hoặc được Catalog đồng bộ theo nguồn phù hợp. Đừng dùng tên owner tùy ý chỉ vì form cho nhập text.
+The full entity reference for the example is `component:default/payments-api`. Referenced Groups and Systems must exist or be synced into the Catalog from an appropriate source. Do not use arbitrary owner names just because a form allows text input.
 
-### 3.1. Descriptor phải được sinh đúng từ template
+### 3.1. The Descriptor Must Be Properly Generated by the Template
 
-Trong skeleton, descriptor có thể chứa placeholder:
+In the skeleton, the descriptor can contain placeholders:
 
 ~~~yaml
 apiVersion: backstage.io/v1alpha1
@@ -119,12 +119,12 @@ spec:
   system: ${{ values.system }}
 ~~~
 
-Action fetch:template nhận giá trị từ parameters và render file:
+The `fetch:template` action receives values from `parameters` and renders the file:
 
 ~~~yaml
 steps:
   - id: fetch
-    name: Tạo source và descriptor
+    name: Create source and descriptor
     action: fetch:template
     input:
       url: ./skeleton
@@ -135,58 +135,58 @@ steps:
         system: ${{ parameters.system }}
 ~~~
 
-Kiểm tra đường dẫn file trong workspace trước publish. Nếu skeleton không chứa catalog-info.yaml, sai tên file hoặc render placeholder thành chuỗi rỗng, action register sẽ không thể tạo entity mong muốn.
+Verify the file path in the workspace before publishing. If the skeleton is missing `catalog-info.yaml`, has the wrong file name, or renders placeholders as empty strings, the `register` action will not be able to create the expected entity.
 
-## 4. catalog:register nhận những input nào?
+## 4. What Inputs Does catalog:register Accept?
 
-Action built-in catalog:register hỗ trợ hai dạng input chính. Chọn một trong hai dạng cho mỗi step.
+The built-in `catalog:register` action supports two main input forms. Choose one of the two forms for each step.
 
-| Input | Dùng khi | Ý nghĩa |
+| Input | When Used | Meaning |
 | --- | --- | --- |
-| catalogInfoUrl | Đã biết URL tuyệt đối của file descriptor | Đăng ký trực tiếp URL tới catalog descriptor |
-| repoContentsUrl + catalogInfoPath | Có URL gốc của repository directory tree | Dùng SCM integration để giải quyết đường dẫn descriptor từ root repository |
-| optional | Location có thể đã được đăng ký và workflow chấp nhận trường hợp đó | Cho phép registration có tính tùy chọn; mặc định false |
+| catalogInfoUrl | Absolute URL of the descriptor file is already known | Registers the URL pointing directly to the catalog descriptor |
+| repoContentsUrl + catalogInfoPath | Root URL of the repository directory tree is available | Uses SCM integration to resolve the descriptor path from the repository root |
+| optional | Location might already be registered and the workflow accepts that case | Makes registration optional; defaults to `false` |
 
-### 4.1. Dùng repoContentsUrl và catalogInfoPath
+### 4.1. Using repoContentsUrl and catalogInfoPath
 
-Đây là cách thường dùng sau action publish. repoContentsUrl phải là URL tuyệt đối trỏ tới root directory tree của repository. catalogInfoPath là đường dẫn tương đối từ root repository tới file descriptor; nếu bỏ qua, action dùng /catalog-info.yaml.
+This is the standard approach after a publish action. `repoContentsUrl` must be an absolute URL pointing to the root directory tree of the repository. `catalogInfoPath` is the relative path from the repository root to the descriptor file; if omitted, the action uses `/catalog-info.yaml`.
 
 ~~~yaml
 - id: register
-  name: Đăng ký component vào Catalog
+  name: Register component in Catalog
   action: catalog:register
   input:
     repoContentsUrl: ${{ steps.publish.output.repoContentsUrl }}
     catalogInfoPath: /catalog-info.yaml
 ~~~
 
-Action dùng SCM integration phù hợp với host của repoContentsUrl để resolve URL của descriptor. Vì vậy, host tương ứng phải được cấu hình trong integrations của Backstage.
+The action uses the SCM integration matching the host of `repoContentsUrl` to resolve the descriptor's URL. Therefore, that host must be configured in Backstage's `integrations`.
 
-Không tự thay repoContentsUrl bằng remoteUrl hoặc URL trang repository nếu output publish action đã cung cấp repoContentsUrl. Hai URL có mục đích khác nhau: remoteUrl thường dùng để tạo liên kết cho người dùng, còn repoContentsUrl là đầu vào cho thao tác đọc nội dung repository.
+Do not substitute `remoteUrl` or the repository webpage URL for `repoContentsUrl` if the publish action output already provides `repoContentsUrl`. The two URLs serve different purposes: `remoteUrl` is typically used to create a link for users, whereas `repoContentsUrl` is an input for reading repository contents.
 
-### 4.2. Dùng catalogInfoUrl
+### 4.2. Using catalogInfoUrl
 
-Nếu descriptor đã tồn tại và có URL tuyệt đối, có thể truyền trực tiếp:
+If the descriptor already exists and has an absolute URL, it can be passed directly:
 
 ~~~yaml
 - id: register-existing
-  name: Đăng ký descriptor có sẵn
+  name: Register existing descriptor
   action: catalog:register
   input:
     catalogInfoUrl: ${{ parameters.catalogInfoUrl }}
 ~~~
 
-URL phải trỏ tới file descriptor có thể được Backstage đọc qua integration/URL Reader. Đây là cách phù hợp khi template onboarding một repository có sẵn hoặc khi URL descriptor được lấy từ một bước trước đó.
+The URL must point to a descriptor file that Backstage can read via an integration/URL Reader. This approach fits templates that onboard an existing repository or when the descriptor URL comes from an earlier step.
 
-Không truyền đồng thời catalogInfoUrl và repoContentsUrl trong cùng input. Schema của action chọn một trong hai dạng.
+Do not pass both `catalogInfoUrl` and `repoContentsUrl` in the same input. The action schema selects one of the two forms.
 
-### 4.3. optional có ý nghĩa gì?
+### 4.3. What Does optional Mean?
 
-Mặc định optional là false. Khi location đã tồn tại, thao tác add location có thể trả lỗi conflict và step thất bại. Đặt optional: true khi workflow chấp nhận location có thể đã được đăng ký trước đó.
+By default, `optional` is `false`. When the location already exists, the add location operation may return a conflict error and fail the step. Set `optional: true` when the workflow accepts that the location may already have been registered beforehand.
 
 ~~~yaml
 - id: register
-  name: Đảm bảo descriptor đã được đăng ký
+  name: Ensure descriptor is registered
   action: catalog:register
   input:
     repoContentsUrl: ${{ steps.publish.output.repoContentsUrl }}
@@ -194,18 +194,18 @@ Mặc định optional là false. Khi location đã tồn tại, thao tác add l
     optional: true
 ~~~
 
-Trong implementation hiện hành, optional cho phép bỏ qua lỗi khi đăng ký và lỗi trong lượt dry-run tiếp theo. Vì vậy không nên dùng nó để che mọi lỗi Catalog. Khi bật optional, workflow cần kiểm tra output, xác minh entity trong Catalog và có bước theo dõi riêng nếu URL hoặc descriptor không hợp lệ.
+In the current implementation, `optional` ignores errors during registration as well as errors during the subsequent dry-run pass. Therefore, it should not be used to mask all Catalog errors. When enabling `optional`, the workflow should inspect outputs, verify the entity in the Catalog, and have separate monitoring if the URL or descriptor is invalid.
 
-## 5. Đầu ra của action và cách dùng trong workflow
+## 5. Action Outputs and How to Use Them in Workflows
 
-catalog:register cung cấp các output quan trọng:
+`catalog:register` provides key outputs:
 
-| Output | Ý nghĩa | Cách dùng |
+| Output | Meaning | How to Use |
 | --- | --- | --- |
-| catalogInfoUrl | URL descriptor đã được resolve | Log tham chiếu hoặc hiển thị liên kết nguồn nếu cần |
-| entityRef | Entity reference được phát hiện trong lượt phân tích descriptor | Tạo liên kết mở entity trong Catalog |
+| catalogInfoUrl | Resolved descriptor URL | Reference logs or display the source link if needed |
+| entityRef | Entity reference discovered during descriptor analysis | Create a link to open the entity in the Catalog |
 
-Ví dụ output template:
+Example template output:
 
 ~~~yaml
 output:
@@ -217,32 +217,32 @@ output:
       entityRef: ${{ steps.register.output.entityRef }}
 ~~~
 
-Không nhầm entityRef với catalogInfoUrl. entityRef là định danh entity như component:default/payments-api; catalogInfoUrl là URL của file YAML nguồn.
+Do not confuse `entityRef` with `catalogInfoUrl`. `entityRef` is an entity identifier such as `component:default/payments-api`; `catalogInfoUrl` is the URL of the source YAML file.
 
-Trong implementation hiện hành, action chạy một lượt đăng ký location rồi thực hiện dry-run để lấy danh sách entity từ descriptor. Khi có entity, action ưu tiên Component không có tên bắt đầu bằng generated-, sau đó chọn entity phù hợp khác. Nếu không có entity nào được phân tích, output entityRef có thể không được tạo. Hãy kiểm tra source/version của action nếu workflow phụ thuộc vào hành vi chọn entity cụ thể.
+In the current implementation, the action runs a location registration pass followed by a dry-run to extract entities from the descriptor. When entities are found, the action prioritizes a `Component` whose name does not start with `generated-`, then selects another matching entity. If no entity can be parsed, the `entityRef` output may not be produced. Check the action source/version if the workflow relies on specific entity selection behavior.
 
-## 6. Ghép publish và register trong một template
+## 6. Combining Publish and Register in One Template
 
-Ví dụ workflow GitHub đầy đủ:
+Complete GitHub workflow example:
 
 ~~~yaml
 apiVersion: scaffolder.backstage.io/v1beta3
 kind: Template
 metadata:
   name: create-service
-  title: Tạo service mới
-  description: Tạo repository và đăng ký component vào Catalog
+  title: Create a new service
+  description: Create a repository and register the component in the Catalog
 spec:
   owner: group:default/platform
   type: service
   parameters:
-    - title: Thông tin component
+    - title: Component Information
       required:
         - name
         - owner
       properties:
         name:
-          title: Tên component
+          title: Component name
           type: string
           pattern: '^[a-z0-9]+(-[a-z0-9]+)*$'
         owner:
@@ -267,7 +267,7 @@ spec:
 
   steps:
     - id: fetch
-      name: Tạo source
+      name: Create source
       action: fetch:template
       input:
         url: ./skeleton
@@ -299,18 +299,18 @@ spec:
         entityRef: ${{ steps.register.output.entityRef }}
 ~~~
 
-Thứ tự quan trọng:
+Importance of order:
 
-- fetch tạo file trong workspace.
-- publish tạo repository và cung cấp output repoContentsUrl.
-- register dùng output đó để tìm descriptor và đăng ký Location.
-- output hiển thị repository và entity reference.
+- `fetch` creates files in the workspace.
+- `publish` creates the repository and provides the `repoContentsUrl` output.
+- `register` uses that output to locate the descriptor and register the Location.
+- `output` displays the repository and entity reference.
 
-Nếu publish thất bại, register không nên chạy vì không có repository URL hợp lệ. Nếu register thất bại, repository có thể đã được tạo thành công nhưng entity chưa xuất hiện trong Catalog; cần thông báo rõ để người dùng có thể xử lý hoặc retry registration mà không tạo thêm repository mới.
+If `publish` fails, `register` should not run because there is no valid repository URL. If `register` fails, the repository may already have been created successfully while the entity has not appeared in the Catalog; clearly notify users so they can resolve or retry registration without creating another repository.
 
-## 7. Đăng ký descriptor trong monorepo
+## 7. Registering a Descriptor in a Monorepo
 
-Trong monorepo, descriptor có thể nằm dưới thư mục con thay vì ở root. Ví dụ:
+In a monorepo, the descriptor may reside in a subdirectory rather than at the root. For example:
 
 ~~~text
 commerce-platform/
@@ -325,20 +325,20 @@ commerce-platform/
         └── catalog-info.yaml
 ~~~
 
-Nếu action publish trả repoContentsUrl trỏ tới root repository, hãy đặt catalogInfoPath theo vị trí descriptor:
+If the publish action returns `repoContentsUrl` pointing to the repository root, set `catalogInfoPath` to the descriptor's location:
 
 ~~~yaml
 - id: register-payments
-  name: Đăng ký Payments API
+  name: Register Payments API
   action: catalog:register
   input:
     repoContentsUrl: ${{ steps.publish.output.repoContentsUrl }}
     catalogInfoPath: /services/payments/catalog-info.yaml
 ~~~
 
-Nếu workflow tạo nhiều component trong một monorepo, có thể đăng ký từng descriptor bằng nhiều step hoặc tạo một Location descriptor gốc trỏ tới các file con bằng spec.targets.
+If a workflow creates multiple components in a monorepo, you can register each descriptor with multiple steps or create a root Location descriptor pointing to child files via `spec.targets`.
 
-Ví dụ Location descriptor:
+Example Location descriptor:
 
 ~~~yaml
 apiVersion: backstage.io/v1alpha1
@@ -353,28 +353,28 @@ spec:
     - ./libraries/pricing/catalog-info.yaml
 ~~~
 
-Khi đăng ký file Location gốc, Catalog tiếp nhận Location và các target được khai báo. Cách này giúp quản lý nhiều entity từ một điểm vào, nhưng cần bảo đảm các đường dẫn tương đối đúng với vị trí file Location và các target đều có thể đọc được.
+When registering the root Location file, the Catalog ingests the Location and its declared targets. This helps manage multiple entities from a single entry point, but relative paths must match the Location file's placement and all targets must be readable.
 
-Không đăng ký root descriptor của monorepo nếu file đó không tồn tại. Đường dẫn sai có thể làm Catalog ghi processing error hoặc action thất bại ngay ở lượt phân tích.
+Do not register the monorepo root descriptor if that file does not exist. An incorrect path can cause the Catalog to record a processing error or fail the action immediately during parsing.
 
-## 8. Đăng ký repository có sẵn
+## 8. Registering an Existing Repository
 
-Không phải mọi workflow đều tạo repository mới. Một template onboarding có thể chỉ nhận URL descriptor từ người dùng rồi đăng ký vào Catalog.
+Not every workflow creates a new repository. An onboarding template may simply accept a descriptor URL from the user and register it in the Catalog.
 
 ~~~yaml
 parameters:
-  - title: Repository hiện có
+  - title: Existing Repository
     required:
       - catalogInfoUrl
     properties:
       catalogInfoUrl:
-        title: URL catalog-info.yaml
+        title: catalog-info.yaml URL
         type: string
-        description: URL tuyệt đối tới descriptor đã có trong SCM
+        description: Absolute URL to the existing descriptor in SCM
 
 steps:
   - id: register-existing
-    name: Đăng ký component hiện có
+    name: Register existing component
     action: catalog:register
     input:
       catalogInfoUrl: ${{ parameters.catalogInfoUrl }}
@@ -385,31 +385,31 @@ output:
       entityRef: ${{ steps.register-existing.output.entityRef }}
 ~~~
 
-Với workflow này:
+With this workflow:
 
-- Không cần fetch skeleton nếu chỉ đăng ký descriptor.
-- Không cần publish repository.
-- URL phải trỏ tới descriptor hợp lệ và backend phải đọc được.
-- Cần giới hạn host/URL theo chính sách onboarding để tránh đăng ký nguồn không mong muốn.
-- Nếu entity đã được đăng ký, xử lý trường hợp conflict hoặc dùng optional có kiểm tra kết quả.
+- Fetching a skeleton is unnecessary if only registering a descriptor.
+- Publishing a repository is unnecessary.
+- The URL must point to a valid descriptor readable by the backend.
+- Hosts/URLs should be restricted by onboarding policy to prevent registering unwanted sources.
+- If the entity is already registered, handle conflict cases or use `optional` with result verification.
 
-Đây là quy trình phù hợp để onboarding service cũ, repository do nhóm khác quản lý hoặc component đã tồn tại trong SCM.
+This is a suitable workflow for onboarding legacy services, repositories managed by other teams, or components already existing in SCM.
 
-## 9. Catalog xử lý descriptor sau khi đăng ký như thế nào?
+## 9. How Does the Catalog Process a Descriptor After Registration?
 
-Khi action đăng ký Location thành công, Catalog tiếp nhận URL và đưa nguồn vào pipeline xử lý. Quá trình này gồm:
+Once the action successfully registers the Location, the Catalog receives the URL and feeds the source into its processing pipeline. This process includes:
 
-1. **Ingestion:** Catalog nhận Location và lấy nội dung descriptor.
-2. **Parsing:** đọc YAML và xác định entity kind/apiVersion.
-3. **Validation:** kiểm tra schema, metadata và các field bắt buộc.
-4. **Processing:** processor chuẩn hóa dữ liệu, tạo relation hoặc xử lý annotation.
-5. **Stitching:** ghép entity đã xử lý với relation và trạng thái lỗi.
-6. **Persistence/API:** lưu entity và cung cấp qua Catalog API.
+1. **Ingestion:** The Catalog receives the Location and fetches the descriptor contents.
+2. **Parsing:** Reads the YAML and identifies entity `kind`/`apiVersion`.
+3. **Validation:** Checks schema, metadata, and required fields.
+4. **Processing:** Processors normalize data, build relations, or handle annotations.
+5. **Stitching:** Combines the processed entity with its relations and error states.
+6. **Persistence/API:** Stores the entity and serves it through the Catalog API.
 
 ~~~mermaid
 flowchart TD
-  Location["Location đã đăng ký"]
-  Read["Đọc URL descriptor"]
+  Location["Registered Location"]
+  Read["Read descriptor URL"]
   Parse["Parse YAML"]
   Validate["Validate schema"]
   Process["Processors"]
@@ -421,111 +421,111 @@ flowchart TD
   Location --> Read --> Parse --> Validate --> Process --> Stitch --> Persist --> API --> UI
 ~~~
 
-Đăng ký Location thành công và entity đã sẵn sàng trong UI là hai mốc khác nhau. Processing có thể diễn ra bất đồng bộ. Nếu entity chưa xuất hiện ngay, kiểm tra Catalog processing status, location và log trước khi chạy lại toàn bộ template.
+Successful Location registration and the entity being ready in the UI are two separate milestones. Processing can happen asynchronously. If the entity does not appear immediately, check the Catalog processing status, location, and logs before re-running the entire template.
 
-### 9.1. Refresh khi descriptor thay đổi
+### 9.1. Refreshing When the Descriptor Changes
 
-Sau khi repository được publish, người sở hữu có thể cập nhật catalog-info.yaml bằng commit mới. Catalog sẽ làm mới theo lịch hoặc cơ chế refresh/provider đang cấu hình. Nếu cần kiểm tra ngay, có thể yêu cầu refresh entity/location bằng UI hoặc Catalog API theo quyền được cấp.
+After the repository is published, owners can update `catalog-info.yaml` with new commits. The Catalog refreshes on a schedule or via configured refresh/provider mechanisms. If immediate verification is needed, an entity/location refresh can be requested via the UI or Catalog API according to granted permissions.
 
-Không cần tạo repository mới chỉ để cập nhật metadata. Hãy giữ descriptor trong source of truth và để Catalog đồng bộ lại.
+There is no need to create a new repository just to update metadata. Keep the descriptor in the source of truth and let the Catalog resync.
 
-## 10. Quyền truy cập và credential khi đăng ký
+## 10. Access Permissions and Credentials During Registration
 
-Action catalog:register gọi Catalog service để thêm Location. Trong implementation hiện hành, handler lấy credential của người khởi tạo bằng ctx.getInitiatorCredentials() rồi truyền credential đó vào catalog.addLocation. Vì vậy, quyền của người khởi tạo và cấu hình permission của Catalog backend có thể ảnh hưởng tới kết quả. Hãy kiểm tra chính sách cho thao tác tạo Location ở Catalog backend; không giả định quyền publish repository tự động bao gồm quyền đăng ký Location.
+The `catalog:register` action calls the Catalog service to add a Location. In the current implementation, the handler retrieves the initiator's credentials via `ctx.getInitiatorCredentials()` and passes them into `catalog.addLocation`. Therefore, the initiator's permissions and Catalog backend permission configuration can affect the outcome. Check the policy for Location creation on the Catalog backend; do not assume repository publish permission automatically includes permission to register a Location.
 
-Các lớp cần kiểm tra:
+Layers to verify:
 
-- Người dùng đã đăng nhập và Scaffolder xác định được initiator.
-- Backend Scaffolder có thể gọi Catalog service.
-- Catalog backend chấp nhận đăng ký Location theo permission/policy đang bật.
-- SCM integration có thể đọc host và repository URL.
-- Repository private cho phép credential được chọn truy cập descriptor.
-- URL không bị chặn bởi policy hoặc cấu hình URL Reader.
+- The user is signed in and Scaffolder identifies the initiator.
+- The Scaffolder backend can call the Catalog service.
+- The Catalog backend permits Location registration under active permissions/policies.
+- SCM integration can read the host and repository URL.
+- Private repositories allow the selected credentials to access the descriptor.
+- The URL is not blocked by policy or URL Reader configuration.
 
-Không giả định token dùng để publish repository tự động là credential dùng để Catalog đọc descriptor. Publish action và Catalog URL Reader có thể sử dụng credential khác nhau. Với private repository, cần kiểm tra cách SCM integration/credential provider cấp quyền đọc cho Catalog.
+Do not assume the token used to publish the repository is automatically the credential used by the Catalog to read the descriptor. The publish action and Catalog URL Reader may use different credentials. For private repositories, check how the SCM integration/credential provider grants read access to the Catalog.
 
-### 10.1. Giới hạn nguồn được phép đăng ký
+### 10.1. Restricting Allowed Registration Sources
 
-Nếu template cho phép người dùng nhập catalogInfoUrl tùy ý, hãy giới hạn host và kiểm tra URL ở backend. Không dùng picker/filter frontend như ranh giới bảo mật duy nhất.
+If a template allows users to enter an arbitrary `catalogInfoUrl`, restrict hosts and validate URLs on the backend. Do not rely on frontend pickers/filters as the sole security boundary.
 
-Một workflow nội bộ có thể chỉ cho phép repository thuộc organization đã duyệt. Policy phải được thực thi ở backend trước khi đăng ký Location để tránh tạo nguồn dữ liệu ngoài phạm vi quản trị.
+An internal workflow may allow only repositories belonging to approved organizations. Policies must be enforced on the backend before registering a Location to prevent ingesting data sources outside governance scope.
 
-## 11. Xử lý đăng ký trùng lặp và chạy lại workflow
+## 11. Handling Duplicate Registrations and Workflow Re-runs
 
-Location registration có định danh theo loại và target. Khi cùng URL đã được đăng ký, Catalog có thể trả conflict. Nếu workflow bị retry sau khi publish thành công nhưng trước khi register hoàn tất, cần xác định repository và location hiện tại trước khi chạy lại.
+Location registrations are identified by type and target. When the same URL is already registered, the Catalog may return a conflict. If a workflow is retried after publish succeeded but before register finished, identify the current repository and location before re-running.
 
-Các tình huống:
+Scenarios:
 
-| Tình huống | Kết quả thường gặp | Cách xử lý |
+| Scenario | Typical Result | Resolution |
 | --- | --- | --- |
-| URL descriptor chưa từng đăng ký | Tạo Location mới | Tiếp tục kiểm tra entity |
-| URL đã đăng ký | Conflict khi optional false | Kiểm tra location hiện có và cân nhắc optional |
-| Entity có nhưng Location khác đang quản lý | Không nên tạo location trùng | Xác định source of truth hiện tại |
-| Publish thành công, register thất bại | Repository đã tồn tại nhưng Catalog chưa nhận | Retry riêng bước register sau khi sửa lỗi |
-| Descriptor sai YAML | Registration hoặc dry-run có thể thất bại/processing error | Sửa file nguồn và refresh |
-| URL đọc được nhưng không có entity | Output entityRef có thể không có | Kiểm tra file, kind và descriptor |
-| URL private thiếu credential | Catalog không đọc được file | Cấu hình SCM integration/credential đúng |
+| Descriptor URL never registered | Creates a new Location | Proceed to check the entity |
+| URL already registered | Conflict when `optional` is `false` | Check existing location and consider `optional` |
+| Entity exists but managed by another Location | Should not create a duplicate location | Identify the current source of truth |
+| Publish succeeded, register failed | Repository exists but Catalog has not ingested it | Retry only the register step after fixing the error |
+| Invalid YAML descriptor | Registration or dry-run may fail/processing error | Fix source file and refresh |
+| URL readable but contains no entities | `entityRef` output may be missing | Check file, kind, and descriptor |
+| Private URL missing credentials | Catalog cannot read the file | Configure proper SCM integration/credentials |
 
-### 11.1. optional không phải là cơ chế idempotency tổng quát
+### 11.1. optional Is Not a General Idempotency Mechanism
 
-optional: true hữu ích khi location có thể đã tồn tại, nhưng không nên coi nó là bằng chứng entity đã được đăng ký đúng. Nếu action bỏ qua lỗi, output catalogInfoUrl có thể vẫn được tạo trong khi entityRef không có.
+`optional: true` is helpful when a location may already exist, but it must not be treated as proof that the entity was properly registered. If the action ignores errors, the `catalogInfoUrl` output may still be produced while `entityRef` is absent.
 
-Với workflow quan trọng, hãy có bước xác minh sau register:
+For critical workflows, include a verification step after `register`:
 
-- Có entityRef output không?
-- Entity reference có đúng kind/namespace/name dự kiến không?
-- Entity có xuất hiện trong Catalog API không?
-- Entity có processing error không?
-- Entity có được quản lý bởi location mong muốn không?
+- Is `entityRef` output present?
+- Does the entity reference match the expected `kind`/`namespace`/`name`?
+- Does the entity appear in the Catalog API?
+- Does the entity have any processing errors?
+- Is the entity managed by the expected location?
 
-Nếu cần idempotency cho toàn workflow, thiết kế riêng việc kiểm tra repository đã tồn tại, xử lý publish retry và kiểm tra location trước khi tạo mới. Không dựa duy nhất vào optional.
+If full workflow idempotency is needed, explicitly design checks for existing repositories, handle publish retries, and inspect locations before creating new ones. Do not rely solely on `optional`.
 
-## 12. Kiểm thử và troubleshooting
+## 12. Testing and Troubleshooting
 
-### 12.1. Kiểm tra output và URL
+### 12.1. Checking Outputs and URLs
 
-Sau khi chạy workflow, ghi nhận:
+After running a workflow, record:
 
-- repoContentsUrl từ publish step.
-- catalogInfoPath đã truyền.
-- catalogInfoUrl output từ register.
-- entityRef output nếu có.
-- location target trong Catalog.
+- `repoContentsUrl` from the publish step.
+- `catalogInfoPath` that was passed.
+- `catalogInfoUrl` output from register.
+- `entityRef` output if available.
+- Location target in the Catalog.
 
-Không ghi credential vào log. Có thể ghi URL và entity reference nếu chúng không chứa dữ liệu bí mật.
+Do not log credentials. URLs and entity references may be logged provided they do not contain sensitive data.
 
-### 12.2. Lỗi thường gặp
+### 12.2. Common Errors
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| No integration found for host | Host trong repoContentsUrl chưa được khai báo trong integrations | Thêm integration đúng host |
-| 404 khi đọc descriptor | catalogInfoPath sai hoặc file chưa publish | Kiểm tra branch, path và publish output |
-| 401 Unauthorized | Credential SCM thiếu hoặc hết hạn | Kiểm tra URL Reader/integration credential |
-| 403 Forbidden | User/App thiếu quyền đọc repo hoặc đăng ký Location | Kiểm tra repository permission và Catalog policy |
-| Conflict location already exists | URL đã được đăng ký | Kiểm tra location hiện có; cân nhắc optional |
-| Không có entityRef output | Dry-run không tìm thấy entity hoặc optional đã bỏ qua lỗi | Kiểm tra descriptor và Catalog result |
-| Entity có processing error | YAML/schema sai, target reference không hợp lệ hoặc processor lỗi | Xem processing status và sửa source |
-| Entity chưa xuất hiện ngay | Catalog xử lý bất đồng bộ hoặc refresh chưa hoàn tất | Kiểm tra location và refresh trạng thái |
-| Đăng ký nhầm entity | Descriptor có nhiều entity hoặc output ưu tiên entity khác | Dùng file descriptor chuyên biệt hoặc kiểm tra entityRef |
-| Template chạy lại tạo repository trùng | Publish step không idempotent | Kiểm tra repo trước khi publish hoặc thiết kế retry riêng |
+| No integration found for host | Host in `repoContentsUrl` is not declared in `integrations` | Add the integration for the correct host |
+| 404 when reading descriptor | Incorrect `catalogInfoPath` or file not published yet | Check branch, path, and publish output |
+| 401 Unauthorized | SCM credentials missing or expired | Check URL Reader/integration credentials |
+| 403 Forbidden | User/App lacks repo read permission or Location registration permission | Check repository permissions and Catalog policy |
+| Conflict location already exists | URL has already been registered | Check existing location; consider `optional` |
+| Missing `entityRef` output | Dry-run found no entities or `optional` ignored error | Check descriptor and Catalog result |
+| Entity has processing error | Invalid YAML/schema, invalid target reference, or processor error | View processing status and fix source |
+| Entity does not appear immediately | Catalog processing is asynchronous or refresh not finished | Check location and refresh status |
+| Registered wrong entity | Descriptor defines multiple entities or output prioritized another entity | Use a dedicated descriptor file or inspect `entityRef` |
+| Re-running template creates duplicate repo | Publish step is not idempotent | Check repo before publishing or design custom retry |
 
-### 12.3. Phân biệt lỗi action và lỗi Catalog processing
+### 12.3. Distinguishing Action Errors from Catalog Processing Errors
 
-- **Action thất bại:** Scaffolder step báo lỗi, ví dụ không tìm được integration, URL không resolve hoặc Catalog addLocation bị từ chối.
-- **Action thành công nhưng processing lỗi:** Location đã được đăng ký, nhưng Catalog không thể đọc/validate/processing descriptor.
-- **Action và processing thành công:** Location được đăng ký và entity xuất hiện trong Catalog.
+- **Action failure:** The Scaffolder step reports an error, e.g., integration not found, URL fails to resolve, or Catalog `addLocation` is rejected.
+- **Action succeeded but processing failed:** The Location was registered, but the Catalog cannot read/validate/process the descriptor.
+- **Both action and processing succeeded:** The Location is registered and the entity appears in the Catalog.
 
-Đừng chỉ nhìn trạng thái Scaffolder task để kết luận entity đã sẵn sàng. Cần kiểm tra cả entity trong Catalog.
+Do not rely solely on the Scaffolder task status to conclude that the entity is ready. Inspect the entity in the Catalog as well.
 
-## 13. Bài thực hành: tạo repository và đăng ký Payments API
+## 13. Hands-On Exercise: Creating a Repository and Registering Payments API
 
-### Mục tiêu
+### Objective
 
-Tạo repository payments-api từ template, publish descriptor lên GitHub và đăng ký component vào Software Catalog.
+Create the `payments-api` repository from a template, publish the descriptor to GitHub, and register the component in the Software Catalog.
 
-### Bước 1 — Tạo skeleton
+### Step 1 — Create the Skeleton
 
-Tạo thư mục skeleton có các file:
+Create a `skeleton` directory with the following files:
 
 ~~~text
 skeleton/
@@ -535,7 +535,7 @@ skeleton/
     └── main/
 ~~~
 
-Nội dung catalog-info.yaml:
+Contents of `catalog-info.yaml`:
 
 ~~~yaml
 apiVersion: backstage.io/v1alpha1
@@ -550,14 +550,14 @@ spec:
   system: system:default/commerce
 ~~~
 
-### Bước 2 — Khai báo template parameters
+### Step 2 — Declare Template Parameters
 
-- name: tên component, pattern chữ thường và dấu gạch ngang.
-- description: mô tả service.
-- owner: OwnerPicker chỉ chọn Group.
-- repoUrl: RepoUrlPicker chỉ cho phép github.com và organization lab.
+- `name`: component name, lowercase and hyphen pattern.
+- `description`: service description.
+- `owner`: `OwnerPicker` restricted to `Group`.
+- `repoUrl`: `RepoUrlPicker` restricted to `github.com` and the `lab` organization.
 
-### Bước 3 — Fetch và publish
+### Step 3 — Fetch and Publish
 
 ~~~yaml
 steps:
@@ -580,7 +580,7 @@ steps:
       defaultBranch: main
 ~~~
 
-### Bước 4 — Register descriptor
+### Step 4 — Register the Descriptor
 
 ~~~yaml
   - id: register
@@ -591,7 +591,7 @@ steps:
       catalogInfoPath: /catalog-info.yaml
 ~~~
 
-### Bước 5 — Xuất liên kết kết quả
+### Step 5 — Output Result Links
 
 ~~~yaml
 output:
@@ -603,69 +603,69 @@ output:
       entityRef: ${{ steps.register.output.entityRef }}
 ~~~
 
-### Bước 6 — Xác minh
+### Step 6 — Verify
 
-1. Mở repository và kiểm tra catalog-info.yaml đã được commit.
-2. Kiểm tra URL mà publish action trả về.
-3. Mở Catalog, tìm component payments-api.
-4. Kiểm tra owner, System, lifecycle và mô tả.
-5. Kiểm tra location đang cung cấp entity.
-6. Nếu entity chưa xuất hiện, xem processing status và log.
-7. Chạy lại riêng bước register sau khi đã xử lý nguyên nhân, tránh tạo repository lần nữa.
+1. Open the repository and confirm `catalog-info.yaml` was committed.
+2. Check the URLs returned by the publish action.
+3. Open the Catalog and search for the component `payments-api`.
+4. Verify `owner`, `System`, `lifecycle`, and `description`.
+5. Check the location providing the entity.
+6. If the entity has not appeared yet, inspect processing status and logs.
+7. Re-run only the register step after resolving any cause, avoiding re-creating the repository.
 
-### Ma trận kiểm thử
+### Test Matrix
 
-| Trường hợp | Kết quả mong đợi |
+| Case | Expected Result |
 | --- | --- |
-| Descriptor ở root | Register với path /catalog-info.yaml thành công |
-| Descriptor ở thư mục con | Register với catalogInfoPath đúng |
-| Host chưa cấu hình integration | Action báo lỗi integration |
-| URL descriptor sai | Action hoặc Catalog processing báo lỗi |
-| Location đã tồn tại, optional false | Action báo conflict |
-| Location đã tồn tại, optional true | Action tiếp tục theo semantics tùy chọn; vẫn phải xác minh entity |
-| Owner Group không tồn tại | Catalog validation/processing báo lỗi hoặc relation không được tạo như mong muốn |
-| Publish thành công và descriptor hợp lệ | Entity xuất hiện trong Catalog sau processing |
+| Descriptor at root | Registration with `/catalog-info.yaml` succeeds |
+| Descriptor in subdirectory | Registration with correct `catalogInfoPath` succeeds |
+| Host missing integration config | Action reports integration error |
+| Invalid descriptor URL | Action or Catalog processing reports error |
+| Location already exists, `optional` false | Action reports conflict |
+| Location already exists, `optional` true | Action continues per optional semantics; entity still needs verification |
+| Owner Group does not exist | Catalog validation/processing reports error or relation is not created as expected |
+| Publish succeeds and descriptor is valid | Entity appears in Catalog after processing |
 
-## 14. Những sai lầm cần tránh
+## 14. Mistakes to Avoid
 
-- **Dùng remoteUrl thay repoContentsUrl:** hai output có mục đích khác nhau.
-- **Đăng ký trước khi publish:** Catalog có thể không đọc được file nguồn.
-- **Sai catalogInfoPath:** đặc biệt với monorepo và descriptor ở thư mục con.
-- **Nghĩ register ghi Component trực tiếp vào database:** action đăng ký Location để Catalog tiếp nhận nguồn.
-- **Nghĩ task thành công đồng nghĩa entity đã sẵn sàng:** Catalog processing có thể bất đồng bộ.
-- **Dùng optional để che mọi lỗi:** optional có thể làm mất dấu lỗi và entityRef không được tạo.
-- **Không kiểm tra entityRef:** workflow có thể mở liên kết rỗng hoặc sai entity.
-- **Để descriptor thiếu owner:** component xuất hiện nhưng không có trách nhiệm rõ ràng.
-- **Nhầm credential publish với credential đọc Catalog:** hai bước có thể dùng credential khác nhau.
-- **Retry toàn template khi chỉ register thất bại:** có thể tạo repository trùng.
-- **Đăng ký URL tùy ý không có allowlist:** mở rộng nguồn dữ liệu Catalog ngoài phạm vi tổ chức.
+- **Using remoteUrl instead of repoContentsUrl:** the two outputs serve different purposes.
+- **Registering before publishing:** the Catalog cannot read the source file.
+- **Wrong catalogInfoPath:** especially with monorepos and descriptors in subdirectories.
+- **Assuming register writes the Component directly to the database:** the action registers a Location for the Catalog to ingest the source.
+- **Assuming a successful task means the entity is ready:** Catalog processing can be asynchronous.
+- **Using optional to hide all errors:** `optional` can mask errors and omit `entityRef`.
+- **Not checking entityRef:** the workflow may display an empty or wrong entity link.
+- **Leaving the descriptor without an owner:** the component appears without clear ownership.
+- **Confusing publish credentials with Catalog read credentials:** the two steps may use different credentials.
+- **Retrying the entire template when only register failed:** may create a duplicate repository.
+- **Registering arbitrary URLs without an allowlist:** expands Catalog data sources outside organizational governance.
 
-## 15. Checklist trước khi phát hành Scaffolder workflow
+## 15. Pre-Release Checklist for Scaffolder Workflows
 
-- [ ] Skeleton chứa descriptor ở đúng vị trí.
-- [ ] Descriptor có apiVersion, kind, metadata.name và spec hợp lệ.
-- [ ] Owner/System reference trỏ tới entity phù hợp.
-- [ ] fetch:template render đúng các placeholder.
-- [ ] publish action hoàn tất trước catalog:register.
-- [ ] Dùng repoContentsUrl output của publish action.
-- [ ] catalogInfoPath trỏ đúng file từ repository root.
-- [ ] SCM integration được cấu hình cho host.
-- [ ] catalog:register dùng đúng một trong hai dạng input.
-- [ ] optional chỉ bật khi workflow thực sự chấp nhận location đã tồn tại.
-- [ ] Permission và credential cho Catalog/SCM đã được kiểm tra.
-- [ ] Output entityRef được kiểm tra trước khi tạo liên kết.
-- [ ] Catalog processing status được xác minh sau đăng ký.
-- [ ] Retry register không làm publish repository lần thứ hai.
-- [ ] Có log đủ điều tra nhưng không chứa token/secret.
-- [ ] Đã thử cả root descriptor, monorepo path, private repository và duplicate location.
+- [ ] Skeleton contains the descriptor in the right location.
+- [ ] Descriptor has valid `apiVersion`, `kind`, `metadata.name`, and `spec`.
+- [ ] Owner/System references point to valid entities.
+- [ ] `fetch:template` renders placeholders accurately.
+- [ ] Publish action finishes before `catalog:register`.
+- [ ] Uses the publish action's `repoContentsUrl` output.
+- [ ] `catalogInfoPath` points to the exact file from the repository root.
+- [ ] SCM integration is configured for the host.
+- [ ] `catalog:register` uses exactly one of the two input forms.
+- [ ] `optional` is enabled only when the workflow genuinely accepts pre-existing locations.
+- [ ] Permissions and credentials for Catalog/SCM have been verified.
+- [ ] `entityRef` output is checked before creating links.
+- [ ] Catalog processing status is verified after registration.
+- [ ] Retrying register does not re-publish the repository.
+- [ ] Logs provide sufficient diagnostic detail without exposing tokens/secrets.
+- [ ] Tested with root descriptor, monorepo path, private repository, and duplicate location.
 
-## Tài liệu tham khảo
+## References
 
-- [Backstage — Writing Templates](https://backstage.io/docs/features/software-templates/writing-templates/): cấu trúc template, parameters, steps, publish và catalog:register.
-- [Backstage — Adding Templates](https://backstage.io/docs/features/software-templates/adding-templates/): thêm template vào Catalog và refresh location.
-- [Backstage — Catalog Descriptor Format](https://backstage.io/docs/features/software-catalog/descriptor-format/): cấu trúc Component và Location descriptor.
-- [Backstage — Registering a Component](https://backstage.io/docs/getting-started/registering-a-component/): đăng ký descriptor và repository vào Catalog.
-- [Backstage — Software Catalog API](https://backstage.io/docs/features/software-catalog/api/): Locations API, thêm location và conflict khi URL đã tồn tại.
-- [Backstage — catalog:register implementation](https://github.com/backstage/backstage/blob/master/plugins/scaffolder-backend/src/scaffolder/actions/builtin/catalog/register.ts): input schema, resolve URL, optional, initiator credentials và output entityRef.
+- [Backstage — Writing Templates](https://backstage.io/docs/features/software-templates/writing-templates/): template structure, parameters, steps, publish, and `catalog:register`.
+- [Backstage — Adding Templates](https://backstage.io/docs/features/software-templates/adding-templates/): adding templates to the Catalog and refreshing locations.
+- [Backstage — Catalog Descriptor Format](https://backstage.io/docs/features/software-catalog/descriptor-format/): Component and Location descriptor structure.
+- [Backstage — Registering a Component](https://backstage.io/docs/getting-started/registering-a-component/): registering descriptors and repositories in the Catalog.
+- [Backstage — Software Catalog API](https://backstage.io/docs/features/software-catalog/api/): Locations API, adding locations, and conflicts when URLs already exist.
+- [Backstage — catalog:register implementation](https://github.com/backstage/backstage/blob/master/plugins/scaffolder-backend/src/scaffolder/actions/builtin/catalog/register.ts): input schema, URL resolution, `optional`, initiator credentials, and `entityRef` output.
 
-> **Lưu ý phiên bản:** Input/output và chi tiết triển khai của built-in action có thể thay đổi theo phiên bản package Scaffolder Backend. Bài sử dụng hai dạng input catalogInfoUrl và repoContentsUrl/catalogInfoPath được implementation hiện hành hỗ trợ; hãy kiểm tra action trong phiên bản Backstage mà repository đang khóa trước khi phát hành workflow.
+> **Version Note:** Inputs/outputs and implementation details of built-in actions may vary across `@backstage/plugin-scaffolder-backend` package versions. This lesson uses the two input forms `catalogInfoUrl` and `repoContentsUrl`/`catalogInfoPath` supported by the current implementation; verify the action in your pinned Backstage version before releasing workflows.

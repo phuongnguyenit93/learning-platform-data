@@ -1,35 +1,35 @@
-# Theo dõi các thời điểm trước và sau persist, update và remove trong JPA
+# Tracking Moments Before and After Persist, Update, and Remove in JPA
 
-Trong JPA, một entity không chỉ là đối tượng Java được lưu xuống database. Nó tham gia một **vòng đời (*entity lifecycle*)** dưới sự quản lý của persistence context: được tạo mới, trở thành persistent/managed, có thể được chỉnh sửa, bị xóa và cuối cùng có thể rời khỏi persistence context.
+In JPA, an entity is not just a Java object saved to a database. It participates in an **entity lifecycle** managed by the persistence context: it is created, becomes persistent/managed, may be modified, removed, and eventually leave the persistence context.
 
-Jakarta Persistence cung cấp các **lifecycle callbacks** cho phép ứng dụng chạy logic tại những thời điểm trước hoặc sau các thao tác quan trọng:
+Jakarta Persistence provides **lifecycle callbacks** that let an application run logic before or after key operations:
 
-- `@PrePersist` và `@PostPersist`: trước/sau việc đưa entity mới vào database.
-- `@PreUpdate` và `@PostUpdate`: trước/sau thao tác cập nhật database đối với entity hiện có.
-- `@PreRemove` và `@PostRemove`: trước/sau thao tác xóa entity.
-- `@PostLoad`: một callback liên quan, được gọi sau khi dữ liệu entity được nạp hoặc refresh.
+- `@PrePersist` and `@PostPersist`: before/after inserting a new entity into the database.
+- `@PreUpdate` and `@PostUpdate`: before/after a database update operation on an existing entity.
+- `@PreRemove` and `@PostRemove`: before/after deleting an entity.
+- `@PostLoad`: a related callback invoked after entity data is loaded or refreshed.
 
-Các callbacks này rất hữu ích cho việc **gán timestamp, kiểm tra dữ liệu cục bộ, theo dõi lifecycle, ghi trace chẩn đoán**, nhưng không phải là sự kiện “transaction đã commit”. Chúng cũng không thay thế được audit log bền vững, domain events hoặc transactional outbox.
+These callbacks are very useful for **assigning timestamps, checking local data, tracing lifecycle transitions, and diagnostic logging**, but they are not "transaction committed" events. Nor do they replace durable audit logs, domain events, or a transactional outbox.
 
-> **Ý quan trọng nhất:** “`@PostPersist` đã chạy” chỉ cho biết entity đã đi qua mốc lifecycle tương ứng; **không đồng nghĩa INSERT đã được commit thành công**. Điều tương tự áp dụng với `@PostUpdate` và `@PostRemove`.
+> **Most important takeaway:** "`@PostPersist` ran" only tells you the entity passed the corresponding lifecycle milestone; **it does not mean the INSERT was successfully committed**. The same applies to `@PostUpdate` and `@PostRemove`.
 
-Bài học **“Theo dõi các thời điểm trước và sau persist, update và remove”** thuộc chương **Sự kiện vòng đời**, module **Data Persistence Relational Access ORM JPA**. Bài sẽ liên kết annotation với mã Java, SQL, `EntityManager`, `flush()`, `@Transactional`, Hibernate/Spring Data, rollback, cascades và các kịch bản kiểm thử.
+The lesson **"Tracking Moments Before and After Persist, Update, and Remove"** belongs to the **Lifecycle Events** chapter in the **Data Persistence Relational Access ORM JPA** module. It connects annotations with Java code, SQL, `EntityManager`, `flush()`, `@Transactional`, Hibernate/Spring Data, rollbacks, cascades, and testing scenarios.
 
 ---
 
-## 1. Vì sao cần biết thời điểm callback?
+## 1. Why do you need to know callback timing?
 
-Giả sử một ứng dụng thương mại điện tử có `PurchaseOrder`. Ta muốn:
+Suppose an e-commerce application has `PurchaseOrder`. We want to:
 
-1. Gán `createdAt` khi tạo đơn.
-2. Cập nhật `updatedAt` khi thay đổi đơn.
-3. Theo dõi lúc JPA chuẩn bị INSERT, UPDATE hoặc DELETE.
-4. Biết lúc nào ID được database sinh và có thể đọc.
-5. Không gửi email “đơn đã tạo” khi transaction cuối cùng thất bại.
-6. Không tưởng rằng một `bulk UPDATE` đã kích hoạt các entity callbacks.
-7. Không nhầm “đã gọi `persist()`” với “SQL đã gửi” hoặc “đã commit”.
+1. Assign `createdAt` when creating an order.
+2. Update `updatedAt` when modifying an order.
+3. Track when JPA prepares an INSERT, UPDATE, or DELETE.
+4. Know when the database generates an ID and it becomes readable.
+5. Avoid sending an "order created" email when the transaction ultimately fails.
+6. Avoid assuming a `bulk UPDATE` triggered entity callbacks.
+7. Avoid confusing "called `persist()`" with "SQL sent" or "committed".
 
-Nếu không phân biệt những thời điểm này, developer dễ viết:
+Without distinguishing these moments, developers easily write:
 
 ```java
 @PostPersist
@@ -38,22 +38,22 @@ void sendCreatedEmail() {
 }
 ```
 
-Email có thể đã gửi ra hệ thống ngoài, sau đó transaction rollback và Order **không tồn tại như một commit thành công**. Email trở thành thông tin sai.
+The email may already be sent to an external system, after which the transaction rolls back and the Order **does not exist as a successful commit**. The email becomes false information.
 
-Một thiết kế đúng phải xác định **callback là mốc lifecycle ở trong tiến trình persistence**, không phải nơi mặc định thực hiện side effect không thể rollback.
+A sound design treats **callbacks as lifecycle milestones within persistence processing**, not as the default place for irreversible side effects.
 
-## 2. Bản đồ các trạng thái entity
+## 2. Map of entity states
 
-JPA thường mô tả các trạng thái:
+JPA typically describes four states:
 
-| Trạng thái | Mô tả |
+| State | Description |
 |---|---|
-| **New / transient** | Object vừa tạo bằng `new`, chưa được persistence context quản lý |
-| **Managed / persistent** | Entity được persistence context quản lý, thay đổi có thể được đồng bộ xuống DB |
-| **Removed** | Entity đã được đánh dấu xóa trong persistence context |
-| **Detached** | Entity không còn được quản lý bởi persistence context hiện tại |
+| **New / transient** | Object newly created with `new`, not yet managed by a persistence context |
+| **Managed / persistent** | Entity managed by a persistence context; changes can be synchronized to the DB |
+| **Removed** | Entity marked for removal in the persistence context |
+| **Detached** | Entity no longer managed by the current persistence context |
 
-Một sơ đồ khái quát:
+An overview diagram:
 
 ```mermaid
 stateDiagram-v2
@@ -61,38 +61,38 @@ stateDiagram-v2
     New --> Managed: persist()
     Managed --> Removed: remove()
     Managed --> Detached: detach() / clear() / close()
-    Detached --> Managed: merge() trả về managed copy
+    Detached --> Managed: merge() returns managed copy
     Removed --> [*]: flush / commit delete
-    Managed --> Managed: sửa fields + dirty checking
+    Managed --> Managed: modify fields + dirty checking
 ```
 
-Sơ đồ chỉ biểu diễn các chuyển trạng thái chính. `merge()` có những quy tắc về state và managed copy riêng; không phải lúc nào chính object detached cũng trở thành managed.
+The diagram depicts only the primary state transitions. `merge()` has specific rules around state and managed copies; the detached object itself does not always become managed.
 
-**Callback không ánh xạ một-một với từng trạng thái trong sơ đồ.** Ví dụ một entity có thể managed rất lâu mà không phát sinh `@PreUpdate` nếu không có database UPDATE.
+**Callbacks do not map one-to-one with every state in the diagram.** For instance, an entity can remain managed for a long time without triggering `@PreUpdate` if there is no database UPDATE.
 
-## 3. Bảng sáu sự kiện cần ghi nhớ
+## 3. Six events to remember
 
-| Callback | Trước/sau sự kiện gì? | Mốc SQL liên quan | Chú ý |
+| Callback | Before/after what event? | Related SQL milestone | Notes |
 |---|---|---|---|
-| `@PrePersist` | Trước thao tác persist/INSERT theo lifecycle | Trước INSERT của entity | Thường gán default scalar fields |
-| `@PostPersist` | Sau INSERT của entity | Sau INSERT đã thực thi | ID sinh tự động có thể đã sẵn sàng; **chưa chắc commit** |
-| `@PreUpdate` | Trước database UPDATE | Trước UPDATE | Phụ thuộc dirty checking và flush |
-| `@PostUpdate` | Sau database UPDATE | Sau UPDATE | **Chưa chắc commit** |
-| `@PreRemove` | Trước remove/delete | Trước DELETE theo lifecycle | Không dùng như thay thế validation của service |
-| `@PostRemove` | Sau database DELETE | Sau DELETE | **Chưa chắc commit** |
+| `@PrePersist` | Before lifecycle persist/INSERT operation | Before entity INSERT | Usually sets default scalar fields |
+| `@PostPersist` | After entity INSERT | After INSERT has executed | Auto-generated ID may be available; **not necessarily committed** |
+| `@PreUpdate` | Before database UPDATE | Before UPDATE | Depends on dirty checking and flush |
+| `@PostUpdate` | After database UPDATE | After UPDATE | **Not necessarily committed** |
+| `@PreRemove` | Before lifecycle remove/delete | Before lifecycle DELETE | Not a replacement for service validation |
+| `@PostRemove` | After database DELETE | After DELETE | **Not necessarily committed** |
 
-**Đây là bảng ngữ nghĩa**, không phải lời hứa về một lệnh SQL được gửi ngay tại dòng gọi API. JPA có quyền trì hoãn các database writes cho đến `flush()` hoặc một thời điểm thích hợp.
+**This is a semantic table**, not a promise that a SQL statement is emitted on the exact API call line. JPA is allowed to defer database writes until `flush()` or another appropriate time.
 
-## 4. Cần phân biệt bốn mốc thời gian
+## 4. Four moments in time to distinguish
 
-Bốn mốc thường xuất hiện:
+Four moments commonly appear:
 
-1. **Gọi API JPA** — ví dụ `em.persist(order)`, `em.remove(order)`.
-2. **Callback lifecycle** — ví dụ `@PrePersist` hoặc `@PostUpdate`.
-3. **Flush / thực hiện SQL** — provider đồng bộ thay đổi của persistence context tới database.
-4. **Commit transaction** — transaction được xác nhận thành công hoặc bị rollback.
+1. **JPA API call** — e.g., `em.persist(order)`, `em.remove(order)`.
+2. **Lifecycle callback** — e.g., `@PrePersist` or `@PostUpdate`.
+3. **Flush / SQL execution** — the provider synchronizes persistence context changes to the database.
+4. **Transaction commit** — the transaction is confirmed successful or rolled back.
 
-Chúng liên quan nhưng không giống nhau.
+They are related, but not identical.
 
 ```mermaid
 sequenceDiagram
@@ -101,20 +101,20 @@ sequenceDiagram
     participant DB as Database
     App->>JPA: em.persist(order)
     JPA->>JPA: @PrePersist
-    Note over JPA: Entity được quản lý, INSERT có thể được trì hoãn
+    Note over JPA: Entity is managed, INSERT may be deferred
     App->>JPA: em.flush()
     JPA->>DB: INSERT purchase_orders
-    DB-->>JPA: INSERT hoàn tất trong transaction
+    DB-->>JPA: INSERT completes within transaction
     JPA->>JPA: @PostPersist
     App->>DB: COMMIT
-    DB-->>App: Transaction thành công
+    DB-->>App: Transaction succeeds
 ```
 
-Sơ đồ dùng **trường hợp INSERT trì hoãn tới flush**. Trên một provider/generation strategy khác, INSERT có thể diễn ra ngay trong `persist()`; vì vậy vị trí chính xác của `@PostPersist` so với *lời gọi* `flush()` phụ thuộc cách thực thi. Tuy nhiên, **`@PostPersist` không phải callback after-commit**.
+The diagram shows the **case where INSERT is deferred until flush**. With another provider or generation strategy, INSERT might occur immediately inside `persist()`; thus the exact position of `@PostPersist` relative to a manual `flush()` call depends on execution behavior. Regardless, **`@PostPersist` is not an after-commit callback**.
 
-## 5. Entity mẫu xuyên suốt
+## 5. Running sample entity
 
-Ta dùng một entity có ID sinh tự động, timestamp và version.
+We will use an entity with an auto-generated ID, timestamps, and a version field.
 
 ```java
 package com.example.orders;
@@ -178,7 +178,7 @@ public enum OrderStatus {
 }
 ```
 
-Ví dụ schema:
+Example schema:
 
 ```sql
 CREATE TABLE purchase_orders (
@@ -191,11 +191,11 @@ CREATE TABLE purchase_orders (
 );
 ```
 
-DDL là minh họa theo một nhóm dialect có identity columns; schema thật phải phù hợp database. Trong bài này, `@Version` do provider quản lý; callback không tự tăng version.
+The DDL illustrates a dialect family supporting identity columns; real schemas must match the target database. In this lesson, `@Version` is managed by the provider; callbacks do not increment version manually.
 
-## 6. Cách khai một callback ngay trong entity
+## 6. How to declare a callback directly in an entity
 
-JPA cho phép khai lifecycle callback method trong entity:
+JPA allows declaring lifecycle callback methods inside an entity:
 
 ```java
 @PrePersist
@@ -206,19 +206,19 @@ private void beforePersist() {
 }
 ```
 
-Với method khai **trực tiếp trên entity**, callback:
+For a method declared **directly on an entity**, the callback:
 
-- Có `void` return type.
-- Không nhận tham số.
-- Được gắn một hoặc nhiều lifecycle annotations phù hợp.
-- Không phải một method business code cần chủ động gọi.
-- Do JPA provider gọi vào mốc lifecycle tương ứng.
+- Has a `void` return type.
+- Takes no parameters.
+- Is annotated with one or more appropriate lifecycle annotations.
+- Is not a method that business code explicitly invokes.
+- Is invoked by the JPA provider at the corresponding lifecycle milestone.
 
-Đoạn trên có thể được đặt vào entity `PurchaseOrder`; provider sẽ gọi nó khi entity được persist theo semantics JPA.
+The snippet above can be placed in `PurchaseOrder`; the provider will invoke it when the entity is persisted according to JPA semantics.
 
-## 7. @PrePersist: tạo giá trị mặc định trước INSERT
+## 7. @PrePersist: initializing defaults before INSERT
 
-Ví dụ:
+Example:
 
 ```java
 @PrePersist
@@ -237,46 +237,46 @@ private void beforeInsert() {
 }
 ```
 
-Phù hợp để:
+Suitable for:
 
-- Gán `createdAt` hoặc các basic fields chưa có.
-- Thiết lập giá trị mặc định thuộc state entity.
-- Chuẩn hóa dữ liệu **cục bộ** mà không truy cập entity khác.
-- Kiểm tra những invariant đơn giản chỉ dùng các scalar attributes.
+- Setting `createdAt` or unset basic fields.
+- Establishing default values belonging to entity state.
+- Normalizing **local** data without accessing other entities.
+- Checking simple invariants using only scalar attributes.
 
-Không phù hợp mặc định để:
+Not suitable by default for:
 
-- Query một bảng khác bằng `EntityManager`.
-- Gọi mạng.
-- Gửi email.
-- Đọc/ghi một entity khác.
-- Tự gán ID đã được provider quản lý nếu không có thiết kế ID riêng.
-- Tự commit transaction.
+- Querying another table via `EntityManager`.
+- Making network calls.
+- Sending emails.
+- Reading/writing another entity.
+- Manually assigning a provider-managed ID without a custom ID design.
+- Committing the transaction itself.
 
-**Callback nằm trong lifecycle của persistence provider**, không phải một application service độc lập.
+**Callbacks live inside the persistence provider's lifecycle**, not as an independent application service.
 
-## 8. @PrePersist được gọi khi nào?
+## 8. When is @PrePersist called?
 
-Trong vòng đời entity mới, `@PrePersist` được gọi trước database INSERT tương ứng. Nó thường xảy ra khi gọi `persist()` và cũng có thể được gọi trong các đường persist theo cascade.
+In a new entity's lifecycle, `@PrePersist` is invoked before the corresponding database INSERT. It typically runs when `persist()` is called and may also run along cascade persist paths.
 
-Ví dụ:
+Example:
 
 ```java
 PurchaseOrder order =
-    PurchaseOrder.create("Giao giờ hành chính");
+    PurchaseOrder.create("Deliver during business hours");
 
 em.persist(order);
 
-// beforeInsert() đã được gọi theo lifecycle.
+// beforeInsert() has been invoked per lifecycle.
 ```
 
-Đừng dựa vào `@PrePersist` để kết luận SQL INSERT đã gửi hoặc đã commit. Với nhiều chiến lược khóa, insert có thể được trì hoãn.
+Do not infer from `@PrePersist` that the SQL INSERT has been sent or committed. With many key strategies, inserts can be deferred.
 
-Nếu một parent persist cascade xuống children, JPA có thể gọi `@PrePersist` trên các entities con được cascade, nhưng **thứ tự giữa các entities không được dùng làm contract nghiệp vụ**.
+If persisting a parent cascades to children, JPA can invoke `@PrePersist` on the cascaded child entities, but **the ordering across entities must not be relied on as a business contract**.
 
-## 9. @PrePersist và generated ID
+## 9. @PrePersist and generated IDs
 
-Với:
+With:
 
 ```java
 @Id
@@ -284,18 +284,18 @@ Với:
 private Long id;
 ```
 
-ID có thể chỉ sẵn sàng sau khi INSERT diễn ra.
+the ID may only become available after the INSERT takes place.
 
-Vì vậy:
+Therefore:
 
 ```java
 @PrePersist
 private void beforeInsert() {
-    // Không mặc định id != null.
+    // Do not assume id != null.
 }
 ```
 
-Không nên viết:
+Do not write:
 
 ```java
 @PrePersist
@@ -304,24 +304,24 @@ private void beforeInsert() {
 }
 ```
 
-rồi tin `id` chắc chắn có giá trị trong mọi generation strategy.
+and assume `id` is guaranteed to be populated across all generation strategies.
 
-ID bằng sequence/preallocated strategy có thể được xác định sớm hơn; IDENTITY thường gắn với kết quả INSERT. **Thời điểm có ID ở PrePersist không nên là một giả định portable cho mọi generator.**
+Sequence or preallocated ID strategies can determine keys earlier; IDENTITY is normally tied to the INSERT result. **Whether an ID is available in PrePersist should not be assumed portably across all generators.**
 
-## 10. @PostPersist: sau database INSERT
+## 10. @PostPersist: after database INSERT
 
 Callback:
 
 ```java
 @PostPersist
 private void afterInsert() {
-    // Entity đã đi qua mốc post-persist.
+    // Entity has passed the post-persist milestone.
 }
 ```
 
-Khác PrePersist, PostPersist được gọi **sau database INSERT** của entity. Các generated primary key values sẽ có sẵn theo semantics liên quan của JPA.
+Unlike PrePersist, PostPersist is called **after the entity's database INSERT**. Generated primary key values will be available according to JPA's relevant semantics.
 
-Ví dụ:
+Example:
 
 ```java
 @PostPersist
@@ -331,13 +331,13 @@ private void afterInsert() {
 }
 ```
 
-Đây là trace nội bộ minh họa; không gửi notification, không đẩy message ra queue trực tiếp và không gọi REST API bên ngoài trong callback.
+This is an illustrative internal trace; do not send notifications, push messages directly to a queue, or call external REST APIs inside the callback.
 
-**“Sau INSERT” không có nghĩa “sau COMMIT”.** Database INSERT có thể đã chạy nhưng transaction vẫn có thể rollback.
+**"After INSERT" does not mean "after COMMIT".** The database INSERT may have executed while the transaction can still roll back.
 
-## 11. Hai thời điểm khác nhau của PostPersist
+## 11. Two different timings of PostPersist
 
-Trường hợp provider trì hoãn SQL:
+Case where the provider defers SQL:
 
 ```text
 em.persist(entity)
@@ -350,7 +350,7 @@ em.flush()
 commit()
 ```
 
-Trường hợp provider cần INSERT sớm (ví dụ một số IDENTITY strategies):
+Case where the provider needs an early INSERT (e.g., certain IDENTITY strategies):
 
 ```text
 em.persist(entity)
@@ -358,61 +358,61 @@ em.persist(entity)
   INSERT
   @PostPersist
 
-em.flush()          // Có thể không cần INSERT cho entity đó
+em.flush()          // May not need an INSERT for that entity
 commit()
 ```
 
-Đây là **hai kịch bản hợp lệ về ý tưởng**, không phải mọi provider đều làm giống nhau.
+These are **two conceptually valid scenarios**; not all providers behave identically.
 
-Không viết test yêu cầu `@PostPersist` chỉ được gọi **sau khi chính method `em.flush()` được gọi thủ công**. Nếu INSERT diễn ra sớm hơn, callback có thể đã chạy.
+Do not write tests requiring `@PostPersist` to be called **only after `em.flush()` is invoked manually**. If the INSERT occurs earlier, the callback may already have run.
 
-## 12. @PostPersist không phải dấu hiệu giao dịch thành công
+## 12. @PostPersist is not a sign of transaction success
 
-Ví dụ:
+Example:
 
 ```java
 @Transactional
 public void createOrder() {
     PurchaseOrder order =
-        PurchaseOrder.create("Giao buổi chiều");
+        PurchaseOrder.create("Afternoon delivery");
 
     em.persist(order);
     em.flush();
 
-    // @PostPersist có thể đã chạy.
+    // @PostPersist may have already run.
     throw new IllegalStateException("Business rule failed");
 }
 ```
 
-Khi transaction rollback, Order INSERT đã thực hiện **không tồn tại như một thay đổi đã commit**.
+When the transaction rolls back, the Order INSERT that ran **does not exist as a committed change**.
 
-Vì thế các thao tác như:
+Hence operations such as:
 
-- Gửi email.
-- Đẩy Kafka event.
-- Xóa cache phân tán.
-- Gọi thanh toán.
-- Gửi webhook.
-- Ghi dữ liệu vào database khác.
+- Sending emails.
+- Publishing Kafka events.
+- Invalidating distributed caches.
+- Charging payments.
+- Sending webhooks.
+- Writing data to another database.
 
-không nên được coi là “an toàn” chỉ vì diễn ra trong `@PostPersist`.
+must not be treated as "safe" simply because they occur inside `@PostPersist`.
 
-Nếu cần event bền vững, dùng transaction-bound design như **transactional outbox**.
+If durable events are required, use a transaction-bound design such as a **transactional outbox**.
 
 ---
 
-## 13. @PreUpdate: trước database UPDATE
+## 13. @PreUpdate: before database UPDATE
 
-Khi managed entity được sửa:
+When a managed entity is modified:
 
 ```java
 PurchaseOrder order =
     em.find(PurchaseOrder.class, 100L);
 
-order.changeNote("Giao sau 15:00");
+order.changeNote("Deliver after 15:00");
 ```
 
-JPA phát hiện state thay đổi qua **dirty checking** và có thể tạo SQL UPDATE tại flush.
+JPA detects state changes via **dirty checking** and may generate a SQL UPDATE at flush.
 
 Callback:
 
@@ -423,19 +423,19 @@ private void beforeUpdate() {
 }
 ```
 
-được gọi trước database UPDATE của entity. Đây là mẫu thường dùng để gán basic field `updatedAt`.
+is invoked before the entity's database UPDATE. This is a common pattern for setting a basic `updatedAt` field.
 
-### Điều cần nhớ
+### Things to remember
 
-- `@PreUpdate` **không phải** callback được gọi mỗi khi setter Java chạy.
-- Nó gắn với database UPDATE theo lifecycle của entity.
-- Khi không có thay đổi khiến UPDATE xảy ra, có thể không có PreUpdate.
-- Nếu update chỉ là thay đổi relationship/collection, timing/việc callback có được gọi trên root entity không thể suy ra một cách portable cho mọi mapping/provider.
-- Không tự giả định việc gọi `save()` luôn tạo UPDATE.
+- `@PreUpdate` is **not** a callback invoked every time a Java setter runs.
+- It is tied to the database UPDATE in the entity's lifecycle.
+- When no change triggers an UPDATE, there may be no PreUpdate.
+- If an update only changes a relationship/collection, whether or when a callback fires on the root entity cannot be assumed portably across all mappings/providers.
+- Do not assume calling `save()` always issues an UPDATE.
 
-## 14. Dirty checking và callback update
+## 14. Dirty checking and update callbacks
 
-Ví dụ:
+Example:
 
 ```java
 @Transactional
@@ -443,22 +443,22 @@ public void changeNote(long id) {
     PurchaseOrder order =
         em.find(PurchaseOrder.class, id);
 
-    order.changeNote("Giao sau 15:00");
+    order.changeNote("Deliver after 15:00");
 
-    // Không nhất thiết có SQL ở dòng này.
-    // Tại flush/commit provider kiểm tra dirty state.
+    // SQL is not necessarily emitted on this line.
+    // At flush/commit, the provider checks dirty state.
 }
 ```
 
-Nếu note trước đó đã là “Giao sau 15:00”, provider có thể xác định **không có thay đổi** và bỏ qua SQL UPDATE.
+If `note` was already "Deliver after 15:00", the provider may determine **there is no change** and skip the SQL UPDATE.
 
-Khi không UPDATE, không nên kỳ vọng `@PreUpdate` và `@PostUpdate` chạy chỉ vì một setter được gọi.
+Without an UPDATE, do not expect `@PreUpdate` and `@PostUpdate` to run merely because a setter was called.
 
-Có những provider/mapping dùng enhanced dirty tracking hoặc chiến lược update khác nhau; **đừng dùng số lần gọi setter làm căn cứ tính số callbacks**.
+Different providers/mappings use enhanced dirty tracking or different update strategies; **do not use setter call counts as the basis for counting callbacks**.
 
-## 15. @PreUpdate và updatedAt
+## 15. @PreUpdate and `updatedAt`
 
-Một mẫu:
+A pattern:
 
 ```java
 @PrePersist
@@ -474,19 +474,19 @@ private void touchTimestamp() {
 }
 ```
 
-Ý tưởng:
+Idea:
 
-- INSERT lần đầu: có createdAt và updatedAt.
-- UPDATE các basic fields sau đó: cập nhật updatedAt.
-- Không cần chỉnh updatedAt trong mọi business method.
+- Initial INSERT: sets `createdAt` and `updatedAt`.
+- Subsequent UPDATE of basic fields: updates `updatedAt`.
+- No need to adjust `updatedAt` in every business method.
 
-Nhưng đây là lựa chọn **entity auditing bằng callback**, không có nghĩa updatedAt phản ánh thời điểm transaction commit. Nếu cần sự chính xác tới mức commit timestamp, phải dùng một cơ chế khác.
+However, this is a **callback-based entity auditing** choice; it does not mean `updatedAt` reflects the transaction commit timestamp. If commit-timestamp precision is required, a different mechanism must be used.
 
-Một trade-off: `Instant.now()` trong callback phụ thuộc system clock, khó điều khiển trong unit tests; application service dùng injected `Clock` có thể testable hơn.
+One trade-off: `Instant.now()` inside a callback depends on the system clock, making deterministic time control in unit tests harder; an application service using an injected `Clock` is more testable.
 
-## 16. @PreUpdate có thể dùng để chuẩn hóa dữ liệu không?
+## 16. Can @PreUpdate be used to normalize data?
 
-Có thể sửa **non-relationship state của chính entity**, ví dụ:
+You can modify **non-relationship state of the entity itself**, for example:
 
 ```java
 @PreUpdate
@@ -497,17 +497,17 @@ private void normalizeNote() {
 }
 ```
 
-Tuy nhiên, nên cân nhắc:
+However, consider:
 
-- Cùng quy tắc phải được áp khi persist, nếu muốn dữ liệu nhất quán.
-- Logic nào là domain invariant nên đặt vào domain method/service thay vì giấu trong callback?
-- Có cần thông báo validation error rõ cho user trước flush?
-- Provider có persist field được sửa trong callback đúng như mong muốn trên DB mục tiêu không?
-- Callback được gọi tại flush/commit, đôi khi xa hơn dòng business mutation.
+- The same rule must be applied on persist if consistent data is desired.
+- Which logic is a domain invariant that belongs in a domain method/service rather than hidden in a callback?
+- Do you need to return clear validation errors to the user before flush?
+- Does the provider persist the callback-modified field as expected on the target DB?
+- Callbacks run at flush/commit, sometimes far away from the line of business mutation.
 
-Những invariant quan trọng ảnh hưởng nhiều entities/bảng không nên bị dồn vào `@PreUpdate`.
+Important invariants spanning multiple entities or tables should not be crammed into `@PreUpdate`.
 
-## 17. @PostUpdate: sau database UPDATE
+## 17. @PostUpdate: after database UPDATE
 
 Callback:
 
@@ -519,73 +519,73 @@ private void afterUpdate() {
 }
 ```
 
-được gọi sau database UPDATE theo lifecycle entity. Nó có thể là điểm ghi log chẩn đoán trong transaction.
+is called after the database UPDATE in the entity's lifecycle. It can serve as a diagnostic logging point within the transaction.
 
-Nhưng:
+However:
 
-- Chưa chắc transaction đã commit.
-- Một exception sau callback có thể rollback toàn bộ cập nhật.
-- Có thể chưa an toàn để publish message ra hệ thống khác.
-- Nếu UPDATE đến từ JPQL bulk DML, callback sẽ không chạy như managed entity lifecycle.
-- Không phải mọi thay đổi liên quan collection đều tạo root entity UPDATE.
+- The transaction is not guaranteed to have committed.
+- An exception after the callback can roll back the entire update.
+- It may not be safe to publish messages to external systems.
+- If the UPDATE comes from bulk JPQL DML, the callback will not run under the managed entity lifecycle.
+- Not every collection-related change produces a root entity UPDATE.
 
-**PostUpdate mô tả mốc thao tác database, không phải một domain event “OrderUpdatedCommitted”.**
+**PostUpdate describes a database operation milestone, not a domain event like "OrderUpdatedCommitted".**
 
-## 18. PostUpdate không có nghĩa dữ liệu đã nhìn thấy ở transaction khác
+## 18. PostUpdate does not mean data is visible to other transactions
 
-Ở DBMS hỗ trợ transaction isolation:
+In DBMSs supporting transaction isolation:
 
 ```text
 Transaction A:
     UPDATE Order
     @PostUpdate
-    chưa COMMIT
+    not yet COMMITted
 
 Transaction B:
     SELECT Order
-    có thể vẫn thấy committed state cũ
+    may still see the old committed state
 ```
 
-Dữ liệu A vừa cập nhật có thể chưa visible cho B cho tới commit, tùy isolation và DBMS.
+Data just updated by A may not be visible to B until commit, depending on isolation and the DBMS.
 
-Nếu PostUpdate gọi một REST service khác rồi yêu cầu nó GET Order ngay, service đó có thể thấy state cũ, bị chặn hoặc có hành vi khác tùy topology/transaction.
+If PostUpdate calls another REST service and asks it to immediately GET the Order, that service may see stale state, block, or behave differently depending on topology and transactions.
 
-Tránh thiết kế distributed workflow dựa vào giả định “PostUpdate chạy rồi thì mọi nơi đều đọc được giá trị mới”.
+Avoid designing distributed workflows around the assumption that "once PostUpdate has run, everyone can read the new value".
 
-## 19. @Version và Update callbacks
+## 19. @Version and Update callbacks
 
-Entity có:
+An entity has:
 
 ```java
 @Version
 private Long version;
 ```
 
-Khi update managed entity, provider quản lý version checking/increment.
+When updating a managed entity, the provider manages version checking and incrementing.
 
-Không tự sửa version trong callback:
+Do not modify version manually inside a callback:
 
 ```java
 @PreUpdate
 private void beforeUpdate() {
-    version = version + 1; // Không nên.
+    version = version + 1; // Do not do this.
 }
 ```
 
-Vấn đề:
+Problems:
 
-- Provider sở hữu version lifecycle.
-- Có thể gây sai expected version trong WHERE clause.
-- Thời điểm giá trị mới hiện diện trong callback khác nhau theo implementation.
-- Có thể tạo optimistic lock failure hoặc state không nhất quán.
+- The provider owns the version lifecycle.
+- It can cause an incorrect expected version in the WHERE clause.
+- When the new value becomes visible inside callbacks varies across implementations.
+- It can trigger optimistic lock failures or inconsistent state.
 
-Dùng getter của version để quan sát với nhận thức về timing; **đừng dựa vào giá trị version bên trong Pre/PostUpdate để xây một protocol ngoài hệ thống mà chưa kiểm chứng provider**.
+Use the version getter only for timing-aware observation; **do not rely on the version value inside Pre/PostUpdate to build an external protocol without verifying the provider**.
 
 ---
 
-## 20. @PreRemove: trước thao tác xóa
+## 20. @PreRemove: before the delete operation
 
-Với managed entity:
+With a managed entity:
 
 ```java
 PurchaseOrder order =
@@ -604,21 +604,21 @@ private void beforeRemove() {
 }
 ```
 
-JPA có thể gọi PreRemove khi remove operation được thực hiện. SQL DELETE thực tế có thể được trì hoãn tới flush.
+JPA may call PreRemove when the remove operation is executed. The actual SQL DELETE may be deferred until flush.
 
-Đừng suy rằng `@PreRemove` chỉ chạy ở một thời điểm cố định “ngay trước câu SQL DELETE”, giống một SQL trigger.
+Do not assume `@PreRemove` runs solely at one fixed moment "immediately before the SQL DELETE statement", like a SQL trigger.
 
-### Điều nên làm trước remove
+### What should be done before remove
 
-- Xác thực quyền xóa ở application service.
-- Kiểm tra trạng thái nghiệp vụ (ví dụ Order đã paid có được xóa không).
-- Xử lý hoặc từ chối nếu còn child references.
-- Kiểm soát cascade/orphan removal.
-- Đảm bảo transaction và DB constraints.
+- Verify deletion permissions in the application service.
+- Check business state (e.g., whether a paid Order is allowed to be deleted).
+- Handle or reject if child references still exist.
+- Control cascade/orphan removal.
+- Ensure proper transactions and DB constraints.
 
-**PreRemove không nên thay toàn bộ domain validation và authorization**, vì lúc callback chạy có thể đã nằm sâu trong flush/cascade và lỗi khó giải thích cho caller.
+**PreRemove should not replace full domain validation and authorization**, because by the time the callback runs, execution may already be deep inside flush/cascade and errors are harder to explain to the caller.
 
-## 21. @PostRemove: sau database DELETE
+## 21. @PostRemove: after database DELETE
 
 Callback:
 
@@ -630,38 +630,38 @@ private void afterRemove() {
 }
 ```
 
-Nó gắn với mốc sau database DELETE tương ứng. Nhưng:
+It is tied to the milestone after the corresponding database DELETE. However:
 
-- Delete vẫn có thể bị rollback.
-- Entity Java còn có thể tồn tại dưới dạng object reference, dù row đã bị xóa trong transaction.
-- Không nên tiếp tục dùng managed state như thể entity vẫn còn trong database.
-- JPA cascading remove có thể kích hoạt callbacks trên các entity con được xóa.
-- Thứ tự callbacks giữa các entities trong cascade không phải sequence nghiệp vụ được bảo đảm.
-- Bulk JPQL DELETE không kích hoạt các callbacks của từng entity.
+- The delete can still roll back.
+- The Java entity may still exist as an object reference even though the row was deleted within the transaction.
+- You should not keep using managed state as if the entity still existed in the database.
+- JPA cascading remove may trigger callbacks on deleted child entities.
+- Callback order across entities in a cascade is not a guaranteed business sequence.
+- Bulk JPQL DELETE does not trigger per-entity callbacks.
 
-### Một tình huống dễ nhầm
+### An easy-to-confuse situation
 
-Nếu SQL DELETE đã thực hiện và PostRemove chạy, sau đó transaction lỗi:
+If SQL DELETE has executed and PostRemove ran, and then the transaction fails:
 
 ```text
-DELETE Order#100 trong transaction A
-@PostRemove chạy
-Lỗi phát sinh
+DELETE Order#100 in transaction A
+@PostRemove runs
+Error occurs
 ROLLBACK transaction A
-Order#100 vẫn tồn tại trong database
+Order#100 still exists in the database
 ```
 
-Đây là lý do **không gửi webhook “OrderDeleted” trực tiếp từ PostRemove**.
+This is why **you do not send an "OrderDeleted" webhook directly from PostRemove**.
 
-## 22. Soft delete không phải @Remove lifecycle
+## 22. Soft delete is not the @Remove lifecycle
 
-Nhiều hệ thống chỉ đánh dấu:
+Many systems merely mark:
 
 ```java
 private Instant deletedAt;
 ```
 
-và:
+and:
 
 ```java
 public void softDelete(Instant now) {
@@ -669,37 +669,37 @@ public void softDelete(Instant now) {
 }
 ```
 
-Sau đó JPA thực hiện **UPDATE**, không phải DELETE.
+Then JPA executes an **UPDATE**, not a DELETE.
 
-Vì vậy:
+Therefore:
 
-- Có thể chạy `@PreUpdate`/`@PostUpdate`.
-- Không kỳ vọng `@PreRemove`/`@PostRemove` của entity chạy.
-- Entity vẫn có row trong database.
-- Read filters và uniqueness constraints cần xem xét soft-delete status.
+- `@PreUpdate`/`@PostUpdate` may run.
+- Do not expect the entity's `@PreRemove`/`@PostRemove` to run.
+- The entity still has a row in the database.
+- Read filters and uniqueness constraints must account for soft-delete status.
 
-Đừng đặt business logic soft-delete trong `@PreRemove` nếu service thực tế không bao giờ gọi `em.remove()`.
+Do not put soft-delete business logic inside `@PreRemove` if the service never actually calls `em.remove()`.
 
-## 23. remove() với entity NEW, MANAGED hoặc DETACHED
+## 23. `remove()` with NEW, MANAGED, or DETACHED entities
 
-Quy tắc lifecycle khác nhau:
+Lifecycle rules differ:
 
-| Trạng thái lúc gọi remove | Hành vi khái quát |
+| State when `remove` is called | General behavior |
 |---|---|
-| Managed | Entity được chuyển sang removed; callbacks delete theo quy tắc |
-| New | Thường được bỏ qua về việc xóa row cho chính entity mới; cascade rules có thể liên quan |
-| Detached | Không được trực tiếp xóa như managed; có thể phát sinh `IllegalArgumentException` |
-| Removed | Gọi lặp có semantics riêng; không coi là một DELETE mới tự động |
+| Managed | Entity transitions to removed; delete callbacks follow rules |
+| New | Row deletion for the new entity itself is typically ignored; cascade rules may still apply |
+| Detached | Cannot be removed directly like a managed entity; may throw `IllegalArgumentException` |
+| Removed | Repeated calls have specific semantics; do not treat as an automatic new DELETE |
 
-Ví dụ:
+Example:
 
 ```java
 PurchaseOrder detached = ...;
 
-em.remove(detached); // Không phải pattern đúng.
+em.remove(detached); // Not a valid pattern.
 ```
 
-Một pattern thường dùng:
+A common pattern:
 
 ```java
 PurchaseOrder managed =
@@ -710,11 +710,11 @@ if (managed != null) {
 }
 ```
 
-Hoặc gọi `em.merge()` trong trường hợp có lý do phù hợp, rồi remove **managed copy**, nhưng phải hiểu merge/stale version implications.
+Or call `em.merge()` when justified, then remove the **managed copy**, while understanding merge and stale version implications.
 
-## 24. Cascade REMOVE và callback trên child entities
+## 24. Cascade REMOVE and callbacks on child entities
 
-Ví dụ:
+Example:
 
 ```java
 @OneToMany(
@@ -724,49 +724,49 @@ Ví dụ:
 private List<OrderLine> lines;
 ```
 
-Khi remove PurchaseOrder, provider có thể cascade remove tới OrderLine entities. Những entity con có callback `@PreRemove`/`@PostRemove` riêng cũng có thể được gọi.
+When removing PurchaseOrder, the provider may cascade remove to OrderLine entities. Child entities with their own `@PreRemove`/`@PostRemove` callbacks may also be invoked.
 
-Tuy nhiên:
+However:
 
-- Không đặt kỳ vọng “mọi child PreRemove luôn chạy trước parent PreRemove” nếu spec không cam kết thứ tự đó cho use case.
-- Không dùng callback child để gọi network đến một hệ thống phụ.
-- Database FK cascade `ON DELETE CASCADE` không tương đương với JPA cascade; hàng bị DB xóa trực tiếp không nhất thiết có JPA entity callbacks.
-- Bulk DELETE không chạy per-entity remove callbacks/cascades theo lifecycle JPA.
-- Với lazy collections, số SQL để cascade có thể đáng kể.
+- Do not expect "every child PreRemove always runs before parent PreRemove" if the spec does not guarantee that order for your use case.
+- Do not use child callbacks to make network calls to a secondary system.
+- Database FK `ON DELETE CASCADE` is not equivalent to JPA cascade; rows deleted directly by the DB do not necessarily fire JPA entity callbacks.
+- Bulk DELETE does not run per-entity remove callbacks/cascades under the JPA lifecycle.
+- With lazy collections, the SQL count for cascading can be substantial.
 
-Nếu nghiệp vụ cần audit mọi child deletion, hãy thiết kế hệ thống audit dựa trên event/outbox hoặc database-level solution phù hợp với cả các đường ghi.
+If the business requires auditing every child deletion, design an event/outbox-based audit system or a database-level solution covering all write paths.
 
 ---
 
-## 25. @PostLoad: callback bổ trợ
+## 25. @PostLoad: the supporting callback
 
-Ngoài ba cặp chính, JPA có:
+Beyond the three main pairs, JPA has:
 
 ```java
 @PostLoad
 private void afterLoad() {
-    // Sau khi entity state được nạp / refresh.
+    // After entity state is loaded / refreshed.
 }
 ```
 
-Nó có thể hữu ích để:
+It can be useful to:
 
-- Tính một giá trị `@Transient` dựa trên các scalar fields vừa nạp.
-- Ghi trace chẩn đoán.
-- Khởi tạo một cache **thuộc riêng object** nếu không can thiệp persistence semantics.
+- Compute a `@Transient` value from freshly loaded scalar fields.
+- Write diagnostic traces.
+- Initialize an **object-private** cache without interfering with persistence semantics.
 
-Không dùng PostLoad để:
+Do not use PostLoad to:
 
-- Thay đổi các associations một cách tùy tiện.
-- Gửi notification mỗi lần query SELECT.
-- Gọi EntityManager query khác gây recursion.
-- Giả định entity chắc chắn được load từ SQL ở mỗi lần `find()` (first-level cache có thể trả cùng managed instance mà không thực hiện load mới).
+- Arbitrarily mutate associations.
+- Send notifications on every SELECT query.
+- Run another EntityManager query causing recursion.
+- Assume the entity is always loaded from SQL on every `find()` (first-level cache may return the same managed instance without performing a new load).
 
-**PostLoad khác Pre/PostPersist, Update và Remove**; đưa vào đây để giải thích bức tranh lifecycle trọn vẹn hơn.
+**PostLoad differs from Pre/PostPersist, Update, and Remove**; it is included here to complete the lifecycle picture.
 
-## 26. Thời điểm liên quan flush
+## 26. Flush-related timing
 
-Các operations:
+Operations:
 
 ```java
 em.persist(order);
@@ -774,33 +774,33 @@ order.changeNote("New note");
 em.remove(order);
 ```
 
-không nhất thiết có SQL tại từng dòng. Persistence context có thể gom thay đổi và flush khi:
+do not necessarily issue SQL on each line. The persistence context can batch changes and flush when:
 
-- Ứng dụng chủ động gọi `em.flush()`.
-- Provider thực hiện auto-flush trước một query theo flush mode/semantics.
-- Transaction tiến tới commit.
-- Một operation cần SQL sớm, ví dụ để lấy generated ID.
-- Một số lifecycle/locking operations khác yêu cầu đồng bộ.
+- The application explicitly calls `em.flush()`.
+- The provider performs an auto-flush before a query per flush mode/semantics.
+- The transaction proceeds to commit.
+- An operation needs SQL early, such as obtaining a generated ID.
+- Certain other lifecycle/locking operations require synchronization.
 
-Do đó cần phân biệt **entity operations** với **database INSERT/UPDATE/DELETE**. Post callbacks theo dõi mốc database operation, nhưng lúc nào database operation xảy ra là vấn đề của flush/generation strategy.
+Thus you must distinguish **entity operations** from **database INSERT/UPDATE/DELETE**. Post callbacks track database operation milestones, while when a database operation happens is governed by flush and generation strategies.
 
-## 27. FlushModeType.AUTO và COMMIT
+## 27. FlushModeType.AUTO and COMMIT
 
-JPA có các flush modes quan trọng:
+JPA has key flush modes:
 
 ```java
 FlushModeType.AUTO
 FlushModeType.COMMIT
 ```
 
-Khái quát:
+Overview:
 
-- `AUTO` cho phép/đòi provider bảo đảm query consistency theo semantics của flush mode, thường có thể flush trước một query.
-- `COMMIT` cho phép trì hoãn đồng bộ tới commit theo semantics; ảnh hưởng của pending changes lên query result trước commit có thể không được xác định như người viết mong.
-- Gọi `em.flush()` thủ công khiến provider cố đồng bộ ngay tại đó.
-- Query/native SQL/provider extensions có những chi tiết khác nhau cần xem stack thật.
+- `AUTO` allows/requires the provider to preserve query consistency per flush mode semantics, often flushing before a query.
+- `COMMIT` allows deferring synchronization until commit per semantics; the visibility of pending changes to query results before commit may not match what a caller expects.
+- Calling `em.flush()` manually forces the provider to attempt synchronization right there.
+- Queries, native SQL, and provider extensions have nuances that must be checked on the real stack.
 
-Không viết test dạng:
+Do not write tests shaped like:
 
 ```text
 persist()
@@ -808,31 +808,31 @@ query()
 assert @PostPersist always happened
 ```
 
-mà không xác định flush mode và database operation đã thực sự xảy ra chưa.
+without verifying the flush mode and whether the database operation actually took place.
 
-## 28. Flush không phải commit
+## 28. Flush is not commit
 
 ```java
 em.persist(order);
-em.flush(); // SQL được đồng bộ vào DB transaction.
+em.flush(); // SQL is synchronized into the DB transaction.
 ```
 
-Có thể đã chạy `@PostPersist`, nhưng:
+`@PostPersist` may already have run, yet:
 
 ```java
 em.getTransaction().rollback();
 ```
 
-vẫn có thể đảo ngược INSERT.
+can still undo the INSERT.
 
-Vì vậy hai câu này khác nhau:
+Thus these two statements differ:
 
-- **Database operation đã được thực thi trong transaction**.
-- **Transaction đã commit thành công và dữ liệu trở nên bền vững**.
+- **The database operation was executed within the transaction**.
+- **The transaction committed successfully and the data became durable**.
 
-Mọi quyết định external side effect cần phân biệt hai mốc.
+Every decision involving external side effects must distinguish these two milestones.
 
-## 29. Một timeline update điển hình
+## 29. A typical update timeline
 
 ```mermaid
 sequenceDiagram
@@ -842,19 +842,19 @@ sequenceDiagram
     App->>JPA: find(Order#100)
     DB-->>JPA: Order state / version
     App->>JPA: order.changeNote(...)
-    Note over JPA: Managed entity trở thành dirty
+    Note over JPA: Managed entity becomes dirty
     App->>JPA: flush()
     JPA->>JPA: @PreUpdate
     JPA->>DB: UPDATE ... WHERE version=old
     DB-->>JPA: Row updated
     JPA->>JPA: @PostUpdate
     App->>DB: COMMIT
-    DB-->>App: Transaction thành công
+    DB-->>App: Transaction succeeds
 ```
 
-Nếu optimistic locking check thất bại, `@PostUpdate` không được xem là một sự kiện “update đã commit”. Exception và rollback semantics cần xử lý ở transaction boundary.
+If an optimistic locking check fails, `@PostUpdate` must not be viewed as a "committed update" event. Exceptions and rollback semantics must be handled at the transaction boundary.
 
-## 30. Một timeline remove điển hình
+## 30. A typical remove timeline
 
 ```mermaid
 sequenceDiagram
@@ -864,29 +864,29 @@ sequenceDiagram
     App->>JPA: find(Order#100)
     App->>JPA: remove(order)
     JPA->>JPA: @PreRemove
-    Note over JPA: Entity chuyển removed state
+    Note over JPA: Entity transitions to removed state
     App->>JPA: flush()
     JPA->>DB: DELETE Order#100
-    DB-->>JPA: DELETE trong transaction
+    DB-->>JPA: DELETE within transaction
     JPA->>JPA: @PostRemove
-    App->>DB: COMMIT hoặc ROLLBACK
+    App->>DB: COMMIT or ROLLBACK
 ```
 
-Nếu cascade REMOVE, sơ đồ thực tế có thể có nhiều callbacks/DELETEs cho related entities. Thứ tự và số SQL phụ thuộc mapping/provider.
+If REMOVE cascades, the actual flow may involve multiple callbacks and DELETEs for related entities. Ordering and SQL count depend on the mapping and provider.
 
 ---
 
-## 31. Đặt callbacks trong Entity hay Entity Listener?
+## 31. Place callbacks in the Entity or an Entity Listener?
 
-Có hai hình thức chính:
+There are two main forms:
 
-**Trong entity class:**
+**Inside the entity class:**
 
 ```java
 @Entity
 public class PurchaseOrder {
 
-    // Fields và mappings...
+    // Fields and mappings...
 
     @PrePersist
     private void beforeInsert() {
@@ -895,7 +895,7 @@ public class PurchaseOrder {
 }
 ```
 
-**Trong một listener class riêng:**
+**Inside a separate listener class:**
 
 ```java
 public class OrderLifecycleListener {
@@ -907,7 +907,7 @@ public class OrderLifecycleListener {
 }
 ```
 
-và gắn listener:
+and attach the listener:
 
 ```java
 @Entity
@@ -918,25 +918,25 @@ public class PurchaseOrder {
 }
 ```
 
-Mẫu listener giúp tránh nhét mọi concern chẩn đoán/auditing vào entity. Tuy nhiên callback vẫn chạy theo lifecycle JPA với hạn chế tương tự; đưa logic nguy hiểm sang listener **không làm nó an toàn hơn**.
+The listener pattern avoids stuffing every diagnostic/auditing concern into the entity. However, callbacks still execute within the JPA lifecycle with the same restrictions; moving dangerous logic into a listener **does not make it any safer**.
 
-## 32. Signature của callback trên entity
+## 32. Callback signature on an entity
 
-Ví dụ:
+Example:
 
 ```java
 @PrePersist
 private void assignDefaults() {
-    // Không có tham số, return void.
+    // No parameters, void return.
 }
 
 @PreUpdate
 private void touchUpdatedAt() {
-    // Không có tham số, return void.
+    // No parameters, void return.
 }
 ```
 
-Đối với callback khai trong entity hoặc mapped superclass, chữ ký cần phù hợp quy tắc của JPA: một method `void` không nhận tham số. Không dùng:
+For callbacks declared in an entity or mapped superclass, the signature must follow JPA rules: a `void` method taking no parameters. Do not use:
 
 ```java
 @PrePersist
@@ -945,13 +945,13 @@ public boolean beforePersist(PurchaseOrder order) {
 }
 ```
 
-làm entity callback — sai chữ ký (return và argument).
+as an entity callback — invalid signature (return type and argument).
 
-Nếu cần gọi behavior có tham số, callback có thể gọi một helper method thông thường với dữ liệu sẵn có, nhưng không biến helper thành lifecycle entrypoint sai chuẩn.
+If you need to invoke parameterized behavior, the callback can call an ordinary helper method with available data, without turning that helper into an invalid lifecycle entry point.
 
-## 33. Signature của callback trong listener
+## 33. Callback signature in a listener
 
-Trong listener class, callback nhận một đối số là entity được xử lý (hoặc `Object` phù hợp contract):
+In a listener class, a callback takes one argument representing the entity being processed (or `Object` per contract):
 
 ```java
 public class OrderLifecycleListener {
@@ -973,13 +973,13 @@ public class OrderLifecycleListener {
 }
 ```
 
-Ở đây method không khai cùng chữ ký với entity callback. Đặt `@PostPersist` trên method trong listener nhưng không có tham số sẽ không tuân callback signature dành cho listener.
+Here the method does not use the same signature as an entity callback. Putting `@PostPersist` on a no-argument method in a listener does not conform to the listener callback signature.
 
-Một listener class có thể dùng cho nhiều entities nếu thiết kế argument phù hợp, nhưng nên tránh ép cast không an toàn.
+A listener class can be shared across multiple entities if its argument is designed appropriately, though unsafe casts should be avoided.
 
-## 34. Listener hoàn chỉnh cho sáu mốc
+## 34. Complete listener for all six milestones
 
-Ví dụ dùng Java Util Logging để minh họa trace **không có external side effects**:
+Example using Java Util Logging to demonstrate tracing **with no external side effects**:
 
 ```java
 package com.example.orders;
@@ -1024,23 +1024,23 @@ public class OrderLifecycleListener {
 }
 ```
 
-Gắn vào entity:
+Attach to the entity:
 
 ```java
 @Entity
 @EntityListeners(OrderLifecycleListener.class)
 public class PurchaseOrder {
-    // Mapping như phần đầu.
+    // Mapping as shown earlier.
 }
 ```
 
-Trong file thực tế, không khai thêm hai class `PurchaseOrder` trùng tên; đoạn trên chỉ diễn tả phần annotation cần ghép vào entity ở phần 5.
+In a real file, do not declare two duplicate `PurchaseOrder` classes; the snippet above simply shows the annotation to add to the entity from Section 5.
 
-**Cảnh báo:** listener này ghi trace khi callbacks diễn ra, không cho biết transaction đã commit. Logger có thể bật hoặc tắt theo cấu hình; không dùng log như một audit ledger bảo đảm exactly-once.
+**Warning:** this listener logs traces when callbacks occur; it does not indicate that the transaction committed. Loggers can be enabled or disabled by configuration; do not use logs as an exactly-once audit ledger.
 
-## 35. Listener và entity callback có thể cùng tồn tại
+## 35. Listeners and entity callbacks can coexist
 
-Một entity có:
+An entity has:
 
 ```java
 @Entity
@@ -1056,18 +1056,18 @@ public class PurchaseOrder {
 }
 ```
 
-và `OrderLifecycleListener` có `@PrePersist` riêng. Cả hai đều thuộc lifecycle của entity.
+and `OrderLifecycleListener` has its own `@PrePersist`. Both belong to the entity's lifecycle.
 
-Lưu ý:
+Notes:
 
-- Có các quy tắc callback invocation order giữa default listeners, superclass listeners, entity listeners và callback trên entity.
-- Không nên xây business invariant dựa vào side effect khó đoán giữa nhiều callbacks.
-- Trong cùng một class, không khai trùng nhiều methods cho **cùng callback event** theo cách vi phạm quy tắc đặc tả.
-- Nên giữ số listeners vừa đủ và responsibilities tách bạch.
+- Callback invocation ordering rules exist across default listeners, superclass listeners, entity listeners, and entity callbacks.
+- Do not build business invariants relying on unpredictable side effects across multiple callbacks.
+- Within the same class, do not declare multiple methods for the **same callback event** in violation of specification rules.
+- Keep the number of listeners reasonable and responsibilities well separated.
 
-## 36. Mapped superclass và callback kế thừa
+## 36. Mapped superclass and inherited callbacks
 
-Ví dụ:
+Example:
 
 ```java
 @MappedSuperclass
@@ -1093,7 +1093,7 @@ public abstract class AuditedEntity {
 }
 ```
 
-Entity kế thừa:
+Subclass entity:
 
 ```java
 @Entity
@@ -1108,85 +1108,86 @@ public class PurchaseOrder extends AuditedEntity {
 }
 ```
 
-Callbacks ở mapped superclass có thể được áp dụng cho entity con theo inheritance rules. Đây là một cách phổ biến để tái sử dụng logic timestamp.
+Callbacks on a mapped superclass can apply to child entities under inheritance rules. This is a common way to reuse timestamp logic.
 
-Nếu entity subclass khai callback cùng event, cần hiểu các quy tắc callback inheritance/overriding theo spec để tránh duplicate hoặc suppress behavior ngoài mong muốn. Trong thiết kế thực tế, giữ tầng callback rõ và test integration.
+If an entity subclass declares a callback for the same event, you must understand callback inheritance/overriding rules in the spec to avoid unwanted duplication or suppression. In real designs, keep callback layers clear and run integration tests.
 
 ## 37. Default entity listeners
 
-JPA cũng cho phép cấu hình **default entity listeners** qua mapping metadata XML để áp dụng tới nhiều entities trong một persistence unit.
+JPA also lets you configure **default entity listeners** via XML mapping metadata to apply to many entities in a persistence unit.
 
-Điều này có thể phục vụ concerns dùng chung, nhưng cũng tạo “logic ẩn” khi đọc Java class:
+This can serve shared concerns, but also creates "hidden logic" when reading a Java class:
 
-- Một entity không thấy `@EntityListeners` vẫn có thể nhận default listener.
-- Default listener có thể chạy trước entity-specific listener theo callback order rules.
-- Metadata XML có thể bổ sung hoặc override cấu hình annotation tùy mapping settings.
-- Khi debug, cần xem config của persistence unit nếu có listeners không được khai trực tiếp trên entity.
+- An entity without `@EntityListeners` can still receive a default listener.
+- Default listeners can run before entity-specific listeners per callback ordering rules.
+- XML metadata can supplement or override annotation configuration depending on mapping settings.
+- When debugging, inspect the persistence unit configuration if listeners run without being declared directly on the entity.
 
-Trong bài này chỉ minh họa ý tưởng; không cần đọc config của một dự án cụ thể để hiểu semantics.
+Here we only illustrate the concept; you do not need to read a specific project's configuration to understand the semantics.
 
-## 38. @ExcludeDefaultListeners và @ExcludeSuperclassListeners
+## 38. @ExcludeDefaultListeners and @ExcludeSuperclassListeners
 
-JPA hỗ trợ:
+JPA supports:
 
 ```java
 @ExcludeDefaultListeners
 ```
 
-và:
+and:
 
 ```java
 @ExcludeSuperclassListeners
 ```
 
-cho phép loại trừ một số listeners mặc định hoặc listeners từ superclass theo quy tắc của spec.
+allowing exclusion of default listeners or superclass listeners per specification rules.
 
-Ví dụ:
+Example:
 
 ```java
 @Entity
 @ExcludeDefaultListeners
 public class InternalAuditLog {
-    // Entity này không muốn nhận default listeners.
+    @Id
+    private Long id;
 }
 ```
 
-Còn:
+And:
 
 ```java
 @Entity
 @ExcludeSuperclassListeners
 public class SpecialDocument extends BaseDocument {
-    // Loại trừ superclass-level entity listeners theo semantics.
+    // Excludes superclass-level entity listeners per semantics.
 }
 ```
 
-Không nhầm các annotations này với “tắt mọi callback”:
+Do not confuse these annotations with "disable all callbacks":
 
-- Callback method khai trong entity có quy tắc riêng.
-- Inherited callback methods và entity listener inheritance cần phân biệt.
-- Không dùng excludes tùy tiện mà không hiểu audit behavior có thể bị mất.
+- Callback methods declared in the entity have their own rules.
+- Inherited callback methods and entity listener inheritance must be distinguished.
+- Do not apply exclusions casually without understanding which audit behavior may be lost.
 
-## 39. Thứ tự listeners: tránh phụ thuộc quá mức
+## 39. Listener ordering: avoid over-reliance
 
-Về mô hình chung, JPA có các nhóm:
+At a high level, JPA defines the groups:
 
-1. Default listeners nếu được cấu hình.
-2. Listeners thuộc superclass/hierarchy.
+1. Default listeners, if configured.
+2. Listeners belonging to superclasses/hierarchy.
 3. Entity-specific listeners.
-4. Callback methods được khai ở entity/mapped superclass theo quy tắc inheritance.
+4. Callback methods declared on the entity/mapped superclass per inheritance rules.
 
-Đặc tả định nghĩa invocation order cho các nhóm; nhưng **đừng tự thiết kế một workflow nhiều bước dựa vào việc listener A chỉnh state rồi listener B đọc state đó khi có thể thay bằng một method minh bạch**.
+The specification defines invocation order across groups; however, **do not design a multi-step workflow relying on listener A mutating state and listener B reading it when a transparent method can be used instead**.
 
-Một workflow quan trọng nên được điều phối ở application service, có transaction rõ và test cụ thể.
+An important workflow should be orchestrated in an application service, with an explicit transaction and targeted tests.
 
 ---
 
-## 40. Điều gì được làm bên trong callback?
+## 40. What is allowed inside a callback?
 
-Với ứng dụng cần tính portable, lifecycle callback có thể sửa **non-relationship state của chính entity**.
+For applications requiring portability, a lifecycle callback may modify **non-relationship state of the entity itself**.
 
-Ví dụ phù hợp:
+Appropriate example:
 
 ```java
 @PrePersist
@@ -1195,7 +1196,7 @@ private void setInitialTimestamp() {
 }
 ```
 
-Hoặc:
+Or:
 
 ```java
 @PreUpdate
@@ -1206,22 +1207,22 @@ private void normalizeCode() {
 }
 ```
 
-Những thao tác **không nên thực hiện** bên trong JPA callback portable:
+Operations you **should avoid** inside a portable JPA callback:
 
-- Tạo/đóng EntityManager.
-- Gọi Query/EntityManager operations.
-- Thay relationship tới entity khác.
-- Duyệt lazy graph sâu gây truy vấn.
-- Chỉnh các entity khác trong persistence context.
-- Gọi dịch vụ bên ngoài với side effect.
-- Commit/rollback transaction.
-- Phụ thuộc vào thứ tự flush của nhiều entities.
+- Creating/closing an EntityManager.
+- Calling Query/EntityManager operations.
+- Changing relationships to other entities.
+- Traversing deep lazy graphs that trigger queries.
+- Modifying other entities in the persistence context.
+- Calling external services with side effects.
+- Committing/rolling back transactions.
+- Depending on flush ordering across multiple entities.
 
-Đây là những giới hạn giúp callback có thể được provider gọi trong thời điểm nhạy cảm của persistence lifecycle.
+These restrictions exist because callbacks can be invoked by the provider during sensitive phases of the persistence lifecycle.
 
-## 41. Vì sao không nên query DB trong @PreUpdate?
+## 41. Why should you not query the DB in @PreUpdate?
 
-Ví dụ xấu:
+Bad example:
 
 ```java
 @PreUpdate
@@ -1233,19 +1234,19 @@ private void beforeUpdate() {
 }
 ```
 
-Vấn đề:
+Problems:
 
-- Entity không nên tự nắm EntityManager.
-- Callback có thể đang chạy trong flush; query khác có thể tạo reentrancy/auto-flush.
-- Một số provider từ chối hoặc hành vi không portable.
-- Query có thể nhìn snapshot/state khó dự đoán.
-- Performance có thể bị nhân lên N lần khi flush nhiều entities.
+- An entity should not hold an EntityManager directly.
+- The callback may be running inside flush; another query can trigger reentrancy/auto-flush.
+- Some providers reject it or behave non-portably.
+- The query may observe unpredictable snapshots/state.
+- Performance can multiply N-fold when flushing many entities.
 
-Đưa logic kiểm tra nhiều bảng vào service hoặc database constraint và giữ callback đơn giản.
+Put multi-table validation logic in services or database constraints and keep callbacks simple.
 
-## 42. Vì sao không sửa association trong callback?
+## 42. Why should you not modify associations in a callback?
 
-Ví dụ rủi ro:
+Risky example:
 
 ```java
 @PrePersist
@@ -1256,9 +1257,9 @@ private void beforePersist() {
 }
 ```
 
-Callback đang ở ranh giới flush/persist; việc thay relationship, truy vấn entity khác hoặc kích hoạt cascades tại đây có thể phụ thuộc provider.
+The callback sits right on the flush/persist boundary; modifying relationships, querying other entities, or triggering cascades here can be provider-dependent.
 
-Cách tốt hơn:
+Better approach:
 
 ```java
 @Transactional
@@ -1279,11 +1280,11 @@ public PurchaseOrder createOrder(
 }
 ```
 
-`assignCustomer()` là domain method giả định cần triển khai. Validation/authorization cho customer phải diễn ra ở service. Callback vẫn có thể gán `createdAt`/`updatedAt` scalar fields.
+`assignCustomer()` is a hypothetical domain method to be implemented. Validation/authorization for the customer must happen in the service. Callbacks can still set `createdAt`/`updatedAt` scalar fields.
 
-## 43. Không tự gọi callback method để thay thế JPA
+## 43. Do not invoke callback methods manually to replace JPA
 
-Một callback:
+A callback:
 
 ```java
 @PrePersist
@@ -1292,17 +1293,17 @@ void setDefaults() {
 }
 ```
 
-do provider gọi theo lifecycle.
+is invoked by the provider per lifecycle.
 
-Nếu application tự gọi:
+If the application calls it directly:
 
 ```java
 order.setDefaults();
 ```
 
-đó chỉ là một lời gọi Java thông thường, không khiến entity được persist. Tên annotation không tự tạo transaction, SQL hoặc entity state transition.
+that is just a normal Java method call; it does not persist the entity. The annotation name does not create a transaction, SQL, or an entity state transition.
 
-Nếu domain cần gán defaults cả trước khi persist, có thể trích logic ra method tường minh rồi gọi từ callback hoặc factory:
+If the domain needs defaults assigned before persist as well, extract the logic into an explicit method and call it from the callback or factory:
 
 ```java
 private void initializeDefaults() {
@@ -1315,22 +1316,22 @@ void beforeInsert() {
 }
 ```
 
-Nhưng nên tránh các logic lặp gây thay đổi khác nhau giữa factory/service/callback.
+Still, avoid duplicate logic that diverges between factory, service, and callback.
 
-## 44. Gọi setters trong callback có an toàn không?
+## 44. Is calling setters inside a callback safe?
 
-Trong PrePersist/PreUpdate, sửa basic fields thường là use case hợp lý.
+In PrePersist/PreUpdate, modifying basic fields is typically a valid use case.
 
-Tuy nhiên:
+However:
 
-- Không gọi một domain method có side effects ngoài entity.
-- Không tự update version.
-- Không thay các association collections tùy tiện.
-- Không tạo vòng gọi callback qua EntityManager operations.
-- Nếu setter có validation, chắc chắn validation dựa dữ liệu entity sẵn có.
-- Xác minh field changes trong callback được provider ghi nhận trên DB mục tiêu.
+- Do not call domain methods with side effects outside the entity.
+- Do not update `@Version` manually.
+- Do not modify association collections arbitrarily.
+- Do not create callback loops via EntityManager operations.
+- If a setter performs validation, ensure validation relies only on data already available on the entity.
+- Verify that field changes made in callbacks are recorded by the provider on the target DB.
 
-Một callback tự tăng counter ở PreUpdate:
+A callback incrementing a counter in PreUpdate:
 
 ```java
 @PreUpdate
@@ -1339,11 +1340,11 @@ void incrementCounter() {
 }
 ```
 
-có thể biến callback thành một phần của dirty state. Nếu business coi updateCount là revision, nên dùng `@Version` thay vì tự xây “version” phụ trùng chức năng.
+can make the callback part of dirty state. If the business treats `updateCount` as a revision number, use `@Version` instead of building a duplicate custom "version".
 
-## 45. Callback method ném exception thì sao?
+## 45. What if a callback method throws an exception?
 
-Ví dụ:
+Example:
 
 ```java
 @PrePersist
@@ -1356,33 +1357,33 @@ private void validateLocalState() {
 }
 ```
 
-Một unchecked exception trong callback khi transaction đang hoạt động có thể khiến persistence operation thất bại và transaction bị đánh dấu rollback/rollback-only theo semantics JPA.
+An unchecked exception thrown from a callback while a transaction is active can cause the persistence operation to fail and the transaction to be marked rollback/rollback-only according to JPA semantics.
 
-Hãy phân biệt:
+Distinguish between:
 
-- **Domain validation:** nên xử lý tại service/DTO validation để có lỗi sớm và dễ hiểu.
-- **Database constraint:** lớp bảo vệ cuối cùng cho dữ liệu.
-- **Callback failure:** có thể phát sinh muộn ở flush/commit và phức tạp hơn để map thành thông báo cho user.
+- **Domain validation:** should be handled in service/DTO validation for early, understandable errors.
+- **Database constraint:** the final line of defense for data.
+- **Callback failure:** may arise late at flush/commit and be harder to map into user-facing messages.
 
-Không bắt exception trong callback rồi cố tiếp tục ghi state không hợp lệ.
+Do not catch exceptions inside a callback and try to keep writing invalid state.
 
-## 46. Callback có thể chạy trong lúc commit
+## 46. Callbacks can run during commit
 
-Nếu ứng dụng không gọi `flush()` thủ công, database writes có thể diễn ra khi transaction commit và các Pre/PostUpdate/Remove callbacks được kích hoạt lúc này.
+If the application does not call `flush()` manually, database writes may occur at transaction commit, triggering Pre/PostUpdate/Remove callbacks at that point.
 
-Điều đó giải thích vì sao:
+This explains why:
 
-- Business method đã return rồi vẫn có exception từ transaction interceptor.
-- Log callback có timestamp gần thời điểm commit.
-- Thứ tự log giữa service và callbacks có thể khác dự đoán.
-- Test chỉ gọi setter mà chưa flush/commit không thấy callback update.
-- Không nên trigger external side effect trước khi transaction hoàn tất.
+- A business method has already returned, yet an exception emerges from the transaction interceptor.
+- Callback logs have timestamps close to commit time.
+- Log ordering between the service and callbacks can differ from expectations.
+- Tests that only call setters without flushing or committing do not see update callbacks.
+- You must not trigger external side effects before the transaction completes.
 
-**Callback timing gắn với JPA persistence synchronization, không gắn với dòng source code tạo ra state change.**
+**Callback timing is tied to JPA persistence synchronization, not to the line of source code that created the state change.**
 
-## 47. Callback và rollback
+## 47. Callbacks and rollback
 
-Giả sử:
+Suppose:
 
 ```java
 @PostUpdate
@@ -1391,50 +1392,50 @@ void afterUpdate() {
 }
 ```
 
-Nếu sau callback có một constraint violation ở entity khác và transaction rollback, log trên vẫn tồn tại vì log không tham gia DB transaction.
+If a constraint violation occurs on another entity after the callback and the transaction rolls back, the log entry above still remains because logging does not participate in the DB transaction.
 
-Có thể vẫn hữu ích nếu message ghi rõ “UPDATE SQL issued”; nhưng **sai** nếu log được dùng làm bằng chứng doanh nghiệp rằng Order đã cập nhật thành công.
+It may still be useful if the message explicitly says "UPDATE SQL issued"; however, it is **wrong** if the log is treated as business proof that the Order was updated successfully.
 
-Để ghi audit bền vững chỉ cho committed operations, cân nhắc audit entity/outbox trong **cùng transaction** hoặc cơ chế CDC/DB auditing.
+To record durable auditing only for committed operations, consider an audit entity/outbox in the **same transaction** or CDC/DB auditing mechanisms.
 
 ---
 
-## 48. Callback không phải domain event
+## 48. Callbacks are not domain events
 
-Một domain event như `OrderPaid` mô tả **ý nghĩa nghiệp vụ**. Callback `@PostUpdate` chỉ nói **một entity đã qua database UPDATE**.
+A domain event such as `OrderPaid` describes **business meaning**. A `@PostUpdate` callback only says **an entity went through a database UPDATE**.
 
-Hai sự kiện khác nhau:
+The two events differ:
 
-| Câu hỏi | JPA callback | Domain event |
+| Question | JPA callback | Domain event |
 |---|---|---|
-| Một entity vừa được INSERT? | `@PostPersist` | Có thể không có domain event tương ứng |
-| Order đổi từ NEW → PAID? | Chỉ biết UPDATE, không tự hiểu transition | `OrderPaid` diễn đạt rõ |
-| Giao dịch đã commit? | Không chứng minh | Cần outbox/after-commit mechanism |
-| Update là no-op? | Có thể không callback | Business command có thể vẫn có event riêng |
-| Bulk SQL ảnh hưởng 1000 rows? | Không callback từng entity | Có thể publish batch event theo nghiệp vụ |
-| Domain invariants qua nhiều entities? | Không phù hợp | Service/domain layer điều phối |
+| Was an entity just INSERTed? | `@PostPersist` | May have no corresponding domain event |
+| Did Order change from NEW → PAID? | Knows only UPDATE, does not understand transition | `OrderPaid` expresses it clearly |
+| Has the transaction committed? | Not proven | Needs outbox/after-commit mechanism |
+| Is the update a no-op? | Callback may not run | Business command may still have its own event |
+| Bulk SQL affects 1,000 rows? | No per-entity callbacks | Can publish a business batch event |
+| Domain invariants across multiple entities? | Not suitable | Orchestrated in service/domain layer |
 
-Không dùng `@PostUpdate` để gửi “OrderPaid” cho mọi UPDATE vì field note, address, status đều có thể thay đổi.
+Do not use `@PostUpdate` to emit "OrderPaid" on every UPDATE, because `note`, `address`, or `status` could all have changed.
 
-## 49. Transactional outbox cho event đáng tin cậy
+## 49. Transactional outbox for reliable events
 
-Một pattern:
+A pattern:
 
 ```text
 Transaction:
-    cập nhật Order
+    update Order
     INSERT OutboxMessage(OrderPaid)
-    COMMIT cả hai
+    COMMIT both
 
 Background publisher:
-    đọc OutboxMessage đã commit
-    publish event tới broker
-    đánh dấu delivered / retry
+    read committed OutboxMessage
+    publish event to broker
+    mark delivered / retry
 ```
 
-Mấu chốt là **Order change và OutboxMessage được lưu trong cùng DB transaction**. Nếu rollback, cả hai biến mất.
+The key is that **the Order change and OutboxMessage are stored in the same DB transaction**. On rollback, both disappear.
 
-Một ví dụ service khái quát:
+A conceptual service example:
 
 ```java
 @Transactional
@@ -1453,13 +1454,13 @@ public void payOrder(long orderId) {
 }
 ```
 
-`OutboxMessage` là entity/domain helper giả định cần triển khai. Trong hệ thống thật cần payload, unique event ID, idempotency, retry và các transaction boundaries thích hợp.
+`OutboxMessage` is a hypothetical entity/domain helper to be implemented. In a real system, you need a payload, unique event ID, idempotency, retries, and proper transaction boundaries.
 
-**Không nhất thiết cần callback để tạo outbox event.** Application service biết chính xác command nghiệp vụ đã xảy ra, nên thường là nơi rõ ràng hơn.
+**You do not necessarily need a callback to create an outbox event.** The application service knows exactly which business command occurred, making it a clearer place.
 
-## 50. Spring @TransactionalEventListener khác JPA lifecycle callback
+## 50. Spring @TransactionalEventListener differs from JPA lifecycle callbacks
 
-Spring có:
+Spring provides:
 
 ```java
 @TransactionalEventListener(
@@ -1470,35 +1471,35 @@ public void onOrderPaid(OrderPaidEvent event) {
 }
 ```
 
-Nó là cơ chế của **Spring**, không phải annotation Jakarta Persistence lifecycle.
+This is a **Spring** mechanism, not a Jakarta Persistence lifecycle annotation.
 
-Ưu điểm: có thể xử lý một application event sau khi transaction commit thành công theo phase đã chọn.
+Advantage: it can process an application event after the transaction commits successfully per the chosen phase.
 
-Nhưng vẫn có giới hạn:
+However, limits remain:
 
-- Nếu process crash ngay sau commit trước khi xử lý/publish, event có thể mất.
-- Một callback AFTER_COMMIT không tự bảo đảm delivery bền vững tới broker.
-- Nếu cần delivery đáng tin cậy qua restart, **transactional outbox** thường phù hợp hơn.
-- Những operations cần DB transaction mới sau commit phải quản lý transaction boundary riêng.
+- If the process crashes right after commit before handling/publishing, the event can be lost.
+- An `AFTER_COMMIT` callback does not itself guarantee durable delivery to a broker.
+- If reliable delivery across restarts is required, a **transactional outbox** is usually more appropriate.
+- Operations requiring a new DB transaction after commit must manage a separate transaction boundary.
 
-Không gọi `@PostPersist` là tương đương `@TransactionalEventListener(AFTER_COMMIT)`.
+Do not treat `@PostPersist` as equivalent to `@TransactionalEventListener(AFTER_COMMIT)`.
 
-## 51. Hibernate events và JPA callbacks
+## 51. Hibernate events and JPA callbacks
 
-Hibernate cung cấp những cơ chế như event listeners, interceptors và annotations riêng trong ORM. Chúng có thể cho nhiều metadata hơn hoặc cho phép theo dõi SQL/dirty state sâu hơn.
+Hibernate provides mechanisms such as event listeners, interceptors, and ORM-specific annotations. They can expose richer metadata or deeper visibility into SQL and dirty state.
 
-Nhưng:
+However:
 
-- `@PrePersist`/`@PostPersist` v.v. là API Jakarta Persistence chuẩn.
-- Hibernate event APIs là **provider-specific**.
-- Spring Data auditing annotations cũng không phải chính những lifecycle annotation của JPA.
-- Database triggers lại chạy ở tầng database, không phải JPA provider.
+- `@PrePersist`/`@PostPersist`, etc. are standard Jakarta Persistence APIs.
+- Hibernate event APIs are **provider-specific**.
+- Spring Data auditing annotations are not JPA lifecycle annotations either.
+- Database triggers run at the database layer, not inside the JPA provider.
 
-Khi tài liệu nói “listener”, cần chỉ rõ đang nói về **JPA entity listener, Hibernate event listener, Spring transaction event listener hay database trigger**.
+When documentation says "listener", specify whether it refers to a **JPA entity listener, Hibernate event listener, Spring transaction event listener, or database trigger**.
 
-## 52. Spring Data auditing và callback JPA
+## 52. Spring Data auditing and JPA callbacks
 
-Spring Data JPA hỗ trợ:
+Spring Data JPA supports:
 
 ```java
 @CreatedDate
@@ -1508,19 +1509,19 @@ private Instant createdAt;
 private Instant lastModifiedDate;
 ```
 
-thường kết hợp với `AuditingEntityListener` và cấu hình `@EnableJpaAuditing` trong Spring Data JPA.
+commonly combined with `AuditingEntityListener` and `@EnableJpaAuditing` configuration in Spring Data JPA.
 
-Đó là **một giải pháp auditing của Spring Data**, không phải chức năng tự động có sẵn chỉ nhờ `@Column` hoặc `@Version`.
+That is **a Spring Data auditing solution**, not a built-in feature enabled merely by `@Column` or `@Version`.
 
-Nếu dự án đang dùng Spring Data auditing, không nên thêm một callback tùy biến khác cùng gán `createdAt`/`updatedAt` mà không quyết định ai là owner của các fields đó.
+If a project uses Spring Data auditing, do not add another custom callback also writing `createdAt`/`updatedAt` without deciding who owns those fields.
 
-Một mạch audit duy nhất dễ kiểm thử và bảo trì hơn hai listeners cùng ghi timestamp.
+A single audit pipeline is easier to test and maintain than two listeners writing timestamps concurrently.
 
 ---
 
-## 53. Bulk JPQL UPDATE bỏ qua callbacks của từng entity
+## 53. Bulk JPQL UPDATE skips per-entity callbacks
 
-Ví dụ:
+Example:
 
 ```java
 int changed = em.createQuery(
@@ -1535,23 +1536,23 @@ int changed = em.createQuery(
 .executeUpdate();
 ```
 
-Đây là **bulk JPQL UPDATE**.
+This is a **bulk JPQL UPDATE**.
 
-Nó không đi qua từng managed entity để gọi `@PreUpdate`/`@PostUpdate` như dirty checking.
+It does not traverse each managed entity to invoke `@PreUpdate`/`@PostUpdate` like dirty checking does.
 
-Hệ quả:
+Consequences:
 
-- `updatedAt` trong callback có thể không đổi.
-- `@Version` không tự tăng theo managed entity lifecycle.
-- Những managed instances đã được load trước đó có thể stale.
-- Entity listeners của từng row không được dùng làm audit nguồn sự thật cho bulk operations.
-- Domain methods/validation trên từng entity không được gọi.
+- Callback-managed `updatedAt` may remain unchanged.
+- `@Version` does not increment automatically via managed entity lifecycle.
+- Previously loaded managed instances may become stale.
+- Per-row entity listeners cannot serve as the audit source of truth for bulk operations.
+- Domain methods and per-entity validation are not called.
 
-Nếu cần timestamp/version cho bulk update, phải đưa logic vào SQL/JPQL statement hoặc chọn một chiến lược khác.
+If timestamps or versions are needed for a bulk update, put that logic in the SQL/JPQL statement or choose another strategy.
 
-## 54. Bulk JPQL DELETE cũng bỏ qua callbacks
+## 54. Bulk JPQL DELETE also skips callbacks
 
-Ví dụ:
+Example:
 
 ```java
 int deleted = em.createQuery(
@@ -1564,21 +1565,21 @@ int deleted = em.createQuery(
 .executeUpdate();
 ```
 
-Đây là direct bulk DELETE.
+This is a direct bulk DELETE.
 
-Không giả định:
+Do not assume:
 
-- Mọi Order đều được load vào EntityManager.
-- `@PreRemove`/`@PostRemove` chạy từng row.
-- JPA cascade REMOVE chạy cho mọi child.
-- `@PreRemove` có thể ngăn xóa dựa trên domain state.
-- Persistence context được tự đồng bộ với kết quả bulk delete.
+- Every Order is loaded into the EntityManager.
+- `@PreRemove`/`@PostRemove` runs per row.
+- JPA cascade REMOVE runs for every child.
+- `@PreRemove` can block deletion based on domain state.
+- The persistence context is automatically synchronized with the bulk delete result.
 
-Database foreign keys hoặc triggers vẫn áp dụng theo DB semantics, nhưng đó là một con đường khác JPA callbacks.
+Database foreign keys or triggers still apply under DB semantics, but that is a separate path from JPA callbacks.
 
-## 55. CriteriaUpdate và CriteriaDelete cũng là bulk DML
+## 55. CriteriaUpdate and CriteriaDelete are also bulk DML
 
-Ví dụ:
+Example:
 
 ```java
 CriteriaBuilder cb = em.getCriteriaBuilder();
@@ -1596,15 +1597,15 @@ update.where(
 em.createQuery(update).executeUpdate();
 ```
 
-Điều này **không trở thành per-entity lifecycle update** chỉ vì sử dụng Criteria API thay JPQL string.
+This **does not become a per-entity lifecycle update** merely because the Criteria API is used instead of a JPQL string.
 
-Tương tự, `CriteriaDelete` không tự kích hoạt per-entity remove callbacks.
+Similarly, `CriteriaDelete` does not automatically trigger per-entity remove callbacks.
 
-Khi mục tiêu là cập nhật nhiều rows trực tiếp, cần có một cơ chế audit riêng cho bulk operations hoặc sử dụng database triggers/CDC nếu yêu cầu bao phủ mọi đường ghi.
+When updating many rows directly, you need a dedicated audit mechanism for bulk operations, or database triggers/CDC if coverage across all write paths is required.
 
-## 56. Native SQL và JDBC ngoài JPA
+## 56. Native SQL and JDBC outside JPA
 
-Nếu một batch chạy:
+If a batch job runs:
 
 ```sql
 UPDATE purchase_orders
@@ -1612,18 +1613,18 @@ SET note = 'changed'
 WHERE status = 'NEW';
 ```
 
-trực tiếp qua JDBC hoặc stored procedure:
+directly via JDBC or a stored procedure:
 
-- JPA provider không nhìn thấy per-entity lifecycle transitions.
-- Không có `@PreUpdate`/`@PostUpdate` cho từng row.
-- Managed entities đã load trước đó có thể stale.
-- `@Version` có thể không được cập nhật theo policy nếu SQL bỏ qua cột version.
+- The JPA provider does not see per-entity lifecycle transitions.
+- There is no `@PreUpdate`/`@PostUpdate` per row.
+- Previously loaded managed entities may be stale.
+- `@Version` may not be updated per policy if the SQL omits the version column.
 
-Nếu cần audit **mọi thay đổi từ mọi writer**, một cách chỉ dựa vào JPA listeners là chưa đủ.
+If you need to audit **every change from every writer**, an approach relying solely on JPA listeners is insufficient.
 
-## 57. Database trigger khác JPA callback
+## 57. Database triggers vs. JPA callbacks
 
-Một trigger:
+A trigger:
 
 ```sql
 CREATE TRIGGER ...
@@ -1631,44 +1632,44 @@ AFTER UPDATE ON purchase_orders
 ...
 ```
 
-chạy khi database thực thi update theo DB semantics, kể cả update không do JPA tạo.
+runs when the database executes an update under DB semantics, including updates not created by JPA.
 
-Ưu điểm:
+Advantages:
 
-- Có thể bao phủ JDBC/native SQL/bulk DML.
-- Tồn tại gần dữ liệu.
-- Có thể ghi audit rows trong transaction DB.
+- Can cover JDBC, native SQL, and bulk DML.
+- Lives close to the data.
+- Can write audit rows within the DB transaction.
 
-Giới hạn:
+Limitations:
 
-- SQL/trigger syntax phụ thuộc DBMS.
-- Không tự nắm user/business context ở application nếu không truyền đúng.
-- Khó diễn đạt domain event có nhiều entities nếu không thiết kế cẩn thận.
-- Trigger error/locking có thể ảnh hưởng transaction.
-- Không tương đương event publisher after-commit.
+- SQL/trigger syntax is DBMS-dependent.
+- Does not automatically know application user/business context unless passed explicitly.
+- Difficult to express multi-entity domain events without careful design.
+- Trigger errors or locking can affect transactions.
+- Not equivalent to an after-commit event publisher.
 
-JPA callbacks và triggers phục vụ những phạm vi trách nhiệm khác nhau.
+JPA callbacks and triggers serve different scopes of responsibility.
 
-## 58. Mapped entity update có thể không dùng SQL UPDATE
+## 58. A mapped entity update may not even issue SQL UPDATE
 
-Một số entity operations:
+Some entity operations:
 
 ```java
 em.persist(entity);
 em.remove(entity);
 ```
 
-trong cùng transaction, trước flush, có thể khiến provider tối ưu bỏ qua việc tạo row cuối cùng hoặc áp một chuỗi operations khác tùy lifecycle semantics.
+within the same transaction before flush may cause the provider to optimize away creating the row altogether or apply a different operation sequence per lifecycle semantics.
 
-Không dùng một phép đếm cứng “mỗi `persist()` luôn có đúng 1 INSERT, mỗi `remove()` luôn có đúng 1 DELETE” để suy số callback/SQL trên mọi trường hợp.
+Do not use a rigid formula like "every `persist()` always produces 1 INSERT, and every `remove()` always produces 1 DELETE" to infer callback/SQL counts in all cases.
 
-Thử nghiệm lifecycle đặc biệt cần xác định trạng thái entity, flush mode, cascade và generation strategy.
+Testing special lifecycles requires identifying entity state, flush mode, cascades, and generation strategy.
 
 ---
 
-## 59. Callback có thể làm sai cách đếm audit
+## 59. Callbacks can distort audit counts
 
-Một dashboard cộng vào biến:
+A dashboard incrementing a variable:
 
 ```java
 @PostPersist
@@ -1677,20 +1678,20 @@ void increaseCounter() {
 }
 ```
 
-rồi coi đó là “số Orders được tạo thành công” sẽ sai khi transaction rollback.
+and treating it as "number of Orders successfully created" will be wrong when transactions roll back.
 
-Ngay cả khi không rollback, counter trong một JVM:
+Even without rollbacks, an in-JVM counter:
 
-- Không bao quát nodes khác.
-- Không khôi phục qua restart.
-- Có thể đếm events khác đường ghi bulk.
-- Không mang chính xác business semantics của commit.
+- Does not cover other nodes.
+- Does not survive restarts.
+- Counts events differently from bulk write paths.
+- Does not carry exact commit business semantics.
 
-Nếu cần chỉ số metrics, callback có thể quan sát events mang nghĩa **lifecycle attempt/SQL operation**, nhưng đặt tên metric chính xác và không dùng nó làm ledger tài chính.
+If metrics are needed, callbacks can observe events representing **lifecycle attempts/SQL operations**, provided the metric is named accurately and not used as a financial ledger.
 
-## 60. Callback và exception handling
+## 60. Callbacks and exception handling
 
-Ví dụ:
+Example:
 
 ```java
 @Transactional
@@ -1699,25 +1700,25 @@ public void changeOrder(long id) {
         em.find(PurchaseOrder.class, id);
 
     order.changeNote("New");
-    // SQL có thể chạy khi commit ngoài body method.
+    // SQL may run at commit outside the method body.
 }
 ```
 
-Nếu `@PreUpdate` ném exception ở flush/commit, một transaction interceptor có thể phát lỗi **sau khi thân method trả về**, ở lúc commit.
+If `@PreUpdate` throws an exception at flush/commit, a transaction interceptor may raise the error **after the method body has returned**, at commit time.
 
-Vì thế exception handling cần đặt ở transaction boundary/caller phù hợp, không chỉ quấn quanh dòng `order.changeNote(...)`.
+Therefore, exception handling belongs at the appropriate transaction boundary/caller, not merely wrapped around `order.changeNote(...)`.
 
-Sau một persistence/flush failure, không nên tiếp tục dùng cùng transaction như chưa có lỗi. Rollback và tạo unit of work mới khi có retry an toàn.
+After a persistence/flush failure, do not continue using the same transaction as if no error occurred. Roll back and start a fresh unit of work when safe retry is needed.
 
-## 61. Callback và thread safety
+## 61. Callbacks and thread safety
 
-Một entity listener có thể được provider tạo/giữ theo cơ chế quản lý riêng và được gọi bởi nhiều concurrent transactions.
+An entity listener may be instantiated/retained by the provider under its own management rules and invoked across multiple concurrent transactions.
 
-Đừng lưu mutable per-request state vào instance field của listener:
+Do not store mutable per-request state in instance fields of a listener:
 
 ```java
 public class BadListener {
-    private Long lastOrderId; // Dễ thành shared mutable state.
+    private Long lastOrderId; // Easily becomes shared mutable state.
 
     @PostPersist
     public void afterPersist(PurchaseOrder o) {
@@ -1726,20 +1727,20 @@ public class BadListener {
 }
 ```
 
-Không nên dùng `lastOrderId` như state của request hiện tại; transaction khác có thể gọi listener trên instance được tái sử dụng.
+Do not use `lastOrderId` as state for the current request; another transaction may invoke the listener on a reused instance.
 
-Cách an toàn hơn:
+Safer approach:
 
-- Chỉ dùng local variables trong callback.
-- Đọc scalar fields của entity được truyền vào.
-- Dùng thread-safe logging/tracing infrastructure.
-- Nếu cần request identity, truyền qua application context có thiết kế rõ; tránh ngầm dựa vào thread-local trong môi trường async mà không có propagation.
+- Use only local variables inside callbacks.
+- Read scalar fields from the entity passed in.
+- Use thread-safe logging/tracing infrastructure.
+- If request identity is needed, pass it via a clearly designed application context; avoid silently relying on thread-locals in async environments without propagation.
 
 ---
 
-## 62. Một ví dụ toàn bộ entity callbacks
+## 62. A complete example of all entity callbacks
 
-Ví dụ dưới đây minh họa **timestamp + trace**, không thực hiện external side effects.
+The example below illustrates **timestamps + tracing**, with no external side effects.
 
 ```java
 package com.example.orders;
@@ -1830,18 +1831,18 @@ public class PurchaseOrder {
 }
 ```
 
-Trong ứng dụng thật:
+In a real application:
 
-- Chỉ nên gắn callbacks thực sự cần thiết.
-- Audit timestamps có thể được quản lý ở service/Spring auditing.
-- Mọi external side effects dùng transaction-safe pattern.
-- Tránh đặt quá nhiều logging ở hot paths.
-- Không dùng `System.out.println` lẫn vào financial audit.
-- Không dùng callback để kiểm tra authorization.
+- Attach only the callbacks actually needed.
+- Audit timestamps can be managed in services or Spring auditing.
+- All external side effects use transaction-safe patterns.
+- Avoid excessive logging on hot paths.
+- Do not mix `System.out.println` into financial auditing.
+- Do not use callbacks for authorization checks.
 
-## 63. Luồng sử dụng ví dụ
+## 63. Sample usage flow
 
-Trong một service:
+In a service:
 
 ```java
 @Transactional
@@ -1856,9 +1857,9 @@ public Long create(String note) {
 }
 ```
 
-Khi tạo, PrePersist/PostPersist có thể xuất hiện theo mốc INSERT.
+On creation, PrePersist/PostPersist may appear around the INSERT milestone.
 
-Cập nhật:
+Update:
 
 ```java
 @Transactional
@@ -1871,9 +1872,9 @@ public void update(long id, String note) {
 }
 ```
 
-Nếu entity dirty và UPDATE xảy ra, PreUpdate/PostUpdate có thể được gọi.
+If the entity is dirty and an UPDATE occurs, PreUpdate/PostUpdate may be invoked.
 
-Xóa:
+Delete:
 
 ```java
 @Transactional
@@ -1888,68 +1889,68 @@ public void delete(long id) {
 }
 ```
 
-PreRemove/PostRemove gắn với remove/delete path.
+PreRemove/PostRemove belong to the remove/delete path.
 
-**Không ghép ba operations này vào một transaction rồi suy mỗi callback luôn xuất hiện đúng một lần theo đúng thứ tự trên**; ví dụ đơn giản giả định mỗi service call là một transaction riêng, entity đã tồn tại cho update/delete và không có logic khác.
+**Do not combine these three operations into a single transaction and assume each callback always appears exactly once in that exact order**; the simple examples assume each service call runs in its own transaction, the entity already exists for update/delete, and no other logic interferes.
 
 ---
 
-## 64. Kiểm thử @PrePersist và @PostPersist
+## 64. Testing @PrePersist and @PostPersist
 
-Một integration test nên xác minh:
+An integration test should verify:
 
-1. Tạo transient PurchaseOrder.
-2. Gọi `em.persist()`.
-3. `createdAt` được thiết lập theo callback.
-4. Gọi `em.flush()` để buộc SQL INSERT khi cần.
-5. `id` đã được gán sau mốc insert, đặc biệt với IDENTITY.
-6. Callback `@PostPersist` có thể đã chạy.
-7. Rollback hoặc commit tùy mục tiêu test.
+1. Create a transient PurchaseOrder.
+2. Call `em.persist()`.
+3. `createdAt` is populated by the callback.
+4. Call `em.flush()` to force SQL INSERT when needed.
+5. `id` is assigned after the insert milestone, especially with IDENTITY.
+6. `@PostPersist` callback may have run.
+7. Roll back or commit depending on the test goal.
 
-Một điểm quan trọng: nếu test rollback **sau PostPersist**, không được kỳ vọng Order còn tồn tại trong database.
+An important point: if the test rolls back **after PostPersist**, do not expect the Order to remain in the database.
 
-Test loại này kiểm tra storage/lifecycle, không phải business audit delivery.
+This kind of test verifies storage/lifecycle behavior, not business audit delivery.
 
-## 65. Kiểm thử @PreUpdate và @PostUpdate
+## 65. Testing @PreUpdate and @PostUpdate
 
-Kịch bản:
+Scenario:
 
-1. Seed Order và commit.
-2. Mở một persistence context/transaction mới.
-3. `em.find()` Order.
-4. Sửa một basic field thực sự khác giá trị cũ.
+1. Seed Order and commit.
+2. Open a fresh persistence context/transaction.
+3. `em.find()` the Order.
+4. Modify a basic field to a genuinely different value.
 5. `em.flush()`.
-6. Quan sát updatedAt mới và callbacks update tương ứng.
-7. Commit và reload ở persistence context mới để so sánh state cuối.
+6. Observe the new `updatedAt` and corresponding update callbacks.
+7. Commit and reload in a fresh persistence context to compare final state.
 
-Thử thêm **no-op update**:
+Also test a **no-op update**:
 
 ```java
 order.changeNote(order.getNote());
 em.flush();
 ```
 
-Không nên đặt assertion kiểu “PostUpdate luôn tăng một lần vì setter đã được gọi”. Hãy xác minh **SQL UPDATE có được phát hay không** trên provider thực tế.
+Do not write an assertion like "PostUpdate always increments once because the setter was called". Verify **whether SQL UPDATE was actually emitted** on the real provider.
 
-## 66. Kiểm thử @PreRemove và @PostRemove
+## 66. Testing @PreRemove and @PostRemove
 
-Kịch bản:
+Scenario:
 
-1. Seed một Order đã commit.
-2. Transaction mới load managed entity.
-3. Gọi `em.remove()`.
-4. Flush để đồng bộ DELETE.
-5. Quan sát callbacks trước/sau delete.
-6. Rollback một lần để chứng minh PostRemove không đồng nghĩa committed deletion.
-7. Trong test khác commit rồi mở persistence context mới và kiểm tra row đã bị xóa.
+1. Seed a committed Order.
+2. Load the managed entity in a new transaction.
+3. Call `em.remove()`.
+4. Flush to synchronize DELETE.
+5. Observe callbacks before/after delete.
+6. Roll back once to prove PostRemove does not mean a committed deletion.
+7. In another test, commit, open a fresh persistence context, and verify the row is gone.
 
-Với cascade remove, tạo các child entities rồi kiểm tra họ có callbacks riêng theo lifecycle không, nhưng tránh assert thứ tự giữa nhiều entity callbacks nếu không có contract cần thiết.
+With cascade remove, create child entities and check whether they receive their own lifecycle callbacks, while avoiding assertions on ordering across multiple entity callbacks unless a required contract guarantees it.
 
-## 67. Một cách quan sát callbacks trong integration test
+## 67. One way to observe callbacks in integration tests
 
-Để thử mà không tạo side effects mạng, có thể có một *test-only trace collector* dùng local state được inject qua test infrastructure hoặc lưu dấu vết `@Transient` trên entity.
+To test without network side effects, you can use a *test-only trace collector* using local state injected via test infrastructure or a `@Transient` trace recorded on the entity.
 
-Ví dụ đoạn minh họa trong một test entity:
+Illustrative snippet in a test entity:
 
 ```java
 @Transient
@@ -1966,7 +1967,7 @@ private void onPostPersist() {
 }
 ```
 
-Sau `persist/flush`, có thể xem:
+After `persist/flush`, you can check:
 
 ```java
 assertTrue(
@@ -1977,17 +1978,17 @@ assertTrue(
 );
 ```
 
-Đây là test scaffolding:
+This is test scaffolding:
 
-- Cần getter, imports và một entity test hoàn chỉnh.
-- Trace list `@Transient` không được lưu xuống database.
-- Sau detach/reload, list có thể được khởi tạo lại và không phản ánh lịch sử transaction cũ.
-- Không dùng list này làm hệ thống audit production.
-- Không tạo nhiều callback methods cùng event trong **một class** gây xung đột với những callbacks ví dụ khác.
+- Requires getters, imports, and a complete test entity.
+- The `@Transient` trace list is not saved to the database.
+- After detach/reload, the list may be re-initialized and will not reflect past transaction history.
+- Do not use this list as a production auditing system.
+- Do not declare multiple callback methods for the same event in **one class** that conflict with other example callbacks.
 
-## 68. Test callback timing với flush
+## 68. Testing callback timing with flush
 
-Một test có thể ghi trace:
+A test may record traces:
 
 ```text
 call persist
@@ -1997,22 +1998,22 @@ check current trace
 commit
 ```
 
-Nhưng **không phải mọi DB/provider sinh SQL cùng thời điểm**. Với IDENTITY, PostPersist có thể đã chạy ở persist. Với sequence/preallocation, INSERT có thể trì hoãn tới flush.
+However, **not all DBs/providers emit SQL at the same moment**. With IDENTITY, PostPersist may have already run at persist. With sequence/preallocation, INSERT may be deferred until flush.
 
-Test nên assert **điều được chuẩn bảo đảm**:
+Tests should assert **what the standard guarantees**:
 
-- PrePersist trước INSERT.
-- PostPersist sau INSERT.
-- ID được cấp theo semantics khi insert hoàn thành.
-- PostPersist không chứng minh commit.
-- Pre/PostUpdate gắn với database UPDATE.
-- Pre/PostRemove gắn với delete lifecycle/database DELETE.
+- PrePersist before INSERT.
+- PostPersist after INSERT.
+- ID is assigned per semantics when insert completes.
+- PostPersist does not prove commit.
+- Pre/PostUpdate are tied to database UPDATE.
+- Pre/PostRemove are tied to delete lifecycle/database DELETE.
 
-Không hardcode “PostPersist phải xuất hiện chính xác sau lệnh flush trong mọi environment”.
+Do not hardcode "PostPersist must appear strictly after the flush call in every environment".
 
-## 69. Test transaction rollback
+## 69. Testing transaction rollback
 
-Một test quan trọng:
+An important test:
 
 ```java
 EntityTransaction tx = em.getTransaction();
@@ -2023,7 +2024,7 @@ PurchaseOrder order =
     PurchaseOrder.create("Rollback example");
 
 em.persist(order);
-em.flush(); // Có thể đã chạy PostPersist.
+em.flush(); // PostPersist may have already run.
 
 Long id = order.getId();
 
@@ -2034,60 +2035,60 @@ em.clear();
 PurchaseOrder afterRollback =
     em.find(PurchaseOrder.class, id);
 
-// Kỳ vọng không có committed Order tương ứng.
+// Expect no corresponding committed Order.
 ```
 
-Đoạn code giả định RESOURCE_LOCAL EntityManager và không có committed row trùng ID. Trong integration test thật, phải kiểm soát fixture và EntityManager state đúng.
+The snippet assumes a RESOURCE_LOCAL EntityManager and no pre-existing committed row with the same ID. In real integration tests, manage fixtures and EntityManager state properly.
 
-Thông điệp: callbacks có thể đã chạy dù transaction rollback; đó không phải lỗi JPA.
+Message: callbacks may already have executed even when the transaction rolls back; that is not a JPA bug.
 
-## 70. Test bulk UPDATE không gọi callback
+## 70. Testing that bulk UPDATE does not invoke callbacks
 
-1. Seed Order và commit.
-2. Thực hiện JPQL bulk UPDATE trên Order trong transaction khác.
-3. Kiểm tra SQL/row updated.
-4. Không trông chờ `@PreUpdate`/`@PostUpdate` per-entity được gọi.
-5. Dọn persistence context trước khi reload vì bulk DML có thể để managed state stale.
+1. Seed Order and commit.
+2. Execute a JPQL bulk UPDATE on Order in another transaction.
+3. Verify SQL/rows updated.
+4. Do not expect per-entity `@PreUpdate`/`@PostUpdate` to be called.
+5. Clear the persistence context before reloading because bulk DML can leave managed state stale.
 
-Nếu hệ thống phụ thuộc updatedAt từ callback, test này sẽ cho thấy bulk path cần xử lý timestamp riêng.
+If the system relies on `updatedAt` from a callback, this test will reveal that the bulk path needs separate timestamp handling.
 
 ---
 
-## 71. Các lỗi thường gặp
+## 71. Common pitfalls
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible cause | Resolution |
 |---|---|---|
-| `@PostPersist` chạy nhưng row không tồn tại | Transaction rollback sau INSERT | Không coi PostPersist là after-commit |
-| Email gửi khi Order chưa commit | Side effect trong callback | Outbox/after-commit strategy |
-| `@PrePersist` thấy id null | IDENTITY hoặc generator chưa cấp ID | Không cần ID ở PrePersist; dùng sau insert |
-| `@PreUpdate` không chạy sau setter | Không có dirty SQL UPDATE | Kiểm tra state và flush |
-| `@PostUpdate` không chạy khi bulk JPQL | Bulk bỏ qua per-entity callbacks | Dùng managed lifecycle hoặc audit bulk riêng |
-| `@PreRemove` không chạy khi soft delete | Soft delete là UPDATE | Dùng domain command/update semantics |
-| `@PostRemove` không chạy sau native DELETE | Xóa ngoài JPA lifecycle | Trigger/CDC/audit đường ghi tương ứng |
-| Callback có nhưng log không xuất hiện | Logging level/filter tắt | Kiểm tra logger config |
-| Callback được gọi lúc commit, không ở setter | Dirty checking/flush timing | Không gắn callback timing vào setter |
-| Callback ném lỗi sau service method return | Exception trong flush/commit | Xử lý tại transaction boundary |
-| Listener truy vấn DB tạo recursion | Query/EntityManager bên trong callback | Đưa logic sang service |
-| Callback sửa collection gây behavior lạ | Relationship mutation không portable | Chỉ sửa scalar local state |
-| Hai listeners gán timestamp khác nhau | Ownership chồng chéo | Chỉ một cơ chế audit |
-| @Version bị sai sau callback | App tự tăng version | Để provider quản lý @Version |
-| IDENTITY gây PostPersist sớm hơn mong đợi | INSERT được thực hiện sớm | Kiểm thử mốc SQL, không chỉ flush call |
-| Test không thấy update callbacks | Chưa flush/commit | Gọi flush trong transaction để kiểm tra |
-| Listener giữ state của request trước | Shared mutable listener field | Không dùng instance mutable state |
-| Callback trên child không theo thứ tự kỳ vọng | Cascade/flush ordering | Không dựa vào cross-entity order |
-| DB FK cascade không gọi child callback | DB xóa, JPA không quản lý từng child | Phân biệt DB cascade và JPA cascade |
-| Entity detached gọi remove lỗi | remove cần managed entity | Load/merge đúng lifecycle |
-| PostLoad không chạy lần 2 khi find | First-level cache trả managed instance | Hiểu load/refresh semantics |
-| Rollback nhưng metric tăng | Counter không transactional | Đặt metric đúng nghĩa hoặc dùng audit bền vững |
-| @TransactionalEventListener được nhầm với JPA | Khác tầng framework | Phân biệt callback/after-commit |
-| Outbox event phát trước commit | Publisher không theo committed outbox | Publisher đọc committed records |
-| Native SQL bỏ version | Bypass @Version management | Policy nhất quán mọi write paths |
-| Bulk DELETE không cascade JPA | Bulk DML không gọi entity lifecycle | Dùng em.remove hoặc DB constraints phù hợp |
-| Callback mất khi đổi provider | Dựa vào extension/timing ngoài spec | Giữ semantics portable và test |
+| `@PostPersist` ran but row does not exist | Transaction rolled back after INSERT | Do not treat PostPersist as after-commit |
+| Email sent while Order was not committed | Side effect inside callback | Outbox/after-commit strategy |
+| `@PrePersist` sees null id | IDENTITY or generator has not assigned ID yet | Do not require ID in PrePersist; read after insert |
+| `@PreUpdate` did not run after setter | No dirty SQL UPDATE | Check state and flush |
+| `@PostUpdate` did not run on bulk JPQL | Bulk skips per-entity callbacks | Use managed lifecycle or dedicated bulk audit |
+| `@PreRemove` did not run on soft delete | Soft delete is an UPDATE | Use domain command/update semantics |
+| `@PostRemove` did not run after native DELETE | Deletion outside JPA lifecycle | Triggers/CDC/auditing on that write path |
+| Callback exists but logs do not appear | Logging level/filter disabled | Check logger configuration |
+| Callback called at commit, not at setter | Dirty checking/flush timing | Do not tie callback timing to setters |
+| Callback throws after service method returns | Exception during flush/commit | Handle at transaction boundary |
+| Listener queries DB causing recursion | Query/EntityManager inside callback | Move logic to service |
+| Callback modifies collection causing odd behavior | Non-portable relationship mutation | Modify only scalar local state |
+| Two listeners set different timestamps | Overlapping ownership | Keep only one audit mechanism |
+| @Version corrupted after callback | App incremented version manually | Let provider manage @Version |
+| IDENTITY triggers PostPersist earlier than expected | Early INSERT executed | Test SQL milestones, not just flush calls |
+| Test does not see update callbacks | Not flushed/committed yet | Call flush inside transaction to observe |
+| Listener retains previous request's state | Shared mutable listener field | Avoid instance mutable state |
+| Child callbacks do not follow expected order | Cascade/flush ordering | Do not rely on cross-entity ordering |
+| DB FK cascade does not invoke child callbacks | DB deletes directly; JPA does not manage each child | Distinguish DB cascade from JPA cascade |
+| Calling remove on detached entity errors | `remove` requires managed entity | Load/merge per proper lifecycle |
+| PostLoad does not run on second find | First-level cache returns managed instance | Understand load/refresh semantics |
+| Rollback occurs yet metric incremented | Non-transactional counter | Name metric accurately or use durable audit |
+| @TransactionalEventListener confused with JPA | Different framework layer | Distinguish callbacks vs. after-commit |
+| Outbox event emitted before commit | Publisher does not read committed outbox | Publisher reads committed records |
+| Native SQL skips version | Bypasses @Version management | Consistent policy across all write paths |
+| Bulk DELETE does not JPA-cascade | Bulk DML does not invoke entity lifecycle | Use `em.remove` or appropriate DB constraints |
+| Callbacks break when switching providers | Relied on out-of-spec extensions/timing | Keep semantics portable and test |
 
-## 72. Bài tập 1: PrePersist và IDENTITY
+## 72. Exercise 1: PrePersist and IDENTITY
 
-Entity có:
+Entity has:
 
 ```java
 @Id
@@ -2100,38 +2101,38 @@ void callback() {
 }
 ```
 
-**Câu hỏi:** Có thể cam kết in ra ID khác null không?
+**Question:** Can you guarantee printing a non-null ID?
 
-**Đáp án:** Không. Với IDENTITY, ID thường chỉ được cấp sau INSERT. Không xây logic phụ thuộc generated ID ở PrePersist.
+**Answer:** No. With IDENTITY, the ID is normally assigned only after INSERT. Do not build logic relying on a generated ID in PrePersist.
 
-## 73. Bài tập 2: PostPersist và rollback
+## 73. Exercise 2: PostPersist and rollback
 
 Transaction:
 
 ```java
 em.persist(order);
-em.flush(); // PostPersist đã chạy.
+em.flush(); // PostPersist has run.
 throw new RuntimeException();
 ```
 
-**Câu hỏi:** Callback có chứng minh Order đã tồn tại bền vững không?
+**Question:** Does the callback prove the Order exists durably?
 
-**Đáp án:** Không. Transaction sẽ rollback; PostPersist không tương đương after-commit.
+**Answer:** No. The transaction will roll back; PostPersist is not equivalent to after-commit.
 
-## 74. Bài tập 3: PreUpdate không được gọi
+## 74. Exercise 3: PreUpdate not invoked
 
-Một managed Order:
+A managed Order:
 
 ```java
 order.changeNote(order.getNote());
 em.flush();
 ```
 
-**Câu hỏi:** Có thể mong PreUpdate chắc chắn chạy không?
+**Question:** Can you expect PreUpdate to definitely run?
 
-**Đáp án:** Không. Nếu provider xác định entity không dirty và không phát database UPDATE, không có lý do để gọi các update callbacks.
+**Answer:** No. If the provider determines the entity is not dirty and emits no database UPDATE, there is no reason to invoke update callbacks.
 
-## 75. Bài tập 4: Soft delete
+## 75. Exercise 4: Soft delete
 
 Service:
 
@@ -2139,13 +2140,13 @@ Service:
 order.softDelete(Instant.now());
 ```
 
-và JPA thực hiện UPDATE cột `deleted_at`.
+and JPA executes an UPDATE on column `deleted_at`.
 
-**Câu hỏi:** Dùng callback nào?
+**Question:** Which callbacks apply?
 
-**Đáp án:** Theo persistence operation là UPDATE, có thể liên quan PreUpdate/PostUpdate. Không phải PreRemove/PostRemove trừ khi thực sự dùng remove lifecycle.
+**Answer:** Because the persistence operation is UPDATE, PreUpdate/PostUpdate may apply. Not PreRemove/PostRemove unless the remove lifecycle is actually used.
 
-## 76. Bài tập 5: Bulk update
+## 76. Exercise 5: Bulk update
 
 ```jpql
 UPDATE PurchaseOrder o
@@ -2153,109 +2154,109 @@ SET o.status = 'CANCELLED'
 WHERE o.status = 'NEW'
 ```
 
-**Câu hỏi:** Có tự chạy PostUpdate cho 10.000 rows không?
+**Question:** Does PostUpdate automatically run for 10,000 rows?
 
-**Đáp án:** Không. JPQL bulk DML bỏ qua per-entity callbacks.
+**Answer:** No. JPQL bulk DML bypasses per-entity callbacks.
 
-## 77. Bài tập 6: Listener và entity method
+## 77. Exercise 6: Listener and entity method
 
-Một entity có `@EntityListeners(TraceListener.class)` và `@PrePersist` method ngay trên entity.
+An entity has `@EntityListeners(TraceListener.class)` and a `@PrePersist` method directly on the entity.
 
-**Câu hỏi:** Hai lớp callback có thể cùng được áp không?
+**Question:** Can both callback layers apply?
 
-**Đáp án:** Có theo các quy tắc JPA listener/callback ordering. Tránh nhiều methods cùng event trong cùng class và tránh business dependencies vào side effects giữa listeners.
+**Answer:** Yes, according to JPA listener/callback ordering rules. Avoid multiple methods for the same event in the same class and avoid business dependencies on side effects between listeners.
 
-## 78. Bài tập 7: Audit event
+## 78. Exercise 7: Audit event
 
-Yêu cầu: sau OrderPaid committed phải gửi Kafka message, không mất event khi process crash.
+Requirement: after OrderPaid commits, send a Kafka message, without losing the event on process crash.
 
-**Câu hỏi:** Có nên gửi trong `@PostUpdate` không?
+**Question:** Should it be sent inside `@PostUpdate`?
 
-**Đáp án:** Không. Callback chưa bảo đảm commit; cần transactional outbox hoặc cơ chế delivery bền vững tương đương. After-commit hook riêng không bảo đảm bền vững qua crash.
+**Answer:** No. Callbacks do not guarantee commit; a transactional outbox or equivalent durable delivery mechanism is needed. An after-commit hook alone does not guarantee durability across crashes.
 
-## 79. Bài tập 8: Relation mutations
+## 79. Exercise 8: Relation mutations
 
-Trong `@PrePersist` một developer gọi `em.find(Customer.class, id)` rồi gán association.
+Inside `@PrePersist`, a developer calls `em.find(Customer.class, id)` and assigns the association.
 
-**Câu hỏi:** Có phải portable design tốt không?
+**Question:** Is this a good portable design?
 
-**Đáp án:** Không. Portable lifecycle callback nên tránh EntityManager/Query operations và sửa relationship; hãy gắn association ở application service trước persist.
+**Answer:** No. Portable lifecycle callbacks should avoid EntityManager/Query operations and relationship mutations; attach associations in the application service before persist.
 
-## 80. Bài tập 9: Callback update version
+## 80. Exercise 9: Callback updating version
 
-Entity có `@Version Long` và `@PreUpdate` tự cộng version.
+An entity has `@Version Long` and `@PreUpdate` manually increments version.
 
-**Câu hỏi:** Có đúng không?
+**Question:** Is this valid?
 
-**Đáp án:** Không. Version phải do provider quản lý; application không tự chỉnh version của persistent entity.
+**Answer:** No. Version must be managed by the provider; the application must not manually adjust a persistent entity's version.
 
-## 81. Bài tập 10: JPA cascade vs DB cascade
+## 81. Exercise 10: JPA cascade vs. DB cascade
 
-Database `ON DELETE CASCADE` xóa OrderLines khi DELETE Order, nhưng OrderLine có `@PostRemove`.
+Database `ON DELETE CASCADE` deletes OrderLines when Order is deleted, yet OrderLine has `@PostRemove`.
 
-**Câu hỏi:** Listener của mỗi OrderLine có chắc chắn chạy không?
+**Question:** Is each OrderLine's listener guaranteed to run?
 
-**Đáp án:** Không nếu child rows chỉ bị xóa trực tiếp bởi database cascade và JPA không thực hiện remove lifecycle trên từng OrderLine. Cần phân biệt DB cascade với JPA cascading.
+**Answer:** No, if child rows are deleted directly by the database cascade and JPA does not execute the remove lifecycle on each OrderLine. Distinguish DB cascade from JPA cascading.
 
 ---
 
-## 82. Checklist cho code review
+## 82. Code review checklist
 
 **Entity callbacks**
 
-- Đã dùng đúng `@PrePersist`/`PostPersist`/`PreUpdate`/`PostUpdate`/`PreRemove`/`PostRemove` chưa?
-- Chữ ký method có đúng đối với entity hoặc listener không?
-- Có duplicate callback cùng event trong một class không?
-- PrePersist có vô tình phụ thuộc generated IDENTITY ID không?
-- Callback chỉ sửa scalar state của chính entity khi cần?
-- Có callback khác/default listener đang ghi cùng field không?
+- Are `@PrePersist`/`PostPersist`/`PreUpdate`/`PostUpdate`/`PreRemove`/`PostRemove` used properly?
+- Are method signatures valid for an entity or listener?
+- Are there duplicate callbacks for the same event in one class?
+- Does PrePersist accidentally depend on a generated IDENTITY ID?
+- Does the callback mutate only scalar state of the entity itself when needed?
+- Is another callback/default listener writing the same field?
 
-**Thời điểm**
+**Timing**
 
-- Logic có phân biệt `persist`, `flush`, database DML và `commit` không?
-- Post callbacks có bị gọi nhầm “after commit” không?
-- Update chỉ phát sinh khi entity dirty và UPDATE xảy ra?
-- Có xét flush mode, cascade và provider/generator timing không?
-- Test có chủ động flush/commit ở các mốc cần quan sát không?
+- Does the logic distinguish `persist`, `flush`, database DML, and `commit`?
+- Are Post callbacks mistakenly called "after commit"?
+- Do updates occur only when the entity is dirty and an UPDATE runs?
+- Are flush mode, cascades, and provider/generator timing accounted for?
+- Do tests explicitly flush/commit at the milestones being observed?
 
-**An toàn giao dịch**
+**Transaction safety**
 
-- Có email/Kafka/webhook/HTTP call trong callback không?
-- Có ý thức callbacks có thể chạy rồi rollback không?
-- Exception trong callback có được xử lý ở transaction boundary?
-- Có @Version tự tăng sai trong callback không?
-- Có bulk/native SQL bypass callbacks không?
-- Event quan trọng có outbox/CDC strategy không?
+- Are there email/Kafka/webhook/HTTP calls inside callbacks?
+- Is there awareness that callbacks can run and then roll back?
+- Are exceptions in callbacks handled at the transaction boundary?
+- Is `@Version` wrongly incremented inside a callback?
+- Does bulk/native SQL bypass callbacks?
+- Do important events have an outbox/CDC strategy?
 
-**Vận hành**
+**Operations**
 
-- Callback có query EntityManager, sửa associations hoặc kéo lazy graph lớn không?
-- Listener có shared mutable state không?
-- Logging có bị nhầm làm audit ledger không?
-- Có test với database/provider thực không?
-- Đã phân biệt Spring auditing, Hibernate events và JPA callback chưa?
+- Do callbacks query EntityManager, mutate associations, or pull large lazy graphs?
+- Does any listener hold shared mutable state?
+- Are logs mistaken for an audit ledger?
+- Are there tests against a real database/provider?
+- Are Spring auditing, Hibernate events, and JPA callbacks clearly distinguished?
 
-## 83. Sơ đồ chọn giải pháp
+## 83. Solution selection diagram
 
 ```mermaid
 flowchart TD
-    A[Cần xử lý khi entity thay đổi] --> B{Mục đích gì?}
-    B -->|Gán scalar defaults/timestamps| C[PrePersist / PreUpdate]
+    A[Need processing when an entity changes] --> B{What is the goal?}
+    B -->|Set scalar defaults/timestamps| C[PrePersist / PreUpdate]
     B -->|Trace lifecycle SQL| D[Pre/Post callbacks + logger]
-    B -->|Business validation nhiều entity| E[Application service + DB constraints]
-    B -->|Event sau commit và cần bền vững| F[Transactional outbox / CDC]
-    B -->|Bao phủ bulk/native/JDBC writers| G[DB auditing / triggers / CDC]
-    C --> H[Kiểm tra flush/rollback semantics]
+    B -->|Multi-entity business validation| E[Application service + DB constraints]
+    B -->|Post-commit event needing durability| F[Transactional outbox / CDC]
+    B -->|Cover bulk/native/JDBC writers| G[DB auditing / triggers / CDC]
+    C --> H[Verify flush/rollback semantics]
     D --> H
     E --> H
     F --> H
     G --> H
-    H --> I[Integration test với DB thực]
+    H --> I[Integration test with real DB]
 ```
 
-## 84. Tổng kết
+## 84. Summary
 
-Ba cặp callbacks của JPA là:
+The three pairs of JPA callbacks are:
 
 ```java
 @PrePersist  / @PostPersist
@@ -2263,7 +2264,7 @@ Ba cặp callbacks của JPA là:
 @PreRemove   / @PostRemove
 ```
 
-Cách dùng đơn giản:
+Simple usage:
 
 ```java
 @PrePersist
@@ -2279,7 +2280,7 @@ private void beforeUpdate() {
 }
 ```
 
-Có thể chuyển callbacks sang một entity listener:
+Callbacks can be moved to an entity listener:
 
 ```java
 @EntityListeners(OrderLifecycleListener.class)
@@ -2289,19 +2290,19 @@ public class PurchaseOrder {
 }
 ```
 
-Những điều cần nhớ nhất:
+Key takeaways:
 
-1. **Pre/Post là các mốc JPA lifecycle**, không phải lời hứa rằng transaction đã commit thành công.
-2. **PrePersist trước INSERT, PostPersist sau INSERT**; với generated ID, không dựa vào `id` ở PrePersist.
-3. **Pre/PostUpdate gắn với database UPDATE**, không phải mọi setter Java; dirty checking và flush quyết định.
-4. **PreRemove trước remove/delete, PostRemove sau DELETE** nhưng vẫn có thể rollback.
-5. **Flush không phải commit**; Post callbacks có thể chạy rồi toàn transaction rollback.
-6. **Callbacks trên entity và entity listener có chữ ký khác nhau**; listener có thứ tự/kế thừa theo quy tắc JPA.
-7. **Portable callbacks nên giới hạn ở non-relationship state của chính entity**; tránh EntityManager queries, thay associations và external side effects.
-8. **Bulk JPQL/Criteria/native DML không đi qua per-entity lifecycle callbacks**, vì vậy không thể dùng callbacks làm audit duy nhất cho mọi write path.
-9. **Soft delete thường là UPDATE**, còn JPA remove và database ON DELETE CASCADE có semantics riêng.
-10. **Domain events, Kafka/email và audit bền vững cần transaction-safe architecture**, thường là transactional outbox khi cần bảo đảm delivery.
-11. **Spring Data auditing, Spring transaction event listeners và Hibernate event APIs không đồng nghĩa JPA lifecycle callbacks.**
-12. **Kiểm thử với EntityManager/database thực**, quan sát mốc flush, rollback, generated ID, dirty checking và cascades thay vì suy từ dòng source code.
+1. **Pre/Post are JPA lifecycle milestones**, not promises that the transaction has committed successfully.
+2. **PrePersist runs before INSERT, PostPersist after INSERT**; with generated IDs, do not rely on `id` in PrePersist.
+3. **Pre/PostUpdate are tied to database UPDATE**, not every Java setter; dirty checking and flush decide.
+4. **PreRemove runs before remove/delete, PostRemove after DELETE**, yet rollback can still occur.
+5. **Flush is not commit**; Post callbacks may run and then the entire transaction rolls back.
+6. **In-entity callbacks and entity listeners have different signatures**; listeners follow JPA ordering and inheritance rules.
+7. **Portable callbacks should be limited to non-relationship state of the entity itself**; avoid EntityManager queries, relationship mutations, and external side effects.
+8. **Bulk JPQL/Criteria/native DML do not go through per-entity lifecycle callbacks**, so callbacks cannot serve as the sole audit mechanism across all write paths.
+9. **Soft delete is typically an UPDATE**, while JPA remove and database `ON DELETE CASCADE` have distinct semantics.
+10. **Domain events, Kafka/email, and durable auditing require transaction-safe architecture**, usually a transactional outbox when delivery guarantees are needed.
+11. **Spring Data auditing, Spring transaction event listeners, and Hibernate event APIs are not the same as JPA lifecycle callbacks.**
+12. **Test with a real EntityManager and database**, observing flush milestones, rollback, generated IDs, dirty checking, and cascades instead of guessing from source lines.
 
-Hiểu rõ **thời điểm trước và sau persist, update, remove** giúp bạn dùng lifecycle callbacks đúng vai trò: gọn cho metadata và trace nội bộ, nhưng không biến một mốc persistence thành tuyên bố thành công của transaction hoặc sự kiện nghiệp vụ. Chính sự phân biệt này giúp hệ thống JPA dễ bảo trì, giảm lỗi concurrency và tránh side effects sai khi có rollback.
+Understanding **the moments before and after persist, update, and remove** lets you use lifecycle callbacks in their proper role: concise for metadata and internal tracing, without turning a persistence milestone into a declaration of transaction success or a business event. That distinction keeps JPA systems maintainable, reduces concurrency bugs, and prevents erroneous side effects on rollback.

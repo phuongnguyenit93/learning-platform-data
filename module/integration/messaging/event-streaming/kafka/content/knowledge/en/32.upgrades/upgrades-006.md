@@ -1,117 +1,117 @@
-# Nâng client độc lập và kiểm thử thương lượng protocol
+# Independent Client Upgrades and Protocol Negotiation Testing
 
-Trong module **KAFKA**, người học xây dựng hệ thống event streaming với Apache Kafka, hiểu topic, partition, offset, producer, consumer group, replication và KRaft; triển khai luồng sự kiện Java/Spring Kafka, xử lý retry, ordering và giao dịch; tích hợp Kafka Connect/Streams rồi giám sát, tối ưu và phục hồi cụm. Bài học này hướng dẫn nâng cấp Kafka client độc lập với broker, kiểm tra khả năng tương thích và xác minh quá trình thương lượng phiên bản protocol giữa client với từng broker.
+In the **KAFKA** module, learners build event streaming systems with Apache Kafka, understand topics, partitions, offsets, producers, consumer groups, replication, and KRaft; implement Java/Spring Kafka event flows handling retries, ordering, and transactions; integrate Kafka Connect/Streams; and monitor, tune, and recover clusters. This lesson explains how to upgrade Kafka clients independently of brokers, verify compatibility, and validate protocol version negotiation between clients and each broker.
 
-Kafka client và Kafka broker không bắt buộc phải cùng phiên bản. Client dùng Kafka wire protocol để gửi request đến broker; trong quá trình thiết lập kết nối, hai phía trao đổi thông tin API versions và client chọn phiên bản request nằm trong phạm vi broker hỗ trợ. Cơ chế này cho phép nhiều thế hệ client hoạt động với một cluster trong thời gian migration, nhưng không bảo đảm mọi tính năng mới đều dùng được trên broker cũ. Nâng client cần kiểm tra cả protocol compatibility, hành vi producer/consumer, serializer, security, dependency framework và các default có thể thay đổi giữa các phiên bản thư viện.
+Kafka clients and Kafka brokers do not have to run the same version. Clients use the Kafka wire protocol to send requests to brokers; during connection setup, both sides exchange API version information, and the client selects request versions within the range supported by the broker. This mechanism lets multiple client generations operate against one cluster during migrations, though it does not guarantee every new feature works against older brokers. Upgrading clients requires checking protocol compatibility, producer/consumer behavior, serializers, security, framework dependencies, and defaults that may change across library releases.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vì sao client có thể được nâng cấp độc lập với broker.
-- Phân biệt Kafka client version, broker version, API version và cluster feature level.
-- Mô tả vai trò của ApiVersions request/response trong Kafka wire protocol.
-- Giải thích cách client chọn API version chung cho từng request type.
-- Đọc API version range broker công bố bằng kafka-broker-api-versions.sh.
-- Phân biệt broker API capability inventory với API version thực tế được chọn trên connection.
-- Xây dựng compatibility matrix giữa client cũ/mới và broker cũ/mới.
-- Phân biệt protocol compatibility với record format, compression, schema và application semantics.
-- Nâng Kafka Java client cùng Spring Kafka/Spring Boot dependency có kiểm soát.
-- Kiểm tra producer, consumer, AdminClient, Kafka Streams và Connect integration.
-- Kiểm thử TLS/SASL, idempotence, transaction, rebalance và offset behavior.
-- Triển khai canary, theo dõi metrics và rollback client.
-- Xác định khi nào tính năng mới cần broker upgrade hoặc cluster feature activation.
-- Viết checklist nâng client độc lập có thể lặp lại.
+- Explain why clients can be upgraded independently of brokers.
+- Distinguish between Kafka client version, broker version, API version, and cluster feature level.
+- Describe the role of `ApiVersions` requests/responses in the Kafka wire protocol.
+- Explain how a client selects a common API version for each request type.
+- Read broker-advertised API version ranges using `kafka-broker-api-versions.sh`.
+- Distinguish a broker's API capability inventory from the actual API version selected on a connection.
+- Build a compatibility matrix across old/new clients and old/new brokers.
+- Distinguish protocol compatibility from record format, compression, schema, and application semantics.
+- Upgrade the Kafka Java client alongside Spring Kafka/Spring Boot dependencies in a controlled manner.
+- Test producer, consumer, `AdminClient`, Kafka Streams, and Connect integrations.
+- Test TLS/SASL, idempotence, transactions, rebalances, and offset behavior.
+- Deploy a canary, monitor metrics, and roll back clients.
+- Determine when a new feature requires a broker upgrade or cluster feature activation.
+- Write a repeatable checklist for independent client upgrades.
 
-## 2. Client và broker có thể nâng cấp độc lập
+## 2. Clients and Brokers Can Upgrade Independently
 
-Kafka client là thư viện hoặc ứng dụng giao tiếp với broker qua Kafka protocol. Ví dụ:
+A Kafka client is a library or application communicating with brokers via the Kafka protocol. Examples:
 
-- Java producer/consumer dùng dependency org.apache.kafka:kafka-clients.
-- Spring Kafka dùng Kafka client thông qua dependency của framework.
-- Kafka Streams dùng Kafka client cùng thư viện Streams.
-- Kafka Connect worker và connector plugin sử dụng Kafka client trong runtime Connect.
-- Client viết bằng .NET, Go, Python, Node.js hoặc ngôn ngữ khác dùng implementation riêng của Kafka protocol.
+- Java producers/consumers using the `org.apache.kafka:kafka-clients` dependency.
+- Spring Kafka using the Kafka client via framework dependencies.
+- Kafka Streams using the Kafka client alongside the Streams library.
+- Kafka Connect workers and connector plugins using the Kafka client inside the Connect runtime.
+- Clients written in .NET, Go, Python, Node.js, or other languages using their own Kafka protocol implementations.
 
-Broker là server lưu partition, xử lý produce/fetch request, quản lý consumer group, metadata và replication. Hai phía có chu kỳ phát hành khác nhau.
+Brokers are servers storing partitions, handling produce/fetch requests, and managing consumer groups, metadata, and replication. Both sides have independent release cycles.
 
-Một tổ chức có thể nâng Java client trong một service trước, quan sát một nhóm nhỏ, sau đó nâng các service còn lại. Broker cluster vẫn giữ nguyên phiên bản trong giai đoạn này nếu client mới còn tương thích với broker hiện tại.
+An organization can upgrade the Java client in one service first, observe a small cohort, and then upgrade remaining services. The broker cluster stays on its existing version during this period as long as the new client remains compatible with the current brokers.
 
-### 2.1. Lợi ích của nâng client độc lập
+### 2.1. Benefits of Independent Client Upgrades
 
-- Giảm phạm vi thay đổi so với nâng toàn bộ broker cluster.
-- Cho phép cập nhật thư viện bảo mật hoặc sửa lỗi client sớm.
-- Kiểm chứng thay đổi producer/consumer trong một workload canary.
-- Tách lỗi ứng dụng khỏi lỗi rolling broker upgrade.
-- Dễ rollback dependency nếu client mới gây regression.
-- Tạo compatibility window để nhiều service nâng cấp theo lịch riêng.
+- Smaller blast radius compared to upgrading the entire broker cluster.
+- Enables early security library updates or client bug fixes.
+- Validates producer/consumer changes on a canary workload.
+- Isolates application issues from rolling broker upgrade issues.
+- Makes dependency rollback straightforward if the new client introduces regressions.
+- Provides a compatibility window so multiple services can upgrade on their own schedules.
 
-Nâng client độc lập vẫn có rủi ro. Phiên bản mới có thể thay đổi default, timeout, retry, partitioner, group protocol hoặc hành vi serialization. Một client kết nối thành công không chứng minh toàn bộ business flow hoạt động giống trước.
+Independent client upgrades still carry risk. A new version can change defaults, timeouts, retries, partitioners, group protocols, or serialization behavior. A client that connects successfully does not prove all business flows behave identically.
 
-### 2.2. Không cần đồng bộ mọi client cùng một ngày
+### 2.2. No Need to Synchronize Every Client on the Same Day
 
-Trong một cluster, nhiều service có thể dùng các phiên bản Kafka client khác nhau nếu tất cả nằm trong compatibility range được hỗ trợ. Nên quản lý một ma trận version được kiểm thử thay vì buộc mọi service nâng đồng loạt.
+In a single cluster, different services can run different Kafka client versions as long as all fall within the supported compatibility range. Maintain a tested version matrix rather than forcing every service to upgrade simultaneously.
 
-Ví dụ minh họa:
+Illustrative example:
 
-| Workload | Client hiện tại | Client mục tiêu | Cách rollout |
+| Workload | Current Client | Target Client | Rollout Strategy |
 |---|---|---|---|
-| orders-api | Java client cũ | Java client mới | Canary một instance |
-| payments-worker | Java client cũ | Java client mới | Sau khi producer test đạt |
-| audit-consumer | Client Python | Giữ nguyên | Không liên quan thay đổi Java |
-| streams-app | Kafka Streams cũ | Streams tương thích mới | Test state restore và internal topics |
-| connect-worker | Connect runtime hiện tại | Giữ nguyên trong đợt này | Nâng riêng theo policy Connect |
+| `orders-api` | Old Java client | New Java client | Canary one instance |
+| `payments-worker` | Old Java client | New Java client | After producer tests pass |
+| `audit-consumer` | Python client | Unchanged | Unrelated to Java changes |
+| `streams-app` | Old Kafka Streams | New compatible Streams | Test state restore and internal topics |
+| `connect-worker` | Current Connect runtime | Unchanged in this wave | Upgrade separately per Connect policy |
 
-Không coi một lần nâng Java client là lý do phải nâng Connect worker, broker hoặc mọi ứng dụng khác.
+Do not treat a Java client upgrade as a reason to upgrade Connect workers, brokers, or every other application.
 
-## 3. Phân biệt các lớp phiên bản
+## 3. Distinguishing Version Layers
 
-Một số khái niệm có tên gần nhau nhưng biểu diễn những thứ khác nhau.
+Several concepts share similar names but represent different things.
 
-| Khái niệm | Phạm vi | Ý nghĩa |
+| Concept | Scope | Meaning |
 |---|---|---|
-| Kafka client version | Thư viện/ứng dụng | Version package Kafka client |
-| Kafka broker version | Server | Version binary đang chạy trên broker |
-| API version | Một Kafka request type | Version của request/response schema cho API đó |
-| Protocol version | Wire protocol | Tập API, request/response và encoding được client/broker hỗ trợ |
-| Record batch format | Dữ liệu record | Cách record batch được encode trong log/request |
-| Compression codec | Payload/batch | Thuật toán nén như gzip, snappy, lz4 hoặc zstd tùy hỗ trợ |
-| Schema version | Event payload | Version Avro, Protobuf, JSON Schema hoặc contract riêng |
-| inter.broker.protocol.version | Broker-to-broker ở các release có cấu hình này | Mốc tương thích protocol giữa broker |
-| metadata.version | Kafka cluster feature level trong KRaft | Mức metadata/feature được cluster kích hoạt |
+| Kafka client version | Library/application | Version of the Kafka client package |
+| Kafka broker version | Server | Binary version running on the broker |
+| API version | Single Kafka request type | Version of the request/response schema for that API |
+| Protocol version | Wire protocol | Set of APIs, requests/responses, and encodings supported by client/broker |
+| Record batch format | Record data | How record batches are encoded in logs/requests |
+| Compression codec | Payload/batch | Compression algorithm such as gzip, snappy, lz4, or zstd depending on support |
+| Schema version | Event payload | Avro, Protobuf, JSON Schema, or custom contract version |
+| `inter.broker.protocol.version` | Broker-to-broker in releases with this config | Protocol compatibility milestone between brokers |
+| `metadata.version` | Kafka cluster feature level in KRaft | Metadata/feature level activated by the cluster |
 
-### 3.1. Client version không phải API version
+### 3.1. Client Version Is Not API Version
 
-Ví dụ một ứng dụng dùng Kafka client version X. Thư viện đó có thể hỗ trợ nhiều phiên bản Produce API, Fetch API, Metadata API và consumer group API.
+Suppose an application uses Kafka client version X. That library can support multiple versions of the Produce API, Fetch API, Metadata API, and consumer group APIs.
 
-Khi kết nối broker, client không chỉ gửi một chuỗi version của thư viện rồi yêu cầu broker phải giống hệt. Nó xác định API version có thể dùng cho từng loại request dựa trên khả năng được broker công bố.
+When connecting to a broker, the client does not simply send a library version string and demand the broker match it exactly. Instead, it determines which API version can be used for each request type based on capabilities advertised by the broker.
 
-### 3.2. API version không phải record schema version
+### 3.2. API Version Is Not Record Schema Version
 
-Kafka protocol API version mô tả request/response giữa client và broker. Schema version mô tả payload event mà producer ghi và consumer giải mã.
+Kafka protocol API versions describe requests/responses between client and broker. Schema versions describe the event payload written by producers and decoded by consumers.
 
-Nâng client có thể không làm thay đổi payload schema. Ngược lại, một ứng dụng có thể thay đổi schema mà không nâng Kafka client. Hai thay đổi cần kiểm thử riêng.
+Upgrading a client may leave payload schemas unchanged. Conversely, an application may evolve schemas without upgrading the Kafka client. Both changes require separate testing.
 
-### 3.3. API version không phải cluster feature level
+### 3.3. API Version Is Not Cluster Feature Level
 
-Broker có thể hỗ trợ một API request version nhưng tính năng nghiệp vụ liên quan còn phụ thuộc cấu hình hoặc feature được kích hoạt trong cluster.
+A broker may support an API request version while the associated business capability still depends on configuration or a cluster-activated feature.
 
-Với KRaft, metadata.version là cluster feature level được quản lý qua metadata quorum. Kafka client không tự nâng metadata.version khi kết nối. Không thay đổi cluster feature level chỉ để nâng thư viện client.
+In KRaft, `metadata.version` is a cluster feature level managed via the metadata quorum. Kafka clients never automatically upgrade `metadata.version` upon connecting. Never alter cluster feature levels just for a client library upgrade.
 
-inter.broker.protocol.version liên quan giao tiếp broker-to-broker trong các phiên bản có sử dụng cấu hình này; nó không phải nút điều khiển API version của client. Hãy theo đúng tài liệu của release Kafka đang chạy khi nâng broker.
+`inter.broker.protocol.version` governs broker-to-broker communication in versions that use this property; it is not a switch controlling client API versions. Follow the documentation of your running Kafka release when upgrading brokers.
 
-## 4. Cơ chế thương lượng ApiVersions
+## 4. `ApiVersions` Negotiation Mechanism
 
-Kafka wire protocol định nghĩa ApiVersions API. Client dùng request này để hỏi broker các API key và version range mà broker hỗ trợ.
+The Kafka wire protocol defines the `ApiVersions` API. Clients use this request to ask a broker which API keys and version ranges the broker supports.
 
-Một response thường mô tả cho từng API:
+A response typically describes for each API:
 
-- API key hoặc tên API.
-- Minimum version broker hỗ trợ.
-- Maximum version broker hỗ trợ.
-- Một số thông tin bổ sung theo version của ApiVersions response.
+- API key or API name.
+- Minimum version supported by the broker.
+- Maximum version supported by the broker.
+- Additional fields depending on the `ApiVersions` response version.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ~~~text
 Broker API capabilities:
@@ -122,140 +122,140 @@ Broker API capabilities:
   ApiVersions: min=0, max=3
 ~~~
 
-Các con số trên chỉ minh họa cách đọc version range, không phải output hay cam kết cho một release Kafka cụ thể.
+The numbers above only illustrate how to read version ranges; they are not output or guarantees for a specific Kafka release.
 
-### 4.1. Client chọn version chung
+### 4.1. Client Selects a Common Version
 
-Giả sử client hỗ trợ một API trong khoảng 4 đến 12, broker hỗ trợ khoảng 3 đến 10. Phạm vi chung là 4 đến 10. Client thường chọn version cao nhất trong phạm vi chung mà implementation của nó hỗ trợ.
+Suppose a client supports an API from 4 to 12, and a broker supports 3 to 10. The overlapping range is 4 to 10. The client typically chooses the highest version within that common range supported by its implementation.
 
 \[
 V_{common} = [\max(V_{client,min}, V_{broker,min}),\ \min(V_{client,max}, V_{broker,max})]
 \]
 
-Nếu:
+If:
 
 \[
 \max(V_{client,min}, V_{broker,min}) >
 \min(V_{client,max}, V_{broker,max})
 \]
 
-thì không có version chung cho API đó. Request tương ứng có thể thất bại vì không tương thích.
+then there is no common version for that API. The corresponding request may fail due to incompatibility.
 
-Việc chọn version diễn ra theo từng API key. Client có thể dùng version khác nhau cho Produce, Fetch, Metadata và các request khác trên cùng một broker connection.
+Version selection happens per API key. A client can use different versions for Produce, Fetch, Metadata, and other requests over the same broker connection.
 
-### 4.2. Negotiation theo từng broker connection
+### 4.2. Negotiation Per Broker Connection
 
-Một client thường kết nối tới nhiều broker theo metadata và leader placement. Khả năng API của broker có thể khác trong giai đoạn rolling broker upgrade hoặc khi cluster có node chưa đồng nhất.
+A client typically connects to multiple brokers based on metadata and leader placement. Broker API capabilities may differ during a rolling broker upgrade or when nodes are heterogeneous.
 
-Client cần thương lượng với broker mà nó kết nối, không nên giả định một response từ bootstrap broker đại diện tuyệt đối cho tất cả broker. Khi debug, kiểm tra broker cụ thể nhận request lỗi.
+Clients must negotiate with each broker they connect to, rather than assuming a response from the bootstrap broker universally represents all brokers. When debugging, inspect the specific broker receiving the failing request.
 
-### 4.3. Thứ tự khởi tạo connection
+### 4.3. Connection Initialization Order
 
-Quá trình mở connection còn liên quan TCP, TLS, SASL và authentication. Thứ tự chi tiết có thể phụ thuộc security protocol, client và phiên bản. ApiVersions là cơ chế thương lượng Kafka API; TLS handshake và SASL authentication là các lớp riêng.
+Opening a connection also involves TCP, TLS, SASL, and authentication. Exact ordering depends on security protocol, client, and version. `ApiVersions` is the Kafka API negotiation mechanism; TLS handshakes and SASL authentication are separate layers.
 
-Không suy luận rằng lỗi SASL đồng nghĩa API version không tương thích, hoặc ngược lại. Phải phân loại lỗi theo lớp transport, authentication, authorization và protocol.
+Do not conclude a SASL error means an incompatible API version, or vice versa. Classify errors by transport, authentication, authorization, and protocol layers.
 
-### 4.4. Flexible versions và tagged fields
+### 4.4. Flexible Versions and Tagged Fields
 
-Một số Kafka API version mới dùng flexible version encoding và tagged fields để bổ sung trường mà không phá vỡ parser tương thích. Đây là chi tiết wire protocol do client library xử lý.
+Newer Kafka API versions use flexible version encoding and tagged fields to add fields without breaking compatible parsers. This is a wire-protocol detail handled by the client library.
 
-Không tự viết raw request hoặc sửa byte payload để “bật” một API version. Dùng Kafka client library tương thích và kiểm tra bằng integration test thực tế.
+Never craft raw requests or modify byte payloads to "force" an API version. Use a compatible Kafka client library and verify with real integration tests.
 
-## 5. Compatibility giữa client mới và broker cũ
+## 5. Compatibility Between New Clients and Old Brokers
 
-Kafka được thiết kế để hỗ trợ nhiều phiên bản client/broker cùng tồn tại trong phạm vi tương thích được công bố. Tuy nhiên, khả năng kết nối và khả năng dùng tính năng mới là hai câu hỏi khác nhau.
+Kafka is designed to let multiple client/broker versions coexist within published compatibility ranges. However, being able to connect and being able to use new features are two different questions.
 
-### 5.1. Client cũ kết nối broker mới
+### 5.1. Old Client Connecting to New Broker
 
-Thông thường client cũ sẽ sử dụng API version mà nó hỗ trợ. Broker mới tiếp tục phục vụ các version cũ trong compatibility range.
+Typically, an old client uses the API versions it supports. New brokers continue serving older versions within the compatibility range.
 
-Rủi ro còn lại:
-- Broker có thể bỏ hỗ trợ một API version rất cũ ở release tương lai.
-- Default hoặc semantics phía broker có thể thay đổi.
-- Client cũ có thể thiếu khả năng xử lý behavior mới.
-- Một số feature yêu cầu client mới dù broker mới đã hỗ trợ.
+Remaining risks:
+- Future broker releases may drop support for very old API versions.
+- Broker-side defaults or semantics may change.
+- Old clients may lack support for handling new behaviors.
+- Some features require newer clients even when brokers already support them.
 
-### 5.2. Client mới kết nối broker cũ
+### 5.2. New Client Connecting to Old Broker
 
-Client mới có thể fallback về API version chung, nhưng các tính năng chỉ có ở broker mới sẽ không hoạt động.
+A new client can fall back to common API versions, but features available only on newer brokers will not work.
 
-Ví dụ:
-- Client mới có API cho một thao tác quản trị mà broker cũ chưa hỗ trợ.
-- Client muốn dùng group protocol mới nhưng broker chưa cung cấp feature tương ứng.
-- Client cấu hình compression codec hoặc record feature mà broker cũ không hiểu.
-- Ứng dụng gọi API mới và nhận lỗi unsupported/invalid request.
+Examples:
+- The new client exposes an API for an administrative operation not yet supported by the old broker.
+- The client attempts to use a new group protocol not yet provided by the broker.
+- The client configures a compression codec or record feature the old broker does not understand.
+- The application calls a new API and receives an unsupported/invalid request error.
 
-Không chỉ test kết nối bootstrap. Hãy gọi các API thực tế mà ứng dụng sử dụng.
+Do not test bootstrap connectivity alone. Call the actual APIs your application uses.
 
-### 5.3. Ma trận tương thích tối thiểu
+### 5.3. Minimum Compatibility Matrix
 
-| Client | Broker | Kỳ vọng | Kiểm thử |
+| Client | Broker | Expectation | Testing |
 |---|---|---|---|
-| Cũ | Cũ | Baseline hiện tại | Regression |
-| Cũ | Mới | Client giữ API cũ | Đảm bảo service cũ tiếp tục chạy trong broker rollout |
-| Mới | Cũ | Dùng API version chung | Xác minh không gọi feature mới ngoài broker support |
-| Mới | Mới | Có thể dùng API/feature mới | Test riêng trước khi bật feature |
+| Old | Old | Current baseline | Regression |
+| Old | New | Client keeps old APIs | Ensure legacy services keep running during broker rollout |
+| New | Old | Uses common API versions | Verify no new features outside broker support are called |
+| New | New | Can use new APIs/features | Test separately before enabling features |
 
-Với task nâng client độc lập, cặp quan trọng nhất là client mục tiêu kết nối broker hiện tại. Cặp client cũ/broker mới vẫn hữu ích để bảo đảm quá trình nâng broker sau này không phá service chưa được nâng.
+For an independent client upgrade, the most critical pair is the target client connecting to current brokers. The old-client/new-broker pair remains useful to ensure later broker upgrades will not break un-upgraded services.
 
-## 6. Những gì ApiVersions không bảo đảm
+## 6. What `ApiVersions` Does Not Guarantee
 
-ApiVersions negotiation không chứng minh mọi thứ trong ứng dụng đều tương thích.
+`ApiVersions` negotiation does not prove everything in the application is compatible.
 
-| Phạm vi | ApiVersions giải quyết? | Cần kiểm tra thêm |
+| Scope | Resolved by `ApiVersions`? | Additional Verification Needed |
 |---|---|---|
-| Request/response schema | Có | API version chung và request behavior |
-| Producer payload schema | Không | Schema Registry và contract test |
-| Compression codec | Không đầy đủ | Broker/client codec support và record batch |
-| TLS certificate | Không | Trust chain, hostname, protocol và cipher |
-| SASL mechanism | Không | Broker/client mechanism và callback |
-| ACL | Không | Principal mapping và authorization |
-| Transaction semantics | Không đầy đủ | Transaction coordinator, fencing và read_committed |
-| Consumer group behavior | Không đầy đủ | Group protocol, assignor, rebalance và commit |
-| Kafka Streams state | Không | Internal topic, changelog và state restoration |
-| Connect plugin | Không | Worker/plugin compatibility và connector behavior |
-| Business idempotency | Không | eventId, database constraint và side effect |
+| Request/response schema | Yes | Common API versions and request behavior |
+| Producer payload schema | No | Schema Registry and contract tests |
+| Compression codec | Partially | Broker/client codec support and record batches |
+| TLS certificate | No | Trust chain, hostname, protocol, and ciphers |
+| SASL mechanism | No | Broker/client mechanisms and callbacks |
+| ACLs | No | Principal mapping and authorization |
+| Transaction semantics | Partially | Transaction coordinator, fencing, and `read_committed` |
+| Consumer group behavior | Partially | Group protocol, assignors, rebalances, and commits |
+| Kafka Streams state | No | Internal topics, changelogs, and state restoration |
+| Connect plugins | No | Worker/plugin compatibility and connector behavior |
+| Business idempotency | No | `eventId`, database constraints, and side effects |
 
-Một client có thể negotiate thành công rồi vẫn gặp TopicAuthorizationException, schema deserialization error, unsupported compression, transaction timeout hoặc business duplicate.
+A client can negotiate `ApiVersions` successfully and still hit `TopicAuthorizationException`, schema deserialization errors, unsupported compression, transaction timeouts, or business duplicates.
 
-## 7. Record format, compression và feature boundary
+## 7. Record Format, Compression, and Feature Boundaries
 
-Nâng client có thể thay đổi cách producer encode record batch hoặc chọn compression codec. Đây là lớp dữ liệu riêng với API request version.
+Upgrading a client can change how producers encode record batches or choose compression codecs. This is a separate data layer from API request versions.
 
-### 7.1. Record batch
+### 7.1. Record Batch
 
-Producer gửi record theo batch. Broker kiểm tra và lưu batch theo format Kafka hỗ trợ. Khi nâng client, kiểm tra:
-- Producer có tạo record batch format mà broker hiện tại hiểu không?
-- Broker có cần upgrade trước khi dùng một feature encode mới không?
-- Consumer cũ có thể giải mã record mới không?
-- Có yêu cầu interop với connector hoặc tool ngoài Kafka client không?
+Producers send records in batches. Brokers validate and store batches in a Kafka-supported format. When upgrading clients, check:
+- Does the producer generate a record batch format understood by current brokers?
+- Do brokers need an upgrade before using a new encoding feature?
+- Can old consumers decode the new records?
+- Is interoperability required with connectors or tools outside the Kafka client?
 
-Không giả định API version chung đồng nghĩa mọi record format đều tương thích.
+Do not assume a common API version implies all record formats are compatible.
 
 ### 7.2. Compression
 
-Kiểm tra codec mà client mới được cấu hình dùng. Broker, consumer và connector phải hỗ trợ codec tương ứng. Nếu codec mới chỉ được hỗ trợ bởi một phần client fleet, record có thể ghi thành công nhưng consumer cũ không đọc được.
+Check which codec the new client is configured to use. Brokers, consumers, and connectors must support that codec. If a new codec is supported by only part of the client fleet, records may be written successfully while old consumers fail to read them.
 
-Trong canary, gửi record với codec mục tiêu và kiểm tra tất cả consumer quan trọng. Không bật codec mới cho toàn bộ topic trước khi xác nhận compatibility.
+During canary testing, produce records with the target codec and verify all critical consumers. Do not enable a new codec across all topics before verifying compatibility.
 
-### 7.3. Tính năng cần broker hỗ trợ
+### 7.3. Features Requiring Broker Support
 
-Một số tính năng có thể cần:
-- API version mới.
-- Broker configuration mới.
-- Cluster feature level đã được kích hoạt.
-- Metadata hoặc protocol capability ở tất cả broker liên quan.
+Some features may require:
+- New API versions.
+- New broker configurations.
+- Activated cluster feature levels.
+- Metadata or protocol capabilities on all involved brokers.
 - Consumer group coordinator support.
 - Transaction coordinator support.
-- ACL/resource type mới.
+- New ACL/resource types.
 
-Lập danh sách feature theo từng API và broker release. Không dùng “client mới đã connect” làm tiêu chí duy nhất để bật tính năng.
+Catalog features by API and broker release. Never use "new client connected" as the sole criterion for enabling a feature.
 
-## 8. Chuẩn bị nâng Kafka Java client
+## 8. Preparing to Upgrade the Kafka Java Client
 
-Với Java application, Kafka client thường là dependency trực tiếp hoặc dependency bắc cầu từ Spring Kafka, Kafka Streams hay Connect runtime.
+For Java applications, the Kafka client is usually a direct dependency or a transitive dependency pulled in by Spring Kafka, Kafka Streams, or the Connect runtime.
 
-### 8.1. Kiểm tra dependency graph
+### 8.1. Inspecting the Dependency Graph
 
 Gradle:
 
@@ -269,25 +269,25 @@ Maven:
 mvn dependency:tree -Dincludes=org.apache.kafka:kafka-clients
 ~~~
 
-Ghi lại:
-- Phiên bản kafka-clients thực tế được resolve.
-- Thư viện nào kéo dependency vào.
-- Có dependency constraint hoặc version override không.
-- Runtime artifact có trùng hoặc lệch version không.
-- Có thư viện connector/client khác dùng Kafka API riêng không.
+Record:
+- The actual resolved `kafka-clients` version.
+- Which library brings in the dependency.
+- Whether dependency constraints or version overrides exist.
+- Whether runtime artifacts contain duplicate or mismatched versions.
+- Whether other connector/client libraries bring their own Kafka APIs.
 
-Không chỉ đọc version khai báo trong build file. Version thực tế được dependency management resolve mới là thứ chạy ở production.
+Do not read only the version declared in the build file. The actual version resolved by dependency management is what runs in production.
 
-### 8.2. Spring Boot và Spring Kafka
+### 8.2. Spring Boot and Spring Kafka
 
-Spring Boot dependency management có thể quản lý Spring Kafka và các dependency liên quan. Trước khi override kafka-clients, kiểm tra compatibility giữa:
+Spring Boot dependency management can govern Spring Kafka and related dependencies. Before overriding `kafka-clients`, check compatibility across:
 - Spring Boot release.
 - Spring Kafka release.
 - Kafka client release.
-- Kafka Streams release nếu dùng.
+- Kafka Streams release if used.
 - Java runtime version.
 
-Ví dụ Gradle dùng dependency management của Spring Boot:
+Example Gradle using Spring Boot dependency management:
 
 ~~~groovy
 dependencies {
@@ -295,140 +295,140 @@ dependencies {
 }
 ~~~
 
-Nếu dự án quản lý version thủ công, pin các dependency theo ma trận tương thích đã kiểm chứng. Không copy một version kafka-clients bất kỳ vào build file chỉ vì version đó mới hơn.
+If the project manages versions manually, pin dependencies according to a verified compatibility matrix. Do not drop an arbitrary `kafka-clients` version into the build file just because it is newer.
 
 ### 8.3. Kafka Streams
 
-Kafka Streams library gắn với Kafka client version. Khi nâng Streams, cần kiểm tra:
-- Kafka client transitive version.
+The Kafka Streams library is tightly coupled to the Kafka client version. When upgrading Streams, check:
+- Transitive Kafka client version.
 - State store compatibility.
-- Internal topic configuration.
-- Changelog và repartition topic.
+- Internal topic configurations.
+- Changelog and repartition topics.
 - Application reset/recovery behavior.
-- Rolling upgrade policy của Streams version đang dùng.
+- Rolling upgrade policy for the Streams version in use.
 
-Không nâng kafka-clients độc lập khỏi Kafka Streams nếu version pair nằm ngoài compatibility guidance của release đó.
+Do not upgrade `kafka-clients` independently of Kafka Streams if the version pair falls outside that release's compatibility guidance.
 
 ### 8.4. Kafka Connect
 
-Kafka Connect worker runtime và plugin có dependency/lifecycle riêng. Connector plugin có thể đóng gói hoặc yêu cầu một số version client/library cụ thể.
+The Kafka Connect worker runtime and plugins have separate dependencies and lifecycles. Connector plugins may package or require specific client/library versions.
 
-Nâng client của một ứng dụng producer không đồng nghĩa phải nâng Connect worker. Nếu nâng Connect runtime, kiểm tra worker protocol compatibility, plugin isolation, converter, SMT, connector version và internal topic behavior theo tài liệu của release.
+Upgrading a producer application's client does not require upgrading Connect workers. If upgrading the Connect runtime, verify worker protocol compatibility, plugin isolation, converters, SMTs, connector versions, and internal topic behavior per release docs.
 
-### 8.5. Pin và ghi nhận version
+### 8.5. Pinning and Recording Versions
 
-Trong build pipeline, lưu:
-- Version khai báo.
-- Version được resolve.
+In the build pipeline, record:
+- Declared version.
+- Resolved version.
 - Java runtime.
 - Spring Boot/Spring Kafka.
-- Kafka Streams/Connect nếu có.
-- Serializer và Schema Registry client.
-- Client configuration có liên quan behavior.
+- Kafka Streams/Connect if applicable.
+- Serializers and Schema Registry client.
+- Behavior-related client configurations.
 
-Dùng dependency lock hoặc dependency constraints nếu dự án cần tái lập chính xác artifact giữa CI và production.
+Use dependency locking or constraints if the project requires exact artifact reproducibility between CI and production.
 
-## 9. Kiểm kê broker API capability
+## 9. Inventorying Broker API Capabilities
 
-Trước khi nâng client, lưu broker version và API range mà mỗi broker công bố.
+Before upgrading clients, record the broker version and API ranges advertised by each broker.
 
-### 9.1. Dùng kafka-broker-api-versions.sh
+### 9.1. Using `kafka-broker-api-versions.sh`
 
-Ví dụ:
+Example:
 
 ~~~bash
 kafka-broker-api-versions.sh --bootstrap-server broker-1.internal:9092
 ~~~
 
-Nếu cluster yêu cầu security config:
+If the cluster requires security configs:
 
 ~~~bash
 kafka-broker-api-versions.sh --bootstrap-server broker-1.internal:9092 --command-config client.properties
 ~~~
 
-Lệnh truy vấn các broker được client khám phá và hiển thị API version range mà broker hỗ trợ. Output có thể thay đổi theo Kafka release.
+The command queries brokers discovered by the client and displays the API version ranges each broker supports. Output format may vary by Kafka release.
 
-### 9.2. Cách đọc output
+### 9.2. How to Read the Output
 
-Đọc:
+Inspect:
 - Broker endpoint/ID.
-- API key hoặc tên API.
+- API key or API name.
 - Minimum API version.
 - Maximum API version.
-- Lỗi kết nối hoặc broker không phản hồi.
+- Connection errors or unresponsive brokers.
 
-Dùng output để xác định broker nào có capability khác biệt. Nếu broker đang rolling upgrade, lưu kết quả từ nhiều thời điểm để thấy API range thay đổi.
+Use the output to spot any brokers with differing capabilities. If brokers are mid-rolling-upgrade, save output at multiple timestamps to observe API ranges shifting.
 
-### 9.3. Giới hạn của lệnh kiểm kê
+### 9.3. Limitations of the Inventory Command
 
-kafka-broker-api-versions.sh cho biết broker công bố hỗ trợ version range nào. Nó không chứng minh client ứng dụng cụ thể đã chọn version nào cho mỗi request trong một session.
+`kafka-broker-api-versions.sh` shows which version ranges brokers advertise. It does not prove which version a specific application client selected for each request during a session.
 
-Để xác minh negotiated version thực tế:
-- Dùng protocol/request trace hoặc logging phù hợp với client và broker release.
-- Thu thập request API key/version trên connection trong môi trường test.
-- Kiểm tra lỗi unsupported version và fallback behavior.
-- Nếu TLS mã hóa traffic, packet capture thông thường không đọc được payload Kafka; dùng logging/instrumentation tại endpoint thay vì giả định có thể giải mã từ network trace.
+To verify actual negotiated versions:
+- Use protocol/request tracing or logging appropriate for the client and broker release.
+- Capture request API keys/versions on the connection in a test environment.
+- Verify unsupported version errors and fallback behavior.
+- If TLS encrypts traffic, standard packet captures cannot read Kafka payloads; use endpoint-level logging/instrumentation instead of assuming network traces can be decrypted.
 
-Protocol debug logging có thể tạo log lớn hoặc lộ metadata. Chỉ bật trong lab/canary trong thời gian ngắn, bảo vệ log và tắt sau kiểm thử.
+Protocol debug logging can generate high log volume or expose metadata. Enable it only briefly in lab/canary, protect logs, and disable it after testing.
 
-## 10. Thiết kế compatibility test matrix
+## 10. Designing a Compatibility Test Matrix
 
-Trước rollout, xác định các cặp version cần kiểm thử.
+Before rollout, identify the version pairs to test.
 
-### 10.1. Ma trận broker/client
+### 10.1. Broker/Client Matrix
 
-| Case | Client | Broker | Mục tiêu |
+| Case | Client | Broker | Purpose |
 |---|---|---|---|
-| A | Phiên bản production hiện tại | Broker hiện tại | Baseline |
-| B | Phiên bản mục tiêu | Broker hiện tại | Mục tiêu của đợt nâng độc lập |
-| C | Phiên bản hiện tại | Broker phiên bản kế hoạch | Chuẩn bị broker upgrade sau này |
-| D | Phiên bản mục tiêu | Broker phiên bản kế hoạch | Tương thích tương lai |
-| E | Phiên bản tối thiểu còn hỗ trợ | Broker hiện tại | Giới hạn compatibility nếu fleet còn client cũ |
+| A | Current production version | Current broker | Baseline |
+| B | Target version | Current broker | Goal of the independent upgrade |
+| C | Current version | Planned broker version | Preparing for future broker upgrade |
+| D | Target version | Planned broker version | Future compatibility |
+| E | Minimum still-supported version | Current broker | Compatibility floor if fleet still has old clients |
 
-Không phải môi trường nào cũng cần chạy tất cả case. Nhưng cần xác định rõ client fleet nào còn tồn tại và broker version range nào phải hỗ trợ.
+Not every environment must run all cases. However, clearly identify which client versions remain in the fleet and what broker version range must be supported.
 
-### 10.2. Ma trận theo security
+### 10.2. Matrix by Security
 
-Kiểm thử từng listener/security path mà service thật sử dụng:
-- PLAINTEXT chỉ trong lab nếu được phép.
-- TLS với certificate/trust chain production-like.
+Test every listener/security path used by real services:
+- `PLAINTEXT` only in lab if allowed.
+- TLS with production-like certificates/trust chains.
 - SASL/SCRAM.
-- SASL/OAUTHBEARER nếu triển khai.
-- mTLS/principal mapping nếu triển khai.
+- SASL/OAUTHBEARER if deployed.
+- mTLS/principal mapping if deployed.
 
-Một client mới có thể đổi yêu cầu TLS provider, JDK hoặc SASL callback. Không chỉ test bằng local plaintext cluster rồi kết luận production security tương thích.
+A new client may alter TLS provider, JDK, or SASL callback requirements. Never test only against a local plaintext cluster and assume production security is compatible.
 
-### 10.3. Ma trận theo workload
+### 10.3. Matrix by Workload
 
 - Producer: sync/async send, retries, idempotence, transactions, compression.
 - Consumer: subscribe, assign, rebalance, commit, pause/resume, seek.
-- AdminClient: create/describe topic, ACL/config APIs nếu ứng dụng dùng.
-- Streams: state restoration, repartition, changelog và processing guarantee.
-- Connect: source/sink task, converter, SMT, DLQ và plugin.
-- Observability: client metrics, logs, tracing và alert.
+- `AdminClient`: create/describe topic, ACL/config APIs if used by apps.
+- Streams: state restoration, repartition, changelog, and processing guarantees.
+- Connect: source/sink tasks, converters, SMTs, DLQ, and plugins.
+- Observability: client metrics, logs, tracing, and alerts.
 
-## 11. Kiểm thử producer sau nâng client
+## 11. Testing Producers After Client Upgrade
 
-Producer test cần xác minh cả protocol lẫn semantics.
+Producer tests must verify both protocol and semantics.
 
-### 11.1. Gửi và nhận acknowledgement
+### 11.1. Sending and Receiving Acknowledgements
 
-Gửi record vào topic test, đợi acknowledgement và kiểm tra:
+Send records to a test topic, await acknowledgement, and inspect:
 - Topic.
 - Partition.
 - Offset.
 - Timestamp.
-- Key và headers.
+- Key and headers.
 - Serialization/deserialization.
-- Error callback và retry.
+- Error callbacks and retries.
 
-Ví dụ Java:
+Java example:
 
 ~~~java
 import org.apache.kafka.clients.producer.ProducerRecord;
 import org.apache.kafka.clients.producer.RecordMetadata;
 
-// producer là KafkaProducer đã được tạo với cấu hình của bài test.
+// producer is a KafkaProducer instantiated with the test configuration.
 ProducerRecord<String, String> record =
     new ProducerRecord<>("client-upgrade-test", "order-42", "{\"id\":\"order-42\"}");
 
@@ -442,104 +442,104 @@ System.out.printf(
 );
 ~~~
 
-Đây là ví dụ kiểm thử đồng bộ để dễ quan sát. Trong production, cân nhắc async send và callback để tránh block request thread.
+This is a synchronous test example for easy observation. In production, prefer async sends and callbacks to avoid blocking request threads.
 
-### 11.2. Idempotence và retry
+### 11.2. Idempotence and Retries
 
-Kiểm tra:
-- enable.idempotence.
-- acks.
-- retries.
-- max.in.flight.requests.per.connection.
-- Request timeout và delivery timeout.
-- Duplicate behavior khi broker/network tạm gián đoạn.
+Check:
+- `enable.idempotence`.
+- `acks`.
+- `retries`.
+- `max.in.flight.requests.per.connection`.
+- Request timeout and delivery timeout.
+- Duplicate behavior during brief broker/network interruptions.
 
-Một số default có thể thay đổi giữa client release. Ghi rõ cấu hình quan trọng thay vì phụ thuộc ngầm vào default mới.
+Some defaults may change between client releases. Explicitly set critical configs instead of relying implicitly on new defaults.
 
-### 11.3. Transactional producer
+### 11.3. Transactional Producer
 
-Nếu ứng dụng dùng transaction:
-1. Khởi tạo producer với transactional.id.
-2. Gọi initTransactions.
+If the application uses transactions:
+1. Initialize the producer with `transactional.id`.
+2. Call `initTransactions`.
 3. Begin transaction.
-4. Gửi record.
-5. Commit hoặc abort.
-6. Đọc bằng consumer isolation.level=read_committed.
-7. Xác minh aborted record không bị lộ cho consumer read_committed.
-8. Kiểm tra producer fencing và transaction timeout.
+4. Send records.
+5. Commit or abort.
+6. Read with a consumer using `isolation.level=read_committed`.
+7. Confirm aborted records are not exposed to `read_committed` consumers.
+8. Verify producer fencing and transaction timeouts.
 
-Thử failover coordinator hoặc network timeout trong môi trường test. Không chỉ kiểm tra send success.
+Test coordinator failover or network timeouts in a test environment. Do not check send success alone.
 
-### 11.4. Partitioning behavior
+### 11.4. Partitioning Behavior
 
-Một client release có thể thay đổi partitioner hoặc batching defaults. Kiểm tra:
-- Cùng key có tiếp tục vào partition như kỳ vọng không?
-- Custom partitioner có còn tương thích không?
-- Null key có phân phối khác không?
-- Ordering theo key có được giữ không?
-- Batch size và compression ratio có thay đổi không?
+A client release may alter partitioners or batching defaults. Check:
+- Does the same key still route to the expected partition?
+- Are custom partitioners still compatible?
+- Do null keys distribute differently?
+- Is per-key ordering preserved?
+- Have batch size and compression ratio changed?
 
-Không tăng partition count trong cùng change chỉ để “tối ưu” client mới; điều đó làm khó xác định nguyên nhân nếu ordering thay đổi.
+Do not increase partition counts in the same change to "optimize" the new client; that makes it hard to isolate why ordering changed.
 
-## 12. Kiểm thử consumer sau nâng client
+## 12. Testing Consumers After Client Upgrade
 
-Consumer test cần kiểm tra group membership và offset semantics.
+Consumer tests must verify group membership and offset semantics.
 
-### 12.1. Subscribe và assignment
+### 12.1. Subscribe and Assignment
 
-Xác minh:
+Verify:
 - Group ID.
 - Topic subscription.
 - Partition assignment.
-- Rebalance callback.
+- Rebalance callbacks.
 - Assignment strategy.
-- Cooperative/eager behavior nếu cấu hình.
-- Consumer group protocol đang dùng.
+- Cooperative/eager behavior if configured.
+- Consumer group protocol in use.
 
-Không bật group protocol hoặc assignor mới cùng lúc nâng client nếu chưa có compatibility test riêng.
+Do not enable a new group protocol or assignor simultaneously with a client upgrade without separate compatibility testing.
 
-### 12.2. Offset commit
+### 12.2. Offset Commit
 
-Kiểm tra:
-- Auto commit hoặc manual commit.
-- Commit sync/async.
-- Retry khi commit lỗi.
-- Duplicate khi xử lý xong nhưng commit thất bại.
-- Offset reset policy khi group chưa có offset.
-- Rebalance giữa lúc xử lý record.
+Check:
+- Auto commit or manual commit.
+- Sync/async commits.
+- Retries on commit failure.
+- Duplicates when processing succeeds but commit fails.
+- Offset reset policy when the group has no committed offset.
+- Rebalances mid-record-processing.
 
-Consumer nâng version có thể kết nối thành công nhưng thay đổi timing/rebalance khiến duplicate hoặc lag khác trước. Đo business processing và committed offset riêng.
+An upgraded consumer may connect cleanly yet alter timing/rebalances enough to change duplicate rates or lag. Measure business processing and committed offsets separately.
 
 ### 12.3. Ordering
 
-Kafka giữ ordering trong một partition. Sau nâng client, kiểm tra:
-- Key serialization không đổi.
-- Partitioner không đổi ngoài ý muốn.
-- Consumer không xử lý song song cùng partition theo cách phá ordering.
-- Retry/DLT không tạo ra thứ tự nghiệp vụ sai.
-- Rebalance không làm side effect trùng.
+Kafka preserves ordering within a single partition. After upgrading clients, verify:
+- Key serialization is unchanged.
+- Partitioner did not change unexpectedly.
+- Consumers do not process the same partition concurrently in a way that breaks ordering.
+- Retry/DLT flows do not produce wrong business ordering.
+- Rebalances do not cause duplicate side effects.
 
-### 12.4. Consumer group protocol
+### 12.4. Consumer Group Protocol
 
-Một số release bổ sung hoặc cải tiến consumer group protocol/assignor. Việc sử dụng protocol mới phụ thuộc cả client và broker coordinator support.
+Some releases add or enhance consumer group protocols/assignors. Using a new protocol depends on both client and broker coordinator support.
 
-Trong đợt nâng client độc lập:
-- Giữ group protocol hiện tại nếu mục tiêu chỉ là nâng thư viện.
-- Chỉ bật protocol mới khi broker support và migration policy đã được xác minh.
-- Kiểm thử mixed-version consumer members nếu rollout rolling.
-- Theo dõi rebalance rate, assignment churn và group coordinator errors.
+During an independent client upgrade:
+- Keep the current group protocol if the goal is solely a library upgrade.
+- Enable the new protocol only after broker support and migration policy are verified.
+- Test mixed-version consumer members if rolling out incrementally.
+- Monitor rebalance rate, assignment churn, and group coordinator errors.
 
-## 13. Kiểm thử AdminClient và API quản trị
+## 13. Testing `AdminClient` and Administrative APIs
 
-AdminClient có thể dùng API mà broker cũ chưa hỗ trợ. Kiểm thử chính xác những thao tác ứng dụng gọi.
+`AdminClient` may call APIs that older brokers do not yet support. Test the exact operations the application invokes.
 
-Ví dụ:
+Example:
 
 ~~~java
 import org.apache.kafka.clients.admin.AdminClient;
 import org.apache.kafka.clients.admin.DescribeClusterResult;
 
-// properties chứa bootstrap.servers và cấu hình security phù hợp.
+// properties contains bootstrap.servers and appropriate security settings.
 try (AdminClient admin = AdminClient.create(properties)) {
     DescribeClusterResult cluster = admin.describeCluster();
 
@@ -548,390 +548,389 @@ try (AdminClient admin = AdminClient.create(properties)) {
 }
 ~~~
 
-Các thao tác nên kiểm tra nếu ứng dụng dùng:
-- DescribeCluster.
-- DescribeTopics.
-- CreateTopics.
-- DescribeConfigs.
-- IncrementalAlterConfigs.
+Operations to test if used by the application:
+- `DescribeCluster`.
+- `DescribeTopics`.
+- `CreateTopics`.
+- `DescribeConfigs`.
+- `IncrementalAlterConfigs`.
 - ACL describe/create/delete.
 - Consumer group describe/delete.
-- Partition reassignment hoặc preferred leader election API.
+- Partition reassignment or preferred leader election APIs.
 
-Không kết luận AdminClient tương thích chỉ vì describeCluster thành công. API quản trị mới có thể có minimum broker version cao hơn.
+Do not conclude `AdminClient` is compatible simply because `describeCluster` succeeds. Newer admin APIs may require higher minimum broker versions.
 
-## 14. Kiểm thử Spring Kafka
+## 14. Testing Spring Kafka
 
-Spring Kafka thêm abstraction như KafkaTemplate, listener container, error handler, transaction manager và retry mechanism. Nâng Kafka client có thể ảnh hưởng qua dependency bắc cầu hoặc thay đổi behavior bên dưới.
+Spring Kafka adds abstractions such as `KafkaTemplate`, listener containers, error handlers, transaction managers, and retry mechanisms. Upgrading the Kafka client can affect them via transitive dependencies or underlying behavior changes.
 
-Kiểm tra:
-- KafkaTemplate send future/callback API.
-- ProducerFactory và ConsumerFactory.
+Check:
+- `KafkaTemplate` send future/callback APIs.
+- `ProducerFactory` and `ConsumerFactory`.
 - Listener container startup/shutdown.
-- AckMode và manual acknowledgement.
-- CommonErrorHandler và retry behavior.
-- DeadLetterPublishingRecoverer.
-- Transaction manager và transaction synchronization.
-- Batch listener.
-- RecordInterceptor.
-- Micrometer metrics và observation/tracing.
-- Serializer/deserializer và type mapping.
+- `AckMode` and manual acknowledgement.
+- `CommonErrorHandler` and retry behavior.
+- `DeadLetterPublishingRecoverer`.
+- Transaction manager and transaction synchronization.
+- Batch listeners.
+- `RecordInterceptor`.
+- Micrometer metrics and observation/tracing.
+- Serializers/deserializers and type mapping.
 
-Ví dụ test slice/integration cần dùng broker thật tương thích mục tiêu. Mock producer/consumer chỉ kiểm tra application logic, không kiểm tra wire protocol negotiation.
+Slice/integration tests should run against a real target-compatible broker. Mock producers/consumers test application logic only, not wire protocol negotiation.
 
-## 15. Kiểm thử protocol negotiation thực tế
+## 15. Testing Actual Protocol Negotiation
 
-Protocol negotiation cần được kiểm tra trên đúng client artifact và broker version mà production dùng.
+Protocol negotiation should be tested using the exact client artifact and broker version used in production.
 
-### 15.1. Kiểm kê broker API range
+### 15.1. Inventory Broker API Ranges
 
-Chạy kafka-broker-api-versions.sh với từng bootstrap endpoint hoặc một endpoint có thể khám phá toàn cluster. Lưu output trước và sau thay đổi broker nếu có rolling upgrade.
+Run `kafka-broker-api-versions.sh` against each bootstrap endpoint or one endpoint capable of discovering the entire cluster. Save outputs before and after broker changes if doing a rolling upgrade.
 
-### 15.2. Chạy client mục tiêu
+### 15.2. Run the Target Client
 
-Dùng một integration test application được build với đúng kafka-clients version mục tiêu. Kết nối vào broker hiện tại qua listener/security giống production.
+Use an integration test application built with the exact target `kafka-clients` version. Connect to current brokers over production-like listeners/security.
 
-Kiểm tra:
-- Client kết nối tất cả broker cần thiết.
-- ApiVersions handshake không thất bại.
-- Metadata refresh hoạt động.
-- Produce/fetch request thành công.
-- Coordinator discovery và group request thành công.
-- Admin API được ứng dụng dùng hoạt động.
-- Không có UnsupportedVersionException hoặc protocol parse error.
+Verify:
+- Client connects to all required brokers.
+- `ApiVersions` handshake does not fail.
+- Metadata refresh works.
+- Produce/fetch requests succeed.
+- Coordinator discovery and group requests succeed.
+- Admin APIs used by the application work.
+- No `UnsupportedVersionException` or protocol parse errors occur.
 
-### 15.3. Xác minh API version được chọn
+### 15.3. Verify Selected API Versions
 
-Nếu cần biết chính xác request nào dùng API version nào:
-- Bật protocol/request tracing phù hợp trong môi trường test.
-- Thu thập API key và request version tại client/broker endpoint.
-- Đối chiếu version được chọn với common range.
-- Lưu bằng chứng cho các API quan trọng như Produce, Fetch, Metadata, FindCoordinator và OffsetCommit.
+If you need to know the exact API version used by each request:
+- Enable appropriate protocol/request tracing in a test environment.
+- Capture API keys and request versions at the client/broker endpoint.
+- Cross-check selected versions against the common range.
+- Save evidence for key APIs such as Produce, Fetch, Metadata, FindCoordinator, and OffsetCommit.
 
-kafka-broker-api-versions.sh chỉ kiểm kê range broker công bố; không phải log của version được client chọn. Không báo cáo rằng negotiation cụ thể đã được xác minh nếu chỉ chạy lệnh kiểm kê.
+`kafka-broker-api-versions.sh` only inventories ranges advertised by brokers; it is not a log of versions selected by clients. Do not report that specific negotiation was verified if you only ran the inventory command.
 
-### 15.4. Test khi broker đang rolling upgrade
+### 15.4. Testing During a Broker Rolling Upgrade
 
-Nếu cluster có broker cũ và mới cùng tồn tại:
-- Lấy API range từ từng broker.
-- Kết nối client đến broker leader của topic test.
-- Kiểm tra metadata refresh khi leader thay đổi.
-- Kiểm tra coordinator movement.
-- Kiểm tra client reconnect sau broker restart.
-- Kiểm tra request retry và timeout.
-- Đảm bảo client không phụ thuộc một API chỉ có trên broker mới trong thời gian mixed version.
+If the cluster has mixed old and new brokers:
+- Retrieve API ranges from each broker.
+- Connect the client to a broker hosting a test topic leader.
+- Test metadata refresh when leadership changes.
+- Test coordinator movement.
+- Test client reconnect after a broker restart.
+- Test request retries and timeouts.
+- Ensure the client does not rely on an API present only on new brokers during the mixed-version window.
 
-## 16. Lỗi thường gặp khi nâng client
+## 16. Common Errors During Client Upgrades
 
-| Lỗi | Nguyên nhân có thể | Hướng xử lý |
+| Error | Possible Cause | Resolution |
 |---|---|---|
-| UnsupportedVersionException | Không có API version chung hoặc gọi API chưa được broker hỗ trợ | Kiểm tra client/broker API range và feature requirement |
-| UnsupportedVersion ở Admin API | Client gọi API quản trị mới | Dùng API cũ tương thích hoặc nâng broker theo kế hoạch |
-| AuthenticationException | SASL/TLS config hoặc callback khác | Kiểm tra security layer, JDK và client config |
-| TopicAuthorizationException | Principal mapping/ACL | Kiểm tra identity và quyền resource |
-| SerializationException | Serializer/schema dependency thay đổi | Kiểm tra schema ID, registry và serializer version |
-| RecordTooLargeException | Kích thước record/batch hoặc broker limit | Kiểm tra max.request.size, message limit và batch |
-| Lỗi codec/compression | Consumer hoặc thành phần trung gian không hỗ trợ codec | Dùng codec chung hoặc nâng thành phần cần thiết |
-| Transaction timeout | Timeout/retry/coordinator behavior thay đổi | Kiểm tra transaction config và coordinator health |
-| Consumer rebalance tăng | Group protocol, assignor hoặc timing | Giữ protocol cũ và so sánh metrics |
-| Consumer lag tăng | Processing, fetch hoặc commit behavior đổi | Đo poll/process/commit và downstream |
-| Producer throughput giảm | Batch/linger/compression default thay đổi | So sánh batch size, request rate và compression |
-| TLS handshake failure | JDK/provider/cipher/certificate mismatch | Kiểm tra trust chain, SAN, protocol và cipher |
-| Connect plugin NoSuchMethodError | Plugin dùng dependency Kafka khác | Kiểm tra classloader và plugin compatibility |
-| Client compile được nhưng runtime lỗi | Dependency resolve khác compile/runtime | Đọc dependency tree và runtime artifact |
+| `UnsupportedVersionException` | No common API version or calling an API unsupported by broker | Check client/broker API ranges and feature requirements |
+| `UnsupportedVersion` on Admin API | Client calls a newer admin API | Use an older compatible API or upgrade brokers per plan |
+| `AuthenticationException` | Different SASL/TLS config or callback | Inspect security layer, JDK, and client config |
+| `TopicAuthorizationException` | Principal mapping/ACLs | Verify identity and resource permissions |
+| `SerializationException` | Serializer/schema dependency changed | Check schema ID, registry, and serializer version |
+| `RecordTooLargeException` | Record/batch size or broker limit | Check `max.request.size`, message limits, and batching |
+| Codec/compression error | Consumer or intermediary does not support codec | Use a shared codec or upgrade required components |
+| Transaction timeout | Timeout/retry/coordinator behavior changed | Check transaction config and coordinator health |
+| Increased consumer rebalances | Group protocol, assignor, or timing | Keep old protocol and compare metrics |
+| Increased consumer lag | Processing, fetch, or commit behavior changed | Measure poll/process/commit and downstream |
+| Reduced producer throughput | Batch/linger/compression default changed | Compare batch sizes, request rates, and compression |
+| TLS handshake failure | JDK/provider/cipher/certificate mismatch | Check trust chain, SANs, protocols, and ciphers |
+| Connect plugin `NoSuchMethodError` | Plugin uses different Kafka dependency | Check classloader and plugin compatibility |
+| Client compiles but fails at runtime | Dependency resolution differs between compile and runtime | Inspect dependency tree and runtime artifacts |
 
-## 17. Theo dõi sau khi nâng
+## 17. Post-Upgrade Monitoring
 
-Đặt baseline trước rollout và so sánh theo cùng workload.
+Establish a baseline before rollout and compare under equivalent workloads.
 
-| Nhóm | Chỉ số |
+| Group | Metrics |
 |---|---|
-| Connection | connection count, creation rate, close rate |
-| Protocol | unsupported version, request error, reconnect |
-| Producer | send rate, error rate, retry, batch size, compression |
-| Consumer | lag, poll rate, processing duration, commit latency |
-| Group | rebalance rate, assignment changes, coordinator error |
-| Request | request latency p50/p95/p99, request size |
-| Security | authentication success/failure, TLS handshake error |
-| Runtime | CPU, heap, GC, thread, file descriptor |
-| Business | event throughput, duplicate, missing event, processing SLO |
+| Connection | Connection count, creation rate, close rate |
+| Protocol | Unsupported versions, request errors, reconnects |
+| Producer | Send rate, error rate, retries, batch size, compression |
+| Consumer | Lag, poll rate, processing duration, commit latency |
+| Group | Rebalance rate, assignment changes, coordinator errors |
+| Request | Request latency p50/p95/p99, request size |
+| Security | Authentication success/failure, TLS handshake errors |
+| Runtime | CPU, heap, GC, threads, file descriptors |
+| Business | Event throughput, duplicates, missing events, processing SLO |
 
-Tên metric chính xác tùy client release, exporter và framework. Hãy xác định JMX/Micrometer metric hiện có thay vì giả định mọi client version cung cấp cùng sensor.
+Exact metric names vary by client release, exporter, and framework. Identify existing JMX/Micrometer metrics rather than assuming every client version exposes identical sensors.
 
-### 17.1. So sánh baseline
+### 17.1. Baseline Comparison
 
-So sánh ít nhất:
-- Cùng topic và partition.
-- Cùng payload distribution.
-- Cùng compression.
-- Cùng producer rate.
-- Cùng consumer concurrency.
-- Cùng security listener.
-- Cùng downstream dependency.
-- Cùng khoảng thời gian có traffic tương đương.
+Compare at minimum:
+- Same topics and partitions.
+- Same payload distribution.
+- Same compression.
+- Same producer rate.
+- Same consumer concurrency.
+- Same security listener.
+- Same downstream dependencies.
+- Same time window with comparable traffic.
 
-Nếu thay đổi đồng thời client version, partition count, broker config và schema, sẽ khó biết thay đổi nào gây regression.
+Changing client version, partition count, broker configs, and schemas at the same time makes it hard to identify which change caused a regression.
 
 ### 17.2. Canary
 
-Bắt đầu với một phần nhỏ traffic:
-1. Nâng một instance producer hoặc consumer.
-2. Giữ các instance khác ở version cũ.
-3. Theo dõi API errors, request latency, retry và business outcome.
-4. Kiểm tra duplicate/missing event.
-5. Mở rộng tỷ lệ nếu đạt SLO.
-6. Dừng rollout nếu xuất hiện regression.
+Start with a small slice of traffic:
+1. Upgrade one producer or consumer instance.
+2. Keep other instances on the old version.
+3. Monitor API errors, request latency, retries, and business outcomes.
+4. Check for duplicate/missing events.
+5. Expand percentage if SLOs hold.
+6. Halt rollout if any regression appears.
 
-Với consumer group, mixed-version members cần được test vì group protocol và assignor behavior có thể khác. Nếu không chứng minh được compatibility, triển khai theo nhóm riêng hoặc dừng/pause group theo cutover plan.
+For consumer groups, mixed-version members must be tested because group protocols and assignor behavior may differ. If compatibility cannot be proven, deploy as a separate group or pause/stop the group per a cutover plan.
 
-## 18. Rollback client
+## 18. Client Rollback
 
-Rollback thường là deploy lại artifact/client version cũ, nhưng phải xem xét những thay đổi đã xảy ra trong thời gian client mới hoạt động.
+Rollback typically means redeploying the previous client artifact/version, but you must account for changes that occurred while the new client was active.
 
-### 18.1. Điều kiện rollback
+### 18.1. Rollback Conditions
 
-- UnsupportedVersion hoặc protocol error tăng.
-- Authentication/TLS không ổn định.
-- Producer error/retry vượt ngưỡng.
-- Consumer rebalance hoặc lag tăng bất thường.
-- Duplicate/missing event vượt mức chấp nhận.
-- Transaction hoặc offset behavior sai.
-- Business SLO bị vi phạm.
+- `UnsupportedVersion` or protocol errors increase.
+- Authentication/TLS is unstable.
+- Producer errors/retries exceed thresholds.
+- Consumer rebalances or lag increase abnormally.
+- Duplicate/missing events exceed acceptable bounds.
+- Transaction or offset behavior is wrong.
+- Business SLOs are violated.
 
-### 18.2. Các bước rollback
+### 18.2. Rollback Steps
 
-1. Dừng rollout tiếp theo.
-2. Ghi lại client version, config và thời điểm bắt đầu lỗi.
-3. Giữ nguyên broker và cluster feature state.
-4. Deploy lại artifact client cũ.
-5. Xác nhận dependency runtime đúng version cũ.
-6. Kiểm tra producer/consumer connection và group assignment.
-7. Xác minh offset, duplicate và downstream state.
-8. So sánh metrics với baseline.
-9. Ghi incident và nguyên nhân.
-10. Chỉ thử lại sau khi compatibility issue được xử lý.
+1. Stop further rollout.
+2. Record client version, config, and timestamp when errors started.
+3. Keep broker and cluster feature state unchanged.
+4. Redeploy the previous client artifact.
+5. Verify runtime dependencies match the old version.
+6. Check producer/consumer connections and group assignments.
+7. Verify offsets, duplicates, and downstream state.
+8. Compare metrics with baseline.
+9. Document the incident and root cause.
+10. Retry only after the compatibility issue is resolved.
 
-Không tự động rollback mọi schema hoặc record đã ghi. Client mới có thể đã phát event schema mới hoặc dùng compression mới. Bảo đảm client cũ đọc được dữ liệu đã được ghi trong giai đoạn canary trước khi rollback.
+Do not assume every written schema or record rolls back automatically. The new client may have emitted a new event schema or used a new compression codec. Ensure the old client can read data written during the canary window before rolling back.
 
-### 18.3. Giữ thay đổi tách biệt
+### 18.3. Keep Changes Isolated
 
-Trong client-only upgrade:
-- Không đổi broker version.
-- Không đổi metadata.version.
-- Không thay inter.broker.protocol.version.
-- Không đổi partition count.
-- Không đổi retention hoặc RF.
-- Không bật consumer group protocol mới cùng lúc.
-- Không đổi schema contract nếu không nằm trong mục tiêu change.
+During a client-only upgrade:
+- Do not change broker version.
+- Do not change `metadata.version`.
+- Do not change `inter.broker.protocol.version`.
+- Do not change partition counts.
+- Do not change retention or RF.
+- Do not enable a new consumer group protocol simultaneously.
+- Do not change schema contracts unless part of the change goal.
 
-Tách thay đổi giúp rollback rõ ràng và giảm số biến cần điều tra.
+Isolating changes keeps rollback clean and reduces variables during investigation.
 
-## 19. Quy trình nâng client độc lập mẫu
+## 19. Sample Independent Client Upgrade Workflow
 
-### Giai đoạn A — Inventory
+### Phase A — Inventory
 
-- Liệt kê service và client implementation.
-- Xác định version thực tế trong runtime.
-- Xác định broker version và API range.
-- Liệt kê security protocol và listener.
-- Liệt kê producer, consumer, AdminClient, Streams và Connect usage.
-- Ghi lại các tính năng đang bật.
+- List services and client implementations.
+- Identify actual runtime versions.
+- Identify broker versions and API ranges.
+- List security protocols and listeners.
+- List producer, consumer, `AdminClient`, Streams, and Connect usage.
+- Record enabled features.
 
-### Giai đoạn B — Compatibility
+### Phase B — Compatibility
 
-- Đọc compatibility guidance của client/framework.
-- Kiểm tra Java runtime và dependency graph.
-- Tạo client/broker compatibility matrix.
-- Kiểm tra API version range.
-- Kiểm tra record format, compression và schema.
-- Xác định feature mới cần broker support.
+- Read client/framework compatibility guidance.
+- Check Java runtime and dependency graphs.
+- Build a client/broker compatibility matrix.
+- Check API version ranges.
+- Check record formats, compression, and schemas.
+- Identify new features requiring broker support.
 
-### Giai đoạn C — Test
+### Phase C — Test
 
-- Chạy protocol handshake với broker hiện tại.
-- Test producer send/retry/idempotence/transaction.
+- Run protocol handshakes against current brokers.
+- Test producer send/retry/idempotence/transactions.
 - Test consumer group/commit/rebalance.
-- Test AdminClient API đang dùng.
-- Test TLS/SASL và ACL.
-- Test schema và downstream side effects.
-- Đo baseline latency/throughput.
+- Test `AdminClient` APIs in use.
+- Test TLS/SASL and ACLs.
+- Test schemas and downstream side effects.
+- Measure baseline latency/throughput.
 
-### Giai đoạn D — Canary rollout
+### Phase D — Canary Rollout
 
-- Build artifact với dependency được pin.
-- Deploy một instance hoặc workload nhỏ.
-- Quan sát connection và protocol errors.
-- So sánh producer/consumer metrics.
-- Xác minh business event.
-- Mở rộng rollout theo từng đợt.
+- Build artifacts with pinned dependencies.
+- Deploy one instance or small workload.
+- Monitor connection and protocol errors.
+- Compare producer/consumer metrics.
+- Verify business events.
+- Expand rollout in waves.
 
-### Giai đoạn E — Hoàn tất
+### Phase E — Completion
 
-- Xác nhận toàn bộ instance đã chạy version mục tiêu.
-- Xác nhận không còn client cũ ngoài kế hoạch.
-- Lưu dependency tree và test evidence.
-- Cập nhật inventory/compatibility matrix.
-- Ghi rollback artifact và owner.
-- Đóng change khi SLO ổn định qua thời gian quan sát đã định.
+- Confirm all instances run the target version.
+- Confirm no unintended legacy clients remain.
+- Save dependency trees and test evidence.
+- Update inventory/compatibility matrix.
+- Record rollback artifacts and owners.
+- Close the change once SLOs remain stable across the defined observation period.
 
-## 20. Checklist production
+## 20. Production Checklist
 
-Trước khi nâng:
+Before upgrading:
 
-1. Xác định đúng Kafka client version thực tế trong runtime.
-2. Xác định broker version và API range của từng broker.
-3. Đọc compatibility guidance của Kafka client và framework.
-4. Kiểm tra Spring Boot/Spring Kafka/Kafka Streams dependency alignment.
-5. Kiểm tra Java runtime và TLS provider.
-6. Phân biệt API version, record format, schema và cluster feature level.
-7. Liệt kê API và feature ứng dụng đang dùng.
-8. Xác định broker feature tối thiểu cho tính năng mới.
-9. Có baseline producer/consumer/connection metrics.
-10. Có artifact cũ để rollback.
+1. Identify the exact actual Kafka client version at runtime.
+2. Identify broker versions and API ranges of each broker.
+3. Read compatibility guidance for the Kafka client and framework.
+4. Check Spring Boot/Spring Kafka/Kafka Streams dependency alignment.
+5. Check Java runtime and TLS providers.
+6. Distinguish API version, record format, schema, and cluster feature level.
+7. List APIs and features used by applications.
+8. Identify minimum broker features for any new functionality.
+9. Capture baseline producer/consumer/connection metrics.
+10. Stage the previous artifact for rollback.
 
-Trong kiểm thử:
+During testing:
 
-11. Dùng broker version giống production.
-12. Dùng listener/security giống production.
-13. Kiểm tra ApiVersions handshake.
-14. Kiểm tra API range từ tất cả broker.
-15. Phân biệt broker API range với negotiated request version.
-16. Test producer send, retry, idempotence và transaction.
-17. Test consumer group, rebalance và commit.
-18. Test AdminClient API thực tế.
-19. Test serializer, compression và schema.
-20. Test Connect/Streams nếu ứng dụng sử dụng.
-21. Test mixed-version members nếu rollout rolling.
-22. Kiểm tra lỗi UnsupportedVersion và authentication.
+11. Use a broker version matching production.
+12. Use listeners/security matching production.
+13. Verify `ApiVersions` handshake.
+14. Check API ranges from all brokers.
+15. Distinguish broker API ranges from negotiated request versions.
+16. Test producer send, retries, idempotence, and transactions.
+17. Test consumer groups, rebalances, and commits.
+18. Test actual `AdminClient` APIs.
+19. Test serializers, compression, and schemas.
+20. Test Connect/Streams if used by the application.
+21. Test mixed-version members if rolling out incrementally.
+22. Check for `UnsupportedVersion` and authentication errors.
 
-Sau rollout:
+After rollout:
 
-23. Theo dõi request latency, retry và error rate.
-24. Theo dõi consumer lag và rebalance.
-25. Kiểm tra duplicate/missing event.
-26. So sánh throughput và batch/compression behavior.
-27. Xác minh business SLO.
-28. Lưu dependency tree, version matrix và test evidence.
-29. Giữ rollback artifact và runbook.
-30. Chỉ kết thúc change sau khi canary và rollout ổn định.
+23. Monitor request latency, retries, and error rates.
+24. Monitor consumer lag and rebalances.
+25. Check for duplicate/missing events.
+26. Compare throughput and batch/compression behavior.
+27. Verify business SLOs.
+28. Save dependency trees, version matrix, and test evidence.
+29. Retain rollback artifacts and runbooks.
+30. Close the change only after canary and rollout stabilize.
 
-## 21. Bài tập thực hành
+## 21. Hands-On Exercises
 
-### Bài 1: Kiểm kê API version broker
+### Exercise 1: Inventory Broker API Versions
 
-1. Kết nối lab tới Kafka broker hiện tại.
-2. Chạy kafka-broker-api-versions.sh.
-3. Lưu output theo từng broker.
-4. Tìm Produce, Fetch, Metadata và FindCoordinator.
-5. Ghi min/max version.
-6. Giải thích vì sao output không cho biết client cụ thể đã chọn version nào.
+1. Connect the lab to a running Kafka broker.
+2. Run `kafka-broker-api-versions.sh`.
+3. Save output per broker.
+4. Locate Produce, Fetch, Metadata, and FindCoordinator.
+5. Record min/max versions.
+6. Explain why the output does not tell you which version a specific client chose.
 
-### Bài 2: Kiểm thử client mới với broker cũ
+### Exercise 2: Test New Client Against Old Broker
 
-1. Dựng broker lab ở phiên bản cũ cần hỗ trợ.
-2. Build một client app bằng kafka-clients version mục tiêu.
-3. Kết nối qua listener/security tương tự production.
-4. Gửi và đọc record.
-5. Kiểm tra AdminClient API.
-6. Kiểm tra lỗi UnsupportedVersion nếu gọi feature không được hỗ trợ.
-7. Ghi lại capability và limitation.
+1. Run a lab broker at an older supported version.
+2. Build a client app using the target `kafka-clients` version.
+3. Connect over production-like listeners/security.
+4. Produce and consume records.
+5. Test `AdminClient` APIs.
+6. Check for `UnsupportedVersion` errors if calling unsupported features.
+7. Document capabilities and limitations.
 
-### Bài 3: So sánh producer behavior
+### Exercise 3: Compare Producer Behavior
 
-1. Chạy cùng workload với client cũ.
-2. Ghi throughput, latency, batch size và compression.
-3. Nâng client version.
-4. Giữ nguyên broker, topic và payload.
-5. Chạy lại cùng workload.
-6. So sánh retry, idempotence và partitioning.
-7. Giải thích thay đổi do default hoặc implementation.
+1. Run a workload with the old client.
+2. Record throughput, latency, batch size, and compression.
+3. Upgrade the client version.
+4. Keep broker, topic, and payload unchanged.
+5. Re-run the exact same workload.
+6. Compare retries, idempotence, and partitioning.
+7. Explain changes caused by defaults or implementation differences.
 
-### Bài 4: Kiểm thử consumer group
+### Exercise 4: Test Consumer Groups
 
-1. Chạy consumer group với client cũ.
-2. Ghi assignment và rebalance rate.
-3. Nâng một member trong lab.
-4. Quan sát mixed-version group behavior.
-5. Restart một member.
-6. Kiểm tra commit, duplicate và lag.
-7. Thử group protocol/assignor mới riêng biệt nếu broker hỗ trợ.
+1. Run a consumer group with the old client.
+2. Record assignments and rebalance rates.
+3. Upgrade one member in the lab.
+4. Observe mixed-version group behavior.
+5. Restart a member.
+6. Check commits, duplicates, and lag.
+7. Test a new group protocol/assignor separately if supported by brokers.
 
-### Bài 5: Canary và rollback
+### Exercise 5: Canary and Rollback
 
-1. Deploy client mới cho một instance.
-2. Theo dõi request error và business outcome.
-3. Tạo tình huống lỗi trong môi trường test.
-4. Dừng rollout.
-5. Rollback artifact cũ.
-6. Xác minh client cũ đọc được record do client mới đã ghi.
-7. Viết báo cáo và điều kiện thử lại.
+1. Deploy the new client to one instance.
+2. Monitor request errors and business outcomes.
+3. Trigger an error scenario in the test environment.
+4. Halt rollout.
+5. Roll back to the old artifact.
+6. Confirm the old client can read records written by the new client.
+7. Write a report and criteria for retrying.
 
-### Bài 6: Xây dựng compatibility matrix
+### Exercise 6: Build a Compatibility Matrix
 
-1. Chọn hai client version và hai broker version trong phạm vi hỗ trợ.
-2. Chạy các cặp client/broker cần thiết.
-3. Kiểm tra security, producer, consumer và AdminClient.
-4. Ghi API range và feature support.
-5. Đánh dấu unsupported combinations.
-6. Đề xuất thứ tự nâng client và broker cho lần release tiếp theo.
+1. Pick two client versions and two broker versions within the supported range.
+2. Run the required client/broker pairs.
+3. Test security, producer, consumer, and `AdminClient`.
+4. Record API ranges and feature support.
+5. Flag unsupported combinations.
+6. Propose the client and broker upgrade order for the next release.
 
-## 22. Câu hỏi tự kiểm tra
+## 22. Self-Check Questions
 
-1. Vì sao Kafka client và broker không cần cùng version?
-2. Kafka client version khác API version như thế nào?
-3. ApiVersions request dùng để làm gì?
-4. Client chọn API version chung theo nguyên tắc nào?
-5. Vì sao negotiation cần xét từng API key?
-6. Vì sao một client có thể negotiate khác nhau với từng broker?
-7. kafka-broker-api-versions.sh chứng minh điều gì và không chứng minh điều gì?
-8. API version khác record batch format như thế nào?
-9. Vì sao protocol compatibility không bảo đảm schema compatibility?
-10. Client cũ kết nối broker mới cần kiểm tra gì?
-11. Client mới kết nối broker cũ có thể mất khả năng nào?
-12. metadata.version trong KRaft khác API version ra sao?
-13. inter.broker.protocol.version áp dụng cho giao tiếp nào?
-14. Vì sao cần kiểm tra dependency tree runtime?
-15. Spring Boot và Spring Kafka ảnh hưởng Kafka client version thế nào?
-16. Vì sao không nâng Kafka Streams và client tùy ý độc lập?
-17. Những producer semantics nào cần kiểm thử sau nâng?
-18. Những consumer group behavior nào cần kiểm thử?
-19. Vì sao TLS/SASL test phải dùng môi trường tương tự production?
-20. Khi nào cần broker upgrade để dùng feature mới?
-21. Vì sao mixed-version consumer group cần kiểm thử?
-22. Những metric nào giúp phát hiện client regression?
-23. Khi rollback client, vì sao cần kiểm tra record đã ghi bởi client mới?
-24. Làm sao chứng minh protocol negotiation thực tế thay vì chỉ kiểm kê broker capability?
+1. Why do Kafka clients and brokers not need to run the same version?
+2. How does Kafka client version differ from API version?
+3. What is an `ApiVersions` request used for?
+4. By what rule does a client choose a common API version?
+5. Why must negotiation be evaluated per API key?
+6. Why might one client negotiate differently with different brokers?
+7. What does `kafka-broker-api-versions.sh` prove, and what does it not prove?
+8. How does API version differ from record batch format?
+9. Why does protocol compatibility not guarantee schema compatibility?
+10. What should be checked when an old client connects to a new broker?
+11. What capabilities might a new client lose when connecting to an old broker?
+12. How does `metadata.version` in KRaft differ from API version?
+13. Which communication does `inter.broker.protocol.version` apply to?
+14. Why must you inspect the runtime dependency tree?
+15. How do Spring Boot and Spring Kafka affect the Kafka client version?
+16. Why should Kafka Streams and the client not be upgraded independently at random?
+17. Which producer semantics should be tested after an upgrade?
+18. Which consumer group behaviors should be tested?
+19. Why must TLS/SASL tests use a production-like environment?
+20. When is a broker upgrade required to use a new feature?
+21. Why must mixed-version consumer groups be tested?
+22. Which metrics help detect client regressions?
+23. When rolling back a client, why must you check records written by the new client?
+24. How do you prove actual protocol negotiation instead of merely inventorying broker capabilities?
 
-## Kết luận
+## Conclusion
 
-Kafka client có thể được nâng cấp độc lập với broker nếu phiên bản mới và broker hiện tại có API version chung, đồng thời các tính năng ứng dụng sử dụng vẫn được hỗ trợ. ApiVersions cho client biết broker hỗ trợ những API version nào; client chọn version tương thích theo từng API và từng connection. Broker API inventory là cơ sở kiểm tra capability, nhưng không phải bằng chứng trực tiếp về version đã được chọn trong một request cụ thể.
+Kafka clients can be upgraded independently of brokers if the new client and current brokers share common API versions and application-used features remain supported. `ApiVersions` informs clients which API versions brokers support; clients pick compatible versions per API and per connection. Broker API inventory verifies capabilities, but is not direct proof of which version was negotiated for a specific request.
 
-Nâng client cần kiểm thử cả wire protocol và hành vi thực tế: producer retry/idempotence/transaction, consumer group/offset/rebalance, AdminClient, security, compression, schema, Streams và Connect. Phân biệt API version với record format, schema version, metadata.version và broker-to-broker protocol để không bật nhầm feature hoặc thay đổi sai lớp.
+Client upgrades require testing both wire protocol and real behavior: producer retries/idempotence/transactions, consumer groups/offsets/rebalances, `AdminClient`, security, compression, schemas, Streams, and Connect. Distinguish API versions from record formats, schema versions, `metadata.version`, and broker-to-broker protocols so you do not enable features accidentally or modify the wrong layer.
 
-Rollout nên bắt đầu bằng inventory và compatibility matrix, tiếp theo là integration test với broker/security tương tự production, canary, theo dõi SLO và rollback artifact. Giữ thay đổi client tách khỏi broker upgrade hoặc feature activation giúp giảm phạm vi rủi ro và làm kết quả kiểm thử dễ đánh giá.
+Rollouts should start with inventory and a compatibility matrix, followed by integration testing with production-like brokers/security, canary deployment, SLO monitoring, and staged rollback artifacts. Keeping client upgrades separate from broker upgrades or feature activations minimizes blast radius and simplifies test evaluation.
 
-## Thuật ngữ cần nhớ
+## Key Terms
 
-| Thuật ngữ | Ý nghĩa |
+| Term | Meaning |
 |---|---|
-| Kafka client | Thư viện/ứng dụng producer, consumer hoặc admin giao tiếp với broker. |
-| Kafka broker | Server lưu trữ và phục vụ partition, request và metadata. |
-| Kafka wire protocol | Giao thức request/response giữa client và broker. |
-| ApiVersions | Kafka API dùng để trao đổi API version range được hỗ trợ. |
-| API key | Định danh loại request như Produce, Fetch hoặc Metadata. |
-| API version range | Khoảng version thấp nhất/cao nhất mà implementation hỗ trợ cho một API. |
-| Negotiated version | API version được chọn để gửi request trên connection cụ thể. |
-| Compatibility matrix | Bảng kiểm thử kết hợp client version, broker version và feature. |
-| Record batch | Đơn vị record được encode và lưu trong Kafka log. |
-| Compression codec | Thuật toán nén record batch. |
-| Schema Registry | Dịch vụ quản lý schema và compatibility của event payload. |
-| metadata.version | Cluster feature level quản lý metadata trong KRaft. |
-| inter.broker.protocol.version | Cấu hình tương thích giao tiếp broker-to-broker ở các release có sử dụng. |
-| UnsupportedVersionException | Lỗi khi request/API version hoặc tính năng không được phía broker hỗ trợ. |
-| Canary rollout | Triển khai trước cho một phần nhỏ workload để quan sát rủi ro. |
-| Dependency graph | Cây dependency thể hiện thư viện nào kéo version nào vào runtime. |
-| Client churn | Việc tạo/hủy client hoặc connection quá thường xuyên. |
-| Consumer rebalance | Quá trình phân phối lại partition giữa các consumer member. |
-| Fallback | Cách client tiếp tục dùng API version hoặc behavior cũ khi feature mới không có. |
-| Rollback artifact | Bản build/client dependency trước đó dùng để quay lại khi nâng cấp lỗi. |
-
+| Kafka client | Library/application for producers, consumers, or admin communicating with brokers. |
+| Kafka broker | Server storing and serving partitions, requests, and metadata. |
+| Kafka wire protocol | Request/response protocol between clients and brokers. |
+| `ApiVersions` | Kafka API used to exchange supported API version ranges. |
+| API key | Identifier for a request type such as Produce, Fetch, or Metadata. |
+| API version range | Minimum/maximum versions supported by an implementation for an API. |
+| Negotiated version | API version selected to send requests on a specific connection. |
+| Compatibility matrix | Test table combining client versions, broker versions, and features. |
+| Record batch | Unit of records encoded and stored in the Kafka log. |
+| Compression codec | Compression algorithm for record batches. |
+| Schema Registry | Service managing event payload schemas and compatibility. |
+| `metadata.version` | Cluster feature level managing metadata in KRaft. |
+| `inter.broker.protocol.version` | Broker-to-broker protocol compatibility setting in releases that use it. |
+| `UnsupportedVersionException` | Error when a request/API version or feature is unsupported by the broker. |
+| Canary rollout | Deploying first to a small slice of workload to observe risk. |
+| Dependency graph | Dependency tree showing which library pulls which version into runtime. |
+| Client churn | Creating/destroying clients or connections too frequently. |
+| Consumer rebalance | Process of redistributing partitions across consumer members. |
+| Fallback | How a client continues using older API versions or behaviors when new features are absent. |
+| Rollback artifact | Previous build/client dependency used to revert if an upgrade fails. |

@@ -1,28 +1,28 @@
-# Truy vấn trên trường lồng nhau, mảng và thuộc tính tùy chọn
+# Querying Nested Fields, Arrays, and Optional Attributes
 
-## 1. Vì sao kiểu dữ liệu linh hoạt khiến truy vấn dễ sai?
+## 1. Why Flexible Data Types Make Queries Easy to Get Wrong
 
-Trong ứng dụng Java truy cập kho NoSQL, một bản ghi có thể chứa **đối tượng lồng nhau**, **mảng** và **trường không bắt buộc**. Ví dụ, đơn hàng có địa chỉ giao hàng bên trong document, nhiều dòng sản phẩm và mã khuyến mại chỉ xuất hiện ở một số đơn. Cách lưu này thuận tiện cho nghiệp vụ, nhưng truy vấn không còn đơn thuần là so sánh một cột phẳng với một giá trị.
+In Java applications accessing NoSQL stores, a record can contain **nested objects**, **arrays**, and **optional fields**. For example, an order holds a shipping address inside the document, multiple line items, and a promotion code present only on some orders. This storage layout fits business domains naturally, yet querying is no longer simply comparing a flat column to a single value.
 
-Ba tình huống dễ dẫn đến kết quả không đúng:
+Three situations easily lead to incorrect results:
 
-1. Muốn tìm đơn có sản phẩm `SKU-A` với số lượng ít nhất 2, nhưng hai điều kiện lại khớp **hai phần tử mảng khác nhau**.
-2. Muốn tìm bản ghi “chưa có mã giảm giá”, nhưng truy vấn nhầm giữa **trường vắng mặt**, **trường có giá trị null** và **chuỗi rỗng**.
-3. Thêm chỉ mục cho trường lồng nhau hoặc mảng, nhưng truy vấn vẫn quét nhiều tài liệu do **sai thứ tự index, thiếu điều kiện phù hợp hoặc khác cách tổ chức dữ liệu**.
+1. Wanting orders containing product `SKU-A` with quantity at least 2, yet the two predicates match **two different array elements**.
+2. Wanting records “without a promo code”, yet the query confuses an **absent field**, a **null field**, and an **empty string**.
+3. Indexing nested fields or arrays, yet queries still scan many documents due to **wrong index field order, missing predicates, or mismatched data organization**.
 
-Trong chương **Truy vấn và chỉ mục** thuộc module **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS**, chúng ta sẽ học cách thiết kế và kiểm tra truy vấn trên MongoDB, rồi đối chiếu với Redis, Cassandra và Neo4j. Bốn kho tương ứng với **document, key–value, wide-column và graph**, có khả năng biểu diễn và truy vấn hoàn toàn khác nhau. Mục tiêu là chọn đường truy cập **đúng ngữ nghĩa**, đo hiệu năng, dùng driver Java an toàn và biết khi nào cần thay mô hình dữ liệu.
+In the **Queries and Indexes** chapter of the **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS** module, we learn to design and verify queries on MongoDB, then contrast them with Redis, Cassandra, and Neo4j. These four stores correspond to **document, key–value, wide-column, and graph**, offering fundamentally different representation and query capabilities. The goal is choosing **semantically accurate** access paths, measuring performance, using Java drivers safely, and knowing when to remodel data.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Viết truy vấn MongoDB theo **dotted path**, dùng `$elemMatch` khi nhiều điều kiện phải cùng khớp một phần tử mảng.
-- Phân biệt `$exists`, `$type`, `null`, `$in`, `$all`, `$size` và các giới hạn liên quan.
-- Đọc hiểu vai trò của **multikey index, compound index, partial index** và kết quả `explain`.
-- Ánh xạ kết quả và tùy chọn tìm kiếm sang MongoDB Java Sync Driver mà không làm mất ý nghĩa missing/null.
-- Chọn mô hình đọc tương ứng khi dữ liệu nằm ở Redis, Cassandra hoặc Neo4j, thay vì giả định chúng có cùng cú pháp truy vấn.
+- Write MongoDB queries using **dotted paths**, and use `$elemMatch` when multiple conditions must match the same array element.
+- Distinguish `$exists`, `$type`, `null`, `$in`, `$all`, `$size`, and related limitations.
+- Understand the role of **multikey indexes, compound indexes, partial indexes**, and `explain` output.
+- Map query results and search options to the MongoDB Java Sync Driver without losing missing/null semantics.
+- Choose corresponding read models when data lives in Redis, Cassandra, or Neo4j instead of assuming identical query syntax.
 
-## 2. Một bộ dữ liệu mẫu và ngữ nghĩa nghiệp vụ
+## 2. A Sample Dataset and Business Semantics
 
-Giả sử collection `orders` của MongoDB có các document sau:
+Suppose MongoDB collection `orders` contains these documents:
 
 ~~~javascript
 {
@@ -47,7 +47,7 @@ Giả sử collection `orders` của MongoDB có các document sau:
     { lineId: "L-1", sku: "SKU-A", quantity: 3 }
   ],
   tags: ["gift"]
-  // Không có trường promotion.
+  // No promotion field.
 }
 
 {
@@ -61,26 +61,26 @@ Giả sử collection `orders` của MongoDB có các document sau:
 }
 ~~~
 
-Đây là các **document minh họa theo cú pháp JavaScript shell**, không phải JSON nghiêm ngặt vì có `ISODate` và chú thích. Khi kiểm thử, dùng dữ liệu thực với ID, ngày và các trường tương ứng.
+These are **illustrative documents in JavaScript shell syntax**, not strict JSON because of `ISODate` and comments. When testing, use real data with matching IDs, dates, and fields.
 
-Các nhu cầu đọc:
+Read requirements:
 
-| Câu hỏi nghiệp vụ | Đường truy cập chính | Điểm cần lưu ý |
+| Business Question | Primary Access Path | Key Watchouts |
 |---|---|---|
-| Đơn của khách `C-7` giao tại Hà Nội | `customerId` + `shippingAddress.city` | Trường lồng nhau và compound index |
-| Đơn chứa `SKU-A` với số lượng ≥ 2 **trong cùng dòng** | `items` array | Cần `$elemMatch` |
-| Đơn có đồng thời nhãn `gift` và `priority` | `tags` array | `$all` để yêu cầu đủ hai giá trị |
-| Đơn **thiếu hẳn** trường `promotion` | Đường dẫn trường tùy chọn | `$exists: false` |
-| Đơn có `promotion` nhưng **giá trị null** | Đường dẫn trường tùy chọn | `$type: "null"` ở đúng trường |
-| Đơn có `promotion.code` | Document lồng nhau tùy chọn | Kiểm tra đường dẫn con và kiểu dữ liệu |
+| Orders of customer `C-7` shipped to Hà Nội | `customerId` + `shippingAddress.city` | Nested fields and compound index |
+| Orders containing `SKU-A` with quantity ≥ 2 **in the same line item** | `items` array | Requires `$elemMatch` |
+| Orders having both `gift` and `priority` tags | `tags` array | `$all` to require both values |
+| Orders **completely missing** the `promotion` field | Optional field path | `$exists: false` |
+| Orders with `promotion` present and **value null** | Optional field path | `$type: "null"` on exact field |
+| Orders with `promotion.code` | Optional nested document | Check nested path and data type |
 
-Điều đầu tiên phải ghi rõ: **đơn nào nên được trả về?** Truy vấn đúng cú pháp nhưng trả sai tập kết quả là lỗi nghiệp vụ, dù thời gian chạy rất nhanh.
+First state clearly: **which orders should be returned?** A syntactically valid query returning the wrong result set is a business bug, no matter how fast it runs.
 
-## 3. Truy vấn document lồng nhau trong MongoDB
+## 3. Querying Nested Documents in MongoDB
 
-### 3.1. Dotted path: truy cập trường con
+### 3.1. Dotted Path: Accessing Subfields
 
-MongoDB dùng dấu chấm để diễn đạt đường dẫn một trường trong document:
+MongoDB uses dot notation to express a field path inside a document:
 
 ~~~javascript
 db.orders.find({
@@ -89,9 +89,9 @@ db.orders.find({
 })
 ~~~
 
-Theo bộ dữ liệu mẫu, truy vấn trả **O-101 và O-102**. Điều kiện trên `shippingAddress.city` chọn trường `city` bên trong `shippingAddress`, không yêu cầu các trường con khác phải giống nhau.
+On the sample dataset, this returns **O-101 and O-102**. Filtering `shippingAddress.city` selects the `city` field inside `shippingAddress` without requiring other subfields to match.
 
-Điều này khác với truy vấn khớp **toàn bộ subdocument**:
+This differs from matching an **entire subdocument**:
 
 ~~~javascript
 db.orders.find({
@@ -99,9 +99,9 @@ db.orders.find({
 })
 ~~~
 
-Khi so một subdocument như một giá trị, cấu trúc và **thứ tự trường** có thể ảnh hưởng kết quả khớp chính xác trong BSON. Khi nghiệp vụ chỉ cần so một hoặc nhiều trường con, nên viết các đường dẫn con rõ ràng thay vì phụ thuộc vào khớp toàn bộ subdocument.
+When matching a subdocument as a single value, structure and **field order** can affect exact BSON matching. When business logic only needs to compare one or more subfields, write explicit dotted paths rather than relying on whole-subdocument equality.
 
-### 3.2. Nhiều điều kiện trên trường con
+### 3.2. Multiple Conditions on Subfields
 
 ~~~javascript
 db.orders.find({
@@ -110,11 +110,11 @@ db.orders.find({
 })
 ~~~
 
-Với một địa chỉ là **một document** như ví dụ, cả hai đường dẫn đều thuộc đối tượng địa chỉ của cùng đơn; truy vấn trả O-101.
+When `shippingAddress` is a **single document** as shown, both paths refer to the same order's address object; the query returns O-101.
 
-Tuy nhiên, nếu `shippingAddresses` là **mảng các địa chỉ**, hai điều kiện dotted path có thể trúng hai phần tử mảng khác nhau. Khi đó phải xét `$elemMatch` như phần tiếp theo.
+However, if `shippingAddresses` is an **array of addresses**, two dotted-path conditions can match two different array elements. In that case, use `$elemMatch` as shown next.
 
-### 3.3. Index cho đường dẫn lồng nhau
+### 3.3. Indexing Nested Paths
 
 ~~~javascript
 db.orders.createIndex({
@@ -129,23 +129,23 @@ db.orders.find({
 }).sort({ createdAt: -1, _id: -1 }).limit(20)
 ~~~
 
-Index là một **ứng viên** cho điều kiện bằng nhau theo khách và thành phố, sau đó sắp xếp thời gian. Nếu cần thứ tự ổn định khi `createdAt` trùng nhau, nên cân nhắc đưa `_id` vào index, ví dụ `{customerId: 1, "shippingAddress.city": 1, createdAt: -1, _id: -1}`, rồi đo lại truy vấn.
+This index is a **candidate** for equality conditions on customer and city followed by chronological sorting. If deterministic ordering across identical `createdAt` values is needed, consider adding `_id` to the index, e.g., `{customerId: 1, "shippingAddress.city": 1, createdAt: -1, _id: -1}`, and re-measure.
 
-Không thể kết luận dùng index chỉ bằng việc tạo index: cần quan sát kế hoạch thực thi, số khóa/tài liệu quét, số kết quả, có `SORT` trong kế hoạch hay không và hiệu năng khi dữ liệu lớn.
+Creating an index does not prove it is used: inspect the execution plan, keys/documents examined, returned count, presence of `SORT`, and performance at scale.
 
-## 4. Truy vấn trên mảng: điều kiện có khớp cùng phần tử?
+## 4. Querying Arrays: Must Conditions Match the Same Element?
 
-### 4.1. Một điều kiện trên các phần tử
+### 4.1. Single Condition on Elements
 
 ~~~javascript
 db.orders.find({ "items.sku": "SKU-A" })
 ~~~
 
-Với mảng các document, đường dẫn `items.sku` tìm đơn có **ít nhất một** phần tử có `sku = "SKU-A"`. Trong ví dụ: O-101 và O-102.
+On an array of documents, `items.sku` finds orders having **at least one** element with `sku = "SKU-A"`. In our sample: O-101 and O-102.
 
-Nếu chỉ truy vấn một điều kiện trên phần tử, cú pháp dotted path thường là đủ.
+When querying a single condition on elements, dotted-path syntax is typically sufficient.
 
-### 4.2. Bẫy kinh điển: hai điều kiện độc lập trên array
+### 4.2. Classic Trap: Two Independent Conditions on an Array
 
 ~~~javascript
 db.orders.find({
@@ -154,9 +154,9 @@ db.orders.find({
 })
 ~~~
 
-Truy vấn này **không bắt buộc** `sku = "SKU-A"` và `quantity >= 2` nằm trong **cùng một dòng hàng**. Đơn O-101 có `SKU-A` với số lượng 1 nhưng một dòng khác `SKU-B` với số lượng 4, vì vậy **O-101 vẫn có thể khớp**. O-102 cũng khớp.
+This query **does not require** `sku = "SKU-A"` and `quantity >= 2` to live in **the same line item**. Order O-101 has `SKU-A` with quantity 1 and another line `SKU-B` with quantity 4, so **O-101 still matches**. O-102 matches too.
 
-Nếu yêu cầu thật là “có **một dòng** chứa SKU-A và quantity ≥ 2”, dùng `$elemMatch`:
+If the true requirement is “has **one line item** with SKU-A and quantity ≥ 2”, use `$elemMatch`:
 
 ~~~javascript
 db.orders.find({
@@ -169,40 +169,40 @@ db.orders.find({
 })
 ~~~
 
-Lúc này **chỉ O-102** khớp. Toàn bộ các điều kiện bên trong `$elemMatch` phải đúng trên **một phần tử array**.
+Now **only O-102** matches. All conditions inside `$elemMatch` must hold on **a single array element**.
 
 ~~~mermaid
 flowchart LR
-    A["Đơn O-101"] --> B["Dòng 1: SKU-A, quantity=1"]
-    A --> C["Dòng 2: SKU-B, quantity=4"]
-    D["Query hai dotted path"] --> E["SKU-A có ở dòng 1 và quantity>=2 ở dòng 2: KHỚP"]
-    F["Query $elemMatch"] --> G["Không có một dòng đạt cả hai điều kiện: KHÔNG KHỚP"]
+    A["Order O-101"] --> B["Line 1: SKU-A, quantity=1"]
+    A --> C["Line 2: SKU-B, quantity=4"]
+    D["Two dotted-path predicates"] --> E["SKU-A on line 1 and quantity>=2 on line 2: MATCHES"]
+    F["$elemMatch query"] --> G["No single line meets both conditions: NO MATCH"]
 ~~~
 
-**Nguyên tắc:** khi business rule dùng cụm “cùng một phần tử/dòng/địa chỉ”, cần biểu diễn ranh giới đó trong truy vấn, không chỉ dựa vào tên đường dẫn.
+**Rule:** whenever a business rule says “the same element/line/address”, encode that boundary explicitly in the query rather than relying solely on dotted paths.
 
-### 4.3. Mảng giá trị đơn giản: `$in`, `$all`, `$size`
+### 4.3. Arrays of Scalar Values: `$in`, `$all`, `$size`
 
 ~~~javascript
-// Có ít nhất một nhãn nằm trong danh sách này.
+// Has at least one tag in this list.
 db.orders.find({ tags: { $in: ["gift", "vip"] } })
 
-// Có cả hai nhãn "gift" và "priority" (không đòi đúng thứ tự).
+// Has both "gift" and "priority" tags (order does not matter).
 db.orders.find({ tags: { $all: ["gift", "priority"] } })
 
-// Mảng tags có đúng 0 phần tử.
+// Array tags has exactly 0 elements.
 db.orders.find({ tags: { $size: 0 } })
 ~~~
 
-- `$in` nghĩa là **bất kỳ giá trị nào** trong tập cho trước phù hợp với trường, bao gồm hành vi khớp phần tử của array.
-- `$all` đòi array chứa **đủ các giá trị chỉ định**, không phải “ít nhất một”.
-- `$size` so **kích thước mảng đúng bằng** một số, không tương đương “trường thiếu” hay “trường null”.
+- `$in` means **any value** in the given list matches the field, including array element matching.
+- `$all` requires the array to contain **every specified value**, not just “at least one”.
+- `$size` matches **exact array length** against a number; it is not equivalent to “missing field” or “null field”.
 
-Trong MongoDB, một multikey index có thể hỗ trợ nhiều truy vấn array, nhưng `$size` **không được index giải quyết trực tiếp như một phép tìm kiếm bằng độ dài array**. Nếu cần lọc thường xuyên theo số phần tử, có thể lưu thêm `tagCount` và giữ đồng bộ bằng đường ghi có thẩm quyền. Việc thêm trường count tạo ra một bất biến mới phải được bảo vệ.
+In MongoDB, a multikey index can assist many array queries, yet `$size` **cannot be satisfied directly by index bounds for exact array length**. If filtering frequently by element count, consider storing `tagCount` maintained synchronously by the authoritative write path. Adding a count field introduces a new invariant to protect.
 
-### 4.4. Trường mảng lồng nhiều cấp
+### 4.4. Deeply Nested Array Fields
 
-Ví dụ một document có:
+For example, a document containing:
 
 ~~~javascript
 {
@@ -214,7 +214,7 @@ Ví dụ một document có:
 }
 ~~~
 
-Nếu yêu cầu “có **một delivery tại W1** chứa package **SKU-A nặng ít nhất 3**”, dùng ranh giới `$elemMatch` phù hợp ở **hai cấp mảng**:
+If the requirement is “has **a delivery at W1** containing a package of **SKU-A weighing at least 3**”, nest `$elemMatch` boundaries across **both array levels**:
 
 ~~~javascript
 db.orders.find({
@@ -232,60 +232,60 @@ db.orders.find({
 })
 ~~~
 
-Không phải mọi dữ liệu nên nhúng sâu như vậy. Nhiều cấp array có thể làm truy vấn, multikey index và cập nhật phần tử trở nên khó dự đoán. Nếu một collection tăng nhanh hoặc cần truy vấn độc lập theo package, cân nhắc mô hình hóa thành các bản ghi riêng.
+Not all data belongs nested this deeply. Multi-level arrays complicate queries, multikey indexes, and element updates. If an array grows fast or packages need independent querying, consider modeling them as separate records.
 
-### 4.5. Truy vấn phần tử khác với projection phần tử
+### 4.5. Element Queries vs. Element Projection
 
-Một `find` lọc document bằng `$elemMatch` **không tự cắt mảng trả về** chỉ còn phần tử khớp. Nếu muốn API trả đúng những item phù hợp:
+A `find` filtering a document with `$elemMatch` **does not trim the returned array** down to only matching elements. To return only matching items from an API:
 
-- Có thể dùng **projection `$elemMatch`** để trả về **phần tử khớp đầu tiên** theo quy tắc projection.
-- Nếu cần **tất cả phần tử khớp** hoặc biến đổi dữ liệu, dùng **aggregation** với `$filter`, `$project` và giới hạn payload phù hợp.
-- Nếu muốn trả đủ các dòng hàng như một aggregate, giữ nguyên `items` là hợp lý; ứng dụng phải công bố rõ semantics của API.
+- Use **`$elemMatch` projection** to return the **first matching element** per projection rules.
+- If **all matching elements** or transformations are needed, use **aggregation** with `$filter`, `$project`, and payload bounds.
+- If returning the full order aggregate with all lines, keeping `items` intact is reasonable; document the API semantics clearly.
 
-Không nên dùng kết quả document có `items` đầy đủ rồi ngầm cho rằng mọi phần tử đều đạt điều kiện lọc.
+Never return a document with full `items` and implicitly assume every element satisfies the filter.
 
-## 5. Thuộc tính tùy chọn: absent, null, empty và sai kiểu
+## 5. Optional Attributes: Absent, Null, Empty, and Wrong Type
 
-### 5.1. Bốn trạng thái có thể khác nhau
+### 5.1. Four Distinct States
 
 ~~~javascript
-{ _id: "A" }                               // promotion vắng mặt
-{ _id: "B", promotion: null }              // promotion hiện diện, null
-{ _id: "C", promotion: {} }                // promotion là object rỗng
-{ _id: "D", promotion: { code: "" } }      // code hiện diện, chuỗi rỗng
+{ _id: "A" }                               // promotion absent
+{ _id: "B", promotion: null }              // promotion present, null
+{ _id: "C", promotion: {} }                // promotion is empty object
+{ _id: "D", promotion: { code: "" } }      // code present, empty string
 ~~~
 
-Chúng có thể mang ý nghĩa nghiệp vụ khác nhau:
+These can carry different business meanings:
 
-- **Absent:** dữ liệu phiên bản cũ chưa có trường, hoặc tính năng không áp dụng.
-- **Explicit null:** người ghi chủ động biểu diễn “không xác định”/“không có”.
-- **Empty object/array:** đối tượng được tạo nhưng không có trường con/phần tử.
-- **Empty string:** giá trị là chuỗi có độ dài 0, không phải null.
+- **Absent:** legacy document lacking the field, or feature not applicable.
+- **Explicit null:** writer explicitly recorded “unknown”/“none”.
+- **Empty object/array:** container created with zero subfields/elements.
+- **Empty string:** string value of length 0, not null.
 
-Đừng tự chuẩn hóa tất cả thành một trạng thái khi chưa có hợp đồng dữ liệu.
+Do not collapse all of them into one state without an explicit data contract.
 
-### 5.2. Bảng truy vấn MongoDB chính xác
+### 5.2. Accurate MongoDB Query Table
 
-| Mục tiêu | Truy vấn minh họa | Ghi chú |
+| Goal | Illustrative Query | Notes |
 |---|---|---|
-| Trường **tồn tại**, kể cả null | `{ promotion: { $exists: true } }` | Khớp B, C, D |
-| Trường **không tồn tại** | `{ promotion: { $exists: false } }` | Khớp A |
-| Trường bằng null **hoặc vắng mặt** | `{ promotion: null }` | Khớp A, B theo ngữ nghĩa truy vấn MongoDB |
-| Trường hiện diện và kiểu BSON null | `{ promotion: { $type: "null" } }` | Nhắm explicit null, không chọn trường vắng mặt |
-| Đường dẫn con tồn tại | `{ "promotion.code": { $exists: true } }` | Khớp D; code rỗng vẫn tồn tại |
-| Có code chuỗi khác rỗng | `{ "promotion.code": { $type: "string", $ne: "" } }` | Cần kiểm tra schema nếu dữ liệu hỗn hợp |
+| Field **exists**, including null | `{ promotion: { $exists: true } }` | Matches B, C, D |
+| Field **does not exist** | `{ promotion: { $exists: false } }` | Matches A |
+| Field equals null **or is absent** | `{ promotion: null }` | Matches A and B per MongoDB query semantics |
+| Field is present and BSON null type | `{ promotion: { $type: "null" } }` | Targets explicit null, excludes absent field |
+| Subpath exists | `{ "promotion.code": { $exists: true } }` | Matches D; empty code still exists |
+| Non-empty string code | `{ "promotion.code": { $type: "string", $ne: "" } }` | Check schema if mixed types exist |
 
-Nếu trường được dùng làm **array** ở một số bản ghi, các toán tử truy vấn kiểu có thể có thêm semantics phần tử array. Bảng đang xét `promotion` là **scalar null hoặc document**, theo bộ dữ liệu ví dụ; cần test riêng khi schema cho phép cả array.
+If a field is an **array** on some records, type operators can carry array-element semantics. This table assumes `promotion` is a **scalar null or document**, matching the sample data; test separately if schemas allow arrays too.
 
-**Điểm đặc biệt quan trọng:** `{field: null}` không phải truy vấn “chỉ explicit null”. Nó có thể chọn cả document **không có trường đó**. Khi cần phân biệt, dùng `$exists` hoặc `$type` phù hợp và kiểm thử bằng dữ liệu mẫu.
+**Critical note:** `{field: null}` is not an “explicit null only” query. It also matches documents **missing that field**. When distinguishing them, use `$exists` or `$type` appropriately and test with sample records.
 
-### 5.3. `$ne` không tự biến thành “trường tồn tại”
+### 5.3. `$ne` Does Not Imply “Field Exists”
 
 ~~~javascript
 db.orders.find({ "promotion.code": { $ne: "SAVE10" } })
 ~~~
 
-Đối với một đường dẫn scalar như ví dụ, điều kiện “khác SAVE10” cũng có thể **khớp document thiếu trường**. Vì vậy, nếu nghiệp vụ là “có mã khuyến mại, nhưng không phải SAVE10”, cần nêu rõ:
+On a scalar path like this example, “not equal to SAVE10” also **matches documents missing the field**. Therefore, if the rule is “has a promo code, and it is not SAVE10”, specify explicitly:
 
 ~~~javascript
 db.orders.find({
@@ -296,25 +296,25 @@ db.orders.find({
 })
 ~~~
 
-Nếu yêu cầu **mã không rỗng và đúng kiểu string**, thêm bộ lọc kiểu và giá trị hoặc quản lý bằng schema validation. Cần tránh suy diễn rằng mọi toán tử phủ định đều là lựa chọn an toàn cho optional fields.
+To enforce **non-empty and string-typed**, add type and value filters or manage via schema validation. Never assume negation operators are automatically safe on optional fields.
 
-### 5.4. Kiểu dữ liệu có ý nghĩa đối với truy vấn
+### 5.4. Data Types Matter to Queries
 
-MongoDB lưu BSON có kiểu. `"10"` (string) và `10` (number) không phải cùng một dữ liệu; phép so sánh, collation và các quy tắc BSON type có thể tác động kết quả. Với ngày, nên lưu bằng kiểu date khi ứng dụng truy vấn khoảng thời gian, thay vì trộn string ngày nhiều định dạng.
+MongoDB stores typed BSON. `"10"` (string) and `10` (number) are not identical; comparisons, collations, and BSON type-bracketing rules alter outcomes. Store dates as date types when running range queries rather than mixing date strings in varying formats.
 
-Ví dụ kiểm tra kiểu cho dữ liệu cũ:
+Example type check for legacy records:
 
 ~~~javascript
 db.orders.find({ "promotion.amount": { $type: "number" } })
 ~~~
 
-Nếu có document chứa `promotion.amount` là chuỗi hoặc object, hãy quyết định **migration**, xử lý dữ liệu không hợp lệ hoặc hợp đồng read-model; không im lặng ép mọi giá trị sang `double` vì có thể làm sai tiền tệ.
+If documents contain string or object `promotion.amount`, plan a **migration**, invalid-data handling, or read-model contract; never silently coerce every value to `double`, which corrupts currency precision.
 
-## 6. Thiết kế chỉ mục MongoDB cho nested fields và arrays
+## 6. Designing MongoDB Indexes for Nested Fields and Arrays
 
-### 6.1. Dấu chấm trong index
+### 6.1. Dot Notation in Indexes
 
-Đường dẫn trong index phải khớp với cách truy vấn:
+Index paths must align with query paths:
 
 ~~~javascript
 db.orders.createIndex({
@@ -325,11 +325,11 @@ db.orders.createIndex({
 })
 ~~~
 
-Index này là ứng viên khi truy vấn bằng `customerId` và `shippingAddress.city`, rồi sắp xếp `createdAt` giảm dần và `_id` giảm dần. **Thứ tự trường trong compound index ảnh hưởng khả năng sử dụng** cho bộ lọc/sắp xếp. Index không “tối ưu cho mọi truy vấn có cùng tập trường”.
+This index is a candidate when filtering by `customerId` and `shippingAddress.city` and sorting `createdAt` descending, `_id` descending. **Field order inside a compound index dictates usability** for filtering/sorting. An index is not “optimal for every query containing the same set of fields”.
 
-### 6.2. Multikey index cho array
+### 6.2. Multikey Indexes for Arrays
 
-Khi index một trường chứa array, MongoDB sử dụng **multikey index** cho các phần tử phù hợp. Ví dụ:
+When indexing an array field, MongoDB creates a **multikey index** covering its elements. Example:
 
 ~~~javascript
 db.orders.createIndex({
@@ -338,18 +338,18 @@ db.orders.createIndex({
 })
 ~~~
 
-Truy vấn `customerId` kết hợp `items.sku` có thể hưởng lợi từ index này. Tuy nhiên:
+Queries combining `customerId` and `items.sku` can leverage this index. However:
 
-- Một document với nhiều giá trị mảng tạo thêm công việc/index entries.
-- Một **compound multikey index** chịu các giới hạn đối với việc index **nhiều trường array độc lập** trong cùng document. Không tùy tiện đưa hai mảng song song vào một index ghép.
-- Khi nhiều điều kiện cùng áp lên một mảng các document, cấu trúc `$elemMatch` và đường dẫn index ảnh hưởng đến việc kết hợp giới hạn truy vấn (*index bounds*).
-- Truy vấn lấy document vẫn có thể phải **FETCH** để kiểm tra điều kiện hoặc trả dữ liệu; index scan không đồng nghĩa covered query.
+- A document with many array items generates more index entries and write work.
+- A **compound multikey index** restricts indexing **multiple independent array fields** in the same document. Never carelessly combine two parallel arrays in one compound index.
+- When multiple conditions target an array of documents, `$elemMatch` structure and index paths shape how *index bounds* combine.
+- Queries returning documents may still **FETCH** documents to verify predicates or project fields; an index scan does not equal a covered query.
 
-Nếu cần tìm dòng có `sku` và `quantity` cùng thỏa, có thể đánh giá index ghép các trường dưới cùng mảng `items`, nhưng phải **xác minh với explain và dữ liệu thực**. Chỉ thêm index không sửa lỗi logic do quên `$elemMatch`.
+To search lines satisfying both `sku` and `quantity`, evaluate a compound index on subfields under `items`, but **verify with `explain` and real data**. Adding an index alone never fixes logic bugs from forgetting `$elemMatch`.
 
-### 6.3. Partial index và sparse index
+### 6.3. Partial Indexes and Sparse Indexes
 
-Trường tùy chọn có thể xuất hiện trên ít document. Index mọi bản ghi đôi khi tốn không gian và công ghi không cần thiết.
+Optional fields may appear on few documents. Indexing every record can waste space and write effort.
 
 ~~~javascript
 db.orders.createIndex(
@@ -362,26 +362,26 @@ db.orders.createIndex(
 )
 ~~~
 
-**Partial index** chỉ chứa các document thỏa bộ lọc đã cấu hình. Truy vấn phải có điều kiện **đủ để bộ tối ưu nhận biết không bỏ sót kết quả** thì index mới thích hợp. Kiểm tra bằng `explain`; không giả định mọi truy vấn khác null đều dùng được partial index.
+A **partial index** includes only documents matching the configured filter. Queries must supply predicates **sufficient for the optimizer to prove no results are missed** before the index is eligible. Check with `explain`; never assume every non-null query uses a partial index.
 
-**Sparse index** có hành vi loại bỏ một số document thiếu trường được index, nhưng khác partial index về mức độ điều khiển. Đối với index trường đơn, sparse index thường chỉ chứa document có trường đó (kể cả trường explicit null). Đừng dùng sparse index để thay một cách mù quáng khi cần truy vấn trường **vắng mặt**. Với compound/special index, semantics cần kiểm tra riêng theo tài liệu và phiên bản.
+**Sparse indexes** omit documents missing the indexed field, but offer less control than partial indexes. On a single-field index, a sparse index typically stores only documents containing that field (including explicit null). Never rely blindly on a sparse index when querying for **absent** fields. For compound/special indexes, verify exact semantics against documentation and version.
 
-### 6.4. Index không miễn phí
+### 6.4. Indexes Are Not Free
 
-| Yếu tố | Ảnh hưởng |
+| Factor | Impact |
 |---|---|
-| Số index | Tăng chi phí ghi và lưu trữ; gây áp lực RAM/working set |
-| Mảng lớn | Có thể sinh nhiều index entries và tăng thời gian cập nhật |
-| Dữ liệu phân bố lệch | Index có thể kém chọn lọc, phải đọc nhiều document |
-| Trường tùy chọn hiếm | Partial index có thể giảm footprint nếu truy vấn phù hợp |
-| Sắp xếp và phân trang | Cần thứ tự index/khóa phụ, không chỉ index trường lọc |
-| Schema thay đổi | Query/index cũ có thể không còn tối ưu hoặc không đúng nghĩa |
+| Index count | Increases write cost and storage; pressures RAM/working set |
+| Large arrays | Generates many index entries and slows updates |
+| Skewed data | Index can be unselective, forcing many document reads |
+| Rare optional fields | Partial indexes shrink footprint when queries match |
+| Sorting and pagination | Requires ordered index/tie-breaker, not just filter field indexes |
+| Schema evolution | Old queries/indexes may become suboptimal or semantically wrong |
 
-Hãy chọn **ít index phục vụ đúng truy vấn quan trọng**, không “index tất cả trường” để dự phòng.
+Pick **fewer indexes aligned to critical queries**, not “index every field” just in case.
 
-## 7. Dùng `explain` để chứng minh đường truy cập
+## 7. Using `explain` to Prove the Access Path
 
-Ví dụ:
+Example:
 
 ~~~javascript
 db.orders.find({
@@ -392,26 +392,26 @@ db.orders.find({
   .explain("executionStats")
 ~~~
 
-Các chỉ số nên xem trong output thực:
+Metrics to inspect in real output:
 
-| Chỉ số/khái niệm | Câu hỏi nó giúp trả lời |
+| Metric / Concept | Question It Helps Answer |
 |---|---|
-| `winningPlan` | Database đã chọn phương án truy cập nào? |
-| `IXSCAN`, `COLLSCAN`, `FETCH`, `SORT` | Quét index, quét collection, lấy document và sắp xếp ở đâu? |
-| `totalKeysExamined` | Đã duyệt bao nhiêu khóa index? |
-| `totalDocsExamined` | Đã kiểm tra bao nhiêu document? |
-| `nReturned` | Trả về bao nhiêu document? |
-| `executionTimeMillis` | Thời gian quan sát của lần thực thi này là bao nhiêu? |
+| `winningPlan` | Which access strategy did the database pick? |
+| `IXSCAN`, `COLLSCAN`, `FETCH`, `SORT` | Where do index scans, collection scans, document fetches, and sorting happen? |
+| `totalKeysExamined` | How many index keys were inspected? |
+| `totalDocsExamined` | How many documents were inspected? |
+| `nReturned` | How many documents were returned? |
+| `executionTimeMillis` | What runtime was observed on this execution? |
 
-Output và vị trí trường có thể khác theo MongoDB version và execution engine; đừng cố phân tích bằng một chuỗi đường dẫn cố định nếu chưa xác minh. Với dữ liệu ít, `COLLSCAN` chưa chắc là sai; khi số document lên hàng triệu, đường quét đó có thể thành nút thắt.
+Output details and field locations can vary across MongoDB versions and execution engines; avoid brittle parsing tied to an unverified JSON path. On tiny collections, `COLLSCAN` is not necessarily wrong; at millions of documents, that scan becomes a bottleneck.
 
-**Ví dụ suy luận:** nếu truy vấn trả 20 document nhưng kiểm tra 500.000 document, cần xem lại access pattern, index, điều kiện lọc, kích thước mảng và độ chọn lọc. Nếu `totalDocsExamined` thấp mà API vẫn chậm, xem thêm network, connection pool, payload, serialization và truy vấn khác trong request.
+**Diagnostic reasoning:** if a query returns 20 documents after examining 500,000 documents, revisit the access pattern, index, predicates, array sizes, and selectivity. If `totalDocsExamined` is low while the API stays slow, check network, connection pools, payload sizes, serialization, and other request queries.
 
-Đo **p50/p95/p99 ở repository/API dưới tải thật**, không dùng thời gian một lần explain làm bằng chứng duy nhất cho SLO.
+Measure **p50/p95/p99 at the repository/API under real load** rather than relying on a single `explain` timing as sole proof of meeting SLOs.
 
-## 8. Ví dụ Java Sync Driver: kết hợp nested và `$elemMatch`
+## 8. Java Sync Driver Example: Combining Nested Paths and `$elemMatch`
 
-Đoạn mã sau dùng MongoDB Java Sync Driver, với `MongoCollection<Document>` do application khởi tạo và quản lý. Nó tìm đơn của một khách ở một thành phố có **một dòng hàng** thỏa `sku` và `quantity`.
+The snippet below uses the MongoDB Java Sync Driver with an application-managed `MongoCollection<Document>`. It finds orders for a customer in a city containing **a single line item** matching `sku` and `quantity`.
 
 ~~~java
 import com.mongodb.client.MongoCollection;
@@ -474,20 +474,20 @@ final class MongoOrderQueryAdapter {
 }
 ~~~
 
-Lưu ý:
+Notes:
 
-1. `elemMatch` bảo đảm **sku và quantity cùng thuộc một item**, tránh false positive như O-101.
-2. `projection` ở trên **vẫn trả toàn bộ mảng items** của document được chọn, không chỉ item khớp.
-3. `limit` phải được **giới hạn ở server**, không tải mọi kết quả về Java rồi `subList`.
-4. Với sort có `_id` làm khóa phụ, index cần được xem xét theo đúng thứ tự lọc và sort.
-5. Đoạn mã dùng `Document` để tập trung vào truy vấn; production adapter nên ánh xạ sang DTO/domain có validation rõ ràng.
-6. Driver, pool, timeout, TLS, authentication và vòng đời client do infrastructure quản lý; không khởi tạo một `MongoClient` mới cho mỗi request.
+1. `elemMatch` guarantees **sku and quantity belong to the same item**, preventing false positives like O-101.
+2. The `projection` above **still returns the full `items` array** of matched documents, not just the matched item.
+3. `limit` must be **enforced on the server**, not by loading all results into Java and calling `subList`.
+4. With `_id` as a sort tie-breaker, evaluate indexes aligned with both filters and sort order.
+5. The snippet uses `Document` to focus on the query; production adapters should map to validated DTOs/domain types.
+6. Driver, pools, timeouts, TLS, authentication, and client lifecycle belong to infrastructure; never instantiate a new `MongoClient` per request.
 
-Việc gọi `include("_id", ...)` giữ trường `_id` trong response. Nếu muốn chỉ trả một phần mảng item, hãy chọn projection/aggregation phù hợp thay vì cắt mảng sau khi tải về không kiểm soát.
+Calling `include("_id", ...)` retains `_id` in the response. If only a subset of the array is needed, use appropriate projections or aggregations instead of slicing unbounded payloads after download.
 
-### 8.1. Tùy chọn lọc không nên đồng nghĩa với `null`
+### 8.1. An Optional Filter Should Not Mean `null`
 
-Một API tìm kiếm có thể cho phép **không áp dụng điều kiện thành phố**, khác với tìm document có `shippingAddress.city = null`. Cách biểu diễn tốt là phân biệt **filter không được yêu cầu** và **filter theo giá trị cụ thể**:
+A search API may allow **omitting the city condition**, which differs from querying `shippingAddress.city = null`. Model cleanly by separating **unrequested filter** from **filtering for a specific value**:
 
 ~~~java
 import java.util.ArrayList;
@@ -514,9 +514,9 @@ final class OrderSearchFilters {
 }
 ~~~
 
-`Optional.empty()` trong ví dụ nghĩa là **không lọc theo thành phố**. Nó không có nghĩa “tìm city vắng mặt”. Nếu API cần hỗ trợ cả `IS_MISSING`, `IS_NULL`, `HAS_VALUE`, hãy thiết kế kiểu filter khác với nhiều trạng thái, ví dụ một enum hoặc sealed type.
+`Optional.empty()` here means **do not filter by city**. It does not mean “find missing city”. If the API needs `IS_MISSING`, `IS_NULL`, and `HAS_VALUE`, model an explicit multi-state filter type such as an enum or sealed type.
 
-### 8.2. Phân biệt absent và explicit null khi đọc BSON
+### 8.2. Distinguishing Absent and Explicit Null When Reading BSON
 
 ~~~java
 import org.bson.Document;
@@ -539,35 +539,35 @@ static String promotionState(Document order) {
 }
 ~~~
 
-Đây là ví dụ về **sự hiện diện của trường**; `OBJECT_WITH_CODE_FIELD` vẫn có thể bao gồm `code = null` hoặc chuỗi rỗng. Nếu cần validation sâu, kiểm tra tiếp kiểu, độ dài và các bất biến. `getString("promotion")` hoặc ép kiểu không điều kiện có thể ném exception khi schema lệch.
+This illustrates **field presence**; `OBJECT_WITH_CODE_FIELD` can still hold `code = null` or an empty string. For strict validation, check types, lengths, and invariants further. Unconditional `getString("promotion")` or unchecked casts throw exceptions on schema drift.
 
-## 9. Redis: tra cứu theo key không phải query engine document
+## 9. Redis: Key Lookups Are Not a Document Query Engine
 
-Redis core ưu tiên thao tác qua **key** và cấu trúc dữ liệu như String, Hash, List, Set, Sorted Set. Không thể tự chuyển các ví dụ MongoDB thành `WHERE shippingAddress.city=...` trên một JSON String của Redis nếu không có cơ chế index/query bổ sung.
+Core Redis centers on **keys** and structures like String, Hash, List, Set, and Sorted Set. You cannot directly translate MongoDB examples into `WHERE shippingAddress.city=...` over a Redis JSON String without additional indexing/query capabilities.
 
-### 9.1. Ba cách biểu diễn thường gặp
+### 9.1. Three Common Representations
 
 ~~~text
-# 1. Lưu toàn bộ JSON (Redis String):
+# 1. Store full JSON (Redis String):
 SET order:O-101:json '{"customerId":"C-7","shippingAddress":{"city":"Hà Nội"}}'
 
-# 2. Hash phẳng, chọn trường thường đọc:
+# 2. Flat Hash selecting frequently read fields:
 HSET order:O-101:summary customerId C-7 shippingCity "Hà Nội" status PAID
 
-# 3. Bộ chỉ mục thứ cấp do ứng dụng duy trì:
+# 3. Application-maintained secondary index sets:
 SADD customer:C-7:orders O-101 O-102
 SADD city:Hanoi:orders O-101 O-102
 ~~~
 
-Trong ví dụ:
+In the examples:
 
-- Với **String JSON**, Redis core không tự tạo index trên `shippingAddress.city`. Muốn lọc bên trong, cần đọc/parse value ở ứng dụng (không phù hợp quét nhiều key), hoặc dùng mô-đun/giải pháp search hỗ trợ JSON với phiên bản và cấu hình phù hợp.
-- Với **Hash**, `shippingCity` là trường phẳng do ứng dụng quy định; các field của Hash không tạo index truy vấn toàn kho.
-- Với **Set**, ứng dụng có thể dùng `SINTER` để giao các tập ID, sau đó lấy dữ liệu từng ID. Nhưng mọi thao tác cập nhật nguồn và các set chỉ mục phải được **đồng bộ, đối soát và phục hồi**.
+- With **JSON Strings**, core Redis creates no index on `shippingAddress.city`. Filtering inside requires reading/parsing values in the app (unsuitable across many keys) or using JSON search modules configured for your version.
+- With **Hashes**, `shippingCity` is a flat application-defined field; Hash fields do not create store-wide query indexes.
+- With **Sets**, the app can intersect ID sets with `SINTER` and then fetch per-ID data. Yet every mutation to source data and index sets must stay **synchronized, reconciled, and recoverable**.
 
-Một lệnh `SCAN` giúp duyệt key theo cursor, **không phải một query index được thiết kế để trả ngay tất cả bản ghi có thuộc tính bất kỳ**. Không nên sử dụng `KEYS *` như một cách tìm kiếm trực tiếp trên production.
+`SCAN` iterates keys via cursor, **not as a query index returning arbitrary attribute matches immediately**. Never run `KEYS *` for live production searches.
 
-### 9.2. Tập hợp và thuộc tính tùy chọn
+### 9.2. Sets and Optional Attributes
 
 ~~~text
 SADD order:O-101:tags gift priority
@@ -576,23 +576,23 @@ HGET order:O-101:summary promotionCode
 HEXISTS order:O-101:summary promotionCode
 ~~~
 
-`SISMEMBER` kiểm tra một thành viên trong Set, nhưng không có thứ tự. `HEXISTS` giúp phân biệt **field của Hash hiện diện hay không**. Redis Hash không có giá trị field dạng BSON null; nếu cần explicit null, bạn phải tự định nghĩa encoding/schema và không dùng một chuỗi sentinel tùy tiện khi nó có thể trùng giá trị thực.
+`SISMEMBER` checks Set membership, unordered. `HEXISTS` distinguishes **whether a Hash field is present**. Redis Hashes have no BSON-like null field value; if explicit null is needed, define custom encoding/schema and never pick an arbitrary sentinel string that could collide with real values.
 
-**Khác biệt quan trọng:** lưu `promotionCode` ở Redis Hash và ở MongoDB document có thể là hai biểu diễn khác nhau. Đừng giả định chuỗi rỗng, field vắng mặt và `null` có cùng nghĩa trên hai hệ.
+**Important difference:** storing `promotionCode` in a Redis Hash vs. a MongoDB document gives distinct representations. Never assume empty strings, absent fields, and `null` carry identical semantics across both systems.
 
-### 9.3. RedisJSON và các mô-đun truy vấn
+### 9.3. RedisJSON and Query Modules
 
-Khi hạ tầng có RedisJSON hoặc khả năng tìm kiếm/index JSON tương ứng, có thể truy cập path bên trong JSON thay vì chỉ đọc toàn bộ String. Nhưng **cú pháp, index, độ nhất quán và khả năng triển khai** phụ thuộc sản phẩm, mô-đun và phiên bản. Điều đó không phải khả năng mặc định của Redis core.
+Where infrastructure includes RedisJSON or JSON search/indexing capabilities, you can access paths inside JSON rather than reading whole Strings. Still, **syntax, indexing, consistency, and deployment availability** depend on product, module, and version—not core Redis defaults.
 
-Với ứng dụng Java, hãy chọn Lettuce/Jedis hoặc integration được hỗ trợ phù hợp; thiết kế index trước khi phục vụ truy vấn theo thuộc tính linh hoạt. Nếu access pattern là tìm kiếm tự do nhiều trường tùy chọn, có thể cần một search/read model thay vì tự xây tập hợp index Redis ngày càng phức tạp.
+In Java, pick Lettuce/Jedis or supported integrations; design indexes before serving flexible attribute queries. If access patterns require ad-hoc multi-field optional filtering, consider a dedicated search/read model instead of growing complex manual Redis index sets.
 
-## 10. Cassandra: collection/UDT không đồng nghĩa với lọc mọi trường con
+## 10. Cassandra: Collections/UDTs Do Not Equal Arbitrary Nested Filtering
 
-Cassandra là **wide-column database** định hướng truy vấn theo **primary key/partition key**. CQL có kiểu `list`, `set`, `map`, `udt`, nhưng không biến một bảng Cassandra thành document collection có thể lọc tùy ý theo mọi đường dẫn con.
+Cassandra is a **wide-column database** oriented around **primary keys/partition keys**. CQL supports `list`, `set`, `map`, and `udt`, yet does not turn a Cassandra table into a document collection supporting arbitrary nested-path queries.
 
-### 10.1. Thiết kế bảng theo câu hỏi cần trả lời
+### 10.1. Designing Tables Around Questions to Answer
 
-Nếu ứng dụng thường xuyên hỏi: “Đơn của khách C-7 tại Hà Nội, mới nhất trước”, một read model có thể dùng:
+If the app frequently asks: “Customer C-7's orders in Hà Nội, newest first”, a read model can use:
 
 ~~~sql
 CREATE TABLE orders_by_customer_city (
@@ -611,44 +611,44 @@ WHERE customer_id = 'C-7'
 LIMIT 20;
 ~~~
 
-Đây là schema **được thiết kế cho một truy vấn cụ thể**, với partition key ghép `(customer_id, city)` và clustering theo thời gian. Nếu một khách/thành phố có số đơn cực lớn, có thể cần **time bucket** trong partition key để kiểm soát kích thước phân vùng; khi đó truy vấn nhiều bucket phải được điều phối. Hãy quyết định bằng phân bố dữ liệu, retention và p99 thực.
+This schema is **designed for a specific query**, using composite partition key `(customer_id, city)` and chronological clustering. If a customer/city accumulates huge order counts, add a **time bucket** to the partition key to cap partition size; multi-bucket queries must then be coordinated. Decide using real data skew, retention, and p99 latency.
 
-Nếu muốn lọc theo `items.sku`, không thể mặc định Cassandra quét một list UDT rồi `WHERE items.sku = ...` giống MongoDB. Cân nhắc:
+To filter by `items.sku`, do not expect Cassandra to scan a UDT list via `WHERE items.sku = ...` like MongoDB. Consider:
 
-- Bảng **orders_by_sku** hoặc một projection theo khóa SKU nếu truy vấn đó thường gặp.
-- Một search/index capability được hỗ trợ bởi phiên bản/triển khai, được đánh giá chi phí riêng.
-- Hệ tìm kiếm bên cạnh khi yêu cầu đa điều kiện linh hoạt đủ quan trọng.
+- An **`orders_by_sku` table** or SKU-keyed projection if that query is frequent.
+- A search/index capability supported by your version/deployment, evaluated for cost independently.
+- A companion search engine when flexible multi-predicate querying is vital.
 
-### 10.2. Collection CQL, index và giới hạn
+### 10.2. CQL Collections, Indexes, and Limits
 
-Cassandra hỗ trợ các toán tử và kiểu index cho collection trong những cấu hình/phiên bản nhất định, nhưng **không nên giả định mọi lệnh `CONTAINS`, `CONTAINS KEY`, path vào UDT hoặc collection đều hoạt động và scale hiệu quả**. Kiểu index có thể là SAI/secondary index với hạn chế về schema, partition và loại dữ liệu.
+Cassandra supports operators and index types on collections in specific configurations/versions, yet **never assume every `CONTAINS`, `CONTAINS KEY`, or UDT/collection path query works and scales well**. Indexes may be SAI/secondary indexes with schema, partition, and data-type constraints.
 
-Trước khi chọn index cho collection/UDT:
+Before indexing collections/UDTs:
 
-1. Xác minh chính xác **Cassandra version, driver version và loại index** có sẵn.
-2. Kiểm tra cú pháp/khả năng lọc trường con trên schema thật.
-3. Đo độ chọn lọc, số partition liên quan và p95/p99.
-4. Cân nhắc cập nhật collection lớn, tombstone/compaction và chi phí lưu trữ index.
+1. Verify exact available **Cassandra version, driver version, and index type**.
+2. Test exact subfield query syntax/support on real schemas.
+3. Measure selectivity, touched partitions, and p95/p99.
+4. Assess large collection updates, tombstones/compaction, and index storage cost.
 
-`ALLOW FILTERING` không làm một truy vấn thiếu access path trở nên rẻ; nó có thể cho phép thực thi bằng cách lọc/quét dữ liệu rộng hơn. Không dùng như bản sửa lỗi thiết kế partition key trong workload lớn.
+`ALLOW FILTERING` does not make a path-less query cheap; it executes via broader filtering/scanning. Never use it as a Band-Aid for partition-key design under heavy workloads.
 
-### 10.3. Optional columns không giống MongoDB absent/null
+### 10.3. Optional Columns Differ from MongoDB Absent/Null
 
-Trong Cassandra, khái niệm giá trị cột không tồn tại, bị xóa hoặc được ghi null tuân theo ngữ nghĩa cell/tombstone và giao thức bind của driver; không thể sao chép nguyên trạng cách MongoDB phân biệt BSON explicit null với trường absent.
+In Cassandra, missing, deleted, or null column values follow cell/tombstone semantics and driver bind behavior; you cannot replicate MongoDB's BSON explicit-null vs. absent distinction verbatim.
 
-Với Java Driver 4.x:
+With Java Driver 4.x:
 
-- `setToNull(...)` biểu thị ý định gửi giá trị null trong thao tác thích hợp, có thể tạo xóa/tombstone theo ngữ nghĩa Cassandra.
-- `unset(...)` biểu thị **không cập nhật tham số/cột đó** trong những ngữ cảnh được hỗ trợ, không phải “ghi giá trị null”.
-- Kiểu `Optional<T>` trong tầng application chỉ diễn đạt một phần yêu cầu; khi update patch cần phân biệt **không sửa**, **xóa giá trị**, và **đặt giá trị mới**.
+- `setToNull(...)` signals writing null in supported operations, potentially generating deletes/tombstones per Cassandra semantics.
+- `unset(...)` means **leave that parameter/column untouched** in supported contexts, not “write null”.
+- `Optional<T>` at the application layer expresses only part of the intent; patch updates must distinguish **do not change**, **clear value**, and **set new value**.
 
-Không viết một API `updateCustomer(Optional<String> city)` mà tự mặc định `Optional.empty()` nghĩa là xóa cột; điều đó có thể làm mất dữ liệu khi người gọi chỉ muốn bỏ qua điều kiện.
+Never write an API `updateCustomer(Optional<String> city)` that defaults `Optional.empty()` to deleting the column; callers intending to skip updating a field would lose data.
 
-## 11. Neo4j: property đơn giản, list property và quan hệ đồ thị
+## 11. Neo4j: Scalar Properties, List Properties, and Graph Relationships
 
-Neo4j lưu **node/relationship và property**. Các property có thể là giá trị đơn hoặc danh sách các kiểu được hỗ trợ; **map tùy ý hoặc list các document lồng nhau không được lưu nguyên dạng như BSON property**. Trong Cypher, list/map có thể dùng làm **tham số và giá trị trung gian** để tạo node/quan hệ.
+Neo4j stores **nodes/relationships and properties**. Properties can be scalars or lists of supported types; **arbitrary nested maps or lists of nested documents are not stored verbatim as BSON-like properties**. In Cypher, lists/maps can act as **parameters and intermediate values** to construct nodes/relationships.
 
-### 11.1. Truy vấn property tùy chọn
+### 11.1. Querying Optional Properties
 
 ~~~cypher
 MATCH (o:Order)
@@ -660,9 +660,9 @@ WHERE o.promotionCode IS NULL
 RETURN o.id;
 ~~~
 
-Trong graph property Neo4j, **null thường đồng nghĩa property không có mặt**; đặt property bằng `null` dẫn đến loại bỏ property theo ngữ nghĩa Cypher. Vì vậy không thể dùng cùng quy tắc “explicit null vs absent” của MongoDB cho Neo4j property. Nếu nghiệp vụ cần phân biệt “chưa nhập” với “đã xác nhận không có”, lưu một **trạng thái riêng** hoặc một node/quan hệ thể hiện sự kiện đó.
+In Neo4j graph properties, **null generally means the property is absent**; setting a property to `null` removes it per Cypher semantics. Thus you cannot apply MongoDB's “explicit null vs. absent” distinction to Neo4j properties directly. If business logic must distinguish “not entered” from “confirmed none”, store a **separate status property** or a dedicated node/relationship representing that fact.
 
-### 11.2. Truy vấn nhãn trong list property
+### 11.2. Querying Tags in List Properties
 
 ~~~cypher
 MATCH (o:Order)
@@ -670,9 +670,9 @@ WHERE $tag IN coalesce(o.tags, [])
 RETURN o.id;
 ~~~
 
-Lệnh kiểm tra thành viên trong danh sách property. `coalesce(o.tags, [])` biến trường thiếu thành list rỗng cho **mục đích lọc này**, chứ không kết luận hai trạng thái có cùng nghĩa trong domain. Khi yêu cầu nhiều nhãn, có thể dùng `all(tag IN $requiredTags WHERE tag IN coalesce(o.tags, []))` và đo kế hoạch thực thi. Nếu nhãn có danh tính, thuộc tính và quan hệ truy vấn riêng, mô hình `Tag` node và `HAS_TAG` relationship có thể phù hợp hơn.
+This checks membership in a list property. `coalesce(o.tags, [])` turns a missing field into an empty list for **this filtering purpose** without conflating those states in the domain model. For multiple required tags, use `all(tag IN $requiredTags WHERE tag IN coalesce(o.tags, []))` and measure the execution plan. When tags carry their own identities, attributes, and query relationships, modeling `Tag` nodes and `HAS_TAG` relationships often fits better.
 
-### 11.3. Nested business objects thành node và relationship
+### 11.3. Nested Business Objects as Nodes and Relationships
 
 ~~~cypher
 MATCH (o:Order {id: $orderId})-[:HAS_LINE]->(line:OrderLine)
@@ -680,9 +680,9 @@ WHERE line.sku = $sku AND line.quantity >= $minimum
 RETURN o.id AS orderId, collect(line.id) AS matchingLineIds;
 ~~~
 
-Hai điều kiện `sku` và `quantity` áp trên **cùng biến `line`**, tương đương về ý định với `$elemMatch` trên một phần tử mảng document của MongoDB.
+Both `sku` and `quantity` predicates bind to the **same `line` variable**, matching the intent of MongoDB's `$elemMatch` on a document array element.
 
-Nếu phần địa chỉ là một node tùy chọn:
+If address is an optional node:
 
 ~~~cypher
 MATCH (o:Order {id: $orderId})
@@ -690,9 +690,9 @@ OPTIONAL MATCH (o)-[:SHIP_TO]->(address:Address)
 RETURN o.id AS orderId, address.city AS city;
 ~~~
 
-`OPTIONAL MATCH` giữ dòng của `Order` khi không có quan hệ phù hợp và trả null cho các giá trị của phần mẫu không khớp. Cần đặt điều kiện `WHERE` đúng vị trí để không vô tình biến optional relationship thành bắt buộc hoặc loại bỏ các order không có address.
+`OPTIONAL MATCH` preserves the `Order` row when no relationship exists, returning null for unmatched pattern variables. Place `WHERE` predicates carefully so you do not accidentally turn an optional relationship into a required one or drop orders lacking addresses.
 
-### 11.4. Chỉ mục và traversal
+### 11.4. Indexes and Traversal
 
 ~~~cypher
 CREATE CONSTRAINT order_id_unique IF NOT EXISTS
@@ -702,128 +702,128 @@ CREATE INDEX line_sku_index IF NOT EXISTS
 FOR (line:OrderLine) ON (line.sku);
 ~~~
 
-Index/constraint giúp tìm **nút khởi đầu** nhanh. Chúng không đảm bảo việc duyệt qua quan hệ rộng hay số lượng node lớn luôn rẻ. Sử dụng `EXPLAIN` hoặc `PROFILE` để kiểm tra kế hoạch, estimated/actual rows, page cache và bậc quan hệ; giới hạn độ sâu và kết quả khi có nhu cầu.
+Indexes/constraints locate **starting nodes** fast. They do not make wide relationship traversals or huge node counts cheap. Use `EXPLAIN` or `PROFILE` to inspect plans, estimated/actual rows, page cache hits, and degrees; bound traversal depth and result counts where needed.
 
-## 12. So sánh bốn kho theo câu hỏi nghiệp vụ
+## 12. Comparing Four Stores Across Business Questions
 
-| Câu hỏi | MongoDB | Redis core | Cassandra | Neo4j |
+| Question | MongoDB | Core Redis | Cassandra | Neo4j |
 |---|---|---|---|---|
-| Trường con `address.city` | Dotted path, index trường con | Hash phẳng/key hoặc parse JSON; không có query nested mặc định | Read model theo khóa, UDT không tự tạo đường lọc tổng quát | Property trên node Address hoặc quan hệ |
-| Một item có SKU và quantity cùng đạt | `$elemMatch` | Phải mô hình hóa key/sets/JSON extension | Table/query model theo item hoặc index hỗ trợ | Cùng biến `line` trong một pattern |
-| Array chứa hai nhãn | `$all` | Set + membership/intersection | Collection query tùy index/phiên bản; ưu tiên mô hình theo truy vấn | Property list với `all` hoặc HAS_TAG edges |
-| Field vắng mặt | `$exists:false` | Key/Hash field absent qua `EXISTS`/`HEXISTS` | Column value/UNSET/tombstone theo CQL semantics | `IS NULL` cho property không tồn tại |
-| Field explicit null khác absent | Phân biệt bằng `$type:"null"` và `$exists` | Cần encoding riêng, Redis Hash không có BSON null | Không cùng mô hình BSON; cần domain status nếu cần phân biệt | Không có stored null property như BSON |
-| Index | B-tree/multikey/partial theo truy vấn | Key lookup hoặc index phụ do app/module duy trì | Partition/clustering, index capabilities theo version | Property index/constraint + graph traversal |
+| Subfield `address.city` | Dotted path, subfield index | Flat Hash/key or JSON parse; no default nested query | Keyed read model; UDTs do not create general filter paths | Property on Address node or relationship |
+| Single item matching SKU and quantity | `$elemMatch` | Must model keys/sets/JSON extensions | Item-keyed table/query model or supported index | Same `line` variable in one pattern |
+| Array containing two tags | `$all` | Sets + membership/intersection | Collection query per index/version; prefer query-driven model | List property with `all` or HAS_TAG edges |
+| Absent field | `$exists:false` | Key/Hash field absent via `EXISTS`/`HEXISTS` | Column value/UNSET/tombstone per CQL semantics | `IS NULL` for absent property |
+| Explicit null distinct from absent | Distinguished via `$type:"null"` and `$exists` | Needs custom encoding; Redis Hash has no BSON null | Different from BSON; use domain status if needed | No stored null property like BSON |
+| Indexes | B-tree/multikey/partial per query | Key lookup or app/module-maintained indexes | Partition/clustering, version-specific index features | Property indexes/constraints + graph traversal |
 
-**Bài học chung:** cùng một domain object không nhất thiết có cùng biểu diễn truy vấn ở bốn hệ. Nên dùng port/application contract diễn đạt **ý định đọc**, để adapter chọn truy vấn phù hợp với cơ chế của kho.
+**General lesson:** the same domain object does not require identical query representations across all four systems. Use application ports/contracts expressing **read intent**, letting each adapter pick queries suited to its store's mechanics.
 
-## 13. Quy trình từ truy vấn đến mô hình và chỉ mục
+## 13. Workflow from Query to Model and Indexes
 
 ~~~mermaid
 flowchart TD
-    A["Mô tả câu hỏi nghiệp vụ + kết quả mong muốn"] --> B{"Đang lọc một trường con, array hay optional field?"}
-    B --> C["Nested path: chọn điều kiện và index"]
-    B --> D["Array: xác định cùng một phần tử?"]
+    A["Describe business question + expected result"] --> B{"Filtering a subfield, array, or optional field?"}
+    B --> C["Nested path: pick predicate and index"]
+    B --> D["Array: same element required?"]
     B --> E["Optional: absent/null/empty/value"]
-    D --> F{"Cùng một phần tử?"}
-    F -- "Có" --> G["$elemMatch hoặc pattern cùng biến"]
-    F -- "Không" --> H["Các điều kiện độc lập theo yêu cầu"]
-    C --> I["Chọn đường truy cập từng database"]
+    D --> F{"Same element?"}
+    F -- "Yes" --> G["$elemMatch or same-variable pattern"]
+    F -- "No" --> H["Independent conditions as required"]
+    C --> I["Choose access path per database"]
     E --> I
     G --> I
     H --> I
-    I --> J["Kiểm tra tính đúng bằng dữ liệu đối chứng"]
-    J --> K["Index/query plan + tải thực"]
-    K --> L["Đo p95/p99, tài nguyên, chi phí"]
-    L --> M["Chốt schema, migration, hợp đồng API"]
+    I --> J["Verify correctness with control/counterexample data"]
+    J --> K["Index/query plan + real load"]
+    K --> L["Measure p95/p99, resources, costs"]
+    L --> M["Finalize schema, migration, API contract"]
 ~~~
 
-Quy trình có thể áp dụng theo các bước:
+Apply these steps:
 
-1. **Viết câu hỏi nghiệp vụ thành điều kiện logic**, ví dụ “tồn tại *một* dòng hàng với SKU-A và quantity≥2”.
-2. **Thiết kế ví dụ đối chứng âm tính**, chẳng hạn O-101 có SKU-A ở dòng này và quantity≥2 ở dòng khác. Nếu query trả O-101 thì query sai.
-3. **Chỉ định semantics của optional fields**, bao gồm null, absent, empty object, empty string và dữ liệu kiểu không hợp lệ.
-4. **Chọn biểu diễn và access path** phù hợp MongoDB/Redis/Cassandra/Neo4j; không chỉ dịch tên lệnh.
-5. **Chọn index theo bộ lọc + sort + pagination**, rồi đo trên dữ liệu và phân bố gần thực tế.
-6. **Xác định quyền ghi và consistency** cho index/read model/cache, đặc biệt khi đồng bộ sang kho khác.
-7. **Kiểm tra lỗi và migration**, xem tài liệu phiên bản cũ khi thiếu trường mới sẽ cho kết quả gì.
+1. **Translate the business question into logical conditions**, e.g., “there exists *one* line item with SKU-A and quantity≥2”.
+2. **Design negative control cases**, e.g., O-101 having SKU-A on one line and quantity≥2 on another. If the query returns O-101, it is wrong.
+3. **Specify optional field semantics**, covering null, absent, empty object, empty string, and invalid types.
+4. **Pick representations and access paths** fitting MongoDB/Redis/Cassandra/Neo4j instead of translating command names literally.
+5. **Select indexes for filter + sort + pagination**, then measure under realistic data and skew.
+6. **Define write ownership and consistency** for indexes/read models/caches, especially across stores.
+7. **Verify failure and migration cases**, checking what legacy documents lacking new fields produce.
 
-## 14. Kiểm thử đúng ngữ nghĩa, nhất quán và lỗi truy vấn
+## 14. Testing Semantics, Consistency, and Query Errors
 
-### 14.1. Ma trận kiểm thử tối thiểu
+### 14.1. Minimal Test Matrix
 
-| Input/bản ghi | Điều cần khẳng định |
+| Input / Record | Assertion |
 |---|---|
-| `items` có SKU-A qty=1 và SKU-B qty=4 | Query cùng phần tử **không** khớp SKU-A qty≥2 |
-| `items` có SKU-A qty=3 | Query cùng phần tử khớp |
-| `items=[]` | Không được bị coi là một dòng hàng hợp lệ |
-| `promotion` thiếu hoàn toàn | `$exists:false` đúng; `{promotion:null}` cũng có thể khớp |
-| `promotion=null` | `$exists:true` và `$type:"null"` đúng |
-| `promotion={}` | Có object nhưng thiếu `promotion.code` |
-| `promotion.code=""` | Field tồn tại nhưng là chuỗi rỗng |
-| `promotion.amount` lưu string thay vì number | Không được âm thầm ép sang giá trị tiền đúng |
-| Nhiều document cùng `createdAt` | Có thứ tự ổn định nhờ khóa phụ khi phân trang |
-| Một đơn thay đổi giữa hai lần đọc | API nêu rõ snapshot/consistency hoặc chấp nhận biến động |
+| `items` has SKU-A qty=1 and SKU-B qty=4 | Same-element query must **not** match SKU-A qty≥2 |
+| `items` has SKU-A qty=3 | Same-element query matches |
+| `items=[]` | Must not match as a valid line item |
+| `promotion` completely missing | `$exists:false` matches; `{promotion:null}` can also match |
+| `promotion=null` | `$exists:true` and `$type:"null"` match |
+| `promotion={}` | Object exists, `promotion.code` missing |
+| `promotion.code=""` | Field exists as empty string |
+| `promotion.amount` stored as string instead of number | Never silently coerced to valid money value |
+| Multiple documents sharing `createdAt` | Deterministic pagination via tie-breaker |
+| Order mutates between two reads | API specifies snapshot/consistency or tolerates live shifts |
 
-### 14.2. Khi dữ liệu biến đổi trong lúc phân trang
+### 14.2. When Data Mutates During Pagination
 
-`skip` lớn có thể tốn công bỏ qua nhiều document. Ngoài ra, thêm/xóa bản ghi giữa các trang có thể tạo trùng hoặc bỏ sót kết quả. Với danh sách theo `createdAt DESC, _id DESC`, **keyset pagination** dùng cặp khóa để xác định trang sau; điều kiện so sánh cần đúng thứ tự và kiểu dữ liệu. Khi yêu cầu một snapshot tuyệt đối ổn định qua nhiều request, chỉ keyset không đủ: cần chính sách snapshot/phiên bản hoặc chiến lược nghiệp vụ phù hợp.
+Large `skip` values waste work skipping documents. Moreover, inserts/deletes between pages cause duplicates or omissions. For lists sorted by `createdAt DESC, _id DESC`, **keyset pagination** uses the key pair to identify subsequent pages; comparisons must align with sort order and types. When an invariant snapshot across multiple requests is mandatory, keyset alone is insufficient: apply snapshot/version policies or matching business strategies.
 
-Trong Cassandra, dùng paging state của driver theo đúng câu truy vấn và cấu hình tương ứng; không tự giả định nó là snapshot bền vững cho mọi thay đổi. Trong Neo4j, dùng ORDER BY rõ ràng và xem xét keyset/consistency theo trường hợp.
+In Cassandra, use driver paging state aligned with the query and configuration; never treat it as an immutable snapshot across mutations. In Neo4j, specify explicit `ORDER BY` and evaluate keyset/consistency as needed.
 
-### 14.3. Index không sửa được stale read
+### 14.3. Indexes Do Not Fix Stale Reads
 
-Đọc từ replica, cache Redis hoặc read model Cassandra/Neo4j có thể thấy dữ liệu chưa cập nhật dù index rất tốt. Tính đúng đòi tách:
+Reads from replicas, Redis caches, or Cassandra/Neo4j read models can observe stale data despite great indexes. Correctness requires separating:
 
-- **Query correctness:** chọn đúng tài liệu/phần tử theo dữ liệu đang được quan sát.
-- **Read consistency:** dữ liệu tại node/replica/read model có mới đúng yêu cầu không.
-- **Schema semantics:** missing/null/kiểu không hợp lệ có được diễn giải đúng không.
-- **Write synchronization:** index phụ/projection có theo kịp nguồn có thẩm quyền không.
+- **Query correctness:** selecting the right documents/elements for the observed data.
+- **Read consistency:** whether the node/replica/read model is fresh enough.
+- **Schema semantics:** whether missing/null/invalid types are interpreted accurately.
+- **Write synchronization:** whether secondary indexes/projections keep up with the source of truth.
 
-Trong ứng dụng Java, timeout hoặc mất kết nối không nên được diễn giải là kết quả rỗng. Tách `not found` khỏi lỗi I/O, lỗi codec/schema và trường hợp quyền truy cập bị từ chối.
+In Java applications, timeouts or connection failures must never be interpreted as empty results. Separate `not found` from I/O errors, codec/schema errors, and authorization denials.
 
-## 15. Các sai lầm thường gặp
+## 15. Common Pitfalls
 
-| Sai lầm | Hậu quả | Hướng khắc phục |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Dùng hai dotted path trên một array document mà cần cùng item | False positive | Dùng `$elemMatch` |
-| Dùng `{field:null}` để tìm **chỉ** explicit null | Lấy cả document thiếu field | Dùng `$type:"null"` ở đúng schema |
-| Dùng `$ne` rồi coi field chắc chắn tồn tại | Chọn document thiếu trường | Thêm `$exists:true`/validation nếu cần |
-| Dùng `$all` thay `$in` hoặc ngược lại | Sai quan hệ AND/OR của tập giá trị | Viết bảng kết quả mong đợi trước |
-| Tin index có nghĩa mọi query array đều nhanh | Quét nhiều index entries/FETCH lớn | Kiểm tra `explain`, selectivity, số phần tử |
-| Dùng `$size` để kỳ vọng được index lọc trực tiếp | Scan tài liệu tốn công | Đo lại; chỉ denormalize count khi thật cần và giữ đồng bộ |
-| Chuyển JSON MongoDB sang Redis String rồi tìm bằng SCAN | Full scan key, chậm và khó ổn định | Thiết kế key/index phụ hoặc chọn read model phù hợp |
-| Dùng `ALLOW FILTERING` thay thiết kế Cassandra partition key | Quét dữ liệu lớn, p99 xấu | Thiết kế bảng theo truy vấn hoặc index có đánh giá |
-| Lưu nested map tùy ý làm Neo4j property | Lỗi kiểu/không có graph traversal thực | Dùng node và relationship hoặc biểu diễn có chủ đích |
-| Trộn `null`, absent, empty trong mapper Java | Mất ý nghĩa hoặc xóa dữ liệu | Hợp đồng schema và test từng trạng thái |
-| Thêm mọi index có thể nghĩ tới | Tăng chi phí ghi, bộ nhớ, storage | Giữ index theo workload có số đo |
-| Không kiểm tra kết quả sau migration | Query trả thiếu dữ liệu phiên bản cũ | Kiểm thử dữ liệu đa phiên bản, backfill và quan sát |
+| Two dotted paths on a document array when same item is required | False positives | Use `$elemMatch` |
+| Using `{field:null}` to match **only** explicit null | Matches missing-field documents too | Use `$type:"null"` on exact schema |
+| Using `$ne` assuming field exists | Matches documents missing the field | Add `$exists:true`/validation if needed |
+| Confusing `$all` and `$in` | Wrong AND/OR set relation | Build expected-result truth table first |
+| Assuming an index makes every array query fast | Scans many index entries / heavy FETCH | Inspect `explain`, selectivity, array lengths |
+| Using `$size` expecting direct index filtering | Expensive document scans | Re-measure; denormalize count only when vital and keep synced |
+| Moving MongoDB JSON into Redis Strings and querying with SCAN | Full key scans, slow and unstable | Design secondary keys/indexes or fitting read model |
+| Using `ALLOW FILTERING` instead of Cassandra partition keys | Large scans, poor p99 | Design query tables or evaluated indexes |
+| Storing arbitrary nested maps as Neo4j properties | Type errors / no real graph traversal | Use nodes and relationships or intentional modeling |
+| Mixing `null`, absent, and empty in Java mappers | Lost meaning or accidental deletions | Schema contracts and per-state tests |
+| Adding every conceivable index | Inflated write cost, RAM, storage | Keep indexes backed by measured workloads |
+| Skipping post-migration query checks | Legacy records silently dropped | Test multi-version data, backfills, and monitoring |
 
-## 16. Bài tập thực hành
+## 16. Hands-On Practice
 
-**Bối cảnh:** dịch vụ Java có MongoDB là nguồn đơn hàng; Redis cache tóm tắt; Cassandra lưu lịch sử theo khách hàng và Neo4j biểu diễn quan hệ khách–sản phẩm. API cần hỗ trợ các tiêu chí tìm kiếm:
+**Context:** A Java service uses MongoDB as the order source of truth; Redis caches summaries; Cassandra stores per-customer history; Neo4j models customer–product relationships. The API must support search criteria:
 
-- Lọc theo `customerId` (bắt buộc).
-- Có thể lọc theo `shippingAddress.city`.
-- Có thể chọn SKU và số lượng tối thiểu **trong một dòng hàng**.
-- Chọn đơn có cả hai nhãn `gift` và `priority`.
-- Chọn đơn **chưa từng có trường** `promotion`.
-- Trả 20 đơn mới nhất, phân trang ổn định khi có thời gian tạo trùng nhau.
+- Filter by `customerId` (required).
+- Optional filter by `shippingAddress.city`.
+- Optional SKU and minimum quantity **in a single line item**.
+- Filter orders carrying both `gift` and `priority` tags.
+- Filter orders that **have never had** a `promotion` field.
+- Return the 20 newest orders with stable pagination when creation timestamps collide.
 
-**Nhiệm vụ:**
+**Tasks:**
 
-1. Viết truy vấn MongoDB để lọc SKU-A, `quantity >= 2` trong **cùng item**, rồi giải thích vì sao O-101 không được khớp.
-2. Viết điều kiện MongoDB để chọn đơn có **hai nhãn** và một điều kiện khác để chọn đơn có **ít nhất một** trong hai nhãn.
-3. Viết ba truy vấn phân biệt `promotion` vắng mặt, explicit null và `promotion.code` hiện diện.
-4. Đề xuất hai compound index ứng viên cho truy vấn có/không có điều kiện SKU. Giải thích thứ tự lọc, sort và chỉ mục multikey.
-5. Nêu cách port Java biểu diễn một `city` không được yêu cầu lọc khác với trường `city` phải vắng mặt trong database.
-6. Nếu Redis chỉ chứa JSON String và Cassandra được phân vùng theo `customerId`, hãy nêu truy vấn nào có thể phục vụ trực tiếp, truy vấn nào cần read model/index phù hợp.
-7. Với Neo4j, viết pattern bảo đảm `sku` và `quantity` trên **cùng node dòng hàng**. Nêu cách biểu diễn một địa chỉ tùy chọn.
-8. Lập kế hoạch kiểm tra hiệu năng gồm `explain`, số document/index key quét, p95/p99, độ trễ cache và sai lệch do projection chưa đồng bộ.
+1. Write a MongoDB query filtering SKU-A, `quantity >= 2` in the **same item**, and explain why O-101 must not match.
+2. Write MongoDB predicates selecting orders with **both tags** and another selecting **at least one** of the two tags.
+3. Write three queries distinguishing absent `promotion`, explicit null, and present `promotion.code`.
+4. Propose two candidate compound indexes for queries with and without the SKU condition. Explain filter order, sorting, and multikey indexing.
+5. Show how a Java port expresses an unrequested `city` filter distinctly from requiring `city` to be absent in the database.
+6. If Redis stores only JSON Strings and Cassandra partitions by `customerId`, state which queries can be served directly and which need suitable read models/indexes.
+7. For Neo4j, write a pattern ensuring `sku` and `quantity` apply to the **same line-item node**. Show how to model an optional address.
+8. Draft a performance validation plan covering `explain`, docs/keys examined, p95/p99, cache lag, and stale-projection drift.
 
-### Hướng giải có giải thích
+### Guided Answers with Explanations
 
-**Câu 1:**
+**Question 1:**
 
 ~~~javascript
 db.orders.find({
@@ -836,24 +836,24 @@ db.orders.find({
 })
 ~~~
 
-O-101 có SKU-A với quantity 1, vì vậy không có item thỏa cả hai điều kiện. O-102 có SKU-A với quantity 3 nên khớp.
+O-101 has SKU-A with quantity 1, so no single item meets both conditions. O-102 has SKU-A with quantity 3 and matches.
 
-**Câu 2:** dùng `{tags: {$all:["gift","priority"]}}` cho **đủ cả hai**, và `{tags: {$in:["gift","priority"]}}` cho **ít nhất một**. Cần xác định rõ nghiệp vụ về trường tags thiếu hoặc sai kiểu.
+**Question 2:** use `{tags: {$all:["gift","priority"]}}` for **both**, and `{tags: {$in:["gift","priority"]}}` for **at least one**. Specify business rules for missing or mistyped tags.
 
-**Câu 3:** dùng `{promotion: {$exists:false}}`, `{promotion: {$type:"null"}}` và `{"promotion.code": {$exists:true}}`. Đừng dùng `{promotion:null}` khi chỉ muốn explicit null.
+**Question 3:** use `{promotion: {$exists:false}}`, `{promotion: {$type:"null"}}`, and `{"promotion.code": {$exists:true}}`. Never use `{promotion:null}` when targeting only explicit null.
 
-**Câu 4:** một ứng viên là `{customerId:1, "shippingAddress.city":1, createdAt:-1, _id:-1}` cho query có điều kiện city; một ứng viên khác là `{customerId:1, "items.sku":1, createdAt:-1, _id:-1}` cho query theo SKU. Nhưng nếu query có `$elemMatch` thêm quantity và sort, cần kiểm tra tính hiệu quả của filter/sort và multikey index; có thể phải chọn index khác hoặc chấp nhận sort có giới hạn. Không mặc định cả hai index đã tối ưu cho tất cả tổ hợp filter.
+**Question 4:** one candidate is `{customerId:1, "shippingAddress.city":1, createdAt:-1, _id:-1}` for city-filtered queries; another is `{customerId:1, "items.sku":1, createdAt:-1, _id:-1}` for SKU queries. When adding `$elemMatch` quantity and sorting, test filter/sort efficiency and multikey behavior; you may need another index or bounded sorting. Never assume either index optimizes all filter combinations automatically.
 
-**Câu 5:** dùng kiểu filter thể hiện trạng thái không được yêu cầu (ví dụ `Optional.empty()` cho **bỏ điều kiện**, và một enum riêng nếu API hỗ trợ **IS_MISSING**) thay vì truyền `null` không rõ nghĩa.
+**Question 5:** use a filter type representing an unrequested state (e.g., `Optional.empty()` for **omit filter**, plus a separate enum if the API supports **IS_MISSING**) instead of ambiguous `null` arguments.
 
-**Câu 6:** Redis cần các key/index phụ hoặc khả năng search bổ sung. Cassandra thuận tiện khi query bắt đầu bằng partition key đã thiết kế; lọc city, SKU, nhãn tùy ý thường yêu cầu read model theo access pattern hoặc index năng lực đã kiểm chứng.
+**Question 6:** Redis needs secondary keys/indexes or search extensions. Cassandra works well when queries start with the designed partition key; arbitrary filtering by city, SKU, or tags usually requires query-driven read models or verified indexing capabilities.
 
-**Câu 7:** dùng `MATCH (o:Order)-[:HAS_LINE]->(line:OrderLine) WHERE line.sku=$sku AND line.quantity >= $minQuantity`; hai điều kiện cùng trên `line`. Dùng `OPTIONAL MATCH` cho address relation khi muốn giữ order không có address.
+**Question 7:** use `MATCH (o:Order)-[:HAS_LINE]->(line:OrderLine) WHERE line.sku=$sku AND line.quantity >= $minQuantity`; both conditions apply to `line`. Use `OPTIONAL MATCH` for the address relationship to retain orders without addresses.
 
-**Câu 8:** chạy dữ liệu đối chứng, kiểm tra plan và số index/documents quét, đo độ trễ toàn API, error rate và độ trễ đồng bộ của read model. Một index nhanh không chứng minh query đúng nếu các phần tử khác nhau bị trộn điều kiện.
+**Question 8:** run control datasets, inspect plans and examined keys/documents, measure end-to-end API latency, error rates, and read-model sync lag. A fast index never proves a query is right if conditions accidentally mix across separate elements.
 
-## 17. Ghi nhớ
+## 17. Key Takeaways
 
-**Trường lồng nhau** yêu cầu đường dẫn truy vấn rõ ràng; **mảng** yêu cầu hiểu mỗi điều kiện có phải khớp **cùng một phần tử** hay không; **trường tùy chọn** yêu cầu phân biệt **vắng mặt, null, rỗng và sai kiểu**. Trong MongoDB, các công cụ then chốt là dotted path, `$elemMatch`, `$exists`, `$type`, toán tử mảng, multikey index và `explain`.
+**Nested fields** demand explicit query paths; **arrays** demand knowing whether predicates must match **the same element**; **optional fields** demand distinguishing **absent, null, empty, and wrong types**. In MongoDB, the core tools are dotted paths, `$elemMatch`, `$exists`, `$type`, array operators, multikey indexes, and `explain`.
 
-Trong ứng dụng Java truy cập **MongoDB, Redis, Cassandra và Neo4j**, đừng cố ép cùng một cú pháp lên bốn mô hình lưu trữ. Hãy bắt đầu từ **câu hỏi nghiệp vụ và tập kết quả đúng**, chọn biểu diễn/index thích hợp, đặt giới hạn truy vấn và kiểm tra hiệu năng theo dữ liệu thực. Cuối cùng, xác nhận hợp đồng nhất quán, quyền sở hữu dữ liệu và cách xử lý lỗi để truy vấn vừa **đúng** vừa **có thể vận hành ổn định**.
+In Java applications accessing **MongoDB, Redis, Cassandra, and Neo4j**, never force identical syntax across four storage models. Start from **the business question and exact expected result set**, choose fitting representations and indexes, enforce query bounds, and verify performance on realistic data. Finally, confirm consistency contracts, data ownership, and error handling so queries are both **correct** and **operationally reliable**.

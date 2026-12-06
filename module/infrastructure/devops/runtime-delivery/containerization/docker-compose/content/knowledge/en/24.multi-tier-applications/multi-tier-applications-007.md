@@ -1,28 +1,28 @@
-# Phối hợp healthcheck, dependency và retry cho toàn bộ luồng
+# Coordinating Healthchecks, Dependencies, and Retries Across the Entire Flow
 
-## 1. Bài toán: tất cả container đều Up nhưng người dùng vẫn gặp lỗi
+## 1. The Problem: All Containers Are Up Yet Users Still Get Errors
 
-Một hệ thống nhiều tầng chạy bằng Docker Compose thường có:
+A multi-tier system running under Docker Compose typically includes:
 
-- **Gateway/reverse proxy** nhận HTTP từ người dùng.
-- **API** xử lý logic ứng dụng.
-- **PostgreSQL** lưu dữ liệu bền vững.
-- **Redis** cung cấp cache, phiên hoặc một phần dữ liệu tạm.
-- Có thể thêm **worker, migration job, secrets và healthcheck** theo nhu cầu.
+- **Gateway / reverse proxy** receiving HTTP from users.
+- **API** handling application logic.
+- **PostgreSQL** persisting durable data.
+- **Redis** providing caching, sessions, or ephemeral data.
+- Optionally **workers, migration jobs, secrets, and healthchecks** as needed.
 
-Bạn chạy `docker compose up -d` và thấy mọi container đang `Up`. Nhưng đôi khi yêu cầu đầu tiên báo 502/503 vì database còn khởi tạo; vài giờ sau Redis mất kết nối ngắn hạn thì API tiếp tục lỗi dù trước đó tất cả đều `healthy`. Thậm chí Docker Compose có thể khởi động API **sau khi DB khởi động**, nhưng DB chưa nhận kết nối SQL được.
+You run `docker compose up -d` and see every container marked `Up`. Yet sometimes the very first request fails with 502/503 because the database is still initializing; hours later a brief Redis disconnect causes the API to keep failing even though everything was previously `healthy`. Docker Compose can even start the API **after the DB starts**, before the DB is ready to accept SQL connections.
 
-Để giải quyết, cần kết hợp **ba cơ chế khác nhau**, không sử dụng chúng thay thế cho nhau:
+Solving this requires combining **three distinct mechanisms** without treating them as interchangeable:
 
-1. **Healthcheck:** đo một service có đạt điều kiện khỏe/sẵn sàng tại thời điểm kiểm tra hay không.
-2. **Dependency gate:** nói với Compose nên **chờ service nào healthy trước khi khởi động service khác**.
-3. **Retry và timeout ở ứng dụng:** xử lý lỗi kết nối **phát sinh sau startup**, trong một ngân sách thời gian hữu hạn, có phân loại lỗi.
+1. **Healthchecks:** measure whether a service meets healthy/ready conditions at check time.
+2. **Dependency gating:** tell Compose **which service must be healthy before starting another**.
+3. **Application retries and timeouts:** handle connection errors **that occur after startup**, within a bounded time budget, with proper error classification.
 
-Đây là bài học thuộc chương **Ứng dụng nhiều tầng** của module **DEVOPS_DOCKER_COMPOSE**. Nội dung tập trung vào phối hợp các lớp trên cho một luồng hoàn chỉnh: client → Nginx → Python API → PostgreSQL và Redis, có secrets, named volumes, mạng nội bộ, kiểm chứng end-to-end và thử tiêm lỗi (fault injection) an toàn.
+This lesson belongs to the **Multi-tier Applications** chapter of **DEVOPS_DOCKER_COMPOSE**. It focuses on coordinating these layers across a complete flow: client → Nginx → Python API → PostgreSQL and Redis, with secrets, named volumes, internal networking, end-to-end verification, and safe fault injection.
 
-> **Quy tắc chính:** **Healthcheck không chữa lỗi; `depends_on` không theo dõi dependency suốt đời; retry không sửa được cấu hình sai.** Muốn hệ thống phục hồi, phải biết cơ chế nào giải quyết giai đoạn nào và lỗi nào được phép thử lại.
+> **Core rule:** **Healthchecks do not fix bugs; `depends_on` does not monitor dependencies for life; retries do not fix misconfiguration.** To make a system resilient, know which mechanism handles which phase and which errors are safe to retry.
 
-## 2. Sơ đồ luồng và các ranh giới trách nhiệm
+## 2. Flow Diagram and Responsibility Boundaries
 
 ```mermaid
 flowchart LR
@@ -37,22 +37,22 @@ flowchart LR
     API -->|"PING"| Cache
 ```
 
-**Chỉ gateway publish host port.** API, DB và Redis liên lạc qua tên service trên network Compose; không cần công bố `5432` hoặc `6379` ra host. DNS `api`, `db`, `cache` là cơ chế định tuyến nội bộ của Compose, không phải hostname trong Internet công cộng.
+**Only the gateway publishes a host port.** API, DB, and Redis communicate via service names on Compose networks; `5432` and `6379` do not need to be exposed on the host. DNS names `api`, `db`, and `cache` are internal Compose routing names, not public Internet hostnames.
 
-### 2.1. Phân biệt ba loại thời gian
+### 2.1. Distinguishing Three Time Phases
 
-| Thời điểm | Nguy cơ chính | Cơ chế ưu tiên |
+| Phase | Primary risk | Preferred mechanism |
 |---|---|---|
-| **Container vừa được tạo** | Process dependency chưa bắt đầu | `depends_on: condition: service_started` nếu chỉ cần process đã start |
-| **Dependency đang startup** | DB init/recovery; Redis chưa nhận kết nối | Healthcheck của dependency + `service_healthy` |
-| **Toàn bộ hệ thống đang chạy** | DB/cache restart, packet loss, timeout, mất DNS ngắn hạn | Timeout + retry/backoff/circuit-breaker trong API, cùng monitoring |
-| **Triển khai/recreate** | Connection cũ rớt, IP container đổi, request đang xử lý | Graceful shutdown, reconnect, retry an toàn, proxy DNS/route phù hợp |
-| **Migration/schema thay đổi** | API mới đọc schema chưa có | Migration job có exit code; `service_completed_successfully` hoặc pipeline gate |
-| **Dependency lỗi kéo dài** | Retry khuếch đại tải; API không thể đáp ứng | Trả lỗi có kiểm soát, cảnh báo, dừng retry đúng hạn |
+| **Container just created** | Dependency process hasn't started yet | `depends_on: condition: service_started` if only process start is needed |
+| **Dependency starting up** | DB init/recovery; Redis not yet accepting connections | Dependency healthcheck + `service_healthy` |
+| **System running steady-state** | DB/cache restarts, packet loss, timeouts, brief DNS blips | Timeouts + retry/backoff/circuit-breaker inside API, plus monitoring |
+| **Deploy / recreate** | Old connections drop, container IPs change, in-flight requests | Graceful shutdown, reconnect, safe retries, proper proxy DNS/routing |
+| **Schema / migration change** | New API queries tables not yet created | Migration job with exit code; `service_completed_successfully` or pipeline gate |
+| **Prolonged dependency outage** | Retries amplify load; API cannot serve | Return controlled error, alert, stop retrying within budget |
 
-**Lưu ý:** startup gating chỉ là một thời điểm. Hệ thống sống lâu luôn phải chịu được các thay đổi sau startup.
+**Note:** startup gating covers only one moment in time. Long-lived systems must always tolerate changes occurring after startup.
 
-### 2.2. Đồ thị startup của lab
+### 2.2. Lab Startup Graph
 
 ```mermaid
 flowchart TD
@@ -65,29 +65,29 @@ flowchart TD
     API -->|"service_healthy"| Edge
 ```
 
-Đồ thị này **không có vòng phụ thuộc**. Database và cache là service nền; API đợi cả hai sẵn sàng; gateway đợi API healthy trước lần khởi động đầu.
+This graph has **no dependency cycles**. Database and cache are foundational services; API waits for both; gateway waits for API to be healthy on initial startup.
 
-Nếu `api` phụ thuộc `edge` đồng thời `edge` phụ thuộc `api`, bạn tạo một dependency cycle không thể thỏa theo cách bình thường. Đừng dùng `depends_on` thay cho một thiết kế luồng và trách nhiệm rõ ràng.
+If `api` depends on `edge` while `edge` depends on `api`, you create an unresolvable dependency cycle. Never use `depends_on` as a substitute for clean flow and responsibility design.
 
-## 3. Healthcheck: hỏi đúng câu hỏi ở từng tầng
+## 3. Healthchecks: Asking the Right Question at Each Tier
 
-### 3.1. Container chạy khác với service sẵn sàng
+### 3.1. Container Running Differs from Service Ready
 
-| Tín hiệu | Trả lời câu hỏi gì? | Không chứng minh điều gì? |
+| Signal | What question does it answer? | What does it NOT prove? |
 |---|---|---|
-| `docker compose ps` báo `Up` | Process chính còn chạy | Endpoint HTTP/SQL/Redis đang trả lời đúng |
-| `db` healthy bằng `pg_isready` | PostgreSQL đang nhận kết nối | Password, role, schema và migration đã đúng |
-| `cache` healthy bằng `redis-cli ping` | Redis trả lời PING | Mọi key, ACL, TTL và nghiệp vụ cache đều đúng |
-| `api /live` trả 200 | Tiến trình HTTP/event loop còn đáp ứng đơn giản | Database/cache sẵn sàng |
-| `api /ready` trả 200 sau SQL/Redis probe | API đang liên hệ được dependency cần thiết | Tất cả request nghiệp vụ đều chắc chắn thành công |
-| `edge /live` trả 200 | Nginx tại gateway còn nhận HTTP | API/backend hoặc toàn bộ chuỗi đang healthy |
-| Test end-to-end `GET /work` | Request thật qua edge và API đến DB/cache thành công tại thời điểm thử | Hệ thống không thể lỗi ngay sau đó |
+| `docker compose ps` shows `Up` | Main process is still running | HTTP/SQL/Redis endpoints answer properly |
+| `db` healthy via `pg_isready` | PostgreSQL is accepting connections | Passwords, roles, schemas, and migrations are valid |
+| `cache` healthy via `redis-cli ping` | Redis answers PING | All keys, ACLs, TTLs, and caching logic work |
+| `api /live` returns 200 | HTTP server/event loop handles simple requests | Database/cache are ready |
+| `api /ready` returns 200 after SQL/Redis probes | API can currently reach required dependencies | Every business request is guaranteed to succeed |
+| `edge /live` returns 200 | Gateway Nginx still accepts HTTP | API/backend or the entire chain is healthy |
+| End-to-end test `GET /work` | Real request through edge and API to DB/cache succeeded at test time | System cannot fail immediately afterward |
 
-Với một service có healthcheck, Docker thường chuyển qua `starting`, `healthy` hoặc `unhealthy`. **`unhealthy` không tự động dừng hay restart container.** Restart policy dựa trên trạng thái process/container thoát và các quy tắc Docker Engine, không phải chỉ vì probe thất bại.
+For a service with a healthcheck, Docker transitions through `starting`, `healthy`, or `unhealthy`. **`unhealthy` does not automatically stop or restart the container.** Restart policies react to process/container exits and Engine rules, not probe failures alone.
 
-### 3.2. Chọn lệnh có sẵn trong image
+### 3.2. Choosing Commands Available in the Image
 
-Với PostgreSQL official image:
+For the official PostgreSQL image:
 
 ```yaml
 healthcheck:
@@ -100,7 +100,7 @@ healthcheck:
   start_period: 20s
 ```
 
-Với Redis official image:
+For the official Redis image:
 
 ```yaml
 healthcheck:
@@ -111,20 +111,20 @@ healthcheck:
   start_period: 10s
 ```
 
-Đây là **hai probe tương đối nhẹ**, dựa trên công cụ đi kèm chính image. Không giả định mọi image đều có `curl`, `wget` hoặc `/bin/sh`. Ở image Python của lab, probe HTTP được viết bằng `python` và thư viện chuẩn `urllib.request`.
+These are **two relatively lightweight probes** built from tools bundled inside each image. Never assume every image includes `curl`, `wget`, or `/bin/sh`. In the lab's Python image, the HTTP probe uses `python` and the standard library `urllib.request`.
 
-### 3.3. Cổng trong container, không phải published host port
+### 3.3. Container Port, Not Published Host Port
 
-Nếu Nginx có:
+If Nginx declares:
 
 ```yaml
 ports:
   - "127.0.0.1:18080:8080"
 ```
 
-thì healthcheck **chạy bên trong container Nginx** phải gọi cổng **8080**, không phải `18080`. Tương tự, API tự kiểm tra `http://127.0.0.1:8000/ready`; một client ở service khác gọi `http://api:8000/ready`. Chỉ client trên Docker host local mới gọi `http://127.0.0.1:18080/ready`.
+then a healthcheck **running inside the Nginx container** must call port **8080**, not `18080`. Likewise, `api` checks itself at `http://127.0.0.1:8000/ready`, while a client in another container calls `http://api:8000/ready`. Only clients on the local Docker host call `http://127.0.0.1:18080/ready`.
 
-### 3.4. Điều chỉnh chu kỳ và ngưỡng
+### 3.4. Tuning Intervals and Thresholds
 
 ```yaml
 healthcheck:
@@ -135,31 +135,31 @@ healthcheck:
   start_period: 15s
 ```
 
-- `interval`: khoảng cách thông thường giữa các lượt probe.
-- `timeout`: ngưỡng tối đa Docker chờ một probe.
-- `retries`: số lượt thất bại liên tiếp để đánh dấu unhealthy.
-- `start_period`: giai đoạn grace cho lỗi trong khi khởi động, **không phải lệnh sleep trước probe đầu tiên**.
-- `start_interval`: nhịp riêng cho giai đoạn startup trên những phiên bản Compose/Engine hỗ trợ.
+- `interval`: typical pause between probe runs.
+- `timeout`: maximum wait before Docker considers a probe failed.
+- `retries`: consecutive failures needed to transition to `unhealthy`.
+- `start_period`: startup grace period ignoring probe failures—**not a sleep before the first probe runs**.
+- `start_interval`: custom probe cadence during startup on supported Compose/Engine versions.
 
-Đừng suy thời điểm unhealthy chính xác bằng phép `interval × retries`. Thời gian thực tế còn bị ảnh hưởng bởi thời lượng probe, timeout, scheduler, start period và thời điểm một probe đã thành công.
+Do not calculate exact time-to-unhealthy as `interval × retries`. Actual timing also depends on probe execution duration, timeouts, scheduling, `start_period`, and whether any earlier probe succeeded.
 
-### 3.5. Giữ liveness và readiness tách biệt
+### 3.5. Keeping Liveness and Readiness Separate
 
-Ở API của lab:
+In the lab's API:
 
 ```text
-GET /live   → 200 nếu HTTP server còn hoạt động
-GET /ready  → 200 chỉ khi kiểm tra DB và Redis thành công; nếu không 503
-GET /work   → minh họa request nghiệp vụ có retry hữu hạn
+GET /live   → 200 if the HTTP server is still alive
+GET /ready  → 200 only when both DB and Redis checks succeed; otherwise 503
+GET /work   → demonstrates a business request with bounded retries
 ```
 
-Vì `/ready` gọi dependency, khi Redis tạm dừng, API có thể **vẫn sống** và `/live` trả 200 nhưng `/ready` trả 503. Docker đánh dấu API `unhealthy` sau đủ số lần probe thất bại — đây là tín hiệu cần điều tra, **không phải lý do mặc định để kill API**.
+Because `/ready` checks dependencies, when Redis stops temporarily, the API stays **alive** (`/live` returns 200) while `/ready` returns 503. Docker marks `api` as `unhealthy` after enough failed probes—a signal to investigate, **not a default reason to kill the API**.
 
-Với hệ thống thật, nên thiết kế readiness đủ phản ánh điều kiện phục vụ nhưng không làm quá nhiều truy vấn nặng. Nếu cache chỉ là thành phần tối ưu, ứng dụng có thể **phục vụ không cần cache** và readiness không nên thất bại chỉ vì Redis mất; lab cố tình coi Redis là dependency bắt buộc để quan sát rõ toàn bộ luồng.
+In real systems, design readiness to reflect actual serving requirements without running heavy queries. If a cache is purely an optimization, the app may **serve degraded without cache** and readiness need not fail on Redis loss; this lab deliberately treats Redis as a mandatory dependency so the entire flow is observable.
 
-## 4. depends_on: service_healthy chỉ chặn race lúc startup
+## 4. `depends_on: service_healthy` Only Prevents Startup Races
 
-Nếu chỉ dùng:
+If you only write:
 
 ```yaml
 services:
@@ -168,7 +168,7 @@ services:
       - db
 ```
 
-Compose khởi động `db` trước `api` nhưng không tự xác nhận PostgreSQL đã sẵn sàng trả lời SQL. Cần dùng điều kiện dài:
+Compose starts `db` before `api` without confirming PostgreSQL is ready for SQL. Use the extended form:
 
 ```yaml
 services:
@@ -180,7 +180,7 @@ services:
         condition: service_healthy
 ```
 
-Docker Compose chờ **healthcheck của DB và Redis** thành công rồi mới khởi động API. Với gateway:
+Docker Compose waits for **DB and Redis healthchecks** to pass before starting `api`. For the gateway:
 
 ```yaml
 services:
@@ -190,26 +190,26 @@ services:
         condition: service_healthy
 ```
 
-Điều này giúp luồng mới lên theo trình tự phù hợp. Tuy nhiên:
+This brings up the fresh stack in an orderly sequence. However:
 
-- `depends_on` **không** bảo đảm DB/cache tiếp tục healthy mãi mãi.
-- Khi cache trở thành unhealthy **sau khi API đã chạy**, Compose **không tự dừng API**.
-- Nếu API không có retry, bất kỳ lỗi kết nối nào sau startup vẫn có thể gây thất bại.
-- `service_healthy` không thay thế validation của password/schema/migration nếu probe quá nông.
-- Compose không trở thành orchestrator tự chữa lành nhiều replica chỉ vì có dependency graph.
-- Một service thiếu healthcheck không thể dùng `service_healthy` như một bằng chứng readiness thực tế.
+- `depends_on` **does not** keep DB/cache healthy forever.
+- When `cache` becomes unhealthy **after `api` is already running**, Compose **does not stop `api`**.
+- Without retries in `api`, any post-startup connection hiccup still causes failures.
+- `service_healthy` does not replace validating passwords/schemas/migrations if the probe is too shallow.
+- Compose does not become a self-healing multi-replica orchestrator just because it has a dependency graph.
+- A service without a healthcheck cannot use `service_healthy` as meaningful readiness proof.
 
-### 4.1. Các điều kiện khác
+### 4.1. Other Conditions
 
-| `depends_on.condition` | Chờ điều gì? | Ví dụ |
+| `depends_on.condition` | What does it wait for? | Example |
 |---|---|---|
-| `service_started` | Dependency đã start, chưa nhất thiết ready | Một service rất đơn giản |
-| `service_healthy` | Healthcheck dependency trả thành công | API chờ DB/cache |
-| `service_completed_successfully` | Công việc dependency hoàn tất với exit code 0 | API chờ job migration bắt buộc |
+| `service_started` | Dependency container started, not necessarily ready | A very simple service |
+| `service_healthy` | Dependency healthcheck passes | API waiting on DB/cache |
+| `service_completed_successfully` | Dependency task exited with code 0 | API waiting on mandatory migration job |
 
-Nếu cần migration, đồ thị có thể là **db healthy → migrate exit 0 → api healthy → edge**. Nhưng đừng cho API và migrator cùng sửa schema không kiểm soát; migration là bước thay đổi dữ liệu có quản trị riêng.
+When migrations are needed, the graph can look like **db healthy → migrate exit 0 → api healthy → edge**. Never let API instances and migrators mutate schemas concurrently without coordination; migrations are controlled data changes.
 
-### 4.2. Hai ý nghĩa khác nhau của restart
+### 4.2. Two Different Meanings of `restart`
 
 ```yaml
 services:
@@ -221,118 +221,118 @@ services:
         restart: true
 ```
 
-- `services.api.restart: unless-stopped` là **restart policy của container API** khi process thoát/theo quy tắc Engine.
-- `depends_on.db.restart: true` liên quan đến việc Compose **chủ động** cập nhật hoặc restart dependency bằng một thao tác Compose rõ ràng; **không phải** một cơ chế tự restart API bất cứ khi nào DB báo unhealthy.
+- `services.api.restart: unless-stopped` is the **API container's restart policy** when the process exits per Engine rules.
+- `depends_on.db.restart: true` applies when Compose **explicitly** updates or restarts a dependency via a Compose operation; it is **not** a watchdog that restarts `api` whenever `db` turns unhealthy.
 
-Trong lab chính, chúng ta **không cần** `depends_on.*.restart: true` vì API phải tự xử lý kết nối gián đoạn; điều này giúp quan sát rõ giá trị của retry.
+In the main lab, we **do not need** `depends_on.*.restart: true` because `api` handles transient outages itself, letting us clearly observe the value of retries.
 
-## 5. Retry trong API: bảo vệ giai đoạn sau startup
+## 5. Retries in the API: Protecting the Post-Startup Phase
 
-Một client database thường giữ connection/pool. Khi PostgreSQL hoặc Redis restart, connection cũ có thể hỏng. Ngay cả khi DB đã healthy trước khi API khởi động, lỗi vẫn có thể xảy ra bất kỳ lúc nào.
+Database clients commonly hold connections or pools. When PostgreSQL or Redis restarts, existing connections break. Even when the DB was healthy at API startup, failures can happen anytime afterward.
 
-### 5.1. Quy trình một request có retry
+### 5.1. Flow of a Request with Retries
 
 ```mermaid
 flowchart TD
-    Start["GET /work từ client"]
-    Try["Kiểm tra SQL + Redis<br/>mỗi thao tác có timeout"]
-    OK{"Thành công?"}
-    Classify{"Lỗi có thể phục hồi<br/>và request an toàn để retry?"}
-    Limit{"Còn attempt và<br/>time budget?"}
-    Sleep["Chờ backoff + jitter"]
+    Start["GET /work from client"]
+    Try["Check SQL + Redis<br/>each operation has a timeout"]
+    OK{"Succeeded?"}
+    Classify{"Recoverable error<br/>and safe to retry?"}
+    Limit{"Attempts and<br/>time budget left?"}
+    Sleep["Wait backoff + jitter"]
     Success["HTTP 200"]
-    Fail["HTTP 503/5xx phù hợp<br/>ghi log/metric, không lộ secret"]
+    Fail["Appropriate HTTP 503/5xx<br/>log/metric, leak no secrets"]
     Start --> Try --> OK
-    OK -->|"Có"| Success
-    OK -->|"Không"| Classify
-    Classify -->|"Không"| Fail
-    Classify -->|"Có"| Limit
-    Limit -->|"Có"| Sleep --> Try
-    Limit -->|"Không"| Fail
+    OK -->|"Yes"| Success
+    OK -->|"No"| Classify
+    Classify -->|"No"| Fail
+    Classify -->|"Yes"| Limit
+    Limit -->|"Yes"| Sleep --> Try
+    Limit -->|"No"| Fail
 ```
 
-Retry hiệu quả khi lỗi là **tạm thời**, thao tác có thể **lặp lại an toàn** và còn thời gian cho client. Không nên retry vô hạn vì điều đó giữ request, tăng connection và gây tải bổ sung đúng khi dependency đang gặp sự cố.
+Retries help when errors are **transient**, the operation is **safe to repeat**, and the client still has time budget left. Never retry endlessly: doing so ties up requests, multiplies connections, and piles load onto a struggling dependency.
 
-### 5.2. Phân loại lỗi trước khi thử lại
+### 5.2. Classifying Errors Before Retrying
 
-| Loại lỗi | Có nên retry không? | Lý do |
+| Error type | Retry? | Reason |
 |---|---|---|
-| Connection refused khi DB vừa restart | **Có thể**, với giới hạn ngắn | Dependency có thể quay lại nhanh |
-| Timeout mạng ngắn, connection reset | **Có thể**, nếu thao tác idempotent hoặc có transaction/khóa chống trùng | Lỗi thường mang tính tạm thời |
-| HTTP 503/429 từ dịch vụ downstream | Có thể theo `Retry-After` và chính sách của downstream | Cần tránh tăng tải khi hệ thống quá tải |
-| PostgreSQL serialization failure `40001` hoặc deadlock `40P01` | Có thể retry **cả transaction** theo thiết kế | Retry một statement bên trong transaction lỗi có thể không đúng |
-| Sai mật khẩu/credential `28P01` | **Không** | Retry không sửa secret sai |
-| Tên DB sai, schema thiếu, lỗi SQL syntax | **Không** | Đây là lỗi cấu hình/lập trình/migration |
-| HTTP 400/401/403 bình thường | **Không** | Thường là lỗi request hoặc quyền |
-| Thao tác `POST /charge` tạo giao dịch và không có idempotency key | **Không tùy tiện** | Timeout có thể xảy ra **sau khi hệ thống đã commit** |
-| Migration/DDL gây thay đổi schema | Không coi là retry HTTP thông thường | Cần version ledger, lock và kế hoạch recovery |
+| Connection refused right as DB restarts | **Maybe**, with short cap | Dependency may come back quickly |
+| Brief network timeout, connection reset | **Maybe**, if idempotent or guarded by transaction/dedupe key | Often transient |
+| Downstream HTTP 503/429 | Follow `Retry-After` and downstream policy | Avoid overloading an already stressed service |
+| PostgreSQL serialization failure `40001` or deadlock `40P01` | Retry **the entire transaction** by design | Retrying one statement inside an aborted transaction is invalid |
+| Wrong password/credentials `28P01` | **No** | Retrying will not fix a bad secret |
+| Wrong DB name, missing schema, SQL syntax error | **No** | Config/code/migration bug |
+| Standard HTTP 400/401/403 | **No** | Typically bad request or missing authorization |
+| `POST /charge` creating a transaction without an idempotency key | **Never blindly** | A timeout may happen **after the commit already succeeded** |
+| Schema migration/DDL changes | Not treated as standard HTTP retries | Needs version ledger, locks, and recovery plan |
 
-**Nguyên tắc:** lỗi có thể retry không đồng nghĩa **bất kỳ lệnh nào** cũng có thể lặp lại. Việc gửi email, trừ tiền, tạo đơn hàng hoặc ack message cần idempotency key, deduplication và transaction chính xác.
+**Rule:** a retryable error does not mean **every operation** can be repeated safely. Sending emails, charging cards, creating orders, or acking queues requires idempotency keys, deduplication, and exact transaction boundaries.
 
-### 5.3. Exponential backoff và jitter
+### 5.3. Exponential Backoff and Jitter
 
-Một chuỗi chờ mẫu:
+A sample delay formula:
 
 \[
 d_n = \min(d_{\max},\,d_0 \cdot 2^{n-1}) + U(0,\epsilon)
 \]
 
-Trong đó `d0` là thời gian chờ cơ sở, `dmax` là trần, `U` là phần ngẫu nhiên (jitter). Nếu ba lần thử tạo hai khoảng chờ `0.25s` và `0.5s` cộng jitter nhỏ, một request có thể phục hồi nhanh khi dependency chỉ gián đoạn thoáng qua.
+Where `d0` is the base delay, `dmax` is the cap, and `U` is a random jitter term. Three attempts with two waits of `0.25s` and `0.5s` plus small jitter allow a request to recover swiftly from a brief dependency blip.
 
-Jitter giúp tránh hàng trăm API instance **cùng reconnect ngay một thời điểm**, tạo “thundering herd”. Retry phải có **tối đa số lần thử** và/hoặc deadline toàn request.
+Jitter prevents hundreds of API instances from **reconnecting at the exact same instant** ("thundering herd"). Retries must enforce a **maximum attempt count** and/or an overall request deadline.
 
-### 5.4. Đặt timeout ở nhiều tầng nhưng không vượt ngân sách toàn luồng
+### 5.4. Setting Per-Hop Timeouts Within the End-to-End Budget
 
-Một ví dụ ngân sách minh họa:
+An illustrative timeout budget:
 
-| Tầng | Timeout | Lưu ý |
+| Layer | Timeout | Notes |
 |---|---|---|
-| Client gọi gateway | 15 giây | Deadline tổng cho request người dùng |
-| Nginx đợi API | 12 giây | Không được dài hơn quá mức ngân sách client |
-| API DB connect | 2 giây/lần | Không để socket treo vô hạn |
-| API Redis connect/read | 1 giây/lần | Phân biệt connect và response |
-| API retry | Tối đa 3 lần trên **thao tác đọc an toàn** | Có backoff và dừng khi hết budget |
-| Healthcheck API | 6 giây/lần | Probe chạy một lượt **không retry nhiều lần** |
+| Client calling gateway | 15 seconds | Total deadline for the user request |
+| Nginx waiting on API | 12 seconds | Must not grossly exceed the client's budget |
+| API DB connect | 2 seconds/attempt | Never let sockets hang forever |
+| API Redis connect/read | 1 second/attempt | Bound both connect and response |
+| API retry | Max 3 attempts on **safe read operations** | Uses backoff and stops when budget expires |
+| API healthcheck | 6 seconds/probe | Probe runs once **without long retry loops** |
 
-Các số trên dùng trong lab để dễ quan sát, **không phải SLA production**. Với hệ thống thật, cần tính thời gian query, network, queue, p99 latency, số replica và giới hạn của upstream/client.
+These numbers make lab behavior easy to observe and are **not production SLAs**. Real systems size budgets from query cost, network hops, queues, p99 latency, replica counts, and upstream/client limits.
 
-### 5.5. Đừng retry ở mọi tầng vô điều kiện
+### 5.5. Do Not Stack Retries Unconditionally at Every Layer
 
-Nếu Nginx retry 3 lần, API retry 3 lần và DB driver cũng tự retry 3 lần, một request có thể tạo tới **27 lượt truy cập** trước khi trả lỗi. Điều này khiến sự cố trầm trọng hơn.
+If Nginx retries 3 times, the API retries 3 times, and the DB driver also retries 3 times, a single user request can trigger **27 attempts** before failing—worsening an outage.
 
-Trong lab, **Nginx không cấu hình proxy retry**; API chịu trách nhiệm retry read-only của PostgreSQL/Redis. Production cần phân chia chính sách retry rõ ràng ở **một hoặc rất ít tầng**, có tính đến idempotency và tổng ngân sách.
+In the lab, **Nginx does not retry upstream requests**; the API handles bounded read-only retries for PostgreSQL/Redis. Production systems must assign retry responsibility cleanly to **one or very few layers**, accounting for idempotency and total budgets.
 
-## 6. Một luồng đầy đủ khi một dependency biến mất
+## 6. Walking Through a Dependency Outage End to End
 
-Khi stack đã healthy và Redis bất ngờ tắt:
+Once the stack is healthy and Redis abruptly stops:
 
-1. Container `api` **không tự dừng**; HTTP `/live` vẫn trả 200.
-2. `api /ready` thử Redis một lần, thất bại và trả 503.
-3. Docker healthcheck API có thể dần đánh dấu `unhealthy` sau `retries`.
-4. Container `edge` vẫn có thể healthy nếu probe của nó chỉ kiểm tra **Nginx local**.
-5. Client gọi `edge /work`: Nginx chuyển request tới API; API thử kết nối Redis với backoff có giới hạn.
-6. Nếu Redis trở lại trong ngân sách, request **có thể** thành công; nếu không, API trả 503 có kiểm soát.
-7. Khi Redis được start lại, `api /ready` và `/work` có thể phục hồi **mà không cần recreate API**.
+1. The `api` container **does not exit**; HTTP `/live` keeps returning 200.
+2. `api /ready` probes Redis once, fails, and returns 503.
+3. Docker's healthcheck marks `api` as `unhealthy` after `retries` failures.
+4. `edge` can remain `healthy` if its probe only checks **local Nginx**.
+5. A client calls `edge /work`: Nginx forwards to `api`; `api` retries Redis with bounded backoff.
+6. If Redis returns within budget, the request **can** succeed; otherwise `api` returns a controlled 503.
+7. Once Redis starts back up, `api /ready` and `/work` recover **without recreating `api`**.
 
-Đây là cơ chế phối hợp: healthcheck **phát hiện**, dependency gate **điều phối startup**, retry **tạo cơ hội phục hồi sau startup**.
+This is the coordination model: healthchecks **detect**, dependency gates **order startup**, and retries **enable post-startup recovery**.
 
-> **Cảnh báo:** gateway healthy không chứng minh đường backend healthy. Muốn kiểm thử **toàn luồng**, phải gọi endpoint đi qua gateway xuống các dependency thực tế, ngoài việc quan sát `docker compose ps`.
+> **Warning:** a healthy gateway does not prove the backend path is healthy. To verify **end-to-end**, call endpoints through the gateway all the way to real dependencies instead of reading `docker compose ps` alone.
 
-## 7. Lab tự chứa: Nginx → Python API → PostgreSQL + Redis
+## 7. Self-Contained Lab: Nginx → Python API → PostgreSQL + Redis
 
-Bài lab dùng các thành phần phổ biến:
+The lab uses common components:
 
-- `edge`: image `nginx:stable-alpine`, proxy HTTP sang API.
-- `api`: image dev build từ `python:3.12-slim`, dùng `psycopg 3` và `redis-py`.
-- `db`: `postgres:17-alpine`, nhận password từ file secret, dữ liệu trong named volume.
-- `cache`: `redis:7.4-alpine`, bật AOF trong named volume.
-- Default network của project: DNS giữa các service, **không công bố** cổng DB/Redis ra host.
+- `edge`: `nginx:stable-alpine`, proxying HTTP to the API.
+- `api`: dev image built from `python:3.12-slim`, using `psycopg 3` and `redis-py`.
+- `db`: `postgres:17-alpine`, reading its password from a secret file, storing data in a named volume.
+- `cache`: `redis:7.4-alpine`, with AOF enabled on a named volume.
+- Default project network: service DNS across services, **without publishing** DB/Redis ports to the host.
 
-Chỉ dùng **dữ liệu giả trong lab**. Build image API cần truy cập package repository để cài các dependency Python được pin trong `requirements.txt`; với môi trường offline cần prebuild image theo quy trình có sẵn. Không chạy lab này trên production hoặc dùng mật khẩu production.
+Use **dummy lab data only**. Building the API image requires package-index access for the pinned Python packages in `requirements.txt`; offline environments should prebuild via an internal workflow. Never run this lab in production or with production passwords.
 
-### 7.1. Cấu trúc thư mục
+### 7.1. Directory Structure
 
-Tạo workspace thực hành riêng:
+Create an isolated workspace:
 
 ```text
 multi-tier-retry-lab/
@@ -346,7 +346,7 @@ multi-tier-retry-lab/
     └── db_password.txt
 ```
 
-Mật khẩu demo trong `secrets/db_password.txt` phải được tạo **trước** khi gọi Compose.
+The demo password in `secrets/db_password.txt` must exist **before** invoking Compose.
 
 Bash/Zsh:
 
@@ -362,18 +362,18 @@ New-Item -ItemType Directory -Force -Path nginx, secrets
 Set-Content -Path secrets/db_password.txt -Value 'local-training-password' -NoNewline -Encoding Ascii
 ```
 
-Không commit file secret vào Git. Nếu đưa lab vào repository, cấu hình ignore và chính sách cấp secret riêng; đừng dùng mật khẩu demo trong bất kỳ môi trường chia sẻ nào.
+Never commit secret files to Git. If checking the lab into a repository, add ignore rules and inject secrets separately; never use demo passwords in shared environments.
 
-### 7.2. requirements.txt
+### 7.2. `requirements.txt`
 
 ```text
 psycopg[binary]==3.2.6
 redis==5.2.1
 ```
 
-`psycopg` hỗ trợ kết nối PostgreSQL thật; `redis` cung cấp Redis client có timeout rõ ràng. Hai phiên bản được pin để bản build minh họa có thể tái tạo hơn so với cài `latest`, không phải yêu cầu sử dụng chúng lâu dài không cập nhật. Trong dự án thật cần quy trình kiểm tra bản vá bảo mật và cập nhật lockfile.
+`psycopg` connects to real PostgreSQL; `redis` provides a Redis client with explicit timeouts. Pinning both versions keeps builds more reproducible than `latest`, though it is not a permanent exemption from updates. Real projects need security patching and lockfile updates.
 
-### 7.3. Dockerfile cho API
+### 7.3. `Dockerfile` for the API
 
 ```dockerfile
 FROM python:3.12-slim
@@ -391,11 +391,11 @@ EXPOSE 8000
 CMD ["python", "-u", "/app/app.py"]
 ```
 
-Không cài `curl` vào image chỉ để healthcheck. Image đã có `python` nên probe gọi `urllib.request` thuộc thư viện chuẩn. User không phải root có thể lắng nghe cổng 8000; với file-backed secret, cần kiểm tra quyền đọc thực tế dưới UID 10001 trên môi trường đang dùng.
+Do not install `curl` into the image solely for healthchecks. Python is already present, so the probe uses `urllib.request` from the standard library. The non-root user can bind container port 8000; for file-backed secrets, verify UID 10001 can read the mounted file in your environment.
 
-### 7.4. app.py — readiness và retry có giới hạn
+### 7.4. `app.py` — Readiness and Bounded Retries
 
-Tạo `app.py`:
+Create `app.py`:
 
 ```python
 import json
@@ -419,7 +419,7 @@ DB_PASSWORD_FILE = Path(os.environ.get(
 
 
 def check_dependencies_once():
-    """Kiểm tra SQL thật và Redis PING, không thay đổi dữ liệu."""
+    """Run real SQL and Redis PING without mutating data."""
     password = DB_PASSWORD_FILE.read_text(encoding="utf-8").rstrip("\r\n")
 
     with psycopg.connect(
@@ -450,7 +450,7 @@ def check_dependencies_once():
 
 
 def is_transient(exc):
-    """Chỉ retry lỗi kết nối tạm, không retry sai credential/schema."""
+    """Retry only transient connection errors, never bad credentials/schema."""
     if isinstance(exc, psycopg.OperationalError):
         sqlstate = getattr(exc, "sqlstate", None)
         return (
@@ -470,7 +470,7 @@ def is_transient(exc):
 
 
 def check_with_bounded_retry():
-    # Chỉ cho phép trên phép kiểm tra READ-ONLY của lab.
+    # Safe only for the lab's READ-ONLY verification.
     for attempt in range(1, 4):
         try:
             check_dependencies_once()
@@ -505,7 +505,7 @@ class Handler(BaseHTTPRequestHandler):
 
         if self.path == "/ready":
             try:
-                # Probe readiness nhanh: không tạo vòng retry dài.
+                # Fast readiness probe: avoid long retry loops.
                 check_dependencies_once()
             except Exception as exc:
                 print(
@@ -521,7 +521,7 @@ class Handler(BaseHTTPRequestHandler):
 
         if self.path == "/work":
             try:
-                # Request demo chỉ SELECT 1/PING: retry không tạo dữ liệu trùng.
+                # Demo request runs SELECT 1 / PING only: retrying creates no duplicates.
                 check_with_bounded_retry()
             except Exception as exc:
                 print(
@@ -548,25 +548,25 @@ print("[START] api listening on :8000", flush=True)
 ThreadingHTTPServer(("0.0.0.0", 8000), Handler).serve_forever()
 ```
 
-**Vì sao tách hai hàm kiểm tra?**
+**Why separate the two check functions?**
 
-- `check_dependencies_once` thực hiện **một** lượt SQL `SELECT 1` và Redis `PING`. Nó phù hợp để dùng cho readiness vì healthcheck vốn đã chạy định kỳ; thêm nhiều vòng retry trong từng healthcheck sẽ kéo dài probe và tạo thêm tải.
-- `check_with_bounded_retry` dùng cho request `/work`, tối đa 3 lượt, có backoff và jitter. Khi dependency lỗi lâu, API kết thúc có kiểm soát với HTTP 503 thay vì treo vô hạn.
-- Hàm `is_transient` chỉ là **mẫu phân loại tối thiểu** cho lab. Production phải xem SQLSTATE, giai đoạn transaction, lỗi TLS/auth, idempotency, tổng deadline và chính sách thư viện client.
-- `/live` không gọi DB/cache, vì process còn sống không đồng nghĩa dependency sẵn sàng.
-- Log chỉ in **loại exception**, không in password/connection URI hoặc secret content.
-- Mỗi request mở kết nối mới để lab dễ đọc; ứng dụng thật nên cân nhắc **connection pool**, giới hạn tổng số kết nối, pool timeout và cơ chế làm mới connection đã hỏng.
+- `check_dependencies_once` executes **one** SQL `SELECT 1` and Redis `PING`. It fits `/ready` because the healthcheck already runs periodically; nesting retry loops inside every healthcheck extends probes and adds load.
+- `check_with_bounded_retry` serves `/work`, capped at 3 attempts with backoff and jitter. During extended outages, the API returns a clean HTTP 503 instead of hanging indefinitely.
+- `is_transient` is a **minimal classification pattern** for the lab. Production must account for SQLSTATEs, transaction state, TLS/auth errors, idempotency, overall deadlines, and client library policies.
+- `/live` skips DB/cache because a live process does not imply dependencies are ready.
+- Logs print only the **exception class**, never passwords, connection URIs, or secret contents.
+- Each request opens a fresh connection for readability; real apps should use **connection pooling**, max connection caps, pool timeouts, and stale-connection eviction.
 
-**Giới hạn:** ví dụ trên không xử lý request-id, cancellation khi client ngắt hoặc circuit breaker; không dùng nguyên dạng làm API production. Quan trọng hơn, **chỉ retry phép đọc an toàn** ở `/work`. Với ghi dữ liệu, phải có chính sách idempotency/transaction cụ thể.
+**Limitations:** This example omits request IDs, client-disconnect cancellation, and circuit breakers; do not copy it directly into production. Above all, **`/work` only retries safe reads**. Writes require explicit idempotency and transaction policies.
 
-### 7.5. Cấu hình Nginx: nginx/default.conf
+### 7.5. Nginx Configuration: `nginx/default.conf`
 
 ```nginx
 server {
     listen 8080;
 
-    # Docker embedded DNS trong default network của container.
-    # Dùng biến để tên api được tra lại, tránh bám IP container cũ.
+    # Docker embedded DNS inside the container's default network.
+    # Use a variable so `api` is re-resolved instead of pinning an old container IP.
     resolver 127.0.0.11 valid=5s ipv6=off;
 
     location = /live {
@@ -585,11 +585,11 @@ server {
 }
 ```
 
-Nginx ở đây **chỉ proxy** các yêu cầu tới API, không tự retry POST/GET sang nhiều upstream. Tên `api` được resolve bằng Docker embedded DNS `127.0.0.11` trong network Compose. Việc dùng biến trong `proxy_pass` là lựa chọn cho lab để tránh phụ thuộc một IP upstream cũ khi API được recreate.
+Nginx here **only proxies** requests to the API and does not retry requests across multiple upstreams. `api` resolves via Docker's embedded DNS `127.0.0.11` on the Compose network. Using a variable in `proxy_pass` avoids holding an old upstream IP if `api` is recreated.
 
-`/live` là endpoint Nginx local. Khi Redis hỏng, `edge /live` **vẫn có thể trả 200** dù `edge /ready` (proxy xuống API) trả 503. Điều này là chủ ý để minh họa sự khác nhau giữa health của gateway và health toàn chuỗi.
+`/live` is a local Nginx endpoint. When Redis fails, `edge /live` **can still return 200** while `edge /ready` (proxied to `api`) returns 503. This intentionally demonstrates the difference between gateway health and full-chain health.
 
-### 7.6. compose.yaml đầy đủ
+### 7.6. Complete `compose.yaml`
 
 ```yaml
 name: multi-tier-retry-lab
@@ -686,29 +686,29 @@ secrets:
     file: ./secrets/db_password.txt
 ```
 
-### 7.7. Phân tích các ranh giới trong cấu hình
+### 7.7. Analyzing Boundaries in the Configuration
 
-| Service | Kiểm tra health | Dependency lúc khởi động | Có host port? | Lưu dữ liệu |
+| Service | Healthcheck | Startup dependencies | Host port? | Persistence |
 |---|---|---|---|---|
-| `db` | `pg_isready` trong container | Không | Không | `db_data` |
-| `cache` | `redis-cli ping` trong container | Không | Không | `cache_data` |
-| `api` | Python GET `127.0.0.1:8000/ready` | Chờ `db` và `cache` healthy | Không | Không ghi bền trong lab |
-| `edge` | Nginx GET `127.0.0.1:8080/live` | Chờ `api` healthy | **Có**, loopback 18080 | Bind config read-only |
+| `db` | `pg_isready` inside container | None | No | `db_data` |
+| `cache` | `redis-cli ping` inside container | None | No | `cache_data` |
+| `api` | Python GET `127.0.0.1:8000/ready` | Waits for `db` and `cache` healthy | No | No durable writes in lab |
+| `edge` | Nginx GET `127.0.0.1:8080/live` | Waits for `api` healthy | **Yes**, loopback 18080 | Read-only config bind |
 
-**Những chi tiết cần giữ khi áp dụng sang dự án thật:**
+**Details to carry forward into real projects:**
 
-- `api` mở kết nối qua `db:5432` và `cache:6379` trên network nội bộ. Không dùng `localhost` để tìm container khác.
-- Healthcheck của `api` gọi **container port 8000**, không gọi host port 18080.
-- `db` và `api` được cấp secret file; `cache` và `edge` không tự nhận secret đó.
-- `db_data`/`cache_data` giữ dữ liệu qua recreate thông thường; đây không phải cơ chế backup.
-- `restart: unless-stopped` của API không làm nó tự restart chỉ vì health chuyển unhealthy.
-- Nginx healthcheck đo Nginx local; người vận hành phải thử `GET /work` để kiểm tra end-to-end.
+- `api` connects via `db:5432` and `cache:6379` on the internal network. Never use `localhost` to reach another container.
+- `api`'s healthcheck calls **container port 8000**, not host port 18080.
+- `db` and `api` receive the secret file; `cache` and `edge` do not.
+- `db_data`/`cache_data` preserve data across ordinary recreates; they are not backups.
+- `restart: unless-stopped` on `api` does not restart it just because health turns `unhealthy`.
+- Nginx's healthcheck only checks local Nginx; operators must call `GET /work` to verify end-to-end.
 
-## 8. Chạy lab: quan sát startup gate và luồng thành công
+## 8. Running the Lab: Observing Startup Gates and Happy Path
 
 ### 8.1. Preflight
 
-Đứng trong thư mục `multi-tier-retry-lab`, đã tạo đủ các tệp nói trên:
+From inside `multi-tier-retry-lab` with all files created:
 
 ```bash
 docker compose version
@@ -719,18 +719,18 @@ docker compose up -d --build --wait --wait-timeout 120
 docker compose ps
 ```
 
-`--wait` và `--wait-timeout` yêu cầu phiên bản Docker Compose hỗ trợ. Nếu CLI cũ, dùng:
+`--wait` and `--wait-timeout` require supporting Compose versions. On older CLIs, use:
 
 ```bash
 docker compose up -d --build
 docker compose ps
 ```
 
-sau đó theo dõi trạng thái/log một cách có giới hạn thời gian. `docker compose config --quiet` chỉ kiểm tra Compose model, không kiểm tra package Python, quyền secret, password DB hoặc endpoint thật.
+and poll status/logs with a deadline. `docker compose config --quiet` validates the Compose model, not Python packages, secret permissions, DB passwords, or live endpoints.
 
-Lần đầu chạy có thể mất thời gian để pull image và cài `requirements.txt`. API chỉ được khởi động khi DB/cache healthy; Nginx chỉ được khởi động khi API healthy.
+The first run may take a bit to pull images and install `requirements.txt`. `api` starts only once `db` and `cache` are healthy; `edge` starts only once `api` is healthy.
 
-### 8.2. Gọi đủ ba endpoint từ Docker host local
+### 8.2. Calling All Three Endpoints from the Local Docker Host
 
 ```bash
 curl -i http://127.0.0.1:18080/live
@@ -738,27 +738,27 @@ curl -i http://127.0.0.1:18080/ready
 curl -i http://127.0.0.1:18080/work
 ```
 
-Kết quả dự kiến:
+Expected output:
 
-| Endpoint | Mã HTTP | Nội dung minh họa | Ý nghĩa |
+| Endpoint | HTTP code | Sample body | Meaning |
 |---|---|---|---|
-| `/live` | 200 | `edge alive` | Nginx đang nhận HTTP |
-| `/ready` | 200 | `{"ready": true}` | API kết nối/query SQL và Redis PING được |
-| `/work` | 200 | `{"status":"ok","database":"ok","cache":"ok"}` | Request qua Nginx → API → DB/cache thành công |
+| `/live` | 200 | `edge alive` | Nginx is serving HTTP |
+| `/ready` | 200 | `{"ready": true}` | API can run SQL query and Redis PING |
+| `/work` | 200 | `{"status":"ok","database":"ok","cache":"ok"}` | Request through Nginx → API → DB/cache succeeded |
 
-`127.0.0.1:18080` là loopback của **Docker host**. Nếu dùng remote Docker context, port đó nằm trên server chạy Engine, không tự xuất hiện ở laptop. Khi ấy có thể thử endpoint API từ chính container để tránh nhầm network:
+`127.0.0.1:18080` is the **Docker host's** loopback. On a remote Docker context, that port sits on the Engine host rather than your laptop. You can then test the API from inside its container to avoid network confusion:
 
 ```bash
 docker compose exec api python -c "import urllib.request; print(urllib.request.urlopen('http://127.0.0.1:8000/work', timeout=10).read().decode().strip())"
 ```
 
-Trên Windows PowerShell có thể thay lệnh curl bằng:
+On Windows PowerShell, you can substitute:
 
 ```powershell
 (Invoke-WebRequest -Uri 'http://127.0.0.1:18080/work').Content
 ```
 
-### 8.3. Xem healthcheck thực tế
+### 8.3. Inspecting Live Healthchecks
 
 ```bash
 docker compose ps
@@ -768,57 +768,57 @@ docker compose logs --tail=50 api
 docker compose logs --tail=50 edge
 ```
 
-Trên Bash/Zsh, xem Docker health metadata:
+In Bash/Zsh, inspect Docker health metadata:
 
 ```bash
 docker inspect "$(docker compose ps -q api)" \
   --format '{{json .State.Health}}'
 ```
 
-Trên PowerShell:
+In PowerShell:
 
 ```powershell
 $id = docker compose ps -q api
 docker inspect $id --format '{{json .State.Health}}'
 ```
 
-`State.Health.Log` chứa những bản ghi gần đây của probe, exit code và output. Docker giới hạn output lưu từ mỗi probe; đừng in secrets trong healthcheck vì metadata có thể được người có quyền Docker Engine đọc.
+`State.Health.Log` records recent probe runs, exit codes, and outputs. Docker truncates and stores probe output; never print secrets in healthchecks since anyone with Docker Engine access can read metadata.
 
-**Lưu ý:** `docker compose logs api` chứa stdout/stderr của process API, còn `State.Health` chứa kết quả thực thi healthcheck. Hai nguồn thông tin bổ trợ nhau.
+**Note:** `docker compose logs api` shows the API process's stdout/stderr, whereas `State.Health` holds healthcheck probe results. Both complement each other.
 
-### 8.4. Thử DNS và cổng nội bộ
+### 8.4. Testing DNS and Internal Ports
 
-Trong API container:
+From the API container:
 
 ```bash
 docker compose exec api python -c "import socket; print('db_ip',socket.gethostbyname('db')); print('cache_ip',socket.gethostbyname('cache'))"
 ```
 
-Lệnh trên chỉ chứng minh DNS phân giải tên service trong Docker network. Nó **không** chứng minh password PostgreSQL đúng hoặc Redis xử lý PING thành công. Để kiểm chứng SQL/Redis, dùng `/ready` và `/work` của lab.
+This only proves Docker network DNS resolves service names. It does **not** prove PostgreSQL passwords work or Redis accepts `PING`. Use `/ready` and `/work` to verify SQL/Redis behavior.
 
-## 9. Tiêm lỗi Redis: kiểm tra phục hồi sau startup
+## 9. Fault Injection on Redis: Verifying Post-Startup Recovery
 
-Đây là phần quan trọng nhất: **startup dependency gate đã hoàn thành**, giờ cache gặp sự cố. Không cần sửa YAML, không cần xóa data volume.
+This is the key experiment: **the startup dependency gate is long done**, and now `cache` fails. No YAML edits or volume deletions are needed.
 
-### 9.1. Dừng riêng Redis
+### 9.1. Stopping Only Redis
 
 ```bash
 docker compose stop cache
 docker compose ps
 ```
 
-Đây là lệnh chủ ý dừng **cache container** của project lab. Không dùng trên môi trường có dữ liệu/người dùng thật mà không có kế hoạch gián đoạn.
+This intentionally stops the **lab cache container**. Never run this against real user traffic without a planned outage.
 
-Dự kiến:
+Expected:
 
-- `cache` chuyển trạng thái stopped/exited.
-- `api` vẫn chạy vì `depends_on` **không tự dừng API khi cache mất**.
-- `edge` có thể tiếp tục `healthy` vì healthcheck local Nginx không gọi Redis.
-- `api /live` vẫn 200.
-- `api /ready` thất bại khi Redis không còn nhận kết nối, trả 503.
-- `api /work` thử lại một số lần an toàn rồi trả 503 nếu cache chưa hồi phục.
+- `cache` transitions to stopped/exited.
+- `api` stays running because `depends_on` **does not stop the API when cache dies**.
+- `edge` can stay `healthy` since local Nginx healthcheck does not call Redis.
+- `api /live` keeps returning 200.
+- `api /ready` fails when Redis stops accepting connections, returning 503.
+- `api /work` retries safely a few times and then returns 503 if cache has not recovered.
 
-### 9.2. Xem ba tầng cùng lúc
+### 9.2. Observing All Three Tiers Together
 
 ```bash
 curl -i http://127.0.0.1:18080/live
@@ -828,33 +828,33 @@ docker compose ps
 docker compose logs --tail=80 api
 ```
 
-Dự kiến sau khi cache đã tắt:
+Expected while `cache` is stopped:
 
-| Kiểm tra | Kết quả | Cách hiểu |
+| Check | Result | Interpretation |
 |---|---|---|
-| `edge /live` | 200 | Proxy còn hoạt động |
-| `edge /ready` | 503 | Backend API không đủ điều kiện phục vụ |
-| `edge /work` | 503 sau các retry có giới hạn | Dependency bắt buộc chưa phục hồi |
-| `docker compose ps api` | Có thể `Up (unhealthy)` sau đủ lượt probe | Healthcheck phát hiện lỗi, nhưng API vẫn chạy |
-| API logs | Một vài `[RETRY]` với tên loại lỗi | Retry đã xảy ra, không nuốt lỗi mãi |
+| `edge /live` | 200 | Proxy is still running |
+| `edge /ready` | 503 | Backend API is not fit to serve |
+| `edge /work` | 503 after bounded retries | Mandatory dependency has not recovered |
+| `docker compose ps api` | Turns `Up (unhealthy)` after enough probes | Healthcheck detected failure, yet API keeps running |
+| API logs | A few `[RETRY]` lines with exception class | Retries occurred without looping forever |
 
-Đọc health metadata nếu cần:
+Inspect health metadata if needed:
 
 ```bash
 docker inspect "$(docker compose ps -q api)" \
   --format '{{json .State.Health}}'
 ```
 
-Nếu chạy quá sớm ngay sau `stop cache`, API có thể chưa bị đánh dấu unhealthy vì cần đủ số lần probe thất bại. Tuy nhiên `/ready` và `/work` sẽ phản ánh trạng thái dependency tại thời điểm gọi.
+If checked immediately after `stop cache`, `api` may not yet show `unhealthy` until `retries` probes fail. However, `/ready` and `/work` reflect live dependency state right away.
 
-### 9.3. Khôi phục cache, không recreate API
+### 9.3. Restoring Cache Without Recreating the API
 
 ```bash
 docker compose start cache
 docker compose ps
 ```
 
-Chờ Redis nhận kết nối, rồi thử:
+Wait until Redis accepts connections, then test:
 
 ```bash
 curl -i http://127.0.0.1:18080/ready
@@ -862,62 +862,62 @@ curl -i http://127.0.0.1:18080/work
 docker compose ps
 ```
 
-Sau khi Redis phục hồi, API có thể kết nối lại và trả HTTP 200. Health API có thể chuyển lại `healthy` sau một lượt probe thành công. **Không cần `docker compose restart api` chỉ để API mở một kết nối DB/Redis mới**, bởi code lab kết nối lại theo từng yêu cầu.
+Once Redis recovers, the API reconnects and returns HTTP 200. API health returns to `healthy` after a passing probe. **You do not need `docker compose restart api` just to open fresh DB/Redis connections**, because the lab opens connections per request.
 
-Nếu bạn dùng connection pool production, cần xác minh driver/pool biết loại bỏ connection cũ, tạo mới và xử lý timeout. Không nên kết luận hệ thống phục hồi chỉ vì `docker compose start cache` trả exit code 0.
+With a production connection pool, verify the driver/pool evicts broken connections, opens new ones, and respects timeouts. Never conclude recovery succeeded merely because `docker compose start cache` exited 0.
 
-### 9.4. Quan sát thời điểm phục hồi
+### 9.4. Observing the Recovery Window
 
-Khôi phục không có nghĩa mọi request đều thành công trong giai đoạn chuyển tiếp. Một request đến **khi cache đang tắt** có thể thất bại sau số lần retry giới hạn, trong khi request đến **sau khi cache healthy** thành công.
+Recovery does not mean every request succeeds during the transition. Requests arriving **while cache is down** fail after bounded retries, whereas requests arriving **after cache is healthy** succeed.
 
-Đó là hành vi hợp lý hơn so với chờ vô hạn. Client production có thể retry ở tầng phù hợp nếu request idempotent, còn API/monitoring cần cung cấp trạng thái 503 rõ ràng.
+That behavior is much better than hanging indefinitely. Production clients can retry at the outer layer if requests are idempotent, while APIs and monitoring expose clear 503 signals.
 
-## 10. Tiêm lỗi DB và xác minh auth thật
+## 10. DB Fault Injection and Verifying Real Authentication
 
-Có thể thực hiện thử nghiệm tương tự với database demo:
+You can run the same test against the demo database:
 
 ```bash
 docker compose stop db
 docker compose ps
 ```
 
-`api /live` vẫn có thể 200, nhưng `/ready` và `/work` trả 503 vì không thể kết nối SQL. Để khôi phục:
+`api /live` keeps returning 200, while `/ready` and `/work` return 503 because SQL fails. To recover:
 
 ```bash
 docker compose start db
 docker compose ps
 ```
 
-Khi PostgreSQL đã nhận kết nối và app xác thực được, API có thể phục hồi mà không cần recreate. PostgreSQL có thể cần recovery nếu trước đó dừng không sạch; dùng stop bình thường thay vì kill để thử nghiệm.
+Once PostgreSQL accepts connections and authenticates `api`, `api` recovers without recreating. PostgreSQL may run crash recovery if killed uncleanly; use normal `stop` rather than `kill` in tests.
 
-**Điểm cần kiểm chứng:** `db` healthy bằng `pg_isready` **không đồng nghĩa mật khẩu của `labuser` đúng**. Endpoint `api /ready` của lab có `psycopg.connect` và `SELECT 1` nên phát hiện thêm vấn đề authentication/SQL, dù vẫn chưa kiểm tra schema nghiệp vụ.
+**Key verification point:** `db` being `healthy` via `pg_isready` **does not mean `labuser`'s password is right**. The lab's `api /ready` runs `psycopg.connect` and `SELECT 1`, catching auth/SQL errors too—though it still does not validate business schemas.
 
-### 10.1. Thay password file không tự rotate DB account
+### 10.1. Changing the Password File Does Not Rotate the DB Account
 
-Tệp `secrets/db_password.txt` dùng cho khởi tạo PostgreSQL qua `POSTGRES_PASSWORD_FILE`. Khi named volume đã chứa cluster, thay file này rồi restart DB **không tự thay mật khẩu role đã tồn tại**. API có thể mất xác thực vĩnh viễn và retry không giải quyết được.
+`secrets/db_password.txt` initializes PostgreSQL via `POSTGRES_PASSWORD_FILE`. Once the named volume already holds a cluster, editing that file and restarting `db` **does not change the existing role's password**. The API will fail authentication permanently, and retries will not fix it.
 
-Muốn luân chuyển credential cần quy trình thay password trong DB, cập nhật secret của client và kiểm tra cutover an toàn. **Không chạy `down -v` để “reset password”** nếu dữ liệu quan trọng.
+Credential rotation requires changing the password inside the DB, updating client secrets, and executing a safe cutover. **Never run `down -v` to "reset a password"** on important data.
 
-### 10.2. Đọc/ghi thật là phép thử mạnh hơn TCP open
+### 10.2. Real Reads/Writes Are Stronger Checks Than Open TCP
 
-`socket.create_connection(("db",5432))` chỉ chứng minh cổng TCP chấp nhận kết nối; nó không xác minh driver auth, user, database, query hoặc migration. Vì vậy lab dùng `psycopg.connect` + `SELECT 1` ở readiness API.
+`socket.create_connection(("db",5432))` only proves the TCP port accepts connections; it does not check driver auth, user, database, queries, or migrations. That is why the lab uses `psycopg.connect` + `SELECT 1` in API readiness.
 
-Tương tự, `redis-cli ping` kiểm tra Redis process. Nếu ứng dụng sử dụng key permissions, ACL, TLS hoặc cluster topology, phép thử nghiệp vụ có thể cần sâu hơn, nhưng tránh biến healthcheck thành truy vấn nặng hoặc có tác dụng phụ.
+Likewise, `redis-cli ping` tests the Redis process. If your app relies on key permissions, ACLs, TLS, or cluster topology, deeper checks may be needed—just never turn healthchecks into heavy or mutating queries.
 
-## 11. Lỗi gateway sau khi API bị recreate: DNS cũng là một tầng cần theo dõi
+## 11. Gateway Failure After Recreating the API: DNS Is Another Layer to Watch
 
-Một sự cố khác: API được recreate và IP container đổi, nhưng Nginx tiếp tục dùng IP đã resolve trước đó. Bạn có thể thấy:
+Another common incident: `api` is recreated and gets a new container IP, yet Nginx keeps using the previously resolved IP. You see:
 
 ```text
-edge còn chạy
+edge running
 api healthy
 db/cache healthy
 client → 502 Bad Gateway
 ```
 
-Đây có thể là lỗi **routing hoặc DNS cache tại gateway**, không phải API thiếu retry database.
+This is a **gateway routing or DNS cache issue**, not a lack of database retries in the API.
 
-Trong lab, Nginx dùng:
+In the lab, Nginx configures:
 
 ```nginx
 resolver 127.0.0.11 valid=5s ipv6=off;
@@ -928,60 +928,60 @@ location / {
 }
 ```
 
-Để Nginx có thể tra cứu tên service động theo resolver của Docker network, thay vì phụ thuộc mãi vào địa chỉ được resolve khi khởi động.
+This lets Nginx re-lookup the service name dynamically via the Docker network resolver rather than relying indefinitely on the startup-resolved IP.
 
-Khi điều tra môi trường thật:
+When troubleshooting real environments:
 
-1. Kiểm tra `docker compose ps api` và log API.
-2. Kiểm tra Nginx upstream logs và HTTP status 502/504.
-3. Kiểm tra tên service `api` có được phân giải trong network của Nginx không.
-4. Kiểm tra cơ chế DNS caching và phiên bản/config reverse proxy.
-5. Tránh dùng IP container cố định; Docker Compose không cam kết IP không đổi sau recreate.
+1. Check `docker compose ps api` and API logs.
+2. Check Nginx upstream logs and 502/504 responses.
+3. Verify `api` resolves on Nginx's network.
+4. Check DNS caching behavior and reverse proxy version/config.
+5. Avoid fixed container IPs; Docker Compose does not guarantee static IPs across recreates.
 
-**Không giải quyết routing lỗi bằng cách tăng DB retry**, vì đây là một tầng lỗi khác.
+**Never "fix" routing failures by increasing DB retries**, as those are different failure layers.
 
-## 12. Không để việc quan sát tạo ra sự cố mới
+## 12. Do Not Let Observability Cause New Outages
 
-### 12.1. Healthcheck quá nặng
+### 12.1. Overly Heavy Healthchecks
 
-Nếu mỗi API healthcheck query hàng chục bảng, truy vấn dịch vụ ngoài và đọc cả cache, số replica tăng có thể khiến healthcheck tự tạo áp lực lên DB. Nên:
+If every API healthcheck queries dozens of tables, calls external APIs, and reads caches, scaling replicas turns healthchecks into self-inflicted DB load. Instead:
 
-- Dùng endpoint nội bộ nhẹ.
-- Đặt interval hợp lý, timeout hữu hạn.
-- Cân nhắc đo readiness mức dependency tối thiểu và chạy end-to-end synthetic test riêng.
-- Không mutate dữ liệu trong healthcheck.
-- Theo dõi chi phí probe và giới hạn kết nối.
+- Use lightweight internal endpoints.
+- Set reasonable intervals and finite timeouts.
+- Measure minimal dependency readiness and run end-to-end synthetic checks separately.
+- Never mutate data inside healthchecks.
+- Monitor probe cost and connection limits.
 
-Trong lab, API mở kết nối DB và Redis cho mỗi lượt `/ready` để minh họa rõ các tầng. Đây **không phải** lựa chọn tối ưu khi chạy hàng trăm replica.
+In the lab, `api` opens fresh DB and Redis connections on every `/ready` call to clearly illustrate each tier. That is **not** optimal when running hundreds of replicas.
 
-### 12.2. Retry storm
+### 12.2. Retry Storms
 
-Khi Redis quá tải, hàng trăm request cùng retry ngay có thể khiến Redis quá tải hơn. Cần:
+When Redis is overloaded, hundreds of requests retrying immediately overload it further. Use:
 
-- Backoff tăng dần và jitter.
-- Budget chung và giới hạn attempts.
-- Connection pool với max size.
-- Rate limiting hoặc admission control.
-- Circuit breaker khi downstream liên tục lỗi.
-- Không phối hợp nhiều tầng retry theo cách nhân số lần thử ngoài ý muốn.
+- Exponential backoff and jitter.
+- Shared budgets and attempt caps.
+- Connection pools with max-size limits.
+- Rate limiting or admission control.
+- Circuit breakers when downstreams fail continuously.
+- Avoid stacking retries across layers so attempts do not multiply unexpectedly.
 
-### 12.3. Startup gate vô tình chờ vô hạn
+### 12.3. Startup Gates Hanging Indefinitely
 
-Một dependency có healthcheck sai endpoint hoặc gọi binary không tồn tại sẽ không đạt healthy. API/edge có thể không được tạo theo đồ thị. Trong CI, dùng `docker compose up --wait --wait-timeout N` nếu hỗ trợ, theo dõi `State.Health.Log` và fail job sau ngân sách thời gian.
+If a dependency has a broken healthcheck endpoint or missing binary, it never turns `healthy`. API/edge will never start per the graph. In CI, use `docker compose up --wait --wait-timeout N` if supported, inspect `State.Health.Log`, and fail the job after a timeout budget.
 
-Đừng bỏ `service_healthy` chỉ để “cho API lên” trước khi sửa probe; cần xác định liệu lỗi là **healthcheck sai** hay **dependency thật chưa sẵn sàng**.
+Do not remove `service_healthy` just to "let the API start" before fixing the probe; determine whether the bug is a **bad healthcheck** or a **genuinely unready dependency**.
 
-### 12.4. Restart policy bị hiểu nhầm
+### 12.4. Misunderstanding Restart Policies
 
-`restart: always`/`unless-stopped` xử lý một số trường hợp process/container thoát. Nó không thay application retry và không tự restart container chỉ vì Docker health là unhealthy.
+`restart: always`/`unless-stopped` handles certain process/container exits. It does not replace application retries and does not restart containers simply because Docker health reports `unhealthy`.
 
-Trong Compose có thêm `depends_on.<service>.restart: true`, nhưng cơ chế này áp dụng cho **thao tác Compose rõ ràng** trên dependency; không nên suy rằng nó là watchdog khôi phục lỗi runtime.
+Compose also supports `depends_on.<service>.restart: true`, which applies to **explicit Compose operations** on a dependency—do not mistake it for a runtime self-healing watchdog.
 
-## 13. Tình huống mở rộng: migration, worker và dữ liệu bền vững
+## 13. Extended Scenarios: Migrations, Workers, and Persistent Data
 
-### 13.1. Thêm migration job vào luồng
+### 13.1. Adding a Migration Job to the Flow
 
-Nếu API cần bảng schema mới, startup graph có thể là:
+When the API requires new schema tables, the startup graph can be:
 
 ```mermaid
 flowchart LR
@@ -994,40 +994,40 @@ flowchart LR
     API -->|"service_healthy"| EDGE
 ```
 
-Migration nên là công việc một lần có exit code và lịch sử phiên bản. `pg_isready` không kiểm chứng schema; API có thể dùng kiểm tra readiness/query phù hợp nhưng **không tự chạy DDL trên mỗi request**.
+Migrations should be one-off jobs with an exit code and version history. `pg_isready` does not check schemas; the API can verify schema readiness via light queries, but **must never run DDL on every request**.
 
-Khi migration có tác dụng phụ, không dùng retry HTTP thông thường. Dùng version ledger, transaction/lock và điều phối release.
+Because migrations have side effects, never retry them like ordinary HTTP GETs. Use a version ledger, transactions/locks, and coordinated releases.
 
-### 13.2. Worker đọc queue
+### 13.2. Workers Consuming Queues
 
-Với worker lấy message từ Redis/RabbitMQ:
+For workers pulling messages from Redis/RabbitMQ:
 
-- `depends_on` có thể đợi queue broker healthy trước khi worker khởi động.
-- Worker vẫn cần **reconnect/retry** nếu broker restart sau đó.
-- Khi shutdown, worker ngừng claim message mới, hoàn tất/rollback công việc đã nhận và ack theo chính sách queue.
-- Thử lại message cần idempotency để tránh side effect trùng.
+- `depends_on` can wait for the broker to be healthy before starting the worker.
+- The worker still needs **reconnect/retry** if the broker restarts later.
+- On shutdown, stop claiming new messages, finish or roll back active work, and ack per queue policy.
+- Retrying messages requires idempotency to avoid duplicate side effects.
 
-Một queue consumer không nên để healthcheck “healthy” chỉ vì process còn sống trong khi connection tới broker đã mất và không thể xử lý job.
+A queue consumer should not report `healthy` solely because its process is alive if its broker connection is broken and it cannot process work.
 
-### 13.3. Named volumes và lỗi “mất dữ liệu”
+### 13.3. Named Volumes and "Missing Data" Errors
 
-Khi database service được recreate theo cùng project và volume key, named volume thường được gắn lại. Khi đổi project name, Compose có thể tạo **volume khác**; người dùng tưởng database rỗng rồi quy lỗi cho retry hoặc healthcheck.
+When a DB service is recreated under the same project and volume key, its named volume is normally reattached. If you change the project name, Compose creates a **different volume**; users think the DB was wiped and blame retries or healthchecks.
 
-Luôn kiểm tra đúng Docker context, project name và mount trước khi xử lý dữ liệu. Không dùng `docker compose down -v` để sửa dependency timeout. Backup/restore và migration nhất quán là một chủ đề độc lập với liveness/readiness.
+Always verify the Docker context, project name, and mounts before touching data. Never use `docker compose down -v` to fix a dependency timeout. Consistent backups/restores and migrations are separate from liveness/readiness.
 
-## 14. Chẩn đoán toàn chuỗi thay vì chỉ đọc một status
+## 14. Diagnosing the Entire Chain Instead of Reading One Status
 
-### 14.1. Từ ngoài vào trong
+### 14.1. Outside-In Investigation
 
 ```mermaid
 flowchart TD
-    User["Client báo 502/503/timeout"]
-    Edge["Kiểm tra edge /live và Nginx logs"]
-    A["Kiểm tra api /live và /ready"]
-    DB["Kiểm tra db health + SQL auth/query"]
-    Cache["Kiểm tra cache health + PING"]
-    Retry["Kiểm tra retry logs, attempts, timeout"]
-    Fix["Sửa đúng tầng; chạy lại end-to-end /work"]
+    User["Client reports 502/503/timeout"]
+    Edge["Check edge /live and Nginx logs"]
+    A["Check api /live and /ready"]
+    DB["Check db health + SQL auth/query"]
+    Cache["Check cache health + PING"]
+    Retry["Check retry logs, attempts, timeouts"]
+    Fix["Fix the right tier; re-run end-to-end /work"]
     User --> Edge --> A
     A --> DB
     A --> Cache
@@ -1036,20 +1036,20 @@ flowchart TD
     Retry --> Fix
 ```
 
-Một số cách phân biệt:
+Quick diagnostic matrix:
 
-| Edge /live | API /live | API /ready | /work | Giả thuyết đầu tiên |
+| Edge /live | API /live | API /ready | /work | First hypothesis |
 |---|---|---|---|---|
-| 200 | 200 | 200 | 200 | Luồng thử nghiệm đang hoạt động |
-| 200 | 200 | 503 | 503 | DB/cache/auth/schema đang ngăn API ready |
-| 200 | 200 | 200 | 502 từ gateway | Cần kiểm tra Nginx upstream/DNS/route tại thời điểm request |
-| 200 | Không truy cập được | Không truy cập được | 502/504 | API process/container/network có vấn đề |
-| Không truy cập được | 200 từ nội bộ | 200 từ nội bộ | Lỗi ở client host | Gateway/host port/firewall/context |
-| 200 | 200 | 200 | Thỉnh thoảng 503 | Lỗi gián đoạn, race, timeout hoặc khác biệt của phép thử nghiệp vụ |
+| 200 | 200 | 200 | 200 | Test flow is working |
+| 200 | 200 | 503 | 503 | DB/cache/auth/schema blocking API readiness |
+| 200 | 200 | 200 | 502 from gateway | Inspect Nginx upstream/DNS/routing at request time |
+| 200 | Unreachable | Unreachable | 502/504 | API process/container/network issue |
+| Unreachable | 200 internally | 200 internally | Error on client host | Gateway/host port/firewall/context issue |
+| 200 | 200 | 200 | Intermittent 503 | Transient failure, race, timeout, or business check difference |
 
-Đây là **gợi ý chẩn đoán**, không phải chân lý từ một mẫu response. Kết quả giữa các lệnh có thể khác nhau vì hệ thống đổi trạng thái liên tục.
+These are **diagnostic leads**, not absolute guarantees from one response snapshot. Results can shift as the system changes state.
 
-### 14.2. Bộ lệnh quan sát
+### 14.2. Inspection Command Set
 
 ```bash
 docker context show
@@ -1062,157 +1062,157 @@ docker compose logs --tail=100 db
 docker compose logs --tail=100 cache
 ```
 
-Khi container còn tồn tại, đọc health state:
+While the container exists, read its health state:
 
 ```bash
 docker inspect "$(docker compose ps -q api)" \
   --format '{{json .State.Health}}'
 ```
 
-Nếu `docker compose ps -q api` rỗng vì container chưa tạo, không thể inspect bằng ID rỗng; trước tiên xem `docker compose ps -a` và lỗi khởi động/dependency trong CLI.
+If `docker compose ps -q api` is empty because the container was never created, you cannot inspect an empty ID; check `docker compose ps -a` and CLI startup/dependency errors first.
 
-### 14.3. Bảng lỗi thường gặp
+### 14.3. Common Failure Table
 
-| Triệu chứng | Nguyên nhân có thể | Hành động phù hợp |
+| Symptom | Possible cause | Appropriate action |
 |---|---|---|
-| API chưa start dù DB container đã Up | DB chưa healthy hoặc cache chưa healthy | Xem `ps`, log DB/cache, healthcheck output |
-| API healthcheck báo `python: not found` | Image healthcheck không có binary hoặc lệnh sai | Chọn lệnh có trong image, test thủ công |
-| PostgreSQL healthy nhưng API /ready 503 | Sai secret, user, database, query hoặc kết nối API→DB | Kiểm tra role/SQLSTATE, secret file, network; không tăng retries vô hạn |
-| Redis healthy nhưng API /ready 503 | Redis config ACL/TLS khác client, DNS, TCP hoặc auth | Test từ API; so sánh endpoint và client settings |
-| API /live 200 nhưng /ready 503 | Dependency bắt buộc chưa đáp ứng | Xem DB/cache; đây có thể là tín hiệu readiness đúng |
-| Edge /live 200, /work 502 | API unreachable/địa chỉ upstream cũ, Nginx error | Kiểm tra Nginx resolver và network service |
-| API /work 503 vài giây rồi phục hồi | Retry hữu hạn trước khi dependency quay lại | Theo dõi failure rate/latency và điều chỉnh budget |
-| 503 kéo dài dù tăng retry | Lỗi vĩnh viễn hoặc dependency chưa hồi phục | Phân loại lỗi, kiểm tra auth/migration, dừng retry vô ích |
-| `restart: unless-stopped` nhưng API vẫn unhealthy | Restart policy không dựa trên health failure | Sửa nguyên nhân, không chờ daemon “tự chữa” |
-| API unhealthy sau khi cache stop nhưng edge healthy | Probe edge chỉ đo Nginx | Dùng end-to-end check hoặc dashboard tổng hợp |
-| Nhiều request làm DB nghẽn khi cache lỗi | Retry storm + pool không giới hạn | Backoff/jitter, pool limit, circuit breaker |
-| Đổi password file xong API không login DB | Password trong DB chưa rotate theo file | Thay credential server-side và cập nhật client |
-| `down -v` làm DB trống | Volume dữ liệu bị xóa | Đánh giá backup/restore; không dùng -v khi cleanup thường lệ |
-| Client host không gọi được `127.0.0.1:18080` | Engine từ xa hoặc firewall/port conflict | Xác định host thực tế, không vội công bố port toàn mạng |
-| API dùng `localhost:5432` và connection refused | Nhầm localhost của API với service DB | Dùng `DB_HOST=db` qua network Compose |
+| API hasn't started even though DB container is Up | DB or cache is not healthy yet | Check `ps`, DB/cache logs, healthcheck output |
+| API healthcheck errors `python: not found` | Image lacks probe binary or wrong command | Use a tool inside the image, test manually |
+| PostgreSQL healthy yet API `/ready` returns 503 | Wrong secret, user, DB, query, or API→DB connection | Inspect role/SQLSTATE, secret file, network; don't increase retries blindly |
+| Redis healthy yet API `/ready` returns 503 | Redis ACL/TLS mismatch, DNS, TCP, or auth | Test from API; compare endpoint and client settings |
+| API `/live` is 200 yet `/ready` is 503 | Mandatory dependency unavailable | Inspect DB/cache; readiness signal is working as intended |
+| Edge `/live` 200, `/work` 502 | API unreachable or stale upstream IP, Nginx error | Inspect Nginx resolver and service network |
+| API `/work` returns 503 for a few seconds then recovers | Bounded retries ran while dependency rebooted | Monitor failure rate/latency and tune budget |
+| Persistent 503 even after increasing retries | Permanent failure or dependency still down | Classify error, check auth/migrations, stop futile retries |
+| `restart: unless-stopped` yet API stays `unhealthy` | Restart policy does not react to health failures | Fix root cause; don't expect the daemon to "self-heal" |
+| API unhealthy after stopping cache while edge stays healthy | Edge probe checks Nginx only | Add end-to-end checks or composite dashboards |
+| Requests overwhelm DB during cache outage | Retry storm + unbounded connection pool | Add backoff/jitter, pool caps, circuit breakers |
+| Changed password file and API fails DB login | DB password wasn't rotated with file | Rotate server-side credentials and update clients |
+| `down -v` left DB empty | Data volume was deleted | Evaluate backup/restore; avoid `-v` during routine cleanup |
+| Host client cannot reach `127.0.0.1:18080` | Remote Engine or firewall/port conflict | Verify actual Engine host; don't expose ports publicly in haste |
+| API calls `localhost:5432` and gets connection refused | Confused API loopback with DB service | Use `DB_HOST=db` over the Compose network |
 
-## 15. Checklist thiết kế cho một luồng nhiều tầng
+## 15. Design Checklist for a Multi-Tier Flow
 
-1. **Vẽ đường đi của request** từ client qua gateway, API, database, cache/worker.
-2. **Xác định dependency bắt buộc** để service sẵn sàng; phân biệt dependency tùy chọn.
-3. **Healthcheck riêng cho từng tầng**, đúng binary có trong image và đúng cổng container.
-4. **Định nghĩa /live và /ready có chủ đích**; không coi TCP open hoặc process Up là toàn bộ readiness.
-5. **Dùng `depends_on: service_healthy` khi cần startup gating**, tránh vòng dependency.
-6. **Đừng lạm dụng depends_on** cho lỗi xuất hiện sau khi stack đã chạy.
-7. **Thiết kế retry có phân loại lỗi**, không retry password sai, SQL syntax, schema thiếu.
-8. **Chỉ retry thao tác an toàn hoặc có idempotency**; đặc biệt cẩn thận với thanh toán, tạo đơn, queue ack.
-9. **Timeout hữu hạn ở từng hop** và không vượt request deadline chung.
-10. **Backoff + jitter**, giới hạn attempts, pool size và áp lực lên dependency.
-11. **Không nhân nhiều tầng retry bừa bãi** qua gateway/API/driver.
-12. **Kiểm tra network DNS** sau recreate, đặc biệt ở reverse proxy có cache upstream IP.
-13. **Cấp secrets theo service**, không log nội dung hoặc đưa password vào healthcheck.
-14. **Giữ database/cache data trong volume phù hợp**, không dùng `down -v` để xử lý health lỗi.
-15. **Có cách tiêm lỗi an toàn trong dev/test**: stop/start dependency, quan sát unhealthy và hồi phục.
-16. **Đo end-to-end thật** bằng request đi qua gateway và dependency, không chỉ xem `docker compose ps`.
-17. **Đối với migration** dùng job/pipeline kiểm soát schema, không để mọi API tự chạy DDL.
-18. **Đừng hứa zero-downtime** chỉ vì Compose có healthcheck/dependency/restart; cần topology và điều phối deployment phù hợp.
+1. **Map the request path** from client through gateway, API, database, and cache/worker.
+2. **Identify mandatory dependencies** for readiness vs. optional ones.
+3. **Define per-tier healthchecks** using binaries inside the image and container ports.
+4. **Separate `/live` and `/ready` intentionally**; never equate open TCP or `Up` process with full readiness.
+5. **Use `depends_on: service_healthy` for startup gating**, avoiding dependency cycles.
+6. **Do not abuse `depends_on`** for outages occurring after the stack is running.
+7. **Classify errors before retrying**—never retry bad passwords, SQL syntax errors, or missing schemas.
+8. **Retry only safe or idempotent operations**; be especially careful with payments, orders, and queue acks.
+9. **Set bounded per-hop timeouts** within the overall request deadline.
+10. **Apply backoff + jitter**, attempt limits, pool sizes, and load limits on dependencies.
+11. **Avoid multiplying retries blindly** across gateway, API, and drivers.
+12. **Verify network DNS** after recreates, especially on reverse proxies that cache upstream IPs.
+13. **Scope secrets per service**; never log secret contents or pass passwords in healthchecks.
+14. **Keep DB/cache data in proper volumes**; never run `down -v` to fix healthcheck failures.
+15. **Test fault injection safely in dev/test**: stop/start dependencies, observe `unhealthy` and recovery.
+16. **Verify end-to-end** with real requests through the gateway and dependencies, not just `docker compose ps`.
+17. **Use controlled migration jobs/pipelines** for schemas instead of letting every API run DDL.
+18. **Never promise zero downtime** solely from Compose healthchecks/dependencies/restarts; design proper topology and deployment orchestration.
 
-## 16. Bài tập tự kiểm tra
+## 16. Self-Check Exercises
 
-### Câu 1 — Service_healthy có chặn lỗi cache sau 2 giờ không?
+### Question 1 — Does `service_healthy` Prevent Cache Outages 2 Hours Later?
 
-API khai báo `depends_on.cache.condition: service_healthy`. Hai giờ sau cache dừng, Compose có tự ngừng API để đợi cache khỏe lại không?
+`api` declares `depends_on.cache.condition: service_healthy`. Two hours later `cache` stops. Will Compose stop `api` automatically until `cache` recovers?
 
-**Đáp án:** Không. `service_healthy` là cơ chế điều phối startup, không theo dõi dependency suốt đời. API cần xử lý lỗi/reconnect/retry phù hợp và báo readiness đúng.
+**Answer:** No. `service_healthy` is a startup coordinator, not lifetime dependency enforcement. The API must handle errors/reconnection/retries itself and report readiness accurately.
 
-### Câu 2 — Up khác ready
+### Question 2 — `Up` vs. `ready`
 
-`docker compose ps` hiển thị `db Up` nhưng API không thể chạy SQL. Có mâu thuẫn không?
+`docker compose ps` shows `db Up`, yet `api` cannot execute SQL. Is that a contradiction?
 
-**Đáp án:** Không. Process DB có thể chạy nhưng chưa hoàn tất startup, credential sai hoặc schema chưa phù hợp. Cần healthcheck DB và phép thử SQL thực từ API.
+**Answer:** No. The DB process may be running while still initializing, credentials may be wrong, or the schema may be missing. You need DB healthchecks and real SQL checks from the API.
 
-### Câu 3 — Vì sao /live và /ready khác nhau?
+### Question 3 — Why Do `/live` and `/ready` Differ?
 
-Redis ngừng chạy. API vẫn đáp ứng GET `/live` với 200, nhưng `/ready` trả 503. Đây có phải lỗi endpoint không?
+Redis stops. `api` still returns 200 on `GET /live`, while `/ready` returns 503. Is the endpoint broken?
 
-**Đáp án:** Không nhất thiết. `/live` đo process còn sống; `/ready` đo khả năng phục vụ với dependency bắt buộc. Đây là phân tách có chủ đích trong lab.
+**Answer:** Not necessarily. `/live` measures whether the process is alive; `/ready` measures ability to serve with mandatory dependencies. This separation is intentional in the lab.
 
-### Câu 4 — Container unhealthy có bị restart không?
+### Question 4 — Do `unhealthy` Containers Restart Automatically?
 
-API dùng `restart: unless-stopped` nhưng không thoát, chỉ healthcheck fail. Docker có tự restart vì unhealthy không?
+`api` sets `restart: unless-stopped` and stays running without exiting while its healthcheck fails. Does Docker restart it automatically because it is `unhealthy`?
 
-**Đáp án:** Không. Restart policy chủ yếu phản ứng khi container thoát/theo chính sách Engine, không chỉ vì health status unhealthy.
+**Answer:** No. Restart policies primarily react to container exits/Engine policy, not `unhealthy` status alone.
 
-### Câu 5 — Có nên retry một giao dịch trừ tiền?
+### Question 5 — Should You Retry a Payment Charge?
 
-Một request tạo lệnh thanh toán bị timeout sau khi gửi tới DB. Có nên thử lại nguyên request ba lần mà không có idempotency key không?
+A payment-charge request times out after reaching the DB. Should you retry the exact same request three times without an idempotency key?
 
-**Đáp án:** Không. Timeout không chứng minh transaction chưa commit; thử lại có thể tạo side effect trùng. Cần idempotency key, trạng thái transaction và cách xác minh kết quả trước khi retry.
+**Answer:** No. A timeout does not prove the transaction failed to commit; retrying can create duplicate charges. You need idempotency keys, transaction state tracking, and verification before retrying.
 
-### Câu 6 — Retry sai password có ích không?
+### Question 6 — Does Retrying a Bad Password Help?
 
-PostgreSQL trả lỗi authentication `28P01` liên tục. Tăng từ 3 lên 30 lần thử có sửa lỗi không?
+PostgreSQL repeatedly returns auth error `28P01`. Will increasing retries from 3 to 30 fix it?
 
-**Đáp án:** Không. Đây thường là lỗi credential/config, phải sửa secret/role hoặc quy trình rotate DB; retry chỉ tăng tải và kéo dài response.
+**Answer:** No. That is a credential/config error requiring fixing the secret/role or DB rotation—retrying only adds load and slows down responses.
 
-### Câu 7 — Nginx healthy nhưng toàn luồng lỗi?
+### Question 7 — Nginx Healthy While the Whole Flow Fails?
 
-`edge /live` trả 200, còn `edge /work` trả 503 sau khi dừng Redis. Có phải healthcheck của edge “sai” không?
+`edge /live` returns 200 while `edge /work` returns 503 after stopping Redis. Is `edge`'s healthcheck "wrong"?
 
-**Đáp án:** Không nhất thiết. Probe edge chỉ đo Nginx local; phép thử `/work` mới đo toàn luồng. Cần phân biệt health của từng tầng và end-to-end readiness.
+**Answer:** Not necessarily. The edge probe checks local Nginx; `/work` checks the entire flow. Distinguish per-tier health from end-to-end readiness.
 
-### Câu 8 — Tại sao gateway không dùng localhost:8000?
+### Question 8 — Why Shouldn't the Gateway Use `localhost:8000`?
 
-Nginx chạy trong container riêng, API lắng nghe 8000. Cấu hình `proxy_pass http://127.0.0.1:8000;` có đúng không?
+Nginx runs in its own container and the API listens on 8000. Is `proxy_pass http://127.0.0.1:8000;` valid?
 
-**Đáp án:** Thông thường không. `127.0.0.1` trong container Nginx là **chính Nginx container**, không phải API. Dùng tên service `api:8000` trên network Compose.
+**Answer:** Normally no. `127.0.0.1` inside the Nginx container is **the Nginx container itself**, not the API. Use service name `api:8000` on the Compose network.
 
-### Câu 9 — Tại sao cần jitter?
+### Question 9 — Why Add Jitter?
 
-Có 100 API instance cùng mất kết nối Redis. Nếu mọi instance retry đúng sau 1 giây, vấn đề gì xảy ra?
+100 API instances lose their Redis connection simultaneously. If all 100 retry at exactly 1 second, what happens?
 
-**Đáp án:** Redis có thể nhận một đợt kết nối đồng loạt khi vừa hồi phục, gây spike tải. Jitter phân tán thời điểm retry, giảm hiện tượng thundering herd.
+**Answer:** Redis gets hit by a synchronized wave of connection attempts as soon as it returns, spiking load. Jitter spreads retry timing out, reducing the thundering herd effect.
 
-### Câu 10 — Retry ở ba tầng
+### Question 10 — Retries Across Three Layers
 
-Gateway, API và DB client đều retry 3 lần. Tối đa một request có thể tạo bao nhiêu lượt thử ở tầng sâu nếu các vòng lồng nhau?
+Gateway, API, and DB client each retry 3 times. What is the maximum number of attempts that can hit the deepest layer for one request if loops nest?
 
-**Đáp án:** Có thể tới **27** lượt trong mô hình đơn giản `3 × 3 × 3`. Đây là lý do phải phân chia trách nhiệm retry và ngân sách thời gian.
+**Answer:** Up to **27** attempts (`3 × 3 × 3`) in the simple multiplicative model. That is why retry responsibility and time budgets must be assigned cleanly.
 
-### Câu 11 — pg_isready có kiểm chứng user app không?
+### Question 11 — Does `pg_isready` Verify the App User?
 
-DB healthcheck `pg_isready -U labuser -d labdb` trả 0. API dùng sai password nhưng không kết nối được. Có mâu thuẫn không?
+The DB healthcheck `pg_isready -U labuser -d labdb` exits 0, yet the API fails to connect due to a wrong password. Is there a contradiction?
 
-**Đáp án:** Không. `pg_isready` đo server nhận kết nối, không xác nhận một lần đăng nhập/SQL thành công. API readiness cần phép thử thật hoặc một cơ chế xác minh phù hợp.
+**Answer:** No. `pg_isready` checks whether the server accepts connections, not whether a full login/SQL query succeeds. API readiness needs a real auth/query check or equivalent verification.
 
-### Câu 12 — Dữ liệu DB sau khi dừng stack
+### Question 12 — DB Data After Stopping the Stack
 
-Bạn thực hiện `docker compose down` rồi `up -d` cùng project. Named volume `db_data` có được giữ không? Còn `down -v`?
+You run `docker compose down` and then `up -d` on the same project. Is named volume `db_data` preserved? What about `down -v`?
 
-**Đáp án:** `down` thường giữ named volume; `down -v` yêu cầu xóa named volumes do Compose quản lý theo model, có thể làm mất DB. Không dùng `-v` để sửa health lỗi.
+**Answer:** `down` preserves named volumes by default; `down -v` removes Compose-managed named volumes per the model, which can wipe the DB. Never pass `-v` to fix healthcheck issues.
 
-### Câu 13 — Thay schema nhưng API chưa ready
+### Question 13 — Schema Changed Yet API Not Ready
 
-Database đã healthy, nhưng API mới cần bảng do migration chưa tạo. Tăng `depends_on.db.retries` có giải quyết không?
+The database is healthy, yet the new API expects a table not yet created by a migration. Does raising `depends_on.db.retries` fix it?
 
-**Đáp án:** Không. DB ready không đồng nghĩa schema đã migrate. Cần migration job/pipeline có exit code, có thể dùng `service_completed_successfully` khi phù hợp.
+**Answer:** No. A ready DB does not mean migrations ran. You need a migration job/pipeline with an exit code, using `service_completed_successfully` where appropriate.
 
-### Câu 14 — Cache phục hồi mà API không restart
+### Question 14 — Cache Recovers Without Restarting the API
 
-Sau `docker compose stop cache` rồi `docker compose start cache`, API tiếp tục trả 200 trên `/work` mà không bị recreate. Bài học chính là gì?
+After `docker compose stop cache` and `docker compose start cache`, the API resumes returning 200 on `/work` without being recreated. What is the main lesson?
 
-**Đáp án:** API có khả năng mở lại kết nối và xử lý lỗi runtime bằng timeout/retry phù hợp; startup gating không thay thế ứng dụng tự phục hồi. Cần quan sát cả readiness và response end-to-end.
+**Answer:** The API can reopen connections and handle runtime errors using proper timeouts and retries; startup gating does not replace application self-recovery. Always observe both readiness and end-to-end responses.
 
 ---
 
-## Tài liệu tham khảo
+## References
 
 - [Docker Docs — Control startup and shutdown order in Compose](https://docs.docker.com/compose/how-tos/startup-order/)
-- [Docker Docs — Compose services: depends_on và healthcheck](https://docs.docker.com/reference/compose-file/services/)
+- [Docker Docs — Compose services: depends_on and healthcheck](https://docs.docker.com/reference/compose-file/services/)
 - [Docker Docs — Docker restart policies](https://docs.docker.com/engine/containers/start-containers-automatically/)
 - [Docker Docs — Docker Compose Quickstart: Redis healthcheck](https://docs.docker.com/compose/gettingstarted/)
 - [Docker Docs — docker compose up, --wait, --wait-timeout](https://docs.docker.com/reference/cli/docker/compose/up/)
-- [Docker Docs — docker inspect và Health metadata](https://docs.docker.com/reference/cli/docker/inspect/)
+- [Docker Docs — docker inspect and Health metadata](https://docs.docker.com/reference/cli/docker/inspect/)
 - [Docker Docs — Secrets in Compose](https://docs.docker.com/compose/how-tos/use-secrets/)
 - [Docker Docs — Volumes and persistence](https://docs.docker.com/engine/storage/volumes/)
 - [PostgreSQL Docs — pg_isready](https://www.postgresql.org/docs/current/app-pg-isready.html)
 - [PostgreSQL Docs — SQLSTATE error codes](https://www.postgresql.org/docs/current/errcodes-appendix.html)
 - [Redis Docs — PING](https://redis.io/docs/latest/commands/ping/)
-- [NGINX Docs — proxy_pass và resolver](https://nginx.org/en/docs/http/ngx_http_proxy_module.html)
+- [NGINX Docs — proxy_pass and resolver](https://nginx.org/en/docs/http/ngx_http_proxy_module.html)
 
-**Ghi nhớ:** để một stack nhiều tầng chịu được cả **startup race** lẫn **lỗi runtime**, hãy thiết kế **healthcheck đúng từng image**, dùng `depends_on: service_healthy` để điều phối startup, rồi bổ sung **timeout, retry hữu hạn, backoff và jitter** trong lớp ứng dụng cho những thao tác thực sự an toàn để thử lại. Khi sự cố xảy ra, phân biệt `edge /live`, `api /ready` và request **end-to-end /work**. Compose không tự chữa dependency unhealthy; dữ liệu và secrets cần vòng đời riêng. Phục hồi đúng nghĩa là một luồng request có thể quay lại thành công khi DB/cache hồi phục, **không phải** chỉ nhìn mọi container ở trạng thái Up.
+**Key takeaway:** To make a multi-tier stack survive both **startup races** and **runtime failures**, design **image-appropriate healthchecks**, use `depends_on: service_healthy` to order startup, and add **timeouts, bounded retries, backoff, and jitter** in the application layer for operations genuinely safe to retry. During incidents, distinguish `edge /live`, `api /ready`, and **end-to-end `/work`** calls. Compose does not auto-heal unhealthy dependencies; data and secrets require their own lifecycles. True recovery means request flows succeed again once DB/cache recover—**not** merely seeing all containers marked `Up`.

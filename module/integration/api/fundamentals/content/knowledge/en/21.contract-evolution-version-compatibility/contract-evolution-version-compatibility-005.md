@@ -1,10 +1,10 @@
-# Thay đổi enum, giá trị mặc định và quy tắc xử lý null
+# Changing Enums, Default Values, and Null-Handling Rules
 
-## 1. Vì sao ba thay đổi nhỏ có thể làm hỏng tích hợp?
+## 1. Why can three small changes break integrations?
 
-Trong mô-đun **INTEGRATION_API_FUNDAMENTALS**, API được xem là **hợp đồng giao tiếp giữa các hệ thống**: request–response, HTTP, biểu diễn dữ liệu, lỗi, bảo mật, độ tin cậy, hiệu năng và khả năng tương thích đều có ý nghĩa. Hợp đồng không chỉ quy định tên trường và kiểu JSON mà còn bao gồm **ý nghĩa của giá trị**, **điều xảy ra khi một trường bị bỏ trống**, và **cách hệ thống phản ứng với giá trị mới**.
+In the **INTEGRATION_API_FUNDAMENTALS** module, an API is viewed as a **communication contract between systems**: request–response, HTTP, data representation, errors, security, reliability, performance, and compatibility all matter. A contract defines not only field names and JSON types, but also the **meaning of values**, **what happens when a field is omitted**, and **how the system reacts to new values**.
 
-Giả sử Order API đang trả:
+Suppose an Order API returns:
 
 ~~~http
 GET /v1/orders/ORD-81 HTTP/1.1
@@ -21,92 +21,92 @@ Content-Type: application/json
 }
 ~~~
 
-Ba thay đổi có vẻ nhỏ:
+Three seemingly minor changes:
 
-1. Server thêm `"awaiting_review"` vào tập giá trị `status`.
-2. Server đổi mặc định của `notifyCustomer` từ `true` sang `false` khi client không gửi trường này.
-3. Server đổi `reviewReason:null` từ nghĩa “không có lý do kiểm tra” sang “lý do không được phép tiết lộ”.
+1. The server adds `"awaiting_review"` to the `status` value set.
+2. The server changes the default of `notifyCustomer` from `true` to `false` when the client omits this field.
+3. The server changes `reviewReason:null` from "no reason for review" to "reason not permitted to be disclosed".
 
-Không thay tên endpoint, không thay HTTP method, thậm chí không thêm field JSON. Nhưng hậu quả có thể lớn:
+No endpoint name changed, no HTTP method changed, not even a JSON field was added. Yet the consequences can be major:
 
-- Ứng dụng cũ dùng `switch(status)` không có nhánh mới, hiển thị **đơn đã hoàn tất** hoặc crash.
-- Client cũ không gửi `notifyCustomer`, nay **không còn gửi email** dù trước đây hành vi mặc định là có.
-- Một hệ thống phân tích đọc `reviewReason:null` và kết luận sai “không có rủi ro”, trong khi giá trị đã được **ẩn vì quyền riêng tư**.
+- Old apps using `switch(status)` without a new branch display **order completed** or crash.
+- Old clients omitting `notifyCustomer` now **stop sending emails** even though the previous default behavior sent them.
+- An analytics system reads `reviewReason:null` and wrongly concludes "no risk", when the value was actually **redacted for privacy**.
 
-**Tính tương thích là tính tương thích về hành vi và ngữ nghĩa, không chỉ là JSON vẫn parse được.**
+**Compatibility is behavioral and semantic compatibility, not merely whether JSON still parses.**
 
-### Kết quả học tập
+### Learning outcomes
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt thay đổi enum trên **input request**, **output response** và **event/webhook**.
-- Đánh giá khi nào thêm, đổi tên, loại bỏ hoặc gộp enum làm ảnh hưởng client/server cũ.
-- Thiết kế xử lý **unknown enum value** mà không đoán sai trạng thái nghiệp vụ hoặc bỏ qua kiểm tra bảo mật.
-- Phân biệt **missing, null, empty string, empty array, false, 0 và giá trị mặc định**.
-- Hiểu rằng `default` trong schema không tự buộc mọi runtime **chèn giá trị** khi thiếu field.
-- Thiết kế JSON Schema/OpenAPI thể hiện `required`, `enum` và `null` chính xác.
-- Phân biệt semantics của `POST`, `PUT`, `PATCH`, JSON Merge Patch và JSON Patch.
-- Lập kế hoạch **expand → migrate → contract**, kiểm thử tương thích hai chiều và quan sát lỗi khi rollout.
+- Distinguish enum changes across **request inputs**, **response outputs**, and **events/webhooks**.
+- Evaluate when adding, renaming, removing, or merging enums affects old clients/servers.
+- Design handling for **unknown enum values** without misguessing business states or bypassing security checks.
+- Distinguish **missing, null, empty string, empty array, false, 0, and default values**.
+- Understand that `default` in a schema does not automatically make every runtime **insert the value** when a field is absent.
+- Design JSON Schema/OpenAPI accurately expressing `required`, `enum`, and `null`.
+- Distinguish omission semantics of `POST`, `PUT`, `PATCH`, JSON Merge Patch, and JSON Patch.
+- Plan **expand → migrate → contract**, bidirectional compatibility testing, and rollout error monitoring.
 
-## 2. Ai là producer, ai là consumer trong mỗi chiều hợp đồng?
+## 2. Who is producer, who is consumer in each contract direction?
 
-Trước khi hỏi thay đổi enum có tương thích không, phải xác định **ai viết giá trị và ai đọc nó**.
+Before asking whether an enum change is compatible, determine **who writes the value and who reads it**.
 
 ~~~mermaid
 flowchart LR
-    C["Client / Consumer"] -->|"Request: client là producer"| S["API Server"]
-    S -->|"Response: server là producer"| C
-    S -->|"Event / Webhook: server là producer"| W["Webhook Consumer"]
+    C["Client / Consumer"] -->|"Request: client is producer"| S["API Server"]
+    S -->|"Response: server is producer"| C
+    S -->|"Event / Webhook: server is producer"| W["Webhook Consumer"]
 ~~~
 
-Trong một HTTP exchange:
+In an HTTP exchange:
 
-- **Request:** client tạo JSON, server parse và validate.
-- **Response:** server tạo JSON, client parse và quyết định hành động tiếp theo.
-- **Webhook/event:** bên phát tạo payload, bên nhận xử lý; người nhận thường chạy độc lập và chưa chắc được nâng cấp cùng lúc.
+- **Request:** the client constructs JSON; the server parses and validates it.
+- **Response:** the server constructs JSON; the client parses and decides the next action.
+- **Webhook/event:** the emitter builds the payload; the receiver processes it—receivers usually run independently and are rarely upgraded simultaneously.
 
-### 2.1. Backward compatibility và forward compatibility
+### 2.1. Backward compatibility and forward compatibility
 
-Các thuật ngữ có thể được dùng khác nhau giữa dự án; nên **nói rõ cặp phiên bản đang so sánh** thay vì chỉ ghi “compatible”.
+Terms may be used differently across projects; always **state the exact pair of versions being compared** rather than merely writing "compatible".
 
-Trong bài này:
+In this lesson:
 
-- **Old client → new server:** client chưa nâng cấp vẫn gọi server vừa triển khai được.
-- **New client → old server:** client mới vẫn nói chuyện được với server cũ (trong khi rollout hoặc còn region chưa cập nhật).
-- **Old consumer ← new producer:** client/webhook handler cũ có hiểu dữ liệu do producer mới phát không?
-- **New consumer ← old producer:** consumer mới có chấp nhận dữ liệu cũ, thiếu field mới không?
+- **Old client → new server:** un-upgraded clients can still call the newly deployed server.
+- **New client → old server:** new clients can still talk to old servers (during rollout or in un-updated regions).
+- **Old consumer ← new producer:** do old clients/webhook handlers understand data emitted by the new producer?
+- **New consumer ← old producer:** do new consumers accept old data lacking new fields?
 
-**Đổi chiều dữ liệu có thể đảo kết luận tương thích.** Server chấp nhận thêm một enum input có thể giúp client cũ tiếp tục hoạt động, nhưng client mới gửi enum mới tới server cũ lại bị từ chối.
+**Reversing data direction can flip the compatibility conclusion.** A server accepting an additional input enum value keeps old clients working, yet a new client sending that new enum to an old server gets rejected.
 
-### 2.2. Tương thích ở ba lớp
+### 2.2. Compatibility across three layers
 
-| Lớp | Câu hỏi | Ví dụ |
+| Layer | Question | Example |
 | --- | --- | --- |
-| **Cú pháp/schema** | Dữ liệu có parse/validate được không? | Client enum parser có nhận `awaiting_review` không? |
-| **Ngữ nghĩa** | Giá trị có còn cùng ý nghĩa không? | `null` còn nghĩa “không áp dụng” hay đã thành “ẩn vì thiếu quyền”? |
-| **Hành vi/vận hành** | Client còn đưa ra quyết định đúng không? | UI có vô tình cho phép “Giao hàng” khi status mới chưa xác định? |
+| **Syntax/schema** | Can the data be parsed/validated? | Does the client enum parser accept `awaiting_review`? |
+| **Semantics** | Does the value keep the same meaning? | Does `null` still mean "not applicable" or now "hidden due to permissions"? |
+| **Behavior/operations** | Does the client still make the right decision? | Does the UI accidentally allow "Ship" on an unrecognized new status? |
 
-Một thay đổi có thể qua lớp cú pháp nhưng **phá lớp ngữ nghĩa hoặc hành vi**.
+A change can pass the syntax layer while **breaking the semantic or behavioral layer**.
 
-### 2.3. Contract là hơn một tài liệu OpenAPI
+### 2.3. A contract is more than an OpenAPI document
 
-Một field còn gắn với:
+A field is also tied to:
 
-- API description và ví dụ.
-- Runtime validation và authorization.
-- SDK/model code được sinh.
-- Database constraints và migration.
-- Cache, search index, metrics.
-- Workflow trạng thái, queue, event, webhook.
-- Consumer đã triển khai mà producer không kiểm soát phiên bản.
+- API descriptions and examples.
+- Runtime validation and authorization.
+- Generated SDK/model code.
+- Database constraints and migrations.
+- Caches, search indexes, and metrics.
+- State workflows, queues, events, and webhooks.
+- Deployed consumers whose versions the producer does not control.
 
-Vì vậy **“OpenAPI diff không báo breaking change” chưa đủ để kết luận hệ thống không bị ảnh hưởng**.
+Therefore, **"OpenAPI diff reports no breaking change" is not enough to conclude the system is unaffected.**
 
-## 3. Enum: một tập mã giá trị có ý nghĩa nghiệp vụ
+## 3. Enum: a code set with business meaning
 
-Trong JSON, enum không phải kiểu dữ liệu độc lập: giá trị vẫn là string, number, boolean hoặc null. **Enum là ràng buộc và ý nghĩa** do hợp đồng định nghĩa.
+In JSON, an enum is not an independent data type: values remain string, number, boolean, or null. **An enum is a constraint and meaning** defined by the contract.
 
-Ví dụ:
+For example:
 
 ~~~json
 {
@@ -116,7 +116,7 @@ Ví dụ:
 }
 ~~~
 
-Các tập mã có thể là:
+Code sets might be:
 
 ~~~text
 status:
@@ -129,47 +129,47 @@ priority:
   standard | express
 ~~~
 
-### 3.1. Closed enum và extensible enum
+### 3.1. Closed enums and extensible enums
 
-| Loại | Cam kết | Khi thêm giá trị |
+| Type | Commitment | When adding a value |
 | --- | --- | --- |
-| **Closed enum** | Consumer có thể dựa vào tập giá trị hữu hạn đã công bố | Thường là thay đổi hợp đồng cần phối hợp/migration hoặc version |
-| **Extensible enum** | Producer có thể bổ sung giá trị; consumer phải xử lý unknown | Có thể tương thích hơn, nhưng vẫn cần kiểm tra hành vi nghiệp vụ |
+| **Closed enum** | Consumers may rely on the published finite value set | Usually a contract change needing coordination/migration or versioning |
+| **Extensible enum** | Producer may add values; consumers must handle unknown | Can be more compatible, yet business behavior still needs checking |
 
-**Không tự xem mọi enum là extensible**. Hợp đồng phải ghi rõ cách consumer xử lý unknown. Nhiều generated SDK biến enum thành một kiểu đóng và có thể ném lỗi khi parse giá trị mới.
+**Do not assume every enum is extensible.** The contract must state explicitly how consumers handle unknown values. Many generated SDKs turn enums into closed types and throw exceptions when parsing new values.
 
-### 3.2. Enum không phải free-form string
+### 3.2. Enums are not free-form strings
 
-Nếu field `currency` chấp nhận ISO currency codes, hoặc `regionCode` được quản lý bởi bảng mã bên ngoài, tập giá trị có thể mở rộng độc lập với phiên bản API. Đôi khi nên mô tả là **string có pattern/quy tắc hoặc registry** thay vì đóng cứng một enum thường xuyên thay đổi.
+If `currency` accepts ISO currency codes, or `regionCode` is governed by an external code table, the value set can grow independently of API versions. Sometimes it is better documented as a **string with a pattern/rule or registry** rather than hardcoding a frequently changing enum.
 
-Ngược lại, một state machine chỉ có ba trạng thái được định nghĩa nghiêm ngặt có thể **cần enum đóng** để bảo đảm logic.
+Conversely, a state machine with three strictly defined states may **need a closed enum** to safeguard logic.
 
-Không chọn “enum luôn mở” hoặc “enum luôn đóng” theo thói quen. Chọn theo **tính ổn định của tập mã, độ an toàn và trách nhiệm consumer**.
+Do not pick "always open" or "always closed" out of habit. Choose based on **code-set stability, safety, and consumer responsibility**.
 
-### 3.3. Mã máy khác nhãn hiển thị
+### 3.3. Machine codes differ from display labels
 
-Nên tách:
+Separate them:
 
 ~~~json
 {
   "status":"awaiting_review",
-  "statusLabel":"Đang chờ kiểm tra"
+  "statusLabel":"Awaiting review"
 }
 ~~~
 
-`status` là **mã ổn định** cho logic, `statusLabel` chỉ là bản dịch/nhãn hiển thị. Không dùng nhãn tiếng Việt làm enum máy vì thay đổi từ ngữ hoặc bản địa hóa có thể phá client.
+`status` is a **stable code** for logic; `statusLabel` is only a display translation/label. Never use human-language labels as machine enums because wording edits or localization can break clients.
 
-## 4. Thêm enum trong response: không phải lúc nào cũng an toàn
+## 4. Adding enums in responses: not always safe
 
-### 4.1. Trước thay đổi
+### 4.1. Before the change
 
-Server trả:
+The server returns:
 
 ~~~json
 {"id":"ORD-81","status":"processing"}
 ~~~
 
-Client cũ:
+Old client:
 
 ~~~typescript
 type OrderStatus = "created" | "processing" | "completed" | "cancelled";
@@ -184,22 +184,22 @@ function canShip(status: OrderStatus): boolean {
 }
 ~~~
 
-Code được viết theo giả định **tập enum đóng**. Khi server mới trả:
+The code assumes a **closed enum set**. When the new server returns:
 
 ~~~json
 {"id":"ORD-81","status":"awaiting_review"}
 ~~~
 
-thì:
+then:
 
-- Runtime JavaScript có thể rơi qua `switch` và trả `undefined` thay vì boolean.
-- SDK có thể ném lỗi parse/deserialize do enum chưa biết.
-- UI có thể hiển thị trạng thái trống.
-- Một client khác có thể vô tình map unknown thành `completed`.
+- JavaScript runtime can fall through `switch` and return `undefined` instead of a boolean.
+- SDKs may throw parse/deserialization errors for unknown enums.
+- UIs may render a blank status.
+- Another client might accidentally map unknown to `completed`.
 
-**Thêm giá trị output không phải cứ “chỉ thêm” là tương thích với mọi client cũ.**
+**Adding an output value is not "add-only" compatible with every old client.**
 
-### 4.2. Ví dụ xử lý unknown an toàn hơn
+### 4.2. Example of safer unknown handling
 
 ~~~typescript
 type KnownOrderStatus =
@@ -226,45 +226,45 @@ function canShip(parsed: ParsedOrderStatus): boolean {
 }
 ~~~
 
-Đây là **mã minh họa** cho khả năng chịu giá trị chưa biết. Trong ứng dụng thật còn cần validate kiểu dữ liệu (không chỉ giả định JSON field luôn là string), log mã unknown có kiểm soát và thiết kế UI.
+This is **illustrative code** for tolerating unrecognized values. Real applications must also validate data types (never just assume JSON fields are always strings), log unknown codes in a controlled way, and design UI states.
 
-### 4.3. Unknown không được tự chuyển thành success
+### 4.3. Unknown must not automatically become success
 
-Trong hệ thống thanh toán:
+In a payment system:
 
 ~~~text
 pending | succeeded | failed
 ~~~
 
-Thêm `needs_manual_reconciliation`.
+Add `needs_manual_reconciliation`.
 
-Nếu client cũ tự map mọi trạng thái ngoài `failed` thành `succeeded`, nó có thể **giao hàng trước khi tiền được xác nhận**. Chính sách an toàn:
+If an old client maps every status other than `failed` to `succeeded`, it may **ship goods before funds are confirmed**. Safe policy:
 
-- Unknown → **không thực hiện hành động không thể đảo ngược**.
-- Hiển thị “đang xác minh”/“trạng thái chưa được hỗ trợ”, nếu phù hợp.
-- Tra cứu lại hoặc hướng người dùng cập nhật ứng dụng.
-- Ghi telemetry (không chứa dữ liệu bí mật) để biết client nào chưa hỗ trợ.
+- Unknown → **do not perform irreversible actions**.
+- Display "verifying" / "unsupported status", if appropriate.
+- Re-query or guide users to update the app.
+- Record telemetry (without secrets) to learn which clients lack support.
 
-Nhưng cũng **không mặc định unknown nghĩa là failed**: một payment có thể đã thu tiền, và retry như giao dịch mới gây double charge. Cần trạng thái `unknown/needs_reconciliation` trong logic consumer.
+Equally, **do not default unknown to failed**: a payment may already be captured, and retrying as a new transaction causes a double charge. Consumer logic needs an `unknown/needs_reconciliation` state.
 
-### 4.4. Có nên dùng giá trị `unknown` ngay trong enum?
+### 4.4. Should `unknown` itself be placed inside the enum?
 
-Một enum có thể gồm:
+An enum might contain:
 
 ~~~text
 created | processing | completed | cancelled | unknown
 ~~~
 
-Tuy nhiên, có hai khái niệm:
+However, there are two distinct concepts:
 
-1. `unknown` là **trạng thái nghiệp vụ thật**, ví dụ provider chưa xác định kết quả.
-2. Consumer gặp một **string mới mà phiên bản code hiện tại không hiểu**, ví dụ `awaiting_review`.
+1. `unknown` as an **actual business state**, e.g., the provider has not yet determined the outcome.
+2. The consumer encountering a **new string that its current code version does not understand**, e.g., `awaiting_review`.
 
-Không nên trộn hai trường hợp. Kiểu wrapper `Unknown(rawValue)` giúp lưu được **giá trị chưa hiểu**; còn `status:"unknown"` có thể là một giá trị chuẩn nếu hợp đồng thật sự định nghĩa.
+Do not mix the two cases. A wrapper type `Unknown(rawValue)` preserves **the unrecognized value**; whereas `status:"unknown"` can be a valid domain value if the contract genuinely defines it.
 
-## 5. Thêm enum trong request: chiều tương thích ngược lại
+## 5. Adding enums in requests: the reverse compatibility direction
 
-Giả sử client gửi:
+Suppose a client sends:
 
 ~~~http
 POST /v1/refund-requests HTTP/1.1
@@ -274,13 +274,13 @@ Content-Type: application/json
 {"paymentId":"PAY-81","reasonCode":"duplicate_charge"}
 ~~~
 
-Server ban đầu chỉ chấp nhận:
+Initially the server accepts only:
 
 ~~~text
 duplicate_charge | product_not_received
 ~~~
 
-Server mới hỗ trợ thêm:
+The new server additionally supports:
 
 ~~~text
 customer_courtesy
@@ -288,19 +288,19 @@ customer_courtesy
 
 ### 5.1. Old client → new server
 
-Client cũ vẫn gửi `duplicate_charge` hoặc `product_not_received`. Nếu server mới **giữ nguyên ngữ nghĩa và không thay đổi validation liên quan**, request cũ thường tiếp tục được xử lý.
+Old clients still send `duplicate_charge` or `product_not_received`. If the new server **preserves semantics and does not alter related validation**, old requests generally keep succeeding.
 
-Đây là **mở rộng đầu vào được chấp nhận**, thường ít rủi ro cho client cũ hơn việc đưa giá trị mới vào response.
+This **expands accepted inputs**, usually carrying lower risk to old clients than emitting new values in responses.
 
 ### 5.2. New client → old server
 
-Client mới gửi:
+A new client sends:
 
 ~~~json
 {"paymentId":"PAY-81","reasonCode":"customer_courtesy"}
 ~~~
 
-Nếu request đi tới server cũ, nó có thể nhận:
+If the request hits an old server, it may receive:
 
 ~~~http
 HTTP/1.1 422 Unprocessable Content
@@ -314,51 +314,51 @@ Content-Type: application/problem+json
 }
 ~~~
 
-Đây là **mã lỗi ứng dụng minh họa**; có API dùng 400 thay vì 422 theo hợp đồng validation. Điều quan trọng là **client mới không gửi enum mới cho server chưa hỗ trợ** nếu hệ thống còn triển khai hỗn hợp phiên bản.
+This is an **illustrative application error code**; some APIs use 400 instead of 422 per validation contract. The key point is that **new clients must not send new enums to unsupported servers** while mixed versions remain deployed.
 
-### 5.3. Không “tolerant” với mọi giá trị input
+### 5.3. Do not be "tolerant" of arbitrary input values
 
-Với response, consumer có thể ghi nhận unknown mà không thực hiện hành động nguy hiểm. Nhưng trên request, server phải **kiểm soát chặt các giá trị có tác dụng nghiệp vụ**, đặc biệt:
+On responses, consumers can record unknown values without taking dangerous actions. On requests, however, the server must **strictly control values with business effects**, especially:
 
-- Thao tác hoàn tiền.
-- Chính sách quyền truy cập.
-- Phương thức xác thực.
-- Trạng thái giao dịch.
-- Loại tài nguyên cần xóa.
+- Refund operations.
+- Access control policies.
+- Authentication methods.
+- Transaction statuses.
+- Resource types to delete.
 
-Không nên tự động map mọi `reasonCode` không biết thành `duplicate_charge` để “không break client”: cách làm này có thể tạo **quyết định nghiệp vụ sai**.
+Never auto-map every unrecognized `reasonCode` to `duplicate_charge` just to "avoid breaking clients": that can produce **wrong business decisions**.
 
-### 5.4. Request enum có thể là capability, không chỉ schema
+### 5.4. Request enums can represent capabilities, not just schemas
 
-Một giá trị chỉ hợp lệ nếu caller có **quyền/capability** phù hợp. Ví dụ `fulfillmentMethod:"priority_air"` cần hệ thống vận chuyển và tenant cho phép. Server cũ từ chối có thể là hành vi đúng, không thể sửa chỉ bằng thay OpenAPI.
+A value is valid only if the caller holds the right **permission/capability**. For instance, `fulfillmentMethod:"priority_air"` requires carrier and tenant eligibility. An old server rejecting it can be correct behavior, not something to fix by editing OpenAPI alone.
 
-Khi rollout, cần **capability negotiation/version routing** hoặc chỉ bật client gửi giá trị mới sau khi toàn bộ server path hỗ trợ.
+During rollout, use **capability negotiation/version routing** or wait to enable the client to send new values until the entire server path supports them.
 
-## 6. Đổi tên, xóa, gộp hoặc đổi nghĩa enum
+## 6. Renaming, removing, merging, or redefining enums
 
-### 6.1. Rename có thể là breaking change ở cả hai chiều
+### 6.1. Renaming can break in both directions
 
-Giả sử:
+Suppose:
 
 ~~~text
 processing -> in_progress
 ~~~
 
-Nếu server **ngừng phát processing** và bắt đầu phát `in_progress`, client cũ có thể không hiểu. Nếu server **ngừng nhận processing** trong request, client cũ sẽ bị từ chối.
+If the server **stops emitting `processing`** and emits `in_progress`, old clients may fail to understand it. If the server **stops accepting `processing`** in requests, old clients get rejected.
 
-Hướng triển khai có thể:
+Possible rollout path:
 
-1. Công bố mã mới và lý do thay đổi.
-2. Tạm **nhận cả hai input** nếu cùng ý nghĩa và an toàn.
-3. Chuẩn hóa server về một giá trị nội bộ rõ ràng.
-4. Với output, vẫn phát mã cũ cho consumer chưa nâng cấp hoặc qua version/adaptor.
-5. Theo dõi consumer usage trước khi ngừng mã cũ.
+1. Announce the new code and rationale.
+2. Temporarily **accept both inputs** if semantically identical and safe.
+3. Normalize on the server to a single clear internal value.
+4. For outputs, continue emitting the old code for un-upgraded consumers or via versions/adapters.
+5. Monitor consumer usage before retiring the old code.
 
-Không nhất thiết phải thêm API version mới khi giữ alias; nhưng nếu response output phải đổi ngữ nghĩa cho các client không kiểm soát, **versioned contract** thường an toàn hơn.
+A new API version is not always required while maintaining aliases; however, if response outputs must change semantics for uncontrolled clients, a **versioned contract** is usually safer.
 
-### 6.2. Merge nhiều trạng thái thành một
+### 6.2. Merging multiple states into one
 
-Ví dụ:
+For example:
 
 ~~~text
 old:
@@ -368,16 +368,16 @@ new:
   in_fulfillment
 ~~~
 
-Gộp status có thể làm mất thông tin mà client cũ dùng để quyết định **khi nào hiển thị tracking**. Dù string mới hợp lệ về mặt JSON, hành vi cũ có thể không tái tạo được.
+Merging statuses can drop information that old clients relied on to decide **when to display tracking**. Even though the new string is valid JSON, the old behavior cannot be reconstructed.
 
-Nên đánh giá:
+Evaluate:
 
-- Client nào phân biệt các giá trị cũ?
-- Có thể giữ field chi tiết `fulfillmentStage` hoặc đưa vào cấu trúc mới không?
-- Mapping có bảo toàn ý nghĩa, hay chỉ là xấp xỉ?
-- Có cần version hoặc một migration phase?
+- Which clients distinguish the old values?
+- Can a detail field `fulfillmentStage` be kept or added to the new structure?
+- Does the mapping preserve meaning, or is it only an approximation?
+- Is a new version or migration phase needed?
 
-### 6.3. Tách một trạng thái thành nhiều trạng thái
+### 6.3. Splitting one state into multiple states
 
 ~~~text
 old:
@@ -387,34 +387,34 @@ new:
   pending_payment | pending_review
 ~~~
 
-Client cũ chỉ biết `pending`. Mapping hai giá trị mới về `pending` cho **compatibility adapter** có thể hợp lý nếu client cũ không cần phân biệt. Nhưng nếu `pending_review` phải **chặn hành động mà pending_payment cho phép**, mapping chung có thể mất thông tin bảo mật/nghiệp vụ.
+Old clients only know `pending`. Mapping both new values back to `pending` in a **compatibility adapter** can make sense if old clients do not need to differentiate them. Yet if `pending_review` must **block actions that `pending_payment` allows**, collapsing them can lose security/business invariants.
 
-### 6.4. Đổi nghĩa một string cũ là nguy hiểm nhất
+### 6.4. Redefining an existing string is the most dangerous
 
-Ví dụ `status:"approved"` trước đây có nghĩa **đã được duyệt nội bộ**, nay được dùng với nghĩa **đã thanh toán xong**. Client vẫn parse được, SDK không báo lỗi, nhưng hệ thống có thể gửi hàng sai.
+For example, `status:"approved"` used to mean **internally reviewed**, and is now reused to mean **payment completed**. Clients still parse it, SDKs report no errors, yet the system may ship orders improperly.
 
-**Đừng tái sử dụng enum code cũ cho một ngữ nghĩa khác.** Hãy tạo mã rõ hơn, thêm field trạng thái riêng hoặc version contract có kế hoạch migration.
+**Never reuse an old enum code for a different meaning.** Create a clearer code, add a separate status field, or version the contract with a migration plan.
 
-## 7. Unknown-value strategy cho consumer
+## 7. Unknown-value strategy for consumers
 
-### 7.1. Phải xác định hành vi khi gặp enum mới
+### 7.1. Define behavior when encountering a new enum
 
-Một policy thực dụng:
+A pragmatic policy:
 
-| Nhóm field | Khi gặp unknown | Tại sao? |
+| Field category | When encountering unknown | Why? |
 | --- | --- | --- |
-| **Mã hiển thị không quyết định nghiệp vụ** | Hiển thị nhãn trung tính, giữ raw code, telemetry | Có thể tiếp tục trải nghiệm |
-| **Trạng thái payment/refund** | Không coi là success/failure, tra cứu/đối soát | Tránh double charge hoặc giao hàng sai |
-| **Trạng thái quyền/identity** | Từ chối quyết định cần quyền đến khi có kết luận đáng tin | Không fail-open |
-| **Loại sự kiện không biết** | Quarantine/dead-letter hoặc lưu raw event có kiểm soát rồi nâng cấp | Không làm side effect mù |
-| **Lý do lỗi mở rộng** | Dựa HTTP status/category để xử lý an toàn, không parse error prose | Không crash khi gặp mã mới |
-| **Giá trị input từ caller** | Reject nếu ngoài contract/capability | Không tự diễn giải thành hành động khác |
+| **Non-decision display codes** | Show neutral label, keep raw code, emit telemetry | Preserves user experience |
+| **Payment/refund states** | Do not treat as success/failure; query/reconcile | Prevents double charges or wrong shipments |
+| **Permission/identity states** | Deny privileged decisions until reliable result | Avoid fail-open |
+| **Unknown event types** | Quarantine/dead-letter or store raw event safely, then upgrade | Avoid blind side effects |
+| **Extended error reasons** | Use HTTP status/category for safe handling, never parse prose | Avoid crashing on new codes |
+| **Caller input values** | Reject if outside contract/capabilities | Never reinterpret as another action |
 
-Chính sách **tolerant reader** không có nghĩa **bỏ qua mọi unknown rồi tiếp tục như thành công**. Tolerance phải giữ được bất biến nghiệp vụ.
+A **tolerant reader** policy does not mean **ignoring all unknowns and proceeding as if successful**. Tolerance must preserve business invariants.
 
-### 7.2. Giữ raw value để điều tra
+### 7.2. Preserve raw values for investigation
 
-Ví dụ:
+For example:
 
 ~~~json
 {
@@ -425,44 +425,44 @@ Ví dụ:
 }
 ~~~
 
-Đây là **mô hình nội bộ client**, không phải body server chuẩn. Nếu dùng `safeDisplayStatus` phải đảm bảo đó chỉ là **nhãn UI**, không làm client cho phép thao tác dành cho `processing` mà chưa xác minh.
+This is an **internal client model**, not a standard server body. If using `safeDisplayStatus`, guarantee it serves purely as a **UI label** and never lets the client enable actions reserved for `processing` without verification.
 
-### 7.3. Không nuốt im lặng unknown values
+### 7.3. Do not swallow unknown values silently
 
-Nếu client chỉ:
+If a client merely does:
 
 ~~~text
 if unknown: return
 ~~~
 
-thì producer có thể rollout enum mới nhưng không biết bao nhiêu consumer đã bỏ qua. Cần telemetry:
+the producer may roll out a new enum unaware of how many consumers dropped it. Telemetry should record:
 
-- Tên field và raw code (nếu không nhạy cảm).
-- Tên API/event schema version.
+- Field name and raw code (if non-sensitive).
+- API/event schema version.
 - Client/SDK version.
-- Tỷ lệ unknown per version.
-- Ảnh hưởng tới user/workflow.
+- Unknown rate per version.
+- User/workflow impact.
 
-Không log token, PII hoặc toàn bộ payload chỉ để biết enum mới.
+Never log tokens, PII, or full payloads merely to observe a new enum.
 
-## 8. Tách state enum khỏi action permission
+## 8. Separate state enums from action permissions
 
-Một anti-pattern là suy quyền trực tiếp từ một enum trạng thái:
+An anti-pattern is inferring permissions directly from a status enum:
 
 ~~~text
 if status != "cancelled":
     allowShipment()
 ~~~
 
-Khi server thêm `awaiting_review`, client vô tình cho ship hàng dù trạng thái này phải chặn.
+When the server adds `awaiting_review`, the client accidentally enables shipping even though this state must block it.
 
-Hướng tốt hơn:
+Better approach:
 
-- Server tiếp tục **thực thi authorization/business validation** ở endpoint thay đổi trạng thái.
-- Nếu cần, server trả **allowedActions** để UI hiển thị hướng dẫn, nhưng vẫn phải kiểm tra quyền khi client thực hiện.
-- Client dùng allowlist rõ cho hành động nguy hiểm, không dùng logic “không phải failed tức là success”.
+- The server continues **enforcing authorization/business validation** on state-changing endpoints.
+- When helpful, the server returns **`allowedActions`** to guide the UI, while still checking permissions on execution.
+- Clients use an explicit allowlist for dangerous actions instead of "not failed means success".
 
-Ví dụ:
+For example:
 
 ~~~json
 {
@@ -472,17 +472,17 @@ Ví dụ:
 }
 ~~~
 
-`allowedActions` phải được tính theo caller và policy tin cậy; không được coi mảng từ response cache cũ như một **giấy phép bất biến** cho request ghi sau đó.
+`allowedActions` must be computed for the caller under trusted policy; never treat an array from an old cached response as an **immutable license** for subsequent write requests.
 
-## 9. Default: hành vi của runtime khác annotation trong schema
+## 9. Defaults: runtime behavior differs from schema annotations
 
-**Giá trị mặc định** trả lời câu hỏi: *nếu field không được cung cấp, hệ thống dùng giá trị nào?* Nhưng phải phân biệt ít nhất ba tầng:
+A **default value** answers: *if the field is not provided, which value does the system use?* Yet at least three layers must be separated:
 
-1. **Schema/documentation default:** giá trị ghi trong OpenAPI/JSON Schema.
-2. **Runtime/request normalization default:** giá trị server thực sự dùng khi field bị bỏ qua.
-3. **Persisted/read default:** giá trị khi database có bản ghi cũ hoặc khi response được serialize.
+1. **Schema/documentation default:** value written in OpenAPI/JSON Schema.
+2. **Runtime/request normalization default:** value the server actually applies when the field is omitted.
+3. **Persisted/read default:** value when the database has legacy records or when responses are serialized.
 
-### 9.1. JSON Schema `default` không tự thêm field
+### 9.1. JSON Schema `default` does not auto-insert fields
 
 ~~~json
 {
@@ -496,23 +496,23 @@ Ví dụ:
 }
 ~~~
 
-Trong JSON Schema, `default` là **annotation**, không phải keyword validation bắt buộc biến:
+In JSON Schema, `default` is an **annotation**, not a validation keyword requiring transformation of:
 
 ~~~json
 {}
 ~~~
 
-thành:
+into:
 
 ~~~json
 {"notifyCustomer":true}
 ~~~
 
-Một số framework có chế độ tự áp default khi parse request, một số không. **Chỉ ghi `default` trong schema không bảo đảm behavior của server.** OpenAPI mô tả contract; việc áp giá trị mặc định phải được triển khai và kiểm thử trong runtime.
+Some frameworks have modes that inject defaults when parsing requests; others do not. **Simply writing `default` in a schema does not guarantee server behavior.** OpenAPI describes the contract; applying defaults must be implemented and tested at runtime.
 
-### 9.2. Default trên request và response có thể khác
+### 9.2. Request and response defaults can differ
 
-Ví dụ:
+For example:
 
 ~~~text
 Request omits "notifyCustomer"
@@ -521,15 +521,15 @@ Database stores notifyCustomer=true
 Response serializes notifyCustomer=true
 ~~~
 
-Một server khác có thể **không lưu field**, nhưng khi đọc response mới tính default. Hai cách có thể trả cùng response lúc đầu nhưng khác nhau khi default thay đổi trong tương lai.
+Another server might **not store the field**, computing the default only when reading the response. Both approaches return identical responses at first, yet behave differently if the default changes in the future.
 
-### 9.3. Default không phải mẹo để lấp dữ liệu sai
+### 9.3. Defaults are not tricks to paper over bad data
 
-Nếu trường thiếu vì một producer lỗi, tự chèn default có thể **che lỗi tích hợp**. Với field quan trọng như currency, tenant, authorization level, payment instruction, nên cân nhắc yêu cầu **explicit value** thay vì cho default ngầm dễ gây sai giao dịch.
+If a field is missing due to a buggy producer, silently injecting a default can **mask integration bugs**. For critical fields such as currency, tenant, authorization level, or payment instructions, consider requiring an **explicit value** instead of implicit defaults that risk misdirected transactions.
 
-## 10. Đổi default có thể phá client dù schema không đổi
+## 10. Changing defaults can break clients even when schemas stay unchanged
 
-Giả sử API tạo đơn:
+Suppose an order creation API:
 
 ~~~http
 POST /v1/orders HTTP/1.1
@@ -538,202 +538,202 @@ Content-Type: application/json
 {"productId":"BOOK-42","quantity":2}
 ~~~
 
-Contract cũ:
+Old contract:
 
 ~~~text
 notifyCustomer omitted -> true
 ~~~
 
-Contract mới:
+New contract:
 
 ~~~text
 notifyCustomer omitted -> false
 ~~~
 
-Client cũ vẫn gửi **đúng JSON cũ**. Server mới chấp nhận request nhưng **không gửi thông báo nữa**, trái kỳ vọng dựa trên hành vi đã công bố.
+Old clients still send **the exact same old JSON**. The new server accepts the request yet **no longer sends notifications**, violating expectations built on published behavior.
 
-### 10.1. Tại sao khó phát hiện bằng schema diff?
+### 10.1. Why is it hard for schema diffs to catch?
 
-Trước và sau đều có thể:
+Before and after can both be:
 
 ~~~json
 {"notifyCustomer":{"type":"boolean"}}
 ~~~
 
-Field vẫn optional, không đổi type, không đổi path. Nhưng **semantics khi omitted** thay đổi.
+The field stays optional, same type, same path. Yet **semantics when omitted** changed.
 
-Nếu chỉ diff cấu trúc JSON và không kiểm tra **default behavior**, hệ thống sẽ bỏ sót breaking change.
+Diffing JSON structures alone without checking **default behavior** will miss the breaking change.
 
-### 10.2. Ba cách thay đổi an toàn hơn
+### 10.2. Three safer ways to change defaults
 
-**Cách A — giữ default cũ và cho client opt-in:**
+**Approach A — keep old default and let clients opt in:**
 
 ~~~json
 {"productId":"BOOK-42","quantity":2,"notifyCustomer":false}
 ~~~
 
-Client mới chủ động gửi false; client cũ vẫn hưởng default true.
+New clients explicitly send false; old clients keep benefiting from default true.
 
-**Cách B — tạo field/operation rõ nghĩa:**
+**Approach B — introduce a clearer field/operation:**
 
 ~~~json
 {"notificationPreference":"do_not_notify"}
 ~~~
 
-Thiết kế mới cần chính sách tương thích khi field cũ còn tồn tại và không nên chấp nhận đồng thời hai field mâu thuẫn mà không có quy tắc.
+The new design needs a compatibility policy while the old field exists and must not accept conflicting values in both fields without an explicit rule.
 
-**Cách C — version mới hoặc capability rollout:** nếu thay đổi default là bắt buộc cho nghiệp vụ, phát contract mới và chuyển consumer có kiểm soát.
+**Approach C — new version or capability rollout:** if changing the default is business-mandatory, publish a new contract and migrate consumers in a controlled way.
 
-### 10.3. Không đổi default theo rollout ngầm cho cùng contract
+### 10.3. Never roll out a default change silently within the same contract
 
-Nếu 20% server áp mặc định true còn 80% áp false, cùng request có thể tạo kết quả khác nhau theo replica. Cần:
+If 20% of servers apply default true while 80% apply false, identical requests yield different outcomes depending on which replica handles them. You must:
 
-- Chốt version/capability/policy theo tenant hoặc client.
-- Đảm bảo request routing không khiến một ý định retry nhận nghĩa khác.
-- Theo dõi khách hàng nào phụ thuộc default cũ.
-- Chỉ cutover khi điều kiện tương thích đạt.
+- Pin version/capability/policy per tenant or client.
+- Ensure request routing does not reinterpret retries of a single intent.
+- Track which customers rely on the old default.
+- Cut over only when compatibility conditions are met.
 
-## 11. Default theo ngữ cảnh: môi trường, phiên bản và dữ liệu cũ
+## 11. Contextual defaults: environment, version, and legacy data
 
-### 11.1. Application default khác database default
+### 11.1. Application defaults differ from database defaults
 
-Một ứng dụng có thể có:
+An application might have:
 
 ~~~text
 API default = true
 DB column default = false
 ~~~
 
-Nếu code ghi record mà không cung cấp column, DB có thể lưu false dù API contract hứa true. Hoặc ORM chèn null khiến database default không được áp dụng.
+If code inserts a row omitting the column, the DB stores false even though the API contract promises true. Or an ORM inserts null, bypassing the database default.
 
-**Cần kiểm thử end-to-end từ request qua model, ORM, DB tới response**, không chỉ unit test của controller.
+**End-to-end testing from request through models, ORM, and DB to response is essential**, not just controller unit tests.
 
-### 11.2. Default trên bản ghi lịch sử
+### 11.2. Defaults on historical records
 
-Giả sử năm trước bản ghi lưu:
+Suppose last year a record was saved as:
 
 ~~~json
 {"id":"CUS-81"}
 ~~~
 
-Vì lúc ấy field `marketingOptIn` chưa tồn tại. Nếu hiện tại đọc bản ghi bằng logic:
+because `marketingOptIn` did not exist yet. If current read logic applies:
 
 ~~~text
 missing marketingOptIn => true
 ~~~
 
-thì một lần triển khai có thể **tự động suy diễn khách hàng đã đồng ý marketing**, điều này đặc biệt nguy hiểm cho quyền riêng tư và tính hợp lệ của consent.
+a deployment can **retroactively infer that customers consented to marketing**, which is especially dangerous for privacy and consent validity.
 
-Không gán default ngầm một cách dễ dãi cho:
+Do not loosely apply implicit defaults to:
 
-- Consent hoặc quyền dữ liệu cá nhân.
-- Phân quyền.
-- Xác thực/mức tin cậy.
-- Currency/đơn vị giao dịch.
-- Quyết định tài chính hoặc trạng thái đã hoàn tất.
+- Consent or personal data rights.
+- Authorization permissions.
+- Authentication/trust levels.
+- Currencies/transaction units.
+- Financial decisions or finalized statuses.
 
-Khi dữ liệu cũ thiếu giá trị, cần mô hình **unknown/not_collected** hay migration có bằng chứng, không coi thiếu dữ liệu là đã đồng ý.
+When legacy data lacks values, model **`unknown/not_collected`** or run evidence-backed migrations rather than treating missing data as consent.
 
-### 11.3. Default theo tenant/feature flag
+### 11.3. Tenant/feature-flag defaults
 
-Một số API có default khác nhau theo tenant hoặc chương trình rollout. Khi ấy default **không còn là hằng số đơn giản**. Contract cần giải thích:
+Some APIs vary defaults by tenant or rollout program. Then defaults **are no longer simple constants**. The contract must explain:
 
-- Giá trị được xác định theo policy nào.
-- Có thể kiểm tra capability hiện tại ở đâu.
-- Retry cùng operation có được giữ cùng policy version không.
-- Có sự khác biệt giữa `omitted` và explicit `false` không.
+- Which policy determines the value.
+- Where current capabilities can be inspected.
+- Whether retries of the same operation preserve the same policy version.
+- Whether `omitted` differs from explicit `false`.
 
-Nếu behavior thay đổi âm thầm theo flag, client rất khó chẩn đoán. Với thao tác quan trọng, **bắt client gửi explicit intent** thường rõ hơn.
+If behavior shifts silently by flag, clients struggle to diagnose issues. For critical operations, **requiring explicit intent from clients** is usually clearer.
 
-## 12. Missing, null, empty, false và zero là các trạng thái khác nhau
+## 12. Missing, null, empty, false, and zero are distinct states
 
-Trong JSON:
+In JSON:
 
 ~~~json
 {}
 ~~~
 
-khác:
+differs from:
 
 ~~~json
 {"comment":null}
 ~~~
 
-khác:
+differs from:
 
 ~~~json
 {"comment":""}
 ~~~
 
-và các giá trị khác:
+and other values:
 
 ~~~json
 {"tags":[],"notifyCustomer":false,"retryCount":0}
 ~~~
 
-### 12.1. Bảng ý nghĩa có thể có
+### 12.1. Table of potential meanings
 
-| Cách biểu diễn | Có field? | Kiểu | Ngữ nghĩa tiềm năng, phải do contract định nghĩa |
+| Representation | Field present? | Type | Potential semantics, must be defined by contract |
 | --- | --- | --- | --- |
-| **Omitted/missing** | Không | — | Không cung cấp, dùng default, giữ nguyên hoặc không áp dụng |
-| **`null`** | Có | null | Chưa biết, chủ động xóa/clear, không áp dụng, hoặc không được phép tiết lộ |
-| **`""`** | Có | string | Chuỗi rỗng có chủ đích |
-| **`[]`** | Có | array | Danh sách trống; khác “không biết danh sách” |
-| **`{}`** | Có | object | Object không có property; khác omitted |
-| **`false`** | Có | boolean | Chủ động tắt |
-| **`0`** | Có | number | Giá trị số không, không đồng nghĩa thiếu |
+| **Omitted/missing** | No | — | Not provided, apply default, leave unchanged, or not applicable |
+| **`null`** | Yes | null | Unknown, intentionally cleared, not applicable, or not authorized to disclose |
+| **`""`** | Yes | string | Intentional empty string |
+| **`[]`** | Yes | array | Empty list; distinct from "list unknown" |
+| **`{}`** | Yes | object | Object with no properties; distinct from omitted |
+| **`false`** | Yes | boolean | Intentionally disabled |
+| **`0`** | Yes | number | Numeric value zero, not equivalent to missing |
 
-**Không tồn tại một ý nghĩa phổ quát của `null` hoặc omitted cho mọi endpoint.** Contract phải định nghĩa theo field và operation.
+**There is no universal meaning of `null` or omitted across all endpoints.** Contracts must define them per field and operation.
 
-### 12.2. Vì sao `value || default` nguy hiểm?
+### 12.2. Why is `value || default` dangerous?
 
-Trong JavaScript:
+In JavaScript:
 
 ~~~typescript
 const notify = input.notifyCustomer || true;
 ~~~
 
-Nếu input gửi `false`, biểu thức trên vẫn trả **true**. Cùng kiểu lỗi:
+If the input sends `false`, this expression still evaluates to **true**. Same bug pattern:
 
 ~~~typescript
 const retryCount = input.retryCount || 3;
 ~~~
 
-Nếu caller gửi `0` hợp lệ, server lại biến thành 3.
+If the caller sends a valid `0`, the server turns it into 3.
 
-Để mặc định **chỉ khi nullish** trong JavaScript:
+To default **only when nullish** in JavaScript:
 
 ~~~typescript
 const retryCount = input.retryCount ?? 3;
 ~~~
 
-Tuy nhiên `??` coi **null và undefined** giống nhau. Nếu contract phân biệt **missing** và **explicit null**, cần kiểm tra presence:
+Yet `??` treats **null and undefined** identically. If the contract distinguishes **missing** from **explicit null**, check presence explicitly:
 
 ~~~typescript
 const hasField =
   Object.prototype.hasOwnProperty.call(input, "notifyCustomer");
 
 if (!hasField) {
-  // xử lý theo semantics của omitted
+  // handle per omitted semantics
 } else if (input.notifyCustomer === null) {
-  // xử lý theo semantics của explicit null
+  // handle per explicit null semantics
 } else {
-  // xử lý boolean đã validate
+  // handle validated boolean
 }
 ~~~
 
-**Không dùng truthiness như một hình thức validation ngầm.**
+**Never use truthiness as an implicit form of validation.**
 
-### 12.3. Null có thể có nhiều nghĩa, nhưng không được đổi nghĩa vô cớ
+### 12.3. Null can have multiple meanings, but must not change meaning arbitrarily
 
-Ví dụ `deliveryDate:null` có thể được định nghĩa là:
+For instance, `deliveryDate:null` might be defined as:
 
-- “Chưa xác định ngày giao hàng”.
-- “Không có ngày giao vì đơn được nhận tại cửa hàng”.
-- “Đã xóa lịch giao hàng”.
-- “Ngày giao có tồn tại nhưng bị ẩn vì quyền hạn”.
+- "Delivery date not yet scheduled."
+- "No delivery date because order is store pickup."
+- "Delivery schedule cleared."
+- "Delivery date exists but is hidden due to permissions."
 
-Các nghĩa này **không thể dùng thay nhau**. Nếu một field phải truyền nhiều trạng thái, cân nhắc mô hình rõ hơn:
+These meanings **cannot be used interchangeably**. If one field must convey several states, consider a clearer model:
 
 ~~~json
 {
@@ -744,11 +744,11 @@ Các nghĩa này **không thể dùng thay nhau**. Nếu một field phải truy
 }
 ~~~
 
-Không biến `null` từ “unknown” thành “cancelled” trong cùng contract mà không có kế hoạch migration.
+Never switch `null` from "unknown" to "cancelled" within the same contract without a migration plan.
 
-## 13. Response null và request null có thể có nghĩa khác nhau
+## 13. Response null and request null can mean different things
 
-### 13.1. Response: null là một trạng thái dữ liệu
+### 13.1. Response: null as a data state
 
 ~~~json
 {
@@ -757,11 +757,11 @@ Không biến `null` từ “unknown” thành “cancelled” trong cùng contr
 }
 ~~~
 
-Nếu contract quy định `trackingNumber:null` = “chưa có tracking number”, client có thể hiển thị “Chưa phát hành mã vận đơn”.
+If the contract specifies `trackingNumber:null` = "no tracking number issued yet", clients may display "Tracking number not issued yet".
 
-Nếu server mới đổi nghĩa thành “không được phép thấy tracking number”, UI cũ có thể **báo sai cho người dùng**. Đó là thay đổi ngữ nghĩa dù schema vẫn cho phép null.
+If a new server changes its meaning to "not authorized to view tracking number", old UIs can **misinform users**. That is a semantic change even though the schema still allows null.
 
-### 13.2. Request POST: null có thể bị cấm
+### 13.2. Request POST: null may be forbidden
 
 ~~~http
 POST /v1/orders HTTP/1.1
@@ -770,35 +770,35 @@ Content-Type: application/json
 {"customerId":"CUS-81","deliveryAddress":null}
 ~~~
 
-Server có thể:
+The server may:
 
-- Từ chối vì `deliveryAddress` không được null.
-- Chấp nhận null nếu là đơn nhận tại cửa hàng và có `fulfillmentMethod:"pickup"`.
-- Bỏ qua trong một workflow riêng, **nếu contract nói rõ**.
+- Reject because `deliveryAddress` cannot be null.
+- Accept null for store pickup orders when `fulfillmentMethod:"pickup"`.
+- Ignore in a specific workflow, **if explicitly stated in the contract**.
 
-**Không nên tự áp null thành “lấy địa chỉ mặc định” khi người gọi có thể đang cố xóa hoặc cố tình không cung cấp địa chỉ.**
+**Do not automatically treat null as "use default address" when the caller may be trying to clear or intentionally omit an address.**
 
-### 13.3. Response omission có thể liên quan phân quyền
+### 13.3. Response omission may relate to authorization
 
-Nếu server chỉ trả:
+If the server returns only:
 
 ~~~json
 {"id":"CUS-81"}
 ~~~
 
-do caller không có quyền đọc email, client không nên suy `email:null` hoặc `email:""`. Tốt hơn có thể:
+because the caller lacks permission to read email, clients should not infer `email:null` or `email:""`. Better options include:
 
-- Quy định **field projection** theo scope.
-- Không đưa field nếu không được phép.
-- Gắn metadata/representation profile nếu consumer cần phân biệt.
+- Defining **field projection** by scope.
+- Omitting unauthorized fields.
+- Attaching representation metadata/profiles if consumers need to distinguish cases.
 
-Nhưng cơ chế này phải tránh làm lộ thông tin về field bị ẩn hoặc tạo các representation khó cache an toàn. **Thiếu field không luôn tương đương null**.
+Yet such mechanisms must avoid leaking the existence of hidden fields or producing representations hard to cache safely. **An omitted field is not always equivalent to null.**
 
-## 14. PUT, PATCH và POST có semantics omission khác nhau
+## 14. PUT, PATCH, and POST have different omission semantics
 
-### 14.1. PUT thường biểu diễn trạng thái mong muốn của resource
+### 14.1. PUT usually represents the desired state of a resource
 
-Ví dụ:
+Example:
 
 ~~~http
 PUT /v1/customer-preferences/CUS-81 HTTP/1.1
@@ -810,13 +810,13 @@ Content-Type: application/json
 }
 ~~~
 
-Trong mô hình **full replacement**, bỏ `smsEnabled` ở một PUT mới có thể đồng nghĩa resource **không còn thuộc tính đó** hoặc bị đặt về giá trị theo contract. Không được mặc định PUT omitted = giữ nguyên như PATCH.
+In a **full replacement** model, omitting `smsEnabled` on a subsequent PUT can mean the resource **no longer has that property** or resets per contract. Never assume PUT omitted = preserve like PATCH.
 
-Tuy nhiên, các field **server-managed hoặc không được phép ghi** có thể có semantics riêng. API phải công bố rõ loại representation của PUT, các field bắt buộc và cách xử lý omitted.
+However, **server-managed or non-writable** fields may have distinct semantics. The API must publish PUT's representation scope, required fields, and omitted-field handling.
 
-### 14.2. PATCH thường mô tả thay đổi một phần, nhưng phải theo patch format
+### 14.2. PATCH usually describes partial updates, governed by patch format
 
-Một endpoint có thể định nghĩa:
+An endpoint may define:
 
 ~~~http
 PATCH /v1/customer-preferences/CUS-81 HTTP/1.1
@@ -825,11 +825,11 @@ Content-Type: application/merge-patch+json
 {"emailEnabled":false}
 ~~~
 
-Theo **JSON Merge Patch**, omitted property không được sửa; property có `null` mang nghĩa **xóa member** của target JSON object (đối với object member), không phải đặt literal null.
+Under **JSON Merge Patch**, omitted properties are untouched; a property with `null` means **delete the member** from the target JSON object (for object members), not store literal null.
 
-Một custom PATCH dùng `application/json` có thể có semantics khác. **Không suy từ HTTP method PATCH rằng null luôn là clear hoặc omitted luôn giữ nguyên** nếu chưa biết patch document format và contract.
+A custom PATCH using `application/json` may have different semantics. **Do not infer from HTTP method PATCH that null always clears or omitted always preserves** without knowing the patch document format and contract.
 
-### 14.3. POST command có thể định nghĩa default riêng
+### 14.3. POST commands can define their own defaults
 
 ~~~http
 POST /v1/notification-requests HTTP/1.1
@@ -838,11 +838,11 @@ Content-Type: application/json
 {"orderId":"ORD-81"}
 ~~~
 
-Với command POST này, omitted `channel` có thể mang nghĩa “server chọn kênh theo chính sách”. Nhưng nếu client gửi `channel:null`, server có thể từ chối để tránh hiểu sai “không gửi thông báo”.
+In this POST command, omitted `channel` may mean "server selects channel per policy". Yet if the client sends `channel:null`, the server may reject it to avoid ambiguity with "do not notify".
 
-**Cùng tên field trong POST/PUT/PATCH không nhất thiết có cùng omission/null semantics**, và tài liệu phải giải thích theo từng operation.
+**The same field name across POST/PUT/PATCH does not necessarily share omission/null semantics**, and documentation must explain each operation.
 
-## 15. JSON Merge Patch và JSON Patch: null không giống nhau
+## 15. JSON Merge Patch and JSON Patch: null behaves differently
 
 ### 15.1. JSON Merge Patch (`application/merge-patch+json`)
 
@@ -868,7 +868,7 @@ Content-Type: application/merge-patch+json
 }
 ~~~
 
-Kết quả ở cấp JSON document:
+Result at the JSON document level:
 
 ~~~json
 {
@@ -877,11 +877,11 @@ Kết quả ở cấp JSON document:
 }
 ~~~
 
-Ở đây `nickname:null` yêu cầu **loại bỏ key nickname**, không phải lưu `"nickname":null`. Điều này làm JSON Merge Patch không phù hợp khi cần **phân biệt “đặt literal null” với “xóa member”** trong cùng field.
+Here `nickname:null` instructs **removing the `nickname` key**, not storing `"nickname":null`. This makes JSON Merge Patch unsuitable when you need to **distinguish "set literal null" from "remove member"** on the same field.
 
 ### 15.2. JSON Patch (`application/json-patch+json`)
 
-Nếu thực sự cần đặt nickname thành literal null:
+To set `nickname` to literal null:
 
 ~~~http
 PATCH /v1/profiles/CUS-81 HTTP/1.1
@@ -892,7 +892,7 @@ Content-Type: application/json-patch+json
 ]
 ~~~
 
-Với JSON Patch, `replace` có thể đặt giá trị null (nếu path tồn tại và schema nghiệp vụ cho phép). Nếu muốn xóa member:
+With JSON Patch, `replace` can set null (if the path exists and business schema permits). To remove the member:
 
 ~~~json
 [
@@ -900,37 +900,37 @@ Với JSON Patch, `replace` có thể đặt giá trị null (nếu path tồn t
 ]
 ~~~
 
-Hai patch **khác ngữ nghĩa**. JSON Patch còn có `test` để kiểm tra điều kiện trước thay đổi; nên kết hợp ETag/`If-Match` hoặc concurrency control khi cần tránh lost update.
+The two patches have **different semantics**. JSON Patch also has `test` to check preconditions before mutating; combine with ETag/`If-Match` or concurrency control to prevent lost updates.
 
-### 15.3. JSON Merge Patch và array
+### 15.3. JSON Merge Patch and arrays
 
-JSON Merge Patch không chỉnh riêng phần tử array theo path như JSON Patch: khi patch field array, nó thường **thay toàn bộ giá trị array**. Ví dụ:
+JSON Merge Patch does not edit individual array elements by path like JSON Patch: when patching an array field, it typically **replaces the entire array value**. For example:
 
 ~~~json
 {"tags":[]}
 ~~~
 
-có thể có nghĩa **thay tags bằng mảng rỗng**, không phải “bỏ qua field vì không có item”. Đừng gộp `[]` với `null` hoặc omitted.
+can mean **replace `tags` with an empty array**, not "ignore field because there are no items". Never conflate `[]` with `null` or omitted.
 
-### 15.4. Thay đổi format PATCH là thay đổi hợp đồng lớn
+### 15.4. Changing PATCH format is a major contract change
 
-Nếu API v1 dùng custom PATCH:
+If API v1 uses a custom PATCH:
 
 ~~~json
 {"nickname":null}
 ~~~
 
-với nghĩa “đặt nickname = null”, chuyển cùng endpoint sang JSON Merge Patch mà không đổi media type/contract sẽ làm request ấy trở thành “xóa property”. Dù request JSON giống hệt, **ngữ nghĩa update đã đổi**.
+meaning "set nickname = null", switching the same endpoint to JSON Merge Patch without changing media type/contract turns that exact request into "remove property". Even though the request JSON looks identical, **update semantics changed**.
 
-Khi cần thay, nên công bố media type, version/operation mới, migration guides và contract tests.
+When changing, publish a new media type, version/operation, migration guides, and contract tests.
 
-## 16. JSON Schema và OpenAPI: required, nullable, default là ba trục riêng
+## 16. JSON Schema and OpenAPI: required, nullable, and default are three separate axes
 
-Một model API cần phân biệt:
+An API model must distinguish:
 
-1. **Có bắt buộc xuất hiện field không?** → `required`.
-2. **Giá trị null có hợp lệ không?** → kiểu bao gồm `null` hay không.
-3. **Nếu field bị bỏ qua, runtime làm gì?** → semantics mặc định do API mô tả và thực thi.
+1. **Is the field required to appear?** → `required`.
+2. **Is `null` a valid value?** → whether type includes `null`.
+3. **If the field is omitted, what does runtime do?** → default semantics documented and implemented by the API.
 
 ### 16.1. JSON Schema Draft 2020-12
 
@@ -958,37 +958,37 @@ Một model API cần phân biệt:
 }
 ~~~
 
-Điều này nói:
+This states:
 
-- `id` và `status` là required.
-- `reviewReason` có thể **vắng mặt**, là string không rỗng hoặc là null.
-- `notifyCustomer` có thể vắng mặt hoặc là boolean; `default:true` chỉ là **annotation**, không bắt validator phải tự chèn.
-- `additionalProperties:false` từ chối field không được liệt kê **nếu validator áp đúng schema**.
+- `id` and `status` are required.
+- `reviewReason` may be **absent**, a non-empty string, or null.
+- `notifyCustomer` may be absent or boolean; `default:true` is only an **annotation**, not forcing validators to insert it.
+- `additionalProperties:false` rejects unlisted fields **when a validator enforces the schema properly**.
 
-Nếu muốn `reviewReason` **luôn xuất hiện** nhưng chấp nhận null, thêm vào `required`:
+To require `reviewReason` to **always appear** while accepting null, add it to `required`:
 
 ~~~json
 "required":["id","status","reviewReason"]
 ~~~
 
-**Required ≠ non-null.** Đây là một nguồn lỗi khi sinh SDK và kiểm thử model.
+**Required ≠ non-null.** This is a frequent source of bugs in SDK generation and model testing.
 
-### 16.2. So sánh bốn trường hợp
+### 16.2. Comparing the four combinations
 
-Giả sử field tên `reason`:
+Suppose a field named `reason`:
 
-| Schema | Missing có hợp lệ? | `null` có hợp lệ? |
+| Schema | Is missing valid? | Is `null` valid? |
 | --- | --- | --- |
-| Không ở `required`, `type:"string"` | Có | Không |
-| Không ở `required`, `type:["string","null"]` | Có | Có |
-| Có trong `required`, `type:"string"` | Không | Không |
-| Có trong `required`, `type:["string","null"]` | Không | Có |
+| Not in `required`, `type:"string"` | Yes | No |
+| Not in `required`, `type:["string","null"]` | Yes | Yes |
+| In `required`, `type:"string"` | No | No |
+| In `required`, `type:["string","null"]` | No | Yes |
 
-**Một thay đổi từ optional non-null thành required nullable không phải “nới lỏng đơn giản”**: nó bắt các producer cũ vốn bỏ field phải bổ sung field.
+**Changing from optional non-null to required nullable is not a "simple relaxation"**: it forces old producers that omitted the field to start supplying it.
 
 ### 16.3. OpenAPI 3.1
 
-OpenAPI 3.1 dùng mô hình JSON Schema hiện đại, có thể biểu diễn null trực tiếp trong union type:
+OpenAPI 3.1 uses modern JSON Schema semantics and can express null directly in a type union:
 
 ~~~yaml
 openapi: 3.1.0
@@ -1025,11 +1025,11 @@ paths:
                     default: true
 ~~~
 
-Trong ví dụ `reviewReason` **required nhưng nullable**. Trường `notifyCustomer` **optional và có default annotation**. Việc server thực sự trả field này hay áp giá trị mặc định ra sao phải được quy định thêm.
+Here `reviewReason` is **required yet nullable**. `notifyCustomer` is **optional with a default annotation**. Whether the server actually emits the field or applies the default must be documented separately.
 
-### 16.4. OpenAPI 3.0 khác về biểu diễn nullable
+### 16.4. OpenAPI 3.0 differs in representing nullable
 
-Trong OpenAPI 3.0, có cách biểu diễn:
+In OpenAPI 3.0, one notation is:
 
 ~~~yaml
 reviewReason:
@@ -1037,11 +1037,11 @@ reviewReason:
   nullable: true
 ~~~
 
-OpenAPI 3.1 dùng ngôn ngữ JSON Schema với kiểu union cho null. **Không copy `nullable:true` từ tài liệu 3.0 sang 3.1 và mặc định mọi validator/code generator sẽ hiểu giống nhau**; cần xác minh công cụ và dialect.
+OpenAPI 3.1 uses JSON Schema union types for null. **Do not copy `nullable:true` from 3.0 documents into 3.1 and assume all validators/code generators interpret it identically**; verify tools and dialects.
 
-### 16.5. Enum có null
+### 16.5. Enums containing null
 
-Trong JSON Schema 2020-12:
+In JSON Schema 2020-12:
 
 ~~~json
 {
@@ -1050,45 +1050,45 @@ Trong JSON Schema 2020-12:
 }
 ~~~
 
-Nếu thêm `null` vào `type` nhưng không thêm vào tập `enum`, ràng buộc `enum` vẫn giới hạn những giá trị hợp lệ. Đừng chỉ sửa nullable flag rồi nghĩ null đã được enum chấp nhận trong mọi schema.
+If you add `null` to `type` without adding it to `enum`, the `enum` constraint still restricts valid values. Never flip a nullable flag alone and assume null is accepted by the enum in every schema.
 
-## 17. Bảng đánh giá tương thích theo từng loại thay đổi
+## 17. Compatibility evaluation table by change type
 
-Không thể dùng một nhãn “breaking/non-breaking” cho mọi bối cảnh; bảng dưới nói về **rủi ro điển hình** khi chưa có cơ chế mở rộng đặc biệt.
+A single "breaking/non-breaking" label cannot cover every context; the table below outlines **typical risks** when no special extensibility mechanism is in place.
 
-| Thay đổi | Client cũ → server mới | Consumer cũ đọc response mới | Client mới → server cũ | Nhận xét |
+| Change | Old client → new server | Old consumer reads new response | New client → old server | Remarks |
 | --- | --- | --- | --- | --- |
-| **Server nhận thêm enum input** | Thường ổn | Không áp dụng trực tiếp | **Có thể lỗi** khi gửi giá trị mới | Cần rollout server trước |
-| **Server trả thêm enum output** | Request vẫn có thể ổn | **Có rủi ro** với enum đóng | Không áp dụng trực tiếp | Cần consumer unknown handling |
-| **Server ngừng nhận enum input cũ** | **Breaking** nếu client còn gửi | Không áp dụng | — | Không loại bỏ sớm |
-| **Server ngừng phát output value cũ** | — | Có thể ảnh hưởng logic lịch sử/trạng thái | — | Đánh giá semantics |
-| **Rename enum output** | — | **Breaking** với parser/switch cũ | — | Alias/version |
-| **Đổi nghĩa enum giữ nguyên string** | Cú pháp có thể qua | **Breaking ngữ nghĩa** | Cú pháp có thể qua | Đặc biệt nguy hiểm |
-| **Đổi request default khi omitted** | **Có rủi ro lớn** | — | Có thể khác theo version | Client cũ vẫn gửi thiếu field |
-| **Thêm optional request field + default giữ behavior cũ** | Thường ổn | — | Client mới gửi field tới server cũ có thể lỗi | Tránh default đổi nghĩa |
-| **Biến request field optional thành required** | **Breaking** với client bỏ field | — | — | Cần migration |
-| **Cho request field nhận thêm null** | Thường không làm hỏng client cũ | — | Client mới gửi null bị từ chối ở server cũ | Phải định nghĩa nghĩa của null |
-| **Không còn nhận null trên request** | **Breaking** nếu client dùng null | — | — | Cần quan sát usage |
-| **Response trước không null nay có thể null** | — | **Có rủi ro** NPE/logic | — | Không xem là mở rộng vô hại |
-| **Response trước luôn có field nay có thể omitted** | — | **Có rủi ro** | — | Phá required presence |
-| **Response optional nay luôn present** | — | Thường ít rủi ro hơn, nhưng cần xét semantics | — | Có thể thay cách default của client |
-| **Đổi nghĩa null** | Tùy operation | **Breaking ngữ nghĩa** | Tùy operation | Schema diff khó phát hiện |
+| **Server accepts additional input enum** | Usually fine | Not directly applicable | **May fail** when sending new value | Roll out servers first |
+| **Server emits additional output enum** | Requests may stay fine | **Risky** for closed enums | Not directly applicable | Needs consumer unknown handling |
+| **Server stops accepting old input enum** | **Breaking** if clients still send it | Not applicable | — | Do not drop early |
+| **Server stops emitting old output value** | — | May affect historical/state logic | — | Evaluate semantics |
+| **Rename output enum** | — | **Breaking** for old parsers/switches | — | Alias/version |
+| **Change enum meaning, same string** | Syntax may pass | **Semantically breaking** | Syntax may pass | Especially dangerous |
+| **Change request default when omitted** | **High risk** | — | May differ by version | Old clients still omit the field |
+| **Add optional request field + default keeping old behavior** | Usually fine | — | New client sending field to old server may fail | Avoid defaults that alter meaning |
+| **Change request field optional → required** | **Breaking** for clients omitting it | — | — | Needs migration |
+| **Allow request field to accept null** | Usually does not break old clients | — | New client sending null rejected by old server | Define meaning of null |
+| **Stop accepting null on request** | **Breaking** if clients send null | — | — | Monitor usage |
+| **Previously non-null response can now be null** | — | **Risk** of NPE/logic errors | — | Do not treat as harmless widening |
+| **Previously always-present response can now be omitted** | — | **Risky** | — | Breaks required presence |
+| **Optional response now always present** | — | Usually lower risk, check semantics | — | May change client fallback logic |
+| **Change meaning of null** | Depends on operation | **Semantically breaking** | Depends on operation | Hard for schema diffs to catch |
 
-### 17.1. Cần đánh giá cặp phiên bản cụ thể
+### 17.1. Evaluate concrete version pairs
 
-Ví dụ “thêm optional request field” có thể trông an toàn cho client cũ, nhưng:
+For example, "adding an optional request field" may look safe for old clients, yet:
 
-- Nếu server mới **bắt đầu ghi dữ liệu cá nhân** theo default mới, hành vi vẫn có thể phá contract.
-- Nếu client mới gửi field ấy đến **server cũ có `additionalProperties:false`**, request có thể bị từ chối.
-- Nếu server cũ **im lặng bỏ qua** field mới, client mới có thể tưởng thao tác đã được áp dụng, trong khi thật ra không có tác dụng.
+- If the new server **begins recording personal data** under a new default, behavior can still break the contract.
+- If a new client sends the field to an **old server with `additionalProperties:false`**, the request gets rejected.
+- If the old server **silently ignores** the new field, the new client may assume the instruction took effect when it did not.
 
-**Chấp nhận JSON không đồng nghĩa đã thực thi đúng yêu cầu của client.**
+**Accepting JSON does not mean the client's request was executed as intended.**
 
-## 18. Tương thích qua generated SDK, client validation và lưu trữ
+## 18. Compatibility across generated SDKs, client validation, and storage
 
-### 18.1. Generated enum thường là closed type
+### 18.1. Generated enums are often closed types
 
-Một SDK có thể sinh:
+An SDK may generate:
 
 ~~~java
 enum OrderStatus {
@@ -1099,30 +1099,30 @@ enum OrderStatus {
 }
 ~~~
 
-Khi server trả `"awaiting_review"`, kết quả phụ thuộc serializer/generator:
+When the server returns `"awaiting_review"`, the outcome depends on the serializer/generator:
 
-- Ném exception và không parse toàn response.
-- Đặt enum field thành null.
-- Map vào một constant `UNKNOWN` nếu được cấu hình.
-- Giữ raw string khi SDK hỗ trợ extensible enums.
+- Throws an exception and fails to parse the whole response.
+- Sets the enum field to null.
+- Maps to an `UNKNOWN` constant if configured.
+- Retains the raw string when the SDK supports extensible enums.
 
-**Không giả định tất cả SDK đều chịu unknown.** Test phải dùng **chính phiên bản SDK đã phát hành**.
+**Never assume every SDK tolerates unknowns.** Tests must use **the actual released SDK versions**.
 
-### 18.2. Map unknown thành null có thể làm mất thông tin
+### 18.2. Mapping unknown to null can lose information
 
-Nếu SDK gặp `"awaiting_review"` rồi trả:
+If an SDK sees `"awaiting_review"` and outputs:
 
 ~~~json
 {"status":null}
 ~~~
 
-consumer không còn biết:
+the consumer can no longer tell whether:
 
-- Producer thật sự gửi null.
-- Field bị omitted.
-- Producer gửi một string mới mà SDK không hiểu.
+- The producer actually sent null.
+- The field was omitted.
+- The producer sent a new string the SDK did not recognize.
 
-Đây là ba tình huống khác nhau. Với dữ liệu quan trọng, cân nhắc kiểu:
+These are three distinct situations. For critical data, consider a type like:
 
 ~~~text
 ParsedStatus =
@@ -1132,34 +1132,34 @@ ParsedStatus =
   | Missing
 ~~~
 
-Không phải mọi field cần bốn nhánh; lựa chọn dựa trên contract. Nhưng đừng làm **mất presence và unknown information** nếu quyết định nghiệp vụ cần chúng.
+Not every field needs four branches; choose based on the contract. Never discard **presence and unknown information** if business decisions rely on them.
 
-### 18.3. Database constraints có thể chặn enum mới
+### 18.3. Database constraints can block new enums
 
-Một ứng dụng đã hỗ trợ `awaiting_review` nhưng database còn check constraint:
+An application supports `awaiting_review`, yet the database still enforces a check constraint:
 
 ~~~sql
 CHECK (status IN ('created', 'processing', 'completed', 'cancelled'))
 ~~~
 
-Request mới có thể qua API validation nhưng thất bại khi ghi. Cần migration DB trước khi writer bắt đầu dùng mã mới.
+New requests pass API validation yet fail on write. Migrate the DB before writers start emitting the new code.
 
-Tương tự, search index mapping, data warehouse enum dimension hoặc event consumer validation cũng cần mở rộng kịp thời.
+Similarly, search index mappings, data warehouse enum dimensions, and event consumer validations must be expanded in time.
 
-### 18.4. Lịch sử dữ liệu không tự đổi theo schema mới
+### 18.4. Historical data does not mutate when the schema updates
 
-Sau khi field `notifyCustomer` có default mới, các bản ghi cũ có thể:
+After `notifyCustomer` gets a new default, historical records may have:
 
-- Đã lưu explicit true.
-- Không có field (legacy record).
-- Lưu null.
-- Có dữ liệu được backfill theo default cũ.
+- Stored explicit true.
+- Missing field (legacy record).
+- Stored null.
+- Data backfilled under the old default.
 
-Một thay đổi logic đọc có thể làm các record cũ **đổi nghĩa mà không có migration**. Cần xác định data lineage và trạng thái presence trong storage.
+Changing read logic can cause old records to **change meaning without migration**. Identify data lineage and presence states in storage.
 
-## 19. Enum trong webhook, event và hàng đợi bất đồng bộ
+## 19. Enums in webhooks, events, and asynchronous queues
 
-Hệ thống event-driven có độ trễ và phiên bản phân tán lớn hơn request–response.
+Event-driven systems have greater latency and version dispersion than request–response.
 
 ~~~mermaid
 sequenceDiagram
@@ -1168,61 +1168,61 @@ sequenceDiagram
     participant A as Warehouse Consumer v1
     participant B as Notification Consumer v1
     S->>Q: OrderStatusChanged(awaiting_review)
-    Q->>A: Event mới
-    Q->>B: Event mới
-    Note over A,B: Hai consumer chưa chắc đã nâng cấp
+    Q->>A: New event
+    Q->>B: New event
+    Note over A,B: Consumers may not be upgraded yet
 ~~~
 
-### 19.1. Event enum mới có thể gây dead-letter hoặc xử lý sai
+### 19.1. New event enums can trigger dead-letters or wrong processing
 
-- Consumer có enum parser đóng có thể reject event và đưa vào DLQ.
-- Consumer có default branch nguy hiểm có thể **gửi thông báo “đã hoàn tất”** khi thật ra đang review.
-- Event đã publish có thể tồn tại trong log để replay **sau nhiều tháng**.
+- Consumers with closed enum parsers may reject events and route them to DLQ.
+- Consumers with dangerous default branches may **send "order completed" notifications** while it is actually under review.
+- Published events may sit in logs to be replayed **months later**.
 
-Do đó cần compatibility review với **consumer versions còn được hỗ trợ**, không chỉ server/web client hiện tại.
+Therefore, run compatibility reviews against **still-supported consumer versions**, not only the current server/web client.
 
-### 19.2. Default không nên thay nghĩa event lịch sử
+### 19.2. Defaults must not rewrite historical event meanings
 
-Nếu event `OrderCreated` cũ thiếu `requiresReview` vì field chưa tồn tại, consumer mới không nên suy:
+If an old `OrderCreated` event lacks `requiresReview` because the field did not exist yet, a new consumer should not infer:
 
 ~~~text
 missing requiresReview => false
 ~~~
 
-nếu sự kiện cũ không cung cấp bằng chứng rằng review đã/không được thực hiện. Có thể cần `unknown` hoặc migration theo rule lịch sử.
+when the old event provides no evidence whether review occurred or not. It may need `unknown` or a migration per historical rules.
 
-### 19.3. Không nuốt unknown event type
+### 19.3. Do not swallow unknown event types
 
-Một consumer có thể:
+A consumer can:
 
-- Quarantine/ghi DLQ với event ID.
-- Bảo toàn payload đã sanitized theo quyền và retention.
-- Cảnh báo schema version chưa hỗ trợ.
-- Chỉ ACK khi có chính sách rõ cho unknown noncritical events.
+- Quarantine/write to DLQ with the event ID.
+- Preserve sanitized payloads per permissions and retention.
+- Alert on unsupported schema versions.
+- ACK only when an explicit policy allows skipping noncritical unknown events.
 
-Không mặc định **“không parse được thì ACK bỏ qua”** với sự kiện tài chính, bảo mật hoặc trạng thái cần tính đúng.
+Never default to **"cannot parse so ACK and ignore"** for financial, security, or state-critical events.
 
-### 19.4. Schema registry không bảo đảm semantic compatibility
+### 19.4. Schema registries do not guarantee semantic compatibility
 
-Registry có thể kiểm tra thêm field optional, loại type mismatch hoặc enum schema diff. Nhưng nó không tự biết:
+A registry can check optional field additions, type mismatches, or enum schema diffs. Yet it cannot automatically know that:
 
-- `reviewReason:null` đã đổi nghĩa.
-- `completed` nay được định nghĩa là “đã yêu cầu provider” thay vì “provider xác nhận”.
-- Consumer giao hàng khi gặp unknown.
+- `reviewReason:null` changed meaning.
+- `completed` is now defined as "requested from provider" instead of "confirmed by provider".
+- A consumer ships goods upon encountering unknown.
 
-**Semantic contract tests và workflow-level tests vẫn cần thiết.**
+**Semantic contract tests and workflow-level tests remain necessary.**
 
-## 20. Khi nào phải dùng version mới, capability hoặc feature flag?
+## 20. When to use a new version, capability, or feature flag?
 
-### 20.1. Không phải mọi thêm enum đều cần major API version
+### 20.1. Not every enum addition requires a major API version
 
-Nếu output enum ngay từ đầu được công bố là **extensible** và các consumer đã thực hiện unknown-safe handling, producer có thể thêm mã mới trong cùng API version theo quy trình rollout.
+If an output enum was published from the start as **extensible** and consumers implement unknown-safe handling, the producer can add new codes within the same API version following a rollout workflow.
 
-Nhưng nếu trước đây hợp đồng là enum đóng, hoặc giá trị mới làm thay đổi bất biến nghiệp vụ, cần **phối hợp client** và đôi khi phải tạo version mới.
+Yet if the contract previously promised a closed enum, or the new value alters business invariants, you need **client coordination** and sometimes a new version.
 
 ### 20.2. Capability negotiation
 
-Một client có thể gửi capability được công bố:
+A client can send a published capability:
 
 ~~~http
 GET /v1/orders/ORD-81 HTTP/1.1
@@ -1231,32 +1231,32 @@ Accept: application/json
 X-Client-Capabilities: order-status-awaiting-review
 ~~~
 
-`X-Client-Capabilities` là **header giả định của bài học**, không phải HTTP standard. Server có thể:
+`X-Client-Capabilities` is a **hypothetical lesson header**, not an HTTP standard. The server can:
 
-- Chỉ phát enum mới khi client xác nhận hỗ trợ.
-- Phát giá trị tương đương cũ qua compatibility adapter khi an toàn.
-- Yêu cầu client nâng cấp nếu không thể biểu diễn đúng nghĩa.
+- Emit the new enum only when the client confirms support.
+- Emit an equivalent legacy value via a compatibility adapter when safe.
+- Require the client to upgrade if the meaning cannot be represented safely.
 
-**Không tin capability header để cấp quyền.** Đây chỉ là thông tin hỗ trợ biểu diễn/ngữ nghĩa; authorization phải được kiểm tra độc lập.
+**Never trust capability headers to grant permissions.** They carry only representation/semantic capability hints; authorization must be checked independently.
 
-### 20.3. Version URI hoặc media type
+### 20.3. URI or media type versioning
 
-Ví dụ:
+For example:
 
 ~~~http
 GET /v2/orders/ORD-81 HTTP/1.1
 Accept: application/json
 ~~~
 
-Phiên bản mới có thể quy định enum, default và null semantics rõ ràng. Một số API dùng version trong header/media type thay vì URI; cần chọn nhất quán theo hệ sinh thái.
+The new version can define enum, default, and null semantics cleanly. Some APIs place versions in headers/media types instead of URIs; stay consistent within your ecosystem.
 
-Nhưng **tăng `/v2` không tự sửa consumer**. Cần migration guide, hỗ trợ song song, routing, monitoring và chính sách deprecation/sunset.
+Still, **bumping to `/v2` does not fix consumers automatically**. You need migration guides, parallel support, routing, monitoring, and deprecation/sunset policies.
 
-### 20.4. Field mới thay vì sửa nghĩa field cũ
+### 20.4. New field instead of redefining an old field
 
-Giả sử `reviewReason:null` trước nghĩa “không có review”; nay cần biểu thị “có nhưng không được phép xem”.
+Suppose `reviewReason:null` previously meant "no review"; now you need to express "exists, but caller is not allowed to see".
 
-Thay vì đổi nghĩa null, cân nhắc:
+Instead of overloading null, consider:
 
 ~~~json
 {
@@ -1267,75 +1267,75 @@ Thay vì đổi nghĩa null, cân nhắc:
 }
 ~~~
 
-hoặc một representation profile/version riêng.
+or a separate representation profile/version.
 
-**Field mới rõ nghĩa thường an toàn hơn âm thầm tái định nghĩa field cũ**, nhưng cũng phải xét response size, security và khả năng parser cũ bỏ qua unknown fields.
+**A clearly named new field is usually safer than silently redefining an old field**, though you still must check response size, security, and whether old parsers ignore unknown fields.
 
-## 21. Expand → migrate → contract: quy trình thay enum an toàn
+## 21. Expand → migrate → contract: safe enum change workflow
 
-Một rollout tương thích có thể theo ba pha:
+A compatible rollout can follow three phases:
 
 ~~~mermaid
 flowchart LR
-    A["Expand<br/>Reader/DB/SDK nhận giá trị mới"] --> B["Migrate<br/>Writer bắt đầu phát dần"]
-    B --> C["Contract<br/>Giảm hỗ trợ alias cũ khi an toàn"]
+    A["Expand<br/>Readers/DB/SDKs accept new value"] --> B["Migrate<br/>Writers emit gradually"]
+    B --> C["Contract<br/>Retire old aliases when safe"]
 ~~~
 
-### 21.1. Pha A — Expand
+### 21.1. Phase A — Expand
 
-Trước khi producer phát giá trị mới:
+Before the producer emits the new value:
 
-1. Cập nhật tài liệu và schema mô tả mã mới.
-2. Nâng cấp **consumers**, đặc biệt parser đóng và logic action dựa trạng thái.
-3. Bổ sung unknown-safe behavior cho các SDK phiên bản được hỗ trợ.
-4. Mở rộng DB constraints, search index, stream schema/registry nếu cần.
-5. Bổ sung telemetry theo enum và client version.
-6. Test cùng **old/new combinations**.
+1. Update docs and schemas describing the new code.
+2. Upgrade **consumers**, especially closed parsers and status-based action logic.
+3. Add unknown-safe behavior to supported SDK versions.
+4. Expand DB constraints, search indexes, and stream schemas/registries if needed.
+5. Add telemetry by enum and client version.
+6. Test **old/new combinations**.
 
-Không phát `awaiting_review` cho toàn bộ traffic nếu chưa xác định client cũ có thể làm gì với nó.
+Do not emit `awaiting_review` to all traffic before knowing what old clients will do with it.
 
-### 21.2. Pha B — Migrate
+### 21.2. Phase B — Migrate
 
-Khi reader đủ khả năng:
+Once readers are ready:
 
-1. Bật writer phát giá trị mới theo feature flag/canary.
-2. Chọn một tập tenant/clients có khả năng hỗ trợ.
-3. Quan sát unknown parse errors, 4xx validation, DLQ, business failures.
-4. Nếu có fallback về mã cũ, xác minh mapping không phá bất biến.
-5. Mở rộng từng phần và **có kill switch** nếu lỗi tăng.
+1. Enable writers to emit the new value behind a feature flag/canary.
+2. Target a cohort of tenants/clients verified to support it.
+3. Monitor unknown parse errors, 4xx validation errors, DLQs, and business failures.
+4. If falling back to old codes, verify mapping preserves invariants.
+5. Roll out incrementally with a **kill switch** if errors spike.
 
-**Đừng lấy việc log “client parse thành công” làm bằng chứng client ra quyết định đúng.** Cần theo dõi logic nghiệp vụ bị ảnh hưởng.
+**Never treat "client parsed without error" logs as proof the client made the right decision.** Monitor the affected business logic.
 
-### 21.3. Pha C — Contract
+### 21.3. Phase C — Contract
 
-Sau khi các consumer cũ đã hết phạm vi hỗ trợ:
+Once old consumers exit the support scope:
 
-- Ngừng nhận alias cũ theo chính sách deprecation.
-- Loại code migration và constraint cũ nếu không cần.
-- Giữ khả năng đọc **dữ liệu lịch sử** hoặc migrate dữ liệu bền vững.
-- Cập nhật SDK, docs, tests và cảnh báo.
+- Stop accepting old aliases per deprecation policy.
+- Remove migration code and obsolete constraints if unneeded.
+- Retain the ability to read **historical data**, or migrate persisted data.
+- Update SDKs, docs, tests, and alerts.
 
-Nếu hệ thống có client offline hoặc event replay dài hạn, giai đoạn contract có thể **không thể đóng hoàn toàn trong thời gian ngắn**. Phải xét vòng đời dữ liệu, không chỉ thời điểm deploy.
+If the system has offline clients or long-lived event replay, the contract phase **cannot close completely in a short window**. Account for data lifecycles, not just deploy timestamps.
 
-### 21.4. Khi không thể map trạng thái mới về cũ
+### 21.4. When a new state cannot map to an old one
 
-Ví dụ `fraud_hold` không được biểu diễn thành `processing` nếu client cũ sẽ tự động giao hàng trong trạng thái processing.
+For example, `fraud_hold` must never be represented as `processing` if old clients automatically ship goods on `processing`.
 
-Lựa chọn:
+Options:
 
-- Không gửi response mới tới client không hỗ trợ, và cung cấp lỗi cập nhật rõ.
-- Dùng một **safe compatibility representation** đã có trong contract nếu thực sự bảo toàn policy (ví dụ `action_required` khi có nghĩa phù hợp).
-- Version endpoint và yêu cầu client update.
+- Do not return the new response to unsupported clients, and provide a clear upgrade error.
+- Use a **safe compatibility representation** already in the contract if it preserves policy (e.g., `action_required` if its meaning fits).
+- Version the endpoint and require clients to update.
 
-**Không hy sinh an toàn nghiệp vụ để giữ giao diện “không lỗi”.**
+**Never sacrifice business safety to keep a UI "error-free".**
 
-## 22. Thay default: rollout theo yêu cầu và giữ ý định
+## 22. Changing defaults: roll out by intent and preserve existing meaning
 
-Đổi mặc định thường khó rollout hơn thêm field, vì **client cũ không gửi gì**.
+Default changes are harder to roll out than adding fields, because **old clients send nothing**.
 
-### 22.1. Bước 1 — Đo phụ thuộc vào omitted field
+### 22.1. Step 1 — Measure reliance on the omitted field
 
-Server có thể ghi telemetry an toàn:
+The server can record safe telemetry:
 
 ~~~text
 createOrder.notifyCustomer:
@@ -1345,11 +1345,11 @@ createOrder.notifyCustomer:
   explicit_null
 ~~~
 
-Không log full request chứa thông tin riêng tư. Theo dõi theo SDK/version/tenant category để biết bao nhiêu client đang dựa vào default cũ.
+Do not log full requests containing private info. Track by SDK/version/tenant category to see how many clients rely on the old default.
 
-### 22.2. Bước 2 — Khuyến khích explicit intent
+### 22.2. Step 2 — Encourage explicit intent
 
-SDK mới nên gửi:
+New SDKs should send:
 
 ~~~json
 {
@@ -1359,32 +1359,32 @@ SDK mới nên gửi:
 }
 ~~~
 
-Nếu người dùng/tích hợp có ý định không gửi thông báo, gửi explicit false. **Không dùng default ngầm cho hành vi có hậu quả nghiệp vụ hoặc riêng tư nghiêm trọng**.
+If the user/integration intends not to notify, send explicit false. **Never rely on implicit defaults for behaviors with serious business or privacy consequences.**
 
-### 22.3. Bước 3 — Điều chỉnh có điều kiện
+### 22.3. Step 3 — Conditional adjustment
 
-Có thể giữ default cũ cho clients phiên bản cũ hoặc trên `/v1`, và áp default mới trên contract/version mới.
+You can keep the old default for old client versions or on `/v1`, while applying the new default on a new contract/version.
 
-Một request retry có `Idempotency-Key` nên gắn với **semantic fingerprint/operation policy** ở lần đầu. Nếu default thay đổi giữa hai attempts, không được biến retry thành **ý định nghiệp vụ khác**.
+A retry request carrying `Idempotency-Key` should bind to the **semantic fingerprint/operation policy** of the first attempt. If a default changes between two attempts, never turn a retry into a **different business intent**.
 
-### 22.4. Bước 4 — Migration dữ liệu
+### 22.4. Step 4 — Data migration
 
-Nếu field đã được lưu với missing/null/false:
+If the field was stored as missing/null/false:
 
-- Phân loại nguồn tạo record.
-- Quy định cách xác định giá trị cho bản cũ.
-- Không backfill consent hoặc authorization bằng suy đoán nguy hiểm.
-- Thử đọc lại dữ liệu lịch sử qua các phiên bản API.
+- Classify the origin of each record.
+- Define rules for determining values on old rows.
+- Never backfill consent or authorization via risky guesswork.
+- Test reading historical data across API versions.
 
-### 22.5. Bước 5 — Contract/deprecation
+### 22.5. Step 5 — Contract/deprecation
 
-Khi không còn client phụ thuộc default cũ trong phạm vi hỗ trợ, công bố hành vi mới kèm migration guide. Nếu không thể bảo đảm không có consumer cũ, **version contract** thường rõ ràng hơn thay đổi ngầm.
+Once no supported clients depend on the old default, publish the new behavior with a migration guide. If you cannot guarantee no old consumers remain, **versioning the contract** is usually clearer than a silent switch.
 
-## 23. Đổi null semantics: migration cần bảo toàn presence
+## 23. Changing null semantics: migration must preserve presence
 
-### 23.1. Phân biệt “không biết”, “không áp dụng”, “bị xóa” và “bị ẩn”
+### 23.1. Distinguish "unknown", "not applicable", "cleared", and "hidden"
 
-Một field `deliveryDate` có thể cần mô hình trạng thái tường minh:
+A `deliveryDate` field may need an explicit state model:
 
 ~~~json
 {
@@ -1395,7 +1395,7 @@ Một field `deliveryDate` có thể cần mô hình trạng thái tường minh
 }
 ~~~
 
-So với:
+Compared with:
 
 ~~~json
 {
@@ -1406,11 +1406,11 @@ So với:
 }
 ~~~
 
-Cả hai cùng `scheduledAt:null` nhưng **ngữ nghĩa khác**; nếu client chỉ kiểm tra `null` sẽ mất thông tin.
+Both have `scheduledAt:null`, yet **their semantics differ**; a client checking only `null` loses information.
 
-### 23.2. Migrate từ field nullable sang tagged object
+### 23.2. Migrating from a nullable field to a tagged object
 
-Giả sử v1:
+Suppose v1:
 
 ~~~json
 {"reviewReason":null}
@@ -1427,25 +1427,25 @@ v2:
 }
 ~~~
 
-Lộ trình:
+Path:
 
-1. Thêm object mới **song song** với field v1 nếu có thể.
-2. Populate theo nghĩa cũ được xác minh, không suy đoán dữ liệu mơ hồ.
-3. Nâng cấp consumer đọc object mới.
-4. Khi contract mới được dùng ổn định, giảm phụ thuộc field cũ.
-5. Chỉ loại field cũ theo version/deprecation policy.
+1. Add the new object **in parallel** with the v1 field if possible.
+2. Populate according to verified old meanings without guessing ambiguous data.
+3. Upgrade consumers to read the new object.
+4. Once the new contract stabilizes, reduce reliance on the old field.
+5. Remove the old field only per versioning/deprecation policy.
 
-Nếu dữ liệu lịch sử không đủ để phân biệt “không yêu cầu” và “chưa thu thập”, cần biểu diễn `unknown` thay vì tự gán `not_required`.
+If historical data cannot distinguish "not required" from "not collected", represent `unknown` instead of assigning `not_required`.
 
-### 23.3. Null và field-level authorization
+### 23.3. Null and field-level authorization
 
-Không nên dùng cùng `null` vừa có nghĩa “thực sự rỗng” vừa “caller không được phép xem” nếu consumer cần biết khác nhau. Mặt khác, việc trả thêm `reasonRedacted:true` có thể tiết lộ **sự tồn tại của thông tin nhạy cảm**; cần cân bằng theo privacy policy.
+Do not use the same `null` to mean both "actually empty" and "caller not permitted to see" if consumers must tell them apart. On the other hand, returning an extra `reasonRedacted:true` can leak **the existence of sensitive information**; balance against privacy policy.
 
-Có thể chọn response profile riêng với schema được công bố, **không lộ metadata nhạy cảm** cho caller không có quyền.
+You can choose a dedicated response profile with a published schema that **leaks no sensitive metadata** to unauthorized callers.
 
-### 23.4. Truy vấn và dữ liệu lịch sử
+### 23.4. Queries and historical data
 
-Database có thể phân biệt:
+Databases distinguish:
 
 ~~~text
 column NULL
@@ -1455,96 +1455,96 @@ zero
 false
 ~~~
 
-ORM, serializer và database JSON operators có thể làm mất ranh giới nếu ép tất cả về một `null` của ngôn ngữ lập trình. Cần test từ DB đến JSON API response và ngược lại, kể cả **migration/backfill**.
+ORMs, serializers, and database JSON operators can blur these boundaries if everything is coerced into a single language-level `null`. Test end-to-end from DB to JSON API response and back, including **migrations/backfills**.
 
-## 24. Bảo mật: default hoặc unknown sai có thể mở quyền trái phép
+## 24. Security: wrong defaults or unknowns can grant unauthorized access
 
-### 24.1. Tránh default cho các trường quyền quan trọng
+### 24.1. Avoid defaults on critical permission fields
 
-Đặc biệt nguy hiểm:
+Especially dangerous:
 
 ~~~json
 {"accessLevel":null}
 ~~~
 
-nếu server đổi nghĩa null từ `"deny"` thành `"inherit_admin_permissions"`.
+if the server changes the meaning of null from `"deny"` to `"inherit_admin_permissions"`.
 
-Với các trường quyền, cần:
+For permission fields, enforce:
 
-- Quy tắc rõ ràng, **fail closed** khi không xác định.
-- Authorization nằm ở server, không dựa vào client enum.
-- Validation nghiêm với input lạ.
-- Audit policy decision và version.
-- Test client cũ gửi missing/null và client mới gửi giá trị mới.
+- Explicit rules, **fail closed** when indeterminate.
+- Server-side authorization, never trusting client enums.
+- Strict validation on unknown inputs.
+- Auditing of policy decisions and versions.
+- Testing old clients sending missing/null and new clients sending new values.
 
-### 24.2. Default bảo vệ quyền riêng tư
+### 24.2. Privacy-preserving defaults
 
-Một field mới `shareProfile` được thêm vào request:
+A new `shareProfile` field is added to requests:
 
 ~~~json
 {"shareProfile":true}
 ~~~
 
-Nếu request cũ omitted, **không nên mặc định chia sẻ công khai** chỉ để tăng tính tiện lợi. Default mới có thể ảnh hưởng riêng tư của người dùng.
+If old requests omit it, **never default to public sharing** just for convenience. New defaults can violate user privacy.
 
-Nên dùng explicit consent/intent nơi thích hợp, và **không suy chấp thuận** từ bản ghi cũ thiếu field.
+Use explicit consent/intent where appropriate, and **never infer consent** from old records missing the field.
 
-### 24.3. Enum mới cho phép hành động mới phải có authorization mới
+### 24.3. New enums enabling new actions require new authorization
 
-Ví dụ server thêm:
+Suppose the server adds:
 
 ~~~json
 {"approvalMode":"override"}
 ~~~
 
-Nếu client có quyền gửi `approvalMode:"standard"`, không có nghĩa tự động được quyền `override`. Server phải kiểm tra **scope, role và chính sách nghiệp vụ** cho enum mới.
+A client authorized to send `approvalMode:"standard"` is not automatically authorized for `override`. The server must check **scopes, roles, and business policy** for the new enum.
 
-### 24.4. Không dùng unknown fallback để vượt chính sách
+### 24.4. Do not use unknown fallbacks to bypass policy
 
-Sai:
+Wrong:
 
 ~~~text
 if unknownApprovalMode:
     treatAsStandardAndProceed()
 ~~~
 
-Nếu unknown vốn là mode đặc quyền, fallback này có thể cho phép hành động trái quy tắc hoặc bỏ qua kiểm soát. Hướng an toàn là **reject input không hiểu**.
+If the unknown value was a privileged mode, this fallback can allow unauthorized actions or bypass controls. The safe path is to **reject unrecognized inputs**.
 
-### 24.5. Logs và telemetry phải giảm thiểu dữ liệu
+### 24.5. Logs and telemetry must minimize data
 
-Theo dõi unknown enum/default usage nên ghi:
+Tracking unknown enum/default usage should log:
 
 - Operation type.
 - Field name.
-- Giá trị enum nếu không nhạy cảm.
+- Enum value if non-sensitive.
 - SDK version/capability.
 - Validation/compatibility outcome.
 
-Không log raw access token, toàn bộ payment body, customer PII hoặc nội dung tự do chỉ để điều tra schema evolution.
+Never log raw access tokens, full payment bodies, customer PII, or free-form content solely to investigate schema evolution.
 
-## 25. Cache, retry và idempotency khi semantics thay đổi
+## 25. Caching, retries, and idempotency when semantics change
 
-### 25.1. Cache có thể giữ representation enum cũ
+### 25.1. Caches can hold old enum representations
 
-Giả sử CDN đang cache:
+Suppose a CDN caches:
 
 ~~~json
 {"status":"processing"}
 ~~~
 
-Server mới phát:
+New server emits:
 
 ~~~json
 {"status":"awaiting_review"}
 ~~~
 
-Trong giai đoạn chuyển đổi, client có thể nhận **hai representation khác nhau** tùy tầng cache, TTL và region. Nếu thay đổi ảnh hưởng business logic, không chỉ kiểm tra deploy server: cần hiểu **cache key, TTL, purge và revalidation**.
+During transition, clients may receive **two different representations** depending on cache tiers, TTLs, and regions. When changes affect business logic, do not check only server deployments: understand **cache keys, TTLs, purging, and revalidation**.
 
-Không nên phát mã mới cho client chưa hỗ trợ chỉ vì origin đã được nâng cấp.
+Do not emit new codes to unsupported clients just because the origin upgraded.
 
-### 25.2. Retry cùng ý định sau khi default thay đổi
+### 25.2. Retrying the same intent after a default changes
 
-Ví dụ request:
+Example request:
 
 ~~~http
 POST /v1/notification-requests HTTP/1.1
@@ -1554,43 +1554,43 @@ Content-Type: application/json
 {"orderId":"ORD-81"}
 ~~~
 
-Lần đầu server v1 hiểu omitted `notifyCustomer` = true. Response mất. Client retry đến server v2 hiểu omitted = false.
+First attempt hits server v1, which interprets omitted `notifyCustomer` = true. Response is lost. Client retries and hits server v2, which interprets omitted = false.
 
-Nếu server v2 **tạo thêm operation mới** với nghĩa khác, idempotency bị phá về **ý định nghiệp vụ**.
+If server v2 **creates a new operation** with a different meaning, idempotency breaks in **business intent**.
 
-Cần:
+You must:
 
-- Store operation ID và kết quả normalized intent của lần đầu.
-- Sử dụng cùng idempotency scope trên mọi phiên bản server.
-- Không thay fingerprint/default semantics giữa những attempts của cùng operation đã claim.
-- Nếu operation đang unknown, đối soát thay vì biến retry thành ý định mới.
+- Store the operation ID and normalized intent from the first attempt.
+- Share the same idempotency scope across all server versions.
+- Never alter fingerprints/default semantics between attempts of an already-claimed operation.
+- When an operation outcome is unknown, reconcile instead of turning a retry into a new intent.
 
-### 25.3. Event replay sau khi đổi default
+### 25.3. Event replay after default changes
 
-Consumer mới đọc một event cũ thiếu field `notifyCustomer`. Nếu dùng default **mới nhất** để diễn giải lịch sử, nó có thể làm sai audit/notification. Có thể cần:
+A new consumer reads an old event lacking `notifyCustomer`. Using the **latest** default to interpret history can corrupt audits/notifications. You may need:
 
 - Event schema version.
-- Producer version hoặc effective policy version.
-- Explicit normalized value tại lúc event được tạo.
+- Producer version or effective policy version.
+- Explicit normalized value recorded when the event was created.
 
-**Một bản ghi lịch sử phải được diễn giải theo semantics tại thời điểm nó được tạo, trừ khi có migration được định nghĩa rõ.**
+**A historical record must be interpreted under the semantics at the time it was created, unless an explicit migration is defined.**
 
-### 25.4. ETag và cập nhật đồng thời
+### 25.4. ETag and concurrent updates
 
-Khi client sửa resource và server đã đổi null semantics, một request PATCH retry có thể không còn biểu diễn cùng ý định như lúc đầu. Nên:
+When a client edits a resource and the server changed null semantics, a retried PATCH may no longer express the original intent. Therefore:
 
-- Dùng media type/contract version rõ.
-- Dùng `If-Match` khi update yêu cầu optimistic concurrency.
-- Dùng idempotency/operation ID cho side effect khó đảo ngược.
-- Không “thử lại bằng default mới” sau timeout khi kết quả trước chưa rõ.
+- Use clear media types/contract versions.
+- Use `If-Match` when updates require optimistic concurrency.
+- Use idempotency/operation IDs for hard-to-reverse side effects.
+- Never "retry under the new default" after a timeout when the previous outcome is unknown.
 
-ETag giúp kiểm soát version resource, nhưng **không tự giải quyết thay đổi nghĩa của null**.
+ETags help control resource versions, yet **do not automatically resolve changes in the meaning of null**.
 
-## 26. Một case study đầy đủ: Order API tiến hóa qua ba lần thay đổi
+## 26. Full case study: Order API evolving through three changes
 
-### 26.1. Hợp đồng ban đầu v1
+### 26.1. Initial v1 contract
 
-Order API có:
+The Order API has:
 
 ~~~json
 {
@@ -1601,30 +1601,30 @@ Order API có:
 }
 ~~~
 
-Quy tắc:
+Rules:
 
 | Field | Contract v1 |
 | --- | --- |
-| `status` | Enum đóng: `created/processing/completed/cancelled` |
-| `deliveryNote` | Required nullable; `null` nghĩa “chưa có ghi chú” |
-| `notificationsEnabled` | Có thể omitted trong create request; mặc định **true** |
+| `status` | Closed enum: `created/processing/completed/cancelled` |
+| `deliveryNote` | Required nullable; `null` means "no note yet" |
+| `notificationsEnabled` | May be omitted in create request; defaults to **true** |
 
-Các consumer:
+Consumers:
 
-- Mobile App v1 parse status bằng enum đóng.
-- Warehouse v1 giao hàng khi status = processing.
-- Reporting v1 đọc event lịch sử, suy missing notification flag là true.
-- Admin Web v1 dùng JSON Merge Patch để xóa deliveryNote bằng null.
+- Mobile App v1 parses status with a closed enum.
+- Warehouse v1 ships when status = processing.
+- Reporting v1 reads historical events, inferring missing notification flag as true.
+- Admin Web v1 uses JSON Merge Patch to clear `deliveryNote` with null.
 
-### 26.2. Yêu cầu nghiệp vụ mới
+### 26.2. New business requirements
 
-Nhóm sản phẩm muốn:
+Product wants to:
 
-1. Thêm `awaiting_review` trước khi đơn được giao.
-2. Mặc định **không gửi thông báo** cho một chương trình thử nghiệm mới.
-3. Phân biệt ghi chú **chưa có** và ghi chú **bị ẩn** vì quyền riêng tư.
+1. Add `awaiting_review` before an order can ship.
+2. Default to **not sending notifications** for a new experiment.
+3. Distinguish a **missing** note from a note **hidden** for privacy.
 
-Thay đổi vội vàng:
+Rushed change:
 
 ~~~json
 {
@@ -1635,28 +1635,28 @@ Thay đổi vội vàng:
 }
 ~~~
 
-Có ba rủi ro:
+Three risks arise:
 
-- Mobile v1 gặp unknown enum và có thể crash.
-- Create request cũ bỏ `notificationsEnabled` bây giờ ra quyết định khác.
-- `deliveryNote:null` vừa có thể nghĩa “chưa có”, vừa “bị ẩn”, khiến consumer suy sai.
+- Mobile v1 encounters an unknown enum and may crash.
+- Old create requests omitting `notificationsEnabled` now yield a different decision.
+- `deliveryNote:null` can mean both "none yet" and "redacted", causing consumers to misinterpret it.
 
-### 26.3. Thiết kế migration
+### 26.3. Migration design
 
-**Bước A — Mở khả năng đọc:**
+**Step A — Open reading capability:**
 
-- Mobile/warehouse cập nhật parser, unknown → không cho giao hàng.
-- Backend authorization luôn kiểm tra state hợp lệ trước hành động ship.
-- Reporting hỗ trợ event versions.
-- Schema/data store chấp nhận trạng thái mới, nhưng writer chưa phát đại trà.
+- Mobile/warehouse update parsers so unknown → do not ship.
+- Backend authorization always checks valid state before shipping.
+- Reporting supports event versions.
+- Schema/data store accepts the new status, though writers do not emit it widely yet.
 
-**Bước B — Giữ default cũ trên v1:**
+**Step B — Keep old default on v1:**
 
-- `POST /v1/orders` omitted notifications vẫn có default true.
-- Client tham gia thử nghiệm gửi explicit false hoặc dùng v2/capability contract.
-- Operation record lưu normalized intent để retry không đổi nghĩa.
+- `POST /v1/orders` with omitted notifications keeps default true.
+- Experiment clients send explicit false or use v2/capability contract.
+- Operation records store normalized intent so retries never change meaning.
 
-**Bước C — Biểu diễn note rõ nghĩa:**
+**Step C — Represent note clearly:**
 
 ~~~json
 {
@@ -1666,21 +1666,21 @@ Có ba rủi ro:
 }
 ~~~
 
-hoặc một tagged model phù hợp với quyền được phép biết, thay vì tái định nghĩa `deliveryNote:null`.
+or a tagged model tailored to authorized visibility, instead of redefining `deliveryNote:null`.
 
-**Bước D — Canary producer:**
+**Step D — Canary producer:**
 
-- Phát `awaiting_review` cho client/tenant đã nâng cấp.
-- Theo dõi parse errors, actions blocked, queue/DLQ và compatibility metrics.
-- Không map trạng thái này thành `processing` nếu sẽ làm warehouse tự động giao hàng.
+- Emit `awaiting_review` to upgraded clients/tenants.
+- Monitor parse errors, blocked actions, queues/DLQs, and compatibility metrics.
+- Never map this status to `processing` if that would cause the warehouse to auto-ship.
 
-**Bước E — Version và contract:**
+**Step E — Version and contract:**
 
-- Công bố v2 schema/default/null semantics rõ ràng.
-- Giữ v1 theo chính sách support, deprecate có thời hạn.
-- Đối soát dữ liệu lịch sử trước khi bỏ field cũ.
+- Publish clear v2 schema/default/null semantics.
+- Maintain v1 per support policy, deprecating with a timeline.
+- Reconcile historical data before removing old fields.
 
-### 26.4. Ví dụ response v2
+### 26.4. Example v2 response
 
 ~~~http
 GET /v2/orders/ORD-81 HTTP/1.1
@@ -1701,11 +1701,11 @@ Content-Type: application/json
 }
 ~~~
 
-Đây là **mẫu minh họa**; field `availability:"redacted"` chỉ phù hợp nếu chính sách privacy cho phép tiết lộ rằng nội dung đã bị ẩn. Nếu sự tồn tại của ghi chú cũng nhạy cảm, representation phải được thiết kế khác.
+This is an **illustrative sample**; `availability:"redacted"` fits only if privacy policy permits disclosing that content was hidden. If even the existence of a note is sensitive, design the representation differently.
 
-### 26.5. Kiểm thử kết quả nghiệp vụ
+### 26.5. Testing business outcomes
 
-Những assertion quan trọng:
+Important assertions:
 
 ~~~text
 old client + old request -> new server v1:
@@ -1724,77 +1724,77 @@ historical event without notificationsEnabled:
   interpreted with historical policy/version, not arbitrary current default
 ~~~
 
-Đây là **pseudocode tiêu chí**, không phải mã test cụ thể. Mục tiêu là kiểm chứng **hành vi và bất biến**, không chỉ phản hồi `200 OK`.
+This is **criteria pseudocode**, not concrete test code. The goal is verifying **behavior and invariants**, not merely `200 OK` responses.
 
-## 27. Ma trận contract testing cho enum, default và null
+## 27. Contract testing matrix for enums, defaults, and null
 
-Kiểm thử tương thích phải chạy **nhiều cặp phiên bản**, nhiều loại caller và cả đường xử lý bất đồng bộ. Chỉ chạy unit test cho server mới không đủ.
+Compatibility testing must run across **multiple version pairs**, caller types, and asynchronous paths. Unit testing only the new server is insufficient.
 
-### 27.1. Kết hợp phiên bản
+### 27.1. Version combinations
 
-| Client/consumer | Server/producer | Điều phải kiểm tra |
+| Client/consumer | Server/producer | What must be tested |
 | --- | --- | --- |
-| **v1** | **v1** | Baseline giữ nguyên |
-| **v1** | **v2** | Request cũ còn đúng nghĩa; response mới không phá client cũ |
-| **v2** | **v1** | Client mới không vô tình gửi enum/field mà server cũ không hiểu |
-| **v2** | **v2** | Chức năng mới hoạt động đúng |
-| **SDK v1** | **Response v2** | Deserialization và unknown-value behavior |
-| **Webhook consumer v1** | **Event v2** | Không bỏ/gây tác dụng phụ sai với enum mới |
-| **Consumer v2** | **Stored event v1** | Dữ liệu cũ thiếu field không bị áp default sai |
+| **v1** | **v1** | Baseline preserved |
+| **v1** | **v2** | Old requests keep meaning; new responses do not break old clients |
+| **v2** | **v1** | New clients do not accidentally send enums/fields unknown to old servers |
+| **v2** | **v2** | New functionality works properly |
+| **SDK v1** | **Response v2** | Deserialization and unknown-value behavior |
+| **Webhook consumer v1** | **Event v2** | Does not drop or cause wrong side effects on new enums |
+| **Consumer v2** | **Stored event v1** | Old data missing fields does not receive wrong default |
 
-Nên dùng **consumer-driven contract tests** khi có nhiều consumer độc lập, kết hợp các kiểm thử ở producer và end-to-end.
+Use **consumer-driven contract tests** when there are many independent consumers, paired with provider and end-to-end tests.
 
-### 27.2. Test cases cho enum
+### 27.2. Test cases for enums
 
-| Tình huống | Kết quả cần xác minh |
+| Scenario | Outcome to verify |
 | --- | --- |
-| Server thêm `awaiting_review` ở output | Client cũ không crash hoặc không thực hiện hành động sai |
-| Generated SDK gặp enum mới | Cách deserialize phù hợp contract, nếu không thì đánh dấu breaking |
-| Enum input cũ trên server mới | Vẫn được chấp nhận và giữ nghĩa |
-| Enum input mới trên server cũ | Được phát hiện/định tuyến theo capability, không lén bỏ qua |
-| Cùng enum code nhưng nghĩa bị đổi | Semantic test phát hiện vi phạm, dù schema diff không báo |
-| Server từ chối enum input unknown | Có 400/422 và error code ổn định theo contract |
-| Consumer nhận unknown payment state | Không tự coi succeeded/failed; có đối soát |
-| Consumer nhận unknown auth mode | Không fail-open |
-| Rename output enum | Kiểm tra alias/version và migration |
-| Mở rộng enum trong DB constraint | Storage thực sự nhận giá trị mới |
-| Webhook replay event có enum cũ | Consumer mới xử lý historical schema đúng |
-| Unknown enum telemetry | Có client/version, không rò token/PII |
+| Server adds `awaiting_review` in output | Old clients do not crash or execute wrong actions |
+| Generated SDK receives new enum | Deserialization matches contract; otherwise flagged breaking |
+| Old input enum on new server | Still accepted with preserved meaning |
+| New input enum on old server | Detected/routed by capability, not silently ignored |
+| Same enum code with changed meaning | Semantic test catches violation even if schema diff is silent |
+| Server rejects unknown input enum | Returns 400/422 and stable error code per contract |
+| Consumer receives unknown payment state | Does not treat as succeeded/failed; reconciles |
+| Consumer receives unknown auth mode | Does not fail open |
+| Rename output enum | Verifies aliases/versions and migration |
+| Expand enum in DB constraint | Storage actually accepts the new value |
+| Webhook replays event with old enum | New consumer processes historical schema properly |
+| Unknown enum telemetry | Captures client/version without leaking tokens/PII |
 
-### 27.3. Test cases cho default
+### 27.3. Test cases for defaults
 
-| Input | Default v1 | Desired behavior v2 | Phải kiểm thử |
+| Input | Default v1 | Desired v2 behavior | Must test |
 | --- | --- | --- | --- |
-| Omitted `notifyCustomer` | true | Muốn đổi false | Client v1 vẫn nhận hành vi cũ nếu contract v1 còn hỗ trợ |
-| Explicit `true` | true | true | Không bị thay bởi default |
-| Explicit `false` | false | false | Không bị truthiness biến thành true |
-| Explicit `null` | Tùy contract | Tùy contract | Không tự coi là omitted nếu semantics phân biệt |
-| Bản ghi lịch sử missing field | Policy lịch sử | Không suy ngẫu nhiên theo default mới | Migration/reader version đúng |
-| Retry cùng operation sau rollout | Normalized intent cũ | Cùng operation | Không đổi ý định do default mới |
+| Omitted `notifyCustomer` | true | Wants false | Client v1 still gets old behavior while v1 is supported |
+| Explicit `true` | true | true | Not overwritten by default |
+| Explicit `false` | false | false | Not turned into true by truthiness bug |
+| Explicit `null` | Per contract | Per contract | Not treated as omitted if semantics distinguish |
+| Historical record missing field | Historical policy | Do not guess under new default | Proper migration/reader version |
+| Retry same operation post-rollout | Old normalized intent | Same operation | Intent does not flip due to new default |
 
-Đối với mỗi case, kiểm thử cả **HTTP request, normalized model, persisted state, response và event**. Nếu chỉ test controller áp default, có thể bỏ sót ORM hoặc serializer chèn lại giá trị khác.
+For every case, test across **HTTP request, normalized model, persisted state, response, and event**. Testing only controller defaulting can miss an ORM or serializer re-injecting another value.
 
-### 27.4. Test cases cho null và presence
+### 27.4. Test cases for null and presence
 
-| Trường hợp | Kết quả cần kiểm tra |
+| Case | Result to verify |
 | --- | --- |
-| Missing optional field | Theo omission semantics đã công bố |
-| Explicit null cho non-nullable field | Validation error, không silently coerce |
-| Explicit null cho nullable field | Được chấp nhận đúng nghĩa |
-| Empty string/array/object | Không bị nhầm với null/missing |
-| `false` và `0` | Không bị đổi bởi falsy-default bug |
-| Required nullable field omitted | Schema/runtime từ chối theo contract |
-| Optional non-null field gửi null | Bị từ chối nếu type không cho null |
-| Merge Patch null | Remove member theo JSON Merge Patch semantics |
-| JSON Patch replace null | Set literal null khi schema cho phép |
-| JSON Patch remove | Xóa member theo path được chỉ định |
-| PUT omission | Full-replacement semantics được giữ đúng |
-| GET response null ↔ omitted | Consumer không suy đồng nghĩa nếu contract phân biệt |
-| Unauthorized field bị ẩn | Không để default thay thế thành dữ liệu giả hoặc lộ thông tin |
+| Missing optional field | Follows published omission semantics |
+| Explicit null for non-nullable field | Validation error, no silent coercion |
+| Explicit null for nullable field | Accepted with proper meaning |
+| Empty string/array/object | Not confused with null/missing |
+| `false` and `0` | Not overwritten by falsy-default bug |
+| Required nullable field omitted | Rejected by schema/runtime per contract |
+| Optional non-null field sent as null | Rejected if type forbids null |
+| Merge Patch null | Removes member per JSON Merge Patch semantics |
+| JSON Patch replace null | Sets literal null when schema allows |
+| JSON Patch remove | Deletes member at specified path |
+| PUT omission | Preserves full-replacement semantics |
+| GET response null ↔ omitted | Consumers do not equate them if contract distinguishes |
+| Unauthorized field hidden | Does not substitute fake default or leak existence |
 
-### 27.5. Kiểm thử có chủ đích gây lỗi trong rollout
+### 27.5. Intentional failure injection during rollout
 
-Một kịch bản:
+One scenario:
 
 ~~~text
 Given server instances v1 and v2 share a deployment
@@ -1810,7 +1810,7 @@ Then:
     result is discoverable by operation ID
 ~~~
 
-Kịch bản khác:
+Another scenario:
 
 ~~~text
 Given Order status v2 adds awaiting_review
@@ -1824,178 +1824,178 @@ Then:
     telemetry identifies consumer version and unknown code
 ~~~
 
-Những assertion này kiểm tra **đúng hành vi nghiệp vụ**, không chỉ parser có trả lỗi hay không.
+These assertions verify **true business behavior**, not just whether the parser threw an error.
 
-## 28. Sai lầm thường gặp khi tiến hóa hợp đồng
+## 28. Common mistakes when evolving contracts
 
-| Sai lầm | Hậu quả | Cách cải thiện |
+| Mistake | Consequence | Improvement |
 | --- | --- | --- |
-| “Thêm output enum luôn backward compatible” | Client enum đóng crash hoặc xử lý sai | Kiểm thử old consumer với new producer |
-| “Enum là string nên thêm giá trị chắc chắn an toàn” | Parser có schema validation/generator đóng | Xác định extensible hay closed contract |
-| Unknown status tự map thành completed | Giao hàng/thanh toán sai | Fail safe, tra cứu và reconciliation |
-| Unknown input được silently map sang giá trị gần nhất | Tác dụng nghiệp vụ bị đổi | Reject input không hỗ trợ |
-| Đổi nghĩa enum nhưng giữ nguyên string | Schema pass, semantics hỏng | Mã/field/version mới |
-| Rename enum mà không hỗ trợ alias hoặc v2 | Client cũ không parse được | Expand–migrate–contract |
-| Chỉ cập nhật OpenAPI, quên DB constraint | Server runtime ghi thất bại | Migration storage/SDK/index |
-| Default đổi từ true sang false mà không đổi contract | Client cũ có hành vi khác dù không đổi request | Opt-in explicit hoặc version |
-| Tưởng JSON Schema default tự ghi vào object | Schema và runtime khác nhau | Triển khai/test normalization rõ |
-| Đồng nhất default của DB, ORM và API | Dữ liệu lưu khác dữ liệu trả | Test qua toàn bộ stack |
-| Dùng `value || default` cho boolean/number | False/0 bị thay thế | Presence hoặc nullish semantics đúng |
-| Đồng nhất missing và null | Không phân biệt giữ nguyên/clear/unknown | Schema và operation semantics rõ |
-| Chuyển JSON Merge Patch sang “null = literal null” | Thay đổi ngầm patch contract | Media type/version, JSON Patch nếu cần |
-| Thêm `nullable:true` của OAS 3.0 vào OAS 3.1 mà không kiểm tra | Toolchain hiểu khác | Dùng kiểu/schema theo phiên bản |
-| Tin `required` nghĩa non-null | Type/presence validate sai | Kiểm tra required riêng nullable |
-| Response non-null chuyển thành null | Client NPE hoặc logic sai | Compatibility test |
-| Omitted consent được default thành true | Vi phạm privacy/ý định người dùng | Explicit consent/unknown |
-| Coi cache/queue không có bản enum cũ | Consumer vẫn thấy mixed versions | Xử lý retention, replay, caches |
-| Feature flag bật trên writer trước reader | Client cũ gặp dữ liệu không hiểu | Expand reader trước |
-| Chỉ test client mới với server mới | Bỏ sót deploy hỗn hợp | Ma trận v1/v2 hai chiều |
-| Parse thành công là đủ | Quyết định nghiệp vụ vẫn sai | Behavioral invariants và canary |
-| Dùng enum mới làm quyền admin mà không đổi authz | Leo thang quyền | Kiểm tra action/scope riêng |
+| "Adding output enums is always backward compatible" | Closed-enum clients crash or misbehave | Test old consumers against new producers |
+| "Enum is a string so adding values is definitely safe" | Parsers have schema validation/closed generators | Specify extensible vs closed contract |
+| Mapping unknown status to completed | Wrong shipments/payments | Fail safe, look up and reconcile |
+| Silently mapping unknown input to nearest value | Altered business effect | Reject unsupported input |
+| Changing enum meaning while keeping same string | Schema passes, semantics break | New code/field/version |
+| Renaming enum without aliases or v2 | Old clients cannot parse | Expand–migrate–contract |
+| Updating only OpenAPI, forgetting DB constraints | Server runtime writes fail | Migrate storage/SDKs/indexes |
+| Changing default true to false without changing contract | Old clients behave differently with identical requests | Explicit opt-in or versioning |
+| Thinking JSON Schema default auto-populates objects | Schema and runtime diverge | Implement/test normalization explicitly |
+| Assuming DB, ORM, and API defaults match | Stored data differs from returned data | Test full stack |
+| Using `value || default` for booleans/numbers | False/0 get overwritten | Proper presence or nullish semantics |
+| Equating missing and null | Cannot distinguish preserve/clear/unknown | Clear schema and operation semantics |
+| Switching JSON Merge Patch to "null = literal null" | Silently changes patch contract | Media type/version, JSON Patch if needed |
+| Pasting OAS 3.0 `nullable:true` into OAS 3.1 unchecked | Toolchains interpret differently | Use version-appropriate types/schemas |
+| Believing `required` means non-null | Broken type/presence validation | Check required separately from nullability |
+| Non-null response changing to null | Client NPEs or logic bugs | Compatibility testing |
+| Defaulting omitted consent to true | Privacy/user-intent violation | Explicit consent/unknown |
+| Assuming caches/queues hold no old enums | Consumers still see mixed versions | Handle retention, replay, caches |
+| Enabling writer feature flag before readers | Old clients hit unreadable data | Expand readers first |
+| Testing only new clients against new servers | Misses mixed deployments | Two-way v1/v2 matrix |
+| Parsing succeeded is good enough | Business decisions remain wrong | Behavioral invariants and canaries |
+| Using new enum as admin permission without changing authz | Privilege escalation | Separate action/scope checks |
 
-## 29. Bài tập tình huống có gợi ý lời giải
+## 29. Scenario exercises with suggested solutions
 
-### Bài 1 — Thêm trạng thái chờ kiểm tra
+### Exercise 1 — Adding a pending-review status
 
-Server đang phát `pending/succeeded/failed`, nay thêm `manual_review`. Client cũ dùng `status !== "failed"` để cho phép giao hàng. Có tương thích không?
+Server used to emit `pending/succeeded/failed`, now adds `manual_review`. Old client uses `status !== "failed"` to permit shipping. Is it compatible?
 
-**Gợi ý:** Không an toàn. Giá trị mới sẽ vượt qua điều kiện và có thể giao hàng sai. Client cần allowlist status được phép giao và server phải kiểm tra quyền/trạng thái khi thực hiện.
+**Hint:** Unsafe. The new value passes the condition and may ship prematurely. Clients need an allowlist of shippable statuses and the server must enforce permissions/state on execution.
 
-### Bài 2 — Đầu vào và đầu ra
+### Exercise 2 — Input vs output
 
-Server mới nhận thêm `refundReason:"courtesy"` nhưng chưa phát giá trị ấy trong bất kỳ response nào. Client cũ có bị phá chỉ vì server chấp nhận thêm input không?
+New server accepts `refundReason:"courtesy"` yet does not emit it in any response. Are old clients broken simply because the server accepts more input?
 
-**Gợi ý:** Thường không nếu input cũ vẫn giữ nguyên semantics. Nhưng client mới gửi `courtesy` vào server cũ có thể bị reject; cần capability/rollout.
+**Hint:** Usually no if old inputs keep their semantics. Yet new clients sending `courtesy` to old servers will be rejected; needs capabilities/rollout.
 
-### Bài 3 — Rename mã enum
+### Exercise 3 — Renaming enum codes
 
-API đổi `processing` thành `in_progress` ngay lập tức ở tất cả response. SDK v1 chỉ có `PROCESSING`. Điều gì xảy ra?
+API immediately changes `processing` to `in_progress` in all responses. SDK v1 has only `PROCESSING`. What happens?
 
-**Gợi ý:** SDK có thể ném lỗi hoặc map null; đây là output breaking change nếu contract cũ đóng. Cần version/adaptor hoặc nâng reader trước.
+**Hint:** SDK may throw or map to null; this is an output breaking change if the old contract was closed. Needs versioning/adapters or upgrading readers first.
 
-### Bài 4 — Unknown value và trạng thái payment
+### Exercise 4 — Unknown value and payment status
 
-Client nhận `paymentStatus:"needs_reconciliation"` nhưng chỉ hiểu `succeeded/failed/pending`. Có nên coi đó là failed và retry thanh toán bằng key mới?
+Client receives `paymentStatus:"needs_reconciliation"` yet understands only `succeeded/failed/pending`. Should it treat it as failed and retry payment with a new key?
 
-**Gợi ý:** Không. Có thể tiền đã được thu; phải giữ cùng operation, tra cứu/đối soát theo contract, không tự tạo charge thứ hai.
+**Hint:** No. Funds may already be captured; keep the same operation, query/reconcile per contract, and never create a second charge.
 
-### Bài 5 — Default thay đổi mà request không đổi
+### Exercise 5 — Default changes without request changes
 
-Client gửi `{"orderId":"ORD-81"}`. Trước server tự gửi email; sau update server không gửi nữa. Có breaking change không?
+Client sends `{"orderId":"ORD-81"}`. Previously the server sent emails automatically; after an update it stops sending. Is there a breaking change?
 
-**Gợi ý:** Có thể là breaking về hành vi nếu client dựa vào default cũ, dù body/schema không đổi.
+**Hint:** It can be behaviorally breaking if clients relied on the old default, even though body/schema did not change.
 
-### Bài 6 — JSON Schema default
+### Exercise 6 — JSON Schema default
 
-Schema khai báo `"default":true` nhưng client gửi `{}`. Validator chuẩn có bắt buộc bổ sung `"notifyCustomer":true` không?
+Schema declares `"default":true` and client sends `{}`. Do standard validators automatically inject `"notifyCustomer":true`?
 
-**Gợi ý:** Không. `default` là annotation, runtime muốn áp default phải triển khai/config và test rõ.
+**Hint:** No. `default` is an annotation; runtime defaulting must be explicitly implemented/configured and tested.
 
-### Bài 7 — Giá trị false bị đổi thành true
+### Exercise 7 — `false` turned into `true`
 
-Code `const enabled = input.enabled || true` nhận `{"enabled":false}`. Giá trị thực tế là gì, cần sửa ra sao?
+Code `const enabled = input.enabled || true` receives `{"enabled":false}`. What is the effective value, and how should it be fixed?
 
-**Gợi ý:** Trả true do false là falsy. Dùng presence check hoặc `??` nếu contract coi nullish là omitted.
+**Hint:** Returns true because false is falsy. Use a presence check or `??` if the contract treats nullish as omitted.
 
-### Bài 8 — Missing và null
+### Exercise 8 — Missing vs null
 
-PATCH theo JSON Merge Patch có body `{"nickname":null}`. Nó có nghĩa lưu literal null trong target không?
+JSON Merge Patch PATCH has body `{"nickname":null}`. Does it store literal null in the target?
 
-**Gợi ý:** Không; với object member, null trong JSON Merge Patch có nghĩa xóa member. Muốn set literal null có thể dùng JSON Patch replace theo schema.
+**Hint:** No; for object members, null in JSON Merge Patch removes the member. To set literal null, use JSON Patch replace per schema.
 
-### Bài 9 — Required nullable
+### Exercise 9 — Required nullable
 
-Schema có `required:["reviewReason"]` và `reviewReason.type:["string","null"]`. Body `{}` có hợp lệ không? Body `{"reviewReason":null}` thì sao?
+Schema has `required:["reviewReason"]` and `reviewReason.type:["string","null"]`. Is body `{}` valid? What about `{"reviewReason":null}`?
 
-**Gợi ý:** Body rỗng không hợp lệ vì thiếu field; body với explicit null hợp lệ theo hai ràng buộc đó.
+**Hint:** Empty body is invalid because the field is missing; body with explicit null is valid under those two constraints.
 
-### Bài 10 — Response bỏ field
+### Exercise 10 — Response drops field
 
-Server trước luôn trả `"trackingNumber":null` khi chưa có mã, nay bỏ hẳn `trackingNumber`. Client v1 luôn truy cập field này. Đây có thể là breaking change không?
+Previously the server always returned `"trackingNumber":null` before issuance; now it omits `trackingNumber` completely. Client v1 always accesses the field. Could this be breaking?
 
-**Gợi ý:** Có, nếu client/contract yêu cầu presence. Omitted không mặc định tương đương null.
+**Hint:** Yes, if clients/contracts require presence. Omitted is not equivalent to null by default.
 
-### Bài 11 — Consent lịch sử
+### Exercise 11 — Historical consent
 
-Database chứa bản ghi khách hàng cũ không có field `marketingConsent`. Server mới mặc định true. Vấn đề ở đâu?
+Database has legacy customer rows without `marketingConsent`. The new server defaults it to true. What is the problem?
 
-**Gợi ý:** Không có bằng chứng người dùng đồng ý; có nguy cơ vi phạm privacy. Dùng trạng thái not_collected/unknown và quy trình consent riêng.
+**Hint:** No evidence of user consent; privacy violation risk. Use `not_collected/unknown` and a proper consent flow.
 
-### Bài 12 — Event cũ gặp consumer mới
+### Exercise 12 — Old event meets new consumer
 
-Consumer v2 đọc lại sự kiện v1 thiếu `notifyCustomer`. Có nên dùng mặc định v2 vừa thay đổi để mô phỏng quyết định ở thời điểm cũ không?
+Consumer v2 replays a v1 event lacking `notifyCustomer`. Should it apply the newly changed v2 default to simulate the historical decision?
 
-**Gợi ý:** Không. Cần event schema/policy version hoặc normalized value lịch sử để tránh diễn giải lại sai.
+**Hint:** No. Event schema/policy version or historical normalized value is needed to avoid misinterpreting history.
 
-### Bài 13 — Đổi null nghĩa mới
+### Exercise 13 — Assigning new meaning to null
 
-Trong response v1, `riskReason:null` nghĩa “không có rủi ro”; v2 nó còn nghĩa “rủi ro bị ẩn”. Có thể giữ cùng field mà không thay contract không?
+In response v1, `riskReason:null` meant "no risk"; in v2 it can also mean "risk hidden". Can the same field be kept without changing the contract?
 
-**Gợi ý:** Không nên. Mơ hồ ngữ nghĩa; dùng tagged representation/field khác hoặc version, bảo đảm không tiết lộ dữ liệu nhạy cảm.
+**Hint:** Better not. Semantic ambiguity; use a tagged representation/different field or version, ensuring sensitive data is not leaked.
 
-### Bài 14 — Thêm enum vào database
+### Exercise 14 — Adding enum to database
 
-Application v2 hỗ trợ `awaiting_review` nhưng DB constraint vẫn cho bốn status cũ. Unit test API pass nhưng production lỗi. Vì sao?
+Application v2 supports `awaiting_review`, yet the DB constraint still allows only the four old statuses. API unit tests pass, yet production fails. Why?
 
-**Gợi ý:** DB schema cũng là một phần của hệ thống contract. Cần expand constraint/migrate storage trước khi writer bắt đầu phát giá trị mới.
+**Hint:** The DB schema is also part of the system contract. Expand constraints/migrate storage before writers emit the new value.
 
-### Bài 15 — Request mới tới server cũ
+### Exercise 15 — New request hitting old server
 
-Server v2 đã hỗ trợ field `notificationPreference`, nhưng một số node v1 chưa deploy. Client v2 gửi field mới đồng loạt. Có thể có vấn đề gì?
+Server v2 supports `notificationPreference`, yet some v1 nodes are not yet deployed. Client v2 sends the new field everywhere. What can go wrong?
 
-**Gợi ý:** Server v1 có thể reject unknown property hoặc lặng lẽ bỏ qua, dẫn tới hành vi không đúng yêu cầu. Rollout server reader trước, dùng capability hoặc routing có kiểm soát.
+**Hint:** Server v1 may reject unknown properties or silently ignore them, leading to unfulfilled instructions. Roll out server readers first, or use capabilities/controlled routing.
 
-### Bài 16 — Kiểm thử chỉ so sánh JSON
+### Exercise 16 — Testing only JSON comparison
 
-QA xác nhận `GET` trả đúng schema ở cả v1/v2 nhưng không test workflow giao hàng. Có đủ để tuyên bố enum mới tương thích không?
+QA verifies `GET` returns valid schemas in both v1 and v2 without testing the shipping workflow. Is that enough to declare the new enum compatible?
 
-**Gợi ý:** Không. Cần behavioral contract test: client cũ không ship khi gặp unknown, business invariants và consumer-specific logic.
+**Hint:** No. Behavioral contract tests are needed: old clients must not ship on unknown, plus business invariants and consumer-specific logic.
 
-### Bài 17 — PATCH array rỗng
+### Exercise 17 — PATCH empty array
 
-Client gửi Merge Patch `{"tags":[]}`. Có nên coi giống omitted `tags` không?
+Client sends Merge Patch `{"tags":[]}`. Should this be treated like omitted `tags`?
 
-**Gợi ý:** Không. Array rỗng là giá trị tường minh và thường thay toàn bộ tags thành mảng rỗng; omitted không thay member.
+**Hint:** No. An empty array is an explicit value and usually replaces all tags with an empty array; omitted leaves the member untouched.
 
-### Bài 18 — Rollout bằng alias
+### Exercise 18 — Rollout via alias
 
-Server hỗ trợ cả `processing` và `in_progress` input, nhưng trong output v1 luôn phát `processing`. Đây có thể là chiến lược tương thích hợp lý không?
+Server accepts both `processing` and `in_progress` on input, yet always emits `processing` in v1 output. Can this be a reasonable compatibility strategy?
 
-**Gợi ý:** Có, nếu hai mã thật sự cùng ngữ nghĩa, server chuẩn hóa nội bộ và có kế hoạch deprecation rõ. Không dùng alias nếu ngữ nghĩa mới khác.
+**Hint:** Yes, if both codes share exact meaning, the server normalizes internally, and a clear deprecation plan exists. Never alias if the new meaning differs.
 
-## 30. Checklist trước khi đổi enum, default hoặc null semantics
+## 30. Checklist before changing enum, default, or null semantics
 
-- [ ] Đã xác định **producer/consumer** cho request, response, webhook và event.
-- [ ] Có ma trận **old client → new server** và **new client → old server**; không chỉ test v2/v2.
-- [ ] Biết enum là **closed** hay **extensible** theo contract đã công bố.
-- [ ] Đã kiểm tra generated SDK/parser của các phiên bản consumer còn hỗ trợ.
-- [ ] Khi producer thêm enum output, consumer có **unknown-safe behavior** và telemetry phù hợp.
-- [ ] Unknown value không tự biến thành **success, failed hoặc quyền được phép** nếu chưa có bằng chứng.
-- [ ] Server **không silently accept** enum input lạ làm một hành động khác.
-- [ ] Không đổi nghĩa mã enum đã phát hành mà thiếu migration/version.
-- [ ] Rename/remove/merge/split enum có mapping an toàn và xử lý dữ liệu lịch sử.
-- [ ] Có xem xét DB constraints, search indexes, analytics, webhook receivers và DLQ.
-- [ ] Default được định nghĩa **theo operation** và được thực thi/kiểm thử trong runtime, không chỉ ghi `default` vào schema.
-- [ ] Thay đổi default của optional request field được xem là **thay đổi hành vi tiềm ẩn**, kể cả schema không đổi.
-- [ ] Client cũ omitted field vẫn nhận semantics phù hợp trong contract còn hỗ trợ.
-- [ ] Consent, quyền, payment, currency và dữ liệu bảo mật không có default ngầm nguy hiểm.
-- [ ] Phân biệt **missing, null, empty string, empty array, false, 0**.
-- [ ] Không sử dụng truthiness fallback làm biến mất explicit false/0.
-- [ ] JSON Schema `required` và nullable được kiểm tra riêng; `default` không được coi là auto-fill bắt buộc.
-- [ ] OpenAPI 3.0/3.1 nullable syntax phù hợp với toolchain.
-- [ ] Đã công bố null semantics cho từng field trên **POST, PUT, PATCH và response**.
-- [ ] Với `application/merge-patch+json`, hiểu null = xóa member; với JSON Patch, phân biệt replace null và remove.
-- [ ] Response trước non-null nay nullable, hoặc required nay omitted, đã được đánh giá rủi ro client.
-- [ ] Có chiến lược **expand → migrate → contract**: reader/storage được chuẩn bị trước writer.
-- [ ] Client mới không gửi feature chưa được server cũ hỗ trợ trong giai đoạn deploy hỗn hợp.
-- [ ] Có version/capability/feature flag khi thay đổi không thể tương thích trong một contract.
-- [ ] Capability không được dùng để thay thế **authentication/authorization**.
-- [ ] Cache, operation retry, idempotency và event replay dùng đúng semantics/version.
-- [ ] Có đo parse errors, unknown enum frequency, 4xx, DLQ, business errors trong canary.
-- [ ] Đã có migration guide, deprecation policy và dữ liệu thử với **legacy records**.
-- [ ] Đã chạy schema validation, consumer-driven contract tests và **behavioral end-to-end tests**.
-- [ ] Không tuyên bố tương thích chỉ vì một JSON vẫn parse được hoặc OpenAPI diff không đổi.
+- [ ] Identified **producer/consumer** for requests, responses, webhooks, and events.
+- [ ] Built **old client → new server** and **new client → old server** matrix; did not test only v2/v2.
+- [ ] Verified whether enums are **closed** or **extensible** per published contract.
+- [ ] Checked generated SDKs/parsers across supported consumer versions.
+- [ ] When producers add output enums, consumers have **unknown-safe behavior** and appropriate telemetry.
+- [ ] Unknown values never auto-map to **success, failed, or granted permissions** without evidence.
+- [ ] Server **never silently accepts** unknown input enums as another action.
+- [ ] Never redefined a published enum code without migration/versioning.
+- [ ] Rename/remove/merge/split enum plans include safe mapping and historical data handling.
+- [ ] Reviewed DB constraints, search indexes, analytics, webhook receivers, and DLQs.
+- [ ] Defaults are defined **per operation** and enforced/tested at runtime, not merely annotated as `default` in schema.
+- [ ] Changing defaults of optional request fields is treated as a **potential behavioral change**, even with unchanged schemas.
+- [ ] Old clients omitting fields still get appropriate semantics under supported contracts.
+- [ ] Consent, permissions, payments, currencies, and security fields have no dangerous implicit defaults.
+- [ ] Distinguished **missing, null, empty string, empty array, false, 0**.
+- [ ] Eliminated truthiness fallbacks that overwrite explicit false/0.
+- [ ] Checked JSON Schema `required` and nullability separately; `default` is not treated as mandatory auto-fill.
+- [ ] OpenAPI 3.0/3.1 nullable syntax matches toolchain.
+- [ ] Published null semantics per field across **POST, PUT, PATCH, and responses**.
+- [ ] For `application/merge-patch+json`, accounted for null = delete member; for JSON Patch, separated replace null and remove.
+- [ ] Evaluated client risk when previously non-null responses become nullable, or required becomes omitted.
+- [ ] Followed **expand → migrate → contract**: readers/storage prepared before writers.
+- [ ] New clients do not send features unsupported by old servers during mixed deployments.
+- [ ] Provided versioning/capabilities/feature flags when changes cannot remain compatible within one contract.
+- [ ] Capabilities are never used to replace **authentication/authorization**.
+- [ ] Caches, operation retries, idempotency, and event replays use the right semantics/versions.
+- [ ] Monitored parse errors, unknown enum frequency, 4xx, DLQs, and business errors during canary.
+- [ ] Prepared migration guides, deprecation policies, and tests with **legacy records**.
+- [ ] Executed schema validation, consumer-driven contract tests, and **behavioral end-to-end tests**.
+- [ ] Did not claim compatibility solely because JSON parses or OpenAPI diff is unchanged.
 
 ---
 
-**Ghi nhớ:** Trong hợp đồng API, **enum, giá trị mặc định và `null` đều mang ngữ nghĩa**, không chỉ là chi tiết cú pháp JSON. Thêm enum ở **response** có thể phá client cũ có parser hoặc logic đóng; thêm enum ở **request** có thể an toàn cho client cũ nhưng khiến client mới lỗi khi gặp server cũ. Đổi **default** có thể thay hành vi của cùng một request bị omitted, dù không có thay đổi schema. **Missing, null, empty, false và zero** phải được định nghĩa riêng; JSON Merge Patch dùng null để **xóa member**, còn JSON Patch có thể **đặt literal null**. Hãy tiến hóa hợp đồng theo **expand → migrate → contract**, test cả hai chiều phiên bản, bảo vệ quyền và bất biến nghiệp vụ, và chỉ coi thay đổi là tương thích khi **consumer cũ vẫn hiểu đúng hoặc từ chối an toàn** — không phải chỉ khi HTTP response còn hợp lệ về mặt cú pháp.
+**Key takeaway:** In an API contract, **enums, default values, and `null` all carry semantics**, not just JSON syntax details. Adding an enum in a **response** can break old clients with closed parsers or logic; adding an enum in a **request** can be safe for old clients yet fail when new clients hit old servers. Changing **defaults** can alter the behavior of identical omitted-field requests even with zero schema changes. **Missing, null, empty, false, and zero** must each be defined explicitly; JSON Merge Patch uses null to **remove a member**, whereas JSON Patch can **set literal null**. Evolve contracts via **expand → migrate → contract**, test both version directions, guard permissions and business invariants, and declare a change compatible only when **old consumers still interpret it correctly or reject safely** — not merely when HTTP responses remain syntactically valid.

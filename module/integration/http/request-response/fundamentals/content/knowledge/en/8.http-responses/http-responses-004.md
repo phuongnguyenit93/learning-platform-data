@@ -1,8 +1,8 @@
-# Kết quả thành công ở cấp HTTP và kết quả nghiệp vụ trong dữ liệu
+# HTTP-Level Success vs. Business Outcome in Response Data
 
-Khi nhận `HTTP/1.1 200 OK`, nhiều người vội kết luận “giao dịch đã thành công”. Kết luận đó chỉ đúng nếu **thành công ở cấp HTTP** cũng chính là **kết quả nghiệp vụ mà client đang hỏi tới**. Trên thực tế, một HTTP request có thể được server xử lý hoàn toàn hợp lệ trong khi dữ liệu trả về cho biết người dùng **không đủ điều kiện vay**, **không còn hàng**, **đơn hàng chưa được giao** hoặc **tác vụ chạy nền đã thất bại**.
+Upon receiving `HTTP/1.1 200 OK`, many developers immediately conclude "the transaction succeeded." That conclusion only holds if **HTTP-level success** happens to coincide with the **business outcome the client is asking about**. In practice, an HTTP request can be processed completely validly by the server while the returned data states that the user **is ineligible for a loan**, **the item is out of stock**, **the order has not been delivered**, or **a background job failed**.
 
-Ví dụ một client hỏi hệ thống còn đủ hàng để bán hay không:
+For example, a client asks whether enough inventory is available to sell:
 
 ```http
 GET /v1/inventory/availability?sku=KB-42&quantity=2 HTTP/1.1
@@ -22,122 +22,122 @@ Connection: close
 }
 ```
 
-**Không có mâu thuẫn:** request kiểm tra tồn kho được xử lý thành công nên server trả `200`. Câu trả lời nghiệp vụ hợp lệ là `available: false`. Nếu code phía client chỉ kiểm tra `status == 200` rồi bật nút “Đặt hàng thành công”, nó đã nhầm **thành công của việc hỏi** với **kết quả được hỏi**.
+**There is no contradiction:** the inventory-check request was processed successfully, so the server returned `200`. The valid business answer is `available: false`. If client code only checks `status == 200` and enables an "Order succeeded" button, it has confused **the success of asking** with **the answer to what was asked**.
 
-Bài thuộc chương **Phản hồi HTTP** của module `INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS`. Mục tiêu là đọc đúng ngữ nghĩa request–response từ URL, method, status, headers và body, sau đó lựa chọn hành động phù hợp khi gặp cache, redirect, content negotiation, xử lý bất đồng bộ hoặc lỗi truyền tải.
+This lesson belongs to the **HTTP Responses** chapter of module `INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS`. The goal is to read request–response semantics accurately across URL, method, status, headers, and body, and then choose the right action for caching, redirects, content negotiation, asynchronous processing, and transport failures.
 
-## 1. Ba tầng kết quả cần phân biệt
+## 1. Three Outcome Layers to Distinguish
 
-Trong ứng dụng client–server, thường phải đặt ba câu hỏi khác nhau:
+In client–server applications, three distinct questions must be asked:
 
-| Tầng quan sát | Câu hỏi | Tín hiệu điển hình |
+| Observation layer | Question | Typical signals |
 |---|---|---|
-| **Truyền tải/kết nối** | Client có trao đổi và nhận được một HTTP response hoàn chỉnh không? | DNS, TLS, timeout, ngoại lệ I/O, framing và tình trạng nhận body |
-| **Ngữ nghĩa HTTP** | Request được đáp ứng với status code nào, theo method và quy tắc HTTP? | Mã `2xx`, `3xx`, `4xx`, `5xx`; headers như `Location`, `Retry-After` |
-| **Nghiệp vụ/miền dữ liệu** | Kết quả cụ thể có ý nghĩa gì với người dùng hoặc quy trình? | `available=false`, `decision=DECLINED`, `jobState=FAILED` |
+| **Transport / connection** | Did the client communicate and receive a complete HTTP response? | DNS, TLS, timeouts, I/O exceptions, framing, and body completion status |
+| **HTTP semantics** | With what status code was the request answered, per method and HTTP rules? | `2xx`, `3xx`, `4xx`, `5xx` codes; headers like `Location`, `Retry-After` |
+| **Business / domain data** | What does the specific result mean for the user or workflow? | `available=false`, `decision=DECLINED`, `jobState=FAILED` |
 
-Ba tầng có liên quan nhưng không đồng nhất:
+The three layers are related but not identical:
 
-- Client **nhận được `409 Conflict`**: việc truyền nhận response đã diễn ra, nhưng request không được thực hiện theo ngữ nghĩa HTTP; có thể do xung đột trạng thái đơn hàng.
-- Client **nhận được `200 OK` với `eligible: false`**: HTTP request thành công, phép đánh giá nghiệp vụ đã hoàn tất, kết quả đánh giá là “không đủ điều kiện”.
-- Client **nhận được `202 Accepted`**: yêu cầu đã được tiếp nhận để xử lý, nhưng chưa thể suy ra tác vụ nghiệp vụ hoàn tất hay thành công.
-- Client **timeout trước khi nhận response**: chưa có status code HTTP để kết luận; với thao tác ghi, cũng chưa biết chắc server đã thực hiện thay đổi hay chưa.
-- Client **nhận `200` rồi mất kết nối giữa body**: mã HTTP đã được gửi, nhưng nội dung trả về có thể thiếu; chưa thể tin rằng đã đọc được kết quả nghiệp vụ đầy đủ.
+- Client **receives `409 Conflict`**: the response transfer succeeded, but the request could not be executed under HTTP semantics, e.g., due to an order state conflict.
+- Client **receives `200 OK` with `eligible: false`**: the HTTP request succeeded, the business evaluation completed, and the evaluation result is "not eligible."
+- Client **receives `202 Accepted`**: the request was accepted for processing, but you cannot conclude the business task has completed or succeeded.
+- Client **times out before receiving a response**: there is no HTTP status code to evaluate; for write operations, you also cannot tell whether the server already applied the change.
+- Client **receives `200` then loses connection mid-body**: the HTTP code was sent, yet the returned content may be truncated; you cannot trust that the full business outcome was read.
 
-Có thể hình dung cách client đánh giá thông điệp:
+We can visualize how the client evaluates a message:
 
 ```mermaid
 flowchart TD
-    A["Gửi HTTP request"] --> B{"Nhận đủ response?"}
-    B -- "Không" --> X["Lỗi truyền tải; kết quả có thể chưa rõ"]
-    B -- "Có" --> C["Đọc status code và headers"]
-    C --> D{"Mã 2xx?"}
-    D -- "Không" --> E["Xử lý 3xx, 4xx, 5xx theo ngữ nghĩa HTTP"]
-    D -- "Có" --> F{"Có body được mong đợi?"}
-    F -- "Không" --> G["Xử lý 204 hoặc quy tắc method/status"]
-    F -- "Có" --> H["Xác thực Content-Type và phân tích body"]
-    H --> I["Đọc trạng thái/kết quả nghiệp vụ theo API contract"]
+    A["Send HTTP request"] --> B{"Received complete response?"}
+    B -- "No" --> X["Transport error; outcome may be unknown"]
+    B -- "Yes" --> C["Read status code and headers"]
+    C --> D{"2xx code?"}
+    D -- "No" --> E["Handle 3xx, 4xx, 5xx per HTTP semantics"]
+    D -- "Yes" --> F{"Body expected?"}
+    F -- "No" --> G["Handle 204 or method/status rules"]
+    F -- "Yes" --> H["Validate Content-Type and parse body"]
+    H --> I["Read business state/outcome per API contract"]
 ```
 
-Sơ đồ mang tính khái quát: phản hồi `304 Not Modified` có thể giúp dùng lại dữ liệu đã cache dù không thuộc `2xx`; `101 Switching Protocols` lại chuyển sang giao thức khác. Điều quan trọng là **đọc status trước, sau đó áp dụng contract của endpoint để hiểu dữ liệu**.
+This diagram is generalized: a `304 Not Modified` response can enable reusing cached data despite not being `2xx`; `101 Switching Protocols` transitions to another protocol. What matters is **reading the status first, then applying the endpoint's contract to interpret the data**.
 
-## 2. “HTTP thành công” thực sự có nghĩa gì?
+## 2. What Does "HTTP Success" Actually Mean?
 
-Theo ngữ nghĩa HTTP, nhóm `2xx` biểu thị request đã được **nhận, hiểu và xử lý thành công theo ý nghĩa của mã cụ thể**. Định nghĩa này không hứa rằng mọi mục tiêu ngoài đời của người dùng đã đạt được.
+Under HTTP semantics, the `2xx` class indicates that the request was **received, understood, and accepted/processed successfully according to the specific code's meaning**. This definition does not promise that every real-world user objective was achieved.
 
-| Status | Thành công ở cấp HTTP | Điều chưa được tự động bảo đảm |
+| Status | HTTP-level success | What is NOT automatically guaranteed |
 |---|---|---|
-| `200 OK` | Request đã thành công theo method; với `GET` thường là trả representation | Dữ liệu có `approved=true`, còn hàng hoặc tác vụ nền thành công |
-| `201 Created` | Request đã tạo một hay nhiều tài nguyên | Tài nguyên vừa tạo đã qua mọi trạng thái nghiệp vụ về sau |
-| `202 Accepted` | Request đã được chấp nhận để xử lý | Công việc đã hoàn tất, chắc chắn sẽ hoàn tất hoặc chắc chắn thành công |
-| `204 No Content` | Request thành công và không có response content | Client sẽ tìm thấy JSON hay thuộc tính `success` trong body |
-| `206 Partial Content` | Server đã đáp ứng request lấy phần nội dung theo range hợp lệ | Đã tải xong toàn bộ file hoặc đã có toàn bộ kết quả |
+| `200 OK` | Request succeeded per method; for `GET`, usually returns a representation | Data having `approved=true`, stock available, or background task success |
+| `201 Created` | Request created one or more resources | Newly created resource having passed all subsequent business stages |
+| `202 Accepted` | Request accepted for processing | Work having completed, guaranteed to complete, or guaranteed to succeed |
+| `204 No Content` | Request succeeded with no response content | Client finding JSON or a `success` field in a body |
+| `206 Partial Content` | Server satisfied a valid range request for part of the content | Entire file downloaded or complete results retrieved |
 
-### 2.1. Phải đọc status cùng với request method
+### 2.1. Status Must Be Read Together with the Request Method
 
-Ý nghĩa của `200` đối với `GET /v1/checks/42` có thể là “lấy được kết quả kiểm tra”. Với `POST /v1/checks`, `200` có thể là “đã thực hiện phép kiểm tra và gửi kết quả”. Còn `201` sau `POST /v1/orders` thường chỉ ra **tài nguyên đơn hàng đã được tạo**; đơn có thể vẫn ở trạng thái `PENDING_PAYMENT`.
+The meaning of `200` for `GET /v1/checks/42` may be "retrieved check result." For `POST /v1/checks`, `200` may mean "performed the check and returned the result." Meanwhile, `201` after `POST /v1/orders` typically indicates **the order resource was created**; the order may still be in `PENDING_PAYMENT` state.
 
-Một `DELETE` được thực hiện thành công có thể trả `204` và không kèm JSON. Client không được cố phân tích body rỗng rồi coi lỗi parse là dấu hiệu server từ chối thao tác.
+A successfully executed `DELETE` may return `204` with no JSON. The client must not try to parse an empty body and treat a parse error as server rejection.
 
-Các mã `3xx`, `4xx`, `5xx` là **phản hồi cuối cùng** của request hiện tại nhưng không thuộc nhóm HTTP success `2xx`. Chẳng hạn, `302` có thể dẫn đến một request khác; `304` nói representation trong cache còn dùng được; `409` thường thể hiện xung đột trạng thái; `503` có thể gợi ý thử lại sau. Không chuyển tất cả thành một giá trị boolean `success` chung.
+`3xx`, `4xx`, and `5xx` codes are **final responses** for the current request, not part of the `2xx` HTTP success class. For instance, `302` may lead to another request; `304` says the cached representation remains usable; `409` typically indicates a state conflict; `503` may suggest retrying later. Never collapse all of these into a single generic `success` boolean.
 
-### 2.2. HTTP success không đồng nghĩa mọi bước hệ thống phía sau đều xong
+### 2.2. HTTP Success Does Not Mean All Downstream Steps Are Done
 
-Một API có thể chỉ chịu trách nhiệm **nhận lệnh, tạo tài nguyên, cung cấp trạng thái hoặc thực hiện phép đánh giá**. Vì thế phải hỏi: endpoint hứa điều gì?
+An API may only be responsible for **accepting a command, creating a resource, reporting status, or running an evaluation**. Always ask: what does the endpoint promise?
 
-- `POST /v1/reports` trả `202`: hệ thống đã đưa yêu cầu tạo báo cáo vào quy trình xử lý. Tệp báo cáo chưa chắc tồn tại.
-- `POST /v1/orders` trả `201` và `orderState: "NEW"`: đơn hàng đã được tạo. Chưa thể kết luận đã thanh toán hay vận chuyển.
-- `GET /v1/jobs/abc` trả `200` và `state: "FAILED"`: API đọc trạng thái job hoạt động bình thường; bản thân job đã thất bại trước đó.
+- `POST /v1/reports` returning `202`: the system queued the report generation request. The report file may not exist yet.
+- `POST /v1/orders` returning `201` with `orderState: "NEW"`: the order was created. You cannot conclude it is paid or shipped.
+- `GET /v1/jobs/abc` returning `200` with `state: "FAILED"`: the job-status API worked normally; the job itself previously failed.
 
-Đây là lý do cùng một hệ thống cần ít nhất **status HTTP** và **trường trạng thái miền nghiệp vụ**.
+That is why a single system needs both **HTTP status** and **domain-state fields**.
 
-## 3. Kết quả nghiệp vụ được biểu diễn trong dữ liệu
+## 3. Business Outcomes Represented in Data
 
-Một API nên mô tả rõ **tên trường, kiểu dữ liệu và tập giá trị có thể có**. Ví dụ contract cho một phép đánh giá điều kiện:
+An API should clearly document **field names, data types, and allowed values**. Example contract for an eligibility assessment:
 
 ```json
 {
   "assessmentId": "asmt-482",
   "decision": "INELIGIBLE",
   "reasons": [
-    {"code": "MINIMUM_AGE_NOT_MET", "message": "Chưa đạt điều kiện độ tuổi"}
+    {"code": "MINIMUM_AGE_NOT_MET", "message": "Minimum age requirement not met"}
   ],
   "evaluatedAt": "2026-11-29T09:00:00Z"
 }
 ```
 
-Khi request `GET /v1/assessments/asmt-482` trả `200 OK`, client đã **lấy thành công kết quả đánh giá**. Quyết định `INELIGIBLE` là một giá trị nghiệp vụ có nghĩa, không phải lỗi mạng hay lỗi HTTP.
+When `GET /v1/assessments/asmt-482` returns `200 OK`, the client **successfully retrieved the assessment result**. The decision `INELIGIBLE` is a valid business value, not a network error or HTTP error.
 
-### 3.1. Phân biệt kết quả đánh giá và việc thực thi hành động
+### 3.1. Distinguishing Evaluation Results from Action Execution
 
-So sánh hai endpoint giả định:
+Compare these hypothetical endpoints:
 
-| Request | Ý định của client | Kết quả minh họa | Cách hiểu |
+| Request | Client intent | Illustrative outcome | Interpretation |
 |---|---|---|---|
-| `GET /v1/eligibility?product=P1` | Hỏi có đủ điều kiện hay không | `200` + `{"eligible":false}` | Hỏi thành công; câu trả lời là “không” |
-| `POST /v1/eligibility-checks` | Tạo một bản ghi kiểm tra | `201` + `{"decision":"REJECTED"}` | Đã tạo bản ghi kết quả; quyết định là từ chối |
-| `POST /v1/orders` | Yêu cầu tạo một đơn hàng | `409` + body lỗi khi tồn kho thay đổi | Không tạo được đơn theo yêu cầu do xung đột trạng thái |
-| `GET /v1/jobs/7` | Đọc tiến trình xử lý | `200` + `{"state":"FAILED"}` | Đọc thành công bản ghi job đã thất bại |
+| `GET /v1/eligibility?product=P1` | Ask whether eligible | `200` + `{"eligible":false}` | Query succeeded; answer is "no" |
+| `POST /v1/eligibility-checks` | Create a check record | `201` + `{"decision":"REJECTED"}` | Result record created; decision is rejected |
+| `POST /v1/orders` | Request creating an order | `409` + error body when stock changed | Order could not be created due to state conflict |
+| `GET /v1/jobs/7` | Read processing progress | `200` + `{"state":"FAILED"}` | Successfully read a failed job record |
 
-Nếu hành động mà endpoint cam kết là **thực hiện đơn hàng**, khi đơn không thể được tạo vì xung đột tồn kho, `409 Conflict` có thể phản ánh chính xác hơn `200 {"success":false}`. Nhưng khi hành động là **tính toán khả năng đáp ứng**, một kết quả `false` hợp lệ có thể đi với `200`.
+If the action an endpoint commits to is **placing an order**, and the order cannot be created due to an inventory conflict, `409 Conflict` may reflect the semantics more accurately than `200 {"success":false}`. Conversely, when the action is **computing availability**, a valid `false` answer rightly pairs with `200`.
 
-**Chọn mã dựa vào ngữ nghĩa endpoint và hợp đồng API**, không dựa vào cảm giác “người dùng vui/buồn” trước kết quả.
+**Choose status codes based on endpoint semantics and the API contract**, not on whether the outcome feels "happy or sad" to the user.
 
-### 3.2. Đừng dùng một cờ `success` mơ hồ cho mọi thứ
+### 3.2. Avoid an Ambiguous `success` Flag for Everything
 
-Giả sử API trả:
+Suppose an API returns:
 
 ```http
 HTTP/1.1 200 OK
 Content-Type: application/json
 Connection: close
 
-{"success":false,"message":"Không đủ điều kiện"}
+{"success":false,"message":"Not eligible"}
 ```
 
-Cách trả này **có thể hợp lý** nếu `success` được định nghĩa rõ là “đạt điều kiện nghiệp vụ” và endpoint chuyên làm phép kiểm tra. Tuy nhiên, trong một endpoint ra lệnh thực thi, cùng cấu trúc có thể gây hiểu nhầm vì status HTTP báo thành công còn `success` báo thất bại mà không nêu rõ thất bại **của thao tác nào**.
+This can be **reasonable** if `success` is explicitly defined as "meets business eligibility" on a dedicated check endpoint. However, on an execution-command endpoint, the same structure causes confusion because the HTTP status reports success while `success` reports failure without clarifying **which operation** failed.
 
-Ưu tiên tên trường cụ thể:
+Prefer explicit field names:
 
 ```json
 {
@@ -147,15 +147,15 @@ Cách trả này **có thể hợp lý** nếu `success` được định nghĩa
 }
 ```
 
-Với quy trình nhiều bước, dùng trạng thái rõ nghĩa như `QUEUED`, `RUNNING`, `SUCCEEDED`, `FAILED` hoặc `CANCELLED` thay vì một boolean không giải thích trạng thái trung gian.
+For multi-step workflows, use clear states like `QUEUED`, `RUNNING`, `SUCCEEDED`, `FAILED`, or `CANCELLED` rather than a single boolean that obscures intermediate states.
 
-Một API vẫn có thể dùng `success` nếu contract đã quy định nhất quán. Client phải theo đúng contract đó, đồng thời **không xem trường trong body là bản thay thế status code HTTP**.
+An API can still use `success` if its contract defines it consistently. Clients must follow that contract while **never treating a body field as a replacement for the HTTP status code**.
 
-## 4. Bốn tình huống dễ nhầm trong thực tế
+## 4. Four Commonly Confused Real-World Scenarios
 
-### Tình huống A — Kết quả “không” của một truy vấn thành công
+### Scenario A — A "No" Answer to a Successful Query
 
-Client hỏi “tài khoản này có đủ số dư để chuyển 300 đơn vị tiền tệ không?”:
+The client asks "does this account have enough balance to transfer 300 currency units?":
 
 ```http
 GET /v1/accounts/17/transfer-eligibility?amount=300 HTTP/1.1
@@ -175,11 +175,11 @@ Connection: close
 }
 ```
 
-Phép kiểm tra hoàn tất bình thường. Client nên hiển thị “Không đủ số dư”, không báo “Máy chủ lỗi”. Dù status là `200`, cũng **không được tiến hành chuyển tiền** vì `eligible=false`. Do số dư thay đổi, một lần kiểm tra thành công không đảm bảo số dư vẫn đủ khi người dùng thực sự yêu cầu chuyển; server phải kiểm tra lại điều kiện ở bước thực hiện.
+The check completed normally. The client should display "Insufficient balance," not "Server error." Even though the status is `200`, it **must not proceed with the transfer** because `eligible=false`. Since balances change, a successful check does not guarantee sufficient funds when the user actually initiates the transfer; the server must re-verify conditions during execution.
 
-### Tình huống B — Yêu cầu thực hiện giao dịch không thể áp dụng
+### Scenario B — Transaction Execution Request That Cannot Be Applied
 
-Client ra lệnh chuyển tiền nhưng điều kiện thực hiện không thỏa:
+The client submits a transfer command, but execution preconditions are not met:
 
 ```http
 HTTP/1.1 422 Unprocessable Content
@@ -191,18 +191,18 @@ Connection: close
   "type": "https://api.example.test/problems/insufficient-funds",
   "title": "Transfer cannot be completed",
   "status": 422,
-  "detail": "Số dư khả dụng không đủ để chuyển 300 đơn vị.",
+  "detail": "Available balance is insufficient to transfer 300 units.",
   "code": "INSUFFICIENT_FUNDS"
 }
 ```
 
-Với hợp đồng của ví dụ này, server hiểu nội dung yêu cầu nhưng **không thể thực hiện chỉ dẫn nghiệp vụ**. `422` là một lựa chọn thích hợp. Nếu từ chối vì xung đột trạng thái tài nguyên được cập nhật đồng thời, `409 Conflict` có thể phù hợp hơn. Các API khác có thể chọn mã khác theo ngữ nghĩa cụ thể; quan trọng là **mã HTTP, cấu trúc body và contract phải nhất quán**.
+Under this example's contract, the server understood the request content but **cannot carry out the business instruction**. `422` is an appropriate choice. If rejected due to a concurrent resource-state conflict, `409 Conflict` might fit better. Other APIs may choose different codes per their specific semantics; what matters is that **the HTTP code, body structure, and contract are consistent**.
 
-Body trong ví dụ theo kiểu **Problem Details** (`application/problem+json`). Các trường `type`, `title`, `status`, `detail` giúp mô tả lỗi; `code` là trường mở rộng do API quy định để client phân nhánh máy móc. Đừng bắt client so khớp chuỗi tiếng Việt trong `detail` để xác định mã lỗi nghiệp vụ.
+The body follows **Problem Details** (`application/problem+json`). `type`, `title`, `status`, and `detail` describe the error; `code` is an API-defined extension allowing clients to branch programmatically. Do not force clients to match localized prose in `detail` to identify business error codes.
 
-Phân biệt với trường hợp request JSON sai cú pháp có thể dùng `400 Bad Request`, dùng `Content-Type` không được hỗ trợ có thể dùng `415 Unsupported Media Type`, hoặc tài nguyên không tồn tại có thể dùng `404 Not Found`. Không phải mọi kết quả “không được” đều là `422`.
+Contrast this with syntactically malformed JSON (`400 Bad Request`), unsupported `Content-Type` (`415 Unsupported Media Type`), or missing resource (`404 Not Found`). Not every "not allowed" outcome is `422`.
 
-### Tình huống C — Tạo thành công tài nguyên chưa hoàn tất quy trình
+### Scenario C — Successfully Creating a Resource Whose Workflow Is Incomplete
 
 ```http
 HTTP/1.1 201 Created
@@ -218,17 +218,17 @@ Connection: close
 }
 ```
 
-Ý nghĩa chính xác:
+Exact meaning:
 
-1. `201 Created`: HTTP request **tạo đơn hàng** đã thành công; tài nguyên đơn hàng được tạo.
-2. `Location`: URI nơi client có thể truy cập tài nguyên mới theo contract.
-3. `state: "PENDING_PAYMENT"`: quy trình **thanh toán** chưa xong.
+1. `201 Created`: the HTTP request to **create the order** succeeded; the order resource was created.
+2. `Location`: URI where the client can access the new resource per the contract.
+3. `state: "PENDING_PAYMENT"`: the **payment** workflow is not finished.
 
-Client có thể thông báo “Đã tạo đơn hàng, đang chờ thanh toán”. Không nên hiển thị “Đã thanh toán thành công” chỉ vì HTTP trả `201`. Nếu một endpoint khác `POST /v1/orders/548/payments` thất bại, kết quả đó thuộc **request khác**, không thay đổi sự thật rằng tài nguyên đơn hàng đã được tạo ở request trước.
+The client can display "Order created, awaiting payment." It must not display "Payment succeeded" merely because HTTP returned `201`. If a separate endpoint `POST /v1/orders/548/payments` fails, that outcome belongs to a **different request** and does not alter the fact that the order resource was created in the previous request.
 
-### Tình huống D — Nhận việc thành công nhưng tác vụ nền thất bại
+### Scenario D — Job Accepted Successfully, Then Background Task Fails
 
-Client yêu cầu xuất báo cáo dài, server tiếp nhận việc xử lý:
+The client requests a long report export, and the server accepts the work:
 
 ```http
 HTTP/1.1 202 Accepted
@@ -244,7 +244,7 @@ Connection: close
 }
 ```
 
-Một lúc sau client truy vấn tiến trình:
+Later, the client polls progress:
 
 ```http
 GET /v1/export-jobs/job-91 HTTP/1.1
@@ -263,7 +263,7 @@ Connection: close
 }
 ```
 
-Đừng diễn giải nhầm `202` là “đã xuất xong” hoặc `200` lần hai là “báo cáo thành công”. `202` báo **đã chấp nhận công việc**; `200` của lần `GET` thứ hai báo **đã đọc được tài nguyên trạng thái job**; `state=FAILED` mới là kết quả cuối của **công việc tạo báo cáo**.
+Do not misread `202` as "export finished" or the second `200` as "report succeeded." `202` reports **job accepted**; the second `GET`'s `200` reports **job status resource read successfully**; `state=FAILED` is the final outcome of the **report generation job**.
 
 ```mermaid
 sequenceDiagram
@@ -272,71 +272,71 @@ sequenceDiagram
     participant W as Background worker
     C->>A: POST /v1/export-jobs
     A-->>C: 202 Accepted + jobId
-    A->>W: Giao công việc
+    A->>W: Dispatch job
     C->>A: GET /v1/export-jobs/job-91
     A-->>C: 200 OK + state=RUNNING
-    W-->>A: Job thất bại
+    W-->>A: Job failed
     C->>A: GET /v1/export-jobs/job-91
     A-->>C: 200 OK + state=FAILED
 ```
 
-Hệ thống production có thể cung cấp webhook, sự kiện hoặc cơ chế thông báo thay cho polling. Nếu dùng polling, client cần tôn trọng hướng dẫn của API, có giới hạn số lần và thời gian chờ.
+Production systems may offer webhooks, events, or notifications instead of polling. When using polling, clients must respect API guidance and enforce attempt limits and timeouts.
 
-## 5. Chọn HTTP status khi kết quả nghiệp vụ không thuận lợi
+## 5. Choosing HTTP Status When the Business Outcome Is Unfavorable
 
-Không tồn tại một quy tắc “cứ nghiệp vụ không thành công thì trả `400`” hoặc “cứ server xử lý được JSON thì trả `200`”. Hãy bắt đầu từ **mục đích và cam kết của request**.
+There is no rule saying "if business fails, return `400`" or "if the server parsed the JSON, return `200`." Start from **the request's purpose and commitment**.
 
-| Trường hợp | Status có thể phù hợp | Vì sao |
+| Situation | Potentially suitable status | Why |
 |---|---|---|
-| `GET` lấy kết quả đánh giá, quyết định `DENIED` là dữ liệu hợp lệ | `200 OK` | Truy vấn và tính toán dữ liệu thành công |
-| Tạo bản ghi kiểm tra, nội dung bản ghi cho thấy không đủ điều kiện | `201 Created` | Tài nguyên kết quả kiểm tra được tạo |
-| Gửi việc để xử lý sau | `202 Accepted` | Server tiếp nhận, kết quả tương lai chưa xác định |
-| Cập nhật thành công mà không cần trả representation | `204 No Content` | Thành công và không có body |
-| Payload sai cú pháp hoặc request không thể được xử lý vì lỗi cú pháp | `400 Bad Request` | Vấn đề thuộc request |
-| Client chưa xác thực hợp lệ cho tài nguyên | `401 Unauthorized` | Cần thông tin xác thực thích hợp và challenge |
-| Server hiểu nhưng không cho phép thực hiện | `403 Forbidden` | Từ chối quyền |
-| Tài nguyên đích không tìm thấy | `404 Not Found` | Không có tài nguyên khả dụng theo URI/ngữ cảnh |
-| Cập nhật xung đột với trạng thái hiện tại | `409 Conflict` | Ví dụ phiên bản dữ liệu đã thay đổi |
-| Điều kiện `If-Match` không thỏa | `412 Precondition Failed` | Điều kiện HTTP của request không đúng |
-| Content có cú pháp/kiểu hợp lệ nhưng chỉ dẫn không thể xử lý | `422 Unprocessable Content` | Ví dụ ràng buộc miền theo contract |
-| Vượt giới hạn tần suất | `429 Too Many Requests` | Có thể kèm `Retry-After` |
-| Server không thể hoàn thành vì lỗi nội bộ hoặc quá tải | `500`/`503` | Cần xử lý lỗi phía server và kế hoạch retry phù hợp |
+| `GET` retrieving assessment result where `DENIED` is valid data | `200 OK` | Query and computation succeeded |
+| Creating a check record whose content indicates ineligibility | `201 Created` | Check result resource was created |
+| Submitting work for later processing | `202 Accepted` | Server accepted; future outcome not yet determined |
+| Update succeeded without needing a returned representation | `204 No Content` | Succeeded with no body |
+| Malformed payload or request unprocessable due to syntax error | `400 Bad Request` | Request-level defect |
+| Client lacks valid authentication for the resource | `401 Unauthorized` | Needs valid credentials and challenge |
+| Server understood but refuses authorization | `403 Forbidden` | Permission denied |
+| Target resource not found | `404 Not Found` | No resource available for URI/context |
+| Update conflicts with current state | `409 Conflict` | E.g., data version changed |
+| `If-Match` precondition not met | `412 Precondition Failed` | HTTP precondition of the request evaluated false |
+| Valid content type/syntax, but instructions cannot be processed | `422 Unprocessable Content` | E.g., domain constraint per contract |
+| Rate limit exceeded | `429 Too Many Requests` | May include `Retry-After` |
+| Server cannot complete due to internal failure or overload | `500`/`503` | Requires server-side error handling and an appropriate retry plan |
 
-Các lựa chọn trong bảng là **ví dụ thiết kế hợp lý**, không thể thay cho contract của API cụ thể. Một ràng buộc nghiệp vụ có thể được mô hình hóa như kết quả **đánh giá thành công** trong endpoint này, nhưng là **lệnh không thực hiện được** trong endpoint khác. Khi lập API contract cần nêu rõ ranh giới đó.
+The choices in the table are **reasonable design examples**, not a substitute for a specific API contract. A business constraint might be modeled as a **successful evaluation** in one endpoint and an **unexecutable command** in another. When authoring an API contract, define that boundary explicitly.
 
-### 5.1. Tạo API mới: bảo vệ hai loại kết quả
+### 5.1. Designing New APIs: Protecting Both Outcome Layers
 
-Thiết kế nên nêu rõ:
+The design should clearly state:
 
-1. **Endpoint có nhiệm vụ gì?** Trả lời câu hỏi, tạo tài nguyên, hay thực hiện hành động?
-2. **Thành công ở cấp HTTP là gì?** Nếu hứa tạo tài nguyên thì `201` khi đã tạo; nếu chỉ nhận việc thì `202`; nếu trả dữ liệu thì thường `200`.
-3. **Kết quả miền nghiệp vụ có những trạng thái nào?** Ví dụ `APPROVED`, `REJECTED`, `PENDING`, `FAILED`; điều kiện chuyển trạng thái và ý nghĩa từng trạng thái.
-4. **Lỗi cần xử lý khác nhau ra sao?** HTTP code cho nhóm lỗi; body lỗi có mã máy đọc được, mô tả hữu ích và trường tương quan nếu cần.
-5. **Client cần thực hiện hành động tiếp theo nào?** Theo `Location`, xác thực lại, kiểm tra trạng thái job, hoặc yêu cầu người dùng sửa đầu vào.
+1. **What is the endpoint's responsibility?** Answer a question, create a resource, or execute an action?
+2. **What constitutes HTTP-level success?** If it promises creating a resource, `201` once created; if only accepting work, `202`; if returning data, typically `200`.
+3. **What domain states exist?** E.g., `APPROVED`, `REJECTED`, `PENDING`, `FAILED`; state transitions and each state's meaning.
+4. **How should errors be differentiated?** HTTP codes for error classes; error bodies with machine-readable codes, helpful descriptions, and correlation fields if needed.
+5. **What follow-up action should the client take?** Follow `Location`, re-authenticate, poll job status, or ask the user to fix input.
 
-Không nên trả `200` cho mọi lỗi như thiếu xác thực, thiếu tài nguyên hoặc server không hoạt động chỉ để “client dễ xử lý”. Việc đó làm mất ý nghĩa HTTP, gây khó cho cache, proxy, giám sát, retry và công cụ HTTP chuẩn.
+Do not return `200` for every error—like missing auth, missing resources, or server downtime—just to "make parsing easier for clients." Doing so destroys HTTP semantics and breaks caches, proxies, monitoring, retries, and standard HTTP tooling.
 
-### 5.2. Đừng sao chép nguyên một kết quả nghiệp vụ vào status line
+### 5.2. Do Not Stuff Business Outcomes Into the Status Line
 
-Status code HTTP có tập ý nghĩa được chuẩn hóa, không phải nơi đặt mã nội bộ như `PAYMENT_DECLINED` hoặc `OUT_OF_STOCK`. Reason phrase `OK`, `Bad Request` hay `Service Unavailable` ở HTTP/1.1 chỉ phục vụ người đọc và không phải kênh gửi mã lỗi nghiệp vụ.
+HTTP status codes have standardized meanings, not slots for internal codes like `PAYMENT_DECLINED` or `OUT_OF_STOCK`. The HTTP/1.1 reason phrases `OK`, `Bad Request`, or `Service Unavailable` only serve human readers and are not a channel for business error codes.
 
-Mã cụ thể của miền nên nằm trong representation:
+Domain-specific codes belong in the representation:
 
 ```json
 {
   "code": "ORDER_STOCK_CONFLICT",
-  "message": "Tồn kho đã thay đổi, hãy kiểm tra lại giỏ hàng.",
+  "message": "Inventory has changed; please review your cart.",
   "itemId": "KB-42"
 }
 ```
 
-Response chứa dữ liệu này vẫn cần một HTTP status thích hợp, ví dụ `409 Conflict` cho tình huống cập nhật xung đột trạng thái. Không cần chế ra một HTTP status code không được client hiểu.
+A response carrying this payload still needs an appropriate HTTP status, such as `409 Conflict` for a state-conflict update. Do not invent custom HTTP status codes that clients do not understand.
 
-## 6. Cách client đọc hai tầng kết quả
+## 6. How Clients Read Both Outcome Layers
 
-### 6.1. Java 11+ với `HttpClient` và JSON
+### 6.1. Java 11+ with `HttpClient` and JSON
 
-Ví dụ sau đọc tài nguyên kết quả đánh giá đã giới thiệu ở mục 3 và phân nhánh theo **HTTP status** trước khi đọc **trường `decision`**. Phần parse JSON dùng thư viện Jackson (`com.fasterxml.jackson.databind.ObjectMapper`; dự án cần thêm dependency Jackson Databind).
+The following example reads the assessment resource introduced in section 3 and branches on **HTTP status** before reading the **`decision` field**. JSON parsing uses Jackson (`com.fasterxml.jackson.databind.ObjectMapper`; the project must include the Jackson Databind dependency).
 
 ```java
 import com.fasterxml.jackson.databind.JsonNode;
@@ -361,21 +361,21 @@ public class EligibilityClient {
 
         int httpStatus = response.statusCode();
         if (httpStatus < 200 || httpStatus >= 300) {
-            System.out.println("HTTP request không thành công: " + httpStatus);
-            // Có thể đọc body lỗi theo Content-Type và schema của API.
+            System.out.println("HTTP request failed: " + httpStatus);
+            // Can read error body per API Content-Type and schema.
             return;
         }
 
         if (httpStatus == 202) {
-            System.out.println("Đã tiếp nhận; cần lấy trạng thái xử lý sau.");
+            System.out.println("Accepted; need to check processing status later.");
             return;
         }
         if (httpStatus == 204) {
-            System.out.println("Thành công, không có nội dung.");
+            System.out.println("Succeeded, no content.");
             return;
         }
         if (httpStatus != 200) {
-            System.out.println("2xx khác, xử lý theo contract: " + httpStatus);
+            System.out.println("Other 2xx, handle per contract: " + httpStatus);
             return;
         }
 
@@ -386,111 +386,111 @@ public class EligibilityClient {
                 .trim()
                 .toLowerCase(Locale.ROOT);
         if (!"application/json".equals(mediaType)) {
-            throw new IllegalStateException("Content-Type không phải JSON");
+            throw new IllegalStateException("Content-Type is not JSON");
         }
 
         ObjectMapper mapper = new ObjectMapper();
         JsonNode root = mapper.readTree(response.body());
         if (root == null || !root.isObject()) {
-            throw new IllegalStateException("Response JSON không phải object");
+            throw new IllegalStateException("Response JSON is not an object");
         }
         JsonNode decision = root.get("decision");
         if (decision == null || !decision.isTextual()) {
-            throw new IllegalStateException("Thiếu decision hợp lệ");
+            throw new IllegalStateException("Missing valid decision");
         }
 
         switch (decision.asText()) {
             case "ELIGIBLE":
-                System.out.println("Phép đánh giá thành công: đủ điều kiện.");
+                System.out.println("Assessment succeeded: eligible.");
                 break;
             case "INELIGIBLE":
-                System.out.println("Phép đánh giá thành công: không đủ điều kiện.");
+                System.out.println("Assessment succeeded: ineligible.");
                 break;
             default:
                 throw new IllegalStateException(
-                        "Giá trị decision chưa được hỗ trợ: " + decision.asText());
+                        "Unsupported decision value: " + decision.asText());
         }
     }
 }
 ```
 
-Đoạn mã cho thấy ba việc độc lập: (1) request có status HTTP nào, (2) representation có đúng định dạng và schema không, (3) quyết định nghiệp vụ là gì. Đặc biệt `200` + `INELIGIBLE` **không đi vào nhánh lỗi HTTP**. Trong production cần bổ sung timeout, xử lý `IOException`/`InterruptedException`, mã lỗi cụ thể, xác thực và giới hạn kích thước response.
+This code highlights three independent checks: (1) what HTTP status the request got, (2) whether the representation matches the expected format and schema, and (3) what the business decision is. Specifically, `200` + `INELIGIBLE` **does not enter the HTTP error branch**. In production, add timeouts, `IOException`/`InterruptedException` handling, specific error codes, authentication, and response size limits.
 
-Java `HttpClient.send()` thông thường **không ném ngoại lệ chỉ vì server trả `404` hoặc `500`**; cần xem `response.statusCode()`. Ngược lại, lỗi DNS, TLS hoặc mất kết nối có thể gây ngoại lệ mà không có HTTP response để đọc. Đây là hai nhánh xử lý khác nhau.
+Java's `HttpClient.send()` normally **does not throw an exception just because the server returned `404` or `500`**; you must check `response.statusCode()`. By contrast, DNS, TLS, or connection-drop errors throw exceptions with no HTTP response to inspect. These are two distinct handling branches.
 
-### 6.2. JavaScript `fetch`: hai chữ “ok” khác nhau
+### 6.2. JavaScript `fetch`: Two Different Meanings of "ok"
 
 ```javascript
 const response = await fetch("/v1/inventory/availability?sku=KB-42&quantity=2");
 
 if (!response.ok) {
-  // response.ok chỉ cho biết status nằm trong khoảng 200..299.
+  // response.ok only indicates status is in the 200..299 range.
   throw new Error("HTTP status " + response.status);
 }
 
 const contentType = response.headers.get("content-type") ?? "";
 if (!contentType.includes("application/json")) {
-  throw new Error("Response không phải JSON theo contract");
+  throw new Error("Response is not JSON per contract");
 }
 
 const data = await response.json();
 if (typeof data.available !== "boolean") {
-  throw new Error("Response thiếu trường available");
+  throw new Error("Response missing available field");
 }
 
 if (data.available) {
-  console.log("Có thể tiếp tục bước đặt hàng.");
+  console.log("Can proceed to order placement.");
 } else {
-  console.log("Hiện không đủ hàng.");
+  console.log("Currently out of stock.");
 }
 ```
 
-Trong `fetch`, `response.ok` có nghĩa **HTTP status thuộc nhóm `2xx`**. Nó không có quan hệ trực tiếp với trường `available`, `approved` hay `success` trong JSON. Ngoài ra, `fetch` thường không tự reject Promise chỉ vì nhận `404` hoặc `500`; nhưng có thể reject do lỗi mạng. Lệnh `response.json()` cũng có thể thất bại nếu response không phải JSON hợp lệ hoặc không có body.
+In `fetch`, `response.ok` means **the HTTP status is in `2xx`**. It has no direct relationship with `available`, `approved`, or `success` fields in JSON. Furthermore, `fetch` does not automatically reject the Promise merely for receiving `404` or `500`, though it can reject on network errors. Calling `response.json()` can also fail if the response is not valid JSON or has no body.
 
-Đoạn minh họa giả định endpoint luôn trả `200` kèm JSON khi đánh giá tồn kho thành công; với API khác cần xử lý riêng `202`, `204` hoặc các mã `2xx` khác.
+This snippet assumes the endpoint always returns `200` with JSON on a successful inventory check; for other APIs, handle `202`, `204`, or other `2xx` codes separately.
 
-## 7. Cache, redirect, content negotiation tác động thế nào?
+## 7. How Caching, Redirects, and Content Negotiation Interact
 
-Phân biệt kết quả HTTP và dữ liệu nghiệp vụ còn giúp hiểu hành vi của hạ tầng HTTP.
+Distinguishing HTTP outcomes from business data also clarifies how HTTP infrastructure behaves.
 
-### 7.1. Cache có thể lưu kết quả “không đủ điều kiện”
+### 7.1. Caches Can Store "Ineligible" Results
 
-Một response `200` chứa `available: false` **không phải lỗi HTTP**. Nếu đáp ứng điều kiện cache, nó có thể được lưu và dùng lại. Với dữ liệu tồn kho, giá, quyền truy cập hoặc kết quả cá nhân hóa, API cần thiết kế `Cache-Control`, `Vary`, validator (`ETag`) và cache key phù hợp để không phát lại dữ liệu cũ hoặc dữ liệu của người khác.
+A `200` response containing `available: false` is **not an HTTP error**. If cacheable, it can be stored and reused. For inventory, pricing, permissions, or personalized results, APIs must design `Cache-Control`, `Vary`, validators (`ETag`), and cache keys carefully so stale or another user's data is never served.
 
-`Cache-Control: no-store` là chỉ dẫn không lưu response theo quy tắc cache HTTP. `private` giới hạn nơi lưu trong shared cache nhưng không tự đồng nghĩa với “không bao giờ lưu”. Ví dụ kiểm tra số dư ở trên dùng `no-store` vì kết quả nhạy cảm và nhanh thay đổi; đây là quyết định thiết kế cho tình huống minh họa.
+`Cache-Control: no-store` directs caches not to store the response per HTTP caching rules. `private` restricts storage in shared caches but does not automatically mean "never stored anywhere." The balance-check example above uses `no-store` because the result is sensitive and rapidly changing; that is a design choice for the scenario.
 
-Nếu một cache xác thực representation bằng `If-None-Match` và nhận `304 Not Modified`, phản hồi `304` **không có body mới**; client có thể sử dụng nội dung đã cache theo quy tắc. Không nên nhầm `304` với kết quả “nghiệp vụ thất bại” chỉ vì nó không nằm trong `2xx`.
+If a cache revalidates a representation using `If-None-Match` and receives `304 Not Modified`, the `304` response **has no new body**; the client may use the cached content per rules. Never mistake `304` for a "business failure" simply because it is not in `2xx`.
 
-### 7.2. Redirect chỉ điều khiển nơi gửi request tiếp theo
+### 7.2. Redirects Only Direct Where to Send the Next Request
 
-`302 Found` hoặc `307 Temporary Redirect` có thể thông báo một URI khác trong `Location`. Đây là **kết quả HTTP của request hiện tại**, không phải khẳng định giao dịch nghiệp vụ thành công. Nếu client tự theo redirect, nó có thể nhìn thấy `200` từ request tiếp theo; phải xác định `200` thuộc request nào.
+`302 Found` or `307 Temporary Redirect` may provide another URI in `Location`. This is the **HTTP outcome of the current request**, not confirmation that a business transaction succeeded. If the client follows the redirect automatically, it may see `200` from the subsequent request; always track which request each `200` belongs to.
 
-Với request có tác dụng phụ, khác biệt giữa `303` và `307`/`308` có ảnh hưởng đến method được dùng khi theo redirect. Không phát lại `POST` bất cẩn hoặc chuyển tiếp thông tin xác thực sang đích ngoài ý muốn.
+For requests with side effects, the difference between `303` and `307`/`308` affects which method is used when following redirects. Never carelessly replay `POST` or forward credentials to unintended destinations.
 
-### 7.3. Content negotiation quyết định cách đọc dữ liệu
+### 7.3. Content Negotiation Determines How Data Is Read
 
-Client có thể gửi `Accept: application/json` và server đáp với `Content-Type: application/json`. Nhưng một phản hồi lỗi có thể dùng `application/problem+json`; một proxy có thể trả trang lỗi HTML; hoặc server có thể trả `406 Not Acceptable` khi không thể đáp ứng điều kiện thương lượng.
+A client may send `Accept: application/json` and receive `Content-Type: application/json`. Yet an error response might use `application/problem+json`; a proxy might return an HTML error page; or the server might return `406 Not Acceptable` if negotiation fails.
 
-Client phải kiểm tra `Content-Type` và status trước khi parse body. **HTTP `200` với nội dung sai schema** là sự cố giao tiếp/contract từ góc nhìn ứng dụng, dù mã status là `200`. Cũng không nên suy luận “nghiệp vụ thành công” chỉ vì đã parse JSON hợp lệ.
+Clients must verify `Content-Type` and status before parsing the body. **HTTP `200` with content violating the schema** is an application-level communication/contract failure despite the `200` status. Nor should anyone assume "business succeeded" solely because valid JSON parsed cleanly.
 
-## 8. Lỗi truyền tải, retry và rủi ro thực hiện lặp
+## 8. Transport Errors, Retries, and Duplicate Execution Risks
 
-Khi client gửi `POST /v1/orders` rồi bị timeout, có ít nhất hai khả năng:
+When a client sends `POST /v1/orders` and times out, there are at least two possibilities:
 
-1. Server chưa nhận/xử lý request: đơn hàng chưa được tạo.
-2. Server đã tạo đơn hàng nhưng response bị mất: client không biết kết quả và có thể gửi lại nhầm.
+1. The server never received/processed the request: the order was not created.
+2. The server created the order, but the response was lost: the client does not know the outcome and might accidentally resend.
 
-Đây là **kết quả chưa xác định của thao tác** chứ không phải một status code HTTP. Tự hiển thị “thất bại” và bấm retry lập tức có thể tạo hai đơn hàng.
+This is an **indeterminate operation outcome**, not an HTTP status code. Blindly displaying "failed" and clicking retry immediately can create two orders.
 
-Nếu API có hỗ trợ, client nên sử dụng **idempotency key** cho các thao tác có tác dụng phụ, hoặc tra cứu trạng thái bằng một định danh giao dịch ổn định trước khi retry. Xem xét semantics của method, chính sách retry, giới hạn số lần, backoff và `Retry-After` nếu có.
+When supported by the API, clients should use an **idempotency key** for operations with side effects, or look up status using a stable transaction identifier before retrying. Evaluate method semantics, retry policy, attempt limits, backoff, and `Retry-After` if present.
 
-Ngược lại, với `200` + `{"state":"FAILED"}` từ một truy vấn đọc trạng thái job, retry **GET để đọc lại** có thể hợp lý nếu contract cho phép, nhưng không tự làm job đã thất bại chạy lại. Phải có lệnh tạo lại job hoặc retry công việc được API hỗ trợ.
+Conversely, with `200` + `{"state":"FAILED"}` from a job-status query, retrying the **GET to re-read** may be reasonable per contract, but it will not restart the failed job. An API-supported job-creation or retry command is required.
 
-## 9. Những trường hợp nâng cao dễ đánh đồng
+## 9. Advanced Cases Commonly Conflated
 
-### 9.1. Một response chứa kết quả của nhiều phần việc
+### 9.1. A Single Response Containing Outcomes for Multiple Items
 
-Một request batch có thể hoàn tất ở cấp HTTP nhưng mỗi item có kết quả khác nhau:
+A batch request may succeed at the HTTP level while each item has a different outcome:
 
 ```http
 HTTP/1.1 200 OK
@@ -505,40 +505,40 @@ Connection: close
 }
 ```
 
-Trong ví dụ trên, API được thiết kế để **trả một báo cáo kết quả batch**; client phải đọc từng phần tử. Không được suy luận mọi mục `UPDATED` chỉ từ `200`. Một số giao thức mở rộng như WebDAV có `207 Multi-Status` để biểu diễn nhiều trạng thái trong một phản hồi, nhưng không nên tự ý dùng nó cho mọi API JSON nếu contract không quy định.
+In this example, the API is designed to **return a batch outcome report**; the client must inspect each element. Never infer that every item is `UPDATED` from `200` alone. Some protocol extensions like WebDAV define `207 Multi-Status` to represent multiple statuses in one response, though it should not be forced onto arbitrary JSON APIs unless specified by the contract.
 
-### 9.2. GraphQL và các API có nhiều loại lỗi trong dữ liệu
+### 9.2. GraphQL and APIs Carrying Multiple Errors in Data
 
-Trong một số tình huống, GraphQL có thể trả HTTP `200` kèm đối tượng `errors`, thậm chí cùng với `data` để diễn tả kết quả từng phần. Khi đó phải đọc **contract của giao thức/endpoint** chứ không dựa độc lập vào `response.ok`. Không nên áp dụng bừa quy ước của GraphQL cho một REST API khác.
+In certain cases, GraphQL may return HTTP `200` alongside an `errors` object—or even alongside `data`—to express partial results. In those cases, follow the **protocol/endpoint contract** rather than relying solely on `response.ok`. Conversely, do not blindly apply GraphQL conventions to a separate REST API.
 
-### 9.3. Dữ liệu bị thiếu hoặc không thể giải mã
+### 9.3. Missing or Undecodable Data
 
-HTTP status `200` không bảo đảm body hợp lệ theo schema, đủ byte hay nhất quán. Ví dụ client chờ `decision` nhưng nhận `{}`: HTTP báo thành công, song ứng dụng **chưa có dữ liệu cần thiết để xác định kết quả nghiệp vụ**. Ghi nhận đây là lỗi contract/giải mã, không tự mặc định `decision=APPROVED`.
+HTTP status `200` does not guarantee that the body is schema-valid, byte-complete, or consistent. Suppose a client expects `decision` and receives `{}`: HTTP reports success, yet the application **lacks the required data to determine the business outcome**. Record this as a contract/decoding error rather than defaulting to `decision=APPROVED`.
 
-Nếu kết nối bị cắt sau headers, có thể đã biết status HTTP nhưng chưa đọc được body hoàn chỉnh. Phải tách **đã nhận status** khỏi **đã có dữ liệu đáng tin cậy**.
+If the connection drops after headers, you may know the HTTP status without having read the complete body. Separate **status received** from **reliable data received**.
 
-## 10. Quy trình đọc response để tránh nhầm kết quả
+## 10. A Process for Reading Responses Without Confusing Outcomes
 
-Khi triển khai hoặc debug một API, dùng thứ tự sau:
+When implementing or debugging an API, follow this order:
 
-1. **Xác nhận đã nhận HTTP response hay đang gặp lỗi kết nối.** Không gán mã `500`/`504` nếu client chỉ có timeout ngoại lệ.
-2. **Nhìn request gốc.** URL, method, headers, body, mục đích endpoint và contract quyết định “thành công” mang nghĩa gì.
-3. **Đọc status code thật.** Chú ý `201` tạo tài nguyên, `202` chấp nhận xử lý, `204` không có body, `3xx` là kết quả request hiện tại.
-4. **Đọc headers điều khiển.** `Location`, `Content-Type`, `Cache-Control`, `ETag`, `Retry-After`, `WWW-Authenticate`, v.v. theo nhu cầu.
-5. **Đọc và xác thực body khi được phép/cần thiết.** Kiểm tra format, trường bắt buộc, enum, version và khả năng dữ liệu chưa đầy đủ.
-6. **Diễn giải kết quả nghiệp vụ theo contract.** `eligible=false`, `state=PENDING`, `decision=DECLINED` không tự động tương đương lỗi HTTP.
-7. **Chọn hành động dựa trên cả hai tầng.** Hiển thị thông điệp phù hợp, chờ job, cho người dùng chỉnh đầu vào, chuyển hướng, hoặc retry có kiểm soát.
+1. **Confirm whether an HTTP response arrived or a connection error occurred.** Never assign `500`/`504` when the client only encountered a timeout exception.
+2. **Inspect the original request.** URL, method, headers, body, endpoint intent, and contract determine what "success" means.
+3. **Read the actual status code.** Note `201` creates a resource, `202` accepts for processing, `204` has no body, and `3xx` is the current request's outcome.
+4. **Read control headers.** `Location`, `Content-Type`, `Cache-Control`, `ETag`, `Retry-After`, `WWW-Authenticate`, etc., as applicable.
+5. **Read and validate the body when permitted/needed.** Check format, required fields, enums, versions, and potential incompleteness.
+6. **Interpret the business outcome per contract.** `eligible=false`, `state=PENDING`, and `decision=DECLINED` do not automatically equal HTTP errors.
+7. **Choose actions based on both layers.** Show an appropriate message, wait for the job, let the user adjust input, redirect, or perform controlled retries.
 
-### Tự kiểm tra
+### Self-Check
 
-| Response quan sát được | HTTP xử lý thế nào? | Kết quả nghiệp vụ có thể kết luận? |
+| Observed response | How is HTTP handled? | What business outcome can be concluded? |
 |---|---|---|
-| `200` + `{"available":false}` từ endpoint kiểm tra tồn kho | Truy vấn thành công | Hiện không đủ hàng theo dữ liệu trả về |
-| `201` + `{"orderState":"PENDING_PAYMENT"}` | Tạo đơn hàng thành công | Đơn chưa thanh toán |
-| `202` + `{"state":"QUEUED"}` | Server chấp nhận việc | Chưa biết kết quả công việc |
-| `200` + `{"state":"FAILED"}` khi `GET` trạng thái job | Lấy trạng thái job thành công | Job đã thất bại |
-| `422` + Problem Details `INSUFFICIENT_FUNDS` | Yêu cầu không được xử lý thành công theo contract | Không chuyển tiền được; đọc mã lỗi nghiệp vụ |
-| `204` không có body | Request thành công, không có nội dung | Không parse JSON; diễn giải thao tác theo method |
-| Timeout trước khi có response khi tạo đơn | Chưa có HTTP status xác nhận | Chưa rõ đơn đã được tạo hay chưa |
+| `200` + `{"available":false}` from inventory check endpoint | Query succeeded | Currently insufficient stock per returned data |
+| `201` + `{"orderState":"PENDING_PAYMENT"}` | Order creation succeeded | Order is not yet paid |
+| `202` + `{"state":"QUEUED"}` | Server accepted the work | Job outcome not yet known |
+| `200` + `{"state":"FAILED"}` when `GET`ting job status | Fetching job status succeeded | Job failed |
+| `422` + Problem Details `INSUFFICIENT_FUNDS` | Request could not be processed per contract | Cannot transfer; read business error code |
+| `204` with no body | Request succeeded, no content | Do not parse JSON; interpret operation per method |
+| Timeout before response when placing an order | No confirming HTTP status | Unknown whether the order was created |
 
-**Nguyên tắc cốt lõi:** một status `2xx` cho biết **request đã thành công theo ngữ nghĩa HTTP cụ thể**; body có thể kể một câu chuyện khác về **đối tượng, quyết định hoặc quy trình nghiệp vụ**. Cách xử lý đúng là đọc status, headers và body trong bối cảnh request và API contract, đồng thời phân biệt lỗi HTTP, kết quả nghiệp vụ không thuận lợi và lỗi truyền tải.
+**Core principle:** a `2xx` status indicates **the request succeeded under specific HTTP semantics**; the body may tell a different story about **the business object, decision, or workflow**. Handling it properly means reading status, headers, and body in light of the request and API contract, while keeping HTTP errors, unfavorable business outcomes, and transport failures distinct.

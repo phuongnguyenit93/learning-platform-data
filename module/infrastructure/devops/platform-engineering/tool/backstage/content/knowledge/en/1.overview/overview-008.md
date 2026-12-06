@@ -1,64 +1,64 @@
-# Kiến thức Git, TypeScript, React, Node.js và vận hành cần chuẩn bị
+# Prerequisite Knowledge: Git, TypeScript, React, Node.js, and Operations
 
-> **Học phần:** DEVOPS_BACKSTAGE  
-> **Chương:** Tổng quan  
-> **Mục tiêu:** Chuẩn bị nền tảng kỹ thuật để xây dựng cổng thông tin lập trình viên bằng Backstage, kết hợp Software Catalog, metadata sở hữu, Software Templates và TechDocs thành trải nghiệm tự phục vụ; từ đó có thể phát triển plugin, tích hợp hệ thống DevOps, quản lý danh tính và triển khai portal an toàn.
+> **Module:** DEVOPS_BACKSTAGE  
+> **Chapter:** Overview  
+> **Objective:** Build the technical foundation for creating a developer portal with Backstage—combining the Software Catalog, ownership metadata, Software Templates, and TechDocs into a self-service experience—and prepare to develop plugins, integrate DevOps systems, manage identity, and deploy the portal securely.
 
-## 1. Vì sao cần những kiến thức này?
+## 1. Why Is This Background Needed?
 
-Backstage là nền tảng xây dựng **Internal Developer Portal (IDP)**. Lập trình viên dùng một giao diện thống nhất để tìm dịch vụ, biết đội nào sở hữu, xem tài liệu, tạo dự án từ khuôn mẫu và truy cập thông tin công cụ vận hành. Bên dưới trải nghiệm đó là các thành phần frontend, backend, kho mã nguồn, API và hạ tầng triển khai.
+Backstage is a platform for building an **Internal Developer Portal (IDP)**. Developers use a single interface to discover services, see which team owns them, read documentation, scaffold projects from templates, and inspect operational tool data. Beneath that experience lie frontend, backend, source repositories, APIs, and deployment infrastructure.
 
-Backstage sử dụng **TypeScript** làm ngôn ngữ chính, **React** cho giao diện, **Node.js** cho dịch vụ backend, và thường tích hợp với hệ thống quản lý mã nguồn như GitHub/GitLab. Khi chạy thật, portal cần cấu hình danh tính, kết nối dữ liệu, quản lý bí mật, quan sát hoạt động và quy trình triển khai. Vì vậy, việc biết cú pháp từng công nghệ là chưa đủ: người học cần hiểu chúng phối hợp thế nào.
+Backstage uses **TypeScript** as its primary language, **React** for the UI, **Node.js** for backend services, and typically integrates with source control platforms like GitHub/GitLab. In production, the portal requires identity configuration, data connections, secrets management, observability, and deployment pipelines. Knowing individual syntax alone is not enough: learners must understand how these layers work together.
 
-| Nền tảng | Dùng vào việc gì trong Backstage? | Năng lực thực hành cần có |
+| Foundation | How It Is Used in Backstage | Practical Skills Needed |
 | --- | --- | --- |
-| Git và quy trình cộng tác | Quản lý mã nguồn portal, `catalog-info.yaml`, tài liệu TechDocs và skeleton của Software Templates | Branch, commit, pull request, review, xử lý xung đột, bảo vệ nhánh |
-| TypeScript | Khai báo hợp đồng dữ liệu Catalog, props, API, backend plugin và kiểm soát lỗi kiểu | Kiểu dữ liệu, union, interface/type, generic, `async/await`, xử lý `unknown` |
-| React | Hiển thị trang, thẻ thông tin, bộ lọc, trạng thái tải dữ liệu và các frontend plugin | Component, props, hooks, trạng thái, vòng đời effect, khả năng truy cập |
-| Node.js và hệ sinh thái package | Chạy backend plugin, gọi API của Git/CI/CD, phát triển và build monorepo | Runtime, biến môi trường, HTTP, bất đồng bộ, Yarn, workspace, logging |
-| Vận hành và bảo mật | Chạy portal tin cậy, cấp quyền truy cập, quản trị PostgreSQL và tích hợp DevOps | Linux/CLI, Docker, Kubernetes cơ bản, DNS/TLS, secret, SSO, CI/CD, quan sát |
+| Git and collaboration workflows | Managing portal source code, `catalog-info.yaml`, TechDocs content, and Software Template skeletons | Branches, commits, pull requests, reviews, conflict resolution, branch protection |
+| TypeScript | Defining Catalog data contracts, props, APIs, backend plugins, and catching type errors | Types, unions, interfaces/types, generics, `async/await`, handling `unknown` |
+| React | Rendering pages, info cards, filters, loading states, and frontend plugins | Components, props, hooks, state, effect lifecycles, accessibility |
+| Node.js and package ecosystem | Running backend plugins, calling Git/CI/CD APIs, developing and building monorepos | Runtime, environment variables, HTTP, async I/O, Yarn, workspaces, logging |
+| Operations and security | Running the portal reliably, authorizing access, administering PostgreSQL, and integrating DevOps | Linux/CLI, Docker, basic Kubernetes, DNS/TLS, secrets, SSO, CI/CD, observability |
 
-**Mức độ kỳ vọng:** Có thể đọc, sửa và kiểm thử một tính năng nhỏ của portal; đọc được một lỗi build/runtime; và giải thích các phụ thuộc cần thiết để đưa tính năng đó lên môi trường thử nghiệm.
+**Expected proficiency:** Be able to read, modify, and test a small portal feature; diagnose a build/runtime error; and explain the dependencies required to promote that feature to a test environment.
 
-## 2. Bản đồ kiến trúc cần hình dung
+## 2. Architectural Map to Keep in Mind
 
 ~~~mermaid
 flowchart LR
-  Dev["Lập trình viên"] --> UI["Backstage frontend<br/>React + TypeScript"]
+  Dev["Developer"] --> UI["Backstage frontend<br/>React + TypeScript"]
   UI --> BE["Backstage backend<br/>Node.js + TypeScript"]
   BE --> DB[("PostgreSQL")]
-  BE --> Git["Git provider<br/>Repository + metadata"]
-  BE --> Tools["CI/CD, Kubernetes,<br/>monitoring, cloud API"]
+  BE --> Git["Git provider<br/>Repositories + metadata"]
+  BE --> Tools["CI/CD, Kubernetes,<br/>monitoring, cloud APIs"]
   BE --> Identity["SSO / identity provider"]
-  Git --> Docs["TechDocs: Markdown<br/>và cấu hình tài liệu"]
-  Git --> Templates["Software Templates<br/>và skeleton dự án"]
+  Git --> Docs["TechDocs: Markdown<br/>and docs configuration"]
+  Git --> Templates["Software Templates<br/>and project skeletons"]
 ~~~
 
-Sơ đồ thể hiện các mối liên hệ điển hình, không áp đặt rằng mọi tính năng đều dùng chung một luồng mạng:
+The diagram shows typical connections without requiring every feature to share one network path:
 
-- **Frontend** trình bày trang Catalog, nút tạo dự án, nội dung tài liệu và giao diện plugin. Nó tương tác với các API và quản lý trạng thái người dùng.
-- **Backend** xử lý nghiệp vụ, đăng ký plugin/module, kết nối nguồn dữ liệu và thực thi các thao tác cần giữ bí mật, ví dụ dùng token máy chủ để truy vấn Git provider.
-- **Software Catalog** mô hình hóa các thực thể như `Component`, `API`, `Resource`, `System`, `Domain`, `Group` và `User`. Metadata thể hiện đối tượng và mối quan hệ sở hữu, nhưng **metadata sở hữu không tự động tạo quyền truy cập**.
-- **Software Templates** cho phép thực hiện quy trình tạo tài nguyên/dự án từ mẫu thông qua các bước và action được cấu hình. Cần kiểm soát ai được thực thi action và credential của action.
-- **TechDocs** theo mô hình *docs as code*: tài liệu có thể lưu cùng repository và được xây dựng/hiển thị qua hệ thống tài liệu.
-- **Vận hành** đảm bảo backend, dữ liệu, định danh, ingress, secret và các tích hợp hoạt động an toàn, có thể quan sát và khôi phục.
+- **Frontend** renders Catalog pages, project creation forms, docs content, and plugin UIs. It interacts with APIs and manages user state.
+- **Backend** handles business logic, plugin/module registration, data source connections, and operations needing secrets—such as using a server token to query a Git provider.
+- **Software Catalog** models entities like `Component`, `API`, `Resource`, `System`, `Domain`, `Group`, and `User`. Metadata captures objects and ownership relations, yet **ownership metadata does not automatically grant access permissions**.
+- **Software Templates** execute resource/project creation workflows from templates through configured steps and actions. Control who may execute actions and what credentials actions use.
+- **TechDocs** follows the *docs as code* model: documentation can live alongside repositories and be built/served via the docs system.
+- **Operations** ensure the backend, data, identity, ingress, secrets, and integrations run securely, observably, and recoverably.
 
-Một frontend plugin thường là một package TypeScript/React; một backend plugin thường là package TypeScript chạy trên Node.js. Cách đăng ký extension, plugin và module phụ thuộc phiên bản Backstage và hệ frontend/backend được dự án sử dụng, nên phải đọc API và ví dụ tương ứng với phiên bản được khóa trong repository.
+A frontend plugin is typically a TypeScript/React package; a backend plugin is typically a TypeScript package running on Node.js. How extensions, plugins, and modules register depends on the Backstage version and frontend/backend system used by the project, so consult APIs and examples matching the version pinned in the repository.
 
-## 3. Git: nền tảng của thay đổi có thể truy vết
+## 3. Git: Foundation for Traceable Changes
 
-### 3.1. Hiểu luồng từ working tree đến pull request
+### 3.1. Understanding the Flow from Working Tree to Pull Request
 
-Cần phân biệt:
+Distinguish these states:
 
-1. **Working tree:** nội dung file đang sửa ở máy cá nhân.
-2. **Staging area (index):** tập thay đổi đã chọn để tạo commit.
-3. **Commit:** một mốc thay đổi có thông điệp, lịch sử và người tạo.
-4. **Branch:** nhánh phát triển độc lập, thường ngắn hạn cho một yêu cầu.
-5. **Remote:** repository trên GitHub, GitLab hoặc hệ thống Git tương đương.
-6. **Pull/Merge request:** nơi kiểm tra code, CI và quy trình phê duyệt trước khi tích hợp.
+1. **Working tree:** File edits currently in your local workspace.
+2. **Staging area (index):** Selected changes queued for the next commit.
+3. **Commit:** A recorded snapshot with a message, history, and author.
+4. **Branch:** An isolated line of development, usually short-lived for one task.
+5. **Remote:** Repository hosted on GitHub, GitLab, or an equivalent Git platform.
+6. **Pull/Merge request:** Where code checks, CI, and approvals happen before merging.
 
-Ví dụ quy trình đề xuất khi thêm owner cho một service Catalog (các lệnh chỉ để thực hành trong repository mẫu của người học):
+Suggested workflow example when adding an owner to a Catalog service (commands are for practicing in a learner sample repository):
 
 ~~~bash
 git status
@@ -70,9 +70,9 @@ git commit -m "docs: declare catalog owner"
 git push -u origin docs/catalog-owner
 ~~~
 
-Sau khi đẩy nhánh, tạo pull request trên Git provider, mô tả vì sao owner thay đổi, cách kiểm tra và người cần review. Trong thực tế, chỉ push sau khi đã chắc chắn các file được stage đúng phạm vi.
+After pushing the branch, open a pull request on the Git provider explaining why ownership changed, how it was verified, and who should review. In practice, push only after confirming the staged files match your intended scope.
 
-Các lệnh chẩn đoán quan trọng:
+Essential diagnostic commands:
 
 ~~~bash
 git status
@@ -83,18 +83,18 @@ git branch -vv
 git fetch origin
 ~~~
 
-`git fetch` lấy trạng thái remote nhưng chưa tự hợp nhất vào nhánh hiện tại. Khi gặp merge conflict, đọc nội dung các đoạn đánh dấu xung đột, hiểu ý nghĩa của cả hai thay đổi, sửa kết quả cuối cùng rồi kiểm tra trước khi commit. Không dùng thao tác ghi đè lịch sử hoặc xóa thay đổi khi chưa biết dữ liệu nào cần giữ.
+`git fetch` updates remote tracking state without automatically merging into your current branch. When encountering a merge conflict, read both conflict blocks, understand the intent of each change, craft the right final result, and verify before committing. Avoid history-rewriting operations or discarding edits before knowing what data must be preserved.
 
-### 3.2. Git liên quan gì đến Catalog và TechDocs?
+### 3.2. How Does Git Relate to Catalog and TechDocs?
 
-Ví dụ một mô tả thực thể lưu trong repository:
+Example entity descriptor stored in a repository:
 
 ~~~yaml
 apiVersion: backstage.io/v1alpha1
 kind: Component
 metadata:
   name: payments-api
-  description: API xử lý thanh toán
+  description: Payment processing API
   annotations:
     backstage.io/techdocs-ref: dir:.
 spec:
@@ -103,35 +103,35 @@ spec:
   owner: group:default/payments
 ~~~
 
-Ở đây:
+Here:
 
-- `kind: Component` mô tả một thành phần phần mềm.
-- `metadata.name` là tên kỹ thuật để nhận diện thành phần trong Catalog.
-- `spec.type` và `spec.lifecycle` mô tả loại, giai đoạn hoạt động; giá trị thực tế nên tuân theo quy ước tổ chức.
-- `spec.owner` tham chiếu đến một thực thể nhóm; nhóm `group:default/payments` cần tồn tại hoặc được đồng bộ vào Catalog để mối quan hệ có ý nghĩa.
-- `backstage.io/techdocs-ref` cho biết nguồn tài liệu TechDocs; chỉ cấu hình annotation này chưa có nghĩa tài liệu đã được xây dựng thành công.
+- `kind: Component` describes a software component.
+- `metadata.name` is the technical identifier recognizing the component in the Catalog.
+- `spec.type` and `spec.lifecycle` describe its type and operational stage; real values should follow organizational conventions.
+- `spec.owner` references a group entity; `group:default/payments` must exist or be synced into the Catalog for the relation to resolve meaningfully.
+- `backstage.io/techdocs-ref` specifies the TechDocs source; setting this annotation alone does not mean docs have built successfully.
 
-File metadata được quản lý như code: thay đổi thông qua PR, được review, và được hệ thống ingest vào Catalog theo cấu hình. Tương tự, khi sửa Markdown hướng dẫn sử dụng hoặc skeleton của một template, Git lưu lịch sử và CI giúp kiểm tra trước khi phát hành.
+Metadata files are managed like code: updated via PRs, reviewed, and ingested into the Catalog as configured. Likewise, when editing Markdown guides or template skeletons, Git tracks history and CI validates changes before release.
 
-**Cần thực hành:** Tạo một nhánh, thêm một metadata file hợp lệ trong repository mẫu, giải thích tác dụng của owner, so sánh trước/sau bằng `git diff` và hoàn thành một PR có mô tả kiểm thử.
+**Practice task:** Create a branch, add a valid metadata file in a sample repository, explain the role of owner, compare before/after with `git diff`, and complete a PR with test notes.
 
-## 4. TypeScript: mô hình dữ liệu và hợp đồng giữa các thành phần
+## 4. TypeScript: Data Models and Component Contracts
 
-### 4.1. Kiến thức ngôn ngữ cần nắm
+### 4.1. Language Concepts to Master
 
-TypeScript mở rộng JavaScript với hệ kiểu tĩnh. Người học nên quen với `const`/`let`, object, array, destructuring, module `import/export`, arrow function và Promise trước khi học các chủ đề sau:
+TypeScript extends JavaScript with a static type system. Learners should be comfortable with `const`/`let`, objects, arrays, destructuring, `import/export` modules, arrow functions, and Promises before tackling:
 
-| Chủ đề | Điều cần hiểu | Ứng dụng |
+| Topic | What to Understand | Application |
 | --- | --- | --- |
-| `type`, `interface` | Mô tả hình dạng dữ liệu và chữ ký hàm | Props của React, dữ liệu entity, cấu hình plugin |
-| Union, literal type | Chỉ cho phép các trạng thái xác định | Trạng thái loading/error, loại môi trường |
-| Optional property, `?.`, `??` | Xử lý trường có thể thiếu | Mô tả Catalog chưa đầy đủ |
-| `Readonly` và immutable update | Giảm sửa đổi ngoài ý muốn | State UI, cấu hình đầu vào |
-| Generics | Giữ mối liên hệ giữa kiểu đầu vào và đầu ra | Hàm tiện ích, API client, hook |
-| `unknown`, type guard | Kiểm tra dữ liệu đến từ bên ngoài | Response của HTTP, dữ liệu tích hợp |
-| `async/await`, `try/catch` | Xử lý Promise và lỗi bất đồng bộ | Gọi API, đọc config, xử lý action |
+| `type`, `interface` | Describing data shapes and function signatures | React props, entity data, plugin configs |
+| Union, literal types | Restricting values to explicit states | Loading/error states, environment types |
+| Optional properties, `?.`, `??` | Handling potentially absent fields | Incomplete Catalog descriptors |
+| `Readonly` and immutable updates | Preventing accidental mutations | UI state, input configurations |
+| Generics | Preserving type relationships between inputs and outputs | Utility functions, API clients, hooks |
+| `unknown`, type guards | Validating data coming from outside | HTTP responses, integration payloads |
+| `async/await`, `try/catch` | Handling Promises and async errors | API calls, config reads, action execution |
 
-Ví dụ hợp đồng dữ liệu cho một thẻ dịch vụ:
+Example data contract for a service summary card:
 
 ~~~typescript
 type Lifecycle = 'experimental' | 'production' | 'deprecated';
@@ -143,7 +143,7 @@ interface ServiceSummary {
 }
 
 function formatSummary(service: Readonly<ServiceSummary>): string {
-  const owner = service.owner?.trim() || 'Chưa khai báo owner';
+  const owner = service.owner?.trim() || 'Owner not declared';
   return service.name + ' - ' + owner + ' (' + service.lifecycle + ')';
 }
 
@@ -156,9 +156,9 @@ const sample: ServiceSummary = {
 console.log(formatSummary(sample));
 ~~~
 
-Union type giúp IDE và trình biên dịch phát hiện giá trị trạng thái không hợp lệ trong code. Dấu `?` thể hiện owner có thể vắng mặt; hàm phải chọn cách hiển thị hợp lý. Với dữ liệu lấy từ API thực tế, không thể chỉ dựa vào TypeScript: **kiểu tĩnh được xóa khi chạy JavaScript**, nên nội dung JSON cần được kiểm tra ở runtime tại ranh giới tin cậy.
+Union types help IDEs and the compiler catch invalid status strings in code. The `?` marks `owner` as optional; the function handles its absence cleanly. For data fetched from live APIs, do not rely solely on TypeScript: **static types are erased at JavaScript runtime**, so JSON payloads must be validated at runtime at trust boundaries.
 
-### 4.2. Xử lý dữ liệu ngoài và lỗi
+### 4.2. Handling External Data and Errors
 
 ~~~typescript
 interface ServiceDto {
@@ -184,30 +184,30 @@ async function loadService(url: string): Promise<ServiceDto> {
 
   const data: unknown = await response.json();
   if (!isServiceDto(data)) {
-    throw new Error('Dữ liệu dịch vụ không đúng cấu trúc');
+    throw new Error('Invalid service payload structure');
   }
   return data;
 }
 ~~~
 
-Ví dụ này minh họa cách đọc `unknown` và kiểm tra hình dạng dữ liệu; trong sản phẩm thật có thể dùng thư viện schema validation và ràng buộc chi tiết hơn. Cần phân biệt lỗi mạng, HTTP 401/403, HTTP 404, dữ liệu sai cấu trúc và lỗi logic. Log lỗi cần đủ thông tin để truy vết nhưng không ghi token, cookie hoặc dữ liệu nhạy cảm.
+This snippet demonstrates reading `unknown` and checking payload shape; production apps often use schema validation libraries with stricter constraints. Distinguish network failures, HTTP 401/403, HTTP 404, malformed payloads, and logic errors. Error logs should include enough context to trace without recording tokens, cookies, or sensitive fields.
 
-**Cần thực hành:** Định nghĩa kiểu cho một entity, viết một type guard cho JSON nhận từ API, xử lý cả kết quả hợp lệ và kết quả sai định dạng.
+**Practice task:** Define a type for an entity, write a type guard for JSON returned by an API, and handle both valid and malformed responses.
 
-## 5. React: xây dựng giao diện plugin dễ mở rộng
+## 5. React: Building Extensible Plugin Interfaces
 
-### 5.1. Nền tảng bắt buộc
+### 5.1. Essential Foundations
 
-- **Component và JSX/TSX:** Tách trang thành đơn vị hiển thị có trách nhiệm rõ ràng.
-- **Props:** Truyền dữ liệu và callback từ component cha xuống con; khai báo kiểu chặt chẽ.
-- **State với `useState`:** Lưu dữ liệu thay đổi theo thao tác người dùng; không sửa trực tiếp object/array state.
-- **Effect với `useEffect`:** Đồng bộ với hệ thống bên ngoài; xử lý hủy request và cleanup.
-- **Derivation với `useMemo` khi cần:** Tính danh sách đã lọc từ props/state; tránh lưu state dư thừa.
-- **List và key:** Dùng key ổn định khi render nhiều phần tử.
-- **Routing, loading/empty/error:** Đảm bảo điều hướng và trạng thái tải dữ liệu rõ ràng.
-- **Accessibility:** Nhãn form, tiêu đề, focus bàn phím và thông báo trạng thái dễ hiểu.
+- **Components and JSX/TSX:** Split pages into display units with clear responsibilities.
+- **Props:** Pass data and callbacks from parent to child components with strict typing.
+- **State with `useState`:** Store data changing on user interaction; never mutate state objects/arrays directly.
+- **Effects with `useEffect`:** Synchronize with external systems; handle request cancellation and cleanup.
+- **Derived state with `useMemo` when needed:** Compute filtered lists from props/state; avoid redundant state.
+- **Lists and keys:** Use stable keys when rendering collections.
+- **Routing, loading/empty/error:** Ensure clear navigation and data-fetch states.
+- **Accessibility:** Form labels, headings, keyboard focus, and clear status announcements.
 
-Ví dụ một component React đơn giản để tra cứu danh sách dịch vụ đã được backend cung cấp:
+Example simple React component filtering a service list provided by the backend:
 
 ~~~tsx
 import { useMemo, useState } from 'react';
@@ -233,15 +233,15 @@ export function ServiceList({
   );
 
   return (
-    <section aria-label="Danh sách dịch vụ">
-      <label htmlFor="service-search">Tìm dịch vụ</label>
+    <section aria-label="Service list">
+      <label htmlFor="service-search">Find service</label>
       <input
         id="service-search"
         value={query}
         onChange={event => setQuery(event.target.value)}
       />
       {visible.length === 0 ? (
-        <p>Không tìm thấy dịch vụ phù hợp.</p>
+        <p>No matching services found.</p>
       ) : (
         <ul>
           {visible.map(service => (
@@ -256,34 +256,34 @@ export function ServiceList({
 }
 ~~~
 
-Component có thể được dùng trong trang hoặc plugin khi danh sách dữ liệu đã sẵn sàng. Trong ứng dụng thật, phải xử lý thêm trạng thái tải, lỗi API và phân trang nếu dữ liệu lớn. Tên dịch vụ dùng làm key ở đây giả định duy nhất trong danh sách; nếu trùng tên giữa namespace/kind, hãy dùng entity reference đầy đủ.
+This component can be embedded in a page or plugin once data is loaded. Real applications must also handle loading states, API errors, and pagination for large lists. Using service name as the key assumes uniqueness; if names collide across namespaces or kinds, use the full entity reference.
 
-### 5.2. Kết nối React với hệ sinh thái Backstage
+### 5.2. Connecting React to the Backstage Ecosystem
 
-Khi viết frontend plugin, ngoài React thuần cần biết các khái niệm **frontend plugin**, **extension**, **route**, **utility API** và cách app đăng ký tính năng. Trong cấu trúc Backstage hiện đại, frontend system cung cấp cơ chế extension và API để plugin tích hợp vào app. Các dự án cũ có thể sử dụng cơ chế đăng ký frontend khác; không trộn ví dụ thuộc hai thế hệ API nếu chưa xác minh phiên bản.
+When building frontend plugins, beyond pure React you need to understand **frontend plugins**, **extensions**, **routes**, **utility APIs**, and how the app registers features. In modern Backstage, the frontend system provides extension and API mechanisms to integrate plugins into the app. Older projects may use legacy frontend registration APIs; do not mix examples across API generations without checking versions.
 
-Ví dụ tình huống: trang entity cần hiển thị trạng thái pipeline CI. Giao diện có thể nhận định danh entity, hỏi backend/API phù hợp, rồi biểu diễn các trạng thái “đang tải”, “không có cấu hình”, “pipeline lỗi” và “thành công”. Backend hoặc proxy thích hợp sẽ giữ credential khi cần truy cập API bên thứ ba. Quyền được xem thông tin pipeline phải tương ứng với chính sách của tổ chức.
+Scenario example: an entity page needs to show CI pipeline status. The UI receives the entity identifier, queries an appropriate backend/API, and renders states for "loading", "not configured", "pipeline failed", and "succeeded." The backend or an appropriate proxy holds credentials when calling third-party APIs. Permission to view pipeline details must match organizational policies.
 
-**Cần thực hành:** Viết một bộ lọc danh sách service, thêm trạng thái loading/error cho dữ liệu bất đồng bộ, kiểm tra tương tác bằng bàn phím và giải thích vị trí code này trong frontend plugin.
+**Practice task:** Write a service list filter, add async loading/error states, test keyboard navigation, and explain where this code lives in a frontend plugin.
 
-## 6. Node.js, HTTP và quản lý package
+## 6. Node.js, HTTP, and Package Management
 
-### 6.1. Phân biệt runtime và môi trường xây dựng
+### 6.1. Distinguishing Runtime and Build Environments
 
-Node.js thực thi JavaScript phía server; TypeScript thường được biên dịch hoặc xử lý qua toolchain trước khi chạy. Backstage backend chạy trên Node.js và có thể cung cấp route/API, gọi hệ thống Git/CI/CD, truy cập database, ghi log và chạy tác vụ nền.
+Node.js executes JavaScript on the server; TypeScript is typically compiled or transformed via a toolchain before running. The Backstage backend runs on Node.js and can expose routes/APIs, call Git/CI/CD systems, query databases, write logs, and run background jobs.
 
-Các khái niệm quan trọng:
+Key concepts:
 
-- **Event loop và I/O bất đồng bộ:** Call HTTP hoặc database nên được thực hiện theo cơ chế bất đồng bộ; tác vụ CPU lớn có thể ảnh hưởng khả năng đáp ứng.
-- **HTTP:** URL, method, header, body, status code, authentication, timeout và retry.
-- **Environment/config:** Tách cấu hình local/staging/production; đưa secret qua cơ chế được quản lý.
-- **Error handling:** Bắt lỗi ở đúng ranh giới, phản hồi mã trạng thái phù hợp, không tiết lộ stack trace nhạy cảm cho client.
-- **Dependencies:** Biết package phụ thuộc trực tiếp/gián tiếp, lockfile, phiên bản tương thích và rủi ro khi cập nhật.
-- **Workspace/monorepo:** Một repository có thể chứa frontend app, backend, nhiều plugin và library dùng chung.
+- **Event loop and async I/O:** Perform HTTP or database calls asynchronously; heavy CPU work can degrade responsiveness.
+- **HTTP:** URLs, methods, headers, bodies, status codes, authentication, timeouts, and retries.
+- **Environment/config:** Separate local/staging/production configs; inject secrets via managed mechanisms.
+- **Error handling:** Catch errors at proper boundaries, return appropriate status codes, and avoid leaking sensitive stack traces to clients.
+- **Dependencies:** Understand direct/transitive packages, lockfiles, version compatibility, and upgrade risks.
+- **Workspaces/monorepo:** One repository can contain the frontend app, backend, multiple plugins, and shared libraries.
 
-### 6.2. Công cụ phát triển cần kiểm tra
+### 6.2. Development Tools to Verify
 
-Backstage sử dụng Yarn; phiên bản Node.js và Yarn được hỗ trợ có thể thay đổi theo phiên bản Backstage. Hãy lấy yêu cầu từ **hướng dẫn chính thức và file cấu hình của chính repository** trước khi cài, thay vì tự chọn phiên bản theo thói quen. Các lệnh kiểm tra:
+Backstage uses Yarn; supported Node.js and Yarn versions vary by Backstage release. Check **official guides and the repository's own configuration files** before installing, rather than picking versions by habit. Verification commands:
 
 ~~~bash
 git --version
@@ -293,58 +293,58 @@ yarn --version
 docker --version
 ~~~
 
-Quy trình thường gặp trong một repository Backstage đã được khởi tạo:
+Typical workflow in an initialized Backstage repository:
 
 ~~~bash
 yarn install --immutable
 yarn start
 ~~~
 
-`yarn install --immutable` yêu cầu cài đúng dependency đã khóa và báo lỗi nếu cần sửa lockfile. `yarn start` là cách khởi chạy thường gặp ở root của Backstage app; luôn xem `package.json` và hướng dẫn dự án vì các script có thể khác. Backstage local thường có giao diện tại cổng **3000** và backend ở **7007** theo cấu hình mẫu; các cổng có thể được thay đổi.
+`yarn install --immutable` enforces installing exact locked dependencies and fails if the lockfile would change. `yarn start` is the common startup script at the root of a Backstage app; always inspect `package.json` and project docs since scripts can differ. Local Backstage sample configs typically serve the frontend on port **3000** and backend on **7007**; ports can be customized.
 
-Với Windows, hướng dẫn cài Backstage chính thức khuyến nghị môi trường Unix, chẳng hạn WSL, cho quy trình development. Nên chuẩn bị quyền cài dependency, công cụ build native, Git, Docker khi cần, dung lượng đĩa và RAM đủ cho các package. Không ép chạy build trong môi trường có phiên bản Node không tương thích chỉ vì lệnh cài đặt vẫn khởi động được.
+On Windows, official Backstage installation guides recommend a Unix-like environment such as WSL for development workflows. Ensure permissions to install dependencies, native build tools, Git, Docker where needed, and sufficient disk and RAM for packages. Do not force builds on an incompatible Node version simply because `install` appears to start.
 
-### 6.3. Hiểu ranh giới giữa frontend và backend
+### 6.3. Understanding the Boundary Between Frontend and Backend
 
-Ví dụ endpoint đọc thông tin CI của tổ chức:
+Example endpoint reading organizational CI information:
 
 ~~~text
 Browser / React UI
     |
-    | Request đã được xác thực
+    | Authenticated request
     v
 Backstage backend plugin
     |
-    | Dùng quyền truy cập máy chủ, kiểm tra đầu vào và phạm vi
+    | Uses server-side credentials, validates input and scope
     v
 CI/CD provider API
 ~~~
 
-Không nhúng access token của CI provider vào mã React hoặc một file cấu hình được gửi xuống trình duyệt. Backend phải kiểm tra thông tin người gọi, giới hạn hành động, xác thực URL/đầu vào phù hợp, đặt timeout, xử lý rate limit và chuẩn hóa lỗi. Khi mở rộng bằng module hoặc plugin, sử dụng service và extension point của thế hệ backend mà dự án đang chạy.
+Never embed a CI provider access token in React code or in config files sent to the browser. The backend must verify caller identity, constrain actions, validate URLs/inputs appropriately, enforce timeouts, handle rate limits, and normalize errors. When extending with modules or plugins, use services and extension points matching your project's backend generation.
 
-**Cần thực hành:** Giải thích từ lúc người dùng bấm nút trên React đến lúc backend gọi API ngoài; xác định nơi giữ secret và nơi kiểm tra quyền truy cập.
+**Practice task:** Trace from a button click in React to an external API call from the backend; identify where secrets live and where permissions are checked.
 
-## 7. Kiến thức hệ thống và vận hành cần chuẩn bị
+## 7. Systems and Operations Knowledge to Prepare
 
-### 7.1. Linux, mạng và container
+### 7.1. Linux, Networking, and Containers
 
-Người học cần đủ thành thạo terminal để đọc biến môi trường, quyền file, process, port và log. Hiểu các thành phần mạng như DNS, HTTP/HTTPS, TLS certificate, reverse proxy, ingress và kết nối đến PostgreSQL/API bên ngoài.
+Learners should be comfortable in a terminal reading environment variables, file permissions, processes, ports, and logs. Understand networking components such as DNS, HTTP/HTTPS, TLS certificates, reverse proxies, ingress, and outbound connectivity to PostgreSQL and external APIs.
 
-Docker giúp đóng gói ứng dụng cùng runtime và dependency. Cần phân biệt **image** (bản đóng gói), **container** (tiến trình đang chạy), **volume** (dữ liệu tồn tại riêng), **network** và **environment variable**. Một image build được chưa có nghĩa ứng dụng đã sẵn sàng phục vụ: cần kiểm tra config, quyền truy cập database, secret và khả năng khởi động.
+Docker packages an application alongside its runtime and dependencies. Distinguish **image** (packaged artifact), **container** (running process), **volume** (persistent storage), **network**, and **environment variables**. Building an image does not mean the app is ready to serve: verify configuration, database access, secrets, and startup readiness.
 
-Với Kubernetes, cần đọc được các tài nguyên cơ bản:
+For Kubernetes, know how to inspect core resources:
 
-| Tài nguyên/khái niệm | Vai trò khi chạy Backstage |
+| Resource / Concept | Role When Running Backstage |
 | --- | --- |
-| `Deployment` | Quản lý số bản sao và rollout của backend |
-| `Pod` | Đơn vị chạy container; xem log, restart và trạng thái lỗi |
-| `Service` | Cung cấp endpoint ổn định để truy cập pod |
-| `Ingress` / Gateway | Đưa portal ra HTTPS và định tuyến request |
-| `ConfigMap` / `Secret` | Cung cấp cấu hình và bí mật theo cơ chế môi trường |
-| `PersistentVolume` / database managed | Duy trì dữ liệu khi pod thay đổi; PostgreSQL cần chiến lược sao lưu riêng |
-| Probe / resource requests, limits | Kiểm tra sức khỏe, cấp phát tài nguyên và hỗ trợ rollout an toàn |
+| `Deployment` | Manages backend replica count and rollouts |
+| `Pod` | Container execution unit; inspect logs, restarts, and crash states |
+| `Service` | Provides a stable endpoint to reach pods |
+| `Ingress` / Gateway | Exposes the portal over HTTPS and routes requests |
+| `ConfigMap` / `Secret` | Injects configuration and secrets via environment mechanisms |
+| `PersistentVolume` / managed database | Preserves data across pod replacements; PostgreSQL needs a dedicated backup strategy |
+| Probes / resource requests, limits | Health checks, resource scheduling, and safe rollouts |
 
-Một số lệnh **quan sát** thường dùng khi có quyền truy cập namespace phù hợp:
+Common **read-only inspection** commands when holding access to the relevant namespace:
 
 ~~~bash
 kubectl get deployments,pods,services -n backstage
@@ -353,105 +353,105 @@ kubectl logs deployment/backstage -n backstage --tail=100
 kubectl rollout status deployment/backstage -n backstage
 ~~~
 
-Đây là ví dụ với tên namespace/deployment là `backstage`; môi trường thực tế có thể dùng tên khác. Cần biết phân biệt lỗi image pull, thiếu biến môi trường, lỗi kết nối database, readiness chưa đạt và lỗi plugin khởi tạo.
+These examples use `backstage` as the namespace/deployment name; real environments may differ. Be able to distinguish image pull errors, missing environment variables, database connection failures, failed readiness probes, and plugin initialization errors.
 
-### 7.2. PostgreSQL và tính bền vững dữ liệu
+### 7.2. PostgreSQL and Data Persistence
 
-Backstage có thể chạy demo với SQLite trong môi trường phát triển. Triển khai sản xuất thường ưu tiên **PostgreSQL**. Cần nắm:
+Backstage can run demos on SQLite in development. Production deployments typically prefer **PostgreSQL**. Know:
 
-- Connection string, host/port, xác thực và TLS cho kết nối database.
-- Migration schema khi plugin hoặc phiên bản Backstage thay đổi.
-- Backup, khôi phục, kiểm tra khả năng khôi phục và chính sách lưu giữ.
-- Giới hạn connection pool, timeout và quyền của tài khoản ứng dụng.
-- Phân biệt dữ liệu lưu trong database với metadata gốc ở Git provider; không mặc định database thay thế hoàn toàn nguồn sự thật của Catalog.
+- Connection strings, host/port, authentication, and TLS for database connections.
+- Schema migrations when plugins or Backstage versions change.
+- Backups, restores, restore drills, and retention policies.
+- Connection pool limits, timeouts, and least-privilege app database accounts.
+- Distinguishing data persisted in the database from authoritative metadata in Git providers; never assume the database replaces Catalog source of truth entirely.
 
-### 7.3. Danh tính, phân quyền và bảo mật
+### 7.3. Identity, Authorization, and Security
 
-Cần phân biệt ba khái niệm:
+Distinguish three concepts:
 
-1. **Authentication (xác thực):** Người dùng là ai? Thường tích hợp SSO qua nhà cung cấp danh tính phù hợp.
-2. **Identity mapping:** Danh tính đã xác thực được liên kết với thực thể `User`/`Group` nào trong Backstage?
-3. **Authorization (phân quyền):** Người dùng được đọc, tạo, thay đổi hay thực thi hành động nào?
+1. **Authentication:** Who is the user? Typically integrated via SSO with an appropriate identity provider.
+2. **Identity mapping:** Which Backstage `User`/`Group` entity corresponds to the authenticated identity?
+3. **Authorization:** What can the user read, create, modify, or execute?
 
-Ví dụ: `spec.owner: group:default/payments` nói rằng nhóm Payments chịu trách nhiệm một service; điều này **không đủ để tự động cấp** cho nhóm quyền chạy Software Template tạo repository hoặc xem credential. Các hành động nhạy cảm cần chính sách phân quyền tường minh.
+Example: `spec.owner: group:default/payments` states that the Payments group owns a service; this is **not sufficient to automatically grant** the team rights to run a repository-creating Software Template or read credentials. Sensitive actions require explicit authorization policies.
 
-Các nguyên tắc nên áp dụng:
+Principles to apply:
 
-- Dùng quyền tối thiểu cho token tích hợp Git, CI/CD, cloud và Kubernetes; ưu tiên token ngắn hạn khi có thể.
-- Lưu secret trong secret manager hoặc cơ chế bảo mật của nền tảng; tránh commit secret vào Git, in ra log hoặc đưa vào frontend bundle.
-- Dùng HTTPS, kiểm tra origin/redirect URI của SSO và chuẩn hóa URL base của frontend/backend.
-- Kiểm soát các action của Software Templates, đặc biệt action tạo repository, thay đổi hạ tầng hoặc gọi dịch vụ ngoài.
-- Có quy trình xoay vòng credential, thu hồi quyền, cập nhật dependency và xử lý sự cố.
+- Use least privilege for Git, CI/CD, cloud, and Kubernetes integration tokens; prefer short-lived tokens where possible.
+- Store secrets in a secret manager or platform secret mechanism; never commit secrets to Git, print them to logs, or bundle them in the frontend.
+- Enforce HTTPS, verify SSO origins/redirect URIs, and align frontend/backend base URLs.
+- Gate Software Template actions, especially actions that create repositories, alter infrastructure, or call external services.
+- Maintain procedures for credential rotation, access revocation, dependency patching, and incident response.
 
-### 7.4. CI/CD và khả năng quan sát
+### 7.4. CI/CD and Observability
 
-Một pipeline có thể kiểm tra lint, typecheck, test, build, quét dependency/image rồi phát hành image tới môi trường được phê duyệt. Cần hiểu ý nghĩa của kết quả từng bước, artifact build, version/tag, rollback và deployment promotion.
+A pipeline can run linting, typechecking, tests, builds, dependency/image scanning, and deploy images to approved environments. Understand each step's results, build artifacts, versions/tags, rollbacks, and deployment promotion.
 
-Để điều tra sự cố, tối thiểu nên có:
+For incident investigation, include at minimum:
 
-- **Logs:** ghi tên plugin/module, mã lỗi, correlation/request ID khi phù hợp, tuyệt đối tránh ghi secret.
-- **Metrics:** độ trễ API, tỷ lệ lỗi, tài nguyên CPU/RAM, kết nối database.
-- **Traces:** liên kết request qua frontend, backend và tích hợp ngoài khi được hỗ trợ.
-- **Alerts/runbook:** mô tả triệu chứng, cách kiểm tra, cách giảm ảnh hưởng và người chịu trách nhiệm.
+- **Logs:** Record plugin/module names, error codes, and correlation/request IDs where appropriate; never log secrets.
+- **Metrics:** API latency, error rates, CPU/memory usage, database connections.
+- **Traces:** Correlate requests across frontend, backend, and external integrations where supported.
+- **Alerts/runbooks:** Describe symptoms, checks, mitigation steps, and accountable owners.
 
-Khi thêm plugin, không chỉ kiểm tra giao diện có hiển thị hay không; phải kiểm tra khi API ngoài chậm, mất quyền, trả 429/500 hoặc gửi dữ liệu thiếu trường.
+When adding a plugin, test more than whether the UI renders; verify behavior when external APIs are slow, unauthorized, return 429/500, or omit expected fields.
 
-## 8. Bài thực hành kết nối các kỹ năng
+## 8. Practice Exercise Connecting All Skills
 
-Tình huống: đội Platform muốn hiển thị dịch vụ `payments-api`, cho biết chủ sở hữu, liên kết tài liệu và xem một chỉ số từ pipeline CI. Có thể thực hành trên một repository/lab Backstage riêng theo các bước:
+Scenario: The Platform team wants to display `payments-api`, show its owner, link its documentation, and view a metric from the CI pipeline. You can practice in an isolated Backstage lab/repository following these steps:
 
-| Bước | Công việc | Tiêu chí hoàn thành |
+| Step | Task | Completion Criteria |
 | --- | --- | --- |
-| 1. Git + Catalog | Tạo nhánh, bổ sung `catalog-info.yaml` với `name`, `type`, `lifecycle`, `owner` | YAML hợp lệ; owner được giải thích; PR có mô tả thay đổi |
-| 2. TechDocs | Tạo Markdown và cấu hình tài liệu theo hướng dẫn TechDocs của dự án mẫu | Tài liệu được dựng và có liên kết từ entity |
-| 3. TypeScript | Khai báo kiểu dữ liệu cho trạng thái pipeline và kiểm tra JSON ngoài | Dữ liệu hợp lệ được xử lý; dữ liệu sai báo lỗi rõ ràng |
-| 4. React | Tạo component hiển thị dịch vụ, owner, trạng thái tải/lỗi | Không treo giao diện khi API lỗi; thông tin đọc được bằng bàn phím |
-| 5. Backend | Viết hoặc cấu hình điểm tích hợp có xác thực, timeout và secret máy chủ | Credential không xuất hiện ở frontend; lỗi API có mã/nhật ký phù hợp |
-| 6. Vận hành | Khởi chạy lab, kiểm tra log, health và yêu cầu tài nguyên; mô tả đường triển khai production | Xác định được frontend/backend/database và phương án rollback |
+| 1. Git + Catalog | Create a branch, add `catalog-info.yaml` with `name`, `type`, `lifecycle`, `owner` | Valid YAML; owner explained; PR describes the change |
+| 2. TechDocs | Create Markdown and docs config following the sample project's TechDocs guide | Docs build and link from the entity |
+| 3. TypeScript | Define types for pipeline status and validate external JSON | Valid payloads handled; malformed data raises clear errors |
+| 4. React | Build a component displaying service, owner, and loading/error states | UI does not freeze on API errors; accessible via keyboard |
+| 5. Backend | Write or configure an authenticated integration point with timeouts and server secrets | Credentials never reach frontend; API errors return proper codes/logs |
+| 6. Operations | Start the lab, inspect logs, health, and resource requests; outline production rollout | Frontend/backend/database boundaries and rollback plan identified |
 
-Điểm nối giữa các bước rất quan trọng: Git quản lý metadata và tài liệu; TypeScript làm rõ cấu trúc dữ liệu; React cung cấp trải nghiệm; Node.js kết nối hệ thống; vận hành và bảo mật giúp trải nghiệm hoạt động ổn định.
+The connections between steps matter most: Git manages metadata and docs; TypeScript clarifies data contracts; React delivers the UI; Node.js integrates external systems; operations and security keep the experience reliable.
 
-**Các lỗi cần tự mô phỏng trong lab:** thiếu `spec.owner`; nhóm owner chưa có trong Catalog; API pipeline trả 403; network timeout; backend thiếu secret; database chưa sẵn sàng; UI không có kết quả. Với mỗi lỗi, ghi lại **triệu chứng → nơi kiểm tra → nguyên nhân → cách xác nhận đã sửa**.
+**Failure scenarios to simulate in the lab:** Missing `spec.owner`; owning group missing from Catalog; pipeline API returning 403; network timeout; missing backend secret; database unavailable; UI empty state. For each failure, record **symptom → where to check → root cause → how to verify the fix**.
 
-## 9. Những nhầm lẫn thường gặp
+## 9. Common Confusions
 
-| Nhầm lẫn | Cách hiểu đúng |
+| Confusion | Accurate Understanding |
 | --- | --- |
-| “Biết Git là biết dùng `git add .` và `git commit`” | Cần biết diff, staged changes, review, conflict và tác động của thay đổi đến CI/nhánh chung |
-| “TypeScript đảm bảo JSON từ API đúng kiểu” | TypeScript chỉ kiểm tra khi phát triển/biên dịch; dữ liệu ngoài phải kiểm tra lúc chạy |
-| “React component gọi được API ngoài thì không cần backend” | Tùy luồng; khi cần secret, kiểm tra quyền hoặc chuẩn hóa truy cập, cần ranh giới server phù hợp |
-| “Node.js là package manager” | Node.js là runtime; Yarn/npm là công cụ quản lý package và script |
-| “Khai báo owner tức là cấp quyền” | Owner là quan hệ trách nhiệm trong Catalog; authorization cần chính sách riêng |
-| “Backstage demo với SQLite đủ cho production” | Demo và production có yêu cầu khác nhau; production thường dùng PostgreSQL với backup/restore |
-| “Có token trong environment là an toàn tuyệt đối” | Còn phải bảo vệ nơi lưu trữ, scope, log, rotation và quyền đọc secret |
-| “Pod Running nghĩa là portal khỏe” | Cần xem readiness, API, database, tích hợp, lỗi và trải nghiệm người dùng |
-| “Mọi phiên bản Backstage dùng cùng API plugin” | Frontend/backend plugin API có thể phát triển theo phiên bản; phải đối chiếu hướng dẫn tương ứng với dependency dự án |
+| "Knowing Git means knowing `git add .` and `git commit`." | You also need diffs, staged changes, reviews, conflicts, and awareness of impacts on CI/shared branches. |
+| "TypeScript guarantees API JSON matches the type." | TypeScript checks only at dev/compile time; external payloads must be validated at runtime. |
+| "If a React component can call an external API, no backend is needed." | Depends on the flow; when secrets, permission enforcement, or normalization are needed, use a proper server boundary. |
+| "Node.js is a package manager." | Node.js is the runtime; Yarn/npm manage packages and scripts. |
+| "Declaring an owner grants permissions." | Owner is a Catalog accountability relation; authorization needs separate policies. |
+| "Backstage demo with SQLite is good enough for production." | Demo and production have different requirements; production typically uses PostgreSQL with backup/restore. |
+| "Putting a token in an environment variable is completely safe." | Storage, scopes, logs, rotation, and secret read permissions must also be protected. |
+| "Pod Running means the portal is healthy." | Check readiness, APIs, database, integrations, errors, and end-user experience. |
+| "Every Backstage version uses the same plugin APIs." | Frontend/backend plugin APIs evolve across versions; check guides matching your project's dependencies. |
 
-## 10. Checklist tự đánh giá trước khi học plugin và triển khai
+## 10. Self-Assessment Checklist Before Studying Plugins and Deployment
 
-Người học có thể đánh dấu khi **tự làm được**, không chỉ khi đã đọc khái niệm:
+Check items off when you can **perform them hands-on**, not merely after reading concepts:
 
-- [ ] Tạo branch, commit có phạm vi rõ ràng, xem diff, tạo PR và xử lý một merge conflict.
-- [ ] Đọc/viết metadata entity Catalog, giải thích `kind`, `metadata.name`, `spec.owner` và entity reference.
-- [ ] Viết một `type` hoặc `interface` TypeScript có trường tùy chọn, union type và hàm `async` có bắt lỗi.
-- [ ] Dùng `unknown` và kiểm tra dữ liệu JSON tại ranh giới API.
-- [ ] Viết một React component có props, state, danh sách có key và trạng thái empty/error.
-- [ ] Giải thích frontend, backend và plugin giao tiếp với nhau qua API như thế nào.
-- [ ] Kiểm tra phiên bản Node/Yarn và chạy các script phù hợp với repository Backstage mẫu.
-- [ ] Đọc log của backend, phân biệt HTTP 401/403/404/429/500 và nhận biết lỗi timeout.
-- [ ] Giải thích vai trò của Docker, Kubernetes Deployment/Service/Ingress và PostgreSQL.
-- [ ] Phân biệt authentication, identity mapping, authorization và metadata owner.
-- [ ] Chỉ ra nơi lưu secret, cách giới hạn quyền token và phương án phục hồi khi deploy lỗi.
-- [ ] Đề xuất đường đi từ PR được review qua CI/CD đến portal có log, metric và tài liệu vận hành.
+- [ ] Create a branch, make scoped commits, inspect diffs, open a PR, and resolve a merge conflict.
+- [ ] Read/write Catalog entity metadata and explain `kind`, `metadata.name`, `spec.owner`, and entity references.
+- [ ] Write a TypeScript `type` or `interface` with optional fields, union types, and an `async` function with error handling.
+- [ ] Use `unknown` and validate JSON payloads at API boundaries.
+- [ ] Build a React component with props, state, keyed lists, and empty/error states.
+- [ ] Explain how frontend, backend, and plugins communicate over APIs.
+- [ ] Check Node/Yarn versions and run appropriate scripts in a sample Backstage repository.
+- [ ] Read backend logs, distinguish HTTP 401/403/404/429/500, and recognize timeout failures.
+- [ ] Explain the roles of Docker, Kubernetes Deployment/Service/Ingress, and PostgreSQL.
+- [ ] Distinguish authentication, identity mapping, authorization, and owner metadata.
+- [ ] Identify where secrets belong, how to scope tokens, and how to recover from failed deployments.
+- [ ] Outline a path from reviewed PR through CI/CD to a portal with logs, metrics, and operational runbooks.
 
-Nếu chưa đạt một mục, hãy chọn một ví dụ nhỏ để luyện đúng kỹ năng đó trước khi mở rộng sang plugin phức tạp. Khi đạt checklist, người học đã có nền tảng để bước vào các bài sâu hơn về Catalog ingestion, Software Templates, TechDocs, tích hợp DevOps, phát triển plugin và vận hành portal.
+If any item is not yet met, practice that exact skill with a small example before moving to complex plugins. Once the checklist is complete, you have the foundation for deeper lessons on Catalog ingestion, Software Templates, TechDocs, DevOps integrations, plugin development, and portal operations.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-- [Backstage — Architecture overview](https://backstage.io/docs/overview/architecture-overview/): frontend, backend, plugin và database.
-- [Backstage — Standalone installation](https://backstage.io/docs/getting-started/): môi trường phát triển, Node.js, Yarn và khởi chạy ứng dụng mẫu.
-- [Backstage — Frontend system architecture](https://backstage.io/docs/frontend-system/architecture/index/): frontend plugin, extension, route và utility API.
-- [Backstage — Kubernetes deployment](https://backstage.io/docs/deployment/k8s/): ví dụ cấu hình database, secret, deployment và service.
-- [TypeScript Handbook](https://www.typescriptlang.org/docs/handbook/intro.html), [React Learn](https://react.dev/learn), [Node.js Learn](https://nodejs.org/en/learn) và [Git documentation](https://git-scm.com/doc): củng cố từng nền tảng.
+- [Backstage — Architecture overview](https://backstage.io/docs/overview/architecture-overview/): frontend, backend, plugins, and database.
+- [Backstage — Standalone installation](https://backstage.io/docs/getting-started/): development environment, Node.js, Yarn, and launching a sample app.
+- [Backstage — Frontend system architecture](https://backstage.io/docs/frontend-system/architecture/index/): frontend plugins, extensions, routes, and utility APIs.
+- [Backstage — Kubernetes deployment](https://backstage.io/docs/deployment/k8s/): example configs for database, secrets, deployment, and service.
+- [TypeScript Handbook](https://www.typescriptlang.org/docs/handbook/intro.html), [React Learn](https://react.dev/learn), [Node.js Learn](https://nodejs.org/en/learn), and [Git documentation](https://git-scm.com/doc): strengthen each core technology.
 
-> **Lưu ý phiên bản:** Ví dụ lệnh và cấu trúc plugin cần được đối chiếu với tài liệu ứng với phiên bản Backstage mà dự án thực tế đang khóa. Bài này tập trung vào kiến thức chuẩn bị và nguyên tắc ứng dụng, chưa thay thế quy trình triển khai production của một tổ chức cụ thể.
+> **Version note:** Command examples and plugin structures must be checked against documentation for the specific Backstage version pinned in your project. This lesson focuses on foundational prerequisites and application principles, and does not replace a specific organization's production deployment procedures.

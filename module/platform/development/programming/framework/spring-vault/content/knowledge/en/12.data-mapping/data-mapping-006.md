@@ -1,59 +1,59 @@
-# Xử lý trường thiếu, null và dữ liệu thay đổi cấu trúc
+# Handling Missing Fields, Nulls, and Evolving Data Structures
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Trong **Spring Vault**, đọc được một phản hồi từ HashiCorp Vault chưa có nghĩa ứng dụng Java đã nhận được secret đầy đủ và hợp lệ. Có thể toàn bộ đường dẫn secret không tồn tại; một JSON object có thể thiếu key; key có mặt nhưng giá trị là `null`; dữ liệu có thể là chuỗi rỗng, danh sách rỗng hoặc đổi từ số sang chuỗi. Khi schema thay đổi theo thời gian, một phiên bản ứng dụng cũ còn có thể đọc nhầm hoặc bỏ qua trường do phiên bản mới ghi.
+In **Spring Vault**, successfully reading a response from HashiCorp Vault does not guarantee the Java application received a complete and valid secret. An entire secret path may not exist; a JSON object may omit a key; a key may be present with a `null` value; data may be an empty string, an empty list, or change from a number to a string. As schemas evolve over time, an older application version may also misread or ignore fields written by a newer version.
 
-Bài thuộc chương **Ánh xạ dữ liệu** của module **SPRING_VAULT**. Người học sẽ thực hành ranh giới giữa `VaultTemplate`/`VaultOperations`, dữ liệu JSON từ KV v1/KV v2, DTO Java và các quy tắc cấu hình an toàn. Sau khi học, bạn có thể:
+This lesson belongs to the **Data Mapping** chapter of the **SPRING_VAULT** module. Learners will practice working at the boundary between `VaultTemplate`/`VaultOperations`, JSON data from KV v1/KV v2, Java DTOs, and safe configuration rules. After completing it, you will be able to:
 
-1. Phân biệt **không có phản hồi**, **không có trường**, **JSON null**, **giá trị rỗng** và **giá trị sai kiểu**.
-2. Đọc `Map<String, Object>` với `containsKey()` để giữ thông tin một key có mặt hay không.
-3. Hiểu vì sao DTO JavaBean và `record` thường không phân biệt được key thiếu với key chứa `null` chỉ qua getter.
-4. Xây hàm ánh xạ/validation tập trung, chỉ áp dụng giá trị mặc định cho các trường được phép mặc định.
-5. Xử lý đổi tên, thêm trường, đổi kiểu và thay đổi cấu trúc lồng nhau mà không âm thầm bỏ qua lỗi cấu hình.
-6. Thiết kế kiểm thử và quy trình chuyển schema song song với rotation, quyền truy cập và cơ chế phiên bản KV v2.
+1. Distinguish **no response**, **missing field**, **JSON null**, **empty value**, and **wrong-type value**.
+2. Read `Map<String, Object>` using `containsKey()` to preserve whether a key is present.
+3. Understand why JavaBean and `record` DTOs usually cannot distinguish a missing key from a `null` key through getters alone.
+4. Build centralized mapping/validation functions that apply defaults only to fields permitted to have defaults.
+5. Handle renames, added fields, type changes, and nested structure changes without silently ignoring configuration errors.
+6. Design tests and schema migration workflows alongside rotation, access permissions, and KV v2 versioning.
 
-> **Bối cảnh:** Giả sử ứng dụng Java đã được kết nối tới Vault bằng Spring Vault, xác thực theo workload (ví dụ AppRole, Kubernetes hoặc phương thức thích hợp), và có policy đọc đúng path. Các ví dụ dùng secret giả, không đưa token hay mật khẩu sản xuất vào mã nguồn. Quản lý token/lease, Transit encryption, PKI và giám sát là những nội dung liên quan trong chương trình Spring Vault; kiểu dữ liệu Java không thay thế các cơ chế đó.
+> **Context:** Assume the Java application already connects to Vault via Spring Vault, authenticates appropriately for its workload (such as AppRole, Kubernetes, or another suitable method), and has a policy granting read access to the required path. Examples use dummy secrets and never put production tokens or passwords in source code. Token/lease management, Transit encryption, PKI, and monitoring are related topics in the Spring Vault curriculum; Java data types do not replace those mechanisms.
 
-## 1. Các trạng thái dữ liệu không được đánh đồng
+## 1. Data States That Must Not Be Treated as Equivalent
 
-Giả sử cấu hình cổng thanh toán cần một `api_key`, một `endpoint` HTTPS, và một thời gian timeout. Hãy xét sáu trạng thái thường gặp:
+Suppose a payment gateway configuration requires an `api_key`, an HTTPS `endpoint`, and a timeout. Consider six common states:
 
-| Trạng thái | Ví dụ | Ý nghĩa có thể có | Cách xử lý ban đầu |
+| State | Example | Possible Meaning | Initial Handling |
 |---|---|---|---|
-| Secret tại path không tồn tại | `kv.get("payments/runtime") == null` | Không có bản ghi ở path đang đọc | Kiểm tra phản hồi trước khi dùng `getData()` |
-| Phản hồi tồn tại nhưng không có payload `data` | `response.getData() == null` | Phản hồi không chứa phần dữ liệu mong đợi | Không tiếp tục như dữ liệu hợp lệ |
-| JSON thiếu key | `{"endpoint":"https://example.invalid"}` không có `api_key` | Bên ghi không cung cấp trường | Dùng `containsKey("api_key")` để phát hiện |
-| JSON có key với `null` | `{"api_key":null}` | Key có mặt nhưng được ghi giá trị null | Phân biệt với key vắng mặt nếu hợp đồng yêu cầu |
-| JSON có giá trị rỗng | `{"api_key":""}` hoặc `{"regions":[]}` | Đúng kiểu, nhưng có thể không dùng được | Kiểm tra ràng buộc nghiệp vụ |
-| JSON có kiểu sai | `{"timeout_seconds":"thirty"}` | Schema không đúng hoặc dữ liệu bị ghi sai | Từ chối hoặc chuyển đổi có quy tắc rõ ràng |
+| Secret does not exist at path | `kv.get("payments/runtime") == null` | No record exists at the path being read | Check the response before calling `getData()` |
+| Response exists, but `data` payload is absent | `response.getData() == null` | The response does not contain the expected data payload | Do not proceed as if data were valid |
+| JSON is missing a key | `{"endpoint":"https://example.invalid"}` without `api_key` | The writer did not provide the field | Use `containsKey("api_key")` to detect |
+| JSON has the key set to `null` | `{"api_key":null}` | The key is present, but explicitly written as null | Distinguish from an absent key if the contract requires it |
+| JSON has an empty value | `{"api_key":""}` or `{"regions":[]}` | Valid JSON type, yet potentially unusable | Enforce business constraints |
+| JSON has the wrong type | `{"timeout_seconds":"thirty"}` | Invalid schema or badly written data | Reject or convert under explicit rules |
 
-Đây là các trường hợp **khác nhau về ngữ nghĩa**. Nếu một secret chứa API key bắt buộc, thường phải từ chối cả key thiếu, `null` và chuỗi trắng. Với trường `description` tùy chọn, có thể chấp nhận cả thiếu và null. Với cấu hình `timeout_seconds`, có thể cho phép **thiếu key** để dùng mặc định nhưng vẫn từ chối **key có giá trị null**, nhằm phát hiện cấu hình bị ghi dở hoặc sai schema.
+These cases are **semantically distinct**. If a secret holds a mandatory API key, you usually must reject missing keys, `null`, and blank strings alike. For an optional `description` field, both missing and `null` may be acceptable. For `timeout_seconds`, you might allow **a missing key** to fall back to a default while still rejecting **a key set to null**, in order to catch incomplete writes or schema errors.
 
-### 1.1. “Không tìm thấy” khác lỗi truy cập
+### 1.1. "Not Found" Differs from an Access Error
 
-Một HTTP 403 do Vault policy từ chối hoặc một lỗi xác thực workload không có nghĩa secret không tồn tại. Tương tự, timeout mạng và lỗi deserialize không phải dữ liệu `null`. Không viết một khối `catch (Exception)` chuyển tất cả thất bại thành `Map.of()` hoặc DTO rỗng: làm vậy mất thông tin nguyên nhân và có thể khiến ứng dụng chạy với credential sai.
+An HTTP 403 caused by a Vault policy denial or a workload authentication error does not mean the secret does not exist. Likewise, network timeouts and deserialization failures are not `null` data. Never write a `catch (Exception)` block that turns all failures into `Map.of()` or an empty DTO: doing so discards root-cause details and can cause the application to run with wrong credentials.
 
-### 1.2. “Giá trị rỗng” phụ thuộc loại dữ liệu
+### 1.2. "Empty Value" Depends on the Data Type
 
-- `""` là một chuỗi hợp lệ về cú pháp JSON nhưng thường không hợp lệ cho password, API key hoặc hostname.
-- `"   "` khác chuỗi rỗng về mặt ký tự; có thể dùng `isBlank()` khi hợp đồng không chấp nhận toàn khoảng trắng.
-- `[]` là một array rỗng; hợp lệ nếu trường là danh sách tùy chọn, không hợp lệ nếu dịch vụ cần tối thiểu một endpoint.
-- `{}` là một object rỗng; có thể không đáp ứng schema nested object bắt buộc.
-- `0`, `false` là **giá trị hiện diện**, không phải “thiếu”; không dùng kiểm tra kiểu truthy/falsy kiểu ngôn ngữ khác để coi chúng là không có giá trị.
+- `""` is valid JSON string syntax, yet usually invalid for a password, API key, or hostname.
+- `"   "` differs from an empty string character-wise; use `isBlank()` when the contract disallows whitespace-only values.
+- `[]` is an empty array; valid if the field is an optional list, invalid if the service requires at least one endpoint.
+- `{}` is an empty object; it may fail to satisfy a required nested object schema.
+- `0` and `false` are **present values**, not "missing"; do not apply truthy/falsy heuristics from other languages to treat them as absent.
 
-Các ví dụ trong bài dùng Java 17+ để minh họa pattern matching với `instanceof` và `record`. Khi dùng Java phiên bản cũ hơn, hãy điều chỉnh cú pháp Java tương ứng.
+Examples in this lesson use Java 17+ to illustrate pattern matching with `instanceof` and `record`. On older Java versions, adjust the Java syntax accordingly.
 
-## 2. JSON ở KV v2 có lớp bao riêng
+## 2. KV v2 JSON Has Its Own Wrapper Layer
 
-Ở KV v2, khi gọi endpoint HTTP trực tiếp, trường `data` xuất hiện ở **hai cấp**:
+In KV v2, when calling the HTTP endpoint directly, the `data` field appears at **two levels**:
 
 ```json
 {
   "request_id": "request-example",
   "data": {
     "data": {
-      "api_key": "<gia-tri-bi-mat>",
+      "api_key": "<secret-value>",
       "endpoint": "https://payments.internal.example",
       "timeout_seconds": 20
     },
@@ -65,16 +65,16 @@ Các ví dụ trong bài dùng Java 17+ để minh họa pattern matching với 
 }
 ```
 
-Cấp `data` ngoài cùng thuộc cấu trúc phản hồi Vault; object `data` bên trong chứa các trường nghiệp vụ và `metadata` bên cạnh nó mô tả phiên bản lưu trữ KV v2. Khi gọi:
+The outermost `data` belongs to Vault's response envelope; the inner `data` object contains business fields, and the sibling `metadata` describes KV v2 storage versioning. When calling:
 
 ```java
 VaultResponse response =
         vaultOperations.read("secret/data/payments/runtime");
 ```
 
-`response.getData()` tương ứng object chứa `data` và `metadata` của KV v2. Để tới `api_key` cần lấy key `data` từ map này rồi kiểm tra kiểu trước khi đọc sâu.
+`response.getData()` corresponds to the object containing KV v2's `data` and `metadata`. To reach `api_key`, retrieve the `data` key from this map and validate its type before reading deeper.
 
-Với cách làm thông dụng hơn, dùng API chuyên biệt của Spring Vault:
+In the more common approach, use Spring Vault's dedicated KV API:
 
 ```java
 import java.util.Map;
@@ -90,18 +90,18 @@ VaultResponse response = kv.get("payments/runtime");
 
 if (response == null || response.getData() == null) {
     throw new IllegalStateException(
-            "Thiếu dữ liệu thanh toán bắt buộc trong Vault");
+            "Missing required payment data in Vault");
 }
 
 Map<String, Object> businessData = response.getRequiredData();
 ```
 
-`"secret"` là tên mount, `"payments/runtime"` là **path logic tương đối với mount**. Với `opsForKeyValue(..., KV_2)`, không đưa thêm `data/` vào path logic. `businessData` ở đoạn trên chứa các field nghiệp vụ ngay tại cấp cần dùng.
+`"secret"` is the mount name, and `"payments/runtime"` is the **logical path relative to the mount**. With `opsForKeyValue(..., KV_2)`, do not prepend `data/` to the logical path. `businessData` in the snippet above holds the business fields directly at the expected level.
 
-Sơ đồ:
+Comparison diagram:
 
 ```text
-KV v2 endpoint trực tiếp:                API KV mức cao:
+Direct KV v2 endpoint:                  High-level KV API:
 
 VaultResponse.getData()                 kv.get("payments/runtime")
   ├── data                                └── VaultResponse.getData()
@@ -112,11 +112,11 @@ VaultResponse.getData()                 kv.get("payments/runtime")
        └── version
 ```
 
-Điều này quan trọng khi chẩn đoán “thiếu trường”: nếu ứng dụng đọc sai cấp, `data.get("api_key")` có thể trả `null` dù secret vẫn có key đó ở object lồng bên trong. Hãy xác định API đọc và đường dẫn trước khi kết luận dữ liệu bị thiếu.
+This matters when diagnosing "missing field" issues: if the application reads at the wrong nesting level, `data.get("api_key")` can return `null` even though the key exists in the inner object. Confirm the read API and path before concluding data is missing.
 
-## 3. `Map.containsKey()` để phân biệt thiếu key và null
+## 3. Using `Map.containsKey()` to Distinguish Missing Keys from Nulls
 
-Trong Java, `Map.get(key)` trả `null` cho **cả hai tình huống**: key vắng mặt hoặc key có giá trị null.
+In Java, `Map.get(key)` returns `null` in **both situations**: when the key is absent and when the key has a null value.
 
 ```java
 import java.util.LinkedHashMap;
@@ -131,9 +131,9 @@ System.out.println(data.containsKey("description"));  // true
 System.out.println(data.containsKey("unknown"));      // false
 ```
 
-`containsKey()` là công cụ đơn giản để giữ **presence information**, tức thông tin một key có mặt trong object hay không. Cách này phù hợp khi cần xử lý thay đổi cấu hình theo kiểu PATCH hoặc migration, trong đó “không ghi trường” có thể khác với “ghi trường thành null”.
+`containsKey()` is a simple tool for preserving **presence information**—whether a key exists in the object. This fits PATCH-style configuration updates or migrations, where "field omitted" can differ from "field explicitly set to null".
 
-### 3.1. Đọc field bắt buộc
+### 3.1. Reading a Required Field
 
 ```java
 static String requireText(
@@ -141,48 +141,48 @@ static String requireText(
 
     if (!data.containsKey(key)) {
         throw new IllegalArgumentException(
-                "Thiếu trường bắt buộc: " + key);
+                "Missing required field: " + key);
     }
 
     Object value = data.get(key);
     if (!(value instanceof String text) || text.isBlank()) {
         throw new IllegalArgumentException(
-                key + " phải là chuỗi không rỗng");
+                key + " must be a non-empty string");
     }
     return text;
 }
 ```
 
-Nếu key thiếu, thông báo nêu rõ “Thiếu trường”. Nếu key có mặt nhưng null, sai kiểu hoặc chỉ chứa khoảng trắng, hàm từ chối theo yêu cầu về **giá trị**. Mã này cố ý không in nội dung secret; `key` ở ví dụ là tên trường trong schema do ứng dụng xác định.
+If the key is missing, the message clearly states "Missing required field". If the key is present yet null, mistyped, or whitespace-only, the function rejects it based on **value** requirements. This code intentionally avoids printing secret contents; `key` here is an application-defined schema field name.
 
-### 3.2. Đọc field tùy chọn
+### 3.2. Reading an Optional Field
 
-Giả sử `description` có thể vắng mặt, null hoặc là chuỗi:
+Suppose `description` may be absent, null, or a string:
 
 ```java
 static String optionalDescription(Map<String, Object> data) {
     if (!data.containsKey("description")) {
-        return null; // Không cung cấp mô tả.
+        return null; // Description not provided.
     }
 
     Object value = data.get("description");
     if (value == null) {
-        return null; // Cho phép JSON null theo hợp đồng.
+        return null; // JSON null allowed per contract.
     }
     if (value instanceof String description) {
         return description;
     }
 
     throw new IllegalArgumentException(
-            "description phải là chuỗi hoặc null");
+            "description must be a string or null");
 }
 ```
 
-Trong trường hợp này, hai trạng thái “thiếu” và “null” được **chủ động chuẩn hóa** thành cùng giá trị Java `null`. Nếu nghiệp vụ cần phân biệt, không nên xóa bỏ sự khác nhau quá sớm.
+In this case, the two states "absent" and "null" are **deliberately normalized** to Java `null`. If business logic must distinguish them, do not collapse that difference prematurely.
 
-### 3.3. Một mô hình rõ ràng cho presence
+### 3.3. An Explicit Model for Presence
 
-Khi ứng dụng thật sự cần biết field có mặt hay không, có thể tạo một kiểu trung gian:
+When the application genuinely needs to know whether a field was supplied, you can define an intermediate type:
 
 ```java
 public record FieldPresence<T>(boolean present, T value) {
@@ -208,19 +208,19 @@ static FieldPresence<Object> field(
 FieldPresence<Object> note = field(businessData, "description");
 
 if (!note.present()) {
-    // Không có key trong dữ liệu JSON.
+    // Key is absent from JSON data.
 } else if (note.value() == null) {
-    // Key có mặt, giá trị JSON null.
+    // Key is present with JSON null value.
 } else {
-    // Cần kiểm tra kiểu của note.value() trước khi dùng.
+    // Must check the type of note.value() before using it.
 }
 ```
 
-`FieldPresence` là **kiểu ứng dụng tự định nghĩa**, không phải kiểu bắt buộc của Spring Vault. Nó minh họa ranh giới giữa việc **phát hiện presence** và việc **chuyển đổi giá trị**. Đừng suy diễn `T` đã được xác thực chỉ vì nó xuất hiện trong một `record` generic.
+`FieldPresence` is an **application-defined type**, not a required Spring Vault type. It illustrates the boundary between **detecting presence** and **converting values**. Do not assume `T` has been validated merely because it sits inside a generic `record`.
 
-## 4. DTO có kiểu: ưu điểm và giới hạn khi gặp null
+## 4. Typed DTOs: Benefits and Limitations with Nulls
 
-Đọc trực tiếp KV thành DTO giúp tránh truyền `Map<String, Object>` qua các lớp nghiệp vụ:
+Reading KV directly into a DTO avoids passing `Map<String, Object>` across business classes:
 
 ```java
 import java.util.List;
@@ -270,39 +270,39 @@ VaultResponseSupport<PaymentSecretDto> response =
         kv.get("payments/runtime", PaymentSecretDto.class);
 
 if (response == null || response.getData() == null) {
-    throw new IllegalStateException("Thiếu payment secret");
+    throw new IllegalStateException("Missing payment secret");
 }
 
 PaymentSecretDto dto = response.getRequiredData();
 ```
 
-Ví dụ này dùng `VaultResponseSupport<T>` của Spring Vault; nó bao bọc phần `data` đã được ánh xạ thành `PaymentSecretDto`. Dữ liệu nghiệp vụ nằm trong DTO, còn request ID/lease của phản hồi (nếu endpoint có) vẫn thuộc đối tượng phản hồi và cơ chế vòng đời Vault.
+This example uses Spring Vault's `VaultResponseSupport<T>`; it wraps the `data` payload mapped to `PaymentSecretDto`. Business data lives in the DTO, while response request ID/lease details (if provided by the endpoint) remain on the response object and Vault lifecycle mechanisms.
 
-### 4.1. Vì sao nên dùng wrapper types?
+### 4.1. Why Use Wrapper Types?
 
-| Thuộc tính | Kiểu Java nguyên thủy | Kiểu tham chiếu |
+| Property | Primitive Java Type | Reference Type |
 |---|---|---|
-| Timeout | `int`, giá trị mặc định khi khởi tạo là `0` | `Integer`, mặc định là `null` |
-| Cờ bật/tắt | `boolean`, mặc định `false` | `Boolean`, mặc định `null` |
-| Số thực | `double`, mặc định `0.0` | `Double`, mặc định `null` |
+| Timeout | `int`, default value upon initialization is `0` | `Integer`, defaults to `null` |
+| Enable flag | `boolean`, defaults to `false` | `Boolean`, defaults to `null` |
+| Floating-point number | `double`, defaults to `0.0` | `Double`, defaults to `null` |
 
-Nếu JSON thiếu `enabled` nhưng DTO dùng `boolean`, việc nhận `false` có thể khiến người đọc nhầm “Vault đã gửi false”. Với `Boolean`, `null` báo hiệu chưa có giá trị Java; bước validation có thể quyết định đó là cấu hình thiếu hay trường được phép mặc định.
+If JSON omits `enabled` while the DTO uses `boolean`, receiving `false` can mislead readers into thinking "Vault sent false". With `Boolean`, `null` signals that no Java value was supplied; the validation step can decide whether that represents missing configuration or an allowed default.
 
-**Giới hạn:** chỉ nhìn getter `getTimeoutSeconds() == null` thường không phân biệt được key **không xuất hiện** và key **có mặt với JSON null**. Cả hai có thể trở thành `null`. Hãy dùng Map, tree model hoặc cơ chế theo dõi setter nếu cần phân biệt.
+**Limitation:** inspecting `getTimeoutSeconds() == null` alone generally cannot tell an **omitted key** apart from a key **present with JSON null**. Both can become `null`. Use a Map, tree model, or setter tracking when you must distinguish them.
 
-### 4.2. `Optional<T>` không tự giải quyết bài toán presence
+### 4.2. `Optional<T>` Does Not Solve Presence on Its Own
 
-`Optional<T>` hợp lý ở một số API Java để biểu đạt giá trị có thể không tồn tại, nhưng không nên giả định JSON mapper mặc định:
+`Optional<T>` is reasonable in certain Java APIs to express potentially absent values, but do not assume a JSON mapper by default:
 
-- ánh xạ mọi `Optional<T>` mà không cần module/hỗ trợ cụ thể;
-- giữ nguyên sự khác biệt giữa key thiếu và key có JSON null;
-- thực hiện validation của trường bắt buộc chỉ vì property có kiểu `Optional`.
+- maps every `Optional<T>` without dedicated module/support;
+- preserves the distinction between a missing key and a JSON null key;
+- performs required-field validation merely because a property uses `Optional`.
 
-Nếu schema thực sự có ba trạng thái (*absent / present-null / present-value*), cần biểu diễn có chủ đích như `FieldPresence<T>` hoặc kiểm tra bằng `Map.containsKey()`/JSON tree trước khi chuyển DTO. Đưa `Optional` vào mọi field không làm schema tự chính xác hơn.
+If a schema genuinely has three states (*absent / present-null / present-value*), model that deliberately with something like `FieldPresence<T>` or check via `Map.containsKey()`/JSON tree before converting to a DTO. Wrapping every field in `Optional` does not make a schema any more accurate.
 
-### 4.3. Jackson và giá trị null
+### 4.3. Jackson and Null Values
 
-Khi client chuyển đổi JSON bằng Jackson 2.x, có thể kiểm soát một số hành vi theo property:
+When the client converts JSON with Jackson 2.x, you can control some per-property behaviors:
 
 ```java
 import com.fasterxml.jackson.annotation.JsonSetter;
@@ -325,47 +325,47 @@ public class StrictApiKeyDto {
 }
 ```
 
-Trong Jackson 2.x, `Nulls.FAIL` có thể làm bước deserialize từ chối **JSON null tường minh** ở property đó. Điều này **không đồng nghĩa** một key bị thiếu sẽ bị từ chối; setter có thể không được gọi khi key không xuất hiện. Vì vậy vẫn cần validation hậu ánh xạ:
+In Jackson 2.x, `Nulls.FAIL` can make deserialization reject an **explicit JSON null** on that property. This does **not** mean an absent key will be rejected; the setter may never be invoked when the key is omitted. Post-mapping validation is therefore still required:
 
 ```java
 if (dto.getApiKey() == null || dto.getApiKey().isBlank()) {
-    throw new IllegalStateException("api_key bắt buộc");
+    throw new IllegalStateException("api_key is required");
 }
 ```
 
-Nếu dùng `@JsonProperty(required = true)`, đừng giả định mọi kiểu JavaBean và mọi cấu hình Jackson sẽ áp dụng ràng buộc thiếu-field giống nhau; hành vi với constructor/creator properties có thể khác với setter thông thường. Hãy xác minh trên phiên bản mapper thực tế.
+If using `@JsonProperty(required = true)`, do not assume every JavaBean style and Jackson configuration enforces missing-field constraints identically; behavior with constructor/creator properties can differ from plain setters. Verify on the actual mapper version in use.
 
-**Quan trọng:** những annotation trên chỉ tác động khi quá trình ánh xạ dùng bộ chuyển đổi hỗ trợ Jackson tương ứng. Không mặc định một `ObjectMapper` tạo riêng cho MVC cũng là instance Spring Vault đang sử dụng.
+**Important:** these annotations only take effect when mapping uses a converter that supports the corresponding Jackson features. Never assume an `ObjectMapper` created separately for MVC is the same instance Spring Vault uses.
 
-## 5. Chọn chính sách mặc định: mặc định an toàn hoặc từ chối
+## 5. Choosing a Default Policy: Safe Defaults or Rejection
 
-Giá trị mặc định có thể giảm lỗi cấu hình cho một số trường **không nhạy cảm** như timeout; đồng thời có thể che sự cố nghiêm trọng nếu áp dụng nhầm cho API key hoặc quyền truy cập.
+Default values can reduce configuration errors for certain **non-sensitive** fields such as timeouts, yet can mask serious incidents if misapplied to API keys or access controls.
 
-| Trường | Chính sách minh họa | Lý do |
+| Field | Illustrative Policy | Rationale |
 |---|---|---|
-| `api_key` | Bắt buộc, từ chối thiếu/null/rỗng | Không được sử dụng token mặc định hay credential cứng |
-| `endpoint` | Bắt buộc, xác thực HTTPS và host | Không tự gửi secrets đến đích không xác định |
-| `timeout_seconds` | Có thể mặc định khi **thiếu key**, nhưng từ chối khi key tồn tại với null/sai kiểu | Hỗ trợ cấu hình cũ mà vẫn phát hiện dữ liệu được ghi không hợp lệ |
-| `regions` | Bắt buộc, array không rỗng | Dịch vụ ví dụ cần ít nhất một vùng |
-| `description` | Tùy chọn; thiếu và null đều được chấp nhận | Chỉ là metadata phục vụ diễn giải nội bộ |
-| `enabled` | Tùy chính sách; thường nên yêu cầu Boolean tường minh nếu điều khiển hành vi nhạy cảm | Tránh tự biến thiếu key thành false/true gây lệch chức năng |
+| `api_key` | Required; reject missing/null/blank | Never fall back to a default token or hardcoded credential |
+| `endpoint` | Required; validate HTTPS and host | Never send secrets to an unverified destination |
+| `timeout_seconds` | May default when **key is missing**, yet reject when key exists with null/wrong type | Supports legacy configs while still catching invalid writes |
+| `regions` | Required; non-empty array | The example service needs at least one region |
+| `description` | Optional; both missing and null accepted | Purely descriptive internal metadata |
+| `enabled` | Policy-dependent; generally require an explicit Boolean if controlling sensitive behavior | Avoid turning a missing key into false/true and altering behavior silently |
 
-Lưu ý **default-on-missing** khác **default-on-null**. Không viết:
+Note that **default-on-missing** differs from **default-on-null**. Do not write:
 
 ```java
-// Không dùng cho field cần phân biệt thiếu với null:
+// Do not use for fields that must distinguish missing from null:
 Object rawTimeout = data.getOrDefault("timeout_seconds", 10);
 ```
 
-`Map.getOrDefault(...)` trả về giá trị `null` khi key **có mặt** với giá trị null; nó chỉ lấy mặc định nếu key thiếu. Mã này không “sửa” được một key null, cũng không xác thực rằng key chứa number hợp lệ. Tự viết `value == null ? default : value` còn nguy hiểm hơn trong trường hợp null phải gây lỗi.
+`Map.getOrDefault(...)` returns `null` when the key **is present** with a null value; it only uses the default when the key is absent. That snippet neither "fixes" a null key nor validates that the key holds a valid number. Writing `value == null ? default : value` is even riskier when null should trigger an error.
 
-## 6. Ví dụ đầy đủ: ánh xạ Map sang cấu hình đã xác thực
+## 6. Complete Example: Mapping a Map to Validated Configuration
 
-Ở ranh giới đọc Vault, có thể chọn đọc `Map` trước để phân biệt presence, sau đó chuyển thành cấu hình ứng dụng có kiểu. Giả sử hợp đồng thanh toán:
+At the Vault read boundary, you can read into a `Map` first to check presence, then convert to a typed application configuration. Suppose the payment contract is:
 
 ```json
 {
-  "api_key": "<gia-tri-bi-mat>",
+  "api_key": "<secret-value>",
   "endpoint": "https://payments.internal.example/api",
   "timeout_seconds": 15,
   "regions": ["ap-southeast-1", "eu-west-1"],
@@ -373,14 +373,14 @@ Object rawTimeout = data.getOrDefault("timeout_seconds", 10);
 }
 ```
 
-Quy tắc:
+Rules:
 
-- `api_key` và `endpoint`: bắt buộc, kiểu String và không rỗng.
-- `regions`: mảng không rỗng, mỗi phần tử là String không trắng.
-- `timeout_seconds`: mặc định 10 giây **chỉ khi thiếu key**; nếu được cung cấp phải là JSON number nguyên trong khoảng 1–120.
-- `description`: tùy chọn; vắng mặt hoặc null được phép, còn giá trị không null phải là String.
+- `api_key` and `endpoint`: required, String type, non-blank.
+- `regions`: non-empty array; every element is a non-blank String.
+- `timeout_seconds`: defaults to 10 seconds **only when the key is absent**; if supplied, must be an integer JSON number within 1–120.
+- `description`: optional; absent or null is allowed, while any non-null value must be a String.
 
-### 6.1. Định nghĩa đầu ra có kiểu
+### 6.1. Defining the Typed Output
 
 ```java
 import java.net.URI;
@@ -401,9 +401,9 @@ public record PaymentSettings(
 }
 ```
 
-Đây là `record` tự định nghĩa với các field đã được chuẩn hóa. Việc ghi đè `toString()` hạn chế rò rỉ `apiKey` khi ghi log dạng chuỗi; vẫn cần **không** tự serialize object này ra log hoặc HTTP response, vì serializer có thể đọc các accessor và ghi trường bí mật.
+This is a custom `record` with normalized fields. Overriding `toString()` prevents leaking `apiKey` during string-based logging; you must still **never** serialize this object directly into logs or HTTP responses, since serializers can invoke accessors and expose secret fields.
 
-### 6.2. Parser kiểm tra cả presence và kiểu dữ liệu
+### 6.2. Parser Checking Both Presence and Data Types
 
 ```java
 import java.math.BigDecimal;
@@ -422,7 +422,7 @@ public final class PaymentSettingsMapper {
 
     public static PaymentSettings from(Map<String, Object> data) {
         if (data == null) {
-            throw new IllegalArgumentException("Thiếu dữ liệu payment");
+            throw new IllegalArgumentException("Missing payment data");
         }
 
         String apiKey = requireText(data, "api_key");
@@ -435,13 +435,13 @@ public final class PaymentSettingsMapper {
 
         if (timeoutSeconds < 1 || timeoutSeconds > 120) {
             throw new IllegalArgumentException(
-                    "timeout_seconds phải nằm trong khoảng 1..120");
+                    "timeout_seconds must be between 1 and 120");
         }
 
         List<String> regions = requireStrings(data, "regions");
         if (regions.isEmpty()) {
             throw new IllegalArgumentException(
-                    "regions phải có ít nhất một phần tử");
+                    "regions must have at least one element");
         }
 
         String description = optionalDescription(data);
@@ -459,12 +459,12 @@ public final class PaymentSettingsMapper {
 
         if (!data.containsKey(key)) {
             throw new IllegalArgumentException(
-                    "Thiếu trường bắt buộc: " + key);
+                    "Missing required field: " + key);
         }
         Object value = data.get(key);
         if (!(value instanceof String text) || text.isBlank()) {
             throw new IllegalArgumentException(
-                    key + " phải là chuỗi không rỗng");
+                    key + " must be a non-empty string");
         }
         return text;
     }
@@ -475,13 +475,13 @@ public final class PaymentSettingsMapper {
         Object value = data.get(key);
         if (!(value instanceof Number number)) {
             throw new IllegalArgumentException(
-                    key + " phải là JSON number nguyên");
+                    key + " must be an integer JSON number");
         }
         try {
             return new BigDecimal(number.toString()).intValueExact();
         } catch (ArithmeticException | NumberFormatException ex) {
             throw new IllegalArgumentException(
-                    key + " phải là số nguyên hợp lệ");
+                    key + " must be a valid integer");
         }
     }
 
@@ -491,7 +491,7 @@ public final class PaymentSettingsMapper {
         Object value = data.get(key);
         if (!(value instanceof List<?> raw)) {
             throw new IllegalArgumentException(
-                    key + " phải là JSON array");
+                    key + " must be a JSON array");
         }
 
         List<String> result = new ArrayList<>();
@@ -499,7 +499,7 @@ public final class PaymentSettingsMapper {
             Object element = raw.get(index);
             if (!(element instanceof String text) || text.isBlank()) {
                 throw new IllegalArgumentException(
-                        key + "[" + index + "] phải là chuỗi không rỗng");
+                        key + "[" + index + "] must be a non-empty string");
             }
             result.add(text);
         }
@@ -514,7 +514,7 @@ public final class PaymentSettingsMapper {
         Object value = data.get("description");
         if (!(value instanceof String description)) {
             throw new IllegalArgumentException(
-                    "description phải là chuỗi hoặc null");
+                    "description must be a string or null");
         }
         return description;
     }
@@ -525,27 +525,27 @@ public final class PaymentSettingsMapper {
             uri = URI.create(text);
         } catch (IllegalArgumentException ex) {
             throw new IllegalArgumentException(
-                    "endpoint không đúng định dạng URI");
+                    "endpoint is not a valid URI");
         }
 
         if (!"https".equalsIgnoreCase(uri.getScheme())
                 || uri.getHost() == null
                 || uri.getUserInfo() != null) {
             throw new IllegalArgumentException(
-                    "endpoint phải là HTTPS URL có host hợp lệ");
+                    "endpoint must be an HTTPS URL with a valid host");
         }
         return uri;
     }
 }
 ```
 
-Hàm `requireInt()` chấp nhận các Java subtype của `Number` nhưng kiểm tra tính nguyên và phạm vi `int` bằng `BigDecimal.intValueExact()`. Đây là kiểm tra **sau deserialize**: nếu bộ giải mã đã làm mất độ chính xác JSON number trước đó, phương thức này không khôi phục được giá trị gốc. Với dữ liệu tài chính hoặc số quan trọng, cần chọn kiểu và quy tắc JSON mapper phù hợp ngay từ đầu.
+`requireInt()` accepts Java subtypes of `Number` while enforcing integrality and `int` range using `BigDecimal.intValueExact()`. This is a **post-deserialization** check: if the decoder already lost JSON number precision earlier, this method cannot recover the original value. For financial data or critical numbers, choose precision-preserving types and JSON mapper rules from the beginning.
 
-Hàm `requireStrings()` sử dụng `List<?>` để kiểm tra từng phần tử, tránh ép `Object` trực tiếp sang `List<String>` không có xác minh runtime. Với DTO và nested object khác, áp dụng cùng nguyên tắc cho từng cấp.
+`requireStrings()` uses `List<?>` to validate each element, avoiding casting `Object` directly to `List<String>` without runtime verification. For DTOs and other nested objects, apply the same principle at every level.
 
-Để tránh mở ra host không mong đợi trong hệ thống thật, `requireHttpsEndpoint()` có thể cần thêm allowlist host, kiểm tra port, path, query hoặc fragment. Ví dụ chỉ thể hiện một số điều kiện tối thiểu để minh họa validation.
+To avoid opening connections to unexpected hosts in production systems, `requireHttpsEndpoint()` may also need a host allowlist and checks on port, path, query, or fragment. The example shows minimal conditions purely to illustrate validation.
 
-### 6.3. Đặt parser tại ranh giới Spring Vault
+### 6.3. Placing the Parser at the Spring Vault Boundary
 
 ```java
 import org.springframework.vault.core.VaultKeyValueOperations;
@@ -567,7 +567,7 @@ public final class PaymentSettingsProvider {
 
         if (response == null || response.getData() == null) {
             throw new IllegalStateException(
-                    "Không tìm thấy payment secret bắt buộc");
+                    "Required payment secret not found");
         }
 
         return PaymentSettingsMapper.from(
@@ -576,49 +576,49 @@ public final class PaymentSettingsProvider {
 }
 ```
 
-`PaymentSettingsProvider` có trách nhiệm truy cập Vault và trả cấu hình đã kiểm tra. Service thanh toán chỉ cần `PaymentSettings`, không phải biết `Map`, cấu trúc JSON `data.data` hoặc đường dẫn KV. Với cấu hình quan trọng, ứng dụng phải quyết định rõ **lúc nào đọc lại** dữ liệu sau rotation và có được giữ bản cấu hình gần nhất hay không; generic/DTO tự nó không làm mới giá trị.
+`PaymentSettingsProvider` is responsible for accessing Vault and returning validated configuration. The payment service only needs `PaymentSettings`, without knowing about `Map`, `data.data` JSON wrappers, or KV paths. For critical configuration, the application must decide explicitly **when to re-read** data after rotation and whether a previously validated snapshot may be retained; generics/DTOs do not refresh values by themselves.
 
-## 7. Khi JSON đổi cấu trúc: các loại thay đổi schema
+## 7. When JSON Changes Structure: Types of Schema Changes
 
-Các secrets trong Vault có thể được cập nhật bởi công cụ triển khai, pipeline, nhà vận hành hoặc phiên bản ứng dụng khác. **Schema** là hợp đồng về tên field, kiểu, bắt buộc/tùy chọn và cấu trúc lồng nhau; Vault KV lưu dữ liệu nhưng không tự áp đặt toàn bộ hợp đồng đó cho DTO Java.
+Secrets in Vault may be updated by deployment tools, pipelines, operators, or different application versions. A **schema** is the contract governing field names, types, required/optional status, and nesting; Vault KV stores the data without automatically enforcing that full contract on Java DTOs.
 
-| Loại thay đổi | Ví dụ cũ → mới | Rủi ro với ứng dụng cũ |
+| Change Type | Old → New Example | Risk for Older Applications |
 |---|---|---|
-| Thêm field tùy chọn | Thêm `description` | Mapper strict có thể từ chối key lạ |
-| Thêm field bắt buộc | Thêm `tenant_id` | Client cũ không cung cấp; client mới có thể từ chối dữ liệu cũ |
-| Đổi tên key | `timeout_seconds` → `connect_timeout_seconds` | Getter cũ nhận null hoặc dùng mặc định sai |
-| Đổi kiểu | `"15"` → `15` | Phụ thuộc coercion policy, có thể lỗi khi deserialize |
-| Đổi cấp lồng nhau | `db_url` → `database.url` | DTO/map cũ không tìm thấy field |
-| Đổi ý nghĩa | `timeout_seconds` thực tế chuyển thành milliseconds | Dữ liệu nhìn vẫn là số nhưng đơn vị bị hiểu sai |
-| Thu hẹp tập giá trị | `region` chỉ chấp nhận một số vùng | Dữ liệu cũ còn đúng kiểu nhưng không hợp lệ nghiệp vụ |
-| Xóa field | Bỏ `api_key` hoặc `regions` | Thiếu cấu hình có thể gây lỗi khởi động hoặc hành vi không an toàn |
+| Add optional field | Add `description` | Strict mappers may reject unknown keys |
+| Add required field | Add `tenant_id` | Older clients do not supply it; newer clients may reject old data |
+| Rename key | `timeout_seconds` → `connect_timeout_seconds` | Older getters receive null or fall back to wrong defaults |
+| Change type | `"15"` → `15` | Depends on coercion policy; deserialization may fail |
+| Change nesting depth | `db_url` → `database.url` | Older DTO/map cannot find the field |
+| Change meaning | `timeout_seconds` effectively becomes milliseconds | Data still looks numeric, but the unit is misinterpreted |
+| Narrow value domain | `region` accepts only a subset of regions | Legacy data has the right type yet is invalid for business rules |
+| Remove field | Drop `api_key` or `regions` | Missing configuration can cause startup failures or unsafe behavior |
 
-Tương thích schema không đồng nghĩa JSON “vẫn deserialize được”. Một số thay đổi **cú pháp trông giống nhau nhưng ngữ nghĩa khác**: ví dụ đổi đơn vị thời gian từ giây sang mili giây khi giữ nguyên tên key sẽ âm thầm làm ứng dụng chạy sai.
+Schema compatibility does not merely mean JSON "still deserializes". Some changes **look identical syntactically yet differ semantically**: for example, changing a time unit from seconds to milliseconds while keeping the same key name silently breaks application behavior.
 
-### 7.1. Phân biệt schema version với KV v2 version
+### 7.1. Distinguishing Schema Version from KV v2 Version
 
-KV v2 có metadata phiên bản lưu trữ, ví dụ `metadata.version = 7`. Đây là thông tin lịch sử ghi secret, **không phải** mã phiên bản hợp đồng dữ liệu của ứng dụng. Một lần xoay vòng giá trị `api_key` có thể tạo phiên bản KV mới dù schema không đổi.
+KV v2 maintains storage version metadata, such as `metadata.version = 7`. This records write history, **not** the application's data contract version. Rotating `api_key` creates a new KV version even when the schema has not changed.
 
-Nếu cần quản lý schema tường minh, có thể đặt `schema_version` ngay trong **dữ liệu nghiệp vụ**:
+If explicit schema versioning is needed, place `schema_version` directly inside the **business data**:
 
 ```json
 {
   "schema_version": 2,
-  "api_key": "<gia-tri-bi-mat>",
+  "api_key": "<secret-value>",
   "endpoint": "https://payments.internal.example",
   "connect_timeout_seconds": 15
 }
 ```
 
-Trường này có quy tắc riêng: số nguyên thuộc tập phiên bản đã hỗ trợ, không phải metadata của Vault. Không nên tự động cho rằng `metadata.version == schema_version`.
+This field follows its own rules: an integer within the supported version set, separate from Vault metadata. Never assume `metadata.version == schema_version`.
 
-## 8. Đổi tên field trong giai đoạn chuyển tiếp
+## 8. Renaming Fields During a Transition Period
 
-Giả sử version cũ lưu `timeout_seconds`, version mới lưu `connect_timeout_seconds`. Trong khoảng thời gian triển khai cuốn chiếu (*rolling upgrade*), adapter cần xử lý dữ liệu cũ và mới.
+Suppose the old version stored `timeout_seconds`, and the new version stores `connect_timeout_seconds`. During a *rolling upgrade*, the adapter must handle both old and new payloads.
 
-### 8.1. Kiểm tra presence trước khi chọn tên
+### 8.1. Checking Presence Before Choosing a Name
 
-Không nên âm thầm đọc key mới rồi fallback về key cũ khi key mới **có mặt nhưng null**; đó có thể là cấu hình sai cần được phát hiện.
+Do not silently read the new key and fall back to the old key when the new key **is present with null**; that could indicate broken configuration that needs to be caught.
 
 ```java
 static int readMigratingTimeout(Map<String, Object> data) {
@@ -627,7 +627,7 @@ static int readMigratingTimeout(Map<String, Object> data) {
 
     if (hasOld && hasNew) {
         throw new IllegalArgumentException(
-                "Hai tên timeout cùng xuất hiện trong secret");
+                "Both timeout names appear simultaneously in secret");
     }
 
     if (hasNew) {
@@ -638,17 +638,17 @@ static int readMigratingTimeout(Map<String, Object> data) {
     }
 
     throw new IllegalArgumentException(
-            "Thiếu cấu hình timeout bắt buộc");
+            "Missing required timeout configuration");
 }
 ```
 
-`requireInt` ở đây là helper có cùng hợp đồng như trong `PaymentSettingsMapper`, được đặt trong cùng lớp mapper hoặc dùng một utility phù hợp. Nó từ chối null, chuỗi và số không nguyên; không mặc định khi key đã có mặt với dữ liệu sai.
+`requireInt` here is a helper sharing the same contract as in `PaymentSettingsMapper`, placed in the same mapper class or a suitable utility. It rejects nulls, strings, and non-integers, and never falls back to a default when the key is present with invalid data.
 
-Một số hệ thống có thể chọn chính sách “key mới được ưu tiên nếu cả hai cùng tồn tại”. Nếu vậy, phải mô tả rõ cách kiểm tra **hai giá trị có mâu thuẫn** hay không, cách ghi cảnh báo an toàn và thời điểm loại bỏ tên cũ. Ví dụ trên chọn phương án nghiêm ngặt: từ chối đồng thời hai key để tránh thứ tự ngầm.
+Some systems adopt a policy where "the new key wins if both exist". If so, explicitly specify how to check whether **the two values conflict**, how to log safe warnings, and when to retire the old name. The example above uses the strict approach: rejecting simultaneous keys to avoid implicit precedence.
 
-### 8.2. Dùng `@JsonAlias` cho DTO khi không cần phát hiện xung đột
+### 8.2. Using `@JsonAlias` on DTOs When Conflict Detection Is Not Required
 
-Với Jackson 2.x:
+With Jackson 2.x:
 
 ```java
 import com.fasterxml.jackson.annotation.JsonAlias;
@@ -672,22 +672,22 @@ public class TimeoutDto {
 }
 ```
 
-`@JsonAlias` hỗ trợ nhận tên thay thế khi deserialize; khi serialize theo quy tắc thông thường, tên chính là `connect_timeout_seconds`. Nhưng alias không tự **phát hiện hai key có mặt đồng thời** theo hợp đồng riêng, cũng không chuyển secret đã lưu sang schema mới. Khi cần phát hiện presence và xung đột tên, hãy kiểm tra ở mức Map hoặc JSON tree **trước** khi gộp alias vào một property.
+`@JsonAlias` accepts alternative names during deserialization; under normal serialization rules, the primary name is `connect_timeout_seconds`. However, aliases do not **detect two keys present at the same time** under custom rules, nor do they migrate stored secrets to the new schema. When you need presence and conflict detection, inspect at the Map or JSON tree level **before** aliases merge into one property.
 
-### 8.3. Quy trình triển khai thay đổi an toàn
+### 8.3. Safe Change Rollout Process
 
-1. **Xác định các bên đọc/ghi** secret, phiên bản ứng dụng đang chạy và schema hiện hành.
-2. **Cập nhật phía đọc tương thích trước:** cho phép dữ liệu cũ và mới nhưng kiểm tra rõ xung đột, null, kiểu và phạm vi.
-3. **Triển khai phía ghi schema mới:** thống nhất key chuẩn và cách xử lý các field cũ; không để hai bên ghi tranh nhau đổi schema.
-4. **Kiểm thử triển khai cuốn chiếu:** xác minh cả ứng dụng cũ đang chạy và ứng dụng mới đọc được dữ liệu trong giai đoạn chuyển.
-5. **Quan sát lỗi không lộ secrets:** đo tỷ lệ lỗi schema, thiếu key và thất bại đọc Vault; không log payload.
-6. **Gỡ hỗ trợ tên cũ:** khi tất cả bên đọc đã được nâng cấp, xóa alias và quy tắc legacy.
+1. **Identify all readers and writers** of the secret, running application versions, and the active schema.
+2. **Deploy compatible readers first:** support both old and new data while validating conflicts, nulls, types, and ranges.
+3. **Roll out writers using the new schema:** standardize on the canonical key and decide how to handle old fields; avoid competing writers changing schemas inconsistently.
+4. **Test rolling deployments:** verify both existing old instances and new instances read data successfully during the transition.
+5. **Monitor errors without exposing secrets:** track schema error rates, missing keys, and Vault read failures; never log payloads.
+6. **Remove legacy name support:** once all readers are upgraded, remove aliases and legacy rules.
 
-Giá trị `api_key` có thể bị rotation trong cùng giai đoạn này; hãy quản lý rotation như một thay đổi giá trị có vòng đời riêng, thay vì coi mỗi lần KV version tăng là một migration schema.
+`api_key` values may rotate during this same window; manage rotation as a separate value lifecycle rather than treating every KV version increment as a schema migration.
 
-## 9. Thay đổi cấu trúc lồng nhau: tránh flatten sai ngữ nghĩa
+## 9. Changing Nested Structures: Avoid Semantically Wrong Flattening
 
-Một secret cũ có:
+An older secret has:
 
 ```json
 {
@@ -696,7 +696,7 @@ Một secret cũ có:
 }
 ```
 
-Phiên bản mới:
+The new version:
 
 ```json
 {
@@ -709,15 +709,15 @@ Phiên bản mới:
 }
 ```
 
-Đây là thay đổi **độ sâu JSON**, không chỉ quy ước `snake_case` → `camelCase`. Một naming strategy thông thường không biến `"database_url"` thành `"database": {"url": ...}`. Cần DTO lồng nhau hoặc hàm chuyển cấu trúc tường minh.
+This changes **JSON depth**, not merely a `snake_case` → `camelCase` convention. A standard naming strategy will not convert `"database_url"` into `"database": {"url": ...}`. You need nested DTOs or an explicit structural mapping function.
 
-Ví dụ đọc một object nested an toàn:
+Example of safely reading a nested object:
 
 ```java
 static Map<?, ?> requireObject(Object value, String path) {
     if (!(value instanceof Map<?, ?> object)) {
         throw new IllegalArgumentException(
-                path + " phải là JSON object");
+                path + " must be a JSON object");
     }
     return object;
 }
@@ -730,95 +730,95 @@ Map<?, ?> pool = requireObject(
 Object maxSize = pool.get("max_size");
 if (!(maxSize instanceof Number)) {
     throw new IllegalArgumentException(
-            "database.pool.max_size phải là number");
+            "database.pool.max_size must be a number");
 }
 ```
 
-Đoạn trên minh họa kiểm tra cấu trúc từng cấp; nó chưa xác thực `maxSize` là số nguyên dương hoặc nằm trong giới hạn mong muốn. Khi cần những ràng buộc đó, hãy dùng helper chuyển số có kiểm tra chính xác và bổ sung validation.
+This snippet demonstrates level-by-level structural validation; it does not yet verify that `maxSize` is a positive integer or within expected limits. When those constraints are needed, use an exact integer conversion helper and add validation.
 
-**Đừng nhầm key có dấu chấm với object lồng nhau.** `"database.pool.max_size"` là một key JSON literal, khác với ba cấp `database → pool → max_size`. Muốn hỗ trợ cả schema cũ và mới phải xác định rõ cấu trúc tại mỗi phiên bản.
+**Do not confuse dotted keys with nested objects.** `"database.pool.max_size"` is a single literal JSON key, unlike three nested levels `database → pool → max_size`. Supporting both old and new schemas requires defining the exact structure for each version.
 
-## 10. KV v2: thay đổi dữ liệu, phiên bản và thao tác ghi
+## 10. KV v2: Data Changes, Versions, and Write Operations
 
-Khi xử lý schema evolution trên KV v2, cần phân biệt **đọc và ghi nội dung** với **đọc metadata phiên bản**:
+When handling schema evolution on KV v2, distinguish **reading and writing secret contents** from **reading version metadata**:
 
-| Khái niệm | Vai trò | Lưu ý |
+| Concept | Role | Notes |
 |---|---|---|
-| KV v2 `data` | Các field secret do ứng dụng đọc | Có thể thay đổi schema theo bên ghi |
-| KV v2 `metadata.version` | Phiên bản lưu trữ sau các lần ghi | Không tự là `schema_version` nghiệp vụ |
-| CAS (*check-and-set*) | Điều kiện bảo vệ ghi trong môi trường có cạnh tranh | Cần xác định phiên bản mong đợi, không ghi đè thiếu kiểm soát |
-| Ghi toàn bộ nội dung | Có thể thay toàn bộ tập key của phiên bản mới tùy API | Cẩn thận đánh rơi các field không được bên ghi giữ lại |
-| PATCH với semantics phù hợp | Sửa một phần dữ liệu theo API được hỗ trợ | Không đồng nhất mọi `put` với `patch`; cần kiểm tra null/xóa trường và quyền |
-| Xóa mềm/xóa version hoặc hủy version | Thay đổi khả năng đọc phiên bản secret | Không chỉ là một trường JSON thiếu trong payload |
+| KV v2 `data` | Secret fields read by the application | Schema can change depending on writers |
+| KV v2 `metadata.version` | Storage revision incremented across writes | Not automatically the business `schema_version` |
+| CAS (*check-and-set*) | Write guard under concurrent writers | Specify the expected version instead of overwriting blindly |
+| Full-content writes | May replace the entire key set of the new version depending on API | Be careful not to drop fields unknown to an older writer |
+| PATCH with appropriate semantics | Modifies part of the data via supported APIs | Do not equate every `put` with `patch`; verify null/field-removal semantics and permissions |
+| Soft delete, version delete, or destroy | Alters readability of a secret version | Not equivalent to a missing JSON field in a payload |
 
-**Ví dụ rủi ro khi ghi:** một công cụ cũ chỉ biết `api_key` và `endpoint`, trong khi bản mới còn có `retry_policy`. Nếu công cụ cũ ghi **toàn bộ** map chỉ với hai field, secret phiên bản mới có thể mất `retry_policy`. Ứng dụng đọc sau đó thấy “thiếu trường” dù lỗi bắt nguồn từ cơ chế ghi.
+**Example write risk:** an older tool knows only `api_key` and `endpoint`, while the newer version also contains `retry_policy`. If the older tool writes the **entire** map with only two fields, the new secret version loses `retry_policy`. Downstream readers then report a "missing field" even though the root cause is the write mechanism.
 
-Trước khi thay đổi schema trên KV v2:
+Before changing schemas in KV v2:
 
-- Chọn API ghi phù hợp: thay toàn bộ hay sửa một phần theo semantics thực tế của engine và Spring Vault.
-- Phối hợp bên ghi/bên đọc, nhất là trong rolling deployment.
-- Sử dụng CAS hoặc cơ chế đồng bộ ghi khi có nhiều writer, nếu hệ thống yêu cầu tránh lost update.
-- Kiểm tra trạng thái phiên bản, quyền đọc/ghi và cách phục hồi bản trước trong môi trường thử nghiệm.
-- Tránh xem việc một phiên bản bị xóa/hủy hoặc bị policy từ chối là trường hợp tương đương JSON `null`.
+- Choose the right write API: full replacement vs. partial update according to the actual semantics of the engine and Spring Vault.
+- Coordinate writers and readers, especially during rolling deployments.
+- Use CAS or write synchronization when multiple writers exist if lost updates must be prevented.
+- Verify version states, read/write policies, and rollback procedures in a test environment.
+- Avoid treating a deleted/destroyed version or policy denial as equivalent to JSON `null`.
 
-Nếu cần đọc một **phiên bản KV v2 cụ thể**, dùng API tương ứng, chẳng hạn `VaultVersionedKeyValueOperations`, theo tài liệu phiên bản Spring Vault của dự án. Với bài học ánh xạ này, `kv.get(path)` minh họa việc đọc dữ liệu logic thông thường.
+If you need to read a **specific KV v2 version**, use the corresponding API, such as `VaultVersionedKeyValueOperations`, per your project's Spring Vault documentation. In this mapping lesson, `kv.get(path)` illustrates standard logical data reads.
 
-## 11. Phân loại lỗi để hệ thống có thể chẩn đoán
+## 11. Categorizing Errors So the System Remains Diagnosable
 
-| Nhóm lỗi | Dấu hiệu | Xử lý phù hợp |
+| Error Category | Symptoms | Appropriate Handling |
 |---|---|---|
-| Không có path/secret | `kv.get(path)` không có phản hồi đọc được | Báo thiếu cấu hình bắt buộc, xem lại mount và path |
-| Không đủ quyền hoặc xác thực lỗi | Vault trả 403 hoặc lỗi authentication | Kiểm tra workload identity, token lifecycle và Vault policy |
-| Lỗi vận chuyển/TLS/server | Exception HTTP/I/O/TLS | Theo dõi tính sẵn sàng kết nối, dùng retry có kiểm soát khi phù hợp |
-| Dữ liệu thiếu key | `!data.containsKey(key)` | Áp dụng default **chỉ** nếu schema cho phép; còn lại fail fast |
-| JSON null tường minh | `containsKey(key) && get(key) == null` | Chấp nhận, từ chối hoặc hiểu là lệnh xóa theo hợp đồng cụ thể |
-| Dữ liệu sai kiểu | Chuỗi thay vì number, list thay vì object | Từ chối/convert theo schema và policy coercion |
-| DTO ánh xạ xong nhưng sai nghiệp vụ | Timeout âm, URI không HTTPS, danh sách rỗng | Validation và chuẩn hóa trước khi tạo client |
-| Schema thay đổi chưa tương thích | Key đổi tên, nested object mới | Adapter migration, kiểm thử cả phiên bản cũ và mới |
-| Credentials hết hiệu lực | Secret đã rotate hoặc lease/token hết hạn | Cập nhật bản cấu hình đang sử dụng, xử lý lifecycle tương ứng |
+| Missing path/secret | `kv.get(path)` returns no readable response | Report missing required configuration; verify mount and path |
+| Insufficient permissions or auth failure | Vault returns 403 or authentication fails | Inspect workload identity, token lifecycle, and Vault policy |
+| Transport/TLS/server error | HTTP/I/O/TLS exception | Monitor connectivity health; use bounded retries when appropriate |
+| Missing key in payload | `!data.containsKey(key)` | Apply default **only** if permitted by schema; otherwise fail fast |
+| Explicit JSON null | `containsKey(key) && get(key) == null` | Accept, reject, or interpret as deletion per contract |
+| Wrong data type | String instead of number, list instead of object | Reject/convert per schema and coercion policy |
+| Mapped DTO violates business rules | Negative timeout, non-HTTPS URI, empty list | Validate and normalize before building the client |
+| Incompatible schema change | Renamed key, new nested object | Adapter migration; test both old and new versions |
+| Expired credentials | Secret rotated or lease/token expired | Refresh active configuration and handle lifecycle accordingly |
 
-Không dùng:
+Never write:
 
 ```java
 try {
     return readAndMapFromVault();
 } catch (Exception ignored) {
-    return defaultCredentials(); // Không an toàn cho secrets bắt buộc.
+    return defaultCredentials(); // Unsafe for required secrets.
 }
 ```
 
-Một chiến lược sử dụng cấu hình đã kiểm tra gần nhất (*last known good*) có thể phù hợp cho một số hệ thống cần độ sẵn sàng cao, nhưng phải có giới hạn thời gian, chính sách rotation, giám sát và tiêu chí an toàn được thiết kế riêng. Không biến nó thành fallback mặc định cho mọi lỗi.
+A *last known good* strategy using previously validated configuration may fit certain high-availability systems, provided time limits, rotation policies, monitoring, and safety criteria are explicitly designed. Never make it an indiscriminate fallback for every error.
 
-### 11.1. Ghi log và thông điệp lỗi
+### 11.1. Logging and Error Messages
 
-Không ghi toàn bộ `VaultResponse`, `Map`, DTO hoặc `PaymentSettings` ra log nếu chứa API key/password/token. `record.toString()`, Lombok `@Data` và serializer có thể tự đưa tất cả trường vào log. Tránh đưa giá trị URI hoặc JSON raw vào exception nếu có khả năng chứa thông tin nhạy cảm.
+Never write full `VaultResponse`, `Map`, DTO, or `PaymentSettings` objects to logs if they contain API keys, passwords, or tokens. `record.toString()`, Lombok `@Data`, and serializers can automatically dump every field into logs. Avoid embedding raw URIs or raw JSON in exceptions if they might contain sensitive values.
 
-Thông tin có thể ghi theo chính sách vận hành: loại thao tác, kết quả thành công/thất bại, nhóm lỗi, thời lượng, request ID Vault được kiểm soát và **tên trường schema** không chứa secret. Nếu sử dụng metadata cho quan sát, phải kiểm tra liệu giá trị metadata hoặc warnings có chứa dữ liệu nhạy cảm hay không.
+Information permitted under operational policies includes: operation type, success/failure status, error category, duration, controlled Vault request IDs, and **schema field names** containing no secrets. When using metadata for observability, verify whether metadata values or warnings might carry sensitive data.
 
-## 12. Kiểm thử riêng parser: missing, null và schema migration
+## 12. Testing the Parser Independently: Missing, Null, and Schema Migration
 
-Tách `PaymentSettingsMapper.from(Map<String, Object>)` khỏi phần gọi Vault cho phép kiểm thử quy tắc dữ liệu mà không cần server hoặc token thật.
+Separating `PaymentSettingsMapper.from(Map<String, Object>)` from Vault calls lets you test data rules without a real server or token.
 
-### 12.1. Ma trận kiểm thử
+### 12.1. Test Matrix
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected Outcome |
 |---|---|
-| Đủ trường, đúng kiểu | Tạo `PaymentSettings` hợp lệ |
-| Thiếu `api_key` | Từ chối, không dùng secret mặc định |
-| `api_key` có JSON null | Từ chối |
-| `api_key` là chuỗi trắng | Từ chối |
-| Thiếu `timeout_seconds` | Sử dụng default 10 giây theo hợp đồng ví dụ |
-| `timeout_seconds` có JSON null | Từ chối, không dùng default |
-| `timeout_seconds` là chuỗi `"15"` | Từ chối vì schema yêu cầu number |
-| `timeout_seconds` là `2.5` hoặc số ngoài phạm vi | Từ chối |
-| Thiếu `regions` hoặc `regions: []` | Từ chối |
-| `regions` chứa số, object hoặc null | Từ chối và chỉ rõ vị trí lỗi |
-| Thiếu `description` hoặc có `description: null` | Chấp nhận, chuẩn hóa thành `null` |
-| `description` là object | Từ chối |
-| Có cả `timeout_seconds` và `connect_timeout_seconds` trong migration | Từ chối theo chính sách không cho xung đột |
-| Đổi `database_url` thành object `database` | Cần adapter schema tương ứng; không suy từ naming strategy |
+| All fields present with valid types | Creates a valid `PaymentSettings` |
+| Missing `api_key` | Rejected; never uses a default secret |
+| `api_key` set to JSON null | Rejected |
+| `api_key` is whitespace-only | Rejected |
+| Missing `timeout_seconds` | Uses 10-second default per example contract |
+| `timeout_seconds` set to JSON null | Rejected; does not use default |
+| `timeout_seconds` is string `"15"` | Rejected because schema requires a number |
+| `timeout_seconds` is `2.5` or out of range | Rejected |
+| Missing `regions` or `regions: []` | Rejected |
+| `regions` contains a number, object, or null | Rejected with exact failing index |
+| Missing `description` or `description: null` | Accepted and normalized to `null` |
+| `description` is an object | Rejected |
+| Both `timeout_seconds` and `connect_timeout_seconds` present during migration | Rejected per no-conflict policy |
+| `database_url` changed to `database` object | Requires matching schema adapter; not derived from naming strategy |
 
-### 12.2. Ví dụ JUnit 5 kiểm tra hành vi có ý nghĩa
+### 12.2. JUnit 5 Example Verifying Meaningful Behavior
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -889,26 +889,26 @@ class PaymentSettingsMapperTest {
 }
 ```
 
-Dùng `LinkedHashMap` để có thể lưu JSON null trong dữ liệu thử; `Map.of(...)` của Java không chấp nhận key/value null. Các test trên kiểm tra hành vi **presence/default/validation**, không chỉ kiểm tra DTO có setter. Chỉ dùng dữ liệu giả, không đưa giá trị secret vào assertion message hoặc snapshot.
+Use `LinkedHashMap` so test data can store JSON null; Java's `Map.of(...)` rejects null keys and values. These tests verify **presence/default/validation** behavior rather than merely testing DTO setters. Use dummy data only, and never put secret values in assertion messages or snapshots.
 
-### 12.3. Kiểm thử tích hợp với Vault
+### 12.3. Integration Testing with Vault
 
-Unit test parser không chứng minh việc đọc Vault đã giải mã đúng JSON. Trong môi trường cô lập, có thể chuẩn bị mount KV v2 và workload identity/policy chỉ có quyền cần thiết, sau đó:
+Parser unit tests do not prove that Vault reads decode JSON properly. In an isolated environment, prepare a KV v2 mount and a scoped workload identity/policy, then:
 
-1. Ghi secret dữ liệu giả có key đúng schema, dùng `opsForKeyValue(..., KV_2).get(...)` để đọc.
-2. Kiểm tra cả response rỗng và dữ liệu nghiệp vụ; không làm lộ payload qua log.
-3. Ghi lần lượt secret thiếu key, key null, array sai kiểu, schema cũ và schema mới để xác minh parser/DTO.
-4. Xác minh hành vi khi path không tồn tại, policy từ chối, kết nối bị lỗi, cùng cách phân loại lỗi rõ ràng.
-5. Thử cập nhật KV v2 trong tình huống có nhiều writer nếu ứng dụng dùng CAS/PATCH; kiểm tra không mất các key của schema mới.
-6. Kiểm tra luồng rotation nếu cấu hình được cache hoặc client được khởi tạo một lần rồi giữ thông tin cũ.
+1. Write a dummy secret matching the schema keys and read it using `opsForKeyValue(..., KV_2).get(...)`.
+2. Verify both empty responses and business data handling without exposing payloads in logs.
+3. Write secrets with missing keys, null keys, mistyped arrays, old schemas, and new schemas to verify the parser/DTO.
+4. Verify behavior for nonexistent paths, policy denials, and connection failures alongside clear error classification.
+5. Test concurrent KV v2 updates if the application uses CAS/PATCH; verify fields from the newer schema are not dropped.
+6. Test rotation flows if configuration is cached or clients retain initial settings.
 
-Đối với ứng dụng Java sử dụng Transit hoặc PKI, payload và lifecycle khác KV có thể cần cách mapping riêng; không tái sử dụng mù quáng hợp đồng `PaymentSettings` cho mọi secrets engine.
+For Java applications using Transit or PKI, payloads and lifecycles differ from KV and may require dedicated mapping approaches; do not blindly reuse the `PaymentSettings` contract across all secrets engines.
 
-## 13. Thực hành vận dụng
+## 13. Applied Practice
 
-### Bài tập 1 — Bốn trạng thái của cùng một key
+### Exercise 1 — Four States of the Same Key
 
-Cho bốn object:
+Given four objects:
 
 ```json
 {}
@@ -926,54 +926,54 @@ Cho bốn object:
 {"api_key": "fake-key-for-practice"}
 ```
 
-Hãy mô tả kết quả của `containsKey("api_key")`, `get("api_key")` và `requireText(data, "api_key")` trong từng trường hợp. Giải thích vì sao chỉ gọi `get()` không phân biệt được hai JSON đầu tiên.
+Describe the results of `containsKey("api_key")`, `get("api_key")`, and `requireText(data, "api_key")` in each case. Explain why calling `get()` alone cannot distinguish the first two JSON payloads.
 
-**Gợi ý:** key vắng mặt khiến `containsKey` trả false; key có `null` khiến `containsKey` trả true nhưng `get` vẫn trả null. Hai trường hợp sau có giá trị kiểu String nhưng chỉ chuỗi không rỗng đáp ứng hợp đồng ví dụ.
+**Hint:** an absent key causes `containsKey` to return false; a key set to `null` makes `containsKey` return true while `get` still returns null. The last two cases hold String values, yet only the non-blank string satisfies the example contract.
 
-### Bài tập 2 — Default có điều kiện
+### Exercise 2 — Conditional Defaults
 
-Thiết kế DTO/parser cho các field `enabled`, `batch_size` và `database_password` với quy tắc:
+Design a DTO/parser for `enabled`, `batch_size`, and `database_password` with these rules:
 
-- `enabled` bắt buộc, phải có Boolean true/false tường minh.
-- `batch_size` có default 50 khi **không có key**; nếu có key phải là số nguyên trong khoảng 1–500.
-- `database_password` bắt buộc, không được dùng default và không được rỗng.
+- `enabled` is required and must be an explicit Boolean true/false.
+- `batch_size` defaults to 50 when **the key is absent**; if present, it must be an integer between 1 and 500.
+- `database_password` is required, must have no default, and must not be blank.
 
-Viết test cho JSON `{"enabled": false}`, `{"enabled": null}` và `{"batch_size": null}`. Chỉ ra trường nào phải bị từ chối và lý do.
+Write tests for `{"enabled": false}`, `{"enabled": null}`, and `{"batch_size": null}`. Identify which cases must be rejected and why.
 
-### Bài tập 3 — Rolling migration
+### Exercise 3 — Rolling Migration
 
-Hệ thống cũ dùng:
-
-```json
-{"timeout_seconds": 15, "api_key": "<gia-tri-bi-mat>"}
-```
-
-Hệ thống mới dùng:
+The old system uses:
 
 ```json
-{"connect_timeout_seconds": 15, "api_key": "<gia-tri-bi-mat>"}
+{"timeout_seconds": 15, "api_key": "<secret-value>"}
 ```
 
-Hãy đề xuất chiến lược cập nhật bên đọc, bên ghi, kiểm thử và gỡ alias. Viết logic từ chối khi hai key timeout có mặt đồng thời (kể cả khi một key mang `null`). Giải thích vì sao không nên xem `metadata.version` của KV v2 là schema version.
+The new system uses:
 
-### Bài tập 4 — Nested object thay đổi
+```json
+{"connect_timeout_seconds": 15, "api_key": "<secret-value>"}
+```
 
-Giả sử secret cũ có `"db_url"`, còn secret mới có `"database": {"url": "..."}`. Thiết kế hai DTO hoặc một adapter có kiểm tra presence; từ chối khi không có cả hai biểu diễn hoặc khi cả hai cùng xuất hiện mâu thuẫn. Nêu những kiểm tra cần có cho URL và cách báo lỗi mà không tiết lộ credentials.
+Propose a strategy for updating readers, updating writers, testing, and removing aliases. Write logic that rejects payloads when both timeout keys appear simultaneously (even if one holds `null`). Explain why KV v2's `metadata.version` should not be treated as the schema version.
 
-## 14. Những điểm cần ghi nhớ
+### Exercise 4 — Nested Object Changes
 
-- **Không có phản hồi**, **không có key**, **key có JSON null**, **giá trị rỗng** và **giá trị sai kiểu** là những trạng thái khác nhau cần chính sách rõ ràng.
-- `Map.get()` không phân biệt key thiếu với key null; `Map.containsKey()` hoặc JSON tree/presence tracking giúp giữ thông tin này.
-- DTO có kiểu thuận tiện cho mã nghiệp vụ nhưng các wrapper như `Integer`/`Boolean` thường không phân biệt được thiếu key và JSON null qua giá trị property; vẫn cần validation.
-- Chỉ dùng default cho trường đã được quy định là tùy chọn; **không** mặc định API key, password, token hoặc quyền truy cập.
-- Schema evolution bao gồm tên, kiểu, độ sâu, đơn vị và ý nghĩa field; `@JsonAlias` chỉ là một công cụ nhận tên cũ khi deserialize, không thay thế kế hoạch migration.
-- KV v2 `metadata.version` mô tả phiên bản lưu trữ, khác `schema_version` của dữ liệu nghiệp vụ. Cần cân nhắc semantics ghi toàn bộ/PATCH/CAS để không làm mất field.
-- Lỗi schema phải được phân biệt với lỗi policy, workload authentication, mạng, token/lease và rotation; không log DTO hay JSON chứa secrets.
+Suppose the old secret had `"db_url"`, whereas the new secret has `"database": {"url": "..."}`. Design two DTOs or an adapter with presence checks; reject when neither representation exists or when both appear with conflicting values. List required URL validations and how to report errors without exposing credentials.
 
-## Tài liệu tham khảo
+## 14. Key Takeaways
 
-- [Spring Vault — `VaultKeyValueOperations` API](https://docs.spring.io/spring-vault/docs/current/api/org/springframework/vault/core/VaultKeyValueOperations.html): đọc dữ liệu KV dạng Map hoặc có kiểu.
-- [Spring Vault — `VaultResponseSupport<T>` API](https://docs.spring.io/spring-vault/docs/current/api/org/springframework/vault/support/VaultResponseSupport.html): `getData()` và `getRequiredData()`.
-- [Spring Vault — Vault Secrets Engines](https://docs.spring.io/spring-vault/reference/vault/vault-secret-engines.html): KV v1/KV v2 và API theo phiên bản.
-- [HashiCorp Vault — KV v2 API](https://developer.hashicorp.com/vault/api-docs/secret/kv/kv-v2): `data`, `metadata`, phiên bản, CAS và thao tác đọc/ghi.
-- [Jackson Annotations](https://github.com/FasterXML/jackson-annotations/wiki/Jackson-Annotations): quy tắc `@JsonSetter`, `@JsonProperty` và `@JsonAlias` theo phiên bản.
+- **No response**, **missing key**, **key with JSON null**, **empty value**, and **wrong-type value** are distinct states requiring explicit policies.
+- `Map.get()` does not distinguish missing keys from null keys; `Map.containsKey()` or JSON tree/presence tracking preserves that information.
+- Typed DTOs are convenient for business code, yet wrapper types like `Integer`/`Boolean` usually cannot tell a missing key apart from JSON null via property values alone; validation is still required.
+- Apply defaults only to fields defined as optional; **never** default API keys, passwords, tokens, or access permissions.
+- Schema evolution spans field names, types, nesting depth, units, and semantics; `@JsonAlias` is only a tool for accepting legacy names during deserialization, not a replacement for a migration plan.
+- KV v2 `metadata.version` tracks storage revisions rather than business `schema_version`. Pay attention to full-write/PATCH/CAS semantics to avoid dropping fields.
+- Schema errors must be kept distinct from policy, workload authentication, network, token/lease, and rotation errors; never log DTOs or JSON containing secrets.
+
+## References
+
+- [Spring Vault — `VaultKeyValueOperations` API](https://docs.spring.io/spring-vault/docs/current/api/org/springframework/vault/core/VaultKeyValueOperations.html): reading KV data as a Map or typed object.
+- [Spring Vault — `VaultResponseSupport<T>` API](https://docs.spring.io/spring-vault/docs/current/api/org/springframework/vault/support/VaultResponseSupport.html): `getData()` and `getRequiredData()`.
+- [Spring Vault — Vault Secrets Engines](https://docs.spring.io/spring-vault/reference/vault/vault-secret-engines.html): KV v1/KV v2 and versioned APIs.
+- [HashiCorp Vault — KV v2 API](https://developer.hashicorp.com/vault/api-docs/secret/kv/kv-v2): `data`, `metadata`, versions, CAS, and read/write operations.
+- [Jackson Annotations](https://github.com/FasterXML/jackson-annotations/wiki/Jackson-Annotations): `@JsonSetter`, `@JsonProperty`, and `@JsonAlias` rules by version.

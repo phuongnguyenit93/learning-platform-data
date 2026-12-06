@@ -1,167 +1,167 @@
-# Readiness, liveness và tránh khởi động lại broker sai nguyên nhân
+# Readiness, Liveness, and Avoiding Misguided Broker Restarts
 
-## 1. Bối cảnh và mục tiêu
+## 1. Context and Goals
 
-Bài học nằm trong chương **Triển khai** của module **INTEGRATION_MESSAGING_MESSAGE_BROKER_RABBITMQ**. Trong một hệ thống nhắn tin bất đồng bộ, publisher gửi message qua exchange, queue, binding và routing; Java Client hoặc Spring AMQP tiêu thụ bằng acknowledgements. Độ tin cậy còn phụ thuộc publisher confirms, retry, dead-letter, quorum queues, giới hạn tải, bảo mật và khả năng vận hành cluster. Một health check đặt sai có thể phá hỏng các bảo đảm này dù code publisher/consumer không có lỗi.
+This lesson belongs to the **Deployment** chapter of module **INTEGRATION_MESSAGING_MESSAGE_BROKER_RABBITMQ**. In an asynchronous messaging system, publishers send messages through exchanges, queues, bindings, and routing; Java Client or Spring AMQP consumes with acknowledgements. Reliability also depends on publisher confirms, retries, dead-lettering, quorum queues, load limits, security, and cluster operability. A misconfigured health check can undermine these guarantees even when publisher and consumer code have zero bugs.
 
-Hãy xét một cụm RabbitMQ ba node ở Kubernetes:
+Consider a three-node RabbitMQ cluster in Kubernetes:
 
-- `rabbit@rabbit-0`, `rabbit@rabbit-1` và `rabbit@rabbit-2`, mỗi node có PersistentVolume riêng.
-- Queue `orders.critical` là quorum queue ba members, cần majority **2/3**.
-- Một số classic queues đang lưu dữ liệu **chỉ ở node sở hữu queue**.
-- Spring Boot producers có publisher confirms/returns; consumers ack sau khi ghi DB và có idempotency.
-- Một node bị **disk alarm** trong giờ cao điểm, khiến publisher bị chặn. Readiness probe của deployment kiểm tra `check_local_alarms`, còn liveness probe cũng chạy cùng lệnh đó.
-- Kubernetes liên tục kill node có disk alarm rồi restart; node vừa khởi động lại chưa kịp catch up, vẫn thiếu disk; producers retry, consumers redeliver, hai node còn lại tăng tải.
+- `rabbit@rabbit-0`, `rabbit@rabbit-1`, and `rabbit@rabbit-2`, each with its own PersistentVolume.
+- Queue `orders.critical` is a three-member quorum queue requiring a **2/3** majority.
+- Several classic queues store data **only on their owning node**.
+- Spring Boot producers use publisher confirms/returns; consumers ack after DB writes with idempotency.
+- One node hits a **disk alarm** during peak hours, blocking publishers. The deployment's readiness probe runs `check_local_alarms`, and the liveness probe runs the exact same command.
+- Kubernetes repeatedly kills and restarts the node under disk alarm; the restarted node has no time to catch up and still lacks disk space; producers retry, consumers redeliver, and the remaining two nodes take heavier load.
 
-**Vấn đề gốc là thiếu disk**, nhưng cấu hình liveness đã biến resource pressure thành một chuỗi restart không giúp ích, thậm chí làm giảm tính sẵn sàng và tăng nguy cơ thiếu quorum.
+**The root problem was low disk space**, yet the liveness configuration turned resource pressure into a useless restart loop, reducing availability and risking loss of quorum.
 
-Bài này trả lời câu hỏi: **khi nào nên rút broker khỏi traffic, khi nào cần chờ broker tự phục hồi, và khi nào restart thực sự là hành động hợp lý?**
+This lesson answers: **when should a broker be pulled from traffic, when should you wait for it to self-recover, and when is restarting actually the right action?**
 
-### 1.1. Sau bài học, bạn có thể
+### 1.1. After This Lesson, You Will Be Able To
 
-1. Phân biệt ba loại Kubernetes probes: **startup**, **readiness**, **liveness**, cùng tác động thật sự của mỗi loại.
-2. Nhận biết **mức độ kiểm tra**: Erlang runtime, RabbitMQ application, listener TCP, cluster metadata, quorum queues/streams, broker resource alarms và end-to-end message flow.
-3. Chọn probe nhẹ, ít false-positive cho RabbitMQ; hiểu tại sao **AMQP TCP readiness + không đặt liveness probe** là baseline RabbitMQ khuyến nghị.
-4. Tránh deadlock **StatefulSet `OrderedReady` + readiness yêu cầu broker boot hoàn tất**, nhất là khi Khepri cần majority sau full-cluster outage.
-5. Cấu hình Kubernetes StatefulSet/Cluster Operator, PersistentVolume, DNS, startup budget và graceful termination một cách phù hợp.
-6. Dùng `rabbitmq-diagnostics`, management health endpoints, Prometheus và logs để xác định đúng tầng lỗi.
-7. Phân biệt lỗi **broker process**, **disk/memory alarms**, **quorum loss**, **network/DNS**, **TLS/auth** và **consumer/backlog**.
-8. Lập decision tree quyết định **monitor / drain / retry / sửa hạ tầng / khởi động lại** thay vì biến mọi signal xấu thành liveness failure.
-9. Thiết kế canary/fault-injection tests cho failure modes, đo thời gian khôi phục và business event integrity.
-10. Viết runbook có các gates trước/sau restart, tránh gây message loss hoặc redelivery storm.
+1. Distinguish the three Kubernetes probes—**startup**, **readiness**, and **liveness**—and their actual consequences.
+2. Recognize **verification layers**: Erlang runtime, RabbitMQ application, TCP listeners, cluster metadata, quorum queues/streams, broker resource alarms, and end-to-end message flow.
+3. Choose lightweight, low-false-positive probes for RabbitMQ; understand why **AMQP TCP readiness + no liveness probe** is RabbitMQ's recommended baseline.
+4. Avoid the **StatefulSet `OrderedReady` + readiness requiring full broker boot** deadlock, especially when Khepri needs majority after a full-cluster outage.
+5. Configure Kubernetes StatefulSet/Cluster Operator, PersistentVolumes, DNS, startup budgets, and graceful termination appropriately.
+6. Use `rabbitmq-diagnostics`, management health endpoints, Prometheus, and logs to pinpoint the exact fault layer.
+7. Separate **broker process**, **disk/memory alarms**, **quorum loss**, **network/DNS**, **TLS/auth**, and **consumer/backlog** issues.
+8. Build a decision tree choosing **monitor / drain / retry / fix infrastructure / restart** rather than turning every bad signal into a liveness failure.
+9. Design canary/fault-injection tests for failure modes, measuring recovery time and business event integrity.
+10. Write runbooks with pre/post-restart gates to avoid message loss or redelivery storms.
 
-> **Phạm vi phiên bản:** Nội dung tập trung RabbitMQ **4.3+ với Khepri/Raft**, đối chiếu tài liệu RabbitMQ **4.4** và Kubernetes hiện hành. RabbitMQ 4.2 trở về trước có thể có metadata store Mnesia; đừng sao chép cơ chế partition recovery/`force_boot` từ bài cũ sang 4.3+. Tài liệu về Cluster Operator startup probe có điều kiện phiên bản Operator/broker riêng, được nêu rõ ở mục tương ứng.
+> **Version scope:** Focuses on RabbitMQ **4.3+ with Khepri/Raft**, cross-checked against RabbitMQ **4.4** and current Kubernetes docs. RabbitMQ 4.2 and earlier may use the Mnesia metadata store; do not copy Mnesia partition recovery/`force_boot` tricks into 4.3+. Cluster Operator startup probe behavior depends on specific Operator/broker versions, detailed in the corresponding section.
 
-## 2. Ba loại probe là ba quyết định vận hành khác nhau
+## 2. Three Probes Are Three Different Operational Decisions
 
-### 2.1. Ý nghĩa phía Kubernetes
+### 2.1. Meaning on the Kubernetes Side
 
-| Probe | Câu hỏi | Khi thất bại đủ ngưỡng | Có nên dùng làm business SLO? |
+| Probe | Question Asked | When Failure Threshold Is Reached | Should It Serve as a Business SLO? |
 | --- | --- | --- | --- |
-| **startupProbe** | Container có hoàn tất khởi động trong khoảng ngân sách được cấp không? | Kubelet **kill/restart** container; khi chưa thành công thì readiness/liveness chưa chạy | **Không** |
-| **readinessProbe** | Pod có thể được đưa vào endpoints của Service để nhận kết nối mới không? | Pod bị đánh dấu **NotReady**, không còn nhận traffic mới qua matching Service; container **vẫn chạy** | **Không**; chỉ là traffic gate |
-| **livenessProbe** | Process có mắc tình trạng hỏng mà **kill/restart** có thể khắc phục không? | Kubelet **kill/restart** container | **Không**; chỉ nên phản ánh failure thật sự không hồi phục |
-| **Monitoring/alerting** | Cluster, queues, memory/disk, end-to-end messaging có đạt SLO không? | Gửi alert/ticket hoặc điều phối runbook; **không mặc nhiên kill broker** | **Có**, khi metrics có semantics phù hợp |
+| **startupProbe** | Did the container finish starting within its allocated budget? | Kubelet **kills/restarts** the container; readiness/liveness stay paused until it passes | **No** |
+| **readinessProbe** | Should this Pod be added to Service endpoints to accept new connections? | Pod marked **NotReady**, removed from matching Service traffic; container **keeps running** | **No**; it is only a traffic gate |
+| **livenessProbe** | Is the process stuck in a broken state that **kill/restart** will fix? | Kubelet **kills/restarts** the container | **No**; should reflect genuinely unrecoverable failures only |
+| **Monitoring/alerting** | Are cluster, queues, memory/disk, and end-to-end messaging meeting SLOs? | Fires alerts/tickets or triggers runbooks; **never kills the broker by default** | **Yes**, when metrics have matching semantics |
 
-Một readiness failure **không** có nghĩa Kubernetes sẽ tự restart broker. Một liveness hoặc startup failure kéo dài **có thể** làm việc đó.
+A readiness failure **does not** cause Kubernetes to restart the broker. A sustained liveness or startup failure **can**.
 
-Startup probe chỉ chạy trong giai đoạn startup; nếu có, nó tạm **vô hiệu hóa readiness/liveness checks** cho đến khi startup probe pass. Điều này hữu ích cho ứng dụng khởi động chậm, nhưng với RabbitMQ, startup probe có thời gian quá ngắn sẽ chính nó tạo restart loop khi broker đang chờ metadata peers hoặc replica synchronization.
+The startup probe runs only during startup; when configured, it temporarily **disables readiness/liveness checks** until startup passes. That helps slow-booting apps, yet for RabbitMQ, an overly short startup probe creates its own restart loop while the broker awaits metadata peers or replica sync.
 
-### 2.2. Mô hình quyết định
+### 2.2. Decision Model
 
 ```mermaid
 flowchart TD
-    S["Một tín hiệu bất thường"] --> Q{"Bản thân broker process đã chết?"}
-    Q -- Có --> OS["Kubelet/OS process supervisor có thể restart theo policy"]
-    Q -- Không --> R{"Chỉ là broker không sẵn sàng nhận kết nối mới?"}
-    R -- Có --> RD["Readiness=false / tạm rút traffic; process vẫn chạy"]
-    R -- Không --> A{"Disk/memory alarm, backlog, quorum/network, DB?"}
-    A -- Có --> FIX["Giữ state; giám sát, sửa hạ tầng/cluster/app"]
-    A -- Không --> INV["Điều tra exception, deadlock/bug, evidence"]
-    INV --> DEAD{"Có bằng chứng process wedged không thể tự hồi phục?"}
-    DEAD -- Có --> RESTART["Thay đổi có kiểm soát, kiểm tra quorum & backup trước restart"]
-    DEAD -- Không --> FIX
+    S["An abnormal signal occurs"] --> Q{"Has the broker process itself died?"}
+    Q -- Yes --> OS["Kubelet/OS process supervisor restarts per policy"]
+    Q -- No --> R{"Is broker merely unready for new connections?"}
+    R -- Yes --> RD["Readiness=false / pull new traffic; process stays up"]
+    R -- No --> A{"Disk/memory alarm, backlog, quorum/network, DB?"}
+    A -- Yes --> FIX["Preserve state; monitor, fix infra/cluster/app"]
+    A -- No --> INV["Investigate exceptions, deadlocks/bugs, evidence"]
+    INV --> DEAD{"Proof process is wedged and unrecoverable?"}
+    DEAD -- Yes --> RESTART["Controlled change, verify quorum & backups before restart"]
+    DEAD -- No --> FIX
 ```
 
-Đừng xây cả ba probes bằng cùng một script kiểu `rabbitmq-diagnostics check_running && check_alarms && check_virtual_hosts && synthetic_publish`. Script này có thể phản ánh nhiều sự cố nhưng **không có cùng ý nghĩa khắc phục**.
+Never build all three probes from one script like `rabbitmq-diagnostics check_running && check_alarms && check_virtual_hosts && synthetic_publish`. Such a script flags many problems that do **not share the same remediation**.
 
-### 2.3. Ví dụ sự cố disk alarm
+### 2.3. Disk Alarm Incident Example
 
 ```text
-T0: Đĩa node A giảm dưới ngưỡng RabbitMQ disk_free_limit.
-T1: Broker đặt disk alarm, flow-control/block publishers.
-T2: Probe chạy check_local_alarms -> exit nonzero.
-T3: Nếu gắn vào liveness: kubelet restart A.
-T4: A boot lại, disk vẫn đầy; alarm không tự biến mất.
-T5: A cần đồng bộ queue/log, tốn thêm disk/network.
-T6: Probe lại fail; tiếp tục restart.
+T0: Node A disk drops below RabbitMQ disk_free_limit.
+T1: Broker raises disk alarm, triggers flow-control/blocks publishers.
+T2: Probe runs check_local_alarms -> exits nonzero.
+T3: If wired to liveness: kubelet restarts A.
+T4: A reboots, disk is still full; alarm does not vanish.
+T5: A must resync queues/logs, consuming even more disk/network.
+T6: Probe fails again; restart loop continues.
 
-Giải pháp:
-  1. Alert về disk pressure.
-  2. Bảo vệ quorum và giữ node sống nếu còn khả năng.
-  3. Tăng disk/capacity, điều chỉnh retention/backlog/producer ingress.
-  4. Xác nhận alarm tự clear theo broker semantics.
-  5. Đối soát confirms/acks, không restart chỉ vì alarm.
+Resolution:
+  1. Alert on disk pressure.
+  2. Protect quorum and keep node alive while viable.
+  3. Expand disk/capacity, tune retention/backlog/producer ingress.
+  4. Verify alarm self-clears per broker semantics.
+  5. Reconcile confirms/acks—never restart solely due to an alarm.
 ```
 
-Disk alarm khác process crash. Restart không làm tổng dung lượng đĩa tăng, và có thể làm consumer redeliver hoặc followers phải catch up.
+A disk alarm is not a process crash. Restarting adds zero disk capacity and can trigger consumer redeliveries or follower catch-up load.
 
-## 3. RabbitMQ có nhiều tầng “khỏe”
+## 3. RabbitMQ Has Multiple Layers of "Healthy"
 
-### 3.1. Các điều kiện được kiểm tra
+### 3.1. Conditions Being Checked
 
 ```mermaid
 flowchart TB
-    P["OS process / Erlang VM chạy"] --> Q["RabbitMQ application đã chạy"]
-    Q --> L["AMQP listener TCP nhận kết nối"]
-    L --> C["Cluster metadata Khepri có majority"]
-    C --> D["Quorum queue/stream members có majority riêng"]
-    D --> R["Exchange + bindings + permissions hoạt động"]
+    P["OS process / Erlang VM running"] --> Q["RabbitMQ application running"]
+    Q --> L["AMQP TCP listener accepting connections"]
+    L --> C["Khepri cluster metadata has majority"]
+    C --> D["Quorum queue/stream members have their own majority"]
+    D --> R["Exchanges + bindings + permissions working"]
     R --> X["Publisher confirms, consumer delivery/ack"]
     X --> B["Business DB/outbox/idempotency/SLO"]
 ```
 
-Sơ đồ là các **tầng quan sát**; thực tế một số tầng có thể hoạt động một phần ngay khi tầng khác lỗi. Chẳng hạn:
+This diagram shows **observation layers**; in practice one layer can partially work while another fails. For example:
 
-- Một node có listener 5672 mở nhưng một quorum queue trong vhost khác đang thiếu majority.
-- Cluster Khepri có majority nhưng một quorum queue có members ở các nodes khác vẫn thiếu majority.
-- Broker sẵn sàng cho TCP nhưng app user không đăng nhập được do sai password/vhost.
-- Messages có thể được giao tới consumer nhưng chưa ack vì DB deadlock.
-- Queue classic definition vẫn có trong metadata nhưng node giữ dữ liệu của queue đó đang offline.
+- A node has port 5672 open while a quorum queue in another vhost lacks majority.
+- Khepri cluster metadata has majority while a specific quorum queue on other nodes lacks majority.
+- Broker accepts TCP yet app users fail login due to wrong password/vhost.
+- Messages are delivered to consumers yet stay unacked due to a DB deadlock.
+- A classic queue's definition still exists in metadata while the node holding that queue's data is offline.
 
-**Không có probe một node nào bảo đảm “mọi giao dịch nghiệp vụ đều tốt”.**
+**No single-node probe guarantees "all business transactions are fine."**
 
-### 3.2. So sánh các kiểm tra thường gặp
+### 3.2. Comparing Common Checks
 
-| Kiểm tra | Điều chứng minh | Không chứng minh | Nơi dùng |
+| Check | What It Proves | What It Does Not Prove | Where to Use |
 | --- | --- | --- | --- |
-| Process/PID | Container process đang tồn tại | RabbitMQ app/AMQP listener sẵn sàng | Kubelet restartPolicy/OS supervisor |
-| `rabbitmq-diagnostics -q ping` | Erlang node phản hồi và CLI có thể xác thực bằng cookie | RabbitMQ app đã boot, cluster/queue có quorum | Điều tra, không phải readiness tốt nhất |
-| `rabbitmq-diagnostics -q status` | Thông tin node/runtime RabbitMQ | Toàn bộ workload đã phục hồi | Điều tra/manual checks |
-| `rabbitmq-diagnostics -q check_running` | RabbitMQ application đang chạy | Queue healthy, disk alarms không có | Điều tra, không gắn vào liveness định kỳ |
-| `rabbitmq-diagnostics -q check_local_alarms` | Không có alarms trên node | Node không bao giờ cần backpressure | Alert/diagnostics; **không dùng liveness** |
-| `rabbitmq-diagnostics -q check_alarms` | Không có resource alarms ở các nodes được kiểm tra | Business traffic thực sự xử lý | Monitoring, không phải node liveness |
-| `rabbitmq-diagnostics -q check_port_listener 5672` | Có listener đăng ký trên cổng | TCP handshake/AMQP login thành công | Kiểm tra thủ công |
-| `rabbitmq-diagnostics -q check_port_connectivity` | Kết nối TCP tới listeners được chấp nhận | Protocol/auth/routing | Điều tra TCP/network |
-| Kubernetes `tcpSocket: 5672` | AMQP TCP port ở pod đang chấp nhận kết nối | TLS identity, user permissions, queue health | **Readiness baseline** |
-| `rabbitmq-diagnostics -q check_virtual_hosts` | Không có failed vhost dependencies theo check | Từng queue còn data/quorum | Alert/diagnostics |
-| `rabbitmq-diagnostics cluster_status` | View cluster members/running nodes | Toàn bộ queue members/leaders khỏe | Operational checks |
-| `rabbitmq-queues quorum_status` | Member/leader trạng thái của **một** quorum queue | Các queue khác hay DB app khỏe | Queue-specific investigation |
-| `rabbitmq-streams stream_status` | Stream leader/replicas của stream cụ thể | Queue AMQP khác khỏe | Stream-specific investigation |
-| Synthetic publish/consume | Một messaging route thực sự hoạt động | Mọi queue/consumer/side effects đều khỏe | **External monitoring/canary**, không liveness |
+| Process/PID | Container process exists | RabbitMQ app/AMQP listener ready | Kubelet `restartPolicy`/OS supervisor |
+| `rabbitmq-diagnostics -q ping` | Erlang node responds and CLI authenticates with cookie | RabbitMQ app booted, cluster/queues have quorum | Investigation, not ideal readiness |
+| `rabbitmq-diagnostics -q status` | RabbitMQ node/runtime summary | Full workload recovered | Investigation/manual checks |
+| `rabbitmq-diagnostics -q check_running` | RabbitMQ application is running | Queues healthy, zero disk alarms | Investigation, not periodic liveness |
+| `rabbitmq-diagnostics -q check_local_alarms` | Zero alarms on this node | Node will never need backpressure | Alerts/diagnostics; **never liveness** |
+| `rabbitmq-diagnostics -q check_alarms` | Zero resource alarms on checked nodes | Business traffic actually processing | Monitoring, not node liveness |
+| `rabbitmq-diagnostics -q check_port_listener 5672` | Listener registered on port | TCP handshake/AMQP login succeeds | Manual inspection |
+| `rabbitmq-diagnostics -q check_port_connectivity` | TCP connections to listeners succeed | Protocol/auth/routing | TCP/network troubleshooting |
+| Kubernetes `tcpSocket: 5672` | Pod AMQP TCP port accepts connections | TLS identity, user permissions, queue health | **Readiness baseline** |
+| `rabbitmq-diagnostics -q check_virtual_hosts` | No failed vhost dependencies reported | Each queue has data/quorum | Alerts/diagnostics |
+| `rabbitmq-diagnostics cluster_status` | Cluster members/running nodes view | All queue members/leaders healthy | Operational checks |
+| `rabbitmq-queues quorum_status` | Member/leader state of **one** quorum queue | Other queues or app DB healthy | Queue-specific investigation |
+| `rabbitmq-streams stream_status` | Stream leader/replicas of specific stream | Other AMQP queues healthy | Stream-specific investigation |
+| Synthetic publish/consume | One messaging path actually works | Every queue/consumer/side effect healthy | **External monitoring/canary**, not liveness |
 
-**Lệnh `rabbitmq-diagnostics node_health_check` là health check intrusive đời cũ đã deprecated**; đừng dùng nó cho probes hoặc dashboard mới. RabbitMQ khuyến cáo các checks nhỏ với ý nghĩa rõ ràng. Tham chiếu: [RabbitMQ Monitoring](https://www.rabbitmq.com/docs/monitoring).
+**`rabbitmq-diagnostics node_health_check` is a deprecated, intrusive legacy health check**; do not use it in new probes or dashboards. RabbitMQ recommends smaller checks with explicit meanings. See [RabbitMQ Monitoring](https://www.rabbitmq.com/docs/monitoring).
 
-### 3.3. Vấn đề chi phí của exec/CLI probes
+### 3.3. Cost of Exec/CLI Probes
 
-Phần lớn lệnh `rabbitmq-diagnostics` kết nối qua **Erlang distribution** và có thể tham gia/rời hệ thống distribution mỗi lần chạy. Probe `exec` của Kubernetes còn tạo process. Nếu cứ 1–2 giây chạy một nhóm lệnh trên hàng chục pods, chính probes có thể tiêu tốn CPU, RAM, scheduler time và tạo nhiễu logs.
+Most `rabbitmq-diagnostics` commands connect over **Erlang distribution**, joining and leaving the distribution mesh on every invocation. Kubernetes `exec` probes also fork new processes. Running a bundle of CLI checks every 1–2 seconds across dozens of Pods burns CPU, RAM, and scheduler time while flooding logs.
 
-Tác động phổ biến:
+Common consequences:
 
-- Node CPU cao → check mất thời gian → báo false negative.
-- Kubelet chạy nhiều `exec` song song → tăng fork/process pressure.
-- Kết nối CLI phải có Erlang cookie/nodename đúng; sai secret/hostname khiến check fail dù listener có thể còn phục vụ.
-- Một readiness check quá toàn diện khiến **tất cả pods bị NotReady**, Service không còn endpoints và client reconnect storm.
+- High node CPU → check times out → false negative reported.
+- Kubelet spawns concurrent `exec` calls → fork/process pressure spikes.
+- CLI requires matching Erlang cookie/nodename; secret/hostname drift breaks the probe even when the listener still serves clients.
+- An overly broad readiness check marks **all Pods NotReady**, emptying Service endpoints and triggering a client reconnect storm.
 
-Vì vậy dùng **TCP readiness chi phí thấp** và **Prometheus thu thập metrics riêng**, thường mỗi 15–30 giây theo hạ tầng giám sát. Giữ CLI cho runbook/diagnostics, không biến thành watchdog gây restart.
+Therefore use **low-cost TCP readiness** and **dedicated Prometheus scraping** (commonly every 15–30 seconds per monitoring standards). Reserve CLI tools for runbooks and diagnostics—never turn them into restart-triggering watchdogs.
 
-## 4. Cấu hình cơ bản khuyến nghị trên Kubernetes
+## 4. Recommended Baseline Configuration on Kubernetes
 
-### 4.1. RabbitMQ là một stateful workload
+### 4.1. RabbitMQ Is a Stateful Workload
 
-RabbitMQ có:
+RabbitMQ maintains:
 
-- Node identity gắn với hostname/`RABBITMQ_NODENAME`;
-- Data directory/PersistentVolume chứa queue/stream data và metadata state;
-- Erlang cookie, peer discovery và mạng internode;
-- Queue leaders, replicas và cơ chế consensus;
-- TCP AMQP connections có thể bị gián đoạn khi pod đổi địa chỉ.
+- Node identity bound to hostname/`RABBITMQ_NODENAME`;
+- Data directory/PersistentVolume holding queue/stream data and metadata state;
+- Erlang cookie, peer discovery, and inter-node mesh;
+- Queue leaders, replicas, and consensus state;
+- Persistent AMQP TCP connections disrupted if Pod addresses change.
 
-Vì vậy dùng **StatefulSet/PersistentVolumes** hoặc **RabbitMQ Cluster Operator**, tránh triển khai RabbitMQ production như Deployment stateless chỉ dựa vào liveness restart. Không xóa PVC chỉ để “sửa” pod NotReady.
+Hence use **StatefulSet/PersistentVolumes** or the **RabbitMQ Cluster Operator**—never deploy production RabbitMQ as a stateless Deployment relying on liveness restarts. Never delete a PVC to "fix" an unready Pod.
 
-### 4.2. Mẫu `readinessProbe` nhẹ với `podManagementPolicy: Parallel`
+### 4.2. Lightweight `readinessProbe` Example with `podManagementPolicy: Parallel`
 
-**Đoạn cấu hình minh họa** trong một StatefulSet **tự quản lý** (không phải manifest StatefulSet hoàn chỉnh):
+**Illustrative config snippet** inside a **self-managed** StatefulSet (not a complete StatefulSet manifest):
 
 ```yaml
 apiVersion: apps/v1
@@ -171,11 +171,11 @@ metadata:
 spec:
   serviceName: rabbitmq-headless
   replicas: 3
-  # Quan trọng: không chờ pod đầu Ready mới tạo pod tiếp.
+  # Critical: do not wait for the first Pod to become Ready before creating peers.
   podManagementPolicy: Parallel
 
-  # selector, volumeClaimTemplates, template labels, Pod Security
-  # và RabbitMQ peer discovery cần được cấu hình riêng.
+  # selector, volumeClaimTemplates, template labels, Pod Security,
+  # and RabbitMQ peer discovery must be configured separately.
   template:
     spec:
       terminationGracePeriodSeconds: 120
@@ -192,17 +192,17 @@ spec:
             timeoutSeconds: 3
             failureThreshold: 3
             successThreshold: 1
-          # Không khai báo livenessProbe chỉ để kiểm tra alarm/cluster.
-          # Kubelet vẫn restart container nếu main process thoát
-          # và Pod restartPolicy cho phép.
+          # Do not declare a livenessProbe just to check alarms/cluster state.
+          # Kubelet still restarts the container if the main process exits
+          # and Pod restartPolicy permits it.
 ```
 
-**Đây là fragment**, không dùng trực tiếp để triển khai vì thiếu các fields bắt buộc và cấu hình storage/security. Tag image `4.4-management` là ví dụ format theo release; **production phải pin exact supported patch hoặc digest**, không suy rằng mọi image tag là hợp lệ/đã test.
+**This is a fragment**; do not deploy directly since required fields and storage/security settings are omitted. `4.4-management` shows release tag format only; **production must pin an exact supported patch or digest** rather than assuming any tag is validated.
 
-Nếu AMQP chỉ dùng TLS listener `5671`, readiness chọn **đúng cổng đang bật**, không probe 5672 đã tắt.
+If AMQP uses TLS listener `5671` only, point readiness at the **active port**, never the disabled port 5672:
 
 ```yaml
-# Trích đoạn thay thế trong container khi dùng TLS-only:
+# Replacement snippet inside container when TLS-only:
 ports:
   - name: amqps
     containerPort: 5671
@@ -214,36 +214,36 @@ readinessProbe:
   failureThreshold: 3
 ```
 
-TCP readiness **không verify TLS certificate, AMQP SASL user/password hay topology**. Nó chỉ cho biết node có khả năng nhận TCP connections trên port; đây là điểm mạnh của probe để không phản ứng quá mức với vấn đề nghiệp vụ, không phải sự bảo đảm đầy đủ.
+TCP readiness **does not verify TLS certificates, AMQP SASL credentials, or topology**. It only checks whether the node accepts TCP connections on that port—which is precisely why it avoids overreacting to business-layer faults, rather than serving as an end-to-end guarantee.
 
-### 4.3. Vì sao thường không cần livenessProbe?
+### 4.3. Why a `livenessProbe` Is Usually Unnecessary
 
-RabbitMQ Kubernetes Operator theo tài liệu monitoring dùng **TCP readiness** và **không khai báo livenessProbe**, xem đó là thực hành tốt cho RabbitMQ. Khi process thực sự crash/exit, Kubernetes sẽ khởi động lại theo `restartPolicy` mà **không cần** liveness probe.
+Per RabbitMQ monitoring documentation, the RabbitMQ Kubernetes Operator uses **TCP readiness** and **omits `livenessProbe`** as best practice. When the main process genuinely crashes/exits, Kubernetes restarts it per `restartPolicy` **without** needing a liveness probe.
 
-Nếu bạn thêm liveness check kiểu `check_alarms`, `check_virtual_hosts` hoặc synthetic publish:
+Adding liveness checks like `check_alarms`, `check_virtual_hosts`, or synthetic publishes causes problems:
 
-- Disk/memory alarm kéo dài không tự hết sau restart.
-- Network partition/thiếu quorum cần **khôi phục peer/network**, không phải kill node.
-- Tạm ngừng traffic trong bảo trì có thể gây hàng loạt false-negative.
-- Khi một node bị restart, consumers có thể nhận lại unacked deliveries.
-- Một node còn online nhưng không thể kết nối monitoring backend sẽ bị kill vì lỗi ngoài broker.
+- Persistent disk/memory alarms do not vanish on restart.
+- Network partitions/quorum loss require **restoring peers/network**, not killing surviving nodes.
+- Brief traffic pauses during maintenance can trigger cascading false negatives.
+- Restarting a node forces consumers to receive redelivered unacked messages.
+- An otherwise healthy node unable to reach a monitoring backend gets killed over an external issue.
 
-**Chỉ cân nhắc liveness probe khi có cơ chế xác định một tình trạng wedged không thể tự hồi phục và restart là remediation đã được kiểm chứng**, kèm threshold/budget/chính sách bảo đảm quorum. Mặc định **không có liveness** thường an toàn hơn đối với RabbitMQ.
+**Consider a liveness probe only if you can reliably detect an unrecoverable wedged state where restart is a proven remediation**, complete with thresholds, budgets, and quorum protections. By default, **having no liveness probe** is safer for RabbitMQ.
 
-### 4.4. `startupProbe`: tùy chọn nhưng không được tạo restart loop
+### 4.4. `startupProbe`: Optional, Must Not Trigger a Restart Loop
 
-Kubernetes `startupProbe` có thể cho container thời gian khởi động dài mà chưa chạy các probes khác. Tuy nhiên **startupProbe thất bại đủ số lần sẽ kill container**, khác readiness.
+Kubernetes `startupProbe` gives slow-starting containers extra boot time before readiness/liveness run. However, **exceeding `startupProbe` failures kills the container**, unlike readiness.
 
-Nếu cần một startup gate trong **self-managed StatefulSet**:
+If a startup gate is needed in a **self-managed StatefulSet**:
 
 ```yaml
-# Ví dụ điều chỉnh theo thời gian bootstrap đo được của riêng cluster.
+# Example tuned to your own cluster's measured bootstrap time.
 startupProbe:
   tcpSocket:
     port: amqp
   periodSeconds: 10
   timeoutSeconds: 3
-  failureThreshold: 120  # xấp xỉ 20 phút budget nếu probe đều 10 giây
+  failureThreshold: 120  # roughly 20-minute budget at 10s intervals
 
 readinessProbe:
   tcpSocket:
@@ -253,49 +253,49 @@ readinessProbe:
   failureThreshold: 3
 ```
 
-Dùng cùng `podManagementPolicy: Parallel`, không đợi startup/readiness của pod đầu để tạo peers. Con số **120 × 10 giây là ví dụ**, không phải thông số chuẩn; phải đo cold start, catch-up log, Khepri majority và failure scenarios.
+Pair with `podManagementPolicy: Parallel` so peers do not wait on the first Pod's startup/readiness. **120 × 10 seconds is an example**, not a universal standard; measure cold starts, log catch-up, Khepri majority, and failure cases.
 
-Nếu Kubernetes/Operator đã cấu hình startup probe, **không ghi đè vô tội vạ**. Một startup check phụ thuộc vào target cluster size/metadata majority có thể chưa pass trước khi đủ peers; với `Parallel` và budget hợp lý, các peers vẫn có thể boot. Nếu không, tăng threshold vô hạn không giải quyết lỗi DNS/PVC/cookie thật.
+If Kubernetes/Operator already configures a startup probe, **do not override it recklessly**. A startup check depending on target cluster size/metadata majority cannot pass until enough peers boot; with `Parallel` and a sensible budget, peers come up together. Raising thresholds indefinitely still will not fix real DNS/PVC/cookie errors.
 
-### 4.5. Readiness không phải “bắn lệnh restart”
+### 4.5. Readiness Is Not a "Restart Trigger"
 
-Một pod `NotReady`:
+A `NotReady` Pod:
 
-- Sẽ được rút khỏi các EndpointSlices của Kubernetes Services phù hợp; giảm **kết nối mới** qua Service.
-- Những **TCP connections đã tồn tại** có thể không bị cắt ngay; behavior phụ thuộc Kubernetes dataplane, proxy/LB/client.
-- Không tự đóng các RabbitMQ connections/channels hoặc di chuyển quorum queue leaders.
-- Không đảm bảo tất cả clients đã có endpoint khác; app cần reconnect/address list/load balancer.
-- Không sửa `x-queue-type`, network partitions hay queue data corruption.
+- Is removed from matching Kubernetes Service EndpointSlices, stopping **new connections** through that Service.
+- May **keep existing TCP connections** open depending on Kubernetes dataplane, proxies/LBs, and clients.
+- Does not close RabbitMQ connections/channels or migrate quorum queue leaders.
+- Does not guarantee clients have another working endpoint; apps need reconnect logic, address lists, or load balancers.
+- Does not fix `x-queue-type`, network partitions, or queue data issues.
 
-Do đó, dùng readiness để hạn chế traffic mới và dùng **ops runbook** để sửa sự cố gốc. Nếu cần maintenance, phối hợp `rabbitmq-upgrade drain` và graceful shutdown, không coi NotReady là đã drain queue messages.
+Use readiness to divert new traffic and follow an **ops runbook** to resolve root causes. For maintenance, coordinate `rabbitmq-upgrade drain` and graceful shutdown—never treat `NotReady` as draining queue messages.
 
-## 5. Cluster Operator: để Operator quản lý probes
+## 5. Cluster Operator: Let the Operator Manage Probes
 
-### 5.1. Khuyến nghị triển khai
+### 5.1. Deployment Recommendation
 
-RabbitMQ khuyên **RabbitMQ Cluster Kubernetes Operator** thay cho một DIY StatefulSet. Operator quản lý cấu hình stateful, replica scheduling, preStop, secrets, service routing và rolling operations theo release đã được hỗ trợ.
+RabbitMQ recommends the **RabbitMQ Cluster Kubernetes Operator** over DIY StatefulSets. The Operator manages stateful configs, replica scheduling, `preStop`, secrets, service routing, and rolling operations per supported releases.
 
-Khi sử dụng Operator:
+When using the Operator:
 
-1. Xác định phiên bản **Cluster Operator** và **RabbitMQ broker**.
-2. Kiểm tra StatefulSet/Pod thực tế do Operator tạo: `readinessProbe`, `startupProbe`, `terminationGracePeriodSeconds`, `podManagementPolicy` và `preStop`.
-3. Ưu tiên cấu hình qua **RabbitmqCluster custom resource / documented overrides**.
-4. Không tự `kubectl edit statefulset` rồi tạo drift: Operator có thể reconcile và ghi đè.
-5. Không giả định bản Operator mới giữ nguyên probe strategy của bản cũ.
-6. Quan sát `RabbitmqCluster.status.conditions` cùng Pod/EndpointSlice/queue health.
+1. Check both **Cluster Operator** and **RabbitMQ broker** versions.
+2. Inspect the actual StatefulSet/Pod generated by the Operator: `readinessProbe`, `startupProbe`, `terminationGracePeriodSeconds`, `podManagementPolicy`, and `preStop`.
+3. Configure via **`RabbitmqCluster` custom resource / documented overrides**.
+4. Never `kubectl edit statefulset` directly and introduce drift: Operator reconciliation will overwrite it.
+5. Do not assume newer Operator versions keep identical probe strategies from older releases.
+6. Monitor `RabbitmqCluster.status.conditions` alongside Pod/EndpointSlice/queue health.
 
-### 5.2. Điểm mới cần kiểm tra về startup probe
+### 5.2. Recent Startup Probe Behavior to Check
 
-Theo tài liệu RabbitMQ Cluster Operator hiện hành:
+Per current RabbitMQ Cluster Operator documentation:
 
-- **Operator v2.22.0+** hỗ trợ cơ chế startup probe mới.
-- Mặc định Operator dùng HTTP health check `/api/health/checks/reached-target-cluster-size` khi broker hỗ trợ.
-- Endpoint này khả dụng trên **RabbitMQ 4.2.4+** và các Tanzu backports tương ứng.
-- Với broker **cũ hơn 4.2.4**, có annotation `rabbitmq.com/legacy-startup-probe: "true"` để chọn behavior legacy.
+- **Operator v2.22.0+** introduces a new startup probe mechanism.
+- By default, the Operator uses HTTP health check `/api/health/checks/reached-target-cluster-size` when supported by the broker.
+- That endpoint is available on **RabbitMQ 4.2.4+** and corresponding Tanzu backports.
+- For brokers **older than 4.2.4**, annotation `rabbitmq.com/legacy-startup-probe: "true"` selects legacy behavior.
 
-**Đây là chi tiết theo phiên bản Operator**, khác với ví dụ tự quản lý chỉ dùng TCP readiness. Không sao chép HTTP check startup tùy tiện vào manifest DIY khi chưa hiểu authentication, liveness/restart budgets và peer discovery của Operator.
+**This is Operator-version-specific**, unlike a simple DIY TCP-readiness manifest. Never copy the HTTP startup check into a DIY manifest without understanding authentication, restart budgets, and Operator peer discovery.
 
-Ví dụ **RabbitmqCluster custom resource**:
+Example **`RabbitmqCluster` custom resource**:
 
 ```yaml
 apiVersion: rabbitmq.com/v1beta1
@@ -306,14 +306,14 @@ spec:
   replicas: 3
   persistence:
     storage: 50Gi
-  # Đây chỉ là cấu trúc minh họa, cần review các default
-  # resources, security, anti-affinity, storageClass và TLS.
+  # Illustrative structure only; review defaults for
+  # resources, security, anti-affinity, storageClass, and TLS.
 ```
 
-Khi dùng image broker quá cũ nhưng Operator mới, annotation legacy có thể cần thiết:
+When running an older broker image under a newer Operator, the legacy annotation may be needed:
 
 ```yaml
-# CHỈ khi RabbitMQ version chưa có startup endpoint mà Operator hỗ trợ:
+# ONLY when RabbitMQ version lacks the startup endpoint the Operator expects:
 apiVersion: rabbitmq.com/v1beta1
 kind: RabbitmqCluster
 metadata:
@@ -324,321 +324,321 @@ spec:
   replicas: 3
 ```
 
-**Không áp dụng annotation legacy cho RabbitMQ 4.3+/4.4 chỉ vì gặp startup timeout**. Hãy tìm root cause (majority, network, DNS, disk/PVC) và điều chỉnh theo tài liệu Operator đúng version.
+**Never apply the legacy annotation to RabbitMQ 4.3+/4.4 merely because you hit a startup timeout.** Find the root cause (majority, network, DNS, disk/PVC) and follow the Operator docs for your exact version.
 
-### 5.3. PodDisruptionBudget và graceful termination
+### 5.3. PodDisruptionBudget and Graceful Termination
 
-`PodDisruptionBudget` (PDB) giúp giới hạn **voluntary evictions** trong lúc bảo trì node/Kubernetes upgrade, nhưng:
+A `PodDisruptionBudget` (PDB) limits **voluntary evictions** during node maintenance or Kubernetes upgrades, yet:
 
-- Không ngăn máy chủ vật lý crash, mất AZ hoặc mất mạng.
-- Không đảm bảo queue quorum nếu queue replica placement không phù hợp.
-- Không ngăn liveness probe tự kill container khi cấu hình sai.
-- Không thay thế `check_if_node_is_quorum_critical` trước RabbitMQ node maintenance.
+- Does not stop physical server crashes, AZ outages, or network drops.
+- Does not ensure queue quorum if queue replica placement is flawed.
+- Does not stop a misconfigured liveness probe from killing containers.
+- Does not replace `check_if_node_is_quorum_critical` prior to RabbitMQ node maintenance.
 
-Tại bước dừng pod, Operator có thể dùng `preStop` phối hợp `rabbitmq-upgrade await_online_quorum_plus_one` và `drain`. Người vận hành DIY phải xây quy trình tương ứng có kiểm tra majority, publisher/consumer impact và termination budget đủ cho tiến trình thoát.
+At Pod termination, the Operator's `preStop` can coordinate `rabbitmq-upgrade await_online_quorum_plus_one` and `drain`. DIY operators must implement equivalent majority checks, publisher/consumer impact handling, and sufficient termination budgets.
 
-**Không dùng PDB làm lý do để bỏ kiểm tra quorum hoặc backup.**
+**Never use a PDB as an excuse to skip quorum checks or backups.**
 
-## 6. Bẫy restart toàn cluster: `OrderedReady`, Khepri và majority
+## 6. Full-Cluster Restart Trap: `OrderedReady`, Khepri, and Majority
 
-### 6.1. Tại sao node đầu tiên chưa thể Ready?
+### 6.1. Why Can't the First Node Become Ready?
 
-RabbitMQ **4.3+** dùng **Khepri/Raft** để lưu metadata. Một cluster đã có ba nodes A/B/C cần **đa số 2/3** để có Khepri leader và hoàn tất startup metadata khi cả cluster ngừng.
+RabbitMQ **4.3+** stores metadata in **Khepri/Raft**. An existing three-node cluster A/B/C requires a **2/3 majority** to elect a Khepri leader and complete metadata startup after a full cluster stop.
 
 ```mermaid
 flowchart TD
-    STOP["A/B/C đều stopped"] --> A["StatefulSet OrderedReady tạo pod A"]
-    A --> WAIT["A đợi Khepri metadata majority 2/3"]
-    WAIT --> R["Readiness cần TCP AMQP listener hoặc check_running"]
-    R --> FAIL["A chưa Ready"]
-    FAIL --> BLOCK["Kubernetes không tạo B trước khi A Ready"]
+    STOP["A/B/C all stopped"] --> A["StatefulSet OrderedReady creates Pod A"]
+    A --> WAIT["A waits for Khepri metadata majority 2/3"]
+    WAIT --> R["Readiness needs TCP AMQP listener or check_running"]
+    R --> FAIL["A stays NotReady"]
+    FAIL --> BLOCK["Kubernetes does not create B until A is Ready"]
     BLOCK --> WAIT
 ```
 
-**Đây là deployment deadlock**, không tự chứng minh data corruption. Khi StatefulSet yêu cầu pod đầu tiên Ready mới tạo pod tiếp theo, nhưng RabbitMQ cần peer thứ hai khởi động để có majority, cả hai điều kiện chờ nhau.
+**This is a deployment deadlock**, not evidence of data corruption. When StatefulSet waits for Pod 0 to become Ready before creating Pod 1, yet RabbitMQ needs a second peer to reach majority, both wait on each other forever.
 
-### 6.2. Cách tránh deadlock
+### 6.2. How to Avoid the Deadlock
 
-1. Dùng `podManagementPolicy: Parallel` cho RabbitMQ StatefulSet.
-2. Giữ **stable node names**, PersistentVolumes đúng với pod ordinal và Erlang cookie đồng nhất.
-3. Dùng peer discovery/DNS phù hợp; kiểm tra Kubernetes headless service và CoreDNS.
-4. Bắt đầu đủ nodes song song để Khepri có thể đạt majority, thay vì đợi node A hoàn tất boot trước khi khởi động B.
-5. Để readiness phản ánh **TCP listener**, không dùng một phép kiểm tra business cuối chuỗi.
-6. Khi vừa phục hồi từ outage, đợi quorum queues/streams catch up và khách hàng reconnect trước khi tuyên bố workload đã khôi phục.
-7. Không sửa bằng cách `rabbitmqctl reset`, `force_reset`, xóa PVC hoặc thay node name.
+1. Use `podManagementPolicy: Parallel` on the RabbitMQ StatefulSet.
+2. Keep **stable node names**, PersistentVolumes matched to Pod ordinals, and consistent Erlang cookies.
+3. Use proper peer discovery/DNS; check Kubernetes headless services and CoreDNS.
+4. Start enough nodes in parallel so Khepri reaches majority instead of waiting for node A to finish booting before creating B.
+5. Let readiness reflect the **TCP listener**, not an end-of-chain business check.
+6. After recovering from an outage, wait for quorum queues/streams to catch up and clients to reconnect before declaring the workload recovered.
+7. Never "fix" this via `rabbitmqctl reset`, `force_reset`, deleting PVCs, or changing node names.
 
-**Không khắc phục deadlock chỉ bằng tăng `initialDelaySeconds` của readiness.** Nếu B không được tạo đến khi A Ready thì chờ lâu hơn vẫn không giải quyết quan hệ phụ thuộc vòng.
+**Never try to fix this deadlock by raising readiness `initialDelaySeconds`.** If B is never created until A is Ready, waiting longer never breaks the circular dependency.
 
-### 6.3. Majority metadata khác queue majority
+### 6.3. Metadata Majority Differs from Queue Majority
 
-Giả sử cluster năm nodes A/B/C/D/E, queue `orders.critical` chỉ có quorum members A/D/E.
+Suppose a five-node cluster A/B/C/D/E hosts queue `orders.critical` with quorum members A/D/E only.
 
 ```text
 Khepri cluster: A B C D E => majority 3/5.
 Orders quorum:  A D E     => majority 2/3.
 
-Hiện tại A/B/C chạy, D/E chưa boot:
-  Khepri: 3/5 -> có thể phục vụ metadata operations.
-  orders.critical: 1/3 -> queue thiếu majority.
+Currently A/B/C are running; D/E have not booted yet:
+  Khepri: 3/5 -> metadata operations can proceed.
+  orders.critical: 1/3 -> queue lacks majority.
 
-Pod A/B/C có thể Ready ở tầng TCP, nhưng queue orders.critical chưa sẵn sàng.
+Pods A/B/C can be TCP Ready while orders.critical remains unavailable.
 ```
 
-Kết luận: **pod-level readiness không thay queue-level quorum health**. Không ép pod A/B/C vào restart loop chỉ vì một queue trên D/E chưa phục hồi; cần khởi động đúng queue members và dùng monitoring/alert theo queue.
+Conclusion: **Pod-level readiness does not replace queue-level quorum health**. Never force Pods A/B/C into a restart loop just because a queue on D/E hasn't recovered; bring up the right queue members and monitor/alert per queue.
 
-### 6.4. Classic queue mất node sở hữu data
+### 6.4. Classic Queue Loses Its Data-Owning Node
 
-Trong RabbitMQ 4.x, classic queue không được replicate như quorum queue. Nếu node C đang giữ classic queue và mất disk vĩnh viễn, các nodes A/B vẫn biết queue definition qua metadata, nhưng **không có bản dữ liệu classic queue để tự phục hồi**.
+In RabbitMQ 4.x, classic queues are not replicated like quorum queues. If node C holds a classic queue and permanently loses its disk, nodes A/B still know the queue definition in metadata, yet **hold no copy of that classic queue's messages to recover**.
 
-Restart A/B không cứu được classic data tại C. Cần:
+Restarting A/B will not restore C's classic data. You must:
 
-- Phục hồi node C với data directory cũ nếu vẫn an toàn/khả thi.
-- Hoặc dùng backup/DR/outbox và kế hoạch tái dựng theo nghiệp vụ.
-- Chuyển workload quan trọng cần HA sang queue type phù hợp trong một **migration riêng**.
-- Đối soát publisher confirms, message IDs và consumer DB commits.
+- Restore node C with its original data directory if safe/feasible.
+- Or rely on backups/DR/outbox and business replay plans.
+- Migrate critical HA workloads to an appropriate queue type in a **separate migration**.
+- Reconcile publisher confirms, message IDs, and consumer DB commits.
 
-## 7. Lỗi resource: tuyệt đối không chữa bằng restart theo alarm
+## 7. Resource Errors: Never "Cure" Alarms by Restarting
 
-### 7.1. Disk alarm
+### 7.1. Disk Alarm
 
-RabbitMQ đặt disk free space watermark để tránh hết dung lượng. Khi disk alarm xuất hiện, publishers có thể bị **blocked/backpressured**; consumer vẫn có thể làm việc tùy trạng thái và chính sách.
+RabbitMQ enforces a free-disk watermark to avoid running completely out of space. When a disk alarm triggers, publishers are **blocked/backpressured**; consumers can still run depending on state and policy.
 
-**Nguồn gốc:** message backlog quá lớn, quorum/stream replica logs, retention, DLQ tăng, disk chậm, PVC nhỏ hoặc filesystem không còn free space.
+**Root causes:** large message backlogs, quorum/stream replica logs, retention, growing DLQs, slow disks, undersized PVCs, or exhausted filesystem free space.
 
 ```bash
-# Chỉ đọc; đánh giá theo từng node:
+# Read-only; evaluate per node:
 rabbitmq-diagnostics alarms
 rabbitmq-diagnostics check_local_alarms
 
-# Tổng quan runtime:
+# Runtime summary:
 rabbitmq-diagnostics status
 
-# Queue backlog theo vhost:
+# Queue backlogs by vhost:
 rabbitmqctl list_queues -p /shop \
   name type messages_ready messages_unacknowledged consumers
 ```
 
-**Hành động đúng:**
+**Correct actions:**
 
-1. Xác nhận disk alert qua Prometheus/OS `df -h` và RabbitMQ alarm, tránh nhận nhầm PVC mount.
-2. Bảo vệ data: không `purge`/delete queue quan trọng chỉ để xóa alarm.
-3. Tăng dung lượng PVC/disk nếu hạ tầng hỗ trợ hoặc thực hiện quy trình mở rộng storage có backup.
-4. Giảm ingress qua backpressure/rate-limit; cho consumers khỏe xử lý backlog.
-5. Xem retention policy và DLQ ownership; chỉ xóa data theo chính sách được phê duyệt.
-6. Xác minh disk alarm clear, publisher confirms trở lại, queue age giảm.
-7. Chỉ restart nếu có nguyên nhân độc lập **mà restart thực sự giải quyết**, sau khi quorum và data safety được kiểm tra.
+1. Confirm disk alerts via Prometheus/OS `df -h` and RabbitMQ alarms, verifying the exact PVC mount.
+2. Protect data: never `purge`/delete critical queues just to clear the alarm.
+3. Expand PVC/disk capacity if supported, or perform a backed-up storage expansion procedure.
+4. Reduce ingress via backpressure/rate-limiting; let healthy consumers drain backlog.
+5. Review retention policies and DLQ ownership; delete data only under approved policies.
+6. Verify disk alarm clears, publisher confirms resume, and queue age drops.
+7. Restart only if an independent root cause exists **that restarting actually fixes**, after verifying quorum and data safety.
 
-Một node disk alarm có thể still be liveness-healthy; liveness không nên phụ thuộc free disk watermark.
+A node under a disk alarm can still be liveness-healthy; liveness should never depend on the free-disk watermark.
 
-### 7.2. Memory alarm
+### 7.2. Memory Alarm
 
-Memory watermark chạm ngưỡng có thể kích hoạt flow control trên broker; nguyên nhân thường là lượng connections/channels lớn, queues/processes, huge messages, prefetch/unacked, management cache, GC/heap pressure.
+Crossing the memory watermark triggers broker flow control; common causes include many connections/channels, queues/processes, huge messages, high prefetch/unacked counts, management caches, and GC/heap pressure.
 
 ```bash
-# Dùng để điều tra, không chạy mỗi giây trong liveness:
+# For investigation only—do not run every second in liveness:
 rabbitmq-diagnostics memory_breakdown --unit MB
 rabbitmq-diagnostics alarms
 rabbitmq-diagnostics status
 ```
 
-**Hành động đúng:** quan sát node/pod memory limit, VM memory, Erlang VM allocations, producer rate, consumer prefetch, high-cardinality metrics hoặc queue backlog; điều chỉnh capacity, backpressure, concurrency, limits theo benchmark.
+**Correct actions:** inspect node/Pod memory limits, VM memory, Erlang VM allocations, producer rates, consumer prefetch, high-cardinality metrics, or queue backlogs; tune capacity, backpressure, concurrency, and limits using benchmarks.
 
-**Không** giảm memory watermark hoặc đẩy `livenessProbe.failureThreshold=1` để “fix” alarm. Restart có thể giảm memory tạm thời nhưng còn nguyên traffic pattern, vấn đề sẽ tái diễn, cộng thêm queue re-election/recovery.
+**Never** raise/lower the memory watermark or set `livenessProbe.failureThreshold=1` to "fix" alarms. Restarting temporarily clears memory while leaving traffic patterns intact—the issue returns alongside queue re-elections and recovery traffic.
 
-### 7.3. CPU cao, garbage collection hoặc I/O chậm
+### 7.3. High CPU, Garbage Collection, or Slow I/O
 
-Một node CPU p95 cao có thể làm `rabbitmq-diagnostics` hoặc HTTP health endpoint timeout. Điều đó **không đủ** chứng minh broker deadlock.
+High p95 CPU on a node can cause `rabbitmq-diagnostics` or HTTP health endpoints to time out. That **does not prove** the broker is deadlocked.
 
-- Giảm sampling/CLI probe frequency.
-- Kiểm tra OS CPU throttling, Erlang scheduler run queue, disk latency và queue leaders.
-- Xem kết nối/channels churn, TLS handshakes, topology redeclare loops.
-- Xem publisher rate vs consumer ack rate và retry storm.
-- Nếu broker còn progress (messages acked/confirmed tăng) thì **không coi là process chết** chỉ vì một probe timeout.
+- Reduce sampling/CLI probe frequency.
+- Check OS CPU throttling, Erlang scheduler run queues, disk latency, and queue leaders.
+- Check connection/channel churn, TLS handshakes, and topology redeclare loops.
+- Check publisher rate vs. consumer ack rate and retry storms.
+- If the broker is still making progress (acked/confirmed counts rising), **do not treat a probe timeout as a dead process**.
 
-Nếu có bằng chứng Erlang VM thực sự **wedged không còn tiến triển**, cần thu diagnostics/logs/heap/scheduler evidence theo runbook trước khi cân nhắc restart một node, tránh làm mất quorum.
+If there is solid evidence the Erlang VM is genuinely **wedged with zero progress**, gather diagnostics/logs/heap/scheduler evidence per runbook before restarting a single node safely without breaking quorum.
 
-## 8. Mạng và identity: pod NotReady chưa chắc RabbitMQ lỗi
+## 8. Network and Identity: An Unready Pod Does Not Mean RabbitMQ Has a Bug
 
-### 8.1. Bốn nhóm lỗi dễ nhầm
+### 8.1. Common Misattributed Error Groups
 
-| Triệu chứng | Lớp lỗi thực tế | Cần làm trước |
+| Symptom | Actual Fault Layer | Do First |
 | --- | --- | --- |
-| `nxdomain` khi Erlang node tìm peer | DNS/CoreDNS/headless service/caching | Kiểm tra DNS và peer discovery |
-| `no_epmd_port`, internode connection refused | Erlang distribution/network/firewall | Kiểm tra EPMD port 4369, distribution port và network policy |
-| `Invalid challenge reply` hoặc cookie mismatch | Erlang cookie/nodename/permissions | So secret/cookie, không đổi node name tùy ý |
-| Broker boot như node mới rỗng | PVC mount, hostname hoặc data dir bị đổi | Bảo tồn storage gốc, kiểm tra identity trước mọi reset |
-| TLS handshake/`ACCESS_REFUSED` ở Java client | CA/SAN/user/vhost/permissions | Sửa cấu hình bảo mật, không restart broker mù quáng |
-| Một quorum queue không có leader | Queue replica majority thiếu | Đọc `quorum_status` và phục hồi đúng members |
-| Consumer không đăng ký sau deploy | Spring `@RabbitListener`, auth, queue declaration | Kiểm tra client logs, DLQ, queue và connection |
-| Publisher blocked do alarm ở một node | Disk/memory flow control | Sửa capacity/ingress, không dùng restart loop |
+| `nxdomain` when Erlang node seeks peers | DNS/CoreDNS/headless service/caching | Check DNS and peer discovery |
+| `no_epmd_port`, inter-node connection refused | Erlang distribution/network/firewall | Check EPMD port 4369, distribution port, and NetworkPolicies |
+| `Invalid challenge reply` or cookie mismatch | Erlang cookie/nodename/permissions | Compare secrets/cookies; never rename nodes arbitrarily |
+| Broker boots like a fresh empty node | Changed PVC mount, hostname, or data dir | Preserve original storage; verify identity before any reset |
+| TLS handshake/`ACCESS_REFUSED` in Java client | CA/SAN/user/vhost/permissions | Fix security configuration; do not blindly restart broker |
+| Quorum queue has no leader | Queue replica majority missing | Read `quorum_status` and recover missing members |
+| Consumer stops subscribing after deploy | Spring `@RabbitListener`, auth, queue declaration | Inspect client logs, DLQ, queue, and connections |
+| Publisher blocked by alarm on one node | Disk/memory flow control | Fix capacity/ingress; avoid restart loops |
 
-### 8.2. Vấn đề hostname và PVC
+### 8.2. Hostname and PVC Issues
 
-RabbitMQ node identity dựa vào node name gắn với host identity. Kubernetes StatefulSet tạo ổn định như `rabbitmq-server-0.rabbitmq-nodes.default.svc.cluster.local` theo cấu hình. Nếu đổi hostname hoặc map sai PVC:
+RabbitMQ node identity depends on the node name bound to host identity. Kubernetes StatefulSets generate stable names such as `rabbitmq-server-0.rabbitmq-nodes.default.svc.cluster.local`. Changing hostname or mapping the wrong PVC causes:
 
-- Erlang node có thể không nhìn thấy peers cũ.
-- RabbitMQ có thể khởi động với một data directory mới trống.
-- Existing queue/stream data của node cũ bị bỏ quên.
-- Khepri cluster identity có thể xung đột với member cũ.
-- Liveness restart không thể sửa dữ liệu sai đường dẫn.
+- Erlang node fails to recognize old peers.
+- RabbitMQ boots with a new empty data directory.
+- Existing queue/stream data on the old directory is left behind.
+- Khepri cluster identity may conflict with old members.
+- Liveness restarts cannot fix data sitting at the wrong path.
 
 Runbook:
 
-1. Đọc Pod YAML/StatefulSet **đã được Operator tạo**, kiểm tra node names và volumeMounts.
-2. Kiểm tra PVC/PV binding, disk mount contents và quyền file; **không xóa dữ liệu**.
-3. Đối chiếu `RABBITMQ_NODENAME`, `RABBITMQ_MNESIA_DIR`/data directory và hostname với before-change.
-4. Kiểm tra Erlang cookie, peer DNS, network.
-5. Nếu node đã boot với identity sai, dừng thay đổi và thực hiện incident data recovery; không tiếp tục reset những peers còn dữ liệu.
+1. Inspect the Operator-generated Pod YAML/StatefulSet, checking node names and `volumeMounts`.
+2. Inspect PVC/PV bindings, mounted disk contents, and file permissions; **delete nothing**.
+3. Compare `RABBITMQ_NODENAME`, `RABBITMQ_MNESIA_DIR`/data directory, and hostname against pre-change records.
+4. Check Erlang cookie, peer DNS, and network.
+5. If the node already booted with the wrong identity, halt further changes and run incident data recovery—do not reset surviving peers holding data.
 
-### 8.3. Lỗi cấu hình TLS và authentication
+### 8.3. TLS and Authentication Misconfigurations
 
-Broker có thể vẫn Ready ở TCP port nhưng producer/consumer không làm việc vì:
+A broker can remain Ready on TCP while producers/consumers fail because:
 
-- Client chưa trust CA hoặc certificate SAN khác hostname.
-- URI `amqp://` được dùng với cổng TLS `5671`, hoặc ngược lại.
-- Credentials bị rotate nhưng ứng dụng chưa cập nhật.
-- User không có quyền `read` queue/`write` exchange hoặc vhost access.
-- Spring Boot container đang reconnect sai service endpoint.
+- Client does not trust the CA or certificate SAN misses the hostname.
+- `amqp://` URI is used against TLS port `5671`, or vice versa.
+- Credentials were rotated while the app has not refreshed.
+- User lacks `read` on queue, `write` on exchange, or vhost access.
+- Spring Boot container reconnects to the wrong Service endpoint.
 
-Việc restart RabbitMQ **không sửa credential sai ở phía Java/Spring**. Mỗi client phải tự reconnect/recover, publisher xử lý confirms chưa xác định, consumer ack/redelivery/idempotency.
+Restarting RabbitMQ **will not fix wrong credentials in Java/Spring**. Clients must reconnect/recover; publishers handle unknown confirms; consumers handle acks/redelivery/idempotency.
 
 ```text
-Kubernetes broker readiness: PASS (port 5671 mở).
+Kubernetes broker readiness: PASS (port 5671 open).
 TLS client handshake: FAIL (hostname mismatch).
-AMQP login: chưa diễn ra.
+AMQP login: did not occur.
 Business readiness: FAIL.
 
-Tác vụ đúng: sửa SAN/DNS/truststore của client hoặc certificate,
-không kill RabbitMQ vì một app chứng thực sai.
+Correct action: fix client/certificate SAN/DNS/truststore—
+do not kill RabbitMQ because an app failed authentication.
 ```
 
-## 9. Mất quorum: restart liên tục có thể làm sai bài toán
+## 9. Quorum Loss: Repeated Restarts Make It Worse
 
-### 9.1. Metadata Khepri Raft
+### 9.1. Khepri Raft Metadata
 
-RabbitMQ 4.3+ chỉ có Khepri là metadata store. Raft cần cluster majority để cập nhật metadata và hoàn tất startup trong nhiều tình huống restart toàn cụm.
+RabbitMQ 4.3+ uses Khepri exclusively as its metadata store. Raft needs cluster majority to update metadata and complete startup in many full-cluster restart scenarios:
 
 - 3 nodes → majority 2;
 - 5 nodes → majority 3;
-- 2 nodes → majority 2, không chịu được một node failure.
+- 2 nodes → majority 2, tolerating zero node failures.
 
-Nếu chỉ A còn sống trong cluster A/B/C, **A không thể tự làm majority bằng restart**. Phải phục hồi B hoặc C cùng node identity/data hiện hữu, hoặc dùng quy trình Khepri disaster recovery khi mất members vĩnh viễn.
+If only A survives in cluster A/B/C, **A cannot create majority by restarting itself**. Recover B or C with its existing node identity/data, or follow Khepri disaster recovery when members are permanently lost.
 
-### 9.2. Quorum queues và streams có consensus groups riêng
+### 9.2. Quorum Queues and Streams Have Separate Consensus Groups
 
 ```text
 Cluster nodes: A B C D E
-Khepri: còn A B C, majority 3/5 => có thể healthy metadata.
+Khepri: A B C online, 3/5 majority => metadata healthy.
 
 Quorum queue payments:
   Members: C D E
   Online:  C (1/3)
-  Queue majority 2/3: MẤT.
+  Queue 2/3 majority: LOST.
 
-=> Restart A hoặc B không giúp queue payments.
-=> Cần phục hồi D hoặc E, hoặc làm queue-level recovery theo docs.
+=> Restarting A or B does not help queue payments.
+=> Recover D or E, or follow queue-level recovery per docs.
 ```
 
-Kiểm tra:
+Inspect with:
 
 ```bash
 rabbitmq-diagnostics cluster_status
 rabbitmq-queues quorum_status -p /shop payments
 rabbitmq-streams stream_status -p /shop audit.events
 
-# Trước khi dừng một node vì maintenance:
+# Before stopping a node for maintenance:
 rabbitmq-diagnostics check_if_node_is_quorum_critical
 ```
 
-Không dùng `reset`, `force_reset`, `forget_cluster_node` hoặc `force_boot` của hướng dẫn Mnesia cũ để chữa thiếu quorum Khepri, nếu chưa có runbook Khepri recovery chính thức cho exact release.
+Never run `reset`, `force_reset`, `forget_cluster_node`, or `force_boot` from legacy Mnesia guides to fix Khepri quorum loss unless following an official Khepri recovery runbook for your exact release.
 
-### 9.3. Readiness theo từng queue không hợp làm Pod readiness
+### 9.3. Per-Queue Readiness Belongs Outside Pod Readiness
 
-Vì sao không chạy `quorum_status` cho 500 queues bên trong `readinessProbe`?
+Why shouldn't `readinessProbe` run `quorum_status` across 500 queues?
 
-1. Rất tốn CPU/metadata/CLI cost.
-2. Một queue bị lỗi sẽ khiến **mọi Pod** bị NotReady nếu probe kiểm tra toàn cụm.
-3. Toàn bộ client endpoints biến mất, kể cả queues vẫn khỏe.
-4. Tất cả pods cùng NotReady không làm queue có thêm members.
-5. Với broker multi-tenant, một tenant DLQ/backlog có thể chặn tenant khác.
-6. Thay đổi queue membership/topology có thể khiến probe flapping.
+1. High CPU/metadata/CLI overhead.
+2. One broken queue marks **every Pod** NotReady if the probe checks cluster-wide state.
+3. All client endpoints vanish, even for healthy queues.
+4. Taking all Pods NotReady adds zero replicas back to the broken queue.
+5. In multi-tenant brokers, one tenant's DLQ/backlog blocks every other tenant.
+6. Topology/membership changes cause flapping probes.
 
-**Đo per-queue majority/leader bằng monitoring và alert**, phối hợp DR/runbook, không nhúng vào node TCP readiness.
+**Track per-queue majority/leaders via monitoring and alerts**, paired with DR/runbooks—never embed them in node TCP readiness.
 
-## 10. Lỗi ở ứng dụng: broker restart không chữa consumer
+## 10. Application-Side Faults: Broker Restarts Do Not Fix Consumers
 
-### 10.1. Spring AMQP đang chậm
+### 10.1. Spring AMQP Running Slowly
 
-Giả sử:
+Suppose:
 
 ```text
 RabbitMQ Ready = 0
-RabbitMQ Unacked = 1.000
+RabbitMQ Unacked = 1,000
 Consumers registered = 50
-Spring listener p95 duration = 12 giây
-Business DB pool = cạn connections
+Spring listener p95 duration = 12 seconds
+Business DB pool = exhausted
 ```
 
-Queue không phải không có messages; chúng đã được giao cho consumers nhưng chưa ack. Restart RabbitMQ có thể khiến toàn bộ deliveries Unacked bị redeliver, tăng load DB và duplicate attempts.
+The queue is not stuck idle; messages are delivered to consumers awaiting ACK. Restarting RabbitMQ forces all 1,000 Unacked deliveries to redeliver, piling load and duplicate attempts onto an already choked DB.
 
-**Cách đúng:** sửa DB pool/transactions, giảm prefetch hoặc listener concurrency khi upstream không chịu được, đo business completion rate và backpressure. Không restart broker để “đẩy Unacked về Ready”.
+**Right approach:** fix DB pools/transactions, reduce prefetch or listener concurrency when downstream is saturated, and measure business completion rates and backpressure. Never restart the broker "to push Unacked back to Ready."
 
-### 10.2. Publisher chưa nhận confirms
+### 10.2. Publishers Missing Confirms
 
-Khi connection mất trước broker publisher confirm, kết quả publish có thể **UNKNOWN**: broker đã lưu message nhưng confirm bị mất, hoặc message chưa được broker commit.
+When a connection drops before the broker's publisher confirm arrives, the publish outcome is **UNKNOWN**: the broker may have persisted the message yet lost the confirm, or never committed it.
 
-- Giữ event ID/outbox state và retry có kiểm soát.
-- Consumer phải idempotent, chấp nhận redelivery/duplicate publishes.
-- Không dùng readiness/liveness như cơ chế thay thế publisher confirms/returns.
-- Nếu publish confirm ack nhưng message không vào queue, kiểm tra `mandatory`/returns, exchange/binding; đừng suy broker phải restart.
-- Cảnh báo publisher returned `NO_ROUTE` cần sửa routing/topology.
+- Keep event IDs/outbox state and retry under control.
+- Consumers must be idempotent, tolerating redeliveries/duplicate publishes.
+- Never use readiness/liveness as a substitute for publisher confirms/returns.
+- If a confirm ACK arrives yet the message misses the queue, inspect `mandatory`/returns and exchanges/bindings—do not assume the broker needs a restart.
+- Alert on publisher `NO_ROUTE` returns to fix routing/topology.
 
-### 10.3. Retry/DLQ và backpressure là triệu chứng nghiệp vụ
+### 10.3. Retry/DLQ Storms and Backpressure Are Business Symptoms
 
-Một message không hợp lệ bị `basicNack(requeue=true)` liên tục có thể tạo vòng retry nóng. CPU broker và consumer đều tăng; readiness/liveness bị timeout như hậu quả thứ cấp.
+An invalid message continuously failing with `basicNack(requeue=true)` triggers a hot retry loop. Both broker and consumer CPU spike, causing readiness/liveness probes to time out as a secondary symptom.
 
-Hướng xử lý:
+Remediation:
 
-- Phân loại transient vs permanent failure.
-- Cấu hình retry giới hạn, backoff/delay và DLX/DLQ.
-- Dùng poison-message handling, quorum delivery-limit hoặc dead-lettering theo queue type/version.
-- Theo dõi redelivery rate và business event IDs, không chỉ total deliveries/s.
-- Giảm input rate/scale consumers có đo lường, không dùng cluster restart làm cách clear vòng lặp.
+- Separate transient vs. permanent failures.
+- Configure bounded retries, backoff/delay, and DLX/DLQ.
+- Use poison-message handling, quorum delivery-limit, or dead-lettering per queue type/version.
+- Track redelivery rates and business event IDs, not just total deliveries/s.
+- Throttle input rates/scale consumers with measurements instead of restarting the cluster to clear loops.
 
-**Độ tin cậy message và health probes là hai mảng khác nhau:** message safety cần confirms, ack, durability/quorum, outbox và idempotency; probes chỉ hỗ trợ traffic routing và tiến trình container.
+**Message reliability and health probes are separate domains:** message safety requires confirms, acks, durability/quorum, outbox, and idempotency; probes only manage traffic routing and container lifecycle.
 
-## 11. Tầng quan sát: tách metrics, probes và synthetic monitoring
+## 11. Observability Layer: Separate Metrics, Probes, and Synthetic Monitoring
 
-### 11.1. Ba câu hỏi để tránh alert giả
+### 11.1. Three Questions to Avoid False Alerts
 
-| Câu hỏi | Phương tiện đúng | Không nên dùng |
+| Question | Right Mechanism | Do Not Use |
 | --- | --- | --- |
-| Broker node còn nhận TCP AMQP không? | TCP readiness | Full queue listing + DB query ở mỗi probe |
-| Broker/cluster có đang thiếu tài nguyên/quorum? | Prometheus, diagnostics, logs, alerts | Liveness fail → auto-restart |
-| Đơn hàng có xử lý end-to-end đúng SLA không? | Synthetic publish/consume + business metrics | Pod Ready là bằng chứng duy nhất |
+| Does the broker node still accept AMQP TCP? | TCP readiness | Full queue listing + DB query on every probe |
+| Is the broker/cluster low on resources/quorum? | Prometheus, diagnostics, logs, alerts | Liveness fail → auto-restart |
+| Are orders completing end-to-end within SLA? | Synthetic publish/consume + business metrics | Pod `Ready` as sole proof |
 
-Metrics Prometheus thường xuất từ RabbitMQ `rabbitmq_prometheus` plugin, cổng `15692`; broker-side metrics và Spring Actuator/Micrometer listener metrics là hai nguồn khác nhau.
+Prometheus metrics usually come from the `rabbitmq_prometheus` plugin on port `15692`; broker-side metrics and Spring Actuator/Micrometer listener metrics are distinct data sources.
 
-### 11.2. Những metrics cần giám sát
+### 11.2. Metrics to Monitor
 
-| Nhóm | Ví dụ đo | Khi cảnh báo |
+| Group | Example Signals | When to Alert |
 | --- | --- | --- |
-| Node/pod stability | Restarts, OOMKilled, `lastState`, `CrashLoopBackOff` | Tăng đột ngột không theo change |
-| RabbitMQ app readiness | AMQP TCP listener reachable, EndpointSlice membership | Pod NotReady kéo dài, endpoints giảm |
-| Cluster metadata | Expected vs running nodes, Khepri majority | Metadata operations timeout |
-| Quorum/stream health | Leader, online members, member sync, stream coordinator | Mất majority/leader |
-| Resource alarms | Disk/memory alarm, disk free, memory used | Publishers blocked hoặc sắp quá giới hạn |
-| Client connections | Connection churn, AMQP auth failures, heartbeat disconnects | Reconnect storm |
-| Queue health | Ready, Unacked, consumers, publishes/acks, redeliveries | Backlog, stuck consumer, DLQ growth |
-| Publisher results | Confirms/nacks/returns/UNKNOWN, confirm p95 | Broker slow hoặc routing sai |
-| Application | Spring listener p95, business commits, outbox age, idempotency skips | SLO end-to-end giảm |
-| Storage/network | IOPS, latency, filesystem pressure, inter-node RTT | Fsync/replication chậm |
-| Probe stability | Readiness transitions, startup failures, probe execution time | Probe flapping, false-negative |
+| Node/Pod stability | Restarts, `OOMKilled`, `lastState`, `CrashLoopBackOff` | Unexpected spikes outside planned changes |
+| RabbitMQ app readiness | AMQP TCP listener reachable, EndpointSlice membership | Sustained Pod `NotReady`, dropping endpoints |
+| Cluster metadata | Expected vs. running nodes, Khepri majority | Metadata operations timing out |
+| Quorum/stream health | Leader, online members, member sync, stream coordinator | Lost majority/leader |
+| Resource alarms | Disk/memory alarms, free disk, memory used | Publishers blocked or nearing threshold |
+| Client connections | Connection churn, AMQP auth failures, heartbeat disconnects | Reconnect storms |
+| Queue health | Ready, Unacked, consumers, publishes/acks, redeliveries | Growing backlog, stuck consumers, DLQ growth |
+| Publisher outcomes | Confirms/nacks/returns/UNKNOWN, confirm p95 | Slow broker or broken routing |
+| Application | Spring listener p95, business commits, outbox age, idempotency skips | End-to-end SLO degradation |
+| Storage/network | IOPS, latency, filesystem pressure, inter-node RTT | Slow fsync/replication |
+| Probe stability | Readiness transitions, startup failures, probe runtime | Flapping probes, false negatives |
 
-### 11.3. Những lệnh CLI dành cho điều tra, không cho liveness
+### 11.3. CLI Commands for Investigation, Not Liveness
 
 ```bash
-# Một số checks chuyên sâu. KHÔNG nhúng tất cả vào probe chạy 5 giây.
+# Deep checks. DO NOT embed all of these in a 5-second probe.
 rabbitmq-diagnostics -q ping
 rabbitmq-diagnostics -q check_running
 rabbitmq-diagnostics -q status
@@ -657,175 +657,175 @@ rabbitmq-queues quorum_status -p /shop orders.critical
 rabbitmq-streams stream_status -p /shop audit.events
 ```
 
-Nếu TLS-only, dùng listener `5671` tương ứng. CLI nhiều lệnh cần Erlang cookie và quyền OS/CLI đúng; lỗi xác thực CLI **không tự đồng nghĩa broker AMQP listener không sẵn sàng**.
+When TLS-only, check listener `5671` instead. Many CLI commands require the Erlang cookie and OS/CLI privileges; a CLI auth failure **does not automatically mean the broker AMQP listener is down**.
 
-### 11.4. Phân tích `kubectl` khi pod NotReady/restarting
+### 11.4. Analyzing `kubectl` When a Pod Is NotReady/Restarting
 
 ```bash
-# Lệnh read-only, thay namespace/tên pod phù hợp:
+# Read-only commands; substitute your namespace/Pod names:
 kubectl -n messaging get pods -o wide
 kubectl -n messaging describe pod rabbitmq-server-0
 kubectl -n messaging logs rabbitmq-server-0 -c rabbitmq --tail=200
 
-# Lấy log container trước khi bị restart (nếu có):
+# Fetch logs from the container prior to restart (if any):
 kubectl -n messaging logs rabbitmq-server-0 \
   -c rabbitmq --previous --tail=200
 
-# Kiểm tra StatefulSet và pods được tạo:
+# Inspect StatefulSet and generated Pods:
 kubectl -n messaging get statefulset
 kubectl -n messaging get endpointslices
 
-# Kiểm tra tài nguyên cluster do Operator quản lý:
+# Inspect Operator-managed cluster resource:
 kubectl -n messaging get rabbitmqclusters
 kubectl -n messaging describe rabbitmqcluster orders-rabbitmq
 ```
 
-Tên Pod/CR trong ví dụ **chỉ minh họa**; Operator có naming conventions riêng. Bắt đầu từ Pod Events, `Last State`, `Reason`, `Restart Count` để phân biệt:
+Pod/CR names in examples are **illustrative**; the Operator follows its own naming conventions. Start from Pod Events, `Last State`, `Reason`, and `Restart Count` to separate:
 
 - Probe failed;
-- OOMKilled;
+- `OOMKilled`;
 - Main process exit/crash;
-- ImagePullBackOff;
+- `ImagePullBackOff`;
 - DNS failure;
-- PVC Pending/mount error;
+- PVC `Pending`/mount error;
 - Node pressure/eviction;
-- Deployment đã đổi image/secret và rollback.
+- Deployment image/secret change and rollback.
 
-### 11.5. Phân biệt `OOMKilled` với `memory_alarm`
+### 11.5. Distinguishing `OOMKilled` from `memory_alarm`
 
-- **RabbitMQ memory alarm:** broker chủ động backpressure publishers theo watermark; process có thể còn chạy và data an toàn.
-- **Kubernetes OOMKilled:** kernel/container runtime đã kill process khi vượt memory limit; đây là **process death**, kubelet restart theo restart policy.
+- **RabbitMQ memory alarm:** broker proactively backpressures publishers at the watermark; process stays alive and data remains safe.
+- **Kubernetes `OOMKilled`:** kernel/container runtime killed the process for exceeding its memory limit; this is **process death**, and kubelet restarts per `restartPolicy`.
 
-Hai tình huống có thể liên quan nhưng **không đồng nghĩa**. Nếu `OOMKilled`, điều tra container memory limit/actual usage, Erlang memory configuration, system reserves, backlog/connection churn trước khi khởi động lại vô hạn. Nếu chỉ có memory alarm, sửa capacity/traffic chứ không tự kill node.
+These two can be related yet **are not identical**. On `OOMKilled`, investigate container memory limit vs. actual usage, Erlang memory config, system reserves, and backlog/connection churn instead of letting restarts loop indefinitely. On a memory alarm alone, fix capacity/traffic rather than killing the node.
 
-## 12. Runbook quyết định có restart broker hay không
+## 12. Runbook: Deciding Whether to Restart the Broker
 
-### 12.1. Quy tắc “restart là phương án có điều kiện”
+### 12.1. The "Restart Is a Conditional Option" Rule
 
-Chỉ cân nhắc restart khi có **bằng chứng** rằng tiến trình RabbitMQ bị lỗi không thể hồi phục bằng giải pháp ít phá vỡ hơn, hoặc cần restart theo **planned maintenance/upgrade** đã đánh giá quorum. Không định nghĩa “mất SLO” là “process đáng bị kill”.
+Only consider restarting when there is **evidence** the RabbitMQ process is stuck in a state unrecoverable by less disruptive remedies, or during **planned maintenance/upgrades** with quorum verified. Never translate "missed SLO" directly into "process deserves to be killed."
 
-**Điểm dừng bắt buộc:** Nếu cluster thiếu majority, data directory/PVC chưa được xác minh, hoặc node dự định stop là quorum-critical, **không restart tiếp** chỉ để làm bảng Pod trạng thái xanh.
+**Mandatory stop gate:** If cluster majority is lost, data directories/PVCs are unverified, or the target node is quorum-critical, **do not restart further** merely to turn a Pod status table green.
 
-### 12.2. Decision matrix
+### 12.2. Decision Matrix
 
-| Hiện tượng | Restart broker? | Lý do và hành động đúng |
+| Symptom | Restart Broker? | Reason and Correct Action |
 | --- | --- | --- |
-| Main RabbitMQ process crash/exit | Kubelet/service manager sẽ restart theo policy; cần triage nếu lặp | Thu log/exit code, memory/disk và bản vá lỗi |
-| Erlang VM thực sự treo, không tiến triển sau diagnostics độc lập | **Có thể**, theo incident runbook | Giữ evidence, kiểm tra quorum/node data, restart một node có kiểm soát |
-| Disk alarm, node còn chạy | **Không mặc định** | Tăng disk, giảm backlog/ingress, kiểm tra retention |
-| Memory alarm, process còn chạy | **Không mặc định** | Giảm memory pressure, prefetch/traffic, mở rộng RAM |
-| OOMKilled | Process đã bị kill; điều tra nguyên nhân | Sửa limits/RAM/usage; không để CrashLoop |
-| Queue thiếu majority | **Không mặc định** | Khôi phục **đúng replica members**, không restart peers khỏe |
-| Khepri đang đợi majority sau full stop | **Không** | Bật đủ nodes và sửa `OrderedReady`/peer connectivity |
-| TLS SAN/CA mismatch | **Không** | Sửa certificate, DNS/truststore/client configuration |
-| Consumer DB timeout | **Không** | Tối ưu app/DB pool, retry/backoff/prefetch |
-| Poison message requeue loop | **Không** | Retry giới hạn, DLX/DLQ, idempotency |
-| Classic queue leader offline do node crash | **Có thể cần khôi phục node gốc** | Giữ data dir, phục hồi storage; không restart toàn cluster |
-| Một instance cần upgrade config/image | **Có**, planned rolling restart | Gate quorum, drain, one-at-a-time, postflight |
-| Node có RabbitMQ app stopped do maintenance | Theo runbook/bên vận hành | `start_app`/start service đúng nguyên nhân, không reset node |
-| Probe HTTP management 15672 fail nhưng AMQP 5672 vẫn chạy | **Không mặc định** | Management plugin/network issue; đo AMQP path riêng |
-| Probe exec chậm do high CPU | **Không mặc định** | Giảm probe overhead, tăng threshold hợp lý, đo node performance |
+| Main RabbitMQ process crashed/exited | Kubelet/service manager restarts per policy; triage if recurring | Collect logs/exit code, check memory/disk, apply patches |
+| Erlang VM truly wedged, zero progress confirmed by independent diagnostics | **Possibly**, per incident runbook | Preserve evidence, check quorum/node data, restart one node cleanly |
+| Disk alarm, node still running | **Not by default** | Add disk, cut backlog/ingress, check retention |
+| Memory alarm, process still running | **Not by default** | Reduce memory pressure, prefetch/traffic, add RAM |
+| `OOMKilled` | Process already killed; investigate cause | Fix limits/RAM/usage; stop CrashLoop |
+| Queue lacks majority | **Not by default** | Recover the **missing replica members**, do not restart healthy peers |
+| Khepri waiting for majority after full stop | **No** | Start enough nodes and fix `OrderedReady`/peer connectivity |
+| TLS SAN/CA mismatch | **No** | Fix certificates, DNS/truststore/client configuration |
+| Consumer DB timeout | **No** | Tune app/DB pools, retry/backoff/prefetch |
+| Poison message requeue loop | **No** | Bounded retries, DLX/DLQ, idempotency |
+| Classic queue leader offline due to node crash | **May need to recover original node** | Preserve data dir, recover storage; do not restart entire cluster |
+| Instance needs config/image upgrade | **Yes**, planned rolling restart | Gate on quorum, drain, one-at-a-time, postflight checks |
+| Node has RabbitMQ app stopped for maintenance | Per operations runbook | `start_app`/start service for known cause, never reset node |
+| HTTP management probe 15672 fails while AMQP 5672 runs | **Not by default** | Management plugin/network issue; measure AMQP path separately |
+| Exec probe slow under high CPU | **Not by default** | Cut probe overhead, tune thresholds sensibly, profile node |
 
-### 12.3. Incident response theo từng bước
+### 12.3. Step-by-Step Incident Response
 
-**Bước 1 — Khoanh vùng.**
+**Step 1 — Scope the blast radius.**
 
 ```text
-1. Pod/container nào đang restart?
-2. Hành vi là readiness NotReady hay CrashLoopBackOff?
-3. Main process có chết không? Có OOMKilled/probe failed không?
-4. Cả cluster hay chỉ một node bị ảnh hưởng?
-5. Publisher/consumer/business SLO đang bị ảnh hưởng thế nào?
+1. Which Pod/container is restarting?
+2. Is it readiness NotReady or CrashLoopBackOff?
+3. Did the main process exit? Is it OOMKilled or probe-failed?
+4. Is the whole cluster affected or one node?
+5. How are publisher/consumer/business SLOs impacted?
 ```
 
-**Bước 2 — Bảo tồn trạng thái.**
+**Step 2 — Preserve state.**
 
-- Thu Pod events, `kubectl logs --previous`, RabbitMQ logs và snapshot metrics.
-- Ghi đúng Kubernetes node, Pod ordinal, RabbitMQ nodename, PVC/PV và RabbitMQ/Erlang release.
-- Không xóa PVC, data directory, queue, vhost hoặc runtime parameters khi chưa biết impact.
-- Không tự `force_reset`/`forget_cluster_node` để chữa liveness.
+- Capture Pod events, `kubectl logs --previous`, RabbitMQ logs, and metric snapshots.
+- Record exact Kubernetes node, Pod ordinal, RabbitMQ nodename, PVC/PV, and RabbitMQ/Erlang release.
+- Never delete PVCs, data directories, queues, vhosts, or runtime parameters before knowing the impact.
+- Never run `force_reset`/`forget_cluster_node` to silence a liveness failure.
 
-**Bước 3 — Phân loại nguyên nhân.**
+**Step 3 — Classify root cause.**
 
 ```mermaid
 flowchart TD
-    START["Broker/queue chậm hoặc NotReady"] --> S{"Process đã exit?"}
-    S -- Có --> CRASH["Kiểm tra OOMKilled/crash/exit code"]
-    S -- Không --> TCP{"AMQP TCP listener hoạt động?"}
-    TCP -- Không --> STARTUP["Kiểm tra bootstrap, Khepri majority, DNS/PVC/TLS listener"]
-    TCP -- Có --> ALARM{"Disk/memory alarms?"}
-    ALARM -- Có --> RESOURCE["Giải quyết capacity/backpressure"]
-    ALARM -- Không --> Q{"Một queue/stream thiếu leader/majority?"}
-    Q -- Có --> REPL["Phục hồi members/network; không kill peers khỏe"]
-    Q -- Không --> APP["Điều tra client auth/routing, consumer DB, retry/DLQ"]
-    CRASH --> SAFE["Đánh giá quorum/data trước mọi restart bổ sung"]
+    START["Broker/queue slow or NotReady"] --> S{"Did process exit?"}
+    S -- Yes --> CRASH["Inspect OOMKilled/crash/exit code"]
+    S -- No --> TCP{"Is AMQP TCP listener up?"}
+    TCP -- No --> STARTUP["Check bootstrap, Khepri majority, DNS/PVC/TLS listener"]
+    TCP -- Yes --> ALARM{"Disk/memory alarms?"}
+    ALARM -- Yes --> RESOURCE["Resolve capacity/backpressure"]
+    ALARM -- No --> Q{"Queue/stream missing leader/majority?"}
+    Q -- Yes --> REPL["Recover members/network; do not kill healthy peers"]
+    Q -- No --> APP["Check client auth/routing, consumer DB, retry/DLQ"]
+    CRASH --> SAFE["Assess quorum/data before any further restarts"]
     STARTUP --> SAFE
-    RESOURCE --> OBS["Monitoring và postflight business checks"]
+    RESOURCE --> OBS["Monitoring and postflight business checks"]
     REPL --> OBS
     APP --> OBS
     SAFE --> OBS
 ```
 
-**Bước 4 — Chọn remediation ít tác động nhất.**
+**Step 4 — Apply the least-disruptive remediation.**
 
-- Network → sửa DNS, firewall, TLS, Erlang distribution.
-- Disk → tăng/khôi phục capacity, giảm ingress, quản lý retention/backlog.
-- Memory → rà soát connections, prefetch, heap/limits, retry.
-- Quorum → phục hồi missing members/leader theo đúng queue group.
-- App → sửa Spring listener, DB, credentials, topology, retry/DLQ.
-- Crash/bug → fix version, config, resource limit; restart có kiểm soát nếu cần.
+- Network → fix DNS, firewalls, TLS, Erlang distribution.
+- Disk → expand/restore capacity, curb ingress, manage retention/backlog.
+- Memory → audit connections, prefetch, heap/limits, retries.
+- Quorum → restore missing members/leaders in the affected queue group.
+- App → fix Spring listeners, DB, credentials, topology, retry/DLQ.
+- Crash/bug → fix version, config, resource limits; controlled restart if needed.
 
-**Bước 5 — Đo lại.**
+**Step 5 — Re-verify.**
 
-Không tuyên bố resolved chỉ vì Pod trở thành Ready. Xác minh node membership, Khepri majority, quorum/stream leaders, publisher confirm/returns, consumer ack, outbox và business event IDs.
+Never declare resolved solely because a Pod turns `Ready`. Verify node membership, Khepri majority, quorum/stream leaders, publisher confirms/returns, consumer acks, outbox, and business event IDs.
 
-### 12.4. Nếu thực sự phải restart một node
+### 12.4. If You Truly Must Restart a Node
 
-1. Xác nhận chỉ một node trong phạm vi thay đổi, peers còn healthy.
-2. Kiểm tra `rabbitmq-diagnostics check_if_node_is_quorum_critical` trên **đúng node dự định dừng**.
-3. Kiểm kê classic queue leaders, quorum/stream members và replica catch-up status.
-4. Xác nhận disk/CPU/network headroom trên survivors cho N-1 load.
-5. Phối hợp với clients: publisher outbox, confirms, retries; consumer ack/idempotency.
-6. Dùng `rabbitmq-upgrade await_online_quorum_plus_one`/`drain` theo version/chính sách bảo trì được hỗ trợ.
-7. Dừng node qua Operator/service manager; giữ node identity và **cùng persistent data directory**.
-8. Khởi động node cũ, đợi app/listener, metadata membership và queue/stream members phục hồi.
-9. Đợi followers catch up, xác minh không có alarm kéo dài, end-to-end messaging hoạt động.
-10. **Chỉ sau postflight pass** mới cân nhắc dừng node khác.
+1. Confirm only one node is in scope and peers are healthy.
+2. Run `rabbitmq-diagnostics check_if_node_is_quorum_critical` on the **exact node being stopped**.
+3. Inventory classic queue leaders, quorum/stream members, and replica catch-up status.
+4. Confirm survivors have disk/CPU/network headroom for `N-1` load.
+5. Coordinate with clients: publisher outbox, confirms, retries; consumer ack/idempotency.
+6. Run `rabbitmq-upgrade await_online_quorum_plus_one`/`drain` per supported version/policy.
+7. Stop the node via Operator/service manager; preserve node identity and the **same persistent data directory**.
+8. Start the old node; wait for app/listener, metadata membership, and queue/stream members to recover.
+9. Wait for followers to catch up; verify zero persistent alarms and end-to-end messaging works.
+10. **Only after postflight checks pass**, consider moving to another node.
 
 ```bash
-# Read-only preflight trên node được định dừng:
+# Read-only preflight on the node slated to stop:
 rabbitmq-diagnostics cluster_status
 rabbitmq-diagnostics check_if_node_is_quorum_critical
 
-# MAINTENANCE commands: chỉ trong change window được phê duyệt.
+# MAINTENANCE commands: only inside an approved change window.
 rabbitmq-upgrade await_online_quorum_plus_one
 rabbitmq-upgrade drain
 
-# Broker được dừng/start bởi Operator hoặc service manager phù hợp.
-# Không dùng rabbitmqctl reset/force_reset trong normal restart.
+# Broker stopped/started by Operator or appropriate service manager.
+# Never use rabbitmqctl reset/force_reset for normal restarts.
 ```
 
-Các CLI commands mang ý nghĩa theo phiên bản RabbitMQ; Operator có thể tự tích hợp checks/preStop. Không gọi `drain` trong liveness probe hay mỗi lần một queue thiếu consumer. Nếu node đã drain nhưng kế hoạch dừng bị hủy, dùng `rabbitmq-upgrade revive` khi được hỗ trợ.
+CLI semantics vary by RabbitMQ version; the Operator may embed checks/`preStop` natively. Never run `drain` inside a liveness probe or whenever a queue lacks consumers. If a node was drained yet the shutdown is canceled, run `rabbitmq-upgrade revive` where supported.
 
-### 12.5. Graceful termination và `terminationGracePeriodSeconds`
+### 12.5. Graceful Termination and `terminationGracePeriodSeconds`
 
-Kubernetes khi xóa Pod thường đánh dấu endpoint terminating, thực hiện preStop hook (nếu có), gửi SIGTERM và chờ grace period trước SIGKILL. Cần thời gian phù hợp cho broker drain/process exit và không nên đặt rất ngắn chỉ để rollout nhanh.
+When deleting a Pod, Kubernetes marks endpoints terminating, executes the `preStop` hook (if present), sends SIGTERM, and waits up to the grace period before SIGKILL. Allocate sufficient time for broker drain/exit rather than shrinking it aggressively just for faster rollouts.
 
-Khi grace period quá ngắn:
+When the grace period is too short:
 
-- Client connections có thể bị ngắt đột ngột;
-- In-flight publish outcomes trở thành UNKNOWN;
-- Consumer deliveries chưa ack có thể redeliver;
-- Quorum queue leader election có thể tạo latency spike;
-- Follower chưa kịp đồng bộ sau maintenance trước khi tiếp tục node kế.
+- Client connections are severed abruptly;
+- In-flight publish outcomes become `UNKNOWN`;
+- Unacked consumer deliveries redeliver;
+- Quorum queue leader elections spike latency;
+- Followers miss time to sync during maintenance before the next node stops.
 
-Grace period **không bảo đảm** mọi consumer business transaction hoàn tất: ứng dụng phải có outbox và idempotency riêng. Quá dài cũng ảnh hưởng rollout/RTO; cần đo thử trong test cluster.
+The grace period **does not guarantee** every consumer business transaction finishes: apps still need outboxes and idempotency. Overly long periods can also slow rollouts/RTO; measure in a test cluster.
 
-## 13. Sự khác biệt giữa Pod readiness và Spring application readiness
+## 13. Pod Readiness vs. Spring Application Readiness
 
-### 13.1. Một ứng dụng phụ thuộc RabbitMQ có thể “NotReady” mà broker khỏe
+### 13.1. An App Depending on RabbitMQ Can Be NotReady While the Broker Is Healthy
 
-Ví dụ Spring Boot app:
+Example Spring Boot app:
 
 ```yaml
 spring:
@@ -845,15 +845,15 @@ spring:
         prefetch: 16
 ```
 
-Nếu app không kết nối RabbitMQ vì certificate không hợp lệ, **sửa app truststore/certificate**, không restart broker có listeners/queue healthy.
+If the app fails to connect due to an invalid certificate, **fix the app's truststore/certificate**—do not restart a broker with healthy listeners and queues.
 
-Cần xác định một số service có thể tiếp tục nhận request rồi ghi bền vững vào **transactional outbox** khi RabbitMQ tạm unavailable. Trong trường hợp đó, readiness của API có thể **không nhất thiết** phụ thuộc khả năng kết nối RabbitMQ tức thì, miễn product contract/backpressure/outbox capacity cho phép.
+Determine whether some services can keep accepting requests and persist them into a **transactional outbox** while RabbitMQ is briefly unreachable. In that pattern, API readiness need **not** depend on immediate RabbitMQ connectivity, provided product contracts, backpressure, and outbox capacity allow.
 
-Ngược lại, dịch vụ synchronous RPC cần broker để trả lời ngay có thể phải coi broker connection là dependency bắt buộc. **Không copy một readiness rule cho mọi app**.
+Conversely, a synchronous RPC service needing the broker for immediate replies may treat broker connectivity as a required dependency. **Never copy one readiness rule across every app.**
 
-### 13.2. Phân biệt availability của exchange/queue với kết quả nghiệp vụ
+### 13.2. Distinguish Exchange/Queue Availability from Business Outcomes
 
-Các tầng của request:
+Request pipeline stages:
 
 ```text
 HTTP request accepted → DB/outbox commit
@@ -865,377 +865,372 @@ HTTP request accepted → DB/outbox commit
     → consumer acknowledgement
 ```
 
-- Broker TCP readiness chỉ bao phủ **một phần tầng connect**.
-- Publisher confirm phản ánh broker-side publish outcome, không chứng minh consumer DB commit.
-- `mandatory`/returns giúp phát hiện unroutable messages; broker có thể confirm ack kèm return.
-- Consumer acknowledgement có thể bị thất lạc; redelivery là hợp lệ, cần dedupe.
-- Queue SLO và business SLO cần metric riêng.
+- Broker TCP readiness covers only **part of the connect stage**.
+- Publisher confirms reflect broker-side publish outcomes, not consumer DB commits.
+- `mandatory`/returns catch unroutable messages; the broker can confirm ack alongside a return.
+- Consumer acknowledgements can be lost; redelivery is valid and needs deduplication.
+- Queue SLOs and business SLOs need separate metrics.
 
-### 13.3. Tránh dependency loop giữa probes
+### 13.3. Avoid Dependency Loops Between Probes
 
-Một anti-pattern:
+An anti-pattern:
 
 ```text
-RabbitMQ Pod readiness yêu cầu Spring consumer business success.
-Spring consumer Pod readiness yêu cầu RabbitMQ Pod Ready qua Service.
-=> Cả hai cùng đợi nhau, không bao giờ nhận traffic.
+RabbitMQ Pod readiness requires Spring consumer business success.
+Spring consumer Pod readiness requires RabbitMQ Pod Ready via Service.
+=> Both wait on each other and neither ever receives traffic.
 ```
 
-Mỗi service nên có health contract **hẹp theo trách nhiệm**. Broker readiness = khả năng nhận kết nối; business synthetic monitor được chạy bên ngoài để phát hiện pipeline không hoàn tất. Không biến một hệ thống phân tán thành một vòng dependency probes lẫn nhau.
+Each service needs a **narrow, responsibility-scoped** health contract. Broker readiness = ability to accept connections; external synthetic monitoring detects stalled end-to-end pipelines. Never wire a distributed system into a circular probe dependency.
 
-## 14. Các kiểu lỗi probe phổ biến
+## 14. Common Probe Anti-Patterns
 
-| Anti-pattern | Hậu quả | Thiết kế tốt hơn |
+| Anti-Pattern | Consequence | Better Design |
 | --- | --- | --- |
-| `livenessProbe: rabbitmq-diagnostics check_alarms` | Disk/memory pressure gây restart storm | Bỏ liveness; monitor alarms và sửa capacity |
-| Liveness kiểm tra `messages_ready == 0` | Backlog bình thường khiến broker bị kill | Backlog là metric/SLO, không liveness |
-| Liveness publish+consume một test message | Sai topology/auth/queue ⇒ kill broker khỏe | External synthetic monitoring |
-| Liveness kiểm tra mọi quorum queues | Một queue thiếu quorum gây kill toàn cluster | Alert per-queue, runbook replica recovery |
-| Readiness `rabbitmq-diagnostics node_health_check` | Check deprecated/intrusive, false negatives | TCP readiness + finer checks bên ngoài |
-| Readiness exec CLI mỗi 1 giây | Tăng Erlang distribution/process pressure | TCP readiness 10s hoặc cadence hợp lý |
-| `OrderedReady` + readiness cần fully boot | Full-cluster startup deadlock | `Parallel` pod policy |
-| Startup threshold quá ngắn | Kill node đang chờ quorum/catch-up | Budget từ cold-start measurement, start peers |
-| Probe cổng 5672 khi broker TLS-only | Pod vĩnh viễn NotReady | Probe đúng cổng 5671 |
-| Probe management HTTP 15672 khi plugin không bật | Pod NotReady dù AMQP chạy | TCP AMQP readiness |
-| Node data dir sai nhưng restart loop | Broker boot như cluster mới/rỗng | Bảo tồn PVC và xác minh identity |
-| Mọi Pods NotReady khi một queue vhost lỗi | Loại bỏ mọi AMQP entrypoints | Monitor workload riêng, không broadcast NotReady |
-| `initialDelaySeconds` cực lớn | Không phát hiện ứng dụng chưa sẵn sàng hợp thời | Startup budget có đo lường, readiness ổn định |
-| Liveness `failureThreshold=1` khi CPU 95% | Probe timeout → kill node quá dễ | Không liveness hoặc dùng bằng chứng lỗi cứng |
-| Dùng `kubectl rollout restart` như phương pháp xử lý đầu tiên | Tăng mất leader/ack, nguy cơ thiếu quorum | Chẩn đoán và preflight từng node |
-| Đổi readiness false rồi coi đã drain | Client cũ có thể vẫn connected, leaders không chuyển | Maintenance/drain runbook |
-| Dựa vào PDB để “bảo đảm không bao giờ thiếu quorum” | PDB không kiểm soát liveness/crash/AZ outage | Queue-aware health + replica placement |
-| Dùng `/actuator/health` của một Spring app làm broker liveness | App lỗi DB khiến broker restart | Tách service health theo owner |
-| Reset node khi thiếu Khepri majority | Có thể mất dữ liệu/state, không tạo majority an toàn | Khôi phục members gốc hoặc DR chính thức |
+| `livenessProbe: rabbitmq-diagnostics check_alarms` | Disk/memory pressure triggers restart storm | Remove liveness; monitor alarms and fix capacity |
+| Liveness checking `messages_ready == 0` | Normal backlogs kill the broker | Backlog is a metric/SLO, not liveness |
+| Liveness publishing+consuming a test message | Bad topology/auth/queue ⇒ kills healthy broker | External synthetic monitoring |
+| Liveness checking all quorum queues | One queue lacking quorum kills whole cluster | Per-queue alerts and replica recovery runbooks |
+| Readiness `rabbitmq-diagnostics node_health_check` | Deprecated/intrusive check causing false negatives | TCP readiness + finer external checks |
+| Readiness exec CLI every 1 second | Adds Erlang distribution/process pressure | 10s TCP readiness or sensible cadence |
+| `OrderedReady` + readiness needing full boot | Full-cluster startup deadlock | `Parallel` pod policy |
+| Startup threshold too short | Kills node waiting for quorum/catch-up | Budget from cold-start measurements; start peers |
+| Probing port 5672 on TLS-only broker | Pod stuck `NotReady` forever | Probe actual port 5671 |
+| Probing HTTP management 15672 with plugin disabled | Pod `NotReady` even while AMQP runs | TCP AMQP readiness |
+| Wrong node data dir with restart loop | Broker boots as fresh empty cluster | Preserve PVC and verify identity |
+| Marking all Pods `NotReady` when one vhost queue errors | Removes all AMQP entrypoints | Monitor workloads separately; avoid global `NotReady` |
+| Huge `initialDelaySeconds` | Delays detecting genuinely broken startups | Measured startup budget + steady readiness |
+| Liveness `failureThreshold=1` at 95% CPU | Probe timeout kills node too eagerly | Drop liveness or require hard failure proof |
+| Running `kubectl rollout restart` as first-aid | Drops leaders/acks, risks losing quorum | Diagnose and run per-node preflight first |
+| Assuming readiness false drains the node | Old clients stay connected, leaders stay put | Follow maintenance/drain runbook |
+| Relying on PDB to "guarantee quorum never drops" | PDB ignores liveness/crashes/AZ outages | Queue-aware health + replica placement |
+| Using a Spring app's `/actuator/health` as broker liveness | App DB outage restarts broker | Isolate service health per owner |
+| Resetting node when Khepri majority is missing | Risks losing state/data without forming safe majority | Recover original members or official DR |
 
-## 15. Bài thực hành trên RabbitMQ lab cluster
+## 15. Hands-On Labs on a RabbitMQ Lab Cluster
 
-### 15.1. Chuẩn bị môi trường
+### 15.1. Environment Setup
 
-Cần một namespace Kubernetes **test hoàn toàn tách khỏi production**, hoặc ba VMs/containers lab:
+Use a **test Kubernetes namespace completely isolated from production**, or three lab VMs/containers:
 
-- RabbitMQ 4.3+/4.4, ba node và metadata cluster healthy.
-- PersistentVolumes, node identity/Erlang cookie/peer DNS được cấu hình đúng.
-- Quorum queue `lab.orders.critical` ba members, một classic queue `lab.emails.classic` và có thể thêm stream `lab.audit`.
-- Exchange `lab.events` cùng bindings, user test với quyền tối thiểu.
-- Một Java/Spring producer có confirms/returns, consumer có ack sau DB commit và event IDs ổn định.
-- Prometheus/RabbitMQ plugin hoặc ít nhất CLI/management view để ghi metrics.
-- Backup data và quyền xóa/recreate **lab namespace** nếu cần.
-- Không chạy fault injection, lệnh xóa/reset, kill pod hay capacity stress trên cluster production.
+- RabbitMQ 4.3+/4.4, three nodes, healthy metadata cluster.
+- PersistentVolumes, node identities/Erlang cookie/peer DNS properly configured.
+- Three-member quorum queue `lab.orders.critical`, one classic queue `lab.emails.classic`, and optionally stream `lab.audit`.
+- Exchange `lab.events` with bindings and a least-privilege test user.
+- A Java/Spring producer with confirms/returns and consumer acking after DB commit with stable event IDs.
+- Prometheus/RabbitMQ plugin or at least CLI/management access to record metrics.
+- Backups and permissions to wipe/recreate the **lab namespace** if needed.
+- Never run fault injection, reset/delete commands, Pod kills, or capacity stress tests on production clusters.
 
-### 15.2. Lab A — Readiness false không restart container
+### 15.2. Lab A — Readiness False Does Not Restart the Container
 
-1. Triển khai một Pod test có readiness kiểm tra TCP port 5672 hoặc 5671 phù hợp.
-2. Ghi Pod `restartCount`, `Ready`, EndpointSlice trước thí nghiệm.
-3. Trong lab, làm AMQP listener tạm unavailable mà giữ container process còn sống theo phương pháp được duyệt.
-4. Quan sát Pod chuyển `NotReady` và bị rút khỏi normal Service endpoints.
-5. Xác nhận **restartCount không tự tăng chỉ do readiness false**.
-6. Phục hồi listener; Pod Ready trở lại mà không cần container restart.
-7. Ghi ảnh hưởng tới existing vs new client connections.
+1. Deploy a test Pod with readiness probing TCP port 5672 or 5671 as appropriate.
+2. Record Pod `restartCount`, `Ready`, and EndpointSlices beforehand.
+3. In the lab, make the AMQP listener temporarily unavailable while keeping the container process alive using an approved method.
+4. Observe the Pod turning `NotReady` and leaving Service endpoints.
+5. Confirm **`restartCount` does not increase simply from readiness failing**.
+6. Restore the listener; the Pod returns to `Ready` without restarting the container.
+7. Note the impact on existing vs. new client connections.
 
-**Tiêu chí đạt:** diễn giải được action của readiness khác liveness.
+**Pass criteria:** explain why readiness actions differ from liveness.
 
-### 15.3. Lab B — Tái hiện anti-pattern disk-alarm liveness
+### 15.3. Lab B — Reproducing the Disk-Alarm Liveness Anti-Pattern
 
-1. **Không làm đầy disk thật**; sử dụng harness/probe simulation trong lab để trả non-zero giống `check_local_alarms`.
-2. Gắn simulated alarm-check vào liveness của một **test dummy container** hoặc môi trường broker test có thể khôi phục.
-3. Quan sát kubelet restart container khi probe failure đủ ngưỡng.
-4. Chứng minh restart không loại bỏ simulated underlying alarm.
-5. Đổi liveness sang cấu hình không phụ thuộc resource alarm, đưa alarm vào Prometheus/monitoring.
-6. Kiểm tra readiness/metrics tiếp tục báo đúng khi simulated alarm còn.
-7. Ghi restartCount và thời gian outage trước/sau thay đổi.
+1. **Do not actually fill a real disk**; use a lab probe/harness simulation returning nonzero like `check_local_alarms`.
+2. Attach the simulated alarm check to liveness on a **dummy test container** or recoverable test broker.
+3. Watch kubelet restart the container after the failure threshold.
+4. Prove restarting does not clear the underlying simulated alarm.
+5. Move liveness off resource alarms and route alarms into Prometheus/monitoring.
+6. Confirm readiness/metrics continue reporting accurately while the simulated alarm stays active.
+7. Record `restartCount` and outage duration before/after the change.
 
-**Tiêu chí đạt:** nhận diện được restart storm từ probe sai, không làm nguy hiểm một quorum queue thật.
+**Pass criteria:** identify restart storms from bad probes without endangering a real quorum queue.
 
-### 15.4. Lab C — `OrderedReady` deadlock sau full-cluster restart
+### 15.4. Lab C — `OrderedReady` Deadlock After Full-Cluster Restart
 
-Chỉ dùng Kubernetes namespace test.
+Test namespace only.
 
-1. Có ba brokers đã tạo cluster và giữ data identities/volumes.
-2. Ghi `StatefulSet.podManagementPolicy`, readiness và cluster node names.
-3. Với mô hình test dùng `OrderedReady`, thực hiện full stop/restart có kiểm soát.
-4. Quan sát pod đầu được tạo nhưng còn đợi Khepri majority; pod sau không được tạo vì chờ Ready.
-5. Đọc logs chứng minh `waiting for majority`, không kết luận ngay metadata data mất.
-6. Áp dụng chiến lược `Parallel` qua manifest/Operator mechanism được hỗ trợ trong test.
-7. Start đủ peers để đạt 2/3; xác minh metadata, queue health và event IDs.
-8. Không dùng `force_boot`/`reset` để chữa kẹt startup.
+1. Start with three clustered brokers holding data identities/volumes.
+2. Record `StatefulSet.podManagementPolicy`, readiness, and cluster node names.
+3. On a test setup using `OrderedReady`, perform a controlled full stop/restart.
+4. Observe Pod 0 starting yet waiting for Khepri majority while subsequent Pods never get created awaiting Ready.
+5. Inspect logs proving `waiting for majority` rather than jumping to data loss conclusions.
+6. Switch to `Parallel` through your test manifest/Operator mechanism.
+7. Start enough peers to reach 2/3; verify metadata, queue health, and event IDs.
+8. Never use `force_boot`/`reset` to break the startup hang.
 
-**Tiêu chí đạt:** giải thích được deadlock là **vòng phụ thuộc orchestration**, không phải vấn đề CPU/timeout probe đơn thuần.
+**Pass criteria:** explain the deadlock as an **orchestration dependency cycle**, not a simple CPU or probe timeout issue.
 
-### 15.5. Lab D — Khepri healthy nhưng một quorum queue không healthy
+### 15.5. Lab D — Khepri Healthy While One Quorum Queue Is Unhealthy
 
-1. Dùng cluster **năm nodes** và quorum queue ba members ở C/D/E (xác minh membership trước).
-2. Trong lab, giữ A/B/C online, dừng D/E theo kịch bản an toàn đã chuẩn bị.
-3. Metadata có thể còn majority `3/5`, queue chỉ còn C `1/3`.
-4. Pod TCP readiness ở A/B/C có thể thành công; queue operations trên queue đó bị ảnh hưởng.
-5. Không dùng queue-wide health làm liveness cho A/B/C.
-6. Phục hồi D hoặc E, xác minh quorum queue lấy lại majority/leader.
-7. Đối soát publisher outcomes, consumer ack và idempotency.
+1. Use a **five-node** cluster and a three-member quorum queue on C/D/E (verify membership first).
+2. In the lab, keep A/B/C online and cleanly stop D/E per a prepared scenario.
+3. Metadata retains `3/5` majority while the queue drops to C (`1/3`).
+4. Pod TCP readiness on A/B/C passes while operations on that queue are affected.
+5. Never use queue-wide health as liveness on A/B/C.
+6. Recover D or E; confirm the quorum queue regains majority/leader.
+7. Reconcile publisher outcomes, consumer acks, and idempotency.
 
-**Tiêu chí đạt:** tách được node-level readiness, metadata-level majority và queue-level majority.
+**Pass criteria:** separate node-level readiness, metadata-level majority, and queue-level majority.
 
-### 15.6. Lab E — Sai cổng và sai TLS
+### 15.6. Lab E — Wrong Port and Wrong TLS
 
-1. Bật AMQPS listener 5671 trên broker test; tùy chính sách, tắt plaintext 5672.
-2. Dùng `readinessProbe.tcpSocket` 5672 và quan sát NotReady.
-3. Đổi readiness đúng 5671 và quan sát Ready sau khi listener mở.
-4. Dùng client cố kết nối AMQPS với CA hoặc SAN sai; TLS handshake fail **dù pod Ready**.
-5. Dùng client có CA/SAN đúng nhưng password sai; TLS pass, AMQP login fail.
-6. Kết luận: TCP readiness không thay TLS/authn/authz checks.
+1. Enable AMQPS listener 5671 on the test broker; optionally disable plaintext 5672.
+2. Point `readinessProbe.tcpSocket` at 5672 and observe `NotReady`.
+3. Update readiness to 5671 and observe `Ready` once the listener is up.
+4. Attempt a client AMQPS connection with the wrong CA or SAN; TLS fails **despite the Pod being Ready**.
+5. Attempt a client with valid CA/SAN yet wrong password; TLS passes, AMQP login fails.
+6. Conclude: TCP readiness does not replace TLS/authn/authz checks.
 
-**Tiêu chí đạt:** không restart broker để sửa lỗi client credentials hoặc readiness sai port.
+**Pass criteria:** never restart the broker to fix client credentials or misconfigured readiness ports.
 
-### 15.7. Lab F — Consumer DB chậm làm Unacked tăng
+### 15.7. Lab F — Slow Consumer DB Causes Unacked to Climb
 
-1. Producer publish 100 event IDs và nhận confirms.
-2. Consumer xử lý chậm có chủ đích bằng test DB/stub, giữ ack sau commit.
-3. Quan sát Ready giảm nhưng Unacked tăng, listener p95 và DB latency tăng.
-4. Đảm bảo readiness của broker không đổi thành liveness failure.
-5. Giảm load hoặc phục hồi DB; messages dần được ack.
-6. Cố tình kill một consumer process trong lab trước ack: redelivery có thể xảy ra.
-7. Kiểm tra DB chỉ commit một lần nhờ idempotency.
+1. Producer publishes 100 event IDs and receives confirms.
+2. Consumer intentionally slows down via test DB/stub, holding acks until commit.
+3. Observe `Ready` dropping while `Unacked`, listener p95, and DB latency climb.
+4. Confirm broker readiness does not flip into a liveness failure.
+5. Reduce load or recover the DB; messages gradually ack.
+6. Intentionally kill one consumer process in the lab prior to ack: redelivery occurs.
+7. Verify the DB commits once thanks to idempotency.
 
-**Tiêu chí đạt:** biết gốc vấn đề nằm ở ứng dụng/DB, không phải broker cần restart.
+**Pass criteria:** pinpoint the root cause in the application/DB rather than restarting the broker.
 
-### 15.8. Lab G — Planned rolling restart an toàn
+### 15.8. Lab G — Safe Planned Rolling Restart
 
-1. Xác nhận cluster 3/3 healthy, queue three-member majority.
-2. Chạy `check_if_node_is_quorum_critical` trên target.
-3. Lưu baseline per-node disk/memory alarms, queue leaders, Ready/Unacked và confirmed event IDs.
-4. Dùng drain/maintenance theo version/Operator, dừng **một** node lab.
-5. Xác nhận peers còn majority, publisher/consumer recovery hoạt động.
-6. Start lại node cũ với **đúng PVC và nodename**.
-7. Đợi follower/leader state healthy; đo redelivery, confirms và app DB.
-8. Chỉ sau postflight pass mới tiếp tục node khác (nếu cần).
+1. Verify 3/3 cluster health and three-member queue majority.
+2. Run `check_if_node_is_quorum_critical` on the target node.
+3. Save baseline per-node disk/memory alarms, queue leaders, Ready/Unacked, and confirmed event IDs.
+4. Use version/Operator drain/maintenance to stop **one** lab node.
+5. Confirm peers keep majority and publisher/consumer recovery works.
+6. Restart the old node with the **exact PVC and nodename**.
+7. Wait for follower/leader states to stabilize; measure redeliveries, confirms, and app DB state.
+8. Only after postflight passes, proceed to another node (if needed).
 
-**Tiêu chí đạt:** phân biệt planned maintenance có quorum gate với restart loop từ liveness sai.
+**Pass criteria:** contrast quorum-gated planned maintenance against bad-liveness restart loops.
 
-### 15.9. Lab H — Broker process exit vs NotReady
+### 15.9. Lab H — Broker Process Exit vs. NotReady
 
-1. Trong một dummy container, cấu hình readiness và không có liveness.
-2. Làm readiness fail nhưng process còn sống: Pod NotReady, không tự restart.
-3. Làm main process exit trong test: kubelet restart theo Pod restartPolicy.
-4. Quan sát `lastState`/`restartCount` và Pod events.
-5. Lặp với startupProbe fail đủ ngưỡng; xác nhận kubelet kill container.
-6. Tổng hợp bảng phân biệt ba loại probe bằng evidence.
+1. In a dummy container, configure readiness with no liveness.
+2. Break readiness while keeping the process alive: Pod turns `NotReady` without restarting.
+3. Have the main process exit in the test: kubelet restarts per Pod `restartPolicy`.
+4. Inspect `lastState`/`restartCount` and Pod events.
+5. Repeat with `startupProbe` exceeding failures; verify kubelet kills the container.
+6. Summarize all three probe behaviors with collected evidence.
 
-**Tiêu chí đạt:** biết chính xác **ai khởi động lại container và vì sao**.
+**Pass criteria:** identify exactly **who restarts the container and why**.
 
-## 16. Ma trận kiểm thử probe và recovery
+## 16. Probe and Recovery Test Matrix
 
-| Test | Fault injection / tình huống | Kết quả cần kiểm chứng |
+| Test | Fault Injection / Scenario | Expected Outcome to Verify |
 | --- | --- | --- |
-| D01 | RabbitMQ AMQP listener ready, không có liveness | Service endpoint active, container không cần liveness |
-| D02 | Readiness TCP thất bại, process còn sống | Pod NotReady, **không** restart do readiness |
-| D03 | Liveness fail đủ ngưỡng | Kubelet restart container |
-| D04 | StartupProbe fail đủ ngưỡng | Kubelet restart; readiness/liveness chưa chạy trước success |
-| D05 | Main process exit, không có liveness | Restart theo container policy |
-| D06 | Broker memory alarm còn process | Alert resource, không kill broker |
-| D07 | Broker disk alarm còn process | Alert capacity, không kill broker |
-| D08 | CPU high khiến CLI probe timeout | Không gắn expensive CLI vào liveness |
-| D09 | `rabbitmq-diagnostics ping` pass nhưng app stopped | Không coi ping là AMQP Ready |
-| D10 | AMQP 5671 TLS-only, probe 5672 | NotReady do sai port, không reset broker |
-| D11 | TCP readiness pass, TLS CA sai ở app | App handshake fail; broker không phải root cause |
-| D12 | TCP readiness pass, RabbitMQ user sai mật khẩu | AMQP login fail; không restart broker |
-| D13 | TCP readiness pass, queue thiếu majority | Queue-level monitoring/DR phát hiện |
-| D14 | Khepri cluster 3 nodes chỉ một node online | Không có majority; khôi phục peers, không force_boot |
-| D15 | Cluster 5 nodes metadata 3/5, queue 1/3 | Metadata và queue health tách biệt |
-| D16 | Full-stop + OrderedReady + fully-booted readiness | Startup deadlock được tái hiện |
-| D17 | Full-stop + Parallel + đủ Khepri peers | Cluster có thể khởi động qua majority |
-| D18 | Readiness phụ thuộc Management UI plugin bị tắt | Thấy false NotReady, chuyển TCP readiness |
-| D19 | Headless Service peer discovery DNS lỗi | Sửa DNS/Service trước broker restart |
-| D20 | Erlang cookie mismatch | Node không join peers; sửa identity/secret |
-| D21 | PVC mount sai/node name đổi | Bảo tồn data, không reset |
-| D22 | Kubelet OOMKilled | Phân biệt process death với RabbitMQ memory alarm |
-| D23 | Broker queue Ready tăng, consumer count=0 | Sửa app/listener/auth, không dùng liveness |
-| D24 | Unacked cao vì DB pool cạn | Sửa downstream, prefetch, idempotency |
-| D25 | Poison message requeue hot loop | Retry backoff/DLX/DLQ, không restart |
-| D26 | Publisher confirm UNKNOWN sau disconnect | Outbox retry + dedupe |
-| D27 | Readiness false và existing TCP connection còn | Không giả định readiness đã drain |
-| D28 | Operator reconciles manual StatefulSet edit | Config source-of-truth ở CR, không drift |
-| D29 | Startup check không có trên broker cũ | Dùng legacy Operator option khi đúng version |
-| D30 | PDB hiện có nhưng node crash | PDB không ngăn involuntary failure |
-| D31 | Node quorum-critical trong rolling maintenance | Runbook dừng thay đổi |
-| D32 | Node rejoin nhưng followers chưa catch up | Không bảo trì node kế |
-| D33 | Classic queue node data mất | Peer cluster không tự có message copy |
-| D34 | Queue healthy, exporter scrape fail | Phân biệt monitoring outage với broker outage |
-| D35 | 100 pod probes cùng chạy CLI 1s | Probe overhead tăng; dùng TCP + Prometheus |
-| D36 | Restart một broker trong lúc WAN chập chờn | Đo client reconnect, confirms, redeliveries |
-| D37 | Certificate rotation sai SAN | Kết nối TLS fail dù TCP port Ready |
-| D38 | Grace period quá ngắn khi drain | Confirm UNKNOWN/redelivery có thể tăng |
-| D39 | Một vhost failed, các vhost khác khỏe | Không kill toàn cluster do per-vhost issue |
-| D40 | Broker app stopped do maintenance | `check_running` fail có chủ đích, không process deadlock |
+| D01 | RabbitMQ AMQP listener ready, no liveness | Service endpoint active, container needs no liveness |
+| D02 | TCP readiness fails while process runs | Pod `NotReady`, **no** restart from readiness |
+| D03 | Liveness exceeds failure threshold | Kubelet restarts container |
+| D04 | StartupProbe exceeds failure threshold | Kubelet restarts; readiness/liveness stayed paused before pass |
+| D05 | Main process exits, no liveness | Restarted per container policy |
+| D06 | Broker memory alarm while process runs | Resource alert fires, broker not killed |
+| D07 | Broker disk alarm while process runs | Capacity alert fires, broker not killed |
+| D08 | High CPU times out CLI probe | Expensive CLI kept out of liveness |
+| D09 | `rabbitmq-diagnostics ping` passes while app stopped | Ping not mistaken for AMQP Ready |
+| D10 | AMQP 5671 TLS-only, probe targets 5672 | `NotReady` from port mismatch; broker not reset |
+| D11 | TCP readiness passes, app TLS CA wrong | App handshake fails; broker not root cause |
+| D12 | TCP readiness passes, wrong RabbitMQ password | AMQP login fails; broker not restarted |
+| D13 | TCP readiness passes, queue lacks majority | Caught by queue-level monitoring/DR |
+| D14 | 3-node Khepri cluster with only one node online | No majority; recover peers, never `force_boot` |
+| D15 | 5-node cluster metadata 3/5, queue 1/3 | Metadata and queue health isolated |
+| D16 | Full-stop + `OrderedReady` + fully-booted readiness | Startup deadlock reproduced |
+| D17 | Full-stop + `Parallel` + enough Khepri peers | Cluster boots through majority |
+| D18 | Readiness relies on disabled Management UI plugin | False `NotReady` observed; switched to TCP readiness |
+| D19 | Broken headless Service peer discovery DNS | Fix DNS/Service before restarting broker |
+| D20 | Erlang cookie mismatch | Node cannot join peers; fix identity/secret |
+| D21 | Wrong PVC mount / changed node name | Data preserved, no reset |
+| D22 | Kubelet `OOMKilled` | Process death distinguished from RabbitMQ memory alarm |
+| D23 | Queue `Ready` rises, consumer count=0 | Fix app/listener/auth, not liveness |
+| D24 | High `Unacked` due to exhausted DB pool | Fix downstream, prefetch, idempotency |
+| D25 | Poison message requeue hot loop | Backoff retry/DLX/DLQ, no restart |
+| D26 | Publisher confirm `UNKNOWN` after disconnect | Outbox retry + deduplication |
+| D27 | Readiness false with live TCP connections remaining | Readiness not assumed to drain clients |
+| D28 | Operator overwrites manual StatefulSet edit | CR kept as source of truth, no drift |
+| D29 | Older broker lacks startup check | Legacy Operator option used for matching version |
+| D30 | PDB present yet node crashes | PDB does not prevent involuntary failures |
+| D31 | Node quorum-critical during rolling maintenance | Runbook halts rollout |
+| D32 | Node rejoins while followers still catching up | Next node held until synced |
+| D33 | Classic queue data node lost | Cluster peers hold no message copies |
+| D34 | Queue healthy, exporter scrape fails | Monitoring outage distinguished from broker outage |
+| D35 | 100 Pods run 1s CLI probes | Probe overhead climbs; replaced with TCP + Prometheus |
+| D36 | Broker restart during flaky WAN | Measure client reconnects, confirms, redeliveries |
+| D37 | Certificate rotated with wrong SAN | TLS fails even though TCP port is Ready |
+| D38 | Grace period too short during drain | `UNKNOWN` confirms/redeliveries spike |
+| D39 | One vhost fails while others stay healthy | Cluster not killed over single-vhost failure |
+| D40 | Broker app stopped for maintenance | `check_running` intentionally fails, not a process deadlock |
 
-**Yêu cầu kiểm thử:** ghi baseline, expected state, observed state, Pod events, CLI/metrics và business event IDs. Chạy fault injection trên lab riêng; không “thử sức” production bằng cách ngắt quorum, xóa PVC hoặc làm đầy đĩa.
+**Testing requirement:** log baseline, expected state, observed state, Pod events, CLI/metrics, and business event IDs. Run fault injection in a dedicated lab; never "stress test" production by breaking quorum, deleting PVCs, or filling disks.
 
-## 17. Runbook cho người trực vận hành
+## 17. On-Call Operator Runbook
 
-### 17.1. Câu hỏi bắt buộc trước khi restart
+### 17.1. Mandatory Questions Before Any Restart
 
-1. **Ai báo lỗi?** Readiness, startup, liveness, OS crash, kubelet eviction hay monitoring?
-2. **Process chết chưa?** `Last State`/exit code/OOMKilled hay vẫn chạy?
-3. **Còn AMQP listener không?** TCP 5672/5671 và `check_running`?
-4. **Có alarms?** Disk/memory cần sửa resource hay broker thực sự wedged?
-5. **Cluster còn majority không?** Khepri 2/3, 3/5 theo số members.
-6. **Quorum queues/streams có majority riêng không?** Đúng queue nào bị ảnh hưởng?
-7. **Node này có classic queue data duy nhất không?** Nếu có, restart làm queue downtime.
-8. **Client/application có lỗi không?** TLS/auth, publisher confirms/returns, Spring listener, DB/HTTP?
-9. **Restart sẽ sửa nguyên nhân gì?** Có bằng chứng root cause hay chỉ là hành động dễ làm?
-10. **Có thể khôi phục an toàn không?** PVC, node identity, data directory, backups, peer connectivity?
-11. **SLO sau restart được xác nhận thế nào?** Event IDs, confirms, consumer acks, outbox, DLQ, latency?
-12. **Có migration/Operator reconcile đồng thời không?** Tránh race và rollout không mong muốn.
+1. **Who reported the failure?** Readiness, startup, liveness, OS crash, kubelet eviction, or monitoring?
+2. **Did the process die?** `Last State`/exit code/`OOMKilled` or still running?
+3. **Is the AMQP listener alive?** TCP 5672/5671 and `check_running`?
+4. **Are there alarms?** Disk/memory needing resource remediation, or is the broker truly wedged?
+5. **Does the cluster have majority?** Khepri 2/3, 3/5 per member count.
+6. **Do quorum queues/streams have majority?** Exactly which queues are impacted?
+7. **Does this node hold unique classic queue data?** If yes, restarting causes queue downtime.
+8. **Is the client/application broken?** TLS/auth, publisher confirms/returns, Spring listeners, DB/HTTP?
+9. **What root cause will restarting fix?** Is there root-cause proof or is it just the easiest button?
+10. **Can it recover safely?** PVC, node identity, data directory, backups, peer connectivity?
+11. **How will post-restart SLO be confirmed?** Event IDs, confirms, consumer acks, outbox, DLQ, latency?
+12. **Are migrations/Operator reconciles running concurrently?** Avoid races and unwanted rollouts.
 
-### 17.2. Điều kiện “không restart”
+### 17.2. "Do Not Restart" Conditions
 
-Không khởi động lại broker chỉ vì:
+Never restart a broker solely because:
 
-- Readiness NotReady nhưng đã biết lỗi DNS, port hoặc peer đang bootstrap;
-- Queue backlog tăng nhưng business app/DB mới là bottleneck;
-- Memory/disk alarm còn nhưng process vẫn tiến triển;
-- Một consumer app không connect được vì password/SAN;
-- Một vhost/queue riêng thiếu quorum;
-- Alert Prometheus bị mất data;
-- PDB cho thấy quá ít healthy pods;
-- Operator đang reconcile hoặc replica đang catch up;
-- Chưa biết Pod đang gắn đúng PVC/data directory.
+- Readiness is `NotReady` due to known DNS, port, or bootstrapping peer delays;
+- Queue backlog grows while the business app/DB is the bottleneck;
+- Memory/disk alarms are active yet the process continues making progress;
+- A consumer app fails to connect due to password/SAN issues;
+- One individual vhost/queue lacks quorum;
+- Prometheus alerts show missing scrape data;
+- PDB shows too few healthy Pods;
+- The Operator is reconciling or a replica is catching up;
+- You have not confirmed which PVC/data directory the Pod has mounted.
 
-### 17.3. Điều kiện cần trước khi cho phép planned restart
+### 17.3. Preconditions Required for a Planned Restart
 
-- [ ] Root cause đã xác định hoặc có documented maintenance window.
-- [ ] Kiểm tra quorum-critical trên node target pass.
-- [ ] Classic queue leaders và critical workloads đã được xem xét.
-- [ ] Cluster Khepri và queue/stream majority sẵn sàng.
-- [ ] Các nodes còn lại có đủ CPU/disk/network headroom.
-- [ ] Data directories/PVC/nodename/cookie đã được xác minh.
-- [ ] Publisher outbox/confirms và consumer idempotency đã sẵn sàng.
-- [ ] Graceful drain/preStop/termination budget đã kiểm tra.
-- [ ] Có khả năng rollback/recover và on-call owner.
-- [ ] Sau restart phải pass queue/business health gates mới chuyển sang node kế.
+- [ ] Root cause identified or covered by a documented maintenance window.
+- [ ] `check_if_node_is_quorum_critical` passes on the target node.
+- [ ] Classic queue leaders and critical workloads reviewed.
+- [ ] Khepri cluster and queue/stream majorities ready.
+- [ ] Remaining nodes have enough CPU/disk/network headroom.
+- [ ] Data directories/PVCs/nodename/cookie verified.
+- [ ] Publisher outbox/confirms and consumer idempotency ready.
+- [ ] Graceful drain/`preStop`/termination budget checked.
+- [ ] Rollback/recovery plan and on-call owner in place.
+- [ ] Post-restart queue/business health gates must pass before moving to the next node.
 
-## 18. Troubleshooting nhanh
+## 18. Quick Troubleshooting Reference
 
-| Triệu chứng | Khả năng cao | Bước hành động |
+| Symptom | Likely Cause | Immediate Action |
 | --- | --- | --- |
-| `0/1 Ready`, restartCount=0, logs đang đợi quorum | Pod còn chờ Khepri peers | Kiểm tra Parallel, peers, DNS/network |
-| `CrashLoopBackOff`, `Liveness probe failed` | Liveness quá strict hoặc process thật sự lỗi | Đọc events/logs, tách failure types |
-| `CrashLoopBackOff`, `OOMKilled` | Thiếu RAM/limit | Điều tra memory allocation, limits, backlog |
-| `Ready` nhưng publisher vẫn blocked | Disk/memory alarm hoặc flow control | Xem alarms, capacity |
-| `Ready` nhưng Java client handshake lỗi | TLS/SAN/CA/port sai | Sửa client/server TLS |
-| `Ready` nhưng AMQP `ACCESS_REFUSED` | Vhost/resource permission | Sửa IAM/permissions |
-| `Ready` nhưng consumer không nhận message | Queue/binding/consumer registration | Xem topology, listener status, queue metrics |
-| Broker CLI `ping` pass, `check_running` fail | App chưa boot/stopped | Kiểm tra startup/quorum/maintenance |
-| Probe 15672 fail, AMQP vẫn hoạt động | Management plugin/API down/disabled | Dùng TCP AMQP readiness |
-| Pod mới boot như node rỗng | PVC/nodename mismatch | Dừng thay đổi, kiểm tra dữ liệu gốc |
-| A/B healthy, C NotReady sau restart | C sync chậm, DNS hoặc plugin/port lỗi | Kiểm tra logs/replica status; không dừng A/B |
-| Queue thiếu leader nhưng pods xanh | Per-queue majority thiếu | Phục hồi queue members |
-| Tăng redelivery sau một restart | Ack in-flight thất lạc | Dedupe/idempotency, kiểm tra DB |
-| Lỗi queue `PRECONDITION_FAILED` sau deploy | App redeclare khác type/args | Sửa IaC/Spring topology, không xóa queue có dữ liệu |
-| Disk alarm sau full restart | Backlog/replica catch-up làm disk pressure | Tăng disk/điều phối restore, tránh restart loop |
-| Probe chạy chậm sau khi tăng queue count | CLI/management probe quá nặng | TCP readiness, giám sát riêng |
-| Service không có endpoints dù Pod process chạy | Readiness quá strict | Xem EndpointSlice và probe logs |
-| Cluster Operator tự thay probe đã sửa | Manual drift trong resource do Operator quản lý | Dùng RabbitmqCluster CR/overrides |
-| Không start thêm pods vì OrderedReady | Deployment deadlock | Chuyển sang Parallel theo quy trình hỗ trợ |
-| Full-cluster restart thiếu Khepri majority | Chưa đủ node gốc online | Khôi phục peers/PVC, không force_boot |
+| `0/1 Ready`, `restartCount=0`, logs waiting for quorum | Pod awaiting Khepri peers | Check `Parallel`, peers, DNS/network |
+| `CrashLoopBackOff`, `Liveness probe failed` | Overly strict liveness or real process fault | Inspect events/logs, separate failure types |
+| `CrashLoopBackOff`, `OOMKilled` | Insufficient RAM/limit | Investigate memory allocation, limits, backlog |
+| `Ready` yet publishers blocked | Disk/memory alarm or flow control | Inspect alarms, capacity |
+| `Ready` yet Java client handshake fails | Wrong TLS/SAN/CA/port | Fix client/server TLS |
+| `Ready` yet AMQP `ACCESS_REFUSED` | Vhost/resource permissions | Fix IAM/permissions |
+| `Ready` yet consumer gets no messages | Queue/binding/consumer registration | Check topology, listener status, queue metrics |
+| Broker CLI `ping` passes, `check_running` fails | App not booted/stopped | Check startup/quorum/maintenance |
+| Probe 15672 fails while AMQP runs | Management plugin/API down/disabled | Use TCP AMQP readiness |
+| New Pod boots like empty node | PVC/nodename mismatch | Halt changes, inspect original data |
+| A/B healthy, C `NotReady` after restart | C syncing slowly, DNS, or plugin/port error | Check logs/replica status; do not stop A/B |
+| Queue lacks leader while Pods are green | Missing per-queue majority | Recover queue members |
+| Redelivery spike after restart | Lost in-flight acks | Dedupe/idempotency, check DB |
+| `PRECONDITION_FAILED` on queue after deploy | App redeclares different type/args | Fix IaC/Spring topology; never delete queue with data |
+| Disk alarm after full restart | Backlog/replica catch-up drives disk pressure | Expand disk/coordinate restore; avoid restart loops |
+| Probe slows down as queue count grows | Heavy CLI/management probes | Use TCP readiness, separate monitoring |
+| Service has no endpoints despite running Pod | Overly strict readiness | Check EndpointSlice and probe logs |
+| Cluster Operator reverts manual probe edit | Drift in Operator-managed resource | Use `RabbitmqCluster` CR/overrides |
+| Additional Pods never start under `OrderedReady` | Deployment deadlock | Switch to `Parallel` per supported procedure |
+| Full-cluster restart lacks Khepri majority | Too few original nodes online | Recover peers/PVCs, never `force_boot` |
 
-## 19. Câu hỏi tự kiểm tra
+## 19. Self-Check Questions
 
-1. **Readiness failure có kill RabbitMQ container không?** — Không tự nó; Pod bị NotReady và rút khỏi matching Service endpoints.
-2. **Liveness failure đủ ngưỡng làm gì?** — Kubelet kill/restart container theo policy.
-3. **StartupProbe failure đủ ngưỡng làm gì?** — Kubelet restart; readiness/liveness chưa chạy trước khi startup pass.
-4. **Vì sao không dùng disk alarm làm liveness?** — Restart không làm disk trống và có thể tạo restart storm.
-5. **Memory alarm có đồng nghĩa OOMKilled không?** — Không, một bên là broker flow control, một bên process đã bị kernel kill.
-6. **RabbitMQ Kubernetes Operator theo monitoring docs có livenessProbe mặc định không?** — Khuyến nghị không khai báo liveness probe.
-7. **Readiness baseline nào phù hợp RabbitMQ AMQP?** — TCP check cổng AMQP 5672 hoặc AMQPS 5671 đang bật.
-8. **TCP readiness có xác nhận username/password/TLS hostname không?** — Không.
-9. **`rabbitmq-diagnostics ping` kiểm tra điều gì?** — Erlang runtime reachable và CLI auth, chưa chứng minh RabbitMQ app fully boot.
-10. **`check_running` kiểm tra điều gì?** — RabbitMQ application đang chạy.
-11. **`check_local_alarms` có nên chạy trong liveness không?** — Không; để monitoring/diagnostics.
-12. **`node_health_check` có nên dùng làm probe hiện đại không?** — Không, đã deprecated/intrusive.
-13. **Tại sao không chạy CLI mỗi giây trong probes?** — Tốn process/Erlang distribution, có thể tạo false negatives.
-14. **`OrderedReady` nguy hiểm khi full restart Khepri ở đâu?** — Pod đầu chờ majority để Ready nhưng Pod tiếp theo chưa được tạo.
-15. **StatefulSet policy được khuyến nghị?** — `podManagementPolicy: Parallel`.
-16. **Cluster ba nodes Khepri cần mấy nodes để có majority?** — Hai.
-17. **Khepri majority có chứng minh mọi quorum queue có leader không?** — Không.
-18. **Một queue three-member ở D/E/C mà chỉ C online có majority không?** — Không, chỉ 1/3.
-19. **Classic queue 4.x node sở hữu data mất disk, peer có bản message copy không?** — Không.
-20. **Khi PVC gắn sai, có nên xóa node state để tạo Pod mới nhanh?** — Không; phải bảo tồn dữ liệu và khôi phục identity.
-21. **Pod Ready nhưng producer bị ACCESS_REFUSED, lỗi chính ở đâu?** — Authentication/authorization, không phải TCP readiness.
-22. **Queue Ready=0, Unacked=1000, có thể còn backlog không?** — Có, messages đang in-flight chưa ack.
-23. **Publisher mất confirm trước disconnect có thể kết luận message chưa đến không?** — Không; outcome UNKNOWN.
-24. **Ack consumer thất lạc sau DB commit có thể redeliver không?** — Có; cần idempotency.
-25. **StartupProbe rất ngắn có thể gây lỗi gì?** — Kill node đang bootstrap/chờ quorum và tạo restart loop.
-26. **Có nên dùng synthetic publish+consume làm broker liveness không?** — Không, dùng external monitoring.
-27. **PDB có ngăn kubelet liveness kill không?** — Không.
-28. **Readiness false có tự chuyển quorum leaders và drain client cũ không?** — Không.
-29. **Trước planned restart phải kiểm tra lệnh gì?** — `check_if_node_is_quorum_critical` cùng queue/node health.
-30. **Operator v2.22+ có startup probe mới gì?** — HTTP health check reached-target-cluster-size khi broker 4.2.4+ hỗ trợ, theo docs hiện hành.
-31. **Readiness của broker và readiness của ứng dụng Spring có nhất thiết giống nhau?** — Không, phụ thuộc responsibilities.
-32. **Nếu Prometheus scrape fail, có tự coi broker đã chết không?** — Không; cần network/exporter/process evidence.
-33. **Một RabbitMQ node disk alarm nên xử lý đầu tiên thế nào?** — Điều tra dung lượng/backlog và tăng disk/backpressure, không restart mù quáng.
-34. **Một Pod bị OOMKilled liên tục cần sửa gì?** — Memory capacity/limits/usage và nguyên nhân workload, không chỉ tăng restart retries.
-35. **Làm sao biết restart thật sự thành công?** — Đúng identity/cluster/quorum, queue ready, confirms/acks và business event IDs/SLO đạt.
+1. **Does a readiness failure kill the RabbitMQ container?** — Not by itself; the Pod turns `NotReady` and drops out of matching Service endpoints.
+2. **What does exceeding the liveness failure threshold do?** — Kubelet kills/restarts the container per policy.
+3. **What does exceeding the `startupProbe` failure threshold do?** — Kubelet restarts it; readiness/liveness do not run until startup passes.
+4. **Why shouldn't disk alarms drive liveness?** — Restarting does not free disk space and triggers restart storms.
+5. **Is a memory alarm the same as `OOMKilled`?** — No; one is broker flow control, the other is the kernel killing the process.
+6. **Per RabbitMQ Kubernetes monitoring docs, does the Operator declare a default `livenessProbe`?** — It recommends declaring no liveness probe.
+7. **What readiness baseline fits RabbitMQ AMQP?** — A TCP check on the active AMQP 5672 or AMQPS 5671 port.
+8. **Does TCP readiness verify username/password/TLS hostname?** — No.
+9. **What does `rabbitmq-diagnostics ping` verify?** — Erlang runtime reachability and CLI auth, not that the RabbitMQ app fully booted.
+10. **What does `check_running` verify?** — That the RabbitMQ application is running.
+11. **Should `check_local_alarms` run in liveness?** — No; keep it for monitoring/diagnostics.
+12. **Should `node_health_check` be used for modern probes?** — No, it is deprecated and intrusive.
+13. **Why avoid running CLI commands every second in probes?** — High process/Erlang distribution overhead and false negatives.
+14. **Where is `OrderedReady` dangerous during a full Khepri restart?** — Pod 0 waits for majority to become Ready while subsequent Pods await Pod 0 Ready before being created.
+15. **What StatefulSet policy is recommended?** — `podManagementPolicy: Parallel`.
+16. **How many nodes does a three-node Khepri cluster need for majority?** — Two.
+17. **Does Khepri majority prove every quorum queue has a leader?** — No.
+18. **If a three-member queue lives on D/E/C and only C is online, does it have majority?** — No, only 1/3.
+19. **If a 4.x classic queue's data-owning node loses its disk, do peers hold message copies?** — No.
+20. **When a PVC is misattached, should you wipe node state to spin up a fresh Pod quickly?** — No; preserve data and restore identity.
+21. **Pod is `Ready` yet producer gets `ACCESS_REFUSED`—where is the fault?** — Authentication/authorization, not TCP readiness.
+22. **Queue has `Ready=0`, `Unacked=1000`—can there still be a backlog?** — Yes, in-flight unacknowledged messages.
+23. **If a publisher loses a confirm on disconnect, can it assume the message never reached the broker?** — No; outcome is `UNKNOWN`.
+24. **Can a consumer ACK lost after DB commit cause redelivery?** — Yes; idempotency is required.
+25. **What failure can an overly short `startupProbe` cause?** — Killing a node while bootstrapping/awaiting quorum and starting a restart loop.
+26. **Should synthetic publish+consume serve as broker liveness?** — No, use external monitoring.
+27. **Does a PDB stop kubelet liveness kills?** — No.
+28. **Does readiness false move quorum leaders and drain existing clients?** — No.
+29. **What command must run before a planned restart?** — `check_if_node_is_quorum_critical` alongside queue/node health checks.
+30. **What new startup probe does Operator v2.22+ add?** — HTTP health check `reached-target-cluster-size` when supported by RabbitMQ 4.2.4+, per current docs.
+31. **Must broker readiness and Spring app readiness match?** — No, they depend on each component's responsibilities.
+32. **If a Prometheus scrape fails, should the broker be assumed dead?** — No; check network/exporter/process evidence.
+33. **How should a RabbitMQ node disk alarm be handled first?** — Investigate disk/backlog and add disk/backpressure—never restart blindly.
+34. **What must be fixed on a Pod hitting `OOMKilled` repeatedly?** — Memory capacity/limits/usage and workload root causes, not just restart retries.
+35. **How do you know a restart truly succeeded?** — Matching identity/cluster/quorum, ready queues, confirms/acks, and business event IDs/SLOs met.
 
-## 20. Checklist triển khai production
+## 20. Production Deployment Checklist
 
-- [ ] RabbitMQ dùng StatefulSet/PVC hoặc Cluster Operator, không triển khai stateful broker kiểu stateless.
-- [ ] Node names, Erlang cookies, DNS/peer discovery và PV bindings ổn định.
-- [ ] StatefulSet `podManagementPolicy: Parallel` để tránh full-cluster startup deadlock.
-- [ ] RabbitMQ 4.3+ Khepri majority được hiểu đúng; không dùng mẹo Mnesia legacy.
-- [ ] Readiness dùng TCP AMQP/AMQPS đúng cổng, có threshold hợp lý.
-- [ ] **Không mặc định bật liveness** trên RabbitMQ; đã đánh giá mọi custom liveness.
-- [ ] Nếu có startupProbe, biết rõ failure sẽ restart và có bootstrap budget phù hợp.
-- [ ] Không dùng disk/memory alarm, queue depth hoặc queue quorum làm liveness.
-- [ ] Không chạy CLI `exec` quá thường xuyên trong probes.
-- [ ] Monitoring có disk/memory alarms, cluster/quorum, queue Ready/Unacked/redelivery, client error metrics.
-- [ ] Có synthetic end-to-end monitor riêng không tác động production data.
-- [ ] Probe failure được phân biệt rõ với process exit và OOMKilled trong on-call dashboard.
-- [ ] Operator version/broker version và startup probe defaults đã được kiểm tra.
-- [ ] Không tự chỉnh StatefulSet do Operator quản lý không qua CR/overrides.
-- [ ] Có PDB cho voluntary disruptions nhưng vẫn kiểm tra queue-aware quorum.
-- [ ] Có graceful drain/preStop và termination grace period đã test.
-- [ ] Không restart node quorum-critical hoặc khi followers chưa catch up.
-- [ ] Classic queue leaders/data được inventory và DR có chủ sở hữu.
-- [ ] Publisher confirms/returns, outbox và consumer ack/idempotency được đo.
-- [ ] RabbitMQ TLS/credentials/vhost/permissions không bị đánh đồng với TCP readiness.
-- [ ] Spring application health contract không tạo dependency loop với broker readiness.
-- [ ] Có fault-injection lab cho alarms, full restart, OOMKilled và TLS/auth failure.
-- [ ] Có runbook xử lý disk/memory/network/PVC/quorum trước bước restart.
-- [ ] Sau mọi planned restart có đối soát event IDs, DLQ, business commits và SLO.
+- [ ] RabbitMQ uses StatefulSet/PVC or Cluster Operator, never stateless Deployment patterns.
+- [ ] Node names, Erlang cookies, DNS/peer discovery, and PV bindings are stable.
+- [ ] StatefulSet `podManagementPolicy: Parallel` avoids full-cluster startup deadlocks.
+- [ ] RabbitMQ 4.3+ Khepri majority understood properly; no legacy Mnesia tricks.
+- [ ] Readiness uses TCP AMQP/AMQPS on the right port with sensible thresholds.
+- [ ] **Liveness disabled by default** on RabbitMQ; any custom liveness strictly vetted.
+- [ ] If using `startupProbe`, failure-restarts understood and bootstrap budget sized.
+- [ ] Disk/memory alarms, queue depth, or queue quorum never wired to liveness.
+- [ ] Frequent CLI `exec` calls avoided inside probes.
+- [ ] Monitoring covers disk/memory alarms, cluster/quorum, queue Ready/Unacked/redeliveries, and client error metrics.
+- [ ] Dedicated synthetic end-to-end monitor isolated from production data.
+- [ ] On-call dashboards separate probe failures, process exits, and `OOMKilled`.
+- [ ] Operator/broker compatibility and startup probe defaults verified.
+- [ ] Operator-managed StatefulSets never hand-edited outside CR/overrides.
+- [ ] PDB protects voluntary disruptions while queue-aware quorum is still checked.
+- [ ] Graceful drain/`preStop` and termination grace period tested.
+- [ ] Never restart a quorum-critical node or while followers lag behind.
+- [ ] Classic queue leaders/data inventoried with owned DR.
+- [ ] Publisher confirms/returns, outbox, and consumer ack/idempotency measured.
+- [ ] RabbitMQ TLS/credentials/vhost/permissions never conflated with TCP readiness.
+- [ ] Spring app health contracts avoid dependency loops with broker readiness.
+- [ ] Fault-injection lab tests alarms, full restarts, `OOMKilled`, and TLS/auth failures.
+- [ ] Runbooks address disk/memory/network/PVC/quorum before restarting.
+- [ ] Post-restart event IDs, DLQ, business commits, and SLOs reconciled.
 
-## 21. Tóm tắt
+## 21. Summary
 
-**RabbitMQ cần health check phân biệt đúng mục đích:**
+**RabbitMQ needs health checks separated cleanly by purpose:**
 
-- **Readiness:** một phép thử nhẹ cho khả năng nhận kết nối **AMQP TCP**; NotReady chỉ rút pod khỏi luồng traffic mới, không tự sửa queues hoặc restart process.
-- **Liveness:** một quyết định có tính phá vỡ vì failure có thể kill node. RabbitMQ Kubernetes Operator không dùng liveness probe làm baseline; việc broker process crash đã được Kubernetes restart policy xử lý.
-- **Startup:** cho node thời gian boot, nhưng failure hết ngân sách cũng sẽ restart; Khepri 4.3+ có thể chờ majority, nên cần `Parallel` và đủ peers.
+- **Readiness:** a lightweight check for accepting **AMQP TCP** connections; `NotReady` only removes the Pod from new Service traffic without fixing queues or restarting the process.
+- **Liveness:** a disruptive decision whose failure kills the node. The RabbitMQ Kubernetes Operator omits liveness probes as its baseline; process crashes are already handled by Kubernetes restart policies.
+- **Startup:** grants boot time, yet exhausting its budget also triggers restarts; Khepri 4.3+ may await majority, requiring `Parallel` and enough peers.
 
-**Một broker chưa phục vụ được nghiệp vụ không đồng nghĩa một broker nên bị restart.** Disk/memory alarms cần sửa capacity; queue quorum cần phục hồi members; TLS/auth cần sửa client credentials; consumer backlog cần xem DB/prefetch/retry; PVC/nodename mismatch cần bảo tồn data; monitor downtime không được biến thành kill signal.
+**A broker unable to serve business traffic does not equal a broker that should be restarted.** Disk/memory alarms need capacity fixes; queue quorum needs member recovery; TLS/auth needs client credential fixes; consumer backlogs need DB/prefetch/retry fixes; PVC/nodename mismatches need data preservation; monitoring downtime must never turn into a kill signal.
 
-Khi restart thực sự cần thiết, phải có **quorum preflight, one-node-at-a-time/drain, persistent identity, postflight queue health** và end-to-end đối soát publisher confirms, consumer acks, outbox/idempotency. Quyết định đúng là quyết định **giảm tổng downtime và rủi ro mất message**, không phải làm bảng pods lập tức xanh bằng mọi giá.
+When a restart is truly required, enforce **quorum preflight, one-node-at-a-time/drain, persistent identity, postflight queue health**, and end-to-end reconciliation of publisher confirms, consumer acks, and outbox/idempotency. The right decision **minimizes total downtime and message-loss risk**, rather than forcing Pod status tables green at all costs.
 
-## Tài liệu tham khảo
+## References
 
-- [RabbitMQ — Monitoring: Health Checks and Readiness Probes](https://www.rabbitmq.com/docs/monitoring): levels của diagnostics, TCP readiness và lý do không khai báo liveness mặc định.
-- [RabbitMQ — Deploying to Kubernetes (DIY)](https://www.rabbitmq.com/docs/install-kubernetes-diy): StatefulSet, PVC, `podManagementPolicy: Parallel` và TCP readiness.
-- [RabbitMQ — Clustering](https://www.rabbitmq.com/docs/clustering): cluster restart, peer discovery, node identity và Khepri quorum.
-- [RabbitMQ — Metadata Store and Khepri](https://www.rabbitmq.com/docs/metadata-store): metadata consensus và phân biệt message data.
-- [RabbitMQ — Clustering with Khepri](https://www.rabbitmq.com/docs/metadata-store/clustering): majority khi restart cluster nodes.
-- [RabbitMQ — Network Partitions](https://www.rabbitmq.com/docs/partitions): Khepri từ RabbitMQ 4.3+, partition semantics và khác Mnesia.
-- [RabbitMQ — Resource Alarms](https://www.rabbitmq.com/docs/alarms): disk/memory thresholds, publisher flow control và cách ứng xử.
-- [RabbitMQ — rabbitmq-diagnostics CLI](https://www.rabbitmq.com/docs/man/rabbitmq-diagnostics.8): `ping`, `check_running`, alarms, port checks và quorum-critical health.
-- [RabbitMQ — Quorum Queues](https://www.rabbitmq.com/docs/quorum-queues): Raft majority, leader elections và replication.
-- [RabbitMQ — Streams](https://www.rabbitmq.com/docs/streams): stream members, replication và recovery.
-- [RabbitMQ — Upgrading](https://www.rabbitmq.com/docs/upgrade): `await_online_quorum_plus_one`, maintenance drain và rolling node safety.
-- [RabbitMQ — Cluster Operator Usage](https://www.rabbitmq.com/kubernetes/operator/using-operator): RabbitmqCluster CR, startupProbe từ Operator v2.22+ và legacy option.
-- [RabbitMQ — Cluster Operator Troubleshooting](https://www.rabbitmq.com/kubernetes/operator/troubleshooting-operator): Pod restart, DNS failure, CrashLoopBackOff và status conditions.
+- [RabbitMQ — Monitoring: Health Checks and Readiness Probes](https://www.rabbitmq.com/docs/monitoring): diagnostic levels, TCP readiness, and why liveness is omitted by default.
+- [RabbitMQ — Deploying to Kubernetes (DIY)](https://www.rabbitmq.com/docs/install-kubernetes-diy): StatefulSet, PVCs, `podManagementPolicy: Parallel`, and TCP readiness.
+- [RabbitMQ — Clustering](https://www.rabbitmq.com/docs/clustering): cluster restarts, peer discovery, node identity, and Khepri quorum.
+- [RabbitMQ — Metadata Store and Khepri](https://www.rabbitmq.com/docs/metadata-store): metadata consensus vs. message data.
+- [RabbitMQ — Clustering with Khepri](https://www.rabbitmq.com/docs/metadata-store/clustering): majority when restarting cluster nodes.
+- [RabbitMQ — Network Partitions](https://www.rabbitmq.com/docs/partitions): Khepri from RabbitMQ 4.3+, partition semantics vs. Mnesia.
+- [RabbitMQ — Resource Alarms](https://www.rabbitmq.com/docs/alarms): disk/memory thresholds, publisher flow control, and behavior.
+- [RabbitMQ — rabbitmq-diagnostics CLI](https://www.rabbitmq.com/docs/man/rabbitmq-diagnostics.8): `ping`, `check_running`, alarms, port checks, and quorum-critical health.
+- [RabbitMQ — Quorum Queues](https://www.rabbitmq.com/docs/quorum-queues): Raft majority, leader elections, and replication.
+- [RabbitMQ — Streams](https://www.rabbitmq.com/docs/streams): stream members, replication, and recovery.
+- [RabbitMQ — Upgrading](https://www.rabbitmq.com/docs/upgrade): `await_online_quorum_plus_one`, maintenance drain, and rolling node safety.
+- [RabbitMQ — Cluster Operator Usage](https://www.rabbitmq.com/kubernetes/operator/using-operator): `RabbitmqCluster` CR, `startupProbe` from Operator v2.22+, and legacy option.
+- [RabbitMQ — Cluster Operator Troubleshooting](https://www.rabbitmq.com/kubernetes/operator/troubleshooting-operator): Pod restarts, DNS failures, `CrashLoopBackOff`, and status conditions.
 - [RabbitMQ — Prometheus Plugin](https://www.rabbitmq.com/docs/prometheus): broker metrics, queue/resource monitoring.
-- [RabbitMQ — Consumer Acks and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): confirm/ack semantics và redelivery.
-- [Kubernetes — Liveness, Readiness, and Startup Probes](https://kubernetes.io/docs/concepts/workloads/pods/probes/): kubelet actions, thresholds và EndpointSlices.
-- [Kubernetes — StatefulSet](https://kubernetes.io/docs/concepts/workloads/controllers/statefulset/): pod management policy và stable network/storage identity.
-- [Spring AMQP — Reference](https://docs.spring.io/spring-amqp/reference/): RabbitTemplate confirms, listener recovery, acknowledgements.
-- [Spring Boot — RabbitMQ Integration](https://docs.spring.io/spring-boot/reference/messaging/amqp.html): Spring RabbitMQ client configuration và connection recovery.
-
-
-
-
-
+- [RabbitMQ — Consumer Acks and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): confirm/ack semantics and redelivery.
+- [Kubernetes — Liveness, Readiness, and Startup Probes](https://kubernetes.io/docs/concepts/workloads/pods/probes/): kubelet actions, thresholds, and EndpointSlices.
+- [Kubernetes — StatefulSet](https://kubernetes.io/docs/concepts/workloads/controllers/statefulset/): pod management policy and stable network/storage identity.
+- [Spring AMQP — Reference](https://docs.spring.io/spring-amqp/reference/): `RabbitTemplate` confirms, listener recovery, acknowledgements.
+- [Spring Boot — RabbitMQ Integration](https://docs.spring.io/spring-boot/reference/messaging/amqp.html): Spring RabbitMQ client config and connection recovery.

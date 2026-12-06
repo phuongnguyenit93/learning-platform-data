@@ -1,21 +1,21 @@
-# Tiến hóa schema của bảng nguồn và tác động đến consumer
+# Source Table Schema Evolution and Consumer Impact
 
-Trong pipeline Change Data Capture (CDC), thay đổi cấu trúc bảng ở database nguồn có thể làm thay đổi schema của record Kafka mà connector phát ra. Thêm cột, xóa cột, đổi kiểu dữ liệu, đổi tên bảng hoặc thay primary key đều có thể ảnh hưởng đến key/value, topic, partition, Schema Registry và code consumer. Một migration SQL chạy thành công vì thế chưa đủ để kết luận pipeline CDC vẫn tương thích.
+In a Change Data Capture (CDC) pipeline, altering a table's structure in the source database can change the schema of Kafka records emitted by the connector. Adding columns, dropping columns, changing data types, renaming tables, or modifying primary keys can all affect keys/values, topics, partitions, Schema Registry, and consumer code. A SQL migration running successfully is therefore not enough to conclude the CDC pipeline remains compatible.
 
-Với Outbox Pattern, cần kiểm tra thêm hai hợp đồng độc lập: cấu trúc bảng outbox mà connector hoặc SMT đọc, và schema của event payload mà consumer nhận. Thêm một cột metadata có thể an toàn, nhưng đổi tên cột mà Event Router đang dùng có thể làm connector không định tuyến được event.
+With the Outbox Pattern, two additional independent contracts must be checked: the outbox table structure read by the connector or SMT, and the event payload schema received by consumers. Adding a metadata column may be safe, whereas renaming a column used by Event Router can prevent the connector from routing events.
 
-Bài này giải thích cách thay đổi schema có kiểm soát từ database nguồn đến Kafka consumer, phân biệt schema history của connector với schema message trên Kafka, và rollout theo hướng expand-contract để tránh gián đoạn CDC.
+This article explains how to evolve schemas safely from the source database to Kafka consumers, distinguishes connector schema history from Kafka message schemas, and covers rolling out changes using expand-contract to avoid CDC disruptions.
 
-## 1. Một thay đổi ở database đi qua những lớp nào?
+## 1. Which Layers Does a Database Change Pass Through?
 
-Một pipeline CDC thường có các lớp:
+A CDC pipeline typically consists of these layers:
 
-1. Database nguồn thay đổi DDL hoặc dữ liệu.
-2. CDC connector đọc transaction log hoặc cơ chế capture của database.
-3. Connector xác định schema nguồn và chuyển row/change thành record.
-4. Converter serialize key/value sang bytes; nếu dùng Schema Registry, schema được đăng ký hoặc tra cứu theo subject.
-5. Kafka lưu record trong topic và partition.
-6. Consumer deserialize record, ánh xạ vào model và thực hiện logic nghiệp vụ.
+1. Source database alters DDL or data.
+2. CDC connector reads the transaction log or database capture mechanism.
+3. Connector determines the source schema and turns rows/changes into records.
+4. Converter serializes keys/values to bytes; if using Schema Registry, schemas are registered or looked up by subject.
+5. Kafka stores records in topics and partitions.
+6. Consumers deserialize records, map them into models, and execute business logic.
 
 ~~~mermaid
 flowchart LR
@@ -28,69 +28,69 @@ flowchart LR
     C --> M["Consumer model / business logic"]
 ~~~
 
-Một migration có thể tác động ở nhiều lớp:
+A migration can impact multiple layers:
 
-| Lớp | Ví dụ thay đổi | Hậu quả có thể xảy ra |
+| Layer | Example change | Potential consequence |
 |---|---|---|
-| Database schema | Thêm, xóa, đổi tên cột; đổi kiểu; đổi primary key | Query, CDC parser hoặc mapping thay đổi |
-| Connector schema | Connect Schema/Struct của key và value thay đổi | Serializer hoặc task có thể lỗi |
-| Schema Registry | Schema mới được đăng ký hoặc bị compatibility policy từ chối | Producer task có thể thất bại khi phát record |
-| Kafka record | Field, key, topic hoặc tombstone thay đổi | Consumer cũ có thể deserialize sai hoặc xử lý sai |
-| Consumer model | Generated class, DTO hoặc validation không theo schema mới | Lỗi runtime hoặc sai nghiệp vụ |
+| Database schema | Add, drop, rename column; change type; change primary key | Queries, CDC parsers, or mappings change |
+| Connector schema | Connect Schema/Struct of key and value changes | Serializers or tasks may fail |
+| Schema Registry | New schema registered or rejected by compatibility policy | Producer task may fail when emitting records |
+| Kafka record | Fields, keys, topics, or tombstones change | Older consumers may fail to deserialize or misprocess |
+| Consumer model | Generated classes, DTOs, or validations mismatch new schema | Runtime errors or incorrect business behavior |
 
-Không phải mọi connector đều phát DDL thành record dữ liệu. Một số connector duy trì schema history nội bộ để diễn giải log; một số có thể phát schema change event riêng; hành vi phụ thuộc database, plugin và phiên bản. Consumer không nên giả định chỉ cần subscribe topic dữ liệu là sẽ nhận được mọi thông tin DDL.
+Not every connector emits DDL as data records. Some connectors maintain internal schema history to interpret logs; some can emit separate schema change events; behavior depends on the database, plugin, and version. Consumers should not assume subscribing only to data topics gives them all DDL information.
 
-## 2. Phân biệt schema history, message schema và business contract
+## 2. Distinguishing Schema History, Message Schema, and Business Contract
 
-Ba khái niệm này có liên quan nhưng không thay thế cho nhau.
+These three concepts are related but not interchangeable.
 
-| Thành phần | Lưu hoặc định nghĩa điều gì? | Ai sử dụng? |
+| Component | What does it store or define? | Who uses it? |
 |---|---|---|
-| Schema history của CDC connector | Thông tin schema/DDL cần thiết để diễn giải thay đổi trong transaction log và phục hồi connector, nếu connector sử dụng cơ chế này | CDC connector |
-| Schema của Kafka message | Hình dạng key/value được serialize vào record, có thể được quản lý bởi Schema Registry | Producer, converter và consumer |
-| Business data contract | Ý nghĩa field, đơn vị, null semantics, key, state transition và quy tắc nghiệp vụ | Producer owner và consumer owner |
+| CDC connector schema history | Schema/DDL information needed to interpret transaction log changes and recover the connector, if the connector uses this mechanism | CDC connector |
+| Kafka message schema | Structure of serialized key/value in records, optionally managed by Schema Registry | Producers, converters, and consumers |
+| Business data contract | Field meaning, units, null semantics, keys, state transitions, and business rules | Producer owner and consumer owner |
 
-Ví dụ với Debezium:
+For example, with Debezium:
 
-- MySQL connector dùng schema history topic để lưu DDL cần thiết cho việc diễn giải binlog và phục hồi schema tại vị trí log tương ứng.
-- Connector có thể phát schema change event tới topic riêng nếu tính năng đó được bật và connector/database hỗ trợ.
-- Record dữ liệu trong topic bảng vẫn có envelope CDC như key, before, after, source, op và timestamp; đây là message schema mà consumer đọc.
+- The MySQL connector uses a schema history topic to store DDL needed to interpret binlogs and recover schemas at corresponding log positions.
+- The connector can emit schema change events to a dedicated topic if enabled and supported by the connector/database.
+- Data records in table topics still carry CDC envelopes such as key, `before`, `after`, `source`, `op`, and timestamp; this is the message schema consumers read.
 
-Không áp dụng chi tiết của MySQL connector cho mọi connector. PostgreSQL, SQL Server, MongoDB và connector của nhà cung cấp khác có cách lấy metadata, ghi schema history và phát schema change khác nhau. Hãy kiểm tra tài liệu đúng connector/version trước khi thiết kế DDL rollout.
+Do not extrapolate MySQL connector details to every connector. PostgreSQL, SQL Server, MongoDB, and third-party connectors differ in how they fetch metadata, record schema history, and emit schema changes. Check documentation for your exact connector/version before designing a DDL rollout.
 
-Schema history topic không phải bản backup database, không phải topic event nghiệp vụ và không nên bị xóa tùy tiện. Schema Registry cũng không thay thế schema history nội bộ của connector: Registry quản lý schema serialization, còn connector history phục vụ khả năng đọc/khôi phục source log theo cơ chế riêng.
+The schema history topic is not a database backup, not a business event topic, and should not be deleted arbitrarily. Nor does Schema Registry replace a connector's internal schema history: Registry manages serialization schemas, whereas connector history enables reading/recovering source logs via its own mechanism.
 
-## 3. CDC record thường thay đổi ra sao khi bảng nguồn đổi schema?
+## 3. How Do CDC Records Change When Source Tables Evolve?
 
-Với Debezium relational connector, record change thường có key xác định row và value dạng envelope. Envelope phổ biến gồm:
+With Debezium relational connectors, change records typically have a key identifying the row and an envelope value. A common envelope contains:
 
-| Field | Vai trò |
+| Field | Role |
 |---|---|
-| before | Trạng thái row trước thay đổi, nếu có |
-| after | Trạng thái row sau thay đổi, nếu có |
-| source | Metadata về database, table, log position và snapshot |
-| op | Loại thao tác, ví dụ create, update, delete hoặc snapshot read |
-| ts_ms / timestamp fields | Thời điểm liên quan đến capture theo định nghĩa connector |
-| transaction | Metadata transaction nếu connector/configuration cung cấp |
+| `before` | Row state prior to change, if available |
+| `after` | Row state after change, if available |
+| `source` | Metadata about database, table, log position, and snapshot |
+| `op` | Operation type, e.g., create, update, delete, or snapshot read |
+| `ts_ms` / timestamp fields | Time related to capture as defined by connector |
+| `transaction` | Transaction metadata if provided by connector/configuration |
 
-Các operation thường gặp trong Debezium relational event:
+Common operations in Debezium relational events:
 
-| op | Ý nghĩa khái quát |
+| `op` | General meaning |
 |---|---|
-| c | Insert/create |
-| u | Update |
-| d | Delete |
-| r | Read trong snapshot |
+| `c` | Insert/create |
+| `u` | Update |
+| `d` | Delete |
+| `r` | Read during snapshot |
 
-Tên field và chi tiết envelope có thể thay đổi theo Debezium version, connector và cấu hình. Consumer nên dùng đúng schema/serializer và tài liệu phiên bản triển khai.
+Field names and envelope details vary by Debezium version, connector, and configuration. Consumers should use the matching schema/serializer and documentation for the deployed version.
 
-Khi thêm cột, các event sau DDL có thể chứa field mới trong schema và trong after. Event lịch sử đã ghi trước DDL vẫn mang schema cũ. Consumer replay topic vì vậy có thể gặp nhiều schema version trong cùng một luồng.
+When adding a column, post-DDL events can include the new field in the schema and inside `after`. Historical events written before the DDL still carry the old schema. A consumer replaying a topic may therefore encounter multiple schema versions in the same stream.
 
-Khi xóa cột, event mới có thể không còn field đó, nhưng record lịch sử vẫn giữ field cũ. Khi đổi kiểu, schema mới có thể khác kiểu cũ và serializer/Registry có thể từ chối nếu policy không cho phép. Consumer phải đọc được cả tập schema còn trong retention hoặc có chiến lược migration tương ứng.
+When dropping a column, new events may omit that field, while historical records still retain it. When changing a type, the new schema differs from the old one and the serializer/Registry may reject it if policy forbids it. Consumers must handle all schemas still within retention or have a corresponding migration strategy.
 
-## 4. Thêm cột: thay đổi thường dễ rollout nhất nhưng vẫn cần kiểm tra
+## 4. Adding a Column: Usually the Easiest Rollout, Still Needs Verification
 
-Giả sử bảng orders hiện có:
+Suppose the `orders` table currently is:
 
 ~~~sql
 CREATE TABLE orders (
@@ -101,182 +101,182 @@ CREATE TABLE orders (
 );
 ~~~
 
-Nghiệp vụ cần thêm nguồn đơn hàng:
+The business needs to add the order source:
 
 ~~~sql
 ALTER TABLE orders
 ADD COLUMN sales_channel VARCHAR(30);
 ~~~
 
-Ở database, cột mới có thể null đối với row cũ. CDC connector có thể phát schema mới cho các event sau thay đổi; row cũ được đọc trong snapshot/replay có thể có null hoặc giá trị default tùy DDL, database và connector.
+In the database, the new column can be null for existing rows. The CDC connector can emit the new schema for subsequent events; older rows read during snapshot/replay may have null or a default value depending on DDL, database, and connector.
 
-Consumer cũ có thể:
+Older consumers might:
 
-- Bỏ qua field không biết nếu deserializer/model hỗ trợ unknown field.
-- Deserialize thất bại nếu generated model hoặc schema reader yêu cầu cấu trúc cố định.
-- Deserialize thành công nhưng logic mặc định sai nếu coi null là một channel cụ thể.
+- Ignore unknown fields if the deserializer/model tolerates unknown fields.
+- Fail deserialization if generated models or schema readers expect a fixed structure.
+- Deserialize successfully yet apply wrong defaults if they interpret `null` as a specific channel.
 
-Consumer mới cần định nghĩa rõ sales_channel null có nghĩa là dữ liệu lịch sử chưa biết, channel không áp dụng hay producer chưa gửi. Không tự động gán giá trị BUSINESS nếu nguồn không chứng minh điều đó.
+New consumers must explicitly define whether a null `sales_channel` means unknown historical data, channel not applicable, or producer has not populated it yet. Do not silently assign a business value if the source does not prove it.
 
-Quy trình an toàn:
+Safe rollout steps:
 
-1. Thêm cột nullable hoặc có default được xác định rõ.
-2. Kiểm tra connector đọc được DDL và phát schema mới trong môi trường thử nghiệm.
-3. Deploy consumer chấp nhận cả event cũ thiếu field và event mới có field.
-4. Deploy ứng dụng ghi giá trị sales_channel.
-5. Backfill row cũ nếu nghiệp vụ cần; đánh giá tải database và cách CDC ghi nhận backfill.
-6. Theo dõi tỷ lệ null, giá trị không hợp lệ và lỗi deserialize.
+1. Add a nullable column or one with a well-defined default.
+2. Verify the connector reads the DDL and emits the new schema in a test environment.
+3. Deploy consumers that accept both older records missing the field and newer records with it.
+4. Deploy the application writing `sales_channel`.
+5. Backfill old rows if business logic requires it; assess database load and how CDC captures the backfill.
+6. Monitor null rates, invalid values, and deserialization errors.
 
-Không thêm cột NOT NULL không có default vào bảng đang có dữ liệu nếu chưa đánh giá hành vi DDL của database, lock và thời gian migration. Một số database/version có thể rewrite table hoặc giữ lock đáng kể.
+Do not add a `NOT NULL` column without a default to a populated table without evaluating database DDL behavior, locks, and migration duration. Some databases/versions may rewrite the table or hold significant locks.
 
-## 5. Xóa cột: consumer có thể còn cần dữ liệu trong lịch sử
+## 5. Dropping a Column: Consumers May Still Need Historical Data
 
-Giả sử cột legacy_code không còn được ứng dụng ghi. Xóa cột ngay có thể làm:
+Suppose the `legacy_code` column is no longer written by the application. Dropping it immediately can cause:
 
-- Consumer cũ không deserialize được event schema mới.
-- Consumer vẫn deserialize nhưng logic đọc legacy_code bị lỗi.
-- Một consumer replay dữ liệu lịch sử gặp cả record cũ có field và record mới không có field.
-- Outbox/SMT hoặc query phụ thuộc cột đó bị lỗi.
+- Older consumers failing to deserialize new-schema events.
+- Consumers deserializing successfully yet failing in logic reading `legacy_code`.
+- A consumer replaying history seeing both old records with the field and new records without it.
+- Outbox/SMTs or queries depending on that column to fail.
 
-Trước khi drop column:
+Before dropping the column:
 
-1. Tìm mọi consumer và connector đang phụ thuộc cột.
-2. Deploy consumer bỏ phụ thuộc nhưng vẫn đọc được schema cũ.
-3. Dừng producer ghi cột hoặc ngừng sử dụng cột trong logic.
-4. Chờ qua khoảng thời gian cần thiết cho rollback/replay và xác nhận không còn consumer cũ.
-5. Drop column trong migration riêng.
-6. Kiểm tra CDC task, schema Registry và consumer sau DDL.
+1. Identify all consumers and connectors depending on the column.
+2. Deploy consumers that drop the dependency while still reading the old schema.
+3. Stop producers from writing or using the column in logic.
+4. Wait through the required rollback/replay window and verify no old consumers remain.
+5. Drop the column in a separate migration.
+6. Verify CDC tasks, Schema Registry, and consumers after the DDL.
 
-Không xóa field khỏi consumer model ngay nếu topic còn giữ record cũ và consumer có thể replay. Với generated class, cần giữ khả năng đọc schema lịch sử theo cách serializer/deserializer hỗ trợ.
+Do not remove the field from consumer models right away if the topic still holds older records and consumers can replay. With generated classes, keep support for reading historical schemas as supported by your serializer/deserializer.
 
-## 6. Đổi tên cột thường không phải rename semantics an toàn
+## 6. Renaming a Column Usually Lacks Safe Rename Semantics
 
-Một lệnh rename trong database có thể được connector biểu diễn như thay đổi schema không tương thích. Không phải mọi CDC connector đều hiểu rename như một thao tác giữ nguyên identity của field; một số log chỉ thể hiện metadata DDL, hoặc connector có thể biểu diễn kết quả như field cũ biến mất và field mới xuất hiện.
+A database rename command can be represented by the connector as an incompatible schema change. Not every CDC connector understands a rename as preserving field identity; some logs only emit DDL metadata, or the connector may represent the outcome as the old field disappearing and a new field appearing.
 
-Ví dụ:
+Example:
 
 ~~~sql
 ALTER TABLE orders
 RENAME COLUMN customer_id TO buyer_id;
 ~~~
 
-Consumer cũ mong đợi customer_id có thể thất bại ngay khi nhận event mới. Consumer mới chỉ đọc buyer_id có thể không đọc được record lịch sử cũ. Schema Registry compatibility cũng có thể từ chối đổi tên tùy format và policy.
+Older consumers expecting `customer_id` may fail immediately upon receiving new events. Newer consumers reading only `buyer_id` may fail to read older historical records. Schema Registry compatibility may also reject a rename depending on format and policy.
 
-### Dùng expand-contract thay cho rename trực tiếp
+### Use Expand-Contract Instead of Direct Renames
 
-Một chiến lược an toàn hơn:
+A safer strategy:
 
-1. Thêm buyer_id nullable, giữ customer_id.
-2. Cập nhật ứng dụng ghi đồng nhất cả hai field trong giai đoạn chuyển tiếp hoặc dùng cơ chế đồng bộ ở database.
-3. Backfill buyer_id từ customer_id cho row cũ.
-4. Deploy consumer đọc buyer_id trước, fallback customer_id khi xử lý record lịch sử.
-5. Chuyển producer và các truy vấn sang buyer_id.
-6. Xác nhận không còn consumer/producer phụ thuộc customer_id.
-7. Drop customer_id trong một release sau.
+1. Add `buyer_id` as nullable while keeping `customer_id`.
+2. Update the application to write both fields consistently during the transition or use a database sync mechanism.
+3. Backfill `buyer_id` from `customer_id` for existing rows.
+4. Deploy consumers that read `buyer_id` first, falling back to `customer_id` for historical records.
+5. Switch producers and queries over to `buyer_id`.
+6. Verify no consumers or producers still depend on `customer_id`.
+7. Drop `customer_id` in a later release.
 
-Nếu dual-write hai cột, phải bảo đảm chúng không mâu thuẫn. Có thể dùng một migration có kiểm soát, trigger tạm thời hoặc application write path thống nhất; tránh hai nguồn ghi độc lập tạo giá trị khác nhau.
+If dual-writing two columns, ensure they do not diverge. Use a controlled migration, a temporary trigger, or a unified application write path; avoid two independent writers producing conflicting values.
 
-## 7. Thay đổi kiểu dữ liệu và giới hạn tương thích
+## 7. Data Type Changes and Compatibility Limits
 
-Thay đổi kiểu có thể làm schema message đổi theo. Mức độ an toàn phụ thuộc hướng thay đổi, format, connector mapping và kiểu mà consumer sử dụng.
+Type changes can alter the message schema. Safety depends on change direction, format, connector mapping, and the types used by consumers.
 
-| Thay đổi | Rủi ro cần đánh giá |
+| Change | Risks to evaluate |
 |---|---|
-| INT → BIGINT | Giá trị mới có thể vượt miền int; consumer cũ có thể overflow hoặc không đọc schema mới |
-| BIGINT → INT | Có nguy cơ mất dữ liệu nếu giá trị vượt giới hạn int; thường là thay đổi nguy hiểm |
-| VARCHAR(30) → VARCHAR(100) | Schema message có thể vẫn là string nhưng constraint/validation của consumer có thể khác |
-| DECIMAL precision/scale | Thay đổi độ chính xác hoặc scale có thể đổi biểu diễn và gây rounding |
-| DATE → TIMESTAMP | Ý nghĩa thời điểm và timezone có thể thay đổi, không chỉ là kiểu |
-| TIMESTAMP local → TIMESTAMPTZ | Cần quy định timezone và cách chuyển đổi dữ liệu hiện hữu |
-| Nullable → NOT NULL | Consumer và producer phải xử lý row cũ/null trong giai đoạn chuyển tiếp |
-| NOT NULL → Nullable | Consumer vốn giả định luôn có giá trị có thể lỗi hoặc áp dụng default sai |
+| `INT` → `BIGINT` | New values may exceed `int` range; older consumers may overflow or fail reading new schema |
+| `BIGINT` → `INT` | Risk of data loss if values exceed `int` limits; usually dangerous |
+| `VARCHAR(30)` → `VARCHAR(100)` | Message schema may remain string, yet consumer constraints/validations may differ |
+| `DECIMAL` precision/scale | Changing precision or scale can alter representation and cause rounding |
+| `DATE` → `TIMESTAMP` | Time semantics and timezone can change, not just the type |
+| `TIMESTAMP` local → `TIMESTAMPTZ` | Requires defining timezone and how existing data is converted |
+| `Nullable` → `NOT NULL` | Consumers and producers must handle historical/null rows during transition |
+| `NOT NULL` → `Nullable` | Consumers assuming non-null may fail or apply wrong defaults |
 
-Ví dụ đổi số tiền:
+Example changing an amount column:
 
 ~~~sql
 ALTER TABLE orders
 ALTER COLUMN total_minor TYPE NUMERIC(20, 0);
 ~~~
 
-Mặc dù mục đích là tăng miền giá trị, Connect schema có thể chuyển từ int64 sang decimal logical type tùy connector/converter. Consumer Java dùng Long có thể không ánh xạ trực tiếp được kiểu mới. Cần kiểm tra schema thực tế do connector phát ra thay vì suy luận chỉ từ DDL.
+Even though the goal is widening the value range, the Connect schema may shift from `int64` to a `decimal` logical type depending on connector/converter. A Java consumer expecting `Long` may fail to map the new type directly. Inspect the actual schema emitted by the connector rather than inferring purely from DDL.
 
-Đặc biệt với DECIMAL, kiểm tra precision, scale, rounding mode, byte encoding và cấu hình decimal handling của connector. Không chuyển số tiền sang floating point chỉ để dễ deserialize; floating point có thể làm mất độ chính xác tài chính.
+Specifically for `DECIMAL`, verify precision, scale, rounding mode, byte encoding, and the connector's decimal handling configuration. Never convert monetary amounts to floating point just to simplify deserialization; floating point introduces financial precision loss.
 
-## 8. Thay đổi primary key tác động đến Kafka key và partition
+## 8. Primary Key Changes Affect Kafka Keys and Partitions
 
-CDC connector thường dùng primary key hoặc cấu hình key columns để tạo Kafka record key. Thay đổi primary key có thể làm schema key thay đổi, không chỉ schema value.
+CDC connectors commonly use the primary key or configured key columns to build the Kafka record key. Changing the primary key can change the key schema, not just the value schema.
 
-Ví dụ trước đây key là order_id; sau migration, key được đổi thành composite key gồm tenant_id và order_id. Consumer có thể nhận key schema mới, còn record lịch sử giữ key cũ.
+For example, previously the key was `order_id`; after migration, it becomes a composite key of `tenant_id` and `order_id`. Consumers may receive the new key schema while historical records retain the old key.
 
-Tác động:
+Impacts:
 
-- Partitioning có thể thay đổi vì serialized key hoặc hash input thay đổi.
-- Ordering theo entity có thể bị phân tán sang partition khác.
-- Compacted topic có thể giữ hai key khác nhau cho cùng entity logic.
-- Consumer state store hoặc cache theo key cũ không tự migrate.
-- Sink connector dùng record key làm primary key có thể ghi sang row khác hoặc lỗi schema.
+- Partitioning may change because serialized keys or hash inputs change.
+- Per-entity ordering may split across different partitions.
+- Compacted topics may retain two distinct keys for the same logical entity.
+- Consumer state stores or caches keyed by the old key do not automatically migrate.
+- Sink connectors using the record key as a primary key may write to different rows or hit schema errors.
 
-Nếu key là identity của row, không thay đổi key semantics tùy tiện trên cùng topic. Đánh giá topic mới, mapping key kép, migration state và cách xử lý tombstone. Với database hỗ trợ update primary key, CDC có thể biểu diễn như delete key cũ và create key mới; hành vi cụ thể cần kiểm thử theo connector.
+If the key represents row identity, do not alter key semantics casually on the same topic. Evaluate a new topic, dual-key mapping, state migration, and tombstone handling. On databases supporting primary key updates, CDC may emit a delete for the old key and a create for the new key; test exact behavior per connector.
 
-## 9. Đổi tên bảng hoặc chuyển schema/database
+## 9. Renaming Tables or Moving Schemas/Databases
 
-Tên bảng thường góp phần tạo topic name trong CDC connector. Đổi tên bảng hoặc chuyển schema có thể làm connector phát dữ liệu vào topic mới, thay đổi routing hoặc yêu cầu cập nhật include/exclude list.
+Table names often form part of the topic name in CDC connectors. Renaming a table or moving schemas can cause the connector to emit into a new topic, alter routing, or require updating include/exclude lists.
 
-Trước khi đổi:
+Before changing:
 
-- Kiểm tra quy tắc topic naming và topic prefix của connector.
-- Xác định consumer có subscribe theo tên topic cụ thể hay regex.
-- Kiểm tra quyền truy cập và ACL cho topic mới.
-- Kiểm tra snapshot, source partition/offset và schema history.
-- Lập kế hoạch migrate consumer state và retention của topic cũ.
-- Xác nhận connector có hỗ trợ rename/transfer table hay cần cấu hình mới.
+- Check connector topic naming rules and `topic.prefix`.
+- Determine whether consumers subscribe by explicit topic name or regex.
+- Verify permissions and ACLs for the new topic.
+- Check snapshots, source partitions/offsets, and schema history.
+- Plan consumer state migration and retention of the old topic.
+- Confirm whether the connector supports table renames/transfers or requires new config.
 
-Không giả định topic cũ sẽ tự chuyển thành topic mới hoặc consumer group tự hiểu hai topic là cùng một entity.
+Do not assume the old topic automatically redirects to the new topic or that consumer groups treat both topics as the same entity.
 
-## 10. Schema Registry và các schema version của CDC event
+## 10. Schema Registry and CDC Event Schema Versions
 
-Khi converter sử dụng Schema Registry, key và value thường có subject riêng. Với TopicNameStrategy phổ biến, subject mặc định có dạng topic-key và topic-value; naming strategy khác có thể tổ chức subject theo record name hoặc topic/record.
+When converters use Schema Registry, keys and values usually have separate subjects. With the common `TopicNameStrategy`, default subjects take the form `<topic>-key` and `<topic>-value`; other naming strategies organize subjects by record name or topic/record.
 
-Khi DDL thay đổi, connector có thể tạo schema mới. Serializer đăng ký schema mới theo subject; Registry kiểm tra compatibility policy. Nếu schema không tương thích, record mới có thể không serialize được và source task thất bại hoặc retry tùy lỗi/runtime.
+When DDL changes, the connector can produce a new schema. The serializer registers the new schema under the subject; Registry checks its compatibility policy. If incompatible, new records fail serialization and the source task may fail or retry depending on error/runtime.
 
-Các policy thường gặp:
+Common policies:
 
-| Policy | Hướng kiểm tra |
+| Policy | Check direction |
 |---|---|
-| BACKWARD | Consumer schema mới đọc được dữ liệu cũ |
-| FORWARD | Consumer schema cũ đọc được dữ liệu mới |
-| FULL | Cả hai hướng |
-| *_TRANSITIVE | Kiểm tra với nhiều phiên bản lịch sử, không chỉ version liền trước |
+| `BACKWARD` | New consumer schema can read older data |
+| `FORWARD` | Old consumer schema can read newer data |
+| `FULL` | Both directions |
+| `*_TRANSITIVE` | Checks against multiple historical versions, not just the immediately preceding one |
 
-Hướng rollout cần được chọn có chủ đích:
+Rollout direction must be chosen deliberately:
 
-- Consumer mới triển khai trước producer/connector: thường cần backward compatibility để đọc record cũ.
-- Producer/connector phát schema mới trước consumer: cần đánh giá forward compatibility để consumer cũ đọc record mới.
-- Topic có retention dài hoặc replay nhiều tháng: cân nhắc transitive compatibility và test với toàn bộ schema còn có thể xuất hiện.
+- New consumers deployed before producers/connectors: usually need backward compatibility to read old records.
+- Producers/connectors emitting new schemas before consumers: need forward compatibility so old consumers read new records.
+- Topics with long retention or multi-month replays: consider transitive compatibility and test against all schemas still likely to appear.
 
-Schema Registry chỉ kiểm tra structural compatibility theo format và policy. Registry không biết đổi customer_id sang buyer_id có giữ nguyên identity hay amount đổi từ dollar sang cent. Semantic contract vẫn cần review và test riêng.
+Schema Registry only checks structural compatibility per format and policy. Registry does not know whether renaming `customer_id` to `buyer_id` preserves identity or whether `amount` switched from dollars to cents. Semantic contracts still require separate review and testing.
 
-Nếu dùng JSON converter không Schema Registry, consumer vẫn phải xử lý schema evolution nhưng không có compatibility gate tự động. Cần versioning, validation và contract tests ở CI.
+If using JSON converters without Schema Registry, consumers still face schema evolution without an automated compatibility gate. Enforce versioning, validation, and contract tests in CI.
 
-## 11. Snapshot và replay sau khi schema nguồn thay đổi
+## 11. Snapshots and Replay After Source Schema Changes
 
-CDC connector có thể thực hiện snapshot ban đầu hoặc incremental snapshot rồi chuyển sang streaming log. Snapshot record thường được đánh dấu bằng operation riêng (ví dụ op=r trong Debezium relational event), không phải insert mới do ứng dụng tạo.
+CDC connectors can run an initial snapshot or incremental snapshots and then transition to log streaming. Snapshot records are typically marked with a dedicated operation (e.g., `op=r` in Debezium relational events), not as new application inserts.
 
-Khi schema nguồn đổi:
+When the source schema changes:
 
-- Snapshot mới có thể đọc row theo schema hiện tại.
-- Topic vẫn có record lịch sử theo schema trước migration.
-- Consumer group reset offset có thể replay record cũ rồi mới đến record mới.
-- Schema Registry cần giữ schema version tương ứng với record còn tồn tại.
-- Connector schema history/offset storage phải đủ để phục hồi đúng vị trí log theo cơ chế connector.
+- A new snapshot may read rows using the current schema.
+- The topic still contains historical records under pre-migration schemas.
+- A consumer group resetting offsets may replay old records before hitting new ones.
+- Schema Registry must retain schema versions matching all existing records.
+- Connector schema history/offset storage must suffice to recover at the proper log position per connector mechanics.
 
-Không xóa schema history topic hoặc reset source offsets chỉ để “làm mới schema” khi chưa có runbook. Việc đó có thể làm connector mất khả năng diễn giải log hoặc đọc lại lượng dữ liệu lớn, tạo duplicate và tăng tải database.
+Do not delete the schema history topic or reset source offsets just to "refresh the schema" without a runbook. That can strip the connector of log-decoding context or cause massive re-reads, duplicates, and database load.
 
-Trước một snapshot lớn, đánh giá tải nguồn, lock/isolation, thời gian chạy, topic retention, consumer lag và khả năng downstream xử lý snapshot event. Kiểm thử incremental snapshot và restart/rebalance theo đúng connector version.
+Before a large snapshot, evaluate source load, locks/isolation, runtime duration, topic retention, consumer lag, and downstream's ability to handle snapshot events. Test incremental snapshots and restarts/rebalances on your exact connector version.
 
-## 12. Tiến hóa schema của bảng Outbox
+## 12. Outbox Table Schema Evolution
 
-Outbox table là một phần của hợp đồng giữa ứng dụng ghi database và CDC connector/SMT. Một schema phổ biến có các cột:
+The outbox table is part of the contract between the application writing to the database and the CDC connector/SMT. A common schema has columns:
 
 ~~~sql
 CREATE TABLE outbox_events (
@@ -289,80 +289,80 @@ CREATE TABLE outbox_events (
 );
 ~~~
 
-Trong Debezium Outbox Event Router, các cột thường được ánh xạ theo vai trò:
+In Debezium Outbox Event Router, columns are typically mapped to these roles:
 
-| Cột | Vai trò thường dùng |
+| Column | Typical role |
 |---|---|
-| id | Event ID, có thể được dùng để trace/deduplicate |
-| aggregatetype | Loại aggregate, thường tham gia route topic |
-| aggregateid | Event key, giúp giữ ordering theo aggregate |
-| type | Event type, có thể được đưa vào header |
-| payload | Nội dung event được phát ra |
-| created_at | Metadata thời gian nếu cấu hình SMT sử dụng |
+| `id` | Event ID, usable for tracing/deduplication |
+| `aggregatetype` | Aggregate type, typically involved in topic routing |
+| `aggregateid` | Event key, helps preserve per-aggregate ordering |
+| `type` | Event type, typically placed in headers |
+| `payload` | Emitted event content |
+| `created_at` | Timestamp metadata if configured in SMT |
 
-Tên cột và mapping có thể cấu hình. Phải kiểm tra cấu hình Event Router thực tế thay vì giả định mọi outbox table đều dùng tên mặc định.
+Column names and mappings are configurable. Verify actual Event Router configuration rather than assuming every outbox table uses default names.
 
-### Thay đổi an toàn trong Outbox table
+### Safe Changes in the Outbox Table
 
-Thêm cột metadata không được SMT sử dụng, ví dụ trace_id nullable, thường ít ảnh hưởng hơn nếu connector và converter xử lý schema mới. Tuy nhiên, vẫn phải kiểm tra schema Registry và consumer nếu record CDC thô của bảng outbox được phát ra topic.
+Adding metadata columns unused by the SMT, such as a nullable `trace_id`, generally has minimal impact if the connector and converter handle the new schema. However, still check Schema Registry and consumers if raw CDC records of the outbox table are emitted to a topic.
 
-Đổi tên hoặc xóa các cột mà SMT phụ thuộc có thể làm:
+Renaming or dropping columns that the SMT relies on can cause:
 
-- Connector không khởi tạo được SMT hoặc task fail khi xử lý record.
-- Event không được route sang topic đúng.
-- Key bị null hoặc đổi identity, làm mất ordering theo aggregate.
-- Header event type bị thiếu hoặc đổi tên.
-- Payload không còn được trích xuất đúng.
+- Connector failing to initialize the SMT or tasks failing during record processing.
+- Events failing to route to the right topic.
+- Keys becoming null or changing identity, breaking per-aggregate ordering.
+- Missing or renamed event type headers.
+- Failure to extract payloads properly.
 
-Vì vậy, thay đổi cột id, aggregatetype, aggregateid, type hoặc payload cần được coi là migration contract của Outbox, không chỉ là DDL thông thường.
+Therefore, changes to `id`, `aggregatetype`, `aggregateid`, `type`, or `payload` must be treated as Outbox contract migrations, not routine DDL.
 
-### Payload schema là hợp đồng riêng
+### Payload Schema Is a Separate Contract
 
-Payload JSON/Avro/Protobuf có schema riêng với schema bảng outbox. Có thể giữ cấu trúc bảng outbox ổn định trong thời gian dài trong khi payload event version tiến hóa độc lập.
+JSON/Avro/Protobuf payloads have their own schema separate from the outbox table schema. You can keep the outbox table structure stable for a long time while event payload versions evolve independently.
 
-Ví dụ:
+Example:
 
-- Outbox table giữ cột payload JSONB.
-- Event OrderCreated v1 có customerId và totalMinor.
-- Event OrderCreated v2 bổ sung salesChannel.
-- Consumer mới đọc được cả v1 và v2; consumer cũ tiếp tục đọc v1 trong giai đoạn rollout.
+- Outbox table retains its `payload` `JSONB` column.
+- Event `OrderCreated` v1 has `customerId` and `totalMinor`.
+- Event `OrderCreated` v2 adds `salesChannel`.
+- New consumers read both v1 and v2; older consumers continue reading v1 during rollout.
 
-Không dùng việc đổi kiểu cột payload hoặc đổi SMT để âm thầm thay nghĩa event. Hãy version payload contract, kiểm tra Schema Registry nếu dùng schema-aware converter và kiểm thử consumer với event lịch sử.
+Do not silently change event meaning by altering the payload column type or tweaking SMTs. Version payload contracts, verify Schema Registry when using schema-aware converters, and test consumers with historical events.
 
-## 13. Rollout expand-contract cho thay đổi nguồn
+## 13. Expand-Contract Rollout for Source Changes
 
-Một quy trình tổng quát:
+A general workflow:
 
-### Giai đoạn 1 — Discover
+### Phase 1 — Discover
 
-1. Liệt kê bảng, cột, primary key và topic CDC liên quan.
-2. Liệt kê connector, plugin version, converter, SMT và schema subject.
-3. Xác định consumer owner, consumer version và retention/replay window.
-4. Ghi lại semantics của field, key, nullability, đơn vị và timestamp.
+1. List affected tables, columns, primary keys, and CDC topics.
+2. List connectors, plugin versions, converters, SMTs, and schema subjects.
+3. Identify consumer owners, consumer versions, and retention/replay windows.
+4. Document field semantics, keys, nullability, units, and timestamps.
 
-### Giai đoạn 2 — Expand
+### Phase 2 — Expand
 
-1. Thêm cột mới theo cách tương thích, thường là nullable hoặc có default được định nghĩa rõ.
-2. Giữ cột cũ để consumer cũ tiếp tục hoạt động.
-3. Kiểm thử DDL trên database cùng loại/version và connector giống production.
-4. Kiểm tra schema mới được serialize và đăng ký Registry thành công.
-5. Deploy consumer tolerant trước khi producer bắt đầu phát giá trị mới.
+1. Add the new column compatibly, usually nullable or with an explicit default.
+2. Keep the old column so older consumers keep working.
+3. Test DDL on the same database engine/version and connector as production.
+4. Verify the new schema serializes and registers in Registry cleanly.
+5. Deploy tolerant consumers before producers begin emitting new values.
 
-### Giai đoạn 3 — Migrate
+### Phase 3 — Migrate
 
-1. Cập nhật producer/application ghi cột mới.
-2. Dual-write hoặc đồng bộ cột cũ/mới nếu cần.
-3. Backfill dữ liệu cũ có kiểm soát.
-4. Theo dõi CDC throughput, schema errors, consumer lag và null/error rate.
-5. Đối soát số row và event theo khóa nghiệp vụ.
+1. Update producers/applications to write the new column.
+2. Dual-write or synchronize old/new columns if needed.
+3. Backfill historical data in a controlled manner.
+4. Monitor CDC throughput, schema errors, consumer lag, and null/error rates.
+5. Reconcile row and event counts by business key.
 
-### Giai đoạn 4 — Contract
+### Phase 4 — Contract
 
-1. Xác nhận mọi consumer đã ngừng phụ thuộc cột cũ.
-2. Chờ qua thời gian rollback và replay cần thiết.
-3. Dừng dual-write và xóa cột cũ trong migration riêng.
-4. Kiểm tra connector/task sau DDL và consumer sau khi schema mới xuất hiện.
-5. Lưu schema/contract history và runbook phục hồi.
+1. Verify all consumers have stopped depending on the old column.
+2. Wait through the required rollback and replay window.
+3. Stop dual-writing and drop the old column in a separate migration.
+4. Verify connectors/tasks after DDL and consumers once the new schema appears.
+5. Archive schema/contract history and recovery runbooks.
 
 ~~~mermaid
 flowchart TD
@@ -376,88 +376,88 @@ flowchart TD
     G --> H["Verify CDC, Registry and consumers"]
 ~~~
 
-Không phải mọi migration đều phù hợp dual-write. Nếu hai field có thể lệch nhau, cần xác định nguồn chuẩn và quy tắc đồng bộ rõ ràng. Với thay đổi primary key hoặc table routing, có thể cần topic mới và migration consumer state thay vì expand-contract trên cùng topic.
+Not every migration fits dual-writing. If two fields can diverge, define a clear source of truth and synchronization rules. For primary key or table routing changes, a new topic and consumer state migration may be required instead of expand-contract on the same topic.
 
-## 14. Kiểm thử trước khi chạy DDL production
+## 14. Testing Before Running Production DDL
 
-Một bộ kiểm thử tốt phải chạy qua database, connector, converter/Registry và consumer, không chỉ kiểm tra SQL migration.
+A thorough test suite must span the database, connector, converter/Registry, and consumers—not just verify SQL migration syntax.
 
-| Nhóm kiểm thử | Nội dung |
+| Test category | Coverage |
 |---|---|
-| Database migration | DDL thành công, lock/downtime, default, null và backfill |
-| Connector capture | Task không fail, đọc đúng DDL/DML và source offset |
-| Schema evolution | Schema mới đăng ký được; schema lịch sử vẫn deserialize |
-| Key evolution | Key schema, partition và ordering có đúng mong đợi |
-| Consumer compatibility | Consumer cũ/mới xử lý record cũ và mới |
-| Snapshot/replay | Snapshot event, replay và restart không làm mất hoặc nhân đôi nghiệp vụ ngoài ý muốn |
-| Outbox routing | Event Router vẫn lấy đúng key, topic, type, payload và headers |
-| Failure recovery | Restart task/worker trong lúc DDL hoặc capture; kiểm tra offset/schema history |
+| Database migration | DDL succeeds, locks/downtime, defaults, nulls, and backfills |
+| Connector capture | Task stays healthy, reads DDL/DML and source offsets properly |
+| Schema evolution | New schema registers; historical schemas still deserialize |
+| Key evolution | Key schema, partitioning, and ordering behave as expected |
+| Consumer compatibility | Old/new consumers handle both old and new records |
+| Snapshot/replay | Snapshot events, replays, and restarts do not drop or duplicate business actions |
+| Outbox routing | Event Router still extracts key, topic, type, payload, and headers properly |
+| Failure recovery | Task/worker restarts during DDL or capture; verify offsets/schema history |
 
-Một kịch bản thử nghiệm cụ thể:
+A concrete test scenario:
 
-1. Tạo bảng orders với schema v1 và chạy connector.
-2. Ghi insert/update/delete và lưu fixture record.
-3. Thêm một cột nullable; kiểm tra schema của record mới.
-4. Chạy consumer v1 và v2 trên fixture cũ/mới.
-5. Đổi kiểu hoặc rename trong môi trường test để xác định lỗi thực tế.
-6. Kiểm tra Schema Registry compatibility và lỗi serialization.
-7. Restart connector tại các thời điểm khác nhau; kiểm tra duplicate và source offset.
-8. Nếu dùng Outbox SMT, thêm/đổi cột metadata và xác nhận route/payload.
+1. Create the `orders` table with schema v1 and run the connector.
+2. Write inserts/updates/deletes and save fixture records.
+3. Add a nullable column; inspect the schema of new records.
+4. Run consumer v1 and v2 against both old and new fixtures.
+5. Test type changes or renames in the test environment to observe exact errors.
+6. Check Schema Registry compatibility and serialization errors.
+7. Restart the connector at various points; check duplicates and source offsets.
+8. If using Outbox SMT, add/modify metadata columns and verify routing/payloads.
 
-Không chỉ kiểm tra task ở trạng thái RUNNING. Hãy xác nhận record đúng key/value, đúng topic, đúng schema và đúng kết quả nghiệp vụ ở consumer.
+Do not stop at checking that the task is `RUNNING`. Confirm records have the right key/value, topic, schema, and consumer business outcomes.
 
-## 15. Monitoring và xử lý sự cố sau DDL
+## 15. Post-DDL Monitoring and Troubleshooting
 
-Sau migration, theo dõi:
+After migration, monitor:
 
-- Connector/task state và lỗi schema/serialization.
-- Source log position hoặc source offset lag.
-- Kafka topic throughput, partition distribution và consumer lag.
+- Connector/task state and schema/serialization errors.
+- Source log position or source offset lag.
+- Kafka topic throughput, partition distribution, and consumer lag.
 - Schema Registry registration/compatibility errors.
-- Deserialize exception và unknown/nullable field rate ở consumer.
-- Tỷ lệ event thiếu field, giá trị default hoặc dữ liệu không hợp lệ.
-- Outbox backlog, tuổi row chưa được capture và số event route lỗi.
-- Duplicate theo event ID và lỗi idempotency ở consumer.
+- Consumer deserialization exceptions and unknown/nullable field rates.
+- Rate of records missing fields, using defaults, or failing validation.
+- Outbox backlog, age of uncaptured rows, and routing failures.
+- Duplicates by event ID and consumer idempotency errors.
 
-| Triệu chứng | Hướng điều tra |
+| Symptom | Investigation path |
 |---|---|
-| CDC task FAILED sau DDL | Đọc trace connector, kiểm tra kiểu cột, DDL support, converter và schema history |
-| Schema Registry từ chối schema | Kiểm tra subject, compatibility policy, writer/reader direction và schema diff |
-| Consumer lỗi deserialize | Kiểm tra schema ID/version, generated class, nullable/default và enum |
-| Consumer chạy nhưng dữ liệu sai | Kiểm tra unit, timezone, null semantics, key và state transition |
-| Event sang topic khác | Kiểm tra table/topic naming, route SMT và thay đổi schema/table |
-| Sink ghi sai row | Kiểm tra key schema, primary key mapping và upsert |
-| Outbox không phát event | Kiểm tra cột SMT, connector status, transaction commit và outbox cleanup |
+| CDC task `FAILED` after DDL | Read connector stack trace, check column types, DDL support, converter, and schema history |
+| Schema Registry rejects schema | Check subject, compatibility policy, writer/reader direction, and schema diff |
+| Consumer deserialization errors | Check schema ID/version, generated classes, nullability/defaults, and enums |
+| Consumer runs but data is wrong | Check units, timezones, null semantics, keys, and state transitions |
+| Events go to a different topic | Check table/topic naming, routing SMT, and schema/table changes |
+| Sink writes wrong rows | Check key schema, primary key mapping, and upserts |
+| Outbox stops emitting events | Check SMT columns, connector status, transaction commit, and outbox cleanup |
 
-Khi rollback DDL, nhớ rằng event mới có thể đã được ghi vào Kafka. Rollback database không tự xóa record Kafka đã phát. Consumer phải có khả năng xử lý event đã phát hoặc cần một event bù trừ/forward fix; không xóa topic để che sai lệch dữ liệu.
+When rolling back DDL, remember new events may already be written to Kafka. Rolling back the database does not automatically delete emitted Kafka records. Consumers must tolerate already-emitted events or require a compensating event/forward fix; never delete topics to hide data discrepancies.
 
-## 16. Những hiểu nhầm thường gặp
+## 16. Common Misconceptions
 
-- **“ALTER TABLE thành công nghĩa là CDC không bị ảnh hưởng.”** Connector, converter, Registry và consumer đều có thể bị tác động.
-- **“Schema history topic là Schema Registry.”** Một số connector dùng history nội bộ để đọc log; Registry quản lý schema serialization cho message.
-- **“Mọi connector đều phát DDL event.”** Hành vi phụ thuộc connector, database và cấu hình.
-- **“Rename column luôn được hiểu là rename field.”** Connector có thể biểu diễn thành field cũ mất đi và field mới xuất hiện.
-- **“Thêm cột nullable chắc chắn an toàn.”** Consumer strict, SMT hoặc Registry policy vẫn có thể từ chối schema mới.
-- **“Đổi primary key chỉ ảnh hưởng database.”** Kafka key, partition, ordering, compaction và sink upsert có thể thay đổi.
-- **“Xóa cột rồi replay vẫn có schema cũ.”** Record lịch sử có schema cũ, nhưng consumer phải còn khả năng đọc schema đó.
-- **“Outbox payload và outbox table là một schema.”** Cấu trúc bảng và payload event là hai hợp đồng khác nhau.
-- **“Rollback DDL sẽ rollback event đã vào Kafka.”** Kafka record đã commit không tự biến mất khi database rollback.
-- **“Connector RUNNING chứng minh consumer xử lý đúng.”** Cần đối soát record và kết quả nghiệp vụ.
+- **"ALTER TABLE succeeded, so CDC is unaffected."** Connectors, converters, Registry, and consumers can all be impacted.
+- **"The schema history topic is Schema Registry."** Some connectors use internal history to read logs; Registry manages message serialization schemas.
+- **"All connectors emit DDL events."** Behavior depends on connector, database, and configuration.
+- **"Renaming a column is always understood as renaming the field."** Connectors may represent it as the old field disappearing and a new field appearing.
+- **"Adding a nullable column is always safe."** Strict consumers, SMTs, or Registry policies can still reject the new schema.
+- **"Changing the primary key only affects the database."** Kafka keys, partitions, ordering, compaction, and sink upserts can all change.
+- **"After dropping a column, replay still uses the old schema."** Historical records carry the old schema, so consumers must remain able to read it.
+- **"Outbox payload and outbox table share one schema."** Table structure and event payload are two separate contracts.
+- **"Rolling back DDL rolls back events already in Kafka."** Committed Kafka records do not vanish when the database rolls back.
+- **"Connector `RUNNING` proves consumers process accurately."** Records and business outcomes must be reconciled.
 
-## 17. Checklist production
+## 17. Production Checklist
 
-- [ ] Có inventory bảng nguồn, topic CDC, schema subject, connector/SMT và consumer owner.
-- [ ] Đã phân biệt schema history nội bộ, Kafka message schema và business contract.
-- [ ] Đã kiểm tra khả năng capture DDL theo đúng database, connector và version.
-- [ ] Đã đánh giá thay đổi field, type, nullability, default, timestamp và primary key.
-- [ ] Không rename/drop/đổi key trực tiếp khi consumer còn phụ thuộc.
-- [ ] Schema Registry policy phù hợp rollout direction và replay window.
-- [ ] Consumer mới đọc được record cũ; consumer cũ chỉ được giữ lại khi có forward compatibility cần thiết.
-- [ ] Outbox SMT vẫn ánh xạ đúng id, aggregatetype, aggregateid, type và payload.
-- [ ] Payload contract được version độc lập với bảng outbox.
-- [ ] Đã thử DDL, snapshot, streaming, restart và replay trên môi trường tương đương production.
-- [ ] Có kế hoạch expand-contract, backfill, dual-write và rollback/forward-fix.
-- [ ] Có monitoring connector, Registry, consumer lag, deserialize error và dữ liệu nghiệp vụ.
-- [ ] Không xóa schema history, source offsets hoặc topic lịch sử để xử lý sự cố một cách tùy tiện.
+- [ ] Inventory source tables, CDC topics, schema subjects, connectors/SMTs, and consumer owners.
+- [ ] Separate internal schema history, Kafka message schemas, and business contracts.
+- [ ] Verify DDL capture capabilities for the exact database, connector, and version.
+- [ ] Evaluate field, type, nullability, default, timestamp, and primary key changes.
+- [ ] Do not rename/drop/change keys directly while consumers still depend on them.
+- [ ] Align Schema Registry policy with rollout direction and replay window.
+- [ ] Ensure new consumers read old records; retain old consumers only when forward compatibility is ensured.
+- [ ] Confirm Outbox SMT still maps `id`, `aggregatetype`, `aggregateid`, `type`, and `payload` properly.
+- [ ] Version payload contracts independently from the outbox table.
+- [ ] Test DDL, snapshots, streaming, restarts, and replays in a production-like environment.
+- [ ] Plan expand-contract, backfill, dual-write, and rollback/forward-fix procedures.
+- [ ] Monitor connectors, Registry, consumer lag, deserialization errors, and business data.
+- [ ] Never delete schema history, source offsets, or historical topics casually to resolve incidents.
 
-Tiến hóa schema của bảng nguồn là thay đổi xuyên suốt từ database đến consumer. Cần kiểm tra riêng DDL capture của connector, schema key/value trên Kafka, compatibility của Registry và ý nghĩa mà consumer áp dụng. Với Outbox, giữ ổn định các cột mà SMT phụ thuộc và version payload độc lập. Triển khai theo expand-contract, kiểm thử cả record lịch sử lẫn record mới, rồi chỉ loại bỏ field cũ khi toàn bộ consumer và replay window đã được xử lý.
+Source table schema evolution spans from the database to consumers. Separately verify connector DDL capture, Kafka key/value schemas, Registry compatibility, and consumer semantics. For Outbox, keep SMT-dependent columns stable and version payloads independently. Roll out via expand-contract, test both historical and new records, and only drop legacy fields once all consumers and the replay window have cleared.

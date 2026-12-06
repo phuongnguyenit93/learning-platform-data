@@ -1,44 +1,44 @@
-# Phân biệt DataSource thông thường, kết nối có pool và kết nối XA
+# Distinguishing Standard DataSource, Pooled Connections, and XA Connections
 
-Trong kiến trúc **JDBC (Java Database Connectivity)**, lớp truy cập dữ liệu của ứng dụng Java thường lấy kết nối thông qua `javax.sql.DataSource`. Tuy nhiên, hai ứng dụng cùng gọi `dataSource.getConnection()` có thể hoạt động rất khác nhau: một ứng dụng tạo kết nối vật lý mới cho mỗi lần gọi; ứng dụng khác lấy kết nối có sẵn từ **connection pool**; ứng dụng thứ ba dùng nguồn kết nối **XA** để tham gia giao dịch phân tán giữa nhiều tài nguyên.
+In **JDBC (Java Database Connectivity)** architecture, the data access layer of a Java application typically obtains connections through `javax.sql.DataSource`. However, two applications both calling `dataSource.getConnection()` can behave very differently: one creates a new physical connection per call; another borrows an existing connection from a **connection pool**; a third uses an **XA** connection source to participate in distributed transactions across multiple resources.
 
-Ba khái niệm này dễ bị nhầm lẫn vì cùng xuất hiện quanh từ “kết nối”, nhưng chúng trả lời **ba câu hỏi khác nhau**:
+These three concepts are easily confused because they all revolve around the word "connection," yet they answer **three different questions**:
 
-- **DataSource:** ứng dụng lấy `Connection` bằng giao diện nào, thay vì tự biết cách tạo từng kết nối?
-- **Connection pooling:** các kết nối vật lý được tạo, cho mượn, tái sử dụng và giới hạn số lượng như thế nào?
-- **XA:** ai điều phối việc xác nhận hoặc hủy thay đổi trên **nhiều tài nguyên giao dịch** như hai cơ sở dữ liệu?
+- **DataSource:** Through which interface does the application obtain a `Connection`, instead of knowing how to construct each connection itself?
+- **Connection pooling:** How are physical connections created, lent, reused, and bounded in count?
+- **XA:** Who coordinates committing or rolling back changes across **multiple transactional resources**, such as two databases?
 
-Hiểu sự khác nhau này giúp chọn cấu hình đúng, tránh nhầm lẫn giữa hiệu năng kết nối và tính nhất quán giao dịch, đồng thời xác định chính xác trách nhiệm của JDBC driver, pool, transaction manager và DBMS.
+Understanding these differences helps choose the right configuration, avoid confusing connection performance with transactional consistency, and accurately assign responsibility among the JDBC driver, pool, transaction manager, and DBMS.
 
-## 1. Đặt DataSource, pool và XA vào kiến trúc JDBC
+## 1. Placing DataSource, Pool, and XA in JDBC Architecture
 
 ```mermaid
 flowchart TB
     A[Java Service / Repository] -->|getConnection| I[javax.sql.DataSource]
-    I --> S[DataSource cơ bản\nTạo kết nối khi cần]
-    I --> P[DataSource có pool\nMượn kết nối đã có]
-    I --> X[DataSource được quản lý XA\nCó thể kết hợp pool]
+    I --> S[Basic DataSource\nCreates connections on demand]
+    I --> P[Pooled DataSource\nBorrows existing connections]
+    I --> X[XA-managed DataSource\nCan combine with pooling]
     S --> D1[(DBMS)]
     P --> D2[(DBMS)]
     X --> D3[(DBMS A)]
     X --> D4[(DBMS B)]
-    T[Transaction Manager\nJTA / XA coordinator] -. điều phối giao dịch .-> X
+    T[Transaction Manager\nJTA / XA coordinator] -. coordinates transaction .-> X
 ```
 
-Sơ đồ biểu diễn **các phương án triển khai**, không phải ba lớp luôn nối tiếp nhau. Ở mọi phương án, mã nghiệp vụ có thể nhận một `Connection` qua API JDBC; cách tạo và quản lý kết nối phụ thuộc đối tượng `DataSource` được cấu hình. Một pool XA thường có hai nguồn XA riêng tương ứng với hai DBMS, cùng được transaction manager điều phối.
+The diagram depicts **implementation options**, not three layers always stacked sequentially. In every option, business code can receive a `Connection` via the JDBC API; how connections are created and managed depends on the configured `DataSource` object. An XA setup typically has two separate XA sources corresponding to two DBMSs, both coordinated by a transaction manager.
 
-Cần phân biệt hai trục thiết kế độc lập:
+Two independent design axes must be distinguished:
 
-| Trục thiết kế | Lựa chọn | Câu hỏi cần giải quyết |
+| Design Axis | Options | Question Addressed |
 |---|---|---|
-| **Vòng đời kết nối** | Tạo kết nối theo yêu cầu hoặc dùng connection pool | Làm sao đáp ứng nhiều truy vấn mà không tốn chi phí kết nối liên tục? |
-| **Phạm vi giao dịch** | Giao dịch cục bộ hoặc giao dịch phân tán XA | Làm sao xác nhận/hủy nhiều thay đổi thuộc cùng một đơn vị nghiệp vụ? |
+| **Connection lifecycle** | Create connections on demand or use a connection pool | How to serve many queries without paying connection setup overhead repeatedly? |
+| **Transaction scope** | Local transaction or XA distributed transaction | How to commit/roll back multiple changes belonging to the same business unit of work? |
 
-Vì thế, **pool không đồng nghĩa XA**, còn **XA không tự động tạo pool**. Có thể dùng pool cho các giao dịch cục bộ; cũng có thể dùng pool chứa các kết nối XA khi ứng dụng cần cả hai khả năng.
+Therefore, **a pool does not imply XA**, and **XA does not automatically create a pool**. You can use a pool for local transactions; you can also use a pool holding XA connections when the application needs both capabilities.
 
-## 2. DataSource thông thường là gì?
+## 2. What Is a Standard DataSource?
 
-`javax.sql.DataSource` là giao diện chuẩn cung cấp kết nối tới một nguồn dữ liệu. Những phương thức quen thuộc là `getConnection()` và `getConnection(username, password)`. Thay vì hardcode JDBC URL và gọi `DriverManager.getConnection(...)` ở mỗi repository, ứng dụng nhận một `DataSource` đã được khởi tạo từ cấu hình:
+`javax.sql.DataSource` is the standard interface providing connections to a data source. Its familiar methods are `getConnection()` and `getConnection(username, password)`. Instead of hardcoding a JDBC URL and calling `DriverManager.getConnection(...)` in every repository, the application receives a `DataSource` initialized from configuration:
 
 ```java
 import java.sql.Connection;
@@ -69,21 +69,21 @@ public final class ProductRepository {
 }
 ```
 
-Đoạn mã giả định bảng `products` tồn tại và `dataSource` đã được cấu hình bằng driver phù hợp. Nó sử dụng **cùng một giao diện**, bất kể `DataSource` được triển khai theo kiểu đơn giản, có pool hay XA. Việc gọi `close()` trong `try-with-resources` là bắt buộc vì ứng dụng phải trả tài nguyên theo đúng hợp đồng quản lý kết nối.
+The snippet assumes the `products` table exists and `dataSource` is configured with an appropriate driver. It uses **the exact same interface**, regardless of whether `DataSource` is implemented as simple, pooled, or XA. Calling `close()` in `try-with-resources` is mandatory because the application must return resources per the connection management contract.
 
-### Khi nói “DataSource thông thường” nghĩa là gì?
+### What Does "Standard DataSource" Mean Here?
 
-Trong bài này, **DataSource thông thường (không pool, không XA)** nghĩa là một triển khai `DataSource` đơn giản: mỗi lần cần kết nối, nó có thể tạo một kết nối vật lý tới DBMS, và khi ứng dụng đóng `Connection`, kết nối vật lý được đóng theo cách triển khai đó.
+In this lesson, a **standard DataSource (non-pooled, non-XA)** refers to a simple `DataSource` implementation: each time a connection is needed, it may create a physical connection to the DBMS, and when the application closes the `Connection`, the physical connection is closed according to that implementation.
 
-Đó là **một cách triển khai** của `DataSource`, chứ không phải tính chất bắt buộc của giao diện. `DataSource` *không hứa* rằng kết nối được tạo mới, được tái sử dụng hay có hỗ trợ XA. Chỉ nhìn thấy biến có kiểu `DataSource` trong Java **không thể suy ra** ứng dụng có đang dùng pool hoặc transaction manager hay không.
+That is **one implementation strategy** of `DataSource`, not a mandatory property of the interface. `DataSource` *does not promise* that connections are freshly created, reused, or XA-capable. Merely seeing a variable typed `DataSource` in Java **does not tell you** whether the application uses a pool or a transaction manager.
 
-Ưu điểm của cách tạo kết nối trực tiếp là dễ cấu hình và dễ quan sát luồng mở–đóng, hữu ích cho ví dụ, công cụ nhỏ hoặc ứng dụng ít tải. Điểm yếu là quá trình mở kết nối vật lý có thể tốn thời gian: lập phiên mạng, xác thực, thương lượng bảo mật, khởi tạo trạng thái phiên và tiêu thụ tài nguyên phía server. Khi có nhiều yêu cầu đồng thời, mở/đóng liên tục làm tăng độ trễ và nguy cơ chạm giới hạn kết nối DBMS.
+The advantage of direct connection creation is simple configuration and straightforward open–close observation, useful for examples, small tools, or low-load applications. The drawback is that opening a physical connection can be time-consuming: establishing a network session, authenticating, negotiating security, initializing session state, and consuming server-side resources. Under high concurrency, repeated opening/closing increases latency and the risk of hitting DBMS connection limits.
 
-Một `Connection` vật lý có thể bị gián đoạn vì mạng hoặc DBMS; việc sử dụng `DataSource` thông thường không miễn cho ứng dụng xử lý `SQLException`, timeout và lỗi truy vấn.
+A physical `Connection` can still drop due to network or DBMS issues; using a standard `DataSource` does not exempt the application from handling `SQLException`, timeouts, and query errors.
 
-## 3. DataSource có connection pool hoạt động thế nào?
+## 3. How Does a Pooled DataSource Work?
 
-**Connection pool** giữ một tập kết nối vật lý có thể tái sử dụng. Thay vì luôn tạo kết nối mới, pool cấp cho mỗi tác vụ một **kết nối logic** (thường là đối tượng bọc/proxy) liên kết với một kết nối vật lý đang rảnh. Khi ứng dụng gọi `close()` trên kết nối logic, pool thường thu hồi nó để cấp cho tác vụ khác.
+A **connection pool** keeps a set of reusable physical connections. Rather than always creating new connections, the pool issues each task a **logical connection** (usually a wrapper/proxy object) bound to an idle physical connection. When the application calls `close()` on the logical connection, the pool usually reclaims it to serve another task.
 
 ```mermaid
 sequenceDiagram
@@ -91,138 +91,138 @@ sequenceDiagram
     participant Pool as Connection pool
     participant DB as DBMS
     App->>Pool: dataSource.getConnection()
-    alt Có kết nối vật lý rảnh
-        Pool-->>App: Connection logic
-    else Chưa có và pool còn dung lượng
-        Pool->>DB: Mở kết nối vật lý
-        DB-->>Pool: Phiên kết nối
-        Pool-->>App: Connection logic
-    else Pool đã đầy
-        Pool-->>App: Chờ đến khi có kết nối hoặc timeout
+    alt Idle physical connection available
+        Pool-->>App: Logical Connection
+    else None available and pool has capacity
+        Pool->>DB: Open physical connection
+        DB-->>Pool: Connection session
+        Pool-->>App: Logical Connection
+    else Pool is full
+        Pool-->>App: Wait until connection available or timeout
     end
-    App->>DB: Thực thi SQL qua JDBC/driver
+    App->>DB: Execute SQL via JDBC/driver
     App->>Pool: connection.close()
-    Pool-->>Pool: Thu hồi và kiểm tra/khôi phục trạng thái
+    Pool-->>Pool: Reclaim and validate/reset state
 ```
 
-Trong thực tế, pool có thể cần hủy kết nối hỏng, kiểm tra sức khỏe kết nối hoặc đóng các kết nối rảnh quá lâu. `close()` **không nhất thiết** đóng phiên TCP hay đăng xuất DBMS; nhưng nếu kết nối bị lỗi hoặc pool đang thu hẹp kích thước, nó có thể đóng kết nối vật lý. Chi tiết là trách nhiệm của implementation pool.
+In practice, the pool may need to destroy broken connections, run health checks, or close connections idle for too long. `close()` **does not necessarily** close the TCP session or log out of the DBMS; however, if a connection is faulty or the pool is shrinking, it may close the physical connection. Details are the pool implementation's responsibility.
 
-### Hai khái niệm “kết nối” cần tách riêng
+### Two "Connection" Concepts to Separate
 
-| Loại | Ý nghĩa | Ai quản lý? |
+| Type | Meaning | Who Manages It? |
 |---|---|---|
-| **Kết nối vật lý** | Phiên thực sự giữa driver và DBMS, thường có tài nguyên mạng và phiên phía server | Driver và pool |
-| **Kết nối logic** | Đối tượng `Connection` ứng dụng được mượn để sử dụng tạm thời | Ứng dụng sử dụng; pool thu hồi khi `close()` |
+| **Physical connection** | Actual session between driver and DBMS, usually holding network and server-side session resources | Driver and pool |
+| **Logical connection** | `Connection` object borrowed by the application for temporary use | Used by application; reclaimed by pool on `close()` |
 
-Một pool có thể được ứng dụng sử dụng qua **chính giao diện `DataSource`**. Vì vậy, đoạn code `ProductRepository` ở trên không cần thay đổi nếu ứng dụng chuyển từ DataSource đơn giản sang DataSource có pool. Thay đổi nằm ở cấu hình và implementation của `DataSource`.
+A pool can be used by the application through **the same `DataSource` interface**. Thus, the `ProductRepository` code above needs no changes if the application switches from a simple DataSource to a pooled DataSource. The change lies in configuration and the `DataSource` implementation.
 
-### Các cấu hình và tình huống vận hành quan trọng
+### Key Configuration and Operational Aspects
 
-- **Kích thước pool tối đa:** giới hạn số kết nối vật lý được phép mở; phải phù hợp tổng giới hạn của DBMS và số instance ứng dụng đang chạy. Tăng pool vô hạn không làm DBMS xử lý SQL nhanh hơn.
-- **Số kết nối tối thiểu/rảnh:** giữ sẵn kết nối để giảm độ trễ khởi tạo, nhưng mỗi kết nối rảnh vẫn có chi phí tài nguyên.
-- **Thời gian chờ lấy kết nối:** khi không còn kết nối rảnh, yêu cầu có thể chờ và cuối cùng gặp timeout; đây là lỗi thiếu tài nguyên pool, không nhất thiết là lỗi SQL.
-- **Kiểm tra kết nối:** pool có thể xác minh kết nối trước khi cấp hoặc sau khi phát hiện lỗi mạng để tránh cấp lại kết nối hỏng.
-- **Thời gian sống và thời gian rảnh:** pool có thể thay kết nối cũ theo chính sách hoặc giới hạn của DBMS, proxy, firewall.
-- **Thu hồi trạng thái:** khi trả về pool, trạng thái như `autoCommit`, isolation level, `readOnly` hoặc transaction còn mở cần được xử lý an toàn; hành vi reset thực tế phải kiểm tra trong implementation.
+- **Maximum pool size:** caps how many physical connections may be open; must fit the DBMS's total limit and the number of running application instances. Increasing the pool endlessly does not make the DBMS execute SQL faster.
+- **Minimum/idle connections:** keeps connections ready to reduce startup latency, though each idle connection still incurs resource cost.
+- **Connection acquisition timeout:** when no idle connection remains, requests may wait and eventually time out; this is a pool resource exhaustion error, not necessarily an SQL error.
+- **Connection validation:** the pool may verify a connection before lending it or after detecting network errors to avoid handing out broken connections.
+- **Max lifetime and idle timeout:** the pool may replace aging connections per policy or limits imposed by DBMS, proxies, or firewalls.
+- **State reclamation:** upon return to the pool, states such as `autoCommit`, isolation level, `readOnly`, or open transactions must be handled safely; verify actual reset behavior in the implementation.
 
-Một lỗi thường gặp là **rò rỉ kết nối**: phương thức lấy `Connection` nhưng không đóng, khiến pool dần cạn. Dùng `try-with-resources`, theo dõi số kết nối đang hoạt động/nhàn rỗi và thời gian chờ cấp kết nối là những biện pháp thiết thực. **Không chia sẻ một `Connection` đang mượn cho nhiều luồng đồng thời** trừ khi có hợp đồng rất cụ thể từ driver/ứng dụng; cách thông thường là mỗi tác vụ mượn rồi trả kết nối riêng.
+A common bug is a **connection leak**: a method acquires a `Connection` without closing it, gradually exhausting the pool. Using `try-with-resources`, monitoring active/idle connection counts, and tracking acquisition wait times are practical safeguards. **Never share a borrowed `Connection` across multiple concurrent threads** unless backed by a very specific driver/application contract; the standard pattern is for each task to borrow and return its own connection.
 
-### Pool có bảo đảm giao dịch phân tán không?
+### Does a Pool Guarantee Distributed Transactions?
 
-**Không.** Một pool JDBC thông thường chỉ quản lý việc tái sử dụng kết nối. Nếu hai database đều có pool riêng, ứng dụng gọi `commit()` trên kết nối thứ nhất rồi gặp lỗi khi commit kết nối thứ hai thì vẫn có nguy cơ **chỉ một phần thay đổi được xác nhận**. Pool không tự bổ sung giao thức phối hợp giao dịch giữa hai DBMS.
+**No.** A regular JDBC pool only manages connection reuse. If two databases each have their own pool, and the application calls `commit()` on the first connection and then hits an error committing the second connection, there is still a risk that **only partial changes are committed**. A pool does not add a transaction coordination protocol across two DBMSs.
 
-## 4. XA DataSource dùng để giải quyết vấn đề gì?
+## 4. What Problem Does an XA DataSource Solve?
 
-**XA** là mô hình phối hợp giao dịch giữa nhiều tài nguyên có hỗ trợ giao thức XA. Trong Java, các hợp đồng quan trọng là `javax.sql.XADataSource`, `javax.sql.XAConnection` và `javax.transaction.xa.XAResource`.
+**XA** is a transaction coordination model across multiple resources supporting the XA protocol. In Java, the key contracts are `javax.sql.XADataSource`, `javax.sql.XAConnection`, and `javax.transaction.xa.XAResource`.
 
-Ví dụ, một tác vụ kinh doanh cần **cùng một giao dịch toàn cục** để cập nhật `orders` trên DBMS A và `balances` trên DBMS B. Nếu chỉ dùng hai giao dịch cục bộ, không thể bảo đảm mọi lỗi ở giữa các lần commit đều dẫn đến kết quả cùng thành công hoặc cùng hủy. Khi cả hai DBMS/driver có hỗ trợ XA và hệ thống có **transaction manager**, các tài nguyên có thể được điều phối trong một giao dịch phân tán.
+For example, a business task must update `orders` on DBMS A and `balances` on DBMS B **within the same global transaction**. Using only two local transactions cannot guarantee that failures between commits always end with both succeeding or both rolling back. When both DBMSs/drivers support XA and the system has a **transaction manager**, the resources can be coordinated within one distributed transaction.
 
-### Những đối tượng tham gia
+### Participating Objects
 
-| Thành phần | Vai trò trong XA |
+| Component | Role in XA |
 |---|---|
-| `XADataSource` | Factory do driver XA cung cấp để tạo `XAConnection`; không mặc nhiên cung cấp một connection pool cho mã nghiệp vụ. |
-| `XAConnection` | Kết nối có khả năng tham gia XA, cung cấp `XAResource` và `Connection` JDBC; mở rộng hợp đồng `PooledConnection`. |
-| `XAResource` | Giao diện để transaction manager gửi các thao tác như `start`, `end`, `prepare`, `commit`, `rollback`, `recover` tới tài nguyên. |
-| `Xid` | Định danh một giao dịch toàn cục và nhánh giao dịch do transaction manager dùng để theo dõi, phục hồi. |
-| **Transaction manager / JTA coordinator** | Tạo và quản lý giao dịch toàn cục, enlist các tài nguyên, quyết định commit/rollback và thực hiện phục hồi sau sự cố. |
-| **DBMS XA resource manager** | Thực thi các nhánh giao dịch, duy trì dữ liệu/log cần thiết cho việc chuẩn bị, xác nhận hoặc hủy. |
+| `XADataSource` | Factory provided by an XA driver to create `XAConnection`; does not inherently provide a connection pool for business code. |
+| `XAConnection` | XA-capable connection providing an `XAResource` and a JDBC `Connection`; extends the `PooledConnection` contract. |
+| `XAResource` | Interface for the transaction manager to send operations such as `start`, `end`, `prepare`, `commit`, `rollback`, and `recover` to the resource. |
+| `Xid` | Identifier of a global transaction and transaction branch used by the transaction manager for tracking and recovery. |
+| **Transaction manager / JTA coordinator** | Creates and manages global transactions, enlists resources, decides commit/rollback, and performs crash recovery. |
+| **DBMS XA resource manager** | Executes transaction branches and maintains data/logs needed to prepare, commit, or roll back. |
 
-**JTA (Java Transaction API)** cung cấp hợp đồng quản lý giao dịch ở phía Java. Ứng dụng có thể gặp các API JTA trong namespace `jakarta.transaction` ở môi trường Jakarta hiện đại, hoặc `javax.transaction` trong hệ sinh thái cũ; `XAResource` và `Xid` ở package `javax.transaction.xa`. Muốn dùng giao dịch XA, cần một **transaction manager thực sự** cùng cấu hình tài nguyên XA đúng cách. Chỉ tạo một đối tượng `XADataSource` hoặc thêm annotation giao dịch không tự bảo đảm ứng dụng có giao dịch phân tán.
+**JTA (Java Transaction API)** provides transaction management contracts on the Java side. Applications may encounter JTA APIs in the `jakarta.transaction` namespace in modern Jakarta environments, or `javax.transaction` in older ecosystems; `XAResource` and `Xid` live in package `javax.transaction.xa`. To use XA transactions, you need a **real transaction manager** along with properly configured XA resources. Merely instantiating an `XADataSource` or adding a transaction annotation does not automatically give an application distributed transactions.
 
-### XA thường kết hợp với pool như thế nào?
+### How Does XA Typically Combine with Pooling?
 
-Một máy chủ ứng dụng hoặc bộ quản lý kết nối có thể khởi tạo `XAConnection` từ `XADataSource`, quản lý chúng trong pool và cung cấp cho repository một `DataSource` có thể lấy `Connection` thông thường. Khi có giao dịch JTA toàn cục, lớp quản lý này và transaction manager sẽ **enlist** `XAResource` tương ứng với kết nối vào giao dịch.
+An application server or connection manager can initialize `XAConnection` instances from an `XADataSource`, manage them in a pool, and expose a `DataSource` to repositories from which regular `Connection`s can be obtained. When a global JTA transaction is active, this management layer and the transaction manager **enlist** the `XAResource` associated with the connection into the transaction.
 
-Nhờ vậy, mã repository có thể tiếp tục dùng `Connection`, `PreparedStatement` và `ResultSet`. Nhưng ranh giới xác nhận giao dịch do **transaction manager** điều khiển: trong một giao dịch JTA do container quản lý, ứng dụng **không nên tự gọi `commit()`, `rollback()` hay tự ý đổi `autoCommit` trên kết nối đã enlist**. Transaction manager có trách nhiệm kết thúc giao dịch, không phải mỗi repository tự kết thúc một nhánh.
+As a result, repository code can continue using `Connection`, `PreparedStatement`, and `ResultSet`. However, transaction commit boundaries are controlled by the **transaction manager**: inside a container-managed JTA transaction, the application **must not call `commit()`, `rollback()`, or alter `autoCommit` directly on an enlisted connection**. The transaction manager is responsible for ending the transaction, not individual repositories ending one branch themselves.
 
-Điểm cần ghi nhớ: **XA = năng lực phối hợp giao dịch**, còn **pool = năng lực tái sử dụng kết nối**. Một pool chứa XAConnection có thể cung cấp cả hai; XAConnection tự nó không có nghĩa là đã có pool hoặc đã được enlist vào giao dịch.
+Point to remember: **XA = transaction coordination capability**, whereas **pool = connection reuse capability**. A pool holding `XAConnection` instances can provide both; `XAConnection` by itself does not mean pooling or transaction enlistment is already active.
 
-## 5. Hai pha commit (Two-Phase Commit) hoạt động ra sao?
+## 5. How Does Two-Phase Commit (2PC) Work?
 
-Với nhiều tài nguyên có hỗ trợ XA, transaction manager thường dùng **two-phase commit (2PC)**. Đây là khái niệm cốt lõi để hiểu vì sao XA khác một DataSource bình thường:
+With multiple XA-capable resources, the transaction manager typically uses **two-phase commit (2PC)**. This is the core concept for understanding how XA differs from an ordinary DataSource:
 
 ```mermaid
 sequenceDiagram
     participant TM as Transaction Manager
     participant A as DBMS A (XAResource)
     participant B as DBMS B (XAResource)
-    Note over TM,B: Giao dịch toàn cục đã thực hiện các thay đổi
+    Note over TM,B: Global transaction has performed changes
     TM->>A: prepare(Xid A)
     TM->>B: prepare(Xid B)
     A-->>TM: Vote: OK / Read-only / Fail
     B-->>TM: Vote: OK / Read-only / Fail
-    alt Tất cả nhánh cần ghi đều chuẩn bị thành công
+    alt All branches needing writes prepared successfully
         TM->>A: commit(Xid A)
         TM->>B: commit(Xid B)
-        A-->>TM: Kết quả
-        B-->>TM: Kết quả
-    else Có nhánh từ chối hoặc cần hủy
-        TM->>A: rollback nếu áp dụng
-        TM->>B: rollback nếu áp dụng
+        A-->>TM: Result
+        B-->>TM: Result
+    else A branch refuses or abort needed
+        TM->>A: rollback if applicable
+        TM->>B: rollback if applicable
     end
 ```
 
-**Pha 1 — Prepare:** transaction manager yêu cầu từng tài nguyên chuẩn bị xác nhận giao dịch. DBMS kiểm tra khả năng commit và lưu trạng thái phục vụ phục hồi; tài nguyên có thể báo thành công, chỉ đọc hoặc lỗi. Nhánh đã chuẩn bị thành công có thể phải giữ khóa hoặc tài nguyên cho đến khi biết kết quả cuối cùng.
+**Phase 1 — Prepare:** the transaction manager asks each resource to prepare to commit the transaction. The DBMS checks whether it can commit and persists state for recovery; a resource can vote OK, read-only, or fail. A branch that prepared successfully may have to hold locks or resources until the final outcome is known.
 
-**Pha 2 — Commit/Rollback:** nếu những nhánh cần ghi đã chuẩn bị thành công, transaction manager đưa ra quyết định commit toàn cục và gửi lệnh commit đến các tài nguyên. Nếu có nhánh không thể chuẩn bị hoặc giao dịch cần hủy, nó điều phối rollback các nhánh thích hợp.
+**Phase 2 — Commit/Rollback:** if the branches needing writes prepared successfully, the transaction manager makes the global commit decision and sends commit commands to the resources. If any branch cannot prepare or the transaction must abort, it coordinates rolling back the appropriate branches.
 
-**Phục hồi:** nếu coordinator hoặc mạng gặp sự cố sau pha prepare, một số nhánh có thể ở trạng thái **in-doubt**. Transaction manager cần nhật ký giao dịch bền vững và cơ chế `recover()`/hoàn tất giao dịch để giải quyết khi hệ thống hoạt động trở lại. XA có thể giảm nguy cơ commit lệch giữa các tài nguyên được điều phối đúng, nhưng 2PC **không làm biến mất hoàn toàn** lỗi mạng, downtime, timeout, kết quả bất định hay tình huống heuristic khi tài nguyên tự đưa ra quyết định khác với coordinator.
+**Recovery:** if the coordinator or network fails after the prepare phase, some branches may remain **in-doubt**. The transaction manager needs a durable transaction log and `recover()`/completion mechanisms to resolve them once the system recovers. XA can reduce split-commit risks across properly coordinated resources, but 2PC **does not completely eliminate** network failures, downtime, timeouts, uncertain outcomes, or heuristic situations where a resource makes a decision independently of the coordinator.
 
-Đổi lại, XA thường có **thêm round-trip, ghi log, khóa và chi phí vận hành** so với giao dịch cục bộ. Một transaction manager có thể tối ưu cho trường hợp một tài nguyên, nhưng không nên chọn XA khi bài toán chỉ cần một giao dịch trên một DBMS.
+In exchange, XA typically incurs **extra round-trips, logging, locking, and operational overhead** compared to local transactions. A transaction manager may optimize the single-resource case, yet you should not choose XA when the problem only requires a transaction on a single DBMS.
 
-## 6. Các interface JDBC liên quan: điểm khác biệt quan trọng
+## 6. Related JDBC Interfaces: Key Differences
 
-| Interface | Package | Ai thường dùng trực tiếp? | Tạo/trả về gì? |
+| Interface | Package | Who Usually Uses It Directly? | What Does It Create/Return? |
 |---|---|---|---|
-| `DataSource` | `javax.sql` | Code ứng dụng, repository, framework | `Connection` qua `getConnection()` |
-| `ConnectionPoolDataSource` | `javax.sql` | Pool manager, lớp quản lý kết nối | `PooledConnection` qua `getPooledConnection()` |
-| `PooledConnection` | `javax.sql` | Pool manager | `Connection` logic, thông báo sự kiện đóng/lỗi kết nối |
-| `XADataSource` | `javax.sql` | XA connection manager/container | `XAConnection` qua `getXAConnection()` |
-| `XAConnection` | `javax.sql` | XA connection manager / transaction infrastructure | `Connection` JDBC cùng `XAResource`; mở rộng `PooledConnection` |
-| `XAResource` | `javax.transaction.xa` | Transaction manager | Các thao tác điều phối nhánh XA (`prepare`, `commit`, `rollback`, `recover`...) |
+| `DataSource` | `javax.sql` | Application code, repositories, frameworks | `Connection` via `getConnection()` |
+| `ConnectionPoolDataSource` | `javax.sql` | Pool managers, connection management layers | `PooledConnection` via `getPooledConnection()` |
+| `PooledConnection` | `javax.sql` | Pool managers | Logical `Connection`, notifies connection close/error events |
+| `XADataSource` | `javax.sql` | XA connection managers/containers | `XAConnection` via `getXAConnection()` |
+| `XAConnection` | `javax.sql` | XA connection managers / transaction infrastructure | JDBC `Connection` along with `XAResource`; extends `PooledConnection` |
+| `XAResource` | `javax.transaction.xa` | Transaction managers | XA branch coordination operations (`prepare`, `commit`, `rollback`, `recover`...) |
 
-**Đừng kết luận rằng ứng dụng có pool chỉ vì driver triển khai `ConnectionPoolDataSource`.** Một thành phần quản lý pool phải thật sự sử dụng interface đó hoặc một cơ chế tương đương để tạo, cấp phát, thu hồi và quản lý kết nối. Tương tự, `XADataSource` chỉ cung cấp năng lực XA ở mức driver; cần cấu hình transaction manager và enlistment để có giao dịch toàn cục.
+**Do not conclude an application has a pool just because the driver implements `ConnectionPoolDataSource`.** A pool manager component must actually use that interface or an equivalent mechanism to create, issue, reclaim, and manage connections. Similarly, `XADataSource` only exposes XA capability at the driver level; transaction manager configuration and enlistment are required for global transactions.
 
-## 7. So sánh trực tiếp theo mục đích sử dụng
+## 7. Direct Comparison by Use Case
 
-Trong bảng này, “DataSource thông thường” có nghĩa là **triển khai không có pool và không có XA**; còn “DataSource có pool” là **pool cho giao dịch JDBC cục bộ**, để ba phương án có cùng cơ sở so sánh.
+In this table, "Standard DataSource" means **an implementation without pooling and without XA**; "Pooled DataSource" means **a pool for local JDBC transactions**, putting the three options on a common baseline.
 
-| Tiêu chí | DataSource thông thường | DataSource có pool | XA DataSource + transaction manager |
+| Criterion | Standard DataSource | Pooled DataSource | XA DataSource + Transaction Manager |
 |---|---|---|---|
-| **Mục tiêu chính** | Cấp kết nối qua JDBC API | Tái sử dụng và giới hạn kết nối | Điều phối giao dịch trên nhiều tài nguyên |
-| **Tạo kết nối** | Thường tạo kết nối vật lý khi được yêu cầu | Mượn kết nối có sẵn, tạo thêm trong giới hạn | XAConnection được tạo qua driver; có thể được quản lý bằng pool XA |
-| **Khi ứng dụng `close()`** | Thường đóng kết nối vật lý | Thường trả kết nối logic về pool | Trả kết nối qua lớp quản lý; kết thúc giao dịch toàn cục do TM điều phối |
-| **Phạm vi transaction thường gặp** | Một DBMS / một `Connection` | Một DBMS / một `Connection` | Có thể nhiều DBMS/tài nguyên XA trong cùng global transaction |
-| **Commit/rollback** | Ứng dụng hoặc lớp giao dịch quản lý local transaction | Tương tự local transaction | Transaction manager quản lý global commit/rollback, thường qua 2PC |
-| **Chi phí chính** | Kết nối mới tốn thời gian/tài nguyên | Bộ nhớ/tài nguyên cho pool, quản lý kích thước và chờ | Cấu hình phức tạp, overhead điều phối, log và recovery |
-| **Dùng khi nào** | Công cụ nhỏ, demo, ít tải | Phần lớn dịch vụ có nhiều yêu cầu đồng thời | Bài toán thật sự cần atomicity xuyên nhiều tài nguyên đều hỗ trợ XA |
+| **Primary goal** | Provide connections via JDBC API | Reuse and bound connections | Coordinate transactions across multiple resources |
+| **Connection creation** | Typically creates a physical connection on request | Borrows existing connections, creates more within limits | `XAConnection` created via driver; may be managed by an XA pool |
+| **When app calls `close()`** | Usually closes physical connection | Usually returns logical connection to pool | Returns connection via management layer; global transaction end coordinated by TM |
+| **Typical transaction scope** | One DBMS / one `Connection` | One DBMS / one `Connection` | Potentially multiple DBMSs/XA resources in one global transaction |
+| **Commit/rollback** | Application or transaction layer manages local transaction | Same local transaction | Transaction manager manages global commit/rollback, typically via 2PC |
+| **Main overhead** | Creating new connections costs time/resources | Memory/resources for pool, sizing and waiting management | Complex configuration, coordination overhead, logging, and recovery |
+| **When to use** | Small tools, demos, low load | Most services with high concurrent request load | Cases truly needing atomicity across multiple XA-capable resources |
 
-Có thể kết hợp thành **bốn tình huống**: local transaction + kết nối trực tiếp; local transaction + pool; XA + kết nối không pool; XA + pool. Trong ứng dụng máy chủ, hai lựa chọn phổ biến hơn là **local + pool** và, khi thực sự cần, **XA + pool + transaction manager**.
+These can combine into **four scenarios**: local transaction + direct connection; local transaction + pool; XA + non-pooled connection; XA + pool. In server applications, the two most common choices are **local + pool** and, when truly required, **XA + pool + transaction manager**.
 
-## 8. Ví dụ giao dịch cục bộ: một DataSource và một DBMS
+## 8. Local Transaction Example: One DataSource and One DBMS
 
-Giả sử bảng `accounts` có `id` và `balance DECIMAL(...)`; nghiệp vụ chuyển số tiền giữa hai tài khoản nằm **trong cùng một database**. Một `Connection` với `autoCommit=false` là đủ cho cả hai câu SQL thuộc cùng một giao dịch cục bộ. Không cần XA chỉ vì có hai câu lệnh.
+Suppose an `accounts` table has `id` and `balance DECIMAL(...)`; transferring money between two accounts occurs **within the same database**. One `Connection` with `autoCommit=false` suffices for both SQL statements in the same local transaction. XA is not needed merely because there are two statements.
 
 ```java
 import java.math.BigDecimal;
@@ -234,7 +234,7 @@ import javax.sql.DataSource;
 public void transfer(DataSource dataSource, long fromId, long toId,
                      BigDecimal amount) throws SQLException {
     if (amount.signum() <= 0 || fromId == toId) {
-        throw new IllegalArgumentException("Giao dịch chuyển tiền không hợp lệ");
+        throw new IllegalArgumentException("Invalid transfer transaction");
     }
 
     try (Connection connection = dataSource.getConnection()) {
@@ -249,7 +249,7 @@ public void transfer(DataSource dataSource, long fromId, long toId,
                 debit.setLong(2, fromId);
                 debit.setBigDecimal(3, amount);
                 if (debit.executeUpdate() != 1) {
-                    throw new SQLException("Không đủ số dư hoặc tài khoản nguồn không tồn tại");
+                    throw new SQLException("Insufficient balance or source account does not exist");
                 }
             }
 
@@ -259,7 +259,7 @@ public void transfer(DataSource dataSource, long fromId, long toId,
                 credit.setBigDecimal(1, amount);
                 credit.setLong(2, toId);
                 if (credit.executeUpdate() != 1) {
-                    throw new SQLException("Tài khoản đích không tồn tại");
+                    throw new SQLException("Destination account does not exist");
                 }
             }
 
@@ -278,82 +278,82 @@ public void transfer(DataSource dataSource, long fromId, long toId,
 }
 ```
 
-Đây là ví dụ minh họa giao dịch JDBC cục bộ; ứng dụng thực tế còn cần đánh giá giới hạn số tiền, tính idempotent, quyền tài khoản, xử lý deadlock và trường hợp lỗi mạng khiến **kết quả commit chưa thể xác định ngay**. Nếu sử dụng transaction manager của framework, thông thường nên giao cho framework quản lý `commit`/`rollback` thay vì tự quản lý như đoạn code trên.
+This example illustrates a local JDBC transaction; production applications must also evaluate amount limits, idempotency, account authorization, deadlock handling, and network failures where **the commit outcome cannot be immediately determined**. When using a framework's transaction manager, you should generally delegate `commit`/`rollback` management to the framework rather than managing it manually as shown above.
 
-Đặc biệt, cùng một phương thức này có thể chạy với **DataSource thường hoặc DataSource có pool**, miễn kết nối trả về hỗ trợ giao dịch cục bộ phù hợp. Pool sẽ ảnh hưởng cách cấp phát/tái sử dụng kết nối, chứ không thay đổi số DBMS hoặc phạm vi atomicity của ví dụ.
+Notably, this exact method can run with **either a standard DataSource or a pooled DataSource**, provided the returned connection supports appropriate local transactions. The pool affects connection allocation/reuse, not the number of DBMSs or the atomicity scope of the example.
 
-## 9. Ví dụ cần XA: hai database trong một giao dịch nghiệp vụ
+## 9. When XA Is Needed: Two Databases in One Business Transaction
 
-Giả sử hệ thống lưu đơn hàng trong **DBMS A** và lưu sổ kế toán trong **DBMS B**. Quy trình mong muốn là: cập nhật trạng thái đơn hàng và ghi bút toán **cùng thành công hoặc cùng hủy**.
+Suppose a system stores orders in **DBMS A** and accounting ledger entries in **DBMS B**. The desired workflow is: updating order status and recording the ledger entry **both succeed or both abort**.
 
-Nếu dùng hai connection thông thường rồi lần lượt `commit()`:
+If two ordinary connections are used and `commit()` is called sequentially:
 
 ```text
-DBMS A: UPDATE orders ...       -> COMMIT thành công
-DBMS B: INSERT accounting ...   -> COMMIT thất bại
-Kết quả: Dữ liệu hai DBMS không còn cùng một trạng thái nghiệp vụ
+DBMS A: UPDATE orders ...       -> COMMIT succeeds
+DBMS B: INSERT accounting ...   -> COMMIT fails
+Result: Data across the two DBMSs is no longer in a consistent business state
 ```
 
-Một connection pool cho A và một pool cho B **không giải quyết được** rủi ro này. Khi cả hai DBMS/driver hỗ trợ XA, phương án XA cần chuẩn bị:
+One connection pool for A and one pool for B **cannot solve** this risk. When both DBMSs/drivers support XA, an XA setup requires:
 
-1. Hai cấu hình `XADataSource` tương ứng với A và B (thường đi kèm pool XA được quản lý).
-2. Một transaction manager JTA có log và cơ chế recovery phù hợp.
-3. Các `XAResource` của cả hai nguồn được **enlist vào cùng global transaction**.
-4. Code repository lấy connection qua `DataSource` được quản lý và thực thi SQL; transaction manager điều phối kết thúc giao dịch.
+1. Two `XADataSource` configurations for A and B (typically paired with a managed XA pool).
+2. A JTA transaction manager with durable logging and appropriate recovery mechanisms.
+3. Both sources' `XAResource`s **enlisted in the same global transaction**.
+4. Repository code acquiring connections from the managed `DataSource` and executing SQL; the transaction manager coordinates ending the transaction.
 
-Mô hình luồng xử lý ở mức khái niệm:
+Conceptual execution flow:
 
 ```text
 Transaction Manager: BEGIN global transaction
-  Repository A: lấy JDBC Connection từ managed XA DataSource A; UPDATE orders
-  Repository B: lấy JDBC Connection từ managed XA DataSource B; INSERT accounting
-Transaction Manager: PREPARE cả hai XAResource
-  Nếu đủ điều kiện: COMMIT toàn cục
-  Nếu cần hủy: ROLLBACK các nhánh giao dịch
+  Repository A: acquire JDBC Connection from managed XA DataSource A; UPDATE orders
+  Repository B: acquire JDBC Connection from managed XA DataSource B; INSERT accounting
+Transaction Manager: PREPARE both XAResources
+  If eligible: global COMMIT
+  If abort needed: ROLLBACK transaction branches
 ```
 
-Đây là **mô tả hành vi**, không phải đoạn code có thể chạy nếu chỉ thay hai DataSource thành XA. Container/framework/transaction manager phải được cấu hình để tự enlist và quản lý kết nối đúng cách. Nếu một nguồn dữ liệu thực chất không hỗ trợ XA, chỉ gắn nhãn “XA” trong cấu hình không tạo được atomicity chuẩn giữa hai nguồn đó.
+This is a **behavioral description**, not runnable code if you merely swap two DataSources for XA. The container/framework/transaction manager must be configured to automatically enlist and manage connections properly. If one data source does not actually support XA, merely labeling it "XA" in configuration does not produce true atomicity between the two sources.
 
-### Khi XA không phải lựa chọn thích hợp
+### When XA Is Not the Right Choice
 
-Không phải mọi hệ thống tham gia nghiệp vụ đều hỗ trợ giao thức XA. Ví dụ, một REST API bên ngoài không mặc nhiên là `XAResource`: không thể rollback một lời gọi HTTP chỉ bằng cách rollback database. Với các quy trình xuyên dịch vụ, hệ thống có thể cân nhắc **Saga với bước bù trừ**, **transactional outbox**, retry có kiểm soát và xử lý idempotent. Những giải pháp này có **mô hình nhất quán và điều kiện thất bại khác** XA, nên cần thiết kế theo yêu cầu nghiệp vụ; không coi chúng là phiên bản tương đương tuyệt đối với 2PC.
+Not every system participating in a business workflow supports the XA protocol. For instance, an external REST API is not inherently an `XAResource`: you cannot roll back an HTTP call simply by rolling back a database. For cross-service workflows, systems may consider **Sagas with compensating steps**, **transactional outbox**, controlled retries, and idempotent processing. These solutions have **different consistency models and failure modes** than XA, so they must be designed to match business requirements rather than treated as exact equivalents to 2PC.
 
-## 10. Cách chọn trong các tình huống thực tế
+## 10. Choosing in Real-World Scenarios
 
-| Bối cảnh | Phương án thường hợp lý | Lý do |
+| Context | Usually Reasonable Option | Reason |
 |---|---|---|
-| Script chạy một lần, ít truy vấn đến một DBMS | DataSource đơn giản hoặc `DriverManager` | Cấu hình gọn, không nhất thiết cần chi phí vận hành pool. |
-| REST API có nhiều request truy vấn cùng một DBMS | DataSource có pool, local transaction | Tái sử dụng kết nối; quản lý số phiên kết nối và timeout. |
-| Cập nhật nhiều bảng trong **cùng một database** | Một connection/giao dịch cục bộ; có thể lấy từ pool | `commit()`/`rollback()` trên cùng transaction có thể bảo vệ nhiều câu lệnh. |
-| Một nghiệp vụ cần xác nhận đồng thời **hai DBMS XA** | XA-backed DataSources + transaction manager, thường có pool XA | Cần điều phối commit/rollback qua các tài nguyên khác nhau. |
-| Ghi database rồi gọi REST API ngoài | Thiết kế workflow/Saga/outbox phù hợp | REST API không tự tham gia giao dịch XA của JDBC. |
-| Nhiều DBMS nhưng chấp nhận đồng bộ cuối cùng | Có thể dùng sự kiện/outbox và quy trình đối soát | Tránh chi phí XA khi yêu cầu nghiệp vụ không đòi 2PC đồng bộ. |
+| One-off script, few queries to one DBMS | Simple DataSource or `DriverManager` | Compact setup; pool operational overhead is unnecessary. |
+| REST API with many concurrent queries to one DBMS | Pooled DataSource, local transaction | Reuses connections; manages session counts and timeouts. |
+| Updating multiple tables in **the same database** | One connection/local transaction; can be borrowed from a pool | `commit()`/`rollback()` on the same transaction protects multiple statements. |
+| Business operation needing simultaneous commit across **two XA DBMSs** | XA-backed DataSources + transaction manager, typically with XA pool | Coordinates commit/rollback across distinct resources. |
+| Writing to DB then calling an external REST API | Appropriate workflow/Saga/outbox design | REST APIs do not automatically participate in JDBC XA transactions. |
+| Multiple DBMSs where eventual consistency is acceptable | Events/outbox and reconciliation workflows | Avoids XA cost when business rules do not require synchronous 2PC. |
 
-Khi đưa vào sản xuất, đừng chỉ kiểm tra rằng kết nối được tạo thành công. Với pool cần quan sát **active/idle/waiting connections**, thời gian lấy kết nối, lỗi validation, rò rỉ tài nguyên và giới hạn server. Với XA cần thêm **transaction timeout, log của coordinator, trạng thái in-doubt, recovery, tính tương thích DBMS/driver, khóa kéo dài** và cách xử lý sự cố một phần.
+In production, do not only verify that connections are created successfully. For pools, monitor **active/idle/waiting connections**, acquisition latency, validation failures, resource leaks, and server limits. For XA, additionally monitor **transaction timeouts, coordinator logs, in-doubt states, recovery, DBMS/driver compatibility, long-held locks**, and partial failure handling.
 
-## 11. Những hiểu nhầm phổ biến
+## 11. Common Misconceptions
 
-**“Biến được khai báo là `DataSource` nghĩa là có pooling.”** Sai. `DataSource` chỉ là giao diện cấp kết nối. Có pool hay không phụ thuộc implementation và cấu hình.
+**"A variable declared as `DataSource` means pooling is enabled."** False. `DataSource` is only a connection-supplying interface. Whether pooling exists depends on the implementation and configuration.
 
-**“Có connection pool thì `commit()` hai database là nguyên tử.”** Sai. Pool chỉ tái sử dụng kết nối; hai `commit()` cục bộ vẫn có thể thành công/thất bại khác nhau.
+**"With a connection pool, `commit()` on two databases is atomic."** False. A pool only reuses connections; two local `commit()` calls can still succeed/fail independently.
 
-**“Cứ dùng `XADataSource` là tự có transaction phân tán.”** Sai. Cần transaction manager, các tài nguyên XA hỗ trợ đúng, enlistment và cấu hình recovery.
+**"Using `XADataSource` automatically gives distributed transactions."** False. You need a transaction manager, properly supported XA resources, enlistment, and recovery configuration.
 
-**“XA thay thế connection pool.”** Sai. Một hệ thống XA có thể dùng pool XA để tránh liên tục tạo kết nối vật lý.
+**"XA replaces connection pools."** False. An XA system can use an XA pool to avoid continuously creating physical connections.
 
-**“Gọi `close()` trên connection lấy từ pool là đóng socket ngay.”** Không nhất thiết. Thông thường nó trả logical connection về pool; pool quyết định giữ hay hủy physical connection.
+**"Calling `close()` on a pooled connection immediately closes the socket."** Not necessarily. Normally it returns the logical connection to the pool; the pool decides whether to keep or destroy the physical connection.
 
-**“Ứng dụng đã có JTA thì repository được tự gọi `connection.commit()`.”** Sai trong trường hợp connection đã tham gia giao dịch toàn cục do JTA quản lý. Transaction manager phải là bên điều phối commit/rollback.
+**"When using JTA, repositories may call `connection.commit()` themselves."** False when the connection is participating in a JTA-managed global transaction. The transaction manager must coordinate commit/rollback.
 
-**“2PC loại bỏ hoàn toàn rủi ro sự cố.”** Sai. 2PC cần log và recovery; tài nguyên có thể bị khóa lâu, giao dịch có thể in-doubt khi mạng/coordinator gặp sự cố, và vẫn có tình huống heuristic cần xử lý.
+**"2PC completely eliminates failure risks."** False. 2PC requires logging and recovery; resources can stay locked longer, transactions can go in-doubt on network/coordinator failure, and heuristic outcomes still require handling.
 
-## 12. Câu hỏi tự kiểm tra
+## 12. Self-Check Questions
 
-1. **Tại sao `DataSource` trong chữ ký repository không cho biết có pool hay không?** Vì `DataSource` là giao diện; việc tạo mới hay mượn kết nối tùy implementation/configuration.
-2. **Điều gì xảy ra khi tất cả kết nối trong pool đều đang bận?** Tùy pool, một yêu cầu mới có thể chờ, nhận kết nối được trả về hoặc gặp timeout. Tăng pool cần cân nhắc giới hạn DBMS.
-3. **Chuyển tiền giữa hai tài khoản trên cùng một DBMS có bắt buộc XA không?** Không. Một giao dịch cục bộ trên cùng connection thường đủ để thực thi các thao tác cùng commit/rollback.
-4. **Vì sao hai pool riêng không đủ cho một transaction xuyên hai DBMS?** Vì pool không điều phối hai lần commit; vẫn tồn tại cửa sổ một DBMS commit thành công, DBMS kia thất bại.
-5. **Ai gọi `prepare()` và quyết định commit các XAResource?** Transaction manager; driver/DBMS XA resource thực thi phần việc của tài nguyên tương ứng.
-6. **Khi nào cân nhắc outbox hoặc Saga?** Khi quy trình gồm dịch vụ/tài nguyên không hỗ trợ XA, hoặc chấp nhận nhất quán cuối cùng và cần thiết kế retry/bù trừ tường minh.
+1. **Why doesn't `DataSource` in a repository's signature tell you whether a pool is used?** Because `DataSource` is an interface; creating new connections or borrowing them depends on the implementation/configuration.
+2. **What happens when all connections in a pool are busy?** Depending on the pool, a new request may wait, receive a returned connection, or time out. Sizing up the pool must respect DBMS limits.
+3. **Does transferring money between two accounts on the same DBMS require XA?** No. A local transaction on a single connection is normally sufficient for operations to commit/roll back together.
+4. **Why aren't two separate pools enough for a transaction across two DBMSs?** Because pools do not coordinate two commits; a window remains where one DBMS commits and the other fails.
+5. **Who calls `prepare()` and decides to commit `XAResource`s?** The transaction manager; the driver/DBMS XA resource executes its respective resource work.
+6. **When should you consider outbox or Saga?** When workflows involve services/resources without XA support, or when eventual consistency is acceptable and explicit retry/compensation design is needed.
 
-**Ghi nhớ:** Trong JDBC, `DataSource` là **hợp đồng lấy kết nối**; connection pool là **cách quản lý vòng đời và tái sử dụng kết nối**; XA kết hợp transaction manager là **cơ chế điều phối giao dịch giữa nhiều tài nguyên XA**. Ba khía cạnh có thể kết hợp nhưng giải quyết những vấn đề khác nhau. Phần lớn ứng dụng truy cập một cơ sở dữ liệu có thể bắt đầu với pool và giao dịch cục bộ; chỉ bổ sung XA khi phạm vi giao dịch và yêu cầu nhất quán thực sự đòi hỏi.
+**Takeaway:** In JDBC, `DataSource` is **the contract for obtaining connections**; a connection pool is **a way to manage lifecycle and reuse connections**; XA combined with a transaction manager is **a mechanism for coordinating transactions across multiple XA resources**. These three aspects can be combined, yet they solve distinct problems. Most applications accessing a single database can start with a pool and local transactions; add XA only when transaction scope and consistency requirements truly demand it.

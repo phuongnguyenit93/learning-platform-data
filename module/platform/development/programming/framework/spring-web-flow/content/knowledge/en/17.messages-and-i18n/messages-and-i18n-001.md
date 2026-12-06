@@ -1,46 +1,46 @@
-# Thông báo theo trường và thông báo toàn màn hình trong Spring Web Flow
+# Field Messages and Global Messages in Spring Web Flow
 
-Trong một hành trình web nhiều bước, thông báo phải giúp người dùng hiểu **vấn đề xảy ra ở đâu** và **họ cần làm gì tiếp theo**. Khi đang nhập email, lỗi “Địa chỉ email không hợp lệ” nên xuất hiện ngay cạnh ô email. Khi hệ thống lưu đơn đăng ký thất bại do dịch vụ tạm ngừng, một thông báo ở đầu màn hình lại phù hợp hơn. Hai loại phản hồi này có vị trí hiển thị, cách gắn dữ liệu và vòng đời khác nhau.
+In a multi-step web journey, messages must help users understand **where the problem occurred** and **what they need to do next**. When entering an email, an "Invalid email address" error should appear right next to the email input. When the system fails to save a registration because a service is temporarily unavailable, a message at the top of the screen is more appropriate. These two types of feedback differ in display location, data binding, and lifecycle.
 
-Bài học thuộc chương **Thông báo và ngôn ngữ** của `SPRING_WEB_FLOW`. Spring Web Flow mô hình hóa luồng bằng **state, event, transition và subflow**, đồng thời phối hợp **form binding, validation, scope/phiên và Spring MVC**. Ta sẽ thiết kế thông báo để người dùng sửa được dữ liệu mà không mất tiến trình, hiểu rõ lỗi của một trường hay của cả bước, và nhìn thấy văn bản theo ngôn ngữ giao diện.
+This lesson belongs to the **Messages and Internationalization** chapter of `SPRING_WEB_FLOW`. Spring Web Flow models flows using **states, events, transitions, and subflows**, while coordinating **form binding, validation, scopes/sessions, and Spring MVC**. We will design messages so that users can fix data without losing progress, clearly distinguish between a field-level error and a step-level error, and see text in the interface language.
 
-## 1. Phân biệt hai loại thông báo
+## 1. Distinguishing the Two Types of Messages
 
-| Tiêu chí | Thông báo theo trường (field message) | Thông báo toàn màn hình (global/page message) |
+| Criterion | Field message | Global/page message |
 |---|---|---|
-| Gắn với | Một trường cụ thể như `email` hoặc `address.city` | Một thao tác, một view-state hoặc toàn bộ bước |
-| Thường xuất hiện | Gần label/input tương ứng | Đầu form, cuối form hoặc khu vực trạng thái chung |
-| Ví dụ | “Vui lòng nhập email hợp lệ” | “Chưa thể gửi đăng ký. Hãy thử lại sau” |
-| Định danh trong SWF | Có `source` chỉ đến đường dẫn trường | Không chỉ định `source` của trường |
-| Cách người dùng xử lý | Sửa trường được chỉ rõ | Đọc hướng dẫn, thử lại, quay về hoặc liên hệ hỗ trợ |
-| Tình huống điển hình | Binding, chuyển kiểu, validation theo bước | Lỗi nghiệp vụ liên quan nhiều trường, kết quả lưu, cảnh báo chung |
+| Attached to | A specific field such as `email` or `address.city` | An operation, a view-state, or the entire step |
+| Usually appears | Near the corresponding label/input | Top of the form, bottom of the form, or a shared status area |
+| Example | "Please enter a valid email" | "Unable to submit registration. Please try again later" |
+| Identifier in SWF | Has `source` pointing to the field path | Does not specify a field `source` |
+| How the user responds | Fix the indicated field | Read the guidance, retry, go back, or contact support |
+| Typical scenarios | Binding, type conversion, step-level validation | Business errors involving multiple fields, save results, general warnings |
 
-Ngoài **vị trí**, thông báo còn có **mức độ nghiêm trọng**:
+Besides **location**, messages also have **severity levels**:
 
-- `ERROR`: dữ liệu không hợp lệ hoặc hành động không thể tiếp tục.
-- `WARNING`: có điều kiện cần lưu ý nhưng chưa chắc ngăn chuyển bước.
-- `INFO`: xác nhận một thao tác hoặc hướng dẫn thông thường.
+- `ERROR`: invalid data or an action that cannot proceed.
+- `WARNING`: a condition to note that does not necessarily block transitioning to the next step.
+- `INFO`: confirmation of an operation or general guidance.
 
-Mức độ và vị trí là **hai chiều độc lập**. Chẳng hạn cảnh báo “Mã bưu chính chưa được kiểm chứng” có thể gắn với một trường; còn lỗi “Dịch vụ đặt lịch đang bận” là lỗi toàn màn hình. Không nên suy ra “lỗi = theo trường” hoặc “thông tin = toàn màn hình”.
+Severity and location are **two independent dimensions**. For example, the warning "Postal code could not be verified" can be attached to a field; whereas the error "Scheduling service is busy" is a global message. Do not assume "error = field-level" or "info = global".
 
-## 2. Luồng ví dụ: đăng ký gồm ba bước
+## 2. Example Flow: Three-Step Registration
 
-Giả sử có ba màn hình:
+Suppose there are three screens:
 
 ```mermaid
 flowchart LR
-  A["contact\nHọ tên + email"] -->|next| B["address\nĐịa chỉ"]
-  B -->|next| C["review\nXác nhận"]
+  A["contact\nFull name + email"] -->|next| B["address\nAddress"]
+  B -->|next| C["review\nConfirmation"]
   B -->|back| A
   C -->|back| B
-  C -->|confirm| D["persist\nGhi dữ liệu"]
+  C -->|confirm| D["persist\nSave data"]
   D -->|success| E["completed"]
   D -->|failure| C
 ```
 
-Tại bước `contact`, email sai định dạng là thông báo theo trường. Tại `review`, thao tác lưu có thể thất bại vì dịch vụ ngoài tạm thời không khả dụng; thông báo này thuộc toàn màn hình vì không có ô nhập liệu riêng nào gây ra lỗi.
+At the `contact` step, a malformed email is a field message. At `review`, the save operation may fail because an external service is temporarily unavailable; this message belongs at the global level because no single input field caused the error.
 
-Một JavaBean đơn giản làm model chung của các bước:
+A simple JavaBean serves as the shared model across steps:
 
 ```java
 package com.example.registration;
@@ -65,19 +65,19 @@ public class RegistrationDraft implements Serializable {
 }
 ```
 
-Model có thể khai báo bằng `<var>` ở cấp flow và được giữ trong `flowScope` trong suốt một lần thực thi. Việc render lại một view-state do lỗi validation **không có nghĩa phải tạo model mới**.
+The model can be declared with `<var>` at the flow level and kept in `flowScope` throughout a single execution. Re-rendering a view-state due to validation errors **does not require creating a new model**.
 
-## 3. MessageContext: nơi quản lý thông báo của flow
+## 3. MessageContext: Where Flow Messages Are Managed
 
-Trong Spring Web Flow 2.x, `org.springframework.binding.message.MessageContext` là giao diện dùng để thu thập các thông báo nảy sinh khi flow xử lý binding, validation hoặc action. Mỗi thông báo có thể mô tả:
+In Spring Web Flow 2.x, `org.springframework.binding.message.MessageContext` is the interface used to collect messages produced while the flow handles binding, validation, or actions. Each message can describe:
 
-1. **Severity**: mức độ (`info`, `warning`, `error`, ...).
-2. **Source**: nguồn liên quan; với lỗi của trường, đây thường là tên property như `email`.
-3. **Message code**: khóa dùng tìm văn bản đã dịch, chẳng hạn `registration.email.invalid`.
-4. **Default text**: câu dự phòng khi không tìm được bản dịch phù hợp.
-5. **Arguments** (nếu có): tham số để chèn vào mẫu thông báo, ví dụ độ dài tối đa.
+1. **Severity**: level (`info`, `warning`, `error`, ...).
+2. **Source**: related source; for field errors, this is typically the property name such as `email`.
+3. **Message code**: key used to look up translated text, such as `registration.email.invalid`.
+4. **Default text**: fallback sentence when no matching translation is found.
+5. **Arguments** (if any): parameters to interpolate into the message template, such as maximum length.
 
-Dùng `MessageBuilder` để xây dựng thông báo:
+Use `MessageBuilder` to construct messages:
 
 ```java
 import org.springframework.binding.message.MessageBuilder;
@@ -91,7 +91,7 @@ public class RegistrationMessages {
                 .error()
                 .source("email")
                 .code("registration.email.invalid")
-                .defaultText("Địa chỉ email không hợp lệ")
+                .defaultText("Invalid email address")
                 .build()
         );
     }
@@ -101,51 +101,51 @@ public class RegistrationMessages {
             new MessageBuilder()
                 .error()
                 .code("registration.submit.unavailable")
-                .defaultText("Hệ thống đang bận. Hãy thử lại sau.")
+                .defaultText("The system is busy. Please try again later.")
                 .build()
         );
     }
 }
 ```
 
-Điểm khác biệt có chủ ý nằm ở **`.source("email")`**. Đối tượng đầu tiên là lỗi của trường `email`; đối tượng thứ hai là lỗi chung, **không gắn với trường nào**.
+The intentional difference lies in **`.source("email")`**. The first object is an error for the `email` field; the second object is a general error, **not attached to any field**.
 
-Thông báo chung không có nghĩa luôn là lỗi. Ví dụ sau có thể dùng để báo thành công hoặc hướng dẫn người dùng:
+A general message does not always have to be an error. The following example can be used to report success or guide the user:
 
 ```java
 messages.addMessage(
     new MessageBuilder()
         .info()
         .code("registration.draft.saved")
-        .defaultText("Đã lưu thông tin hiện tại.")
+        .defaultText("Current information saved.")
         .build()
 );
 ```
 
-`MessageContext` quản lý thông báo của hoạt động flow; đây **không phải** một cơ sở dữ liệu lưu thông báo vĩnh viễn. Hiệu lực qua việc chuyển state và render còn phụ thuộc cách framework tạo/duy trì message context và cách view đọc thông báo. Nếu ứng dụng cần thông báo sống lâu hơn một lần chuyển hoặc cần hiển thị sau flow kết thúc, hãy thiết kế vị trí lưu/đẩy thông báo phù hợp thay vì mặc định mọi message tự xuất hiện mãi mãi.
+`MessageContext` manages messages for flow activity; it is **not** a permanent message database. Persistence across state transitions and rendering also depends on how the framework creates/maintains the message context and how the view reads messages. If an application needs messages to outlive a transition or appear after the flow ends, design an appropriate storage/forwarding mechanism rather than assuming every message stays visible forever.
 
-### MessageContext khác BindingResult ở đâu?
+### How Does MessageContext Differ from BindingResult?
 
-Hai khái niệm dễ bị nhập làm một:
+These two concepts are easily conflated:
 
-- Spring Web Flow cung cấp `MessageContext` và `MessageBuilder` để biểu diễn thông báo trong quá trình xử lý flow.
-- Spring MVC form tag thường làm việc với cơ chế form binding và lỗi của Spring BindingResult; việc ánh xạ thông báo SWF sang thông tin mà view rendering đọc được **phụ thuộc vào cấu hình view integration**.
+- Spring Web Flow provides `MessageContext` and `MessageBuilder` to represent messages during flow execution.
+- Spring MVC form tags typically work with Spring's form binding mechanism and `BindingResult` errors; mapping SWF messages to information that view rendering can read **depends on the view integration configuration**.
 
-Một lỗi xuất hiện trong `MessageContext` **không bảo đảm** rằng mọi mẫu HTML, mọi form tag hay mọi thư viện giao diện sẽ tự hiển thị nó. Cần kiểm tra view renderer và cách tích hợp Spring MVC của dự án.
+An error present in `MessageContext` **does not guarantee** that every HTML template, every form tag, or every UI library will automatically display it. You must check your project's view renderer and Spring MVC integration.
 
-## 4. Gắn thông báo vào đúng trường
+## 4. Attaching Messages to the Right Field
 
-Với model `RegistrationDraft` có property `email`, ta dùng `source("email")`. Khi form có cấu trúc lồng nhau như `draft.contact.email`, property path được gắn với model có thể là `contact.email`; hãy nhất quán giữa binder, validator, error source và form path.
+With the `RegistrationDraft` model having the `email` property, we use `source("email")`. When a form has a nested structure such as `draft.contact.email`, the property path bound to the model may be `contact.email`; keep the binder, validator, error source, and form path consistent.
 
-### Ví dụ validation tại view-state `contact`
+### Validation Example at the `contact` View-State
 
-SWF hỗ trợ những cơ chế validation có thể làm việc với `ValidationContext`, bao gồm quy ước validation theo tên state khi model/validator được cấu hình phù hợp. Ví dụ phương thức sau có thể đặt **bên trong `RegistrationDraft`** để minh họa cách đẩy lỗi của một trường vào message context:
+SWF supports validation mechanisms that can work with `ValidationContext`, including state-name validation conventions when the model/validator is configured appropriately. For example, the following method can be placed **inside `RegistrationDraft`** to illustrate pushing a field error into the message context:
 
 ```java
 import org.springframework.binding.message.MessageBuilder;
 import org.springframework.webflow.validation.ValidationContext;
 
-// Phương thức nằm trong class RegistrationDraft.
+// Method inside the RegistrationDraft class.
 public void validateContact(ValidationContext context) {
     String emailValue = getEmail();
 
@@ -155,7 +155,7 @@ public void validateContact(ValidationContext context) {
                 .error()
                 .source("email")
                 .code("registration.email.required")
-                .defaultText("Vui lòng nhập địa chỉ email.")
+                .defaultText("Please enter your email address.")
                 .build()
         );
     } else if (!emailValue.contains("@")) {
@@ -164,29 +164,29 @@ public void validateContact(ValidationContext context) {
                 .error()
                 .source("email")
                 .code("registration.email.invalid")
-                .defaultText("Địa chỉ email chưa đúng định dạng.")
+                .defaultText("Email address format is invalid.")
                 .build()
         );
     }
 }
 ```
 
-Kiểm tra `contains("@")` chỉ là **điều kiện minh họa**, không phải thuật toán xác thực email dùng trong sản phẩm. Thực tế nên dùng Bean Validation `@Email` hoặc một validator email đáng tin cậy và có bộ test rõ ràng. Kiểu `validateContact(ValidationContext)` cần được framework nhận diện theo quy ước/cấu hình validation hiện hành; không nên cho rằng cứ định nghĩa phương thức bất kỳ là SWF tự gọi.
+Checking `contains("@")` is only an **illustrative condition**, not a production email validation algorithm. In practice, use Bean Validation `@Email` or a reliable email validator with clear test coverage. A convention like `validateContact(ValidationContext)` must be recognized by the framework according to the active validation conventions/configuration; do not assume SWF automatically calls any arbitrarily defined method.
 
-Điều cần nắm là đường đi của lỗi:
+What matters is understanding the error's path:
 
 ```mermaid
 flowchart LR
-  A["POST next"] --> B["Binder điền email"]
+  A["POST next"] --> B["Binder populates email"]
   B --> C{"Validation"}
-  C -->|Sai| D["MessageBuilder.source('email')"]
+  C -->|Invalid| D["MessageBuilder.source('email')"]
   D --> E["MessageContext"]
-  E --> F["Render lại contact"]
-  F --> G["Thông báo cạnh ô email"]
-  C -->|Đúng| H["Transition sang address"]
+  E --> F["Re-render contact"]
+  F --> G["Message next to email field"]
+  C -->|Valid| H["Transition to address"]
 ```
 
-Để hiển thị lỗi tại đúng vị trí, view cần biết tên trường. Với JSP/Spring MVC form tags, một form thường trông như sau (đường dẫn action và việc truyền lỗi phụ thuộc cấu hình SWF/Spring MVC của ứng dụng):
+To display the error in the right place, the view needs to know the field name. With JSP/Spring MVC form tags, a form typically looks like this (the action URL and error propagation depend on the application's SWF/Spring MVC configuration):
 
 ```jsp
 <%@ taglib prefix="form" uri="http://www.springframework.org/tags/form" %>
@@ -202,58 +202,58 @@ flowchart LR
                  id="email-error"
                  cssClass="field-error"/>
 
-    <button type="submit" name="_eventId_next">Tiếp tục</button>
+    <button type="submit" name="_eventId_next">Continue</button>
 </form:form>
 ```
 
-Trong ví dụ, `path="email"` phải trùng với đường dẫn field của model; `source("email")` cũng phải dùng cùng quy ước. Khi integration chuyển các lỗi validation đến cơ chế mà `<form:errors>` sử dụng, lỗi sẽ được render cạnh input. Với renderer khác (ví dụ Thymeleaf), cách viết HTML và cú pháp lấy lỗi thay đổi, nhưng quy tắc định danh field không đổi.
+In this example, `path="email"` must match the model's field path; `source("email")` must also use the same convention. When the integration forwards validation errors to the mechanism used by `<form:errors>`, the error will be rendered next to the input. With other renderers (such as Thymeleaf), the HTML syntax and error lookup expression change, but the field identification rule stays the same.
 
-**Lưu ý quan trọng:** `source` không nên là câu thông báo đã dịch. `source` là vị trí của trường, còn `code` mới là khóa tra văn bản ngôn ngữ. Tránh dùng `source("Địa chỉ email không hợp lệ")`, vì view không thể tìm đúng field bằng câu văn đó.
+**Important note:** `source` must not be the translated message sentence. `source` is the field location, whereas `code` is the key for looking up localized text. Avoid using `source("Invalid email address")`, because the view cannot locate the right field using that sentence.
 
-## 5. Thông báo toàn màn hình: khi lỗi không thuộc một field
+## 5. Global Messages: When an Error Does Not Belong to a Field
 
-Xét các tình huống:
+Consider these scenarios:
 
-- Dịch vụ lưu đăng ký đang tạm thời gián đoạn.
-- Người dùng không có quyền hoàn tất thao tác.
-- Một quy tắc liên quan **nhiều trường** không thỏa mãn, như ngày bắt đầu phải trước ngày kết thúc.
-- Bản nháp đã bị thay đổi ở một tab khác.
-- Bước xác nhận hoàn thành và hệ thống cần thông báo kết quả.
+- The registration save service is temporarily down.
+- The user does not have permission to complete the operation.
+- A rule involving **multiple fields** fails, such as start date must be before end date.
+- The draft was modified in another tab.
+- The confirmation step completes and the system needs to report the outcome.
 
-Ở các trường hợp này, việc gán lỗi ngẫu nhiên vào `email` hoặc `city` gây hiểu nhầm. Hãy thêm thông báo **không có `source` trường**:
+In these cases, arbitrarily attaching the error to `email` or `city` is misleading. Add a message **without a field `source`**:
 
 ```java
 context.getMessageContext().addMessage(
     new MessageBuilder()
         .error()
         .code("registration.submit.failed")
-        .defaultText("Không thể hoàn tất đăng ký. Vui lòng thử lại.")
+        .defaultText("Unable to complete registration. Please try again.")
         .build()
 );
 ```
 
-Có thể tạo thông báo toàn màn hình theo sự kiện xử lý nghiệp vụ, chẳng hạn lưu thất bại ở một `action-state`. Trình tự đề xuất:
+Global messages can be produced upon business processing events, such as a save failure in an `action-state`. Recommended sequence:
 
-1. Flow nhận event `confirm` ở `review`.
-2. `action-state` gọi service lưu dữ liệu; service kiểm tra lại quyền và quy tắc nghiệp vụ.
-3. Nếu xảy ra lỗi có thể xử lý, một action/controller adapter tạo **mã lỗi an toàn cho người dùng**, rồi thêm thông báo chung vào message context hoặc chuyển mã lỗi sang model của view.
-4. Flow quay lại `review` (hoặc vào state báo lỗi phù hợp).
-5. Giao diện hiển thị banner chung và cung cấp hành động “Thử lại” hoặc “Quay lại chỉnh sửa”.
+1. The flow receives the `confirm` event at `review`.
+2. The `action-state` invokes the persistence service; the service re-checks permissions and business rules.
+3. If a handleable error occurs, an action/controller adapter produces a **user-safe error code**, then adds a global message to the message context or passes the error code to the view model.
+4. The flow returns to `review` (or transitions to an appropriate error state).
+5. The UI renders a global banner and provides a "Retry" or "Back to edit" action.
 
-Không nên để stack trace, SQL, token, thông tin định danh nhạy cảm hay dữ liệu riêng tư xuất hiện trong thông báo người dùng. Log kỹ thuật dùng cơ chế riêng để hỗ trợ chẩn đoán; message giao diện chỉ cần mô tả vấn đề và cách tiếp tục.
+Never expose stack traces, SQL, tokens, sensitive identifiers, or private data in user-facing messages. Technical logs use a separate mechanism for diagnostics; UI messages only need to describe the issue and how to proceed.
 
-### Vị trí hiển thị chung
+### Global Display Area
 
-Ví dụ HTML đơn giản:
+Simple HTML example:
 
 ```html
 <div class="page-message page-message--error"
      role="alert" aria-live="assertive">
-  Không thể hoàn tất đăng ký. Vui lòng thử lại.
+  Unable to complete registration. Please try again.
 </div>
 ```
 
-Nếu view template có một danh sách `globalMessages` đã được adapter chuẩn bị từ các message **không gắn field**, có thể render chúng bằng JSP/JSTL:
+If the view template has a `globalMessages` list prepared by an adapter from messages **not attached to a field**, it can be rendered with JSP/JSTL:
 
 ```jsp
 <%@ taglib prefix="c" uri="http://java.sun.com/jsp/jstl/core" %>
@@ -265,27 +265,27 @@ Nếu view template có một danh sách `globalMessages` đã được adapter 
 </c:forEach>
 ```
 
-Ở đây `globalMessages` là **biến view model do ứng dụng cung cấp**, không phải tên biến mặc định được SWF bảo đảm tạo trong mọi dự án. Adapter cần lấy thông báo từ `MessageContext`, phân loại theo `source` và đặt nội dung đã giải quyết i18n vào model. Trường `message.text` trong ví dụ là thuộc tính của DTO hiển thị, không phải cam kết về API của mọi đối tượng message SWF.
+Here `globalMessages` is an **application-supplied view model variable**, not a default variable guaranteed to be created by SWF in every project. The adapter needs to retrieve messages from `MessageContext`, classify them by `source`, and place the i18n-resolved content into the model. The `message.text` field in the example is a property of a display DTO, not a guarantee of the API on every SWF message object.
 
-Nếu dùng `<form:errors path="*">`, hãy nhớ lựa chọn này có thể hiển thị **cả lỗi theo trường và lỗi toàn form** theo cơ chế binding đang dùng. Nếu đã render lỗi ngay bên từng input mà tiếp tục in toàn bộ lỗi ở đầu trang, người dùng có thể thấy cùng một thông báo hai lần. Muốn chỉ hiển thị thông báo toàn màn hình, cần lọc riêng **object/global errors** hoặc các message không có `source` tương ứng.
+If you use `<form:errors path="*">`, remember this option can display **both field errors and form-wide errors** depending on the active binding mechanism. If you already render errors next to each input and also print all errors at the top of the page, users may see the same message twice. To display only global messages, filter specifically for **object/global errors** or messages without a corresponding field `source`.
 
-### Thông báo chung có thể dẫn đến hành động khác
+### Global Messages Can Lead to Other Actions
 
-Một banner “Phiên làm việc đã hết hạn” nên đi kèm đường dẫn bắt đầu lại flow. Một banner “Đã lưu bản nháp” có thể chỉ cần hiện ngắn. Một banner “Không thể lưu” nên giữ những dữ liệu đang có và cho thử lại khi an toàn. Hãy thiết kế **hành động tiếp theo** cùng lúc với message code.
+A "Session has expired" banner should include a link to restart the flow. A "Draft saved" banner may only need to appear briefly. A "Unable to save" banner should preserve the existing data and allow retrying when safe. Design the **next action** alongside the message code.
 
-## 6. Cách kết hợp message với state và transition
+## 6. Combining Messages with States and Transitions
 
-Lỗi nhập liệu và lỗi xử lý nghiệp vụ xảy ra ở những thời điểm khác nhau:
+Input errors and business processing errors happen at different times:
 
-| Thời điểm | Loại lỗi hay gặp | Cách xử lý phù hợp |
+| Timing | Common error type | Appropriate handling |
 |---|---|---|
-| Binding trước transition `next` | Không chuyển được `age="abc"` sang số | Lỗi tại trường `age`, ở lại view |
-| Validation của `contact` | Email thiếu hoặc sai định dạng | Lỗi tại `email`, ở lại `contact` |
-| Validation liên quan nhiều trường | Thời gian bắt đầu sau thời gian kết thúc | Thông báo chung kèm chỉ dẫn, hoặc gắn có chủ đích vào một trường để sửa |
-| Action lưu dữ liệu | Service tạm ngừng hoặc quy tắc nghiệp vụ thay đổi | Thông báo toàn màn hình, đi đến nhánh lỗi có thể khôi phục |
-| Kết thúc flow thành công | Tạo đăng ký thành công | Trang kết quả hoặc thông báo thành công sau khi điều hướng |
+| Binding before `next` transition | Cannot convert `age="abc"` to a number | Error at `age` field, stay on view |
+| Validation of `contact` | Email missing or malformed | Error at `email`, stay on `contact` |
+| Cross-field validation | Start time is after end time | Global message with guidance, or intentionally attached to a field to fix |
+| Persistence action | Service unavailable or business rule changed | Global message, go to a recoverable error branch |
+| Successful flow completion | Registration created successfully | Result page or success message after navigation |
 
-Một flow XML tối giản để hình dung ranh giới:
+A minimal XML flow to visualize the boundary:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -315,7 +315,7 @@ Một flow XML tối giản để hình dung ranh giới:
     </view-state>
 
     <action-state id="persist">
-        <!-- Action trả về event success hoặc failure sau khi xử lý. -->
+        <!-- Action returns a success or failure event after processing. -->
         <evaluate expression="registrationAction.submit(draft)"/>
         <transition on="success" to="completed"/>
         <transition on="failure" to="review"/>
@@ -326,19 +326,19 @@ Một flow XML tối giản để hình dung ranh giới:
 </flow>
 ```
 
-Ví dụ trên mô tả **hợp đồng của action**: `registrationAction.submit(draft)` phải trả về kết quả mà SWF ánh xạ thành event `success` hoặc `failure`. Cách làm cụ thể có thể dùng một action implement API của SWF hoặc phương thức tương thích với cơ chế expression/action. **Không giả định** mọi exception được framework tự biến thành event `failure`: lỗi ngoại lệ phải có nhánh xử lý hoặc exception handler rõ ràng.
+The example above describes the **action contract**: `registrationAction.submit(draft)` must return a result that SWF maps to a `success` or `failure` event. Specifically, this can use an action implementing the SWF API or a method compatible with the expression/action mechanism. **Do not assume** every exception is automatically turned into a `failure` event by the framework: exceptions must have explicit handling branches or exception handlers.
 
-Nếu action trả về `failure`, nó cần cung cấp thông báo theo chiến lược hiển thị đã chọn. Khi quay lại `review`, không được xóa `draft` hoặc điều hướng tới một flow execution mới chỉ để hiện thông báo. Đó là cách bảo toàn các trường người dùng đã nhập.
+If the action returns `failure`, it needs to supply a message according to the chosen display strategy. When returning to `review`, do not clear `draft` or redirect to a brand-new flow execution just to show a message. That preserves the fields the user has already entered.
 
-### Tránh hiển thị lỗi sai bước
+### Avoiding Displaying Errors on the Wrong Step
 
-Nếu người dùng chuyển từ `address` về `contact`, lỗi của trường `address.city` không nên hiện như lỗi của trường `email`. Giao diện có thể phân loại theo property path và state. Khi xử lý lại event, application cũng cần quản lý việc loại bỏ hoặc thay thế các message không còn đúng sau khi dữ liệu được sửa, tránh thông báo cũ kéo dài sai ngữ cảnh.
+If the user navigates from `address` back to `contact`, an error on `address.city` must not appear as an error on `email`. The UI can classify errors by property path and state. When reprocessing an event, the application must also manage removing or replacing messages that are no longer valid after data is corrected, preventing stale messages from lingering in the wrong context.
 
-## 7. Message code và quốc tế hóa (i18n)
+## 7. Message Codes and Internationalization (i18n)
 
-Nếu viết cố định câu tiếng Việt trong Java/XML, việc đổi ngôn ngữ sẽ khó và dễ bỏ sót. Thay vào đó, mỗi message có một **code ổn định**, sau đó tài nguyên ngôn ngữ cung cấp văn bản tương ứng.
+If Vietnamese sentences are hardcoded in Java/XML, switching languages becomes difficult and error-prone. Instead, each message has a **stable code**, and language resource bundles provide the corresponding text.
 
-Ví dụ:
+Example:
 
 ```properties
 # messages_vi.properties
@@ -356,7 +356,7 @@ registration.submit.unavailable=The service is temporarily unavailable. Please t
 registration.completed=Your registration has been submitted.
 ```
 
-Java chỉ tham chiếu mã:
+Java only references the code:
 
 ```java
 messages.addMessage(
@@ -364,16 +364,16 @@ messages.addMessage(
         .error()
         .source("email")
         .code("registration.email.invalid")
-        .defaultText("Địa chỉ email chưa đúng định dạng.")
+        .defaultText("Email address format is invalid.")
         .build()
 );
 ```
 
-`source("email")` **không đổi** khi chuyển từ tiếng Việt sang tiếng Anh. `code("registration.email.invalid")` cũng giữ nguyên; chỉ bản dịch và cách định dạng nội dung thay đổi theo `Locale`.
+`source("email")` **does not change** when switching from Vietnamese to English. `code("registration.email.invalid")` also stays the same; only the translation and content formatting change according to `Locale`.
 
-### Tích hợp MessageSource
+### MessageSource Integration
 
-Trong hệ sinh thái Spring, `MessageSource` phân giải message code theo `Locale`. Ví dụ Spring Java configuration:
+In the Spring ecosystem, `MessageSource` resolves message codes by `Locale`. Spring Java configuration example:
 
 ```java
 import org.springframework.context.MessageSource;
@@ -395,140 +395,139 @@ public class MessageConfiguration {
 }
 ```
 
-`classpath:messages` tương ứng các file `messages.properties`, `messages_vi.properties` và `messages_en.properties`. Cần kiểm tra **cách cấu hình Spring MVC/SWF sử dụng message source**, locale resolver và view renderer trong đúng phiên bản dự án. Việc chỉ có một bean `MessageSource` không bảo đảm mọi adapter/custom renderer tự động gọi nó hoặc chọn đúng locale.
+`classpath:messages` corresponds to `messages.properties`, `messages_vi.properties`, and `messages_en.properties`. Check **how Spring MVC/SWF is configured to use the message source**, locale resolver, and view renderer in your exact project version. Simply having a `MessageSource` bean does not guarantee every adapter or custom renderer automatically invokes it or picks the right locale.
 
-Với Spring MVC, `LocaleResolver` hoặc cơ chế xác định locale đang dùng quyết định ngôn ngữ hiện tại; người dùng có thể chọn ngôn ngữ theo chính sách ứng dụng. Với SWF, đảm bảo locale vẫn nhất quán qua các request của cùng execution và thông báo được giải quyết theo locale phù hợp tại thời điểm hiển thị.
+With Spring MVC, `LocaleResolver` or the active locale determination mechanism decides the current language; users can choose a language according to application policy. With SWF, ensure the locale remains consistent across requests of the same execution and that messages are resolved using the appropriate locale at render time.
 
-### Có tham số trong bản dịch
+### Parameterized Translations
 
-Nếu validation yêu cầu tên tối đa 80 ký tự, không cần ghép chuỗi thủ công:
+If validation requires a name of at most 80 characters, manual string concatenation is unnecessary:
 
 ```properties
 # messages_vi.properties
 registration.fullName.tooLong=Họ tên không được vượt quá {0} ký tự.
 ```
 
-Thành phần tạo message có thể truyền argument cho hệ phân giải message, tùy API `MessageBuilder` và cấu hình resolver của phiên bản SWF đang dùng. Điều quan trọng là **code cố định, tham số được định dạng và escape đúng, bản dịch kiểm soát cấu trúc câu**.
+The message-creating component can pass arguments to the message resolver, depending on the `MessageBuilder` API and resolver configuration of the SWF version in use. What matters is **fixed codes, properly formatted and escaped arguments, and translations controlling sentence structure**.
 
-Tránh đưa nội dung người dùng nhập vào code của thông báo. Cũng tránh chèn thẳng HTML không tin cậy vào bản dịch. Khi render, ưu tiên escaping nội dung để ngăn XSS; chỉ dùng HTML cho thông báo khi có cơ chế kiểm soát và làm sạch rõ ràng.
+Avoid putting user-entered content into message codes. Also avoid injecting untrusted HTML directly into translations. During rendering, prefer escaping content to prevent XSS; only use HTML in messages when there is an explicit sanitization and control mechanism.
 
-## 8. UX và accessibility cho hai nhóm message
+## 8. UX and Accessibility for Both Message Groups
 
-Thông báo đúng vị trí nhưng khó nhìn, khó đọc bằng công cụ hỗ trợ hoặc bị mất khi rerender vẫn là trải nghiệm kém.
+A message in the right place that is hard to see, hard to read with assistive tools, or lost on re-render still delivers a poor experience.
 
-**Với lỗi theo trường:**
+**For field errors:**
 
-- Hiển thị sát trường bị lỗi, kèm label và hướng dẫn sửa cụ thể.
-- Giữ nguyên giá trị hợp lệ đã nhập; không reset toàn bộ biểu mẫu.
-- Khi có lỗi, liên kết input với vùng lỗi bằng `aria-describedby` và đặt trạng thái `aria-invalid="true"` cho field sai (theo khả năng của template/framework).
-- Không chỉ dùng màu đỏ để báo lỗi; cần có câu chữ rõ ràng.
-- Nếu có nhiều lỗi, có thể thêm bảng tổng hợp đầu form với liên kết đến trường, nhưng tránh lặp thông báo gây nhiễu.
+- Display right beside the faulty field, alongside the label and specific fix instructions.
+- Preserve valid entered values; do not reset the entire form.
+- When an error is present, link the input to the error region via `aria-describedby` and set `aria-invalid="true"` on the invalid field (as supported by the template/framework).
+- Do not rely solely on red color to signal errors; provide clear wording.
+- If there are multiple errors, you may add a summary at the top of the form with links to the fields, while avoiding noisy duplicate messages.
 
-**Với thông báo toàn màn hình:**
+**For global messages:**
 
-- Đặt ở một vùng có thể tìm thấy ngay, có ngữ cảnh và hành động tiếp theo.
-- Có thể dùng `role="alert"` với lỗi cấp thiết, `role="status"` cho thông tin ít khẩn cấp; tránh biến mọi thông báo thành alert gây ngắt đọc liên tục.
-- Nếu lỗi chặn tiếp tục, giữ màn hình và dữ liệu để người dùng thử lại hoặc quay về.
-- Nếu flow kết thúc, trang kết quả phải có khả năng hiển thị thông báo ngay cả khi scope của execution đã kết thúc.
-- Không đính kèm thông tin nội bộ nhạy cảm vào câu lỗi.
+- Place them in an immediately discoverable area with context and a next action.
+- Use `role="alert"` for urgent errors and `role="status"` for less urgent information; avoid turning every message into an alert that constantly interrupts screen readers.
+- If an error blocks continuation, keep the screen and data so the user can retry or go back.
+- If the flow ends, the result page must still be able to display messages even after the execution scope has ended.
+- Do not include sensitive internal details in error sentences.
 
-### Đặt thông báo trong ngữ cảnh bước hiện tại
+### Placing Messages in the Context of the Current Step
 
-Một câu như “Đã có lỗi xảy ra” quá chung chung. Tại bước địa chỉ, “Không thể kiểm tra mã bưu chính, bạn có thể sửa và thử lại” hữu ích hơn. Tại bước xác nhận, “Chưa thể gửi đăng ký; thông tin bạn đã nhập vẫn được giữ trong phiên hiện tại” giúp người dùng hiểu tình trạng thực tế, **nếu** flow/application thực sự giữ dữ liệu theo thiết kế đó.
+A sentence like "An error occurred" is too vague. At the address step, "Unable to verify postal code, you can edit and try again" is more helpful. At the review step, "Unable to submit registration; the information you entered is still preserved in the current session" helps users understand the actual state, **if** the flow/application truly retains the data under that design.
 
-Không hứa “Dữ liệu luôn được lưu” khi chưa có cơ chế lưu nháp bền vững.
+Do not promise "Your data is always saved" when there is no durable draft persistence mechanism.
 
-## 9. Kiểm thử field message và global message
+## 9. Testing Field Messages and Global Messages
 
-Kiểm thử flow phải kiểm tra cả **state** lẫn **message**. Một test chỉ xác nhận `contact` không chuyển sang `address` vẫn chưa chứng minh người dùng được chỉ rõ trường nào sai.
+Flow tests must verify both **state** and **messages**. A test that only verifies `contact` does not transition to `address` does not yet prove that the user is clearly shown which field is wrong.
 
-| Kịch bản | Kỳ vọng về flow | Kỳ vọng về message |
+| Scenario | Flow expectation | Message expectation |
 |---|---|---|
-| Email trống, nhấn `next` | Ở lại `contact` | Có lỗi nguồn `email`, code `registration.email.required` |
-| Email sai định dạng | Ở lại `contact` | Có lỗi nguồn `email`, không thành banner nghiệp vụ không rõ nguyên nhân |
-| Email hợp lệ | Chuyển sang bước sau | Không còn lỗi email cũ |
-| Lưu thất bại do dịch vụ | Quay về `review` hoặc state lỗi | Thông báo lỗi chung, không gán sai vào `email` |
-| Người dùng nhấn `back` | Quay về bước trước | Không bị lỗi validation của bước chưa hoàn tất chặn |
-| Đổi locale `vi` → `en` | State và dữ liệu không đổi | Cùng message code, câu được dịch theo ngôn ngữ |
-| Có hai lỗi input | Ở lại màn hình | Mỗi lỗi gắn đúng property path; summary chung không lặp gây hiểu nhầm |
+| Email empty, click `next` | Stay on `contact` | Error with source `email`, code `registration.email.required` |
+| Email malformed | Stay on `contact` | Error with source `email`, not turned into an unclear business banner |
+| Valid email | Transition to next step | Old email error is gone |
+| Save fails due to service | Return to `review` or error state | Global error message, not mistakenly attached to `email` |
+| User clicks `back` | Return to previous step | Not blocked by validation errors of the incomplete step |
+| Switch locale `vi` → `en` | State and data unchanged | Same message code, text translated to the selected language |
+| Two input errors | Stay on screen | Each error attached to the right property path; summary does not confuse with duplicates |
 
-Một test ở mức API của validator có thể kiểm tra `MessageContext`:
+A validator API-level test can inspect `MessageContext`:
 
 ```java
-// Pseudocode mô tả assertion; dùng mock/stub của dự án cho ValidationContext.
+// Pseudocode describing assertions; use the project's mock/stub for ValidationContext.
 draft.setEmail("invalid");
 draft.validateContact(validationContext);
 
 MessageContext messages = validationContext.getMessageContext();
 
-// Kiểm tra có lỗi của trường "email" với message code mong muốn.
-// Không chỉ kiểm tra messages.hasErrorMessages() mà bỏ qua source.
+// Verify there is an error for the "email" field with the expected message code.
+// Do not only check messages.hasErrorMessages() while ignoring source.
 ```
 
-Với integration test, hãy mở flow qua đúng URL của Spring MVC, gửi request có event `_eventId_next`, kiểm tra render của `form:errors` hoặc view adapter tương ứng, rồi đổi locale và kiểm tra văn bản. Nên có test cho refresh, lỗi conversion, quay lại bước trước và timeout để phát hiện thông báo bị mất hoặc rò rỉ giữa các execution.
+For integration tests, open the flow through the exact Spring MVC URL, send a request with event `_eventId_next`, verify the rendering of `form:errors` or the corresponding view adapter, then switch locales and verify the text. Include tests for refresh, conversion errors, navigating back to a previous step, and timeouts to catch lost messages or leaks across executions.
 
-## 10. Lỗi triển khai thường gặp và cách khắc phục
+## 10. Common Implementation Mistakes and Fixes
 
-### 10.1. Dùng một thông báo chung cho mọi lỗi input
+### 10.1. Using One Generic Message for All Input Errors
 
-Lỗi “Biểu mẫu không hợp lệ” có thể cho người dùng biết đã thất bại, nhưng không biết sửa ở đâu. Hãy thêm message có `source` tương ứng với trường sai, đồng thời chỉ dùng message tổng hợp khi nó thực sự giúp định hướng.
+An error like "Form is invalid" tells the user something failed, but not where to fix it. Add messages with a `source` matching the invalid field, and only use a summary message when it genuinely helps orient the user.
 
-### 10.2. Gắn sai đường dẫn trường
+### 10.2. Attaching the Wrong Field Path
 
-Nếu model lưu `contact.email` nhưng validator gửi `source("email")`, view có thể không tìm thấy lỗi khi render `path="contact.email"`. Dùng một quy ước đường dẫn xuyên suốt model, binder, validator và view; kiểm thử cả model có nested properties.
+If the model stores `contact.email` but the validator sends `source("email")`, the view may fail to find the error when rendering `path="contact.email"`. Use a single path convention across model, binder, validator, and view; test models with nested properties as well.
 
-### 10.3. Tưởng `MessageBuilder` tự render HTML
+### 10.3. Assuming `MessageBuilder` Renders HTML Automatically
 
-`MessageBuilder` tạo một mô tả message. View chịu trách nhiệm đọc thông báo, tra bản dịch và hiển thị đúng vị trí. Kiểm thử integration là cách xác minh được hành vi thực tế của từng thư viện form/view.
+`MessageBuilder` creates a message descriptor. The view is responsible for reading messages, looking up translations, and rendering them in the right position. Integration testing is the way to verify the actual behavior of each form/view library.
 
-### 10.4. Tạo thông báo trong `<on-render>` không có kiểm soát
+### 10.4. Creating Messages Unconditionally in `<on-render>`
 
-`<on-render>` có thể chạy lại khi người dùng refresh hoặc validation render lại view. Nếu mỗi lần đều thêm cùng một lỗi không phụ thuộc tình trạng hiện tại, danh sách có thể bị trùng hoặc hiện thông báo cũ. Nên tạo lỗi khi validation/action diễn ra, rồi quản lý vòng đời message thích hợp.
+`<on-render>` can re-execute when the user refreshes or when validation re-renders the view. If each execution adds the same error regardless of current state, the list may accumulate duplicates or show stale messages. Create errors when validation/actions run, and manage message lifecycles appropriately.
 
-### 10.5. Để lỗi nghiệp vụ đi qua như exception không xử lý
+### 10.5. Letting Business Errors Bubble Up as Unhandled Exceptions
 
-Một exception trong action-state **không mặc nhiên** biến thành event `failure` và banner người dùng hiểu được. Hãy định nghĩa hợp đồng kết quả nghiệp vụ hoặc exception handler phù hợp, đồng thời log chi tiết ở hệ thống quan sát riêng.
+An exception in an action-state **does not automatically** turn into a `failure` event and a user-friendly banner. Define a clear business result contract or appropriate exception handler, while logging details to a separate observability system.
 
-### 10.6. Không kiểm thử locale và fallback
+### 10.6. Skipping Locale and Fallback Testing
 
-Một bản dịch bị thiếu có thể khiến người dùng thấy message code hoặc câu mặc định không đúng ngôn ngữ, tùy resolver. Cần thống nhất fallback, kiểm tra key ở tất cả ngôn ngữ hỗ trợ và test các lỗi phổ biến bằng locale thực tế.
+A missing translation can cause users to see a message code or a default sentence in the wrong language, depending on the resolver. Standardize fallbacks, verify keys across all supported languages, and test common errors with real locales.
 
-### 10.7. Chỉ kiểm tra cấp view, quên xác minh ở service
+### 10.7. Validating Only at the View Layer and Forgetting Service Verification
 
-Thông báo validation giúp người dùng sửa thông tin. Nó không thay thế validation phía server khi lưu, kiểm tra phân quyền, trạng thái dữ liệu mới nhất và khả năng xử lý yêu cầu lặp. Khi service phát hiện lỗi cuối cùng, phải trả về mã nghiệp vụ an toàn và diễn đạt nó bằng thông báo phù hợp.
+Validation messages help users correct their input. They do not replace server-side validation on save, authorization checks, up-to-date data state checks, and idempotent/duplicate-request handling. When the service detects a final error, it must return a safe business code and express it with an appropriate message.
 
-## 11. Bài tập thực hành
+## 11. Practice Exercise
 
-Hãy mở rộng flow **đăng ký lịch tư vấn** ba bước: `contact`, `schedule`, `review`.
+Extend a three-step **consultation booking** flow: `contact`, `schedule`, `review`.
 
-**Yêu cầu:**
+**Requirements:**
 
-1. Tạo `BookingDraft` với `email`, `phone`, `startTime` và `serviceType`.
-2. Ở `contact`, email thiếu hoặc sai phải hiện **cạnh ô email**, có message code riêng và không mất dữ liệu đã nhập.
-3. Ở `schedule`, nếu `startTime` nằm trong quá khứ, gắn lỗi vào `startTime`. Nếu dịch vụ đã ngừng nhận lịch, hiện **thông báo toàn màn hình**.
-4. Khi `review` gửi yêu cầu lưu nhưng dịch vụ bận, cho người dùng thử lại; không đưa thông tin kỹ thuật nội bộ vào banner.
-5. Chuẩn bị file tiếng Việt và tiếng Anh cho ít nhất bốn message code và kiểm tra đổi locale.
-6. Kiểm thử event `next`, `back`, `confirm`; xác minh field error có `source` đúng, global message không có `source` trường.
-7. Tạo HTML mà công cụ hỗ trợ tiếp cận có thể đọc lỗi; thông báo chung không lặp vô hạn khi render lại.
+1. Create `BookingDraft` with `email`, `phone`, `startTime`, and `serviceType`.
+2. At `contact`, a missing or invalid email must appear **next to the email field**, with its own message code and without losing entered data.
+3. At `schedule`, if `startTime` is in the past, attach the error to `startTime`. If the service is no longer accepting bookings, display a **global message**.
+4. When `review` submits a save request but the service is busy, let the user retry; do not include internal technical details in the banner.
+5. Prepare Vietnamese and English files for at least four message codes and test switching locales.
+6. Test `next`, `back`, and `confirm` events; verify field errors have the correct `source` and global messages have no field `source`.
+7. Produce HTML where assistive tools can read errors; global messages do not duplicate endlessly upon re-render.
 
-**Câu hỏi ôn tập:**
+**Review questions:**
 
-- Khi email sai, dùng `.source("email")` hay bỏ trống source? **Dùng source của trường** để view chỉ ra chính xác vị trí cần sửa.
-- Khi dịch vụ không thể lưu, có nên gán lỗi vào `email`? **Không**, vì vấn đề không thuộc trường email; dùng thông báo chung và nhánh xử lý thích hợp.
-- `MessageContext` có bảo đảm JSP tự hiển thị tất cả thông báo không? **Không**, cần view integration đọc và render chúng đúng cách.
-- Khi chuyển giao diện từ tiếng Việt sang tiếng Anh, điều gì nên giữ nguyên? **Message code và field source**; chỉ văn bản đã giải quyết theo locale thay đổi.
-- Lỗi validation ở bước 2 có nên ngăn người dùng bấm `back`? Thông thường **không**; có thể cấu hình transition `back` với `bind="false" validate="false"`.
+- When the email is invalid, should you use `.source("email")` or leave source empty? **Use the field's source** so the view points out the exact location to fix.
+- When the service cannot save, should you attach the error to `email`? **No**, because the problem does not belong to the email field; use a global message and an appropriate handling branch.
+- Does `MessageContext` guarantee that JSP automatically renders all messages? **No**, you need view integration to read and render them properly.
+- When switching the interface from Vietnamese to English, what should stay the same? **Message code and field source**; only the locale-resolved text changes.
+- Should validation errors on step 2 block the user from clicking `back`? Usually **no**; you can configure the `back` transition with `bind="false" validate="false"`.
 
-## 12. Checklist trước khi đưa flow vào sử dụng
+## 12. Pre-Release Flow Checklist
 
-- [ ] Mỗi lỗi theo trường có `source` đúng property path.
-- [ ] Thông báo chung không bị gắn tùy tiện vào một input không liên quan.
-- [ ] Các message code ổn định, có bản dịch và fallback rõ ràng.
-- [ ] View hiển thị đúng mức độ, đúng vị trí, không làm trùng thông báo.
-- [ ] Lỗi của bước hiện tại không làm mất draft hoặc ngăn điều hướng `back` không cần thiết.
-- [ ] Có nhánh cho thất bại của action/service và kiểm tra lại dữ liệu khi lưu.
-- [ ] Giao diện có label, diễn giải cụ thể, hỗ trợ accessibility và tránh lộ thông tin nhạy cảm.
-- [ ] Test đã xác nhận thông báo theo trường, thông báo chung, ngôn ngữ và sự thay đổi trạng thái.
+- [ ] Every field error has the exact `source` property path.
+- [ ] Global messages are not arbitrarily attached to an unrelated input.
+- [ ] Message codes are stable, with translations and clear fallbacks.
+- [ ] Views display the right severity, in the right place, without duplicating messages.
+- [ ] Errors on the current step do not lose the draft or unnecessarily block `back` navigation.
+- [ ] Branches exist for action/service failures and data is re-validated upon saving.
+- [ ] The UI has labels, specific explanations, accessibility support, and avoids leaking sensitive data.
+- [ ] Tests verify field messages, global messages, locales, and state transitions.
 
-**Điểm cần nhớ:** Trong Spring Web Flow, **field message giúp sửa đúng dữ liệu**, còn **global message giúp hiểu tình trạng của cả thao tác hoặc màn hình**. `MessageContext` và `MessageBuilder` cung cấp thông tin về mức độ, nguồn và message code; flow quyết định xử lý tiếp; view tích hợp với Spring MVC hiển thị thông báo, còn `MessageSource` giải quyết văn bản theo ngôn ngữ. Thiết kế đủ cả các phần này để thông báo thực sự giúp người dùng hoàn tất một hành trình nhiều bước.
-
+**Key takeaway:** In Spring Web Flow, **field messages help fix the right data**, while **global messages help explain the state of an entire operation or screen**. `MessageContext` and `MessageBuilder` supply severity, source, and message code; the flow decides what happens next; views integrated with Spring MVC render the messages; and `MessageSource` resolves text by locale. Design all of these parts together so messages genuinely help users complete a multi-step journey.

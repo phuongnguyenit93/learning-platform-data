@@ -1,73 +1,73 @@
-# Phân biệt lỗi I/O, lỗi cú pháp và lỗi ánh xạ kiểu
+# Distinguishing I/O Errors, Syntax Errors, and Type Mapping Errors
 
-Khi Jackson đọc hoặc ghi JSON, một thao tác có thể thất bại ở nhiều tầng khác nhau. Có lỗi đến từ nguồn hoặc đích dữ liệu như file không mở được, socket bị ngắt hoặc ổ đĩa hết chỗ. Có lỗi do nội dung JSON không đúng cú pháp. Cũng có lỗi khi JSON hợp lệ nhưng không thể chuyển thành kiểu Java mà ứng dụng yêu cầu.
+When Jackson reads or writes JSON, an operation can fail at different layers. Some errors come from the data source or destination, such as an unopenable file, a disconnected socket, or a full disk. Some errors are caused by syntactically invalid JSON content. Others occur when the JSON is valid but cannot be converted into the Java type requested by the application.
 
-Ba nhóm lỗi này cần cách xử lý khác nhau. Lỗi I/O có thể là sự cố môi trường hoặc kết nối tạm thời; lỗi cú pháp thường cho biết payload không phải JSON hợp lệ; lỗi ánh xạ kiểu thường cho biết cấu trúc hoặc giá trị JSON không phù hợp với mô hình Java, hoặc mô hình Java chưa được cấu hình đúng. Nếu gom tất cả thành một lỗi chung, ứng dụng dễ retry sai, trả sai HTTP status, ghi log thiếu thông tin hoặc che giấu lỗi lập trình.
+These three error groups require different handling. An I/O error may indicate an environmental issue or a transient connection problem; a syntax error usually indicates that the payload is not valid JSON; a type mapping error usually indicates that the JSON structure or value does not match the Java model, or that the Java model is not configured properly. Lumping everything into a single generic error makes it easy for the application to retry inappropriately, return the wrong HTTP status, log insufficient diagnostic information, or hide programming bugs.
 
-Điểm quan trọng khi dùng Jackson là các exception JSON thường nằm trong hệ thống kế thừa IOException. Vì vậy, không thể chỉ bắt IOException rồi kết luận mọi lỗi đều là lỗi đọc file hay mạng. Cần bắt các loại exception Jackson cụ thể trước, sau đó mới xử lý IOException còn lại.
+An important detail when using Jackson is that JSON exceptions typically reside in the `IOException` inheritance hierarchy. Therefore, you cannot simply catch `IOException` and conclude that every error is a file or network read failure. You must catch specific Jackson exception types first, and then handle the remaining `IOException` cases.
 
-## 1. Ba tầng có thể phát sinh lỗi
+## 1. The three layers where errors can occur
 
-Một luồng đọc JSON thường gồm ba giai đoạn:
+A JSON reading flow typically consists of three stages:
 
 ~~~text
-Nguồn dữ liệu
+Data source
    |
    v
-Đọc byte / character
+Read bytes / characters
    |
-   |  Lỗi I/O
+   |  I/O error
    v
-JsonParser phân tích cú pháp
+JsonParser parses syntax
    |
-   |  Lỗi cú pháp JSON
+   |  JSON syntax error
    v
-Databind ánh xạ token vào kiểu Java
+Databind maps tokens to Java types
    |
-   |  Lỗi ánh xạ kiểu
+   |  Type mapping error
    v
-Đối tượng Java
+Java object
 ~~~
 
-Ví dụ với lời gọi:
+For example, with the call:
 
 ~~~java
 User user = mapper.readValue(inputStream, User.class);
 ~~~
 
-Jackson cần đọc dữ liệu từ inputStream, phân tích nội dung thành token, rồi gán token vào các property của User. Một exception có thể xuất hiện ở bất kỳ bước nào:
+Jackson needs to read data from `inputStream`, parse the content into tokens, and assign the tokens to the properties of `User`. An exception can occur at any step:
 
-- Không đọc được inputStream: lỗi I/O.
-- Gặp dấu phẩy, dấu ngoặc hoặc escape sai quy tắc JSON: lỗi cú pháp.
-- JSON hợp lệ nhưng một object được gửi vào property int: lỗi ánh xạ kiểu.
-- JSON hợp lệ nhưng class User không có creator phù hợp: lỗi định nghĩa kiểu.
+- Unable to read `inputStream`: I/O error.
+- Encountering commas, braces, or escapes that violate JSON rules: syntax error.
+- Valid JSON, but an object is sent for an `int` property: type mapping error.
+- Valid JSON, but the `User` class has no suitable creator: type definition error.
 
-Khi ghi JSON, các nhóm lỗi cũng xuất hiện:
+When writing JSON, error groups also appear:
 
-- Không ghi được ra OutputStream: lỗi I/O.
-- Generator không thể tạo token hợp lệ hoặc serializer gọi generator sai trạng thái: lỗi sinh JSON.
-- Serializer không thể ánh xạ một giá trị Java: lỗi ánh xạ/serialization.
+- Unable to write to `OutputStream`: I/O error.
+- The generator cannot produce valid tokens or a serializer calls the generator in an invalid state: JSON generation error.
+- A serializer cannot map a Java value: mapping/serialization error.
 
-Không phải mọi lỗi xảy ra trong cùng một lời gọi readValue hoặc writeValue đều có cùng nguyên nhân. Hãy phân loại theo tầng phát sinh.
+Not every error occurring within the same `readValue` or `writeValue` call shares the same root cause. Classify them by the layer where they arise.
 
-## 2. IOException không đồng nghĩa với lỗi I/O thuần túy
+## 2. IOException does not mean a pure I/O error
 
-Trong Jackson 2.x, các exception liên quan đến JSON được xây dựng trên hệ thống exception của Jackson và có quan hệ với IOException. Một số kiểu quan trọng:
+In Jackson 2.x, JSON-related exceptions are built on Jackson's exception hierarchy and are related to `IOException`. Some important types include:
 
-| Exception | Nhóm chính | Ý nghĩa |
+| Exception | Primary Group | Meaning |
 |---|---|---|
-| IOException | I/O | Lỗi từ nguồn hoặc đích dữ liệu, hoặc một lỗi I/O không được Jackson phân loại cụ thể |
-| JsonParseException | Cú pháp/đọc token | Nội dung không thể được phân tích theo cú pháp JSON |
-| JsonEOFException | Cú pháp/đọc token | Input kết thúc bất ngờ khi parser còn chờ phần nội dung bắt buộc |
-| JsonMappingException | Databind | Lỗi khi ánh xạ giữa JSON và kiểu Java |
-| MismatchedInputException | Databind | Token hoặc cấu trúc đầu vào không phù hợp kiểu đích |
-| InvalidDefinitionException | Databind/configuration | Jackson không thể sử dụng định nghĩa kiểu hoặc cấu hình serializer/deserializer |
-| UnrecognizedPropertyException | Databind | Gặp property không được kiểu Java nhận diện khi cấu hình không cho phép bỏ qua |
-| InvalidFormatException | Databind | Giá trị có dạng không thể chuyển sang kiểu đích, ví dụ enum hoặc số |
-| InvalidTypeIdException | Databind/polymorphism | Type id không thể được giải quyết thành subtype hợp lệ |
-| JsonGenerationException | Sinh JSON | Lỗi trong quá trình tạo token JSON |
+| IOException | I/O | Error from the data source or destination, or an I/O error not specifically classified by Jackson |
+| JsonParseException | Syntax/token reading | Content cannot be parsed according to JSON syntax |
+| JsonEOFException | Syntax/token reading | Input ended unexpectedly while the parser was still expecting required content |
+| JsonMappingException | Databind | Error when mapping between JSON and Java types |
+| MismatchedInputException | Databind | Input token or structure does not match the target type |
+| InvalidDefinitionException | Databind/configuration | Jackson cannot use the type definition or serializer/deserializer configuration |
+| UnrecognizedPropertyException | Databind | Encountered a property not recognized by the Java type when configuration does not allow ignoring it |
+| InvalidFormatException | Databind | Value has a format that cannot be converted to the target type, such as an enum or number |
+| InvalidTypeIdException | Databind/polymorphism | Type id cannot be resolved to a valid subtype |
+| JsonGenerationException | JSON generation | Error while generating JSON tokens |
 
-JsonParseException và JsonMappingException đều có thể được bắt bằng các kiểu Jackson cụ thể trước khi bắt IOException. Nếu chỉ viết:
+Both `JsonParseException` and `JsonMappingException` can be caught using specific Jackson types before catching `IOException`. If you only write:
 
 ~~~java
 catch (IOException e) {
@@ -75,41 +75,41 @@ catch (IOException e) {
 }
 ~~~
 
-thì cả lỗi đọc file, lỗi cú pháp JSON và lỗi ánh xạ kiểu có thể đi vào cùng một nhánh. Điều này làm mất khả năng phân biệt nguyên nhân.
+then file read errors, JSON syntax errors, and type mapping errors can all enter the same branch. This removes the ability to distinguish root causes.
 
-Một quy tắc dễ nhớ:
+An easy rule to remember:
 
-1. Bắt exception chuyên biệt của Jackson trước.
-2. Bắt JsonProcessingException chung nếu cần.
-3. Bắt IOException còn lại cho lỗi I/O thực sự.
+1. Catch specialized Jackson exceptions first.
+2. Catch the general `JsonProcessingException` if needed.
+3. Catch the remaining `IOException` for actual I/O errors.
 
-Thứ tự này quan trọng vì các exception Jackson cũng thuộc hệ thống exception có thể được khai báo dưới IOException.
+This order matters because Jackson exceptions also belong to the exception hierarchy that can be declared under `IOException`.
 
-## 3. Lỗi I/O là gì?
+## 3. What is an I/O error?
 
-Lỗi I/O xảy ra khi ứng dụng không thể đọc nguồn dữ liệu hoặc ghi ra đích dữ liệu. Jackson không kiểm soát được toàn bộ vòng đời của file, socket, stream hay thiết bị.
+An I/O error occurs when the application cannot read from the data source or write to the data destination. Jackson does not control the full lifecycle of files, sockets, streams, or devices.
 
-Ví dụ khi đọc:
+Examples when reading:
 
-- File không tồn tại.
-- Tiến trình không có quyền đọc file.
-- Đường dẫn trỏ đến thư mục thay vì file.
-- Network socket bị reset.
-- Kết nối bị timeout.
-- Stream đã bị đóng hoặc bị một thành phần khác tiêu thụ.
-- Thiết bị lưu trữ phát sinh lỗi.
+- File does not exist.
+- Process does not have permission to read the file.
+- Path points to a directory instead of a file.
+- Network socket is reset.
+- Connection times out.
+- Stream has already been closed or consumed by another component.
+- Storage device encounters an error.
 
-Ví dụ khi ghi:
+Examples when writing:
 
-- Không có quyền tạo file.
-- Ổ đĩa hết dung lượng.
-- Socket đóng trong khi ghi response.
-- Remote server ngắt kết nối.
-- OutputStream đã bị đóng.
+- No permission to create the file.
+- Disk is out of space.
+- Socket closes while writing the response.
+- Remote server disconnects.
+- `OutputStream` is already closed.
 
-Các exception có thể gặp gồm FileNotFoundException, NoSuchFileException, AccessDeniedException, SocketTimeoutException, SocketException, EOFException hoặc IOException tổng quát. Loại cụ thể phụ thuộc nguồn dữ liệu và hệ điều hành.
+Possible exceptions include `FileNotFoundException`, `NoSuchFileException`, `AccessDeniedException`, `SocketTimeoutException`, `SocketException`, `EOFException`, or a general `IOException`. The exact type depends on the data source and operating system.
 
-Ví dụ mở file:
+Example of opening a file:
 
 ~~~java
 try (InputStream input = Files.newInputStream(path)) {
@@ -117,13 +117,13 @@ try (InputStream input = Files.newInputStream(path)) {
 }
 ~~~
 
-Nếu path không tồn tại, Files.newInputStream có thể ném NoSuchFileException trước khi Jackson bắt đầu phân tích JSON. Đây là lỗi truy cập nguồn, không phải lỗi cú pháp.
+If `path` does not exist, `Files.newInputStream` may throw `NoSuchFileException` before Jackson begins parsing JSON. This is a source access error, not a syntax error.
 
-## 4. Lỗi cú pháp JSON là gì?
+## 4. What is a JSON syntax error?
 
-Lỗi cú pháp xảy ra khi parser gặp nội dung không tuân theo grammar JSON mà Jackson đang chấp nhận.
+A syntax error occurs when the parser encounters content that does not conform to the JSON grammar accepted by Jackson.
 
-JSON lỗi:
+Invalid JSON:
 
 ~~~json
 {
@@ -132,15 +132,15 @@ JSON lỗi:
 }
 ~~~
 
-Dấu phẩy sau phần tử cuối không hợp lệ trong JSON chuẩn. Nếu parser không bật một extension cho phép trailing comma, nó sẽ báo lỗi phân tích.
+A trailing comma after the last element is invalid in standard JSON. Unless the parser enables an extension allowing trailing commas, it will report a parse error.
 
-Một số trường hợp khác:
+Other cases:
 
 ~~~json
 { name: "Mai" }
 ~~~
 
-Tên field không được đặt trong dấu ngoặc kép theo cú pháp JSON chuẩn.
+The field name is not enclosed in double quotes according to standard JSON syntax.
 
 ~~~json
 {
@@ -148,7 +148,7 @@ Tên field không được đặt trong dấu ngoặc kép theo cú pháp JSON c
 }
 ~~~
 
-Chuỗi chưa được đóng.
+Unterminated string.
 
 ~~~json
 {
@@ -157,7 +157,7 @@ Line 2"
 }
 ~~~
 
-Ký tự xuống dòng thô bên trong JSON string không hợp lệ; cần escape thành newline sequence.
+Raw newline characters inside a JSON string are invalid; they must be escaped as a newline sequence.
 
 ~~~json
 {
@@ -165,7 +165,7 @@ Ký tự xuống dòng thô bên trong JSON string không hợp lệ; cần esca
 }
 ~~~
 
-Token số không hợp lệ.
+Invalid number token.
 
 ~~~json
 {
@@ -173,13 +173,13 @@ Token số không hợp lệ.
 }
 ~~~
 
-Một số escape trong chuỗi không hợp lệ nếu không được viết đúng theo quy tắc JSON. Ví dụ dấu gạch chéo ngược cần được escape khi biểu diễn ký tự backslash.
+Certain escape sequences in strings are invalid if not written according to JSON rules. For example, a backslash must be escaped when representing a literal backslash character.
 
-Jackson thường báo JsonParseException hoặc một subtype liên quan khi parser không thể tiếp tục. Exception thường kèm vị trí lỗi để tìm dòng và cột.
+Jackson usually reports `JsonParseException` or a related subtype when the parser cannot continue. The exception usually includes the error location to find the line and column.
 
-## 5. JsonParseException và JsonEOFException
+## 5. JsonParseException and JsonEOFException
 
-JsonParseException là loại exception thường gặp khi Jackson Core không thể phân tích nội dung JSON. Ví dụ:
+`JsonParseException` is a common exception when Jackson Core cannot parse JSON content. Example:
 
 ~~~java
 String json = """
@@ -196,7 +196,7 @@ try {
 }
 ~~~
 
-JsonEOFException biểu thị parser gặp kết thúc input bất ngờ trong khi cấu trúc hoặc token hiện tại chưa hoàn tất. Ví dụ:
+`JsonEOFException` indicates that the parser encountered an unexpected end of input while the current structure or token was not yet complete. Example:
 
 ~~~json
 {
@@ -205,17 +205,17 @@ JsonEOFException biểu thị parser gặp kết thúc input bất ngờ trong k
     "city": "Da Nang"
 ~~~
 
-Object chưa được đóng. Parser đã đọc đến hết nguồn nhưng vẫn chờ các dấu đóng cấu trúc.
+The object is not closed. The parser reached the end of the source while still waiting for closing structure delimiters.
 
-Trong một số phiên bản Jackson, JsonEOFException là subtype của JsonParseException. Có thể bắt JsonParseException nếu muốn xử lý chung lỗi cú pháp và EOF không mong đợi; chỉ bắt JsonEOFException riêng khi ứng dụng cần phân biệt input bị cắt cụt với các lỗi grammar khác.
+In some Jackson versions, `JsonEOFException` is a subtype of `JsonParseException`. You can catch `JsonParseException` to handle syntax errors and unexpected EOF together; catch `JsonEOFException` separately only when the application needs to distinguish truncated input from other grammar errors.
 
-Lưu ý rằng EOF trong JSON không luôn chứng minh producer đã gửi payload sai. Nếu JSON đến từ mạng, một kết nối bị ngắt giữa chừng cũng có thể khiến parser chỉ nhìn thấy một chuỗi byte kết thúc sớm. Về mặt parser, đó là input không hoàn chỉnh; về mặt vận hành, cần đối chiếu Content-Length, framing, checksum hoặc trạng thái giao thức để xác định có phải lỗi truyền tải.
+Note that EOF in JSON does not always prove the producer sent an invalid payload. If JSON arrives over the network, a mid-stream dropped connection can also cause the parser to see a byte stream ending prematurely. From the parser's perspective, it is incomplete input; operationally, you need to check `Content-Length`, framing, checksums, or protocol state to determine whether it was a transport error.
 
-## 6. Lỗi ánh xạ kiểu là gì?
+## 6. What is a type mapping error?
 
-Lỗi ánh xạ xảy ra khi JSON đã được phân tích thành token hợp lệ nhưng Jackson không thể chuyển token đó thành đối tượng Java theo kiểu đích và cấu hình hiện tại.
+A mapping error occurs when JSON has been parsed into valid tokens, but Jackson cannot convert those tokens into a Java object given the target type and current configuration.
 
-Ví dụ JSON hợp lệ:
+Valid JSON example:
 
 ~~~json
 {
@@ -226,20 +226,20 @@ Ví dụ JSON hợp lệ:
 }
 ~~~
 
-Nếu class Java khai báo:
+If the Java class declares:
 
 ~~~java
 public class User {
     private String name;
     private int age;
 
-    // Getter và setter
+    // Getter and setter
 }
 ~~~
 
-JSON trên hợp lệ về cú pháp, nhưng age là object trong khi Java yêu cầu int. Jackson có thể ném MismatchedInputException.
+The JSON above is syntactically valid, but `age` is an object whereas Java requires `int`. Jackson may throw `MismatchedInputException`.
 
-Một ví dụ khác là enum:
+Another example is an enum:
 
 ~~~java
 public enum Role {
@@ -256,23 +256,23 @@ JSON:
 }
 ~~~
 
-Nếu không có cấu hình xử lý giá trị enum không biết, Jackson có thể ném InvalidFormatException hoặc một lỗi ánh xạ tương ứng.
+Without configuration to handle unknown enum values, Jackson may throw `InvalidFormatException` or a corresponding mapping error.
 
-Lỗi ánh xạ không nhất thiết có nghĩa JSON sai cú pháp. JSON có thể hoàn toàn hợp lệ nhưng không khớp hợp đồng kiểu Java.
+A mapping error does not necessarily mean the JSON syntax is invalid. The JSON can be completely valid yet fail to match the Java type contract.
 
 ## 7. MismatchedInputException
 
-MismatchedInputException là một dạng JsonMappingException dùng khi input không phù hợp với kiểu dữ liệu Jackson đang cố tạo.
+`MismatchedInputException` is a form of `JsonMappingException` used when the input does not match the data type Jackson is trying to construct.
 
-Các ví dụ thường gặp:
+Common examples:
 
-- JSON object được đưa vào property số nguyên.
-- JSON array được đưa vào một property chỉ nhận object đơn.
-- JSON string được đưa vào kiểu không có cách coercion phù hợp.
-- Cấu trúc lồng nhau không khớp với kiểu property.
-- Input không có giá trị nhưng target yêu cầu một giá trị bắt buộc theo cấu hình.
+- A JSON object is provided for an integer property.
+- A JSON array is provided for a property that accepts only a single object.
+- A JSON string is provided for a type without a suitable coercion path.
+- Nested structures do not match the property type.
+- Input has no value, yet the target requires a mandatory value under the current configuration.
 
-Ví dụ:
+Example:
 
 ~~~java
 public class Request {
@@ -290,33 +290,33 @@ JSON:
 }
 ~~~
 
-Property tags yêu cầu array/list, nhưng input cung cấp object. Đây là mismatch về cấu trúc.
+The `tags` property expects an array/list, but the input supplies an object. This is a structural mismatch.
 
-Có thể bắt riêng:
+It can be caught separately:
 
 ~~~java
 try {
     Request request = mapper.readValue(json, Request.class);
 } catch (MismatchedInputException e) {
-    // Input JSON không khớp kiểu đích
+    // Input JSON does not match the target type
 }
 ~~~
 
-MismatchedInputException hữu ích khi muốn trả lỗi validation hoặc bad request. Tuy nhiên, không nên mặc định mọi JsonMappingException đều là lỗi do client. Một số lỗi ánh xạ xuất phát từ cấu hình server.
+`MismatchedInputException` is useful when returning validation or bad request errors. However, do not assume every `JsonMappingException` is a client error. Some mapping errors originate from server configuration.
 
 ## 8. InvalidDefinitionException
 
-InvalidDefinitionException thường chỉ ra Jackson không thể sử dụng định nghĩa kiểu hoặc cấu hình mapping. Đây thường là lỗi ở phía ứng dụng, mô hình Java hoặc cấu hình, chứ không đơn thuần là payload client sai.
+`InvalidDefinitionException` usually indicates that Jackson cannot use the type definition or mapping configuration. This is typically a bug in the application, Java model, or configuration, rather than simply a bad client payload.
 
-Ví dụ:
+Examples:
 
-- Không có constructor/factory phù hợp để tạo kiểu bất biến.
-- Không có serializer cho một kiểu mà Jackson không biết cách ghi.
-- Có cấu hình creator hoặc property xung đột.
-- Một kiểu abstract/interface không có thông tin subtype hoặc cơ chế tạo đối tượng cần thiết.
-- Cấu hình annotation khiến Jackson không xác định được cách ánh xạ.
+- No suitable constructor/factory to instantiate an immutable type.
+- No serializer for a type that Jackson does not know how to write.
+- Conflicting creator or property configuration.
+- An abstract type or interface without subtype information or a required instantiation mechanism.
+- Annotation configuration that prevents Jackson from determining how to map.
 
-Ví dụ class:
+Example class:
 
 ~~~java
 public class ImmutableUser {
@@ -332,7 +332,7 @@ public class ImmutableUser {
 }
 ~~~
 
-Tùy cấu hình, phiên bản Jackson và metadata constructor, Jackson có thể không biết cách tạo ImmutableUser khi đọc JSON. Có thể cần JsonCreator và JsonProperty:
+Depending on configuration, Jackson version, and constructor metadata, Jackson may not know how to instantiate `ImmutableUser` when reading JSON. `JsonCreator` and `JsonProperty` may be needed:
 
 ~~~java
 public class ImmutableUser {
@@ -350,18 +350,18 @@ public class ImmutableUser {
 }
 ~~~
 
-Nếu lỗi là InvalidDefinitionException, cần kiểm tra kiểu Java, annotation, module và cấu hình mapper. Chỉ yêu cầu client gửi lại JSON thường không giải quyết được.
+If the error is `InvalidDefinitionException`, check the Java type, annotations, modules, and mapper configuration. Simply asking the client to resend JSON usually will not resolve it.
 
 ## 9. UnrecognizedPropertyException
 
-UnrecognizedPropertyException xảy ra khi JSON có property mà kiểu Java không nhận diện được và mapper được cấu hình để từ chối property lạ.
+`UnrecognizedPropertyException` occurs when JSON contains a property that the Java type does not recognize and the mapper is configured to reject unknown properties.
 
-Ví dụ class:
+Example class:
 
 ~~~java
 public class User {
     private String name;
-    // Không có property age
+    // No age property
 }
 ~~~
 
@@ -374,21 +374,21 @@ JSON:
 }
 ~~~
 
-Nếu FAIL_ON_UNKNOWN_PROPERTIES đang bật, Jackson có thể ném UnrecognizedPropertyException.
+If `FAIL_ON_UNKNOWN_PROPERTIES` is enabled, Jackson may throw `UnrecognizedPropertyException`.
 
-Ứng dụng có thể chọn chính sách:
+The application can choose a policy:
 
-- Từ chối field lạ để phát hiện sai schema.
-- Bỏ qua field lạ để hỗ trợ producer bổ sung dữ liệu mà consumer chưa dùng.
-- Thu thập field mở rộng vào một Map hoặc JsonNode nếu hợp đồng cho phép.
+- Reject unknown fields to detect schema mismatches.
+- Ignore unknown fields to support producers adding data that the consumer does not yet use.
+- Collect extension fields into a `Map` or `JsonNode` if the contract allows it.
 
-Ví dụ bỏ qua field lạ:
+Example of ignoring unknown fields:
 
 ~~~java
 mapper.disable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES);
 ~~~
 
-Hoặc chỉ áp dụng trên một class:
+Or apply it only to a single class:
 
 ~~~java
 @JsonIgnoreProperties(ignoreUnknown = true)
@@ -397,13 +397,13 @@ public class User {
 }
 ~~~
 
-Không nên tắt FAIL_ON_UNKNOWN_PROPERTIES toàn cục chỉ để né một lỗi cụ thể nếu các API khác cần kiểm tra schema nghiêm ngặt. Có thể dùng annotation hoặc mapper chuyên biệt cho hợp đồng cần tolerant parsing.
+Do not disable `FAIL_ON_UNKNOWN_PROPERTIES` globally just to bypass one specific error if other APIs require strict schema checking. You can use annotations or a dedicated mapper for contracts that need tolerant parsing.
 
 ## 10. InvalidFormatException
 
-InvalidFormatException là lỗi ánh xạ khi giá trị đầu vào có hình dạng hoặc nội dung không thể chuyển thành kiểu đích.
+`InvalidFormatException` is a mapping error when the input value has a form or content that cannot be converted into the target type.
 
-Ví dụ:
+Example:
 
 ~~~java
 public enum OrderStatus {
@@ -421,9 +421,9 @@ JSON:
 }
 ~~~
 
-Nếu SHIPPED không có trong enum và không có cấu hình fallback, Jackson có thể ném InvalidFormatException.
+If `SHIPPED` is not in the enum and there is no fallback configuration, Jackson may throw `InvalidFormatException`.
 
-Một trường hợp khác:
+Another case:
 
 ~~~json
 {
@@ -431,15 +431,15 @@ Một trường hợp khác:
 }
 ~~~
 
-Nếu quantity là int và coercion không thể chuyển chuỗi many thành số, Jackson báo lỗi định dạng/ánh xạ.
+If `quantity` is an `int` and coercion cannot convert the string `"many"` into a number, Jackson reports a format/mapping error.
 
-Không nên dựa vào mọi coercion mặc định. Jackson có thể chấp nhận một số chuỗi số hoặc chuyển đổi scalar tùy cấu hình. Nếu hợp đồng yêu cầu nghiêm ngặt, hãy cấu hình coercion và validation rõ ràng.
+Do not rely on all default coercions. Jackson may accept certain numeric strings or convert scalars depending on configuration. If the contract requires strictness, configure coercion and validation explicitly.
 
 ## 11. InvalidTypeIdException
 
-Với JSON đa hình, Jackson cần type id để chọn subtype. Nếu type id không biết hoặc không được cấu hình, có thể xảy ra InvalidTypeIdException.
+With polymorphic JSON, Jackson needs a type id to select the subtype. If the type id is unknown or unconfigured, `InvalidTypeIdException` can occur.
 
-Ví dụ:
+Example:
 
 ~~~java
 @JsonTypeInfo(
@@ -464,22 +464,22 @@ JSON:
 }
 ~~~
 
-Nếu crypto không phải subtype được đăng ký, Jackson không thể chọn lớp Java tương ứng. Đây là lỗi ánh xạ đa hình, không phải lỗi cú pháp JSON.
+If `crypto` is not a registered subtype, Jackson cannot select the corresponding Java class. This is a polymorphic mapping error, not a JSON syntax error.
 
-Khi xử lý lỗi này, hãy kiểm tra:
+When troubleshooting this error, check:
 
-- Producer có gửi type id đúng chính tả không?
-- Subtype đã được khai báo bằng JsonSubTypes, JsonTypeName hoặc registerSubtypes chưa?
-- Producer và consumer có đang dùng cùng phiên bản schema không?
-- Có defaultImpl hay chính sách unknown subtype được chủ đích không?
+- Did the producer send the type id spelled correctly?
+- Was the subtype declared via `JsonSubTypes`, `JsonTypeName`, or `registerSubtypes`?
+- Are the producer and consumer using the same schema version?
+- Is there an intentional `defaultImpl` or unknown subtype policy?
 
-Không nên cho phép client gửi tên lớp tùy ý để tự động nạp class nhằm tránh lỗi type id.
+Do not allow clients to send arbitrary class names for automatic class loading just to avoid type id errors.
 
 ## 12. ValueInstantiationException
 
-ValueInstantiationException xuất hiện khi Jackson đã xác định cách tạo kiểu nhưng constructor hoặc factory method gặp lỗi trong lúc khởi tạo đối tượng.
+`ValueInstantiationException` appears when Jackson has determined how to construct a type, but the constructor or factory method throws an error during object instantiation.
 
-Ví dụ:
+Example:
 
 ~~~java
 public class Age {
@@ -503,18 +503,18 @@ JSON:
 }
 ~~~
 
-JSON hợp lệ, giá trị có thể ánh xạ sang int, nhưng constructor từ chối dữ liệu theo invariant nghiệp vụ. Jackson có thể bọc lỗi khởi tạo trong ValueInstantiationException hoặc JsonMappingException tương ứng.
+The JSON is valid and the value can map to `int`, but the constructor rejects the data based on a business invariant. Jackson may wrap the instantiation error in `ValueInstantiationException` or an equivalent `JsonMappingException`.
 
-Khi bắt lỗi này, nên kiểm tra cause để hiểu constructor/factory đã thất bại vì điều kiện gì. Không nên trả stack trace hoặc thông tin nội bộ của constructor trực tiếp cho client.
+When catching this error, inspect the cause to understand which condition failed inside the constructor/factory. Do not return stack traces or internal constructor details directly to the client.
 
-## 13. Lỗi sinh JSON khi ghi
+## 13. JSON generation errors when writing
 
-Khi serialize, Jackson có thể gặp lỗi ở hai tầng:
+When serializing, Jackson can fail at two layers:
 
-1. Databind không thể chuyển object Java thành cấu trúc JSON.
-2. Generator không thể tạo token JSON hợp lệ hoặc không thể ghi token xuống output.
+1. Databind cannot convert a Java object into a JSON structure.
+2. The generator cannot produce valid JSON tokens or cannot write tokens to the output.
 
-Ví dụ serializer:
+Example serializer:
 
 ~~~java
 public class UnsafeValueSerializer extends JsonSerializer<String> {
@@ -530,11 +530,11 @@ public class UnsafeValueSerializer extends JsonSerializer<String> {
 }
 ~~~
 
-Serializer gọi writeEndObject() khi không có object tương ứng đang mở. Generator có thể báo JsonGenerationException do trạng thái token không hợp lệ.
+The serializer calls `writeEndObject()` when no corresponding object is open. The generator may report `JsonGenerationException` due to an invalid token state.
 
-Trong khi đó, nếu output stream bị đóng hoặc socket bị ngắt khi generator ghi, Jackson có thể nhận IOException từ đích ghi.
+Meanwhile, if the output stream is closed or the socket is disconnected while the generator writes, Jackson may receive an `IOException` from the write destination.
 
-Ví dụ:
+Example:
 
 ~~~java
 try (OutputStream output = Files.newOutputStream(path)) {
@@ -542,13 +542,13 @@ try (OutputStream output = Files.newOutputStream(path)) {
 }
 ~~~
 
-Nếu quyền ghi bị từ chối hoặc đĩa hết dung lượng, lỗi thuộc tầng I/O. Nếu serializer sai logic, lỗi có thể thuộc tầng mapping hoặc generation.
+If write permission is denied or the disk is full, the error belongs to the I/O layer. If the serializer logic is wrong, the error may belong to the mapping or generation layer.
 
-## 14. JsonProcessingException là lớp chung hữu ích
+## 14. JsonProcessingException as a useful common class
 
-JsonProcessingException là một lớp exception chung cho nhiều lỗi liên quan đến xử lý JSON. Nó hữu ích khi một tầng ứng dụng muốn báo rằng thao tác JSON thất bại nhưng không cần phân biệt chi tiết ngay tại đó.
+`JsonProcessingException` is a common base exception class for many JSON processing errors. It is useful when an application layer wants to report that a JSON operation failed without distinguishing details right at that point.
 
-Ví dụ:
+Example:
 
 ~~~java
 try {
@@ -558,20 +558,20 @@ try {
 }
 ~~~
 
-Tuy nhiên, nếu cần quyết định retry, HTTP status hoặc cách log, nên bắt loại cụ thể hơn:
+However, if you need to decide retries, HTTP statuses, or logging behavior, catch more specific types:
 
-- JsonParseException cho cú pháp.
-- JsonMappingException cho mapping.
-- InvalidDefinitionException cho cấu hình/type definition.
-- IOException còn lại cho nguồn/đích I/O.
+- `JsonParseException` for syntax.
+- `JsonMappingException` for mapping.
+- `InvalidDefinitionException` for configuration/type definition.
+- Remaining `IOException` for source/destination I/O.
 
-JsonProcessingException thường chứa message và location, nhưng không phải mọi subclass đều cung cấp cùng loại chi tiết path. Với mapping exception, nên dùng JsonMappingException để lấy path.
+`JsonProcessingException` usually holds a message and location, though not all subclasses provide the same path details. For mapping exceptions, use `JsonMappingException` to retrieve the path.
 
-## 15. Thứ tự catch exception đúng
+## 15. Correct exception catch order
 
-Vì exception Jackson có quan hệ kế thừa với IOException, catch tổng quát đặt trước có thể nuốt các nhánh cụ thể.
+Because Jackson exceptions inherit from `IOException`, placing a broad catch first can swallow more specific branches.
 
-Ví dụ sai:
+Incorrect example:
 
 ~~~java
 try {
@@ -579,48 +579,48 @@ try {
 } catch (IOException e) {
     log.error("I/O error", e);
 } catch (JsonParseException e) {
-    // Không bao giờ đến được đây
+    // Never reached
 }
 ~~~
 
-Compiler sẽ báo nhánh sau không thể bắt exception đã bị catch bởi nhánh cha, hoặc logic phân loại sẽ sai tùy cấu trúc cụ thể.
+The compiler will report that the later branch cannot catch an exception already caught by the parent branch, or the classification logic will be wrong depending on the specific hierarchy.
 
-Mẫu phân loại:
+Classification pattern:
 
 ~~~java
 try {
     User user = mapper.readValue(input, User.class);
     return user;
 } catch (JsonMappingException e) {
-    // JSON đã được đọc nhưng không ánh xạ được vào kiểu Java
+    // JSON was read but could not be mapped to the Java type
     handleMappingError(e);
 } catch (JsonParseException e) {
-    // Parser không thể đọc cú pháp JSON
+    // Parser could not read JSON syntax
     handleSyntaxError(e);
 } catch (JsonProcessingException e) {
-    // Lỗi xử lý JSON khác chưa được phân loại riêng
+    // Other JSON processing error not classified separately
     handleJsonProcessingError(e);
 } catch (IOException e) {
-    // Lỗi I/O còn lại từ nguồn dữ liệu
+    // Remaining I/O error from the data source
     handleIoError(e);
 }
 ~~~
 
-JsonMappingException và JsonParseException là các nhánh cụ thể của lỗi xử lý JSON; chúng cần được bắt trước JsonProcessingException chung và IOException.
+`JsonMappingException` and `JsonParseException` are specific branches of JSON processing errors; they must be caught before the general `JsonProcessingException` and `IOException`.
 
-Nếu ứng dụng dùng phiên bản Jackson có các lớp cụ thể bổ sung như StreamReadException hoặc DatabindException, có thể dùng chúng trong thiết kế catch. Mẫu trên vẫn giúp phân biệt hai nhóm chính trên nhiều phiên bản Jackson 2.x.
+If the application uses a Jackson version with additional specific classes such as `StreamReadException` or `DatabindException`, they can be used in the catch design. The pattern above still separates the two primary groups across many Jackson 2.x versions.
 
-## 16. Đọc từ String và đọc từ InputStream khác nhau ở điểm nào?
+## 16. How reading from String differs from reading from InputStream
 
-Khi đọc từ String:
+When reading from a `String`:
 
 ~~~java
 User user = mapper.readValue(jsonString, User.class);
 ~~~
 
-Nguồn dữ liệu đã nằm trong bộ nhớ. Các lỗi thường quan tâm là cú pháp và mapping. Lỗi I/O từ file/socket không nằm trong thao tác đọc String này, dù phương thức vẫn khai báo exception theo API của Jackson.
+The data source is already in memory. The errors of concern are typically syntax and mapping. File/socket I/O errors are not part of reading this `String`, even though the method signature declares exceptions per Jackson's API.
 
-Khi đọc từ InputStream:
+When reading from an `InputStream`:
 
 ~~~java
 try (InputStream input = Files.newInputStream(path)) {
@@ -628,9 +628,9 @@ try (InputStream input = Files.newInputStream(path)) {
 }
 ~~~
 
-Ngoài lỗi cú pháp và mapping, thao tác còn có thể thất bại khi đọc nguồn. Files.newInputStream cũng có thể ném lỗi trước khi parser được tạo.
+In addition to syntax and mapping errors, the operation can fail while reading the source. `Files.newInputStream` can also throw an error before the parser is created.
 
-Vì vậy, nếu cần phân loại chính xác, hãy tách việc mở nguồn khỏi việc parse:
+Therefore, if accurate classification is required, separate opening the source from parsing:
 
 ~~~java
 InputStream input;
@@ -651,9 +651,9 @@ try (input) {
 }
 ~~~
 
-Việc tách mở nguồn giúp phân biệt rõ file không mở được với nội dung file không phải JSON hợp lệ.
+Separating source opening clearly distinguishes an unopenable file from file contents that are not valid JSON.
 
-## 17. Đọc từ file: ví dụ phân loại đầy đủ
+## 17. Reading from a file: complete classification example
 
 ~~~java
 public User readUser(Path path) {
@@ -699,13 +699,13 @@ public User readUser(Path path) {
 }
 ~~~
 
-Các exception ứng dụng như SourceAccessException, InvalidPayloadException và SourceReadException cần được định nghĩa theo kiến trúc của dự án. Ví dụ minh họa mục tiêu giữ nguyên cause để tầng trên có thể ghi log hoặc quyết định xử lý.
+Application exceptions like `SourceAccessException`, `InvalidPayloadException`, and `SourceReadException` should be defined according to the project's architecture. This example illustrates preserving the cause so upper layers can log or decide how to handle it.
 
-Nếu lỗi xảy ra trong lúc đóng stream, try-with-resources cũng có thể phát sinh IOException. Cần cân nhắc lỗi chính và lỗi suppressed khi chẩn đoán. Không nên bỏ qua hoàn toàn lỗi đóng tài nguyên trong các luồng xử lý file quan trọng.
+If an error occurs while closing the stream, try-with-resources can also produce an `IOException`. Consider both primary and suppressed exceptions when diagnosing. Do not completely ignore resource-closing errors in critical file-processing flows.
 
-## 18. Phân loại lỗi khi ghi JSON ra file
+## 18. Classifying errors when writing JSON to a file
 
-Khi ghi, cần phân biệt mapping/generation với lỗi đích I/O:
+When writing, distinguish mapping/generation errors from destination I/O errors:
 
 ~~~java
 public void writeReport(Path path, Report report) {
@@ -735,24 +735,24 @@ public void writeReport(Path path, Report report) {
 }
 ~~~
 
-Các loại exception cụ thể có thể khác nhau tùy Jackson version và serializer. Mục tiêu là giữ nguyên phân loại:
+The specific exception types may vary depending on the Jackson version and serializer. The goal is to preserve the classification:
 
-- Lỗi mapping: object Java không thể được serialize theo cấu hình.
-- Lỗi generation: chuỗi token JSON không thể được tạo theo trạng thái generator.
-- Lỗi I/O: output không thể được ghi xuống đích.
+- Mapping error: the Java object cannot be serialized under the current configuration.
+- Generation error: the JSON token sequence cannot be generated given the generator state.
+- I/O error: output cannot be written to the destination.
 
-Trong thực tế, JsonMappingException cũng có thể được dùng cho một số lỗi xảy ra khi serialize. Đừng chỉ dựa vào tên thao tác là writeValue để kết luận lỗi thuộc I/O.
+In practice, `JsonMappingException` can also be used for some errors occurring during serialization. Do not rely solely on the method name `writeValue` to conclude an error is I/O.
 
-## 19. Chẩn đoán vị trí lỗi cú pháp bằng JsonLocation
+## 19. Diagnosing syntax error locations with JsonLocation
 
-JsonParseException thường cung cấp vị trí parser phát hiện lỗi. Có thể lấy:
+`JsonParseException` usually provides the location where the parser detected the error. You can retrieve:
 
-- Dòng bằng getLineNr().
-- Cột bằng getColumnNr().
-- Byte offset bằng getByteOffset() khi có.
-- Character offset bằng getCharOffset() khi có.
+- Line via `getLineNr()`.
+- Column via `getColumnNr()`.
+- Byte offset via `getByteOffset()` when available.
+- Character offset via `getCharOffset()` when available.
 
-Ví dụ:
+Example:
 
 ~~~java
 catch (JsonParseException e) {
@@ -771,13 +771,13 @@ catch (JsonParseException e) {
 }
 ~~~
 
-Vị trí là điểm parser phát hiện không thể tiếp tục, không nhất thiết là ký tự đầu tiên gây lỗi. Ví dụ dấu ngoặc mở thiếu có thể chỉ được phát hiện khi parser đến EOF.
+The location is the point where the parser detected it could not continue, not necessarily the very first character causing the issue. For instance, a missing opening or closing brace may only be detected when the parser reaches EOF.
 
-Với InputStream, byte offset thường hữu ích. Với Reader/String, character offset có thể phù hợp hơn. Không nên giả định mọi nguồn cung cấp đầy đủ cả byte offset và character offset.
+With `InputStream`, byte offset is typically useful. With `Reader`/`String`, character offset may be more appropriate. Do not assume every source provides both byte offset and character offset completely.
 
-## 20. Chẩn đoán đường dẫn property bằng JsonMappingException
+## 20. Diagnosing property paths with JsonMappingException
 
-JsonMappingException có thể lưu path từ root đến property gây lỗi. Ví dụ:
+`JsonMappingException` can store the path from the root to the failing property. Example:
 
 ~~~json
 {
@@ -796,13 +796,13 @@ JsonMappingException có thể lưu path từ root đến property gây lỗi. V
 }
 ~~~
 
-Nếu property city trong phần tử thứ hai yêu cầu String nhưng JSON lại cung cấp object, lỗi mapping có thể chứa đường dẫn tương tự:
+If the `city` property in the second element expects a `String` but the JSON supplies an object, the mapping error can contain a path similar to:
 
 ~~~text
 customer.addresses[1].city
 ~~~
 
-Có thể lấy thông tin:
+You can retrieve the information:
 
 ~~~java
 catch (JsonMappingException e) {
@@ -817,17 +817,17 @@ catch (JsonMappingException e) {
 }
 ~~~
 
-Reference có thể mô tả tên field hoặc index của phần tử collection. Dùng pathReference thường tiện cho log; dùng getPath() khi cần tạo cấu trúc lỗi chi tiết cho API.
+`Reference` can describe a field name or the index of a collection element. Using `pathReference` is often convenient for logging; use `getPath()` when building a detailed structured error for an API.
 
-## 21. Lấy field name và index từ mapping path
+## 21. Extracting field names and indices from mapping paths
 
-Mỗi JsonMappingException.Reference có thể chứa:
+Each `JsonMappingException.Reference` can contain:
 
-- Tên field nếu lỗi nằm ở property của bean.
-- Index nếu lỗi nằm ở phần tử array/list.
-- Đối tượng hoặc kiểu chứa property trong một số ngữ cảnh.
+- The field name if the error is in a bean property.
+- The index if the error is in an array/list element.
+- The object or type containing the property in certain contexts.
 
-Ví dụ:
+Example:
 
 ~~~java
 for (JsonMappingException.Reference reference : e.getPath()) {
@@ -840,16 +840,16 @@ for (JsonMappingException.Reference reference : e.getPath()) {
 }
 ~~~
 
-Có thể dùng path để tạo thông báo dễ hiểu như "addresses[1].city phải là chuỗi". Tuy nhiên, không nên đưa tên class nội bộ, package, giá trị bí mật hoặc stack trace vào response công khai.
+You can use the path to build a clear message such as `"addresses[1].city must be a string"`. However, do not include internal class names, packages, secret values, or stack traces in public responses.
 
-## 22. getOriginalMessage() và getMessage()
+## 22. getOriginalMessage() and getMessage()
 
-JsonProcessingException cung cấp thông tin message. Hai phương thức thường gặp:
+`JsonProcessingException` provides message information. Two common methods are:
 
-- getOriginalMessage(): nội dung message gốc của exception.
-- getMessage(): message có thể kèm thông tin location hoặc path theo cách triển khai.
+- `getOriginalMessage()`: the original message text of the exception.
+- `getMessage()`: the message that may include location or path information depending on the implementation.
 
-Ví dụ:
+Example:
 
 ~~~java
 catch (JsonProcessingException e) {
@@ -858,13 +858,13 @@ catch (JsonProcessingException e) {
 }
 ~~~
 
-Với JsonMappingException, message có thể đã bao gồm path. Với JsonParseException, message thường kèm vị trí. Khi ghi log, tránh nối message nhiều lần khiến cùng location xuất hiện lặp.
+With `JsonMappingException`, `getMessage()` may already include the path. With `JsonParseException`, `getMessage()` usually includes the location. When logging, avoid concatenating messages multiple times so the same location does not appear repeatedly.
 
-## 23. Phân biệt lỗi cú pháp với lỗi mapping trong ví dụ thực tế
+## 23. Distinguishing syntax errors from mapping errors in practice
 
-Hai JSON dưới đây trông đều có vấn đề, nhưng thuộc hai tầng khác nhau.
+Both JSON snippets below appear problematic, yet they belong to two different layers.
 
-Lỗi cú pháp:
+Syntax error:
 
 ~~~json
 {
@@ -872,9 +872,9 @@ Lỗi cú pháp:
   "age": 25,
 ~~~
 
-Object chưa đóng. Parser không thể tạo token stream hoàn chỉnh và báo lỗi parse/EOF.
+The object is not closed. The parser cannot produce a complete token stream and reports a parse/EOF error.
 
-Lỗi mapping:
+Mapping error:
 
 ~~~json
 {
@@ -885,60 +885,60 @@ Lỗi mapping:
 }
 ~~~
 
-JSON này đúng cú pháp. Nhưng nếu age trong Java là int, cấu trúc object không thể ánh xạ vào số nguyên.
+This JSON is syntactically valid. However, if `age` in Java is an `int`, an object structure cannot be mapped to an integer.
 
-Phân biệt này giúp tìm đúng nơi sửa:
+This distinction helps locate the right place to fix:
 
-- Lỗi parse: sửa payload producer hoặc luồng truyền dữ liệu.
-- Lỗi mapping: thống nhất schema với kiểu Java, thay DTO hoặc cấu hình coercion có chủ đích.
+- Parse error: fix the payload producer or data transport stream.
+- Mapping error: align the schema with Java types, update the DTO, or configure coercion intentionally.
 
-## 24. Không coi mọi lỗi mapping là lỗi client
+## 24. Do not treat every mapping error as a client error
 
-Một request có thể gây MismatchedInputException vì client gửi sai kiểu. Nhưng InvalidDefinitionException thường chỉ ra server không chuẩn bị được kiểu Java. ValueInstantiationException có thể do dữ liệu vi phạm invariant hoặc do lỗi bên trong constructor.
+A request may cause `MismatchedInputException` because the client sent the wrong type. However, `InvalidDefinitionException` usually indicates the server could not prepare the Java type. `ValueInstantiationException` may stem from data violating an invariant or from an error inside a constructor.
 
-Có thể phân nhóm ở tầng ứng dụng:
+They can be grouped at the application layer:
 
-| Loại mapping error | Nguyên nhân thường gặp | Cách xử lý vận hành |
+| Mapping error type | Common cause | Operational handling |
 |---|---|---|
-| MismatchedInputException | Cấu trúc/kiểu JSON không khớp DTO | Thường là lỗi payload, trả 400 nếu đến từ request |
-| UnrecognizedPropertyException | Field lạ, schema lệch | Theo chính sách strict/tolerant |
-| InvalidFormatException | Giá trị không thể chuyển kiểu | Thường là lỗi payload |
-| InvalidTypeIdException | Type discriminator không biết | Lỗi schema/version hoặc payload |
-| InvalidDefinitionException | DTO hoặc cấu hình Jackson không hợp lệ | Thường là lỗi server, cần sửa code/config |
-| ValueInstantiationException | Constructor/factory từ chối giá trị hoặc ném lỗi | Xem cause và quy tắc validation |
+| MismatchedInputException | JSON structure/type does not match DTO | Usually a payload error; return 400 if from a request |
+| UnrecognizedPropertyException | Unknown field, schema drift | Follow strict/tolerant policy |
+| InvalidFormatException | Value cannot be converted | Usually a payload error |
+| InvalidTypeIdException | Unknown type discriminator | Schema/version error or payload error |
+| InvalidDefinitionException | Invalid DTO or Jackson configuration | Usually a server error; fix code/config |
+| ValueInstantiationException | Constructor/factory rejected value or threw error | Inspect cause and validation rules |
 
-Đây là định hướng, không phải quy tắc HTTP tuyệt đối. Cùng một exception có thể phát sinh khi đọc file nội bộ, message từ broker hoặc request client. Hãy xét nguồn dữ liệu và trách nhiệm của producer.
+This is a guideline, not an absolute HTTP rule. The same exception can arise when reading an internal file, a broker message, or a client request. Consider the data source and the producer's responsibility.
 
-## 25. Lỗi I/O và retry
+## 25. I/O errors and retries
 
-Retry chỉ phù hợp với lỗi có khả năng tạm thời. Ví dụ:
+Retries are only appropriate for potentially transient errors. Examples:
 
-- Socket timeout khi gọi dịch vụ upstream.
-- Connection reset trong một lần truyền tải.
-- Một lỗi lưu trữ tạm thời có thể phục hồi.
+- Socket timeout when calling an upstream service.
+- Connection reset during a transfer.
+- A temporary recoverable storage error.
 
-Không nên retry một payload JSON sai cú pháp nhiều lần với cùng nội dung. Parse error thường là lỗi xác định; retry không làm dấu ngoặc bị thiếu tự xuất hiện.
+Do not retry a syntactically invalid JSON payload multiple times with the same content. Parse errors are generally deterministic; retrying will not make a missing brace magically appear.
 
-Tương tự, mapping error do age là object thay vì số sẽ tiếp tục xảy ra khi gửi lại cùng payload. Cần sửa producer, schema hoặc DTO.
+Similarly, a mapping error caused by `age` being an object instead of a number will keep occurring when resending the same payload. You need to fix the producer, schema, or DTO.
 
-Bảng định hướng:
+Guideline table:
 
-| Nhóm lỗi | Retry tự động? | Lý do |
+| Error group | Auto-retry? | Reason |
 |---|---|---|
-| Timeout tạm thời | Có thể, có giới hạn và backoff | Nguồn có thể phục hồi |
-| Connection reset | Có thể, tùy idempotency và giao thức | Kết nối có thể được thiết lập lại |
-| File không tồn tại | Thường không | Retry không tạo ra file |
-| Permission denied | Không | Cần sửa quyền hoặc cấu hình |
-| JSON malformed | Không | Nội dung đầu vào vẫn sai |
-| Mismatched input | Không | Payload vẫn không khớp kiểu |
-| Invalid type id | Không, trừ khi consumer đang chờ schema rollout có chủ đích | Cần đồng bộ subtype |
-| InvalidDefinitionException | Không | Cần sửa cấu hình hoặc model |
+| Transient timeout | Possible, with limits and backoff | Source may recover |
+| Connection reset | Possible, depending on idempotency and protocol | Connection can be re-established |
+| File not found | Usually no | Retrying will not create the file |
+| Permission denied | No | Permissions or configuration must be fixed |
+| Malformed JSON | No | Input content remains invalid |
+| Mismatched input | No | Payload still does not match the type |
+| Invalid type id | No, unless consumer is awaiting an intentional schema rollout | Subtypes need synchronization |
+| InvalidDefinitionException | No | Configuration or model must be fixed |
 
-Nếu retry thao tác ghi, cần xem thao tác có idempotent không. Một lần ghi có thể đã gửi một phần dữ liệu trước khi kết nối đứt; gửi lại có thể tạo bản ghi trùng hoặc JSON bị nối vào output cũ.
+If retrying a write operation, consider whether the operation is idempotent. A write attempt may have sent partial data before the connection dropped; resending could create duplicate records or append JSON onto stale output.
 
-## 26. EOF từ nguồn mạng: cú pháp hay I/O?
+## 26. EOF from a network source: syntax or I/O?
 
-Đây là trường hợp dễ gây nhầm. Giả sử producer gửi JSON:
+This is an easily confused case. Suppose the producer sends JSON:
 
 ~~~json
 {
@@ -947,40 +947,40 @@ Nếu retry thao tác ghi, cần xem thao tác có idempotent không. Một lầ
 }
 ~~~
 
-Nhưng kết nối bị ngắt sau:
+But the connection drops after:
 
 ~~~text
 {"name":"Mai","age":
 ~~~
 
-Parser có thể nhìn thấy một input kết thúc giữa chừng và báo JsonEOFException/JsonParseException. Từ góc nhìn grammar, JSON không hoàn chỉnh. Từ góc nhìn hệ thống, nguyên nhân gốc có thể là transport bị cắt.
+The parser may see an input ending midway and report `JsonEOFException`/`JsonParseException`. From a grammar standpoint, the JSON is incomplete. From a system standpoint, the root cause may be truncated transport.
 
-Để phân biệt, cần thông tin ngoài parser:
+To distinguish, information outside the parser is required:
 
-- Content-Length mà HTTP client/server đã trao đổi.
-- Chunked transfer framing có kết thúc đúng không.
-- Checksum hoặc message length trong giao thức broker.
-- Kích thước file dự kiến hoặc metadata upload.
-- Trạng thái kết nối và log transport.
+- `Content-Length` exchanged by the HTTP client/server.
+- Whether chunked transfer framing terminated properly.
+- Checksums or message length in a broker protocol.
+- Expected file size or upload metadata.
+- Connection status and transport logs.
 
-Không nên phân loại mọi JsonEOFException là lỗi người dùng. Nếu dữ liệu đến từ mạng và có bằng chứng body bị cắt, có thể ghi nhận đó là lỗi truyền tải/truncated payload ở tầng tích hợp, dù exception cuối cùng là parse exception.
+Do not classify every `JsonEOFException` as a user error. If data arrives over the network and there is evidence the body was cut off, you can record it as a transport failure / truncated payload at the integration layer, even though the final exception is a parse exception.
 
-## 27. Xử lý lỗi HTTP trong REST API
+## 27. Handling HTTP errors in REST APIs
 
-Một API có thể ánh xạ lỗi theo nguồn và loại lỗi:
+An API can map errors by source and error category:
 
-| Tình huống | HTTP status thường cân nhắc |
+| Scenario | HTTP status often considered |
 |---|---|
-| Request body sai cú pháp JSON | 400 Bad Request |
-| JSON đúng cú pháp nhưng không khớp DTO | 400 Bad Request |
-| Type id không hợp lệ do client gửi | 400 Bad Request |
-| DTO hoặc serializer cấu hình sai ở server | 500 Internal Server Error |
-| Không đọc được dịch vụ upstream do timeout | 502/503/504 tùy vai trò gateway và nguyên nhân |
-| Client đóng kết nối khi server đang ghi response | Thường không thể gửi một response lỗi hoàn chỉnh nữa |
+| Request body has invalid JSON syntax | 400 Bad Request |
+| Valid JSON syntax but does not match DTO | 400 Bad Request |
+| Client sent invalid type id | 400 Bad Request |
+| DTO or serializer misconfigured on server | 500 Internal Server Error |
+| Failed to read upstream service due to timeout | 502/503/504 depending on gateway role and cause |
+| Client closed connection while server was writing response | Usually no longer possible to send a complete error response |
 
-Không nên trả 500 cho mọi JsonProcessingException nếu lỗi rõ ràng do request body không hợp lệ. Ngược lại, không nên trả 400 cho InvalidDefinitionException do server thiếu cấu hình creator.
+Do not return 500 for every `JsonProcessingException` when the error is clearly due to an invalid request body. Conversely, do not return 400 for an `InvalidDefinitionException` caused by missing server creator configuration.
 
-Trong Spring MVC, có thể xử lý lỗi request JSON qua exception handler:
+In Spring MVC, JSON request errors can be handled via an exception handler:
 
 ~~~java
 @RestControllerAdvice
@@ -1011,13 +1011,13 @@ public class JsonErrorHandler {
 }
 ~~~
 
-Đây là ví dụ định hướng. Trong Spring, exception có thể bọc nhiều lớp và nguyên nhân cụ thể không nhất thiết là trực tiếp cause. Nên duyệt cause chain hoặc dùng thông tin của HttpMessageNotReadableException một cách an toàn.
+This is an illustrative example. In Spring, exceptions can be wrapped in multiple layers and the specific cause is not necessarily the immediate cause. Walk the cause chain or use the information in `HttpMessageNotReadableException` safely.
 
-Nếu cause là InvalidDefinitionException do cấu hình server, không nên luôn trả 400. Hãy phân loại riêng lỗi cấu hình để trả 500 và ghi log mức error.
+If the cause is an `InvalidDefinitionException` due to server configuration, do not always return 400. Classify configuration errors separately to return 500 and log at the error level.
 
-## 28. Cause chain giúp tìm nguyên nhân gốc
+## 28. Cause chains help locate the root cause
 
-Jackson hoặc framework có thể bọc exception gốc. Ví dụ:
+Jackson or frameworks may wrap the underlying exception. Example:
 
 ~~~text
 HttpMessageNotReadableException
@@ -1025,9 +1025,9 @@ HttpMessageNotReadableException
     caused by IllegalArgumentException
 ~~~
 
-Khi chỉ nhìn exception ngoài cùng, có thể bỏ sót lỗi constructor hoặc converter bên trong.
+Looking only at the outermost exception can miss an internal constructor or converter error.
 
-Có thể duyệt cause chain:
+You can traverse the cause chain:
 
 ~~~java
 static Throwable rootCause(Throwable error) {
@@ -1040,7 +1040,7 @@ static Throwable rootCause(Throwable error) {
 }
 ~~~
 
-Không phải lúc nào root cause cũng chứa thông tin đầy đủ nhất. JsonMappingException có thể chứa path hữu ích hơn cause cuối cùng. Khi chẩn đoán, nên giữ cả exception Jackson và cause chain:
+The root cause does not always contain the most complete information. `JsonMappingException` may contain a more useful path than the innermost cause. When diagnosing, preserve both the Jackson exception and the cause chain:
 
 ~~~java
 log.warn(
@@ -1051,40 +1051,40 @@ log.warn(
 );
 ~~~
 
-## 29. Logging an toàn khi JSON có dữ liệu nhạy cảm
+## 29. Safe logging when JSON contains sensitive data
 
-Khi lỗi xảy ra, không nên mặc định ghi toàn bộ request body vào log. JSON có thể chứa:
+When an error occurs, do not log the entire request body by default. JSON may contain:
 
-- Mật khẩu.
-- Access token hoặc refresh token.
-- Số tài khoản, thông tin thanh toán.
-- Địa chỉ, số điện thoại hoặc email.
-- Thông tin cá nhân hoặc dữ liệu nghiệp vụ bí mật.
+- Passwords.
+- Access tokens or refresh tokens.
+- Account numbers, payment details.
+- Addresses, phone numbers, or emails.
+- Personal information or confidential business data.
 
-Nên ghi những thông tin đủ để chẩn đoán:
+Log information sufficient for diagnosis:
 
 - Correlation/request ID.
-- Tên endpoint hoặc message type.
-- Kiểu Java đích.
-- Loại exception.
-- JsonLocation nếu có.
-- JsonMappingException path nếu có.
-- Mã lỗi hoặc message đã được làm sạch.
+- Endpoint name or message type.
+- Target Java type.
+- Exception type.
+- `JsonLocation` if available.
+- `JsonMappingException` path if available.
+- Sanitized error code or message.
 
-Nếu cần lưu payload để tái hiện lỗi, hãy dùng kho dữ liệu bảo mật, masking hoặc cơ chế lấy mẫu có kiểm soát theo chính sách dữ liệu. Không đưa raw payload vào log ứng dụng một cách mặc định.
+If payloads must be stored to reproduce errors, use a secure store, masking, or controlled sampling according to data policies. Do not send raw payloads into application logs by default.
 
-## 30. Không trả stack trace Jackson cho client
+## 30. Do not return Jackson stack traces to clients
 
-Message của JsonMappingException có thể chứa tên class, property nội bộ, package hoặc chi tiết cấu hình. Stack trace có thể tiết lộ cấu trúc hệ thống.
+`JsonMappingException` messages may contain class names, internal properties, packages, or configuration details. Stack traces can expose system structure.
 
-Không nên:
+Avoid:
 
 ~~~java
 return ResponseEntity.badRequest()
     .body(exception.getMessage());
 ~~~
 
-Nên trả mã lỗi và thông điệp ổn định:
+Return a stable error code and message:
 
 ~~~json
 {
@@ -1093,11 +1093,11 @@ Nên trả mã lỗi và thông điệp ổn định:
 }
 ~~~
 
-Chi tiết như path, location và cause có thể ghi trong log nội bộ sau khi loại bỏ dữ liệu nhạy cảm. Nếu muốn trả field error cho client, hãy chuyển path thành tên field đã được công khai trong API contract và không đưa thông tin class nội bộ.
+Details such as path, location, and cause can be recorded in internal logs after stripping sensitive data. If you want to return field errors to the client, map the path to field names published in the API contract and omit internal class details.
 
-## 31. Xác định lỗi ở giai đoạn mở, parse hay bind
+## 31. Identifying whether an error occurred at open, parse, or bind
 
-Một cách tổ chức code giúp phân loại rõ là tách các bước:
+One way to organize code for clear classification is separating the steps:
 
 ~~~java
 InputStream openSource(Path path) throws IOException {
@@ -1113,7 +1113,7 @@ User bind(JsonNode tree) throws JsonProcessingException {
 }
 ~~~
 
-Luồng xử lý:
+Processing flow:
 
 ~~~java
 try (InputStream input = openSource(path)) {
@@ -1132,40 +1132,40 @@ try (InputStream input = openSource(path)) {
 }
 ~~~
 
-Ví dụ này dùng JsonNode làm ranh giới giữa parse và bind. Nó có thể giúp chẩn đoán hoặc kiểm tra schema, nhưng cần lưu ý tree model giữ toàn bộ cây JSON trong bộ nhớ. Với file rất lớn, streaming parser có thể phù hợp hơn.
+This example uses `JsonNode` as a boundary between parsing and binding. It can aid diagnosis or schema inspection, though keep in mind the tree model holds the entire JSON tree in memory. For very large files, a streaming parser may be more suitable.
 
-Nếu không cần tách parse và bind, một lời gọi readValue thường gọn hơn. Việc chia giai đoạn chỉ đáng dùng khi ứng dụng cần quan sát, validate hoặc xử lý lỗi riêng ở từng bước.
+If you do not need to separate parsing and binding, a single `readValue` call is usually cleaner. Splitting stages is only worthwhile when the application needs to observe, validate, or handle errors separately at each step.
 
-## 32. Dùng JsonParser để phân biệt lỗi đọc token và lỗi mapping
+## 32. Using JsonParser to distinguish token reading errors from mapping errors
 
-Với Jackson Core, có thể parse token mà không ánh xạ vào DTO:
+With Jackson Core, you can parse tokens without mapping to a DTO:
 
 ~~~java
 try (JsonParser parser = mapper.getFactory().createParser(input)) {
     while (parser.nextToken() != null) {
-        // Xử lý token
+        // Process tokens
     }
 }
 ~~~
 
-Nếu parser ném JsonParseException, lỗi xảy ra khi đọc cú pháp/token. Nếu parser đọc hết thành công nhưng Databind thất bại khi tạo User, vấn đề thuộc mapping.
+If the parser throws `JsonParseException`, the error occurred while reading syntax/tokens. If the parser finishes reading successfully but Databind fails when creating `User`, the issue belongs to mapping.
 
-Ví dụ:
+Example:
 
 ~~~java
 JsonNode tree = mapper.readTree(json);
 User user = mapper.treeToValue(tree, User.class);
 ~~~
 
-Nếu readTree thất bại do JSON malformed, lỗi parse xuất hiện ở bước đầu. Nếu readTree thành công nhưng treeToValue thất bại vì age là object trong khi Java cần int, lỗi mapping xuất hiện ở bước sau.
+If `readTree` fails due to malformed JSON, the parse error occurs in the first step. If `readTree` succeeds but `treeToValue` fails because `age` is an object while Java expects `int`, the mapping error occurs in the second step.
 
-Tuy nhiên, không cần parse thành tree chỉ để phân loại trong mọi trường hợp. JsonParser và Databind đã cung cấp exception phân biệt; tách bước có thêm chi phí bộ nhớ và xử lý.
+However, there is no need to parse into a tree just to classify errors in every case. `JsonParser` and Databind already provide distinct exceptions; splitting steps adds memory and processing overhead.
 
-## 33. Lỗi charset và encoding
+## 33. Charset and encoding errors
 
-Dữ liệu JSON thường được truyền bằng UTF-8. Nếu byte stream được giải mã bằng charset sai, có thể xuất hiện ký tự méo hoặc lỗi parse.
+JSON data is typically transmitted in UTF-8. If a byte stream is decoded with the wrong charset, garbled characters or parse errors can occur.
 
-Ví dụ:
+Example:
 
 ~~~java
 try (Reader reader = Files.newBufferedReader(path, StandardCharsets.UTF_8)) {
@@ -1173,29 +1173,29 @@ try (Reader reader = Files.newBufferedReader(path, StandardCharsets.UTF_8)) {
 }
 ~~~
 
-Nếu dùng Reader, ứng dụng chịu trách nhiệm chọn charset khi tạo Reader. Nếu truyền InputStream, Jackson có thể nhận diện encoding theo quy tắc JSON và BOM, nhưng giao thức/nguồn dữ liệu vẫn cần quy định encoding rõ.
+When using a `Reader`, the application is responsible for choosing the charset when constructing the `Reader`. When passing an `InputStream`, Jackson can detect encoding per JSON rules and BOM, though the protocol/data source should still specify encoding clearly.
 
-Một số lỗi charset có thể được báo dưới dạng CharacterCodingException hoặc IOException từ reader; một số dữ liệu giải mã thành ký tự không mong muốn rồi gây JsonParseException. Vì vậy, hãy kiểm tra header/content type, charset nguồn và cách tạo Reader.
+Some charset errors may be reported as `CharacterCodingException` or `IOException` from the reader; other data may decode into unexpected characters and subsequently trigger `JsonParseException`. Therefore, verify the header/content type, source charset, and how the `Reader` is constructed.
 
-Không nên sửa JSON bằng cách thay ký tự lỗi một cách tùy tiện vì có thể làm thay đổi dữ liệu nghiệp vụ hoặc che giấu lỗi encoding của producer.
+Do not fix JSON by arbitrarily replacing invalid characters, as this can alter business data or mask producer encoding bugs.
 
-## 34. Lỗi do cấu hình coercion
+## 34. Errors due to coercion configuration
 
-Jackson có thể cho phép một số chuyển đổi giữa scalar JSON và kiểu Java. Ví dụ chuỗi "123" có thể được chuyển thành số nguyên tùy cấu hình coercion.
+Jackson may allow certain conversions between JSON scalars and Java types. For example, the string `"123"` might be converted to an integer depending on coercion settings.
 
-Điều đó có nghĩa một payload không đúng kiểu mong muốn có thể không phát sinh exception. Nếu hợp đồng yêu cầu strict type, hãy cấu hình coercion phù hợp hoặc validate token trước khi bind.
+This means a payload of an undesired type might not raise an exception. If the contract requires strict types, configure coercion appropriately or validate tokens before binding.
 
-Jackson cung cấp CoercionConfig ở các phiên bản mới để điều chỉnh cách xử lý theo logical type và input shape. Ví dụ cấu hình cụ thể phụ thuộc phiên bản Jackson; hãy kiểm tra API của dependency đang dùng.
+Jackson provides `CoercionConfig` in newer versions to adjust behavior by logical type and input shape. Specific configuration examples depend on the Jackson version; check the API of the dependency in use.
 
-Khi chẩn đoán:
+When diagnosing:
 
-- Không thấy exception không đồng nghĩa payload đúng hợp đồng.
-- Cần phân biệt parse thành công, coercion thành công và validation nghiệp vụ thành công.
-- Kiểm thử cả giá trị hợp lệ, giá trị có thể coercion và giá trị cần từ chối.
+- Seeing no exception does not guarantee the payload matches the contract.
+- Distinguish successful parsing, successful coercion, and successful business validation.
+- Test valid values, coercible values, and values that should be rejected.
 
-## 35. Bật/tắt FAIL_ON_UNKNOWN_PROPERTIES có thay đổi loại lỗi không?
+## 35. Does enabling/disabling FAIL_ON_UNKNOWN_PROPERTIES change the error type?
 
-Có. Khi FAIL_ON_UNKNOWN_PROPERTIES bật, field không biết có thể dẫn đến UnrecognizedPropertyException. Khi tắt, Jackson bỏ qua field đó và không có mapping exception cho riêng field này.
+Yes. When `FAIL_ON_UNKNOWN_PROPERTIES` is enabled, an unknown field can lead to `UnrecognizedPropertyException`. When disabled, Jackson ignores that field and no mapping exception is thrown for that specific field.
 
 ~~~java
 ObjectMapper strictMapper = JsonMapper.builder()
@@ -1207,15 +1207,15 @@ ObjectMapper tolerantMapper = JsonMapper.builder()
     .build();
 ~~~
 
-Hai mapper có thể đọc cùng JSON nhưng cho kết quả khác nhau. Strict mapper giúp phát hiện schema drift; tolerant mapper hỗ trợ tương thích khi producer thêm field không ảnh hưởng consumer.
+Two mappers can read the same JSON and produce different results. A strict mapper helps detect schema drift; a tolerant mapper supports compatibility when producers add fields that do not affect the consumer.
 
-Đây là quyết định hợp đồng, không chỉ là quyết định để giảm log lỗi. Nếu tắt feature, cần chắc chắn field lạ không phải dữ liệu bắt buộc hoặc dữ liệu quan trọng đang bị bỏ qua.
+This is a contract decision, not merely a decision to reduce error logs. If disabling the feature, make sure unknown fields are not required fields or important data being silently dropped.
 
-## 36. Phân biệt lỗi mapping với validation nghiệp vụ
+## 36. Distinguishing mapping errors from business validation
 
-Jackson đảm nhiệm chuyển JSON thành kiểu Java. Nó không thay thế toàn bộ validation nghiệp vụ.
+Jackson handles converting JSON into Java types. It does not replace full business validation.
 
-Ví dụ:
+Example:
 
 ~~~java
 public class TransferRequest {
@@ -1233,22 +1233,22 @@ JSON:
 }
 ~~~
 
-JSON hợp lệ và có thể ánh xạ thành TransferRequest. Nhưng amount âm có thể vi phạm quy tắc chuyển tiền. Đây là lỗi validation nghiệp vụ, không phải lỗi cú pháp hoặc lỗi mapping.
+The JSON is valid and can map to `TransferRequest`. However, a negative `amount` may violate transfer rules. This is a business validation error, not a syntax or mapping error.
 
-Phân biệt:
+Distinction:
 
-| Tầng | Câu hỏi | Ví dụ |
+| Layer | Question | Example |
 |---|---|---|
-| I/O | Có đọc/ghi được dữ liệu không? | File không đọc được |
-| Parse | Nội dung có đúng cú pháp JSON không? | Thiếu dấu ngoặc đóng |
-| Mapping | Token có chuyển được thành kiểu Java không? | Object vào int |
-| Validation | Giá trị có hợp lệ theo nghiệp vụ không? | Số tiền âm |
+| I/O | Can data be read/written? | Unreadable file |
+| Parse | Is the content valid JSON syntax? | Missing closing brace |
+| Mapping | Can tokens be converted to Java types? | Object into `int` |
+| Validation | Is the value valid by business rules? | Negative amount |
 
-Không nên bắt JsonMappingException để xử lý mọi lỗi validation. Hãy dùng Bean Validation hoặc quy tắc nghiệp vụ ở service sau khi DTO được tạo.
+Do not catch `JsonMappingException` to handle all validation errors. Use Bean Validation or service-level business rules after the DTO is constructed.
 
-## 37. Tránh nuốt exception và trả object rỗng
+## 37. Avoid swallowing exceptions and returning an empty object
 
-Một anti-pattern là bắt mọi exception rồi trả DTO rỗng:
+An anti-pattern is catching every exception and returning an empty DTO:
 
 ~~~java
 try {
@@ -1259,9 +1259,9 @@ try {
 }
 ~~~
 
-Cách này làm lỗi nguồn, lỗi cú pháp, lỗi mapping và lỗi lập trình đều biến thành một object mặc định. Hệ thống có thể tiếp tục xử lý dữ liệu sai mà không biết.
+This turns source errors, syntax errors, mapping errors, and programming bugs into a default object. The system may continue processing bad data unknowingly.
 
-Hãy trả lỗi có kiểu hoặc chuyển thành exception nghiệp vụ có cause:
+Return a typed error or translate it into a business exception with a cause:
 
 ~~~java
 try {
@@ -1274,11 +1274,11 @@ try {
 }
 ~~~
 
-IOException còn lại nên được xử lý ở tầng quản lý nguồn/đích dữ liệu. Không nên biến lỗi đọc file thành User rỗng.
+The remaining `IOException` should be handled at the data source/destination management layer. Do not turn a file read error into an empty `User`.
 
-## 38. Tạo cấu trúc lỗi thống nhất ở tầng ứng dụng
+## 38. Creating a unified error structure at the application layer
 
-Một ứng dụng có thể chuẩn hóa exception của Jackson thành các loại lỗi nội bộ:
+An application can standardize Jackson exceptions into internal error types:
 
 ~~~java
 public class InvalidJsonSyntaxException extends RuntimeException {
@@ -1306,7 +1306,7 @@ public class JsonSourceException extends RuntimeException {
 }
 ~~~
 
-Tầng adapter Jackson chuyển exception:
+The Jackson adapter layer translates exceptions:
 
 ~~~java
 public User decode(InputStream input) {
@@ -1341,11 +1341,11 @@ public User decode(InputStream input) {
 }
 ~~~
 
-InvalidDefinitionException cần được bắt trước JsonMappingException vì nó là một dạng mapping exception nhưng thường biểu thị lỗi định nghĩa/configuration. Nếu ứng dụng muốn phân loại chi tiết hơn, có thể bắt thêm InvalidTypeIdException, UnrecognizedPropertyException hoặc InvalidFormatException trước nhánh mapping tổng quát.
+`InvalidDefinitionException` must be caught before the general `JsonMappingException` because it is a form of mapping exception yet typically indicates a definition/configuration error. If the application wants finer classification, it can also catch `InvalidTypeIdException`, `UnrecognizedPropertyException`, or `InvalidFormatException` before the general mapping branch.
 
-## 39. Xây thông báo lỗi theo path và location
+## 39. Building error messages using path and location
 
-Một response lỗi có thể cung cấp thông tin đủ hữu ích mà không để lộ nội bộ:
+An error response can provide sufficiently useful information without exposing internals:
 
 ~~~java
 public record ApiError(
@@ -1358,7 +1358,7 @@ public record ApiError(
 }
 ~~~
 
-Hàm chuyển mapping exception:
+Function to convert a mapping exception:
 
 ~~~java
 ApiError toMappingError(JsonMappingException exception) {
@@ -1372,7 +1372,7 @@ ApiError toMappingError(JsonMappingException exception) {
 }
 ~~~
 
-Hàm chuyển parse exception:
+Function to convert a parse exception:
 
 ~~~java
 ApiError toParseError(JsonParseException exception) {
@@ -1388,11 +1388,11 @@ ApiError toParseError(JsonParseException exception) {
 }
 ~~~
 
-Đối với API công khai, có thể không trả path nếu path chứa tên property nội bộ. Một số API chỉ trả code và message chung, còn chi tiết được ghi log nội bộ.
+For public APIs, you may omit `path` if it contains internal property names. Some APIs return only a general code and message while recording details in internal logs.
 
-## 40. Đọc cause và path mà không làm mất exception gốc
+## 40. Reading cause and path without losing the original exception
 
-Khi chuyển exception sang lỗi nội bộ, luôn truyền cause:
+When translating an exception into an internal error, always pass the cause:
 
 ~~~java
 throw new InvalidJsonSyntaxException(
@@ -1401,59 +1401,59 @@ throw new InvalidJsonSyntaxException(
 );
 ~~~
 
-Không nên chỉ tạo exception mới bằng message:
+Do not create a new exception using only a message:
 
 ~~~java
 throw new RuntimeException("JSON invalid");
 ~~~
 
-Nếu bỏ cause, stack trace và vị trí lỗi gốc bị mất. Điều này làm khó chẩn đoán trong môi trường production.
+Dropping the cause loses the original stack trace and error location. This makes diagnosis in production environments difficult.
 
-Nếu cần bổ sung metadata như file name hoặc message ID, có thể gắn vào exception nội bộ hoặc log context. Không nên sửa message của exception Jackson bằng cách nối thêm raw payload.
+If you need to attach metadata such as file name or message ID, attach it to the internal exception or log context. Do not modify Jackson's exception message by appending raw payload data.
 
-## 41. Đọc JSON từ message broker
+## 41. Reading JSON from a message broker
 
-Khi JSON đến từ Kafka, RabbitMQ hoặc message broker khác, phân loại lỗi cần gắn với chính sách tiêu thụ message.
+When JSON arrives from Kafka, RabbitMQ, or another message broker, error classification must tie into the message consumption policy.
 
-Ví dụ:
+Examples:
 
-- Message body malformed: thường là poison message, không nên retry vô hạn.
-- JSON đúng cú pháp nhưng schema không khớp consumer: có thể là version mismatch hoặc producer bug.
-- Message bị cắt hoặc lỗi transport: phụ thuộc broker và giao thức, có thể cần kiểm tra integrity.
-- Mapper thiếu subtype mới: consumer có thể cần nâng cấp hoặc route message sang dead-letter queue.
+- Malformed message body: usually a poison message; do not retry indefinitely.
+- Valid JSON syntax but schema does not match consumer: may be a version mismatch or producer bug.
+- Truncated message or transport error: depends on the broker and protocol; may require integrity checks.
+- Mapper missing a new subtype: consumer may need an upgrade or the message may need routing to a dead-letter queue.
 
-Không nên retry vô hạn một message luôn gây JsonParseException hoặc InvalidTypeIdException. Có thể dùng dead-letter queue, retry có giới hạn cho lỗi tạm thời và lưu metadata để điều tra.
+Do not infinitely retry a message that consistently throws `JsonParseException` or `InvalidTypeIdException`. Use a dead-letter queue, bounded retries for transient errors, and store metadata for investigation.
 
-Khi log, dùng message ID, topic/queue, partition/offset hoặc correlation ID thay vì ghi toàn bộ payload.
+When logging, use the message ID, topic/queue, partition/offset, or correlation ID instead of logging the entire payload.
 
-## 42. Đọc JSON từ file import
+## 42. Reading JSON from an import file
 
-Với file import, lỗi thường cần được báo theo file và dòng:
+With file imports, errors typically need to be reported by file and line:
 
-- File không tồn tại hoặc không đọc được: lỗi truy cập nguồn.
-- JSON malformed: file không đúng cú pháp.
-- Mapping mismatch: file đúng JSON nhưng schema không khớp DTO import.
-- Validation: giá trị đúng kiểu nhưng vi phạm quy tắc nghiệp vụ.
+- File does not exist or cannot be read: source access error.
+- Malformed JSON: file is not syntactically valid.
+- Mapping mismatch: file is valid JSON, but schema does not match the import DTO.
+- Validation: values have the right type but violate business rules.
 
-Nếu file lớn có nhiều record, nên cân nhắc streaming để có thể xác định record lỗi và tiếp tục theo chính sách. Nếu dùng readValue cho toàn bộ document, một lỗi có thể khiến cả thao tác thất bại.
+If a large file contains many records, consider streaming so faulty records can be identified and processing can continue per policy. Using `readValue` for the entire document can cause one error to fail the whole operation.
 
-Không nên tự động bỏ qua mọi record lỗi. Cần quyết định rõ import là atomic (tất cả thành công hoặc thất bại) hay partial (chấp nhận record hợp lệ và báo record lỗi).
+Do not automatically skip all bad records. Decide clearly whether the import is atomic (all succeed or all fail) or partial (accept valid records and report faulty ones).
 
-## 43. Lỗi I/O khi ghi response HTTP
+## 43. I/O errors when writing HTTP responses
 
-Server có thể bắt đầu serialize response rồi client đóng kết nối. Khi đó, generator có thể gặp IOException khi ghi xuống socket.
+A server may begin serializing a response and then the client closes the connection. When that happens, the generator can encounter an `IOException` while writing to the socket.
 
-Đây không phải lỗi JSON request. Server có thể không còn khả năng gửi một response lỗi khác vì connection đã đóng.
+This is not a JSON request error. The server may no longer be able to send another error response because the connection is closed.
 
-Một số framework sẽ log lỗi ghi response ở tầng servlet/container. Không nên bắt lỗi này rồi thử ghi một JSON error body khác vào cùng output stream đã hỏng.
+Some frameworks log response write errors at the servlet/container layer. Do not catch this error and attempt to write another JSON error body onto the same broken output stream.
 
-Nếu lỗi xảy ra trước khi response bắt đầu được gửi, framework có thể vẫn chọn status phù hợp. Nếu response đã commit một phần, status và body có thể không thay đổi được.
+If the error occurs before the response begins sending, the framework may still select an appropriate status. If the response is already partially committed, the status and body may no longer be changeable.
 
-## 44. Ghi file an toàn khi output có thể thất bại giữa chừng
+## 44. Safe file writing when output can fail mid-way
 
-Nếu ghi JSON vào file quan trọng, không nên ghi trực tiếp lên file đích rồi giả định file luôn hoàn chỉnh. Lỗi I/O giữa chừng có thể để lại file bị cắt.
+When writing JSON to an important file, do not write directly to the target file and assume it will always be complete. A mid-way I/O error can leave a truncated file behind.
 
-Một cách thường dùng là ghi file tạm, đóng thành công rồi mới move:
+A common approach is writing to a temporary file, closing it successfully, and then moving it:
 
 ~~~java
 Path temp = target.resolveSibling(target.getFileName() + ".tmp");
@@ -1470,29 +1470,29 @@ Files.move(
 );
 ~~~
 
-ATOMIC_MOVE phụ thuộc filesystem và có thể không được hỗ trợ trong mọi môi trường. Nếu không hỗ trợ, ứng dụng cần quyết định fallback phù hợp. Cũng cần xử lý và dọn file tạm khi serialize hoặc move thất bại.
+`ATOMIC_MOVE` depends on the filesystem and may not be supported in every environment. If unsupported, the application needs an appropriate fallback decision. You also need to handle and clean up the temporary file if serialization or moving fails.
 
-Đây là chiến lược bảo vệ file đầu ra trước lỗi ghi một phần; nó không sửa lỗi mapping hoặc JSON generation.
+This is a strategy to protect the output file against partial-write errors; it does not fix mapping or JSON generation errors.
 
-## 45. Những thông tin nên thu thập khi chẩn đoán
+## 45. Information to collect during diagnosis
 
-Một log chẩn đoán hữu ích thường có:
+A useful diagnostic log typically includes:
 
-| Thông tin | Mục đích |
+| Information | Purpose |
 |---|---|
-| Exception class | Phân biệt parse, mapping, generation và I/O |
-| Root cause | Tìm nguyên nhân sâu hơn |
-| JsonLocation | Tìm vị trí parser phát hiện lỗi |
-| JsonMappingException path | Xác định property/index gây lỗi |
-| Target Java type | Biết Jackson đang tạo hoặc ghi kiểu nào |
-| Source/destination | Biết file, socket, request hay broker |
-| Correlation/message ID | Liên kết log giữa các thành phần |
-| Jackson version | Phân biệt khác biệt API/hành vi |
-| Mapper configuration profile | Xác định feature/module/mix-in liên quan |
+| Exception class | Distinguish parse, mapping, generation, and I/O |
+| Root cause | Find deeper root causes |
+| JsonLocation | Locate where the parser detected the error |
+| JsonMappingException path | Identify the failing property/index |
+| Target Java type | Know which type Jackson was instantiating or writing |
+| Source/destination | Know whether it was a file, socket, request, or broker |
+| Correlation/message ID | Link logs across components |
+| Jackson version | Identify API/behavior differences |
+| Mapper configuration profile | Identify relevant features/modules/mix-ins |
 
-Không cần ghi toàn bộ những thông tin này vào response client. Chúng chủ yếu phục vụ log và tracing nội bộ.
+You do not need to include all of this information in client responses. It is primarily for internal logging and tracing.
 
-## 46. Ví dụ tổng hợp: phân loại lỗi khi đọc JSON
+## 46. Comprehensive example: classifying errors when reading JSON
 
 ~~~java
 public final class JsonReader {
@@ -1555,47 +1555,47 @@ public final class JsonReader {
 }
 ~~~
 
-Ví dụ này cho thấy:
+This example illustrates:
 
-1. InvalidDefinitionException được bắt trước mapping exception tổng quát.
-2. JsonMappingException được dùng để lấy path.
-3. JsonParseException được dùng để lấy location.
-4. JsonProcessingException là nhánh fallback cho lỗi xử lý JSON khác.
-5. IOException cuối cùng đại diện cho lỗi I/O còn lại.
+1. `InvalidDefinitionException` is caught before the general mapping exception.
+2. `JsonMappingException` is used to retrieve the path.
+3. `JsonParseException` is used to retrieve the location.
+4. `JsonProcessingException` acts as a fallback branch for other JSON processing errors.
+5. `IOException` last represents the remaining I/O errors.
 
-Các class exception nội bộ và logger trong ví dụ là thành phần minh họa. Trong dự án, cần điều chỉnh theo framework và chính sách lỗi hiện tại.
+The internal exception classes and logger in the example are illustrative. In a project, adapt them to the existing framework and error policy.
 
-## 47. Những lỗi thường gặp khi phân loại
+## 47. Common classification mistakes
 
-| Cách xử lý sai | Vì sao sai | Cách xử lý tốt hơn |
+| Incorrect handling | Why it is wrong | Better approach |
 |---|---|---|
-| Bắt IOException rồi gọi tất cả là lỗi file | Exception JSON cũng thuộc hệ thống IOException | Bắt JsonMappingException, JsonParseException và JsonProcessingException trước |
-| Retry mọi JsonProcessingException | Parse/mapping error thường không tự hết | Chỉ retry lỗi I/O có tính tạm thời |
-| Trả 500 cho mọi lỗi Jackson | Request malformed thường là lỗi phía client | Phân biệt payload với lỗi cấu hình server |
-| Trả 400 cho InvalidDefinitionException | Server có thể cấu hình DTO/mapper sai | Ghi nhận lỗi server và trả 500 phù hợp |
-| Log toàn bộ request body | Có thể lộ dữ liệu nhạy cảm | Log path, location, type, correlation ID |
-| Trả stack trace cho client | Lộ class/package/cấu hình nội bộ | Trả error code và message ổn định |
-| Bỏ cause khi wrap exception | Mất nguyên nhân và stack trace gốc | Giữ cause khi tạo exception nội bộ |
-| Nuốt exception và trả object rỗng | Che giấu dữ liệu lỗi, tạo trạng thái giả | Chuyển thành lỗi có kiểu hoặc xử lý record lỗi rõ ràng |
-| Coi JsonEOFException luôn là client gửi sai | Có thể do transport bị cắt | Kiểm tra framing, length và trạng thái kết nối |
-| Dùng mapping exception cho validation nghiệp vụ | Hai tầng có trách nhiệm khác nhau | Validate DTO sau khi bind |
+| Catching `IOException` and calling everything a file error | JSON exceptions also belong to the `IOException` hierarchy | Catch `JsonMappingException`, `JsonParseException`, and `JsonProcessingException` first |
+| Retrying every `JsonProcessingException` | Parse/mapping errors usually do not resolve on their own | Retry only potentially transient I/O errors |
+| Returning 500 for every Jackson error | Malformed requests are usually client-side errors | Distinguish payload errors from server configuration errors |
+| Returning 400 for `InvalidDefinitionException` | The server may have misconfigured the DTO/mapper | Log a server error and return an appropriate 500 |
+| Logging the entire request body | May expose sensitive data | Log path, location, type, correlation ID |
+| Returning stack traces to clients | Exposes internal classes/packages/config | Return a stable error code and message |
+| Dropping the cause when wrapping exceptions | Loses the original cause and stack trace | Preserve the cause when creating internal exceptions |
+| Swallowing exceptions and returning an empty object | Hides bad data, creates fake state | Translate to a typed error or handle failed records explicitly |
+| Treating `JsonEOFException` as always client-sent invalid data | May be caused by truncated transport | Check framing, length, and connection status |
+| Using mapping exceptions for business validation | The two layers have distinct responsibilities | Validate DTOs after binding |
 
-## 48. Quy trình chẩn đoán theo thứ tự
+## 48. Step-by-step diagnostic procedure
 
-Khi một thao tác Jackson thất bại, có thể điều tra theo thứ tự:
+When a Jackson operation fails, investigate in order:
 
-1. Xác định nguồn hoặc đích là String, file, HTTP stream, broker hay một stream nội bộ.
-2. Kiểm tra việc mở nguồn/đích có thành công không.
-3. Xác định exception class cụ thể thay vì chỉ xem message.
-4. Nếu là JsonParseException, đọc location và kiểm tra payload/encoding.
-5. Nếu là JsonMappingException, đọc path, target type và property gây lỗi.
-6. Nếu là InvalidDefinitionException, kiểm tra DTO, creator, module và mapper configuration.
-7. Nếu là I/O exception, kiểm tra quyền, timeout, connection, thiết bị và vòng đời stream.
-8. Xác định lỗi có thể tạm thời hay là lỗi xác định của payload/schema.
-9. Chọn retry, dead-letter, HTTP status hoặc sửa cấu hình phù hợp.
-10. Ghi log đủ để tái hiện nhưng không làm lộ raw payload nhạy cảm.
+1. Identify whether the source or destination is a `String`, file, HTTP stream, broker, or internal stream.
+2. Verify whether opening the source/destination succeeded.
+3. Identify the specific exception class instead of looking only at the message.
+4. If it is `JsonParseException`, read the location and check the payload/encoding.
+5. If it is `JsonMappingException`, read the path, target type, and failing property.
+6. If it is `InvalidDefinitionException`, check the DTO, creators, modules, and mapper configuration.
+7. If it is an I/O exception, check permissions, timeouts, connections, devices, and stream lifecycle.
+8. Determine whether the error is potentially transient or a deterministic payload/schema failure.
+9. Choose retry, dead-letter, HTTP status, or configuration fix accordingly.
+10. Log enough to reproduce without exposing sensitive raw payloads.
 
-Sơ đồ quyết định:
+Decision diagram:
 
 ~~~text
 Jackson operation failed
@@ -1605,42 +1605,42 @@ Exception class?
    |
    +--> JsonParseException / JsonEOFException
    |          |
-   |          +--> Kiểm tra JSON syntax, location, encoding,
-   |               và khả năng payload bị cắt trên transport
+   |          +--> Check JSON syntax, location, encoding,
+   |               and possible payload truncation on transport
    |
    +--> JsonMappingException
    |          |
-   |          +--> Kiểm tra target type, path, subtype,
-   |               creator và property shape
+   |          +--> Check target type, path, subtype,
+   |               creator, and property shape
    |
    +--> JsonGenerationException
    |          |
-   |          +--> Kiểm tra serializer và trạng thái generator
+   |          +--> Check serializer and generator state
    |
-   +--> IOException khác
+   +--> Other IOException
               |
-              +--> Kiểm tra nguồn/đích, quyền, timeout,
-                   kết nối và vòng đời stream
+              +--> Check source/destination, permissions, timeout,
+                   connection, and stream lifecycle
 ~~~
 
-Nếu exception bị framework bọc, hãy xem cause chain nhưng vẫn giữ thông tin path/location của exception Jackson.
+If the exception is wrapped by a framework, inspect the cause chain while retaining the path/location information from the Jackson exception.
 
-## 49. Nguyên tắc thực hành
+## 49. Practical guidelines
 
-- Phân biệt I/O, parse, mapping, generation và validation nghiệp vụ.
-- Không coi mọi IOException là lỗi nguồn dữ liệu; exception Jackson cũng nằm trong hệ thống này.
-- Bắt JsonMappingException và JsonParseException trước JsonProcessingException/IOException.
-- Dùng InvalidDefinitionException để nhận diện lỗi cấu hình kiểu.
-- Dùng MismatchedInputException, InvalidFormatException và UnrecognizedPropertyException để hiểu lỗi input.
-- Dùng InvalidTypeIdException cho subtype/type id không hợp lệ.
-- Dùng JsonLocation để chẩn đoán cú pháp và JsonMappingException path để tìm property.
-- Kiểm tra cause chain nhưng không bỏ mất thông tin Jackson hữu ích.
-- Chỉ retry lỗi I/O có khả năng tạm thời và bảo đảm thao tác phù hợp với retry.
-- Không retry vô hạn payload malformed hoặc mapping mismatch.
-- Phân loại HTTP status theo nguồn lỗi và trách nhiệm client/server.
-- Không log raw JSON nhạy cảm hoặc trả stack trace cho client.
-- Tách validation nghiệp vụ khỏi quá trình Jackson binding.
-- Với stream mạng bị cắt, đối chiếu framing/length thay vì chỉ nhìn exception cuối cùng.
-- Kiểm tra cả đường đọc và đường ghi, vì lỗi mapping/generation cũng có thể xảy ra khi serialize.
+- Distinguish I/O, parsing, mapping, generation, and business validation.
+- Do not treat every `IOException` as a data source error; Jackson exceptions also belong to this hierarchy.
+- Catch `JsonMappingException` and `JsonParseException` before `JsonProcessingException`/`IOException`.
+- Use `InvalidDefinitionException` to identify type configuration errors.
+- Use `MismatchedInputException`, `InvalidFormatException`, and `UnrecognizedPropertyException` to understand input errors.
+- Use `InvalidTypeIdException` for invalid subtypes/type ids.
+- Use `JsonLocation` to diagnose syntax and `JsonMappingException` path to locate properties.
+- Inspect the cause chain without discarding useful Jackson information.
+- Retry only potentially transient I/O errors and ensure the operation is safe to retry.
+- Do not infinitely retry malformed payloads or mapping mismatches.
+- Classify HTTP status codes by error source and client/server responsibility.
+- Do not log sensitive raw JSON or return stack traces to clients.
+- Separate business validation from Jackson binding.
+- For truncated network streams, cross-check framing/length rather than looking only at the final exception.
+- Check both read and write paths, because mapping/generation errors can also occur during serialization.
 
-Phân biệt đúng lỗi I/O, lỗi cú pháp và lỗi ánh xạ kiểu giúp hệ thống phản ứng đúng với nguyên nhân thực tế. Lỗi I/O cần kiểm tra nguồn/đích và khả năng phục hồi; lỗi parse cần kiểm tra grammar, encoding và tính toàn vẹn payload; lỗi mapping cần kiểm tra schema, kiểu Java và cấu hình Databind. Khi bắt exception theo đúng thứ tự, giữ path/location và không đánh đồng lỗi server với lỗi client, việc chẩn đoán Jackson sẽ rõ ràng và đáng tin cậy hơn.
+Properly distinguishing I/O errors, syntax errors, and type mapping errors enables the system to respond accurately to the actual root cause. I/O errors require checking the source/destination and recoverability; parse errors require checking grammar, encoding, and payload integrity; mapping errors require checking schemas, Java types, and Databind configuration. By catching exceptions in the right order, preserving path/location, and avoiding conflating server errors with client errors, Jackson diagnostics become much clearer and more reliable.

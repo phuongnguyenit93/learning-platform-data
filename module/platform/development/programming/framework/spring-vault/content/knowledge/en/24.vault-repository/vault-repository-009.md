@@ -1,25 +1,25 @@
-# Phân trang, sắp xếp và chi phí đọc khóa trong Vault Repository
+# Paging, Sorting, and Key-Read Cost in Vault Repository
 
-## 1. Bài toán: API repository có Page nhưng Vault không phải cơ sở dữ liệu truy vấn
+## 1. The Problem: Repository APIs Have Page, Yet Vault Is Not a Query Database
 
-Trong chương **Vault Repository** của module **Spring Vault**, ứng dụng Java có thể sử dụng repository theo phong cách Spring Data để lưu và đọc object tại HashiCorp Vault KV secrets engine. So với gọi từng endpoint bằng `VaultTemplate`, repository giúp đơn giản hóa CRUD, truy vấn dựa trên định danh, phân trang và sắp xếp.
+In the **Vault Repository** chapter of the **Spring Vault** module, Java applications can use Spring Data-style repositories to save and read objects in the HashiCorp Vault KV secrets engine. Compared to calling individual endpoints with `VaultTemplate`, repositories simplify CRUD, identifier-based queries, paging, and sorting.
 
-Tuy nhiên, một interface có phương thức `findAll(Pageable)` **không có nghĩa Vault hỗ trợ truy vấn `OFFSET/LIMIT/ORDER BY` ở phía server như PostgreSQL**. Vault KV được tối ưu cho truy xuất bí mật theo đường dẫn, không phải tìm kiếm nhiều bản ghi. Với repository, việc phân trang và sắp xếp có thể dẫn tới nhiều lượt **LIST tên khóa**, **GET từng secret**, rồi lọc, sort và lấy trang trong bộ nhớ ứng dụng.
+However, an interface exposing `findAll(Pageable)` **does not mean Vault supports server-side `OFFSET/LIMIT/ORDER BY` queries like PostgreSQL**. Vault KV is optimized for fetching secrets by path, not searching across large sets of records. With repositories, paging and sorting can trigger multiple **LIST key-name** calls and **individual secret GETs**, followed by filtering, sorting, and slicing pages inside application memory.
 
-Ví dụ: dịch vụ `orders-api` quản lý một số secret cấu hình bằng `AccountSecretRepository`. Người dùng nội bộ muốn xem “trang đầu tiên gồm 20 bản ghi, sắp theo `priority` giảm dần”. Dù chỉ cần 20 bản ghi ở giao diện, ứng dụng có thể cần biết các bản ghi khác để tìm ra 20 phần tử đứng đầu theo `priority`. Nếu keyspace có hàng nghìn secret, việc dùng repository để làm một API tìm kiếm tổng quát có thể gây tải và độ trễ không mong muốn.
+Example: the `orders-api` service manages several configuration secrets via `AccountSecretRepository`. Internal users want "the first page of 20 records, sorted by `priority` descending." Even though the UI only displays 20 records, the application may need to inspect other records to identify the top 20 by `priority`. When a keyspace holds thousands of secrets, turning a repository into a general search API causes unwanted load and latency.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Mô tả giới hạn truy vấn của Vault KV: **LIST key name**, GET từng secret, không có search/pagination/sort tổng quát phía server.
-2. Khai báo repository hỗ trợ `PagingAndSortingRepository`, `Pageable` và `Sort` đúng cách.
-3. Phân biệt lọc theo `@Id` với sắp xếp theo trường payload, và dự đoán chi phí tương ứng.
-4. Hiểu tại sao `findAll(PageRequest.of(...))` không chắc tiết kiệm GET theo tỷ lệ kích thước trang.
-5. Dùng định danh, keyspace và kiến trúc index phù hợp để giảm phạm vi liệt kê.
-6. Cấu hình KV v2 ACL, workload authentication, đo số request và viết kiểm thử tích hợp không làm lộ bí mật.
+1. Describe Vault KV's query limits: **LIST key names**, GET individual secrets, and no general server-side search/pagination/sorting.
+2. Declare repositories supporting `PagingAndSortingRepository`, `Pageable`, and `Sort` properly.
+3. Distinguish filtering by `@Id` from sorting by payload fields, and estimate the resulting cost.
+4. Explain why `findAll(PageRequest.of(...))` does not necessarily reduce GET calls proportionally to page size.
+5. Use appropriate identifiers, keyspaces, and external indexes to shrink listing scope.
+6. Configure KV v2 ACLs, workload authentication, measure request counts, and write integration tests without exposing secrets.
 
-## 2. Cơ chế lưu trữ của Vault Repository
+## 2. Storage Mechanics of Vault Repository
 
-Vault Repository dùng **key/value secrets engine** làm storage. Một class có `@Secret` và trường `@Id` được ánh xạ tới đường dẫn dạng:
+Vault Repository uses the **key/value secrets engine** as its storage backend. A class annotated with `@Secret` and an `@Id` field maps to a path of the form:
 
 ```text
 <kv-mount>/<keyspace>/<id>
@@ -27,9 +27,9 @@ Vault Repository dùng **key/value secrets engine** làm storage. Một class c�
        kv-lab  accounts acct-001
 ```
 
-Với KV v2 mount `kv-lab/` và entity `@Secret(value="accounts", backend="kv-lab")`, đường dẫn logic ví dụ là `kv-lab/accounts/acct-001`; HTTP API đọc nội dung tương ứng dùng `kv-lab/data/accounts/acct-001`. Spring Vault Repository tự phát hiện version của mount theo cơ chế hỗ trợ của thư viện, không yêu cầu ứng dụng tự ghép `data/` trong `@Secret`.
+With KV v2 mount `kv-lab/` and `@Secret(value="accounts", backend="kv-lab")`, the logical path is `kv-lab/accounts/acct-001`, while the HTTP API for reading data uses `kv-lab/data/accounts/acct-001`. Spring Vault Repository detects the mount version via the library's built-in mechanism without requiring the application to embed `data/` inside `@Secret`.
 
-Ví dụ một aggregate đơn giản cho lab:
+Example simple aggregate for the lab:
 
 ```java
 import org.springframework.data.annotation.Id;
@@ -68,20 +68,20 @@ public class AccountSecret {
 }
 ```
 
-Trong ứng dụng thật, entity có thể chứa username/password/API credential. **Không log hoặc trả về HTTP toàn bộ entity**. Các trường `label` và `priority` ở ví dụ chỉ dùng để học về sort, không chứa bí mật.
+In a real application, the entity might hold usernames, passwords, or API credentials. **Never log or return the entire entity over HTTP**. The `label` and `priority` fields in this example exist solely to study sorting and carry no secrets.
 
-Một repository mặc định không cung cấp tất cả tính năng của JPA: không có JOIN, aggregation, secondary index hay truy vấn server-side theo trường bất kỳ. Các query method của **Vault Repository** được Spring Vault triển khai dựa trên khả năng của KV và thao tác bổ sung phía client.
+A repository does not provide every JPA capability out of the box: there are no JOINs, aggregations, secondary indexes, or arbitrary server-side field queries. **Vault Repository** query methods are implemented by Spring Vault on top of KV primitives plus client-side processing.
 
-## 3. LIST trong KV v2: đầu vào quan trọng của phân trang
+## 3. LIST in KV v2: The Primary Input for Pagination
 
-KV v2 có endpoint liệt kê **tên** các key tại một thư mục:
+KV v2 exposes an endpoint that lists **key names** under a directory:
 
 ```http
 LIST /v1/kv-lab/metadata/accounts
 X-Vault-Token: <TOKEN>
 ```
 
-Response minh họa:
+Illustrative response:
 
 ```json
 {
@@ -96,17 +96,17 @@ Response minh họa:
 }
 ```
 
-Những điểm cần nhớ:
+Key points to remember:
 
-- LIST trả **key name**, không trả payload đầy đủ như `label`, `priority` hay password.
-- Với KV v2, quyền LIST nằm trên path **`metadata/`**, còn quyền GET dữ liệu nằm trên **`data/`**.
-- LIST hoạt động trên **đường dẫn thư mục**, có thể trả tên thư mục con với dấu `/`.
-- Vault không thực hiện **lọc tên khóa theo ACL cho từng key** khi trả LIST. Không mã hóa thông tin nhạy cảm (email, số định danh, token, tenant secret...) trong tên key.
-- Không có API phân trang/sắp xếp tổng quát theo tham số SQL-style `page`, `size`, `sort` trên endpoint LIST KV v2.
+- LIST returns **key names**, not full payloads such as `label`, `priority`, or passwords.
+- On KV v2, LIST permission lives on the **`metadata/`** path, whereas data GET permission lives on **`data/`**.
+- LIST operates at the **directory path** level and can return subdirectory names ending in `/`.
+- Vault does not **filter returned key names per-key by ACL** during LIST. Never encode sensitive data (emails, ID numbers, tokens, tenant secrets, etc.) inside key names.
+- There is no general SQL-style `page`, `size`, `sort` pagination/sorting API on the KV v2 LIST endpoint.
 
-Do đó, khi một repository cần truy vấn `N` key trong keyspace, ứng dụng có thể phải xử lý danh sách tên của chúng trước. Nếu cần sắp theo một thuộc tính **không nằm trong tên khóa**, phải đọc dữ liệu của các ứng viên để biết giá trị trường đó.
+Consequently, when a repository queries `N` keys in a keyspace, the application may first have to process their list of names. If sorting by an attribute **not present in the key name**, it must read candidate entries to inspect that field's value.
 
-### 3.1. Mối liên hệ giữa LIST và đọc secret
+### 3.1. Relationship between LIST and secret reads
 
 ```mermaid
 sequenceDiagram
@@ -115,21 +115,21 @@ sequenceDiagram
     participant KV as Vault KV v2
     App->>Repo: findAll(PageRequest.of(0, 20, Sort.by("priority")))
     Repo->>KV: LIST metadata/accounts
-    KV-->>Repo: Tập tên key trong accounts
-    Note over Repo,KV: Không thể sort priority chỉ từ tên key
-    loop Những key cần đánh giá
+    KV-->>Repo: Set of key names in accounts
+    Note over Repo,KV: Cannot sort by priority from key names alone
+    loop Keys requiring evaluation
         Repo->>KV: GET data/accounts/{id}
-        KV-->>Repo: Nội dung có priority
+        KV-->>Repo: Payload containing priority
     end
-    Repo->>Repo: Lọc/sort/lấy phần tử của trang
+    Repo->>Repo: Filter/sort/slice page elements
     Repo-->>App: Page<AccountSecret>
 ```
 
-Đây là mô hình khái niệm. **Số GET thực tế phụ thuộc query, sort, cách cài đặt repository và phiên bản thư viện**; không coi sơ đồ là cam kết luôn GET đúng `N` hoặc chỉ GET đúng `pageSize`. Điều chắc chắn là Vault không thể sort theo `priority` từ phản hồi LIST chỉ chứa tên.
+This is a conceptual model. **Actual GET counts depend on the query, sort order, repository implementation, and library version**; do not treat the diagram as a guarantee of always issuing exactly `N` or exactly `pageSize` GETs. What is certain is that Vault cannot sort by `priority` from a LIST response containing only key names.
 
-## 4. Khai báo repository hỗ trợ phân trang và sắp xếp
+## 4. Declaring a Repository Supporting Paging and Sorting
 
-Spring Vault tích hợp Spring Data repository. Với Spring Data 3.x/4.x, `PagingAndSortingRepository` là một **repository fragment riêng**, không mặc nhiên mở rộng `CrudRepository`. Nếu cần cả CRUD và phân trang, hãy khai báo rõ hai interface:
+Spring Vault integrates Spring Data repositories. In Spring Data 3.x/4.x, `PagingAndSortingRepository` is a **separate repository fragment** and no longer extends `CrudRepository` automatically. If you need both CRUD and pagination, declare both interfaces explicitly:
 
 ```java
 import java.util.List;
@@ -142,17 +142,17 @@ public interface AccountSecretRepository
         extends CrudRepository<AccountSecret, String>,
                 PagingAndSortingRepository<AccountSecret, String> {
 
-    // Truy vấn dựa trên Id, nhận tham số phân trang.
+    // Query based on Id accepting pagination parameter.
     List<AccountSecret> findByIdStartsWith(
             String prefix, Pageable pageable);
 
-    // Sắp xếp theo trường nội dung priority.
+    // Sort by payload field priority.
     List<AccountSecret> findTop5ByIdStartsWithOrderByPriorityDesc(
             String prefix);
 }
 ```
 
-Cấu hình quét repository:
+Repository scan configuration:
 
 ```java
 import org.springframework.context.annotation.Configuration;
@@ -162,14 +162,14 @@ import org.springframework.vault.repository.configuration.EnableVaultRepositorie
 @EnableVaultRepositories(
         basePackageClasses = AccountSecretRepository.class)
 public class VaultRepositoryConfiguration {
-    // VaultTemplate, VaultEndpoint, SessionManager, TLS và auth
-    // đã được khai báo theo cấu hình Spring Vault của ứng dụng.
+    // VaultTemplate, VaultEndpoint, SessionManager, TLS, and auth
+    // are already configured per the application's Spring Vault setup.
 }
 ```
 
-Cần `spring-vault-core`, Spring Data Commons/KeyValue cùng **các phiên bản tương thích**. Đường dẫn secret được quyết định bởi `@Secret` và `@Id`. Workload đăng nhập qua AppRole, Kubernetes Auth hoặc cert auth; token cấp cho repository phải có ACL đúng mount và keyspace.
+You need `spring-vault-core` and Spring Data Commons/KeyValue with **compatible versions**. Secret paths are determined by `@Secret` and `@Id`. Workloads authenticate via AppRole, Kubernetes Auth, or cert auth; the token issued to the repository must have matching ACLs on the mount and keyspace.
 
-Một đoạn service gọi repository:
+A service calling the repository:
 
 ```java
 import org.springframework.data.domain.Page;
@@ -198,92 +198,92 @@ public class AccountSecretSearch {
 }
 ```
 
-**Page index bắt đầu từ 0**. `PageRequest.of(0, 20, ...)` nghĩa là trang đầu với `size=20`, không phải “lấy từ key thứ 1 trong Vault” bằng một tham số server-side. Khi cần dùng kết quả làm HTTP response, chỉ chuyển sang DTO an toàn đã lọc trường bí mật.
+**Page indexes start at 0**. `PageRequest.of(0, 20, ...)` requests the first page with `size=20`, not "start at key 1 in Vault" via a server-side parameter. When returning results over HTTP, map them to safe DTOs stripped of secret fields.
 
-## 5. Lọc theo `@Id` và sắp xếp theo trường khác có chi phí khác nhau
+## 5. Filtering by `@Id` vs. Sorting by Other Fields Has Different Costs
 
-Spring Vault hỗ trợ **query derivation** chỉ với predicate áp dụng trên `@Id`. Ví dụ:
+Spring Vault supports **query derivation** only for predicates applied to `@Id`. Examples:
 
-- `findByIdStartsWith("acct-")`: lọc tên ID có prefix.
-- `findByIdBetween("acct-100", "acct-200")`: lọc theo khoảng giá trị ID.
-- `findByIdIn(ids)`: lọc trên tập ID định trước.
-- `findByIdRegex(pattern)`: lọc ID theo biểu thức regex.
+- `findByIdStartsWith("acct-")`: filters ID names by prefix.
+- `findByIdBetween("acct-100", "acct-200")`: filters IDs within a lexicographical range.
+- `findByIdIn(ids)`: filters against a predefined set of IDs.
+- `findByIdRegex(pattern)`: filters IDs against a regular expression.
 
-Những predicate đó là điều kiện đối với **ID**, không phải query Vault để tìm những secret có nội dung `priority > 5`. Ví dụ phương thức `findByPriorityGreaterThan(5)` **không phải một query dẫn xuất được Vault Repository hỗ trợ** chỉ vì class có trường `priority`.
+These predicates apply to **IDs**, not to querying Vault for secrets whose payload satisfies `priority > 5`. For example, `findByPriorityGreaterThan(5)` is **not a supported derived query in Vault Repository** simply because the class has a `priority` field.
 
-Ngược lại, **sorting có thể chỉ định trường khác ID**, ví dụ `Sort.by("priority")` hoặc `OrderByPriorityDesc`. Nhưng lúc đó repository phải biết giá trị `priority` từ nội dung secret để so sánh các ứng viên, nên có nguy cơ phát sinh nhiều GET.
+Conversely, **sorting can specify fields other than ID**, such as `Sort.by("priority")` or `OrderByPriorityDesc`. In that case, however, the repository must obtain `priority` values from secret payloads to compare candidates, risking many GET requests.
 
-| Yêu cầu | Lọc/sắp trên gì? | Điều phải xem xét |
+| Request | Filtered/Sorted On | What Must Be Considered |
 |---|---|---|
-| `findById("acct-001")` | Một ID đã biết | Truy xuất trực tiếp, tránh quét keyspace |
-| `findByIdStartsWith("acct-")` | ID string | Cần danh sách ID của ngữ cảnh, lọc phía ứng dụng |
-| `findAll(PageRequest.of(0,20, Sort.by("id")))` | ID | Cần list ID; tối ưu đọc data phụ thuộc triển khai |
-| `findAll(PageRequest.of(0,20, Sort.by("priority")))` | Trường payload | Có thể phải đọc rộng các ứng viên trước khi sort |
-| `findTop5ByIdStartsWithOrderByPriorityDesc("acct-")` | ID filter + payload sort | “Top 5” **không bảo đảm chỉ 5 GET** |
-| `findAll(Sort.by("label"))` | Payload sort toàn keyspace | Dễ cần đọc nhiều secret; không phù hợp keyspace lớn |
+| `findById("acct-001")` | One known ID | Direct retrieval; avoids scanning keyspace |
+| `findByIdStartsWith("acct-")` | ID string | Needs key list of the context; filtered client-side |
+| `findAll(PageRequest.of(0,20, Sort.by("id")))` | ID | Requires listing IDs; data read optimization depends on implementation |
+| `findAll(PageRequest.of(0,20, Sort.by("priority")))` | Payload field | May have to read many candidates before sorting |
+| `findTop5ByIdStartsWithOrderByPriorityDesc("acct-")` | ID filter + payload sort | "Top 5" **does not guarantee only 5 GETs** |
+| `findAll(Sort.by("label"))` | Payload sort across whole keyspace | Likely reads many secrets; unsuitable for large keyspaces |
 
-**Phân trang không có nghĩa Vault chỉ đọc 20/`pageSize` key**. Nếu bạn sort theo field của secret, ứng dụng không thể biết item nào đứng đầu nếu chưa nắm được dữ liệu để so sánh.
+**Pagination does not mean Vault only reads 20/`pageSize` keys**. If you sort by a secret field, the application cannot know which items rank highest without inspecting the data to compare them.
 
-### 5.1. Tránh hiểu nhầm query method
+### 5.1. Avoid misinterpreting query method names
 
-Trong RDBMS, `WHERE priority >= 5 ORDER BY priority DESC LIMIT 5` thường được đẩy xuống database, nhất là khi có index. Vault KV **không có query planner/index đó**. Khi sử dụng Spring Data Vault Repository, tên method trông giống Spring Data JPA nhưng ngữ nghĩa thực thi phải tuân theo tính năng KV: predicate dựa trên ID, còn sorting/paging phần lớn được xử lý trong lớp repository.
+In an RDBMS, `WHERE priority >= 5 ORDER BY priority DESC LIMIT 5` is typically pushed down to the database, especially with an index. Vault KV **has no such query planner or index**. When using Spring Data Vault Repository, method names resemble Spring Data JPA, yet execution semantics remain bound by KV capabilities: predicates apply to IDs, while sorting and paging occur largely inside the repository layer.
 
-## 6. Chi phí đọc khóa: mô hình để dự toán
+## 6. Key-Read Cost: An Estimation Model
 
-Gọi:
+Let:
 
-- `N`: số key trong keyspace mà thao tác LIST có thể trả về.
-- `M`: số ứng viên còn lại sau khi áp điều kiện ID.
-- `P`: kích thước trang cần lấy.
-- `L`: số request LIST thực tế.
-- `R`: số request GET dữ liệu secret thực tế.
-- `t_list`, `t_get`: latency điển hình của LIST và GET.
+- `N`: number of keys in the keyspace that LIST may return.
+- `M`: number of candidates remaining after applying the ID predicate.
+- `P`: requested page size.
+- `L`: actual number of LIST requests.
+- `R`: actual number of secret data GET requests.
+- `t_list`, `t_get`: typical latencies of LIST and GET.
 
-Một mô hình trực giác:
+An intuitive model:
 
 ```text
-Chi phí request ≈ L + R
-Chi phí dữ liệu ≈ danh sách N tên key + tổng payload của R secret
+Request cost ≈ L + R
+Data cost    ≈ list of N key names + combined payload of R secrets
 
-Nếu GET chạy tuần tự:
-  latency gần đúng ≈ L * t_list + R * t_get + xử lý phía Java
+If GETs run sequentially:
+  approximate latency ≈ L * t_list + R * t_get + Java-side processing
 
-Nếu có đồng thời:
-  latency khác, nhưng R request vẫn tiêu thụ tải phía Vault.
+If concurrent:
+  wall-clock latency differs, yet R requests still consume Vault load.
 ```
 
-Đây là **mô hình dự toán**, không phải công thức ràng buộc implementation. Các yếu tố khác còn có TLS, authentication/token renewal, Vault storage latency, retry và thời gian chuyển đổi JSON.
+This is an **estimation model**, not an implementation-binding formula. Other factors include TLS, authentication/token renewal, Vault storage latency, retries, and JSON conversion time.
 
-Ví dụ minh họa hoàn toàn giả định:
+Purely hypothetical illustration:
 
-| Phép đọc | `N` | `P` | `R` minh họa | Ý nghĩa |
+| Read Operation | `N` | `P` | Illustrative `R` | Meaning |
 |---|---:|---:|---:|---|
-| Lấy `findById("acct-001")` | Không cần list toàn bộ | 1 | 1 | Đọc đúng key |
-| Trang 1 theo ID | 2.000 | 20 | Có thể gần số phần tử trang, tùy cách triển khai | LIST vẫn phải xét keyspace rộng |
-| Trang 1 theo `priority` | 2.000 | 20 | Có thể lên tới số ứng viên cần so sánh | Sort theo payload tốn thêm GET |
-| `findAll(Sort.by("label"))` | 2.000 | Không giới hạn | Có thể xấp xỉ 2.000 | Tránh tải toàn bộ secret để tạo UI |
+| `findById("acct-001")` | No full list needed | 1 | 1 | Reads exact key |
+| Page 1 by ID | 2,000 | 20 | Can be close to page size, depending on implementation | LIST still scans wide keyspace |
+| Page 1 by `priority` | 2,000 | 20 | Up to all candidates needing comparison | Payload sorting adds GETs |
+| `findAll(Sort.by("label"))` | 2,000 | Unbounded | Potentially around 2,000 | Avoid loading every secret just for a UI |
 
-Nếu giả định mỗi GET mất trung bình 15 ms và thực hiện tuần tự 2.000 GET thì riêng phần GET đã tương đương **30 giây**. Đây là phép tính minh họa, **không phải số đo Vault**. Thực tế cần đo số request, latency, concurrency và tốc độ xử lý trên phiên bản đang triển khai.
+If each GET averages 15 ms and 2,000 GETs run sequentially, the GETs alone take **30 seconds**. That calculation is illustrative, **not a Vault benchmark**. Always measure actual request counts, latency, concurrency, and throughput on your target deployment.
 
-### 6.1. Page, Slice và việc đếm
+### 6.1. Page, Slice, and counting
 
-`Page<T>` thường chứa thông tin tổng số phần tử để hiển thị số trang; việc xác định tổng số trong KV có thể yêu cầu quét/liệt kê ID của context. `Slice<T>` về mặt khái niệm chỉ quan tâm còn trang kế tiếp, nhưng không được mặc định rằng một phương thức trả `Slice` hoặc `List` sẽ giúp Vault **tránh LIST hoặc GET**. Tối ưu thực thi phụ thuộc repository implementation và query thực tế.
+`Page<T>` typically carries total element counts to render page numbers; computing totals in KV may require scanning/listing context IDs. `Slice<T>` conceptually only checks whether a next page exists, though you must never assume returning `Slice` or `List` automatically lets Vault **skip LIST or GET calls**. Execution optimization depends on the repository implementation and exact query.
 
-## 7. Cách giảm chi phí trong thiết kế
+## 7. Design Techniques to Reduce Cost
 
-### 7.1. Dùng truy cập trực tiếp khi biết ID
+### 7.1. Use direct lookup when the ID is known
 
-Nếu nghiệp vụ đã biết key, ưu tiên:
+When the business flow already knows the key, prefer:
 
 ```java
 repository.findById("acct-001");
 ```
 
-Điều này tránh nhu cầu chọn key từ một tập lớn. Khi cần truy cập bí mật theo định danh workload, kho KV thường phù hợp hơn mô hình duyệt mọi account.
+This avoids picking keys out of a large set. When accessing secrets by workload identifier, a KV store fits direct lookups far better than scanning every account.
 
-### 7.2. Thiết kế keyspace hẹp và có mục đích
+### 7.2. Design narrow, purposeful keyspaces
 
-Thay vì gom tất cả secret vào `accounts/` với hàng chục nghìn key, có thể phân chia theo domain, môi trường hoặc chủ sở hữu:
+Instead of dumping tens of thousands of keys into `accounts/`, partition by domain, environment, or owner:
 
 ```text
 kv-lab/
@@ -298,38 +298,38 @@ kv-lab/
       acct-201
 ```
 
-Khi sử dụng `@Secret`/repository, nên chọn keyspace phù hợp với ngữ cảnh dữ liệu, và khi cần phân cấp sâu cần xác nhận cách ánh xạ path trong phiên bản Spring Vault đang dùng. **Chỉ thêm prefix vào ID nhưng vẫn LIST cả một keyspace lớn có thể không giảm số tên key phải đọc**, bởi Vault trả danh sách theo folder path chứ không có filter `startswith` phía server.
+When using `@Secret`/repositories, pick keyspaces aligned with data context, and if deep hierarchies are needed, verify how paths map in your Spring Vault version. **Simply adding a prefix to IDs while still LISTing one giant keyspace may not reduce key names returned**, because Vault lists by folder path rather than evaluating server-side `startswith` filters.
 
-### 7.3. Tách index tra cứu khỏi Vault
+### 7.3. Separate search indexes from Vault
 
-Nếu ứng dụng phải tìm hàng nghìn bản ghi theo `priority`, `createdAt` hoặc nhiều thuộc tính:
+If the application must search thousands of records by `priority`, `createdAt`, or multiple attributes:
 
-1. Lưu **dữ liệu tra cứu không nhạy cảm** (ID, nhóm, trạng thái, thứ tự) trong database/index phù hợp.
-2. Dùng index server-side để lọc/sắp xếp/phân trang ID.
-3. Chỉ đọc bí mật từ Vault theo **những ID được phép hiển thị/sử dụng**.
-4. Đảm bảo ACL Vault vẫn kiểm tra quyền truy cập thực tế; index không phải quyền đọc secret.
+1. Store **non-sensitive lookup metadata** (ID, group, status, rank) in a suitable database/index.
+2. Use server-side indexes to filter, sort, and paginate IDs.
+3. Read secrets from Vault only for **the IDs authorized for display or use**.
+4. Ensure Vault ACLs still enforce real access boundaries; an index never grants secret-reading privileges.
 
-Ví dụ:
+Example:
 
 ```text
 Client -> Search API -> Database index
-                      -> 20 IDs của trang
-                      -> Vault GET 20 key theo ID và ACL
-                      -> DTO an toàn
+                      -> 20 IDs for the page
+                      -> Vault GET 20 keys by ID and ACL
+                      -> Safe DTO
 ```
 
-Cần kế hoạch đồng bộ khi key bị xóa, thay version hoặc chuyển namespace; index không được giữ bản sao password/token/khóa riêng. Với yêu cầu chỉ xem metadata, có thể **không cần đọc payload bí mật** ở bước hiển thị danh sách.
+Plan synchronization when keys are deleted, rotated, or moved across namespaces; the index must never hold copies of passwords, tokens, or private keys. For views showing only metadata, you may **skip fetching secret payloads** during list rendering altogether.
 
-### 7.4. Giới hạn đầu vào từ API và không giả định cache là miễn phí
+### 7.4. Bound API inputs and never assume caching is free
 
-- Đặt `maxPageSize`, ví dụ 20–50 theo ngân sách request, giới hạn số lần gọi và concurrency.
-- Validate `page >= 0`, `size > 0`, chỉ cho phép sort theo những field xác định.
-- Không cho client tùy ý truyền `Sort` để kích hoạt quét và đọc cả secret theo field bất kỳ.
-- Cache metadata/ID khi thích hợp, nhưng **không cache toàn bộ secret** tùy tiện. Cache phải có TTL, kiểm soát quyền và quy trình xóa khi secret đổi/thu hồi.
+- Set a `maxPageSize`, e.g., 20–50 aligned with your request budget, limiting call counts and concurrency.
+- Validate `page >= 0`, `size > 0`, and restrict sorting to an allowlist of approved fields.
+- Never let clients pass arbitrary `Sort` parameters that trigger scanning and reading all secrets by an unindexed field.
+- Cache metadata/IDs when appropriate, yet **never cache full secrets indiscriminately**. Any cache requires TTLs, access control, and invalidation when secrets change or are revoked.
 
-## 8. ACL và bảo mật khi cần LIST + GET
+## 8. ACLs and Security When LIST + GET Are Needed
 
-Policy chỉ đọc một key:
+Policy to read a single key:
 
 ```hcl
 path "kv-lab/data/accounts/acct-001" {
@@ -337,29 +337,29 @@ path "kv-lab/data/accounts/acct-001" {
 }
 ```
 
-Policy này **không đủ** cho query cần liệt kê mọi key dưới `accounts/`. Với **KV v2**, cần quyền LIST trên metadata folder và quyền đọc data theo phạm vi thực tế:
+This policy is **insufficient** for queries that enumerate keys under `accounts/`. On **KV v2**, you need LIST permission on the metadata folder and read permission scoped to the actual data paths:
 
 ```hcl
-# Chỉ dùng nếu workload được phép liệt kê các key thuộc accounts.
+# Use only if the workload is permitted to list keys under accounts.
 path "kv-lab/metadata/accounts" {
   capabilities = ["list"]
 }
 
-# Chỉ cấp quyền read đúng phạm vi nghiệp vụ.
+# Grant read only to the authorized business scope.
 path "kv-lab/data/accounts/*" {
   capabilities = ["read"]
 }
 ```
 
-Đây là policy **minh họa cho môi trường cô lập**; trong production cần thu hẹp keyspace và identity phù hợp. Đừng cấp wildcard chỉ để “làm paging chạy được” nếu workload chỉ cần một secret theo ID.
+This policy is **illustrative for an isolated environment**; in production, narrow the keyspace and identity tightly. Never add wildcards just to "get paging working" if a workload only needs one secret by ID.
 
-Spring Vault Repository xác định mount thông qua `sys/internal/ui/mounts/...`; bảo đảm đường lookup này hoạt động theo cấu hình Vault và policy hiện tại, nếu không repository có thể lỗi ngay trước khi đọc dữ liệu. Khi cần đi qua thư mục con, quyền LIST của các thư mục cấp dưới cũng phải được xem xét.
+Spring Vault Repository detects mounts via `sys/internal/ui/mounts/...`; ensure this lookup path works under your Vault config and active policy, or the repository may fail before reading data. When traversing subfolders, evaluate LIST permissions on child folders too.
 
-**Cảnh báo từ Vault:** LIST không áp dụng lọc trả về key name theo policy của từng key. Một token chỉ có quyền READ một số key nhưng được phép LIST folder có thể vẫn nhìn thấy tên của key khác. Vì vậy, tránh đặt email, số định danh, thông tin tài chính hoặc secrets trong **tên key**, và tách folder theo ranh giới quyền.
+**Vault warning:** LIST does not filter returned key names based on per-key policies. A token allowed to READ only certain keys while permitted to LIST a folder can still see the names of other keys. Therefore, avoid putting emails, ID numbers, financial details, or secrets in **key names**, and split folders along authorization boundaries.
 
-### 8.1. Không làm lộ secret khi trả kết quả phân trang
+### 8.1. Avoid leaking secrets in paged responses
 
-`Page<AccountSecret>` là đối tượng chứa entity được đọc từ Vault. Nếu entity thật chứa `password` hoặc `apiKey`, việc trả nguyên `Page` ra REST controller có thể làm lộ dữ liệu. Chỉ dùng các field được phê duyệt:
+`Page<AccountSecret>` holds entities read from Vault. If the real entity includes `password` or `apiKey`, returning `Page` straight from a REST controller risks leaking sensitive data. Expose only approved fields:
 
 ```java
 public record AccountSummary(String id, String label) {}
@@ -373,49 +373,49 @@ public Page<AccountSummary> summaries(int page, int size) {
 }
 ```
 
-Đoạn code minh họa transformation; **`Page.map(...)` không làm giảm các request Vault đã phát sinh** vì lúc đó repository đã truy vấn xong. Hãy đưa kiểm soát truy cập và danh sách metadata phù hợp lên **trước** lúc GET bí mật nếu cần thực sự tiết kiệm I/O.
+This snippet illustrates transformation; **`Page.map(...)` does not reduce Vault requests already made**, since the repository has already executed the query by then. Move access checks and metadata listing **ahead** of secret GETs if you genuinely need to save I/O.
 
-## 9. Thực hành trên Vault dev/test với KV v2
+## 9. Hands-On with KV v2 in Dev/Test Vault
 
-Các lệnh dưới đây chỉ dành cho **Vault thử nghiệm cô lập**. Chỉ bật mount khi chưa tồn tại, không sửa hay xóa dữ liệu production.
+The commands below are strictly for an **isolated test Vault**. Enable the mount only if it does not exist, and never alter or delete production data.
 
 ```bash
-# Một lần trong môi trường test chưa có kv-lab.
+# Once in a test environment without kv-lab yet.
 vault secrets enable -path=kv-lab -version=2 kv
 
-# Hai bản ghi giả. Trong production, tránh truyền secret thật qua shell args.
+# Two dummy records. In production, avoid passing real secrets via shell args.
 vault kv put -mount=kv-lab accounts/acct-001 \
   label="Test account A" priority=3
 
 vault kv put -mount=kv-lab accounts/acct-002 \
   label="Test account B" priority=8
 
-# LIST tên key, không phải lấy các payload.
+# LIST key names, not payloads.
 vault kv list -mount=kv-lab accounts/
 
-# GET từng payload khi cần.
+# GET individual payloads when needed.
 vault kv get -mount=kv-lab accounts/acct-001
 ```
 
-Các lệnh `vault kv put` này cho phép quan sát KV list/read độc lập với repository mapping; với kiểm thử repository đầy đủ, có thể **dùng `repository.save(...)` để tạo fixture** do Spring Data Converter quản lý, bảo đảm định dạng lưu phù hợp.
+These `vault kv put` commands let you observe KV list/read independently of repository mapping; for full repository testing, you can **seed fixtures with `repository.save(...)`** managed by Spring Data Converter to guarantee the expected storage format.
 
-Nếu dùng role Spring Vault Repository để tạo fixture từ code, token lab phải có `create`/`update` phù hợp với `kv-lab/data/accounts/*`. Trong runtime production **chỉ đọc**, không cấp các quyền ghi này. Test cần có bước dọn fixture theo đúng semantics KV v2: xóa phiên bản mới nhất thường là soft delete; không dùng destroy bừa bãi.
+If a Spring Vault Repository role seeds fixtures from code, the lab token needs `create`/`update` on `kv-lab/data/accounts/*`. In **read-only** production runtimes, omit those write permissions. Tests should include fixture cleanup matching KV v2 semantics: deleting the latest version is usually a soft delete; avoid indiscriminate `destroy`.
 
-### 9.1. Quan sát đường đi của request
+### 9.1. Observing request paths
 
-Trong môi trường test, đo:
+In the test environment, measure:
 
-- **Số request LIST** vào `kv-lab/metadata/accounts`.
-- **Số request GET** vào `kv-lab/data/accounts/*`.
-- Thời gian phản hồi của từng API và tổng thời gian của lời gọi repository.
-- Số key trong keyspace, `page`/`size` và sort field (không chứa bí mật).
-- Tỷ lệ lỗi 403/404, timeout, 5xx, token renewal hoặc request bị retry.
+- **LIST request count** to `kv-lab/metadata/accounts`.
+- **GET request count** to `kv-lab/data/accounts/*`.
+- Per-API response times and total duration of the repository call.
+- Key count in the keyspace, `page`/`size`, and sort field (excluding secrets).
+- Rates of 403/404 errors, timeouts, 5xx responses, token renewals, and retried requests.
 
-Không log `X-Vault-Token`, toàn bộ `VaultResponse`, password/API key hoặc payload repository entity. Vault audit log và HTTP client metrics cần tuân thủ chính sách bảo mật; không đưa identifier nhạy cảm vào metric label có cardinality lớn.
+Never log `X-Vault-Token`, raw `VaultResponse` objects, passwords/API keys, or repository entity payloads. Vault audit logs and HTTP client metrics must follow security policies; keep sensitive or high-cardinality identifiers out of metric labels.
 
-## 10. Kiểm thử chi phí thực tế thay vì suy từ tên phương thức
+## 10. Testing Actual Cost Instead of Guessing from Method Names
 
-Một test chức năng có thể xác minh phân trang theo ID:
+A functional test can verify ID-ordered pagination:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -438,8 +438,8 @@ class VaultRepositoryPagingIT {
 
     @Test
     void readsFirstPageInDeterministicIdOrder() {
-        // Fixture đã được tạo riêng bằng repository.save(...)
-        // trong Vault test, với ít nhất acct-001 và acct-002.
+        // Fixtures created separately via repository.save(...)
+        // in test Vault, including at least acct-001 and acct-002.
         Page<AccountSecret> page = repository.findAll(
                 PageRequest.of(0, 2, Sort.by("id").ascending()));
 
@@ -454,32 +454,32 @@ class VaultRepositoryPagingIT {
 }
 ```
 
-Test phải chạy trên **keyspace test cô lập**, không có bản ghi từ worker khác. `@SpringBootTest` yêu cầu context đã cấu hình `VaultTemplate`, auth, TLS, repositories và chính sách KV v2 phù hợp. Test trên chứng minh kết quả dữ liệu; **chưa chứng minh chi phí thấp**.
+The test must run against an **isolated test keyspace** with no records from other workers. `@SpringBootTest` requires a context configured with `VaultTemplate`, auth, TLS, repositories, and matching KV v2 policies. This test verifies data correctness; **it does not prove low cost**.
 
-Để kiểm tra hiệu năng, hãy dựng kịch bản có thể tái lập (ví dụ 50, 500 rồi 2.000 key giả), đo LIST/GET và latency ở từng cách đọc:
+To evaluate performance, build reproducible scenarios (e.g., 50, 500, then 2,000 dummy keys) and measure LIST/GET counts and latency across access patterns:
 
-| Test | Truy vấn | Điều cần quan sát |
+| Test | Query | What to Observe |
 |---|---|---|
-| T1 | `findById("acct-001")` | Direct GET, không cần toàn bộ keyspace |
-| T2 | `findAll(PageRequest.of(0, 20, Sort.by("id")))` | List ID và số GET thực tế |
-| T3 | `findAll(PageRequest.of(0, 20, Sort.by("priority")))` | Chi phí sort theo payload so với ID |
-| T4 | `findTop5ByIdStartsWithOrderByPriorityDesc("acct-")` | `Top5` có thực sự giảm GET hay không |
-| T5 | Trang `page=0` và `page=50` | Hiệu ứng offset lớn |
-| T6 | Người dùng thêm/bớt key giữa hai request page | Tính ổn định của kết quả |
-| T7 | Token chỉ có GET, không có LIST metadata | Repository query thất bại đúng theo ACL |
-| T8 | LIST được phép, READ một số ID bị 403 | Không trả kết quả “thành công” một phần một cách âm thầm |
-| T9 | Vault timeout/5xx hoặc token hết hạn | Retry hữu hạn, tránh bão LIST + GET |
-| T10 | Logging/Actuator/controller | Không tiết lộ tên key nhạy cảm hay payload secret |
+| T1 | `findById("acct-001")` | Direct GET without scanning the whole keyspace |
+| T2 | `findAll(PageRequest.of(0, 20, Sort.by("id")))` | ID listing and actual GET count |
+| T3 | `findAll(PageRequest.of(0, 20, Sort.by("priority")))` | Payload sort cost compared to ID sort |
+| T4 | `findTop5ByIdStartsWithOrderByPriorityDesc("acct-")` | Whether `Top5` actually reduces GETs |
+| T5 | `page=0` vs. `page=50` | Impact of large offsets |
+| T6 | Adding/removing keys between two page requests | Stability of paged results |
+| T7 | Token with GET only, no metadata LIST | Repository query fails properly per ACL |
+| T8 | LIST allowed, READ on some IDs returns 403 | Never silently return a partial "successful" result |
+| T9 | Vault timeout/5xx or expired token | Bounded retries; avoid LIST + GET storms |
+| T10 | Logging/Actuator/controller | Never expose sensitive key names or secret payloads |
 
-Dùng đo từ Vault audit/metrics và HTTP client instrumentation trong môi trường thử nghiệm, hoặc một proxy test đếm request đã được bảo vệ; **không căn cứ duy nhất vào `Page.getSize()`** để kết luận chỉ đọc `pageSize` secret.
+Use Vault audit/metrics and HTTP client instrumentation in the test environment, or a protected request-counting test proxy; **never rely solely on `Page.getSize()`** to assume only `pageSize` secrets were read.
 
-## 11. Thứ tự sắp xếp và tính ổn định giữa các trang
+## 11. Sort Order and Cross-Page Stability
 
-### 11.1. Thứ tự tự nhiên của Vault không phải hợp đồng paging
+### 11.1. Vault's natural order is not a paging contract
 
-Vault LIST trả tên key nhưng ứng dụng không nên giả định thứ tự tự nhiên sẽ ổn định và phù hợp để phân trang. Spring Vault Repository có logic xử lý sorting/paging phía client nhằm hạn chế phụ thuộc vào thứ tự Vault trả về.
+Vault LIST returns key names, yet applications must not assume its natural order is stable or suitable for paging. Spring Vault Repository applies client-side sorting/paging logic to reduce reliance on Vault's return order.
 
-Nếu sort theo một field có **nhiều giá trị trùng nhau** như `priority`, cần cân nhắc thêm khóa phụ duy nhất như ID để đạt thứ tự xác định, khi phiên bản repository và cú pháp sort hỗ trợ:
+When sorting by a field with **duplicate values** like `priority`, add a unique tie-breaker such as ID for deterministic ordering when supported by your repository version and sort syntax:
 
 ```java
 Sort order = Sort.by(
@@ -487,49 +487,49 @@ Sort order = Sort.by(
         Sort.Order.asc("id"));
 ```
 
-Dù có thứ tự xác định, **offset paging không phải snapshot transaction**. Nếu key được thêm, xóa hoặc thay đổi `priority` giữa hai lần yêu cầu, phần tử có thể dịch trang và UI có thể gặp lặp/bỏ sót. Đối với kho lớn và thay đổi thường xuyên, nên dùng một index có hỗ trợ cursor/snapshot rõ ràng hoặc thiết kế truy cập bằng ID.
+Even with deterministic ordering, **offset paging is not a snapshot transaction**. If keys are added, deleted, or change `priority` between requests, items can shift across pages and UIs can show duplicates or gaps. For large, frequently changing stores, use an index supporting explicit cursors/snapshots or design direct ID lookups.
 
-### 11.2. Không nhầm paging entity với paging revision
+### 11.2. Do not confuse entity paging with revision paging
 
-KV v2 lưu **nhiều version của một key**. Spring Vault còn hỗ trợ `RevisionRepository` để lấy lịch sử phiên bản của **một entity**. Paging `findRevisions(id, Pageable)` thuộc bài toán duyệt các revision của **một ID**, khác với `findAll(Pageable)` để phân trang **nhiều entity/key**. Cả hai vẫn cần quyền và chi phí đọc phù hợp; không coi revision history là một index để tìm entity theo payload.
+KV v2 stores **multiple versions of one key**. Spring Vault also supports `RevisionRepository` to fetch version history for **a single entity**. Paging `findRevisions(id, Pageable)` iterates revisions of **one ID**, distinct from `findAll(Pageable)` paging across **multiple entities/keys**. Both still require proper permissions and read budgets; never treat revision history as an index for searching entities by payload.
 
-## 12. Khi nào nên dùng Vault Repository, khi nào không?
+## 12. When to Use Vault Repository vs. When Not To?
 
-| Nhu cầu | Quyết định thực tế |
+| Need | Practical Decision |
 |---|---|
-| Một số ít config/credential theo ID ổn định | Vault Repository hoặc `VaultTemplate` đều phù hợp |
-| CRUD đối tượng dạng KV và cần mapping Java tiện dụng | Vault Repository là abstraction hữu ích |
-| Tìm kiếm, lọc theo nhiều trường payload, sort theo ngày/priority với hàng nghìn key | Dùng database/search index cho metadata; Vault giữ secret |
-| Chỉ muốn xem list tên key | Cân nhắc `VaultTemplate.list(...)` với ACL LIST thay vì đọc mọi secret |
-| API public trả `Page<Credentials>` | Không an toàn khi entity chứa secret; chỉ trả DTO/metadata đã kiểm soát |
-| WebFlux high-throughput | Repository/VaultTemplate là API đồng bộ; tránh chạy trực tiếp trên event loop |
-| Nhiều tenant với quyền truy cập khác nhau | Phân chia keyspace/namespace, ACL và index theo tenant; không chỉ lọc ID phía client |
+| A handful of configs/credentials with stable IDs | Either Vault Repository or `VaultTemplate` works well |
+| CRUD on KV objects needing convenient Java mapping | Vault Repository is a helpful abstraction |
+| Search, multi-field payload filters, sorting by date/priority across thousands of keys | Use a database/search index for metadata; keep secrets in Vault |
+| Only listing key names | Consider `VaultTemplate.list(...)` with LIST ACL instead of reading every secret |
+| Public API returning `Page<Credentials>` | Unsafe when entities hold secrets; return controlled DTOs/metadata only |
+| High-throughput WebFlux | Repository/VaultTemplate are synchronous APIs; avoid calling directly on event loops |
+| Multiple tenants with distinct access rights | Separate keyspaces/namespaces, ACLs, and indexes per tenant; never rely solely on client-side ID filtering |
 
-**Quy tắc lựa chọn:** nếu mục tiêu chính là **lấy đúng một secret khi biết key**, Vault KV rất phù hợp. Nếu mục tiêu chính là **truy vấn nhiều bản ghi có filter/sort/pagination linh hoạt**, nên để một hệ thống được thiết kế cho query làm phần index và chỉ dùng Vault làm nguồn bí mật có phân quyền.
+**Rule of thumb:** when the main goal is **fetching a specific secret given a known key**, Vault KV fits well. When the main goal is **querying many records with flexible filtering, sorting, and pagination**, let a query-oriented datastore handle indexing and keep Vault as the authorized source of secrets.
 
-## 13. Câu hỏi tự kiểm tra
+## 13. Self-Check Questions
 
-**Câu 1.** Vì sao `findAll(PageRequest.of(0, 20, Sort.by("priority")))` không bảo đảm chỉ có 20 GET tới Vault?
+**Question 1.** Why does `findAll(PageRequest.of(0, 20, Sort.by("priority")))` not guarantee only 20 GETs to Vault?
 
-**Trả lời:** `priority` nằm trong nội dung các secret; LIST chỉ trả tên key. Để biết 20 phần tử có priority cao nhất, repository có thể phải đọc nhiều ứng viên trước khi sort.
+**Answer:** `priority` lives inside secret payloads, while LIST returns only key names. To find the top 20 items by priority, the repository may have to read many candidates before sorting.
 
-**Câu 2.** Với KV v2, ACL nào cần cho `LIST accounts/` và ACL nào cho `GET acct-001`?
+**Question 2.** On KV v2, which ACL is needed for `LIST accounts/` and which for `GET acct-001`?
 
-**Trả lời:** LIST dùng `kv-lab/metadata/accounts` với capability `list`, còn GET dữ liệu dùng `kv-lab/data/accounts/acct-001` với capability `read`.
+**Answer:** LIST uses `kv-lab/metadata/accounts` with capability `list`, while data GET uses `kv-lab/data/accounts/acct-001` with capability `read`.
 
-**Câu 3.** Có thể viết `findByPriorityGreaterThan(5)` và mong Vault truy vấn server-side không?
+**Question 3.** Can you write `findByPriorityGreaterThan(5)` and expect Vault to query server-side?
 
-**Trả lời:** Không. Query derivation của Spring Vault Repository chỉ hỗ trợ predicate trên trường ID; Vault KV không có query engine cho `priority`.
+**Answer:** No. Spring Vault Repository query derivation supports predicates only on the ID field; Vault KV has no query engine for `priority`.
 
-**Câu 4.** Spring Data 3.x có `PagingAndSortingRepository` tự kế thừa `CrudRepository` không?
+**Question 4.** In Spring Data 3.x, does `PagingAndSortingRepository` automatically extend `CrudRepository`?
 
-**Trả lời:** Không. Nếu cần cả CRUD và paging/sorting, khai báo đồng thời hai interface hoặc repository fragment phù hợp với phiên bản Spring Data đang dùng.
+**Answer:** No. If you need both CRUD and paging/sorting, declare both interfaces or the appropriate repository fragments for your Spring Data version.
 
-**Câu 5.** Một trang đã sort theo ID có thể bị đổi phần tử khi một key mới được thêm giữa hai request page không?
+**Question 5.** Can an ID-sorted page shift items if a new key is inserted between two page requests?
 
-**Trả lời:** Có. Sắp xếp ổn định không tương đương snapshot transaction; offset paging vẫn bị ảnh hưởng bởi thay đổi dữ liệu giữa các lần truy vấn.
+**Answer:** Yes. Deterministic sorting is not a transactional snapshot; offset paging is still affected by data changes between queries.
 
-## 14. Tài liệu tham khảo
+## 14. References
 
 - [Spring Vault – Vault Repositories: Queries, Sorting and Paging](https://docs.spring.io/spring-vault/reference/vault/vault-repositories.html)
 - [Spring Vault – @Secret annotation](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/repository/mapping/Secret.html)
@@ -537,4 +537,4 @@ KV v2 lưu **nhiều version của một key**. Spring Vault còn hỗ trợ `Re
 - [HashiCorp Vault – KV v2 API: List secrets](https://developer.hashicorp.com/vault/api-docs/secret/kv/kv-v2)
 - [HashiCorp Vault – ACL Policies](https://developer.hashicorp.com/vault/docs/concepts/policies)
 
-**Ghi nhớ:** Spring Vault Repository hỗ trợ `Pageable` và `Sort` ở tầng Spring Data, nhưng Vault KV chỉ có **LIST tên key và READ theo path**. Lọc theo ID, sắp xếp và phân trang có thể kéo theo nhiều request; đặc biệt sort theo trường payload có thể phải đọc nhiều secret trước khi trả một trang nhỏ. Hãy đo số LIST/GET, thu hẹp keyspace, ưu tiên truy cập trực tiếp bằng ID và dùng index bên ngoài nếu cần truy vấn quy mô lớn.
+**Key takeaway:** Spring Vault Repository supports `Pageable` and `Sort` at the Spring Data layer, yet Vault KV provides only **LIST key names and path-based READs**. ID filtering, sorting, and paging can trigger multiple requests; in particular, sorting by payload fields may require reading many secrets just to return one small page. Measure LIST/GET counts, narrow keyspaces, prefer direct lookups by ID, and use an external index for large-scale queries.

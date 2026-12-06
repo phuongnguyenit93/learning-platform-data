@@ -1,14 +1,14 @@
-# Timeout, thử lại, tính lũy đẳng và nguy cơ lặp tác dụng nghiệp vụ
+# Timeouts, Retries, Idempotency, and the Risk of Duplicate Business Side Effects
 
-Trong tích hợp SOAP qua HTTP(S), một lời gọi `WebServiceTemplate.marshalSendAndReceive(...)` có thể thất bại vì kết nối chậm, server xử lý lâu, kết nối bị ngắt giữa chừng hoặc response không đến được client. Một câu hỏi đặc biệt nguy hiểm xuất hiện: **Nếu client không nhận được phản hồi, server có thật sự chưa thực hiện nghiệp vụ không?** Câu trả lời là **không thể suy ra chỉ từ timeout**.
+In SOAP over HTTP(S) integrations, a `WebServiceTemplate.marshalSendAndReceive(...)` call can fail due to slow connections, slow server processing, mid-flight disconnects, or dropped responses. A particularly dangerous question arises: **If the client never received a reply, does that mean the server never executed the business action?** The answer is **you cannot infer that from a timeout alone**.
 
-Bài thuộc chương **HTTP và kết nối** của module `SPRING_WEB_SERVICES`. Ta sẽ phân biệt các loại timeout, xác định giai đoạn có thể phát sinh tác dụng nghiệp vụ, chọn điều kiện retry có giới hạn, thiết kế **idempotency key** và cơ chế chống thực thi trùng ở server, xử lý SOAP Fault/HTTP error, bảo vệ giao dịch với JDBC/transactional outbox và kiểm thử liên thông với XSD/WSDL, JAXB, SOAP client, interceptor, WS-Security và chứng chỉ.
+This lesson belongs to the **HTTP and Connections** chapter of the `SPRING_WEB_SERVICES` module. We will distinguish timeout types, identify which stages can produce business side effects, choose bounded retry conditions, design **idempotency keys** and server-side deduplication, handle SOAP Faults and HTTP errors, protect transactions with JDBC/transactional outbox, and run interoperability tests covering XSD/WSDL, JAXB, SOAP clients, interceptors, WS-Security, and certificates.
 
-> **Nguyên tắc trung tâm:** **Timeout không phải bằng chứng server chưa xử lý request. Retry không phải thao tác an toàn mặc định.** Với operation tạo đơn, chuyển tiền, hủy đơn hoặc gửi yêu cầu tới đối tác, muốn thử lại an toàn cần có **hợp đồng lũy đẳng, khóa định danh ổn định và cơ chế deduplication ở nơi phát sinh tác dụng nghiệp vụ**.
+> **Core principle:** **A timeout is not proof the server never processed the request. Retrying is not safe by default.** For operations that create orders, transfer funds, cancel orders, or trigger partner actions, safe retries require an **idempotency contract, a stable identifier key, and deduplication wherever business side effects occur**.
 
-## 1. Câu chuyện mở đầu: client timeout, server vẫn tạo đơn
+## 1. Opening Story: Client Times Out, Server Still Creates the Order
 
-Giả sử một client SOAP gọi operation `CreateOrder`:
+Suppose a SOAP client calls `CreateOrder`:
 
 ```mermaid
 sequenceDiagram
@@ -18,111 +18,111 @@ sequenceDiagram
     participant S as Spring-WS server
     participant D as Database
     C->>G: CreateOrder(requestId=R-101)
-    G->>S: Chuyển request
+    G->>S: Forward request
     S->>D: INSERT order 9001
-    D-->>S: COMMIT thành công
+    D-->>S: COMMIT succeeded
     S-->>G: CreateOrderResponse(orderId=9001)
-    Note over G,C: Kết nối đứt / response thất lạc
-    G--xC: Không trả được phản hồi
-    Note over C: Read timeout, không biết kết quả
-    C->>G: Retry cùng operation
-    G->>S: CreateOrder(requestId mới?)
+    Note over G,C: Connection drops / response lost
+    G--xC: Fails to deliver response
+    Note over C: Read timeout, outcome unknown
+    C->>G: Retry same operation
+    G->>S: CreateOrder(new requestId?)
     S->>D: INSERT order 9002
     D-->>S: COMMIT
     S-->>C: CreateOrderResponse(orderId=9002)
 ```
 
-Nếu server không kiểm tra yêu cầu trùng, **một ý định nghiệp vụ có thể tạo hai đơn hàng**. Client cuối cùng nhận response thứ hai và tưởng hệ thống chỉ tạo một đơn, trong khi đơn đầu đã tồn tại.
+If the server does not check for duplicate requests, **one business intent can create two orders**. The client ultimately receives the second response and assumes only one order exists, while the first order already sits in the database.
 
-Tác dụng lặp không chỉ là thêm một bản ghi:
+Duplicate side effects go beyond an extra database row:
 
-- Thu tiền hai lần hoặc phát hai lệnh thanh toán.
-- Giảm tồn kho hai lần.
-- Gửi email/SMS hai lần.
-- Đẩy hai sự kiện vào hàng đợi và gây tác dụng dây chuyền.
-- Hủy/ghi đè trạng thái trên một hệ thống thứ ba.
-- Tạo hai yêu cầu cấp phát tài nguyên cho cùng khách hàng.
+- Charging a customer twice or issuing two payment transfers.
+- Decrementing inventory twice.
+- Sending duplicate emails or SMS notifications.
+- Publishing two events to a broker and triggering downstream cascades.
+- Cancelling or overwriting state in a third-party system.
+- Creating two provisioning requests for the same customer.
 
-**Giải quyết gốc rễ không phải tăng read timeout lên vô hạn.** Timeout hợp lý vẫn cần để giới hạn thời gian đợi; **idempotency** mới xử lý trường hợp response bị mất sau khi tác dụng đã commit.
+**The root fix is not setting read timeout to infinity.** Sensible timeouts are still essential to bound waits; **idempotency** is what handles responses lost after effects commit.
 
-## 2. Timeout là gì? Phân loại theo từng giai đoạn
+## 2. What Is a Timeout? Classifying by Stage
 
-Một SOAP call qua HTTPS có thể trải qua DNS, chờ connection pool, tạo socket, TLS handshake, gửi body, server xử lý và nhận response. Mỗi giai đoạn có kiểu giới hạn thời gian riêng.
+A SOAP call over HTTPS traverses DNS, pool wait, socket creation, TLS handshake, body transmission, server processing, and response receipt. Each stage has its own time bound.
 
-| Loại giới hạn | Giai đoạn | Triệu chứng thường gặp | Có thể kết luận server chưa xử lý? |
+| Limit type | Stage | Common symptoms | Can we conclude the server never processed it? |
 | --- | --- | --- | --- |
-| **Pool lease / connection request timeout** | Chờ lấy connection từ pool của HTTP client | Pool cạn, quá nhiều request đồng thời | Thường chưa gửi request qua exchange này, nhưng phải kiểm tra implementation |
-| **Connect timeout** | Thiết lập TCP connection | Không kết nối tới host/port được | Thường chưa gửi SOAP Body; lỗi có thể bị wrap hoặc phát sinh ở proxy |
-| **TLS handshake timeout/failure** | Thiết lập kênh HTTPS an toàn | `SSLHandshakeException`, certificate fail | Thường không gửi SOAP Body đến endpoint, nhưng là lỗi transport chứ không phải SOAP Fault |
-| **Write/send timeout** | Ghi request lên socket/network | Ghi dở request, socket reset | **Không chắc** server nhận được bao nhiêu byte hoặc đã xử lý chưa |
-| **Read/response timeout** | Chờ dữ liệu response | Client đã gửi request rồi không nhận đủ phản hồi | **Không thể kết luận** nghiệp vụ chưa chạy |
-| **Deadline toàn lời gọi** | Giới hạn thời gian end-to-end của một call | Hết ngân sách thời gian dù từng bước chưa timeout | Phải xét giai đoạn thực tế; cancellation không tự rollback server |
-| **Retry budget/deadline tổng** | Bao gồm các lần thử và backoff | Hết ngân sách giao dịch | Không nói gì về trạng thái đã commit ở các lần thử trước |
+| **Pool lease / connection request timeout** | Waiting for a connection from the HTTP client pool | Pool exhausted, excessive concurrency | Usually never sent via this exchange, though verify implementation |
+| **Connect timeout** | Establishing TCP connection | Unable to connect to host/port | Usually SOAP Body not sent; error may be wrapped or occur at proxy |
+| **TLS handshake timeout/failure** | Setting up secure HTTPS channel | `SSLHandshakeException`, certificate failure | Usually no SOAP Body sent to endpoint, yet it is a transport error, not a SOAP Fault |
+| **Write/send timeout** | Writing request onto socket/network | Partial request write, socket reset | **Uncertain** how many bytes arrived or whether processed |
+| **Read/response timeout** | Waiting for response data | Client sent request and never got complete reply | **Cannot conclude** business logic did not run |
+| **Overall call deadline** | End-to-end budget of one call | Time budget expired before step-level timeouts fired | Depends on actual stage; client cancellation does not auto-roll back server |
+| **Total retry budget/deadline** | Covers all attempts and backoff | Transaction budget exhausted | Says nothing about commits from earlier attempts |
 
-Đừng nhầm **connect timeout** với **read timeout**. Một lệnh chậm do database đang xử lý có thể hết read timeout ngay cả khi connect chỉ tốn vài mili giây. Ngược lại, chờ HTTP pool hết chỗ không được chữa bằng tăng thời gian xử lý SQL.
+Never confuse **connect timeout** with **read timeout**. A slow database query can trip read timeout even when TCP connect took 2 ms. Conversely, pool exhaustion cannot be fixed by tuning SQL query time.
 
-### Timeout là giới hạn chờ, không phải distributed transaction rollback
+### A Timeout Is a Wait Limit, Not a Distributed Transaction Rollback
 
-Khi `WebServiceTemplate` báo timeout:
+When `WebServiceTemplate` reports a timeout:
 
-1. Client có thể ngừng chờ hoặc đóng kết nối.
-2. Gateway có thể hủy/chấm dứt đường truyền của mình.
-3. Server **có thể vẫn đang xử lý** hoặc đã commit transaction.
-4. External side effect (email, payment, message broker) có thể đã xảy ra trước khi server ghi nhận kết quả.
-5. Không có cơ chế SOAP/HTTP mặc định nào tự rollback tất cả các hệ thống chỉ vì client timeout.
+1. The client may stop waiting or close its connection.
+2. A gateway may tear down its downstream socket.
+3. The server **may still be processing** or may have already committed its transaction.
+4. External side effects (emails, payments, message brokers) may have fired before the server returned.
+5. No default SOAP/HTTP mechanism automatically rolls back distributed systems merely because a client timed out.
 
-Vì vậy, request thay đổi trạng thái cần cơ chế **kiểm tra trạng thái giao dịch hoặc replay an toàn**, không chỉ ngoại lệ ở client.
+Therefore, state-changing requests need **status checks or safe replay mechanisms**, not just client exception catching.
 
-## 3. Bốn thời điểm thất bại và mức độ không chắc chắn
+## 3. Four Failure Points and Degrees of Uncertainty
 
 ```mermaid
 flowchart LR
-    A["Client chuẩn bị XML"] --> B["Mở connection/TLS"]
-    B --> C["Gửi SOAP Body"]
-    C --> D["Server xác thực và xử lý"]
-    D --> E["Commit nghiệp vụ"]
-    E --> F["Server trả SOAP response"]
-    F --> G["Client nhận/unmarshal"]
+    A["Client builds XML"] --> B["Open connection/TLS"]
+    B --> C["Send SOAP Body"]
+    C --> D["Server validates and processes"]
+    D --> E["Business commit"]
+    E --> F["Server returns SOAP response"]
+    F --> G["Client receives/unmarshals"]
 ```
 
-| Thời điểm lỗi | Ví dụ | Cách suy luận an toàn |
+| Failure point | Examples | Safe inference |
 | --- | --- | --- |
-| Trước khi request ra khỏi client | Không marshal được JAXB request, URI bị chặn | Chưa gọi được operation qua exchange đó; sửa client/contract |
-| Trong quá trình gửi | Connection reset giữa Body | Kết quả **không chắc chắn** nếu không có bằng chứng toàn bộ message chưa được server xử lý |
-| Sau khi server đã nhận nhưng trước response | Server xử lý lâu, gateway read timeout | **Có thể đã commit hoặc đang xử lý** |
-| Sau khi commit, trước khi client nhận | Response đứt hoặc JAXB client không đọc được | Nghiệp vụ **có thể đã hoàn tất** dù phía client báo lỗi |
+| Before leaving the client | JAXB marshalling fails, URI blocked | Operation not sent on that exchange; fix client/contract |
+| Mid-transmission | Connection reset mid-Body | Outcome **uncertain** unless proven the server rejected/ignored incomplete payload |
+| After server received, before reply | Slow server work, gateway read timeout | **May have committed or still be running** |
+| After commit, before client finishes reading | Truncated response or client JAXB parse failure | Business action **may have succeeded** despite client error |
 
-**Không suy luận từ exception class đơn lẻ.** `WebServiceIOException` có thể bọc những lỗi IOException khác nhau. Muốn phân biệt lỗi xảy ra trước/sau send cần quan sát transport, log có correlation ID và trạng thái phía server; trong nhiều trường hợp vẫn không thể chứng minh tuyệt đối.
+**Never infer certainty from a single exception class.** `WebServiceIOException` wraps many distinct `IOException` causes. Telling pre-send from post-send failures requires inspecting transport logs with correlation IDs and server state—and often remains inherently uncertain.
 
-## 4. SOAP over HTTP: POST không tự lũy đẳng
+## 4. SOAP over HTTP: `POST` Is Not Automatically Idempotent
 
-Hầu hết SOAP endpoint HTTP dùng **POST**, kể cả operation chỉ đọc dữ liệu như `GetOrder`. Ý nghĩa nghiệp vụ và tính an toàn khi retry phụ thuộc **operation**, không phụ thuộc duy nhất HTTP method.
+Nearly all SOAP HTTP endpoints use **POST**, even for read queries like `GetOrder`. Business semantics and retry safety depend on the **operation**, never solely on the HTTP method.
 
-| Operation | Hành vi thường gặp | Chính sách retry ban đầu |
+| Operation | Typical behavior | Baseline retry policy |
 | --- | --- | --- |
-| `GetOrder` / `CheckStatus` | Chỉ đọc, không thay đổi trạng thái nghiệp vụ | Có thể retry giới hạn nếu security/policy cho phép |
-| `CreateOrder` | Tạo tài nguyên mới | Chỉ retry khi có idempotency key/deduplication hoặc status reconciliation |
-| `ChargePayment` | Ghi nhận hoặc chuyển tiền | Không retry mù; cần khóa lũy đẳng và quy tắc đối soát nghiêm |
-| `CancelOrder` | Chuyển trạng thái, có thể hoàn tiền/gửi sự kiện | Phải xét tác dụng phụ và idempotency, dù thao tác “cancel” nghe có vẻ lặp được |
-| `SendNotification` | Gửi email/SMS/push | Có thể tạo nhiều thông báo; cần dedupe theo business event |
-| `UpdateCustomer` | Ghi đè về cùng giá trị | Có thể lũy đẳng ở database, nhưng audit/event downstream vẫn có thể lặp |
+| `GetOrder` / `CheckStatus` | Read-only; no business state changes | Bounded retries if security/policy allows |
+| `CreateOrder` | Creates a new resource | Retry only with idempotency key/dedup or status reconciliation |
+| `ChargePayment` | Records or transfers funds | Never retry blindly; require idempotency key and strict reconciliation |
+| `CancelOrder` | Transitions state; may refund or emit events | Evaluate side effects and idempotency even if "cancel" sounds repeatable |
+| `SendNotification` | Sends email/SMS/push | Can spam duplicates; deduplicate per business event |
+| `UpdateCustomer` | Overwrites with same values | May be DB-idempotent, yet downstream audits/events can duplicate |
 
-**Lũy đẳng (idempotency)** nghĩa là lặp lại **cùng một ý định nghiệp vụ** không tạo thêm tác dụng nghiệp vụ ngoài tác dụng của lần đầu. Không được đánh đồng với việc “response lần hai giống lần một” hay “không có exception”.
+**Idempotency** means repeating **the same business intent** produces no additional business side effects beyond the first execution. Do not equate idempotency with "the second response is byte-identical" or "no exception was thrown."
 
-### Tính lũy đẳng của operation và của toàn hệ thống
+### Operation Idempotency vs. System-Wide Idempotency
 
-Ngay cả khi `UPDATE orders SET status='CANCELLED'` chỉ đổi trạng thái một lần, code vẫn có thể:
+Even if `UPDATE orders SET status='CANCELLED'` changes the row only once, application code might still:
 
-- Gửi email “đơn đã hủy” ở **mỗi lần gọi**.
-- Ghi một dòng phí xử lý cho **mỗi retry**.
-- Phát một event `OrderCancelled` không có dedup key tới broker.
-- Kích hoạt hai refund request ở service ngoài.
+- Send an "order cancelled" email on **every call**.
+- Record a processing fee row on **every retry**.
+- Emit an `OrderCancelled` event without a dedup key to a broker.
+- Trigger two external refund requests.
 
-Khi nói một operation lũy đẳng, phải xét **toàn bộ tác dụng** được cam kết, bao gồm database, sự kiện, external API và trạng thái có thể quan sát.
+Claiming an operation is idempotent requires checking **all committed effects**—database rows, events, external APIs, and observable state.
 
-## 5. Contract-first: mô tả khóa lũy đẳng ngay trong XSD
+## 5. Contract-First: Declaring the Idempotency Key in XSD
 
-Ví dụ dịch vụ tạo đơn có hợp đồng XML:
+Example order-creation XML contract:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -161,7 +161,7 @@ Ví dụ dịch vụ tạo đơn có hợp đồng XML:
 </xs:schema>
 ```
 
-Đây là XSD minh họa; trong production cần bổ sung ràng buộc về kích thước, ký tự, nghiệp vụ và quản lý version. `RequestKey` chỉ kiểm tra **cấu trúc**, không bảo đảm khóa duy nhất hay người gửi có quyền dùng khóa.
+This XSD is illustrative; production schemas add tighter bounds, character patterns, business constraints, and versioning. `RequestKey` validates **syntax only**, not uniqueness or caller authorization to use that key.
 
 SOAP 1.1 Body:
 
@@ -180,7 +180,7 @@ SOAP 1.1 Body:
 </soap:Envelope>
 ```
 
-Một response thành công:
+Successful response:
 
 ```xml
 <ord:CreateOrderResponse xmlns:ord="https://example.com/orders/v1">
@@ -189,77 +189,77 @@ Một response thành công:
 </ord:CreateOrderResponse>
 ```
 
-Trong WSDL document/literal, input/output operation tham chiếu **global elements** `CreateOrderRequest` và `CreateOrderResponse`. Cấu hình SOAPAction (nếu binding sử dụng) cũng phải nhất quán, ví dụ `urn:example:orders:v1:CreateOrder`.
+In document/literal WSDL, input/output operations reference the **global elements** `CreateOrderRequest` and `CreateOrderResponse`. `SOAPAction` (if used by the binding) must also stay consistent, e.g., `urn:example:orders:v1:CreateOrder`.
 
-**Khóa phải được tạo một lần cho một ý định nghiệp vụ và giữ nguyên qua các lần thử lại.** Nếu mỗi retry sinh một khóa mới, server sẽ xem chúng là **những ý định độc lập** và có thể tạo nhiều đơn.
+**Generate the key once per business intent and keep it unchanged across retries.** Generating a fresh key per retry makes the server treat each retry as an **independent intent**, creating multiple orders.
 
-### Dùng SOAP Header thay vì trường trong Body có được không?
+### Can You Put the Key in a SOAP Header Instead of the Body?
 
-Có thể. Một hợp đồng khác có thể định nghĩa `ctx:IdempotencyKey` trong SOAP Header hoặc sử dụng giao thức bổ sung. Khi chọn Header phải:
+Yes. Another contract may define `ctx:IdempotencyKey` in a SOAP Header or complementary protocol. When choosing a Header:
 
-- Công bố/ghi rõ quy tắc trong WSDL/WS-Policy/tài liệu tích hợp.
-- Đọc header theo QName chính xác và từ chối giá trị thiếu/trùng/sai format.
-- Chỉ tin khóa như **định danh yêu cầu**, không phải bằng chứng xác thực.
-- Nếu policy cần chống sửa đổi khóa, bảo đảm Header nằm trong **phạm vi chữ ký WS-Security** được xác minh.
-- Đồng bộ server/client khi nâng cấp hợp đồng.
+- Publish clear rules in WSDL/WS-Policy/integration docs.
+- Read the header by exact QName and reject missing, duplicate, or malformed values.
+- Treat the key strictly as a **request identifier**, never as authentication proof.
+- If tamper resistance is needed, ensure the Header sits inside the verified **WS-Security signature scope**.
+- Keep server and client synchronized during contract upgrades.
 
-Không tự xem `wsa:MessageID` là idempotency key đủ dùng: nó thuộc addressing/correlation, còn thời hạn, scope, tính duy nhất, dấu vết nghiệp vụ và deduplication phải được **ứng dụng định nghĩa và lưu**.
+Never assume `wsa:MessageID` suffices as an idempotency key: it belongs to addressing/correlation, whereas retention, scope, uniqueness, business fingerprinting, and deduplication must be **defined and persisted by the application**.
 
-## 6. Tạo, giữ và phạm vi hóa idempotency key
+## 6. Generating, Retaining, and Scoping Idempotency Keys
 
-Một chiến lược hợp lý:
+A sound strategy:
 
 ```text
 Unique key = (authenticated_actor, operation, idempotency_key)
 Request fingerprint = hash(canonical business fields / normalized request)
 ```
 
-Ở hệ multi-tenant có thể cần bổ sung **tenant đã được ủy quyền** hoặc resource scope vào composite key. Không lấy principal hay tenant trực tiếp từ header tự khai báo mà chưa xác thực.
+Multi-tenant systems may also include **authorized tenant** or resource scope in the composite key. Never take principals or tenants from unverified self-declared headers.
 
-| Thành phần | Vì sao quan trọng |
+| Component | Why it matters |
 | --- | --- |
-| Authenticated actor | Ngăn một người gửi chiếm/đọc kết quả từ khóa do người gửi khác dùng |
-| Operation | Không nhầm `CreateOrder` với `CancelOrder` dù chuỗi key giống nhau |
-| Authorized tenant / resource | Chặn reuse nhầm key giữa phạm vi quyền/dữ liệu |
-| Idempotency key | Nhận diện **một ý định nghiệp vụ** xuyên các attempt |
-| Request fingerprint | Phát hiện **cùng key nhưng payload nghiệp vụ khác** |
-| TTL/retention | Biết cửa sổ thời gian server cam kết ghi nhớ key |
-| State/result | Biết request đang chạy, đã hoàn tất hay cần đối soát |
+| Authenticated actor | Prevents one sender from colliding with or reading results from another sender's key |
+| Operation | Prevents `CreateOrder` and `CancelOrder` colliding even if given the same key string |
+| Authorized tenant / resource | Stops accidental key reuse across authorization or data boundaries |
+| Idempotency key | Identifies **one business intent** across retry attempts |
+| Request fingerprint | Catches **same key reused with a different business payload** |
+| TTL / retention | Defines how long the server commits to remembering keys |
+| State / result | Tracks whether the request is running, done, or needs reconciliation |
 
-**Fingerprint không nên đơn thuần là hash raw SOAP XML bytes**: thay prefix namespace, whitespace không quan trọng hoặc thay timestamp WS-Security ở lần retry có thể làm XML bytes khác dù payload nghiệp vụ không đổi. Thay vào đó, hash các **trường nghiệp vụ đã chuẩn hóa** theo schema và định dạng được công bố; chú ý thứ tự, giá trị mặc định, decimal và version normalization.
+**The fingerprint must not simply hash raw SOAP XML bytes**: changing namespace prefixes, insignificant whitespace, or WS-Security timestamps on retry alters raw XML bytes even when business fields are identical. Instead, hash **canonicalized business fields** per published schema rules—watching ordering, defaults, decimals, and version normalization.
 
-Đồng thời không tự gộp hai request khác ý nghĩa chỉ vì chúng có cùng customerReference hoặc cùng SKU. **Idempotency key** cần đủ entropy và phải mang nghĩa "cùng một thao tác ý định", không phải "cùng một khách hàng".
+Equally, never conflate two distinct requests just because they share a `customerReference` or `sku`. An **idempotency key** needs sufficient entropy and means "one intended action," not "one customer."
 
-## 7. Ba trường hợp khi server nhận cùng một khóa
+## 7. Three Cases When the Server Receives the Same Key
 
-| Trạng thái khóa | Payload/fingerprint | Cách xử lý an toàn |
+| Key state | Payload / fingerprint | Safe handling |
 | --- | --- | --- |
-| **Chưa tồn tại** | Request hợp lệ | Giành quyền xử lý atomically; ghi nhận trạng thái và thực thi đúng một lần |
-| **Đã thành công** | **Giống** request đầu | Trả lại **cùng kết quả nghiệp vụ** (hoặc trạng thái/query tương đương theo contract), không tạo tác dụng mới |
-| **Đã tồn tại** | **Khác** request đầu | Trả lỗi rõ như `IDEMPOTENCY_KEY_REUSED`; không thực thi payload mới |
-| **Đang xử lý** | Giống request đầu | Chờ có giới hạn, trả `IN_PROGRESS` hoặc hướng dẫn query trạng thái; không chạy tác dụng phụ song song |
-| **Lỗi có thể phục hồi** | Giống request đầu | Xử lý theo state machine/transaction policy, không mặc định chạy lại side effect |
-| **Hết thời hạn lưu khóa** | Bất kỳ | Chính sách phải công bố: có thể bị xem là request mới; đối tác cần tránh retry quá cửa sổ |
+| **Absent** | Valid request | Atomically claim key; record state and execute exactly once |
+| **Succeeded** | **Matches** first request | Return the **same business result** (or equivalent status/query per contract); create no new effect |
+| **Exists** | **Differs** from first request | Return explicit error such as `IDEMPOTENCY_KEY_REUSED`; never execute the new payload |
+| **In progress** | Matches first request | Wait briefly with bounds, return `IN_PROGRESS`, or point to status query; never run parallel side effects |
+| **Recoverable failure** | Matches first request | Follow state-machine/transaction policy; never blindly replay side effects |
+| **Retention expired** | Any | Contract must state: may be treated as a new request; callers must not retry past TTL |
 
-Một HTTP response ở lần thứ hai không nhất thiết giống byte-for-byte lần đầu: hệ thống có thể ký lại WS-Security với timestamp mới hoặc tạo HTTP headers mới. Điều cần giữ ổn định là **business result và không nhân đôi tác dụng**.
+A retried HTTP response need not be byte-for-byte identical to the first: the server may sign WS-Security with a fresh timestamp or emit new HTTP headers. What stays invariant is the **business outcome and zero duplicate side effects**.
 
-## 8. Chống race condition: kiểm tra tồn tại rồi insert chưa đủ
+## 8. Preventing Race Conditions: Check-Then-Insert Is Not Enough
 
-Phản ví dụ:
+Anti-pattern:
 
 ```java
-// SAI trong hệ nhiều luồng/multiple instances.
+// WRONG in multithreaded / multi-instance deployments.
 if (!repository.existsByIdempotencyKey(key)) {
     orderService.createOrder(request);
     repository.saveKey(key);
 }
 ```
 
-Hai request đồng thời trên hai pod có thể cùng thấy key chưa tồn tại rồi **cùng tạo đơn**. Đọc–kiểm tra–ghi không atomically tạo được quyền sở hữu xử lý.
+Two concurrent requests across two pods can both observe the key missing and **both create an order**. Non-atomic read–check–write cannot enforce exclusive execution ownership.
 
-### Cách làm bền vững: ràng buộc duy nhất tại database
+### Durable Solution: Database Unique Constraint
 
-Ví dụ DDL PostgreSQL minh họa:
+Illustrative PostgreSQL DDL:
 
 ```sql
 CREATE TABLE soap_idempotency (
@@ -278,9 +278,9 @@ CREATE INDEX idx_soap_idempotency_state
     ON soap_idempotency (state, updated_at);
 ```
 
-Lược đồ này chỉ minh họa **điểm ràng buộc UNIQUE**. Một triển khai thực tế phải có trạng thái hợp lệ, quy tắc TTL, row-level lock/transaction isolation, retention, index, dữ liệu trả về và policy GDPR/bảo vệ dữ liệu thích hợp.
+This schema illustrates only the **UNIQUE constraint point**. Production schemas require valid state enums, TTL rules, row-level locking/isolation levels, retention cleanup, indexes, stored response payloads, and GDPR/data-protection compliance.
 
-### State machine tối thiểu
+### Minimal State Machine
 
 ```mermaid
 stateDiagram-v2
@@ -295,19 +295,19 @@ stateDiagram-v2
     FAILED_FINAL --> FAILED_FINAL: Duplicate according to contract
 ```
 
-Nếu request trùng đi vào khi state `PROCESSING`, **không được gọi application service lần thứ hai** chỉ vì retry đến lúc đầu chưa trả response. Có thể trả business fault `IN_PROGRESS` hoặc response chứa operation status, tùy WSDL/contract. Với tình huống `NEEDS_RECONCILIATION`, không đoán “chưa chạy” để thực hiện lại tác dụng ngoài.
+If a duplicate arrives while state is `PROCESSING`, **never invoke the application service a second time** simply because the original call has not returned yet. Return an `IN_PROGRESS` business fault or status response per WSDL/contract. In `NEEDS_RECONCILIATION`, never guess "not run yet" and re-trigger external side effects.
 
-## 9. Transaction boundary: cùng database dễ hơn gọi hệ thống ngoài
+## 9. Transaction Boundaries: Single Database vs. Calling External Systems
 
-Nếu toàn bộ tác dụng nghiệp vụ nằm trong **một database**, có thể thiết kế transaction kết hợp:
+When all business effects live in **one database**, a single transaction can combine:
 
-1. Giành claim idempotency key (constraint/locking).
-2. Thực hiện thay đổi bảng `orders`.
-3. Cập nhật kết quả `SUCCEEDED` và ID đơn hàng.
-4. Commit **cùng transaction**.
-5. Khi retry, trả kết quả đã lưu thay vì tạo đơn mới.
+1. Claiming the idempotency key (constraint/locking).
+2. Mutating the `orders` table.
+3. Updating idempotency state to `SUCCEEDED` with the order ID.
+4. Committing **the same transaction**.
+5. Returning the stored result on retry instead of creating another order.
 
-Mẫu service giả lập:
+Illustrative service contract:
 
 ```java
 public interface IdempotentOrderExecutor {
@@ -319,33 +319,33 @@ public interface IdempotentOrderExecutor {
 }
 ```
 
-Đây là **giao diện thiết kế**, trong đó `VerifiedActor`, `CreateOrderResult` và `CreateOrderCommand` là các kiểu do ứng dụng định nghĩa. Implementations phải xử lý concurrency và tính atomic bằng database transaction/unique constraint thật; không thể bảo đảm chỉ với `synchronized` trên một JVM khi deploy nhiều instance.
+This is a **design interface**, where `VerifiedActor`, `CreateOrderResult`, and `CreateOrderCommand` are application-defined types. Implementations must enforce concurrency and atomicity with real database transactions/unique constraints; `synchronized` inside one JVM fails across multiple instances.
 
-### Vùng nguy hiểm: database transaction + external API
+### Danger Zone: Database Transaction + External API
 
-Giả sử service:
+Suppose a service does:
 
 ```text
-(1) Gọi đối tác để charge payment -> thành công
-(2) Ghi database local "payment succeeded" -> crash
-(3) Retry -> gọi đối tác charge thêm lần nữa
+(1) Call partner to charge payment -> succeeds
+(2) Write local DB "payment succeeded" -> crashes
+(3) Retry -> calls partner to charge a second time
 ```
 
-Một transaction database local **không thể tự rollback API thanh toán bên ngoài**. Kể cả application dùng `@Transactional`, external side effect không thuộc cùng transaction ACID trừ khi có giao thức phân tán đặc biệt được cả hai hệ thống hỗ trợ.
+A local database transaction **cannot roll back an external payment API**. Even with `@Transactional`, external side effects sit outside the local ACID transaction unless a specialized distributed protocol is supported by both systems.
 
-Cách giảm rủi ro:
+Risk mitigations:
 
-- Đối tác downstream cũng hỗ trợ **idempotency key** tương ứng.
-- Trước khi retry thao tác tiền tệ, tra cứu **trạng thái giao dịch ở đối tác** nếu outcome không chắc chắn.
-- Dùng **transactional outbox** để bảo đảm event gửi đi gắn với state local đã commit.
-- Thiết kế saga/compensation rõ cho thao tác không thể atomically phối hợp.
-- Có cơ chế đối soát định kỳ cho những key bị kẹt ở `PROCESSING` hoặc `NEEDS_RECONCILIATION`.
+- Require downstream partners to support matching **idempotency keys**.
+- Before retrying monetary calls under uncertain outcomes, query **transaction status at the partner**.
+- Use a **transactional outbox** so outbound events commit atomically with local state.
+- Design explicit sagas/compensations for non-atomic multi-step actions.
+- Run periodic reconciliation for keys stuck in `PROCESSING` or `NEEDS_RECONCILIATION`.
 
-Không tuyên bố "exactly once delivery" chỉ vì có HTTP retry và unique index; mục tiêu thực tế thường là **at-least-once attempts với effectively-once business effect trong phạm vi đã thiết kế**.
+Never claim "exactly-once delivery" merely because you have HTTP retries and a unique index; the realistic guarantee is **at-least-once attempts with effectively-once business effects within designed boundaries**.
 
-## 10. Transactional outbox chống mất/nhân đôi event thế nào?
+## 10. How Transactional Outbox Prevents Lost or Duplicate Events
 
-Khi `CreateOrder` cần tạo đơn và phát sự kiện `OrderCreated`, thực hiện trong **một transaction local**:
+When `CreateOrder` must create an order and publish an `OrderCreated` event, commit both in **one local transaction**:
 
 ```text
 BEGIN
@@ -355,72 +355,72 @@ BEGIN
 COMMIT
 ```
 
-Một worker riêng gửi event từ outbox tới broker. Tuy nhiên:
+A separate worker relays events from `outbox` to the broker. Note:
 
-- Worker có thể gửi event rồi crash trước khi ghi “đã gửi”, dẫn đến **publish lại**.
-- Consumer cần **inbox/deduplication** hoặc xử lý nghiệp vụ lũy đẳng theo `event_id`.
-- Outbox giữ **at-least-once publication**, không tự bảo đảm consumer chỉ nhìn event một lần.
-- Khi có hai transaction đồng thời theo cùng key, constraint/state machine phải bảo đảm chỉ một order và một event nghiệp vụ được tạo.
+- The worker may publish an event and crash before marking it sent, causing **redelivery**.
+- Consumers need an **inbox/deduplication** table or idempotent handling keyed by `event_id`.
+- An outbox guarantees **at-least-once publication**, not single-delivery consumption by itself.
+- Under concurrent transactions for the same key, constraints/state machines must ensure only one order and one business event exist.
 
-Nếu downstream không hỗ trợ dedupe, hãy xác định compensation/đối soát và chấp nhận rằng độ tin cậy chỉ có thể đạt trong phạm vi các thành phần tham gia.
+If a downstream system cannot deduplicate, design compensation/reconciliation and document the exact reliability boundary.
 
-## 11. Quy tắc retry: trường hợp nào nên, không nên?
+## 11. Retry Rules: When to Retry and When Not To
 
-| Lỗi/tình huống | Retry nguyên request? | Điều kiện |
+| Failure / scenario | Retry verbatim? | Conditions |
 | --- | --- | --- |
-| Không marshal được JAXB request | **Không** | Sửa binding/model; chưa có request hợp lệ |
-| XSD request sai | **Không** | Sửa XML theo WSDL/XSD |
-| SOAP Fault `Client` / `Sender` do validation | **Không** | Request cần thay đổi |
-| Token hết hạn | Không retry y hệt token; có thể refresh credential | Cần policy xác thực và không lặp side effect bất định |
-| Connect/pool timeout trước khi send | Có thể | Giới hạn attempts/budget và chọn đúng đích |
-| Read timeout sau khi gửi request | **Chỉ khi có idempotency/reconciliation** | Server có thể đã commit |
-| HTTP 429/503 từ gateway | Có thể, **không mặc định** | Tuân policy, `Retry-After` hợp lệ, biết request đã đi tới server hay chưa |
-| SOAP Fault `Server` / `Receiver` | Có thể, tùy business code | Xác định lỗi tạm thời và operation an toàn |
-| SOAP business Fault `ORDER_NOT_FOUND` | Thường **không** | Trừ khi contract có eventual consistency/retry rule |
-| SOAP Fault `IN_PROGRESS` với cùng key | Theo policy | Chờ có giới hạn hoặc query trạng thái, không đổi key |
-| Timeout lệnh chuyển tiền hoặc tạo đơn | **Không retry mù** | Giữ key, tra trạng thái, bảo đảm dedupe server |
-| TLS certificate invalid | **Không** | Sửa truststore/cert, không disable verification |
-| SOAP response sai XSD/QName | **Không** theo retry thông thường | Đây có thể là lỗi contract server/client version |
-| Lỗi do gateway trả HTML thay SOAP | Không theo chính sách SOAP Fault | Điều tra transport/gateway trước |
+| JAXB request marshalling fails | **No** | Fix binding/model; no valid request left client |
+| XSD request invalid | **No** | Fix XML per WSDL/XSD |
+| SOAP Fault `Client` / `Sender` from validation | **No** | Request itself must change |
+| Expired token | Do not resend identical stale token; may refresh credential | Requires auth policy and no unguarded duplicate side effects |
+| Connect/pool timeout prior to send | Yes | Bound attempts/budget and verify target |
+| Read timeout after sending request | **Only with idempotency/reconciliation** | Server may have already committed |
+| HTTP 429/503 from gateway | Conditionally, **not by default** | Honor policy, valid `Retry-After`, and whether server was reached |
+| SOAP Fault `Server` / `Receiver` | Conditionally, per business code | Confirm transient error and safe operation |
+| Business SOAP Fault `ORDER_NOT_FOUND` | Usually **no** | Unless contract specifies eventual consistency/retry rules |
+| SOAP Fault `IN_PROGRESS` for same key | Per policy | Wait boundedly or query status; keep same key |
+| Timeout on money transfer or order creation | **Never retry blindly** | Keep key, query status, enforce server dedup |
+| Invalid TLS certificate | **No** | Fix truststore/cert; never disable verification |
+| SOAP response violates XSD/QName | **No** via blind retry | Likely a server/client contract version mismatch |
+| Gateway returns HTML instead of SOAP | Not per SOAP Fault rules | Investigate transport/gateway first |
 
-**Ngay cả `Receiver/Server` không bảo đảm retry sẽ giúp.** Một server có cấu hình JAXB sai có thể trả lỗi server liên tục; retry sẽ chỉ gây thêm tải. Cần phân biệt **transient vs permanent**, **trước vs sau side effect**, **idempotent vs non-idempotent**.
+**Even `Receiver/Server` does not guarantee retrying helps.** A server with a broken JAXB configuration will keep throwing server errors on every retry, amplifying load. Distinguish **transient vs. permanent**, **pre- vs. post-side-effect**, and **idempotent vs. non-idempotent**.
 
-## 12. Backoff, jitter, deadline và retry budget
+## 12. Backoff, Jitter, Deadlines, and Retry Budgets
 
-Retry có trách nhiệm phải giới hạn:
+Responsible retries strictly bound:
 
-- **Số attempt tối đa** (tính cả lần đầu), ví dụ 3; không dùng vòng lặp vô hạn.
-- **Exponential backoff** hoặc lịch trì hoãn có kiểm soát để tránh dồn tải lên hệ thống đang lỗi.
-- **Jitter** để các client không đồng loạt thử lại sau cùng một khoảng thời gian.
-- **Tổng deadline** và retry budget, không chỉ giới hạn từng HTTP call.
-- **Phân loại lỗi**, không retry các lỗi vĩnh viễn hoặc lỗi hợp đồng.
-- **Circuit breaker/rate limiting** ở tầng policy nếu hệ thống có lưu lượng lớn.
-- **Idempotency** và tình trạng giao dịch đối với operation thay đổi trạng thái.
+- **Maximum attempts** (including the initial attempt), e.g., 3; never loop infinitely.
+- **Exponential backoff** or controlled delay schedules to avoid hammering failing systems.
+- **Jitter** so clients do not retry in lockstep.
+- **Overall deadline** and retry budget, not just per-HTTP-call timeouts.
+- **Error classification**, skipping permanent or contract failures.
+- **Circuit breakers/rate limiting** at the policy layer under high traffic.
+- **Idempotency** and transaction status checks for state-changing operations.
 
-Một chiến lược phổ biến:
+Common strategy:
 
 ```text
 capForAttempt(k) = min(maxBackoff, baseBackoff * 2^(k-1))
 actualDelay(k)  = random(0, capForAttempt(k))  // full jitter
 
-Ví dụ minh họa:
+Illustrative example:
 baseBackoff = 200 ms, maxBackoff = 2000 ms
-k=1: delay trong [0, 200] ms
-k=2: delay trong [0, 400] ms
-k=3: delay trong [0, 800] ms
+k=1: delay in [0, 200] ms
+k=2: delay in [0, 400] ms
+k=3: delay in [0, 800] ms
 ```
 
-Đây chỉ là **ví dụ**. Mức thời gian thật cần phù hợp SLO, `Retry-After`, hạn mức đối tác, tổng deadline và đặc điểm giao dịch. Khi đặt timeout mỗi attempt + backoff, phải tính thời gian tổng, tránh tổng vượt thời hạn xử lý từ upstream caller.
+These are **illustrative only**. Tune numbers to SLOs, `Retry-After`, partner quotas, overall deadlines, and transaction semantics. Include backoff delays inside the overall budget so retries never exceed the upstream caller's deadline.
 
-### Vì sao jitter quan trọng?
+### Why Does Jitter Matter?
 
-Nếu 5.000 client cùng bị HTTP 503 rồi tất cả cùng chờ chính xác 1 giây, chúng sẽ gửi lại cùng lúc, gây **thundering herd**. Jitter phân tán lưu lượng, còn rate limiting/retry budget ngăn số request tổng tăng quá nhanh.
+If 5,000 clients all hit HTTP 503 and sleep for exactly 1 second, they slam the server simultaneously—a **thundering herd**. Jitter spreads traffic out, while rate limits and retry budgets cap total amplification.
 
-Một tầng gọi có tối đa 3 attempts và tầng bên dưới cũng âm thầm retry 3 lần có thể tạo **tới 9 attempts** ở tầng thấp cho một ý định ban đầu. Do đó cần xác định **retry owner** và tránh nhân retry qua gateway, HTTP client, message listener và service application.
+When one layer retries up to 3 attempts and a lower layer silently retries 3 times, one logical call can generate **up to 9 attempts** on the wire. Assign **one clear retry owner** and prevent compounding retries across gateways, HTTP clients, message listeners, and services.
 
-## 13. Spring-WS: cấu hình timeout ở HTTP message sender
+## 13. Spring-WS: Configuring Timeouts on the HTTP Message Sender
 
-`WebServiceTemplate` điều phối SOAP call, trong khi timeout thường thuộc **`WebServiceMessageSender`/HTTP client** được cấu hình. Ví dụ với những phiên bản Spring-WS cung cấp `HttpUrlConnectionMessageSender`:
+`WebServiceTemplate` orchestrates the SOAP call, while timeouts live on the configured **`WebServiceMessageSender`/HTTP client**. Example on Spring-WS versions offering `HttpUrlConnectionMessageSender`:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -456,19 +456,19 @@ public class OrdersClientConfiguration {
 }
 ```
 
-Trong ví dụ:
+In this example:
 
-- `ordersMarshaller` là bean JAXB/OXM đã có, phù hợp XSD/WSDL và phiên bản `jakarta.xml.bind` hoặc `javax.xml.bind` của dự án.
-- Timeout ở đây dùng **mili giây** theo API sender tương ứng; giá trị 3 s/8 s chỉ để minh họa.
-- `setDefaultUri` xác định **đích SOAP**, không phải WSDL URL và không phải timeout.
-- Một HTTP sender dựa trên Apache HTTP client/connection pool có thể cấu hình timeout thông qua API/kiểu tham số **khác**. Không dùng lớp/setter từ Spring-WS/HttpClient phiên bản khác khi chưa xác nhận.
-- Không có một phương thức `WebServiceTemplate.setRetryAllFailures(true)` chuẩn để biến mọi lỗi thành retry an toàn. Retry nên được thiết kế ở tầng gọi, library resilience được cấu hình hoặc một transport được kiểm soát.
+- `ordersMarshaller` is an existing JAXB/OXM bean aligned with your XSD/WSDL and `jakarta.xml.bind` or `javax.xml.bind` stack.
+- Timeouts use **milliseconds** per this sender API; 3 s / 8 s are illustrative.
+- `setDefaultUri` sets the **SOAP endpoint**, not the WSDL URL and not a timeout.
+- An Apache HTTP client/pooling sender configures timeouts with different APIs and parameter types. Never copy classes/setters from another Spring-WS/HttpClient version without checking.
+- There is no standard `WebServiceTemplate.setRetryAllFailures(true)` method turning every error into a safe retry. Implement retries in the caller layer, a configured resilience library, or a controlled transport wrapper.
 
-**Thiếu timeout dễ khiến worker bị giữ rất lâu; timeout quá ngắn lại tạo nhiều kết quả bất định.** Cần đo p95/p99 latency, tải và SLO của đối tác để hiệu chỉnh.
+**Missing timeouts pin workers indefinitely; overly short timeouts multiply indeterminate outcomes.** Tune from p95/p99 latency, load, and partner SLOs.
 
-## 14. Code SOAP client: giữ nguyên khóa qua mọi attempt
+## 14. SOAP Client Code: Keeping the Same Key Across All Attempts
 
-Trong XSD ví dụ phần 5, `idempotencyKey` là một trường **bắt buộc**. Client sinh khóa khi bắt đầu ý định tạo đơn, **trước retry loop**.
+In the section 5 XSD, `idempotencyKey` is **mandatory**. The client generates the key when the order intent begins, **before the retry loop**.
 
 ```java
 import java.math.BigInteger;
@@ -513,23 +513,23 @@ public final class CreateOrderSoapGateway {
 }
 ```
 
-`CreateOrderRequest` được giả định là JAXB class sinh từ XSD với root mapping và setter đúng kiểu. `Object` ở đây chỉ để đơn giản hóa ví dụ; client sản phẩm cần xử lý `CreateOrderResponse` hoặc `JAXBElement` theo generated model, kiểm tra response QName và business status.
+`CreateOrderRequest` is assumed generated from XSD with root mapping and matching setters. Returning `Object` simplifies the sample; production clients must handle `CreateOrderResponse` or `JAXBElement` per generated model and verify response QName and business status.
 
-**Sai lầm phổ biến:**
+**Common mistake:**
 
 ```java
-// SAI: mỗi lần thử lại tạo một ý định mới.
+// WRONG: generating a brand-new intent on every retry.
 for (int attempt = 0; attempt < 3; attempt++) {
     gateway.sendOnce(
             UUID.randomUUID().toString(), customerRef, sku, quantity);
 }
 ```
 
-Dù dữ liệu đơn hàng giống nhau, server có thể nhận **ba idempotency key khác nhau** và tạo ba đơn. Đúng là tạo `key` **một lần**, dùng lại key đó sau mọi lỗi không chắc chắn.
+Even with identical order fields, the server sees **three distinct idempotency keys** and creates three orders. Generate `key` **once** and reuse it across every indeterminate retry.
 
-## 15. Retry loop có giới hạn và phân loại lỗi tường minh
+## 15. Bounded Retry Loop with Explicit Error Classification
 
-Một cách triển khai đơn giản cho **client đồng bộ** là đưa retry policy ra một lớp riêng, chỉ retry khi lỗi được phân loại đúng. Ví dụ dùng các abstraction do ứng dụng định nghĩa:
+A straightforward approach for a **synchronous client** extracts retry policy into a dedicated service, retrying only properly classified failures using application-defined abstractions:
 
 ```java
 import java.util.concurrent.ThreadLocalRandom;
@@ -550,7 +550,7 @@ public final class CreateOrderRetryService {
     public Object createOrder(
             String customerRef, String sku, int quantity) {
 
-        // Tạo MỘT key cho toàn bộ ý định nghiệp vụ.
+        // Generate ONE key for the entire business intent.
         String key = gateway.newBusinessRequestKey();
 
         for (int attempt = 1; attempt <= 3; attempt++) {
@@ -558,8 +558,8 @@ public final class CreateOrderRetryService {
                 return gateway.sendOnce(key, customerRef, sku, quantity);
 
             } catch (SoapFaultClientException fault) {
-                // Không retry mù vì fault có thể là lỗi vĩnh viễn
-                // hoặc trạng thái đang xử lý phải được query riêng.
+                // Do not retry blindly: fault may be permanent
+                // or in-progress status requiring a separate query.
                 throw fault;
 
             } catch (WebServiceIOException transport) {
@@ -586,24 +586,24 @@ public final class CreateOrderRetryService {
 }
 ```
 
-`RetryTransportPolicy` **không phải interface có sẵn trong Spring-WS**; ứng dụng phải tự định nghĩa implementation dựa trên **operation contract, idempotency được server cam kết, exception cause, ngân sách thời gian và mức độ an toàn của retry**. Nếu server không có deduplication bền vững, `safeToRetry(...)` đối với `CreateOrder` sau kết quả bất định phải trả `false`.
+`RetryTransportPolicy` is **not a built-in Spring-WS interface**; the application implements it based on **operation contract, server-guaranteed idempotency, exception causes, remaining time budget, and safety rules**. Without durable server-side deduplication, `safeToRetry(...)` for `CreateOrder` after an indeterminate outcome must return `false`.
 
-Giới hạn/điểm cần cải tiến trước production:
+Limitations/improvements needed before production:
 
-1. Đây là code **đồng bộ chặn thread**; tại server có lưu lượng lớn nên dùng thư viện resilience/scheduler phù hợp nếu cần orchestration phức tạp.
-2. Mẫu chỉ retry một nhóm `WebServiceIOException` có điều kiện. Các lỗi HTTP status, transport hoặc wrapper khác có thể cần **policy/classifier** riêng tùy version Spring-WS.
-3. Không suy từ `SoapFaultClientException` rằng tất cả Fault đều permanent; business code `IN_PROGRESS` có thể cần **query trạng thái** hoặc trì hoãn thay vì retry trực tiếp.
-4. Chưa có **overall deadline**, circuit breaker và metrics; phải bổ sung khi đưa lên production.
-5. Với hệ thống nhiều tầng, phải tránh HTTP client/gateway cũng retry âm thầm khiến attempts thực tế nhiều hơn giới hạn code.
-6. `UUID` chỉ tạo khóa duy nhất ở mức xác suất; server vẫn cần ràng buộc unique, scope và chống reuse cùng key khác payload.
+1. This code is **thread-blocking synchronous**; under high throughput, use appropriate resilience libraries or schedulers for complex orchestration.
+2. This sample retries only a subset of `WebServiceIOException` conditionally. Other HTTP status errors, transport exceptions, or wrappers require a **classifier/policy** tuned to your Spring-WS version.
+3. Do not assume every `SoapFaultClientException` is permanent; an `IN_PROGRESS` business code may require **status querying** or delayed polling instead of direct retrying.
+4. Add an **overall deadline**, circuit breaker, and metrics before production.
+5. In multi-tier stacks, ensure the HTTP client and gateways are not also retrying silently and exceeding the code's attempt cap.
+6. `UUID` provides probabilistic uniqueness only; the server still needs unique constraints, scoping, and payload-conflict checks.
 
-### Vì sao không catch tất cả `Exception`?
+### Why Not Catch Broad `Exception`?
 
-Vì `JAXBException`/client marshalling, lỗi schema, authentication, SOAP Fault nghiệp vụ, `SSLHandshakeException` và lỗi cấu hình URI có **cách sửa khác nhau**. Retry mọi exception chỉ che lỗi cố định và tăng tải. Hơn nữa, một cuộc gọi tạo đơn có thể đã thành công khi client ném timeout: **chính server-side idempotency mới giúp retry không nhân đôi tác dụng**.
+Because `JAXBException`/client marshalling, schema errors, authentication, business SOAP Faults, `SSLHandshakeException`, and bad URIs have **completely different fixes**. Retrying every exception masks permanent bugs and amplifies load. Moreover, an order-creation call may have already succeeded when the client timed out: **server-side idempotency is what prevents retries from duplicating side effects**.
 
-## 16. Server Spring-WS: endpoint có khóa nhưng cần service idempotent thật
+## 16. Spring-WS Server: An Endpoint with a Key Still Needs a Truly Idempotent Service
 
-Ví dụ endpoint contract-first:
+Contract-first endpoint example:
 
 ```java
 import org.springframework.ws.server.endpoint.annotation.Endpoint;
@@ -651,79 +651,79 @@ public final class OrdersEndpoint {
 }
 ```
 
-`IdempotentOrderExecutor`, `VerifiedActorResolver`, `CreateOrderCommand`, `CreateOrderResult` và `VerifiedActor` là **thành phần ứng dụng phải định nghĩa**. Code mô tả **phân tách trách nhiệm**, không phải triển khai transaction/deduplication tự động. Việc gắn `@ResponsePayload` không tự làm endpoint lũy đẳng.
+`IdempotentOrderExecutor`, `VerifiedActorResolver`, `CreateOrderCommand`, `CreateOrderResult`, and `VerifiedActor` are **application-defined components**. This code demonstrates **separation of responsibilities**, not automatic transaction/deduplication magic. Adding `@ResponsePayload` does not make an endpoint idempotent.
 
-Điều kiện để triển khai an toàn:
+Conditions for safe deployment:
 
-- `VerifiedActor` được tạo từ authentication/WS-Security/TLS policy đã xác minh; **không copy trực tiếp từ SOAP Header `UserId`**.
-- Request đã qua XSD validation và kiểm tra quyền tenant/resource; fingerprint được tính từ **dữ liệu nghiệp vụ chuẩn hóa**.
-- `executor.execute` có **unique constraint/locking** và transaction, xử lý concurrent duplicate trong **nhiều pod/instance**.
-- Kết quả nghiệp vụ đã commit được lưu đủ để trả lại hoặc truy vấn khi client retry.
-- Không tái tạo outbound side effect cho replay cùng key.
+- `VerifiedActor` comes from verified authentication/WS-Security/TLS policies—**never copied blindly from an unverified SOAP Header like `UserId`**.
+- Requests pass XSD validation and tenant/resource authorization; fingerprints hash **canonicalized business fields**.
+- `executor.execute` enforces **unique constraints/locking** and transactions across **multiple pods/instances**.
+- Committed outcomes are persisted cleanly so retries return or query the stored result.
+- Outbound side effects never re-fire when replaying the same key.
 
-### Kết quả đang xử lý và lỗi vĩnh viễn
+### In-Progress Outcomes and Permanent Rejections
 
-Nếu cùng key được gửi khi request đầu vẫn chạy, service nên xử lý theo **quy tắc công bố**: có thể trả `IN_PROGRESS`, lỗi business có detail/Retry-After-like hint theo hợp đồng, hoặc giữ chờ ngắn có giới hạn. Không nên để hai request cùng tính phí/đặt hàng song song.
+If the same key arrives while the first request is still running, handle per **published rules**: return `IN_PROGRESS`, a business fault with structured detail/retry hint, or a bounded short wait. Never let two concurrent requests charge or create orders in parallel.
 
-Với key đã dùng cho **payload khác**, phải trả lỗi kiểu `IDEMPOTENCY_KEY_REUSED` và **không sửa kết quả cũ**. Điều này giúp phát hiện bug client thay dữ liệu nhưng vẫn reuse khóa của ý định trước.
+When a key is reused for a **different payload**, return an error such as `IDEMPOTENCY_KEY_REUSED` and **never modify the original order**. This catches client bugs that mutate payloads while reusing an earlier intent's key.
 
-## 17. SOAP Fault, kết quả nghiệp vụ và trạng thái không xác định
+## 17. SOAP Faults, Business Outcomes, and Indeterminate State
 
-Có ba nhóm đầu ra cần tách rõ:
+Separate three outcome groups cleanly:
 
-| Kết quả | Ý nghĩa | Hành động client |
+| Outcome | Meaning | Client action |
 | --- | --- | --- |
-| **SOAP response thành công** | Có response theo contract, ví dụ `orderId=ORD-9001` | Hoàn tất workflow |
-| **SOAP business Fault** | Server từ chối do input/quyền/trạng thái, hoặc báo `IN_PROGRESS` theo hợp đồng | Dựa trên error code/detail, không đoán từ faultstring |
-| **Transport timeout/no response** | Client **không biết chắc** server đã commit hay chưa | Giữ key, query trạng thái hoặc retry nếu deduplication được cam kết |
+| **Successful SOAP response** | Contract-valid response, e.g., `orderId=ORD-9001` | Complete workflow |
+| **Business SOAP Fault** | Server rejected input/permission/state, or returned `IN_PROGRESS` per contract | Branch on error code/detail; never guess from `faultstring` |
+| **Transport timeout / no response** | Client **does not know** whether the server committed | Retain key; query status or retry only with guaranteed dedup |
 
-SOAP 1.1 thường dùng `Client`/`Server`, SOAP 1.2 dùng `Sender`/`Receiver`. Fault code phân loại lỗi giao thức nhưng **không đủ** để quyết định retry. Một business error code ổn định và operation status là cần thiết nếu đối tác cần tự động phục hồi.
+SOAP 1.1 commonly uses `Client`/`Server`, and SOAP 1.2 uses `Sender`/`Receiver`. Protocol fault codes classify the layer yet are **insufficient** to drive retries. Stable business error codes and operation status lookups are essential for safe automated recovery.
 
-Ví dụ business Fault detail có namespace:
+Example namespaced business Fault detail:
 
 ```xml
 <detail xmlns:err="https://example.com/orders/faults/v1">
     <err:OrderFault>
         <err:code>IDEMPOTENCY_KEY_REUSED</err:code>
-        <err:message>Khóa đã gắn với một yêu cầu khác</err:message>
+        <err:message>Key is already bound to a different request</err:message>
     </err:OrderFault>
 </detail>
 ```
 
-Đây là fragment của SOAP 1.1 Fault, **không phải cả Fault**. XSD/WSDL cần khai báo `err:OrderFault` và `wsdl:fault` nếu muốn các client sinh từ hợp đồng hiểu lỗi có cấu trúc. Với SOAP 1.2, detail nằm trong `env:Detail` và Fault có cấu trúc khác. Không bắt client parse chuỗi tiếng Việt của `faultstring`/`Reason` để quyết định có retry hay không.
+This is a SOAP 1.1 Fault fragment, **not a complete Fault**. Declare `err:OrderFault` and `wsdl:fault` in XSD/WSDL so generated clients understand structured errors. In SOAP 1.2, details live inside `env:Detail` with a different Fault layout. Never force clients to parse localized prose in `faultstring`/`Reason` to decide retries.
 
-### `IN_PROGRESS` không nên biến thành một retry storm
+### `IN_PROGRESS` Must Not Trigger a Retry Storm
 
-Khi server trả `IN_PROGRESS`, client có thể:
+When the server returns `IN_PROGRESS`, the client can:
 
-1. Chờ theo một khoảng có jitter và deadline tổng.
-2. Gọi `GetOperationStatus`/`GetOrderByRequestKey` được contract công bố, nếu có.
-3. Khi trạng thái trở thành `SUCCEEDED`, nhận business result đã lưu.
-4. Khi trạng thái vẫn không rõ và deadline hết, báo **pending/unknown** để hệ thống đối soát, không gửi thêm vô hạn.
+1. Wait with jitter within the overall deadline.
+2. Query `GetOperationStatus` / `GetOrderByRequestKey` if published in the contract.
+3. Once state transitions to `SUCCEEDED`, consume the stored business result.
+4. If state stays unclear when the deadline expires, flag **pending/unknown** for reconciliation instead of polling forever.
 
-Việc trả `IN_PROGRESS` bằng success response hay business Fault là **lựa chọn contract**; không có một Fault code SOAP chuẩn mang tên này.
+Whether `IN_PROGRESS` returns as a success status response or a business Fault is a **contract choice**; there is no standard built-in SOAP Fault code with that name.
 
-## 18. Bảo vệ replay và WS-Security: MessageID không phải khóa lũy đẳng
+## 18. Replay Protection and WS-Security: `MessageID` Is Not an Idempotency Key
 
-Trong WS-Addressing, `wsa:MessageID` thường là định danh message phục vụ addressing/correlation. WS-Security có thể dùng timestamp, token, nonce và XML Signature để xác thực/tăng khả năng chống replay.
+In WS-Addressing, `wsa:MessageID` is typically a message identifier for addressing and correlation. WS-Security uses timestamps, tokens, nonces, and XML Signatures to authenticate and protect against replay.
 
-Các giá trị này có **scope khác nhau**:
+These identifiers have **different scopes**:
 
-| Trường | Mục tiêu thường gặp | Không tự bảo đảm |
+| Field | Primary goal | Does not guarantee on its own |
 | --- | --- | --- |
-| `wsa:MessageID` | Liên kết message/request–reply | Business deduplication trong database |
-| WS-Security nonce/timestamp | Chống phát lại trong cửa sổ/policy bảo mật | Không tạo đơn hai lần khi client retry hợp lệ |
-| Idempotency key nghiệp vụ | Nhận diện một **ý định tạo tác dụng** | Không tự xác thực người gửi |
-| Internal correlation ID | Gắn trace/log của hệ thống | Không chứng minh giao dịch có/không commit |
-| Database transaction/unique key | Atomic claim và lưu trạng thái | Không tự chống double charge ở external API không có dedupe |
+| `wsa:MessageID` | Correlating messages / request–reply | Database-level business deduplication |
+| WS-Security nonce/timestamp | Blocking replays inside a security window/policy | Preventing duplicate orders across valid client retries |
+| Business idempotency key | Identifying one **intent to produce an effect** | Authenticating the sender |
+| Internal correlation ID | Linking logs and traces | Proving whether a transaction committed |
+| Database transaction / unique key | Atomic claim and state persistence | Preventing double charges on external APIs lacking dedup |
 
-**Một retry hợp lệ có thể cần tạo SOAP message mới với timestamp, nonce hoặc chữ ký mới** để đáp ứng security policy, trong khi **idempotency key nghiệp vụ phải giữ nguyên**. Nếu client giữ nguyên toàn bộ SOAP Envelope đã ký và gửi lại, interceptor chống replay có thể từ chối theo policy; đó không nhất thiết là lỗi của business idempotency.
+**A legitimate retry may need a fresh SOAP message with a new timestamp, nonce, and signature** to satisfy security policies, while the **business idempotency key stays unchanged**. Re-sending the exact previously signed SOAP Envelope unchanged can get rejected by replay-protection interceptors; that is security policy working as intended, not a bug in business idempotency.
 
-Nếu đặt key trong SOAP Header và yêu cầu tính toàn vẹn, phải xác minh **header được ký cùng ngữ cảnh thích hợp**. Nếu chỉ ký Body nhưng key nằm trong Header không được bảo vệ, kẻ trung gian có thể thay key; ứng dụng không nên coi key đã được bảo đảm tính toàn vẹn.
+If the key sits in a SOAP Header and requires integrity protection, ensure the **Header is covered by the verified signature**. Signing only the Body leaves an unsigned Header key exposed to tampering.
 
-## 19. Timeout và retry qua gateway, proxy, load balancer
+## 19. Timeouts and Retries Across Gateways, Proxies, and Load Balancers
 
-Một request có thể qua nhiều tầng:
+A request traverses multiple hops:
 
 ```text
 Application -> WebServiceTemplate -> HTTP client
@@ -731,33 +731,33 @@ Application -> WebServiceTemplate -> HTTP client
             -> Spring-WS server -> application service -> database
 ```
 
-Mỗi tầng có thể có timeout hoặc retry riêng:
+Each hop may enforce its own timeouts or retries:
 
-- Client đặt read timeout 8 s.
-- Gateway đặt upstream timeout 5 s.
-- Reverse proxy retry request trên kết nối mới khi upstream reset.
-- HTTP client library có cấu hình retry ở tầng network.
-- Application retry SOAP call thêm tối đa 3 lần.
-- Consumer downstream retry event từ outbox.
+- Client sets an 8 s read timeout.
+- Gateway sets a 5 s upstream timeout.
+- Reverse proxy retries on a fresh connection after an upstream reset.
+- HTTP client library enables network-layer retries.
+- Application retries the SOAP call up to 3 times.
+- Downstream consumer retries events from the outbox.
 
-**Không tính attempts bằng một counter duy nhất nếu các tầng tự retry ngoài tầm nhìn ứng dụng.** Cần cấu hình rõ tầng nào có quyền retry và với operation nào. Với SOAP POST thay đổi trạng thái, nên hạn chế/kiểm soát retry **ở gateway và HTTP client** để tránh gửi lại không có key hoặc thiếu policy.
+**Do not count attempts with a single counter if lower layers retry out of sight.** Define explicitly which layer may retry which operations. For state-changing SOAP POSTs, restrict or disable retries **at gateways and HTTP clients** to avoid unkeyed or out-of-policy replays.
 
-### Deadline toàn giao dịch
+### End-to-End Transaction Deadlines
 
-Một service gọi SOAP khi upstream HTTP request của chính nó có deadline 10 s. Nếu mỗi SOAP attempt có read timeout 8 s và retry ba lần cùng backoff, tổng thời gian có thể vượt đáng kể deadline của upstream. Dẫn đến client đầu tiên timeout, nhưng backend vẫn tiếp tục gửi nhiều request, tăng khả năng lặp nghiệp vụ.
+Suppose a service calls SOAP while its own incoming HTTP request has a 10 s deadline. If each SOAP attempt has an 8 s read timeout and retries three times with backoff, total elapsed time far exceeds the upstream deadline. The initial caller times out while the backend keeps firing outbound requests, increasing duplicate risk.
 
-Hãy truyền **ngân sách thời gian còn lại** tới outbound policy, đặt timeout per-attempt nằm trong deadline tổng và hủy/thả tài nguyên đúng cách khi hết ngân sách. **Cancel phía client không tự rollback transaction server**; trạng thái bất định phải được lưu để đối soát.
+Propagate **remaining time budget** to outbound policies, cap per-attempt timeouts inside the remaining deadline, and cancel/release resources promptly on expiration. **Client cancellation never auto-rolls back a server transaction**; persist indeterminate states for reconciliation.
 
-## 20. Observability: đo attempt, ý định nghiệp vụ và kết quả riêng
+## 20. Observability: Measuring Attempts, Business Intents, and Outcomes Separately
 
-Nếu ghi mỗi "HTTP 200/500" hoặc chỉ log `SoapFaultClientException`, rất khó phân biệt một ý định tạo đơn với nhiều lần gửi.
+Logging only "HTTP 200/500" or `SoapFaultClientException` makes it impossible to distinguish one order intent from multiple transmissions.
 
-Một log tối thiểu an toàn có thể như:
+Safe minimal structured log:
 
 ```text
 traceId=svc-7a21
 businessOperation=CreateOrder
-requestKeyHash=2c6f...                  // Không nhất thiết log raw key
+requestKeyHash=2c6f...                  // No need to log raw key
 attempt=2
 destination=orders-primary
 soapVersion=1.1
@@ -767,28 +767,28 @@ businessOutcome=UNKNOWN
 retryDecision=STATUS_QUERY_REQUIRED
 ```
 
-Phân biệt **ba loại đếm**:
+Track **three distinct counters**:
 
-1. **Business intents**: số yêu cầu tạo đơn **duy nhất**.
-2. **Transport attempts**: số lần gửi HTTP SOAP, có thể lớn hơn số business intents.
-3. **Committed effects**: số đơn thực sự được tạo, thanh toán được ghi nhận hoặc event nghiệp vụ đã phát.
+1. **Business intents**: number of **unique** order-creation intents.
+2. **Transport attempts**: total HTTP SOAP transmissions (can exceed intents).
+3. **Committed effects**: orders actually created, payments recorded, or business events emitted.
 
-Đo riêng:
+Measure separately:
 
-- Tỷ lệ connect/read/pool timeout và fault code.
-- Attempts trung bình và p95, tổng retry budget tiêu thụ.
-- Số duplicate cùng key, số conflicting payload, số request `IN_PROGRESS` lâu.
-- Số trạng thái `NEEDS_RECONCILIATION` và độ tuổi chưa đối soát.
-- Thời gian phản hồi p95/p99, connection pool active/idle/pending.
-- Số tác dụng nghiệp vụ bị lặp thực tế (nếu phát hiện), mức ảnh hưởng và nguyên nhân.
+- Rates of connect/read/pool timeouts and fault codes.
+- Mean and p95 attempts, plus total retry budget consumed.
+- Same-key duplicates, payload conflicts, and long-lived `IN_PROGRESS` records.
+- `NEEDS_RECONCILIATION` counts and unresolved age.
+- Response p95/p99 latency and connection pool active/idle/pending counts.
+- Actual duplicate business side effects detected, blast radius, and root cause.
 
-**Không dùng raw idempotency key, PII, token, orderId, username hoặc faultstring tùy ý làm label metrics cardinality cao.** Nếu cần liên kết log, sử dụng hash/ID nội bộ, quyền truy cập và retention phù hợp.
+**Never use raw idempotency keys, PII, tokens, `orderId`, `username`, or arbitrary `faultstring` as high-cardinality metric labels.** For log correlation, use hashes or internal IDs under strict access and retention controls.
 
-## 21. Kiểm thử hệ thống: phải gây lỗi **sau commit**
+## 21. System Testing: You Must Inject Failures **After Commit**
 
-Một unit test chỉ mock `WebServiceTemplate` ném `SocketTimeoutException` **không chứng minh server có idempotency**. Cần các integration tests chủ động tạo mất response sau khi tác dụng đã xảy ra.
+A unit test mocking `WebServiceTemplate` to throw `SocketTimeoutException` **does not prove the server is idempotent**. You need integration tests that deliberately drop responses after the side effect commits.
 
-### Tình huống kiểm thử quan trọng
+### Critical Test Scenario
 
 ```mermaid
 sequenceDiagram
@@ -805,145 +805,145 @@ sequenceDiagram
     S->>D: Lookup K + fingerprint
     D-->>S: SUCCEEDED, ORD-9001
     S-->>C: CreateOrderResponse(ORD-9001)
-    Note over D,S: Không tạo ORD-9002
+    Note over D,S: Never creates ORD-9002
 ```
 
-Test phải assert **database chỉ có một order** với business key đó; response ở retry trả **đúng cùng kết quả** hoặc status reconciliation phù hợp, dù SOAP Header timestamp/chữ ký có thể khác.
+Tests must assert **exactly one order exists in the database** for that business key, and the retry returns the **same business result** or reconciliation status, even if SOAP Header timestamps/signatures differ.
 
-### Bộ công cụ theo tầng
+### Layered Testing Toolkit
 
-| Tầng | Công cụ/cách thử | Giới hạn |
+| Layer | Tool / approach | Limitations |
 | --- | --- | --- |
-| Client Spring-WS | `MockWebServiceServer` | Kiểm tra payload/action, mock Fault; không mô phỏng TCP/TLS thật |
-| Server Spring-WS | `MockWebServiceClient` | Kiểm tra endpoint/interceptor/contract; không chứng minh lỗi network sau commit |
-| HTTP transport | Test HTTP server, fault injection/proxy test | Có thể gây reset/timeout có kiểm soát, chứng minh sender behavior |
-| Database | Integration test có transaction/unique constraint | Kiểm tra atomic claim và concurrent duplicate |
-| Broker/outbox | Test broker/consumer và redelivery | Xác minh event không tạo tác dụng nghiệp vụ trùng |
-| Liên thông | Client sinh từ WSDL thực tế | Kiểm tra Fault, JAXB, SOAP 1.1/1.2, WS-Security và timeout |
+| Spring-WS client | `MockWebServiceServer` | Tests payloads/actions and mocked Faults; skips real TCP/TLS |
+| Spring-WS server | `MockWebServiceClient` | Tests endpoints/interceptors/contracts; skips post-commit network drops |
+| HTTP transport | Test HTTP server, fault-injection/proxy tests | Simulates controlled resets/timeouts, proving sender behavior |
+| Database | Integration tests with real transactions/unique constraints | Verifies atomic claims and concurrent duplicates |
+| Broker / outbox | Test broker/consumer and redelivery | Verifies events never duplicate business effects |
+| Interoperability | Clients generated from live WSDL | Tests Faults, JAXB, SOAP 1.1/1.2, WS-Security, and timeouts |
 
-### Không dùng production để thử lỗi
+### Never Test Failures Against Production
 
-Fault injection cần chạy trên **môi trường cô lập**, sử dụng order/test account giả và idempotency keys kiểm soát. Không chủ động gửi lại lệnh chuyển tiền/thanh toán thật để "thử retry" khi chưa có quy trình an toàn riêng.
+Run fault injection in **isolated environments** using synthetic orders/test accounts and controlled idempotency keys. Never replay real money transfers or payments just to "test retries" without dedicated safety workflows.
 
-## 22. Ma trận 36 ca kiểm thử timeout, retry và idempotency
+## 22. Matrix of 36 Timeout, Retry, and Idempotency Test Cases
 
-| Mã | Tình huống | Điều cần xác minh |
+| Code | Scenario | What to verify |
 | --- | --- | --- |
-| R01 | JAXB marshal lỗi trước khi gửi | Không retry; không có tác dụng server |
-| R02 | URI/transport sender không hợp lệ | Fail fast; không gửi sang đích tùy ý |
-| R03 | Pool lease timeout trước khi lấy connection | Phân loại đúng pool saturation |
-| R04 | Connect timeout | Retry có giới hạn theo policy; không tự coi là SOAP Fault |
-| R05 | TLS certificate không tin cậy | Không tắt hostname/certificate check để retry |
-| R06 | Read timeout trước khi server commit | Client ghi UNKNOWN cho tới khi có bằng chứng |
-| R07 | **Read timeout sau server commit** | Retry cùng key trả cùng kết quả; chỉ một order |
-| R08 | Response HTTP bị reset sau commit | Server dedup, không tạo side effect mới |
-| R09 | Client sinh khóa mới ở mỗi retry | Test phát hiện bug tạo nhiều business intents |
-| R10 | Cùng key, cùng request, server đã SUCCEEDED | Trả lại business result, không insert/order/event mới |
-| R11 | Cùng key nhưng quantity khác | Trả `IDEMPOTENCY_KEY_REUSED`, không sửa đơn cũ |
-| R12 | Cùng key nhưng khác principal đã xác thực | Không trả thông tin của principal khác |
-| R13 | Cùng key nhưng khác tenant/operation | Không va chạm scope hoặc vượt quyền |
-| R14 | Hai request cùng key đến **đồng thời** hai pod | Unique constraint/locking chỉ cho một tác dụng |
-| R15 | Request thứ hai gặp state PROCESSING | Không chạy service lần hai; response theo policy |
-| R16 | PROCESSING lâu do crash giữa transaction | Recovery/reconciliation không gây tạo trùng |
-| R17 | DB transaction rollback trước commit | Không để lại kết quả SUCCEEDED giả |
-| R18 | External payment thành công rồi server crash | Không charge lần hai; tra trạng thái downstream theo key |
-| R19 | Outbox publisher gửi xong rồi crash | Redelivery không tạo downstream effect trùng |
-| R20 | SOAP Fault Client/Sender do XSD | Không retry nguyên request |
-| R21 | SOAP business Fault ORDER_NOT_FOUND | Không retry nếu không có rule contract phù hợp |
-| R22 | SOAP Fault Server/Receiver do DB timeout | Phân loại transient nhưng chỉ retry an toàn với key |
-| R23 | HTTP 503/429 từ gateway | Đọc policy/Retry-After; không tự retry vô hạn |
-| R24 | Gateway tự retry SOAP POST | Attempts thực tế có thể nhân; chặn/kiểm soát |
-| R25 | HTTP client và service đều retry 3 lần | Test phát hiện amplification lên nhiều hơn 3 attempts |
-| R26 | Backoff không jitter ở 1.000 clients | Tái hiện herd; áp jitter và retry budget |
-| R27 | Deadline tổng nhỏ hơn tổng per-attempt | Không bắt đầu attempt mới khi hết budget |
-| R28 | InterruptedException khi ngủ backoff | Khôi phục interrupt flag và kết thúc an toàn |
-| R29 | SOAPAction đúng nhưng QName sai | Không thực thi business; contract validation từ chối |
-| R30 | Retry dùng WS-Security timestamp/nonce cũ | Security có thể từ chối replay; tạo message mới nhưng giữ key |
-| R31 | Idempotency key trong Header không được ký | Security policy phát hiện/không nâng thành trusted identity |
-| R32 | Hết TTL key trong khi client vẫn retry | Hành vi rõ theo retention contract, không tạo trùng ngoài ý muốn |
-| R33 | Response SOAP ký lại sau retry | Business result giữ nguyên dù bytes/chữ ký thay đổi |
-| R34 | Hai client Java và .NET sinh từ WSDL | Cùng xử lý key/Fault/retry policy được công bố |
-| R35 | Mất mạng hoàn toàn, không có SOAP Envelope | Client xử lý transport/UNKNOWN, không parse SOAP Fault giả |
-| R36 | Một business intent qua 3 HTTP attempts | Metrics phân biệt intents=1, attempts=3, effects=1 |
+| R01 | JAXB marshalling fails pre-send | No retries; zero server side effects |
+| R02 | Invalid URI / transport sender | Fails fast; never routes to arbitrary host |
+| R03 | Pool lease timeout before acquiring connection | Classified accurately as pool saturation |
+| R04 | Connect timeout | Bounded policy retry; never mistaken for SOAP Fault |
+| R05 | Untrusted TLS certificate | Never disables hostname/cert checks to retry |
+| R06 | Read timeout before server commits | Client records `UNKNOWN` until proven |
+| R07 | **Read timeout after server commits** | Retry with same key returns same result; only one order |
+| R08 | HTTP response reset after commit | Server deduplicates; zero extra side effects |
+| R09 | Client mints a new key per retry | Test catches the bug creating multiple intents |
+| R10 | Same key, same request, server already `SUCCEEDED` | Returns stored business result; no new inserts/orders/events |
+| R11 | Same key with different quantity | Returns `IDEMPOTENCY_KEY_REUSED`; original order untouched |
+| R12 | Same key from a different authenticated principal | Never leaks another principal's result |
+| R13 | Same key across different tenant/operation | No scope collision or privilege escalation |
+| R14 | Two same-key requests arrive **simultaneously** on two pods | Unique constraint/locking allows only one effect |
+| R15 | Second request sees `PROCESSING` state | Service never runs twice; responds per policy |
+| R16 | `PROCESSING` stalls due to mid-transaction crash | Recovery/reconciliation prevents duplicates |
+| R17 | DB transaction rolls back before commit | Never leaves a fake `SUCCEEDED` record |
+| R18 | External payment succeeds then server crashes | Never double-charges; queries downstream status by key |
+| R19 | Outbox publisher sends then crashes | Redelivery creates no duplicate downstream effect |
+| R20 | `Client`/`Sender` SOAP Fault from invalid XSD | Never retries verbatim |
+| R21 | Business SOAP Fault `ORDER_NOT_FOUND` | Does not retry unless contract specifies |
+| R22 | `Server`/`Receiver` SOAP Fault from DB timeout | Classified transient yet retried safely only with key |
+| R23 | HTTP 503/429 from gateway | Honors policy/`Retry-After`; never retries infinitely |
+| R24 | Gateway auto-retries SOAP POST | Actual attempts multiply; block or control at gateway |
+| R25 | Both HTTP client and service retry 3 times | Test catches amplification beyond 3 attempts |
+| R26 | Backoff without jitter across 1,000 clients | Reproduces herd; apply jitter and retry budget |
+| R27 | Overall deadline smaller than sum of per-attempt budgets | Never starts a new attempt past deadline |
+| R28 | `InterruptedException` during backoff sleep | Restores interrupt flag and exits cleanly |
+| R29 | Valid `SOAPAction` with wrong QName | Business logic does not run; contract validation rejects |
+| R30 | Retry reuses stale WS-Security timestamp/nonce | Security rejects replay; build fresh message keeping same key |
+| R31 | Unsigned Header idempotency key | Security policy detects/refuses to treat as trusted identity |
+| R32 | Key TTL expires while client still retries | Behavior matches retention contract; prevents unintended duplicates |
+| R33 | Retried SOAP response re-signed | Business outcome stays identical despite changed bytes/signature |
+| R34 | Java and .NET clients generated from WSDL | Both honor published key, Fault, and retry contract |
+| R35 | Total network loss with no SOAP Envelope | Client classifies transport/`UNKNOWN`, no fake SOAP Fault |
+| R36 | One business intent taking 3 HTTP attempts | Metrics separate `intents=1`, `attempts=3`, `effects=1` |
 
-**Các test R07/R08/R14/R18/R19 là quan trọng nhất** để chứng minh cơ chế chống nhân đôi tác dụng ngoài thế giới thực. Các bài test chỉ gọi thẳng Java method hoặc chỉ assert HTTP 200 sẽ bỏ sót chính failure mode mà hệ thống cần ngăn.
+**Tests R07/R08/R14/R18/R19 are the most critical** for proving duplicate-effect prevention in the real world. Tests that merely call Java methods directly or assert HTTP 200 miss the exact failure modes the system must prevent.
 
-## 23. Chẩn đoán sự cố thường gặp
+## 23. Troubleshooting Common Incidents
 
-| Triệu chứng | Giả thuyết đúng tầng | Hành động |
+| Symptom | Layer-accurate hypothesis | Action |
 | --- | --- | --- |
-| Client báo read timeout, server log success | Response đến muộn/bị mất | Tra bằng idempotency key/correlation, không retry mù |
-| Sau retry có hai order | Key không ổn định hoặc server không dedup atomically | Sửa client key reuse và DB unique constraint |
-| Hai pod cùng xử lý một key | Check-then-insert race | Atomic claim/locking và trạng thái PROCESSING |
-| Retry cùng key nhưng dữ liệu khác vẫn được chấp nhận | Không kiểm fingerprint | Ràng buộc fingerprint, báo lỗi key reused |
-| Cùng key nhưng client khác xem được response | Key không scoped theo principal | Thêm authentication/authorization scope |
-| Server báo PROCESSING mãi | Crash/lease stale, thiếu reconciliation | Thiết kế worker phục hồi và trạng thái không chắc chắn |
-| Đã lưu SUCCEEDED nhưng chưa gửi event | Thiếu outbox/atomic publication | Ghi event vào outbox cùng transaction |
-| Email hoặc payment bị lặp dù order không trùng | Downstream không dedupe | Áp eventId/idempotency key tại tác dụng downstream |
-| Retry loop tạo tải bùng nổ | Không backoff/jitter, multi-layer retries | Retry budget/circuit breaker và chọn retry owner |
-| Timeout quá ngắn khi tải cao | SLO thực khác cấu hình | Đo p95/p99 và pool, hiệu chỉnh theo deadline |
-| SOAP Fault bị xem là timeout | Phân loại client exception sai | Tách SOAP Fault, transport và OXM |
-| TLS error được retry liên tục | Policy bắt mọi IOException | Loại permanent handshake/cert error |
-| SOAP Header có MessageID nhưng vẫn tạo hai đơn | Nhầm addressing với idempotency | Business key + server persistence |
-| SOAP Body giống nhau nhưng hash khác sau retry | Hash raw XML/signature timestamp | Canonicalize business fields theo contract |
-| Key hết hạn và request cũ được xử lý như mới | Retention ngắn hơn retry/reconciliation window | Điều chỉnh TTL và quy tắc công bố |
-| Chuyển sang DR gây tạo đơn hai lần | DR không chia sẻ idempotency state | Phối hợp state/route pinning và reconciliation |
+| Client reports read timeout, server logs success | Response arrived late or dropped | Look up by idempotency key/correlation; never retry blindly |
+| Duplicate orders appear after retries | Unstable key or non-atomic server dedup | Fix client key reuse and DB unique constraints |
+| Two pods process the same key simultaneously | Check-then-insert race | Enforce atomic claim/locking and `PROCESSING` state |
+| Retry with same key and altered data succeeds | Missing fingerprint validation | Enforce fingerprint match and reject key reuse |
+| Different client reads another's response for same key | Key not scoped by principal | Add authentication/authorization scoping |
+| Server stays stuck in `PROCESSING` | Crash or stale lease lacking reconciliation | Build recovery worker and uncertain-state handling |
+| Saved `SUCCEEDED` but event never published | Missing outbox / atomic publication | Write event to outbox in the same transaction |
+| Duplicate emails/payments despite single order | Downstream lacks deduplication | Pass `eventId`/idempotency key to downstream effects |
+| Retry loop triggers traffic spike | Missing backoff/jitter or multi-layer retries | Enforce retry budgets/circuit breakers and single retry owner |
+| Timeouts fire too often under high load | Real SLOs differ from assumptions | Measure p95/p99 and pool stats; tune to deadline |
+| SOAP Fault treated as timeout | Broken client exception classification | Separate SOAP Faults, transport errors, and OXM errors |
+| TLS errors retried continuously | Policy catches broad `IOException` | Exclude permanent handshake/cert failures |
+| SOAP Header has `MessageID` yet two orders created | Addressing confused with idempotency | Use dedicated business key + server persistence |
+| Same SOAP Body hashes differently on retry | Hashing raw XML or security timestamps | Canonicalize business fields per contract |
+| Expired key lets old retry execute as new | Retention shorter than retry/reconcile window | Align TTL and published retention policy |
+| Failover to DR creates duplicate order | DR lacks shared idempotency state | Coordinate state/route pinning and reconciliation |
 
-### Trình tự điều tra khi một đơn hàng bị tạo trùng
+### Investigation Sequence When a Duplicate Order Occurs
 
-1. Lấy **mã ý định nghiệp vụ/idempotency key** của cả hai lần xử lý và verified principal/tenant.
-2. Xem từng attempt: timestamp, destination, SOAPAction, QName, transport status, Fault/detail.
-3. Xác định thứ tự commit của database và thời điểm client nhận/không nhận response.
-4. So request fingerprint và quyết định deduplication; kiểm tra unique constraint/transaction.
-5. Kiểm tra gateway/HTTP client có retry ẩn hay không, và các request chạy đồng thời trên pod khác.
-6. Kiểm tra tác dụng downstream: outbox, broker redelivery, external payment/email.
-7. Phục hồi/compensate giao dịch trùng theo quy trình an toàn, không chỉ sửa mã để tránh lần sau.
-8. Thêm regression test gây mất response **sau commit**, không chỉ thử lỗi trước khi gửi.
+1. Extract the **business intent / idempotency key** for both executions along with verified principal/tenant.
+2. Inspect every attempt: timestamps, destination, `SOAPAction`, QName, transport status, Fault/detail.
+3. Reconstruct database commit order and when the client did or did not receive responses.
+4. Compare request fingerprints and deduplication decisions; inspect unique constraints and transactions.
+5. Check whether gateways or HTTP clients retried silently, and check concurrent pods.
+6. Trace downstream effects: outbox, broker redeliveries, external payments/emails.
+7. Compensate/reconcile the duplicate transaction safely—do not merely patch code for future calls.
+8. Add a regression test dropping the response **after commit**, not just pre-send failures.
 
-## 24. Bài tập thực hành: hoàn thiện chính sách phục hồi
+## 24. Hands-On Exercise: Hardening a Recovery Policy
 
-**Tình huống:** Một ứng dụng Spring Boot dùng `WebServiceTemplate` gọi `CreateOrder` tại đối tác. `HttpUrlConnectionMessageSender` có connect timeout 3 s và read timeout 8 s. Khi gặp `WebServiceIOException`, ứng dụng gửi lại tới endpoint DR tối đa 4 lần; mỗi lần sinh UUID mới. Đối tác chỉ lưu `requestId` trong log, không có unique constraint. Sau một ngày mạng chập chờn, xuất hiện đơn hàng trùng và một số email xác nhận lặp.
+**Scenario:** A Spring Boot app uses `WebServiceTemplate` to call `CreateOrder` at a partner. `HttpUrlConnectionMessageSender` sets 3 s connect timeout and 8 s read timeout. On `WebServiceIOException`, the app retries against a DR endpoint up to 4 times, generating a new UUID each time. The partner only logs `requestId` with no unique constraint. After a day of flaky networking, duplicate orders and duplicate confirmation emails appear.
 
-**Yêu cầu:** nêu ít nhất sáu điểm cần sửa và một bộ test xác minh không lặp tác dụng.
+**Task:** identify at least six defects to fix and design a test suite proving duplicate effects cannot recur.
 
-**Lời giải định hướng:**
+**Guided solution:**
 
-1. **Dừng retry mù** đối với operation tạo đơn cho đến khi có cơ chế dedupe/reconciliation được đối tác cam kết.
-2. Tạo **một idempotency key cho một business intent** trước lần gửi đầu, giữ nguyên ở mọi lần retry.
-3. Đưa key vào **XSD/contract** hoặc header được quy định; không lấy SOAPAction/MessageID thay cho idempotency key.
-4. Server thực thi **atomic claim và unique constraint**, scope theo authenticated actor/operation/tenant; lưu request fingerprint và trạng thái.
-5. Duplicate cùng key/same payload trả kết quả cũ hoặc status; duplicate khác payload bị từ chối.
-6. Khi server đã commit mà response mất, client tra **GetOrderByRequestKey/GetOperationStatus** hoặc retry cùng key theo cam kết.
-7. Chỉ failover sang DR nếu **cùng contract và cùng miền idempotency state** hoặc có cơ chế route pinning/reconciliation; không chỉ đổi URI.
-8. Dùng **transactional outbox + consumer dedupe** để tránh email/event lặp; external payment cũng cần khóa downstream hoặc đối soát.
-9. Thêm backoff có jitter, maximum attempts, overall deadline, circuit breaker/retry budget và theo dõi retry ẩn ở gateway.
-10. Tách SOAP Fault, lỗi XSD/JAXB, TLS, connect/read timeout và lỗi nghiệp vụ để retry đúng loại.
-11. Bổ sung trace theo key đã hash, attempts, outcome UNKNOWN/PENDING/SUCCEEDED và committed effects.
-12. Kiểm thử mất response sau commit, hai request đồng thời trên nhiều pod, key conflict, TTL, failover và broker redelivery.
+1. **Stop blind retries** on order creation until partner-backed deduplication or reconciliation exists.
+2. Generate **one idempotency key per business intent** prior to the first send and preserve it across every retry.
+3. Put the key in the **XSD/contract** or specified header; never substitute `SOAPAction` or `MessageID`.
+4. Enforce **atomic claim and unique constraints** on the server, scoped by authenticated actor/operation/tenant, storing request fingerprints and states.
+5. Return the stored result or status on same-key/same-payload duplicates; reject conflicting payloads.
+6. When the server committed and the response dropped, query **`GetOrderByRequestKey`/`GetOperationStatus`** or retry with the same key per contract.
+7. Fail over to DR only if it shares the **same contract and idempotency state domain** or uses route pinning/reconciliation—never merely swap URIs.
+8. Use a **transactional outbox + consumer deduplication** to stop duplicate emails/events; pass keys or reconcile external payments too.
+9. Add jittered backoff, max attempts, overall deadline, circuit breaker/retry budget, and eliminate silent gateway retries.
+10. Separate SOAP Faults, XSD/JAXB errors, TLS failures, connect/read timeouts, and business errors so only eligible failures retry.
+11. Emit traces with hashed keys, attempt counts, `UNKNOWN`/`PENDING`/`SUCCEEDED` outcomes, and committed effects.
+12. Test post-commit dropped responses, concurrent multi-pod duplicates, key conflicts, TTL expiry, failover, and broker redelivery.
 
-**Tiêu chí đạt:** Với một key và payload hợp lệ, dù client gửi 3 attempt và bị mất response ở lần đầu **chỉ có một order và một hiệu ứng email nghiệp vụ**; kết quả có thể được tra cứu hoặc phát lại đúng theo contract. Nếu chưa có bằng chứng đó, không tuyên bố hệ thống đã an toàn trước retry.
+**Passing criteria:** For a single key and valid payload, even if the client sends 3 attempts after losing the first response, **only one order and one confirmation email effect occur**, and the result can be queried or replayed cleanly per contract. Until proven by tests, never claim the system is retry-safe.
 
-## 25. Checklist triển khai timeout, retry và idempotency
+## 25. Timeout, Retry, and Idempotency Implementation Checklist
 
-1. **Phân biệt loại timeout**: pool lease, connect, TLS, send, read và overall deadline; xác định giai đoạn request có thể đã tới server.
-2. **Không đồng nhất timeout với thất bại nghiệp vụ**: read timeout có thể xảy ra sau khi server commit.
-3. **Định nghĩa độ lũy đẳng theo tác dụng nghiệp vụ**, không suy từ HTTP POST hay tên operation.
-4. **Công bố key trong contract** (XSD/Body hoặc SOAP Header có quy tắc rõ), scope và TTL/retention.
-5. **Tạo key một lần** cho một ý định và giữ nguyên qua mọi retry; không sinh key mới mỗi attempt.
-6. **Áp unique constraint + atomic claim ở server**, xử lý concurrency qua nhiều instance.
-7. **Lưu fingerprint và kết quả/trạng thái** để phân biệt replay, payload conflict và request đang chạy.
-8. **Thiết kế recovery/reconciliation** cho trạng thái bất định và external side effect.
-9. **Bảo vệ event/downstream** bằng outbox, deduplication/idempotency ở consumer hoặc compensation khi cần.
-10. **Phân loại chính xác lỗi**: XSD/JAXB, SOAP Fault, security, HTTP status và transport exception.
-11. **Retry có giới hạn, backoff, jitter và overall deadline**; chỉ một tầng có quyền retry theo chính sách rõ.
-12. **Timeout ở message sender/HTTP client**, không coi `WebServiceTemplate` hay `setDefaultUri` tự cung cấp mọi loại timeout.
-13. **Không retry token/chứng chỉ sai** hoặc tắt TLS/WS-Security để làm một request chạy lại.
-14. **Phân biệt idempotency key, MessageID, nonce, timestamp và correlation ID**, không gộp các chức năng.
-15. **Không lưu/đọc raw header thiếu tin cậy thành principal**, kiểm tra authorization theo tenant/operation.
-16. **Không failover mù sang DR**, nhất là khi state dedup không đồng bộ hoặc vùng dữ liệu có quy định riêng.
-17. **Bảo đảm SOAP Fault/response có contract**: mã nghiệp vụ ổn định, detail QName đúng WSDL/XSD.
-18. **Theo dõi riêng intents, attempts và committed effects**, có quy trình đối soát các request UNKNOWN.
-19. **Kiểm thử mất response sau commit và concurrent duplicate**, không chỉ mock IOException.
-20. **Thử qua transport thật**: proxy, gateway, TLS/mTLS, timeout, SOAP 1.1/1.2, WS-Security và client liên thông.
+1. **Distinguish timeout types**: pool lease, connect, TLS, send, read, and overall deadline; know which stage may have reached the server.
+2. **Never equate timeout with business failure**: read timeouts can occur after server commit.
+3. **Define idempotency by business effects**, never from HTTP `POST` or operation names.
+4. **Publish the key in the contract** (XSD/Body or explicitly governed SOAP Header), along with scope and TTL/retention.
+5. **Generate the key once** per intent and preserve it across all retries; never mint a new key per attempt.
+6. **Enforce server unique constraints + atomic claims**, handling concurrency across multiple instances.
+7. **Persist fingerprints and results/states** to distinguish replays, payload conflicts, and in-flight work.
+8. **Design recovery/reconciliation** for indeterminate states and external side effects.
+9. **Protect events and downstream effects** via outbox, consumer deduplication/idempotency, or compensation.
+10. **Classify errors accurately**: XSD/JAXB, SOAP Faults, security, HTTP status, and transport exceptions.
+11. **Bound retries with backoff, jitter, and overall deadlines**; designate one retry owner per policy.
+12. **Set timeouts on the message sender/HTTP client**, never expecting `WebServiceTemplate` or `setDefaultUri` to provide them automatically.
+13. **Never retry bad tokens/certificates** or disable TLS/WS-Security to force calls through.
+14. **Separate idempotency keys, `MessageID`, nonces, timestamps, and correlation IDs** without conflating roles.
+15. **Never trust raw unverified headers as principals**; enforce tenant/operation authorization.
+16. **Never fail over blindly to DR**, especially when dedup state is unshared or data residency rules apply.
+17. **Keep SOAP Faults/responses contract-aligned**: stable business error codes and WSDL/XSD-defined detail QNames.
+18. **Track intents, attempts, and committed effects separately**, with reconciliation workflows for `UNKNOWN` outcomes.
+19. **Test post-commit dropped responses and concurrent duplicates**, not merely mocked `IOException`s.
+20. **Test over real transport**: proxies, gateways, TLS/mTLS, timeouts, SOAP 1.1/1.2, WS-Security, and interop clients.
 
-**Kết luận:** Trong Spring-WS, timeout giúp client giới hạn thời gian chờ; retry giúp chịu lỗi tạm thời; còn **idempotency và trạng thái giao dịch bền vững ở server** mới ngăn một ý định tạo ra nhiều tác dụng nghiệp vụ khi response bị mất. Với SOAP contract-first, phải kết nối đúng bốn lớp: **transport có timeout và error handling**, **XSD/WSDL có khóa và lỗi được công bố**, **application service có atomic deduplication/reconciliation**, và **client có retry budget, backoff và cùng key qua các attempts**. Chỉ khi kiểm thử được trường hợp *server đã commit nhưng client chưa nhận response* mới có căn cứ đánh giá khả năng chống tạo tác dụng lặp trong tích hợp doanh nghiệp.
+**Conclusion:** In Spring-WS, timeouts cap how long clients wait; retries absorb transient failures; and **idempotency backed by durable server-side transaction state** is what stops one intent from producing duplicate business side effects when responses are lost. For contract-first SOAP, align all four layers: **transport with timeouts and error classification**, **XSD/WSDL publishing keys and structured faults**, **application services with atomic deduplication and reconciliation**, and **clients with retry budgets, backoff, and one consistent key across attempts**. Only after testing *server committed yet client never received the response* can an enterprise integration genuinely claim retry safety.

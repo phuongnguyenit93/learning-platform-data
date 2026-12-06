@@ -1,22 +1,22 @@
-# DOM, SAX, StAX và lựa chọn cách xử lý XML
+# DOM, SAX, StAX, and Choosing How to Process XML
 
-## 1. Bài toán: cùng một tài liệu XML, nhiều cách đọc
+## 1. The Problem: One XML Document, Multiple Ways to Read It
 
-Một hệ thống bán hàng cần trao đổi đơn hàng với ERP thông qua SOAP. Phần `Body` của SOAP message là XML; có request chỉ vài trường, nhưng cũng có response chứa hàng chục nghìn dòng giao dịch. Nhóm phát triển phải đọc dữ liệu, kiểm tra hợp lệ, chuyển đổi sang đối tượng Java và trả SOAP Fault khi payload sai. Nếu luôn tải toàn bộ XML vào RAM, một response lớn có thể làm tăng độ trễ, gây áp lực bộ nhớ và ảnh hưởng toàn bộ dịch vụ. Nếu chỉ đọc tuần tự, việc sửa đổi các phần tử bất kỳ hoặc tra cứu quan hệ phức tạp lại khó hơn.
+A sales system needs to exchange orders with an ERP via SOAP. The `Body` of a SOAP message is XML; some requests have only a few fields, whereas some responses contain tens of thousands of transaction lines. The team must read the data, validate it, convert it into Java objects, and return a SOAP Fault when the payload is invalid. Always loading the entire XML into RAM means a large response can increase latency, create memory pressure, and affect the whole service. Conversely, reading strictly sequentially makes arbitrary node modification or complex relationship lookups harder.
 
-Java cung cấp ba mô hình xử lý XML phổ biến:
+Java provides three common XML processing models:
 
-- **DOM (Document Object Model):** đọc XML thành cây đối tượng để truy cập và chỉnh sửa.
-- **SAX (Simple API for XML):** parser đẩy các sự kiện trong lúc đọc XML theo thứ tự.
-- **StAX (Streaming API for XML):** ứng dụng chủ động lấy các sự kiện XML theo thứ tự.
+- **DOM (Document Object Model):** parses XML into an object tree for traversal and modification.
+- **SAX (Simple API for XML):** the parser pushes events sequentially as it reads XML.
+- **StAX (Streaming API for XML):** the application actively pulls XML events sequentially.
 
-Đây là ba lựa chọn **cách phân tích XML**, không phải ba phiên bản XML hay ba chuẩn SOAP. Trong module **SPRING_WEB_SERVICES**, việc chọn DOM, SAX hay StAX ảnh hưởng trực tiếp đến cách xử lý payload theo hợp đồng XSD/WSDL, cách ánh xạ JAXB, khả năng mở rộng của SOAP endpoint/client, kiểm thử XML và kiểm soát rủi ro bảo mật.
+These are three choices of **XML parsing approach**, not three XML versions or three SOAP standards. Within the **SPRING_WEB_SERVICES** module, choosing DOM, SAX, or StAX directly impacts how payloads are handled under XSD/WSDL contracts, JAXB mapping, SOAP endpoint/client scalability, XML testing, and security risk mitigation.
 
-**Mục tiêu sau bài học:** hiểu mô hình bộ nhớ và luồng xử lý của từng API; viết được ví dụ Java cơ bản cho DOM, SAX, StAX; chọn công cụ theo kiểu truy cập dữ liệu; bảo vệ parser trước XML không tin cậy; và biết khi nào nên để Spring-WS/JAXB xử lý XML thay cho việc tự viết parser.
+**Learning objectives:** understand the memory model and processing flow of each API; write basic Java examples for DOM, SAX, and StAX; choose the right tool for your data-access pattern; harden parsers against untrusted XML; and know when to let Spring-WS/JAXB handle XML instead of writing a custom parser.
 
-## 2. Các khái niệm XML phải nắm trước khi chọn parser
+## 2. XML Concepts to Understand Before Choosing a Parser
 
-Xét tài liệu `orders.xml`:
+Consider the document `orders.xml`:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -32,45 +32,45 @@ Xét tài liệu `orders.xml`:
 </o:orders>
 ```
 
-Mỗi `order` có thuộc tính `id`, phần tử con `status` và `total`. Giả sử yêu cầu là in mã và trạng thái của từng đơn hàng; sau đó cần mở rộng để validate XSD, lọc bản ghi hoặc xử lý một file XML rất lớn.
+Each `order` has an `id` attribute and child elements `status` and `total`. Suppose the task is to print the ID and status of each order, and later extend it to validate XSD, filter records, or handle a very large XML file.
 
-### 2.1. Well-formed, namespace và schema
+### 2.1. Well-Formedness, Namespaces, and Schema
 
-- **Well-formed XML** có cú pháp hợp lệ: chỉ một phần tử gốc, các thẻ đóng đúng thứ tự, thuộc tính có giá trị hợp lệ và các ký tự đặc biệt được escape phù hợp.
-- **Namespace** phân biệt các phần tử có cùng local name nhưng thuộc hợp đồng khác nhau. Trong ví dụ, QName của phần tử đơn hàng là `{urn:example:orders:v1}order`. Tiền tố `o` chỉ là bí danh; đổi thành `x` mà giữ URI namespace thì ý nghĩa QName không đổi.
-- **XSD validation** kiểm tra dữ liệu có tuân schema như thứ tự phần tử, kiểu `xs:decimal`, trường bắt buộc và namespace hay không. *Một XML well-formed chưa chắc hợp lệ theo XSD*.
-- **JAXB** cung cấp ánh xạ XML ↔ Java theo cấu trúc schema. JAXB có thể dựa trên một số cơ chế XML bên dưới; khi dùng JAXB thông thường, ứng dụng không cần tự chọn parser cho từng phần tử.
+- **Well-formed XML** has valid syntax: a single root element, properly nested closing tags, valid attribute values, and properly escaped special characters.
+- **Namespaces** distinguish elements with the same local name belonging to different contracts. In the example, the QName of the order element is `{urn:example:orders:v1}order`. The prefix `o` is only an alias; changing it to `x` while keeping the namespace URI leaves the QName unchanged.
+- **XSD validation** checks whether data conforms to the schema—element order, `xs:decimal` type, required fields, and namespaces. *Well-formed XML is not necessarily XSD-valid*.
+- **JAXB** provides XML ↔ Java mapping according to the schema structure. JAXB can rely on underlying XML mechanisms; in typical JAXB usage, the application does not manually choose a parser per element.
 
-Chọn API đọc XML không tự động mang lại schema validation, bảo mật, retry hay các quy tắc nghiệp vụ. Những trách nhiệm này cần được thiết kế riêng.
+Choosing an XML parsing API does not automatically provide schema validation, security, retries, or business rules. Those responsibilities must be designed separately.
 
-### 2.2. Ba kiểu truy cập dữ liệu
+### 2.2. Three Data Access Patterns
 
 ```mermaid
 flowchart TD
     X["XML InputStream / Reader"] --> D["DOM parser"]
     X --> S["SAX parser"]
     X --> T["StAX parser"]
-    D --> DT["Document: cây Node trong bộ nhớ"]
-    S --> SE["Callback: startElement / characters / endElement"]
-    T --> TE["Ứng dụng gọi next(): đọc sự kiện tiếp theo"]
-    DT --> DR["Đi lại, tìm kiếm, sửa node"]
-    SE --> SR["Xử lý khi parser đẩy sự kiện"]
-    TE --> TR["Điều khiển vòng lặp đọc, bỏ qua hoặc dừng sớm"]
+    D --> DT["Document: in-memory Node tree"]
+    S --> SE["Callbacks: startElement / characters / endElement"]
+    T --> TE["Application calls next(): reads next event"]
+    DT --> DR["Traverse, search, modify nodes"]
+    SE --> SR["Process as parser pushes events"]
+    TE --> TR["Control read loop, skip, or stop early"]
 ```
 
-Hãy hình dung:
+Think of them as follows:
 
-- **DOM** giống nhận nguyên một sơ đồ cây rồi chọn nút bất kỳ để xem/sửa.
-- **SAX** giống người đọc tài liệu liên tục báo “mở thẻ, có văn bản, đóng thẻ”; ứng dụng phản ứng ngay mỗi khi được gọi.
-- **StAX** giống người đọc được ứng dụng yêu cầu “cho sự kiện tiếp theo”; ứng dụng quyết định khi nào tiếp tục, khi nào dừng.
+- **DOM** is like receiving an entire tree diagram and picking any node to inspect or edit.
+- **SAX** is like someone reading the document aloud—"opening tag, text, closing tag"—and your application reacts immediately on each callback.
+- **StAX** is like a reader whom the application asks "give me the next event"; the application decides when to continue and when to stop.
 
-Vì SAX và StAX thường không giữ toàn bộ cây, bộ nhớ của chúng thường phụ thuộc độ sâu cấu trúc, bộ đệm và dữ liệu đang tích lũy; một handler tự lưu tất cả bản ghi vẫn có thể dùng nhiều RAM như DOM.
+Because SAX and StAX typically do not retain the full tree, their memory footprint usually depends on nesting depth, buffers, and accumulated state; a handler that stores every record in a list can still consume as much RAM as DOM.
 
-## 3. DOM: khi cần cả cây tài liệu
+## 3. DOM: When You Need the Entire Document Tree
 
-DOM biểu diễn XML bằng cấu trúc `Document`, `Element`, `Attr`, `Text` và các kiểu `Node` khác. Sau khi parse xong, chương trình có thể đi đến phần tử bất kỳ, đọc anh em/cha/con, cập nhật node hoặc tạo XML mới.
+DOM represents XML using `Document`, `Element`, `Attr`, `Text`, and other `Node` types. Once parsed, the program can navigate to any element, inspect siblings/parents/children, update nodes, or construct new XML.
 
-### 3.1. Mô hình trong bộ nhớ
+### 3.1. In-Memory Model
 
 ```text
 Document
@@ -87,11 +87,11 @@ Document
             └── Text: 75.00
 ```
 
-Cây DOM không chỉ lưu ký tự gốc mà còn tạo đối tượng cho nhiều nút và quan hệ giữa chúng. Với tài liệu lớn, chi phí bộ nhớ có thể cao đáng kể so với kích thước file XML. Bù lại, truy cập ngẫu nhiên và biến đổi nhiều vị trí trở nên thuận tiện.
+A DOM tree stores not only the raw characters, but also objects for many nodes and their relationships. For large documents, memory overhead can be substantially higher than the XML file size. In return, random access and multi-location transformations become straightforward.
 
-### 3.2. Ví dụ DOM bằng JAXP
+### 3.2. DOM Example with JAXP
 
-Ví dụ sau đọc các `order` và in `id` cùng `status`. Cấu hình parser cấm DTD và truy cập external entity để phù hợp với dữ liệu XML không tin cậy:
+The following example reads each `order` and prints its `id` and `status`. The parser is configured to disallow DTDs and external entity access so it is safe for untrusted XML data:
 
 ```java
 import java.io.InputStream;
@@ -141,42 +141,42 @@ public class DomOrdersExample {
 }
 ```
 
-Kết quả:
+Output:
 
 ```text
 A-1001 -> PAID
 A-1002 -> PENDING
 ```
 
-**Vì sao dùng `getElementsByTagNameNS`?** Phương thức này dựa vào URI namespace và local name, tránh phụ thuộc tiền tố `o`. `getElementsByTagName("o:order")` sẽ dễ hỏng nếu đối tác đổi tiền tố thành `p` hoặc dùng default namespace.
+**Why use `getElementsByTagNameNS`?** This method matches on namespace URI and local name, avoiding reliance on the `o` prefix. `getElementsByTagName("o:order")` breaks easily if a partner changes the prefix to `p` or uses a default namespace.
 
-Ví dụ giả định schema đảm bảo mỗi `order` có đúng một `status`. Nếu XML đầu vào chưa được validate, `item(0)` có thể trả `null`; code production cần kiểm tra sự tồn tại, số lượng phần tử và kiểu dữ liệu, hoặc validate XSD trước khi truy cập.
+The example assumes the schema guarantees every `order` has exactly one `status`. If the input XML has not been validated, `item(0)` could return `null`; production code must check presence, cardinality, and data types, or validate against an XSD before accessing elements.
 
-### 3.3. Khi DOM là lựa chọn hợp lý
+### 3.3. When DOM Is a Reasonable Choice
 
-DOM phù hợp khi cần:
+DOM fits well when you need to:
 
-1. Chỉnh sửa một số nút ở nhiều vị trí rồi serialize trở lại XML.
-2. Tra cứu XPath phức tạp hoặc so sánh quan hệ cha/con giữa các phần tử.
-3. Đọc tài liệu nhỏ/vừa nhiều lần trong cùng thao tác nghiệp vụ.
-4. Viết công cụ quản lý hoặc chuyển đổi hợp đồng XML có cấu trúc phức tạp.
+1. Edit several nodes across multiple locations and serialize back to XML.
+2. Run complex XPath queries or compare parent/child relationships between elements.
+3. Read a small/medium document repeatedly within the same business operation.
+4. Build tools that manage or transform XML contracts with complex structures.
 
-DOM kém phù hợp nếu chỉ lọc vài trường từ một tài liệu hàng trăm MB, hoặc hệ thống cần xử lý đồng thời nhiều payload lớn. Việc parse cây DOM cũng thường phải hoàn tất trước khi ứng dụng truy cập toàn bộ cấu trúc.
+DOM is poorly suited for extracting a few fields from a multi-hundred-MB document, or when a system must handle many large payloads concurrently. Building the DOM tree also generally has to finish before the application accesses the full structure.
 
-### 3.4. Các lưu ý của DOM
+### 3.4. DOM Caveats
 
-- `NodeList` do các phương thức DOM trả về có thể mang tính *live*; khi sửa cây trong lúc duyệt, thứ tự/chỉ số có thể thay đổi.
-- `getTextContent()` trả nội dung văn bản của phần tử và các node con. Với cấu trúc lồng nhau, cần xác định chính xác vị trí muốn đọc.
-- DOM giữ các nút văn bản biểu diễn khoảng trắng giữa các thẻ. Khi duyệt `getChildNodes()`, không được giả định tất cả node đều là `Element`.
-- Nếu cần xuất XML, dùng API transformer/serializer được cấu hình an toàn, và hiểu rằng cách xuống dòng, thứ tự thuộc tính hay tiền tố namespace có thể thay đổi mà ý nghĩa XML vẫn giữ nguyên.
+- `NodeList` objects returned by DOM methods can be *live*; modifying the tree while iterating can change indices and order.
+- `getTextContent()` returns the concatenated text content of the element and its descendants. With nested structures, be careful to target the exact node you want to read.
+- DOM retains text nodes representing whitespace between tags. When iterating `getChildNodes()`, never assume every node is an `Element`.
+- If you need to serialize XML, use a securely configured transformer/serializer API, and keep in mind that line breaks, attribute ordering, or namespace prefixes may change while preserving XML semantics.
 
-## 4. SAX: parser đẩy các sự kiện
+## 4. SAX: Parser Pushes Events
 
-SAX đọc XML từ đầu tới cuối, phát sự kiện qua các callback như `startDocument`, `startElement`, `characters`, `endElement` và `endDocument`. Ứng dụng thường kế thừa `DefaultHandler` để xử lý sự kiện và tự lưu **trạng thái tối thiểu**.
+SAX reads XML from start to finish, firing events via callbacks such as `startDocument`, `startElement`, `characters`, `endElement`, and `endDocument`. Applications typically extend `DefaultHandler` to handle events while keeping **minimal state**.
 
-### 4.1. Luồng sự kiện của SAX
+### 4.1. SAX Event Stream
 
-Với bản ghi đầu tiên:
+For the first record:
 
 ```text
 startElement(orders)
@@ -192,9 +192,9 @@ startElement(orders)
 endElement(orders)
 ```
 
-Đây là mô hình **push**: parser gọi handler theo tiến độ đọc, không chờ ứng dụng chủ động gọi `next()`. Muốn xử lý một bản ghi, handler phải nhớ mình đang ở phần tử nào và dữ liệu đã thu thập.
+This is a **push** model: the parser invokes the handler as it reads, without waiting for the application to call `next()`. To process a record, the handler must track which element it is currently inside and the data accumulated so far.
 
-### 4.2. Ví dụ SAX
+### 4.2. SAX Example
 
 ```java
 import java.io.InputStream;
@@ -275,26 +275,26 @@ public class SaxOrdersExample {
 }
 ```
 
-Đoạn code trên in kết quả tương tự DOM nhưng không tạo cây `Document`. Nó giả định XML có cấu trúc đúng XSD: `order` không lồng nhau, `status` thuộc `order` đang xét và các trường cần thiết tồn tại. Khi cần sử dụng dữ liệu trong production, có thể phát một DTO/record đến consumer thay cho `System.out.println`; tránh tích lũy toàn bộ DTO vào một `List` nếu mục tiêu là streaming.
+The code above prints the same output as DOM without constructing a `Document` tree. It assumes the XML structure matches the XSD: `order` elements do not nest, `status` belongs to the current `order`, and required fields are present. In production, you can emit a DTO/record to a downstream consumer instead of `System.out.println`; avoid accumulating every DTO into a `List` if your goal is streaming.
 
-**Bẫy quan trọng:** callback `characters()` không đảm bảo được gọi đúng một lần cho toàn bộ nội dung một phần tử. Nó có thể được gọi nhiều lần vì cách parser chia bộ đệm, entity hoặc CDATA. Vì thế phải `append` vào `StringBuilder` trong lúc đọc và chỉ kết luận giá trị khi gặp `endElement()`. Việc viết `status = new String(chars, start, length)` mỗi lần có thể làm mất dữ liệu.
+**Important pitfall:** the `characters()` callback is not guaranteed to be invoked only once for an element's entire text content. It can be called multiple times due to parser buffer splits, entities, or CDATA sections. Always `append` into a `StringBuilder` while reading and finalize the value only in `endElement()`. Assigning `status = new String(chars, start, length)` on each call can silently drop data.
 
-### 4.3. Điểm mạnh và giới hạn SAX
+### 4.3. SAX Strengths and Limitations
 
-**Điểm mạnh:** đọc tuần tự với overhead bộ nhớ thường thấp; phù hợp cho ETL/import XML lớn, đếm bản ghi, lấy một tập trường nhỏ, kiểm tra metadata hoặc phát luồng kết quả đến hệ thống phía sau.
+**Strengths:** sequential reading with generally low memory overhead; well suited for large XML ETL/imports, record counting, extracting a small subset of fields, inspecting metadata, or streaming records to a downstream system.
 
-**Giới hạn:** trạng thái callback có thể phức tạp khi XML lồng sâu; khó dừng có kiểm soát, “đọc nhìn trước” hoặc quay lại phần tử trước; viết transform nhiều nhánh thường khó bảo trì. SAX là parser đọc; việc tạo XML đầu ra cần API khác.
+**Limitations:** callback state becomes complex with deeply nested XML; stopping cleanly, "peeking ahead", or backtracking to a previous element is awkward; multi-branch transformations are hard to maintain. SAX is a read-only parser; producing output XML requires another API.
 
-## 5. StAX: ứng dụng chủ động kéo sự kiện
+## 5. StAX: Application Actively Pulls Events
 
-StAX cũng là API streaming, nhưng theo mô hình **pull**: chương trình gọi `next()` khi muốn đọc sự kiện tiếp theo. Có hai biến thể:
+StAX is also a streaming API, but follows a **pull** model: the program calls `next()` whenever it wants the next event. There are two variants:
 
-- **Cursor API:** `XMLStreamReader`, đọc sự kiện qua cursor; thường ít đối tượng trung gian và kiểm soát trực tiếp.
-- **Event API:** `XMLEventReader`, tạo đối tượng `XMLEvent`; thuận tiện cho một số phép biến đổi/sắp xếp sự kiện và có thể nhìn trước qua `peek()`.
+- **Cursor API:** `XMLStreamReader`, reading events via a cursor; typically fewer intermediate objects and more direct control.
+- **Event API:** `XMLEventReader`, creating `XMLEvent` objects; convenient for certain event transformations/reordering and supports lookahead via `peek()`.
 
-Điểm khác SAX nằm ở quyền điều khiển vòng lặp: SAX gọi handler, còn StAX cho phép mã ứng dụng tự điều phối việc đọc. Cả hai chủ yếu duyệt một chiều và không cung cấp truy cập ngẫu nhiên như DOM.
+The difference from SAX lies in who controls the loop: SAX invokes a handler, whereas StAX lets application code drive reading directly. Both primarily move forward in one pass and do not provide DOM-style random access.
 
-### 5.1. Ví dụ StAX với `XMLStreamReader`
+### 5.1. StAX Example with `XMLStreamReader`
 
 ```java
 import java.io.InputStream;
@@ -356,122 +356,122 @@ public class StaxOrdersExample {
 }
 ```
 
-Ở đây `getElementText()` chỉ hợp lệ khi cursor đang đứng tại `START_ELEMENT`, và sẽ đọc các sự kiện tiếp theo cho tới thẻ đóng tương ứng. Nếu phần tử chứa nested element không phù hợp, nó có thể ném `XMLStreamException`. Vì vậy API này thuận tiện cho `status` chỉ có text; không nên áp dụng tùy tiện cho một phần tử phức hợp.
+Here `getElementText()` is valid only when the cursor is positioned at `START_ELEMENT`, and reads subsequent events until the matching closing tag. If the element unexpectedly contains nested elements, it throws `XMLStreamException`. This makes the API convenient for text-only `status`, but unsuitable for arbitrary complex elements.
 
-Code sử dụng `getNamespaceURI()` và `getLocalName()` để không phụ thuộc vào tiền tố namespace. Việc gọi `reader.close()` đóng reader StAX, còn `try-with-resources` đóng chính `InputStream`; không nên giả định mọi StAX implementation luôn đóng giúp stream bên dưới.
+The code uses `getNamespaceURI()` and `getLocalName()` to avoid depending on namespace prefixes. Calling `reader.close()` closes the StAX reader, while `try-with-resources` closes the underlying `InputStream`; never assume every StAX implementation closes the underlying stream for you.
 
-Như ví dụ SAX, đoạn StAX tập trung minh họa mô hình; việc kiểm tra mỗi `order` có đủ trường, không lồng bất thường và đúng kiểu dữ liệu nên được xử lý theo XSD hoặc code kiểm tra riêng.
+As with the SAX example, this StAX snippet illustrates the model; verifying that each `order` has all required fields, no unexpected nesting, and valid data types should be handled via XSD validation or dedicated checks.
 
-### 5.2. Tại sao StAX dễ điều khiển hơn trong nhiều bài toán?
+### 5.2. Why StAX Is Easier to Control in Many Scenarios
 
-Giả sử response SOAP chứa 100.000 đơn hàng nhưng ứng dụng chỉ cần 20 đơn đầu tiên thỏa điều kiện.
+Suppose a SOAP response contains 100,000 orders, yet the application only needs the first 20 matching a condition.
 
-Với **StAX**, vòng lặp ứng dụng có thể đếm và `break` khi đã lấy đủ 20 đơn (sau đó đóng reader). Với **SAX**, parser thường tiếp tục gọi callback cho đến hết input; muốn dừng sớm phải dùng một cơ chế/hợp đồng riêng, chẳng hạn signal hoặc exception được phân biệt với lỗi parse. Với **DOM**, parser trước hết tạo cây toàn bộ tài liệu rồi mới truy vấn.
+With **StAX**, the application loop can count and `break` once 20 orders are collected (then close the reader). With **SAX**, the parser normally keeps firing callbacks until EOF; stopping early requires a special mechanism or convention, such as a sentinel exception distinguished from parse errors. With **DOM**, the parser first builds the entire document tree before any query runs.
 
-StAX vì vậy thích hợp cho tác vụ lọc dòng, trích xuất theo điều kiện, đọc phần header rồi quyết định có cần đọc phần còn lại, hoặc thực hiện nhiều trạng thái đọc tuần tự trong cùng hàm.
+StAX is therefore well suited for line filtering, conditional extraction, reading a header to decide whether to read the rest, or managing sequential reading states within a single method.
 
-**Lưu ý:** StAX không bảo đảm “không tốn RAM” một cách tuyệt đối. Việc gọi `getElementText()` trên phần tử văn bản dài, gom toàn bộ bản ghi vào danh sách hoặc xử lý một SOAP message đã bị framework buffer trước đó vẫn có thể tốn bộ nhớ lớn.
+**Note:** StAX does not guarantee "zero RAM usage". Calling `getElementText()` on a huge text element, collecting all records into a list, or reading a SOAP message already buffered by a framework can still consume large amounts of memory.
 
-## 6. So sánh DOM, SAX, StAX theo tiêu chí kỹ thuật
+## 6. Comparing DOM, SAX, and StAX by Technical Criteria
 
-| Tiêu chí | DOM | SAX | StAX |
+| Criterion | DOM | SAX | StAX |
 |---|---|---|---|
-| Mô hình | Cây đối tượng | Push event qua callback | Pull event bằng cursor/iterator |
-| Đọc tuần tự | Có, nhưng phải parse thành cây | Tự nhiên | Tự nhiên |
-| Truy cập ngẫu nhiên/duyệt lại | Tốt khi cây còn trong bộ nhớ | Không có sẵn | Không có sẵn |
-| Bộ nhớ khi chỉ lấy vài trường | Thường tăng theo kích thước và số node XML | Thường nhỏ, tùy state/dữ liệu giữ lại | Thường nhỏ, tùy state/dữ liệu giữ lại |
-| Điều khiển dừng sớm | Chỉ sau khi parse cây | Khó hơn vì callback do parser đẩy | Dễ bằng `break` và đóng reader |
-| Đọc/ghi XML | DOM hỗ trợ sửa cây; cần serializer để ghi | Chủ yếu đọc | Có `XMLStreamWriter`/`XMLEventWriter` để ghi tuần tự |
-| XPath/truy vấn cây | Thuận lợi | Cần tự thiết kế state | Cần tự thiết kế state |
-| Code cho tài liệu lồng sâu | Dễ đọc khi đã có cây, nhưng tốn bộ nhớ | Callback/state có thể phức tạp | Logic state trong vòng lặp, thường rõ hơn |
-| Trường hợp điển hình | XML cấu hình/hợp đồng nhỏ, chỉnh sửa tài liệu | Import XML lớn, parse sự kiện, kiểm tra quy tắc khi đọc | Lọc/dừng sớm, biến đổi tuần tự, đọc payload lớn |
+| Model | Object tree | Push events via callbacks | Pull events via cursor/iterator |
+| Sequential reading | Yes, but must parse into a tree | Natural | Natural |
+| Random access / re-traversal | Good while the tree stays in memory | Not built in | Not built in |
+| Memory when extracting a few fields | Typically grows with document size and node count | Typically small, depending on retained state/data | Typically small, depending on retained state/data |
+| Early termination control | Only after parsing the tree | Harder because parser pushes callbacks | Easy via `break` and closing the reader |
+| Reading/writing XML | DOM supports tree edits; needs serializer to write | Primarily reading | Has `XMLStreamWriter`/`XMLEventWriter` for sequential writing |
+| XPath / tree queries | Convenient | Must build custom state | Must build custom state |
+| Code for deeply nested XML | Easy to read once tree exists, at memory cost | Callback/state logic can get complex | Loop-based state logic, often clearer |
+| Typical use cases | Small config/contract XML, document editing | Large XML imports, event parsing, streaming rule checks | Filtering/early exit, sequential transforms, large payloads |
 
-Về độ phức tạp, cả ba phương pháp đều cần đọc input theo kích thước tài liệu khi parse toàn bộ. DOM thường dùng **O(N)** bộ nhớ theo số node/kích thước tài liệu, với hằng số phụ trội cho đối tượng; SAX/StAX có thể gần **O(depth + retained data + buffer)** nếu code thật sự xử lý và giải phóng bản ghi từng phần. Đây là mô hình định hướng, không phải cam kết đo đạc cho mọi parser/provider.
+In terms of complexity, all three approaches read the entire input proportional to document size when parsing completely. DOM typically uses **O(N)** memory proportional to node count/document size, with object-allocation overhead; SAX/StAX can approach **O(depth + retained data + buffer)** if code genuinely processes and releases records incrementally. This is an architectural rule of thumb, not a guaranteed measurement across every parser/provider.
 
-Độ nhanh chậm thực tế còn phụ thuộc kích thước XML, số namespace, validation, việc tạo đối tượng Java, logging, tốc độ I/O, GC và thư viện parser cụ thể. Không kết luận StAX luôn nhanh hơn SAX hoặc ngược lại nếu chưa benchmark trên workload của hệ thống.
+Actual runtime speed also depends on XML size, namespace count, validation, Java object creation, logging, I/O speed, GC, and the specific parser library. Never conclude StAX is always faster than SAX or vice versa without benchmarking on your system's workload.
 
-## 7. Chọn thế nào trong ứng dụng Spring Web Services?
+## 7. How to Choose in a Spring Web Services Application
 
-Spring-WS phát triển SOAP endpoint và SOAP client theo hướng **contract-first**: thống nhất XSD/WSDL, xử lý request/response và dùng JAXB hoặc XML source phù hợp. Trong nhiều trường hợp, **mặc định nên dùng JAXB + Spring-WS** cho payload nghiệp vụ có schema rõ, thay vì tự parse SOAP Envelope bằng DOM/SAX/StAX.
+Spring-WS builds SOAP endpoints and SOAP clients following a **contract-first** approach: align XSD/WSDL, handle requests/responses, and use JAXB or an appropriate XML source. In most cases, **defaulting to JAXB + Spring-WS** for business payloads with a clear schema is preferable to manually parsing SOAP Envelopes with DOM/SAX/StAX.
 
-### 7.1. Sơ đồ vị trí xử lý
+### 7.1. Processing Pipeline Diagram
 
 ```mermaid
 flowchart LR
     C["SOAP Client"] --> E["SOAP Envelope"]
     E --> F["Spring-WS: transport / message factory / interceptor"]
-    F --> P["Payload SOAP Body"]
+    F --> P["SOAP Body Payload"]
     P --> J["JAXB unmarshalling"]
     J --> B["Java DTO → business service"]
-    P --> R["Xử lý XML theo DOM / SAX / StAX khi có lý do riêng"]
-    B --> O["JAXB marshaling / SOAP response"]
+    P --> R["Process XML via DOM / SAX / StAX when specifically needed"]
+    B --> O["JAXB marshalling / SOAP response"]
     R --> O
 ```
 
-**Chú ý:** một SOAP message có thể được parser, message factory, interceptor hoặc thư viện WS-Security xử lý trước khi tới code endpoint. Việc ứng dụng dùng StAX cho payload không tự động có nghĩa toàn bộ đường đi SOAP là streaming. Cần xem message factory, attachment, schema validation, chữ ký XML, logging và giới hạn payload.
+**Note:** a SOAP message may be touched by parsers, message factories, interceptors, or WS-Security libraries before reaching endpoint code. Using StAX for payload logic does not automatically mean the entire SOAP pipeline is streaming. Check the message factory, attachments, schema validation, XML signatures, logging, and payload size limits.
 
-### 7.2. Bảng quyết định theo tình huống
+### 7.2. Scenario-Based Decision Matrix
 
-| Tình huống | Lựa chọn thường phù hợp | Lý do |
+| Scenario | Typically Appropriate Choice | Rationale |
 |---|---|---|
-| SOAP request/response nhỏ, XSD ổn định, đã có JAXB class | **JAXB qua Spring-WS** | Giảm code parse thủ công, giữ ánh xạ bám hợp đồng. |
-| Cần đọc vài trường của XML cấu hình nhỏ, rồi sửa một node | **DOM** | Có sẵn cây để duyệt và thay đổi. |
-| Nhận batch XML hàng trăm nghìn record và ghi từng record vào pipeline | **SAX hoặc StAX** | Có thể xử lý từng record, hạn chế giữ cả tài liệu. |
-| Cần lọc đúng N bản ghi đầu tiên rồi dừng | **StAX** | Chủ động gọi `next()` và dừng vòng lặp. |
-| Đã có thư viện xử lý SAX callback/handler cho một định dạng cũ | **SAX** | Tận dụng luồng sự kiện và handler đã được kiểm thử. |
-| Cần XPath ở nhiều vị trí, có thể sửa cấu trúc và serialize | **DOM** | Truy cập cây thuận tiện hơn. |
-| XML có payload lớn nhưng phải ký/verify WS-Security | **Đánh giá toàn pipeline Spring-WS trước** | Chữ ký và xác minh có thể yêu cầu xử lý/canonicalize và giữ thông điệp. |
-| Muốn sinh XML tuần tự từ dữ liệu lớn | **StAX writer** | Ghi `START_ELEMENT`, text, `END_ELEMENT` theo dòng mà không cần tạo cây DOM. |
+| Small SOAP request/response, stable XSD, JAXB classes available | **JAXB via Spring-WS** | Eliminates manual parsing code and keeps mappings aligned with the contract. |
+| Read a few fields from a small config XML, edit a node | **DOM** | Provides an in-memory tree for easy traversal and mutation. |
+| Receive an XML batch of hundreds of thousands of records and stream to a pipeline | **SAX or StAX** | Processes records incrementally without holding the entire document. |
+| Extract exactly the first N matching records then stop | **StAX** | Actively call `next()` and exit the loop cleanly. |
+| Existing battle-tested SAX callback/handler library for a legacy format | **SAX** | Reuse existing event flow and tested handlers. |
+| Need XPath across many locations, structural edits, and re-serialization | **DOM** | Tree access is much more convenient. |
+| Large XML payload that also requires WS-Security signing/verification | **Evaluate the full Spring-WS pipeline first** | Signing and verification may require buffering/canonicalization of the message. |
+| Generate XML sequentially from large datasets | **StAX writer** | Stream `START_ELEMENT`, text, and `END_ELEMENT` without building a DOM tree. |
 
-Lựa chọn không phải chỉ DOM/SAX/StAX. Ngoài JAXB còn có XPath, XSLT, schema validator, Apache XML libraries và các cơ chế Spring-WS. Chỉ tự viết parser khi yêu cầu đọc/ghi XML thực sự cần logic ở mức luồng hoặc nút.
+The choices are not limited to DOM/SAX/StAX. Beyond JAXB, there are XPath, XSLT, schema validators, Apache XML libraries, and Spring-WS mechanisms. Write a custom parser only when XML reading/writing genuinely requires stream-level or node-level logic.
 
-### 7.3. Ví dụ hai kiến trúc cho dịch vụ SOAP tra cứu lịch sử giao dịch
+### 7.3. Two Architectural Examples for a Transaction History SOAP Service
 
-**Trường hợp A — trả chi tiết một giao dịch:**
+**Case A — Returning details for a single transaction:**
 
-1. XSD khai báo `GetTransactionRequest`/`GetTransactionResponse`.
-2. Sinh lớp JAXB từ XSD tương thích phiên bản Jakarta/Java sử dụng.
-3. Endpoint Spring-WS nhận object được unmarshal, gọi service nghiệp vụ và trả JAXB response.
-4. Dùng interceptor/schema validation và SOAP Fault mapping để kiểm tra lỗi.
+1. XSD declares `GetTransactionRequest`/`GetTransactionResponse`.
+2. Generate JAXB classes from the XSD compatible with the Jakarta/Java version in use.
+3. Spring-WS endpoint receives the unmarshalled object, calls the business service, and returns a JAXB response.
+4. Use interceptors/schema validation and SOAP Fault mapping for error handling.
 
-Mô hình này dễ đọc, giảm parse thủ công và phù hợp với lượng dữ liệu vừa phải.
+This design is readable, avoids manual parsing, and fits moderate data sizes.
 
-**Trường hợp B — nhận báo cáo giao dịch rất lớn từ đối tác:**
+**Case B — Receiving a huge transaction report from a partner:**
 
-1. Xác minh WSDL/XSD, SOAP version và chính sách bảo mật của đối tác.
-2. Kiểm tra Spring-WS message factory có hỗ trợ lộ trình streaming thực tế không; cân nhắc payload hoặc file attachment ngoài SOAP Body nếu hợp đồng cho phép.
-3. Khi payload thực sự đến dưới dạng luồng, dùng StAX/SAX để xử lý từng record và ghi từng phần.
-4. Đảm bảo giới hạn kích thước, timeout, validation, backpressure, retry/idempotency và logging không tự buffer toàn bộ dữ liệu.
+1. Verify WSDL/XSD, SOAP version, and the partner's security policies.
+2. Check whether the Spring-WS message factory supports a true streaming path; consider moving bulk files to attachments outside the SOAP Body if the contract permits.
+3. When the payload truly streams, use StAX/SAX to process and persist records incrementally.
+4. Ensure size limits, timeouts, validation, backpressure, retry/idempotency, and logging do not inadvertently buffer the whole message.
 
-Một yêu cầu “XML lớn” tự nó chưa đủ để chọn StAX; nếu thư viện xử lý SOAP đã dựng toàn bộ tree trước đó, cần tối ưu ở lớp message factory hoặc cách trao đổi dữ liệu.
+A "large XML" requirement alone is not enough reason to pick StAX; if the SOAP layer has already materialized the full tree upstream, you need to optimize at the message factory or data-exchange design layer.
 
-## 8. Bảo mật khi parse XML không tin cậy
+## 8. Security When Parsing Untrusted XML
 
-SOAP thường đi qua HTTP(S), nhưng vẫn là XML do đối tác/client cung cấp. Rủi ro **XML External Entity (XXE)** xảy ra khi parser cho phép xử lý DTD/external entity, có thể dẫn đến đọc file nội bộ, truy cập tài nguyên mạng hoặc làm lộ dữ liệu. **Entity expansion** cũng có thể gây tiêu thụ tài nguyên bất thường. Ngoài ra còn có XML quá sâu, số phần tử quá nhiều và text node cực lớn.
+SOAP typically travels over HTTP(S), yet it is still XML supplied by a partner or client. **XML External Entity (XXE)** risk arises when a parser allows DTDs/external entities, which can lead to local file disclosure, network requests (SSRF), or data leaks. **Entity expansion** can also trigger excessive resource consumption. Other risks include deeply nested XML, excessive element counts, and huge text nodes.
 
-Những nguyên tắc nền tảng:
+Core hardening principles:
 
-1. **Chặn DOCTYPE/DTD nếu hợp đồng không cần.** Không cho parser tự tải external DTD/schema hoặc tài nguyên qua network.
-2. **Tắt external general/parameter entities và XInclude** ở những parser hỗ trợ; không mặc định “secure processing” là đủ cho mọi provider.
-3. **Dùng namespace-aware parsing**, validate XSD bằng schema tin cậy và áp dụng giới hạn kích thước/độ sâu từ lớp vận chuyển đến lớp ứng dụng.
-4. **Kiểm soát việc tải schema.** XSD có `include`/`import` chỉ nên lấy từ các nguồn được phép; không tải schema tùy ý theo URL do payload cung cấp.
-5. **Không lộ nguyên văn payload và lỗi parser vào SOAP Fault/log** vì message có thể chứa thông tin nhạy cảm.
-6. **Nếu parser không hỗ trợ cấu hình bảo mật bắt buộc, phải fail closed** hoặc chọn provider khác; không bắt exception rồi tiếp tục với cấu hình thiếu.
+1. **Block DOCTYPE/DTD unless required by the contract.** Prevent the parser from fetching external DTDs/schemas or network resources.
+2. **Disable external general/parameter entities and XInclude** where supported; never assume "secure processing" alone covers every provider.
+3. **Use namespace-aware parsing**, validate XSDs against trusted schemas, and enforce size/depth limits from transport through application layers.
+4. **Control schema loading.** XSD `include`/`import` directives should load only from allowed sources; never fetch arbitrary schemas from URLs embedded in a payload.
+5. **Do not leak raw payloads or parser internals in SOAP Faults/logs**, as messages can contain sensitive data.
+6. **If a parser does not support mandatory security settings, fail closed** or switch providers; never catch the exception and continue with an unhardened configuration.
 
-### 8.1. Cấu hình theo từng API
+### 8.1. Per-API Configuration Checklist
 
-| API | Điểm cấu hình chính | Điều cần xác minh |
+| API | Key Configuration Points | What to Verify |
 |---|---|---|
-| DOM | `DocumentBuilderFactory`: secure processing, cấm DOCTYPE, external entity, XInclude; `ACCESS_EXTERNAL_DTD`/`ACCESS_EXTERNAL_SCHEMA` rỗng | Provider có thực sự áp dụng tất cả feature/property? |
-| SAX | `SAXParserFactory` + `XMLReader`: cấm DOCTYPE, external entity, entity resolver an toàn | Có mở external DTD khi parser dùng chế độ validation không? |
-| StAX | `XMLInputFactory.SUPPORT_DTD=false`, `IS_SUPPORTING_EXTERNAL_ENTITIES=false` và `XMLResolver` từ chối truy cập ngoài | Provider xử lý các property thế nào, có vẫn phát DTD event hay không? |
-| XSD validation | `SchemaFactory`/`Validator`: `ACCESS_EXTERNAL_DTD`, `ACCESS_EXTERNAL_SCHEMA`, giới hạn nguồn schema | Có `include/import` tới nguồn ngoài mong muốn? |
+| DOM | `DocumentBuilderFactory`: secure processing, disallow DOCTYPE, external entities, XInclude; empty `ACCESS_EXTERNAL_DTD`/`ACCESS_EXTERNAL_SCHEMA` | Does the provider actually enforce every feature/property? |
+| SAX | `SAXParserFactory` + `XMLReader`: disallow DOCTYPE, external entities, safe entity resolver | Does it open external DTDs when validation mode is enabled? |
+| StAX | `XMLInputFactory.SUPPORT_DTD=false`, `IS_SUPPORTING_EXTERNAL_ENTITIES=false`, and `XMLResolver` rejecting external access | How does the provider handle these properties, and can it still emit DTD events? |
+| XSD validation | `SchemaFactory`/`Validator`: `ACCESS_EXTERNAL_DTD`, `ACCESS_EXTERNAL_SCHEMA`, restrict schema sources | Could `include/import` resolve unwanted external locations? |
 
-Cấu hình trong các đoạn Java ở trên mô tả mục tiêu an toàn phổ biến với JAXP/StAX trên JDK hiện đại. Các provider khác nhau có thể ném exception khi không hỗ trợ tính năng; production code cần xác nhận hành vi bằng test, tuyệt đối không lặng lẽ bỏ qua.
+The Java configurations shown earlier reflect common hardening goals for JAXP/StAX on modern JDKs. Different providers may throw exceptions when a feature is unsupported; production code must verify behavior with tests and never silently ignore failures.
 
-### 8.2. Validate XSD là bước riêng
+### 8.2. XSD Validation Is a Separate Step
 
-Ví dụ có thể validate cây DOM đã parse bằng XSD được quản lý nội bộ:
+For example, you can validate a parsed DOM tree against an internally managed XSD:
 
 ```java
 import javax.xml.XMLConstants;
@@ -481,7 +481,7 @@ import javax.xml.validation.SchemaFactory;
 import javax.xml.validation.Validator;
 import org.w3c.dom.Document;
 
-// document: cây DOM đã parse bằng DocumentBuilderFactory an toàn.
+// document: DOM tree parsed using a hardened DocumentBuilderFactory.
 SchemaFactory schemaFactory =
         SchemaFactory.newInstance(XMLConstants.W3C_XML_SCHEMA_NS_URI);
 schemaFactory.setFeature(XMLConstants.FEATURE_SECURE_PROCESSING, true);
@@ -496,113 +496,113 @@ validator.setProperty(XMLConstants.ACCESS_EXTERNAL_SCHEMA, "");
 validator.validate(new DOMSource(document));
 ```
 
-Ví dụ này giả định `orders.xsd` là schema nội bộ độc lập, không cần import bên ngoài. Nếu XSD được cấu trúc thành nhiều file, ứng dụng cần resolver/nguồn schema được cho phép thay vì bật truy cập mạng tùy ý.
+This example assumes `orders.xsd` is a self-contained internal schema with no external imports. If an XSD is split across multiple files, the application needs a controlled resolver or allowlisted schema source rather than enabling unrestricted network access.
 
-**Validation không đồng nghĩa bảo mật nghiệp vụ:** XSD không xác định người gọi có quyền xem `orderId` nào, cũng không chứng minh chữ ký WS-Security hợp lệ. Tương tự, parser an toàn không thay thế TLS/mTLS, X.509 certificate management, SOAP interceptor và WS-Security policy. Những lớp này cần phối hợp trong Spring-WS.
+**Validation is not business security:** XSD does not verify whether a caller is authorized to view a given `orderId`, nor does it prove a WS-Security signature is valid. Likewise, a hardened parser does not replace TLS/mTLS, X.509 certificate management, SOAP interceptors, and WS-Security policies. These layers must work together in Spring-WS.
 
-## 9. Namespace, whitespace và lỗi dữ liệu: ba điểm dễ gây sai
+## 9. Namespaces, Whitespace, and Data Errors: Three Common Pitfalls
 
-### 9.1. Không so sánh theo prefix nếu cần tính tương thích
+### 9.1. Do Not Match by Prefix If You Want Interoperability
 
-Hai đoạn sau có cùng QName cho phần tử `order`:
+The following two snippets share the same QName for the `order` element:
 
 ```xml
 <o:order xmlns:o="urn:example:orders:v1" id="A-1001"/>
 <p:order xmlns:p="urn:example:orders:v1" id="A-1001"/>
 ```
 
-Với DOM dùng `getElementsByTagNameNS`, SAX dùng `uri + localName` và StAX dùng `getNamespaceURI() + getLocalName()`. Khi sử dụng `@PayloadRoot` trong Spring-WS, giá trị namespace/localPart cũng quan trọng hơn tiền tố XML.
+With DOM use `getElementsByTagNameNS`, with SAX use `uri + localName`, and with StAX use `getNamespaceURI() + getLocalName()`. When using `@PayloadRoot` in Spring-WS, namespace and localPart likewise matter more than the XML prefix.
 
-### 9.2. Text không phải lúc nào cũng đơn giản
+### 9.2. Text Is Not Always Simple
 
-XML cho phép whitespace, entity reference và CDATA; SAX có thể chia văn bản thành nhiều callback. StAX có thể phát các loại event khác nhau tùy cấu hình `IS_COALESCING`. DOM có thể tồn tại nhiều text node. Chỉ dùng `trim()` khi hợp đồng cho phép bỏ khoảng trắng đầu/cuối; với nội dung văn bản có ý nghĩa, việc trim có thể làm sai dữ liệu.
+XML supports whitespace, entity references, and CDATA; SAX may split text across multiple callbacks. StAX may emit different event types depending on `IS_COALESCING`. DOM may contain adjacent text nodes. Call `trim()` only when the contract permits stripping leading/trailing whitespace; when whitespace is meaningful data, trimming can corrupt values.
 
-### 9.3. Lỗi cú pháp, schema và nghiệp vụ là ba nhóm khác nhau
+### 9.3. Syntax Errors, Schema Errors, and Business Errors Are Three Distinct Categories
 
-| Nhóm lỗi | Ví dụ | Cách xử lý |
+| Error Category | Example | How to Handle |
 |---|---|---|
-| XML không well-formed | Thiếu thẻ đóng, ký tự không được escape | Parser ném exception; từ chối message và ánh xạ thành Fault phù hợp. |
-| XML sai XSD | Thiếu trường bắt buộc, `total` không phải decimal | Validator từ chối; trả mã lỗi hợp đồng mà không lộ thông tin nội bộ. |
-| XML hợp lệ nhưng nghiệp vụ sai | `orderId` không tồn tại hoặc người gọi không có quyền | Business service xử lý; Fault hoặc response nghiệp vụ theo thiết kế WSDL/XSD. |
+| Non-well-formed XML | Missing closing tag, unescaped character | Parser throws an exception; reject message and map to an appropriate Fault. |
+| XSD-invalid XML | Missing required field, `total` is not a decimal | Validator rejects; return a contract error without leaking internal details. |
+| Valid XML, invalid business data | `orderId` does not exist or caller lacks permission | Business service handles; return a business Fault or response per WSDL/XSD design. |
 
-Đừng để endpoint diễn giải lỗi syntax thành “không tìm thấy đơn hàng”: lớp lỗi khác nhau cần mã và cơ chế quan sát khác nhau.
+Never let an endpoint turn a syntax error into "order not found": distinct error layers require distinct codes and observability.
 
-## 10. Đo lường hiệu năng và bộ nhớ đúng cách
+## 10. Measuring Performance and Memory Properly
 
-Một ví dụ “DOM tốn RAM, SAX/StAX nhẹ” chỉ là điểm khởi đầu. Khi chọn parser cho dịch vụ SOAP, nên chạy thử trên **dữ liệu có đại diện thực tế**, bao gồm tài liệu nhỏ, tài liệu lớn, số lượng phần tử sâu, namespace, validation và payload lỗi.
+Saying "DOM uses more RAM, SAX/StAX are lighter" is only a starting point. When choosing a parser for a SOAP service, benchmark against **representative real-world payloads**, including small documents, large documents, deep nesting, namespaces, validation, and malformed inputs.
 
-Các chỉ số nên theo dõi:
+Metrics to track:
 
-| Chỉ số | Câu hỏi cần trả lời |
+| Metric | Question to Answer |
 |---|---|
-| Thời gian parse end-to-end | Từ lúc đọc input đến khi hoàn tất nghiệp vụ mất bao lâu? |
-| Heap peak và GC | Có tạo quá nhiều node/DTO/string hoặc tăng thời gian dừng GC không? |
-| Throughput khi đồng thời | Một process chịu được bao nhiêu request/payload mỗi giây? |
-| Thời gian tới record đầu tiên | Có thể bắt đầu xử lý khi chưa đọc hết XML không? |
-| XSD/WS-Security overhead | Validation/chữ ký có thay đổi chi phí bộ nhớ và CPU không? |
-| Hành vi khi input lỗi | Parser có giải phóng stream, ngắt sớm và ghi Fault hợp lý không? |
+| End-to-end parse time | How long does it take from reading input to completing business logic? |
+| Peak heap and GC | Does it allocate too many nodes/DTOs/strings or increase GC pause times? |
+| Concurrent throughput | How many requests/payloads per second can one process sustain? |
+| Time to first record | Can processing start before reading the entire XML? |
+| XSD/WS-Security overhead | Do validation and signatures significantly alter memory and CPU costs? |
+| Behavior on invalid input | Does the parser release streams, abort early, and emit an appropriate Fault? |
 
-**Gợi ý quy trình benchmark:** dùng cùng JVM, parser provider, input data và môi trường; làm nóng JVM trước, chạy nhiều lượt, quan sát median/p95 cùng heap/GC. Tách thời gian đọc đĩa/network khỏi thời gian parse nếu muốn so parser thuần; sau đó đo lại trong Spring-WS end-to-end vì nhiều tầng khác có thể quyết định hiệu năng tổng thể.
+**Benchmarking tips:** use the same JVM, parser provider, input data, and environment; warm up the JVM first, run multiple iterations, and observe median/p95 latencies alongside heap/GC. Separate disk/network I/O time from pure parsing time if comparing parsers directly, then re-measure end-to-end inside Spring-WS because other layers may dominate total performance.
 
-### 10.1. Streaming cần kiểm soát downstream
+### 10.1. Streaming Requires Downstream Control
 
-Ví dụ SAX phát một bản ghi mỗi lần nhưng consumer đặt mọi bản ghi vào `ArrayList` để cuối cùng gửi đi, peak memory vẫn tăng theo số lượng bản ghi. Tương tự, nếu ứng dụng chuyển từng event StAX thành một chuỗi XML khổng lồ trước khi gọi endpoint khác, lợi ích streaming giảm đáng kể.
+If SAX emits one record at a time yet the consumer appends every record into an `ArrayList` to send at the end, peak memory still grows linearly with record count. Likewise, if an application turns each StAX event back into a giant XML string before calling another endpoint, streaming gains are largely lost.
 
-Để duy trì hiệu quả, cần có cơ chế xử lý từng record, batch kích thước giới hạn, kiểm soát tốc độ downstream và đóng stream/reader khi lỗi hoặc khi đã đạt điều kiện dừng.
+To sustain efficiency, process records incrementally, bound batch sizes, apply downstream backpressure, and close streams/readers promptly on error or early stop.
 
-## 11. Lỗi thường gặp và cách khắc phục
+## 11. Common Bugs and How to Fix Them
 
-| Dấu hiệu | Nguyên nhân có khả năng | Hướng xử lý |
+| Symptom | Likely Cause | Fix |
 |---|---|---|
-| Không tìm được `order` dù XML có dữ liệu | Dùng tên có prefix thay vì QName; namespace-aware chưa bật | Kiểm tra namespace URI + local name. |
-| SAX thiếu một phần giá trị text | Chỉ lấy một lần gọi `characters()` | Dùng `StringBuilder` và kết luận ở `endElement()`. |
-| StAX bỏ sót thẻ sau `getElementText()` | Không hiểu `getElementText()` đã tiêu thụ đến end tag | Đọc đúng contract API; chỉnh state machine. |
-| DOM bị `OutOfMemoryError` khi nhập file lớn | Materialize toàn bộ cây và có nhiều request đồng thời | Chuyển sang SAX/StAX nếu chỉ cần xử lý tuần tự; cân nhắc kích thước và concurrency. |
-| XPath/DOM dùng nhầm phần tử cùng tên | Không so namespace hoặc lấy mọi descendant | Chọn QName đúng, kiểm tra cấu trúc/schema và phạm vi truy vấn. |
-| XML parse thành công nhưng JAXB lỗi | XML/schema/JAXB binding không khớp, `javax`/`jakarta` lẫn lộn | So XSD với generated classes, namespace và runtime JAXB. |
-| Lỗi kết nối mạng lạ khi parse XML | Parser cố tải external DTD/schema | Chặn external access và dùng resolver an toàn. |
-| Unit test pass nhưng SOAP integration lỗi | Chỉ test logic Java, chưa test Envelope, Fault, WSDL hoặc WS-Security | Dùng Spring-WS test và interoperability test với client độc lập. |
-| Dữ liệu rất lớn nhưng dùng StAX vẫn nặng RAM | SOAP layer, interceptor, signature hoặc downstream buffer toàn bộ | Đo end-to-end và xem lại message factory/kiến trúc truyền tải. |
+| Cannot find `order` even though XML contains data | Matching by prefixed name instead of QName; namespace-awareness disabled | Match on namespace URI + local name. |
+| SAX drops part of a text value | Only keeping one `characters()` invocation | Accumulate in a `StringBuilder` and finalize in `endElement()`. |
+| StAX skips tags after `getElementText()` | Not realizing `getElementText()` consumes up to the end tag | Follow the API contract and adjust the state machine. |
+| DOM throws `OutOfMemoryError` on large imports | Materializing the full tree with concurrent requests | Switch to SAX/StAX for sequential processing; review payload sizes and concurrency. |
+| XPath/DOM selects the wrong element with the same name | Ignoring namespace or selecting all descendants | Specify the exact QName and verify schema structure and query scope. |
+| XML parses fine, but JAXB fails | XML/schema/JAXB binding mismatch, or mixed `javax`/`jakarta` packages | Reconcile XSD with generated classes, namespaces, and JAXB runtime. |
+| Unexpected network errors when parsing XML | Parser tries to download an external DTD/schema | Block external access and use a safe resolver. |
+| Unit tests pass, but SOAP integration fails | Only tested Java logic, not Envelope, Fault, WSDL, or WS-Security | Use Spring-WS tests and interoperability tests with an independent client. |
+| Very large data still uses heavy RAM under StAX | SOAP layer, interceptors, signatures, or downstream code buffers everything | Profile end-to-end and review the message factory and transport architecture. |
 
-## 12. Bài tập thực hành
+## 12. Hands-On Exercises
 
-### Bài tập 1 — So sánh ba parser với cùng một XML
+### Exercise 1 — Compare All Three Parsers on the Same XML
 
-Tạo file `orders.xml` như ví dụ ở đầu bài, lần lượt chạy DOM, SAX và StAX. Xác nhận cả ba in:
+Create `orders.xml` using the example at the start of this lesson, and run DOM, SAX, and StAX in turn. Verify that all three print:
 
 ```text
 A-1001 -> PAID
 A-1002 -> PENDING
 ```
 
-Sau đó đổi tiền tố namespace `o` thành `x` nhưng giữ URI. Kết quả phải không đổi. Nếu một phiên bản bị mất kết quả, hãy kiểm tra chỗ phụ thuộc prefix.
+Next, change the namespace prefix `o` to `x` while keeping the same URI. The output must remain identical. If any version loses output, inspect where it depended on the prefix.
 
-### Bài tập 2 — Thử khả năng streaming
+### Exercise 2 — Test Streaming Capability
 
-Sinh một file XML nhiều bản ghi hợp lệ theo cùng cấu trúc; đo memory/latency cho DOM, SAX và StAX. Trong bản StAX, chỉ in 10 bản ghi đầu tiên rồi `break`. Trong bản SAX, xử lý dữ liệu tại callback mà không lưu tất cả bản ghi. So sánh cả thời gian tạo parser lẫn bộ nhớ lớn nhất trong quá trình chạy.
+Generate a large valid XML file with many records following the same structure; measure memory and latency for DOM, SAX, and StAX. In the StAX version, print only the first 10 records and then `break`. In the SAX version, process records inside callbacks without storing all records in memory. Compare both parser initialization time and peak memory during execution.
 
-### Bài tập 3 — Kiểm thử trường hợp lỗi
+### Exercise 3 — Test Failure Cases
 
-Chuẩn bị các input:
+Prepare these inputs:
 
-1. XML thiếu `</o:status>`, không well-formed.
-2. `total` chứa `abc`, không hợp lệ nếu schema yêu cầu `xs:decimal`.
-3. DTD có external entity: parser phải từ chối hoặc không bao giờ truy cập tài nguyên bên ngoài theo chính sách.
-4. XML có đúng tên `order` nhưng namespace khác: code không được nhận nhầm là hợp đồng hiện tại.
-5. `status` có CDATA và đoạn text dài: SAX phải ghép đủ các callback.
+1. XML missing `</o:status>`, not well-formed.
+2. `total` containing `abc`, invalid if the schema requires `xs:decimal`.
+3. DTD with an external entity: the parser must reject it or never access external resources per policy.
+4. XML with the right `order` local name but a different namespace: code must not mistake it for the current contract.
+5. `status` containing CDATA and long text: SAX must concatenate all callbacks properly.
 
-Thử cả ba mô hình với input phù hợp, ghi rõ **lỗi parser**, **lỗi schema** và **lỗi nghiệp vụ** cần phân biệt như thế nào.
+Test all three models with appropriate inputs, documenting how **parser errors**, **schema errors**, and **business errors** should be distinguished.
 
-### Bài tập 4 — Liên hệ Spring-WS
+### Exercise 4 — Connect to Spring-WS
 
-Thiết kế một operation `GetOrdersRequest`/`GetOrdersResponse` theo XSD, sinh JAXB và triển khai endpoint Spring-WS. Giải thích khi nào nên nhận dữ liệu thành JAXB class, khi nào xử lý payload tuần tự qua SAX/StAX, và rủi ro nếu hệ thống có WS-Security hoặc response rất lớn. Kèm một bộ test kiểm tra namespace, schema, SOAP Fault và SOAP client bên ngoài.
+Design a `GetOrdersRequest`/`GetOrdersResponse` operation in XSD, generate JAXB classes, and implement a Spring-WS endpoint. Explain when to accept payloads as JAXB classes, when to process payloads sequentially via SAX/StAX, and what risks arise if the system uses WS-Security or produces huge responses. Include tests covering namespaces, schema validation, SOAP Faults, and an external SOAP client.
 
-## 13. Tổng kết lựa chọn
+## 13. Summary of Choices
 
-DOM, SAX và StAX đều phân tích XML, nhưng có điểm mạnh khác nhau:
+DOM, SAX, and StAX all parse XML, each with distinct strengths:
 
-- **DOM:** chọn khi cần **cây XML để truy cập nhiều nơi hoặc chỉnh sửa**; đổi lại phải chấp nhận chi phí bộ nhớ.
-- **SAX:** chọn khi muốn **xử lý các sự kiện liên tục** và thuận tiện dùng callback, với trạng thái xử lý được kiểm soát.
-- **StAX:** chọn khi muốn **streaming nhưng điều khiển luồng đọc ngay trong mã ứng dụng**, đặc biệt khi cần dừng sớm hoặc lọc bản ghi.
+- **DOM:** choose when you need an **XML tree for multi-location access or editing**, accepting the memory cost in return.
+- **SAX:** choose when you want **continuous event-driven processing** with convenient callbacks and controlled state.
+- **StAX:** choose when you want **streaming while keeping loop control directly in application code**, especially for early termination or record filtering.
 
-Trong **Spring Web Services**, lựa chọn thường xuyên nhất cho SOAP contract-first có XSD/WSDL rõ ràng vẫn là **Spring-WS kết hợp JAXB**. DOM/SAX/StAX phát huy tác dụng khi ứng dụng có yêu cầu thao tác XML riêng, nhất là payload lớn hoặc xử lý cấu trúc phức tạp. Bất kể chọn API nào, hãy sử dụng namespace đúng cách, kiểm tra XSD khi cần, cấu hình parser chống XXE/DTD ngoài ý muốn và thử khả năng tương thích với hệ thống đối tác trên toàn chuỗi SOAP.
+In **Spring Web Services**, the standard default for contract-first SOAP with well-defined XSD/WSDL remains **Spring-WS combined with JAXB**. DOM/SAX/StAX shine when an application has specialized XML manipulation needs—especially large payloads or complex structural processing. Whichever API you choose, handle namespaces accurately, validate XSDs where appropriate, harden parsers against unwanted XXE/DTD access, and test interoperability with partner systems across the full SOAP chain.

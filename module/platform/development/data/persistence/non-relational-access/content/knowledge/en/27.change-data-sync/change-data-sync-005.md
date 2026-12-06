@@ -1,70 +1,70 @@
-# Xử lý thay đổi trùng lặp và duy trì tác vụ nhận có tính idempotent
+# Handling Duplicate Changes and Keeping Consumers Idempotent
 
-## 1. Một sự kiện được nhận hai lần: lỗi hay hành vi bình thường?
+## 1. An Event Received Twice: Bug or Normal Behavior?
 
-Giả sử dịch vụ Java quản lý đơn hàng lưu trạng thái `PAID` trong MongoDB, đồng thời tạo sự kiện `OrderPaid` trong outbox. Một consumer nhận sự kiện và cập nhật read model Redis/Cassandra/Neo4j. Nó đã ghi thành công nhưng **crash trước khi ACK** cho broker. Sau khi khởi động lại, broker giao lại **chính sự kiện đó**.
+Suppose a Java order service saves status `PAID` in MongoDB while creating an `OrderPaid` event in an outbox. A consumer receives the event and updates read models in Redis/Cassandra/Neo4j. It writes successfully yet **crashes before ACKing** the broker. Upon restart, the broker redelivers **the exact same event**.
 
 ~~~text
-10:00:01  MongoDB Order O-42 v8: PAID; outbox e-42 commit
-10:00:02  Broker giao e-42 cho consumer
-10:00:03  Consumer ghi Cassandra timeline thành công
-10:00:04  JVM crash trước ACK
-10:00:05  Broker giao lại e-42 cho consumer khác
-10:00:06  Nếu handler INSERT/tăng counter mù → sai dữ liệu
+10:00:01  MongoDB Order O-42 v8: PAID; outbox e-42 commits
+10:00:02  Broker delivers e-42 to consumer
+10:00:03  Consumer writes Cassandra timeline successfully
+10:00:04  JVM crashes before ACK
+10:00:05  Broker redelivers e-42 to another consumer
+10:00:06  If handler blind-INSERTs/increments counter → wrong data
 ~~~
 
-Nếu consumer **chỉ cập nhật một bản ghi theo stable key**, lần thứ hai có thể là một lần ghi không gây thay đổi ý nghĩa. Nhưng nếu nó **tăng counter**, **tạo node không có unique identity**, **ghi hai event mới với ID ngẫu nhiên**, hoặc **gửi email/thanh toán**, cùng một sự kiện có thể tạo hai hiệu ứng nghiệp vụ.
+If the consumer **merely updates one record by stable key**, the second run may produce no meaningful change. However, if it **increments a counter**, **creates a node without unique identity**, **inserts a new event with a random ID**, or **sends an email/charges a payment**, the same event can create two business effects.
 
-**Idempotent consumer** là consumer mà việc xử lý lại **cùng một thay đổi hợp lệ** không tạo thêm hiệu ứng sai, kể cả khi broker redeliver, chương trình retry, mất ACK hoặc nhiều workers cạnh tranh. Idempotency không có nghĩa hệ thống chỉ nhận sự kiện một lần; nó có nghĩa **nhiều lần nhận không làm sai kết quả mong muốn**.
+An **idempotent consumer** is one where reprocessing **the same valid change** creates no additional erroneous effects, even when the broker redelivers, the program retries, an ACK is lost, or multiple workers race. Idempotency does not mean the system receives each event only once; it means **receiving it multiple times does not corrupt the desired result**.
 
-Bài thuộc chương **Thay đổi và đồng bộ** của module **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS**: học cách ứng dụng Java truy cập và đồng bộ các mô hình NoSQL (MongoDB document, Redis key–value, Cassandra wide-column, Neo4j graph), đồng thời cân nhắc driver, đọc/ghi, nhất quán, giao dịch, mở rộng và xử lý lỗi. Nội dung tập trung vào **xử lý trùng lặp, ordering, checkpoint và tính đúng của các bản chiếu dữ liệu**, không giả định một API có thể tự thực thi exactly-once xuyên các kho.
+This lesson belongs to the **Change and Data Synchronization** chapter of the **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS** module: learning how Java applications access and synchronize NoSQL models (MongoDB document, Redis key–value, Cassandra wide-column, Neo4j graph) while weighing drivers, reads/writes, consistency, transactions, scaling, and error handling. The focus is on **handling duplicates, ordering, checkpoints, and correctness of derived projections**, without assuming any single API automatically enforces cross-store exactly-once.
 
-### Kết quả học tập
+### Learning Outcomes
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-- Giải thích **at-most-once, at-least-once** và vì sao **exactly-once business effect** không tự xuất hiện từ broker.
-- Xây event contract có `eventId`, `aggregateId`, `aggregateVersion`, `schemaVersion` và định danh tenant rõ.
-- Chọn **stable key, conditional write, version guard, inbox/receipt** hoặc xử lý theo snapshot cho từng loại projection.
-- Đặt **đánh dấu đã xử lý và hiệu ứng ghi** trong **cùng atomic scope** khi khả thi.
-- Xử lý duplicate, event cũ, event đến sai thứ tự, event thiếu, delete/tombstone, timeout sau commit và replay dài hạn.
-- Viết Java consumer/persistence adapter cho MongoDB, Redis, Cassandra, Neo4j với các ranh giới consistency được nêu rõ.
-- Thiết kế checkpoint/ACK, backfill/snapshot + CDC, reconciliation, observability và test lỗi phân tán.
+- Explain **at-most-once, at-least-once**, and why **exactly-once business effects** do not emerge automatically from a broker.
+- Design event contracts with clear `eventId`, `aggregateId`, `aggregateVersion`, `schemaVersion`, and tenant identity.
+- Select **stable keys, conditional writes, version guards, inboxes/receipts**, or snapshot-based handling per projection type.
+- Place the **processed marker and write effect** within the **same atomic scope** whenever feasible.
+- Handle duplicates, stale events, out-of-order events, missing events, deletes/tombstones, post-commit timeouts, and long-term replays.
+- Write Java consumer/persistence adapters for MongoDB, Redis, Cassandra, and Neo4j with explicitly stated consistency boundaries.
+- Design checkpoints/ACKs, backfill/snapshot + CDC, reconciliation, observability, and distributed failure tests.
 
-## 2. “Giao thông điệp” và “áp dụng hiệu ứng” không phải một việc
+## 2. "Delivering a Message" and "Applying an Effect" Are Not the Same Thing
 
-| Lớp | Câu hỏi | Ví dụ |
+| Layer | Question | Example |
 |---|---|---|
-| **Delivery** | Broker đã đưa event tới consumer bao nhiêu lần? | e-42 được giao hai lần |
-| **Handler execution** | Java handler chạy bao nhiêu lần? | Hai requests/threads cùng gọi `handle(e-42)` |
-| **Database attempts** | Driver đã gửi mấy commands? | MongoDB `updateOne` retry |
-| **Database committed effect** | Trong database đã có bao nhiêu thay đổi? | Cassandra insert cùng full key có một row |
-| **Business effect** | Người dùng bị tính phí, tăng điểm, gửi email mấy lần? | Redis `INCR` bị tăng hai lần |
+| **Delivery** | How many times did the broker send the event to a consumer? | e-42 delivered twice |
+| **Handler execution** | How many times did the Java handler run? | Two requests/threads invoke `handle(e-42)` |
+| **Database attempts** | How many commands did the driver send? | MongoDB `updateOne` retried |
+| **Database committed effect** | How many changes landed in the database? | Cassandra inserts with the same full key yield one row |
+| **Business effect** | How many times was the user charged, awarded points, or emailed? | Redis `INCR` incremented twice |
 
-**At-most-once delivery:** thường không gửi lại khi thất bại, nên có nguy cơ **mất sự kiện**.
+**At-most-once delivery:** generally does not resend on failure, risking **lost events**.
 
-**At-least-once delivery:** cố giao lại để không bỏ sót, đổi lại consumer phải chịu **trùng lặp**.
+**At-least-once delivery:** retries delivery to avoid misses, requiring consumers to tolerate **duplicates**.
 
-**Exactly-once processing:** thường được quảng bá ở **một phạm vi kỹ thuật cụ thể**, như giao dịch giữa stream state và Kafka output/topic offsets. Điều đó **không tự bao gồm commit Redis, Cassandra, Neo4j, MongoDB hoặc HTTP payment provider**. Muốn business effect không lặp, cần cơ chế ở **đích hiệu ứng**.
+**Exactly-once processing:** usually marketed within a **specific technical scope**, such as transactions between stream state and Kafka output/topic offsets. That **does not automatically include commits to Redis, Cassandra, Neo4j, MongoDB, or an HTTP payment provider**. To prevent duplicate business effects, enforcement is needed at the **destination of the effect**.
 
-### 2.1. Idempotency là một thuộc tính của phép biến đổi
+### 2.1. Idempotency Is a Property of a Transformation
 
-Với cùng một operation `f` trên state `x`, idempotent theo nghĩa toán học là:
+For an operation `f` on state `x`, mathematical idempotency is:
 
 \[
 f(f(x)) = f(x)
 \]
 
-Ví dụ:
+Examples:
 
-- `SET status=PAID` trên đúng entity, đúng version có thể idempotent về giá trị trạng thái.
-- `INCR views` **không** idempotent: áp dụng hai lần tăng hai đơn vị.
-- `INSERT event` với stable unique eventId có thể idempotent về số bản ghi, **nếu** duplicate được xác minh là cùng payload.
-- `MERGE node` trên unique business key có thể tránh duplicate node, nhưng `SET points=points+10` trong cùng query **vẫn có thể lặp**.
+- `SET status=PAID` on the right entity and right version can be idempotent on state value.
+- `INCR views` is **not** idempotent: applying twice adds two units.
+- `INSERT event` with a stable unique `eventId` can be idempotent on row count, **if** duplicates are verified to carry the same payload.
+- `MERGE node` on a unique business key avoids duplicate nodes, yet `SET points=points+10` in the same query **can still repeat**.
 
-**Quan trọng:** “state cuối giống nhau” chưa chắc đồng nghĩa “toàn bộ business effect giống nhau”. Việc ghi cùng status hai lần có thể tạo hai audit rows, hai notification hoặc thay `updatedAt` hai lần; phải xác định phạm vi idempotency ở **toàn bộ hiệu ứng cần bảo vệ**.
+**"Same final state" does not necessarily mean "same overall business effect".** Writing the same status twice can generate two audit rows, two notifications, or update `updatedAt` twice; define the idempotency scope across **every effect that must be protected**.
 
-## 3. Tại sao sự kiện trùng xuất hiện dù producer chỉ phát một lần?
+## 3. Why Do Duplicate Events Appear Even When Producers Emit Once?
 
 ~~~mermaid
 sequenceDiagram
@@ -76,35 +76,35 @@ sequenceDiagram
     B->>C: Deliver e-42
     C->>D: Apply projection
     D-->>C: Commit OK
-    Note over C: Crash trước ACK
+    Note over C: Crash before ACK
     B->>C: Redeliver e-42
-    C->>D: Apply lại nếu không có guard
-    D-->>C: Có thể tạo hiệu ứng thứ hai
+    C->>D: Re-apply if unguarded
+    D-->>C: May create a second effect
 ~~~
 
-Các nguyên nhân thường gặp:
+Common causes:
 
-1. Consumer crash/rebalance sau commit nhưng trước ACK.
-2. Broker chưa nhận ACK vì timeout hoặc đường mạng mất gói.
-3. SDK/broker client retry publish; cùng logical event được publish lại.
-4. CDC connector restart từ checkpoint cũ và phát lại records đã thấy.
-5. Worker retry vì read/write timeout dù server đã commit.
-6. Replay thủ công từ DLQ, backfill, reindex hoặc job recovery.
-7. Có hai subscriptions/reactive retries cho cùng cold write pipeline.
-8. Nhiều instances cùng xử lý event trong một consumer group bị chuyển ownership.
+1. Consumer crash/rebalance after commit but before ACK.
+2. Broker never received ACK due to timeout or packet loss.
+3. SDK/broker client retries publishing; the same logical event is published again.
+4. CDC connector restarts from an older checkpoint and re-emits seen records.
+5. Worker retries on read/write timeout even though the server already committed.
+6. Manual replay from DLQ, backfill, reindex, or recovery jobs.
+7. Two subscriptions/reactive retries on the same cold write pipeline.
+8. Multiple instances handling an event during consumer group ownership transfer.
 
-Các tình huống này **không nhất thiết là bug của broker**. Nếu ứng dụng cần at-least-once delivery, phải **thiết kế để xử lý duplicate** thay vì chờ hệ phân tán không bao giờ lặp.
+These scenarios are **not necessarily broker bugs**. When an application needs at-least-once delivery, it must be **designed to handle duplicates** rather than expecting a distributed system never to repeat.
 
-### 3.1. “Đã nhận” không có nghĩa “đã áp dụng”
+### 3.1. "Received" Does Not Mean "Applied"
 
-Một consumer có thể đã parse và log event nhưng chưa commit DB. ACK lúc này sẽ tạo nguy cơ **mất sự kiện** nếu process crash ngay sau đó. Ngược lại, ACK sau commit tránh mất event nhưng cho phép broker giao lại khi ACK bị mất. Đây là lý do cơ bản cho idempotent effect.
+A consumer may have parsed and logged an event without yet committing to the DB. ACKing at this point risks **losing the event** if the process crashes right after. Conversely, ACKing after commit prevents loss while allowing broker redelivery if the ACK is lost. That is the fundamental reason for idempotent effects.
 
-## 4. Kiến trúc một nguồn có thẩm quyền, nhiều tác vụ nhận
+## 4. Architecture: One Authoritative Source, Multiple Consumers
 
 ~~~mermaid
 flowchart LR
     API["Java Command API"] --> M[("MongoDB Order source")]
-    M --> X[("Outbox cùng source transaction")]
+    M --> X[("Outbox in source transaction")]
     X --> CDC["Outbox relay / CDC"]
     CDC --> B["Broker / changelog"]
     B --> R["Redis projector"]
@@ -117,25 +117,25 @@ flowchart LR
     S --> Monitor
 ~~~
 
-Order owner quyết định sự thật nghiệp vụ; các consumer tạo **derived read models**. Một consumer khác mục tiêu có thể áp dụng e-42 ở thời điểm khác nhau. **Không có transaction đồng thời giữa bốn đích chỉ vì broker phát một event**.
+The Order owner determines business truth; consumers build **derived read models**. Different consumers can apply e-42 at different times. **There is no simultaneous transaction across all four destinations merely because the broker emitted one event.**
 
-### 4.1. Trách nhiệm của từng tầng
+### 4.1. Responsibilities of Each Layer
 
-| Thành phần | Điều phải bảo đảm |
+| Component | What It Must Guarantee |
 |---|---|
-| Command handler | Xác thực, kiểm tra invariant, tạo stable command/event identity |
-| Source database | Commit trạng thái Order và outbox event theo một atomic boundary phù hợp |
-| Outbox relay/CDC | Phát lại được; checkpoint/resume; không bỏ event đã commit |
-| Broker | Lưu và giao event theo cấu hình retention/delivery, có offset/ACK |
-| Java consumer | Validate contract, idempotent apply, retry/ACK có kiểm soát |
-| Target store | Stable key/unique/CAS hoặc transaction theo scope của đích |
-| Reconciliation | Phát hiện projection thiếu/cũ/xung đột và sửa từ source |
+| Command handler | Authentication, invariant checks, stable command/event identity |
+| Source database | Commit Order state and outbox event within one suitable atomic boundary |
+| Outbox relay/CDC | Replayable; checkpoint/resume; never drop committed events |
+| Broker | Store and deliver events per retention/delivery config, with offsets/ACKs |
+| Java consumer | Validate contract, idempotent apply, controlled retry/ACK |
+| Target store | Stable key/unique/CAS or transactions within destination scope |
+| Reconciliation | Detect missing/stale/conflicting projections and repair from source |
 
-Không đưa toàn bộ trách nhiệm “đúng một lần” cho broker hoặc một dòng `consumer.ack()`.
+Do not offload total responsibility for "exactly once" onto the broker or a single `consumer.ack()` line.
 
-## 5. Event contract: ID cho lần thay đổi khác version của aggregate
+## 5. Event Contract: Change ID Differs from Aggregate Version
 
-Một event chuẩn hóa:
+A standardized event:
 
 ~~~json
 {
@@ -156,28 +156,28 @@ Một event chuẩn hóa:
 }
 ~~~
 
-| Trường | Vai trò | Cảnh báo |
+| Field | Role | Warning |
 |---|---|---|
-| `eventId` | Identity duy nhất cho **một logical event**, ổn định qua retry | Không sinh UUID mới mỗi lần consumer nhận lại |
-| `tenantId` | Partition/scope bảo mật và identity | Không tin tenantId của payload mà bỏ qua authorization/source verification |
-| `aggregateId` | Stable business object ID | Có thể chỉ unique **trong tenant** |
-| `aggregateVersion` | Thứ tự thay đổi trên **một aggregate** | Không dùng clock Java làm version |
-| `eventType` | Ý nghĩa domain/change/delete | Không tùy tiện mặc định unknown type |
-| `schemaVersion` | Phiên bản cấu trúc event | Không thay thế aggregateVersion |
-| `occurredAt` | Mốc sự kiện được ghi nhận | Không là transaction sequence chắc chắn |
-| `payload` | Snapshot hoặc delta dữ liệu | Phải khai báo rõ là snapshot hay patch |
+| `eventId` | Unique identity for **one logical event**, stable across retries | Never generate a new UUID each time a consumer re-receives it |
+| `tenantId` | Partition/security scope and identity | Never trust payload `tenantId` while bypassing authorization/source checks |
+| `aggregateId` | Stable business object ID | May only be unique **within a tenant** |
+| `aggregateVersion` | Order of changes on **one aggregate** | Never use the Java clock as version |
+| `eventType` | Domain/change/delete meaning | Never arbitrarily default unknown types |
+| `schemaVersion` | Version of the event structure | Does not replace `aggregateVersion` |
+| `occurredAt` | Timestamp when event was recorded | Not a guaranteed transaction sequence |
+| `payload` | Data snapshot or delta | Must explicitly declare snapshot vs. patch |
 
-### 5.1. Ba loại version khác nhau
+### 5.1. Three Different Types of Versions
 
-- **Aggregate version:** `Order O-42` chuyển từ v7 tới v8. Dùng để bỏ event cũ và phát hiện gap.
-- **Event schema version:** mã hóa kiểu payload `schemaVersion=2`; thay đổi khi thêm/bớt field.
-- **Projection schema version:** cấu trúc Redis/MongoDB/Search/Neo4j/Cassandra read model; có thể phải rebuild khi đổi.
+- **Aggregate version:** `Order O-42` moves from v7 to v8. Used to drop stale events and detect gaps.
+- **Event schema version:** encodes payload format `schemaVersion=2`; changes when adding/removing fields.
+- **Projection schema version:** structure of Redis/MongoDB/Search/Neo4j/Cassandra read models; may require rebuilding when changed.
 
-Không gán sourceVersion mới chỉ vì vừa sửa mapper/projection code. Một event v8 được xử lý lại bằng projection schema v3 vẫn là **sự thay đổi nghiệp vụ v8**.
+Do not assign a new `sourceVersion` just because a mapper/projection was updated. Reprocessing event v8 with projection schema v3 is still **business change v8**.
 
-### 5.2. ID trong multi-tenant system
+### 5.2. IDs in Multi-Tenant Systems
 
-Nếu order IDs chỉ unique trong tenant, receipt nên dùng composite `(consumerName, tenantId, eventId)` hoặc một ID canonical được ràng buộc rõ. Ví dụ Java record:
+If order IDs are only unique per tenant, receipts should use composite `(consumerName, tenantId, eventId)` or an explicitly constrained canonical ID. Java record example:
 
 ~~~java
 record DeliveryKey(
@@ -195,23 +195,23 @@ record DeliveryKey(
 }
 ~~~
 
-**Consumer name** quan trọng khi một event có nhiều đích độc lập: Redis projector và Cassandra projector **không dùng cùng receipt** để chặn nhau; mỗi đích phải xác nhận **effect của chính mình**. Nếu hai versions của cùng consumer dùng chung receipt nhưng mapping khác, phải có quy trình migration/reset có kiểm soát.
+**`consumerName`** matters when an event has multiple independent destinations: the Redis projector and Cassandra projector **must not share the same receipt** to block each other; each destination must confirm **its own effect**. If two versions of the same consumer share receipts yet map differently, use a controlled migration/reset process.
 
-## 6. Ba kiểu trùng lặp cần phân biệt
+## 6. Three Kinds of Duplicates to Distinguish
 
-| Trường hợp | Ví dụ | Hành động |
+| Case | Example | Action |
 |---|---|---|
-| **Exact replay** | e-42 v8 cùng payload xuất hiện hai lần | `ALREADY_APPLIED`, không nhân effect |
-| **Stale event** | v7 tới sau khi target đã ở v8 | `STALE_EVENT`, không ghi lùi |
-| **Identity conflict** | cùng `eventId` nhưng payload khác | `DATA_CONFLICT`, quarantine/đối soát |
+| **Exact replay** | e-42 v8 with identical payload appears twice | `ALREADY_APPLIED`, do not multiply effect |
+| **Stale event** | v7 arrives after target is already at v8 | `STALE_EVENT`, do not regress |
+| **Identity conflict** | same `eventId` yet different payload | `DATA_CONFLICT`, quarantine/reconcile |
 
-Hai events **khác eventId** nhưng cùng aggregateVersion cũng cần giải thích: có thể producer tạo trùng logical event hoặc vi phạm version protocol. Không coi mọi version bằng là một duplicate hợp lệ nếu payload/event type khác.
+Two events with **different `eventId`s** yet the same `aggregateVersion` also require explanation: the producer may have emitted duplicate logical events or violated the version protocol. Never assume equal version automatically means a valid duplicate if payload/event type differs.
 
-### 6.1. Checksum payload cần chuẩn hóa
+### 6.1. Payload Checksums Must Be Canonicalized
 
-Nếu dùng checksum, tạo hash trên **canonical representation**: thứ tự fields, Unicode normalization, timezone, decimal units, sorted list khi ý nghĩa tập hợp không có thứ tự, schemaVersion. Không hash nguyên Jackson JSON string khi serializer có thể đổi field order/format khiến cùng dữ liệu sinh checksum khác.
+If using checksums, hash a **canonical representation**: field order, Unicode normalization, timezone, decimal units, sorted lists when set semantics are unordered, and `schemaVersion`. Never hash a raw Jackson JSON string if serializer field order/formatting can vary and yield different checksums for identical data.
 
-### 6.2. Kết quả xử lý nên là một taxonomy rõ
+### 6.2. Processing Outcomes Should Form a Clear Taxonomy
 
 ~~~java
 enum ApplyOutcome {
@@ -226,54 +226,54 @@ enum ApplyOutcome {
 }
 ~~~
 
-Trong production nên kèm `eventId`/traceId/reasonCode; không log toàn bộ payload chứa PII. `ALREADY_APPLIED` và `STALE_EVENT` có thể đều được **ACK an toàn** trong một projection trạng thái mới nhất, nhưng với consumer event-by-event cần kiểm toán từng sự kiện, việc bỏ qua v7 có thể không hợp lệ. **Delivery contract phải nêu rõ**.
+In production, attach `eventId`/traceId/reasonCode; never log full payloads containing PII. `ALREADY_APPLIED` and `STALE_EVENT` can both be **safely ACKed** in a latest-state projection, whereas in an event-by-event consumer auditing every transition, skipping v7 may be invalid. **The delivery contract must specify this.**
 
-## 7. Phản ví dụ: kiểm tra trùng rồi ghi ở hai lệnh rời
+## 7. Anti-Pattern: Checking Duplicate Then Writing in Two Separate Commands
 
-Một cách làm thường gặp:
+A common approach:
 
 ~~~java
-// PHẢN VÍ DỤ. Đây chỉ là pseudocode.
+// ANTI-PATTERN. Pseudocode only.
 if (!inbox.exists(event.eventId())) {
     redis.incr("total-paid-orders");
     inbox.insert(event.eventId());
 }
 ~~~
 
-Có **hai loại lỗi**:
+There are **two failure modes**:
 
-1. **Race:** worker A và B cùng thấy `exists=false`, cả hai cùng `INCR` rồi mới cố ghi inbox. Unique constraint của inbox có thể từ chối B, **nhưng counter đã tăng hai lần**.
-2. **Crash window:** worker A đã `INCR` nhưng crash trước `inbox.insert`; lần nhận lại tăng thêm.
+1. **Race:** workers A and B both observe `exists=false`, both execute `INCR`, and then attempt to insert the inbox entry. The inbox unique constraint may reject B, **yet the counter already incremented twice**.
+2. **Crash window:** worker A runs `INCR` and crashes before `inbox.insert`; redelivery increments again.
 
-Đảo thứ tự thành “ghi receipt trước, ghi effect sau” cũng không đủ: crash sau khi tạo receipt nhưng trước khi `INCR` khiến event bị coi là processed trong khi effect **chưa áp dụng**.
+Reversing the order to "write receipt first, write effect second" is also broken: crashing after creating the receipt but before `INCR` marks the event processed while the effect **was never applied**.
 
-### 7.1. Điều kiện cần
+### 7.1. Necessary Condition
 
-**Nếu effect và receipt có thể nằm trong cùng một atomic scope**, kiểm tra/tạo receipt và ghi effect phải thành **một thay đổi nguyên tử**. Ví dụ:
+**If effect and receipt can live within the same atomic scope**, checking/creating the receipt and writing the effect must be **one atomic change**. Examples:
 
-- MongoDB: lưu receipt và state trong cùng document atomic update hoặc một multi-document transaction.
-- Redis: Lua/Redis Function với prevalidation trên keys hợp lệ, cùng hash slot nếu dùng Cluster.
-- Neo4j: tạo receipt node với unique constraint và cập nhật graph trong cùng transaction.
-- Cassandra: dùng conditional mutation/LWT trong phạm vi partition/model hỗ trợ; không tự coi receipt ở partition A và effect ở partition B là một transaction.
+- MongoDB: store receipt and state in the same document atomic update or a multi-document transaction.
+- Redis: Lua/Redis Function with prevalidation on valid keys, in the same hash slot if using Cluster.
+- Neo4j: create a receipt node with a unique constraint and update the graph in the same transaction.
+- Cassandra: use conditional mutations/LWTs within supported partition/model scope; never treat a receipt in partition A and an effect in partition B as a single transaction.
 
-**Nếu effect ở hệ khác** (MongoDB và Redis, hoặc HTTP payment provider), không có một transaction địa phương đơn lẻ bao trùm. Cần idempotent effect tại **đích thực thi** hoặc workflow/reconciliation.
+**If the effect lives in another system** (MongoDB and Redis, or an HTTP payment provider), no single local transaction spans both. You need idempotent effects at the **execution target** or workflows/reconciliation.
 
-### 7.2. Inbox khác outbox
+### 7.2. Inbox Differs from Outbox
 
-| Thành phần | Vị trí | Mục tiêu |
+| Component | Location | Goal |
 |---|---|---|
-| **Outbox** | Cùng source transaction với domain write | Không bỏ mất thông báo về thay đổi đã commit |
-| **Inbox / processed-events receipt** | Ở **đích** hoặc cùng atomic scope với effect | Không áp dụng lại cùng event tại đích |
-| **Broker offset/ACK** | Broker/consumer coordination | Quản lý delivery/progress, không thay receipt DB |
-| **Source version** | Canonical aggregate | Bảo vệ thứ tự và tính mới của state |
+| **Outbox** | Same source transaction as domain write | Never lose notifications of committed changes |
+| **Inbox / processed-events receipt** | At the **destination** or in the same atomic scope as the effect | Never re-apply the same event at the destination |
+| **Broker offset/ACK** | Broker/consumer coordination | Manage delivery/progress; does not replace DB receipts |
+| **Source version** | Canonical aggregate | Protect state ordering and freshness |
 
-Outbox không tự ngăn consumer ghi Redis hai lần. Inbox ở Redis không thay thế source version. Broker offset được commit sau MongoDB write cũng không khiến **hai commit ở hai hệ** trở thành nguyên tử.
+An outbox does not stop a consumer from writing to Redis twice. An inbox in Redis does not replace source versions. A broker offset committed after a MongoDB write also does not make **two commits in two systems** atomic.
 
-## 8. Hai dạng consumer: snapshot projector và event ledger
+## 8. Two Consumer Forms: Snapshot Projectors and Event Ledgers
 
-### 8.1. Projector giữ trạng thái mới nhất
+### 8.1. Projectors Keeping the Latest State
 
-Ví dụ Redis cache status của Order:
+Example Redis cache for Order status:
 
 ~~~text
 Target key = order-status:{tenant}:{orderId}
@@ -281,88 +281,88 @@ Incoming = (status=PAID, aggregateVersion=8)
 Current  = (status=PENDING, aggregateVersion=7)
 ~~~
 
-Nếu event chứa **full snapshot đủ dùng**:
+If the event carries a **self-contained full snapshot**:
 
-- v8 vào trước v7: áp dụng v8, **bỏ v7 khi đến sau**.
-- v8 tới thêm lần nữa: bỏ qua hoặc xác nhận cùng payload.
-- v9 tới trước v8: có thể lưu trực tiếp v9 nếu không bỏ mất một business effect khác.
+- v8 arrives before v7: apply v8, **discard v7 when it arrives later**.
+- v8 arrives again: ignore or confirm identical payload.
+- v9 arrives before v8: can store v9 directly if no other business effect is skipped.
 
-Với latest-state projector, **conditional write theo version** có thể đủ; không bắt buộc một inbox row cho mọi event, nhưng phải xử lý **cùng version khác payload**.
+For a latest-state projector, a **conditional write by version** can suffice; an inbox row per event is not strictly required, though **same version, different payload** must still be handled.
 
-### 8.2. Event ledger cần lưu mọi event hợp lệ
+### 8.2. Event Ledgers Must Store Every Valid Event
 
-Ví dụ Cassandra timeline cần từng `OrderCreated`, `OrderPaid` và `OrderShipped`. Khi v9 đến trước v8:
+For example, a Cassandra timeline needs every `OrderCreated`, `OrderPaid`, and `OrderShipped`. When v9 arrives before v8:
 
-- Không thể bỏ v8 nếu timeline phải đầy đủ.
-- Có thể ghi event với **stable eventId/full primary key** rồi sắp theo version khi đọc.
-- Hoặc buffer/reorder theo aggregateVersion; phát hiện gap và replay.
+- v8 cannot be discarded if the timeline must be complete.
+- Events can be written with a **stable `eventId`/full primary key** and sorted by version on read.
+- Or buffered/reordered by `aggregateVersion`, detecting gaps and replaying.
 
-**Bài toán khác nhau:** latest-state projection có thể bỏ state cũ bị thay thế; audit ledger phải giữ mọi business fact được yêu cầu, dù event đến muộn.
+**Different problems:** latest-state projections can drop superseded states; audit ledgers must preserve every required business fact, even when events arrive late.
 
-### 8.3. Counter và notification cần semantics riêng
+### 8.3. Counters and Notifications Need Dedicated Semantics
 
-Một event có thể tăng `paidOrdersCount` hoặc gửi notification. Dù status projection đã là v8, effect phụ trợ **chưa chắc được áp dụng**. Không dùng điều kiện “status sourceVersion ≥ 8” để suy email đã gửi; cần receipt theo **loại effect** hoặc coi counter là read model có thể dựng lại.
+An event might increment `paidOrdersCount` or send a notification. Even if the status projection is already at v8, the auxiliary effect **may not have been applied**. Never use "status `sourceVersion >= 8`" to assume an email was sent; maintain receipts per **effect type** or treat counters as rebuildable read models.
 
-## 9. Version guard: eventId không tự giải quyết đảo thứ tự
+## 9. Version Guards: `eventId` Alone Does Not Solve Reordering
 
 ~~~text
 Source: v7 = PENDING; v8 = PAID
 Arrival: consumer receives v8 then v7
 ~~~
 
-Inbox chỉ chặn **trùng eventId**. e7 và e8 khác eventId nên inbox không ngăn v7 ghi đè v8. Cần **server-side condition** so sánh incoming aggregateVersion với stored sourceVersion.
+An inbox only blocks **duplicate `eventId`s**. e7 and e8 have different `eventId`s, so an inbox will not stop v7 from overwriting v8. You need a **server-side condition** comparing incoming `aggregateVersion` with stored `sourceVersion`.
 
-### 9.1. Read rồi write không phải CAS
+### 9.1. Read-Then-Write Is Not CAS
 
 ~~~text
 Worker A: GET sourceVersion=6
 Worker B: GET sourceVersion=6
 Worker A: SET version=8
 Worker B: SET version=7
-Result: version=7 (sai)
+Result: version=7 (wrong)
 ~~~
 
-Kiểm tra version phải **nguyên tử cùng cập nhật**, qua MongoDB conditional update, Redis Lua, Cassandra LWT trong scope hỗ trợ, Neo4j transaction/locking đúng model hoặc search-native external versioning.
+Version checks must be **atomic with the update**, via MongoDB conditional updates, Redis Lua, Cassandra LWT within supported scope, Neo4j transactions/locks per model, or search-native external versioning.
 
-### 9.2. Khi version bằng
+### 9.2. When Versions Are Equal
 
-- Cùng normalized payload/hash: `ALREADY_APPLIED`.
-- Khác payload/hash: `DATA_CONFLICT`, không chọn “bản mới theo giờ”.
-- Nếu projection schema đổi: cần **rebuild/migration** có chủ đích, không tăng aggregateVersion chỉ để buộc ghi.
+- Same normalized payload/hash: `ALREADY_APPLIED`.
+- Different payload/hash: `DATA_CONFLICT`; never pick "whichever arrived later".
+- If projection schema changed: perform intentional **rebuild/migration**; never bump `aggregateVersion` just to force a write.
 
-### 9.3. Khi version gap
+### 9.3. On a Version Gap
 
 Current v5, incoming v8:
 
-- **Full snapshot projector:** có thể áp dụng v8 nếu state tự đủ.
-- **Delta projector:** v8 là `ADD 3` hoặc dựa vào v7, có thể cần v6/v7. Buffer/re-fetch/replay.
-- **Audit ledger:** kiểm tra e6/e7 đã được lưu nếu completeness là invariant.
+- **Full snapshot projector:** can apply v8 if state is self-contained.
+- **Delta projector:** v8 is `ADD 3` or depends on v7, so it may need v6/v7. Buffer/re-fetch/replay.
+- **Audit ledger:** verify e6/e7 were stored if completeness is an invariant.
 
-Không dùng một quy tắc “incoming lớn hơn thì luôn áp dụng” cho snapshot, delta và counter.
+Never apply one blanket "if incoming is greater, always apply" rule to snapshots, deltas, and counters alike.
 
-## 10. Receipt retention phải vượt qua replay horizon
+## 10. Receipt Retention Must Exceed the Replay Horizon
 
-Nếu `processed:evt-42` ở Redis có TTL 10 phút, còn broker giữ events 7 ngày, một replay sau một ngày có thể **không thấy receipt** rồi tăng counter lần nữa.
+If `processed:evt-42` in Redis has a 10-minute TTL while the broker retains events for 7 days, a replay a day later **will not see the receipt** and will increment the counter again.
 
-### 10.1. Chọn retention theo đúng hợp đồng
+### 10.1. Choose Retention Against the Real Contract
 
-- Retention của broker, outbox và DLQ.
-- Khoảng thời gian reprocess/backfill thủ công.
-- Khả năng client gửi lại commandId sau nhiều ngày.
-- Source version guard có thể ngăn event cũ không?
-- Audit/privacy policy riêng của receipt.
+- Retention of the broker, outbox, and DLQ.
+- Manual reprocess/backfill window.
+- Possibility of clients resending `commandId` days later.
+- Whether source version guards can block old events.
+- Audit/privacy policies governing receipts themselves.
 
-Receipt tài chính có thể cần giữ lâu; receipt cho latest-state projector có thể được compact khi có **source version watermark đáng tin**. TTL không chống trùng vĩnh viễn.
+Financial receipts may require long retention; receipts for latest-state projections can be compacted when backed by a **trustworthy source version watermark**. TTLs do not prevent duplicates forever.
 
-### 10.2. Inbox tăng vô hạn cũng cần giải pháp
+### 10.2. Unbounded Inbox Growth Also Needs a Solution
 
-Nếu lưu receipt per event mãi mãi, số rows tăng không ngừng. Có thể dùng **monotonic sourceVersion** thay receipt ở latest-state projection khi đúng, lưu **contiguous processed frontier** chỉ khi có ordering đầy đủ, archive theo consumer/period hoặc dùng source ledger để xử lý events ngoài cửa sổ. Không xóa receipt chỉ vì một job đã chạy xong.
+Storing per-event receipts forever makes row counts grow without bound. You can use **monotonic `sourceVersion`** instead of receipts on latest-state projections where valid, store a **contiguous processed frontier** only under strict ordering, archive by consumer/period, or use a source ledger for out-of-window events. Never delete receipts merely because a job finished.
 
-## 11. MongoDB: transaction gắn inbox với projection effect
+## 11. MongoDB: Transaction Binding Inbox and Projection Effect
 
-Giả sử collection `order_summaries` đã có một document cho mỗi `(tenantId,orderId)` với `sourceVersion`, còn `consumer_inbox` có unique `_id` làm delivery key. Đây là trường hợp **cùng một MongoDB deployment** hỗ trợ transactions.
+Suppose collection `order_summaries` has one document per `(tenantId,orderId)` with `sourceVersion`, while `consumer_inbox` uses unique `_id` as the delivery key. This applies to a **single MongoDB deployment** supporting transactions.
 
-### 11.1. Quy trình
+### 11.1. Workflow
 
 ~~~mermaid
 flowchart TD
@@ -377,7 +377,7 @@ flowchart TD
     R --> V["ALREADY_APPLIED / STALE / GAP / CONFLICT"]
 ~~~
 
-### 11.2. Java driver sync: một transaction attempt
+### 11.2. Java Sync Driver: One Transaction Attempt
 
 ~~~java
 import com.mongodb.client.MongoClient;
@@ -456,11 +456,11 @@ final class MongoInboxProjector {
 }
 ~~~
 
-**Giới hạn ví dụ:** chỉ xử lý update trên projection **đã tồn tại**, stored `sourceVersion` là Number và cấu trúc hợp lệ. Cần thêm validation tenant, version gap, initialize/upsert concurrency. Không chỉ thêm `upsert(true)` vào câu lệnh có version guard rồi coi mọi trường hợp cùng key là an toàn.
+**Limitations of this example:** only handles updates on **already-existing** projections where stored `sourceVersion` is a Number and structure is valid. Add tenant validation, version gap handling, and initialization/upsert concurrency. Never just add `upsert(true)` onto a version-guarded update and assume every concurrent key case is safe.
 
-**Điều được bảo vệ:** trong transaction đã commit, receipt và cập nhật summary **cùng thành công hoặc cùng abort**. Nếu update không khớp, exception abort receipt. Nếu receipt duplicate, transaction không tạo effect mới. Tuy vậy exception bên ngoài vẫn phải được **phân loại**; không coi mọi duplicate hoặc `modifiedCount=0` là ALREADY_APPLIED.
+**What is protected:** inside a committed transaction, the receipt and summary update **succeed or abort together**. If the update fails to match, throwing aborts the receipt. If the receipt is duplicate, the transaction creates no new effect. Still, exceptions outside must be **classified**; do not treat every duplicate or `modifiedCount=0` as `ALREADY_APPLIED`.
 
-### 11.3. Phân loại sau transaction
+### 11.3. Classification After the Transaction
 
 ~~~text
 Transaction success → APPLIED.
@@ -478,33 +478,33 @@ Timeout/unknown commit:
   inspect receipt + projection, then retry conditionally
 ~~~
 
-Nếu receipt có nhưng target bị writer khác chỉnh sai ngoài transaction, phải đối soát **toàn invariant**, không chỉ nhìn receipt.
+If the receipt exists yet another writer modified the target improperly outside the transaction, reconcile **the entire invariant**, not just the receipt.
 
-### 11.4. Transaction callback có thể chạy lại
+### 11.4. Transaction Callbacks May Re-Execute
 
-Driver `withTransaction` có thể retry callback/commit theo nhãn lỗi. `eventId` và `payloadHash` phải được tạo **trước callback**; không sinh random ID bên trong. Không gửi email, charge tiền hoặc tăng Redis counter trong callback rồi kỳ vọng MongoDB rollback hiệu ứng ngoài.
+Driver `withTransaction` can retry callbacks/commits depending on error labels. `eventId` and `payloadHash` must be computed **before the callback**; never generate random IDs inside. Never send emails, charge money, or increment Redis counters inside the callback expecting MongoDB to roll back external effects.
 
-### 11.5. Transaction MongoDB không bảo vệ Redis effect
+### 11.5. MongoDB Transactions Do Not Protect Redis Effects
 
-Nếu receipt nằm MongoDB nhưng effect ở Redis, crash giữa hai bước vẫn làm lệch dữ liệu. Đặt guard **cùng Redis effect** hoặc chuyển effect thành một projection snapshot idempotent có thể sửa từ source.
+If the receipt lives in MongoDB while the effect lives in Redis, crashing between the two still corrupts data. Place the guard **with the Redis effect** or convert the effect into an idempotent snapshot projection repairable from the source.
 
-## 12. Redis: Lua bảo vệ snapshot cập nhật theo sourceVersion
+## 12. Redis: Lua Protecting Snapshot Updates by `sourceVersion`
 
-Giả sử Redis chỉ giữ **latest status** của Order. Ta muốn một lần ghi atomically:
+Suppose Redis holds only an Order's **latest status**. We want one atomic write that:
 
-1. So incoming version với version đang lưu.
-2. Reject event cũ.
-3. Với cùng version, chỉ chấp nhận đúng cùng payload checksum.
-4. Với version mới hơn, set status/version/hash đồng thời.
+1. Compares incoming version with stored version.
+2. Rejects stale events.
+3. For equal versions, accepts only an identical payload checksum.
+4. For newer versions, updates status/version/hash simultaneously.
 
-Không chạy `HGET` trong Java rồi `HSET` riêng: hai workers có thể interleave.
+Never run `HGET` in Java followed by a separate `HSET`: two workers can interleave.
 
-### 12.1. Script server-side
+### 12.1. Server-Side Script
 
 ~~~lua
 -- KEYS[1]: order-status:{T-01}:O-42
--- ARGV[1]: sourceVersion dạng số nguyên dương an toàn
--- ARGV[2]: status chuẩn hóa
+-- ARGV[1]: sourceVersion as a safe positive integer
+-- ARGV[2]: normalized status
 -- ARGV[3]: canonical payload hash
 
 local incoming = tonumber(ARGV[1])
@@ -538,11 +538,11 @@ redis.call('HSET', KEYS[1],
 return 'APPLIED'
 ~~~
 
-**Phạm vi bảo đảm:** một script chạy không bị commands của clients khác xen vào trên Redis execution path; các fields trong một hash được thay đổi cùng lần xử lý. Đoạn script đã **validate trước mutation**; nếu một script thực thi lệnh gây lỗi **sau khi đã mutate**, Redis không rollback những mutations trước lỗi. Không gọi Lua “transaction ACID với rollback”.
+**Guarantee scope:** a script executes without other clients' commands interleaving on the Redis execution path; fields within one hash update together. The script **validates before mutating**; if a script errors **after mutating**, Redis does not roll back mutations before the error. Never call Lua an "ACID transaction with rollback".
 
-Ví dụ dùng `tonumber` nên chỉ hỗ trợ **versions nguyên trong miền JavaScript-safe 53-bit** để tránh mất chính xác kiểu số Lua trong những triển khai dùng số thực double. Nếu hệ thống dùng `long` đầy đủ 64-bit hoặc IDs dạng timestamp có thể vượt giới hạn này, phải dùng cách biểu diễn/so sánh tương thích, ví dụ fixed-width string với contract chuẩn hoặc dữ liệu/engine phù hợp; không âm thầm làm tròn version.
+Because the example uses `tonumber`, it supports only **integer versions in the JavaScript-safe 53-bit range** to avoid precision loss in Lua implementations using IEEE doubles. If your system uses full 64-bit `long` or timestamp-shaped IDs exceeding this limit, use a compatible representation/comparison such as fixed-width strings under a canonical contract or suitable data/engine primitives; never silently round versions.
 
-### 12.2. Java Redis adapter với Lettuce
+### 12.2. Java Redis Adapter with Lettuce
 
 ~~~java
 import io.lettuce.core.ScriptOutputType;
@@ -576,13 +576,13 @@ final class RedisStatusProjector {
 }
 ~~~
 
-`script` là **nội dung Lua phía trên**, được load/deploy bằng nguồn cấu hình tin cậy; không nhận script text từ người dùng HTTP. Trong production thường dùng `EVALSHA`/script management theo driver, TLS, auth và pool/lifecycle phù hợp. Khóa phải được tính từ **tenant/aggregate identity đã xác thực**.
+`script` is the **Lua content above**, loaded/deployed from a trusted config source; never accept script text from HTTP users. Production typically uses `EVALSHA`/driver script management, TLS, auth, and proper pooling/lifecycle. Keys must be derived from **authenticated tenant/aggregate identity**.
 
-Vì script chỉ thao tác **một Redis key**, nó không cần cross-slot transaction. Nếu thêm receipt key và counter key trong Redis Cluster, phải bảo đảm các keys của cùng atomic operation nằm trong **cùng hash slot**.
+Because the script touches **one Redis key**, it needs no cross-slot transaction. If adding a receipt key and a counter key in Redis Cluster, ensure all keys of the atomic operation map to the **same hash slot**.
 
-### 12.3. Redis counter cần receipt và effect cùng một script
+### 12.3. Redis Counters Need Receipt and Effect in the Same Script
 
-Một phiên bản khác để tăng counter một lần theo eventId có thể dùng:
+Another variant incrementing a counter once per `eventId`:
 
 ~~~text
 KEYS[1] = processed:{T-01}:evt-42
@@ -596,15 +596,15 @@ write receipt, increment counter
 return APPLIED
 ~~~
 
-Đây là **pseudocode**, không phải một script đã kiểm thử mọi edge case. Phải kiểm tra giá trị, overflow, TTL/retention và chính sách restore trước khi mutation; bảo vệ keys ở cùng slot. Nếu counter chỉ là cache, việc **tính lại từ source** thường dễ khôi phục hơn duy trì receipt cho mọi increment.
+This is **pseudocode**, not a script tested for all edge cases. Validate value types, overflow, TTL/retention, and restore policies before mutating; keep keys in the same slot. If the counter is only a cache, **recomputing from the source** is often easier to recover than maintaining receipts for every increment.
 
-### 12.4. Redis không phải source of truth cho một Order nếu kiến trúc đã chỉ định MongoDB
+### 12.4. Redis Is Not the Source of Truth for an Order If Architecture Designates MongoDB
 
-Redis có eviction/TTL/restart/persistence policy riêng. Nếu một status hash bị xóa, replay một event **v7** từ DLQ khi source đã là v8 có thể dựng lại dữ liệu cũ. Vì vậy cần một **source snapshot/version check** ở đường rebuild hoặc một replay protocol có watermark, không mặc định Redis sẽ giữ maxVersion mãi.
+Redis has its own eviction/TTL/restart/persistence policies. If a status hash gets evicted/deleted, replaying event **v7** from a DLQ when the source is at v8 can recreate stale data. Therefore, include a **source snapshot/version check** on rebuild paths or a watermarked replay protocol; never assume Redis keeps `maxVersion` forever.
 
-## 13. Cassandra: event ledger theo stable primary key
+## 13. Cassandra: Event Ledger by Stable Primary Key
 
-Với timeline append-only, một thiết kế thường phù hợp là ghi **mỗi event một row** với full primary key ổn định:
+For an append-only timeline, a common fit is writing **one row per event** with a stable full primary key:
 
 ~~~sql
 CREATE TABLE order_events_by_order (
@@ -622,18 +622,18 @@ CREATE TABLE order_events_by_order (
 ) WITH CLUSTERING ORDER BY (aggregate_version ASC);
 ~~~
 
-Tính đúng phụ thuộc event protocol: **mỗi aggregateVersion có đúng một logical event** cho một order. Nếu domain cho phép nhiều events cùng aggregateVersion, cần thiết kế thêm clustering key và uniqueness/ordering contract khác; không tự nhét hai events vào cùng row.
+Correctness depends on the event protocol: **each `aggregateVersion` has exactly one logical event** per order. If the domain allows multiple events per `aggregateVersion`, design an additional clustering key and uniqueness/ordering contract; never cram two events into one row.
 
-### 13.1. Lặp INSERT cùng full key không đồng nghĩa hoàn toàn an toàn
+### 13.1. Repeating `INSERT` with the Same Full Key Is Not Automatically Completely Safe
 
-Cassandra dùng upsert/last-write-wins trên primary key. Việc insert lại cùng full key/cùng values có thể cho **cùng logical row**, nhưng timestamps, TTL, concurrent writers và **cùng version khác payload** vẫn cần xử lý:
+Cassandra uses upsert/last-write-wins by primary key. Re-inserting the same full key/same values can yield **the same logical row**, yet timestamps, TTL, concurrent writers, and **same version, different payload** still need handling:
 
-- Retry tự sinh timestamp khác có thể làm bản đã có bị viết lại.
-- Một event ID khác nhưng cùng aggregateVersion có thể ghi đè row.
-- TTL có thể được reset nếu replay, thay đổi retention semantics.
-- Cùng version khác payload phải là **conflict**, không chọn last-write-wins tùy ý.
+- Retries generating a different client timestamp can rewrite existing data.
+- A different `eventId` sharing the same `aggregateVersion` can overwrite the row.
+- TTL can reset on replay, altering retention semantics.
+- Same version with different payload must be a **conflict**, not resolved arbitrarily by last-write-wins.
 
-### 13.2. LWT IF NOT EXISTS để chặn identity conflict
+### 13.2. LWT `IF NOT EXISTS` to Block Identity Conflicts
 
 ~~~java
 import com.datastax.oss.driver.api.core.CqlSession;
@@ -671,22 +671,22 @@ final class CassandraEventWriter {
 }
 ~~~
 
-`wasApplied()=true` nghĩa conditional insert mới được chấp nhận. `false` chỉ nghĩa **row đã tồn tại tại conditional check**; muốn phân biệt replay với conflict phải đọc lại `eventId` và `payload_hash` theo consistency policy, không ACK mù. LWT/Paxos có chi phí cao hơn write thông thường, cần benchmark và giới hạn throughput.
+`wasApplied()=true` means the conditional insert succeeded as new. `false` only means **a row already existed at the conditional check**; to distinguish replay from conflict, read back `eventId` and `payload_hash` under your consistency policy rather than blindly ACKing. LWT/Paxos costs more than regular writes; benchmark and bound throughput.
 
-### 13.3. Receipt riêng một partition không bảo vệ effect ở partition khác
+### 13.3. A Receipt in One Partition Does Not Protect an Effect in Another Partition
 
-Giả sử consumer:
+Suppose a consumer executes:
 
 ~~~text
 INSERT processed_events_by_tenant(tenantId, eventId) IF NOT EXISTS
 INSERT order_events_by_order(tenantId, orderId, version, ...)
 ~~~
 
-Hai statements trên không tự là một transaction atomic đa partition chỉ nhờ Cassandra LOGGED BATCH. Nếu crash sau receipt nhưng trước effect, replay sẽ bỏ qua một event chưa ghi timeline. Tốt hơn đặt **identity của sự kiện ngay trên row là effect**, hoặc mô hình receipt/effect trong cùng partition/invariant được bảo vệ theo semantics Cassandra hỗ trợ.
+Those two statements do not become an atomic cross-partition transaction merely via Cassandra `LOGGED BATCH`. Crashing after the receipt but before the effect causes replay to skip an unrecorded timeline entry. Better to place **event identity directly on the effect row**, or model receipt/effect in the same partition/invariant under supported Cassandra semantics.
 
-### 13.4. Với latest-state projection, dùng CAS theo version
+### 13.4. For Latest-State Projections, Use Versioned CAS
 
-Nếu current row có `source_version=7` và event mới v8, dùng LWT condition theo expected version hoặc mô hình update có condition phù hợp:
+If the current row has `source_version=7` and the new event is v8, use an LWT condition on the expected version or appropriate conditional update model:
 
 ~~~sql
 UPDATE order_latest_by_order
@@ -695,9 +695,9 @@ WHERE tenant_id = 'T-01' AND order_id = 'O-42'
 IF source_version = 7;
 ~~~
 
-Nếu event v8 đến khi current đang v6, điều kiện v7 không thỏa: consumer cần xác minh **version gap** hay chọn full snapshot logic. Nếu row chưa tồn tại, phải có đường `INSERT ... IF NOT EXISTS`/initialization riêng. LWT là **conditional update trong phạm vi Cassandra**, không là transaction với Redis hoặc Neo4j.
+If v8 arrives when current is v6, `source_version = 7` fails: the consumer must check for a **version gap** or switch to full-snapshot logic. When the row does not exist yet, provide an `INSERT ... IF NOT EXISTS`/initialization path. LWT is a **conditional update within Cassandra**, not a cross-store transaction with Redis or Neo4j.
 
-### 13.5. Cassandra counter không chịu được blind replay
+### 13.5. Cassandra Counters Cannot Tolerate Blind Replay
 
 ~~~sql
 UPDATE product_view_counters
@@ -705,13 +705,13 @@ SET views = views + 1
 WHERE tenant_id='T-01' AND product_id='BOOK-01';
 ~~~
 
-Counter increment có thể lặp sau timeout. Không dùng một receipt ở key/partition khác và mong chắc chắn exactly-once. Với event statistics quan trọng, cân nhắc lưu **từng event ID** rồi aggregate idempotently hoặc tính lại count từ authoritative ledger; approximate counter phải được công bố đúng nghĩa.
+Counter increments can duplicate after timeouts. Do not put a receipt in another key/partition and expect guaranteed exactly-once. For critical event statistics, consider storing **individual event IDs** and aggregating idempotently or recomputing counts from an authoritative ledger; approximate counters must be documented as such.
 
-## 14. Neo4j: unique receipt + graph effect trong cùng transaction
+## 14. Neo4j: Unique Receipt + Graph Effect in the Same Transaction
 
-Với graph projector, có thể ghi nhận **mỗi business event** trong Neo4j bằng một receipt node có unique identity, rồi cập nhật graph **trong cùng managed transaction**.
+For a graph projector, you can record **each business event** in Neo4j as a receipt node with unique identity and update the graph **within the same managed transaction**.
 
-### 14.1. Constraints cần tạo qua migration
+### 14.1. Constraints to Create via Migration
 
 ~~~cypher
 CREATE CONSTRAINT applied_event_key IF NOT EXISTS
@@ -723,9 +723,9 @@ FOR (o:ProjectedOrder)
 REQUIRE (o.tenantId, o.orderId) IS UNIQUE;
 ~~~
 
-Tên constraint/cú pháp cần tương thích Neo4j server đang triển khai. Receipt `eventKey` chứa scope consumer + tenant + eventId đã canonicalize, ví dụ `neo4j-order-projector|T-01|evt-42` với escaping/encoding chống va chạm.
+Constraint names/syntax must match your deployed Neo4j server version. Receipt `eventKey` carries canonicalized consumer scope + tenant + `eventId`, e.g., `neo4j-order-projector|T-01|evt-42` with collision-safe escaping/encoding.
 
-### 14.2. Java Neo4j transaction với hai mutations
+### 14.2. Java Neo4j Transaction with Two Mutations
 
 ~~~java
 import java.util.Map;
@@ -777,26 +777,26 @@ final class Neo4jOrderEventProjector {
 }
 ~~~
 
-Đoạn code xây **event ledger và quan hệ**: nếu lần thứ hai cố `CREATE` receipt cùng `eventKey`, unique constraint chặn attempt và cả transaction đó không thêm một relationship lần nữa. Caller phải bắt constraint error **bên ngoài** và đối chiếu `payloadHash` trong receipt trước khi phân loại `ALREADY_APPLIED`/`DATA_CONFLICT`. Không coi mọi constraint violation là duplicate hợp lệ.
+This snippet builds an **event ledger and relationship**: if a second attempt tries `CREATE` on a receipt with the same `eventKey`, the unique constraint aborts the attempt and the transaction does not add a duplicate relationship. The caller must catch the constraint error **outside** and verify `payloadHash` on the receipt before classifying `ALREADY_APPLIED`/`DATA_CONFLICT`. Never treat every constraint violation as a valid duplicate.
 
-`executeWriteWithoutResult` có thể retry transaction callback trên transient error; giữ `eventKey` ổn định. Không gửi email, tăng Redis counter hoặc gọi payment trong callback.
+`executeWriteWithoutResult` may retry the transaction callback on transient errors; keep `eventKey` deterministic. Never send emails, increment Redis counters, or charge payments inside the callback.
 
-### 14.3. Receipt ngăn trùng, nhưng latest-state update vẫn cần version gate
+### 14.3. Receipts Prevent Duplicates, Yet Latest-State Updates Still Need Version Gates
 
-Hai events **khác eventKey**, v8 và v7, đều có thể tạo receipt hợp lệ. Nếu đồng thời cập nhật `ProjectedOrder.status`, cần **serial processing theo aggregate** hoặc một cơ chế kiểm tra/ghi sourceVersion dưới khóa/transaction có correctness được test, kèm unique constraints. Không cho rằng `MERGE` tự bảo vệ mọi business transition; `SET o.status=$status` không điều kiện vẫn có thể ghi lùi.
+Two events with **different `eventKey`s**, v8 and v7, can both create valid receipts. When concurrently updating `ProjectedOrder.status`, you need **serial processing per aggregate** or a tested sourceVersion check/write under locks/transactions alongside unique constraints. Never assume `MERGE` protects all business transitions; an unconditional `SET o.status=$status` can still regress state.
 
-### 14.4. MERGE không là idempotency cho counter update
+### 14.4. `MERGE` Is Not Idempotency for Counter Updates
 
 ~~~cypher
 MERGE (c:Customer {customerId: $customerId})
 SET c.totalOrders = coalesce(c.totalOrders, 0) + 1
 ~~~
 
-Lặp một event làm `totalOrders` tăng lại dù `MERGE` không nhân Customer nodes. Muốn tăng đúng một lần, gắn increment vào transaction có unique event receipt **cùng graph database**, hoặc tính lại từ relationships/events có định danh bền.
+Replaying an event increments `totalOrders` again even though `MERGE` does not duplicate Customer nodes. To increment once, bind the increment into a transaction with a unique event receipt **in the same graph database**, or recompute from relationships/events with durable identity.
 
-## 15. Search index: external version ngăn document cũ ghi đè bản mới
+## 15. Search Index: External Versioning Prevents Old Documents from Overwriting Newer Ones
 
-Một search document có `_id` ổn định theo `(tenantId,orderId)` và `sourceVersion`. Với Elasticsearch/OpenSearch ở phiên bản có hỗ trợ **external versioning**, indexer có thể yêu cầu engine chỉ nhận version lớn hơn version hiện có.
+A search document has a stable `_id` from `(tenantId,orderId)` and `sourceVersion`. In Elasticsearch/OpenSearch versions supporting **external versioning**, the indexer can instruct the engine to accept only versions greater than the current one.
 
 ~~~http
 PUT /orders-search/_doc/T-01%3A%3AO-42?version=8&version_type=external
@@ -810,37 +810,37 @@ Content-Type: application/json
 }
 ~~~
 
-Khi event v7 đến sau, engine có thể trả `409 version conflict` thay vì ghi đè v8. Nhưng **409 không tự động là ALREADY_APPLIED**: cần phân biệt event cũ, replay cùng version và identity conflict. `external_gte` cho phép bằng version trong một số API, chỉ nên dùng khi **cùng version luôn có cùng canonical payload**; nếu không, replay có thể ghi đè bằng nội dung sai.
+When v7 arrives later, the engine can return `409 version conflict` instead of overwriting v8. However, **409 does not automatically mean `ALREADY_APPLIED`**: distinguish stale events, same-version replays, and identity conflicts. `external_gte` allows equal versions in some APIs, and should only be used when **the same version always carries the exact same canonical payload**; otherwise replay can overwrite with wrong content.
 
-### 15.1. Delete và tombstone có lifetime
+### 15.1. Deletes and Tombstones Have Lifetimes
 
-Một DELETE v9 được áp dụng, rồi event v8 tới muộn rất lâu sau. Search engine có thể không giữ thông tin version của document đã xóa vô hạn. Nếu tombstone/version metadata hết hạn, event cũ có nguy cơ **tái tạo document**. Với delete nghiêm ngặt, cần:
+A `DELETE` v9 applies, and much later event v8 arrives. A search engine may not keep version metadata for deleted documents indefinitely. Once tombstone/version metadata expires, old events risk **recreating the document**. For strict deletes:
 
-- Durable deletion ledger/tombstone hoặc policy kiểm tra source trước upsert.
-- Replay từ nguồn có thông tin **deletedAt/deletionVersion** đáng tin.
-- Reindex/rebuild tôn trọng mọi delete, kể cả delete trong thời gian backfill.
-- Không làm lộ PII đã bị xóa khi old index/alias/snapshot còn dữ liệu.
+- Keep a durable deletion ledger/tombstone or verify source state before upserting.
+- Replay from sources holding reliable `deletedAt`/`deletionVersion`.
+- Ensure reindex/rebuilds respect all deletes, including deletes occurring during backfill.
+- Do not expose deleted PII via old indices/aliases/snapshots.
 
-### 15.2. Search là read model, không phải owner
+### 15.2. Search Is a Read Model, Not an Owner
 
-Ngay cả khi indexer idempotent, search vẫn có **refresh lag** và projection lag. Một event index thành công không khiến lệnh thanh toán được xác nhận ở source. Nếu cần trạng thái nghiệp vụ mới nhất, truy vấn Order owner; không suy `search hits=0` có nghĩa Order không tồn tại.
+Even with an idempotent indexer, search still has **refresh lag** and projection lag. Indexing an event successfully does not mean payment settled at the source. For current business state, query the Order owner; never conclude `search hits=0` means an Order does not exist.
 
-## 16. MongoDB Change Streams: resume token không giống eventId
+## 16. MongoDB Change Streams: Resume Tokens Differ from `eventId`
 
-MongoDB change streams có thể dùng để nhận thay đổi dữ liệu; mỗi change có **resume token** dùng tiếp tục stream sau gián đoạn khi oplog/history còn đủ. Nhưng một resume token là **vị trí trong luồng thay đổi**, không nhất thiết là business eventId.
+MongoDB change streams can receive data mutations; each change carries a **resume token** to continue the stream after interruptions while sufficient oplog/history remains. However, a resume token is a **position in the change stream**, not necessarily a business `eventId`.
 
-### 16.1. Hai kiểu nguồn sự kiện
+### 16.1. Two Kinds of Event Sources
 
-| Nguồn | Mang gì? | Cảnh báo |
+| Source | What It Carries | Warning |
 |---|---|---|
-| **Outbox domain event** | `OrderPaid`, eventId, version, payload theo contract | Producer phải ghi outbox cùng domain change |
-| **CDC từ bảng/collection** | Insert/update/delete và metadata kỹ thuật | Cần chuyển raw change sang business meaning nếu muốn domain event |
-| **MongoDB change stream** | Change operation, documentKey, cluster metadata, resume token | Update event có thể chỉ mang delta; lookup fullDocument không tự là snapshot của thời điểm event |
-| **Debezium envelope** | before/after/op/source metadata và connector-specific offsets | Envelope không tự thay thế eventId/domain identity |
+| **Outbox domain event** | `OrderPaid`, `eventId`, version, contracted payload | Producer must write outbox alongside domain change |
+| **Table/collection CDC** | Insert/update/delete and technical metadata | Raw changes must be translated into business meaning if domain events are desired |
+| **MongoDB change stream** | Change operation, `documentKey`, cluster metadata, resume token | Update events may carry only deltas; `fullDocument` lookup is not automatically a snapshot at event time |
+| **Debezium envelope** | before/after/op/source metadata and connector-specific offsets | Envelope does not replace `eventId`/domain identity |
 
-Không dùng `resumeToken.toString()` như business event ID bền xuyên mọi migration/connector nếu chưa xác nhận encoding và lifecycle. Một event có thể được phản ánh ở nhiều logs/cursors; **business ID** phải có chủ sở hữu rõ.
+Do not use `resumeToken.toString()` as a durable business event ID across migrations/connectors without verifying encoding and lifecycle. An event may appear across multiple logs/cursors; **business IDs** must have a clear owner.
 
-### 16.2. Mô hình change-stream processor
+### 16.2. Change-Stream Processor Model
 
 ~~~mermaid
 sequenceDiagram
@@ -851,7 +851,7 @@ sequenceDiagram
     participant T as Target Store
     M->>R: Change + resume token
     R->>B: Publish stable event envelope
-    B-->>R: Ack publish theo durability contract
+    B-->>R: Ack publish per durability contract
     R->>R: Persist safe source checkpoint
     B->>C: Deliver event
     C->>T: Idempotent mutation / receipt
@@ -859,30 +859,30 @@ sequenceDiagram
     C->>B: Commit consumer offset / ACK
 ~~~
 
-Nếu relay lưu resume token **trước** khi publish bền vào broker, crash có thể làm **mất change**. Nếu publish thành công nhưng checkpoint token chưa lưu, restart có thể publish lại, gây **duplicate** mà consumer phải chịu được. Quy tắc tương tự ở consumer: **effect an toàn trước, offset/ACK sau**.
+If the relay persists the resume token **before** durably publishing to the broker, a crash can **lose changes**. If publish succeeds yet the token checkpoint is unsaved, restart can republish, causing **duplicates** that consumers must tolerate. The same rule holds at the consumer: **safe effect first, offset/ACK after**.
 
-### 16.3. Resume token chỉ hợp lệ trong retention window
+### 16.3. Resume Tokens Are Valid Only Within the Retention Window
 
-Oplog/CDC retention có hạn; worker dừng quá lâu có thể không resume được từ token cũ, phải có chiến lược **snapshot/backfill + stream catch-up**. Không đọc lại tất cả source rồi phát mutations mù nếu target đã có phiên bản mới hơn hoặc delete ledger.
+Oplog/CDC retention is finite; a worker stopped too long may fail to resume from an old token, requiring a **snapshot/backfill + stream catch-up** strategy. Never re-read the entire source and emit blind mutations if targets already hold newer versions or delete ledgers.
 
-### 16.4. UpdateDescription và fullDocument
+### 16.4. `UpdateDescription` and `fullDocument`
 
-Một event update có thể mang **những field đã thay đổi** mà không mang toàn bộ document. Nếu consumer dựng projection từ delta, nó cần baseline đúng version và xử lý gap. Nếu connector lấy `fullDocument` bằng lookup, kết quả có thể là **document ở thời điểm lookup sau đó**, không nhất thiết state của riêng update ban đầu. Khi ghi `sourceVersion` vào target, phải gắn version **của snapshot thực sự dùng**, không gán nhầm version của envelope cho dữ liệu mới hơn.
+An update event may carry **changed fields** without the full document. If a consumer builds projections from deltas, it needs the right baseline version and gap handling. If the connector fetches `fullDocument` via lookup, the result may reflect the **document at later lookup time**, not necessarily the state of the original update alone. When writing `sourceVersion` to the target, bind the version **of the snapshot actually used**, never tagging newer data with an older envelope's version.
 
-## 17. Kafka và broker: offset commit không phải một DB transaction
+## 17. Kafka and Brokers: Offset Commit Is Not a DB Transaction
 
-Kafka consumer poll một batch, xử lý từng event rồi commit offsets. Một cách làm nguy hiểm:
+A Kafka consumer polls a batch, processes each event, and commits offsets. A dangerous pattern:
 
 ~~~text
 poll records [offset 10, 11, 12]
-commit offset 13 ngay
+commit offset 13 immediately
 write records to Redis/Cassandra/Neo4j
-crash trước record 12
+crash before record 12
 ~~~
 
-Sau restart, consumer có thể bắt đầu từ offset 13 và **mất effect của record 12** vì offset đã vượt qua nó.
+On restart, the consumer starts from offset 13 and **loses record 12's effect** because the offset jumped past it.
 
-### 17.1. Thứ tự an toàn hơn
+### 17.1. Safer Order
 
 ~~~text
 poll record at offset 12
@@ -891,15 +891,15 @@ confirm commit or verify already applied
 commit offset 13 (next offset to consume)
 ~~~
 
-Nếu crash giữa apply và commit offset, event **sẽ được giao lại**, nhưng target phải trả `ALREADY_APPLIED`/`STALE_EVENT` hoặc xử lý replay an toàn. Đây là thiết kế at-least-once thường gặp.
+If crashing between apply and offset commit, the event **will be redelivered**, yet the target must return `ALREADY_APPLIED`/`STALE_EVENT` or handle replay safely. This is the standard at-least-once design.
 
-### 17.2. Auto-commit cần hiểu semantics
+### 17.2. Understand Auto-Commit Semantics
 
-Nếu enable automatic offset commits trong một workflow có DB effects chạy bất đồng bộ, timer auto-commit có thể tiến **trước khi effect hoàn tất**. Cần quản lý ACK/offset phù hợp framework (Spring Kafka, Kafka client, Kafka Streams ...) và giới hạn concurrency. Đừng tự gọi commit từ một thread không biết item nào đã thành công.
+Enabling automatic offset commits in a workflow running async DB effects lets the auto-commit timer advance **before effects complete**. Manage ACKs/offsets explicitly per your framework (Spring Kafka, Kafka client, Kafka Streams, etc.) and bound concurrency. Never call commit from a thread unaware of which items succeeded.
 
-### 17.3. Per-partition contiguous frontier
+### 17.3. Per-Partition Contiguous Frontier
 
-Nếu cùng partition có offsets 10,11,12:
+If the same partition has offsets 10, 11, 12:
 
 ~~~text
 offset 10: APPLIED
@@ -907,36 +907,36 @@ offset 11: RETRYABLE_FAILURE
 offset 12: APPLIED
 ~~~
 
-Không được commit **next offset 13** nếu consumer còn cần xử lý offset 11 và không có cơ chế durable retry riêng. **Frontier** chỉ tiến qua các offsets có outcome an toàn/liên tục; một sparse outcome ledger hoặc DLQ workflow bền phải giữ record 11 trước khi cho offset tiến.
+Do not commit **next offset 13** while the consumer still needs to handle offset 11 without a separate durable retry mechanism. The **frontier** advances only across safely/contiguously handled offsets; a sparse outcome ledger or durable DLQ workflow must own record 11 before the offset advances.
 
-### 17.4. Rebalance và nhiều consumer instances
+### 17.4. Rebalances and Multiple Consumer Instances
 
-Trong consumer group, partition ownership có thể đổi. Worker cũ có thể vẫn hoàn tất I/O sau khi partition đã chuyển cho worker mới. **Idempotency và version guard ở target** vẫn cần thiết ngay cả khi Kafka thông thường chỉ cấp một consumer sở hữu mỗi partition tại một thời điểm. Không coi lease/partition ownership là một distributed transaction với DB.
+In a consumer group, partition ownership can shift. An old worker may still finish I/O after its partition moved to a new worker. **Target-side idempotency and version guards** remain essential even though Kafka normally assigns each partition to one consumer at a time. Never treat leases/partition ownership as a distributed transaction with a DB.
 
-## 18. ACK policy: những kết quả nào được phép xác nhận?
+## 18. ACK Policy: Which Outcomes May Be Acknowledged?
 
-| Outcome | ACK ngay? | Điều kiện |
+| Outcome | ACK Immediately? | Condition |
 |---|---|---|
-| `APPLIED` | Thường có | Effect đã commit/confirmed ở target |
-| `ALREADY_APPLIED` | Có | Receipt/payload xác minh cùng logical event |
-| `STALE_EVENT` | Có thể | Với latest-state projector có contract cho phép bỏ qua version cũ |
-| `VERSION_GAP` | Không vội | Delta/event ledger cần replay hoặc source snapshot |
-| `DATA_CONFLICT` | Không coi success | Quarantine/alert và cơ chế DLQ bền trước khi tiến offset |
-| `RETRYABLE_FAILURE` | Không, trừ khi đã lưu durable retry ownership | Retry bounded/backoff |
-| `PERMANENT_FAILURE` | Theo chính sách DLQ | Chỉ ACK sau khi event được lưu vào quarantine đáng tin |
-| `UNKNOWN_OUTCOME` | Không trước khi đối soát | Kiểm tra receipt/state; timeout không chứng minh fail |
+| `APPLIED` | Usually yes | Effect committed/confirmed at target |
+| `ALREADY_APPLIED` | Yes | Receipt/payload verified as same logical event |
+| `STALE_EVENT` | Possibly | On latest-state projectors whose contract permits skipping older versions |
+| `VERSION_GAP` | Do not rush | Delta/event ledger needs replay or source snapshot |
+| `DATA_CONFLICT` | Never treat as success | Quarantine/alert and durable DLQ mechanism before advancing offset |
+| `RETRYABLE_FAILURE` | No, unless durable retry ownership persisted | Bounded retry/backoff |
+| `PERMANENT_FAILURE` | Per DLQ policy | ACK only after event is saved in reliable quarantine |
+| `UNKNOWN_OUTCOME` | Not before reconciling | Inspect receipt/state; timeout does not prove failure |
 
-**ACK sau khi publish DLQ bền** có thể hợp lý cho một consumer cần tiếp tục các records khác; nhưng DLQ không đồng nghĩa event đã được áp dụng. Hệ thống cần owner, alert, replay tool và khả năng giải quyết từng mục.
+**ACKing after durable DLQ publish** can make sense when a consumer must keep processing other records; however, DLQ does not mean the event was applied. The system needs owners, alerts, replay tools, and per-item resolution.
 
-### 18.1. Poison event không được retry vô hạn
+### 18.1. Poison Events Must Not Retry Forever
 
-Ví dụ event `schemaVersion=99` mà consumer chưa biết, hoặc payload status không hợp lệ. Retry lập tức 1.000 lần không làm schema trở nên tương thích. Đưa vào **quarantine với eventId, version, reasonCode và metadata redacted**, tạo cảnh báo, yêu cầu sửa/redeploy hoặc upcast. Không log toàn bộ PII.
+For example, an event with `schemaVersion=99` unknown to the consumer, or an invalid status payload. Retrying immediately 1,000 times will not make the schema compatible. Route to **quarantine with `eventId`, version, `reasonCode`, and redacted metadata**, raise an alert, and fix/redeploy or upcast. Never log full PII.
 
-### 18.2. Không ACK vì “đã gọi client”
+### 18.2. Do Not ACK Merely Because "The Client Was Called"
 
-`client.update(...)` trả một Future, nhưng code chưa await hoặc publisher chưa subscribe. ACK khi **mới tạo stage/publisher** có thể làm mất effect. Đợi kết quả và phân loại, bao gồm partial success của bulk.
+`client.update(...)` returns a Future, yet code hasn't awaited it or subscribed to the publisher. ACKing when **merely creating the stage/publisher** loses effects. Await the outcome and classify it, including partial bulk outcomes.
 
-## 19. Consumer song song: cùng event có thể chạy ở hai nơi
+## 19. Concurrent Consumers: The Same Event Can Run in Two Places
 
 ~~~mermaid
 sequenceDiagram
@@ -949,20 +949,20 @@ sequenceDiagram
     B->>D: Write effect
     A->>D: Write receipt
     B->>D: Write receipt
-    Note over A,B: Check-then-act race nếu không atomic
+    Note over A,B: Check-then-act race if non-atomic
 ~~~
 
-Một khóa trên JVM như `synchronized` chỉ bảo vệ **trong cùng process**; nhiều pods/instances vẫn cạnh tranh. Distributed lock có TTL/lease cũng có thể hết hạn khi worker cũ còn chạy. **Unique constraint/conditional write/transaction tại target** là lớp bảo vệ cần thiết.
+A JVM lock like `synchronized` protects only **within one process**; multiple pods/instances still compete. Distributed locks with TTLs/leases can also expire while an old worker keeps running. **Unique constraints/conditional writes/transactions at the target** are the necessary safeguard.
 
-### 19.1. Mỗi aggregate một partition giúp giảm reorder, không thay CAS
+### 19.1. One Partition per Aggregate Reduces Reordering, Does Not Replace CAS
 
-Broker key có thể là `tenantId + orderId` để events của cùng aggregate vào một partition (khi broker giữ được order theo producer/partition contract). Điều này giảm concurrent modifications không có thứ tự, nhưng không ngăn retries, replay từ DLQ hoặc producers phát sai version. Target vẫn cần **sourceVersion guard** nếu business correctness phụ thuộc vào độ mới.
+A broker key can be `tenantId + orderId` so events for the same aggregate land in one partition (when the broker preserves order per producer/partition contract). This reduces unordered concurrent writes, yet does not prevent retries, DLQ replays, or producers emitting wrong versions. Targets still need **`sourceVersion` guards** when business correctness depends on freshness.
 
-### 19.2. Horizontal scale đòi idempotency không gắn JVM memory
+### 19.2. Horizontal Scaling Requires Idempotency Outside JVM Memory
 
-Một `ConcurrentHashMap<eventId,Boolean>` hoặc cache `Mono.cache()` chỉ tồn tại trong một process. Restart, autoscale, leader change hoặc rebalancing xóa state này. Có thể dùng in-memory filter như **tối ưu nhanh**, nhưng correctness phải dựa trên durable identity/guard có phạm vi phù hợp.
+A `ConcurrentHashMap<eventId,Boolean>` or `Mono.cache()` lives in one process only. Restarts, autoscale, leader changes, or rebalances wipe that state. In-memory filters can act as **fast optimizations**, while correctness must rest on durable identity/guards in the proper scope.
 
-## 20. Timeout, cancellation và unknown commit outcome
+## 20. Timeouts, Cancellation, and Unknown Commit Outcomes
 
 ~~~mermaid
 sequenceDiagram
@@ -978,28 +978,28 @@ sequenceDiagram
     C->>C: ACK safely
 ~~~
 
-Không có guarantee “timeout nghĩa là không commit”. Một reactive `timeout()` hoặc HTTP request cancel có thể chỉ dừng nhận response; DB có thể vẫn đang xử lý. **Không gửi lệnh bù/xóa mù** chỉ vì caller hủy chờ.
+There is no guarantee that "timeout means uncommitted". A reactive `timeout()` or HTTP request cancel may only stop waiting for a response; the DB may still execute it. **Never issue blind compensating/delete commands** merely because the caller stopped waiting.
 
-### 20.1. Khôi phục sau unknown outcome
+### 20.1. Recovering from Unknown Outcomes
 
-1. Giữ nguyên `eventId`/`commandId` và normalized payload hash qua retries.
-2. Read receipt và target state với consistency phù hợp.
-3. Nếu cùng effect đã áp dụng: `ALREADY_APPLIED`.
-4. Nếu target version mới hơn: phân loại stale/compacted phù hợp.
-5. Nếu target chưa áp dụng: retry có điều kiện, bounded deadline/backoff.
-6. Nếu không phân biệt được: giữ `UNKNOWN_OUTCOME`, đưa vào reconciliation thay vì trả success giả.
+1. Keep the same `eventId`/`commandId` and normalized payload hash across retries.
+2. Read the receipt and target state with suitable consistency.
+3. If the same effect already applied: `ALREADY_APPLIED`.
+4. If the target version is newer: classify stale/compacted appropriately.
+5. If not yet applied at target: conditional retry with bounded deadline/backoff.
+6. If indistinguishable: keep `UNKNOWN_OUTCOME` and send to reconciliation rather than reporting fake success.
 
-### 20.2. Vòng retry nhiều lớp
+### 20.2. Multi-Layer Retry Amplification
 
-Driver có internal retry, Reactor `retryWhen`, broker redelivery và manual DLQ replay. Các lớp này **có thể nhân số attempts**. Cấu hình retry budget chung, exponential backoff + jitter, global admission control, circuit breaker/throttling khi DB quá tải; phân biệt retry **read** với retry **write non-idempotent**.
+Drivers have internal retries, Reactor has `retryWhen`, brokers redeliver, and operators run manual DLQ replays. These layers **can multiply attempts**. Configure a shared retry budget, exponential backoff + jitter, global admission control, and circuit breakers/throttling when DBs overload; distinguish **read** retries from **non-idempotent write** retries.
 
-### 20.3. “Exactly once” của Kafka không bảo đảm external DB effect
+### 20.3. Kafka "Exactly Once" Does Not Guarantee External DB Effects
 
-Kafka transactions/Streams có các bảo đảm cụ thể đối với Kafka topics/state/offsets trong scope cấu hình. Khi consumer gửi lệnh tới **MongoDB/Redis/Cassandra/Neo4j ngoài Kafka transaction**, vẫn có cửa sổ commit DB nhưng Kafka offset chưa commit. Để business effect không lặp, cần cơ chế **target-side idempotency** như đã trình bày.
+Kafka transactions/Streams provide specific guarantees for Kafka topics/state/offsets within configured scope. When a consumer sends commands to **MongoDB/Redis/Cassandra/Neo4j outside Kafka transactions**, a window still exists where the DB committed yet the Kafka offset did not. To keep business effects from repeating, use **target-side idempotency** as described.
 
-## 21. Backfill + CDC: snapshot ban đầu và các thay đổi xảy ra trong lúc quét
+## 21. Backfill + CDC: Initial Snapshot and Changes During Scanning
 
-Khi tạo một read model mới, chỉ đọc event stream từ “bây giờ” không đủ: cần **dữ liệu đã tồn tại trước đó**. Nhưng quét source có thể mất hàng chục phút và dữ liệu vẫn thay đổi trong lúc quét.
+When creating a new read model, reading the event stream from "now" is insufficient: you need **previously existing data**. Yet scanning the source can take tens of minutes while data keeps changing during the scan.
 
 ~~~text
 09:00   Start MongoDB snapshot scan
@@ -1009,89 +1009,89 @@ Khi tạo một read model mới, chỉ đọc event stream từ “bây giờ�
 09:31   Activate read model
 ~~~
 
-Nếu không bắt **change event v8 trong lúc scan**, read model dừng ở v7. Một snapshot “đã quét toàn bộ collection” không bảo đảm là một ảnh nhất quán tại một thời điểm nếu các writes vẫn tiếp tục.
+Without capturing **change event v8 during the scan**, the read model stalls at v7. "Having scanned the whole collection" does not guarantee a point-in-time consistent snapshot if writes continue.
 
-### 21.1. Protocol có watermark
+### 21.1. Watermarked Protocol
 
 ~~~mermaid
 flowchart TD
-    S["Chọn CDC offset / resume watermark"] --> B["Bắt đầu thu changes từ watermark"]
-    B --> C["Scan source snapshot theo pages"]
-    C --> D["Upsert read model với sourceVersion"]
+    S["Choose CDC offset / resume watermark"] --> B["Start capturing changes from watermark"]
+    B --> C["Scan source snapshot in pages"]
+    C --> D["Upsert read model with sourceVersion"]
     D --> E["Replay captured changes"]
-    E --> F{"Backlog đạt SLO và đã reconcile?"}
-    F -- "Chưa" --> E
-    F -- "Có" --> G["Chuyển read alias/routing sang projection mới"]
-    G --> H["Tiếp tục consume CDC liên tục"]
+    E --> F{"Backlog meets SLO and reconciled?"}
+    F -- "No" --> E
+    F -- "Yes" --> G["Switch read alias/routing to new projection"]
+    G --> H["Continue live CDC consumption"]
 ~~~
 
-Một số connectors có **snapshot modes và incremental snapshot** riêng; không tự xây một protocol “đọc current timestamp rồi quét” mà không hiểu ranh giới snapshot consistency và ordering. Watermark phải gắn với **nguồn thay đổi thực** (offset/sequence/resume token), không chỉ đồng hồ máy indexer.
+Some connectors offer dedicated **snapshot modes and incremental snapshots**; never invent a "read current timestamp then scan" protocol without understanding snapshot consistency boundaries and ordering. Watermarks must tie to the **actual change source** (offset/sequence/resume token), not just the indexer's clock.
 
-### 21.2. Hai lần gặp cùng thay đổi là bình thường
+### 21.2. Seeing the Same Change Twice Is Normal
 
-Ví dụ record v8 có thể được nhìn thấy **trong snapshot** rồi lại được phát trong CDC catch-up. Nếu projector dùng stable ID và version/payload guard, việc xử lý hai lần sẽ cho cùng state đúng. Nếu dùng `INSERT ... randomUUID()`, rebuild sẽ sinh hai copies.
+For instance, record v8 may be seen **in the snapshot** and again during CDC catch-up. If the projector uses stable IDs and version/payload guards, processing it twice produces the exact same valid state. Using `INSERT ... randomUUID()` turns rebuilds into duplicates.
 
-### 21.3. Quét và replay phải cùng một contract identity
+### 21.3. Scan and Replay Must Share One Identity Contract
 
-Một backfill document của Order O-42 dùng ID `T-01::O-42` trong khi realtime consumer dùng ID `O-42` sẽ tạo duplicate. Cả snapshot importer và event consumer phải dùng chung:
+A backfill document for Order O-42 using ID `T-01::O-42` while the real-time consumer uses `O-42` creates duplicates. Both snapshot importers and event consumers must share:
 
 - Canonical key encoder.
-- Projection schemaVersion.
-- Normalize timestamps/decimals/strings.
-- SourceVersion và checksum.
-- Deleted-state/retention policy.
+- Projection `schemaVersion`.
+- Timestamp/decimal/string normalization.
+- `sourceVersion` and checksum.
+- Deleted-state/retention policies.
 
-### 21.4. Chuyển traffic không phải bằng chứng dữ liệu đúng
+### 21.4. Switching Traffic Is Not Proof of Correct Data
 
-Trước khi dùng read model mới:
+Before serving the new read model:
 
-1. So counts theo tenant/status và source watermark.
-2. Lấy mẫu IDs từ source → target, so version/hash.
-3. Kiểm tra missing, orphan, stale và deleted documents.
-4. Test queries/indexes/ACL và latency.
-5. Xác nhận CDC lag trong SLO và stream vẫn tiến.
-6. Chuẩn bị rollback/catch-up; không coi alias switch là transaction trên dữ liệu.
+1. Compare counts per tenant/status against source watermarks.
+2. Sample IDs from source → target, checking versions/hashes.
+3. Check for missing, orphan, stale, and deleted documents.
+4. Test queries/indexes/ACLs and latency.
+5. Confirm CDC lag is within SLO and the stream is advancing.
+6. Prepare rollback/catch-up; never treat an alias switch as a data transaction.
 
-## 22. Tombstones: xử lý delete lặp và chống hồi sinh
+## 22. Tombstones: Handling Repeated Deletes and Preventing Resurrection
 
-Một sự kiện `OrderDeleted v9` đến khi target đang v8. Projector xóa record; sau đó event `OrderPaid v8` được replay. Nếu target không giữ **deletionVersion/tombstone** và cho phép upsert khi key không tồn tại, v8 có thể **hồi sinh Order đã xóa**.
+An `OrderDeleted v9` event arrives when the target is at v8. The projector deletes the record; later `OrderPaid v8` is replayed. If the target kept no **deletionVersion/tombstone** and allows upserts when keys are missing, v8 can **resurrect the deleted Order**.
 
 ~~~text
 Source: Order v9 = deleted
 Target: remove Order document
 Delayed consumer: upsert Order v8
-Result: stale Order xuất hiện trở lại  ❌
+Result: stale Order reappears  ❌
 ~~~
 
-### 22.1. Các lựa chọn chống resurrection
+### 22.1. Options Against Resurrection
 
-| Chiến lược | Ý tưởng | Đánh đổi |
+| Strategy | Idea | Trade-off |
 |---|---|---|
-| **Soft-delete tombstone** | Lưu key, deleted=true, sourceVersion=9 | Không thể giữ dữ liệu nhạy cảm vô hạn khi có yêu cầu xóa |
-| **Deletion ledger** | Lưu durable key + highest deleteVersion ngoài payload | Cần retention, quyền và đồng bộ |
-| **Authoritative snapshot check** | Trước khi upsert event cũ, kiểm tra source deletion | Thêm read/cost, có thể phải phân loại timeout |
-| **Ordered replay + watermark** | Bảo vệ nguồn, cursor và không phát lại ngoài contract | Phải xử lý DLQ/manual replay và retention |
-| **Versioned materialization** | Dùng maxVersion và guard cho delete/upsert | Tùy store, có thể không có tombstone bền |
+| **Soft-delete tombstone** | Store key, `deleted=true`, `sourceVersion=9` | Cannot keep sensitive data indefinitely under erasure mandates |
+| **Deletion ledger** | Store durable key + highest `deleteVersion` outside payload | Requires retention, permissions, and synchronization |
+| **Authoritative snapshot check** | Before upserting an old event, check source deletion | Extra read/cost; must classify timeouts |
+| **Ordered replay + watermark** | Protect source, cursors, and avoid out-of-contract replays | Must handle DLQs/manual replays and retention |
+| **Versioned materialization** | Use `maxVersion` and guards for deletes/upserts | Store-dependent; may lack durable tombstones |
 
-### 22.2. Privacy deletion không chỉ là filter khỏi kết quả
+### 22.2. Privacy Deletion Is More Than Filtering Results
 
-Nếu người dùng yêu cầu xóa thông tin cá nhân, delete phải được truyền tới **mọi projections được quản lý**, snapshots, logs, backup/retention và reindex procedure theo chính sách. Không dùng tombstone chứa nguyên PII “để chống trùng” mà bỏ qua yêu cầu xóa. Có thể giữ **minimal non-PII identifiers/hash/version** phù hợp policy để ngăn replay mà không duy trì payload bị cấm.
+When a user requests personal data deletion, deletes must propagate to **all managed projections**, snapshots, logs, backups/retention, and reindex procedures per policy. Never keep full PII in tombstones "for dedup" while ignoring erasure requests. Keep **minimal non-PII identifiers/hashes/versions** per policy to stop replays without retaining forbidden payloads.
 
-### 22.3. Xử lý repeat delete
+### 22.3. Handling Repeated Deletes
 
-`DELETE` theo stable key thường idempotent về sự vắng mặt của record, nhưng **không tự ngăn retry của UPSERT cũ sau DELETE**. Vì vậy delete handling phải kết hợp ordering/version/deletion ledger, không chỉ vì DELETE hai lần không lỗi mà tuyên bố toàn sync pipeline idempotent.
+`DELETE` by stable key is usually idempotent regarding record absence, yet **does not stop retries of older UPSERTs after DELETE**. Delete handling must therefore combine ordering/versions/deletion ledgers; never claim an entire sync pipeline is idempotent simply because running `DELETE` twice does not error.
 
-## 23. Schema evolution: replay dữ liệu cũ bằng code mới
+## 23. Schema Evolution: Replaying Old Data with New Code
 
-Consumer version 3 có thể nhận event schemaVersion 1 từ DLQ hoặc broker replay. Không phải mọi payload v1 đều có field v3 đang bắt buộc. Khi đó:
+A v3 consumer can receive a `schemaVersion 1` event from a DLQ or broker replay. Not every v1 payload has fields required by v3. In that case:
 
-- Có **upcaster/compatibility transform** được test và version hóa.
-- Default value chỉ được dùng nếu không làm sai business meaning.
-- Unknown enum/eventType không được tự biến thành trạng thái an toàn giả.
-- Một event v1 hợp lệ có thể đã được áp dụng bởi mapper v2; reprocessing để cập nhật index v3 là **projection rebuild**, không phải tạo business event mới.
-- Thay đổi converter (Money cents ↔ decimal units, date/timezone) phải nhất quán với checksum/idempotency.
+- Provide tested, versioned **upcasters/compatibility transforms**.
+- Use default values only when they do not distort business meaning.
+- Never coerce unknown enums/`eventType`s into fake safe states.
+- A valid v1 event may already have been applied by a v2 mapper; reprocessing to populate a v3 index is a **projection rebuild**, not creating a new business event.
+- Converter changes (Money cents ↔ decimal units, date/timezone) must stay consistent with checksums/idempotency.
 
-### 23.1. Java event validator và upcaster interface
+### 23.1. Java Event Validator and Upcaster Interface
 
 ~~~java
 record RawChange(
@@ -1118,28 +1118,28 @@ interface EventUpcaster {
 }
 ~~~
 
-Lớp này là contract ứng dụng, **không phải mã JSON parser đã triển khai**. Trong production, parser phải giới hạn payload size/depth, validate schema, reject unknown type an toàn, canonicalize identity và hash đúng. Không deserialize các Java classes tùy ý được chọn từ payload không đáng tin.
+This is an application contract, **not an implemented JSON parser**. In production, parsers must cap payload size/depth, validate schemas, safely reject unknown types, and canonicalize identities and hashes. Never deserialize arbitrary Java class names taken from untrusted payloads.
 
-### 23.2. Source version khác projection rebuild version
+### 23.2. Source Version Differs from Projection Rebuild Version
 
-Nếu read model schema v3 thay cho v2, cùng e-42 có thể cần được áp dụng **một lần cho mỗi projection generation**. Một receipt key chỉ gồm eventId và dùng chung tất cả versions có thể khiến rebuild v3 bỏ event vì v2 từng xử lý. Thiết kế receipt scope gồm **consumer/projection generation** hoặc tạo index/table generation mới có checkpoint độc lập.
+If read model schema v3 replaces v2, the same e-42 may need to be applied **once per projection generation**. A receipt keyed solely by `eventId` shared across all versions will cause a v3 rebuild to skip events because v2 processed them. Include **consumer/projection generation** in receipt scope or create a new index/table generation with independent checkpoints.
 
-### 23.3. Delta patch có thể không commutative
+### 23.3. Delta Patches May Not Be Commutative
 
-Hai thay đổi `ADD tag=A` và `REMOVE tag=A` không thể đảo thứ tự tùy ý rồi mong cùng kết quả. Tương tự tăng/giảm số lượng, audit actions hoặc state transition phụ thuộc baseline. Nếu phải xử lý at-least-once/out-of-order, cân nhắc:
+`ADD tag=A` and `REMOVE tag=A` cannot be arbitrarily reordered and yield the same result. The same applies to increments/decrements, audit actions, or baseline-dependent state transitions. Under at-least-once/out-of-order delivery, consider:
 
-1. Thay patch bằng **authoritative snapshot** có version.
-2. Dùng per-aggregate ordered stream và detect gap.
-3. Biểu diễn event bằng phép toán có tính giao hoán/idempotent phù hợp (ví dụ set membership với event IDs/CRDT khi thực sự cần).
-4. Dùng ledger rồi tính projection theo thứ tự canonical.
+1. Replacing patches with versioned **authoritative snapshots**.
+2. Using per-aggregate ordered streams and gap detection.
+3. Expressing events via commutative/idempotent operations where suitable (e.g., set membership with event IDs/CRDTs when genuinely needed).
+4. Using a ledger and computing projections in canonical order.
 
-Không coi mọi JSON patch là an toàn để replay.
+Do not assume every JSON patch is safe to replay.
 
-## 24. Reactive consumers: deferred I/O và resubscription
+## 24. Reactive Consumers: Deferred I/O and Resubscription
 
-Trong Java Reactor/Spring WebFlux, một `Mono<Void>` có thể là **cold publisher**. Khi consumer framework subscribe, DB I/O bắt đầu; một `retryWhen` hoặc consumer redelivery có thể kích hoạt lại.
+In Java Reactor/Spring WebFlux, a `Mono<Void>` can be a **cold publisher**. When the consumer framework subscribes, DB I/O starts; a `retryWhen` or consumer redelivery can re-trigger it.
 
-### 24.1. Trả pipeline thay vì tự subscribe
+### 24.1. Return Pipelines Instead of Subscribing Directly
 
 ~~~java
 import reactor.core.publisher.Mono;
@@ -1161,121 +1161,121 @@ final class ChangeConsumer {
 }
 ~~~
 
-Framework/broker adapter **sở hữu subscription và ACK boundary**; không gọi `handle(event).subscribe()` rồi ACK ngay vì chưa biết kết quả. Khi retry cùng event, `Mono.defer` có thể chạy lại operation; idempotency phải do `sink`/target bảo vệ.
+The framework/broker adapter **owns the subscription and ACK boundary**; never call `handle(event).subscribe()` and ACK immediately without knowing the outcome. When retrying the same event, `Mono.defer` re-runs the operation; `sink`/target must enforce idempotency.
 
-### 24.2. Từ Cassandra CompletableFuture sang Mono
+### 24.2. From Cassandra `CompletableFuture` to `Mono`
 
 ~~~java
 Mono<com.datastax.oss.driver.api.core.cql.AsyncResultSet> execute =
     Mono.fromCompletionStage(() -> session.executeAsync(statement));
 ~~~
 
-`session`/`statement` là session/prepared statement của Cassandra driver. `fromCompletionStage(Supplier)` tạo asynchronous operation **theo subscription**; hai subscriptions có thể gửi hai writes. Ngược lại, `Mono.fromCompletionStage(existingStage)` bọc stage có thể đã được khởi chạy, `retry` trên nó không tự tạo RPC mới. Cả hai cách đều không thay thế sourceVersion/receipt.
+`session`/`statement` are Cassandra driver session/prepared statement instances. `fromCompletionStage(Supplier)` starts an async operation **per subscription**; two subscriptions send two writes. Conversely, `Mono.fromCompletionStage(existingStage)` wraps an already-started stage, so `retry` on it does not issue a new RPC. Neither replaces `sourceVersion`/receipts.
 
-### 24.3. Không ACK trên onNext trước khi giao dịch hoàn tất
+### 24.3. Do Not ACK in `onNext` Before Transactions Complete
 
-Một `Mono<Void>` hoàn thành không phát `onNext` nào; việc dựa vào `doOnNext` để ACK có thể bỏ ACK hoặc ACK ở sai thời điểm. Nếu một transaction cần commit, ACK chỉ sau khi publisher signal hoàn tất **với semantics xác nhận của adapter**. `doFinally(CANCEL)` không chứng minh effect rollback.
+A `Mono<Void>` completes without emitting any `onNext` signal; relying on `doOnNext` to ACK can skip ACKing or ACK at the wrong time. When a transaction must commit, ACK only after the completion signal **per the adapter's confirmation semantics**. `doFinally(CANCEL)` does not prove the effect rolled back.
 
-### 24.4. Giới hạn số event đang xử lý
+### 24.4. Bound In-Flight Events
 
 ~~~java
 Flux.fromIterable(events)
     .flatMap(event -> sink.apply(event), 8);
 ~~~
 
-`flatMap(...,8)` giới hạn inner subscriptions trong **một Flux subscription**, không phải giới hạn toàn process/cluster. Nếu cùng aggregate có events v7/v8 phụ thuộc thứ tự, `flatMap` còn có thể reorder. Dùng partition key/`concatMap` theo aggregate hoặc version guards; đặt global in-flight limits, broker prefetch/backpressure, max pages/bytes và deadline.
+`flatMap(...,8)` caps inner subscriptions within **one `Flux` subscription**, not across the process/cluster. If the same aggregate has ordered v7/v8 events, `flatMap` can also reorder them. Use partition keys/`concatMap` per aggregate or version guards; set global in-flight limits, broker prefetch/backpressure, max pages/bytes, and deadlines.
 
-### 24.5. Cache signal không là inbox bền
+### 24.5. Cached Signals Are Not Durable Inboxes
 
-`Mono.cache()` có thể chia sẻ một signal trong lifetime của **cùng Mono object**, nhưng JVM restart, request mới hoặc worker mới không dùng cache đó. Không dùng Reactor cache, local `Set<eventId>` hoặc in-process synchronized như nền tảng exactly-once cross-process.
+`Mono.cache()` shares a signal within the lifetime of **that single `Mono` instance**, yet JVM restarts, new requests, or other workers do not share it. Never use Reactor caches, local `Set<eventId>`s, or in-process `synchronized` blocks as cross-process exactly-once guarantees.
 
-## 25. Bảo mật trong event/CDC pipeline
+## 25. Security in Event/CDC Pipelines
 
-Một event có thể chứa địa chỉ, email, payment metadata và tenant identifiers. Duplication/replay không có nghĩa mọi worker được quyền đọc toàn bộ payload.
+An event can contain addresses, emails, payment metadata, and tenant identifiers. Duplication/replay does not grant every worker permission to read full payloads.
 
-- **Least privilege:** relay chỉ đọc source/outbox cần thiết; consumer chỉ ghi target projection và inbox theo scope.
-- **Tenant isolation:** identity từ nguồn đã được xác thực; kiểm tra `tenantId` khi dựng key/query, không chấp nhận event giả từ producer không tin cậy.
-- **Transport:** TLS, certificate verification và auth/rotation cho MongoDB, Redis, Cassandra, Neo4j và broker.
-- **Payload minimalism:** gửi fields cần cho projection, không sao chép payment secrets sang graph/cache/log.
-- **DLQ/quarantine:** redact payload, mã hóa/giới hạn quyền, retention theo chính sách.
-- **Replay authorization:** ai được phát lại sự kiện cũ, từ offset nào và vào projection generation nào?
-- **Deletion:** privacy delete/tombstone phải được áp dụng cả cho rebuild và data retained ở indexes/backup.
+- **Least privilege:** relays read only needed sources/outboxes; consumers write only scoped target projections and inboxes.
+- **Tenant isolation:** derive identity from trusted sources; validate `tenantId` when building keys/queries, rejecting forged events from untrusted producers.
+- **Transport:** TLS, certificate verification, and auth/rotation across MongoDB, Redis, Cassandra, Neo4j, and brokers.
+- **Payload minimalism:** send only fields needed for projections; never copy payment secrets to graphs/caches/logs.
+- **DLQ/quarantine:** redact payloads, encrypt/restrict access, enforce retention policies.
+- **Replay authorization:** who may replay old events, from which offset, and into which projection generation?
+- **Deletion:** privacy deletes/tombstones must apply across rebuilds and data retained in indexes/backups.
 
-### 25.1. Không để IDs thành metric labels
+### 25.1. Do Not Turn IDs into Metric Labels
 
-Đừng gắn raw eventId, customerId, email hoặc orderId vào Prometheus labels: cardinality lớn và nguy cơ lộ PII. Dùng `store`/`consumer`/`eventType`/`outcome`/`tenantTier`; chi tiết event chỉ trong trace/log được kiểm soát.
+Never attach raw `eventId`, `customerId`, email, or `orderId` to Prometheus labels: huge cardinality and PII leakage risks. Use `store`/`consumer`/`eventType`/`outcome`/`tenantTier`; keep event details in access-controlled traces/logs.
 
-## 26. Observability: biết có nhận lại và có áp dụng lại hay không
+## 26. Observability: Knowing Whether Events Replayed and Re-Applied
 
-Một dashboard có ích không chỉ đếm “messages consumed” mà phải phân biệt **delivery, attempts và effects**:
+A useful dashboard does not just count "messages consumed"—it separates **deliveries, attempts, and effects**:
 
-| Metric đề xuất | Mục đích |
+| Suggested Metric | Purpose |
 |---|---|
-| `consumer_deliveries_total` | Mỗi lần broker giao event |
-| `consumer_apply_attempts_total` | Handler bắt đầu target I/O |
-| `consumer_applied_total` | Effects confirmed |
-| `consumer_already_applied_total` | Replay được xác minh |
-| `consumer_stale_event_total` | Version cũ bị bỏ |
-| `consumer_version_gap_total` | Thiếu predecessor/baseline |
-| `consumer_data_conflict_total` | Cùng identity/version nhưng payload khác |
-| `consumer_unknown_outcome_total` | Commit status chưa chắc chắn |
+| `consumer_deliveries_total` | Every time broker delivers an event |
+| `consumer_apply_attempts_total` | Handler starts target I/O |
+| `consumer_applied_total` | Confirmed effects |
+| `consumer_already_applied_total` | Verified replays |
+| `consumer_stale_event_total` | Older versions skipped |
+| `consumer_version_gap_total` | Missing predecessor/baseline |
+| `consumer_data_conflict_total` | Same identity/version, different payload |
+| `consumer_unknown_outcome_total` | Uncertain commit status |
 | `consumer_retry_total` | Bounded retry attempts |
-| `consumer_dlq_total` | Event đã chuyển quarantine/DLQ |
-| `consumer_lag_seconds` | Độ trễ giữa source commit và projection apply |
-| `consumer_oldest_pending_age_seconds` | Phát hiện backlog stuck |
-| `consumer_inflight_operations` | Tải tại từng target |
-| `consumer_checkpoint_frontier` | Offset đã confirmed liên tục |
+| `consumer_dlq_total` | Events moved to quarantine/DLQ |
+| `consumer_lag_seconds` | Delay between source commit and projection apply |
+| `consumer_oldest_pending_age_seconds` | Detects stuck backlogs |
+| `consumer_inflight_operations` | Load on each target |
+| `consumer_checkpoint_frontier` | Contiguously confirmed offset |
 | `consumer_reconciliation_mismatches_total` | Source/target drift |
-| `consumer_delete_sla_breaches_total` | Deletes chậm quá policy |
+| `consumer_delete_sla_breaches_total` | Deletes lagging past policy |
 
-Đây là **tên metrics đề xuất**, không khẳng định driver có sẵn đúng các metric này. Phân tách **lag giữa source→broker**, **broker→consumer**, **consumer→target visible** khi cần; commit target không tự nghĩa search đã refresh.
+These are **suggested metric names**, not claims that drivers emit these exact metrics out of the box. Split **lag across source→broker**, **broker→consumer**, and **consumer→target visible** where needed; target commit does not automatically mean search refreshed.
 
-### 26.1. Trace theo logical event, không theo một network request
+### 26.1. Trace by Logical Event, Not One Network Request
 
-Sử dụng correlation ID/baggage được truyền qua outbox/CDC/broker tới consumer; mỗi delivery/attempt có span riêng nhưng giữ `eventId` trong log/traces có quyền truy cập kiểm soát. Khi consumer báo `ALREADY_APPLIED`, người vận hành cần tìm được **attempt đầu đã áp dụng** và target receipt/version.
+Propagate correlation IDs/baggage across outbox/CDC/brokers to consumers; each delivery/attempt gets its own span while retaining `eventId` in access-controlled logs/traces. When a consumer reports `ALREADY_APPLIED`, operators must be able to find the **initial applying attempt** and target receipt/version.
 
-### 26.2. Không chỉ đo duplicate ratio
+### 26.2. Do Not Measure Duplicate Ratio Alone
 
-Duplicate ratio cao có thể do crash/rebalance, broker policy hoặc replay có chủ đích. Quan trọng hơn là **duplicated business effects** phải gần zero theo invariant, **stale updates** không được ghi lùi, **conflicts** có owner và reconciliation không có backlog vĩnh viễn.
+A high duplicate ratio may reflect crashes/rebalances, broker policy, or intentional replays. More important is that **duplicated business effects** stay near zero per invariants, **stale updates** never regress state, **conflicts** have owners, and reconciliation has no unbounded backlog.
 
-## 27. Runbook: tại sao một event xử lý nhiều lần?
+## 27. Runbook: Why Was an Event Processed Multiple Times?
 
 ~~~mermaid
 flowchart TD
-    A["Event e-42 xử lý hơn một lần"] --> B{"Cùng eventId và cùng payload?"}
-    B -- "Không" --> C["DATA_CONFLICT / producer identity bug"]
-    B -- "Có" --> D{"Target receipt/version có đúng?"}
-    D -- "Có" --> E["ALREADY_APPLIED: ACK safely"]
-    D -- "Không" --> F{"Effect có thể đã commit nhưng mất ACK?"}
-    F -- "Có" --> G["Reconcile source/target before retry"]
-    F -- "Không" --> H{"Có lỗi schema/permission/gap?"}
-    H -- "Có" --> I["Quarantine / upcast / replay missing data"]
-    H -- "Không" --> J["Retry bounded with stable identity"]
+    A["Event e-42 processed more than once"] --> B{"Same eventId and same payload?"}
+    B -- "No" --> C["DATA_CONFLICT / producer identity bug"]
+    B -- "Yes" --> D{"Target receipt/version accurate?"}
+    D -- "Yes" --> E["ALREADY_APPLIED: ACK safely"]
+    D -- "No" --> F{"Could effect have committed with lost ACK?"}
+    F -- "Yes" --> G["Reconcile source/target before retry"]
+    F -- "No" --> H{"Schema/permission/gap error?"}
+    H -- "Yes" --> I["Quarantine / upcast / replay missing data"]
+    H -- "No" --> J["Bounded retry with stable identity"]
     G --> K["Repair drift and inspect consumer offset"]
     J --> K
 ~~~
 
-### 27.1. Trình tự điều tra
+### 27.1. Investigation Order
 
-1. Xác định nguồn có thẩm quyền: event có thật, `eventId`/aggregateVersion duy nhất theo protocol?
-2. Xem outbox/CDC relay có publish lại sau mất ACK/checkpoint không.
-3. Xem broker offset, consumer group rebalance, DLQ replay, manual backfill.
-4. Xem target receipt/sourceVersion/hash và mức read consistency.
-5. Phân loại exact replay/stale/version gap/identity conflict.
-6. Nếu có timeout sau write, đối soát effect; không giả định chưa commit.
-7. Kiểm tra retry nhiều lớp và concurrent workers.
-8. Chỉ tiến offset/ACK khi xử lý hoặc durable quarantine đã an toàn.
-9. Nếu projection thiếu/cũ, sửa từ source snapshot/change log qua idempotent repair.
+1. Check the authoritative source: is the event genuine, with unique `eventId`/`aggregateVersion` per protocol?
+2. Check if outbox/CDC relay republished after losing an ACK/checkpoint.
+3. Check broker offsets, consumer group rebalances, DLQ replays, and manual backfills.
+4. Check target receipt/`sourceVersion`/hash and read consistency level.
+5. Classify exact replay/stale/version gap/identity conflict.
+6. After post-write timeouts, reconcile the effect rather than assuming uncommitted.
+7. Check multi-layer retries and concurrent workers.
+8. Advance offsets/ACKs only after safe handling or durable quarantine.
+9. If the projection is missing/stale, repair from source snapshots/change logs via idempotent repair.
 
-### 27.2. Một duplicate có thể là dấu hiệu hệ thống đang phục hồi đúng
+### 27.2. A Duplicate Can Signify Healthy Recovery
 
-Sau broker rebalance hoặc CDC restart, vài events được giao lại có thể là bình thường. Nếu target trả `ALREADY_APPLIED` với checksum/version đúng và consumer ACK an toàn, đó là **tín hiệu idempotency hoạt động**, không cần “loại bỏ mọi duplicate trước khi giao”.
+After a broker rebalance or CDC restart, a few events redelivering is normal. If the target returns `ALREADY_APPLIED` with matching checksum/version and the consumer ACKs safely, **idempotency is working**—there is no need to try "eliminating every duplicate before delivery".
 
-## 28. Unit test: một mô hình idempotency có thể kiểm chứng
+## 28. Unit Test: A Verifiable Idempotency Model
 
-Một test thuần Java giúp thấy chính xác **hai event cùng identity** được xử lý thế nào, trước khi tích hợp database. Đây **không thay cho transaction/CAS của MongoDB/Redis/Cassandra/Neo4j**.
+A pure Java test clarifies exactly how **two events with the same identity** behave before integrating databases. This **does not replace MongoDB/Redis/Cassandra/Neo4j transactions/CAS**.
 
-### 28.1. In-memory inbox demo
+### 28.1. In-Memory Inbox Demo
 
 ~~~java
 import java.util.concurrent.ConcurrentHashMap;
@@ -1308,9 +1308,9 @@ final class FakeInbox {
 }
 ~~~
 
-**Cảnh báo quan trọng:** Fake này có thể fail safety nếu JVM crash **sau `seen.putIfAbsent` nhưng trước `applied.incrementAndGet`**. Trong memory, hai operations đó không có transaction chung dù `putIfAbsent` là atomic đối với map. Test chỉ chứng minh identity/filtering ở một process; production phải bảo vệ **effect + receipt** ở một DB atomic scope.
+**Critical warning:** This fake violates safety if the JVM crashes **after `seen.putIfAbsent` and before `applied.incrementAndGet`**. In memory, those two operations lack a shared transaction even though `putIfAbsent` is atomic on the map. The test only verifies identity/filtering in one process; production must protect **effect + receipt** in a DB atomic scope.
 
-### 28.2. JUnit kiểm tra duplicate và identity conflict
+### 28.2. JUnit Testing Duplicate and Identity Conflict
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -1338,9 +1338,9 @@ class FakeInboxTest {
 }
 ~~~
 
-Với một integration test, thay FakeInbox bằng target có unique receipt+effect và **khởi động lại process giữa hai attempts**. Một test in-memory pass không chứng minh at-least-once processing đúng khi crash/failover.
+In an integration test, replace `FakeInbox` with a target having unique receipt+effect and **restart the process between two attempts**. A passing in-memory test does not prove at-least-once processing works across crashes/failovers.
 
-### 28.3. Bảo vệ version theo phép toán nguyên tử mô phỏng
+### 28.3. Simulated Atomic Version Guard
 
 ~~~java
 import java.util.concurrent.atomic.AtomicReference;
@@ -1374,9 +1374,9 @@ final class FakeLatestState {
 }
 ~~~
 
-`AtomicReference.compareAndSet` mô phỏng atomic state transition trên **một JVM**. Trong production, dùng **server-side conditional writes/transactions** ở target store; local CAS không bảo vệ nhiều service replicas.
+`AtomicReference.compareAndSet` simulates atomic state transitions within **one JVM**. In production, use **server-side conditional writes/transactions** at the target store; local CAS does not protect across multiple service replicas.
 
-### 28.4. Test thứ tự v8 rồi v7
+### 28.4. Testing Out-of-Order v8 Then v7
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -1408,62 +1408,62 @@ class LatestStateOrderTest {
 }
 ~~~
 
-Test này chứng minh **latest snapshot semantics**. Nó không đúng với audit ledger bắt buộc lưu từng event. Với full snapshot có thể cho phép version gap; với delta phải bổ sung gap test.
+This test verifies **latest snapshot semantics**. It does not apply to an audit ledger required to store every event. Full snapshots may allow version gaps; deltas must add gap tests.
 
-## 29. Integration/failure-injection test matrix
+## 29. Integration / Failure-Injection Test Matrix
 
-| Tình huống | Hành động trong sandbox | Điều bắt buộc chứng minh |
+| Scenario | Sandbox Action | Must Prove |
 |---|---|---|
-| Exact replay | Gửi e-42 hai lần | Một effect đúng theo contract, lần hai ALREADY_APPLIED |
-| Identity conflict | Cùng eventId, hash khác | DATA_CONFLICT và không sửa state |
-| Out-of-order | Gửi v8 rồi v7 | Latest-state target không lùi v7 |
-| Version gap (delta) | Chỉ nhận v8 khi thiếu v7 | Không apply delta mù |
-| Đồng thời hai workers | Cùng gửi e-42 qua barrier | Atomic receipt/guard ngăn double effect |
-| Crash sau receipt trước effect | Inject kill tại điểm rủi ro | Một transaction rollback hoặc recovery rõ; không false ACK |
-| Crash sau effect trước ACK | Kill consumer sau DB commit | Redelivery idempotent |
-| Connection reset sau commit | Proxy cắt response | UNKNOWN_OUTCOME được đối soát |
-| Redis Lua duplicate | Gọi script hai lần cùng hash | Một state update, lần hai ALREADY_APPLIED |
-| Redis Lua hash conflict | Cùng version khác hash | Không ghi đè payload |
-| Cassandra LWT | Hai insert same PK | Một applied, một false và payload được kiểm tra |
-| Cassandra counter retry | Lặp increment cố ý | Thấy nguy cơ double count khi thiếu receipt |
-| Neo4j unique receipt | Hai transactions cùng eventKey | Không tạo hai receipt/graph effects |
-| Neo4j v8→v7 | Hai valid eventIds | Cần version/order guard, không chỉ unique receipt |
-| Source delete v9 rồi upsert v8 | Replay sau tombstone window | Không resurrect record |
-| Inbox TTL hết hạn | Replay từ broker lâu ngày | Guard/retention strategy vẫn đúng |
-| CDC checkpoint sớm | Crash sau lưu offset trước broker publish | Test chứng minh nguy cơ mất event và policy tránh |
-| Broker ACK sớm | Crash sau ACK trước target commit | Không được mất event trong đúng implementation |
-| Kafka rebalance | Kill worker giữa DB write và offset commit | Recovery/replay không nhân business effect |
-| Backfill + CDC overlap | Update source trong snapshot scan | Bắt đủ change và tránh stale output |
-| Schema v1 replay ở consumer v3 | Upcast/validation | Không silently default sai business state |
-| Target unavailable | Redis/Cassandra/Neo4j outage | Backlog/limit/retry, source owner vẫn commit |
-| DLQ replay | Sửa bug và phát lại old records | Receipt/generation scope đúng |
-| Privacy delete | Delete rồi rebuild | PII không tái xuất hiện |
+| Exact replay | Send e-42 twice | One effect per contract; second returns `ALREADY_APPLIED` |
+| Identity conflict | Same `eventId`, different hash | `DATA_CONFLICT` and state unchanged |
+| Out-of-order | Send v8 then v7 | Latest-state target does not revert to v7 |
+| Version gap (delta) | Receive only v8 missing v7 | Does not apply delta blindly |
+| Two concurrent workers | Send e-42 simultaneously through barrier | Atomic receipt/guard blocks double effect |
+| Crash after receipt before effect | Inject kill at risk point | Transaction rolls back or recovers clearly; no false ACK |
+| Crash after effect before ACK | Kill consumer after DB commit | Idempotent redelivery |
+| Connection reset after commit | Proxy drops response | `UNKNOWN_OUTCOME` reconciled |
+| Redis Lua duplicate | Call script twice with same hash | One state update; second returns `ALREADY_APPLIED` |
+| Redis Lua hash conflict | Same version, different hash | Payload not overwritten |
+| Cassandra LWT | Two inserts same PK | One applied, one false with payload checked |
+| Cassandra counter retry | Deliberate retry increment | Exposes double-count risk without receipt |
+| Neo4j unique receipt | Two transactions same `eventKey` | No duplicate receipt/graph effects |
+| Neo4j v8→v7 | Two valid `eventId`s | Needs version/order guard, not unique receipt alone |
+| Source delete v9 then upsert v8 | Replay past tombstone window | Record not resurrected |
+| Inbox TTL expired | Replay from broker days later | Guard/retention strategy still holds |
+| Early CDC checkpoint | Crash after saving offset before broker publish | Test exposes loss risk and prevention policy |
+| Early broker ACK | Crash after ACK before target commit | No event loss in valid implementation |
+| Kafka rebalance | Kill worker between DB write and offset commit | Recovery/replay does not multiply business effects |
+| Backfill + CDC overlap | Update source during snapshot scan | Captures change and avoids stale output |
+| Schema v1 replayed on v3 consumer | Upcast/validation | Does not silently default wrong business state |
+| Target unavailable | Redis/Cassandra/Neo4j outage | Backlog/limits/retries; source owner still commits |
+| DLQ replay | Fix bug and replay old records | Receipt/generation scope accurate |
+| Privacy delete | Delete then rebuild | PII never reappears |
 
-### 29.1. Test đúng thứ cần chứng minh
+### 29.1. Test What Actually Matters
 
-Không chỉ assert handler gọi một lần hoặc `StepVerifier.verifyComplete()`. Phải đọc **database effect thực**:
+Do not just assert a handler was called once or `StepVerifier.verifyComplete()`. Read **real database effects**:
 
-- Còn bao nhiêu documents/nodes/rows?
-- Counter tăng bao nhiêu?
-- Stored `sourceVersion`, checksum và event IDs đúng không?
-- Có receipt dù effect không tồn tại, hoặc effect không có receipt không?
-- Consumer có ACK/commit offset đúng sau effect không?
+- How many documents/nodes/rows remain?
+- By how much did the counter increment?
+- Are stored `sourceVersion`, checksum, and event IDs accurate?
+- Does a receipt exist without an effect, or an effect without a receipt?
+- Did the consumer ACK/commit offsets strictly after the effect?
 
-Một số DBs có consistency/replication delays; dùng polling có deadline/consistency phù hợp để tránh flaky tests, không dùng sleep cố định rồi kết luận hoàn tất.
+Some DBs have consistency/replication delays; use bounded polling with deadlines/appropriate consistency to avoid flaky tests rather than fixed sleeps.
 
-### 29.2. Kiểm tra nhiều concurrent instances
+### 29.2. Test Multiple Concurrent Instances
 
-Sử dụng hai hoặc nhiều workers/processes, inject barrier để cho cùng eventId chạy đồng thời. Một unit test với synchronized trong một JVM không đại diện cho race khi chạy Kubernetes pods. Quan sát lock/LWT/unique constraint behavior của **database triển khai thật**.
+Use two or more workers/processes with a barrier forcing the same `eventId` to run concurrently. A unit test using `synchronized` in one JVM does not model races across Kubernetes pods. Observe real lock/LWT/unique-constraint behavior of the **deployed database**.
 
-### 29.3. Không thực hiện fault injection trên production
+### 29.3. Never Run Fault Injection on Production
 
-Chaos network, kill process, xóa Redis key, reset Cassandra cluster và delete-by-query phải chạy trong sandbox/QA có isolation và quy trình được phép. Trong bước soạn Knowledge này **chưa chạy** test nào hoặc thực thi tác vụ trên hệ thật.
+Network chaos, process kills, deleting Redis keys, resetting Cassandra clusters, and delete-by-query belong strictly in isolated sandbox/QA environments under approved procedures. While authoring this Knowledge piece, **no tests or tasks were executed against live systems**.
 
-## 30. Bài tập tình huống: viết consumer nhận thay đổi an toàn
+## 30. Case Study Exercises: Writing Safe Change Consumers
 
-**Bối cảnh:** một hệ thống Java Commerce Service dùng MongoDB làm nguồn Order, outbox/CDC đẩy `OrderCreated`/`OrderPaid`/`OrderDeleted` qua Kafka. Redis giữ latest order status, Cassandra lưu timeline, Neo4j giữ quan hệ Customer–Order–Product; Elasticsearch/OpenSearch cung cấp full-text search. Producer đảm bảo mỗi Order có aggregateVersion tăng, nhưng events có thể được giao **lặp và sai thứ tự**.
+**Context:** A Java Commerce Service uses MongoDB as the Order authority, with outbox/CDC pushing `OrderCreated`/`OrderPaid`/`OrderDeleted` through Kafka. Redis holds latest order status, Cassandra stores the timeline, Neo4j maintains Customer–Order–Product relationships, and Elasticsearch/OpenSearch provides full-text search. Producers guarantee monotonically increasing `aggregateVersion` per Order, yet events can arrive **duplicated and out of order**.
 
-### Bài A — Phân loại duplicates
+### Exercise A — Classifying Duplicates
 
 ~~~json
 [
@@ -1474,17 +1474,17 @@ Chaos network, kill process, xóa Redis key, reset Cassandra cluster và delete-
 ]
 ~~~
 
-Nếu Redis đang ở v7 và messages đến đúng thứ tự trên, hãy phân loại `APPLIED`, `ALREADY_APPLIED`, `STALE_EVENT` và `DATA_CONFLICT`. Cùng `eventId` với payload khác có được coi là duplicate hợp lệ không?
+If Redis is currently at v7 and messages arrive in the order above, classify `APPLIED`, `ALREADY_APPLIED`, `STALE_EVENT`, and `DATA_CONFLICT`. Can the same `eventId` with a different payload be considered a valid duplicate?
 
-### Bài B — Đổi thứ tự inbox/effect
+### Exercise B — Reordering Inbox/Effect
 
-Consumer kiểm tra inbox ở MongoDB, tăng Redis counter, rồi ghi inbox receipt. Có hai workers và một worker crash giữa hai thao tác.
+A consumer checks an inbox in MongoDB, increments a Redis counter, and then writes the inbox receipt. Two workers run and one crashes between the two operations.
 
-**Yêu cầu:** vẽ hai lịch xử lý gây sai count, giải thích vì sao đảo thứ tự vẫn sai và đề xuất effect/receipt cùng Redis Lua hoặc event aggregate thay vì cross-database receipt.
+**Task:** trace two schedules causing miscounts, explain why reversing the order still fails, and propose combining effect/receipt in Redis Lua or an event aggregate instead of a cross-database receipt.
 
-### Bài C — Kafka offset
+### Exercise C — Kafka Offset
 
-Consumer poll offsets 100,101,102. Sau khi xử lý:
+Consumer polls offsets 100, 101, 102. After processing:
 
 ~~~text
 100: APPLIED
@@ -1492,55 +1492,55 @@ Consumer poll offsets 100,101,102. Sau khi xử lý:
 102: APPLIED
 ~~~
 
-**Yêu cầu:** có được commit next offset 103 không? Nếu 101 được lưu vào một durable retry topic/queue có xác nhận, điều gì phải được lưu để không mất event khi consumer tiến offset?
+**Task:** may next offset 103 be committed? If 101 is written to a confirmed durable retry topic/queue, what must be stored so events are not lost when the consumer advances its offset?
 
-### Bài D — MongoDB inbox transaction
+### Exercise D — MongoDB Inbox Transaction
 
-Viết Java driver sync code cập nhật OrderSummary từ v7→v8 và insert inbox receipt e8 **trong cùng MongoDB transaction**. Hãy giải thích điều gì xảy ra nếu:
+Write Java Sync Driver code updating `OrderSummary` from v7→v8 and inserting inbox receipt e8 **in the same MongoDB transaction**. Explain what happens if:
 
-1. Receipt insert duplicate.
-2. Version condition không khớp.
-3. DB commit nhưng response mất.
-4. Handler bị gọi lại sau broker rebalance.
-5. Target summary chưa tồn tại.
+1. Receipt insert is duplicate.
+2. Version condition does not match.
+3. DB commits yet response is lost.
+4. Handler is invoked again after broker rebalance.
+5. Target summary does not yet exist.
 
-### Bài E — Redis version Lua
+### Exercise E — Redis Version Lua
 
-Áp dụng script phần 12 cho Redis hash v7, rồi lần lượt gửi v8, v8 cùng hash, v7, v8 hash khác. **Yêu cầu:** ghi các outcome, kiểm tra Redis không ghi lùi, và giải thích vì sao event v9 full snapshot có thể cập nhật v7 dù thiếu v8.
+Apply the script from Section 12 to a Redis hash at v7, then send v8, v8 same hash, v7, and v8 different hash sequentially. **Task:** record outcomes, verify Redis never regresses, and explain why a full-snapshot event v9 can update v7 even if v8 is missing.
 
-### Bài F — Cassandra ledger
+### Exercise F — Cassandra Ledger
 
-Thiết kế table theo `(tenant_id,order_id)` partition và `aggregate_version` clustering. Hai workers cùng nhận e8. **Yêu cầu:** dùng `IF NOT EXISTS`, kiểm tra `wasApplied()` và payload; giải thích tại sao receipt ở partition khác không bảo vệ atomicity của timeline write.
+Design a table partitioned by `(tenant_id,order_id)` and clustered by `aggregate_version`. Two workers both receive e8. **Task:** use `IF NOT EXISTS`, inspect `wasApplied()` and payload; explain why a receipt in another partition does not protect timeline write atomicity.
 
-### Bài G — Neo4j projector
+### Exercise G — Neo4j Projector
 
-Một listener dùng `MERGE (o:Order {...}) SET o.totalPaid=o.totalPaid+100`. **Yêu cầu:** chỉ ra vì sao MERGE không chống lặp, thêm unique AppliedEvent receipt cùng transaction và phân biệt bảo vệ exact replay với bảo vệ ordering v8/v7.
+A listener executes `MERGE (o:Order {...}) SET o.totalPaid=o.totalPaid+100`. **Task:** show why `MERGE` does not stop duplicate increments, add a unique `AppliedEvent` receipt in the same transaction, and distinguish exact-replay protection from v8/v7 ordering protection.
 
-### Bài H — Delete, replay và privacy
+### Exercise H — Delete, Replay, and Privacy
 
-Order O-42 v9 đã bị xóa khỏi Search index. Sau nhiều ngày, một DLQ consumer nhận lại v8. **Yêu cầu:** giải thích rủi ro tombstone hết hạn, đề xuất deletion ledger/authoritative check và chính sách không tái lộ PII khi reindex.
+Order O-42 v9 was deleted from the Search index. Days later, a DLQ consumer re-receives v8. **Task:** explain tombstone expiration risk, propose a deletion ledger/authoritative check, and specify a policy preventing PII re-exposure during reindex.
 
-### Bài I — Snapshot + CDC
+### Exercise I — Snapshot + CDC
 
-Backfill quét Order v7 lúc 09:10; nguồn cập nhật v8 lúc 09:12, job kết thúc 09:30. **Yêu cầu:** chọn source watermark, bắt changes song song, dùng version guard cho overlap, xác minh index trước cutover. Điều gì sai nếu chỉ dựa vào `now()` của Java làm CDC cursor?
+Backfill scans Order v7 at 09:10; source updates v8 at 09:12; job finishes at 09:30. **Task:** pick a source watermark, capture changes concurrently, use version guards for overlap, and verify the index before cutover. What goes wrong if relying solely on Java's `now()` as the CDC cursor?
 
-### Bài J — Payload schema migration
+### Exercise J — Payload Schema Migration
 
-Event schemaVersion=1 chỉ có `amount=12500` (đơn vị cent), nhưng consumer v3 yêu cầu `totalMinorUnits` và `currency`. **Yêu cầu:** viết policy upcast/validation, xử lý currency missing, đảm bảo checksum không đổi vô cớ giữa retries, và phân biệt schema migration với business aggregateVersion.
+`schemaVersion=1` events have only `amount=12500` (cents), while consumer v3 expects `totalMinorUnits` and `currency`. **Task:** write an upcast/validation policy, handle missing currency, ensure checksums do not drift across retries, and distinguish schema migration from business `aggregateVersion`.
 
-### Bài K — Timeout sau commit
+### Exercise K — Timeout After Commit
 
-Consumer ghi e8 vào MongoDB nhưng mạng mất ACK. Sau restart, cùng event tới lại. **Yêu cầu:** giải thích vì sao không được tự gọi `delete` để “bù” hoặc retry tăng counter, cách đọc receipt/version và khi nào đánh dấu `UNKNOWN_OUTCOME`.
+A consumer writes e8 to MongoDB yet the network drops the ACK. On restart, the same event arrives again. **Task:** explain why you must never blindly issue `delete` to "compensate" or retry incrementing a counter, how to read receipt/version, and when to classify `UNKNOWN_OUTCOME`.
 
-### Bài L — Thiết kế API và độ mới
+### Exercise L — API Design and Freshness
 
-Order Service trả success ngay sau MongoDB commit, còn Redis cache và Neo4j graph cập nhật trễ vài giây. **Yêu cầu:** nêu API nào đọc source owner để bảo đảm thông tin giao dịch mới nhất; API nào có thể công bố eventual consistency; cách giám sát projection lag và reconcile.
+Order Service returns success right after MongoDB commits, while Redis cache and Neo4j graph update seconds later. **Task:** state which APIs read the source owner for fresh transaction details, which may advertise eventual consistency, and how to monitor projection lag and reconcile.
 
-### Bài M — Cross-tenant attack
+### Exercise M — Cross-Tenant Attack
 
-Một worker bị gửi event e8 của tenant T-02 nhưng key target bị tính thành tenant T-01. **Yêu cầu:** đề xuất validation nguồn, canonical scoped identity, least-privilege auth, chống key collisions và test không được tác động sang tenant khác.
+A worker receives event e8 of tenant T-02 yet the target key computes to tenant T-01. **Task:** propose source validation, canonical scoped identity, least-privilege auth, collision-free keys, and tests proving zero cross-tenant impact.
 
-### Bài N — Reactive retry
+### Exercise N — Reactive Retry
 
 ~~~java
 Mono<Void> operation = Mono.defer(
@@ -1551,110 +1551,110 @@ Mono<Void> operation = Mono.defer(
 return operation.retry(2);
 ~~~
 
-**Yêu cầu:** giải thích số increments có thể xảy ra, tại sao `Mono.defer` chỉ hoãn tạo operation mà không ngăn lặp, và cách thay bằng idempotent event projection với receipt/version.
+**Task:** explain how many increments can occur, why `Mono.defer` only defers creation without blocking duplicates, and how to replace it with an idempotent event projection backed by receipts/versions.
 
-## 31. Hướng giải tham khảo và lựa chọn theo mục đích
+## 31. Reference Solutions and Tool Selection by Goal
 
-| Bài | Kết luận cần đạt |
+| Exercise | Target Conclusion |
 |---|---|
-| A | v8 đầu APPLIED, v8 replay ALREADY_APPLIED, v7 STALE, cùng v8 khác hash DATA_CONFLICT |
-| B | Check-then-act và crash window; receipt/effect phải cùng atomic scope hoặc effect tự idempotent |
-| C | Không commit vượt qua 101 nếu chưa có durable retry ownership; next offset/frontier đúng |
-| D | Receipt+effect cùng tx, duplicate/condition phải phân loại, unknown commit cần đọc lại |
-| E | Lua so version+hash atomically, full snapshot có thể nhảy version theo policy |
-| F | Stable primary key và LWT; false kiểm tra payload, không nhầm with network error |
-| G | MERGE node không chặn phép cộng; unique receipt transaction cho exact replay, version guard cho ordering |
-| H | Durable deletion ledger/source tombstone và policy privacy khi rebuild |
-| I | CDC watermark + snapshot + catch-up + reconciliation, không dùng local clock làm cursor |
-| J | Upcast có quy tắc, missing currency không tự đoán, checksum canonical và schemaVersion riêng |
-| K | UNKNOWN_OUTCOME; đọc receipt/state, không bù/xóa mù hoặc retry non-idempotent effect |
-| L | Detail/command hỏi owner; cache/graph/search có lag và metrics |
-| M | Tenant scope trong identity, authorization, isolation tests và validation |
-| N | Cold source resubscribe tạo requests mới; Redis increment phải dedup hoặc tính lại từ source |
+| A | First v8 `APPLIED`, replay v8 `ALREADY_APPLIED`, v7 `STALE`, same v8 different hash `DATA_CONFLICT` |
+| B | Check-then-act and crash windows; receipt/effect must share an atomic scope or effect itself must be idempotent |
+| C | Do not commit past 101 without durable retry ownership; advance next offset/frontier properly |
+| D | Receipt+effect in same tx; classify duplicate/condition; unknown commit requires readback |
+| E | Lua checks version+hash atomically; full snapshots may jump versions per policy |
+| F | Stable primary key and LWT; inspect payload on `false` rather than confusing with network error |
+| G | `MERGE` node does not block additions; unique receipt transaction handles exact replay, version guard handles ordering |
+| H | Durable deletion ledger/source tombstones and privacy policy during rebuilds |
+| I | CDC watermark + snapshot + catch-up + reconciliation; never use local clocks as cursors |
+| J | Rule-based upcast, never guess missing currency, canonical checksum, and separate `schemaVersion` |
+| K | `UNKNOWN_OUTCOME`; read receipt/state, never blindly compensate/delete or retry non-idempotent effects |
+| L | Details/commands query owner; cache/graph/search track lag and metrics |
+| M | Tenant scope in identity, authorization, isolation tests, and validation |
+| N | Cold source resubscription sends new requests; Redis increments must dedup or recompute from source |
 
-### 31.1. Chọn công cụ phù hợp từng effect
+### 31.1. Choosing the Right Tool per Effect
 
-| Đích và mục tiêu | Cách làm ưu tiên | Không nên dùng |
+| Destination and Goal | Preferred Approach | Avoid |
 |---|---|---|
-| MongoDB latest summary | Conditional update theo sourceVersion, transaction inbox nếu nhiều docs | `find` rồi `save` không CAS |
-| MongoDB audit event | Stable `_id`/unique index và payload check | ID ngẫu nhiên mỗi replay |
-| Redis latest state | Lua/Function version+hash hoặc idempotent SET snapshot | INCR để tính lại status |
-| Redis paid count | Receipt + effect cùng Lua/same slot hoặc derive from source | GET receipt → INCR → SET receipt rời |
-| Cassandra timeline | Stable full primary key, LWT nếu cần kiểm tra conflict | Counter batch hoặc timestamp tự sinh thay event ID |
-| Cassandra latest state | Conditional LWT theo version/same partition | Ghi snapshot cũ bằng last-write-wins mù |
-| Neo4j graph fact | Unique event receipt + graph change trong một transaction | MERGE + increment không guard |
-| Search document | Stable `_id`, sourceVersion/external version, deletion policy | Unconditional index old event |
-| Multi-store read models | Outbox/CDC + idempotent consumers | Một transaction tưởng tượng xuyên các stores |
+| MongoDB latest summary | Conditional update by `sourceVersion`, transaction inbox if multi-doc | `find` then `save` without CAS |
+| MongoDB audit event | Stable `_id`/unique index and payload check | Random ID per replay |
+| Redis latest state | Lua/Function version+hash or idempotent `SET` snapshot | `INCR` to recompute status |
+| Redis paid count | Receipt + effect in same Lua/same slot or derive from source | Separate `GET` receipt → `INCR` → `SET` receipt |
+| Cassandra timeline | Stable full primary key, LWT if conflict checks needed | Counter batches or generated timestamps replacing event IDs |
+| Cassandra latest state | Conditional LWT by version/same partition | Blind last-write-wins writes of old snapshots |
+| Neo4j graph fact | Unique event receipt + graph change in one transaction | `MERGE` + unguarded increment |
+| Search document | Stable `_id`, `sourceVersion`/external version, deletion policy | Unconditional indexing of old events |
+| Multi-store read models | Outbox/CDC + idempotent consumers | Imaginary cross-store single transaction |
 
-### 31.2. Ba câu hỏi trong code review
+### 31.2. Three Questions in Every Code Review
 
-1. **Identity:** một logical event được nhận bao nhiêu lần vẫn có cùng identity/payload contract chứ?
-2. **Atomic boundary:** dedup check/receipt có được ràng buộc với **effect thật** không, và ranh giới đó là database nào?
-3. **Recovery:** sau crash, mất ACK, gap, delete hoặc replay dài hạn, target được xác minh/sửa từ nguồn thế nào?
+1. **Identity:** no matter how many times a logical event arrives, does it retain the exact same identity/payload contract?
+2. **Atomic boundary:** is the dedup check/receipt bound to the **real effect**, and which database defines that boundary?
+3. **Recovery:** after crashes, lost ACKs, gaps, deletes, or long-term replays, how is the target verified/repaired from the source?
 
-Nếu chưa trả lời được, một bộ nhớ cache “processed IDs” trong JVM hoặc một broker option tên “exactly-once” chưa giải quyết correctness của consumer.
+If you cannot answer these, an in-JVM "processed IDs" cache or a broker flag named "exactly-once" has not solved consumer correctness.
 
-## 32. Checklist production cho idempotent change consumer
+## 32. Production Checklist for Idempotent Change Consumers
 
-1. **Ownership:** nguồn có thẩm quyền cho từng aggregate và effect đã được chỉ rõ?
-2. **Consumer purpose:** đây là latest-state projection, audit ledger, counter, notification hay command?
-3. **Delivery semantics:** broker/CDC có at-least-once, checkpoint/ACK/rebalance contract nào?
-4. **Event ID:** mỗi logical event có stable `eventId` không đổi qua retry/replay?
-5. **Aggregate identity:** tenantId + aggregateId canonical hóa, không va chạm/chồng tenant?
-6. **Consumer scope:** receipt không bị dùng chung sai giữa Redis, Cassandra, Neo4j và search projectors?
-7. **Source version:** có per-aggregate monotonic version hoặc thứ tự có thẩm quyền?
-8. **Schema version:** tách khỏi aggregateVersion và projection-generation version?
-9. **Payload:** có validation/upcaster và không tự default unknown values nguy hiểm?
-10. **Payload hash:** canonicalization có ổn định với retries, Java versions và schema migration?
-11. **Duplicate:** replay exact event được xác minh, không chỉ so ID?
-12. **Conflict:** cùng eventId/version khác payload dẫn tới DATA_CONFLICT, không tự chọn một bản?
-13. **Ordering:** late v7 không ghi đè v8 trên latest-state projection?
-14. **Gap:** delta cần predecessor có bị apply mù khi thiếu v7?
-15. **Effect scope:** receipt và effect nằm trong cùng atomic scope khi khả thi?
-16. **MongoDB:** transaction receipt+projection có cùng session, unique constraint/conditional update?
-17. **MongoDB callback:** không gửi external side effects trong callback có thể bị retry?
-18. **Redis:** snapshot Lua/Function so sourceVersion + hash atomically?
-19. **Redis counter:** receipt và increment không bị tách thành hai writes rời?
-20. **Redis Cluster:** multi-key script/receipt có cùng hash slot nếu cần?
-21. **Redis TTL:** receipt không hết hạn trước replay horizon nếu không có guard khác?
-22. **Cassandra:** ledger dùng stable partition/clustering keys và không overwrite khác payload tùy ý?
-23. **Cassandra LWT:** `wasApplied=false` được phân loại, không coi như lỗi mạng?
-24. **Cassandra counter:** tránh blind retry counter increments?
-25. **Neo4j:** unique event receipt + graph mutation trong cùng transaction?
-26. **Neo4j MERGE:** không coi MERGE node là bảo đảm increment đúng một lần?
-27. **Search:** document ID/version ổn định; version conflict không tự là success?
-28. **Deletion:** late upsert không hồi sinh record bị xóa?
-29. **Privacy:** reindex/backups/receipts tuân thủ deletion/retention policy?
-30. **CDC:** resume tokens/offsets được checkpoint sau publish bền?
-31. **Snapshot:** backfill và CDC overlap có watermark đủ chuẩn, không mất changes?
-32. **Broker:** ACK offset chỉ sau target effect confirmed/already-applied hoặc durable quarantine?
-33. **Frontier:** parallel processing không commit vượt qua gap chưa được sở hữu bền?
-34. **Multi-instance:** unique/CAS/transaction bảo vệ races xuyên pods, không chỉ synchronized JVM?
-35. **Unknown outcome:** timeout/cancel được đối soát bằng stable IDs trước retry?
-36. **Retry policy:** backoff/jitter/deadline, SDK retry và broker redelivery budgets được tính?
-37. **Backpressure:** in-flight, batch size, memory, partition fan-out và queue retention có giới hạn?
-38. **DLQ:** có owner, alert, replay procedure và giới hạn PII trong quarantine?
-39. **Reconciliation:** có đường so source vs target theo ID/version/hash, repair an toàn?
-40. **Metrics:** deliveries, attempts, applied, replay, stale, gap, conflict, unknown và lag được đo riêng?
-41. **Tenant auth:** chỉ xử lý events từ nguồn đáng tin, keys/queries có scope tenant?
-42. **Testing:** integration tests có crash sau commit trước ACK, two workers, version gap, delete/rebuild?
-43. **Deployment:** schema/index/unique constraints tạo trước consumer code và có migration plan?
-44. **Rollback:** projection generation/receipt scope giúp rollback/rebuild mà không mất hoặc nhân events?
-45. **Documentation:** API công bố độ mới/eventual consistency và cách tra source khi cần dữ liệu ngay?
+1. **Ownership:** authoritative source for every aggregate and effect clearly identified?
+2. **Consumer purpose:** is this a latest-state projection, audit ledger, counter, notification, or command?
+3. **Delivery semantics:** broker/CDC at-least-once, checkpoint/ACK/rebalance contracts clear?
+4. **Event ID:** each logical event has a stable `eventId` unchanged across retries/replays?
+5. **Aggregate identity:** `tenantId + aggregateId` canonicalized with zero tenant collisions/crossovers?
+6. **Consumer scope:** receipts never improperly shared across Redis, Cassandra, Neo4j, and search projectors?
+7. **Source version:** per-aggregate monotonic version or authoritative ordering exists?
+8. **Schema version:** separated from `aggregateVersion` and projection-generation version?
+9. **Payload:** validated/upcast without dangerously defaulting unknown values?
+10. **Payload hash:** canonicalization stable across retries, Java versions, and schema migrations?
+11. **Duplicates:** exact-event replay verified by payload, not ID alone?
+12. **Conflicts:** same `eventId`/version with different payload yields `DATA_CONFLICT` rather than picking arbitrarily?
+13. **Ordering:** late v7 cannot overwrite v8 on latest-state projections?
+14. **Gaps:** deltas needing predecessors are not blindly applied when v7 is missing?
+15. **Effect scope:** receipt and effect live in the same atomic scope whenever feasible?
+16. **MongoDB:** transaction receipt+projection shares the same session, with unique constraints/conditional updates?
+17. **MongoDB callbacks:** no external side effects inside callbacks that may retry?
+18. **Redis:** snapshot Lua/Functions compare `sourceVersion` + hash atomically?
+19. **Redis counters:** receipt and increment not split into two separate writes?
+20. **Redis Cluster:** multi-key scripts/receipts share a hash slot when needed?
+21. **Redis TTL:** receipts do not expire before the replay horizon unless another guard exists?
+22. **Cassandra:** ledgers use stable partition/clustering keys and never blindly overwrite differing payloads?
+23. **Cassandra LWT:** `wasApplied=false` classified properly, not treated as a network error?
+24. **Cassandra counters:** avoid blind retry of counter increments?
+25. **Neo4j:** unique event receipt + graph mutation inside the same transaction?
+26. **Neo4j MERGE:** never assume `MERGE` node guarantees once-only increments?
+27. **Search:** stable document IDs/versions; version conflicts not blindly treated as success?
+28. **Deletion:** late upserts cannot resurrect deleted records?
+29. **Privacy:** reindexes/backups/receipts obey deletion/retention policies?
+30. **CDC:** resume tokens/offsets checkpointed after durable publish?
+31. **Snapshot:** backfill and CDC overlap have proper watermarks without losing changes?
+32. **Broker:** ACK offsets only after confirmed/already-applied target effects or durable quarantine?
+33. **Frontier:** parallel processing never commits past gaps lacking durable ownership?
+34. **Multi-instance:** unique/CAS/transactions protect races across pods, not just JVM `synchronized`?
+35. **Unknown outcomes:** timeouts/cancellations reconciled by stable IDs before retrying?
+36. **Retry policy:** backoff/jitter/deadlines, SDK retries, and broker redelivery budgets accounted for?
+37. **Backpressure:** in-flight work, batch sizes, memory, partition fan-out, and queue retention bounded?
+38. **DLQ:** has owners, alerts, replay procedures, and PII restrictions in quarantine?
+39. **Reconciliation:** mechanism to compare source vs. target by ID/version/hash and repair safely?
+40. **Metrics:** deliveries, attempts, applied, replays, stale, gaps, conflicts, unknowns, and lag measured separately?
+41. **Tenant auth:** only process events from trusted sources, with tenant-scoped keys/queries?
+42. **Testing:** integration tests cover post-commit pre-ACK crash, two concurrent workers, version gaps, delete/rebuild?
+43. **Deployment:** schemas/indexes/unique constraints created before consumer code, with a migration plan?
+44. **Rollback:** projection generation/receipt scoping enables rollback/rebuild without losing or multiplying events?
+45. **Documentation:** APIs publish freshness/eventual consistency SLAs and how to query source for immediate truth?
 
-## 33. Ghi nhớ
+## 33. Takeaways
 
-**Một event được nhận nhiều lần không phải điều bất thường trong hệ thống có retry và at-least-once delivery.** Mục tiêu thực tế không phải “ngăn tuyệt đối mọi duplicate trên đường mạng”, mà là **mọi lần thực thi lại cùng một thay đổi đều giữ đúng business invariant**.
+**Receiving an event multiple times is normal in systems with retries and at-least-once delivery.** The practical goal is not "prevent every network duplicate", but **ensure every re-execution of the same change preserves business invariants**.
 
-Hãy dùng **eventId ổn định** để nhận diện một logical event, **aggregateVersion** để xử lý thay đổi đến sai thứ tự và **payload checksum** để phát hiện identity conflict. Với latest-state projection, có thể dùng **server-side version guard**; với audit ledger, cần **stable event record identity**; với counter/notification, cần receipt hoặc cách dựng lại hiệu ứng phù hợp.
+Use a **stable `eventId`** to identify one logical event, **`aggregateVersion`** to handle out-of-order changes, and a **payload checksum** to catch identity conflicts. For latest-state projections, use **server-side version guards**; for audit ledgers, use **stable event record identities**; for counters/notifications, use receipts or rebuildable effects.
 
-**Receipt và effect chỉ an toàn nếu atomic scope thực sự bao trùm chúng.** MongoDB transaction có thể ghi inbox cùng projection; Redis Lua có thể kiểm tra version và cập nhật hash trong một server-side execution; Cassandra LWT giúp bảo vệ conditional mutation trong scope hỗ trợ; Neo4j có thể tạo unique receipt node và graph effect trong cùng transaction. **Không có cơ chế nào trong số đó tự bảo vệ một effect ở database khác**.
+**Receipts and effects are safe only when an atomic scope genuinely covers both.** MongoDB transactions can write an inbox alongside the projection; Redis Lua can check versions and update a hash in one server-side execution; Cassandra LWTs guard conditional mutations within supported scopes; Neo4j can create a unique receipt node and graph effect in one transaction. **None of these automatically protects an effect in another database.**
 
-Với CDC/broker, **commit source/outbox trước, publish/checkpoint an toàn, apply/verify target trước, ACK consumer sau**. Nếu commit thành công nhưng ACK mất, xử lý lại phải trả `ALREADY_APPLIED` hoặc thực hiện reconciliation, không tăng counter/gửi payment lần nữa. Khi xây projection từ snapshot + change stream, phải có watermark và version guards để chịu được overlaps, gaps và replay.
+With CDC/brokers, **commit source/outbox first, publish/checkpoint safely, apply/verify target first, ACK consumer after**. If a commit succeeds yet the ACK is lost, reprocessing must return `ALREADY_APPLIED` or reconcile—never increment counters or charge payments again. When building projections from snapshots + change streams, enforce watermarks and version guards to survive overlaps, gaps, and replays.
 
-**Idempotency không giải quyết mọi thứ.** Nó không thay ordering, transaction isolation, authorization, deletion/privacy, retention, backpressure, capacity, schema compatibility hay data quality. Một consumer production cần **cơ chế nhận diện → áp dụng có điều kiện → xác nhận → ACK → giám sát → sửa lệch** có thể kiểm chứng bằng fault-injection tests.
+**Idempotency does not solve everything.** It does not replace ordering, transaction isolation, authorization, deletion/privacy, retention, backpressure, capacity, schema compatibility, or data quality. A production consumer needs **identification → conditional application → verification → ACK → monitoring → drift repair** proven through fault-injection tests.
 
-### Tài liệu tham khảo chính thức để đối chiếu API và phiên bản
+### Official References for API and Version Verification
 
 - [MongoDB — Change Streams](https://www.mongodb.com/docs/manual/changeStreams/)
 - [MongoDB — Transactions](https://www.mongodb.com/docs/manual/core/transactions/)

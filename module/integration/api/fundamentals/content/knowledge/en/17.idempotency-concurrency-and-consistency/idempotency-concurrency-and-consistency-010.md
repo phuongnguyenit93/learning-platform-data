@@ -1,63 +1,63 @@
-# Cân nhắc phạm vi nguyên tử của một request và thao tác nhiều tài nguyên
+# Considering Atomic Scope for Single Requests and Multi-Resource Operations
 
-Một API nhận yêu cầu **tạo đơn hàng**, **giữ tồn kho**, **trừ điểm khách hàng** và **thu tiền** có thể trông như chỉ một thao tác: người dùng nhấn “Đặt hàng” một lần, client gửi một HTTP request, server trả một response. Nhưng những thay đổi phía sau có thể nằm ở nhiều bảng, nhiều cơ sở dữ liệu hoặc nhiều dịch vụ độc lập. Nếu hệ thống đã tạo đơn nhưng thanh toán thất bại, liệu tất cả thay đổi có tự quay về trạng thái ban đầu?
+An API accepting requests to **create an order**, **reserve stock**, **deduct loyalty points**, and **collect payment** can look like a single action: the user clicks “Place Order” once, the client sends one HTTP request, and the server returns one response. Yet the underlying mutations may span multiple tables, multiple databases, or multiple independent services. If the system creates the order yet payment fails, do all changes automatically revert to their initial state?
 
-**Không. Một HTTP request không tự động là một giao dịch nguyên tử.** Tính nguyên tử là cam kết về tập thay đổi được thực hiện hoặc không được thực hiện, và cam kết đó chỉ có ý nghĩa khi xác định được **ranh giới** và **cơ chế đảm bảo**. Bài này thuộc chương **Tính lũy đẳng, đồng thời và tính nhất quán** của module **INTEGRATION_API_FUNDAMENTALS**. Mục tiêu là thiết kế API như một hợp đồng giữa các hệ thống: chọn phạm vi nguyên tử hợp lý, diễn đạt kết quả thành công/thất bại rõ ràng, xử lý đồng thời và retry, đồng thời không hứa những bảo đảm vượt quá khả năng của kiến trúc.
+**No. One HTTP request is not automatically an atomic transaction.** Atomicity is a guarantee that a group of changes either all happen or none happen, and that guarantee is meaningful only when its **boundary** and **enforcement mechanism** are specified. This lesson belongs to the **Idempotency, Concurrency, and Consistency** chapter of the **INTEGRATION_API_FUNDAMENTALS** module. The goal is designing APIs as contracts between systems: selecting sensible atomic boundaries, expressing success/failure outcomes clearly, handling concurrency and retries, and avoiding promises beyond what the architecture can uphold.
 
-## 1. Tính nguyên tử là gì?
+## 1. What Is Atomicity?
 
-**Atomicity** (*tính nguyên tử*) trong giao dịch nghĩa là một nhóm thay đổi thuộc cùng một ranh giới được thực hiện **tất cả hoặc không thực hiện thay đổi nào**. Ví dụ một giao dịch database chuyển tiền giữa hai tài khoản phải ghi cả khoản trừ và khoản cộng trong cùng giao dịch được hỗ trợ; không được chỉ ghi một nửa rồi coi như đã hoàn thành.
+**Atomicity** in transactions means a group of mutations within the same boundary executes **all-or-nothing**. For example, a database transaction transferring funds between two accounts must record both the debit and the credit within that supported transaction; it must never persist only half and call it complete.
 
-Điểm quan trọng là câu hỏi: **“Tất cả” ở đây bao gồm những gì?**
+The pivotal question is: **What is included in “all” here?**
 
-| Ranh giới đang xét | Có thể cam kết điều gì? | Không tự được cam kết |
+| Boundary under consideration | What can be promised? | What is not automatically promised |
 | --- | --- | --- |
-| **Một thao tác SQL** | Tính nguyên tử của câu lệnh theo cơ chế DB | Mọi câu lệnh khác trong request cũng commit cùng nhau |
-| **Một transaction trong một database** | Các thay đổi thuộc transaction commit hoặc rollback cùng nhau | HTTP call tới dịch vụ ngoài hoặc email cũng rollback |
-| **Một HTTP request** | Server trả một kết quả giao thức cho lời gọi | Toàn bộ side effect của nhiều hệ thống là một transaction |
-| **Một batch gồm nhiều phần tử** | Phụ thuộc hợp đồng: toàn bộ hoặc từng phần tử độc lập | Batch mặc nhiên nguyên tử |
-| **Một workflow đa dịch vụ** | Có thể hoàn thành từng bước và bù trừ khi lỗi | Mọi service và side effect cùng rollback tức thời |
-| **Một thao tác bất đồng bộ** | Hợp đồng công bố trạng thái và kết quả cuối | HTTP 202 nghĩa là tác vụ đã thành công |
+| **Single SQL statement** | Statement atomicity per DB mechanics | Other statements in the request committing together |
+| **Single-database transaction** | Changes inside that transaction commit or roll back together | HTTP calls to external services or emails rolling back too |
+| **Single HTTP request** | Server returns one protocol outcome for the call | All side effects across multiple systems acting as one transaction |
+| **Multi-item batch** | Depends on contract: whole batch or independent items | Batch being atomic by default |
+| **Multi-service workflow** | Can complete step-by-step and compensate on errors | Every service and side effect rolling back instantaneously together |
+| **Asynchronous operation** | Contract publishes state and final outcome | HTTP 202 meaning the task succeeded |
 
-### 1.1. Phân biệt nguyên tử, nhất quán, cô lập và bền vững
+### 1.1. Distinguishing Atomicity, Consistency, Isolation, and Durability
 
-Trong cơ sở dữ liệu quan hệ, **ACID** thường được dùng để mô tả các thuộc tính của giao dịch:
+In relational databases, **ACID** describes transaction properties:
 
-- **Atomicity:** nhóm thay đổi commit hoặc rollback cùng ranh giới.
-- **Consistency:** các bất biến và ràng buộc của dữ liệu được duy trì theo quy tắc được thực thi.
-- **Isolation:** các giao dịch đồng thời quan sát và ảnh hưởng nhau theo mức cô lập được chọn; không phải mọi mức đều loại bỏ mọi anomaly.
-- **Durability:** thay đổi đã commit được lưu bền theo cam kết của hệ thống lưu trữ.
+- **Atomicity:** a group of changes commits or rolls back at one boundary.
+- **Consistency:** data invariants and constraints hold per enforced rules.
+- **Isolation:** concurrent transactions observe and affect each other according to the chosen isolation level; not every level prevents every anomaly.
+- **Durability:** committed changes persist per storage guarantees.
 
-**Một transaction có atomicity không có nghĩa mọi điều kiện nghiệp vụ tự động đúng.** Ví dụ cùng một giao dịch vẫn có thể tạo đơn với giá sai nếu ứng dụng không kiểm tra bảng giá có thẩm quyền. Ngược lại, một workflow có thể nhất quán ở trạng thái cuối theo nghiệp vụ mà không nguyên tử xuyên nhiều dịch vụ.
+**An atomic transaction does not automatically make all business conditions valid.** For instance, a single transaction can still create an order with a wrong price if the application omits checking authoritative pricing tables. Conversely, a workflow can be business-consistent at completion without being atomic across services.
 
-### 1.2. Nguyên tử không đồng nghĩa lũy đẳng
+### 1.2. Atomic Does Not Mean Idempotent
 
-Một request **lũy đẳng (idempotent)** có tác dụng dự kiến khi gửi nhiều lần giống như gửi một lần, theo ngữ nghĩa của thao tác. **Nguyên tử (atomic)** nói về việc các phần của **một lần thực hiện** có commit cùng nhau hay không.
+An **idempotent** request has the same intended effect when sent multiple times as when sent once, per operation semantics. **Atomic** concerns whether the parts of **one single execution** commit together.
 
-Ví dụ:
+Example:
 
-| Tình huống | Atomic? | Idempotent? |
+| Scenario | Atomic? | Idempotent? |
 | --- | --- | --- |
-| Transaction tạo hai bản ghi cùng commit | Có, trong DB | Chưa chắc: POST lặp có thể tạo thêm hai bản ghi |
-| PUT đặt một cấu hình về giá trị cố định | Có thể, nếu ghi một bước | Thường có ngữ nghĩa idempotent nếu triển khai đúng |
-| Workflow giữ hàng rồi thu tiền ở service ngoài | Không mặc nhiên atomic xuyên service | Có thể có idempotency key bảo vệ khỏi thực hiện trùng |
-| Batch cập nhật từng phần tử độc lập | Không all-or-nothing | Từng phần tử vẫn có thể được thiết kế idempotent |
+| Transaction creating two rows committed together | Yes, within DB | Not necessarily: repeating POST can create two more rows |
+| PUT setting a config value to a fixed constant | Possibly, if single-step write | Typically has idempotent semantics when properly implemented |
+| Workflow reserving stock then charging an external service | Not atomic across services by default | Can use idempotency keys to guard against duplicate execution |
+| Batch updating independent items individually | Not all-or-nothing | Individual items can still be designed idempotently |
 
-Muốn thao tác đáng tin khi gặp timeout hoặc client retry, nhiều hệ thống cần **cả ranh giới nguyên tử cục bộ, chính sách lũy đẳng và cơ chế phục hồi**.
+To keep operations reliable under timeouts or client retries, many systems need **local atomic boundaries, idempotency policies, and recovery mechanisms together**.
 
-## 2. Một request có thể thay đổi nhiều tài nguyên
+## 2. One Request Can Mutate Multiple Resources
 
-Xét luồng đặt hàng với các tài nguyên:
+Consider an ordering flow across resources:
 
-| Tài nguyên | Đơn vị quản lý | Thay đổi dự kiến |
+| Resource | Owning unit | Intended mutation |
 | --- | --- | --- |
-| **Order** | Order Service | Tạo đơn, trạng thái pending |
-| **Inventory reservation** | Inventory Service | Giữ số lượng hàng |
-| **Payment** | Payment Service hoặc nhà cung cấp bên ngoài | Ghi nhận khoản thu |
-| **Loyalty balance** | Loyalty Service | Trừ hoặc cộng điểm |
-| **Notification** | Email/SMS provider | Gửi thông báo xác nhận |
+| **Order** | Order Service | Create order, pending state |
+| **Inventory reservation** | Inventory Service | Reserve item quantities |
+| **Payment** | Payment Service or external provider | Capture/record payment |
+| **Loyalty balance** | Loyalty Service | Deduct or credit points |
+| **Notification** | Email/SMS provider | Send confirmation notification |
 
-Client gửi:
+Client sends:
 
 ~~~http
 POST /v1/checkouts HTTP/1.1
@@ -72,7 +72,7 @@ Content-Type: application/json
 }
 ~~~
 
-**Đây chỉ là ví dụ hợp đồng.** Một API thực tế cần xác định danh tính/tenant, quyền thanh toán, nguồn giá, quyền dùng điểm, yêu cầu bảo mật và thời hạn idempotency key; không được lấy giá trị nhạy cảm như số tiền cuối cùng chỉ từ client.
+**This is a contract illustration only.** Real APIs must verify identity/tenant, payment authorization, price sources, point-redemption rights, security rules, and idempotency-key lifetimes; never take sensitive values like final totals solely from the client.
 
 ~~~mermaid
 flowchart TD
@@ -87,23 +87,23 @@ flowchart TD
     L --> LD[(Loyalty Database)]
 ~~~
 
-Giả sử Order Database hỗ trợ transaction. Transaction đó có thể commit việc **tạo order và ghi một trạng thái chờ** trong cùng DB. Nhưng Order Service không thể mặc nhiên rollback một khoản thu tiền đã được nhà cung cấp thanh toán bên ngoài xác nhận, cũng không thể “thu hồi” email đã gửi chỉ bằng database rollback.
+Suppose the Order Database supports transactions. That transaction can atomically **create the order and record a pending state** within the same DB. Yet the Order Service cannot automatically roll back a charge confirmed by an external payment provider, nor “unsend” a dispatched email through a database rollback.
 
-### 2.1. Phạm vi của một transaction phải được nói thành lời
+### 2.1. State Transaction Boundaries Explicitly
 
-Thay vì tuyên bố mơ hồ **“POST /checkouts là atomic”**, nên công bố cụ thể:
+Instead of vaguely claiming **“POST /checkouts is atomic”**, publish explicitly:
 
-> Với một yêu cầu được chấp nhận, API ghi nguyên tử bản ghi checkout và thông tin điều phối trong cùng Order Database; việc giữ tồn kho và thanh toán được xử lý bởi workflow riêng, có trạng thái và cách phục hồi được công bố.
+> For an accepted request, the API atomically persists the checkout record and orchestration state in the Order Database; stock reservation and payment are handled by a separate workflow with published states and recovery.
 
-Hoặc, nếu mọi thay đổi cần thực hiện đều ở một database:
+Or, when all edits live in one database:
 
-> Với **POST /v1/orders/{id}/items**, việc thêm nhiều dòng hàng và cập nhật tổng tiền được commit cùng một transaction. Khi bất kỳ dòng hàng nào không hợp lệ, không dòng nào trong request được ghi.
+> For **POST /v1/orders/{id}/items**, adding multiple line items and updating the order total commit in one transaction. If any line item is invalid, no line items from the request are written.
 
-Hai hợp đồng trên phục vụ hai mô hình khác nhau. **Không nên dùng cùng từ “thành công” cho cả việc tiếp nhận tác vụ và việc nghiệp vụ hoàn tất.**
+Those two contracts serve two different models. **Never use the same word “success” for both accepting a job and completing business fulfillment.**
 
-## 3. Khi các tài nguyên nằm trong cùng một database
+## 3. When Resources Reside in the Same Database
 
-Đây thường là ranh giới thuận lợi nhất để có **all-or-nothing**. Ví dụ tạo hóa đơn và ba dòng hóa đơn trong cùng database, với các khóa ngoại và ràng buộc cần thiết.
+This is usually the best boundary for **all-or-nothing**. Example: creating an invoice and its line items in one database with foreign keys and constraints.
 
 ~~~sql
 BEGIN;
@@ -117,38 +117,38 @@ VALUES
   (:invoice_id, :tenant_id, 1, :product_a, 2, :price_a),
   (:invoice_id, :tenant_id, 2, :product_b, 1, :price_b);
 
--- Chỉ COMMIT sau khi mọi kiểm tra và lệnh ghi đều thành công.
+-- COMMIT only after all checks and writes succeed.
 COMMIT;
 ~~~
 
-Đây là SQL minh họa: **kiểm tra quyền tenant, giá trị tiền, ràng buộc quan hệ và tính toán tổng** cần được thực thi bằng cơ chế phù hợp trước hoặc trong transaction. Nếu một INSERT thất bại, mã ứng dụng cần đảm bảo transaction được **ROLLBACK**; không được tiếp tục COMMIT sau lỗi như thể mọi thay đổi đều hợp lệ. Cú pháp quản lý lỗi khác nhau giữa các hệ quản trị và thư viện.
+Illustrative SQL: **tenant permissions, monetary values, relational constraints, and total calculations** must be enforced properly before or within the transaction. If an INSERT fails, application code must ensure the transaction **ROLLBACK**s; never commit after an error as though everything were valid. Error-handling syntax varies across DBMSs and drivers.
 
-### 3.1. Bất biến trước và sau transaction
+### 3.1. Pre- and Post-Transaction Invariants
 
-Một API thêm dòng hàng có thể cần bảo vệ:
+An add-line-items API may need to protect:
 
-1. Tất cả dòng hàng thuộc cùng **tenant** và cùng hóa đơn.
-2. Product ID tồn tại và có thể bán trong phạm vi được phép.
-3. Số lượng là số nguyên dương trong giới hạn.
-4. Tổng tiền được tính từ các dòng và chính sách giá đáng tin, không chỉ dùng số client tự gửi.
-5. Khi toàn bộ yêu cầu bị từ chối, **không có dòng mới** và tổng tiền không thay đổi.
-6. Các trạng thái hoặc phiên bản dùng trong điều kiện cập nhật chưa thay đổi do request khác.
+1. All lines belong to the same **tenant** and same invoice.
+2. Product IDs exist and are sellable within allowed scope.
+3. Quantities are positive integers within bounds.
+4. Totals are computed from lines and authoritative pricing policies, not raw client figures.
+5. When the entire request is rejected, **no new lines** exist and the total stays unchanged.
+6. Statuses or versions used in update preconditions have not been altered by another request.
 
-Nếu những quy tắc này nằm ngoài cơ chế database constraint, ứng dụng phải thực thi chúng **trong ranh giới đồng thời thích hợp**. Ví dụ đọc tồn kho rồi cập nhật ở hai request/giao dịch tách biệt có thể dẫn đến tình trạng cả hai cùng nhìn thấy “còn đủ hàng”.
+If such rules sit outside native DB constraints, the application must enforce them **within suitable concurrency boundaries**. Reading stock and updating it across separate requests/transactions allows both to see “enough stock.”
 
-### 3.2. Atomicity không tự giải quyết race condition
+### 3.2. Atomicity Alone Does Not Solve Race Conditions
 
-Giả sử kho có **5 sản phẩm**. Hai request đồng thời đều muốn giữ **4 sản phẩm**:
+Suppose inventory holds **5 units**. Two concurrent requests each want **4 units**:
 
 ~~~text
-T1 đọc available = 5
-T2 đọc available = 5
-T1 ghi available = 1
-T2 cũng ghi available = 1
-Kết quả: hai đơn cùng được hứa giữ 4, trong khi kho chỉ có 5
+T1 reads available = 5
+T2 reads available = 5
+T1 writes available = 1
+T2 also writes available = 1
+Outcome: two orders promised 4 units each, while stock only had 5
 ~~~
 
-Mỗi request có thể chạy trong transaction riêng nhưng logic đọc-kiểm tra-ghi vẫn sai nếu không có cơ chế đồng thời phù hợp. Một giải pháp với cơ sở dữ liệu hỗ trợ cập nhật có điều kiện:
+Each request runs in its own transaction, yet read-check-write still breaks without proper concurrency control. One solution for DBs supporting conditional updates:
 
 ~~~sql
 UPDATE inventory
@@ -158,11 +158,11 @@ WHERE tenant_id = :authorized_tenant_id
   AND available >= :quantity;
 ~~~
 
-Chỉ coi việc giữ hàng thành công khi **đúng một dòng được cập nhật**; nếu không, báo không đủ tồn kho hoặc điều kiện không còn thỏa. Các hệ quản trị có cách thực thi khóa và cô lập khác nhau; cần kiểm thử trên hệ thống cụ thể. Đối với các phép cập nhật nhiều SKU cùng lúc, cần **transaction và thứ tự khóa phù hợp**, tránh trạng thái giữ một SKU nhưng không giữ SKU còn lại.
+Treat reservation as successful only when **exactly one row updated**; otherwise report insufficient stock or unsatisfied condition. DBMSs differ in locking and isolation semantics; test on your target engine. When reserving multiple SKUs together, use **transactions and consistent lock ordering** to avoid reserving one SKU without the other.
 
-### 3.3. Conditional update và version
+### 3.3. Conditional Updates and Versions
 
-Khi người dùng sửa đơn hàng dựa trên một phiên bản đã đọc, có thể dùng optimistic concurrency:
+When users edit an order based on an earlier read, use optimistic concurrency:
 
 ~~~sql
 UPDATE orders
@@ -174,20 +174,20 @@ WHERE tenant_id = :authorized_tenant_id
   AND status = 'draft';
 ~~~
 
-Nếu số dòng bị cập nhật là **0**, phải xác định cách phản hồi theo nguyên nhân được phép công bố: tài nguyên không tồn tại trong tenant, phiên bản đã đổi hoặc trạng thái cấm sửa. Hợp đồng có thể dùng **409 Conflict** cho xung đột ứng dụng.
+If affected rows equals **0**, respond per allowable disclosure rules: resource missing in tenant, version changed, or status forbids edits. Contracts can use **409 Conflict** for application conflicts.
 
-Với HTTP **If-Match** và ETag, cần lưu ý **precondition được kiểm tra trên đúng tài nguyên đích của HTTP request**. Ví dụ GET /v1/orders/ord_901 trả ETag rồi PATCH **cùng URI /v1/orders/ord_901** gửi If-Match; nếu điều kiện không thỏa, **412 Precondition Failed** phù hợp. Không tự lấy ETag của URI đơn hàng để giả định HTTP tự kiểm tra điều kiện đó cho URI action **/confirm** khác. Nếu API action cần version, có thể công bố **expected_version** ở body hoặc cơ chế tiền điều kiện khác được định nghĩa rõ.
+With HTTP **If-Match** and ETags, remember **preconditions evaluate on the exact target resource of the HTTP request**. For example, GET `/v1/orders/ord_901` returns an ETag and PATCH to **that same URI `/v1/orders/ord_901`** sends If-Match; if unsatisfied, **412 Precondition Failed** fits. Do not assume an order URI's ETag automatically makes HTTP check preconditions on a different **/confirm** action URI. If an action API needs versioning, publish **expected_version** in the body or another explicitly defined precondition.
 
-## 4. All-or-nothing và kết quả thành công một phần
+## 4. All-or-Nothing vs. Partial Success
 
-Khi một request chứa **nhiều phần tử**, server có hai lựa chọn hợp đồng quan trọng:
+When a request carries **multiple items**, the server has two key contract choices:
 
-| Chính sách | Ý nghĩa | Phù hợp khi |
+| Policy | Meaning | Best when |
 | --- | --- | --- |
-| **All-or-nothing** | Một phần tử thất bại thì toàn bộ các phần tử thuộc cùng ranh giới không được ghi | Cần bất biến giữa các phần tử, đối soát chặt chẽ, dữ liệu nằm trong transaction hỗ trợ |
-| **Partial success** | Từng phần tử có thể thành công/thất bại độc lập và API trả kết quả riêng | Batch nhập dữ liệu lớn, phần tử ít phụ thuộc nhau, cần tối ưu throughput |
+| **All-or-nothing** | If one item fails, zero items within the boundary are written | Cross-item invariants, tight reconciliation, data within a supporting transaction |
+| **Partial success** | Items succeed/fail independently and API returns per-item outcomes | Large data imports, loosely coupled items, maximizing throughput |
 
-Ví dụ import ba sản phẩm:
+Example importing three products:
 
 ~~~json
 {
@@ -199,9 +199,9 @@ Ví dụ import ba sản phẩm:
 }
 ~~~
 
-Vì phần tử B có số lượng không hợp lệ, có thể có hai hợp đồng:
+Because item B has an invalid quantity, two contracts exist:
 
-**Phương án A — từ chối toàn bộ:**
+**Option A — Reject the whole batch:**
 
 ~~~http
 HTTP/1.1 422 Unprocessable Content
@@ -217,9 +217,9 @@ Content-Type: application/problem+json
 }
 ~~~
 
-Hợp đồng cần nói **không có item A, B hoặc C được ghi**. Trong mô hình này, validate trước khi ghi giúp giảm rủi ro nhưng không thay thế transaction, vì tình trạng dữ liệu có thể thay đổi giữa validate và commit.
+The contract states **none of A, B, or C are persisted**. Pre-write validation lowers failure rates yet does not replace transactions, because data state can change between validation and commit.
 
-**Phương án B — xử lý từng phần tử:**
+**Option B — Process item-by-item:**
 
 ~~~http
 HTTP/1.1 200 OK
@@ -238,83 +238,83 @@ Content-Type: application/json
 }
 ~~~
 
-Ở phương án này **HTTP 200** nghĩa endpoint đã **xử lý thành công yêu cầu batch và trả báo cáo**, không có nghĩa mọi item thành công. Client phải đọc **results**. Có thể chọn mã HTTP hoặc mô hình envelope khác nếu công bố rõ. **207 Multi-Status** là mã bắt nguồn từ WebDAV, không phải quy ước bắt buộc cho mọi REST batch; nếu dùng ngoài ngữ cảnh WebDAV, cần mô tả chi tiết semantics để client hiểu.
+Here **HTTP 200** means the endpoint **successfully processed the batch request and produced a report**, not that every item succeeded. Clients must inspect **results**. Alternative status codes or envelopes can be used if clearly documented. **207 Multi-Status** originates from WebDAV, not a mandatory convention for REST batches; if used outside WebDAV, specify exact semantics so clients understand.
 
-**Không tự động dùng HTTP 500** chỉ vì một item lỗi nghiệp vụ; cũng không được dùng HTTP 200 không có trạng thái từng phần tử rồi khiến caller tưởng cả batch thành công. Hợp đồng phải gắn rõ HTTP status với **kết quả request ở mức bao**, và kết quả item ở **mức phần tử**.
+**Never return HTTP 500** just because one item failed business validation; nor return HTTP 200 without per-item status, tricking callers into thinking the whole batch succeeded. Bind HTTP status cleanly to **envelope-level request outcome**, and item results to **element level**.
 
-### 4.1. Tại sao không nên làm batch all-or-nothing quá lớn?
+### 4.1. Why Avoid Huge All-or-Nothing Batches?
 
-Một transaction trên hàng trăm nghìn dòng có thể:
+A transaction spanning hundreds of thousands of rows can:
 
-- Giữ khóa lâu, làm các request khác phải chờ.
-- Tăng độ trễ, log giao dịch và nguy cơ timeout.
-- Tăng xác suất deadlock hoặc xung đột đồng thời.
-- Khi gặp một dòng lỗi gần cuối, phải rollback công việc lớn.
-- Khó phối hợp với tác dụng phụ ở dịch vụ ngoài.
+- Hold locks for long durations, blocking other requests.
+- Inflate latency, transaction logs, and timeout risks.
+- Raise deadlock and concurrency-conflict odds.
+- Force massive rollbacks when a row near the end fails.
+- Struggle to coordinate with external service side effects.
 
-Vì vậy, đôi khi tốt hơn là chia thành nhiều **batch nhỏ với kết quả từng phần** hoặc xử lý bất đồng bộ có checkpoint. Cần cân bằng giữa invariant nghiệp vụ, hiệu năng, khả năng retry và mức chấp nhận thành công một phần.
+Often it is better to split into **smaller batches with partial outcomes** or checkpointed async jobs. Balance business invariants, performance, retryability, and tolerance for partial success.
 
-### 4.2. Partial success cũng cần ranh giới nguyên tử rõ
+### 4.2. Partial Success Still Needs Clear Atomic Boundaries
 
-Với batch có phần tử độc lập, có thể công bố:
+For batches with independent elements, you might publish:
 
-> Mỗi item được áp dụng nguyên tử trong phạm vi giao dịch của chính item đó. Một item thất bại không rollback các item đã thành công. Response chứa kết quả cho từng client_ref, và client có thể retry riêng item thất bại theo chính sách idempotency.
+> Each item is applied atomically within that item's own transaction scope. One item failing does not roll back previously succeeded items. The response reports outcomes per `client_ref`, and clients may retry failed items individually under the idempotency policy.
 
-Nếu hai item cùng sửa một tài nguyên, việc xử lý “độc lập” có thể xung đột theo thứ tự thực hiện. Hợp đồng cần quy định **thứ tự**, **khả năng xử lý song song** và **điều kiện xung đột**; không để client mặc định batch được xử lý tuần tự theo thứ tự JSON nếu server chưa hứa điều đó.
+If two items in one batch touch the same resource, “independent” processing can conflict by execution order. Contracts must specify **ordering**, **parallelism**, and **conflict rules**; never let clients assume sequential JSON order unless promised.
 
-## 5. Khi thao tác trải qua nhiều database hoặc nhiều service
+## 5. When Operations Span Multiple Databases or Services
 
-Ví dụ Checkout Service phải gọi Inventory Service và Payment Service; mỗi bên có database, thời gian phản hồi và chính sách retry riêng. Transaction trong Order Database **không bao trùm tự động** các database còn lại. Một request có thể tạo thay đổi theo thứ tự:
+Suppose Checkout Service calls Inventory Service and Payment Service; each owns its own DB, latency profile, and retry policy. An Order DB transaction **does not automatically span** the other DBs. A request may mutate state in order:
 
 ~~~text
-1. Tạo checkout trong Order Database           -> thành công
-2. Giữ hàng trong Inventory Database           -> thành công
-3. Gửi lệnh thu tiền tới Payment Provider       -> timeout
-4. Gửi xác nhận cho khách                      -> chưa được thực hiện
+1. Create checkout in Order Database           -> succeeded
+2. Reserve stock in Inventory Database         -> succeeded
+3. Send charge command to Payment Provider     -> timeout
+4. Send customer confirmation                  -> not yet executed
 ~~~
 
-Nếu không nhận response ở bước 3, hệ thống **không biết chỉ từ timeout** rằng nhà cung cấp đã thu tiền hay chưa. Việc gọi rollback ở Order Database chỉ hoàn nguyên những thay đổi **còn nằm trong transaction của database đó**; nó không tự hoàn nguyên việc giữ hàng hoặc thu tiền bên ngoài.
+If step 3 misses a response, the system **cannot tell from timeout alone** whether the provider charged. Rolling back Order Database reverts only changes **inside that DB's transaction**; it does not revert external stock holds or bank charges.
 
-### 5.1. So sánh các chiến lược
+### 5.1. Strategy Comparison
 
-| Chiến lược | Nguyên tắc | Ưu điểm | Chi phí và giới hạn |
+| Strategy | Principle | Advantages | Costs and limits |
 | --- | --- | --- | --- |
-| **Một transaction DB cục bộ** | Thực hiện các thay đổi cần all-or-nothing cùng ranh giới DB | Dễ diễn đạt invariant và rollback | Không bao trùm hệ thống ngoài |
-| **Saga / workflow có trạng thái** | Nhiều bước commit cục bộ; lỗi được xử lý bằng hành động bù trừ và phục hồi | Phù hợp nhiều service độc lập | Có trạng thái trung gian, bù trừ có thể lỗi |
-| **Transactional outbox** | Ghi thay đổi nghiệp vụ và thông điệp cần phát trong cùng DB transaction | Giảm nguy cơ DB commit nhưng quên phát event | Consumer vẫn phải xử lý thông điệp trùng và sai thứ tự |
-| **Distributed transaction / 2PC** | Phối hợp commit trên nhiều participant thực sự hỗ trợ giao thức | Có thể cung cấp tính nguyên tử phân tán ở phạm vi được quản lý | Độ phức tạp, chờ khóa, lỗi coordinator, khả năng hỗ trợ của participant |
-| **Asynchronous job + trạng thái** | Tiếp nhận yêu cầu rồi thực hiện, quan sát và đối soát các bước sau | Tránh giữ HTTP request và khóa lâu | Client phải theo dõi kết quả, chấp nhận eventual completion |
+| **Single local DB transaction** | Execute all-or-nothing changes within one DB boundary | Easy invariants and rollbacks | Does not cover external systems |
+| **Saga / stateful workflow** | Multiple local commits; failures trigger compensating actions and recovery | Fits multiple independent services | Intermediate states exist; compensation can fail |
+| **Transactional outbox** | Write business change and outbound message in same DB transaction | Eliminates DB commit forgetting event publish | Consumers still handle duplicate and out-of-order messages |
+| **Distributed transaction / 2PC** | Coordinate commit across protocol-supporting participants | Can give distributed atomicity in managed scopes | Complexity, lock waits, coordinator failures, participant support |
+| **Async job + status** | Accept request, then execute, monitor, and reconcile steps | Avoids holding HTTP requests and long locks | Clients poll outcomes, accept eventual completion |
 
-Không có chiến lược nào phù hợp cho mọi nghiệp vụ. Một database lớn có thể hỗ trợ atomicity cho nhiều bảng tốt hơn nhiều service nhỏ bị chia theo công nghệ; ngược lại, việc yêu cầu nhiều dịch vụ ngoài tham gia cùng transaction thường không khả thi. **Ranh giới dịch vụ nên xét cùng bất biến cần được bảo vệ**, không chỉ là cách tổ chức code.
+No single strategy fits every domain. One larger DB often enforces multi-table atomicity better than fragmented services; conversely, forcing external APIs into one transaction is usually impossible. **Service boundaries should align with invariants requiring protection**, not merely code layout.
 
-### 5.2. Vì sao không giữ transaction mở khi gọi HTTP ra ngoài?
+### 5.2. Why Not Hold a DB Transaction Open Across Outbound HTTP Calls?
 
-Ví dụ thiết kế dễ gặp:
+A common flawed pattern:
 
 ~~~text
 BEGIN transaction on Order Database
 UPDATE order status = pending_payment
-POST payment-provider /charge     # chờ vài giây hoặc timeout
+POST payment-provider /charge     # waits seconds or times out
 UPDATE order status = paid
 COMMIT
 ~~~
 
-Trong khoảng chờ payment provider, transaction có thể giữ khóa và kết nối DB; sự cố mạng làm thời gian kéo dài không dự đoán được. Nếu provider đã thu tiền nhưng transaction nội bộ rollback, **hai hệ thống bất đồng trạng thái**. Không nên coi việc “ôm transaction quanh HTTP call” là cách biến service ngoài thành thành phần của cùng một transaction.
+While waiting on the payment provider, the transaction holds DB locks and connections; network hiccups stretch durations unpredictably. If the provider charged yet the local transaction rolls back, **the two systems diverge**. Never wrap a DB transaction around an HTTP call pretending an external service joins that transaction.
 
-Thay vào đó, nên thiết kế một **state machine** với thao tác cục bộ ngắn, ID giao dịch có thể truy vấn, idempotency và cơ chế bù trừ hoặc đối soát.
+Instead, design a **state machine** using short local transactions, queryable transaction IDs, idempotency, and compensation or reconciliation.
 
-## 6. Transactional outbox: nối database commit với việc phát sự kiện
+## 6. Transactional Outbox: Bridging DB Commits and Event Emission
 
-Một lỗi phổ biến khi xử lý nhiều tài nguyên là:
+A classic multi-resource bug:
 
 ~~~text
-UPDATE orders SET status = 'confirmed' ...;  # DB commit thành công
-publish event OrderConfirmed ...;            # message broker lỗi
+UPDATE orders SET status = 'confirmed' ...;  # DB commits
+publish event OrderConfirmed ...;            # message broker fails
 ~~~
 
-Kết quả: đơn đã xác nhận trong DB, nhưng dịch vụ khác không nhận được sự kiện. Đảo thứ tự cũng nguy hiểm: broker nhận event trước, sau đó DB rollback, khiến consumer xử lý một sự kiện không tương ứng với trạng thái thực tế.
+Result: the order is confirmed in the DB, yet other services never hear about it. Reversing order is equally dangerous: the broker gets the event first, then the DB rolls back, leaving consumers acting on state that never existed.
 
-**Transactional outbox** ghi thay đổi nghiệp vụ và một record thông điệp dự kiến phát **trong cùng transaction của database cục bộ**:
+**Transactional outbox** records the business mutation and the intended outbound message **inside the same local DB transaction**:
 
 ~~~sql
 BEGIN;
@@ -326,8 +326,8 @@ WHERE id = :order_id
   AND tenant_id = :authorized_tenant_id
   AND status = 'draft';
 
--- Ứng dụng phải kiểm tra UPDATE thật sự tác động đúng một dòng.
--- Chỉ khi thao tác nghiệp vụ thành công mới ghi event tương ứng.
+-- Application MUST verify UPDATE affected exactly one row.
+-- Insert outbox event only when the business mutation succeeded.
 INSERT INTO outbox_events
   (event_id, aggregate_id, tenant_id, event_type, payload, created_at)
 VALUES
@@ -337,119 +337,119 @@ VALUES
 COMMIT;
 ~~~
 
-Đoạn SQL là **sơ đồ ý tưởng**, không phải một transaction hoàn chỉnh có kiểm tra số dòng: ứng dụng phải rollback nếu UPDATE không thỏa điều kiện, không được tạo outbox event cho một lần xác nhận không diễn ra. Tên cột, cách lưu payload và cơ chế khóa tùy hệ thống.
+This SQL is a **conceptual sketch**, not a full transaction with row-count validation: applications must roll back if UPDATE didn't match, never emitting outbox events for confirmations that didn't happen. Column names, payload storage, and locking vary by system.
 
-Một worker khác đọc outbox và gửi message lên broker. Nếu worker gửi thành công nhưng crash **trước khi ghi nhận đã gửi**, message có thể được phát lần nữa. Vì vậy:
+A separate worker reads the outbox and publishes to the broker. If it publishes and crashes **before marking sent**, the message will publish again. Hence:
 
-- Outbox hỗ trợ **không bỏ sót ý định phát sự kiện do commit và publish bị tách rời**, trong những giả định vận hành phù hợp.
-- Nó **không tự bảo đảm exactly-once delivery** tới mọi consumer.
-- Mỗi event cần **event_id** ổn định; consumer có thể dùng **inbox/dedup** hoặc điều kiện cập nhật để không áp dụng tác dụng phụ hai lần.
-- Với luồng có thứ tự quan trọng, cần thiết kế **aggregate version, partition key hoặc cơ chế ordering** phù hợp.
-- Đừng xóa outbox record quá sớm trước khi cơ chế phát và giám sát xác định trạng thái có thể phục hồi.
+- Outbox prevents **dropping event-emission intent across split commit/publish**, under proper operational assumptions.
+- It **does not guarantee exactly-once delivery** to consumers.
+- Every event needs a stable **`event_id`**; consumers use **inboxes/dedup** or conditional updates to avoid applying side effects twice.
+- For ordering-sensitive flows, design **aggregate versions, partition keys, or ordering mechanisms**.
+- Never purge outbox records before delivery and monitoring confirm recoverable state.
 
-### 6.1. Bảo đảm ở ranh giới nào?
+### 6.1. At Which Boundary Is Atomicity Guaranteed?
 
-Trong ví dụ trên, **order status và outbox record** commit cùng nhau trong Order Database. Nhưng **việc giao thông điệp tới broker** xảy ra sau commit. Consumer có thể cập nhật dữ liệu nhiều giây sau, và có thể thấy event lặp. Đây là một hợp đồng nhất quán cuối cùng (*eventual consistency*) giữa các dịch vụ, không phải một transaction nguyên tử xuyên toàn hệ thống.
+Here **order status and the outbox row** commit together in the Order Database. Yet **broker delivery** happens post-commit. Consumers may update seconds later and may observe duplicates. This is an **eventual consistency** contract across services, not a single system-wide atomic transaction.
 
-## 7. Saga: tiến trình nhiều bước và bù trừ
+## 7. Sagas: Multi-Step Workflows and Compensation
 
-**Saga** biểu diễn một chuỗi giao dịch cục bộ. Sau mỗi bước thành công, hệ thống chuyển sang bước tiếp theo. Nếu bước sau không thể hoàn thành, một hoặc nhiều **compensating action** cố đưa hệ thống về trạng thái nghiệp vụ chấp nhận được.
+A **Saga** models a sequence of local transactions. After each succeeds, the workflow advances. If a later step fails, **compensating actions** attempt to return the system to an acceptable business state.
 
-Ví dụ:
+Example:
 
 ~~~mermaid
 stateDiagram-v2
     [*] --> Requested
-    Requested --> StockReserved: Giữ tồn kho thành công
-    Requested --> Rejected: Không đủ hàng
-    StockReserved --> PaymentPending: Gửi yêu cầu thanh toán
-    PaymentPending --> Completed: Thanh toán xác nhận
-    PaymentPending --> PaymentUnknown: Timeout/chưa biết kết quả
-    PaymentPending --> ReleasingStock: Thanh toán thất bại rõ ràng
-    PaymentUnknown --> Completed: Đối soát: đã thanh toán
-    PaymentUnknown --> ReleasingStock: Đối soát: chưa thanh toán
-    ReleasingStock --> Cancelled: Hoàn trả giữ hàng thành công
-    ReleasingStock --> RecoveryRequired: Bù trừ cần retry/can thiệp
+    Requested --> StockReserved: Stock reservation succeeded
+    Requested --> Rejected: Insufficient stock
+    StockReserved --> PaymentPending: Send payment request
+    PaymentPending --> Completed: Payment confirmed
+    PaymentPending --> PaymentUnknown: Timeout / outcome unclear
+    PaymentPending --> ReleasingStock: Payment definitively failed
+    PaymentUnknown --> Completed: Reconcile: paid
+    PaymentUnknown --> ReleasingStock: Reconcile: unpaid
+    ReleasingStock --> Cancelled: Stock release succeeded
+    ReleasingStock --> RecoveryRequired: Compensation needs retry/intervention
 ~~~
 
-Điểm quan trọng: **bù trừ không phải rollback vật lý của transaction trước đó**. Nếu đã gửi email, đã giao hàng hoặc đã thu phí cho đối tác, “hoàn tác” có thể là một **sự kiện mới** (gửi email đính chính, tạo hoàn tiền, yêu cầu thu hồi vận chuyển) và có thể mất thời gian hoặc thất bại.
+Key insight: **compensation is not a physical rollback of an earlier transaction**. Once an email is sent, a parcel shipped, or a partner charged, “undoing” is a **new business event** (sending a correction email, creating a refund, requesting shipment recall) that takes time and can itself fail.
 
-### 7.1. Cần thiết kế trạng thái trung gian có ý nghĩa
+### 7.1. Meaningful Intermediate States Are Essential
 
-Một checkout chưa được thanh toán không nên trả về như thể hoàn tất chỉ vì đã tạo record. Có thể có các trạng thái:
+An unpaid checkout must not report completion merely because a record exists. States may include:
 
-| Trạng thái | Ý nghĩa công bố | Hành động phù hợp |
+| State | Published meaning | Appropriate action |
 | --- | --- | --- |
-| **requested** | Đã nhận ý định checkout | Đợi xử lý hoặc xem trạng thái |
-| **stock_reserved** | Đã giữ hàng trong phạm vi hệ thống kho | Chưa được coi đã thanh toán |
-| **payment_pending** | Đã gửi hoặc chuẩn bị yêu cầu thanh toán | Không tự tạo lệnh thanh toán mới |
-| **payment_unknown** | Không xác định kết quả thanh toán do timeout | Tra cứu provider/đối soát; tránh retry mù |
-| **completed** | Các điều kiện hoàn tất đã được xác nhận | Có thể hiển thị đơn thành công |
-| **compensating** | Đang hoàn tác theo nghĩa nghiệp vụ | Chưa coi là đã hủy hoàn chỉnh |
-| **cancelled** | Đã hoàn thành các bước hủy đã cam kết | Trả trạng thái cuối theo hợp đồng |
-| **recovery_required** | Không thể tự phục hồi trong giới hạn | Chuyển quy trình xử lý sự cố có kiểm soát |
+| **requested** | Checkout intent received | Wait or query status |
+| **stock_reserved** | Stock held in inventory scope | Not yet paid |
+| **payment_pending** | Payment command sent or queued | Do not blindly issue a new payment |
+| **payment_unknown** | Payment outcome uncertain after timeout | Query provider / reconcile; avoid blind retries |
+| **completed** | Completion conditions confirmed | Safe to display successful order |
+| **compensating** | Undoing in business terms | Not yet fully canceled |
+| **cancelled** | Committed cancellation steps done | Return final contractual status |
+| **recovery_required** | Automated recovery exhausted limits | Escalate to controlled incident handling |
 
-Không nhất thiết endpoint công khai mọi trạng thái nội bộ. Tuy nhiên, những trạng thái ảnh hưởng quyết định của client (ví dụ **không được gửi lại thanh toán**, hoặc **cần kiểm tra kết quả**) phải có cách biểu diễn rõ ràng.
+Endpoints need not expose every internal state. However, states affecting caller decisions (like **do not resend payment**, or **outcome needs verification**) must be clearly surfaced.
 
-### 7.2. Orchestration và choreography
+### 7.2. Orchestration vs. Choreography
 
-Hai cách tổ chức saga thường gặp:
+Two common saga styles:
 
-- **Orchestration:** một bộ điều phối giữ trạng thái workflow và chỉ định bước tiếp theo. Dễ tập trung quyết định và tra cứu trạng thái, nhưng coordinator phải bền vững và có khả năng phục hồi.
-- **Choreography:** các service phản ứng với event của nhau theo hợp đồng. Giảm điều phối tập trung, nhưng luồng tổng thể dễ khó quan sát và phụ thuộc vào version/order của event.
+- **Orchestration:** a coordinator holds workflow state and commands next steps. Centralizes decisions and status tracking, though the coordinator must be durable and recoverable.
+- **Choreography:** services react to each other's events per contract. Reduces central coordination, yet global flow becomes harder to observe and sensitive to event versioning/ordering.
 
-Không nên chọn chỉ dựa trên tên mô hình. Cần trả lời ai chịu trách nhiệm **timeout**, **bù trừ**, **idempotency**, **quyết định đã hoàn tất** và **xử lý khi consumer không hoạt động**. Một workflow không có bên chịu trách nhiệm cuối cùng rất khó bảo đảm tính nhất quán khi lỗi.
+Never pick by buzzword alone. Answer who owns **timeouts**, **compensation**, **idempotency**, **completion criteria**, and **dead-consumer handling**. A workflow with no clear end-to-end owner struggles to stay consistent on failures.
 
-### 7.3. Một compensating action cũng cần idempotency
+### 7.3. Compensating Actions Also Need Idempotency
 
-Ví dụ lệnh **release-reservation** có thể được gọi lặp do worker retry. Nếu mỗi lần lặp đều cộng tồn kho mà không kiểm tra reservation ID và trạng thái, lần bù trừ thứ hai làm tăng tồn kho sai.
+For instance, **release-reservation** may be retried by a worker. If every attempt increments inventory without checking reservation ID and status, a second compensation falsely inflates stock.
 
-Thiết kế tốt là mỗi reservation có **ID ổn định** và state machine riêng; thao tác release chỉ chuyển reservation từ **active** sang **released** một lần, với điều kiện nguyên tử, rồi điều chỉnh tồn kho tương ứng trong cùng transaction cục bộ. Nếu đã released, việc nhận lại lệnh cũ không được cộng tồn kho thêm lần nữa.
+Good design gives each reservation a **stable ID** and its own state machine; releasing transitions the reservation from **active** to **released** once via atomic preconditions, adjusting stock in the same local transaction. Once released, duplicate release commands never add stock again.
 
-## 8. Có nên dùng distributed transaction và two-phase commit?
+## 8. Should You Use Distributed Transactions and Two-Phase Commit?
 
-Một số cơ sở dữ liệu hoặc middleware hỗ trợ giao thức **two-phase commit (2PC)** để điều phối transaction trên nhiều participant tương thích. Ý tưởng rút gọn:
+Some databases and middleware support **two-phase commit (2PC)** to coordinate transactions across compatible participants. Briefly:
 
-1. **Prepare:** mỗi participant kiểm tra khả năng commit và giữ trạng thái cần thiết.
-2. **Commit/abort:** coordinator ra quyết định chung và các participant hoàn tất theo giao thức.
+1. **Prepare:** each participant verifies commit readiness and holds required locks/state.
+2. **Commit/abort:** the coordinator decides globally and participants finalize per protocol.
 
-Nếu được hỗ trợ và triển khai đúng trong phạm vi rõ ràng, cơ chế này có thể cung cấp atomicity phân tán. Nhưng không phải mọi service hoặc API HTTP đều tham gia được, và việc coordinator hoặc mạng bị lỗi có thể làm participant phải chờ quyết định, tiêu tốn tài nguyên hoặc tạo khó khăn vận hành.
+When supported and properly deployed in a well-defined scope, 2PC offers distributed atomicity. Yet not all services or HTTP APIs can participate, and coordinator or network outages leave participants blocked awaiting decisions, tying up resources and complicating operations.
 
-**Không thể đơn giản đặt một HTTP POST thanh toán bên ngoài vào 2PC** nếu nhà cung cấp không hỗ trợ giao thức transaction tương ứng. Cũng không nên khẳng định “microservices luôn không thể dùng 2PC”: tính khả thi phụ thuộc participant, hạ tầng và mục tiêu hệ thống.
+**You cannot simply drop an external payment HTTP POST into 2PC** if the provider lacks the transaction protocol. Nor should you claim “microservices can never use 2PC”: feasibility depends on participants, infrastructure, and system goals.
 
-### 8.1. Tiêu chí lựa chọn ranh giới
+### 8.1. Boundary Selection Criteria
 
-| Câu hỏi | Nếu câu trả lời là “có” |
+| Question | If “yes” |
 | --- | --- |
-| Các thay đổi cùng ở một database, cần ràng buộc mạnh? | Ưu tiên transaction cục bộ khi phù hợp |
-| Các participant hỗ trợ distributed commit thực sự? | Có thể đánh giá 2PC cùng chi phí, tính sẵn sàng và phục hồi |
-| Có payment provider/email/service ngoài không thể rollback? | Cần workflow trạng thái, idempotency, bù trừ hoặc đối soát |
-| Kết quả cuối có thể đến sau vài giây/phút? | Thiết kế tác vụ bất đồng bộ và status resource |
-| Các phần tử batch độc lập và số lượng lớn? | Xem xét partial success, chunking và checkpoint |
-| Một lỗi giữa các bước không thể chấp nhận về nghiệp vụ? | Thiết kế lại ranh giới sở hữu dữ liệu hoặc quy trình; không chỉ thêm retry |
+| Changes sit in one DB needing strong constraints? | Prefer local transactions where feasible |
+| Participants genuinely support distributed commit? | Evaluate 2PC against cost, availability, and recovery |
+| External payment/email/services cannot roll back? | Use stateful workflows, idempotency, compensation, or reconciliation |
+| Final outcome takes seconds/minutes? | Design async tasks and status resources |
+| Batch items are large and independent? | Consider partial success, chunking, and checkpoints |
+| Mid-workflow failure is unacceptable to domain? | Redesign data ownership boundaries or processes; don't just add retries |
 
-**Ưu tiên độ đơn giản của ranh giới thật sự cần bảo vệ.** Tránh biến mọi thao tác thành distributed transaction vì muốn “một request trông thật atomic” trong khi nhu cầu nghiệp vụ chỉ là biết trạng thái và không nhân đôi side effect.
+**Favor simplicity at the boundary that actually needs protection.** Avoid turning everything into a distributed transaction just to make “one request look atomic” when business really needs clear status and non-duplicate side effects.
 
-## 9. Công bố hợp đồng HTTP tương ứng với ranh giới thực thi
+## 9. Publishing HTTP Contracts Matching Execution Boundaries
 
-HTTP status mô tả kết quả xử lý request ở tầng giao thức. Nó **không tự động nói toàn bộ các dịch vụ phụ trợ đã commit cùng nhau**. API cần mô tả chính xác **khi nào một response được trả** và **điều gì đã được hoàn tất tại thời điểm đó**.
+HTTP statuses describe protocol-level request outcomes. They **do not imply all backing services committed together**. APIs must specify **when responses are sent** and **what is complete at that moment**.
 
-| Trường hợp | Hướng response thường gặp | Điều client được phép kết luận |
+| Case | Common response approach | What clients may conclude |
 | --- | --- | --- |
-| Tạo tài nguyên đã commit thành công | **201 Created**, Location nếu thích hợp | Tài nguyên đã được tạo theo hợp đồng của endpoint |
-| Yêu cầu hợp lệ đã được nhận để xử lý sau | **202 Accepted** và cách theo dõi trạng thái | Server đã tiếp nhận; kết quả nghiệp vụ cuối **chưa được bảo đảm** |
-| Thao tác đồng bộ đã hoàn thành | **200 OK** hoặc **204 No Content** theo thiết kế | Phần công việc được cam kết hoàn thành, không mặc nhiên bao gồm mọi hiệu ứng ngoài ranh giới |
-| Validation thất bại trước khi ghi | **400** hoặc **422** theo chính sách | Request bị từ chối; cam kết side effect phụ thuộc hợp đồng nguyên tử |
-| Xung đột trạng thái hoặc version ứng dụng | **409 Conflict** nếu phù hợp | Cần đọc lại trạng thái hoặc quyết định lại thao tác |
-| HTTP If-Match không thỏa tại URI đích | **412 Precondition Failed** | Không thực hiện thay đổi có điều kiện như yêu cầu |
-| Chưa thể xử lý vì dịch vụ phụ thuộc hỏng | **503 Service Unavailable** hoặc lỗi được định nghĩa | Không suy ra rollback toàn hệ thống chỉ từ mã 5xx |
-| Batch từng phần | **200** với kết quả item, hoặc thiết kế khác rõ ràng | Phải đọc trạng thái mỗi item; không suy ra tất cả thành công |
+| Resource creation committed successfully | **201 Created**, Location if applicable | Resource exists per endpoint contract |
+| Valid request accepted for later work | **202 Accepted** and status tracking path | Server accepted it; final business outcome **not yet guaranteed** |
+| Synchronous operation finished | **200 OK** or **204 No Content** per design | Promised work done; not automatically effects outside boundary |
+| Validation failed before writing | **400** or **422** per policy | Rejected; side-effect guarantee depends on atomic contract |
+| State or application-version conflict | **409 Conflict** where appropriate | Re-read state or revise operation |
+| HTTP If-Match unsatisfied at target URI | **412 Precondition Failed** | Conditional edit did not execute |
+| Unable to process due to dependency outage | **503 Service Unavailable** or defined error | Never infer whole-system rollback from 5xx alone |
+| Partial batch | **200** with per-item results, or clear alternative | Must inspect every item status; never assume all succeeded |
 
-Các ví dụ trên là **gợi ý thiết kế**, không phải ánh xạ bắt buộc cho mọi tình huống nghiệp vụ. Đặc biệt, **202 chỉ báo đã được chấp nhận để xử lý**, không phải thanh toán đã thành công. **504 Gateway Timeout** hoặc client timeout cũng không có nghĩa operation đã rollback: một dịch vụ phía sau có thể đã commit nhưng chưa gửi được response.
+These are **design suggestions**, not rigid mappings for every domain. Specifically, **202 only signals acceptance for processing**, not payment success. **504 Gateway Timeout** or client timeouts likewise do not imply rollback: a downstream service may have committed before failing to return a response.
 
-### 9.1. Ví dụ API bất đồng bộ công bố ranh giới
+### 9.1. Example Async API Publishing Boundaries
 
-Client gửi:
+Client sends:
 
 ~~~http
 POST /v1/checkouts HTTP/1.1
@@ -462,7 +462,7 @@ Content-Type: application/json
 }
 ~~~
 
-Server **ghi nhận công việc bền vững trong ranh giới đã định nghĩa**, rồi có thể trả:
+Server **durably records work within the defined boundary**, then returns:
 
 ~~~http
 HTTP/1.1 202 Accepted
@@ -478,14 +478,14 @@ Content-Type: application/json
 }
 ~~~
 
-Client theo dõi:
+Client polls:
 
 ~~~http
 GET /v1/operations/op_901 HTTP/1.1
 Accept: application/json
 ~~~
 
-Khi hoàn thành:
+Upon completion:
 
 ~~~json
 {
@@ -500,7 +500,7 @@ Khi hoàn thành:
 }
 ~~~
 
-Một kết quả cuối thất bại có thể là:
+A terminal failure outcome might be:
 
 ~~~json
 {
@@ -508,7 +508,7 @@ Một kết quả cuối thất bại có thể là:
   "status": "failed",
   "error": {
     "code": "PAYMENT_DECLINED",
-    "message": "Thanh toán không được chấp nhận."
+    "message": "Payment was declined."
   },
   "compensation": {
     "status": "completed"
@@ -516,45 +516,45 @@ Một kết quả cuối thất bại có thể là:
 }
 ~~~
 
-**Đây là schema tự định nghĩa của API ví dụ**, không phải định dạng bất đồng bộ chuẩn bắt buộc. Một operation có thể có trạng thái **compensating**, **recovery_required** hoặc **pending_confirmation** trước khi kết thúc; hợp đồng cần liệt kê giá trị và cách client xử lý giá trị mới hoặc chưa biết.
+**This is a custom schema for the example API**, not a mandatory async standard. Operations may pass through **compensating**, **recovery_required**, or **pending_confirmation** before finishing; contracts must list values and explain how clients handle new or unrecognized statuses.
 
-### 9.2. Xác định “đã tiếp nhận” phải bền ở mức nào
+### 9.2. How Durable Must “Accepted” Be?
 
-Nếu API trả 202 ngay sau khi đẩy job vào **hàng đợi chỉ lưu ở bộ nhớ**, nhưng node crash khiến job mất, chữ **Accepted** có thể gây kỳ vọng quá cao. Hợp đồng nên nêu server lưu operation ở đâu, có thể truy vấn lại sau restart hay không, thời hạn lưu trạng thái, cách phục hồi khi queue/broker lỗi và liệu có thể hoàn tất sau khi request HTTP kết thúc.
+If an API returns 202 right after pushing to an **in-memory-only queue**, and a node crash drops the job, **Accepted** sets misleading expectations. Contracts should clarify where operations persist, whether they remain queryable across restarts, status retention, recovery on broker errors, and completion guarantees after the HTTP call closes.
 
-Không nhất thiết công bố chi tiết nội bộ của database, nhưng **độ tin cậy quan sát được** phải rõ: một operation ID đã trả có tiếp tục truy vấn được không? Nếu job bị từ chối ở tầng downstream, client nhận trạng thái gì và ai có trách nhiệm retry?
+You needn't expose DB internals, yet **observable reliability** must be clear: will a returned operation ID remain queryable? If rejected downstream, what status does the client see and who retries?
 
-### 9.3. Timeout không có nghĩa là không commit
+### 9.3. Timeout Does Not Mean Uncommitted
 
 ~~~mermaid
 sequenceDiagram
     participant C as Client
     participant API as API
     participant DB as Database
-    C->>API: POST tạo thao tác, Idempotency-Key K
-    API->>DB: COMMIT thay đổi và operation K
-    DB-->>API: Commit thành công
-    Note over API,C: Kết nối đứt trước khi response tới client
-    C--xAPI: Timeout hoặc mất kết nối
-    C->>API: Retry cùng K theo hợp đồng
-    API->>DB: Tra cứu K và trạng thái ghi nhận
-    DB-->>API: Operation đã tồn tại
-    API-->>C: Trả kết quả hoặc trạng thái của cùng operation
+    C->>API: POST create operation, Idempotency-Key K
+    API->>DB: COMMIT changes and operation K
+    DB-->>API: Commit succeeded
+    Note over API,C: Connection drops before response reaches client
+    C--xAPI: Timeout or disconnect
+    C->>API: Retry same K per contract
+    API->>DB: Look up K and recorded state
+    DB-->>API: Operation already exists
+    API-->>C: Return result or status of the same operation
 ~~~
 
-Với **POST tạo thanh toán**, request thứ hai **không được mặc nhiên tạo thanh toán thứ hai**. Idempotency key và trạng thái lưu bền giúp client gửi lại cùng ý định mà không lặp tác dụng phụ, trong phạm vi và thời hạn hợp đồng.
+For **POST creating a payment**, the second request **must never automatically create a second payment**. Idempotency keys and durable states let clients resend the same intent without repeating side effects within contractual scope and TTL.
 
-## 10. Thiết kế idempotency bên cạnh tính nguyên tử
+## 10. Designing Idempotency Alongside Atomicity
 
-Nếu endpoint có thể được retry, một **idempotency record** có thể dùng khóa:
+If an endpoint is retryable, an **idempotency record** may key by:
 
 ~~~text
 (authenticated_client_id, tenant_id, operation_name, idempotency_key)
 ~~~
 
-Record lưu thêm **fingerprint của tham số nghiệp vụ**, **operation ID**, **trạng thái xử lý** và **kết quả đã ghi nhận**. Cần định nghĩa fingerprint sao cho không phụ thuộc các trường thay đổi không liên quan, nhưng đủ phát hiện client dùng lại cùng key cho ý định khác.
+The record also stores a **fingerprint of business parameters**, **operation ID**, **processing state**, and **recorded outcome**. Define fingerprints to ignore irrelevant headers while catching reuse of the same key for a different intent.
 
-Một mô hình tối giản:
+A minimal model:
 
 ~~~json
 {
@@ -568,20 +568,20 @@ Một mô hình tối giản:
 }
 ~~~
 
-**sha256-placeholder** chỉ minh họa fingerprint, không phải hash hợp lệ. Với dữ liệu nhạy cảm hoặc entropy thấp, không tự coi hash đơn thuần là dữ liệu công khai an toàn; record cần nằm trong hệ thống có phân quyền phù hợp.
+**sha256-placeholder** only illustrates a fingerprint, not a real hash. For sensitive or low-entropy data, never assume plain hashes are safe to expose publicly; protect records with proper authorization.
 
-Hợp đồng phải quy định:
+Contracts must specify:
 
-- Một key đại diện cho **một ý định nghiệp vụ** và được giữ nguyên khi retry cùng ý định.
-- **Cùng key, cùng payload** nhận lại trạng thái/kết quả của operation cũ thay vì tạo side effect mới.
-- **Cùng key, payload khác** bị từ chối rõ ràng, ví dụ 409 theo quy ước API.
-- **Key đang processing** có hành vi rõ (trả operation ID hoặc báo đang xử lý), không khởi chạy song song một bản khác.
-- Thời hạn lưu record và hậu quả khi key hết hạn; giao dịch tài chính có thể cần ràng buộc nghiệp vụ lâu dài hơn TTL ở API.
-- Client, tenant và operation là một phần phạm vi định danh; không để hai tenant cùng key nhận kết quả của nhau.
+- One key represents **one business intent** and stays identical across retries of that intent.
+- **Same key, same payload** returns the prior operation's status/result rather than creating new side effects.
+- **Same key, different payload** is rejected clearly, e.g., 409 per API convention.
+- **Processing keys** have clear behavior (return operation ID or in-progress error), never launching a parallel copy.
+- Record retention window and post-expiry behavior; financial operations often need durable business constraints outliving API TTLs.
+- Client, tenant, and operation belong to the identity scope; two tenants using the same key must never see each other's outcomes.
 
-### 10.1. Claim operation phải nguyên tử
+### 10.1. Claiming Operations Must Be Atomic
 
-Hai request cùng key có thể đến đồng thời hai node. Không nên thực hiện:
+Two same-key requests can hit two nodes simultaneously. Never do:
 
 ~~~text
 if not found(idempotency_key):
@@ -589,238 +589,238 @@ if not found(idempotency_key):
     save(idempotency_key)
 ~~~
 
-Vì cả hai node có thể cùng đọc “chưa có” trước khi tạo payment. Cần **unique constraint** hoặc thao tác ghi có điều kiện nguyên tử cho idempotency record trước khi quyết định thực thi. Nhưng **ghi idempotency record trước side effect** lại tạo tình huống crash giữa hai bước; cần trạng thái processing và quy trình phục hồi, hoặc thiết kế commit cùng transaction cục bộ khi có thể.
+Both nodes can read “not found” before creating payments. Use a **unique constraint** or atomic conditional write on the idempotency record before executing. Yet **writing the idempotency record before side effects** opens a crash gap between steps; design processing states and recovery workflows, or commit in the same local transaction where possible.
 
-Việc request đã có idempotency key **không tự bảo đảm side effect ở nhà cung cấp ngoài thực hiện đúng một lần**. Khi gọi payment provider, nên dùng ID hoặc idempotency key mà chính provider hỗ trợ và có cơ chế tra cứu/đối soát kết quả; không tự tạo lệnh mới khi timeout nếu chưa biết kết quả.
+Carrying an idempotency key **does not automatically ensure an external provider's side effect executes once**. When calling a payment provider, pass the provider's own supported ID or idempotency key and implement status lookup/reconciliation; never spawn a fresh charge on timeout without checking outcome.
 
-### 10.2. Hành vi retry theo tác vụ
+### 10.2. Retry Behavior by Task Type
 
-| Loại tác vụ | Hướng retry khi timeout | Điều kiện |
+| Task type | Retry guidance on timeout | Conditions |
 | --- | --- | --- |
-| GET thuần đọc | Thường có thể retry có giới hạn | Server/khách chịu được tải, có timeout/backoff |
-| PATCH với If-Match | Có thể đọc lại, quyết định theo ETag/version mới | Không tự bỏ precondition hoặc ghi đè bản mới |
-| POST tạo đơn | Retry với cùng Idempotency-Key nếu API hỗ trợ | Record và kết quả trùng có phạm vi rõ |
-| POST thu tiền | Tra cứu payment ID và dùng cơ chế chống trùng của payment provider | Tránh thu tiền hai lần |
-| Batch partial | Retry các item thất bại theo ID/key riêng | Không tạo lại item đã thành công |
-| Saga đang compensating | Không tự khởi chạy checkout khác | Theo dõi trạng thái và chính sách bù trừ |
+| Pure-read GET | Usually safe for bounded retries | Server/client tolerate load, timeouts/backoff apply |
+| PATCH with If-Match | Re-read, decide atop new ETag/version | Never drop preconditions or overwrite newer state |
+| Order-creating POST | Retry with same Idempotency-Key if API supports | Record and duplicate rules clearly scoped |
+| Payment-charging POST | Look up payment ID and use provider deduplication | Prevent double charging |
+| Partial batch | Retry only failed items by dedicated ID/key | Do not recreate already-succeeded items |
+| Compensating saga | Never launch another checkout | Monitor workflow state and compensation policy |
 
-Không phải mọi 5xx đều có thể retry an toàn; lỗi có thể lặp do dữ liệu, cấu hình hoặc đối tác không sẵn sàng. Nên có số lần retry tối đa, exponential backoff, jitter, deadline và khả năng báo lỗi cuối cùng.
+Not every 5xx is safe to retry; errors may persist due to bad data, config, or partner outages. Enforce max retries, exponential backoff, jitter, deadlines, and terminal failure reporting.
 
-## 11. Đồng thời và nhất quán khi nhiều tài nguyên liên quan
+## 11. Concurrency and Consistency When Multiple Related Resources Interact
 
-Một request có thể cập nhật nhiều tài nguyên **ngay trong cùng database**, nhưng nếu nhiều request cùng chạy, bất biến liên tài nguyên có thể bị vi phạm nếu transaction isolation hoặc cơ chế khóa không phù hợp.
+A single request may mutate multiple resources **even inside one database**, yet under concurrency cross-resource invariants can still break if transaction isolation or locking is inadequate.
 
-### 11.1. Ví dụ chuyển điểm giữa hai ví
+### 11.1. Example Transferring Points Between Two Wallets
 
-Giả sử hai ví loyalty A và B cùng một database. Một thao tác chuyển 100 điểm cần:
+Suppose loyalty wallets A and B share one database. Transferring 100 points requires:
 
-1. Xác định đúng hai ví trong phạm vi tenant được phép.
-2. Bảo đảm ví A có đủ điểm.
-3. Trừ A và cộng B **trong cùng transaction**.
-4. Ghi ledger/transaction ID giúp truy vết và ngăn thực thi trùng.
+1. Resolving both wallets within the authorized tenant scope.
+2. Ensuring wallet A holds enough points.
+3. Debiting A and crediting B **in the same transaction**.
+4. Recording a ledger/transaction ID for traceability and duplicate prevention.
 
-Nếu hai request cùng trừ điểm từ A, đọc trước rồi ghi sau không có kiểm soát có thể gây âm điểm hoặc mất cập nhật. Cần dùng **conditional update hoặc khóa phù hợp**, giữ thứ tự khóa nhất quán để giảm deadlock, và kiểm tra affected rows. Nếu chuyển điểm vượt tenant hoặc được phép chuyển giữa các tổ chức, hợp đồng phải công bố kiểm soát quyền/ledger và quy tắc đối soát.
+If two requests simultaneously deduct from A, unguarded read-then-write causes negative balances or lost updates. Use **conditional updates or proper locking**, maintain consistent lock ordering to minimize deadlocks, and inspect affected rows. If cross-tenant or cross-organization transfers are permitted, publish permission/ledger controls and reconciliation rules.
 
-### 11.2. Lost update và write skew
+### 11.2. Lost Updates and Write Skew
 
-- **Lost update:** hai request cùng đọc version cũ rồi ghi; một thay đổi bị che bởi request kia. Dùng optimistic version/ETag hoặc khóa phù hợp.
-- **Write skew:** hai transaction đọc một điều kiện chung rồi cập nhật các hàng khác nhau, khiến invariant tổng hợp bị vi phạm ở một số mức isolation. Ví dụ quy tắc “luôn có ít nhất một người trực” nhưng hai người đồng thời xin nghỉ sau khi cùng thấy người còn lại đang trực. Cần isolation/locking/constraint phù hợp với invariant.
-- **Deadlock:** hai transaction khóa nhiều tài nguyên theo thứ tự khác nhau. Hệ quản trị có thể hủy một transaction; API cần retry an toàn hoặc báo xung đột, không bỏ qua lỗi rồi trả thành công.
+- **Lost update:** two requests read an old version and write; one edit masks the other. Use optimistic versions/ETags or locks.
+- **Write skew:** two transactions read a shared condition and update different rows, violating a composite invariant under certain isolation levels. Example: rule “at least one on-call engineer” broken when two engineers simultaneously request leave after seeing each other on call. Use isolation/locking/constraints matching the invariant.
+- **Deadlock:** two transactions lock multiple resources in opposite orders. The DBMS aborts one; the API must safely retry or report conflict, never ignoring the error and returning success.
 
-**Atomicity của từng transaction không đồng nghĩa tất cả transaction chạy như một thứ tự tuần tự.** Mức cô lập, cấu trúc dữ liệu và cơ chế điều kiện ghi quyết định có bảo vệ được invariant dưới đồng thời hay không.
+**Transaction atomicity does not mean all transactions execute serially.** Isolation levels, data layout, and write preconditions determine whether invariants survive concurrency.
 
-### 11.3. Một phản hồi thành công không bảo đảm mọi hệ thống đọc thấy ngay
+### 11.3. A Successful Response Does Not Mean All Readers See It Immediately
 
-Sau khi Order Service commit, Search Index hoặc Reporting Service có thể cập nhật chậm hơn. Nếu client ngay lập tức gọi API tìm kiếm, chưa chắc đã thấy đơn mới. Điều này có thể đúng với hợp đồng **eventual consistency**, nhưng dễ gây hiểu lầm nếu chưa được công bố.
+After the Order Service commits, a Search Index or Reporting Service may lag. Immediate search queries might miss the new order. That fits an **eventual consistency** contract, yet surprises consumers if undocumented.
 
-Cần trả lời:
+Answer:
 
-- Endpoint **GET theo ID** có hỗ trợ *read-your-writes* sau response thành công không?
-- Endpoint tìm kiếm và báo cáo có dữ liệu từ replica hoặc index cập nhật trễ không?
-- Có cơ chế phiên bản hoặc checkpoint để client **đợi cho đến khi projection bắt kịp** không?
-- Độ trễ có giới hạn cam kết, cảnh báo và cách xử lý khi vượt ngưỡng không?
-- Nếu client thấy các trạng thái khác nhau ở các endpoint, nguồn nào là **source of truth**?
+- Does **GET by ID** guarantee *read-your-writes* after a successful response?
+- Do search and reporting endpoints read from lagging replicas or indexes?
+- Is there a version token or checkpoint letting clients **wait until projections catch up**?
+- Are there latency SLOs, alerts, and threshold-breach policies?
+- When endpoints show differing states, which is the **source of truth**?
 
-Đừng tự khẳng định mọi cách đọc đều nhất quán tức thời chỉ vì một transaction trong hệ thống ghi đã commit.
+Never claim all reads are immediately consistent merely because the write-side transaction committed.
 
-## 12. Những trường hợp biên khiến hợp đồng nguyên tử bị hiểu sai
+## 12. Edge Cases Where Atomic Contracts Are Misunderstood
 
-### 12.1. Một request gồm nhiều tài nguyên nhưng không cùng nguồn dữ liệu
+### 12.1. One Request Touching Resources Outside the Same Data Store
 
-Ví dụ endpoint cập nhật hồ sơ khách hàng và tạo file hợp đồng:
+Example: an endpoint updating a customer profile and uploading a contract file:
 
 ~~~text
-UPDATE customer trong database -> commit
-Upload file lên object storage -> thất bại
+UPDATE customer in database -> commit
+Upload file to object storage -> fails
 ~~~
 
-Nếu API hứa “cả hồ sơ và file được lưu cùng nhau” nhưng không có cơ chế điều phối/khôi phục, lời hứa đó không được bảo đảm. Có thể thiết kế:
+If the API promises “both profile and file save together” without coordination/recovery, that promise breaks. Designs include:
 
-- Lưu trạng thái **pending_document**, upload bất đồng bộ và chỉ công bố **ready** khi file có thể tải.
-- Lưu trước object ở vùng tạm, kiểm tra, ghi database rồi có quy trình **garbage collection** cho object mồ côi nếu DB thất bại.
-- Dùng workflow có ID rõ và hỗ trợ xóa/cập nhật bù trừ, biết rằng thao tác object storage có thể có độ trễ và chính sách lưu riêng.
+- Persist **pending_document**, upload asynchronously, and expose **ready** only once downloadable.
+- Stage the object temporarily first, verify, write DB, and run **garbage collection** on orphaned objects if DB fails.
+- Use a tracked workflow ID supporting compensating deletes/updates, accounting for object-storage latency and retention policies.
 
-Không nên xem **file tồn tại** và **metadata DB đã commit** là một sự kiện nguyên tử nếu hai hệ thống độc lập không cùng giao thức transaction.
+Never treat **file existence** and **DB metadata commit** as one atomic event if two independent systems share no transaction protocol.
 
-### 12.2. Gửi email hoặc webhook trước commit
+### 12.2. Sending Emails or Webhooks Before Commit
 
-Nếu email “đơn hàng đã xác nhận” được gửi trước khi DB commit và sau đó transaction rollback, người dùng có thể nhận thông báo về trạng thái không có thật. Tránh phát hiệu ứng bên ngoài trước khi quyết định giao dịch cục bộ được ghi nhận bền vững. Dùng outbox hoặc cơ chế tương đương để lưu **ý định phát sau commit**, đồng thời chấp nhận và xử lý khả năng message trùng.
+If an “order confirmed” email fires before DB commit and the transaction rolls back, users receive false confirmation. Never emit external effects before local transaction decisions persist durably. Use outboxes or equivalents to record **post-commit emission intent**, while handling possible duplicates.
 
-Ngay cả khi email gửi sau commit, vẫn có trường hợp đã gửi nhưng không nhận được xác nhận từ provider, dẫn đến lần gửi lại. Cần xác định liệu có thể dedup theo notification ID, chấp nhận email trùng hiếm gặp hay dùng quy trình khác; không hứa “email gửi đúng một lần” nếu không có cơ chế phù hợp.
+Even post-commit emails can fail to return provider ACKs, prompting retries. Decide whether provider notification IDs deduplicate, rare duplicates are tolerable, or alternative workflows apply; never promise “emails sent literally once” without supporting mechanics.
 
-### 12.3. Bù trừ thất bại hoặc không thể bù trừ
+### 12.3. Compensation Fails or Is Impossible
 
-Một giao dịch đã thu tiền có thể không thể hoàn tác bằng cách xóa record. Quy trình hoàn tiền thường là **giao dịch mới**, có thời gian xử lý, phí và giới hạn của nhà cung cấp. Nếu hoàn tiền thất bại, hệ thống cần trạng thái và quy trình xử lý thật, chẳng hạn **refund_pending** hoặc **manual_review**; không được báo checkout đã hủy hoàn toàn.
+A captured payment cannot be undone by deleting a row. Refunds are **new transactions** with provider processing times, fees, and limits. If a refund fails, the system needs real states and workflows like **refund_pending** or **manual_review**; never claim checkout canceled cleanly.
 
-Trạng thái “đã bù trừ” cũng có thể chưa trả hệ thống về **đúng cùng trạng thái ban đầu**. Ví dụ giữ hàng rồi thả hàng có thể làm thay đổi thứ tự ưu tiên, chính sách phân phối hoặc lịch sử audit. Vì vậy saga cam kết **tính đúng nghiệp vụ theo quy tắc bù trừ**, không phải rollback như transaction DB.
+A “compensated” state also need not restore the **exact prior state**. Reserving and releasing stock can shift queue priorities, allocation policies, or audit trails. Sagas guarantee **business correctness per compensation rules**, not DB-transaction rollbacks.
 
-### 12.4. Một API đã trả lỗi nhưng side effect vẫn xảy ra
+### 12.4. API Returns Error Yet Side Effects Still Occurred
 
-Ví dụ payment provider xử lý thành công nhưng gateway trả 504. Nếu client tự hiểu 504 là “tiền chưa bị trừ” rồi gửi lại lệnh với key mới, có thể bị thu hai lần.
+Suppose the payment provider succeeds yet the gateway returns 504. If the client assumes 504 means “unpaid” and sends a fresh request with a new key, the customer gets double-charged.
 
-Hợp đồng cần cung cấp một trong những cách phục hồi:
+Contracts must provide recovery via one of:
 
-- Retry **cùng idempotency key** trong khoảng thời gian được hỗ trợ.
-- Truy vấn **operation ID / payment ID** đã được xác định ổn định.
-- Hỗ trợ tra cứu theo **client reference** không trùng.
-- Đối soát bất đồng bộ bằng webhook đã xác minh và API truy vấn trạng thái.
+- Retrying **same idempotency key** within supported retention.
+- Querying a stable **operation ID / payment ID**.
+- Looking up by non-colliding **client reference**.
+- Async reconciliation via verified webhooks and status APIs.
 
-Không yêu cầu client “đơn giản cứ gửi lại request mới” khi trạng thái tác dụng phụ chưa chắc chắn.
+Never tell clients “just send a new request” when side-effect state is uncertain.
 
-### 12.5. Bỏ qua lỗi một item rồi tiếp tục có thể gây sai dữ liệu
+### 12.5. Skipping One Item Error Can Corrupt Data
 
-Với batch thay đổi **giá và thuế** của một invoice, hai item có thể phụ thuộc chặt vào nhau. Nếu giá được cập nhật mà thuế thất bại, dữ liệu trở nên sai dù từng item độc lập về mặt kỹ thuật. Cần thiết kế **đơn vị nguyên tử theo invariant** (ví dụ cả dòng invoice và tổng thuế cùng một transaction), thay vì mặc định batch nào cũng được partial success.
+In a batch updating **price and tax** on an invoice, two items tightly depend on each other. Updating price while tax fails leaves corrupted figures even if items look technically separate. Pick **invariant-aligned atomic units** (e.g., invoice lines and tax totals in one transaction) rather than assuming partial success fits every batch.
 
-### 12.6. Một request có thể bị xử lý hai lần ngay cả khi server không gửi hai response
+### 12.6. One Request Can Execute Twice Even Without Two Responses
 
-Client retry, load balancer retry, queue redelivery, timeout hoặc operator chạy lại job đều có thể tạo lặp. Một request có transaction hoàn chỉnh vẫn có thể chạy lại **một transaction mới** và tạo tài nguyên khác. Do đó, ngoài atomicity cần **định danh nghiệp vụ, idempotency và cơ chế dedup** ở mỗi ranh giới có khả năng lặp.
+Client retries, load-balancer retries, queue redeliveries, timeouts, or operator job reruns all produce duplicates. A request with a neat atomic transaction can still run **a second atomic transaction** creating a duplicate resource. Beyond atomicity, enforce **business identifiers, idempotency, and deduplication** at every retryable boundary.
 
-## 13. Checklist thiết kế hợp đồng API nhiều tài nguyên
+## 13. Design Checklist for Multi-Resource API Contracts
 
-Khi thêm một endpoint, nên quyết định rõ từng điểm thay vì chỉ đặt tên “atomic API”:
+When adding an endpoint, decide each point explicitly instead of labeling it “atomic API”:
 
-| Câu hỏi thiết kế | Quyết định phải công bố hoặc thực thi |
+| Design question | Decision to publish or enforce |
 | --- | --- |
-| **Đơn vị nghiệp vụ là gì?** | Một đơn hàng, một lô hàng, một lần hoàn tiền, hay một batch nhiều item? |
-| **Những tài nguyên nào thay đổi?** | Xác định mỗi bảng, service, provider và side effect |
-| **Những bất biến nào bắt buộc đúng ngay?** | Tổng tiền, tồn kho, tenant, số dư, quan hệ và trạng thái |
-| **Ranh giới nguyên tử vật lý ở đâu?** | Một transaction, nhiều transaction, tác vụ có bù trừ, hoặc partial |
-| **Kết quả khi lỗi giữa chừng là gì?** | Rollback, trạng thái trung gian, compensating, recovery_required |
-| **Khi nào server trả HTTP response?** | Sau commit cục bộ, sau workflow hoàn tất hay chỉ sau khi tiếp nhận bền vững |
-| **Client quan sát kết quả bằng gì?** | Resource URI, operation ID, status endpoint, webhook xác thực |
-| **Retry có an toàn không?** | Idempotency key, unique constraint, expected version, dedup ở downstream |
-| **Hai request đồng thời được xử lý thế nào?** | Isolation level, lock, conditional write, thứ tự hoặc conflict |
-| **Có thể thành công một phần không?** | Trả trạng thái từng item, quy tắc batch và checkpoint |
-| **Thao tác bù trừ có chắc thành công không?** | Cần retry, kiểm soát trùng, trạng thái lỗi cuối, hỗ trợ vận hành |
-| **Thông điệp có thể trùng/sai thứ tự không?** | Event ID, inbox/outbox, version và kiểm tra bất biến consumer |
-| **Dữ liệu đọc sau ghi có đồng nhất không?** | Source of truth, read replica, search index và độ trễ |
-| **Quyền và tenant được kiểm tra ở đâu?** | Mỗi transaction, message và thao tác qua tài nguyên khác |
-| **Hệ thống hoạt động ra sao khi phụ thuộc lỗi?** | Timeout, circuit breaker, dead-letter, fail-safe và đối soát |
+| **What is the business unit?** | One order, one shipment, one refund, or a multi-item batch? |
+| **Which resources mutate?** | Identify every table, service, provider, and side effect |
+| **Which invariants must hold immediately?** | Totals, stock, tenant, balances, relations, and statuses |
+| **Where are physical atomic boundaries?** | One transaction, multiple transactions, compensated tasks, or partial |
+| **What happens on mid-way failure?** | Rollback, intermediate state, compensating, recovery_required |
+| **When does the server send the HTTP response?** | After local commit, after workflow completion, or after durable acceptance |
+| **How do clients observe outcomes?** | Resource URI, operation ID, status endpoint, verified webhook |
+| **Are retries safe?** | Idempotency keys, unique constraints, expected versions, downstream dedup |
+| **How are concurrent requests handled?** | Isolation levels, locks, conditional writes, ordering, or conflicts |
+| **Is partial success possible?** | Per-item statuses, batch rules, checkpoints |
+| **Are compensations guaranteed to succeed?** | Retries, dedup, terminal failure states, operational support |
+| **Can messages duplicate or reorder?** | Event IDs, inbox/outbox, versions, consumer invariant checks |
+| **Are post-write reads consistent?** | Source of truth, read replicas, search indexes, and lag |
+| **Where are permissions and tenants checked?** | Every transaction, message, and cross-resource call |
+| **How does it behave when dependencies fail?** | Timeouts, circuit breakers, dead-letter queues, fail-safe, reconciliation |
 
-### 13.1. Ma trận chọn cách thực thi
+### 13.1. Execution Strategy Matrix
 
-| Bối cảnh | Lựa chọn thường phù hợp | Lý do |
+| Context | Often suitable choice | Why |
 | --- | --- | --- |
-| Tạo hóa đơn và các dòng hóa đơn trong một database | **Một transaction DB**, validation và constraint | Có bất biến liên bảng, rollback khả thi |
-| Trừ và cộng số dư giữa hai ví trong cùng database | **Một transaction** với kiểm soát đồng thời | Không được commit chỉ một phía |
-| Import 50.000 dữ liệu độc lập | **Chunking và partial results** hoặc async job | Transaction rất lớn dễ tốn kém; cho retry phần thất bại |
-| Tạo đơn, giữ hàng, thu tiền ở ba service | **Saga + trạng thái + idempotency**, có outbox nếu phù hợp | Không có transaction chung mặc định |
-| Ghi trạng thái DB và phát event cho báo cáo | **Transactional outbox + consumer idempotent** | Không muốn commit DB nhưng mất ý định phát event |
-| Cập nhật một tài nguyên từ nhiều client | **Version/If-Match/conditional write** | Phòng lost update, bảo toàn ý định của caller |
-| Công việc chạy nhiều phút | **202 + operation resource + deadline/compensation** | HTTP response không nên bị giữ đến hết workflow |
+| Creating an invoice and its lines in one DB | **Single DB transaction**, validation, and constraints | Cross-table invariants, rollback feasible |
+| Debiting and crediting two wallets in one DB | **Single transaction** with concurrency control | Never commit only one side |
+| Importing 50,000 independent records | **Chunking and partial results** or async job | Huge transactions are expensive; allows retrying failures |
+| Creating order, reserving stock, charging across 3 services | **Saga + states + idempotency**, with outbox if needed | No default shared transaction |
+| Saving DB state and emitting reporting event | **Transactional outbox + idempotent consumer** | Avoids committing DB yet losing emission intent |
+| Multiple clients updating one resource | **Version/If-Match/conditional write** | Prevents lost updates, preserves caller intent |
+| Multi-minute task | **202 + operation resource + deadline/compensation** | HTTP requests shouldn't hang until workflow ends |
 
-Đây là **gợi ý ban đầu**, không thay thế phân tích workload, đặc tính transaction thực tế, khả năng phục hồi và yêu cầu pháp lý/nghiệp vụ của hệ thống.
+These are **starting guidelines**, not substitutes for analyzing actual workloads, transaction traits, recoverability, and legal/business constraints.
 
-## 14. Kiểm thử tính nguyên tử và khả năng phục hồi
+## 14. Testing Atomicity and Recoverability
 
-Bài kiểm thử tốt phải xác minh cả **database state, thông điệp, tác dụng phụ, kết quả quan sát và đường retry**. Chỉ kiểm tra HTTP 200/500 không đủ để chứng minh không có cập nhật một nửa.
+Good tests verify **database state, messages, side effects, observed outputs, and retry paths**. Checking HTTP 200/500 alone does not prove zero half-updates.
 
-| Ca kiểm thử | Kỳ vọng |
+| Test case | Expectation |
 | --- | --- |
-| Một dòng invoice không hợp lệ trong batch all-or-nothing | Không có invoice line hoặc tổng tiền nào bị ghi một phần |
-| Constraint DB thất bại sau lệnh ghi thứ nhất | Transaction rollback toàn bộ thay đổi thuộc ranh giới |
-| Hai request đồng thời giữ cùng lượng tồn kho còn ít | Không oversell; điều kiện ghi/cô lập được bảo vệ |
-| Hai PATCH cùng If-Match từ một ETag | Chỉ request hợp lệ theo điều kiện thành công; request còn lại nhận 412 |
-| Hai POST cùng Idempotency-Key đến hai node | Chỉ một operation được tạo; request kia lấy kết quả/trạng thái tương ứng |
-| Cùng key với payload khác | Từ chối dùng lại key cho nghiệp vụ khác |
-| Request timeout sau khi DB commit | Client có thể truy vấn/retry theo key mà không tạo tài nguyên trùng |
-| Worker outbox crash trước khi publish | Event còn khả năng được phát sau khi phục hồi |
-| Worker outbox crash sau khi publish nhưng trước khi đánh dấu | Consumer không tạo tác dụng phụ trùng khi event được phát lại |
-| Payment provider timeout sau khi có thể đã thu tiền | Không tự tạo lệnh thu mới; đối soát hoặc dùng provider idempotency |
-| Inventory giữ hàng xong, payment từ chối | Bù trừ giữ hàng và cập nhật trạng thái, hoặc báo recovery_required |
-| Bù trừ release bị retry | Không cộng tồn kho nhiều lần |
-| Batch partial có item lỗi | Các item thành công vẫn đúng; response xác định rõ từng kết quả |
-| Batch all-or-nothing có item lỗi | Không có tác dụng phụ của item đã validate trước đó |
-| Message đến trùng hoặc đảo thứ tự | Consumer không ghi đè trạng thái mới bằng event cũ |
-| API 202 rồi worker chết | Operation vẫn có trạng thái có thể phục hồi; không biến mất im lặng |
-| Tenant khác thử dùng operation ID | Không đọc hoặc điều khiển tác vụ ngoài quyền |
-| Đọc ngay từ search index sau khi DB commit | Hành vi trễ/consistency đúng với hợp đồng đã công bố |
-| Database deadlock hoặc transaction serialization failure | Có rollback và retry an toàn/HTTP error đúng chính sách |
+| One invalid invoice line in all-or-nothing batch | Zero invoice lines or totals partially persisted |
+| DB constraint fails after first write | Transaction rolls back every change inside boundary |
+| Two concurrent requests reserve scarce remaining stock | Zero overselling; write conditions/isolation hold |
+| Two PATCHes with same If-Match from one ETag | Only valid conditional write succeeds; other gets 412 |
+| Two POSTs with same Idempotency-Key hitting two nodes | Only one operation created; other gets matching result/status |
+| Same key with different payload | Rejects key reuse for different business action |
+| Request times out after DB commit | Client queries/retries same key without creating duplicate resources |
+| Outbox worker crashes before publish | Event remains publishable upon recovery |
+| Outbox worker crashes after publish before marking | Consumer skips duplicate side effects on redelivery |
+| Payment provider times out after possible charge | Does not start new charge; reconciles or uses provider idempotency |
+| Stock reserved, payment declined | Compensates stock hold and updates status, or flags recovery_required |
+| Release compensation retried | Does not inflate stock multiple times |
+| Partial batch has failing item | Succeeded items stay valid; response clearly reports each item |
+| All-or-nothing batch has failing item | Zero side effects from earlier validated items |
+| Duplicate or reordered messages | Consumer never regresses newer state with old events |
+| API returns 202 then worker dies | Operation remains in recoverable state; never vanishes silently |
+| Other tenant probes operation ID | Forbidden from reading or controlling unauthorized tasks |
+| Immediate search-index read after DB commit | Lag/consistency matches published contract |
+| DB deadlock or transaction serialization failure | Safe rollback and bounded retry / policy-compliant HTTP error |
 
-### 14.1. Tiêm lỗi đúng vị trí
+### 14.1. Fault Injection at the Right Boundaries
 
-Để thực sự kiểm chứng hợp đồng, cần tạo lỗi ở **trước commit**, **sau commit nhưng trước response**, **trước publish**, **sau publish nhưng trước ack**, **khi nhận callback trùng**, **khi bù trừ** và **khi hai worker cùng xử lý operation**.
+To genuinely prove the contract, inject failures **before commit**, **after commit yet before response**, **before publish**, **after publish yet before ACK**, **on duplicate callbacks**, **during compensation**, and **when two workers handle the same operation**.
 
-Ví dụ với một workflow:
+For a workflow:
 
 ~~~text
-T0: Request được xác thực và ủy quyền
-T1: Transaction ghi operation và outbox commit
-T2: Worker gửi lệnh giữ tồn kho
-T3: Inventory trả reservation ID
-T4: Worker gửi lệnh thanh toán
-T5: Payment provider xử lý hoặc timeout
-T6: Order Service ghi trạng thái kết quả
-T7: Notification Service nhận event
+T0: Request authenticated and authorized
+T1: Transaction writing operation and outbox commits
+T2: Worker sends stock-reservation command
+T3: Inventory returns reservation ID
+T4: Worker sends payment command
+T5: Payment provider processes or times out
+T6: Order Service writes outcome status
+T7: Notification Service receives event
 ~~~
 
-Thử crash ở mọi khoảng **T1–T7**, sau đó chạy lại đúng workflow để xem có **mất operation**, **trùng giữ hàng**, **trùng thu tiền**, **trùng event** hoặc **bỏ sót bù trừ** hay không. Từng side effect cần một ID có thể truy vết và cơ chế thực thi lại an toàn ở ranh giới thích hợp.
+Test crashing across every interval **T1–T7**, then resume/replay the workflow to verify zero **lost operations**, **duplicate stock holds**, **double charges**, **duplicate events**, or **missed compensations**. Each side effect needs a traceable ID and safe re-execution at its boundary.
 
-### 14.2. Quan sát vận hành
+### 14.2. Operational Observability
 
-Nên theo dõi số operation đang **processing**, tuổi operation lâu nhất, tỷ lệ **recovery_required**, số lần retry, xung đột version, độ trễ từ outbox tới consumer, số sự kiện trùng và số bước bù trừ thất bại.
+Track **processing** operation counts, oldest active operation age, **recovery_required** rate, retry counts, version conflicts, outbox-to-consumer lag, duplicate event counts, and failed compensations.
 
-Log có thể lưu **operation_id**, **request_id**, tenant đã được ủy quyền, trạng thái trước/sau và loại lỗi. Không nên đưa bearer token, dữ liệu thẻ, khóa idempotency nhạy cảm hoặc payload người dùng đầy đủ vào log không kiểm soát. Định danh duy nhất ngẫu nhiên không nên được dùng trực tiếp làm label metric gây cardinality quá lớn.
+Logs may record **operation_id**, **request_id**, authorized tenant, prior/new states, and error classes. Keep bearer tokens, card data, sensitive idempotency keys, and full user payloads out of uncontrolled logs. Never put random high-cardinality unique IDs directly into metric labels.
 
-## 15. Bài tập tình huống: một request, ba loại cam kết
+## 15. Case Study Exercise: One Request, Three Kinds of Commitments
 
-Một nền tảng thương mại điện tử cung cấp **POST /v1/checkouts**. Các thao tác dự kiến:
+An e-commerce platform offers **POST /v1/checkouts**. Intended operations:
 
-1. Tạo order trong database A.
-2. Giữ 3 sản phẩm tại Inventory Service có database B.
-3. Thu 750.000 VND qua Payment Provider.
-4. Ghi điểm thưởng tại Loyalty Service.
-5. Gửi email xác nhận.
+1. Create order in database A.
+2. Reserve 3 items at Inventory Service owning database B.
+3. Collect 750,000 VND via Payment Provider.
+4. Credit loyalty points at Loyalty Service.
+5. Send confirmation email.
 
-Trong một lần gọi, order đã tạo, tồn kho đã giữ, nhưng lệnh thanh toán timeout. Client không nhận được response vì đường truyền bị ngắt. Ba phút sau, khách hàng bấm “Thanh toán lại”, khiến hệ thống gửi yêu cầu tương tự.
+During one call, the order is created and stock reserved, yet the payment call times out. The client misses the response due to a dropped connection. Three minutes later, the customer clicks “Pay Again,” sending a similar request.
 
-Hãy thiết kế **ba phương án** và giải thích ưu/nhược:
+Design **three options** and explain pros/cons:
 
-**Phương án 1 — Cố gắng xử lý đồng bộ.** Server chỉ trả thành công khi thanh toán và giữ hàng đã được xác nhận. Khi một service thất bại, điều gì có thể rollback thực sự? Có thể hứa atomicity xuyên mọi thành phần không? Response timeout sẽ khiến client xử lý ra sao?
+**Option 1 — Attempt synchronous handling.** Server returns success only after payment and reservation confirm. When one service fails, what can genuinely roll back? Can atomicity be promised across all components? How does a response timeout leave the client handling it?
 
-**Phương án 2 — Workflow bất đồng bộ.** Server trả 202 với operation ID sau khi ghi nhận yêu cầu bền vững. Những trạng thái nào cần có? Khi payment timeout, làm thế nào đối soát trước khi quyết định hủy hoặc hoàn tất? Ai chịu trách nhiệm bù trừ nếu giữ hàng đã thành công?
+**Option 2 — Asynchronous workflow.** Server returns 202 with an operation ID after durably recording the request. Which states are required? When payment times out, how do you reconcile before canceling or completing? Who owns compensating a successful stock hold?
 
-**Phương án 3 — Phân rã hợp đồng.** Client tạo cart/quote, xác nhận giá, yêu cầu giữ hàng và chỉ sau đó gọi thanh toán theo các bước có ranh giới riêng. Cần đảm bảo điều gì với expiry, phiên bản giá, reservation ID và quyền truy cập để các bước không xung đột?
+**Option 3 — Decompose the contract.** Client creates a cart/quote, confirms prices, requests stock reservation, and only then invokes payment across separate bounded steps. What must be guarded around expiry, price versions, reservation IDs, and permissions so steps do not clash?
 
-Sau đó, hãy trả lời:
+Then answer:
 
-1. **HTTP 202** có cho phép client hiển thị “Đã thanh toán thành công” ngay không?
-2. Nếu hai POST cùng Idempotency-Key đến hai node đồng thời, cần cơ chế nào ở nơi lưu operation?
-3. Vì sao không thể suy ra payment chưa thực hiện từ **timeout**?
-4. Nếu bước giữ hàng đã commit rồi Loyalty Service thất bại, bù trừ là gì và có bảo đảm hoàn nguyên tức thời không?
-5. Nếu gửi email sau khi DB commit nhưng worker crash sau publish, làm sao hạn chế email trùng?
-6. Nếu client mở trang danh sách đơn ngay sau response 202 và chưa thấy đơn trong search index, đó là vi phạm hợp đồng hay là độ trễ đã được cho phép?
+1. Does **HTTP 202** allow the client to show “Payment succeeded” immediately?
+2. If two POSTs sharing an Idempotency-Key hit two nodes concurrently, what mechanism does operation storage need?
+3. Why can you not deduce payment didn't happen from a **timeout**?
+4. If stock reservation committed yet Loyalty Service fails, what is the compensation and is instant rollback guaranteed?
+5. If email sends post-DB-commit yet the worker crashes right after publishing, how do you curb duplicate emails?
+6. If the client opens the orders list right after 202 and doesn't see the order in the search index yet, is that a contract violation or expected lag?
 
-**Hướng giải tham khảo:** Nên chọn ranh giới transaction cục bộ để ghi operation/order và outbox, dùng workflow có trạng thái và ID ổn định cho mỗi lần checkout, giữ cùng idempotency key khi retry cùng ý định, tra cứu payment provider trước khi tạo lệnh thu mới, và có compensating action với reservation ID không tạo tác dụng phụ lặp. Response 202 chỉ là đã tiếp nhận để xử lý, không xác nhận thanh toán. Việc hiển thị ngay từ search index phụ thuộc chính sách read-after-write/eventual consistency đã công bố; client có thể ưu tiên đọc operation resource làm nguồn trạng thái của workflow.
+**Reference solution guide:** Pick local transaction boundaries to persist the operation/order and outbox; use a stateful workflow with stable IDs per checkout; keep the same idempotency key when retrying the same intent; query the payment provider before initiating a new charge; and implement idempotent compensating actions using reservation IDs. A 202 response only confirms durable acceptance, not payment completion. Immediate visibility in search depends on published read-after-write vs. eventual consistency policies; clients can prioritize querying the operation resource for workflow status.
 
-## 16. Tóm tắt: nói chính xác điều gì là nguyên tử
+## 16. Summary: State Precisely What Is Atomic
 
-- **Một request HTTP không đồng nghĩa một transaction.** Mọi lời hứa all-or-nothing phải nêu rõ tài nguyên và ranh giới thực thi.
-- **Trong một database**, transaction, constraint và cơ chế đồng thời thích hợp có thể bảo vệ nhiều thay đổi liên quan; atomicity không thay thế kiểm tra invariant hoặc isolation.
-- **Batch nhiều item** phải chọn và công bố all-or-nothing hay partial success, cùng định nghĩa response và retry.
-- **Qua nhiều service**, saga, outbox, idempotency và trạng thái bất đồng bộ thường giúp hệ thống phục hồi; bù trừ không phải rollback hoàn hảo.
-- **HTTP 201, 200, 202 hay 5xx** đều phải được diễn giải theo hợp đồng và trạng thái thực tế; timeout không cho biết chắc chắn side effect đã xảy ra hay chưa.
-- **Retry và đồng thời** cần idempotency key, unique constraint, version/ETag hoặc điều kiện cập nhật, cùng sự bảo vệ ở downstream.
-- **Tính nhất quán quan sát được** có thể khác nhau giữa nguồn ghi và search/reporting; hãy công bố thời điểm hoàn tất, cách tra cứu và giới hạn độ trễ.
+- **An HTTP request does not equal one transaction.** Any all-or-nothing promise must name its resources and execution boundaries.
+- **Within one database**, transactions, constraints, and concurrency controls protect related changes; atomicity does not replace invariant checks or isolation.
+- **Multi-item batches** must select and publish all-or-nothing vs. partial success, along with response and retry definitions.
+- **Across services**, sagas, outboxes, idempotency, and async states enable recovery; compensation is not a clean DB rollback.
+- **HTTP 201, 200, 202, and 5xx** must all be interpreted against the contract and real state; timeouts never reveal whether side effects occurred.
+- **Retries and concurrency** require idempotency keys, unique constraints, versions/ETags or conditional updates, and downstream protections.
+- **Observable consistency** can differ between write sources and search/reporting; publish completion milestones, lookup paths, and lag bounds.
 
-**Nguyên tắc thiết kế:** Trước khi cam kết “request này nguyên tử”, hãy hỏi: **nguyên tử đối với tài nguyên nào, được bảo đảm bởi cơ chế nào, trong bao lâu, và client phải làm gì khi chỉ nhận được timeout hoặc trạng thái trung gian?** Một hợp đồng trả lời được bốn câu hỏi đó đáng tin cậy hơn nhiều so với một HTTP response đơn giản che giấu các bước phía sau.
+**Design rule:** Before promising “this request is atomic,” ask: **atomic across which resources, enforced by what mechanism, for how long, and what must clients do upon receiving a timeout or intermediate state?** A contract answering those four questions is far more trustworthy than a simple HTTP response hiding complex steps behind the scenes.

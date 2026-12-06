@@ -1,197 +1,197 @@
-# Metadata log, snapshot và quá trình đồng bộ metadata
+# Metadata Log, Snapshots, and Metadata Synchronization
 
-Trong Kafka sử dụng **KRaft**, metadata của cluster được quản lý bằng một metadata log và một nhóm controller phối hợp theo giao thức Raft. Metadata log ghi lại các thay đổi về cấu trúc và cấu hình cluster; snapshot lưu ảnh trạng thái metadata tại một offset để node có thể khôi phục nhanh mà không phải phát lại toàn bộ lịch sử.
+In Kafka using **KRaft**, cluster metadata is managed by a metadata log and a group of controllers coordinating via the Raft protocol. The metadata log records changes to cluster structure and configuration; snapshots store a point-in-time image of metadata state at an offset so nodes can recover quickly without replaying the entire history.
 
-Hai cơ chế này giúp controller duy trì cùng một trạng thái metadata khi có thay đổi, khi controller khởi động lại hoặc khi một node bị tụt lại phía sau. Sau đó, active controller truyền metadata update đến broker để broker cập nhật metadata cache và tiếp tục phục vụ request dữ liệu.
+These two mechanisms allow controllers to maintain identical metadata state across changes, controller restarts, or when a node falls behind. The active controller then propagates metadata updates to brokers so brokers update their metadata caches and continue serving data requests.
 
-Cần phân biệt ba luồng công việc:
+Three workflows should be distinguished:
 
-1. **Replication trong controller quorum:** các controller đồng bộ metadata log bằng Raft.
-2. **Khôi phục trạng thái controller:** controller nạp snapshot rồi phát lại các record metadata còn thiếu.
-3. **Phân phối metadata đến broker:** active controller gửi metadata update để broker cập nhật trạng thái cục bộ.
+1. **Replication within the controller quorum:** controllers synchronize the metadata log using Raft.
+2. **Controller state recovery:** a controller loads a snapshot and replays remaining metadata records.
+3. **Metadata distribution to brokers:** the active controller sends metadata updates so brokers update their local state.
 
-Đây là các bước liên quan nhưng không phải cùng một cơ chế replication.
+These are related steps, not the same replication mechanism.
 
-## 1. Metadata là gì và được lưu ở đâu?
+## 1. What Is Metadata and Where Is It Stored?
 
-Metadata mô tả cách Kafka cluster được tổ chức và vận hành. Nó không phải payload của message mà producer gửi vào topic. Metadata có thể bao gồm:
+Metadata describes how a Kafka cluster is organized and operated. It is not the payload of messages that producers send into topics. Metadata can include:
 
-- Định danh và trạng thái đăng ký của broker.
-- Topic, partition và cấu hình của chúng.
-- Replica assignment, leader và các thông tin liên quan đến phân vùng.
-- Cấu hình động của broker, topic và cluster.
-- ACL, thông tin xác thực SCRAM và các loại cấu hình bảo mật được quản lý qua metadata.
-- Feature level và các thay đổi cấu trúc cluster được hỗ trợ bởi phiên bản Kafka.
+- Broker identifiers and registration status.
+- Topics, partitions, and their configurations.
+- Replica assignments, leaders, and partition-related metadata.
+- Dynamic configurations for brokers, topics, and the cluster.
+- ACLs, SCRAM credentials, and security settings managed through metadata.
+- Feature levels and cluster structural changes supported by the Kafka version.
 
-Trong kiến trúc KRaft, metadata được ghi vào một **metadata log chuyên dụng** do controller quorum quản lý. Đây là log nội bộ của control plane, không phải topic nghiệp vụ để ứng dụng tạo consumer đọc như orders hoặc payments. Metadata log có offset và lịch sử record riêng; offset của nó không liên quan đến offset của các partition dữ liệu.
+In the KRaft architecture, metadata is written to a **dedicated metadata log** managed by the controller quorum. This is an internal control plane log, not a business topic for application consumers to read like `orders` or `payments`. The metadata log has its own offsets and record history; its offsets are unrelated to offsets of data partitions.
 
-Ví dụ, khi quản trị viên tạo topic orders, controller cần ghi nhận tên topic, topic ID, số partition, replication factor và replica assignment. Khi cấu hình topic thay đổi, một metadata record khác được ghi nhận. Trạng thái metadata hiện tại là kết quả áp dụng các thay đổi đã commit theo thứ tự log.
+For example, when an administrator creates topic `orders`, the controller must record the topic name, topic ID, partition count, replication factor, and replica assignments. When topic configuration changes, another metadata record is persisted. Current metadata state is the result of applying committed changes in log order.
 
-### Control plane và data plane
+### Control Plane and Data Plane
 
-Có thể chia trách nhiệm của Kafka thành hai mặt:
+Kafka responsibilities can be divided into two planes:
 
-| Thành phần | Vai trò |
+| Component | Role |
 |---|---|
-| Controller quorum | Quản lý metadata và quyết định thay đổi cấu trúc cluster |
-| Active controller | Lãnh đạo quorum, điều phối thay đổi metadata và gửi cập nhật đến broker |
-| Controller follower | Replicate metadata log, theo kịp leader và duy trì trạng thái metadata |
-| Broker | Lưu trữ, replicate và phục vụ record của topic dữ liệu; đồng thời giữ metadata cache để định tuyến và xử lý request |
-| Producer/consumer | Gửi và đọc record theo metadata mà cluster công bố |
+| Controller quorum | Manages metadata and decides cluster structural changes |
+| Active controller | Leads the quorum, coordinates metadata changes, and sends updates to brokers |
+| Controller follower | Replicates the metadata log, keeps up with the leader, and maintains metadata state |
+| Broker | Stores, replicates, and serves data topic records; also keeps a metadata cache to route and handle requests |
+| Producer/consumer | Sends and reads records based on metadata published by the cluster |
 
-Broker có thể được cấu hình chỉ làm broker, chỉ làm controller hoặc đồng thời đảm nhiệm cả hai vai trò tùy kiến trúc triển khai. Trong cluster tách vai trò, các node controller chuyên trách metadata; broker nhận metadata update để biết topic và partition cần phục vụ.
+A node can be configured as broker-only, controller-only, or combined depending on the deployment architecture. In a role-separated cluster, dedicated controller nodes handle metadata; brokers receive metadata updates to know which topics and partitions to serve.
 
-## 2. Metadata log được replication bằng Raft
+## 2. The Metadata Log Is Replicated Using Raft
 
-KRaft sử dụng một nhóm controller tạo thành **metadata quorum**. Một controller được bầu làm leader của Raft log; trong Kafka, đây là active controller. Các controller còn lại là follower hoặc observer tùy cấu hình và trạng thái tham gia quorum.
+KRaft uses a group of controllers forming a **metadata quorum**. One controller is elected leader of the Raft log; in Kafka, this is the active controller. The remaining controllers are followers or observers depending on configuration and quorum membership state.
 
-Khi có thay đổi metadata, luồng xử lý khái quát như sau:
+When metadata changes, the general flow is:
 
-1. Một yêu cầu quản trị hoặc thay đổi nội bộ đến active controller.
-2. Active controller kiểm tra điều kiện và tạo các metadata record cần thiết.
-3. Record được append vào metadata log của leader.
-4. Các controller khác fetch và replicate record từ leader.
-5. Khi record được xác nhận bởi đa số voter theo quy tắc Raft, record trở thành committed.
-6. Các controller áp dụng record đã commit vào metadata image của mình.
+1. An administrative request or internal change arrives at the active controller.
+2. The active controller validates conditions and generates the required metadata records.
+3. Records are appended to the leader's metadata log.
+4. Other controllers fetch and replicate records from the leader.
+5. Once records are acknowledged by a majority of voters under Raft rules, they become committed.
+6. Controllers apply committed records to their metadata image.
 
-Với quorum có N voter, đa số cần thiết là **floor(N / 2) + 1**. Vì vậy, quorum ba voter có thể tiếp tục commit khi một voter không khả dụng; quorum năm voter có thể chịu lỗi hai voter. Nếu mất đa số, cluster không thể tiếp tục commit thay đổi metadata mới cho đến khi quorum được khôi phục.
+With a quorum of N voters, the required majority is **floor(N / 2) + 1**. Thus, a three-voter quorum can continue committing when one voter is unavailable; a five-voter quorum can tolerate two voter failures. If majority is lost, the cluster cannot commit new metadata changes until quorum is restored.
 
 ~~~mermaid
 flowchart TD
-    A["Yêu cầu thay đổi metadata<br/>Create topic / Update config"] --> L["Active controller<br/>Raft leader"]
-    L --> M["Append metadata record<br/>vào metadata log"]
+    A["Metadata change request<br/>Create topic / Update config"] --> L["Active controller<br/>Raft leader"]
+    L --> M["Append metadata record<br/>to metadata log"]
     M --> F1["Controller follower 1<br/>replicate log"]
     M --> F2["Controller follower 2<br/>replicate log"]
-    F1 --> Q["Đủ đa số voter xác nhận"]
+    F1 --> Q["Majority of voters acknowledged"]
     F2 --> Q
     M --> Q
-    Q --> C["Record được commit"]
+    Q --> C["Record committed"]
     C --> I1["Metadata image<br/>Controller 1"]
     C --> I2["Metadata image<br/>Controller 2"]
     C --> I3["Metadata image<br/>Controller 3"]
-    C --> B["Active controller gửi<br/>metadata update đến broker"]
+    C --> B["Active controller sends<br/>metadata update to brokers"]
 ~~~
 
-Ví dụ với ba controller voter:
+Example with three controller voters:
 
 ~~~text
 controller-1: leader
 controller-2: follower
 controller-3: follower
 
-Một metadata record được append:
-  controller-1: append thành công
-  controller-2: replicate thành công
-  controller-3: đang mất kết nối
+A metadata record is appended:
+  controller-1: append succeeded
+  controller-2: replicate succeeded
+  controller-3: disconnected
 
-Đã có 2/3 voter xác nhận:
+2/3 voters acknowledged:
   majority = 2
-  record có thể được commit
+  record can be committed
 ~~~
 
-Đây là ví dụ minh họa điều kiện đa số. Việc append thành công trên leader đơn lẻ chưa đủ để coi một thay đổi metadata là đã commit. Leader epoch và các quy tắc bầu chọn Raft giúp ngăn leader cũ tiếp tục quyết định trạng thái sau khi quyền lãnh đạo đã chuyển sang node khác.
+This illustrates the majority condition. Appending on a single leader alone is not enough to treat a metadata change as committed. Leader epochs and Raft election rules prevent an old leader from continuing to decide state after leadership has moved to another node.
 
-### Offset và high watermark của metadata log
+### Metadata Log Offsets and High Watermark
 
-Metadata log có offset để xác định vị trí record. Hai mốc thường cần phân biệt:
+The metadata log uses offsets to identify record positions. Two markers should be distinguished:
 
-- **Log end offset (LEO):** vị trí cuối mà một replica đã append vào log; replica khác nhau có thể có LEO khác nhau.
-- **High watermark (HW):** mốc metadata đã được commit theo quorum. Controller áp dụng trạng thái committed làm trạng thái metadata có hiệu lực.
+- **Log end offset (LEO):** the last position appended to the log on a replica; different replicas can have different LEOs.
+- **High watermark (HW):** the metadata offset committed by the quorum. Controllers apply committed state as effective metadata state.
 
-Do đó, LEO cao hơn HW không tự động có nghĩa mọi record ở phần đuôi đã được commit. Khi leader thay đổi, phần log chưa commit có thể được xử lý theo quy tắc đồng bộ và phục hồi của Raft. Không nên dùng một offset nhìn thấy trên một controller để kết luận toàn cluster đã áp dụng thay đổi.
+Therefore, a LEO higher than the HW does not automatically mean all trailing records are committed. When the leader changes, uncommitted log tails are handled according to Raft synchronization and recovery rules. Do not inspect an offset on a single controller and conclude the entire cluster has applied the change.
 
-## 3. Metadata image và snapshot khác nhau thế nào?
+## 3. How Do Metadata Image and Snapshot Differ?
 
-**Metadata image** là biểu diễn trạng thái metadata hiện tại mà controller dùng trong bộ nhớ. Nó được tạo bằng cách áp dụng các metadata record theo thứ tự. Ví dụ, sau khi áp dụng record tạo topic, thêm partition và cập nhật cấu hình, image phản ánh topic cùng cấu hình mới nhất.
+**Metadata image** is the in-memory representation of current metadata state used by a controller. It is built by applying metadata records in order. For example, after applying records for creating a topic, adding partitions, and updating configurations, the image reflects the topic with its latest configuration.
 
-**Metadata snapshot** là bản lưu bền vững của metadata image tại một vị trí xác định trong metadata log. Snapshot ghi nhận trạng thái đã được xây dựng đến một metadata offset, nhờ vậy controller có thể nạp trạng thái gần nhất thay vì phát lại log từ đầu.
+**Metadata snapshot** is a durable persisted copy of the metadata image at a specific position in the metadata log. A snapshot captures the state built up to a metadata offset, allowing a controller to load the recent state rather than replaying the log from the beginning.
 
-| Khái niệm | Nội dung | Mục đích |
+| Concept | Contents | Purpose |
 |---|---|---|
-| Metadata log | Chuỗi record mô tả thay đổi metadata | Replication, commit và lưu lịch sử thay đổi |
-| Metadata image | Trạng thái hiện tại sau khi áp dụng record | Phục vụ controller xử lý metadata |
-| Metadata snapshot | Bản lưu image tại một offset | Rút ngắn thời gian khôi phục và đồng bộ node |
+| Metadata log | Sequence of records describing metadata changes | Replication, commit, and storing change history |
+| Metadata image | Current state after applying records | Enables controllers to process metadata |
+| Metadata snapshot | Persisted image at a specific offset | Shortens recovery and node synchronization time |
 
-Giả sử metadata log có các thay đổi từ offset 0 đến 12.000. Snapshot được tạo tại offset 10.000. Khi khởi động lại, controller có thể nạp snapshot đó rồi phát lại các record sau snapshot để dựng image đến trạng thái mới nhất đã commit.
+Suppose the metadata log has changes from offset 0 to 12,000, and a snapshot was created at offset 10,000. Upon restart, the controller can load that snapshot and replay records after the snapshot to reconstruct the image up to the latest committed state.
 
 ~~~text
 Metadata log:
-0 -------------------------------------------- 12.000
+0 -------------------------------------------- 12,000
                          |
-                         +-- Snapshot tại offset 10.000
+                         +-- Snapshot at offset 10,000
 
-Khôi phục:
-1. Nạp snapshot đến offset 10.000
-2. Replay record sau offset snapshot
-3. Áp dụng đến metadata offset đã commit
-4. Hoàn tất metadata image hiện tại
+Recovery:
+1. Load snapshot up to offset 10,000
+2. Replay records after snapshot offset
+3. Apply up to committed metadata offset
+4. Complete current metadata image
 ~~~
 
-Snapshot là ảnh trạng thái, không phải bản sao dữ liệu của các topic nghiệp vụ. Nó không chứa payload của orders hoặc payments. Nó cũng không thay thế cơ chế Raft replication: các controller vẫn cần duy trì metadata log và quorum để thống nhất thay đổi mới.
+A snapshot is a state image, not a backup of business topic data. It does not contain payloads from `orders` or `payments`. Nor does it replace Raft replication: controllers still must maintain the metadata log and quorum to agree on new changes.
 
-### Vì sao cần snapshot?
+### Why Are Snapshots Needed?
 
-Nếu cluster hoạt động lâu, metadata log có thể tích lũy nhiều record. Nếu mỗi lần controller khởi động đều phải phát lại toàn bộ log, thời gian khôi phục sẽ tăng theo lượng lịch sử cần xử lý.
+If a cluster runs for a long time, the metadata log can accumulate many records. If every controller startup had to replay the entire log, recovery time would grow with the amount of history to process.
 
-Snapshot giúp:
+Snapshots help:
 
-- **Khởi động nhanh hơn:** nạp một trạng thái đã tổng hợp thay vì replay từ đầu.
-- **Giảm lượng log cần replay:** chỉ cần áp dụng các record sau offset snapshot.
-- **Hỗ trợ follower tụt xa:** khi follower không còn phần log cần thiết để bắt kịp, snapshot phù hợp có thể giúp follower dựng lại image rồi tiếp tục fetch phần log mới hơn.
-- **Giảm áp lực lưu trữ lịch sử cũ:** snapshot cùng cơ chế retention/cleanup metadata log giúp hệ thống quản lý phần log cần thiết.
+- **Faster startup:** load an aggregated state instead of replaying from the start.
+- **Fewer log records to replay:** only apply records after the snapshot offset.
+- **Support far-behind followers:** when a follower no longer has the log segments needed to catch up, an appropriate snapshot lets the follower rebuild its image and continue fetching newer log entries.
+- **Reduce old history storage pressure:** snapshots alongside metadata log retention/cleanup help manage necessary log history.
 
-Snapshot được tạo và sử dụng theo chính sách nội bộ của Kafka. Không nên giả định mỗi lần có một record mới thì Kafka tạo ngay một snapshot, hoặc mọi controller đều có cùng snapshot file tại cùng thời điểm.
+Snapshots are created and used according to Kafka's internal policies. Do not assume Kafka creates a snapshot immediately for every new record, or that every controller holds identical snapshot files at the exact same moment.
 
-## 4. Quá trình đồng bộ metadata khi controller khởi động
+## 4. Metadata Synchronization When a Controller Starts
 
-Khi một controller khởi động, nó cần biết trạng thái metadata đã commit của cluster trước khi có thể tham gia đầy đủ vào công việc điều khiển. Luồng khôi phục khái quát gồm các bước:
+When a controller starts, it must learn the cluster's committed metadata state before fully participating in control tasks. The general recovery flow includes:
 
-1. **Đọc metadata storage:** controller mở metadata log và các snapshot hợp lệ trong storage directory được cấu hình.
-2. **Nạp snapshot mới nhất có thể sử dụng:** snapshot cung cấp metadata image đến một offset xác định.
-3. **Replay log sau snapshot:** controller đọc các record metadata tiếp theo theo thứ tự và áp dụng vào image.
-4. **Bắt kịp quorum:** nếu node còn thiếu record so với leader, nó tiếp tục fetch và replicate log; nếu log cần thiết không còn sẵn, cơ chế snapshot có thể được dùng để đưa node đến một mốc phù hợp.
-5. **Theo dõi commit mới:** controller tiếp tục nhận các record mới, cập nhật trạng thái và tham gia vai trò voter/observer theo cấu hình và trạng thái quorum.
+1. **Read metadata storage:** the controller opens the metadata log and valid snapshots in the configured storage directory.
+2. **Load the latest usable snapshot:** the snapshot provides the metadata image up to a specific offset.
+3. **Replay log after the snapshot:** the controller reads subsequent metadata records in order and applies them to the image.
+4. **Catch up with the quorum:** if the node lacks records compared to the leader, it continues fetching and replicating the log; if needed log segments are no longer available, snapshots can bring the node to a suitable point.
+5. **Follow new commits:** the controller continues receiving new records, updating state, and participating as a voter/observer per quorum configuration and status.
 
 ~~~mermaid
 flowchart TD
-    S["Controller khởi động"] --> D["Mở metadata storage"]
-    D --> N{"Có snapshot hợp lệ?"}
-    N -->|Có| L["Nạp metadata image từ snapshot"]
-    N -->|Không| E["Dựng image từ log còn khả dụng"]
-    L --> R["Replay metadata record sau snapshot"]
+    S["Controller starts"] --> D["Open metadata storage"]
+    D --> N{"Valid snapshot exists?"}
+    N -->|Yes| L["Load metadata image from snapshot"]
+    N -->|No| E["Build image from available log"]
+    L --> R["Replay metadata records after snapshot"]
     E --> R
-    R --> C{"Đã bắt kịp committed log?"}
-    C -->|Chưa| F["Fetch record hoặc snapshot từ leader"]
+    R --> C{"Caught up to committed log?"}
+    C -->|No| F["Fetch records or snapshot from leader"]
     F --> R
-    C -->|Rồi| I["Metadata image đồng bộ"]
-    I --> Q["Tiếp tục tham gia metadata quorum"]
+    C -->|Yes| I["Metadata image synchronized"]
+    I --> Q["Continue participating in metadata quorum"]
 ~~~
 
-Trong thực tế, các bước có thể được phối hợp và thực hiện theo cơ chế nội bộ của Kafka; sơ đồ thể hiện trình tự logic để người học hiểu quá trình khôi phục.
+In practice, steps may be coordinated and executed according to Kafka's internal mechanisms; the diagram depicts the logical sequence to help learners understand recovery.
 
-### Khi follower bị tụt lại phía sau
+### When a Follower Falls Behind
 
-Giả sử controller follower ngừng hoạt động trong một thời gian. Trong lúc đó, leader tiếp tục commit metadata record và log được quản lý theo chính sách retention. Khi follower quay lại:
+Suppose a controller follower is down for a period of time. Meanwhile, the leader continues committing metadata records and the log is managed under retention policies. When the follower returns:
 
-- Nếu phần record mà follower còn thiếu vẫn có thể fetch từ leader, follower tải record, append và áp dụng chúng.
-- Nếu follower tụt quá xa và phần log cần thiết đã bị loại bỏ khỏi phạm vi log có thể fetch, leader có thể cung cấp snapshot tại một offset phù hợp.
-- Follower nạp snapshot, sau đó tiếp tục đồng bộ các record sau snapshot để bắt kịp trạng thái committed hiện tại.
+- If the records the follower is missing can still be fetched from the leader, the follower downloads, appends, and applies them.
+- If the follower fell too far behind and the needed log portion has already been pruned from the fetchable range, the leader can provide a snapshot at an appropriate offset.
+- The follower loads the snapshot, then continues syncing records after the snapshot to catch up with current committed state.
 
-Không phải snapshot bất kỳ nào cũng đủ để follower bắt kịp. Snapshot cần thuộc đúng cluster, hợp lệ và có offset phù hợp với tiến trình đồng bộ. Node không được tự ý lấy snapshot từ một cluster khác hoặc trộn snapshot không tương thích với metadata log của mình.
+Not just any snapshot is sufficient for a follower to catch up. The snapshot must belong to the same cluster, be valid, and have an offset aligned with synchronization progress. A node must never take a snapshot from another cluster or mix incompatible snapshots with its metadata log.
 
-## 5. Active controller phân phối metadata đến broker
+## 5. Active Controller Distributes Metadata to Brokers
 
-Replication của metadata log giữa các controller không đồng nghĩa broker cũng tham gia replicate Raft log. Broker nhận metadata update từ active controller và cập nhật metadata cache cục bộ.
+Metadata log replication among controllers does not mean brokers also replicate the Raft log. Brokers receive metadata updates from the active controller and update their local metadata caches.
 
-Ví dụ, khi topic orders được tạo và metadata thay đổi đã commit:
+For example, when topic `orders` is created and the metadata change commits:
 
-1. Active controller cập nhật metadata image.
-2. Controller gửi metadata update đến các broker liên quan.
-3. Broker áp dụng các thay đổi vào metadata cache.
-4. Broker biết topic có những partition nào, replica nào được giao, partition leader là ai và cấu hình liên quan ra sao.
-5. Producer và consumer nhận thông tin metadata qua giao thức Kafka để gửi request đến đúng broker.
+1. The active controller updates its metadata image.
+2. The controller sends metadata updates to relevant brokers.
+3. Brokers apply the changes to their metadata caches.
+4. Brokers learn which partitions the topic has, which replicas are assigned, who the partition leaders are, and related configs.
+5. Producers and consumers fetch metadata through the Kafka protocol to send requests to the right brokers.
 
-Metadata update có thể được truyền dưới dạng thay đổi gia tăng (delta) hoặc trạng thái cần thiết theo giao thức và phiên bản Kafka. Broker có thể cần đồng bộ lại khi khởi động hoặc khi phát hiện mình không theo kịp các thay đổi.
+Metadata updates can be sent as incremental deltas or required state depending on Kafka protocol and version. Brokers may need to resynchronize upon startup or when detecting they have fallen behind updates.
 
 ~~~mermaid
 flowchart LR
@@ -206,24 +206,24 @@ flowchart LR
     B3 --> P
 ~~~
 
-Metadata cache giúp broker xử lý request mà không phải truy vấn controller cho mọi message. Tuy nhiên, metadata có thể cần thời gian ngắn để lan truyền sau khi thay đổi đã commit. Ứng dụng nên xử lý các lỗi tạm thời như leader chưa sẵn sàng hoặc metadata chưa được cập nhật, theo cơ chế retry phù hợp của Kafka client.
+The metadata cache lets brokers handle requests without querying the controller for every message. However, metadata may take a short time to propagate after a change commits. Applications should handle transient errors such as leader not yet available or stale metadata using appropriate Kafka client retry settings.
 
-## 6. Điều gì xảy ra khi active controller gặp sự cố?
+## 6. What Happens When the Active Controller Fails?
 
-Khi active controller mất kết nối hoặc dừng hoạt động, các voter còn lại tiến hành bầu leader mới theo Raft. Controller leader mới tiếp tục với metadata log đã được đồng bộ và các record đã commit.
+When the active controller disconnects or stops, the remaining voters elect a new leader via Raft. The new controller leader continues from the synchronized metadata log and committed records.
 
-Một số hệ quả vận hành:
+Operational consequences include:
 
-- Nếu quorum còn đa số voter và bầu được leader, cluster có thể tiếp tục commit thay đổi metadata.
-- Nếu quorum mất đa số, không thể commit thay đổi metadata mới. Các thao tác quản trị như tạo topic, thay đổi cấu hình hoặc thay đổi assignment có thể bị gián đoạn.
-- Broker có thể tiếp tục phục vụ một phần hoạt động dữ liệu dựa trên metadata và leadership hiện có, nhưng các hoạt động cần controller hoặc cần metadata mới có thể bị ảnh hưởng.
-- Khi controller quay lại, nó cần đồng bộ metadata log và image theo trạng thái quorum hiện tại trước khi đảm nhiệm lại vai trò cần thiết.
+- If the quorum retains a majority of voters and elects a leader, the cluster can continue committing metadata changes.
+- If the quorum loses majority, new metadata changes cannot be committed. Administrative operations such as creating topics, updating configurations, or changing assignments may be disrupted.
+- Brokers can continue serving some data operations based on existing metadata and leadership, though operations requiring the controller or new metadata can be impacted.
+- When the controller returns, it must sync the metadata log and image with current quorum state before resuming its role.
 
-Không nên xử lý lỗi controller bằng cách xóa metadata storage hoặc tự sao chép file snapshot giữa các node. Những hành động này có thể phá hủy dữ liệu Raft hoặc làm node không còn thuộc đúng lịch sử cluster. Hãy khôi phục node theo hướng dẫn vận hành của phiên bản Kafka đang chạy và xác minh cluster ID, node ID, voter configuration cùng metadata directory.
+Never resolve a controller failure by deleting metadata storage or manually copying snapshot files between nodes. Such actions can corrupt Raft state or cause the node to diverge from the cluster's history. Recover the node following the operational guide for your Kafka version and verify the cluster ID, node ID, voter configuration, and metadata directory.
 
-## 7. Quan sát trạng thái metadata quorum
+## 7. Inspecting Metadata Quorum Status
 
-Kafka cung cấp công cụ dòng lệnh để quan sát metadata quorum. Tùy phiên bản Kafka, cách gọi và các trường hiển thị có thể khác nhau. Với các phiên bản hỗ trợ lệnh tương ứng, có thể kiểm tra trạng thái qua:
+Kafka provides a command-line tool to inspect the metadata quorum. Depending on Kafka version, invocations and displayed fields may differ. On versions supporting this command, check status with:
 
 ~~~bash
 bin/kafka-metadata-quorum.sh \
@@ -231,7 +231,7 @@ bin/kafka-metadata-quorum.sh \
   describe --status
 ~~~
 
-Lệnh trên cung cấp thông tin tổng quan như leader hiện tại, leader epoch, high watermark và danh sách voter/observer. Để quan sát tình trạng replication của các node, có thể dùng:
+This command returns summary information such as current leader, leader epoch, high watermark, and voter/observer lists. To observe replication status across nodes, use:
 
 ~~~bash
 bin/kafka-metadata-quorum.sh \
@@ -239,48 +239,47 @@ bin/kafka-metadata-quorum.sh \
   describe --replication
 ~~~
 
-Khi đọc kết quả, chú ý các dấu hiệu:
+When reading the output, watch these indicators:
 
-| Thông tin | Ý nghĩa khi kiểm tra |
+| Field | Meaning during inspection |
 |---|---|
-| LeaderId | Node đang lãnh đạo metadata quorum |
-| LeaderEpoch | Thế hệ lãnh đạo hiện tại; thay đổi khi có lần bầu leader mới |
-| HighWatermark | Mốc metadata log đã commit |
-| LogEndOffset | Mốc log mà một node đã append |
-| Lag | Khoảng cách đồng bộ của replica so với leader |
-| Voter / Observer | Vai trò của node trong metadata quorum |
-| LastCaughtUpTimestamp | Thời điểm node được ghi nhận là đã bắt kịp leader, nếu công cụ phiên bản đó hiển thị |
+| LeaderId | Node currently leading the metadata quorum |
+| LeaderEpoch | Current leadership generation; changes upon new leader election |
+| HighWatermark | Committed metadata log offset |
+| LogEndOffset | Log position appended by a node |
+| Lag | Replica synchronization distance behind the leader |
+| Voter / Observer | Role of the node in the metadata quorum |
+| LastCaughtUpTimestamp | Last time the node was recorded as caught up to the leader, if shown by that version's tool |
 
-Các con số cần được xem theo thời gian và tương quan giữa các node. Một follower có lag nhỏ trong thời gian ngắn có thể là bình thường; lag tăng liên tục, voter không bắt kịp hoặc leader thay đổi liên tục là dấu hiệu cần điều tra network, disk I/O, CPU hoặc tình trạng node.
+Numbers should be viewed over time and compared across nodes. A small transient lag on a follower can be normal; continuously growing lag, voters failing to catch up, or frequent leader changes indicate a need to investigate network, disk I/O, CPU, or node health.
 
-## 8. Nguyên tắc vận hành và các nhầm lẫn thường gặp
+## 8. Operational Principles and Common Confusions
 
-**Không đồng nhất metadata log với topic dữ liệu.** Metadata log lưu trạng thái điều khiển của cluster; topic dữ liệu lưu record nghiệp vụ. Chúng có mục đích, offset và cơ chế quản lý khác nhau.
+**Do not equate the metadata log with data topics.** The metadata log stores cluster control state; data topics store business records. They have different purposes, offsets, and management mechanisms.
 
-**Không đồng nhất snapshot với backup đầy đủ của Kafka.** Snapshot metadata không chứa toàn bộ segment dữ liệu của các topic. Muốn bảo vệ dữ liệu nghiệp vụ, vẫn cần replication và chiến lược backup/restore phù hợp cho data log.
+**Do not equate metadata snapshots with full Kafka backups.** Metadata snapshots do not contain all data segments of topics. Protecting business data still requires replication and proper backup/restore strategies for data logs.
 
-**Không coi LEO là committed offset.** Log end offset có thể vượt high watermark. Chỉ metadata đã commit mới được xem là trạng thái có hiệu lực của quorum.
+**Do not treat LEO as committed offset.** Log end offset can exceed the high watermark. Only committed metadata is considered valid quorum state.
 
-**Không giả định broker replicate Raft metadata log.** Controller quorum replicate metadata log; broker nhận metadata update và duy trì cache để phục vụ hoạt động dữ liệu.
+**Do not assume brokers replicate the Raft metadata log.** The controller quorum replicates the metadata log; brokers receive metadata updates and maintain caches to serve data operations.
 
-**Không xóa metadata directory để ép đồng bộ.** Metadata storage chứa lịch sử và trạng thái cần thiết cho Raft. Hãy điều tra quorum, log, snapshot và cấu hình node trước khi thực hiện bất kỳ thao tác khôi phục nào.
+**Do not delete the metadata directory to force synchronization.** Metadata storage holds history and state required by Raft. Investigate the quorum, logs, snapshots, and node configuration before performing any recovery action.
 
-**Giữ quorum đủ khả năng chịu lỗi.** Với cluster production, thường dùng số voter lẻ như ba hoặc năm để có đa số rõ ràng và khả năng chịu lỗi dự kiến. Đặt controller trên các failure domain phù hợp để một sự cố máy chủ hoặc vùng mạng không làm mất đa số cùng lúc.
+**Keep the quorum fault-tolerant.** For production clusters, typically use an odd number of voters such as three or five for clear majority and expected fault tolerance. Place controllers across appropriate failure domains so a single host or network zone failure does not take out majority simultaneously.
 
-**Theo dõi lag và khả năng lưu trữ.** Controller cần đủ dung lượng và I/O để append, replicate metadata log và tạo snapshot. Khi lag tăng hoặc snapshot không được tạo như kỳ vọng, thời gian khởi động lại và phục hồi follower có thể tăng.
+**Monitor lag and storage capacity.** Controllers need sufficient space and I/O to append, replicate the metadata log, and create snapshots. When lag rises or snapshots are not generated as expected, restart and follower recovery times can increase.
 
-Các cấu hình điều khiển snapshot và retention metadata có thể khác nhau theo phiên bản Kafka. Trước khi thay đổi ngưỡng tạo snapshot, thời gian giữ metadata hoặc giới hạn lưu trữ, hãy đối chiếu tài liệu đúng phiên bản và đo tác động đến khả năng bắt kịp của controller.
+Configurations controlling snapshots and metadata retention can differ across Kafka versions. Before altering snapshot thresholds, metadata retention periods, or storage limits, consult documentation for your exact version and measure the impact on controller catch-up performance.
 
-## 9. Tự kiểm tra cách hiểu
+## 9. Self-Check Questions
 
-1. Metadata log lưu loại dữ liệu nào? — Các thay đổi về cấu trúc và cấu hình cluster, không phải payload của topic nghiệp vụ.
-2. Ai replicate metadata log trong KRaft? — Các controller tham gia metadata quorum theo giao thức Raft.
-3. Khi nào một metadata record được xem là committed? — Khi đạt điều kiện xác nhận của đa số voter theo Raft.
-4. Metadata snapshot dùng để làm gì? — Lưu metadata image tại một offset để giảm lượng log cần replay khi khởi động hoặc đồng bộ.
-5. Khi controller khởi động, nó thường làm gì với snapshot và log? — Nạp snapshot phù hợp, replay các record sau snapshot và bắt kịp committed log.
-6. Broker có trực tiếp replicate Raft metadata log không? — Không; broker nhận metadata update từ active controller và cập nhật metadata cache.
-7. Nếu quorum mất đa số, điều gì bị ảnh hưởng trước tiên? — Quorum không thể commit thay đổi metadata mới cho đến khi khôi phục được đa số.
-8. Snapshot metadata có thay thế backup dữ liệu topic không? — Không; snapshot chỉ lưu trạng thái metadata.
+1. What kind of data does the metadata log store? — Changes to cluster structure and configuration, not business topic payloads.
+2. Who replicates the metadata log in KRaft? — Controllers participating in the metadata quorum via the Raft protocol.
+3. When is a metadata record considered committed? — When it satisfies acknowledgment by a majority of voters under Raft.
+4. What is a metadata snapshot used for? — Storing the metadata image at an offset to reduce the amount of log replay needed during startup or sync.
+5. When a controller starts, what does it typically do with snapshots and logs? — Loads an appropriate snapshot, replays records after the snapshot, and catches up to the committed log.
+6. Do brokers directly replicate the Raft metadata log? — No; brokers receive metadata updates from the active controller and update their metadata caches.
+7. If the quorum loses majority, what is affected first? — The quorum cannot commit new metadata changes until majority is restored.
+8. Does a metadata snapshot replace topic data backups? — No; snapshots only store metadata state.
 
-Metadata log, snapshot và quá trình đồng bộ tạo thành nền tảng để KRaft giữ control plane nhất quán qua khởi động lại, follower lag và sự cố controller. Khi vận hành cluster, hãy quan sát leader, high watermark, replication lag và trạng thái snapshot; đồng thời luôn phân biệt đồng bộ giữa controller với phân phối metadata đến broker.
-
+The metadata log, snapshots, and synchronization process form the foundation for KRaft to keep the control plane consistent across restarts, follower lag, and controller failures. When operating a cluster, observe the leader, high watermark, replication lag, and snapshot state; and always distinguish synchronization among controllers from metadata distribution to brokers.

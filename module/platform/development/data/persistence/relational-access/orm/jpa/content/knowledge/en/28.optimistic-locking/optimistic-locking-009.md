@@ -1,44 +1,44 @@
-# Thử lại bằng giao dịch và ngữ cảnh mới khi phù hợp trong JPA
+# Retrying with a New Transaction and Context When Appropriate in JPA
 
-Trong chương **Khóa lạc quan (optimistic locking)**, một tình huống quen thuộc là hai giao dịch cùng đọc một entity ở phiên bản cũ rồi cùng cố cập nhật nó. Khi entity có `@Version`, JPA có thể phát hiện việc bản ghi đã bị transaction khác thay đổi và từ chối ghi đè bằng `OptimisticLockException` hoặc một exception tương ứng do provider/framework chuyển đổi.
+In the **Optimistic Locking** chapter, a familiar scenario is two transactions reading an entity at an old version and both trying to update it. When the entity has `@Version`, JPA can detect that the record was modified by another transaction and reject the overwrite with `OptimisticLockException` or a corresponding exception translated by the provider/framework.
 
-Câu hỏi tiếp theo không chỉ là **“bắt exception nào?”**, mà là:
+The next question is not only **"which exception should we catch?"**, but also:
 
-> Sau khi một giao dịch gặp xung đột phiên bản, có nên thử lại hay không, và nếu thử lại thì phải dùng transaction và persistence context nào?
+> After a transaction hits a version conflict, should it be retried, and if so, which transaction and persistence context must be used?
 
-**Nguyên tắc trọng tâm:** khi một lần cập nhật đã thất bại vì optimistic locking, không tiếp tục làm việc như thể transaction/persistence context đó vẫn còn tốt. Nếu nghiệp vụ cho phép retry, hãy **rollback lần thử cũ, kết thúc ngữ cảnh làm việc cũ, bắt đầu một transaction mới với persistence context phù hợp, đọc lại state hiện tại rồi thực hiện lại toàn bộ unit of work**.
+**Core principle:** once an update fails due to optimistic locking, do not keep working as though that transaction/persistence context were still healthy. When the business logic allows retrying, **roll back the failed attempt, close the failed working context, start a new transaction with an appropriate persistence context, re-read the current state, and re-execute the entire unit of work**.
 
-Sơ đồ:
+Diagram:
 
 ~~~text
-      LẦN THỬ 1
+      ATTEMPT 1
 ┌─────────────────────────────────┐
 │ Transaction A / Context A       │
 │   find Product(v=7)             │
-│   tính lại thay đổi             │
+│   compute changes               │
 │   UPDATE ... WHERE version=7    │
 │           -> 0 rows / conflict │
 │   ROLLBACK                      │
 └─────────────────────────────────┘
                   |
-                  | Chỉ retry nếu phù hợp nghiệp vụ
+                  | Retry only if business-appropriate
                   v
-      LẦN THỬ 2
+      ATTEMPT 2
 ┌─────────────────────────────────┐
 │ Transaction B / Context B       │
 │   find Product(v=8)             │
-│   kiểm tra lại invariant        │
-│   tính lại từ dữ liệu mới       │
+│   re-check invariants           │
+│   recompute from fresh data     │
 │   UPDATE ... WHERE version=8    │
-│   COMMIT nếu thành công         │
+│   COMMIT if successful          │
 └─────────────────────────────────┘
 ~~~
 
-Bài này giải thích **tại sao cần giao dịch và ngữ cảnh mới**, cách nhận diện trường hợp được phép retry, cách xây vòng lặp retry đúng với JPA `RESOURCE_LOCAL`, Spring `@Transactional`/`TransactionTemplate` và JTA, cách xử lý idempotency, backoff, lỗi commit không rõ kết quả, cũng như cách kiểm thử retry bằng hai giao dịch thực.
+This lesson explains **why a new transaction and context are needed**, how to identify cases eligible for retry, how to build a proper retry loop with JPA `RESOURCE_LOCAL`, Spring `@Transactional`/`TransactionTemplate`, and JTA, how to handle idempotency, backoff, and uncertain commit outcomes, as well as how to test retries using two real transactions.
 
-## 1. Nhắc lại: @Version phát hiện cập nhật dựa trên trạng thái cũ
+## 1. Recap: @Version Detects Updates Based on Stale State
 
-Ví dụ một bản ghi điểm thưởng:
+Example of a reward points record:
 
 ~~~text
 reward_accounts
@@ -47,44 +47,44 @@ id | tenant_id | owner_id | points | version
 10 | 100       | 25       | 200    | 4
 ~~~
 
-Hai thao tác cộng điểm khác nhau cùng bắt đầu từ `points=200, version=4`.
+Two separate point-credit operations both start from `points=200, version=4`.
 
 ~~~text
 Transaction A                    Transaction B
 -----------------------------    -----------------------------
-SELECT -> 200 điểm, version=4    SELECT -> 200 điểm, version=4
-cộng 30 -> 230                  cộng 50 -> 250
+SELECT -> 200 points, version=4  SELECT -> 200 points, version=4
+add 30 -> 230                    add 50 -> 250
 UPDATE ... WHERE version=4
-  -> thành công, version=5
+  -> succeeds, version=5
 COMMIT
                                  UPDATE ... WHERE version=4
-                                   -> không khớp
+                                   -> mismatch
                                  Optimistic conflict
                                  ROLLBACK
 ~~~
 
-Nếu cả hai lần cộng điểm đều là nghiệp vụ hợp lệ và độc lập, kết quả mong muốn có thể là `280`. Không nên bỏ qua cập nhật của B; nhưng cũng không nên ghi thẳng 250 đè lên kết quả 230 của A.
+If both point additions are valid, independent business operations, the desired outcome may be `280`. B's update should not be dropped; yet `250` should not overwrite A's result `230` either.
 
-Một retry đúng:
+A proper retry:
 
 ~~~text
-B bắt đầu transaction MỚI.
-B đọc points=230, version=5.
-B áp lại quy tắc cộng 50 -> 280.
+B starts a NEW transaction.
+B reads points=230, version=5.
+B reapplies the +50 rule -> 280.
 B UPDATE ... WHERE version=5.
 B COMMIT, version=6.
 ~~~
 
-### SQL version-aware
+### Version-Aware SQL
 
-Khi dùng managed entity có:
+When using a managed entity with:
 
 ~~~java
 @Version
 private Long version;
 ~~~
 
-JPA provider có thể phát SQL về bản chất:
+the JPA provider can emit SQL essentially like:
 
 ~~~sql
 UPDATE reward_accounts
@@ -92,136 +92,136 @@ SET points = 230, version = 5
 WHERE id = 10 AND version = 4;
 ~~~
 
-Nếu một transaction khác đã thay version lên 5, điều kiện `version=4` không còn đúng. Provider phát hiện kết quả cập nhật không phù hợp và báo optimistic conflict.
+If another transaction has already raised the version to 5, the `version=4` predicate no longer holds. The provider detects that the update result does not match and reports an optimistic conflict.
 
-**Lưu ý:** SQL cụ thể, thứ tự bind parameters, thời điểm kiểm tra và exception wrapper thay đổi theo JPA provider/DBMS. `@Version` quan trọng ở **giao thức kiểm tra phiên bản**, không phải ở chính xác một câu SQL cố định.
+**Note:** Exact SQL, parameter binding order, check timing, and exception wrappers vary by JPA provider/DBMS. What matters about `@Version` is the **version-checking protocol**, not one rigid fixed SQL string.
 
-## 2. Vì sao không đơn giản bắt lỗi rồi gọi lại UPDATE?
+## 2. Why Not Simply Catch the Error and Call UPDATE Again?
 
-Sai lầm thường gặp:
+A common mistake:
 
 ~~~java
 try {
     em.flush();
 } catch (OptimisticLockException ex) {
-    // Thử thay đổi lại chính entity cũ.
+    // Try mutating the same old entity again.
     account.addPoints(50);
     em.flush();
 }
 ~~~
 
-Đoạn này có ba rủi ro riêng biệt:
+This snippet carries three distinct risks:
 
-1. **Transaction có thể đã bị đánh dấu rollback-only.** Optimistic conflict không phải một cảnh báo mà ứng dụng cứ bỏ qua rồi commit tiếp trong cùng giao dịch.
-2. **Entity managed đang giữ state cũ.** Account có thể vẫn ở `points=250, version=4` hoặc trạng thái trung gian khác, không tương ứng giá trị đã commit `230, version=5`.
-3. **Áp lại thay đổi trên object cũ không giống tính lại nghiệp vụ.** Nếu tiếp tục `addPoints(50)`, giá trị trong RAM có thể thành 300 từ state 250, dù kết quả đúng sau retry phải là 280.
+1. **The transaction may already be marked rollback-only.** An optimistic conflict is not a warning that the application can ignore and keep committing within the same transaction.
+2. **The managed entity still holds stale state.** `account` may still hold `points=250, version=4` or an intermediate state, not matching the committed value `230, version=5`.
+3. **Reapplying changes on an old object is not recomputing the business rule.** Calling `addPoints(50)` again could turn the in-RAM value from 250 into 300, even though the correct post-retry value must be 280.
 
-Vì vậy, **catch exception rồi chạy lại dòng lệnh** không phải là chiến lược retry optimistic locking đáng tin cậy.
+Therefore, **catching the exception and re-running the statement** is not a reliable optimistic locking retry strategy.
 
-### Điều JPA có thể làm khi phát hiện lỗi
+### What JPA May Do Upon Detecting an Error
 
-Khi nhận `OptimisticLockException` trong transaction, JPA có thể đánh dấu transaction rollback-only theo contract; provider cũng có thể đã tạo/bind các managed objects ở trạng thái không an toàn để tiếp tục. Trong Spring/JTA, transaction manager có thể đánh dấu rollback-only và báo lỗi lúc commit, ngay cả khi code đã catch exception ở một phương thức con.
+When `OptimisticLockException` occurs inside a transaction, JPA may mark the transaction rollback-only per contract; the provider may also leave bound managed objects in an unsafe state for continuation. In Spring/JTA, the transaction manager can mark rollback-only and fail at commit, even if code caught the exception in an inner method.
 
-**Hướng xử lý mặc định:** kết thúc transaction thất bại bằng rollback; không tái sử dụng persistence context của lần thử để suy ra state mới, đặc biệt không dùng tiếp entity đã dirty.
+**Default rule:** end the failed transaction with rollback; never reuse the failed attempt's persistence context to infer fresh state, and especially never continue using a dirty entity.
 
-## 3. Giao dịch mới và ngữ cảnh mới là hai yêu cầu khác nhau
+## 3. New Transaction and New Context Are Two Distinct Requirements
 
-Một lần retry đúng cần phân biệt:
+A proper retry must distinguish:
 
-| Thành phần | Vì sao phải bắt đầu lại? |
+| Component | Why Must It Start Fresh? |
 | --- | --- |
-| **Transaction** | Để thoát trạng thái lỗi/rollback-only và có commit boundary mới |
-| **Persistence context** | Để không tái dùng identity map, snapshot/version hoặc dirty state của lần thử cũ |
-| **Đọc dữ liệu** | Để tính nghiệp vụ từ state đã commit phù hợp, không từ các giá trị stale |
-| **Kiểm tra invariant** | Vì điều kiện như đủ tồn kho/giới hạn tín dụng có thể đã thay đổi |
-| **Unit of work** | Để các quyết định phụ thuộc vào state được lặp lại thống nhất |
+| **Transaction** | To exit the failed/rollback-only state and establish a new commit boundary |
+| **Persistence context** | To avoid reusing the identity map, stale snapshots/versions, or dirty state from the old attempt |
+| **Data reads** | To compute business logic from appropriately committed state rather than stale values |
+| **Invariant checks** | Because conditions like sufficient stock/credit limits may have changed |
+| **Unit of work** | So state-dependent decisions repeat consistently |
 
-### Chỉ gọi clear() có đủ?
+### Is Calling clear() Alone Enough?
 
-Không. `em.clear()` detach managed entities nhưng **không sửa transaction đã bị đánh dấu rollback-only** và cũng không tự bắt đầu transaction mới.
+No. `em.clear()` detaches managed entities, but it **neither clears a transaction already marked rollback-only** nor starts a new transaction.
 
-### Chỉ gọi begin() lại trên cùng EntityManager có đủ?
+### Is Calling begin() Again on the Same EntityManager Enough?
 
-Với `RESOURCE_LOCAL`, một EntityManager trong nhiều trường hợp có thể được dùng qua nhiều transaction, nhưng sau lỗi persistence/optimistic nghiêm trọng, tái sử dụng cùng context thường khó kiểm soát. Đối với một chiến lược retry dễ chứng minh và kiểm thử, **tạo EntityManager mới cho từng attempt** là lựa chọn rõ nhất.
+With `RESOURCE_LOCAL`, one EntityManager can in many cases be used across multiple transactions, yet after a serious persistence/optimistic error, reusing the same context is hard to reason about safely. For a retry strategy that is easy to verify and test, **creating a new EntityManager per attempt** is the clearest choice.
 
-Với Spring/JTA transaction-scoped EntityManager, cần bảo đảm mỗi attempt có **một transaction boundary mới thực sự** và persistence context tương ứng, không chỉ gọi method khác trên cùng proxy.
+With Spring/JTA transaction-scoped EntityManagers, ensure each attempt gets a **genuinely new transaction boundary** and corresponding persistence context, not just another method call on the same proxy.
 
-## 4. Bốn trường hợp thường bị nhầm với nhau
+## 4. Four Scenarios Often Confused with Each Other
 
-| Trường hợp | Nên xử lý thế nào? |
+| Scenario | How Should It Be Handled? |
 | --- | --- |
-| Hai transaction tự động cộng cùng counter | Có thể retry sau khi đọc lại, nếu phép tính và side effects an toàn |
-| Hai nhân viên cùng sửa giá từ form cũ | Thường **không tự retry**; trả conflict để họ xác nhận |
-| Database từ chối vì deadlock/serialization | Có thể retry toàn transaction nhưng phân loại lỗi riêng, không gọi tất cả là optimistic conflict |
-| Request đã commit nhưng client mất response | Không retry mù; cần idempotency/kiểm tra outcome |
+| Two transactions automatically increment the same counter | Can retry after reloading, if computation and side effects are safe |
+| Two clerks edit prices from stale forms | Usually **do not auto-retry**; return conflict so they can confirm |
+| Database rejects due to deadlock/serialization failure | Can retry the whole transaction, but classify errors separately instead of calling everything an optimistic conflict |
+| Request already committed, but client lost the response | Do not retry blindly; use idempotency / outcome verification |
 
-Thông điệp “retry khi phù hợp” quan trọng ngang với “transaction và context mới”. Retry có thể là cách phục hồi chính xác cho một operation, nhưng lại trở thành **cách ghi đè có chủ ý mà không hỏi người dùng** đối với operation khác.
+The principle "retry when appropriate" matters as much as "new transaction and context." Retrying may be the right recovery for one operation, while becoming an **unasked silent overwrite** for another.
 
-## 5. Điều kiện cần để tự động retry an toàn
+## 5. Preconditions for Safe Automatic Retries
 
-Trước khi thêm retry loop, hãy trả lời:
+Before adding a retry loop, answer:
 
-1. Operation có thể **tái thực thi** mà không thay đổi ý nghĩa yêu cầu ban đầu không?
-2. Thay đổi có thể **tính lại từ state mới**, thay vì ghi một kết quả tuyệt đối dựa trên state cũ không?
-3. Những quy tắc như tồn kho, hạn mức, trạng thái đơn hoặc quyền truy cập có được **kiểm tra lại trong attempt mới** không?
-4. Có side effects bên ngoài database như gửi email, gọi payment gateway, publish message không?
-5. Có idempotency key hoặc cơ chế khác ngăn **một yêu cầu đã commit bị thực hiện lại** không?
-6. Lỗi có thật sự là **retryable concurrency conflict**, hay chỉ là validation/auth/constraint error?
-7. Có giới hạn attempts, backoff và giám sát để tránh retry storm không?
-8. Có bảo đảm mỗi attempt sử dụng transaction/context mới không?
+1. Can the operation be **re-executed** without changing the original request's meaning?
+2. Can the change be **recomputed from fresh state**, rather than writing an absolute outcome computed from stale state?
+3. Are rules such as inventory, quotas, order status, or access permissions **re-checked inside the new attempt**?
+4. Are there external side effects outside the database, such as sending emails, calling payment gateways, or publishing messages?
+5. Is there an idempotency key or another mechanism preventing **an already-committed request from executing twice**?
+6. Is the error genuinely a **retryable concurrency conflict**, or merely a validation/auth/constraint failure?
+7. Are attempt bounds, backoff, and monitoring in place to prevent retry storms?
+8. Is every attempt guaranteed to use a new transaction and context?
 
-Nếu một trong các câu hỏi quan trọng chưa có câu trả lời, nên **báo conflict hoặc dừng lại** thay vì tự động lặp.
+If a critical question remains unanswered, **report conflict or stop** instead of automatically looping.
 
-### Ví dụ phù hợp
+### Suitable Example
 
-Một event `RewardEarned(eventId, +30 points)` được thiết kế idempotent, lưu trong database cùng account balance. Khi hai event hợp lệ cùng tăng cùng account và một event gặp optimistic conflict, việc đọc lại balance rồi cộng 30 trong transaction mới thường là hợp lý.
+An event `RewardEarned(eventId, +30 points)` designed to be idempotent and stored in the database alongside account balance. When two valid events concurrently credit the same account and one hits an optimistic conflict, reading the fresh balance and adding 30 in a new transaction is generally sound.
 
-### Ví dụ không phù hợp
+### Unsuitable Example
 
-Một form cập nhật thủ công:
+A manual update form:
 
 ~~~text
-Nhân viên A đặt giá 110000, commit.
-Nhân viên B vẫn xem giá cũ 100000 và gửi 120000.
+Clerk A sets price=110000, commits.
+Clerk B still views old price 100000 and submits 120000.
 ~~~
 
-Tự retry bằng cách đọc giá 110000 rồi áp 120000 có thể khiến cập nhật A mất đi, dù cơ chế `@Version` đã phát hiện xung đột. Nên trả 409/412 theo API contract và cho B xem dữ liệu mới.
+Automatically retrying by reading price 110000 and forcing 120000 would wipe out A's update even though `@Version` caught the conflict. Return 409/412 per the API contract and let B view the fresh data.
 
-## 6. Một giao thức retry tối thiểu
+## 6. A Minimal Retry Protocol
 
-Sơ đồ thực hành:
+Practical flow:
 
 ~~~text
 retry(operation, maxAttempts)
     |
     +-- attempt 1
-    |     BEGIN transaction mới
-    |     persistence context mới
-    |     SELECT dữ liệu hiện tại
-    |     kiểm tra business invariant
-    |     tính và áp thay đổi
+    |     BEGIN new transaction
+    |     new persistence context
+    |     SELECT current data
+    |     check business invariants
+    |     compute and apply changes
     |     FLUSH / COMMIT
     |         |
-    |         +-- thành công -> trả kết quả
+    |         +-- success -> return result
     |         |
     |         +-- retryable conflict
     |                -> ROLLBACK
-    |                -> đóng context
+    |                -> close context
     |
-    +-- backoff (ở ngoài transaction)
+    +-- backoff (outside transaction)
     |
     +-- attempt 2
-          BEGIN transaction mới
-          persistence context mới
-          SELECT lại dữ liệu hiện tại
+          BEGIN new transaction
+          new persistence context
+          SELECT current data again
           ...
 ~~~
 
-**Vòng lặp phải bao quanh toàn bộ transaction**, không được nằm sâu bên trong một transaction đã mở sẵn. Điều này ảnh hưởng cách tổ chức service trong Spring, vì transaction proxy thường bắt đầu/commit transaction ở bên ngoài body của method.
+**The loop must surround the entire transaction**, never sit inside an already-open transaction. This directly shapes service structure in Spring, where the transaction proxy usually starts and commits the transaction outside the method body.
 
-## 7. Entity ví dụ: RewardAccount dùng @Version
+## 7. Example Entity: RewardAccount Using @Version
 
-Ví dụ tiếp theo dùng tài khoản điểm thưởng để thấy rõ phép cộng có thể tính lại. Đây là **mô hình đơn giản cho bài học**, không phải một ví dụ thay thế ledger/kiểm toán của hệ thống tài chính thực.
+The following example uses a reward points account so additive recomputation is clear. This is a **simplified instructional model**, not a replacement for an actual financial system's ledger/audit design.
 
 DDL:
 
@@ -295,7 +295,7 @@ public class RewardAccount {
     public void addPoints(long amount) {
         if (amount <= 0) {
             throw new IllegalArgumentException(
-                "amount phải dương");
+                "amount must be positive");
         }
 
         points = Math.addExact(points, amount);
@@ -304,35 +304,35 @@ public class RewardAccount {
     public void redeemPoints(long amount) {
         if (amount <= 0 || amount > points) {
             throw new IllegalArgumentException(
-                "Số điểm không đủ");
+                "Insufficient points balance");
         }
         points -= amount;
     }
 }
 ~~~
 
-`@Version` làm JPA kiểm tra concurrency khi UPDATE managed entity theo rules của provider. Application không tạo setter để tự sửa version.
+`@Version` makes JPA perform concurrency checks when updating managed entities per provider rules. The application exposes no setter to manually edit the version.
 
-### Vì sao dùng long và Math.addExact?
+### Why Use long and Math.addExact?
 
-Điểm thưởng là số nguyên; `Math.addExact` báo lỗi khi overflow thay vì âm thầm quay vòng số `long`. Nếu domain cho phép lượng điểm đặc biệt lớn hoặc có đơn vị phức tạp, cần thiết kế kiểu dữ liệu phù hợp.
+Reward points are integers; `Math.addExact` fails on overflow instead of silently wrapping `long` values. If a domain supports exceptionally large point quantities or fractional units, choose data types accordingly.
 
-### Vì sao tách addPoints và redeemPoints?
+### Why Separate addPoints and redeemPoints?
 
-Hai thao tác có **invariant khác nhau**:
+The two operations have **different invariants**:
 
-- Cộng điểm: lượng cộng phải dương, tránh overflow.
-- Đổi điểm: lượng trừ phải dương và số điểm hiện tại phải đủ.
+- Adding points: amount must be positive, avoiding overflow.
+- Redeeming points: deducted amount must be positive and current balance must suffice.
 
-Khi retry, phải gọi lại **đúng domain operation** trên state mới và kiểm tra invariant lại, không chỉ gán giá trị cũ.
+When retrying, call the **exact domain operation** on fresh state and re-check invariants, rather than assigning an old calculated value.
 
-## 8. Unit of work cho một lần cộng điểm
+## 8. Unit of Work for a Point Addition
 
-Giả sử câu lệnh nghiệp vụ là:
+Suppose the business command is:
 
-> Cộng thêm 30 điểm cho RewardAccount#10 nếu tài khoản thuộc tenant hiện hành.
+> Add 30 points to RewardAccount#10 if the account belongs to the active tenant.
 
-Trong một lần thử:
+Inside one attempt:
 
 ~~~java
 RewardAccount account =
@@ -346,32 +346,32 @@ if (account == null
 account.addPoints(30);
 ~~~
 
-Đây là logic **read-modify-write**. Nếu account version bị transaction khác thay đổi trong lúc operation đang chạy, lần thử có thể nhận optimistic conflict tại flush/commit.
+This is **read-modify-write** logic. If the account version is changed by another transaction while the operation is running, the attempt may receive an optimistic conflict at flush/commit.
 
-Khi retry, **không được** viết:
+When retrying, **do not** write:
 
 ~~~java
 account.setPoints(previouslyComputedPoints);
 ~~~
 
-nếu previouslyComputedPoints được tính từ bản ghi cũ. Thay vào đó, đọc account mới rồi gọi lại `addPoints(30)`.
+if `previouslyComputedPoints` was computed from the stale record. Instead, reload the fresh account and invoke `addPoints(30)` again.
 
-### Đơn vị retry
+### Unit of Retry
 
-Nếu operation còn phải ghi `RewardEvent` và `OutboxEvent` trong cùng transaction, cả ba thao tác phải nằm trong **cùng một attempt**. Không retry riêng lệnh UPDATE account sau khi event hoặc outbox đã commit độc lập.
+If the operation also records `RewardEvent` and `OutboxEvent` in the same transaction, all three writes must live inside the **same attempt**. Never retry only the account UPDATE after events or outbox rows committed separately.
 
-## 9. RESOURCE_LOCAL: tạo EntityManager mới cho từng attempt
+## 9. RESOURCE_LOCAL: Creating a New EntityManager per Attempt
 
-Với JPA thuần `RESOURCE_LOCAL`, cách rõ ràng nhất là để mỗi attempt:
+In plain `RESOURCE_LOCAL` JPA, the clearest pattern is for each attempt to:
 
-1. Gọi `EntityManagerFactory.createEntityManager()`.
-2. Bắt đầu `EntityTransaction` mới.
-3. Đọc dữ liệu và áp lại business operation.
+1. Call `EntityManagerFactory.createEntityManager()`.
+2. Begin a new `EntityTransaction`.
+3. Read data and reapply the business operation.
 4. Flush/commit.
-5. Rollback nếu lỗi.
-6. Đóng EntityManager trong `finally`.
+5. Roll back on error.
+6. Close the EntityManager in `finally`.
 
-Ví dụ:
+Example:
 
 ~~~java
 package com.example.rewards;
@@ -411,11 +411,11 @@ public class RewardAccountWriter {
 
             account.addPoints(amount);
 
-            // Có thể phát hiện optimistic conflict trước commit.
+            // Optimistic conflicts may surface before commit.
             em.flush();
             tx.commit();
 
-            // Chỉ trả kết quả sau commit thành công.
+            // Return result only after commit succeeds.
             return new RewardSnapshot(
                 account.getId(),
                 account.getPoints(),
@@ -438,7 +438,7 @@ public class RewardAccountWriter {
 }
 ~~~
 
-DTO kết quả:
+Result DTO:
 
 ~~~java
 package com.example.rewards;
@@ -450,34 +450,34 @@ public record RewardSnapshot(
 }
 ~~~
 
-Custom exception minh họa:
+Illustrative custom exception:
 
 ~~~java
 public class AccountNotFoundException
         extends RuntimeException {
 
     public AccountNotFoundException(long id) {
-        super("Không tìm thấy reward account: " + id);
+        super("Reward account not found: " + id);
     }
 }
 ~~~
 
-### Những điểm quan trọng
+### Key Points
 
-- `emf` là tài nguyên dùng chung/thread-safe theo contract JPA; `em` được tạo **riêng cho attempt**.
-- Không dùng cùng một `EntityManager` cho hai threads.
-- `tx.begin()`/`commit()`/`rollback()` chỉ dành cho RESOURCE_LOCAL, không phải JTA-managed EntityManager.
-- `em.flush()` có thể báo conflict sớm, nhưng **commit vẫn có thể thất bại**.
-- `finally em.close()` đảm bảo context attempt không được dùng làm nguồn dữ liệu cho attempt tiếp theo.
-- Sau commit thành công, method trả snapshot dữ liệu; không trả managed entity để bên ngoài tiếp tục sửa.
+- `emf` is a shared/thread-safe resource under the JPA contract; `em` is created **exclusively for the attempt**.
+- Never share one `EntityManager` across two threads.
+- `tx.begin()`/`commit()`/`rollback()` apply only to `RESOURCE_LOCAL`, not JTA-managed EntityManagers.
+- `em.flush()` may report conflicts early, yet **commit can still fail**.
+- `finally em.close()` guarantees the attempt context cannot be reused as a data source for the next attempt.
+- After commit succeeds, the method returns a data snapshot; never return a managed entity for external mutation.
 
-### Vì sao rollback error được thêm vào suppressed?
+### Why Is the Rollback Error Added as Suppressed?
 
-Nếu rollback cũng thất bại, ta không muốn làm mất exception ban đầu. Đây chỉ là một mẫu xử lý kỹ thuật. Production vẫn cần log transaction/resource failure và không tự nhận định trạng thái commit khi kết nối bị mất đúng thời điểm xác nhận.
+If rollback also fails, we do not want to lose the original exception. This is only a technical handling pattern. Production still needs logging for transaction/resource failures and must not guess commit status when a connection drops right at confirmation time.
 
-## 10. Vòng retry nằm ngoài addPointsOnce
+## 10. Retry Loop Outside addPointsOnce
 
-Một retry coordinator sẽ gọi **lại addPointsOnce**, thay vì lặp các setter trong cùng EntityManager.
+A retry coordinator calls **`addPointsOnce` again**, instead of repeating setters inside the same EntityManager.
 
 ~~~java
 package com.example.rewards;
@@ -505,7 +505,7 @@ public class RewardRetryCoordinator {
                 attempt++) {
 
             try {
-                // Mỗi lần gọi mở TX và EntityManager mới.
+                // Each call opens a new TX and EntityManager.
                 return writer.addPointsOnce(
                     tenantId, accountId, amount);
 
@@ -515,13 +515,13 @@ public class RewardRetryCoordinator {
                     throw ex;
                 }
 
-                // Transaction cũ đã rollback/đóng context.
+                // Old transaction already rolled back and context closed.
                 pauseBetweenAttempts(attempt);
             }
         }
 
         throw new IllegalStateException(
-            "Không thể đạt tới trạng thái này");
+            "Unreachable retry state");
     }
 
     private static boolean isOptimisticConflict(
@@ -548,66 +548,66 @@ public class RewardRetryCoordinator {
         } catch (InterruptedException ex) {
             Thread.currentThread().interrupt();
             throw new IllegalStateException(
-                "Retry bị gián đoạn", ex);
+                "Retry interrupted", ex);
         }
     }
 }
 ~~~
 
-### Điều kiện sử dụng mẫu trên
+### Conditions for Using This Pattern
 
-Mẫu này chỉ minh họa **cơ chế retry optimistic** cho một thao tác cộng điểm có thể tính lại. Nó chưa xử lý idempotency xuyên các lần gửi request độc lập; phần sau sẽ bổ sung.
+This pattern illustrates only the **optimistic retry mechanism** for a recomputable point addition. It does not yet handle idempotency across independent request submissions; later sections add that.
 
-`isOptimisticConflict` chỉ nhận diện `jakarta.persistence.OptimisticLockException` trong exception cause chain. Trong Spring, cần bổ sung các exception được framework chuyển đổi như `ObjectOptimisticLockingFailureException` hoặc `OptimisticLockingFailureException` theo stack thực tế.
+`isOptimisticConflict` recognizes only `jakarta.persistence.OptimisticLockException` in the exception cause chain. In Spring, include framework-translated exceptions such as `ObjectOptimisticLockingFailureException` or `OptimisticLockingFailureException` matching your stack.
 
-**Không nhận mọi `RuntimeException` là retryable.** `AccountNotFoundException`, `IllegalArgumentException`, lỗi schema, quyền truy cập hoặc dữ liệu sai không nên được thử lại chỉ vì chúng xảy ra trong transaction.
+**Never treat every `RuntimeException` as retryable.** `AccountNotFoundException`, `IllegalArgumentException`, schema errors, authorization errors, or invalid data should not be retried merely because they happened inside a transaction.
 
-### Backoff phải ở ngoài transaction
+### Backoff Must Sit Outside the Transaction
 
-Ở ví dụ trên, `addPointsOnce` đã kết thúc transaction và đóng context trước khi coordinator gọi `pauseBetweenAttempts`. Do đó thread không ngủ trong khi giữ row lock/transaction/resource của lần thử cũ.
+In the example above, `addPointsOnce` already ended the transaction and closed the context before the coordinator called `pauseBetweenAttempts`. Thus the thread never sleeps while holding row locks, transactions, or resources from the failed attempt.
 
-Trong ứng dụng web tải lớn, việc dùng `Thread.sleep` cũng có chi phí chiếm request thread; có thể dùng retry scheduler hoặc framework phù hợp, nhưng **không biến vòng retry thành một transaction kéo dài**.
+In high-load web applications, calling `Thread.sleep` also ties up request threads; a retry scheduler or suitable framework can be used, but **never turn a retry loop into one long-running transaction**.
 
-## 11. Những gì phải được tính lại trong attempt mới
+## 11. What Must Be Recomputed in a New Attempt?
 
-Không chỉ nạp version mới; toàn bộ quyết định phụ thuộc dữ liệu cần được xem lại.
+Do not merely load the new version; re-evaluate every data-dependent decision.
 
-Ví dụ đổi điểm:
-
-~~~text
-Account ban đầu: 100 điểm, v=7
-A muốn đổi 80 điểm.
-B muốn đổi 50 điểm.
-~~~
-
-Nếu A commit trước:
+Point redemption example:
 
 ~~~text
-Account sau A: 20 điểm, v=8
+Initial account: 100 points, v=7
+A wants to redeem 80 points.
+B wants to redeem 50 points.
 ~~~
 
-B gặp optimistic conflict. Trong attempt mới, B **không thể cứ trừ 50** vì invariant `points >= 50` không còn thỏa.
+If A commits first:
 
-Đúng:
+~~~text
+Account after A: 20 points, v=8
+~~~
+
+B hits an optimistic conflict. In the new attempt, B **cannot blindly subtract 50** because the invariant `points >= 50` no longer holds.
+
+Correct:
 
 ~~~java
 RewardAccount fresh = em.find(
     RewardAccount.class, accountId);
 
 fresh.redeemPoints(50);
-// Nếu chỉ còn 20 điểm -> domain validation failure.
-// Không retry mãi như thể đây là xung đột tạm thời.
+// If only 20 points remain -> domain validation failure.
+// Do not keep retrying as if this were a transient conflict.
 ~~~
 
-### Tại sao không retry với kết quả tính cũ?
+### Why Not Retry with the Old Computed Result?
 
-Nếu B tính từ điểm=100 và quyết định “còn 50 sau khi đổi”, việc đặt `points=50` ở attempt mới sẽ vô tình thêm điểm so với state 20. Còn nếu B cố trừ `50` bất chấp invariant, số điểm thành âm.
+If B computed from `points=100` and decided "50 left after redemption," setting `points=50` in the new attempt would accidentally add points relative to state 20. And if B forced `-50` regardless of the invariant, points would go negative.
 
-**Retry đúng là chạy lại business rule trên current state**, không phải chỉ phát lại SQL/giá trị tuyệt đối của lần cũ.
+**A proper retry re-runs business rules on current state**, rather than replaying SQL or absolute values from the failed attempt.
 
-## 12. Sau rollback: managed entity cũ không còn là nguồn sự thật
+## 12. After Rollback: The Old Managed Entity Is No Longer the Source of Truth
 
-Trong attempt thất bại:
+In the failed attempt:
 
 ~~~java
 RewardAccount account = em.find(...);
@@ -615,38 +615,38 @@ account.addPoints(30);
 em.flush(); // OptimisticLockException
 ~~~
 
-Java object `account` vẫn có thể chứa số điểm đã cộng trong RAM. Sau rollback:
+The Java object `account` may still hold the incremented points in RAM. After rollback:
 
-- Nó không phản ánh một write đã được commit.
-- Nó có thể bị detach/không còn được provider quản lý theo trạng thái mong đợi.
-- Version của nó có thể cũ hoặc trung gian.
-- Các association đã nạp và pending changes có thể không đồng bộ.
+- It does not reflect a committed write.
+- It may be detached / no longer managed by the provider in an expected state.
+- Its version may be stale or intermediate.
+- Loaded associations and pending changes may be inconsistent.
 
-Không làm:
+Do not do:
 
 ~~~java
 RewardAccount retryTarget = oldAccount;
 retryTarget.addPoints(30);
 ~~~
 
-Thay vào đó:
+Instead:
 
 ~~~java
 EntityManager newEm = emf.createEntityManager();
-// Begin transaction mới.
+// Begin new transaction.
 RewardAccount fresh =
     newEm.find(RewardAccount.class, accountId);
 ~~~
 
-Sau đó mới áp dụng lại quy tắc trên `fresh`.
+Only then reapply rules on `fresh`.
 
-### Không chuyển object cũ sang transaction mới bằng merge một cách máy móc
+### Do Not Mechanically Transfer Old Objects via merge
 
-`em.merge(oldAccount)` có thể sao chép state stale — bao gồm những giá trị đã tính trên snapshot lỗi — vào managed entity mới, thay vì tái tính toán nghiệp vụ. Có thể phát hiện stale version khi merge, nhưng dùng merge như “chiêu retry” vừa khó hiểu vừa dễ dẫn tới overwrite nếu version bị bỏ/lệch.
+`em.merge(oldAccount)` can copy stale state—including values calculated on a failed snapshot—into the new managed entity instead of recomputing business logic. While merge may detect stale versions, using `merge` as a "retry trick" is confusing and risks overwrites if versions diverge or get dropped.
 
-**Dùng command bất biến như `AddPoints(accountId, amount, requestId)` cho retry, không dùng entity dirty của attempt trước làm payload.**
+**Pass an immutable command like `AddPoints(accountId, amount, requestId)` for retries, not a dirty entity from the prior attempt as payload.**
 
-## 13. Vì sao clear() và refresh() không đủ thay transaction mới?
+## 13. Why Are clear() and refresh() Not Enough to Replace a New Transaction?
 
 ### clear()
 
@@ -654,12 +654,12 @@ Sau đó mới áp dụng lại quy tắc trên `fresh`.
 em.clear();
 ~~~
 
-Detach tất cả managed entities. Nó **không**:
+Detaches all managed entities. It **does not**:
 
-- Rollback transaction hiện tại.
-- Xóa rollback-only flag.
-- Tạo một transaction mới.
-- Hoàn tác SQL đã flush trong database.
+- Roll back the current transaction.
+- Clear a rollback-only flag.
+- Create a new transaction.
+- Undo SQL already flushed inside the database transaction.
 
 ### refresh()
 
@@ -667,7 +667,7 @@ Detach tất cả managed entities. Nó **không**:
 em.refresh(account);
 ~~~
 
-Có thể đọc lại persistent state từ database khi entity managed và transaction/context hợp lệ. Nhưng sau một optimistic conflict đã làm transaction thất bại, `refresh()` trong transaction cũ không được xem là bước phục hồi thay rollback. Ngoài ra, refresh có thể ghi đè pending changes chưa flush.
+Can reload persistent state from the database when the entity is managed and the transaction/context is valid. However, after an optimistic conflict that failed the transaction, `refresh()` inside the old transaction is not a valid recovery step replacing rollback. Moreover, refresh can overwrite unflushed pending changes.
 
 ### Flush
 
@@ -675,21 +675,21 @@ Có thể đọc lại persistent state từ database khi entity managed và tra
 em.flush();
 ~~~
 
-Không phải một lời “thử lại”. Nó gửi pending SQL của context; nếu context/transaction đã lỗi, lặp flush không biến stale version thành version mới.
+Is not a "retry." It sends the context's pending SQL; if the context/transaction already failed, repeating flush never turns a stale version into a fresh one.
 
-### Tóm tắt
+### Summary
 
-| API | Có tạo transaction mới? | Có bảo đảm context mới? | Phù hợp để retry sau conflict? |
+| API | Creates New Transaction? | Guarantees Fresh Context? | Suitable for Retry After Conflict? |
 | --- | --- | --- | --- |
-| `em.flush()` | Không | Không | Không |
-| `em.refresh(entity)` | Không | Không | Không dùng thay rollback |
-| `em.clear()` | Không | Làm rỗng context cũ, không tạo context riêng | Không đủ |
-| `em.merge(staleEntity)` | Không | Không | Không phải retry nghiệp vụ |
-| Transaction mới + EntityManager mới + đọc lại | Có | Có | Mẫu rõ ràng |
+| `em.flush()` | No | No | No |
+| `em.refresh(entity)` | No | No | Not a substitute for rollback |
+| `em.clear()` | No | Empties old context, does not create a separate one | Insufficient |
+| `em.merge(staleEntity)` | No | No | Not a business retry |
+| New transaction + new EntityManager + reload | Yes | Yes | Clear pattern |
 
-## 14. Không retry lỗi nghiệp vụ
+## 14. Do Not Retry Business Errors
 
-Ví dụ:
+Example:
 
 ~~~java
 if (requestedPoints > account.getPoints()) {
@@ -697,23 +697,23 @@ if (requestedPoints > account.getPoints()) {
 }
 ~~~
 
-Đây thường là **business precondition failure**, không phải optimistic locking conflict. Tự lặp ba lần ngay lập tức không tạo thêm điểm.
+This is typically a **business precondition failure**, not an optimistic locking conflict. Looping three times immediately will not create extra points.
 
-Những lỗi thường không retry:
+Errors typically not retried:
 
-- Không tìm thấy entity hoặc không có quyền tenant.
-- Input âm, null hoặc sai định dạng.
-- SKU không hợp lệ.
-- Vượt hạn mức nghiệp vụ hiện hành.
-- Vi phạm unique key do request trùng đã được xác định.
-- SQL syntax error, mapping error hoặc routine không tồn tại.
-- Thao tác đã được người dùng xác nhận theo phiên bản cũ nhưng trạng thái mới khác.
+- Entity not found or missing tenant access.
+- Negative, null, or malformed input.
+- Invalid SKU.
+- Exceeding current business limits.
+- Unique key violation caused by an identified duplicate request.
+- SQL syntax errors, mapping errors, or missing routines.
+- Actions confirmed by a user against an old version when current state differs.
 
-Một số lỗi validation có thể trở nên hợp lệ sau sự kiện ngoài hệ thống, nhưng lúc đó cần **workflow chờ sự kiện** hoặc hành động mới; không phải optimistic retry ngắn hạn.
+Some validation failures might become valid after an external event, but those call for an **event-driven wait workflow** or a new user action—not short-term optimistic retries.
 
-## 15. Không tự retry ghi đè lựa chọn của con người
+## 15. Do Not Auto-Retry Overwriting Human Choices
 
-Một nhân viên mở form Product:
+A clerk opens a Product form:
 
 ~~~text
 GET Product#10:
@@ -721,14 +721,14 @@ GET Product#10:
     version=7
 ~~~
 
-Trong khi người đó suy nghĩ, người khác đổi:
+While that clerk is thinking, someone else updates:
 
 ~~~text
 price=110000
 version=8
 ~~~
 
-Người thứ nhất gửi:
+The first clerk submits:
 
 ~~~json
 {
@@ -737,75 +737,75 @@ Người thứ nhất gửi:
 }
 ~~~
 
-Server phải nhìn `expectedVersion=7` như một **precondition của quyết định người dùng**. Nếu version hiện tại là 8, việc âm thầm nạp version=8 rồi đặt price=120000 sẽ biến optimistic locking thành chính sách “last write wins”.
+The server must treat `expectedVersion=7` as a **precondition of the user's decision**. If the current version is 8, silently loading version=8 and writing price=120000 turns optimistic locking into a "last write wins" policy.
 
-### Đường xử lý tốt hơn
+### Better Handling Path
 
-1. Trả conflict (thường 409 đối với body version contract).
-2. Với HTTP `If-Match` không còn đúng, trả 412 Precondition Failed theo semantics HTTP.
-3. Cho người dùng biết dữ liệu đã thay đổi.
-4. Hiển thị phiên bản mới và thay đổi họ đang định thực hiện.
-5. Chỉ lưu khi người dùng xác nhận dựa trên version hiện tại.
+1. Return conflict (typically 409 for body version contracts).
+2. For stale HTTP `If-Match`, return 412 Precondition Failed per HTTP semantics.
+3. Inform the user that the data has changed.
+4. Show the new version alongside the change they intended to make.
+5. Save only after the user confirms against the current version.
 
-**Retry tự động phù hợp với thao tác có thể tính lại, không phù hợp với mọi thao tác ghi giá trị tuyệt đối.**
+**Automatic retries suit recomputable operations, not arbitrary absolute-value writes.**
 
-## 16. Hai nguồn version phải cùng được bảo vệ
+## 16. Both Version Sources Must Be Protected Together
 
-Trong một API chỉnh sửa, có hai khoảng cạnh tranh:
-
-~~~text
-A. Giữa GET của client và PUT/PATCH của client.
-B. Giữa SELECT của service và UPDATE của service.
-~~~
-
-`@Version` trên managed entity giúp bảo vệ **B** nếu provider sinh version-aware UPDATE.
-
-`expectedVersion` từ request hoặc `If-Match` giúp bảo vệ **A**.
-
-Ví dụ:
+In an editing API, there are two contention windows:
 
 ~~~text
-GET của B -> version=7
-A commit version=8
-
-PUT của B:
-  Service mở transaction mới
-  SELECT hiện tại -> version=8
-  Nếu KHÔNG so expectedVersion=7, @Version vẫn thấy
-  một entity managed version=8 và có thể cập nhật thành 9.
+A. Between the client's GET and the client's PUT/PATCH.
+B. Between the service's SELECT and the service's UPDATE.
 ~~~
 
-Đó không phải optimistic conflict trong transaction service; nó là **stale client intent**. Phải so version của lần GET cũ.
+`@Version` on the managed entity helps protect **B** when the provider emits version-aware UPDATEs.
 
-## 17. @Version không thay thế idempotency
+`expectedVersion` from the request or `If-Match` helps protect **A**.
 
-Khi thao tác cộng điểm thành công:
+Example:
+
+~~~text
+B's GET -> version=7
+A commits version=8
+
+B's PUT:
+  Service opens new transaction
+  Current SELECT -> version=8
+  If it DOES NOT compare expectedVersion=7, @Version still sees
+  a managed entity at version=8 and can update it to 9.
+~~~
+
+That is not an optimistic conflict inside the service transaction; it is **stale client intent**. You must check the version from the prior GET.
+
+## 17. @Version Does Not Replace Idempotency
+
+When a point addition succeeds:
 
 ~~~text
 POST add 30 points
-  Transaction commit balance 230.
-  Response 200 bị mất do network.
-Client gửi lại POST add 30 points.
+  Transaction commits balance 230.
+  200 response is lost due to network failure.
+Client resends POST add 30 points.
 ~~~
 
-Nếu server lặp phép cộng ở transaction mới, balance sẽ thành `260`, dù chỉ có **một sự kiện thưởng điểm**.
+If the server repeats the addition in a new transaction, balance becomes `260`, even though there was only **one reward event**.
 
-`@Version` có thể bảo đảm hai write cạnh tranh không âm thầm overwrite, nhưng **không tự biết hai HTTP requests là cùng một ý định**.
+`@Version` can guarantee two concurrent writes do not silently overwrite each other, but it **does not automatically know two HTTP requests represent the same intent**.
 
-### Phân biệt
+### Distinction
 
-| Vấn đề | Cơ chế chính |
+| Problem | Primary Mechanism |
 | --- | --- |
-| Hai attempt cùng sửa row từ version cũ | Optimistic locking |
-| Retry sau một transaction đã rollback | Transaction/context mới và tính lại |
-| Retry request đã commit nhưng mất response | Idempotency key và tra kết quả đã xử lý |
-| Cập nhật form cũ từ người dùng | ExpectedVersion/ETag, báo conflict |
+| Two attempts concurrently modifying a row from an old version | Optimistic locking |
+| Retrying after a rolled-back transaction | New transaction/context and recomputation |
+| Retrying an already-committed request after lost response | Idempotency key and looking up processed outcome |
+| Submitting a stale form from a user | `ExpectedVersion`/ETag, report conflict |
 
-Trong production, nghiệp vụ cộng điểm phải có cơ chế idempotency nếu có khả năng yêu cầu bị gửi lại.
+In production, point-crediting operations need an idempotency mechanism whenever requests might be resent.
 
-## 18. Mô hình idempotency key cho sự kiện cộng điểm
+## 18. Idempotency Key Model for Point-Addition Events
 
-Thêm bảng ghi nhận mỗi yêu cầu thưởng điểm:
+Add a table recording each point-reward request:
 
 ~~~sql
 CREATE TABLE processed_reward_commands (
@@ -822,108 +822,108 @@ CREATE TABLE processed_reward_commands (
 );
 ~~~
 
-Một operation có thể làm trong **cùng transaction**:
+An operation can run inside the **same transaction**:
 
 ~~~text
 BEGIN
-    Kiểm tra/ghi nhận request_key theo unique constraint
-    Đọc RewardAccount/version mới
-    Áp addPoints(amount)
-    INSERT outbox event nếu cần
+    Verify/record request_key via unique constraint
+    Read latest RewardAccount/version
+    Apply addPoints(amount)
+    INSERT outbox event if needed
 COMMIT
 ~~~
 
-Nếu attempt thất bại vì optimistic conflict và rollback:
+If the attempt fails due to an optimistic conflict and rolls back:
 
 ~~~text
-Command record chưa commit -> rollback cùng account change.
-Retry transaction mới -> có thể thử lại an toàn.
+Command record uncommitted -> rolls back together with account change.
+New retry transaction -> safe to try again.
 ~~~
 
-Nếu transaction đã commit nhưng response mất:
+If the transaction already committed yet the response was lost:
 
 ~~~text
-Command record đã commit, UNIQUE(tenant, request_key).
-Request gửi lại cùng key -> không áp cộng điểm lần hai;
-ứng dụng đọc kết quả/trạng thái request cũ.
+Command record committed, UNIQUE(tenant, request_key).
+Resent request with same key -> do not credit points a second time;
+application looks up old request result/status.
 ~~~
 
-### Unique constraint là điều kiện cần, chưa phải toàn bộ implementation
+### A Unique Constraint Is Necessary, Not the Whole Implementation
 
-Không nên chỉ:
+Do not simply:
 
 ~~~text
-SELECT xem request_key có tồn tại không.
-Nếu không -> INSERT.
+SELECT whether request_key exists.
+If not -> INSERT.
 ~~~
 
-rồi giả định an toàn trước hai requests đồng thời. Hai transaction có thể cùng SELECT “chưa tồn tại”; **unique constraint tại database** phải là lớp bảo vệ cuối.
+and assume safety against two concurrent requests. Two transactions can both SELECT "does not exist"; a **database unique constraint** must serve as the final guard.
 
-Ứng dụng còn cần kiểm tra nếu cùng key được gửi lại nhưng **amount/account khác**, phải coi đó là yêu cầu không hợp lệ hoặc xung đột contract, không tái sử dụng kết quả của thao tác khác.
+The application must also check if the same key is resent with a **different amount/account**—treating that as an invalid request or contract conflict rather than reusing the outcome of a different operation.
 
-### Không retry mù unique violation
+### Do Not Blindly Retry Unique Violations
 
-Unique constraint conflict của request_key có thể nghĩa **request đã được xử lý**, không nhất thiết là transient optimistic conflict. Hãy truy vấn outcome của request theo transaction mới và trả kết quả đúng, không tiếp tục áp lại phép cộng.
+A unique constraint conflict on `request_key` may mean **the request was already processed**, not necessarily a transient optimistic conflict. Query the request's outcome in a fresh transaction and return the right result without applying the credit again.
 
-## 19. Chuyện gì xảy ra nếu commit trả lỗi nhưng DB đã commit?
+## 19. What If Commit Returns an Error Even Though the DB Committed?
 
-Đây là một tình huống khó hơn optimistic conflict:
+This is a harder case than an optimistic conflict:
 
 ~~~text
-Application gửi COMMIT.
-Database COMMIT thành công.
-Network connection mất trước khi application nhận phản hồi.
-Application thấy exception, không biết commit đã thành công chưa.
+Application sends COMMIT.
+Database COMMIT succeeds.
+Network connection drops before application receives acknowledgment.
+Application sees an exception, unsure whether commit succeeded.
 ~~~
 
-Không thể suy ra chỉ từ exception ở client rằng transaction chắc chắn **chưa commit**.
+From the client exception alone, you cannot conclude the transaction certainly **did not commit**.
 
-Nếu ứng dụng retry ngay một thao tác không idempotent:
+If the application immediately retries a non-idempotent operation:
 
 ~~~text
 Credit 30 points
-  COMMIT đã thành công (nhưng response mất)
+  COMMIT succeeded (response lost)
 Retry 30 points
-  COMMIT thêm lần nữa
-=> +60 thay vì +30
+  COMMITs a second time
+=> +60 instead of +30
 ~~~
 
-### Cách thiết kế
+### Design Approach
 
-- Gắn một request ID/idempotency key ổn định.
-- Ghi kết quả/record của request cùng transaction với business update.
-- Khi outcome commit không rõ, mở transaction mới để **xác minh bằng request key**.
-- Nếu đã commit, trả lại outcome đã ghi.
-- Nếu chắc chắn chưa commit hoặc có cơ chế an toàn để retry, mới thực hiện lại.
-- Với resource ngoài DB, dùng mô hình outbox/compensation khi phù hợp.
+- Attach a stable request ID / idempotency key.
+- Persist the request record/result in the same transaction as the business update.
+- When commit outcome is ambiguous, open a new transaction to **verify by request key**.
+- If already committed, return the recorded outcome.
+- Only re-execute when certain it did not commit or when safe retry mechanics exist.
+- For non-DB resources, use outbox/compensation models as appropriate.
 
-**Một lỗi kết nối hoặc timeout tại commit không được mặc định là optimistic conflict an toàn để retry.**
+**A connection drop or timeout at commit must never be assumed to be an optimistic conflict safe to retry.**
 
-## 20. Retry phải bao trùm toàn bộ unit of work
+## 20. Retry Must Encompass the Entire Unit of Work
 
-Giả sử nghiệp vụ cộng điểm gồm:
+Suppose the point-addition business logic includes:
 
 ~~~text
-1. Verify event chưa xử lý.
+1. Verify event has not been processed.
 2. Load RewardAccount.
-3. Kiểm tra account active.
+3. Verify account is active.
 4. Add points.
 5. Insert RewardEvent.
 6. Insert OutboxEvent.
 7. Commit.
 ~~~
 
-Nếu optimistic conflict phát sinh ở bước 7, lần retry không thể chỉ làm:
+If an optimistic conflict occurs at step 7, the retry cannot merely do:
 
 ~~~text
 Load RewardAccount -> add points -> commit
 ~~~
 
-mà bỏ qua các bước kiểm tra và ghi event. Mọi dữ liệu phụ thuộc state cũ phải được tái xác nhận.
+while skipping checks and event inserts. Everything depending on stale state must be revalidated.
 
-### Định nghĩa transaction boundary theo nghiệp vụ
+### Defining Transaction Boundaries Around Business Logic
 
-Một transaction hợp lý:
+A sensible transaction:
 
 ~~~text
 BEGIN
@@ -934,123 +934,123 @@ BEGIN
 COMMIT
 ~~~
 
-Tất cả database writes có quan hệ nguyên tử nên nằm trong cùng transaction/resource. Retry lại **toàn bộ operation** nếu lần trước rollback.
+All atomically related database writes should belong to the same transaction/resource. Retry the **entire operation** whenever the previous attempt rolled back.
 
-### Không gửi email trước commit
+### Do Not Send Email Before Commit
 
-Nếu gửi email trong attempt 1:
+If email is sent during attempt 1:
 
 ~~~text
-Send email "Bạn nhận 30 điểm"
+Send email "You received 30 points"
 Flush -> optimistic conflict
 Rollback
-Retry -> send email lần nữa
+Retry -> sends email again
 ~~~
 
-khách có thể nhận nhiều email dù chỉ một lần cộng thành công. Dùng transactional outbox: INSERT “ý định gửi thông báo” trong transaction; worker gửi sau commit và xử lý idempotent.
+the customer could receive duplicate emails even though only one credit succeeded. Use a transactional outbox: INSERT an "intent to notify" inside the transaction; have a worker send post-commit with idempotent handling.
 
-## 21. Backoff và jitter: tránh nhiều retry va chạm lặp
+## 21. Backoff and Jitter: Avoiding Repeated Retry Collisions
 
-Khi nhiều giao dịch cùng tranh một RewardAccount nóng:
+When many transactions contend on one hot RewardAccount:
 
 ~~~text
-100 requests cùng đọc version=7
-1 request commit version=8
+100 requests concurrently read version=7
+1 request commits version=8
 99 requests conflict
 
-Nếu cả 99 retry ngay lập tức:
-  cùng đọc version=8
-  lại chỉ một vài transaction thành công
-  phần lớn lại conflict
+If all 99 retry immediately:
+  all read version=8 together
+  again only a few transactions succeed
+  most conflict again
 ~~~
 
-Đây là **retry storm**. Backoff và jitter giúp phân tán các attempts.
+This is a **retry storm**. Backoff and jitter spread out attempts.
 
-Ví dụ policy:
+Example policy:
 
-| Attempt | Trì hoãn trước attempt tiếp theo | Ý tưởng |
+| Attempt | Delay Before Next Attempt | Idea |
 | --- | --- | --- |
-| 1 | 40–70 ms | Backoff ngắn + jitter |
-| 2 | 80–110 ms | Tăng dần |
-| 3 | Hết số lần | Trả conflict/busy tùy business |
+| 1 | 40–70 ms | Short backoff + jitter |
+| 2 | 80–110 ms | Increasing delay |
+| 3 | Exhausted | Return conflict/busy per business rules |
 
-Các số trên chỉ là **giá trị minh họa**, phải dựa vào SLA, tải và latency thực tế.
+These numbers are **illustrative values only**; tune them against actual SLAs, load, and latency.
 
-### Exponential backoff
+### Exponential Backoff
 
-Mẫu:
+Formula:
 
 \[
 d_n = \min(d_{\max}, d_0 \cdot 2^{n-1}) + J_n
 \]
 
-Trong đó:
+Where:
 
-- `d0` là delay cơ bản.
-- `dmax` là mức trần.
-- `J_n` là jitter ngẫu nhiên.
+- `d0` is base delay.
+- `dmax` is the cap.
+- `J_n` is random jitter.
 
-Đừng để exponential growth overflow khi shift hoặc nhân với attempts lớn; nên giới hạn attempts và dùng phép toán an toàn.
+Prevent exponential growth overflow when shifting or multiplying with high attempt counts; bound attempts and use overflow-safe arithmetic.
 
-### Backoff ở đâu?
+### Where Does Backoff Run?
 
-**Sau khi transaction thất bại đã rollback và resources đã được giải phóng**. Không sleep trong `@Transactional` method đang giữ persistence context hoặc DB locks.
+**After the failed transaction has rolled back and resources have been released.** Never sleep inside a `@Transactional` method holding a persistence context or DB locks.
 
-## 22. Giới hạn attempts và ngân sách thời gian
+## 22. Bounded Attempts and Time Budgets
 
-Không retry vô hạn:
+Do not retry infinitely:
 
 ~~~java
 while (true) {
     try {
         return update();
     } catch (OptimisticLockException ex) {
-        // retry mãi
+        // retry forever
     }
 }
 ~~~
 
-Với contention cao, vòng lặp này có thể:
+Under high contention, this loop can:
 
-- Tăng tải database.
-- Làm chậm các request khác.
-- Cạn request threads/connection pool.
-- Biến xung đột cục bộ thành sự cố diện rộng.
-- Che một lỗi thiết kế invariant hoặc truy vấn khiến mọi attempt đều thất bại.
+- Overload the database.
+- Slow down unrelated requests.
+- Exhaust request threads and the connection pool.
+- Escalate a localized conflict into a widespread outage.
+- Mask an invariant or query design bug where every attempt is doomed to fail.
 
-### Policy thực hành
+### Practical Policy
 
-- `maxAttempts` nhỏ, có cấu hình/giám sát (ví dụ 2–3 attempts).
-- Có deadline cho request hoặc job.
-- Backoff có jitter.
-- Phân loại lỗi chặt chẽ.
-- Giảm khả năng cạnh tranh nếu row là hotspot.
-- Trả lỗi rõ ràng khi hết số lần.
+- Small, configurable/monitored `maxAttempts` (e.g., 2–3 attempts).
+- A request or job deadline.
+- Backoff with jitter.
+- Strict error classification.
+- Contention reduction if a row is a hotspot.
+- Clear error reporting upon exhaustion.
 
-### Retry exhaustion
+### Retry Exhaustion
 
-Khi hết attempts, không trả `200 OK` hoặc coi “đã cộng điểm” là thành công. Có thể trả lỗi conflict/busy phù hợp, hoặc đưa job vào queue với idempotency key nếu nghiệp vụ cho phép xử lý sau. Việc trả HTTP 409, 503 hay một domain result khác phụ thuộc nguyên nhân và contract, không có quy tắc JPA bắt buộc.
+When attempts run out, do not return `200 OK` or pretend "points were added." Return an appropriate conflict/busy error, or enqueue the job with an idempotency key if deferred processing is permitted. Whether to return HTTP 409, 503, or another domain result depends on cause and contract; JPA imposes no mandatory HTTP rule.
 
-## 23. Không biến mọi lỗi DB thành optimistic retry
+## 23. Do Not Turn Every DB Error into an Optimistic Retry
 
-Các nguồn lỗi khác nhau:
+Different error sources:
 
-| Loại lỗi | Có thể retry tự động? | Lý do |
+| Error Type | Can Auto-Retry? | Reason |
 | --- | --- | --- |
-| `OptimisticLockException` | Có thể | Nếu operation tính lại an toàn |
-| Spring `ObjectOptimisticLockingFailureException` | Có thể | Adapter/provider translation |
-| Deadlock victim | Có thể | Retry transaction mới sau backoff |
-| Serialization failure | Có thể | DB yêu cầu lịch sử transaction khác |
-| Lock timeout | Tùy | Có thể liên quan contention/configuration |
-| Constraint UNIQUE vì cùng request ID | Thường kiểm tra idempotency outcome | Không nhân đôi side effect |
-| Validation error | Không | Input không hợp lệ |
-| Authorization failure | Không | Retry không cấp thêm quyền |
-| SQL syntax/mapping error | Không | Cần sửa code/schema |
-| Commit outcome không rõ do mất kết nối | Không retry mù | Cần kiểm tra bằng request key |
+| `OptimisticLockException` | Potentially | If operation can safely recompute |
+| Spring `ObjectOptimisticLockingFailureException` | Potentially | Adapter/provider translation |
+| Deadlock victim | Potentially | Retry new transaction after backoff |
+| Serialization failure | Potentially | DB requires another transaction history |
+| Lock timeout | Depends | May relate to contention/configuration |
+| UNIQUE constraint from same request ID | Usually check idempotency outcome | Do not duplicate side effects |
+| Validation error | No | Invalid input |
+| Authorization failure | No | Retrying grants no new permissions |
+| SQL syntax/mapping error | No | Requires code/schema fix |
+| Ambiguous commit outcome from connection drop | Do not retry blindly | Verify via request key |
 
-### Chỉ được retry khi lỗi đã được phân loại
+### Retry Only Classified Errors
 
-Không viết:
+Do not write:
 
 ~~~java
 catch (Exception ex) {
@@ -1058,7 +1058,7 @@ catch (Exception ex) {
 }
 ~~~
 
-hay:
+or:
 
 ~~~java
 catch (PersistenceException ex) {
@@ -1066,15 +1066,15 @@ catch (PersistenceException ex) {
 }
 ~~~
 
-để bao tất cả lỗi database. Một số lỗi, chẳng hạn không có table hoặc field mapping sai, sẽ luôn thất bại và gây retry vô ích.
+broadly catching all database failures. Some errors—such as missing tables or bad field mappings—always fail and cause pointless retries.
 
-### SQLSTATE/error code
+### SQLSTATE / Error Codes
 
-Với deadlock và serialization failure, mỗi DBMS có mã lỗi riêng (ví dụ PostgreSQL sử dụng SQLSTATE cho serialization/deadlock). Nếu muốn mở rộng retry ngoài optimistic lock, dùng classifier dựa trên **provider/database thực tế** và kiểm thử; đừng coi mọi `PersistenceException` là transient.
+For deadlocks and serialization failures, each DBMS uses specific error codes (for instance, PostgreSQL uses SQLSTATE codes for serialization failures and deadlocks). To extend retries beyond optimistic locks, base classifiers on your **actual provider/database** and test them; do not treat every `PersistenceException` as transient.
 
-## 24. Spring @Transactional: retry bên trong cùng method là sai phổ biến
+## 24. Spring @Transactional: Retrying Inside the Same Method Is a Common Mistake
 
-Ví dụ:
+Example:
 
 ~~~java
 @Transactional
@@ -1089,37 +1089,37 @@ public void awardPoints(...) {
             return;
 
         } catch (OptimisticLockException ex) {
-            // Cố lặp ngay.
+            // Attempt immediate loop.
         }
     }
 }
 ~~~
 
-Vấn đề: Spring transaction proxy đã mở **một transaction bao quanh cả method**. Mọi lượt lặp thường cùng transaction/persistence context, không phải ba attempts độc lập.
+Problem: the Spring transaction proxy already opened **one transaction spanning the entire method**. Every loop iteration typically shares the same transaction and persistence context, not three independent attempts.
 
-Ngoài ra, method có thể `return` **trước khi transaction interceptor commit**; một exception ở commit sẽ xuất hiện sau body method, nằm ngoài catch.
+Moreover, the method may `return` **before the transaction interceptor commits**; a commit-time exception surfaces outside the method body, bypassing the inner catch.
 
-### Cách đặt boundary đúng
+### Proper Boundary Placement
 
 ~~~text
 Non-transactional RetryCoordinator
       |
-      +-- gọi AttemptService.creditOnce()
+      +-- calls AttemptService.creditOnce()
       |     @Transactional
       |     -> transaction #1 -> rollback
       |
       +-- backoff
       |
-      +-- gọi AttemptService.creditOnce()
+      +-- calls AttemptService.creditOnce()
             @Transactional
             -> transaction #2 -> commit
 ~~~
 
-Retry coordinator phải nằm **bên ngoài** transaction boundary của từng attempt và bắt exception từ **lời gọi proxy** sau khi interceptor xử lý commit.
+The retry coordinator must sit **outside** each attempt's transaction boundary and catch exceptions from the **proxy invocation** after the interceptor handles commit.
 
-## 25. Spring: hai service tách rõ coordinator và một attempt
+## 25. Spring: Two Services Clearly Separating Coordinator and Single Attempt
 
-Một cách tổ chức:
+One organization pattern:
 
 ~~~java
 package com.example.rewards;
@@ -1163,7 +1163,7 @@ public class RewardAttemptService {
 }
 ~~~
 
-Ở đây `RewardSnapshot` được tạo trong method, nhưng transaction interceptor chỉ commit **sau khi method body return**. Tầng gọi bên ngoài chỉ thật sự nhận được kết quả khi proxy đã xử lý hoàn tất transaction; nếu commit ném exception, kết quả trả về không đi tới caller theo luồng bình thường.
+Here `RewardSnapshot` is constructed inside the method, yet the transaction interceptor commits only **after the method body returns**. The outer caller only receives the result once the proxy finishes handling the transaction; if commit throws an exception, the return value never reaches the caller on the normal path.
 
 Coordinator:
 
@@ -1192,8 +1192,8 @@ public class RewardRetryService {
         if (TransactionSynchronizationManager
                 .isActualTransactionActive()) {
             throw new IllegalStateException(
-                "Retry coordinator phải được gọi ngoài " +
-                "transaction hiện hữu");
+                "Retry coordinator must be called outside " +
+                "any active transaction");
         }
 
         for (int attempt = 1; attempt <= 3; attempt++) {
@@ -1211,46 +1211,46 @@ public class RewardRetryService {
         }
 
         throw new IllegalStateException(
-            "Không có nhánh thực thi hợp lệ");
+            "No valid execution branch reached");
     }
 }
 ~~~
 
-`RetryClassifier` và `RetryBackoff` là các utility của dự án, thực hiện chức năng phân loại lỗi và backoff như ví dụ ở mục 10/23. Đoạn trên minh họa tổ chức responsibility, không phải một source file độc lập đã có sẵn mọi helper imports.
+`RetryClassifier` and `RetryBackoff` are project utilities implementing error classification and backoff as shown in sections 10 and 23. This snippet illustrates responsibility separation rather than a standalone source file with all helper imports.
 
-### Điều kiện bảo đảm context mới
+### Ensuring a Fresh Context
 
-Trong cấu hình Spring JPA thông thường, một transaction mới dùng transaction-scoped EntityManager sẽ có persistence context gắn với transaction đó. Tuy nhiên, nếu ứng dụng bật **Open EntityManager in View**, extended persistence context hoặc cơ chế bind EntityManager đặc biệt, phải kiểm chứng thật sự không tái sử dụng stale state xuyên attempts.
+In typical Spring JPA setups, a new transaction using a transaction-scoped EntityManager receives a persistence context bound to that transaction. However, if the application enables **Open EntityManager in View**, extended persistence contexts, or custom EntityManager binding, explicitly verify that stale state is never reused across attempts.
 
-### Tránh self-invocation
+### Avoid Self-Invocation
 
-Không viết trong cùng bean:
+Do not write inside the same bean:
 
 ~~~java
-this.addPointsOnce(...); // Có thể bỏ qua Spring proxy.
+this.addPointsOnce(...); // May bypass the Spring proxy.
 ~~~
 
-Nếu `@Transactional` áp qua proxy-based AOP, gọi `this.method()` không đi qua proxy nên transaction annotation có thể không hoạt động như dự kiến.
+When `@Transactional` is applied via proxy-based AOP, calling `this.method()` bypasses the proxy so transaction annotations may not execute as expected.
 
-## 26. Propagation.REQUIRED, REQUIRES_NEW và ranh giới ngoài
+## 26. Propagation.REQUIRED, REQUIRES_NEW, and Outer Boundaries
 
-Spring `@Transactional` mặc định thường dùng `Propagation.REQUIRED`.
+Spring `@Transactional` defaults to `Propagation.REQUIRED`.
 
-### Khi coordinator không có transaction
+### When the Coordinator Has No Transaction
 
 ~~~text
-Coordinator (không transaction)
+Coordinator (non-transactional)
     |
     +-- AttemptService @Transactional(REQUIRED)
-    |      -> Spring tạo transaction mới
+    |      -> Spring creates new transaction
     |
     +-- AttemptService @Transactional(REQUIRED)
-           -> Lần gọi tiếp theo tạo transaction mới
+           -> Next call creates new transaction
 ~~~
 
-Đây là cấu trúc phù hợp khi muốn mỗi attempt độc lập.
+This structure works well when each attempt should be independent.
 
-### Khi caller đã có transaction
+### When the Caller Already Has a Transaction
 
 ~~~text
 Outer @Transactional
@@ -1258,14 +1258,14 @@ Outer @Transactional
     +-- Retry coordinator
          |
          +-- AttemptService REQUIRED
-               -> tham gia Outer transaction
+               -> joins Outer transaction
 ~~~
 
-Khi đó retry coordinator **không thể đảm bảo có transaction mới** chỉ bằng việc gọi method lần nữa. Nếu inner attempt đánh dấu rollback-only, outer transaction cũng bị ảnh hưởng.
+Then the retry coordinator **cannot guarantee a new transaction** merely by calling the method again. If the inner attempt marks rollback-only, the outer transaction is affected as well.
 
-### Có nên đổi sang REQUIRES_NEW?
+### Should You Switch to REQUIRES_NEW?
 
-`Propagation.REQUIRES_NEW` có thể mở một physical transaction mới và tạm ngưng transaction ngoài:
+`Propagation.REQUIRES_NEW` can open a new physical transaction and suspend the outer transaction:
 
 ~~~text
 Outer Transaction A
@@ -1275,17 +1275,17 @@ Outer Transaction A
     +-- Outer A -> ROLLBACK
 ~~~
 
-Điều này **phá tính nguyên tử** nếu outer và inner cần cùng commit/rollback. Không dùng REQUIRES_NEW như “cách sửa nhanh” cho retry mà chưa hiểu toàn unit of work.
+This **breaks atomicity** whenever outer and inner work must commit or roll back together. Do not use `REQUIRES_NEW` as a "quick fix" for retries without understanding the full unit of work.
 
-### Phương án thiết kế
+### Design Approaches
 
-- Đặt retry ở entrypoint **ngoài transaction**, rồi mỗi attempt chạy một transaction riêng.
-- Nếu một operation lớn gồm nhiều bước nguyên tử, cả operation đó phải chạy lại trong attempt transaction mới.
-- Nếu bắt buộc có outer transaction do framework, thay đổi kiến trúc boundary hoặc dùng cơ chế transaction orchestration phù hợp — không tự mở inner commit tách rời.
+- Place retries at an entrypoint **outside any transaction**, letting each attempt run its own transaction.
+- If a large operation consists of multiple atomic steps, rerun that entire operation inside the new attempt transaction.
+- If an outer transaction is enforced by a framework, adjust boundary architecture or use appropriate transaction orchestration—never open detached inner commits on your own.
 
-## 27. Spring TransactionTemplate: một transaction cho mỗi callback
+## 27. Spring TransactionTemplate: One Transaction per Callback
 
-Một phương án programmatic để nhìn rõ boundary là `TransactionTemplate`.
+A programmatic way to make boundaries explicit is `TransactionTemplate`.
 
 ~~~java
 package com.example.rewards;
@@ -1318,7 +1318,7 @@ public class RewardTemplateCoordinator {
         if (TransactionSynchronizationManager
                 .isActualTransactionActive()) {
             throw new IllegalStateException(
-                "Coordinator không nhận outer transaction");
+                "Coordinator does not accept an outer transaction");
         }
 
         for (int attempt = 1; attempt <= 3; attempt++) {
@@ -1354,26 +1354,26 @@ public class RewardTemplateCoordinator {
         }
 
         throw new IllegalStateException(
-            "Không có nhánh thực thi hợp lệ");
+            "No valid execution branch reached");
     }
 }
 ~~~
 
-`TransactionTemplate.execute(...)` trả về **sau khi transaction manager đã hoàn thành việc commit/rollback** của callback. Vì catch nằm **bên ngoài lời gọi execute**, nó có thể xử lý cả lỗi được phát hiện ở commit.
+`TransactionTemplate.execute(...)` returns **after the transaction manager finishes committing or rolling back** the callback. Because the catch sits **outside the execute call**, it can also handle errors detected at commit time.
 
-### Điều kiện cần
+### Prerequisites
 
-- `PlatformTransactionManager` được cấu hình cho đúng JPA/DataSource.
-- `EntityManager` được inject phải là transaction-scoped proxy gắn với resource/transaction hiện tại.
-- Coordinator phải được gọi khi **không có transaction ngoài**, như guard đã nêu.
-- Không có extended/OSIV context bị tái sử dụng ngoài chủ ý; kiểm chứng cấu hình nếu có.
-- `RetryClassifier` chỉ nhận những lỗi thật sự retryable.
+- `PlatformTransactionManager` is configured for the right JPA/DataSource.
+- The injected `EntityManager` is a transaction-scoped proxy bound to the active resource/transaction.
+- The coordinator is invoked when **no outer transaction exists**, enforced by the guard above.
+- No extended/OSIV context is inadvertently reused; verify settings if present.
+- `RetryClassifier` accepts only truly retryable failures.
 
-`TransactionTemplate` mặc định dùng propagation tương ứng với cấu hình template. Nếu dùng REQUIRED mà caller đã có transaction, callback sẽ tham gia transaction đó, **không tạo boundary mới**. Guard ở ví dụ nhằm biến yêu cầu này thành ràng buộc rõ.
+`TransactionTemplate` defaults to the propagation configured on the template. If using `REQUIRED` when the caller already holds a transaction, the callback joins that transaction **without creating a new boundary**. The guard makes this requirement explicit.
 
-## 28. Spring @Retryable và @Transactional: thứ tự advice quan trọng
+## 28. Spring @Retryable and @Transactional: Advice Ordering Matters
 
-Nếu dự án có Spring Retry, có thể muốn dùng annotation:
+If a project uses Spring Retry, you might consider annotating:
 
 ~~~java
 @Retryable(...)
@@ -1383,11 +1383,11 @@ public void update(...) {
 }
 ~~~
 
-Nhưng chỉ đặt hai annotations cạnh nhau **không đủ để chứng minh mỗi attempt có transaction mới**. Điều đó phụ thuộc thứ tự AOP advice/interceptors và cách bean được gọi.
+Yet placing both annotations next to each other **does not guarantee each attempt gets a new transaction**. That depends on AOP advice/interceptor ordering and how the bean is invoked.
 
-### Hai thứ tự có kết quả khác nhau
+### Two Orderings with Different Outcomes
 
-**Thứ tự mong muốn: Retry nằm ngoài Transaction.**
+**Desired order: Retry outside Transaction.**
 
 ~~~text
 Retry advice
@@ -1396,138 +1396,138 @@ Retry advice
   attempt 2 -> Transaction advice BEGIN/COMMIT
 ~~~
 
-**Thứ tự nguy hiểm: Transaction nằm ngoài Retry.**
+**Dangerous order: Transaction outside Retry.**
 
 ~~~text
 Transaction advice BEGIN
   Retry advice
-    attempt 1 -> lỗi, transaction rollback-only
-    attempt 2 -> vẫn cùng transaction
-Transaction advice COMMIT -> lỗi/rollback
+    attempt 1 -> error, transaction rollback-only
+    attempt 2 -> still same transaction
+Transaction advice COMMIT -> fails/rolls back
 ~~~
 
-### Những điều phải kiểm tra
+### Things to Verify
 
-- Phiên bản Spring Retry/Spring AOP và advisor ordering.
-- Annotation có được thực thi qua proxy không?
-- Exception có xuất hiện tại flush/commit và đi qua retry interceptor không?
-- Có một transaction/persistence context mới thật cho từng attempt không?
-- Có outer transaction phía trên không?
-- Retry classifier có vô tình bắt validation/authorization errors không?
+- Spring Retry / Spring AOP version and advisor ordering.
+- Are annotations actually invoked through a proxy?
+- Do exceptions raised at flush/commit pass through the retry interceptor?
+- Is a genuinely new transaction and persistence context created per attempt?
+- Is there an enclosing outer transaction?
+- Could the retry classifier accidentally catch validation/authorization errors?
 
-Khi một hệ thống quan trọng cần giao dịch rõ ràng, **tách RetryCoordinator và transactional AttemptService** hoặc dùng `TransactionTemplate` dễ giải thích/kiểm thử hơn dựa trên thứ tự advice khó quan sát.
+When a critical system needs clear transaction behavior, **separating `RetryCoordinator` and transactional `AttemptService`**, or using `TransactionTemplate`, is easier to reason about and test than relying on subtle advice ordering.
 
-## 29. JTA-managed EntityManager và retry
+## 29. JTA-Managed EntityManager and Retries
 
-Trong Jakarta EE/JTA, transaction boundary thuộc container hoặc JTA transaction manager, không nằm trong `em.getTransaction()`.
+In Jakarta EE / JTA, transaction boundaries belong to the container or JTA transaction manager, not `em.getTransaction()`.
 
-Ví dụ sơ đồ:
+Diagram:
 
 ~~~text
 Non-transactional coordinator
     |
-    +-- Gọi CDI/EJB service có transaction boundary
+    +-- Calls CDI/EJB service with transaction boundary
     |      -> JTA Transaction #1
-    |      -> JTA-managed EntityManager tham gia
+    |      -> JTA-managed EntityManager participates
     |      -> conflict, rollback
     |
-    +-- Gọi lại business service qua container
+    +-- Re-invokes business service through container
            -> JTA Transaction #2
-           -> EntityManager/context phù hợp của #2
-           -> đọc lại, commit
+           -> Appropriate EntityManager/context for #2
+           -> reload, commit
 ~~~
 
-### Không dùng EntityTransaction trên JTA-managed EM
+### Do Not Use EntityTransaction on JTA-Managed EM
 
-Sai:
+Incorrect:
 
 ~~~java
 EntityTransaction tx = em.getTransaction();
 tx.begin();
 ~~~
 
-đối với JTA-managed EntityManager.
+for a JTA-managed EntityManager.
 
-Đúng là để container/JTA transaction manager bắt đầu/rollback/commit theo các giao dịch độc lập mà ứng dụng điều phối, ví dụ bằng `jakarta.transaction.Transactional` và các propagation semantics/hạ tầng tương ứng.
+The right approach is letting the container/JTA transaction manager begin, roll back, and commit independent transactions coordinated by the application—for example via `jakarta.transaction.Transactional` and corresponding propagation semantics/infrastructure.
 
-### Transaction-scoped vs extended persistence context
+### Transaction-Scoped vs Extended Persistence Context
 
-Với **extended persistence context**, EntityManager có thể giữ state qua nhiều transaction. Vì vậy việc bắt đầu JTA transaction mới **không tự bảo đảm identity map mới** như một transaction-scoped context.
+With an **extended persistence context**, an EntityManager can retain state across multiple transactions. Therefore starting a new JTA transaction **does not automatically guarantee a clean identity map** like a transaction-scoped context does.
 
-Nếu retry yêu cầu state sạch, hãy thiết kế persistence-context lifecycle phù hợp, hoặc dùng một boundary/EntityManager mới tường minh theo container rules. Không suy luận “new JTA tx = new context” trong mọi cấu hình.
+If retries require clean state, design an appropriate persistence-context lifecycle or obtain an explicit new boundary/EntityManager per container rules. Do not assume "new JTA tx = new context" across all setups.
 
-## 30. Transaction mới không có nghĩa snapshot dữ liệu luôn mới hơn
+## 30. A New Transaction Does Not Guarantee a Newer Data Snapshot
 
-Một attempt mới với EntityManager mới thường loại bỏ first-level cache stale của lần cũ, nhưng dữ liệu nó nhìn được vẫn chịu:
+A new attempt with a fresh EntityManager removes stale first-level cache state from the previous attempt, yet the data it sees remains subject to:
 
 - Database isolation level.
-- Transaction snapshot/MVCC.
-- Replication lag nếu đọc qua replica.
-- Second-level cache nếu bật và cấu hình invalidation không đúng.
-- Các transaction khác chưa commit.
+- Transaction snapshots / MVCC.
+- Replication lag if reading from a replica.
+- Second-level cache if enabled and invalidation is misconfigured.
+- Other uncommitted transactions.
 
-### Ví dụ
+### Example
 
-Nếu một transaction đọc trên read replica chậm vài giây, attempt mới có thể tiếp tục thấy version cũ dù primary đã commit. Khi retry optimistic write, cần chắc chắn mọi read/write liên quan đến entity diễn ra trên resource nhất quán với transaction và version check.
+If a transaction reads from a read replica lagging by a few seconds, a new attempt may keep seeing an old version even after primary committed. When retrying an optimistic write, ensure all entity reads and writes run on a resource consistent with the transaction and version check.
 
-### Điều nên kiểm chứng
+### Things to Verify
 
-- Retry có đọc trên primary khi operation sắp ghi primary không?
-- Provider có dùng cache đáng tin để thấy version mới không?
-- Transaction mỗi attempt có snapshot mới theo DBMS/isolation không?
-- Có bẫy extended persistence context hoặc OSIV tái sử dụng state không?
+- Does retry read from primary when about to write to primary?
+- Does the provider use caching reliably so fresh versions are visible?
+- Does each attempt's transaction obtain a fresh snapshot under the DBMS/isolation level?
+- Are there extended persistence context or OSIV traps reusing stale state?
 
-**Context mới là điều kiện quan trọng, nhưng không thay thế kiến trúc nhất quán đọc/ghi của database.**
+**A fresh context is necessary, but it does not replace a consistent database read/write architecture.**
 
-## 31. @OptimisticLocking và Hibernate-specific behavior
+## 31. @OptimisticLocking and Hibernate-Specific Behavior
 
-JPA chuẩn khuyến nghị cách phổ biến là `@Version`. Một số provider có chế độ optimistic locking không dùng version column hoặc dùng tất cả/những cột dirty để xác định xung đột.
+Standard JPA recommends `@Version`. Some providers also support optimistic locking modes without a version column, using all or dirty columns to detect conflicts.
 
-Ví dụ Hibernate có các extension liên quan như:
+For example, Hibernate offers related extensions such as:
 
-- `@DynamicUpdate` để điều chỉnh cột SET trong SQL UPDATE.
-- Provider-specific optimistic locking strategies dựa trên dirty/all columns trong một số trường hợp.
+- `@DynamicUpdate` to adjust columns in the SQL UPDATE `SET` clause.
+- Provider-specific optimistic locking strategies based on dirty/all columns in certain cases.
 
-Các extension này **không tạo ra cùng một contract portable** như một `@Version` nhất quán. Khi viết retry classifier, phải biết provider báo lỗi nào và lúc nào.
+These extensions **do not yield the same portable contract** as a consistent `@Version`. When writing a retry classifier, know what errors the provider throws and when.
 
-Không biến ví dụ `@Version` thành giả định mọi entity đều có số version, nhưng cũng không loại bỏ yêu cầu rollback/context mới khi transaction đã lỗi.
+Do not generalize `@Version` examples into assuming every entity has a numeric version, nor drop the requirement for rollback and a fresh context after transaction failure.
 
-## 32. Optimistic conflict, lock timeout và deadlock khác nhau
+## 32. Optimistic Conflict, Lock Timeout, and Deadlock Differ
 
-Một operation có thể thất bại vì:
+An operation can fail due to:
 
 ~~~text
 Optimistic conflict:
-  UPDATE ... WHERE version=7 ảnh hưởng 0 row
+  UPDATE ... WHERE version=7 affects 0 rows
 
 Deadlock:
-  Hai transaction giữ lock và cùng chờ nhau
+  Two transactions hold locks and wait for each other
 
 Lock timeout:
-  Chờ lock vượt giới hạn
+  Waiting for lock exceeds limit
 
 Serialization failure:
-  DBMS không cho một lịch sử transaction commit dưới SERIALIZABLE
+  DBMS disallows a transaction history from committing under SERIALIZABLE
 ~~~
 
-Tất cả đều có thể dẫn tới retry **toàn transaction mới** nếu phù hợp, nhưng:
+All of these may call for retrying **a whole new transaction** when appropriate, yet:
 
-- Mã lỗi/exception khác nhau.
-- Chính sách retry có thể khác.
-- Root cause cần quan sát khác.
-- Một số database đánh dấu transaction aborted và bắt buộc rollback.
+- Error codes / exceptions differ.
+- Retry policies may differ.
+- Root causes to monitor differ.
+- Some databases mark transactions aborted and require rollback.
 
-### Ví dụ SQLSTATE
+### SQLSTATE Example
 
-PostgreSQL có mã SQLSTATE cho serialization failure và deadlock detection. Nhưng không nên hardcode một SQLSTATE rồi suy ra nó áp dụng cho mọi DBMS/JDBC driver. Classifier ở tầng hạ tầng phải được kiểm thử với stack production.
+PostgreSQL exposes SQLSTATE codes for serialization failures and deadlock detection. However, never hardcode one SQLSTATE assuming it applies to every DBMS/JDBC driver. Infrastructure-level classifiers must be tested against your production stack.
 
-### Pessimistic exception có luôn rollback toàn transaction?
+### Do Pessimistic Exceptions Always Roll Back the Entire Transaction?
 
-Một số lock timeout được JPA/provider mô tả ở mức statement, một số dẫn tới transaction rollback. Đối với chiến lược retry **sau transaction failed**, cách an toàn là để attempt boundary quyết định rollback/cleanup; không mù quáng tiếp tục transaction nếu trạng thái đã không chắc chắn.
+Some lock timeouts are specified by JPA/providers at statement level, while others trigger transaction rollback. For a retry strategy **after transaction failure**, the safest approach is letting the attempt boundary enforce rollback/cleanup; never blindly proceed inside a transaction whose state is uncertain.
 
-## 33. Retry và transaction isolation
+## 33. Retries and Transaction Isolation
 
-Với optimistic locking, một attempt có thể:
+With optimistic locking, an attempt may do:
 
 ~~~text
 BEGIN
@@ -1537,29 +1537,29 @@ UPDATE WHERE version=7
 COMMIT
 ~~~
 
-Khi retry:
+When retrying:
 
 ~~~text
-BEGIN transaction MỚI
+BEGIN NEW transaction
 SELECT account(version=8)
 ...
 UPDATE WHERE version=8
 COMMIT
 ~~~
 
-Nếu ứng dụng giữ một transaction SNAPSHOT/REPEATABLE READ duy nhất rồi chỉ `clear()`, query sau có thể vẫn đọc **cùng snapshot cũ** tùy DBMS, cho dù identity map đã bị làm rỗng.
+If the application keeps a single `SNAPSHOT` / `REPEATABLE READ` transaction and merely calls `clear()`, subsequent queries may still read the **same stale snapshot** depending on the DBMS, even though the identity map was emptied.
 
-### Vì sao transaction mới quan trọng hơn việc gọi find lại?
+### Why Is a New Transaction More Important Than Calling find Again?
 
-Vì transaction mới tạo một phạm vi isolation/commit mới. Trong hệ thống MVCC, snapshot cho transaction mới có thể nhìn được commit của transaction trước. Điều này **phụ thuộc DBMS/isolation**, nhưng là mô hình đúng để ứng dụng có cơ hội cập nhật từ state hiện hành.
+Because a new transaction creates a new isolation/commit scope. In MVCC systems, the fresh transaction's snapshot can observe prior commits. While **dependent on DBMS/isolation**, this is the right model giving the application a chance to update from current state.
 
-### SERIALIZABLE và retry
+### SERIALIZABLE and Retries
 
-Ở SERIALIZABLE, một transaction có thể bị rollback do serialization conflict dù không có UPDATE cùng một versioned entity. Nếu nghiệp vụ cho phép, phải retry **toàn bộ transaction**, không chỉ một SQL statement.
+Under `SERIALIZABLE`, a transaction can be rolled back for a serialization conflict even without updating the exact same versioned entity. If business logic permits, retry the **entire transaction**, not just one SQL statement.
 
-## 34. Không dùng REQUIRES_NEW bên trong một transaction đang thực hiện nghiệp vụ lớn
+## 34. Do Not Use REQUIRES_NEW Inside a Transaction Executing a Larger Business Workflow
 
-Ví dụ CheckoutService:
+CheckoutService example:
 
 ~~~text
 Outer Transaction:
@@ -1569,25 +1569,25 @@ Outer Transaction:
   Commit
 ~~~
 
-Nếu ReserveInventory được retry bằng một service `REQUIRES_NEW` rồi commit riêng:
+If ReserveInventory is retried using a `REQUIRES_NEW` service that commits independently:
 
 ~~~text
 Outer TX:
-  Insert Order (chưa commit)
+  Insert Order (uncommitted)
   |
   +-- Inner TX:
         Reserve Inventory
         COMMIT
   |
-  Outer TX gặp lỗi
+  Outer TX encounters an error
   ROLLBACK
 ~~~
 
-thì tồn kho đã trừ nhưng Order không tồn tại. Đây là **phá vỡ atomicity**, dù retry nội bộ đã thành công.
+inventory gets deducted even though no Order exists. That **breaks atomicity**, even though the inner retry succeeded.
 
-### Giải pháp
+### Solution
 
-Đặt retry **bên ngoài toàn bộ checkout operation**, rồi mỗi attempt mở một transaction mới chứa **tất cả** database writes của checkout:
+Place retries **outside the entire checkout operation**, so each attempt opens a new transaction containing **all** checkout database writes:
 
 ~~~text
 Retry CheckoutCoordinator
@@ -1607,11 +1607,11 @@ Retry CheckoutCoordinator
           COMMIT
 ~~~
 
-Tất cả side effects ngoài DB vẫn phải được điều phối riêng bằng outbox/idempotency.
+All external side effects outside the DB must still be coordinated separately via outbox/idempotency.
 
-## 35. Retry với cascade và quan hệ entity
+## 35. Retries with Cascades and Entity Relationships
 
-Một transaction không chỉ sửa một row:
+A transaction rarely touches just one row:
 
 ~~~text
 PurchaseOrder
@@ -1622,51 +1622,51 @@ PurchaseOrder
    +-- InventoryItem
 ~~~
 
-Nếu transaction đã:
+If the transaction has:
 
 - `persist(order)`.
-- `persist(lines)` qua cascade.
-- Trừ stock qua managed InventoryItem.
-- Tăng version InventoryItem.
+- `persist(lines)` via cascade.
+- Deducted stock through managed InventoryItem.
+- Incremented InventoryItem's version.
 
-rồi một bước gặp optimistic conflict, **không được retry riêng InventoryItem** mà giữ lại Order/Lines đã rollback.
+and then one step hits an optimistic conflict, **never retry only InventoryItem** while keeping the rolled-back Order/Lines.
 
-### Vì sao object graph cũ không phù hợp?
+### Why Is the Old Object Graph Unsuitable?
 
-Sau rollback, những entity vừa persist có thể vẫn có generated IDs trong RAM nhưng các rows đã bị hủy trong database. Collection ownership và cascade state không còn là một snapshot hợp lệ của unit of work mới.
+After rollback, newly persisted entities may still carry generated IDs in RAM even though those rows were undone in the database. Collection ownership and cascade state are no longer a valid snapshot for a new unit of work.
 
-Trong attempt mới, tạo hoặc nạp lại graph theo business command. Không mang một graph dirty/managed của attempt cũ sang bằng merge rồi tin rằng quan hệ đã được khôi phục.
+In the new attempt, reconstruct or reload the graph from the business command. Never merge a dirty/managed graph from a failed attempt and assume relationships are cleanly restored.
 
-### Generated IDs có thể có khoảng trống
+### Generated IDs Can Have Gaps
 
-Database sequence/identity values có thể đã được cấp trong attempt bị rollback và không nhất thiết được tái sử dụng. Retry có thể tạo Order ID khác hoặc để lại gap trong sequence. **ID liên tiếp không phải một bảo đảm transactional**.
+Database sequence/identity values allocated in a rolled-back attempt need not be reclaimed. Retries may obtain a different Order ID or leave gaps in sequences. **Contiguous IDs are not a transactional guarantee.**
 
-## 36. Retry và @Version trên aggregate root
+## 36. Retries and @Version on the Aggregate Root
 
-Một nghiệp vụ sửa OrderLine có thể không tự làm PurchaseOrder.version tăng ở mọi provider/mapping.
+An operation updating an `OrderLine` might not automatically increment `PurchaseOrder.version` across all providers/mappings.
 
-Nếu invariant cần bảo vệ ở mức Order, ứng dụng có thể yêu cầu:
+If the invariant requires aggregate-level protection at Order level, the application may invoke:
 
 ~~~java
 em.lock(order, LockModeType.OPTIMISTIC_FORCE_INCREMENT);
 ~~~
 
-trong transaction phù hợp, để buộc tăng version root theo semantics hỗ trợ.
+inside the appropriate transaction to force incrementing the root version under supported semantics.
 
-### Lưu ý
+### Notes
 
-- Không phải mọi thay đổi collection đều làm tăng version owner theo mọi mapping/provider.
-- Một đường ghi native vào OrderLine có thể bỏ qua optimistic version của Order.
-- Retry dựa trên Order version chỉ hữu ích khi **mọi writer liên quan** tuân thủ protocol aggregate.
-- Nếu invariant gồm nhiều rows mà không có row chung/version chung, cần lock/constraint/isolation khác.
+- Not every collection mutation increments the owner's version under all mappings/providers.
+- A native write straight to `OrderLine` can bypass `Order`'s optimistic version.
+- Retrying based on `Order` version helps only if **all relevant writers** follow the aggregate protocol.
+- If an invariant spans multiple rows without a shared parent/version row, another lock, constraint, or isolation strategy is needed.
 
-**Retry không sửa được một concurrency protocol thiếu bảo vệ invariant.** Nó chỉ thử lại khi một conflict đã được phát hiện.
+**Retries cannot fix a concurrency protocol that lacks invariant protection.** Retries only try again once a conflict has been detected.
 
-## 37. Khi contention cao, có nên chuyển sang pessimistic lock?
+## 37. When Contention Is High, Should You Switch to Pessimistic Locking?
 
-Ví dụ một RewardAccount có hàng nghìn thao tác cộng điểm mỗi giây. Nhiều optimistic attempts cùng cập nhật một row có thể gây rất nhiều conflict và retry.
+Suppose a `RewardAccount` receives thousands of point credits per second. Many optimistic attempts updating the same row can trigger heavy conflicts and retries.
 
-Phương án khác:
+Alternative approaches:
 
 ~~~java
 RewardAccount account = em.find(
@@ -1675,7 +1675,7 @@ RewardAccount account = em.find(
     LockModeType.PESSIMISTIC_WRITE);
 ~~~
 
-Hoặc đối với phép cộng đơn giản:
+Or for simple addition:
 
 ~~~sql
 UPDATE reward_accounts
@@ -1685,21 +1685,21 @@ WHERE id = :id
   AND tenant_id = :tenant;
 ~~~
 
-### So sánh
+### Comparison
 
-| Lựa chọn | Ưu điểm | Đánh đổi |
+| Option | Pros | Trade-offs |
 | --- | --- | --- |
-| @Version + retry | Không giữ lock từ lúc đọc, tốt khi conflict hiếm | Có thể rollback nhiều |
-| PESSIMISTIC_WRITE | Điều phối truy cập trước khi sửa | Lock wait, deadlock, throughput giảm |
-| Atomic UPDATE | Ít round-trip cho phép cộng/trừ đơn giản | Bypass managed state; phải tự quản lý version/invariant |
-| Queue per key | Tránh nhiều writers cùng row | Tăng latency và độ phức tạp |
-| Event ledger/append-only | Lưu mọi thay đổi theo sự kiện | Cần projection/aggregation và consistency policy |
+| `@Version` + retry | Holds no read-time lock; good when conflicts are rare | Can cause many rollbacks |
+| `PESSIMISTIC_WRITE` | Coordinates access before editing | Lock waits, deadlocks, lower throughput |
+| Atomic UPDATE | Fewer round-trips for simple add/subtract | Bypasses managed state; manual version/invariant management |
+| Queue per key | Prevents multiple writers on the same row | Adds latency and complexity |
+| Event ledger / append-only | Records every change as an event | Requires projections/aggregation and consistency policy |
 
-Không phải “càng nhiều retry càng tốt”. Khi số conflict tăng, nên xem lại mô hình dữ liệu, cơ chế khóa và hotspot hơn là chỉ tăng maxAttempts.
+"More retries" is not always better. When conflicts mount, revisit data modeling, locking mechanisms, and hotspots instead of merely raising `maxAttempts`.
 
-## 38. Atomic update không đòi retry optimistic theo cùng cách
+## 38. Atomic Updates Do Not Require Optimistic Retries in the Same Way
 
-Với phép cộng thuần:
+For pure addition:
 
 ~~~sql
 UPDATE reward_accounts
@@ -1709,59 +1709,59 @@ WHERE id = :id
   AND tenant_id = :tenant;
 ~~~
 
-thao tác dùng **giá trị hiện tại của database trong chính câu UPDATE**. Khi DBMS phối hợp row locks/isolations phù hợp, nó tránh kiểu gán tuyệt đối từ snapshot cũ.
+the operation reads and updates the **database's current value inside the UPDATE statement itself**. With the DBMS coordinating appropriate row locks/isolation, it avoids assigning absolute values computed from a stale snapshot.
 
-Tuy nhiên:
+However:
 
-- Không kiểm tra business rules ngoài predicate SQL.
-- Vẫn cần idempotency để tránh trùng event.
-- Có thể thất bại vì lock timeout, deadlock hoặc constraint.
-- JPA managed RewardAccount đã nạp trước đó có thể stale.
-- Version phải được tăng/điều phối thủ công khi bulk/native SQL bypass automatic @Version.
+- It does not enforce business rules outside the SQL predicate.
+- Idempotency is still required to prevent duplicate events.
+- It can still fail due to lock timeout, deadlock, or constraints.
+- Previously loaded JPA managed `RewardAccount` instances become stale.
+- Version must be incremented/coordinated manually since bulk/native SQL bypasses automatic `@Version`.
 
-Đây là lựa chọn để **giảm nhu cầu optimistic retry** cho một loại operation cụ thể, không phải một cách sửa tổng quát cho mọi nghiệp vụ.
+This is an option to **reduce optimistic retry pressure** for a specific class of operations, not a universal fix for every domain workflow.
 
-## 39. Một transaction mới có cần dùng cùng DB connection?
+## 39. Does a New Transaction Need to Use the Same DB Connection?
 
-Không. Khi kết thúc attempt, connection có thể được trả về pool; attempt tiếp theo nhận cùng physical connection hoặc connection khác. Điều ứng dụng cần bảo đảm là:
+No. When an attempt finishes, the connection can return to the pool; the next attempt may receive either the same physical connection or a different one. What the application must guarantee is:
 
-- Mỗi attempt có **transaction boundary độc lập**.
-- EntityManager/context không giữ state stale qua attempts.
-- Cả operation làm việc trên đúng database/resource và tenant.
-- Transaction manager có thể commit/rollback đúng.
+- Each attempt has an **independent transaction boundary**.
+- EntityManager/context holds no stale state across attempts.
+- The entire operation targets the right database/resource and tenant.
+- The transaction manager can commit/roll back cleanly.
 
-Việc cố ép retry dùng một physical JDBC connection mới **không phải yêu cầu cốt lõi**. Một connection có thể được tái sử dụng qua pool sau khi rollback và reset session state đúng; các transaction vẫn là các transaction khác nhau.
+Forcing retries to pick a different physical JDBC connection is **not the core requirement**. A pooled connection can be reused safely once rolled back and session state is properly reset; transactions remain distinct transactions.
 
-### Vấn đề thật sự
+### The Real Issue
 
-Nếu connection/session cũ đang ở trạng thái transaction aborted hoặc chưa rollback, bắt đầu một “retry” trên nó không có nghĩa bắt đầu giao dịch mới thành công. Transaction manager phải đóng/rollback/reset resource đúng trước attempt tiếp theo.
+If the old connection/session remains in an aborted transaction state or has not rolled back, running a "retry" on it does not mean starting a fresh transaction successfully. The transaction manager must close/roll back/reset resources cleanly before the next attempt.
 
-## 40. Isolation của request và optimistic conflict của UI
+## 40. Request Isolation and UI Optimistic Conflicts
 
-Retry được đặt ở tầng backend không đồng nghĩa UI luôn nên nhận success.
+Having retries in the backend does not mean the UI should always receive success.
 
-### Trường hợp tác vụ background
+### Background Job Case
 
-Một event “khách hoàn thành bài học, +10 điểm” có idempotency key, semantics cộng dồn rõ. Service có thể retry vài lần khi collision.
+An event "customer completed lesson, +10 points" has an idempotency key and clear additive semantics. The service can safely retry a few times upon collision.
 
-### Trường hợp trang quản trị
+### Admin Page Case
 
-Người dùng sửa đơn:
+A user edits an order:
 
 ~~~text
 expectedVersion=3
 currentVersion=4
 ~~~
 
-Service không nên biến 409 thành retry tự động rồi ghi theo phiên bản 4. Người dùng cần biết người khác đã thay đổi dữ liệu.
+The service must not turn 409 into an automatic retry writing against version 4. Users need to know someone else modified the data.
 
-### Trường hợp tính giá/phí tự động
+### Automatic Fee/Price Calculation Case
 
-Nếu backend tính lại phí từ state đơn hàng mới trong một quy trình có invariant rõ, retry có thể hợp lý, nhưng phải kiểm tra giới hạn, khuyến mại, tính lại tiền và điều kiện khách đã đồng ý. Không chỉ “cộng lại một số” khi state đã đổi.
+If the backend recomputes a fee from fresh order state within a well-defined invariant workflow, retrying may be reasonable—provided limits, promotions, totals, and customer-agreed terms are re-checked. Do not merely "re-add a number" when underlying state changed.
 
-## 41. Test cơ bản: hai EntityManager cùng đọc version cũ
+## 41. Basic Test: Two EntityManagers Reading the Same Old Version
 
-Để kiểm thử optimistic conflict, dùng **hai EntityManager và hai transaction độc lập**.
+To test optimistic conflicts, use **two EntityManagers and two independent transactions**.
 
 Fixture:
 
@@ -1771,7 +1771,7 @@ RewardAccount#10:
     version=4
 ~~~
 
-Sơ đồ:
+Diagram:
 
 ~~~text
 EM_A / TX_A                           EM_B / TX_B
@@ -1784,20 +1784,20 @@ flush / commit -> 230,v=5
                                       rollback
 ~~~
 
-Kỳ vọng:
+Expectations:
 
-- A được commit.
-- B bị từ chối version cũ (hoặc DBMS báo conflict tương ứng).
-- Database committed không bị ghi thành 250.
-- Retry B trong transaction/context **mới** sẽ đọc 230 rồi cộng thành 280 nếu operation được cho phép.
+- A commits.
+- B is rejected due to stale version (or DBMS raises the corresponding conflict).
+- The committed database never ends up storing 250.
+- Retrying B in a **new** transaction/context reads 230 and computes 280 if the operation is allowed.
 
-### Vì sao không chia sẻ EntityManager?
+### Why Not Share One EntityManager?
 
-EntityManager không được thiết kế cho concurrent access giữa threads. Hai transactions phải có hai context độc lập. Một test dùng chung EM có thể kiểm tra nhầm identity map thay vì optimistic concurrency thực.
+An EntityManager is not designed for concurrent cross-thread access. Two transactions require two independent contexts. A test sharing one EM risks testing the identity map rather than real optimistic concurrency.
 
-## 42. Skeleton integration test RESOURCE_LOCAL
+## 42. RESOURCE_LOCAL Integration Test Skeleton
 
-Ví dụ dưới đây minh họa cách tạo hai contexts cùng đọc dữ liệu cũ; cần điều chỉnh cách điều phối transaction theo DBMS để tránh giữ snapshot/lock không phù hợp:
+The snippet below illustrates two contexts reading stale state concurrently; coordinate transactions according to your DBMS to avoid unintended snapshot/lock retention:
 
 ~~~java
 EntityManager emA = emf.createEntityManager();
@@ -1812,7 +1812,7 @@ try {
     RewardAccount b =
         emB.find(RewardAccount.class, accountId);
 
-    // Cả hai đã đọc cùng một version trước khi A commit.
+    // Both read the same version before A commits.
     a.addPoints(30);
     b.addPoints(50);
 
@@ -1846,19 +1846,19 @@ try {
 }
 ~~~
 
-### Giới hạn của skeleton
+### Limitations of This Skeleton
 
-- Phải import `jakarta.persistence.OptimisticLockException`, `EntityManager`, `BigDecimal`/type tương ứng nếu dùng.
-- Provider có thể bọc optimistic exception trong exception khác, hoặc ném ở commit.
-- Một số DBMS/isolation có thể báo serialization failure thay vì đúng `OptimisticLockException`.
-- Nếu dùng test framework tự rollback transaction bao ngoài hoặc chia sẻ persistence context, test có thể không tái tạo xung đột.
-- Không catch mọi `RuntimeException` rồi tuyên bố optimistic locking hoạt động.
+- You must import `jakarta.persistence.OptimisticLockException`, `EntityManager`, `BigDecimal`/other types if used.
+- Providers may wrap optimistic exceptions inside another exception or throw at commit.
+- Some DBMS/isolation levels report serialization failure instead of `OptimisticLockException`.
+- If a test framework auto-rolls back an outer transaction or shares a persistence context, the test may fail to reproduce conflicts.
+- Do not catch any arbitrary `RuntimeException` and declare optimistic locking works.
 
-Test production cần chạy trên DBMS/provider thật, giải phóng resource đúng và kiểm tra exception classification chính xác theo stack.
+Production tests should run against a real DBMS/provider, clean up resources properly, and assert exact exception classification matching the stack.
 
-## 43. Test quan trọng hơn: một lần retry có thật sự đọc state mới?
+## 43. A More Important Test: Does a Retry Actually Read Fresh State?
 
-Sau conflict của B, tạo một EntityManager khác:
+After B's conflict, create another EntityManager:
 
 ~~~java
 EntityManager retryEm = emf.createEntityManager();
@@ -1869,7 +1869,7 @@ try {
     RewardAccount fresh =
         retryEm.find(RewardAccount.class, accountId);
 
-    // Kỳ vọng sau commit của A:
+    // Expected after A's commit:
     assertEquals(230L, fresh.getPoints());
 
     fresh.addPoints(50);
@@ -1883,51 +1883,51 @@ try {
 }
 ~~~
 
-Đây là JUnit-style pseudocode với fixture thích hợp. Sau đó, mở **EntityManager kiểm tra riêng**:
+This is JUnit-style pseudocode assuming an appropriate fixture. Afterward, open a **separate verification EntityManager**:
 
 ~~~text
 Expected:
     points=280
-    version=6 (nếu bắt đầu v=4 và mỗi update tăng một đơn vị)
+    version=6 (if started at v=4 and each update incremented by one)
 ~~~
 
-Số version tăng cụ thể phụ thuộc quy tắc/version strategy và không nên hardcode cho mọi provider/loại version. Với `Long @Version` phổ biến, kỳ vọng hai updates thành công tăng version tương ứng có thể được test theo stack.
+Exact version increments depend on provider rules/version strategy and should not be hardcoded universally across all providers or version types. With common `Long @Version`, asserting two successful updates advance the version appropriately can be tested for your stack.
 
-### Kiểm tra điều quan trọng
+### Verifying What Matters
 
-Test phải chứng minh B đã cộng 50 **trên 230**, không phải:
+The test must prove B added 50 **onto 230**, rather than:
 
-- Gán lại 250 từ snapshot cũ.
-- Cộng 50 lần hai trên object cũ đã là 250.
-- Sử dụng cùng persistence context stale.
+- Overwriting 250 from a stale snapshot.
+- Adding 50 twice on an old object already holding 250.
+- Using the same stale persistence context.
 
-## 44. Test retry coordinator và số lần mở transaction
+## 44. Testing the Retry Coordinator and Transaction Count
 
-Một unit test có thể mock `RewardAccountWriter.addPointsOnce`:
+A unit test can mock `RewardAccountWriter.addPointsOnce`:
 
 ~~~text
 Call 1 -> throw OptimisticLockException
 Call 2 -> return RewardSnapshot
 ~~~
 
-Test xác minh coordinator:
+The test verifies the coordinator:
 
-- Retry tối đa số lần cấu hình.
-- Không retry validation errors.
-- Không backoff trước lần đầu.
-- Dừng ngay khi thành công.
-- Trả exception gốc/hợp lý khi hết attempts.
+- Retries up to the configured max attempts.
+- Does not retry validation errors.
+- Does not back off before the first attempt.
+- Stops immediately on success.
+- Rethrows the original/appropriate exception upon exhaustion.
 
-Nhưng mock test **không chứng minh transaction/context mới**. Integration test phải kiểm tra:
+However, a mock test **does not prove new transactions or contexts**. An integration test must verify:
 
-1. Writer tạo EntityManager mới trong RESOURCE_LOCAL, hoặc Spring transaction manager mở transaction mới.
-2. Previous transaction đã rollback trước attempt mới.
-3. Entity version thực sự thay đổi và attempt mới đọc lại.
-4. Không có side effects database bị ghi hai lần.
+1. The writer creates a new EntityManager in `RESOURCE_LOCAL`, or Spring transaction manager opens a new transaction.
+2. The previous transaction rolled back before the next attempt.
+3. The entity version actually changed and the new attempt reloaded it.
+4. No database side effects were persisted twice.
 
-### SQL logging và transaction IDs
+### SQL Logging and Transaction IDs
 
-Có thể dùng logs/metrics để quan sát begin/rollback/commit, EntityManager creation và SQL:
+Logs/metrics can observe begin/rollback/commit, EntityManager creation, and SQL:
 
 ~~~text
 attempt=1 transaction=txA SELECT version=4
@@ -1938,11 +1938,11 @@ attempt=2 transaction=txB UPDATE success
 attempt=2 transaction=txB COMMIT
 ~~~
 
-Không đưa thông tin nhạy cảm hoặc session credentials vào log production.
+Never put sensitive data or session credentials into production logs.
 
-## 45. Test failure sau khi đã tạo entity liên quan
+## 45. Testing Failures After Related Entities Were Created
 
-Giả sử operation:
+Suppose the operation runs:
 
 ~~~text
 BEGIN
@@ -1952,21 +1952,21 @@ BEGIN
 COMMIT
 ~~~
 
-Khi UPDATE account gặp optimistic conflict, toàn bộ transaction rollback. Test cần xác minh:
+When updating the account hits an optimistic conflict, the entire transaction rolls back. Tests must verify:
 
-- RewardEvent của attempt thất bại không tồn tại sau rollback.
-- OutboxEvent của attempt thất bại không tồn tại.
-- Account vẫn phản ánh write được commit bởi transaction thắng.
-- Attempt mới tạo các rows đúng **một lần** khi commit.
-- Unique request_key tiếp tục ngăn duplicate khi request được gửi lại.
+- The failed attempt's `RewardEvent` does not exist after rollback.
+- The failed attempt's `OutboxEvent` does not exist.
+- The account reflects the winning transaction's committed write.
+- The retry inserts the rows **exactly once** upon commit.
+- Unique `request_key` continues preventing duplicates if the request is resent.
 
-### Tránh assertion trên Java objects stale
+### Avoid Asserting on Stale Java Objects
 
-Không dùng `emFailed.find()` trên persistence context đã rollback để xác nhận database. Hãy mở context/transaction kiểm tra mới và đọc committed state.
+Never call `emFailed.find()` on a rolled-back persistence context to assert database contents. Open a new verification context/transaction and read committed state.
 
-## 46. Test concurrent với barrier/latch
+## 46. Concurrent Testing with a Barrier / Latch
 
-Nếu muốn kiểm tra tranh chấp thực sự song song:
+To test true parallel contention:
 
 ~~~text
 Worker A                        Worker B
@@ -1980,112 +1980,112 @@ addPoints(30)                  addPoints(50)
 flush/commit                   flush/commit
 ~~~
 
-Không dùng `Thread.sleep(...)` để giả định B đã đọc xong trước A; timing phụ thuộc CPU/scheduler. Dùng barrier/latch để bảo đảm đúng sự kiện.
+Never rely on `Thread.sleep(...)` assuming B finished reading before A; timing depends on CPU and scheduler. Use barriers/latches to enforce exact coordination.
 
-### Những lưu ý
+### Notes
 
-- Hai threads dùng hai EntityManager/transactions.
-- Test pool đủ connections.
-- Có timeout tránh deadlock test harness.
-- Quan sát commit/rollback và loại lỗi chính xác.
-- Không để assertions tự gây deadlock khi một worker chưa release barrier.
-- Đọc state cuối qua context mới.
+- Both threads use separate EntityManagers/transactions.
+- Test pool has enough connections.
+- Configure timeouts to prevent hung test harnesses.
+- Observe commits, rollbacks, and exact error types.
+- Ensure assertions cannot deadlock if one worker fails before releasing a barrier.
+- Read final state through a new context.
 
-Nếu test có database transaction snapshot behavior khác, cần điều chỉnh timeline sao cho cả hai thật sự đọc version cũ trước khi một commit.
+If your test database has different snapshot behavior, adjust the timeline so both genuinely read the old version before either commits.
 
-## 47. Khi không thể retry ngay, làm gì?
+## 47. When Immediate Retries Cannot Keep Up, What Next?
 
-Một hệ thống tải cao có thể nhận quá nhiều conflicts hoặc đang thiếu resource. Sau số attempts giới hạn:
+A heavily loaded system may face too many conflicts or resource pressure. After bounded attempts:
 
-1. Trả domain conflict/busy và cho caller quyết định.
-2. Với background job idempotent, đẩy lại vào queue có retry policy.
-3. Dùng backoff dài hơn ở scheduler thay vì giữ HTTP thread.
-4. Xem thiết kế dữ liệu hot row, chiến lược lock hoặc atomic UPDATE.
-5. Theo dõi tỷ lệ conflict theo entity/key để xác định hotspot.
+1. Return a domain conflict/busy error and let the caller decide.
+2. For idempotent background jobs, re-enqueue onto a queue with a retry policy.
+3. Use longer scheduler backoff instead of blocking HTTP threads.
+4. Revisit hot-row data design, locking strategies, or atomic UPDATEs.
+5. Track conflict rates per entity/key to pinpoint hotspots.
 
-### Không tự động lên lịch một tác vụ không idempotent
+### Never Auto-Schedule a Non-Idempotent Task
 
-Nếu job sẽ charge payment hoặc gửi thông báo ngoài transaction, phải có trạng thái/khóa duy nhất trước khi retry bất đồng bộ. “Retry sau 5 phút” không tự làm side effect trở nên an toàn.
+If a job charges a payment or sends a notification outside the database transaction, a unique state/key must exist before asynchronous retries. "Retry in 5 minutes" does not automatically make side effects safe.
 
-## 48. Observability: cần đo những gì?
+## 48. Observability: What Should Be Measured?
 
-Trong production, có thể theo dõi:
+In production, monitor:
 
-- Tỷ lệ optimistic conflict trên từng operation/entity.
-- Số attempts trung bình và phân bố attempts.
-- Tỷ lệ thành công sau retry.
-- Số requests hết retry budget.
-- Latency của attempt đầu và toàn operation.
-- Thời gian backoff.
-- Deadlock/serialization/lock timeout phân biệt với optimistic conflicts.
-- Số lượng duplicated request keys và idempotency hits.
-- Transaction rollbacks và commit failures.
-- Hotspot keys, nhưng phải tránh log trực tiếp thông tin nhạy cảm.
+- Optimistic conflict rates per operation/entity.
+- Average attempt counts and attempt distribution.
+- Post-retry success rate.
+- Requests exhausting retry budgets.
+- Latency of the first attempt vs total operation.
+- Backoff duration.
+- Deadlocks / serialization / lock timeouts distinguished from optimistic conflicts.
+- Duplicate request keys and idempotency hits.
+- Transaction rollbacks and commit failures.
+- Hotspot keys, while avoiding logging sensitive information directly.
 
-### Một vài chỉ báo thiết kế
+### Diagnostic Indicators
 
-| Quan sát | Giả thuyết cần kiểm tra |
+| Observation | Hypothesis to Investigate |
 | --- | --- |
-| Conflict cao trên một account | Hotspot, mô hình one-row aggregate |
-| Retry thành công nhưng latency tăng mạnh | Too many contenders/backoff/DB contention |
-| Conflict gần như luôn thất bại | Lỗi logic/version mapping hoặc transaction boundary sai |
-| Có nhiều notification duplicate | Side effects nằm ngoài transaction/idempotency |
-| 409 tăng sau deploy | Thay đổi fetch/version/DTO contract hoặc client gửi version cũ |
-| Mỗi attempt SELECT vẫn version cũ | Cache/snapshot/context reuse hoặc replica lag |
+| High conflict on one account | Hotspot, single-row aggregate contention |
+| Retries succeed, yet latency spikes | Too many contenders / backoff / DB contention |
+| Conflicts almost always keep failing | Logic/version mapping bug or broken transaction boundary |
+| Duplicate notifications appear | Side effects sit outside transaction/idempotency |
+| 409 spikes after deployment | Changed fetch/version/DTO contract or clients sending stale versions |
+| Every retry attempt still SELECTs old version | Cache/snapshot/context reuse or replica lag |
 
-Đừng chỉ log “retry=2” mà không biết transaction trước đã rollback hay request đã thực sự commit chưa.
+Never log only `"retry=2"` without knowing whether the prior transaction rolled back or whether the request had actually committed.
 
-## 49. Những anti-pattern thường gặp
+## 49. Common Anti-Patterns
 
-| Anti-pattern | Vì sao sai/rủi ro | Cách thay thế |
+| Anti-Pattern | Why It Is Wrong / Risky | Alternative |
 | --- | --- | --- |
-| Catch `OptimisticLockException` rồi `em.flush()` lại | Transaction có thể rollback-only, entity stale | Rollback, transaction/context mới |
-| `em.clear()` rồi nghĩ đã reset transaction | Clear không rollback hoặc begin mới | Transaction boundary mới |
-| Retry bằng entity đã dirty từ attempt trước | State/giá trị tính cũ | Retry từ business command và đọc lại |
-| Retry trong một method `@Transactional` duy nhất | Cùng transaction/context | Coordinator ngoài TX, attempt riêng |
-| Tự gọi `this.transactionalMethod()` | Có thể bỏ qua Spring proxy | Gọi qua bean/proxy phù hợp |
-| Dùng `REQUIRES_NEW` lồng trong outer unit of work | Commit tách rời, phá atomicity | Retry toàn outer unit |
-| Retry mọi `RuntimeException` | Che lỗi schema/validation/auth | Retry classifier có kiểm soát |
-| Retry vô hạn | Retry storm, quá tải | Attempts/deadline/backoff |
-| Sleep khi transaction vẫn active | Giữ lock/connection lâu | Backoff sau rollback |
-| Retry stale UI update tự động | Ghi đè quyết định người dùng khác | 409/412, UI resolve |
-| Chỉ dùng @Version mà bỏ expectedVersion của GET | Stale form qua nhiều request lọt qua | ETag/If-Match hoặc body version |
-| Retry request đã commit nhưng mất response | Nhân đôi business effect | Idempotency key/outcome lookup |
-| Gửi email trước commit của attempt | Email duplicate/phát dù rollback | Transactional outbox |
-| Bulk SQL không tăng/check version | JPA không biết write ngoài managed entity | Một concurrency protocol thống nhất |
-| Sửa giá trị tuyệt đối tính từ snapshot cũ | Lost update vẫn có thể xảy ra | Recompute trên fresh entity hoặc atomic SQL |
-| Retry nhưng không kiểm tra lại stock/credit limit | Business invariant có thể đã đổi | Revalidate trong mỗi attempt |
-| Dùng cùng EntityManager giữa threads | Không thread-safe, sai context | Một EM riêng cho từng TX/thread |
-| Dựa vào cache để biết latest version | Có thể stale | Context mới, cache/DB policy đúng |
-| Chỉ test mock retry | Không chứng minh DB/version check | Integration test hai transactions |
-| Trả success ngay sau setter/flush | Commit có thể fail | Xác nhận sau transaction boundary |
+| Catch `OptimisticLockException` and call `em.flush()` again | Transaction may be rollback-only, entity stale | Roll back, new transaction/context |
+| Call `em.clear()` thinking the transaction is reset | Clear neither rolls back nor starts a new TX | New transaction boundary |
+| Retry using a dirty entity from the failed attempt | Stale state and computed values | Retry from business command and reload |
+| Retry loop inside a single `@Transactional` method | Shared transaction/context | Coordinator outside TX, separate attempts |
+| Call `this.transactionalMethod()` | May bypass Spring proxy | Call through appropriate bean/proxy |
+| Use `REQUIRES_NEW` nested inside an outer unit of work | Detached commits break atomicity | Retry the entire outer unit |
+| Retry every `RuntimeException` | Masks schema/validation/auth errors | Controlled retry classifier |
+| Infinite retry loop | Retry storm, overload | Bounded attempts/deadline/backoff |
+| Sleep while transaction remains active | Holds locks/connections too long | Backoff after rollback |
+| Auto-retry stale UI updates | Overwrites another user's decision | 409/412, UI resolution |
+| Rely solely on `@Version` without GET `expectedVersion` | Multi-request stale forms slip through | ETag/If-Match or body version |
+| Retry an already-committed request after lost response | Duplicates business effect | Idempotency key / outcome lookup |
+| Send email before attempt commits | Duplicate/spurious emails despite rollback | Transactional outbox |
+| Bulk SQL omitting version increments/checks | JPA unaware of non-managed writes | Unified concurrency protocol |
+| Write absolute values calculated from old snapshots | Lost updates can still occur | Recompute on fresh entity or atomic SQL |
+| Retry without re-checking stock/credit limits | Business invariants may have changed | Revalidate in every attempt |
+| Share an EntityManager across threads | Not thread-safe, corrupted context | Dedicated EM per TX/thread |
+| Rely on caches for latest version | Can be stale | Fresh context, sound cache/DB policy |
+| Test retries with mocks only | Does not prove DB/version checks | Two-transaction integration tests |
+| Return success right after setters/flush | Commit can still fail | Confirm after transaction boundary |
 
-## 50. Checklist trước khi đưa retry vào production
+## 50. Pre-Production Checklist for Retries
 
-1. **Xác định operation cần retry:** một câu SQL, một entity hay toàn unit of work?
-2. **Phân loại exception:** optimistic conflict, deadlock, serialization, lock timeout, business error.
-3. **Kiểm tra retry semantics:** operation có thể tái tính toán không?
-4. **Thiết kế command bất biến:** tenant, entity ID, amount/delta, request key.
-5. **Bảo vệ stale human decisions:** expectedVersion/ETag cho form editing.
-6. **Bắt đầu transaction mới cho từng attempt.**
-7. **Dùng persistence context mới hoặc đảm bảo không còn state stale.**
-8. **Đọc lại dữ liệu hiện hành và revalidate invariants.**
-9. **Đặt retry coordinator ngoài transaction và bắt được lỗi commit.**
-10. **Không dùng REQUIRES_NEW để phá outer atomicity.**
-11. **Rollback hoàn chỉnh trước backoff.**
-12. **Đặt giới hạn attempts và deadline.**
-13. **Dùng backoff/jitter khi contention.**
-14. **Đảm bảo tenant/ACL ở mỗi attempt.**
-15. **Tăng/check @Version ở mọi đường ghi liên quan.**
-16. **Thiết kế idempotency key chống duplicate request.**
-17. **Chuyển side effects ngoài DB sang outbox/idempotent worker.**
-18. **Kiểm tra outcome khi lỗi commit không rõ thành công hay thất bại.**
-19. **Kiểm thử hai EntityManager/transactions thật.**
-20. **Theo dõi tỷ lệ conflict và tác động lên throughput/latency.**
+1. **Define the retry scope:** one SQL statement, one entity, or the entire unit of work?
+2. **Classify exceptions:** optimistic conflict, deadlock, serialization, lock timeout, business error.
+3. **Check retry semantics:** is the operation safely recomputable?
+4. **Design an immutable command:** tenant, entity ID, amount/delta, request key.
+5. **Protect against stale human decisions:** `expectedVersion`/ETag for form editing.
+6. **Start a fresh transaction per attempt.**
+7. **Use a fresh persistence context or guarantee zero stale state remains.**
+8. **Reload current data and revalidate invariants.**
+9. **Place the retry coordinator outside transactions so it catches commit errors.**
+10. **Never use `REQUIRES_NEW` to break outer atomicity.**
+11. **Complete rollback before backoff.**
+12. **Set bounded attempts and deadlines.**
+13. **Apply backoff/jitter under contention.**
+14. **Verify tenant/ACL on every attempt.**
+15. **Increment/check `@Version` on every relevant write path.**
+16. **Design idempotency keys against duplicate requests.**
+17. **Move external side effects to an outbox/idempotent worker.**
+18. **Verify commit outcome when commit failure leaves status ambiguous.**
+19. **Integration-test with two real EntityManagers/transactions.**
+20. **Monitor conflict rates and throughput/latency impact.**
 
-## 51. Bài tập thực hành
+## 51. Practice Exercises
 
-### Bài 1 — Sai ở đâu?
+### Exercise 1 — Where Is the Bug?
 
 ~~~java
 @Transactional
@@ -2102,228 +2102,228 @@ public void add(...) {
 }
 ~~~
 
-**Gợi ý:** vòng lặp vẫn trong cùng transaction; sau optimistic conflict có thể rollback-only; account cũ là object stale; clear không tạo transaction mới.
+**Hint:** the loop remains inside the same transaction; after an optimistic conflict it may be rollback-only; `account` is stale; `clear` does not create a new transaction.
 
-### Bài 2 — Transaction hay EntityManager?
+### Exercise 2 — Transaction or EntityManager?
 
-Một application rollback transaction cũ nhưng vẫn giữ EntityManager extended với một RewardAccount đã dirty. Nó đã đủ điều kiện retry chưa?
+An application rolls back the old transaction yet keeps an extended EntityManager holding a dirty `RewardAccount`. Is it ready to retry?
 
-**Gợi ý:** chưa; phải xử lý state stale/context lifecycle, đọc lại dữ liệu đúng trong transaction mới.
+**Hint:** no; stale state/context lifecycle must be handled and fresh data loaded inside a new transaction.
 
-### Bài 3 — Tính lại từ state mới
+### Exercise 3 — Recomputing from Fresh State
 
-Ban đầu points=200, v=4. A cộng 30 và commit. B định cộng 50 và gặp conflict. B nên ghi 250 hay 280 khi retry?
+Initially `points=200, v=4`. A adds 30 and commits. B tries to add 50 and conflicts. Should B write 250 or 280 when retrying?
 
-**Gợi ý:** đọc 230 rồi cộng 50 thành 280.
+**Hint:** read 230, then add 50 to get 280.
 
-### Bài 4 — Trừ điểm và invariant
+### Exercise 4 — Deducting Points and Invariants
 
-Ban đầu points=100. A trừ 80 và commit. B định trừ 50 nhưng gặp conflict. Khi retry B đọc points=20. Có nên tiếp tục trừ 50?
+Initially `points=100`. A deducts 80 and commits. B intended to deduct 50 and conflicted. Upon retry B reads `points=20`. Should it proceed with deducting 50?
 
-**Gợi ý:** không; đủ điểm là invariant phải kiểm tra lại, trả business error.
+**Hint:** no; sufficient balance is an invariant that must be re-checked; return a business error.
 
-### Bài 5 — Catch ở đâu trong Spring?
+### Exercise 5 — Where to Catch in Spring?
 
-Vì sao try/catch **bên trong** `@Transactional` service có thể không bắt được optimistic conflict xuất hiện lúc commit?
+Why might a `try/catch` **inside** a `@Transactional` service fail to catch an optimistic conflict thrown at commit?
 
-**Gợi ý:** transaction interceptor commit sau khi method body return; bắt ở coordinator bên ngoài proxy invocation.
+**Hint:** the transaction interceptor commits after the method body returns; catch at a coordinator outside the proxy invocation.
 
-### Bài 6 — Propagation
+### Exercise 6 — Propagation
 
-Retry coordinator gọi `@Transactional(REQUIRED)` method ba lần nhưng coordinator nằm trong outer `@Transactional`. Có bảo đảm ba physical transactions không?
+A retry coordinator invokes a `@Transactional(REQUIRED)` method three times, yet the coordinator runs inside an outer `@Transactional`. Are three physical transactions guaranteed?
 
-**Gợi ý:** không; REQUIRED tham gia outer transaction.
+**Hint:** no; `REQUIRED` joins the outer transaction.
 
-### Bài 7 — REQUIRES_NEW
+### Exercise 7 — REQUIRES_NEW
 
-Một checkout outer transaction lưu Order; inner REQUIRES_NEW trừ tồn kho và commit. Outer rollback. Kết quả có thể sai thế nào?
+An outer checkout transaction persists an Order; an inner `REQUIRES_NEW` deducts stock and commits. The outer rolls back. How can the result be wrong?
 
-**Gợi ý:** stock đã trừ nhưng Order bị hủy; cần retry/transaction cho toàn checkout.
+**Hint:** stock is deducted while the Order is aborted; retry/run the entire checkout as one transaction.
 
-### Bài 8 — Thời điểm backoff
+### Exercise 8 — Backoff Timing
 
-Nên sleep trước hay sau rollback transaction lỗi?
+Should you sleep before or after rolling back the failed transaction?
 
-**Gợi ý:** sau rollback/giải phóng resource; không giữ lock/transaction trong thời gian chờ.
+**Hint:** after rollback and resource release; never hold locks/transactions while sleeping.
 
-### Bài 9 — Loại lỗi
+### Exercise 9 — Error Categories
 
-Một retry classifier xử lý mọi `PersistenceException` như transient. Có nguy cơ gì?
+A retry classifier treats every `PersistenceException` as transient. What is the risk?
 
-**Gợi ý:** retry lỗi schema/mapping/constraint không thể tự hết.
+**Hint:** retrying schema/mapping/constraint errors that can never resolve on their own.
 
-### Bài 10 — Stale form
+### Exercise 10 — Stale Form
 
-Client B gửi `expectedVersion=7`; server nạp Product hiện tại version=8. Có nên auto retry rồi áp price của B?
+Client B submits `expectedVersion=7`; the server loads the current Product at `version=8`. Should it auto-retry and apply B's price?
 
-**Gợi ý:** thường không; trả 409 hoặc 412 theo API contract để user resolve.
+**Hint:** generally no; return 409 or 412 per the API contract for the user to resolve.
 
-### Bài 11 — Commit outcome
+### Exercise 11 — Commit Outcome
 
-Client mất network sau COMMIT; không biết transaction đã commit hay chưa. Có nên retry một thao tác cộng điểm không có idempotency key?
+A client loses network connectivity after COMMIT and does not know whether the transaction committed. Should it retry a point-addition operation lacking an idempotency key?
 
-**Gợi ý:** không; có thể cộng hai lần.
+**Hint:** no; it could credit twice.
 
-### Bài 12 — Idempotency key
+### Exercise 12 — Idempotency Key
 
-Tại sao chỉ SELECT để xem request key chưa tồn tại rồi INSERT không đủ an toàn khi có hai requests đồng thời?
+Why is `SELECT` to check if a request key exists followed by `INSERT` unsafe under two concurrent requests?
 
-**Gợi ý:** cả hai có thể cùng SELECT “chưa tồn tại”; cần UNIQUE constraint và xử lý duplicate outcome.
+**Hint:** both can concurrently SELECT "not found"; a `UNIQUE` constraint and duplicate-outcome lookup are needed.
 
-### Bài 13 — Outbox
+### Exercise 13 — Outbox
 
-Một attempt gửi email rồi optimistic conflict, attempt mới gửi email lần nữa. Vì sao đây là lỗi dù database cuối đúng?
+An attempt sends an email before hitting an optimistic conflict, and the retry sends the email again. Why is this a bug even if the final database state is right?
 
-**Gợi ý:** email là side effect ngoài DB không bị rollback; cần outbox/idempotency.
+**Hint:** email is an external side effect that is not rolled back; use outbox/idempotency.
 
-### Bài 14 — New context
+### Exercise 14 — New Context
 
-`em.clear()` rồi `em.find()` ngay trong transaction rollback-only có thể thay cho retry mới không?
+Can `em.clear()` followed by `em.find()` inside a rollback-only transaction substitute for a fresh retry?
 
-**Gợi ý:** không; transaction vẫn thất bại.
+**Hint:** no; the transaction has still failed.
 
-### Bài 15 — Provider exception
+### Exercise 15 — Provider Exceptions
 
-Một ứng dụng Spring chỉ catch trực tiếp `jakarta.persistence.OptimisticLockException`. Có thể bỏ sót optimistic conflicts không?
+A Spring app catches only `jakarta.persistence.OptimisticLockException` directly. Might it miss optimistic conflicts?
 
-**Gợi ý:** có; Spring/provider có thể translate/wrap exception, nhất là tại commit.
+**Hint:** yes; Spring/providers may translate or wrap exceptions, especially at commit.
 
-### Bài 16 — Đếm attempts
+### Exercise 16 — Counting Attempts
 
-Nếu `maxAttempts=3`, “3” có nghĩa 3 retries sau lần đầu hay 3 lần thử tổng?
+If `maxAttempts=3`, does "3" mean 3 retries after the first try or 3 total attempts?
 
-**Gợi ý:** định nghĩa rõ. Trong ví dụ bài, có tối đa **3 attempts tổng** (lần đầu + tối đa hai lần thử lại).
+**Hint:** define it clearly. In this lesson's examples, there are at most **3 total attempts** (initial try + up to two retries).
 
-### Bài 17 — Hotspot
+### Exercise 17 — Hotspot
 
-Một RewardAccount có hàng nghìn credits/giây, phần lớn optimistic attempts fail. Có nên chỉ tăng maxAttempts từ 3 lên 100?
+A `RewardAccount` sees thousands of credits per second, and most optimistic attempts fail. Should you just bump `maxAttempts` from 3 to 100?
 
-**Gợi ý:** không; xem atomic SQL, queue/partitioning/pessimistic lock hoặc redesign hotspot.
+**Hint:** no; look into atomic SQL, queues/partitioning/pessimistic locks, or redesigning the hotspot.
 
-### Bài 18 — Batch update
+### Exercise 18 — Batch Update
 
-Một bulk JPQL UPDATE đổi points nhưng không tăng @Version. Các transaction JPA cũ có chắc phát hiện không?
+A bulk JPQL UPDATE modifies `points` without incrementing `@Version`. Will older JPA transactions reliably detect it?
 
-**Gợi ý:** không; mọi writer phải tuân thủ concurrency protocol.
+**Hint:** no; every writer must obey the concurrency protocol.
 
-### Bài 19 — Entity graph từ attempt cũ
+### Exercise 19 — Entity Graph from Old Attempt
 
-Một attempt persist Order và OrderLines rồi rollback. Có nên đem graph đó merge vào attempt mới và xem là retry đúng?
+An attempt persists an Order and OrderLines, then rolls back. Should that graph be merged into the new attempt as a valid retry?
 
-**Gợi ý:** không mặc định; object graph còn generated IDs/pending state cũ. Dựng lại từ business command.
+**Hint:** not by default; the object graph retains old generated IDs and pending state. Rebuild from the business command.
 
-### Bài 20 — Test concurrency
+### Exercise 20 — Testing Concurrency
 
-Làm sao bảo đảm hai transaction cùng thấy version=4 trước khi một transaction commit?
+How do you ensure both transactions read `version=4` before either commits?
 
-**Gợi ý:** dùng hai EntityManager/transactions và điều phối điểm đọc bằng barrier/latch hoặc thứ tự test tường minh; không chia sẻ EM.
+**Hint:** use two EntityManagers/transactions and coordinate the read point via barrier/latch or explicit test ordering; never share an EM.
 
-### Bài 21 — TransactionTemplate
+### Exercise 21 — TransactionTemplate
 
-Nếu `TransactionTemplate` dùng REQUIRED và caller đã có transaction, callback có chắc mở transaction mới không?
+If `TransactionTemplate` uses `REQUIRED` and the caller already has a transaction, will the callback certainly open a new transaction?
 
-**Gợi ý:** không; callback có thể join. Đặt coordinator ngoài outer TX hoặc cấu hình boundary đúng.
+**Hint:** no; the callback may join it. Place the coordinator outside any outer TX or configure boundaries appropriately.
 
-### Bài 22 — API success
+### Exercise 22 — API Success
 
-Service gọi `em.flush()` thành công, trả 200 trước khi transaction manager COMMIT. Có chắc write đã commit không?
+A service calls `em.flush()` successfully and returns 200 before the transaction manager commits. Is the write guaranteed committed?
 
-**Gợi ý:** không; commit vẫn có thể thất bại. Confirm thành công tại transaction boundary.
+**Hint:** no; commit can still fail. Confirm success outside the transaction boundary.
 
-### Bài 23 — Cache
+### Exercise 23 — Caching
 
-Attempt mới mở EntityManager nhưng vẫn đọc version cũ qua cache/replica. Có thể làm gì?
+A new attempt opens an EntityManager yet still reads an old version via cache or replica. What can be checked?
 
-**Gợi ý:** kiểm tra tính nhất quán read/write, cache invalidation, replica routing và isolation.
+**Hint:** examine read/write consistency, cache invalidation, replica routing, and isolation.
 
-### Bài 24 — Row-level vs aggregate invariant
+### Exercise 24 — Row-Level vs Aggregate Invariant
 
-Hai transactions sửa hai OrderLines khác nhau nhưng cùng phá tổng hạn mức Order. @Version riêng của mỗi Line có đủ không?
+Two transactions modify different OrderLines yet jointly exceed the Order's total limit. Is per-Line `@Version` sufficient?
 
-**Gợi ý:** chưa chắc; cần bảo vệ aggregate/invariant chung bằng version root, lock hoặc constraint/isolation thích hợp.
+**Hint:** not necessarily; protect the shared aggregate/invariant via root version, locks, or appropriate constraints/isolation.
 
-### Bài 25 — Một unit of work
+### Exercise 25 — One Unit of Work
 
-Operation gồm tăng điểm, ghi RewardEvent và OutboxEvent. Nếu conflict phát sinh ở bước cập nhật điểm, retry nên lặp những bước nào?
+An operation increments points, inserts a `RewardEvent`, and inserts an `OutboxEvent`. If a conflict happens on the points update, which steps should the retry repeat?
 
-**Gợi ý:** toàn bộ transaction nghiệp vụ, với idempotency key để ngăn duplicate event khi outcome không rõ.
+**Hint:** the entire business transaction, with an idempotency key to prevent duplicate events when outcomes are unclear.
 
-## 52. Tóm tắt quyết định: thử lại hay dừng?
+## 52. Decision Summary: Retry or Stop?
 
 ~~~text
-Operation thất bại
+Operation fails
         |
         v
-Lỗi có phải retryable concurrency conflict?
+Is the error a retryable concurrency conflict?
         |
-     +-- KHÔNG ---> Trả lỗi thật, không retry mù.
+     +-- NO ---> Return the real error, do not retry blindly.
         |
-       CÓ
-        |
-        v
-Lần trước chắc chắn rollback, không có
-commit-outcome uncertainty/side effect ngoài?
-        |
-     +-- KHÔNG ---> Kiểm tra idempotency/outcome,
-        |            compensation nếu cần.
-        |
-       CÓ
+       YES
         |
         v
-Business command có an toàn khi tái tính toán?
+Did the prior attempt certainly roll back, with no
+commit-outcome uncertainty or external side effects?
         |
-     +-- KHÔNG ---> Trả conflict, yêu cầu người dùng
-        |            hoặc workflow khác quyết định.
+     +-- NO ---> Check idempotency/outcome,
+        |        compensate if needed.
         |
-       CÓ
-        |
-        v
-Đã hết attempts/deadline?
-        |
-     +-- CÓ ------> Dừng, trả conflict/busy phù hợp.
-        |
-      CHƯA
+       YES
         |
         v
-ROLLBACK + đóng context lỗi
+Is the business command safe to recompute?
+        |
+     +-- NO ---> Return conflict, prompt the user
+        |        or another workflow to decide.
+        |
+       YES
         |
         v
-Backoff (ngoài transaction)
+Are attempts / deadline exhausted?
+        |
+     +-- YES --> Stop, return appropriate conflict/busy error.
+        |
+       NO
         |
         v
-BEGIN transaction/context mới
+ROLLBACK + close failed context
         |
         v
-SELECT state mới + revalidate invariant
+Backoff (outside transaction)
         |
         v
-Thực hiện lại toàn unit of work
+BEGIN new transaction/context
         |
         v
-COMMIT hoặc xử lý conflict tiếp
+SELECT fresh state + revalidate invariants
+        |
+        v
+Re-execute entire unit of work
+        |
+        v
+COMMIT or handle next conflict
 ~~~
 
-### Bảng ghi nhớ
+### Quick Reference Table
 
-| Tình huống | Hành động nên cân nhắc |
+| Scenario | Action to Consider |
 | --- | --- |
-| `OptimisticLockException` trên operation cộng dồn idempotent | Rollback, context mới, đọc lại, retry có giới hạn |
-| `OptimisticLockException` khi người dùng sửa form | Trả conflict, không tự overwrite |
-| Transaction rollback-only | Không tiếp tục, rollback |
-| Entity dirty từ attempt lỗi | Không dùng làm dữ liệu retry |
-| Spring retry đặt bên trong `@Transactional` | Đưa retry ra ngoài transaction boundary |
-| Retry trong outer transaction có nhiều nghiệp vụ | Retry toàn outer unit, tránh inner commit riêng |
-| Retry ngắn trên hot row | Backoff/jitter, đo contention |
-| Retry request có thể đã commit | Dùng idempotency/outcome lookup |
-| Email/payment/message ngoài transaction | Outbox/idempotency/compensation |
-| Native/bulk writer bỏ version | Sửa concurrency protocol |
-| Retry ở SERIALIZABLE | Transaction mới và tái kiểm tra toàn bộ reads |
-| Cần xác nhận hoạt động | Integration test hai contexts và kiểm tra committed state |
+| `OptimisticLockException` on idempotent additive operation | Roll back, new context, reload, bounded retry |
+| `OptimisticLockException` during user form edit | Return conflict, do not silently overwrite |
+| Transaction rollback-only | Do not proceed, roll back |
+| Dirty entity from failed attempt | Never reuse as retry data |
+| Spring retry placed inside `@Transactional` | Move retry outside transaction boundary |
+| Retry inside outer transaction with multiple workflows | Retry entire outer unit, avoid detached inner commits |
+| Tight retries on a hot row | Backoff/jitter, measure contention |
+| Retrying a request that may have committed | Idempotency / outcome lookup |
+| Email/payment/message outside transaction | Outbox / idempotency / compensation |
+| Native/bulk writer ignoring version | Fix concurrency protocol |
+| Retry under `SERIALIZABLE` | New transaction and revalidate all reads |
+| Need verification | Two-context integration test checking committed state |
 
-## Kết luận
+## Conclusion
 
-**Thử lại bằng giao dịch và ngữ cảnh mới khi phù hợp** là bước tiếp theo của một thiết kế optimistic locking đúng: khi một attempt thất bại, kết thúc transaction cũ, loại bỏ persistence context stale, đọc lại dữ liệu đã thay đổi và **thực hiện lại toàn bộ quyết định nghiệp vụ** trong một transaction độc lập. Chỉ gọi lại `flush()`, `merge()` hoặc sửa entity cũ không giải quyết được rollback-only state và có thể gây sai giá trị.
+**Retrying with a new transaction and context when appropriate** is the natural follow-up to a sound optimistic locking design: when an attempt fails, end the old transaction, discard the stale persistence context, reload modified data, and **re-execute the entire business decision** inside an independent transaction. Merely calling `flush()`, `merge()`, or mutating the stale entity fails to clear rollback-only state and risks incorrect values.
 
-Tuy nhiên, **không phải conflict nào cũng nên tự retry**. Với phép cộng dồn được thiết kế idempotent, retry có giới hạn và backoff có thể là cách phục hồi tốt. Với chỉnh sửa từ một form cũ, retry im lặng có thể vô hiệu hóa mục đích của `@Version`; nên dùng expectedVersion/ETag và yêu cầu người dùng giải quyết. Khi kết quả COMMIT không rõ hoặc có tác động ngoài database, phải dựa trên idempotency, outbox và kiểm tra outcome thay vì phát lại toàn bộ một cách mù quáng.
+However, **not every conflict should be retried automatically**. For idempotent additive operations, bounded retries with backoff are an effective recovery strategy. For edits submitted from stale forms, silent retries defeat the purpose of `@Version`; use `expectedVersion`/ETag and let the user resolve conflicts. When `COMMIT` outcomes are unclear or external side effects exist, rely on idempotency, outboxes, and outcome lookups instead of replaying blindly.
 
-Điều quan trọng nhất là **đặt retry coordinator ngoài transaction của mỗi attempt, giữ unit of work nguyên tử, tái kiểm tra invariant trên state mới và kiểm thử bằng nhiều transaction/persistence context thật**. Làm được như vậy giúp ứng dụng xử lý xung đột đồng thời có kiểm soát mà không âm thầm làm mất cập nhật hoặc nhân đôi tác dụng nghiệp vụ.
+Most importantly, **place the retry coordinator outside each attempt's transaction, keep the unit of work atomic, revalidate invariants against fresh state, and test with multiple real transactions and persistence contexts**. Doing so equips the application to handle concurrent conflicts predictably without silently losing updates or duplicating business effects.

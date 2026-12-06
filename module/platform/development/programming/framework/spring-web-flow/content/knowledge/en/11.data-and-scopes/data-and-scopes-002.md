@@ -1,12 +1,12 @@
-# Khai báo biến bằng `<var>` và thời điểm khởi tạo trong Spring Web Flow
+# Declaring Variables with `<var>` and Initialization Timing in Spring Web Flow
 
-Trong **Spring Web Flow (SWF)**, một người dùng có thể đi qua nhiều màn hình, quay lại sửa thông tin và tiếp tục mà vẫn làm việc với cùng **bản nháp nghiệp vụ**. Để điều đó hoạt động, luồng phải tạo dữ liệu đúng lúc và giữ dữ liệu đủ lâu. Tính năng `<var>` giải quyết phần cơ bản của nhu cầu này: **khai báo biến thuộc một lần thực thi flow, tự khởi tạo khi flow bắt đầu và cung cấp biến đó cho các state bên trong flow**.
+In **Spring Web Flow (SWF)**, a user can move through multiple screens, go back to edit information, and continue while still working on the same **business draft**. For that to work, the flow must create data at the right moment and retain it long enough. The `<var>` feature addresses the core of this need: **declaring a variable owned by a flow execution, automatically initializing it when the flow starts, and making it available to states inside the flow**.
 
-Bài học thuộc chương **Dữ liệu và scope** của `SPRING_WEB_FLOW`, nơi Spring Web Flow tổ chức hành trình web bằng **state, event, transition và subflow**, kết hợp **form binding, validation, quản lý scope/phiên, Spring MVC, kiểm thử và xử lý lỗi**. Trọng tâm ở đây là câu hỏi dễ nhầm nhất: *Khi nào một biến được tạo mới?* Nếu trả lời sai, ta có thể vô tình xóa dữ liệu vừa nhập, làm lại công việc tải dữ liệu hoặc khiến các bước của biểu mẫu dùng những bản nháp khác nhau.
+This lesson belongs to the **Data and Scopes** chapter of `SPRING_WEB_FLOW`, where Spring Web Flow organizes a web journey using **states, events, transitions, and subflows**, combined with **form binding, validation, scope/session management, Spring MVC, testing, and error handling**. The focus here is the most commonly misunderstood question: *When is a variable newly created?* Answering it wrong can accidentally wipe entered data, repeat data loading, or leave different form steps operating on different drafts.
 
-## 1. `<var>` khai báo điều gì?
+## 1. What Does `<var>` Declare?
 
-Giả sử một quy trình đăng ký cần người dùng lần lượt nhập **thông tin liên hệ**, **địa chỉ** rồi **xác nhận**. Tất cả các bước sử dụng một đối tượng `RegistrationDraft`. Trong flow definition:
+Suppose a registration process asks users to enter **contact information**, **address**, and then **confirm**. All steps use one `RegistrationDraft` object. In the flow definition:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -42,25 +42,25 @@ Giả sử một quy trình đăng ký cần người dùng lần lượt nhập
 </flow>
 ```
 
-Dòng quan trọng nhất là:
+The most important line is:
 
 ```xml
 <var name="draft"
      class="com.example.registration.RegistrationDraft"/>
 ```
 
-- `name="draft"` đặt tên biến để các biểu thức trong flow có thể tham chiếu bằng `draft` hoặc `flowScope.draft`.
-- `class="...RegistrationDraft"` xác định kiểu đối tượng cần tạo cho biến này. Với cấu hình mặc định và JavaBean thông thường, lớp cần được khởi tạo được bằng constructor không tham số.
-- Biến được đặt trong **flow scope** của lần thực thi flow hiện tại, dùng xuyên suốt các state trong chính flow ấy.
-- `model="draft"` trên `view-state` chỉ định đối tượng được binding khi trình duyệt gửi biểu mẫu. Nó **không phải lệnh tạo một `RegistrationDraft` mới**.
+- `name="draft"` names the variable so expressions inside the flow can refer to it as `draft` or `flowScope.draft`.
+- `class="...RegistrationDraft"` specifies the object type to instantiate for this variable. With default configuration and standard JavaBeans, the class must be instantiable via a no-arg constructor.
+- The variable is placed in the **flow scope** of the current flow execution and is available across all states within that flow.
+- `model="draft"` on `view-state` specifies the object bound when the browser submits the form. It is **not a directive to create a new `RegistrationDraft`**.
 
-SWF quản lý vòng đời của biến. Khi flow bắt đầu, framework khởi tạo biến; khi flow chuyển từ `contact` sang `address`, nó tham chiếu đến dữ liệu đang có, không cần một lệnh `new` khác trong controller.
+SWF manages the variable's lifecycle. When the flow starts, the framework instantiates the variable; when the flow transitions from `contact` to `address`, it references the existing data without needing another `new` call in a controller.
 
-> **Phân biệt:** `<var>` là khai báo **biến của flow execution**, không phải khai báo `@Bean` trong Spring ApplicationContext. Đừng mặc định Spring sẽ tự inject phụ thuộc vào mọi đối tượng tạo ra qua `<var>` như với bean do container quản lý.
+> **Distinction:** `<var>` declares a **flow execution variable**, not a `@Bean` in the Spring ApplicationContext. Do not assume Spring automatically injects dependencies into every object created via `<var>` as it does for container-managed beans.
 
-## 2. Viết JavaBean phù hợp làm biến flow
+## 2. Writing a JavaBean Suitable as a Flow Variable
 
-Ví dụ một draft tối giản, cho phép Spring binding điền dữ liệu từng bước:
+An example minimal draft allowing Spring binding to populate data step by step:
 
 ```java
 package com.example.registration;
@@ -71,7 +71,7 @@ import java.util.UUID;
 public class RegistrationDraft implements Serializable {
     private static final long serialVersionUID = 1L;
 
-    // Gán một mã quan sát để phân biệt các lần khởi tạo draft.
+    // Assign an observable ID to distinguish draft initializations.
     private final String draftId = UUID.randomUUID().toString();
 
     private String fullName;
@@ -79,7 +79,7 @@ public class RegistrationDraft implements Serializable {
     private String city;
 
     public RegistrationDraft() {
-        // Constructor không tham số để cơ chế tạo biến có thể dùng.
+        // No-arg constructor so the variable creation mechanism can instantiate it.
     }
 
     public String getDraftId() {
@@ -112,81 +112,81 @@ public class RegistrationDraft implements Serializable {
 }
 ```
 
-Một số lựa chọn trong lớp trên có mục đích rõ ràng:
+Several choices in this class are deliberate:
 
-1. **Constructor không tham số** cho phép cơ chế tạo đối tượng theo `class` hoạt động theo quy ước JavaBean thông thường. Một lớp chỉ có constructor `RegistrationDraft(CustomerService service)` có thể không khởi tạo được bằng cách khai báo `<var>` cơ bản.
-2. **Getter/setter công khai** giúp Spring binder truy cập các trường được phép sửa. Getter `draftId` không có setter vì người dùng không được tự đổi mã bản nháp.
-3. **`Serializable`** là lựa chọn phù hợp để xét đến cơ chế lưu và khôi phục snapshot của flow execution hoặc session. Tùy cấu hình repository/session, việc lưu trữ có thể yêu cầu các đối tượng nằm trong flow scope và các trường tham chiếu của chúng cũng có khả năng tuần tự hóa.
-4. **Không đặt service, repository hay tài nguyên kết nối** vào draft. Flow model nên chứa dữ liệu biểu mẫu; các phụ thuộc nghiệp vụ nên được gọi từ Spring service do container quản lý.
+1. **No-arg constructor** lets the `class`-based instantiation mechanism follow standard JavaBean conventions. A class that only defines `RegistrationDraft(CustomerService service)` cannot be instantiated via basic `<var>` declaration.
+2. **Public getters/setters** allow the Spring binder to access editable fields. `draftId` has a getter without a setter because users must not change the draft identifier themselves.
+3. **`Serializable`** is an appropriate choice given flow execution snapshot or session persistence/restoration. Depending on the repository/session configuration, persistence may require objects in flow scope and their referenced fields to be serializable.
+4. **Do not place services, repositories, or connection resources** inside the draft. The flow model should hold form data; business dependencies should be invoked from container-managed Spring services.
 
-`draftId` ở đây chỉ giúp minh họa vòng đời; một UUID trong object **không tự tạo ra** tính bền vững hoặc khả năng khôi phục biểu mẫu sau khi phiên hết hạn. Trong ứng dụng thực, muốn lưu nháp lâu dài thì phải triển khai persistence và kiểm soát truy cập riêng.
+`draftId` here only illustrates lifecycle; a UUID inside the object **does not by itself provide** durability or form recovery after session expiration. In a real application, long-lived draft recovery requires separate persistence and access control.
 
-## 3. Chính xác khi nào `<var>` được khởi tạo?
+## 3. When Exactly Is `<var>` Initialized?
 
-Hãy xem chuỗi thao tác dưới đây:
+Consider the sequence below:
 
 ```mermaid
 sequenceDiagram
-    participant U as Người dùng
+    participant U as User
     participant W as Spring Web Flow
     participant D as flowScope.draft
 
-    U->>W: Bắt đầu flow đăng ký
-    W->>D: Khởi tạo RegistrationDraft
-    W-->>U: Hiển thị contact
-    U->>W: next + dữ liệu liên hệ
-    W->>D: Binding vào draft đã có
-    W-->>U: Hiển thị address
+    U->>W: Start registration flow
+    W->>D: Instantiate RegistrationDraft
+    W-->>U: Render contact
+    U->>W: next + contact data
+    W->>D: Bind into existing draft
+    W-->>U: Render address
     U->>W: back
-    W-->>U: Hiển thị lại contact
-    Note over W,D: Giữ dữ liệu draft của cùng execution
-    U->>W: next, tiếp tục nhập
-    W->>D: Sử dụng draft đang có
-    U->>W: Hủy hoặc hoàn tất
-    Note over W,D: Flow kết thúc, vòng đời scope kết thúc
+    W-->>U: Re-render contact
+    Note over W,D: Draft data kept for the same execution
+    U->>W: next, continue editing
+    W->>D: Use existing draft
+    U->>W: Cancel or complete
+    Note over W,D: Flow ends, scope lifecycle ends
 ```
 
-Quy tắc chính: **`<var>` được khởi tạo khi bắt đầu một lần thực thi flow**, trước khi nội dung của các state cần dùng biến đó. Các event `next`, `back`, `confirm` đưa execution từ state này sang state khác **không tự làm chạy lại constructor** của flow variable.
+The main rule: **`<var>` is initialized when a flow execution starts**, before any state body that needs the variable. Events like `next`, `back`, and `confirm` that move the execution from one state to another **do not re-run the constructor** of the flow variable.
 
-| Sự kiện | Có khởi tạo lại biến `<var name="draft">`? | Giải thích |
+| Event | Re-initializes `<var name="draft">`? | Explanation |
 |---|---|---|
-| Mở flow lần đầu | **Có** | Bắt đầu một execution mới, khởi tạo biến của flow |
-| POST `next` từ bước liên hệ | **Không** | Flow cập nhật draft rồi chuyển state |
-| Bấm `back` từ bước địa chỉ | **Không** | Chuyển state trong cùng execution |
-| Render lại form do lỗi validation | **Không** | Vẫn xử lý cùng execution và dữ liệu đã có |
-| Làm mới trang của execution còn hợp lệ | **Không mặc định** | Flow có thể render lại state; không bắt đầu flow mới chỉ vì refresh |
-| Bắt đầu một flow đăng ký mới | **Có** | Execution mới có draft riêng |
-| Một subflow mới được bắt đầu | **Có, với biến thuộc subflow đó** | Subflow sở hữu scope và lần khởi tạo biến của riêng nó |
-| Execution đã hết hạn hoặc không còn hợp lệ | **Không thể dựa vào draft cũ** | Cần cơ chế xử lý hết hạn/khôi phục được thiết kế riêng |
+| Opening the flow for the first time | **Yes** | Starts a new execution and initializes flow variables |
+| POST `next` from contact step | **No** | Flow updates the draft and transitions state |
+| Clicking `back` from address step | **No** | Transitions state within the same execution |
+| Re-rendering form on validation error | **No** | Still processing the same execution and existing data |
+| Refreshing page of an active execution | **No by default** | Flow may re-render the state; refresh alone does not start a new flow |
+| Starting a new registration flow | **Yes** | New execution gets its own draft |
+| Starting a new subflow | **Yes, for that subflow's variables** | Subflow owns its own scope and variable initialization |
+| Execution expired or no longer valid | **Cannot rely on old draft** | Requires a dedicated expiration/recovery handling mechanism |
 
-Cần phân biệt **cùng một biến về mặt logic** với **cùng một Java object instance trong bộ nhớ JVM**. Khi SWF dùng cơ chế lưu và khôi phục flow execution, snapshot có thể được nạp hoặc tái tạo từ trạng thái đã lưu. Vì vậy, điều đáng kiểm thử là *giá trị trong `flowScope.draft` được giữ đúng*, thay vì đòi hỏi `System.identityHashCode(draft)` phải giống nhau qua mọi request và mọi cấu hình repository.
+Distinguish **the same logical variable** from **the same Java object instance in JVM memory**. When SWF saves and restores flow executions, a snapshot may be loaded or reconstructed from stored state. Therefore, what should be tested is that *the values in `flowScope.draft` are preserved accurately*, rather than asserting `System.identityHashCode(draft)` stays identical across every request and repository configuration.
 
-### 3.1. Flow execution khác HTTP request
+### 3.1. Flow Execution vs. HTTP Request
 
-Một flow execution là **hành trình nhiều bước**; một request là một lần giao tiếp HTTP. Một execution có thể phục vụ nhiều request. Nếu mỗi lần nhận POST lại gọi `new RegistrationDraft()`, ứng dụng sẽ làm mất thông tin của bước trước.
+A flow execution is a **multi-step journey**; a request is a single HTTP interaction. One execution can serve many requests. Calling `new RegistrationDraft()` on every POST would lose data from the previous step.
 
-Trong Spring MVC thuần, đôi khi controller phải tự tìm một đối tượng trong session. Với SWF, ta để framework quản lý flow scope và gọi model theo tên đã khai báo. Không cần lưu một biến `registrationDraft` dùng chung cho **mọi** quy trình đăng ký trong cùng `HttpSession` bằng tay, vì làm vậy còn dễ gây xung đột giữa các tab.
+In plain Spring MVC, controllers sometimes have to manually look up an object in the session. With SWF, you let the framework manage flow scope and reference the model by its declared name. There is no need to manually store one shared `registrationDraft` key for **all** registration journeys in `HttpSession`, which also risks cross-tab collisions.
 
-### 3.2. Khi nào vòng đời của biến kết thúc?
+### 3.2. When Does the Variable's Lifecycle End?
 
-Thông thường, biến flow sống đến khi execution của flow kết thúc. Với luồng con, scope của biến luồng con kết thúc khi subflow đó kết thúc và quyền điều khiển trở về flow cha. Trường hợp flow bị hủy, hết hạn, bị thay thế hoặc repository loại bỏ execution, không thể giả định rằng biến tiếp tục tồn tại.
+Normally, a flow variable lives until the flow execution finishes. For a child flow, the child flow variable's scope ends when that subflow completes and control returns to the parent flow. If the flow is cancelled, expires, is replaced, or the repository evicts the execution, you cannot assume the variable still exists.
 
-Khả năng khôi phục từ snapshot còn phụ thuộc **cấu hình flow execution repository, số lượng execution/snapshot lưu lại, thời hạn session và các chính sách bảo vệ trạng thái**. `<var>` không thay thế tính năng “lưu bản nháp và mở lại từ máy khác”.
+Recovery from snapshots also depends on **flow execution repository configuration, the number of retained executions/snapshots, session timeout, and state protection policies**. `<var>` does not replace a "save draft and resume from another device" feature.
 
-## 4. So sánh `<var>`, `<on-start>`, `<on-entry>` và `<on-render>`
+## 4. Comparing `<var>`, `<on-start>`, `<on-entry>`, and `<on-render>`
 
-Các cơ chế này liên quan đến **thời điểm chạy**, nhưng làm các công việc khác nhau.
+These mechanisms all relate to **execution timing**, but perform different jobs.
 
-| Cơ chế | Thời điểm chạy chính | Dùng cho |
+| Mechanism | Primary execution timing | Used for |
 |---|---|---|
-| `<var name="draft" class="..."/>` | Lúc flow bắt đầu | Tạo model có vòng đời gắn với flow |
-| `<on-start>` | Khi flow bắt đầu | Chuẩn bị giá trị ban đầu, lấy thông tin mặc định hoặc kiểm tra đầu vào flow |
-| `<on-entry>` của một state | Mỗi lần execution đi vào state đó | Chuẩn bị dữ liệu phụ thuộc vào state; kiểm tra điều kiện khi vào bước |
-| `<on-render>` của view-state | Khi view được chuẩn bị render | Tải dữ liệu cần để hiển thị; có thể chạy lại khi view được render lại |
-| `<on-exit>` của state | Khi execution rời state | Thao tác cần thực hiện lúc thoát khỏi state |
-| `<action-state>` | Khi execution đi vào action-state | Chạy xử lý nghiệp vụ và quyết định transition theo kết quả |
+| `<var name="draft" class="..."/>` | When the flow starts | Creating a model bound to the flow's lifecycle |
+| `<on-start>` | When the flow starts | Preparing initial values, loading defaults, or validating flow inputs |
+| `<on-entry>` on a state | Each time the execution enters that state | Preparing state-dependent data; checking conditions on step entry |
+| `<on-render>` on a view-state | When the view is prepared for rendering | Loading display data; may re-run when the view is re-rendered |
+| `<on-exit>` on a state | When the execution leaves the state | Cleanup or actions needed when leaving the state |
+| `<action-state>` | When the execution enters the action-state | Running business logic and deciding transitions from the result |
 
-Ví dụ để thấy rõ sự khác biệt:
+Example illustrating the difference:
 
 ```xml
 <flow xmlns="http://www.springframework.org/schema/webflow"
@@ -244,25 +244,25 @@ Ví dụ để thấy rõ sự khác biệt:
 </flow>
 ```
 
-Trong ví dụ này:
+In this example:
 
-- Framework tạo `draft` trước khi các hành động `<on-start>` cần dùng biến đó.
-- `registrationService.prefill(draft)` có thể điền thông tin ban đầu **một lần khi bắt đầu flow** (service là Spring bean riêng). Khi người dùng quay về `contact`, action của `<on-start>` không tự chạy lại.
-- `locationService.availableCountries()` chạy **mỗi lần vào** state `address`; quay về `contact` rồi vào `address` lần nữa có thể làm nó chạy lại. Phần này chỉ nên chuẩn bị danh sách lựa chọn, không xóa `draft.city`.
-- `locationService.availableCities()` nằm trong `<on-render>`, vì vậy có thể chạy mỗi lần view cần render, kể cả khi render lại do lỗi validation.
-- Các giá trị `viewScope.countries` và `viewScope.cities` thuộc dữ liệu trình bày của view hiện tại; `draft` vẫn thuộc flow scope.
+- The framework creates `draft` before `<on-start>` actions that reference it run.
+- `registrationService.prefill(draft)` can populate initial data **once when the flow starts** (the service is a separate Spring bean). When the user goes back to `contact`, the `<on-start>` action does not automatically re-run.
+- `locationService.availableCountries()` runs **each time** the execution enters `address`; going back to `contact` and re-entering `address` can run it again. It should only prepare selection lists and must not clear `draft.city`.
+- `locationService.availableCities()` is in `<on-render>`, so it can run every time the view renders, including re-renders caused by validation errors.
+- `viewScope.countries` and `viewScope.cities` belong to the presentation data of the current view; `draft` remains in flow scope.
 
-**Không dùng `<on-entry>` để làm mới toàn bộ draft ở mỗi lần vào một bước.** Chẳng hạn, một action `<evaluate expression="registrationService.newDraft()" result="flowScope.draft"/>` đặt trong `contact` sẽ ghi đè đối tượng mỗi lần người dùng quay lại state đó. Đây là một lỗi thiết kế phổ biến khiến dữ liệu của bước trước biến mất.
+**Do not use `<on-entry>` to recreate the entire draft on every step entry.** For example, placing `<evaluate expression="registrationService.newDraft()" result="flowScope.draft"/>` in `contact` overwrites the object every time the user returns to that state. This is a common design mistake that wipes out data from earlier steps.
 
-Một câu hỏi thiết kế hữu ích là: *Giá trị này cần được tạo **một lần cho cả flow**, **mỗi lần vào state** hay **mỗi lần render màn hình**?* Hãy chọn vị trí khởi tạo theo câu trả lời, không theo vị trí nào thuận tiện khi viết XML.
+A helpful design question is: *Does this value need to be created **once per flow**, **on each state entry**, or **on each screen render**?* Choose the initialization point based on the answer, not based on convenience in XML.
 
-## 5. Hai cách tạo model: `<var>` và khởi tạo tường minh
+## 5. Two Ways to Create a Model: `<var>` vs. Explicit Initialization
 
-Có hai mô hình thường dùng. Lựa chọn phụ thuộc vào đối tượng có thể tạo qua constructor đơn giản hay phải được một service dựng sẵn.
+There are two common patterns. The choice depends on whether the object can be built via a simple constructor or must be assembled by a service.
 
-### Cách A: `<var>` khởi tạo, `<on-start>` điền giá trị ban đầu
+### Approach A: `<var>` Instantiates, `<on-start>` Populates Initial Values
 
-Phù hợp khi model là JavaBean đơn giản:
+Suitable when the model is a simple JavaBean:
 
 ```xml
 <var name="draft"
@@ -273,13 +273,13 @@ Phù hợp khi model là JavaBean đơn giản:
 </on-start>
 ```
 
-Quá trình diễn ra theo ý tưởng: **tạo đối tượng → điền dữ liệu mặc định → render state đầu tiên**. Service `prefill` có thể đọc danh tính đã xác thực hoặc một tham chiếu đầu vào đã được kiểm tra để chuẩn bị các giá trị; nó không nên mặc định tin vào tham số request do trình duyệt cung cấp.
+The sequence follows the idea: **instantiate object → populate defaults → render first state**. The `prefill` service can read the authenticated identity or a validated input reference to prepare values; it should not blindly trust browser-supplied request parameters.
 
-Ưu điểm: đối tượng được khai báo rõ, không cần nhớ tự gán `flowScope.draft` ở từng nhánh. Hạn chế: việc khởi tạo qua `class` phù hợp hơn với loại JavaBean tạo được theo quy ước không tham số.
+Advantage: the object is explicitly declared without remembering to assign `flowScope.draft` in every branch. Limitation: `class`-based instantiation fits JavaBeans created via no-arg convention.
 
-### Cách B: `<on-start>` gọi factory/service rồi gán vào `flowScope`
+### Approach B: `<on-start>` Calls a Factory/Service and Assigns to `flowScope`
 
-Phù hợp khi dữ liệu cần được service dựng sẵn, ví dụ phải tra cấu hình hoặc áp dụng quy tắc khởi tạo:
+Suitable when data must be constructed by a service, for example looking up configuration or applying initialization rules:
 
 ```xml
 <on-start>
@@ -294,23 +294,23 @@ Phù hợp khi dữ liệu cần được service dựng sẵn, ví dụ phải 
 </view-state>
 ```
 
-Ở cách B, **không khai báo `<var name="draft" .../>` trùng mục đích**, vì factory đã tạo và đặt object vào `flowScope.draft`. Khi sử dụng service, service thuộc Spring container; draft trả về là dữ liệu flow. Dù tạo bằng cách A hay B, biến vẫn phục vụ một flow execution và cần được kiểm tra tính hợp lệ trước khi dùng.
+In Approach B, **do not also declare `<var name="draft" .../>` for the same purpose**, because the factory already creates the object and stores it in `flowScope.draft`. When using a service, the service belongs to the Spring container; the returned draft is flow data. Whether created with Approach A or B, the variable serves a single flow execution and must be validated before use.
 
-| Tiêu chí | `<var>` + khởi tạo JavaBean | Factory trong `<on-start>` |
+| Criterion | `<var>` + JavaBean instantiation | Factory in `<on-start>` |
 |---|---|---|
-| Cách tạo đối tượng | Framework tạo từ `class` | Spring bean/service trả về đối tượng |
-| Trường hợp phù hợp | Form đơn giản, mutable JavaBean | Draft cần xây dựng từ dữ liệu nghiệp vụ |
-| Dữ liệu mặc định | Constructor, field initializer hoặc `prefill` | Do factory quyết định |
-| Scope sau khởi tạo | Flow scope | `flowScope` khi gán vào đó |
-| Điểm cần tránh | Giả định draft là Spring bean được inject | Quên gán kết quả hoặc ghi đè draft nhiều lần |
+| How object is created | Framework instantiates from `class` | Spring bean/service returns the object |
+| Suitable cases | Simple forms, mutable JavaBeans | Drafts built from business data |
+| Default values | Constructor, field initializers, or `prefill` | Determined by the factory |
+| Scope after creation | Flow scope | `flowScope` when assigned there |
+| Pitfall to avoid | Assuming the draft is an injected Spring bean | Forgetting to assign result or overwriting the draft repeatedly |
 
-Đừng lưu một form object mutable làm **singleton Spring bean** rồi cho nhiều người dùng cùng sửa. Nếu cần lấy dữ liệu từ Spring bean, hãy gọi phương thức tạo draft mới mỗi lần bắt đầu flow và giữ draft đó trong flow scope.
+Never store a mutable form object as a **singleton Spring bean** shared across users. If you need data from a Spring bean, call a method that creates a fresh draft each time a flow starts and keep that draft in flow scope.
 
-## 6. Binding và validation sử dụng biến đã tạo ra sao?
+## 6. How Binding and Validation Use the Created Variable
 
-`<var>` chỉ tạo và giữ đối tượng. Nó **không tự chỉ định trường nào trình duyệt có thể cập nhật**. Phần này thuộc về binding và validation ở từng view-state.
+`<var>` only creates and holds the object. It **does not automatically specify which fields the browser may update**. That belongs to binding and validation on each view-state.
 
-Ví dụ `contact` cho phép sửa họ tên và email; `address` chỉ cho phép sửa thành phố:
+For example, `contact` allows editing full name and email; `address` allows editing only city:
 
 ```xml
 <view-state id="contact" view="registration/contact" model="draft">
@@ -333,59 +333,59 @@ Ví dụ `contact` cho phép sửa họ tên và email; `address` chỉ cho phé
 </view-state>
 ```
 
-Trong cấu hình trên:
+In this configuration:
 
-- Ở `contact`, request hợp lệ có thể cập nhật `draft.fullName` và `draft.email`.
-- Ở `address`, binder chỉ cho phép `draft.city`. Nếu request gửi thêm `email=...`, việc nhận giá trị đó phải được giới hạn theo whitelist binding của state.
-- `required="true"` trên binding không thể thay thế toàn bộ validation về định dạng email, ký tự hợp lệ, độ dài hay quy tắc nghiệp vụ.
-- `back` và `cancel` có thể tắt binding/validation để người dùng điều hướng mà không phải hoàn tất form.
-- Validation thất bại thường khiến view-state hiện tại được hiển thị lại cùng thông báo lỗi; **không khởi tạo model mới** chỉ vì lỗi nhập liệu.
+- In `contact`, a valid request can update `draft.fullName` and `draft.email`.
+- In `address`, the binder allows only `draft.city`. If a request also sends `email=...`, acceptance of that value must be restricted by the state's binding allowlist.
+- `required="true"` on a binding cannot replace full validation for email format, valid characters, length, or business rules.
+- `back` and `cancel` can disable binding/validation so users can navigate without completing the form.
+- Validation failure normally re-renders the current view-state with error messages; **it does not create a new model** just because of input errors.
 
-Trong view Spring MVC, form phải gửi tới **flow execution URL** hiện tại và phát đúng event, chẳng hạn tên nút `_eventId_next` hoặc `_eventId_back` theo cách tích hợp view đang sử dụng. Khi được cấu hình đúng, SWF sẽ điều phối POST, binding, validation và transition.
+In Spring MVC views, the form must submit to the current **flow execution URL** and emit the right event, such as button names `_eventId_next` or `_eventId_back` depending on the view integration in use. When configured properly, SWF orchestrates the POST, binding, validation, and transition.
 
-Nếu cần validate theo từng bước, hãy đặt quy tắc tại validator/model được SWF nhận diện cho state đó và kiểm tra các lỗi trước khi chuyển state. Ở bước xác nhận cuối, service nghiệp vụ vẫn phải **kiểm tra lại toàn bộ dữ liệu và quyền thực hiện**, vì việc đã đi qua các view không bảo đảm dữ liệu luôn hợp lệ cho thao tác lưu.
+If step-by-step validation is needed, place rules in the validator/model recognized by SWF for that state and check errors before transitioning. At the final confirmation step, the business service must still **re-validate all data and authorization**, because having passed through the views does not guarantee the data remains valid for persistence.
 
-## 7. Quan hệ giữa `<var>` và các scope khác
+## 7. Relationship Between `<var>` and Other Scopes
 
-Đặt tên biến đúng là chưa đủ; cần chọn scope phù hợp với thời gian tồn tại của dữ liệu.
+Naming a variable properly is not enough; you must choose a scope matching the data's lifetime.
 
-| Scope | Vòng đời thường gặp | Ví dụ dữ liệu |
+| Scope | Typical lifetime | Example data |
 |---|---|---|
-| `requestScope` | Trong một request hiện tại | Kết quả xử lý tạm của request |
-| `flashScope` | Ngắn hạn qua lần chuyển/hiển thị tiếp theo | Thông báo kết quả |
-| `viewScope` | Khi một view-state còn đang hoạt động | Danh sách lựa chọn, dữ liệu giao diện |
-| `flowScope` | Trong một lần thực thi flow đang chứa biến | `RegistrationDraft`, tiến độ nhiều bước |
-| `conversationScope` | Trong conversation chứa flow và các subflow có liên quan | Dữ liệu thực sự cần chia sẻ qua nhiều flow trong conversation |
+| `requestScope` | Within the current request | Temporary request processing results |
+| `flashScope` | Short-lived across the next transition/render | Result messages |
+| `viewScope` | While a view-state remains active | Selection lists, UI display data |
+| `flowScope` | Within the flow execution owning the variable | `RegistrationDraft`, multi-step progress |
+| `conversationScope` | Within the conversation containing the flow and related subflows | Data genuinely shared across multiple flows in a conversation |
 
-`<var name="draft" class="..."/>` khai báo một **flow variable**. Khi đã tồn tại, `draft` và `flowScope.draft` cùng hướng đến dữ liệu đó theo cơ chế phân giải biểu thức của flow. Để người đọc XML không nhầm, có thể dùng `flowScope.draft` trong các biểu thức thao tác scope và `model="draft"` trong view-state.
+`<var name="draft" class="..."/>` declares a **flow variable**. Once created, `draft` and `flowScope.draft` resolve to that data according to the flow's expression resolution rules. To keep XML clear for readers, you can use `flowScope.draft` in scope-manipulating expressions and `model="draft"` in view-states.
 
-Không phải mọi biến đều nên khai báo bằng `<var>`. Ví dụ một danh sách tỉnh/thành dùng riêng ở màn hình địa chỉ có thể thuộc `viewScope`, còn kết quả của một phép tính tạm thời có thể thuộc `requestScope`. Chỉ dùng `conversationScope` khi nhiều flow liên kết cần chia sẻ dữ liệu; scope rộng hơn làm tăng độ phức tạp khi dọn dẹp và bảo mật.
+Not every variable belongs in `<var>`. For example, a list of provinces/cities used solely on the address screen can live in `viewScope`, while a temporary calculation result can live in `requestScope`. Use `conversationScope` only when linked flows genuinely need to share data; broader scopes increase cleanup and security complexity.
 
-### Scope của flow cha và subflow
+### Parent Flow Scope vs. Subflow Scope
 
-Một **subflow** có vòng đời flow của riêng nó. Giả sử flow đăng ký gọi một subflow xác minh địa chỉ:
+A **subflow** has its own flow lifecycle. Suppose the registration flow invokes an address-verification subflow:
 
 ```mermaid
 flowchart TB
-    A[Flow cha: registration] --> B[contact]
+    A[Parent flow: registration] --> B[contact]
     B --> C[address]
     C --> D[Subflow: verify-address]
-    D --> E[Khởi tạo biến của subflow]
-    E --> F[Kiểm tra địa chỉ]
-    F --> G[Trả kết quả cho flow cha]
+    D --> E[Initialize subflow variables]
+    E --> F[Verify address]
+    F --> G[Return result to parent flow]
     G --> H[review]
 ```
 
-Khi subflow bắt đầu, các biến `<var>` do **subflow** khai báo mới được khởi tạo. Chúng không được tạo sẵn lúc flow cha bắt đầu. Nếu người dùng quay lại và chạy một **lần subflow mới**, biến của lần subflow mới cũng được khởi tạo mới.
+`<var>` variables declared by the **subflow** are initialized only when the subflow starts. They are not pre-created when the parent flow starts. If the user goes back and launches a **new subflow invocation**, the new subflow's variables are initialized fresh as well.
 
-`flowScope` của flow cha và của subflow là các phạm vi khác nhau. Muốn cho subflow xử lý dữ liệu từ cha, hãy thiết kế **input/output mapping** hoặc một hợp đồng dữ liệu rõ ràng. Không nên trông chờ `flowScope.draft` của cha tự xuất hiện với cùng ý nghĩa trong mọi subflow. Khi chuyển đối tượng mutable qua flow, cần làm rõ việc chia sẻ tham chiếu, sao chép dữ liệu và cập nhật trả về để tránh thay đổi ngầm ngoài dự kiến.
+The parent flow's `flowScope` and the subflow's `flowScope` are separate scopes. To let a subflow operate on parent data, design explicit **input/output mappings** or a clear data contract. Do not expect the parent's `flowScope.draft` to appear automatically with the same meaning inside every subflow. When passing mutable objects across flows, clarify reference sharing, copying, and return updates to avoid unintended side effects.
 
-## 8. Những lỗi khởi tạo thường gặp
+## 8. Common Initialization Mistakes
 
-### Lỗi 1: Tạo lại biến trong một state thường xuyên được vào lại
+### Mistake 1: Recreating the Variable in a Frequently Revisited State
 
 ```xml
-<!-- Không phù hợp nếu người dùng có thể quay lại contact để sửa -->
+<!-- Unsuitable if users can return to contact to edit -->
 <view-state id="contact" view="registration/contact" model="draft">
     <on-entry>
         <evaluate expression="registrationDraftFactory.create()"
@@ -395,102 +395,101 @@ Khi subflow bắt đầu, các biến `<var>` do **subflow** khai báo mới đ�
 </view-state>
 ```
 
-Mỗi lần từ `address` quay về `contact`, action `<on-entry>` tạo một draft mới; email và địa chỉ đã nhập có thể biến mất. Giải pháp: tạo **một lần** bằng `<var>` hoặc trong `<on-start>`, chỉ cập nhật trường cần thiết khi xử lý từng bước.
+Every time the user returns from `address` to `contact`, `<on-entry>` creates a new draft; previously entered email and address can vanish. Solution: create it **once** via `<var>` or `<on-start>`, updating only the needed fields on each step.
 
-### Lỗi 2: Tưởng `<var>` chạy lại trên mỗi request
+### Mistake 2: Assuming `<var>` Re-runs on Every Request
 
-Nếu constructor log `"New RegistrationDraft"`, số lần log **không phải** số lần người dùng nhấn Next. Trong các cơ chế khôi phục execution, có thể còn có bước giải tuần tự hóa dữ liệu. Hãy quan sát hành vi flow bằng ID logic của draft và trạng thái model, thay vì suy từ số HTTP request hoặc Java object identity.
+If the constructor logs `"New RegistrationDraft"`, the number of log lines **is not** the number of times the user clicked Next. With execution restoration mechanisms, deserialization steps may also occur. Observe flow behavior through the draft's logical ID and model state rather than inferring from HTTP request counts or Java object identity.
 
-### Lỗi 3: Dùng `<var>` để tạo Spring service
+### Mistake 3: Using `<var>` to Instantiate a Spring Service
 
 ```xml
-<!-- Không phải cách phù hợp để tạo dependency dùng chung -->
+<!-- Not an appropriate way to create a shared dependency -->
 <var name="registrationService"
      class="com.example.registration.RegistrationService"/>
 ```
 
-`registrationService` là phụ thuộc nghiệp vụ do Spring quản lý, thường cần repository, transaction và các bean khác. Hãy khai báo nó trong ApplicationContext và gọi qua biểu thức từ flow. `<var>` thích hợp với **dữ liệu từng flow**, chẳng hạn `RegistrationDraft`.
+`registrationService` is a Spring-managed business dependency that typically needs repositories, transactions, and other beans. Declare it in the ApplicationContext and invoke it via expressions from the flow. `<var>` is meant for **per-flow data**, such as `RegistrationDraft`.
 
-### Lỗi 4: Trộn model đang nhập với entity đã lưu
+### Mistake 4: Mixing the In-Progress Model with the Persisted Entity
 
-Một entity có `id`, `ownerId`, `approvalStatus` không nên được expose nguyên vẹn cho form binding. Dùng draft chứa các trường được nhập và binder whitelist, rồi chuyển qua service để kiểm tra quyền, giá trị hợp lệ và ánh xạ sang entity. Chống over-posting vẫn cần ở server ngay cả khi dùng `<var>`.
+An entity containing `id`, `ownerId`, and `approvalStatus` should not be exposed directly to form binding. Use a draft containing editable fields and a binder allowlist, then pass it to the service to check authorization, validate values, and map onto the entity. Server-side over-posting protection is still needed even when using `<var>`.
 
-### Lỗi 5: Lưu cả tài nguyên lớn hoặc phụ thuộc không thể tuần tự hóa
+### Mistake 5: Storing Large Resources or Non-Serializable Dependencies
 
-Flow scope có thể được giữ trong session hoặc execution repository. Giữ kết nối database, file handle, object graph quá lớn hay tài liệu tải lên nguyên khối dễ gây tốn bộ nhớ, lỗi snapshot và khó khôi phục. Chỉ lưu dữ liệu cần thiết hoặc ID tham chiếu đến tài nguyên do tầng khác quản lý.
+Flow scope may live in the session or an execution repository. Keeping database connections, file handles, huge object graphs, or full uploaded documents easily causes high memory usage, snapshot errors, and recovery failures. Store only necessary data or a reference ID to resources managed by another layer.
 
-### Lỗi 6: Nhầm restart flow với quay lại một state
+### Mistake 6: Confusing Restarting a Flow with Navigating Back to a State
 
-Khi nhấn `back` trong cùng execution, draft vẫn được giữ. Nhưng truy cập lại URL **bắt đầu flow mới** có thể tạo execution mới và draft mới; điều này khác với việc phát event `back` của execution đang có. Giao diện cần phân biệt “Quay lại” với “Đăng ký mới” và xử lý khi flow execution key không còn hợp lệ.
+Clicking `back` within the same execution preserves the draft. However, visiting the URL that **starts a new flow** can create a new execution and a new draft; that is different from firing the `back` event on an existing execution. The UI should distinguish "Back" from "New Registration" and handle stale flow execution keys cleanly.
 
-### Lỗi 7: Nghĩ bản nháp trong flow tự được lưu dài hạn
+### Mistake 7: Assuming a Flow Draft Is Automatically Persisted Long-Term
 
-Flow variable hữu ích cho những bước diễn ra trong phiên đang hoạt động. Nếu nghiệp vụ yêu cầu người dùng đóng trình duyệt, hôm sau đăng nhập lại để tiếp tục, cần một cơ chế **lưu nháp bền vững** có định danh, quyền truy cập, thời hạn và quy tắc đồng bộ. `<var>` chỉ quản lý dữ liệu theo flow execution.
+Flow variables work well for steps occurring within an active session. If business requirements allow users to close the browser and log back in the next day to continue, you need a **durable draft persistence** mechanism with identifiers, access control, expiration, and synchronization rules. `<var>` manages data only for the duration of a flow execution.
 
-## 9. Thử quan sát thời điểm khởi tạo bằng `draftId`
+## 9. Observing Initialization Timing Using `draftId`
 
-Từ lớp `RegistrationDraft` ở phần 2, hãy hiển thị `draftId` của model (chỉ trong môi trường phát triển/kiểm thử) ở các màn hình `contact`, `address` và `review`. Sau đó thực hiện các thao tác:
+Using the `RegistrationDraft` class from Section 2, display the model's `draftId` (in development/testing environments only) on the `contact`, `address`, and `review` screens. Then perform these checks:
 
-| Thử nghiệm | Kỳ vọng |
+| Test | Expected result |
 |---|---|
-| Bắt đầu flow A và xem `draftId` | Nhận một mã A |
-| Nhập email, chọn Next, đến `address` | Mã vẫn là A; email đã nhập được giữ |
-| Chọn Back về `contact` | Mã vẫn là A; trường biểu mẫu không bị reset |
-| Gửi email sai để gây lỗi validation | Vẫn ở `contact`, mã A và dữ liệu hiện tại còn |
-| Mở một flow mới B độc lập | Có mã B khác A |
-| Kết thúc hoặc hủy flow A rồi truy cập execution cũ | Ứng dụng xử lý đúng trường hợp execution không còn hợp lệ |
+| Start flow A and inspect `draftId` | Receives an ID A |
+| Enter email, click Next, reach `address` | ID remains A; entered email is preserved |
+| Click Back to `contact` | ID remains A; form fields are not reset |
+| Submit invalid email to trigger validation error | Remains in `contact`, ID A and current data remain |
+| Open a new independent flow B | Receives an ID B different from A |
+| Complete or cancel flow A, then access the old execution | App handles the invalid/expired execution cleanly |
 
-Đây là **kiểm tra hành vi dữ liệu**, không phải cam kết cùng object Java trong bộ nhớ trên mọi lần gửi request. Với repository có snapshot, điều cần chứng minh là **giá trị `draftId` và các trường trong draft được khôi phục đúng**.
+This is a **data behavior check**, not a guarantee of the exact same Java object in memory across all requests. With snapshot-based repositories, what must be proven is that **the `draftId` value and draft fields are restored accurately**.
 
-Một bộ kiểm thử flow tự động (dùng các lớp kiểm thử SWF phù hợp với phiên bản dự án) có thể mô phỏng:
+An automated flow test suite (using the SWF test classes matching your project version) can simulate:
 
-1. **Start:** flow bắt đầu ở `contact`, có `draft` không null và `draftId` không rỗng.
-2. **Next:** gửi event `next` với họ tên và email hợp lệ, sau đó đọc `flowScope.draft` để kiểm tra dữ liệu được giữ khi sang `address`.
-3. **Back:** gửi `back`, kiểm tra state quay về `contact` và draft vẫn giữ dữ liệu đã nhập.
-4. **Validation:** dữ liệu sai không cho chuyển state và không tạo bản nháp mới.
-5. **Independent executions:** bắt đầu hai execution mới, kiểm tra `draftId` riêng và nội dung không ghi đè nhau.
-6. **Subflow:** khi subflow được bắt đầu, biến của subflow được khởi tạo theo vòng đời riêng và output mapping đưa kết quả trở về flow cha.
+1. **Start:** flow starts at `contact` with non-null `draft` and non-empty `draftId`.
+2. **Next:** send `next` with valid name and email, then inspect `flowScope.draft` to verify data persists upon reaching `address`.
+3. **Back:** send `back`, verify state returns to `contact` and the draft retains entered values.
+4. **Validation:** invalid data prevents state transition and does not create a new draft.
+5. **Independent executions:** start two new executions, verify distinct `draftId`s and no cross-overwriting.
+6. **Subflow:** when a subflow starts, subflow variables initialize under its own lifecycle and output mapping returns results to the parent flow.
 
-Nên kết hợp kiểm thử flow với kiểm thử integration qua Spring MVC để xác nhận URL, event parameter, form binding, session và chính sách hết hạn thực sự tương thích với ứng dụng.
+Combine flow unit tests with Spring MVC integration tests to confirm URLs, event parameters, form binding, session behavior, and expiration policies truly align with the application.
 
-## 10. Bài tập thực hành
+## 10. Hands-On Exercise
 
-Hãy xây dựng luồng đặt lịch tư vấn ba bước:
+Build a three-step consultation booking flow:
 
-- **Bước 1 – Liên hệ:** Họ tên, email.
-- **Bước 2 – Thời gian:** Ngày giờ mong muốn, loại dịch vụ.
-- **Bước 3 – Xác nhận:** Hiển thị lại toàn bộ thông tin; người dùng có thể quay lại chỉnh sửa.
+- **Step 1 – Contact:** Full name, email.
+- **Step 2 – Schedule:** Preferred date/time, service type.
+- **Step 3 – Confirm:** Display all entered details; allow returning to edit.
 
-Yêu cầu kỹ thuật:
+Technical requirements:
 
-1. Tạo JavaBean `BookingDraft` có constructor không tham số, getter/setter và một `draftId` khởi tạo lúc tạo object.
-2. Khai báo `<var name="bookingDraft" class="...BookingDraft"/>` ở cấp flow; tất cả view-state dùng cùng model hoặc đọc đúng biến flow.
-3. Đặt dữ liệu mặc định từ service vào `<on-start>` **một lần**.
-4. Dùng binder whitelist theo bước. Event `back` không cần bind/validate các trường của bước chưa hoàn tất.
-5. Đặt danh sách dịch vụ có thể chọn ở scope phục vụ hiển thị, không ghi đè `bookingDraft` mỗi lần view render.
-6. Kiểm thử rằng `draftId` không đổi qua các bước, quay lại giữ dữ liệu, validation sai không reset draft, flow mới tạo draft mới.
-7. Chỉ khi xác nhận cuối cùng mới gọi service ghi dữ liệu; service kiểm tra lại quyền và ràng buộc nghiệp vụ, đồng thời chống gửi trùng.
+1. Create a `BookingDraft` JavaBean with a no-arg constructor, getters/setters, and a `draftId` generated when the object is created.
+2. Declare `<var name="bookingDraft" class="...BookingDraft"/>` at flow level; have all view-states use the same model or read the same flow variable.
+3. Populate defaults from a service in `<on-start>` **once**.
+4. Use a per-step binder allowlist. The `back` event must not bind/validate incomplete step fields.
+5. Place the list of selectable services in a presentation-appropriate scope without overwriting `bookingDraft` on each view render.
+6. Test that `draftId` stays unchanged across steps, going back retains data, validation errors do not reset the draft, and a new flow creates a new draft.
+7. Call the persistence service only upon final confirmation; the service re-validates authorization and business rules while preventing duplicate submissions.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-**1. Vì sao không đặt `new BookingDraft()` trong `<on-entry>` của bước đầu tiên?** Vì người dùng có thể quay lại bước này; mỗi lần vào lại sẽ tạo object mới và mất thông tin các bước trước.
+**1. Why shouldn't `new BookingDraft()` be placed in `<on-entry>` of the first step?** Because the user can return to that step; each re-entry would create a new object and lose data from subsequent steps.
 
-**2. Nếu một danh sách thành phố cần được cập nhật ở mỗi lần hiển thị, nên đặt ở đâu?** Có thể lấy danh sách trong `<on-render>` và lưu dữ liệu hiển thị ở view scope; không cần tái tạo draft.
+**2. If a list of cities needs to refresh on every display, where should it be placed?** Fetch the list in `<on-render>` and store the display data in view scope; do not recreate the draft.
 
-**3. `<var>` có tự cho phép khôi phục form sau khi session hết hạn không?** Không. Nó quản lý biến trong flow execution; muốn khôi phục dài hạn phải có thiết kế persistence riêng.
+**3. Does `<var>` automatically enable form recovery after session expiration?** No. It manages variables within a flow execution; long-term recovery requires a dedicated persistence design.
 
-**4. Khi flow cha gọi subflow, biến của subflow được tạo lúc nào?** Khi một execution của subflow đó được bắt đầu, theo vòng đời của subflow.
+**4. When a parent flow invokes a subflow, when are the subflow's variables created?** When an execution of that subflow starts, following the subflow's lifecycle.
 
-**5. Nếu factory cần repository để dựng một draft ban đầu, nên chọn cách nào?** Để Spring quản lý factory/service và dùng `<on-start>` gọi phương thức tạo draft, gán kết quả vào `flowScope`; hoặc tạo JavaBean bằng `<var>` rồi gọi service để điền dữ liệu ban đầu.
+**5. If a factory needs a repository to build an initial draft, which approach should be chosen?** Let Spring manage the factory/service and use `<on-start>` to call the creation method and assign the result to `flowScope`; or instantiate a JavaBean with `<var>` and call the service to prefill initial values.
 
-## 11. Ghi nhớ khi thiết kế flow
+## 11. Takeaways for Flow Design
 
-- `<var>` là lựa chọn tự nhiên cho **model biểu mẫu nhiều bước** cần tồn tại suốt một lần chạy flow.
-- Biến được khởi tạo **khi flow bắt đầu**, không phải mỗi request hay mỗi lần chuyển view-state.
-- `<on-start>` dành cho công việc chuẩn bị một lần; `<on-entry>` và `<on-render>` có thể chạy nhiều lần trong cùng execution.
-- `flowScope` giữ bản nháp, `viewScope` giữ dữ liệu hiển thị theo màn hình; subflow có scope riêng.
-- Spring MVC form binding cập nhật **đối tượng đã tồn tại** theo field whitelist và validation; service chịu trách nhiệm lưu dữ liệu nghiệp vụ cuối cùng.
-- Khả năng sống qua refresh, back, restart, session timeout và snapshot phải được kiểm thử theo cấu hình repository cụ thể.
+- `<var>` is the natural choice for a **multi-step form model** that must persist across a flow execution.
+- Variables initialize **when the flow starts**, not on every request or every view-state transition.
+- `<on-start>` is for one-time preparation; `<on-entry>` and `<on-render>` can run multiple times within the same execution.
+- `flowScope` holds the draft, `viewScope` holds per-screen display data; subflows have their own scopes.
+- Spring MVC form binding updates **the existing object** under field allowlists and validation; the service is responsible for final business persistence.
+- Survival across refresh, back, restart, session timeout, and snapshots must be tested against your actual repository configuration.
 
-**Kết luận thực hành:** Hãy gắn việc tạo model với **vòng đời nghiệp vụ của một hành trình**, không gắn với số lần trình duyệt gửi request. Với `<var>`, bạn có một điểm khởi tạo rõ ràng; với `<on-start>`, các state và scope thích hợp, bạn kiểm soát được khi nào dữ liệu được chuẩn bị, cập nhật và kết thúc.
-
+**Practical conclusion:** Tie model creation to **the business lifecycle of a journey**, not to how many HTTP requests the browser sends. With `<var>`, you get a clear initialization point; with `<on-start>`, states, and appropriate scopes, you control when data is prepared, updated, and retired.

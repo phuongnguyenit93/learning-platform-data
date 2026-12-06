@@ -1,28 +1,28 @@
-# Sắp xếp ổn định và nhu cầu bảo toàn thứ tự tương đối
+# Stable Sorting and the Need to Preserve Relative Order
 
-> **Chương:** Sắp xếp và lựa chọn  
-> **Module:** DATA_PROCESSING — Thiết kế pipeline xử lý dữ liệu qua chuẩn hóa, lọc, biến đổi, gom nhóm, join và tổng hợp với Java Collections và Stream API; xem xét batch, streaming, xử lý phân tán, trạng thái, cửa sổ thời gian, điều tiết tải, lỗi và kiểm chứng kết quả.
+> **Chapter:** Sorting and Selection  
+> **Module:** DATA_PROCESSING — Designing data processing pipelines across normalization, filtering, transformation, grouping, joining, and aggregation with Java Collections and the Stream API; addressing batch, streaming, distributed processing, state, time windows, backpressure, errors, and result verification.
 
-Một hệ thống xử lý danh sách giao dịch cần xếp các bản ghi theo mức ưu tiên giảm dần. Nếu ba giao dịch cùng ưu tiên, người dùng mong chúng **giữ nguyên thứ tự nhận vào** để đối soát dễ dàng. Một thuật toán có thể cho ra các mức ưu tiên đúng thứ tự nhưng đảo vị trí ba giao dịch ấy. Khi đó, kết quả vẫn “đã sắp xếp”, nhưng đã phá vỡ yêu cầu nghiệp vụ.
+A transaction processing system needs to rank records by descending priority. If three transactions share the same priority, users expect them to **keep their ingestion order** for easy reconciliation. An algorithm could output priorities in the right order while shuffling those three transactions. In that case, the result is still "sorted," yet it breaks the business requirement.
 
-**Sắp xếp ổn định (stable sort)** giải quyết đúng vấn đề này: những phần tử được bộ so sánh coi là *bằng nhau* phải giữ nguyên thứ tự tương đối như trong dãy đầu vào. Tính ổn định đặc biệt hữu ích khi xử lý dữ liệu nhiều tiêu chí, chọn top-K, hiển thị bản ghi đồng hạng và ghép nhiều bước biến đổi. Tuy nhiên, sắp xếp ổn định **không tự tạo ra một thứ tự đầu vào nhất quán** nếu nguồn vốn không có thứ tự hoặc các partition phát dữ liệu không có quy ước gộp chung.
+**Stable sorting** solves this exact problem: elements considered *equal* by the comparator must preserve their relative order from the input sequence. Stability is especially useful in multi-criteria processing, top-K selection, displaying tied records, and chaining transformation stages. However, a stable sort **does not create a consistent input order** on its own when the source is unordered or partitions emit data without a shared merge convention.
 
-## 1. Kết quả cần đạt
+## 1. Learning Outcomes
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Phát biểu chính xác tính ổn định bằng comparator và vị trí của các phần tử, phân biệt ổn định với sắp xếp đúng khóa.
-2. Giải thích vì sao việc giữ thứ tự tương đối quan trọng trong bảng xếp hạng, lịch xử lý, kiểm toán, lọc và chọn top-K.
-3. Dùng các API Java như `List.sort`, `Collections.sort`, `Arrays.sort` cho đối tượng và `Stream.sorted` đúng với hợp đồng ổn định.
-4. Phân biệt thứ tự gặp phần tử (*encounter order*), thứ tự khóa trong map, thứ tự xử lý đồng thời và thứ tự toàn cục trong hệ thống phân tán.
-5. Kết hợp nhiều khóa theo `Comparator.thenComparing` hoặc nhiều lượt sắp xếp ổn định; biết khi nào cần khóa phụ để bảo đảm tính xác định.
-6. Thiết kế pipeline cho batch, streaming/cửa sổ và xử lý phân tán mà không vô tình mất thứ tự; kiểm thử được cả các trường hợp có khóa bằng nhau.
+1. Formulate stability precisely in terms of a comparator and element positions, distinguishing stability from sorting by the right key.
+2. Explain why preserving relative order matters in leaderboards, processing schedules, auditing, filtering, and top-K selection.
+3. Use Java APIs such as `List.sort`, `Collections.sort`, `Arrays.sort` for objects, and `Stream.sorted` in alignment with their stability contracts.
+4. Distinguish encounter order, map key order, concurrent execution order, and global order in distributed systems.
+5. Combine multiple keys via `Comparator.thenComparing` or multi-pass stable sorts; know when secondary keys are required for determinism.
+6. Design pipelines for batch, streaming/windows, and distributed processing without accidentally losing order; test tied-key cases thoroughly.
 
-## 2. Ổn định nghĩa là gì?
+## 2. What Does Stability Mean?
 
-Giả sử danh sách đầu vào theo thứ tự:
+Suppose the input list arrives in this order:
 
-| Vị trí ban đầu | Giao dịch | Mức ưu tiên |
+| Initial index | Transaction | Priority |
 | ---: | --- | ---: |
 | 0 | A | 2 |
 | 1 | B | 1 |
@@ -30,83 +30,83 @@ Giả sử danh sách đầu vào theo thứ tự:
 | 3 | D | 2 |
 | 4 | E | 1 |
 
-Sắp xếp **giảm dần theo mức ưu tiên** có thể cho:
+Sorting **descending by priority** can produce:
 
-- **Ổn định:** `A, C, D, B, E`. Nhóm ưu tiên 2 giữ `A → C → D`, nhóm ưu tiên 1 giữ `B → E`.
-- **Không ổn định:** `D, A, C, E, B`. Mọi mức ưu tiên vẫn theo thứ tự giảm dần, nhưng các giao dịch cùng ưu tiên đã đổi vị trí.
+- **Stable:** `A, C, D, B, E`. Priority-2 items retain `A → C → D`; priority-1 items retain `B → E`.
+- **Unstable:** `D, A, C, E, B`. Priorities are still in descending order, yet transactions with identical priority swapped positions.
 
-Nếu `compare(a, b) == 0`, comparator coi hai phần tử bằng nhau **theo tiêu chí sắp xếp**, ngay cả khi `a.equals(b)` là `false`. Ví dụ, hai đơn hàng khác ID có thể cùng mức ưu tiên.
+If `compare(a, b) == 0`, the comparator treats two elements as equal **under the sort criterion**, even if `a.equals(b)` is `false`. For example, two orders with different IDs can share the same priority.
 
-Phát biểu hình thức: với dãy đầu vào `x₀, x₁, ..., xₙ₋₁`, phép sắp xếp theo comparator `cmp` là ổn định nếu với mọi `i < j` mà `cmp(xᵢ, xⱼ) == 0`, phần tử `xᵢ` vẫn đứng trước `xⱼ` trong đầu ra.
+Formal statement: given an input sequence `x₀, x₁, ..., xₙ₋₁`, sorting by comparator `cmp` is stable if for all `i < j` such that `cmp(xᵢ, xⱼ) == 0`, element `xᵢ` still appears before `xⱼ` in the output.
 
-Điều kiện này **không buộc** hai phần tử có mức ưu tiên khác nhau giữ nguyên thứ tự. Bản chất của sắp xếp là di chuyển các phần tử để thỏa thứ tự khóa; tính ổn định chỉ bảo vệ thứ tự *bên trong mỗi nhóm khóa bằng nhau*.
+This condition **does not force** two elements with different priorities to keep their original order. The essence of sorting is moving elements to satisfy key order; stability protects order *only within each group of equal keys*.
 
-### Đồ họa trực quan
+### Visual Diagram
 
 ```text
-Input (theo thứ tự gặp):       A(2)  B(1)  C(2)  D(2)  E(1)
+Input (in encounter order):    A(2)  B(1)  C(2)  D(2)  E(1)
                                      |           |
-Sort ưu tiên giảm dần:         A(2)  C(2)  D(2)  B(1)  E(1)
+Sort priority descending:      A(2)  C(2)  D(2)  B(1)  E(1)
                               \______ ___/      \___/
                                  A,C,D            B,E
-                          thứ tự nội bộ không đổi
+                           internal order unchanged
 ```
 
-## 3. Vì sao thứ tự tương đối có ý nghĩa?
+## 3. Why Does Relative Order Matter?
 
-### 3.1. Giữ tính nhất quán cho người dùng
+### 3.1. Maintaining User-Facing Consistency
 
-Nếu dashboard chỉ yêu cầu “ưu tiên cao trước”, các bản ghi cùng ưu tiên thường cần giữ thứ tự đã hiển thị trước đó. Nếu thứ tự đồng hạng thay đổi ngẫu nhiên mỗi lần làm mới, người dùng khó so sánh và dễ tưởng dữ liệu đã thay đổi.
+If a dashboard only specifies "highest priority first," tied records usually need to keep their previously displayed order. If tied ranks shuffle randomly on every refresh, users struggle to compare rows and may think the underlying data changed.
 
-Tuy nhiên, **ổn định chỉ giữ thứ tự của đầu vào của lần chạy đó**. Nếu nguồn API trả các bản ghi bằng nhau theo thứ tự khác giữa các lần truy vấn, stable sort sẽ bảo toàn *hai thứ tự đầu vào khác nhau* và vẫn cho hai kết quả khác nhau. Khi cần trang kết quả cố định qua nhiều lần chạy, phải thiết kế **khóa phụ xác định**.
+However, **stability preserves only the input order of that particular run**. If an API source returns tied records in different orders across queries, a stable sort preserves *two different input orders* and still produces two different outputs. When page results must stay fixed across runs, design a **deterministic secondary key**.
 
-### 3.2. Bảo vệ thứ tự đến trong một luồng có thứ tự
+### 3.2. Protecting Arrival Order Within an Ordered Stream
 
-Ví dụ, hệ thống nhận hai lệnh cùng ưu tiên trong một partition và có quy tắc “đến trước được xét trước”. Nếu bảng đang xếp theo ưu tiên, stable sort bảo vệ thứ tự hai lệnh trong partition **khi đầu vào đã có thứ tự đến đáng tin cậy**.
+For example, a system receives two commands of equal priority within one partition and has a "first arrived, first served" rule. When sorting the table by priority, a stable sort protects the arrival order of those two commands in that partition **when the input has a reliable arrival order**.
 
-Không nên dùng tính ổn định để ngầm tuyên bố công bằng FIFO trên nhiều nguồn đồng thời nếu chưa định nghĩa “đến trước” theo một timestamp, sequence number hoặc thứ tự chung do hệ thống phân xử cung cấp.
+Do not rely on stability to implicitly claim FIFO fairness across concurrent sources without defining "first arrived" via a timestamp, sequence number, or shared arbitration order.
 
-### 3.3. Kết hợp thứ tự nhiều tiêu chí
+### 3.3. Combining Multi-Criteria Orders
 
-Bảng tổng hợp trước tiên được sắp theo thời gian tăng dần; sau đó sắp ổn định theo mức ưu tiên giảm dần. Trong mỗi nhóm ưu tiên, thứ tự thời gian từ lượt sắp trước vẫn được giữ.
+A summary table is first sorted by ascending timestamp, then stably sorted by descending priority. Within each priority group, the chronological order from the first pass is preserved.
 
-Điều này tạo thứ tự đa khóa bằng cách sắp từ **khóa phụ trước, khóa chính sau**. Nếu dùng thuật toán không ổn định ở lượt cuối, kết quả lượt trước có thể bị phá.
+This constructs a multi-key order by sorting from **secondary key first to primary key last**. Using an unstable algorithm on the final pass destroys the earlier pass's work.
 
-### 3.4. Giải thích lựa chọn top-K
+### 3.4. Explaining Top-K Selection
 
-Khi danh sách đã sắp ổn định theo điểm giảm dần, `limit(K)` ưu tiên các bản ghi xuất hiện trước trong nhóm đồng điểm ở vị trí ranh giới. Đây là một chính sách có ý nghĩa nếu “thứ tự đầu vào” là thông tin nghiệp vụ đáng tin cậy. Với báo cáo phải tái lập độc lập với đầu vào, nên thêm khóa phụ rõ ràng.
+When a list is stably sorted by descending score, `limit(K)` favors records that appeared earlier in the tied group at the cutoff boundary. This is a meaningful policy if "input order" is trusted business information. For reports that must be reproducible independently of input order, add an explicit secondary key.
 
-## 4. API Java nào bảo đảm sắp xếp ổn định?
+## 4. Which Java APIs Guarantee Stable Sorting?
 
-| API | Đặc tính quan trọng | Chú ý |
+| API | Key characteristic | Caveat |
 | --- | --- | --- |
-| `List.sort(Comparator)` | Sắp xếp **ổn định** các phần tử trong list | Thay đổi chính list; list phải cho phép `set` |
-| `Collections.sort(List, Comparator)` | Sắp xếp **ổn định** | Thao tác trên list gốc; API thường quy về `List.sort` |
-| `Arrays.sort(T[], Comparator)` | Sắp xếp **ổn định** cho mảng đối tượng | Khác với xử lý mảng kiểu nguyên thủy |
-| `Stream.sorted(Comparator)` | **Ổn định trên ordered stream** | Với unordered stream, không bảo đảm ổn định |
-| `Stream.sorted()` | Ổn định trên ordered stream với thứ tự tự nhiên | Phần tử phải hỗ trợ so sánh theo thứ tự tự nhiên |
-| `PriorityQueue` | Không cung cấp thứ tự FIFO cho các phần tử có cùng mức ưu tiên | Lấy phần tử theo comparator; thứ tự đồng hạng không được bảo đảm |
-| `HashMap` / `HashSet` | Không bảo đảm encounter order theo thứ tự thêm | Lấy `values()` hoặc `stream()` làm nguồn không tạo thứ tự gốc đáng tin |
-| `LinkedHashMap` / `LinkedHashSet` | Duy trì một thứ tự duyệt được định nghĩa theo cấu hình cấu trúc | Có ích khi cần giữ insertion order, nhưng phải kiểm tra cách cập nhật / truy cập |
+| `List.sort(Comparator)` | **Stably** sorts elements in the list | Mutates the list in place; list must support `set` |
+| `Collections.sort(List, Comparator)` | **Stably** sorts | Operates on the original list; typically delegates to `List.sort` |
+| `Arrays.sort(T[], Comparator)` | **Stably** sorts object arrays | Differs from primitive array sorting |
+| `Stream.sorted(Comparator)` | **Stable on ordered streams** | Stability is not guaranteed on unordered streams |
+| `Stream.sorted()` | Stable on ordered streams under natural order | Elements must support natural ordering (`Comparable`) |
+| `PriorityQueue` | Does **not** provide FIFO order for equal-priority elements | Polls by comparator; tie order is not guaranteed |
+| `HashMap` / `HashSet` | Does not guarantee encounter order by insertion | Using `values()` or `stream()` does not yield a reliable initial order |
+| `LinkedHashMap` / `LinkedHashSet` | Maintains a defined traversal order per configuration | Useful for preserving insertion order, but check update/access behavior |
 
-**Không suy diễn tính ổn định từ tên thuật toán chung.** Với API Java, hãy dựa vào hợp đồng cụ thể của overload và loại dữ liệu. `Arrays.sort(int[])` chỉ có các giá trị `int`, không có payload đi kèm để quan sát “thứ tự tương đối của hai phần tử cùng giá trị”; nếu cần bảo toàn ID gắn với từng số, hãy sắp đối tượng chứa cả khóa và ID.
+**Never infer stability from a generic algorithm name.** With Java APIs, rely on the exact contract of the overload and data type. `Arrays.sort(int[])` holds only `int` values with no attached payload to observe "relative order of two equal elements"; if you need to preserve an ID attached to each number, sort objects containing both the key and the ID.
 
-### List gốc và kết quả mới
+### Mutating the Source List vs. Creating a New Result
 
 ```java
 List<Row> input = new ArrayList<>(rows);
-input.sort(Comparator.comparingInt(Row::priority)); // Sửa input
+input.sort(Comparator.comparingInt(Row::priority)); // Mutates input
 
 List<Row> sortedCopy = rows.stream()
     .sorted(Comparator.comparingInt(Row::priority))
-    .toList(); // Tạo list kết quả không sửa được (Java 16+)
+    .toList(); // Creates an unmodifiable result list (Java 16+)
 ```
 
-Hai cách trên có thể dùng cùng một comparator ổn định, nhưng khác về **quyền sở hữu dữ liệu**. Trong pipeline nhiều stage, việc sort list gốc có thể khiến stage khác quan sát thứ tự bị thay đổi. Nếu list được chia sẻ, thường nên dùng bản sao hoặc `Stream.sorted().toList()` để công đoạn trước không bị ảnh hưởng.
+Both approaches can use the same stable comparator, yet differ in **data ownership**. In a multi-stage pipeline, sorting the original list in place can cause another stage to observe an altered order. When lists are shared, prefer a copy or `Stream.sorted().toList()` so upstream stages are unaffected.
 
-## 5. Ví dụ Java 17: chứng minh tính ổn định bằng ID
+## 5. Java 17 Example: Proving Stability via IDs
 
-Đoạn sau chạy độc lập với Java 17 trở lên. `Row` chứa ID, vùng, mức ưu tiên, thời điểm sự kiện và chỉ số gặp phần tử đã có trong nguồn; `record` giúp mô hình dữ liệu đầu vào rõ ràng.
+The following runs standalone on Java 17+. `Row` stores ID, region, priority, event time, and an arrival index already present in the source; `record` models the input data cleanly.
 
 ```java
 import java.time.Instant;
@@ -172,8 +172,8 @@ public class StableSortingDemo {
             throw new AssertionError("Wrong multi-key order");
         }
 
-        // Lượt 1 sắp theo thời gian, lượt 2 sắp ổn định theo
-        // ưu tiên: kết quả bằng thứ tự multi-key ở ví dụ này.
+        // Pass 1 sorts by time, pass 2 stably sorts by priority:
+        // result matches multi-key order in this example.
         List<Row> twoPass = rows.stream()
             .sorted(Comparator.comparing(Row::eventTime))
             .sorted(Comparator.comparingInt(Row::priority).reversed())
@@ -190,23 +190,23 @@ public class StableSortingDemo {
 }
 ```
 
-Giải thích:
+Explanation:
 
-1. `stablePriorityDescending` chỉ so sánh `priority`. Với `A`, `C` và `D`, comparator trả 0 cho mọi cặp vì chúng đều có priority 2; sorted giữ nguyên `A → C → D`.
-2. `priorityThenTime` so sánh **priority giảm dần**, tiếp đến **eventTime tăng dần**, `arrivalIndex` rồi `id`. Vì các bản ghi ưu tiên 2 có thời gian khác nhau, thứ tự nhóm này trở thành `C → A → D`. Đây là hành vi **đúng theo comparator đa khóa**, không phải stable sort bị lỗi.
-3. `twoPass` thực hiện sắp thời gian trước, sau đó sắp ưu tiên ổn định. Lượt sau giữ thứ tự thời gian *giữa các phần tử có priority bằng nhau*. Đây là kỹ thuật **sort khóa phụ trước, khóa chính sau**.
-4. `arrivalIndex` trong ví dụ là một chỉ số có trật tự do tập dữ liệu cấp. Nó không tự trở thành sequence toàn cục khi dữ liệu đến từ nhiều partition. `id` là tie-break cuối cùng cho trường hợp comparator khác bằng nhau, với giả định ID là giá trị ổn định và duy nhất.
-5. Không có thao tác nào sửa `rows`: `Stream.sorted` tạo kết quả mới; tính ổn định được kiểm tra qua **thứ tự ID**, không chỉ qua dãy `priority`.
+1. `stablePriorityDescending` compares only `priority`. For `A`, `C`, and `D`, the comparator returns 0 for every pair because all have priority 2; `sorted` preserves `A → C → D`.
+2. `priorityThenTime` compares **priority descending**, then **eventTime ascending**, `arrivalIndex`, and `id`. Because the priority-2 records have different timestamps, that group's order becomes `C → A → D`. This is **correct multi-key comparator behavior**, not a broken stable sort.
+3. `twoPass` sorts by time first, then stably sorts by priority. The second pass preserves chronological order *among elements with equal priority*. This is the **sort secondary key first, primary key last** technique.
+4. `arrivalIndex` in this example is an ordered index provided by the dataset. It does not automatically become a global sequence when data arrives from multiple partitions. `id` is the final tie-breaker when other comparator fields match, assuming IDs are stable and unique.
+5. No operation mutates `rows`: `Stream.sorted` produces a new result; stability is verified via the **ID sequence**, not merely the `priority` sequence.
 
-### Việc thêm khóa phụ có thể thay đổi ý nghĩa
+### Adding a Secondary Key Can Change Semantics
 
-Nếu yêu cầu là “mức ưu tiên giảm dần, giữ đúng thứ tự đến”, chỉ cần comparator theo priority và một **đầu vào có thứ tự đến đáng tin cậy**. Nếu thêm `thenComparing(Row::eventTime)`, các bản ghi cùng ưu tiên sẽ được xếp lại theo thời gian, phá vỡ chính sách “giữ thứ tự đến” dù danh sách vẫn được stable sort.
+If the requirement is "priority descending, keep arrival order," use a priority-only comparator on an **input with a reliable arrival order**. Adding `thenComparing(Row::eventTime)` reorders equal-priority records by timestamp, breaking the "keep arrival order" policy even though the sort itself remains stable.
 
-Ngược lại, nếu yêu cầu là “mức ưu tiên giảm dần, cùng ưu tiên thì event time sớm trước”, comparator đa khóa mới là đúng. **Ổn định và thứ tự đa khóa là hai hợp đồng khác nhau**: ổn định bảo vệ các phần tử mà comparator thực sự coi là bằng nhau, còn khóa phụ làm nhiều phần tử hết bằng nhau theo comparator.
+Conversely, if the requirement is "priority descending, ties broken by earliest event time," the multi-key comparator is the right one. **Stability and multi-key ordering are two distinct contracts**: stability protects elements the comparator genuinely considers equal, whereas secondary keys stop elements from being equal under the comparator.
 
-## 6. Từ một comparator đến nhiều tiêu chí
+## 6. From One Comparator to Multiple Criteria
 
-Java cung cấp những phương thức chính:
+Java provides these core methods:
 
 ```java
 Comparator<Row> comparator = Comparator
@@ -215,22 +215,22 @@ Comparator<Row> comparator = Comparator
     .thenComparing(Row::id);
 ```
 
-Đọc từ trái sang phải: ưu tiên lớn trước; nếu cùng ưu tiên, sự kiện sớm trước; nếu vẫn cùng thời gian, ID theo thứ tự từ điển.
+Read left to right: higher priority first; on equal priority, earlier event first; if timestamps also match, lexicographic ID order.
 
-### Những lỗi comparator phổ biến
+### Common Comparator Mistakes
 
-**Dùng phép trừ để so sánh số nguyên:**
+**Using subtraction to compare integers:**
 
 ```java
-// Sai: có thể tràn int.
+// Wrong: can overflow int.
 Comparator<Row> bad = (a, b) -> b.priority() - a.priority();
 
-// Đúng: dùng phương thức so sánh không bị tràn.
+// Right: use an overflow-safe comparison method.
 Comparator<Row> good =
     Comparator.comparingInt(Row::priority).reversed();
 ```
 
-**Quên xử lý null:** nếu `eventTime` có thể thiếu, `Comparator.comparing(Row::eventTime)` có thể ném `NullPointerException`. Cần quy định trước liệu bản ghi thiếu thời gian nên vào luồng lỗi, nằm cuối bảng xếp hạng, hay bị loại. Nếu nghiệp vụ chấp thuận để null ở cuối:
+**Forgetting null handling:** if `eventTime` can be missing, `Comparator.comparing(Row::eventTime)` can throw `NullPointerException`. Decide upfront whether records missing time go to an error stream, sit at the bottom of the ranking, or are excluded. If the business approves placing nulls last:
 
 ```java
 Comparator<Row> byTimeNullLast = Comparator.comparing(
@@ -239,34 +239,34 @@ Comparator<Row> byTimeNullLast = Comparator.comparing(
 );
 ```
 
-Trong ví dụ class hoàn chỉnh phía trên, constructor đã cấm `eventTime = null` nên không cần comparator xử lý null ở đó.
+In the complete class example above, the constructor forbids `eventTime = null`, so no null-handling comparator is needed there.
 
-**Comparator không tuân thủ hợp đồng:** comparator phải nhất quán về dấu, phản đối xứng và bắc cầu. Ví dụ, nếu bộ so sánh tuyên bố `A < B`, `B < C` nhưng `C < A`, kết quả có thể sai hoặc sort phát exception. Comparator không cần bắt buộc phù hợp với `equals` cho mọi trường hợp sort, nhưng với cấu trúc như `TreeSet` và `TreeMap`, `compare(a, b) == 0` khiến hai khóa bị xem là trùng và có thể làm mất phần tử ngoài ý muốn.
+**Non-compliant comparator:** a comparator must be sign-consistent, antisymmetric, and transitive. If a comparator claims `A < B`, `B < C`, and `C < A`, sorting can produce wrong results or throw an exception. A comparator does not have to align with `equals` for every sort use case, yet in structures like `TreeSet` and `TreeMap`, `compare(a, b) == 0` treats two keys as duplicates and can drop elements unintentionally.
 
-**Đảo danh sách đã sort thay vì đảo comparator:**
+**Reversing an already-sorted list instead of reversing the comparator:**
 
 ```java
-// Giả sử rows đã sort tăng dần theo priority, các cặp bằng
-// nhau đang giữ đúng thứ tự đến.
+// Suppose rows was sorted ascending by priority, with tied pairs
+// currently preserving arrival order.
 List<Row> ascending = rows.stream()
     .sorted(Comparator.comparingInt(Row::priority))
     .toList();
 
-// Sai về chính sách giữ thứ tự đồng hạng:
+// Wrong for the tie-preservation policy:
 List<Row> reversedList = new java.util.ArrayList<>(ascending);
 java.util.Collections.reverse(reversedList);
 
-// Đúng: sắp trực tiếp bằng comparator đảo chiều.
+// Right: sort directly with the reversed comparator.
 List<Row> descending = rows.stream()
     .sorted(Comparator.comparingInt(Row::priority).reversed())
     .toList();
 ```
 
-`Collections.reverse` đảo cả thứ tự các phần tử đồng hạng; còn comparator `reversed()` vẫn trả 0 cho các phần tử có khóa bằng nhau, để stable sort giữ thứ tự gốc trong nhóm.
+`Collections.reverse` reverses the order of tied elements as well; a `reversed()` comparator still returns 0 for elements with equal keys, allowing stable sort to preserve original order within each group.
 
-## 7. Tính ổn định chỉ có ý nghĩa khi đầu vào có thứ tự
+## 7. Stability Only Matters When Input Has an Order
 
-### 7.1. Ordered stream và unordered stream
+### 7.1. Ordered Streams and Unordered Streams
 
 ```java
 List<Row> orderedRows = List.copyOf(rows);
@@ -276,7 +276,7 @@ List<Row> preservesTies = orderedRows.stream()
     .toList();
 ```
 
-`List` thường có encounter order xác định: phần tử ở chỉ số 0, 1, 2... Đối với ordered stream, `sorted` có hợp đồng ổn định. Nhưng khi lấy dữ liệu từ `HashSet` hoặc gọi `unordered()`:
+`List` generally has a deterministic encounter order: elements at indices 0, 1, 2... On ordered streams, `sorted` carries a stability contract. When reading from a `HashSet` or calling `unordered()`:
 
 ```java
 List<Row> noGuaranteedTieOrder = rows.stream()
@@ -285,18 +285,18 @@ List<Row> noGuaranteedTieOrder = rows.stream()
     .toList();
 ```
 
-Không nên khẳng định thứ tự các phần tử cùng priority của `noGuaranteedTieOrder` sẽ theo thứ tự của `rows`. `unordered()` cho phép pipeline bỏ ràng buộc encounter order; stable sort không có thứ tự đầu vào có nghĩa vụ bảo vệ.
+Do not assert that equal-priority elements in `noGuaranteedTieOrder` will follow the order of `rows`. `unordered()` lets the pipeline drop encounter-order constraints; stable sort has no guaranteed input order to protect.
 
-### 7.2. `HashMap` không tạo thứ tự lịch sử của dữ liệu
+### 7.2. `HashMap` Does Not Preserve Historical Data Order
 
-Sau khi group:
+After grouping:
 
 ```java
 Map<String, List<Row>> grouped = rows.stream()
     .collect(Collectors.groupingBy(Row::region));
 ```
 
-`Collectors.groupingBy` mặc định không cam kết kiểu map hoặc thứ tự duyệt các khóa. Không được suy ra thứ tự vùng `HCM`, `HN` từ thứ tự các dòng nguồn. Nếu yêu cầu giữ **thứ tự xuất hiện đầu tiên của từng vùng** khi chạy tuần tự trên ordered stream, có thể chọn:
+`Collectors.groupingBy` does not guarantee a map type or key iteration order by default. Do not infer region order `HCM`, `HN` from source row order. If you need to preserve the **first-appearance order of each region** when running sequentially on an ordered stream, choose:
 
 ```java
 Map<String, List<Row>> groupedInEncounterOrder = rows.stream()
@@ -307,13 +307,13 @@ Map<String, List<Row>> groupedInEncounterOrder = rows.stream()
     ));
 ```
 
-Cần thêm `import java.util.Map;`, `import java.util.LinkedHashMap;` và `import java.util.stream.Collectors;` cho hai đoạn ví dụ. Việc chọn `LinkedHashMap` bảo đảm thứ tự duyệt khóa theo cấu trúc map trong quá trình tích lũy tuần tự; nó **không sắp xếp các dòng bên trong mỗi nhóm theo priority**. Nếu cần thứ tự riêng cho từng nhóm, áp dụng sắp xếp ổn định lên list của từng nhóm theo comparator đã định.
+Include `import java.util.Map;`, `import java.util.LinkedHashMap;`, and `import java.util.stream.Collectors;` for the two snippets. Choosing `LinkedHashMap` preserves key iteration order in the map structure during sequential accumulation; it **does not sort rows within each group by priority**. If per-group sorting is needed, stably sort each group's list using the defined comparator.
 
-### 7.3. `distinct`, `limit` và thứ tự đầu vào
+### 7.3. `distinct`, `limit`, and Input Order
 
-Trên ordered stream, `distinct` giữ đại diện xuất hiện đầu tiên cho các phần tử được `equals` coi là trùng. Trên unordered stream, đại diện nào được chọn có thể không xác định. Nếu các sự kiện trùng theo `eventId` nhưng khác các trường khác, `distinct` không đủ: phải có một chính sách dedup theo khóa nghiệp vụ, số phiên bản và cách xử lý xung đột.
+On an ordered stream, `distinct` retains the first-occurring representative among elements considered equal by `equals`. On an unordered stream, which representative is kept is non-deterministic. If events duplicate on `eventId` while differing in other fields, `distinct` is insufficient: apply a deduplication policy based on business key, version number, and conflict handling.
 
-`limit(k)` chỉ chọn `k` phần tử đầu theo encounter order (khi nguồn có thứ tự). Do đó:
+`limit(k)` takes only the first `k` elements in encounter order (when the source is ordered). Thus:
 
 ```java
 List<Integer> values = List.of(5, 9, 7);
@@ -329,34 +329,34 @@ List<Integer> firstTwo = values.stream()
     .toList(); // [9, 5]
 ```
 
-Đổi thứ tự `sorted` và `limit` đổi **ý nghĩa chọn lựa**, không chỉ đổi hiệu năng.
+Swapping `sorted` and `limit` changes **selection semantics**, not just performance.
 
-## 8. Kết hợp ổn định với chọn top-K và xử lý đồng hạng
+## 8. Combining Stability with Top-K Selection and Tie Handling
 
-Giả sử cần lấy **3 khách hàng có doanh thu cao nhất**. Nếu vị trí thứ ba có hai khách hàng bằng doanh thu, hệ thống phải trả lời “đồng hạng được giải quyết thế nào?”.
+Suppose you need the **top 3 customers by revenue**. If third place has two customers tied on revenue, the system must answer "how are ties resolved?"
 
-Ba chính sách phổ biến:
+Three common policies:
 
-| Chính sách | Kết quả khi có đồng hạng | Khi phù hợp |
+| Policy | Result when tied | When appropriate |
 | --- | --- | --- |
-| Stable top-K theo encounter order | Chọn phần tử vào sớm hơn trong danh sách đầu vào có thứ tự | Danh sách hiển thị, hàng đợi có thứ tự đến đã được xác định |
-| Top-K với tie-break tường minh | Chọn theo khóa phụ như `customerId`, `eventTime`, sequence | Báo cáo cần tái lập giữa các lần chạy và partition |
-| Top-K **bao gồm mọi đồng hạng tại ngưỡng** | Có thể trả về hơn K phần tử | Bảng xếp hạng muốn giữ đầy đủ các trường hợp ngang điểm |
+| Stable top-K by encounter order | Picks the element appearing earlier in an ordered input list | Display lists, queues with an established arrival order |
+| Top-K with explicit tie-breaker | Picks by secondary key such as `customerId`, `eventTime`, sequence | Reports needing reproducibility across runs and partitions |
+| Top-K **including all ties at the threshold** | May return more than K elements | Leaderboards wanting to keep all tied scorers |
 
-Ví dụ:
+Example:
 
 ```text
-Điểm giảm dần: A(100), B(90), C(80), D(80), E(70)
+Descending scores: A(100), B(90), C(80), D(80), E(70)
 K = 3
 
-Stable top-3:         A, B, C  (C đứng trước D ở nguồn)
-All ties at threshold:A, B, C, D  (có 4 phần tử)
-Deterministic top-3:  do comparator khóa phụ quyết định
+Stable top-3:         A, B, C  (C precedes D in source)
+All ties at threshold:A, B, C, D  (4 elements)
+Deterministic top-3:  decided by secondary-key comparator
 ```
 
-Nếu gọi `sorted(...).limit(3)` trên một tập có encounter order không ổn định, “C hay D được chọn” có thể khác giữa các lần chạy. Thêm comparator tie-break rõ ràng hoặc thay đổi chính sách chọn đồng hạng giúp kết quả có thể giải thích.
+If you run `sorted(...).limit(3)` on a set with an unstable encounter order, "C or D gets picked" can vary between runs. Adding an explicit tie-breaking comparator or switching the tie policy makes the result explainable.
 
-### Mẫu top-K có tie-break xác định
+### Top-K Pattern with Deterministic Tie-Breaking
 
 ```java
 Comparator<Row> rankOrder = Comparator
@@ -370,17 +370,17 @@ List<Row> top3 = rows.stream()
     .toList();
 ```
 
-Đối với tập rất lớn, `sorted(...).limit(k)` có thể cần giữ/sắp nhiều phần tử để lấy ít phần tử. Một heap kích thước K hoặc top-K collector có thể giảm bộ nhớ, nhưng **PriorityQueue không bảo đảm thứ tự đồng hạng**. Khi triển khai tối ưu, phải giữ đúng comparator tổng thể và sắp lại kết quả cuối nếu sink cần thứ tự đã xếp hạng.
+For very large sets, `sorted(...).limit(k)` may need to buffer/sort many elements just to pick a few. A bounded K-heap or top-K collector cuts memory, yet **`PriorityQueue` does not guarantee tie order**. When optimizing, keep the full comparator intact and sort the final result if the sink needs ranked order.
 
-### Pagination có thể sai dù đã stable sort
+### Pagination Can Still Fail Despite Stable Sort
 
-Ví dụ trang 1 lấy 10 dòng và trang 2 lấy 10 dòng tiếp theo từ hai truy vấn độc lập. Nếu dữ liệu nguồn thay đổi giữa hai truy vấn, stable sort không ngăn dòng bị lặp hoặc mất giữa các trang. Để phân trang bền vững, cân nhắc snapshot/as-of version và khóa cuối cùng duy nhất. Keyset pagination cần một **thứ tự tổng thể** để xác định vị trí tiếp theo; nếu comparator chỉ so sánh priority thì nhiều dòng đồng hạng không có ranh giới duy nhất.
+Suppose page 1 fetches 10 rows and page 2 fetches the next 10 rows from two independent queries. If source data changes between queries, stable sort cannot prevent rows from duplicating or slipping between pages. For resilient pagination, consider a snapshot/as-of version and a unique last key. Keyset pagination requires a **total order** to determine the next position; if the comparator checks only priority, tied rows lack a unique boundary.
 
-## 9. Sắp xếp nhiều lượt và đa khóa: khi nào tương đương?
+## 9. Multi-Pass Sorting vs. Multi-Key Sorting: When Are They Equivalent?
 
-Giả sử muốn xếp theo **priority giảm dần**, trong mỗi nhóm priority xếp theo **eventTime tăng dần**. Có hai cách:
+Suppose you want **priority descending**, and within each priority group **eventTime ascending**. There are two ways:
 
-**Cách A — Comparator đa khóa:**
+**Approach A — Multi-key comparator:**
 
 ```java
 Comparator<Row> priorityThenTime = Comparator
@@ -392,7 +392,7 @@ List<Row> resultA = rows.stream()
     .toList();
 ```
 
-**Cách B — Hai lượt ổn định:**
+**Approach B — Two stable passes:**
 
 ```java
 List<Row> resultB = rows.stream()
@@ -401,51 +401,51 @@ List<Row> resultB = rows.stream()
     .toList();
 ```
 
-Hai cách cho cùng thứ tự theo các khóa nêu trên **khi cùng comparator, cùng dữ liệu, cùng chính sách null và các phép sort ổn định**. Nếu priority và eventTime đều bằng nhau, cả hai cách giữ encounter order cho các dòng còn đồng hạng.
+Both produce the exact same order for those keys **when using the same comparator, same data, same null policy, and stable sorts**. If both `priority` and `eventTime` match, both preserve encounter order for the remaining tied rows.
 
-Không làm ngược kiểu:
+Never do it backwards:
 
 ```java
-// Sai với yêu cầu "priority là khóa chính":
+// Wrong for the requirement "priority is the primary key":
 List<Row> wrong = rows.stream()
     .sorted(Comparator.comparingInt(Row::priority).reversed())
     .sorted(Comparator.comparing(Row::eventTime))
     .toList();
 ```
 
-Ở đây eventTime trở thành **khóa chính** vì lượt sắp cuối có quyền sắp lại các nhóm priority khác nhau.
+Here `eventTime` becomes the **primary key** because the final sort pass is free to reorder different priority groups.
 
-Khi có nhiều khóa (ví dụ region, priority, eventTime, id), comparator `thenComparing` thường dễ đọc và tránh nhiều lượt sort hơn. Nhiều lượt ổn định vẫn hữu ích khi dữ liệu đã được sắp theo khóa phụ từ stage trước và chỉ cần ưu tiên thêm một khóa chính mới.
+When there are many keys (e.g., region, priority, eventTime, id), a `thenComparing` comparator is easier to read and avoids multiple sort passes. Multi-pass stable sorting remains useful when data arrives already sorted by a secondary key from an upstream stage and only needs a new primary key layered on top.
 
-## 10. Bối cảnh của pipeline: chuẩn hóa, lọc, join và aggregate
+## 10. Pipeline Context: Normalization, Filtering, Joining, and Aggregation
 
-### 10.1. Chuẩn hóa trước khi sắp xếp
+### 10.1. Normalize Before Sorting
 
-Nếu `"hcm"`, `" HCM "` và `"TP.HCM"` được quy định là cùng vùng, cần canonicalize trước phép sắp theo region; nếu không, các bản ghi cùng thực thể có thể bị tách thành nhiều nhóm do chữ hoa, khoảng trắng hoặc bí danh.
+If `"hcm"`, `" HCM "`, and `"TP.HCM"` are defined as the same region, canonicalize before sorting by region; otherwise records of the same entity may split into separate groups due to casing, whitespace, or aliases.
 
-Không được “chuẩn hóa” mã định danh bằng cách xóa số 0 đầu hoặc tự suy đoán giá trị thiếu nếu hợp đồng nguồn không cho phép. Thay đổi khóa làm thay đổi comparator và có thể khiến các bản ghi từ hai nhóm khác nhau trở thành đồng hạng giả.
+Do not "normalize" identifiers by stripping leading zeros or guessing missing values unless the source contract allows it. Changing keys alters the comparator and can create false ties between records from different groups.
 
-### 10.2. Filter trước và sau sort
+### 10.2. Filter Before and After Sorting
 
-Với predicate chỉ dựa trên nội dung bản ghi, không có tác dụng phụ và không phụ thuộc vị trí, `filter(p).sorted(cmp)` và `sorted(cmp).filter(p)` sẽ giữ cùng tập bản ghi và cùng thứ tự sắp trong kết quả, nếu mọi dữ liệu hợp lệ và việc xử lý lỗi được thiết kế tương đương.
+For a side-effect-free predicate based solely on record content and independent of position, `filter(p).sorted(cmp)` and `sorted(cmp).filter(p)` retain the same records in the same sorted order, assuming all records are valid and error handling is equivalent.
 
-Tuy nhiên, **filter dựa vào vị trí hoặc top-K** không có tính chất ấy. `sorted(cmp).limit(K).filter(p)` không tương đương `filter(p).sorted(cmp).limit(K)`: cách đầu có thể trả ít hơn K dòng vì có thể loại sau khi đã chọn top-K.
+However, **position-based or top-K filters** lack that property. `sorted(cmp).limit(K).filter(p)` is not equivalent to `filter(p).sorted(cmp).limit(K)`: the first can return fewer than K rows because it may drop records after picking top-K.
 
-### 10.3. Join thường không bảo toàn encounter order
+### 10.3. Joins Rarely Preserve Encounter Order
 
-Một phép join có thể làm một bản ghi trái khớp nhiều bản ghi phải (one-to-many), gây tăng số dòng. Kết quả join **không tự bảo đảm** giữ thứ tự nguồn nếu implementation không xác định rõ. Nếu cần thứ tự tương đối sau join, hãy mang theo metadata định vị gốc, ví dụ `sourcePartition`, `sourceOffset`, `lineIndex` hoặc `eventTime`, rồi sort kết quả theo chính sách nghiệp vụ.
+A join can match one left record to multiple right records (one-to-many), increasing row count. Join output **does not inherently guarantee** preserving source order unless the implementation explicitly specifies it. If relative order is needed post-join, carry source positioning metadata—such as `sourcePartition`, `sourceOffset`, `lineIndex`, or `eventTime`—and sort the output per business policy.
 
-Chỉ “sort ổn định sau join” là chưa đủ nếu join trả các dòng theo thứ tự không xác định.
+A "stable sort after join" alone is insufficient if the join emits rows in a non-deterministic order.
 
-### 10.4. Group và tổng hợp làm mất thông tin thứ tự dòng
+### 10.4. Grouping and Aggregation Discard Row-Level Order
 
-Sau `groupingBy(region)`, mỗi vùng có thể có nhiều dòng nguồn. Sau `sum(amount)`, chỉ còn tổng theo vùng; thứ tự giữa các giao dịch trong vùng không thể được khôi phục từ tổng.
+After `groupingBy(region)`, each region may have held many source rows. After `sum(amount)`, only the per-region total remains; the order among individual transactions in that region cannot be recovered from the sum.
 
-Nếu báo cáo muốn hiển thị “5 sự kiện gần nhất của mỗi khu vực” cùng tổng tiền, cần duy trì thêm một cấu trúc riêng cho top-K theo timestamp/ID hoặc xuất list đã xếp hạng. Đừng hy vọng một phép stable sort ở cuối có thể tái tạo thứ tự đã bị aggregate làm mất.
+If a report needs "the 5 most recent events per region" alongside the total amount, maintain a separate structure for per-timestamp/ID top-K or output a ranked list. Never expect a trailing stable sort to reconstruct order already discarded by aggregation.
 
-### 10.5. Thứ tự khi ghi kết quả
+### 10.5. Output Order When Writing Results
 
-Một `Map` sau collect có thể có thứ tự duyệt không xác định. Nếu API yêu cầu thứ tự theo tổng tiền giảm dần, hãy biến entry thành list và sort bằng comparator có tie-break:
+A `Map` after collecting may have an undefined iteration order. If an API requires descending total amount order, convert entries to a list and sort with a tie-breaking comparator:
 
 ```java
 record RegionTotal(String region, BigDecimal total) {}
@@ -458,106 +458,106 @@ List<RegionTotal> ranked = totals.entrySet().stream()
     .toList();
 ```
 
-Đoạn ví dụ giả định `totals` là `Map<String, BigDecimal>` và có các import tương ứng. Vì `region` được dùng làm tie-break, kết quả tái lập độc lập với thứ tự duyệt map; nếu hai vùng có cùng doanh thu, vùng có mã từ điển nhỏ hơn đứng trước.
+The example assumes `totals` is `Map<String, BigDecimal>` with appropriate imports. Because `region` serves as a tie-breaker, the output is reproducible independently of map traversal order; if two regions share the same revenue, the lexicographically smaller region code comes first.
 
-## 11. Batch: ổn định chưa đủ để replay được kết quả
+## 11. Batch: Stability Alone Is Not Enough for Reproducible Replay
 
-Trong một batch từ `List<Row>` có thứ tự cố định, stable sort theo priority tạo thứ tự đồng hạng cố định. Nhưng trong thực tế:
+In a batch job from a `List<Row>` with fixed order, a stable sort by priority produces a fixed order among ties. In practice, however:
 
-- Truy vấn SQL **không có `ORDER BY`** không cam kết thứ tự hàng; muốn làm nguồn cho chính sách FIFO, cần một cột hoặc cơ chế thứ tự xác thực.
-- Nhiều file hoặc partition đọc song song có thể được ghép theo thứ tự tùy lịch chạy; cần quy tắc merge, không dựa vào thời gian task hoàn thành.
-- Nếu dữ liệu có cùng timestamp, timestamp một mình chưa tạo **thứ tự tổng thể**; thêm sequence, offset, ID hoặc tiêu chí nghiệp vụ.
-- Nếu comparator có quy tắc thay đổi theo thời gian, version hóa comparator/bảng alias/locale để replay có thể giải thích được.
-- `Collections.sort` và `List.sort` sửa danh sách được truyền vào; bảo toàn quyền sở hữu hoặc tạo bản sao nếu các stage khác vẫn cần dữ liệu theo thứ tự gốc.
+- A SQL query **without `ORDER BY`** does not guarantee row order; to serve a FIFO policy, add an explicit ordering column or mechanism.
+- Multiple files or partitions read in parallel may merge in scheduling-dependent order; define merge rules rather than relying on task completion timing.
+- When records share the same timestamp, timestamp alone does not establish a **total order**; add sequence, offset, ID, or a business criterion.
+- If comparator rules evolve over time, version the comparator, alias tables, and locales so replays remain explainable.
+- `Collections.sort` and `List.sort` mutate the passed list; guard ownership or copy the list if other stages still require the original order.
 
-**Công thức thực hành:** muốn một thứ tự kết quả hoàn toàn tái lập, hãy chọn **nguồn dữ liệu cố định + comparator xác định + tie-break ổn định/duy nhất + phiên bản quy tắc cố định**. Stable sort giúp giữ thứ tự trong nhóm đồng hạng nhưng không thay cho bất kỳ yếu tố nào trong bốn yếu tố đó.
+**Practical formula:** to make result order fully reproducible, combine **fixed data source + deterministic comparator + stable/unique tie-breaker + pinned rule version**. Stable sorting preserves order within tied groups, but replaces none of those four pillars.
 
-## 12. Streaming: cửa sổ, đến trễ và điều tiết tải
+## 12. Streaming: Windows, Lateness, and Backpressure
 
-Trong một luồng không giới hạn, “sort toàn bộ rồi xuất” thường không khả thi vì chưa bao giờ có bản ghi cuối. Do đó cần định nghĩa phạm vi hữu hạn: từng batch nhỏ, từng cửa sổ thời gian, top-K theo khóa, hoặc một tập sự kiện trong phiên.
+In an unbounded stream, "sort everything then emit" is usually infeasible because there is never a final record. You must define a bounded scope: micro-batches, time windows, keyed top-K, or a session's events.
 
 ```mermaid
 flowchart LR
-    A["Event đầu vào"] --> B["Parse, normalize key, validate event time"]
-    B --> C["Partition theo key / event-time window"]
-    C --> D["State cho cửa sổ hữu hạn"]
-    D --> E{"Đủ điều kiện phát theo watermark?"}
-    E -->|Có| F["Sort theo comparator + tie-break"]
-    F --> G["Publish snapshot với window/version"]
-    E -->|Chưa| D
+    A["Incoming events"] --> B["Parse, normalize key, validate event time"]
+    B --> C["Partition by key / event-time window"]
+    C --> D["State for bounded window"]
+    D --> E{"Ready to emit per watermark?"}
+    E -->|Yes| F["Sort by comparator + tie-break"]
+    F --> G["Publish snapshot with window/version"]
+    E -->|No| D
     B --> H["Late/invalid event policy"]
-    H --> I["Quarantine, drop hoặc cập nhật kết quả"]
+    H --> I["Quarantine, drop, or update result"]
 ```
 
-### 12.1. Event time khác processing time
+### 12.1. Event Time Differs from Processing Time
 
-**Event time** là thời điểm sự kiện được ghi nhận theo nguồn; **processing time** là khi hệ thống thực sự xử lý. Hai sự kiện có eventTime bằng nhau có thể đến ở hai thời điểm xử lý khác nhau. Một stable sort theo eventTime sẽ giữ **thứ tự gặp trong phạm vi tập đã thu thập**, chứ không xác định sự kiện nào thực sự xảy ra trước khi timestamp bằng nhau.
+**Event time** is when the event occurred at the source; **processing time** is when the system actually processes it. Two events with equal `eventTime` may arrive at different processing times. A stable sort by `eventTime` preserves **the encounter order within the collected set**, rather than determining which event truly happened first when timestamps match.
 
-Nếu nghiệp vụ yêu cầu thứ tự nghiêm ngặt, dùng sequence của nguồn hoặc ID có semantics rõ. Không lấy `Instant.now()` làm khóa phụ để “ổn định” một kết quả lịch sử: retry/backpressure có thể đổi giá trị đó.
+If business logic demands strict ordering, use a source sequence or ID with clear semantics. Never use `Instant.now()` as a secondary key to "stabilize" historical results: retries and backpressure change that value.
 
-### 12.2. Watermark và late event
+### 12.2. Watermarks and Late Events
 
-Trong nhiều hệ thống streaming, watermark dùng để ước lượng rằng phần lớn sự kiện trước mốc thời gian nào đó đã được quan sát. Watermark **không tự cam kết** rằng không còn sự kiện muộn. Chính sách cần định nghĩa:
+In many streaming systems, a watermark estimates that most events prior to a timestamp have been observed. A watermark **does not guarantee** no more late events will arrive. Policy must define:
 
-- Cửa sổ nào được phép sort và công bố;
-- Sự kiện đến muộn có bị bỏ, được chuyển luồng lỗi, hay cập nhật kết quả;
-- Nếu cập nhật, sink dùng `upsert/retraction` hoặc phát kết quả phiên bản mới như thế nào;
-- Tie-break dùng khóa nào khi event time trùng và dữ liệu đến sau.
+- Which windows are eligible for sorting and publishing;
+- Whether late events are dropped, routed to an error stream, or update results;
+- If updating, how the sink handles `upsert/retraction` or emits new result versions;
+- Which tie-breaker applies when event times match and late data arrives.
 
-Thứ tự trong một snapshot cửa sổ có thể đúng hoàn toàn nhưng snapshot vẫn cần phiên bản nếu về sau nhận thêm sự kiện muộn.
+Order within a window snapshot may be completely right yet the snapshot still requires versioning if late events arrive later.
 
-### 12.3. Top-K liên tục và giới hạn bộ nhớ
+### 12.3. Continuous Top-K and Memory Bounds
 
-Nếu chỉ cần top 10 theo priority cho mỗi region trong 5 phút, có thể giữ heap hoặc ordered state có giới hạn thay vì lưu mọi sự kiện. Để đồng hạng có kết quả xác định, comparator dùng priority và **tie-break** do nguồn cung cấp. Nếu chính sách là “giữ đủ tất cả phần tử bằng điểm thứ K”, kích thước đầu ra và state có thể lớn hơn K, cần quy định giới hạn tài nguyên.
+If you only need the top 10 by priority per region every 5 minutes, maintain a bounded heap or ordered state rather than storing every event. For deterministic tie-breaking, the comparator uses priority and a source-supplied **tie-breaker**. If the policy is "keep all elements tied at the Kth score," output and state size can exceed K, requiring resource caps.
 
-**Backpressure** làm chậm xử lý, thay đổi thứ tự gặp theo lịch nhận và có thể tăng lượng state đang chờ đóng cửa sổ. Stable sort bảo vệ thứ tự của **dữ liệu đã nhận theo một trật tự cụ thể**, nhưng không giải quyết áp lực bộ nhớ hoặc sự thay đổi thứ tự do mạng. Cần watermark, TTL/state cleanup, giới hạn cửa sổ và chiến lược tải phù hợp.
+**Backpressure** slows processing, alters arrival-schedule encounter order, and can increase state awaiting window closure. Stable sort protects the order of **data already received in a specific order**, but does not solve memory pressure or network-induced reordering. Use watermarks, TTL/state cleanup, window bounds, and proper load strategies.
 
-## 13. Xử lý phân tán: thứ tự toàn cục phải được thiết kế
+## 13. Distributed Processing: Global Order Must Be Designed
 
-Các partition có thể bảo toàn thứ tự cục bộ nhưng không tự tạo ra thứ tự toàn cục. Ví dụ:
+Partitions can preserve local order without automatically creating global order. Example:
 
 ```text
 Partition 0: A(priority=2, offset=10), C(priority=2, offset=11)
 Partition 1: B(priority=2, offset=7),  D(priority=2, offset=8)
 ```
 
-“Sort ổn định” trên mỗi partition giữ `A trước C` và `B trước D`. Nhưng khi merge hai partition, không có đủ thông tin để kết luận `A trước B` hay `B trước A` theo “thứ tự đến toàn hệ thống”, trừ khi có một tiêu chí thứ tự chung.
+"Stable sorting" each partition keeps `A before C` and `B before D`. When merging the two partitions, however, there is not enough information to conclude `A before B` or `B before A` in "system-wide arrival order," unless a shared ordering criterion exists.
 
-Tùy yêu cầu, lựa chọn một trong các hợp đồng:
+Depending on requirements, pick one of these contracts:
 
-1. **Chỉ bảo toàn thứ tự theo partition:** ghi rõ thứ tự toàn cục là không xác định; phù hợp với xử lý độc lập từng key.
-2. **Thứ tự tổng thể theo khóa đã thỏa thuận:** ví dụ `eventTime ASC → sourceId ASC → partitionId ASC → sourceOffset ASC`; xác định rõ khi nào cần đối chiếu timestamp và xử lý tie. Đây là một **thứ tự kỹ thuật**, không nhất thiết là thứ tự thực tế xảy ra.
-3. **Thứ tự do coordinator cấp:** nếu nghiệp vụ bắt buộc một thứ tự toàn cục có ý nghĩa, sử dụng một trình cấp sequence duy nhất hoặc một cơ chế phân xử phù hợp; tính toán chi phí và điểm nghẽn.
-4. **Top-K phân tán:** giữ candidate top-K cục bộ theo comparator **tổng thể giống nhau**, merge candidate rồi chọn K toàn cục. Nếu tie-break không nhất quán giữa các node, lựa chọn ở ngưỡng K có thể không tái lập.
+1. **Preserve order per partition only:** explicitly document global order as unspecified; fits independent per-key processing.
+2. **Total order by an agreed key:** e.g., `eventTime ASC → sourceId ASC → partitionId ASC → sourceOffset ASC`; specify when timestamps are compared and ties are broken. This is a **technical order**, not necessarily physical occurrence order.
+3. **Coordinator-assigned order:** if business strictly requires a meaningful global sequence, use a single sequence issuer or arbitration mechanism; weigh cost and bottlenecks.
+4. **Distributed Top-K:** keep local top-K candidates using the **same total comparator**, merge candidates, and select global K. If tie-breaking is inconsistent across nodes, selection at the K threshold will not be reproducible.
 
-Trong aggregate, nhiều phép gộp như cộng tiền là phép toán **không phụ thuộc thứ tự** nếu sử dụng số học chính xác và chính sách làm tròn phù hợp. Tuy nhiên, việc chọn “bản ghi đầu tiên”, nối chuỗi có thứ tự hoặc giữ top-K **phụ thuộc thứ tự**. Không nên đánh đồng tính kết hợp của phép cộng với tính ổn định của sắp xếp.
+In aggregation, many reductions like summing money are **order-independent** when using exact arithmetic and consistent rounding. Conversely, picking the "first record," ordered string concatenation, or keeping top-K is **order-dependent**. Do not conflate addition's associativity with sorting stability.
 
-## 14. Hiệu năng và lựa chọn cấu trúc
+## 14. Performance and Structure Choices
 
-Một số độ phức tạp tham khảo:
+Reference complexities:
 
-| Phương án | Thời gian điển hình / giới hạn | Bộ nhớ hoặc lưu ý |
+| Approach | Typical time / bounds | Memory or notes |
 | --- | --- | --- |
-| Full comparison sort N phần tử | `O(N log N)` cho các thuật toán comparison sort thông dụng | Có thể cần bộ nhớ phụ; Java API/kiểu dữ liệu ảnh hưởng |
-| Full sort rồi lấy K | Thường `O(N log N)` | Đơn giản, tốt khi N vừa và muốn danh sách đã xếp đầy đủ |
-| Heap giữ K candidate | Thường `O(N log K)` | Giữ khoảng K phần tử; phải xử lý tie-break và sort kết quả để hiển thị |
-| Sắp từng nhóm sau group | Tổng chi phí tùy phân bố số lượng phần tử theo nhóm | Cần đủ trạng thái nhóm, ví dụ danh sách sự kiện |
-| Sort trong cửa sổ streaming | Chi phí theo số sự kiện mỗi cửa sổ | Không dùng sort vô hạn; cần watermark/TTL/giới hạn state |
+| Full comparison sort of N elements | `O(N log N)` for common comparison sorts | May require auxiliary memory; Java API/types matter |
+| Full sort then take K | Typically `O(N log N)` | Simple, good when N is moderate and full sorted list is desired |
+| Heap keeping K candidates | Typically `O(N log K)` | Keeps ~K elements; must handle tie-breaking and sort output for display |
+| Per-group sort after grouping | Total cost depends on group-size distribution | Requires sufficient per-group state, e.g. event list |
+| Sort within streaming window | Cost scales with events per window | Never sort unbounded streams; need watermark/TTL/state bounds |
 
-Chi phí thực tế còn tùy comparator: so sánh chuỗi dài, chuyển đổi locale, truy vấn dữ liệu tham chiếu trong comparator hoặc parse timestamp mỗi lần compare có thể khiến sort chậm đáng kể. **Parse và chuẩn hóa trước khi sort** để comparator chỉ so sánh các giá trị đã có kiểu rõ ràng và không gây tác dụng phụ.
+Actual cost also depends on the comparator: comparing long strings, locale transformations, looking up reference data inside the comparator, or parsing timestamps on every comparison slows sorting significantly. **Parse and normalize before sorting** so the comparator compares typed values directly with zero side effects.
 
-Không xây comparator bằng thao tác gọi mạng hoặc sửa trạng thái: thuật toán sort có thể gọi comparator nhiều lần và theo thứ tự không được xác định. Nếu comparator đọc một giá trị “hiện tại” có thể thay đổi giữa các lần so sánh, nó có thể vi phạm tính bắc cầu và phá hỏng kết quả.
+Never build a comparator that makes network calls or mutates state: sorting algorithms invoke the comparator multiple times in an unspecified order. If the comparator reads a "current" value that changes between comparisons, it can violate transitivity and corrupt the result.
 
-Nếu chọn heap/top-K để tối ưu, viết test so sánh với baseline `sorted(comparator).limit(K)` trên dữ liệu có nhiều phần tử đồng hạng, dữ liệu đảo thứ tự, nhiều partition và số lượng phần tử ít hơn K.
+When optimizing with a heap/top-K, write tests comparing against a `sorted(comparator).limit(K)` baseline on data with many ties, reversed order, multiple partitions, and fewer than K elements.
 
-## 15. Kiểm chứng tính ổn định và tính xác định
+## 15. Verifying Stability and Determinism
 
-Chỉ kiểm tra `priority` có tăng/giảm là **chưa đủ**. Test cần quan sát thứ tự ID của các bản ghi được comparator coi là bằng nhau.
+Checking only that `priority` increases or decreases is **insufficient**. Tests must inspect the ID order of records considered equal by the comparator.
 
-### 15.1. Kiểm tra cụ thể trên ví dụ
+### 15.1. Concrete Check on the Example
 
 ```java
-// Sử dụng StableSortingDemo.Row và stablePriorityDescending.
+// Uses StableSortingDemo.Row and stablePriorityDescending.
 List<StableSortingDemo.Row> sample = List.of(
     new StableSortingDemo.Row(
         "A", "HCM", 2, Instant.parse("2026-11-29T01:00:00Z"), 0),
@@ -576,77 +576,76 @@ if (!actualIds.equals(List.of("A", "C", "B"))) {
 }
 ```
 
-### 15.2. Bất biến dùng để kiểm tra nhiều dữ liệu
+### 15.2. Invariants for Broader Dataset Checks
 
-Với input `x₀ ... xₙ₋₁` và output đã sort `y₀ ... yₙ₋₁`:
+Given input `x₀ ... xₙ₋₁` and sorted output `y₀ ... yₙ₋₁`:
 
-1. **Permutation:** output có đúng các phần tử của input, không mất, không nhân đôi; kiểm tra theo ID/identity thay vì chỉ số lượng.
-2. **Sortedness:** với mọi cặp liền kề, `cmp(yᵢ, yᵢ₊₁) <= 0`.
-3. **Stability:** với mọi cặp input `i < j` có `cmp(xᵢ, xⱼ) == 0`, thứ tự hai ID vẫn giống ban đầu trong output.
-4. **Tie-break determinism:** cùng tập dữ liệu, cùng comparator tổng thể và cùng version quy tắc phải cho cùng thứ tự ID kể cả đầu vào được hoán vị nếu comparator có khóa duy nhất.
-5. **Top-K semantics:** top K theo comparator; nếu có tie ở ngưỡng, kết quả tuân đúng chính sách được công bố.
-6. **No side effects:** list/đối tượng nguồn không bị sửa nếu API được quảng bá là tạo kết quả mới.
-7. **Window/partition correctness:** các bản ghi đi đúng nhóm/window; thứ tự cục bộ và toàn cục được đo theo hợp đồng chứ không theo lịch task hoàn thành.
+1. **Permutation:** output contains the exact elements of input—none dropped, none duplicated; verify by ID/identity rather than count alone.
+2. **Sortedness:** for every adjacent pair, `cmp(yᵢ, yᵢ₊₁) <= 0`.
+3. **Stability:** for every input pair `i < j` with `cmp(xᵢ, xⱼ) == 0`, the two IDs retain their original relative order in the output.
+4. **Tie-break determinism:** the same dataset, total comparator, and rule version yield the exact same ID sequence even when input is permuted if the comparator has a unique key.
+5. **Top-K semantics:** top K per comparator; when ties occur at the threshold, output follows the published policy.
+6. **No side effects:** source list/objects remain unmutated when the API advertises returning a new result.
+7. **Window/partition correctness:** records go to the right group/window; local and global order are measured against the contract rather than task completion timing.
 
-### 15.3. Kiểm tra comparator
+### 15.3. Checking the Comparator
 
-Để bắt lỗi comparator, sinh nhiều bộ ba `a, b, c`, kiểm tra:
+To catch comparator bugs, generate many triples `a, b, c` and verify:
 
-- Nếu `cmp(a,b) > 0` thì `cmp(b,a) < 0`;
-- Nếu `cmp(a,b) > 0` và `cmp(b,c) > 0` thì `cmp(a,c) > 0`;
-- Nếu `cmp(a,b) == 0`, việc so với một phần tử thứ ba phải có dấu phù hợp theo hợp đồng comparator.
+- If `cmp(a,b) > 0`, then `cmp(b,a) < 0`;
+- If `cmp(a,b) > 0` and `cmp(b,c) > 0`, then `cmp(a,c) > 0`;
+- If `cmp(a,b) == 0`, comparisons against a third element have matching signs per the comparator contract.
 
-Những điều kiện này bảo vệ API sắp xếp trước lỗi comparator không bắc cầu hoặc phụ thuộc trạng thái động. Không nên làm comparator đọc đồng hồ hệ thống, random hoặc cấu trúc dữ liệu còn đang thay đổi.
+These checks guard sorting APIs against non-transitive or dynamically changing comparators. Never let a comparator read system clocks, randomness, or mutating data structures.
 
-### 15.4. Bộ tình huống biên nên có
+### 15.4. Essential Edge-Case Matrix
 
-| Trường hợp | Kỳ vọng |
+| Case | Expectation |
 | --- | --- |
-| Danh sách rỗng hoặc một phần tử | Không lỗi; dữ liệu giữ nguyên |
-| Tất cả cùng ưu tiên | Stable sort cho đúng thứ tự input |
-| Tất cả khác ưu tiên | Đúng comparator; không có yêu cầu đồng hạng |
-| Giá trị ưu tiên tại `Integer.MIN_VALUE` và `Integer.MAX_VALUE` | So sánh chính xác; không tràn do phép trừ |
-| Nhiều dòng bằng priority nhưng khác ID/thời gian | Giữ encounter order nếu comparator chỉ dùng priority |
-| Thêm `thenComparing(eventTime)` | Thứ tự đổi đúng theo khóa phụ |
-| Nguồn là `HashSet` hoặc gọi `unordered()` | Không viết test đòi giữ thứ tự chèn của nguồn |
-| `limit(K)` cắt giữa nhóm đồng hạng | Thực hiện đúng chính sách chọn đại diện |
-| Nhiều partition/replay | Kết quả ổn định theo tie-break tổng thể hoặc giới hạn thứ tự đã công bố |
-| Late event trong cửa sổ đã xuất | Có chính sách cập nhật/phiên bản hoặc loại bỏ được truy vết |
+| Empty or single-element list | No error; data unchanged |
+| All equal priority | Stable sort produces exact input order |
+| All distinct priorities | Matches comparator; no tie-handling needed |
+| Priority values at `Integer.MIN_VALUE` and `Integer.MAX_VALUE` | Accurate comparison; no subtraction overflow |
+| Multiple rows with equal priority, distinct ID/time | Preserves encounter order if comparator checks only priority |
+| Adding `thenComparing(eventTime)` | Order changes properly per secondary key |
+| `HashSet` source or `unordered()` call | Never write tests asserting source insertion order is kept |
+| `limit(K)` cutting inside a tied group | Applies the chosen representative selection policy |
+| Multiple partitions/replay | Result stable under total tie-breaker or documented order bounds |
+| Late event in already-emitted window | Traceable update/versioning or rejection policy |
 
-## 16. Sai lầm thường gặp và cách sửa
+## 16. Common Mistakes and Fixes
 
-| Sai lầm | Hệ quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Comparator đúng khóa nhưng dùng thuật toán/nguồn không có cam kết ổn định | Đảo thứ tự các bản ghi đồng hạng | Dùng API Java có hợp đồng ổn định và ordered source |
-| Cho rằng ổn định có nghĩa “mỗi lần chạy cùng thứ tự” | Batch phụ thuộc thứ tự đọc file/SQL hoặc merge partition | Bổ sung nguồn có thứ tự cố định và tie-break xác định |
-| Dùng `Collections.reverse(sortedAscending)` để xếp giảm | Đảo cả thứ tự trong nhóm bằng nhau | Dùng comparator `reversed()` ngay trong stable sort |
-| Dùng `PriorityQueue` và nghĩ các phần tử bằng priority sẽ ra FIFO | Chọn đồng hạng thiếu nhất quán | Thêm sequence/tie-break và kiểm tra kết quả pop |
-| Sort sau khi đã aggregate | Không còn thứ tự của các sự kiện gốc | Lưu metadata hoặc top-K state trước khi gộp |
-| Sort theo chuỗi thô chưa chuẩn hóa | Mã tương đương bị xếp ở các nhóm khác nhau | Parse/canonicalize theo schema trước khi sort |
-| Comparator dùng `b - a` | Tràn số làm sai kết quả | Dùng `Integer.compare` / `Comparator.comparingInt` |
-| Cho rằng `TreeSet` là danh sách sort giữ nguyên bản ghi đồng khóa | Mất bản ghi khi comparator trả 0 | Dùng `List` cho sort, hoặc comparator có khóa riêng nếu semantics set cho phép |
-| Sort vô hạn trong streaming | State tăng vô hạn, backpressure | Giới hạn theo cửa sổ/top-K và chiến lược đóng state |
-| Dựa vào thời gian xử lý làm tie-break | Replay và retry cho kết quả khác | Dùng event metadata/sequence/version có ý nghĩa ổn định |
+| Right comparator key but algorithm/source lacks stability guarantee | Shuffles tied records | Use Java APIs with stability contract and ordered sources |
+| Assuming stability means "same order on every run" | Batch depends on file/SQL read order or partition merge | Supply a deterministic source order and tie-breaker |
+| Using `Collections.reverse(sortedAscending)` to sort descending | Reverses order inside tied groups too | Use `reversed()` comparator directly inside stable sort |
+| Using `PriorityQueue` assuming equal-priority items pop FIFO | Inconsistent tie selection | Add sequence/tie-breaker and verify popped order |
+| Sorting after aggregation | Original event-level order is lost | Retain metadata or top-K state before aggregating |
+| Sorting on unnormalized raw strings | Equivalent codes split into separate groups | Parse/canonicalize per schema before sorting |
+| Subtraction comparator `b - a` | Integer overflow corrupts results | Use `Integer.compare` / `Comparator.comparingInt` |
+| Assuming `TreeSet` is a sorted list keeping equal-key records | Drops records when comparator returns 0 | Use `List` for sorting, or a comparator with distinct keys if set semantics allow |
+| Unbounded sorting in streaming | Unbounded state growth, backpressure | Bound by window/top-K and state-closing strategy |
+| Using processing time as tie-breaker | Replays and retries produce different results | Use stable event metadata/sequence/version |
 
-## 17. Bài tập vận dụng
+## 17. Practice Exercise
 
-Một hệ thống nhận sự kiện đơn hàng từ ba partition. Mỗi sự kiện có `eventId`, `region`, `priority`, `amount`, `eventTime`, `partitionId` và `offset`. Dashboard cần hiển thị 20 giao dịch ưu tiên nhất cho từng khu vực trong cửa sổ 5 phút và phải giải thích được thứ tự khi nhiều giao dịch đồng ưu tiên.
+A system receives order events from three partitions. Each event has `eventId`, `region`, `priority`, `amount`, `eventTime`, `partitionId`, and `offset`. A dashboard needs the top 20 priority transactions per region within a 5-minute window and must explain the order when multiple transactions tie on priority.
 
-Yêu cầu:
+Tasks:
 
-1. Phân biệt hai hợp đồng: (a) cùng priority giữ encounter order trong từng partition, (b) cùng priority xếp theo event time, rồi partition ID và offset. Chỉ ra hợp đồng nào tạo thứ tự tổng thể và trong điều kiện nào.
-2. Viết comparator Java cho mỗi hợp đồng; giải thích khi nào stable sort giữ đúng thứ tự tương đối và khi nào khóa phụ cố ý thay đổi thứ tự.
-3. Thiết kế pipeline `read → parse → normalize → filter → assign window → select top 20 → sink`; chỉ rõ điểm dedup theo `eventId` và cách xử lý payload trùng có xung đột.
-4. Đưa ra một ví dụ ít nhất sáu giao dịch, có ba sự kiện bằng priority, một sự kiện đến trễ và một sự kiện có vùng là alias `" tp.hcm "`. Tính thứ tự kết quả của mỗi chính sách.
-5. Nêu vì sao stable sort trên mỗi partition chưa bảo đảm thứ tự toàn cục, và đề xuất quy tắc merge phù hợp.
-6. So sánh `sorted(comparator).limit(20)` với heap giữ 20 ứng viên: về chi phí, tie-break và khả năng tái lập.
-7. Viết ít nhất năm test, gồm giữ thứ tự đồng hạng, chọn tại ngưỡng K, comparator với số cực trị, cửa sổ sự kiện, replay và late event.
+1. Distinguish two contracts: (a) equal priority keeps encounter order within each partition, (b) equal priority orders by event time, then partition ID and offset. State which contract yields a total order and under what conditions.
+2. Write a Java comparator for each contract; explain when stable sort preserves relative order and when a secondary key intentionally alters order.
+3. Design the pipeline `read → parse → normalize → filter → assign window → select top 20 → sink`; specify where deduplication by `eventId` happens and how conflicting duplicate payloads are handled.
+4. Provide an example of at least six transactions containing three equal-priority events, one late event, and one event with region alias `" tp.hcm "`. Compute the result order under each policy.
+5. Explain why stable sorting per partition does not guarantee global order, and propose an appropriate merge rule.
+6. Compare `sorted(comparator).limit(20)` against a heap keeping 20 candidates in terms of cost, tie-breaking, and reproducibility.
+7. Write at least five tests covering tie preservation, selection at the K threshold, extreme numeric values in the comparator, event windows, replay, and late events.
 
-**Tiêu chí hoàn thành:** một người khác có thể đọc hợp đồng thứ tự để biết chính xác thế nào là “đồng hạng”, bản ghi nào được chọn khi top-K bị cắt ở ngưỡng, thứ tự dữ liệu đến từ đâu và có thể tái lập kết quả sau retry hay không.
+**Completion criterion:** another engineer can read the ordering contract to know precisely what counts as "tied," which records get picked when top-K cuts at the threshold, where data ordering originates, and whether results reproduce after retries.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Sắp xếp ổn định giữ nguyên thứ tự tương đối của các phần tử mà comparator coi là bằng nhau.** Với Java, `List.sort`, `Collections.sort`, `Arrays.sort` cho đối tượng và `Stream.sorted` trên ordered stream là các công cụ hữu ích. Nhưng tính ổn định chỉ bảo vệ **thứ tự đã có**; không tự tạo encounter order cho nguồn unordered, không làm `PriorityQueue` trở thành FIFO và không cung cấp thứ tự toàn cục cho dữ liệu phân tán.
+**Stable sorting preserves the relative order of elements the comparator treats as equal.** In Java, `List.sort`, `Collections.sort`, `Arrays.sort` for objects, and `Stream.sorted` on ordered streams are reliable tools. Yet stability only protects **existing order**; it does not manufacture encounter order for unordered sources, does not turn `PriorityQueue` into FIFO, and does not create global order for distributed data.
 
-Trong DATA_PROCESSING, hãy chuẩn hóa khóa trước sort, đặt filter và top-K đúng thứ tự, xác định tie-break khi cần kết quả tái lập, phân biệt event time với processing time trong streaming và lưu quy tắc/window/version ở đầu ra. Khi thứ tự là một phần của nghiệp vụ, nó phải được mô tả, kiểm chứng và duy trì xuyên suốt pipeline.
-
+In DATA_PROCESSING, normalize keys before sorting, place filters and top-K in the right order, define tie-breakers for reproducible results, distinguish event time from processing time in streaming, and persist rules/windows/versions in outputs. Whenever order is part of business semantics, it must be specified, verified, and maintained across the entire pipeline.

@@ -1,84 +1,84 @@
-# Bảo vệ tệp .tfvars, plan artifacts, cache và thư mục .terraform
+# Protecting `.tfvars` Files, Plan Artifacts, Caches, and the `.terraform` Directory
 
-Một dự án Terraform thường tạo ra nhiều tệp ngoài mã HCL: tệp biến cục bộ, saved plan, dữ liệu khởi tạo backend, module đã tải và provider plugin cache. Những tệp này có thể chứa giá trị nhạy cảm, thông tin định tuyến tới môi trường, metadata của backend hoặc mã thực thi được tải từ registry. Nếu commit nhầm, đưa lên artifact store công khai hoặc chia sẻ thư mục làm việc giữa các môi trường, nhóm có thể làm lộ bí mật hoặc mở rộng quyền truy cập vào hạ tầng.
+A Terraform project routinely creates many files beyond HCL code: local variable files, saved plans, backend initialization data, downloaded modules, and provider plugin caches. These files can contain sensitive values, environment routing details, backend metadata, or executable code fetched from a registry. If committed by mistake, uploaded to a public artifact store, or shared across environments via working directories, teams risk leaking secrets or expanding infrastructure access.
 
-Trong module **DEVOPS_INFRASTRUCTURE_MANAGEMENT_INFRASTRUCTURE_AS_CODE_TERRAFORM**, bảo vệ các tệp và dữ liệu sinh ra là một phần của quy trình quản lý hạ tầng an toàn. Bài học này tập trung vào `.tfvars`, saved plan và plan JSON, thư mục `.terraform`, cache provider/module, `.gitignore`, lock file và cách xử lý khi dữ liệu nhạy cảm đã bị đưa vào Git hoặc CI artifact.
+Within the **DEVOPS_INFRASTRUCTURE_MANAGEMENT_INFRASTRUCTURE_AS_CODE_TERRAFORM** module, protecting generated files and data is part of secure infrastructure management. This lesson covers `.tfvars`, saved plans and plan JSON, the `.terraform` directory, provider/module caches, `.gitignore`, lock files, and how to respond when sensitive data has entered Git or CI artifacts.
 
-## Mục tiêu
+## Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Nhận diện dữ liệu có thể xuất hiện trong `.tfvars`, saved plan, plan JSON và thư mục `.terraform`.
-- Phân biệt tệp cấu hình cần commit với dữ liệu cục bộ cần bảo vệ.
-- Thiết lập `.gitignore` phù hợp cho tệp biến, plan và thư mục làm việc Terraform.
-- Quản lý secret qua cơ chế cấp phát runtime thay vì ghi trực tiếp vào repository.
-- Bảo vệ saved plan và artifact trong CI/CD bằng quyền truy cập, mã hóa và thời hạn lưu trữ.
-- Giải thích vai trò của `.terraform.lock.hcl` và vì sao cần commit file này.
-- Cô lập plugin cache, module cache và `TF_DATA_DIR` giữa các môi trường.
-- Kiểm tra repository và pipeline để phát hiện tệp nhạy cảm bị theo dõi hoặc phát hành nhầm.
-- Ứng phó khi secret hoặc plan artifact đã bị lộ.
+- Identify what data can appear in `.tfvars`, saved plans, plan JSON, and the `.terraform` directory.
+- Distinguish configuration files to commit from local data that must be protected.
+- Configure `.gitignore` appropriately for variable files, plans, and the Terraform working directory.
+- Manage secrets via runtime provisioning mechanisms instead of writing them directly into the repository.
+- Protect saved plans and artifacts in CI/CD through access control, encryption, and retention policies.
+- Explain the role of `.terraform.lock.hcl` and why it should be committed.
+- Isolate plugin caches, module caches, and `TF_DATA_DIR` across environments.
+- Inspect repositories and pipelines to detect tracked or accidentally published sensitive files.
+- Respond when a secret or plan artifact has been exposed.
 
-## 1. Những tệp Terraform cần được bảo vệ
+## 1. Terraform Files That Require Protection
 
-Một working directory Terraform có thể chứa nhiều loại dữ liệu với mục đích và mức độ nhạy cảm khác nhau.
+A Terraform working directory can contain several types of data with different purposes and sensitivity levels.
 
-| Tệp/thư mục | Nội dung thường có | Cách quản lý |
+| File/Directory | Typical Contents | How to Manage |
 | --- | --- | --- |
-| `*.tf` | Cấu hình HCL, có thể vô tình chứa giá trị nhạy cảm | Commit sau khi review, không hardcode secret. |
-| `*.tfvars`, `*.tfvars.json` | Giá trị biến theo môi trường, có thể gồm password/token | Thường giữ cục bộ hoặc cấp phát qua secret manager; không commit nếu có dữ liệu nhạy cảm. |
-| `*.tfplan`, `tfplan` | Saved plan gồm dữ liệu cấu hình, input và kết quả dự kiến | Xem như dữ liệu nhạy cảm; lưu trong artifact store riêng tư, có thời hạn. |
-| `*.json` được xuất từ `terraform show -json` | Biểu diễn máy đọc được của plan/state, có thể chứa giá trị nhạy cảm | Không phát hành công khai; chỉ tạo khi cần và bảo vệ như plan artifact. |
-| `.terraform/` | Metadata khởi tạo, backend metadata, module và provider đã tải | Không commit; cô lập theo working directory. |
-| Plugin cache | Provider binary được tải về | Không commit; bảo vệ quyền ghi và nguồn binary. |
-| `.terraform.lock.hcl` | Phiên bản provider đã chọn và checksum | Commit để tái lập việc cài provider. |
-| `crash.log` | Chẩn đoán khi Terraform gặp sự cố, có thể chứa dữ liệu đầu vào hoặc đường dẫn nội bộ | Không commit; kiểm tra trước khi chia sẻ. |
+| `*.tf` | HCL configuration; may accidentally include sensitive values | Commit after review; never hardcode secrets. |
+| `*.tfvars`, `*.tfvars.json` | Environment-specific variable values, potentially including passwords/tokens | Usually kept local or injected via secret manager; never commit if sensitive. |
+| `*.tfplan`, `tfplan` | Saved plan containing configuration data, inputs, and expected results | Treat as sensitive data; store in a private artifact store with expiration. |
+| `*.json` exported via `terraform show -json` | Machine-readable representation of plan/state; may include sensitive values | Do not publish publicly; generate only when needed and protect like plan artifacts. |
+| `.terraform/` | Init metadata, backend metadata, downloaded modules, and providers | Do not commit; isolate per working directory. |
+| Plugin cache | Downloaded provider binaries | Do not commit; protect write access and binary sources. |
+| `.terraform.lock.hcl` | Selected provider versions and checksums | Commit for reproducible provider installation. |
+| `crash.log` | Diagnostics when Terraform crashes; may contain inputs or internal paths | Do not commit; inspect before sharing. |
 
-Không phải mọi tệp do Terraform tạo ra đều có cùng mức nhạy cảm. Cần phân biệt dữ liệu sinh ra để chạy cục bộ với metadata cần được review và lưu cùng mã nguồn.
+Not every Terraform-generated file carries the same sensitivity. Distinguish locally generated execution data from metadata that must be reviewed and stored alongside source code.
 
-## 2. Tệp .tfvars có thể chứa gì?
+## 2. What Can a `.tfvars` File Contain?
 
-Tệp `.tfvars` gán giá trị cho input variables. Nhóm thường dùng chúng để lưu cấu hình theo môi trường như region, instance size, CIDR, tên workspace, account identifier và các thông tin xác thực.
+A `.tfvars` file assigns values to input variables. Teams commonly use them to store per-environment settings such as regions, instance sizes, CIDRs, workspace names, account identifiers, and credentials.
 
-Ví dụ:
+Example:
 
 ```hcl
-# production.tfvars — ví dụ minh họa, không commit nếu có secret
-region       = "ap-southeast-1"
+# production.tfvars — illustrative example, do not commit if containing secrets
+region        = "ap-southeast-1"
 instance_type = "t3.medium"
-db_username  = "application"
-db_password  = "REPLACE_WITH_SECRET"
+db_username   = "application"
+db_password   = "REPLACE_WITH_SECRET"
 ```
 
-`db_password` là dữ liệu nhạy cảm. Nếu tệp này được commit, mọi người có quyền đọc repository có thể truy cập giá trị đó; lịch sử Git và các bản clone cũng có thể giữ lại nội dung.
+`db_password` is sensitive data. If this file is committed, anyone with read access to the repository can access that value; Git history and clones may also retain the contents.
 
-Không chỉ password mới cần bảo vệ. Tệp biến có thể chứa:
+Passwords are not the only items needing protection. Variable files can contain:
 
-- API token, client secret hoặc private key.
-- Tên account, subscription, project và endpoint nội bộ.
-- CIDR, subnet, hostname hoặc thông tin topology chưa công bố.
-- Tên bucket/state key và cấu hình backend.
-- Thông tin tenant hoặc identifier có thể hỗ trợ kẻ tấn công dò tìm môi trường.
+- API tokens, client secrets, or private keys.
+- Account names, subscriptions, projects, and internal endpoints.
+- CIDRs, subnets, hostnames, or unpublished topology details.
+- Bucket names, state keys, and backend configurations.
+- Tenant information or identifiers that could aid an attacker mapping the environment.
 
-Hãy phân loại dữ liệu trước khi quyết định tệp nào được commit. Một tệp `.tfvars` chỉ có region và instance size có thể được quản lý như cấu hình thông thường nếu chính sách tổ chức cho phép; tệp chứa secret phải được bảo vệ chặt hơn.
+Classify data before deciding which files may be committed. A `.tfvars` file containing only region and instance size may be managed as ordinary configuration if organizational policy allows; files containing secrets require stricter protection.
 
-## 3. Các cách Terraform nạp giá trị biến
+## 3. How Terraform Loads Variable Values
 
-Terraform có thể nhận giá trị biến từ nhiều nguồn:
+Terraform can accept variable values from several sources:
 
-- Giá trị `default` trong `variable` block.
-- Tệp `terraform.tfvars` hoặc `terraform.tfvars.json`.
-- Các tệp có hậu tố `.auto.tfvars` hoặc `.auto.tfvars.json`.
-- Tệp được chỉ định bằng `-var-file`.
-- Tham số `-var` trên command line.
-- Biến môi trường có tiền tố `TF_VAR_`.
+- `default` values inside `variable` blocks.
+- `terraform.tfvars` or `terraform.tfvars.json`.
+- Files ending in `.auto.tfvars` or `.auto.tfvars.json`.
+- Files specified via `-var-file`.
+- The `-var` flag on the command line.
+- Environment variables prefixed with `TF_VAR_`.
 
-Ví dụ chỉ định tệp biến:
+Example specifying a variable file:
 
 ```bash
 terraform plan -var-file="environments/staging.tfvars"
 ```
 
-Ví dụ truyền biến qua môi trường:
+Example passing variables via environment:
 
 ```bash
 $env:TF_VAR_db_password = "value-injected-by-secret-manager"
@@ -86,13 +86,13 @@ terraform plan
 Remove-Item Env:TF_VAR_db_password
 ```
 
-Ví dụ PowerShell trên chỉ minh họa cách một runner nhận biến từ bước cấp phát secret. Không ghi giá trị thật vào script, command log hoặc shell history. Biến môi trường cũng cần được bảo vệ vì tiến trình cùng quyền hoặc công cụ debug có thể đọc environment của runner.
+The PowerShell example above only illustrates how a runner receives a variable from a secret-injection step. Never put real values in scripts, command logs, or shell history. Environment variables must also be protected since processes with matching privileges or debug tools can inspect the runner's environment.
 
-Không truyền secret trực tiếp bằng `-var="db_password=..."` nếu command có thể xuất hiện trong process list, audit log hoặc shell history. Ưu tiên cơ chế secret injection của CI runner hoặc secret manager, đồng thời giới hạn quyền đọc environment và log.
+Do not pass secrets directly via `-var="db_password=..."` if commands can appear in process lists, audit logs, or shell history. Prefer CI runner secret injection or secret managers while restricting environment and log read access.
 
-## 4. Đánh dấu sensitive không mã hóa tệp biến
+## 4. Marking `sensitive` Does Not Encrypt Variable Files
 
-Khai báo `sensitive = true` giúp Terraform che giá trị trong một số output giao diện, chẳng hạn plan text và output thông thường.
+Declaring `sensitive = true` tells Terraform to mask values in certain display outputs, such as plan text and standard outputs.
 
 ```hcl
 variable "db_password" {
@@ -101,35 +101,35 @@ variable "db_password" {
 }
 ```
 
-Đây là nhãn kiểm soát hiển thị, không phải cơ chế mã hóa dữ liệu. Giá trị vẫn có thể được lưu trong state hoặc saved plan khi cần để Terraform thực hiện và so sánh resource. Người có quyền truy cập artifact hoặc state có thể trích xuất giá trị theo cách phù hợp.
+This is a display-control label, not a data encryption mechanism. Values can still be saved in state or saved plans when needed by Terraform to execute and diff resources. Anyone with access to the artifact or state can extract the value appropriately.
 
-Vì vậy:
+Therefore:
 
-- Không xem `sensitive = true` là lý do để commit `.tfvars` có password.
-- Không xem dấu `sensitive` hoặc ký hiệu che giá trị trong terminal là bằng chứng dữ liệu đã được mã hóa.
-- Không chia sẻ file plan chỉ vì output của `terraform show` đã che một số trường.
-- Kiểm soát quyền truy cập state, plan và các bản sao của chúng.
+- Do not treat `sensitive = true` as justification for committing `.tfvars` files containing passwords.
+- Do not treat `sensitive` flags or terminal masking symbols as proof that data is encrypted.
+- Do not share plan files merely because `terraform show` output masked certain fields.
+- Control access to state, plans, and their copies.
 
-## 5. Dùng tệp mẫu an toàn
+## 5. Using Safe Example Files
 
-Có thể lưu một tệp mẫu để mô tả biến cần thiết mà không lưu secret thật.
+You can store a template file to document required variables without storing real secrets.
 
-Ví dụ `terraform.tfvars.example`:
+Example `terraform.tfvars.example`:
 
 ```hcl
 region        = "ap-southeast-1"
 instance_type = "t3.small"
 db_username   = "application"
-# db_password được cấp qua secret manager tại runtime
+# db_password is supplied via secret manager at runtime
 ```
 
-Người triển khai tạo tệp local riêng hoặc để pipeline cấp biến khi chạy. Tệp mẫu nên chứa placeholder không thể dùng để xác thực vào hệ thống thật.
+Operators create separate local files or let pipelines supply variables at runtime. Example files should contain placeholders that cannot authenticate against real systems.
 
-Không sao chép một tệp production thật thành `.example` rồi chỉ thay một vài giá trị. Hãy tạo mẫu từ danh sách biến cần thiết và kiểm tra từng dòng trước khi commit.
+Do not copy a real production file to `.example` and change only a few values. Build the template from the required variable list and inspect every line before committing.
 
-## 6. Cấu hình .gitignore cho Terraform
+## 6. Configuring `.gitignore` for Terraform
 
-`.gitignore` giúp Git bỏ qua các tệp cục bộ chưa được theo dõi. Một cấu hình khởi đầu thường gặp:
+`.gitignore` prevents Git from adding untracked local files. A common starter configuration:
 
 ```gitignore
 # Local variable values; may contain secrets
@@ -143,7 +143,7 @@ Không sao chép một tệp production thật thành `.example` rồi chỉ tha
 *.tfstate
 *.tfstate.*
 
-# Saved plan files and exported plan JSON
+# Saved plans and exported plan JSON
 *.tfplan
 tfplan
 *.plan
@@ -155,22 +155,22 @@ crash.log
 crash.*.log
 ```
 
-Tùy dự án, có thể bổ sung tên file artifact riêng như `plan.out`, `plan.json` hoặc `production.tfvars`. Tránh ignore mọi file `*.json` hoặc mọi file `*.hcl` một cách rộng rãi vì có thể làm mất các file cấu hình và test cần commit.
+Depending on the project, you can add patterns for specific artifact filenames like `plan.out`, `plan.json`, or `production.tfvars`. Avoid broadly ignoring all `*.json` or `*.hcl` files, which can exclude configuration and test files that belong in Git.
 
-Các nguyên tắc quan trọng:
+Key principles:
 
-- Ignore `.terraform/` ở mọi working directory của module.
-- Ignore tệp biến local có khả năng chứa secret.
-- Ignore saved plan và JSON xuất từ plan.
-- Không ignore toàn bộ file `.tf`.
-- Không ignore `.terraform.lock.hcl`; file này nên được review và commit.
-- Giữ lại các tệp mẫu không có secret, ví dụ `terraform.tfvars.example`.
+- Ignore `.terraform/` in every module working directory.
+- Ignore local variable files that could hold secrets.
+- Ignore saved plans and JSON exported from plans.
+- Do not ignore all `.tf` files.
+- Do not ignore `.terraform.lock.hcl`; this file should be reviewed and committed.
+- Keep secret-free template files, such as `terraform.tfvars.example`.
 
-## 7. .gitignore không bảo vệ file đã được track
+## 7. `.gitignore` Does Not Protect Already-Tracked Files
 
-Một quy tắc `.gitignore` chỉ ngăn Git tự thêm các file chưa được theo dõi. Nếu `production.tfvars` đã được commit trước đó, thêm `*.tfvars` vào `.gitignore` không xóa file khỏi Git index hoặc lịch sử.
+A `.gitignore` rule only stops Git from automatically adding untracked files. If `production.tfvars` was committed previously, adding `*.tfvars` to `.gitignore` does not remove it from the Git index or history.
 
-Kiểm tra trạng thái:
+Checking status:
 
 ```bash
 git check-ignore -v production.tfvars
@@ -178,17 +178,17 @@ git ls-files -- production.tfvars
 git status --short --ignored
 ```
 
-- `git check-ignore -v` cho biết quy tắc nào đang ignore file.
-- `git ls-files` cho biết file đã được Git theo dõi hay chưa.
-- `git status --ignored` hỗ trợ xem các file bị ignore trong working tree.
+- `git check-ignore -v` shows which rule ignores a file.
+- `git ls-files` shows whether a file is already tracked by Git.
+- `git status --ignored` helps inspect ignored files in the working tree.
 
-Nếu file đã bị track, cần xử lý index theo quy trình review của nhóm, chẳng hạn bỏ theo dõi file trong commit tiếp theo nhưng giữ bản local. Việc bỏ file khỏi commit mới không xóa bản cũ khỏi Git history hoặc các bản clone.
+If a file is already tracked, update the index per team review procedures—for example, untracking the file in the next commit while keeping the local copy. Removing a file from a new commit does not delete old copies from Git history or clones.
 
-Nếu secret đã xuất hiện trong commit hoặc artifact mà người không được phép có thể truy cập, hãy xem secret đó là đã lộ và thực hiện quy trình ứng phó ở phần sau. Không dựa vào việc xóa file hoặc rewrite history để coi credential cũ đã an toàn trở lại.
+If a secret appeared in a commit or artifact accessible to unauthorized parties, treat that secret as exposed and follow the response steps below. Do not rely on file deletion or history rewriting to consider the old credential safe again.
 
-## 8. Vì sao saved plan là dữ liệu nhạy cảm?
+## 8. Why Are Saved Plans Sensitive Data?
 
-Saved plan được tạo bằng `terraform plan -out=...` để lưu kết quả lập kế hoạch cho review và apply sau đó.
+A saved plan is generated with `terraform plan -out=...` to store planning output for later review and apply.
 
 ```bash
 terraform plan -out=deployment.tfplan
@@ -196,105 +196,105 @@ terraform show deployment.tfplan
 terraform apply deployment.tfplan
 ```
 
-Saved plan có thể chứa:
+A saved plan can contain:
 
-- Cấu hình và các giá trị đầu vào dùng để lập plan.
-- Giá trị nhạy cảm mà Terraform cần để mô tả thay đổi.
-- Dữ liệu state và thông tin liên quan đến resource.
-- Backend configuration hoặc metadata cần cho lần apply.
-- Giá trị dự kiến của resource và các thuộc tính computed đã biết.
+- Configuration and input values used to generate the plan.
+- Sensitive values Terraform needs to describe changes.
+- State data and resource-related details.
+- Backend configuration or metadata required for the apply.
+- Expected resource values and known computed attributes.
 
-File plan là artifact nhị phân, nhưng không nên coi định dạng nhị phân là mã hóa. Người có file có thể dùng Terraform để xem nội dung; một số giá trị có thể đọc được qua `terraform show` hoặc biểu diễn JSON.
+A plan file is a binary artifact, but binary format must not be mistaken for encryption. Anyone possessing the file can use Terraform to inspect its contents; certain values can be read via `terraform show` or JSON export.
 
-Do đó, saved plan cần mức bảo vệ tương đương dữ liệu cấu hình và state nhạy cảm. Không commit file plan, gửi qua chat công khai hoặc đính kèm vào issue không giới hạn quyền truy cập.
+Therefore, saved plans need protection equivalent to sensitive configuration data and state. Never commit plan files, send them over public chat, or attach them to unrestricted issues.
 
-## 9. Plan JSON có thể phơi bày giá trị nhạy cảm
+## 9. Plan JSON Can Expose Sensitive Values
 
-Terraform có thể chuyển saved plan thành JSON để pipeline phân tích:
+Terraform can convert a saved plan to JSON for pipeline analysis:
 
 ```bash
 terraform show -json deployment.tfplan > deployment-plan.json
 ```
 
-Plan JSON hữu ích cho policy engine, dashboard và kiểm tra tự động. Tuy nhiên, JSON có thể chứa giá trị thực của thuộc tính nhạy cảm, cùng cấu trúc tài nguyên và thông tin môi trường.
+Plan JSON is useful for policy engines, dashboards, and automated checks. However, JSON can contain actual values of sensitive attributes alongside resource structures and environment details.
 
-Hãy áp dụng các quy tắc:
+Apply these rules:
 
-- Xem plan JSON là artifact nhạy cảm, kể cả khi plan text đã che giá trị.
-- Không đưa toàn bộ JSON vào log build hoặc comment pull request.
-- Chỉ xuất JSON khi bước kiểm tra thực sự cần nó.
-- Xóa file tạm sau khi hoàn tất phân tích nếu không cần lưu.
-- Nếu cần lưu, dùng artifact store riêng tư với quyền truy cập và thời hạn rõ ràng.
-- Không dùng công cụ online công khai để phân tích plan JSON của môi trường thật.
+- Treat plan JSON as a sensitive artifact, even when plan text masked values.
+- Do not print full JSON into build logs or pull request comments.
+- Export JSON only when a validation step genuinely requires it.
+- Delete temporary files after analysis finishes if storage is unnecessary.
+- When storage is required, use a private artifact store with clear access controls and expiration.
+- Never use public online tools to analyze plan JSON from real environments.
 
-## 10. Áp dụng saved plan trong CI/CD
+## 10. Using Saved Plans in CI/CD
 
-Pipeline thường cần tạo plan ở một job và apply đúng plan đã được review ở job sau. Đây là quy trình hợp lý, nhưng artifact giữa hai job phải được bảo vệ.
+Pipelines often create a plan in one job and apply the exact reviewed plan in a subsequent job. This is a sound workflow, provided the artifact between both jobs is protected.
 
-Quy trình minh họa:
+Illustrative workflow:
 
 ```mermaid
 flowchart TD
-    A[Pull request hoặc release] --> B[Inject variables an toàn]
+    A[Pull request or release] --> B[Inject variables securely]
     B --> C[terraform plan -out]
     C --> D[Private artifact store]
-    D --> E[Review plan và approval]
-    E --> F[Apply đúng saved plan]
-    F --> G[Hủy artifact theo retention policy]
+    D --> E[Review plan and approval]
+    E --> F[Apply exact saved plan]
+    F --> G[Expire artifact per retention policy]
 ```
 
-Các biện pháp bảo vệ:
+Safeguards:
 
-- Chỉ cho phép pipeline identity và reviewer được phê duyệt tải artifact.
-- Bật mã hóa khi truyền và khi lưu ở artifact store.
-- Đặt retention ngắn phù hợp với thời gian approval và deployment.
-- Ràng buộc artifact với commit, workspace, môi trường và run ID cụ thể.
-- Ngăn pull request từ fork hoặc pipeline không tin cậy tải artifact production.
-- Không dùng artifact store công khai hoặc link chia sẻ không hết hạn.
-- Xóa artifact sau khi hết nhu cầu vận hành theo chính sách lưu trữ.
-- Tạo plan mới nếu plan cũ không còn phù hợp với state hoặc thay đổi môi trường.
+- Allow only authorized pipeline identities and reviewers to download the artifact.
+- Enable encryption in transit and at rest in the artifact store.
+- Set a short retention aligned with approval and deployment windows.
+- Bind the artifact to the specific commit, workspace, environment, and run ID.
+- Block fork pull requests or untrusted pipelines from downloading production artifacts.
+- Never use public artifact stores or non-expiring share links.
+- Delete artifacts once operational need ends per retention policy.
+- Generate a fresh plan if the old plan no longer matches state or environment changes.
 
-Saved plan có thể chứa dữ liệu nhạy cảm và gắn với trạng thái state tại thời điểm tạo. Không tái sử dụng một plan cũ chỉ để tiết kiệm thời gian khi state hoặc remote infrastructure đã thay đổi.
+A saved plan can contain sensitive data and is tied to the state snapshot at creation time. Do not reuse a stale plan merely to save time after state or remote infrastructure has changed.
 
-## 11. Bảo vệ artifact trong pull request và log
+## 11. Protecting Artifacts in Pull Requests and Logs
 
-Một số pipeline hiển thị plan trong pull request để reviewer dễ xem. Cần phân biệt phần summary an toàn với toàn bộ plan artifact.
+Some pipelines post plans to pull requests so reviewers can inspect them easily. Distinguish a safe summary from the full plan artifact.
 
-Thực hành phù hợp:
+Appropriate practices:
 
-- Đưa summary đã lọc các trường nhạy cảm vào pull request.
-- Lưu file plan đầy đủ trong artifact store riêng tư.
-- Không tự động in plan JSON hoặc biến môi trường vào log.
-- Giới hạn ai có thể xem log của job triển khai.
-- Không chia sẻ log production tới workspace hoặc ticket có quyền truy cập rộng hơn.
-- Kiểm tra action/plugin bên thứ ba có quyền đọc artifact và environment hay không.
+- Post a summary filtered of sensitive fields to the pull request.
+- Store the full plan file in a private artifact store.
+- Do not automatically print plan JSON or environment variables into logs.
+- Restrict who can view deployment job logs.
+- Do not forward production logs into workspaces or tickets with broader access.
+- Audit whether third-party actions/plugins have permission to read artifacts and environments.
 
-Nếu reviewer cần xem chi tiết, cấp quyền tải artifact có thời hạn và ghi nhận truy cập theo quy trình của tổ chức.
+If reviewers need detailed inspection, grant time-limited artifact download permissions and log access per organizational procedure.
 
-## 12. Thư mục .terraform chứa những gì?
+## 12. What Does the `.terraform` Directory Contain?
 
-`terraform init` tạo thư mục `.terraform/` trong working directory mặc định. Thư mục này lưu dữ liệu phục vụ quá trình khởi tạo và vận hành Terraform, chẳng hạn:
+`terraform init` creates `.terraform/` in the working directory by default. This directory stores initialization and operational data for Terraform, such as:
 
-- Metadata backend và cấu hình khởi tạo đã chọn.
-- Module source đã tải về.
-- Provider plugin được cài trong working directory.
-- Metadata liên quan đến dependency và quá trình init.
+- Backend metadata and selected initialization configuration.
+- Downloaded module sources.
+- Provider plugins installed in the working directory.
+- Metadata related to dependencies and the init process.
 
-Một số backend configuration có thể được lưu trong metadata local của Terraform. Nếu credential được truyền trực tiếp trong backend block hoặc `-backend-config`, dữ liệu nhạy cảm có thể xuất hiện trong `.terraform` và saved plan.
+Some backend configuration may be stored in Terraform's local metadata. If credentials are passed directly in the backend block or `-backend-config`, sensitive data may appear inside `.terraform` and saved plans.
 
-Vì vậy:
+Therefore:
 
-- Không commit `.terraform/`.
-- Không chia sẻ nguyên thư mục này qua chat, ticket hoặc artifact công khai.
-- Không đưa backend password, access key hoặc token trực tiếp vào HCL.
-- Dùng environment/credential chain hoặc cơ chế xác thực ngắn hạn để cấp credential khi init.
-- Cô lập working directory giữa production, staging và development.
+- Never commit `.terraform/`.
+- Do not share this directory via chat, tickets, or public artifacts.
+- Never place backend passwords, access keys, or tokens directly in HCL.
+- Use environment/credential chains or short-lived authentication to supply credentials during init.
+- Isolate working directories across production, staging, and development.
 
-## 13. TF_DATA_DIR và vị trí dữ liệu làm việc
+## 13. `TF_DATA_DIR` and Working Data Location
 
-Mặc định Terraform dùng `.terraform/` trong working directory. Biến `TF_DATA_DIR` có thể thay đổi vị trí dữ liệu làm việc này.
+By default Terraform uses `.terraform/` inside the working directory. The `TF_DATA_DIR` variable can relocate this working data directory.
 
-Ví dụ:
+Example:
 
 ```bash
 export TF_DATA_DIR="/secure-runner-data/terraform/prod-network"
@@ -302,7 +302,7 @@ terraform init
 terraform plan
 ```
 
-Trong PowerShell:
+In PowerShell:
 
 ```powershell
 $env:TF_DATA_DIR = "D:\secure-runner-data\terraform\prod-network"
@@ -311,57 +311,57 @@ terraform plan
 Remove-Item Env:TF_DATA_DIR
 ```
 
-Khi dùng `TF_DATA_DIR`:
+When using `TF_DATA_DIR`:
 
-- Chọn một thư mục riêng cho từng working directory và môi trường.
-- Bảo đảm quyền filesystem chỉ cấp cho runner hoặc user cần thiết.
-- Không đặt thư mục này trong vùng đồng bộ công khai hoặc thư mục chia sẻ rộng.
-- Giữ cùng giá trị `TF_DATA_DIR` xuyên suốt các lệnh trong một workflow.
-- Khi đổi vị trí dữ liệu, thực hiện init theo quy trình phù hợp và xác nhận backend/workspace trước khi plan.
+- Choose a dedicated directory per working directory and environment.
+- Ensure filesystem permissions grant access only to the required runner or user.
+- Do not place this directory in publicly synced regions or broadly shared folders.
+- Keep the same `TF_DATA_DIR` value across all commands in a workflow.
+- When changing the data location, re-run init properly and confirm backend/workspace before planning.
 
-Đổi `TF_DATA_DIR` không biến dữ liệu thành an toàn tự động. Chính thư mục mới vẫn cần quyền truy cập, mã hóa và chính sách cleanup phù hợp.
+Changing `TF_DATA_DIR` does not automatically secure the data. The new directory itself still requires proper access permissions, encryption, and cleanup policies.
 
-## 14. Provider plugin cache và module cache
+## 14. Provider Plugin Cache and Module Cache
 
-Terraform tải provider plugin và module source trong quá trình init. Provider plugin là chương trình thực thi có quyền tương tác với API cloud theo credential của runner. Module source có thể chứa HCL và logic được thực thi gián tiếp thông qua Terraform/provider.
+Terraform downloads provider plugins and module sources during init. Provider plugins are executable programs permitted to interact with cloud APIs using the runner's credentials. Module sources can contain HCL and logic executed indirectly through Terraform/providers.
 
-Có thể cấu hình plugin cache bằng CLI configuration hoặc biến môi trường `TF_PLUGIN_CACHE_DIR` tùy môi trường chạy.
+A plugin cache can be configured via CLI configuration or the `TF_PLUGIN_CACHE_DIR` environment variable depending on the runtime environment.
 
-Ví dụ cấu hình CLI:
+CLI configuration example:
 
 ```hcl
 plugin_cache_dir = "$HOME/.terraform.d/plugin-cache"
 ```
 
-Cache giúp giảm tải download và tăng tốc init, nhưng cần bảo vệ:
+Caching reduces download overhead and speeds up init, but requires protection:
 
-- Không cho job hoặc user không tin cậy ghi vào cache dùng bởi pipeline production.
-- Không dùng chung cache có quyền ghi giữa các tenant hoặc repository không tin cậy.
-- Dùng provider source rõ ràng và registry được tổ chức chấp thuận.
-- Review checksum trong `.terraform.lock.hcl`.
-- Không thay thế kiểm tra nguồn provider bằng việc chỉ dùng cache.
-- Xóa cache hỏng hoặc không rõ nguồn theo quy trình quản trị runner.
+- Never allow untrusted jobs or users to write to a cache used by production pipelines.
+- Do not share writable caches across untrusted tenants or repositories.
+- Use explicit provider sources and organization-approved registries.
+- Review checksums in `.terraform.lock.hcl`.
+- Never replace provider source verification with mere reliance on a cache.
+- Purge corrupted or unknown-origin caches per runner administration procedures.
 
-Module cache thường nằm dưới `.terraform/modules` trong working directory. Không sửa nội dung module cache trực tiếp vì Terraform có thể tải lại hoặc thay đổi nó ở lần init tiếp theo. Hãy sửa module source trong repository hoặc module registry có version rõ ràng.
+Module caches typically reside under `.terraform/modules` in the working directory. Do not edit module cache contents directly because Terraform may redownload or overwrite them on the next init. Modify module sources in the repository or use explicitly versioned registry modules.
 
-## 15. Phân biệt .terraform và .terraform.lock.hcl
+## 15. Distinguishing `.terraform` and `.terraform.lock.hcl`
 
-Hai tên này dễ bị nhầm nhưng có mục đích khác nhau.
+These two names are easily confused but serve different purposes.
 
-| Thành phần | Nội dung | Có commit không? |
+| Component | Contents | Commit? |
 | --- | --- | --- |
-| `.terraform/` | Dữ liệu làm việc local, module và provider đã tải, backend init metadata | Không |
-| `.terraform.lock.hcl` | Provider version selection và checksum đã được chấp nhận | Có, thường commit cùng cấu hình |
+| `.terraform/` | Local working data, downloaded modules and providers, backend init metadata | No |
+| `.terraform.lock.hcl` | Approved provider version selections and checksums | Yes, usually committed with configuration |
 
-Lock file giúp các lần `terraform init` chọn cùng provider version và xác minh package theo checksum đã ghi nhận. Nó hỗ trợ khả năng tái lập và kiểm soát thay đổi dependency.
+The lock file ensures repeated `terraform init` runs pick the same provider versions and verify packages against recorded checksums. It supports reproducibility and dependency change control.
 
-Lock file không phải nơi lưu secret và không thay thế quản lý module version. Provider dependency selections được ghi trong lock file; module source cần version hoặc revision rõ ràng trong cấu hình nguồn module và quy trình quản lý riêng.
+The lock file is not a secret store and does not replace module version management. Provider dependency selections are recorded in the lock file; module sources need explicit versions or revisions in module source configurations and separate governance.
 
-Không thêm `.terraform.lock.hcl` vào `.gitignore` cùng với `.terraform/`. Nếu lock file bị bỏ khỏi repository, các máy hoặc pipeline khác nhau có thể chọn provider version khác nhau theo constraint và thời điểm init.
+Do not add `.terraform.lock.hcl` to `.gitignore` alongside `.terraform/`. If the lock file is omitted from the repository, different machines or pipelines may resolve different provider versions depending on constraints and init timing.
 
-## 16. Ví dụ .gitignore hoàn chỉnh cho dự án
+## 16. Complete `.gitignore` Example for a Project
 
-Một dự án có thể bắt đầu bằng:
+A project can start with:
 
 ```gitignore
 # Terraform local working data
@@ -387,7 +387,7 @@ crash.log
 crash.*.log
 ```
 
-Các tệp sau thường vẫn được commit sau review:
+The following files are normally committed after review:
 
 ```text
 main.tf
@@ -399,100 +399,100 @@ terraform.tfvars.example
 .terraform.lock.hcl
 ```
 
-Tùy dự án có thể cần thêm pattern cho tên artifact cụ thể. Hãy kiểm tra bằng `git check-ignore -v` và `git status` để bảo đảm quy tắc ignore không vô tình chặn file cấu hình cần theo dõi.
+Depending on the project, patterns for specific artifact names may be needed. Check with `git check-ignore -v` and `git status` to ensure ignore rules do not inadvertently block configuration files that need tracking.
 
-## 17. Không để secret lọt vào lịch sử Git
+## 17. Never Let Secrets Enter Git History
 
-Nếu `.tfvars` có secret được commit, xóa file ở commit mới chỉ xử lý trạng thái hiện tại của branch. Secret có thể vẫn tồn tại trong:
+If a `.tfvars` file containing a secret is committed, deleting the file in a new commit only fixes the current branch state. The secret can still exist in:
 
-- Git history và tag.
-- Fork, mirror, clone local và bundle.
-- Pull request diff, code review cache và notification.
-- CI workspace, build log và artifact.
-- Backup repository hoặc hệ thống lưu trữ khác.
+- Git history and tags.
+- Forks, mirrors, local clones, and bundles.
+- Pull request diffs, code review caches, and notifications.
+- CI workspaces, build logs, and artifacts.
+- Repository backups or other storage systems.
 
-Khi phát hiện secret đã bị commit:
+When a committed secret is discovered:
 
-1. Xác định loại credential, môi trường, phạm vi quyền và thời gian có thể bị truy cập.
-2. Thu hồi hoặc rotate credential ngay theo quy trình incident response.
-3. Kiểm tra audit log để xác định việc sử dụng bất thường.
-4. Hạn chế quyền truy cập artifact, log và repository có chứa secret.
-5. Xử lý Git history theo quy trình tổ chức nếu cần, nhưng không trì hoãn rotation để chờ rewrite history.
-6. Xóa artifact và bản sao có thể thu hồi theo retention policy.
-7. Thay secret bằng cơ chế runtime injection hoặc secret manager.
-8. Thêm secret scanning và kiểm tra `.gitignore` vào pipeline.
+1. Identify the credential type, environment, permission scope, and potential exposure window.
+2. Immediately revoke or rotate the credential per incident response procedures.
+3. Inspect audit logs for anomalous usage.
+4. Restrict access to artifacts, logs, and repositories containing the secret.
+5. Handle Git history per organizational procedure if necessary, without delaying rotation to wait for history rewriting.
+6. Delete artifacts and retrievable copies per retention policy.
+7. Replace the secret with runtime injection or a secret manager.
+8. Add secret scanning and `.gitignore` checks to the pipeline.
 
-Rewrite history không thể bảo đảm xóa mọi bản clone hoặc bản sao bên ngoài. Credential cũ phải được xem là không còn đáng tin cậy sau khi lộ.
+Rewriting history cannot guarantee deletion from all clones or external copies. Old credentials must be treated as untrusted after exposure.
 
-## 18. Quyền truy cập và cleanup của CI runner
+## 18. CI Runner Access and Cleanup
 
-Runner có thể giữ lại working directory, `.terraform/`, tfvars, saved plan và log sau khi job hoàn thành. Nếu runner tái sử dụng giữa nhiều job hoặc repository, dữ liệu có thể vượt qua ranh giới tin cậy.
+Runners can retain the working directory, `.terraform/`, tfvars, saved plans, and logs after a job completes. If a runner is reused across multiple jobs or repositories, data can cross trust boundaries.
 
-Biện pháp kiểm soát:
+Controls:
 
-- Ưu tiên runner ephemeral cho job xử lý production secret.
-- Nếu runner persistent, dùng workspace riêng và cleanup sau job.
-- Giới hạn quyền filesystem cho user chạy Terraform.
-- Không mount thư mục credential hoặc cache production vào job từ fork không tin cậy.
-- Không cho pipeline untrusted đọc biến môi trường của pipeline production.
-- Xóa tfvars, plan, JSON export và file log tạm sau khi hoàn thành.
-- Kiểm soát cache dùng chung bằng quyền ghi, nguồn job và checksum.
-- Đặt retention cho artifact và log theo mức độ nhạy cảm.
+- Prefer ephemeral runners for jobs handling production secrets.
+- On persistent runners, use isolated workspaces and clean up after jobs.
+- Restrict filesystem permissions for the user running Terraform.
+- Never mount production credential directories or caches into jobs from untrusted forks.
+- Never allow untrusted pipelines to read environment variables of production pipelines.
+- Delete tfvars, plans, JSON exports, and temporary log files upon completion.
+- Control shared caches via write permissions, job origins, and checksums.
+- Set retention for artifacts and logs according to sensitivity.
 
-Cleanup cần xác định rõ thư mục thuộc job hiện tại. Không dùng lệnh xóa rộng trên runner dùng chung nếu có thể tác động dữ liệu của job khác.
+Cleanup must target only the current job's directory. Avoid broad deletion commands on shared runners where they could affect other jobs' data.
 
-## 19. Kiểm tra trước khi commit hoặc phát hành artifact
+## 19. Checks Before Committing or Publishing Artifacts
 
-Checklist cho pull request:
+Pull request checklist:
 
-- Không có secret literal trong `.tf`, `.tfvars.example`, script hoặc test fixture.
-- Tệp `.tfvars` local và `.tfvars.json` bị ignore đúng phạm vi.
-- `.terraform/` không xuất hiện trong staged files.
-- Saved plan và plan JSON không được commit.
-- `.terraform.lock.hcl` được giữ lại và review khi provider thay đổi.
-- Không có crash log hoặc debug artifact chứa input nhạy cảm.
-- Các module/provider source có nguồn rõ ràng.
-- Pipeline không in toàn bộ environment hoặc plan JSON vào log.
+- No literal secrets in `.tf`, `.tfvars.example`, scripts, or test fixtures.
+- Local `.tfvars` and `.tfvars.json` files ignored with accurate scope.
+- `.terraform/` absent from staged files.
+- Saved plans and plan JSON not committed.
+- `.terraform.lock.hcl` preserved and reviewed when providers change.
+- No crash logs or debug artifacts containing sensitive inputs.
+- Module/provider sources come from clear, approved origins.
+- Pipeline does not print entire environments or plan JSON to logs.
 
-Checklist cho artifact:
+Artifact checklist:
 
-- Artifact được lưu ở nơi riêng tư.
-- Quyền download giới hạn cho người và job được phép.
-- Artifact được mã hóa khi truyền và khi lưu.
-- Có commit SHA, run ID, workspace và môi trường gắn với artifact.
-- Có thời hạn hết hạn và cleanup rõ ràng.
-- Không chia sẻ link artifact ra ngoài phạm vi review.
-- Plan được tạo mới nếu state hoặc môi trường thay đổi.
+- Artifacts stored in a private location.
+- Download permissions limited to authorized people and jobs.
+- Artifacts encrypted in transit and at rest.
+- Commit SHA, run ID, workspace, and environment attached to artifacts.
+- Explicit expiration and cleanup configured.
+- Artifact links never shared outside review scope.
+- Fresh plan generated if state or environment changed.
 
-## 20. Lỗi thường gặp và cách xử lý
+## 20. Common Errors and Troubleshooting
 
-| Biểu hiện | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| `.tfvars` vẫn xuất hiện trong `git status` | Pattern ignore sai hoặc file đã được track | Dùng `git check-ignore -v` và `git ls-files`; xử lý index theo quy trình. |
-| `.terraform/` xuất hiện trong commit | Thiếu rule ignore hoặc force-add | Thêm `.terraform/`, bỏ theo dõi file đã track và review staged files. |
-| Secret bị che trong terminal nhưng vẫn có trong plan | `sensitive = true` chỉ kiểm soát hiển thị | Bảo vệ saved plan và state như dữ liệu nhạy cảm. |
-| Plan JSON chứa password | `terraform show -json` biểu diễn dữ liệu cần cho automation | Không log hoặc công khai JSON; giới hạn quyền và thời hạn. |
-| Runner job sau thấy file của job trước | Workspace hoặc runner được tái sử dụng mà không cleanup | Dùng ephemeral runner hoặc workspace tách biệt, cleanup đúng phạm vi. |
-| Provider cache bị thay đổi ngoài dự kiến | Cache có quyền ghi quá rộng hoặc nguồn package không đáng tin | Cô lập cache, dùng registry tin cậy và xác minh checksum lock file. |
-| `terraform init` tải lại module/provider | `.terraform/` đã bị cleanup hoặc working directory mới | Chạy init đúng quy trình; lock file giúp giữ provider selection. |
-| Pipeline dùng provider version khác local | Lock file không được commit hoặc bị thay đổi | Commit `.terraform.lock.hcl`, review update và dùng init ở chế độ phù hợp. |
-| Secret vẫn còn sau khi xóa file khỏi branch | Secret tồn tại trong Git history hoặc artifact | Rotate/revoke, audit, thu hồi artifact và xử lý history. |
-| Saved plan không thể apply ở job sau | Artifact sai run/workspace, state đã thay đổi hoặc context khác | Gắn metadata, giữ đúng artifact và tạo plan mới khi context thay đổi. |
+| `.tfvars` still shows in `git status` | Incorrect ignore pattern or file is already tracked | Use `git check-ignore -v` and `git ls-files`; update the index per procedure. |
+| `.terraform/` appears in a commit | Missing ignore rule or force-add | Add `.terraform/`, untrack committed files, and review staged files. |
+| Secret masked in terminal but present in plan | `sensitive = true` only controls display | Protect saved plans and state as sensitive data. |
+| Plan JSON contains passwords | `terraform show -json` outputs data needed for automation | Never log or publish JSON; restrict access and retention. |
+| Next runner job sees files from previous job | Workspace or runner reused without cleanup | Use ephemeral runners or isolated workspaces with scoped cleanup. |
+| Provider cache altered unexpectedly | Cache write permissions too broad or untrusted package source | Isolate cache, use trusted registries, and verify lock file checksums. |
+| `terraform init` redownloads modules/providers | `.terraform/` was cleaned up or new working directory used | Run init properly; lock file preserves provider selections. |
+| Pipeline uses different provider version than local | Lock file not committed or altered | Commit `.terraform.lock.hcl`, review updates, and run init appropriately. |
+| Secret remains after deleting file from branch | Secret persists in Git history or artifacts | Rotate/revoke, audit, recall artifacts, and handle history. |
+| Saved plan fails to apply in later job | Artifact from wrong run/workspace, state changed, or context differs | Attach metadata, preserve exact artifact, and regenerate plan when context changes. |
 
-## 21. Quy trình quản lý tệp và artifact an toàn
+## 21. Secure File and Artifact Management Workflow
 
-Một workflow có thể thực hiện theo thứ tự:
+A workflow can proceed in this order:
 
-1. Viết HCL không chứa credential literal.
-2. Commit `.terraform.lock.hcl` và các tệp cấu hình đã review.
-3. Đặt `.tfvars`, state local, plan và `.terraform/` vào danh sách ignore phù hợp.
-4. Cấp secret vào runner qua secret manager hoặc identity ngắn hạn.
-5. Khởi tạo Terraform trong working directory riêng của job.
-6. Tạo saved plan và lưu trong artifact store riêng tư.
-7. Chỉ hiển thị summary đã lọc dữ liệu cho reviewer.
-8. Apply đúng saved plan sau approval trong cùng context hợp lệ.
-9. Thu hồi secret runtime và cleanup tệp tạm theo policy.
-10. Kiểm tra log/artifact retention và ghi nhận kết quả triển khai.
+1. Write HCL free of literal credentials.
+2. Commit `.terraform.lock.hcl` and reviewed configuration files.
+3. Put `.tfvars`, local state, plans, and `.terraform/` on appropriate ignore lists.
+4. Inject secrets into the runner via secret manager or short-lived identity.
+5. Initialize Terraform in a job-isolated working directory.
+6. Create a saved plan and store it in a private artifact store.
+7. Display only a data-filtered summary to reviewers.
+8. Apply the exact saved plan after approval within the same valid context.
+9. Revoke runtime secrets and clean up temporary files per policy.
+10. Verify log/artifact retention and record the deployment result.
 
 ```mermaid
 flowchart TD
@@ -506,11 +506,11 @@ flowchart TD
     H --> I[Cleanup local files and expire artifact]
 ```
 
-## 22. Bài thực hành
+## 22. Hands-On Exercise
 
-Tạo một repository Terraform nhỏ và mô phỏng cách tách file cấu hình được commit khỏi dữ liệu local cần bảo vệ. Không sử dụng secret thật.
+Create a small Terraform repository and practice separating committed configuration files from protected local data. Do not use real secrets.
 
-Ví dụ cấu trúc:
+Example structure:
 
 ```text
 terraform-lab/
@@ -522,7 +522,7 @@ terraform-lab/
 └── tests/
 ```
 
-Nội dung `variables.tf`:
+Contents of `variables.tf`:
 
 ```hcl
 variable "environment" {
@@ -535,42 +535,42 @@ variable "db_password" {
 }
 ```
 
-Nội dung `terraform.tfvars.example`:
+Contents of `terraform.tfvars.example`:
 
 ```hcl
 environment = "development"
-# db_password được cấp từ secret manager khi chạy
+# db_password is supplied from secret manager at runtime
 ```
 
-Thực hiện:
+Steps:
 
-1. Tạo `.gitignore` theo ví dụ của bài học.
-2. Tạo một tệp `development.tfvars` chứa giá trị giả, không dùng credential thật.
-3. Dùng `git check-ignore -v development.tfvars` để xác minh rule ignore.
-4. Dùng `git status --short --ignored` để xem tệp nào bị ignore.
-5. Khởi tạo Terraform trong working directory lab và quan sát `.terraform/` được tạo.
-6. Kiểm tra `.terraform.lock.hcl` được tạo hoặc cập nhật; giữ file này trong danh sách cần commit.
-7. Tạo saved plan bằng `terraform plan -out=lab.tfplan` trong cấu hình lab phù hợp.
-8. Dùng `terraform show lab.tfplan` để quan sát artifact và thảo luận vì sao cần bảo vệ nó.
-9. Nếu xuất JSON, lưu trong file tạm local và không commit hoặc đưa vào log.
-10. Xóa plan và file biến giả sau khi hoàn tất; xác minh staged files không chứa dữ liệu local.
+1. Create `.gitignore` following the lesson example.
+2. Create a `development.tfvars` file containing dummy values—never use real credentials.
+3. Use `git check-ignore -v development.tfvars` to verify the ignore rule.
+4. Use `git status --short --ignored` to inspect which files are ignored.
+5. Initialize Terraform in the lab working directory and observe `.terraform/` being created.
+6. Check that `.terraform.lock.hcl` is created or updated; keep this file in the list to commit.
+7. Generate a saved plan with `terraform plan -out=lab.tfplan` in an appropriate lab configuration.
+8. Use `terraform show lab.tfplan` to observe the artifact and discuss why it requires protection.
+9. If exporting JSON, save to a local temporary file and never commit or print it to logs.
+10. Delete the plan and dummy variable file when done; verify staged files contain no local data.
 
-Có thể hoàn thành bài bằng phân tích tĩnh nếu không có Terraform runtime. Không dùng tài khoản production hoặc secret thật trong lab.
+You can complete this exercise via static analysis if no Terraform runtime is available. Never use production accounts or real secrets in the lab.
 
-## Tự kiểm tra
+## Self-Check
 
-- Vì sao `.tfvars` có thể chứa dữ liệu nhạy cảm?
-- `sensitive = true` bảo vệ điều gì và không bảo vệ điều gì?
-- Vì sao saved plan và JSON export cần được bảo vệ như dữ liệu nhạy cảm?
-- `.gitignore` có tác dụng gì với file đã được Git track?
-- Vì sao cần commit `.terraform.lock.hcl` nhưng ignore `.terraform/`?
-- `.terraform/` có thể lưu những metadata nào?
-- `TF_DATA_DIR` thay đổi điều gì và cần bảo vệ thư mục mới ra sao?
-- Provider plugin cache có rủi ro gì nếu nhiều job không tin cậy cùng ghi?
-- Pipeline nên kiểm soát quyền truy cập và retention của plan artifact thế nào?
-- Cần làm gì khi secret đã bị commit hoặc đưa vào artifact công khai?
+- Why can `.tfvars` files contain sensitive data?
+- What does `sensitive = true` protect, and what does it not protect?
+- Why must saved plans and JSON exports be protected as sensitive data?
+- What effect does `.gitignore` have on files already tracked by Git?
+- Why should `.terraform.lock.hcl` be committed while `.terraform/` is ignored?
+- What metadata can `.terraform/` store?
+- What does `TF_DATA_DIR` change, and how should the new directory be protected?
+- What risk arises if multiple untrusted jobs write to a shared provider plugin cache?
+- How should pipelines control access and retention for plan artifacts?
+- What must be done when a secret has been committed or published in a public artifact?
 
-## Tài liệu tham khảo
+## References
 
 - Terraform input variables: https://developer.hashicorp.com/terraform/language/values/variables
 - Terraform CLI configuration: https://developer.hashicorp.com/terraform/cli/config/config-file

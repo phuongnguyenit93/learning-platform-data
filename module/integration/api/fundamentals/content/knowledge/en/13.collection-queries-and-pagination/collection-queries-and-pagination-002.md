@@ -1,18 +1,18 @@
-# Thiết kế bộ lọc với toán tử, kiểu dữ liệu và tổ hợp điều kiện rõ ràng
+# Designing Filters with Explicit Operators, Data Types, and Condition Composition
 
-Một ứng dụng quản lý đơn hàng cần tìm **những đơn đã thanh toán**, tạo trong tháng 11, có giá trị **từ 500.000 VND trở lên** và thuộc một trong hai kho. Nếu API chỉ nói “hỗ trợ `filter`”, mỗi consumer có thể tự hiểu khác nhau: dấu phẩy là **OR** hay chuỗi nguyên văn, hai tham số lặp là **AND** hay **OR**, ngày kết thúc có bao gồm hết ngày không, `500000` là số nguyên hay chuỗi, so sánh chữ hoa/chữ thường ra sao?
+An order management application needs to find **paid orders** created in November, with a value of **500,000 VND or more**, belonging to one of two warehouses. If an API merely states "supports `filter`," each consumer may interpret it differently: is a comma an **OR** or a literal string, are two repeated parameters **AND** or **OR**, is the end date inclusive of the full day, is `500000` an integer or a string, and how does case sensitivity work?
 
-Khi ấy endpoint vẫn có thể trả `200 OK` và JSON hợp lệ nhưng **tập kết quả khác với ý định của người gọi**. Đặc biệt khi kết hợp phân trang, một bộ lọc mơ hồ dẫn tới bỏ sót đơn, báo cáo lệch hoặc xử lý nhầm tài nguyên.
+In that situation, the endpoint may still return `200 OK` and valid JSON, yet **the result set differs from the caller's intent**. Especially when combined with pagination, an ambiguous filter leads to skipped orders, skewed reports, or acting on the wrong resources.
 
-Bài học thuộc chương **Thiết kế truy vấn, tập hợp và phân trang** của module **INTEGRATION_API_FUNDAMENTALS**. Trong module này, API là **hợp đồng giao tiếp giữa các hệ thống**, từ request–response, biểu diễn dữ liệu và HTTP đến lỗi, bảo mật, độ tin cậy, hiệu năng và tương thích. Trọng tâm ở đây là thiết kế bộ lọc như **một ngôn ngữ truy vấn nhỏ, có cú pháp và ngữ nghĩa công khai**, thay vì một tập tham số tùy tiện.
+This lesson belongs to the chapter **Designing Queries, Collections, and Pagination** of the **INTEGRATION_API_FUNDAMENTALS** module. In this module, an API is a **communication contract between systems**, spanning request–response, data representation, and HTTP through errors, security, reliability, performance, and compatibility. The focus here is designing filters as **a small query language with explicit syntax and semantics**, rather than an ad-hoc collection of parameters.
 
-Ví dụ xuyên suốt sử dụng `GET /v1/orders`. Mọi URI, schema, trạng thái, giới hạn và mã lỗi dưới đây chỉ là **một phương án hợp đồng minh họa**, không phải cú pháp filter được HTTP mặc định chuẩn hóa.
+All examples use `GET /v1/orders`. Every URI, schema, status, limit, and error code below is merely **one illustrative contract option**, not a filter syntax standardized by default in HTTP.
 
-## 1. Bộ lọc thực sự là một phần của hợp đồng
+## 1. Filters Are Truly Part of the Contract
 
-Hãy hình dung tập đơn hàng của tenant đang được cấp quyền gồm:
+Imagine the authorized tenant's order dataset consists of:
 
-| Đơn hàng | Trạng thái | `createdAt` (UTC) | `totalAmount` (VND) | Kho | Nhãn |
+| Order | Status | `createdAt` (UTC) | `totalAmount` (VND) | Warehouse | Tag |
 | --- | --- | --- | --- | --- | --- |
 | `ord_101` | `paid` | `2026-11-02T08:00:00Z` | `650000` | `WH-HCM` | `priority` |
 | `ord_102` | `fulfilled` | `2026-11-15T11:30:00Z` | `520000` | `WH-HN` | `gift` |
@@ -20,11 +20,11 @@ Hãy hình dung tập đơn hàng của tenant đang được cấp quyền gồ
 | `ord_104` | `paid` | `2026-12-01T00:00:00Z` | `750000` | `WH-HCM` | — |
 | `ord_105` | `paid` | `2026-11-25T04:00:00Z` | `300000` | `WH-DN` | — |
 
-Yêu cầu nghiệp vụ:
+Business requirement:
 
-> “Lấy đơn có trạng thái `paid` **hoặc** `fulfilled`, được tạo từ đầu tháng 11 đến **trước** đầu tháng 12 UTC, số tiền **không nhỏ hơn 500.000 VND**, và kho `WH-HCM` **hoặc** `WH-HN`.”
+> "Retrieve orders with status `paid` **or** `fulfilled`, created from the start of November to **before** the start of December UTC, with an amount **not less than 500,000 VND**, and at warehouse `WH-HCM` **or** `WH-HN`."
 
-Một URL theo cú pháp ví dụ:
+A URL following the example syntax:
 
 ```http
 GET /v1/orders?filter[status][in]=paid,fulfilled&filter[createdAt][gte]=2026-11-01T00%3A00%3A00Z&filter[createdAt][lt]=2026-12-01T00%3A00%3A00Z&filter[totalAmount][gte]=500000&filter[warehouseId][in]=WH-HCM,WH-HN HTTP/1.1
@@ -33,21 +33,21 @@ Authorization: Bearer <access-token>
 Accept: application/json
 ```
 
-Theo hợp đồng ví dụ, kết quả là **`ord_101` và `ord_102`**. Đơn `ord_103` không đúng trạng thái; `ord_104` ngoài khoảng thời gian; `ord_105` không đạt ngưỡng tiền và kho.
+Under the example contract, the result is **`ord_101` and `ord_102`**. Order `ord_103` has the wrong status; `ord_104` is outside the time range; `ord_105` fails both the amount threshold and warehouse condition.
 
-Để có kết quả ấy, cả hai phía phải thống nhất ít nhất: **các trường được phép lọc, toán tử, kiểu và cách parse giá trị, quy tắc AND/OR, xử lý null, cách so sánh, timezone, phân quyền và thứ tự phân trang**.
+To achieve that outcome, both sides must agree on at least: **filterable fields, operators, value types and parsing rules, AND/OR composition, null handling, comparison semantics, timezones, authorization, and pagination order**.
 
-## 2. Chọn cú pháp filter nhất quán
+## 2. Choosing a Consistent Filter Syntax
 
-HTTP không định nghĩa sẵn một ngôn ngữ filter cho API. URI query component chỉ mang dữ liệu; cách diễn giải `filter[status][eq]`, `status=paid` hay `filter=status eq 'paid'` là **quy ước của ứng dụng hoặc một chuẩn truy vấn mà API chủ động chọn**.
+HTTP does not predefine a filter language for APIs. The URI query component merely carries data; interpreting `filter[status][eq]`, `status=paid`, or `filter=status eq 'paid'` is **an application convention or a query standard deliberately chosen by the API**.
 
-Trong ví dụ của bài, ta chọn dạng:
+In this lesson's examples, we choose the form:
 
 ```text
 filter[<field>][<operator>]=<value>
 ```
 
-Ví dụ:
+Examples:
 
 ```text
 filter[status][eq]=paid
@@ -56,76 +56,76 @@ filter[totalAmount][lt]=1000000
 filter[warehouseId][in]=WH-HCM,WH-HN
 ```
 
-Quy ước cụ thể:
+Specific conventions:
 
-1. `field` là tên field công khai trong danh mục **allowlist** của endpoint, phân biệt hoa/thường.
-2. `operator` chỉ được lấy từ danh sách được phép **cho field đó**.
-3. Mỗi cặp `(field, operator)` của cú pháp GET có **đúng một giá trị**. Nếu lặp lại cùng key, server trả lỗi thay vì tự chọn giá trị đầu/cuối.
-4. Nhiều điều kiện khác nhau trong một GET được kết hợp bằng **AND**.
-5. `in` tạo **OR trong cùng một field** với danh sách giá trị.
-6. Với ví dụ này, `in` chỉ dùng trên các field có miền giá trị **không chứa dấu phẩy**. Giá trị được phân tách bằng dấu phẩy; không hỗ trợ escape dấu phẩy bên trong một phần tử ở profile GET.
-7. Những biểu thức **OR giữa hai field khác nhau**, nhóm lồng nhau hoặc các filter phức tạp dùng một cơ chế truy vấn có cấu trúc được giới thiệu ở phần sau.
+1. `field` is a public field name on the endpoint's **allowlist**, case-sensitive.
+2. `operator` may only be chosen from the list allowed **for that field**.
+3. Each `(field, operator)` pair in the GET syntax takes **exactly one value**. If the same key is repeated, the server returns an error instead of silently picking the first or last value.
+4. Multiple distinct conditions in one GET are combined using **AND**.
+5. `in` creates an **OR within the same field** over a list of values.
+6. In this example, `in` is used only on fields whose value domain **cannot contain commas**. Values are comma-separated; escaping commas inside an element is not supported in the GET profile.
+7. Expressions with **OR across two different fields**, nested groups, or complex filters use a structured query mechanism introduced later.
 
-Không nên để client tự suy rằng gửi `filter[status][eq]=paid` hai lần có nghĩa là `status IN (...)`. Các framework có thể chọn giá trị đầu tiên, giá trị cuối hoặc mảng; nếu API không quy định, client và gateway dễ bất đồng cách parse.
+Do not let clients assume that sending `filter[status][eq]=paid` twice means `status IN (...)`. Frameworks may pick the first value, the last value, or build an array; if the API does not specify this, the client and gateway easily disagree on parsing.
 
-### 2.1. Tên tham số có dấu ngoặc cần encoding
+### 2.1. Bracketed Parameter Names Need Encoding
 
-`[` và `]` trong tên query nên được percent-encode khi tạo URI đúng chuẩn:
+`[` and `]` in query parameter names should be percent-encoded when building standards-compliant URIs:
 
 ```text
-Dễ đọc:
+Human-readable:
 filter[status][eq]=paid
 
-Trên URI đã encode:
+Encoded on the URI:
 filter%5Bstatus%5D%5Beq%5D=paid
 ```
 
-Tương tự, dấu hai chấm trong timestamp có thể thành `%3A`. Trong chuỗi có offset thời gian `+07:00`, dấu `+` cần được encode thành `%2B` khi dùng bộ giải mã query theo quy tắc form, vì nhiều framework hiểu dấu `+` chưa encode là khoảng trắng:
+Similarly, colons in timestamps may become `%3A`. In strings with a `+07:00` time offset, `+` must be encoded as `%2B` when using form-style query decoders, because many frameworks interpret an unencoded `+` as a space:
 
 ```text
-Giá trị thời gian:
+Timestamp value:
 2026-11-27T16:00:00+07:00
 
-Giá trị query an toàn:
+Safe query value:
 2026-11-27T16%3A00%3A00%2B07%3A00
 ```
 
-**Không nối URL bằng chuỗi thủ công với giá trị do người dùng nhập.** Dùng URL/query builder của SDK rồi kiểm thử URI thực tế được gửi; đồng thời thống nhất cách xử lý percent-encoding và Unicode ở gateway lẫn service.
+**Never concatenate URLs manually from user-supplied strings.** Use your SDK's URL/query builder and test the actual URI transmitted; also standardize percent-encoding and Unicode handling across both gateway and service.
 
-### 2.2. Vì sao không dùng một tham số `filter` không định nghĩa?
+### 2.2. Why Not Use an Undefined `filter` Parameter?
 
 ```http
 GET /v1/orders?filter=paid%20and%20november HTTP/1.1
 Host: api.sales.example
 ```
 
-Chuỗi này khó đảm bảo hai phía hiểu như nhau. Nếu API muốn dùng một **DSL**, phải định nghĩa đầy đủ grammar, escaping, toán tử, precedence, kiểu dữ liệu, giới hạn độ sâu và lỗi cú pháp; không thể chỉ nói “filter là chuỗi”.
+Such a string makes it hard to guarantee both sides interpret it identically. If an API wants a **DSL**, it must fully specify grammar, escaping, operators, precedence, data types, depth limits, and syntax errors; it cannot simply say "`filter` is a string."
 
-Một tiêu chí quan trọng: **cùng request, cùng trạng thái dữ liệu và cùng quyền truy cập phải tạo cùng kết quả logic**, bất kể thư viện parse query bên phía caller.
+An essential criterion: **the same request, the same data state, and the same permissions must yield the same logical result**, regardless of which query-parsing library the caller uses.
 
-## 3. Danh mục toán tử cần có ý nghĩa chính xác
+## 3. The Operator Catalog Must Have Exact Meanings
 
-| Toán tử minh họa | Nghĩa | Ví dụ | Ghi chú |
+| Illustrative Operator | Meaning | Example | Notes |
 | --- | --- | --- | --- |
-| `eq` | Bằng | `filter[status][eq]=paid` | So sánh theo **kiểu và quy tắc chuẩn hóa** của field. |
-| `ne` | Khác | `filter[status][ne]=cancelled` | Cần công bố cách xử lý field thiếu/null. |
-| `gt` | Lớn hơn **nghiêm ngặt** | `filter[totalAmount][gt]=500000` | Không bao gồm giá trị 500000. |
-| `gte` | Lớn hơn hoặc bằng | `filter[totalAmount][gte]=500000` | Bao gồm 500000. |
-| `lt` | Nhỏ hơn **nghiêm ngặt** | `filter[createdAt][lt]=2026-12-01T00:00:00Z` | Thường dùng làm cận trên của khoảng thời gian. |
-| `lte` | Nhỏ hơn hoặc bằng | `filter[totalAmount][lte]=1000000` | Bao gồm 1000000. |
-| `in` | Giá trị thuộc một tập | `filter[status][in]=paid,fulfilled` | OR trong **cùng field**, phần tử phải hợp kiểu và không rỗng. |
-| `nin` | Giá trị **không thuộc** tập | `filter[status][nin]=cancelled,failed` | Không tự suy null/missing được bao gồm. |
-| `contains` | Chuỗi chứa chuỗi con | `filter[displayName][contains]=Minh` | Phải nêu case sensitivity, Unicode và cách escape. |
-| `startsWith` | Chuỗi bắt đầu bằng tiền tố | `filter[orderCode][startsWith]=WEB-` | Không tự là truy vấn regex. |
-| `has` | Collection/nhãn chứa một phần tử | `filter[tags][has]=priority` | Phân biệt với `contains` trên string. |
-| `isNull` | Giá trị null hoặc không, theo schema | `filter[archivedAt][isNull]=true` | Không đồng nghĩa với field vắng mặt nếu API phân biệt hai trường hợp. |
-| `exists` | Thuộc tính có hiện diện không | `filter[optionalNote][exists]=false` | Chỉ hữu ích nếu data model phân biệt missing và null. |
+| `eq` | Equal to | `filter[status][eq]=paid` | Compares using the field's **type and normalization rules**. |
+| `ne` | Not equal to | `filter[status][ne]=cancelled` | Must publish how missing/null fields are handled. |
+| `gt` | **Strictly** greater than | `filter[totalAmount][gt]=500000` | Excludes the value 500000. |
+| `gte` | Greater than or equal to | `filter[totalAmount][gte]=500000` | Includes 500000. |
+| `lt` | **Strictly** less than | `filter[createdAt][lt]=2026-12-01T00:00:00Z` | Commonly used as the upper bound of a time interval. |
+| `lte` | Less than or equal to | `filter[totalAmount][lte]=1000000` | Includes 1000000. |
+| `in` | Value belongs to a set | `filter[status][in]=paid,fulfilled` | OR within the **same field**; elements must be valid type and non-empty. |
+| `nin` | Value **does not belong** to set | `filter[status][nin]=cancelled,failed` | Do not assume null/missing records are included. |
+| `contains` | String contains substring | `filter[displayName][contains]=Minh` | Must state case sensitivity, Unicode, and escaping. |
+| `startsWith` | String starts with prefix | `filter[orderCode][startsWith]=WEB-` | Does not imply regex querying. |
+| `has` | Collection/tag contains element | `filter[tags][has]=priority` | Distinct from `contains` on a string. |
+| `isNull` | Whether value is null, per schema | `filter[archivedAt][isNull]=true` | Not synonymous with an absent field if the API distinguishes them. |
+| `exists` | Whether attribute is present | `filter[optionalNote][exists]=false` | Useful only if the data model distinguishes missing from null. |
 
-**Không phải field nào cũng hỗ trợ mọi toán tử.** Ví dụ `status` chỉ hỗ trợ `eq`/`in`/`ne`/`nin`, `totalAmount` hỗ trợ so sánh thứ tự, `createdAt` hỗ trợ khoảng thời gian, còn `tags` hỗ trợ `has`. Nếu API cho `gt` với một mã ID không có thứ tự nghiệp vụ, người dùng có thể suy ra một ý nghĩa không tồn tại.
+**Not every field supports every operator.** For example, `status` only supports `eq`/`in`/`ne`/`nin`, `totalAmount` supports order comparisons, `createdAt` supports time ranges, and `tags` supports `has`. Allowing `gt` on an ID that has no business ordering can mislead users into inferring a nonexistent ordering.
 
-### 3.1. So sánh số: `gt` khác `gte`
+### 3.1. Numeric Comparison: `gt` vs. `gte`
 
-Giả sử `totalAmount` là `500000`:
+Suppose `totalAmount` is `500000`:
 
 ```text
 totalAmount > 500000    => false
@@ -134,107 +134,107 @@ totalAmount < 500000    => false
 totalAmount <= 500000   => true
 ```
 
-Hai ký tự thêm/bớt ở toán tử có thể quyết định một đơn hàng có được đưa vào báo cáo hay không. Contract phải ghi cả **cận có bao gồm hay không** và giá trị được so sánh theo đơn vị nào.
+One character more or less in an operator can determine whether an order enters a report. The contract must state both **whether boundaries are inclusive** and the unit in which values are compared.
 
-### 3.2. `in` không phải so khớp chuỗi chứa dấu phẩy
+### 3.2. `in` Is Not Matching a Comma-Containing String
 
-Theo profile GET của bài:
+Under this lesson's GET profile:
 
 ```text
 filter[status][in]=paid,fulfilled
 ```
 
-có nghĩa:
+means:
 
 ```text
 status = "paid" OR status = "fulfilled"
 ```
 
-không có nghĩa `status = "paid,fulfilled"`. Với field có giá trị chuỗi **có thể chứa dấu phẩy** như tên sản phẩm, không dùng cú pháp CSV này: hãy dùng biểu diễn **mảng có cấu trúc** trong request search riêng hoặc một kiểu query được định nghĩa khác.
+not `status = "paid,fulfilled"`. For fields whose string values **may contain commas** such as product names, do not use this CSV syntax: use a **structured array** representation in a dedicated search request or another defined query format.
 
-Client phải biết danh sách rỗng bị xử lý thế nào. Ví dụ API này **từ chối** `filter[status][in]=` và `filter[status][in]=paid,,fulfilled`, thay vì âm thầm hiểu thành “tất cả” hoặc loại phần tử rỗng.
+Clients must know how empty lists are handled. For example, this API **rejects** `filter[status][in]=` and `filter[status][in]=paid,,fulfilled` rather than silently treating them as "all" or dropping empty elements.
 
-### 3.3. `contains`, `startsWith` và so khớp văn bản
+### 3.3. `contains`, `startsWith`, and Text Matching
 
-`contains=Minh` có thể được hiểu theo nhiều cách: phân biệt chữ hoa/thường, bỏ dấu, chuẩn hóa Unicode, so theo locale hay full-text search theo token. Đây là các **hành vi khác nhau**.
+`contains=Minh` can be interpreted in multiple ways: case-sensitive, accent-folded, Unicode-normalized, locale-collated, or token-based full-text search. These are **distinct behaviors**.
 
-Trong hợp đồng ví dụ:
+In the example contract:
 
-- `displayName[contains]` là **substring match** trên một dạng Unicode được server chuẩn hóa.
-- API phải công bố có phân biệt hoa/thường và dấu tiếng Việt không; không tự mặc định tìm “Minh” sẽ khớp “Mình”.
-- `%` và `_` trong giá trị filter là **ký tự dữ liệu**, không phải wildcard SQL do client điều khiển.
-- Nếu cần tìm kiếm toàn văn theo relevance, stemming hoặc fuzzy matching, nên có tham số `q` hoặc API search riêng với semantics rõ, không tự biến `contains` thành full-text search.
+- `displayName[contains]` is a **substring match** over a server-normalized Unicode form.
+- The API must state whether matching is case-sensitive and diacritic-sensitive; do not assume searching "Minh" matches "Mình."
+- `%` and `_` in filter values are **literal data characters**, not client-controlled SQL wildcards.
+- If full-text search with relevance, stemming, or fuzzy matching is needed, provide a `q` parameter or a dedicated search API with explicit semantics—do not silently turn `contains` into full-text search.
 
-Lựa chọn chuẩn hóa/ngôn ngữ có thể ảnh hưởng kết quả và thứ tự sắp xếp, nên là phần của hợp đồng cần quản lý tương thích.
+Normalization/language choices can affect results and ordering, so they are part of the contract requiring compatibility management.
 
-## 4. Kiểu dữ liệu là điều kiện bắt buộc của phép so sánh
+## 4. Data Types Are a Prerequisite for Comparisons
 
-### 4.1. Danh mục field có thể lọc
+### 4.1. Filterable Field Catalog
 
-| Field công khai | Kiểu/đơn vị | Toán tử cho phép | Ví dụ hợp lệ | Ví dụ không hợp lệ |
+| Public Field | Type / Unit | Allowed Operators | Valid Example | Invalid Example |
 | --- | --- | --- | --- | --- |
-| `status` | enum: `pending`, `paid`, `fulfilled`, `cancelled` | `eq`, `ne`, `in`, `nin` | `paid,fulfilled` cho `in` | `PAID` nếu enum phân biệt hoa/thường |
-| `createdAt` | instant RFC 3339 có offset | `eq`, `gt`, `gte`, `lt`, `lte` | `2026-11-27T09:00:00Z` | `27/11/2026 09:00` |
-| `totalAmount` | decimal không âm, đơn vị VND | `eq`, `gt`, `gte`, `lt`, `lte` | `500000.00` | `500k` |
-| `warehouseId` | chuỗi định danh | `eq`, `in` | `WH-HCM` | `gt=WH-HCM` |
-| `customerId` | chuỗi định danh | `eq` | `cust_872` | `contains=872` theo ví dụ này |
-| `isGift` | boolean | `eq` | `true` hoặc `false` | `1` hoặc `yes` |
-| `orderCode` | string | `eq`, `startsWith` | `WEB-` | pattern regex tùy ý |
-| `tags` | tập chuỗi đã chuẩn hóa | `has` | `priority` | `gt=priority` |
-| `archivedAt` | instant hoặc null | `isNull`, và so sánh thời gian khi không null | `isNull=true` | `eq=null` nếu hợp đồng không cho phép |
+| `status` | enum: `pending`, `paid`, `fulfilled`, `cancelled` | `eq`, `ne`, `in`, `nin` | `paid,fulfilled` for `in` | `PAID` if enum is case-sensitive |
+| `createdAt` | RFC 3339 instant with offset | `eq`, `gt`, `gte`, `lt`, `lte` | `2026-11-27T09:00:00Z` | `27/11/2026 09:00` |
+| `totalAmount` | non-negative decimal, unit VND | `eq`, `gt`, `gte`, `lt`, `lte` | `500000.00` | `500k` |
+| `warehouseId` | identifier string | `eq`, `in` | `WH-HCM` | `gt=WH-HCM` |
+| `customerId` | identifier string | `eq` | `cust_872` | `contains=872` in this example |
+| `isGift` | boolean | `eq` | `true` or `false` | `1` or `yes` |
+| `orderCode` | string | `eq`, `startsWith` | `WEB-` | arbitrary regex pattern |
+| `tags` | normalized string set | `has` | `priority` | `gt=priority` |
+| `archivedAt` | instant or null | `isNull`, and time comparisons when non-null | `isNull=true` | `eq=null` if disallowed by contract |
 
-Không cho client chọn một đường dẫn tùy ý tới các trường nội bộ như `paymentCardNumber`, `internalCost` hay `tenantId`. **Schema của response có thể chứa nhiều trường hơn danh mục field được phép lọc.**
+Never allow clients to specify an arbitrary path to internal fields such as `paymentCardNumber`, `internalCost`, or `tenantId`. **The response schema may contain more fields than the filterable field allowlist.**
 
-### 4.2. Boolean không phải truthy/falsy
+### 4.2. Booleans Are Not Truthy/Falsy
 
-Với `isGift`, quy ước minh họa chỉ nhận **hai chuỗi chính xác** sau khi giải mã URI:
+For `isGift`, the illustrative convention accepts **only two exact strings** after URI decoding:
 
 ```text
 filter[isGift][eq]=true
 filter[isGift][eq]=false
 ```
 
-Không âm thầm coi `"false"` là true vì đó là chuỗi không rỗng trong một số ngôn ngữ lập trình. Không nhận `yes`, `1`, `FALSE` hoặc khoảng trắng nếu hợp đồng chưa nói rõ cách chuẩn hóa.
+Do not silently treat `"false"` as true because it is a non-empty string in some programming languages. Do not accept `yes`, `1`, `FALSE`, or whitespace unless the contract explicitly specifies normalization rules.
 
-Nếu client gửi `filter[isGift][eq]=`, đó là **giá trị rỗng không hợp lệ**, không phải “không lọc”.
+If the client sends `filter[isGift][eq]=`, that is an **invalid empty value**, not "no filter."
 
-### 4.3. Decimal, integer và phép so sánh
+### 4.3. Decimals, Integers, and Comparison
 
-Với tiền, phải xác định:
+For money, specify:
 
-- `totalAmount` là tổng trước hay sau thuế, hoàn tiền, phí vận chuyển, khuyến mại?
-- Đơn vị là VND, đơn vị nhỏ nhất hay cấu trúc `amount/currency`?
-- `500000.00` và `500000` có được coi bằng nhau theo numeric decimal không?
-- Có chấp nhận dấu âm, ký hiệu tiền tệ, dấu phân cách hàng nghìn hoặc số mũ không?
-- Có giới hạn số chữ số, scale, phạm vi không? Chuyển đổi có gây tràn số hoặc mất độ chính xác không?
+- Is `totalAmount` before or after tax, refunds, shipping fees, and promotions?
+- Is the unit VND, minor units, or an `amount/currency` structure?
+- Are `500000.00` and `500000` treated as numerically equal decimals?
+- Are negative signs, currency symbols, thousands separators, or scientific notation accepted?
+- Are there limits on digits, scale, and range? Could conversion overflow or lose precision?
 
-Một chính sách ví dụ: chấp nhận decimal ở dạng số thập phân thông thường, không có dấu phân nhóm hoặc đơn vị trong chuỗi, so theo **giá trị số decimal** thay vì thứ tự từ điển. Nếu API quản lý nhiều loại tiền, phải **quy định currency của phép so sánh**, không cộng/so số tiền ở các currency khác nhau như thể cùng một đơn vị.
+One example policy: accept decimals in standard decimal notation without grouping separators or currency units in the string, comparing by **numeric decimal value** rather than lexicographical order. If the API manages multiple currencies, it must **require or define the currency of comparison** rather than comparing/summing amounts in different currencies as if they shared one unit.
 
-Không so `"1000000" < "500000"` theo chuỗi; lexicographical ordering có thể đưa ra kết quả sai với số.
+Never compare `"1000000" < "500000"` as strings; lexicographical ordering produces wrong numeric results.
 
-### 4.4. Thời gian, timezone và khoảng ngày
+### 4.4. Time, Timezones, and Date Ranges
 
-Muốn lấy đơn được tạo trong **tháng 11/2026 UTC**, dùng khoảng nửa mở:
+To fetch orders created in **November 2026 UTC**, use a half-open interval:
 
 ```text
 createdAt >= 2026-11-01T00:00:00Z
 createdAt <  2026-12-01T00:00:00Z
 ```
 
-Tương ứng:
+Corresponding request:
 
 ```http
 GET /v1/orders?filter%5BcreatedAt%5D%5Bgte%5D=2026-11-01T00%3A00%3A00Z&filter%5BcreatedAt%5D%5Blt%5D=2026-12-01T00%3A00%3A00Z HTTP/1.1
 Host: api.sales.example
 ```
 
-Khoảng `[start, end)` (bao gồm cận đầu, không bao gồm cận cuối) tránh lỗi “23:59:59.999” khi backend có độ phân giải cao hơn millisecond. Nếu yêu cầu “tháng 11 theo giờ Việt Nam”, hai mốc phải được đổi đúng sang instant tương ứng, ví dụ tháng 11 bắt đầu `2026-10-31T17:00:00Z` và tháng 12 bắt đầu `2026-11-30T17:00:00Z`, **không tự lấy hai mốc UTC của tháng 11**.
+The `[start, end)` interval (inclusive start, exclusive end) avoids the "`23:59:59.999`" bug when the backend has sub-millisecond precision. If the requirement is "November in Vietnam time," both endpoints must be converted accurately to their corresponding instants—for instance, November starts at `2026-10-31T17:00:00Z` and December starts at `2026-11-30T17:00:00Z`—**do not use the UTC boundaries of November**.
 
-Một field có kiểu **calendar date** như `businessDate=2026-11-27` khác instant `createdAt=2026-11-27T00:00:00Z`. Ngày lịch không chứa timezone; nếu ánh xạ sang instant phải xác định múi giờ, quy tắc DST và ngày kinh doanh. Contract không nên nhận chuỗi ngày mơ hồ rồi tự dùng timezone của server.
+A **calendar date** field like `businessDate=2026-11-27` differs from an instant `createdAt=2026-11-27T00:00:00Z`. Calendar dates carry no timezone; mapping them to instants requires defining timezone, DST rules, and business-day cutoffs. The contract should not accept an ambiguous date string and silently apply the server's local timezone.
 
-### 4.5. Null, không tồn tại và chuỗi rỗng
+### 4.5. Null, Missing, and Empty Strings
 
-Có ba tình trạng khác nhau:
+Three distinct states exist:
 
 ```json
 {"archivedAt": null}
@@ -248,45 +248,45 @@ Có ba tình trạng khác nhau:
 {"archivedAt": ""}
 ```
 
-Trường `archivedAt` lần lượt **có mặt với null**, **vắng mặt**, **có chuỗi rỗng**. API có thể chuẩn hóa hai tình huống đầu thành cùng trạng thái nếu schema dữ liệu được thiết kế như vậy, nhưng không được mặc định vì JSON và database có thể phân biệt.
+Respectively, `archivedAt` is **present with null**, **absent**, and **present with an empty string**. An API may normalize the first two into the same state if its data schema is designed that way, but this cannot be assumed because JSON and databases can distinguish them.
 
-Trong profile minh họa, đối với field `archivedAt` luôn có trong representation:
+In the illustrative profile, for `archivedAt` which is always present in the representation:
 
-- `isNull=true` chọn đối tượng có giá trị `null`.
-- `isNull=false` chọn đối tượng có giá trị timestamp hợp lệ.
-- `eq=null` không được nhận.
-- `exists` chỉ dành cho những trường có thể thật sự **vắng mặt**, và quy tắc khi field missing phải được công bố riêng.
+- `isNull=true` selects objects whose value is `null`.
+- `isNull=false` selects objects with a valid timestamp.
+- `eq=null` is rejected.
+- `exists` applies only to fields that can genuinely be **absent**, and missing-field rules must be published separately.
 
-Phép so `ne=paid` không mặc định làm các bản ghi `status=null` được chọn, tương tự các phép phủ định theo SQL ba giá trị. **Không suy ra hành vi null của mọi backend từ ký hiệu toán tử**; server phải công bố và chuẩn hóa cách xử lý bất kể lưu ở SQL, NoSQL hay search engine.
+`ne=paid` does not by default select records where `status=null`, matching SQL three-valued logic for negations. **Do not infer null behavior across all backends from operator symbols**; the server must publish and standardize handling regardless of whether storage is SQL, NoSQL, or a search engine.
 
-## 5. Tổ hợp điều kiện: AND, OR, NOT và độ ưu tiên
+## 5. Combining Conditions: AND, OR, NOT, and Precedence
 
-### 5.1. AND giữa các tham số khác nhau
+### 5.1. AND Across Different Parameters
 
-Theo profile GET:
+Under the GET profile:
 
 ```text
 filter[status][eq]=paid
 filter[totalAmount][gte]=500000
 ```
 
-được hiểu là:
+is interpreted as:
 
 ```text
 status = "paid"
 AND totalAmount >= 500000
 ```
 
-Không có ngầm định “OR vì hai tham số xuất hiện cùng cấp” hay “server chọn một trong hai”. Thứ tự tham số trên URL cũng **không làm thay đổi ý nghĩa logic**.
+There is no implicit "OR because two parameters appear at the same level" or "server picks one of the two." Parameter order in the URL **does not change logical meaning**.
 
-### 5.2. OR trong cùng một field thông qua `in`
+### 5.2. OR Within the Same Field via `in`
 
 ```text
 filter[status][in]=paid,fulfilled
 filter[warehouseId][in]=WH-HCM,WH-HN
 ```
 
-có nghĩa:
+means:
 
 ```text
 (status = "paid" OR status = "fulfilled")
@@ -294,43 +294,43 @@ AND
 (warehouseId = "WH-HCM" OR warehouseId = "WH-HN")
 ```
 
-**Không** có nghĩa “đơn paid trong WH-HCM **hoặc** đơn fulfilled trong WH-HN”, bởi hai tập `in` được tổ hợp bằng AND theo từng field.
+It **does not** mean "paid orders in WH-HCM **or** fulfilled orders in WH-HN," because the two `in` sets are combined with AND across distinct fields.
 
-### 5.3. Nhiều điều kiện cho cùng một field
+### 5.3. Multiple Conditions on the Same Field
 
 ```text
 filter[totalAmount][gte]=500000
 filter[totalAmount][lt]=1000000
 ```
 
-được hiểu là:
+is interpreted as:
 
 ```text
 totalAmount >= 500000 AND totalAmount < 1000000
 ```
 
-Nếu gửi hai điều kiện mâu thuẫn như `gte=1000000` và `lt=500000`, một lựa chọn hợp đồng là trả **`200 OK` với danh sách rỗng**, vì biểu thức hợp lệ nhưng không thể thỏa; lựa chọn khác là **`422`** để phản hồi mâu thuẫn logic mà API chủ động kiểm tra. Cần công bố nhất quán; bài này chọn **`200 []` cho phạm vi hợp lệ nhưng không có kết quả**, và **`422` cho cú pháp/giá trị/điều kiện không hợp lệ**.
+If contradictory conditions like `gte=1000000` and `lt=500000` are sent, one contract option is returning **`200 OK` with an empty list**, since the expression is valid though unsatisfiable; another option is **`422`** to report logical contradiction actively checked by the API. Publish one choice consistently; this lesson chooses **`200 []` for valid ranges with no matches**, and **`422` for invalid syntax/values/conditions**.
 
-### 5.4. NOT không thể chỉ là dấu `!` mơ hồ
+### 5.4. NOT Cannot Simply Be an Ambiguous `!` Sign
 
 ```text
 filter[status][nin]=cancelled,failed
 ```
 
-là phép **phủ định thuộc một tập** trong cùng field theo quy ước bài học. Nhưng khi dữ liệu có null, missing hoặc enum mới, cần công bố cách xử lý trường không có giá trị; tránh ngầm chuyển mọi điều kiện NOT thành một phép “không phải X” có hành vi khác trên mỗi storage engine.
+is **negated set membership** on the same field per the lesson convention. When data includes null, missing values, or new enums, publish how missing values behave; avoid silently translating every NOT condition into a "not X" check whose semantics differ across storage engines.
 
-Với biểu thức hỗn hợp:
+For mixed expressions:
 
 ```text
 (status = paid OR status = fulfilled)
 AND NOT (warehouseId = WH-DN OR isGift = true)
 ```
 
-cú pháp GET đơn giản của bài **không đủ để diễn đạt tất cả nhóm NOT/OR**. Không cố ép client ghép chuỗi query dài với dấu ngoặc và hy vọng parser hiểu. Nếu cần, chọn một grammar có cấu trúc rõ.
+the simple GET syntax here **is insufficient to express arbitrary NOT/OR groupings**. Do not force clients to concatenate long query strings with parentheses hoping a parser understands. When needed, adopt an explicit structured grammar.
 
-### 5.5. OR giữa nhiều field: sử dụng filter tree có cấu trúc
+### 5.5. OR Across Multiple Fields: Using a Structured Filter Tree
 
-Một lựa chọn thiết kế cho truy vấn phức tạp là endpoint search:
+One design option for complex queries is a search endpoint:
 
 ```http
 POST /v1/orders/search HTTP/1.1
@@ -358,34 +358,34 @@ Accept: application/json
 }
 ```
 
-Trong profile JSON này:
+In this JSON profile:
 
-- Mỗi node là **`and`**, **`or`**, **`not`** hoặc một điều kiện `field/op/value`; server từ chối node có nhiều loại cùng lúc.
-- `and` đòi tất cả nhánh đúng; `or` đòi ít nhất một nhánh đúng; `not` phủ định **một node**.
-- Cấu trúc cây định nghĩa **độ ưu tiên rõ ràng**, không phụ thuộc vào quy tắc đoán ngầm của dấu ngoặc.
-- Cần giới hạn **độ sâu, số node và tổng số phần tử tập** để tránh truy vấn quá nặng.
-- `value` có kiểu do schema của từng field xác định; ví dụ `totalAmount` dùng decimal string, `createdAt` dùng RFC 3339 instant.
+- Every node is **`and`**, **`or`**, **`not`**, or a `field/op/value` predicate; the server rejects nodes specifying multiple types simultaneously.
+- `and` requires all branches to hold; `or` requires at least one branch to hold; `not` negates **a single node**.
+- The tree structure defines **unambiguous precedence**, independent of implicit parenthesis guessing rules.
+- You must cap **depth, node count, and total set elements** to prevent overly expensive queries.
+- `value` is typed according to each field's schema; for example, `totalAmount` uses a decimal string and `createdAt` uses an RFC 3339 instant.
 
-`POST /search` ở đây dùng làm **truy vấn chỉ đọc về mặt ứng dụng** nhưng vẫn là HTTP `POST`, **không phải phương thức safe theo HTTP** và không được hưởng mặc định cơ chế cache/prefetch của `GET`. Nếu hệ thống muốn dùng một chuẩn query khác như OData, hãy chọn và tài liệu hóa **phiên bản cùng grammar cụ thể**, không pha trộn cú pháp tùy ý.
+`POST /search` here acts as an **application-level read-only query**, yet it remains HTTP `POST`—**not a safe HTTP method**—and does not automatically benefit from `GET` caching/prefetching. If a system adopts another query standard such as OData, select and document the **exact version and grammar subset**, without mixing ad-hoc syntax.
 
-### 5.6. Hạn chế độ phức tạp của cây điều kiện
+### 5.6. Bounding Condition Tree Complexity
 
-Nếu hỗ trợ filter tree, hợp đồng có thể chọn:
+If a filter tree is supported, the contract may enforce:
 
-| Giới hạn minh họa | Giá trị | Mục đích |
+| Illustrative Limit | Value | Purpose |
 | --- | --- | --- |
-| Độ sâu lớn nhất | 4 | Chặn cây logic lồng quá sâu. |
-| Số node điều kiện | 20 | Giới hạn chi phí parse và thực thi. |
-| Số phần tử `in` | 20 | Tránh danh sách rất lớn. |
-| Độ dài chuỗi filter | 200 ký tự/giá trị | Kiểm soát bộ nhớ và truy vấn. |
-| `contains` tối thiểu | 2 ký tự | Giảm truy vấn quá rộng, tùy nghiệp vụ. |
-| Thời gian truy vấn | Có timeout/budget theo endpoint | Tránh làm nghẽn nguồn dữ liệu. |
+| Maximum depth | 4 | Blocks deeply nested logic trees. |
+| Condition node count | 20 | Bounds parsing and execution cost. |
+| `in` element count | 20 | Prevents huge value lists. |
+| Filter string length | 200 chars/value | Controls memory and query cost. |
+| Minimum `contains` length | 2 chars | Reduces overly broad scans, per business rules. |
+| Query duration | Endpoint timeout/budget | Prevents saturating the data source. |
 
-Đây là giới hạn **ví dụ**, không phải các ngưỡng chuẩn. Không nên chỉ đặt maximum URL length mà bỏ qua **chi phí biểu thức**; một filter ngắn với điều kiện full-text/regex không giới hạn cũng có thể rất tốn.
+These are **example limits**, not universal thresholds. Do not merely cap maximum URL length while ignoring **expression cost**; a short filter with unbounded full-text or regex predicates can still be very expensive.
 
-## 6. Lọc trên mảng hoặc đối tượng lồng nhau: “cùng phần tử” hay “phần tử bất kỳ”?
+## 6. Filtering Arrays or Nested Objects: "Same Element" vs. "Any Element"?
 
-Một đơn có hai dòng hàng:
+An order has two line items:
 
 ```json
 {
@@ -397,27 +397,27 @@ Một đơn có hai dòng hàng:
 }
 ```
 
-Yêu cầu:
+Requirement:
 
-> “Tìm đơn **có một dòng hàng** vừa là `SKU-A` **vừa** có `quantity >= 5`.”
+> "Find orders **having a line item** that is both `SKU-A` **and** has `quantity >= 5`."
 
-Nếu API tách hai điều kiện:
+If the API splits the two conditions:
 
 ```text
 items.sku = "SKU-A"
 AND items.quantity >= 5
 ```
 
-và thực hiện mỗi điều kiện theo kiểu “tồn tại bất kỳ phần tử”, nó có thể trả `ord_106` vì **dòng thứ nhất** khớp SKU, **dòng thứ hai** khớp số lượng. Đây là **false positive** vì **không có dòng nào đáp ứng cả hai điều kiện**.
+and evaluates each condition independently as "exists any element," it may return `ord_106` because **the first line** matches the SKU and **the second line** matches the quantity. That is a **false positive** since **no single line item satisfies both conditions**.
 
-Nếu hỗ trợ lọc mảng, hãy phân biệt:
+When supporting array filtering, distinguish:
 
-- **`any` với một predicate chung:** có **ít nhất một phần tử** đáp ứng **toàn bộ** điều kiện.
-- **`all`:** **mọi phần tử** đáp ứng điều kiện; phải nêu kết quả với mảng rỗng.
-- **`none`:** không có phần tử nào đáp ứng.
-- **`has`:** array/set có chứa một giá trị cụ thể.
+- **`any` with a shared predicate:** there exists **at least one element** satisfying **all** conditions together.
+- **`all`:** **every element** satisfies the condition; must state behavior on empty arrays.
+- **`none`:** no element satisfies the condition.
+- **`has`:** the array/set contains a specific value.
 
-Ví dụ filter tree minh họa:
+Illustrative filter tree example:
 
 ```json
 {
@@ -435,35 +435,35 @@ Ví dụ filter tree minh họa:
 }
 ```
 
-Biểu thức trên **không khớp `ord_106`**. Nó sẽ khớp đơn có một phần tử `{"sku":"SKU-A","quantity":5}` hoặc hơn, theo quy tắc đã công bố.
+This expression **does not match `ord_106`**. It matches an order containing an element `{"sku":"SKU-A","quantity":5}` or higher, per published rules.
 
-Đừng mặc định đường dẫn dạng dấu chấm `items.sku` luôn có ngữ nghĩa “cùng phần tử”. JSONPath, SQL JOIN, document database và search index có thể diễn giải khác nhau. **Hợp đồng API phải đứng trên chi tiết backend**, đặc biệt khi thay đổi công nghệ lưu trữ.
+Do not assume dotted paths like `items.sku` always imply "same element" semantics. JSONPath, SQL JOINs, document databases, and search indexes can interpret them differently. **The API contract must stand above backend implementation details**, especially when swapping storage engines.
 
-## 7. Tham số không có, rỗng, trùng hoặc không được hỗ trợ
+## 7. Absent, Empty, Duplicate, or Unsupported Parameters
 
-### 7.1. Bốn tình huống khác nhau
+### 7.1. Four Distinct Cases
 
-| Request | Ý nghĩa theo hợp đồng minh họa |
+| Request | Meaning Under Illustrative Contract |
 | --- | --- |
-| `GET /v1/orders` | Không có bộ lọc tùy chọn; trả tập đơn **được phép xem** theo default. |
-| `GET /v1/orders?filter[status][eq]=paid` | Lọc chính xác trạng thái `paid`. |
-| `GET /v1/orders?filter[status][eq]=` | **Lỗi validation**; không coi như không lọc. |
-| `GET /v1/orders?filter[unknown][eq]=x` | **Lỗi field không hỗ trợ**; không tự bỏ qua. |
+| `GET /v1/orders` | No optional filter; returns **authorized** orders per default. |
+| `GET /v1/orders?filter[status][eq]=paid` | Filters strictly for `paid` status. |
+| `GET /v1/orders?filter[status][eq]=` | **Validation error**; not treated as unfiltered. |
+| `GET /v1/orders?filter[unknown][eq]=x` | **Unsupported field error**; not silently ignored. |
 
-Tại sao không âm thầm bỏ qua filter sai? Vì người gọi có thể tin kết quả đã bị giới hạn nhưng server thực tế **trả một tập rộng hơn**, gây lỗi hiển thị, xử lý nhầm tài nguyên hoặc lộ dữ liệu nếu phân quyền cũng sai.
+Why not silently ignore an invalid filter? Because the caller may assume results were narrowed while the server actually **returns a broader set**, causing display bugs, acting on the wrong records, or leaking data if authorization is also flawed.
 
-### 7.2. Duplicate query parameters
+### 7.2. Duplicate Query Parameters
 
 ```http
 GET /v1/orders?filter[status][eq]=paid&filter[status][eq]=cancelled HTTP/1.1
 Host: api.sales.example
 ```
 
-Trong profile ví dụ, đây là **lỗi duplicate condition key**. Không có quy tắc HTTP mặc định rằng hai key như vậy là `paid OR cancelled`, `paid AND cancelled` hoặc “chọn giá trị cuối”. Gateway, framework và backend cần **cùng một cách giải mã** và test những request có key lặp.
+In the example profile, this is a **duplicate condition key error**. HTTP has no default rule that two such keys mean `paid OR cancelled`, `paid AND cancelled`, or "last value wins." Gateway, framework, and backend must **decode identically** and have tests for repeated keys.
 
-Nếu muốn hỗ trợ nhiều giá trị cho một trường, dùng toán tử `in` với danh sách hợp lệ; không trộn với lặp key để tránh hành vi không đồng nhất.
+To filter for multiple values on a field, use `in` with a valid list; do not mix `in` with duplicate keys to avoid inconsistent behavior.
 
-### 7.3. Unknown operator và kiểu giá trị sai
+### 7.3. Unknown Operators and Wrong Value Types
 
 ```text
 filter[createdAt][after]=2026-11-01
@@ -471,16 +471,16 @@ filter[totalAmount][gte]=five-hundred
 filter[status][gt]=paid
 ```
 
-Cả ba có thể bị từ chối: `after` không nằm trong vocabulary toán tử của profile, `five-hundred` không phải decimal hợp lệ, và `gt` không được phép với enum `status`. API nên trả **mã lỗi ổn định** và **đường dẫn field/operator** cho máy xử lý, thay vì `200 []` khiến caller tưởng “không có đơn phù hợp”.
+All three can be rejected: `after` is not in the profile's operator vocabulary, `five-hundred` is not a valid decimal, and `gt` is disallowed on enum `status`. The API should return a **stable error code** and **field/operator path** for machine handling, rather than `200 []` which misleads the caller into thinking "no matching orders exist."
 
-### 7.4. Điều kiện hợp lệ nhưng không có kết quả
+### 7.4. Valid Conditions with Zero Matches
 
 ```http
 GET /v1/orders?filter[status][eq]=paid&filter[totalAmount][gte]=999999999 HTTP/1.1
 Host: api.sales.example
 ```
 
-Nếu dữ liệu không có đơn thỏa điều kiện, phản hồi phù hợp là `200 OK` với danh sách rỗng theo schema collection:
+If no records satisfy the condition, the appropriate response is `200 OK` with an empty list matching the collection schema:
 
 ```json
 {
@@ -492,23 +492,23 @@ Nếu dữ liệu không có đơn thỏa điều kiện, phản hồi phù hợ
 }
 ```
 
-**Không tự trả `404 Not Found` chỉ vì tập kết quả sau lọc rỗng**. `404` phù hợp hơn khi tài nguyên đích không tồn tại/không được công bố; collection tồn tại nhưng truy vấn cho không kết quả là tình huống bình thường.
+**Never return `404 Not Found` solely because the filtered result set is empty**. `404` is appropriate when the target resource does not exist or is undisclosed; an existing collection yielding zero matches for a query is normal.
 
-## 8. Filter phải thống nhất với sort và pagination
+## 8. Filters Must Align with Sorting and Pagination
 
-Lọc chỉ xác định **những phần tử được chọn**; để các trang nhất quán, API còn cần xác định **thứ tự** và **ranh giới trang**.
+Filtering only determines **which elements are selected**; for consistent pages, the API must also define **ordering** and **page boundaries**.
 
-### 8.1. Thứ tự ổn định và tie-breaker
+### 8.1. Stable Ordering and Tie-Breakers
 
-Nếu sort chỉ dùng `createdAt desc`, hai đơn cùng timestamp có thể đổi chỗ giữa các lần gọi. Với cursor pagination, nên thêm khóa duy nhất như `id desc`:
+If sorting uses only `createdAt desc`, two orders sharing the same timestamp can swap positions across calls. With cursor pagination, append a unique key such as `id desc`:
 
 ```text
 ORDER BY createdAt DESC, id DESC
 ```
 
-`createdAt` phải có ý nghĩa và kiểu thời gian rõ; `id` là tie-breaker ổn định. Thứ tự trong SQL chỉ là **cách triển khai gợi ý**, không phải API cho phép client tự gửi SQL.
+`createdAt` must have clear semantics and time type; `id` is a stable tie-breaker. SQL ordering here is merely an **illustrative implementation**, not permission for clients to submit raw SQL.
 
-Ví dụ:
+Example:
 
 ```http
 GET /v1/orders?filter%5Bstatus%5D%5Beq%5D=paid&sort=-createdAt,-id&pageSize=2 HTTP/1.1
@@ -536,11 +536,11 @@ Cache-Control: private, no-store
 }
 ```
 
-Kết quả minh họa chỉ dựa trên tập dữ liệu nhỏ ở đầu bài. Trong tập thực lớn hơn, `nextCursor` có thể là opaque token thể hiện vị trí sau phần tử cuối. API cần công bố `pageSize` tối đa, sort mặc định và những trường được phép sort.
+The illustrative result is based solely on the small dataset at the start of the lesson. On larger sets, `nextCursor` can be an opaque token representing the position after the last item. The API must publish the max `pageSize`, default sort, and sortable fields.
 
-### 8.2. Cursor phải gắn với bộ lọc và sắp xếp
+### 8.2. Cursors Must Be Bound to Filters and Sort
 
-Giả sử client truy vấn trang đầu với:
+Suppose a client fetches page 1 with:
 
 ```text
 filter[status][eq]=paid
@@ -548,35 +548,35 @@ sort=-createdAt,-id
 pageSize=50
 ```
 
-Sau đó dùng `nextCursor` nhưng đổi filter thành `status=cancelled`. Cursor từ tập `paid` **không được tùy tiện tái sử dụng** cho tập `cancelled`. Provider có thể:
+Then sends `nextCursor` while changing the filter to `status=cancelled`. A cursor from the `paid` set **must not be arbitrarily reused** on the `cancelled` set. The provider can:
 
-- Gói **filter chuẩn hóa, sort, tenant và snapshot/version cần thiết** vào token có cơ chế chống giả mạo/phân quyền phù hợp; hoặc
-- Lưu trạng thái cursor phía server và liên kết nó với request ban đầu.
+- Embed **normalized filter, sort, tenant, and necessary snapshot/version** inside a tamper-resistant, scope-checked token; or
+- Store cursor state server-side and link it to the original request.
 
-Khi mismatch, nên trả lỗi có mã rõ như `CURSOR_FILTER_MISMATCH` hoặc `INVALID_CURSOR` theo hợp đồng, không đưa client tới một vị trí bất kỳ trong tập mới. Không để caller sửa token cursor để vượt scope quyền.
+On mismatch, return a clear error code such as `CURSOR_FILTER_MISMATCH` or `INVALID_CURSOR` per contract, rather than jumping to an arbitrary position in the new set. Never let callers tamper with cursor tokens to bypass permission scopes.
 
-### 8.3. Cập nhật đồng thời có thể làm thay đổi tập kết quả
+### 8.3. Concurrent Updates Can Alter the Result Set
 
-`sort=-createdAt,-id` và cursor đúng không tự tạo **snapshot cố định**. Nếu giữa hai trang, một đơn chuyển `pending → paid` hoặc bị xóa, tập lọc đã thay đổi. Tùy mô hình nhất quán, kết quả có thể không giống một báo cáo ở một thời điểm duy nhất.
+`sort=-createdAt,-id` and a valid cursor do not by themselves create a **fixed snapshot**. If between two pages an order transitions `pending → paid` or is deleted, the filtered set has changed. Depending on the consistency model, results may differ from a point-in-time report.
 
-Hợp đồng phải chọn:
+The contract must choose:
 
-1. **Live pagination:** mỗi trang dựa vào trạng thái hiện tại, có thể xuất hiện khác biệt khi dữ liệu biến đổi; nêu giới hạn rõ.
-2. **Snapshot pagination:** gắn truy vấn với snapshot/transaction hoặc phiên bản đọc trong thời hạn công bố để các trang cùng nhìn một tập nhất quán, có chi phí lưu trữ/tính toán.
+1. **Live pagination:** each page reads current state, so discrepancies can arise while data mutates; state limitations clearly.
+2. **Snapshot pagination:** binds the query to a snapshot/transaction or read version for a published TTL so pages observe a consistent set, with associated storage/compute costs.
 
-Nếu nghiệp vụ cần đối soát tài chính, tính tất cả đơn đúng một lần, nên cân nhắc snapshot/export job hoặc endpoint được thiết kế cho tính nhất quán thay vì cho rằng mọi API cursor đều ổn định tuyệt đối.
+If the business requires financial reconciliation counting every order exactly once, consider a snapshot/export job or an endpoint designed for consistency rather than assuming all cursor APIs are strictly invariant.
 
-### 8.4. Total count có thể tốn kém hoặc không chính xác tức thời
+### 8.4. Total Count Can Be Expensive or Not Immediately Accurate
 
-`totalCount` khi có filter phức tạp có thể đòi một truy vấn đếm tốn tài nguyên, đặc biệt với dữ liệu lớn hoặc search index eventual consistency. API nên quy định nó là **exact, approximate, optional hay không hỗ trợ**. Đừng trả `totalCount=1000` như chính xác nếu chỉ là ước lượng.
+`totalCount` under complex filters can require a costly count query, especially on large datasets or eventually consistent search indexes. The API should specify whether it is **exact, approximate, optional, or unsupported**. Never present `totalCount=1000` as exact when it is only an estimate.
 
-Số trang kiểu offset cũng có thể thay đổi khi có insert/delete trước vị trí offset. Với collection lớn và thứ tự ổn định, **keyset/cursor pagination** thường phù hợp hơn cho duyệt tiếp, nhưng phải đánh giá nhu cầu nhảy trang, truy cập ngẫu nhiên và mô hình dữ liệu.
+Offset page numbers can also shift when inserts/deletes occur before the offset position. For large collections with stable ordering, **keyset/cursor pagination** is often better suited for sequential traversal, though you must evaluate page-jumping needs, random access, and data models.
 
-## 9. Bộ lọc và bảo mật: dữ liệu hợp lệ không có nghĩa truy cập hợp lệ
+## 9. Filters and Security: Valid Data Does Not Imply Valid Access
 
-### 9.1. Mọi truy vấn đều phải bị giới hạn bởi quyền server xác minh
+### 9.1. Every Query Must Be Bounded by Server-Verified Permissions
 
-Giả sử người dùng thuộc tenant `tenant-A` gửi:
+Suppose a user in `tenant-A` sends:
 
 ```http
 GET /v1/orders?filter%5BtenantId%5D%5Beq%5D=tenant-B HTTP/1.1
@@ -584,91 +584,91 @@ Host: api.sales.example
 Authorization: Bearer <access-token>
 ```
 
-Nếu API không hỗ trợ lọc `tenantId` công khai, cần từ chối field đó; dù hỗ trợ ở nội bộ, server **không được tin giá trị tenantId do caller gửi làm nguồn phân quyền**. Scope tài nguyên phải xuất phát từ thông tin xác thực và quy tắc authorization:
+If the API does not support public filtering on `tenantId`, reject that field; even if supported internally, the server **must never trust a caller-supplied `tenantId` as the source of authorization**. Resource scope must come from verified identity and authorization rules:
 
 ```text
 authorizedScope(caller)
 AND validatedClientFilters
 ```
 
-Không được để filter phức tạp với OR/NOT làm **vô hiệu hóa** điều kiện scope:
+Never allow complex OR/NOT filters to **override** the scope predicate:
 
 ```text
-SAI (do precedence):
+WRONG (due to precedence):
 tenant = A AND status = paid OR status = fulfilled
 
-ĐÚNG:
+CORRECT:
 tenant = A AND (status = paid OR status = fulfilled)
 ```
 
-Với bản SQL tương đương, phép nhóm điều kiện phải giữ đúng để không trả đơn `fulfilled` của tenant khác. Scope quyền phải được áp dụng ở mọi đường thực thi, kể cả truy vấn search JSON, count, export, cache và cursor.
+In the equivalent SQL, grouping must be preserved so `fulfilled` orders from other tenants are not returned. Permission scope must be enforced across every execution path, including JSON search queries, counts, exports, caches, and cursors.
 
-### 9.2. Không cho client chèn SQL hoặc tên cột bất kỳ
+### 9.2. Never Let Clients Inject SQL or Arbitrary Column Names
 
 Anti-pattern:
 
 ```javascript
-// Minh họa nguy hiểm: nối thẳng field/operator/value vào SQL
+// Dangerous illustration: directly concatenating field/operator/value into SQL
 const sql = "SELECT * FROM orders WHERE " +
   req.query.field + " " + req.query.operator + " '" + req.query.value + "'";
 ```
 
-Thiết kế đúng là **parse rồi validate thành cấu trúc trung gian có kiểu** và ánh xạ tên field/toán tử từ allowlist; giá trị được truyền bằng **parameter binding**. Không chỉ dựa vào parameterization của value nếu tên cột và toán tử vẫn được nối từ input không kiểm soát.
+The proper design is to **parse and validate into a typed intermediate structure**, map field/operator names from an allowlist, and pass values via **parameter binding**. Parameterizing values alone is insufficient if column names and operators are still concatenated from untrusted input.
 
-Ví dụ **mang tính khái niệm**:
+**Conceptual** example:
 
 ```text
 Input: filter[totalAmount][gte]=500000
 Validate field: totalAmount -> orders.total_amount (allowlist)
 Validate operator: gte -> >= (allowlist)
 Parse value: Decimal("500000")
-Authorization: tenant từ verified identity
+Authorization: tenant from verified identity
 Parameterized predicate:
   WHERE tenant_id = :authorizedTenant
     AND total_amount >= :minimumAmount
 ```
 
-Không cho client truy cập mọi thuộc tính của database thông qua đường dẫn `filter[anything]`. Những field nhạy cảm có thể được phép hiển thị ở một vai trò nhưng không được phép lọc vì chúng tạo nguy cơ suy luận thông tin nhờ kết quả rỗng/số lượng.
+Never expose every database column via `filter[anything]`. Sensitive fields may be visible to certain roles yet forbidden as filters because empty/count responses can leak information via inference.
 
-### 9.3. Chi phí truy vấn là một ranh giới bảo mật
+### 9.3. Query Cost Is a Security Boundary
 
-`contains` trên chuỗi dài, wildcard đầu, regex tùy ý, OR quá nhiều nhánh, `in` hàng nghìn giá trị hoặc sort trên cột không có index có thể tốn CPU/I/O và gây từ chối dịch vụ.
+`contains` on long strings, leading wildcards, arbitrary regexes, excessive OR branches, `in` lists with thousands of items, or sorting on unindexed columns can exhaust CPU/I/O and cause denial of service.
 
-Nên có:
+Include:
 
-- Allowlist field và operator theo endpoint/role.
-- Giới hạn `pageSize`, độ dài URL, số filter, kích thước `in`, độ sâu cây và tổng số node.
-- Timeout, ngân sách thực thi, rate limit và giám sát truy vấn chậm.
-- Index thích hợp cho những filter + sort phổ biến; không hứa mọi tổ hợp đều có cùng độ trễ.
-- Chính sách hạn chế full scan/export, đặc biệt cho caller đa tenant.
+- Per-endpoint and per-role field/operator allowlists.
+- Limits on `pageSize`, URL length, filter count, `in` list size, tree depth, and total nodes.
+- Timeouts, execution budgets, rate limits, and slow-query monitoring.
+- Appropriate indexes for common filter + sort combinations; do not promise uniform latency for every combination.
+- Policies curbing full scans/exports, especially for multi-tenant callers.
 
-URL query có thể xuất hiện trong access log, lịch sử trình duyệt và hệ thống analytics. **Không gửi token, thông tin định danh nhạy cảm hoặc bí mật dưới dạng filter trong URL** nếu không có biện pháp kiểm soát thích hợp. Dùng POST body cho truy vấn nhạy cảm có thể giảm một số kênh lộ URL, nhưng **không tự bảo đảm riêng tư**: log body, quyền truy cập và lưu giữ vẫn cần kiểm soát.
+URL queries can end up in access logs, browser histories, and analytics systems. **Do not send tokens, sensitive identifiers, or secrets as URL filters** without proper controls. Using a POST body for sensitive queries can reduce URL exposure channels, though it **does not automatically ensure privacy**: body logging, access control, and retention still require governance.
 
-## 10. Tách các bước: parse, kiểm tra, biên dịch và thực thi
+## 10. Separating Steps: Parse, Validate, Compile, and Execute
 
-Một pipeline có thể được thiết kế:
+A pipeline can be designed as follows:
 
 ```mermaid
 flowchart TD
     A["GET /v1/orders?..."]
-    B["Giải mã URI & parse<br/>query keys/values"]
-    C{"Cú pháp và key<br/>có đúng profile?"}
+    B["URI decode & parse<br/>query keys/values"]
+    C{"Do syntax and keys<br/>match profile?"}
     D["400 / 422<br/>Invalid filter syntax"]
     E["Validate allowlist<br/>field, operator, type"]
-    F{"Giá trị/độ phức tạp<br/>có hợp lệ?"}
+    F{"Are values/complexity<br/>valid?"}
     G["400 / 422<br/>Invalid filter value"]
-    H["Xây AST có kiểu<br/>AND / IN / comparison"]
-    I["Gắn authorization scope<br/>và sort/page policy"]
-    J["Biên dịch predicate có tham số<br/>và thực thi có budget"]
-    K["Response collection + cursor<br/>hoặc lỗi có mã ổn định"]
+    H["Build typed AST<br/>AND / IN / comparison"]
+    I["Attach authorization scope<br/>and sort/page policy"]
+    J["Compile parameterized predicate<br/>and execute within budget"]
+    K["Collection response + cursor<br/>or stable error code"]
     A --> B --> C
-    C -->|"Không"| D
-    C -->|"Có"| E --> F
-    F -->|"Không"| G
-    F -->|"Có"| H --> I --> J --> K
+    C -->|"No"| D
+    C -->|"Yes"| E --> F
+    F -->|"No"| G
+    F -->|"Yes"| H --> I --> J --> K
 ```
 
-Trong pipeline này, **AST** (*abstract syntax tree*) là mô hình biểu thức đã parse và chuẩn hóa trước khi dịch sang câu lệnh của database/search engine. Ví dụ:
+In this pipeline, the **AST** (*abstract syntax tree*) is the parsed, normalized expression model before translation into database/search-engine commands. Example:
 
 ```json
 {
@@ -680,11 +680,11 @@ Trong pipeline này, **AST** (*abstract syntax tree*) là mô hình biểu thứ
 }
 ```
 
-AST là **mô hình nội bộ minh họa**, không nhất thiết xuất hiện trong response. Tầng biên dịch cần giữ đúng toán tử và null semantics kể cả khi triển khai từ SQL sang document database hoặc search index.
+The AST is an **illustrative internal model** and need not appear in responses. The compilation layer must preserve operator and null semantics even when migrating between SQL, document databases, or search indexes.
 
-### 10.1. Đừng để lỗi parser bị biến thành truy vấn “lấy tất cả”
+### 10.1. Never Turn a Parser Error into an "Unfiltered All" Query
 
-Sai:
+Wrong:
 
 ```text
 try parse filter
@@ -693,17 +693,17 @@ catch:
 execute GET /orders (unfiltered)
 ```
 
-Nếu caller truyền filter vì muốn giới hạn đơn hàng, lỗi parse mà bị bỏ qua có thể tạo một truy vấn rộng không mong muốn. Đúng hơn là **fail fast** với lỗi có cấu trúc, không áp dụng filter một phần nếu toàn bộ biểu thức cần được xử lý như một đơn vị.
+If a caller supplied a filter intending to narrow orders, swallowing a parse error produces an unexpectedly broad result set. Instead, **fail fast** with a structured error; never apply a partial filter when the full expression is meant to be evaluated as a unit.
 
-### 10.2. Những điều kiện mâu thuẫn với authorization
+### 10.2. Conditions Conflicting with Authorization
 
-Không chỉ apply authorization trên kết quả sau khi lấy toàn bộ dữ liệu về bộ nhớ: điều này có thể tạo truy vấn rất rộng, tốn tài nguyên hoặc lộ dữ liệu qua logging. Phải áp scope ở tầng truy vấn/nguồn dữ liệu đáng tin và kiểm thử các trường hợp OR/NOT, nested array, aggregation, count, page cursor.
+Do not apply authorization only in memory after fetching everything: that can trigger huge queries, waste resources, or leak data via logs. Enforce scope at the query/authoritative data layer and test OR/NOT combinations, nested arrays, aggregations, counts, and page cursors.
 
-## 11. Hợp đồng lỗi khi bộ lọc không hợp lệ
+## 11. Error Contract for Invalid Filters
 
-Một API có thể chọn `400 Bad Request` cho cú pháp query không hợp lệ và `422 Unprocessable Content` cho giá trị/điều kiện đúng cú pháp nhưng không được phép theo profile. Đây là **quy ước của API ví dụ**; một số API chọn `400` cho cả hai. Điều quan trọng là mapping nhất quán, có mã lỗi và path để consumer sửa request.
+An API may choose `400 Bad Request` for invalid query syntax and `422 Unprocessable Content` for syntactically valid values/conditions disallowed by the profile. This is **an example API convention**; some APIs use `400` for both. What matters is consistent mapping, with error codes and paths so consumers can fix requests.
 
-Ví dụ sai kiểu:
+Type mismatch example:
 
 ```http
 GET /v1/orders?filter%5BtotalAmount%5D%5Bgte%5D=abc HTTP/1.1
@@ -720,91 +720,91 @@ Cache-Control: no-store
 
 {
   "type": "https://api.sales.example/problems/invalid-filter",
-  "title": "Bộ lọc không hợp lệ",
+  "title": "Invalid filter",
   "status": 422,
   "code": "INVALID_FILTER_VALUE",
   "invalidParams": [
     {
       "name": "filter[totalAmount][gte]",
-      "reason": "Giá trị phải là decimal hợp lệ.",
+      "reason": "Value must be a valid decimal.",
       "expectedType": "decimal"
     }
   ]
 }
 ```
 
-Đây là ví dụ **Problem Details (RFC 9457)**; `code`, `invalidParams`, `name`, `reason` và `expectedType` là trường mở rộng do API định nghĩa. Consumer nên xử lý theo `code` và cấu trúc đã công bố, **không parse chuỗi `reason` bằng tiếng Việt**.
+This is an example of **Problem Details (RFC 9457)**; `code`, `invalidParams`, `name`, `reason`, and `expectedType` are API-defined extension members. Consumers should branch on `code` and published structure, **not parse human-readable `reason` strings**.
 
-### 11.1. Danh mục lỗi cần phân biệt
+### 11.1. Error Taxonomy to Distinguish
 
-| Mã ứng dụng minh họa | Tình huống | Hướng xử lý của client |
+| Illustrative Application Code | Scenario | Client Remediation |
 | --- | --- | --- |
-| `INVALID_FILTER_SYNTAX` | Tên tham số/grammar sai hoặc ngoặc không cân bằng | Sửa cách serialize query. |
-| `UNKNOWN_FILTER_FIELD` | Field không có trong allowlist | Sửa tên hoặc nâng cấp contract. |
-| `UNSUPPORTED_FILTER_OPERATOR` | Toán tử không được field hỗ trợ | Chọn toán tử hợp lệ theo tài liệu. |
-| `INVALID_FILTER_VALUE` | Giá trị sai kiểu, enum lạ, timestamp không hợp lệ | Sửa giá trị trước khi gửi lại. |
-| `DUPLICATE_FILTER_KEY` | Cùng field+operator xuất hiện lặp | Dùng `in` hoặc một biểu thức hợp lệ. |
-| `FILTER_TOO_COMPLEX` | Quá giới hạn node/độ sâu/`in` | Đơn giản hóa query hoặc dùng export workflow. |
-| `INVALID_DATE_RANGE` | Khoảng không hợp lệ theo chính sách | Điều chỉnh cận; phân biệt khoảng rỗng hợp lệ nếu contract cho phép. |
-| `INVALID_CURSOR` | Cursor bị hỏng/hết hạn/sai scope | Bắt đầu lại truy vấn hoặc tải cursor mới. |
-| `CURSOR_FILTER_MISMATCH` | Thay filter/sort khi dùng cursor cũ | Gửi lại đúng filter hoặc bắt đầu từ trang đầu. |
+| `INVALID_FILTER_SYNTAX` | Malformed parameter name/grammar or unbalanced brackets | Fix query serialization. |
+| `UNKNOWN_FILTER_FIELD` | Field not in allowlist | Fix field name or upgrade contract. |
+| `UNSUPPORTED_FILTER_OPERATOR` | Operator not supported for field | Pick a documented valid operator. |
+| `INVALID_FILTER_VALUE` | Wrong value type, unknown enum, invalid timestamp | Fix value before resending. |
+| `DUPLICATE_FILTER_KEY` | Same field+operator repeated | Use `in` or a single valid expression. |
+| `FILTER_TOO_COMPLEX` | Exceeds node/depth/`in` limits | Simplify query or use export workflow. |
+| `INVALID_DATE_RANGE` | Range invalid per policy | Adjust bounds; distinguish valid empty ranges if permitted. |
+| `INVALID_CURSOR` | Corrupted/expired/wrong-scope cursor | Restart query or fetch a fresh cursor. |
+| `CURSOR_FILTER_MISMATCH` | Changed filter/sort while reusing old cursor | Resend matching filter or restart from page 1. |
 
-HTTP status và error code phải **được ghi vào tài liệu hợp đồng**. Không trả stack trace, SQL, tên bảng hoặc chi tiết tenant khác để giải thích lỗi filter; phần chi tiết hỗ trợ có thể tra bằng request ID theo phân quyền.
+HTTP statuses and error codes must be **documented in the contract**. Never return stack traces, SQL, table names, or other tenants' details to explain filter errors; support diagnostics can be looked up by authorized staff via request ID.
 
-### 11.2. Unknown field không được bỏ qua rồi trả 200
+### 11.2. Unknown Fields Must Not Be Ignored with a 200
 
 ```text
-filter[sttaus][eq]=paid   # sai chính tả
+filter[sttaus][eq]=paid   # typo
 ```
 
-Nếu server không nhận ra `sttaus`, kết quả “trả tất cả đơn” là nguy hiểm. Với profile strict, phải trả `UNKNOWN_FILTER_FIELD`, không xem lỗi chính tả là tham số tùy chọn vô hại. Đặc biệt với hệ thống báo cáo, client có thể dùng kết quả để tính tổng tiền hoặc tự động xuất dữ liệu.
+If the server does not recognize `sttaus`, "returning all orders" is dangerous. Under a strict profile, return `UNKNOWN_FILTER_FIELD` rather than treating typos as harmless optional parameters. Especially in reporting systems, clients might sum amounts or automatically export the returned set.
 
-## 12. Thể hiện hợp đồng trong OpenAPI và tài liệu
+## 12. Representing the Contract in OpenAPI and Documentation
 
-Không phải mọi công cụ OpenAPI đều biểu diễn tốt grammar query **lồng ngoặc tùy ý**. Với profile GET giới hạn, có thể khai báo **từng tham số cụ thể** thay vì dựa vào một object mơ hồ.
+Not all OpenAPI tools handle **arbitrarily nested bracketed** query grammars well. For a bounded GET profile, you can declare **each concrete parameter** instead of relying on a vague object.
 
-Ví dụ OpenAPI 3.1 rút gọn:
+Abbreviated OpenAPI 3.1 example:
 
 ```yaml
 paths:
   /v1/orders:
     get:
-      summary: Liệt kê đơn hàng theo bộ lọc được hỗ trợ
+      summary: List orders by supported filters
       parameters:
         - in: query
           name: filter[status][in]
           required: false
           description: >
-            Danh sách enum phân tách bằng dấu phẩy; OR trong cùng field.
-            Ví dụ: paid,fulfilled. Không nhận phần tử rỗng.
+            Comma-separated enum list; OR within the same field.
+            Example: paid,fulfilled. Empty elements are rejected.
           schema:
             type: string
             pattern: '^(pending|paid|fulfilled|cancelled)(,(pending|paid|fulfilled|cancelled))*$'
         - in: query
           name: filter[createdAt][gte]
           required: false
-          description: Cận thời gian bắt đầu, bao gồm; RFC 3339 instant.
+          description: Start time bound, inclusive; RFC 3339 instant.
           schema:
             type: string
             format: date-time
         - in: query
           name: filter[createdAt][lt]
           required: false
-          description: Cận thời gian kết thúc, không bao gồm; RFC 3339 instant.
+          description: End time bound, exclusive; RFC 3339 instant.
           schema:
             type: string
             format: date-time
         - in: query
           name: filter[totalAmount][gte]
           required: false
-          description: Decimal VND; so theo giá trị số.
+          description: VND decimal; compared numerically.
           schema:
             type: string
             pattern: '^[0-9]+([.][0-9]{1,2})?$'
         - in: query
           name: sort
           required: false
-          description: Ví dụ -createdAt,-id; field được phép do API công bố.
+          description: Example -createdAt,-id; allowed fields published by API.
           schema:
             type: string
         - in: query
@@ -816,16 +816,16 @@ paths:
             maximum: 100
       responses:
         '200':
-          description: Collection với phân trang.
+          description: Paginated collection.
         '400':
-          description: Cú pháp bộ lọc không hợp lệ.
+          description: Invalid filter syntax.
         '422':
-          description: Giá trị hoặc toán tử bộ lọc không hợp lệ.
+          description: Invalid filter value or operator.
 ```
 
-Đoạn trên chỉ khai báo **một phần các filter** đã ví dụ trong bài. Để xuất bản endpoint hoàn chỉnh, phải bổ sung mọi tham số hỗ trợ, response schema, Problem Details, bảo mật, pagination, giới hạn độ dài và các quy tắc tổ hợp. **Tên tham số có `[`/`]` phải được client percent-encode khi tạo URI**; các tool code generation cần được kiểm thử với tên query như vậy.
+The snippet above declares only **a subset of the filters** illustrated in this lesson. For production publication, add all supported parameters, response schemas, Problem Details, security, pagination, length limits, and composition rules. **Parameter names containing `[`/`]` must be percent-encoded by clients when constructing URIs**; code generation tools must be tested against such query names.
 
-### 12.1. Dữ liệu mẫu dùng để thử bằng cURL
+### 12.1. Sample Request for Testing with cURL
 
 ```bash
 curl --get 'https://api.sales.example/v1/orders' \
@@ -837,189 +837,189 @@ curl --get 'https://api.sales.example/v1/orders' \
   --data-urlencode 'filter[totalAmount][gte]=500000'
 ```
 
-`--data-urlencode` kết hợp `--get` giúp truyền các query value có dấu hai chấm và key có ngoặc mà không nối URL thủ công. Đây chỉ là ví dụ; host và token không thực.
+`--data-urlencode` combined with `--get` safely transmits query values with colons and bracketed keys without manual URL concatenation. This is only an example; the host and token are non-real.
 
-### 12.2. Tài liệu prose vẫn cần thiết
+### 12.2. Prose Documentation Remains Essential
 
-JSON Schema/OpenAPI có thể xác minh **kiểu, enum, pattern** của từng tham số, nhưng không tự nói hết:
+JSON Schema/OpenAPI can validate **type, enum, and pattern** for individual parameters, yet cannot fully express:
 
-- AND/OR giữa các tham số khác nhau và nhiều toán tử trên cùng field.
-- Cách xử lý null và missing, string collation, case sensitivity, timezone.
-- Giới hạn complexity, quyền truy cập, tính nhất quán với cursor.
-- Chi phí truy vấn, tổng đếm chính xác hay ước lượng.
-- Hành vi khi filter hợp lệ cho tập rỗng và khi client gửi filter sai.
+- AND/OR across different parameters and multiple operators on one field.
+- Null and missing handling, string collation, case sensitivity, and timezones.
+- Complexity limits, authorization, and cursor consistency.
+- Query costs and whether total counts are exact or estimated.
+- Behavior when valid filters produce empty sets vs. when invalid filters are sent.
 
-Hãy viết ví dụ kết quả mong đợi trên tập dữ liệu nhỏ và bổ sung contract test tương ứng.
+Include expected-result examples over a small dataset and corresponding contract tests.
 
-## 13. Tương thích khi thêm toán tử hoặc đổi ngữ nghĩa
+## 13. Compatibility When Adding Operators or Changing Semantics
 
-### 13.1. Thêm hỗ trợ có thể thuận lợi nhưng không luôn an toàn
+### 13.1. Adding Capabilities Can Be Smooth, Yet Not Always Safe
 
-Ví dụ server v1 chỉ nhận `eq` và `in` trên `status`, server v2 thêm `nin`. Nếu consumer cũ không gửi toán tử mới, đó thường là mở rộng không phá vỡ. Nhưng **đổi mặc định** từ “AND giữa các field” sang “OR” là thay đổi hành vi lớn, dù tên parameter không đổi.
+Suppose server v1 accepts only `eq` and `in` on `status`, and v2 adds `nin`. If older consumers do not send the new operator, that is usually a non-breaking extension. However, **changing the default** from "AND across fields" to "OR" is a major behavioral change, even if parameter names remain identical.
 
-Một số thay đổi cần đánh giá cẩn thận:
+Changes requiring careful evaluation:
 
-| Thay đổi | Nguy cơ tương thích | Hướng xử lý |
+| Change | Compatibility Risk | Mitigation |
 | --- | --- | --- |
-| Thêm field cho phép lọc | Thường ít ảnh hưởng client không dùng field mới | Công bố semantics, quyền và chi phí truy vấn. |
-| Thêm toán tử mới | Thường ít ảnh hưởng nếu key cũ không đổi | Khóa syntax và giới hạn theo field. |
-| `gte` chuyển thành `gt` | **Breaking**: thay tập kết quả ở ranh giới | Không đổi nghĩa toán tử cũ; cần toán tử/phiên bản khác. |
-| Đổi `createdAt` từ UTC instant sang ngày địa phương | **Breaking** với filter thời gian | Thêm field/chế độ có timezone tường minh. |
-| Đổi `in` từ OR thành AND | **Breaking** rõ ràng | Không tái định nghĩa; tạo toán tử mới. |
-| Bắt đầu bỏ qua unknown filter | Có thể làm các request lỗi thành truy vấn rộng | Giữ strict error contract. |
-| Đổi tìm kiếm từ case-sensitive sang insensitive | Thay tập kết quả | Công bố chế độ/field khác hoặc version. |
-| Thay default sort | Ảnh hưởng pagination và client so trang | Cân nhắc version hoặc cam kết sort tường minh. |
-| Thay định nghĩa `totalAmount` | Thay bản chất số được lọc | Cần quản lý phiên bản semantics nghiệp vụ. |
+| Add a filterable field | Usually minimal impact on clients not using it | Publish semantics, permissions, and query cost. |
+| Add a new operator | Usually minimal impact if old keys stay unchanged | Lock syntax and per-field limits. |
+| Change `gte` to `gt` | **Breaking**: alters results right on the boundary | Never alter old operator meaning; introduce a different operator/version. |
+| Switch `createdAt` from UTC instant to local date | **Breaking** for time filters | Add a field/mode with explicit timezone. |
+| Change `in` from OR to AND | Clearly **breaking** | Do not redefine; create a new operator. |
+| Start ignoring unknown filters | Turns malformed requests into broad queries | Maintain strict error contract. |
+| Switch search from case-sensitive to insensitive | Changes result sets | Publish a distinct mode/field or version. |
+| Change default sort | Impacts pagination and page comparisons | Consider versioning or explicit sort commitment. |
+| Change `totalAmount` definition | Changes nature of filtered values | Version business semantics. |
 
-### 13.2. Duy trì bộ test tương thích
+### 13.2. Maintaining a Compatibility Test Suite
 
-Một cách hữu ích là chạy cùng bộ dữ liệu cố định với server phiên bản trước và sau để so:
+A useful approach is running the same fixed dataset against the old and new server versions to compare:
 
-1. **Tập ID kết quả** theo điều kiện đã công bố.
-2. **Thứ tự** khi sort giống nhau.
-3. **Lỗi** đối với giá trị sai/unknown field.
-4. **Phạm vi quyền** và khả năng lộ dữ liệu.
-5. **Hành vi cursor** khi dùng cùng filter và dữ liệu không đổi.
+1. **Result ID sets** under published conditions.
+2. **Ordering** under identical sorts.
+3. **Errors** for invalid values/unknown fields.
+4. **Permission scope** and potential data leakage.
+5. **Cursor behavior** with identical filters and static data.
 
-Thay đổi một tối ưu index không nên làm thay logic boolean hoặc lựa chọn ranh giới. Khi thay backend, contract test phải chạy trên **engine mới**, đặc biệt các trường hợp `NULL`, Unicode, mảng và decimal.
+An index optimization must never alter boolean logic or boundary selection. When changing backends, run contract tests on the **new engine**, especially for `NULL`, Unicode, arrays, and decimals.
 
-## 14. Ma trận kiểm thử bộ lọc
+## 14. Filter Testing Matrix
 
-| ID | Request/điều kiện | Kết quả mong đợi |
+| ID | Request / Condition | Expected Result |
 | --- | --- | --- |
-| FIL-01 | `status[eq]=paid` | Chỉ có đơn `paid`, trong phạm vi quyền của caller. |
-| FIL-02 | `status[in]=paid,fulfilled` | OR đúng trong cùng field, không hiểu là một chuỗi có dấu phẩy. |
-| FIL-03 | `status[in]=paid,,fulfilled` | Lỗi giá trị danh sách không hợp lệ. |
-| FIL-04 | `status[eq]` cùng `totalAmount[gte]` | AND giữa các field. |
-| FIL-05 | `totalAmount[gt]=500000` khi amount bằng 500000 | Không chọn bản ghi ở đúng cận. |
-| FIL-06 | `totalAmount[gte]=500000` khi amount bằng 500000 | Chọn bản ghi ở đúng cận. |
-| FIL-07 | `createdAt[gte]=2026-11-01T00:00:00Z` và `createdAt[lt]=2026-12-01T00:00:00Z` | Bao gồm đầu tháng 11, loại đúng mốc đầu tháng 12 UTC. |
-| FIL-08 | Timestamp có `+07:00` đã percent-encode | Parse cùng instant mong đợi, không bị chuyển `+` thành khoảng trắng. |
-| FIL-09 | `totalAmount[gte]=abc` | `INVALID_FILTER_VALUE`, không trả tập mặc định. |
+| FIL-01 | `status[eq]=paid` | Only `paid` orders within caller's authorized scope. |
+| FIL-02 | `status[in]=paid,fulfilled` | Proper OR within field, not parsed as one comma-containing string. |
+| FIL-03 | `status[in]=paid,,fulfilled` | Invalid list value error. |
+| FIL-04 | `status[eq]` with `totalAmount[gte]` | AND across fields. |
+| FIL-05 | `totalAmount[gt]=500000` when amount is 500000 | Excludes record right on the boundary. |
+| FIL-06 | `totalAmount[gte]=500000` when amount is 500000 | Includes record right on the boundary. |
+| FIL-07 | `createdAt[gte]=2026-11-01T00:00:00Z` and `createdAt[lt]=2026-12-01T00:00:00Z` | Includes start of Nov, excludes exact start of Dec UTC. |
+| FIL-08 | Percent-encoded `+07:00` timestamp | Parses to expected instant without `+` turning into a space. |
+| FIL-09 | `totalAmount[gte]=abc` | `INVALID_FILTER_VALUE`; does not return default set. |
 | FIL-10 | `status[gt]=paid` | `UNSUPPORTED_FILTER_OPERATOR`. |
-| FIL-11 | `sttaus[eq]=paid` (typo) | `UNKNOWN_FILTER_FIELD`, không bỏ qua. |
-| FIL-12 | `isGift[eq]=false` | So boolean false thực, không truthy theo chuỗi. |
-| FIL-13 | `isGift[eq]=yes` | Validation thất bại. |
-| FIL-14 | `archivedAt[isNull]=true` | Phân biệt đúng null với timestamp; xử lý missing theo policy. |
-| FIL-15 | `archivedAt[eq]=null` không được hỗ trợ | Lỗi, không tự ép chuỗi `null`. |
-| FIL-16 | Gửi cùng `filter[status][eq]` hai lần | `DUPLICATE_FILTER_KEY`, không chọn ngầm giá trị đầu/cuối. |
-| FIL-17 | `status=paid` nhưng không có đơn trong khoảng tiền yêu cầu | `200` với `data=[]`, không trả `404`. |
-| FIL-18 | String `contains` có dấu tiếng Việt và Unicode | So theo quy tắc chuẩn hóa/case đã công bố. |
-| FIL-19 | `items.any(sku=SKU-A AND quantity>=5)` trên hai item khớp rời nhau | Không trả đơn nếu không có một item khớp cả hai. |
-| FIL-20 | Filter tree có `and/or/not` | Tôn trọng đúng cây và precedence. |
-| FIL-21 | Filter tree vượt độ sâu/số node | `FILTER_TOO_COMPLEX`; không chạy truy vấn không giới hạn. |
-| FIL-22 | Caller tenant A cố filter tenant B | Không trả bản ghi tenant B, kể cả với OR/NOT. |
-| FIL-23 | Giá trị filter chứa chuỗi giống SQL injection | Được xử lý như giá trị, không thay đổi cú pháp truy vấn. |
-| FIL-24 | Sort `createdAt` có nhiều bản ghi cùng thời điểm | Tie-breaker tạo thứ tự xác định. |
-| FIL-25 | Cursor cũ nhưng filter/sort mới | Lỗi `CURSOR_FILTER_MISMATCH` hoặc policy tương đương. |
-| FIL-26 | Trang 1 và 2 trên collection thay đổi liên tục | Hành vi live/snapshot khớp cam kết; không giả định tuyệt đối nhất quán. |
-| FIL-27 | API tính `totalCount` bằng ước lượng | Trường count được gắn nhãn approximate, không giả dạng exact. |
-| FIL-28 | Filter trùng hoặc sai cú pháp qua gateway khác nhau | Gateway và service phân tích nhất quán, không mở rộng kết quả ngoài ý định. |
+| FIL-11 | `sttaus[eq]=paid` (typo) | `UNKNOWN_FILTER_FIELD`; not ignored. |
+| FIL-12 | `isGift[eq]=false` | True boolean false match, not string truthiness. |
+| FIL-13 | `isGift[eq]=yes` | Validation fails. |
+| FIL-14 | `archivedAt[isNull]=true` | Correctly distinguishes null from timestamp; handles missing per policy. |
+| FIL-15 | Unsupported `archivedAt[eq]=null` | Error; does not coerce string `null`. |
+| FIL-16 | Sending `filter[status][eq]` twice | `DUPLICATE_FILTER_KEY`; does not implicitly pick first/last. |
+| FIL-17 | `status=paid` with no orders in amount range | `200` with `data=[]`, not `404`. |
+| FIL-18 | String `contains` with Vietnamese diacritics and Unicode | Matches per published normalization/case rules. |
+| FIL-19 | `items.any(sku=SKU-A AND quantity>=5)` over two separately matching items | Does not return order unless one item satisfies both. |
+| FIL-20 | Filter tree with `and/or/not` | Respects tree structure and precedence accurately. |
+| FIL-21 | Filter tree exceeding depth/node limits | `FILTER_TOO_COMPLEX`; does not run unbounded query. |
+| FIL-22 | Tenant A caller tries filtering tenant B | Never returns tenant B records, even with OR/NOT. |
+| FIL-23 | Filter value containing SQL-injection-like string | Treated as literal value, never alters query syntax. |
+| FIL-24 | Sort `createdAt` with multiple colliding timestamps | Tie-breaker ensures deterministic ordering. |
+| FIL-25 | Old cursor with new filter/sort | `CURSOR_FILTER_MISMATCH` error or equivalent policy. |
+| FIL-26 | Pages 1 and 2 over continuously mutating collection | Live/snapshot behavior matches contract; does not claim absolute consistency. |
+| FIL-27 | API computes `totalCount` by estimation | Count field marked approximate, not disguised as exact. |
+| FIL-28 | Duplicate or malformed filters across different gateways | Gateway and service parse consistently without unintended broadening. |
 
-### 14.1. Kiểm thử Given–When–Then
+### 14.1. Given–When–Then Tests
 
 ```text
-AC-FILTER-01: AND giữa các field và OR của in
-Given tập dữ liệu ord_101, ord_102, ord_103, ord_104, ord_105
-When  client GET /v1/orders với:
+AC-FILTER-01: AND across fields and OR within `in`
+Given dataset ord_101, ord_102, ord_103, ord_104, ord_105
+When  client calls GET /v1/orders with:
       status[in]=paid,fulfilled
       createdAt[gte]=2026-11-01T00:00:00Z
       createdAt[lt]=2026-12-01T00:00:00Z
       totalAmount[gte]=500000
       warehouseId[in]=WH-HCM,WH-HN
-Then  tập ID kết quả là {ord_101, ord_102}
-And   không có đơn ngoài phạm vi quyền
+Then  the returned ID set is {ord_101, ord_102}
+And   no out-of-scope orders are included
 
-AC-FILTER-02: Không bỏ qua field sai
-Given API chỉ hỗ trợ field status
-When  client GET với filter[sttaus][eq]=paid
-Then  nhận 4xx cùng code UNKNOWN_FILTER_FIELD
-And   API không âm thầm truy vấn tất cả đơn
+AC-FILTER-02: Do not ignore invalid fields
+Given the API only supports the status field
+When  client calls GET with filter[sttaus][eq]=paid
+Then  it receives 4xx with code UNKNOWN_FILTER_FIELD
+And   the API does not silently query all orders
 
-AC-FILTER-03: Cursor gắn với query
-Given trang đầu được lấy với status[eq]=paid và sort=-createdAt,-id
-When  client dùng cursor ấy nhưng đổi status[eq]=cancelled
-Then  nhận lỗi cursor/filter mismatch theo contract
-And   server không trả dữ liệu theo một tập phân trang mơ hồ
+AC-FILTER-03: Cursor bound to query
+Given page 1 was fetched with status[eq]=paid and sort=-createdAt,-id
+When  client reuses that cursor while changing status[eq]=cancelled
+Then  it receives a cursor/filter mismatch error per contract
+And   the server does not return data from an ambiguous paginated set
 ```
 
-Test này phải sử dụng dữ liệu chuẩn bị được, quyền xác định, các mốc thời gian cố định và kiểm tra **tập ID thực tế**, không chỉ xác nhận HTTP `200` hoặc kích thước danh sách.
+These tests must use controlled fixtures, deterministic permissions, and fixed timestamps, asserting the **actual ID set** rather than merely HTTP `200` or list length.
 
-## 15. Tình huống thực hành có hướng giải
+## 15. Practical Scenarios with Solutions
 
-### Tình huống A — “Từ ngày 1 đến hết ngày 30”
+### Scenario A — "From the 1st through the end of the 30th"
 
-Frontend gửi `createdAt[lte]=2026-11-30T23:59:59Z` để lọc cả tháng 11.
+The frontend sends `createdAt[lte]=2026-11-30T23:59:59Z` to filter all of November.
 
-**Hướng giải:** Có thể bỏ sót bản ghi ở `23:59:59.500Z`. Với instant, ưu tiên khoảng nửa mở `gte=2026-11-01T00:00:00Z` và `lt=2026-12-01T00:00:00Z`, điều chỉnh theo múi giờ nghiệp vụ nếu cần.
+**Solution:** Records at `23:59:59.500Z` can be missed. For instants, prefer half-open intervals `gte=2026-11-01T00:00:00Z` and `lt=2026-12-01T00:00:00Z`, adjusting for the business timezone if needed.
 
-### Tình huống B — Hai lần `status=paid` và `status=cancelled`
+### Scenario B — Both `status=paid` and `status=cancelled`
 
-Gateway dùng parser chọn giá trị đầu tiên, service dùng parser chọn giá trị cuối.
+The gateway uses a parser taking the first value, while the service uses one taking the last value.
 
-**Hướng giải:** Không dựa vào hành vi parser ngầm. Công bố duplicate key là lỗi; nếu cần nhiều trạng thái dùng `status[in]=paid,cancelled` theo grammar đã thống nhất.
+**Solution:** Never rely on implicit parser behavior. Document duplicate keys as errors; for multiple statuses use `status[in]=paid,cancelled` under the agreed grammar.
 
-### Tình huống C — Filter sai bị bỏ qua
+### Scenario C — Invalid filter silently ignored
 
-Ứng dụng gửi `filter[customerld][eq]=cust_872` (chữ `l` thường thay chữ `I` hoa) và server trả toàn bộ đơn.
+An application sends `filter[customerld][eq]=cust_872` (lowercase `l` instead of uppercase `I`) and the server returns all orders.
 
-**Hướng giải:** Đây là lỗi thiết kế nghiêm trọng. Trả `UNKNOWN_FILTER_FIELD`, không mặc định lọc rộng. Đồng thời mọi truy vấn vẫn phải kiểm tra quyền để không lộ đơn khác.
+**Solution:** This is a serious design flaw. Return `UNKNOWN_FILTER_FIELD` instead of defaulting to a broad filter. Still enforce permissions on every query so other tenants' orders are never leaked.
 
-### Tình huống D — Dấu phẩy nằm trong tên
+### Scenario D — Comma inside a name
 
-Khách hàng có tên hiển thị `"Nguyễn, Minh"`, client gửi `displayName[in]=Nguyễn, Minh`.
+A customer has display name `"Nguyễn, Minh"`, and the client sends `displayName[in]=Nguyễn, Minh`.
 
-**Hướng giải:** Không thể dùng CSV đơn giản để biểu diễn một chuỗi có dấu phẩy nếu không có quy tắc escape rõ. Profile GET của bài chỉ cho CSV với miền giá trị không chứa phẩy; dùng filter tree JSON, hoặc một cơ chế mảng có schema riêng cho tên.
+**Solution:** Simple CSV cannot represent comma-containing strings without explicit escaping rules. This lesson's GET profile limits CSV to comma-free domains; use a JSON filter tree or an array mechanism with a dedicated schema for names.
 
-### Tình huống E — OR phá vỡ scope tenant
+### Scenario E — OR breaks tenant scope
 
-Backend biên dịch `tenant=A AND status=paid OR status=fulfilled`.
+The backend compiles `tenant=A AND status=paid OR status=fulfilled`.
 
-**Hướng giải:** Phải nhóm `tenant=A AND (status=paid OR status=fulfilled)`. Authorization là điều kiện bất biến áp dụng cho toàn bộ cây, không là một filter mà client có thể xóa hoặc phủ định.
+**Solution:** Group explicitly as `tenant=A AND (status=paid OR status=fulfilled)`. Authorization is an invariant predicate wrapping the entire tree, not a filter clients can drop or negate.
 
-### Tình huống F — Lọc số tiền như chuỗi
+### Scenario F — Filtering money as strings
 
-Database chứa `"900"` và `"1200"` dưới dạng chuỗi; API so lexicographic với `>= 1000`.
+The database stores `"900"` and `"1200"` as strings; the API compares lexicographically against `>= 1000`.
 
-**Hướng giải:** So sánh theo **numeric decimal** với đơn vị được công bố; lọc chuỗi sẽ cho kết quả sai. Kiểm tra quy tắc parse/scale và index phù hợp.
+**Solution:** Compare as **numeric decimals** in the published unit; string comparison yields wrong results. Verify parsing/scale rules and suitable indexes.
 
-### Tình huống G — Hai điều kiện trên mảng dòng hàng
+### Scenario G — Two conditions on the line-items array
 
-Đơn có dòng `SKU-A, quantity=1` và `SKU-B, quantity=10`; filter đòi `SKU-A` có quantity ít nhất 5 nhưng API trả đơn.
+An order contains `SKU-A, quantity=1` and `SKU-B, quantity=10`; the filter asks for `SKU-A` with quantity at least 5, yet the API returns the order.
 
-**Hướng giải:** Đã áp hai phép tồn tại độc lập. Phải cho phép `any(items, sku=SKU-A AND quantity>=5)` trên **cùng phần tử** hoặc giới hạn API không hỗ trợ kiểu query này.
+**Solution:** Two independent existence checks were applied. Support `any(items, sku=SKU-A AND quantity>=5)` over the **same element**, or restrict the API from accepting that query pattern.
 
-### Tình huống H — Trang tiếp theo dùng filter mới
+### Scenario H — Next page uses a new filter
 
-Client lấy cursor cho đơn `paid` nhưng bấm sang bộ lọc `cancelled` và vẫn dùng token cũ.
+The client obtains a cursor for `paid` orders, switches the UI filter to `cancelled`, and reuses the old token.
 
-**Hướng giải:** Cursor thuộc bộ filter/sort/scope ban đầu. Client phải bắt đầu lại từ trang đầu; server kiểm tra và trả lỗi nếu token không tương thích thay vì trả trang sai.
+**Solution:** The cursor belongs to the original filter/sort/scope. The client must restart from page 1; the server validates and rejects incompatible tokens instead of returning a corrupt page.
 
-### Tình huống I — Trường hiển thị được nhưng không được lọc
+### Scenario I — Displayed field disallowed in filters
 
-API response có `customerEmail`; consumer thử `filter[customerEmail][contains]=@example.com` để dò tài khoản.
+The API response includes `customerEmail`; a consumer tries `filter[customerEmail][contains]=@example.com` to enumerate accounts.
 
-**Hướng giải:** Có thể từ chối dù response có field ấy. Danh mục filter là **allowlist riêng** được xét theo quyền, nguy cơ suy luận và chi phí; không mở toàn bộ field của representation.
+**Solution:** It can be rejected even though the response contains that field. The filter allowlist is a **separate catalog** evaluated for authorization, inference risk, and cost—do not expose all representation fields.
 
-## 16. Checklist thiết kế bộ lọc trước khi công bố API
+## 16. Filter Design Checklist Before Publishing an API
 
-1. **Ngữ nghĩa resource:** collection nào được lọc, scope mặc định và quyền dữ liệu được áp ở đâu?
-2. **Cú pháp:** tên tham số, encoding, lặp key, danh sách `in` và trường hợp rỗng có được quy định chính xác?
-3. **Field allowlist:** mỗi field có tên, kiểu, đơn vị, giá trị hợp lệ và khả năng lọc riêng?
-4. **Toán tử:** `eq/ne/gt/gte/lt/lte/in/contains/isNull` có ý nghĩa và tính bao gồm cận rõ?
-5. **Kiểu dữ liệu:** boolean, decimal, enum, timestamp, timezone và Unicode có parse/so sánh nhất quán?
-6. **Null/missing:** field absent, null và chuỗi rỗng có được phân biệt và kiểm thử?
-7. **Tổ hợp logic:** AND/OR/NOT, precedence, `in`, cùng field nhiều cận và nested array có mô tả rõ?
-8. **Lỗi:** unknown field, unknown operator, duplicate key, sai kiểu và filter quá phức tạp có bị từ chối thay vì bỏ qua?
-9. **Sắp xếp/phân trang:** có thứ tự ổn định, tie-breaker, cursor gắn filter/sort và quy tắc consistency?
-10. **Bảo mật:** tenant scope, quyền theo field, SQL injection, privacy và log URL đã được xử lý?
-11. **Hiệu năng:** page size, index, query budget, timeout, rate limit và chính sách count đã công bố?
-12. **Tương thích:** thêm field/operator, đổi case/collation, timezone hoặc default sort có được quản lý qua contract test/versioning?
-13. **Ví dụ:** có request được encode đúng, response thực tế, lỗi Problem Details và data set kiểm chứng?
-14. **Kiểm thử:** có boundary tests, boolean composition, null, array, duplicate key, concurrency và gateway parsing nhất quán?
+1. **Resource semantics:** Which collection is filtered, what is the default scope, and where are data permissions enforced?
+2. **Syntax:** Are parameter names, encoding, duplicate keys, `in` lists, and empty cases precisely specified?
+3. **Field allowlist:** Does each field specify its name, type, unit, valid values, and filterability separately?
+4. **Operators:** Do `eq/ne/gt/gte/lt/lte/in/contains/isNull` have clear meanings and boundary inclusivity?
+5. **Data types:** Are booleans, decimals, enums, timestamps, timezones, and Unicode parsed and compared consistently?
+6. **Null/missing:** Are absent fields, nulls, and empty strings distinguished and tested?
+7. **Logical composition:** Are AND/OR/NOT, precedence, `in`, multiple bounds on one field, and nested arrays clearly documented?
+8. **Errors:** Are unknown fields, unknown operators, duplicate keys, wrong types, and overly complex filters rejected rather than ignored?
+9. **Sorting/pagination:** Are stable ordering, tie-breakers, filter/sort-bound cursors, and consistency rules defined?
+10. **Security:** Are tenant scope, field-level access, SQL injection, privacy, and URL logging addressed?
+11. **Performance:** Are page size, indexes, query budget, timeouts, rate limits, and count policy published?
+12. **Compatibility:** Are adding fields/operators and changing case/collation, timezones, or default sort managed via contract tests and versioning?
+13. **Examples:** Are properly encoded requests, realistic responses, Problem Details errors, and verification datasets included?
+14. **Testing:** Are boundary tests, boolean composition, null, arrays, duplicate keys, concurrency, and consistent gateway parsing covered?
 
-## Ghi nhớ
+## Key Takeaways
 
-**Bộ lọc không chỉ là vài query parameter; nó là một ngôn ngữ truy vấn có hợp đồng.** Hãy công bố **field nào được phép lọc, toán tử nào hợp lệ, kiểu và đơn vị của từng giá trị, cách kết hợp AND/OR/NOT, quy tắc null và giới hạn chi phí**. Filter sai phải bị từ chối với lỗi rõ ràng thay vì âm thầm bỏ qua để trả tập dữ liệu rộng hơn.
+**Filters are not just a few query parameters; they are a query language with a contract.** Publish **which fields can be filtered, which operators are valid, the type and unit of each value, AND/OR/NOT composition, null rules, and cost limits**. Invalid filters must be rejected with clear errors rather than silently ignored to return a broader dataset.
 
-Khi kết hợp với phân trang, filter còn phải gắn với **sort ổn định, cursor, phạm vi quyền và mức nhất quán của dữ liệu**. Một contract đủ chính xác giúp các client khác ngôn ngữ lập trình, gateway khác parser và backend khác công nghệ vẫn chọn **cùng tập tài nguyên đúng mục đích**, đồng thời kiểm soát bảo mật, hiệu năng và khả năng nâng cấp lâu dài.
+When combined with pagination, filters must also tie into **stable sorting, cursors, permission scopes, and data consistency levels**. A sufficiently precise contract ensures clients in different languages, gateways with different parsers, and backends on different engines select **the exact intended resource set**, while safeguarding security, performance, and long-term evolvability.

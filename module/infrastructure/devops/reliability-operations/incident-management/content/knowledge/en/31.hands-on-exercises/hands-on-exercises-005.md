@@ -1,65 +1,65 @@
-# Tuyên bố sự cố, phân vai và tạo nhật ký xử lý
+# Incident Declaration, Role Assignment, and Creating an Incident Log
 
-> **Chương:** Bài thực hành  
-> **Học phần:** DEVOPS_INCIDENT_MANAGEMENT — Quản lý sự cố dịch vụ
+> **Chapter:** Hands-on Exercises  
+> **Module:** DEVOPS_INCIDENT_MANAGEMENT — Service Incident Management
 
-## 1. Mục tiêu bài thực hành
+## 1. Exercise Objectives
 
-Bài thực hành này giúp nhóm trực vận hành chuyển một tín hiệu bất thường thành một incident có người chỉ huy, vai trò rõ ràng và nhật ký đủ tin cậy để các nhóm phối hợp. Người học thực hành ba việc liên kết với nhau:
+This hands-on exercise helps operations teams turn an anomalous signal into a structured incident with a clear commander, defined roles, and a trustworthy log enabling teams to coordinate. Learners practice three interconnected tasks:
 
-1. **Tuyên bố incident:** mô tả điều gì đang xảy ra, phạm vi ảnh hưởng, mức độ nghiêm trọng tạm thời, điều đã biết và điều chưa biết.
-2. **Phân vai:** thiết lập Incident Command, giao trách nhiệm điều tra, vận hành, truyền thông và ghi chép.
-3. **Tạo nhật ký xử lý:** ghi sự kiện, hành động, quyết định và bằng chứng theo thời gian để người khác có thể tiếp quản.
+1. **Incident declaration:** describe what is happening, affected scope, provisional severity, what is known, and what is unknown.
+2. **Role assignment:** establish Incident Command and assign investigation, operations, communications, and scribing responsibilities.
+3. **Incident log creation:** record events, actions, decisions, and evidence chronologically so others can take over smoothly.
 
-Đây là bài tabletop có dữ liệu giả lập. Không chạy lệnh trên production, không gửi thông báo ra ngoài, không replay giao dịch và không thay đổi cấu hình thật.
+This is a tabletop exercise using simulated data. Do not run commands in production, send external notifications, replay transactions, or modify real configurations.
 
-Sau bài tập, người học có thể:
+After completing this exercise, learners will be able to:
 
-- Nhận biết thời điểm cần kích hoạt quy trình incident;
-- Viết incident statement ngắn, cụ thể, có timestamp và phạm vi;
-- Chọn severity ban đầu theo policy được cung cấp và ghi rõ độ tin cậy;
-- Bổ nhiệm Incident Commander (IC), Technical Lead, Operations/Execution Lead, Communications Lead, Scribe và Liaison;
-- Thiết lập kênh điều phối và quy tắc cập nhật;
-- Phân biệt observation, hypothesis, action, decision và result;
-- Ghi action item với owner, deadline và trạng thái;
-- Duy trì decision log và timeline có thể kiểm tra;
-- Cập nhật tuyên bố khi phạm vi hoặc bằng chứng thay đổi;
-- Bàn giao ca trực mà không làm mất các unknowns và việc đang chờ.
+- Recognize when to trigger the incident process;
+- Write a concise, concrete incident statement with timestamps and scope;
+- Select an initial severity per the provided policy and note confidence level;
+- Appoint Incident Commander (IC), Technical Lead, Operations/Execution Lead, Communications Lead, Scribe, and Liaison;
+- Establish coordination channels and update rules;
+- Distinguish observations, hypotheses, actions, decisions, and results;
+- Log action items with owners, deadlines, and statuses;
+- Maintain an auditable decision log and timeline;
+- Update the declaration as scope or evidence evolves;
+- Hand off shifts without losing unknowns or pending work.
 
-## 2. Thông tin tổ chức bài tập
+## 2. Exercise Organization Details
 
-| Thuộc tính | Giá trị |
+| Attribute | Value |
 | --- | --- |
-| Hình thức | Tabletop theo nhóm |
-| Thời lượng | 75 phút |
-| Số người | 5–8 người/nhóm |
-| Vai trò điều phối | 1 facilitator |
-| Môi trường | Tài liệu và công cụ giả lập |
-| Sản phẩm | Incident statement, role map, timeline, action log, decision log, status update và handoff |
-| Mức độ | Cơ bản đến trung cấp |
+| Format | Group tabletop |
+| Duration | 75 minutes |
+| Participants | 5–8 per group |
+| Facilitator role | 1 facilitator |
+| Environment | Simulated documents and tools |
+| Deliverables | Incident statement, role map, timeline, action log, decision log, status update, and handoff |
+| Level | Beginner to Intermediate |
 
-Nếu nhóm chỉ có 4 người, có thể gộp Operations Lead với Technical Lead và gộp Liaison với Communications Lead. IC nên tách khỏi người trực tiếp thực hiện thay đổi; Scribe nên có người riêng nếu có thể.
+If a group has only 4 people, Operations Lead may be combined with Technical Lead, and Liaison with Communications Lead. The IC should remain separate from whoever executes technical changes directly; the Scribe should be a dedicated person if possible.
 
-## 3. Quy tắc an toàn và giả định
+## 3. Safety Rules and Assumptions
 
-1. Mọi tên service, merchant, incident ID, số liệu và timestamp trong bài đều là dữ liệu đào tạo.
-2. Dùng kênh chat/bridge giả lập hoặc tài liệu chung trong môi trường học tập.
-3. Không dùng tài khoản, token, dữ liệu khách hàng hoặc log production.
-4. Không gửi email, SMS, status page hoặc thông báo khách hàng thật.
-5. Không thực hiện charge, refund, replay, failover, restart hay thay đổi traffic thật.
-6. Nếu thảo luận một hành động có side effect, chỉ ghi nó thành đề xuất hoặc quyết định giả lập.
-7. Không suy đoán nguyên nhân khi chưa có bằng chứng; ghi hypothesis và cách xác minh.
-8. Dùng UTC trong incident log để tránh nhầm múi giờ.
-9. Không ghi secret, token, thông tin thanh toán hoặc dữ liệu cá nhân vào nhật ký.
-10. Facilitator có thể dừng bài tập nếu nhóm rời khỏi phạm vi mô phỏng.
+1. All service names, merchants, incident IDs, figures, and timestamps in this exercise are training data.
+2. Use a simulated chat/bridge channel or shared document within the learning environment.
+3. Do not use production accounts, tokens, customer data, or logs.
+4. Do not send real emails, SMS messages, status page posts, or customer notifications.
+5. Do not execute real charges, refunds, replays, failovers, restarts, or traffic changes.
+6. When discussing an action with side effects, record it strictly as a proposal or simulated decision.
+7. Never speculate on root cause without evidence; record hypotheses and how they will be verified.
+8. Use UTC in the incident log to avoid time-zone confusion.
+9. Never record secrets, tokens, payment details, or personal data in the log.
+10. The facilitator may halt the exercise if the group steps outside the simulation scope.
 
-## 4. Kịch bản: checkout bị suy giảm tại một region
+## 4. Scenario: Single-Region Checkout Degradation
 
-Bạn đang trực cho nền tảng thương mại điện tử giả lập **Northstar Commerce**. Service checkout-api gọi payment-adapter, sau đó gửi yêu cầu authorization tới payment provider. Login và browsing là các service riêng.
+You are on call for the simulated e-commerce platform **Northstar Commerce**. The `checkout-api` service calls `payment-adapter`, which then sends authorization requests to a payment provider. Login and browsing are separate services.
 
-Lúc 09:02 UTC, hệ thống cảnh báo tỷ lệ timeout của payment authorization tăng mạnh tại region ap-southeast-1. Một số merchant báo checkout không hoàn tất. Chưa có bằng chứng xác nhận giao dịch nào bị charge trùng hoặc mất dữ liệu.
+At 09:02 UTC, monitoring alerts on a sharp spike in payment authorization timeout rate in region `ap-southeast-1`. Several merchants report incomplete checkouts. There is no confirmed evidence of duplicate charges or data loss.
 
-### 4.1. Sơ đồ thành phần
+### 4.1. Component Diagram
 
 ~~~mermaid
 flowchart LR
@@ -75,134 +75,134 @@ flowchart LR
     IC --> LOG["Incident log"]
 ~~~
 
-### 4.2. Dữ liệu ban đầu tại 09:02 UTC
+### 4.2. Initial Data at 09:02 UTC
 
-| Chỉ số | Quan sát | Baseline/ghi chú |
+| Metric | Observation | Baseline / Notes |
 | --- | ---: | --- |
-| Payment authorization attempts trong 5 phút | 600 | Region ap-southeast-1 |
-| Timeout | 108 (18%) | Baseline timeout 0,4% |
-| HTTP 5xx không tính timeout | 36 (6%) | Baseline 5xx 0,2% |
-| Logical checkout sessions có ít nhất một attempt lỗi | 43 | Đã loại duplicate attempts |
-| Operation chưa có final state | 7 | Đang ở trạng thái UNKNOWN/PENDING |
-| Merchant reports | 4 | Support nhận được |
-| Login và browsing | Bình thường | Theo synthetic checks hiện có |
-| Region ap-southeast-2 | Chưa thấy bất thường | Theo dữ liệu ban đầu |
+| Payment authorization attempts in 5 minutes | 600 | Region `ap-southeast-1` |
+| Timeouts | 108 (18%) | Baseline timeout 0.4% |
+| HTTP 5xx excluding timeouts | 36 (6%) | Baseline 5xx 0.2% |
+| Logical checkout sessions with at least one failed attempt | 43 | Duplicate attempts deduplicated |
+| Operations without a final state | 7 | Currently in `UNKNOWN`/`PENDING` state |
+| Merchant reports | 4 | Received by Support |
+| Login and browsing | Normal | Per available synthetic checks |
+| Region `ap-southeast-2` | No anomalies observed | Per initial data |
 
-Các tỷ lệ timeout và 5xx trong bảng dùng 600 attempts làm denominator; đây không phải tỷ lệ thất bại của logical checkout sessions. 43 là số logical sessions bị ảnh hưởng, còn 7 là operation chưa có final state. Không cộng các số này thành một tổng.
+The timeout and 5xx percentages in the table use 600 attempts as the denominator; this is not the failure rate of logical checkout sessions. 43 is the number of affected logical sessions, while 7 is the number of operations lacking a final state. Do not sum these numbers into a single total.
 
-### 4.3. Những điều chưa biết
+### 4.3. Unknowns
 
-- Provider có đang gặp sự cố hay không;
-- Timeout xảy ra trước hay sau khi provider xử lý side effect;
-- Bảy operation UNKNOWN cuối cùng sẽ thành công hay thất bại;
-- Có merchant hoặc cohort nào khác chưa báo cáo hay không;
-- Ảnh hưởng có giới hạn ở một region hay đang lan rộng;
-- Thời gian khôi phục;
-- Có cần mitigation nào và ai có quyền phê duyệt.
+- Whether the provider is experiencing an incident;
+- Whether timeouts occurred before or after the provider processed side effects;
+- Whether the seven `UNKNOWN` operations will ultimately succeed or fail;
+- Whether other merchants or cohorts have not yet reported;
+- Whether impact is isolated to one region or spreading;
+- Recovery time;
+- What mitigation is needed and who has approval authority.
 
-Không được coi timeout là bằng chứng provider chưa xử lý giao dịch. Không hướng dẫn người dùng gửi lại payment khi operation cũ còn UNKNOWN.
+Never treat a timeout as proof that the provider did not process the transaction. Do not instruct users to resubmit payment while prior operations remain `UNKNOWN`.
 
-## 5. Bộ dữ liệu và công cụ giả lập
+## 5. Simulated Dataset and Tools
 
-Facilitator cung cấp các thẻ thông tin sau theo từng mốc thời gian. Nhóm có thể dùng bảng tính, tài liệu Markdown hoặc bảng trắng để ghi log.
+The facilitator provides the following information cards at specific milestones. Groups may use a spreadsheet, Markdown document, or whiteboard to keep logs.
 
-| Công cụ giả lập | Mục đích |
+| Simulated Tool | Purpose |
 | --- | --- |
-| Alert card | Tín hiệu monitoring và timestamp |
-| Service map | Phạm vi service/dependency |
-| Support report | Tác động được người dùng báo |
-| Provider update | Thông tin từ dependency, có mức độ xác thực |
-| Incident channel | Kênh phối hợp nội bộ mô phỏng |
-| Incident log | Timeline, action log và decision log |
-| Role board | IC và người chịu trách nhiệm từng workstream |
-| Status update template | Bản cập nhật cho stakeholder |
+| Alert card | Monitoring signals and timestamps |
+| Service map | Service/dependency scope |
+| Support report | User-reported impact |
+| Provider update | Information from dependency with verification level |
+| Incident channel | Simulated internal coordination channel |
+| Incident log | Timeline, action log, and decision log |
+| Role board | IC and workstream owners |
+| Status update template | Stakeholder update format |
 
-Không cần cài phần mềm chuyên dụng. Mục tiêu là rèn cách điều phối và ghi nhận, không phải kiểm tra khả năng sử dụng một sản phẩm cụ thể.
+No specialized software is required. The goal is practicing coordination and record-keeping, not testing proficiency with a specific product.
 
-## 6. Chuẩn bị trước khi bắt đầu
+## 6. Preparation Before Starting
 
 Facilitator:
 
-1. Chia nhóm và chỉ định một người giữ thời gian;
-2. In hoặc chia sẻ scenario, initial evidence và các template;
-3. Giữ các inject ở phần sau để phát đúng thời điểm;
-4. Chuẩn bị một incident log trống;
-5. Nhắc nhóm rằng dữ liệu là giả lập và không có hành động production;
-6. Nêu rõ severity policy đào tạo ở mục 9;
-7. Yêu cầu mỗi quyết định có người chịu trách nhiệm và lý do.
+1. Divide groups and appoint a timekeeper;
+2. Print or share the scenario, initial evidence, and templates;
+3. Hold the injects in later sections for release at the appropriate times;
+4. Prepare a blank incident log;
+5. Remind the group that all data is simulated and no production actions are permitted;
+6. Clearly explain the training severity policy in Section 9;
+7. Require every decision to have an owner and rationale.
 
-Người học:
+Learners:
 
-- Đọc service map;
-- Chọn một người làm IC tạm thời;
-- Mở incident channel giả lập;
-- Chuẩn bị đồng hồ UTC;
-- Không vội điều tra root cause trước khi xác lập command structure.
+- Read the service map;
+- Appoint a provisional IC;
+- Open the simulated incident channel;
+- Prepare a UTC clock;
+- Do not jump straight to root-cause investigation before establishing command structure.
 
-## 7. Bài nộp cần hoàn thành
+## 7. Deliverables to Complete
 
-Mỗi nhóm phải tạo đủ các artifact sau:
+Each group must produce all of the following artifacts:
 
-| Artifact | Nội dung tối thiểu |
+| Artifact | Minimum Content |
 | --- | --- |
-| Incident statement | ID, thời điểm, service, scope, impact, severity, facts, unknowns, IC, next update |
-| Role map | Vai trò, người nhận vai, trách nhiệm và backup |
-| Incident channel note | Kênh/bridge, mục đích, quy tắc sử dụng |
-| Timeline | Timestamp UTC, observation/event, source, confidence |
-| Action log | Việc cần làm, owner, deadline, status, result |
-| Decision log | Quyết định, approver, lý do, evidence, thời điểm review |
-| Status update | Tác động hiện tại, điều đã biết/chưa biết, hành động, next update |
-| Handoff note | Trạng thái, unknowns, action đang mở, owner và checkpoint |
+| Incident statement | ID, timestamp, service, scope, impact, severity, facts, unknowns, IC, next update |
+| Role map | Role, assignee, responsibilities, and backup |
+| Incident channel note | Channel/bridge, purpose, usage rules |
+| Timeline | UTC timestamp, observation/event, source, confidence |
+| Action log | Task, owner, deadline, status, result |
+| Decision log | Decision, approver, rationale, evidence, review time |
+| Status update | Current impact, knowns/unknowns, actions, next update |
+| Handoff note | State, unknowns, open actions, owners, and checkpoints |
 
-## 8. Phân biệt incident declaration với root-cause analysis
+## 8. Distinguishing Incident Declaration from Root-Cause Analysis
 
-Tuyên bố incident nhằm kích hoạt phối hợp và mô tả tình trạng hiện tại. Nó không cần chờ biết nguyên nhân gốc.
+Incident declaration triggers coordination and describes the current state. It does not wait for the root cause to be known.
 
-### 8.1. Một declaration tốt trả lời
+### 8.1. A Good Declaration Answers
 
-- Điều gì đang xảy ra?
-- Service/operation nào bị ảnh hưởng?
-- Bắt đầu từ khi nào hoặc phát hiện lúc nào?
-- Ai hoặc nhóm nào đang bị ảnh hưởng?
-- Severity tạm thời là gì và vì sao?
-- Điều gì đã xác minh?
-- Điều gì còn chưa biết?
-- Ai đang chỉ huy?
-- Kênh điều phối ở đâu?
-- Khi nào có cập nhật tiếp theo?
+- What is happening?
+- Which service/operation is affected?
+- When did it start or get detected?
+- Who or which cohort is affected?
+- What is the provisional severity and why?
+- What is verified?
+- What remains unknown?
+- Who is in command?
+- Where is the coordination channel?
+- When is the next update?
 
-### 8.2. Declaration không phải
+### 8.2. A Declaration Is Not
 
-- Một giả thuyết root cause được trình bày như sự thật;
-- Một danh sách raw logs không có tác động;
-- Một cam kết ETA không có căn cứ;
-- Một bản postmortem hoàn chỉnh;
-- Một thông báo “đã khắc phục” khi chưa có recovery evidence.
+- A root-cause hypothesis presented as fact;
+- A dump of raw logs with no impact context;
+- An ungrounded ETA promise;
+- A complete postmortem;
+- A "resolved" notice without recovery evidence.
 
-## 9. Severity policy dùng trong bài tập
+## 9. Exercise Severity Policy
 
-Trong thực tế, luôn áp dụng severity policy của tổ chức. Để nhóm có cùng điểm xuất phát, bài tập dùng quy ước đào tạo sau:
+In real operations, always follow your organization's severity policy. To give groups a shared starting point, this exercise uses the following training convention:
 
-| Mức | Mô tả trong bài tập |
+| Level | Exercise Description |
 | --- | --- |
-| SEV1 | Ảnh hưởng nghiêm trọng, diện rộng hoặc critical business journey không thể sử dụng; cần chỉ huy và huy động khẩn cấp |
-| SEV2 | Ảnh hưởng đáng kể tới một service/cohort/region hoặc một phần quan trọng của business journey |
-| SEV3 | Ảnh hưởng giới hạn, có workaround rõ và blast radius nhỏ |
-| SEV4 | Sự cố nhỏ hoặc suy giảm không đáng kể; xử lý theo quy trình thông thường |
+| SEV1 | Severe, widespread impact or critical business journey unusable; requires urgent command and mobilization |
+| SEV2 | Significant impact to a service/cohort/region or a critical part of a business journey |
+| SEV3 | Limited impact with a clear workaround and small blast radius |
+| SEV4 | Minor issue or negligible degradation; handled via normal workflow |
 
-### 9.1. Severity ban đầu đề xuất
+### 9.1. Suggested Initial Severity
 
-Với dữ liệu ban đầu, nhóm có thể chọn **SEV2 tạm thời**: payment authorization suy giảm đáng kể ở một region, có merchant reports và operation UNKNOWN. Cần ghi rõ đây là phân loại sơ bộ, chờ xác minh scope và business impact.
+Given the initial data, the group may select **provisional SEV2**: payment authorization is significantly degraded in one region, merchant reports exist, and operations are `UNKNOWN`. Explicitly mark this as a preliminary classification pending scope and business impact verification.
 
-### 9.2. Severity có thể thay đổi
+### 9.2. Severity Can Change
 
-Reclassify khi có bằng chứng mới về blast radius, customer impact, data integrity, duration hoặc workaround. Ghi severity cũ, severity mới, thời điểm, người quyết định và lý do.
+Reclassify when new evidence arrives regarding blast radius, customer impact, data integrity, duration, or workarounds. Record old severity, new severity, timestamp, decision maker, and rationale.
 
-### 9.3. Không hạ severity chỉ vì metric giảm
+### 9.3. Never Downgrade Solely Because Metrics Drop
 
-Trước khi hạ mức, xác minh data freshness, denominator, customer outcome và các operation UNKNOWN. Một dashboard xanh do thiếu telemetry không chứng minh incident đã giảm.
+Before downgrading, verify data freshness, denominators, customer outcomes, and `UNKNOWN` operations. A green dashboard caused by missing telemetry does not prove the incident has subsided.
 
-## 10. Mẫu incident statement
+## 10. Incident Statement Template
 
 ~~~text
 INCIDENT DECLARATION
@@ -243,7 +243,7 @@ NEXT UPDATE:
 - <time + timezone>
 ~~~
 
-### 10.1. Ví dụ declaration cho scenario
+### 10.1. Sample Declaration for the Scenario
 
 ~~~text
 INCIDENT DECLARATION
@@ -288,54 +288,54 @@ NEXT UPDATE:
 - 09:15 UTC
 ~~~
 
-Đây là ví dụ để tham khảo. Nhóm phải thay tên người, timestamp và phạm vi bằng dữ liệu nhóm đã nhận trong bài tập.
+This is a reference sample. Groups must replace placeholder names, timestamps, and scope with the actual data received during the exercise.
 
-## 11. Phân vai Incident Command
+## 11. Incident Command Role Assignment
 
-Một incident cần một đầu mối điều phối rõ ràng. Các vai trò có thể điều chỉnh theo quy mô, nhưng trách nhiệm không được bỏ trống.
+An incident requires one clear point of coordination. Roles may scale with incident size, but no responsibility should be left unowned.
 
-| Vai trò | Trách nhiệm chính | Không nên làm |
+| Role | Primary Responsibilities | Should Not Do |
 | --- | --- | --- |
-| Incident Commander (IC) | Xác định mục tiêu, severity, phân vai, ưu tiên, quyết định và nhịp cập nhật | Trực tiếp làm mọi tác vụ kỹ thuật |
-| Technical Lead | Điều phối điều tra kỹ thuật, giả thuyết, mitigation options và evidence | Thông báo ETA như cam kết khi chưa có căn cứ |
-| Operations/Execution Lead | Điều phối người thực hiện, change safety, runbook, verification và rollback readiness | Thực hiện thay đổi ngoài authority |
-| Communications Lead | Soạn cập nhật phù hợp audience, giữ facts nhất quán và quản lý lịch truyền thông | Phát hành thông tin chưa được duyệt |
-| Scribe | Ghi timeline, action, decision, source và timestamp | Diễn giải giả thuyết thành fact |
-| Liaison | Thu thập thông tin từ Support, vendor, business và nhóm liên quan | Đưa nhiều luồng yêu cầu trực tiếp làm gián đoạn IC |
+| Incident Commander (IC) | Set objectives, severity, role assignments, priorities, decisions, and update cadence | Directly perform all technical tasks |
+| Technical Lead | Coordinate technical investigation, hypotheses, mitigation options, and evidence | Announce ungrounded ETAs as commitments |
+| Operations/Execution Lead | Coordinate executors, change safety, runbooks, verification, and rollback readiness | Execute changes outside authority |
+| Communications Lead | Draft audience-appropriate updates, keep facts consistent, and manage comms schedule | Publish unapproved messaging |
+| Scribe | Record timeline, actions, decisions, sources, and timestamps | Record hypotheses as facts |
+| Liaison | Gather info from Support, vendors, business, and stakeholders | Funnel multiple ad-hoc requests directly to interrupt the IC |
 
 ### 11.1. Incident Commander
 
-IC chịu trách nhiệm điều phối tổng thể. IC cần:
+The IC owns overall coordination. The IC must:
 
-- Xác nhận declaration và severity;
-- Đặt mục tiêu ứng phó;
-- Bổ nhiệm vai trò và backup;
-- Thiết lập channel/bridge;
-- Quyết định nhịp cập nhật;
-- Yêu cầu bằng chứng trước quyết định rủi ro;
-- Giải quyết xung đột ưu tiên;
-- Theo dõi action và decision log;
-- Chuyển giao command khi cần.
+- Confirm declaration and severity;
+- Set response objectives;
+- Appoint roles and backups;
+- Establish channel/bridge;
+- Set update cadence;
+- Demand evidence before high-risk decisions;
+- Resolve priority conflicts;
+- Track action and decision logs;
+- Hand off command when needed.
 
 ### 11.2. Technical Lead
 
-Technical Lead tổ chức các workstream như payment provider, checkout, network, database và observability. Mỗi workstream cần owner, câu hỏi cần trả lời, evidence và checkpoint.
+The Technical Lead organizes workstreams such as payment provider, checkout, network, database, and observability. Each workstream needs an owner, specific questions to answer, evidence, and checkpoints.
 
 ### 11.3. Communications Lead
 
-Communications Lead duy trì một bản tóm tắt facts đã xác nhận. Các thông điệp nội bộ, quản lý và khách hàng có thể khác mức chi tiết nhưng phải nhất quán về scope, severity, timestamp và unknowns.
+The Communications Lead maintains a single summary of confirmed facts. Internal, leadership, and customer messages may differ in level of detail, yet must remain consistent on scope, severity, timestamps, and unknowns.
 
 ### 11.4. Scribe
 
-Scribe ghi theo thời gian, không chờ đến cuối incident mới nhớ lại. Nếu Scribe không chắc một chi tiết, ghi UNCONFIRMED và hỏi owner.
+The Scribe records chronologically in real time rather than waiting until the end of the incident to recall events. If the Scribe is unsure of a detail, mark it `UNCONFIRMED` and ask the owner.
 
 ### 11.5. Liaison
 
-Liaison gom yêu cầu từ stakeholder, chuyển đúng workstream và phản hồi trạng thái. Với vendor, ghi case/reference, người liên hệ, thời gian và điều vendor thực sự xác nhận.
+The Liaison collects stakeholder requests, routes them to the right workstream, and relays status back. For vendors, record the case/reference ID, contact person, time, and exactly what the vendor confirmed.
 
-## 12. Bảng phân vai và xác nhận nhận nhiệm vụ
+## 12. Role Assignment Sheet and Confirmation
 
-Mỗi role phải được một người nhận rõ ràng. Không ghi tên nhóm chung nếu cần biết ai đang chịu trách nhiệm.
+Every role must be accepted by a named individual. Do not enter a generic team name when individual accountability is needed.
 
 ~~~text
 ROLE ASSIGNMENT
@@ -373,91 +373,91 @@ Stakeholders / vendor:
 Accepted at:
 ~~~
 
-### 12.1. Xác nhận bằng lời
+### 12.1. Verbal Acceptance
 
-Người nhận vai trò nói rõ:
+Each role assignee explicitly states:
 
-- Tôi nhận vai trò nào;
-- Phạm vi tôi chịu trách nhiệm;
-- Kênh tôi sử dụng;
-- Ai là backup;
-- Tôi sẽ báo cáo cho ai và vào lúc nào.
+- Which role I am accepting;
+- The scope I am responsible for;
+- Which channel I am using;
+- Who my backup is;
+- Whom I report to and at what time.
 
-### 12.2. Khi đổi người
+### 12.2. When Roles Change Hands
 
-Người cũ và người mới xác nhận thời điểm handoff. Scribe cập nhật role map và command log.
+Outgoing and incoming holders confirm the handoff timestamp. The Scribe updates the role map and command log.
 
-## 13. Thiết lập incident channel và bridge
+## 13. Setting Up the Incident Channel and Bridge
 
-Kênh điều phối cần có tên, mục đích và quy tắc sử dụng thống nhất.
+Coordination channels require consistent naming, purpose, and usage rules.
 
-### 13.1. Ví dụ cấu trúc
+### 13.1. Example Structure
 
-- Channel: #inc-train-042;
-- Bridge: TRAINING-BRIDGE-042;
-- Incident document: INC-TRAIN-042;
-- Status board: bảng scope/impact/unknowns;
-- Action board: việc đang mở và owner;
-- Decision log: quyết định và approver.
+- Channel: `#inc-train-042`;
+- Bridge: `TRAINING-BRIDGE-042`;
+- Incident document: `INC-TRAIN-042`;
+- Status board: scope/impact/unknowns summary;
+- Action board: open tasks and owners;
+- Decision log: decisions and approvers.
 
-### 13.2. Nội dung ghim trong channel
+### 13.2. Pinned Channel Content
 
-- Incident ID và declaration;
-- IC và role map;
-- Link tới incident log;
-- Severity hiện tại;
-- Current impact và known unknowns;
+- Incident ID and declaration;
+- IC and role map;
+- Link to the incident log;
+- Current severity;
+- Current impact and known unknowns;
 - Next update time;
-- Quy tắc cập nhật và escalation.
+- Update and escalation rules.
 
-### 13.3. Quy tắc sử dụng
+### 13.3. Usage Rules
 
-- Dùng channel incident cho thông tin điều phối;
-- Đưa log/metric evidence vào tài liệu có link và timestamp;
-- Không thảo luận song song cùng một quyết định ở nhiều channel;
-- Không gửi secrets hoặc raw customer data;
-- Dùng thread/workstream nếu channel quá nhiều nội dung;
-- Chuyển thông tin quan trọng từ thread vào incident log.
+- Use the incident channel for coordination updates;
+- Store log/metric evidence in the document with links and timestamps;
+- Do not debate the same decision simultaneously across multiple channels;
+- Never post secrets or raw customer data;
+- Use threads/workstreams if channel traffic becomes noisy;
+- Promote key information from threads into the main incident log.
 
-## 14. Thiết kế incident log
+## 14. Designing the Incident Log
 
-Một incident log tốt cho phép người mới tiếp quản hiểu được chuyện gì đã xảy ra, ai đã làm gì, quyết định nào đã được đưa ra và bằng chứng nào hỗ trợ quyết định.
+A good incident log lets someone joining mid-incident understand what happened, who did what, what decisions were made, and what evidence supports them.
 
-Nên duy trì ba loại record liên kết nhau:
+Maintain three linked record types:
 
-1. **Timeline/event log:** điều đã quan sát hoặc sự kiện đã xảy ra;
-2. **Action log:** việc cần thực hiện, owner và kết quả;
-3. **Decision log:** quyết định, người phê duyệt, căn cứ và thời điểm xem xét lại.
+1. **Timeline/event log:** what was observed or occurred;
+2. **Action log:** tasks to execute, owners, and outcomes;
+3. **Decision log:** decisions, approvers, rationale, and review conditions.
 
-Không gộp ba loại record thành một đoạn chat tự do.
+Do not merge all three record types into a single free-form chat stream.
 
-## 15. Timeline/event log
+## 15. Timeline/Event Log
 
-### 15.1. Field cần có
+### 15.1. Required Fields
 
-| Field | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| Entry ID | ID duy nhất của dòng log |
-| Timestamp | Thời gian UTC xảy ra/được quan sát |
-| Recorded at | Thời điểm ghi vào log nếu khác event time |
+| Entry ID | Unique identifier for the log row |
+| Timestamp | UTC time the event occurred or was observed |
+| Recorded at | Time logged if different from event time |
 | Type | ALERT, OBSERVATION, REPORT, CHANGE, RESULT, HANDOFF |
-| Description | Điều quan sát được, không suy diễn |
+| Description | What was observed, without speculation |
 | Source | Dashboard, alert, Support, vendor, command output |
 | Scope | Service, region, tenant, operation |
 | Confidence | CONFIRMED, PARTIAL, UNCONFIRMED |
-| Owner | Người xác minh hoặc cung cấp thông tin |
-| Evidence | Link/reference đã redaction |
+| Owner | Person who verified or provided the info |
+| Evidence | Redacted link/reference |
 
-### 15.2. Ví dụ
+### 15.2. Example
 
 | ID | Time UTC | Type | Observation | Source | Confidence |
 | --- | --- | --- | --- | --- | --- |
-| E001 | 09:02 | ALERT | Payment authorization timeout 18% trong 5 phút | Alert PAY-AUTH-17 | CONFIRMED |
-| E002 | 09:03 | REPORT | Bốn merchant báo checkout không hoàn tất | Support queue | CONFIRMED |
-| E003 | 09:04 | OBSERVATION | 7 operation chưa có final state | Payment status dashboard | PARTIAL |
-| E004 | 09:06 | REPORT | Provider ghi nhận elevated latency; chưa xác nhận nguyên nhân | Vendor case V-104 | VENDOR-REPORTED |
+| E001 | 09:02 | ALERT | Payment authorization timeout 18% over 5 minutes | Alert PAY-AUTH-17 | CONFIRMED |
+| E002 | 09:03 | REPORT | Four merchants report incomplete checkouts | Support queue | CONFIRMED |
+| E003 | 09:04 | OBSERVATION | 7 operations lack a final state | Payment status dashboard | PARTIAL |
+| E004 | 09:06 | REPORT | Provider notes elevated latency; cause unconfirmed | Vendor case V-104 | VENDOR-REPORTED |
 
-### 15.4. Mẫu timeline trống
+### 15.4. Blank Timeline Template
 
 | Entry ID | Occurred at (UTC) | Observed/recorded at | Type | Description | Source | Scope | Confidence | Owner/evidence |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -465,37 +465,37 @@ Không gộp ba loại record thành một đoạn chat tự do.
 | E002 |  |  |  |  |  |  |  |  |
 | E003 |  |  |  |  |  |  |  |  |
 
-### 15.3. Ghi sự kiện và giả thuyết riêng
+### 15.3. Record Facts and Hypotheses Separately
 
-Không ghi “provider gây incident” nếu chỉ có timeout và vendor status. Ghi “provider báo elevated latency” như một observation; ghi “provider latency có thể là contributing factor” trong hypothesis/workstream.
+Never log "provider caused the incident" when you only have timeouts and a generic vendor status. Log "provider reported elevated latency" as an observation, and track "provider latency may be a contributing factor" under hypotheses/workstreams.
 
-## 16. Action log
+## 16. Action Log
 
-Action log trả lời: việc gì cần làm, ai làm, khi nào xong và kết quả là gì.
+The action log answers: what needs to be done, who owns it, when is it due, and what was the outcome.
 
-### 16.1. Field cần có
+### 16.1. Required Fields
 
 - Action ID;
-- Mô tả hành động;
-- Mục tiêu/kết quả mong đợi;
-- Owner duy nhất;
+- Action description;
+- Goal / expected outcome;
+- Single owner;
 - Priority;
 - Created at;
-- Due/checkpoint;
-- Status: OPEN, IN_PROGRESS, BLOCKED, DONE, CANCELLED;
-- Dependency/blocker;
-- Result/evidence;
-- Approver nếu hành động cần phê duyệt.
+- Due / checkpoint;
+- Status: `OPEN`, `IN_PROGRESS`, `BLOCKED`, `DONE`, `CANCELLED`;
+- Dependency / blocker;
+- Result / evidence;
+- Approver if the action requires authorization.
 
-### 16.2. Ví dụ
+### 16.2. Example
 
 | ID | Action | Owner | Due UTC | Status | Result |
 | --- | --- | --- | --- | --- | --- |
-| A001 | Xác minh status 7 operation UNKNOWN bằng provider reference | Payments TL | 09:20 | IN_PROGRESS | Chưa có kết quả |
-| A002 | Kiểm tra timeout và retry metrics theo region | Observability | 09:15 | OPEN | Chờ thực hiện |
-| A003 | Xác nhận login/browsing có bị ảnh hưởng không | Service Owner | 09:15 | DONE | Synthetic checks bình thường tại 09:10 |
+| A001 | Verify status of 7 UNKNOWN operations via provider reference | Payments TL | 09:20 | IN_PROGRESS | Pending result |
+| A002 | Check timeout and retry metrics by region | Observability | 09:15 | OPEN | Awaiting execution |
+| A003 | Confirm whether login/browsing are affected | Service Owner | 09:15 | DONE | Synthetic checks normal at 09:10 |
 
-### 16.4. Mẫu action log trống
+### 16.4. Blank Action Log Template
 
 | Action ID | Action / expected result | Owner | Priority | Due/checkpoint UTC | Status | Blocker | Result/evidence |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -503,36 +503,36 @@ Action log trả lời: việc gì cần làm, ai làm, khi nào xong và kết 
 | A002 |  |  |  |  | OPEN |  |  |
 | A003 |  |  |  |  | OPEN |  |  |
 
-### 16.3. Một action có một owner chịu trách nhiệm
+### 16.3. One Action Has One Accountable Owner
 
-Có thể có nhiều người hỗ trợ nhưng phải có một owner chịu trách nhiệm cập nhật. “Payments team” không đủ cụ thể nếu cần biết ai trả lời tại checkpoint.
+Multiple people may assist, but one owner must be accountable for updates. "Payments team" is not specific enough when you need to know who answers at the checkpoint.
 
-## 17. Decision log
+## 17. Decision Log
 
-Decision log ghi quyết định có ảnh hưởng tới hướng xử lý hoặc rủi ro.
+The decision log captures decisions that influence handling direction or risk.
 
-### 17.1. Field cần có
+### 17.1. Required Fields
 
 - Decision ID;
-- Timestamp UTC;
+- UTC timestamp;
 - Decision statement;
-- Context/evidence;
+- Context / evidence;
 - Options considered;
-- Risk/impact;
-- Approver/decision owner;
+- Risk / impact;
+- Approver / decision owner;
 - Scope;
-- Revisit/expiry condition;
-- Result sau khi thực hiện.
+- Revisit / expiry condition;
+- Outcome after execution.
 
-### 17.2. Ví dụ
+### 17.2. Example
 
 | ID | Time UTC | Decision | Approver | Reason / evidence | Review |
 | --- | --- | --- | --- | --- | --- |
-| D001 | 09:08 | Giữ severity SEV2 provisional | IC | Ảnh hưởng payment ở một region; chưa có bằng chứng lan rộng | 09:20 |
-| D002 | 09:12 | Tạm dừng replay thủ công các operation UNKNOWN trong mô phỏng | IC + Payments Owner | Tránh tạo duplicate side effect trước khi status được xác minh | Sau reconciliation |
-| D003 | 09:14 | Cập nhật stakeholder nội bộ mỗi 15 phút hoặc khi scope đổi | IC | Cần cadence rõ trong khi điều tra | 09:30 |
+| D001 | 09:08 | Keep severity provisional SEV2 | IC | Payment impact in one region; no evidence of spread | 09:20 |
+| D002 | 09:12 | Hold manual replay of UNKNOWN operations in simulation | IC + Payments Owner | Prevent duplicate side effects before status is verified | After reconciliation |
+| D003 | 09:14 | Update internal stakeholders every 15 minutes or on scope change | IC | Clear cadence needed during investigation | 09:30 |
 
-### 17.4. Mẫu decision log trống
+### 17.4. Blank Decision Log Template
 
 | Decision ID | Time UTC | Decision | Context/evidence | Options/risks | Approver | Revisit condition | Result |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -540,195 +540,195 @@ Decision log ghi quyết định có ảnh hưởng tới hướng xử lý ho�
 | D002 |  |  |  |  |  |  |  |
 | D003 |  |  |  |  |  |  |  |
 
-### 17.3. Ghi cả quyết định không hành động
+### 17.3. Also Record Decisions Not to Act
 
-Nếu nhóm quyết định chưa restart service vì chưa có evidence về nguyên nhân và rollback risk, ghi quyết định giữ nguyên hiện trạng, người phê duyệt và điều kiện xem xét lại.
+If the team decides not to restart a service yet due to insufficient causal evidence and rollback risk, record the decision to hold current state, the approver, and the revisit condition.
 
-## 18. Quy tắc ghi log có chất lượng
+## 18. Quality Rules for Logging
 
-1. Ghi timestamp UTC và phân biệt event time với recorded time.
-2. Ghi fact trước, interpretation sau.
-3. Ghi nguồn cho observation quan trọng.
-4. Ghi rõ CONFIRMED, PARTIAL, UNCONFIRMED hoặc HYPOTHESIS.
-5. Ghi action với một owner và checkpoint.
-6. Ghi decision với approver và rationale.
-7. Ghi kết quả sau khi action hoàn tất; không chỉ ghi “đã chạy”.
-8. Liên kết evidence bằng reference ổn định.
-9. Redact PII, secrets, token và payload nhạy cảm.
-10. Không xóa hoặc viết lại lịch sử; sửa sai bằng entry bổ sung có timestamp.
+1. Use UTC timestamps and distinguish event time from recorded time.
+2. Record facts before interpretations.
+3. Cite the source for every significant observation.
+4. Explicitly tag `CONFIRMED`, `PARTIAL`, `UNCONFIRMED`, or `HYPOTHESIS`.
+5. Log actions with one owner and a checkpoint.
+6. Log decisions with approver and rationale.
+7. Record results after an action finishes; never just write "done" or "ran it".
+8. Link evidence using stable references.
+9. Redact PII, secrets, tokens, and sensitive payloads.
+10. Never delete or rewrite history; fix mistakes by appending a timestamped correction entry.
 
-### 18.1. Phân biệt ba mốc thời gian
+### 18.1. Distinguishing Three Timestamps
 
-- **Occurred at:** khi sự kiện xảy ra;
-- **Observed at:** khi đội phát hiện;
-- **Recorded at:** khi scribe ghi vào log.
+- **Occurred at:** when the event happened;
+- **Observed at:** when the team detected it;
+- **Recorded at:** when the Scribe logged it.
 
-Nếu một report đến muộn, giữ cả thời điểm sự kiện được báo và thời điểm đội nhận thông tin.
+If a report arrives late, preserve both when the event was reported and when the team received the information.
 
-### 18.2. Không dùng log để đổ lỗi
+### 18.2. Never Use Logs to Assign Blame
 
-Ghi hành động và bối cảnh hệ thống, không gán động cơ hoặc nhận xét cá nhân. Ví dụ “retry policy gửi 3 attempts trong 2 giây” có ích hơn “engineer cấu hình sai”.
+Record system actions and context rather than attributing motives or personal criticism. For example, "retry policy sent 3 attempts within 2 seconds" is useful, whereas "engineer misconfigured it" is not.
 
-## 19. Kế hoạch 75 phút
+## 19. 75-Minute Schedule
 
-| Thời gian bài tập | Việc cần làm | Sản phẩm |
+| Exercise Time | Activity | Deliverable |
 | --- | --- | --- |
-| 00–05 phút | Đọc alert và xác định tín hiệu | Initial facts |
-| 05–12 phút | Tuyên bố incident và chọn severity tạm thời | Incident statement |
-| 12–20 phút | Bổ nhiệm vai trò, mở channel/bridge | Role map |
-| 20–45 phút | Nhận inject, cập nhật scope và log | Timeline/action/decision logs |
-| 45–55 phút | Viết status update và điều chỉnh severity nếu cần | Status update |
-| 55–65 phút | Thực hành handoff | Handoff note |
-| 65–75 phút | Review và chấm rubric | Lessons learned |
+| 00–05 min | Read alert and identify signals | Initial facts |
+| 05–12 min | Declare incident and choose provisional severity | Incident statement |
+| 12–20 min | Assign roles, open channel/bridge | Role map |
+| 20–45 min | Process injects, update scope and logs | Timeline/action/decision logs |
+| 45–55 min | Write status update and adjust severity if needed | Status update |
+| 55–65 min | Practice handoff | Handoff note |
+| 65–75 min | Review and grade against rubric | Lessons learned |
 
-## 20. Thực hành 1 — Phát hiện và tuyên bố incident (00–12 phút)
+## 20. Exercise 1 — Detection and Incident Declaration (00–12 min)
 
-Facilitator phát initial alert và dữ liệu ở mục 4.2.
+The facilitator distributes the initial alert and the data from Section 4.2.
 
-### Nhiệm vụ
+### Tasks
 
-1. Ghi timestamp phát hiện và source;
-2. Xác định service/business journey bị ảnh hưởng;
-3. Tách attempts khỏi logical operations;
-4. Liệt kê confirmed facts và unknowns;
-5. Chọn severity tạm thời theo policy bài tập;
-6. Viết incident statement trong tối đa 5 phút;
-7. Đặt thời điểm cập nhật tiếp theo.
+1. Record detection timestamp and source;
+2. Identify affected services and business journeys;
+3. Separate attempts from logical operations;
+4. List confirmed facts and unknowns;
+5. Select provisional severity per the exercise policy;
+6. Write the incident statement in at most 5 minutes;
+7. Set the next update timestamp.
 
-### Câu hỏi kiểm tra
+### Check Questions
 
-- Có đủ căn cứ để tuyên bố incident không?
-- Vì sao chọn severity này?
-- Điều gì chưa thể kết luận?
-- Có nên đợi root cause rồi mới tuyên bố không?
-- Ai cần được thông báo ngay trong nội bộ?
+- Are there sufficient grounds to declare an incident?
+- Why was this severity selected?
+- What cannot be concluded yet?
+- Should we wait for root cause before declaring?
+- Who needs to be notified internally right away?
 
-### Tiêu chí hoàn thành
+### Completion Criteria
 
-Declaration có scope, impact, timestamp, severity, IC, facts, unknowns và next update. Không chứa root cause suy đoán hoặc ETA không có căn cứ.
+The declaration includes scope, impact, timestamps, severity, IC, facts, unknowns, and next update. It contains no speculative root cause or ungrounded ETA.
 
-## 21. Thực hành 2 — Phân vai và thiết lập command (12–20 phút)
+## 21. Exercise 2 — Role Assignment and Command Setup (12–20 min)
 
-### Nhiệm vụ
+### Tasks
 
-1. Bổ nhiệm IC;
-2. Giao Technical Lead;
-3. Giao Operations/Execution Lead;
-4. Giao Communications Lead;
-5. Giao Scribe;
-6. Giao Liaison;
-7. Xác nhận từng người nhận vai;
-8. Mở incident channel và bridge giả lập;
-9. Ghim declaration, role map, log và next update.
+1. Appoint the IC;
+2. Assign the Technical Lead;
+3. Assign the Operations/Execution Lead;
+4. Assign the Communications Lead;
+5. Assign the Scribe;
+6. Assign the Liaison;
+7. Confirm acceptance from each person;
+8. Open the simulated incident channel and bridge;
+9. Pin the declaration, role map, log, and next update.
 
-### Câu hỏi kiểm tra
+### Check Questions
 
-- Ai quyết định severity?
-- Ai có thể đề xuất mitigation?
-- Ai phê duyệt thay đổi có rủi ro?
-- Ai giữ liên hệ Support/vendor?
-- Nếu IC rời bridge, ai tiếp quản?
-- Thông tin nào phải chuyển từ chat vào incident log?
+- Who decides severity?
+- Who can propose mitigations?
+- Who approves high-risk changes?
+- Who manages Support/vendor communications?
+- If the IC leaves the bridge, who takes over?
+- What information must move from chat into the incident log?
 
-### Tiêu chí hoàn thành
+### Completion Criteria
 
-Mỗi vai trò có người nhận và trách nhiệm. Channel có mục đích, link log và quy tắc cập nhật. Không có hai người cùng nghĩ người kia đang làm cùng một action.
+Every role has an owner and clear responsibilities. The channel has a stated purpose, log link, and update rules. No two people assume the other is executing the same action.
 
-## 22. Thực hành 3 — Nhận inject và cập nhật log (20–45 phút)
+## 22. Exercise 3 — Process Injects and Update Logs (20–45 min)
 
-Facilitator phát lần lượt các inject. Nhóm có 2–3 phút cho mỗi inject để ghi observation, action/decision cần thiết và cập nhật scope.
+The facilitator delivers injects sequentially. Groups have 2–3 minutes per inject to record observations, necessary actions/decisions, and scope updates.
 
-### Inject 1 — 09:06 UTC: Provider update
+### Inject 1 — 09:06 UTC: Provider Update
 
-Provider gửi: “We are investigating elevated latency for authorization requests in one processing cluster. No confirmed recovery time yet.”
+Provider states: "We are investigating elevated latency for authorization requests in one processing cluster. No confirmed recovery time yet."
 
-**Yêu cầu:**
+**Requirements:**
 
-- Ghi nguồn là vendor report;
-- Không coi đây là root cause đã xác minh;
-- Tạo action yêu cầu provider reference, affected scope và next update;
-- Giữ ETA là chưa có.
+- Record source as vendor report;
+- Do not treat this as a confirmed root cause;
+- Create an action requesting provider reference, affected scope, and next update;
+- Keep ETA as unavailable.
 
-### Inject 2 — 09:10 UTC: Operation UNKNOWN
+### Inject 2 — 09:10 UTC: UNKNOWN Operations
 
-Support báo thêm rằng một số khách hàng thấy checkout thất bại nhưng trạng thái giao dịch chưa rõ. Payment dashboard xác nhận 7 operation vẫn UNKNOWN/PENDING.
+Support reports additional customers seeing checkout failures with unclear transaction states. The payment dashboard confirms 7 operations remain `UNKNOWN`/`PENDING`.
 
-**Yêu cầu:**
+**Requirements:**
 
-- Cập nhật customer/business impact;
-- Giữ 7 operation riêng với số attempts;
-- Giao owner xác minh status bằng provider reference;
-- Ghi quyết định không replay hoặc hướng dẫn retry khi chưa biết final state.
+- Update customer/business impact;
+- Keep the 7 operations separate from attempt counts;
+- Assign an owner to verify status via provider references;
+- Record a decision not to replay or instruct retries until final state is known.
 
-### Inject 3 — 09:15 UTC: Telemetry partial
+### Inject 3 — 09:15 UTC: Partial Telemetry
 
-Observability báo 2 trong 8 collector agents ở region ap-southeast-1 đang stale. Số liệu từ 09:12 trở đi chỉ bao phủ một phần traffic; chưa xác định được phần thiếu phân bố ra sao.
+Observability reports 2 of 8 collector agents in `ap-southeast-1` are stale. Metrics from 09:12 onward cover only part of traffic; distribution of the missing portion is unknown.
 
-**Yêu cầu:**
+**Requirements:**
 
-- Đánh dấu metric mới là PARTIAL/UNKNOWN;
-- Không dùng tỷ lệ quan sát được để khẳng định incident đã giảm;
-- Giao action kiểm tra pipeline telemetry;
-- Ghi rõ khoảng thời gian và nguồn dữ liệu bị ảnh hưởng.
+- Mark new metrics as `PARTIAL`/`UNKNOWN`;
+- Do not use observed percentages to claim the incident is subsiding;
+- Assign an action to check the telemetry pipeline;
+- Explicitly record the affected time range and data source.
 
-### Inject 4 — 09:20 UTC: Quản lý yêu cầu ETA
+### Inject 4 — 09:20 UTC: Management Demands ETA
 
-Một stakeholder hỏi: “Khi nào toàn bộ checkout sẽ hoạt động bình thường? Có thể thông báo 15 phút nữa không?”
+A stakeholder asks: "When will checkout be completely back to normal? Can we announce 15 minutes?"
 
-**Yêu cầu:**
+**Requirements:**
 
-- Communications Lead soạn câu trả lời;
-- Tách next update time khỏi recovery ETA;
-- Nêu điều đã biết, unknowns và bằng chứng cần có;
-- Không biến yêu cầu của stakeholder thành cam kết.
+- Communications Lead drafts the response;
+- Separate next update time from recovery ETA;
+- State what is known, unknowns, and required evidence;
+- Do not turn a stakeholder's request into a commitment.
 
-### Inject 5 — 09:25 UTC: Probe region khác
+### Inject 5 — 09:25 UTC: Probe Failure in Another Region
 
-Một synthetic probe tại ap-southeast-2 thất bại 2/10 lần. Production request volume ở region này thấp; chưa có merchant report và chưa có metric đầy đủ.
+A synthetic probe in `ap-southeast-2` fails 2 out of 10 runs. Production request volume in that region is low; there are no merchant reports and incomplete metrics.
 
-**Yêu cầu:**
+**Requirements:**
 
-- Không tự động mở rộng blast radius;
-- Ghi sample nhỏ và cần xác minh;
-- Giao action kiểm tra thêm independent signals;
-- Cân nhắc severity nhưng chỉ reclassify khi có evidence đủ mạnh.
+- Do not automatically expand blast radius;
+- Note the small sample size and need for verification;
+- Assign an action to inspect additional independent signals;
+- Consider severity, but reclassify only with strong supporting evidence.
 
-### Inject 6 — 09:30 UTC: Đề xuất mitigation
+### Inject 6 — 09:30 UTC: Mitigation Proposal
 
-Technical Lead đề xuất giảm concurrency và retry rate của payment adapter tại region bị ảnh hưởng. Đây là thay đổi có thể làm giảm tải provider nhưng cũng có thể tăng latency hoặc giảm throughput.
+The Technical Lead proposes lowering concurrency and retry rate on the payment adapter in the affected region. This change may reduce provider load, though it could also increase latency or reduce throughput.
 
-**Yêu cầu:**
+**Requirements:**
 
-- Ghi proposal, expected benefit và risk;
-- Xác định người có authority phê duyệt;
-- Nêu guardrails, rollback trigger và cách verify;
-- Chưa thực hiện thay đổi trong tabletop.
+- Record the proposal, expected benefit, and risk;
+- Identify who holds approval authority;
+- State guardrails, rollback triggers, and verification method;
+- Do not execute changes in the tabletop.
 
-### Inject 7 — 09:35 UTC: Handoff sắp diễn ra
+### Inject 7 — 09:35 UTC: Upcoming Handoff
 
-Sắp đến thời điểm đổi ca. IC hiện tại cần bàn giao cho IC mới; 7 operation UNKNOWN vẫn chưa có final state và telemetry còn partial.
+Shift change is approaching. The current IC must hand off to the incoming IC; the 7 `UNKNOWN` operations still lack final states and telemetry remains partial.
 
-**Yêu cầu:**
+**Requirements:**
 
-- Chuẩn bị handoff note;
-- Nêu severity, scope, roles, actions đang mở, decisions và unknowns;
-- Xác nhận người nhận handoff;
-- Ghi timestamp chuyển command.
+- Prepare a handoff note;
+- Include severity, scope, roles, open actions, decisions, and unknowns;
+- Confirm the incoming handoff recipient;
+- Record the command transfer timestamp.
 
-## 23. Thực hành 4 — Status update (45–55 phút)
+## 23. Exercise 4 — Status Update (45–55 min)
 
-Communications Lead viết một cập nhật ngắn cho stakeholder nội bộ. Nội dung cần gồm:
+The Communications Lead writes a brief update for internal stakeholders. Content must include:
 
-- Incident ID và as-of time;
-- Severity và status;
-- Scope đã xác minh;
+- Incident ID and as-of time;
+- Severity and status;
+- Verified scope;
 - Customer/business impact;
-- Known facts và unknowns;
-- Hành động đang diễn ra;
-- Rủi ro còn tồn;
+- Known facts and unknowns;
+- Ongoing actions;
+- Remaining risks;
 - Next update time.
 
-### Mẫu status update
+### Status Update Template
 
 ~~~text
 INCIDENT STATUS UPDATE
@@ -755,7 +755,7 @@ NEXT UPDATE:
 - <time + timezone>
 ~~~
 
-### Ví dụ status update tại 09:20 UTC
+### Example Status Update at 09:20 UTC
 
 ~~~text
 INCIDENT STATUS UPDATE
@@ -764,51 +764,51 @@ As of: 09:20 UTC
 Severity / Status: SEV2 provisional / INVESTIGATING
 
 CURRENT IMPACT:
-- Payment authorization tại ap-southeast-1 bị suy giảm theo dữ liệu trước 09:12 UTC
-- 43 logical checkout sessions có ít nhất một attempt lỗi
-- 7 operation chưa có final state
+- Payment authorization in ap-southeast-1 degraded based on data prior to 09:12 UTC
+- 43 logical checkout sessions had at least one failed attempt
+- 7 operations have no final state
 
 WHAT WE KNOW:
-- Provider báo elevated latency; đây là thông tin vendor, chưa phải root cause xác nhận
-- Hai collector trong region đang stale; dữ liệu sau 09:12 UTC chỉ partial
-- Login/browsing chưa có tín hiệu ảnh hưởng theo synthetic checks hiện có
+- Provider reported elevated latency; this is vendor information, not a confirmed root cause
+- Two collectors in the region are stale; data after 09:12 UTC is partial
+- Login/browsing show no signs of impact per current synthetic checks
 
 WHAT WE DO NOT KNOW:
-- Final state của 7 operation
-- Phạm vi provider impact và thời gian phục hồi
-- Probe lỗi tại ap-southeast-2 có đại diện cho production hay không
+- Final state of the 7 operations
+- Scope of provider impact and recovery time
+- Whether probe failures in ap-southeast-2 represent production impact
 
 RESPONSE:
-- Payments xác minh 7 operation bằng provider reference
-- Observability khôi phục telemetry coverage
-- Technical Lead đánh giá phương án giảm concurrency/retry
+- Payments verifying the 7 operations using provider references
+- Observability restoring telemetry coverage
+- Technical Lead evaluating option to lower concurrency/retries
 
 RISKS / LIMITATIONS:
-- Không replay operation UNKNOWN trước khi reconciliation
-- Không dùng metric partial để tuyên bố tỷ lệ lỗi đã giảm
+- Do not replay UNKNOWN operations before reconciliation
+- Do not use partial metrics to claim error rate has dropped
 
 NEXT UPDATE:
-- 09:35 UTC hoặc sớm hơn nếu scope thay đổi
+- 09:35 UTC or earlier if scope changes
 ~~~
 
-## 24. Thực hành 5 — Handoff command (55–65 phút)
+## 24. Exercise 5 — Command Handoff (55–65 min)
 
-Handoff là chuyển trách nhiệm điều phối, không chỉ gửi link channel.
+Handoff transfers coordination accountability, rather than merely posting a channel link.
 
-### 24.1. Handoff cần gồm
+### 24.1. Handoff Must Include
 
-1. Incident ID, severity và current status;
-2. Incident statement mới nhất;
-3. Scope bị ảnh hưởng và scope chưa xác minh;
-4. Timeline quan trọng;
-5. Các role hiện tại và backup;
-6. Actions đang mở, owner và deadline;
-7. Decisions đã đưa ra và điều kiện review;
-8. Unknowns/hypotheses và cách xác minh;
-9. Rủi ro, guardrails và thay đổi đang chờ phê duyệt;
-10. Next update time và stakeholder cần liên hệ.
+1. Incident ID, severity, and current status;
+2. Latest incident statement;
+3. Affected scope and unverified scope;
+4. Key timeline events;
+5. Current role holders and backups;
+6. Open actions, owners, and deadlines;
+7. Decisions made and review conditions;
+8. Unknowns/hypotheses and verification plans;
+9. Risks, guardrails, and pending changes awaiting approval;
+10. Next update time and stakeholders to contact.
 
-### 24.2. Mẫu handoff note
+### 24.2. Handoff Note Template
 
 ~~~text
 INCIDENT COMMAND HANDOFF
@@ -844,179 +844,179 @@ ACCEPTED BY:
 - <incoming IC and timestamp>
 ~~~
 
-### 24.3. Kiểm tra hiểu đúng
+### 24.3. Check for Mutual Understanding
 
-IC mới tóm tắt lại:
+The incoming IC summarizes back:
 
-- Incident đang ở đâu;
-- Quyết định quan trọng nhất là gì;
-- Việc nào cần làm tiếp;
-- Điều gì tuyệt đối không được làm khi operation còn UNKNOWN;
-- Khi nào phải cập nhật hoặc escalate.
+- Where the incident currently stands;
+- What the most critical decisions are;
+- What must happen next;
+- What must strictly not be done while operations remain `UNKNOWN`;
+- When to update or escalate.
 
-Nếu hai bên hiểu khác nhau, làm rõ trước khi IC cũ rời vai.
+If both sides differ in understanding, resolve discrepancies before the outgoing IC steps down.
 
-## 25. Bộ incident log hoàn chỉnh để tham khảo
+## 25. Complete Reference Incident Log
 
-Ví dụ dưới đây minh họa cách liên kết timeline, action và decision. Các dòng sau inject chỉ là kết quả mẫu; nhóm có thể có kết quả khác nếu ghi rõ evidence và rationale.
+The example below illustrates how timeline, actions, and decisions connect. Entries following injects are sample outcomes; groups may have different outputs provided they clearly record evidence and rationale.
 
-### 25.1. Timeline mẫu
+### 25.1. Sample Timeline
 
 | ID | Time UTC | Type | Entry | Source / confidence |
 | --- | --- | --- | --- | --- |
-| E001 | 09:02 | ALERT | Payment authorization timeout 18% trong 5 phút | Alert PAY-AUTH-17 / CONFIRMED |
-| E002 | 09:03 | REPORT | Bốn merchant báo checkout không hoàn tất | Support / CONFIRMED |
-| E003 | 09:04 | DECLARATION | INC-TRAIN-042 được tuyên bố SEV2 provisional | IC / CONFIRMED |
-| E004 | 09:06 | VENDOR REPORT | Provider báo elevated latency, chưa có ETA | V-104 / VENDOR-REPORTED |
-| E005 | 09:10 | OBSERVATION | Bảy operation vẫn UNKNOWN/PENDING | Payment status / PARTIAL |
-| E006 | 09:15 | DATA QUALITY | Hai trong tám collectors stale; dữ liệu sau 09:12 partial | Observability / CONFIRMED |
-| E007 | 09:20 | STATUS | Stakeholder nhận update; không cam kết recovery ETA | Comms / CONFIRMED |
-| E008 | 09:25 | PROBE | Region khác có 2/10 synthetic failures; sample nhỏ | Synthetic / PARTIAL |
-| E009 | 09:30 | PROPOSAL | Đề xuất giảm concurrency/retry; chờ authority review | Technical Lead / PROPOSED |
-| E010 | 09:35 | HANDOFF | IC chuyển command sau khi incoming IC xác nhận | ICs / CONFIRMED |
+| E001 | 09:02 | ALERT | Payment authorization timeout 18% over 5 minutes | Alert PAY-AUTH-17 / CONFIRMED |
+| E002 | 09:03 | REPORT | Four merchants report incomplete checkouts | Support / CONFIRMED |
+| E003 | 09:04 | DECLARATION | INC-TRAIN-042 declared provisional SEV2 | IC / CONFIRMED |
+| E004 | 09:06 | VENDOR REPORT | Provider reports elevated latency, no ETA | V-104 / VENDOR-REPORTED |
+| E005 | 09:10 | OBSERVATION | Seven operations remain UNKNOWN/PENDING | Payment status / PARTIAL |
+| E006 | 09:15 | DATA QUALITY | Two of eight collectors stale; post-09:12 data partial | Observability / CONFIRMED |
+| E007 | 09:20 | STATUS | Stakeholders updated; no recovery ETA promised | Comms / CONFIRMED |
+| E008 | 09:25 | PROBE | Other region had 2/10 synthetic failures; small sample | Synthetic / PARTIAL |
+| E009 | 09:30 | PROPOSAL | Proposed reducing concurrency/retries; awaiting authority review | Technical Lead / PROPOSED |
+| E010 | 09:35 | HANDOFF | IC transfers command after incoming IC confirms | ICs / CONFIRMED |
 
-### 25.2. Action log mẫu
+### 25.2. Sample Action Log
 
 | ID | Action | Owner | Due UTC | Status |
 | --- | --- | --- | --- | --- |
-| A001 | Reconcile 7 operation UNKNOWN bằng provider references | Payments Lead | 09:25 | IN_PROGRESS |
-| A002 | Khôi phục collector coverage và xác định missing window | Observability Lead | 09:30 | IN_PROGRESS |
-| A003 | Xác minh region ap-southeast-2 bằng production signals | Regional Ops | 09:35 | OPEN |
-| A004 | Đánh giá concurrency/retry mitigation và rollback guardrails | Technical Lead | 09:40 | OPEN |
-| A005 | Chuẩn bị stakeholder update tiếp theo | Communications Lead | 09:35 | OPEN |
+| A001 | Reconcile 7 UNKNOWN operations using provider references | Payments Lead | 09:25 | IN_PROGRESS |
+| A002 | Restore collector coverage and identify missing window | Observability Lead | 09:30 | IN_PROGRESS |
+| A003 | Verify region ap-southeast-2 using production signals | Regional Ops | 09:35 | OPEN |
+| A004 | Evaluate concurrency/retry mitigation and rollback guardrails | Technical Lead | 09:40 | OPEN |
+| A005 | Prepare next stakeholder update | Communications Lead | 09:35 | OPEN |
 
-### 25.3. Decision log mẫu
+### 25.3. Sample Decision Log
 
 | ID | Time UTC | Decision | Approver | Reason / evidence | Review |
 | --- | --- | --- | --- | --- | --- |
-| D001 | 09:08 | Giữ severity SEV2 provisional | IC | Ảnh hưởng payment ở một region; chưa có bằng chứng lan rộng | 09:20 |
-| D002 | 09:12 | Tạm dừng replay thủ công các operation UNKNOWN trong mô phỏng | IC + Payments Owner | Tránh tạo duplicate side effect trước khi status được xác minh | Sau reconciliation |
-| D003 | 09:14 | Cập nhật stakeholder nội bộ mỗi 15 phút hoặc khi scope đổi | IC | Cần cadence rõ trong khi điều tra | 09:30 |
-| D004 | 09:25 | Chưa mở rộng scope sang region khác | IC | 2/10 synthetic failures, chưa có production evidence | Khi có independent signals |
-| D005 | 09:30 | Chưa áp dụng mitigation đề xuất | Change approver chưa xác nhận | Cần đánh giá impact và rollback trước | Khi Technical Lead hoàn tất review |
+| D001 | 09:08 | Keep severity provisional SEV2 | IC | Payment impact in one region; no evidence of spread | 09:20 |
+| D002 | 09:12 | Hold manual replay of UNKNOWN operations in simulation | IC + Payments Owner | Avoid duplicate side effects before status verification | After reconciliation |
+| D003 | 09:14 | Update internal stakeholders every 15 minutes or on scope change | IC | Clear cadence needed during investigation | 09:30 |
+| D004 | 09:25 | Do not expand scope to other region yet | IC | 2/10 synthetic failures without production evidence | When independent signals arrive |
+| D005 | 09:30 | Hold off applying proposed mitigation | Change approver pending | Impact and rollback assessment needed first | When Technical Lead finishes review |
 
-## 26. Quy tắc cập nhật severity và scope
+## 26. Rules for Updating Severity and Scope
 
-Mỗi lần severity hoặc scope đổi, ghi:
+Whenever severity or scope changes, record:
 
-- Giá trị trước và sau;
-- Timestamp UTC;
-- Người đề xuất;
-- Người quyết định;
-- Evidence mới;
-- Lý do;
-- Tác động tới stakeholder;
-- Thời điểm cập nhật tiếp theo.
+- Before and after values;
+- UTC timestamp;
+- Proposer;
+- Decision maker;
+- New evidence;
+- Rationale;
+- Stakeholder impact;
+- Next update timestamp.
 
-### 26.1. Mở rộng scope
+### 26.1. Expanding Scope
 
-Chỉ mở rộng khi có bằng chứng phù hợp như production metrics đủ coverage, merchant reports có thể xác minh, synthetic tests đại diện hoặc business outcomes.
+Expand only when supported by appropriate evidence such as sufficiently covered production metrics, verifiable merchant reports, representative synthetic tests, or business outcomes.
 
-### 26.2. Thu hẹp scope
+### 26.2. Narrowing Scope
 
-Chỉ thu hẹp khi dữ liệu đủ mới và đại diện, không chỉ vì một dashboard hết alert. Ghi rõ các cohort/region đã được xác minh.
+Narrow only when data is sufficiently fresh and representative—never simply because an alert cleared from a dashboard. Explicitly record which cohorts/regions were verified.
 
-### 26.3. Severity thay đổi không làm mất lịch sử
+### 26.3. Severity Changes Preserve History
 
-Giữ lại severity ban đầu và các lần reclassify để người đọc hiểu đội đã biết gì ở từng thời điểm.
+Keep the initial severity and every reclassification so readers understand what the team knew at each point in time.
 
-## 27. Các lỗi thường gặp khi tuyên bố và ghi nhật ký
+## 27. Common Mistakes When Declaring and Logging
 
-| Lỗi | Vì sao nguy hiểm | Cách sửa |
+| Mistake | Why It Is Dangerous | Fix |
 | --- | --- | --- |
-| Chờ root cause mới declare | Chậm huy động và phối hợp | Declare dựa trên impact/evidence |
-| Viết “toàn bộ checkout lỗi” từ một region | Phóng đại scope | Nêu region/cohort đã xác minh |
-| Coi timeout là giao dịch thất bại | Có thể tạo duplicate charge | Ghi UNKNOWN và giao reconciliation |
-| Gán lỗi cho vendor từ status chung | Biến hypothesis thành fact | Ghi vendor-reported, chờ xác minh |
-| Không chỉ định IC | Quyết định và ưu tiên phân tán | Một IC rõ ràng |
-| IC vừa điều phối vừa chạy mọi task | Mất bức tranh tổng thể | Giao workstream owner |
-| Action không có owner | Không ai chịu trách nhiệm cập nhật | Một owner và deadline |
-| Decision nằm trong chat | Khó truy vết lý do | Chép vào decision log |
-| Chỉ ghi thời điểm nhập log | Mất event chronology | Ghi occurred/observed/recorded time |
-| Sửa/xóa dòng log cũ | Mất audit trail | Thêm correction entry |
-| Handoff chỉ gửi link | Người nhận thiếu bối cảnh | Dùng handoff checklist và readback |
-| Hạ severity khi telemetry stale | Có thể che giấu impact | Đánh dấu partial/unknown và xác minh |
+| Waiting for root cause to declare | Delays mobilization and coordination | Declare based on impact and evidence |
+| Writing "all checkout failing" from one region | Exaggerates scope | Specify verified region/cohort |
+| Treating timeouts as failed transactions | Can cause duplicate charges | Mark UNKNOWN and assign reconciliation |
+| Blaming vendor from a generic status | Turns hypothesis into fact | Log as vendor-reported pending verification |
+| Not appointing an IC | Fragmented decisions and priorities | One clear IC |
+| IC coordinating and executing every task | Loses the big picture | Delegate workstream owners |
+| Unowned actions | Nobody is accountable for updates | One owner and deadline |
+| Decisions buried in chat | Rationale cannot be audited | Copy into decision log |
+| Recording only log-entry time | Breaks event chronology | Record occurred, observed, and recorded times |
+| Editing/deleting old log entries | Destroys audit trail | Append a correction entry |
+| Handoff by sending only a link | Incoming lead lacks context | Use handoff checklist and readback |
+| Lowering severity when telemetry is stale | Masks real impact | Mark partial/unknown and verify |
 
-## 28. Rubric chấm bài
+## 28. Grading Rubric
 
-Facilitator chấm mỗi tiêu chí từ 0 đến 2:
+The facilitator scores each criterion from 0 to 2:
 
-- **0 — Chưa đạt:** thiếu, sai hoặc không có bằng chứng;
-- **1 — Đạt một phần:** có thực hiện nhưng thiếu scope, owner, timestamp hoặc rationale;
-- **2 — Đạt:** rõ ràng, nhất quán, có evidence và có thể tiếp quản.
+- **0 — Missing/Insufficient:** missing, incorrect, or unsupported by evidence;
+- **1 — Partial:** attempted, but missing scope, owner, timestamp, or rationale;
+- **2 — Proficient:** clear, consistent, evidence-backed, and ready for takeover.
 
-| Tiêu chí | 0 | 1 | 2 |
+| Criterion | 0 | 1 | 2 |
 | --- | --- | --- | --- |
-| Incident declaration | Không có hoặc sai | Có nhưng thiếu scope/unknowns | Đủ facts, impact, severity, IC, next update |
-| Severity | Không có căn cứ | Có mức nhưng thiếu rationale | Provisional/confirmed rõ và reclassify có evidence |
-| Role assignment | Không rõ người chịu trách nhiệm | Có role nhưng thiếu acceptance/backup | Đủ role, owner, backup và xác nhận |
-| Channel/coordination | Không có kênh chuẩn | Có kênh nhưng thiếu pinned context | Kênh, bridge, log và cadence rõ |
-| Timeline | Thiếu timestamp/source | Có event nhưng lẫn fact/hypothesis | UTC, source, scope, confidence |
-| Action log | Việc không có owner | Có owner nhưng thiếu due/result | Owner, due, status, blocker, evidence |
-| Decision log | Quyết định không truy vết | Có decision nhưng thiếu approver/reason | Đủ decision, approver, evidence, review |
-| Status update | Mơ hồ hoặc ETA bịa | Có update nhưng chưa nêu unknowns | Facts, impact, limits, actions, next update |
-| Handoff | Chỉ gửi link | Có summary nhưng thiếu action/unknowns | Người nhận đọc lại và chấp nhận command |
-| Safety | Có hành động ngoài mô phỏng | Có nhắc safety nhưng thiếu guardrail | Không side effect thật, giữ dữ liệu an toàn |
+| Incident declaration | Missing or wrong | Present, lacks scope/unknowns | Complete facts, impact, severity, IC, next update |
+| Severity | Ungrounded | Level chosen, lacks rationale | Clear provisional/confirmed and evidence-based reclassifications |
+| Role assignment | Unclear accountability | Roles listed, lacks acceptance/backup | Complete roles, owners, backups, and confirmations |
+| Channel/coordination | No standard channel | Channel exists, lacks pinned context | Clear channel, bridge, log, and cadence |
+| Timeline | Lacks timestamps/sources | Events logged, mixes facts/hypotheses | UTC, source, scope, confidence |
+| Action log | Unowned tasks | Owners listed, lacks due/result | Owner, due, status, blocker, evidence |
+| Decision log | Untraceable decisions | Decisions listed, lacks approver/reason | Complete decision, approver, evidence, review |
+| Status update | Vague or fabricated ETA | Update exists, omits unknowns | Facts, impact, limits, actions, next update |
+| Handoff | Link only | Summary lacks actions/unknowns | Receiver reads back and accepts command |
+| Safety | Actions outside simulation | Safety mentioned, lacks guardrails | Zero real side effects; safe data handling |
 
-**Tổng điểm tối đa:** 20. Gợi ý đạt bài: từ 16 điểm, không có điểm 0 ở Safety, Incident declaration hoặc Role assignment.
+**Maximum score:** 20. Suggested pass threshold: 16 or above, with zero 0-scores on Safety, Incident declaration, or Role assignment.
 
-## 29. Debrief và câu hỏi thảo luận
+## 29. Debrief and Discussion Questions
 
-Facilitator dành 10 phút cuối hoặc tổ chức phần debrief sau khi nộp artifact.
+The facilitator spends the final 10 minutes or holds a debrief after deliverables are submitted.
 
-1. Tín hiệu nào đủ để declare incident?
-2. Nhóm đã phân biệt request attempts với logical operations như thế nào?
-3. Severity ban đầu có hợp lý không? Bằng chứng nào có thể làm thay đổi nó?
-4. Có thời điểm nào không rõ ai là IC không?
-5. Action nào bị trễ vì thiếu owner hoặc deadline?
-6. Hypothesis nào suýt bị ghi thành fact?
-7. Metric partial đã ảnh hưởng cách nhóm kết luận ra sao?
-8. Có ai đưa ra ETA khi chưa có bằng chứng không?
-9. Handoff có giữ nguyên unknowns và decision rationale không?
-10. Quy tắc nào cần bổ sung vào incident runbook sau bài tập?
+1. Which signal was sufficient to declare the incident?
+2. How did the group separate request attempts from logical operations?
+3. Was the initial severity reasonable? What evidence could have changed it?
+4. Was there any moment when it was unclear who the IC was?
+5. Which action was delayed due to a missing owner or deadline?
+6. Which hypothesis almost got logged as a fact?
+7. How did partial metrics affect the group's conclusions?
+8. Did anyone offer an ETA without evidence?
+9. Did the handoff preserve unknowns and decision rationale?
+10. What rules should be added to the incident runbook after this exercise?
 
-## 30. Biến thể để luyện tập thêm
+## 30. Practice Variations
 
-### 30.1. Nhóm remote
+### 30.1. Remote Team
 
-Chỉ dùng một incident channel và một tài liệu log chung. Facilitator gửi inject qua channel; Scribe cập nhật tài liệu; IC nhắc lại decision và owner để xác nhận.
+Use only a single incident channel and one shared log document. The facilitator posts injects in the channel; the Scribe updates the document; the IC verbally/explicitly confirms decisions and owners.
 
-### 30.2. Nhóm ít người
+### 30.2. Small Team
 
-Gộp một số vai trò nhưng ghi rõ ai đang kiêm nhiệm. Khi workload tăng, IC phải bổ nhiệm người thay thế để không bỏ trống command hoặc scribe.
+Combine certain roles while explicitly tracking who wears multiple hats. When workload spikes, the IC must reassign tasks so neither command nor scribing is dropped.
 
-### 30.3. Incident đa region
+### 30.3. Multi-Region Incident
 
-Thêm một region có dấu hiệu tương tự nhưng dữ liệu thiếu. Nhóm phải quyết định có mở rộng severity/scope hay giữ trạng thái investigating cho cohort chưa đủ evidence.
+Add a second region showing similar symptoms with missing data. The group must decide whether to expand severity/scope or keep that cohort in `investigating` until sufficient evidence arrives.
 
-### 30.4. Handoff đột xuất
+### 30.4. Sudden Handoff
 
-Facilitator yêu cầu IC rời bài tập ngay tại phút 35. Incoming IC chỉ được dùng incident log để tiếp quản; không được hỏi người cũ ngoài handoff đã ghi.
+The facilitator orders the IC to leave the exercise immediately at minute 35. The incoming IC may use only the incident log to take over, without questioning the outgoing IC beyond what is written in the handoff.
 
-## 31. Checklist hoàn thành bài thực hành
+## 31. Exercise Completion Checklist
 
-- [ ] Incident được declare khi có đủ tín hiệu về impact, không đợi root cause.
-- [ ] Incident ID, declared time và timezone rõ ràng.
-- [ ] Service, region, cohort và business journey được nêu cụ thể.
-- [ ] Attempts được phân biệt với logical operations.
-- [ ] Customer/business impact có count, rate và source khi có thể.
-- [ ] Confirmed facts, hypotheses và unknowns được tách riêng.
-- [ ] Severity có rationale và trạng thái provisional/confirmed.
-- [ ] Có một Incident Commander và backup.
-- [ ] Technical Lead, Operations Lead, Communications Lead, Scribe và Liaison có owner.
-- [ ] Người nhận role xác nhận nhiệm vụ.
-- [ ] Incident channel/bridge có tên và mục đích.
-- [ ] Declaration, role map, log và next update được ghim.
-- [ ] Timeline dùng UTC và có source/confidence.
-- [ ] Action log có owner, due, status và result.
-- [ ] Decision log có approver, rationale, evidence và review condition.
-- [ ] Không ghi hypothesis thành fact.
-- [ ] Không coi timeout là bằng chứng operation thất bại.
-- [ ] Không replay operation UNKNOWN trong bài tập.
-- [ ] Telemetry partial được đánh dấu rõ.
-- [ ] Status update có as-of time và next update.
-- [ ] Severity/scope changes có history và evidence.
-- [ ] Handoff có incoming IC xác nhận và đọc lại.
-- [ ] Không có production action, external notification hoặc dữ liệu nhạy cảm.
+- [ ] Incident declared once sufficient impact signals exist, without waiting for root cause.
+- [ ] Incident ID, declaration time, and time zone are explicit.
+- [ ] Service, region, cohort, and business journey are specified.
+- [ ] Attempts are distinguished from logical operations.
+- [ ] Customer/business impact includes counts, rates, and sources where available.
+- [ ] Confirmed facts, hypotheses, and unknowns are kept separate.
+- [ ] Severity includes rationale and provisional/confirmed status.
+- [ ] One Incident Commander and backup are appointed.
+- [ ] Technical Lead, Operations Lead, Communications Lead, Scribe, and Liaison have owners.
+- [ ] Role assignees confirm acceptance.
+- [ ] Incident channel/bridge has a name and stated purpose.
+- [ ] Declaration, role map, log, and next update are pinned.
+- [ ] Timeline uses UTC and records source/confidence.
+- [ ] Action log records owner, due time, status, and result.
+- [ ] Decision log records approver, rationale, evidence, and review condition.
+- [ ] No hypothesis is logged as fact.
+- [ ] Timeouts are not treated as proof of failed operations.
+- [ ] `UNKNOWN` operations are never replayed in the exercise.
+- [ ] Partial telemetry is clearly marked.
+- [ ] Status updates include as-of time and next update.
+- [ ] Severity/scope changes retain history and evidence.
+- [ ] Handoff includes incoming IC confirmation and readback.
+- [ ] Zero production actions, external notifications, or sensitive data exposure.
 
-**Kết quả cần đạt:** Khi kết thúc bài, một người không tham gia từ đầu có thể đọc declaration, role map và incident log để hiểu incident đang ở đâu, ai đang chịu trách nhiệm, điều gì đã được quyết định, việc nào còn mở, điều gì chưa biết và khi nào cần cập nhật tiếp.
+**Desired outcome:** By the end of the exercise, someone who was not present from the start can read the declaration, role map, and incident log and understand where the incident stands, who is accountable, what has been decided, what remains open, what is unknown, and when the next update is due.

@@ -1,21 +1,21 @@
-# Đánh giá ánh xạ thủ công và ánh xạ dựa trên siêu dữ liệu trong JDBC
+# Evaluating Manual Mapping vs. Metadata-Based Mapping in JDBC
 
-## 1. Bối cảnh và mục tiêu
+## 1. Context and objectives
 
-Trong JDBC, `ResultSet` biểu diễn dữ liệu trả về từ câu lệnh SQL theo hàng và cột. Ứng dụng thường cần chuyển mỗi hàng thành một đối tượng Java có kiểu rõ ràng, chẳng hạn `CustomerRow`, để tầng nghiệp vụ không phụ thuộc trực tiếp vào `ResultSet`. Công việc này gọi là **ánh xạ bản ghi (record mapping)**.
+In JDBC, `ResultSet` represents data returned from a SQL statement in rows and columns. Applications typically need to convert each row into a strongly typed Java object, such as `CustomerRow`, so the business layer does not depend directly on `ResultSet`. This work is called **record mapping**.
 
-Có hai cách tiếp cận phổ biến:
+There are two common approaches:
 
-- **Ánh xạ thủ công:** lập trình viên đọc từng cột bằng `ResultSet.getXxx(...)`, xử lý `NULL`, chuyển kiểu và gọi constructor hoặc setter của đối tượng đích.
-- **Ánh xạ dựa trên siêu dữ liệu:** chương trình đọc `ResultSetMetaData` để biết các cột đang xuất hiện, tên nhãn và kiểu SQL của chúng, rồi dùng quy tắc chung để tạo `Map`, đối tượng Java hoặc Java `record`.
+- **Manual mapping:** the developer reads each column via `ResultSet.getXxx(...)`, handles `NULL`s, converts types, and invokes the target object's constructor or setters.
+- **Metadata-based mapping:** the program inspects `ResultSetMetaData` to discover which columns are present, their labels, and their SQL types, then applies generic rules to build a `Map`, Java object, or Java `record`.
 
-Bài học thuộc chương **Ánh xạ bản ghi**, trong phạm vi **JDBC**: sử dụng driver, `DataSource`, `PreparedStatement`, `ResultSet` và các API Java chuẩn. Mục tiêu là biết cách xây dựng hai phương án, đánh giá tính đúng đắn, hiệu năng, khả năng bảo trì và chọn phương án phù hợp với truy vấn thực tế.
+This lesson belongs to the **Record Mapping** chapter, within the scope of **JDBC**: using drivers, `DataSource`, `PreparedStatement`, `ResultSet`, and standard Java APIs. The goal is to understand how to build both approaches, evaluate correctness, performance, and maintainability, and choose the right approach for real queries.
 
-> **Phân biệt:** `ResultSetMetaData` mô tả **các cột trong kết quả của một truy vấn**. `DatabaseMetaData` mô tả khả năng của cơ sở dữ liệu và cấu trúc như bảng, khóa hay cột. Có metadata không đồng nghĩa JDBC tự biết cách tạo mọi đối tượng miền nghiệp vụ như một ORM.
+> **Distinction:** `ResultSetMetaData` describes **the columns in the result of a single query**. `DatabaseMetaData` describes database capabilities and structures like tables, keys, or columns. Having metadata does not mean JDBC automatically knows how to construct arbitrary domain objects like an ORM.
 
-## 2. Ví dụ dữ liệu và hợp đồng ánh xạ
+## 2. Sample data and mapping contract
 
-Giả sử ứng dụng đọc khách hàng từ bảng sau (cú pháp DDL có thể cần điều chỉnh theo hệ quản trị cơ sở dữ liệu):
+Suppose an application reads customers from the following table (DDL syntax may require adjustment for your DBMS):
 
 ```sql
 CREATE TABLE customers (
@@ -26,7 +26,7 @@ CREATE TABLE customers (
 );
 ```
 
-Đối tượng dùng để hiển thị hoặc truyền dữ liệu:
+Object used for display or data transfer:
 
 ```java
 public record CustomerRow(
@@ -37,7 +37,7 @@ public record CustomerRow(
 ) {}
 ```
 
-Trong tệp Java chứa record trên, cần import `java.math.BigDecimal` và `java.time.LocalDate`. Truy vấn sẽ khai báo alias tương ứng với tên thành phần của record:
+In the Java file containing this record, import `java.math.BigDecimal` and `java.time.LocalDate`. The query declares aliases matching the record's component names:
 
 ```sql
 SELECT id AS id,
@@ -49,11 +49,11 @@ WHERE id >= ?
 ORDER BY id
 ```
 
-**Hợp đồng ánh xạ:** `id` là số nguyên 64 bit không được `NULL`; `name` là chuỗi; `balance` là `BigDecimal` để giữ độ chính xác tiền tệ; `joined` là `LocalDate` hoặc `null`. Tên nhãn cột (alias) là giao diện giữa câu SQL và mã ánh xạ. Việc thay tên bảng hoặc tên cột vật lý không nhất thiết làm đổi record nếu alias được giữ ổn định.
+**Mapping contract:** `id` is a non-`NULL` 64-bit integer; `name` is a string; `balance` is a `BigDecimal` to preserve monetary precision; `joined` is a `LocalDate` or `null`. Column labels (aliases) form the interface between the SQL query and the mapping code. Renaming tables or physical columns does not necessarily require changing the record if aliases stay stable.
 
-## 3. Ánh xạ thủ công: rõ ràng và kiểm soát trực tiếp
+## 3. Manual mapping: explicitness and direct control
 
-Ví dụ dưới đây dùng Java 17+, `DataSource` để lấy kết nối, `PreparedStatement` để gán tham số an toàn và `try-with-resources` để đóng tài nguyên:
+The following example uses Java 17+, `DataSource` to acquire connections, `PreparedStatement` to bind parameters safely, and `try-with-resources` to close resources:
 
 ```java
 import javax.sql.DataSource;
@@ -106,7 +106,7 @@ public final class CustomerRepository {
     private static CustomerRow mapCustomer(ResultSet rs) throws SQLException {
         long id = rs.getLong("id");
         if (rs.wasNull()) {
-            throw new SQLException("Cột id không được NULL");
+            throw new SQLException("Column id must not be NULL");
         }
 
         Date joinedDate = rs.getDate("joined");
@@ -124,15 +124,15 @@ public final class CustomerRepository {
 }
 ```
 
-Ở đây, mọi bước chuyển đổi đều nhìn thấy trong mã: `BIGINT` thành `long`, `DECIMAL` thành `BigDecimal`, `DATE` thành `LocalDate`. Dùng nhãn cột giúp phép ánh xạ ít phụ thuộc thứ tự cột trong `SELECT` hơn dùng chỉ số như `rs.getString(2)`.
+Here, every conversion step is visible in code: `BIGINT` to `long`, `DECIMAL` to `BigDecimal`, `DATE` to `LocalDate`. Using column labels makes mapping less fragile to column reordering in `SELECT` than using positional indices like `rs.getString(2)`.
 
-**Điểm cần chú ý về `NULL`:**
+**Points to note regarding `NULL`:**
 
-- `getLong`, `getInt` và những getter kiểu nguyên thủy trả giá trị mặc định như `0` khi SQL là `NULL`; phải gọi `rs.wasNull()` ngay sau getter cần kiểm tra. Vì `id` được định nghĩa là khóa chính, việc nhận `NULL` phải gây lỗi thay vì âm thầm tạo một bản ghi có `id = 0`.
-- `getString`, `getBigDecimal` và `getDate` có thể trả `null`. Phải quyết định rõ đối tượng đích chấp nhận `null`, từ chối hay áp dụng quy tắc mặc định.
-- `getObject("joined", LocalDate.class)` có thể gọn hơn, nhưng khả năng chuyển trực tiếp từ SQL `DATE` phụ thuộc driver. `getDate(...)` rồi `toLocalDate()` là lựa chọn minh bạch cho ví dụ này.
+- `getLong`, `getInt`, and other primitive getters return default values such as `0` when SQL is `NULL`; call `rs.wasNull()` immediately after the getter being checked. Because `id` is defined as a primary key, receiving `NULL` must raise an error rather than silently creating a record with `id = 0`.
+- `getString`, `getBigDecimal`, and `getDate` can return `null`. Explicitly decide whether the target object accepts `null`, rejects it, or applies a default rule.
+- `getObject("joined", LocalDate.class)` can be more concise, though direct conversion from SQL `DATE` depends on driver support. `getDate(...)` followed by `toLocalDate()` is a transparent choice for this example.
 
-Đối với nhiều truy vấn có cấu trúc ổn định, nên tách `mapCustomer(ResultSet)` thành hàm dùng lại hoặc triển khai giao diện `RowMapper<T>` do ứng dụng tự định nghĩa:
+For multiple queries sharing a stable shape, extract `mapCustomer(ResultSet)` into a reusable method or implement an application-defined `RowMapper<T>` interface:
 
 ```java
 @FunctionalInterface
@@ -141,31 +141,31 @@ public interface RowMapper<T> {
 }
 ```
 
-JDBC chuẩn **không** cung cấp sẵn giao diện `RowMapper<T>` ở trên; đây là một abstraction do ứng dụng định nghĩa. Các framework có thể cung cấp giao diện tương tự với hợp đồng riêng.
+Standard JDBC does **not** include the `RowMapper<T>` interface above; it is an application-defined abstraction. Frameworks may supply similar interfaces with their own contracts.
 
-## 4. Ánh xạ từ metadata: đọc cấu trúc kết quả khi chạy
+## 4. Mapping from metadata: reading result structure at runtime
 
-Một truy vấn có thể thay đổi số cột, thứ tự cột hoặc alias. `ResultSetMetaData` cho phép chương trình quan sát chính xác kết quả đã được driver cung cấp:
+A query can change its column count, column order, or aliases. `ResultSetMetaData` lets the program observe exactly what the driver returned:
 
 ```java
 ResultSetMetaData meta = rs.getMetaData();
 int count = meta.getColumnCount();
 
 for (int i = 1; i <= count; i++) {
-    String label = meta.getColumnLabel(i); // alias trong SELECT nếu có
-    String name = meta.getColumnName(i);   // tên cột gốc nếu driver cung cấp
-    int sqlType = meta.getColumnType(i);   // mã java.sql.Types
+    String label = meta.getColumnLabel(i); // SELECT alias if specified
+    String name = meta.getColumnName(i);   // underlying column name if provided by driver
+    int sqlType = meta.getColumnType(i);   // java.sql.Types code
     String typeName = meta.getColumnTypeName(i);
     System.out.printf("%d: %s (%s, JDBC type %d)%n",
             i, label, typeName, sqlType);
 }
 ```
 
-Cần import `java.sql.ResultSetMetaData`. **Chỉ số cột JDBC bắt đầu từ 1.** Khi truy vấn dùng `AS name`, ưu tiên `getColumnLabel(i)` để ghép với tên thuộc tính Java. `getColumnName(i)` không thay thế đáng tin cậy cho alias, và chi tiết trả về có thể khác giữa các driver hoặc biểu thức SQL.
+Import `java.sql.ResultSetMetaData`. **JDBC column indices start at 1.** When a query uses `AS name`, prefer `getColumnLabel(i)` to match Java property names. `getColumnName(i)` is not a reliable substitute for aliases, and returned details can differ across drivers or SQL expressions.
 
-### 4.1. Trường hợp cấu trúc thực sự động: mỗi hàng thành một Map
+### 4.1. Truly dynamic schemas: mapping each row into a Map
 
-Khi xây dựng màn hình báo cáo hoặc công cụ xem kết quả SQL có các cột không biết trước, có thể dùng metadata để ánh xạ sang `Map<String, Object>`:
+When building reporting screens or SQL result viewers whose columns are not known ahead of time, metadata can drive mapping into `Map<String, Object>`:
 
 ```java
 ResultSetMetaData meta = rs.getMetaData();
@@ -178,7 +178,7 @@ while (rs.next()) {
     for (int i = 1; i <= columnCount; i++) {
         String label = meta.getColumnLabel(i);
         if (row.containsKey(label)) {
-            throw new SQLException("Trùng nhãn cột: " + label);
+            throw new SQLException("Duplicate column label: " + label);
         }
         row.put(label, rs.getObject(i));
     }
@@ -186,11 +186,11 @@ while (rs.next()) {
 }
 ```
 
-Đoạn này cần import `java.sql.*` và `java.util.*`. `LinkedHashMap` giữ thứ tự cột theo kết quả truy vấn. **Ưu điểm** là thêm hay bớt cột không đòi hỏi sửa lớp Java. **Hạn chế** là consumer phải biết kiểu thực tế của mỗi giá trị, và `getObject(i)` có thể trả các kiểu Java khác nhau tùy SQL type và driver. Ngoài ra, các nhãn cột trùng nhau phải được xử lý có chủ đích, vì một `Map` không thể giữ hai giá trị cùng key.
+This snippet requires importing `java.sql.*` and `java.util.*`. `LinkedHashMap` preserves query column order. **Advantage:** adding or removing columns does not require modifying Java classes. **Limitation:** consumers must know the actual runtime type of each value, and `getObject(i)` can return different Java types depending on SQL types and drivers. Moreover, duplicate column labels must be handled intentionally, since a `Map` cannot hold two values under the same key.
 
-### 4.2. Trường hợp record có kiểu xác định: tự động tìm cột theo tên
+### 4.2. Fixed-type records: matching columns automatically by name
 
-Có thể dùng metadata để tìm vị trí các nhãn cột và Java reflection để xây dựng record. Đây là ví dụ tối giản, có chủ đích **chỉ hỗ trợ** `long`, `Long`, `String`, `BigDecimal` và `LocalDate`:
+Metadata can locate column label positions and Java reflection can instantiate records. Here is a minimal example that intentionally **supports only** `long`, `Long`, `String`, `BigDecimal`, and `LocalDate`:
 
 ```java
 import java.lang.reflect.Constructor;
@@ -214,7 +214,7 @@ public final class RecordResultSetMapper<T> {
 
     public RecordResultSetMapper(Class<T> targetType) {
         if (!targetType.isRecord()) {
-            throw new IllegalArgumentException("Kiểu đích phải là record");
+            throw new IllegalArgumentException("Target type must be a record");
         }
 
         components = targetType.getRecordComponents();
@@ -225,7 +225,7 @@ public final class RecordResultSetMapper<T> {
             constructor = targetType.getDeclaredConstructor(types);
         } catch (NoSuchMethodException e) {
             throw new IllegalArgumentException(
-                    "Không tìm thấy constructor của record", e);
+                    "Record constructor not found", e);
         }
     }
 
@@ -233,16 +233,16 @@ public final class RecordResultSetMapper<T> {
         ResultSetMetaData meta = rs.getMetaData();
         Map<String, Integer> indexByLabel = new HashMap<>();
 
-        // Chuẩn bị ánh xạ cột một lần cho ResultSet.
+        // Prepare column mapping once for the ResultSet.
         for (int column = 1; column <= meta.getColumnCount(); column++) {
             String label = meta.getColumnLabel(column);
             if (label == null || label.isBlank()) {
-                throw new SQLException("Nhãn cột không hợp lệ ở vị trí " + column);
+                throw new SQLException("Invalid column label at position " + column);
             }
 
             String key = label.toLowerCase(Locale.ROOT);
             if (indexByLabel.putIfAbsent(key, column) != null) {
-                throw new SQLException("Trùng nhãn cột: " + label);
+                throw new SQLException("Duplicate column label: " + label);
             }
         }
 
@@ -252,7 +252,7 @@ public final class RecordResultSetMapper<T> {
             Integer column = indexByLabel.get(key);
             if (column == null) {
                 throw new SQLException(
-                        "Thiếu cột cho thành phần: " + components[i].getName());
+                        "Missing column for component: " + components[i].getName());
             }
             positions[i] = column;
         }
@@ -267,7 +267,7 @@ public final class RecordResultSetMapper<T> {
             try {
                 result.add(constructor.newInstance(arguments));
             } catch (ReflectiveOperationException | IllegalArgumentException e) {
-                throw new SQLException("Không thể khởi tạo record", e);
+                throw new SQLException("Unable to instantiate record", e);
             }
         }
         return result;
@@ -280,8 +280,8 @@ public final class RecordResultSetMapper<T> {
             long value = rs.getLong(column);
             if (rs.wasNull()) {
                 if (targetType == long.class) {
-                    throw new SQLException("Cột tại vị trí " + column
-                            + " là NULL nhưng record cần long");
+                    throw new SQLException("Column at position " + column
+                            + " is NULL but record requires long");
                 }
                 return null;
             }
@@ -298,12 +298,12 @@ public final class RecordResultSetMapper<T> {
             return date == null ? null : date.toLocalDate();
         }
         throw new SQLException(
-                "Kiểu Java chưa được hỗ trợ: " + targetType.getName());
+                "Unsupported Java type: " + targetType.getName());
     }
 }
 ```
 
-Trong phương thức `findFrom` của phần trước, có thể giữ nguyên câu SQL, cách tạo `PreparedStatement` và việc gán tham số, nhưng thay vòng `while` thủ công bằng:
+In `findFrom` from the previous section, you can keep the SQL, `PreparedStatement` creation, and parameter binding intact, replacing the manual `while` loop with:
 
 ```java
 try (ResultSet rs = statement.executeQuery()) {
@@ -311,106 +311,106 @@ try (ResultSet rs = statement.executeQuery()) {
 }
 ```
 
-Điều kiện để đoạn trên hoạt động:
+Requirements for this to work:
 
-1. Record đích phải có constructor truy cập được, chẳng hạn `public record CustomerRow(...)` như ví dụ.
-2. Mỗi thành phần record phải có một nhãn cột tương ứng; `id`, `name`, `balance`, `joined` khớp với các alias của truy vấn. Ví dụ chỉ chuẩn hóa **chữ hoa/chữ thường**; nó không tự chuyển `joined_on` thành `joinedOn`.
-3. Mỗi kiểu Java phải có converter đã triển khai. Muốn hỗ trợ `UUID`, `enum`, `Integer`, `Boolean`, `Timestamp` hoặc kiểu riêng, phải mở rộng `readValue` và quy tắc `NULL`.
-4. Constructor record có thể kiểm tra bất biến và ném lỗi; ví dụ bọc lỗi đó thành `SQLException` để người gọi nhận biết ánh xạ thất bại.
+1. The target record must have an accessible constructor, such as `public record CustomerRow(...)` in the example.
+2. Each record component must have a matching column label; `id`, `name`, `balance`, and `joined` match the query's aliases. The example normalizes **case only**; it does not automatically convert `joined_on` to `joinedOn`.
+3. Each Java type must have an implemented converter. Supporting `UUID`, `enum`, `Integer`, `Boolean`, `Timestamp`, or custom types requires extending `readValue` and `NULL` rules.
+4. A record constructor may enforce invariants and throw exceptions; the example wraps such errors in `SQLException` so callers see that mapping failed.
 
-Đây là **mapper ví dụ phục vụ học tập**, chưa có hệ thống annotation/đổi tên trường, cache mapper, chuyển đổi kiểu linh hoạt, ánh xạ quan hệ lồng nhau hoặc chẩn đoán lỗi đầy đủ. Metadata chỉ cung cấp thông tin về kết quả SQL; quy tắc liên kết với kiểu miền vẫn phải do ứng dụng định nghĩa.
+This is a **learning-focused sample mapper**, lacking annotations/field renaming, mapper caching, flexible type conversion, nested relationship mapping, or full diagnostics. Metadata only describes SQL output; rules binding results to domain types must still be defined by the application.
 
-## 5. So sánh theo tiêu chí kỹ thuật
+## 5. Comparison across technical criteria
 
-| Tiêu chí | Ánh xạ thủ công | Ánh xạ dựa trên metadata |
+| Criterion | Manual mapping | Metadata-based mapping |
 |---|---|---|
-| **Khả năng đọc mã** | Nhìn rõ từng cột, kiểu và quy tắc chuyển đổi tại nơi sử dụng. | Mã truy vấn ngắn hơn; quy tắc chung nằm trong mapper và cần được tài liệu hóa. |
-| **An toàn kiểu** | Kiểm soát trực tiếp getter và constructor; sai kiểu vẫn có thể phát sinh ở thời điểm chạy. | `Map<String,Object>` yếu về kiểu; mapper record có kiểu đích nhưng kiểm tra chuyển đổi thường xảy ra khi chạy. |
-| **Thay đổi thứ tự cột** | An toàn khi đọc bằng alias; dễ lỗi nếu dựa vào chỉ số cố định. | Có thể tự tìm vị trí theo `getColumnLabel`, nên ít phụ thuộc thứ tự. |
-| **Thêm/bớt cột** | Thường cần sửa mapper khi hợp đồng đối tượng thay đổi. | `Map` linh hoạt; mapper record vẫn yêu cầu đủ các thành phần bắt buộc. |
-| **Quy tắc đặc biệt** | Dễ diễn đạt chuyển đổi, mặc định, kiểm tra miền và ánh xạ tổng hợp. | Cần converter, cấu hình tên trường, annotation hoặc quy ước bổ sung. |
-| **Chi phí thực thi** | Getter và constructor trực tiếp; ít tầng trung gian. | Đọc metadata, tìm cột, đôi khi reflection và cấp phát cấu trúc hỗ trợ; mức ảnh hưởng phải đo. |
-| **Phát hiện lỗi** | Có thể phát hiện rõ sai cột/kiểu tại đoạn ánh xạ cụ thể. | Có thể kiểm tra thiếu/trùng alias tập trung; lỗi chuyển đổi thường xuất hiện khi chạy. |
-| **Mở rộng cho nhiều truy vấn** | Nhiều phép ánh xạ tương tự có thể lặp mã nếu không tái sử dụng. | Một mapper chung giảm mã lặp, nhưng tăng độ phức tạp của cơ chế chung. |
+| **Code readability** | Every column, type, and conversion rule is explicit at the call site. | Query code is shorter; shared rules live inside the mapper and must be documented. |
+| **Type safety** | Direct control over getters and constructors; type mismatches can still occur at runtime. | `Map<String,Object>` is weakly typed; record mappers have target types but conversion checks mostly happen at runtime. |
+| **Column reordering** | Safe when reading by alias; fragile if relying on fixed indices. | Resolves positions via `getColumnLabel`, so order-independent. |
+| **Adding/removing columns** | Usually requires updating the mapper when the object contract changes. | `Map` is flexible; record mappers still require all needed components. |
+| **Custom rules** | Easy to express conversions, defaults, domain checks, and aggregate mapping. | Needs converters, field-name configs, annotations, or extra conventions. |
+| **Runtime overhead** | Direct getters and constructors; minimal indirection. | Reads metadata, resolves columns, sometimes uses reflection and helper allocations; impact should be measured. |
+| **Error detection** | Clearly catches wrong columns/types right at the specific mapping site. | Centralizes missing/duplicate alias checks; conversion errors typically surface at runtime. |
+| **Scaling across many queries** | Similar mappings can duplicate code if not reused. | A shared mapper cuts boilerplate, at the cost of higher generic complexity. |
 
-**Không phải lúc nào metadata cũng linh hoạt hơn về hợp đồng.** Mapper sang `Map` chấp nhận các tập cột thay đổi; mapper sang record vẫn cần đủ các cột tương ứng với thành phần của record. Cả hai phương án đều phụ thuộc vào dữ liệu và hợp đồng SQL thực tế.
+**Metadata is not always more flexible regarding contracts.** Mapping to a `Map` accepts varying column sets; mapping to a record still needs every column matching the record's components. Both approaches depend on real data and actual SQL contracts.
 
-## 6. Đánh giá hiệu năng có cơ sở
+## 6. Evidence-based performance evaluation
 
-Một so sánh đúng cần xét ba loại chi phí:
+A fair comparison examines three cost components:
 
-1. **Chi phí truy vấn:** thời gian cơ sở dữ liệu thực thi SQL, truy cập dữ liệu, truyền dữ liệu qua mạng và tải dữ liệu qua driver. Đây có thể là phần chiếm ưu thế.
-2. **Chi phí chuẩn bị ánh xạ:** đọc `ResultSetMetaData`, tạo bản đồ nhãn → chỉ số, truy xuất constructor và xác thực cột. Nên thực hiện **một lần cho mỗi `ResultSet`/cấu trúc truy vấn**, không lặp lại ở từng hàng.
-3. **Chi phí mỗi hàng:** gọi getter, chuyển kiểu, tạo đối tượng, sử dụng reflection hay converter. Với rất nhiều hàng, chênh lệch nhỏ mỗi hàng có thể cộng dồn.
+1. **Query cost:** time spent by the database executing SQL, accessing storage, transferring data over the network, and loading data through the driver. This can dominate overall latency.
+2. **Mapping setup cost:** reading `ResultSetMetaData`, building the label → index map, looking up the constructor, and validating columns. Perform this **once per `ResultSet`/query shape**, never per row.
+3. **Per-row cost:** calling getters, converting types, instantiating objects, and invoking reflection or converters. With very large row counts, small per-row differences can add up.
 
-Ví dụ mapper record ở trên tạo bảng chỉ số một lần trước `while (rs.next())`; nó vẫn dùng reflection để gọi constructor cho từng hàng. Với đường xử lý rất nóng, có thể tái sử dụng mapper đã khởi tạo, chuẩn bị kế hoạch cột từ trước, hoặc chuyển sang mapper thủ công nếu phép đo chứng minh có lợi. Không nên đưa ra kết luận kiểu “nhanh hơn X lần” khi chưa có dữ liệu đo.
+The sample record mapper above builds the index table once before `while (rs.next())`; it still uses reflection to invoke the constructor on every row. On very hot paths, you can reuse initialized mappers, precompute column plans, or switch to a manual mapper if benchmarks prove it worthwhile. Never make claims like "X times faster" without measurements.
 
-Cách đo đáng tin cậy:
+Reliable measurement practices:
 
-- Dùng **cùng một truy vấn, driver, database, cấu hình fetch size, số lượng hàng và kiểu dữ liệu** cho hai phương án.
-- Đo nhiều lần sau giai đoạn khởi động JVM; so sánh cả độ trễ, tốc độ hàng/giây, cấp phát bộ nhớ và GC. Nếu cần đánh giá riêng chi phí mapper, dùng benchmark có dữ liệu được kiểm soát, chẳng hạn JMH; cũng cần đo end-to-end khi chạy với database thực.
-- Thử nhiều cỡ kết quả (ví dụ 100, 10.000, 100.000 hàng) và cả các giá trị `NULL`; không đưa kết luận từ một lần chạy.
-- Cả hai ví dụ đang gom kết quả vào `List`, nên bộ nhớ tăng theo số hàng. Với kết quả lớn, cân nhắc xử lý từng hàng, phân trang hoặc cơ chế streaming có kiểm soát; đóng `ResultSet` và kết nối sau khi xử lý xong.
-- Phân biệt lỗi do mapper với truy vấn SQL chậm, thiếu index, `N+1` query hoặc cấu hình driver không phù hợp. Đổi mapper không tự khắc phục những vấn đề đó.
+- Use **the exact same query, driver, database, fetch size configuration, row count, and data types** for both approaches.
+- Measure multiple runs after JVM warmup; compare latency, rows/second, memory allocation, and GC activity. To isolate mapper cost specifically, run controlled microbenchmarks such as JMH; also measure end-to-end against a real database.
+- Test across multiple result sizes (e.g., 100, 10,000, 100,000 rows) including `NULL` values; never conclude from a single run.
+- Both examples collect results into a `List`, so memory grows with row count. For large results, consider row-by-row processing, pagination, or controlled streaming; close `ResultSet` and connections upon completion.
+- Distinguish mapper overhead from slow SQL queries, missing indexes, `N+1` queries, or suboptimal driver configuration. Switching mappers will not fix those issues.
 
-## 7. Độ tin cậy, bảo mật và bảo trì
+## 7. Reliability, security, and maintainability
 
-### 7.1. Xử lý lỗi để phát hiện sai hợp đồng sớm
+### 7.1. Error handling to catch contract violations early
 
-Một mapper đủ tin cậy cần xác định trước phản ứng cho từng trường hợp:
+A reliable mapper defines responses for each failure mode upfront:
 
-| Tình huống | Xử lý khuyến nghị |
+| Situation | Recommended handling |
 |---|---|
-| Thiếu alias bắt buộc | Ném ngoại lệ nêu thành phần cần ánh xạ. |
-| Hai cột cùng alias | Phát hiện trùng nhãn khi xây bảng chỉ số; không ghi đè âm thầm. |
-| SQL `NULL` vào `long` hoặc `int` | Kiểm tra `wasNull()` và báo lỗi hoặc đổi mô hình sang wrapper nullable. |
-| SQL `DECIMAL` dùng cho tiền | Ưu tiên `BigDecimal`; tránh tự chuyển sang `double` nếu cần chính xác thập phân. |
-| Kiểu Java không được hỗ trợ | Báo lỗi rõ ràng, bổ sung converter có kiểm thử. |
-| Alias đổi tên do sửa SQL | Duy trì alias ổn định hoặc sửa hợp đồng mapper và kiểm thử tương ứng. |
-| Lỗi driver/SQL hoặc mất kết nối | Để `SQLException` lan truyền tới tầng quản lý lỗi hoặc bọc có nguyên nhân gốc. |
+| Missing required alias | Throw an exception naming the component needing mapping. |
+| Two columns sharing an alias | Catch duplicate labels when building the index map; never silently overwrite. |
+| SQL `NULL` into `long` or `int` | Check `wasNull()` and either throw or switch the model to a nullable wrapper. |
+| SQL `DECIMAL` for money | Prefer `BigDecimal`; avoid converting to `double` when decimal accuracy is required. |
+| Unsupported Java type | Fail clearly and add a tested converter. |
+| Alias renamed in SQL edit | Maintain stable aliases or update the mapper contract and corresponding tests. |
+| Driver/SQL failure or lost connection | Let `SQLException` propagate to the error-handling layer or wrap preserving root cause. |
 
-Không nên tự động chuyển mọi dữ liệu không hợp lệ về `null` hay giá trị mặc định để “đọc cho xong”: hành vi đó che giấu lỗi dữ liệu.
+Never silently coerce invalid data to `null` or default values just to "get through reading": that masks data corruption.
 
-### 7.2. An toàn của SQL và metadata
+### 7.2. SQL and metadata safety
 
-`PreparedStatement` giúp gán **giá trị** vào dấu `?` an toàn; nó không tham số hóa được tên bảng, tên cột hoặc `ORDER BY` tùy ý. Nếu người dùng chọn các cột của báo cáo động, ứng dụng phải kiểm tra danh sách cột hoặc alias được phép trước khi dựng SQL. Metadata phản ánh kết quả được truy vấn; nó không xác định quyền truy cập dữ liệu hay bảo đảm một cột không nhạy cảm. Cũng cần giới hạn kiểu Java và đối tượng mà mapper reflection được phép tạo.
+`PreparedStatement` binds **values** safely into `?` placeholders; it cannot parameterize table names, column names, or arbitrary `ORDER BY` clauses. If users select columns for a dynamic report, validate allowed column names or aliases against an allowlist before building SQL. Metadata reflects queried results; it does not enforce data access permissions or ensure a column is non-sensitive. Likewise, restrict the Java types and classes a reflective mapper is permitted to instantiate.
 
-Khi báo lỗi, nên ghi tên truy vấn hoặc alias liên quan và nguyên nhân; tránh đưa giá trị nhạy cảm từ từng hàng vào log. Luồng giao dịch (`commit`, `rollback`, `autoCommit`) và vòng đời kết nối là trách nhiệm riêng của tầng gọi JDBC, bất kể chiến lược ánh xạ.
+When reporting errors, log the query name or relevant alias and failure reason; avoid putting sensitive row values into logs. Transaction flow (`commit`, `rollback`, `autoCommit`) and connection lifecycles remain the responsibility of the JDBC caller layer, regardless of mapping strategy.
 
-### 7.3. Kiểm thử phù hợp
+### 7.3. Appropriate testing
 
-Có thể tạo một tập dữ liệu kiểm thử nhỏ bằng cơ sở dữ liệu tương thích với driver đang sử dụng, rồi kiểm tra ít nhất các trường hợp:
+Create a small test dataset in a database compatible with your driver, and verify at least:
 
-1. Một hàng đầy đủ dữ liệu và nhiều hàng theo đúng thứ tự truy vấn.
-2. `balance` hoặc `joined` là `NULL`; `id` bắt buộc không được `NULL`.
-3. Đổi thứ tự cột trong `SELECT` nhưng giữ alias: hai mapper đọc theo alias vẫn phải cho kết quả như nhau.
-4. Đổi một alias, bỏ một cột bắt buộc hoặc tạo hai alias trùng: metadata mapper phải báo lỗi rõ ràng.
-5. Thử giá trị `DECIMAL` có phần thập phân và các ngày biên để phát hiện mất độ chính xác hoặc lệch chuyển đổi.
-6. So sánh record thu được từ mapper thủ công và mapper metadata với cùng câu SQL và tập dữ liệu.
+1. A complete row and multiple rows in exact query order.
+2. `balance` or `joined` set to `NULL`; `id` required to be non-`NULL`.
+3. Reordering columns in `SELECT` while keeping aliases intact: both alias-based mappers must produce identical results.
+4. Renaming an alias, omitting a required column, or introducing two identical aliases: the metadata mapper must fail clearly.
+5. Testing `DECIMAL` values with fractional digits and boundary dates to catch precision loss or conversion skew.
+6. Comparing records produced by the manual mapper and the metadata mapper on the same SQL query and dataset.
 
-Kiểm thử tích hợp với driver thực quan trọng vì cách driver báo nhãn, hỗ trợ `getObject(..., Class)` và ánh xạ SQL type có thể khác nhau.
+Integration testing against the real driver is critical because drivers vary in how they report labels, support `getObject(..., Class)`, and map SQL types.
 
-## 8. Chọn phương án trong dự án
+## 8. Choosing an approach in a project
 
-**Ưu tiên ánh xạ thủ công khi** các truy vấn và mô hình dữ liệu ổn định, cần chuyển đổi nghiệp vụ đặc thù, muốn theo dõi luồng dữ liệu dễ dàng, hoặc có yêu cầu hiệu năng đã được đo cụ thể. Đặt phép ánh xạ trong một hàm riêng, dùng alias thay vì chỉ số cố định và tái sử dụng qua các truy vấn phù hợp.
+**Prefer manual mapping when** queries and data models are stable, custom business conversions are required, data flow needs high traceability, or measured performance targets demand it. Put mapping in a dedicated function, use aliases instead of fixed indices, and reuse across compatible queries.
 
-**Ưu tiên metadata khi** xây báo cáo có projection thay đổi, công cụ xem dữ liệu chung, hoặc có nhiều record tuân theo một quy ước ánh xạ đơn giản. Với báo cáo động, `Map<String,Object>` hoặc một cấu trúc bảng thường phù hợp hơn record cố định; với record có schema rõ ràng, cần mapper có converter và kiểm tra hợp đồng.
+**Prefer metadata mapping when** building reports with dynamic projections, generic data viewers, or many records adhering to a simple mapping convention. For dynamic reports, `Map<String,Object>` or a tabular structure usually fits better than fixed records; for schema-fixed records, use a mapper with converters and contract validation.
 
-**Kết hợp hai cách khi** phần lớn trường được ánh xạ theo quy ước, nhưng một số trường cần converter riêng (ví dụ mã trạng thái thành enum, timestamp thành kiểu thời gian của miền). Khi đó metadata có thể tìm cột và quản lý phần dùng chung, còn mapper chuyên biệt xử lý ngoại lệ. Tránh thiết kế một mapper reflection quá tổng quát chỉ để thay thế vài dòng getter rõ ràng.
+**Combine both approaches when** most fields map by convention yet a few require custom converters (such as status codes to enums, or timestamps to domain time types). Metadata can locate columns and handle common fields while specialized mappers handle exceptions. Avoid building an overly generic reflective mapper merely to replace a few lines of clear getters.
 
-### Tình huống tự đánh giá
+### Self-evaluation scenario
 
-Một ứng dụng có hai nhu cầu:
+An application has two requirements:
 
-- API `GET /customers` luôn trả `id`, `name`, `balance`, `joined`, với quy tắc dữ liệu ổn định.
-- Trang báo cáo cho phép người dùng chọn giữa hàng chục cột được cấp quyền, sắp xếp và xuất CSV.
+- `GET /customers` API always returns `id`, `name`, `balance`, and `joined` with stable data rules.
+- A reporting page lets users pick from dozens of authorized columns, sort, and export CSV.
 
-Với API, mapper thủ công hoặc mapper record có kiểm tra kiểu là hợp lý; chọn theo khả năng bảo trì và phép đo thực tế. Với báo cáo, dùng allowlist để xây SQL và metadata để đọc các cột thực sự được chọn, sau đó xuất theo nhãn và thứ tự của kết quả. Cách này tránh phải tạo một lớp Java cho mọi tập hợp cột có thể có.
+For the API, a manual mapper or a type-checked record mapper is reasonable; choose based on maintainability and real measurements. For the report, use an allowlist to construct SQL and metadata to read the actually selected columns, then export using result labels and column order. This avoids creating a Java class for every possible column combination.
 
-## 9. Ghi nhớ
+## 9. Takeaways
 
-- Ánh xạ thủ công mang lại sự minh bạch và kiểm soát kiểu dữ liệu; metadata giúp xử lý cấu trúc kết quả theo quy tắc chung.
-- `ResultSetMetaData.getColumnLabel` thường là chìa khóa ghép cột SQL với thuộc tính Java; metadata không tự suy ra quy tắc miền.
-- Luôn xử lý `NULL`, alias trùng/thiếu, kiểu không hỗ trợ và vòng đời `ResultSet`.
-- Đọc metadata và tạo kế hoạch cột một lần, sau đó đo hiệu năng trong điều kiện đại diện trước khi tối ưu.
-- Lựa chọn tốt nhất là phương án thể hiện rõ hợp đồng dữ liệu, dễ kiểm thử và đủ linh hoạt cho nhu cầu thay đổi thực tế.
+- Manual mapping offers clarity and tight type control; metadata handles varying result structures via shared rules.
+- `ResultSetMetaData.getColumnLabel` is usually the key to pairing SQL columns with Java properties; metadata never infers domain rules automatically.
+- Always handle `NULL`, duplicate/missing aliases, unsupported types, and `ResultSet` lifecycles.
+- Read metadata and build the column plan once, then measure performance under representative conditions before optimizing.
+- The best choice is the one that makes the data contract clear, is easy to test, and stays flexible enough for real change requirements.

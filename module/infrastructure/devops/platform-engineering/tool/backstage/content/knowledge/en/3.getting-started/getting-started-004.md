@@ -1,63 +1,63 @@
-# Cài dependency và khởi chạy môi trường phát triển
+# Installing Dependencies and Launching the Development Environment
 
 > **Module:** `DEVOPS_BACKSTAGE`  
-> **Chương:** Khởi tạo  
-> **Bài học:** Cài dependency và khởi chạy môi trường phát triển  
-> **Phạm vi:** Một ứng dụng Backstage dùng để xây dựng cổng thông tin lập trình viên (Internal Developer Portal), kết hợp Software Catalog, metadata sở hữu, Software Templates và TechDocs; chuẩn bị cho việc phát triển plugin, tích hợp công cụ DevOps, quản lý danh tính và triển khai portal an toàn.
+> **Chapter:** Getting Started  
+> **Lesson:** Installing Dependencies and Launching the Development Environment  
+> **Scope:** A Backstage application used to build an Internal Developer Portal combining Software Catalog, ownership metadata, Software Templates, and TechDocs; preparing for plugin development, DevOps tool integrations, identity management, and secure portal deployment.
 
-## Mục tiêu và kết quả mong đợi
+## Objectives and Expected Outcomes
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Xác định đúng phiên bản Node.js, Yarn, Git và môi trường hệ điều hành cần cho **một repository Backstage cụ thể**.
-2. Phân biệt việc **tạo ứng dụng Backstage lần đầu** với việc **cài lại dependency cho repository đã có**.
-3. Đọc cấu trúc Yarn workspaces và sử dụng lockfile để cài dependency tái lập được.
-4. Cấu hình địa chỉ frontend/backend cho máy phát triển, khởi chạy bằng `yarn start` và kiểm tra log hai tiến trình.
-5. Nhận biết những thành phần hoạt động được ngay ở môi trường demo và những tính năng cần tích hợp thêm (Catalog nguồn Git, Software Templates, TechDocs, SSO).
-6. Chẩn đoán các lỗi thường gặp: sai phiên bản Node/Yarn, thiếu package, lỗi lockfile, cổng bị chiếm, backend không kết nối được, cấu hình thiếu hoặc credential không hợp lệ.
+1. Identify the exact Node.js, Yarn, Git, and OS environment required for **a specific Backstage repository**.
+2. Distinguish between **creating a Backstage app for the first time** and **reinstalling dependencies for an existing repository**.
+3. Read Yarn workspaces structure and use the lockfile for reproducible dependency installation.
+4. Configure frontend/backend addresses for a development machine, start with `yarn start`, and inspect logs from both processes.
+5. Recognize components that work out of the box in a demo environment versus features requiring further integration (Git-backed Catalog sources, Software Templates, TechDocs, SSO).
+6. Diagnose common errors: wrong Node/Yarn versions, missing packages, lockfile errors, occupied ports, unreachable backend, missing config, or invalid credentials.
 
-**Đầu ra thực hành:** Truy cập được giao diện Backstage trên `http://localhost:3000`, xác định được backend chạy tại `http://localhost:7007` trong cấu hình mẫu, nhìn thấy log khởi tạo plugin và có một checklist tái hiện các bước setup. Các địa chỉ/cổng này là **giá trị mặc định trong hướng dẫn**, không phải ràng buộc bất biến của mọi dự án.
+**Practical Output:** Access the Backstage UI at `http://localhost:3000`, verify the backend running at `http://localhost:7007` in the sample configuration, observe plugin initialization logs, and produce a repeatable setup checklist. These addresses/ports are **default values in the guide**, not immutable constraints across every project.
 
-## 1. Hiểu những gì sẽ được chạy ở máy phát triển
+## 1. Understanding What Runs on a Development Machine
 
-Một Backstage app được khởi tạo theo mẫu chính thức thường là **monorepo Yarn**, bao gồm frontend React/TypeScript và backend Node.js/TypeScript. Backend cung cấp API, chạy plugin/module, đọc cấu hình và giao tiếp với các hệ thống khác. Trong bản demo standalone, cơ sở dữ liệu thường là **SQLite in-memory** để thuận tiện thử nghiệm; dữ liệu có thể mất khi dừng rồi khởi động lại ứng dụng.
+A Backstage app initialized from the official template is typically a **Yarn monorepo**, consisting of a React/TypeScript frontend and a Node.js/TypeScript backend. The backend serves APIs, runs plugins/modules, reads configuration, and communicates with external systems. In the standalone demo, the database is typically **in-memory SQLite** for convenient experimentation; data may be lost when stopping and restarting the application.
 
 ~~~mermaid
 flowchart TD
-    Repo["Repository Backstage<br/>package.json + yarn.lock"] --> Yarn["Yarn install<br/>phụ thuộc theo workspace"]
+    Repo["Backstage Repository<br/>package.json + yarn.lock"] --> Yarn["Yarn install<br/>workspace dependencies"]
     Yarn --> Start["yarn start"]
-    Start --> Front["Frontend React/TypeScript<br/>localhost:3000"]
-    Start --> Back["Backend Node.js/TypeScript<br/>localhost:7007"]
+    Start --> Front["React/TypeScript Frontend<br/>localhost:3000"]
+    Start --> Back["Node.js/TypeScript Backend<br/>localhost:7007"]
     Front -->|"HTTP/API request"| Back
-    Back --> Db[("SQLite in-memory<br/>cho môi trường mẫu")]
-    Back -. "Khi cấu hình tích hợp" .-> Git["GitHub/GitLab<br/>Catalog và Templates"]
-    Back -. "Khi cấu hình plugin" .-> DevOps["CI/CD, cloud, Kubernetes,<br/>observability, TechDocs"]
+    Back --> Db[("In-memory SQLite<br/>for sample environment")]
+    Back -. "When integration configured" .-> Git["GitHub/GitLab<br/>Catalog and Templates"]
+    Back -. "When plugin configured" .-> DevOps["CI/CD, cloud, Kubernetes,<br/>observability, TechDocs"]
 ~~~
 
-Có hai trường hợp dễ nhầm:
+Two scenarios are commonly confused:
 
-- **Tạo mới:** `npx @backstage/create-app@latest` sinh ra repository và thường đã chạy một số thao tác cài dependency trong quá trình tạo app.
-- **Dùng repository có sẵn:** clone/checkout mã nguồn, kiểm tra ràng buộc phiên bản rồi chạy `yarn install --immutable` để cài đúng các dependency đã được khóa trong `yarn.lock`.
+- **Creating new:** `npx @backstage/create-app@latest` generates the repository and typically runs dependency installation steps during creation.
+- **Using an existing repository:** clone/checkout source code, check version constraints, and run `yarn install --immutable` to install the exact dependencies locked in `yarn.lock`.
 
-Không cần cài PostgreSQL, SSO doanh nghiệp hay Kubernetes ngay chỉ để xem bản standalone demo. Những thành phần này xuất hiện khi chuyển từ lab sang môi trường gần production hoặc tích hợp thực tế.
+You do not need to install PostgreSQL, enterprise SSO, or Kubernetes immediately just to view the standalone demo. Those components enter when moving from a lab to a production-like environment or real integrations.
 
-## 2. Chuẩn bị môi trường và kiểm tra phiên bản
+## 2. Preparing the Environment and Checking Versions
 
-### 2.1. Công cụ thiết yếu
+### 2.1. Essential Tools
 
-| Công cụ | Mục đích | Cách kiểm tra |
+| Tool | Purpose | How to Check |
 | --- | --- | --- |
-| Git | Lấy mã nguồn, kiểm tra branch và các thay đổi | `git --version` |
-| Node.js | Chạy toolchain frontend, backend và CLI Backstage | `node --version` |
-| npm/npx | Thực thi CLI tạo app nếu khởi tạo từ đầu | `npm --version`, `npx --version` |
-| Corepack | Quản lý Yarn theo phiên bản mà dự án yêu cầu, nếu có trong môi trường Node | `corepack --version` |
-| Yarn | Cài dependency, thực thi script và quản lý workspaces | `yarn --version` |
-| Trình duyệt | Mở portal để kiểm tra chức năng | Truy cập `http://localhost:3000` |
-| Docker | **Tùy chọn** ở bài này; hữu ích cho database và tích hợp ở những bài sau | `docker --version` |
+| Git | Fetch source code, inspect branches and changes | `git --version` |
+| Node.js | Run frontend, backend, and Backstage CLI toolchains | `node --version` |
+| npm/npx | Execute the app creation CLI if initializing from scratch | `npm --version`, `npx --version` |
+| Corepack | Manage Yarn per project-declared version, if present in the Node environment | `corepack --version` |
+| Yarn | Install dependencies, execute scripts, and manage workspaces | `yarn --version` |
+| Browser | Open the portal to verify functionality | Visit `http://localhost:3000` |
+| Docker | **Optional** in this lesson; useful for databases and integrations in later lessons | `docker --version` |
 
-Tài liệu Backstage standalone hiện hành nêu **Node.js 24 hoặc 26** là các phiên bản được khuyến nghị cho luồng tạo app mới và mô tả Yarn 4.4.1 tại thời điểm tài liệu đó được cập nhật. Đây chỉ là **mốc tham khảo cho template mới**. Với repository đã tồn tại, hãy ưu tiên trường `engines`, `packageManager` trong `package.json`, file `.yarnrc.yml` và quy định phiên bản của dự án. Không tự nâng phiên bản runtime hoặc lockfile giữa một tác vụ cài đặt.
+Current Backstage standalone documentation specifies **Node.js 24 or 26** as recommended versions for the new app creation flow and mentions Yarn 4.4.1 as of when that guide was updated. This is only a **reference benchmark for new templates**. For an existing repository, prioritize the `engines` and `packageManager` fields in `package.json`, the `.yarnrc.yml` file, and project version policies. Do not arbitrarily upgrade runtime versions or lockfiles in the middle of an installation task.
 
-Ví dụ kiểm tra trong terminal Bash/zsh (macOS, Linux hoặc WSL):
+Example checks in a Bash/zsh terminal (macOS, Linux, or WSL):
 
 ~~~bash
 git --version
@@ -67,131 +67,131 @@ corepack --version
 yarn --version
 ~~~
 
-Nếu một lệnh không tìm thấy, hãy cài đúng công cụ đó theo tài liệu hệ điều hành, rồi **mở lại terminal** và kiểm tra. Khi Corepack chưa có, cần cài/khôi phục Corepack theo hướng dẫn chính thức tương ứng với bản Node; đừng mặc định mọi bản Node mới đều đóng gói sẵn công cụ này.
+If a command is not found, install that tool per your OS documentation, then **reopen the terminal** and check again. When Corepack is absent, install/restore Corepack following the official guide for your Node version; do not assume every newer Node release bundles it.
 
-**Lưu ý Windows:** Một số dependency cần công cụ build native và hệ lệnh Unix. Khi phát triển trên Windows, nên chuẩn bị **WSL2 + bản phân phối Linux được hỗ trợ** để giảm chênh lệch môi trường; đặt source trong filesystem Linux của WSL để hoạt động file watching và cài package ổn định hơn. Có thể dùng VS Code Remote WSL hoặc IDE có tích hợp WSL. Với macOS, cần bộ công cụ dòng lệnh để build dependency native; với Linux cần compiler/toolchain phù hợp khi package yêu cầu.
+**Windows Note:** Some dependencies require native build tools and Unix command tooling. When developing on Windows, prepare **WSL2 + a supported Linux distribution** to minimize environment discrepancies; place source code on the WSL Linux filesystem for more reliable file watching and package installation. You can use VS Code Remote WSL or an IDE with WSL integration. On macOS, command-line build tools are needed for native dependencies; on Linux, appropriate compilers/toolchains are needed when packages require them.
 
-### 2.2. Dung lượng, mạng và cổng
+### 2.2. Disk Space, Network, and Ports
 
-Quá trình tải package và biên dịch TypeScript/Rspack có thể cần đáng kể RAM, dung lượng lưu trữ và kết nối ổn định đến registry. Nếu làm việc sau proxy công ty, phải chuẩn bị cấu hình proxy/CA do tổ chức cung cấp. **Không vô hiệu hóa kiểm tra chứng chỉ TLS** để vượt qua lỗi mạng.
+Downloading packages and compiling TypeScript/Rspack can consume substantial RAM, disk space, and require reliable connectivity to registries. If working behind a corporate proxy, prepare the organization-provided proxy/CA configuration. **Do not disable TLS certificate verification** to bypass network errors.
 
-Kiểm tra khả năng kết nối đến registry/package host trước khi kết luận dependency bị hỏng; nếu mạng bị giới hạn, cần làm việc với người quản lý registry hoặc proxy. Cổng `3000` và `7007` trong ví dụ phải chưa bị tiến trình khác chiếm hoặc được thay đổi một cách nhất quán trong cấu hình.
+Verify connectivity to the registry/package host before assuming dependencies are broken; if the network is restricted, coordinate with the registry or proxy administrator. Ports `3000` and `7007` in the examples must not be occupied by other processes, or they must be changed consistently in configuration.
 
-## 3. Xác định đúng thư mục làm việc và Yarn workspaces
+## 3. Identifying the Right Working Directory and Yarn Workspaces
 
-Đây là cấu trúc rút gọn thường gặp của một ứng dụng tạo bởi Backstage CLI:
+Here is a common simplified layout of an application created by the Backstage CLI:
 
 ~~~text
 my-backstage-app/
 ├── package.json               # scripts, workspaces, packageManager/engines
-├── yarn.lock                  # phiên bản dependency đã giải quyết
-├── .yarnrc.yml                # cấu hình Yarn
-├── .yarn/                     # thành phần quản lý của Yarn khi dự án dùng
-├── app-config.yaml            # cấu hình Backstage dùng chung
-├── app-config.local.yaml      # tùy chọn, override cục bộ; thường được ignore
-├── catalog-info.yaml          # metadata mô tả app trong Catalog
+├── yarn.lock                  # resolved dependency versions
+├── .yarnrc.yml                # Yarn configuration
+├── .yarn/                     # Yarn management artifacts when used by the project
+├── app-config.yaml            # shared Backstage configuration
+├── app-config.local.yaml      # optional local override; typically gitignored
+├── catalog-info.yaml          # metadata describing the app in Catalog
 └── packages/
-    ├── app/                   # frontend React + TypeScript
-    └── backend/               # backend Node.js + TypeScript
+    ├── app/                   # React + TypeScript frontend
+    └── backend/               # Node.js + TypeScript backend
 ~~~
 
-Tên và cách bố trí có thể khác trong repository tổ chức. Điểm quan trọng là chạy các lệnh cài và khởi động **từ root chứa `package.json` và `yarn.lock`**, trừ khi script của dự án hướng dẫn khác.
+Names and layouts may differ in organizational repositories. The key rule is to run install and start commands **from the root containing `package.json` and `yarn.lock`**, unless project scripts instruct otherwise.
 
-Ba file sau có vai trò khác nhau:
+These three files play distinct roles:
 
-- `package.json` khai báo dependency, script và các ràng buộc runtime/package manager.
-- `yarn.lock` khóa cây phiên bản đã giải quyết để các máy và CI có đầu vào nhất quán.
-- `.yarnrc.yml` điều khiển hành vi Yarn như linker/registry/cache; không tùy tiện thay đổi để chữa lỗi cài đặt chưa rõ nguyên nhân.
+- `package.json` declares dependencies, scripts, and runtime/package manager constraints.
+- `yarn.lock` locks the resolved version tree so developer machines and CI receive identical inputs.
+- `.yarnrc.yml` controls Yarn behavior such as linker, registry, and cache; do not edit it arbitrarily to fix installation errors whose root cause is unknown.
 
-**Yarn workspace** là package thành viên của monorepo. Cài plugin frontend vào đúng workspace frontend và dependency backend vào đúng workspace backend theo tài liệu plugin; không đưa toàn bộ plugin vào dependencies ở root chỉ vì đang đứng tại root.
+A **Yarn workspace** is a member package of the monorepo. Install frontend plugins into the frontend workspace and backend dependencies into the backend workspace per plugin documentation; do not put all plugins into root dependencies merely because you are running commands from the root.
 
-Trong một repository hợp lệ, có thể khám phá:
+In a valid repository, you can inspect:
 
 ~~~bash
 yarn workspaces list
 yarn why @backstage/core-plugin-api
 ~~~
 
-Lệnh `yarn why` giúp kiểm tra package được phụ thuộc qua những đường nào. Tên workspace/command có thể phụ thuộc phiên bản Yarn, vì vậy nên đối chiếu với cấu hình thực tế.
+`yarn why` helps check through which paths a package is depended upon. Workspace names and commands may vary by Yarn version, so cross-check against the actual configuration.
 
-## 4. Cài dependency đúng quy trình
+## 4. Installing Dependencies Properly
 
-### 4.1. Nhánh A — tạo ứng dụng Backstage mới
+### 4.1. Branch A — Creating a New Backstage Application
 
-Chỉ thực hiện nhánh này khi **chưa có app** và muốn tạo lab riêng. Đứng trong thư mục cha dự định chứa dự án, rồi chạy:
+Follow this branch only when **no app exists yet** and you want to create your own lab. From the parent directory intended to hold the project, run:
 
 ~~~bash
 npx @backstage/create-app@latest
 ~~~
 
-CLI sẽ hỏi tên app. Chẳng hạn nhập `my-backstage-app`, công cụ tạo thư mục đó và sinh mã nguồn, dependency, config và một số nội dung demo. Theo hướng dẫn chính thức, wizard cũng thực hiện cài dependency và sinh kiểu TypeScript trong quá trình tạo. Khi hoàn tất:
+The CLI prompts for an app name. For example, enter `my-backstage-app`, and the tool creates that directory and generates source code, dependencies, configuration, and some demo content. Per the official guide, the wizard also installs dependencies and generates TypeScript types during creation. Once complete:
 
 ~~~bash
 cd my-backstage-app
 yarn start
 ~~~
 
-Nếu dự án được sinh với phiên bản Yarn đã được khóa, **không chạy** `yarn set version` theo một con số khác chỉ vì máy có Yarn mới hơn. Với luồng chuẩn bị môi trường từ đầu, tài liệu chính thức có thể hướng dẫn `corepack enable`; hãy kiểm tra phiên bản Yarn mà template thực sự yêu cầu rồi mới áp dụng.
+If the project was generated with a pinned Yarn version, **do not run** `yarn set version` with a different number simply because your machine has a newer Yarn. For setting up an environment from scratch, official documentation may instruct running `corepack enable`; verify the Yarn version the template actually requires before applying it.
 
-**Vì sao không chạy `npm install` trong thư mục app vừa tạo?** Ứng dụng mẫu sử dụng Yarn workspaces và lockfile Yarn. Trộn package manager có thể tạo lockfile bổ sung, làm thay đổi cây dependency và gây khác biệt so với CI.
+**Why not run `npm install` inside the newly created app directory?** The template app uses Yarn workspaces and a Yarn lockfile. Mixing package managers can create a second lockfile, alter the dependency tree, and diverge from CI.
 
-### 4.2. Nhánh B — cài dependency cho repository đã có
+### 4.2. Branch B — Installing Dependencies for an Existing Repository
 
-Đây là nhánh điển hình khi tham gia phát triển portal nội bộ đã được đội Platform khởi tạo.
+This is the typical branch when joining development of an internal portal already initialized by the Platform team.
 
 ~~~bash
-# Đứng ở root của Backstage repository đã checkout.
+# Stand at the root of the checked-out Backstage repository.
 git status
 node --version
 yarn --version
 
-# Nếu môi trường yêu cầu kích hoạt Corepack, làm theo hướng dẫn dự án:
+# If the environment requires enabling Corepack, follow project guidelines:
 corepack enable
 
-# Cài đúng dependency đã có trong yarn.lock.
+# Install the exact dependencies locked in yarn.lock.
 yarn install --immutable
 ~~~
 
-Ý nghĩa:
+Meaning of each step:
 
-1. `git status` xác nhận bạn đang ở đúng repository và biết working tree có thay đổi hay không.
-2. Kiểm tra `node --version`/`yarn --version` để đối chiếu với ràng buộc của repository; phiên bản máy cài có thể khác phiên bản dự án.
-3. `corepack enable` có thể kích hoạt shim để chọn đúng Yarn theo cấu hình dự án; chỉ dùng khi Corepack có sẵn và cách này phù hợp với môi trường.
-4. `yarn install --immutable` không cho phép quá trình install sửa `yarn.lock`. Nếu manifest và lockfile không nhất quán, lệnh dừng để người phát triển xử lý nguyên nhân.
+1. `git status` confirms you are in the right repository and shows whether the working tree has changes.
+2. Check `node --version`/`yarn --version` against repository constraints; the machine's global versions may differ from project requirements.
+3. `corepack enable` can activate shims to select the exact Yarn per project config; use it only when Corepack is available and appropriate for the environment.
+4. `yarn install --immutable` prevents installation from modifying `yarn.lock`. If the manifest and lockfile are inconsistent, the command stops so developers can resolve the cause.
 
-Nếu bạn **chủ động thêm/nâng package**, hãy dùng lệnh `yarn add`/`yarn up` theo tài liệu Yarn và workspace tương ứng, cho phép cập nhật lockfile có chủ đích; sau đó review và commit cả `package.json` liên quan lẫn `yarn.lock`. `--immutable` phù hợp để xác nhận khả năng dựng lại từ lockfile hiện có, nhất là trong CI.
+When you **intentionally add or upgrade packages**, use `yarn add`/`yarn up` per Yarn documentation and the relevant workspace, allowing deliberate lockfile updates; then review and commit both the affected `package.json` and `yarn.lock`. `--immutable` is ideal for verifying reproducibility from the existing lockfile, especially in CI.
 
-Tùy tình huống, kiểm tra mã nguồn sau cài:
+Depending on the situation, check the source code after installation:
 
 ~~~bash
 yarn tsc
 ~~~
 
-Đây là bước sinh/kiểm tra thông tin kiểu thường có trong app Backstage được tạo từ template. Chạy thêm `yarn lint` hoặc `yarn test` **nếu repository khai báo script phù hợp** và task yêu cầu; không suy rằng mọi repository có cùng tập script.
+This is a type generation/checking step commonly included in template-generated Backstage apps. Run `yarn lint` or `yarn test` **if the repository declares matching scripts** and the task calls for them; do not assume every repository shares the same script set.
 
-### 4.3. Dependency của plugin và dependency của ứng dụng
+### 4.3. Plugin Dependencies vs. Application Dependencies
 
-| Trường hợp | Nơi xem và cài | Lý do |
+| Scenario | Where to Inspect and Install | Reason |
 | --- | --- | --- |
-| Thêm giao diện hiển thị Catalog hoặc plugin frontend | Workspace frontend, thường là `packages/app`, và các package plugin liên quan | React/UI cần dependency phù hợp với frontend |
-| Thêm backend module gọi Git/CI/CD | Workspace backend, thường là `packages/backend` | Credential và kết nối bên ngoài được quản lý server-side |
-| Tạo plugin riêng | Workspace `plugins/<plugin-name>` hoặc package chuyên biệt của repository | Plugin có vòng đời và dependency độc lập |
-| Cài thư viện dùng chung | Shared package đúng mục đích | Tránh lặp logic; giảm phụ thuộc vòng |
-| Cập nhật Backstage packages | Theo kế hoạch nâng cấp và công cụ chính thức | Các package Backstage thường cần giữ phiên bản tương thích |
+| Adding Catalog UI or a frontend plugin | Frontend workspace, typically `packages/app`, and relevant plugin packages | React/UI needs frontend-compatible dependencies |
+| Adding a backend module calling Git/CI/CD | Backend workspace, typically `packages/backend` | Credentials and external connections are managed server-side |
+| Creating a custom plugin | `plugins/<plugin-name>` workspace or dedicated repository package | Plugins have independent lifecycles and dependencies |
+| Installing a shared library | Purpose-appropriate shared package | Avoids duplicated logic; reduces circular dependencies |
+| Updating Backstage packages | Follow upgrade plan and official tooling | Backstage packages generally must remain version-aligned |
 
-Tài liệu cài một backend module đôi khi dùng dạng `yarn --cwd packages/backend add <tên-package>`; đây là **cú pháp minh họa**, phải thay tên package bằng package thật và xác minh tính tương thích trước khi chạy. Sau khi cài dependency **chưa chắc plugin đã được đăng ký** trong frontend/backend: vẫn cần thực hiện các bước cấu hình/đăng ký theo hướng dẫn của đúng phiên bản Backstage.
+Guides for installing a backend module sometimes show syntax like `yarn --cwd packages/backend add <package-name>`; this is **illustrative syntax**—replace the placeholder with the real package name and verify compatibility before running. Installing a dependency **does not automatically register the plugin** in the frontend/backend: you still need to perform configuration/registration steps matching your Backstage version.
 
-## 5. Cấu hình môi trường local
+## 5. Configuring the Local Environment
 
-### 5.1. Vai trò của các file cấu hình
+### 5.1. Role of Configuration Files
 
-Backstage đọc cấu hình YAML. Với setup thông thường:
+Backstage reads YAML configuration. In a typical setup:
 
-- `app-config.yaml` chứa cấu hình cơ sở: tiêu đề portal, frontend URL, backend URL, catalog/integrations khi được khai báo.
-- `app-config.local.yaml` là override cho máy phát triển; app được tạo từ CLI thường đã thêm file này vào `.gitignore`. Tốt nhất không commit thông tin riêng tư từ file local.
-- Các nguồn khác có thể được chỉ định bằng `--config` hoặc qua biến môi trường. Khi dùng cờ `--config`, hãy kiểm tra cách truyền **đầy đủ** file nền và file override theo tài liệu, vì tập file mặc định có thể không còn được tự tải.
+- `app-config.yaml` holds baseline config: portal title, frontend URL, backend URL, catalog/integrations when declared.
+- `app-config.local.yaml` provides overrides for the development machine; CLI-generated apps usually include it in `.gitignore`. Best practice is not to commit private information from local files.
+- Other sources can be specified via `--config` or environment variables. When using `--config`, verify how to pass **both** the base file and override files per documentation, as default files might no longer auto-load.
 
-Ví dụ cấu hình cốt lõi theo địa chỉ localhost:
+Example core localhost configuration:
 
 ~~~yaml
 app:
@@ -206,20 +206,20 @@ organization:
   name: Platform Engineering Lab
 ~~~
 
-Đây là **ví dụ minh họa cấu hình**, không phải hướng dẫn thay toàn bộ `app-config.yaml`: tệp do template tạo còn có cấu hình plugin, auth, Catalog và các cài đặt khác. Việc ghi đè cả file có thể khiến app lỗi vì thiếu những khóa đang được sử dụng.
+This is an **illustrative configuration example**, not an instruction to replace the entire `app-config.yaml`: the template-generated file also contains plugin, auth, Catalog, and other settings. Overwriting the whole file can break the app due to missing required keys.
 
-Ví dụ một override an toàn trong `app-config.local.yaml`:
+Example of a safe override in `app-config.local.yaml`:
 
 ~~~yaml
 app:
   title: Developer Portal - Local Lab
 ~~~
 
-Do YAML được merge theo cấu trúc, ví dụ này chỉ thay tiêu đề, giữ các cấu hình còn lại của file nền. Bạn có thể đổi tiêu đề để xác nhận app thực sự đang đọc override; thay đổi các thông số khởi tạo thường cần khởi động lại tiến trình.
+Because YAML is structurally merged, this example only overrides the title while preserving the rest of the base configuration. You can change the title to confirm the app is actively reading the override; changing startup settings usually requires restarting the process.
 
-### 5.2. Biến môi trường và secret
+### 5.2. Environment Variables and Secrets
 
-Backstage hỗ trợ tham chiếu biến môi trường qua cú pháp `${VARIABLE_NAME}` hoặc thông qua khóa `$env`. Ví dụ một tích hợp Git provider **chỉ được bổ sung khi cần** và khi đã cung cấp token cho tiến trình backend:
+Backstage supports referencing environment variables via `${VARIABLE_NAME}` syntax or the `$env` key. For example, a Git provider integration is **added only when needed** and when a token has been supplied to the backend process:
 
 ~~~yaml
 integrations:
@@ -228,151 +228,151 @@ integrations:
       token: ${GITHUB_TOKEN}
 ~~~
 
-Ở đây `GITHUB_TOKEN` là **tên biến**, không phải giá trị secret. Không lưu token thực trong bài tập, YAML version control, screenshot, log hoặc code React. Nếu biến chưa được cung cấp, giá trị cấu hình có thể vắng mặt và plugin tương ứng sẽ không hoạt động. Dùng cơ chế secrets của môi trường làm việc để truyền biến khi khởi chạy.
+Here `GITHUB_TOKEN` is a **variable name**, not a secret value. Never store real tokens in exercises, version-controlled YAML, screenshots, logs, or React code. If the variable is unset, the config value may be absent and the corresponding plugin will not operate. Use your environment's secret mechanisms to inject variables at startup.
 
-Phân biệt:
+Distinguish clearly:
 
-- **Metadata owner** trong Software Catalog giúp biết đội chịu trách nhiệm dịch vụ; nó **không** tự động cấp quyền.
-- **Authentication** xác định người dùng; **authorization** quyết định họ được truy cập/thực hiện thao tác gì.
-- Nhà cung cấp xác thực **Guest** có thể thuận tiện cho development nhưng chỉ dành cho môi trường development; cần cấu hình SSO và policy phù hợp trước khi triển khai thực tế.
+- **Owner metadata** in the Software Catalog identifies the team responsible for a service; it does **not** automatically grant permissions.
+- **Authentication** identifies the user; **authorization** decides what they are allowed to access or execute.
+- The **Guest** auth provider may be convenient for development, but is strictly for development environments; proper SSO and policies must be configured before real deployment.
 
-Đối với cấu hình demo, chưa nhất thiết tích hợp GitHub/GitLab hay SSO. Hãy khởi chạy bản mặc định thành công trước rồi thêm từng tích hợp, để phân biệt lỗi setup cơ bản với lỗi tích hợp.
+For a demo configuration, GitHub/GitLab or SSO integration is not required right away. Get the default build running cleanly first, then add integrations one by one to separate basic setup issues from integration errors.
 
-### 5.3. Địa chỉ frontend và backend phải nhất quán
+### 5.3. Frontend and Backend Addresses Must Align
 
-Trong máy phát triển thông thường:
+On a typical development machine:
 
-| Thành phần | Địa chỉ mặc định | Kiểm tra gì? |
+| Component | Default Address | What to Verify |
 | --- | --- | --- |
-| Frontend | `http://localhost:3000` | Tải được trang Backstage, không bị lỗi bundle |
-| Backend | `http://localhost:7007` | Tiến trình mở cổng, plugin khởi tạo; các API dùng auth hợp lệ |
-| Catalog trong app | Giao diện `Catalog` | Hiển thị được demo entities hoặc trạng thái rỗng có giải thích |
-| SQLite demo | Trong tiến trình backend | Backend truy cập database được khi khởi tạo |
+| Frontend | `http://localhost:3000` | Backstage page loads without bundle errors |
+| Backend | `http://localhost:7007` | Process opens port, plugins initialize; APIs enforce valid auth |
+| Catalog in app | `Catalog` UI | Displays demo entities or an explained empty state |
+| Demo SQLite | Inside backend process | Backend accesses database cleanly on startup |
 
-Nếu chạy trong WSL, container, máy ảo hoặc máy từ xa, `localhost` có ý nghĩa theo **nơi trình duyệt và tiến trình thực sự chạy**. Có thể cần forward port hoặc chỉnh base URL/host binding. Không mở backend ra mạng công cộng khi chưa có xác thực, phân quyền và lớp bảo vệ thích hợp.
+When running inside WSL, containers, VMs, or remote machines, `localhost` resolves relative to **where the browser and process actually run**. Port forwarding or adjusting base URL/host binding may be required. Never expose the backend to a public network without proper authentication, authorization, and protective layers.
 
-## 6. Khởi chạy Backstage trong chế độ phát triển
+## 6. Starting Backstage in Development Mode
 
-Đứng tại root của repository có script tương ứng:
+From the repository root containing the corresponding script:
 
 ~~~bash
 yarn start
 ~~~
 
-Theo template standalone hiện hành, lệnh này chạy **hai tiến trình frontend và backend** trong cùng cửa sổ terminal, log có thể được gắn nhãn `[0]`/`[1]`. Chờ quá trình tải module, biên dịch frontend và khởi tạo backend plugin hoàn thành. Những dòng thông báo thường gặp:
+In the current standalone template, this command launches **both frontend and backend processes** in the same terminal window, with logs possibly prefixed `[0]`/`[1]`. Wait for module loading, frontend compilation, and backend plugin initialization to complete. Common log lines look like:
 
 ~~~text
 [0] ... Rspack compiled successfully
 [1] ... backend ... plugin initialization ...
 ~~~
 
-Đây là **dạng thông điệp minh họa**; log thực tế thay đổi theo phiên bản và plugin đã cài. Ở một số template cũ, frontend có thể dùng webpack và thông báo khác; điều cần xác định là quá trình build thành công và cả frontend lẫn backend còn chạy.
+These are **illustrative log formats**; actual logs vary by version and installed plugins. In some older templates, the frontend may use webpack with different messages; what matters is that builds succeed and both frontend and backend remain running.
 
-Mở trình duyệt:
+Open a browser:
 
 ~~~text
 http://localhost:3000
 ~~~
 
-Giao diện Backstage sẽ hiện thông tin demo; nếu trình duyệt không tự mở, hãy nhập địa chỉ thủ công. Trong nhiều template:
+The Backstage interface will display demo information; if the browser does not open automatically, enter the URL manually. In many templates:
 
-- **Frontend** phục vụ trang React, có tự cập nhật khi lưu code thông qua dev server/hot reload.
-- **Backend** chạy Node.js, khởi tạo plugin và thường tự khởi động lại khi phát hiện thay đổi code backend.
-- **SQLite in-memory** hỗ trợ demo nhưng không phải nơi lưu dữ liệu dài hạn; việc dừng rồi chạy lại có thể làm mất dữ liệu thử nghiệm.
+- **Frontend** serves the React app and refreshes automatically on code saves via dev server/hot reload.
+- **Backend** runs Node.js, initializes plugins, and typically restarts automatically when backend code changes are detected.
+- **In-memory SQLite** supports the demo but is not durable storage; stopping and restarting may discard test data.
 
-Để dừng app, chọn terminal đang chạy `yarn start` và nhấn **Ctrl+C**. Không cần xóa dependency, lockfile hoặc cache chỉ để dừng app.
+To stop the app, focus the terminal running `yarn start` and press **Ctrl+C**. Do not delete dependencies, lockfiles, or caches just to stop the app.
 
-### 6.1. Các bước xác minh có thể quan sát được
+### 6.1. Observable Verification Steps
 
-Thực hiện theo thứ tự:
+Perform these in order:
 
-1. **Terminal:** Không có lỗi fatal; frontend build thành công; backend thông báo plugin khởi tạo và listen trên địa chỉ/port đã cấu hình.
-2. **Trình duyệt:** Trang `http://localhost:3000` có thể tải; mở Developer Tools → Console để phát hiện lỗi JavaScript, và Network để xem request lỗi.
-3. **Luồng app → backend:** Tương tác với một trang có gọi backend, ví dụ Catalog; quan sát request tương ứng ở Network và log backend.
-4. **Các tính năng mẫu:** Kiểm tra menu Catalog hoặc chức năng đã có trong template. Software Templates, TechDocs và tích hợp Git provider có thể yêu cầu cấu hình thêm, quyền truy cập và nguồn dữ liệu thực.
-5. **Khả năng sửa nhanh:** Thay đổi một giá trị không nhạy cảm trong `app-config.local.yaml` hoặc nội dung UI mẫu nếu bạn có quyền sửa lab, rồi kiểm tra hiệu lực theo yêu cầu reload/restart.
+1. **Terminal:** No fatal errors; frontend builds cleanly; backend logs plugin initialization and listens on the configured address/port.
+2. **Browser:** `http://localhost:3000` loads; open Developer Tools → Console to spot JavaScript errors, and Network to inspect failing requests.
+3. **App → backend flow:** Interact with a page that queries the backend, such as Catalog; observe corresponding requests in Network and backend logs.
+4. **Sample features:** Inspect the Catalog menu or template-included features. Software Templates, TechDocs, and Git provider integrations may require additional configuration, permissions, and real data sources.
+5. **Quick edit responsiveness:** Change a non-sensitive value in `app-config.local.yaml` or sample UI text if you have lab edit access, then confirm it takes effect per reload/restart behavior.
 
-Có thể kiểm tra frontend đã trả phản hồi HTTP từ một terminal khác:
+You can check that the frontend returns an HTTP response from another terminal:
 
 ~~~bash
 curl -I http://localhost:3000
 ~~~
 
-Tùy cách phục vụ, có thể nhận `200` hoặc mã chuyển hướng hợp lệ. Đối với backend, **không dùng `curl http://localhost:7007/` rồi kết luận lỗi nếu trả 404**: root path chưa chắc có route. Muốn đánh giá sức khỏe backend, dùng endpoint health/API được **chính dự án** khai báo hoặc xem trạng thái khởi tạo của plugin, với xác thực thích hợp.
+Depending on serving setup, you may receive `200` or a valid redirect code. For the backend, **do not run `curl http://localhost:7007/` and conclude there is an error if it returns 404**: the root path may not have a registered route. To assess backend health, use a health/API endpoint declared by **the project itself** or inspect plugin initialization status with appropriate authentication.
 
-### 6.2. Nhận biết tín hiệu reload và cấu hình
+### 6.2. Recognizing Reload and Config Signals
 
-Khi đổi một React component, dev server thường xây lại phần frontend. Khi đổi backend code, tiến trình backend có thể restart. Nhưng khi đổi biến môi trường hoặc config được tải tại lúc khởi động, nên **dừng và chạy lại** để chắc chắn cấu hình mới có hiệu lực. Lỗi không biến mất sau hot reload không đồng nghĩa dependency hỏng.
+When modifying a React component, the dev server typically rebuilds the frontend. When modifying backend code, the backend process may restart. However, when changing environment variables or startup-loaded configuration, you should **stop and restart** to ensure the new configuration takes effect. Errors persisting after hot reload do not mean dependencies are corrupted.
 
-## 7. Quy trình làm việc lặp lại hằng ngày
+## 7. Repeatable Daily Workflow
 
-Một vòng phát triển an toàn và có thể tái hiện:
+A safe and reproducible development cycle:
 
 ~~~mermaid
 flowchart TD
-  A["Checkout đúng branch"] --> B["Kiểm tra Node/Yarn theo repo"]
-  B --> C["yarn install --immutable<br/>nếu môi trường chưa cài hoặc lock thay đổi"]
+  A["Check out correct branch"] --> B["Verify Node/Yarn per repo"]
+  B --> C["yarn install --immutable<br/>if uninitialized or lockfile changed"]
   C --> D["yarn start"]
-  D --> E["Kiểm tra frontend, backend và logs"]
-  E --> F["Sửa code/config một phạm vi nhỏ"]
-  F --> G["Hot reload hoặc restart phù hợp"]
-  G --> H["Kiểm tra tính năng và lỗi"]
-  H --> I["Review diff / chạy check dự án"]
-  I --> J["Commit/PR để review"]
+  D --> E["Check frontend, backend, and logs"]
+  E --> F["Make small-scope code/config edits"]
+  F --> G["Hot reload or restart as appropriate"]
+  G --> H["Verify features and errors"]
+  H --> I["Review diff / run project checks"]
+  I --> J["Commit/PR for review"]
 ~~~
 
-Không bắt buộc chạy lại `yarn install` sau mỗi lần sửa TypeScript/React nếu dependency không đổi. Ngược lại, sau khi checkout nhánh có thay đổi `package.json` hoặc `yarn.lock`, cần cài lại dependency theo lockfile mới.
+Re-running `yarn install` after every TypeScript/React edit is unnecessary if dependencies have not changed. Conversely, after checking out a branch with changes to `package.json` or `yarn.lock`, reinstall dependencies to match the new lockfile.
 
-Khi một đồng đội gặp lỗi không tái hiện được, thu thập dữ kiện tối thiểu: phiên bản Node/Yarn, branch/commit, thay đổi trong lockfile, script đã chạy, đoạn lỗi đầu tiên trong log và hệ điều hành. Không gửi nguyên file cấu hình chứa secret hoặc toàn bộ log có token lên ticket công khai.
+When a teammate hits an irreproducible issue, gather minimal diagnostic facts: Node/Yarn versions, branch/commit, lockfile changes, script executed, the first error snippet in logs, and OS. Do not post full config files containing secrets or raw logs containing tokens onto public tickets.
 
-## 8. Lỗi thường gặp và cách xử lý có hệ thống
+## 8. Common Errors and Systematic Troubleshooting
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách kiểm tra và hướng xử lý |
+| Symptom | Common Cause | Check and Resolution |
 | --- | --- | --- |
-| `node`/`yarn` không nhận diện | Chưa cài hoặc PATH chưa cập nhật | Kiểm tra phiên bản, Corepack, mở terminal mới; cài đúng bản dự án cần |
-| `Unsupported engine` / `EBADENGINE` | Node không thuộc phiên bản hỗ trợ | Đối chiếu `package.json`, yêu cầu Backstage và toolchain; chọn phiên bản được hỗ trợ |
-| `yarn install --immutable` thất bại | `package.json` và `yarn.lock` không khớp, hoặc lockfile bị thay đổi | Xem `git diff` và lỗi resolver; sửa manifest/lockfile theo quy trình review |
-| Package không tải được, timeout, TLS error | Registry/proxy/CA/network lỗi | Kiểm tra kết nối và cấu hình registry/CA của tổ chức; không bỏ kiểm tra TLS |
-| Native addon không biên dịch | Thiếu compiler/toolchain hoặc Node ABI không tương thích | Kiểm tra Node, hệ điều hành và yêu cầu package; cài build tools cần thiết |
-| Frontend báo `EADDRINUSE`/port đã dùng | Một dev server khác đang giữ port `3000` | Xác định tiến trình đang chiếm port; dừng đúng tiến trình hoặc đổi cổng nhất quán |
-| Backend báo `EADDRINUSE` | Cổng `7007` đang được dùng | Kiểm tra process/port và cấu hình listen; tránh dừng tiến trình không liên quan |
-| Trang web mở nhưng API thất bại | Backend chưa chạy, URL sai, proxy/route thiếu | Kiểm tra log backend, `backend.baseUrl` và Network trong trình duyệt |
-| HTTP 401/403 ở Catalog hoặc integration | Chưa đăng nhập, thiếu token hoặc không có quyền | Kiểm tra auth provider, identity mapping, policy và quyền của integration; không bỏ qua auth |
-| `ECONNREFUSED`/timeout từ backend | Dịch vụ ngoài, database hoặc DNS không thể kết nối | Kiểm tra host, port, mạng, config; xem log lỗi kết nối ban đầu |
-| Backend khởi tạo plugin thất bại | Cấu hình bắt buộc thiếu, package/module không tương thích | Đọc tên plugin ở stack/log; đối chiếu package và config schema |
-| UI hiển thị nhưng Catalog trống | Chưa có nguồn entity hoặc location không ingest được | Xem cấu hình Catalog, nguồn metadata, quyền truy cập và trạng thái ingestion |
-| TechDocs báo chưa có tài liệu | Chưa cấu hình nguồn docs, generator/publisher hoặc entity annotation | Kiểm tra chuỗi `docs as code` theo hướng dẫn TechDocs của môi trường |
-| Software Templates không tạo được repo | Action/provider chưa cấu hình hoặc credential thiếu quyền | Kiểm tra action, provider integration, permission policy và log backend |
-| Đổi config nhưng giao diện không đổi | File override chưa được load hoặc config chỉ đọc khi khởi động | Kiểm tra thứ tự config và restart ứng dụng |
-| Chạy lại nhưng mất dữ liệu demo | SQLite dạng in-memory không bền vững | Hiểu giới hạn demo; chuyển sang database bền vững khi bài học/triển khai yêu cầu |
+| `node`/`yarn` not recognized | Not installed or `PATH` not updated | Check versions, Corepack, open a new terminal; install exact project-required version |
+| `Unsupported engine` / `EBADENGINE` | Node version outside supported range | Compare `package.json`, Backstage requirements, and toolchain; select supported version |
+| `yarn install --immutable` fails | `package.json` and `yarn.lock` mismatch, or lockfile altered | Check `git diff` and resolver errors; fix manifest/lockfile via review workflow |
+| Package download fails, timeout, TLS error | Registry/proxy/CA/network failure | Check org registry/CA connectivity and settings; never bypass TLS verification |
+| Native addon fails to compile | Missing compiler/toolchain or Node ABI mismatch | Check Node, OS, and package requirements; install required build tools |
+| Frontend reports `EADDRINUSE`/port in use | Another dev server occupies port `3000` | Identify the process holding the port; stop the right process or change ports consistently |
+| Backend reports `EADDRINUSE` | Port `7007` is in use | Inspect process/port and listen config; avoid killing unrelated processes |
+| Page loads but API fails | Backend not running, wrong URL, missing proxy/route | Check backend logs, `backend.baseUrl`, and browser Network tab |
+| HTTP 401/403 in Catalog or integration | Not signed in, missing token, or unauthorized | Check auth provider, identity mapping, policies, and integration permissions; never bypass auth |
+| `ECONNREFUSED`/timeout from backend | External service, database, or DNS unreachable | Check host, port, network, config; inspect initial connection error logs |
+| Backend plugin initialization fails | Missing required config, incompatible package/module | Read plugin name in stack/log; compare package and config schema |
+| UI loads but Catalog is empty | No entity sources or locations failed ingestion | Check Catalog config, metadata sources, access permissions, and ingestion status |
+| TechDocs reports no documentation | Docs source, generator/publisher, or entity annotation unconfigured | Verify `docs as code` chain per environment TechDocs guide |
+| Software Templates fail to create repo | Action/provider unconfigured or credential lacks permission | Check action, provider integration, permission policy, and backend logs |
+| Config changed but UI unchanged | Override file not loaded or config read only at startup | Verify config load order and restart the app |
+| Restart loses demo data | In-memory SQLite is non-persistent | Understand demo limitation; switch to a persistent DB when lessons/deployment require |
 
-### 8.1. Kiểm tra cổng và process
+### 8.1. Checking Ports and Processes
 
-Trên Linux/WSL:
+On Linux/WSL:
 
 ~~~bash
 ss -ltn
 ~~~
 
-Trên macOS có thể dùng:
+On macOS, you can use:
 
 ~~~bash
 lsof -nP -iTCP:3000 -sTCP:LISTEN
 lsof -nP -iTCP:7007 -sTCP:LISTEN
 ~~~
 
-Trên Windows PowerShell có thể dùng:
+On Windows PowerShell, you can use:
 
 ~~~powershell
 Get-NetTCPConnection -LocalPort 3000 -ErrorAction SilentlyContinue
 Get-NetTCPConnection -LocalPort 7007 -ErrorAction SilentlyContinue
 ~~~
 
-Chỉ dừng process khi đã biết nó thuộc phiên chạy Backstage của mình. Đừng dùng lệnh kill tất cả tiến trình Node trên máy có nhiều dịch vụ đang phát triển.
+Only terminate a process once you confirm it belongs to your Backstage run. Do not run commands that kill all Node processes on a machine running multiple development services.
 
-### 8.2. Kiểm tra trạng thái dependency
+### 8.2. Checking Dependency State
 
-Trước khi xóa cache hoặc cài lại toàn bộ, thu hẹp nguyên nhân:
+Before clearing caches or reinstalling everything, narrow down the cause:
 
 ~~~bash
 git status
@@ -382,82 +382,82 @@ yarn workspaces list
 yarn tsc
 ~~~
 
-`git diff` cho biết có thay đổi ngoài ý muốn ở manifest/lockfile; `yarn workspaces list` cho biết Yarn nhìn thấy package nào; `yarn tsc` có thể chỉ ra lỗi kiểu. Khi một dependency báo sai phiên bản, đọc dòng lỗi cụ thể trước khi quyết định nâng/cài lại. Hạn chế thao tác xóa hàng loạt `node_modules`, `.yarn` hoặc lockfile vì có thể che mất nguyên nhân và phá trạng thái working tree.
+`git diff` reveals unintended edits in manifests/lockfiles; `yarn workspaces list` shows which packages Yarn sees; `yarn tsc` can reveal type errors. When a dependency reports a version mismatch, read the exact error line before deciding to upgrade or reinstall. Avoid wiping `node_modules`, `.yarn`, or the lockfile indiscriminately, as that can hide the cause and corrupt your working tree.
 
-### 8.3. Phân loại lỗi theo lớp
+### 8.3. Classifying Errors by Layer
 
-Một cách chẩn đoán nhanh:
+A quick diagnostic breakdown:
 
-- **Trước khi `yarn install` hoàn thành:** thường liên quan runtime, registry, lockfile, package manager hoặc native dependency.
-- **Sau install nhưng trước khi server sẵn sàng:** thường liên quan TypeScript/bundler, cấu hình, plugin/module, database hoặc port.
-- **Trang mở nhưng tính năng lỗi:** thường liên quan API, quyền, token tích hợp, location của Catalog hoặc pipeline Docs/Templates.
-- **Chỉ lỗi khi truy cập từ máy khác:** thường liên quan network namespace, base URL, host binding, reverse proxy hoặc TLS.
+- **Before `yarn install` completes:** usually related to runtime, registry, lockfile, package manager, or native dependencies.
+- **After install but before the server is ready:** usually related to TypeScript/bundler, configuration, plugins/modules, database, or ports.
+- **Page loads but features fail:** usually related to APIs, permissions, integration tokens, Catalog locations, or Docs/Templates pipelines.
+- **Fails only when accessed from another machine:** usually related to network namespaces, base URLs, host binding, reverse proxy, or TLS.
 
-Hướng kiểm tra cần đi từ **thông báo lỗi đầu tiên** và cấu hình nguồn, không sửa đồng thời nhiều thông số khiến kết quả khó đánh giá.
+Always investigate starting from the **first error message** and source configuration rather than changing multiple settings simultaneously, which makes results hard to evaluate.
 
-## 9. Bài thực hành: dựng một Backstage lab kiểm chứng được
+## 9. Hands-On Lab: Building a Verifiable Backstage Lab
 
-**Bối cảnh:** Đội Platform chuẩn bị phát triển portal DEVOPS_BACKSTAGE. Bạn nhận một repository Backstage đã được tạo sẵn hoặc muốn dựng lab mới để khảo sát cách vận hành Catalog, Software Templates và TechDocs.
+**Context:** The Platform team is preparing to develop the DEVOPS_BACKSTAGE portal. You either receive an existing Backstage repository or want to stand up a new lab to inspect how Catalog, Software Templates, and TechDocs operate.
 
-### 9.1. Kịch bản A: tiếp nhận repository đã có
+### 9.1. Scenario A: Taking Over an Existing Repository
 
-1. Checkout một branch làm việc phù hợp, xác định root có `package.json`, `yarn.lock` và `packages/`.
-2. Đọc ràng buộc Node/Yarn từ file cấu hình và kiểm tra lệnh phiên bản.
-3. Chạy `yarn install --immutable`. Ghi nhận log hoàn tất mà không phải sửa `yarn.lock`.
-4. Chạy `yarn tsc` nếu script có trong dự án. Khắc phục lỗi phát hiện từ môi trường trước khi sửa code nghiệp vụ.
-5. Tạo `app-config.local.yaml` với override tiêu đề không nhạy cảm, giữ nguyên những khóa cần thiết từ cấu hình gốc.
-6. Chạy `yarn start`, mở `http://localhost:3000`, xác nhận backend theo cấu hình và kiểm tra tính năng Catalog cơ bản.
-7. Dừng bằng Ctrl+C, chạy lại và ghi nhận sự khác biệt giữa dữ liệu in-memory và cấu hình lưu trong file.
-8. Viết ngắn một hướng dẫn tái hiện: phiên bản tool, lệnh đã dùng, URL, lỗi nếu có và cách khắc phục.
+1. Check out an appropriate working branch and locate the root containing `package.json`, `yarn.lock`, and `packages/`.
+2. Read Node/Yarn constraints from config files and run version checks.
+3. Run `yarn install --immutable`. Confirm completion logs without modifying `yarn.lock`.
+4. Run `yarn tsc` if the script exists in the project. Fix environment-related errors before editing business code.
+5. Create `app-config.local.yaml` with a non-sensitive title override while preserving required keys from the base config.
+6. Run `yarn start`, open `http://localhost:3000`, verify the configured backend, and inspect basic Catalog features.
+7. Stop with Ctrl+C, start again, and note the difference between in-memory data and file-stored configuration.
+8. Write a brief reproduction guide: tool versions, commands used, URLs, any errors encountered, and fixes.
 
-### 9.2. Kịch bản B: tạo app mới cho học tập
+### 9.2. Scenario B: Creating a New App for Learning
 
-1. Chuẩn bị Node/Yarn theo hướng dẫn tạo Backstage app chính thức.
-2. Chạy `npx @backstage/create-app@latest` tại thư mục cha; đặt tên lab và chờ wizard hoàn tất.
-3. Chuyển đến thư mục app, đọc cấu trúc workspaces và phân biệt `packages/app` với `packages/backend`.
-4. Chạy `yarn start` và kiểm tra trang demo, log backend.
-5. Thử thay tiêu đề portal bằng cấu hình local rồi xác nhận kết quả.
-6. Liệt kê những tích hợp **chưa có** ở app demo, ví dụ Git organization thực, provider SSO, TechDocs publisher hoặc CI/CD provider; mô tả nguồn secret và quyền cần thiết trước khi kết nối.
+1. Prepare Node/Yarn according to the official Backstage app creation guide.
+2. Run `npx @backstage/create-app@latest` in the parent directory; name the lab and wait for the wizard to finish.
+3. Change into the app directory, inspect workspace structure, and distinguish `packages/app` from `packages/backend`.
+4. Run `yarn start` and check the demo pages and backend logs.
+5. Try changing the portal title using local configuration and verify the result.
+6. List integrations **not yet present** in the demo app—such as a real Git organization, SSO provider, TechDocs publisher, or CI/CD provider; describe the required secret sources and permissions before connecting them.
 
-### 9.3. Tiêu chí đánh giá
+### 9.3. Evaluation Criteria
 
-| Tiêu chí | Hoàn thành khi |
+| Criterion | Completed When |
 | --- | --- |
-| Môi trường | Giải thích được lý do chọn bản Node/Yarn và chứng minh các phiên bản đang chạy |
-| Dependency | Install thành công theo lockfile, không phát sinh lockfile thứ hai |
-| Startup | Có log frontend/backend, truy cập được UI và xác minh ít nhất một tương tác API phù hợp |
-| Cấu hình | Có override cục bộ an toàn, không commit secret |
-| Vận hành local | Dừng/chạy lại đúng cách, giải thích giới hạn SQLite in-memory |
-| Chẩn đoán | Phân biệt được lỗi port, dependency, backend, authentication và integration |
-| Liên hệ mục tiêu portal | Nêu được nơi Catalog, Software Templates, TechDocs và plugin sẽ được cấu hình/tích hợp |
+| Environment | Can explain why the Node/Yarn versions were chosen and prove active running versions |
+| Dependencies | Installation succeeds matching the lockfile without creating a second lockfile |
+| Startup | Frontend/backend logs present, UI accessible, and at least one relevant API interaction verified |
+| Configuration | Safe local override present without committing secrets |
+| Local operations | Properly stops/restarts app and explains in-memory SQLite limits |
+| Diagnostics | Distinguishes port, dependency, backend, authentication, and integration errors |
+| Portal alignment | Identifies where Catalog, Software Templates, TechDocs, and plugins will be configured/integrated |
 
-**Bài tập mở rộng:** Tự đặt giả thuyết nếu backend không chạy nhưng frontend vẫn biên dịch thành công. Dựa trên sơ đồ ở mục 1, giải thích vì sao UI có thể tải được nhưng dữ liệu Catalog không hiển thị; xác nhận bằng log backend và tab Network. Không cần cấu hình SSO production hoặc cấp token thật để hoàn thành bài này.
+**Extension Exercise:** Hypothesize what happens if the backend fails to run while the frontend still compiles cleanly. Based on the diagram in Section 1, explain why the UI can load yet Catalog data fails to appear; confirm using backend logs and the Network tab. No production SSO or real tokens are needed to complete this exercise.
 
-## 10. Checklist trước khi chuyển sang các bài phát triển plugin
+## 10. Checklist Before Moving to Plugin Development Lessons
 
-- [ ] Tôi biết đây là app **đã tồn tại** hay app **tạo mới**, và luôn chạy lệnh ở đúng root.
-- [ ] Tôi kiểm tra phiên bản Node/Yarn theo `package.json`, `packageManager`, `engines` và cấu hình Yarn nếu có.
-- [ ] Tôi hiểu tác dụng của `yarn.lock` và lý do dùng `yarn install --immutable`.
-- [ ] Tôi xác định đúng frontend workspace, backend workspace và biết cách kiểm tra dependency.
-- [ ] Tôi khởi chạy được `yarn start`, nhận ra log frontend và backend.
-- [ ] Tôi mở được portal local và quan sát được một request UI → backend.
-- [ ] Tôi biết `app-config.yaml` và `app-config.local.yaml` được dùng như thế nào.
-- [ ] Tôi hiểu tại sao cần giữ token Git, CI/CD, SSO ở phía server hoặc nguồn secret an toàn.
-- [ ] Tôi phân biệt bản standalone demo/SQLite in-memory với kiến trúc production/PostgreSQL.
-- [ ] Tôi hiểu các bước còn cần thực hiện để bật Catalog doanh nghiệp, Software Templates, TechDocs và plugin tích hợp.
-- [ ] Tôi chẩn đoán được lỗi cơ bản bằng log, Network, phiên bản công cụ và trạng thái cổng.
-- [ ] Tôi có thể đưa cho đồng đội một bộ bước tái hiện đủ để họ dựng cùng môi trường.
+- [ ] I know whether this is an **existing** app or a **newly created** app, and always run commands from the right root.
+- [ ] I checked Node/Yarn versions against `package.json`, `packageManager`, `engines`, and Yarn config if present.
+- [ ] I understand the purpose of `yarn.lock` and why `yarn install --immutable` is used.
+- [ ] I identified the frontend workspace, backend workspace, and know how to inspect dependencies.
+- [ ] I can run `yarn start` and recognize frontend and backend logs.
+- [ ] I opened the local portal and observed a UI → backend request.
+- [ ] I understand how `app-config.yaml` and `app-config.local.yaml` are used.
+- [ ] I understand why Git, CI/CD, and SSO tokens must stay server-side or in secure secret stores.
+- [ ] I can distinguish the standalone demo/in-memory SQLite from production/PostgreSQL architecture.
+- [ ] I understand remaining steps required to enable enterprise Catalog, Software Templates, TechDocs, and integration plugins.
+- [ ] I can diagnose basic errors via logs, Network, tool versions, and port status.
+- [ ] I can provide teammates with reproducible steps sufficient to set up the same environment.
 
-Hoàn thành các mục trên giúp người học bước vào phát triển plugin, tích hợp hệ thống DevOps và quản lý danh tính trên một nền tảng local đã biết rõ cách hoạt động, thay vì mất thời gian nhầm lẫn lỗi công cụ với lỗi nghiệp vụ.
+Completing these items prepares learners to move into plugin development, DevOps system integrations, and identity management on a local platform whose behavior is well understood, rather than wasting time confusing tooling issues with business logic bugs.
 
-## Tài liệu tham khảo
+## References
 
-1. [Backstage — Standalone Installation](https://backstage.io/docs/getting-started/): yêu cầu môi trường, tạo app, cấu trúc và lệnh `yarn start`.
-2. [Backstage — Local development](https://backstage.io/docs/golden-path/create-app/local-development/): hai tiến trình, frontend/backend, cổng mặc định, reload và SQLite.
-3. [Backstage — Writing Backstage Configuration Files](https://backstage.io/docs/conf/writing/): `app-config.yaml`, override, cấu hình qua môi trường và secret.
-4. [Backstage — Static Configuration](https://backstage.io/docs/conf/): nguyên tắc nạp cấu hình nhiều môi trường.
-5. [Backstage — Guest Authentication Provider](https://backstage.io/docs/auth/guest/provider/): giới hạn sử dụng guest auth trong development.
-6. [Backstage — Building a Docker image](https://backstage.io/docs/deployment/docker/): các bước build dependency, type definitions và runtime phù hợp khi đi tiếp tới containerization.
-7. [Yarn CLI Reference](https://yarnpkg.com/cli) và [Node.js documentation](https://nodejs.org/en/learn): cách cài dependency và quản lý toolchain.
+1. [Backstage — Standalone Installation](https://backstage.io/docs/getting-started/): environment requirements, app creation, structure, and `yarn start`.
+2. [Backstage — Local development](https://backstage.io/docs/golden-path/create-app/local-development/): two processes, frontend/backend, default ports, reload, and SQLite.
+3. [Backstage — Writing Backstage Configuration Files](https://backstage.io/docs/conf/writing/): `app-config.yaml`, overrides, environment config, and secrets.
+4. [Backstage — Static Configuration](https://backstage.io/docs/conf/): multi-environment configuration loading rules.
+5. [Backstage — Guest Authentication Provider](https://backstage.io/docs/auth/guest/provider/): limitations of guest auth in development.
+6. [Backstage — Building a Docker image](https://backstage.io/docs/deployment/docker/): building dependencies, type definitions, and runtime for containerization next steps.
+7. [Yarn CLI Reference](https://yarnpkg.com/cli) and [Node.js documentation](https://nodejs.org/en/learn): installing dependencies and managing toolchains.
 
-> **Ghi nhớ khi áp dụng:** Hướng dẫn Backstage và template có thể thay đổi theo phiên bản. Trước khi chạy lệnh có tác động lên dependency hoặc cấu hình dự án của đội, luôn đối chiếu version được khóa, các script thực tế và tài liệu ứng với repository đang sử dụng.
+> **Application Reminder:** Backstage guides and templates can change across releases. Before running commands that affect your team's dependencies or project configuration, always cross-check pinned versions, actual scripts, and documentation matching the repository in use.

@@ -1,6 +1,6 @@
-# Date, Age và Expires trong tính toán độ mới
+# Date, Age, and Expires in Freshness Calculation
 
-Một trình duyệt nhận response từ CDN lúc 09:01:30. Trong headers có:
+A browser receives a response from a CDN at 09:01:30. Among its headers are:
 
 ```http
 HTTP/1.1 200 OK
@@ -12,9 +12,9 @@ Content-Type: application/json
 {"catalogVersion":12}
 ```
 
-Response này **còn mới (fresh) hay đã cũ (stale)**? Nếu nhìn `Expires`, hạn là 09:02:00 GMT; nếu chỉ nhìn thời điểm browser vừa nhận, có người sẽ tưởng còn đầy đủ hai phút. Nhưng **`Age: 90` nghĩa response đã có tuổi ước lượng khoảng 90 giây**, không phải vừa sinh ra ở CDN. Khi freshness lifetime là 120 giây, ở thời điểm nhận có thể chỉ còn **khoảng 30 giây freshness**.
+Is this response **fresh or stale**? Looking at `Expires`, the deadline is 09:02:00 GMT; looking solely at when the browser just received it, someone might assume two full minutes remain. However, **`Age: 90` means the response already has an estimated age of around 90 seconds**, rather than just having been generated at the CDN. When the freshness lifetime is 120 seconds, at receipt time there may be only **around 30 seconds of freshness** left.
 
-Trong một response khác:
+In another response:
 
 ```http
 Date: Sun, 29 Nov 2026 09:00:00 GMT
@@ -23,100 +23,100 @@ Expires: Sun, 29 Nov 2026 09:02:00 GMT
 Cache-Control: public, max-age=60, s-maxage=300
 ```
 
-Browser/private cache dùng `max-age=60` nên response **đã stale theo private policy**, trong khi CDN/shared cache có thể **còn fresh** theo `s-maxage=300`. Cùng một body, nhưng hai cache tiers có chính sách freshness khác nhau. **`Date`, `Age` và `Expires` phải được đọc trong bối cảnh Cache-Control, request directives và cách tính tuổi của HTTP**, không dùng từng header một cách tách rời.
+The browser/private cache uses `max-age=60`, so the response is **already stale under the private policy**, whereas the CDN/shared cache can remain **fresh** under `s-maxage=300`. Same body, yet two cache tiers apply different freshness policies. **`Date`, `Age`, and `Expires` must be read in the context of `Cache-Control`, request directives, and HTTP age calculation**, never interpreting any single header in isolation.
 
-Bài này thuộc chương **Bộ nhớ đệm**, module `INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS`. Phạm vi module là hiểu đầy đủ hành trình HTTP request–response qua URL, method, status code, header, body, phiên bản giao thức và kết nối; thực hành đọc thông điệp, phân tích cache, redirect, content negotiation và lỗi truyền tải để client–server giao tiếp đúng ngữ nghĩa. Chủ đề trực tiếp: **“Date, Age và Expires trong tính toán độ mới”**.
+This lesson belongs to the **Caching** chapter, module `INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS`. The module covers the full HTTP request–response journey across URL, method, status code, headers, body, protocol versions, and connections; practicing reading messages, analyzing caches, redirects, content negotiation, and transport errors so client and server communicate with accurate semantics. The direct topic here is **"Date, Age, and Expires in Freshness Calculation"**.
 
-## 1. Mục tiêu học tập và bản đồ thuật ngữ
+## 1. Learning Objectives and Terminology Map
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích vai trò chính xác của **`Date`, `Age` và `Expires`** trong một HTTP response.
-2. Phân biệt **tuổi hiện tại** (*current age*), **thời gian được coi là còn mới** (*freshness lifetime*) và **phần thời gian còn lại** (*remaining freshness*).
-3. Tính `current_age` từ `Date`, `Age`, thời điểm request/response và thời gian lưu trong cache.
-4. Tính `freshness_lifetime` theo thứ tự ưu tiên của `s-maxage`, `max-age`, `Expires` và heuristic freshness.
-5. Hiểu cách đồng hồ origin/cache lệch nhau, các proxy/CDN nối tầng và sự cố thiếu/sai HTTP-date ảnh hưởng phép tính.
-6. Đọc đúng các directive `no-cache`, `no-store`, `must-revalidate`, `private`, `max-stale`, `min-fresh` và `max-age` ở request.
-7. Phân tích các tình huống `ETag`/`304`, redirect, `404`, content negotiation, browser/private cache và CDN/shared cache.
-8. Dùng `curl`, Browser DevTools và Java HttpServer/HttpClient để kiểm tra headers, validators và phép tính freshness mà không nhầm với HTTP cache HIT.
-9. Thiết kế, đo và xử lý lỗi caching trong hệ thống thật mà không làm sai bảo mật hoặc business consistency.
+1. Explain the exact role of **`Date`, `Age`, and `Expires`** in an HTTP response.
+2. Distinguish **current age**, **freshness lifetime**, and **remaining freshness**.
+3. Calculate `current_age` from `Date`, `Age`, request/response timestamps, and time resident in the cache.
+4. Determine `freshness_lifetime` following the precedence order of `s-maxage`, `max-age`, `Expires`, and heuristic freshness.
+5. Understand how skewed origin/cache clocks, chained proxies/CDNs, and missing/invalid HTTP-dates affect the calculation.
+6. Read directives accurately: `no-cache`, `no-store`, `must-revalidate`, `private`, `max-stale`, `min-fresh`, and request `max-age`.
+7. Analyze scenarios involving `ETag`/`304`, redirects, `404`, content negotiation, browser/private caches, and CDN/shared caches.
+8. Use `curl`, Browser DevTools, and Java `HttpServer`/`HttpClient` to inspect headers, validators, and freshness calculations without mistaking them for HTTP cache hits.
+9. Design, measure, and debug caching issues in real systems without compromising security or business consistency.
 
-### 1.1. Ba headers, ba câu hỏi
+### 1.1. Three Headers, Three Questions
 
-| Header | Hướng | Ý nghĩa chính | Điều **không** được suy ra |
+| Header | Direction | Primary Meaning | What Must **Not** Be Inferred |
 | --- | --- | --- | --- |
-| `Date` | Response | Thời điểm HTTP message được khởi tạo theo đồng hồ của nguồn tạo response, biểu diễn dạng HTTP-date | Dữ liệu DB được cập nhật đúng thời điểm đó hoặc body luôn mới |
-| `Age` | Response | Tuổi ước lượng của response tính bằng **giây** khi truyền từ cache; tích lũy theo các hop | Thời gian mạng/TTFB tính bằng milliseconds hoặc có HIT chắc chắn |
-| `Expires` | Response | Thời điểm tuyệt đối mà response được coi là hết fresh, **khi áp dụng** theo thứ tự ưu tiên caching rules | Hạn tuyệt đối luôn được ưu tiên hơn `Cache-Control: max-age` |
-| `Cache-Control: max-age=N` | Response | Đặt freshness lifetime N giây cho cache áp dụng | Đồng nghĩa file sẽ tồn tại trên disk N giây |
-| `Cache-Control: s-maxage=N` | Response | Freshness lifetime riêng cho **shared caches** | TTL của browser/private cache |
-| `ETag` | Response | Validator của selected representation cho conditional requests | Freshness lifetime hoặc quyền lưu |
-| `Cache-Control: no-cache` | Response | Có thể lưu, **phải validation trước reuse** | Cấm lưu như `no-store` |
-| `Cache-Control: no-store` | Response | Ngăn HTTP cache lưu response | Không có logs/application memory hay đảm bảo authorization |
+| `Date` | Response | Time when the HTTP message was originated per the source clock, formatted as an HTTP-date | That DB data was updated at that exact time or that the body is always fresh |
+| `Age` | Response | Estimated age of the response in **seconds** when delivered from a cache; accumulates across hops | Network latency/TTFB in milliseconds or a guaranteed HIT |
+| `Expires` | Response | Absolute point in time after which the response is considered stale, **when applicable** per caching precedence rules | That an absolute date always overrides `Cache-Control: max-age` |
+| `Cache-Control: max-age=N` | Response | Sets a freshness lifetime of N seconds for applicable caches | That the file will stay on disk for N seconds |
+| `Cache-Control: s-maxage=N` | Response | Separate freshness lifetime for **shared caches** | TTL for browser/private caches |
+| `ETag` | Response | Validator of the selected representation for conditional requests | Freshness lifetime or permission to store |
+| `Cache-Control: no-cache` | Response | May be stored, **must be revalidated before reuse** | Storage prohibition like `no-store` |
+| `Cache-Control: no-store` | Response | Prevents HTTP caches from storing the response | Absence of logs/application memory or proof of authorization |
 
-**Ba phép kiểm tra độc lập** trước khi trả một cached response: *được phép lưu?*, *stored representation có matching request?*, *được phép reuse ở tuổi hiện tại?* `Date`/`Age`/`Expires` chủ yếu tham gia phép kiểm tra thứ ba; chúng **không thay** storage eligibility hoặc access control.
+**Three independent checks** before returning a cached response: *is storage allowed?*, *does the stored representation match the request?*, *is reuse allowed at the current age?* `Date`/`Age`/`Expires` participate mainly in the third check; they **do not replace** storage eligibility or access control.
 
-### 1.2. Freshness khác thời gian lưu trên disk
+### 1.2. Freshness Differs from Disk Retention Time
 
 ```mermaid
 flowchart TD
-    A["Origin tạo response + Date/Expires/Cache-Control"] --> B{"HTTP cache được phép store?"}
-    B -- "Không" --> X["Không có stored response để reuse"]
-    B -- "Có" --> C["Giữ body + status + headers + timestamps"]
-    C --> R["Request matching mới"]
-    R --> D["Tính freshness_lifetime"]
-    D --> E["Tính current_age"]
+    A["Origin generates response + Date/Expires/Cache-Control"] --> B{"Is HTTP cache allowed to store?"}
+    B -- "No" --> X["No stored response available for reuse"]
+    B -- "Yes" --> C["Retain body + status + headers + timestamps"]
+    C --> R["New matching request"]
+    R --> D["Compute freshness_lifetime"]
+    D --> E["Compute current_age"]
     E --> F{"current_age < freshness_lifetime?"}
-    F -- "Có" --> G{"Có yêu cầu validation khác?"}
-    G -- "Không" --> H["Có thể reuse fresh response"]
-    G -- "Có" --> V["Validate"]
-    F -- "Không" --> S["Entry stale"]
-    S --> T{"Stale reuse có được cho phép?"}
-    T -- "Có" --> U["Có thể serve stale theo điều kiện"]
-    T -- "Không" --> V
-    V --> N["304/200 mới hoặc lỗi upstream"]
+    F -- "Yes" --> G{"Other validation required?"}
+    G -- "No" --> H["May reuse fresh response"]
+    G -- "Yes" --> V["Validate"]
+    F -- "No" --> S["Entry is stale"]
+    S --> T{"Is stale reuse permitted?"}
+    T -- "Yes" --> U["May serve stale under conditions"]
+    T -- "No" --> V
+    V --> N["New 304/200 or upstream error"]
 ```
 
-Một entry có thể **vẫn còn trên disk nhưng stale**, và một entry fresh có thể bị evict do quota. **`Expires` là deadline của freshness**, không phải lệnh tự xóa mọi bản sao đúng vào giây đó.
+An entry can **still sit on disk while stale**, and a fresh entry can be evicted due to quota limits. **`Expires` is a freshness deadline**, not a timer that automatically deletes every copy at that exact second.
 
-## 2. Header `Date`: mốc thời gian của HTTP message
+## 2. The `Date` Header: Timestamp of the HTTP Message
 
-### 2.1. Cú pháp chuẩn
+### 2.1. Standard Syntax
 
 ```http
 Date: Sun, 29 Nov 2026 09:00:00 GMT
 ```
 
-`Date` mang giá trị **HTTP-date**, thường theo dạng IMF-fixdate (`day-name, DD Mon YYYY HH:MM:SS GMT`). Khi tạo response, origin có nghĩa vụ và ngoại lệ cụ thể theo HTTP semantics; một số server/intermediaries có thể thêm hoặc xử lý `Date` khi thiếu theo quy tắc áp dụng.
+`Date` carries an **HTTP-date** value, usually in IMF-fixdate form (`day-name, DD Mon YYYY HH:MM:SS GMT`). When generating a response, the origin has specific obligations and exceptions under HTTP semantics; some servers/intermediaries may add or handle a missing `Date` according to applicable rules.
 
-Về diễn giải thực tế:
+In practical interpretation:
 
-- `Date` là mốc thời gian source phát response/message, không phải thời điểm browser nhận body.
-- `Date` không phải timestamp của database row, object creation time, token expiration hay lúc người dùng bấm nút.
-- `Date` nên dựa trên đồng hồ đủ chính xác và đồng bộ; đồng hồ lệch sẽ ảnh hưởng age/freshness estimates.
-- Một intermediary không được tùy tiện viết lại `Date` để làm response trông trẻ hơn khi chuyển cached content.
-- `Date` có thể giống nhau trong nhiều responses nếu server phát trong cùng một giây; không phải unique request ID.
+- `Date` is when the source generated the response/message, not when the browser received the body.
+- `Date` is not the database row timestamp, object creation time, token expiration, or the moment the user clicked a button.
+- `Date` should rely on a reasonably accurate, synchronized clock; clock skew distorts age/freshness estimates.
+- An intermediary must not arbitrarily rewrite `Date` to make a response look younger when forwarding cached content.
+- `Date` can be identical across multiple responses if the server emits them within the same second; it is not a unique request ID.
 
-### 2.2. Vì sao `Date` quan trọng với `Expires`?
+### 2.2. Why Does `Date` Matter for `Expires`?
 
-Giả sử:
+Suppose:
 
 ```http
 Date: Sun, 29 Nov 2026 09:00:00 GMT
 Expires: Sun, 29 Nov 2026 09:02:00 GMT
 ```
 
-Khi không có applicable `s-maxage`/`max-age` ưu tiên hơn, freshness lifetime từ Expires được xác định bằng chênh lệch:
+When no higher-priority `s-maxage`/`max-age` applies, the freshness lifetime from `Expires` is determined by the difference:
 
 \[
 \text{freshness\_lifetime}=\max(0,\ \text{Expires}-\text{Date})
 \]
 
-Tại đây là 120 giây. **Không lấy giờ trên máy client trừ trực tiếp Expires rồi bỏ qua `Date`/`Age`**, vì server và cache clocks có thể khác nhau, response có thể đã nằm trong CDN trước đó.
+Here that is 120 seconds. **Do not subtract the client machine's local clock directly from `Expires` while ignoring `Date`/`Age`**, because server and cache clocks may differ, and the response may already have sat in a CDN earlier.
 
-### 2.3. `Date` mới không đồng nghĩa body mới
+### 2.3. A Fresh `Date` Does Not Mean Fresh Body Content
 
-Một origin có thể tạo response lúc 09:00:00 GMT:
+An origin may generate a response at 09:00:00 GMT:
 
 ```http
 Date: Sun, 29 Nov 2026 09:00:00 GMT
@@ -126,33 +126,33 @@ Content-Type: application/json
 {"inventoryFromReplica":"old"}
 ```
 
-Body vẫn có thể đến từ Redis/application cache hoặc database replica chậm. `Date` mới chỉ phản ánh HTTP response mới, **không chứng minh dữ liệu nghiệp vụ mới nhất**.
+The body can still come from Redis/application cache or a lagging database replica. A fresh `Date` only reflects a newly generated HTTP response—it **does not prove the business data is up to date**.
 
-### 2.4. Đồng hồ lệch và `Date` trong tương lai
+### 2.4. Clock Skew and Future `Date`
 
-Nếu origin clock nhanh 5 phút, `Date` có thể ở tương lai so với cache đang nhận. HTTP age calculation dùng `max(0, response_time - date_value)` để tránh **apparent_age âm**. Nhưng chỉ vì apparent age bị chặn ở 0 **không có nghĩa clock skew vô hại**: `Expires`, tuổi được suy ra, correlation logs và monitoring có thể bị ảnh hưởng.
+If the origin clock runs 5 minutes fast, `Date` may lie in the future relative to the receiving cache. HTTP age calculation uses `max(0, response_time - date_value)` to prevent a negative **`apparent_age`**. Yet merely clamping apparent age at 0 **does not make clock skew harmless**: `Expires`, inferred age, log correlation, and monitoring can still be affected.
 
-Biện pháp:
+Mitigations:
 
-1. Đồng bộ clock bằng hạ tầng time synchronization thích hợp.
-2. Lưu request/response timestamps bằng clock phù hợp cho duration.
-3. Quan sát chênh `Date` với proxy receive time.
-4. Không reset `Age` khi chuyển qua cache hop chỉ để “sửa” đồng hồ.
-5. Nếu response metadata bất thường, đo ở từng hop trước khi chọn TTL.
+1. Synchronize clocks using proper time synchronization infrastructure.
+2. Record request/response timestamps using clocks suited for measuring durations.
+3. Monitor discrepancies between `Date` and proxy receive time.
+4. Never reset `Age` when crossing a cache hop just to "fix" clock differences.
+5. When response metadata looks anomalous, measure at each hop before selecting TTLs.
 
-## 3. Header `Age`: tuổi ước lượng tích lũy của response
+## 3. The `Age` Header: Accumulated Estimated Age of the Response
 
-### 3.1. Cú pháp và đơn vị
+### 3.1. Syntax and Unit
 
 ```http
 Age: 75
 ```
 
-`Age` biểu thị một số nguyên không âm, đơn vị **giây**. Nó giúp receiver ước lượng response đã được tạo/validated cách đây bao lâu khi qua cache. Đây là **thời lượng tuổi**, không phải HTTP-date và không phải latency đo bằng milliseconds.
+`Age` expresses a non-negative integer in **seconds**. It helps receivers estimate how long ago the response was generated/validated when coming from a cache. It is an **age duration**, not an HTTP-date and not latency measured in milliseconds.
 
-Ví dụ `Age: 75` nghĩa tuổi được ước tính khoảng 75 giây; không phải browser đã chờ 75 giây để nhận HTTP headers.
+For example, `Age: 75` means an estimated age of about 75 seconds—not that the browser waited 75 seconds to receive HTTP headers.
 
-### 3.2. Vì sao cache phải truyền tuổi đã tích lũy?
+### 3.2. Why Must Caches Propagate Accumulated Age?
 
 ```mermaid
 sequenceDiagram
@@ -161,23 +161,23 @@ sequenceDiagram
     participant E as CDN edge
     participant B as Browser
     O-->>S: 200, Date 09:00, max-age=180
-    Note over S: Giữ 40 giây
+    Note over S: Held for 40 seconds
     S-->>E: Stored response + Age ≈ 40
-    Note over E: Giữ 50 giây nữa
+    Note over E: Held for another 50 seconds
     E-->>B: Stored response + Age ≈ 90
-    Note over B: Freshness không reset theo lúc vừa nhận
+    Note over B: Freshness does not reset upon receipt
 ```
 
-Nếu `max-age=180`, khi browser nhận với `Age≈90`, chỉ còn khoảng 90 giây freshness trong ví dụ lý tưởng, **không phải 180 giây mới hoàn toàn**.
+If `max-age=180`, when the browser receives it with `Age≈90`, only about 90 seconds of freshness remain in the ideal case, **not a brand-new 180 seconds**.
 
-### 3.3. `Age` không có hoặc bằng 0 không chứng minh MISS
+### 3.3. Missing or Zero `Age` Does Not Prove a MISS
 
-- Response **không có `Age`**: có thể là origin response, intermediary không phát, hoặc các trường hợp khác; **không đủ dữ kiện khẳng định không có cache hop**.
-- Response **`Age: 0`**: response mới hoặc tuổi được làm tròn theo giây; vẫn có thể đã đi qua cache.
-- Response **`Age: 120`**: là một quan sát về tuổi; có thể cho thấy intermediary/cache xử lý metadata, nhưng **không đủ để chứng minh chính request này được fresh HIT**.
-- `Via`, `Cache-Status` và vendor cache headers/logs có thể giúp xác định hop, nhưng mỗi công cụ có phạm vi và độ tin cậy khác nhau.
+- Response **without `Age`**: may be an origin response, an intermediary that did not emit it, or other cases; **not enough evidence to assert no cache hop existed**.
+- Response with **`Age: 0`**: a brand-new response or an age rounded down to whole seconds; it may still have passed through a cache.
+- Response with **`Age: 120`**: an age observation; it may indicate an intermediary/cache handled metadata, yet **is not enough by itself to prove this specific request was a fresh HIT**.
+- `Via`, `Cache-Status`, and vendor cache headers/logs can help identify hops, though each tool has different scope and reliability.
 
-### 3.4. Tại sao tuổi ở browser có thể vượt `max-age` dù CDN vẫn trả `200`?
+### 3.4. Why Can Age at the Browser Exceed `max-age` Even When the CDN Returns `200`?
 
 Origin:
 
@@ -185,104 +185,104 @@ Origin:
 Cache-Control: public, max-age=60, s-maxage=300
 ```
 
-CDN có `s-maxage=300` nên ở tuổi 90 giây vẫn có thể fresh và trả stored body. Browser nhận `Age: 90` nhưng chỉ có private freshness lifetime 60 giây → **stale khi vừa nhận**. Điều này không tự là lỗi CDN: **hai cache types dùng hai lifetime khác nhau**.
+The CDN uses `s-maxage=300`, so at 90 seconds old it can still be fresh and return the stored body. The browser receives `Age: 90` yet has only a 60-second private freshness lifetime → **stale immediately upon receipt**. This is not automatically a CDN bug: **two cache types apply two different lifetimes**.
 
-### 3.5. Tuổi không được làm mới bởi hop mạng mới
+### 3.5. Age Does Not Reset on a New Network Hop
 
-Nếu một proxy nhận response cached ở tuổi 150 giây rồi chuyển ngay, nó không được xem response là 0 giây chỉ vì socket vừa nhận headers. Cache downstream phải tính corrected age dựa trên `Age` đã có, `Date` và những timestamps liên quan.
+If a proxy receives a cached response at age 150 seconds and forwards it immediately, it must not treat the response as 0 seconds old merely because the socket just read the headers. A downstream cache must calculate corrected age using the existing `Age`, `Date`, and relevant timestamps.
 
-Trong một chain multi-CDN, **Age tăng theo thời gian và hop**; khi cache revalidate hợp lệ bằng `304`, metadata có thể được cập nhật theo rules, không phải tùy tiện xóa tuổi không điều kiện.
+In a multi-CDN chain, **Age grows with time and hops**; when a cache validly revalidates via `304`, metadata can be updated according to the rules rather than arbitrarily wiping age unconditionally.
 
-### 3.6. `Age` và `time_starttransfer`
+### 3.6. `Age` vs. `time_starttransfer`
 
-`curl` có thể hiển thị:
+`curl` might display:
 
 ```text
 Age: 60
 time_starttransfer: 0.024
 ```
 
-`Age=60`: response đã có tuổi khoảng một phút. `time_starttransfer=0.024`: thời gian đo từ đầu request tới byte đầu phản hồi khoảng 24 ms. **Chúng đo hai trục khác nhau.**
+`Age=60`: the response is about one minute old. `time_starttransfer=0.024`: elapsed time from request start to the first byte of the response is about 24 ms. **They measure two completely different axes.**
 
-## 4. Header `Expires`: deadline tuyệt đối, khi nào còn hiệu lực?
+## 4. The `Expires` Header: Absolute Deadline, When Does It Apply?
 
-### 4.1. `Expires` là HTTP-date, không phải số giây
+### 4.1. `Expires` Is an HTTP-date, Not Seconds
 
 ```http
 Date: Sun, 29 Nov 2026 09:00:00 GMT
 Expires: Sun, 29 Nov 2026 09:05:00 GMT
 ```
 
-`Expires` cho biết **mốc thời gian tuyệt đối** sau đó response được coi là stale, **nếu không có freshness directive khác được ưu tiên**. Trong ví dụ, khoảng cách giữa Expires và Date là 300 giây.
+`Expires` specifies an **absolute timestamp** after which the response is considered stale, **when no higher-priority freshness directive applies**. In this example, the interval between `Expires` and `Date` is 300 seconds.
 
-Đây không phải:
+It is not:
 
-- Một timestamp tự động xóa file khỏi browser disk.
-- Giá trị TTL tính bằng số giây (khác `max-age`).
-- Quyền được phép lưu, bỏ qua method/status/authorization.
-- Một ngày có thể override `Cache-Control: no-store`.
-- Cam kết mọi thiết bị đồng hồ đúng hoặc mọi cache có cùng current age.
+- A timestamp that automatically deletes the file from browser disk.
+- A TTL in seconds (unlike `max-age`).
+- Permission to store regardless of method/status/authorization.
+- A date capable of overriding `Cache-Control: no-store`.
+- A guarantee that every device's clock is accurate or that every cache shares the same current age.
 
-### 4.2. Tính freshness lifetime từ Expires
+### 4.2. Computing Freshness Lifetime from `Expires`
 
-Khi `Expires` hợp lệ và không bị `s-maxage`/`max-age` ưu tiên, với Date hợp lệ, dùng:
+When `Expires` is valid and not overridden by `s-maxage`/`max-age`, given a valid `Date`:
 
 ```text
 Date:    Sun, 29 Nov 2026 09:00:00 GMT
 Expires: Sun, 29 Nov 2026 09:05:00 GMT
 
 freshness_lifetime = max(0, 09:05:00 - 09:00:00)
-                   = 300 giây
+                   = 300 seconds
 ```
 
-Ở current age 100 giây, remaining freshness khoảng 200 giây; ở 300 giây, entry stale.
+At a current age of 100 seconds, remaining freshness is roughly 200 seconds; at 300 seconds, the entry is stale.
 
-**Không tính đơn giản “Expires – giờ đang hiện ở browser”** rồi coi như chuẩn khi có proxy/CDN, clock skew và `Age`. Điểm so sánh là **tuổi response với lifetime**, không phải sự gần nhau của hai đồng hồ có thể lệch.
+**Never simply compute "`Expires` − current browser clock"** and treat it as authoritative in the presence of proxies/CDNs, clock skew, and `Age`. The comparison is between **response age and lifetime**, not the proximity of two potentially skewed clocks.
 
-### 4.3. Expires đã qua hoặc bằng Date
+### 4.3. `Expires` in the Past or Equal to `Date`
 
 ```http
 Date: Sun, 29 Nov 2026 09:00:00 GMT
 Expires: Sun, 29 Nov 2026 08:59:00 GMT
 ```
 
-`Expires` trước `Date` ⇒ freshness lifetime hiệu dụng bằng 0. Response có thể được **lưu nhưng stale**, nếu storage eligibility cho phép. Nó không đồng nghĩa `no-store`.
+`Expires` before `Date` ⇒ effective freshness lifetime is 0. The response can be **stored while stale**, if storage eligibility permits. It does not mean `no-store`.
 
 ```http
 Date: Sun, 29 Nov 2026 09:00:00 GMT
 Expires: Sun, 29 Nov 2026 09:00:00 GMT
 ```
 
-Cũng là freshness lifetime 0. Lúc response vừa đến, current age không âm và do đó không còn fresh theo phép so sánh `current_age < freshness_lifetime`.
+Also a freshness lifetime of 0. As soon as the response arrives, current age is non-negative and therefore no longer fresh under `current_age < freshness_lifetime`.
 
-### 4.4. Expires không hợp lệ
+### 4.4. Invalid `Expires`
 
-Ví dụ:
+For example:
 
 ```http
 Expires: tomorrow at noon
 ```
 
-Đây **không phải HTTP-date hợp lệ**. Theo caching rules, cache phải xử lý invalid Expires như thời điểm đã qua theo những yêu cầu tương ứng — **không được tự đoán “ngày mai trưa” để lấy TTL**. Khi `Expires` xuất hiện, không tự dùng heuristic freshness để thay thế một giá trị invalid làm response fresh.
+This is **not a valid HTTP-date**. Per caching rules, caches must treat an invalid `Expires` as a timestamp in the past according to applicable requirements—**never guess "tomorrow at noon" to derive a TTL**. When `Expires` is present, do not fall back to heuristic freshness to treat an invalid value as making the response fresh.
 
-Tương tự, `Expires: 0` là giá trị legacy thường gặp để buộc stale nhưng **không phải HTTP-date hợp lệ**. Trong hệ thống hiện đại, ưu tiên `Cache-Control: no-cache`/`no-store`/`max-age=0` tùy ý định, thay vì hy vọng mọi clients hiểu một chuỗi non-date theo cùng cách.
+Similarly, `Expires: 0` is a common legacy value used to force staleness, yet it is **not a valid HTTP-date**. In modern systems, prefer `Cache-Control: no-cache`/`no-store`/`max-age=0` depending on intent, rather than hoping every client interprets a non-date string the same way.
 
-### 4.5. Expires ở rất xa không có nghĩa giữ dữ liệu vô hạn
+### 4.5. A Distant Future `Expires` Does Not Mean Infinite Retention
 
 ```http
 Date: Sun, 29 Nov 2026 09:00:00 GMT
 Expires: Mon, 29 Nov 2027 09:00:00 GMT
 ```
 
-Một freshness deadline dài chỉ có thể hữu ích cho asset ổn định hoặc URL versioned; cache vẫn có thể evict do quota và policy. Nếu body/URL đổi trong khi browser đang giữ fresh entry, user có thể thấy nội dung cũ đến hết freshness lifetime. Với assets immutable, **đổi URL khi bytes thay đổi** là chiến lược quan trọng.
+A long freshness deadline can be useful for stable assets or versioned URLs; caches can still evict entries due to quota and policy. If the body at a URL changes while a browser holds a fresh entry, users may see old content until the freshness lifetime expires. For immutable assets, **changing the URL when bytes change** is an essential strategy.
 
-Các hướng dẫn HTTP khuyến nghị origin không đặt Expires vô lý xa trong tương lai; việc vận hành lâu dài thường dùng explicit `max-age` và URL versioning phù hợp.
+HTTP guidelines recommend origins not set `Expires` absurdly far in the future; long-term operations typically use explicit `max-age` paired with appropriate URL versioning.
 
-### 4.6. Expires vắng mặt có nghĩa “không được cache”?
+### 4.6. Does Missing `Expires` Mean "Do Not Cache"?
 
-**Không.** Một response có thể được cache theo method/status và directives khác; freshness có thể đến từ `max-age`/`s-maxage` hoặc **heuristic freshness khi HTTP cho phép**.
+**No.** A response can be cacheable based on method/status and other directives; freshness can come from `max-age`/`s-maxage` or **heuristic freshness when permitted by HTTP**.
 
-Ví dụ:
+For example:
 
 ```http
 HTTP/1.1 200 OK
@@ -292,43 +292,43 @@ Content-Type: image/svg+xml
 <svg xmlns="http://www.w3.org/2000/svg"></svg>
 ```
 
-Response có thể có freshness 120 giây mà **không cần Expires**. Mặt khác, một `200` không có cả Cache-Control, Expires và Last-Modified không được giả định “mặc định fresh 1 giờ” cho mọi cache.
+The response can have 120 seconds of freshness **without needing `Expires`**. On the other hand, a `200` lacking `Cache-Control`, `Expires`, and `Last-Modified` must not be assumed to be "fresh for 1 hour by default" across all caches.
 
-### 4.7. Expires áp dụng được cho một response không có body?
+### 4.7. Can `Expires` Apply to a Response Without a Body?
 
-Một số responses như redirect `301`/`308` có thể có caching semantics và deadline freshness; browser/CDN có thể lưu **redirect response** chứ không phải body JSON. Cache sau đó phục vụ redirect còn fresh để client tạo **request mới tới Location**.
+Some responses such as `301`/`308` redirects can carry caching semantics and freshness deadlines; browsers/CDNs can store the **redirect response**, not just JSON bodies. The cache then serves the still-fresh redirect so clients initiate a **new request to `Location`**.
 
-`Expires` trên `404` cũng có thể khiến negative response còn fresh trong một khoảng; tài nguyên vừa được tạo có thể bị che bởi cached 404. Vì vậy deadline cần xét **theo resource lifecycle**, không chỉ assets.
+`Expires` on a `404` can also keep a negative response fresh for a period; a newly created resource may be masked by a cached 404. Therefore, deadlines must be chosen **according to resource lifecycle**, not only for assets.
 
-## 5. Thứ tự ưu tiên: `s-maxage`, `max-age`, `Expires`, heuristic
+## 5. Precedence Order: `s-maxage`, `max-age`, `Expires`, Heuristic
 
-### 5.1. Quy tắc áp dụng freshness lifetime
+### 5.1. Rules for Selecting Freshness Lifetime
 
-Với response có thể store và các metadata hợp lệ, cache cần chọn freshness lifetime theo ưu tiên tương ứng:
+For a storable response with valid metadata, a cache chooses freshness lifetime in priority order:
 
-1. **Shared cache** có response `s-maxage=N` áp dụng ⇒ dùng N giây.
-2. Nếu không có bước 1 và có response `max-age=N` áp dụng ⇒ dùng N giây.
-3. Nếu không có hai bước trên và có `Expires` hợp lệ ⇒ dùng độ chênh `Expires – Date` (không âm).
-4. Nếu không có explicit freshness và response thuộc trường hợp HTTP cho phép heuristic ⇒ tính **heuristic freshness**.
-5. Nếu không có căn cứ phù hợp ⇒ không tự suy một khoảng fresh dương.
+1. **Shared cache** with applicable response `s-maxage=N` ⇒ use N seconds.
+2. Otherwise, if applicable response `max-age=N` is present ⇒ use N seconds.
+3. Otherwise, if a valid `Expires` is present ⇒ use `Expires − Date` (clamped non-negative).
+4. If no explicit freshness exists and HTTP permits heuristic caching for the response ⇒ compute **heuristic freshness**.
+5. If no suitable basis exists ⇒ do not infer a positive fresh lifetime.
 
 ```mermaid
 flowchart TD
-    A["Response có thể cache/store?"] --> B{"Là shared cache và có s-maxage áp dụng?"}
-    B -- "Có" --> S["freshness_lifetime = s-maxage"]
-    B -- "Không" --> M{"Response max-age áp dụng?"}
-    M -- "Có" --> X["freshness_lifetime = max-age"]
-    M -- "Không" --> E{"Expires field có mặt?"}
-    E -- "Có, hợp lệ" --> V["max(0, Expires - Date)"]
-    E -- "Có, không hợp lệ" --> Z["Expires là quá khứ / không fresh nhờ Expires"]
-    E -- "Không" --> H{"Heuristic freshness được phép?"}
-    H -- "Có" --> T["Tính heuristic lifetime"]
-    H -- "Không" --> N["Không tự đặt fresh lifetime dương"]
+    A["Is the response cacheable/storable?"] --> B{"Shared cache and applicable s-maxage?"}
+    B -- "Yes" --> S["freshness_lifetime = s-maxage"]
+    B -- "No" --> M{"Applicable response max-age?"}
+    M -- "Yes" --> X["freshness_lifetime = max-age"]
+    M -- "No" --> E{"Expires field present?"}
+    E -- "Yes, valid" --> V["max(0, Expires - Date)"]
+    E -- "Yes, invalid" --> Z["Expires treated as past / not fresh via Expires"]
+    E -- "No" --> H{"Heuristic freshness permitted?"}
+    H -- "Yes" --> T["Compute heuristic lifetime"]
+    H -- "No" --> N["Do not assign a positive fresh lifetime"]
 ```
 
-**Thứ tự trên xử lý lifetime, không quyết định tất cả.** Response `no-cache` vẫn đòi successful validation trước reuse ngay cả khi tuổi còn nhỏ; `no-store` vẫn cấm storage; `private` giới hạn shared storage; request `Cache-Control` có thể thêm constraints.
+**This precedence handles lifetime, not everything.** A `no-cache` response still requires successful validation before reuse even when young; `no-store` still forbids storage; `private` restricts shared storage; request `Cache-Control` can add further constraints.
 
-### 5.2. Ví dụ cả ba headers xuất hiện
+### 5.2. Example with All Three Headers Present
 
 ```http
 Date: Sun, 29 Nov 2026 09:00:00 GMT
@@ -337,14 +337,14 @@ Cache-Control: public, max-age=60, s-maxage=600
 Age: 90
 ```
 
-| Cache tier | Lifetime áp dụng | Current age giả định | Fresh? | Lý do |
+| Cache Tier | Applicable Lifetime | Assumed Current Age | Fresh? | Reason |
 | --- | ---: | ---: | --- | --- |
-| Browser/private | 60 s | ~90 s | **Stale** | `max-age` ưu tiên Expires |
-| CDN/shared | 600 s | ~90 s | **Fresh** | `s-maxage` ưu tiên cả max-age và Expires |
+| Browser/private | 60 s | ~90 s | **Stale** | `max-age` overrides `Expires` |
+| CDN/shared | 600 s | ~90 s | **Fresh** | `s-maxage` overrides both `max-age` and `Expires` |
 
-Sai lầm thường gặp: lấy `Expires=11:00` để nói response fresh 2 giờ **ở cả hai cache tiers**, trong khi `Cache-Control` đã xác định lifetime rõ hơn.
+Common mistake: reading `Expires=11:00` and declaring the response fresh for 2 hours **at both cache tiers**, when `Cache-Control` specifies tighter lifetimes.
 
-### 5.3. `Expires` khi có `max-age`
+### 5.3. `Expires` When `max-age` Is Present
 
 ```http
 Date: Sun, 29 Nov 2026 09:00:00 GMT
@@ -352,9 +352,9 @@ Expires: Sun, 29 Nov 2026 10:00:00 GMT
 Cache-Control: max-age=30
 ```
 
-Response freshness lifetime theo `max-age` là 30 giây, **không phải** 3.600 giây. Expires vẫn là metadata được truyền, nhưng không được ưu tiên khi tính lifetime trong tình huống này.
+The response freshness lifetime from `max-age` is 30 seconds, **not** 3,600 seconds. `Expires` is still transmitted metadata, yet does not take precedence when computing lifetime here.
 
-### 5.4. `s-maxage` khi có authorization
+### 5.4. `s-maxage` When `Authorization` Is Present
 
 ```http
 GET /v1/me HTTP/1.1
@@ -367,19 +367,19 @@ Cache-Control: public, max-age=30, s-maxage=300
 {"user":"A"}
 ```
 
-Đây là **cảnh báo về bảo mật**, không phải một cấu hình gợi ý. Trong HTTP caching, `s-maxage` và `public` có thể liên quan điều kiện shared caching của responses cho requests mang `Authorization`. Nếu body thực sự theo user/tenant, cache-key/authorization sai có thể khiến A bị phát cho B.
+This is a **security warning**, not a recommended configuration. In HTTP caching, `s-maxage` and `public` interact with shared-caching conditions for responses to requests carrying `Authorization`. If the body actually depends on user/tenant, faulty cache keys or authorization can serve A's data to B.
 
-**Đừng thêm `s-maxage` để “cứu hit ratio” cho personalized API**. Với dữ liệu riêng, cân nhắc `private` hoặc `no-store` và cơ chế phân quyền đúng; ưu tiên bảo mật hơn lifetime dài.
+**Never add `s-maxage` to "rescue the hit ratio" for a personalized API.** For private data, consider `private` or `no-store` plus proper access control; prioritize security over long lifetimes.
 
-### 5.5. `private` không phải TTL
+### 5.5. `private` Is Not a TTL
 
 ```http
 Cache-Control: private, max-age=60
 ```
 
-Browser có thể dùng lifetime 60 giây, còn shared cache không được lưu full private response. `private` quyết định **loại cache được phép store**, không tự cấp freshness lifetime. Nếu chỉ có `private` mà không có `max-age`/`Expires`, cache cần xét những điều kiện khác chứ không suy “private luôn 60 giây”.
+Browsers can apply a 60-second lifetime, while shared caches must not store full private responses. `private` governs **which cache types may store**, without granting a freshness lifetime by itself. If only `private` is present without `max-age`/`Expires`, caches evaluate other conditions rather than assuming "`private` is always 60 seconds."
 
-### 5.6. `no-cache` khác `no-store` khi Date/Age/Expires có mặt
+### 5.6. `no-cache` vs. `no-store` When Date/Age/Expires Are Present
 
 ```http
 Date: Sun, 29 Nov 2026 09:00:00 GMT
@@ -388,7 +388,7 @@ Cache-Control: public, no-cache
 ETag: "article-v4"
 ```
 
-Cache có thể lưu khi đủ điều kiện nhưng **mỗi lần reuse phải validation thành công**; Expires còn hạn không làm mất yêu cầu này.
+Caches may store when eligible, yet **every reuse requires successful validation**; an unexpired `Expires` does not waive this requirement.
 
 ```http
 Date: Sun, 29 Nov 2026 09:00:00 GMT
@@ -396,91 +396,91 @@ Expires: Sun, 29 Nov 2026 09:05:00 GMT
 Cache-Control: no-store
 ```
 
-Cache **không được lưu response**; Expires không thể biến response bị cấm thành cacheable.
+Caches **must not store the response**; `Expires` cannot turn a prohibited response into a cacheable one.
 
-### 5.7. `must-revalidate` và `proxy-revalidate`
+### 5.7. `must-revalidate` and `proxy-revalidate`
 
 ```http
 Cache-Control: public, max-age=60, must-revalidate
 ```
 
-Khi response **stale**, cache bị cấm tái sử dụng nếu chưa successful validation theo quy tắc. `must-revalidate` khác `no-cache`: nó **không buộc validation khi entry còn fresh**.
+Once the response is **stale**, caches are forbidden from reusing it without successful validation per the rules. `must-revalidate` differs from `no-cache`: it **does not force validation while the entry is still fresh**.
 
-`proxy-revalidate` có stale-reuse restriction dành cho shared caches. `s-maxage` còn mang shared-cache stale revalidation semantics. Không dùng các directives này để override phương pháp tính tuổi hoặc làm response có dữ liệu riêng trở thành public-safe.
+`proxy-revalidate` imposes the stale-reuse restriction specifically on shared caches. `s-maxage` also carries shared-cache stale revalidation semantics. Do not use these directives to override age calculation or make user-specific responses public-safe.
 
-### 5.8. Heuristic freshness và `Last-Modified`
+### 5.8. Heuristic Freshness and `Last-Modified`
 
-Một response có `Last-Modified` nhưng thiếu explicit lifetime có thể được cache **ước lượng** freshness trong những trường hợp HTTP cho phép, dựa trên tuổi tương đối của resource. Một số implementations dùng tỷ lệ của thời gian từ `Last-Modified` tới `Date` làm heuristic, nhưng **không có một con số bắt buộc áp dụng cho mọi resource/status**.
+A response carrying `Last-Modified` without an explicit lifetime may have its freshness **estimated** by caches in situations permitted by HTTP, based on the resource's relative age. Some implementations use a fraction of the elapsed time from `Last-Modified` to `Date` as a heuristic, yet **there is no single mandatory percentage applicable to all resources/statuses**.
 
-Ví dụ giả định (chỉ minh họa một heuristic cache có thể chọn):
+Hypothetical example (illustrating only one heuristic a cache might choose):
 
 ```http
 Date: Sun, 29 Nov 2026 09:00:00 GMT
 Last-Modified: Sat, 28 Nov 2026 09:00:00 GMT
 ```
 
-Nếu cache chọn quy tắc heuristic 10% của 24 giờ, nó thu được 2,4 giờ (8.640 giây), nhưng chính sách implement và yêu cầu HTTP có thể khác. **Không viết “HTTP mặc định max-age bằng 10%” như quy tắc phổ quát**.
+If a cache picks a 10% heuristic over 24 hours, it gets 2.4 hours (8,640 seconds), yet implementation policies and HTTP rules can vary. **Never state "HTTP defaults max-age to 10%" as a universal rule.**
 
-Khi `Expires` có mặt nhưng không hợp lệ, đừng dùng heuristic để bỏ qua sự hiện diện của Expires.
+When `Expires` is present yet invalid, do not use heuristics to bypass the presence of `Expires`.
 
-## 6. Ba công thức: lifetime, current age, remaining freshness
+## 6. Three Formulas: Lifetime, Current Age, Remaining Freshness
 
-### 6.1. Bài toán tổng quát
+### 6.1. The General Problem
 
-Mỗi cache cần biết:
+Every cache needs to determine:
 
-- `freshness_lifetime`: giới hạn tuổi áp dụng tại **cache tier này**.
-- `current_age`: tuổi ước lượng hiện tại của response.
-- `remaining_freshness`: `freshness_lifetime − current_age`, nếu dương.
-- Nếu `current_age < freshness_lifetime`, response **fresh về mặt tuổi**.
-- Nếu `current_age >= freshness_lifetime`, response **stale về mặt tuổi**.
+- `freshness_lifetime`: age limit applicable at **this cache tier**.
+- `current_age`: estimated current age of the response.
+- `remaining_freshness`: `freshness_lifetime − current_age`, if positive.
+- If `current_age < freshness_lifetime`, the response is **fresh by age**.
+- If `current_age >= freshness_lifetime`, the response is **stale by age**.
 
 ```text
-freshness_lifetime = chọn theo s-maxage / max-age / Expires / heuristic
+freshness_lifetime = chosen via s-maxage / max-age / Expires / heuristic
 current_age        = corrected_initial_age + resident_time
 remaining          = freshness_lifetime - current_age
 
-fresh về tuổi   <=> current_age < freshness_lifetime
-stale về tuổi   <=> current_age >= freshness_lifetime
+fresh by age  <=> current_age < freshness_lifetime
+stale by age  <=> current_age >= freshness_lifetime
 ```
 
-Giá trị `remaining <= 0` chỉ cho biết đã hết freshness; có thể vẫn giữ stored body và revalidate, hoặc phục vụ stale trong **những trường hợp riêng được phép**. Không suy “hết thời gian ⇒ xóa khỏi disk” hay “origin lỗi ⇒ được serve stale”.
+`remaining <= 0` only means freshness has elapsed; the stored body can still be kept and revalidated, or served stale in **specific permitted cases**. Never infer "expired ⇒ deleted from disk" or "origin error ⇒ allowed to serve stale."
 
-### 6.2. Những yếu tố không nằm trong công thức nhưng vẫn quyết định reuse
+### 6.2. Factors Outside the Formulas That Still Govern Reuse
 
-Ngay cả khi `fresh` về tuổi, cache phải kiểm tra:
+Even when `fresh` by age, the cache must verify:
 
-- Method/status có được phép store/reuse không?
-- Target URI/query/host/scheme và `Vary` có matching không?
-- `Authorization`, `Cookie` hoặc tenant/session context có ảnh hưởng selected representation không?
-- Response `no-cache` có bắt buộc validation không?
-- Request `Cache-Control: no-cache`, `max-age`, `min-fresh` có constraints gì?
-- Có `no-store` hoặc `private` cấm storage ở tier này không?
-- Có Range/`206`, redirect hoặc conditional semantics riêng không?
+- Are method/status allowed to be stored/reused?
+- Do target URI/query/host/scheme and `Vary` match?
+- Does `Authorization`, `Cookie`, or tenant/session context affect the selected representation?
+- Does response `no-cache` mandate validation?
+- Do request directives `Cache-Control: no-cache`, `max-age`, `min-fresh` impose constraints?
+- Does `no-store` or `private` forbid storage at this tier?
+- Do Range/`206`, redirects, or special conditional semantics apply?
 
-**Freshness là điều kiện cần trong đường fresh HIT, không phải giấy phép vượt qua HTTP caching/security rules.**
+**Freshness is a necessary condition on the fresh-HIT path, not a license to bypass HTTP caching/security rules.**
 
-## 7. Tính `current_age` chuẩn từ các mốc thời gian
+## 7. Standard Calculation of `current_age` from Timestamps
 
-### 7.1. Vì sao không chỉ lấy `now − Date`?
+### 7.1. Why Not Simply Use `now − Date`?
 
-Một response đi qua nhiều intermediaries. Nó có thể đã ở cache upstream, sau đó mất thời gian gửi qua mạng và tiếp tục nằm ở cache downstream. Chỉ lấy `now − Date` có thể bỏ sót thông tin `Age` có từ upstream hoặc bị ảnh hưởng bởi đồng hồ các hosts không đồng bộ.
+A response traverses multiple intermediaries. It may have sat in an upstream cache, spent time crossing the network, and then resided in a downstream cache. Taking only `now − Date` can miss `Age` reported upstream or be distorted by unsynchronized host clocks.
 
-HTTP caching sử dụng **mốc request/response tại cache** cùng `Date` và `Age` để ước lượng độ tuổi hợp lý hơn.
+HTTP caching uses **request/response timestamps at the cache** together with `Date` and `Age` for a more reliable age estimate.
 
-### 7.2. Năm đầu vào cốt lõi
+### 7.2. Five Core Inputs
 
-| Biến | Ý nghĩa | Đơn vị |
+| Variable | Meaning | Unit |
 | --- | --- | --- |
-| `request_time` | Thời điểm cache bắt đầu gửi request upstream tương ứng | Mốc thời gian |
-| `response_time` | Thời điểm cache nhận response upstream | Mốc thời gian |
-| `date_value` | Giá trị parse từ response `Date` | Mốc thời gian HTTP-date |
-| `age_value` | Số giây trong response `Age`, hoặc giá trị mặc định thích hợp nếu vắng mặt | Giây |
-| `now` | Thời điểm cache đang đánh giá entry | Mốc thời gian |
+| `request_time` | Time when the cache sent the corresponding upstream request | Timestamp |
+| `response_time` | Time when the cache received the upstream response | Timestamp |
+| `date_value` | Parsed value of response `Date` | HTTP-date timestamp |
+| `age_value` | Seconds in response `Age`, or appropriate default if absent | Seconds |
+| `now` | Time when the cache evaluates the entry | Timestamp |
 
-Các mốc thời gian trên phải được triển khai với chiến lược clocks/timing phù hợp. Trong phần minh họa chúng dùng giây làm đơn vị tính.
+These timestamps must be implemented with an appropriate clock/timing strategy. In the illustrations below, seconds are used as the unit.
 
-### 7.3. Sáu phép tính theo HTTP caching
+### 7.3. Six Calculations Under HTTP Caching
 
 ```text
 apparent_age          = max(0, response_time - date_value)
@@ -491,20 +491,20 @@ resident_time         = now - response_time
 current_age           = corrected_initial_age + resident_time
 ```
 
-**Giải thích từng thành phần:**
+**Component breakdown:**
 
-1. **`apparent_age`** — khoảng chênh giữa lúc response tới cache và `Date`. Nếu `Date` từ tương lai, dùng 0 thay vì tuổi âm.
-2. **`response_delay`** — thời gian giữa khi cache gửi request upstream và nhận response; không nên coi response là trẻ hơn chỉ vì đang truyền qua mạng.
-3. **`corrected_age_value`** — tuổi đã được upstream khai báo (`Age`) cộng thêm delay để response tới cache này.
-4. **`corrected_initial_age`** — chọn giá trị lớn hơn giữa apparent age và corrected age để **không đánh giá response trẻ quá** khi hai nguồn tuổi khác nhau.
-5. **`resident_time`** — thời gian response đã nằm trong cache local kể từ lần nhận/validation phù hợp.
-6. **`current_age`** — tuổi ước lượng tại thời điểm ra quyết định reuse.
+1. **`apparent_age`** — difference between response arrival at the cache and `Date`. If `Date` is in the future, clamp to 0 rather than using a negative age.
+2. **`response_delay`** — elapsed time between sending the upstream request and receiving the response; the response must not look younger just for spending time in transit.
+3. **`corrected_age_value`** — upstream-reported age (`Age`) plus delay to reach this cache.
+4. **`corrected_initial_age`** — picks the larger of `apparent_age` and `corrected_age_value` so the cache **does not underestimate age** when the two age signals diverge.
+5. **`resident_time`** — duration the response has lived in the local cache since receipt/appropriate validation.
+6. **`current_age`** — estimated age at the moment reuse is decided.
 
-**Đừng nhầm `response_delay` với `time_starttransfer` đo riêng ở một client khác**; thời điểm đo, đường đi và exchange có thể khác. Đây là tính toán tại **cache đang quản lý stored response**.
+**Do not confuse `response_delay` with `time_starttransfer` measured on a different client**; measurement times, paths, and exchanges can differ. This calculation belongs to the **cache managing the stored response**.
 
-### 7.4. Ví dụ A: origin phản hồi, không có Age
+### 7.4. Example A: Origin Response, No `Age`
 
-Giả sử một cache gửi request lúc 09:00:00.100, nhận response lúc 09:00:00.300:
+Suppose a cache sends a request at 09:00:00.100 and receives the response at 09:00:00.300:
 
 ```text
 request_time  = 09:00:00.100
@@ -515,21 +515,21 @@ now           = 09:00:30.300
 max-age       = 60
 ```
 
-Tính:
+Calculation:
 
 ```text
 apparent_age          = max(0, 0.300)       = 0.300 s
 response_delay        = 0.300 - 0.100       = 0.200 s
 corrected_age_value   = 0 + 0.200           = 0.200 s
-corrected_initial_age = max(0.300, 0.200)  = 0.300 s
+corrected_initial_age = max(0.300, 0.200)   = 0.300 s
 resident_time         = 30.000 s
-current_age           = 0.300 + 30.000     = 30.300 s
-remaining             = 60.000 - 30.300    = 29.700 s
+current_age           = 0.300 + 30.000      = 30.300 s
+remaining             = 60.000 - 30.300     = 29.700 s
 ```
 
-Entry **fresh về tuổi** tại `now`, nếu các điều kiện khác cho reuse đều hợp lệ.
+The entry is **fresh by age** at `now`, provided other reuse conditions are valid.
 
-### 7.5. Ví dụ B: CDN upstream đã báo `Age: 50`
+### 7.5. Example B: Upstream CDN Reported `Age: 50`
 
 ```text
 request_time  = 09:01:00.000
@@ -540,21 +540,21 @@ now           = 09:01:20.250
 max-age       = 120 s
 ```
 
-Tính:
+Calculation:
 
 ```text
 apparent_age          = max(0, 60.250)       = 60.250 s
 response_delay        = 0.250 s
-corrected_age_value   = 50 + 0.250          = 50.250 s
-corrected_initial_age = max(60.250, 50.250) = 60.250 s
+corrected_age_value   = 50 + 0.250           = 50.250 s
+corrected_initial_age = max(60.250, 50.250)  = 60.250 s
 resident_time         = 20.000 s
 current_age           = 80.250 s
-remaining             = 120 - 80.250       = 39.750 s
+remaining             = 120 - 80.250         = 39.750 s
 ```
 
-Ở đây `Date`/local timing báo response đã ~60.25 giây, **lớn hơn** upstream `Age+delay` (~50.25 giây). Công thức chọn số lớn hơn để tránh coi response quá trẻ.
+Here `Date`/local timing says ~60.25 seconds old, which is **greater than** upstream `Age+delay` (~50.25 seconds). The formula picks the larger number to avoid treating the response as too young.
 
-### 7.6. Ví dụ C: `Age` lớn hơn khoảng cách tới Date
+### 7.6. Example C: `Age` Larger Than Elapsed Time Since `Date`
 
 ```text
 request_time  = 09:01:00.000
@@ -565,7 +565,7 @@ now           = 09:01:10.400
 max-age       = 120 s
 ```
 
-Tính:
+Calculation:
 
 ```text
 apparent_age          = 30.400 s
@@ -577,11 +577,11 @@ current_age           = 100.400 s
 remaining             = 19.600 s
 ```
 
-Ở đây `Age` là nguồn lớn hơn; không được bỏ qua `Age` chỉ vì `Date` “mới hơn”.
+Here `Age` is the larger signal; never ignore `Age` simply because `Date` looks "newer."
 
-### 7.7. Ví dụ D: `Date` nằm trong tương lai
+### 7.7. Example D: `Date` in the Future
 
-Giả sử origin clock nhanh và response tới cache lúc 09:00:00.200, còn `Date` nói 09:05:00:
+Suppose the origin clock is fast and the response reaches the cache at 09:00:00.200 while `Date` says 09:05:00:
 
 ```text
 request_time  = 09:00:00.000
@@ -601,29 +601,29 @@ resident_time         = 10.000 s
 current_age           = 10.200 s
 ```
 
-**Đây không phải lý do bỏ qua clock synchronization.** Nếu `Expires` và `Date` cùng từ origin lệch clock, phép chênh của chúng có thể vẫn nhất quán, nhưng logs, request timing và cache age estimates cần được kiểm tra.
+**This is no excuse to ignore clock synchronization.** If both `Expires` and `Date` come from the same skewed origin, their difference might still align, yet logs, request timing, and cache age estimates require inspection.
 
-### 7.8. Sai lầm cộng `Age` và `now − Date`
+### 7.8. Mistake of Adding `Age` and `now − Date`
 
-Một cách tính sai:
+An incorrect formula:
 
 ```text
 current_age = Age + (now - Date)
 ```
 
-Công thức này có thể **đếm trùng tuổi**: Age vốn đã bao gồm một phần thời gian từ khi response được tạo/validated. Quy tắc đúng dùng `max(apparent_age, corrected_age_value) + resident_time`, không cộng hai nguồn tuổi một cách tùy tiện.
+This formula can **double-count age**: `Age` already includes part of the time elapsed since the response was generated/validated. The proper rule uses `max(apparent_age, corrected_age_value) + resident_time`, rather than blindly summing two age signals.
 
-Tương tự, không cộng `Age=60` vào `Expires−Date=120` để nói lifetime 180 giây. **Age là tuổi đã trải qua; lifetime là giới hạn cho phép.**
+Similarly, never add `Age=60` to `Expires−Date=120` to claim a 180-second lifetime. **`Age` is elapsed age; lifetime is the allowed limit.**
 
-### 7.9. Ranh giới dấu bằng
+### 7.9. Equality Boundary
 
-Nếu `freshness_lifetime=60` và `current_age=59.9`, response **fresh về tuổi**. Nếu `current_age=60.0`, nó **stale** vì điều kiện fresh đòi `current_age < freshness_lifetime`.
+If `freshness_lifetime=60` and `current_age=59.9`, the response is **fresh by age**. If `current_age=60.0`, it is **stale**, because freshness requires `current_age < freshness_lifetime`.
 
-**Đừng dùng `<=`** để cho phép extra seconds khi đã chạm deadline. Trên hệ thống thực, timestamps, round-off, độ phân giải giây và corrected age cần được xử lý nhất quán.
+**Do not use `<=`** to grant an extra second right at the deadline. On production systems, timestamps, rounding, one-second resolution, and corrected age must be handled consistently.
 
-## 8. Các bài toán kết hợp `Date`, `Age` và `Expires`
+## 8. Combined Problems with `Date`, `Age`, and `Expires`
 
-### 8.1. Bài 1: response chỉ có `Expires`
+### 8.1. Case 1: Response Has Only `Expires`
 
 ```http
 Date: Sun, 29 Nov 2026 09:00:00 GMT
@@ -631,25 +631,25 @@ Age: 40
 Expires: Sun, 29 Nov 2026 09:02:00 GMT
 ```
 
-Giả sử corrected age lúc nhận ~40 giây, cache đã giữ thêm 25 giây:
+Assuming corrected age on receipt ~40 seconds and the cache held it another 25 seconds:
 
 ```text
 freshness_lifetime = 120 s
 current_age        ≈ 40 + 25 = 65 s
 remaining          ≈ 55 s
-→ Fresh nếu được phép store/reuse và không bị buộc validation.
+→ Fresh if permitted to store/reuse and validation is not forced.
 ```
 
-### 8.2. Bài 2: Expires đã qua
+### 8.2. Case 2: `Expires` in the Past
 
 ```http
 Date: Sun, 29 Nov 2026 09:00:00 GMT
 Expires: Sun, 29 Nov 2026 08:59:00 GMT
 ```
 
-`Expires−Date=-60` ⇒ lifetime 0. Stored response có thể tồn tại nhưng stale ngay. `Expires` đã qua **không tự là `no-store`**; cache có thể revalidate nếu đủ điều kiện.
+`Expires−Date=-60` ⇒ lifetime 0. The stored response can still exist yet is immediately stale. Past `Expires` **does not equal `no-store`**; the cache can revalidate if eligible.
 
-### 8.3. Bài 3: Expires dài hơn max-age
+### 8.3. Case 3: `Expires` Longer Than `max-age`
 
 ```http
 Date: Sun, 29 Nov 2026 09:00:00 GMT
@@ -658,9 +658,9 @@ Expires: Sun, 29 Nov 2026 10:00:00 GMT
 Cache-Control: public, max-age=60
 ```
 
-Freshness lifetime = **60 giây**, không phải 3.600 giây. Ở age ~30, còn khoảng 30 giây (trước residence time và delay), không phải gần một giờ.
+Freshness lifetime = **60 seconds**, not 3,600 seconds. At age ~30, roughly 30 seconds remain (before residence time and delay), not nearly an hour.
 
-### 8.4. Bài 4: s-maxage dài hơn max-age
+### 8.4. Case 4: `s-maxage` Longer Than `max-age`
 
 ```http
 Date: Sun, 29 Nov 2026 09:00:00 GMT
@@ -669,15 +669,15 @@ Expires: Sun, 29 Nov 2026 09:10:00 GMT
 Cache-Control: public, max-age=60, s-maxage=300
 ```
 
-| Cache tier | Lifetime | Current age giả định | Kết luận |
+| Cache Tier | Lifetime | Assumed Current Age | Conclusion |
 | --- | ---: | ---: | --- |
 | Browser/private | 60 s | ~90 s | Stale |
-| CDN/shared | 300 s | ~90 s | Có thể fresh |
-| Một CDN khác sau thêm 250 s | 300 s | ~340 s | Stale; cần xét validation/reuse rules |
+| CDN/shared | 300 s | ~90 s | Potentially fresh |
+| Another CDN after 250 more s | 300 s | ~340 s | Stale; check validation/reuse rules |
 
-**`s-maxage` có shared-cache revalidation restriction khi stale**, không được serve stale tùy ý chỉ vì một tầng khác có lifetime ngắn hơn.
+**`s-maxage` carries shared-cache revalidation restrictions once stale**; stale entries must not be served arbitrarily just because another tier has a shorter lifetime.
 
-### 8.5. Bài 5: `no-cache` với Expires ở tương lai
+### 8.5. Case 5: `no-cache` with Future `Expires`
 
 ```http
 Date: Sun, 29 Nov 2026 09:00:00 GMT
@@ -686,9 +686,9 @@ Cache-Control: public, no-cache
 ETag: "article-v10"
 ```
 
-Dù metadata Expires cho lifetime một giờ, **response `no-cache` vẫn phải được validation trước khi reuse**, kể cả nếu tuổi chưa tới một giờ.
+Even though `Expires` gives a one-hour lifetime, **a `no-cache` response still requires validation before reuse**, even when its age is below one hour.
 
-### 8.6. Bài 6: `no-store` với Age = 0
+### 8.6. Case 6: `no-store` with `Age = 0`
 
 ```http
 Date: Sun, 29 Nov 2026 09:00:00 GMT
@@ -696,9 +696,9 @@ Age: 0
 Cache-Control: no-store
 ```
 
-Dù tuổi rất nhỏ, HTTP cache không được lưu response. **Fresh về tuổi không tạo storage permission**.
+Regardless of how small the age is, HTTP caches must not store the response. **Being fresh by age does not create storage permission.**
 
-### 8.7. Bài 7: `must-revalidate` khi upstream lỗi
+### 8.7. Case 7: `must-revalidate` When Upstream Fails
 
 ```http
 Date: Sun, 29 Nov 2026 09:00:00 GMT
@@ -706,9 +706,9 @@ Cache-Control: public, max-age=60, must-revalidate
 ETag: "catalog-v7"
 ```
 
-Ở current age 90 giây, response stale. Nếu origin unreachable, cache không được serve stale body chưa validated. Nó cần error response phù hợp (thường `504` trong trường hợp không liên lạc upstream), thay vì tự phát lại `200` cached body.
+At current age 90 seconds, the response is stale. If the origin is unreachable, the cache must not serve the unvalidated stale body. It must return an appropriate error response (typically `504` when failing to reach upstream), rather than replaying the cached `200` body.
 
-### 8.8. Bài 8: `Age: 0` từ CDN không chứng minh origin MISS
+### 8.8. Case 8: `Age: 0` from a CDN Does Not Prove Origin MISS
 
 ```http
 Date: Sun, 29 Nov 2026 09:00:00 GMT
@@ -716,9 +716,9 @@ Age: 0
 Cache-Control: public, max-age=300
 ```
 
-Response có thể vừa được CDN store, hoặc Age bị làm tròn xuống theo giây. Muốn biết HIT/MISS cần `Cache-Status`/vendor logs, origin correlation và cache tier metadata.
+The response may have just been stored by the CDN, or `Age` may be rounded down to whole seconds. Distinguishing HIT/MISS requires `Cache-Status`/vendor logs, origin correlation, and cache tier metadata.
 
-### 8.9. Bài 9: tính tuổi của cached redirect
+### 8.9. Case 9: Calculating Age of a Cached Redirect
 
 ```http
 HTTP/1.1 308 Permanent Redirect
@@ -727,9 +727,9 @@ Expires: Sun, 29 Nov 2026 09:10:00 GMT
 Location: https://new.example.com/v2
 ```
 
-Nếu redirect được phép cache và chưa bị ràng buộc khác, lifetime từ Expires là 10 phút. Khi client follow `Location`, đó là **một request mới** tới URL đích với cache key/lifetime riêng. Cached redirect quá lâu có thể gây migration lỗi sau rollback.
+If the redirect is eligible for caching and unrestricted, the lifetime from `Expires` is 10 minutes. When a client follows `Location`, that is **a new request** to the destination URL with its own cache key/lifetime. Overly long cached redirects can break rollbacks after a migration.
 
-### 8.10. Bài 10: error/negative caching
+### 8.10. Case 10: Error / Negative Caching
 
 ```http
 HTTP/1.1 404 Not Found
@@ -740,28 +740,28 @@ Content-Type: application/problem+json
 {"title":"Not found"}
 ```
 
-Nếu response cacheable, browser/CDN có thể giữ `404` fresh trong window; tài nguyên vừa xuất hiện tại origin có thể chưa hiện cho client. `Date`/`Age` chỉ giúp tính freshness; **business workflow** quyết định TTL có hợp lý không.
+If the response is cacheable, browsers/CDNs can keep `404` fresh for that window; a resource newly created at the origin may stay hidden behind the cached `404`. `Date`/`Age` only compute freshness; **business workflow** decides whether the TTL makes sense.
 
-### 8.11. Bài 11: server gửi `Expires` không hợp lệ
+### 8.11. Case 11: Server Emits Invalid `Expires`
 
 ```http
 Date: Sun, 29 Nov 2026 09:00:00 GMT
 Expires: next Monday
 ```
 
-Không được coi `next Monday` là HTTP-date hợp lệ rồi tự tính 8 ngày. Cache phải coi Expires invalid tương đương past, không tự dùng heuristic để sửa. Cần fix response generation.
+Do not treat `next Monday` as a valid HTTP-date or calculate 8 days. Caches must treat invalid `Expires` as in the past, without using heuristics to rescue it. Response generation on the server needs fixing.
 
-### 8.12. Bài 12: `Date` mới nhưng representation cũ
+### 8.12. Case 12: Fresh `Date`, Stale Representation
 
-Origin trả `Date` hiện tại và `max-age=60`, nhưng lấy body từ Redis cache chưa invalidated. HTTP response có thể fresh về tuổi dù **data cũ về nghiệp vụ**.
+The origin emits the current `Date` and `max-age=60`, yet reads the body from an uninvalidated Redis cache. The HTTP response may be fresh by age despite **business data being stale**.
 
-Giải pháp nằm ở Redis/app/cache invalidation, replica consistency và data contract; không thể sửa chỉ bằng tính `Age` hoặc giảm `Expires`.
+The fix lies in Redis/application cache invalidation, replica consistency, and data contracts; it cannot be fixed merely by recalculating `Age` or shortening `Expires`.
 
-## 9. Revalidation và `304`: tuổi response thay đổi như thế nào?
+## 9. Revalidation and `304`: How Does Response Age Change?
 
-### 9.1. Stored representation và validator
+### 9.1. Stored Representation and Validator
 
-Một response được lưu:
+A stored response:
 
 ```http
 HTTP/1.1 200 OK
@@ -773,7 +773,7 @@ Content-Type: application/json
 {"id":42,"version":4}
 ```
 
-Sau khi entry stale, cache có thể gửi:
+Once the entry becomes stale, the cache can send:
 
 ```http
 GET /products/42 HTTP/1.1
@@ -781,7 +781,7 @@ Host: api.example.com
 If-None-Match: "product-v4"
 ```
 
-Nếu representation không thay đổi, upstream có thể trả:
+If the representation has not changed, upstream can return:
 
 ```http
 HTTP/1.1 304 Not Modified
@@ -790,41 +790,41 @@ ETag: "product-v4"
 Cache-Control: public, max-age=60, must-revalidate
 ```
 
-`304` **không có response content**. Cache phải match đúng stored response và áp metadata update theo HTTP rules, rồi tính lại freshness/age tương ứng. Body v4 được giữ để dùng nếu validation hợp lệ; không cần tải lại JSON đầy đủ.
+`304` **contains no response content**. The cache must match the exact stored response, apply metadata updates per HTTP rules, and recalculate freshness/age accordingly. Body v4 is retained for reuse once validation succeeds; no full JSON retransmission is needed.
 
-### 9.2. Đừng tự coi `304` là một body mới
+### 9.2. Do Not Treat `304` as a Brand-New Body
 
 ```mermaid
 sequenceDiagram
-    participant B as Browser chưa có local body
-    participant E as CDN giữ stale product v4
+    participant B as Browser with no local body
+    participant E as CDN holding stale product v4
     participant O as Origin
     B->>E: GET /products/42
     E->>O: If-None-Match: "product-v4"
-    O-->>E: 304, Date mới, ETag v4, không body
-    E->>E: Update metadata của đúng stored entry
+    O-->>E: 304, new Date, ETag v4, no body
+    E->>E: Update metadata on exact stored entry
     E-->>B: 200 + stored JSON body v4
 ```
 
-Origin log có `304`, browser có thể nhìn thấy `200`. Đây là **hai exchanges khác nhau**, không mâu thuẫn. Nếu browser cũng có stored body hợp lệ, browser có thể nhận `304` và dùng local body.
+Origin logs show `304`, while the browser sees `200`. These are **two distinct exchanges**, not a contradiction. If the browser also has a valid stored body, the browser itself can receive `304` and reuse its local body.
 
-### 9.3. Vì sao sau `304` không nhất thiết tính TTL từ “bây giờ” một cách máy móc?
+### 9.3. Why Can't TTL Always Be Mechanically Reset From "Now" After `304`?
 
-Validation metadata từ 304 được **kết hợp với stored response theo quy tắc**; cache cần tính tuổi response cập nhật dựa trên các metadata và timing mới áp dụng. Không có lệnh chung “set Age=0 và cộng max-age từ thời điểm nhận 304” cho mọi tình huống.
+Validation metadata from `304` is **merged with the stored response per rules**; the cache must recompute updated response age using the newly applicable metadata and timing. There is no blanket rule "set Age=0 and add max-age from the instant `304` arrived" for all cases.
 
-Ví dụ `304` có `Date` mới và Age hợp lệ có thể làm cached representation coi như được xác nhận lại, nhưng request/response delays, cache hop và corrected age vẫn quan trọng. Đừng viết Java code:
+For example, a `304` carrying a fresh `Date` and valid `Age` can mark the cached representation as revalidated, yet request/response delays, cache hops, and corrected age still matter. Never write Java code like:
 
 ```java
-// SAI: mô hình rút gọn thiếu nhiều điều kiện HTTP
+// WRONG: oversimplified model missing many HTTP conditions
 boolean fresh = System.currentTimeMillis() <
         last304Millis + maxAgeSeconds * 1000;
 ```
 
-rồi coi đó là HTTP cache chuẩn. Để chạy production cần đúng metadata merge/current-age algorithm.
+and treat it as standard HTTP caching. Production behavior needs proper metadata merging and current-age calculation.
 
-### 9.4. `200` mới có thể thay chính sách
+### 9.4. A New `200` Can Change the Policy
 
-Nếu origin đổi body và gửi:
+If the origin changes the body and sends:
 
 ```http
 HTTP/1.1 200 OK
@@ -836,24 +836,24 @@ Content-Type: application/json
 {"id":42,"version":5}
 ```
 
-Response mới là một representation khác và **không được lưu** theo `no-store`. Cache phải đánh giá policy của response mới, không kế thừa TTL v4 để tiếp tục reuse v5.
+The new response is a different representation and **must not be stored** under `no-store`. The cache must evaluate the new response's policy rather than inheriting v4's TTL to keep reusing v5.
 
-### 9.5. `304` với request mà cache không có body
+### 9.5. `304` When the Cache Has No Body
 
-Nếu client tự gửi `If-None-Match` qua curl và nhận 304, nó **không tự có body v4** từ một HTTP response cache. Conditional request là một tính năng protocol; stored representation phải thực sự tồn tại và matching để cache dùng lại.
+If a client manually sends `If-None-Match` via `curl` and gets `304`, it **does not gain body v4** from an HTTP response cache. Conditional requests are a protocol feature; an actual matching stored representation must exist for a cache to reuse it.
 
-Ví dụ:
+For example:
 
 ```bash
 curl -i -H 'If-None-Match: "product-v4"' \
   https://example.com/products/42
 ```
 
-Endpoint minh họa không được bảo đảm tồn tại. Nếu chỉ có 304 headers, **đừng parse JSON body trên 304**.
+This illustrative endpoint is not guaranteed to exist. If only `304` headers arrive, **do not try to parse a JSON body on `304`**.
 
-### 9.6. `Last-Modified` và `If-Modified-Since`
+### 9.6. `Last-Modified` and `If-Modified-Since`
 
-Một response có thể có validator thời gian:
+A response can carry a time-based validator:
 
 ```http
 Date: Sun, 29 Nov 2026 09:00:00 GMT
@@ -861,7 +861,7 @@ Last-Modified: Sun, 29 Nov 2026 08:45:00 GMT
 Cache-Control: public, max-age=60
 ```
 
-Cache gửi:
+The cache sends:
 
 ```http
 GET /articles/42 HTTP/1.1
@@ -869,26 +869,26 @@ Host: api.example.com
 If-Modified-Since: Sun, 29 Nov 2026 08:45:00 GMT
 ```
 
-Nếu unchanged theo conditional semantics, origin có thể trả `304`. `Last-Modified` thường có độ phân giải giây, có thể kém chính xác với thay đổi rất nhanh. Nếu request mang cả `If-None-Match` lẫn `If-Modified-Since`, origin phải tuân **precondition precedence**, không xử lý OR tùy tiện.
+If unchanged under conditional semantics, the origin can return `304`. `Last-Modified` usually has one-second resolution, making it less precise for rapid updates. If a request carries both `If-None-Match` and `If-Modified-Since`, the origin must follow **precondition precedence**, rather than treating them as an arbitrary OR.
 
-### 9.7. Strong/weak ETag và content coding
+### 9.7. Strong/Weak ETags and Content Coding
 
-- `ETag: "v4"` là strong validator.
-- `ETag: W/"v4"` là weak validator.
-- Với conditional GET, `If-None-Match` dùng weak comparison theo rules.
-- Với Range/`206`/`If-Range`, cần những quy tắc strong validators và byte representations phù hợp.
-- `Vary: Accept-Encoding` giúp cache phân biệt gzip, br, identity representations khi cần.
-- HTTP/2 HPACK và HTTP/3 QPACK nén **header blocks**, không thay content coding hoặc nghĩa `ETag`.
+- `ETag: "v4"` is a strong validator.
+- `ETag: W/"v4"` is a weak validator.
+- For conditional GET, `If-None-Match` uses weak comparison per the rules.
+- For Range/`206`/`If-Range`, strong validator and byte-representation rules apply.
+- `Vary: Accept-Encoding` helps caches distinguish gzip, br, and identity representations when needed.
+- HTTP/2 HPACK and HTTP/3 QPACK compress **header blocks**, without changing content coding or `ETag` semantics.
 
-### 9.8. Không có validator thì sao?
+### 9.8. What If There Is No Validator?
 
-Cache có một stored entry stale nhưng response không có ETag/Last-Modified. Để lấy dữ liệu mới hợp lệ, cache có thể phải gửi GET bình thường, nhận `200` và full body; nó **không được tự chế một 304** chỉ vì URI giống.
+Suppose a cache holds a stale entry whose response lacked `ETag`/`Last-Modified`. To obtain valid fresh data, the cache may have to send a normal GET and receive `200` with a full body; it **must not fabricate a `304`** merely because the URI matches.
 
-Validation thiếu hiệu quả không có nghĩa response không cacheable. Đó là chi phí vận hành cần cân nhắc khi chọn TTL/validator strategy.
+Inefficient validation does not mean the response is uncacheable. It is an operational trade-off to weigh when choosing TTL and validator strategies.
 
-## 10. Request directives làm thay đổi điều kiện reuse
+## 10. Request Directives That Modify Reuse Conditions
 
-Response freshness không phải yếu tố duy nhất: **client có thể đưa thêm ràng buộc trong request**. Các headers dưới đây là request directives, không tự động viết lại response `Cache-Control` của origin.
+Response freshness is not the only factor: **clients can add constraints in the request**. The headers below are request directives; they do not automatically rewrite the origin's response `Cache-Control`.
 
 ### 10.1. Request `max-age=N`
 
@@ -898,9 +898,9 @@ Host: api.example.com
 Cache-Control: max-age=30
 ```
 
-Client không muốn dùng stored response có tuổi lớn hơn giới hạn phù hợp của request. Response `max-age=300` không tự cho phép cache bỏ qua request `max-age=30`.
+The client does not want a stored response whose age exceeds the request's specified limit. A response `max-age=300` does not authorize a cache to ignore the request's `max-age=30`.
 
-**Chú ý:** Request `max-age` và response `max-age` có **ý nghĩa khác chiều**: request giới hạn tuổi mà client chấp nhận, response đặt freshness lifetime của resource.
+**Note:** Request `max-age` and response `max-age` act in **opposite directions**: the request caps the maximum age the client accepts, while the response sets the resource's freshness lifetime.
 
 ### 10.2. Request `no-cache`
 
@@ -910,7 +910,7 @@ Host: api.example.com
 Cache-Control: no-cache
 ```
 
-Cache không được reuse stored response cho request này **trước successful validation**, dù current age còn nhỏ hơn freshness lifetime. Đây không phải lệnh purge cache và không tự bắt origin phát response `no-cache`.
+The cache must not reuse a stored response for this request **without successful validation**, even if `current_age` is below `freshness_lifetime`. This is not a cache purge command and does not force the origin to emit a `no-cache` response.
 
 ### 10.3. Request `min-fresh`
 
@@ -920,7 +920,7 @@ Host: api.example.com
 Cache-Control: min-fresh=30
 ```
 
-Client muốn stored response còn **ít nhất 30 giây freshness**. Nếu lifetime 120 giây, current age 100 giây, remaining chỉ 20 giây → không thỏa `min-fresh=30`, dù response chưa stale theo origin policy.
+The client wants a stored response with **at least 30 seconds of freshness remaining**. If lifetime is 120 seconds and current age is 100 seconds, remaining is only 20 seconds → fails `min-fresh=30`, even though the response is not yet stale under origin policy.
 
 ### 10.4. Request `max-stale`
 
@@ -930,9 +930,9 @@ Host: api.example.com
 Cache-Control: max-stale=60
 ```
 
-Client có thể chấp nhận response stale tối đa 60 giây **nếu HTTP rules và response constraints cho phép**. Request này không override response `must-revalidate` hoặc `no-cache` bắt validation.
+The client may accept a response stale by at most 60 seconds **if HTTP rules and response constraints permit**. This request directive does not override response `must-revalidate` or `no-cache` requiring validation.
 
-Không tự suy rằng client chấp nhận stale thì user được nhìn thấy dữ liệu thuộc người khác. Storage/authorization/`Vary` vẫn phải đúng.
+Never infer that because a client accepts stale data, a user can see another user's data. Storage scope/authorization/`Vary` must still hold.
 
 ### 10.5. Request `only-if-cached`
 
@@ -942,7 +942,7 @@ Host: api.example.com
 Cache-Control: only-if-cached
 ```
 
-Client muốn cache không gọi upstream. Nếu không có cached representation **hợp lệ để đáp**, cache xử lý directive này có thể trả `504 Gateway Timeout`. `only-if-cached` không tự biến stale entry với `must-revalidate` thành reusable.
+The client asks the cache not to contact upstream. If no **validly usable** cached representation is available, a cache handling this directive may return `504 Gateway Timeout`. `only-if-cached` does not turn a stale entry with `must-revalidate` into a reusable one.
 
 ### 10.6. Request `no-store`
 
@@ -952,30 +952,30 @@ Host: api.example.com
 Cache-Control: no-store
 ```
 
-Yêu cầu cache không lưu request/response của exchange hiện tại theo semantics; **không phải lệnh xóa các entries đã tồn tại**. Nó cũng **không tự buộc** origin thay `Expires`/`Date`/`Age` hoặc response policy.
+Instructs caches not to store the current exchange's request/response per semantics; **it is not a command to delete existing entries**. Nor does it automatically force the origin to alter `Expires`/`Date`/`Age` or response policies.
 
-### 10.7. Bảng kết hợp phản ứng
+### 10.7. Response–Request Combination Matrix
 
-| Response state | Request directive | Cache có thể xử lý |
+| Response State | Request Directive | Cache Action |
 | --- | --- | --- |
-| Fresh, matching, không ràng buộc khác | Không có | Có thể reuse |
-| Fresh, matching | `no-cache` | Revalidate trước reuse |
-| Fresh còn 20 s | `min-fresh=30` | Không đáp từ entry hiện tại như fresh đáp ứng min-fresh |
-| Fresh age 90 s, response lifetime 300 s | Request `max-age=60` | Không coi entry 90 s là thỏa request limit |
-| Stale 20 s, không prohibition | `max-stale=30` | Có thể serve stale theo rules |
-| Stale 20 s, `must-revalidate` | `max-stale=30` | Không serve stale trước validation |
-| Stale, upstream unreachable | `only-if-cached` | Không gọi upstream; nếu không thể đáp hợp lệ, lỗi |
-| Response `no-store` | Bất kỳ request | Không có stored entry hợp lệ từ response ấy |
+| Fresh, matching, no other constraints | None | May reuse |
+| Fresh, matching | `no-cache` | Revalidate before reuse |
+| Fresh with 20 s left | `min-fresh=30` | Do not satisfy from current entry as meeting min-fresh |
+| Fresh age 90 s, response lifetime 300 s | Request `max-age=60` | Entry at 90 s does not meet request age limit |
+| Stale 20 s, no prohibition | `max-stale=30` | May serve stale per rules |
+| Stale 20 s, `must-revalidate` | `max-stale=30` | Do not serve stale without validation |
+| Stale, upstream unreachable | `only-if-cached` | Do not contact upstream; error if unable to satisfy validly |
+| Response `no-store` | Any request | No valid stored entry exists from that response |
 
-### 10.8. Browser Reload/Hard Reload
+### 10.8. Browser Reload / Hard Reload
 
-Browser có thể gửi `Cache-Control: no-cache` hoặc các conditional headers khi người dùng reload, tùy browser/version/reload mode và cache state. Vì vậy thấy GET qua mạng dù response còn `max-age` **không nhất thiết do browser vi phạm**; cần đọc **request headers thực** và DevTools mode.
+Browsers may send `Cache-Control: no-cache` or conditional headers when users reload, depending on browser, version, reload mode, and cache state. Seeing a network GET while the response still has `max-age` **does not necessarily indicate a browser bug**; inspect the **actual request headers** and DevTools mode.
 
-Khi quan sát natural caching, bảo đảm tùy chọn DevTools **Disable cache** không bật.
+When observing natural caching, ensure DevTools **Disable cache** is turned off.
 
-## 11. Các tầng cache, bảo mật và content negotiation
+## 11. Cache Tiers, Security, and Content Negotiation
 
-### 11.1. Browser private cache, CDN shared cache
+### 11.1. Browser Private Cache, CDN Shared Cache
 
 ```mermaid
 flowchart LR
@@ -986,9 +986,9 @@ flowchart LR
     O --> D[("App data")]
 ```
 
-Một GET có thể đi qua ba tiers: private browser cache, CDN edge và CDN shield. Mỗi tier cần tính **current age của entry đang giữ** và **applicable freshness lifetime**; không nhất thiết có cùng policy nếu response chứa `max-age` và `s-maxage`.
+A GET may traverse three tiers: private browser cache, CDN edge, and CDN shield. Each tier must compute the **current age of its stored entry** and its **applicable freshness lifetime**; policies need not match if the response specifies both `max-age` and `s-maxage`.
 
-### 11.2. `public`/`private` và `Authorization` quan trọng hơn TTL
+### 11.2. `public`/`private` and `Authorization` Matter More Than TTL
 
 ```http
 GET /me HTTP/1.1
@@ -1002,19 +1002,19 @@ Date: Sun, 29 Nov 2026 09:00:00 GMT
 {"user":"A"}
 ```
 
-Đây là **cấu hình nguy hiểm** nếu body theo user nhưng shared cache lưu theo URL chung. `Date`/`Age`/`Expires` có tính chính xác đến đâu cũng **không tránh cross-user cache leak** khi storage scope/authorization sai.
+This is a **dangerous configuration** if the body is user-specific while a shared cache keys by a shared URL. No matter how accurate `Date`/`Age`/`Expires` are, they **cannot prevent cross-user cache leaks** when storage scope or authorization is wrong.
 
-Cần phân biệt:
+Distinguish clearly:
 
-- Unqualified `private`: shared cache không được lưu full private response; browser/private cache có thể lưu khi đủ điều kiện.
-- `no-store`: HTTP caches không được lưu response.
-- `public`/`s-maxage` có thể liên quan exceptions cho shared caching của responses với request `Authorization`; không bảo đảm body an toàn để dùng chung.
-- `Cookie`/`Set-Cookie` không tạo một lệnh cấm HTTP caching phổ quát tự động; phải có response policy và vendor security config đúng.
-- `Vary: Authorization`/`Vary: Cookie` chỉ là secondary matching, **không phải authorization engine**.
+- Unqualified `private`: shared caches must not store the full private response; browser/private caches may store if eligible.
+- `no-store`: HTTP caches must not store the response.
+- `public`/`s-maxage` can enable shared-caching exceptions for responses to `Authorization` requests; they do not guarantee the body is safe to share.
+- `Cookie`/`Set-Cookie` do not impose an automatic universal ban on HTTP caching; proper response policies and vendor security configs are required.
+- `Vary: Authorization`/`Vary: Cookie` is only secondary matching, **not an authorization engine**.
 
-Đối với profile, orders, financial balance, login/session, thiết kế `private`/`no-store` theo độ nhạy thay vì cố tối ưu CDN HIT.
+For profiles, orders, financial balances, and login/session endpoints, prefer `private`/`no-store` based on sensitivity rather than optimizing CDN hits.
 
-### 11.3. `Vary` chọn đúng language/encoding
+### 11.3. `Vary` Selects the Right Language/Encoding
 
 ```http
 GET /catalog HTTP/1.1
@@ -1030,99 +1030,99 @@ Cache-Control: public, max-age=120
 ETag: "catalog-vi-gzip-v5"
 ```
 
-Một request `Accept-Language: en` hoặc không hỗ trợ gzip cần selected representation phù hợp. **Dù còn fresh theo Age/Date/Expires, body sai variant không được reuse cho request khác**.
+A request with `Accept-Language: en` or without gzip support needs the appropriate selected representation. **Even if fresh by `Age`/`Date`/`Expires`, a wrong-variant body must never be reused for another request.**
 
-### 11.4. Query strings và authority là một phần cache identity
+### 11.4. Query Strings and Authority Are Part of Cache Identity
 
-Hai URLs:
+Two URLs:
 
 ```text
 https://api.example.com/catalog?page=1
 https://api.example.com/catalog?page=2
 ```
 
-thường không được gộp stored response nếu query ảnh hưởng content. Cache key tùy chỉnh chỉ được bỏ những params **chắc chắn không ảnh hưởng representation/authorization**. Signed URLs và tenant routing là trường hợp rủi ro cao.
+normally must not share a stored response if the query affects content. Custom cache keys may omit only parameters **guaranteed not to affect representation/authorization**. Signed URLs and tenant routing are high-risk cases.
 
-### 11.5. HTTP/1.1, HTTP/2, HTTP/3 không thay freshness semantics
+### 11.5. HTTP/1.1, HTTP/2, HTTP/3 Do Not Alter Freshness Semantics
 
-HTTP/1.1 sử dụng message framing/connection reuse; HTTP/2 multiplex streams qua TCP/TLS; HTTP/3 dùng QUIC. **`Date`, `Age`, `Expires` và Cache-Control có cùng nghĩa ở HTTP layer**, dù header compression và connection setup khác.
+HTTP/1.1 uses textual message framing/connection reuse; HTTP/2 multiplexes streams over TCP/TLS; HTTP/3 runs over QUIC. **`Date`, `Age`, `Expires`, and `Cache-Control` share the exact same meaning at the HTTP layer**, even though header compression and connection setup differ.
 
-Một response từ QUIC có TTFB thấp không chứng minh cache fresh HIT, và một HTTP/1.1 keep-alive connection không cho phép reuse stale body trái policy.
+A low TTFB over QUIC does not prove a fresh cache hit, and an HTTP/1.1 keep-alive connection does not permit serving a stale body against policy.
 
-### 11.6. Origin 200 mới nhưng data vẫn cũ
+### 11.6. Fresh Origin `200` Yet Data Still Stale
 
-Ngay cả khi HTTP cache MISS, origin có thể trả dữ liệu cũ từ Redis/DB replica. `Date` mới không sửa dữ liệu nghiệp vụ stale. Cần quan sát application caches, versioning, write/read consistency và invalidation ở origin.
+Even on an HTTP cache MISS, the origin can return stale data from Redis or a DB replica. A fresh `Date` does not fix stale business data. Inspect application caches, versioning, write/read consistency, and origin invalidation.
 
-### 11.7. CORS không thay access control
+### 11.7. CORS Does Not Replace Access Control
 
-Nếu `Access-Control-Allow-Origin` phụ thuộc request `Origin`, response cacheable thường cần cân nhắc `Vary: Origin`. CORS quyết định browser origin nào được phép đọc response trong một số bối cảnh, **không phải authorization theo user**. Dữ liệu cá nhân không trở nên public-safe vì CORS headers và Age được xử lý đúng.
+If `Access-Control-Allow-Origin` varies by request `Origin`, a cacheable response generally requires `Vary: Origin`. CORS controls which browser origins may read a response in certain contexts—it is **not per-user authorization**. Personal data does not become public-safe just because CORS headers and `Age` are handled properly.
 
-## 12. Quan sát và chẩn đoán `Date`, `Age`, `Expires`
+## 12. Observing and Diagnosing `Date`, `Age`, and `Expires`
 
-### 12.1. Thu thập dữ liệu đúng thứ tự
+### 12.1. Collect Data in the Right Order
 
-Để biết một response fresh hay stale tại **một cache hop cụ thể**, thu thập:
+To tell whether a response is fresh or stale at **a specific cache hop**, collect:
 
-1. Method và target URI, bao gồm scheme, authority, path, query.
-2. Request headers quan trọng: `Cache-Control`, `If-None-Match`, `Accept-Encoding`, `Accept-Language`, credentials context.
-3. Response status, `Date`, `Age`, `Expires` và `Cache-Control`.
-4. `ETag`, `Last-Modified`, `Vary` và selected representation.
-5. Request/response timestamps tại chính cache hop (nếu có).
-6. `Cache-Status` hoặc vendor headers/logs phân biệt fresh HIT, MISS, revalidation, stale serve.
-7. Origin logs để xác nhận có request upstream thật không.
-8. Body/content source để phát hiện application data stale dù HTTP response mới.
+1. Method and target URI, including scheme, authority, path, and query.
+2. Key request headers: `Cache-Control`, `If-None-Match`, `Accept-Encoding`, `Accept-Language`, credentials context.
+3. Response status, `Date`, `Age`, `Expires`, and `Cache-Control`.
+4. `ETag`, `Last-Modified`, `Vary`, and selected representation.
+5. Request/response timestamps at that specific cache hop (if available).
+6. `Cache-Status` or vendor headers/logs distinguishing fresh HIT, MISS, revalidation, and stale serve.
+7. Origin logs confirming whether an upstream request actually arrived.
+8. Body/content source to catch stale application data despite a fresh HTTP response.
 
-**Đừng chỉ nhìn `Date` và thời điểm hiện tại của máy rồi tuyên bố CDN sai TTL**. Đồng hồ, `Age`, multi-tier cache và request directives có thể làm kết luận thay đổi.
+**Never glance solely at `Date` and your local clock to declare the CDN's TTL wrong.** Clocks, `Age`, multi-tier caches, and request directives can all change the conclusion.
 
-### 12.2. `Cache-Status` và vendor-specific fields
+### 12.2. `Cache-Status` and Vendor-Specific Fields
 
-Một số caches phát `Cache-Status` để diễn đạt việc lưu/forward và các metadata liên quan, trong khi vendors có `X-Cache`, `CF-Cache-Status` hoặc tên khác. Không có một trường chẩn đoán nào **mọi CDN/browsers đều phát theo cùng nghĩa**.
+Some caches emit `Cache-Status` to communicate storage/forwarding decisions and related metadata, while vendors use `X-Cache`, `CF-Cache-Status`, or custom names. No single diagnostic field is **emitted identically by every CDN and browser**.
 
-`Age` có thể là manh mối về stored response, nhưng **không có `Age` không chứng minh cache MISS**, và `Age: 0` không tự chứng minh origin fetch. Cần correlation logs theo cache tier.
+`Age` can clue you into a stored response, yet **missing `Age` does not prove a cache MISS**, and `Age: 0` does not by itself prove an origin fetch. Correlate logs by cache tier.
 
-### 12.3. Đo latency khác đo age
+### 12.3. Measuring Latency Differs from Measuring Age
 
-| Chỉ số | Đơn vị | Ý nghĩa |
+| Metric | Unit | Meaning |
 | --- | --- | --- |
-| `Age: 75` | Giây | Tuổi response ước lượng |
-| `Cache-Control: max-age=120` | Giây | Freshness lifetime ở cache áp dụng |
-| `Expires` | HTTP-date tuyệt đối | Mốc tính lifetime khi áp dụng |
-| `Date` | HTTP-date tuyệt đối | Mốc thời gian của message |
-| `curl time_starttransfer` | Giây | Thời gian từ đầu request tới byte đầu |
-| `curl time_total` | Giây | Tổng thời gian request |
-| Origin DB query duration | ms/s | Chi phí nghiệp vụ của origin |
-| CDN hit ratio | % requests | Tỷ lệ requests được đáp theo phân loại hit cụ thể |
+| `Age: 75` | Seconds | Estimated response age |
+| `Cache-Control: max-age=120` | Seconds | Freshness lifetime at applicable cache |
+| `Expires` | Absolute HTTP-date | Timestamp used to compute lifetime when applicable |
+| `Date` | Absolute HTTP-date | Message origination timestamp |
+| `curl time_starttransfer` | Seconds | Elapsed time from request start to first byte |
+| `curl time_total` | Seconds | Total request duration |
+| Origin DB query duration | ms/s | Origin business processing cost |
+| CDN hit ratio | % requests | Share of requests served under specific hit categories |
 
-Không được lấy `Age=90` trừ cho `TTFB=0.2` để suy cache còn mới, vì hai metrics đo những đại lượng khác nhau.
+Never subtract `TTFB=0.2` from `Age=90` to judge cache freshness; those metrics measure different quantities.
 
-### 12.4. Bảng chẩn đoán nhanh
+### 12.4. Quick Diagnostic Table
 
-| Triệu chứng | Giả thuyết | Bước xác minh |
+| Symptom | Hypothesis | Verification Step |
 | --- | --- | --- |
-| Browser stale ngay khi nhận `200` từ CDN | `Age` lớn hơn private `max-age`; CDN có `s-maxage` dài hơn | So lifetime ở hai tiers |
-| `Expires` còn xa nhưng response stale | `max-age`/`s-maxage` được ưu tiên | Đọc Cache-Control |
-| `Age` nhảy rất lớn | Upstream already cached, origin clock, multi-hop, revalidation metadata | Timelines và Age ở từng hop |
-| `Age: 0` nhưng vẫn CDN HIT | Entry mới/rounding | CDN Cache-Status/log |
-| Date nằm ở tương lai | Origin/cache clock skew | So clocks/timing |
-| Date mới nhưng body cũ | Redis/app cache/DB replica stale | Origin direct, data source |
-| Expires không parse được | Server phát HTTP-date sai | Fix response generation |
-| Browser luôn GET dù Expires future | Request `no-cache`, response `no-cache`, Vary mismatch hoặc DevTools Disable cache | Đọc request/response headers |
-| `304` rồi TTL vẫn bất thường | Metadata merge/current age sai, validators sai | 304 headers + cache logs |
-| CDN MISS dù public max-age dài | `Authorization`, `Set-Cookie` vendor policy, cache key, size/quota | Store eligibility |
-| Shared cache phục vụ profile user khác | Scope/identity/cache key sai | **Bảo mật: bypass/purge và điều tra** |
-| Cached 404 kéo dài | Negative caching TTL/Expires quá dài | 404 policy, Age, origin truth |
-| Cached redirect sai đích | 301/308 freshness/invalidation | Location, Date/Age, purge |
+| Browser sees stale immediately on receiving `200` from CDN | `Age` exceeds private `max-age`; CDN has longer `s-maxage` | Compare lifetimes across both tiers |
+| `Expires` far in future yet response is stale | `max-age`/`s-maxage` took precedence | Inspect `Cache-Control` |
+| `Age` jumps unexpectedly high | Already cached upstream, origin clock, multi-hop, revalidation metadata | Check timelines and `Age` per hop |
+| `Age: 0` yet CDN reports HIT | Newly stored entry / integer-second rounding | Check CDN `Cache-Status`/logs |
+| `Date` in the future | Origin/cache clock skew | Compare clocks/timing |
+| Fresh `Date` yet stale body | Redis/app cache/DB replica stale | Query origin directly, inspect data source |
+| Unparseable `Expires` | Server emitting invalid HTTP-date | Fix response generation |
+| Browser always sends GET despite future `Expires` | Request `no-cache`, response `no-cache`, `Vary` mismatch, or DevTools Disable cache | Inspect request/response headers |
+| `304` followed by weird TTL | Flawed metadata merge/current age, wrong validators | Check `304` headers + cache logs |
+| CDN MISS despite long public `max-age` | `Authorization`, vendor `Set-Cookie` policy, cache key, size/quota | Check store eligibility |
+| Shared cache serves another user's profile | Flawed scope/identity/cache key | **Security: bypass/purge and investigate** |
+| Cached `404` persists too long | Negative caching TTL/`Expires` too long | Check `404` policy, `Age`, origin state |
+| Cached redirect points to wrong target | `301`/`308` freshness/invalidation | Check `Location`, `Date`/`Age`, purge |
 
-### 12.5. Rủi ro đồng hồ và time zones
+### 12.5. Clock and Time Zone Hazards
 
-`Date`/`Expires` HTTP-date dùng GMT; khi trình bày UI địa phương, **không tự đổi văn bản header rồi tính theo máy**. Hãy parse thành timestamp timezone-aware rồi so sánh theo UTC/epoch hoặc thư viện thời gian thích hợp.
+HTTP-date values in `Date`/`Expires` use GMT; when rendering in a local UI, **never rewrite header text and compute against local machine time**. Parse into timezone-aware timestamps and compare in UTC/epoch or via a proper date-time library.
 
-- Dùng `Instant` và `DateTimeFormatter.RFC_1123_DATE_TIME` ở Java.
-- Không dùng `LocalDateTime` không timezone để tính RFC HTTP-date.
-- Đồng bộ clock giữa origin, reverse proxies, CDN analytics và observability.
-- Phân biệt **wall-clock timestamps** và **monotonic elapsed duration** để tránh điều chỉnh đồng hồ làm thời lượng âm.
+- Use `Instant` and `DateTimeFormatter.RFC_1123_DATE_TIME` in Java.
+- Avoid timezone-less `LocalDateTime` when handling RFC HTTP-dates.
+- Synchronize clocks across origins, reverse proxies, CDN analytics, and observability.
+- Distinguish **wall-clock timestamps** from **monotonic elapsed durations** so clock adjustments never create negative durations.
 
-### 12.6. Khi `Age` lớn hơn `Expires−Date`
+### 12.6. When `Age` Exceeds `Expires − Date`
 
 ```text
 Date    09:00:00
@@ -1130,28 +1130,28 @@ Expires 09:02:00
 Age     150
 ```
 
-Lifetime từ Expires là 120 giây, nhưng current age ít nhất khoảng 150 giây (còn cộng timing/residence): entry **stale**. Nếu origin revalidation thành công có thể được reuse tiếp theo metadata mới; nếu không, chỉ các stale allowances phù hợp mới có thể cho phục vụ.
+Lifetime from `Expires` is 120 seconds, yet current age is at least around 150 seconds (plus delay/residence time): the entry is **stale**. If origin revalidation succeeds, it may be reused under updated metadata; otherwise, only applicable stale allowances can serve it.
 
-### 12.7. Nếu server đổi `Expires` trên cùng URL
+### 12.7. If the Server Changes `Expires` on the Same URL
 
-Origin có thể cập nhật policy ở response mới, nhưng một browser/CDN đang giữ **stored response cũ** vẫn có metadata cũ cho tới khi có exchange/validation/purge phù hợp. Đổi code để phát Expires mới **không xóa từ xa** mọi fresh entries đã lưu trước đó.
+The origin can update policy on new responses, yet a browser/CDN holding an **older stored response** retains the old metadata until an appropriate exchange/validation/purge occurs. Updating code to emit a new `Expires` **does not remotely delete** existing fresh entries already cached earlier.
 
-Khi thay policy từ public long TTL sang private/no-store vì dữ liệu nhạy cảm, cần **bypass/purge ngay theo incident procedure**, không chỉ chờ browser/CDN tự học header mới.
+When switching policy from a long public TTL to `private`/`no-store` due to sensitive data, **bypass/purge immediately per incident procedures** rather than waiting for browsers/CDNs to pick up new headers organically.
 
-## 13. Thực hành với `curl` và Browser DevTools
+## 13. Hands-On with `curl` and Browser DevTools
 
-### 13.1. Đọc headers GET
+### 13.1. Reading GET Headers
 
 **Linux/macOS:**
 
 ```bash
-# GET cả response headers và body.
+# GET both response headers and body.
 curl -i https://example.com/
 
-# HEAD thật, không phải GET giấu body.
+# True HEAD request, not GET hiding the body.
 curl -I https://example.com/
 
-# Chỉ hiện headers qua -D, bỏ body cho dễ đọc.
+# Print headers only via -D, discarding body for readability.
 curl -sS -D - -o /dev/null https://example.com/
 ```
 
@@ -1163,9 +1163,9 @@ curl.exe -I "https://example.com/"
 curl.exe -sS -D - -o NUL "https://example.com/"
 ```
 
-`example.com` chỉ là domain minh họa, không cam kết phát `Expires`/`Age` cụ thể. Để test có đầu ra dự đoán được, dùng Java lab ở mục tiếp theo hoặc endpoint staging do bạn được phép quản trị.
+`example.com` is an illustrative domain and is not guaranteed to emit specific `Expires`/`Age` values. For predictable output, use the Java lab in the next section or a staging endpoint you manage.
 
-### 13.2. Đo version, TTFB và total time
+### 13.2. Measuring Version, TTFB, and Total Time
 
 ```bash
 curl -sS -o /dev/null \
@@ -1179,18 +1179,18 @@ Windows:
 curl.exe -sS -o NUL -w 'status=%{http_code} http=%{http_version} ttfb=%{time_starttransfer} total=%{time_total} bytes=%{size_download}\n' "https://example.com/"
 ```
 
-Lệnh đo **timing của một exchange**, không đo `current_age` của stored response. Đọc response `Date`, `Age`, `Cache-Control`, `Expires` riêng để tính freshness.
+This measures the **timing of a single exchange**, not `current_age` of a stored response. Inspect response `Date`, `Age`, `Cache-Control`, and `Expires` separately to compute freshness.
 
-### 13.3. Gửi request no-cache
+### 13.3. Sending a `no-cache` Request
 
 ```bash
 curl -i -H 'Cache-Control: no-cache' \
   https://example.com/
 ```
 
-Request directive buộc validation trước reuse một stored response đáp request ấy. Nó **không** bắt origin phát response `Cache-Control: no-cache` hay tự purge CDN. Response vẫn có thể mang `max-age=600`; đó là **hướng response**, không cùng vai trò.
+This request directive forces validation before reusing a stored response for that request. It **does not** force the origin to send `Cache-Control: no-cache` in its response or purge the CDN. The response may still carry `max-age=600`; that is the **response direction**, serving a different role.
 
-### 13.4. Gửi request max-age=0, min-fresh và max-stale
+### 13.4. Sending Request `max-age=0`, `min-fresh`, and `max-stale`
 
 ```bash
 curl -i -H 'Cache-Control: max-age=0' \
@@ -1203,57 +1203,57 @@ curl -i -H 'Cache-Control: max-stale=60' \
   https://example.com/
 ```
 
-Đây là những yêu cầu của client về tuổi/freshness có thể chấp nhận; không đặt TTL của response do origin phát. `max-stale` không override restrictions của response như `must-revalidate`.
+These express client tolerances for acceptable age/freshness; they do not configure the origin's response TTL. `max-stale` does not override response restrictions like `must-revalidate`.
 
-### 13.5. Gửi ETag thủ công
+### 13.5. Sending an `ETag` Manually
 
-Nếu endpoint thực sự trả validator, bạn có thể kiểm tra:
+If an endpoint actually returns a validator, you can test:
 
 ```bash
 curl -i -H 'If-None-Match: "demo-v1"' \
   https://example.com/catalog
 ```
 
-Endpoint minh họa có thể không tồn tại; chỉ dùng ETag thật của tài nguyên thử nghiệm. **curl không tự giữ một persistent HTTP response cache giữa các lần chạy độc lập**, nên nhận `304` không có body không chứng minh cache HIT hay đã có JSON để dùng lại.
+The illustrative endpoint might not exist; use a real ETag from a test resource. **Standard `curl` does not maintain a persistent HTTP response cache across independent runs**, so receiving a bodyless `304` proves neither a cache HIT nor that a JSON copy is cached locally for reuse.
 
 ### 13.6. Browser DevTools
 
-1. Chọn một public resource có `Cache-Control: max-age=...` hoặc `Expires` cụ thể.
-2. Mở DevTools → Network và **tắt Disable cache** nếu muốn quan sát natural caching.
-3. Tải lần đầu, ghi `Date`, `Expires`, `Cache-Control`, `Age` và `ETag`.
-4. Tải lại trong freshness window bằng một lượt truy cập phù hợp; kiểm tra “from memory cache/disk cache” hay network request.
-5. Sau khi entry stale, kiểm tra conditional `If-None-Match`/`If-Modified-Since` và status `304`/`200`.
-6. Nếu có CDN, ghi cache tier diagnostics và origin logs để tách browser HIT khỏi CDN HIT.
-7. Thử `Accept-Language`/`Accept-Encoding` khác nhau để kiểm tra `Vary`.
-8. Thử normal reload và hard reload, đọc **request Cache-Control**; browser behavior có thể khác theo phiên bản/mode.
-9. Đối chiếu clock/time zone, đặc biệt nếu Date/Expires chênh bất thường.
+1. Pick a public resource with a concrete `Cache-Control: max-age=...` or `Expires`.
+2. Open DevTools → Network and **uncheck Disable cache** to observe natural caching.
+3. Load once and record `Date`, `Expires`, `Cache-Control`, `Age`, and `ETag`.
+4. Reload within the freshness window via normal navigation; check whether it shows "from memory cache/disk cache" or sends a network request.
+5. Once stale, inspect conditional `If-None-Match`/`If-Modified-Since` and `304`/`200` status.
+6. If behind a CDN, collect cache tier diagnostics and origin logs to separate browser hits from CDN hits.
+7. Try varying `Accept-Language`/`Accept-Encoding` to verify `Vary`.
+8. Compare normal reload vs. hard reload, reading **request `Cache-Control`**; browser behavior varies by version and reload mode.
+9. Verify clocks/time zones, especially if `Date`/`Expires` seem skewed.
 
-**Bfcache, service worker Cache API và SPA state không đồng nhất với HTTP response cache tự động.** Nếu thấy UI cũ sau logout hoặc Back/Forward, kiểm tra tầng lưu đúng thay vì chỉ nhìn HTTP `Age`.
+**Bfcache, service worker Cache API, and SPA state are distinct from the automatic HTTP response cache.** If stale UI appears after logout or Back/Forward navigation, inspect the right storage layer rather than looking solely at HTTP `Age`.
 
-### 13.7. Vì sao `curl -I` chưa đủ?
+### 13.7. Why Is `curl -I` Insufficient?
 
-`curl -I` gửi một **HEAD request**. Server/CDN có thể xử lý HEAD khác GET; HEAD không mang GET body và có thể tương tác cập nhật metadata của stored GET trong một số điều kiện. **Không dùng một HEAD response làm chứng cứ duy nhất rằng GET đã HIT/miss**.
+`curl -I` sends a **HEAD request**. Servers/CDNs may handle HEAD differently from GET; HEAD carries no GET body and can interact with updating stored GET metadata under certain rules. **Never use a HEAD response as the sole proof that a GET hit or missed.**
 
-### 13.8. Cách lập worksheet bằng tay
+### 13.8. Building a Worksheet by Hand
 
-Cho mỗi GET, ghi:
+For each GET, record:
 
-| Field | Giá trị ví dụ | Cách dùng |
+| Field | Example Value | Purpose |
 | --- | --- | --- |
-| Target URI | `/catalog?lang=vi` | Cache primary key/context |
-| Request Cache-Control | `no-cache` hoặc absent | Có buộc validation không |
-| Date | `09:00:00 GMT` | Message time |
-| Age | `90` | Upstream age, giây |
-| Expires | `09:02:00 GMT` | Lifetime nguồn khi áp dụng |
-| Response Cache-Control | `max-age=60, s-maxage=300` | Lifetime ưu tiên theo tier |
-| request_time | `09:01:29.800` | Tính response_delay |
-| response_time | `09:01:30.000` | Tính apparent_age |
-| now | `09:01:40.000` | Tính resident_time |
+| Target URI | `/catalog?lang=vi` | Primary cache key/context |
+| Request Cache-Control | `no-cache` or absent | Whether validation is forced |
+| Date | `09:00:00 GMT` | Message timestamp |
+| Age | `90` | Upstream age in seconds |
+| Expires | `09:02:00 GMT` | Fallback lifetime source when applicable |
+| Response Cache-Control | `max-age=60, s-maxage=300` | Tier-specific prioritized lifetimes |
+| request_time | `09:01:29.800` | Computes `response_delay` |
+| response_time | `09:01:30.000` | Computes `apparent_age` |
+| now | `09:01:40.000` | Computes `resident_time` |
 | Vary | `Accept-Language` | Variant selection |
 | ETag | `"catalog-vi-v1"` | Conditional validation |
-| Cache tier | Browser/CDN edge/shield | Chọn private/shared lifetime |
+| Cache tier | Browser/CDN edge/shield | Selects private/shared lifetime |
 
-Với ví dụ trên:
+For the example above:
 
 ```text
 response_delay        = 0.2 s
@@ -1263,32 +1263,32 @@ corrected_initial_age = 90.2 s
 resident_time         = 10.0 s
 current_age           = 100.2 s
 browser lifetime      = 60 s   → stale
-shared lifetime       = 300 s  → fresh về tuổi
+shared lifetime       = 300 s  → fresh by age
 ```
 
-Vì request `no-cache` trong worksheet, **ngay cả shared entry còn fresh về tuổi cũng phải validation trước reuse cho request này**.
+Because request `no-cache` is present in the worksheet, **even the shared entry that is fresh by age must validate before reuse for this request**.
 
-## 14. Java HttpServer lab: phát `Date`, `Expires` và các TTL cạnh tranh
+## 14. Java HttpServer Lab: Emitting `Date`, `Expires`, and Competing TTLs
 
-Lab dùng **JDK 11+**, `com.sun.net.httpserver.HttpServer` trên `127.0.0.1:8099`. Mục tiêu: tạo những HTTP responses có metadata khác nhau để học cách **chọn freshness lifetime** và kiểm tra conditional requests.
+The lab uses **JDK 11+**, `com.sun.net.httpserver.HttpServer` on `127.0.0.1:8099`. Goal: emit HTTP responses with varying metadata to practice **selecting freshness lifetime** and testing conditional requests.
 
-**Quan trọng:** Đây là **origin HTTP server**, **không phải HTTP cache**, nên lab **không tự tạo `Age` như CDN** và không lưu/reuse responses theo Cache-Control. `Age` thường xuất hiện từ một caching intermediary. Muốn quan sát Age thật từ cache, cần một HTTP caching proxy staging có quyền quản trị và tuân semantics.
+**Important:** This is an **origin HTTP server, not an HTTP cache**, so the lab **does not generate `Age` like a CDN** and does not store/reuse responses per `Cache-Control`. `Age` typically comes from a caching intermediary. To observe real `Age` from a cache, place a managed HTTP caching proxy following protocol semantics on staging.
 
-### 14.1. Các routes minh họa
+### 14.1. Illustrative Routes
 
-| Route | Response headers chính | Điều muốn học |
+| Route | Key Response Headers | What to Learn |
 | --- | --- | --- |
-| `GET /expires` | `Date`, `Expires=Date+90s`, `Cache-Control: public` | Freshness lifetime từ Expires |
-| `GET /max-age` | `max-age=30`, `Expires=Date+3600s` | max-age ưu tiên Expires |
-| `GET /shared` | `max-age=30, s-maxage=180`, `Expires=Date+3600s`, `Vary: Accept-Language` | Browser/CDN khác lifetime và variant |
-| `GET /validate` | `no-cache`, ETag, Expires ở tương lai | Revalidate trước reuse dù Expires còn hạn |
-| `GET /expired` | `Expires=Date−60s`, `Cache-Control: public` | Không có fresh lifetime dương từ Expires |
-| `GET /no-store` | `Cache-Control: no-store` | Không được lưu dù JSON không đổi |
-| `POST /control/version-up` | `no-store` | Đổi ETag/body của các routes demo |
+| `GET /expires` | `Date`, `Expires=Date+90s`, `Cache-Control: public` | Freshness lifetime from `Expires` |
+| `GET /max-age` | `max-age=30`, `Expires=Date+3600s` | `max-age` overrides `Expires` |
+| `GET /shared` | `max-age=30, s-maxage=180`, `Expires=Date+3600s`, `Vary: Accept-Language` | Browser/CDN differing lifetimes and variants |
+| `GET /validate` | `no-cache`, ETag, future `Expires` | Revalidate before reuse even before `Expires` lapses |
+| `GET /expired` | `Expires=Date−60s`, `Cache-Control: public` | Zero positive fresh lifetime from `Expires` |
+| `GET /no-store` | `Cache-Control: no-store` | Must not be stored even if JSON never changes |
+| `POST /control/version-up` | `no-store` | Increments ETag/body across demo routes |
 
-**Cảnh báo:** Control endpoint không có production authentication. Chỉ bind loopback, không dùng Internet/public deployment, không dùng token hoặc dữ liệu người dùng thật.
+**Warning:** Control endpoints have no production authentication. Bind strictly to loopback, never deploy to the Internet/public networks, and never use real tokens or user data.
 
-### 14.2. Tạo `DateAgeExpiresLab.java`
+### 14.2. Creating `DateAgeExpiresLab.java`
 
 ```java
 import com.sun.net.httpserver.HttpExchange;
@@ -1438,7 +1438,7 @@ public class DateAgeExpiresLab {
 
             if (etag.equals(x.getRequestHeaders()
                     .getFirst("If-None-Match"))) {
-                // Chỉ so một ETag exact, KHÔNG phải RFC parser đầy đủ.
+                // Only compares one exact ETag, NOT a full RFC parser.
                 x.sendResponseHeaders(304, -1);
                 return;
             }
@@ -1467,43 +1467,43 @@ public class DateAgeExpiresLab {
 }
 ```
 
-### 14.3. Biên dịch và chạy
+### 14.3. Compiling and Running
 
-Trong **thư mục thực hành riêng của người học**, tạo file `DateAgeExpiresLab.java`, sau đó:
+In the **learner's own practice directory**, create `DateAgeExpiresLab.java`, then:
 
 ```bash
 javac DateAgeExpiresLab.java
 java DateAgeExpiresLab
 ```
 
-JDK phải có module `jdk.httpserver`; trong môi trường modular đặc thù có thể cần `--add-modules jdk.httpserver` khi compile/run. Dừng bằng `Ctrl+C`. Nếu port 8099 đã dùng, đổi port trong source và mọi URL thử.
+The JDK must include the `jdk.httpserver` module; in specialized modular environments you may need `--add-modules jdk.httpserver` during compilation/execution. Stop with `Ctrl+C`. If port 8099 is in use, change the port in the source code and all test URLs.
 
-### 14.4. Chú ý về Date trong Java HTTP server
+### 14.4. Note on `Date` in Java HTTP Server
 
-Lab đặt `Date` theo clock hiện tại cùng mốc `Expires` để **minh họa freshness từ HTTP-date một cách nhất quán**. HTTP server/framework cũng có thể tự sinh hoặc chuẩn hóa Date theo implementation. Khi chạy, hãy **đọc header thực** thay vì tin hoàn toàn một ví dụ tĩnh.
+The lab sets `Date` from the current clock alongside `Expires` to **demonstrate freshness from HTTP-dates consistently**. An HTTP server/framework may also auto-generate or normalize `Date` depending on implementation. When running, **inspect the actual headers** rather than relying strictly on a static example.
 
-Chương trình **không tự phát `Age`** vì nó chỉ đóng vai origin. Nếu bạn thấy `Age` khi truy cập qua một proxy thật, cần xem proxy/cache hop nào thêm và đã tính age ra sao.
+The program **does not emit `Age`** because it acts solely as an origin. If you see `Age` when querying through a real proxy, check which proxy/cache hop added it and how it computed age.
 
-### 14.5. Giới hạn và cảnh báo kỹ thuật
+### 14.5. Technical Limitations and Caveats
 
-1. Lab **không phải caching proxy**: không lưu status/body, không lookup key, không tính current age hay quyết định HIT.
-2. `Date`/`Expires` theo `Instant.now()` và `DateTimeFormatter.RFC_1123_DATE_TIME`; clock vẫn cần chính xác.
-3. `ETag` đổi khi `VERSION` thay đổi và có suffix language cho route `/shared`, nhưng validator demo chỉ so **một ETag exact string**.
-4. Production HTTP conditional parser phải xử lý weak comparison, ETag lists, `*`, precondition precedence và method semantics.
-5. Route `/shared` chỉ hỗ trợ tiếng Việt bằng prefix đơn giản; **không parse đầy đủ Accept-Language quality values**.
-6. `304` không có response content; lab không cập nhật stored cache metadata vì không có HTTP cache.
-7. `Expires` âm ở route `/expired` là bài tập về freshness lifetime 0, **không phải no-store**.
-8. `X-Lab-Origin-Count` là header tự đặt để quan sát origin requests; nếu một proxy cache replay header, giá trị cũ có thể được phục vụ nguyên vẹn.
-9. Không có production authentication, HTTPS, CSRF protection, rate limits, request collapsing, disk persistence hoặc CDN integration.
-10. Java thread pool bốn threads là lựa chọn demo, không phải tài nguyên production được sizing.
-11. JSON body lengths dùng `bytes.length` UTF-8, không phải Java `String.length()`.
-12. Tất cả endpoints chỉ dùng dữ liệu giả lập. Đừng đưa bearer tokens, PII hay secrets thật vào log/thực hành.
+1. The lab is **not a caching proxy**: it stores no status/body, performs no key lookups, computes no current age, and makes no HIT decisions.
+2. `Date`/`Expires` use `Instant.now()` and `DateTimeFormatter.RFC_1123_DATE_TIME`; system clock accuracy still matters.
+3. `ETag` updates when `VERSION` changes and carries a language suffix on `/shared`, yet the demo validator only checks **one exact ETag string**.
+4. Production HTTP conditional parsers must handle weak comparison, ETag lists, `*`, precondition precedence, and method semantics.
+5. `/shared` supports Vietnamese only via simple prefix matching; it **does not fully parse `Accept-Language` quality values**.
+6. `304` has no response content; the lab updates no stored cache metadata because it has no HTTP cache.
+7. Negative `Expires` on `/expired` illustrates a freshness lifetime of 0, **not `no-store`**.
+8. `X-Lab-Origin-Count` is a custom header to observe origin requests; if a proxy cache replays headers, an older value can be served verbatim.
+9. No production authentication, HTTPS, CSRF protection, rate limits, request collapsing, disk persistence, or CDN integration.
+10. The four-thread Java pool is a demo choice, not production capacity sizing.
+11. JSON body lengths use UTF-8 `bytes.length`, not Java `String.length()`.
+12. All endpoints serve mock data only. Never place real bearer tokens, PII, or secrets into logs or exercises.
 
-## 15. Thực hành `curl` trên Java lab: kiểm tra từng chính sách
+## 15. `curl` Practice Against the Java Lab: Testing Each Policy
 
-Mở terminal thứ hai khi `DateAgeExpiresLab` chạy trên `127.0.0.1:8099`. Các lệnh sau **không cần Internet** và chỉ truy cập local origin demo.
+Open a second terminal while `DateAgeExpiresLab` runs on `127.0.0.1:8099`. The commands below **need no Internet** and access only the local demo origin.
 
-### 15.1. `Date` và `Expires` cách nhau 90 giây
+### 15.1. `Date` and `Expires` Separated by 90 Seconds
 
 **Linux/macOS:**
 
@@ -1517,26 +1517,26 @@ curl -i http://127.0.0.1:8099/expires
 curl.exe -i "http://127.0.0.1:8099/expires"
 ```
 
-Kiểm tra headers thực:
+Inspect actual headers:
 
 ```http
 Cache-Control: public
-Date: <HTTP-date gần thời điểm request>
-Expires: <HTTP-date cách Date khoảng 90 giây>
+Date: <HTTP-date near request time>
+Expires: <HTTP-date ~90 seconds after Date>
 ETag: "expires-en-v1"
 ```
 
-Đây là **ví dụ có placeholder**, không phải output JSON chính xác mọi thời điểm. Vì không có `max-age`/`s-maxage`, freshness lifetime có thể tính từ `Expires−Date≈90 giây` trong điều kiện khác cho phép.
+This is an **example with placeholders**, not literal output at all times. Without `max-age`/`s-maxage`, freshness lifetime can be derived from `Expires−Date≈90 seconds` when other conditions permit.
 
-**Không thấy `Age` là bình thường** khi gọi origin trực tiếp. `curl` không biến mỗi GET thành HTTP response cache tự động.
+**Seeing no `Age` is normal** when calling the origin directly. `curl` does not turn every GET into an automatic HTTP response cache.
 
-### 15.2. `max-age=30` ưu tiên `Expires=Date+3600`
+### 15.2. `max-age=30` Overrides `Expires=Date+3600`
 
 ```bash
 curl -i http://127.0.0.1:8099/max-age
 ```
 
-Quan sát:
+Observe:
 
 ```http
 Cache-Control: public, max-age=30
@@ -1544,9 +1544,9 @@ Date: <now>
 Expires: <now + 3600 seconds>
 ```
 
-Một HTTP cache phù hợp xét **freshness lifetime 30 giây** từ max-age, không 3600 giây từ Expires. Với current age 35 giây, response stale ngay cả khi absolute Expires chưa tới.
+A compliant HTTP cache applies a **30-second freshness lifetime** from `max-age`, not 3,600 seconds from `Expires`. At current age 35 seconds, the response is stale even though absolute `Expires` has not arrived.
 
-### 15.3. `s-maxage=180` khác private `max-age=30`
+### 15.3. `s-maxage=180` vs. Private `max-age=30`
 
 ```bash
 curl -i -H 'Accept-Language: vi' \
@@ -1563,13 +1563,13 @@ Cache-Control: public, max-age=30, s-maxage=180
 Vary: Accept-Language
 ```
 
-Body và ETag có language khác nhau. **Private/browser cache** dùng max-age 30; **shared/CDN cache** dùng s-maxage 180. Nếu response đã `Age≈60`:
+Body and ETag vary by language. **Private/browser caches** use `max-age` 30; **shared/CDN caches** use `s-maxage` 180. If the response already has `Age≈60`:
 
-- Browser: stale theo tuổi.
-- CDN: có thể fresh theo tuổi.
-- Cache vẫn phải chọn **đúng variant** theo `Vary: Accept-Language`.
+- Browser: stale by age.
+- CDN: can remain fresh by age.
+- Caches must still pick the **right variant** per `Vary: Accept-Language`.
 
-### 15.4. Expires ở quá khứ nhưng response vẫn có thể store
+### 15.4. Past `Expires`, Yet Response Remains Storable
 
 ```bash
 curl -i http://127.0.0.1:8099/expired
@@ -1583,15 +1583,15 @@ Date: <now>
 Expires: <now - 60 seconds>
 ```
 
-Lúc nhận, lifetime từ Expires là 0. Stored response không có fresh lifetime dương theo Expires nhưng vẫn **có thể lưu** nếu storage conditions hợp lệ, chẳng hạn để validation sau. Không nhầm `Expires` đã qua với `Cache-Control: no-store`.
+Upon receipt, lifetime from `Expires` is 0. The stored response has no positive fresh lifetime from `Expires`, yet can **still be stored** if storage conditions hold, for instance for later validation. Do not confuse a past `Expires` with `Cache-Control: no-store`.
 
-### 15.5. `no-cache` dù Expires ở tương lai
+### 15.5. `no-cache` Despite Future `Expires`
 
 ```bash
 curl -i http://127.0.0.1:8099/validate
 ```
 
-Response có:
+Response contains:
 
 ```http
 Cache-Control: public, no-cache
@@ -1599,38 +1599,38 @@ Expires: <now + 300 seconds>
 ETag: "validate-en-v1"
 ```
 
-Cache có thể lưu khi đủ điều kiện, nhưng **phải validation trước reuse**. Gửi conditional request bằng tay:
+Caches can store when eligible, yet **must validate before reuse**. Send a manual conditional request:
 
 ```bash
 curl -i -H 'If-None-Match: "validate-en-v1"' \
   http://127.0.0.1:8099/validate
 ```
 
-Origin lab trả `304` không có JSON body. Một HTTP cache thực cần có stored body matching mới kết hợp metadata và dùng lại.
+The origin lab returns `304` with no JSON body. A real HTTP cache needs a matching stored body to merge metadata and reuse it.
 
-### 15.6. Thay version: ETag cũ không match
+### 15.6. Changing Version: Old ETag No Longer Matches
 
 ```bash
-# Bump version qua POST control, không dùng GET để mutate.
+# Bump version via POST control; never use GET to mutate.
 curl -i -X POST \
   http://127.0.0.1:8099/control/version-up
 
-# Dùng validator cũ sau khi content đã đổi.
+# Send old validator after content changed.
 curl -i -H 'If-None-Match: "validate-en-v1"' \
   http://127.0.0.1:8099/validate
 ```
 
-Nếu trước đó version=1 và chỉ bump một lần, origin trả `200` với `ETag: "validate-en-v2"` và body version=2. Nếu đã bump nhiều lần, version lớn hơn; **đọc ETag/body thật**, không giả định luôn v2.
+If version was 1 and bumped once, the origin returns `200` with `ETag: "validate-en-v2"` and body version=2. If bumped multiple times, version will be higher; **read the actual ETag/body** instead of assuming v2.
 
-### 15.7. `no-store`: Age/Expires không cứu storage
+### 15.7. `no-store`: Age/Expires Cannot Rescue Storage
 
 ```bash
 curl -i http://127.0.0.1:8099/no-store
 ```
 
-Policy `Cache-Control: no-store` ngăn HTTP caches lưu response. Dù server trả JSON giả lập không đổi, curl trực tiếp vẫn nhận body để xử lý request hiện tại; **đọc response không đồng nghĩa tạo stored HTTP cache entry**.
+`Cache-Control: no-store` prevents HTTP caches from storing the response. Even though the server returns static mock JSON, direct `curl` still receives the body to fulfill the current request; **receiving a response does not imply creating a stored HTTP cache entry**.
 
-### 15.8. Windows PowerShell tổng hợp
+### 15.8. Combined Windows PowerShell Commands
 
 ```powershell
 curl.exe -i "http://127.0.0.1:8099/expires"
@@ -1643,31 +1643,31 @@ curl.exe -i "http://127.0.0.1:8099/no-store"
 curl.exe -i -X POST "http://127.0.0.1:8099/control/version-up"
 ```
 
-Trên PowerShell, dùng `curl.exe` thay vì `curl` nếu shell có alias. Các control endpoints **chỉ dành cho lab localhost**.
+On PowerShell, use `curl.exe` instead of `curl` if the shell aliases it. Control endpoints are **strictly for the localhost lab**.
 
-### 15.9. Điều không chứng minh được bằng curl trực tiếp
+### 15.9. What Direct `curl` Cannot Prove
 
-| Quan sát trên origin lab | Chứng minh | Không chứng minh |
+| Observation on Origin Lab | Proves | Does Not Prove |
 | --- | --- | --- |
-| Date/Expires cách 90 giây | Origin phát HTTP-date consistent | Browser đã lưu response |
-| max-age=30 và Expires +3600 | Có hai metadata cạnh tranh | CDN đã chọn đúng TTL |
-| 304 sau If-None-Match thủ công | Origin conditional code cho ETag exact match | Curl có body cache/HIT |
-| X-Lab-Origin-Count tăng | Origin nhận thêm request | CDN HIT ratio |
-| Age không có | Lab là origin, không tự làm cache | Không có proxy nào trên mọi đường đi |
-| TTFB thấp | Local server/mạng nhanh | HTTP response được fresh HIT |
-| no-store response | Origin phát storage prohibition | Mọi application logs không giữ data |
+| `Date`/`Expires` 90 s apart | Origin emits consistent HTTP-dates | Browser stored the response |
+| `max-age=30` and `Expires +3600` | Competing metadata emitted | CDN picked the right TTL |
+| `304` after manual `If-None-Match` | Origin conditional logic matches exact ETag | `curl` cached a body / hit |
+| `X-Lab-Origin-Count` increments | Origin received another request | CDN HIT ratio |
+| Missing `Age` | Lab is an origin, not a cache | No proxy sits anywhere on paths |
+| Low TTFB | Local server/network is fast | Response was a fresh HTTP HIT |
+| `no-store` response | Origin emits storage prohibition | No app logs retain data |
 
-**Muốn kiểm chứng `Age` tích lũy và HIT/MISS thật**, đặt caching proxy staging tuân thủ chuẩn ở trước lab, kiểm tra proxy config và telemetry, hoặc dùng browser HTTP cache với DevTools. Không cần giả mạo Age header ở origin để làm bài.
+**To verify accumulated `Age` and real HIT/MISS behavior**, place a standards-compliant caching proxy in front of the lab on staging, inspect proxy configuration and telemetry, or use browser HTTP caching with DevTools. Never fake an `Age` header at the origin just for testing.
 
-## 16. Java: mô phỏng công thức tuổi và đọc headers với HttpClient
+## 16. Java: Simulating Age Formulas and Reading Headers with `HttpClient`
 
-### 16.1. Vì sao dùng hai ví dụ Java riêng?
+### 16.1. Why Use Two Separate Java Examples?
 
-`DateAgeExpiresLab` là origin nên không biết thời gian một response đã nằm ở CDN trước đó. Trong khi đó, một công cụ **tính toán thuần túy** có thể nhận `request_time`, `response_time`, `Date`, `Age`, `now` giả định và tính current age theo công thức.
+`DateAgeExpiresLab` is an origin and therefore does not know how long a response sat in an upstream CDN earlier. Meanwhile, a **pure calculation tool** can take assumed `request_time`, `response_time`, `Date`, `Age`, and `now` values and compute current age using the formulas.
 
-Tách chúng giúp tránh một lỗi dạy học: **bắt origin giả lập `Age: 90` rồi coi đó là CDN thật**. Age được quản lý bởi caching intermediaries theo caching semantics.
+Separating them avoids a pedagogical mistake: **making an origin fake `Age: 90` and treating it like a real CDN**. `Age` is managed by caching intermediaries under caching semantics.
 
-### 16.2. Tạo `AgeCalculationDemo.java`
+### 16.2. Creating `AgeCalculationDemo.java`
 
 ```java
 import java.time.Duration;
@@ -1739,14 +1739,14 @@ public class AgeCalculationDemo {
 }
 ```
 
-Compile/run:
+Compile and run:
 
 ```bash
 javac AgeCalculationDemo.java
 java AgeCalculationDemo
 ```
 
-Kết quả tính tay tương ứng:
+Matching manual output:
 
 ```text
 Expires lifetime: 120.0 s
@@ -1761,20 +1761,20 @@ shared fresh: true
 Expires fresh: true
 ```
 
-**Đọc đúng kết quả:** `Expires fresh: true` chỉ là một phép so sánh tuổi với *candidate lifetime* từ Expires. Nếu response thật sự còn có `max-age=60, s-maxage=300`, **cache không lấy Expires làm lifetime được ưu tiên**: private tier stale, shared tier có thể fresh về tuổi.
+**Reading the output properly:** `Expires fresh: true` is merely an age check against the *candidate lifetime* from `Expires`. If the actual response also includes `max-age=60, s-maxage=300`, **caches do not prioritize `Expires`**: the private tier is stale, while the shared tier can remain fresh by age.
 
-### 16.3. Những giả định của máy tính demo
+### 16.3. Assumptions of the Demo Calculator
 
-1. Tất cả times là timestamps giả định, cùng đơn vị; không lấy sample từ một live cache hop.
-2. `Duration.toMillis()/1000.0` đủ cho minh họa; một production cache cần cẩn thận precision/overflow/clock correction.
-3. `Age` được giả định là 90 giây; **không phải** Java origin đã phát Age.
-4. `Date` và `Expires` được parse bằng RFC 1123 format; không dùng `LocalDateTime` thiếu time zone.
-5. `max-age/s-maxage` lifetime 60/300 được nhập thủ công; code **không phải parser/engine Cache-Control đầy đủ**.
-6. Result `private fresh`/`shared fresh` mới chỉ là **freshness về tuổi**, không xét `no-cache`, storage eligibility, `Vary` hoặc authorization.
-7. Nếu `current_age` âm vì sai data, cần kiểm tra clocks/timing; không âm thầm coi kết quả là cache HIT.
-8. Một HTTP cache production còn cần `304` metadata update, request directives, stale allowances, resource keys và multihop behavior.
+1. All times are hypothetical timestamps in matching units; not sampled from a live cache hop.
+2. `Duration.toMillis()/1000.0` suffices for illustration; a production cache must guard precision, overflow, and clock corrections.
+3. `Age` is assumed to be 90 seconds; **not** emitted by the Java origin.
+4. `Date` and `Expires` parse via RFC 1123 format; do not use timezone-naive `LocalDateTime`.
+5. `max-age`/`s-maxage` lifetimes 60/300 are hardcoded inputs; the code is **not a full `Cache-Control` parser/engine**.
+6. `private fresh`/`shared fresh` results check **age freshness only**, ignoring `no-cache`, storage eligibility, `Vary`, or authorization.
+7. If `current_age` goes negative due to bad inputs, inspect clocks/timing; never silently treat it as a cache HIT.
+8. A production HTTP cache also requires `304` metadata updates, request directives, stale allowances, resource keys, and multihop logic.
 
-### 16.4. Tạo `HeaderReader.java` để đọc HTTP response thật
+### 16.4. Creating `HeaderReader.java` to Inspect Real HTTP Responses
 
 ```java
 import java.net.URI;
@@ -1823,416 +1823,416 @@ public class HeaderReader {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac HeaderReader.java
 java HeaderReader
 ```
 
-`HttpClient` có thể reuse network connections nhưng **không tự tạo persistent HTTP response cache** chỉ vì chúng ta dùng cùng một instance. Vì vậy mỗi `send` trong demo vẫn tạo HTTP request; một `Date` mới từ origin không chứng minh response caching.
+`HttpClient` may reuse network connections, yet **does not automatically provide a persistent HTTP response cache** merely by reusing one instance. Therefore, every `send` in the demo triggers an HTTP request; a new `Date` from the origin does not prove anything about response caching.
 
-### 16.5. Muốn quan sát Age trong một cache thật
+### 16.5. Observing `Age` in a Real Cache
 
-Một quy trình staging phù hợp:
+A solid staging workflow:
 
-1. Dựng/đặt một **HTTP caching proxy** trước origin lab ở môi trường bạn được phép quản trị.
-2. Bảo đảm proxy tuân Cache-Control, `Vary`, method/status và authorization constraints.
-3. Gửi GET public nhiều lần trong freshness window.
-4. Dùng cache logs/`Cache-Status` và `Age` để xác nhận response stored/reused.
-5. Đợi thời gian trôi; kiểm tra Age tăng và remaining freshness giảm.
-6. Với `/shared`, kiểm tra private/shared lifetime khác nhau và language variants đúng.
-7. Với `/validate`, kiểm tra conditional revalidation mỗi lần reuse.
-8. Với `/no-store`, xác nhận không có shared stored response HIT.
-9. Kiểm tra origin counter/logs: GET nào thực sự tới origin?
-10. Không dùng traffic thật hoặc dữ liệu nhạy cảm để test caching behavior.
+1. Stand up/place an **HTTP caching proxy** in front of the origin lab in an environment you control.
+2. Ensure the proxy obeys `Cache-Control`, `Vary`, method/status, and authorization constraints.
+3. Send public GET requests repeatedly within the freshness window.
+4. Use cache logs/`Cache-Status` and `Age` to confirm the response is stored/reused.
+5. Let time pass; verify `Age` increases and remaining freshness shrinks.
+6. On `/shared`, verify differing private/shared lifetimes and language variants.
+7. On `/validate`, verify conditional revalidation on every reuse.
+8. On `/no-store`, confirm zero shared stored response HITs.
+9. Check origin counters/logs: which GETs actually reached the origin?
+10. Never use production traffic or sensitive data to test caching behavior.
 
-## 17. Case study: Date/Age/Expires sai dẫn tới hậu quả gì?
+## 17. Case Studies: Consequences of Getting `Date`/`Age`/`Expires` Wrong
 
-### 17.1. Browser được CDN giao response có Age lớn hơn private max-age
+### 17.1. Browser Receives CDN Response Whose `Age` Exceeds Private `max-age`
 
-Response `max-age=60, s-maxage=300, Age: 90` từ CDN.
+Response `max-age=60, s-maxage=300, Age: 90` from CDN.
 
-**Phân tích:** Shared cache có thể fresh theo 300 giây, browser stale theo 60. Đừng coi CDN sai chỉ vì browser không có fresh local HIT. Nếu browser muốn dùng cached body, nó cần xử lý validation theo policy.
+**Analysis:** The shared cache is fresh under 300 seconds, while the browser is stale under 60. Do not blame the CDN just because the browser lacks a fresh local HIT. If the browser wants to reuse a cached body, it must validate according to policy.
 
-### 17.2. CDN reset `Age` mỗi khi forward
+### 17.2. CDN Resets `Age` on Every Forward
 
-Upstream shield giữ response 100 giây; edge nhận rồi phát `Age: 0` và xem TTL bắt đầu lại.
+Upstream shield held the response for 100 seconds; edge receives it, emits `Age: 0`, and starts the TTL over.
 
-**Phân tích:** Tuổi response bị đánh giá trẻ hơn thực tế, có thể serve stale như fresh. Cần kiểm tra corrected age và không reset tuổi giữa hops.
+**Analysis:** Response age is underestimated, risking serving stale content as fresh. Check corrected age and never reset age between hops.
 
-### 17.3. Origin clock đi trước 5 phút
+### 17.3. Origin Clock Is 5 Minutes Ahead
 
-Origin phát `Date` ở tương lai. Cache nhìn `response_time−Date` là số âm.
+Origin emits `Date` in the future. Cache sees `response_time − Date` as negative.
 
-**Phân tích:** `apparent_age=max(0, ...)` tránh tuổi âm; corrected_age_value vẫn có thể lớn hơn 0. Fix clock synchronization và xác minh metadata, không làm tuổi âm hay reset Age tùy tiện.
+**Analysis:** `apparent_age = max(0, ...)` prevents negative age; `corrected_age_value` can still be positive. Fix clock synchronization and audit metadata instead of letting age go negative or resetting `Age`.
 
-### 17.4. Expires trong tương lai nhưng max-age ngắn
+### 17.4. Future `Expires`, Yet Short `max-age`
 
-Origin phát `Expires=Date+1h` và `max-age=30`. User thấy nội dung đổi mỗi phút.
+Origin sends `Expires=Date+1h` and `max-age=30`. Users see content changing every minute.
 
-**Phân tích:** `max-age` ưu tiên, lifetime 30 giây. Expires không biến nó thành một giờ fresh.
+**Analysis:** `max-age` takes precedence with a 30-second lifetime. `Expires` does not turn it into a one-hour fresh window.
 
-### 17.5. Shared s-maxage ngắn hơn private max-age
+### 17.5. Shared `s-maxage` Shorter Than Private `max-age`
 
-Response `max-age=300, s-maxage=30`; Age 45.
+Response `max-age=300, s-maxage=30`; `Age: 45`.
 
-**Phân tích:** Browser có thể còn fresh theo 300, shared cache stale theo 30 và phải xử lý revalidation theo `s-maxage` restriction. Không giả định CDN luôn TTL dài hơn browser.
+**Analysis:** Browsers may stay fresh under 300, while shared caches are stale under 30 and must handle revalidation per `s-maxage` restrictions. Never assume CDNs always have a longer TTL than browsers.
 
-### 17.6. Expires đã qua nhưng cache vẫn giữ body
+### 17.6. Past `Expires`, Yet Cache Keeps the Body
 
-Cache giữ entry có `Expires` trước `Date`.
+Cache retains an entry whose `Expires` precedes `Date`.
 
-**Phân tích:** Storage retention khác freshness; stored entry có thể stale, hữu ích cho conditional revalidation nếu được phép. Không tự kết luận cache đã vi phạm `no-store`.
+**Analysis:** Storage retention differs from freshness; stored entries can sit stale, useful for conditional revalidation if permitted. Never assume the cache violated `no-store`.
 
-### 17.7. Response thiếu Age và browser đo TTFB 10 ms
+### 17.7. Missing `Age` and 10 ms Browser TTFB
 
-Developer kết luận “origin nhanh 10 ms, không CDN”.
+A developer concludes "the origin took 10 ms, no CDN involved."
 
-**Phân tích:** Không có Age không chứng minh MISS; TTFB thấp có thể do network/path/connection reuse. Cần cache logs và origin correlation.
+**Analysis:** Missing `Age` does not prove a MISS; low TTFB can come from network proximity/path/connection reuse. Check cache logs and origin correlation.
 
-### 17.8. `Age: 0` nhưng vendor cache báo HIT
+### 17.8. `Age: 0` Yet Vendor Cache Logs HIT
 
-CDN vừa cache asset, request sau trả Age 0 do tuổi dưới một giây.
+CDN just cached the asset; the next request gets `Age: 0` because age is under one second.
 
-**Phân tích:** Có thể hợp lệ; Age hiển thị theo giây/rounding. Không dùng một con số Age=0 để phủ nhận cache logs.
+**Analysis:** Completely valid; `Age` is reported in integer/rounded seconds. Do not use `Age=0` alone to contradict cache logs.
 
-### 17.9. Origin phát Expires không hợp lệ
+### 17.9. Origin Emits Invalid `Expires`
 
 `Expires: next week`.
 
-**Phân tích:** Không phải HTTP-date. Cache không được tự diễn giải ngôn ngữ tự nhiên rồi tăng TTL; sửa server/formatter để phát HTTP-date hợp lệ.
+**Analysis:** Not an HTTP-date. Caches must not parse natural language into a TTL; fix the server/formatter to output a valid HTTP-date.
 
-### 17.10. Expires quá xa trên URL static không versioned
+### 17.10. Far-Future `Expires` on Unversioned Static URL
 
-`/assets/app.js` có TTL một năm nhưng deploy ghi bytes mới tại cùng URL.
+`/assets/app.js` has a one-year TTL, yet deployment overwrites new bytes at the same URL.
 
-**Phân tích:** Browser có thể dùng bản cũ rất lâu. Dùng **content-hashed URL** và thay references khi bytes đổi; CDN purge không xóa local browser entries đã fresh.
+**Analysis:** Browsers may keep using the stale version for a long time. Use **content-hashed URLs** and update references when bytes change; CDN purges do not delete fresh local browser entries.
 
-### 17.11. Cached 404 che resource vừa tạo
+### 17.11. Cached `404` Masks Newly Created Resource
 
-Một `404` có `Expires=Date+5min`. Job tạo file sau 30 giây nhưng browser vẫn thấy cached 404.
+A `404` has `Expires=Date+5min`. A job creates the file 30 seconds later, yet the browser still sees cached `404`.
 
-**Phân tích:** Negative caching có thể hợp lệ nhưng gây lỗi UX. Thiết kế freshness, status endpoint, validation/invalidation cho workflow.
+**Analysis:** Negative caching may follow protocol rules yet hurt UX. Design freshness, status endpoints, and validation/invalidation around the workflow.
 
-### 17.12. Cached 308 giữ Location cũ sau rollback
+### 17.12. Cached `308` Keeps Old `Location` After Rollback
 
-Một permanent redirect có Expires dài. Team đổi đích nhưng cache chưa stale.
+A permanent redirect has a long `Expires`. The team changes the target, yet caches have not gone stale.
 
-**Phân tích:** Redirect response có caching semantics. Xem TTL/Date/Age, purge/rollback plan, và nhớ client follow Location bằng **request mới**.
+**Analysis:** Redirect responses obey caching semantics. Check TTL/`Date`/`Age`, prepare purge/rollback plans, and remember clients follow `Location` with **a new request**.
 
-### 17.13. `Date` mới nhưng JSON cũ do Redis
+### 17.13. Fresh `Date`, Yet Stale JSON from Redis
 
-HTTP response được tạo hôm nay với `Age: 0` nhưng body từ Redis chưa invalidated.
+HTTP response generated today with `Age: 0`, yet the body came from uninvalidated Redis.
 
-**Phân tích:** HTTP freshness không đồng nghĩa dữ liệu nguồn hiện hành. Debug Redis/application cache, replica lag và transaction/business consistency.
+**Analysis:** HTTP freshness does not guarantee fresh business data. Debug Redis/application caches, replica lag, and transaction/business consistency.
 
-### 17.14. Cache cộng cả Age và now−Date
+### 17.14. Cache Sums `Age` and `now − Date`
 
-Đang có `Age=90`, `now−Date=90`; cache tính current age thành 180 giây.
+With `Age=90` and `now − Date=90`, the cache calculates `current_age` as 180 seconds.
 
-**Phân tích:** Có thể đếm trùng tuổi. Dùng corrected_initial_age là **max** của apparent_age và corrected_age_value, rồi cộng resident_time.
+**Analysis:** This can double-count age. Use `corrected_initial_age` as the **max** of `apparent_age` and `corrected_age_value`, then add `resident_time`.
 
-### 17.15. Cache lấy Date trong tương lai làm tuổi âm
+### 17.15. Cache Uses Future `Date` as Negative Age
 
-Origin Date vượt current local clock; cache giữ current_age = −120 giây rồi cho response fresh thêm 120 giây.
+Origin `Date` is ahead of local clock; the cache records `current_age = -120` seconds and treats the response as fresh for 120 extra seconds.
 
-**Phân tích:** Age không được âm; apparent_age dùng max(0,...). Cần corrected age và clock hygiene.
+**Analysis:** Age must never be negative; `apparent_age` uses `max(0, ...)`. Apply corrected age and clock hygiene.
 
-### 17.16. `304` làm CDN reset TTL sai
+### 17.16. `304` Causes CDN to Reset TTL Wrongly
 
-Origin trả `304` nhưng CDN vứt metadata Age/Date hoặc update sai stored headers, khiến entry trông quá mới.
+Origin returns `304`, yet the CDN discards `Age`/`Date` metadata or updates stored headers improperly, making the entry appear artificially brand-new.
 
-**Phân tích:** `304` metadata update phải theo HTTP rules và cache phải tính age đúng sau validation. Không reset tùy tiện vì có một response 304.
+**Analysis:** `304` metadata updates must follow HTTP rules and the cache must recompute age properly post-validation. Never reset unconditionally just because a `304` arrived.
 
-### 17.17. `304` cho tiếng Việt dùng cho body tiếng Anh
+### 17.17. `304` for Vietnamese Applied to English Body
 
-Origin phát `Vary: Accept-Language`; CDN chọn sai stored variant rồi dùng validator của en để xác nhận vi.
+Origin emits `Vary: Accept-Language`; CDN picks the wrong stored variant and uses the English validator to validate Vietnamese.
 
-**Phân tích:** Matching key/`Vary`/selected representation phải đúng trước khi xét freshness hay 304. Không có một Age hợp lệ nào sửa được việc chọn sai body.
+**Analysis:** Cache key/`Vary`/selected representation matching must be right before evaluating freshness or `304`. No valid `Age` can fix selecting the wrong body.
 
-### 17.18. `max-age=0` bị hiểu là no-store
+### 17.18. `max-age=0` Misread as `no-store`
 
-Response `Cache-Control: max-age=0` có ETag. Developer tuyên bố browser không thể lưu.
+Response `Cache-Control: max-age=0` includes an `ETag`. A developer claims the browser cannot store it.
 
-**Phân tích:** `max-age=0` làm response thường stale khi reuse, nhưng vẫn có thể **store** và revalidate. `no-store` mới cấm HTTP cache lưu.
+**Analysis:** `max-age=0` typically makes the response immediately stale for reuse, yet it can still be **stored** and revalidated. `no-store` is what forbids HTTP caches from storing.
 
-### 17.19. `no-cache` nhưng Expires cách một giờ
+### 17.19. `no-cache` with `Expires` One Hour Ahead
 
-Response `no-cache`, `Expires=Date+1h`. Một proxy chọn Expires để fresh HIT không validation.
+Response `no-cache`, `Expires=Date+1h`. A proxy looks at `Expires` and serves a fresh HIT without validating.
 
-**Phân tích:** Sai. `no-cache` buộc successful validation trước reuse dù freshness lifetime khác còn dương.
+**Analysis:** Wrong. `no-cache` mandates successful validation before reuse even when another freshness lifetime remains positive.
 
-### 17.20. Must-revalidate stale và origin lỗi
+### 17.20. Stale `must-revalidate` When Origin Errors
 
-Response max-age 60 đã 120 giây tuổi, có must-revalidate; origin mất kết nối.
+Response `max-age=60` is 120 seconds old with `must-revalidate`; origin loses connectivity.
 
-**Phân tích:** Không được dùng stale body chưa validated. Lỗi phù hợp thay vì `200` cached body, kể cả client có gửi max-stale.
+**Analysis:** Never serve the unvalidated stale body. Return an appropriate error instead of a cached `200`, even if the client sent `max-stale`.
 
-### 17.21. Cached response mang token nhưng TTL được tính đúng
+### 17.21. Cached Response Leaks Token Despite Accurate TTL Calculation
 
-Shared CDN có `Age=10`, `s-maxage=300` và body theo user A; CDN trả cho B do cache key sai.
+Shared CDN has `Age=10`, `s-maxage=300`, and user A's body; CDN returns it to B due to a flawed cache key.
 
-**Phân tích:** Đây là **cross-user cache leak**. Freshness calculation chính xác không thay authentication; bypass/purge và điều tra, thiết kế `private/no-store`, keys/authorization đúng.
+**Analysis:** This is a **cross-user cache leak**. Accurate freshness math cannot replace authentication; bypass/purge, investigate, and configure `private`/`no-store`, keys, and authorization properly.
 
-### 17.22. Có `Set-Cookie` nên team mặc định không cache
+### 17.22. Assuming `Set-Cookie` Prevents Caching by Default
 
-Origin phát public page kèm `Set-Cookie`. Team dựa vào default của một CDN để chắc chắn mọi shared caches không lưu.
+Origin serves a public page with `Set-Cookie`. The team relies on one CDN's default behavior to guarantee no shared cache ever stores it.
 
-**Phân tích:** HTTP không cấm phổ quát chỉ vì `Set-Cookie`; vendor defaults khác nhau. Nếu session/body nhạy cảm, dùng explicit response policy và kiểm chứng edge behavior.
+**Analysis:** HTTP has no universal prohibition triggered solely by `Set-Cookie`; vendor defaults vary. If session/body data is sensitive, use explicit response policies and test actual edge behavior.
 
-### 17.23. CDN shield fresh, browser stale
+### 17.23. CDN Shield Fresh, Browser Stale
 
-Shield có `s-maxage=600`, browser nhận `Age=90` với `max-age=60`.
+Shield has `s-maxage=600`, while browser receives `Age=90` with `max-age=60`.
 
-**Phân tích:** Browser cần validation, nhưng upstream shield có thể đáp conditional request theo HTTP rules mà **không chạm origin cuối**. Đo theo hop.
+**Analysis:** Browser needs validation, yet the upstream shield can answer the conditional request under HTTP rules **without hitting the origin**. Measure per hop.
 
-### 17.24. Tốc độ HTTP/3 bị nhầm với cached response
+### 17.24. HTTP/3 Speed Mistaken for a Cached Response
 
-Client dùng QUIC/HTTP/3, TTFB thấp; đội vận hành cho rằng Age phải bằng 0 và có CDN HIT.
+Client uses QUIC/HTTP/3 with low TTFB; operations claims `Age` must be 0 and it was a CDN HIT.
 
-**Phân tích:** Transport latency và response age độc lập. HTTP/3 không đổi nghĩa `Date`/`Age`/`Expires`; xem metrics đúng tầng.
+**Analysis:** Transport latency and response age are independent. HTTP/3 does not change `Date`/`Age`/`Expires` semantics; check telemetry at the right layer.
 
-### 17.25. Browser chuyển tài khoản nhưng giữ private cache
+### 17.25. Browser Switches Accounts While Keeping Private Cache
 
-User A logout, user B đăng nhập cùng browser profile. `Cache-Control: private, max-age=300` cho profile.
+User A logs out, user B logs into the same browser profile. Profile endpoint had `Cache-Control: private, max-age=300`.
 
-**Phân tích:** `private` ngăn shared storage nhưng không xóa browser/app state khi logout. Identity transition phải được xử lý; dữ liệu nhạy cảm thường cần `no-store`, session state clearing và authorization đúng.
+**Analysis:** `private` blocks shared storage yet does not wipe browser/app state upon logout. Identity transitions must be handled explicitly; sensitive data typically needs `no-store`, session clearing, and proper authorization.
 
-### 17.26. Chỉ tối ưu hit ratio bằng cách tăng Expires
+### 17.26. Optimizing Hit Ratio Only by Increasing `Expires`
 
-Product tăng `Expires` từ 5 phút lên một ngày, dù giá sản phẩm thay đổi thường xuyên.
+Product extends `Expires` from 5 minutes to one day even though product prices change frequently.
 
-**Phân tích:** Có thể tăng HIT nhưng làm business stale kéo dài. Xác định stale tolerance, invalidation, validator strategy và kiểm tra giá tại checkout. Hit ratio không là mục tiêu duy nhất.
+**Analysis:** This boosts HITs while creating prolonged business staleness. Define stale tolerance, invalidation, validator strategy, and verify prices at checkout. Hit ratio is never the sole objective.
 
-## 18. Câu hỏi tự kiểm tra và lời giải
+## 18. Self-Check Questions and Answers
 
-### Câu 1. `Date` trong HTTP response có nghĩa database row được cập nhật lúc đó?
+### Question 1. Does `Date` in an HTTP response mean the database row was updated at that time?
 
-**Không.** `Date` gắn với HTTP message, không trực tiếp là thời điểm cập nhật dữ liệu nguồn.
+**No.** `Date` belongs to the HTTP message, not directly to when the underlying source data was updated.
 
-### Câu 2. `Age: 90` là 90 milliseconds hay 90 seconds?
+### Question 2. Is `Age: 90` 90 milliseconds or 90 seconds?
 
-**90 giây.** `Age` là một duration ở đơn vị giây.
+**90 seconds.** `Age` is a duration in seconds.
 
-### Câu 3. `Expires` chứa một TTL tính theo giây hay một mốc HTTP-date?
+### Question 3. Does `Expires` hold a TTL in seconds or an HTTP-date timestamp?
 
-**HTTP-date tuyệt đối.** Nếu áp dụng, lifetime thường được tính bằng `max(0, Expires−Date)`.
+**An absolute HTTP-date.** When applicable, lifetime is typically calculated as `max(0, Expires − Date)`.
 
-### Câu 4. Nếu `Date=09:00`, `Expires=09:05`, lifetime từ Expires là bao nhiêu?
+### Question 4. If `Date=09:00` and `Expires=09:05`, what is the lifetime from `Expires`?
 
-300 giây (5 phút), nếu Expires hợp lệ và không có applicable directive ưu tiên.
+300 seconds (5 minutes), assuming `Expires` is valid and no higher-priority directive applies.
 
-### Câu 5. `Date=09:00`, `Expires=08:59`; cache có bắt buộc xóa stored body ngay?
+### Question 5. If `Date=09:00` and `Expires=08:59`, must the cache delete the stored body right away?
 
-**Không.** Lifetime từ Expires bằng 0, entry stale. Nó vẫn có thể được lưu cho validation nếu storage eligibility cho phép.
+**No.** Lifetime from `Expires` is 0, making the entry stale. It can still be stored for revalidation if storage eligibility allows.
 
-### Câu 6. Response có cả `max-age=60` và `Expires=Date+600`; cái nào ưu tiên?
+### Question 6. A response has both `max-age=60` and `Expires=Date+600`; which takes precedence?
 
-`max-age=60` khi áp dụng, nên lifetime 60 giây, không phải 600.
+`max-age=60` when applicable, giving a 60-second lifetime rather than 600.
 
-### Câu 7. Shared cache có `s-maxage=300`, `max-age=60`; dùng cái nào?
+### Question 7. A shared cache sees `s-maxage=300` and `max-age=60`; which does it use?
 
-Shared cache dùng `s-maxage=300` khi hợp lệ/applicable; browser/private cache dùng `max-age=60`.
+The shared cache uses `s-maxage=300` when valid/applicable; browser/private caches use `max-age=60`.
 
-### Câu 8. `Age: 90` và `max-age=60`, response fresh ở browser không?
+### Question 8. With `Age: 90` and `max-age=60`, is the response fresh at the browser?
 
-**Không** theo freshness về tuổi; current age thường ít nhất khoảng 90 giây và đã vượt 60.
+**No** by age freshness; current age is typically at least ~90 seconds, already exceeding 60.
 
-### Câu 9. Có `Age: 0` thì chắc chắn request là MISS từ origin?
+### Question 9. If `Age: 0` is present, is the request guaranteed to be a MISS from the origin?
 
-**Không.** Entry có thể vừa được lưu hoặc tuổi được báo theo độ phân giải giây. Cần cache telemetry.
+**No.** The entry may have just been stored or its age rounded to whole-second resolution. Cache telemetry is needed.
 
-### Câu 10. Không có `Age` chắc chắn không có proxy/CDN?
+### Question 10. If `Age` is absent, is it certain no proxy/CDN exists?
 
-**Không.** Header absent không là chứng cứ tuyệt đối cho cache path.
+**No.** Absence of the header is not conclusive evidence about the cache path.
 
-### Câu 11. Công thức corrected_initial_age là cộng apparent_age với corrected_age_value?
+### Question 11. Is `corrected_initial_age` calculated by summing `apparent_age` and `corrected_age_value`?
 
-**Không.** Lấy **`max(apparent_age, corrected_age_value)`**, sau đó cộng resident_time để tính current_age.
+**No.** Take **`max(apparent_age, corrected_age_value)`**, then add `resident_time` to obtain `current_age`.
 
-### Câu 12. Tại sao cần `response_delay`?
+### Question 12. Why is `response_delay` needed?
 
-Response có thể mất thời gian truyền từ upstream; `corrected_age_value=Age+response_delay` tránh đánh giá response quá trẻ.
+The response can spend time in transit from upstream; `corrected_age_value = Age + response_delay` prevents underestimating response age.
 
-### Câu 13. `Date` nằm trong tương lai, `apparent_age` có thể âm không?
+### Question 13. If `Date` lies in the future, can `apparent_age` be negative?
 
-**Không theo công thức.** Dùng `max(0, response_time−date_value)`.
+**Not under the formula.** Use `max(0, response_time − date_value)`.
 
-### Câu 14. Khi nào response stale theo công thức về tuổi?
+### Question 14. When is a response stale under the age formula?
 
-Khi `current_age >= freshness_lifetime`.
+When `current_age >= freshness_lifetime`.
 
-### Câu 15. Nếu lifetime 120 s, current age 100 s, remaining freshness là bao nhiêu?
+### Question 15. If lifetime is 120 s and current age is 100 s, what is remaining freshness?
 
-20 giây, trước khi xét những request directives và constraints khác.
+20 seconds, before considering request directives and other constraints.
 
-### Câu 16. Response có `no-cache` và Expires ở tương lai, có thể fresh HIT bỏ validation không?
+### Question 16. If a response has `no-cache` and a future `Expires`, can it be served as a fresh HIT without validation?
 
-**Không.** `no-cache` yêu cầu successful validation trước reuse, dù lifetime từ Expires còn dương.
+**No.** `no-cache` mandates successful validation before reuse, even when the lifetime from `Expires` remains positive.
 
-### Câu 17. Response có `no-store` và Age thấp, cache được lưu không?
+### Question 17. If a response has `no-store` and low `Age`, may a cache store it?
 
-**Không.** `no-store` cấm HTTP cache lưu; tuổi nhỏ không override storage prohibition.
+**No.** `no-store` forbids HTTP caches from storing; low age never overrides a storage prohibition.
 
-### Câu 18. `must-revalidate` có buộc validation khi response còn fresh không?
+### Question 18. Does `must-revalidate` force validation while the response is still fresh?
 
-**Không tự nó.** Nó cấm reuse khi stale trước successful validation. Request `no-cache` hoặc rule khác có thể buộc validation khi fresh.
+**Not by itself.** It forbids reusing a stale response without successful validation. Request `no-cache` or another rule can still force validation while fresh.
 
-### Câu 19. Request `max-stale=60` có override response `must-revalidate`?
+### Question 19. Does request `max-stale=60` override response `must-revalidate`?
 
-**Không.** Request stale tolerance không vượt explicit stale prohibition.
+**No.** Client stale tolerance does not override explicit stale prohibitions.
 
-### Câu 20. `ETag` có tự đặt freshness lifetime 60 giây không?
+### Question 20. Does `ETag` automatically set a 60-second freshness lifetime?
 
-**Không.** ETag là representation validator, không là TTL.
+**No.** `ETag` is a representation validator, not a TTL.
 
-### Câu 21. `304 Not Modified` có JSON body mới không?
+### Question 21. Does `304 Not Modified` carry a new JSON body?
 
-**Không.** Cache phải có stored body matching và cập nhật metadata đúng rồi mới dùng.
+**No.** The cache must hold a matching stored body and update metadata properly before using it.
 
-### Câu 22. Browser nhận `200` nhưng origin log `304` có mâu thuẫn?
+### Question 22. The browser sees `200` while origin logs show `304` — is that a contradiction?
 
-**Không.** CDN có thể nhận 304 từ origin rồi trả stored body 200 xuống browser; hai exchanges khác nhau.
+**No.** A CDN can receive `304` from the origin and return the `200` stored body to the browser; they are two separate exchanges.
 
-### Câu 23. `Expires: tomorrow` có hợp lệ không?
+### Question 23. Is `Expires: tomorrow` valid?
 
-**Không.** Không phải HTTP-date. Invalid Expires không được diễn giải bằng cảm tính thành một TTL dương.
+**No.** It is not an HTTP-date. An invalid `Expires` must not be interpreted intuitively as a positive TTL.
 
-### Câu 24. `Expires` vắng mặt nghĩa response không cacheable?
+### Question 24. Does missing `Expires` mean the response is uncacheable?
 
-**Không.** Có thể có `max-age`/`s-maxage` hoặc heuristic freshness trong các trường hợp được phép, và storage còn phụ thuộc những conditions khác.
+**No.** It may use `max-age`/`s-maxage` or heuristic freshness where permitted, while storage still depends on other conditions.
 
-### Câu 25. Một response fresh về tuổi có thể vẫn không reuse được?
+### Question 25. Can a response that is fresh by age still be unusable for reuse?
 
-**Có.** `Vary` không matching, `no-cache`, request `no-cache`, `Authorization` scope hoặc `no-store` đều có thể ngăn reuse.
+**Yes.** `Vary` mismatch, `no-cache`, request `no-cache`, `Authorization` scope, or `no-store` can all prevent reuse.
 
-### Câu 26. Browser nhận Age 90 với max-age 60, CDN nhận Age 90 với s-maxage 300 — kết quả?
+### Question 26. Browser receives `Age: 90` with `max-age=60`, CDN sees `Age: 90` with `s-maxage=300` — outcome?
 
-Browser stale; CDN có thể fresh về tuổi nếu shared caching và những điều kiện khác cho phép.
+Browser is stale; CDN can stay fresh by age if shared caching and other conditions permit.
 
-### Câu 27. Vì sao không dùng `now−Date` làm toàn bộ current age trong một multi-hop CDN?
+### Question 27. Why not use `now − Date` as the entire `current_age` in a multi-hop CDN?
 
-Vì `Age` từ upstream, network delay và cache resident time có thể phản ánh tuổi khác; HTTP age algorithm dùng nhiều nguồn rồi lấy corrected age phù hợp.
+Because upstream `Age`, network delay, and cache resident time can indicate a different age; the HTTP age algorithm combines multiple signals to take a safe corrected age.
 
-### Câu 28. `Date` mới có đảm bảo giá sản phẩm được lấy từ dữ liệu vừa cập nhật?
+### Question 28. Does a fresh `Date` guarantee product prices come from newly updated data?
 
-**Không.** Origin có thể tạo response mới từ Redis/replica/application cache stale.
+**No.** The origin could be building a new response from stale Redis, replicas, or application caches.
 
-### Câu 29. HTTP/3 có đổi cách tính `Age` không?
+### Question 29. Does HTTP/3 change how `Age` is calculated?
 
-**Không.** Date/Age/Expires giữ HTTP semantics dù QUIC/HTTP/3 transport khác.
+**No.** `Date`/`Age`/`Expires` keep their HTTP semantics regardless of QUIC/HTTP/3 transport.
 
-### Câu 30. Vì sao phải tách `fresh HIT` và `revalidated 304`?
+### Question 30. Why separate `fresh HIT` from `revalidated 304`?
 
-Fresh HIT có thể bỏ upstream exchange hoàn toàn; `304` revalidation vẫn tạo request/response upstream nhưng tiết kiệm body bytes. Hai tối ưu có cost profile khác.
+A fresh HIT can avoid any upstream exchange completely; a `304` revalidation still incurs an upstream request/response round-trip while saving body bytes. Both optimizations have different cost profiles.
 
-## 19. Checklist triển khai, kiểm thử và chẩn đoán
+## 19. Implementation, Testing, and Diagnostic Checklists
 
-### 19.1. Trước khi phát `Date` và `Expires`
+### 19.1. Before Emitting `Date` and `Expires`
 
-1. **Clock:** origin dùng thời gian chính xác/đồng bộ? Time zone được chuyển thành HTTP-date/GMT đúng chưa?
-2. **HTTP-date format:** sử dụng formatter chuẩn, không dùng một chuỗi ngày tháng locale tùy ý?
-3. **Date semantics:** Date là thời điểm message, không phải DB updated_at?
-4. **Expires policy:** tính theo business tolerance, không tăng theo mục tiêu hit ratio đơn thuần?
-5. **Relative lifetime:** có `max-age`/`s-maxage` được ưu tiên hơn không?
-6. **Invalid date:** server có thể phát `Expires: 0` hoặc chuỗi invalid do legacy code không?
-7. **Public vs private:** response chứa user/tenant data không? Shared storage có được phép?
-8. **Validators:** ETag/Last-Modified thay khi selected representation thay không?
-9. **Release/invalidation:** URL versioning hoặc purge có được chuẩn bị cho TTL dài?
-10. **Testing:** so actual response headers với những mốc thời gian dự kiến ở origin/staging.
+1. **Clock:** Is the origin using accurate/synchronized time? Are time zones converted properly to HTTP-date/GMT?
+2. **HTTP-date format:** Are you using a standard formatter rather than an arbitrary locale date string?
+3. **Date semantics:** Does `Date` reflect message origination time rather than DB `updated_at`?
+4. **Expires policy:** Is it derived from business tolerance rather than solely chasing hit ratio?
+5. **Relative lifetime:** Do higher-priority `max-age`/`s-maxage` directives exist?
+6. **Invalid dates:** Could legacy code emit `Expires: 0` or invalid strings?
+7. **Public vs. private:** Does the response hold user/tenant data? Is shared storage permitted?
+8. **Validators:** Do `ETag`/`Last-Modified` change whenever the selected representation changes?
+9. **Release/invalidation:** Are URL versioning or purges ready for long TTLs?
+10. **Testing:** Have actual response headers been verified against expected timestamps on origin/staging?
 
-### 19.2. Khi xây HTTP caching layer
+### 19.2. When Building an HTTP Caching Layer
 
-1. Parse `Date` và `Expires` bằng thư viện HTTP-date phù hợp, giữ UTC/epoch timestamps.
-2. Dùng response `Age` ở đơn vị giây; không diễn giải là milliseconds.
-3. Lưu `request_time`/`response_time` chính xác tại cache đang xét.
-4. Tính apparent_age, response_delay, corrected_age_value, corrected_initial_age và resident_time.
-5. Tính `current_age`, không reset về 0 khi nhận từ một upstream cache.
-6. Chọn lifetime theo shared `s-maxage` → `max-age` → `Expires` → heuristic khi được phép.
-7. Nếu Expires invalid, không tự tạo positive heuristic freshness bằng cách bỏ qua trường ấy.
-8. Dùng điều kiện fresh `current_age < freshness_lifetime`.
-9. Áp thêm `Cache-Control: no-cache`, `must-revalidate`, `no-store`, request directives và stale rules.
-10. Kiểm tra method + target URI + `Vary` trước khi reuse một stored entry.
-11. Đảm bảo `Authorization`/tenant/session scope và cache key không gây leak.
-12. Khi trả stored response, cập nhật `Age` theo HTTP rules cho đúng tuổi.
-13. Khi nhận 304, merge metadata vào đúng stored representation và tính lại freshness/age.
-14. Xử lý weak/strong ETag, Last-Modified, 206/Range và HEAD đúng protocol.
-15. Đo clock skew, round-off/precision và invalid/tương lai Date.
-16. Có test đầy đủ origin clock lệch, nhiều caches và revalidation errors.
-17. Không xây một shared cache production chỉ với `Map<URL, Response>` mà bỏ qua rules.
+1. Parse `Date` and `Expires` using a proper HTTP-date library, preserving UTC/epoch timestamps.
+2. Read response `Age` in seconds; never interpret it as milliseconds.
+3. Record accurate `request_time`/`response_time` at the cache under consideration.
+4. Compute `apparent_age`, `response_delay`, `corrected_age_value`, `corrected_initial_age`, and `resident_time`.
+5. Compute `current_age` without resetting to 0 upon receipt from an upstream cache.
+6. Select lifetime by shared `s-maxage` → `max-age` → `Expires` → heuristic when permitted.
+7. If `Expires` is invalid, never fabricate positive heuristic freshness by ignoring the field.
+8. Check freshness with `current_age < freshness_lifetime`.
+9. Enforce `Cache-Control: no-cache`, `must-revalidate`, `no-store`, request directives, and stale rules.
+10. Check method + target URI + `Vary` before reusing any stored entry.
+11. Ensure `Authorization`/tenant/session scope and cache keys never leak data.
+12. When returning a stored response, emit an updated `Age` reflecting accurate age per HTTP rules.
+13. Upon receiving `304`, merge metadata into the exact stored representation and recalculate freshness/age.
+14. Handle weak/strong ETags, `Last-Modified`, `206`/Range, and `HEAD` per protocol.
+15. Measure clock skew, rounding/precision, and invalid/future `Date` values.
+16. Test skewed origin clocks, chained caches, and revalidation errors thoroughly.
+17. Never build a production shared cache as a naive `Map<URL, Response>` bypassing protocol rules.
 
-### 19.3. Khi điều tra một response bị cho là stale sai
+### 19.3. When Investigating a Suspected Stale Response Bug
 
-1. Xác nhận chính xác **cache tier** nào đang trả response (browser, edge, shield, proxy).
-2. Ghi response policy được **stored từ trước**, không chỉ policy mới ở origin.
-3. Ghi `Date`, `Age`, `Expires`, `max-age`, `s-maxage`.
-4. Ghi request `Cache-Control`, `If-None-Match` và `Vary` context.
-5. Tính `freshness_lifetime` cho **tier hiện tại**.
-6. Tính `current_age` có upstream Age và residence time.
-7. Xác định fresh/stale về tuổi, rồi áp các reuse restrictions.
-8. Nếu 304, xác định stored body/ETag matching và metadata update.
-9. Nếu origin 503/timeout, xác định có `must-revalidate`/`no-cache` cấm stale reuse không.
-10. Nếu browser local HIT, không coi nó giống CDN HIT.
-11. Nếu status 200 nhưng data cũ, kiểm tra application/Redis/DB freshness.
-12. Nếu data theo user bị shared-cache, **ưu tiên bảo mật, bypass/purge và điều tra ảnh hưởng**.
+1. Pinpoint the exact **cache tier** returning the response (browser, edge, shield, proxy).
+2. Capture the **previously stored** response policy, not just the latest origin policy.
+3. Record `Date`, `Age`, `Expires`, `max-age`, and `s-maxage`.
+4. Record request `Cache-Control`, `If-None-Match`, and `Vary` context.
+5. Compute `freshness_lifetime` for the **current tier**.
+6. Compute `current_age` including upstream `Age` and resident time.
+7. Determine fresh/stale by age, then apply reuse restrictions.
+8. If `304`, check matching stored body/ETag and metadata update behavior.
+9. If origin returns `503`/timeout, check whether `must-revalidate`/`no-cache` forbids stale reuse.
+10. If it was a browser local HIT, do not confuse it with a CDN HIT.
+11. If status `200` still holds old data, inspect application/Redis/DB freshness.
+12. If user-specific data was shared-cached, **prioritize security: bypass/purge and investigate impact**.
 
-### 19.4. Staging test matrix
+### 19.4. Staging Test Matrix
 
-| Test | Input giả lập | Điều cần kiểm chứng |
+| Test | Simulated Input | What to Verify |
 | --- | --- | --- |
-| Fresh Expires | Date 09:00, Expires 09:02, Age 30 | Lifetime 120, có thể fresh |
+| Fresh Expires | Date 09:00, Expires 09:02, Age 30 | Lifetime 120, potentially fresh |
 | Stale Expires | Date 09:00, Expires 09:02, Age 150 | Stale |
 | Max-age override | Date 09:00, Expires 10:00, max-age 30 | Lifetime 30 |
 | Shared override | max-age 30, s-maxage 180, Age 90 | Private stale, shared fresh |
-| Future Date | Date > response_time | apparent_age không âm |
-| Upstream age lớn | Age > response_time−Date | Corrected initial dùng Age+delay |
-| Network delay | response_delay 0.5 s | Corrected age không bỏ delay |
-| Invalid Expires | Expires không phải HTTP-date | Không fresh dương nhờ invalid date |
+| Future Date | Date > response_time | Non-negative `apparent_age` |
+| Large upstream age | Age > response_time − Date | `corrected_initial_age` uses `Age + delay` |
+| Network delay | `response_delay` 0.5 s | Corrected age accounts for delay |
+| Invalid Expires | Expires not an HTTP-date | No positive freshness from invalid date |
 | Negative Expires | Expires < Date | Lifetime 0 |
-| Response no-cache | max-age 3600, no-cache | Phải validation trước reuse |
-| Response no-store | Expires future, no-store | Không store |
-| Request no-cache | Stored entry còn fresh | Vẫn phải validate trước reuse |
-| Request min-fresh | Remaining 10s, min-fresh 30 | Không coi entry thỏa request |
-| Request max-stale | Stale 20s, không prohibition | Có thể stale nếu rules cho |
-| Must-revalidate | Stale, origin timeout | Không serve stale bị cấm |
-| 304 update | Stored entry + matching validator | Metadata update đúng body |
-| Vary mismatch | vi vs en | Không trả sai variant |
-| Auth scopes | User A vs user B | Không cross-user response reuse |
-| HTTP/3 | Cùng response qua h3 | Semantics unchanged |
-| Cached 404 | Tài nguyên mới được tạo | Negative cache policy đúng |
+| Response no-cache | max-age 3600, no-cache | Must validate before reuse |
+| Response no-store | Future Expires, no-store | Must not store |
+| Request no-cache | Stored entry still fresh | Must still validate before reuse |
+| Request min-fresh | 10 s remaining, min-fresh 30 | Entry does not satisfy request |
+| Request max-stale | Stale 20 s, no prohibition | May serve stale if rules allow |
+| Must-revalidate | Stale, origin timeout | Must not serve prohibited stale |
+| 304 update | Stored entry + matching validator | Metadata updates exact body |
+| Vary mismatch | vi vs. en | Never serve wrong variant |
+| Auth scopes | User A vs. user B | Zero cross-user response reuse |
+| HTTP/3 | Same response over h3 | Semantics unchanged |
+| Cached 404 | Resource newly created | Proper negative cache policy |
 
-### 19.5. Policy quick reference
+### 19.5. Policy Quick Reference
 
-| Mục tiêu | Hướng cấu hình | Lưu ý |
+| Goal | Configuration Direction | Note |
 | --- | --- | --- |
-| Public asset có version trong URL | `public, max-age` dài, `immutable` khi phù hợp | Đổi URL nếu bytes đổi |
-| Public content mới trong 1 phút | `public, max-age=60` + validator | Chấp nhận stale-về-nghiệp-vụ trong TTL |
-| Browser ngắn, CDN dài | `max-age=30, s-maxage=300` | Age tích lũy, không reset TTL |
-| TTL theo HTTP-date tuyệt đối | `Date` và `Expires` hợp lệ | Cache-Control ưu tiên nếu có |
-| Muốn verify mỗi lần reuse | `no-cache` + ETag/Last-Modified | Có thể vẫn store body |
-| Không lưu HTTP response | `no-store` | Không loại bỏ logs/app state |
-| Không reuse stale khi origin down | `must-revalidate` sau explicit TTL | Có thể trả lỗi khi validation không thành công |
-| Public content chấp nhận stale-on-error | Stale extensions nhất quán, khi được phép | Không override explicit prohibition |
-| User profile | `private` hoặc `no-store` tùy độ nhạy | Logout/tenant isolation |
-| Cần read-your-writes | Invalidation/validation theo contract | TTL và Date không tự bảo đảm DB mới |
+| Public versioned asset in URL | `public`, long `max-age`, `immutable` when appropriate | Change URL when bytes change |
+| Public content fresh within 1 min | `public, max-age=60` + validator | Accepts business staleness within TTL |
+| Short browser, long CDN | `max-age=30, s-maxage=300` | Age accumulates; TTL does not reset |
+| TTL via absolute HTTP-date | Valid `Date` and `Expires` | `Cache-Control` takes priority if present |
+| Verify on every reuse | `no-cache` + ETag/`Last-Modified` | Body may still be stored |
+| Do not store HTTP response | `no-store` | Does not remove logs/app state |
+| No stale reuse when origin is down | `must-revalidate` after explicit TTL | May return error if validation fails |
+| Public content allowing stale-on-error | Consistent stale extensions when permitted | Never overrides explicit prohibition |
+| User profile | `private` or `no-store` by sensitivity | Logout/tenant isolation |
+| Requires read-your-writes | Contracted invalidation/validation | TTL and `Date` do not guarantee DB freshness |
 
-## 20. Tổng kết: freshness phải dựa trên **tuổi** và **lifetime**, không phải một header đơn lẻ
+## 20. Summary: Freshness Depends on **Age** and **Lifetime**, Never One Header Alone
 
-Ba câu hỏi quan trọng nhất:
+Three critical questions:
 
-1. **`Date` cho biết gì?** Một mốc HTTP-date liên quan lúc message được tạo; đó **không phải** lúc CDN/browser vừa nhận body và cũng không chứng minh database data mới nhất.
-2. **`Age` cho biết gì?** Tuổi ước lượng của response tính bằng **giây**, gồm ảnh hưởng của những cache hops trước. Cache downstream không được coi response đã có tuổi là response mới hoàn toàn.
-3. **`Expires` cho biết gì?** Một deadline tuyệt đối giúp xác định freshness lifetime **khi áp dụng**, không được ưu tiên hơn `s-maxage`/`max-age` phù hợp.
+1. **What does `Date` tell you?** An HTTP-date marking when the message was generated; it is **not** when the CDN/browser just received the body and does not prove database data is latest.
+2. **What does `Age` tell you?** Estimated response age in **seconds**, including time spent in upstream cache hops. Downstream caches must never treat an already-aged response as brand new.
+3. **What does `Expires` tell you?** An absolute deadline establishing freshness lifetime **when applicable**, overridden whenever matching `s-maxage`/`max-age` exist.
 
-Công thức ghi nhớ:
+Reference formulas:
 
 ```text
 freshness_lifetime:
     shared cache + s-maxage → s-maxage
     otherwise max-age      → max-age
     otherwise Expires      → max(0, Expires - Date)
-    otherwise heuristic    → chỉ khi HTTP cho phép
+    otherwise heuristic    → only when permitted by HTTP
 
 apparent_age          = max(0, response_time - Date)
 response_delay        = response_time - request_time
@@ -2241,24 +2241,24 @@ corrected_initial_age = max(apparent_age, corrected_age_value)
 resident_time         = now - response_time
 current_age           = corrected_initial_age + resident_time
 
-fresh về tuổi <=> current_age < freshness_lifetime
-remaining     = freshness_lifetime - current_age
+fresh by age <=> current_age < freshness_lifetime
+remaining    = freshness_lifetime - current_age
 ```
 
-Nếu Age/Date/timing chưa đủ hoặc bị sai, **không tự tuyên bố response có một TTL hoàn toàn mới**. Hãy kiểm tra cache logs, metadata, clock synchronization và tầng nào chịu trách nhiệm. Công thức trên là nền tảng tuổi của HTTP cache; một implementation production cần tuân đầy đủ các trường hợp giới hạn của chuẩn.
+When `Age`/`Date`/timing data is missing or skewed, **never declare the response has a brand-new TTL**. Check cache logs, metadata, clock synchronization, and tier responsibility. These formulas form the age foundation of HTTP caching; production implementations must honor all standard boundary cases.
 
-Những nguyên tắc không được quên:
+Principles never to forget:
 
-- **Age không phải latency**; `Age: 120` là khoảng 120 giây tuổi, không phải 120 ms TTFB.
-- **Expires là HTTP-date tuyệt đối**; invalid Expires không được “đoán” thành ngày trong tương lai.
-- **Cache-Control có ưu tiên** khi đặt freshness lifetime; `s-maxage` của CDN và `max-age` của browser có thể cho kết quả khác nhau.
-- **Fresh không đồng nghĩa reusable trong mọi tình huống**; vẫn phải matching method/URI/`Vary` và tôn trọng `no-cache`, request directives, authorization và storage scope.
-- **Stale không đồng nghĩa deleted**; cache có thể giữ body để revalidate bằng ETag/Last-Modified.
-- **`304` không chứa JSON body mới**; nó xác nhận một stored representation phù hợp và giúp cập nhật metadata.
-- **`no-store` cấm HTTP storage**, còn `must-revalidate` cấm reuse stale chưa validation; các directives khác nhau không thể thay nhau tùy tiện.
-- **Clock skew và multi-hop caches ảnh hưởng tuổi**; không reset Age hoặc cộng trùng `Age + (now − Date)`.
-- **HTTP/1.1, HTTP/2 và HTTP/3 cùng HTTP caching semantics**; transport/connection reuse không phải response cache HIT.
-- **Fresh HTTP response không bảo đảm dữ liệu nghiệp vụ mới nhất** nếu application/Redis/DB replica đang stale.
-- **Bảo mật có ưu tiên cao hơn hit ratio**; response chứa dữ liệu user/tenant không được shared-cache chỉ vì lifetime còn dương.
+- **`Age` is not latency**; `Age: 120` means ~120 seconds old, not 120 ms TTFB.
+- **`Expires` is an absolute HTTP-date**; an invalid `Expires` must never be "guessed" into the future.
+- **`Cache-Control` takes precedence** in setting freshness lifetime; CDN `s-maxage` and browser `max-age` can yield different outcomes.
+- **Fresh does not mean unconditionally reusable**; method/URI/`Vary` matching, `no-cache`, request directives, authorization, and storage scope still apply.
+- **Stale does not mean deleted**; caches can hold bodies for revalidation via `ETag`/`Last-Modified`.
+- **`304` carries no new JSON body**; it validates a matching stored representation and updates its metadata.
+- **`no-store` forbids HTTP storage**, while `must-revalidate` forbids unvalidated stale reuse; directives cannot be swapped casually.
+- **Clock skew and multi-hop caches affect age**; never reset `Age` or double-count `Age + (now − Date)`.
+- **HTTP/1.1, HTTP/2, and HTTP/3 share identical HTTP caching semantics**; transport/connection reuse is not a response cache hit.
+- **A fresh HTTP response does not guarantee fresh business data** if application/Redis/DB replicas are stale.
+- **Security outranks hit ratio**; responses carrying user/tenant data must never be shared-cached simply because lifetime remains positive.
 
-Khi đọc bất kỳ response cached nào, hãy tự hỏi theo thứ tự: **“Tôi đang ở browser hay shared cache?”, “Lifetime applicable đến từ s-maxage, max-age, Expires hay heuristic?”, “Current age đã tích lũy qua các hop là bao nhiêu?”, “Response có matching và được phép reuse cho request này không?”**. Trả lời đủ bốn câu đó là cách nền tảng để phân tích **Date, Age và Expires trong tính toán độ mới** mà vẫn giữ giao tiếp HTTP request–response đúng ngữ nghĩa.
+When reading any cached response, ask in order: **"Am I looking at a browser or shared cache?", "Does the applicable lifetime come from `s-maxage`, `max-age`, `Expires`, or heuristic?", "How much `current_age` has accumulated across hops?", "Does the response match and remain permitted for reuse on this request?"**. Answering all four systematically is the foundation for analyzing **`Date`, `Age`, and `Expires` in freshness calculation** while keeping HTTP request–response communication semantically sound.

@@ -1,8 +1,8 @@
-# Thiết lập persistence unit và lược đồ thử nghiệm có kiểm soát
+# Setting Up a Persistence Unit and Controlled Test Schema
 
-Một bài kiểm thử JPA chỉ đáng tin khi người viết biết chính xác **entity nào được quản lý, database nào đang được sử dụng, schema được tạo từ đâu, transaction bắt đầu và kết thúc khi nào, và dữ liệu của test trước có còn ảnh hưởng tới test sau hay không**.
+A JPA test is only trustworthy when its author knows precisely **which entities are managed, which database is being used, where the schema comes from, when transactions begin and end, and whether data from a previous test still affects subsequent tests**.
 
-Ví dụ sau trông có vẻ là một integration test:
+The following example looks like an integration test:
 
 ```java
 @Test
@@ -15,49 +15,49 @@ void saveProduct() {
 }
 ```
 
-Nhưng đoạn code này chưa có transaction ghi hợp lệ, chưa biết `emf` cấu hình thế nào, chưa biết schema có bảng `catalog_products`, chưa có database isolation, và nếu một object vẫn nằm trong persistence context thì `find()` cũng không chứng minh dữ liệu đã commit vào database.
+However, this snippet has no valid write transaction, leaves unknown how `emf` is configured, leaves unknown whether the schema has a `catalog_products` table, lacks database isolation, and if an object remains in the persistence context, `find()` does not prove data was committed to the database.
 
-Để kiểm thử JPA đúng nghĩa, cần xây dựng một **test harness có kiểm soát**:
+To test JPA properly, you need to build a **controlled test harness**:
 
 ```text
 JUnit 5
    │
-   ├─ Chọn database test riêng, phiên bản rõ ràng
-   ├─ Áp schema migration có phiên bản
-   ├─ Bootstrap EntityManagerFactory từ persistence unit
-   ├─ Mỗi test dùng EntityManager và transaction độc lập
-   ├─ Chuẩn bị fixture, gọi flush/commit có chủ đích
-   ├─ Xác minh kết quả bằng context mới
-   ├─ Rollback/dọn dữ liệu nếu thất bại
-   └─ Đóng EntityManagerFactory và database resources
+   ├─ Choose a dedicated test database with an explicit version
+   ├─ Apply versioned schema migrations
+   ├─ Bootstrap EntityManagerFactory from the persistence unit
+   ├─ Give each test an independent EntityManager and transaction
+   ├─ Prepare fixtures, call flush/commit deliberately
+   ├─ Verify results using a fresh context
+   ├─ Rollback/clean up data on failure
+   └─ Close EntityManagerFactory and database resources
 ```
 
-Bài **“Thiết lập persistence unit và lược đồ thử nghiệm có kiểm soát”**, thuộc chương **Kiểm thử JPA** trong chủ đề **Data Persistence Relational Access ORM JPA**, hướng dẫn thiết lập trọn luồng trên bằng **Jakarta Persistence, JUnit Jupiter, PostgreSQL Testcontainers và Flyway**. Bài cũng phân tích trường hợp dùng database trong bộ nhớ, Spring Data JPA, JTA, lifecycle của schema, kiểm soát dữ liệu và các lỗi kiểm thử giả thường gặp.
+The lesson **"Setting Up a Persistence Unit and Controlled Test Schema"**, part of the **JPA Testing** chapter under **Data Persistence Relational Access ORM JPA**, walks through setting up this entire flow using **Jakarta Persistence, JUnit Jupiter, PostgreSQL Testcontainers, and Flyway**. It also covers in-memory databases, Spring Data JPA, JTA, schema lifecycles, data isolation, and common false-positive test pitfalls.
 
-Các ví dụ dùng cú pháp `jakarta.persistence` của Jakarta Persistence 3.x. Ở những dự án JPA cũ dùng `javax.persistence`, cần điều chỉnh API/package và các phiên bản thư viện cho tương thích; không trộn ngẫu nhiên hai hệ namespace. Đoạn SQL migration minh họa PostgreSQL và không mặc định portable sang mọi database.
+Examples use `jakarta.persistence` syntax from Jakarta Persistence 3.x. In legacy JPA projects using `javax.persistence`, adjust APIs/packages and library versions for compatibility; never randomly mix the two namespaces. SQL migration snippets illustrate PostgreSQL and are not portable to every database by default.
 
-**Nguyên tắc chính:** test phải kiểm soát cả *persistence unit* lẫn *schema và transaction thực*, không chỉ kiểm tra một repository method trả đúng object trong bộ nhớ.
+**Core principle:** tests must control both the *persistence unit* and the *actual schema and transactions*, rather than merely checking whether a repository method returns the expected in-memory object.
 
 ---
 
-## 1. Persistence unit là gì?
+## 1. What Is a Persistence Unit?
 
-Một **persistence unit** là một tập hợp cấu hình định nghĩa môi trường JPA mà `EntityManagerFactory` dùng để tạo các `EntityManager`.
+A **persistence unit** is a configuration set defining the JPA environment that `EntityManagerFactory` uses to create `EntityManager` instances.
 
-Nó bao gồm, trực tiếp hoặc qua framework:
+Directly or via a framework, it includes:
 
-- Tên persistence unit.
-- JPA provider (ví dụ Hibernate ORM, EclipseLink).
-- Những entity classes được quản lý.
-- Connection/DataSource và database dialect.
-- Transaction type: resource-local hoặc JTA.
-- Mappings, converter, entity listeners.
-- Validation mode và optional lifecycle integration.
+- The persistence unit name.
+- The JPA provider (e.g., Hibernate ORM, EclipseLink).
+- Managed entity classes.
+- Connection/DataSource and database dialect.
+- Transaction type: resource-local or JTA.
+- Mappings, converters, and entity listeners.
+- Validation mode and optional lifecycle integration.
 - Schema generation/validation settings.
 - Shared cache settings.
-- Những provider-specific properties khác.
+- Other provider-specific properties.
 
-Ví dụ khái quát:
+Conceptual diagram:
 
 ```text
 persistence-unit: catalog-test
@@ -73,31 +73,31 @@ persistence-unit: catalog-test
         └─ EntityManager test #3
 ```
 
-`EntityManagerFactory` đại diện cho cấu hình tương đối bền trong vòng đời test suite/class, thường tốn chi phí bootstrap. `EntityManager` nhẹ hơn và **không thread-safe**; không nên dùng một EntityManager chung giữa nhiều tests chạy song song.
+`EntityManagerFactory` represents a relatively durable configuration over the lifecycle of a test suite/class and is typically expensive to bootstrap. `EntityManager` is lighter and **not thread-safe**; never share one EntityManager across multiple tests running in parallel.
 
-## 2. Persistence unit không phải database
+## 2. A Persistence Unit Is Not a Database
 
-Hai khái niệm dễ nhầm:
+Two easily confused concepts:
 
-| Thành phần | Quyết định điều gì? | Không tự làm gì? |
+| Component | What does it determine? | What does it NOT do on its own? |
 | --- | --- | --- |
-| Persistence unit | Entity mappings, provider, transaction, connection config | Không bảo đảm schema đã được migration |
-| Database/schema | Tables, columns, types, PK/FK/UNIQUE/CHECK, indexes | Không tự tạo Java entity metadata |
-| EntityManagerFactory | Bootstrap và tạo context | Không tự cô lập dữ liệu từng test |
-| EntityManager | Persistence context, managed entities, operations | Không tương đương transaction đã commit |
-| EntityTransaction | Begin/commit/rollback cho RESOURCE_LOCAL | Không được dùng thay JTA container |
-| Migration tool | Triển khai phiên bản schema xác định | Không kiểm thử entity lifecycle thay JPA |
+| Persistence unit | Entity mappings, provider, transaction, connection config | Does not guarantee the schema has been migrated |
+| Database/schema | Tables, columns, types, PK/FK/UNIQUE/CHECK, indexes | Does not create Java entity metadata |
+| EntityManagerFactory | Bootstraps and creates contexts | Does not isolate data per test |
+| EntityManager | Persistence context, managed entities, operations | Not equivalent to a committed transaction |
+| EntityTransaction | Begin/commit/rollback for RESOURCE_LOCAL | Must not be used in place of a JTA container |
+| Migration tool | Deploys deterministic schema versions | Does not test entity lifecycles on behalf of JPA |
 
-Một test có thể bootstrap `EntityManagerFactory` thành công nhưng fail ở lần truy vấn đầu vì bảng không tồn tại. Ngược lại, schema có thể đúng nhưng entity mappings hoặc transaction type sai.
+A test can bootstrap `EntityManagerFactory` successfully yet fail on its first query because the table does not exist. Conversely, the schema may be correct while entity mappings or the transaction type are wrong.
 
-**Cần kiểm tra cả hai: cấu hình JPA và trạng thái database trước khi chạy business assertions.**
+**Both must be verified: JPA configuration and database state before running business assertions.**
 
-## 3. Vì sao schema thử nghiệm phải có kiểm soát?
+## 3. Why Must the Test Schema Be Controlled?
 
-Một schema thiếu constraints có thể làm các phép thử "xanh" dù production từ chối thao tác:
+A schema lacking constraints can make tests pass green even though production rejects the operation:
 
 ```sql
--- Schema test yếu: không bảo vệ tính duy nhất hoặc giá trị âm.
+-- Weak test schema: does not enforce uniqueness or prevent negative values.
 CREATE TABLE catalog_products (
     id BIGINT PRIMARY KEY,
     tenant_id BIGINT,
@@ -106,7 +106,7 @@ CREATE TABLE catalog_products (
 );
 ```
 
-Trong production, có thể cần:
+In production, you might require:
 
 ```sql
 tenant_id BIGINT NOT NULL,
@@ -116,66 +116,66 @@ UNIQUE (tenant_id, sku),
 CHECK (unit_price >= 0)
 ```
 
-Nếu một JPA integration test chạy trên schema yếu, nó không chứng minh hành vi tại `flush()`/`commit()` với các constraints thực.
+If a JPA integration test runs against a weak schema, it fails to prove behavior at `flush()`/`commit()` under real constraints.
 
-Một schema test có kiểm soát cần:
+A controlled test schema should:
 
-1. Được tạo từ nguồn versioned có thể tái lập.
-2. Có types/constraints/indexes quan trọng đúng với production.
-3. Không phụ thuộc schema cũ còn lại từ lần chạy trước.
-4. Có ownership rõ, không trỏ nhầm database dùng chung.
-5. Có cách seed/cleanup dữ liệu độc lập giữa tests.
-6. Có phương thức xác nhận migration thành công trước khi bootstrap JPA.
-7. Không dùng quyền xóa schema production.
-8. Có thông số phiên bản DB/dialect rõ ràng.
+1. Be created from a reproducible, versioned source.
+2. Have types/constraints/indexes matching production for key guarantees.
+3. Not depend on leftover schema state from a previous run.
+4. Have clear ownership, never pointing accidentally to a shared database.
+5. Seed and clean up data independently between tests.
+6. Verify migration success before bootstrapping JPA.
+7. Never hold privileges to drop a production schema.
+8. Specify explicit DB/dialect version settings.
 
-## 4. Chọn mức độ test phù hợp
+## 4. Choosing the Right Test Level
 
-Không phải bài test nào cũng cần database container:
+Not every test needs a database container:
 
-| Loại test | Infrastructure | Phù hợp kiểm tra |
+| Test type | Infrastructure | Suitable for testing |
 | --- | --- | --- |
-| Unit test thuần | Không DB/JPA provider | Domain methods, pure business rules |
-| JPA mapping/integration test | EntityManager + DB thật | Persist/merge/remove, callbacks, flush, queries |
+| Pure unit test | No DB/JPA provider | Domain methods, pure business rules |
+| JPA mapping/integration test | EntityManager + real DB | Persist/merge/remove, callbacks, flush, queries |
 | Repository slice test | Spring test context, DB | Repository JPQL, mappings, constraints |
 | Service transaction test | JPA + transaction manager | Propagation, commit/rollback, concurrency |
 | Database migration test | DB engine + migration tool | Schema, constraints/indexes |
-| End-to-end test | API, JPA, DB, services | Contract xuyên tầng |
+| End-to-end test | API, JPA, DB, services | Cross-layer contracts |
 
-Hệ quả: **Mockito mock `EntityManager` không thay cho integration test JPA**, nhưng cũng không phải mọi phép tính trong domain đều cần khởi động PostgreSQL.
+Consequence: **Mockito mocking `EntityManager` cannot replace a JPA integration test**, yet not every domain calculation needs PostgreSQL started either.
 
-Bài này tập trung vào **JPA integration test và schema test**, không thay thế unit tests.
+This lesson focuses on **JPA integration tests and schema tests**, not replacing unit tests.
 
 ---
 
-## 5. Hai lựa chọn database thử nghiệm
+## 5. Two Test Database Options
 
-### Lựa chọn A: database trong bộ nhớ
+### Option A: In-Memory Database
 
-Ví dụ H2 có thể nhanh cho vòng phát triển nhỏ:
+For example, H2 can be fast for small development feedback loops:
 
 ```text
 jdbc:h2:mem:catalogtest;DB_CLOSE_DELAY=-1
 ```
 
-Ưu điểm là startup nhanh, không cần Docker và dễ tạo database riêng. Nhưng H2 **không phải PostgreSQL/MySQL/SQL Server thật**. Có thể khác:
+Advantages include fast startup, no Docker required, and ease of spinning up separate databases. However, H2 **is not real PostgreSQL/MySQL/SQL Server**. Differences may exist in:
 
-- Data types và precision.
+- Data types and precision.
 - SQL dialect/functions.
-- Collation và Unicode.
-- CHECK/UNIQUE/FK behavior, nhất là NULL semantics.
-- Transaction isolation và locking.
+- Collation and Unicode.
+- CHECK/UNIQUE/FK behavior, especially NULL semantics.
+- Transaction isolation and locking.
 - Generated IDs, sequences.
 - Partial/expression indexes.
 - Deferred constraints.
 - JSON, arrays, timestamp/timezone.
-- SQL planner và execution plans.
+- SQL planner and execution plans.
 
-Compatibility mode không thể bảo đảm tất cả production semantics. Dùng H2 cho các tests có phạm vi rõ; nếu muốn khẳng định ràng buộc/schema/transaction trên PostgreSQL, **test trên PostgreSQL**.
+Compatibility mode cannot guarantee all production semantics. Use H2 for tightly scoped tests; if you need to assert constraints/schema/transactions on PostgreSQL, **test on PostgreSQL**.
 
-### Lựa chọn B: container chạy cùng loại DB production
+### Option B: Container Running the Production DB Engine
 
-`Testcontainers` khởi động một database disposable:
+`Testcontainers` launches a disposable database:
 
 ```java
 @Container
@@ -183,34 +183,34 @@ static PostgreSQLContainer<?> postgres =
     new PostgreSQLContainer<>("postgres:16-alpine");
 ```
 
-Ưu điểm:
+Advantages:
 
-- Engine SQL, transaction và constraints sát PostgreSQL thật.
-- Container độc lập với database developer dùng.
-- Có thể pin version, chạy trong CI.
-- Test schema bằng migrations.
-- Không yêu cầu thao tác thủ công tạo DB mỗi lần.
+- SQL engine, transactions, and constraints closely match real PostgreSQL.
+- Container is independent of the developer's local database.
+- Versions can be pinned and run in CI.
+- Schema can be tested using migrations.
+- No manual DB creation required each run.
 
-Hạn chế: cần runtime container tương thích, image availability, thời gian khởi động và tài nguyên máy/CI. Một version image cần được dự án pin/đánh giá tương thích, không dùng `latest` tùy tiện.
+Limitations: requires a compatible container runtime, image availability, startup time, and machine/CI resources. The image version must be pinned and compatibility-tested by the project—do not arbitrarily use `latest`.
 
-## 6. Resource-local và JTA: chọn một mô hình rõ ràng
+## 6. Resource-Local vs. JTA: Choose One Clear Model
 
-JPA có hai kiểu transaction chính:
+JPA supports two primary transaction types:
 
-| Thuộc tính | RESOURCE_LOCAL | JTA |
+| Property | RESOURCE_LOCAL | JTA |
 | --- | --- | --- |
-| Sở hữu transaction | Ứng dụng qua `EntityTransaction` | Container/transaction manager |
-| Begin | `em.getTransaction().begin()` | JTA/Spring manager |
-| Commit | `em.getTransaction().commit()` | JTA/Spring manager |
-| Phù hợp | Java SE JUnit fixture nhỏ, explicit local tests | Jakarta EE hoặc ứng dụng có transaction framework |
-| Yêu cầu | EntityManager JDBC connection thích hợp | Persistence unit/DataSource tham gia JTA |
-| Bẫy | Quên begin/commit, test đọc L1 rồi tưởng đã lưu | Gọi `getTransaction()` trên container-managed EM |
+| Transaction ownership | Application via `EntityTransaction` | Container / transaction manager |
+| Begin | `em.getTransaction().begin()` | JTA / Spring manager |
+| Commit | `em.getTransaction().commit()` | JTA / Spring manager |
+| Suitable for | Small Java SE JUnit fixtures, explicit local tests | Jakarta EE or apps with a transaction framework |
+| Requirement | EntityManager with appropriate JDBC connection | Persistence unit / DataSource participating in JTA |
+| Pitfall | Forgetting begin/commit, reading L1 and assuming saved | Calling `getTransaction()` on a container-managed EM |
 
-Trong ví dụ độc lập JUnit, chúng ta dùng **RESOURCE_LOCAL**. Khi chuyển sang Spring/JTA, giữ nguyên mục tiêu kiểm thử nhưng thay transaction harness; không copy mọi `begin()/commit()` vào service do Spring quản lý.
+In standalone JUnit examples, we use **RESOURCE_LOCAL**. When moving to Spring/JTA, keep the testing goals intact while swapping the transaction harness; do not copy `begin()/commit()` calls into Spring-managed services.
 
-### Vì sao chọn RESOURCE_LOCAL cho ví dụ?
+### Why Choose RESOURCE_LOCAL for Examples?
 
-Nó làm rõ mốc:
+It makes boundaries explicit:
 
 ```java
 EntityManager em = emf.createEntityManager();
@@ -219,23 +219,23 @@ try {
     em.getTransaction().begin();
 
     em.persist(product);
-    em.flush(); // Đồng bộ nhưng CHƯA commit.
+    em.flush(); // Synchronized, NOT yet committed.
 
-    em.getTransaction().commit(); // Kết thúc transaction.
+    em.getTransaction().commit(); // Ends transaction.
 } finally {
     em.close();
 }
 ```
 
-Khi test cần chứng minh commit thật, việc gọi `commit()` tường minh giúp tránh nhầm với các test frameworks tự rollback sau mỗi method.
+When a test needs to prove a real commit, calling `commit()` explicitly avoids confusion with test frameworks that automatically roll back after each method.
 
-## 7. Cấu trúc thư mục ví dụ
+## 7. Example Directory Structure
 
-Một cấu trúc dự án:
+A project layout:
 
 ```text
 project/
-├─ pom.xml hoặc build.gradle
+├─ pom.xml or build.gradle
 ├─ src/
 │  ├─ main/
 │  │  └─ java/com/example/jpa/
@@ -250,32 +250,32 @@ project/
 │           └─ V1__create_catalog_products.sql
 ```
 
-`persistence.xml` trong `src/test/resources/META-INF` giúp bài test chọn persistence unit riêng. Migrations nằm trong test resources ở ví dụ này; **trong dự án thực, nên cân nhắc dùng migrations production ở `src/main/resources/db/migration`** để test đúng schema sẽ được deploy, thay vì duy trì hai bản DDL dễ lệch.
+`persistence.xml` under `src/test/resources/META-INF` allows tests to select a dedicated persistence unit. Migrations sit in test resources in this example; **in real projects, consider using production migrations in `src/main/resources/db/migration`** to test the exact schema that will be deployed rather than maintaining two diverging DDL copies.
 
-Nếu dùng migrations production, test có thể bổ sung test-only seed/fixture scripts riêng nhưng không tự chỉnh sửa nguồn schema chuẩn.
+When using production migrations, tests can add separate test-only seed/fixture scripts without altering the canonical schema source.
 
 ---
 
-## 8. Dependencies cần có
+## 8. Required Dependencies
 
-Để chạy ví dụ Jakarta Persistence + PostgreSQL + Flyway + JUnit:
+To run the Jakarta Persistence + PostgreSQL + Flyway + JUnit example:
 
-- Jakarta Persistence API phù hợp version của provider.
-- JPA provider (ví dụ Hibernate ORM).
+- Jakarta Persistence API matching the provider version.
+- A JPA provider (e.g., Hibernate ORM).
 - PostgreSQL JDBC driver.
 - JUnit Jupiter API/engine.
-- Testcontainers PostgreSQL module và Testcontainers JUnit Jupiter integration.
-- Flyway core và module hỗ trợ PostgreSQL nếu version Flyway yêu cầu.
-- Logging implementation nếu cần.
-- Jakarta Validation API/provider nếu test Bean Validation lifecycle.
+- Testcontainers PostgreSQL module and Testcontainers JUnit Jupiter integration.
+- Flyway core and its PostgreSQL support module if required by your Flyway version.
+- A logging implementation if needed.
+- Jakarta Validation API/provider if testing the Bean Validation lifecycle.
 
-**Không trộn Hibernate ORM bản dùng `javax.persistence` với API `jakarta.persistence`**. Dependency versions nên được quản lý bằng BOM/platform tương thích; không lấy bản mới nhất của từng dependency độc lập khi chưa kiểm tra compatibility.
+**Do not mix a Hibernate ORM build using `javax.persistence` with the `jakarta.persistence` API.** Dependency versions should be managed via a compatible BOM/platform; do not pull the latest version of each dependency independently without checking compatibility.
 
-Một file build chỉ chứa Jakarta Persistence API mà không có provider sẽ không tự triển khai JPA. Tương tự, Testcontainers PostgreSQL module không tự tạo entity mappings hoặc migrations.
+A build file containing only the Jakarta Persistence API without a provider will not implement JPA. Likewise, the Testcontainers PostgreSQL module does not create entity mappings or migrations on its own.
 
-### Chọn version theo hợp đồng dự án
+### Aligning Versions with Project Contracts
 
-Một tổ hợp cần thống nhất:
+A stack must stay consistent across:
 
 ```text
 Java runtime
@@ -287,11 +287,11 @@ Java runtime
    ↔ PostgreSQL Docker image version
 ```
 
-Không tự cho rằng PostgreSQL JDBC driver bản A hỗ trợ mọi database version B hoặc Flyway core mới đã bao gồm mọi DB support khi chưa đọc tài liệu/version manifest dự án.
+Do not assume PostgreSQL JDBC driver version A supports every database version B, or that a newer Flyway core bundles every DB plugin without checking the project's docs/version manifest.
 
-## 9. Entity mẫu có định danh do ứng dụng gán
+## 9. Sample Entity with Application-Assigned Identifier
 
-Để phép thử dễ xác định ID và thời điểm SQL, dùng một entity không cần `@GeneratedValue`:
+To make IDs and SQL timing easy to trace, use an entity without `@GeneratedValue`:
 
 ```java
 package com.example.jpa;
@@ -327,7 +327,7 @@ public class CatalogProduct {
     private Long version;
 
     protected CatalogProduct() {
-        // JPA cần constructor không tham số thích hợp.
+        // JPA requires an appropriate no-arg constructor.
     }
 
     public CatalogProduct(
@@ -367,15 +367,15 @@ public class CatalogProduct {
 }
 ```
 
-Ở ví dụ này `changePrice` cố ý không áp rule giá không âm để có thể kiểm thử riêng ràng buộc `CHECK` ở DB. **Trong domain production**, giá âm thường nên được chặn sớm bằng value object/domain method/Bean Validation; DB vẫn là hàng rào cuối.
+In this example, `changePrice` intentionally omits a non-negative price check so that the DB `CHECK` constraint can be tested separately. **In a production domain**, negative prices should typically be blocked early via value objects / domain methods / Bean Validation; the DB remains the final guardrail.
 
-`@Version` được đưa vào để tests tương lai có thể kiểm tra optimistic locking. Nó không thay UNIQUE/CHECK.
+`@Version` is included so future tests can check optimistic locking. It does not replace UNIQUE/CHECK.
 
-### Vì sao không dùng IDENTITY trong ví dụ đầu tiên?
+### Why Omit IDENTITY in the First Example?
 
-Với `GenerationType.IDENTITY`, provider có thể phải INSERT ngay tại `persist()` để lấy ID, làm mốc SQL khác với entity có assigned ID hoặc sequence. Khi bài học tập trung vào `flush` và transaction, assigned ID giảm biến số. Điều đó **không phải khuyến nghị dùng assigned ID cho mọi ứng dụng**.
+With `GenerationType.IDENTITY`, the provider may need to INSERT immediately at `persist()` to fetch the ID, changing SQL timing compared to assigned IDs or sequences. When a lesson focuses on `flush` and transactions, assigned IDs reduce variables. This **is not a recommendation to use assigned IDs for every application**.
 
-## 10. Migrations: schema là một nguồn sự thật rõ ràng
+## 10. Migrations: Schema as an Explicit Source of Truth
 
 File `V1__create_catalog_products.sql`:
 
@@ -395,26 +395,26 @@ CREATE TABLE catalog_products (
 );
 ```
 
-Đây là PostgreSQL-compatible DDL.
+This is PostgreSQL-compatible DDL.
 
-Ràng buộc có ý nghĩa:
+Meaningful constraints:
 
-- `PRIMARY KEY(id)`: một entity identity duy nhất.
-- `tenant_id NOT NULL`: không có Product thiếu tenant.
-- `UNIQUE(tenant_id, sku)`: SKU không trùng **trong một tenant**.
-- `CHECK(unit_price >= 0)`: không thể commit giá âm theo DB constraint.
-- `NUMERIC(12,2)`: decimal chính xác theo scale.
-- `version`: lưu optimistic version.
+- `PRIMARY KEY(id)`: a unique entity identity.
+- `tenant_id NOT NULL`: no Product without a tenant.
+- `UNIQUE(tenant_id, sku)`: SKUs cannot duplicate **within a single tenant**.
+- `CHECK(unit_price >= 0)`: negative prices cannot commit per the DB constraint.
+- `NUMERIC(12,2)`: exact decimal with fixed scale.
+- `version`: stores the optimistic version.
 
-Những constraints này bảo vệ cả các đường ghi khác ORM như JDBC/native SQL. Test chỉ dựa vào annotation `@Column` mà không có schema thật sẽ không chứng minh chúng hoạt động.
+These constraints also protect non-ORM write paths like JDBC or native SQL. Tests relying solely on `@Column` annotations without a real schema do not prove they work.
 
-### Có cần tạo bảng qua entity annotation nữa không?
+### Should Entity Annotations Also Generate Tables?
 
-Nếu Flyway tạo schema, **không bật thêm một công cụ DDL tự tạo bảng ở cùng thời điểm** khi không có chủ đích. Để JPA chỉ kiểm tra mapping so với schema, dùng provider's schema-validation setting; tránh hai nguồn DDL tranh nhau.
+If Flyway creates the schema, **do not simultaneously enable another DDL tool to auto-create tables** without a deliberate reason. To have JPA only validate mappings against the schema, use the provider's schema-validation setting; avoid two DDL sources fighting each other.
 
-## 11. File `persistence.xml` tối thiểu cho test
+## 11. Minimal `persistence.xml` for Testing
 
-Tạo `src/test/resources/META-INF/persistence.xml`:
+Create `src/test/resources/META-INF/persistence.xml`:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -437,8 +437,8 @@ Tạo `src/test/resources/META-INF/persistence.xml`:
         <validation-mode>AUTO</validation-mode>
 
         <properties>
-            <!-- Chỉ kiểm tra mapping so với schema đã migration.
-                 Thuộc tính này là của Hibernate. -->
+            <!-- Only validate mapping against the migrated schema.
+                 This property is Hibernate-specific. -->
             <property
                 name="hibernate.hbm2ddl.auto"
                 value="validate"/>
@@ -447,54 +447,54 @@ Tạo `src/test/resources/META-INF/persistence.xml`:
 </persistence>
 ```
 
-Chi tiết:
+Details:
 
-1. `name="catalog-test"` là tên lookup khi bootstrap.
-2. `RESOURCE_LOCAL` cho phép dùng `em.getTransaction()`.
-3. `provider` chỉ định Hibernate ORM rõ ràng; một số dự án để provider tự phát hiện.
-4. `<class>` đăng ký entity trong Java SE test harness.
-5. `exclude-unlisted-classes=true` giúp biết chính xác những entity nào thuộc unit; nếu có quan hệ tới entity khác, cần đăng ký đủ.
-6. `AUTO` dùng Bean Validation provider nếu available theo integration semantics; không bảo đảm annotation sẽ được kiểm tra nếu runtime thiếu implementation.
-7. `hibernate.hbm2ddl.auto=validate` là **Hibernate-specific**: kiểm tra một số khía cạnh mapping/schema thay vì tự tạo mới bảng.
-8. JDBC connection properties sẽ được test cung cấp khi bootstrap, không hardcode host/user/password trong file.
+1. `name="catalog-test"` is the lookup name at bootstrap.
+2. `RESOURCE_LOCAL` allows calling `em.getTransaction()`.
+3. `provider` explicitly specifies Hibernate ORM; some projects rely on provider auto-discovery.
+4. `<class>` registers entities in a Java SE test harness.
+5. `exclude-unlisted-classes=true` makes explicit which entities belong to the unit; if there are relationships to other entities, all of them must be registered.
+6. `AUTO` uses a Bean Validation provider if available per integration semantics; it does not guarantee annotations are checked if the runtime lacks an implementation.
+7. `hibernate.hbm2ddl.auto=validate` is **Hibernate-specific**: it checks certain mapping/schema aspects instead of creating tables.
+8. JDBC connection properties will be supplied by the test at bootstrap—do not hardcode host/user/password in this file.
 
-Đừng lầm `hibernate.hbm2ddl.auto=validate` với một phép kiểm tra đầy đủ tất cả index, CHECK và unique constraints. Provider schema validation thường tập trung tables/columns/types và không phải thay thế migration/schema integration tests.
+Do not mistake `hibernate.hbm2ddl.auto=validate` for a full check of all indexes, CHECK, and unique constraints. Provider schema validation typically focuses on tables/columns/types and does not replace migration/schema integration tests.
 
-## 12. Cách JPA tìm persistence unit
+## 12. How JPA Finds the Persistence Unit
 
-Với Java SE:
+In Java SE:
 
 ```java
 EntityManagerFactory emf =
     Persistence.createEntityManagerFactory("catalog-test");
 ```
 
-JPA tìm file `META-INF/persistence.xml` trên runtime classpath và persistence unit tên tương ứng.
+JPA looks for `META-INF/persistence.xml` on the runtime classpath and the persistence unit with the matching name.
 
-Các lỗi thường gặp:
+Common mistakes:
 
-- File đặt sai thành `src/test/resources/persistence.xml`.
-- Tên unit khác `catalog-test`.
-- Test resource không được build tool đưa vào classpath.
-- Entity class không được khai báo/scan.
-- Provider class thiếu trên classpath.
-- `javax.persistence` và `jakarta.persistence` không tương thích.
-- Multiple persistence units trùng tên.
-- Driver hoặc JDBC URL thiếu.
-- Runtime profile nạp config khác dự kiến.
+- Misplacing the file at `src/test/resources/persistence.xml`.
+- Unit name differs from `catalog-test`.
+- Test resources excluded from the classpath by the build tool.
+- Entity classes not declared/scanned.
+- Provider class missing from the classpath.
+- Incompatible `javax.persistence` and `jakarta.persistence` versions.
+- Multiple persistence units sharing the same name.
+- Missing driver or JDBC URL.
+- Runtime profile loading a different config than expected.
 
-Một test nên kiểm tra bootstrap fail-fast ở setup, không để lỗi cấu hình xuất hiện sau hàng loạt tests.
+A test should fail fast on bootstrap errors in setup rather than letting configuration failures cascade across dozens of tests.
 
-## 13. Vì sao truyền JDBC settings khi bootstrap?
+## 13. Why Pass JDBC Settings at Bootstrap?
 
-Nếu test dùng Testcontainers, host port/password được tạo hoặc xác định theo runtime. Không hardcode:
+When tests use Testcontainers, the host port/password are generated or determined at runtime. Do not hardcode:
 
 ```xml
 <property name="jakarta.persistence.jdbc.url"
           value="jdbc:postgresql://localhost:5432/production"/>
 ```
 
-Thay vào đó truyền overrides:
+Instead, pass overrides:
 
 ```java
 Map<String, Object> properties = Map.of(
@@ -521,15 +521,15 @@ EntityManagerFactory emf =
     );
 ```
 
-Đây là **Java SE RESOURCE_LOCAL** example, không phải JTA DataSource wiring. Với Spring Boot nên dùng DataSource và transaction manager được framework quản lý, không tự mở thêm EntityManagerFactory tùy tiện.
+This is a **Java SE RESOURCE_LOCAL** example, not JTA DataSource wiring. With Spring Boot, use the framework-managed DataSource and transaction manager rather than opening extra `EntityManagerFactory` instances arbitrarily.
 
-Lấy JDBC URL từ container giúp test không trỏ nhầm một database developer/prod đang chạy.
+Obtaining the JDBC URL from the container prevents tests from accidentally pointing at a running developer or production database.
 
 ---
 
-## 14. Testcontainers + Flyway + JPA: thứ tự khởi tạo
+## 14. Testcontainers + Flyway + JPA: Initialization Order
 
-Thứ tự đúng thường là:
+The proper sequence is typically:
 
 ```text
 Start PostgreSQL container
@@ -559,13 +559,13 @@ Readback via fresh EntityManager
 Stop container
 ```
 
-Nếu Hibernate validate schema **trước khi** Flyway migrate, startup có thể fail với `missing table`. Nếu Hibernate tự tạo schema rồi Flyway tiếp tục migrate, có thể gặp `relation already exists` hoặc schema drift.
+If Hibernate validates the schema **before** Flyway migrates, startup may fail with `missing table`. If Hibernate creates the schema itself and Flyway runs afterward, you may hit `relation already exists` or schema drift.
 
-Một test harness cần có **một nguồn DDL có quyền sở hữu rõ ràng**.
+A test harness must have **one DDL source with clear ownership**.
 
-## 15. JUnit 5 integration test fixture đầy đủ
+## 15. Complete JUnit 5 Integration Test Fixture
 
-Ví dụ skeleton trong `CatalogPersistenceIT.java`:
+Skeleton example in `CatalogPersistenceIT.java`:
 
 ```java
 package com.example.jpa;
@@ -666,27 +666,27 @@ class CatalogPersistenceIT {
         }
     }
 
-    // @Test methods ở phần tiếp theo.
+    // @Test methods in the following sections.
 }
 ```
 
-Testcontainers JUnit extension quản lý lifecycle của `@Container` static trước `@BeforeAll` và dọn sau khi hoàn thành class. Flyway chạy trên DB vừa tạo trước khi JPA schema validation. Mã mẫu giả định dependencies/version đã được cấu hình phù hợp và resource migration đúng đường dẫn.
+The Testcontainers JUnit extension manages the lifecycle of the static `@Container` before `@BeforeAll` and cleans it up after the class finishes. Flyway runs on the newly created DB prior to JPA schema validation. The sample code assumes dependencies/versions are properly configured and the migration resource path is correct.
 
-### Vì sao `@BeforeEach` xóa dữ liệu?
+### Why Does `@BeforeEach` Delete Data?
 
-Ví dụ chỉ có một table, nên dùng JPQL bulk DELETE đơn giản để mỗi test bắt đầu với bảng rỗng. Nhưng đây **chỉ là chiến lược cho fixture nhỏ**:
+The example only has one table, so a simple JPQL bulk DELETE ensures each test begins with an empty table. However, this **is only a strategy for small fixtures**:
 
-- JPQL bulk DELETE bỏ qua per-entity callbacks và không synchronize L1 managed entities.
-- Với foreign keys, có thể cần xóa child tables trước parent.
-- Test chạy song song trên cùng database sẽ ảnh hưởng nhau.
-- Nếu dùng trigger/audit tables, phải có cleanup tương ứng.
-- Với dữ liệu nhiều tables, transaction rollback, per-test schema/container hoặc test data builders có thể phù hợp hơn.
+- JPQL bulk DELETE bypasses per-entity callbacks and does not synchronize L1 managed entities.
+- With foreign keys, child tables may need to be deleted before parent tables.
+- Parallel tests running against the same database will interfere with each other.
+- If triggers/audit tables exist, corresponding cleanup is needed.
+- With multi-table datasets, transaction rollback, per-test schemas/containers, or test data builders may be more suitable.
 
-Không sử dụng global DELETE/TRUNCATE vô hạn trên database có dữ liệu chung.
+Never execute unbounded global DELETE/TRUNCATE on a database containing shared data.
 
 ---
 
-## 16. Test đầu tiên: persist và đọc lại trong context mới
+## 16. First Test: Persist and Reload in a Fresh Context
 
 ```java
 @Test
@@ -700,7 +700,7 @@ void persistedProductIsVisibleAfterCommit() {
         );
 
         em.persist(product);
-        em.flush(); // SQL được đồng bộ, chưa commit.
+        em.flush(); // SQL synchronized, not yet committed.
     });
 
     EntityManager fresh = emf.createEntityManager();
@@ -727,41 +727,41 @@ void persistedProductIsVisibleAfterCommit() {
 }
 ```
 
-Điều kiểm tra:
+What is verified:
 
-1. Entity được persist trong transaction.
-2. Explicit flush giúp quan sát persistence synchronization.
-3. `inTransaction` đã commit trước khi trả về.
-4. `EntityManager` mới đọc row, không lấy object từ L1 context cũ.
-5. Trị số decimal được so sánh bằng `compareTo` để tránh khác biệt scale của `BigDecimal.equals` sau DB mapping.
+1. The entity is persisted within a transaction.
+2. Explicit flush allows observing persistence synchronization.
+3. `inTransaction` has committed before returning.
+4. A new `EntityManager` reads the row rather than retrieving the object from the old L1 context.
+5. Decimal values are compared using `compareTo` to avoid scale differences in `BigDecimal.equals` after DB mapping.
 
-Nếu `em.persist` chỉ giữ entity ở L1 mà không commit, test đọc cùng EntityManager có thể vẫn thấy nó; đó không phải bằng chứng database đã lưu.
+If `em.persist` merely keeps the entity in L1 without committing, a test reading from the same EntityManager may still find it; that is not proof the database stored it.
 
-## 17. `flush()` không phải `commit()`
+## 17. `flush()` Is Not `commit()`
 
-Có thể hình dung:
+You can visualize it as:
 
 ```text
 em.persist(product)
      │
      ▼
-Product managed trong L1
+Product managed in L1
      │
      ▼
 em.flush()
-  └─ INSERT gửi vào transaction database
+  └─ INSERT sent into the database transaction
      │
-     ├─ ROLLBACK → row không committed
+     ├─ ROLLBACK → row not committed
      └─ COMMIT   → row committed
 ```
 
-Với một số ID generation strategies, INSERT có thể phát trước explicit flush; vì vậy mốc SQL sớm hay muộn còn tùy provider/ID strategy. Nhưng **flush không đồng nghĩa durable commit** là một nguyên tắc quan trọng.
+With certain ID generation strategies, the INSERT may fire before an explicit flush; thus exact SQL timing varies by provider/ID strategy. Still, **flush does not equal a durable commit** is a critical rule.
 
-Test commit và rollback phải kiểm tra sau transaction completion, không chỉ dựa vào object state.
+Tests for commit and rollback must check after transaction completion, not solely rely on object state.
 
-## 18. Test rollback thực sự không giữ row
+## 18. Testing Rollback Actually Discards the Row
 
-Một exception test-only:
+A test-only exception:
 
 ```java
 static final class AbortForTest extends RuntimeException {
@@ -796,13 +796,13 @@ void rollbackDoesNotCommitProduct() {
 }
 ```
 
-Ở đây `flush` đã yêu cầu INSERT trong transaction, nhưng transaction rollback nên context mới không tìm thấy row. Test này chứng minh khác biệt giữa **SQL được gửi** và **dữ liệu được commit**.
+Here `flush` issued an INSERT inside the transaction, yet the transaction rolled back so a fresh context cannot find the row. This test proves the difference between **SQL sent** and **data committed**.
 
-Không dùng cùng entity instance sau rollback để suy database state; Java object có thể vẫn giữ ID và giá trị cũ.
+Do not use the same entity instance after rollback to infer database state; the Java object may still retain its ID and previous values.
 
-## 19. Test database UNIQUE constraint
+## 19. Testing Database UNIQUE Constraints
 
-Schema quy định `UNIQUE(tenant_id, sku)`. Test:
+The schema specifies `UNIQUE(tenant_id, sku)`. Test:
 
 ```java
 @Test
@@ -832,7 +832,7 @@ void duplicateSkuWithinTenantIsRejected() {
 }
 ```
 
-Helper SQLState cho PostgreSQL:
+SQLState helper for PostgreSQL:
 
 ```java
 static boolean containsSqlState(
@@ -854,11 +854,11 @@ static boolean containsSqlState(
 }
 ```
 
-`23505` là mã unique violation của PostgreSQL. Khi dùng DB khác, SQLState/vendor code và cách provider bọc exception có thể khác; chọn assertions phù hợp DB thực tế.
+`23505` is PostgreSQL's unique violation code. When using another DB, SQLState/vendor codes and provider exception wrapping may differ; choose assertions tailored to the actual DB.
 
-Test này không gọi Bean Validation để thay thế UNIQUE. Nó cố xác nhận **ràng buộc database thật đã từ chối duplicate**.
+This test does not invoke Bean Validation in place of UNIQUE. It deliberately verifies **the real database constraint rejected the duplicate**.
 
-## 20. Test ràng buộc CHECK
+## 20. Testing CHECK Constraints
 
 DDL:
 
@@ -892,41 +892,41 @@ void negativePriceIsRejectedByDatabase() {
 }
 ```
 
-`23514` là PostgreSQL CHECK violation. Trong ví dụ entity chưa có `@DecimalMin`; điều này cố ý để kiểm tra DB CHECK một cách riêng biệt. Nếu dự án thêm Bean Validation, một exception có thể phát trước SQL; khi đó test DB constraint nên dùng một đường ghi JDBC/native SQL có kiểm soát để tránh nhầm nguồn lỗi.
+`23514` is PostgreSQL's CHECK violation. In the example entity, `@DecimalMin` is absent intentionally to isolate testing the DB CHECK constraint. If a project adds Bean Validation, an exception may fire before SQL; in that case, DB constraint tests should use a controlled JDBC/native SQL write path to avoid confusing the error source.
 
-**Test xanh vì bất kỳ RuntimeException nào không đủ**: phải xác minh nguyên nhân đúng với ràng buộc đang được kiểm thử.
+**A test passing on any arbitrary RuntimeException is insufficient**: you must verify the cause matches the specific constraint under test.
 
-## 21. Bài test dọn dữ liệu không nên dựa hoàn toàn vào rollback
+## 21. Data Cleanup Should Not Rely Solely on Rollback
 
-Một số framework bọc toàn bộ test trong transaction và tự rollback sau method. Điều này hữu ích nhưng không giống mọi production flow.
+Some frameworks wrap an entire test in a transaction and automatically roll it back after the method. While useful, this does not mirror every production flow.
 
-Ví dụ nếu service dùng transaction mới hoặc JDBC autocommit connection khác, chúng có thể **commit ngoài test transaction**. Rollback của test không dọn được các rows ấy.
+For instance, if a service starts a new transaction or uses a separate autocommit JDBC connection, those operations can **commit outside the test transaction**. Test rollback will not clean up those rows.
 
-Hãy chọn isolation strategy rõ:
+Choose an explicit isolation strategy:
 
-- Transaction rollback toàn test khi chỉ kiểm tra reads/writes trong cùng transaction.
-- Explicit commit + cleanup khi kiểm tra commit semantics.
-- Per-test schema/container khi cần isolation mạnh.
-- Unique test IDs/tenant IDs kết hợp cleanup khi datasets không xung đột.
-- Database restore/snapshot khi chạy destructive migrations.
+- Full-test transaction rollback when only testing reads/writes within a single transaction.
+- Explicit commit + cleanup when testing commit semantics.
+- Per-test schema/container when strong isolation is required.
+- Unique test IDs/tenant IDs combined with cleanup when datasets do not collide.
+- Database restore/snapshot when running destructive migrations.
 
-**Không dựa vào “test framework tự rollback” mà không biết transaction boundaries của code đang kiểm tra.**
+**Do not rely on "the test framework rolls back automatically" without understanding the transaction boundaries of the code under test.**
 
 ---
 
-## 22. Các chiến lược tạo schema
+## 22. Schema Creation Strategies
 
-Có ba cách phổ biến:
+Three common approaches exist:
 
-### A. ORM tự tạo schema từ entity metadata
+### A. ORM Generates Schema from Entity Metadata
 
-Ví dụ Hibernate:
+For example, Hibernate:
 
 ```properties
 hibernate.hbm2ddl.auto=create-drop
 ```
 
-Có thể tiện cho prototype/quick tests, nhưng schema do provider generate có thể thiếu:
+Convenient for prototypes or quick tests, yet the provider-generated schema can omit:
 
 - Partial indexes.
 - Complex CHECK constraints.
@@ -935,87 +935,87 @@ Có thể tiện cho prototype/quick tests, nhưng schema do provider generate c
 - Computed columns.
 - Vendor-specific types.
 - Schema migration history.
-- Referential actions đặc thù.
-- Những thay đổi dữ liệu đi cùng migration.
+- Specialized referential actions.
+- Data migrations accompanying schema changes.
 
-Vì vậy không lấy một test dùng `create-drop` làm bằng chứng production migrations hợp lệ.
+Hence, never treat a `create-drop` test as proof that production migrations are valid.
 
-### B. JPA standard schema generation
+### B. JPA Standard Schema Generation
 
-Jakarta Persistence có các properties như:
+Jakarta Persistence defines properties such as:
 
 ```properties
 jakarta.persistence.schema-generation.database.action=drop-and-create
 jakarta.persistence.schema-generation.create-source=metadata
 ```
 
-Những giá trị/actions được hỗ trợ theo specification/provider; cần xác minh khi dùng scripts hoặc custom DDL. Thuộc tính này khác `hibernate.hbm2ddl.auto`.
+Supported values/actions depend on the specification/provider; verify behavior when using scripts or custom DDL. These properties are distinct from `hibernate.hbm2ddl.auto`.
 
-### C. Migration-first (khuyến nghị cho schema integration quan trọng)
+### C. Migration-First (Recommended for Critical Schema Integration)
 
-- Flyway/Liquibase tạo schema có phiên bản.
-- JPA provider validate mapping khi bootstrap.
-- Tests chạy queries/transactions lên schema thực.
-- CI dùng cùng migrations như production.
-- Schema drift được phát hiện sớm.
+- Flyway/Liquibase creates versioned schemas.
+- The JPA provider validates mappings at bootstrap.
+- Tests run queries/transactions against the real schema.
+- CI uses the exact same migrations as production.
+- Schema drift is caught early.
 
-Không bật đồng thời nhiều cách tự tạo schema trừ khi có một lý do và thứ tự được chứng minh rõ.
+Do not enable multiple schema creation mechanisms simultaneously unless you have a clearly proven reason and execution order.
 
-## 23. `create`, `create-drop`, `update`, `validate` và `none`
+## 23. `create`, `create-drop`, `update`, `validate`, and `none`
 
-Với Hibernate-specific `hibernate.hbm2ddl.auto`, các chế độ thường gặp:
+With Hibernate-specific `hibernate.hbm2ddl.auto`, common modes are:
 
-| Setting | Mục đích chung | Phù hợp |
+| Setting | General purpose | Suitable for |
 | --- | --- | --- |
-| `create` | Tạo schema khi bootstrap, có thể tác động tables cũ | Disposable DB/test không giữ dữ liệu |
-| `create-drop` | Tạo lúc bootstrap, dọn lúc shutdown theo provider lifecycle | Demo/disposable fixture đơn giản |
-| `update` | Cố điều chỉnh schema theo metadata | Dev convenience, không thay migration production |
-| `validate` | Kiểm tra mapping/schema hiện hữu | Migration-first integration test |
-| `none` | Không tự thực hiện DDL | Schema đã quản lý riêng |
+| `create` | Creates schema at bootstrap, may affect existing tables | Disposable DBs/tests not preserving data |
+| `create-drop` | Creates at bootstrap, drops on shutdown per provider lifecycle | Simple demos / disposable fixtures |
+| `update` | Attempts to adjust schema to match metadata | Dev convenience, not a production migration substitute |
+| `validate` | Checks mappings against existing schema | Migration-first integration tests |
+| `none` | Performs no automatic DDL | Externally managed schemas |
 
-Cú pháp/hành vi cụ thể theo Hibernate version. **`update` không phải công cụ migration an toàn thay Flyway/Liquibase trên production**, vì có thể không biểu diễn data migrations, drop/rename, constraint changes và rollback có kiểm soát.
+Exact syntax/behavior varies by Hibernate version. **`update` is not a safe migration tool to replace Flyway/Liquibase in production**, as it may fail to handle data migrations, drops/renames, constraint modifications, and controlled rollbacks.
 
-### Cẩn trọng với `create-drop`
+### Caution with `create-drop`
 
-Nếu JDBC URL trỏ nhầm DB dùng chung, bootstrap/shutdown có thể xóa cấu trúc dữ liệu quan trọng. Chỉ dùng trên disposable database đã xác minh ownership; không dựa vào database name bất kỳ để suy an toàn.
+If the JDBC URL accidentally points to a shared DB, bootstrap/shutdown can wipe critical data structures. Use only on disposable databases with verified ownership; never infer safety from an arbitrary database name.
 
-## 24. Migration-first và schema validation có vai trò khác nhau
+## 24. Migration-First and Schema Validation Serve Different Roles
 
-`Flyway.migrate()` xác nhận tập scripts theo history table và thực hiện changes cần thiết. Hibernate `validate` kiểm tra khả năng mapping các entity lên schema ở mức provider hỗ trợ.
+`Flyway.migrate()` verifies script sets against the history table and applies necessary changes. Hibernate `validate` checks entity-to-schema mappings within the provider's capabilities.
 
-Hai phép kiểm tra không thay thế nhau:
+The two checks do not replace each other:
 
-- Flyway không biết entity fields có map sai column type hay không.
-- Hibernate validate không bảo đảm mọi UNIQUE/CHECK/index/FK được tạo đúng.
-- Unit test không chứng minh migrations đã chạy.
-- Database integrity test không chứng minh mọi JPA entity mapping đúng.
+- Flyway does not know whether entity fields map to the wrong column types.
+- Hibernate `validate` does not guarantee every UNIQUE/CHECK/index/FK was created properly.
+- Unit tests do not prove migrations have run.
+- Database integrity tests do not prove all JPA entity mappings are right.
 
-Một test infrastructure tốt kết hợp migration, bootstrap validation và targeted SQL/schema tests.
+A solid test infrastructure combines migrations, bootstrap validation, and targeted SQL/schema tests.
 
-## 25. Tại sao không viết hai bản schema song song?
+## 25. Why Not Maintain Two Parallel Schemas?
 
-Cách dễ lệch:
+An error-prone setup:
 
 ```text
 src/main/resources/db/migration/V1.sql   (production)
 src/test/resources/schema.sql             (test)
 ```
 
-Nếu chỉ sửa production V1/V2 mà quên schema.sql, JPA tests có thể chạy trên một hệ constraints không còn đại diện production.
+If you only update production V1/V2 and forget `schema.sql`, JPA tests may run against constraints no longer representative of production.
 
-Hướng tốt:
+Better approach:
 
-- Dùng production migrations cho integration tests.
-- Bổ sung test-only fixtures riêng.
-- Chỉ có schema test chuyên dụng khi thật sự cần một phiên bản legacy/không FK.
-- Document rõ schema thử nghiệm nào đại diện production và schema nào mô phỏng lỗi.
-- Khi production migration có data backfill, test với dữ liệu trước/sau migration nếu cần.
+- Use production migrations for integration tests.
+- Add separate test-only fixtures.
+- Maintain a dedicated test schema only when genuinely testing a legacy or FK-free variant.
+- Clearly document which test schemas represent production and which simulate faults.
+- When production migrations involve data backfills, test with pre- and post-migration data if needed.
 
-**Một nguồn schema authoritative giúp tránh “test pass nhưng production fail”.**
+**A single authoritative schema source prevents "tests pass, production fails."**
 
 ---
 
-## 26. Thời điểm bootstrap: migrate trước factory
+## 26. Bootstrap Timing: Migrate Before Creating the Factory
 
 Anti-pattern:
 
@@ -1026,9 +1026,9 @@ EntityManagerFactory emf =
 flyway.migrate();
 ```
 
-Nếu Hibernate chạy `validate`, table chưa tồn tại nên bootstrap fail. Nếu Hibernate được cấu hình `create`, nó có thể tạo tables trước Flyway rồi làm migration lỗi.
+If Hibernate runs `validate`, tables do not exist yet, so bootstrap fails. If Hibernate is configured with `create`, it may generate tables before Flyway runs, breaking the migration.
 
-Đúng hơn:
+Better:
 
 ```java
 flyway.migrate();
@@ -1040,50 +1040,50 @@ EntityManagerFactory emf =
     );
 ```
 
-Thứ tự này cần được giữ trong CI, IDE và build tool test runner. Spring Boot có cơ chế tích hợp migration startup; khi dùng framework, để framework sở hữu thứ tự đó thay vì tự bootstrap một factory song song.
+Preserve this ordering in CI, IDEs, and build tool test runners. Spring Boot integrates migration startup automatically; when using the framework, let it own that sequence rather than bootstrapping a parallel factory manually.
 
-## 27. Không dùng database H2 để khẳng định PostgreSQL SQL behavior
+## 27. Do Not Use H2 to Assert PostgreSQL SQL Behavior
 
-Ví dụ:
+For example:
 
 ```sql
 CREATE INDEX ... WHERE deleted_at IS NULL;
 ```
 
-hoặc:
+or:
 
 ```sql
 EXPLAIN (ANALYZE, BUFFERS) ...
 ```
 
-là PostgreSQL-specific. H2 có thể không hỗ trợ hoặc hỗ trợ khác ngay cả khi bật compatibility mode. Concurrency và transaction behavior cũng có thể khác.
+are PostgreSQL-specific. H2 may not support them or behave differently even with compatibility mode enabled. Concurrency and transaction behaviors may also diverge.
 
-Chọn database test phù hợp mục tiêu:
+Select the test database suited to the goal:
 
-- Unit mapping smoke test không phụ thuộc dialect: H2 có thể đủ.
-- Optimistic/pessimistic locking, isolation, FK/UNIQUE/CHECK, native SQL, migration: chọn production engine.
-- Query plan/index tuning: cần schema/data/statistics sát production, không đủ chỉ có một container rỗng.
-- PostgreSQL-specific JSONB/trigram/partial index: phải dùng PostgreSQL.
+- Dialect-independent unit mapping smoke tests: H2 may suffice.
+- Optimistic/pessimistic locking, isolation, FK/UNIQUE/CHECK, native SQL, migrations: choose the production engine.
+- Query plan/index tuning: requires production-like schema/data/statistics—an empty container is insufficient.
+- PostgreSQL-specific JSONB/trigram/partial indexes: must use PostgreSQL.
 
-Không có một lựa chọn database duy nhất tốt nhất cho mọi tests.
+No single database choice is optimal for all tests.
 
-## 28. Schema per test hay per class?
+## 28. Schema per Test or per Class?
 
-Các cách:
+Approaches:
 
-| Cách | Ưu điểm | Giới hạn |
+| Approach | Advantages | Limitations |
 | --- | --- | --- |
-| Một container mỗi test method | Isolation rất mạnh | Startup/migration đắt |
-| Một container mỗi test class | Tái sử dụng kết nối/schema | Cần cleanup giữa methods |
-| Một container mỗi suite | Nhanh khi suite lớn | Cross-test contamination/parallel races |
-| Một schema/database riêng mỗi test | Isolation tốt, có thể dùng chung server | Quản lý schema names/connections phức tạp |
-| Transaction rollback per method | Nhanh, đơn giản | Không test commit hoàn chỉnh; REQUIRES_NEW/JDBC khác không rollback |
-| Reset bằng SQL | Rõ ràng, cho phép test commit | FK order, triggers, cleanup cost |
-| Unique IDs/tenants | Ít conflict IDs | Data có thể tích lũy nếu không dọn |
+| One container per test method | Very strong isolation | Expensive startup/migration |
+| One container per test class | Reuses connections/schema | Needs cleanup between methods |
+| One container per suite | Fast for large suites | Cross-test contamination / parallel races |
+| Dedicated schema/database per test | Good isolation, shares server | Complex schema name/connection management |
+| Transaction rollback per method | Fast, simple | Cannot fully test commits; REQUIRES_NEW/other JDBC won't roll back |
+| Reset via SQL | Explicit, allows commit testing | FK ordering, triggers, cleanup cost |
+| Unique IDs/tenants | Fewer ID collisions | Data may accumulate if uncleaned |
 
-Ví dụ bài dùng container static per class + `@BeforeEach` cleanup vì chỉ một table. Khi project lớn hơn, chọn strategy nhất quán với parallelism, speed và correctness.
+This lesson's example uses a static container per class plus `@BeforeEach` cleanup since there is only one table. As a project grows, pick a strategy consistent with parallelism, speed, and correctness.
 
-## 29. Parallel tests trên cùng schema có nguy cơ gì?
+## 29. Risks of Parallel Tests Sharing a Schema
 
 Test A:
 
@@ -1092,44 +1092,44 @@ Test A:
 test creates Product #1
 ```
 
-Test B song song:
+Test B in parallel:
 
 ```text
 @BeforeEach DELETE FROM catalog_products
 test expects Product #1 ...
 ```
 
-Một test có thể xóa fixture của test kia. Hậu quả là flakiness không liên quan JPA mapping.
+One test can wipe the other's fixture, resulting in flakiness unrelated to JPA mappings.
 
-Giải pháp:
+Solutions:
 
-- Không chạy song song tests chia chung schema/cleanup.
-- Dùng test DB/schema riêng.
-- Sử dụng tenant/ID namespace riêng và cleanup có scope.
-- Thiết lập transaction isolation phù hợp.
-- Nếu dùng global Statistics counters, không so SQL count khi bị test khác làm nhiễu.
-- Với shared containers, coi cleanup/ownership như tài nguyên tranh chấp thật.
+- Do not run tests sharing schema/cleanup in parallel.
+- Use dedicated test DBs/schemas.
+- Use isolated tenant/ID namespaces and scoped cleanup.
+- Configure appropriate transaction isolation.
+- When using global Statistics counters, do not compare SQL counts while interfered with by other tests.
+- With shared containers, treat cleanup/ownership as contended shared resources.
 
-**Không dùng một EntityManager chung giữa threads** ngay cả khi các IDs không trùng; EntityManager không thread-safe.
+**Never share one EntityManager across threads** even if IDs do not collide; EntityManager is not thread-safe.
 
-## 30. Migrations có thể không rollback cùng test transaction
+## 30. Migrations May Not Roll Back with the Test Transaction
 
-DDL transaction semantics khác theo database. Trên một số engines, DDL commit ngầm hoặc có hạn chế rollback; sequence increments không phải lúc nào cũng được hoàn tác.
+DDL transaction semantics vary across databases. On some engines, DDL commits implicitly or has rollback restrictions; sequence increments are not always undone either.
 
-Vì vậy:
+Therefore:
 
-- Không thử "migrate trong @Test, rollback để quay về schema cũ" như một chiến lược portable.
-- Test migrations trên disposable DB/schema/snapshot.
-- Seed entities sau khi schema ổn định.
-- Đừng dùng `@Transactional` của Spring để kỳ vọng rollback một DDL được thực thi bởi connection/migration tool khác.
-- Flyway history table cần nhất quán khi test failed migration.
-- Nếu muốn thử migration từ phiên bản V1 sang V2, khởi động một database có V1 fixture rồi apply V2 theo một scenario riêng.
+- Do not try to "migrate inside `@Test`, then roll back to revert to the old schema" as a portable strategy.
+- Test migrations on disposable DBs/schemas/snapshots.
+- Seed entities after the schema stabilizes.
+- Do not rely on Spring's `@Transactional` to roll back DDL executed by another connection or migration tool.
+- Keep the Flyway history table consistent when testing failed migrations.
+- To test migrating from V1 to V2, initialize a DB with V1 fixtures and apply V2 in a separate scenario.
 
-Một test method rollback giúp xử lý **DML trong một transaction**, không phải nút "undo database" chung.
+A test method rollback handles **DML within one transaction**, not a universal "undo database" button.
 
-## 31. Làm sạch dữ liệu có foreign keys
+## 31. Cleaning Up Data with Foreign Keys
 
-Khi thêm `orders` và `order_lines`:
+When adding `orders` and `order_lines`:
 
 ```text
 customers
@@ -1137,7 +1137,7 @@ customers
         └─ order_lines
 ```
 
-Cleanup theo quan hệ phụ thuộc:
+Clean up in dependency order:
 
 ```sql
 DELETE FROM order_lines;
@@ -1145,17 +1145,17 @@ DELETE FROM purchase_orders;
 DELETE FROM customers;
 ```
 
-Với DB có FK, xóa parent trước có thể fail. `TRUNCATE ... CASCADE` trên PostgreSQL có thể xóa thêm tables ngoài dự định; chỉ dùng trong schema riêng với danh sách tables đã được kiểm tra.
+In a DB with FKs, deleting the parent first can fail. `TRUNCATE ... CASCADE` on PostgreSQL can wipe unintended tables; use it only in an isolated schema with an audited table list.
 
-Không tắt FK trong test cleanup nếu điều đó làm những tests sau không còn kiểm tra được constraints.
+Do not disable FKs for faster test cleanup if doing so leaves subsequent tests running without constraint enforcement.
 
-Một số projects dùng transaction rollback thay cleanup DML, nhưng nhớ giới hạn với commit tests và transactions độc lập.
+Some projects use transaction rollback instead of DML cleanup, though keep in mind its limits with commit tests and independent transactions.
 
-## 32. Fixture builders và ID ổn định
+## 32. Fixture Builders and Stable IDs
 
-Không dùng một số ID hardcode như `1L` trong toàn bộ suite chia sẻ DB, nếu tests có thể chạy song song hoặc data tồn tại từ lần trước.
+Do not hardcode IDs like `1L` across a shared-DB suite if tests can run in parallel or retain data from earlier runs.
 
-Tạo fixture rõ:
+Create explicit fixtures:
 
 ```java
 static CatalogProduct product(
@@ -1172,15 +1172,15 @@ static CatalogProduct product(
 }
 ```
 
-Với per-test clean database, IDs cố định có thể làm assertions dễ đọc. Với shared DB/parallel tests, nên tạo namespace riêng cho từng test/tenant và có cleanup có scope.
+With a clean per-test database, fixed IDs can make assertions readable. With shared DBs or parallel tests, assign separate namespaces per test/tenant with scoped cleanup.
 
-Không dùng random data làm test không thể tái hiện mà không log seed. Một fixture tốt **đủ đa dạng để bắt đúng bug nhưng deterministic**.
+Do not generate random data that renders tests non-reproducible without logging the seed. A good fixture is **diverse enough to catch bugs yet deterministic**.
 
 ---
 
-## 33. Persistence context có thể che lỗi đọc dữ liệu
+## 33. Persistence Context Can Mask Data-Reading Bugs
 
-JPA quản lý identity map trong context:
+JPA maintains an identity map in the context:
 
 ```java
 CatalogProduct p =
@@ -1192,19 +1192,19 @@ CatalogProduct again =
 assertSame(p, again);
 ```
 
-Đây là hành vi đúng. Nhưng nếu test muốn chứng minh database đã nhận UPDATE và commit, việc đọc lại trong cùng EntityManager có thể chỉ trả managed object.
+This is expected behavior. However, if a test aims to prove the database received and committed an UPDATE, reading back in the same EntityManager may just return the managed object.
 
-Cách xác minh state committed:
+How to verify committed state:
 
-1. Hoàn tất transaction (commit/rollback).
-2. Đóng EntityManager cũ.
-3. Mở EntityManager mới.
-4. `find` hoặc query/JDBC readback.
-5. Nếu có L2 cache, cân nhắc cache policy hoặc dùng JDBC khi cần kiểm tra chính database.
+1. Complete the transaction (commit/rollback).
+2. Close the old EntityManager.
+3. Open a new EntityManager.
+4. Call `find` or perform a query/JDBC readback.
+5. If an L2 cache exists, account for cache policy or use JDBC when inspecting the database directly.
 
-Một test chỉ `assertEquals(newValue, p.getValue())` sau setter không chứng minh persistence hoạt động.
+A test asserting only `assertEquals(newValue, p.getValue())` right after a setter does not prove persistence works.
 
-## 34. EntityManagerFactory và EntityManager có vòng đời khác
+## 34. EntityManagerFactory and EntityManager Have Different Lifecycles
 
 Factory:
 
@@ -1213,7 +1213,7 @@ EntityManagerFactory emf =
     Persistence.createEntityManagerFactory("catalog-test");
 ```
 
-nên tái sử dụng trong class/suite, sau đó đóng một lần.
+should be reused across a class/suite, then closed once.
 
 EntityManager:
 
@@ -1231,15 +1231,15 @@ try {
 }
 ```
 
-Đừng tạo EntityManagerFactory cho mỗi row hoặc mỗi query; bootstrap có thể tốn thời gian và tài nguyên. Đừng giữ EntityManager xuyên toàn suite khi tests cần isolation; L1 và pending changes sẽ gây nhiễu.
+Do not instantiate an `EntityManagerFactory` for every row or query; bootstrap is costly in time and resources. Do not keep one `EntityManager` alive across an entire suite when tests need isolation; L1 state and pending changes will interfere.
 
-### Khi đóng factory?
+### When to Close the Factory?
 
-Sau khi mọi EntityManagers/transactions dùng factory đã kết thúc. Với Testcontainers, đóng factory **trước khi container bị stop** để connection pool/provider resources được giải phóng bình thường.
+After all EntityManagers/transactions using the factory have finished. With Testcontainers, close the factory **before the container stops** so connection pools and provider resources release cleanly.
 
-## 35. Xử lý transaction failure trong fixture
+## 35. Handling Transaction Failures in Fixtures
 
-Một helper tốt cần rollback nếu có exception:
+A solid helper rolls back on exceptions:
 
 ```java
 try {
@@ -1261,7 +1261,7 @@ try {
 }
 ```
 
-Không làm:
+Do not do this:
 
 ```java
 try {
@@ -1272,21 +1272,21 @@ try {
 }
 ```
 
-Sau một persistence failure, transaction có thể rollback-only hoặc không còn an toàn để tiếp tục. Test nên dọn context, không tạo ra false positives vì trạng thái lỗi.
+After a persistence failure, the transaction may be marked rollback-only or unsafe to continue. Tests should discard the context rather than producing false positives from a corrupted state.
 
-## 36. Test lỗi commit cần bao cả transaction completion
+## 36. Commit Error Tests Must Cover Transaction Completion
 
 Anti-pattern:
 
 ```java
 em.persist(product);
 assertDoesNotThrow(em::flush);
-// Kết luận: transaction sẽ commit thành công.
+// Conclusion: the transaction will commit successfully.
 ```
 
-Sai vì deferred constraints, optimistic conflicts hoặc transaction completion có thể fail sau flush.
+Wrong, because deferred constraints, optimistic conflicts, or transaction completion can still fail after flush.
 
-Nếu test mục tiêu là commit:
+If the test target is commit:
 
 ```java
 RuntimeException failure = assertThrows(
@@ -1294,21 +1294,21 @@ RuntimeException failure = assertThrows(
     () -> inTransaction(em -> {
         // Arrange invalid work.
         em.persist(invalidProduct);
-        // Không cần explicit flush nếu muốn
-        // quan sát cả commit boundary.
+        // No explicit flush needed if you want
+        // to observe the full commit boundary.
     })
 );
 ```
 
-Để phân loại đúng failure, inspect cause chain/constraint name/SQLState khi DB cụ thể.
+To classify the failure accurately, inspect the cause chain / constraint name / SQLState for the specific DB.
 
-Đừng so sánh "có exception" quá rộng rồi kết luận test đúng loại constraint đang nhắm tới.
+Do not broadly check "an exception occurred" and assume the test verified the exact target constraint.
 
 ---
 
-## 37. Bean Validation là một lớp khác với schema
+## 37. Bean Validation Is a Separate Layer from Schema
 
-Entity có thể thêm:
+An entity may add:
 
 ```java
 @NotBlank
@@ -1319,66 +1319,66 @@ private String sku;
 private BigDecimal unitPrice;
 ```
 
-Với Jakarta Bean Validation provider và JPA lifecycle integration phù hợp, lỗi có thể được phát hiện trước SQL ở pre-persist/pre-update.
+With a Jakarta Bean Validation provider and proper JPA lifecycle integration, errors can be caught before SQL at pre-persist/pre-update.
 
-Phân biệt:
+Distinction:
 
-| Kiểm tra | Nguồn | Khi nào |
+| Check | Source | When |
 | --- | --- | --- |
-| `Validator.validate(entity)` | Jakarta Validation | Khi code gọi |
-| Lifecycle Bean Validation | JPA + Validation provider | Theo pre-persist/update events và flush timing |
-| `NOT NULL` | Database | Khi SQL được kiểm tra |
-| `CHECK` | Database | Theo statement/transaction constraints |
-| `UNIQUE` | Database | Khi kiểm tra unique key |
-| `FOREIGN KEY` | Database | Khi kiểm tra referential integrity |
+| `Validator.validate(entity)` | Jakarta Validation | When code invokes it |
+| Lifecycle Bean Validation | JPA + Validation provider | At pre-persist/update events and flush timing |
+| `NOT NULL` | Database | When SQL is evaluated |
+| `CHECK` | Database | Per statement/transaction constraints |
+| `UNIQUE` | Database | When checking unique keys |
+| `FOREIGN KEY` | Database | When checking referential integrity |
 
-Một JPA test chỉ assert `jakarta.validation.ConstraintViolationException` không chứng minh DB CHECK có thật. Một DB test báo SQLState `23514` cũng không chứng minh Bean Validation integration hoạt động.
+A JPA test asserting only `jakarta.validation.ConstraintViolationException` does not prove a DB CHECK exists. Likewise, a DB test reporting SQLState `23514` does not prove Bean Validation integration works.
 
-Giữ tests riêng để biết **lớp nào đã chặn dữ liệu không hợp lệ**.
+Keep tests separate to know **which layer blocked the invalid data**.
 
-## 38. Điều khiển validation mode
+## 38. Controlling Validation Mode
 
-Trong `persistence.xml`:
+In `persistence.xml`:
 
 ```xml
 <validation-mode>AUTO</validation-mode>
 ```
 
-có thể để provider tự tích hợp Jakarta Bean Validation nếu provider có sẵn theo spec.
+allows the provider to integrate Jakarta Bean Validation automatically if an implementation is present per spec.
 
-Các mode thường gặp:
+Common modes:
 
-- `AUTO`: tích hợp nếu có implementation phù hợp.
-- `CALLBACK`: yêu cầu lifecycle validation callbacks theo contract.
-- `NONE`: tắt automatic Bean Validation callback integration qua JPA.
+- `AUTO`: integrates if a compatible implementation is present.
+- `CALLBACK`: mandates lifecycle validation callbacks per contract.
+- `NONE`: disables automatic Bean Validation callback integration via JPA.
 
-`NONE` không tắt DB constraints, và không ngăn ứng dụng gọi `Validator.validate` trực tiếp.
+`NONE` does not turn off DB constraints, nor does it prevent the application from calling `Validator.validate` directly.
 
-Đối với test Bean Validation, phải có API **và implementation** tương thích, đồng thời kiểm tra đúng exception type. Đối với test DB constraints, cần tách đường ghi hoặc configuration để không bị Java validation bắt trước.
+For Bean Validation tests, ensure both a compatible API **and implementation** are present and check the exact exception type. For DB constraint tests, isolate the write path or configuration so Java validation does not intercept it first.
 
-## 39. Những tình huống mapping schema validation không phát hiện
+## 39. Cases Schema Validation Does Not Catch
 
-Hibernate `validate` có ích, nhưng không thay thế targeted database tests cho:
+Hibernate `validate` is useful, yet does not replace targeted database tests for:
 
-- CHECK constraint chưa được tạo.
-- Unique index nhầm cột.
-- FK đang disabled.
-- Index thiếu.
-- Partial/expression index sai predicate.
+- Missing CHECK constraints.
+- Unique indexes on the wrong columns.
+- Disabled FKs.
+- Missing indexes.
+- Partial/expression indexes with wrong predicates.
 - Collation/Unicode differences.
 - Trigger logic.
 - RLS/tenant policies.
 - Deferrable constraints.
-- DDL privileges và migration history.
-- Performance regressions do indexes.
+- DDL privileges and migration history.
+- Performance regressions caused by indexes.
 
-Nếu một constraint quan trọng, hãy **test hành vi vi phạm** bằng SQL/JPA/JDBC phù hợp trên DB test thật.
+If a constraint matters, **test the violation behavior** via appropriate SQL/JPA/JDBC against a real test DB.
 
 ---
 
-## 40. Spring Data JPA: persistence unit có thể được framework tạo
+## 40. Spring Data JPA: Persistence Unit May Be Framework-Managed
 
-Trong Spring Boot, nhiều ứng dụng không cần tự viết `persistence.xml` vì Spring cấu hình:
+In Spring Boot, many applications do not need a manual `persistence.xml` because Spring configures:
 
 - `DataSource`.
 - `EntityManagerFactory`.
@@ -1387,7 +1387,7 @@ Trong Spring Boot, nhiều ứng dụng không cần tự viết `persistence.xm
 - Hibernate/JPA properties.
 - Flyway/Liquibase integration.
 
-Một cấu hình test có thể dùng:
+A test configuration might use:
 
 ```properties
 spring.jpa.hibernate.ddl-auto=validate
@@ -1395,11 +1395,11 @@ spring.flyway.enabled=true
 spring.jpa.open-in-view=false
 ```
 
-Các settings cụ thể phụ thuộc Spring Boot version và cấu hình classpath. Khi dùng Boot, cần **chọn một chiến lược wiring**: không tạo riêng JPA factory RESOURCE_LOCAL trong cùng test nếu mục tiêu là kiểm thử repository/service đang sử dụng Spring-managed EntityManager.
+Specific settings depend on the Spring Boot version and classpath setup. When using Boot, **pick one wiring strategy**: do not manually create a separate `RESOURCE_LOCAL` JPA factory in the same test if the goal is testing repositories/services backed by the Spring-managed EntityManager.
 
-## 41. `@DataJpaTest` hữu ích nhưng có bẫy
+## 41. `@DataJpaTest` Is Helpful but Has Pitfalls
 
-Spring Boot `@DataJpaTest` thường cấu hình JPA test slice và transaction rollback cho mỗi test. Ví dụ:
+Spring Boot `@DataJpaTest` typically sets up a JPA test slice with transaction rollback per test. Example:
 
 ```java
 @DataJpaTest
@@ -1432,19 +1432,19 @@ class CatalogRepositoryTest {
 }
 ```
 
-Fixture giả định repository method đã khai báo. Các imports/dependencies thuộc Spring Boot Test, không phải Jakarta Persistence chuẩn.
+The fixture assumes the repository method is declared. Imports/dependencies belong to Spring Boot Test, not standard Jakarta Persistence.
 
-Quan trọng:
+Important notes:
 
-- Test transaction thường rollback cuối method.
-- Flush chưa phải commit.
-- Nếu test cần kiểm tra constraint **chỉ phát tại commit**, phải có transaction completion thật.
-- Slice có thể thay DataSource bằng embedded DB nếu cấu hình test database replacement mặc định cho version đó.
-- Đừng suy rằng đang test PostgreSQL chỉ vì application production dùng PostgreSQL.
+- Test transactions typically roll back at the end of each method.
+- Flush is not commit.
+- If a test needs to check constraints **evaluated only at commit**, real transaction completion is required.
+- The slice may replace the DataSource with an embedded DB depending on default test database replacement settings for that version.
+- Never assume you are testing PostgreSQL solely because production uses PostgreSQL.
 
-## 42. Buộc Spring dùng PostgreSQL Testcontainers khi cần
+## 42. Forcing Spring to Use PostgreSQL Testcontainers When Needed
 
-Một cách với `@DynamicPropertySource`:
+One approach with `@DynamicPropertySource`:
 
 ```java
 @Testcontainers
@@ -1480,35 +1480,35 @@ class CatalogRepositoryPostgresIT {
 }
 ```
 
-Đây là mẫu Spring Boot; cần imports và hỗ trợ phiên bản tương ứng. Spring Boot các bản mới có thể có `@ServiceConnection` hoặc Testcontainers JDBC URL integration, nhưng vẫn phải hiểu **database nào được bind vào DataSource test**.
+This is a Spring Boot pattern; ensure matching imports and version support. Newer Spring Boot versions may offer `@ServiceConnection` or Testcontainers JDBC URL integration, but you must still verify **which database is actually bound to the test DataSource**.
 
-Với Flyway, bảo đảm auto-config thực sự chạy migrations trước Hibernate validation; slice composition/auto-configuration thay đổi theo version.
+With Flyway, confirm auto-configuration actually runs migrations before Hibernate validation; slice composition/auto-configuration varies across versions.
 
-## 43. `@Transactional` test rollback che lỗi commit
+## 43. `@Transactional` Test Rollback Masks Commit Bugs
 
-Ví dụ:
+Example:
 
 ```java
 @Test
 @Transactional
 void savesProduct() {
     repository.save(product);
-    // Test method kết thúc, Spring Test có thể rollback.
+    // When the test method finishes, Spring Test may roll back.
 }
 ```
 
-Không thể kết luận Product đã commit. Một số constraints được deferred tới commit; method chưa commit thật sẽ không quan sát được.
+You cannot conclude the Product committed. Certain constraints are deferred until commit; a method that never truly commits will not trigger them.
 
-Hướng kiểm thử commit:
+Ways to test commits:
 
-- `TestTransaction.flagForCommit(); TestTransaction.end();` khi dùng Spring test-managed transaction phù hợp.
-- `TransactionTemplate` bên ngoài một test transaction bao trùm, để template sở hữu commit thật.
-- Integration test không gắn outer `@Transactional`, gọi service proxy rồi kiểm tra readback bằng transaction/context mới.
-- Hiểu `Propagation.REQUIRES_NEW` và transaction manager đang dùng.
+- `TestTransaction.flagForCommit(); TestTransaction.end();` when using a Spring test-managed transaction.
+- `TransactionTemplate` outside an enclosing test transaction so the template owns the real commit.
+- Integration tests without an outer `@Transactional`, invoking a service proxy and reading back in a fresh transaction/context.
+- Understanding `Propagation.REQUIRES_NEW` and the active transaction manager.
 
-Đừng bật `@Commit` tùy tiện trên toàn suite rồi để data rò sang các tests khác.
+Do not carelessly turn on `@Commit` across the whole suite and leak data into other tests.
 
-## 44. Spring service boundary và rollback
+## 44. Spring Service Boundaries and Rollback
 
 ```java
 @Service
@@ -1527,22 +1527,22 @@ class CatalogService {
 }
 ```
 
-Nếu flush được trì hoãn, exception có thể xuất hiện **khi Spring transaction interceptor commit sau khi method body trả về**. Một catch bên trong method quanh `repository.save` không chắc bắt được failure.
+If flushing is deferred, an exception may occur **when the Spring transaction interceptor commits after the method body returns**. A `try/catch` inside the method around `repository.save` will likely miss that failure.
 
-Khi viết integration test service:
+When writing service integration tests:
 
-1. Gọi service qua Spring proxy.
-2. Bao cả method call trong assertion.
-3. Kiểm tra exception cause/constraint.
-4. Kiểm tra committed DB state bằng transaction mới.
-5. Không dùng outer rollback test transaction nếu muốn service commit thật.
-6. Không dựa vào entity còn managed trong cùng context.
+1. Invoke the service through the Spring proxy.
+2. Wrap the entire method call in the assertion.
+3. Inspect the exception cause/constraint.
+4. Check committed DB state using a fresh transaction.
+5. Avoid an outer rollback test transaction if you want the service to actually commit.
+6. Do not rely on entities still managed in the same context.
 
 ---
 
-## 45. Test schema production migration từ đầu
+## 45. Testing Production Schema Migrations from Scratch
 
-Một test thực tế nên mô phỏng:
+A realistic test should simulate:
 
 ```text
 Disposable empty PostgreSQL
@@ -1560,24 +1560,24 @@ Exercise representative CRUD / queries
 Check critical DB constraints
 ```
 
-Điều này bắt được những lỗi:
+This catches bugs such as:
 
-- Migration thiếu column dùng bởi entity.
-- Một cột đổi type nhưng mapping chưa cập nhật.
-- Unique constraint thiếu.
-- FK sai.
-- Column name bị rename nhưng JPQL/native SQL vẫn dùng tên cũ.
-- Migration order/dependencies sai.
-- Script chỉ chạy thành công khi database developer đã có một bảng thủ công từ trước.
+- A migration missing a column used by an entity.
+- A column changing type without updating the mapping.
+- Missing unique constraints.
+- Incorrect FKs.
+- A column renamed while JPQL/native SQL still references the old name.
+- Wrong migration order/dependencies.
+- Scripts that only succeeded because a developer had pre-created a table manually.
 
-Không đơn giản copy DDL từ production SQL dump rồi coi migrations đã được test.
+Do not simply copy DDL from a production SQL dump and assume migrations are tested.
 
-## 46. Test nâng cấp schema từ dữ liệu cũ
+## 46. Testing Schema Upgrades on Legacy Data
 
-Một migration quan trọng:
+A critical migration scenario:
 
 ```text
-V1 schema + fixture dữ liệu cũ
+V1 schema + legacy data fixture
         │
         ▼
 Apply V2 / V3 migrations
@@ -1592,13 +1592,13 @@ Bootstrap new EntityManagerFactory
 Verify old rows and new queries
 ```
 
-Đây là **upgrade migration test**, khác với fresh DB migration test. Cần chạy một DB bắt đầu ở version cũ có data đại diện, rồi apply migration mới.
+This is an **upgrade migration test**, distinct from a fresh DB migration test. Start a DB at an older version containing representative rows, then apply the new migration.
 
-Ví dụ đổi `price` từ nullable sang NOT NULL cần backfill dữ liệu cũ trước khi thêm constraint. Một test fresh DB không có rows sẽ không phát hiện migration fail trên dữ liệu thật.
+For example, changing `price` from nullable to NOT NULL requires backfilling old rows before adding the constraint. A fresh DB test with zero rows will miss migration failures on real data.
 
-## 47. Kiểm thử native SQL cần schema đúng
+## 47. Testing Native SQL Requires the Real Schema
 
-Nếu application có:
+If the application runs:
 
 ```java
 em.createNativeQuery(
@@ -1609,13 +1609,13 @@ em.createNativeQuery(
 .getResultList();
 ```
 
-JPA mapping validation có thể không phát hiện mọi lỗi tên cột/SQL dialect trong native queries. Integration test phải **thực thi native SQL trên database/schema được migration**, không chỉ kiểm tra repository interface compile thành công.
+JPA mapping validation may not catch column name errors or SQL dialect issues in native queries. Integration tests must **execute native SQL against the migrated database/schema**, not just verify that the repository interface compiles.
 
-Ngoài ra, native/bulk DML có thể bỏ qua lifecycle Bean Validation và làm managed entities stale, nên sau update trực tiếp cần đọc lại trong context mới hoặc `clear/refresh` phù hợp khi test.
+Furthermore, native/bulk DML can bypass Bean Validation lifecycles and render managed entities stale, so after direct updates, read back in a fresh context or `clear/refresh` appropriately during tests.
 
-## 48. Kiểm thử schema constraints bằng JDBC độc lập
+## 48. Testing Schema Constraints with Independent JDBC
 
-Để khẳng định DB thật ngăn dữ liệu sai, có thể bypass JPA:
+To verify the real DB rejects invalid data, you can bypass JPA:
 
 ```java
 try (Connection connection =
@@ -1644,29 +1644,29 @@ try (Connection connection =
 }
 ```
 
-Cần imports `java.sql.*`, JUnit assertions và postgres fixture. Với PostgreSQL CHECK không deferred theo ví dụ, statement fail ở executeUpdate; nếu test các deferred constraints, phải assert qua commit.
+Requires `java.sql.*` imports, JUnit assertions, and the Postgres fixture. With a non-deferred PostgreSQL CHECK as in the example, the statement fails on `executeUpdate`; if testing deferred constraints, assert across `commit`.
 
-Test này khẳng định database constraint tồn tại, không kiểm tra JPA event callbacks.
+This test confirms the database constraint exists; it does not test JPA event callbacks.
 
-## 49. Spring `@Sql` và test scripts
+## 49. Spring `@Sql` and Test Scripts
 
-Trong Spring Test, `@Sql` có thể chạy scripts setup/cleanup. Cần hiểu:
+In Spring Test, `@Sql` can execute setup/cleanup scripts. Understand:
 
-- Script dùng DataSource/transaction context nào?
-- Được chạy trước hay sau test?
-- Có commit riêng không?
-- Có ảnh hưởng test rollback không?
-- DML cleanup có vi phạm FK không?
-- Có chạy khi test fail không?
-- Script có portable sang production DB engine không?
+- Which DataSource/transaction context does the script use?
+- Does it run before or after the test?
+- Does it commit separately?
+- Does it affect test rollback?
+- Does cleanup DML violate FKs?
+- Does it run when the test fails?
+- Is the script portable to the production DB engine?
 
-Không coi mọi `@Sql` mặc nhiên chạy chung transaction với service method `REQUIRES_NEW`. Khi tests nhạy cảm transaction, xác định transaction mode và thứ tự thực tế.
+Do not assume every `@Sql` script automatically shares a transaction with a `REQUIRES_NEW` service method. For transaction-sensitive tests, explicitly verify the transaction mode and actual execution order.
 
 ---
 
-## 50. Kiểm soát nhiều persistence units
+## 50. Managing Multiple Persistence Units
 
-Một dự án có thể có:
+A project might contain:
 
 ```text
 catalog-test
@@ -1674,53 +1674,53 @@ billing-test
 audit-test
 ```
 
-Mỗi unit quản lý entities, connections, transaction settings khác nhau. Test phải gọi đúng tên và không vô tình lấy persistence unit production.
+Each unit manages different entities, connections, and transaction settings. Tests must reference the exact unit name and avoid accidentally selecting the production persistence unit.
 
-Các vấn đề:
+Common issues:
 
-- Entity khai báo trong sai unit.
-- `@ManyToOne` tới class không managed trong unit.
-- EntityManagerFactories trỏ chung schema dù tưởng độc lập.
-- Transaction manager chỉ quản lý một DataSource.
-- Migrations áp vào database A nhưng EntityManager dùng database B.
-- Cache được chia sẻ ngoài ý định.
-- Cùng table name trong schemas khác nhưng default schema sai.
+- Entity declared in the wrong unit.
+- `@ManyToOne` referencing a class not managed in the unit.
+- EntityManagerFactories pointing to the same schema despite seeming isolated.
+- Transaction manager managing only one DataSource.
+- Migrations applied to database A while EntityManager uses database B.
+- Unintentionally shared cache.
+- Same table name across schemas with the wrong default schema.
 
-Ghi rõ mapping giữa **unit → DataSource → schema → migration history → transaction manager** cho mỗi test.
+Explicitly document the mapping **unit → DataSource → schema → migration history → transaction manager** for every test.
 
-## 51. Default schema và search path
+## 51. Default Schema and Search Path
 
-Trong PostgreSQL, một kết nối có thể có `search_path` mặc định. Nếu migration tạo bảng ở `catalog_test.catalog_products` nhưng JPA query unqualified `catalog_products` bằng search_path khác, test có thể báo missing table hoặc đọc nhầm schema.
+In PostgreSQL, a connection may have a default `search_path`. If migrations create tables in `catalog_test.catalog_products` while JPA queries unqualified `catalog_products` under a different `search_path`, tests can fail with missing table or read the wrong schema.
 
-Cần chọn một chính sách:
+Pick a consistent policy:
 
-- Schema mặc định thống nhất trong connection.
-- `@Table(schema = "...")` khi thật sự cần chỉ định.
-- Hibernate default schema provider property nếu phù hợp.
-- Flyway schemas/defaultSchema nhất quán.
-- DB user permissions và search_path được cấu hình rõ.
-- Không dựa vào session state rò từ một test khác.
+- Consistent default schema in connection settings.
+- `@Table(schema = "...")` when explicit qualification is truly needed.
+- Hibernate default schema provider property if suitable.
+- Consistent Flyway `schemas`/`defaultSchema`.
+- Clearly configured DB user permissions and `search_path`.
+- Never depend on session state leaked from another test.
 
-Nếu chạy per-test schema, schema name phải được tạo an toàn, không nối user input trực tiếp vào SQL DDL.
+When running per-test schemas, construct schema names safely—never concatenate user input directly into SQL DDL.
 
-## 52. Multi-tenant database và isolation
+## 52. Multi-Tenant Databases and Isolation
 
-Một test có thể xác minh:
+A test can verify:
 
-- Tenant A tạo Product SKU-X.
-- Tenant B cũng có Product SKU-X.
-- UNIQUE(tenant_id, sku) cho phép cả hai.
-- Hai Products cùng tenant với SKU-X bị từ chối.
-- Repository query dùng tenant predicate.
-- JPA filters/row-level policies không lộ dữ liệu chéo tenant.
+- Tenant A creates Product `SKU-X`.
+- Tenant B also has Product `SKU-X`.
+- `UNIQUE(tenant_id, sku)` permits both.
+- Two Products in the same tenant with `SKU-X` are rejected.
+- Repository queries apply the tenant predicate.
+- JPA filters / row-level policies prevent cross-tenant data leaks.
 
-Điều này phụ thuộc migration UNIQUE composite và application query logic đúng.
+This depends on composite UNIQUE migrations and correct application query logic.
 
-Không dùng duy nhất `@Column(unique=true)` trên SKU nếu business rule là unique **theo tenant**, vì đó có thể tạo uniqueness toàn bảng và không thể mô tả composite rule cần thiết.
+Do not place `@Column(unique=true)` alone on `sku` if the business rule is uniqueness **per tenant**, as that creates global table uniqueness and cannot express the required composite constraint.
 
-## 53. Foreign key và cleanup order
+## 53. Foreign Keys and Cleanup Order
 
-Nếu schema có:
+If the schema has:
 
 ```sql
 CREATE TABLE catalog_stock_movements (
@@ -1730,127 +1730,127 @@ CREATE TABLE catalog_stock_movements (
 );
 ```
 
-Trước khi xóa Product fixture, phải xóa stock movements liên quan hoặc dùng database cascade nếu business schema định nghĩa.
+Before deleting a Product fixture, delete related stock movements or rely on database cascade if defined by the business schema.
 
-Đối với test cleanup:
+For test cleanup:
 
 ```sql
 DELETE FROM catalog_stock_movements;
 DELETE FROM catalog_products;
 ```
 
-Đây là thứ tự child-first. Không tắt FK để cleanup cho nhanh rồi quên bật lại, vì tests sau đó có thể pass trên schema không còn ràng buộc.
+This is child-first ordering. Do not disable FKs just to speed up cleanup and forget to re-enable them, or subsequent tests may pass on an unconstrained schema.
 
 ---
 
-## 54. Tránh kết nối nhầm production
+## 54. Preventing Accidental Production Connections
 
-Một integration test có quyền tạo/xóa schema hoặc dữ liệu là một tác nhân nguy hiểm nếu JDBC URL trỏ nhầm.
+An integration test authorized to create/drop schemas or delete data is dangerous if its JDBC URL points to the wrong target.
 
-Kiểm soát bằng:
+Safeguard using:
 
-1. Testcontainers sinh JDBC URL trực tiếp từ disposable container.
-2. Test profile không lấy production secrets.
-3. DB user riêng với quyền giới hạn theo test database.
-4. Guard ở test bootstrap nếu database không có dấu hiệu test ownership.
-5. Không dùng Flyway.clean trên shared DB.
-6. Không bật Hibernate create-drop trên DataSource production.
-7. CI secrets và profile separation rõ.
-8. Ghi nhận test database host/schema khi bootstrap, tránh in credentials.
-9. Không tự động fallback sang connection URL default nếu container không start.
-10. Không thực thi destructive cleanup khi kiểm tra ownership chưa thành công.
+1. Testcontainers generating JDBC URLs directly from disposable containers.
+2. Test profiles isolated from production secrets.
+3. Dedicated DB users with privileges restricted to the test database.
+4. Guards at test bootstrap if the database lacks test-ownership markers.
+5. Never running `Flyway.clean` against a shared DB.
+6. Never enabling Hibernate `create-drop` on a production DataSource.
+7. Clear separation of CI secrets and profiles.
+8. Logging the test database host/schema at bootstrap without printing credentials.
+9. Never automatically falling back to a default connection URL if the container fails to start.
+10. Never executing destructive cleanup if ownership checks fail.
 
-Test không được “tạm dùng DB developer” rồi giả định không ai khác đang chạy.
+Tests must never "temporarily borrow a developer DB" assuming no one else is running against it.
 
-## 55. Testcontainers reuse và shared state
+## 55. Testcontainers Reuse and Shared State
 
-Testcontainers có cơ chế reuse trong một số cấu hình để giảm startup. Reuse có thể giúp developer, nhưng làm tăng nguy cơ:
+Testcontainers provides a reuse mechanism in certain setups to cut startup overhead. While helpful locally, reuse increases risks of:
 
-- Data còn từ test trước.
-- Migration history cũ.
-- Schema không còn empty.
-- Cùng database bị nhiều test suites dùng.
-- Thứ tự tests ảnh hưởng nhau.
+- Leftover data from earlier tests.
+- Stale migration history.
+- Non-empty schemas.
+- Multiple test suites colliding on the same database.
+- Order-dependent tests.
 
-Nếu dùng reuse, phải có reset/ownership strategy rõ. Với integration tests xác minh migration từ empty DB, một container thực sự sạch thường dễ tái lập hơn.
+If using reuse, enforce a clear reset/ownership strategy. For integration tests verifying migrations from an empty DB, a truly clean container is far more reproducible.
 
-## 56. CI yêu cầu gì để chạy JPA integration test?
+## 56. CI Requirements for JPA Integration Tests
 
-CI runner cần:
+The CI runner needs:
 
-- Java runtime và build tool tương thích.
-- Container runtime hoặc dịch vụ hỗ trợ Testcontainers.
-- Khả năng pull PostgreSQL image theo policy.
-- CPU/memory/disk đủ cho DB.
-- Test timeout phù hợp startup.
-- Đường mạng được phép nếu cần image download.
-- Không dùng secrets production.
-- Test profile/migrations trên đúng classpath.
-- Log để debug bootstrap failures.
-- Dọn container/resources sau run.
-- Không cho nhiều parallel jobs trỏ cùng test schema ngoài ý định.
+- Compatible Java runtime and build tool.
+- Container runtime or service supporting Testcontainers.
+- Ability to pull PostgreSQL images per policy.
+- Sufficient CPU/memory/disk for the DB.
+- Test timeouts accommodating container startup.
+- Permitted network access if image downloads are needed.
+- Zero production secrets.
+- Test profiles/migrations on the right classpath.
+- Logs to diagnose bootstrap failures.
+- Container/resource cleanup after runs.
+- Preventing parallel jobs from unintentionally targeting the same test schema.
 
-Một test chạy trên laptop nhưng CI fail vì không truy cập được Docker không phải lỗi JPA mapping; phải phân biệt environmental failure với test assertion failure.
+A test passing on a laptop yet failing in CI due to unavailable Docker is not a JPA mapping bug; distinguish environmental failures from test assertion failures.
 
 ---
 
-## 57. Chẩn đoán “No Persistence provider for EntityManager named ...”
+## 57. Diagnosing "No Persistence provider for EntityManager named ..."
 
-Ví dụ:
+Example:
 
 ```text
 No Persistence provider for EntityManager named catalog-test
 ```
 
-Kiểm tra:
+Check:
 
-- `persistence.xml` có trên runtime classpath chưa?
-- Tên unit có đúng `catalog-test` không?
-- Có JPA provider implementation (Hibernate) chưa?
-- Provider version có dùng `jakarta.persistence` không?
-- XML namespace/version có tương thích không?
-- `<provider>` class đúng không?
-- Test resources có bị exclude trong build không?
-- Có hai persistence.xml cùng unit name gây xung đột không?
+- Is `persistence.xml` on the runtime classpath?
+- Does the unit name match `catalog-test`?
+- Is a JPA provider implementation (Hibernate) present?
+- Does the provider version use `jakarta.persistence`?
+- Are XML namespaces/versions compatible?
+- Is the `<provider>` class correct?
+- Are test resources excluded by the build?
+- Are two `persistence.xml` files with the same unit name conflicting?
 
-Không sửa bằng cách bỏ tên unit rồi chọn ngẫu nhiên factory khác.
+Never fix this by dropping the unit name and picking a random factory.
 
-## 58. Chẩn đoán “relation does not exist”
+## 58. Diagnosing "relation does not exist"
 
-Nếu báo `relation "catalog_products" does not exist`:
+If you see `relation "catalog_products" does not exist`:
 
-1. Testcontainer đã start chưa?
-2. Flyway migrate đã chạy trước JPA bootstrap chưa?
-3. Flyway và JPA cùng JDBC URL/DB/schema chưa?
-4. Có schema/search_path khác nhau không?
-5. Migration resource path đúng không?
-6. Có failed migration/rollback không?
-7. Bảng có bị `create-drop` dọn bởi factory khác không?
-8. Test cleanup có nhầm sang DDL không?
-9. Database/user có quyền truy cập schema không?
+1. Has the Testcontainer started?
+2. Did Flyway migrate run before JPA bootstrap?
+3. Do Flyway and JPA share the same JDBC URL/DB/schema?
+4. Is there a schema/`search_path` mismatch?
+5. Is the migration resource path correct?
+6. Was there a failed migration/rollback?
+7. Did another factory wipe the table via `create-drop`?
+8. Did test cleanup accidentally run DDL?
+9. Does the database/user have access privileges to the schema?
 
-Một giải pháp “bật Hibernate create để tự có bảng” có thể che lỗi migration thật; không nên làm trong migration-first tests.
+"Enabling Hibernate `create` so the table appears" hides genuine migration errors; never do that in migration-first tests.
 
-## 59. Chẩn đoán mapping/column mismatch
+## 59. Diagnosing Mapping/Column Mismatches
 
-Ví dụ:
+Example:
 
 ```text
 Schema-validation: missing column [unit_price]
 ```
 
-Có thể vì:
+Possible causes:
 
-- Entity mapping `@Column(name=...)` khác migration.
-- Naming strategy của Hibernate khác kỳ vọng.
-- Một migration chưa chạy.
-- JPA trỏ sai schema.
-- Database column được rename trong migration.
-- Provider version đổi type inference.
+- Entity `@Column(name=...)` differs from migration.
+- Hibernate naming strategy differs from expectations.
+- A migration has not run.
+- JPA points to the wrong schema.
+- The database column was renamed in a migration.
+- A provider upgrade altered type inference.
 
-Sửa ở **nguồn dữ liệu authoritative**: mapping hoặc migration theo schema contract đúng, không tắt validation để test tạm chạy xanh.
+Fix the **authoritative source**: align the mapping or migration to the true schema contract rather than disabling validation to force green tests.
 
-## 60. Chẩn đoán constraint test pass giả
+## 60. Diagnosing False-Positive Constraint Tests
 
 Test:
 
@@ -1858,48 +1858,48 @@ Test:
 assertThrows(
     RuntimeException.class,
     () -> {
-        // ghi invalid data
+        // write invalid data
     }
 );
 ```
 
-có thể pass vì:
+can pass due to:
 
 - DB connection failure.
-- Duplicate PK từ fixture cũ.
-- Entity mapping sai.
-- Bean Validation chặn trước CHECK.
+- Duplicate PK from stale fixtures.
+- Broken entity mapping.
+- Bean Validation intercepting before CHECK.
 - SQL syntax error.
 - Lock timeout.
 - Missing table.
 
-Một test về UNIQUE phải kiểm tra unique-specific cause/constraint/SQLState. Tương tự CHECK/FK tests. Khi dùng PostgreSQL, xác minh các codes tương ứng; với DB khác dùng contract phù hợp.
+A UNIQUE test must verify the unique-specific cause/constraint/SQLState. Likewise for CHECK/FK tests. On PostgreSQL, check the corresponding codes; on other DBs, use matching contracts.
 
-## 61. Chẩn đoán test thỉnh thoảng fail
+## 61. Diagnosing Flaky Tests
 
-Các nguyên nhân:
+Common causes:
 
-- Shared DB/schema giữa parallel tests.
-- Không cleanup đầy đủ.
-- IDs cố định nhưng database reuse.
-- Clock/timezone phụ thuộc giờ máy.
-- Transaction chưa commit khi context khác đọc.
-- Fixture seed trong test transaction nhưng service mở REQUIRES_NEW.
-- L1/L2 cache che state.
-- SQL sort không có tie-breaker.
-- Test dùng `Thread.sleep` thay synchronization primitives.
-- DB container chưa ready/migrations chạy chưa xong.
-- Sequence counters không rollback dù data rollback.
-- Dữ liệu generated random không lưu seed.
-- Global Hibernate Statistics bị tests khác cập nhật.
+- Shared DB/schema across parallel tests.
+- Incomplete cleanup.
+- Hardcoded IDs combined with database reuse.
+- Clock/timezone depending on machine local time.
+- Uncommitted transactions when another context reads.
+- Fixtures seeded inside a test transaction while a service opens `REQUIRES_NEW`.
+- L1/L2 cache masking state.
+- SQL sorting without a tie-breaker.
+- Using `Thread.sleep` instead of proper synchronization primitives.
+- DB container not ready or migrations incomplete.
+- Sequence counters not rolling back even when data rolls back.
+- Randomly generated data without recording the seed.
+- Global Hibernate Statistics mutated by other tests.
 
-Khắc phục bằng isolation, deterministic fixtures, explicit transaction boundaries, waiting cơ chế chuẩn và logging context. Không dùng retries để che test flaky không rõ nguyên nhân.
+Resolve via isolation, deterministic fixtures, explicit transaction boundaries, standard waiting mechanisms, and context logging. Do not use retries to paper over undiagnosed flakiness.
 
 ---
 
-## 62. Kiểm thử consistency với một EntityManager mới
+## 62. Verifying Consistency with a Fresh EntityManager
 
-Một test update:
+An update test:
 
 ```java
 @Test
@@ -1937,409 +1937,409 @@ void priceUpdateIsCommitted() {
 }
 ```
 
-Đây là ba contexts khác nhau: seed commit, update commit, readback. Nếu chỉ kiểm tra `product.getUnitPrice()` ngay sau setter trong update transaction, đó là Java-state assertion, chưa chứng minh dữ liệu đã commit.
+These are three separate contexts: seed commit, update commit, and readback. Checking `product.getUnitPrice()` right after the setter inside the update transaction is only a Java-state assertion, not proof data committed.
 
-## 63. Những tests cần database sạch ở mức schema
+## 63. Tests Requiring a Schema-Clean Database
 
-Có các phép thử không thể chỉ `DELETE FROM`:
+Certain tests cannot rely on `DELETE FROM`:
 
 - Fresh migration from version zero.
-- Upgrade V1→V2 với dữ liệu trước migration.
-- Verify schema constraints chưa từng tồn tại.
+- V1→V2 upgrade with pre-migration data.
+- Verifying schema constraints that never previously existed.
 - Destructive DDL.
 - Index creation validity.
 - Trigger/procedure creation.
-- Schema default/search_path setup.
+- Default schema/`search_path` setup.
 - Database role/permission behavior.
 - Tenant schema creation/dropping.
 - Partition maintenance.
 
-Cho những tests này, dùng **disposable schema/database/container riêng** và một quy trình khởi tạo/teardown rõ. DML cleanup sau mỗi test không biến một schema đã migration thành “database chưa từng migration”.
+For these tests, use a **dedicated disposable schema/database/container** with a clean setup/teardown lifecycle. DML cleanup after each test does not turn an already-migrated schema into an "unmigrated database."
 
-## 64. Khi nào nên tạo persistence unit riêng cho tests?
+## 64. When to Create a Dedicated Test Persistence Unit?
 
-Một `catalog-test` unit hợp lý khi:
+A `catalog-test` unit makes sense when:
 
-- Muốn RESOURCE_LOCAL để kiểm tra transaction tường minh.
-- Muốn provider/schema mode khác production nhưng mapping giống.
-- Cần database disposable/URL runtime.
-- Muốn exclude unrelated entities để test module nhỏ.
-- Có nhiều data sources và cần cô lập.
-- Cần tùy chỉnh validation/lifecycle settings cho một nhóm tests.
+- You want `RESOURCE_LOCAL` to explicitly test transactions.
+- You want a different provider/schema mode than production while keeping identical mappings.
+- You need a disposable database or runtime URL.
+- You want to exclude unrelated entities to test a small module.
+- Multiple data sources require isolation.
+- You need custom validation/lifecycle settings for a test group.
 
-Tuy nhiên, nếu test nhằm chứng minh **cấu hình runtime production** đúng, nên có một nhóm integration tests chạy đúng Spring/JTA wiring production-like. Một test PU tối giản không thể thay thế mọi tests sử dụng actual deployment settings.
+However, if a test aims to verify **production runtime configuration**, include an integration test suite running production-like Spring/JTA wiring. A minimal test PU cannot replace tests using actual deployment settings.
 
-## 65. Những giới hạn của một ví dụ đơn giản
+## 65. Limitations of a Simple Example
 
-Ví dụ này:
+This example:
 
-- Chỉ có một entity/table để tập trung vào setup.
-- Dùng assigned ID, không kiểm tra IDENTITY/SEQUENCE.
-- Dùng resource-local, không kiểm tra distributed JTA.
-- Không dùng L2 cache để tránh nhiễu.
-- Không tạo nhiều test classes cùng dùng container global.
-- Cleanup bằng JPQL bulk DELETE, chưa có foreign-key graph.
-- Dùng PostgreSQL CHECK/UNIQUE, không bao phủ tất cả engine semantics.
-- Không chạy migration upgrade từ production data.
-- Không đo performance trên hàng triệu rows.
+- Uses only one entity/table to focus on setup.
+- Uses assigned IDs, not testing IDENTITY/SEQUENCE.
+- Uses resource-local transactions, not distributed JTA.
+- Disables L2 cache to avoid interference.
+- Does not share a global container across multiple test classes.
+- Cleans up via JPQL bulk DELETE without a foreign-key graph.
+- Uses PostgreSQL CHECK/UNIQUE without covering all engine semantics.
+- Does not run upgrade migrations from production data.
+- Does not benchmark performance across millions of rows.
 
-Trong dự án thực, thêm tests theo các bối cảnh cần kiểm chứng, không biến một fixture thành công thành lời bảo đảm cho mọi integration scenario.
-
----
-
-## 66. Các hiểu nhầm thường gặp
-
-### Hiểu nhầm 1: Có `@Entity` là JPA test tự chạy
-
-Không. Cần provider, persistence unit, DB, schema và transaction config.
-
-### Hiểu nhầm 2: `persistence.xml` tự tạo mọi bảng
-
-Không. Schema generation cần được cấu hình/chủ động; migration-first có thể để provider chỉ validate.
-
-### Hiểu nhầm 3: Hibernate `create-drop` giống migration production
-
-Không. Nó dựa trên mapping và có thể thiếu vendor-specific constraints, indexes/triggers/data migrations.
-
-### Hiểu nhầm 4: Flyway migration thành công thì JPA mapping chắc đúng
-
-Không. Cần bootstrap/mapping checks và CRUD/query tests.
-
-### Hiểu nhầm 5: Hibernate `validate` xác minh mọi CHECK/UNIQUE/FK/index
-
-Không. Nó không thay database integrity/schema tests có chủ đích.
-
-### Hiểu nhầm 6: H2 PostgreSQL mode = PostgreSQL thực
-
-Không. Dialect/locking/constraint/index behaviors vẫn có thể khác.
-
-### Hiểu nhầm 7: `EntityManagerFactory` nên tạo cho mỗi test row
-
-Thường không; bootstrap tốn tài nguyên. Factory dùng chung theo scope phù hợp.
-
-### Hiểu nhầm 8: Một EntityManager có thể dùng cho các tests song song
-
-Không. EntityManager không thread-safe và L1 state gây nhiễu.
-
-### Hiểu nhầm 9: `persist()` trả về nghĩa đã commit
-
-Không. Có thể mới trong persistence context.
-
-### Hiểu nhầm 10: `flush()` nghĩa commit thành công
-
-Không. Transaction vẫn có thể rollback hoặc fail ở commit.
-
-### Hiểu nhầm 11: Đọc lại cùng EntityManager chứng minh DB đã commit
-
-Không. Identity map có thể trả managed object.
-
-### Hiểu nhầm 12: `@DataJpaTest` luôn test DB production thật
-
-Không. Embedded replacement/transaction rollback có thể đang hoạt động.
-
-### Hiểu nhầm 13: Test transaction rollback cũng rollback transaction `REQUIRES_NEW`
-
-Không. Một transaction đã commit độc lập không bị outer test rollback hoàn tác.
-
-### Hiểu nhầm 14: DDL luôn rollback được
-
-Không portable; DDL/sequence semantics theo engine.
-
-### Hiểu nhầm 15: Cleanup `DELETE FROM parent` luôn được
-
-Không khi có FK children cần xóa trước.
-
-### Hiểu nhầm 16: Testcontainer mỗi class tự cô lập từng method
-
-Không. Static container giữ DB qua methods; cần cleanup/transactions.
-
-### Hiểu nhầm 17: Random IDs tự tránh được mọi cross-test interference
-
-Không nếu tests cùng DELETE global table hoặc shared tenant.
-
-### Hiểu nhầm 18: Test exception loại RuntimeException là đủ
-
-Không. Phải xác minh đúng DB/JPA failure cause.
-
-### Hiểu nhầm 19: `@Column(nullable=false)` thay database NOT NULL
-
-Không nếu production schema không được tạo đúng.
-
-### Hiểu nhầm 20: UNIQUE(tenant_id,sku) giống UNIQUE(sku)
-
-Không. Business scoping khác.
-
-### Hiểu nhầm 21: Có schema riêng nhưng Flyway/JPA trỏ database khác nhau vẫn ổn
-
-Không. Migrations và queries phải dùng cùng DB/schema.
-
-### Hiểu nhầm 22: SQLState của PostgreSQL dùng cho mọi DB
-
-Không. SQLState/vendor codes và exception wrapping cần theo DB cụ thể.
-
-### Hiểu nhầm 23: Một fresh DB migration test đủ kiểm chứng upgrade từ dữ liệu cũ
-
-Không. Cần V1→V2 fixture có preexisting rows.
-
-### Hiểu nhầm 24: Test failures nên luôn retry
-
-Không. Flakiness do isolation/concurrency phải được sửa, không che.
-
-### Hiểu nhầm 25: DB disposable đồng nghĩa có thể xóa bất kỳ schema nào
-
-Không. Cleanup/destructive operations vẫn cần ownership và scope rõ, tránh nhầm DataSource.
+In real projects, expand tests for the scenarios that need verification rather than treating a passing minimal fixture as a guarantee for every integration case.
 
 ---
 
-## 67. Bài tập 1: Phân biệt persistence unit và schema
+## 66. Common Misconceptions
 
-**Câu hỏi:** JPA có thể bootstrap thành công nhưng `SELECT` báo bảng không tồn tại không?
+### Misconception 1: Having `@Entity` Means JPA Tests Run Automatically
 
-**Đáp án:** Có. Unit mô tả provider/mapping, còn schema thực có thể chưa migration hoặc trỏ sai database.
+No. You need a provider, persistence unit, DB, schema, and transaction configuration.
 
-## 68. Bài tập 2: Sai vị trí XML
+### Misconception 2: `persistence.xml` Creates All Tables Automatically
 
-File `persistence.xml` đặt ở `src/test/resources/config`.
+No. Schema generation must be explicitly configured; migration-first setups can restrict the provider to validation only.
 
-**Đáp án:** Java SE JPA thường tìm `META-INF/persistence.xml` trên classpath. Sửa đường dẫn hoặc cấu hình bootstrap phù hợp.
+### Misconception 3: Hibernate `create-drop` Matches Production Migrations
 
-## 69. Bài tập 3: RESOURCE_LOCAL
+No. It derives from mappings and can miss vendor-specific constraints, indexes/triggers, and data migrations.
 
-Test gọi `em.persist(product)` không begin transaction.
+### Misconception 4: Passing Flyway Migrations Guarantees JPA Mappings Are Correct
 
-**Đáp án:** Ghi persistence cần transaction phù hợp; thêm begin/commit/rollback quản lý đúng.
+No. You still need bootstrap/mapping checks and CRUD/query tests.
 
-## 70. Bài tập 4: Commit và flush
+### Misconception 5: Hibernate `validate` Verifies Every CHECK/UNIQUE/FK/Index
 
-Test gọi `em.flush()` rồi ném exception khiến rollback.
+No. It does not replace deliberate database integrity/schema tests.
 
-**Câu hỏi:** Row có được commit không?
+### Misconception 6: H2 PostgreSQL Mode = Real PostgreSQL
 
-**Đáp án:** Không. Flush chỉ đồng bộ SQL trong transaction.
+No. Dialect/locking/constraint/index behaviors still differ.
 
-## 71. Bài tập 5: L1 cache
+### Misconception 7: `EntityManagerFactory` Should Be Created for Every Test Row
 
-Test setter đổi price, rồi `em.find` cùng ID, thấy price mới.
+Usually no; bootstrap is resource-intensive. Share the factory across an appropriate scope.
 
-**Đáp án:** Chưa chứng minh DB đã lưu; dùng commit và EntityManager mới.
+### Misconception 8: One EntityManager Can Be Used by Parallel Tests
 
-## 72. Bài tập 6: Migration order
+No. EntityManager is not thread-safe and L1 state interferes.
 
-Hibernate validate chạy trước Flyway migration.
+### Misconception 9: Returning from `persist()` Means Committed
 
-**Đáp án:** Có thể fail thiếu bảng/column. Migrate trước factory bootstrap.
+No. It may only reside in the persistence context.
 
-## 73. Bài tập 7: Schema nguồn sự thật
+### Misconception 10: `flush()` Means Commit Succeeded
 
-Production Flyway thêm CHECK, nhưng H2 test schema.sql không có CHECK.
+No. The transaction can still roll back or fail at commit.
 
-**Đáp án:** Test có thể pass giả. Chạy production migrations trên production-like DB.
+### Misconception 11: Reading Back in the Same EntityManager Proves DB Commit
 
-## 74. Bài tập 8: Duplicate SKU
+No. The identity map can return the managed object.
 
-Hai Products có SKU giống nhau nhưng khác tenant.
+### Misconception 12: `@DataJpaTest` Always Tests the Real Production DB
 
-**Đáp án:** `UNIQUE(tenant_id,sku)` cho phép nếu id khác; hai Products cùng tenant+SKU phải bị từ chối.
+No. Embedded replacement and transaction rollback may be active.
 
-## 75. Bài tập 9: Bean Validation và DB CHECK
+### Misconception 13: Test Transaction Rollback Rolls Back `REQUIRES_NEW` Transactions
 
-Entity `@DecimalMin` chặn giá âm trước khi SQL chạy.
+No. An independently committed transaction is not undone by an outer test rollback.
 
-**Câu hỏi:** Đã kiểm tra DB CHECK chưa?
+### Misconception 14: DDL Can Always Be Rolled Back
 
-**Đáp án:** Chưa. Dùng SQL/JDBC hoặc một đường test tách validation để xác minh database constraint thật.
+Not portable; DDL/sequence semantics vary by engine.
 
-## 76. Bài tập 10: Static Testcontainers
+### Misconception 15: Cleanup `DELETE FROM parent` Always Works
 
-Một static PostgreSQLContainer dùng cho cả class.
+No, when FK children must be deleted first.
 
-**Câu hỏi:** DB có tự sạch giữa mọi @Test không?
+### Misconception 16: A Per-Class Testcontainer Automatically Isolates Every Method
 
-**Đáp án:** Không. Cần cleanup/rollback/per-test namespace.
+No. Static containers retain DB state across methods; cleanup/transactions are still required.
 
-## 77. Bài tập 11: Parallel tests
+### Misconception 17: Random IDs Prevent All Cross-Test Interference
 
-Test A xóa tất cả products ở BeforeEach; Test B đang đọc cùng bảng.
+No, if tests globally DELETE tables or share tenants.
 
-**Đáp án:** Race. Dùng database/schema/tenant isolation hoặc chạy tuần tự theo policy.
+### Misconception 18: Asserting `RuntimeException` Alone Is Sufficient
 
-## 78. Bài tập 12: Spring `@DataJpaTest`
+No. You must verify the exact DB/JPA failure cause.
 
-Test persist + flush thành công, cuối method rollback.
+### Misconception 19: `@Column(nullable=false)` Replaces Database NOT NULL
 
-**Câu hỏi:** Có chứng minh commit thật không?
+No, if the production schema is not built correctly.
 
-**Đáp án:** Không. Cần explicit transaction completion.
+### Misconception 20: `UNIQUE(tenant_id,sku)` Is Equivalent to `UNIQUE(sku)`
 
-## 79. Bài tập 13: Hibernate DDL
+No. Business scoping differs.
 
-Test đang dùng `hibernate.hbm2ddl.auto=create-drop` trên DB dùng chung.
+### Misconception 21: Isolated Schemas Are Fine Even If Flyway and JPA Point to Different Databases
 
-**Đáp án:** Nguy hiểm; có thể phá tables/data. Chuyển sang disposable DB và migration-first/validate.
+No. Migrations and queries must target the exact same DB/schema.
 
-## 80. Bài tập 14: JDBC CHECK SQLState
+### Misconception 22: PostgreSQL SQLStates Apply to Every DB
 
-PostgreSQL check constraint fail với `23514`.
+No. SQLState/vendor codes and exception wrapping depend on the specific DB.
 
-**Câu hỏi:** Có cần assert SQLState không?
+### Misconception 23: A Fresh DB Migration Test Proves Upgrades from Old Data
 
-**Gợi ý:** Nếu bài test nhắm DB CHECK cụ thể, xác minh failure source/constraint thay vì chỉ assert RuntimeException; với DB khác thay assertion phù hợp.
+No. You need a V1→V2 fixture with preexisting rows.
 
-## 81. Bài tập 15: Child-first cleanup
+### Misconception 24: Failing Tests Should Always Be Retried
 
-Có Orders và Lines với FK line.order_id.
+No. Flakiness from isolation/concurrency bugs must be fixed, not masked.
 
-**Đáp án:** Xóa Lines trước Orders trừ khi schema có cascade đúng và bạn chủ ý kiểm thử nó.
+### Misconception 25: A Disposable DB Means Any Schema Can Be Dropped
 
-## 82. Bài tập 16: Id strategy
+No. Cleanup and destructive operations still require clear ownership and scoping to avoid hitting the wrong DataSource.
 
-`GenerationType.IDENTITY` khiến INSERT xảy ra sớm hơn expected.
+---
 
-**Đáp án:** Timing SQL có thể khác; test đừng giả định mọi INSERT chỉ xuất hiện ở flush.
+## 67. Exercise 1: Persistence Unit vs. Schema
 
-## 83. Bài tập 17: Test schema upgrade
+**Question:** Can JPA bootstrap successfully while `SELECT` reports the table does not exist?
 
-V2 thêm column NOT NULL nhưng database production còn rows cũ thiếu giá trị.
+**Answer:** Yes. The unit defines provider/mappings, whereas the actual schema might remain unmigrated or point to the wrong database.
 
-**Đáp án:** Fresh migration trên empty DB chưa đủ; test upgrade từ V1 với dữ liệu legacy và backfill.
+## 68. Exercise 2: Misplaced XML
 
-## 84. Bài tập 18: Multi-persistence-unit
+`persistence.xml` is placed in `src/test/resources/config`.
 
-Flyway migrate DB A nhưng Hibernate dùng DB B.
+**Answer:** Java SE JPA typically searches for `META-INF/persistence.xml` on the classpath. Fix the path or bootstrap configuration accordingly.
 
-**Đáp án:** JPA có thể báo missing table hoặc query sai data; đảm bảo URL/schema/transaction manager đồng nhất.
+## 69. Exercise 3: RESOURCE_LOCAL
 
-## 85. Bài tập 19: Concurrency
+A test calls `em.persist(product)` without beginning a transaction.
 
-Hai tests cùng sử dụng `EntityManager` static và chạy parallel.
+**Answer:** Persistence writes require an active transaction; add proper begin/commit/rollback handling.
 
-**Đáp án:** Sai. Mỗi thread/test dùng EntityManager riêng; EM không thread-safe.
+## 70. Exercise 4: Commit and Flush
 
-## 86. Bài tập 20: CI Docker unavailable
+A test calls `em.flush()` and then throws an exception causing rollback.
 
-Unit tests pass nhưng JPA IT báo không khởi động được Testcontainers.
+**Question:** Is the row committed?
 
-**Đáp án:** Đây là infrastructure/runtime configuration issue; cần CI container support, không sửa entity mapping.
+**Answer:** No. Flush only synchronizes SQL within the transaction.
 
-## 87. Bài tập 21: Query native
+## 71. Exercise 5: L1 Cache
 
-Native SQL query dùng column mới, mapping bootstrap vẫn pass nhưng query fail.
+A test uses a setter to change price, then calls `em.find` with the same ID and sees the new price.
 
-**Đáp án:** Targeted integration test phải thực thi native SQL trên migrated schema.
+**Answer:** Persistence is not yet proven; commit and read back with a fresh EntityManager.
 
-## 88. Bài tập 22: NoResult vs DB integrity
+## 72. Exercise 6: Migration Order
 
-`find` trả null, còn duplicate SKU INSERT ném SQL unique violation.
+Hibernate `validate` runs before Flyway migration.
 
-**Đáp án:** Đây là hai failure sources khác nhau; test và xử lý exception riêng.
+**Answer:** It may fail on missing tables/columns. Migrate before factory bootstrap.
 
-## 89. Bài tập 23: SQL cleanup sai DB
+## 73. Exercise 7: Schema Source of Truth
 
-Test script nhận JDBC URL từ environment variable production.
+Production Flyway adds a CHECK constraint, while H2 test `schema.sql` omits it.
 
-**Đáp án:** Không an toàn. Bind trực tiếp disposable container DataSource và có guards cho destructive operations.
+**Answer:** Tests can give false greens. Run production migrations against a production-like DB.
 
-## 90. Bài tập 24: Snapshot/fixture independence
+## 74. Exercise 8: Duplicate SKU
 
-Test thứ hai chỉ pass khi test thứ nhất chạy trước.
+Two Products share the same SKU in different tenants.
 
-**Đáp án:** Fixture không độc lập. Mỗi test phải có dữ liệu setup riêng và cleanup rõ.
+**Answer:** `UNIQUE(tenant_id,sku)` allows this if IDs differ; two Products in the same tenant with the same SKU must be rejected.
 
-## 91. Bài tập 25: Thiết kế bộ test nền tảng
+## 75. Exercise 9: Bean Validation vs. DB CHECK
 
-**Yêu cầu:** Viết JPA integration tests đảm bảo Product có unique SKU theo tenant, giá không âm và rollback đúng.
+An entity's `@DecimalMin` blocks negative prices before SQL runs.
 
-**Hướng giải:**
+**Question:** Has the DB CHECK constraint been tested?
+
+**Answer:** Not yet. Use SQL/JDBC or a test path bypassing validation to verify the real database constraint.
+
+## 76. Exercise 10: Static Testcontainers
+
+A static `PostgreSQLContainer` is shared across the class.
+
+**Question:** Is the DB automatically clean between every `@Test`?
+
+**Answer:** No. You need cleanup, rollback, or per-test namespaces.
+
+## 77. Exercise 11: Parallel Tests
+
+Test A deletes all products in `@BeforeEach`; Test B is concurrently reading the same table.
+
+**Answer:** Race condition. Use database/schema/tenant isolation or run sequentially per policy.
+
+## 78. Exercise 12: Spring `@DataJpaTest`
+
+A test succeeds with `persist` + `flush`, then rolls back at the end of the method.
+
+**Question:** Does this prove a real commit?
+
+**Answer:** No. Explicit transaction completion is needed.
+
+## 79. Exercise 13: Hibernate DDL
+
+A test uses `hibernate.hbm2ddl.auto=create-drop` against a shared DB.
+
+**Answer:** Dangerous; can destroy tables/data. Switch to a disposable DB with migration-first/`validate`.
+
+## 80. Exercise 14: JDBC CHECK SQLState
+
+A PostgreSQL check constraint fails with `23514`.
+
+**Question:** Should you assert the SQLState?
+
+**Hint:** If the test targets a specific DB CHECK, verify the failure source/constraint rather than asserting `RuntimeException` alone; adapt assertions for other DBs.
+
+## 81. Exercise 15: Child-First Cleanup
+
+You have Orders and Lines with FK `line.order_id`.
+
+**Answer:** Delete Lines before Orders unless the schema defines appropriate cascading and you intentionally test it.
+
+## 82. Exercise 16: ID Strategy
+
+`GenerationType.IDENTITY` causes INSERT to execute earlier than expected.
+
+**Answer:** SQL timing can vary; tests should not assume every INSERT waits until flush.
+
+## 83. Exercise 17: Testing Schema Upgrades
+
+V2 adds a NOT NULL column, yet the production database contains existing rows lacking values.
+
+**Answer:** Fresh migrations on an empty DB are insufficient; test upgrading from V1 with legacy data and backfills.
+
+## 84. Exercise 18: Multi-Persistence-Unit
+
+Flyway migrates DB A, while Hibernate uses DB B.
+
+**Answer:** JPA may report missing tables or query wrong data; ensure URL/schema/transaction manager match.
+
+## 85. Exercise 19: Concurrency
+
+Two tests share a static `EntityManager` while running in parallel.
+
+**Answer:** Wrong. Each thread/test needs its own EntityManager; EM is not thread-safe.
+
+## 86. Exercise 20: CI Docker Unavailable
+
+Unit tests pass, yet JPA ITs fail to start Testcontainers.
+
+**Answer:** This is an infrastructure/runtime configuration issue; CI needs container support rather than modifying entity mappings.
+
+## 87. Exercise 21: Native Queries
+
+A native SQL query references a new column; mapping bootstrap passes, yet the query fails.
+
+**Answer:** Targeted integration tests must execute native SQL against the migrated schema.
+
+## 88. Exercise 22: NoResult vs. DB Integrity
+
+`find` returns null, while a duplicate SKU INSERT throws a SQL unique violation.
+
+**Answer:** These are two distinct failure modes; test and handle their exceptions separately.
+
+## 89. Exercise 23: SQL Cleanup on the Wrong DB
+
+A test script reads its JDBC URL from a production environment variable.
+
+**Answer:** Unsafe. Bind directly to a disposable container DataSource and guard destructive operations.
+
+## 90. Exercise 24: Snapshot/Fixture Independence
+
+Test two only passes when test one runs before it.
+
+**Answer:** Fixtures are not independent. Each test must have isolated setup data and clear cleanup.
+
+## 91. Exercise 25: Designing a Foundational Test Suite
+
+**Requirement:** Write JPA integration tests ensuring Product has a unique SKU per tenant, non-negative prices, and proper rollback.
+
+**Solution outline:**
 
 1. PostgreSQL Testcontainers per class.
-2. Flyway apply production migration schema.
-3. `persistence.xml` RESOURCE_LOCAL, Hibernate validate.
-4. EntityManagerFactory bootstrap sau migrations.
-5. BeforeEach cleanup có scope.
+2. Flyway applies the production migration schema.
+3. `persistence.xml` with `RESOURCE_LOCAL` and Hibernate `validate`.
+4. Bootstrap `EntityManagerFactory` after migrations.
+5. Scoped `@BeforeEach` cleanup.
 6. Test persist/commit + fresh readback.
 7. Test explicit flush + rollback + fresh readback.
-8. Test duplicate SKU cùng tenant nhận SQL unique failure.
-9. Test cùng SKU khác tenant được phép.
-10. Test negative price nhận DB CHECK failure.
-11. Dùng transactions/context mới cho mỗi test.
-12. Đóng factory trước khi container stop.
-13. Bổ sung Spring/JTA integration tests nếu production dùng những transaction managers đó.
+8. Test duplicate SKU in the same tenant receives SQL unique failure.
+9. Test identical SKU in a different tenant is permitted.
+10. Test negative price receives DB CHECK failure.
+11. Use fresh transactions/contexts per test.
+12. Close the factory before stopping the container.
+13. Add Spring/JTA integration tests if production uses those transaction managers.
 
 ---
 
-## 92. Checklist setup persistence unit và schema thử nghiệm
+## 92. Persistence Unit and Test Schema Setup Checklist
 
-Trước khi tin kết quả JPA integration test, xác nhận:
+Before trusting JPA integration test results, verify:
 
-1. Test có đúng mục tiêu JPA integration, không chỉ unit mock không?
-2. Persistence unit được đặt tên rõ và test gọi đúng tên không?
-3. `META-INF/persistence.xml` nằm trên runtime test classpath không?
-4. Jakarta Persistence API và ORM provider tương thích không?
-5. Có trộn `javax.persistence` và `jakarta.persistence` không?
-6. Những entities cần thiết đã được đăng ký/scan không?
-7. Transaction type RESOURCE_LOCAL/JTA có đúng không?
-8. Có cố gọi `getTransaction()` trên container-managed EM không?
-9. Database được test trỏ tới có thật sự disposable không?
-10. JDBC URL/user/schema lấy đúng từ Testcontainers/DataSource không?
-11. Có dùng production secrets hoặc host production nhầm không?
-12. Database engine/version có đại diện production cho scenario không?
-13. Migrations đã chạy trước JPA bootstrap chưa?
-14. Migrations có dùng cùng JDBC URL/schema như EntityManagerFactory không?
-15. Có một nguồn DDL có quyền sở hữu rõ không?
-16. Có tránh trộn Hibernate create-drop và Flyway thiếu kiểm soát không?
-17. Schema validation có bật khi dùng migration-first không?
-18. Có biết Hibernate validate không bao phủ mọi CHECK/UNIQUE/FK/index không?
-19. Critical constraints đã được test bằng hành vi vi phạm chưa?
-20. Test có tạo EntityManager riêng và đóng trong finally không?
-21. Factory có được đóng sau suite/class không?
-22. Có transaction begin/commit/rollback đúng owner không?
-23. Test cần commit thật có thật sự commit không?
-24. Test rollback có xác minh bằng context mới không?
-25. Có tránh dùng L1 managed object để kết luận DB đã commit không?
-26. Có test duplicate key bằng đúng tenant scope không?
-27. Có phân biệt Bean Validation exception với DB SQLState không?
-28. Có tránh assert RuntimeException quá chung không?
-29. Fixture dữ liệu có độc lập giữa methods không?
-30. Cleanup có tôn trọng FK/cascade không?
-31. Có chạy parallel tests cùng schema không?
-32. Nếu có, isolation đủ mạnh không?
-33. Có tránh reset schema trên shared DB không?
-34. Có kiểm tra default schema/search_path phù hợp không?
-35. Có test native SQL/DB-specific mapping cần thiết không?
-36. Có test migration upgrade trên data cũ khi phù hợp không?
-37. Có hiểu DDL/sequence rollback semantics của engine không?
-38. Có ghi nhận version PostgreSQL/driver/provider/migration tool không?
-39. CI có container runtime và image access không?
-40. Có logging đủ debug startup mà không lộ credentials không?
-41. Testcontainers có bị reuse khiến data lưu giữa runs không?
-42. Có tránh random fixtures không thể tái lập không?
-43. Có xử lý transaction rollback-only sau failed flush không?
-44. Có phân biệt Spring `@DataJpaTest` rollback với service commit không?
-45. Có kiểm tra DB catalog/schema trong các tests cần index/constraint không?
-46. Có giữ test setup đủ nhanh nhưng không hy sinh correctness không?
-47. Có biết test nào chạy H2 và test nào chạy production engine không?
-48. Có cleanup đúng ownership khi thất bại không?
-49. Có tách unit/domain tests khỏi integration/schema tests hợp lý không?
-50. Có thể chạy lại toàn suite từ một database sạch và cho cùng kết quả không?
+1. Does the test truly target JPA integration rather than just unit mocks?
+2. Is the persistence unit named clearly and referenced accurately by the test?
+3. Is `META-INF/persistence.xml` on the runtime test classpath?
+4. Are the Jakarta Persistence API and ORM provider compatible?
+5. Are `javax.persistence` and `jakarta.persistence` kept unmixed?
+6. Are all required entities registered/scanned?
+7. Is the transaction type (`RESOURCE_LOCAL`/`JTA`) accurate?
+8. Are you avoiding calling `getTransaction()` on a container-managed EM?
+9. Is the database targeted by tests truly disposable?
+10. Are JDBC URL/user/schema obtained directly from Testcontainers/DataSource?
+11. Are production secrets or production hosts excluded?
+12. Does the database engine/version represent production for the scenario?
+13. Have migrations run before JPA bootstrap?
+14. Do migrations use the exact same JDBC URL/schema as `EntityManagerFactory`?
+15. Is there a single DDL source with clear ownership?
+16. Have you avoided unintentionally mixing Hibernate `create-drop` with Flyway?
+17. Is schema validation enabled when using migration-first?
+18. Are you aware Hibernate `validate` does not cover every CHECK/UNIQUE/FK/index?
+19. Have critical constraints been tested via violating operations?
+20. Does each test create its own EntityManager and close it in `finally`?
+21. Is the factory closed after the suite/class?
+22. Are transaction begin/commit/rollback owned by the right layer?
+23. Do tests requiring real commits actually commit?
+24. Do rollback tests verify state via a fresh context?
+25. Do you avoid using L1 managed objects to conclude DB commits?
+26. Are duplicate key tests scoped properly by tenant?
+27. Are Bean Validation exceptions distinguished from DB SQLStates?
+28. Do you avoid overly broad `RuntimeException` assertions?
+29. Are fixture datasets independent across methods?
+30. Does cleanup respect FKs/cascades?
+31. Are parallel tests running against the same schema?
+32. If so, is isolation strong enough?
+33. Do you avoid resetting schemas on shared DBs?
+34. Are default schemas/`search_path` verified?
+35. Are necessary native SQL / DB-specific mappings tested?
+36. Are upgrade migrations tested on legacy data where applicable?
+37. Are the engine's DDL/sequence rollback semantics understood?
+38. Are PostgreSQL/driver/provider/migration tool versions recorded?
+39. Does CI have a container runtime and image access?
+40. Is logging detailed enough to debug startup without leaking credentials?
+41. Could Testcontainers reuse leave stale data across runs?
+42. Are non-reproducible random fixtures avoided?
+43. Are rollback-only transactions handled after failed flushes?
+44. Is Spring `@DataJpaTest` rollback distinguished from service commits?
+45. Is the DB catalog/schema checked in index/constraint tests?
+46. Is the test setup fast enough without sacrificing correctness?
+47. Do you know which tests run on H2 and which on the production engine?
+48. Is cleanup scoped properly on failures?
+49. Are unit/domain tests separated cleanly from integration/schema tests?
+50. Can the entire suite re-run from a clean database with identical results?
 
-Checklist không đòi một môi trường nặng cho mọi bài test; nó giúp bảo đảm **những khẳng định về JPA persistence/transaction/database thực sự được kiểm chứng trên một môi trường có thể tái lập**.
+This checklist does not demand heavy infrastructure for every test; it ensures **assertions about JPA persistence, transactions, and databases are genuinely verified in a reproducible environment**.
 
-## Kết luận
+## Conclusion
 
-**Thiết lập persistence unit và lược đồ thử nghiệm có kiểm soát** là nền móng của toàn bộ kiểm thử JPA.
+**Setting up a controlled persistence unit and test schema** is the foundation of all JPA testing.
 
-Những nguyên tắc quan trọng:
+Key principles:
 
-- Persistence unit quyết định entity mappings, provider và transaction; database schema quyết định cấu trúc và ràng buộc thực. Cả hai phải nhất quán.
-- Với Java SE integration test, `RESOURCE_LOCAL` + `EntityManagerFactory` + EntityManager riêng mỗi unit of work giúp thấy rõ begin/flush/commit/rollback.
-- Một database disposable cùng engine production, như PostgreSQL Testcontainers, giúp test transaction/constraint semantics đáng tin hơn mô phỏng bằng H2 khi có DB-specific behavior.
-- **Migration-first** với Flyway/Liquibase và Hibernate schema `validate` thường đáng tin hơn để kiểm tra deploy schema, nhưng vẫn cần targeted tests cho CHECK/UNIQUE/FK/index.
-- Ghi dữ liệu trong persistence context và gọi `flush()` **không đồng nghĩa commit**. Hãy đọc lại bằng context mới sau transaction completion.
-- Test fixture phải độc lập, có cleanup/rollback đúng phạm vi, tránh races khi parallel và không được chạy destructive operations trên shared/prod DB.
-- Spring `@DataJpaTest` thường rollback cuối test; nếu muốn kiểm chứng commit, phải tạo boundary thật và biết transaction manager nào sở hữu nó.
-- Migrations schema từ phiên bản cũ, native SQL, constraints và concurrency có thể cần các integration scenarios riêng.
-- CI phải tái tạo cùng DB/schema/settings, không dựa vào dữ liệu sót lại của môi trường developer.
+- The persistence unit governs entity mappings, provider, and transactions; the database schema governs physical structure and real constraints. Both must stay aligned.
+- For Java SE integration tests, `RESOURCE_LOCAL` + `EntityManagerFactory` + an isolated EntityManager per unit of work clarify begin/flush/commit/rollback boundaries.
+- A disposable database running the production engine, such as PostgreSQL Testcontainers, tests transaction/constraint semantics more reliably than H2 emulation when DB-specific behavior matters.
+- **Migration-first** with Flyway/Liquibase plus Hibernate schema `validate` is typically more reliable for verifying deployable schemas, though targeted tests for CHECK/UNIQUE/FK/indexes remain necessary.
+- Writing in the persistence context and calling `flush()` **does not equal commit**. Always read back in a fresh context after transaction completion.
+- Test fixtures must be isolated with properly scoped cleanup/rollback, avoiding parallel race conditions and never running destructive operations on shared/prod DBs.
+- Spring `@DataJpaTest` usually rolls back at test completion; to prove commits, establish real boundaries and know which transaction manager owns them.
+- Upgrading schemas from older versions, native SQL, constraints, and concurrency may each warrant dedicated integration scenarios.
+- CI must reproduce the exact DB/schema/settings rather than relying on leftover state in a developer's environment.
 
-Một môi trường test được thiết lập đúng phải trả lời được sáu câu hỏi: **“EntityManager thuộc persistence unit nào? Nó đang kết nối database/schema nào? Ai tạo và kiểm chứng lược đồ? Ai sở hữu transaction? Dữ liệu được cô lập và dọn như thế nào? Và phép khẳng định đã đọc committed state thực hay chỉ là object trong bộ nhớ?”**.
+A well-configured test environment answers six questions: **“Which persistence unit does the EntityManager belong to? Which database/schema is it connected to? Who creates and validates the schema? Who owns the transaction? How is data isolated and cleaned up? And did the assertion read actual committed state or merely an in-memory object?”**
 
-Khi sáu câu hỏi đó có câu trả lời rõ ràng, các bài kiểm thử `persist`, `merge`, lazy fetching, JPQL, flush, optimistic locking và rollback mới có nền tảng đáng tin để phát hiện lỗi trước khi triển khai.
+Once these six questions have clear answers, tests for `persist`, `merge`, lazy fetching, JPQL, flush, optimistic locking, and rollback stand on solid ground to catch bugs prior to deployment.

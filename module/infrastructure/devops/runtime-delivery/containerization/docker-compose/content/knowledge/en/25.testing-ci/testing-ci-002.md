@@ -1,92 +1,92 @@
-# Tách cấu hình kiểm thử khỏi môi trường phát triển cá nhân
+# Separating Test Configuration from Personal Development Environments
 
-## 1. Vấn đề: “chạy trên máy tôi” không đồng nghĩa chạy được trong CI
+## 1. The Problem: "Works on My Machine" Does Not Mean It Works in CI
 
-Một nhóm phát triển API bằng Docker Compose. Trên laptop, API trả HTTP 200, PostgreSQL có đủ bảng, và developer có thể sửa source code ngay qua bind mount. Khi chạy cùng repository trong CI, test lại lỗi vì thiếu dữ liệu, cổng host bị chiếm hoặc một biến môi trường không tồn tại.
+A team develops an API with Docker Compose. On a laptop, the API returns HTTP 200, PostgreSQL has all the tables, and developers can edit source code live through a bind mount. When the same repository runs in CI, tests fail due to missing data, occupied host ports, or a missing environment variable.
 
-Nguyên nhân thường là **môi trường cá nhân đã vô tình trở thành một phần của hệ thống kiểm thử**:
+The usual root cause is that the **personal environment has accidentally become part of the test system**:
 
-- Source code chỉ có trên máy developer hoặc đang bind mount, chưa được đóng vào image từ commit.
-- Named volume PostgreSQL trên laptop chứa bảng, migration và seed được tạo thủ công từ trước.
-- `.env`, biến shell, secret file hoặc đường dẫn host phụ thuộc máy cá nhân.
-- Cấu hình dev mở host port, bật debug và mount thư mục không có trên CI runner.
-- CI gọi `docker compose up -d` rồi coi exit code của lệnh quản lý container là kết quả test.
-- Nhiều job dùng cùng Compose project name, chia sẻ hoặc xóa nhầm container, volume và network.
+- Source code only exists on the developer's machine or via a bind mount, not packaged into an image from the commit.
+- A PostgreSQL named volume on the laptop contains tables, migrations, and seed data created manually earlier.
+- `.env`, shell variables, secret files, or host paths depend on a personal machine.
+- Dev configuration opens host ports, enables debug mode, and mounts directories absent on the CI runner.
+- CI calls `docker compose up -d` and treats the container management command's exit code as the test result.
+- Multiple jobs share the same Compose project name, sharing or accidentally deleting each other's containers, volumes, and networks.
 
-**Mục tiêu là tách sự tiện lợi cho phát triển khỏi điều kiện bắt buộc để kiểm thử có thể tái tạo.** Cả hai vẫn dùng chung cấu hình nền cho service, network, volume, biến môi trường và healthcheck; nhưng mỗi môi trường có overlay, nguồn secrets, vòng đời dữ liệu và bước kiểm chứng riêng.
+**The goal is to separate development convenience from the strict requirements for reproducible testing.** Both still share a base configuration for services, networks, volumes, environment variables, and healthchecks; however, each environment has its own overlay, secret source, data lifecycle, and verification steps.
 
-Bài **“Tách cấu hình kiểm thử khỏi môi trường phát triển cá nhân”** thuộc chương **Kiểm thử và CI** của module **DEVOPS_DOCKER_COMPOSE**. Module này giúp khai báo và vận hành stack nhiều container, xử lý phụ thuộc, secrets, dữ liệu bền vững và sự cố lúc chạy. Bài sẽ tạo một stack Python API + PostgreSQL + test runner bằng Docker Compose và chứng minh CI không phụ thuộc bind mount hoặc volume của developer.
+The lesson **"Separating Test Configuration from Personal Development Environments"** belongs to the **Testing and CI** chapter of the **DEVOPS_DOCKER_COMPOSE** module. This module covers declaring and operating multi-container stacks, handling dependencies, secrets, persistent data, and runtime incidents. This lesson builds a Python API + PostgreSQL + test runner stack with Docker Compose and demonstrates that CI does not depend on developer bind mounts or volumes.
 
-Sau bài, bạn sẽ:
+After this lesson, you will be able to:
 
-1. Phân loại cấu hình thuộc **base**, **dev** hay **CI**.
-2. Dùng đúng thứ tự `-f` và `docker compose config` để xem cấu hình hiệu lực.
-3. Phân biệt `--env-file`, `environment`, service `env_file` và secrets.
-4. Dùng project name riêng để cách ly container, network và named volume của từng CI job.
-5. Build image từ source, khởi tạo database test từ fixture có version và kiểm tra API qua network nội bộ.
-6. Chờ service healthy rồi lấy **exit code của test runner**, không nhầm với `up -d`.
-7. Thu log và dọn đúng **tài nguyên CI dùng một lần**, không phá dữ liệu dev.
+1. Classify settings into **base**, **dev**, or **CI**.
+2. Use the proper `-f` order and `docker compose config` to inspect the effective configuration.
+3. Distinguish `--env-file`, `environment`, service `env_file`, and secrets.
+4. Use dedicated project names to isolate containers, networks, and named volumes for each CI job.
+5. Build images from source, initialize the test database from versioned fixtures, and test the API over the internal network.
+6. Wait for services to become healthy and capture the **test runner's exit code**, rather than confusing it with `up -d`.
+7. Collect logs and clean up only **disposable CI resources** without destroying dev data.
 
-> **Giới hạn:** Lab dùng PostgreSQL với dữ liệu giả và Python HTTP server tối giản. Mọi thao tác xóa volume chỉ phù hợp với project thử nghiệm mới, thuộc quyền sở hữu của người chạy và không dùng external volume. Không chạy các lệnh này trên database thật.
+> **Scope:** The lab uses PostgreSQL with dummy data and a minimal Python HTTP server. All volume-deletion commands apply only to new test projects owned by the operator and not using external volumes. Never run these commands against real databases.
 
-## 2. So sánh yêu cầu của dev và CI
+## 2. Comparing Dev and CI Requirements
 
-| Nhóm | Phát triển cá nhân | Kiểm thử tự động |
+| Category | Personal Development | Automated Testing |
 | --- | --- | --- |
-| Mục đích | Feedback nhanh, debug, chỉnh source | Kết quả nhất quán theo commit và test contract |
-| Code | Có thể bind mount hoặc dùng Compose Watch | Build image từ Git checkout; không phụ thuộc source mount cá nhân |
-| Network | Có thể publish HTTP trên loopback host | Test gọi `api:8000` và `db:5432` qua Compose network |
-| Database | Named volume giữ dữ liệu giữa các phiên | Volume riêng và fixture seed từ repository |
-| Env | `DEBUG=1`, `DEV_ONLY=1` | `DEBUG=0`, không có `DEV_ONLY` |
-| Secrets | File local không commit | Secret được runner cấp lúc chạy, không có trong Git |
-| Readiness | Developer có thể kiểm tra thủ công | CI chờ healthcheck có deadline |
-| Test | Chạy tùy nhu cầu | Job hữu hạn, exit code nonzero làm pipeline fail |
-| Cleanup | Giữ dữ liệu cần cho dev | Thu bằng chứng rồi dọn resource disposable |
+| Purpose | Fast feedback, debugging, editing source | Consistent results tied to commit and test contract |
+| Code | May use bind mounts or Compose Watch | Built into image from Git checkout; no personal source mount dependency |
+| Network | May publish HTTP on host loopback | Tests call `api:8000` and `db:5432` over the Compose network |
+| Database | Named volume retains data across sessions | Dedicated volume and seed fixtures from repository |
+| Env | `DEBUG=1`, `DEV_ONLY=1` | `DEBUG=0`, no `DEV_ONLY` |
+| Secrets | Uncommitted local files | Secrets provisioned by the runner at runtime, not in Git |
+| Readiness | Developer can inspect manually | CI waits on healthchecks with a deadline |
+| Test | Run ad hoc | Bounded job; non-zero exit code fails the pipeline |
+| Cleanup | Keep data needed for development | Collect evidence then remove disposable resources |
 
-Ví dụ một API có thể hiển thị:
+For example, an API might output:
 
 ```text
 Dev: mode=dev, debug=1, dev_only=1
 CI:  mode=ci,  debug=0, dev_only=unset
 ```
 
-Điều quan trọng không phải chỉ có giá trị khác, mà là **CI không cần biết file cá nhân hay dữ liệu cũ trên laptop** để khởi động và kiểm thử.
+What matters is not just different values, but that **CI needs no knowledge of personal files or stale laptop data** to boot and test.
 
-### 2.1. Base nên là cấu hình chung có mặc định an toàn
+### 2.1. Base Should Hold Safe Shared Defaults
 
-Một `compose.yaml` nền nên mô tả service, build context, healthcheck, named volume và hợp đồng secret. Những thứ chỉ phục vụ tiện ích local như host port, debug flags và bind source nên ở file dev riêng.
+A base `compose.yaml` should describe services, build contexts, healthchecks, named volumes, and secret contracts. Local conveniences like host ports, debug flags, and source bind mounts belong in a separate dev file.
 
-Tránh để base chứa `container_name`, global `volumes.name`, host bind source tuyệt đối và host port `0.0.0.0:...` khi không cần. Chúng làm cách ly giữa nhiều project khó hơn, và một file CI thêm về sau thường **không tự xóa** chúng trong quá trình merge.
+Avoid putting `container_name`, global `volumes.name`, absolute host source bind mounts, or `0.0.0.0:...` host ports in base unless needed. They make multi-project isolation harder, and a CI file layered later usually **does not automatically strip them** during merging.
 
-### 2.2. CI không phải “dev overlay rồi thêm test”
+### 2.2. CI Is Not "Dev Overlay Plus Tests"
 
-Không nên tùy tiện chạy:
+Do not casually run:
 
 ```bash
 docker compose -f compose.yaml -f compose.dev.yaml -f compose.ci.yaml up
 ```
 
-Compose ghép từng field theo quy tắc; không có nghĩa “ci là file cuối nên tự xóa toàn bộ dev ports và bind mounts”. Nếu CI overlay không nhắc lại `ports` và `volumes`, các mount/port được thêm từ dev có thể vẫn tồn tại trong model.
+Compose merges field by field according to rules; having CI listed last does not automatically wipe all dev ports and bind mounts. If the CI overlay omits `ports` and `volumes`, mounts and ports added by dev can remain in the effective model.
 
-Cấu hình đúng cho bài này là **base + dev** hoặc **base + CI**, không phải cả ba file cùng một lúc.
+The right combinations here are **base + dev** or **base + CI**, never all three files at once.
 
-## 3. Sơ đồ tách file và dòng chảy thực thi
+## 3. File Separation and Execution Flow Diagram
 
 ```mermaid
 flowchart TD
-    A["Source + Dockerfile + SQL fixture có version"] --> B["compose.yaml - nền chung"]
+    A["Source + Dockerfile + versioned SQL fixture"] --> B["compose.yaml - shared base"]
     B --> C["compose.dev.yaml"]
     B --> D["compose.ci.yaml"]
     E["env/dev.env + dev secret file"] --> C
     F["env/ci.env + runner secret"] --> D
-    C --> G["Project demo-dev<br/>bind source + host port + volume dev"]
-    D --> H["Project ci-<job-id><br/>build image + volume mới"]
-    H --> I["API và DB healthy"]
+    C --> G["Project demo-dev<br/>bind source + host port + dev volume"]
+    D --> H["Project ci-<job-id><br/>built image + fresh volume"]
+    H --> I["API and DB healthy"]
     I --> J["One-off test: HTTP + SQL assertions"]
-    J --> K["Exit code + logs/artifact + cleanup CI"]
+    J --> K["Exit code + logs/artifact + CI cleanup"]
 ```
 
-Đường đi cho dev:
+Path for dev:
 
 ```bash
 docker compose -p demo-dev \
@@ -94,7 +94,7 @@ docker compose -p demo-dev \
   -f compose.yaml -f compose.dev.yaml config
 ```
 
-Đường đi cho CI:
+Path for CI:
 
 ```bash
 docker compose -p ci-demo-001 \
@@ -102,23 +102,23 @@ docker compose -p ci-demo-001 \
   -f compose.yaml -f compose.ci.yaml config
 ```
 
-Hãy giữ **cùng `-p`, `--env-file`, tập `-f`, thứ tự file, profile và Docker context** khi chạy `config`, `build`, `up`, `run`, `logs` và `down`. Một lệnh config từ project A không chứng minh project B đã được tạo đúng.
+Keep the **same `-p`, `--env-file`, `-f` file set, file order, profiles, and Docker context** across `config`, `build`, `up`, `run`, `logs`, and `down`. A `config` check from project A does not prove project B was created properly.
 
-### 3.1. Tại sao truyền file bằng `-f` tường minh?
+### 3.1. Why Pass Files Explicitly with `-f`?
 
-Một Compose project có thể tự nạp một file override theo quy ước như `compose.override.yaml` nếu không chỉ định file. CI cần mô hình **kiểm toán được**, nên nên ghi chính xác:
+A Compose project can automatically load a conventional override file like `compose.override.yaml` when no files are specified. CI needs an **auditable** model, so specify files explicitly:
 
 ```bash
 -f compose.yaml -f compose.ci.yaml
 ```
 
-File sau ghi đè/ghép với file trước theo quy tắc Compose. Mapping `environment` có thể giữ khóa base không được nhắc lại; sequence `ports` có khóa uniqueness riêng; mount cùng target có thể được thay source. **Đọc output cuối bằng `docker compose config`**, không suy từ từng file rời.
+Later files override/merge onto earlier ones per Compose rules. `environment` mappings may retain base keys not re-declared; `ports` sequences have their own uniqueness keys; mounts targeting the same path can have their source replaced. **Read the final output with `docker compose config`**, rather than guessing from individual files.
 
-### 3.2. Project name cũng thuộc hợp đồng môi trường
+### 3.2. Project Name Is Also Part of the Environment Contract
 
-Với `-p demo-dev`, named volume `db_data` thường có tên dạng `demo-dev_db_data`; với `-p ci-demo-001`, nó thường có tên `ci-demo-001_db_data`. Docker gắn nhãn tài nguyên cho project.
+With `-p demo-dev`, the named volume `db_data` is typically named `demo-dev_db_data`; with `-p ci-demo-001`, it is typically named `ci-demo-001_db_data`. Docker labels resources with the project.
 
-Nhưng `-p` không cách ly những thứ đã cố tình khai báo global, chẳng hạn:
+However, `-p` does not isolate resources explicitly declared as global, such as:
 
 ```yaml
 volumes:
@@ -126,13 +126,13 @@ volumes:
     name: shared_db_data
 ```
 
-Đoạn trên minh họa **anti-pattern** khi cần chạy hai job độc lập: tên cố định có thể dẫn cả hai project tới cùng một volume.
+This snippet illustrates an **anti-pattern** when two independent jobs must run concurrently: a fixed name can direct both projects to the same volume.
 
-## 4. Bốn lớp cấu hình môi trường cần phân biệt
+## 4. Four Layers of Environment Configuration to Distinguish
 
-### 4.1. `--env-file` và `.env` phục vụ nội suy Compose
+### 4.1. `--env-file` and `.env` Serve Compose Interpolation
 
-Ví dụ trong base:
+Example in base:
 
 ```yaml
 secrets:
@@ -140,17 +140,17 @@ secrets:
     file: "${DB_PASSWORD_FILE:?set DB_PASSWORD_FILE via --env-file}"
 ```
 
-Và trong `env/ci.env`:
+And in `env/ci.env`:
 
 ```dotenv
 DB_PASSWORD_FILE=./secrets/ci-db-password.txt
 ```
 
-`--env-file env/ci.env` cung cấp biến để Compose **nội suy đường dẫn** ở `file:`. Nó không đưa giá trị mật khẩu trong file secret vào YAML, và không tự đưa mọi biến trong env file vào ứng dụng.
+`--env-file env/ci.env` supplies variables for Compose to **interpolate paths** in `file:`. It does not embed the password inside the YAML, nor does it automatically inject every env-file variable into the application container.
 
-Biến môi trường đã export ở shell có thể có ưu tiên cao hơn biến từ env file trong quá trình nội suy. Trong CI, kiểm soát các biến runner; đừng để `DB_PASSWORD_FILE` còn sót từ một shell cá nhân.
+Variables exported in the shell can take higher precedence than env-file values during interpolation. In CI, control runner environment variables; do not leave a leftover `DB_PASSWORD_FILE` from a personal shell.
 
-### 4.2. `environment` cấp giá trị lúc tạo container
+### 4.2. `environment` Supplies Values at Container Creation
 
 ```yaml
 services:
@@ -160,9 +160,9 @@ services:
       DEBUG: "0"
 ```
 
-Đây là môi trường runtime của container `api`. Nó khác với biến shell của người chạy Compose. Sau khi sửa `environment`, lệnh `docker compose restart api` **không** cập nhật môi trường của container cũ; cần `up` để Compose áp dụng model và recreate khi cần.
+This defines the runtime environment of the `api` container. It is distinct from shell variables of the operator running Compose. After editing `environment`, `docker compose restart api` does **not** update the old container's environment; you need `up` so Compose applies the model and recreates the container as needed.
 
-### 4.3. Service `env_file:` không giống CLI `--env-file`
+### 4.3. Service `env_file:` Differs from CLI `--env-file`
 
 ```yaml
 services:
@@ -171,25 +171,25 @@ services:
       - ./env/runtime-api.env
 ```
 
-`env_file` của service bổ sung environment cho container. Nó không phải biến đồng nghĩa với `--env-file` của CLI. Khi trùng khóa, còn phải xem thứ tự ưu tiên và `environment` của service. Nếu file chứa secret thật, nội dung có thể lộ qua `docker compose config` hoặc metadata runtime; dùng secrets dành cho dữ liệu cần bảo vệ.
+A service's `env_file` adds environment variables to the container. It is not synonymous with the CLI `--env-file`. On key collisions, precedence rules and service `environment` apply. If the file contains real secrets, values can be exposed via `docker compose config` or runtime metadata; use secrets for sensitive data.
 
-### 4.4. File secrets và quy tắc init một lần của PostgreSQL
+### 4.4. Secret Files and PostgreSQL's Run-Once Init Rule
 
-Lab dùng `POSTGRES_PASSWORD_FILE=/run/secrets/db_password` để PostgreSQL đọc password từ secret mount. Đường dẫn host được chọn khác nhau giữa dev/CI.
+The lab uses `POSTGRES_PASSWORD_FILE=/run/secrets/db_password` so PostgreSQL reads its password from the mounted secret. The host source path differs between dev and CI.
 
-Với cluster PostgreSQL **đã khởi tạo trên volume**, đổi file password hoặc `POSTGRES_DB` **không tự đổi** role/password/database đang tồn tại. Đây là biến phục vụ init ban đầu. CI tạo volume mới để có trạng thái test định trước; dev có thể giữ volume cũ với dữ liệu cần thiết.
+For a PostgreSQL cluster **already initialized on a volume**, changing the password file or `POSTGRES_DB` **does not automatically change** existing roles, passwords, or databases. These variables govern initial initialization. CI creates a fresh volume for a deterministic test state; dev can keep an existing volume with working data.
 
-## 5. Chuẩn bị lab và cấu trúc thư mục
+## 5. Lab Preparation and Directory Structure
 
-### 5.1. Yêu cầu
+### 5.1. Requirements
 
-- Docker Engine hoạt động, Compose V2 hỗ trợ `depends_on: service_healthy` và `up --wait`.
-- Có thể tải image `python:3.12-alpine` và `postgres:16-alpine`.
-- Có quyền sử dụng host port `127.0.0.1:8088` khi thử dev; nếu bị chiếm, chọn cổng khác và sửa nhất quán.
-- Tạo thư mục lab mới, ví dụ `compose-dev-ci-lab/`. Không dùng lại project name hoặc named volume đang chứa dữ liệu thật.
-- Không dùng mật khẩu production trong ví dụ, logs hoặc file CI artifact.
+- Running Docker Engine and Compose V2 supporting `depends_on: service_healthy` and `up --wait`.
+- Ability to pull `python:3.12-alpine` and `postgres:16-alpine`.
+- Permission to use host port `127.0.0.1:8088` for dev testing; if occupied, pick another port consistently.
+- Create a fresh lab directory, e.g., `compose-dev-ci-lab/`. Do not reuse a project name or named volume containing real data.
+- Never use production passwords in examples, logs, or CI artifact files.
 
-### 5.2. Cây thư mục đầy đủ
+### 5.2. Complete Directory Tree
 
 ```text
 compose-dev-ci-lab/
@@ -200,7 +200,7 @@ compose-dev-ci-lab/
 ├── env/
 │   ├── dev.env
 │   └── ci.env
-├── secrets/                         # Không commit
+├── secrets/                         # Do not commit
 │   ├── dev-db-password.txt
 │   └── ci-db-password.txt
 ├── api/
@@ -212,13 +212,13 @@ compose-dev-ci-lab/
         └── 001-seed.sql
 ```
 
-Tạo các thư mục trong bash/zsh:
+Create the directories in bash/zsh:
 
 ```bash
 mkdir -p env secrets api db/init
 ```
 
-### 5.3. File `.gitignore`
+### 5.3. `.gitignore` File
 
 ```gitignore
 secrets/
@@ -229,9 +229,9 @@ __pycache__/
 *.pyc
 ```
 
-`.gitignore` chỉ giảm khả năng commit nhầm; nó **không mã hóa** secret, không bảo vệ khỏi người có quyền đọc host và không xóa nội dung đã có trong lịch sử Git. Với pipeline thật, cần quyền CI, secret scanning và chính sách rotation.
+`.gitignore` only reduces accidental commits; it **does not encrypt** secrets, protect against users with host read access, or scrub content already in Git history. Real pipelines require CI permissions, secret scanning, and rotation policies.
 
-### 5.4. Hai env file chỉ chứa đường dẫn secret
+### 5.4. Two Env Files Containing Only Secret Paths
 
 File `env/dev.env`:
 
@@ -245,7 +245,7 @@ File `env/ci.env`:
 DB_PASSWORD_FILE=./secrets/ci-db-password.txt
 ```
 
-Tạo hai mật khẩu **giả dành riêng cho lab local**:
+Create two **dummy passwords exclusively for the local lab**:
 
 ```bash
 printf '%s\n' 'lab-dev-password-change-me' > secrets/dev-db-password.txt
@@ -253,13 +253,13 @@ printf '%s\n' 'lab-ci-password-change-me' > secrets/ci-db-password.txt
 chmod 600 secrets/dev-db-password.txt secrets/ci-db-password.txt
 ```
 
-Trên Windows PowerShell, tạo text file bằng editor với một dòng password, lưu dạng UTF-8, và kiểm soát quyền bằng ACL thay vì `chmod`. Những giá trị giả chỉ dành cho môi trường thử nghiệm, **không dùng làm credential thật trong CI/production**.
+On Windows PowerShell, create text files in an editor with a single-line password, save as UTF-8, and manage permissions with ACLs instead of `chmod`. These dummy values are for test environments only; **never use them as real CI/production credentials**.
 
-Trong CI thực tế, runner lấy password từ secret store rồi tạo file đúng vị trí trong workspace lúc job chạy; không commit hoặc in giá trị password. Khi kết thúc, xóa file bí mật trong bước cleanup thích hợp.
+In real CI, the runner fetches the password from a secret store and writes the file to the right workspace path during the job; do not commit or print password values. Afterward, delete the secret file in an appropriate cleanup step.
 
-## 6. Python API: cùng code, response khác môi trường
+## 6. Python API: Same Code, Different Responses per Environment
 
-### 6.1. File `api/app.py`
+### 6.1. `api/app.py`
 
 ```python
 import os
@@ -292,9 +292,9 @@ print("API starting on port 8000", flush=True)
 ThreadingHTTPServer(("0.0.0.0", 8000), Handler).serve_forever()
 ```
 
-`/ready` phục vụ HTTP healthcheck. Endpoint `/` trả lại APP_MODE/DEBUG/DEV_ONLY để test kiểm tra cấu hình. API demo **không kết nối DB**, vì vậy test job sẽ chủ động kiểm tra PostgreSQL riêng. Trong ứng dụng thật, readiness của API có thể cần kiểm tra những phụ thuộc thiết yếu.
+`/ready` serves the HTTP healthcheck. The `/` endpoint returns `APP_MODE`/`DEBUG`/`DEV_ONLY` so tests can verify configuration. The demo API **does not connect to the DB**, so the test job actively verifies PostgreSQL separately. In a real application, API readiness may need to check essential dependencies.
 
-### 6.2. File `api/Dockerfile`
+### 6.2. `api/Dockerfile`
 
 ```dockerfile
 FROM python:3.12-alpine
@@ -304,22 +304,22 @@ EXPOSE 8000
 CMD ["python", "-u", "/app/app.py"]
 ```
 
-Dockerfile đóng `app.py` từ source checkout vào image. CI chạy image được build từ code/commit; không cần một host bind source. Dev vẫn có thể bind mount `api/` vào `/app` để sửa code nhanh.
+The Dockerfile packages `app.py` from the source checkout into the image. CI runs the image built from code/commit; no host source bind mount is needed. Dev can still bind mount `api/` onto `/app` for rapid code edits.
 
-**Lưu ý:** Python script này không có autoreloader. Bind mount giúp file mới hiện trong container nhưng thay mã Python đã được import/đang chạy vẫn cần restart hoặc dev watcher phù hợp.
+**Note:** This Python script has no autoreloader. A bind mount makes new files visible in the container, but replacing already-imported/running Python code still requires a restart or a suitable dev watcher.
 
-## 7. PostgreSQL seed được version hóa trong DB image
+## 7. Versioned PostgreSQL Seed in the DB Image
 
-### 7.1. File `db/Dockerfile`
+### 7.1. `db/Dockerfile`
 
 ```dockerfile
 FROM postgres:16-alpine
 COPY init/001-seed.sql /docker-entrypoint-initdb.d/001-seed.sql
 ```
 
-Script được đóng vào image thay vì chỉ bind từ thư mục cá nhân. CI có thể dựng cluster và dữ liệu ban đầu bằng một image build từ repository.
+The script is baked into the image rather than only bound from a personal folder. CI can stand up the cluster and initial data using an image built from the repository.
 
-### 7.2. File `db/init/001-seed.sql`
+### 7.2. `db/init/001-seed.sql`
 
 ```sql
 CREATE TABLE ci_marker (
@@ -331,13 +331,13 @@ INSERT INTO ci_marker (id, note)
 VALUES (1, 'seed-v1');
 ```
 
-Đối với official PostgreSQL image, các script trong `/docker-entrypoint-initdb.d/` chạy theo quy trình **khởi tạo cluster mới**, không phải migration được chạy lại trên mỗi lần `up`. Vì vậy:
+With the official PostgreSQL image, scripts in `/docker-entrypoint-initdb.d/` execute during **new cluster initialization**, not as migrations re-run on every `up`. Therefore:
 
-- CI dùng volume mới → có bảng `ci_marker` và một dòng `seed-v1`.
-- Dev volume cũ → giữ dữ liệu thực tế trong volume dev; sửa script không tự chạy lại.
-- Recreate container không tự làm named volume mới.
+- CI uses a fresh volume → gets the `ci_marker` table and one `seed-v1` row.
+- Old dev volume → keeps the actual data in the dev volume; editing the script does not rerun it automatically.
+- Recreating the container does not automatically create a fresh named volume.
 
-Test CI sẽ kiểm tra cả nội dung và số dòng:
+CI tests will verify both content and row count:
 
 ```sql
 SELECT note FROM ci_marker WHERE id = 1;
@@ -347,9 +347,9 @@ SELECT COUNT(*) FROM ci_marker;
 -- 1
 ```
 
-Trong dự án thật, test data cần có phiên bản, quy trình migration và assertions nghiệp vụ rõ ràng; không dùng dữ liệu của developer làm fixture mặc định.
+In real projects, test data needs versioning, a migration workflow, and clear business assertions; never use developer data as the default fixture.
 
-## 8. Cấu hình nền `compose.yaml`
+## 8. Base Configuration `compose.yaml`
 
 ```yaml
 services:
@@ -404,19 +404,19 @@ secrets:
     file: "${DB_PASSWORD_FILE:?set DB_PASSWORD_FILE via --env-file}"
 ```
 
-**Giải thích lựa chọn cấu hình:**
+**Explanation of configuration choices:**
 
-- Base không publish cổng host và không bind mount source cá nhân. Service cùng network vẫn giao tiếp qua `api:8000` và `db:5432`.
-- `api` dùng Python healthcheck gọi `127.0.0.1:8000/ready` **trong chính container**, không đi qua host.
-- `db` dùng `pg_isready` kiểm tra khả năng PostgreSQL chấp nhận kết nối TCP. Nó không khẳng định bảng/fixture đã tồn tại; cần SQL assertion.
-- `db_data` là named volume, mặc định có project namespace; không đặt global `name`.
-- `POSTGRES_PASSWORD_FILE` chỉ tới secret mount trong container; source file host do biến nội suy chỉ định.
-- `restart: "no"` giúp lỗi process bộc lộ rõ trong lab; restart policy production là vấn đề riêng.
-- `expose` không publish host port; network connectivity giữa service không phụ thuộc vào host port mapping.
+- Base publishes no host ports and bind-mounts no personal source. Services on the same network communicate via `api:8000` and `db:5432`.
+- `api` uses a Python healthcheck calling `127.0.0.1:8000/ready` **inside the container itself**, not through the host.
+- `db` uses `pg_isready` to check PostgreSQL's ability to accept TCP connections. It does not confirm tables or fixtures exist; SQL assertions are required.
+- `db_data` is a named volume, project-namespaced by default; no global `name` is set.
+- `POSTGRES_PASSWORD_FILE` points to the secret mount inside the container; the host source file is selected by the interpolated variable.
+- `restart: "no"` lets process failures surface clearly in the lab; production restart policies are a separate concern.
+- `expose` does not publish host ports; inter-service network connectivity does not depend on host port mappings.
 
-API demo không cần DB để phục vụ, nên base không khai báo `api.depends_on: db` giả tạo. Test runner thực sự phụ thuộc cả hai service và sẽ dùng `service_healthy`.
+The demo API does not require the DB to serve requests, so base does not declare an artificial `api.depends_on: db`. The test runner genuinely depends on both services and uses `service_healthy`.
 
-## 9. Overlay dev `compose.dev.yaml`
+## 9. Dev Overlay `compose.dev.yaml`
 
 ```yaml
 services:
@@ -436,16 +436,16 @@ services:
           create_host_path: false
 ```
 
-Chỉ dev có:
+Only dev includes:
 
-- `APP_MODE=dev`, `DEBUG=1`, `DEV_ONLY=1` để thuận tiện quan sát.
-- Host port `8088` chỉ bind trên loopback `127.0.0.1`, không mở cho mọi interface.
-- Bind mount `./api:/app:ro` để source từ editor xuất hiện trong container.
-- `create_host_path: false` tránh tự tạo nhầm directory host khi source không tồn tại.
+- `APP_MODE=dev`, `DEBUG=1`, `DEV_ONLY=1` for convenient inspection.
+- Host port `8088` bound only on loopback `127.0.0.1`, not open on all interfaces.
+- Bind mount `./api:/app:ro` so editor changes appear inside the container.
+- `create_host_path: false` to avoid silently creating an empty host directory if the source does not exist.
 
-Vì source đã bind mount, sửa `api/app.py` trên host khiến file trong container đổi; nhưng Python chưa tự nạp lại code. Có thể `docker compose restart api` hoặc dùng workflow Compose Watch phù hợp. Nếu sửa `ports`/`environment` trong Compose YAML, phải `up` để áp cấu hình container mới, không chỉ restart.
+Because source is bind-mounted, editing `api/app.py` on the host updates the file in the container; however, Python does not automatically reload running code. You can run `docker compose restart api` or use an appropriate Compose Watch workflow. If you change `ports`/`environment` in Compose YAML, you must run `up` to apply the new container configuration, not just restart.
 
-## 10. Overlay CI `compose.ci.yaml`: test job thực sự trả mã thất bại
+## 10. CI Overlay `compose.ci.yaml`: A Test Job That Truly Returns Failure Codes
 
 ```yaml
 services:
@@ -509,23 +509,23 @@ services:
         echo "TEST_PASS: API and database match CI contract"
 ```
 
-**Ý nghĩa những chi tiết dễ bị bỏ qua:**
+**Meaning of easily overlooked details:**
 
-1. `test` chỉ xuất hiện trong CI overlay; dev không nạp nó.
-2. `profiles: ["test"]` khiến test runner không tự chạy khi `up` mặc định; pipeline sẽ chọn profile tường minh khi chạy job.
-3. `depends_on: service_healthy` yêu cầu API và DB đạt healthcheck trong thao tác phụ thuộc. Nhưng cần chạy assertions mới khẳng định đúng dữ liệu/runtime mode.
-4. `entrypoint: ["/bin/sh", "-ec"]` chạy script bằng shell, dừng khi lệnh quan trọng lỗi. `command` dạng danh sách một phần tử cung cấp toàn bộ nội dung script cho `-c`.
-5. Image `postgres:16-alpine` có `psql`; ví dụ còn sử dụng tiện ích `wget`, `grep` của môi trường Alpine. Nếu đổi image test, kiểm tra công cụ thực sự có sẵn.
-6. `PGPASSWORD` được đọc từ secret file **trong container test**, không hard-code trong YAML. Nó có thể bị quan sát bởi người có quyền trên tiến trình/môi trường; với production cần đánh giá giải pháp secret phù hợp hơn.
-7. Dấu `$$` trong Compose command **không phải lỗi in văn bản**: đây là cách Compose escape `$` để shell bên trong container nhận `$note`, `$EXPECTED_MODE` hoặc `$(...)` đúng ý định, thay vì Compose nội suy từ shell của runner.
-8. Exit code `31`–`35` là mã **do test script này định nghĩa** để phân biệt loại assertion fail, không phải mã lỗi Docker Engine.
-9. Test gọi `http://api:8000/` và `db:5432` trên network mặc định của project, **không cần publish host port**.
+1. `test` appears only in the CI overlay; dev never loads it.
+2. `profiles: ["test"]` prevents the test runner from starting during a default `up`; the pipeline selects the profile explicitly when running the job.
+3. `depends_on: service_healthy` requires API and DB to pass healthchecks during dependency startup. Assertions must still run to verify actual data/runtime mode.
+4. `entrypoint: ["/bin/sh", "-ec"]` runs the script via shell, stopping on critical command errors. A single-element list `command` supplies the entire script body to `-c`.
+5. `postgres:16-alpine` includes `psql`; the example also uses Alpine's `wget` and `grep` utilities. If you change the test image, verify which tools are actually installed.
+6. `PGPASSWORD` is read from the secret file **inside the test container**, not hardcoded in YAML. It may still be visible to users with privileges over the process/environment; production systems should evaluate stronger secret solutions.
+7. The `$$` in Compose `command` **is not a typo**: it is how Compose escapes `$` so the shell inside the container receives `$note`, `$EXPECTED_MODE`, or `$(...)` as intended rather than Compose interpolating from the runner's shell.
+8. Exit codes `31`–`35` are **defined by this test script** to distinguish failure types, not Docker Engine error codes.
+9. Tests call `http://api:8000/` and `db:5432` on the project's default network, **with no host ports published**.
 
-Test runner kiểm tra cả SQL marker, số dòng fixture, API mode, debug và sự vắng mặt của dev flag. Đây là sự khác biệt giữa “service đã khởi động” và “stack đáp ứng hợp đồng kiểm thử”.
+The test runner verifies the SQL marker, fixture row count, API mode, debug flag, and absence of the dev flag. This is the difference between "services started" and "the stack satisfies the test contract."
 
-## 11. Đọc cấu hình cuối cùng trước khi chạy
+## 11. Reading the Final Configuration Before Running
 
-### 11.1. Preflight dev
+### 11.1. Dev Preflight
 
 ```bash
 docker compose -p demo-dev \
@@ -537,19 +537,19 @@ docker compose -p demo-dev \
   -f compose.yaml -f compose.dev.yaml config
 ```
 
-Xem model cuối:
+Inspect the final model:
 
-| Thuộc tính | Dev |
+| Property | Dev |
 | --- | --- |
 | `api.environment.APP_MODE` | `dev` |
 | `api.environment.DEBUG` | `1` |
 | `api.environment.DEV_ONLY` | `1` |
-| `api.ports` | Có mapping `127.0.0.1:8088:8000` |
-| `api.volumes` | Có bind source `./api` → `/app` |
-| `secrets.db_password.file` | File password dev |
-| Service `test` | Không có trong model dev |
+| `api.ports` | Mapping `127.0.0.1:8088:8000` present |
+| `api.volumes` | Bind source `./api` → `/app` present |
+| `secrets.db_password.file` | Dev password file |
+| `test` service | Absent from dev model |
 
-### 11.2. Preflight CI
+### 11.2. CI Preflight
 
 ```bash
 docker compose -p ci-demo-001 \
@@ -563,24 +563,24 @@ docker compose -p ci-demo-001 \
   --profile test config
 ```
 
-Xem model cuối:
+Inspect the final model:
 
-| Thuộc tính | CI |
+| Property | CI |
 | --- | --- |
 | `api.environment.APP_MODE` | `ci` |
 | `api.environment.DEBUG` | `0` |
-| `api.environment.DEV_ONLY` | **Không có** |
-| `api.ports` | **Không publish cổng host** |
-| `api.volumes` | **Không bind mount source dev** |
-| `db.volumes` | Named volume theo project `ci-demo-001` |
-| `secrets.db_password.file` | File password CI do runner cấp |
-| Service `test` | Có script assertions, profile `test`, depends_on healthy |
+| `api.environment.DEV_ONLY` | **Absent** |
+| `api.ports` | **No host ports published** |
+| `api.volumes` | **No dev source bind mount** |
+| `db.volumes` | Named volume scoped to project `ci-demo-001` |
+| `secrets.db_password.file` | CI password file provisioned by runner |
+| `test` service | Has assertion script, profile `test`, depends_on healthy |
 
-**Không in nguyên `config` ra CI log công khai** nếu một model thực có môi trường chứa password, token hoặc đường dẫn nhạy cảm. Dùng `config --quiet` để validate và chỉ trích xuất những field thật sự cần thiết.
+**Do not print the full `config` to public CI logs** if a real model contains passwords, tokens, or sensitive paths in environment variables. Use `config --quiet` to validate and extract only the fields truly needed.
 
-### 11.3. Có thể kiểm tra invariant bằng JSON
+### 11.3. Optional Invariant Check via JSON
 
-Với runner có `jq`, có thể dùng phép kiểm tra tùy chọn:
+On runners with `jq`, an optional check can be used:
 
 ```bash
 docker compose -p ci-demo-001 \
@@ -596,15 +596,15 @@ docker compose -p ci-demo-001 \
   '
 ```
 
-`jq -e` trả mã khác 0 nếu invariant không đạt. Cách này giúp pipeline phát hiện sớm việc host port/bind dev bị rò vào CI. `jq` không bắt buộc cho lab; nếu không có, đọc YAML/JSON output và kiểm tra thủ công.
+`jq -e` returns non-zero if the invariant fails. This lets the pipeline detect early if dev host ports/bind mounts leak into CI. `jq` is not required for the lab; if unavailable, read the YAML/JSON output and check manually.
 
-**Giới hạn của `config`:** Nó không build image, không cấp quyền đọc secret file, không chiếm host port, không chạy healthcheck và không chứng minh database đã có fixture. Phần tiếp theo phải xác minh cả runtime.
+**Limitations of `config`:** It does not build images, grant permission to read secret files, bind host ports, run healthchecks, or prove the database has fixtures. The next sections must verify runtime behavior as well.
 
-## 12. Chạy dev và xác nhận cấu hình cá nhân chỉ áp dụng ở dev
+## 12. Running Dev and Confirming Personal Settings Apply Only to Dev
 
-### 12.1. Dựng project dev
+### 12.1. Standing Up the Dev Project
 
-Trong thư mục lab:
+In the lab directory:
 
 ```bash
 docker compose -p demo-dev \
@@ -619,15 +619,15 @@ docker compose -p demo-dev \
 curl -fsS http://127.0.0.1:8088/
 ```
 
-Lệnh `up -d --build` build hai image từ source rồi khởi động API/DB. Tùy hệ thống, Docker có thể dùng build cache; điều này không ảnh hưởng yêu cầu code phải có trong build context. `--wait` chờ service có healthcheck trở thành healthy theo mô hình Compose.
+`up -d --build` builds both images from source and starts API/DB. Depending on the system, Docker may use build cache; this does not remove the requirement that code exist in the build context. `--wait` waits for services with healthchecks to become healthy per the Compose model.
 
-Nếu Windows PowerShell định nghĩa `curl` là alias của `Invoke-WebRequest`, dùng:
+If Windows PowerShell aliases `curl` to `Invoke-WebRequest`, use:
 
 ```powershell
 curl.exe -fsS http://127.0.0.1:8088/
 ```
 
-Response mong đợi:
+Expected response:
 
 ```text
 app=demo
@@ -636,9 +636,9 @@ debug=1
 dev_only=1
 ```
 
-HTTP được publish trên `127.0.0.1:8088` của Docker host; trong container, server thực sự lắng nghe port 8000. Một dịch vụ khác cùng Compose network sẽ gọi `api:8000`, không gọi `127.0.0.1:8088`.
+HTTP is published on `127.0.0.1:8088` on the Docker host; inside the container, the server listens on port 8000. Another service on the same Compose network calls `api:8000`, not `127.0.0.1:8088`.
 
-### 12.2. Kiểm tra PostgreSQL dev đã seed
+### 12.2. Checking That Dev PostgreSQL Is Seeded
 
 ```bash
 docker compose -p demo-dev \
@@ -648,7 +648,7 @@ docker compose -p demo-dev \
   -c "TABLE ci_marker;"
 ```
 
-Kết quả dự kiến với **volume vừa tạo**:
+Expected output on a **newly created volume**:
 
 ```text
  id |  note
@@ -656,11 +656,11 @@ Kết quả dự kiến với **volume vừa tạo**:
   1 | seed-v1
 ```
 
-`psql` ở đây chạy **trong chính container PostgreSQL**, dùng kết nối local theo cấu hình image để thực hành. Test runner CI ở phần sau sử dụng kết nối TCP từ container khác, sẽ đọc secret file để xác thực.
+Here `psql` runs **inside the PostgreSQL container itself**, using a local connection per the lab image's default authentication configuration. The CI test runner later connects over TCP from a different container and reads the secret file to authenticate.
 
-Nếu bảng không tồn tại dù DB báo healthy, kiểm tra DB Dockerfile, init SQL, logs và xem volume dev có thật sự mới hay không. Không xóa volume trước khi xác định nó không có dữ liệu cần giữ.
+If the table is missing even though DB reports healthy, inspect the DB Dockerfile, init SQL, logs, and whether the dev volume is truly new. Do not delete the volume before confirming it holds no data worth keeping.
 
-### 12.3. Cố ý thêm dữ liệu chỉ có ở dev
+### 12.3. Intentionally Adding Dev-Only Data
 
 ```bash
 docker compose -p demo-dev \
@@ -676,11 +676,11 @@ docker compose -p demo-dev \
   -c "SELECT COUNT(*) FROM ci_marker;"
 ```
 
-Dev bây giờ có **2 dòng**. Đây là thao tác có chủ đích để tạo trạng thái cá nhân. Nếu CI thực sự cách ly, database CI **vẫn chỉ có một dòng `seed-v1`**.
+Dev now has **2 rows**. This is an intentional step to create personal state. If CI is truly isolated, the CI database will **still have only one `seed-v1` row**.
 
-Nếu chạy lại lab trên volume dev đã có dòng `id=2`, lệnh INSERT có thể báo trùng primary key; không xử lý bằng cách xóa volume vô điều kiện. Kiểm tra dữ liệu hiện có, hoặc chọn project dev lab mới nếu muốn diễn tập từ đầu.
+If you rerun the lab on a dev volume that already has row `id=2`, the INSERT may fail on primary key collision; do not fix this by unconditionally deleting the volume. Inspect existing data, or pick a fresh dev lab project name if you want to rehearse from scratch.
 
-### 12.4. Kiểm tra bind mount chỉ ở API dev
+### 12.4. Verifying the Bind Mount Exists Only in Dev API
 
 Bash/zsh:
 
@@ -692,29 +692,29 @@ cid="$(docker compose -p demo-dev \
 docker inspect --format '{{json .Mounts}}' "$cid"
 ```
 
-Với PowerShell:
+With PowerShell:
 
 ```powershell
 $cid = docker compose -p demo-dev --env-file env/dev.env -f compose.yaml -f compose.dev.yaml ps -q api
 docker inspect --format '{{json .Mounts}}' $cid
 ```
 
-Trong `.Mounts`, bạn sẽ thấy source host trỏ đến thư mục `api`, destination `/app` và quyền read-only. Đây là khác biệt **có chủ đích** chỉ phục vụ dev. Nếu sau đó thấy cùng bind source trong project CI, hãy kiểm tra tập file `-f`: CI đã bị nạp sai overlay.
+In `.Mounts`, you will see a host source pointing to the `api` directory, destination `/app`, and read-only permission. This is an **intentional difference** solely for dev. If you later see the same bind source in the CI project, check the `-f` file set: CI loaded the wrong overlay.
 
-## 13. Chạy CI độc lập ngay trên cùng Docker Engine
+## 13. Running Isolated CI on the Same Docker Engine
 
-### 13.1. Chọn project name chưa được sử dụng
+### 13.1. Choosing an Unused Project Name
 
-Trong lab ta dùng:
+In the lab we use:
 
 ```text
 dev project = demo-dev
 CI project  = ci-demo-001
 ```
 
-Trước khi chạy, bảo đảm `ci-demo-001` không phải project cũ đang chứa dữ liệu cần giữ. Trong CI thật, dùng một tên riêng từ run/job ID hợp lệ, ví dụ `ci-4821-2`, và không tái sử dụng giữa job song song.
+Before running, make sure `ci-demo-001` is not an existing project holding data you need to keep. In real CI, derive a unique name from a valid run/job ID, e.g. `ci-4821-2`, and never reuse it across parallel jobs.
 
-### 13.2. Validate chính xác model CI
+### 13.2. Validating the Exact CI Model
 
 ```bash
 docker compose -p ci-demo-001 \
@@ -723,9 +723,9 @@ docker compose -p ci-demo-001 \
   --profile test config --quiet
 ```
 
-Vì đã khai báo `--env-file env/ci.env`, biến `DB_PASSWORD_FILE` được nội suy theo nguồn CI, **trừ khi shell có giá trị ưu tiên cao hơn**. Cần kiểm tra tình huống này nếu output cho thấy path secret bất thường.
+Because `--env-file env/ci.env` is specified, `DB_PASSWORD_FILE` is interpolated from the CI source, **unless the shell has a higher-precedence value**. Check for that if the output shows an unexpected secret path.
 
-### 13.3. Build và chờ hai service backend
+### 13.3. Building and Waiting for Both Backend Services
 
 ```bash
 docker compose -p ci-demo-001 \
@@ -740,17 +740,17 @@ docker compose -p ci-demo-001 \
   --profile test ps
 ```
 
-Giải thích:
+Explanation:
 
-- `--build` buộc Compose thực hiện bước build các service có build context theo quy trình build và cache hiện hành; CI image mang code/SQL trong repository, **không cần bind mount developer**.
-- `--wait` chờ API/DB đạt running/healthy theo healthcheck của chúng.
-- `--wait-timeout 120` đặt deadline chờ 120 giây. Nếu DB init quá chậm hoặc healthcheck lỗi, CLI có thể trả mã thất bại.
-- Vì chỉ định `db api`, service `test` không tự chạy ở bước này dù đã bật profile.
-- CI không publish HTTP ra host, nên bạn **không** thử bằng `curl http://127.0.0.1:8088` để xác minh API CI. Port 8088 là của **project dev**.
+- `--build` tells Compose to build services with a build context according to the current build and cache workflow; CI images carry code/SQL from the repository, **without needing developer bind mounts**.
+- `--wait` waits for API/DB to reach running/healthy per their healthchecks.
+- `--wait-timeout 120` sets a 120-second deadline. If DB initialization is too slow or healthchecks fail, the CLI returns failure.
+- Specifying `db api` prevents `test` from running automatically in this step even though its profile is enabled.
+- CI publishes no HTTP port to the host, so do **not** test with `curl http://127.0.0.1:8088` to verify the CI API. Port 8088 belongs to the **dev project**.
 
-**Một tình huống có thể gây false positive:** Nếu bạn kiểm tra `curl :8088` sau khi dựng CI, HTTP response vẫn có thể là `mode=dev` vì request đang đi vào dev project. Chính vì thế test CI phải chạy **từ container cùng project**, gọi `api:8000` bằng DNS service.
+**A scenario that causes a false positive:** If you check `curl :8088` after bringing up CI, the HTTP response will still be `mode=dev` because the request hits the dev project. That is why CI tests must run **from a container in the same project**, calling `api:8000` by service DNS.
 
-### 13.4. Chạy test job và lấy exit code thật
+### 13.4. Running the Test Job and Capturing the Real Exit Code
 
 ```bash
 docker compose -p ci-demo-001 \
@@ -760,19 +760,19 @@ docker compose -p ci-demo-001 \
   run --rm --no-deps test
 ```
 
-Khi mọi assertion đạt:
+When all assertions pass:
 
 ```text
 TEST_PASS: API and database match CI contract
 ```
 
-Kết quả này được tạo bởi **test runner**, không phải bởi Docker khi tạo container. Nếu SQL seed sai, dữ liệu test không sạch hoặc dev flags rò vào CI, shell sẽ `exit 31`, `32`, `33`, `34` hoặc `35`. Pipeline phải coi mã nonzero là thất bại.
+This output comes from the **test runner**, not from Docker creating the container. If the SQL seed is wrong, test data is dirty, or dev flags leak into CI, the shell exits with `31`, `32`, `33`, `34`, or `35`. The pipeline must treat any non-zero code as a failure.
 
-`--no-deps` phù hợp vì chúng ta đã dựng `db` và `api` rồi dùng `up --wait` xác nhận trạng thái. Nếu chạy test trực tiếp từ đầu mà chưa có backend, bỏ `--no-deps` và để Compose xử lý dependency, hoặc thiết kế bước setup tương đương.
+`--no-deps` is appropriate here because we already started `db` and `api` and verified readiness with `up --wait`. If running the test directly from scratch without bringing up the backend first, omit `--no-deps` so Compose handles dependencies, or implement an equivalent setup step.
 
-**Quan trọng về `--rm`:** One-off container được xóa sau khi kết thúc. Lưu stdout/stderr và exit code của lệnh `run` trong log/artifact CI **trước khi** chúng bị mất; không phụ thuộc vào việc `docker compose logs test` còn có thể đọc container đã bị xóa.
+**Important about `--rm`:** The one-off container is removed once finished. Save stdout/stderr and the exit code of `run` in CI logs/artifacts **before** they are lost; do not rely on `docker compose logs test` being able to read a deleted container.
 
-### 13.5. Kiểm chứng không dùng chung dữ liệu dev
+### 13.5. Verifying No Shared Dev Data
 
 ```bash
 docker compose -p ci-demo-001 \
@@ -785,13 +785,13 @@ docker volume ls --filter label=com.docker.compose.project=demo-dev
 docker volume ls --filter label=com.docker.compose.project=ci-demo-001
 ```
 
-Mong đợi:
+Expected:
 
-- `demo-dev` có thể có hai dòng nếu bạn đã chèn `dev-only`.
-- `ci-demo-001` có đúng **một** dòng theo seed trên cluster mới.
-- Named volumes thường có tên `demo-dev_db_data` và `ci-demo-001_db_data`, cùng kiểu mount target nhưng **khác source**.
+- `demo-dev` may have two rows if you inserted `dev-only`.
+- `ci-demo-001` has exactly **one** row from the fresh cluster seed.
+- Named volumes are typically named `demo-dev_db_data` and `ci-demo-001_db_data`, with the same mount target but **different sources**.
 
-Để so hai container runtime:
+To compare both runtime containers:
 
 ```bash
 api_id="$(docker compose -p ci-demo-001 \
@@ -806,108 +806,108 @@ docker inspect --format '{{json .Mounts}}' "$api_id"
 docker inspect --format '{{json .Mounts}}' "$db_id"
 ```
 
-API CI dự kiến không có host bind source `./api`. DB CI dùng named volume của project CI. Không nên in toàn bộ `.Config.Env` nếu có thể lộ thông tin nhạy cảm.
+The CI API is expected to have no host bind source `./api`. The CI DB uses the CI project's named volume. Do not print the full `.Config.Env` if it could expose sensitive information.
 
-## 14. Vòng đời test data: init, migration, seed và cleanup
+## 14. Test Data Lifecycle: Init, Migration, Seed, and Cleanup
 
-### 14.1. Tại sao CI cần một database mới?
+### 14.1. Why Does CI Need a Fresh Database?
 
-Dev database thường tích lũy state: row do developer tạo, schema từng được migrate, role/password đã thay, cache hoặc sequence IDs. Test chạy trên đó có thể:
+Dev databases accumulate state over time: developer-created rows, previously migrated schemas, altered roles/passwords, caches, or sequence IDs. Tests run against it can suffer from:
 
-- **False positive:** Pass vì bảng/row đã có sẵn, trong khi init/migration của phiên bản mới bị thiếu.
-- **False negative:** Fail vì dữ liệu cá nhân vi phạm ràng buộc hoặc khóa trùng.
-- **Flaky:** Hai developer/test jobs ghi cùng database.
-- **Rủi ro bảo mật:** Test dữ liệu không kiểm soát được, có thể chứa thông tin thật.
+- **False positives:** Passing because tables/rows already exist, even though the new version's init/migration is broken.
+- **False negatives:** Failing because personal data violates constraints or causes duplicate keys.
+- **Flakiness:** Two developers or test jobs writing to the same database.
+- **Security risks:** Uncontrolled test data that may contain real user information.
 
-CI nên dùng fixture được version hóa và có thể tạo lại từ một trạng thái xác định.
+CI should use versioned fixtures reproducible from a known state.
 
-### 14.2. PostgreSQL init script không phải migration lặp lại
+### 14.2. PostgreSQL Init Scripts Are Not Repeatable Migrations
 
-Trong lab, SQL file được `COPY` vào image DB nhưng chỉ chạy khi official entrypoint khởi tạo cluster mới. Vì thế:
+In the lab, the SQL file is `COPY`ed into the DB image, yet only runs when the official entrypoint initializes a fresh cluster. Therefore:
 
-- Thay `001-seed.sql` và rebuild DB image **không xóa/seed lại named volume đã có cluster**.
-- `docker compose up --force-recreate db` chỉ tạo lại container, không tự làm volume mới.
-- `docker compose down` mặc định giữ named volume.
-- `docker compose down --volumes` có thể xóa dữ liệu, chỉ dùng khi đã xác minh nó là tài nguyên **CI disposable**.
+- Editing `001-seed.sql` and rebuilding the DB image **does not wipe or re-seed a named volume that already has a cluster**.
+- `docker compose up --force-recreate db` only recreates the container; it does not create a fresh volume.
+- `docker compose down` preserves named volumes by default.
+- `docker compose down --volumes` can delete data; use it only after confirming the resources are **disposable CI** resources.
 
-Đây là lý do project name độc lập và volume tách biệt quan trọng hơn việc “chạy lại up thật nhiều lần”.
+This is why independent project names and isolated volumes matter more than "running `up` repeatedly."
 
-### 14.3. Migration và fixture nên có phiên bản riêng
+### 14.3. Migrations and Fixtures Should Have Explicit Versions
 
-Trong hệ thống thật, một quy trình thường là:
+In a real system, a typical flow looks like:
 
 ```text
-CI build DB image
+CI builds DB image
       |
       v
-Khởi tạo cluster thử nghiệm
+Initialize test cluster
       |
       v
-DB đạt healthcheck cơ bản
+DB passes basic healthcheck
       |
       v
-Migration job (exit 0) → schema version mong đợi
+Migration job (exit 0) → expected schema version
       |
       v
-Seed fixture có version và kiểm tra idempotency nếu cần
+Versioned seed fixture (and idempotency check if needed)
       |
       v
-API và test runner thực thi integration assertions
+API and test runner execute integration assertions
 ```
 
-Một job migration hữu hạn có thể dùng `depends_on: condition: service_completed_successfully` trước các service cần schema. Không dùng `service_started` hoặc chỉ `pg_isready` để chứng minh migration đã hoàn tất. Migration thật cần quản lý transaction, locking, quyền, rollback và khả năng tương thích schema.
+A bounded migration job can use `depends_on: condition: service_completed_successfully` ahead of services that need the schema. Do not use `service_started` or `pg_isready` alone to claim migrations finished. Real migrations must manage transactions, locking, permissions, rollbacks, and schema compatibility.
 
-### 14.4. Dùng một project mới để kiểm thử từ đầu
+### 14.4. Use a New Project to Test From Scratch
 
-Nếu bạn chạy CI lại bằng `-p ci-demo-001` sau khi đã có volume cũ, data có thể giữ nguyên và làm test sai. Với một lần diễn tập mới:
+If you rerun CI with `-p ci-demo-001` while the old volume remains, data may persist and skew tests. For a fresh rehearsal:
 
-1. Chọn một project name mới, chưa có volume.
-2. Dùng đúng source/version SQL và image.
-3. Build, khởi tạo, kiểm tra fixture.
-4. Chạy test, thu logs.
-5. Chỉ dọn project disposable của **lần chạy ấy**.
+1. Pick a new project name with no existing volume.
+2. Use the exact SQL/source versions and images.
+3. Build, initialize, and check fixtures.
+4. Run tests and collect logs.
+5. Clean up only the disposable project for **that run**.
 
-Không đổi một global volume name để buộc nhiều project dùng chung, và không sửa dữ liệu bằng tay cho đến khi test pass: làm vậy che lỗi bootstrap/migration.
+Do not set a global volume name that forces projects to share storage, and do not manually tweak data until tests pass: doing so hides bootstrap/migration bugs.
 
-## 15. Readiness và exit code là hai cổng kiểm tra độc lập
+## 15. Readiness and Exit Codes Are Two Independent Gates
 
-### 15.1. Container started không phải application ready
+### 15.1. Container Started Is Not Application Ready
 
-PostgreSQL container có thể `running` trong lúc đang init cluster. Python API có thể running nhưng chưa mở cổng HTTP. Vì thế, `depends_on` dạng danh sách ngắn hoặc `condition: service_started` chỉ bảo đảm dependency được khởi động trước, **không** chứng minh nó đã sẵn sàng nhận request.
+A PostgreSQL container can be `running` while still initializing its cluster. A Python API can be running before opening its HTTP listener. Thus, short-form `depends_on` lists or `condition: service_started` only guarantee the dependency started first — **not** that it is ready to handle requests.
 
-Với dịch vụ cần điều kiện cụ thể, dùng `condition: service_healthy` và healthcheck phù hợp. Lab có:
+For services needing specific readiness, use `condition: service_healthy` with a suitable healthcheck. The lab has:
 
-- API healthcheck HTTP tới `/ready`.
-- DB healthcheck `pg_isready` qua TCP.
-- Test runner phụ thuộc cả hai healthchecks.
+- An API HTTP healthcheck against `/ready`.
+- A DB `pg_isready` healthcheck over TCP.
+- A test runner depending on both healthchecks.
 
-Healthcheck chỉ phản ánh điều kiện nó đo; DB healthy không tự khẳng định bảng `ci_marker` tồn tại, nên test vẫn cần SQL.
+Healthchecks reflect only what they measure; a healthy DB does not prove `ci_marker` exists, so tests still require SQL checks.
 
-### 15.2. `up --wait` không phải test pass
+### 15.2. `up --wait` Is Not a Passing Test
 
-`up -d --wait` chờ các service được khởi chạy đạt running/healthy theo logic Compose, **không kiểm tra**:
+`up -d --wait` waits for started services to reach running/healthy per Compose logic, **without checking**:
 
-- `APP_MODE=ci` hay `DEBUG=0`.
-- Sự vắng mặt của `DEV_ONLY`.
-- Seed data có đúng không.
-- Schema/role/permissions có phù hợp luồng nghiệp vụ không.
-- HTTP request sau một thời gian có còn thành công không.
+- Whether `APP_MODE=ci` or `DEBUG=0`.
+- Absence of `DEV_ONLY`.
+- Whether seed data is accurate.
+- Whether schemas/roles/permissions fit the business flow.
+- Whether HTTP requests continue succeeding over time.
 
-Phải chạy test runner sau bước readiness; ngược lại, không nên chỉ dùng test script với `sleep 30` để che việc thiếu healthcheck.
+You must run the test runner after readiness; conversely, do not use a test script with `sleep 30` to cover up a missing healthcheck.
 
-### 15.3. `docker compose wait` không chờ healthy
+### 15.3. `docker compose wait` Does Not Wait for Healthy
 
-`docker compose wait db` đợi container `db` **dừng**, không phải đợi database phục vụ. Với PostgreSQL chạy lâu dài, lệnh có thể đợi rất lâu ngay cả khi DB healthy. Dùng `up --wait` cho readiness và kiểm tra exit code của **job hữu hạn** cho kết quả test.
+`docker compose wait db` waits for the `db` container to **stop**, not for the database to serve traffic. With a long-running PostgreSQL service, that command can block indefinitely even when DB is healthy. Use `up --wait` for readiness and check the exit code of a **bounded job** for test results.
 
-### 15.4. Exit code của CLI có thể đánh lừa pipeline
+### 15.4. CLI Exit Codes Can Mislead Pipelines
 
-`docker compose up -d` có thể trả mã thành công vì đã tổ chức khởi chạy container, trong khi API hoặc test runner thất bại sau đó. Với script CI, lệnh `docker compose run --rm test` chạy foreground và trả exit code phản ánh job, thích hợp làm điều kiện pass/fail của pipeline.
+`docker compose up -d` can return 0 because it launched containers, while the API or test runner fails later. In CI scripts, `docker compose run --rm test` runs in the foreground and returns the job's exit code, making it suitable as the pipeline pass/fail gate.
 
-Không để các lệnh `echo`, `logs` hoặc `down` chạy sau đó ghi đè exit status của test mà bạn chưa lưu.
+Do not let subsequent `echo`, `logs`, or `down` commands overwrite the test exit status before you save it.
 
-## 16. Mẫu shell script CI giữ status và dọn tài nguyên an toàn
+## 16. Sample CI Shell Script Preserving Status and Safely Cleaning Up
 
-Trong pipeline thật, có thể tạo file `ci/run-compose-tests.sh` với nội dung minh họa dưới đây. Giả định runner đã cung cấp `CI_RUN_ID` và `CI_JOB_ID`, đã cấp file `secrets/ci-db-password.txt` từ secret manager, và đang chạy ở thư mục chứa Compose files.
+In a real pipeline, you can create `ci/run-compose-tests.sh` with the illustrative content below. Assume the runner provides `CI_RUN_ID` and `CI_JOB_ID`, has provisioned `secrets/ci-db-password.txt` from a secret manager, and is running in the directory containing the Compose files.
 
 ```sh
 #!/bin/sh
@@ -929,14 +929,14 @@ mkdir -p artifacts
 cleanup() {
   original_status=$$?
 
-  # Thu log service trước khi xóa container.
+  # Collect service logs before deleting containers.
   docker compose -p "$$project" \
     --env-file env/ci.env \
     -f compose.yaml -f compose.ci.yaml \
     --profile test logs --no-color --timestamps \
     > artifacts/compose.log 2>&1 || true
 
-  # Chỉ hợp lệ với project CI mới và disposable.
+  # Valid ONLY for a fresh, disposable CI project.
   docker compose -p "$$project" \
     --env-file env/ci.env \
     -f compose.yaml -f compose.ci.yaml \
@@ -967,23 +967,23 @@ docker compose -p "$$project" \
 cat artifacts/test.log
 ```
 
-**Vì sao script này an toàn hơn lệnh copy-paste?**
+**Why is this script safer than copy-pasted commands?**
 
-1. `set -eu` khiến job fail khi lệnh quan trọng trả nonzero hoặc biến bắt buộc thiếu.
-2. Project name có tiền tố CI, chứa run/job ID, được kiểm tra ký tự trước khi dùng. Với runner dùng UUID/chữ hoa/ký tự đặc biệt, phải chuẩn hóa một cách xác định.
-3. `trap cleanup EXIT` chạy khi shell kết thúc bình thường hoặc do lệnh trong script lỗi. Với trường hợp runner bị kill cưỡng bức, CI platform nên có thêm bước `always/finally` và job timeout.
-4. `original_status=$?` được giữ ngay khi vào cleanup, nên lệnh `logs` hoặc `down` không làm pipeline báo pass khi test lỗi.
-5. `run --rm` có thể xóa one-off test container; output đã được lưu vào `artifacts/test.log` trước khi mất container.
-6. `logs` của API/DB được lưu riêng trước khi cleanup; có thể giúp tìm lỗi health, init SQL, memory hoặc DNS.
-7. `down --volumes` chỉ phù hợp vì project được tạo **duy nhất cho job CI và chứa volume disposable**. Không dùng script với project dev hay volume external dùng chung.
+1. `set -eu` fails the job when a critical command returns non-zero or a required variable is missing.
+2. The project name has a CI prefix, embeds run/job IDs, and is validated for allowed characters before use. For runners using UUIDs/uppercase/special characters, normalize deterministically.
+3. `trap cleanup EXIT` runs when the shell exits normally or when a command fails. For hard-killed runners, the CI platform should also provide an `always/finally` step and job timeout.
+4. `original_status=$?` is captured immediately upon entering cleanup, so `logs` or `down` will not make a failing test report as passing.
+5. `run --rm` removes the one-off test container; its output is already saved to `artifacts/test.log` before removal.
+6. API/DB `logs` are saved separately before cleanup; they help diagnose health, init SQL, memory, or DNS errors.
+7. `down --volumes` is appropriate only because the project is created **exclusively for the CI job and uses disposable volumes**. Do not run this script against a dev project or shared external volume.
 
-### 16.1. Output artifacts có thể chứa secrets
+### 16.1. Output Artifacts Can Contain Secrets
 
-Test log và Compose logs có thể chứa password, URL nội bộ, đường dẫn secret hoặc dữ liệu khách hàng do code vô tình in ra. Trong CI thật, lưu artifacts có kiểm soát quyền truy cập, retention, secret masking/redaction phù hợp và **không đưa file secret vào artifacts**.
+Test logs and Compose logs can contain passwords, internal URLs, secret paths, or customer data accidentally printed by code. In real CI, store artifacts with access controls, retention limits, and secret masking/redaction, and **never include secret files in artifacts**.
 
-Script giả định file CI secret đã được runner cấp. Không hard-code password thật vào shell script hoặc `env/ci.env`. Nếu secret bị lộ, cần thực hiện quy trình rotation và kiểm tra phạm vi ảnh hưởng.
+The script assumes the runner provisioned the CI secret file. Never hardcode real passwords in shell scripts or `env/ci.env`. If a secret leaks, execute rotation and assess blast radius.
 
-### 16.2. Lỗi cleanup thường thấy
+### 16.2. Common Cleanup Mistakes
 
 Anti-pattern:
 
@@ -993,9 +993,9 @@ docker compose ... down
 echo "finished"
 ```
 
-Ba dòng trên **chỉ minh họa cấu trúc sai**, chứa placeholder và không chạy nguyên văn. Nếu không bật `set -e` hoặc không giữ exit status, lệnh cuối `echo` thường trả `0`, che mất thất bại của test.
+These three lines **only illustrate an erroneous structure**, contain placeholders, and are not runnable verbatim. Without `set -e` or preserving exit status, the final `echo` usually returns `0`, hiding test failures.
 
-Nếu cần tự quản lý status:
+If managing status manually:
 
 ```sh
 docker compose ... run test
@@ -1004,77 +1004,77 @@ docker compose ... down || true
 exit "$$test_status"
 ```
 
-Trong script thật phải thay placeholder `...` bằng đúng tập tham số. Ở ví dụ hoàn chỉnh phía trên, `trap` đã đảm nhận việc giữ status và cleanup.
+In a real script, replace `...` placeholders with the exact parameter set. In the complete example above, `trap` handles both status preservation and cleanup.
 
-### 16.3. Khi nào **không** được dọn volume tự động?
+### 16.3. When Must You **Not** Delete Volumes Automatically?
 
-- Project name có thể trùng project hiện tại của người khác.
-- Volume có `name` global hoặc `external: true`, không hoàn toàn thuộc CI job.
-- Dữ liệu được copy từ production hoặc cần giữ để điều tra.
-- Job thử nâng cấp database và cần bảo toàn source/target volumes để phân tích.
-- Chưa kịp lưu log/backup/artifacts theo chính sách.
+- The project name might collide with someone else's active project.
+- The volume has a global `name` or `external: true` and is not exclusively owned by the CI job.
+- Data was copied from production or needs to be preserved for investigation.
+- The job is testing a database upgrade and source/target volumes must remain for analysis.
+- Logs/backups/artifacts have not yet been saved per policy.
 
-Trong các tình huống này, dừng lại để xác định ownership và retention. Một pipeline thất bại **không cấp quyền xóa dữ liệu không rõ chủ sở hữu**.
+In these situations, stop to verify ownership and retention. A failing pipeline **does not grant permission to delete data of unknown ownership**.
 
-## 17. Compose project name giúp cách ly, nhưng không phải sandbox bảo mật tuyệt đối
+## 17. Compose Project Names Isolate Resources, Not as an Absolute Security Sandbox
 
-### 17.1. Những tài nguyên thường được namespace
+### 17.1. Typically Namespaced Resources
 
 ```text
 project=demo-dev:
-  network thường: demo-dev_default
+  default network: demo-dev_default
   named volume: demo-dev_db_data
 
 project=ci-demo-001:
-  network thường: ci-demo-001_default
+  default network: ci-demo-001_default
   named volume: ci-demo-001_db_data
 ```
 
-Hai service ở hai project có thể cùng lắng nghe container port `5432` mà không xung đột. Nếu không publish cùng host port, nhiều pipeline có thể dùng cùng Docker Engine thuận tiện hơn.
+Services in two projects can both listen on container port `5432` without conflict. Without publishing the same host port, multiple pipelines can share the same Docker Engine more easily.
 
-### 17.2. Những trường có thể phá cách ly
+### 17.2. Fields That Break Isolation
 
-| Cấu hình | Tại sao nguy hiểm khi nhiều job chạy song song? |
+| Configuration | Why dangerous when multiple jobs run concurrently? |
 | --- | --- |
-| `container_name: app-db` | Tên container global có thể xung đột |
-| `volumes.db_data.name: shared_db` | Resource name cố định, có thể dùng chung dữ liệu |
-| `external: true` cho network/volume | Tài nguyên nằm ngoài lifecycle project |
-| Bind mount host path cố định | Hai job cùng đọc/ghi một host directory |
-| `ports: ["8088:8000"]` trong nhiều job | Tranh chấp host port 8088 |
-| `network_mode: host` | Giảm cách ly network namespace của container |
-| Dùng cùng DB bên ngoài Docker | Không có data isolation dù project khác nhau |
-| `image: myapp:latest` với nhiều build song song | Một tag mutable có thể bị cập nhật/cạnh tranh |
+| `container_name: app-db` | Global container name can collide |
+| `volumes.db_data.name: shared_db` | Fixed resource name can cause shared data |
+| `external: true` on network/volume | Resource lives outside the project lifecycle |
+| Fixed host-path bind mount | Two jobs read/write the same host directory |
+| `ports: ["8088:8000"]` across multiple jobs | Host port 8088 contention |
+| `network_mode: host` | Reduces container network namespace isolation |
+| Using the same DB outside Docker | No data isolation despite different project names |
+| `image: myapp:latest` with parallel builds | A mutable tag can be overwritten/raced |
 
-Lab không dùng `container_name`, global volume name hoặc external network. Các image build bởi Compose có thể được đặt tên theo project, giảm va chạm khi hai job build từ repository giống nhau.
+The lab avoids `container_name`, global volume names, and external networks. Images built by Compose can be named per project, reducing collisions when two jobs build from the same repository.
 
-### 17.3. Giới hạn thực tế của sự cách ly
+### 17.3. Practical Limits of Isolation
 
-Các project trên cùng một daemon vẫn dùng chung CPU, RAM, disk, Docker image store, build cache và quyền của Docker daemon. Người có quyền điều khiển daemon thường có quyền rất rộng trên host. Khi chạy untrusted code hoặc dữ liệu nhạy cảm, cần cân nhắc ephemeral runner/VM, least privilege và network/resource isolation mạnh hơn.
+Projects on the same daemon still share CPU, RAM, disk, the Docker image store, build cache, and Docker daemon privileges. Anyone who controls the daemon generally holds broad privileges on the host. When running untrusted code or handling sensitive data, consider ephemeral runners/VMs, least privilege, and stronger network/resource isolation.
 
-Project name chủ yếu là **cách phân vùng vận hành**, không phải chứng nhận bảo mật multi-tenant.
+Project names are primarily an **operational partitioning mechanism**, not a multi-tenant security guarantee.
 
-## 18. Chẩn đoán khi dev PASS nhưng CI FAIL
+## 18. Diagnosing When Dev Passes but CI Fails
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible cause | How to check |
 | --- | --- | --- |
-| Dev thấy code mới nhưng CI chạy code cũ | Developer chưa commit; dev dùng bind mount | Kiểm tra Git checkout, Dockerfile `COPY`, image ID |
-| CI có host port/bind dev | Nạp nhầm `compose.dev.yaml` | Kiểm tra thứ tự `-f` và `config` |
-| CI trả `DEV_ONLY=1` | Dev overlay hoặc shell env rò vào CI | Xem model hiệu lực và runtime env có kiểm soát |
-| DB CI thiếu bảng | Init script chưa vào image, volume đã khởi tạo hoặc init lỗi | Xem DB build/logs, mount, `psql` schema |
-| DB CI có quá một dòng | Volume cũ được reuse hoặc job ghi thừa | Xem project name, volume source và seed |
-| DB `healthy` nhưng SQL lỗi | `pg_isready` không kiểm tra schema/roles | Chạy assertions thực, kiểm tra migrations |
-| `up -d` trả 0 nhưng test lỗi | Đang lấy mã thoát của CLI thay vì test job | Chạy `run --rm test` foreground, giữ status |
-| CI port allocated | Host port từ overlay hoặc job khác | Bỏ host publishing và dùng DNS service |
-| Test connection refused | DB/API chưa ready, sai network hoặc endpoint | Healthcheck, `up --wait`, logs, service DNS |
-| Compose không tìm secret file | Runner chưa tạo file hoặc sai nội suy `DB_PASSWORD_FILE` | Kiểm tra path/quyền và ưu tiên shell env |
-| Code sửa rồi `restart` vẫn có env cũ | Container chưa recreate sau khi đổi YAML | `up -d` với cùng file/env |
-| Sau cleanup không còn test logs | `run --rm` xóa one-off container | Capture stdout/stderr ngay khi chạy |
-| CI job xóa nhầm dev volume | Project name dùng chung hoặc cleanup quá rộng | Guard project ID, không dùng global volume |
-| Test chỉ pass ở lần chạy thứ hai | Init/migration race, state cũ làm test pass | Tạo project sạch, thu startup logs, sửa readiness |
-| Tests flaky lúc chạy đồng thời | Shared host/DB/network, resource contention | Tách runner/project, timeout phù hợp, giới hạn tài nguyên |
-| CI dùng sai kiến trúc image | ARM/AMD64, native binary hoặc platform khác dev | Ghi nhận platform, image digest, toolchain |
+| Dev sees new code but CI runs old code | Developer did not commit; dev uses bind mount | Check Git checkout, Dockerfile `COPY`, image ID |
+| CI has dev host port or bind mount | `compose.dev.yaml` loaded by mistake | Check `-f` order and `config` output |
+| CI returns `DEV_ONLY=1` | Dev overlay or shell env leaked into CI | Inspect effective model and controlled runtime env |
+| CI DB lacks tables | Init script omitted from image, volume already initialized, or init errored | Check DB build/logs, mounts, `psql` schema |
+| CI DB has more than one row | Old volume reused or job wrote extra rows | Check project name, volume source, and seed |
+| DB `healthy` yet SQL errors | `pg_isready` does not verify schemas/roles | Run real assertions, check migrations |
+| `up -d` returns 0 but tests fail | Reading CLI exit code instead of test job | Run `run --rm test` foreground, capture status |
+| CI port allocated | Host port from overlay or another job | Remove host publishing and use service DNS |
+| Test connection refused | DB/API not ready, wrong network, or endpoint | Healthchecks, `up --wait`, logs, service DNS |
+| Compose cannot find secret file | Runner did not create file or bad `DB_PASSWORD_FILE` interpolation | Check path/permissions and shell env precedence |
+| Edited code and `restart` still uses old env | Container not recreated after YAML change | Run `up -d` with same files/env |
+| Test logs gone after cleanup | `run --rm` removed one-off container | Capture stdout/stderr while running |
+| CI job deleted dev volume by mistake | Shared project name or overly broad cleanup | Guard project ID, avoid global volumes |
+| Tests pass only on second run | Init/migration race, stale state makes test pass | Use fresh project, collect startup logs, fix readiness |
+| Tests flaky under concurrency | Shared host/DB/network, resource contention | Separate runners/projects, proper timeouts, resource limits |
+| CI uses wrong image architecture | ARM/AMD64, native binaries, or different platform from dev | Record platform, image digest, toolchain |
 
-### 18.1. Lệnh điều tra không phá hủy
+### 18.1. Non-Destructive Investigation Commands
 
 ```bash
 docker compose -p ci-demo-001 \
@@ -1092,12 +1092,12 @@ docker compose version
 docker context show
 ```
 
-Nếu job đã cleanup, không thể inspect container ID đã bị xóa. Dùng CI console, `test.log`, `compose.log` và các artifacts đã lưu. Không khởi tạo lại một project cũ rồi xem state container mới như bằng chứng của lỗi trước đó.
+If the job has already cleaned up, you cannot inspect deleted container IDs. Use the CI console, `test.log`, `compose.log`, and saved artifacts. Do not recreate an old project and treat the new container state as evidence of the prior failure.
 
-### 18.2. So sánh khác biệt **có chủ đích**
+### 18.2. Comparing **Intentional** Differences
 
 ```text
-Thuộc tính          Dev                  CI
+Property            Dev                  CI
 APP_MODE            dev                  ci
 DEBUG               1                    0
 DEV_ONLY            1                    absent
@@ -1108,127 +1108,127 @@ test service        absent               present
 secret source       dev file             CI runner file
 ```
 
-Nếu có khác biệt ngoài danh sách này, kiểm tra thứ tự file `-f`, shell exports, `.env`, `COMPOSE_FILE`, profile, working directory, project name, Docker context và image thực tế.
+If differences appear outside this table, inspect `-f` file order, shell exports, `.env`, `COMPOSE_FILE`, profiles, working directory, project name, Docker context, and the actual image.
 
-### 18.3. Không sửa bài test bằng cách giữ lại volume cũ
+### 18.3. Do Not "Fix" Tests by Keeping Old Volumes
 
-Một test chỉ pass từ lần thứ hai có thể đang phụ thuộc vào một bảng/row được tạo ở lần chạy thứ nhất. Giữ volume cũ để pipeline “ổn định hơn” thực chất che lỗi bootstrap. Thử với project name mới, volume mới, logs startup và schema checks; sửa nguyên nhân seed/migration/health thay vì chuyển trạng thái ngầm thành điều kiện bắt buộc.
+A test that only passes on the second run may depend on a table/row created during the first run. Keeping the old volume to make the pipeline "more stable" actually hides a bootstrap bug. Test with a new project name, fresh volume, startup logs, and schema checks; fix the seed/migration/health root cause instead of turning hidden state into a prerequisite.
 
-## 19. Bài tập đánh giá tình huống
+## 19. Scenario Evaluation Exercises
 
-### Câu 1. Code trên laptop chưa được commit
+### Question 1. Uncommitted Code on Laptop
 
-Developer sửa `api/app.py`, local pass nhờ bind mount, CI build từ commit cũ và response không đổi. Compose CI có sai không?
+A developer edits `api/app.py`; local passes due to a bind mount, CI builds from an older commit and the response does not change. Is Compose CI broken?
 
-**Đáp án gợi ý:** Không nhất thiết. CI đọc checkout của commit, không phải file chưa commit trên laptop. Cần đưa thay đổi vào source được version hóa và build image từ đúng commit.
+**Suggested answer:** Not necessarily. CI reads the commit checkout, not uncommitted laptop files. Commit the changes to versioned source and build the image from the right commit.
 
-### Câu 2. CI bỗng publish cổng dev
+### Question 2. CI Suddenly Publishes the Dev Port
 
-Pipeline nạp `compose.yaml`, `compose.dev.yaml` và `compose.ci.yaml`. File CI không khai báo `ports` nhưng output vẫn có host port 8088. Vì sao?
+The pipeline loads `compose.yaml`, `compose.dev.yaml`, and `compose.ci.yaml`. The CI file omits `ports`, yet the output still contains host port 8088. Why?
 
-**Đáp án:** Quy tắc merge không tự xóa `ports` được dev overlay thêm. Sửa tập file CI thành **base + CI**, hoặc dùng reset đúng Compose version khi thật sự cần.
+**Answer:** Merge rules do not automatically delete `ports` added by the dev overlay. Change the CI file set to **base + CI**, or use a reset syntax supported by your Compose version if truly necessary.
 
-### Câu 3. Hai project vẫn trỏ vào một volume?
+### Question 3. Two Projects Still Point to One Volume?
 
-Dev dùng `-p demo-dev`, CI dùng `-p ci-1`, nhưng model khai báo `volumes.db_data.name: global_db`. Dữ liệu chắc chắn độc lập không?
+Dev uses `-p demo-dev`, CI uses `-p ci-1`, yet the model sets `volumes.db_data.name: global_db`. Is the data guaranteed to be independent?
 
-**Đáp án:** Không. Tên volume global có thể khiến hai project dùng chung nguồn. Bỏ global name cho volume disposable hoặc cấp volume tách biệt có kiểm chứng.
+**Answer:** No. A global volume name can cause both projects to share the same source. Remove the global name for disposable volumes or provision verified separate volumes.
 
-### Câu 4. `pg_isready` đã đạt nhưng bảng không tồn tại
+### Question 4. `pg_isready` Passes but Table Does Not Exist
 
-PostgreSQL báo healthy, test chạy SQL và nhận `relation ci_marker does not exist`. Chỉ tăng `start_period` có giải quyết không?
+PostgreSQL reports healthy, the test runs SQL and gets `relation ci_marker does not exist`. Will simply increasing `start_period` fix it?
 
-**Đáp án:** Không chắc. Healthcheck DB chỉ kiểm tra kết nối; cần xem DB Dockerfile có COPY init SQL, data directory có mới hay không, logs init, migration và schema thật.
+**Answer:** Unlikely. The DB healthcheck only checks connectivity; check whether the DB Dockerfile `COPY`ed the init SQL, whether the data directory was empty, init logs, migrations, and the actual schema.
 
-### Câu 5. CI có dữ liệu của dev
+### Question 5. CI Has Dev Data
 
-Dev thêm dòng `id=2, note=dev-only`. CI đúng thiết kế phải có mấy dòng và tại sao?
+Dev inserted `id=2, note=dev-only`. How many rows should a properly designed CI run have, and why?
 
-**Đáp án:** Một dòng `seed-v1` vì CI dùng project/volume mới và fixture từ repository. Nếu CI có hai dòng, cần điều tra reuse volume hoặc job ghi dữ liệu ngoài kế hoạch.
+**Answer:** One row (`seed-v1`) because CI uses a fresh project/volume and repository fixtures. If CI has two rows, investigate volume reuse or an unintended write job.
 
-### Câu 6. Đường dẫn secret không phải nội dung secret
+### Question 6. Secret Path Is Not Secret Content
 
-`env/ci.env` chứa `DB_PASSWORD_FILE=./secrets/ci-db-password.txt`. Có nghĩa password đã được commit trong env file không?
+`env/ci.env` contains `DB_PASSWORD_FILE=./secrets/ci-db-password.txt`. Does that mean the password was committed to the env file?
 
-**Đáp án:** Không. Đây là đường dẫn cho nội suy. Nội dung password nằm trong file được runner tạo và mount qua `secrets`. Dù vậy, vẫn cần tránh lộ cả đường dẫn nhạy cảm khi log cấu hình.
+**Answer:** No. That is a path for interpolation. The password content lives in the file created by the runner and mounted via `secrets`. Still, avoid exposing even sensitive paths in public config logs.
 
-### Câu 7. Shell runner có biến cũ
+### Question 7. Runner Shell Has a Stale Variable
 
-Shell CI export `DB_PASSWORD_FILE=./secrets/dev-db-password.txt` trước khi chạy lệnh có `--env-file env/ci.env`. Có nguy cơ CI dùng đường dẫn dev không?
+The CI shell exports `DB_PASSWORD_FILE=./secrets/dev-db-password.txt` before running a command with `--env-file env/ci.env`. Is there a risk CI uses the dev path?
 
-**Đáp án:** Có, vì biến đã export trong shell có thể được ưu tiên khi nội suy. Phải làm sạch/kiểm soát runner environment và kiểm tra config cuối.
+**Answer:** Yes, because variables exported in the shell can take precedence during interpolation. Sanitize/control the runner environment and inspect the final config.
 
-### Câu 8. `up --wait` trả 0 nên bỏ test?
+### Question 8. `up --wait` Returned 0, So Skip Tests?
 
-CI đã đợi API/DB healthy. Có thể bỏ test job và coi build đạt không?
+CI waited for API/DB to become healthy. Can we skip the test job and treat the build as passing?
 
-**Đáp án:** Không. Healthcheck không xác minh dữ liệu seed, runtime mode, debug flag hay nghiệp vụ. Test runner mới khẳng định hợp đồng cụ thể.
+**Answer:** No. Healthchecks do not verify seed data, runtime mode, debug flags, or business logic. Only the test runner confirms the concrete contract.
 
-### Câu 9. One-off test logs bị mất
+### Question 9. One-Off Test Logs Lost
 
-Test runner dùng `run --rm`, thoát mã 33. Sau đó `docker compose logs test` không còn thông tin cần thiết. Vì sao?
+The test runner used `run --rm` and exited 33. Afterward, `docker compose logs test` lacks the needed details. Why?
 
-**Đáp án:** One-off container đã bị xóa. Cần lưu stdout/stderr và mã thoát của `run` ngay vào CI artifacts, không dựa vào container đã bị xóa.
+**Answer:** The one-off container was deleted. Save `run`'s stdout/stderr and exit code directly into CI artifacts instead of relying on the removed container.
 
-### Câu 10. Cleanup chạy nhầm project
+### Question 10. Cleanup Targets the Wrong Project
 
-Script CI copy lệnh `docker compose -p demo-dev down --volumes`. Nó có an toàn không?
+A CI script copies `docker compose -p demo-dev down --volumes`. Is that safe?
 
-**Đáp án:** Không. Volume dev có thể chứa dữ liệu cần giữ. Cleanup phải dùng project ID duy nhất của job và chỉ xóa disposable resources được xác minh.
+**Answer:** No. The dev volume may hold data worth keeping. Cleanup must use the job's unique project ID and delete only verified disposable resources.
 
-### Câu 11. Đổi YAML rồi restart
+### Question 11. Edited YAML Then Restarted
 
-Dev sửa `APP_MODE` trong Compose YAML từ `dev` sang `ci`, gọi `docker compose restart api` nhưng HTTP vẫn in `mode=dev`. Vì sao?
+A dev changes `APP_MODE` in Compose YAML from `dev` to `ci` and runs `docker compose restart api`, yet HTTP still prints `mode=dev`. Why?
 
-**Đáp án:** Restart container cũ không áp dụng runtime environment mới; dùng `up` với đúng file/env/project để recreate khi cấu hình thay đổi.
+**Answer:** Restarting an existing container does not apply a new runtime environment; run `up` with the right files/env/project to recreate when configuration changes.
 
-### Câu 12. Exit code của test và cleanup
+### Question 12. Test Exit Code vs. Cleanup
 
-Test job trả mã 34, sau đó `down` thành công mã 0. Pipeline phải trả trạng thái gì?
+The test job returns code 34, then `down` succeeds with code 0. What status must the pipeline return?
 
-**Đáp án:** Thất bại (giữ mã 34 hoặc nonzero tương ứng), không được thay bằng 0 của cleanup. `trap` giữ `original_status` trong mẫu script.
+**Answer:** Failure (preserving code 34 or a corresponding non-zero code), never replaced by cleanup's 0. `trap` preserves `original_status` in the sample script.
 
-### Câu 13. Có cần mở host port cho test?
+### Question 13. Must Host Ports Be Opened for Tests?
 
-Test runner muốn gọi PostgreSQL và API trong cùng Compose project. Có bắt buộc thêm `ports: ["5432:5432"]` cho DB?
+The test runner wants to call PostgreSQL and the API within the same Compose project. Is adding `ports: ["5432:5432"]` to the DB required?
 
-**Đáp án:** Không. Test dùng `db:5432` và `api:8000` trên Compose network nội bộ. Host publishing không cần thiết và có thể tạo xung đột/bề mặt tấn công.
+**Answer:** No. Tests use `db:5432` and `api:8000` over the internal Compose network. Host publishing is unnecessary and creates collisions/attack surface.
 
-### Câu 14. Cùng Docker daemon có độc lập tuyệt đối?
+### Question 14. Is the Same Docker Daemon Completely Isolated?
 
-Hai CI jobs có project names khác nhau và không dùng external volume. Có bảo đảm không ảnh hưởng nhau ở mọi khía cạnh không?
+Two CI jobs have different project names and use no external volumes. Are they guaranteed not to affect each other in any way?
 
-**Đáp án:** Không. CPU/RAM/disk, daemon privileges, image store và build cache vẫn có thể dùng chung. Với yêu cầu mạnh hơn, dùng runner/VM cách ly và giới hạn tài nguyên.
+**Answer:** No. CPU/RAM/disk, daemon privileges, image store, and build cache can still be shared. For stronger guarantees, use isolated runners/VMs and resource limits.
 
-## 20. Checklist trước khi cho pipeline chạy Compose
+## 20. Pre-Pipeline Compose Checklist
 
-- [ ] Tôi tách **base**, **dev overlay** và **CI overlay**, không nhét host port/bind mount cá nhân vào base.
-- [ ] Tôi giữ đúng tập `-f` và thứ tự cho `config`, `up`, `run`, `logs` và `down`.
-- [ ] Tôi hiểu `--env-file` dùng cho nội suy Compose, còn `environment`/`env_file` cấp biến runtime theo quy tắc tương ứng.
-- [ ] Tôi kiểm soát shell env và `COMPOSE_FILE` để CI không thừa hưởng môi trường cá nhân.
-- [ ] Secret value không nằm trong Git, image, Compose YAML hoặc log công khai.
-- [ ] CI image có code/fixture cần thiết từ checkout; không phụ thuộc bind source local.
-- [ ] CI không mở host port không cần thiết; test dùng DNS service và container port.
-- [ ] Không có `container_name`, global volume name hoặc external resource gây chia sẻ dữ liệu vô ý.
-- [ ] Project name CI duy nhất, hợp lệ và không trùng dev/production.
-- [ ] Database CI dùng volume/dataset disposable, seed/migration được version hóa.
-- [ ] Tôi không nhầm init scripts PostgreSQL với migration tự chạy lại trên volume cũ.
-- [ ] Tôi có healthcheck phù hợp và chờ readiness trước khi chạy test.
-- [ ] Tôi hiểu `pg_isready` không khẳng định schema/fixture đúng.
-- [ ] Test runner có assertions thật và trả **nonzero** khi thất bại.
-- [ ] Exit code test được giữ qua các lệnh thu logs/cleanup.
-- [ ] Stdout/stderr one-off test được capture trước khi container bị `--rm` xóa.
-- [ ] Artifact/logs có kiểm soát quyền, retention và redaction.
-- [ ] `down --volumes` chỉ được dùng với project CI disposable đã xác minh ownership.
-- [ ] Tôi biết cách phân biệt container mới và volume cũ khi rerun job.
-- [ ] Tôi đọc `docker compose config --quiet` và xem những khác biệt dev/CI có chủ đích.
-- [ ] CI luôn test từ commit/source xác định, không yêu cầu trạng thái bí mật trên laptop.
+- [ ] I separate **base**, **dev overlay**, and **CI overlay**, keeping personal host ports/bind mounts out of base.
+- [ ] I preserve the exact `-f` file set and order across `config`, `up`, `run`, `logs`, and `down`.
+- [ ] I understand `--env-file` is for Compose interpolation, while `environment`/`env_file` supply runtime variables per their respective rules.
+- [ ] I control shell env and `COMPOSE_FILE` so CI does not inherit personal environments.
+- [ ] Secret values are never stored in Git, images, Compose YAML, or public logs.
+- [ ] CI images include required code/fixtures from checkout without relying on local source bind mounts.
+- [ ] CI opens no unnecessary host ports; tests use service DNS and container ports.
+- [ ] No `container_name`, global volume name, or external resource causes unintended data sharing.
+- [ ] CI project names are unique, valid, and distinct from dev/production.
+- [ ] CI databases use disposable volumes/datasets with versioned seeds/migrations.
+- [ ] I do not confuse PostgreSQL init scripts with migrations that rerun on existing volumes.
+- [ ] I have appropriate healthchecks and wait for readiness before running tests.
+- [ ] I understand `pg_isready` does not verify schemas or fixtures.
+- [ ] The test runner performs real assertions and returns **non-zero** on failure.
+- [ ] Test exit codes are preserved across log-collection and cleanup commands.
+- [ ] Stdout/stderr of one-off tests are captured before `--rm` deletes the container.
+- [ ] Artifacts/logs enforce access control, retention, and redaction.
+- [ ] `down --volumes` is used only on disposable CI projects with verified ownership.
+- [ ] I know how to distinguish a new container from an old volume when rerunning jobs.
+- [ ] I validate with `docker compose config --quiet` and review intentional dev/CI differences.
+- [ ] CI always tests from an explicit commit/source without requiring hidden state on a developer's laptop.
 
-## 21. Dọn lab đúng phạm vi và tổng kết
+## 21. Properly Scoped Lab Cleanup and Summary
 
-### 21.1. Dọn CI disposable
+### 21.1. Cleaning Up Disposable CI
 
-Sau khi đã lưu test output và logs, xác nhận `ci-demo-001` thật sự là **project lab dùng một lần**, có thể dọn:
+After saving test output and logs and verifying `ci-demo-001` is genuinely a **one-time lab project**, clean it up:
 
 ```bash
 docker compose -p ci-demo-001 \
@@ -1238,9 +1238,9 @@ docker compose -p ci-demo-001 \
   down --volumes --remove-orphans
 ```
 
-Lệnh này có thể xóa named volume do project quản lý. Đừng dùng với project khác, database đang chứa dữ liệu cần giữ, hoặc resource không rõ quyền sở hữu. Nếu đã lỡ dùng global/external volume, phải đánh giá riêng trước khi cleanup.
+This command can delete project-managed named volumes. Do not run it against other projects, databases with data to keep, or resources of unclear ownership. If a global/external volume was accidentally used, evaluate it separately before cleanup.
 
-### 21.2. Dọn dev nhưng giữ dữ liệu
+### 21.2. Cleaning Up Dev While Preserving Data
 
 ```bash
 docker compose -p demo-dev \
@@ -1248,18 +1248,18 @@ docker compose -p demo-dev \
   -f compose.yaml -f compose.dev.yaml down
 ```
 
-Theo mặc định, `down` giữ named volume của dev, nên dòng `dev-only` có thể còn trong database khi bạn khởi chạy lần sau. Đây là **sự khác biệt mong muốn** giữa vòng đời developer data và test data.
+By default, `down` keeps dev's named volume, so the `dev-only` row remains in the database next time you start it. This is the **desired difference** between developer data and test data lifecycles.
 
-### 21.3. Bằng chứng cần nhớ từ hai lượt chạy
+### 21.3. Key Evidence From Both Runs
 
-| Bằng chứng | Điều được chứng minh |
+| Evidence | What it proves |
 | --- | --- |
-| Dev HTTP `mode=dev, debug=1, dev_only=1` | Dev overlay đang hoạt động, chỉ trên project dev |
-| Dev có host port 8088 và bind `./api` | Tính năng tiện lợi local không có trong base |
-| CI HTTP được test `mode=ci, debug=0, dev_only=unset` | CI không kế thừa dev overlay |
-| CI API không có host port/bind | Test không phụ thuộc browser/IDE hoặc source mount cá nhân |
-| Dev DB có 2 dòng, CI DB có 1 dòng | Dữ liệu test không lấy từ named volume cá nhân |
-| Test in `TEST_PASS` và trả exit code 0 | Có assertions đã chạy, không chỉ `up` thành công |
-| Cleanup CI dùng project riêng | Có thể dọn test mà không phá volume dev, nếu không có resource chia sẻ |
+| Dev HTTP `mode=dev, debug=1, dev_only=1` | Dev overlay is active, only on the dev project |
+| Dev has host port 8088 and `./api` bind | Local conveniences are absent from base |
+| CI HTTP tested as `mode=ci, debug=0, dev_only=unset` | CI does not inherit the dev overlay |
+| CI API has no host port/bind | Tests do not depend on a browser/IDE or personal source mount |
+| Dev DB has 2 rows, CI DB has 1 row | Test data is not drawn from a personal named volume |
+| Test prints `TEST_PASS` and exits 0 | Real assertions ran, not just a successful `up` |
+| CI cleanup uses a dedicated project | Tests can be cleaned up without harming dev volumes, given no shared resources |
 
-**Ghi nhớ:** Tách cấu hình kiểm thử khỏi phát triển cá nhân không chỉ là tạo `compose.ci.yaml`. Bạn phải tách **source/image, env/secrets, host ports/bind mounts, database/fixture, project/network, readiness, exit code và cleanup**. Dùng chung một `compose.yaml` nền có kiểm soát, chọn đúng **base + dev** hoặc **base + CI**, kiểm tra bằng `docker compose config` và chứng minh bằng test job trên stack mới. Một pipeline đáng tin cậy phải chạy được **mà không cần bất kỳ trạng thái bí mật nào từ laptop của developer**.
+**Remember:** Separating test configuration from personal development is more than creating `compose.ci.yaml`. You must separate **source/images, env/secrets, host ports/bind mounts, databases/fixtures, projects/networks, readiness, exit codes, and cleanup**. Share one controlled base `compose.yaml`, explicitly choose **base + dev** or **base + CI**, verify with `docker compose config`, and prove it with a test job on a fresh stack. A reliable pipeline must run **without needing any hidden state from a developer's laptop**.

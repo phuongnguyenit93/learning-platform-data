@@ -1,12 +1,12 @@
-# Cấu hình provider và tách cấu hình khỏi thông tin xác thực
+# Configuring Providers and Separating Configuration from Credentials
 
-## Provider kết nối Terraform với nền tảng
+## Providers Connect Terraform to Platforms
 
-Terraform dùng provider để giao tiếp với API của nền tảng hoặc dịch vụ mà cấu hình quản lý. Provider cung cấp các loại resource để tạo, cập nhật, đọc và xóa tài nguyên, cùng các data source để truy vấn thông tin. Ví dụ, AWS provider làm việc với các dịch vụ AWS; Kubernetes provider làm việc với Kubernetes API; DNS provider có thể quản lý bản ghi của một nhà cung cấp DNS.
+Terraform uses providers to communicate with the APIs of the platforms or services managed by the configuration. Providers supply resource types to create, update, read, and delete resources, as well as data sources to query information. For example, the AWS provider interacts with AWS services; the Kubernetes provider interacts with the Kubernetes API; a DNS provider can manage records with a DNS vendor.
 
-Trong module **DEVOPS_INFRASTRUCTURE_MANAGEMENT_INFRASTRUCTURE_AS_CODE_TERRAFORM**, provider là cầu nối giữa cấu hình HCL và hạ tầng thực tế. Khi khai báo provider, cần phân biệt hai nhóm thông tin: cấu hình vận hành như region, endpoint hoặc project cần thao tác; và thông tin xác thực chứng minh Terraform được phép truy cập. Tách hai nhóm này giúp cùng một cấu hình có thể chạy ở máy phát triển, pipeline CI/CD và môi trường production mà không phải nhúng bí mật vào mã nguồn.
+In the **DEVOPS_INFRASTRUCTURE_MANAGEMENT_INFRASTRUCTURE_AS_CODE_TERRAFORM** module, a provider serves as the bridge between HCL configuration and actual infrastructure. When declaring a provider, distinguish between two categories of information: operational configuration such as region, endpoint, or target project; and credentials proving Terraform is authorized to access them. Separating these two categories enables the same configuration to run on developer machines, CI/CD pipelines, and production environments without embedding secrets in source code.
 
-Một cấu hình provider thường được đặt trong root module:
+A provider configuration is typically placed in the root module:
 
 ```hcl
 terraform {
@@ -19,7 +19,7 @@ terraform {
 }
 
 variable "aws_region" {
-  description = "Region AWS dùng để triển khai tài nguyên."
+  description = "AWS region used to deploy resources."
   type        = string
 }
 
@@ -28,20 +28,20 @@ provider "aws" {
 }
 ```
 
-Khối `required_providers` khai báo provider cần cài và nguồn phiên bản của nó. Khối `provider "aws"` cấu hình cách provider hoạt động, ở ví dụ này là region. Hai khối có vai trò khác nhau: `required_providers` xác định plugin; `provider` cung cấp các tham số cấu hình cho plugin đó.
+The `required_providers` block declares which provider to install and its source and version. The `provider "aws"` block configures how the provider operates, in this example specifying the region. The two blocks have distinct roles: `required_providers` identifies the plugin; `provider` supplies configuration parameters to that plugin.
 
-## Phân biệt cấu hình provider và thông tin xác thực
+## Distinguishing Provider Configuration and Credentials
 
-Không phải mọi thuộc tính trong khối provider đều là bí mật. Có thể chia chúng thành hai nhóm:
+Not every attribute inside a provider block is a secret. They can be divided into two groups:
 
-| Nhóm | Ví dụ | Cách quản lý phù hợp |
+| Group | Examples | Appropriate Management Method |
 |---|---|---|
-| Tham số vận hành | Region, project ID, endpoint, namespace, default tags | Khai báo trong HCL hoặc truyền qua biến đầu vào theo môi trường |
-| Thông tin xác thực | Access key, secret key, token, mật khẩu, nội dung service-account key | Lấy từ credential chain, workload identity, secret store hoặc môi trường chạy được bảo vệ |
+| Operational parameters | Region, project ID, endpoint, namespace, default tags | Declare in HCL or pass via input variables per environment |
+| Credentials | Access keys, secret keys, tokens, passwords, service-account key contents | Obtain from credential chain, workload identity, secret store, or protected runtime environment |
 
-Ví dụ, `region = "ap-southeast-1"` thường không phải bí mật. Nó xác định nơi provider thao tác. Ngược lại, `secret_access_key` hoặc bearer token là thông tin xác thực; không nên ghi trực tiếp vào khối provider, tệp `.tfvars`, tệp cấu hình được commit hoặc lệnh chạy có thể lưu trong shell history.
+For example, `region = "ap-southeast-1"` is generally not a secret. It specifies where the provider operates. Conversely, `secret_access_key` or a bearer token is a credential; it should not be written directly into the provider block, `.tfvars` files, committed configuration files, or commands that might be recorded in shell history.
 
-Một cách viết không an toàn là:
+An unsafe way to write this is:
 
 ```hcl
 provider "aws" {
@@ -51,13 +51,13 @@ provider "aws" {
 }
 ```
 
-Đoạn mã này khiến bí mật có nguy cơ xuất hiện trong lịch sử Git, bản sao repository, code review, log và các bản lưu cấu hình. Xóa bí mật khỏi phiên bản mới nhất của file cũng không xóa được nó khỏi lịch sử đã commit. Nếu khóa đã bị lộ, cần thu hồi hoặc xoay vòng khóa qua hệ thống IAM và kiểm tra nơi bí mật có thể đã bị sao chép.
+This code risks exposing secrets in Git history, repository clones, code reviews, logs, and configuration backups. Deleting the secret from the latest version of the file does not remove it from committed history. If a key has been exposed, revoke or rotate it through the IAM system and check where the secret may have been copied.
 
-## Để provider tự tìm thông tin xác thực
+## Letting the Provider Discover Credentials Automatically
 
-Nhiều provider dùng thư viện SDK hoặc cơ chế xác thực chuẩn của nền tảng. Khi không truyền thông tin xác thực trực tiếp trong HCL, provider có thể tìm credential từ môi trường chạy, hồ sơ người dùng, token tạm thời hoặc danh tính gắn với workload. Cách cụ thể phụ thuộc provider và SDK; hãy xem tài liệu của provider đang sử dụng.
+Many providers rely on standard platform SDKs or authentication mechanisms. When credentials are not passed directly in HCL, the provider can locate them from the runtime environment, user profiles, temporary tokens, or workload-attached identities. Exact behavior depends on the provider and SDK; consult the documentation for the provider you use.
 
-Với AWS provider, một cấu hình đơn giản có thể chỉ khai báo region:
+With the AWS provider, a minimal configuration may declare only the region:
 
 ```hcl
 terraform {
@@ -74,15 +74,15 @@ provider "aws" {
 }
 ```
 
-Terraform không cần chứa access key trong cấu hình. Khi chạy ở máy cá nhân, AWS SDK có thể sử dụng hồ sơ đã thiết lập bằng AWS CLI hoặc các biến môi trường được cung cấp cho tiến trình. Trong môi trường AWS, provider có thể nhận danh tính từ IAM role gắn với EC2 instance hoặc ECS task. Trong CI/CD, có thể dùng OIDC hoặc cơ chế workload identity để lấy thông tin xác thực tạm thời.
+Terraform does not need access keys inside the configuration. When running on a local workstation, the AWS SDK can use a profile configured via the AWS CLI or environment variables supplied to the process. Inside AWS environments, the provider can obtain identity from an IAM role attached to an EC2 instance or ECS task. In CI/CD, OIDC or workload identity mechanisms can be used to obtain temporary credentials.
 
-### Dùng named profile khi phát triển cục bộ
+### Using Named Profiles for Local Development
 
-Một named profile cho phép người phát triển chọn tài khoản hoặc role đã được cấu hình trong AWS CLI. HCL chỉ tham chiếu tên profile, không chứa access key:
+A named profile allows developers to choose an account or role configured in the AWS CLI. HCL references only the profile name and contains no access keys:
 
 ```hcl
 variable "aws_profile" {
-  description = "Tên profile AWS đã cấu hình trên máy phát triển."
+  description = "AWS profile name configured on the developer workstation."
   type        = string
   default     = "dev"
 }
@@ -93,15 +93,15 @@ provider "aws" {
 }
 ```
 
-Thông tin xác thực của profile được lưu ngoài repository theo cơ chế của AWS CLI, thường trong thư mục cấu hình người dùng. Không commit các file credentials cá nhân. Trong pipeline, không giả định profile trên máy phát triển tồn tại; hãy cấu hình danh tính của runner theo cơ chế dành cho CI.
+Profile credentials are stored outside the repository using the AWS CLI's mechanism, typically in the user's configuration directory. Do not commit personal credential files. In pipelines, do not assume a workstation profile exists; configure runner identity using the mechanism intended for CI.
 
-Có thể đặt `AWS_PROFILE` trong môi trường chạy để chọn profile mà SDK sử dụng. Nếu HCL đã chỉ định `profile`, cần hiểu rõ cách provider và SDK ưu tiên cấu hình; tránh đặt nhiều nguồn cấu hình mâu thuẫn khiến việc xác định danh tính trở nên khó đoán.
+You can set `AWS_PROFILE` in the runtime environment to choose which profile the SDK uses. If HCL already specifies `profile`, understand how the provider and SDK prioritize settings; avoid setting multiple conflicting configuration sources that make identity resolution unpredictable.
 
-## Dùng biến môi trường và secret store
+## Using Environment Variables and Secret Stores
 
-Khi provider hỗ trợ đọc credential từ biến môi trường, hệ thống CI hoặc công cụ quản lý bí mật có thể cấp thông tin xác thực cho tiến trình Terraform lúc chạy. Với AWS SDK, các biến thường gặp gồm `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` và `AWS_SESSION_TOKEN` đối với credential tạm thời. Tên biến và cách ưu tiên có thể khác giữa các provider.
+When a provider supports reading credentials from environment variables, CI systems or secret management tools can inject credentials into the Terraform process at runtime. For the AWS SDK, common variables include `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, and `AWS_SESSION_TOKEN` for temporary credentials. Variable names and precedence rules may vary across providers.
 
-Ví dụ provider vẫn không chứa bí mật:
+Example where the provider still contains no secrets:
 
 ```hcl
 provider "aws" {
@@ -109,35 +109,35 @@ provider "aws" {
 }
 ```
 
-Trong môi trường phát triển, người dùng có thể thiết lập biến môi trường trong phiên terminal hoặc dùng AWS CLI profile. Trong CI/CD, secret store của nền tảng pipeline có thể cấp credential cho job. Không in giá trị biến ra log, không bật chế độ debug chứa header xác thực nếu chưa kiểm soát nơi log được lưu và ai có quyền đọc.
+In development environments, users can set environment variables in their terminal session or use an AWS CLI profile. In CI/CD, the pipeline platform's secret store can supply credentials to the job. Do not print variable values to logs, and do not enable debug modes that output authentication headers unless log storage and read access are secured.
 
-Không nên nhầm biến môi trường của provider với biến đầu vào Terraform. `TF_VAR_name` dùng để gán giá trị cho input variable tên `name`; còn `AWS_ACCESS_KEY_ID` hoặc biến tương đương là cơ chế mà AWS SDK/provider có thể đọc để xác thực. Hai cơ chế có thể cùng tồn tại nhưng phục vụ mục đích khác nhau.
+Do not confuse provider environment variables with Terraform input variables. `TF_VAR_name` assigns a value to an input variable named `name`; whereas `AWS_ACCESS_KEY_ID` or equivalent variables are mechanisms the AWS SDK/provider reads for authentication. Both mechanisms can coexist, serving different purposes.
 
-Nếu buộc phải truyền một bí mật qua input variable, đặt `sensitive = true` để Terraform che giá trị trong một số đầu ra:
+If a secret must be passed via an input variable, set `sensitive = true` so Terraform masks the value in certain outputs:
 
 ```hcl
 variable "api_token" {
-  description = "Token dùng để xác thực với dịch vụ ngoài."
+  description = "Token used to authenticate with an external service."
   type        = string
   sensitive   = true
 }
 ```
 
-Thuộc tính `sensitive` chỉ kiểm soát cách Terraform hiển thị giá trị trong một số giao diện và thông báo. Nó không mã hóa biến, không ngăn giá trị được ghi vào state hoặc plan file, và không thay thế secret manager. Ưu tiên để provider lấy credential từ cơ chế xác thực của môi trường thay vì chuyển bí mật qua biến cấu hình nếu provider hỗ trợ.
+The `sensitive` attribute only controls how Terraform displays the value in certain UIs and messages. It does not encrypt the variable, does not prevent the value from being written into state or plan files, and does not replace a secret manager. Prefer letting the provider obtain credentials from the environment's authentication mechanism rather than passing secrets via configuration variables whenever the provider supports it.
 
-## Ưu tiên danh tính tạm thời và workload identity
+## Prefer Temporary Identities and Workload Identity
 
-Khóa dài hạn thường có phạm vi tác động lớn và phải được bảo vệ, luân chuyển định kỳ. Với hệ thống hỗ trợ, nên ưu tiên danh tính ngắn hạn gắn với người dùng hoặc workload:
+Long-lived keys typically have a broad blast radius and must be protected and rotated periodically. Where supported by the system, prefer short-lived identities bound to users or workloads:
 
-- **Máy phát triển:** người dùng đăng nhập bằng công cụ SSO hoặc CLI của nền tảng, sau đó provider dùng profile hoặc token ngắn hạn.
-- **Máy ảo hoặc container chạy trong cloud:** gắn IAM role hoặc workload identity với workload, cấp đúng quyền cần thiết và để SDK lấy credential tạm thời.
-- **CI/CD:** dùng OIDC federation hoặc cơ chế tương đương để runner đổi token của job lấy quyền tạm thời ở cloud. Tránh lưu access key dài hạn như secret tĩnh nếu có thể.
+- **Developer machines:** users sign in via SSO tools or the platform CLI, after which the provider uses a profile or short-lived token.
+- **VMs or containers running in the cloud:** attach an IAM role or workload identity to the workload, grant only required permissions, and let the SDK fetch temporary credentials.
+- **CI/CD:** use OIDC federation or an equivalent mechanism so the runner exchanges a job token for temporary cloud permissions. Avoid storing long-lived access keys as static secrets whenever possible.
 
-Ví dụ AWS provider dùng một role triển khai:
+Example AWS provider assuming a deployment role:
 
 ```hcl
 variable "deployment_role_arn" {
-  description = "ARN role mà danh tính hiện tại được phép assume."
+  description = "Role ARN that the current identity is allowed to assume."
   type        = string
 }
 
@@ -151,13 +151,13 @@ provider "aws" {
 }
 ```
 
-Trong ví dụ này, `role_arn` và `session_name` là thông tin định tuyến và định danh phiên làm việc, không phải secret. Provider vẫn cần một danh tính nguồn hợp lệ từ profile, môi trường hoặc workload identity để được phép assume role. Role đích cần trust policy cho phép danh tính nguồn đảm nhiệm role, và policy của role nên chỉ cấp quyền cần thiết cho phạm vi triển khai.
+In this example, `role_arn` and `session_name` are routing and session-identification details, not secrets. The provider still needs a valid source identity from a profile, environment, or workload identity to be permitted to assume the role. The target role needs a trust policy allowing the source identity to assume it, and the role's policy should grant only permissions required for the deployment scope.
 
-OIDC không có nghĩa là Terraform tự tạo ra danh tính. Nền tảng CI cấp token cho job, cloud xác minh issuer, audience và claims theo trust policy, rồi cấp credential tạm thời. Cần giới hạn repository, branch, environment hoặc workflow được phép nhận quyền; không cấp quyền production cho mọi pipeline hoặc mọi nhánh.
+OIDC does not mean Terraform creates an identity on its own. The CI platform issues a token to the job, the cloud verifies the issuer, audience, and claims against the trust policy, and then issues temporary credentials. Restrict which repositories, branches, environments, or workflows are allowed to obtain permissions; do not grant production access to every pipeline or branch.
 
-## Cấu hình nhiều tài khoản hoặc nhiều region bằng alias
+## Configuring Multiple Accounts or Regions with Aliases
 
-Một root module có thể cần nhiều cấu hình của cùng provider, ví dụ triển khai ở hai region hoặc hai tài khoản. Dùng `alias` để tạo các provider configuration riêng:
+A root module may need multiple configurations of the same provider, such as deploying to two regions or two accounts. Use `alias` to create separate provider configurations:
 
 ```hcl
 provider "aws" {
@@ -179,9 +179,9 @@ resource "aws_s3_bucket" "secondary" {
 }
 ```
 
-Provider không có alias là cấu hình mặc định. Resource dùng cấu hình mặc định nếu không chỉ định `provider`; resource `secondary` chọn rõ `aws.secondary`. Alias chỉ định cấu hình provider nào được dùng, không tạo một provider plugin mới và không thay đổi địa chỉ nguồn provider trong `required_providers`.
+A provider without an alias is the default configuration. A resource uses the default configuration if `provider` is omitted; the `secondary` resource explicitly selects `aws.secondary`. An alias only specifies which provider configuration is used—it does not create a new provider plugin and does not change the provider source address in `required_providers`.
 
-Với nhiều tài khoản, mỗi alias có thể assume một role khác nhau:
+Across multiple accounts, each alias can assume a different role:
 
 ```hcl
 provider "aws" {
@@ -202,13 +202,13 @@ provider "aws" {
 }
 ```
 
-Các role ARN có thể được truyền qua biến theo môi trường; credential nguồn vẫn được cấp từ profile, môi trường hoặc workload identity. Cần review rõ resource nào thuộc tài khoản và region nào để tránh tạo nhầm tài nguyên ở môi trường không mong muốn.
+Role ARNs can be passed through environment-specific variables; source credentials are still provided by a profile, environment, or workload identity. Carefully review which resources belong to which account and region to avoid creating resources in an unintended environment.
 
-## Truyền provider configuration cho child module
+## Passing Provider Configurations to Child Modules
 
-Thông thường, root module khai báo và sở hữu các provider configuration rồi truyền chúng xuống child module. Child module khai báo provider mà nó yêu cầu trong `required_providers`; nó không nên tự quản lý credential riêng hoặc nhúng thông tin xác thực vào mã module.
+Typically, the root module declares and owns provider configurations and passes them down to child modules. A child module declares the providers it requires in `required_providers`; it should not manage its own credentials or embed authentication details inside module code.
 
-Ví dụ child module `modules/storage` chỉ dùng AWS provider mặc định:
+Example child module `modules/storage` using only the default AWS provider:
 
 ```hcl
 terraform {
@@ -225,7 +225,7 @@ resource "aws_s3_bucket" "this" {
 }
 ```
 
-Root module truyền provider đã cấu hình:
+The root module passes the configured provider:
 
 ```hcl
 terraform {
@@ -252,15 +252,15 @@ module "storage" {
 }
 ```
 
-Khi child module cần nhiều cấu hình cùng loại provider, nó khai báo `configuration_aliases` trong `required_providers`, sau đó root module ánh xạ từng alias qua đối số `providers`. Cách truyền tường minh giúp module cha quyết định tài khoản, region và danh tính được dùng cho từng module con.
+When a child module needs multiple configurations of the same provider type, it declares `configuration_aliases` in `required_providers`, and the root module maps each alias through the `providers` argument. Explicit passing lets the parent module decide the account, region, and identity used for each child module.
 
-Không nên đặt access key hoặc token trong source code của child module. Module có thể được tái sử dụng bởi nhiều nhóm và môi trường; việc nhận provider configuration từ module gọi giúp mỗi môi trường áp dụng cơ chế xác thực riêng mà không sửa nội dung module.
+Do not place access keys or tokens inside child module source code. Modules may be reused across teams and environments; receiving provider configurations from the calling module allows each environment to apply its own authentication mechanism without editing module code.
 
-## Provider configuration phải sẵn sàng trước khi tạo resource
+## Provider Configuration Must Be Available Before Creating Resources
 
-Terraform cần cấu hình provider để đọc data source và lập kế hoạch cho resource. Vì vậy, các tham số cấu hình provider phải có sẵn ở giai đoạn Terraform khởi tạo và đánh giá provider. Không thể lấy một thuộc tính chỉ được tạo bởi resource trong cùng lần apply rồi dùng nó để cấu hình provider cần thiết cho chính lần apply đó.
+Terraform requires provider configuration to read data sources and plan resources. Therefore, provider configuration parameters must be available during the phase when Terraform initializes and evaluates providers. You cannot take an attribute created only by a resource during the same `apply` and use it to configure the provider needed for that very `apply`.
 
-Ví dụ, region nên đến từ biến đầu vào hoặc cấu hình môi trường:
+For example, the region should come from an input variable or environment configuration:
 
 ```hcl
 variable "aws_region" {
@@ -272,47 +272,47 @@ provider "aws" {
 }
 ```
 
-Không thiết kế provider dựa vào `aws_ssm_parameter.region.value` nếu data source hoặc resource đó chỉ có thể được đọc sau khi provider AWS đã được cấu hình. Hãy đưa thông tin định tuyến cần thiết vào đầu vào của root module hoặc tách quy trình thành các bước/module có cấu hình rõ ràng.
+Do not design a provider based on `aws_ssm_parameter.region.value` if that data source or resource can only be read after the AWS provider itself has been configured. Supply required routing parameters as root module inputs or split the workflow into clearly configured stages/modules.
 
-## Kiểm soát quyền và phạm vi credential
+## Controlling Permissions and Credential Scope
 
-Tách credential khỏi HCL chỉ là một phần của bảo mật. Danh tính được provider sử dụng vẫn cần có quyền phù hợp:
+Separating credentials from HCL is only one part of security. The identity used by the provider still needs appropriate permissions:
 
-- Cấp quyền tối thiểu cho các thao tác resource và data source thực sự cần.
-- Phân biệt role dùng để đọc thông tin, role triển khai và role quản trị; tránh dùng một credential toàn quyền cho mọi pipeline.
-- Giới hạn trust policy của role assume theo nguồn danh tính, tài khoản, repository, branch hoặc môi trường được phép.
-- Xoay vòng và thu hồi credential khi nghi ngờ bị lộ; ưu tiên token ngắn hạn thay cho khóa dài hạn.
-- Theo dõi audit log của nền tảng để biết danh tính nào đã thực hiện thao tác và vào thời điểm nào.
-- Không chia sẻ profile cá nhân hoặc credential của người dùng cho cả nhóm.
+- Grant least privilege for the resource and data source operations actually needed.
+- Separate read-only roles, deployment roles, and administrative roles; avoid using one full-admin credential for all pipelines.
+- Scope assume-role trust policies by allowed source identity, account, repository, branch, or environment.
+- Rotate and revoke credentials if compromise is suspected; prefer short-lived tokens over long-lived keys.
+- Monitor platform audit logs to see which identity executed operations and when.
+- Do not share personal profiles or user credentials across a team.
 
-Nếu một provider dùng nhiều nguồn xác thực, cần kiểm tra rõ danh tính cuối cùng mà Terraform đang sử dụng. Có thể xác minh bằng lệnh CLI hoặc công cụ identity của nền tảng trước khi chạy `terraform plan`. Điều này đặc biệt quan trọng khi máy phát triển có nhiều profile hoặc runner có sẵn role mặc định.
+If a provider uses multiple authentication sources, verify the final identity Terraform is actually using. You can verify via platform CLI commands or identity tools before running `terraform plan`. This is especially important when developer machines have multiple profiles or runners have a default attached role.
 
-## Bảo vệ state, plan và log
+## Protecting State, Plans, and Logs
 
-Thông tin xác thực của provider thường được lấy từ môi trường hoặc SDK, nhưng các giá trị nhạy cảm khác mà provider đọc hoặc tạo ra vẫn có thể được lưu trong state. Plan file cũng có thể chứa dữ liệu cấu hình và giá trị nhạy cảm. Đánh dấu `sensitive` không loại bỏ dữ liệu khỏi các artifact này.
+Provider credentials are usually pulled from the environment or SDK, yet other sensitive values read or generated by providers can still be stored in state. Plan files can also contain configuration data and sensitive values. Marking a value `sensitive` does not remove it from these artifacts.
 
-Vì vậy, khi vận hành Terraform:
+Therefore, when operating Terraform:
 
-- Dùng remote backend có mã hóa và kiểm soát truy cập; bật state locking nếu backend hỗ trợ.
-- Hạn chế quyền đọc state, plan file và artifact pipeline theo nguyên tắc tối thiểu.
-- Không commit `terraform.tfstate`, bản sao state, plan file, file credentials hoặc token.
-- Không in environment variables chứa credential hoặc bật log debug ở môi trường có dữ liệu thật nếu chưa bảo vệ log.
-- Xóa hoặc hết hạn artifact có chứa dữ liệu nhạy cảm theo chính sách lưu trữ của tổ chức.
-- Kiểm tra cả output, error message và log của chương trình ngoài; chúng có thể vô tình chứa token hoặc thông tin tài khoản.
+- Use a remote backend with encryption and access control; enable state locking if the backend supports it.
+- Restrict read permissions on state, plan files, and pipeline artifacts according to least privilege.
+- Do not commit `terraform.tfstate`, state backups, plan files, credential files, or tokens.
+- Do not print environment variables containing credentials or enable debug logging in environments with live data unless logs are protected.
+- Delete or expire artifacts containing sensitive data per organizational retention policies.
+- Check outputs, error messages, and external program logs as well; they can inadvertently include tokens or account details.
 
-## Quy trình thực hành kiểm tra provider configuration
+## Practical Workflow for Verifying Provider Configuration
 
-Một quy trình phù hợp cho dự án có thể gồm:
+A sound workflow for a project can include:
 
-1. Khai báo `required_providers` với địa chỉ nguồn và version constraint đã chọn.
-2. Đưa tham số không bí mật như region hoặc project vào biến đầu vào theo môi trường.
-3. Khai báo provider ở root module và dùng credential chain, profile hoặc workload identity để xác thực.
-4. Với môi trường nhiều tài khoản hoặc region, tạo alias và truyền provider rõ ràng cho child module.
-5. Xác minh danh tính hiện tại bằng CLI của nền tảng trước khi chạy Terraform.
-6. Chạy `terraform init`, `terraform fmt -check`, `terraform validate` và `terraform plan`.
-7. Review tài khoản, region, quyền và các thay đổi dự kiến; chỉ apply qua pipeline hoặc quy trình phê duyệt đã định.
+1. Declare `required_providers` with the chosen source address and version constraint.
+2. Put non-secret parameters such as region or project into per-environment input variables.
+3. Declare providers in the root module and use credential chains, profiles, or workload identity for authentication.
+4. For multi-account or multi-region environments, create aliases and pass providers explicitly to child modules.
+5. Verify the current identity using the platform CLI before running Terraform.
+6. Run `terraform init`, `terraform fmt -check`, `terraform validate`, and `terraform plan`.
+7. Review target account, region, permissions, and planned changes; apply only through approved pipelines or approval workflows.
 
-Ví dụ lệnh kiểm tra tổng quát:
+Example general verification commands:
 
 ```bash
 terraform init
@@ -322,22 +322,22 @@ terraform providers
 terraform plan
 ```
 
-Các lệnh trên không tự chứng minh credential có quyền thực hiện mọi thao tác. Plan có thể cần truy cập API để refresh state hoặc đọc data source; quyền bị thiếu sẽ xuất hiện dưới dạng lỗi provider/API. Hãy xác minh danh tính và quyền truy cập trong môi trường đích trước khi phê duyệt apply.
+These commands do not by themselves prove the credentials have permission to perform every operation. `plan` may need API access to refresh state or read data sources; missing permissions will surface as provider/API errors. Verify identity and permissions in the target environment before approving `apply`.
 
-## Lỗi thường gặp và cách xử lý
+## Common Errors and How to Handle Them
 
-**Provider không tìm thấy credential.** Kiểm tra profile, biến môi trường, phiên đăng nhập CLI hoặc workload identity của runner. Xác nhận tiến trình Terraform thực sự nhận được nguồn credential đó và không có cấu hình profile sai.
+**Provider cannot find credentials.** Check profiles, environment variables, CLI login sessions, or runner workload identity. Confirm the Terraform process actually receives that credential source and no incorrect profile setting is present.
 
-**Provider xác thực bằng nhầm tài khoản.** Kiểm tra profile đang chọn, role được assume và danh tính hiện tại bằng CLI của nền tảng. Trong cấu hình nhiều alias, xác nhận từng alias trỏ đến đúng role và region.
+**Provider authenticates to the wrong account.** Check the selected profile, assumed role, and current identity with the platform CLI. In multi-alias setups, confirm each alias points to the right role and region.
 
-**Access denied khi plan hoặc apply.** Xác định API và hành động bị từ chối, sau đó cấp quyền tối thiểu cần thiết cho role tương ứng. Không giải quyết lỗi bằng cách cấp quyền quản trị toàn phần nếu không có lý do rõ ràng.
+**Access denied during plan or apply.** Identify the denied API and action, then grant the minimum necessary permissions to the corresponding role. Do not resolve the error by granting full administrator privileges without clear justification.
 
-**Credential bị lộ trong Git hoặc log.** Thu hồi hoặc xoay vòng credential ngay, kiểm tra lịch sử repository và artifact/log liên quan, sau đó chuyển sang secret store hoặc danh tính tạm thời. Chỉ xóa dòng bí mật trong commit mới là chưa đủ.
+**Credential exposed in Git or logs.** Revoke or rotate the credential immediately, inspect repository history and related artifacts/logs, then switch to a secret store or temporary identity. Simply deleting the secret line in a new commit is not enough.
 
-**Child module không nhận được provider alias.** Kiểm tra child module đã khai báo `configuration_aliases` và root module đã ánh xạ đúng các cấu hình qua đối số `providers` chưa.
+**Child module does not receive the provider alias.** Check whether the child module declared `configuration_aliases` and whether the root module mapped configurations correctly via the `providers` argument.
 
-**Provider không thể dùng giá trị từ resource mới.** Provider cần được cấu hình trước khi Terraform tạo resource. Đưa tham số cần thiết vào biến hoặc tách quá trình triển khai thành các giai đoạn có đầu vào rõ ràng.
+**Provider cannot use a value from a new resource.** The provider must be configured before Terraform creates resources. Supply needed parameters via variables or split deployment into stages with explicit inputs.
 
-## Kết luận
+## Conclusion
 
-Khối `provider` cấu hình cách Terraform kết nối với nền tảng, còn thông tin xác thực nên được cấp từ profile, credential chain, secret store hoặc danh tính tạm thời của môi trường chạy. Region, endpoint và project là tham số vận hành có thể khai báo bằng HCL hoặc biến đầu vào; access key, token và mật khẩu cần được bảo vệ ngoài mã nguồn. Root module nên sở hữu provider configuration và truyền xuống child module, dùng alias khi cần nhiều tài khoản hoặc region. Kết hợp quyền tối thiểu, state được bảo vệ, plan được review và xác minh danh tính giúp Terraform triển khai hạ tầng có kiểm soát ở máy phát triển lẫn CI/CD.
+The `provider` block configures how Terraform connects to a platform, while credentials should be supplied by profiles, credential chains, secret stores, or temporary runtime identities. Region, endpoint, and project are operational parameters that can be declared via HCL or input variables; access keys, tokens, and passwords must be protected outside source code. The root module should own provider configurations and pass them down to child modules, using aliases when multiple accounts or regions are required. Combining least privilege, protected state, reviewed plans, and verified identities keeps Terraform infrastructure deployments controlled on both developer workstations and CI/CD.

@@ -1,81 +1,81 @@
-# Phân biệt dung lượng bổ sung với dung lượng được phép thiếu hụt
+# Distinguishing Surge Capacity from Allowed Unavailability
 
-## 1. Mục tiêu: hiểu đúng hai giới hạn của Rolling Update
+## 1. Objective: Understanding the Two Limits of Rolling Update
 
-Trong module **DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY**, bạn học cách lựa chọn chiến lược triển khai theo downtime, tài nguyên và mức rủi ro; thực hành chuyển traffic, kiểm tra sức khỏe, quan sát release, bảo đảm tương thích dữ liệu và rollback trên Kubernetes hoặc cloud. Bài này tập trung vào hai tham số của chiến lược `RollingUpdate` trong Kubernetes Deployment: **`maxSurge`** và **`maxUnavailable`**.
+In the **DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY** module, you learn how to select a deployment strategy based on downtime, resources, and risk level; practice traffic shifting, health checks, release observation, data compatibility, and rollback on Kubernetes or in the cloud. This lesson focuses on the two parameters of the `RollingUpdate` strategy in a Kubernetes Deployment: **`maxSurge`** and **`maxUnavailable`**.
 
-Hai tham số thường được đặt cạnh nhau nhưng kiểm soát hai giới hạn khác nhau:
+Although placed side by side, these two parameters control different limits:
 
-- **`maxSurge`** giới hạn số Pod bổ sung có thể được tạo vượt số replica mong muốn trong lúc cập nhật. Nó ảnh hưởng trực tiếp đến capacity tạm thời cần có.
-- **`maxUnavailable`** giới hạn số Pod tối đa được phép không khả dụng trong quá trình cập nhật. Nó xác định mức suy giảm số Pod sẵn sàng mà rollout có thể chấp nhận.
+- **`maxSurge`** limits how many extra Pods can be created above the desired replica count during an update. It directly affects the temporary capacity required.
+- **`maxUnavailable`** limits the maximum number of Pods allowed to be unavailable during an update. It determines how much reduction in ready Pods the rollout can tolerate.
 
-`maxSurge` trả lời: *có thể chạy thêm bao nhiêu Pod để thay phiên bản?* `maxUnavailable` trả lời: *có thể chấp nhận thiếu bao nhiêu Pod khả dụng trong lúc thay phiên bản?*
+`maxSurge` answers: *how many extra Pods can run to replace the version?* `maxUnavailable` answers: *how many available Pods can we afford to lack while replacing the version?*
 
-Sau bài học, bạn cần tính được hai giới hạn theo số replica và phần trăm, dự đoán số Pod và tài nguyên cần thiết, giải thích vì sao rollout có thể chậm hoặc giảm capacity, chọn cấu hình phù hợp với SLO và kiểm chứng hành vi bằng trạng thái Deployment, ReplicaSet, Pod và sự kiện Kubernetes.
+After this lesson, you should be able to calculate both limits from replica counts and percentages, estimate required Pods and resources, explain why a rollout can stall or lose capacity, pick settings aligned with SLOs, and verify behavior using Deployment, ReplicaSet, Pod, and Kubernetes event states.
 
-## 2. Mô hình cơ bản: replica mong muốn, Pod bổ sung và Pod khả dụng
+## 2. Core Model: Desired Replicas, Surge Pods, and Available Pods
 
-Giả sử Deployment có `replicas: 4`. Trạng thái ổn định trước rollout thường có bốn Pod khả dụng của phiên bản cũ. Khi cập nhật image, Kubernetes tạo ReplicaSet mới và điều chỉnh số Pod của ReplicaSet cũ/mới theo chiến lược đã cấu hình.
+Suppose a Deployment has `replicas: 4`. The steady state before rollout typically has four available Pods of the old version. When the image is updated, Kubernetes creates a new ReplicaSet and adjusts Pod counts of the old and new ReplicaSets according to the configured strategy.
 
-Hãy phân biệt ba khái niệm:
+Distinguish three concepts:
 
-1. **Desired replicas:** số replica mà Deployment muốn duy trì, ví dụ 4.
-2. **Pod bổ sung (surge):** Pod mới được tạo thêm trong giai đoạn overlap, vượt số replica mong muốn. Pod này tiêu thụ CPU, memory, IP và các tài nguyên liên quan ngay cả khi chưa nhận traffic.
-3. **Pod khả dụng (available):** Pod đã Ready và đáp ứng điều kiện `minReadySeconds` của Deployment. Pod mới vừa chuyển sang Ready chưa chắc đã được tính là Available ngay nếu `minReadySeconds` lớn hơn 0.
+1. **Desired replicas:** the number of replicas the Deployment aims to maintain, such as 4.
+2. **Surge Pods:** new Pods created during the overlap period above the desired replica count. These Pods consume CPU, memory, IPs, and related resources even before receiving traffic.
+3. **Available Pods:** Pods that are Ready and satisfy the Deployment's `minReadySeconds` condition. A Pod that has just turned Ready may not immediately count as Available if `minReadySeconds` is greater than 0.
 
-Trong phạm vi Deployment `RollingUpdate`, có thể dùng hai giới hạn sau để lập kế hoạch:
+Within a `RollingUpdate` Deployment, two planning bounds can be used:
 
 \[
-\text{Pod tối đa theo surge} = R + S
+\text{Max Pods under surge} = R + S
 \]
 
 \[
-\text{Pod khả dụng tối thiểu theo rollout} = R - U
+\text{Minimum Available Pods under rollout} = R - U
 \]
 
-Trong đó:
+Where:
 
-- (R): số replica mong muốn (`spec.replicas`).
-- (S): giá trị số Pod của `maxSurge` sau khi chuyển đổi phần trăm nếu có.
-- (U): giá trị số Pod của `maxUnavailable` sau khi chuyển đổi phần trăm nếu có.
+- (R): desired replica count (`spec.replicas`).
+- (S): Pod count of `maxSurge` after percentage conversion, if applicable.
+- (U): Pod count of `maxUnavailable` after percentage conversion, if applicable.
 
-Đây là cách tính giới hạn lập kế hoạch cho rollout. Số Pod thực tế có thể thay đổi theo trạng thái scheduling, readiness, tiến trình scale và thời gian kết thúc Pod. Đặc biệt, Pod đang Terminating có thể vẫn tồn tại trong lúc chờ graceful shutdown; vì vậy tổng số Pod quan sát được trong thời gian ngắn có thể vượt `replicas + maxSurge` cho đến khi các Pod cũ kết thúc.
+This provides planning bounds for the rollout. Actual Pod counts can vary with scheduling state, readiness, scaling progression, and Pod termination duration. In particular, Terminating Pods may linger while waiting for graceful shutdown, so the total observed Pod count in the cluster can briefly exceed `replicas + maxSurge` until old Pods finish terminating.
 
-**Điểm quan trọng:** hai tham số này đo bằng **số Pod hoặc tỷ lệ replica**, không đo trực tiếp CPU, memory hay số request/giây. Muốn biết cluster có đủ tài nguyên hay không, phải quy đổi số Pod bổ sung sang requests thực tế của từng Pod và kiểm tra capacity của node, quota, IP, storage cùng các phụ thuộc khác.
+**Key point:** these two parameters are measured in **Pod count or replica ratio**, not directly in CPU, memory, or requests/second. To know whether the cluster has enough resources, convert the extra Pods into actual per-Pod resource requests and verify node capacity, quotas, IPs, storage, and other dependencies.
 
-## 3. `maxSurge`: giới hạn Pod được phép tạo thêm
+## 3. `maxSurge`: Limit on Extra Pods Allowed
 
-`maxSurge` là số Pod tối đa có thể vượt số replica mong muốn trong quá trình Deployment cập nhật. Giá trị có thể là số nguyên hoặc phần trăm.
+`maxSurge` is the maximum number of Pods allowed to exceed the desired replica count while the Deployment updates. Its value can be an integer or a percentage.
 
-Ví dụ với `replicas: 4`:
+Example with `replicas: 4`:
 
-- `maxSurge: 0`: controller không được tạo Pod vượt tổng số replica mong muốn; thường phải giảm Pod cũ trước khi tạo Pod mới.
-- `maxSurge: 1`: có thể có tối đa một Pod bổ sung theo giới hạn surge, tức tối đa 5 Pod không ở trạng thái kết thúc trong ví dụ đơn giản.
-- `maxSurge: 2`: có thể có tối đa hai Pod bổ sung, tức tối đa 6 Pod trong ví dụ đơn giản.
-- `maxSurge: 50%`: với 4 replica, 50% tương đương 2 Pod bổ sung.
+- `maxSurge: 0`: the controller cannot create Pods exceeding the desired replica count; it usually must scale down old Pods before creating new ones.
+- `maxSurge: 1`: up to one extra Pod is allowed under the surge limit, meaning at most 5 non-terminating Pods in the simplified model.
+- `maxSurge: 2`: up to two extra Pods are allowed, meaning at most 6 Pods in the simplified model.
+- `maxSurge: 50%`: with 4 replicas, 50% equals 2 extra Pods.
 
-Surge lớn giúp controller tạo nhiều Pod mới song song. Khi Pod mới khởi động nhanh và đủ Ready, rollout có thể tiến triển nhanh hơn. Đổi lại, cluster phải cấp thêm tài nguyên trong giai đoạn hai phiên bản cùng chạy. Nếu node không đủ CPU/memory hoặc namespace chạm ResourceQuota, Pod mới có thể ở trạng thái Pending và rollout chờ.
+A higher surge lets the controller create more new Pods in parallel. When new Pods start quickly and become Ready, the rollout can advance faster. In return, the cluster must allocate extra resources while both versions run concurrently. If nodes lack CPU/memory or the namespace hits a ResourceQuota, new Pods may remain Pending and the rollout will wait.
 
-`maxSurge` không có nghĩa là Kubernetes luôn tạo đúng số Pod bổ sung đó. Đây là **giới hạn trên**, không phải số lượng bắt buộc. Controller chỉ tạo thêm Pod khi tiến trình rollout và trạng thái hiện tại cho phép.
+`maxSurge` does not mean Kubernetes always creates that exact number of extra Pods. It is an **upper bound**, not a mandatory count. The controller only creates additional Pods when rollout progression and current state permit.
 
-## 4. `maxUnavailable`: giới hạn Pod được phép không khả dụng
+## 4. `maxUnavailable`: Limit on Pods Allowed to Be Unavailable
 
-`maxUnavailable` là số Pod tối đa được phép không khả dụng trong lúc cập nhật. Nó quyết định Deployment có thể giảm số Pod khả dụng xuống thấp đến đâu trong quá trình thay phiên bản.
+`maxUnavailable` is the maximum number of Pods allowed to be unavailable during an update. It determines how low the Deployment can allow the available Pod count to drop during version replacement.
 
-Với `replicas: 4`:
+With `replicas: 4`:
 
-- `maxUnavailable: 0`: mục tiêu là giữ đủ 4 Pod khả dụng trong rollout. Controller phải chờ Pod mới trở nên Available trước khi giảm Pod cũ theo tiến trình thông thường.
-- `maxUnavailable: 1`: có thể chấp nhận chỉ còn 3 Pod khả dụng trong một giai đoạn rollout.
-- `maxUnavailable: 2`: có thể chấp nhận chỉ còn 2 Pod khả dụng.
-- `maxUnavailable: 50%`: với 4 replica, cho phép tối đa 2 Pod không khả dụng theo giới hạn rollout.
+- `maxUnavailable: 0`: the target is to keep all 4 Pods available during the rollout. Under normal progression, the controller must wait for a new Pod to become Available before scaling down an old Pod.
+- `maxUnavailable: 1`: having only 3 Pods available during a rollout phase is acceptable.
+- `maxUnavailable: 2`: having only 2 Pods available is acceptable.
+- `maxUnavailable: 50%`: with 4 replicas, up to 2 Pods may be unavailable under rollout limits.
 
-Giá trị này ảnh hưởng đến capacity phục vụ traffic. Nếu tải hiện tại cần cả 4 Pod mới đáp ứng SLO, đặt `maxUnavailable: 1` có thể khiến 3 Pod còn lại quá tải dù rollout vẫn tuân thủ cấu hình. Nếu ứng dụng có dư capacity, cho phép một số Pod không khả dụng có thể giúp cập nhật tiến triển mà không cần tạo nhiều Pod bổ sung.
+This value affects traffic-serving capacity. If current load requires all 4 Pods to meet the SLO, setting `maxUnavailable: 1` can overload the remaining 3 Pods even though the rollout adheres to its configuration. If the application has spare capacity, allowing some Pods to be unavailable lets the update proceed without creating many extra Pods.
 
-`maxUnavailable: 0` không có nghĩa là không bao giờ có request lỗi hoặc hệ thống không thể downtime. Node có thể hỏng, dependency có thể ngừng hoạt động, probe có thể cấu hình sai hoặc ứng dụng có thể không xử lý kết nối đúng cách. Đây chỉ là giới hạn của Deployment controller đối với số Pod khả dụng trong tiến trình rollout.
+`maxUnavailable: 0` does not mean requests can never fail or the system cannot experience downtime. Nodes can fail, dependencies can go down, probes can be misconfigured, or the application may mishandle connections. It is strictly a limit on the Deployment controller's Pod availability budget during a rollout.
 
-## 5. Cách Kubernetes diễn giải số nguyên và phần trăm
+## 5. How Kubernetes Interprets Integers and Percentages
 
-Hai tham số chấp nhận số nguyên hoặc chuỗi phần trăm. Ví dụ:
+Both parameters accept integers or percentage strings. For example:
 
 ```yaml
 rollingUpdate:
@@ -83,7 +83,7 @@ rollingUpdate:
   maxUnavailable: 1
 ```
 
-Hoặc:
+Or:
 
 ```yaml
 rollingUpdate:
@@ -91,69 +91,69 @@ rollingUpdate:
   maxUnavailable: 25%
 ```
 
-Khi dùng phần trăm, Kubernetes quy đổi dựa trên số replica mong muốn:
+When percentages are used, Kubernetes converts them based on desired replicas:
 
-- `maxSurge` được làm tròn **lên** để tính số Pod bổ sung.
-- `maxUnavailable` được làm tròn **xuống** để tính số Pod không khả dụng.
+- `maxSurge` is rounded **up** to determine the extra Pod count.
+- `maxUnavailable` is rounded **down** to determine the unavailable Pod count.
 
-Ví dụ với `replicas: 5` và cấu hình 25%:
+Example with `replicas: 5` and 25%:
 
-- 25% của 5 là 1,25. `maxSurge` được làm tròn lên thành 2 Pod.
-- 25% của 5 là 1,25. `maxUnavailable` được làm tròn xuống thành 1 Pod.
+- 25% of 5 is 1.25. `maxSurge` rounds up to 2 Pods.
+- 25% of 5 is 1.25. `maxUnavailable` rounds down to 1 Pod.
 
-Với Deployment chỉ có một replica, mặc định 25% cũng được quy đổi theo quy tắc này: surge thành 1 Pod, unavailable thành 0 Pod. Điều này cho phép tạo Pod mới trước khi loại Pod cũ, nhưng cần capacity để chạy đồng thời hai Pod.
+For a single-replica Deployment, the default 25% follows the same rule: surge becomes 1 Pod, unavailable becomes 0 Pods. This allows creating a new Pod before removing the old one, but requires capacity to run two Pods concurrently.
 
-Theo cấu hình Rolling Update, cần có ít nhất một trong hai giới hạn cho phép controller tiến triển. Không đặt đồng thời `maxSurge: 0` và `maxUnavailable: 0`, vì khi đó controller không có cách tạo thêm Pod hoặc giảm Pod cũ để tiếp tục cập nhật.
+Under Rolling Update rules, at least one of the two limits must allow the controller to make progress. Never set both `maxSurge: 0` and `maxUnavailable: 0`, because the controller would have no way to add new Pods or remove old Pods to advance the update.
 
-Khi lập kế hoạch, luôn quy đổi phần trăm ra số Pod cụ thể theo replica tại thời điểm phát hành. Không chỉ ghi “25%” trong change record rồi giả định mọi Deployment đều có cùng mức tăng/giảm.
+During planning, always convert percentages into concrete Pod counts based on the replica count at release time. Do not simply record "25%" in a change record and assume every Deployment has the same increment/decrement behavior.
 
-## 6. So sánh bằng ví dụ có 4 replica
+## 6. Comparison Using a 4-Replica Example
 
-Giả sử Deployment `checkout` đang có 4 Pod phiên bản v1, tất cả đều Available. Bảng dưới đây so sánh một số cấu hình thường gặp:
+Suppose the `checkout` Deployment currently has 4 v1 Pods, all Available. The table below compares common configurations:
 
-| Cấu hình | Pod bổ sung tối đa | Pod khả dụng tối thiểu theo rollout | Ý nghĩa vận hành |
+| Configuration | Max extra Pods | Min Available Pods under rollout | Operational meaning |
 | --- | ---: | ---: | --- |
-| `maxSurge: 1`, `maxUnavailable: 0` | 1 | 4 | Ưu tiên giữ đủ Pod khả dụng; cần capacity cho một Pod bổ sung |
-| `maxSurge: 0`, `maxUnavailable: 1` | 0 | 3 | Không cần Pod vượt replica; chấp nhận giảm một Pod khả dụng |
-| `maxSurge: 1`, `maxUnavailable: 1` | 1 | 3 | Có thể vừa tạo Pod bổ sung vừa chấp nhận thiếu một Pod; linh hoạt hơn nhưng giảm mức dự phòng |
-| `maxSurge: 2`, `maxUnavailable: 0` | 2 | 4 | Giữ đủ Pod khả dụng và thay nhiều Pod song song hơn; cần nhiều capacity hơn |
-| `maxSurge: 2`, `maxUnavailable: 2` | 2 | 2 | Cho phép rollout mạnh tay; cần chắc chắn hai Pod còn lại đủ phục vụ tải |
+| `maxSurge: 1`, `maxUnavailable: 0` | 1 | 4 | Prioritizes keeping full Available Pods; needs capacity for one extra Pod |
+| `maxSurge: 0`, `maxUnavailable: 1` | 0 | 3 | No Pods above replica count needed; accepts losing one Available Pod |
+| `maxSurge: 1`, `maxUnavailable: 1` | 1 | 3 | Can both create an extra Pod and tolerate missing one Pod; more flexible but reduces headroom |
+| `maxSurge: 2`, `maxUnavailable: 0` | 2 | 4 | Keeps full Available Pods and replaces more Pods in parallel; needs more capacity |
+| `maxSurge: 2`, `maxUnavailable: 2` | 2 | 2 | Enables aggressive rollout; must be certain two remaining Pods can handle load |
 
-Hai giới hạn không phải hai đại lượng cộng lại thành một con số. Ví dụ `maxSurge: 1` và `maxUnavailable: 1` không có nghĩa là “tối đa hai Pod thay đổi”. Một tham số giới hạn Pod bổ sung; tham số còn lại giới hạn mức thiếu hụt khả dụng. Controller phối hợp cả hai cùng trạng thái ReplicaSet để quyết định scale up hoặc scale down.
+The two limits do not sum into a single combined number. For example, `maxSurge: 1` and `maxUnavailable: 1` does not mean "at most two Pods change." One parameter bounds extra Pods; the other bounds availability loss. The controller coordinates both alongside ReplicaSet state to decide scale-ups and scale-downs.
 
-### 6.1. Khi ưu tiên availability: surge có, unavailable bằng 0
+### 6.1. Prioritizing Availability: Non-Zero Surge, Zero Unavailable
 
-Với 4 replica, `maxSurge: 1` và `maxUnavailable: 0`, tiến trình minh họa như sau:
+With 4 replicas, `maxSurge: 1`, and `maxUnavailable: 0`, an illustrative progression is:
 
 ```text
-Ban đầu:       v1 v1 v1 v1             4 Available
-Tạo Pod mới:   v1 v1 v1 v1 v2          4 Available + 1 Pod mới
+Initial:       v1 v1 v1 v1             4 Available
+Create Pod:    v1 v1 v1 v1 v2          4 Available + 1 new Pod
 v2 Available:  v1 v1 v1    v2          4 Available
-Tạo Pod mới:   v1 v1 v1    v2 v2       4 Available + 1 Pod mới
-Tiếp tục:      ...                     cho đến khi chỉ còn v2
+Create Pod:    v1 v1 v1    v2 v2       4 Available + 1 new Pod
+Continue:      ...                     until only v2 remains
 ```
 
-Controller chờ Pod mới trở nên Available rồi mới có thể giảm số Pod cũ theo giới hạn. Nếu v2 không Ready, tiến trình có thể dừng tại trạng thái 4 Pod v1 cùng một Pod v2 chưa sẵn sàng. Điều này bảo vệ số Pod khả dụng theo rollout, nhưng làm release không tiến triển và vẫn tiêu thụ tài nguyên cho Pod mới.
+The controller waits for the new Pod to become Available before scaling down old Pods within the limit. If v2 fails to become Ready, progression can pause with 4 v1 Pods and one unready v2 Pod. This protects the rollout's available Pod count, but stalls the release while still consuming resources for the new Pod.
 
-### 6.2. Khi hạn chế tài nguyên: surge bằng 0, cho phép unavailable
+### 6.2. Resource-Constrained Mode: Zero Surge, Non-Zero Unavailable
 
-Với `maxSurge: 0` và `maxUnavailable: 1`, tiến trình minh họa:
+With `maxSurge: 0` and `maxUnavailable: 1`, an illustrative progression is:
 
 ```text
-Ban đầu:        v1 v1 v1 v1       4 Available
-Giảm một Pod:   v1 v1 v1          3 Available
-Tạo Pod mới:    v1 v1 v1 v2       3 Available + 1 Pod mới
+Initial:        v1 v1 v1 v1       4 Available
+Scale down one: v1 v1 v1          3 Available
+Create Pod:     v1 v1 v1 v2       3 Available + 1 new Pod
 v2 Available:   v1 v1 v2          3 Available
-Tiếp tục:       ...               cho đến khi chỉ còn v2
+Continue:       ...               until only v2 remains
 ```
 
-Trong mô hình này, controller phải giảm một Pod cũ trước khi có chỗ trong giới hạn replica để tạo Pod mới. Đổi lại, cluster không cần capacity cho Pod vượt replica. Rủi ro là ba Pod còn lại phải gánh tải trong thời gian Pod mới chưa Available. Nếu tải cao hoặc ba Pod không đủ capacity, latency và lỗi có thể tăng.
+In this model, the controller must scale down an old Pod first to create room within the replica limit for a new Pod. In return, the cluster needs no capacity above the desired replica count. The risk is that the three remaining Pods must carry the load while the new Pod is not yet Available. If load is high or three Pods lack capacity, latency and errors can rise.
 
-Các sơ đồ trên là mô hình đơn giản để giải thích giới hạn. Trạng thái thực tế còn phụ thuộc số Pod Ready/Available, Pod đang Terminating, thời gian startup, `minReadySeconds`, lịch scheduling và trạng thái của controller.
+The diagrams above are simplified models to explain the limits. Actual state also depends on Ready/Available Pod counts, Terminating Pods, startup duration, `minReadySeconds`, scheduling timing, and controller state.
 
-## 7. Quy đổi surge thành CPU và memory cần dự phòng
+## 7. Converting Surge into Required CPU and Memory Headroom
 
-Vì `maxSurge` đếm Pod, cần lấy resource requests của Pod để ước lượng phần capacity bổ sung. Giả sử `checkout` có 4 replica; mỗi Pod khai báo:
+Because `maxSurge` counts Pods, use Pod resource requests to estimate extra capacity needed. Suppose `checkout` has 4 replicas; each Pod declares:
 
 ```yaml
 resources:
@@ -165,31 +165,31 @@ resources:
     memory: 1Gi
 ```
 
-Tài nguyên requests đang được cấp cho 4 Pod là khoảng 2 CPU và 2 GiB memory. Phần tăng thêm theo surge:
+Allocated resource requests for 4 Pods total roughly 2 CPU and 2 GiB memory. Additional capacity by surge setting:
 
-| `maxSurge` | Pod bổ sung | CPU requests bổ sung | Memory requests bổ sung |
+| `maxSurge` | Extra Pods | Extra CPU requests | Extra memory requests |
 | ---: | ---: | ---: | ---: |
 | 0 | 0 | 0 | 0 |
 | 1 | 1 | 500m | 512Mi |
 | 2 | 2 | 1 CPU | 1 GiB |
-| 50% của 4 replica | 2 | 1 CPU | 1 GiB |
+| 50% of 4 replicas | 2 | 1 CPU | 1 GiB |
 
-Đây là phép tính theo requests của ứng dụng, chưa bao gồm overhead của node, DaemonSet, sidecar, hệ thống, Pod đang Terminating hoặc tải của các workload khác. Scheduler dựa chủ yếu vào requests để quyết định Pod có thể đặt lên node hay không; CPU/memory sử dụng thực tế vẫn cần được quan sát để tránh quá tải sau khi Pod đã schedule.
+This calculation only covers application requests and excludes node overhead, DaemonSets, sidecars, system components, Terminating Pods, or load from other workloads. The scheduler primarily uses requests to decide whether a Pod fits on a node; actual CPU/memory consumption still needs monitoring to prevent overload after scheduling.
 
-Đừng chỉ tính CPU và memory. Kiểm tra thêm:
+Do not stop at CPU and memory. Also check:
 
-- Số IP/Pod network còn khả dụng trong subnet hoặc Pod CIDR.
-- ResourceQuota và LimitRange của namespace.
-- Giới hạn số Pod trên mỗi node, taint/toleration, affinity và topology spread.
-- Ephemeral storage, volume attachment và dung lượng PVC nếu workload cần.
-- Kết nối database, connection pool, cache, queue và quota API ngoài.
-- Chi phí cloud hoặc giới hạn autoscaler trong thời gian surge.
+- Available Pod network IPs in the subnet or Pod CIDR.
+- Namespace ResourceQuota and LimitRange.
+- Max Pods per node, taints/tolerations, affinity, and topology spread.
+- Ephemeral storage, volume attachments, and PVC capacity if required by the workload.
+- Database connections, connection pools, caches, queues, and external API quotas.
+- Cloud costs or autoscaler limits during the surge window.
 
-Nếu cluster chỉ còn capacity cho một Pod bổ sung, đặt `maxSurge: 2` có thể làm Pod thứ hai Pending. Nếu rollout cần giữ `maxUnavailable: 0`, controller không thể giảm Pod cũ để giải phóng chỗ trước khi Pod mới Available; release có thể bị kẹt. Phải giải quyết capacity hoặc điều chỉnh chiến lược sau khi đánh giá lại availability.
+If the cluster only has capacity for one extra Pod, setting `maxSurge: 2` can leave the second Pod Pending. If the rollout also requires `maxUnavailable: 0`, the controller cannot scale down old Pods to free room before new Pods become Available, potentially stalling the release. You must resolve capacity or adjust the strategy after re-evaluating availability.
 
-## 8. Cấu hình Deployment và cách chọn tham số
+## 8. Deployment Configuration and Parameter Selection
 
-Ví dụ dưới đây giữ 4 replica khả dụng trong điều kiện bình thường, cho phép tối đa một Pod bổ sung và đặt mục tiêu không giảm số Pod Available trong rollout:
+The example below maintains 4 available replicas under normal conditions, allows at most one extra Pod, and aims not to reduce Available Pods during the rollout:
 
 ```yaml
 apiVersion: apps/v1
@@ -238,94 +238,94 @@ spec:
               memory: 1Gi
 ```
 
-Trong ví dụ:
+In this example:
 
-- `maxSurge: 1` cho phép một Pod vượt số replica mong muốn trong giai đoạn rollout.
-- `maxUnavailable: 0` yêu cầu controller cố giữ đủ số Pod Available theo giới hạn rollout.
-- `minReadySeconds: 10` yêu cầu Pod duy trì trạng thái Ready trong ít nhất 10 giây trước khi được tính là Available.
-- `progressDeadlineSeconds: 600` xác định khoảng thời gian Deployment chờ tiến triển trước khi báo điều kiện `ProgressDeadlineExceeded`.
-- `terminationGracePeriodSeconds: 45` cấp thời gian cho container kết thúc có kiểm soát; ứng dụng cần xử lý SIGTERM/drain đúng cách.
+- `maxSurge: 1` allows one Pod above the desired replica count during the rollout.
+- `maxUnavailable: 0` instructs the controller to keep the full desired Available Pod count under rollout limits.
+- `minReadySeconds: 10` requires a Pod to remain Ready for at least 10 seconds before being counted as Available.
+- `progressDeadlineSeconds: 600` defines how long the Deployment waits for progress before reporting `ProgressDeadlineExceeded`.
+- `terminationGracePeriodSeconds: 45` gives containers time to shut down gracefully; the application must handle SIGTERM and draining properly.
 
-`progressDeadlineSeconds` chỉ làm Deployment báo rollout không tiến triển theo thời hạn; nó **không tự động rollback** về phiên bản trước. Người vận hành hoặc pipeline cần xử lý theo runbook.
+`progressDeadlineSeconds` only causes the Deployment to report stalled rollout progress after the deadline; it **does not automatically roll back** to the previous version. Operators or the pipeline must act according to the runbook.
 
-## 9. Chọn cấu hình theo mục tiêu phát hành
+## 9. Choosing Parameters Based on Release Goals
 
-Không có một cặp giá trị tối ưu cho mọi workload. Hãy chọn dựa trên mức tải, SLO, khả năng tương thích, capacity và thời gian khởi động.
+There is no single optimal pair of values for all workloads. Choose based on load, SLOs, compatibility, capacity, and startup duration.
 
-| Tình huống | Hướng cấu hình ban đầu | Lý do và điều kiện |
+| Situation | Initial configuration approach | Rationale and conditions |
 | --- | --- | --- |
-| API quan trọng, cần giữ capacity phục vụ, cluster có dư tài nguyên | `maxSurge: 1` hoặc lớn hơn; `maxUnavailable: 0` | Ưu tiên tạo Pod mới rồi mới giảm Pod cũ; cần kiểm chứng surge capacity |
-| Cluster giới hạn tài nguyên, ứng dụng còn dư capacity phục vụ | `maxSurge: 0`; `maxUnavailable: 1` hoặc tỷ lệ nhỏ | Tránh tạo Pod vượt replica; phải chứng minh số Pod còn lại gánh được tải |
-| Pod khởi động nhanh, workload stateless và có capacity dư | Surge vừa phải; unavailable thấp | Có thể thay nhiều Pod theo đợt mà vẫn duy trì mức phục vụ phù hợp |
-| Workload nhạy với tải, mỗi Pod đang gần giới hạn | `maxUnavailable: 0`; surge nhỏ đã được kiểm tra | Tránh giảm capacity; có thể rollout chậm hơn |
-| Workload nội bộ có thể giảm công suất trong cửa sổ phát hành | Unavailable cao hơn sau khi đánh giá | Tăng tốc rollout và giảm yêu cầu surge; thông báo rõ mức suy giảm |
-| Một replica duy nhất | Surge ít nhất 1 nếu cần tránh khoảng trống do rollout | Cần tài nguyên cho hai Pod và ứng dụng phải hỗ trợ overlap; nếu không, cân nhắc downtime có kiểm soát |
+| Critical API, must preserve serving capacity, cluster has spare resources | `maxSurge: 1` or higher; `maxUnavailable: 0` | Prioritizes creating new Pods before scaling down old ones; verify surge capacity |
+| Resource-constrained cluster, application has spare serving capacity | `maxSurge: 0`; `maxUnavailable: 1` or small percentage | Avoids creating Pods above replica count; must prove remaining Pods handle load |
+| Fast-starting Pods, stateless workload, spare capacity | Moderate surge; low unavailable | Can replace multiple Pods in batches while maintaining service levels |
+| Load-sensitive workload, each Pod near limits | `maxUnavailable: 0`; small tested surge | Avoids reducing capacity; rollout may proceed more slowly |
+| Internal workload that can run at reduced capacity during release window | Higher unavailable after assessment | Speeds up rollout and reduces surge needs; clearly communicate capacity reduction |
+| Single replica | Surge of at least 1 if rollout gap must be avoided | Requires resources for two Pods and overlap support; otherwise consider controlled downtime |
 
-Trước khi tăng `maxUnavailable`, hãy tính capacity còn lại theo tải đỉnh chứ không chỉ tải trung bình. Ví dụ dịch vụ có 4 Pod, nhưng 3 Pod chỉ đủ xử lý 70% tải đỉnh; đặt `maxUnavailable: 1` có thể làm dịch vụ quá tải. Ngược lại, nếu mỗi Pod có nhiều headroom và tải thấp trong maintenance window, chấp nhận một Pod không khả dụng có thể là lựa chọn hợp lý.
+Before increasing `maxUnavailable`, calculate remaining capacity against peak load rather than average load. For example, if a service has 4 Pods but 3 Pods can only handle 70% of peak load, setting `maxUnavailable: 1` can overload the service. Conversely, if each Pod has ample headroom and traffic is low during a maintenance window, accepting one unavailable Pod can be reasonable.
 
-Trước khi tăng `maxSurge`, kiểm tra cả tài nguyên ứng dụng lẫn dependency. Nhiều Pod mới có thể đồng thời mở kết nối database, warm cache, gọi API ngoài hoặc chạy startup migration. Capacity của cluster đủ không có nghĩa database và hệ thống phụ thuộc cũng đủ.
+Before increasing `maxSurge`, check both application resources and dependencies. Multiple new Pods may concurrently open database connections, warm caches, call external APIs, or run startup migrations. Having enough cluster capacity does not mean the database and dependent systems can absorb the burst.
 
-## 10. Trình tự rollout và điều kiện làm chậm tiến trình
+## 10. Rollout Sequence and Conditions That Slow Progression
 
-Với Rolling Update, Deployment controller quản lý ReplicaSet cũ và mới. Một trình tự khái quát:
+In a Rolling Update, the Deployment controller manages the old and new ReplicaSets. A general sequence is:
 
-1. Nhận Pod template mới và tạo ReplicaSet mới.
-2. Tăng số Pod của ReplicaSet mới trong giới hạn `maxSurge`.
-3. Chờ Pod mới được schedule, khởi động và trở nên Available theo readiness cùng `minReadySeconds`.
-4. Khi các giới hạn cho phép, giảm số Pod của ReplicaSet cũ nhưng không vượt mức `maxUnavailable`.
-5. Lặp lại cho đến khi ReplicaSet mới đạt số replica mong muốn và ReplicaSet cũ được scale về 0.
+1. Receive the new Pod template and create a new ReplicaSet.
+2. Scale up the new ReplicaSet's Pods within `maxSurge`.
+3. Wait for new Pods to be scheduled, start, and become Available per readiness and `minReadySeconds`.
+4. When limits allow, scale down the old ReplicaSet's Pods without exceeding `maxUnavailable`.
+5. Repeat until the new ReplicaSet reaches desired replicas and the old ReplicaSet scales down to 0.
 
-Rollout có thể chậm hoặc dừng khi:
+A rollout can slow down or stall when:
 
-- Pod mới Pending do thiếu CPU/memory, quota, IP hoặc không có node phù hợp.
-- Image không pull được, registry lỗi hoặc image digest không tồn tại.
-- Container crash, startup probe/readiness probe thất bại hoặc ứng dụng khởi động quá lâu.
-- `minReadySeconds` làm thời gian chờ Available dài hơn dự kiến.
-- Pod cũ không kết thúc do request dài, preStop hoặc `terminationGracePeriodSeconds`.
-- Node, network, storage, admission policy hoặc dependency gặp sự cố.
-- Cấu hình `maxUnavailable: 0` buộc controller chờ Pod mới Available trong khi Pod mới không thể sẵn sàng.
+- New Pods stay Pending due to insufficient CPU/memory, quotas, IPs, or no matching nodes.
+- Image pull fails, the registry errors, or the image digest does not exist.
+- Containers crash, startup/readiness probes fail, or the application takes too long to start.
+- `minReadySeconds` extends the wait for Available status beyond expectations.
+- Old Pods fail to terminate due to long requests, `preStop` hooks, or `terminationGracePeriodSeconds`.
+- Nodes, networking, storage, admission policies, or dependencies encounter issues.
+- `maxUnavailable: 0` forces the controller to wait for new Pods to become Available while new Pods cannot become ready.
 
-Khi rollout chậm, không tăng `maxUnavailable` một cách máy móc. Trước tiên xác định nguyên nhân từ Pod events, container logs, probe, scheduling và dependency. Nếu Pod mới lỗi do code hoặc cấu hình, tăng mức thiếu hụt có thể làm giảm thêm số Pod đang phục vụ mà không giải quyết được nguyên nhân.
+When a rollout slows down, do not mechanically increase `maxUnavailable`. First identify the root cause from Pod events, container logs, probes, scheduling, and dependencies. If new Pods fail due to code or configuration bugs, increasing the unavailable allowance can reduce healthy serving Pods further without fixing the underlying issue.
 
-## 11. Quan sát và xác minh các giới hạn trong Kubernetes
+## 11. Observing and Verifying Limits in Kubernetes
 
-Giả sử Deployment tên `checkout` ở namespace `demo`. Các lệnh sau giúp theo dõi trạng thái. Hãy xác nhận đúng context trước khi chạy trong môi trường thật.
+Suppose a Deployment named `checkout` is in the `demo` namespace. The following commands help track status. Verify the active context before running commands in a real environment.
 
 ```bash
-# Xác nhận cluster/context và trạng thái Deployment.
+# Confirm cluster/context and Deployment status.
 kubectl config current-context
 kubectl -n demo get deployment checkout -o wide
 kubectl -n demo describe deployment checkout
 
-# Quan sát ReplicaSet và nhãn phiên bản.
+# Observe ReplicaSets and version labels.
 kubectl -n demo get replicasets -l app=checkout
 kubectl -n demo get pods -l app=checkout -L version -o wide
 
-# Theo dõi Pod trong khi rollout.
+# Watch Pods during rollout.
 kubectl -n demo get pods -l app=checkout -L version -w
 
-# Theo dõi tiến trình và lịch sử triển khai.
+# Monitor rollout progress and history.
 kubectl -n demo rollout status deployment/checkout --timeout=180s
 kubectl -n demo rollout history deployment/checkout
 
-# Xem sự kiện mới nhất để tìm nguyên nhân Pending/NotReady.
+# View latest events to diagnose Pending/NotReady.
 kubectl -n demo get events --sort-by=.metadata.creationTimestamp
 ```
 
-Trong `kubectl describe deployment`, chú ý các trường và điều kiện:
+In `kubectl describe deployment`, inspect these fields and conditions:
 
-- `Replicas`: tổng số replica được controller báo cáo.
-- `UpdatedReplicas`: số replica dùng Pod template mới.
-- `ReadyReplicas`: số Pod Ready.
-- `AvailableReplicas`: số Pod được tính là Available.
-- `UnavailableReplicas`: số replica chưa khả dụng theo trạng thái Deployment.
-- `Conditions`: đặc biệt là `Progressing`, `Available` và lý do như `ProgressDeadlineExceeded`.
+- `Replicas`: total replicas reported by the controller.
+- `UpdatedReplicas`: replicas using the new Pod template.
+- `ReadyReplicas`: Pods in Ready state.
+- `AvailableReplicas`: Pods counted as Available.
+- `UnavailableReplicas`: replicas not yet available per Deployment status.
+- `Conditions`: especially `Progressing`, `Available`, and reasons like `ProgressDeadlineExceeded`.
 
-Đối chiếu thêm ReplicaSet cũ/mới và trạng thái Pod. Chỉ nhìn tổng số Pod có thể gây hiểu nhầm vì Pod mới chưa Ready, Pod cũ đang Terminating hoặc Pod thuộc ReplicaSet khác có thể cùng xuất hiện.
+Cross-check old/new ReplicaSets and Pod states. Looking only at total Pod count can mislead because unready new Pods, Terminating old Pods, or Pods from other ReplicaSets can appear simultaneously.
 
-### 11.1. Kiểm tra capacity khi Pod mới Pending
+### 11.1. Checking Capacity When New Pods Are Pending
 
-Khi Pod không schedule được, kiểm tra `describe pod` và events:
+When a Pod cannot be scheduled, inspect `describe pod` and events:
 
 ```bash
 kubectl -n demo get pods -l app=checkout -o wide
@@ -336,24 +336,24 @@ kubectl -n demo top pods
 kubectl -n demo get resourcequota,limitrange
 ```
 
-Tìm các thông báo như `Insufficient cpu`, `Insufficient memory`, quota vượt giới hạn, không tìm được node phù hợp hoặc không mount được volume. `kubectl top` phản ánh mức sử dụng hiện tại, còn scheduler xét requests và khả năng cấp phát trên node; cần đọc cả hai loại thông tin.
+Look for messages such as `Insufficient cpu`, `Insufficient memory`, exceeded quotas, no matching nodes, or volume mount failures. `kubectl top` reflects current usage, whereas the scheduler evaluates requests and allocatable node capacity; read both sets of data.
 
-### 11.2. Pause, tiếp tục và rollback
+### 11.2. Pause, Resume, and Rollback
 
-Nếu cần dừng tiến trình để điều tra, Deployment có thể được pause:
+If progression must be halted for investigation, the Deployment can be paused:
 
 ```bash
 kubectl -n demo rollout pause deployment/checkout
 kubectl -n demo rollout status deployment/checkout
 ```
 
-Sau khi đã xử lý và quyết định tiếp tục:
+After resolving the issue and deciding to proceed:
 
 ```bash
 kubectl -n demo rollout resume deployment/checkout
 ```
 
-Nếu release không an toàn, có thể quay lại Pod template trước đó khi lịch sử rollout còn và dữ liệu vẫn tương thích:
+If the release is unsafe, revert to the previous Pod template when rollout history exists and data remains compatible:
 
 ```bash
 kubectl -n demo rollout history deployment/checkout
@@ -361,81 +361,81 @@ kubectl -n demo rollout undo deployment/checkout
 kubectl -n demo rollout status deployment/checkout
 ```
 
-Các lệnh trên là ví dụ cho môi trường lab. `rollout undo` chỉ khôi phục Pod template của Deployment; nó không hoàn tác migration database, cache, event đã phát, giao dịch thanh toán hay side effect ở hệ thống ngoài. Trước rollback phải xác nhận phiên bản cũ chạy được trên schema và dữ liệu hiện tại.
+These commands are lab examples. `rollout undo` only restores the Deployment's Pod template; it does not revert database migrations, caches, emitted events, payment transactions, or external system side effects. Before rolling back, confirm the old version can run against the current schema and data.
 
-## 12. Phân biệt `maxUnavailable` với PodDisruptionBudget
+## 12. Distinguishing `maxUnavailable` from PodDisruptionBudget
 
-Hai cơ chế này dễ bị nhầm vì đều nói đến Pod không khả dụng, nhưng chúng áp dụng ở các luồng điều khiển khác nhau:
+These two mechanisms are easily confused because both mention unavailable Pods, yet they operate on different control paths:
 
-| Cơ chế | Kiểm soát điều gì? | Ví dụ tác động |
+| Mechanism | What does it control? | Example effect |
 | --- | --- | --- |
-| Deployment `maxUnavailable` | Mức Pod không khả dụng mà Deployment controller cho phép trong Rolling Update | Điều chỉnh tốc độ thay Pod cũ bằng Pod mới |
-| PodDisruptionBudget (PDB) | Số gián đoạn tự nguyện được phép thông qua cơ chế eviction | Giới hạn số Pod bị evict khi drain node |
+| Deployment `maxUnavailable` | Maximum unavailable Pods allowed by the Deployment controller during Rolling Update | Governs the pace of replacing old Pods with new Pods |
+| PodDisruptionBudget (PDB) | Voluntary disruptions allowed via the eviction mechanism | Caps how many Pods can be evicted during a node drain |
 
-PDB không thay thế `maxUnavailable` và không phải công tắc điều khiển tốc độ Rolling Update của Deployment. Khi bảo trì node, PDB có thể khiến eviction phải chờ nếu đã dùng hết ngân sách gián đoạn. Khi Deployment tự cập nhật Pod theo chiến lược của nó, chính `maxSurge` và `maxUnavailable` của Deployment điều khiển tiến trình rollout.
+A PDB does not replace `maxUnavailable` and is not a knob for controlling Deployment Rolling Update speed. During node maintenance, a PDB can cause evictions to wait if the disruption budget is exhausted. When a Deployment updates its own Pods according to its strategy, the Deployment's `maxSurge` and `maxUnavailable` govern rollout progression.
 
-Vì vậy, kiểm tra cả hai nếu lịch phát hành có thể trùng với node drain hoặc bảo trì cluster. Đừng dựa vào PDB để bù cho một cấu hình `maxUnavailable` quá cao.
+Check both if a release window may overlap with node drains or cluster maintenance. Do not rely on a PDB to compensate for an overly high `maxUnavailable` setting.
 
-## 13. Những hiểu lầm thường gặp
+## 13. Common Misconceptions
 
-**“`maxSurge: 1` nghĩa là chỉ có đúng một Pod mới trong toàn bộ rollout.”** Không đúng. Đây là giới hạn Pod bổ sung đồng thời theo số replica mong muốn. Khi Pod mới trở nên Available và Pod cũ được giảm, controller có thể tạo Pod mới tiếp theo.
+**"`maxSurge: 1` means only one new Pod exists across the entire rollout."** Incorrect. It is the concurrent limit on extra Pods above desired replicas. Once a new Pod becomes Available and an old Pod scales down, the controller can create the next new Pod.
 
-**“`maxUnavailable: 0` bảo đảm không downtime.”** Không đúng. Nó chỉ đặt giới hạn cho Deployment controller trong rollout. Sự cố node, probe, network, database, ứng dụng hoặc kết nối dài vẫn có thể gây gián đoạn.
+**"`maxUnavailable: 0` guarantees zero downtime."** Incorrect. It only sets a limit on the Deployment controller during a rollout. Node failures, probes, network issues, databases, application bugs, or long-lived connections can still cause disruption.
 
-**“`maxSurge: 2` nghĩa là cần thêm đúng hai CPU.”** Không đúng. Nó có nghĩa là có thể cần chạy thêm hai Pod. CPU và memory phải tính theo requests của từng Pod; Pod có thể dùng nhiều hoặc ít hơn giới hạn requests tùy workload.
+**"`maxSurge: 2` means exactly two extra CPUs are needed."** Incorrect. It means up to two extra Pods may run. CPU and memory must be calculated from per-Pod requests; Pods may actually use more or less than their requests depending on the workload.
 
-**“Đặt cả hai bằng 0 sẽ cập nhật chậm nhưng an toàn.”** Không đúng. Controller không có ngân sách để tạo Pod mới hoặc giảm Pod cũ, nên rollout không thể tiến triển. Cần cho phép surge hoặc unavailable lớn hơn 0.
+**"Setting both to 0 makes the update slow but safe."** Incorrect. The controller has no budget to create new Pods or scale down old Pods, so the rollout cannot progress. At least one of surge or unavailable must be greater than 0.
 
-**“PDB đặt `minAvailable` là đủ để kiểm soát Rolling Update.”** Không đúng. PDB kiểm soát eviction tự nguyện; Deployment Rolling Update dùng `maxSurge` và `maxUnavailable`.
+**"Setting `minAvailable` in a PDB is enough to control Rolling Update."** Incorrect. A PDB controls voluntary evictions; Deployment Rolling Update uses `maxSurge` and `maxUnavailable`.
 
-**“Rollout status thành công nghĩa là release đúng nghiệp vụ.”** Không đúng. Nó cho biết Deployment đạt trạng thái rollout theo điều kiện Kubernetes. Cần smoke test, metric, log, trace và kiểm tra nghiệp vụ theo release.
+**"A successful `rollout status` means the release is functionally correct."** Incorrect. It indicates the Deployment met Kubernetes rollout conditions. Smoke tests, metrics, logs, traces, and release-level business verification are still required.
 
-**“Rollback image cũ sẽ đưa hệ thống về trạng thái trước phát hành.”** Không đúng nếu v2 đã ghi dữ liệu, đổi schema, phát event hoặc tạo side effect. Phải chuẩn bị tương thích ngược, forward-fix hoặc quy trình phục hồi dữ liệu riêng.
+**"Rolling back to the old image returns the system to its pre-release state."** Incorrect if v2 wrote data, altered schemas, emitted events, or caused side effects. Backward compatibility, forward-fixes, or dedicated data recovery procedures are required.
 
-## 14. Bài thực hành: chọn ngân sách rollout cho checkout
+## 14. Lab Exercise: Choosing a Rollout Budget for Checkout
 
-Một Deployment `checkout` có 4 replica. Mỗi Pod yêu cầu `500m` CPU và `512Mi` memory. Cluster có capacity bổ sung tương đương 2 Pod ứng dụng trong thời gian phát hành. Dịch vụ cần duy trì ít nhất 4 Pod Available theo mục tiêu vận hành; v1 và v2 đã được kiểm tra tương thích trong thời gian overlap.
+A `checkout` Deployment has 4 replicas. Each Pod requests `500m` CPU and `512Mi` memory. The cluster has spare capacity equivalent to 2 application Pods during the release window. The service must keep at least 4 Available Pods per operational targets; v1 and v2 have been verified compatible during overlap.
 
-Hãy thực hiện các bước sau trong môi trường lab:
+Perform the following steps in a lab environment:
 
-1. Tính số Pod tối đa và số Pod Available tối thiểu cho các cấu hình:
+1. Calculate the maximum Pods and minimum Available Pods for these configurations:
    - `maxSurge: 1`, `maxUnavailable: 0`.
    - `maxSurge: 2`, `maxUnavailable: 0`.
    - `maxSurge: 0`, `maxUnavailable: 1`.
    - `maxSurge: 25%`, `maxUnavailable: 25%`.
-2. Tính CPU/memory requests bổ sung ở từng cấu hình.
-3. Chọn cấu hình đáp ứng yêu cầu giữ 4 Pod Available và không vượt capacity bổ sung.
-4. Cập nhật manifest trong namespace lab, quan sát ReplicaSet/Pod và ghi lại thời điểm Pod mới chuyển sang Available.
-5. Thử tình huống readiness probe của v2 không thành công; giải thích vì sao rollout dừng và số Pod nào tiếp tục phục vụ.
-6. Khôi phục probe, tiếp tục rollout và xác minh chỉ còn phiên bản mới.
-7. Ghi bằng chứng: manifest, trạng thái Deployment, Pod events, số replica theo version, capacity và kết quả smoke test.
+2. Calculate extra CPU/memory requests for each configuration.
+3. Choose configurations that maintain 4 Available Pods without exceeding extra capacity.
+4. Update the manifest in the lab namespace, observe ReplicaSet/Pods, and record when new Pods become Available.
+5. Simulate a failing v2 readiness probe; explain why the rollout stops and which Pods continue serving.
+6. Restore the probe, let the rollout finish, and verify only the new version remains.
+7. Record evidence: manifest, Deployment status, Pod events, replica counts per version, capacity, and smoke test results.
 
-### Gợi ý lời giải
+### Solution Hint
 
-Với 4 replica:
+With 4 replicas:
 
-| Cấu hình | Pod tối đa theo surge | Pod Available tối thiểu | CPU requests tăng thêm | Memory requests tăng thêm |
+| Configuration | Max Pods under surge | Min Available Pods | Extra CPU requests | Extra memory requests |
 | --- | ---: | ---: | ---: | ---: |
 | Surge 1, unavailable 0 | 5 | 4 | 500m | 512Mi |
 | Surge 2, unavailable 0 | 6 | 4 | 1 CPU | 1 GiB |
 | Surge 0, unavailable 1 | 4 | 3 | 0 | 0 |
 | 25% / 25% | 5 | 3 | 500m | 512Mi |
 
-Nếu yêu cầu phải giữ 4 Pod Available và capacity chỉ đủ thêm 2 Pod, cả hai cấu hình `maxSurge: 1, maxUnavailable: 0` và `maxSurge: 2, maxUnavailable: 0` đáp ứng giới hạn tính toán. Chọn surge 1 nếu muốn giảm lượng tài nguyên bổ sung; chọn surge 2 nếu thời gian rollout quan trọng và cluster/dependency chịu được hai Pod mới khởi động cùng lúc. Cấu hình 25%/25% chỉ giữ tối thiểu 3 Pod Available theo giới hạn, nên không đáp ứng yêu cầu 4 Pod Available. Cấu hình surge 0/unavailable 1 cũng cho phép giảm xuống 3 Pod Available và không đáp ứng yêu cầu đó.
+Given the requirement to maintain 4 Available Pods and spare capacity for up to 2 Pods, both `maxSurge: 1, maxUnavailable: 0` and `maxSurge: 2, maxUnavailable: 0` satisfy the calculated bounds. Pick surge 1 to minimize extra resource consumption; pick surge 2 if rollout speed matters and the cluster/dependencies can handle two new Pods starting concurrently. The 25%/25% configuration only guarantees at least 3 Available Pods under limits, so it fails the 4-Available-Pod requirement. Surge 0 / unavailable 1 also allows dropping to 3 Available Pods and fails that requirement.
 
-Lời giải là phép tính ngân sách rollout, không phải bảo đảm SLO. Trước khi chốt cần kiểm tra tải thực tế, Pod startup, DB connection, cache warm-up, scheduling và các thành phần khác của cluster.
+This solution is a rollout budget calculation, not an SLO guarantee. Before finalizing, verify real load, Pod startup, DB connections, cache warm-up, scheduling, and other cluster components.
 
-## 15. Checklist trước khi chốt `maxSurge` và `maxUnavailable`
+## 15. Checklist Before Finalizing `maxSurge` and `maxUnavailable`
 
-- [ ] Đã xác định số replica mong muốn tại thời điểm rollout.
-- [ ] Đã quy đổi phần trăm thành số Pod theo quy tắc làm tròn lên/xuống.
-- [ ] Đã tính số Pod bổ sung tối đa và Pod Available tối thiểu.
-- [ ] Đã quy đổi surge sang CPU/memory requests và kiểm tra node capacity, quota, IP, storage.
-- [ ] Đã xác nhận số Pod còn lại có đủ khả năng xử lý tải khi `maxUnavailable` lớn hơn 0.
-- [ ] Đã kiểm tra readiness, startup, `minReadySeconds`, graceful shutdown và drain kết nối.
-- [ ] Đã đánh giá tác động của Pod mới lên database, cache, queue và API ngoài.
-- [ ] Đã phân biệt Deployment rollout budget với PodDisruptionBudget.
-- [ ] Đã có dashboard theo version và cách tìm nguyên nhân Pending/NotReady.
-- [ ] Đã xác định điều kiện pause, resume và rollback; đã kiểm tra tương thích dữ liệu.
+- [ ] Determined desired replica count at rollout time.
+- [ ] Converted percentages to Pod counts using round-up/round-down rules.
+- [ ] Calculated maximum extra Pods and minimum Available Pods.
+- [ ] Converted surge to CPU/memory requests and verified node capacity, quotas, IPs, and storage.
+- [ ] Confirmed remaining Pods can handle load when `maxUnavailable` is greater than 0.
+- [ ] Verified readiness, startup, `minReadySeconds`, graceful shutdown, and connection draining.
+- [ ] Evaluated the impact of new Pods on databases, caches, queues, and external APIs.
+- [ ] Distinguished Deployment rollout budget from PodDisruptionBudget.
+- [ ] Prepared per-version dashboards and procedures to diagnose Pending/NotReady.
+- [ ] Defined pause, resume, and rollback criteria; verified data compatibility.
 
-`maxSurge` và `maxUnavailable` là hai núm điều khiển ngân sách của Rolling Update. Một núm quyết định mức capacity bổ sung có thể dùng; núm còn lại quyết định mức capacity khả dụng có thể tạm thời thiếu. Chọn chúng bằng phép tính Pod, resource requests, tải thực tế và SLO giúp rollout có tốc độ phù hợp mà vẫn duy trì mức phục vụ mà hệ thống cần.
+`maxSurge` and `maxUnavailable` are the two budget dials of Rolling Update. One controls how much extra capacity can be used; the other controls how much available capacity can be temporarily missed. Selecting them through Pod math, resource requests, real load, and SLOs gives the rollout appropriate speed while preserving the service level the system requires.

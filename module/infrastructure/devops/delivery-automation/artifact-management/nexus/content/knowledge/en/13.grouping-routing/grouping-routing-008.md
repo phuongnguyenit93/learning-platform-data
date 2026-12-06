@@ -1,30 +1,30 @@
-# Xác minh nguồn artifact thực tế thay vì chỉ kiểm tra URL group
+# Verifying the Actual Artifact Source Instead of Only Checking the Group URL
 
-## 1. Vì sao URL group chưa đủ để kết luận nguồn?
+## 1. Why Is the Group URL Insufficient to Conclude Origin?
 
-Nexus Repository cho phép gom nhiều repository cùng format vào một **group repository**, để Maven, npm, Docker và các client khác dùng một URL ổn định. Ví dụ consumer tải dependency qua `maven-public` mà không cần biết thư viện đến từ hosted nội bộ hay proxy tới Maven Central.
+Nexus Repository allows bundling multiple repositories of the same format into a **group repository**, so Maven, npm, Docker, and other clients use one stable URL. For instance, consumers download dependencies via `maven-public` without knowing whether a library came from internal hosted storage or a proxy to Maven Central.
 
-Điều này tạo ra một điểm mù khi điều tra: **client chỉ nhìn thấy URL group**, trong khi phía sau Nexus có thể tìm thấy artifact trong nhiều member khác nhau. Nếu cùng một GAV tồn tại ở hosted và proxy, hoặc proxy cache một bản cũ, việc chỉ kiểm tra URL group hay thấy HTTP 200 **không chứng minh được nguồn dữ liệu thực tế**.
+This creates a blind spot during investigations: **clients see only the group URL**, while behind the scenes Nexus can locate the artifact across different members. If the same GAV exists in both hosted and proxy, or a proxy serves a stale cached copy, merely checking the group URL or observing HTTP 200 **does not prove the actual data source**.
 
-Bài học thuộc chương **Group và định tuyến** của module vận hành Sonatype Nexus Repository. Mục tiêu là xác định có căn cứ repository member nào đã phục vụ artifact, request đi qua cache hay upstream, và bytes nhận được có khớp bản phát hành dự kiến không.
+This lesson belongs to the **Grouping and Routing** chapter of the Sonatype Nexus Repository operations module. Its goal is to determine with solid evidence which member repository served an artifact, whether the request came from cache or upstream, and whether received bytes match the intended release.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích cách Nexus tìm artifact theo thứ tự member của group.
-2. Phân biệt URL client gọi, repository group, member hosted, member proxy và upstream.
-3. Dùng request log, outbound request log, Search/Components/Assets API và cấu hình group để điều tra.
-4. Kiểm chứng asset theo path, GAV, timestamp và checksum/digest.
-5. Phân biệt cache hit, cache miss, negative cache và metadata refresh.
-6. Xác định giới hạn của từng loại bằng chứng, tránh suy luận quá mức từ một mã HTTP.
-7. Điều tra xung đột cùng tọa độ giữa hosted/proxy và thiết kế routing rule phù hợp.
+1. Explain how Nexus resolves artifacts according to group member order.
+2. Distinguish client-called URLs, group repositories, hosted members, proxy members, and upstreams.
+3. Investigate using request logs, outbound request logs, Search/Components/Assets APIs, and group configuration.
+4. Verify assets by path, GAV, timestamp, and checksum/digest.
+5. Distinguish cache hits, cache misses, negative caching, and metadata refreshes.
+6. Identify the limits of each piece of evidence and avoid over-inferring from a single HTTP status code.
+7. Investigate same-coordinate collisions across hosted/proxy repositories and design appropriate routing rules.
 
-> **Nguyên tắc:** URL group cho biết **đường vào Nexus**. Nó không tự cho biết **member nào cung cấp bytes**. Muốn kết luận nguồn, hãy đối chiếu cấu hình group, dữ liệu từng member, request logs và checksum của asset.
+> **Principle:** A group URL tells you the **entry point into Nexus**. It does not tell you **which member supplied the bytes**. To prove origin, correlate group configuration, individual member contents, request logs, and asset checksums.
 
-## 2. Mô hình đường đi qua group
+## 2. Request Path Model Through a Group
 
-Một group kết hợp các repository cùng format (hosted, proxy hoặc group khác) thành một URL. Khi request tới group, Nexus tìm trong danh sách member theo **thứ tự cấu hình** và trả về kết quả phù hợp đầu tiên theo cơ chế của format.
+A group combines repositories of the same format (hosted, proxy, or another group) into one URL. When a request hits the group, Nexus searches members in **configured order** and returns the first valid match according to format mechanics.
 
-Ví dụ:
+Example:
 
 ~~~text
 Client
@@ -41,40 +41,40 @@ Nexus group: maven-public
           |
           +-- local proxy cache
           |
-          +-- Maven Central (upstream, khi cần)
+          +-- Maven Central (upstream, when needed)
 ~~~
 
-Nếu `maven-releases` chứa đúng asset đó, request có thể được đáp ứng từ hosted ở vị trí phù hợp đầu tiên. Nếu không, Nexus tiếp tục tìm các member tiếp theo. Khi tới proxy, Nexus kiểm tra cache cục bộ; nếu cần và được phép, proxy mới yêu cầu upstream.
+If `maven-releases` holds that exact asset, the request can be served from the first matching hosted member. Otherwise, Nexus moves to subsequent members. Upon reaching a proxy, Nexus checks its local cache; only when needed and permitted does the proxy query upstream.
 
 ~~~mermaid
 flowchart TD
-  A["Client gọi URL group"] --> B["Nexus nhận request"]
-  B --> C["Duyệt member theo thứ tự cấu hình"]
-  C --> D{"Member hiện tại có thể phục vụ path?"}
-  D -->|Có, hosted| H["Trả asset từ hosted"]
-  D -->|Có, proxy cache hit| P["Trả asset từ cache proxy"]
-  D -->|Có, proxy cache miss hoặc stale| U["Proxy kiểm tra upstream theo cache policy"]
-  U -->|Upstream trả content| R["Lưu cache rồi trả content"]
-  U -->|Upstream lỗi hoặc không có| N["Áp dụng kết quả lỗi và negative cache nếu cấu hình"]
-  D -->|Không match| E["Thử member tiếp theo"]
+  A["Client calls group URL"] --> B["Nexus receives request"]
+  B --> C["Traverse members in configured order"]
+  C --> D{"Can current member serve path?"}
+  D -->|Yes, hosted| H["Return asset from hosted"]
+  D -->|Yes, proxy cache hit| P["Return asset from proxy cache"]
+  D -->|Yes, proxy cache miss or stale| U["Proxy checks upstream per cache policy"]
+  U -->|Upstream returns content| R["Store in cache and return content"]
+  U -->|Upstream errors or not found| N["Apply error or negative cache if enabled"]
+  D -->|No match| E["Try next member"]
   E --> C
 ~~~
 
-Sơ đồ thể hiện logic điều tra ở mức khái niệm. Các định dạng có quy tắc metadata và tìm kiếm khác nhau; không coi mọi format đều phân giải path giống Maven.
+This diagram shows conceptual investigation logic. Formats have distinct metadata and lookup rules; do not assume all formats resolve paths identically to Maven.
 
-### 2.1. Ba địa chỉ cần phân biệt
+### 2.1. Three Addresses to Distinguish
 
-| Địa chỉ | Ý nghĩa | Có xác định member không? |
+| Address | Meaning | Does it identify the member? |
 |---|---|---|
-| `https://nexus.example.org/repository/maven-public/...` | URL group mà client gọi | Không |
-| `https://nexus.example.org/repository/maven-releases/...` | URL trực tiếp tới hosted member | Có, nếu request thực sự đi qua endpoint này |
-| `https://repo.maven.apache.org/maven2/...` | URL upstream mà proxy có thể truy cập | Là upstream, không phải URL client gọi khi dùng group |
+| `https://nexus.example.org/repository/maven-public/...` | Group URL called by the client | No |
+| `https://nexus.example.org/repository/maven-releases/...` | Direct URL to a hosted member | Yes, if requests actually go through this endpoint |
+| `https://repo.maven.apache.org/maven2/...` | Upstream URL accessed by a proxy | Upstream only, not the URL called by clients using the group |
 
-Một consumer tải thành công qua `maven-public` chỉ chứng minh **group endpoint đã trả response thành công cho request đó**. Nó không chứng minh artifact nằm trong hosted hay được tải mới từ Maven Central.
+A successful download through `maven-public` proves only that **the group endpoint returned a successful response for that request**. It does not prove the artifact sits in hosted or was freshly fetched from Maven Central.
 
-## 3. Group member order ảnh hưởng kết quả
+## 3. Group Member Order Influences Results
 
-Trong Nexus UI, cấu hình group liệt kê các member theo thứ tự. Tài liệu Sonatype xác nhận **khi tìm component trong group, Nexus trả về match đầu tiên**. Thứ tự cũng có thể ảnh hưởng metadata hiệu lực. Best practice phổ biến là đặt hosted local trước proxy để Nexus tìm artifact nội bộ nhanh và tránh truy vấn remote khi đã có bản nội bộ.
+In the Nexus UI, group configuration lists members in order. Sonatype documentation confirms **when searching for a component in a group, Nexus returns the first match**. Ordering can also affect effective metadata. A common best practice is placing local hosted repositories ahead of proxies so Nexus locates internal artifacts quickly and avoids remote lookups when an internal copy exists.
 
 ~~~text
 maven-public
@@ -83,34 +83,34 @@ maven-public
   3. maven-central-proxy
 ~~~
 
-Nếu cùng tọa độ Maven `com.acme.billing:billing-sdk:1.4.0` xuất hiện trong `maven-releases` và proxy, member order có thể khiến hosted được chọn trước. Tuy nhiên, **chỉ nhìn order không đủ để khẳng định request lịch sử cụ thể lấy bytes từ đâu**: cấu hình có thể đã thay đổi, asset có thể được cache, metadata có thể refresh và path được request có thể khác.
+If Maven coordinates `com.acme.billing:billing-sdk:1.4.0` appear in both `maven-releases` and the proxy, member order can cause hosted to be chosen first. Still, **reading order alone cannot prove where a specific historical request got its bytes**: configuration may have changed, assets may have been cached, metadata may have refreshed, and requested paths may differ.
 
-### 3.1. Cùng GAV ở nhiều member là dấu hiệu cần điều tra
+### 3.1. Same GAV Across Multiple Members Demands Investigation
 
-| Hosted | Proxy | Ý nghĩa có thể |
+| Hosted | Proxy | Possible meaning |
 |---|---|---|
-| Có GAV, proxy không có | Hosted thường là candidate đầu tiên nếu được đặt trước | Nguồn nội bộ có thể được ưu tiên |
-| Không có GAV, proxy có cache | Proxy có thể trả từ cache | Kiểm tra cache và checksum |
-| Hosted và proxy có GAV, hash giống nhau | Hai nơi đang có cùng bytes lúc kiểm tra | Chưa chứng minh request lịch sử đã lấy từ member nào |
-| Hosted và proxy có GAV, hash khác nhau | Xung đột nguồn hoặc nguy cơ dependency substitution | Kiểm tra member order, request history và bản đã triển khai |
-| Hosted có POM nhưng thiếu JAR, proxy có cả hai | Kết quả có thể khác theo path được request | Điều tra từng asset, không suy nguồn theo GAV chung |
-| Member offline hoặc thiếu quyền | Member có thể không phục vụ request như mong đợi | Kiểm tra trạng thái repository và quyền |
+| Has GAV, proxy does not | Hosted is typically the first candidate if ordered ahead | Internal source likely prioritized |
+| Lacks GAV, proxy has cache | Proxy can serve from cache | Check cache and checksum |
+| Hosted and proxy share GAV, hashes match | Both hold identical bytes at inspection time | Does not prove which member served historical requests |
+| Hosted and proxy share GAV, hashes differ | Source collision or dependency substitution risk | Check member order, request history, and deployed copy |
+| Hosted has POM without JAR, proxy has both | Outcomes vary by exact requested path | Investigate per asset, not just overall GAV |
+| Member offline or missing permissions | Member may not serve requests as expected | Check repository status and permissions |
 
-Không nên để hosted và proxy cùng chứa cùng tọa độ nhưng bytes khác nhau. Với Maven release nội bộ, dùng namespace tránh xung đột với upstream, đặt hosted lên trước và áp dụng policy release bất biến.
+Avoid letting hosted and proxy hold the same coordinates with different bytes. For internal Maven releases, use namespaces that avoid upstream collisions, put hosted first, and enforce immutable release policies.
 
-## 4. Ghi nhận request client thực sự gửi
+## 4. Capturing the Actual Request Sent by the Client
 
-Khi lỗi xảy ra, lưu lại:
+When an issue occurs, record:
 
-- Thời gian chính xác, múi giờ và sai lệch đồng hồ giữa client, reverse proxy và Nexus.
-- HTTP method, URL đầy đủ, query parameters và path.
-- Repository URL client cấu hình: group hay member trực tiếp.
-- Status code, bytes nhận được, response time và User-Agent.
-- Danh tính client/service account (không ghi secret).
-- Artifact coordinate, classifier/extension hoặc Docker image tag/digest.
-- Client cache có thể ảnh hưởng không (Maven local, Gradle cache, npm cache, Docker daemon cache).
+- Exact timestamp, timezone, and clock skew across client, reverse proxy, and Nexus.
+- HTTP method, full URL, query parameters, and path.
+- Configured client repository URL: group or direct member.
+- Status code, bytes received, response time, and User-Agent.
+- Client/service account identity (never log secrets).
+- Artifact coordinates, classifier/extension, or Docker image tag/digest.
+- Whether client caches could interfere (Maven local, Gradle cache, npm cache, Docker daemon cache).
 
-Ví dụ yêu cầu Maven:
+Maven request example:
 
 ~~~http
 GET /repository/maven-public/com/acme/billing/billing-sdk/1.4.0/billing-sdk-1.4.0.jar
@@ -118,55 +118,55 @@ Host: nexus.example.org
 User-Agent: Apache-Maven/...
 ~~~
 
-Nếu client dùng `~/.m2/repository` hoặc Gradle cache và không gọi Nexus trong lần build đó, Nexus request log sẽ không có request tương ứng. Cần phân biệt **client local cache** với **Nexus proxy cache**.
+If a client reads from `~/.m2/repository` or Gradle cache without calling Nexus during that build, Nexus request logs will show no entry. Distinguish **client local cache** from **Nexus proxy cache**.
 
-### 4.1. URL group không phải đường dẫn blob store
+### 4.1. Group URLs Are Not Blob Store Paths
 
-Không dùng filesystem blob store để suy ra URL hoặc member. Nexus lưu bytes và metadata theo cơ chế storage riêng. Đường dẫn `/repository/<group>/...` là endpoint phục vụ client; asset URL dưới member là đường truy cập logic, không phải đường dẫn file vật lý trong blob store.
+Never inspect blob store filesystem directories to infer URLs or members. Nexus stores bytes and metadata using its own internal storage layout. `/repository/<group>/...` is a client-facing endpoint; a member asset URL is a logical access path, not a physical file path inside the blob store.
 
-## 5. Dùng request.log để tìm request inbound
+## 5. Using request.log to Locate Inbound Requests
 
-Nexus ghi log HTTP request vào `<data-dir>/log/request.log` và các file archive/rotated. Những trường thường gặp gồm thời gian, client IP, user đã xác thực (theo cấu hình), User-Agent, HTTP status, số bytes trả về và thời gian xử lý.
+Nexus logs HTTP requests to `<data-dir>/log/request.log` and rotated archives. Typical fields include timestamp, client IP, authenticated user (per configuration), User-Agent, HTTP status, bytes returned, and elapsed time.
 
-Ví dụ dòng log minh họa:
+Illustrative log line:
 
 ~~~text
 10.20.3.15 - ci-reader [30/Nov/2026:10:14:22 +0700] "GET /repository/maven-public/com/acme/billing/billing-sdk/1.4.0/billing-sdk-1.4.0.jar HTTP/1.1" 200 28412 42
 ~~~
 
-Các giá trị giả lập; format thật có thể đổi theo version/configuration. Từ dòng này có thể xác định client đã gọi **group path**, nhận HTTP 200, nhận một lượng bytes và mất một khoảng thời gian. **Không thể chỉ từ dòng này kết luận member nào đã trả asset.**
+Values are fabricated; actual formatting varies by version and configuration. From this line you can establish the client called the **group path**, received HTTP 200, received a byte count, and saw a response duration. **You cannot conclude from this line alone which member served the asset.**
 
-### 5.1. Tìm request trên Linux
+### 5.1. Searching Requests on Linux
 
-Thay đường dẫn bằng data directory thực tế:
+Substitute your real data directory:
 
 ~~~bash
 grep -F '/repository/maven-public/com/acme/billing/billing-sdk/1.4.0/' \
   /opt/sonatype-work/nexus3/log/request.log
 
-# Kiểm tra cả log đã rotate hoặc nén trong thư mục log
+# Also inspect rotated or compressed logs in the log directory
 ls -lh /opt/sonatype-work/nexus3/log/
 ~~~
 
-Khi tìm log lịch sử, kiểm tra archive nén và retention. Không giả định log luôn tồn tại đủ lâu hoặc chứa mọi trường nếu request logging đã được tùy chỉnh.
+When searching historical logs, check compressed archives and retention. Never assume logs always go back far enough or retain every field if request logging was customized.
 
-### 5.2. Đối chiếu reverse proxy/load balancer
+### 5.2. Correlating with Reverse Proxies / Load Balancers
 
-Nếu client truy cập qua hostname bên ngoài, reverse proxy có thể có log riêng. So sánh:
+If clients connect via an external hostname, reverse proxies may keep separate logs. Compare:
 
-1. Request URI bên ngoài.
-2. Route/backend được proxy chọn.
-3. URL upstream mà reverse proxy gọi.
-4. Request tương ứng trong Nexus.
-5. Response status/bytes và thời gian.
+1. External request URI.
+2. Route/backend chosen by the proxy.
+3. Upstream URL called by the reverse proxy.
+4. Matching request in Nexus.
+5. Response status/bytes and latency.
 
-Một request có thể được kết thúc ở CDN/cache/reverse proxy trước khi đến Nexus. Nếu không có request tương ứng tại Nexus, kiểm tra cache và proxy phía trước trước khi kết luận Nexus không ghi log.
+A request may terminate at a CDN, cache, or reverse proxy before ever reaching Nexus. If Nexus lacks a corresponding log entry, inspect upstream caches and front proxies before concluding Nexus failed to log.
 
-## 6. outbound-request.log: xác định proxy có gọi upstream không
+## 6. outbound-request.log: Determining Whether a Proxy Called Upstream
 
-Nexus có log request outbound để hỗ trợ điều tra các request đi ra upstream. Tài liệu Sonatype mô tả `outbound-request.log` tại `<data-dir>/log/`, ghi thời điểm, user, method, URL, status, bytes và thời gian phản hồi; log này hữu ích khi proxy phải liên hệ remote repository.
+Nexus provides an outbound request log to aid investigating upstream requests. Sonatype documents `outbound-request.log` under `<data-dir>/log/`, recording timestamp, user, method, URL, status, bytes, and response time; this log is useful when a proxy contacts a remote repository.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ~~~text
 [30/Nov/2026:10:14:22 +0700] user=anonymous method=GET
@@ -174,100 +174,100 @@ url=https://repo.maven.apache.org/maven2/com/acme/billing/billing-sdk/1.4.0/bill
 status=200 bytesReceived=28412 elapsed=180ms
 ~~~
 
-Format thật tùy phiên bản và logging configuration. Mục tiêu tra cứu là xem tại thời điểm request, proxy có gửi request tới upstream hay không.
+Exact format varies by version and logging config. The goal is checking whether the proxy sent an upstream request at the time of the client request.
 
-| Quan sát | Diễn giải phù hợp | Điều chưa chứng minh |
+| Observation | Appropriate interpretation | What it does NOT prove |
 |---|---|---|
-| Có inbound group request, không thấy outbound request phù hợp | Có thể hosted hit hoặc proxy cache hit; cũng có thể log đã nằm ngoài khoảng thu thập | Chưa phân biệt hosted với cache hit |
-| Có outbound request tới Maven Central cùng path/time | Proxy đã liên hệ upstream trong khoảng đó | Cần đối chiếu status và bytes để xác nhận liên quan response client |
-| Outbound trả 404 | Upstream không tìm thấy path tại thời điểm đó hoặc route/policy sai | Không chứng minh hosted cũng thiếu |
-| Outbound trả 401/403 | Upstream auth/policy hoặc proxy credential có vấn đề | Không phải mặc nhiên là lỗi credential client với Nexus |
-| Outbound timeout/5xx | Vấn đề kết nối hoặc upstream | Cache còn hợp lệ có thể vẫn phục vụ request khác |
-| Không có outbound log nhưng response 200 | Có thể cache hit, hosted hit hoặc log không bao phủ request | Không kết luận chỉ từ việc không có log |
+| Inbound group request exists, no matching outbound request | Could be hosted hit or proxy cache hit; or log fell outside retention window | Does not separate hosted hit from cache hit |
+| Outbound request to Maven Central matches path/time | Proxy contacted upstream around that window | Correlate status and bytes to confirm tie to client response |
+| Outbound returned 404 | Upstream lacked the path at that time or route/policy failed | Does not prove hosted also lacks it |
+| Outbound returned 401/403 | Upstream auth/policy or proxy credential issue | Not automatically a client-to-Nexus credential failure |
+| Outbound timed out / 5xx | Connectivity or upstream issue | Valid cache may still serve other requests |
+| No outbound log, yet response was 200 | Could be cache hit, hosted hit, or missing log coverage | Do not conclude solely from absence of log entries |
 
-**Không thấy outbound log không phải bằng chứng đủ để kết luận hosted đã cung cấp artifact.** Proxy cache hit cũng không cần gọi upstream trong request đó.
+**Absence of an outbound log is insufficient proof that hosted served the artifact.** A proxy cache hit also makes zero upstream requests.
 
-## 7. Phân biệt cache hit, cache miss và metadata refresh
+## 7. Distinguishing Cache Hit, Cache Miss, and Metadata Refresh
 
-Proxy repository cache nội dung từ remote. Nexus kiểm tra cache trước; nếu nội dung có sẵn và còn hợp lệ theo cache settings, proxy có thể phục vụ từ cache. Nếu chưa có hoặc cache cần làm mới, proxy mới có thể hỏi upstream.
+Proxy repositories cache remote content. Nexus checks its cache first; if content is present and still valid per cache settings, the proxy serves from cache. If missing or due for refresh, the proxy queries upstream.
 
-Các thiết lập quan trọng:
+Key settings:
 
-- **Maximum Component Age:** thời gian nội dung component có thể được dùng trước khi kiểm tra remote lại.
-- **Maximum Metadata Age:** thời gian metadata/index/version list có thể được dùng trước khi refresh từ remote.
-- **Negative Cache:** cache kết quả “không tìm thấy” để giảm request lặp về upstream; thời hạn và trạng thái phụ thuộc cấu hình.
+- **Maximum Component Age:** how long component content can be served before revalidating with remote.
+- **Maximum Metadata Age:** how long metadata/indexes/version lists remain valid before refreshing from remote.
+- **Negative Cache:** caches "not found" results to cut repeated upstream lookups; duration and status depend on configuration.
 
 ~~~mermaid
 flowchart TD
-  A["Request tới proxy member qua group"] --> B{"Asset đã cache?"}
-  B -->|Có| C{"Cache component còn hiệu lực?"}
-  C -->|Có| D["Phục vụ từ local cache"]
-  C -->|Không| E["Kiểm tra upstream"]
-  B -->|Không| E
-  E --> F{"Upstream trả thành công?"}
-  F -->|Có| G["Lưu hoặc refresh cache, phục vụ client"]
-  F -->|Không tìm thấy| H["Áp dụng negative cache nếu bật"]
-  F -->|Timeout hoặc lỗi| I["Trả lỗi hoặc xử lý theo trạng thái cache"]
+  A["Request reaches proxy member via group"] --> B{"Asset already cached?"}
+  B -->|Yes| C{"Component cache still valid?"}
+  C -->|Yes| D["Serve from local cache"]
+  C -->|No| E["Check upstream"]
+  B -->|No| E
+  E --> F{"Upstream succeeds?"}
+  F -->|Yes| G["Store or refresh cache, serve client"]
+  F -->|Not found| H["Apply negative cache if enabled"]
+  F -->|Timeout or error| I["Return error or handle per cache state"]
 ~~~
 
-Đây là cách hiểu vận hành; hành vi thực tế chịu ảnh hưởng của format, cache headers, proxy configuration và version.
+This reflects operational understanding; live behavior depends on format, cache headers, proxy configuration, and version.
 
-### 7.1. Negative cache làm file mới vẫn trả 404
+### 7.1. Negative Cache Causing Newly Published Files to Return 404
 
-Giả sử `billing-sdk:1.4.0` chưa tồn tại ở upstream. Lần đầu proxy hỏi remote nhận 404 và cache kết quả negative. Nếu upstream publish file ngay sau đó, proxy vẫn có thể tiếp tục trả kết quả cũ trong thời gian negative cache còn hiệu lực.
+Suppose `billing-sdk:1.4.0` did not exist upstream yet. The first proxy lookup got 404 and cached a negative entry. If upstream publishes the file right afterward, the proxy may keep serving the cached negative result until the negative cache expires.
 
-Điều tra:
+Investigation:
 
-1. Xác định request đi vào đúng proxy member hay không.
-2. Xem proxy remote URL và outbound request log.
-3. Xác minh file tồn tại tại upstream bằng đường truy cập tin cậy.
-4. Kiểm tra negative cache và Maximum Metadata/Component Age.
-5. Nếu phù hợp, quản trị viên dùng **Invalidate Cache** của repository theo hướng dẫn phiên bản.
-6. Thử lại và xác minh request outbound/cache mới.
+1. Confirm whether requests hit the right proxy member.
+2. Inspect the proxy's remote URL and outbound request logs.
+3. Verify the file exists upstream via a trusted channel.
+4. Check negative cache and Maximum Metadata/Component Age.
+5. If appropriate, have an administrator run **Invalidate Cache** on the repository per version guidance.
+6. Retest and verify new outbound/cache requests.
 
-**Invalidate Cache** không phải thao tác xóa mọi component đã cache. Sonatype mô tả thao tác này làm hết hạn một số cache age, xóa negative cache và cập nhật metadata; component đã cache không tự bị xóa khỏi local storage.
+**Invalidate Cache** does not delete every cached component. Sonatype documents that it expires certain cache ages, clears negative caches, and refreshes metadata; cached components are not deleted from local storage.
 
-### 7.2. Metadata có thể khiến client chọn phiên bản khác
+### 7.2. Metadata Can Cause Clients to Pick Another Version
 
-Với Maven, `maven-metadata.xml` có thể liệt kê versions hoặc timestamped SNAPSHOT. Với npm, metadata registry có thể chứa version/tag/dist. Với Docker, tag liên kết manifest digest. Request metadata qua group và request file binary có thể là hai lần tra cứu riêng.
+In Maven, `maven-metadata.xml` lists versions or timestamped SNAPSHOTs. In npm, registry metadata holds versions/tags/dist details. In Docker, tags point to manifest digests. Fetching metadata through a group and fetching the binary file can be two separate lookups.
 
-Vì vậy hãy ghi lại **cả metadata request lẫn file request**, cùng thời điểm và endpoint. Chỉ kiểm tra JAR cuối không giải thích được vì sao resolver đã chọn version đó.
+Always record **both metadata requests and binary requests**, with timestamps and endpoints. Inspecting only the final JAR will not explain why the resolver picked that version.
 
-## 8. Dùng Search/Components/Assets API ở cấp member
+## 8. Using Search/Components/Assets APIs at the Member Level
 
-REST Search API giúp tìm component và asset theo repository. Khi mục tiêu là xác định nguồn đang lưu, truy vấn **từng member repository ứng viên**, không chỉ group.
+The REST Search API locates components and assets per repository. When the goal is identifying which source stores an artifact, query **each candidate member repository**, not just the group.
 
-### 8.1. Tìm component trong repository cụ thể
+### 8.1. Searching for a Component in a Specific Repository
 
-Ví dụ Maven GAV:
+Maven GAV example:
 
 ~~~http
 GET /service/rest/v1/search?repository=maven-releases&group=com.acme.billing&name=billing-sdk&version=1.4.0
 ~~~
 
-Một truy vấn khác cho proxy:
+Another query for the proxy:
 
 ~~~http
 GET /service/rest/v1/search?repository=maven-central-proxy&group=com.acme.billing&name=billing-sdk&version=1.4.0
 ~~~
 
-API Search có thể trả component gồm repository, format, group, name, version và assets liên quan (theo format/version). Phải đọc hết trang bằng continuation token trước khi kết luận không có kết quả.
+The Search API returns component info including repository, format, group, name, version, and associated assets (per format/version). Paginate through all pages using `continuationToken` before concluding nothing matched.
 
-### 8.2. Tìm asset cụ thể
+### 8.2. Searching for Specific Assets
 
 ~~~http
 GET /service/rest/v1/search/assets?repository=maven-releases&group=com.acme.billing&name=billing-sdk&version=1.4.0
 ~~~
 
-Tìm ở proxy bằng endpoint tương tự nhưng thay repository name. Kiểm tra:
+Query the proxy via the same endpoint by substituting the repository name. Check:
 
-- `repository` trả về là member nào.
-- `path` đúng classifier/extension mà client yêu cầu không.
-- `downloadUrl` trỏ endpoint nào.
-- Checksum thuộc thuật toán gì.
-- Component ID/asset ID có thuộc đúng repository không.
+- Which member appears in `repository`.
+- Whether `path` matches the classifier/extension requested by the client.
+- Which endpoint `downloadUrl` points to.
+- Which checksum algorithm is returned.
+- Whether component ID/asset ID belong to the right repository.
 
-Response rút gọn, chỉ minh họa các trường phổ biến:
+Truncated sample response showing common fields:
 
 ~~~json
 {
@@ -286,173 +286,173 @@ Response rút gọn, chỉ minh họa các trường phổ biến:
 }
 ~~~
 
-Các giá trị giả định. API tùy version có thể trả trường/checksum khác; không giả định SHA-256 luôn có. Search API dựa vào index/search backend tương ứng với version. Nếu search không phản ánh trạng thái mới, kiểm tra path trực tiếp và trạng thái index theo hướng dẫn; không xóa cache/blob để ép kết quả.
+Values are illustrative. APIs vary by version in fields/checksums returned; do not assume SHA-256 is always present. The Search API relies on the version's search backend/index. If search lags behind live state, check the direct path and index status per guidance; never delete caches or blobs to force search updates.
 
-### 8.3. Download URL group trong search result không nói nơi lưu
+### 8.3. Group Download URLs in Search Results Do Not Show Storage Location
 
-Một số API/version có thể tạo download URL dùng group endpoint để tôn trọng quyền chỉ cấp trên group. Search result có URL group **không tự xác định member lưu bytes**. Hãy đọc trường `repository` và truy vấn member trực tiếp. Nếu cần xác minh response của client group, tải lại cùng asset và so digest với từng member.
+Some APIs/versions generate download URLs using a group endpoint to respect group-only permissions. A search result showing a group URL **does not identify which member stores the bytes**. Read the `repository` field and query members directly. To verify a group client's response, download the same asset and compare its digest against each member.
 
-### 8.4. Quyền truy cập khi tra member
+### 8.4. Access Permissions When Querying Members
 
-Search UI/API cần quyền tìm kiếm và quyền xem repository phù hợp. User có privilege trên group có thể truy cập nội dung transitive members **khi request đi qua group**; request trực tiếp tới member có thể bị từ chối nếu user không có quyền riêng.
+Search UI/API require search privileges and appropriate repository view permissions. Users with group privileges can access transitive member content **when requests go through the group**; direct member requests fail if the user lacks separate member rights.
 
-- Dùng account điều tra có quyền read tối thiểu trên các member cần so sánh.
-- Phân biệt `401/403` với kết quả “không tìm thấy”.
-- Không dùng admin token trong script hoặc command line.
-- Nếu account consumer chỉ có group privilege, không kết luận member rỗng chỉ vì direct API trả 403.
+- Use an investigative account with minimal read permissions across the members to compare.
+- Distinguish `401/403` from "not found."
+- Never embed admin tokens in scripts or command lines.
+- If a consumer account holds only group privileges, never conclude a member is empty just because direct API calls return 403.
 
-## 9. Đọc group configuration và trạng thái member
+## 9. Reading Group Configuration and Member Status
 
-Trong Nexus UI:
+In the Nexus UI:
 
-1. Mở **Settings → Repositories** (nhãn có thể khác giữa UI).
-2. Chọn group, ví dụ `maven-public`.
-3. Ghi format, URL, trạng thái và **Member Repositories theo thứ tự**.
-4. Mở từng member để kiểm tra type, URL, online/offline, remote URL nếu là proxy, cache settings và routing rule.
-5. Lưu bằng chứng cấu hình tại thời điểm điều tra; cấu hình hiện tại không nhất thiết bằng cấu hình lúc request lịch sử.
+1. Open **Settings → Repositories** (labels may vary between UIs).
+2. Select the group, e.g., `maven-public`.
+3. Record format, URL, status, and **Member Repositories in order**.
+4. Open each member to inspect type, URL, online/offline state, remote URL (if proxy), cache settings, and routing rules.
+5. Save configuration evidence from the investigation time; current settings may differ from settings during a historical request.
 
-| Thuộc tính | Tác dụng khi điều tra |
+| Setting | Role during investigation |
 |---|---|
-| Group members/order | Xác định thứ tự Nexus sẽ tìm |
-| Member format/type | Phân biệt hosted/proxy/group |
-| Member status | Thành viên online/offline hoặc proxy remote không sẵn sàng |
-| Proxy remote URL | Xác định upstream thực sự |
-| Maximum Component Age | Cache nội dung artifact |
-| Maximum Metadata Age | Cache metadata/version listing |
-| Negative Cache | Cache kết quả không tồn tại |
-| Routing Rule | Giới hạn request remote của proxy |
-| Permissions | Xác định client/operator truy cập group/member |
+| Group members/order | Defines the order Nexus searches |
+| Member format/type | Distinguishes hosted/proxy/group |
+| Member status | Online/offline member or unavailable remote proxy |
+| Proxy remote URL | Identifies the real upstream |
+| Maximum Component Age | Artifact content caching |
+| Maximum Metadata Age | Metadata/version listing caching |
+| Negative Cache | Not-found result caching |
+| Routing Rule | Restricts proxy remote requests |
+| Permissions | Defines client/operator access to group/members |
 
-Không chỉ dựa vào tên. `maven-central-proxy` có thể đã đổi remote URL hoặc đang offline; phải kiểm tra cấu hình thật.
+Never judge solely by name. `maven-central-proxy` could have its remote URL changed or be offline; inspect the actual configuration.
 
-## 10. Routing Rules áp dụng cho proxy, không chọn member group
+## 10. Routing Rules Apply to Proxies, Not Group Member Selection
 
-Routing Rules trong Nexus Repository 3 áp dụng cho **proxy repositories**. Có hai mode:
+Routing Rules in Nexus Repository 3 apply to **proxy repositories**. There are two modes:
 
-- **ALLOW:** cho phép request path khớp điều kiện.
-- **BLOCK:** chặn request path khớp điều kiện.
+- **ALLOW:** permits request paths matching conditions.
+- **BLOCK:** blocks request paths matching conditions.
 
-Rule dùng regular expression theo đường dẫn của format. Một proxy member có thể được gắn routing rule; rule ảnh hưởng request remote qua proxy đó dù proxy nằm trong group nào.
+Rules use regular expressions tailored to format paths. A proxy member can have an attached routing rule; the rule affects remote requests through that proxy regardless of which group holds it.
 
-Ví dụ policy khái niệm:
+Conceptual policy example:
 
 ~~~text
 Proxy: maven-central-proxy
 Mode: BLOCK
-Matcher: path namespace nội bộ không được lấy từ Central
+Matcher: internal namespace paths must not be fetched from Central
 ~~~
 
-Không copy regex chưa thử vào production: format-specific path, dấu slash, case và hiệu năng regex đều quan trọng. Sonatype cảnh báo regex có thể tốn tài nguyên và trong trường hợp cực đoan gây ReDoS; với quản trị dependency phức tạp, cân nhắc Repository Firewall policy.
+Never copy untested regexes into production: format-specific paths, leading slashes, case sensitivity, and regex performance all matter. Sonatype warns regexes can be resource-intensive and in extreme cases cause ReDoS; for complex dependency governance, consider Repository Firewall policies.
 
-### 10.1. Phân biệt các công cụ
+### 10.1. Distinguishing the Tools
 
-| Câu hỏi | Công cụ chịu trách nhiệm |
+| Question | Responsible mechanism |
 |---|---|
-| Nexus thử member nào trước? | Group member order |
-| Proxy có được gọi upstream với path này? | Routing Rule gắn vào proxy |
-| Proxy cache còn hợp lệ không? | Cache age/negative cache |
-| User có thể đọc endpoint group? | RBAC/privilege |
-| Artifact có vi phạm policy bảo mật? | Repository Firewall hoặc công cụ policy tương ứng |
-| Bytes có đúng bản release? | Digest/build record/signature verification |
+| Which member does Nexus try first? | Group member order |
+| May the proxy call upstream for this path? | Routing Rule attached to the proxy |
+| Is the proxy cache still valid? | Cache age / negative cache |
+| Can the user read the group endpoint? | RBAC / privileges |
+| Does the artifact violate security policy? | Repository Firewall or corresponding policy tool |
+| Do the bytes match the genuine release? | Digest / build record / signature verification |
 
-Routing Rules không đổi thứ tự group. Group order cũng không tự chặn remote path nếu proxy vẫn được phép gọi upstream.
+Routing Rules do not alter group order. Group order does not automatically block remote paths if a proxy is still allowed to call upstream.
 
-## 11. Ma trận bằng chứng xác định nguồn
+## 11. Evidence Matrix for Determining Origin
 
-Không có một trường trong mọi response group đủ chứng minh origin cho tất cả format/version. Hãy kết hợp nhiều bằng chứng độc lập:
+No single field in every group response proves origin across all formats and versions. Combine multiple independent pieces of evidence:
 
-| Bằng chứng | Hosted hit | Proxy cache hit | Proxy upstream fetch |
+| Evidence | Hosted hit | Proxy cache hit | Proxy upstream fetch |
 |---|---|---|---|
-| URL inbound request.log | Group hoặc hosted trực tiếp | Group hoặc proxy trực tiếp | Group hoặc proxy trực tiếp |
-| Group configuration | Hosted là member có thể match | Proxy là member có thể match | Proxy là member có thể match |
-| Search asset theo member | Có asset trong hosted | Có asset trong proxy | Sau fetch, asset có thể xuất hiện trong proxy |
-| Outbound request log tương ứng | Không cần outbound | Không cần outbound | Thường có request remote |
-| Bytes/hash | Có thể khớp release nội bộ | Hash của cache proxy | Hash nội dung remote được cache/phục vụ |
-| Bằng chứng mạnh nhất | Member search + download/hash | Asset proxy + kiểm tra cache evidence | Correlate inbound/outbound path/time/status + hash |
+| Inbound `request.log` URL | Group or direct hosted | Group or direct proxy | Group or direct proxy |
+| Group configuration | Hosted is an eligible member | Proxy is an eligible member | Proxy is an eligible member |
+| Per-member asset search | Asset exists in hosted | Asset exists in proxy | After fetch, asset appears in proxy |
+| Matching outbound request log | No outbound needed | No outbound needed | Usually shows remote request |
+| Bytes/hash | Matches internal release | Matches proxy cache hash | Matches cached/served remote bytes |
+| Strongest evidence | Member search + download/hash | Proxy asset + cache evidence checks | Correlate inbound/outbound path/time/status + hash |
 
-**Lưu ý thời điểm:** Search asset hiện tại chỉ cho biết repository đang lưu file khi kiểm tra. Nó không chắc là member đã phục vụ request lịch sử nếu group configuration, cache hoặc asset thay đổi. Với incident lịch sử, cần log/backup/audit hoặc bằng chứng deployment đã lưu lúc đó.
+**Timestamp caveat:** A current asset search shows only what is stored right now. It does not guarantee that member served a historical request if group config, caches, or assets changed since. For historical incidents, rely on logs, backups, audits, or deployment records captured at the time.
 
-## 12. Tình huống thực tế
+## 12. Real-World Scenarios
 
-### 12.1. Maven: hosted và Central cùng có GAV
+### 12.1. Maven: Both Hosted and Central Hold the Same GAV
 
-**Triệu chứng:** ứng dụng resolve `com.acme.billing:billing-sdk:1.4.0` qua `maven-public`. Team tin artifact nội bộ được dùng, nhưng nghi ngờ Maven lấy bản từ Central.
+**Symptom:** an app resolves `com.acme.billing:billing-sdk:1.4.0` through `maven-public`. The team believes the internal artifact was used, yet suspects Maven fetched Central's copy.
 
-Quy trình:
+Workflow:
 
-1. Lưu request URL và thời điểm từ Maven log hoặc request.log Nexus.
-2. Xem member order của `maven-public` tại thời điểm request.
-3. Query `maven-releases` và `maven-central-proxy` theo cùng GAV.
-4. So sánh POM/JAR từng asset, SHA-256 và metadata SCM.
-5. Tìm outbound request tới Maven Central trong khoảng thời gian đó.
-6. Correlate path, method, time window và response status.
-7. Chốt nguồn khi bằng chứng nhất quán. Nếu hai member chứa cùng GAV nhưng hash khác, coi là xung đột cần xử lý.
+1. Capture request URL and timestamp from Maven logs or Nexus `request.log`.
+2. Check `maven-public`'s member order at request time.
+3. Query `maven-releases` and `maven-central-proxy` for the same GAV.
+4. Compare POM/JAR per asset, SHA-256, and SCM metadata.
+5. Check `outbound-request.log` for requests to Maven Central during that time window.
+6. Correlate path, method, time window, and response status.
+7. Conclude origin once evidence aligns. If both members hold the same GAV with different hashes, treat as a collision needing remediation.
 
-**Không kết luận** chỉ vì hosted đứng trước group: nó có thể thiếu chính asset classifier mà client yêu cầu, trong khi proxy có asset đó. Mỗi path/asset có thể có kết quả khác nhau.
+**Do not conclude** just because hosted sits first in the group: it might lack the specific classifier asset requested by the client while the proxy holds that asset. Each path/asset can yield a different outcome.
 
-### 12.2. SNAPSHOT: POM và JAR có thể được phân giải theo metadata
+### 12.2. SNAPSHOT: POM and JAR May Resolve via Metadata
 
-Client yêu cầu `1.4.0-SNAPSHOT`. Maven đọc `maven-metadata.xml` để xác định timestamped snapshot. Nếu group và member có metadata khác nhau, resolver có thể chọn filename hoặc timestamp khác mong đợi.
+A client requests `1.4.0-SNAPSHOT`. Maven reads `maven-metadata.xml` to pick the timestamped snapshot. If group and members hold differing metadata, the resolver can pick an unexpected filename or timestamp.
 
-Điều tra từng request:
+Trace every request:
 
-- Request metadata ở group.
-- Metadata trong từng hosted/proxy member.
-- Request JAR timestamped tương ứng.
-- Outbound request nếu proxy cần cập nhật metadata.
-- Digest của JAR đã được client tải.
+- Metadata request to the group.
+- Metadata inside each hosted/proxy member.
+- Request for the matching timestamped JAR.
+- Outbound requests if the proxy refreshed metadata.
+- Digest of the JAR downloaded by the client.
 
-Không chỉ kiểm tra version directory hoặc một URL snapshot tự ghép không có timestamp.
+Do not inspect only the version directory or construct a snapshot URL manually without timestamps.
 
-### 12.3. npm: metadata và tarball
+### 12.3. npm: Metadata and Tarball
 
-npm client có thể tải metadata package trước rồi lấy tarball theo URL trong metadata. Metadata và tarball là những request riêng, có thể chịu cache age và kết quả member khác nhau. Ghi lại package/version, registry URL, metadata response, trường tarball URL/integrity, request tarball, request/outbound logs và hash của tarball.
+npm clients typically fetch package metadata first and then fetch the tarball from the URL inside metadata. Metadata and tarball are separate requests subject to different cache ages and member outcomes. Record package/version, registry URL, metadata response, tarball URL/integrity fields, tarball request, inbound/outbound logs, and tarball hash.
 
-Đừng suy tarball lấy từ upstream chỉ vì metadata chứa URL công khai: Nexus có thể phục vụ metadata qua proxy rồi client dùng URL được rewrite hoặc xử lý theo cấu hình registry.
+Do not infer a tarball came from upstream just because metadata shows a public URL: Nexus can serve proxied metadata with rewritten URLs or client registry routing.
 
-### 12.4. Docker: tag, manifest và layer
+### 12.4. Docker: Tag, Manifest, and Layers
 
-Docker client có thể yêu cầu manifest/tag, sau đó tải config và nhiều layer blob. Mỗi request cần được xem như một phần của chuỗi; group/proxy có thể xử lý manifest và blobs theo các lần tra riêng.
+Docker clients request a manifest/tag, then fetch the config and multiple layer blobs. Every request must be treated as part of a chain; groups/proxies can resolve manifests and blobs across separate lookups.
 
-Thu thập image path/tag, manifest digest, media type/platform, request sequence của manifest/config/blob, connector/reverse-proxy mapping và digest layer. **Một tag response thành công không xác định nguồn của mọi layer**. Với multi-platform, image index trỏ tới manifest của từng kiến trúc; kiểm chứng theo digest đã deploy.
+Collect image path/tag, manifest digest, media type/platform, sequence of manifest/config/blob requests, connector/reverse-proxy mapping, and layer digests. **A successful tag response does not prove the origin of every layer.** For multi-platform images, an image index points to per-architecture manifests; verify by deployed digest.
 
-## 13. Invalidate Cache: khi nào dùng?
+## 13. Invalidate Cache: When to Use It?
 
-Sonatype có chức năng **Invalidate Cache**. Nó làm hết hạn các giá trị Maximum Metadata Age/Maximum Component Age và xóa kết quả negative cache để proxy kiểm tra remote trong lần truy cập sau. Tài liệu cũng lưu ý thao tác này không xóa các component đã cache khỏi local storage.
+Sonatype provides **Invalidate Cache**. It expires Maximum Metadata Age / Maximum Component Age values and clears negative cache entries so the proxy checks remote on the next access. Documentation also notes it does not remove cached components from local storage.
 
-| Triệu chứng | Có cân nhắc invalidate? | Lý do |
+| Symptom | Consider invalidating? | Reason |
 |---|---|---|
-| Upstream vừa publish nhưng proxy vẫn báo not found | Có, sau khi xác minh remote/cache | Negative cache hoặc metadata age cũ |
-| Group lấy metadata cũ | Có thể; xem ảnh hưởng group member | Group invalidate có thể tác động cache metadata của member |
-| JAR cache sai checksum hoặc nghi tampering | Không coi invalidate là cách chữa bytes | Phải giữ evidence, xác định nguồn và xử lý incident |
-| Hosted chứa release sai | Không | Invalidate proxy cache không sửa hosted |
-| Search index thiếu kết quả | Không nhất thiết | Có thể cần rebuild/repair index |
-| Upstream đang outage | Không mặc định | Invalidate có thể tạo request remote và biểu hiện lỗi rõ hơn |
+| Upstream just published yet proxy still returns not found | Yes, after verifying remote/cache | Negative cache or stale metadata age |
+| Group returns stale metadata | Possibly; assess member impact | Group invalidation can affect member metadata caches |
+| Cached JAR has wrong checksum or tampering suspected | Do NOT treat invalidation as a byte fix | Preserve evidence, locate source, handle incident |
+| Hosted contains bad release | No | Invalidating proxy cache does not change hosted |
+| Search index missing results | Not necessarily | May require index rebuild/repair |
+| Upstream experiencing outage | Not by default | Invalidation triggers remote requests and surfaces errors |
 
-Trước khi thao tác production:
+Before acting in production:
 
-1. Xác minh repository đích và phạm vi group/member.
-2. Lưu log và checksum hiện tại.
-3. Xác định cache symptom: metadata age, component age hay not-found cache.
-4. Cân nhắc refresh có kiểm soát.
-5. Kiểm tra outbound log, metadata và digest của bytes trả về sau thao tác.
+1. Verify target repository and group/member scope.
+2. Save current logs and checksums.
+3. Identify the cache symptom: metadata age, component age, or not-found cache.
+4. Perform controlled refresh if warranted.
+5. Check outbound logs, metadata, and returned byte digests afterward.
 
-Không xóa blob thủ công, không dọn cache bằng filesystem và không dùng rebuild index thay cho cache invalidation.
+Never delete blobs manually, wipe caches on the filesystem, or run index rebuilds as a substitute for cache invalidation.
 
-## 14. Checklist điều tra theo thứ tự
+## 14. Ordered Investigation Checklist
 
-1. **Đóng băng bằng chứng client:** GAV/package/image, URL, thời gian, HTTP status và hash file nhận được.
-2. **Loại trừ local cache:** kiểm tra Maven/Gradle/npm/Docker cache; chứng minh request có tới Nexus.
-3. **Định vị endpoint inbound:** request.log/reverse proxy log cho biết group/member URL thực tế.
-4. **Đọc cấu hình group:** member list/order, trạng thái và thời điểm thay đổi.
-5. **Tra từng member:** hosted/proxy/child group qua Search/Components/Assets API hoặc Browse.
-6. **Kiểm tra proxy:** remote URL, cache age, negative cache, online/blocked status và outbound log.
-7. **Đối chiếu content:** path/classifier/version/digest; Docker kiểm tra manifest/index; npm kiểm tra tarball integrity.
-8. **Kiểm tra permission/routing:** account, privilege group/member, routing rule trên proxy.
-9. **Kết luận theo mức tin cậy:** nói rõ điều đã chứng minh và điều log không đủ chứng minh.
-10. **Khắc phục có kiểm soát:** sửa group order/namespace/policy/cache khi đã có bằng chứng trước/sau.
+1. **Freeze client evidence:** GAV/package/image, URL, timestamp, HTTP status, and received file hash.
+2. **Rule out local cache:** inspect Maven/Gradle/npm/Docker caches; prove requests reached Nexus.
+3. **Locate inbound endpoint:** `request.log` / reverse proxy logs show the exact group/member URL.
+4. **Read group configuration:** member list/order, status, and change history.
+5. **Inspect every member:** hosted/proxy/child groups via Search/Components/Assets API or Browse.
+6. **Inspect proxies:** remote URL, cache age, negative cache, online/blocked status, and outbound logs.
+7. **Verify content:** path/classifier/version/digest; Docker manifests/indexes; npm tarball integrity.
+8. **Check permissions/routing:** account, group/member privileges, proxy routing rules.
+9. **Conclude with stated confidence:** clearly note what is proven vs. what logs cannot prove.
+10. **Remediate under change control:** adjust group order/namespaces/policies/caches with before/after evidence.
 
-### 14.1. Mẫu incident record
+### 14.1. Incident Record Template
 
 ~~~yaml
 incident:
@@ -483,14 +483,14 @@ incident:
   conclusion:
     status: "verified"
     confidence: "high"
-    notes: "Thay bằng bằng chứng thu thập được."
+    notes: "Replace with collected evidence."
 ~~~
 
-Đây là phiếu điều tra nội bộ, không phải Nexus API payload. Không ghi token/password/private key. Chỉ chọn trạng thái `verified` khi bằng chứng phù hợp, không chỉ vì asset đang có ở một member hiện tại.
+This is an internal investigation template, not a Nexus API payload. Never record tokens, passwords, or private keys. Mark `verified` only when evidence aligns—not merely because an asset currently resides in one member.
 
-## 15. Bài thực hành: xác định nguồn Maven qua group
+## 15. Hands-on Lab: Identifying Maven Origin Through a Group
 
-**Môi trường lab:**
+**Lab environment:**
 
 ~~~text
 maven-public (group)
@@ -502,78 +502,78 @@ GAV:
 com.acme.training:origin-lab:0.1.0
 ~~~
 
-Không sử dụng production repository hoặc ghi đè version thực.
+Never use production repositories or overwrite real versions.
 
-### Bài A — Kiểm tra trạng thái ban đầu
+### Part A — Inspect Baseline State
 
-1. Gọi endpoint group cho POM và JAR.
-2. Ghi thời gian, status, bytes và checksum từng file.
-3. Trong Nexus UI, ghi member order của `maven-public`.
-4. Dùng Search API tìm GAV trong từng member riêng biệt.
-5. So sánh path, checksum và metadata.
-6. Đọc request.log; nếu có proxy request, đối chiếu outbound-request.log.
+1. Request POM and JAR from the group endpoint.
+2. Record timestamp, status, bytes, and checksum for each file.
+3. In the Nexus UI, record `maven-public` member order.
+4. Query the Search API for the GAV inside each member separately.
+5. Compare paths, checksums, and metadata.
+6. Read `request.log`; if a proxy lookup occurred, correlate with `outbound-request.log`.
 
-### Bài B — Thử hosted trước proxy
+### Part B — Test Hosted Before Proxy
 
-1. Publish component lab chỉ vào `maven-releases`.
-2. Xác nhận API/Browse thấy asset trong hosted.
-3. Tải qua group và so checksum với hosted.
-4. Giải thích vì sao member content + order + checksum mạnh hơn việc chỉ thấy HTTP 200 group.
+1. Publish the lab component solely to `maven-releases`.
+2. Confirm API/Browse shows the asset in hosted.
+3. Download via the group and compare checksums with hosted.
+4. Explain why member content + order + checksum is stronger proof than just seeing HTTP 200 from the group.
 
-### Bài C — Thử proxy cache
+### Part C — Test Proxy Cache
 
-1. Chọn artifact test có sẵn ở upstream được phép truy cập.
-2. Yêu cầu qua `maven-central-proxy` lần đầu; lưu outbound log và checksum.
-3. Yêu cầu lại; so request logs/outbound logs để nhận biết có request upstream mới không.
-4. Kiểm tra Maximum Component Age/Maximum Metadata Age và giải thích kết quả.
-5. Không xóa cache hoặc đổi policy production chỉ để tạo cache miss.
+1. Choose a test artifact available on an allowed upstream.
+2. Request it via `maven-central-proxy` for the first time; save outbound logs and checksum.
+3. Request it again; compare request/outbound logs to observe whether a new upstream call occurred.
+4. Check Maximum Component Age / Maximum Metadata Age and explain the behavior.
+5. Never clear caches or alter production policies just to force a cache miss.
 
-### Bài D — Thử xung đột cùng GAV trong lab (nếu upstream test cho phép)
+### Part D — Test Same-GAV Collision in Lab (If Test Upstream Permits)
 
-Không đưa GAV công ty đang dùng lên public upstream. Dùng coordinate lab riêng, kiểm tra cách group chọn member nếu hai nguồn có cùng component/path. So sánh checksum để phát hiện bytes khác. Gỡ cấu hình thử nghiệm theo quy trình môi trường lab.
+Never push real company GAVs to public upstreams. Using dedicated lab coordinates, observe how the group picks a member when two sources hold the same component/path. Compare checksums to spot differing bytes. Clean up test configs per lab procedures.
 
-### Tiêu chí PASS
+### PASS Criteria
 
-| Tiêu chí | PASS khi người học... |
+| Criterion | PASS when learner... |
 |---|---|
-| Group | Đọc đúng member list và order |
-| Request evidence | Phân tích inbound request, không suy origin từ URL group |
-| Proxy | Phân biệt cache hit/miss và upstream fetch |
-| API | Tra asset ở member cụ thể và xử lý pagination |
-| Integrity | So checksum/hash đúng asset |
-| Routing | Giải thích Routing Rule áp dụng cho proxy, không thay group order |
-| Troubleshooting | Chọn đúng cache invalidation hoặc sửa group/permission |
-| Kết luận | Nêu mức tin cậy và giới hạn bằng chứng |
+| Group | Accurately reads member list and order |
+| Request evidence | Analyzes inbound requests without inferring origin from group URL |
+| Proxy | Distinguishes cache hit/miss from upstream fetch |
+| API | Queries assets per specific member and handles pagination |
+| Integrity | Compares checksums/hashes of exact assets |
+| Routing | Explains Routing Rules apply to proxies, not changing group order |
+| Troubleshooting | Picks appropriate cache invalidation or group/permission fixes |
+| Conclusion | States confidence level and evidence limitations |
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-Check Questions
 
-1. **Client tải từ `maven-public`; có thể khẳng định artifact đến từ `maven-releases` không?** Không, cần kiểm tra member và evidence.
-2. **Nexus chọn member nào khi nhiều nơi có cùng component?** Theo thứ tự member, trả match đầu tiên theo cơ chế group/format.
-3. **Hosted đứng đầu có bảo đảm request lịch sử lấy từ hosted?** Không; cần cấu hình và log tại thời điểm đó, path cụ thể có thể khác.
-4. **request.log cho biết điều gì?** Request inbound, user/IP, URL, status, bytes và response time tùy cấu hình.
-5. **Không thấy outbound log có nghĩa chắc chắn hosted hit?** Không; proxy cache hit cũng không cần upstream.
-6. **outbound-request.log giúp điều tra gì?** Request từ Nexus tới remote/upstream, status và thời gian phản hồi.
-7. **Proxy trả 404 dù upstream vừa publish có thể do đâu?** Negative cache hoặc metadata age cũ, ngoài lỗi path/permission.
-8. **Routing Rule quyết định điều gì?** Cho phép/chặn path khi proxy truy cập remote.
-9. **Routing Rule có đổi thứ tự group không?** Không.
-10. **Nên query Search API trên group hay member?** Có thể query cả hai, nhưng để xác định nơi lưu cần query từng member.
-11. **Invalidate Cache có xóa component đã cache?** Không theo mô tả chức năng; thao tác làm hết hạn cache age và negative cache, cập nhật metadata.
-12. **Một GAV có thể có kết quả khác giữa hai asset?** Có; hosted có thể chứa POM nhưng thiếu JAR trong khi proxy phục vụ JAR.
-13. **Docker tag trả 200 có xác định nguồn mọi layer?** Không; cần đối chiếu manifest/index digest và layer requests.
-14. **Search result có download URL group nghĩa asset lưu tại group?** Không; đọc trường repository và truy vấn member.
-15. **Khi nào kết luận nguồn có độ tin cậy cao?** Khi request, group config tại thời điểm đó, member content, outbound/cache evidence và digest nhất quán.
+1. **A client downloads from `maven-public`; can you conclude the artifact came from `maven-releases`?** No; inspect members and evidence.
+2. **Which member does Nexus select when multiple hold the same component?** Follows member order, returning the first match per group/format rules.
+3. **Does hosted being first guarantee historical requests came from hosted?** No; you need config and logs from that time, and specific paths may differ.
+4. **What does `request.log` tell you?** Inbound requests, user/IP, URL, status, bytes, and response time depending on config.
+5. **Does missing outbound log entries prove a hosted hit?** No; a proxy cache hit also makes no upstream request.
+6. **What does `outbound-request.log` help investigate?** Requests from Nexus to remotes/upstreams, status, and response times.
+7. **Why might a proxy return 404 even after upstream just published?** Negative caching or stale metadata age, aside from path/permission errors.
+8. **What does a Routing Rule decide?** Whether a path is allowed or blocked when a proxy accesses remote.
+9. **Do Routing Rules change group order?** No.
+10. **Should you query the Search API on the group or members?** Either works, but proving storage location requires querying each member.
+11. **Does Invalidate Cache delete cached components?** Not per functional behavior; it expires cache ages and negative cache, refreshing metadata.
+12. **Can two assets under the same GAV produce different results?** Yes; hosted may hold the POM without the JAR while the proxy serves the JAR.
+13. **Does a Docker tag returning 200 identify the source of all layers?** No; compare manifest/index digests and layer requests.
+14. **If a search result shows a group download URL, is the asset stored in the group?** No; inspect the `repository` field and query members.
+15. **When is an origin conclusion high-confidence?** When request logs, group config at the time, member contents, outbound/cache evidence, and digests all align.
 
-## Tài liệu tham khảo Sonatype chính thức
+## Official Sonatype References
 
-- [Repository Types](https://help.sonatype.com/en/repository-types.html): hosted/proxy/group, quyền qua group và member order.
-- [Configurable Repository Fields](https://help.sonatype.com/en/configurable-repository-fields.html): thứ tự member và ảnh hưởng metadata.
-- [Repository Manager Concepts](https://help.sonatype.com/en/repository-manager-concepts.html): tránh proxy trùng, sử dụng group và hiệu năng.
-- [Search API](https://help.sonatype.com/en/search-api.html): tìm components/assets, repository filter và pagination.
-- [API Reference](https://help.sonatype.com/en/api-reference.html): schema/endpoint của version đang chạy.
-- [Logging](https://help.sonatype.com/en/logging.html): request.log, outbound-request.log, audit log.
-- [Repository Actions](https://help.sonatype.com/en/repository-actions.html): Invalidate Cache, negative cache, metadata và search index.
-- [Routing Rules](https://help.sonatype.com/en/routing-rules.html): BLOCK/ALLOW, regex và áp dụng trên proxy repository.
-- [Browsing Repositories](https://help.sonatype.com/en/browsing-repositories.html): xem repository, type, format, status và Browse content.
-- [Auditing](https://help.sonatype.com/en/auditing.html): lịch sử thay đổi cấu hình và asset/component khi auditing được bật.
+- [Repository Types](https://help.sonatype.com/en/repository-types.html): hosted/proxy/group, permissions via groups, and member order.
+- [Configurable Repository Fields](https://help.sonatype.com/en/configurable-repository-fields.html): member ordering and metadata effects.
+- [Repository Manager Concepts](https://help.sonatype.com/en/repository-manager-concepts.html): avoiding duplicate proxies, group usage, and performance.
+- [Search API](https://help.sonatype.com/en/search-api.html): searching components/assets, repository filters, and pagination.
+- [API Reference](https://help.sonatype.com/en/api-reference.html): schemas/endpoints for your running version.
+- [Logging](https://help.sonatype.com/en/logging.html): `request.log`, `outbound-request.log`, audit logs.
+- [Repository Actions](https://help.sonatype.com/en/repository-actions.html): Invalidate Cache, negative cache, metadata, and search index.
+- [Routing Rules](https://help.sonatype.com/en/routing-rules.html): BLOCK/ALLOW, regexes, and proxy repository attachment.
+- [Browsing Repositories](https://help.sonatype.com/en/browsing-repositories.html): viewing repository type, format, status, and Browsing content.
+- [Auditing](https://help.sonatype.com/en/auditing.html): history of config and asset/component changes when auditing is enabled.
 
-*Đường dẫn, repository names, GAV, timestamps, response logs và checksum trong bài là ví dụ. Các trường log, API search và khả năng theo edition có thể khác theo phiên bản Nexus. Khi điều tra production, đối chiếu tài liệu/API Reference trên đúng instance và ghi lại bằng chứng tại thời điểm request.*
+*Paths, repository names, GAVs, timestamps, response logs, and checksums in this lesson are examples. Log fields, Search APIs, and edition capabilities may vary by Nexus version. When investigating production, verify against documentation/API Reference on the exact instance and record evidence as of the request time.*

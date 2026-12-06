@@ -1,116 +1,116 @@
-# Thiết kế luồng sự kiện theo ranh giới miền nghiệp vụ
+# Designing Event Flows Around Business Domain Boundaries
 
-Một hệ thống Kafka dễ vận hành bắt đầu từ cách doanh nghiệp chia trách nhiệm, không phải từ việc tạo thật nhiều topic. Mỗi sự kiện cần trả lời được ba câu hỏi: **sự thật nghiệp vụ nào vừa xảy ra, miền nào sở hữu sự thật đó, và những miền nào cần biết?** Khi ranh giới này rõ ràng, producer có thể công bố hợp đồng ổn định, consumer phát triển độc lập và luồng sự kiện vẫn dễ hiểu khi hệ thống mở rộng.
+An easily operable Kafka system starts from how the business divides responsibilities, not from creating a large number of topics. Every event needs to answer three questions: **what business fact just happened, which domain owns that fact, and which domains need to know?** When these boundaries are clear, producers can publish stable contracts, consumers evolve independently, and event flows remain understandable as the system scales.
 
-Bài học này tập trung vào thiết kế luồng sự kiện cho một hệ thống event streaming dùng Apache Kafka. Các ví dụ sử dụng Java và Spring Kafka; những nguyên tắc về ranh giới miền, hợp đồng sự kiện, phân vùng, độ tin cậy và khả năng quan sát cũng áp dụng cho các nền tảng event-driven khác.
+This lesson focuses on designing event flows for an event-streaming system using Apache Kafka. The examples use Java and Spring Kafka; the principles of domain boundaries, event contracts, partitioning, reliability, and observability also apply to other event-driven platforms.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Xác định miền nghiệp vụ sở hữu một sự kiện và các miền tiêu thụ sự kiện đó.
-- Phân biệt domain event, integration event và command.
-- Thiết kế topic, event key và partition theo nhu cầu nghiệp vụ.
-- Xây dựng hợp đồng sự kiện có thể tiến hóa mà không làm hỏng consumer.
-- Kết hợp outbox, idempotency, retry và consumer group để xử lý sự kiện tin cậy.
-- Nhận biết khi nào nên dùng Kafka Connect, Kafka Streams hoặc một dịch vụ điều phối quy trình.
+- Identify the business domain that owns an event and the domains that consume that event.
+- Distinguish between a domain event, an integration event, and a command.
+- Design topics, event keys, and partitions based on business needs.
+- Build event contracts that can evolve without breaking consumers.
+- Combine outbox, idempotency, retry, and consumer groups for reliable event processing.
+- Recognize when to use Kafka Connect, Kafka Streams, or a workflow orchestration service.
 
-## 1. Bắt đầu từ ranh giới nghiệp vụ
+## 1. Start from Business Boundaries
 
-Hãy xét một hệ thống bán hàng có các khả năng nghiệp vụ: đặt hàng, thanh toán, quản lý tồn kho và giao vận. Mỗi khả năng có quy tắc, dữ liệu và ngôn ngữ riêng:
+Consider a retail system with business capabilities: ordering, payments, inventory management, and shipping. Each capability has its own rules, data, and language:
 
-| Miền nghiệp vụ | Trách nhiệm chính | Một số sự thật miền có thể công bố |
+| Business Domain | Primary Responsibility | Examples of Domain Facts That Can Be Published |
 |---|---|---|
-| Đơn hàng (Orders) | Tiếp nhận đơn, kiểm tra mặt hàng, quản lý trạng thái đơn | **OrderPlaced**, **OrderCancelled** |
-| Thanh toán (Payments) | Thu tiền, hoàn tiền, quản lý kết quả giao dịch | **PaymentAuthorized**, **PaymentDeclined**, **RefundCompleted** |
-| Kho hàng (Inventory) | Giữ chỗ, xuất kho, điều chỉnh tồn | **StockReserved**, **StockReservationFailed**, **StockReleased** |
-| Giao vận (Shipping) | Tạo lô giao, theo dõi vận chuyển | **ShipmentCreated**, **ShipmentDelivered** |
+| Orders | Receive orders, validate items, manage order status | **OrderPlaced**, **OrderCancelled** |
+| Payments | Collect payments, issue refunds, manage transaction outcomes | **PaymentAuthorized**, **PaymentDeclined**, **RefundCompleted** |
+| Inventory | Reserve stock, fulfill stock, adjust inventory | **StockReserved**, **StockReservationFailed**, **StockReleased** |
+| Shipping | Create shipments, track deliveries | **ShipmentCreated**, **ShipmentDelivered** |
 
-Một miền phải sở hữu dữ liệu và quy tắc quyết định trạng thái của nó. Ví dụ, Payments quyết định một khoản thanh toán đã được chấp thuận hay bị từ chối; Orders không nên tự suy ra kết quả đó bằng cách đọc trực tiếp bảng giao dịch của Payments.
+A domain must own the data and rules that determine its state. For example, Payments decides whether a payment is approved or declined; Orders should not infer that outcome by reading Payments' transaction table directly.
 
-Kafka giúp các miền trao đổi sự kiện mà không cần gọi đồng bộ từng dịch vụ. Tuy vậy, Kafka không tự tạo ra ranh giới tốt. Nếu Orders và Payments cùng ghi vào một cơ sở dữ liệu hoặc cùng phụ thuộc vào cấu trúc nội bộ của một dịch vụ, việc chuyển dữ liệu qua Kafka chỉ thay đổi cách truyền tin, chưa loại bỏ sự phụ thuộc.
+Kafka helps domains exchange events without making synchronous calls between services. However, Kafka does not create good boundaries on its own. If Orders and Payments write to the same database or depend on the internal structure of a service, moving data through Kafka only changes the transport mechanism without removing coupling.
 
-Một ranh giới miền rõ ràng có các đặc điểm:
+A clear domain boundary has the following characteristics:
 
-1. Có một chủ sở hữu chịu trách nhiệm về ý nghĩa và tính đúng đắn của dữ liệu.
-2. Có ngôn ngữ nghiệp vụ nhất quán. Ví dụ, “đã đặt hàng” có ý nghĩa cụ thể và khác “đã tạo bản ghi đơn”.
-3. Công bố những sự thật mà miền khác cần biết, không công bố toàn bộ cấu trúc nội bộ.
-4. Có thể thay đổi cách triển khai bên trong mà không buộc mọi consumer thay đổi theo.
+1. It has a single owner responsible for the meaning and correctness of the data.
+2. It has a consistent business language. For example, "order placed" has a specific meaning distinct from "order record created."
+3. It publishes the facts that other domains need to know, rather than exposing its entire internal structure.
+4. It can change its internal implementation without forcing every consumer to change.
 
-## 2. Phân biệt command, domain event và integration event
+## 2. Distinguish Command, Domain Event, and Integration Event
 
-Ba khái niệm này thường xuất hiện trong cùng một luồng nhưng có ý nghĩa khác nhau.
+These three concepts often appear in the same flow, yet carry different meanings.
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 |---|---|---|
-| Command | Yêu cầu một thành phần thực hiện hành động; có thể thành công hoặc thất bại | **PlaceOrder**, **AuthorizePayment** |
-| Domain event | Sự thật đã xảy ra bên trong một miền, có ý nghĩa với mô hình miền đó | **OrderValidated**, **PaymentCaptured** |
-| Integration event | Hợp đồng sự kiện mà một miền công bố để miền khác hoặc hệ thống ngoài sử dụng | **OrderPlaced**, **PaymentAuthorized** |
+| Command | Requests a component to perform an action; may succeed or fail | **PlaceOrder**, **AuthorizePayment** |
+| Domain event | A fact that occurred inside a domain, meaningful to that domain model | **OrderValidated**, **PaymentCaptured** |
+| Integration event | An event contract published by one domain for use by other domains or external systems | **OrderPlaced**, **PaymentAuthorized** |
 
-Command thường mang ý định ở dạng mệnh lệnh. Event mô tả điều đã xảy ra ở dạng quá khứ. Consumer không nên hiểu một event là yêu cầu phải thực hiện hành động. Ví dụ, **PaymentAuthorized** thông báo kết quả thanh toán đã được xác nhận; nó không yêu cầu consumer tự đi thu tiền lần nữa.
+A command usually expresses intent in the imperative mood. An event describes what has already happened in the past tense. Consumers should not interpret an event as a request to perform an action on the producer's behalf. For example, **PaymentAuthorized** announces that payment authorization has been confirmed; it does not ask consumers to charge the payment again.
 
-Domain event có thể chỉ tồn tại trong tiến trình của một dịch vụ. Khi cần chia sẻ sự thật ra ngoài ranh giới miền, dịch vụ chuyển đổi nó thành integration event với hợp đồng công khai. Cách chuyển đổi này có thể loại bỏ dữ liệu nội bộ, đổi tên trường cho phù hợp ngôn ngữ chung hoặc gom nhiều chi tiết triển khai thành một sự thật nghiệp vụ ổn định.
+A domain event may exist only inside a single service's process. When a fact needs to be shared across domain boundaries, the service translates it into an integration event with a public contract. This translation can strip internal data, rename fields to fit a shared language, or consolidate multiple implementation details into one stable business fact.
 
-**Tên sự kiện nên mô tả sự thật nghiệp vụ**, thường ở thì quá khứ:
+**Event names should describe business facts**, typically in the past tense:
 
-- Tốt: **OrderPlaced**, **PaymentAuthorized**, **StockReserved**.
-- Kém rõ nghĩa: **OrderUpdated**, **PaymentChanged**, **InventoryData**.
+- Good: **OrderPlaced**, **PaymentAuthorized**, **StockReserved**.
+- Unclear: **OrderUpdated**, **PaymentChanged**, **InventoryData**.
 
-Tên như **OrderUpdated** không cho consumer biết điều gì đã thay đổi và ý nghĩa của thay đổi đó. Nếu một consumer phải đọc lại toàn bộ bản ghi đơn hàng để đoán nguyên nhân, hợp đồng sự kiện có thể đang quá chung chung.
+A name like **OrderUpdated** does not tell consumers what changed or what that change means. If a consumer has to query the entire order record just to guess the cause, the event contract may be too generic.
 
-Không nên công bố trực tiếp mọi thay đổi của bảng cơ sở dữ liệu dưới dạng sự kiện nghiệp vụ. **orders_row_updated** là tín hiệu kỹ thuật về lưu trữ; **OrderPlaced** là sự thật mà một miền khác có thể dùng để bắt đầu quy trình giao hàng. Hai loại dữ liệu có thể cùng hữu ích, nhưng phục vụ các mục đích và có mức ổn định khác nhau.
+Avoid publishing every database table change directly as a business event. **orders_row_updated** is a technical storage signal; **OrderPlaced** is a business fact another domain can use to start the fulfillment workflow. Both types of data can be useful, but they serve different purposes and have different levels of stability.
 
-## 3. Mô hình hóa luồng theo vòng đời nghiệp vụ
+## 3. Model Flows Around the Business Lifecycle
 
-Trước khi chọn topic, hãy mô tả một kịch bản nghiệp vụ từ đầu đến cuối. Với một đơn hàng mới, nhóm thiết kế cần xác định:
+Before choosing topics, describe an end-to-end business scenario. For a new order, the design team needs to determine:
 
-- Điều kiện nào khiến đơn được xem là đã đặt?
-- Miền nào có quyền phát ra sự kiện xác nhận điều đó?
-- Miền nào cần phản ứng và cần dữ liệu tối thiểu nào?
-- Nếu một bước thất bại hoặc hết thời gian chờ, quy trình tiếp tục, thử lại hay bù trừ?
-- Sự kiện nào là kết quả cuối cùng mà khách hàng hoặc hệ thống khác cần quan sát?
+- What conditions make an order considered placed?
+- Which domain has the authority to emit the event confirming that?
+- Which domains need to react, and what minimum data do they need?
+- If a step fails or times out, does the workflow continue, retry, or compensate?
+- Which event represents the final outcome that the customer or other systems need to observe?
 
-Một luồng minh họa:
+An illustrative flow:
 
 ~~~mermaid
 flowchart LR
-    A["Orders<br/>Xác nhận đơn"] -->|OrderPlaced| K[("Kafka")]
-    K --> B["Payments<br/>Ủy quyền thanh toán"]
+    A["Orders<br/>Confirm order"] -->|OrderPlaced| K[("Kafka")]
+    K --> B["Payments<br/>Authorize payment"]
     B -->|PaymentAuthorized| K
     B -->|PaymentDeclined| K
-    K --> C["Inventory<br/>Giữ chỗ hàng"]
+    K --> C["Inventory<br/>Reserve stock"]
     C -->|StockReserved| K
     C -->|StockReservationFailed| K
-    K --> D["Orders<br/>Cập nhật trạng thái"]
-    K --> E["Shipping<br/>Chuẩn bị giao hàng"]
+    K --> D["Orders<br/>Update status"]
+    K --> E["Shipping<br/>Prepare shipment"]
 ~~~
 
-Sơ đồ thể hiện các thông điệp có thể được công bố qua Kafka; nó không hàm ý mọi bước phải chạy đồng thời hoặc không cần kiểm soát quy trình. Trong triển khai thực tế, chỉ phát **OrderPlaced** sau khi Orders đã xác nhận đơn theo quy tắc của mình. Payments và Inventory tự quyết định cách xử lý, sau đó công bố kết quả thuộc quyền sở hữu của chúng.
+The diagram shows messages that can be published through Kafka; it does not imply every step must run simultaneously or without workflow control. In a real implementation, **OrderPlaced** is emitted only after Orders validates the order according to its rules. Payments and Inventory each decide how to process it and then publish outcomes they own.
 
-Nếu quy trình có nhiều bước, thời gian chờ, nhánh lỗi và hành động bù trừ, hãy cân nhắc dùng **Saga**. Có hai cách tổ chức phổ biến:
+If a workflow has multiple steps, timeouts, error branches, and compensating actions, consider using a **Saga**. There are two common ways to organize it:
 
-- **Choreography:** mỗi miền phản ứng với sự kiện và công bố sự kiện tiếp theo. Cách này phù hợp với quy trình ngắn, ít nhánh và các bước tương đối độc lập.
-- **Orchestration:** một process manager hoặc saga coordinator theo dõi trạng thái quy trình, gửi command và quyết định bước tiếp theo. Cách này dễ theo dõi hơn khi có timeout, nhiều nhánh hoặc hành động bù trừ.
+- **Choreography:** each domain reacts to events and publishes the next event. This fits short workflows with few branches and relatively independent steps.
+- **Orchestration:** a process manager or saga coordinator tracks workflow state, sends commands, and decides the next step. This is easier to follow when there are timeouts, multiple branches, or compensating actions.
 
-Ví dụ, nếu thanh toán bị từ chối sau khi kho đã giữ chỗ hàng, quy trình có thể phát **ReleaseStockReservation** hoặc một command tương đương. Sự kiện **StockReleased** xác nhận việc giải phóng đã xảy ra. Không nên phát một event giả định như **StockReleased** ngay khi gửi yêu cầu; event phải phản ánh kết quả thực tế.
+For example, if payment is declined after Inventory reserved stock, the workflow can send **ReleaseStockReservation** or an equivalent command. The **StockReleased** event confirms that the release took place. Never emit a speculative event like **StockReleased** simply upon sending the request; an event must reflect the actual outcome.
 
-Cũng cần tránh biến mọi thay đổi nhỏ thành một chuỗi sự kiện liên miền. Hãy giữ các quy tắc nội bộ trong miền sở hữu chúng. Chỉ công bố sự kiện khi có consumer thực sự cần biết hoặc khi sự kiện tạo thành một phần có giá trị của hợp đồng nghiệp vụ.
+Also avoid turning every minor change into a cross-domain event chain. Keep internal rules inside the owning domain. Publish events only when a consumer genuinely needs to know or when the event forms a valuable part of the business contract.
 
-## 4. Thiết kế hợp đồng sự kiện
+## 4. Design the Event Contract
 
-Một integration event cần có phần metadata đủ để nhận diện, truy vết và xử lý an toàn. Một envelope thường có:
+An integration event needs sufficient metadata for identification, tracing, and safe processing. An envelope typically includes:
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| **eventId** | Định danh duy nhất cho một lần phát sự kiện; dùng để chống xử lý trùng |
-| **eventType** | Loại sự kiện, ví dụ **OrderPlaced** |
-| **eventVersion** | Phiên bản hợp đồng hoặc payload |
-| **occurredAt** | Thời điểm sự kiện xảy ra trong miền nguồn |
-| **producer** | Dịch vụ hoặc miền phát sự kiện |
-| **aggregateId** | Định danh đối tượng nghiệp vụ liên quan, thường dùng làm Kafka key |
-| **correlationId** | Liên kết các bước trong cùng một quy trình |
-| **causationId** | Chỉ ra thông điệp hoặc sự kiện dẫn đến sự kiện hiện tại |
-| **payload** | Dữ liệu nghiệp vụ đã được chọn để công bố |
+| **eventId** | Unique identifier for one event emission; used to prevent duplicate processing |
+| **eventType** | Event type, for example **OrderPlaced** |
+| **eventVersion** | Contract or payload version |
+| **occurredAt** | Timestamp when the event occurred in the source domain |
+| **producer** | Service or domain emitting the event |
+| **aggregateId** | Identifier of the related business entity, often used as the Kafka key |
+| **correlationId** | Links steps belonging to the same workflow |
+| **causationId** | Identifies the message or event that led to the current event |
+| **payload** | Business data selected for publication |
 
-Ví dụ payload JSON rút gọn:
+Abbreviated JSON payload example:
 
 ~~~json
 {
@@ -136,80 +136,80 @@ Ví dụ payload JSON rút gọn:
 }
 ~~~
 
-Các mã định danh trong ví dụ chỉ mang tính minh họa. Dữ liệu thực tế cần tuân theo quy tắc định danh của hệ thống. Với tiền tệ, nên truyền cả số tiền và mã tiền tệ; cần chọn biểu diễn số thập phân phù hợp để tránh sai lệch do số thực nhị phân.
+The identifiers in this example are illustrative. Production data must follow your system's identifier conventions. For monetary values, transmit both the amount and the currency code; choose an appropriate decimal representation to avoid binary floating-point precision drift.
 
-Hợp đồng nên công bố đủ để consumer thực hiện trách nhiệm của mình, nhưng không biến thành bản sao toàn bộ cơ sở dữ liệu nguồn. Chẳng hạn, Shipping có thể cần **orderId**, địa chỉ giao hàng đã được xác nhận và các dòng hàng cần giao. Nó không nhất thiết cần mật khẩu, ghi chú nội bộ hay lịch sử thao tác của Orders.
+A contract should publish enough for consumers to fulfill their responsibilities without turning into a replica of the entire source database. For instance, Shipping may need **orderId**, the confirmed shipping address, and the line items to deliver. It does not necessarily need passwords, internal notes, or Orders' operational audit history.
 
-### 4.1. Quản lý schema và thay đổi tương thích
+### 4.1. Schema Management and Compatible Changes
 
-Khi có nhiều producer và consumer, schema là một phần của API. Có thể dùng JSON Schema, Avro hoặc Protocol Buffers; với hệ thống nhiều nhóm phát triển, Schema Registry giúp quản lý phiên bản và kiểm tra quy tắc tương thích trước khi triển khai.
+When multiple producers and consumers exist, the schema is part of the API. You can use JSON Schema, Avro, or Protocol Buffers; in multi-team systems, a Schema Registry helps manage versions and enforce compatibility checks before deployment.
 
-Các nguyên tắc tiến hóa thường hữu ích:
+Useful schema evolution practices:
 
-- Thêm trường mới theo cách consumer cũ có thể bỏ qua; đặt giá trị mặc định hoặc quy định rõ cách xử lý khi thiếu trường.
-- Không đổi ý nghĩa của một trường đang tồn tại.
-- Không tái sử dụng tên trường cũ cho một khái niệm khác.
-- Consumer cần xử lý giá trị enum chưa biết để tránh lỗi khi producer bổ sung trạng thái mới.
-- Không xóa hoặc đổi kiểu trường đang được consumer sử dụng nếu chưa có kế hoạch chuyển đổi.
-- Kiểm tra tương thích schema trong quy trình build và triển khai.
+- Add new fields in a way older consumers can ignore; set defaults or clearly define behavior when a field is missing.
+- Never change the meaning of an existing field.
+- Never reuse an old field name for a different concept.
+- Consumers should handle unknown enum values to avoid failing when producers introduce new states.
+- Do not remove or change the type of a field currently used by consumers without a migration plan.
+- Check schema compatibility in build and deployment pipelines.
 
-Có thể dùng **eventVersion** hoặc phiên bản schema để nhận biết cấu trúc payload. Không phải mọi thay đổi đều cần tạo topic mới. Thay đổi tương thích thường có thể tiến hóa trong cùng hợp đồng. Thay đổi phá vỡ tương thích cần có kế hoạch migration: tạo loại sự kiện hoặc hợp đồng phiên bản mới, chạy song song trong thời gian chuyển tiếp nếu cần, cập nhật consumer, rồi mới ngừng hợp đồng cũ.
+You can use **eventVersion** or schema versions to identify payload structure. Not every change requires creating a new topic. Compatible changes can usually evolve within the same contract. Breaking changes require a migration plan: create a new event type or contract version, run both in parallel during a transition period if needed, update consumers, and only then retire the old contract.
 
-Phiên bản trong tên topic và phiên bản schema là hai quyết định khác nhau. Ví dụ **sales.order-events.v1** có thể biểu thị một hợp đồng topic được quản lý theo phiên bản; **eventVersion: 2** có thể biểu thị phiên bản payload của một loại event. Hãy chọn một quy ước nhất quán và ghi rõ trong tài liệu của miền.
+Versioning in a topic name and schema versioning are two distinct decisions. For example, **sales.order-events.v1** can represent a version-managed topic contract; **eventVersion: 2** can represent the payload version of an event type. Choose a consistent convention and document it clearly in the domain documentation.
 
-## 5. Thiết kế topic và partition theo nhu cầu sử dụng
+## 5. Design Topics and Partitions Around Usage Needs
 
-Topic là đơn vị lưu trữ và vận hành của Kafka. Nên đặt topic theo miền sở hữu hoặc luồng nghiệp vụ có vòng đời rõ ràng, ví dụ:
+A topic is Kafka's unit of storage and operation. Name topics after the owning domain or a business stream with a clear lifecycle, for example:
 
 - **sales.order-events.v1**
 - **payments.payment-events.v1**
 - **inventory.stock-events.v1**
 - **shipping.shipment-events.v1**
 
-Không nên tạo topic riêng cho từng event nhỏ nếu chúng có cùng chủ sở hữu, chính sách lưu giữ và nhóm consumer. Ngược lại, một topic toàn cục chứa mọi sự kiện của mọi miền thường làm mờ quyền sở hữu, chính sách truy cập và cách xử lý dữ liệu. Quyết định tách topic nên dựa trên khác biệt về quyền sở hữu, tải, bảo mật, retention, compaction và cách consumer sử dụng.
+Avoid creating a separate topic for every minor event if they share the same owner, retention policy, and consumer groups. Conversely, a single global topic holding every event across every domain obscures ownership, access policies, and data handling rules. Decisions to split topics should be driven by differences in ownership, load, security, retention, compaction, and consumer access patterns.
 
-### 5.1. Chọn message key
+### 5.1. Choosing the Message Key
 
-Kafka ghi các bản ghi vào partition. Với cùng một topic, record có cùng key thường được định tuyến đến cùng partition theo partitioner đang dùng. Kafka bảo đảm thứ tự trong một partition; Kafka không bảo đảm thứ tự toàn cục giữa nhiều partition.
+Kafka writes records into partitions. Within the same topic, records with the same key are typically routed to the same partition according to the active partitioner. Kafka guarantees ordering within a partition; Kafka does not guarantee global ordering across multiple partitions.
 
-Vì vậy, nếu các thay đổi của một đơn hàng phải được xử lý theo thứ tự, dùng **orderId** làm key cho các event thuộc vòng đời đơn hàng:
+Therefore, if changes to an order must be processed in order, use **orderId** as the key for events in the order lifecycle:
 
 ~~~text
 key   = order-10482
 value = OrderPlaced(...)
 ~~~
 
-Nếu dùng **customerId** làm key, tất cả đơn của một khách hàng có thể tập trung vào cùng partition. Điều đó có thể hữu ích nếu consumer cần thứ tự theo khách hàng, nhưng dễ tạo điểm nóng khi một khách hàng phát sinh nhiều sự kiện. Chọn key theo **đối tượng mà thứ tự nghiệp vụ cần được giữ**, không chọn theo trường dễ lấy nhất.
+If you use **customerId** as the key, all orders from a single customer can land in the same partition. That can be helpful if consumers need per-customer ordering, but it can create hot spots when a single customer generates high event volume. Choose the key based on **the entity whose business ordering must be preserved**, not simply the easiest field to obtain.
 
-Một số điểm cần lưu ý:
+Key points to keep in mind:
 
-- Thứ tự chỉ được giữ trong phạm vi một partition và theo thứ tự record được ghi vào partition đó.
-- Các event có cùng key cần dùng cùng quy tắc partitioning.
-- Tăng số partition có thể làm thay đổi partition được chọn cho một key với partitioner theo hash mặc định; nếu thứ tự dài hạn theo key là yêu cầu quan trọng, hãy lên kế hoạch tăng partition cẩn thận.
-- Không dựa vào timestamp phía ứng dụng để thay thế thứ tự Kafka. Đồng hồ các máy có thể lệch và event có thể đến trễ.
-- Nếu consumer xử lý song song các record trong cùng partition, chính consumer phải bảo toàn thứ tự xử lý khi nghiệp vụ yêu cầu.
+- Ordering is preserved only within a single partition and according to the order records were written to that partition.
+- Events sharing a key must use the same partitioning rule.
+- Increasing the partition count can change which partition is selected for a key under the default hash-based partitioner; if long-term per-key ordering is critical, plan partition increases carefully.
+- Do not rely on application-side timestamps to replace Kafka ordering. Machine clocks can drift and events can arrive late.
+- If a consumer processes records from the same partition concurrently, the consumer itself must preserve processing order when the business requires it.
 
-### 5.2. Chọn retention và compaction
+### 5.2. Choosing Retention and Compaction
 
-Retention xác định Kafka giữ record trong bao lâu theo chính sách thời gian hoặc dung lượng. Nó ảnh hưởng trực tiếp đến khả năng replay, phục hồi consumer và chi phí lưu trữ. Hãy chọn khoảng lưu giữ dựa trên thời gian gián đoạn có thể chấp nhận, yêu cầu kiểm toán và nhu cầu tái dựng dữ liệu.
+Retention determines how long Kafka keeps records based on time or size policies. It directly affects replay capability, consumer recovery, and storage cost. Choose the retention period based on acceptable outage duration, audit requirements, and data reconstruction needs.
 
-Log compaction giữ lại bản ghi mới nhất theo key sau quá trình compact, phù hợp với topic biểu diễn trạng thái mới nhất hoặc changelog. Nó không thay thế retention cho mọi luồng sự kiện nghiệp vụ: nếu cần lịch sử đầy đủ của từng lần đặt hàng, thanh toán hoặc giao hàng, cần chính sách lưu giữ phù hợp với lịch sử đó.
+Log compaction retains the latest record per key after compaction runs, making it suitable for topics representing latest state or changelogs. It does not replace retention for every business event stream: if you need the full history of each order placement, payment, or shipment, configure a retention policy aligned with that history.
 
-Replication factor, **min.insync.replicas**, **acks** và cấu hình broker quyết định mức bền vững khi có lỗi broker. Những giá trị này cần được chọn cùng với yêu cầu sẵn sàng và khả năng chịu mất dữ liệu của hệ thống; tăng replication cũng làm tăng chi phí lưu trữ và lưu lượng mạng.
+Replication factor, **min.insync.replicas**, **acks**, and broker configuration determine durability when brokers fail. These values should be chosen together with the system's availability and data loss tolerance requirements; increasing replication also increases storage cost and network traffic.
 
-## 6. Bảo đảm xử lý tin cậy: outbox, idempotency và retry
+## 6. Ensuring Reliable Processing: Outbox, Idempotency, and Retry
 
-Một luồng sự kiện đúng về mặt nghiệp vụ vẫn có thể gặp lỗi khi ứng dụng dừng giữa hai thao tác. Tình huống phổ biến là dịch vụ vừa cập nhật cơ sở dữ liệu vừa gửi event đến Kafka:
+A business-valid event flow can still fail when an application crashes between two operations. A common case is a service both updating a database and sending an event to Kafka:
 
-1. Ghi đơn hàng thành công vào database.
-2. Ứng dụng dừng trước khi gửi **OrderPlaced**.
-3. Database có đơn hàng nhưng consumer không bao giờ nhận được sự kiện.
+1. The order is successfully written to the database.
+2. The application crashes before sending **OrderPlaced**.
+3. The database has the order, but consumers never receive the event.
 
-Chiều ngược lại cũng có thể xảy ra nếu event được gửi trước rồi transaction database rollback. Kafka producer transaction không tự tạo ra một transaction nguyên tử bao trùm database quan hệ và Kafka.
+The reverse can also occur if the event is sent first and the database transaction rolls back. A Kafka producer transaction does not automatically create an atomic transaction spanning a relational database and Kafka.
 
-### 6.1. Transactional outbox
+### 6.1. Transactional Outbox
 
-Outbox giải quyết khoảng hở giữa ghi dữ liệu nghiệp vụ và ghi nhận sự kiện cần phát. Trong cùng một transaction database, dịch vụ ghi trạng thái nghiệp vụ và một bản ghi vào bảng outbox. Một tiến trình relay hoặc CDC connector đọc outbox rồi xuất bản ghi sang Kafka.
+The outbox pattern closes the gap between writing business data and recording the event to publish. Within the same database transaction, the service writes the business state and inserts a record into an outbox table. A relay process or CDC connector reads the outbox and publishes the record to Kafka.
 
 ~~~text
 BEGIN DATABASE TRANSACTION
@@ -222,64 +222,64 @@ Outbox relay / CDC
   -> mark or checkpoint published record
 ~~~
 
-Nếu transaction rollback, cả cập nhật đơn hàng và bản ghi outbox đều không tồn tại. Nếu relay gửi lại sau lỗi hoặc mất xác nhận, consumer vẫn có thể nhận trùng; vì vậy outbox cần kết hợp với idempotency. Relay phải có chiến lược checkpoint, retry và xử lý bản ghi lỗi rõ ràng.
+If the transaction rolls back, neither the order update nor the outbox record exists. If the relay resends after an error or lost acknowledgement, consumers can still receive duplicates; therefore, outbox must be paired with idempotency. The relay needs clear checkpointing, retry, and failed-record handling strategies.
 
-Kafka Connect với connector CDC có thể chuyển thay đổi của bảng outbox thành record Kafka. Cần cấu hình connector và định dạng record phù hợp, đồng thời giữ hợp đồng integration event ở tầng ứng dụng hoặc một bước chuyển đổi có chủ đích. Không nên để consumer nghiệp vụ phụ thuộc trực tiếp vào mọi cột nội bộ của bảng đơn hàng.
+Kafka Connect with a CDC connector can turn outbox table changes into Kafka records. Configure the connector and record format appropriately while keeping the integration event contract at the application layer or in an intentional transformation step. Do not force business consumers to depend directly on every internal column of the orders table.
 
-### 6.2. Consumer idempotent
+### 6.2. Idempotent Consumers
 
-Kafka thường được thiết kế để consumer có thể nhận lại record khi xử lý thành công nhưng offset chưa được commit, hoặc khi ứng dụng khởi động lại. Vì vậy, handler nên an toàn khi xử lý cùng một event nhiều lần.
+Kafka is commonly designed so that consumers can receive a record again when processing succeeded before the offset was committed, or when the application restarts. Handlers should therefore be safe when processing the same event multiple times.
 
-Một cách phổ biến là dùng **eventId** làm khóa duy nhất trong bảng inbox hoặc bảng đã xử lý:
+A common approach uses **eventId** as a unique key in an inbox or processed-events table:
 
-1. Consumer nhận event.
-2. Trong một transaction database, thử ghi **eventId** vào inbox với unique constraint.
-3. Nếu **eventId** đã tồn tại, xem đây là bản trùng và kết thúc an toàn.
-4. Nếu là event mới, cập nhật dữ liệu nghiệp vụ và commit cùng transaction.
-5. Chỉ xác nhận offset sau khi xử lý đã hoàn tất theo cấu hình listener container.
+1. The consumer receives the event.
+2. Within a database transaction, attempt to insert **eventId** into the inbox with a unique constraint.
+3. If **eventId** already exists, treat it as a duplicate and finish safely.
+4. If it is a new event, update the business data and commit in the same transaction.
+5. Acknowledge the offset only after processing completes according to the listener container configuration.
 
-Việc ghi inbox và cập nhật trạng thái nghiệp vụ cần nằm trong cùng transaction database. Nếu ghi inbox thành công nhưng cập nhật nghiệp vụ thất bại trong một transaction khác, consumer có thể bỏ qua event ở lần nhận lại dù nghiệp vụ chưa được thực hiện.
+Writing to the inbox and updating business state must occur in the same database transaction. If the inbox write succeeds while the business update fails in a separate transaction, the consumer could skip the event on redelivery even though the business work never happened.
 
-Idempotency cũng cần áp dụng cho tác động bên ngoài. Ví dụ, nếu consumer gọi cổng thanh toán hoặc API vận chuyển, hãy dùng idempotency key do nhà cung cấp hỗ trợ hoặc lưu trạng thái yêu cầu để tránh gửi cùng một thao tác nhiều lần.
+Idempotency must also extend to external side effects. For example, if a consumer calls a payment gateway or shipping API, use a provider-supported idempotency key or persist request state to avoid sending the same operation multiple times.
 
-### 6.3. Retry, dead-letter topic và thứ tự
+### 6.3. Retry, Dead-Letter Topics, and Ordering
 
-Retry phù hợp khi lỗi có khả năng tạm thời, chẳng hạn dịch vụ phụ thuộc đang quá tải. Cần phân biệt lỗi tạm thời với lỗi dữ liệu hoặc lỗi hợp đồng không thể tự hết:
+Retries fit errors that are likely transient, such as an overloaded dependency. Distinguish transient errors from data or contract errors that cannot resolve themselves:
 
-- Lỗi tạm thời: thử lại với backoff và giới hạn số lần.
-- Lỗi không thể xử lý do dữ liệu: chuyển đến dead-letter topic (DLT/DLQ) sau khi ghi log và metadata cần thiết.
-- Lỗi schema hoặc phiên bản: sửa tương thích hoặc triển khai consumer phù hợp; retry vô hạn không giải quyết được nguyên nhân.
+- Transient errors: retry with backoff and a maximum attempt limit.
+- Unprocessable data errors: route to a dead-letter topic (DLT/DLQ) after logging and attaching necessary metadata.
+- Schema or version errors: fix compatibility or deploy a matching consumer; infinite retries will not fix the root cause.
 
-Retry topic có độ trễ giúp không chặn partition quá lâu, nhưng có thể làm thay đổi thứ tự xử lý. Ví dụ, event **OrderPlaced** bị chuyển sang retry topic trong khi **OrderCancelled** tiếp tục được xử lý ở topic chính; consumer có thể nhìn thấy event hủy trước event đặt. Nếu thứ tự theo aggregate là bắt buộc, cần thiết kế retry theo key và quy trình để các event sau của cùng aggregate không vượt qua event đang lỗi. Một số lựa chọn là tạm dừng partition, giữ trạng thái chờ theo aggregate hoặc dùng cơ chế retry có kiểm soát thứ tự.
+Delayed retry topics keep a partition from blocking too long, but can change processing order. For instance, **OrderPlaced** moves to a retry topic while **OrderCancelled** proceeds on the main topic; the consumer may observe the cancellation before placement. If per-aggregate ordering is mandatory, design key-aware retries and workflows so subsequent events for the same aggregate do not overtake a failing event. Options include pausing the partition, holding pending state per aggregate, or using an order-preserving retry mechanism.
 
-DLQ phải có người hoặc quy trình chịu trách nhiệm xử lý. Lưu event vào DLQ mà không có cảnh báo, công cụ xem nguyên nhân và quy trình phát lại chỉ chuyển lỗi sang một nơi khó quan sát hơn. Khi phát lại, cần giữ **eventId** gốc hoặc tạo metadata replay riêng để tránh vô tình xử lý nghiệp vụ hai lần.
+A DLQ must have a team or process responsible for handling it. Sending events to a DLQ without alerts, inspection tooling, and a replay procedure merely moves failures somewhere harder to see. When replaying, preserve the original **eventId** or supply dedicated replay metadata to avoid accidentally executing business logic twice.
 
-### 6.4. Hiểu đúng về exactly-once
+### 6.4. Understanding Exactly-Once Correctly
 
-Kafka hỗ trợ idempotent producer và transaction để hạn chế duplicate do retry ở phía producer, cũng như hỗ trợ mô hình consume-process-produce có ngữ nghĩa exactly-once trong các trường hợp được cấu hình phù hợp, chẳng hạn Kafka Streams hoặc một transaction Kafka bao gồm đọc và ghi Kafka.
+Kafka supports idempotent producers and transactions to reduce producer-retry duplicates, as well as consume-process-produce workflows with exactly-once semantics when properly configured—such as in Kafka Streams or a Kafka transaction spanning Kafka reads and writes.
 
-Điều này không đồng nghĩa mọi tác động bên ngoài Kafka chỉ xảy ra đúng một lần. Một lần ghi database, gọi HTTP hoặc gửi lệnh tới nhà cung cấp bên ngoài vẫn cần transaction boundary, outbox/inbox hoặc idempotency riêng. Hãy xác định rõ phạm vi của bảo đảm exactly-once trước khi dùng thuật ngữ này trong yêu cầu hệ thống.
+This does not mean every side effect outside Kafka executes strictly once. A database write, HTTP call, or external provider request still requires its own transaction boundary, outbox/inbox, or idempotency. Clearly define the scope of any exactly-once guarantee before using that term in system requirements.
 
-## 7. Tổ chức consumer group theo dịch vụ
+## 7. Organize Consumer Groups by Service
 
-Một consumer group đại diện cho một nhóm consumer cùng chia tải đọc một topic. Trong cùng group, mỗi partition tại một thời điểm được gán cho tối đa một consumer trong group. Nếu số consumer vượt số partition, một số consumer sẽ không nhận partition để xử lý.
+A consumer group represents a set of consumers sharing the load of reading a topic. Within a group, each partition is assigned to at most one consumer in that group at any given time. If there are more consumers than partitions, some consumers will receive no partitions to process.
 
-Các dịch vụ độc lập cần dữ liệu giống nhau nên dùng các group khác nhau:
+Independent services needing the same data should use separate groups:
 
-| Consumer | Consumer group | Mục đích |
+| Consumer | Consumer Group | Purpose |
 |---|---|---|
-| Fulfillment | **fulfillment-service** | Bắt đầu xử lý giao hàng sau khi đơn được đặt |
-| Analytics | **analytics-order-projection** | Cập nhật mô hình phân tích |
-| Notification | **notification-service** | Gửi thông báo phù hợp |
-| Risk | **risk-evaluation-service** | Đánh giá tín hiệu rủi ro |
+| Fulfillment | **fulfillment-service** | Start delivery processing after an order is placed |
+| Analytics | **analytics-order-projection** | Update analytical models |
+| Notification | **notification-service** | Send relevant notifications |
+| Risk | **risk-evaluation-service** | Evaluate risk signals |
 
-Các instance của cùng một dịch vụ dùng chung **group.id** để chia partition. Nếu Analytics và Fulfillment dùng chung group, chúng sẽ chia nhau record thay vì mỗi dịch vụ nhận đầy đủ luồng sự kiện. Đây là lỗi cấu hình thường gặp khi thiết kế consumer group.
+Instances of the same service share a **group.id** to divide partitions. If Analytics and Fulfillment share a group, they split records between them instead of each service receiving the full event stream. This is a frequent configuration mistake when designing consumer groups.
 
-Số partition cần tính đến mức song song mong muốn, throughput, kích thước message và thứ tự theo key. Nhiều partition hơn không phải lúc nào cũng tốt hơn: chúng làm tăng chi phí quản lý, có thể ảnh hưởng thời gian rebalance và khiến việc giữ thứ tự theo key phức tạp hơn khi thay đổi cấu hình.
+Partition count should account for desired parallelism, throughput, message size, and per-key ordering. More partitions are not always better: they increase management overhead, can affect rebalance duration, and complicate preserving key ordering when configuration changes.
 
-## 8. Áp dụng với Java và Spring Kafka
+## 8. Applying This with Java and Spring Kafka
 
-Một DTO integration event có thể được biểu diễn bằng Java record. Ví dụ sau minh họa một hợp đồng nhỏ cho **OrderPlaced**:
+An integration event DTO can be represented as a Java record. The following example illustrates a compact contract for **OrderPlaced**:
 
 ~~~java
 import java.math.BigDecimal;
@@ -299,7 +299,7 @@ public record OrderPlacedV1(
 }
 ~~~
 
-Producer gửi **orderId** làm key để các sự kiện cùng đơn hàng có thể đi vào cùng partition:
+The producer sends **orderId** as the key so events for the same order go to the same partition:
 
 ~~~java
 import org.springframework.kafka.core.KafkaTemplate;
@@ -322,9 +322,9 @@ public class OrderEventPublisher {
 }
 ~~~
 
-Đoạn code là ví dụ về cách chọn topic và key; trong ứng dụng thật, việc gửi event nên được kích hoạt từ outbox relay nếu cần bảo đảm cập nhật database và công bố sự kiện không bị lệch nhau. Cần cấu hình serializer/deserializer nhất quán ở producer và consumer. Với hợp đồng dùng chung giữa nhiều nhóm, hãy cân nhắc schema format và Schema Registry thay vì để mỗi dịch vụ tự suy luận JSON.
+This snippet illustrates topic and key selection; in real applications, publishing should be triggered from an outbox relay when you need database updates and event publication to stay consistent. Configure matching serializers and deserializers on producer and consumer. For contracts shared across teams, consider formal schema formats and a Schema Registry rather than letting each service infer JSON independently.
 
-Cấu hình producer minh họa trong Spring Boot:
+Illustrative producer configuration in Spring Boot:
 
 ~~~yaml
 spring:
@@ -335,9 +335,9 @@ spring:
         enable.idempotence: true
 ~~~
 
-**acks: all** yêu cầu xác nhận từ các replica đang nằm trong ISR theo cấu hình broker; nó cần đi cùng replication factor và **min.insync.replicas** phù hợp. **enable.idempotence** giúp producer xử lý retry an toàn hơn trong phạm vi bảo đảm của Kafka. Cấu hình này không thay thế outbox.
+**acks: all** requires acknowledgement from in-sync replicas according to broker configuration; it must be paired with an appropriate replication factor and **min.insync.replicas**. **enable.idempotence** helps the producer handle retries more safely within Kafka's guarantees. This setting does not replace an outbox.
 
-Consumer của dịch vụ Fulfillment có thể dùng listener như sau:
+The Fulfillment service consumer can use a listener like this:
 
 ~~~java
 import org.springframework.kafka.annotation.KafkaListener;
@@ -361,119 +361,118 @@ public class OrderPlacedListener {
 }
 ~~~
 
-**handleIdempotently** là nơi áp dụng inbox hoặc cơ chế chống trùng tương đương. Với listener container dùng chế độ xác nhận tự động sau khi listener xử lý thành công, hãy để lỗi được ném ra khi xử lý chưa hoàn tất để error handler thực hiện retry hoặc chuyển DLQ theo cấu hình. Nếu dùng manual acknowledgment, chỉ xác nhận sau khi transaction nghiệp vụ đã commit. Cần kiểm tra **AckMode**, error handler, retry policy và transaction manager trong cấu hình ứng dụng cụ thể; không nên giả định chỉ thêm **@KafkaListener** là đã có bảo đảm xử lý đúng một lần.
+**handleIdempotently** is where the inbox check or equivalent deduplication mechanism lives. With a listener container that commits automatically after successful listener execution, let exceptions propagate when processing does not complete so the error handler performs configured retries or DLQ routing. If using manual acknowledgment, acknowledge only after the business transaction commits. Verify **AckMode**, error handler, retry policy, and transaction manager in your specific application setup; never assume adding **@KafkaListener** alone gives once-only processing.
 
-## 9. Khi nào dùng Kafka Connect và Kafka Streams?
+## 9. When to Use Kafka Connect and Kafka Streams?
 
-Kafka Connect phù hợp để đưa dữ liệu giữa Kafka và hệ thống ngoài bằng connector, ví dụ CDC từ database, đồng bộ sang data warehouse hoặc tích hợp một hệ thống lưu trữ. Connect giảm lượng mã tích hợp phải tự viết, nhưng connector không tự quyết định ý nghĩa nghiệp vụ. Nếu CDC đọc thay đổi bảng **orders**, hãy xác định liệu consumer cần dữ liệu thay đổi thô hay cần integration event như **OrderPlaced**. Khi cần hợp đồng nghiệp vụ, hãy tạo bước chuyển đổi và kiểm soát schema rõ ràng.
+Kafka Connect fits moving data between Kafka and external systems via connectors—such as database CDC, syncing to a data warehouse, or integrating a storage system. Connect reduces custom integration code, though a connector does not determine business meaning on its own. If CDC captures **orders** table changes, decide whether consumers need raw change data or an integration event like **OrderPlaced**. When a business contract is needed, introduce an explicit transformation step and schema governance.
 
-Kafka Streams phù hợp để xử lý luồng record: lọc, biến đổi, nối stream/table, tổng hợp theo key và xây dựng projection. Ví dụ, một projection có thể tổng hợp số đơn đã đặt theo ngày hoặc tạo read model phục vụ truy vấn. Khi join hoặc aggregate, cần hiểu key, partitioning, state store và thời gian của event. Không nên dùng một stream processor để âm thầm chiếm quyền sở hữu quy tắc nghiệp vụ vốn thuộc miền khác.
+Kafka Streams fits stream record processing: filtering, transforming, stream/table joins, key-based aggregations, and building projections. For instance, a projection can aggregate placed orders per day or populate a query read model. When joining or aggregating, understand keys, partitioning, state stores, and event time. Do not let a stream processor quietly usurp business rules owned by another domain.
 
-Hãy chọn công cụ theo trách nhiệm:
+Choose tools by responsibility:
 
-- Connect: tích hợp và di chuyển dữ liệu giữa Kafka với hệ thống ngoài.
-- Streams: biến đổi, kết hợp và tổng hợp dữ liệu streaming.
-- Dịch vụ miền: thực thi quy tắc nghiệp vụ và phát integration event do miền sở hữu.
-- Process manager/Saga: theo dõi một quy trình liên miền có nhiều bước và nhánh kết quả.
+- Connect: integrating and moving data between Kafka and external systems.
+- Streams: transforming, joining, and aggregating streaming data.
+- Domain services: enforcing business rules and emitting domain-owned integration events.
+- Process manager/Saga: tracking multi-step cross-domain workflows with branching outcomes.
 
-## 10. Quan sát và quản trị luồng sự kiện
+## 10. Observing and Governing Event Flows
 
-Một luồng sự kiện chỉ có thể vận hành tốt khi nhóm biết ai sở hữu nó, đang hoạt động ra sao và xử lý lỗi thế nào.
+An event flow is only operable when the team knows who owns it, how it is performing, and how errors are handled.
 
-Với mỗi topic, nên ghi lại:
+For each topic, document:
 
-- Miền và nhóm chịu trách nhiệm.
-- Ý nghĩa từng event type và schema tương ứng.
-- Producer, consumer group đang sử dụng và mục đích sử dụng.
-- Key, partition strategy, retention, replication và chính sách truy cập.
-- Quy trình xử lý retry, DLQ, replay và thay đổi schema.
+- Responsible domain and team.
+- Meaning of each event type and its corresponding schema.
+- Producers, active consumer groups, and their purposes.
+- Key, partition strategy, retention, replication, and access policies.
+- Procedures for retry, DLQ, replay, and schema changes.
 
-Các chỉ số nên theo dõi gồm:
+Metrics to monitor include:
 
-- Consumer lag theo group và partition.
-- Tốc độ ghi/đọc, thông lượng và kích thước record.
-- Thời gian từ **occurredAt** đến lúc consumer xử lý xong.
-- Tỷ lệ lỗi, retry, record vào DLQ và số lần rebalance.
-- Tình trạng broker, replica, ISR và dung lượng đĩa.
+- Consumer lag per group and partition.
+- Read/write rates, throughput, and record sizes.
+- Elapsed time from **occurredAt** until consumer completion.
+- Error rates, retries, DLQ records, and rebalance counts.
+- Broker health, replicas, ISR, and disk utilization.
 
-Đưa **eventId**, **correlationId**, **causationId** và trace context vào log hoặc trace để nối các bước xử lý qua nhiều dịch vụ. Không ghi payload nhạy cảm vào log nếu không có nhu cầu và chính sách bảo vệ phù hợp. Với dữ liệu cá nhân, hãy tối thiểu hóa trường được công bố, xác định thời hạn lưu giữ và giới hạn quyền đọc topic bằng ACL.
+Include **eventId**, **correlationId**, **causationId**, and trace context in logs or traces to connect processing steps across services. Avoid logging sensitive payloads unless necessary and covered by proper safeguards. For personal data, minimize published fields, define retention limits, and restrict topic read permissions with ACLs.
 
-Cảnh báo consumer lag nên dựa trên mức trễ nghiệp vụ có thể chấp nhận, không chỉ một con số cố định cho mọi topic. Một topic cập nhật dashboard có thể chịu trễ vài phút; một topic phục vụ xác nhận thanh toán có thể cần ngưỡng thấp hơn nhiều. Mỗi luồng cần SLO và người chịu trách nhiệm rõ ràng.
+Consumer lag alerts should be grounded in acceptable business delay rather than one fixed threshold for all topics. A dashboard update topic might tolerate several minutes of lag; a payment confirmation topic may require a much tighter threshold. Every stream needs clear SLOs and an accountable owner.
 
-## 11. Ví dụ tổng hợp: thiết kế luồng đặt hàng
+## 11. Capstone Example: Designing an Order Placement Flow
 
-Giả sử yêu cầu là khi khách hàng đặt đơn, hệ thống phải xác nhận thanh toán, giữ chỗ hàng và khởi tạo giao vận. Một thiết kế ban đầu có thể như sau:
+Suppose the requirement is that when a customer places an order, the system must authorize payment, reserve inventory, and initiate shipping. An initial design might look like this:
 
-| Thành phần | Quyết định |
+| Component | Decision |
 |---|---|
-| Chủ sở hữu **OrderPlaced** | Orders |
-| Topic công bố | **sales.order-events.v1** |
+| Owner of **OrderPlaced** | Orders |
+| Published topic | **sales.order-events.v1** |
 | Key | **orderId** |
-| Consumer group | Mỗi dịch vụ một group độc lập |
-| Chủ sở hữu **PaymentAuthorized** | Payments |
-| Chủ sở hữu **StockReserved** | Inventory |
-| Lưu sự kiện | Orders ghi outbox cùng transaction tạo đơn |
-| Chống xử lý trùng | Consumer lưu **eventId** trong inbox với unique constraint |
-| Quy trình nhiều bước | Saga theo dõi kết quả, timeout và hành động bù trừ |
-| Theo dõi | Correlation ID, consumer lag, retry và DLQ |
+| Consumer groups | One independent group per service |
+| Owner of **PaymentAuthorized** | Payments |
+| Owner of **StockReserved** | Inventory |
+| Event persistence | Orders writes to outbox in the same transaction that creates the order |
+| Duplicate protection | Consumers store **eventId** in an inbox with a unique constraint |
+| Multi-step workflow | Saga tracks outcomes, timeouts, and compensating actions |
+| Monitoring | Correlation ID, consumer lag, retries, and DLQ |
 
-Trình tự xử lý:
+Processing sequence:
 
-1. Orders kiểm tra dữ liệu và quy tắc đặt hàng. Trong một transaction, Orders lưu đơn ở trạng thái chờ xử lý và ghi **OrderPlaced** vào outbox.
-2. Outbox relay xuất bản event vào **sales.order-events.v1** với key là **orderId**.
-3. Payments nhận event trong group riêng, xử lý idempotent và thực hiện quy trình thanh toán. Payments công bố **PaymentAuthorized** hoặc **PaymentDeclined**.
-4. Saga nhận kết quả thanh toán. Nếu được chấp thuận, quy trình yêu cầu Inventory giữ chỗ hàng. Nếu bị từ chối, quy trình chuyển đơn sang trạng thái phù hợp và kết thúc hoặc thực hiện bước bù trừ cần thiết.
-5. Inventory công bố **StockReserved** hoặc **StockReservationFailed**. Saga và Orders xử lý kết quả theo quy tắc đã thống nhất.
-6. Khi đủ điều kiện, Shipping nhận thông tin cần thiết và tạo lô giao. Shipping công bố các sự kiện thuộc vòng đời giao hàng.
-7. Các consumer Analytics hoặc Notification đọc cùng luồng bằng consumer group riêng, không ảnh hưởng đến việc phân phối record của Fulfillment hay Shipping.
+1. Orders validates inputs and ordering rules. In a single transaction, Orders saves the order in a pending state and inserts **OrderPlaced** into the outbox.
+2. The outbox relay publishes the event to **sales.order-events.v1** with key **orderId**.
+3. Payments consumes the event in its own group, handles it idempotently, and executes payment processing. Payments publishes **PaymentAuthorized** or **PaymentDeclined**.
+4. The Saga receives the payment outcome. If authorized, the workflow asks Inventory to reserve stock. If declined, it transitions the order to the appropriate status and ends or runs required compensation.
+5. Inventory publishes **StockReserved** or **StockReservationFailed**. The Saga and Orders handle the outcome per agreed rules.
+6. When conditions are met, Shipping receives the required information and creates a shipment. Shipping publishes shipping lifecycle events.
+7. Analytics or Notification consumers read the same stream in their own consumer groups without affecting record delivery to Fulfillment or Shipping.
 
-Thiết kế này cho phép từng miền thay đổi cách lưu trữ và xử lý nội bộ, miễn là vẫn giữ hợp đồng đã công bố. Nó cũng làm rõ các trường hợp phải xử lý: event bị gửi lại, consumer dừng giữa chừng, thanh toán thất bại, giữ chỗ hàng hết hạn và một bước xử lý kéo dài hơn thời gian dự kiến.
+This design lets each domain evolve its internal storage and logic as long as published contracts remain intact. It also makes edge cases explicit: redelivered events, mid-processing consumer crashes, failed payments, expired stock reservations, and steps taking longer than expected.
 
-## 12. Những lỗi thiết kế thường gặp
+## 12. Common Design Mistakes
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Dùng một topic cho mọi loại event của mọi miền | Khó xác định chủ sở hữu, ACL và retention | Tách theo miền hoặc luồng có chính sách vận hành khác nhau |
-| Tạo topic cho từng event nhỏ | Tăng gánh nặng quản trị và cấu hình | Gom các event cùng miền, vòng đời và chính sách |
-| Công bố tên bảng hoặc CRUD event làm hợp đồng nghiệp vụ | Consumer phụ thuộc cấu trúc database | Chuyển thành integration event có ngữ nghĩa rõ |
-| Dùng **customerId** làm key dù cần thứ tự theo đơn | Các event của một đơn có thể không được xử lý theo thứ tự mong muốn | Chọn key theo aggregate cần giữ thứ tự |
-| Mọi consumer dùng chung **group.id** | Các dịch vụ chia nhau record và bỏ lỡ dữ liệu cần nhận | Dùng group riêng cho từng ứng dụng độc lập |
-| Giả định Kafka bảo đảm thứ tự toàn cục | Kết quả sai khi topic có nhiều partition | Thiết kế thứ tự trong phạm vi key/partition |
-| Commit offset trước khi lưu kết quả | Có thể mất xử lý khi ứng dụng gặp lỗi | Commit sau khi xử lý bền vững thành công |
-| Retry vô hạn hoặc không có DLQ | Partition có thể bị chặn và lỗi khó điều tra | Phân loại lỗi, giới hạn retry và theo dõi DLQ |
-| Tin rằng exactly-once bao phủ cả database và HTTP | Tác động bên ngoài vẫn có thể bị lặp hoặc lệch | Dùng outbox/inbox và idempotency tại ranh giới ngoài Kafka |
-| Thay đổi schema không kiểm tra consumer | Consumer cũ có thể ngừng hoạt động | Kiểm tra compatibility và triển khai theo lộ trình |
+| Using one topic for all event types across all domains | Hard to define ownership, ACLs, and retention | Split by domain or stream with distinct operational policies |
+| Creating a topic per tiny event | Increases governance and configuration overhead | Group events sharing domain, lifecycle, and policies |
+| Publishing table names or CRUD events as business contracts | Consumers couple to database structure | Translate into integration events with clear semantics |
+| Using **customerId** as key when per-order order is required | Events of an order may not process in expected order | Choose the key matching the aggregate needing ordering |
+| Sharing one **group.id** across all consumers | Services split records and miss required data | Use a separate group per independent application |
+| Assuming Kafka guarantees global ordering | Incorrect results when a topic has multiple partitions | Design ordering within key/partition boundaries |
+| Committing offsets before saving results | Processing can be lost on application crash | Commit only after durable processing succeeds |
+| Infinite retries or no DLQ | Partitions can block and failures become hard to investigate | Classify errors, bound retries, and monitor DLQs |
+| Believing exactly-once covers databases and HTTP | External side effects can still duplicate or diverge | Use outbox/inbox and idempotency at external boundaries |
+| Changing schemas without checking consumers | Old consumers can break | Run compatibility checks and follow rollout plans |
 
-## 13. Checklist trước khi đưa một luồng vào vận hành
+## 13. Pre-Production Event Flow Checklist
 
-Trước khi tạo topic và triển khai producer/consumer, hãy kiểm tra:
+Before creating topics and deploying producers/consumers, verify:
 
-- [ ] Đã xác định miền sở hữu và ý nghĩa nghiệp vụ của từng event.
-- [ ] Event mô tả sự thật đã xảy ra, không phải command hoặc thông báo CRUD mơ hồ.
-- [ ] Payload chỉ chứa dữ liệu consumer cần và không làm lộ chi tiết nội bộ không cần thiết.
-- [ ] Có **eventId**, loại/phiên bản event, thời điểm xảy ra và thông tin correlation phù hợp.
-- [ ] Schema có quy tắc tương thích và quy trình phát hành phiên bản.
-- [ ] Topic có owner, key, partition, retention, replication và ACL rõ ràng.
-- [ ] Key phản ánh phạm vi cần giữ thứ tự; đã hiểu giới hạn thứ tự của Kafka.
-- [ ] Producer có chiến lược gửi tin tin cậy; dùng outbox khi cần đồng bộ với transaction database.
-- [ ] Consumer có idempotency và chỉ xác nhận offset sau khi xử lý bền vững.
-- [ ] Retry, DLQ, replay và xử lý poison message đã được xác định.
-- [ ] Consumer group độc lập cho từng ứng dụng cần nhận toàn bộ luồng.
-- [ ] Có log/trace, cảnh báo lag, người trực và quy trình khôi phục.
+- [ ] The owning domain and business meaning of each event are defined.
+- [ ] Events describe facts that happened, not commands or vague CRUD notices.
+- [ ] Payloads contain only data consumers need and do not expose unnecessary internals.
+- [ ] Appropriate **eventId**, event type/version, occurrence timestamp, and correlation metadata are present.
+- [ ] Schemas have compatibility rules and a version release process.
+- [ ] Topics have clear owners, keys, partitions, retention, replication, and ACLs.
+- [ ] Keys reflect ordering scope; Kafka's ordering boundaries are understood.
+- [ ] Producers have a reliable delivery strategy; outbox is used when database synchronization is required.
+- [ ] Consumers are idempotent and acknowledge offsets only after durable processing.
+- [ ] Retry, DLQ, replay, and poison-message handling are defined.
+- [ ] Each application needing the full stream has an independent consumer group.
+- [ ] Logging/tracing, lag alerts, on-call ownership, and recovery procedures are in place.
 
-## 14. Bài tập tự kiểm tra
+## 14. Self-Check Exercises
 
-**Bài tập 1:** Một dịch vụ Inventory phát sự kiện **ProductRowUpdated** mỗi khi số lượng tồn thay đổi. Orders cần biết khi nào có thể giữ chỗ hàng. Hãy đề xuất integration event phù hợp hơn, xác định miền sở hữu event và các trường tối thiểu cần công bố.
+**Exercise 1:** An Inventory service emits **ProductRowUpdated** whenever stock quantity changes. Orders needs to know when stock can be reserved. Propose a better integration event, identify the owning domain, and list the minimal fields to publish.
 
-**Gợi ý:** Bắt đầu từ sự thật mà Orders cần biết, chẳng hạn **StockReserved** hoặc **StockReservationFailed**. Inventory vẫn có thể dùng CDC cho mục đích kỹ thuật, nhưng hợp đồng liên miền nên thể hiện kết quả nghiệp vụ.
+**Hint:** Start from the business fact Orders needs to know, such as **StockReserved** or **StockReservationFailed**. Inventory can still use CDC for technical purposes, but cross-domain contracts should express business outcomes.
 
-**Bài tập 2:** Một topic có 12 partition. Fulfillment và Analytics đều cần nhận mọi **OrderPlaced**. Hãy chọn số consumer group và giải thích cách các instance chia tải.
+**Exercise 2:** A topic has 12 partitions. Both Fulfillment and Analytics need to receive every **OrderPlaced**. Choose the number of consumer groups and explain how instances share the workload.
 
-**Gợi ý:** Dùng một group cho Fulfillment và một group cho Analytics. Trong từng group, các instance chia partition; giữa hai group, mỗi group nhận luồng độc lập.
+**Hint:** Use one group for Fulfillment and one group for Analytics. Within each group, instances divide the partitions; between the two groups, each receives the stream independently.
 
-**Bài tập 3:** Consumer đã cập nhật database nhưng bị dừng trước khi offset được commit. Khi khởi động lại, event được gửi lại. Hãy mô tả cách tránh tạo hai lô giao hàng.
+**Exercise 3:** A consumer updated its database but crashed before committing its offset. Upon restart, the event is redelivered. Describe how to avoid creating two shipments.
 
-**Gợi ý:** Dùng **eventId** hoặc một business idempotency key với unique constraint trong transaction cùng cập nhật nghiệp vụ. Nếu việc tạo lô giao gọi hệ thống bên ngoài, cần idempotency key hoặc cơ chế đối soát ở ranh giới đó.
+**Hint:** Use **eventId** or a business idempotency key with a unique constraint inside the same transaction as the business update. If shipment creation calls an external system, enforce an idempotency key or reconciliation mechanism at that boundary.
 
-Thiết kế luồng sự kiện tốt giúp mỗi miền công bố những sự thật mà nó sở hữu, consumer chỉ phụ thuộc vào hợp đồng cần thiết và Kafka đảm nhiệm việc phân phối, lưu giữ, mở rộng theo partition. Khi ranh giới nghiệp vụ, schema, key, consumer group và chiến lược phục hồi được quyết định cùng nhau, hệ thống event streaming sẽ dễ phát triển và vận hành hơn.
-
+Good event flow design ensures each domain publishes the facts it owns, consumers depend only on necessary contracts, and Kafka handles distribution, retention, and partition-based scaling. When business boundaries, schemas, keys, consumer groups, and recovery strategies are decided together, an event-streaming system becomes far easier to evolve and operate.

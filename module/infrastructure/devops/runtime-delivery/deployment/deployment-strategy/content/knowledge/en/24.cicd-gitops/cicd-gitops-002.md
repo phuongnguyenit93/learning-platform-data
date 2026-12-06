@@ -1,131 +1,131 @@
-# Phân biệt pipeline điều phối với bộ điều khiển duy trì trạng thái mong muốn
+# Distinguishing Orchestration Pipelines from Desired-State Reconciliation Controllers
 
-> **Chương:** CI/CD và GitOps  
-> **Học phần:** `DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY` — so sánh Recreate, Rolling Update, Blue-Green và Canary theo downtime, tài nguyên và mức rủi ro; thực hành chuyển lưu lượng, kiểm tra sức khỏe, quan sát bản phát hành, bảo đảm tương thích dữ liệu và rollback trên Kubernetes hoặc cloud.
+> **Chapter:** CI/CD and GitOps  
+> **Module:** `DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY` — compare Recreate, Rolling Update, Blue-Green, and Canary by downtime, resources, and risk level; practice traffic shifting, health checks, release observation, data compatibility assurance, and rollback on Kubernetes or the cloud.
 
-Trong một quy trình phát hành hiện đại, CI/CD pipeline và GitOps controller có thể cùng tham gia triển khai một ứng dụng nhưng đảm nhiệm hai loại công việc khác nhau. Pipeline điều phối một chuỗi bước có điểm bắt đầu và kết thúc: build, test, scan, ký artifact, xin approval, cập nhật cấu hình hoặc gọi một hệ thống khác. GitOps controller chạy liên tục: đọc trạng thái mong muốn từ nguồn khai báo, quan sát trạng thái thực tế trong cluster, so sánh hai bên rồi áp dụng thay đổi để đưa hệ thống về trạng thái mong muốn.
+In a modern release workflow, a CI/CD pipeline and a GitOps controller may both participate in deploying an application, yet they perform two different types of work. A pipeline orchestrates a sequence of steps with a start and an end: build, test, scan, sign artifacts, request approval, update configuration, or invoke another system. A GitOps controller runs continuously: it reads desired state from a declarative source, observes actual state in the cluster, compares both sides, and applies changes to converge the system toward the desired state.
 
-Sự khác biệt cốt lõi nằm ở cơ chế vận hành. Pipeline thường thực hiện một workflow theo sự kiện hoặc lịch chạy. Controller duy trì một vòng lặp reconciliation (đối soát và hội tụ) trong suốt vòng đời workload. Pipeline có thể tạo ra revision mới trong Git; GitOps controller phát hiện revision đó và đồng bộ xuống cluster. Kubernetes controller tiếp tục quản lý các object runtime như Deployment, ReplicaSet và Pod. Các controller chuyên dụng khác có thể điều khiển Canary, Blue-Green hoặc tự động scale.
+The core difference lies in their operating mechanisms. A pipeline typically executes a workflow triggered by events or schedules. A controller maintains a reconciliation loop throughout the workload lifecycle. A pipeline can create a new revision in Git; a GitOps controller detects that revision and syncs it to the cluster. Kubernetes controllers continue managing runtime objects such as Deployments, ReplicaSets, and Pods. Other specialized controllers can manage Canary, Blue-Green, or autoscaling.
 
-Không phải mọi tổ chức đều cần tách hai hệ thống. Một pipeline có thể trực tiếp deploy bằng Helm hoặc `kubectl`; một nền tảng GitOps có thể tự động hóa promotion. Điều quan trọng là xác định rõ ai sở hữu desired state, ai được phép sửa live state, cơ chế retry/rollback nằm ở đâu và cách ngăn hai bộ điều khiển ghi đè lẫn nhau.
+Not every organization needs to split these two systems. A pipeline can deploy directly using Helm or `kubectl`; a GitOps platform can automate promotions. What matters is clearly defining who owns desired state, who is permitted to modify live state, where retry/rollback mechanisms live, and how to prevent two controllers from overwriting each other.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân biệt CI, CD pipeline, GitOps controller và Kubernetes workload controller.
-- Giải thích desired state, live state và vòng lặp reconciliation.
-- Phân biệt push-based deployment với pull-based GitOps.
-- Thiết kế source of truth và quyền sở hữu field/resource để tránh controller conflict.
-- Kết hợp pipeline build artifact với GitOps promotion theo environment.
-- Quản lý drift, sync failure, retry, health check và progressive delivery.
-- Rollback bằng cách sửa desired state có kiểm soát và hiểu giới hạn của Git revert.
-- Bảo vệ Git repository, cluster credentials, secret và audit trail.
-- Diễn tập CI/CD + GitOps trên Kubernetes hoặc cloud.
+- Distinguish CI, CD pipelines, GitOps controllers, and Kubernetes workload controllers.
+- Explain desired state, live state, and the reconciliation loop.
+- Differentiate push-based deployment from pull-based GitOps.
+- Design a source of truth and field/resource ownership to avoid controller conflicts.
+- Combine artifact-building pipelines with environment-based GitOps promotions.
+- Manage drift, sync failures, retries, health checks, and progressive delivery.
+- Roll back by modifying desired state in a controlled manner and understand the limits of Git revert.
+- Protect Git repositories, cluster credentials, secrets, and audit trails.
+- Rehearse CI/CD + GitOps on Kubernetes or the cloud.
 
-## 1. Pipeline điều phối và controller duy trì trạng thái khác nhau thế nào?
+## 1. How Do Orchestration Pipelines and State-Maintaining Controllers Differ?
 
-### 1.1. CI/CD pipeline là workflow có trình tự
+### 1.1. A CI/CD Pipeline Is a Sequential Workflow
 
-Pipeline thường được kích hoạt bởi commit, pull request, tag, lịch chạy hoặc thao tác được phê duyệt. Nó thực hiện một chuỗi bước được định nghĩa trước, ví dụ:
+A pipeline is typically triggered by a commit, pull request, tag, schedule, or approved action. It executes a predefined sequence of steps, for example:
 
-1. Checkout source code.
+1. Check out source code.
 2. Build binary/container image.
-3. Chạy unit, integration và contract test.
-4. Scan dependency, image và policy.
-5. Ký artifact và tạo provenance.
-6. Publish artifact vào registry.
-7. Tạo pull request cập nhật image digest trong environment repository.
-8. Chờ review/approval.
-9. Gửi thông báo hoặc gọi bước post-deploy verification.
+3. Run unit, integration, and contract tests.
+4. Scan dependencies, images, and policies.
+5. Sign artifacts and generate provenance.
+6. Publish artifacts to a registry.
+7. Open a pull request updating the image digest in the environment repository.
+8. Wait for review/approval.
+9. Send notifications or invoke post-deploy verification steps.
 
-Pipeline có thể giữ trạng thái workflow: bước nào thành công, bước nào thất bại, approval nào đang chờ, retry nào đã chạy. Khi workflow kết thúc, pipeline thường dừng. Nếu ai đó sửa một Deployment trực tiếp sau đó, pipeline không nhất thiết phát hiện hoặc sửa lại trừ khi có một workflow khác chạy.
+A pipeline can maintain workflow state: which step succeeded, which failed, which approval is pending, and which retries ran. When the workflow finishes, the pipeline usually stops. If someone edits a Deployment directly afterward, the pipeline does not necessarily detect or revert it unless another workflow runs.
 
-### 1.2. Controller duy trì desired state bằng reconciliation loop
+### 1.2. A Controller Maintains Desired State via a Reconciliation Loop
 
-Controller liên tục quan sát một hoặc nhiều nguồn trạng thái. Với GitOps controller, nguồn desired state thường là Git repository, Helm chart hoặc artifact khai báo khác. Controller so sánh nội dung mong muốn với object trong cluster rồi áp dụng thay đổi.
+A controller continuously observes one or more sources of state. For a GitOps controller, the desired-state source is usually a Git repository, Helm chart, or other declarative artifact. The controller compares the desired content with cluster objects and then applies changes.
 
-Vòng lặp khái niệm:
+Conceptual loop:
 
-1. Đọc revision mong muốn từ source of truth.
-2. Render manifests/chart/kustomize overlays.
-3. Đọc live state từ Kubernetes API.
-4. Tính diff giữa desired state và live state theo ownership policy.
-5. Apply thay đổi được phép.
-6. Theo dõi health/sync status và chờ controller con hội tụ.
-7. Lặp lại khi có commit mới, live drift hoặc retry event.
+1. Read the desired revision from the source of truth.
+2. Render manifests/charts/Kustomize overlays.
+3. Read live state from the Kubernetes API.
+4. Compute the diff between desired state and live state according to ownership policy.
+5. Apply permitted changes.
+6. Monitor health/sync status and wait for child controllers to converge.
+7. Repeat upon new commits, live drift, or retry events.
 
-Nếu một người sửa replicas trực tiếp bằng `kubectl scale` trong khi Git vẫn khai báo replicas cũ, GitOps controller có thể đưa replicas trở lại giá trị trong Git. Đây là hành vi tự sửa drift, không phải pipeline chạy lại.
+If someone modifies replicas directly via `kubectl scale` while Git still declares the old replica count, the GitOps controller can return replicas to the value in Git. This is drift self-healing behavior, not a pipeline re-running.
 
-### 1.3. Kubernetes cũng có controller riêng
+### 1.3. Kubernetes Also Has Its Own Controllers
 
-GitOps controller không trực tiếp tạo mọi Pod theo cách thủ công. Nó thường apply một object mong muốn như Deployment. Deployment controller quan sát Deployment và ReplicaSet; ReplicaSet controller duy trì số Pod; scheduler chọn node; kubelet chạy container và health probe.
+A GitOps controller does not manually create every Pod directly. It typically applies a desired object such as a Deployment. The Deployment controller watches Deployments and ReplicaSets; the ReplicaSet controller maintains the Pod count; the scheduler picks nodes; kubelet runs containers and health probes.
 
-Các controller khác có thể quản lý HPA, Ingress, Certificate, Rollout hoặc custom resource. Vì vậy, một cluster có nhiều vòng lặp reconciliation lồng nhau. Cần hiểu object nào do controller nào sở hữu.
+Other controllers may manage HPAs, Ingresses, Certificates, Rollouts, or custom resources. Therefore, a cluster has multiple nested reconciliation loops. It is necessary to understand which object is owned by which controller.
 
-### 1.4. Bảng so sánh
+### 1.4. Comparison Table
 
-| Tiêu chí | CI/CD pipeline | GitOps controller | Kubernetes workload controller |
+| Criterion | CI/CD Pipeline | GitOps Controller | Kubernetes Workload Controller |
 |---|---|---|---|
-| Cách chạy | Workflow theo sự kiện/lịch/thao tác | Liên tục hoặc theo chu kỳ/event reconciliation | Liên tục dựa trên object trong API |
-| Mục tiêu | Hoàn thành chuỗi build/test/approval/deploy | Giữ live state hội tụ với desired state trong source | Duy trì trạng thái workload như replica, Pod và rollout |
-| Nguồn đầu vào | Source, pipeline config, artifact, approval | Git/chart/manifest và live cluster | Kubernetes API objects và trạng thái cluster |
-| Hành động điển hình | Build, test, scan, ký, publish, mở PR, gọi API | Render, diff, apply, detect drift, retry sync | Tạo ReplicaSet/Pod, thay thế Pod, duy trì replica |
-| Khi workflow kết thúc | Thường kết thúc và lưu kết quả | Tiếp tục theo dõi desired/live state | Tiếp tục chạy khi controller hoạt động |
-| Drift ngoài pipeline | Không tự phát hiện nếu không có bước riêng | Có thể phát hiện và reconcile | Reconcile theo spec của object mà nó quản lý |
-| Quyền truy cập | Runner thường cần quyền build/publish và có thể cần quyền deploy | Controller cần đọc source và quyền apply resource trong cluster | Controller dùng quyền Kubernetes API được cấp |
-| Ví dụ | GitHub Actions, GitLab CI, Jenkins, Azure Pipelines | Argo CD, Flux | Deployment controller, ReplicaSet controller, HPA controller |
+| Execution style | Event/schedule/action-driven workflow | Continuous or periodic/event reconciliation | Continuous based on API objects |
+| Goal | Complete a build/test/approval/deploy sequence | Keep live state converged with desired state in source | Maintain workload state such as replicas, Pods, and rollouts |
+| Input sources | Source, pipeline config, artifacts, approvals | Git/charts/manifests and live cluster | Kubernetes API objects and cluster state |
+| Typical actions | Build, test, scan, sign, publish, open PR, call API | Render, diff, apply, detect drift, retry sync | Create ReplicaSets/Pods, replace Pods, maintain replicas |
+| When workflow finishes | Usually terminates and stores results | Continues watching desired/live state | Continues running while controller is active |
+| Out-of-pipeline drift | Not automatically detected without a separate step | Can detect and reconcile | Reconciles per the spec of the object it manages |
+| Access permissions | Runners usually need build/publish rights and possibly deploy rights | Controller needs source read access and cluster apply rights | Controller uses granted Kubernetes API permissions |
+| Examples | GitHub Actions, GitLab CI, Jenkins, Azure Pipelines | Argo CD, Flux | Deployment controller, ReplicaSet controller, HPA controller |
 
-Tên công cụ chỉ là ví dụ. Một sản phẩm có thể cung cấp cả pipeline lẫn controller, nhưng vai trò logic vẫn cần phân biệt.
+Tool names are examples only. A single product may provide both pipelines and controllers, yet their logical roles still need to be distinguished.
 
-## 2. Desired state, live state và source of truth
+## 2. Desired State, Live State, and Source of Truth
 
-### 2.1. Desired state
+### 2.1. Desired State
 
-Desired state mô tả trạng thái hệ thống cần đạt. Trong Kubernetes, nó có thể gồm:
+Desired state describes the state the system should reach. In Kubernetes, it can include:
 
-- Deployment cần có bao nhiêu replica.
-- Container image digest nào được chạy.
-- ConfigMap/Secret reference nào được mount.
-- Service/Ingress route tới workload nào.
-- Resource request/limit và probe.
-- HPA, NetworkPolicy, ServiceAccount và các policy liên quan.
+- How many replicas a Deployment should have.
+- Which container image digest is run.
+- Which ConfigMap/Secret references are mounted.
+- Which workload a Service/Ingress routes to.
+- Resource requests/limits and probes.
+- HPAs, NetworkPolicies, ServiceAccounts, and related policies.
 
-Trong GitOps, desired state thường được lưu bằng manifest declarative, Helm values hoặc Kustomize overlay trong Git. Commit/revision xác định phiên bản khai báo đã được review.
+In GitOps, desired state is typically stored as declarative manifests, Helm values, or Kustomize overlays in Git. A commit/revision identifies the reviewed declarative version.
 
-### 2.2. Live state
+### 2.2. Live State
 
-Live state là trạng thái hiện có trong cluster hoặc cloud:
+Live state is the state currently existing in the cluster or cloud:
 
-- Deployment đang có spec nào.
-- ReplicaSet/Pod thực tế đang chạy image nào.
-- Pod nào Ready, Pending, CrashLoop hoặc Terminating.
-- Ingress/LB đang route tới endpoint nào.
-- Config/secret reference hiện tại.
-- Replica count thực tế, event và condition của resource.
+- Which spec a Deployment currently has.
+- Which image ReplicaSets/Pods are actually running.
+- Which Pods are Ready, Pending, CrashLoop, or Terminating.
+- Which endpoints Ingress/LB currently route to.
+- Current config/secret references.
+- Actual replica count, resource events, and conditions.
 
-Live state có thể khác desired state vì rollout chưa xong, controller đang retry, người vận hành sửa tay, autoscaler thay đổi replica hoặc một admission webhook mutate object.
+Live state can differ from desired state because a rollout has not finished, a controller is retrying, an operator edited resources manually, an autoscaler changed replicas, or an admission webhook mutated an object.
 
-### 2.3. Source of truth
+### 2.3. Source of Truth
 
-Source of truth là nơi được tổ chức công nhận để xác định desired state. Với GitOps, đó thường là repository branch/tag được bảo vệ hoặc một release artifact khai báo bất biến.
+The source of truth is the place recognized by the organization to define desired state. In GitOps, this is usually a protected repository branch/tag or an immutable declarative release artifact.
 
-Không nên có hai nguồn cùng tuyên bố là nguồn chuẩn cho cùng một field. Ví dụ:
+Two sources should not both claim authority over the same field. For example:
 
-- Git khai báo `replicas: 4`.
-- Một script pipeline chạy `kubectl scale --replicas=6`.
-- GitOps controller lại đưa về 4.
-- HPA cũng điều chỉnh replica theo CPU.
+- Git declares `replicas: 4`.
+- A pipeline script runs `kubectl scale --replicas=6`.
+- The GitOps controller sets it back to 4.
+- HPA also adjusts replicas based on CPU.
 
-Đây là xung đột ownership nếu chưa thiết kế rõ. Có thể để HPA sở hữu `spec.replicas` trong runtime, còn Git khai báo min/max và target utilization. Cần cấu hình diff/ignore/field ownership phù hợp với controller đang dùng.
+This is an ownership conflict if not clearly designed. You can let HPA own `spec.replicas` at runtime while Git declares min/max and target utilization. Configure diff/ignore/field ownership rules appropriate to the controller in use.
 
-### 2.4. Desired state không phải snapshot của mọi runtime value
+### 2.4. Desired State Is Not a Snapshot of Every Runtime Value
 
-Một số giá trị runtime được sinh tự động: Pod IP, status, resourceVersion, timestamp, node assignment hoặc replica do HPA điều khiển. Không đưa những giá trị này vào Git như desired state nếu chúng thuộc quyền quản lý của cluster controller.
+Some runtime values are auto-generated: Pod IPs, status, resourceVersion, timestamps, node assignments, or replicas controlled by HPA. Do not put these values into Git as desired state if they are managed by cluster controllers.
 
-Git nên lưu cấu hình declarative có ý nghĩa và ổn định. Controller theo dõi status/observed state để đánh giá hội tụ.
+Git should store meaningful and stable declarative configuration. Controllers observe status/observed state to evaluate convergence.
 
-## 3. Vòng lặp reconciliation
+## 3. The Reconciliation Loop
 
-### 3.1. Sơ đồ tổng quát
+### 3.1. Overview Diagram
 
 ```mermaid
 flowchart TD
@@ -145,47 +145,47 @@ flowchart TD
     H --> D
 ```
 
-Sơ đồ mô tả một vòng lặp đơn giản. Thực tế controller có thể dùng event queue, watch API, polling, retry backoff và cache. Reconciliation thường là eventual consistency: desired state không nhất thiết xuất hiện ngay lập tức trong live state.
+The diagram depicts a simplified loop. In practice, controllers may use event queues, watch APIs, polling, retry backoff, and caches. Reconciliation is typically eventual consistency: desired state does not necessarily appear instantaneously in live state.
 
 ### 3.2. Idempotency
 
-Một reconcile operation nên idempotent: chạy nhiều lần với cùng desired state không tạo thêm side effect ngoài ý muốn. Apply một Deployment spec giống nhau nhiều lần không nên tạo thêm Deployment khác hoặc lặp migration dữ liệu.
+A reconcile operation should be idempotent: running it multiple times with the same desired state does not produce unintended additional side effects. Applying the same Deployment spec repeatedly should not create additional Deployments or repeat data migrations.
 
-Đừng đặt một tác vụ destructive như `DROP TABLE` trong hook được gọi lại mỗi lần reconcile nếu không có cơ chế one-shot/idempotency. Controller có thể retry sau timeout dù thao tác trước đó đã thực hiện một phần.
+Do not place a destructive task like `DROP TABLE` inside a hook invoked on every reconciliation without a one-shot/idempotency mechanism. A controller may retry after a timeout even if the previous operation partially succeeded.
 
-### 3.3. Retry và eventual convergence
+### 3.3. Retries and Eventual Convergence
 
-Nếu cluster API tạm thời unavailable, controller có thể retry. Nếu registry hoặc Git không truy cập được, controller có thể giữ live state hiện tại và báo source error. Nếu manifest sai schema, reconcile có thể fail lặp lại cho tới khi commit được sửa.
+If the cluster API is temporarily unavailable, the controller can retry. If the registry or Git is unreachable, the controller can preserve current live state and report a source error. If a manifest fails schema validation, reconciliation may fail repeatedly until the commit is fixed.
 
-Retry không có nghĩa mọi lỗi tự hết. Cần phân loại:
+Retrying does not mean every error resolves on its own. Classify errors:
 
-- Transient: network timeout, API throttling, registry tạm unavailable.
-- Configuration error: YAML/schema sai, resource reference không tồn tại.
-- Authorization error: controller không có quyền apply resource.
-- Health failure: resource đã apply nhưng workload không Ready.
-- Conflict: field bị nhiều controller hoặc actor cùng quản lý.
+- Transient: network timeouts, API throttling, temporary registry unavailability.
+- Configuration errors: invalid YAML/schema, nonexistent resource references.
+- Authorization errors: controller lacks permission to apply resources.
+- Health failures: resource applied, but workload is not Ready.
+- Conflicts: field managed by multiple controllers or actors simultaneously.
 
-Mỗi loại cần message, alert và runbook phù hợp.
+Each category needs appropriate messages, alerts, and runbooks.
 
-### 3.4. Reconcile status khác application health
+### 3.4. Reconcile Status Differs from Application Health
 
-`Synced` có thể chỉ có nghĩa live spec khớp desired spec; nó không tự chứng minh user request thành công. Deployment có thể được apply thành công nhưng Pod CrashLoop. Ngược lại, một service có thể đang phục vụ traffic trong lúc controller tạm thời mất kết nối Git.
+`Synced` may only mean that the live spec matches the desired spec; it does not automatically prove user requests succeed. A Deployment can be applied successfully while Pods CrashLoop. Conversely, a service may be serving traffic while the controller temporarily loses Git connectivity.
 
-Theo dõi riêng:
+Monitor separately:
 
 - Source fetch/render status.
 - Sync/reconcile status.
 - Kubernetes resource health.
-- Application SLI/SLO và business outcome.
+- Application SLI/SLO and business outcomes.
 - Release promotion status.
 
-Không dùng một badge `Healthy` hoặc `Synced` thay cho toàn bộ các lớp kiểm tra.
+Do not use a single `Healthy` or `Synced` badge as a substitute for all verification layers.
 
-## 4. Push-based pipeline và pull-based GitOps
+## 4. Push-Based Pipelines vs. Pull-Based GitOps
 
-### 4.1. Push-based deployment
+### 4.1. Push-Based Deployment
 
-Trong mô hình push, pipeline runner có quyền truy cập cluster hoặc cloud API và trực tiếp apply release:
+In the push model, a pipeline runner has access to the cluster or cloud API and directly applies the release:
 
 ```mermaid
 flowchart LR
@@ -196,23 +196,23 @@ flowchart LR
     E --> F[Workload controllers]
 ```
 
-Ưu điểm:
+Advantages:
 
-- Luồng build và deploy nằm trong một workflow dễ nhìn.
-- Có thể triển khai đơn giản cho môi trường nhỏ.
-- Pipeline có thể truyền kết quả test/approval trực tiếp vào deploy step.
+- Build and deploy flows reside in one easy-to-follow workflow.
+- Can be simple to set up for small environments.
+- The pipeline can pass test/approval results directly into the deploy step.
 
-Điểm cần quản lý:
+Points to manage:
 
-- Runner cần credential có quyền ghi vào cluster.
-- Credential production xuất hiện trong execution context của CI.
-- Runner network cần truy cập control plane.
-- Pipeline kết thúc thì không tự tiếp tục sửa drift trừ khi có workflow khác.
-- Nếu có nhiều pipeline cùng deploy một resource, dễ race hoặc ghi đè.
+- The runner requires credentials with cluster write permissions.
+- Production credentials exist inside the CI execution context.
+- Runner networking must reach the control plane.
+- Once the pipeline finishes, it does not continuously correct drift unless another workflow runs.
+- If multiple pipelines deploy the same resource concurrently, races or overwrites easily occur.
 
-### 4.2. Pull-based GitOps
+### 4.2. Pull-Based GitOps
 
-Trong mô hình pull, controller chạy gần cluster, chủ động đọc desired state từ repository/registry rồi apply vào cluster:
+In the pull model, a controller runs near the cluster, actively pulls desired state from a repository/registry, and applies it to the cluster:
 
 ```mermaid
 flowchart LR
@@ -224,80 +224,80 @@ flowchart LR
     F --> G[Kubernetes controllers]
 ```
 
-Ưu điểm:
+Advantages:
 
-- CI runner không nhất thiết cần quyền ghi trực tiếp vào production cluster.
-- Controller có thể chạy trong network nội bộ và chỉ cần quyền đọc Git cùng quyền apply trong cluster.
-- Desired state có lịch sử review/diff trong Git.
-- Drift có thể được phát hiện và sửa liên tục.
-- Có thể quản lý nhiều cluster bằng cấu trúc repository/target có kiểm soát.
+- CI runners do not necessarily need direct write access to production clusters.
+- The controller can run inside internal networks and only needs Git read access plus cluster apply permissions.
+- Desired state has a review/diff history in Git.
+- Drift can be detected and corrected continuously.
+- Multiple clusters can be managed using a controlled repository/target structure.
 
-Điểm cần quản lý:
+Points to manage:
 
-- Cần vận hành controller, source connectivity và quyền truy cập Git.
-- Thay đổi có thể hội tụ trễ theo polling/event/retry.
-- Một commit sai có thể liên tục được controller áp dụng cho tới khi sửa desired state.
-- Cần thiết kế bootstrap, repository layout, promotion và rollback.
-- Controller có quyền cluster vẫn là thành phần có đặc quyền cao và cần hardening.
+- Requires operating the controller, source connectivity, and Git access permissions.
+- Changes may converge with latency due to polling/events/retries.
+- A bad commit can be continuously applied by the controller until desired state is fixed.
+- Requires designing bootstrap, repository layout, promotion, and rollback.
+- A controller with cluster permissions remains a high-privilege component and requires hardening.
 
-### 4.3. Pull không có nghĩa controller tự chọn release
+### 4.3. Pull Does Not Mean the Controller Chooses Releases on Its Own
 
-GitOps controller thường áp dụng revision đã được khai báo trong source. CI hoặc release automation vẫn có thể quyết định artifact digest nào được promote, tạo PR và chờ approval. Controller không thay thế trách nhiệm kiểm thử, ký artifact hoặc xác nhận release phù hợp.
+A GitOps controller typically applies the revision declared in source. CI or release automation can still decide which artifact digest is promoted, open PRs, and wait for approvals. The controller does not replace responsibility for testing, artifact signing, or confirming release suitability.
 
-### 4.4. Hybrid model
+### 4.4. Hybrid Model
 
-Mô hình phổ biến là:
+A common pattern is:
 
-- CI build/test/scan/sign và publish image.
-- Release pipeline cập nhật image digest trong environment repository qua PR.
-- Reviewer hoặc policy gate phê duyệt PR.
-- GitOps controller đọc commit đã merge và sync vào cluster.
-- Kubernetes controllers triển khai workload.
-- Monitoring/quality gate đánh giá kết quả và có thể yêu cầu tạo PR rollback.
+- CI builds/tests/scans/signs and publishes the image.
+- The release pipeline updates the image digest in the environment repository via a PR.
+- Reviewers or policy gates approve the PR.
+- The GitOps controller reads the merged commit and syncs it to the cluster.
+- Kubernetes controllers deploy the workload.
+- Monitoring/quality gates evaluate results and can trigger a rollback PR.
 
-Pipeline điều phối thay đổi desired state; GitOps controller duy trì desired state trong cluster. Mỗi thành phần có nhiệm vụ và quyền riêng.
+The pipeline orchestrates desired-state changes; the GitOps controller maintains desired state in the cluster. Each component has its own responsibilities and permissions.
 
-## 5. Ranh giới trách nhiệm giữa các controller
+## 5. Responsibility Boundaries Between Controllers
 
-### 5.1. GitOps controller quản lý resource khai báo
+### 5.1. GitOps Controller Manages Declarative Resources
 
-GitOps controller có thể quản lý Deployment, Service, ConfigMap, Ingress, HPA và custom resources theo source. Nó apply desired spec và quan sát sync/health.
+A GitOps controller can manage Deployments, Services, ConfigMaps, Ingresses, HPAs, and custom resources per source. It applies the desired spec and monitors sync/health.
 
-### 5.2. Deployment controller quản lý rollout cơ bản
+### 5.2. Deployment Controller Manages Basic Rollouts
 
-Khi Deployment spec thay đổi image hoặc Pod template, Deployment controller tạo ReplicaSet mới và điều chỉnh replica theo strategy. ReplicaSet controller duy trì số Pod mong muốn. Kubelet và runtime thực thi container.
+When a Deployment spec changes its image or Pod template, the Deployment controller creates a new ReplicaSet and adjusts replicas per strategy. The ReplicaSet controller maintains the desired number of Pods. Kubelet and the runtime execute containers.
 
-### 5.3. Progressive delivery controller quản lý traffic/rollout nâng cao
+### 5.3. Progressive Delivery Controller Manages Advanced Traffic/Rollouts
 
-Rolling Update cơ bản được Kubernetes Deployment hỗ trợ. Canary/Blue-Green có thể cần controller hoặc platform hỗ trợ thêm để điều phối traffic, analysis và promotion, ví dụ Argo Rollouts hoặc Flagger cùng ingress/service mesh phù hợp.
+Basic Rolling Updates are supported by Kubernetes Deployments. Canary/Blue-Green may require additional controllers or platform support to orchestrate traffic, analysis, and promotion—such as Argo Rollouts or Flagger paired with an appropriate ingress/service mesh.
 
-GitOps controller có thể apply một custom resource `Rollout` hoặc `Canary`; controller chuyên dụng mới thực hiện các bước progressive delivery. Không giả định việc sync manifest đồng nghĩa traffic đã được chuyển.
+A GitOps controller can apply a `Rollout` or `Canary` custom resource; the specialized controller actually executes the progressive delivery steps. Do not assume syncing a manifest means traffic has already shifted.
 
-### 5.4. HPA và autoscaling controller
+### 5.4. HPA and Autoscaling Controllers
 
-HPA điều chỉnh replica theo metric. Nếu GitOps liên tục ghi đè `spec.replicas` trong khi HPA sở hữu field đó, hai controller có thể tạo dao động. Cấu hình ownership/ignore differences đúng theo công cụ và khai báo min/max trong HPA.
+HPA adjusts replicas based on metrics. If GitOps continuously overwrites `spec.replicas` while HPA owns that field, the two controllers can cause oscillation. Configure ownership/ignore-differences properly for the tooling used and declare min/max in HPA.
 
-### 5.5. Bảng ownership
+### 5.5. Ownership Table
 
-| Resource/field | Owner thường gặp | Vai trò của GitOps |
+| Resource/Field | Typical Owner | Role of GitOps |
 |---|---|---|
-| Deployment Pod template/image | GitOps desired state | Apply revision đã review |
-| Deployment rollout status | Deployment controller | Quan sát status, không tự ghi status |
-| ReplicaSet/Pod lifecycle | Kubernetes controllers | Thường không khai báo trực tiếp từng Pod |
-| `spec.replicas` khi có HPA | HPA/runtime scaling policy | Không tranh quyền ghi field nếu HPA quản lý |
-| Ingress/Service desired routing | GitOps hoặc traffic controller tùy thiết kế | Quản lý policy hoặc resource nền |
-| Canary weight/analysis step | Progressive delivery controller | Apply Rollout/Canary spec và theo dõi |
-| Secret value | Secret manager/external secret controller | Quản lý reference/policy, không commit value |
-| ConfigMap revision | GitOps/config source | Apply immutable revision đã pin |
-| Live status/conditions | Controller tương ứng | Read/observe |
+| Deployment Pod template/image | GitOps desired state | Apply reviewed revision |
+| Deployment rollout status | Deployment controller | Observe status, do not write status directly |
+| ReplicaSet/Pod lifecycle | Kubernetes controllers | Usually do not declare individual Pods directly |
+| `spec.replicas` when HPA is present | HPA/runtime scaling policy | Do not contend for field write access if HPA manages it |
+| Ingress/Service desired routing | GitOps or traffic controller depending on design | Manage policies or base resources |
+| Canary weight/analysis steps | Progressive delivery controller | Apply Rollout/Canary spec and monitor |
+| Secret values | Secret manager/external secret controller | Manage references/policies, do not commit values |
+| ConfigMap revision | GitOps/config source | Apply pinned immutable revision |
+| Live status/conditions | Respective controller | Read/observe |
 
-Ownership phải được ghi rõ trong architecture/runbook. Một field chỉ nên có một nguồn quản lý có thẩm quyền tại một thời điểm.
+Ownership must be documented clearly in architecture/runbooks. A field should have only one authoritative management source at a time.
 
-## 6. Thiết kế Git repository cho GitOps
+## 6. Designing Git Repositories for GitOps
 
-### 6.1. Cấu trúc repository theo ứng dụng và môi trường
+### 6.1. Repository Structure by Application and Environment
 
-Một cách tổ chức thường gặp:
+A common organization:
 
 ```text
 platform-config/
@@ -323,15 +323,15 @@ platform-config/
       apps.yaml
 ```
 
-Có thể dùng một repository cho platform và application config hoặc tách repo theo trust boundary, team và quyền truy cập. Không có layout duy nhất đúng cho mọi tổ chức.
+You can use a single repository for platform and application configs or split repos by trust boundary, team, and access permissions. There is no single layout that fits every organization.
 
-### 6.2. Base và overlay
+### 6.2. Base and Overlays
 
-Base chứa cấu hình chung. Overlay chứa khác biệt có chủ đích theo environment/cluster như replica, resource limits, domain, policy và secret reference. Tránh copy toàn bộ manifest giữa môi trường vì dễ tạo drift.
+Base contains shared configuration. Overlays contain intentional per-environment/cluster differences such as replicas, resource limits, domains, policies, and secret references. Avoid copying entire manifests across environments because that easily introduces drift.
 
-### 6.3. Pin artifact bằng digest
+### 6.3. Pin Artifacts by Digest
 
-Trong desired state, ưu tiên image digest:
+In desired state, prefer image digests:
 
 ```yaml
 apiVersion: apps/v1
@@ -356,127 +356,127 @@ spec:
               containerPort: 8080
 ```
 
-Digest placeholder cần được thay bằng digest thực từ registry. Mutable tag có thể trỏ tới image khác sau khi commit; controller có thể thấy spec không đổi dù nội dung artifact đã thay đổi. Pin digest giúp release có thể tái lập.
+The digest placeholder must be replaced with the actual digest from the registry. Mutable tags can point to a different image after a commit; the controller might see no spec change even though the artifact content changed. Pinning digests makes releases reproducible.
 
-### 6.4. Promotion giữa môi trường
+### 6.4. Promotion Across Environments
 
-Một luồng promotion có kiểm soát:
+A controlled promotion flow:
 
-1. CI build artifact một lần và publish digest.
-2. Dev environment repository cập nhật digest.
-3. Test và health gate chạy trên dev.
-4. Pipeline mở PR promote cùng digest sang staging.
-5. Sau staging validation/approval, mở PR sang production.
-6. GitOps controller sync commit production.
-7. Quan sát rollout và business SLI.
+1. CI builds the artifact once and publishes the digest.
+2. Dev environment repository updates the digest.
+3. Tests and health gates run on dev.
+4. The pipeline opens a PR promoting the same digest to staging.
+5. After staging validation/approval, open a PR to production.
+6. The GitOps controller syncs the production commit.
+7. Observe the rollout and business SLIs.
 
-Không rebuild artifact khác nhau cho từng môi trường nếu không có lý do được kiểm soát. Cấu hình environment-specific có thể khác nhưng phải được version hóa và review.
+Do not rebuild different artifacts for each environment without a controlled reason. Environment-specific configs may differ but must be versioned and reviewed.
 
-### 6.5. Branch promotion và commit promotion
+### 6.5. Branch Promotion vs. Commit Promotion
 
-Có thể dùng branch riêng cho từng environment hoặc một branch chính với folder overlay. Chọn mô hình sao cho:
+You can use separate branches per environment or one main branch with overlay folders. Choose a model so that:
 
-- Có diff rõ ràng giữa environment.
-- Không thể promote nhầm digest hoặc config.
-- Approval và protection rule gắn đúng environment.
-- Có lịch sử commit để rollback.
-- Controller theo dõi đúng branch/path/revision.
+- There are clear diffs between environments.
+- The wrong digest or config cannot be accidentally promoted.
+- Approvals and protection rules bind to the right environment.
+- Commit history exists for rollbacks.
+- The controller watches the right branch/path/revision.
 
-Không dùng force-push hoặc sửa lịch sử đã được deploy nếu cần audit và reproducibility. Ưu tiên commit revert hoặc commit sửa mới.
+Do not force-push or rewrite deployed history when auditability and reproducibility are needed. Prefer revert commits or new fix commits.
 
-## 7. GitOps sync, drift detection và self-heal
+## 7. GitOps Sync, Drift Detection, and Self-Heal
 
-### 7.1. Drift là gì?
+### 7.1. What Is Drift?
 
-Drift xảy ra khi live state khác desired state. Ví dụ:
+Drift occurs when live state differs from desired state. For example:
 
-- Người vận hành sửa replicas hoặc image trực tiếp trong cluster.
-- Một pipeline khác apply manifest khác.
-- Admission webhook mutate field.
-- HPA thay replica count.
-- Một operator cập nhật status hoặc field thuộc quyền của nó.
-- Secret/config controller cập nhật resource từ external provider.
+- An operator edits replicas or images directly in the cluster.
+- Another pipeline applies a different manifest.
+- An admission webhook mutates a field.
+- HPA changes the replica count.
+- An operator updates status or a field it owns.
+- A secret/config controller updates a resource from an external provider.
 
-Không phải mọi diff đều là lỗi. Phải phân biệt drift ngoài ý muốn với runtime field được controller khác quản lý.
+Not every diff is an error. Unintended drift must be distinguished from runtime fields managed by other controllers.
 
-### 7.2. Self-heal
+### 7.2. Self-Heal
 
-Nếu policy bật self-heal, GitOps controller có thể tự apply desired state khi phát hiện drift. Điều này giúp khôi phục cấu hình chuẩn, nhưng có thể ghi đè thao tác khẩn cấp hoặc thay đổi do controller khác tạo ra nếu ownership chưa rõ.
+If policy enables self-heal, the GitOps controller can automatically apply desired state upon detecting drift. This restores standard configuration, but can overwrite emergency actions or changes made by other controllers if ownership is unclear.
 
-Trước khi bật self-heal cho production:
+Before enabling self-heal in production:
 
-- Xác định field/resource do GitOps sở hữu.
-- Khai báo ignore/diff rule cho field được controller khác quản lý.
-- Có quy trình break-glass và ghi nhận thay đổi khẩn cấp vào Git.
-- Test hành vi khi admission webhook/HPA/operator mutate object.
-- Theo dõi audit log và sync event.
+- Identify fields/resources owned by GitOps.
+- Declare ignore/diff rules for fields managed by other controllers.
+- Have a break-glass process and record emergency changes in Git.
+- Test behavior when admission webhooks/HPA/operators mutate objects.
+- Monitor audit logs and sync events.
 
-### 7.3. Auto-sync
+### 7.3. Auto-Sync
 
-Auto-sync cho phép controller tự apply revision mới sau khi source thay đổi. Auto-sync không đồng nghĩa tự promotion giữa mọi môi trường. Việc commit nào được merge vào branch/path mà controller theo dõi vẫn do governance/pipeline quyết định.
+Auto-sync lets the controller automatically apply a new revision after source changes. Auto-sync does not mean automatic promotion across all environments. Which commits get merged into the branch/path watched by the controller is still governed by governance/pipelines.
 
-Có thể bật auto-sync ở dev/staging nhưng yêu cầu approval hoặc sync window ở production. Cách cấu hình cụ thể tùy GitOps product.
+Auto-sync can be enabled in dev/staging while requiring approval or sync windows in production. Specific configuration depends on the GitOps product.
 
-### 7.4. Prune và deletion
+### 7.4. Prune and Deletion
 
-Nếu bật prune, resource không còn trong desired source có thể bị controller xóa. Đây là hành vi mạnh và cần policy rõ:
+If prune is enabled, resources no longer in the desired source can be deleted by the controller. This is a powerful behavior and requires clear policies:
 
-- Tách resource có lifecycle riêng hoặc stateful data.
-- Dùng retention/finalizer/protection phù hợp.
-- Review diff có resource deletion trước khi sync production.
-- Không để một lỗi path/overlay khiến hàng loạt resource biến mất.
-- Với PVC/database, không giả định xóa manifest luôn an toàn.
+- Separate resources with independent lifecycles or stateful data.
+- Use appropriate retention/finalizers/protections.
+- Review diffs involving resource deletion before syncing production.
+- Prevent a path/overlay mistake from causing mass resource disappearance.
+- For PVCs/databases, do not assume deleting manifests is always safe.
 
-### 7.5. Ignore differences có kiểm soát
+### 7.5. Controlled Ignore-Differences
 
-Một số field có thể thay đổi hợp lệ do controller khác. Ignore diff chỉ nên áp dụng cho đúng field và resource; ignore quá rộng che drift thực sự. Ghi rõ owner của field và lý do ignore trong repository/runbook.
+Some fields can legitimately change due to other controllers. Ignore-diff should apply only to the exact fields and resources; overly broad ignores hide real drift. Document the field owner and ignore rationale in the repository/runbook.
 
-## 8. CI/CD pipeline tích hợp GitOps
+## 8. Integrating CI/CD Pipelines with GitOps
 
-### 8.1. Pipeline build và publish
+### 8.1. Pipeline Build and Publish
 
-CI nên:
+CI should:
 
-- Build từ commit xác định.
-- Chạy test và scan.
-- Tạo image bất biến.
-- Ký artifact/provenance nếu quy trình yêu cầu.
-- Publish vào registry.
-- Xuất digest và metadata build.
+- Build from a deterministic commit.
+- Run tests and scans.
+- Produce an immutable image.
+- Sign artifacts/provenance if required by workflow.
+- Publish to a registry.
+- Output the digest and build metadata.
 
-Pipeline không nên đẩy một tag mutable vào production mà không xác định artifact thực tế.
+The pipeline should not push a mutable tag to production without identifying the actual artifact.
 
-### 8.2. Pipeline cập nhật desired state
+### 8.2. Pipeline Updates Desired State
 
-Sau khi artifact đạt gate, automation có thể:
+After the artifact passes gates, automation can:
 
-- Tạo commit/PR cập nhật digest trong environment repository.
-- Cập nhật chart version hoặc values.
-- Thêm release metadata/change ID.
-- Chạy config/schema validation.
-- Đính kèm test/scan evidence vào PR.
-- Chờ approval theo environment policy.
+- Create a commit/PR updating the digest in the environment repository.
+- Update chart version or values.
+- Add release metadata/change ID.
+- Run config/schema validation.
+- Attach test/scan evidence to the PR.
+- Wait for approval per environment policy.
 
-Pipeline chỉ cần quyền ghi vào repository branch/PR theo policy; nó không nhất thiết cần quyền cluster-admin.
+The pipeline only needs write permissions to repository branches/PRs per policy; it does not necessarily need cluster-admin rights.
 
-### 8.3. GitOps controller sync
+### 8.3. GitOps Controller Sync
 
-Sau khi commit được merge, controller:
+After the commit is merged, the controller:
 
-- Fetch revision đã cấu hình.
-- Render manifests/chart.
-- Kiểm tra diff và policy.
-- Apply resource được phép.
-- Theo dõi sync/health và retry.
-- Báo status về dashboard/notification.
+- Fetches the configured revision.
+- Renders manifests/charts.
+- Checks diffs and policies.
+- Applies permitted resources.
+- Monitors sync/health and retries.
+- Reports status to dashboards/notifications.
 
-### 8.4. Post-deploy verification
+### 8.4. Post-Deploy Verification
 
-Pipeline hoặc release orchestrator có thể đợi controller sync và rollout health, sau đó chạy smoke test, synthetic transaction và business metric gate. Nếu gate fail, automation tạo PR revert hoặc gọi quy trình rollback được phê duyệt.
+The pipeline or release orchestrator can wait for controller sync and rollout health, then run smoke tests, synthetic transactions, and business metric gates. If gates fail, automation creates a revert PR or invokes an approved rollback procedure.
 
-Không nên để pipeline và GitOps controller cùng sửa một resource trong lúc rollout. Pipeline có thể chờ/đánh giá, nhưng Git nên tiếp tục là nguồn desired state nếu cluster đang theo GitOps.
+Do not let the pipeline and GitOps controller modify the same resource simultaneously during a rollout. The pipeline can wait/evaluate, while Git should remain the source of desired state if the cluster follows GitOps.
 
-### 8.5. Ví dụ pipeline khái niệm
+### 8.5. Conceptual Pipeline Example
 
 ```yaml
 stages:
@@ -507,289 +507,289 @@ verify:
     - run-smoke-and-business-checks
 ```
 
-Đây là pseudoconfiguration để minh họa trách nhiệm, không phải cú pháp CI của một nhà cung cấp cụ thể. Các lệnh placeholder phải được thay bằng action/script đã kiểm chứng.
+This is pseudoconfiguration to illustrate responsibilities, not CI syntax for a specific vendor. Placeholder commands must be replaced with verified actions/scripts.
 
-## 9. GitOps và chiến lược triển khai
+## 9. GitOps and Deployment Strategies
 
-GitOps quản lý desired state; chiến lược rollout quyết định cách workload/traffic chuyển từ version cũ sang mới. Hai khái niệm liên quan nhưng không đồng nghĩa.
+GitOps manages desired state; the rollout strategy determines how workloads/traffic transition from the old version to the new one. The two concepts are related but not synonymous.
 
 ### 9.1. Recreate
 
-GitOps controller cập nhật Deployment strategy hoặc apply resource mới theo cấu hình Recreate. Deployment controller dừng Pod cũ rồi tạo Pod mới theo semantics của strategy. GitOps theo dõi spec và health nhưng không tự loại bỏ downtime.
+The GitOps controller updates the Deployment strategy or applies the new resource with Recreate configuration. The Deployment controller stops old Pods and then creates new Pods per strategy semantics. GitOps watches the spec and health but does not eliminate downtime on its own.
 
-Gate trước sync cần xác minh maintenance window, capacity, migration compatibility và readiness. Nếu rollout thất bại, revert desired image/config revision chỉ an toàn khi binary cũ tương thích với schema/data hiện tại.
+Pre-sync gates must verify maintenance windows, capacity, migration compatibility, and readiness. If the rollout fails, reverting the desired image/config revision is safe only when the old binary is compatible with the current schema/data.
 
 ### 9.2. Rolling Update
 
-GitOps apply Pod template mới. Deployment controller thực hiện Rolling Update dựa trên `maxSurge`, `maxUnavailable`, readiness và progress deadline.
+GitOps applies the new Pod template. The Deployment controller executes the Rolling Update based on `maxSurge`, `maxUnavailable`, readiness, and progress deadline.
 
-GitOps controller không tự thay thế chức năng của Deployment controller. Nó có thể báo health/degraded khi rollout không hội tụ, nhưng quyết định rollback cần policy rõ. Theo dõi cohort Pod cũ/mới, version label và SLO trong khi rollout.
+The GitOps controller does not replace the Deployment controller's functionality. It can report health/degraded when a rollout fails to converge, but rollback decisions require clear policies. Monitor old/new Pod cohorts, version labels, and SLOs during the rollout.
 
 ### 9.3. Blue-Green
 
-Git repository có thể khai báo hai Deployment/Service (blue/green) và route resource. Một controller hoặc pipeline có thể cập nhật route sau khi green đạt health gate. Khi dùng progressive delivery controller, GitOps quản lý custom resource còn rollout controller điều phối traffic.
+The Git repository can declare two Deployments/Services (blue/green) and a route resource. A controller or pipeline can update the route after green passes health gates. When using a progressive delivery controller, GitOps manages the custom resource while the rollout controller orchestrates traffic.
 
-Không chỉ đổi manifest route rồi coi cutover đã hoàn tất. Kiểm tra endpoint, active connection, session drain, database compatibility và rollback window.
+Do not simply change the route manifest and consider cutover complete. Verify endpoints, active connections, session draining, database compatibility, and the rollback window.
 
 ### 9.4. Canary
 
-GitOps apply Rollout/Canary resource hoặc service routing policy. Controller chuyên dụng chia traffic theo các bước, chạy analysis và pause/promotion theo policy. CI/CD có thể tạo release revision, còn analysis controller đánh giá metric.
+GitOps applies a Rollout/Canary resource or service routing policy. A specialized controller splits traffic in steps, runs analysis, and pauses/promotes per policy. CI/CD can create release revisions, while the analysis controller evaluates metrics.
 
-Một số nền tảng dùng weighted routing qua service mesh/Ingress; một số dùng replica-based approximation. Tỷ lệ Pod không nhất thiết bằng tỷ lệ request, đặc biệt với HTTP/2 và long-lived connection.
+Some platforms use weighted routing via service mesh/Ingress; others use replica-based approximation. Pod ratio does not necessarily equal request ratio, especially with HTTP/2 and long-lived connections.
 
-### 9.5. Bảng phân công
+### 9.5. Division of Responsibilities Table
 
-| Chiến lược | GitOps controller | Workload/traffic controller | Pipeline/release gate |
+| Strategy | GitOps Controller | Workload/Traffic Controller | Pipeline/Release Gate |
 |---|---|---|---|
-| Recreate | Apply desired Deployment | Dừng/tạo Pod theo strategy | Preflight, approval, post-deploy verify |
-| Rolling Update | Apply Pod template mới | Deployment/ReplicaSet controller thay Pod | Đánh giá SLO/cohort, pause hoặc revert desired state |
-| Blue-Green | Apply hai màu và route policy | Rollout/Ingress/mesh controller chuyển traffic | Health gate, approval cutover, rollback decision |
-| Canary | Apply Rollout/Canary và analysis config | Progressive delivery controller chia traffic | Tạo revision, kiểm tra evidence, approval hoặc automation theo policy |
+| Recreate | Apply desired Deployment | Stop/create Pods per strategy | Preflight, approval, post-deploy verify |
+| Rolling Update | Apply new Pod template | Deployment/ReplicaSet controller replaces Pods | Evaluate SLO/cohort, pause or revert desired state |
+| Blue-Green | Apply both colors and route policy | Rollout/Ingress/mesh controller shifts traffic | Health gate, cutover approval, rollback decision |
+| Canary | Apply Rollout/Canary and analysis config | Progressive delivery controller splits traffic | Create revision, verify evidence, approve or automate per policy |
 
-## 10. Rollback trong GitOps
+## 10. Rollback in GitOps
 
-### 10.1. Rollback bằng cách sửa desired state
+### 10.1. Rollback by Modifying Desired State
 
-Nếu release mới được khai báo bằng commit cập nhật image digest/config revision, rollback thường là tạo commit mới khôi phục desired state về revision đã biết là tốt. GitOps controller đọc commit mới và reconcile cluster về trạng thái đó.
+If a new release was declared by a commit updating the image digest/config revision, rollback typically means creating a new commit that restores desired state to a known-good revision. The GitOps controller reads the new commit and reconciles the cluster to that state.
 
-Không nên chỉ chạy `kubectl set image` để rollback trong khi Git vẫn khai báo image mới. Controller có thể phát hiện drift và đưa image mới trở lại. Nếu cần break-glass, ghi nhận thay đổi và ngay sau đó cập nhật source of truth hoặc tạm dừng reconciliation theo runbook.
+Do not simply run `kubectl set image` to roll back while Git still declares the new image. The controller may detect drift and bring the new image back. If break-glass is needed, record the change and immediately update the source of truth or suspend reconciliation per the runbook.
 
-### 10.2. Git revert không tự giải quyết mọi rollback
+### 10.2. Git Revert Does Not Automatically Solve Every Rollback
 
-Revert commit chỉ đổi desired manifest. Nó không tự:
+Reverting a commit only changes the desired manifest. It does not automatically:
 
-- Hoàn tác database migration.
-- Xóa message đã publish.
-- Thu hồi credential đã lộ.
-- Đảo side effect đã commit.
-- Khôi phục dữ liệu đã bị xóa.
-- Đảm bảo version cũ tương thích schema mới.
-- Chuyển traffic/session nếu routing resource thuộc hệ thống khác.
+- Undo database migrations.
+- Delete published messages.
+- Revoke leaked credentials.
+- Reverse committed side effects.
+- Restore deleted data.
+- Guarantee the old version is compatible with the new schema.
+- Shift traffic/sessions if routing resources belong to another system.
 
-Rollback cần đánh giá binary, config, secret, schema, data, message và routing riêng.
+Rollback requires evaluating binaries, configs, secrets, schemas, data, messages, and routing separately.
 
-### 10.3. Roll-forward
+### 10.3. Roll-Forward
 
-Nếu version cũ không tương thích schema hoặc dữ liệu mới, tạo commit desired state cho bản sửa tiếp theo. Pipeline kiểm tra/test/approval; GitOps controller reconcile revision mới. Không ép Git revert nếu điều đó đưa cluster về trạng thái không thể chạy.
+If the old version is incompatible with the new schema or data, create a desired-state commit for the next fix release. The pipeline validates/tests/approves; the GitOps controller reconciles the new revision. Do not force a Git revert if it puts the cluster into an unrunnable state.
 
-### 10.4. Sync failure sau revert
+### 10.4. Sync Failure After Revert
 
-Nếu revert commit nhưng controller không sync được vì registry unavailable, manifest sai hoặc permission lỗi, live state có thể vẫn chạy candidate. Theo dõi controller sync status và cluster runtime; không tuyên bố rollback hoàn tất chỉ vì PR revert đã merge.
+If a revert commit is made but the controller cannot sync due to an unavailable registry, invalid manifest, or permission error, live state may keep running the candidate. Monitor controller sync status and cluster runtime; do not declare rollback complete merely because the revert PR merged.
 
-### 10.5. Git history và audit
+### 10.5. Git History and Audit
 
-Ưu tiên commit mới/revert commit thay vì force-push xóa lịch sử. Giữ release ID, artifact digest, approval và rollback reason để điều tra. Repository protection và audit log phải đủ để biết ai thay đổi desired state.
+Prefer new commits/revert commits instead of force-pushing to erase history. Retain release IDs, artifact digests, approvals, and rollback reasons for investigation. Repository protections and audit logs must be sufficient to identify who changed desired state.
 
-## 11. Conflict giữa pipeline, GitOps và runtime controller
+## 11. Conflicts Between Pipelines, GitOps, and Runtime Controllers
 
-### 11.1. Hai hệ thống cùng apply một Deployment
+### 11.1. Two Systems Applying the Same Deployment
 
-Nếu CI pipeline chạy `kubectl apply` trực tiếp trong khi GitOps controller cũng quản lý cùng Deployment, hai bên có thể ghi đè image, replicas, labels hoặc annotations. Một bên có thể revert thay đổi của bên kia ở lần reconcile tiếp theo.
+If a CI pipeline runs `kubectl apply` directly while a GitOps controller also manages the same Deployment, both sides can overwrite images, replicas, labels, or annotations. One side can revert the other's changes on the next reconciliation.
 
-Giải pháp:
+Solutions:
 
-- Chọn một owner cho desired spec.
-- Pipeline cập nhật Git/PR thay vì apply live resource nếu GitOps sở hữu deployment.
-- Tách resource/namespace nếu có workload tạm thời riêng.
-- Khai báo field ownership rõ khi dùng Server-Side Apply/field manager.
-- Không dùng ignore-diff rộng để che conflict.
+- Choose a single owner for the desired spec.
+- Have the pipeline update Git/PR instead of applying live resources if GitOps owns deployments.
+- Separate resources/namespaces if temporary standalone workloads exist.
+- Declare clear field ownership when using Server-Side Apply/field managers.
+- Do not use broad ignore-diffs to mask conflicts.
 
-### 11.2. HPA và replica count
+### 11.2. HPA and Replica Count
 
-Nếu HPA quản lý replica, GitOps không nên liên tục ép `spec.replicas` về giá trị tĩnh. Tùy GitOps tool, cấu hình ignore field hoặc manifest pattern phù hợp. Kiểm tra rằng HPA vẫn có thể scale và GitOps vẫn quản lý các field còn lại.
+If HPA manages replicas, GitOps should not continuously force `spec.replicas` to a static value. Depending on the GitOps tool, configure appropriate ignore-field rules or manifest patterns. Verify that HPA can still scale and GitOps still manages remaining fields.
 
-### 11.3. Admission webhook và mutating controller
+### 11.3. Admission Webhooks and Mutating Controllers
 
-Webhook có thể thêm sidecar, security context hoặc default field. Operator có thể cập nhật field do nó quản lý. GitOps cần so sánh theo semantic/ownership và không liên tục revert mutation hợp lệ.
+Webhooks can add sidecars, security contexts, or default fields. Operators can update fields they manage. GitOps must compare semantically/by ownership and not continuously revert valid mutations.
 
-### 11.4. Manual hotfix
+### 11.4. Manual Hotfixes
 
-Khi production incident cần sửa nhanh bằng `kubectl`, phải có break-glass procedure:
+When a production incident requires quick edits with `kubectl`, there must be a break-glass procedure:
 
-1. Ghi incident/change ID và người thực hiện.
-2. Pause sync/self-heal nếu policy yêu cầu và có quyền.
-3. Thực hiện thay đổi nhỏ nhất để containment.
-4. Ghi lại diff/live state.
-5. Tạo commit cập nhật desired state ngay sau đó.
-6. Resume reconciliation và xác nhận không còn drift ngoài ý muốn.
-7. Review quyền tạm thời và audit log.
+1. Record the incident/change ID and operator.
+2. Pause sync/self-heal if required by policy and authorized.
+3. Make the smallest change needed for containment.
+4. Capture the diff/live state.
+5. Create a commit updating desired state immediately afterward.
+6. Resume reconciliation and confirm no unintended drift remains.
+7. Review temporary permissions and audit logs.
 
-Không để hotfix chỉ tồn tại trong live cluster vì controller có thể xóa nó hoặc môi trường khác không nhận được sửa lỗi.
+Do not leave hotfixes existing only in the live cluster, as the controller may delete them or other environments will not receive the fix.
 
-## 12. Bảo mật GitOps và supply chain
+## 12. GitOps and Supply Chain Security
 
-### 12.1. Git repository là control plane quan trọng
+### 12.1. The Git Repository Is a Critical Control Plane
 
-Người có quyền merge vào production config repository có thể thay đổi workload, image, policy hoặc secret reference. Bảo vệ repository bằng:
+Anyone authorized to merge into the production config repository can alter workloads, images, policies, or secret references. Protect the repository with:
 
-- Branch protection và required review.
-- CODEOWNERS/approval theo path hoặc environment.
-- Signed commit/tag nếu policy yêu cầu.
-- Audit log và identity cá nhân.
-- Policy check cho image digest, namespace, privilege và resource limits.
-- Separation of duties giữa build artifact và production promotion khi cần.
+- Branch protection and required reviews.
+- CODEOWNERS/approvals by path or environment.
+- Signed commits/tags if required by policy.
+- Audit logs and individual identities.
+- Policy checks for image digests, namespaces, privileges, and resource limits.
+- Separation of duties between artifact builds and production promotion when needed.
 
-### 12.2. Least privilege cho controller
+### 12.2. Least Privilege for Controllers
 
-GitOps controller cần quyền đọc source và apply resource trong phạm vi được quản lý. Không cấp cluster-admin cho mọi controller nếu không cần. Tách controller/project/namespace/cluster role theo trust boundary.
+A GitOps controller needs permission to read source and apply resources within its managed scope. Do not grant cluster-admin to every controller unnecessarily. Separate controller/project/namespace/cluster roles along trust boundaries.
 
-Bảo vệ credential Git/repository, TLS, token và webhook. Dùng token ngắn hạn hoặc cơ chế workload identity khi hỗ trợ. Thu hồi credential khi controller hoặc repository bị compromise.
+Protect Git/repository credentials, TLS, tokens, and webhooks. Use short-lived tokens or workload identity mechanisms where supported. Revoke credentials if a controller or repository is compromised.
 
-### 12.3. Artifact provenance
+### 12.3. Artifact Provenance
 
-GitOps manifest chỉ định image digest không tự chứng minh image đáng tin. Pipeline cần scan, ký artifact/provenance và có policy admission/verification phù hợp để kiểm tra nguồn build.
+A GitOps manifest specifying an image digest does not by itself prove the image is trustworthy. The pipeline must scan, sign artifacts/provenance, and use appropriate admission/verification policies to validate the build source.
 
-Không cho phép bất kỳ digest nào chỉ vì nó xuất hiện trong Git. Gate cần kiểm tra registry, signature, provenance và policy của tổ chức.
+Do not allow just any digest simply because it appears in Git. Gates must check registry, signature, provenance, and organizational policy.
 
 ### 12.4. Secrets
 
-Không lưu secret plaintext trong Git. Dùng external secret manager, sealed/encrypted secret mechanism hoặc provider integration đã được phê duyệt. Git có thể khai báo reference, ExternalSecret hoặc SecretStore policy; controller có quyền lấy secret theo workload/environment scope.
+Do not store plaintext secrets in Git. Use an external secret manager, sealed/encrypted secret mechanism, or approved provider integration. Git can declare references, ExternalSecrets, or SecretStore policies; the controller has permissions to fetch secrets scoped to the workload/environment.
 
-Không log secret khi render/diff. Diff engine và controller status có thể lưu nội dung object; cấu hình redaction và access control cần được kiểm tra.
+Do not log secrets during render/diff. Diff engines and controller statuses may store object contents; redaction and access control settings must be verified.
 
-## 13. Observability cho pipeline và reconciliation
+## 13. Observability for Pipelines and Reconciliation
 
-### 13.1. Pipeline telemetry
+### 13.1. Pipeline Telemetry
 
-Theo dõi:
+Track:
 
-- Workflow run ID và source commit.
-- Build/test/scan/sign/publish result.
-- Artifact digest và provenance.
-- PR/approval ID và thời gian chờ.
-- Environment promotion và release ID.
-- Post-deploy test result.
+- Workflow run ID and source commit.
+- Build/test/scan/sign/publish results.
+- Artifact digest and provenance.
+- PR/approval ID and wait duration.
+- Environment promotion and release ID.
+- Post-deploy test results.
 
-### 13.2. GitOps controller telemetry
+### 13.2. GitOps Controller Telemetry
 
-Theo dõi:
+Track:
 
-- Repository revision đang được theo dõi và revision đã sync.
+- Watched repository revision and synced revision.
 - Fetch/render/manifest validation errors.
-- Sync status, drift count và reconcile duration.
-- Apply conflicts, permission errors và API throttling.
+- Sync status, drift count, and reconcile duration.
+- Apply conflicts, permission errors, and API throttling.
 - Resource health/degraded status.
-- Self-heal/prune event và actor/source.
-- Controller queue, retry/backoff và source connectivity.
+- Self-heal/prune events and actor/source.
+- Controller queue, retry/backoff, and source connectivity.
 
-### 13.3. Workload/application telemetry
+### 13.3. Workload/Application Telemetry
 
-Theo dõi Pod readiness, restart, rollout progress, request SLI/SLO, business success, dependency saturation, queue lag và traffic split. Kết hợp release ID/config revision trong telemetry để biết regression bắt đầu ở revision nào.
+Monitor Pod readiness, restarts, rollout progress, request SLIs/SLOs, business success, dependency saturation, queue lag, and traffic split. Combine release ID/config revision in telemetry to identify at which revision a regression began.
 
-### 13.4. Phân biệt ba trạng thái
+### 13.4. Distinguishing Three States
 
-| Pipeline | GitOps sync | Workload | Cách hiểu |
+| Pipeline | GitOps Sync | Workload | Interpretation |
 |---|---|---|---|
-| Pass | Synced | Healthy | Release có thể đạt điều kiện promotion nếu business gate cũng pass |
-| Pass | Synced | Degraded | Desired state đã apply nhưng ứng dụng chưa khỏe |
-| Pass | OutOfSync | Healthy tạm thời | Runtime có thể đang phục vụ nhưng source chưa hội tụ hoặc controller lỗi |
-| Failed | Synced | Healthy | Deploy có thể đã thành công nhưng một gate khác thất bại; cần xác định trạng thái release |
-| Pending | Synced | Healthy | Workflow approval/post-check có thể chưa hoàn tất; không tự coi release đã được phê duyệt |
-| Pass | Unknown | Unknown | Thiếu bằng chứng về sync/runtime; không promotion |
+| Pass | Synced | Healthy | Release may meet promotion conditions if business gates also pass |
+| Pass | Synced | Degraded | Desired state applied, but application is unhealthy |
+| Pass | OutOfSync | Temporarily Healthy | Runtime may be serving, but source has not converged or controller errored |
+| Failed | Synced | Healthy | Deploy may have succeeded, but another gate failed; determine release state |
+| Pending | Synced | Healthy | Approval/post-check workflow may be incomplete; do not assume release is approved |
+| Pass | Unknown | Unknown | Insufficient sync/runtime evidence; do not promote |
 
-Không dùng một trạng thái pipeline xanh làm bằng chứng duy nhất cho production health.
+Do not use a single green pipeline status as sole proof of production health.
 
-## 14. Multi-environment và multi-cluster
+## 14. Multi-Environment and Multi-Cluster
 
-### 14.1. Một repository hay nhiều repository?
+### 14.1. One Repository or Multiple Repositories?
 
-Monorepo GitOps giúp review thay đổi liên quan nhiều service/cluster cùng nhau, nhưng cần path ownership và pipeline phù hợp. Nhiều repo giúp tách quyền và lifecycle, nhưng promotion giữa repo có thể cần automation và đồng bộ version.
+A GitOps monorepo facilitates reviewing changes across multiple services/clusters together, but requires proper path ownership and pipelines. Multiple repos isolate permissions and lifecycles, though cross-repo promotion may require automation and version synchronization.
 
-Chọn theo:
+Choose based on:
 
-- Số lượng service/cluster và team.
-- Trust boundary, compliance và quyền production.
-- Tần suất thay đổi và blast radius của commit.
-- Nhu cầu promotion cùng một release qua nhiều environment.
-- Khả năng vận hành repository và controller.
+- Number of services/clusters and teams.
+- Trust boundaries, compliance, and production permissions.
+- Change frequency and commit blast radius.
+- Need to promote the same release across multiple environments.
+- Operational capacity for repositories and controllers.
 
-### 14.2. Progressive promotion
+### 14.2. Progressive Promotion
 
-Promotion có thể đi theo dev → staging → canary production → production full. Mỗi bước tạo desired revision mới hoặc thay đổi promotion state có audit. Không để một commit ở branch production tự động nhận mọi thay đổi thử nghiệm nếu chưa qua gate.
+Promotion can follow dev → staging → canary production → full production. Each step creates a new desired revision or auditable promotion state change. Do not let a commit on the production branch automatically pick up experimental changes without passing gates.
 
-### 14.3. Cluster bootstrap
+### 14.3. Cluster Bootstrap
 
-GitOps controller cần được cài đặt và cấp quyền trước khi nó có thể quản lý phần còn lại. Bootstrap thường dùng một quy trình ban đầu có quyền phù hợp để cài controller, source credentials và root application/tenant config. Sau đó controller quản lý các app/platform resource tiếp theo.
+A GitOps controller must be installed and granted permissions before it can manage the rest. Bootstrapping typically uses an initial authorized process to install the controller, source credentials, and root application/tenant configs. Afterward, the controller manages subsequent app/platform resources.
 
-Bootstrap là trust root; cần bảo vệ credential, xác minh repository và có quy trình phục hồi nếu controller hoặc source không khả dụng.
+Bootstrap is a trust root; credentials must be protected, repositories verified, and a recovery procedure prepared if the controller or source becomes unavailable.
 
-### 14.4. Sync order và dependency
+### 14.4. Sync Order and Dependencies
 
-Một số resource cần tồn tại trước resource khác, ví dụ CRD trước custom resource, namespace trước workload, secret provider trước ExternalSecret. Dùng sync wave/ordering/dependency feature của công cụ hoặc tách bootstrap stage. Không dựa vào thứ tự file trong thư mục.
+Some resources must exist before others—for example, CRDs before custom resources, namespaces before workloads, secret providers before ExternalSecrets. Use the tool's sync wave/ordering/dependency features or separate a bootstrap stage. Do not rely on file ordering inside a directory.
 
-## 15. Runbook khi GitOps không hội tụ
+## 15. Runbook When GitOps Fails to Converge
 
-1. **Xác định revision:** kiểm tra repository/branch/path và commit desired.
-2. **Kiểm tra source:** Git/registry/chart repository có truy cập được không?
-3. **Kiểm tra render:** manifest/Helm/Kustomize có hợp lệ và đầy đủ dependency không?
-4. **Kiểm tra permission:** controller service account có quyền apply resource không?
-5. **Kiểm tra conflict:** field/resource có controller khác hoặc pipeline khác quản lý không?
-6. **Kiểm tra admission:** policy/webhook có từ chối hoặc mutate resource không?
-7. **Kiểm tra sync:** resource nào đã apply, resource nào pending/failed/pruned?
-8. **Kiểm tra workload:** Pod events, readiness, image pull, config/secret reference và application logs.
-9. **Giảm blast radius:** pause promotion hoặc sync theo policy; không sửa tay đồng thời khi chưa xác định owner.
-10. **Sửa desired state:** tạo commit sửa lỗi hoặc revert có kiểm soát.
-11. **Xác nhận hội tụ:** sync revision mới, workload health và business SLI.
-12. **Ghi audit:** release ID, commit, action, actor, reason và verification.
+1. **Identify revision:** check repository/branch/path and desired commit.
+2. **Check source:** are the Git/registry/chart repositories reachable?
+3. **Check rendering:** are manifests/Helm/Kustomize valid with all dependencies present?
+4. **Check permissions:** does the controller service account have permission to apply the resources?
+5. **Check conflicts:** is another controller or pipeline managing the same field/resource?
+6. **Check admission:** did a policy/webhook reject or mutate the resource?
+7. **Check sync:** which resources applied, and which are pending/failed/pruned?
+8. **Check workload:** Pod events, readiness, image pulls, config/secret references, and application logs.
+9. **Reduce blast radius:** pause promotion or sync per policy; do not edit manually in parallel before identifying the owner.
+10. **Fix desired state:** create a fix commit or controlled revert.
+11. **Confirm convergence:** sync the new revision, workload health, and business SLIs.
+12. **Record audit:** release ID, commit, action, actor, reason, and verification.
 
-Nếu source repository unavailable, controller thường không có revision mới để áp dụng; live workload hiện tại có thể tiếp tục chạy. Không xóa cluster resource chỉ vì GitOps dashboard mất kết nối. Phục hồi source/controller và xác minh desired revision trước khi thay đổi live state.
+If the source repository is unavailable, the controller typically lacks a new revision to apply; existing live workloads can keep running. Do not delete cluster resources merely because the GitOps dashboard lost connectivity. Restore source/controller and verify the desired revision before altering live state.
 
-## 16. Bài thực hành: CI pipeline cập nhật Git, GitOps controller triển khai
+## 16. Hands-On Exercise: CI Pipeline Updates Git, GitOps Controller Deploys
 
-Thực hiện trong cluster staging hoặc môi trường local dùng Kubernetes. Dùng image thử nghiệm và namespace riêng.
+Perform in a staging cluster or local Kubernetes environment. Use test images and a dedicated namespace.
 
-1. **Tạo application repository.** Có Dockerfile, source code và pipeline build/test đơn giản.
-2. **Tạo environment repository.** Khai báo Deployment/Service bằng manifest hoặc Kustomize base/overlay.
-3. **Cài GitOps controller.** Cấu hình controller chỉ theo dõi path/branch staging và giới hạn quyền namespace.
-4. **Bootstrap source.** Khai báo application/root resource để controller theo dõi environment repository.
-5. **Build artifact.** CI chạy test, build image và publish digest bất biến.
-6. **Cập nhật desired state.** Pipeline tạo PR đổi image digest trong staging overlay; đính kèm build ID và test evidence.
-7. **Review/merge.** Sau khi PR được duyệt, GitOps controller fetch revision mới và sync.
-8. **Quan sát workload.** Kiểm tra Deployment/ReplicaSet/Pod, readiness, rollout status và application smoke test.
-9. **Tạo drift có kiểm soát.** Sửa replicas trực tiếp bằng `kubectl`; quan sát controller phát hiện và self-heal nếu policy bật. Ghi nhận field nào không nên bị GitOps quản lý khi có HPA.
-10. **Mô phỏng sync failure.** Dùng manifest sai hoặc quyền thiếu trong namespace thử nghiệm; kiểm tra controller báo lỗi và retry.
-11. **Rollback desired state.** Tạo revert commit hoặc PR khôi phục image digest trước; xác minh controller sync revision mới và workload thực sự chạy artifact cũ.
-12. **Kiểm tra audit.** Từ Pod, truy ra release ID, Git commit, artifact digest, config revision và approval.
+1. **Create an application repository.** Include a Dockerfile, source code, and a simple build/test pipeline.
+2. **Create an environment repository.** Declare Deployment/Service via manifests or Kustomize base/overlays.
+3. **Install a GitOps controller.** Configure the controller to watch only the staging path/branch and restrict namespace permissions.
+4. **Bootstrap source.** Declare the application/root resource so the controller watches the environment repository.
+5. **Build artifact.** CI runs tests, builds the image, and publishes an immutable digest.
+6. **Update desired state.** The pipeline opens a PR changing the image digest in the staging overlay; attach build ID and test evidence.
+7. **Review/merge.** After PR approval, the GitOps controller fetches the new revision and syncs.
+8. **Observe workload.** Check Deployment/ReplicaSet/Pods, readiness, rollout status, and application smoke tests.
+9. **Create controlled drift.** Edit replicas directly with `kubectl`; observe the controller detect and self-heal if policy is enabled. Note which fields should not be managed by GitOps when HPA is present.
+10. **Simulate sync failure.** Use an invalid manifest or missing permission in the test namespace; verify the controller reports errors and retries.
+11. **Roll back desired state.** Create a revert commit or PR restoring the previous image digest; verify the controller syncs the new revision and the workload actually runs the old artifact.
+12. **Verify audit.** From a Pod, trace back to release ID, Git commit, artifact digest, config revision, and approval.
 
-Bảng kết quả:
+Results table:
 
-| Trường | Kết quả |
+| Field | Result |
 |---|---|
 | Application source commit | … |
 | Pipeline run ID | … |
 | Artifact digest | … |
 | Environment repository/commit | … |
 | GitOps application/source revision | … |
-| Sync status và reconcile duration | … |
+| Sync status and reconcile duration | … |
 | Kubernetes Deployment/ReplicaSet revision | … |
-| Pod image digest thực tế | … |
+| Actual Pod image digest | … |
 | Readiness/rollout result | … |
 | Drift detected/self-heal result | … |
-| Sync failure reason và recovery | … |
+| Sync failure reason and recovery | … |
 | Rollback commit/revision | … |
 | Business smoke test | … |
 
-**Tiêu chí hoàn thành:** người học giải thích được pipeline đã làm những bước nào và dừng ở đâu; GitOps controller lấy desired state từ đâu và reconcile thế nào; xác định được controller sở hữu từng resource/field; chứng minh drift được xử lý theo policy; và rollback bằng commit desired state được xác nhận ở runtime.
+**Completion criteria:** learners can explain which steps the pipeline performed and where it stopped; where the GitOps controller gets desired state and how it reconciles; identify which controller owns each resource/field; prove drift is handled per policy; and confirm desired-state commit rollback at runtime.
 
-## 17. Checklist thiết kế CI/CD + GitOps
+## 17. CI/CD + GitOps Design Checklist
 
-- [ ] CI build/test/scan/sign artifact độc lập với quyền deploy production.
-- [ ] Artifact được pin bằng digest bất biến và có provenance.
-- [ ] Environment repository là source of truth được bảo vệ.
-- [ ] Promotion tạo commit/PR có review, approval và release metadata.
-- [ ] GitOps controller chỉ theo dõi branch/path/environment được chỉ định.
-- [ ] Controller dùng least privilege và secret access được kiểm soát.
-- [ ] Desired state và live state được phân biệt rõ.
-- [ ] Mỗi resource/field có owner; không để pipeline/GitOps/HPA/operator tranh quyền ghi.
-- [ ] Ignore-diff/self-heal/prune được cấu hình có chủ đích và có audit.
-- [ ] Reconcile status, Kubernetes health và application SLO được theo dõi riêng.
-- [ ] Sync failure có retry, alert và runbook.
-- [ ] Progressive delivery controller được phân biệt với GitOps controller.
-- [ ] Rollback cập nhật desired state; không để live patch bị controller ghi đè ngoài dự kiến.
-- [ ] Schema/data/message compatibility được kiểm tra trước rollback.
-- [ ] Break-glass có audit và cập nhật lại source of truth.
-- [ ] Multi-environment promotion giữ cùng artifact digest khi phù hợp.
-- [ ] CRD/bootstrap/sync order có kế hoạch rõ.
-- [ ] Đã diễn tập drift, sync failure, rollback và controller/source outage.
+- [ ] CI builds/tests/scans/signs artifacts independently of production deploy permissions.
+- [ ] Artifacts are pinned by immutable digest and have provenance.
+- [ ] The environment repository is a protected source of truth.
+- [ ] Promotion creates commits/PRs with reviews, approvals, and release metadata.
+- [ ] GitOps controller watches only designated branches/paths/environments.
+- [ ] Controller uses least privilege and controlled secret access.
+- [ ] Desired state and live state are clearly distinguished.
+- [ ] Every resource/field has an owner; pipeline/GitOps/HPA/operators do not contend for writes.
+- [ ] Ignore-diff/self-heal/prune are configured intentionally and audited.
+- [ ] Reconcile status, Kubernetes health, and application SLOs are tracked separately.
+- [ ] Sync failures have retries, alerts, and runbooks.
+- [ ] Progressive delivery controllers are distinguished from GitOps controllers.
+- [ ] Rollbacks update desired state; live patches are not unexpectedly overwritten by the controller.
+- [ ] Schema/data/message compatibility is checked before rollback.
+- [ ] Break-glass actions are audited and update the source of truth.
+- [ ] Multi-environment promotions preserve the same artifact digest where appropriate.
+- [ ] CRD/bootstrap/sync order has a clear plan.
+- [ ] Drift, sync failure, rollback, and controller/source outages have been rehearsed.
 
-**Nguyên tắc vận hành:** pipeline điều phối công việc phát hành và tạo revision mong muốn; GitOps controller liên tục đối soát desired state với live state; Kubernetes và các controller chuyên dụng quản lý vòng đời workload/traffic. Hãy chỉ định rõ source of truth và quyền sở hữu từng field để các vòng lặp phối hợp, không ghi đè lẫn nhau.
+**Operational principle:** the pipeline orchestrates release tasks and produces desired revisions; the GitOps controller continuously reconciles desired state with live state; Kubernetes and specialized controllers manage workload/traffic lifecycles. Clearly assign the source of truth and ownership for every field so the loops cooperate rather than overwrite one another.

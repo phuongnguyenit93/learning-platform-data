@@ -1,48 +1,48 @@
-# Thiết lập sao lưu và versioning cho backend chứa state
+# Configuring Backup and Versioning for State Backends
 
-## Vai trò của state và lý do phải bảo vệ
+## Role of State and Why It Must Be Protected
 
-Terraform state là bản ghi ánh xạ giữa các địa chỉ resource trong cấu hình và những đối tượng thực tế do provider quản lý. State còn lưu metadata cần cho các lần refresh, plan và apply tiếp theo, cùng nhiều giá trị thuộc tính do provider trả về. Vì vậy, state là dữ liệu vận hành quan trọng: nếu mất hoặc khôi phục nhầm phiên bản, Terraform có thể không nhận diện đúng hạ tầng hiện có, đề xuất tạo lại resource, bỏ sót thay đổi hoặc thực hiện thao tác không mong muốn.
+Terraform state is the record mapping resource addresses in configuration to real objects managed by providers. State also stores metadata needed for subsequent refresh, plan, and apply runs, along with many attribute values returned by providers. As a result, state is critical operational data: if lost or restored to the wrong version, Terraform may fail to recognize existing infrastructure accurately, propose recreating resources, miss changes, or perform unintended actions.
 
-State cũng có thể chứa dữ liệu nhạy cảm như mật khẩu, token, private key, connection string và giá trị đầu vào được đánh dấu `sensitive`. Thuộc tính `sensitive` chủ yếu kiểm soát cách Terraform hiển thị dữ liệu ở đầu ra; nó không bảo đảm giá trị bị loại khỏi state. Cần bảo vệ state như một kho bí mật và một bản ghi quan trọng của hạ tầng.
+State can also contain sensitive data such as passwords, tokens, private keys, connection strings, and input values marked `sensitive`. The `sensitive` attribute primarily controls how Terraform displays data in output; it does not guarantee the value is excluded from state. State must be protected like a secrets store and a critical infrastructure record.
 
-Khi dùng remote backend, state được lưu ở dịch vụ lưu trữ từ xa thay vì chỉ nằm trong thư mục làm việc của người chạy Terraform. Remote backend giúp nhiều thành viên và pipeline dùng chung state, đồng thời có thể cung cấp khóa trạng thái. Tuy nhiên, remote backend tự nó không đồng nghĩa đã có chiến lược sao lưu. Người vận hành vẫn phải cấu hình versioning hoặc snapshot ở tầng lưu trữ, kiểm soát quyền truy cập và thử quy trình khôi phục.
+When using a remote backend, state is stored in a remote storage service rather than residing solely in the operator's local working directory. A remote backend allows multiple team members and pipelines to share state and can provide state locking. However, a remote backend by itself does not equal a backup strategy. Operators must still configure versioning or snapshots at the storage layer, control access permissions, and test recovery procedures.
 
-## Phân biệt backup, versioning và state locking
+## Distinguishing Backup, Versioning, and State Locking
 
-Ba cơ chế này giải quyết những vấn đề liên quan nhưng khác nhau:
+These three mechanisms solve related yet distinct problems:
 
-| Cơ chế | Mục đích | Điều cơ chế đó không tự giải quyết |
+| Mechanism | Purpose | What it does not solve by itself |
 |---|---|---|
-| Backup hoặc snapshot | Giữ một bản sao có thể khôi phục tại một thời điểm xác định | Không tự ngăn hai pipeline ghi state đồng thời |
-| Object versioning | Giữ các phiên bản trước của object khi object bị ghi đè hoặc xóa | Không bảo đảm phiên bản cũ được giữ vô thời hạn hoặc nằm ngoài tài khoản gặp sự cố |
-| State locking | Ngăn nhiều thao tác Terraform ghi cùng state đồng thời | Không khôi phục được state bị xóa, ghi sai hoặc bị hỏng |
+| Backup or snapshot | Retains a recoverable copy at a specific point in time | Does not prevent two pipelines from writing state concurrently |
+| Object versioning | Keeps previous versions of an object when overwritten or deleted | Does not guarantee old versions are retained indefinitely or reside outside a compromised account |
+| State locking | Prevents multiple Terraform operations from writing to the same state concurrently | Does not recover deleted, miswritten, or corrupted state |
 
-Versioning là lớp bảo vệ rất hữu ích cho state vì mỗi lần Terraform cập nhật object, dịch vụ lưu trữ có thể giữ lại phiên bản trước. Khi thao tác nhầm hoặc một lần apply ghi state không như dự kiến, người vận hành có thể tìm lại phiên bản trước để điều tra và khôi phục.
+Versioning is a very useful protection layer for state because each time Terraform updates the object, the storage service can retain the previous version. When an accidental operation or an apply writes an unexpected state, operators can retrieve a prior version to investigate and recover.
 
-Versioning không thay thế backup độc lập. Nếu một tài khoản bị xâm nhập, kẻ tấn công có thể thay đổi chính sách lưu trữ hoặc xóa các phiên bản cũ nếu có đủ quyền. Vì vậy, hệ thống quan trọng nên cân nhắc sao chép bản backup sang tài khoản hoặc dự án riêng, giữ thời hạn lưu trữ phù hợp và hạn chế quyền xóa bản sao.
+Versioning does not replace independent backups. If an account is compromised, an attacker with sufficient permissions can change retention policies or delete older versions. Therefore, critical systems should consider replicating backups to a separate account or project, setting appropriate retention periods, and restricting copy deletion permissions.
 
-State locking cũng cần được bật khi backend hỗ trợ. Khóa giúp tránh hai tiến trình `terraform apply` cùng cập nhật một state. Khóa không phải bản sao dự phòng và không thể hoàn tác một thay đổi sai đã được ghi thành công.
+State locking should also be enabled whenever supported by the backend. Locking prevents two `terraform apply` processes from updating the same state simultaneously. A lock is not a backup copy and cannot undo an erroneous change that was already committed successfully.
 
-## Thiết kế nơi lưu state
+## Designing State Storage
 
-Một backend lưu state nên đáp ứng các yêu cầu sau:
+A state backend should meet the following requirements:
 
-- **Lưu trữ từ xa ổn định:** chọn dịch vụ object storage hoặc backend được Terraform hỗ trợ, có độ bền và khả năng phục hồi phù hợp.
-- **Mã hóa:** bảo vệ dữ liệu khi truyền qua mạng và khi lưu trên thiết bị lưu trữ. Với dữ liệu quan trọng, cân nhắc khóa mã hóa do tổ chức quản lý.
-- **Phân quyền tối thiểu:** chỉ cấp quyền đọc, ghi, liệt kê hoặc quản lý phiên bản cho những vai trò thực sự cần thiết. Quyền quản trị bucket/container nên tách khỏi quyền chạy pipeline.
-- **Versioning và retention:** bật lưu phiên bản trước khi phụ thuộc vào backend; xác định thời gian giữ phiên bản cũ và kiểm soát chính sách xóa.
-- **Khóa trạng thái:** dùng cơ chế locking của backend để điều phối các thao tác ghi.
-- **Phân tách môi trường:** đặt state của production, staging và development ở các key, container hoặc vùng quyền riêng biệt.
-- **Theo dõi và kiểm thử:** ghi nhận thao tác truy cập, thay đổi chính sách và xóa phiên bản; định kỳ diễn tập khôi phục.
+- **Durable remote storage:** choose a Terraform-supported object storage service or backend with suitable durability and recoverability.
+- **Encryption:** protect data in transit over the network and at rest on storage media. For critical data, consider organization-managed encryption keys.
+- **Least privilege:** grant read, write, list, or version management permissions only to roles that genuinely need them. Bucket/container administrative permissions should be separated from pipeline execution permissions.
+- **Versioning and retention:** enable version retention before relying on the backend; define retention durations for older versions and control deletion policies.
+- **State locking:** use the backend's locking mechanism to coordinate write operations.
+- **Environment separation:** place production, staging, and development states under separate keys, containers, or permission boundaries.
+- **Monitoring and testing:** log access operations, policy changes, and version deletions; periodically rehearse recovery.
 
-Không lưu state trong Git, thư mục chia sẻ công khai hoặc artifact pipeline có quyền truy cập rộng. Cũng không nên dùng cùng một key cho nhiều root module độc lập. Ví dụ, các state có thể được phân tách bằng đường dẫn như `prod/network/terraform.tfstate`, `prod/app/terraform.tfstate` và `staging/network/terraform.tfstate`. Cấu trúc key cần nhất quán với ranh giới quyền truy cập và trách nhiệm vận hành.
+Do not store state in Git, public shared directories, or pipeline artifacts with broad access. Nor should you share the same key across multiple independent root modules. For example, states can be separated by paths such as `prod/network/terraform.tfstate`, `prod/app/terraform.tfstate`, and `staging/network/terraform.tfstate`. Key structure should align with access boundaries and operational responsibilities.
 
-## Bật versioning cho Amazon S3
+## Enabling Versioning for Amazon S3
 
-Với S3 backend, versioning được cấu hình trên bucket lưu state. Phần tạo bucket và bảo vệ bucket nên được triển khai trước bằng một cấu hình bootstrap hoặc quy trình quản trị riêng. Không nên để chính state cần bảo vệ phụ thuộc hoàn toàn vào bucket được tạo và quản lý bởi cùng state đó; nếu backend biến mất, Terraform có thể mất nơi lưu bản ghi để khôi phục chính backend.
+With the S3 backend, versioning is configured on the bucket storing the state. Creating and protecting the bucket should be deployed beforehand via a bootstrap configuration or separate administrative process. Do not let the state you need to protect depend entirely on a bucket created and managed by that very same state; if the backend disappears, Terraform could lose the record needed to recover the backend itself.
 
-Ví dụ dưới đây minh họa một số thiết lập cơ bản trong cấu hình bootstrap:
+The example below illustrates basic settings in a bootstrap configuration:
 
 ```hcl
 resource "aws_s3_bucket" "terraform_state" {
@@ -79,16 +79,16 @@ resource "aws_s3_bucket_public_access_block" "terraform_state" {
 }
 ```
 
-Trong ví dụ:
+In this example:
 
-- `aws_s3_bucket_versioning` bật versioning cho object trong bucket. Nên bật trước khi Terraform bắt đầu lưu state ở đó để các lần ghi tiếp theo có lịch sử phiên bản.
-- Cấu hình mã hóa dùng AWS KMS để mã hóa object ở phía máy chủ. Danh tính chạy Terraform cần được cấp quyền sử dụng khóa KMS phù hợp.
-- `aws_s3_bucket_public_access_block` chặn các cấu hình có thể làm bucket hoặc object bị công khai ngoài ý muốn.
-- Tên bucket phải duy nhất theo quy tắc của S3; giá trị thực tế nên được quản lý trong cấu hình bootstrap và quy trình quản trị của tổ chức.
+- `aws_s3_bucket_versioning` enables object versioning in the bucket. It should be enabled before Terraform starts storing state there so subsequent writes have version history.
+- The encryption configuration uses AWS KMS for server-side encryption of objects. The identity running Terraform must be granted appropriate permissions to use the KMS key.
+- `aws_s3_bucket_public_access_block` blocks configurations that could accidentally make the bucket or objects public.
+- Bucket names must be globally unique according to S3 rules; actual values should be managed in bootstrap configurations and organizational governance processes.
 
-Đây là phần cấu hình nền tảng, chưa phải toàn bộ chính sách bảo vệ bucket. Trong môi trường production, cần bổ sung bucket policy giới hạn principal và prefix, yêu cầu mã hóa khi upload nếu phù hợp, audit log, cảnh báo thay đổi chính sách và lifecycle cho phiên bản cũ. Cần kiểm tra quyền xóa phiên bản vì quyền này có thể phá hủy khả năng khôi phục.
+This is foundational configuration, not the complete bucket protection policy. In production environments, supplement it with a bucket policy restricting principals and prefixes, enforcing encryption on upload where appropriate, audit logging, policy change alerts, and lifecycle rules for noncurrent versions. Version deletion permissions must be audited because they can destroy recoverability.
 
-Sau khi bucket đã sẵn sàng, root module có thể khai báo S3 backend:
+Once the bucket is ready, a root module can declare the S3 backend:
 
 ```hcl
 terraform {
@@ -103,108 +103,108 @@ terraform {
 }
 ```
 
-`use_lockfile = true` sử dụng cơ chế lock file của S3 backend ở các phiên bản Terraform hỗ trợ thuộc tính này. Hãy kiểm tra phiên bản Terraform được pin trong môi trường triển khai và tài liệu backend tương ứng trước khi áp dụng. Nếu tổ chức đang dùng một cơ chế locking khác được hỗ trợ bởi phiên bản cũ, cần thống nhất cách cấu hình và kế hoạch chuyển đổi thay vì bật nhiều cơ chế không cần thiết.
+`use_lockfile = true` uses the S3 backend's lock file mechanism in Terraform versions that support this attribute. Verify the Terraform version pinned in your deployment environment and the corresponding backend documentation before applying it. If the organization uses another locking mechanism supported by older versions, standardize the configuration and migration plan rather than enabling unnecessary multiple mechanisms.
 
-Backend block được xử lý khi chạy `terraform init`. Không thể tham chiếu biến Terraform, output hoặc resource như `aws_s3_bucket.terraform_state.id` bên trong backend block. Vì vậy, bucket và khóa mã hóa phải được tạo sẵn; các giá trị backend thường được truyền bằng cấu hình tĩnh hoặc partial backend configuration. Không đặt access key hay secret key trực tiếp trong file backend được commit vào repository. Hãy dùng role, profile, biến môi trường hoặc cơ chế xác thực của runner.
+The backend block is processed when running `terraform init`. You cannot reference Terraform variables, outputs, or resources like `aws_s3_bucket.terraform_state.id` inside a backend block. Therefore, the bucket and encryption key must be created in advance; backend values are usually supplied via static configuration or partial backend configuration. Do not put access keys or secret keys directly in backend files committed to the repository. Use roles, profiles, environment variables, or runner authentication mechanisms.
 
-Nếu bucket đã chứa state và trước đó versioning chưa được bật, bật versioning sẽ bảo vệ các lần ghi tiếp theo. Nó không tạo lại lịch sử cho những phiên bản đã bị ghi đè trước thời điểm bật. Có thể cần một bản backup riêng trước khi thay đổi backend hoặc chính sách lưu trữ.
+If the bucket already contains state and versioning was not previously enabled, enabling versioning protects subsequent writes. It does not retroactively create history for versions overwritten before it was enabled. A separate backup may be needed before modifying the backend or storage policy.
 
-## Versioning trên các backend khác
+## Versioning on Other Backends
 
-Cùng nguyên tắc bảo vệ có thể áp dụng với các backend object storage khác:
+The same protection principles apply to other object storage backends:
 
-| Backend | Cơ chế lưu phiên bản cần xem xét | Cơ chế đồng bộ ghi |
+| Backend | Versioning mechanism to consider | Write synchronization mechanism |
 |---|---|---|
-| Amazon S3 | S3 Bucket Versioning, lifecycle cho noncurrent versions, mã hóa KMS | S3 lock file hoặc cơ chế được backend và phiên bản Terraform hỗ trợ |
-| Google Cloud Storage | Object Versioning, retention policy và IAM | Cơ chế locking do GCS backend cung cấp |
-| Azure Blob Storage | Blob versioning, soft delete và chính sách retention | Blob lease locking của Azure backend |
+| Amazon S3 | S3 Bucket Versioning, lifecycle for noncurrent versions, KMS encryption | S3 lock file or mechanism supported by the backend and Terraform version |
+| Google Cloud Storage | Object Versioning, retention policy, and IAM | Locking mechanism provided by the GCS backend |
+| Azure Blob Storage | Blob versioning, soft delete, and retention policies | Blob lease locking of the Azure backend |
 
-Tên tính năng và cách bật phụ thuộc cấu hình tài khoản, loại storage account/bucket và phiên bản dịch vụ. Hãy kiểm tra chính sách versioning ở tầng lưu trữ, không giả định chỉ khai báo backend trong Terraform là đã bật được lịch sử object. Với GCS hoặc Azure, cũng cần bảo đảm tài khoản dịch vụ hoặc danh tính workload có đúng quyền đọc/ghi state và sử dụng cơ chế khóa.
+Feature names and how they are enabled depend on account configuration, storage account/bucket type, and service version. Check the versioning policy at the storage layer rather than assuming that simply declaring the backend in Terraform enables object history. For GCS or Azure, also ensure the service account or workload identity has the right permissions to read/write state and use the locking mechanism.
 
-## Thiết lập retention và bản sao dự phòng
+## Configuring Retention and Backup Copies
 
-Versioning có thể làm tăng dung lượng lưu trữ vì mỗi lần state thay đổi, một phiên bản mới được giữ lại. Cần chọn retention phù hợp với tần suất apply, mức độ quan trọng của môi trường và thời gian có thể phát hiện sự cố.
+Versioning can increase storage usage because each state change retains a new version. Choose retention matching apply frequency, environment criticality, and incident detection time.
 
-Khi thiết kế lifecycle:
+When designing lifecycle rules:
 
-1. Giữ đủ số ngày hoặc số phiên bản để bao phủ chu kỳ phát hiện lỗi và xử lý sự cố.
-2. Chỉ xóa noncurrent versions sau thời hạn đã được phê duyệt.
-3. Xem xét giữ phiên bản lâu hơn cho production hoặc các hệ thống có yêu cầu kiểm toán.
-4. Theo dõi dung lượng và chi phí của phiên bản cũ.
-5. Hạn chế quyền sửa hoặc xóa lifecycle policy đối với danh tính pipeline thông thường.
+1. Retain enough days or versions to cover error detection and incident response cycles.
+2. Only expire noncurrent versions after an approved period.
+3. Consider longer version retention for production or systems with audit requirements.
+4. Monitor storage consumption and costs of older versions.
+5. Restrict permissions to modify or delete lifecycle policies for standard pipeline identities.
 
-Không nên đặt retention quá ngắn chỉ để giảm chi phí. Nếu sự cố chỉ được phát hiện sau vài tuần, một chính sách xóa phiên bản cũ sau vài ngày sẽ làm mất lựa chọn khôi phục. Ngược lại, giữ mọi phiên bản mãi mãi có thể gây chi phí tăng và làm lộ dữ liệu nhạy cảm tồn tại lâu hơn. Chính sách cần cân bằng khả năng phục hồi, yêu cầu kiểm toán, chi phí và vòng đời dữ liệu.
+Do not set retention too short merely to reduce costs. If an issue is only discovered after several weeks, a policy deleting older versions after a few days eliminates recovery options. Conversely, keeping every version forever can increase costs and leave sensitive data exposed longer. Policies must balance recoverability, audit requirements, cost, and data lifecycle.
 
-Với hệ thống có yêu cầu khôi phục sau sự cố vùng hoặc tài khoản, hãy cân nhắc replication hoặc backup sang tài khoản/dự án riêng. Bản sao nên có quyền quản trị tách biệt, mã hóa riêng và cơ chế ngăn xóa ngoài ý muốn. Replication không phải lúc nào cũng tương đương một bản backup bất biến: một thao tác xóa hoặc ghi sai có thể được sao chép tùy cấu hình. Cần hiểu rõ hành vi replication và retention trước khi coi đó là bản dự phòng độc lập.
+For systems requiring recovery from regional or account failures, consider replication or backup to a separate account/project. Copies should have separated administrative permissions, separate encryption, and mechanisms preventing accidental deletion. Replication is not always equivalent to an immutable backup: a deletion or bad write may be replicated depending on configuration. Understand replication and retention behavior before treating it as an independent backup.
 
-## Di chuyển state sang remote backend
+## Migrating State to a Remote Backend
 
-Khi chuyển từ local state sang remote backend hoặc đổi vị trí backend, cần chuẩn bị kế hoạch di chuyển và bản backup trước khi chạy lệnh. Một quy trình thông thường gồm:
+When moving from local state to a remote backend or changing backend locations, prepare a migration plan and a backup before running commands. A typical procedure includes:
 
-1. Dừng các pipeline và thao tác Terraform đang có thể ghi state.
-2. Xác nhận đúng workspace, đúng root module và đúng state hiện tại.
-3. Tạo một bản sao lưu được mã hóa, giới hạn quyền truy cập.
-4. Tạo bucket/container, bật versioning, mã hóa, phân quyền và locking.
-5. Khai báo backend mới trong root module.
-6. Chạy `terraform init -migrate-state` để Terraform hướng dẫn di chuyển state hiện tại sang backend mới.
-7. Kiểm tra thông báo di chuyển, xác nhận state đã xuất hiện ở key đích và chạy `terraform plan` để xem Terraform có nhận diện đúng các resource hiện hữu hay không.
-8. Chỉ mở lại pipeline sau khi xác nhận backend, workspace, state và quyền truy cập đều chính xác.
+1. Stop pipelines and Terraform operations that could write to state.
+2. Confirm the right workspace, root module, and current state.
+3. Create an encrypted, access-restricted backup copy.
+4. Create the bucket/container and enable versioning, encryption, permissions, and locking.
+5. Declare the new backend in the root module.
+6. Run `terraform init -migrate-state` so Terraform guides migrating the existing state to the new backend.
+7. Check migration prompts, confirm state appears at the target key, and run `terraform plan` to verify Terraform recognizes existing resources properly.
+8. Only re-enable pipelines after confirming the backend, workspace, state, and access permissions are all accurate.
 
-`terraform init -migrate-state` yêu cầu Terraform chuyển state hiện có sang backend mới khi cấu hình backend thay đổi. `terraform init -reconfigure` có mục đích cấu hình lại backend mà không tự thực hiện cùng quy trình di chuyển state. Không dùng hai lựa chọn này như thể chúng có cùng ý nghĩa. Nếu chưa rõ state hiện nằm ở đâu hoặc backend đích đã có dữ liệu, hãy dừng để điều tra trước khi khởi tạo.
+`terraform init -migrate-state` instructs Terraform to transfer existing state to the new backend when backend configuration changes. `terraform init -reconfigure` is intended to reconfigure the backend without performing the same state migration workflow. Do not treat these two options as interchangeable. If it is unclear where state currently lives or the target backend already contains data, stop to investigate before initializing.
 
-## Quy trình khôi phục từ phiên bản cũ
+## Procedure for Restoring from an Older Version
 
-Khi phát hiện state có dấu hiệu sai, không vội chép một phiên bản cũ đè lên object hiện tại. Một state cũ có thể không phản ánh những thay đổi hạ tầng đã diễn ra sau thời điểm backup. Khôi phục sai phiên bản có thể khiến Terraform quản lý nhầm resource hoặc đề xuất tạo lại/xóa đối tượng đang chạy.
+When state shows signs of being wrong, do not rush to copy an older version over the current object. An older state may not reflect infrastructure changes made after the backup timestamp. Restoring the wrong version can cause Terraform to mismanage resources or propose recreating/deleting running objects.
 
-Quy trình khôi phục có kiểm soát:
+Controlled recovery procedure:
 
-1. **Đóng băng thao tác ghi:** tạm dừng pipeline và yêu cầu các thành viên không chạy apply hoặc state command trên backend bị ảnh hưởng.
-2. **Xác định đúng state:** kiểm tra account/project, bucket/container, object key, workspace và root module. Không chọn phiên bản chỉ dựa trên tên file.
-3. **Tìm thời điểm sự cố:** đối chiếu thời gian apply, log pipeline, audit log và lịch sử phiên bản object để xác định phiên bản ngay trước thay đổi gây lỗi.
-4. **Sao lưu hiện trạng:** lưu phiên bản state hiện tại và metadata liên quan trước khi khôi phục để có thể quay lại nếu đánh giá sai.
-5. **Kiểm tra phiên bản dự kiến:** xác nhận phiên bản cũ thuộc đúng state, đúng môi trường và phù hợp với hạ tầng hiện tại. Nếu có thể, khôi phục vào bản sao thử nghiệm hoặc môi trường cô lập trước.
-6. **Khôi phục theo cơ chế backend:** dùng chức năng khôi phục/copy phiên bản của dịch vụ lưu trữ hoặc quy trình state recovery đã được phê duyệt. Bảo đảm thao tác được thực hiện khi không có writer khác.
-7. **Kiểm tra bằng plan:** sau khi khôi phục, chạy `terraform plan` với đúng backend và workspace. Đọc kỹ các thay đổi dự kiến, so sánh với tài nguyên thực tế và xử lý sai lệch trước khi apply.
-8. **Mở lại ghi có kiểm soát:** chỉ cho phép pipeline tiếp tục sau khi người phụ trách xác nhận state đúng và khóa hoạt động bình thường.
+1. **Freeze writes:** pause pipelines and ask team members not to run apply or state commands against the affected backend.
+2. **Identify the exact state:** check account/project, bucket/container, object key, workspace, and root module. Do not pick a version based solely on filename.
+3. **Determine the incident time:** correlate apply timestamps, pipeline logs, audit logs, and object version history to identify the version immediately preceding the faulty change.
+4. **Back up current state:** save the current state version and related metadata before restoring so you can revert if your assessment was wrong.
+5. **Inspect the candidate version:** confirm the older version belongs to the right state, right environment, and matches current infrastructure. If possible, restore to a test copy or isolated environment first.
+6. **Restore via backend mechanism:** use the storage service's version restore/copy feature or an approved state recovery procedure. Ensure the operation runs with no other writers active.
+7. **Verify with plan:** after restoring, run `terraform plan` with the right backend and workspace. Read planned changes carefully, compare with actual resources, and resolve discrepancies before applying.
+8. **Resume writes under control:** only allow pipelines to resume after the owner confirms the state is correct and locking works normally.
 
-Terraform kiểm tra lineage và serial khi nhận state bằng các thao tác như `terraform state push`, nhằm ngăn một state cũ ghi đè state mới hơn ngoài ý muốn. Không bỏ qua các kiểm tra đó bằng tùy chọn ép buộc chỉ để làm lệnh thành công. `terraform state push -force` có thể vượt qua một số bảo vệ quan trọng và gây mất dữ liệu state; chỉ cân nhắc trong quy trình khôi phục đã được đánh giá, có bản backup và người chịu trách nhiệm phê duyệt.
+Terraform checks `lineage` and `serial` when receiving state via operations like `terraform state push` to prevent an older state from unintentionally overwriting a newer one. Do not bypass those checks with force flags just to make the command succeed. `terraform state push -force` can override important safeguards and cause state data loss; consider it only within an evaluated recovery workflow with a backup and approval from the responsible owner.
 
-Nếu object hiện tại bị xóa trong bucket có versioning, dịch vụ lưu trữ có thể tạo delete marker thay vì xóa ngay các phiên bản cũ. Người vận hành cần hiểu cách liệt kê và phục hồi phiên bản theo backend đang dùng. Với Azure Blob, soft delete và versioning có thể cung cấp các bước phục hồi khác; với GCS, thao tác phụ thuộc Object Versioning và retention. Luôn thử quy trình trên môi trường kiểm thử vì thao tác khôi phục ở tầng storage có thể khác nhau giữa các dịch vụ.
+If the current object is deleted in a versioned bucket, the storage service may create a delete marker instead of immediately deleting old versions. Operators need to understand how to list and recover versions for their specific backend. With Azure Blob, soft delete and versioning may offer different recovery steps; with GCS, actions depend on Object Versioning and retention. Always test the procedure in a test environment because storage-layer recovery operations vary across services.
 
-## Kiểm tra định kỳ và diễn tập
+## Periodic Checks and Drills
 
-Một chính sách backup chỉ đáng tin khi có thể khôi phục được. Định kỳ kiểm tra:
+A backup policy is only trustworthy when it can be restored. Periodically verify:
 
-- Versioning đang ở trạng thái Enabled và không bị thay đổi ngoài ý muốn.
-- Các phiên bản cũ còn tồn tại trong khoảng retention đã cam kết.
-- Mã hóa đang hoạt động và khóa KMS/key vault chưa bị vô hiệu hóa hoặc mất quyền sử dụng.
-- Danh tính pipeline chỉ có quyền cần thiết; quyền xóa phiên bản và sửa retention được kiểm soát riêng.
-- State locking hoạt động khi có thao tác đồng thời.
-- Log audit có thể truy vết ai đã đọc, ghi, xóa hoặc thay đổi chính sách lưu trữ.
-- Bản backup ngoài tài khoản hoặc vùng chính có thể truy cập khi cần.
-- Người trực vận hành biết key, workspace, tài khoản và quy trình khôi phục tương ứng.
+- Versioning is Enabled and has not been altered unexpectedly.
+- Old versions still exist within the committed retention window.
+- Encryption is active and KMS/key vault keys have not been disabled or lost usage permissions.
+- Pipeline identities have only necessary permissions; permissions to delete versions and modify retention are controlled separately.
+- State locking functions during concurrent operations.
+- Audit logs can trace who read, wrote, deleted, or changed storage policies.
+- Backup copies outside the primary account or region are accessible when needed.
+- On-call operators know the corresponding keys, workspaces, accounts, and recovery procedures.
 
-Có thể diễn tập bằng một state thử nghiệm trong bucket hoặc container riêng: tạo một số thay đổi có kiểm soát, xác nhận version mới xuất hiện, chọn một phiên bản trước đó và phục hồi sang key thử nghiệm. Sau đó khởi tạo một root module kiểm thử với state phục hồi và chạy plan để kiểm tra khả năng đọc state. Không diễn tập bằng cách ghi đè state production.
+You can run drills using a test state in a separate bucket or container: make several controlled changes, confirm new versions appear, select a prior version, and restore it to a test key. Then initialize a test root module with the restored state and run plan to verify state readability. Do not run drills by overwriting production state.
 
-## Checklist trước khi đưa backend vào sử dụng
+## Pre-Production Backend Readiness Checklist
 
-| Câu hỏi | Tiêu chí đạt |
+| Question | Passing criteria |
 |---|---|
-| Backend đã được tạo độc lập chưa? | Có quy trình bootstrap và chủ sở hữu rõ ràng |
-| Versioning đã bật chưa? | Có thể xem các phiên bản object trước |
-| Mã hóa đã bật chưa? | Dữ liệu được mã hóa khi truyền và khi lưu |
-| Quyền truy cập đã giới hạn chưa? | Pipeline và quản trị viên có quyền riêng phù hợp |
-| Locking đã hoạt động chưa? | Không có hai writer đồng thời trên cùng state |
-| Retention đã được xác định chưa? | Thời hạn giữ phiên bản đáp ứng mục tiêu phục hồi |
-| Có bản sao độc lập chưa? | Có phương án phục hồi khi bucket/tài khoản chính gặp sự cố |
-| Đã thử khôi phục chưa? | Có bằng chứng diễn tập thành công và hướng dẫn cập nhật |
+| Was the backend created independently? | Clear bootstrap process and owner exist |
+| Is versioning enabled? | Previous object versions can be viewed |
+| Is encryption enabled? | Data is encrypted in transit and at rest |
+| Are access permissions restricted? | Pipelines and administrators have appropriate separate permissions |
+| Does locking work? | No two concurrent writers on the same state |
+| Is retention defined? | Version retention period meets recovery objectives |
+| Is there an independent copy? | Recovery option exists if the primary bucket/account fails |
+| Has recovery been tested? | Successful drill evidence and up-to-date documentation exist |
 
-## Tự kiểm tra
+## Self-Check
 
-1. Vì sao bật versioning trên bucket chưa đủ để xem backend state đã được backup hoàn chỉnh?
-2. Nếu một pipeline ghi nhầm state, cần kiểm tra những thông tin nào trước khi chọn phiên bản cũ?
-3. State locking giải quyết vấn đề gì và vì sao nó không thay thế versioning?
-4. Vì sao nên tạo bucket backend bằng một quy trình bootstrap độc lập?
-5. Trước khi khôi phục state production, vì sao cần dừng các writer và chạy plan để kiểm tra?
+1. Why is enabling versioning on a bucket insufficient to consider state fully backed up?
+2. If a pipeline writes an incorrect state, what information should be checked before selecting an older version?
+3. What problem does state locking solve, and why does it not replace versioning?
+4. Why should the backend bucket be created using an independent bootstrap process?
+5. Before restoring production state, why must writers be stopped and `plan` run for verification?
 
-Người học hoàn thành bài này khi có thể thiết kế backend state với versioning, mã hóa, phân quyền và locking; giải thích được giới hạn của từng cơ chế; đồng thời thực hiện một quy trình backup và khôi phục có kiểm soát mà không làm mất dấu quan hệ giữa state và hạ tầng thực tế.
+Learners complete this lesson when they can design a state backend with versioning, encryption, permissions, and locking; explain the limits of each mechanism; and execute a controlled backup and recovery procedure without losing track of the relationship between state and actual infrastructure.

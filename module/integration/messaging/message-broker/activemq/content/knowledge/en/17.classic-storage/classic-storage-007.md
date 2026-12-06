@@ -1,55 +1,55 @@
-# Sao lưu và phục hồi nhất quán theo loại persistence adapter
+# Consistent Backup and Recovery by Persistence Adapter Type
 
-> **Chương:** Lưu trữ Classic  
-> **Phạm vi:** Apache **ActiveMQ Classic** và cách bảo vệ message store theo **KahaDB**, **mKahaDB** hoặc **JDBC persistence adapter**. Tập trung vào điểm nhất quán của backup, các tệp/bảng phải giữ, cách phục hồi độc lập và kiểm chứng bằng JMS. Đường dẫn/cú pháp dưới đây là ví dụ lab; đối chiếu với instance và phiên bản Classic đang chạy trước khi dùng.
+> **Chapter:** Classic Storage  
+> **Scope:** Apache **ActiveMQ Classic** and how to protect message stores across **KahaDB**, **mKahaDB**, and **JDBC persistence adapters**. Focuses on backup consistency points, required files/tables, isolated recovery, and JMS verification. Paths/commands below are lab examples; verify against your running Classic instance and version before use.
 
-## 1. Cùng gọi là “backup broker” nhưng cách làm phụ thuộc persistence adapter
+## 1. "Backing up the broker" depends on the persistence adapter
 
-Một broker Classic đang chứa message `OrderCreated(O-1001)` đã gửi ở chế độ `PERSISTENT`, backlog của durable topic subscriber, các message trên DLQ và một số message được hẹn giờ. Sau khi server hỏng, đội vận hành dựng lại broker từ bản sao. Nếu chỉ copy `activemq.xml` hoặc chỉ copy một tệp journal, broker mới có thể khởi động nhưng **không khôi phục được message**, mất subscription hoặc dữ liệu bị lệch với trạng thái ACK.
+A Classic broker holds `OrderCreated(O-1001)` sent in `PERSISTENT` mode, durable topic subscriber backlogs, DLQ messages, and some scheduled messages. After server failure, operations rebuilds the broker from a backup. If only `activemq.xml` or a single journal file was copied, the new broker may start yet **fail to recover messages**, lose subscriptions, or drift out of sync with ACK state.
 
-Câu hỏi đầu tiên phải là: **Classic đang sử dụng persistence adapter nào, và trạng thái nằm ở đâu?**
+The first question must be: **Which persistence adapter is Classic using, and where does state reside?**
 
-| Adapter/trường hợp | Nơi giữ dữ liệu chính | Chiến lược ưu tiên để có backup nhất quán | Lỗi thường gặp |
+| Adapter / case | Primary data location | Preferred strategy for a consistent backup | Common mistake |
 |---|---|---|---|
-| **KahaDB** | Thư mục KahaDB của broker: journal segments, index, redo/metadata | **Cold backup** sau khi dừng broker sạch; sao chép **toàn bộ** store directory | Copy riêng `db-*.log` lúc broker đang ghi hoặc bỏ sót index |
-| **mKahaDB** | Nhiều KahaDB stores được quản lý theo filter/destination dưới thư mục parent | Dừng broker, sao lưu **toàn bộ cây store**, không chỉ thư mục của một queue | Quên các sub-store hoặc metadata của multi-store |
-| **JDBC persistence** | Các bảng và metadata trong database do JDBC adapter sử dụng | DB-native consistent backup/snapshot, tốt nhất khi broker đã quiesce/dừng; dùng PITR nếu có | Copy vài bảng rời rạc bằng `SELECT` trong lúc broker ghi, hoặc chỉ copy filesystem broker |
-| **Memory / non-persistent** | Trạng thái trong RAM, message không được giữ bền vững | Không có bản sao message đáng tin cậy qua restart từ RAM | Xem “persistent producer” là đủ dù broker không bật persistence |
-| **Legacy LevelDB/replicated LevelDB** | Store và cơ chế replication riêng của phiên bản Classic cũ | Kế hoạch sao lưu/phục hồi **theo đúng phiên bản**, kiểm tra topology/format | Dùng thủ tục KahaDB hay copy một replica rồi coi là cluster snapshot |
+| **KahaDB** | Broker's KahaDB directory: journal segments, index, redo/metadata | **Cold backup** after cleanly stopping the broker; copy the **entire** store directory | Copying only `db-*.log` while the broker is writing or omitting the index |
+| **mKahaDB** | Multiple KahaDB stores managed per filter/destination under parent dir | Stop the broker, back up the **entire store tree**, not just one queue's folder | Missing sub-stores or multi-store metadata |
+| **JDBC persistence** | Tables and metadata in the database used by the JDBC adapter | DB-native consistent backup/snapshot, ideally with the broker quiesced/stopped; use PITR if available | Copying separate tables via `SELECT` while the broker writes, or copying only broker filesystem |
+| **Memory / non-persistent** | State in RAM; messages are not durably persisted | No reliable message backup across restarts from RAM | Assuming "persistent producer" suffices even when broker persistence is off |
+| **Legacy LevelDB / replicated LevelDB** | Store and replication mechanism of older Classic versions | Backup/recovery plan **for that exact version**, checking topology/format | Applying KahaDB procedures or copying one replica and calling it a cluster snapshot |
 
-**Không có lệnh duy nhất sao lưu mọi adapter.** Đây cũng là lý do phải lưu **cấu hình adapter, phiên bản broker, đường dẫn dữ liệu và điểm thời gian** cùng artifact backup.
+**No single command backs up every adapter.** This is why **adapter config, broker version, data paths, and timestamp** must be saved alongside every backup artifact.
 
-### 1.1. Tính “nhất quán” cần đạt ở mức nào?
+### 1.1. What level of "consistency" is required?
 
-Có ít nhất ba tầng:
+There are at least three layers:
 
-1. **File/DB consistency:** dữ liệu được chụp ở một điểm mà store có thể mở và recovery không gặp kết hợp trạng thái file/bảng không hợp lệ.
-2. **Broker transaction consistency:** message gửi/ACK trong transaction chưa commit không bị biến thành committed một cách tùy tiện sau restore; journal hoặc DB snapshot phản ánh một trạng thái transaction được hỗ trợ.
-3. **Application consistency:** event trong broker khớp kỳ vọng của producer/consumer và database nghiệp vụ khác. **Backup chỉ broker không tạo checkpoint nguyên tử với database ứng dụng**.
+1. **File/DB consistency:** data is captured at a point where the store can open and recovery does not see an invalid combination of files/tables.
+2. **Broker transaction consistency:** messages sent/ACKed in uncommitted transactions are not arbitrarily turned into committed after restore; journal or DB snapshots reflect a supported transaction state.
+3. **Application consistency:** events in the broker match expectations of producers/consumers and external business databases. **Backing up only the broker does not create an atomic checkpoint with application databases.**
 
-Ví dụ: tại thời điểm backup message `O-1001` đang chờ ACK. Sau đó consumer commit DB và ACK. Nếu restore backup cũ, message có thể xuất hiện lại **dù database đã ghi xử lý**. Đây là hệ quả bình thường của phục hồi về thời điểm cũ, không chứng minh broker bị lỗi. Phía consumer vẫn phải idempotent.
+For example: at backup time, message `O-1001` is awaiting ACK. Afterward, the consumer commits its DB and ACKs. Upon restoring the older backup, the message may reappear **even though the database already recorded processing**. This is a normal consequence of restoring to an earlier point in time, not proof of a broker bug. Consumers must still be idempotent.
 
 ```mermaid
 flowchart TD
-    A["Xác định adapter và tất cả kho trạng thái"] --> B["Chọn recovery point / RPO"]
-    B --> C["Quiesce producer/consumer và dừng broker sạch"]
+    A["Identify adapter and all state stores"] --> B["Choose recovery point / RPO"]
+    B --> C["Quiesce producers/consumers and stop broker cleanly"]
     C --> D{"Persistence adapter?"}
-    D -->|"KahaDB / mKahaDB"| E["Sao lưu trọn store directory + config"]
+    D -->|"KahaDB / mKahaDB"| E["Back up entire store directory + config"]
     D -->|"JDBC"| F["DB-native snapshot/dump/PITR + config"]
-    D -->|"Memory"| G["Không có message store để phục hồi"]
-    E --> H["Checksum và lưu manifest"]
+    D -->|"Memory"| G["No message store to recover"]
+    E --> H["Checksum and store manifest"]
     F --> H
-    H --> I["Restore thử trong môi trường cô lập"]
-    I --> J["Đối chiếu message / subscription / DLQ / logs"]
+    H --> I["Test restore in isolated environment"]
+    I --> J["Reconcile messages / subscriptions / DLQ / logs"]
 ```
 
-**RPO** (Recovery Point Objective) là khoảng mất dữ liệu tối đa có thể chấp nhận, còn **RTO** (Recovery Time Objective) là thời gian cần để hệ thống hoạt động lại. Cold backup một lần mỗi ngày có thể cho bản sao nhất quán nhưng **không đáp ứng RPO vài phút**. Muốn giảm RPO cần chiến lược snapshot/WAL/replication phù hợp, không chỉ chạy tar thường xuyên hơn khi broker đang ghi.
+**RPO** (Recovery Point Objective) is the maximum acceptable data loss, whereas **RTO** (Recovery Time Objective) is the time required to restore service. A once-daily cold backup may yield a consistent copy yet **cannot meet a few-minute RPO**. Lowering RPO requires appropriate snapshot/WAL/replication strategies, not simply running `tar` more often while the broker writes.
 
-## 2. Trước khi sao lưu: xác định đúng instance, store và trạng thái
+## 2. Before backing up: verify the exact instance, store, and state
 
-Với Classic, file `conf/activemq.xml` thường chứa `<persistenceAdapter>` trong broker configuration. Đừng kết luận adapter từ tên image Docker, thư mục còn sót trên đĩa hoặc phiên bản client Java. Một broker có thể đã đổi adapter từ KahaDB sang JDBC nhưng thư mục KahaDB cũ vẫn còn.
+In Classic, `conf/activemq.xml` typically contains `<persistenceAdapter>` inside the broker configuration. Do not infer the adapter from a Docker image name, leftover directories on disk, or Java client version. A broker may have switched from KahaDB to JDBC while an old KahaDB folder remained behind.
 
-Ví dụ **KahaDB** (đoạn đặt trong node `<broker>` hiện có):
+Example **KahaDB** (fragment inside existing `<broker>`):
 
 ```xml
 <persistenceAdapter>
@@ -58,7 +58,7 @@ Ví dụ **KahaDB** (đoạn đặt trong node `<broker>` hiện có):
 </persistenceAdapter>
 ```
 
-Ví dụ **JDBC** (bean `brokerDataSource` phải được khai báo riêng và trỏ tới DB đã cấu hình):
+Example **JDBC** (`brokerDataSource` bean must be declared separately pointing to the configured DB):
 
 ```xml
 <persistenceAdapter>
@@ -66,7 +66,7 @@ Ví dụ **JDBC** (bean `brokerDataSource` phải được khai báo riêng và 
 </persistenceAdapter>
 ```
 
-Nếu dùng **mKahaDB**, có thể thấy hình thức:
+If using **mKahaDB**, it may look like:
 
 ```xml
 <persistenceAdapter>
@@ -82,68 +82,68 @@ Nếu dùng **mKahaDB**, có thể thấy hình thức:
 </persistenceAdapter>
 ```
 
-Những đoạn XML trên là **các phương án độc lập**, không đặt cả ba adapter song song trong cùng broker. `${activemq.data}` là biến cấu hình của Classic được resolve tại runtime; cần xác định **đường dẫn thực** trước khi backup.
+These XML snippets are **independent alternatives**; never place all three adapters side by side in the same broker. `${activemq.data}` is a Classic configuration variable resolved at runtime; determine the **actual resolved path** before backing up.
 
-### 2.1. Lập bản kê trạng thái trước khi dừng
+### 2.1. Create a pre-stop state inventory
 
-| Đối tượng | Điều cần ghi |
+| Subject | What to record |
 |---|---|
-| Broker | Classic version/build, broker name, node hiện active, file `activemq.xml` đang dùng |
-| Persistence adapter | KahaDB/mKahaDB/JDBC, thư mục thực hoặc DB/schema/table prefix |
-| Destinations | Queue, DLQ, durable topic subscriptions, số message pending/delivering |
-| Scheduler | Có bật `schedulerSupport` không; job scheduler store có nằm **ngoài** KahaDB directory hay không |
-| Transaction | Session đang giao dịch, pending ACK, prepared/in-doubt XA transactions (nếu hệ thống dùng XA) |
-| Nền tảng | Docker named volume/bind mount, service account, file ownership, filesystem, database version |
-| Khôi phục | RPO/RTO, thời điểm backup, artifact checksum, cấu hình TLS/secret được quản lý ngoài |
+| Broker | Classic version/build, broker name, active node, active `activemq.xml` file |
+| Persistence adapter | KahaDB/mKahaDB/JDBC, actual directory or DB/schema/table prefix |
+| Destinations | Queues, DLQs, durable topic subscriptions, pending/delivering counts |
+| Scheduler | Whether `schedulerSupport` is enabled; whether the job scheduler store sits **outside** the KahaDB directory |
+| Transactions | Open transacted sessions, pending ACKs, prepared/in-doubt XA transactions (if XA is used) |
+| Platform | Docker named volume/bind mount, service account, file ownership, filesystem, database version |
+| Recovery | RPO/RTO, backup timestamp, artifact checksums, externally managed TLS/secret configs |
 
-Scheduler đáng chú ý: ActiveMQ Classic hỗ trợ delayed/scheduled delivery bằng job scheduler; khi được bật, dữ liệu lịch hẹn có thể dùng **job scheduler store riêng** với message store chính. **Sao lưu KahaDB nhưng bỏ quên scheduler store** có thể khiến sự kiện được đặt lịch không trở lại sau restore. Cần xác minh đường dẫn thực tế theo broker config/phiên bản.
+Note on the scheduler: ActiveMQ Classic supports delayed/scheduled delivery via a job scheduler; when enabled, scheduled data may use a **separate job scheduler store** from the main message store. **Backing up KahaDB while forgetting the scheduler store** can cause scheduled events never to return after restore. Verify actual paths per your broker config/version.
 
-### 2.2. Quiesce không có nghĩa “bỏ hết message đang chờ”
+### 2.2. Quiescing does not mean "discard all pending messages"
 
-Trình tự khuyến nghị với **cold backup**:
+Recommended sequence for a **cold backup**:
 
-1. Dừng producer/job/scheduler ứng dụng đang gửi thêm message; không tạo công việc mới.
-2. Để consumer đang xử lý hoàn thành/commit những nghiệp vụ cần thiết. Với delivery chưa rõ kết quả, đóng/rollback theo thiết kế; **không ACK bừa** chỉ để queue về 0.
-3. Chụp các mốc kiểm chứng: message ID/event ID, queue depth, durable subscription backlog, DLQ, số scheduled jobs và trạng thái giao dịch.
-4. Yêu cầu **broker dừng graceful** bằng service manager của đúng instance (service/systemd, script của Classic hoặc Docker stop với grace period đủ).
-5. **Xác minh JVM/process đã thoát hoàn toàn**, không còn broker/standby khác ghi lên store trước khi copy dữ liệu.
+1. Stop application producers/jobs/schedulers from sending new messages; do not generate new work.
+2. Let in-progress consumers finish/commit necessary work. For deliveries with uncertain state, close/roll back per design; **do not blindly ACK** just to bring queues to 0.
+3. Capture verification baselines: message IDs/event IDs, queue depths, durable subscription backlogs, DLQs, scheduled job counts, and transaction states.
+4. **Gracefully stop the broker** using the exact instance's service manager (systemd/service, Classic script, or Docker stop with an ample grace period).
+5. **Verify the JVM/process has completely exited**, and no other broker/standby is writing to the store before copying data.
 
-Với bộ phân phối Classic có script phù hợp, có thể dùng:
+On Classic distributions with standard scripts, you can run:
 
 ```bash
-# Ví dụ trên host cài ActiveMQ Classic trực tiếp:
+# Example on a direct ActiveMQ Classic host installation:
 ./bin/activemq stop
 
-# Xác minh process thật đã dừng bằng service manager / process monitor.
-# Đừng chỉ dựa vào lệnh stop đã trả về mã 0.
+# Verify the actual process stopped via service manager / process monitor.
+# Do not rely solely on the stop command returning exit code 0.
 ```
 
-Với Docker Compose, có thể dùng `docker compose -p classic-lab stop -t 90 broker` **nếu service trong Compose thật sự tên là `broker`**. Đây là ví dụ tên, không phải lời khẳng định image nào cũng dùng như vậy. Tránh `docker kill` ngay nếu broker còn đang flush journal, trừ khi bạn đang cố ý kiểm thử crash recovery.
+With Docker Compose, you can use `docker compose -p classic-lab stop -t 90 broker` **if the Compose service is indeed named `broker`**. That is an illustrative name, not a claim every image uses it. Avoid immediate `docker kill` while the broker is flushing journals, unless intentionally testing crash recovery.
 
-**Chỉ sao lưu dữ liệu khi broker dừng sạch** là cách đơn giản nhất để có checkpoint có thể kiểm chứng. Với hệ thống production cần backup online, dùng snapshot ở cấp storage/DB có cơ chế **atomic/consistent** được hỗ trợ và đã kiểm thử recovery; thao tác copy lần lượt các file đang biến động không được xem là hot backup nhất quán.
+**Backing up only when the broker is cleanly stopped** is the simplest way to obtain a verifiable checkpoint. Production systems requiring online backups must use supported **atomic/consistent** storage- or DB-level snapshots with tested recovery; copying live changing files sequentially does not constitute a consistent hot backup.
 
-## 3. KahaDB: sao lưu toàn bộ store, không chỉ journal
+## 3. KahaDB: back up the whole store, not just the journal
 
-KahaDB là persistence adapter phổ biến của ActiveMQ Classic. Tùy cấu hình/version, thư mục store thường có journal segments như `db-*.log`, index/metadata như `db.data` và các file phục vụ recovery. Broker ghi, xoay segment và dọn journal theo hoạt động message/ACK/transaction.
+KahaDB is ActiveMQ Classic's common persistence adapter. Depending on config/version, the store directory typically holds journal segments like `db-*.log`, index/metadata like `db.data`, and recovery files. The broker writes, rotates segments, and cleans up journals as messages/ACKs/transactions progress.
 
-**Vì sao không chỉ copy `db-*.log`?** Một checkpoint cần nhất quán giữa log, index, vị trí journal, transaction metadata và trạng thái broker. Copy lần lượt khi broker đang chạy có thể chứa **index từ t1** nhưng **journal từ t2**. Dù một số phần có khả năng rebuild khi khởi động, **không** nên coi khả năng tự phục hồi thành một phương pháp backup.
+**Why not copy only `db-*.log`?** A checkpoint needs consistency across logs, indexes, journal positions, transaction metadata, and broker state. Copying files sequentially while the broker runs can capture **the index from t1** alongside **the journal from t2**. Even though parts can rebuild on startup, **do not** treat self-recovery as a backup method.
 
-### 3.1. Tối thiểu phải giữ gì?
+### 3.1. What must be preserved at minimum?
 
-- **Toàn bộ thư mục** KahaDB được chỉ định trong `<kahaDB directory="...">`, bao gồm các file/subdirectory liên quan, không tự chọn từng segment.
-- **Cấu hình broker** sử dụng KahaDB và cấu hình destinations, policies, durable subscriptions/security nếu chúng nằm ngoài store.
-- **Scheduler store** nếu dùng scheduled messages và nó nằm trên path khác.
-- Version Java, ActiveMQ Classic, plugins/customizations, quyền filesystem, mount/volume mapping.
-- Checksum của archive và manifest để người khôi phục xác định đúng bản nào tương thích với instance nào.
+- **The entire KahaDB directory** specified in `<kahaDB directory="...">`, including related files/subdirectories — never cherry-pick individual segments.
+- **Broker configuration** using KahaDB, plus destination, policy, durable subscription, and security configs if stored externally.
+- **Scheduler store** if scheduled messages are used and reside on a separate path.
+- Java version, ActiveMQ Classic version, plugins/customizations, filesystem permissions, mount/volume mappings.
+- Archive checksums and a manifest so restorers can match the right backup to the right instance.
 
-Tùy khởi tạo mà các thư mục tạm/`tmp_storage` có thể khác nhau; **không hứa** sẽ khôi phục non-persistent message nhờ copy tệp tạm. `PERSISTENT` và broker persistence là những điều kiện cần cho dữ liệu có thể phục hồi, và message đã ACK thành công có thể không còn trong snapshot.
+Depending on setup, `tmp_storage`/temp directories may vary; **never promise** to recover non-persistent messages by copying temp files. `PERSISTENT` mode and broker persistence are prerequisites for recoverable data, and messages already ACKed may no longer exist in the snapshot.
 
-### 3.2. Cold backup trên máy Linux
+### 3.2. Cold backup on Linux
 
-Giả sử đã xác minh **đường dẫn thực** của KahaDB là `/srv/activemq/data/kahadb`, broker đã dừng hoàn toàn, user backup có quyền đọc store. Ví dụ dưới đây tạo archive ở thư mục bên ngoài store:
+Assuming KahaDB's **actual path** is verified as `/srv/activemq/data/kahadb`, the broker is completely stopped, and the backup user has read access. The example below creates an archive outside the store:
 
 ```bash
-# Chạy SAU khi broker đã dừng và đường dẫn được xác minh.
+# Run AFTER broker is stopped and path is verified.
 STORE=/srv/activemq/data/kahadb
 BACKUP=/srv/activemq/backups
 STAMP=2026-11-17T-backup01
@@ -157,60 +157,60 @@ sha256sum "$BACKUP/classic-kahadb-$STAMP.tar.gz" \
   > "$BACKUP/classic-kahadb-$STAMP.tar.gz.sha256"
 ```
 
-**Lưu ý:** đây là ví dụ lệnh Bash, không phải lệnh tùy ý chạy trên bất kỳ máy nào. Thư mục `/srv/activemq/data/kahadb` có thể **không** tồn tại trong cài đặt thật; lấy path từ broker config/runtime trước khi chạy. Nếu backup nằm cùng ổ đĩa đang hỏng, archive cũng có thể mất; lưu thêm bản ở storage độc lập với phân quyền bảo vệ.
+**Note:** these are example Bash commands, not commands to run blindly on any host. `/srv/activemq/data/kahadb` may **not** exist in a real installation; retrieve the path from broker runtime/config first. If backups live on the same failing disk, the archive can be lost too; copy to independent storage with proper access controls.
 
-Nếu scheduler store dùng đường dẫn `/srv/activemq/data/scheduler`, cần **sao lưu riêng toàn bộ scheduler store** tại cùng điểm dừng broker, và ghi rõ hai archive thuộc cùng checkpoint. Không giả định chỉ archive KahaDB là đủ cho delayed jobs.
+If the scheduler store uses `/srv/activemq/data/scheduler`, **back up the entire scheduler store separately** at the same broker stop point, and label both archives as belonging to the same checkpoint. Do not assume archiving KahaDB alone covers delayed jobs.
 
-`tar -tzf` chỉ kiểm tra có thể liệt kê nội dung archive; **chưa chứng minh broker mở được**. `sha256sum` giúp phát hiện file backup bị thay đổi/hỏng trong quá trình truyền/lưu, nhưng cũng không thay thế restore test.
+`tar -tzf` only verifies the archive table of contents is readable; **it does not prove the broker can open it**. `sha256sum` detects transfer/storage corruption, yet still does not replace restore testing.
 
-### 3.3. Khôi phục KahaDB vào một broker cô lập
+### 3.3. Restoring KahaDB into an isolated broker
 
-1. Dựng **instance Classic cùng version tương thích** với bản backup; không để nó cùng chạy trên store live.
-2. Cấu hình listener/port khác hoặc tắt ingress; **không** cho production clients vô tình kết nối và tiêu thụ message khôi phục.
-3. Dừng broker test, chuẩn bị **một data directory rỗng** được cấp quyền cho user service, xác minh không còn tiến trình đang giữ file lock.
-4. Giải nén **trọn archive** vào đúng KahaDB directory; khôi phục scheduler store cùng checkpoint nếu có.
-5. Áp cấu hình đã lưu, kiểm tra ownership/permission, mount path, broker version, plugin và credential.
-6. Khởi động broker test, đọc logs store recovery; quan sát queue/backlog/durable subscriptions/scheduled jobs và đối chiếu message ID.
-7. Chỉ khi restore độc lập đạt mới dùng cùng quy trình cho mục tiêu disaster recovery. **Không giải nén đè trực tiếp vào store đang mở.**
+1. Provision a **Classic instance of a compatible version** with the backup; never run it on the live store.
+2. Configure different listeners/ports or disable ingress; **prevent** production clients from accidentally connecting and consuming restored messages.
+3. Stop the test broker, prepare an **empty data directory** owned by the service user, and ensure no process holds a lock file.
+4. Extract the **entire archive** into the exact KahaDB directory; restore the scheduler store from the same checkpoint if applicable.
+5. Apply the saved config, verifying file ownership/permissions, mount paths, broker version, plugins, and credentials.
+6. Start the test broker, read store recovery logs, and inspect queues/backlogs/durable subscriptions/scheduled jobs and message IDs.
+7. Only after an isolated restore passes should the same procedure be used for disaster recovery. **Never extract over an open live store.**
 
-Ví dụ khôi phục trọn archive trên **instance lab đã dừng**:
+Example restoring a full archive onto a **stopped lab instance**:
 
 ```bash
-# Dữ liệu đích đã được tạo rỗng, broker test đang STOPPED.
+# Target directory created empty; test broker is STOPPED.
 RESTORE=/srv/activemq-test/data/kahadb
 ARCHIVE=/srv/activemq/backups/classic-kahadb-2026-11-17T-backup01.tar.gz
 
 mkdir -p "$RESTORE"
 tar -C "$RESTORE" -xzpf "$ARCHIVE"
-# Kiểm tra lại quyền sở hữu file theo service account của broker test.
-# Không start instance test trước khi restore scheduler/config tương ứng.
+# Re-verify file ownership for the test broker's service account.
+# Do not start the test instance before restoring corresponding scheduler/config.
 ```
 
-Đừng tự xóa các file index hoặc lock chỉ vì xuất hiện sau restore. Cần phân biệt **file lock đang bị tiến trình giữ thật** với file tồn tại trên đĩa; dừng và xác minh có broker khác đang dùng store hay không trước khi can thiệp.
+Do not manually delete index or lock files just because they appear after restore. Distinguish a **lock file actively held by a running process** from one sitting on disk; stop and verify no other broker is using the store before intervening.
 
-## 4. mKahaDB: tính nhất quán nằm ở **toàn bộ cây các store**
+## 4. mKahaDB: consistency spans the **entire store tree**
 
-**Multi KahaDB** có thể phân chia dữ liệu ra nhiều KahaDB stores, ví dụ theo destination hoặc theo các bộ lọc trong `filteredPersistenceAdapters`. Thực tế này làm thay đổi đơn vị backup:
+**Multi KahaDB** can split data across multiple KahaDB stores — e.g., per destination or via `filteredPersistenceAdapters`. This changes the unit of backup:
 
 ```text
-Broker Classic (minh họa cấu trúc logic)
+Classic Broker (logical structure illustration)
 └── mKahaDB parent
-    ├── metadata liên quan multi-store
+    ├── multi-store coordination metadata
     ├── store / filter A  -> KahaDB journal + index
     ├── store / filter B  -> KahaDB journal + index
     └── store / filter C  -> KahaDB journal + index
 ```
 
-Tên các directory con do implementation/phiên bản quyết định, **không suy ra chính xác tên thư mục từ tên queue**. Khi thay filter hoặc cấu hình `perDestination`, broker có thể bố trí store khác với dự đoán.
+Subdirectory names are determined by implementation/version; **do not deduce exact directory names from queue names**. Changing filters or `perDestination` can alter how the broker lays out stores.
 
-**Nguyên tắc:** dừng broker và sao lưu **thư mục parent của mKahaDB cùng mọi store con**, không chỉ những queue đang có message, vì còn durable subscriptions, metadata ACK và trạng thái quản lý store. Nếu có nhiều mount cho nhiều store, cần bảo đảm các mount đều ở cùng checkpoint; copy từ mount A lúc đang ghi và từ B vài phút sau không phải snapshot nhất quán toàn broker.
+**Rule:** stop the broker and back up the **mKahaDB parent directory and all child stores**, not only queues currently holding messages, because durable subscriptions, ACK metadata, and store management state still live there. If multiple mounts host multiple stores, ensure all mounts are captured at the same checkpoint; copying mount A while writing and mount B minutes later does not yield a broker-consistent snapshot.
 
-### 4.1. Ví dụ backup mKahaDB
+### 4.1. Example mKahaDB backup
 
-Nếu cấu hình thực tế resolve parent thành `/srv/activemq/data/mKahaDB`:
+If the actual config resolves the parent to `/srv/activemq/data/mKahaDB`:
 
 ```bash
-# Broker Classic đã STOPPED. Parent path là ví dụ.
+# Classic broker is STOPPED. Parent path is illustrative.
 STORE=/srv/activemq/data/mKahaDB
 BACKUP=/srv/activemq/backups
 mkdir -p "$BACKUP"
@@ -221,42 +221,42 @@ tar -tzf "$BACKUP/classic-mkahadb-checkpoint01.tar.gz" >/dev/null
 sha256sum "$BACKUP/classic-mkahadb-checkpoint01.tar.gz"
 ```
 
-Restore cần **cùng cấu hình mapping/filter** và parent directory đúng, trước khi cho broker chạy. Không chỉ chuyển một sub-store của queue `orders` từ snapshot này sang sub-store `billing` của snapshot khác; việc trộn checkpoint có thể phá quan hệ giữa messages, ACKs và transaction metadata.
+Restore requires the **matching mapping/filter configuration** and exact parent directory before starting the broker. Never transplant a single `orders` queue sub-store from one snapshot alongside a `billing` sub-store from another snapshot; mixing checkpoints breaks relationships among messages, ACKs, and transaction metadata.
 
-### 4.2. Tình huống restore “có một queue mà mất queue khác”
+### 4.2. Scenario: restore shows "one queue present, another missing"
 
-Nếu broker khởi động nhưng chỉ thấy backlog của một số destination, kiểm tra:
+If the broker starts and shows backlogs for only some destinations, check:
 
-1. Backup có chứa **tất cả** store con hay bị giới hạn bởi script chỉ archive một subfolder?
-2. Cấu hình `filteredKahaDB`, `perDestination`, directory prefix và broker version có được giữ đúng?
-3. Parent path của runtime test có trỏ đến backup đã giải nén, hay broker tự tạo store mới ở nơi khác?
-4. Những destination còn lại đã được consumer nhận/ACK hoặc hết TTL trong checkpoint chưa?
+1. Did the backup include **all** child stores, or did a script archive only one subfolder?
+2. Were `filteredKahaDB`, `perDestination`, directory prefix, and broker version preserved accurately?
+3. Does the test runtime parent path point to the extracted backup, or did the broker initialize empty stores elsewhere?
+4. Were the remaining destinations already consumed/ACKed or expired before the checkpoint?
 
-Không sửa config filter một cách ngẫu nhiên rồi khởi động lại nhiều lần để “thử xem queue xuất hiện”: ưu tiên giữ nguyên bản backup và làm việc trên **bản sao phục hồi độc lập**.
+Do not randomly edit filter configs and restart repeatedly "to see if queues appear": keep the original backup untouched and work on an **isolated recovery copy**.
 
-## 5. JDBC persistence: dùng snapshot của **database**, không copy file KahaDB
+## 5. JDBC persistence: use **database snapshots**, not KahaDB file copies
 
-Khi Classic dùng `jdbcPersistenceAdapter`, thông tin message/ACK và metadata nằm trong DB được cấu hình qua `dataSource`. Thường thấy các bảng thuộc nhóm tên như `ACTIVEMQ_MSGS`, `ACTIVEMQ_ACKS`, `ACTIVEMQ_LOCK`, nhưng **tên thực tế có thể đổi vì tablePrefix, schema hoặc phiên bản**. Không hardcode danh sách ba bảng rồi kết luận đã backup đầy đủ.
+When Classic uses `jdbcPersistenceAdapter`, message/ACK state and metadata live in the database configured via `dataSource`. Tables typically bear names like `ACTIVEMQ_MSGS`, `ACTIVEMQ_ACKS`, and `ACTIVEMQ_LOCK`, though **actual names can change due to `tablePrefix`, schema, or version**. Never hardcode three table names and assume the backup is complete.
 
-### 5.1. Đơn vị nhất quán của JDBC là transaction snapshot
+### 5.1. The consistency unit of JDBC is a transactional snapshot
 
-Một lệnh kiểu:
+Commands like:
 
 ```sql
--- CHỈ MINH HỌA CÁCH LÀM KHÔNG AN TOÀN, KHÔNG DÙNG LÀM BACKUP:
-SELECT * FROM ACTIVEMQ_MSGS;  -- chụp lúc t1
-SELECT * FROM ACTIVEMQ_ACKS;  -- chụp lúc t2
+-- ILLUSTRATES AN UNSAFE PRACTICE ONLY, DO NOT USE AS BACKUP:
+SELECT * FROM ACTIVEMQ_MSGS;  -- captured at t1
+SELECT * FROM ACTIVEMQ_ACKS;  -- captured at t2
 ```
 
-không tạo một điểm thời gian duy nhất. Broker có thể đã ACK hoặc thêm message giữa hai `SELECT`. Backup phải dùng **cơ chế dump/backup/snapshot nhất quán do RDBMS hỗ trợ**, bao trùm đầy đủ schema/metadata cần thiết.
+do not capture a single point in time. The broker may have ACKed or inserted messages between the two `SELECT`s. Backups must use an **RDBMS-supported consistent dump/backup/snapshot mechanism** covering all required schemas and metadata.
 
-**Phương án ưu tiên cho lab:** dừng broker Classic sạch, xác nhận không có broker/standby hay job khác đang ghi các bảng persistence, sau đó tạo **database-native backup**. Database server **có thể vẫn chạy** để công cụ backup hoạt động; “cold backup broker” **không** buộc phải tắt database.
+**Preferred lab approach:** cleanly stop the Classic broker, ensure no other broker/standby or job is writing to persistence tables, and then take a **database-native backup**. The database server **can stay running** for backup tools to work; a "cold broker backup" **does not** require shutting down the database.
 
-**Nếu cần online backup:** sử dụng snapshot giao dịch hoặc physical backup có WAL/redo theo tài liệu DB và kiểm tra tính nhất quán ứng dụng. Với PostgreSQL, `pg_dump` cho logical dump nhất quán ở một snapshot MVCC khi chạy; với backup vật lý, dùng `pg_basebackup` và WAL theo quy trình hỗ trợ. **Không copy thẳng PostgreSQL data directory đang hoạt động** bằng một vòng `cp -r`.
+**If online backup is required:** use transactional snapshots or physical backups with WAL/redo per DB documentation, checking application consistency. In PostgreSQL, `pg_dump` produces an MVCC-consistent logical snapshot as of start time; for physical backups, use `pg_basebackup` plus WAL per supported procedures. **Never copy a running PostgreSQL data directory directly** with a `cp -r`.
 
-### 5.2. Ví dụ PostgreSQL: logical backup của database dành riêng cho Classic
+### 5.2. PostgreSQL example: logical backup of Classic's dedicated database
 
-Giả sử broker lưu dữ liệu trong **database riêng** `classic_broker` trên PostgreSQL. Đã xác nhận service Classic dừng, tài khoản backup có quyền cần thiết. Ví dụ với Bash, xác thực DB qua `.pgpass`/`PGPASSFILE` hoặc cơ chế bảo mật khác; không nhúng mật khẩu vào lệnh, URL hoặc bản thảo:
+Suppose the broker stores data in a **dedicated database** `classic_broker` on PostgreSQL. Classic is verified stopped, and the backup role holds necessary privileges. In Bash, authenticate via `.pgpass`/`PGPASSFILE` or another secure mechanism; never embed passwords in commands, URLs, or drafts:
 
 ```bash
 export PGHOST='db.internal.example'
@@ -268,22 +268,22 @@ mkdir -p backup
 pg_dump --format=custom \
   --file=backup/classic-jdbc-checkpoint01.dump
 
-# Kiểm tra archive có thể đọc TOC.
+# Verify the archive TOC is readable.
 pg_restore --list backup/classic-jdbc-checkpoint01.dump \
   > backup/classic-jdbc-checkpoint01.contents.txt
 sha256sum backup/classic-jdbc-checkpoint01.dump
 ```
 
-`pg_dump` tạo logical snapshot nhất quán theo cơ chế PostgreSQL. Sau khi broker đã dừng và không còn writer vào các bảng message store, điểm backup cũng dễ giải thích hơn về mặt nghiệp vụ. Khi online, PostgreSQL vẫn có thể dump nhất quán, nhưng trạng thái đó có thể cũ hơn lúc client cuối nhận confirmation; **cần công bố recovery point và RPO**, không hứa khôi phục mọi message đã gửi trong lúc backup chạy.
+`pg_dump` yields a consistent logical snapshot via PostgreSQL semantics. With the broker stopped and no writers active against the message store tables, the backup point is also easier to reason about operationally. Online, PostgreSQL still dumps consistently, though that state may lag behind the latest client confirmations; **declare the recovery point and RPO**, never promising to recover messages sent while the backup ran.
 
-**Không chỉ sao lưu vài bảng bằng tên đoán.** Với DB dành riêng cho Classic, backup **toàn database** đơn giản hơn; nếu broker chia sẻ database với ứng dụng khác, cần kiến trúc schema/snapshot và ownership rõ ràng. Sao lưu cả các schema objects liên quan và cấu hình `tablePrefix`, datasource/pool, transaction boundaries.
+**Do not back up only a few guessed table names.** With a dedicated Classic DB, backing up the **entire database** is simpler; if the broker shares a database with other apps, establish clear schema/snapshot boundaries and ownership. Save related schema objects, `tablePrefix`, datasource/pool configs, and transaction boundaries.
 
-### 5.3. Khôi phục JDBC vào DB riêng của môi trường test
+### 5.3. Restoring JDBC into an isolated test database
 
-Khôi phục thử vào **một database trống, độc lập**, ví dụ `classic_broker_restore`, với một broker test dùng **JDBC URL khác** production. Lệnh dưới đây giả định database đích đã được tạo và cấu hình roles/privileges phù hợp:
+Test restoring into an **empty, independent database** such as `classic_broker_restore`, with a test broker using a **different JDBC URL** from production. The command below assumes the target DB already exists with suitable roles/privileges:
 
 ```bash
-# Chạy khi test broker chưa khởi động, đích là DB test riêng.
+# Run while the test broker is stopped, targeting an isolated test DB.
 export PGHOST='db-test.internal.example'
 export PGPORT='5432'
 export PGUSER='restore_operator'
@@ -293,54 +293,54 @@ pg_restore \
   --no-owner --no-privileges \
   backup/classic-jdbc-checkpoint01.dump
 
-# Kiểm tra exit status và log restore, không chỉ xem lệnh chạy xong.
+# Check exit status and restore logs, not just command completion.
 ```
 
-`--no-owner --no-privileges` có ích khi restore bằng role khác trong **lab**, nhưng **không tự tái tạo** quyền cho broker service account. Sau restore phải cấp quyền cần thiết trên schema/tables/sequences và kiểm tra datasource/lock strategy trước khi khởi động Classic. Với production, nên áp kế hoạch backup/restore của DBA, không chạy đè lên DB đang dùng bởi broker.
+`--no-owner --no-privileges` helps when restoring under a different role in a **lab**, yet **does not recreate** privileges for the broker service account. After restoring, grant needed privileges on schemas/tables/sequences and verify datasource/lock settings before starting Classic. In production, follow the DBA's backup/restore plan and never overwrite a DB actively used by a live broker.
 
-**PITR (Point-In-Time Recovery):** khi dùng backup vật lý + WAL/redo của database, có thể chọn mốc khôi phục giao dịch DB theo khả năng engine, với điều kiện các log liên quan còn đủ. Thời điểm PITR phải gắn với log sản xuất message, commit/ACK, công việc scheduler và bản kê state ứng dụng; chọn PITR “giống lúc broker chạy ổn” không tự bảo đảm khôi phục nhất quán toàn hệ.
+**PITR (Point-In-Time Recovery):** with physical backups + database WAL/redo, you can target a DB transaction recovery timestamp as supported by the engine, provided all logs are intact. Choose PITR points aligned with message production, commit/ACK, scheduler, and app state logs; picking a PITR timestamp "when the broker seemed healthy" does not guarantee cross-system consistency.
 
-### 5.4. JDBC lock table và hai broker không được cùng active
+### 5.4. JDBC lock table and preventing two active brokers
 
-Một triển khai Classic có thể dùng DB-based locking/master–slave để bảo đảm chỉ một broker active dùng store. Những bảng như `ACTIVEMQ_LOCK` có liên quan cơ chế sở hữu/lease theo cấu hình. Sau restore:
+Classic deployments can use DB-based locking/master–slave to ensure only one active broker owns the store. Tables like `ACTIVEMQ_LOCK` participate in ownership/lease tracking per configuration. After restore:
 
-- Broker test không được kết nối **cùng database production** rồi tranh lock với broker live.
-- Không tự xóa/chỉnh hàng trong lock table vì thấy giá trị cũ; phải hiểu đúng loại locker/lease và quyền sở hữu instance.
-- Xác minh broker test giành quyền hoạt động trên **DB test**, không có standby khác cùng thời điểm ghi dữ liệu test ngoài kế hoạch.
-- Khi đổi DB endpoint/credentials, kiểm tra broker thật sự dùng DB đã restore, không phải âm thầm tạo bảng trống trong schema khác.
+- The test broker must never connect to the **same production database** and contend for the lock with a live broker.
+- Never manually delete/edit rows in the lock table upon seeing stale values; understand the locker/lease implementation and instance ownership first.
+- Verify the test broker acquires active ownership on the **test DB**, with no unexpected standby writing test data concurrently.
+- When changing DB endpoints/credentials, verify the broker genuinely uses the restored DB rather than silently creating empty tables in another schema.
 
-Nếu dùng DB của ứng dụng và broker trong cùng một RDBMS, **một snapshot DB chung** có thể bảo vệ giao dịch trong phạm vi engine đó; nhưng các producer/consumer hoặc dịch vụ ngoài DB vẫn có trạng thái độc lập. Không đồng nhất “cùng DB server” với “mọi thay đổi JMS và business đều atomic” nếu không dùng transaction phối hợp thực sự.
+If application and broker tables share one RDBMS, **one shared DB snapshot** can keep transactions consistent within that engine; however, producers/consumers and external services still hold independent state. Never equate "same DB server" with "all JMS and business changes are atomic" without true coordinated transactions.
 
-## 6. Adapter cũ, memory store và các trường hợp đặc biệt
+## 6. Legacy adapters, memory stores, and special cases
 
 ### 6.1. Memory persistence
 
-Với broker được cấu hình không lưu bền vững, trạng thái message nằm trong bộ nhớ có thể mất khi restart. `DeliveryMode.PERSISTENT` của producer **không thể tự tạo** một durable store khi broker hoạt động ở chế độ không persistence. Trong trường hợp đó, mục tiêu backup là **cấu hình và môi trường**, không hứa phục hồi queue backlog.
+When a broker is configured without persistence, message state lives in memory and can vanish on restart. A producer's `DeliveryMode.PERSISTENT` **cannot create** a durable store when the broker runs non-persistently. In that case, backups cover **configuration and environment**, never promising queue backlog recovery.
 
-### 6.2. LevelDB/replicated LevelDB ở triển khai Classic cũ
+### 6.2. LevelDB / replicated LevelDB in older Classic deployments
 
-Một số triển khai Classic cũ sử dụng LevelDB hoặc replicated LevelDB. Chúng có cơ chế lưu trữ và/hoặc topology khác KahaDB; khả năng hỗ trợ phụ thuộc phiên bản. **Không áp dụng mù quáng** script tar KahaDB hoặc coi snapshot một replica là ảnh nhất quán của toàn cụm.
+Some legacy Classic deployments use LevelDB or replicated LevelDB. They have distinct storage mechanics and/or topologies compared to KahaDB; support depends on version. **Never blindly apply** KahaDB `tar` scripts or treat a single replica snapshot as a consistent cluster-wide image.
 
-Cách làm:
+Recommended approach:
 
-1. Xác định chính xác broker version, store implementation, node đang active và cơ chế đồng bộ/replication.
-2. Dùng quy trình snapshot/recovery do bản phân phối và kiến trúc đó hỗ trợ; thử fault recovery trên môi trường tách biệt.
-3. Bảo toàn metadata cluster, quorum/identity, storage và cấu hình tương ứng; không khởi động hai node cùng sở hữu một dữ liệu sao chép.
-4. Xem xét **migration được kiểm soát** sang adapter còn được hỗ trợ trong phiên bản mục tiêu, thay vì tin rằng đổi tên adapter rồi trỏ vào store cũ sẽ tự chuyển đổi format.
+1. Identify exact broker version, store implementation, active node, and sync/replication mechanism.
+2. Follow snapshot/recovery procedures supported for that distribution and architecture; test fault recovery in an isolated environment.
+3. Preserve cluster metadata, quorum/identity, storage, and matching configs; never start two nodes claiming ownership of the same copied data.
+4. Plan a **controlled migration** to a supported adapter in your target version rather than assuming renaming the adapter on an old store auto-converts formats.
 
-### 6.3. Prepared XA transactions và scheduler là dữ liệu ngoài “message body”
+### 6.3. Prepared XA transactions and schedulers are state beyond "message bodies"
 
-Nếu Classic tham gia XA/JTA, một bản backup có thể chứa các giao dịch **prepared/in-doubt**. Restore một nhánh trong khi transaction manager giữ quyết định ở checkpoint khác có thể gây bất nhất. Phải lưu/khôi phục **transaction manager recovery log** và các resource participants theo một kế hoạch nhất quán, hoặc xử lý từng Xid theo quyết định được ghi lại.
+If Classic participates in XA/JTA, a backup may contain **prepared/in-doubt** transactions. Restoring one branch while the transaction manager holds decisions from another checkpoint creates inconsistency. Back up and restore **transaction manager recovery logs** alongside resource participants under a coordinated plan, or resolve each Xid per logged decisions.
 
-Với scheduled messages, cần nhận diện job scheduler store và đồng bộ điểm dừng/copy với main store. Một queue có thể trống khi chụp ảnh nhưng còn lịch hẹn chưa tới thời điểm dispatch: nếu mất scheduler store, những message đó không xuất hiện sau restore dù KahaDB message queue được sao lưu đủ.
+For scheduled messages, locate the job scheduler store and synchronize stop/copy points with the main store. A queue can look empty at snapshot time while holding pending delayed schedules: losing the scheduler store means those messages never fire after restore even when the KahaDB message store was fully backed up.
 
-## 7. Kiểm chứng khôi phục bằng Java/JMS mà không làm mất message
+## 7. Verifying recovery with Java/JMS without losing messages
 
-Chỉ thấy broker khởi động và mở được web console **chưa đủ** để kết luận backup đúng. Một phép thử cần đối chiếu **message ở checkpoint** sau restore mà không ACK/tiêu thụ nó. Với ActiveMQ Classic 5.x, có thể dùng JMS `QueueBrowser` để duyệt message đang ở queue **mà không xác nhận tiêu thụ**.
+Seeing the broker start and open the web console **is not enough** to declare a backup valid. A verification test must check **checkpointed messages** post-restore without ACKing/consuming them. With ActiveMQ Classic 5.x, JMS `QueueBrowser` inspects queued messages **without acknowledging consumption**.
 
-### 7.1. Ví dụ Maven cho Classic
+### 7.1. Maven example for Classic
 
-Đây là Java 17 và **Classic JMS client dòng `javax.jms`** (không dùng `jakarta.jms` của Artemis). Ví dụ ghim `5.18.4` để minh họa cách tích hợp; chọn version phù hợp broker và hệ đang chạy. Lưu `pom.xml` trong project lab riêng:
+This uses Java 17 and the **Classic `javax.jms` client** (not Artemis's `jakarta.jms`). The example pins `5.18.4` to demonstrate integration; choose the version matching your broker and environment. Save `pom.xml` in a separate lab project:
 
 ```xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -379,9 +379,9 @@ Chỉ thấy broker khởi động và mở được web console **chưa đủ**
 </project>
 ```
 
-### 7.2. Một probe gửi persistent message và browse read-only
+### 7.2. A probe that sends persistent messages and browses read-only
 
-Tạo `src/main/java/ClassicBackupProbe.java`:
+Create `src/main/java/ClassicBackupProbe.java`:
 
 ```java
 import javax.jms.Connection;
@@ -480,11 +480,11 @@ public final class ClassicBackupProbe {
 }
 ```
 
-**Điều kiện thử:** queue `lab.backup.check` phải tồn tại, hoặc Classic được cấu hình tạo destination phù hợp; user có quyền `send` và `browse`/`consume` tương ứng theo security policy. Dừng consumer khác khi dùng probe để số lượng không thay đổi. `QueueBrowser` là thao tác duyệt **không ACK**, nhưng kết quả browse có thể không đại diện cho một snapshot bất biến nếu broker đang ghi/dispatch đồng thời.
+**Test conditions:** queue `lab.backup.check` must exist or Classic must allow auto-creating the destination; the user needs `send` and `browse`/`consume` permissions per security policy. Stop other consumers while running the probe so counts do not shift. `QueueBrowser` inspects **without ACKing**, though browse output may not represent an immutable snapshot if the broker is concurrently writing or dispatching.
 
-### 7.3. Thực hành “send → checkpoint → restore → browse”
+### 7.3. Practice: "send -> checkpoint -> restore -> browse"
 
-Trên broker Classic **lab gốc**, trước thời điểm sao lưu:
+On the **original lab Classic broker**, before backing up:
 
 ```bash
 export BROKER_URL='tcp://localhost:61616'
@@ -500,55 +500,55 @@ mvn -q compile exec:java \
   -Dexec.args="browse"
 ```
 
-Ghi `checkpointId=checkpoint-001` và `JMSMessageID`. Sau đó:
+Record `checkpointId=checkpoint-001` and `JMSMessageID`. Then:
 
-1. Dừng producer/consumer, dừng broker sạch và tạo **backup theo đúng adapter** như mục 3–5.
-2. Khởi động broker gốc nếu muốn tiếp tục lab; **đừng thay thế broker gốc bằng dữ liệu từ bản copy thử**.
-3. Khôi phục artifact vào broker test **độc lập** dùng port khác (ví dụ `tcp://localhost:61626`) hoặc network tách riêng. Nếu dùng JDBC, test broker phải trỏ vào DB đã restore, không phải DB live.
-4. Trên terminal test, đặt `BROKER_URL=tcp://localhost:61626`, chạy lại chế độ `browse`.
-5. Xác nhận vẫn thấy `checkpoint-001` và message ID/body phù hợp, cùng dữ liệu DLQ/durable subscription cần giữ.
-6. Chạy browse lần nữa: số lượng message **không giảm do thao tác browse**. Để test consumer recovery, có thể tạo consumer riêng, nhưng khi ACK/commit message sẽ bị tiêu thụ.
+1. Stop producers/consumers, stop the broker cleanly, and take a **backup matching the adapter** per sections 3–5.
+2. Start the original broker again if continuing lab work; **do not overwrite the original broker with data from the restore test**.
+3. Restore the artifact into an **isolated** test broker using a different port (e.g., `tcp://localhost:61626`) or isolated network. If using JDBC, the test broker must point to the restored DB, not the live DB.
+4. In the test terminal, set `BROKER_URL=tcp://localhost:61626` and run `browse` again.
+5. Verify `checkpoint-001` and the expected message ID/body are present, along with any DLQ/durable subscription data to preserve.
+6. Run `browse` a second time: the message count **does not decrease from browsing**. To test consumer recovery, run a separate consumer, keeping in mind ACK/commit will consume the message.
 
-Nếu broker test khởi động sau restore mà **không có checkpoint-001**, kiểm tra đường dẫn store/DB/schema, adapter đang active, queue name, version, thao tác của consumer test và thời điểm checkpoint. Không vội kết luận archive hỏng chỉ vì queue depth bằng 0.
+If the test broker starts after restore yet **lacks `checkpoint-001`**, check the store/DB/schema path, active adapter, queue name, version, test consumer actions, and checkpoint timing. Do not jump to assuming the archive is corrupted merely because queue depth is 0.
 
-## 8. Ma trận lỗi thường gặp khi backup/restore
+## 8. Common backup/restore failure matrix
 
-| Tình huống | Hậu quả | Cách xác minh và xử lý |
+| Situation | Consequence | Verification and remediation |
 |---|---|---|
-| Copy KahaDB khi broker đang ghi | Journal/index từ nhiều thời điểm, có thể lỗi recovery hoặc thiếu state | Dùng cold backup; nếu buộc online, snapshot nhất quán đã kiểm thử |
-| Chỉ sao lưu `db-*.log` | Thiếu metadata/index và có thể thiếu thành phần store | Sao lưu **nguyên directory** KahaDB |
-| mKahaDB chỉ copy thư mục một queue | Những store con khác và metadata không được giữ | Backup parent và toàn bộ mapping stores dưới cùng checkpoint |
-| Restore sang instance dùng **JDBC** thay vì KahaDB | Broker mở DB trống, không đọc archive KahaDB | Khớp adapter, data directory, version và config |
-| Copy một số JDBC tables bằng nhiều lệnh rời | Snapshot không nhất quán giữa messages/ACKs | DB-native transactional backup hoặc backup vật lý đúng engine |
-| Restore JDBC vào DB còn đang dùng bởi production broker | Tranh DB lock hoặc phá state/availability | Chỉ restore vào database tách biệt và đổi datasource test |
-| Quên job scheduler store | Scheduled messages không trở lại | Định vị và sao lưu scheduler theo cùng checkpoint |
-| Quên durable subscription metadata | Topic backlog không khôi phục như kỳ vọng | Restore toàn bộ persistence store và config liên quan |
-| Quên TLS/roles/plugins ngoài store | Broker mở được nhưng client không kết nối/khác routing | Lưu manifest cấu hình, version và bí mật qua secret manager |
-| Message “xuất hiện lại” sau restore cũ | Snapshot cũ hơn lần consumer ACK/DB commit | Kiểm tra checkpoint time, idempotency; đây có thể là replay hợp lệ |
-| Message đã ACK không thấy trong backup | ACK commit trước checkpoint | Chỉ kỳ vọng dữ liệu còn tồn tại ở **recovery point** |
-| Có XA prepared transaction | Thiếu quyết định TM hoặc lệch checkpoint với DB bên ngoài | Khôi phục theo Xid/TM recovery log; không heuristic rollback tùy tiện |
-| Broker test không lên vì lock/store permissions | Store vẫn bị broker khác sở hữu hoặc user sai quyền | Dừng tất cả writer, xác minh lock thực và quyền tệp; không ép xóa journal |
+| Copying KahaDB while broker writes | Journal/index from different times; recovery errors or lost state | Use cold backup; if online is mandatory, use tested consistent snapshots |
+| Backing up only `db-*.log` | Missing metadata/index and possibly store components | Back up the **entire** KahaDB directory |
+| mKahaDB copied only one queue folder | Other child stores and metadata omitted | Back up parent and all mapped stores under one checkpoint |
+| Restoring to an instance configured for **JDBC** instead of KahaDB | Broker opens an empty DB and ignores the KahaDB archive | Match adapter, data directory, version, and config |
+| Copying select JDBC tables with separate queries | Snapshot inconsistent between messages and ACKs | Use DB-native transactional backup or engine-supported physical backup |
+| Restoring JDBC into a DB still used by production broker | DB lock contention or state/availability corruption | Restore only into an isolated DB and update test datasource |
+| Forgetting job scheduler store | Scheduled messages never return | Locate and back up scheduler at the same checkpoint |
+| Forgetting durable subscription metadata | Topic backlogs do not recover as expected | Restore full persistence store and related configs |
+| Forgetting external TLS/roles/plugins | Broker starts, yet clients fail to connect or route differently | Keep config manifest, versions, and secrets via secret manager |
+| Messages "reappear" after restoring an old backup | Snapshot predates consumer ACK / DB commit | Check checkpoint time, idempotency; this can be expected replay |
+| ACKed message missing from backup | ACK committed before checkpoint | Expect only data present at the **recovery point** |
+| Prepared XA transactions present | Missing TM decision or checkpoint skew with external DB | Recover per Xid/TM recovery logs; avoid arbitrary heuristic rollbacks |
+| Test broker won't start due to lock/store permissions | Store still owned by another broker or wrong user permissions | Stop all writers, verify actual lock and file permissions; do not force-delete journals |
 
-### 8.1. Backup lấy từ broker nào trong active/passive setup?
+### 8.1. Which broker do you back up in an active/passive setup?
 
-Trong Classic dùng shared filesystem hoặc JDBC shared database, một node thường giữ vai trò **active owner** của persistence store. Không cho bản restore test đồng thời mở **cùng store** với broker live. Khi chụp checkpoint cold, phải xác nhận cả active và standby **không còn writer**, tránh tự động failover sang standby rồi tiếp tục ghi đúng lúc backup.
+In Classic using a shared filesystem or JDBC shared database, one node normally holds the **active owner** role for the persistence store. Never let a restore test open **the same store** concurrently with the live broker. When taking a cold checkpoint, verify both active and standby have **no writers**, preventing automatic failover to standby mid-backup.
 
-Một standby còn sống không đồng nghĩa dữ liệu đã nhất quán ở hai thiết bị khác nhau: cần xác định **store thật sự được chia sẻ hoặc được replication**, fencing/quorum/locking và checkpoint được backup từ tài nguyên nào. Nếu system failover trong khi sao lưu, cần hủy/đánh dấu snapshot chưa chắc chắn và thực hiện lại quy trình có kiểm soát.
+A live standby does not imply data is consistent across two separate devices: verify whether **the store is truly shared or replicated**, how fencing/quorum/locking work, and which resource the backup targets. If failover happens during backup, discard/mark the uncertain snapshot and re-run under control.
 
-## 9. Kế hoạch khôi phục production: không dùng backup để ghi đè mù
+## 9. Production recovery plan: do not blindly overwrite with a backup
 
-Mục tiêu của disaster recovery không chỉ “broker start được”. Phải khôi phục đúng điểm dữ liệu với quyền sở hữu rõ ràng và tránh consumer xử lý lặp:
+Disaster recovery aims for more than "the broker starts." You must restore to a clear data point with unambiguous ownership while preventing duplicate consumer side effects:
 
-1. **Tuyên bố sự cố và cô lập broker cũ:** đảm bảo broker production lỗi không thể hồi sinh và ghi vào store sau khi restore. Áp dụng fencing theo topology.
-2. **Chọn recovery point:** lấy archive/snapshot có timestamp, checksum, adapter, broker version và logs đầy đủ. Xác định những message sau checkpoint có thể không có trong backup.
-3. **Chuẩn bị môi trường restore:** broker version tương thích, cùng adapter, đúng filesystem/DB schema, config, credentials/roles, plugin và scheduler store.
-4. **Khôi phục dữ liệu đúng phương pháp:** KahaDB/mKahaDB giải nén toàn store vào target rỗng khi broker tắt; JDBC dùng restore/recovery của RDBMS vào DB đích; không trộn hai cách.
-5. **Kiểm tra trước khi mở ingress:** đọc broker logs/recovery, queue counts, durable subscriptions, DLQ, scheduled jobs, pending XA nếu có và event ID mẫu.
-6. **Bật producer/consumer theo từng nhóm:** giới hạn tốc độ, dùng idempotency/inbox, tránh storm do backlog được replay; quan sát error, redelivery, DLQ và DB side effects.
-7. **Đối soát:** so event đã gửi, event đang tồn và event đã xử lý theo mốc backup; xử lý gap/duplicates theo runbook nghiệp vụ.
-8. **Ghi nhận RPO/RTO thực tế:** có mất những message sau checkpoint không, thời gian khôi phục đến khi service hoạt động ổn định bao lâu, cơ chế nào cần sửa?
+1. **Declare incident and isolate the old broker:** guarantee the failed production broker cannot revive and write to the store post-restore. Enforce topology fencing.
+2. **Select recovery point:** retrieve the archive/snapshot with complete timestamp, checksum, adapter, broker version, and logs. Identify messages sent after the checkpoint that may be missing.
+3. **Prepare restore environment:** compatible broker version, matching adapter, correct filesystem/DB schema, config, credentials/roles, plugins, and scheduler store.
+4. **Restore data properly:** for KahaDB/mKahaDB extract full store into an empty target while broker is stopped; for JDBC use RDBMS restore/recovery into the target DB; never mix methods.
+5. **Verify before opening ingress:** inspect broker recovery logs, queue counts, durable subscriptions, DLQs, scheduled jobs, pending XA if any, and sample event IDs.
+6. **Re-enable producers/consumers in stages:** rate-limit, enforce idempotency/inbox, avoid storms from replayed backlogs; watch errors, redeliveries, DLQs, and DB side effects.
+7. **Reconcile:** compare sent events, queued events, and processed events around the backup timestamp; handle gaps/duplicates per business runbook.
+8. **Record actual RPO/RTO:** were post-checkpoint messages lost, how long did recovery take until steady service, and what needs improvement?
 
-### 9.1. Manifest nên lưu cùng từng bản backup
+### 9.1. Manifest to store alongside each backup
 
 ```text
 Backup ID: classic-storage-checkpoint01
@@ -567,33 +567,33 @@ XA prepared transactions / TM reference: <if relevant>
 Restore test date, target and result: <actual>
 ```
 
-Không lưu mật khẩu/khóa TLS dạng plaintext trong manifest. Với dữ liệu giao dịch hoặc PII, backup cần mã hóa, phân quyền, retention và quy trình xóa an toàn. **Backup không kiểm thử phục hồi chỉ mới là giả thuyết.**
+Never store plaintext passwords or TLS private keys in the manifest. For transactional data or PII, encrypt backups and apply access controls, retention, and secure deletion. **An untested backup is only a hypothesis.**
 
-## 10. Bài tập thực hành và tự đánh giá
+## 10. Hands-on exercises and self-assessment
 
-**Bài 1 — Chọn adapter:** Broker A dùng `<kahaDB>`; broker B dùng `<jdbcPersistenceAdapter>`; broker C dùng `<mKahaDB>`. Hãy lập bảng cho từng broker: state nằm ở đâu, backup nhất quán bằng phương pháp nào, cần khôi phục file/schema nào và không được làm gì khi broker vẫn đang chạy.
+**Exercise 1 — Choosing by adapter:** Broker A uses `<kahaDB>`; broker B uses `<jdbcPersistenceAdapter>`; broker C uses `<mKahaDB>`. Build a table for each broker: where state lives, how to take a consistent backup, which files/schemas must be restored, and what must not be done while the broker is running.
 
-**Bài 2 — Sai lệch checkpoint:** Consumer nhận `O-1001` nhưng chưa ACK khi backup. Sau backup, consumer commit DB và ACK. Khi khôi phục, `O-1001` xuất hiện lại. Hãy giải thích nguyên nhân và mô tả cơ chế idempotency theo `orderId`/`eventId`.
+**Exercise 2 — Checkpoint skew:** A consumer receives `O-1001` without ACKing at backup time. Afterward, it commits its DB and ACKs. Upon restore, `O-1001` reappears. Explain why and describe idempotency keyed by `orderId`/`eventId`.
 
-**Bài 3 — mKahaDB thiếu sub-store:** Script backup chỉ chọn directory có tên queue `orders`. Sau restore, queue `billing` trống. Hãy xác định cách lập scope backup chính xác và bằng chứng cần có từ runtime config, không dựa vào tên thư mục đoán.
+**Exercise 3 — mKahaDB missing sub-store:** A backup script grabs only the folder named after queue `orders`. After restore, queue `billing` is empty. Define the exact backup scope and the evidence needed from runtime config rather than guessing folder names.
 
-**Bài 4 — JDBC online snapshot:** PostgreSQL đang phục vụ broker, `pg_dump` chạy khi còn producer/consumer. Snapshot DB có tính nhất quán thế nào? Vì sao ứng dụng vẫn có thể thấy khoảng thiếu message so với các `send()` diễn ra **sau** snapshot? Nếu muốn RPO 5 phút, cần thiết kế backup/WAL như thế nào?
+**Exercise 4 — JDBC online snapshot:** PostgreSQL serves the broker while `pg_dump` runs alongside active producers/consumers. How consistent is the DB snapshot? Why might the application still see missing messages compared to `send()`s executed **after** the snapshot started? To achieve a 5-minute RPO, how must backups/WAL be designed?
 
-**Bài 5 — Scheduler:** Broker có delayed messages đã đặt lịch nhưng queue chưa hiện message. Khôi phục riêng KahaDB main store thì những message nào có thể thiếu? Tìm cấu hình scheduler store và thiết kế checkpoint bảo toàn cả hai.
+**Exercise 5 — Scheduler:** A broker holds scheduled delayed messages not yet visible on the queue. Restoring only the main KahaDB store leaves which messages missing? Locate the scheduler store config and design a checkpoint preserving both.
 
-**Bài 6 — Phục hồi có bằng chứng:** Gửi persistent event `checkpoint-001` bằng `ClassicBackupProbe`, dừng broker, tạo bản KahaDB backup, restore vào instance test, chạy `browse` hai lần. Ghi JMSMessageID, queue depth, logs recovery và kiểm chứng rằng browse không ACK. Thực hiện tương tự bằng backup/restore JDBC trong môi trường riêng.
+**Exercise 6 — Evidenced recovery:** Send persistent event `checkpoint-001` with `ClassicBackupProbe`, stop the broker, take a KahaDB backup, restore into a test instance, and run `browse` twice. Record `JMSMessageID`, queue depth, and recovery logs, confirming `browse` does not ACK. Repeat using JDBC backup/restore in a separate environment.
 
-**Bài 7 — Sự cố hai broker:** Active broker bị dừng để backup nhưng standby tự chiếm quyền shared store và tiếp tục nhận message. Bản copy có thể không nhất quán vì sao? Đề xuất fencing và thứ tự dừng/backup/khởi động an toàn.
+**Exercise 7 — Two-broker incident:** The active broker stops for backup, yet standby seizes the shared store and keeps accepting messages. Why can the copy be inconsistent? Propose fencing and a safe stop/backup/start sequence.
 
-### Checklist nghiệm thu
+### Acceptance checklist
 
-- [ ] Xác nhận adapter **thực sự đang chạy** cùng đường dẫn store hoặc DB/schema.
-- [ ] Xác định RPO/RTO và phạm vi message, durable subscriptions, DLQ, scheduler, XA liên quan.
-- [ ] Quiesce clients, dừng broker sạch và xác nhận **không còn writer/standby** trước cold backup.
-- [ ] KahaDB/mKahaDB: copy toàn store tree; JDBC: DB-native consistent snapshot/backup.
-- [ ] Giữ config, version, plugin, quyền và secret references cùng manifest; không copy secret tràn lan.
-- [ ] Kiểm tra archive/checksum và khôi phục vào môi trường **cô lập, không đụng live store/DB**.
-- [ ] Đọc logs recovery, đối chiếu event IDs, queue/durable subscription/DLQ/scheduler và prepared transactions nếu có.
-- [ ] Kiểm chứng consumer idempotent, xử lý replay/gap sau restore và ghi nhận RPO/RTO thực tế.
+- [ ] Verified the **actually running** adapter along with its store path or DB/schema.
+- [ ] Defined RPO/RTO and scope of relevant messages, durable subscriptions, DLQs, schedulers, and XA.
+- [ ] Quiesced clients, stopped the broker cleanly, and confirmed **no active writer/standby** before cold backup.
+- [ ] KahaDB/mKahaDB: copied the entire store tree; JDBC: took a DB-native consistent snapshot/backup.
+- [ ] Preserved configs, versions, plugins, permissions, and secret references with a manifest; did not scatter secrets.
+- [ ] Verified archives/checksums and restored into an **isolated environment without touching live stores/DBs**.
+- [ ] Read recovery logs, reconciled event IDs, queues/durable subscriptions/DLQ/scheduler, and prepared transactions if any.
+- [ ] Verified idempotent consumers, handled post-restore replay/gaps, and recorded actual RPO/RTO.
 
-**Kết luận:** với ActiveMQ Classic, **tính nhất quán của sao lưu phụ thuộc persistence adapter**: KahaDB cần toàn bộ directory, mKahaDB cần cả cây multi-store, còn JDBC cần snapshot/backup giao dịch của database. Dù dùng adapter nào, vẫn phải bảo toàn config/scheduler/recovery state, dừng hoặc snapshot có kiểm soát, khôi phục **trên bản sao độc lập** và đối chiếu bằng message ID cùng trạng thái nghiệp vụ; một file archive có thể đọc được chưa đủ chứng minh backup đáng tin cậy.
+**Conclusion:** in ActiveMQ Classic, **backup consistency depends on the persistence adapter**: KahaDB needs the full directory, mKahaDB needs the full multi-store tree, and JDBC needs a transactional database snapshot/backup. Regardless of adapter, you must still preserve configs/scheduler/recovery state, perform controlled stops or snapshots, restore **onto an isolated copy**, and reconcile by message IDs and business state; an archive that merely reads cleanly is not enough to prove a backup reliable.

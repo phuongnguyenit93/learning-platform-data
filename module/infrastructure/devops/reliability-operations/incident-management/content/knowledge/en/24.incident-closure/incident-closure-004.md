@@ -1,418 +1,418 @@
-# Xác nhận người chịu trách nhiệm cho từng công việc tiếp theo
+# Confirming Accountable Owners for Every Follow-Up Action
 
-Khi một sự cố đã được giảm thiểu và dịch vụ quan trọng hoạt động ổn định, đội ứng trực thường còn một danh sách dài: khôi phục job nền, đối soát giao dịch, gỡ feature flag, xử lý ticket khách hàng, triển khai bản sửa triệt để, bổ sung cảnh báo, viết postmortem và diễn tập phương án ứng cứu. Nếu danh sách ấy chỉ được ghi trong một kênh chat với những câu như **“đội backend sẽ xử lý”**, **“SRE theo dõi thêm”** hoặc **“sẽ mở ticket sau”**, rất dễ xảy ra tình trạng công việc không có người nhận, hai nhóm cùng tưởng nhóm kia phụ trách, hoặc một biện pháp tạm tồn tại nhiều tháng không ai dám gỡ.
+Once an incident has been mitigated and critical services are operating stably, the response team typically faces a long list: restoring background jobs, reconciling transactions, removing feature flags, handling customer tickets, deploying a permanent fix, adding alerts, writing the postmortem, and drilling the response plan. If that list lives only in a chat channel with phrases like **"backend team will handle it"**, **"SRE will keep watching"**, or **"we'll open a ticket later"**, tasks easily end up ownerless, two teams assume the other has it, or a temporary workaround lingers for months with no one daring to remove it.
 
-**Xác nhận người chịu trách nhiệm cho từng công việc tiếp theo** là bước chuyển từ điều phối sự cố theo thời gian thực sang **quản lý trách nhiệm có thể truy vết**. Mỗi việc còn lại phải có kết quả cần đạt, một đầu mối chịu trách nhiệm cuối cùng, các bên phối hợp, thời hạn hoặc mốc đánh giá, bằng chứng nghiệm thu, điều kiện cảnh báo và nơi theo dõi bền vững. Quan trọng hơn, **người nhận phải biết và chấp nhận trách nhiệm**; chỉ nhập tên họ vào một biểu mẫu chưa hoàn tất việc bàn giao.
+**Confirming accountable owners for every follow-up action** is the transition from real-time incident coordination to **traceable accountability management**. Every remaining item must have a required outcome, a single ultimately accountable owner, collaborating parties, a deadline or review milestone, acceptance evidence, alert conditions, and a durable tracking home. More importantly, **the owner must know and accept the responsibility**; merely typing their name into a form does not complete a handoff.
 
-Trong chương **Đóng sự cố** của module `DEVOPS_INCIDENT_MANAGEMENT`, năng lực này nối chuỗi phát hiện, phân cấp mức ảnh hưởng, tổ chức *Incident Command*, điều tra, giảm thiểu, xác nhận khôi phục, truyền thông khẩn cấp với postmortem không đổ lỗi, cải tiến runbook và diễn tập. Đóng Incident Command không có nghĩa mọi việc đều xong; nó có nghĩa **không còn nhiệm vụ cấp bách nào bị bỏ rơi và các việc sau sự cố đã có hệ thống chịu trách nhiệm tiếp tục thực hiện**.
+In the **Incident Closure** chapter of the `DEVOPS_INCIDENT_MANAGEMENT` module, this capability links detection, impact severity classification, *Incident Command*, investigation, mitigation, recovery verification, and emergency communications to blameless postmortems, runbook improvements, and drills. Closing Incident Command does not mean every task is finished; it means **no urgent duty is abandoned and post-incident work has a system ensuring continued execution**.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt người chịu trách nhiệm cuối cùng (*accountable owner/DRI*), người thực thi (*assignee/implementer*), người phê duyệt, người cần tham vấn và người dự phòng.
-2. Chuyển các kết luận của incident log, mitigation inventory, residual-risk register và postmortem thành những công việc tiếp theo có phạm vi rõ.
-3. Viết một *follow-up item* có owner xác nhận, ưu tiên theo rủi ro, hạn, phụ thuộc, tiêu chí hoàn tất và bằng chứng kiểm chứng.
-4. Xử lý việc liên nhóm, phụ thuộc nhà cung cấp, đổi ca, nghỉ phép, chuyển đội và người được giao không thể nhận việc.
-5. Đặt cơ chế giám sát và escalations cho hậu quả còn tồn, đặc biệt với dữ liệu, bảo mật, backlog và workaround chưa gỡ.
-6. Quyết định những việc nào có thể chuyển sang quy trình thường trực và những việc nào **chưa đủ an toàn để đóng sự cố**.
+1. Distinguish the *accountable owner/DRI*, *assignee/implementer*, approver, consulted parties, and backup/delegate.
+2. Convert conclusions from incident logs, mitigation inventories, residual-risk registers, and postmortems into clearly scoped follow-up actions.
+3. Write a *follow-up item* with an acknowledged owner, risk-based priority, deadline, dependencies, completion criteria, and verification evidence.
+4. Handle cross-team items, vendor dependencies, shift changes, PTO/leave, team transfers, and assignees unable to accept work.
+5. Set up monitoring and escalation mechanisms for residual consequences, especially regarding data, security, backlogs, and unremoved workarounds.
+6. Decide which items can transition to standing workflows and which are **not yet safe enough to close the incident**.
 
-## 1. Vì sao “đã tạo ticket” chưa có nghĩa “đã có owner”?
+## 1. Why "Ticket Created" Does Not Mean "Owner Confirmed"
 
-Một ticket có thể tồn tại nhưng vẫn thất bại về trách nhiệm khi:
+A ticket can exist while still failing on accountability when:
 
-- Chỉ gán cho **một team chung** mà không có người hoặc vai trò trực chịu trách nhiệm thực tế.
-- Người được gán chưa nhận thông tin, không có quyền truy cập, không có năng lực hoặc không có thời gian hoàn thành.
-- Ticket ghi “Fix retry” nhưng không nêu **kịch bản lỗi, phạm vi, tiêu chí nghiệm thu**.
-- Công việc đang bị chặn bởi vendor hoặc nhóm khác mà không có người chủ động theo dõi và thúc đẩy.
-- Không có **due date/review date**, trong khi queue sắp hết retention hoặc một flag đã OFF quá lâu.
-- Không có cảnh báo cho rủi ro còn diễn tiến sau khi Incident Command giải tán.
-- Ticket ở trạng thái `Done` vì đã merge code, nhưng chưa kiểm chứng production hoặc dữ liệu đã được đối soát.
+- Assigned only to **a generic team** with no specific individual or on-call role actually accountable.
+- The assignee has not been notified, lacks access permissions, lacks capability, or lacks time to complete it.
+- The ticket reads "Fix retry" without stating **failure scenario, scope, or acceptance criteria**.
+- Work is blocked by a vendor or another team with no one actively tracking and driving it.
+- There is no **due date/review date**, even as a queue approaches retention expiry or a flag has stayed OFF too long.
+- No alerts exist for ongoing risks after Incident Command disbands.
+- The ticket sits in `Done` because code merged, without production verification or data reconciliation.
 
-**Owner** không chỉ là tên trên công cụ. Owner phải chịu trách nhiệm **giữ tiến độ, gỡ trở ngại, huy động người liên quan, đưa vấn đề lên cấp phù hợp khi cần và cung cấp bằng chứng kết quả cuối**. Họ không nhất thiết tự viết mọi dòng code hay thực hiện mọi thao tác vận hành.
+An **Owner** is not just a name in a tool. The owner is accountable for **maintaining progress, clearing blockers, rallying relevant people, escalating when needed, and providing final outcome evidence**. They do not necessarily have to write every line of code or execute every operational step themselves.
 
-### Một ví dụ ngắn
+### A Brief Example
 
-| Cách ghi mơ hồ | Cách ghi có thể hành động |
+| Vague Entry | Actionable Entry |
 |---|---|
-| “Backend xử lý vấn đề retry.” | “**Owner:** người phụ trách Checkout được xác nhận tại bàn giao. **Kết quả:** giới hạn retry và deadline phù hợp với API Inventory, không tăng attempts/original khi downstream quá tải. **Nghiệm thu:** test lỗi phụ thuộc, canary production và SLI/data guardrails đạt. **Hạn:** theo change ticket, có người theo dõi khi bị chặn.” |
-| “Theo dõi hàng đợi báo cáo.” | “**Owner:** Reporting on-call nhận việc. **Kết quả:** xử lý hết hoặc bàn giao an toàn các job đã nhận trước hạn. **Bằng chứng:** accepted–completed–failed reconciliation, oldest age, DLQ và backlog drain. **Cảnh báo:** escalations khi nguy cơ vượt retention/deadline.” |
-| “Tắt tạm gợi ý, bật lại sau.” | “**Owner:** Product API owner. **MIT:** flag gợi ý OFF trong phạm vi đã ghi. **Điều kiện gỡ:** dependency khỏe, canary ON có guardrails, không tăng checkout latency/retry. **Mốc review:** đã định và được người nhận chấp thuận.” |
+| "Backend handles retry issue." | "**Owner:** Checkout owner confirmed at handoff. **Outcome:** retry cap and deadline aligned with Inventory API, avoiding attempts/original spikes when downstream overloads. **Acceptance:** dependency fault tests, production canary, and SLI/data guardrails pass. **Due:** per change ticket, tracked if blocked." |
+| "Watch the report queue." | "**Owner:** Reporting on-call accepted. **Outcome:** accepted jobs processed completely or safely handed off before deadline. **Evidence:** accepted–completed–failed reconciliation, oldest age, DLQ, and backlog drain. **Alert:** escalate when approaching retention/deadline." |
+| "Disable recommendations temporarily, re-enable later." | "**Owner:** Product API owner. **MIT:** recommendation flag OFF in recorded scope. **Removal preconditions:** dependency healthy, canary ON with guardrails, no rise in checkout latency/retries. **Review date:** set and accepted by owner." |
 
-Không có “hạn chuẩn” cho mọi follow-up. Thời hạn phải xuất phát từ **mức độ rủi ro, nghĩa vụ nghiệp vụ, độ phức tạp và thẩm quyền ưu tiên công việc**.
+There is no "standard deadline" for all follow-ups. Deadlines must derive from **risk level, business obligations, complexity, and prioritization authority**.
 
-## 2. Phân biệt vai trò: ai chịu trách nhiệm, ai làm, ai duyệt?
+## 2. Distinguishing Roles: Who Owns Accountability, Who Executes, Who Approves?
 
-### 2.1. Bốn vai trò hay bị nhập làm một
+### 2.1. Four Roles Often Conflated into One
 
-| Vai trò | Trách nhiệm chính | Ví dụ trong công việc sửa retry |
+| Role | Primary Responsibility | Example in Retry Fix Work |
 |---|---|---|
-| **Accountable Owner / DRI** (*Directly Responsible Individual*) | Một đầu mối chịu trách nhiệm đảm bảo đầu ra được hoàn tất hoặc escalated, kể cả khi giao nhiều người làm | Checkout Technical Owner theo sát đến lúc fix được xác minh |
-| **Assignee / Implementer** | Thực hiện một phần việc cụ thể, tạo artifact/đo/triển khai | Backend engineer sửa code, SRE chạy canary |
-| **Approver / Risk Authority** | Có quyền chấp thuận thay đổi, rủi ro hoặc điều kiện nghiệm thu theo policy | Change approver, Data/Security owner, Product owner |
-| **Consulted / Informed** | Cung cấp đầu vào chuyên môn hoặc cần được cập nhật | Inventory owner được tham vấn, Support nhận hướng dẫn |
+| **Accountable Owner / DRI** (*Directly Responsible Individual*) | Single point of accountability ensuring the outcome is completed or escalated, even when multiple people contribute | Checkout Technical Owner driving until fix is verified |
+| **Assignee / Implementer** | Executes a specific piece of work, produces artifacts/measurements/deployments | Backend engineer writes code, SRE runs canary |
+| **Approver / Risk Authority** | Holds authority to approve changes, risks, or acceptance criteria per policy | Change approver, Data/Security owner, Product owner |
+| **Consulted / Informed** | Provides domain input or needs status updates | Inventory owner consulted, Support receives guidance |
 
-Trong thực tế, một người có thể giữ nhiều vai trò. Điều quan trọng là **không tự động biến người làm thành người được phép chấp thuận rủi ro**. Ví dụ SRE có thể gỡ feature flag theo runbook, nhưng việc chấp nhận một chức năng vẫn suy giảm vượt cam kết có thể cần Product/Business owner.
+In practice, one person may hold multiple roles. What matters is **not automatically turning the implementer into someone authorized to accept risk**. For instance, an SRE may remove a feature flag per runbook, yet accepting a feature remaining degraded beyond commitment may require the Product/Business owner.
 
-### 2.2. Một công việc, một đầu mối accountable
+### 2.2. One Deliverable, One Accountable DRI
 
-Nguyên tắc hữu ích: mỗi *deliverable* nên có **một DRI rõ** để tránh “trách nhiệm tập thể không ai nắm”. Có thể có nhiều assignees, reviewers và nhóm tham gia. Nếu công việc quá rộng đến mức hai team cùng phải hoàn thành hai kết quả độc lập, hãy **tách thành hai item** có DRI riêng và liên kết bằng dependencies.
+A helpful rule: each *deliverable* should have **one clear DRI** to avoid "collective ownership where no one drives". Multiple assignees, reviewers, and teams can participate. If an item is so broad that two teams must complete two independent outcomes, **split it into two items** with separate DRIs linked by dependencies.
 
-Ví dụ việc “khôi phục thanh toán” quá rộng:
+For example, "restore payments" is too broad:
 
-1. **PAY-01:** Payment owner đối soát giao dịch chưa rõ với nhà cung cấp.
-2. **PAY-02:** Checkout owner sửa cơ chế idempotency/retry và kiểm thử.
-3. **PAY-03:** Support owner xác nhận xử lý các trường hợp khách hàng cần hỗ trợ.
+1. **PAY-01:** Payment owner reconciles unknown transactions with the provider.
+2. **PAY-02:** Checkout owner fixes idempotency/retry mechanisms and tests.
+3. **PAY-03:** Support owner confirms handling of customer cases needing assistance.
 
-Một **integration owner** (chẳng hạn IC chỉ định trong giai đoạn bàn giao, sau đó là một người vận hành thường trực) có thể theo dõi **điều kiện tổng thể** giữa ba việc. Tuy nhiên, mỗi việc phải có người accountable cho đầu ra tương ứng; không tạo thêm vai trò điều phối để che các item không có owner.
+An **integration owner** (for instance assigned by the IC during handoff, then a standing operator) can watch the **overall state** across the three items. Still, each item must have an individual accountable for its outcome; do not invent extra coordinator roles to mask ownerless items.
 
-### 2.3. RACI chỉ là công cụ hỗ trợ
+### 2.3. RACI Is Just a Supporting Tool
 
-RACI là một cách mô tả: **R – Responsible** (thực hiện), **A – Accountable** (chịu trách nhiệm cuối), **C – Consulted** (tham vấn), **I – Informed** (được thông báo). Một ví dụ:
+RACI is one descriptive model: **R – Responsible** (executes), **A – Accountable** (ultimately accountable), **C – Consulted**, **I – Informed**. Example:
 
-| Hoạt động | IC | Service Owner | Data Owner | Communications | SRE/On-call |
+| Activity | IC | Service Owner | Data Owner | Communications | SRE/On-call |
 |---|---|---|---|---|---|
-| Chốt follow-up register trước closure | A | R | C | C | R |
-| Triển khai fix ứng dụng | I | A/R | C khi liên quan dữ liệu | I | R khi triển khai |
-| Đối soát giao dịch chưa rõ | I | C | A/R | I | C |
-| Gỡ giới hạn worker an toàn | I | A | C | I | R |
-| Phê duyệt residual risk vượt giới hạn thường trực | Theo policy | R/C | A hoặc C tùy loại rủi ro | I | C |
-| Phát hành thông báo cuối | A về trạng thái incident | C | C | R theo quy trình | I |
+| Lock follow-up register before closure | A | R | C | C | R |
+| Deploy application fix | I | A/R | C when data involved | I | R during rollout |
+| Reconcile unknown transactions | I | C | A/R | I | C |
+| Safely remove worker throttle | I | A | C | I | R |
+| Approve residual risk exceeding standing limits | Per policy | R/C | A or C by risk type | I | C |
+| Publish closing announcement | A for incident state | C | C | R per process | I |
 
-Bảng chỉ minh họa, **không áp đặt cơ cấu quyền hạn** của mọi tổ chức. IC có thể chốt điều phối nhưng không có quyền chấp nhận rủi ro tài chính, an ninh hoặc pháp lý thay owner chuyên môn. Nếu cùng một ô “A” cho nhiều nhóm mà không có quyết định cụ thể, phải xác định lại phạm vi hoặc người accountable.
+This table is illustrative and **does not impose an authority structure** across every organization. The IC can close coordination, yet lacks authority to accept financial, security, or legal risk on behalf of domain owners. If multiple groups sit in the "A" slot without a concrete decision mechanism, re-scope or clarify the accountable person.
 
-## 3. Phân loại công việc tiếp theo để không bỏ sót
+## 3. Categorizing Follow-Up Work So Nothing Is Missed
 
-Sau giảm thiểu, hãy kiểm kê từ **incident timeline, action log, dashboard, change record, sổ workaround, danh sách rủi ro và những cuộc trao đổi với khách hàng**. Không chỉ hỏi “cần sửa bug nào?”.
+Post-mitigation, inventory items from the **incident timeline, action log, dashboards, change records, workaround ledger, risk register, and customer conversations**. Do not only ask "which bugs need fixing?".
 
-| Nhóm công việc | Kết quả cần đạt | Ví dụ | Khi nào đặc biệt khẩn cấp? |
+| Work Category | Required Outcome | Examples | When Especially Urgent? |
 |---|---|---|---|
-| **Hậu quả người dùng/dữ liệu** | Đối soát, phục hồi hoặc xử lý đúng quyền lợi/nghĩa vụ | Thanh toán pending, đơn trùng, report thiếu | Có thiệt hại đang diễn ra, tác dụng khó đảo ngược |
-| **Backlog và công việc chưa hoàn tất** | Job/event đã nhận được xử lý đúng hoặc chuyển giao an toàn | Resume report, xử lý DLQ, backfill | Sắp vượt TTL, retention, RPO/RTO hoặc SLA |
-| **Gỡ biện pháp tạm** | Khôi phục luồng bình thường có kiểm chứng | Bật flag, nới rate limit, failback vùng | Workaround làm suy giảm vượt mức cho phép |
-| **Sửa lỗi triệt để** | Cơ chế gây lỗi được loại bỏ/kiểm soát, có bằng chứng production | Retry budget, query/index, sửa memory leak | Có nguy cơ tái phát ngay khi workaround gỡ |
-| **Khả năng quan sát** | Lỗi tương tự được phát hiện sớm và đúng phạm vi | Alert business completion, queue oldest age | Đang không thấy một guardrail an toàn quan trọng |
-| **Kiến trúc và capacity** | Giảm khả năng lỗi lan rộng hoặc nghẽn chung | Tách pool, bulkhead, isolation, quota | Dư sức tải thấp, mất khả năng DR |
-| **Vận hành và runbook** | Thao tác kiểm chứng được, có đường rollback và owner | Sửa quy trình failover, bổ sung bước validation | Cần thao tác lặp trong khi nguy cơ còn hiện hữu |
-| **Thông báo và hỗ trợ** | Người dùng/bên liên quan nhận thông tin đúng, case được xử lý | Status page, danh sách hỗ trợ, hướng dẫn tra cứu | Người dùng có thể retry gây giao dịch trùng |
-| **Postmortem và học tập** | Điều tra không đổ lỗi, xác định điều kiện tái diễn và biện pháp phòng ngừa | Review SEV, timeline, action items | Khi policy yêu cầu review trong hạn |
-| **Diễn tập/xác nhận năng lực** | Kiểm tra hướng dẫn và năng lực phục hồi trong kịch bản lỗi | Chaos/failure injection có giới hạn | Khi mitigation/failover chưa từng được kiểm thử |
+| **User/data consequences** | Reconcile, restore, or properly settle entitlements/obligations | Pending payments, duplicate orders, missing reports | Ongoing harm or hard-to-reverse effects |
+| **Backlog and unfinished work** | Accepted jobs/events processed properly or safely handed off | Resume reports, process DLQ, backfill | Approaching TTL, retention, RPO/RTO, or SLA |
+| **Workaround removal** | Verified restoration of normal flow | Enable flag, lift rate limits, regional failback | Workaround causes degradation exceeding allowance |
+| **Permanent bug fix** | Failure mechanism removed/controlled with production evidence | Retry budget, query/index, memory leak fix | High recurrence risk as soon as workaround lifts |
+| **Observability** | Similar failures detected early and in right scope | Business completion alert, queue oldest age | Missing visibility into a critical safety guardrail |
+| **Architecture and capacity** | Reduce blast radius or shared bottlenecks | Pool isolation, bulkheads, isolation, quotas | Low headroom, lost DR capability |
+| **Operations and runbooks** | Verified procedures with rollback paths and owners | Fix failover procedure, add validation steps | Repeated manual intervention needed while risk persists |
+| **Communications and support** | Users/stakeholders receive accurate info, cases handled | Status page, support lists, lookup guidance | Users might retry and trigger duplicate transactions |
+| **Postmortem and learning** | Blameless investigation, recurrence conditions, and preventions | SEV review, timeline, action items | When policy mandates review within deadline |
+| **Drills/capability validation** | Test runbooks and recovery capability under failure scenarios | Bounded chaos/failure injection | When mitigation/failover has never been tested |
 
-**Thứ tự ưu tiên không phụ thuộc tên nhóm.** Một việc “chỉnh alert” có thể cấp thiết hơn sửa một bug giao diện nếu hiện tại không có cảnh báo cho sai lệch thanh toán. Một postmortem cần deadline theo policy nhưng không nên chiếm nguồn lực trước việc đang ngăn dữ liệu mất thêm.
+**Priority does not depend on category name.** An "adjust alert" item may be more urgent than fixing a UI bug if no alert currently catches payment discrepancies. A postmortem needs a policy deadline, yet should not steal resources from work stopping active data loss.
 
-## 4. Viết công việc theo kết quả, không theo hoạt động
+## 4. Writing Outcome-Based Items, Not Activity-Based Ones
 
-Một item tốt không dừng ở động từ “kiểm tra”, “tối ưu”, “theo dõi”. Nó xác định **đầu ra có thể nghiệm thu**.
+A good item does not stop at verbs like "check", "optimize", or "monitor". It defines **an outcome that can pass acceptance**.
 
-### 4.1. Cấu trúc chuẩn của một follow-up item
+### 4.1. Standard Structure of a Follow-Up Item
 
-| Trường | Câu hỏi cần trả lời |
+| Field | Question to Answer |
 |---|---|
-| **ID / incident link** | Việc này phát sinh từ sự cố nào, liên hệ FIX/MIT/RISK nào? |
-| **Vấn đề và lý do** | Điều gì chưa an toàn/đầy đủ? Bằng chứng liên quan là gì? |
-| **Outcome/deliverable** | Kết quả cụ thể nào phải có, không chỉ hoạt động? |
-| **Scope** | Dịch vụ, region, endpoint, dataset, tenant hoặc thời kỳ nào? |
-| **Accountable Owner** | Một người/role được xác định, có quyền và đã nhận việc? |
-| **Implementers & reviewers** | Ai làm và ai kiểm chứng chuyên môn? |
-| **Priority/risk** | Hậu quả khi chậm, giới hạn an toàn, mức ảnh hưởng? |
-| **Due/review** | Hạn hoàn tất, mốc đánh giá tiến độ hoặc điều kiện phụ thuộc? |
-| **Dependencies** | Việc nào phải xong trước, ai theo dõi nếu bị chặn? |
-| **Acceptance criteria** | Điều gì chứng minh hoàn tất và dữ liệu vẫn đúng? |
-| **Evidence** | Link test, canary, SLI, audit, reconciliation, báo cáo? |
-| **Escalation** | Khi nào tăng mức ưu tiên, gọi on-call hoặc mở lại incident? |
-| **Current status / as-of** | Trạng thái hiện tại được xác nhận lúc nào? |
+| **ID / incident link** | Which incident generated this, linked to which FIX/MIT/RISK? |
+| **Problem and rationale** | What is unsafe/incomplete? What is the supporting evidence? |
+| **Outcome/deliverable** | Which concrete result must exist, not just an activity? |
+| **Scope** | Which services, regions, endpoints, datasets, tenants, or time periods? |
+| **Accountable Owner** | One identified person/role with authority who accepted the work? |
+| **Implementers & reviewers** | Who executes and who performs specialist verification? |
+| **Priority/risk** | Consequence of delay, safety limits, impact level? |
+| **Due/review** | Completion deadline, progress review milestone, or dependency trigger? |
+| **Dependencies** | What must finish first, who tracks if blocked? |
+| **Acceptance criteria** | What proves completion and continued data correctness? |
+| **Evidence** | Links to tests, canaries, SLIs, audits, reconciliations, reports? |
+| **Escalation** | When to raise priority, page on-call, or reopen incident? |
+| **Current status / as-of** | When was current status confirmed? |
 
-Không phải tất cả item đều cần một biểu mẫu dài trong SEV nhỏ. Tuy vậy, **owner, outcome, hạn/review, nghiệm thu và cơ chế escalation** là những phần tối thiểu đối với việc còn rủi ro.
+Not every item needs a lengthy form for a minor SEV. Still, **owner, outcome, deadline/review, acceptance, and escalation mechanism** are the minimum for items carrying residual risk.
 
-### 4.2. Ví dụ trước–sau
+### 4.2. Before–After Example
 
-**Cách ghi chưa đủ:** “Fix Inventory retry, Backend team, ưu tiên cao.”
+**Insufficient entry:** "Fix Inventory retry, Backend team, high priority."
 
-**Cách ghi sử dụng được:**
+**Usable entry:**
 
-> **ID:** ACT-INV-12. **Lý do:** Checkout v2 đã tạo retry amplification khi Inventory trả lỗi tạm, góp phần tăng áp lực database. **Outcome:** triển khai chính sách retry có ngân sách, deadline và idempotency phù hợp cho lời gọi liên quan. **DRI:** Checkout Technical Owner đã xác nhận. **Reviewer:** Inventory Owner/SRE. **Nghiệm thu:** bài thử lỗi hạ nguồn cho thấy attempts/original trong ngân sách, checkout valid completion không suy giảm ở canary production và không có giao dịch trùng theo phạm vi đối soát; rollback/stop condition rõ. **Phụ thuộc:** có môi trường failure injection và dashboard retry. **Mốc:** gắn với change ticket, review hằng ngày khi rủi ro tái phát còn cao.
+> **ID:** ACT-INV-12. **Rationale:** Checkout v2 caused retry amplification when Inventory returned transient errors, adding database pressure. **Outcome:** deploy a retry policy with budget, deadline, and proper idempotency for relevant calls. **DRI:** Checkout Technical Owner confirmed. **Reviewer:** Inventory Owner/SRE. **Acceptance:** downstream fault tests show attempts/original within budget, checkout valid completions do not degrade in production canary, and zero duplicate transactions within reconciliation scope; clear rollback/stop conditions. **Dependencies:** failure injection environment and retry dashboard. **Milestones:** tied to change ticket, daily review while recurrence risk remains high.
 
-Ở đây, “retry có ngân sách” là mục tiêu kỹ thuật; **khả năng hoàn tất checkout hợp lệ và tính đúng đắn** mới là tiêu chí người dùng. Không mặc định một số retry hoặc thời hạn cụ thể phù hợp với mọi dịch vụ.
+Here, "budgeted retry" is the technical goal; **valid checkout completion and data correctness** are the user criteria. Never assume a fixed retry count or timeout suits every service.
 
-### 4.3. Chia nhỏ công việc lớn
+### 4.3. Splitting Large Items
 
-“Cải thiện độ tin cậy hệ thống thanh toán” quá rộng để có ngày hoàn tất rõ. Có thể chia:
+"Improve payment system reliability" is too broad to have a clear completion date. Split it into:
 
-- Thiết kế và kiểm tra idempotency key cho giao dịch viết.
-- Bổ sung reconciliation dashboard cho trạng thái chưa rõ.
-- Thử nghiệm lỗi timeout sau commit nhưng trước response.
-- Kiểm tra cơ chế webhook delivery và redelivery.
-- Cập nhật runbook xử lý pending/duplicate cùng hỗ trợ khách hàng.
+- Design and test idempotency keys for write transactions.
+- Add a reconciliation dashboard for unknown statuses.
+- Test post-commit, pre-response timeout failures.
+- Verify webhook delivery and redelivery mechanisms.
+- Update pending/duplicate handling runbook with Customer Support.
 
-Các phần này có thể có owner khác nhau, nhưng cần **một kết quả tổng hợp được theo dõi**, không để năm ticket rời rạc khiến rủi ro chính không ai chốt.
+These pieces can have different owners, yet require **one tracked aggregate outcome**, avoiding five disconnected tickets where nobody closes the core risk.
 
-## 5. Xác nhận owner là một cuộc bàn giao hai chiều
+## 5. Owner Confirmation Is a Two-Way Handoff
 
-Việc gán tên bằng API không chứng minh người nhận biết mình đang chịu trách nhiệm. Một bàn giao đúng có thể dùng quy trình:
+Assigning a name via API does not prove the recipient knows they are accountable. A proper handoff can follow this flow:
 
-1. **Người giao** trình bày vấn đề, phạm vi, ảnh hưởng, liên kết incident và các rủi ro còn tồn.
-2. **Người nhận** xác nhận mình là DRI, có khả năng truy cập artifact/dashboard và biết tiêu chí nghiệm thu.
-3. Hai bên thống nhất **mốc review và mức ưu tiên**, các phụ thuộc, quyền ra quyết định và nơi cập nhật.
-4. **Người nhận** xác nhận kênh escalation nếu blocked, vắng mặt, deadline sắp vi phạm hoặc vấn đề tái diễn.
-5. **Người giao/IC** kiểm tra tên owner, trạng thái xác nhận và evidence handoff đã được ghi trong hệ thống bền vững.
+1. **Sender** presents the issue, scope, impact, incident link, and residual risks.
+2. **Recipient** confirms acting as DRI, confirms access to artifacts/dashboards, and understands acceptance criteria.
+3. Both align on **review milestones and priority**, dependencies, decision authority, and update location.
+4. **Recipient** confirms escalation channels if blocked, absent, approaching deadline, or recurring.
+5. **Sender/IC** verifies owner name, confirmation status, and handoff evidence are logged in a durable system.
 
-### Ma trận xác nhận việc bàn giao
+### Handoff Confirmation Matrix
 
-| Mức xác nhận | Dấu hiệu | Có thể coi đã chuyển ownership? |
+| Confirmation Level | Signal | Can Ownership Be Considered Transferred? |
 |---|---|---|
-| **Proposed** | Người giao gợi ý tên một owner | **Chưa** |
-| **Assigned, not acknowledged** | Ticket có tên nhưng người nhận chưa phản hồi | **Chưa chắc; cần xác nhận hoặc escalations** |
-| **Accepted** | Người nhận đồng ý và hiểu kết quả, hạn, rủi ro | Có thể, nếu quyền/năng lực thực tế phù hợp |
-| **Accepted with dependencies** | Người nhận đồng ý nhưng cần quyền truy cập/vendor/nhóm khác | Có thể, nếu blocker có owner và kế hoạch |
-| **Rejected / unable to accept** | Người nhận nói không đúng phạm vi hoặc không có capacity | Phải tìm chủ sở hữu mới; **không** coi việc đã bàn giao |
-| **Reassigned and accepted** | Owner cũ giao bằng chứng, owner mới tiếp nhận rõ | Đã chuyển khi có xác nhận và audit trail |
+| **Proposed** | Sender suggests an owner's name | **Not yet** |
+| **Assigned, not acknowledged** | Ticket has a name but recipient has not replied | **Uncertain; requires confirmation or escalation** |
+| **Accepted** | Recipient agrees and understands outcome, deadline, risks | Yes, if actual permissions/capacity align |
+| **Accepted with dependencies** | Recipient agrees but needs access/vendor/other team | Yes, if blockers have owners and plans |
+| **Rejected / unable to accept** | Recipient states wrong scope or lacks capacity | Must find new owner; **never** treat as handed off |
+| **Reassigned and accepted** | Old owner hands off evidence, new owner explicitly accepts | Transferred once confirmation and audit trail exist |
 
-**Không ép người nhận “đồng ý” với deadline phi thực tế.** Mục tiêu là làm rõ trách nhiệm và nhu cầu nguồn lực. Nếu rủi ro đòi hỏi hành động sớm hơn năng lực nhóm hiện có, IC hoặc người quản lý phù hợp cần **escalate để ưu tiên lại nguồn lực**, không chỉ thay ngày trong ticket cho đẹp.
+**Do not pressure recipients into "agreeing" to unrealistic deadlines.** The goal is clarifying responsibility and resource needs. If risk demands action sooner than current team capacity allows, the IC or appropriate manager must **escalate to reprioritize resources**, rather than changing dates in a ticket to look neat.
 
-### Mẫu xác nhận nhanh qua incident channel
+### Sample Quick Confirmation via Incident Channel
 
-> “ACT-17 — Reporting backlog drain. Tôi nhận vai trò DRI cho kết quả accepted jobs được xử lý/đối soát đúng trong hạn; sẽ cập nhật trong ticket liên kết. Báo cáo queue oldest age/DLQ được theo dõi bởi Reporting on-call. Nếu tốc độ drain không đáp ứng hạn nghiệp vụ hoặc DB saturation tăng, tôi sẽ escalate theo runbook. Việc mở lại concurrency phải được kiểm chứng cùng DB owner.”
+> "ACT-17 — Reporting backlog drain. I accept the DRI role for ensuring accepted jobs are processed/reconciled accurately on time; I will update the linked ticket. Queue oldest age/DLQ alerts are watched by Reporting on-call. If drain rate misses business deadlines or DB saturation rises, I will escalate per runbook. Raising concurrency back up must be verified with the DB owner."
 
-Không bắt buộc dùng đúng lời văn này. Điều cần có là **tín hiệu nhận trách nhiệm có thể truy lại**, không chỉ biểu tượng reaction hoặc một nhãn team.
+Exact phrasing is not mandatory. What is needed is **a traceable signal accepting accountability**, not just an emoji reaction or a team tag.
 
-## 6. Nếu owner là một nhóm hoặc nhà cung cấp bên ngoài?
+## 6. What If the Owner Is a Team or External Vendor?
 
-### 6.1. Team owner không đủ cho nhiệm vụ cấp bách
+### 6.1. A Team Owner Is Insufficient for Urgent Duties
 
-Trong hệ thống công việc, team có thể là *nhóm bảo trì lâu dài*, nhưng một item rủi ro cần DRI cụ thể hoặc **vai trò trực có cơ chế phân công đến người hiện tại**. Ghi “@platform” khi queue sắp hết TTL không bảo đảm ai sẽ đọc thông báo trước hạn.
+In work trackers, a team may be the *long-term maintainer*, yet a risk item needs a specific DRI or **an on-call role with routing to the current person**. Tagging "@platform" when a queue approaches TTL does not guarantee anyone reads the message before expiry.
 
-Giải pháp:
+Solutions:
 
-- DRI là **người giữ vai trò on-call hiện tại** nếu trách nhiệm ngắn hạn, kèm lịch bàn giao và secondary escalation.
-- DRI là **service owner được chỉ định** nếu công việc kéo dài nhiều sprint, có deputy và cơ chế thay thế khi vắng mặt.
-- Nhóm được ghi thêm như **owning team**, nhưng không thay thế việc xác nhận đầu mối.
+- DRI is the **current on-call role holder** for short-term responsibility, with a handoff schedule and secondary escalation.
+- DRI is a **designated service owner** if work spans multiple sprints, with a deputy and absence coverage.
+- The team is additionally recorded as the **owning team**, without replacing individual/role accountability confirmation.
 
-### 6.2. Phụ thuộc vendor vẫn phải có owner nội bộ
+### 6.2. Vendor Dependencies Still Need an Internal Owner
 
-Nếu chờ cloud provider sửa quota hoặc Payment Gateway trả lời case, **vendor không phải toàn bộ ownership** của việc bảo vệ người dùng. Cần một người nội bộ chịu trách nhiệm:
+When waiting on a cloud provider to raise quotas or a Payment Gateway to answer a case, **the vendor does not own user protection**. An internal owner is accountable to:
 
-1. Mở case và giữ ID, hạn phản hồi hoặc quy trình follow-up.
-2. Theo dõi trạng thái dịch vụ và tác động người dùng trong khi chờ.
-3. Có phương án giảm thiểu/đổi nhà cung cấp hoặc từ chối an toàn nếu cần.
-4. Escalate khi case quá hạn, không chờ email tự tới.
-5. Xác minh giải pháp của vendor **trong hệ thống của mình**, không coi “vendor resolved” tự động bằng “user recovered”.
+1. Open the case and maintain the ID, response SLA, or follow-up cadence.
+2. Monitor service status and user impact while waiting.
+3. Have a fallback/provider-switch or safe rejection plan if needed.
+4. Escalate when the case goes overdue rather than waiting passively for emails.
+5. Verify the vendor's resolution **within your own system**, never assuming "vendor resolved" equals "user recovered".
 
-### 6.3. Ownership khi giao nhiều đội
+### 6.3. Ownership Across Multiple Teams
 
-Ví dụ sửa replication lag cần DBA và Network team. **Outcome** là “khả năng đồng bộ đạt ngưỡng và writer/reader đúng”. Nếu hai nhóm có các deliverable riêng, tạo hai item với DRI riêng, dependencies và một đầu mối điều phối tổng. Đừng gán “DBA + Network” làm owner cuối mà không ai chịu trách nhiệm xác minh hệ thống phục hồi.
+For instance, fixing replication lag requires DBA and Network teams. The **Outcome** is "sync capability meets threshold and writer/reader roles are accurate". If both teams have distinct deliverables, create two items with separate DRIs, dependencies, and one overall integration coordinator. Do not assign "DBA + Network" as the final owner where nobody owns verifying overall system recovery.
 
-### 6.4. Đổi ca hoặc người nghỉ phép
+### 6.4. Shift Changes or Leave/PTO
 
-Owner không thể biến mất khi đổi ca. Handoff cần ít nhất:
+Ownership cannot vanish at shift change. Handoff needs at least:
 
-- Trạng thái đến mốc nào, phép thử và thay đổi đã thực hiện.
-- Bằng chứng, link nguồn, những giả thuyết chưa xác minh.
-- Các tác vụ đang in-flight và deadline/retention sắp tới.
-- Tín hiệu gọi lại Incident Command và kênh escalation.
-- Người nhận mới **xác nhận đã tiếp quản**, có timestamp và người giao.
+- Current status milestone, tests, and executed changes.
+- Evidence, source links, and unverified hypotheses.
+- In-flight tasks and approaching deadlines/retentions.
+- Signals to re-invoke Incident Command and escalation paths.
+- New recipient **confirming takeover**, with timestamp and sender.
 
-Nếu DRI dài hạn nghỉ phép, phải chỉ định delegate theo chính sách và ghi cơ chế thay thế; **ticket vẫn gắn tên người nghỉ** không phải phương án kiểm soát rủi ro.
+If a long-term DRI goes on leave, a delegate must be assigned per policy with coverage recorded; **leaving a ticket under an absent person's name** is not risk management.
 
-## 7. Ưu tiên theo rủi ro và thời hạn, không theo độ “dễ làm”
+## 7. Prioritize by Risk and Deadlines, Not by What Is "Easy"
 
-Một follow-up quan trọng là việc ngăn tác hại tái phát hoặc khôi phục một nghĩa vụ còn mở, không nhất thiết là việc có thể hoàn thành nhanh.
+An important follow-up is one preventing recurring harm or fulfilling an open obligation, not necessarily one quick to finish.
 
-### Bảng xếp ưu tiên theo điều kiện
+### Conditional Prioritization Table
 
-| Điều kiện | Cách xử lý khuyến nghị | Ví dụ |
+| Condition | Recommended Handling | Examples |
 |---|---|---|
-| **Có dấu hiệu hại đang tiếp diễn** | Không chuyển sang backlog thường; duy trì ứng cứu/containment và escalations | Thu tiền trùng, truy cập trái quyền, mất job đã nhận |
-| **Có nguy cơ vi phạm hạn cứng** | Owner xác nhận ngay, alert/trigger và kế hoạch trước thời hạn | Queue gần TTL, chứng chỉ sắp hết hạn, RPO giảm |
-| **Có thể tái phát khi workaround được gỡ** | Fix có ưu tiên rõ và liên kết điều kiện gỡ mitigation | Retry bug chưa sửa, flag đang OFF |
-| **Thiếu khả năng phát hiện một bất biến cốt lõi** | Bổ sung telemetry/đối soát sớm, giữ biện pháp bảo vệ khi chưa đủ | Không biết giao dịch đã commit hay chưa |
-| **Phòng ngừa dài hạn không còn tác động đang diễn ra** | Quản lý qua backlog/sprint với owner, hạn và tiêu chí nghiệm thu | Nâng cấp kiến trúc isolation, diễn tập DR |
-| **Tác vụ học tập/viết tài liệu theo policy** | Lên lịch và người chịu trách nhiệm; không bị bỏ quên vì “hết SEV” | Postmortem, runbook, tabletop exercise |
+| **Signs of ongoing harm** | Do not move to routine backlog; maintain response/containment and escalation | Duplicate charges, unauthorized access, dropping accepted jobs |
+| **Risk of breaching hard deadlines** | Owner confirms immediately, alerts/triggers and plan ahead of deadline | Queue near TTL, expiring certificate, degrading RPO |
+| **Likely recurrence when workaround lifts** | Fix has clear priority and links to mitigation removal preconditions | Unpatched retry bug, feature flag OFF |
+| **Inability to detect a core invariant** | Add telemetry/reconciliation early, keep safeguards until sufficient | Unable to tell if transactions committed |
+| **Long-term prevention with no active impact** | Manage via backlog/sprint with owner, deadline, and acceptance criteria | Isolation architecture upgrades, DR drills |
+| **Policy-driven learning/documentation tasks** | Schedule with owner; do not drop once "SEV is over" | Postmortem, runbook, tabletop exercise |
 
-Không gán một bảng màu Severity vào mọi việc như thể đó là quy định. Ngưỡng và thẩm quyền chọn ưu tiên phải theo SLO, hợp đồng khách hàng, nghĩa vụ pháp lý, mức độ ảnh hưởng và quy trình của tổ chức.
+Do not map one generic Severity color table onto everything as a rigid rule. Prioritization thresholds and authority must follow SLOs, customer contracts, legal duties, impact magnitude, and organizational processes.
 
-### 7.1. Due date khác review date
+### 7.1. Due Date vs. Review Date
 
-- **Due date:** hạn phải có kết quả cuối, nếu đạt theo kế hoạch.
-- **Review date:** mốc cần đánh giá lại tiến độ, rủi ro hoặc giả định; có thể sớm hơn hạn hoàn thành.
-- **Trigger-based deadline:** sự kiện khiến cần đánh giá hoặc hành động ngay, như queue oldest age chạm ngưỡng, vendor deadline hoặc failure tái xuất hiện.
-- **Acceptance expiration:** thời điểm quyết định chấp nhận rủi ro hết hiệu lực, phải xin lại hoặc giảm rủi ro.
+- **Due date:** deadline for the final outcome, if proceeding as planned.
+- **Review date:** milestone to reassess progress, risks, or assumptions; may precede the completion deadline.
+- **Trigger-based deadline:** event requiring immediate review or action, such as queue oldest age hitting a threshold, vendor deadline, or failure reappearing.
+- **Acceptance expiration:** when a risk-acceptance decision expires, requiring renewal or risk reduction.
 
-Với công việc chưa ước lượng được, có thể đặt **mốc làm rõ kế hoạch** và người chịu trách nhiệm, không bỏ trống mãi. Nếu deadline được đề xuất nhưng owner không chấp nhận, phải điều phối lại nguồn lực hoặc giảm phạm vi, không báo “confirmed owner” như thể đã đồng thuận đầy đủ.
+For unestimated work, set a **plan-clarification milestone** with an owner rather than leaving it blank indefinitely. If a proposed deadline is rejected by the owner, reallocate resources or narrow scope—never report "confirmed owner" as if full agreement existed.
 
-### 7.2. Tính toán minh họa cho backlog
+### 7.2. Illustrative Backlog Calculation
 
-Giả sử queue còn 120.000 công việc; producer tạo 250 job/giây và consumer có công suất an toàn 450 job/giây. Nếu tốc độ ổn định và \(\mu>\lambda\):
+Suppose a queue holds 120,000 jobs; producers generate 250 jobs/second and consumers have a safe capacity of 450 jobs/second. With steady rates and \(\mu>\lambda\):
 
 \[
 T_{\mathrm{drain}}\approx\frac{B}{\mu-\lambda}
-=\frac{120.000}{450-250}
-=600\text{ giây}.
+=\frac{120{,}000}{450-250}
+=600\text{ seconds}.
 \]
 
-Đây là **ước lượng tuyến tính**, chưa tính job nặng, retries, DLQ, quotas và tải biến động. DRI của backlog cần xác minh **oldest message age, retention/TTL, số job completed thật và khả năng duy trì công suất an toàn**. Đừng đặt hạn “10 phút” chỉ từ phép chia này nếu loại job và hệ thống chưa được kiểm thử.
+This is a **linear estimate**, omitting heavy jobs, retries, DLQs, quotas, and load spikes. The backlog DRI must verify **oldest message age, retention/TTL, actual completed jobs, and ability to sustain safe throughput**. Never set a "10-minute" deadline from division alone if job profiles and system headroom are untested.
 
-## 8. Tiêu chí nghiệm thu và người xác minh độc lập khi cần
+## 8. Acceptance Criteria and Independent Verification When Needed
 
-Không nên đóng công việc chỉ vì assignee nói “đã làm”, CI xanh hoặc một deployment đã chạy. Định nghĩa **Definition of Done (DoD)** theo ảnh hưởng nghiệp vụ.
+Never close work solely because the assignee says "done", CI passed, or a deployment ran. Define **Definition of Done (DoD)** in terms of business impact.
 
-| Công việc | Đầu ra và tiêu chí nghiệm thu | Nguồn bằng chứng |
+| Work Item | Deliverable and Acceptance Criteria | Evidence Sources |
 |---|---|---|
-| **Sửa retry storm** | Attempts/original có giới hạn khi phụ thuộc lỗi, deadline/latency phù hợp, không gây thao tác trùng | Failure injection, trace, canary production, reconciliation |
-| **Gỡ feature flag OFF** | Phụ thuộc khỏe, luồng chính không suy giảm, tính năng hoạt động đúng ở cohort/region cần thiết | Rollout audit, SLI người dùng, trace và data checks |
-| **Khôi phục report queue** | Job đã nhận được hoàn tất hoặc phân loại có phương án, backlog age/TTL an toàn, không mất/trùng | Accepted–completed ledger, DLQ, oldest age và customer status |
-| **Sửa lỗi dữ liệu** | Phạm vi record sai đã đối soát, correction/compensation đúng, không phá ghi hợp lệ | Ledger và truy vấn đối soát có phân quyền, audit |
-| **Bổ sung alert** | Có SLI/cảnh báo với noise budget phù hợp, thử kích hoạt và đường đến on-call đúng | Alert rule, test notification, runbook link |
-| **Nâng capacity/isolations** | Hệ thống giữ luồng chính dưới kịch bản tải/lỗi đã định, không khuếch đại DB/quota | Load test có kịch bản lỗi, business SLI và saturation |
-| **Cập nhật runbook** | Các bước có owner, precondition, rollback, validation và đã được diễn tập/đọc thử phù hợp | Review, exercise outcome, action items |
-| **Postmortem** | Có timeline/evidence, phân tích hệ thống không đổ lỗi, action items có DRI/hạn/nghiệm thu | Hồ sơ review và tracker liên kết |
+| **Fix retry storm** | Attempts/original bounded when dependency fails, proper deadlines/latencies, no duplicate operations | Failure injection, traces, production canary, reconciliation |
+| **Remove OFF feature flag** | Dependency healthy, core flow unharmed, feature working across target cohorts/regions | Rollout audit, user SLIs, traces, and data checks |
+| **Recover report queue** | Accepted jobs completed or classified with valid plan, backlog age/TTL safe, zero loss/duplicates | Accepted–completed ledger, DLQ, oldest age, and customer status |
+| **Fix corrupt data** | Faulty record scope reconciled, correction/compensation accurate, valid writes preserved | Access-controlled ledger and reconciliation queries, audits |
+| **Add alert** | SLI/alert with appropriate noise budget, trigger tested, and routing to on-call verified | Alert rule, test notification, runbook link |
+| **Increase capacity/isolation** | System protects core flow under defined load/fault scenarios without amplifying DB/quota | Fault-scenario load test, business SLIs, and saturation |
+| **Update runbook** | Steps have owners, preconditions, rollback, validation, and appropriate walkthrough/drill | Review, exercise outcomes, action items |
+| **Postmortem** | Evidenced timeline, blameless system analysis, action items with DRI/deadline/acceptance | Review record and linked tracker |
 
-### Người viết code có thể không phải người nghiệm thu
+### The Code Author May Not Be the Acceptor
 
-Đối với giao dịch tài chính, dữ liệu, bảo mật, DR hoặc quyền lợi khách hàng, cần **domain owner** xác minh nội dung thuộc trách nhiệm họ. DRI vẫn có trách nhiệm đưa item đến trạng thái nghiệm thu, nhưng không tự cấp quyền chấp thuận vượt policy.
+For financial transactions, data, security, DR, or customer entitlements, a **domain owner** must verify matters within their remit. The DRI remains responsible for driving the item to acceptance, yet cannot self-grant approvals exceeding policy.
 
-### Việc “theo dõi thêm” phải có điểm kết thúc
+### "Continue Monitoring" Work Must Have an Endpoint
 
-Một item “Watch checkout SLI” nên nói rõ:
+An item reading "Watch checkout SLI" should specify:
 
-- SLI nào và nhóm traffic nào được theo dõi.
-- Cửa sổ cần đủ những chu kỳ lỗi/tải nào.
-- Điều kiện cảnh báo phải escalate, ai nhận và làm gì.
-- Khi nào item có thể đóng hoặc chuyển sang monitoring thường trực.
+- Which SLI and traffic cohort are watched.
+- Which failure/load cycles the window must span.
+- Alert thresholds requiring escalation, who receives them, and what to do.
+- When the item can close or hand over to standard BAU monitoring.
 
-Nếu không có tiêu chí, “theo dõi thêm” có thể trở thành công việc vô hạn và khó bàn giao.
+Without exit criteria, "keep watching" becomes endless and impossible to hand off cleanly.
 
-## 9. Quy trình xác nhận owner trong Incident Command
+## 9. Owner Confirmation Workflow in Incident Command
 
 ```mermaid
 flowchart TD
-    A["Core service đã được xác minh phục hồi"] --> B["IC kiểm kê hành động, residual risk, MIT và dữ liệu còn tồn"]
-    B --> C["Chia thành các deliverable có outcome và DoD"]
-    C --> D["Đề xuất một DRI/owner, implementers và approvers"]
-    D --> E{"DRI xác nhận nhận việc và năng lực?"}
-    E -->|Không| F["Escalate hoặc phân bổ lại / tách phạm vi"]
+    A["Core service verified recovered"] --> B["IC inventories actions, residual risks, MITs, and remaining data"]
+    B --> C["Split into deliverables with outcome and DoD"]
+    C --> D["Propose one DRI/owner, implementers, and approvers"]
+    D --> E{"DRI confirms acceptance and capacity?"}
+    E -->|No| F["Escalate or reassign / re-scope"]
     F --> D
-    E -->|Có| G["Chốt priority, hạn/review, dependencies và trigger"]
-    G --> H["Ghi ticket bền vững, link evidence, MIT/RISK và incident"]
-    H --> I{"Có hại đang diễn ra hoặc gate an toàn chưa đạt?"}
-    I -->|Có| J["Giữ ứng cứu / containment; không biến thành backlog thường"]
+    E -->|Yes| G["Lock priority, deadline/review, dependencies, and triggers"]
+    G --> H["Log in durable ticket, link evidence, MIT/RISK, and incident"]
+    H --> I{"Ongoing harm or unmet safety gate?"}
+    I -->|Yes| J["Keep response/containment active; do not move to routine backlog"]
     J --> B
-    I -->|Không| K["Owner xác nhận handoff; IC review closure gates"]
-    K --> L["Quyết định closure theo policy, cập nhật truyền thông"]
-    L --> M["Theo dõi thường trực, nghiệm thu, gỡ MIT và đóng action"]
+    I -->|No| K["Owners confirm handoff; IC reviews closure gates"]
+    K --> L["Decide closure per policy, update communications"]
+    L --> M["Ongoing tracking, acceptance verification, remove MIT, close actions"]
 ```
 
-### Bước 1 — Thu tất cả nguồn công việc
+### Step 1 — Gather All Work Sources
 
-Không bắt đầu bằng “ai đang rảnh?”, mà bằng **“còn điều gì chưa được xử lý hoặc chưa được chứng minh an toàn?”**. Nguồn gồm:
+Do not start with "who is free?", start with **"what remains unhandled or unproven safe?"**. Sources include:
 
-1. Incident log: những hành động bị hoãn, giả thuyết chưa kiểm chứng.
-2. Timeline/impact scope: khách hàng, region, operation còn bị ảnh hưởng.
-3. Mitigation inventory: config khác chuẩn, flag OFF, worker pause, traffic shift, rollback cần xem xét.
-4. Risk register: điều kiện tái phát, rủi ro còn chưa được chấp thuận, cảnh báo thiếu.
-5. Data reconciliation: giao dịch pending, duplicate/missing, job chưa hoàn tất.
-6. Communication/support: khách hàng chưa nhận cập nhật, hướng dẫn cần chuẩn hóa.
-7. Postmortem plan: giả định kiến trúc, bài kiểm thử, runbook và diễn tập.
+1. Incident log: deferred actions, unverified hypotheses.
+2. Timeline/impact scope: customers, regions, operations still impacted.
+3. Mitigation inventory: non-baseline configs, OFF flags, paused workers, traffic shifts, rollbacks needing review.
+4. Risk register: recurrence conditions, unapproved risks, missing alerts.
+5. Data reconciliation: pending transactions, duplicates/missing, incomplete jobs.
+6. Communications/support: customers awaiting updates, guidance needing standardization.
+7. Postmortem plan: architectural assumptions, test cases, runbooks, and drills.
 
-### Bước 2 — Tách việc cần kết quả riêng
+### Step 2 — Split Work Requiring Separate Outcomes
 
-Một kết luận như “khả năng quan sát kém khiến detection chậm” có thể sinh nhiều công việc: thêm SLI ở edge, alert theo business completion, thử đường notify, sửa runbook triage. Nếu từng việc có **owner, kỳ hạn và nghiệm thu** khác nhau, nên tách rồi liên kết với cùng một finding.
+A finding like "poor observability delayed detection" can yield multiple tasks: add edge SLIs, alert on business completion, test notification routing, update triage runbooks. If each piece has a different **owner, timeline, and acceptance**, split and link them to the same finding.
 
-### Bước 3 — Đề xuất owner theo quyền sở hữu thật
+### Step 3 — Propose Owners Based on Real Ownership
 
-Người chịu trách nhiệm nên phù hợp với **dịch vụ, dữ liệu, quyền quyết định và nguồn lực**. Đừng gán fix database cho người chỉ có quyền đọc dashboards, hoặc giao xử lý khách hàng cho kỹ sư không có kênh liên hệ và authority. Nếu chưa xác định được owner phù hợp, **đánh dấu unowned/blocker và escalate**, không điền tên ngẫu nhiên để checklist thành xanh.
+Accountable owners should match **service, data, decision authority, and resources**. Never assign a database fix to someone with read-only dashboard access, or customer outreach to an engineer lacking customer channels and authority. If no suitable owner is found, **mark unowned/blocker and escalate** instead of filling a random name to turn a checklist green.
 
-### Bước 4 — Lấy xác nhận hai chiều
+### Step 4 — Obtain Two-Way Confirmation
 
-Thông tin xác nhận gồm:
+Confirmation includes:
 
-- “Tôi nhận vai trò accountable DRI cho item này.”
-- “Tôi hiểu kết quả và điều kiện nghiệm thu, đã xem bằng chứng hiện tại.”
-- “Tôi có/đã yêu cầu quyền và nguồn lực cần thiết.”
-- “Tôi đồng ý với deadline/review hoặc đã nêu trở ngại cần giải quyết.”
-- “Tôi biết ngưỡng escalation và người nhận trong trường hợp vắng mặt.”
+- "I accept the accountable DRI role for this item."
+- "I understand the outcome and acceptance criteria, and have reviewed current evidence."
+- "I have/have requested the needed access and resources."
+- "I agree to the deadline/review date or have flagged constraints to resolve."
+- "I know the escalation thresholds and backup contacts."
 
-Nếu chờ vendor hoặc một đội khác, DRI vẫn theo dõi và cập nhật, không chỉ đổi trạng thái `Blocked` rồi im lặng.
+When waiting on a vendor or another team, the DRI still tracks and updates status rather than flipping to `Blocked` and going silent.
 
-### Bước 5 — Kiểm tra item nguy hiểm trước closure
+### Step 5 — Check Dangerous Items Before Closure
 
-IC và các owner kiểm tra xem có **bất biến an toàn chưa đạt** hay không: thu tiền trùng đang tiếp diễn, job đã tiếp nhận đang mất, quyền truy cập trái phép, writer split-brain, data corruption chưa được chặn. Những tình huống như vậy cần containment và quyết định chuyên môn trước closure; **không được coi việc có owner là đủ để đóng**.
+The IC and owners check for **unmet safety invariants**: ongoing duplicate charges, accepted jobs being dropped, unauthorized access, writer split-brain, uncontained data corruption. Such conditions require containment and specialist decisions prior to closure; **having an owner is never sufficient reason to close**.
 
-### Bước 6 — Phê duyệt bàn giao và công bố
+### Step 6 — Approve Handoff and Announce
 
-IC hoặc người được ủy quyền xác nhận tất cả việc còn lại đã được phân loại, có owner, mốc, dấu hiệu rủi ro và cơ chế theo dõi; các residual risk cần chấp thuận đã có quyết định. Communications nêu trạng thái phục hồi và chức năng còn suy giảm; không công bố “fully restored” chỉ vì action list đã được tạo.
+The IC or authorized delegate confirms all remaining items are classified with owners, milestones, risk signals, and monitoring; residual risks needing sign-off have decisions. Communications state recovery level and degraded features; do not announce "fully restored" just because an action list exists.
 
-## 10. Vòng đời công việc và quy tắc cập nhật trạng thái
+## 10. Task Lifecycle and Status Update Rules
 
 ```mermaid
 stateDiagram-v2
     [*] --> Proposed
-    Proposed --> OwnerPending: Đề xuất DRI và scope
-    OwnerPending --> Accepted: DRI xác nhận nhận việc
-    OwnerPending --> Reassign: Không phù hợp / không có capacity
+    Proposed --> OwnerPending: Propose DRI and scope
+    OwnerPending --> Accepted: DRI confirms acceptance
+    OwnerPending --> Reassign: Unsuitable / lacks capacity
     Reassign --> OwnerPending
-    Accepted --> Planned: Chốt kết quả, ưu tiên, hạn, DoD
-    Planned --> InProgress: Bắt đầu xử lý
-    InProgress --> Blocked: Phụ thuộc chưa được giải quyết
-    Blocked --> InProgress: Có giải pháp hoặc escalations
-    InProgress --> ReadyForReview: Có artifact và bằng chứng
-    ReadyForReview --> VerifiedDone: Người có thẩm quyền xác minh DoD
-    ReadyForReview --> InProgress: Chưa đạt DoD
-    VerifiedDone --> Reopened: Phát hiện hồi quy / bằng chứng mới
+    Accepted --> Planned: Lock outcome, priority, deadline, DoD
+    Planned --> InProgress: Execution begins
+    InProgress --> Blocked: Unresolved dependency
+    Blocked --> InProgress: Resolution or escalation achieved
+    InProgress --> ReadyForReview: Artifact and evidence ready
+    ReadyForReview --> VerifiedDone: Authorized reviewer verifies DoD
+    ReadyForReview --> InProgress: DoD unmet
+    VerifiedDone --> Reopened: Regression / new evidence detected
     Reopened --> InProgress
 ```
 
-Đây là mô hình minh họa; công cụ thật có thể dùng trạng thái khác. Các nguyên tắc cốt lõi:
+This is an illustrative model; real tools may use different states. Core rules:
 
-- **Assigned ≠ accepted:** một người được gán tên chưa chứng minh họ nhận việc.
-- **Implemented ≠ verified:** PR merged, deploy succeeded hoặc script exited 0 chưa đủ bằng chứng outcome.
-- **Blocked ≠ ownerless:** vẫn có người chủ động theo dõi và escalations.
-- **Done ≠ risk disappeared:** với một số rủi ro, có thể cần giám sát tiếp sau nghiệm thu.
-- **Reopened không phải “lỗi cá nhân”:** bằng chứng muộn hoặc hồi quy có thể khiến item cần mở lại một cách minh bạch.
+- **Assigned ≠ accepted:** having a name assigned does not prove they accepted the duty.
+- **Implemented ≠ verified:** PR merged, deploy succeeded, or script exited 0 is insufficient outcome evidence.
+- **Blocked ≠ ownerless:** someone still actively tracks and escalates.
+- **Done ≠ risk disappeared:** some risks require continued post-acceptance monitoring.
+- **Reopened is not "personal failure":** late evidence or regression may transparently require reopening an item.
 
-### Bảng trạng thái mẫu
+### Sample Status Table
 
-| Status | Điều kiện vào | Người có trách nhiệm cập nhật | Điều kiện rời |
+| Status | Entry Condition | Updating Role | Exit Condition |
 |---|---|---|---|
-| Proposed | Xác định việc còn tồn | IC/scribe/technical lead | Có scope và người nhận đề xuất |
-| Owner pending | Đã đề xuất DRI | Người giao/IC | Người nhận đồng ý hoặc escalate |
-| Accepted | DRI nhận trách nhiệm | DRI | Hạn, nghiệm thu, dependencies được chốt |
-| In progress | Đã có kế hoạch và nguồn lực | DRI/implementer | Có kết quả hoặc blocker |
-| Blocked | Có phụ thuộc ngăn tiến độ | DRI | Escalation và workaround hoặc phụ thuộc được giải |
-| Ready for verification | Có artifact/evidence | DRI | Reviewer xác minh DoD |
-| Verified done | DoD đạt, có bằng chứng | Reviewer/authority phù hợp | Đóng item hoặc tiếp tục watch theo policy |
+| Proposed | Remaining work identified | IC/scribe/technical lead | Scope and proposed owner defined |
+| Owner pending | DRI proposed | Sender/IC | Recipient agrees or escalates |
+| Accepted | DRI accepts accountability | DRI | Deadline, acceptance, dependencies locked |
+| In progress | Plan and resources ready | DRI/implementer | Outcome ready or blocker hit |
+| Blocked | Dependency prevents progress | DRI | Escalation and workaround or dependency resolved |
+| Ready for verification | Artifact/evidence ready | DRI | Reviewer verifies DoD |
+| Verified done | DoD met with evidence | Appropriate reviewer/authority | Close item or keep watching per policy |
 
-## 11. Tình huống xuyên suốt: checkout hồi phục, công việc tiếp theo phân tán
+## 11. End-to-End Scenario: Checkout Recovers, Follow-Ups Distributed
 
-**Bối cảnh giả định:** Một release Checkout gây retry amplification khi Inventory chậm; nhóm rollback và giảm concurrency worker báo cáo. Sau mitigations, đặt hàng chính hoạt động lại, nhưng một số thanh toán cũ chưa rõ trạng thái, report backlog còn lớn, flag gợi ý OFF và bản sửa retry chưa rollout production.
+**Hypothetical scenario:** A Checkout release caused retry amplification when Inventory slowed down; the team rolled back and lowered report worker concurrency. Post-mitigation, core ordering works again, yet some older payments remain uncertain, report backlog is large, recommendation flag is OFF, and the retry fix is not yet in production.
 
-Số liệu dưới đây chỉ **minh họa cách bàn giao**, không phải trạng thái hệ thống thực hoặc hạn áp dụng chung.
+Numbers below only **illustrate handoff methodology**, not real system states or universal deadlines.
 
-### 11.1. Tình hình tại buổi review closure
+### 11.1. Situation at Closure Review
 
-| Hạng mục | Trạng thái đã biết | Vấn đề còn lại |
+| Item | Known Status | Remaining Issues |
 |---|---|---|
-| Checkout | Valid completion và latency đạt ngưỡng đã chốt trong cửa sổ hiện tại | Fix retry dài hạn chưa production |
-| Payment | 24 logical operations pending ở snapshot đã ghi | Cần đối soát vendor và ledger, tránh retry trùng |
-| Report queue | 36.000 jobs tồn; sự kiện nguồn bền vững theo kiểm tra hiện tại | Cần drain trước hạn và không làm quá tải DB |
-| Recommendation | Feature flag OFF giúp cắt đường phụ không thiết yếu | Chưa có bằng chứng bật lại an toàn |
-| Alerting | Có metric 5xx nhưng thiếu cảnh báo attempts/original | Có thể không phát hiện retry storm sớm |
-| Runbook | Rollback đã hữu ích nhưng chưa mô tả kiểm tra tác dụng phụ | Cần bổ sung validation/stop condition |
+| Checkout | Valid completions and latency meet locked threshold in current window | Long-term retry fix not in production |
+| Payment | 24 logical operations pending at recorded snapshot | Needs vendor and ledger reconciliation, avoid duplicate retries |
+| Report queue | 36,000 queued jobs; source events durable per current check | Must drain before deadline without overloading DB |
+| Recommendation | Feature flag OFF cutting non-essential branch | No evidence yet that re-enabling is safe |
+| Alerting | 5xx metrics exist but attempts/original alert missing | Might miss early retry storm detection |
+| Runbook | Rollback helped but omitted side-effect checks | Needs validation/stop conditions added |
 
-### 11.2. Follow-up register minh họa
+### 11.2. Illustrative Follow-Up Register
 
-| ID | Outcome cần đạt | Accountable DRI | Phối hợp | Tiêu chí nghiệm thu | Rủi ro và ngưỡng |
+| ID | Required Outcome | Accountable DRI | Collaborators | Acceptance Criteria | Risk and Thresholds |
 |---|---|---|---|---|---|
-| **PAY-01** | Đối soát 24 payment operations đang pending và xử lý ngoại lệ | Payment Domain Owner | Vendor liaison, Support | Ledger/vender result khớp; ngoại lệ có xử lý và audit | Nếu phát hiện duplicate charge hoặc trạng thái sai mới: containment/escalation |
-| **REP-02** | Drain hoặc chuyển giao an toàn 36.000 report jobs trước deadline | Reporting Owner | DBA/SRE | Accepted–completed reconciled, oldest age & DLQ trong giới hạn | Cảnh báo khi queue age tiến gần TTL/SLA |
-| **FIX-03** | Sửa retry budget và deadline của Checkout | Checkout Technical Owner | Inventory Owner, QA/SRE | Failure test, canary prod, business SLI và data guardrails đạt | Dừng rollout nếu attempts/saturation tăng |
-| **MIT-04** | Gỡ flag gợi ý an toàn sau FIX phù hợp | Product API Owner | Checkout/SRE | Canary ON, recommender khỏe, không ảnh hưởng checkout | Nếu dependency chậm: giữ OFF, review theo mốc |
-| **OBS-05** | Phát hiện retry storm bằng signal có thể hành động | Observability Owner | Checkout Owner | Alert được thử, route đến đúng on-call, runbook có link | Mất telemetry quan trọng phải escalated |
-| **RUN-06** | Bổ sung rollback/runbook kiểm soát side effect | SRE Operations Owner | Data/Product | Runbook review và diễn tập trên môi trường an toàn | Chưa được thử không tự ghi “verified” |
-| **PM-07** | Tổ chức postmortem không đổ lỗi và chốt action items | Postmortem Facilitator được chỉ định | Các owner liên quan | Timeline/evidence, findings, items có DRI/hạn/DoD | Theo hạn và policy review |
+| **PAY-01** | Reconcile 24 pending payment operations and handle exceptions | Payment Domain Owner | Vendor liaison, Support | Ledger/vendor results match; exceptions handled and audited | If duplicate charges or new corruption found: contain/escalate |
+| **REP-02** | Drain or safely hand off 36,000 report jobs before deadline | Reporting Owner | DBA/SRE | Accepted–completed reconciled, oldest age & DLQ within bounds | Alert as queue age nears TTL/SLA |
+| **FIX-03** | Fix Checkout retry budget and deadlines | Checkout Technical Owner | Inventory Owner, QA/SRE | Fault tests, prod canary, business SLIs and data guardrails pass | Halt rollout if attempts/saturation spike |
+| **MIT-04** | Safely remove recommendation flag after relevant FIX | Product API Owner | Checkout/SRE | Canary ON, recommender healthy, zero checkout impact | If dependency slows: keep OFF, review at milestone |
+| **OBS-05** | Detect retry storms via actionable signal | Observability Owner | Checkout Owner | Alert tested, routes to right on-call, runbook linked | Loss of critical telemetry must escalate |
+| **RUN-06** | Add side-effect controls to rollback/runbook | SRE Operations Owner | Data/Product | Runbook reviewed and drilled in safe environment | Untested guides cannot self-mark "verified" |
+| **PM-07** | Conduct blameless postmortem and lock action items | Designated Postmortem Facilitator | Relevant owners | Timeline/evidence, findings, items with DRI/deadline/DoD | Per review policy and deadlines |
 
-Tên role trong bảng là **ví dụ vị trí**, không thay thế xác nhận người nhận thực tại doanh nghiệp. Khi dùng công cụ thật, phải điền DRI cụ thể hoặc lịch on-call có người nhận tại thời điểm bàn giao, kèm link acknowledgement.
+Role titles in the table are **placeholder roles**, not substitutes for confirming real individuals at the company. In real tools, fill a specific DRI or live on-call rotation at handoff time, plus acknowledgment links.
 
-### 11.3. Phụ thuộc giữa các item
+### 11.3. Dependencies Between Items
 
 ```mermaid
 flowchart LR
@@ -423,101 +423,101 @@ flowchart LR
     I --> U["RUN-06: update runbook"]
     I --> M["PM-07: blameless postmortem"]
     F --> G["MIT-04: safe enable recommendation"]
-    O -. "Guardrail cho rollout" .-> F
-    R -. "Phụ thuộc" .-> D["DB headroom / quota"]
-    P -. "Tham vấn" .-> V["Vendor status & transaction ledger"]
+    O -. "Rollout guardrail" .-> F
+    R -. "Depends on" .-> D["DB headroom / quota"]
+    P -. "Consults" .-> V["Vendor status & transaction ledger"]
 ```
 
-**Thứ tự không phải “chạy hết mọi ticket rồi mới close”**. Trong ví dụ, PAY-01 phải được đánh giá xem còn **nguy cơ thanh toán sai đang diễn ra** không; nếu có, việc chỉ gán DRI chưa đủ để đóng. Nếu pending được cách ly an toàn và có quy trình chấp thuận residual, một tổ chức có thể đóng ứng cứu chủ động trong khi PAY-01 tiếp tục theo owner, nhưng thông điệp phải phản ánh ngoại lệ thật.
+**The sequence is not "complete every ticket before closing"**. In the example, PAY-01 must be checked for **ongoing faulty payment risk**; if present, simply assigning a DRI is not enough to close. If pending items are safely isolated with proper residual approval, an organization can close active response while PAY-01 continues under its owner, provided messaging reflects the true exception.
 
-### 11.4. Bản bàn giao mẫu
+### 11.4. Sample Handoff Note
 
-> “Checkout hiện phục hồi trên revision an toàn. PAY-01 do Payment Domain Owner nhận đối soát; kết quả chưa rõ không được retry mù quáng. REP-02 do Reporting Owner nhận, có dashboard oldest queue age, DLQ và điều kiện giảm/khôi phục concurrency. FIX-03 do Checkout Technical Owner nhận, chưa deploy production; MIT-04 chỉ được gỡ sau kiểm chứng liên quan. OBS-05 và RUN-06 đã có owner và mốc review; PM-07 có facilitator. Mỗi item có ticket và acknowledgement, thẩm quyền chấp thuận residual risk được ghi riêng. Trạng thái closure do IC quyết định theo các gate bắt buộc.”
+> "Checkout has recovered on a safe revision. PAY-01 accepted by Payment Domain Owner for reconciliation; uncertain outcomes must not be blindly retried. REP-02 accepted by Reporting Owner, with oldest queue age/DLQ dashboard and concurrency throttle/restore criteria. FIX-03 accepted by Checkout Technical Owner, not yet in production; MIT-04 only removed after relevant verification. OBS-05 and RUN-06 have owners and review dates; PM-07 has a facilitator. Every item has a ticket and acknowledgment; residual risk authority is logged separately. Closure status will be decided by the IC per mandatory gates."
 
-### 11.5. Điều gì xảy ra nếu Reporting Owner từ chối nhận?
+### 11.5. What If the Reporting Owner Declines Acceptance?
 
-Giả sử người được đề xuất không quản lý queue thực tế hoặc không có quyền chỉnh worker. Cách xử lý:
+Suppose the proposed person does not actually manage the queue or lacks worker configuration permissions. How to handle:
 
-1. Để `Owner pending`, **không** tự đổi thành Accepted.
-2. Xác định owner đúng của pipeline hoặc yêu cầu quản lý phân bổ nguồn lực.
-3. Trong lúc chưa bàn giao, **IC/current on-call vẫn bảo đảm có người theo dõi queue age và deadline**; không được bỏ theo dõi chỉ vì tranh ownership.
-4. Escalate nếu không tìm được DRI trước khi rủi ro vượt ngưỡng.
-5. Chỉ khi người mới nhận và có quyền/handoff đầy đủ, mới chuyển item sang Accepted.
+1. Leave as `Owner pending`; **do not** force it to Accepted.
+2. Identify the true pipeline owner or ask management to allocate capacity.
+3. While unhanded-off, **the IC/current on-call ensures someone still watches queue age and deadlines**; never drop monitoring due to ownership disputes.
+4. Escalate if no DRI is secured before risks cross thresholds.
+5. Only when the new person accepts with full permissions/handoff should the item move to Accepted.
 
-### 11.6. Điều gì xảy ra nếu đến hạn mà fix chưa xong?
+### 11.6. What If the Deadline Arrives and the Fix Is Incomplete?
 
-DRI phải **báo sớm trước deadline**, đưa bằng chứng phần đã làm, trở ngại và rủi ro mới, đề xuất thay đổi kế hoạch hoặc biện pháp bảo vệ. Người có thẩm quyền quyết định ưu tiên lại, gia hạn có lý do hoặc giữ chế độ hạn chế; không âm thầm đẩy hạn rồi để feature flag OFF vĩnh viễn. Nếu triệu chứng tái phát hoặc guardrail dữ liệu thất bại, kích hoạt quy trình ứng cứu ngay, không đợi cuộc họp follow-up tiếp theo.
+The DRI must **flag early before the deadline**, presenting evidence of completed progress, blockers, and new risks, proposing plan adjustments or protective measures. Authorized roles decide whether to reprioritize, grant a reasoned extension, or maintain limited mode—never silently push dates indefinitely and leave a feature flag OFF forever. If symptoms recur or data guardrails fail, trigger incident response immediately without waiting for the next follow-up meeting.
 
-## 12. Case study: rủi ro dữ liệu không thể chỉ “gán ticket”
+## 12. Case Study: Data Risks Cannot Merely Be "Ticket-Assigned"
 
-**Bối cảnh giả định:** Trong outage Payment Gateway, client timeout sau khi gửi yêu cầu thu tiền. Worker retry thiếu bảo vệ, tạo khả năng gửi lệnh trùng. Đội đã tắt retry, nhưng một số trạng thái không rõ và không có bằng chứng đầy đủ về giao dịch bên ngoài.
+**Hypothetical context:** During a Payment Gateway outage, clients timed out after sending charge requests. Unprotected worker retries risked sending duplicate commands. The team halted retries, yet several states remain unknown and full external transaction evidence is lacking.
 
-### Cách làm không an toàn
+### Unsafe Approach
 
-> “PAY-02: Dữ liệu thanh toán sẽ được team Payments rà soát; gán ticket, đóng incident.”
+> "PAY-02: Payment data will be reviewed by the Payments team; ticket assigned, incident closed."
 
-Câu này không trả lời: **đã ngăn nguy cơ thu tiền trùng chưa, ai kiểm tra vendor status, khách hàng cần làm gì, ai được quyền duyệt hoàn tiền, còn bao nhiêu trạng thái chưa rõ, khi nào phải escalated?**
+This fails to answer: **is duplicate charging stopped, who checks vendor status, what should customers do, who has authority to approve refunds, how many unknown states remain, and when must it escalate?**
 
-### Cách chuyển giao có kiểm soát
+### Controlled Handoff Approach
 
-| Trách nhiệm | Owner phù hợp | Bằng chứng/giới hạn |
+| Duty | Appropriate Owner | Evidence/Boundaries |
 |---|---|---|
-| **Ngăn nguồn gây hại** | Payment on-call/IC trong giai đoạn active | Retry thực sự ngừng trên mọi tầng; không chỉ tắt một worker |
-| **Đối soát kết quả** | Payment Domain DRI | Transaction ledger, idempotency keys, trạng thái vendor, callbacks |
-| **Xử lý ngoại lệ/bù trừ** | Owner nghiệp vụ và data/finance theo policy | Approval và audit; không tự phát hành refund hàng loạt |
-| **Truyền thông hỗ trợ** | Customer Support DRI | Hướng dẫn tra cứu trạng thái; không khuyến khích thanh toán lại |
-| **Sửa nguyên nhân dài hạn** | Checkout/Payment Technical DRI | Kiểm thử timeout-after-commit, retry/idempotency, canary |
-| **Chấp thuận phần rủi ro còn lại** | Người có thẩm quyền riêng | Mức phơi nhiễm, giới hạn, trigger và expiration |
+| **Stop harm source** | Payment on-call/IC during active phase | Retries genuinely stopped across all layers; not just disabling one worker |
+| **Reconcile outcomes** | Payment Domain DRI | Transaction ledger, idempotency keys, vendor status, callbacks |
+| **Handle exceptions/compensation** | Business and data/finance owners per policy | Approvals and audits; never bulk-issue refunds autonomously |
+| **Support communications** | Customer Support DRI | Status lookup guidance; discourage retrying payment |
+| **Long-term cause fix** | Checkout/Payment Technical DRI | Timeout-after-commit testing, retry/idempotency, canary |
+| **Approve residual risk** | Separate authorized role | Exposure, bounds, triggers, and expiration |
 
-Nếu không xác nhận được nguy cơ đang tiếp diễn đã bị chặn, **không lấy có DRI làm bằng chứng đủ để đóng**. Incident Command cần duy trì containment/escalation phù hợp trước khi giao sang công việc thường nhật.
+If ongoing risk cannot be confirmed blocked, **never treat having a DRI as sufficient evidence to close**. Incident Command must maintain appropriate containment/escalation before handing off to daily operations.
 
-## 13. Case study: failover region còn nợ DR và người chịu trách nhiệm
+## 13. Case Study: Regional Failover Leaving DR Debt and Accountability
 
-**Bối cảnh giả định:** Region B đã được promote thành writer khi A gặp lỗi. B phục vụ tốt, nhưng A chưa được đồng bộ để làm vùng dự phòng. Nếu không ghi rõ owner, một người có thể đảo route về A lúc đổi ca chỉ vì nhìn thấy A trở lại Healthy.
+**Hypothetical scenario:** Region B was promoted to writer when A failed. B serves well, yet A has not synced to act as standby. Without a clear owner, someone might flip routing back to A at shift change merely because A appears Healthy.
 
-Follow-up nên tách:
+Follow-ups should split into:
 
-- **DB-01 — Xác minh writer fencing và dữ liệu:** DRI là Data Platform Owner, reviewer theo policy, không cho A nhận ghi trước khi có bằng chứng.
-- **DR-02 — Khôi phục DR readiness:** DRI là DR/Platform Owner, acceptance gồm replication, backup/log retention, RPO/RTO và diễn tập an toàn.
-- **NET-03 — Kiểm tra traffic/failback:** DRI là Network/Traffic Owner, chỉ thực thi sau khi DB-01/DR-02 đạt điều kiện và có phê duyệt.
-- **COMMS-04 — Cập nhật trạng thái rủi ro còn giảm dự phòng:** DRI là Communications/Product Owner theo policy.
+- **DB-01 — Verify writer fencing and data:** DRI is Data Platform Owner, reviewer per policy, blocking writes to A until evidenced.
+- **DR-02 — Restore DR readiness:** DRI is DR/Platform Owner, acceptance includes replication, backup/log retention, RPO/RTO, and safe drill.
+- **NET-03 — Verify traffic/failback:** DRI is Network/Traffic Owner, executing only after DB-01/DR-02 pass and receive approval.
+- **COMMS-04 — Update degraded-redundancy risk status:** DRI is Communications/Product Owner per policy.
 
-Một item tổng hợp có thể ghi **khả năng dự phòng đang suy giảm**, ai được quyền chấp nhận tạm và điều kiện tăng mức ứng cứu. Không để câu “Region A up” thay thế xác minh writer ownership hoặc phục hồi dữ liệu.
+An umbrella item can track **degraded redundancy**, who holds temporary acceptance authority, and escalation triggers. Never let "Region A up" replace verifying writer ownership or data recovery.
 
-## 14. Quản lý phụ thuộc và trạng thái Blocked
+## 14. Managing Dependencies and Blocked Status
 
-Trong thực tế, follow-up thường phụ thuộc các đội khác, lịch triển khai, quyền truy cập, vendor và môi trường thử nghiệm. **Blocked** phải là một trạng thái có hành động, không phải “đợi vô thời hạn”.
+In practice, follow-ups often depend on other teams, deployment windows, access permissions, vendors, and test environments. **Blocked** must be an active state, not "waiting indefinitely".
 
-### Một Blocked item phải có
+### A Blocked Item Must Have
 
-1. **Nguyên nhân bị chặn:** chờ quota, reviewer, schema migration, vendor case hay quyết định nghiệp vụ.
-2. **Người sở hữu blocker:** tên/role và kênh liên hệ, khác với DRI của outcome.
-3. **Hành động tháo gỡ:** ticket/approval/call cụ thể, không chỉ “follow up”.
-4. **Mốc cần phản hồi:** hạn hoặc ngày review, có người kiểm tra.
-5. **Rủi ro nếu chậm:** điều gì xảy ra với người dùng, dữ liệu, workaround hoặc deadline.
-6. **Đường thay thế:** giữ mitigation, giảm phạm vi, tăng nguồn lực hoặc giải pháp khác.
-7. **Escalation:** ai quyết định khi phụ thuộc không được xử lý.
+1. **Blocking cause:** waiting on quota, reviewer, schema migration, vendor case, or business decision.
+2. **Blocker owner:** name/role and contact channel, distinct from the outcome DRI.
+3. **Unblocking action:** concrete ticket/approval/call, not just "follow up".
+4. **Response milestone:** deadline or review date with someone checking it.
+5. **Delay risk:** what happens to users, data, workarounds, or deadlines.
+6. **Alternative path:** keep mitigation, narrow scope, add resources, or alternate solution.
+7. **Escalation:** who decides when the dependency goes unresolved.
 
-### Ví dụ
+### Example
 
-> “FIX-09 đang Blocked vì vendor chưa cung cấp khả năng truy vấn idempotency state cho trường hợp response timeout. Payment DRI vẫn chịu trách nhiệm end-to-end. Vendor case X có người liên hệ nội bộ và mốc phản hồi; trong thời gian chờ, các operation unknown được giữ trong danh sách đối soát, retry mù quáng bị chặn. Nếu số operation pending vượt ngưỡng nghiệp vụ hoặc phát sinh duplicate charge, escalate ngay.”
+> "FIX-09 is Blocked because the vendor has not yet exposed idempotency state queries for response timeouts. Payment DRI retains end-to-end accountability. Vendor case X has an internal contact and response milestone; meanwhile, unknown operations remain on the reconciliation list and blind retries are blocked. If pending operations exceed the business threshold or duplicate charges occur, escalate immediately."
 
-Như vậy, trách nhiệm **không chuyển hoàn toàn sang vendor** chỉ vì một phần việc bên ngoài.
+Thus, accountability **never shifts entirely to a vendor** simply because one piece sits outside.
 
-## 15. Mẫu runbook YAML: follow-up ownership handoff
+## 15. YAML Runbook Template: Follow-Up Ownership Handoff
 
-Mẫu dưới đây là **tài liệu ghi trách nhiệm minh họa**, không phải cấu hình tự thực thi hoặc mẫu bắt buộc của bất kỳ nền tảng incident nào. Điền tên người thật, deadline, quyền quyết định và acceptance criteria theo quy trình nội bộ; các giá trị placeholders không được coi là đã xác nhận.
+The template below is an **illustrative responsibility-logging document**, not an executable config or mandatory schema for any incident platform. Fill real names, deadlines, decision authorities, and acceptance criteria per internal process; placeholder values must not be treated as confirmed.
 
 ```yaml
 incident:
   id: "INC-EXAMPLE-2404"
   service: "DEVOPS_INCIDENT_MANAGEMENT"
-  chapter: "Đóng sự cố"
-  subject: "Xác nhận người chịu trách nhiệm cho từng công việc tiếp theo"
+  chapter: "Incident Closure"
+  subject: "Confirming accountable owners for every follow-up action"
   phase: "closure-handoff"
   as_of: "2026-11-20T10:30:00Z"
   record_version: 1
-  incident_commander: "IC được chỉ định"
+  incident_commander: "Designated IC"
   core_service_state: "RECOVERED_WITH_EVIDENCE"
   closure_approval: "PENDING_UNTIL_REQUIRED_GATES_PASS"
 
@@ -526,130 +526,130 @@ ownership_policy:
   acknowledgment_required: true
   owning_team_alone_is_not_acknowledgment: true
   domain_approval_required_for:
-    - "Thanh toán / dữ liệu / phân quyền khi ảnh hưởng bất biến"
-    - "Rủi ro vượt giới hạn cần người có quyền chấp thuận"
+    - "Payments / data / authorization when invariants affected"
+    - "Risks exceeding limits requiring authorized acceptor"
   oncall_handoff:
-    - "Owner mới xác nhận tiếp nhận"
-    - "Ghi thời gian, nguồn bằng chứng và trách nhiệm còn lại"
+    - "New owner confirms takeover"
+    - "Record timestamp, evidence source, and remaining duties"
 
 follow_ups:
   - id: "PAY-01"
     type: "DATA_RECONCILIATION"
-    incident_finding: "Payment operations timeout có kết quả chưa rõ"
-    desired_outcome: "Phân loại và đối soát mọi operation trong cohort đã xác định"
-    scope: "Tập operation pending theo snapshot đã ghi"
-    accountable_owner: "Payment Domain Owner cần xác nhận tên cụ thể"
+    incident_finding: "Timed-out payment operations have unknown outcomes"
+    desired_outcome: "Classify and reconcile all operations in defined cohort"
+    scope: "Pending operation set per recorded snapshot"
+    accountable_owner: "Payment Domain Owner name to confirm"
     owner_acknowledged: false
-    acknowledgment_evidence: "Chưa có; phải điền trước bàn giao"
+    acknowledgment_evidence: "Missing; must fill prior to handoff"
     implementers: ["Payment engineer", "Vendor liaison"]
     consulted: ["Data/Finance owner", "Customer Support"]
     acceptance:
-      - "Ledger và trạng thái vendor đối chiếu theo operation ID"
-      - "Không có retry không được bảo vệ với giao dịch chưa rõ"
-      - "Ngoại lệ được phân loại, có quyền phê duyệt các action bù"
-    evidence: ["Link reconciliation có phân quyền"]
-    priority_basis: "Rủi ro tác dụng phụ tài chính khó đảo"
-    due_at: "Hạn do owner và authority thống nhất"
-    review_at: "Mốc trước deadline đã cam kết"
+      - "Ledger and vendor states matched by operation ID"
+      - "Zero unprotected retries on uncertain transactions"
+      - "Exceptions classified with authorized compensating actions"
+    evidence: ["Access-controlled reconciliation link"]
+    priority_basis: "Hard-to-reverse financial side-effect risk"
+    due_at: "Deadline agreed by owner and authority"
+    review_at: "Milestone prior to committed deadline"
     dependencies: ["Vendor status lookup"]
-    safeguards: ["Idempotency", "Ngăn retry mù quáng"]
+    safeguards: ["Idempotency", "Prevent blind retries"]
     escalation:
-      trigger: "Phát hiện duplicate charge hoặc dữ liệu đang sai"
-      route: "Payment on-call + IC theo policy"
+      trigger: "Duplicate charges or active data corruption detected"
+      route: "Payment on-call + IC per policy"
     status: "OWNER_PENDING"
 
   - id: "REP-02"
     type: "BACKLOG_RECOVERY"
-    incident_finding: "Report consumer bị giảm concurrency bảo vệ DB"
-    desired_outcome: "Job đã tiếp nhận được hoàn tất đúng và đúng hạn"
-    scope: "Report queue, DLQ và oldest message"
-    accountable_owner: "Reporting Owner cần xác nhận tên cụ thể"
+    incident_finding: "Report consumer concurrency reduced to protect DB"
+    desired_outcome: "Accepted jobs completed accurately and on time"
+    scope: "Report queue, DLQ, and oldest message"
+    accountable_owner: "Reporting Owner name to confirm"
     owner_acknowledged: false
     implementers: ["Reporting On-call"]
     consulted: ["Database Owner", "SRE"]
     acceptance:
-      - "Accepted/completed/failed đối soát"
-      - "Oldest queue age và DLQ trong ngưỡng đã phê duyệt"
-      - "Không gây quá tải database khi resume"
+      - "Accepted/completed/failed reconciled"
+      - "Oldest queue age and DLQ within approved thresholds"
+      - "No database overload upon resume"
     evidence: ["Queue/dashboard link", "Job ledger link"]
-    due_at: "Theo retention và deadline nghiệp vụ"
-    review_at: "Mốc ngắn hơn deadline cứng"
+    due_at: "Per retention and business deadline"
+    review_at: "Milestone shorter than hard deadline"
     dependencies: ["DB headroom", "Safe concurrency plan"]
     escalation:
-      trigger: "Nguy cơ vượt retention, SLA hoặc lỗi dữ liệu"
+      trigger: "Risk of breaching retention, SLA, or data errors"
       route: "Reporting on-call + Data owner"
     related_mitigation: "MIT-report-concurrency"
     status: "OWNER_PENDING"
 
   - id: "FIX-03"
     type: "PERMANENT_FIX"
-    incident_finding: "Retry amplification khi Inventory chậm"
-    desired_outcome: "Fix retry policy đã kiểm chứng ở production"
+    incident_finding: "Retry amplification when Inventory slows"
+    desired_outcome: "Retry policy fix verified in production"
     scope: "Checkout -> Inventory critical calls"
-    accountable_owner: "Checkout Technical Owner cần xác nhận"
+    accountable_owner: "Checkout Technical Owner to confirm"
     owner_acknowledged: false
     implementers: ["Checkout engineers"]
     consulted: ["Inventory Owner", "SRE", "QA"]
     acceptance:
-      - "Failure injection chứng minh attempts được giới hạn"
-      - "Production canary đạt valid-completion SLI và dữ liệu đúng"
-      - "Không tăng downstream saturation và có rollback plan"
+      - "Failure injection proves attempts are capped"
+      - "Production canary meets valid-completion SLI and data correctness"
+      - "No rise in downstream saturation, with rollback plan"
     evidence: ["Commit/digest", "Test report", "Canary dashboard"]
-    due_at: "Theo change plan sau khi owner xác nhận"
-    review_at: "Theo trạng thái rủi ro tái phát"
+    due_at: "Per change plan once owner confirms"
+    review_at: "Per recurrence risk status"
     dependencies: ["Failure test environment", "Retry metrics"]
     linked_risks: ["RISK-retry-recurrence"]
     status: "OWNER_PENDING"
 
   - id: "PM-04"
     type: "BLAMELESS_POSTMORTEM"
-    incident_finding: "Sự cố lộ điểm yếu retry/monitoring và handoff"
-    desired_outcome: "Review không đổ lỗi và action plan có thể nghiệm thu"
-    accountable_owner: "Postmortem Facilitator cần xác nhận"
+    incident_finding: "Incident exposed retry/monitoring and handoff gaps"
+    desired_outcome: "Blameless review and verifiable action plan"
+    accountable_owner: "Postmortem Facilitator to confirm"
     owner_acknowledged: false
     acceptance:
-      - "Timeline và impact có nguồn, uncertainty rõ"
-      - "Findings phân tích điều kiện hệ thống và quyết định"
-      - "Action items có DRI, deadline và kiểm chứng"
-    due_at: "Theo policy postmortem"
-    review_at: "Lịch review được xác nhận"
+      - "Timeline and impact sourced, uncertainty clear"
+      - "Findings analyze system conditions and decisions"
+      - "Action items have DRI, deadline, and verification"
+    due_at: "Per postmortem policy"
+    review_at: "Review schedule confirmed"
     dependencies: ["Incident evidence", "Owner availability"]
     status: "OWNER_PENDING"
 
 residual_risks:
   - id: "RISK-retry-recurrence"
-    scenario: "Bật lại release/path trước khi fix retry được kiểm chứng"
-    impact: "Checkout có thể tái nghẽn qua shared DB"
-    controls: ["Rollback giữ v1", "Feature flag", "Alert attempts/original"]
-    accountable_owner: "Service owner cần xác nhận"
+    scenario: "Re-enabling release/path before retry fix is verified"
+    impact: "Checkout may re-saturate via shared DB"
+    controls: ["Rollback keeping v1", "Feature flag", "Attempts/original alert"]
+    accountable_owner: "Service owner to confirm"
     detection: "Checkout valid completions, retry ratio, DB pool"
-    escalation: "Gọi on-call và kích hoạt lại ứng cứu khi vượt guardrail"
+    escalation: "Page on-call and reactivate response if guardrail breached"
     acceptance:
       status: "PENDING"
-      authorized_by: "Chỉ điền sau phê duyệt đúng policy"
-      expires_at: "Mốc xem xét rủi ro"
+      authorized_by: "Fill only after policy-compliant approval"
+      expires_at: "Risk review milestone"
 
 closure_handoff:
   must_confirm:
-    - "Các follow-up không có owner pending quan trọng"
-    - "Owner đã nhận và có quyền/năng lực theo dõi"
-    - "Hạn, trigger, DoD, dependencies và link evidence rõ"
-    - "Không còn dữ liệu sai hoặc hại tiếp diễn chưa được kiểm soát"
-    - "Residual risk được xem và chấp thuận đúng thẩm quyền"
-    - "On-call/watch và communications sẵn sàng"
+    - "No critical follow-ups stuck in owner pending"
+    - "Owners accepted and have authority/capacity to track"
+    - "Deadlines, triggers, DoD, dependencies, and evidence links clear"
+    - "No uncontrolled data corruption or ongoing harm"
+    - "Residual risks reviewed and approved by proper authority"
+    - "On-call/watch and communications ready"
   decision: "PENDING_HUMAN_REVIEW"
-  authorized_by: "IC hoặc vai trò được ủy quyền"
-  decision_at: "Timestamp sau khi được duyệt"
-  handoff_target: "Hệ thống issue tracker/runbook được tổ chức dùng"
-  next_review: "Thời điểm owner xác nhận"
-  amendment_policy: "Ghi version, thời gian, người cập nhật và bằng chứng"
+  authorized_by: "IC or authorized role"
+  decision_at: "Timestamp after approval"
+  handoff_target: "Organization's issue tracker/runbook system"
+  next_review: "Owner-confirmed time"
+  amendment_policy: "Record version, timestamp, updater, and evidence"
 ```
 
-Các giá trị `owner_acknowledged: false` và `PENDING` được **cố ý** để biểu diễn việc chưa bàn giao hoàn tất; không đổi thành true chỉ vì có trường `accountable_owner`. Trong dữ liệu thật, cần link acknowledgement hoặc bằng chứng tương đương, kiểm tra quyền truy cập và đặt thời hạn được chấp thuận.
+Values `owner_acknowledged: false` and `PENDING` are **intentionally** left to represent an incomplete handoff; never flip to true simply because `accountable_owner` is populated. In real records, attach acknowledgment links or equivalent evidence, verify access permissions, and set approved deadlines.
 
-## 16. Kiểm tra tính đầy đủ trước khi đóng: mã giả
+## 16. Pre-Closure Completeness Check: Pseudocode
 
-Đoạn dưới chỉ mô tả **kiểm tra cấu trúc**; không được coi là thuật toán phê duyệt closure, chấp nhận rủi ro, sửa dữ liệu hoặc thay thế quyết định của Incident Commander.
+The snippet below describes only **structural checking**; it must not be treated as an algorithm for approving closure, accepting risk, fixing data, or replacing the Incident Commander's decision.
 
 ```python
 def audit_handoff(items, residual_risks, incident_state):
@@ -690,157 +690,157 @@ def audit_handoff(items, residual_risks, incident_state):
     }
 ```
 
-**Giới hạn của ví dụ:** một record có thể chứa giá trị giả hoặc owner đã nghỉ; một acknowledgment có thể được đánh dấu mà người nhận chưa hiểu quyền hạn; điều kiện dữ liệu và rủi ro cần kiểm tra thực tế. Kể cả trả về `ready_for_human_closure_review=true`, chỉ người có thẩm quyền theo policy mới được quyết định đóng.
+**Limitations of the example:** a record may hold dummy values or a departed owner; an acknowledgment might be ticked without the recipient understanding authority; real data and risk conditions require human checks. Even if `ready_for_human_closure_review=true` returns, only an authorized person per policy can decide closure.
 
-## 17. Từ follow-up register đến tiến độ có thể nhìn thấy
+## 17. From Follow-Up Register to Visible Progress
 
-**Theo dõi sau closure phải sống trong hệ thống thường trực**, không chỉ trong bản PDF postmortem hoặc tin nhắn của IC. Một cách vận hành:
+**Post-closure tracking must live in standing systems**, not only in a postmortem PDF or IC messages. One operational cadence:
 
-1. Scribe/IC công bố danh sách follow-up đã thống nhất cùng link tới tracker.
-2. Mỗi DRI cập nhật trạng thái, dependency, dự kiến và bằng chứng theo nhịp đã được xác nhận.
-3. Owner của residual risk xem **guardrail và expiration**, không chỉ xem thanh tiến độ triển khai code.
-4. Review liên nhóm xử lý các item blocked, thiếu capacity hoặc vượt deadline.
-5. Khi item ready, reviewer/authority xác minh DoD và trạng thái người dùng/dữ liệu.
-6. Khi fix đủ điều kiện, gỡ MIT từng bước, theo dõi hồi quy và cập nhật rủi ro.
-7. Bản chốt incident giữ **snapshot as-of**; tracker ghi lịch sử thay đổi về sau.
+1. Scribe/IC publishes the agreed follow-up list with tracker links.
+2. Each DRI updates status, dependencies, estimates, and evidence at the confirmed cadence.
+3. Residual risk owners watch **guardrails and expiration**, not just code rollout progress bars.
+4. Cross-team reviews address blocked, under-resourced, or overdue items.
+5. Once ready, reviewers/authorities verify DoD and user/data state.
+6. When fixes meet criteria, remove MITs in stages, monitor regressions, and update risks.
+7. The finalized incident record keeps the **as-of snapshot**; the tracker logs subsequent change history.
 
-### 17.1. Không để metric công việc đánh lừa
+### 17.1. Do Not Let Work Metrics Mislead
 
-“10/12 tickets đã đóng” có thể là chỉ số quản trị, nhưng hai ticket còn lại có thể chính là **xử lý dữ liệu thanh toán và khôi phục DR**. Không đánh giá độ an toàn chỉ bằng % ticket hoàn tất. Cần xem:
+"10/12 tickets closed" may be an administrative metric, yet the two open tickets could be **payment data resolution and DR restoration**. Never judge safety solely by % tickets done. Examine:
 
-- **Tác động/rủi ro của item đang mở**, đặc biệt những bất biến không được phá.
-- **Tuổi của residual risk**, workaround active và thời điểm phê duyệt hết hiệu lực.
-- **Công việc blocked quá hạn**, chưa xác nhận owner hoặc thiếu quyền.
-- **Bằng chứng nghiệm thu** của item Done, không chỉ nhãn trạng thái.
-- **Tái phát** hoặc số lần phải gỡ/đặt lại mitigation.
+- **Impact/risk of open items**, especially inviolable invariants.
+- **Age of residual risks**, active workarounds, and approval expiration dates.
+- **Overdue blocked work**, unconfirmed owners, or missing permissions.
+- **Acceptance evidence** of Done items, not just status labels.
+- **Recurrences** or how often mitigations had to be toggled back on.
 
-### 17.2. Khi kế hoạch phải đổi
+### 17.2. When the Plan Must Change
 
-Một action item có thể cần đổi scope hoặc deadline sau khi tìm được bằng chứng mới. DRI ghi:
+An action item may need scope or deadline changes upon new evidence. The DRI logs:
 
-> “Đã đổi từ sửa retry ở một client sang chính sách chung tại gateway vì trace cho thấy retry lồng nhau. Phạm vi được mở rộng và cần thêm test; workaround hiện vẫn giữ. Deadline mới phải được review với owner phụ thuộc; rủi ro tái phát và ngưỡng cảnh báo không thay đổi cho tới khi có phê duyệt.”
+> "Changed from fixing retries in one client to a shared gateway policy because traces showed nested retries. Scope expanded and needs extra testing; current workaround stays active. New deadline must be reviewed with dependent owners; recurrence risk and alert thresholds remain unchanged until approved."
 
-Tránh sửa tiêu chí nghiệm thu xuống thấp hơn chỉ để đánh dấu Done. Nếu phải đổi phạm vi, giữ liên kết finding gốc và giải thích **điều gì đã thay đổi, vì sao, ai phê duyệt**.
+Avoid lowering acceptance criteria merely to mark Done. When changing scope, keep the original finding link and explain **what changed, why, and who approved**.
 
-## 18. Truyền thông sau bàn giao
+## 18. Post-Handoff Communications
 
-### 18.1. Với đội trực kỹ thuật
+### 18.1. With Technical On-Call
 
-Thông điệp cần có:
+The message needs:
 
-> “Incident được xem xét closure sau khi checkout luồng chính phục hồi. Worker báo cáo còn giới hạn và Recommendation đang OFF. FIX-03 về retry chưa được kiểm chứng production. Reporting DRI theo dõi oldest age/DLQ, Product DRI kiểm tra điều kiện gỡ flag, Payment DRI đối soát giao dịch pending. Các ngưỡng escalation và link runbook nằm trong từng ticket. Nếu phát hiện giao dịch trùng, DB quá tải hoặc luồng chính tái lỗi, kích hoạt ứng cứu theo policy.”
+> "Incident considered for closure following core checkout recovery. Report workers remain throttled and Recommendation is OFF. Retry fix FIX-03 is not yet verified in production. Reporting DRI monitors oldest age/DLQ, Product DRI tracks flag removal preconditions, Payment DRI reconciles pending transactions. Escalation thresholds and runbook links sit inside each ticket. If duplicate transactions, DB overload, or core failures recur, trigger response per policy."
 
-### 18.2. Với Customer Support và Product
+### 18.2. With Customer Support and Product
 
-Chỉ nói điều **đã có bằng chứng**, nêu tính năng còn suy giảm và cách khách hàng được hỗ trợ. Không chuyển danh sách việc nội bộ thành lời hứa ETA khi chưa được xác nhận.
+State only **evidenced facts**, note degraded features, and state how customers are supported. Never turn internal task lists into unconfirmed ETA promises.
 
-> “Chức năng đặt hàng chính đã được xác minh hoạt động trở lại trong phạm vi giám sát hiện tại. Một số cập nhật báo cáo có thể chậm do biện pháp bảo vệ tạm thời. Đội phụ trách đã tiếp nhận phần công việc tồn và theo dõi hạn xử lý; khách hàng có giao dịch chưa rõ trạng thái nên tra cứu qua kênh hỗ trợ tin cậy trước khi gửi lại.”
+> "Core ordering functionality has been verified operating normally within current monitoring scope. Some report updates may be delayed due to temporary protective measures. Assigned teams have taken over backlog processing and deadline monitoring; customers with uncertain transaction status should check via trusted support channels before resubmitting."
 
-### 18.3. Với lãnh đạo và owner quản lý
+### 18.3. With Leadership and Management Owners
 
-Nên tóm tắt **trách nhiệm và rủi ro**, không chỉ một danh sách PR:
+Summarize **accountabilities and risks**, not just a list of PRs:
 
-> “Ứng cứu chủ động đang được chuyển giao. Có các follow-up về phục hồi dữ liệu, sửa cơ chế retry, gỡ hạn chế nền, bổ sung cảnh báo và postmortem. Mỗi đầu ra trọng yếu cần một DRI đã xác nhận, hạn/review, điều kiện nghiệm thu và escalation. Việc chưa có đủ owner hoặc rủi ro dữ liệu chưa kiểm soát là blocker closure, không phải công việc quản trị có thể bỏ qua.”
+> "Active response is being handed off. Follow-ups cover data recovery, retry mechanism fix, background limit removal, alerting additions, and postmortem. Every critical deliverable requires a confirmed DRI, deadline/review, acceptance criteria, and escalation path. Lacking owners or uncontrolled data risks are closure blockers, not skippable administrative chores."
 
-## 19. Những lỗi thường gặp trong phân công và xác nhận
+## 19. Common Mistakes in Assignment and Confirmation
 
-| Sai lầm | Vì sao nguy hiểm | Cách xử lý đúng |
+| Mistake | Why Dangerous | Proper Handling |
 |---|---|---|
-| “Team X sẽ làm” | Không ai chịu trách nhiệm trực tiếp | Một DRI được xác nhận, thêm owning team và người dự phòng |
-| Gán ticket rồi coi đã bàn giao | Người nhận chưa biết hoặc không đủ quyền | Owner acknowledgement và kiểm tra capacity/quyền |
-| Một item có ba DRI ngang nhau | Mọi người đều nghĩ người khác chốt | Tách deliverables hoặc một accountable owner tổng |
-| DRI là vendor | Không ai nội bộ quản trị rủi ro khi vendor chậm | Nội bộ chịu trách nhiệm outcome và vendor escalation |
-| Không có hạn vì “chưa estimate” | Rủi ro treo vô thời hạn | Mốc review/plan trước, due date sau khi có thông tin |
-| Owner nhận nhưng không có nghiệm thu | PR merged được xem là Done dù production lỗi | DoD và evidence theo user SLI, safety, data |
-| Blocked và ngừng cập nhật | Phụ thuộc không được tháo, mitigation hết hạn | Blocker owner, mốc follow-up và escalation |
-| Gỡ workaround khi fix vừa merged | Lỗi tái phát vì chưa kiểm thử production | Điều kiện gỡ phụ thuộc fix verified và canary |
-| Đóng incident vì “mọi item đã gán” | Bất biến dữ liệu có thể vẫn bị phá | Kiểm tra closure gates độc lập với giao việc |
-| Đổi ca không có người nhận | Rủi ro không ai xem dashboard/queue | Handoff hai chiều, timestamp và owner mới xác nhận |
-| Ticket Done không kèm evidence | Không thể biết kết quả thật | Reviewer xác nhận acceptance criteria |
-| Quản trị bằng % ticket đóng | Che những item dữ liệu/DR nguy hiểm còn mở | Xem rủi ro, deadline, MIT và hậu quả tồn |
-| Ghi risk accepted bởi on-call không có quyền | Phê duyệt không hợp lệ | Theo authority của Product/Data/Security/Business |
-| Postmortem chỉ có “nhắc cẩn thận hơn” | Không tạo thay đổi hệ thống đo được | Action cụ thể, DRI, kiểm thử và acceptance |
-| Lưu giao dịch nhạy cảm vào ticket công khai | Rò rỉ thông tin cá nhân/tài chính | Link nguồn có phân quyền, aggregate trong incident |
+| "Team X will do it" | Nobody is directly accountable | One confirmed DRI, plus owning team and deputy |
+| Assigning ticket equals handoff | Recipient unaware or lacks permissions | Owner acknowledgment and capacity/access check |
+| One item has three equal DRIs | Everyone thinks someone else will close it | Split deliverables or assign one overall accountable owner |
+| DRI is a vendor | Nobody internally manages risk when vendor lags | Internal DRI owns outcome and vendor escalation |
+| No deadline because "unestimated" | Risk hangs indefinitely | Plan/review milestone first, due date once scoped |
+| Owner accepts without acceptance criteria | PR merged marked Done while prod fails | DoD and evidence tied to user SLIs, safety, data |
+| Blocked and stops updating | Dependencies stall, mitigations expire | Blocker owner, follow-up milestone, and escalation |
+| Removing workaround when fix merges | Bug recurs because production untested | Removal preconditions depend on verified fix and canary |
+| Closing incident because "all items assigned" | Data invariants may still be broken | Check closure gates independently of task assignment |
+| Shift change without recipient | Nobody watches dashboards/queues | Two-way handoff, timestamp, and new owner confirmation |
+| Ticket Done without evidence | Cannot know real outcome | Reviewer confirms acceptance criteria |
+| Managing by % tickets closed | Hides dangerous open data/DR items | Inspect risks, deadlines, MITs, and residual impact |
+| On-call marking risk accepted without authority | Invalid approval | Follow Product/Data/Security/Business authority |
+| Postmortem only says "be more careful" | Creates no measurable system change | Concrete actions, DRI, testing, and acceptance |
+| Storing sensitive transactions in public tickets | Leaks personal/financial info | Access-controlled source links, aggregates in incident |
 
-## 20. Bài tập tình huống và gợi ý giải quyết
+## 20. Scenario Exercises and Solutions
 
-**Tình huống A — “SRE team theo dõi thêm.”** Sau failover, nhóm SRE nhận lời theo dõi region B nhưng không có người trực tiếp quản lý alert, không có mốc review và không rõ ai quyết định failback.
+**Scenario A — "SRE team will watch."** After failover, SRE agrees to watch region B, yet no specific person manages alerts, no review date exists, and failback authority is unclear.
 
-*Gợi ý:* Xác định DRI/on-call được nhận việc, alert route, review date, vùng ảnh hưởng và owner database/writer. Failback cần runbook dữ liệu riêng; SRE có thể thực thi routing nhưng không tự quyết định quyền ghi.
+*Hint:* Confirm an accepted DRI/on-call, alert route, review date, affected regions, and database/writer owner. Failback requires a dedicated data runbook; SRE may execute routing but does not unilaterally decide write authority.
 
-**Tình huống B — Hai đội cùng nhận “sửa checkout”.** Checkout team và Inventory team đều được gán item “fix retry storm”, nhưng mỗi nhóm tưởng nhóm kia sẽ kiểm thử.
+**Scenario B — Two teams own "fix checkout".** Checkout team and Inventory team are both assigned "fix retry storm", each assuming the other will test it.
 
-*Gợi ý:* Tách deliverables: chính sách retry/deadline tại Checkout do Checkout DRI; bảo vệ load/concurrency ở Inventory do Inventory DRI; một integration outcome với người điều phối và acceptance đầu cuối. Không để hai tên DRI ngang nhau cho một kết quả duy nhất.
+*Hint:* Split deliverables: Checkout retry/deadline policy to Checkout DRI; Inventory load/concurrency protection to Inventory DRI; one integration outcome with a coordinator and end-to-end acceptance. Avoid two co-equal DRIs on one deliverable.
 
-**Tình huống C — PR đã merged.** Assignee báo Done vì code retry budget đã merged; dashboard production chưa có phiên bản này.
+**Scenario C — PR merged.** Assignee reports Done because retry budget code merged; production dashboards do not yet run this version.
 
-*Gợi ý:* Trạng thái là implementation/pre-prod verified nếu có bằng chứng, **chưa** production verified. DRI vẫn chịu trách nhiệm rollout và nghiệm thu SLI, data guardrails; giữ workaround tới khi an toàn.
+*Hint:* Status is implementation/pre-prod verified if evidenced, **not** production verified. DRI remains accountable for rollout and SLI/data guardrail acceptance; keep workarounds until safe.
 
-**Tình huống D — Queue gần hết TTL.** Report queue còn 200.000 job và oldest age gần giới hạn. Ticket đã có owner nhưng DRI chỉ dự định xem sau một tuần.
+**Scenario D — Queue near TTL expiry.** Report queue has 200,000 jobs and oldest age nears limit. Ticket has an owner, yet DRI plans to look next week.
 
-*Gợi ý:* Đây là rủi ro có deadline cứng có thể yêu cầu hành động sớm/duy trì ứng cứu; phải escalated, tính khả năng drain trong quota an toàn, kiểm tra DLQ/accepted–completed và điều chỉnh nguồn lực. Có owner không biến việc mất job tiềm tàng thành an toàn.
+*Hint:* Hard-deadline risk requiring early action/continued response; must escalate, calculate safe drain capacity, inspect DLQ/accepted–completed, and reallocate capacity. Having an owner does not make potential job loss safe.
 
-**Tình huống E — Vendor chưa trả lời.** Payment Gateway đang chậm xác nhận giao dịch. Owner nội bộ nói “đã mở case, chờ vendor”, còn người dùng tiếp tục retry.
+**Scenario E — Vendor silent.** Payment Gateway delays transaction confirmations. Internal owner says "case opened, waiting on vendor", while users keep retrying.
 
-*Gợi ý:* DRI nội bộ phải kiểm soát retry/idempotency, đối soát trạng thái, hướng dẫn hỗ trợ, mốc vendor escalation và guardrail. Không đóng chỉ vì case được gửi khi rủi ro thu tiền trùng vẫn diễn ra.
+*Hint:* Internal DRI must control retries/idempotency, reconcile states, guide support, set vendor escalation milestones, and maintain guardrails. Do not close merely because a case was filed while duplicate-charge risk continues.
 
-**Tình huống F — Owner từ chối nhận việc.** SRE được gán sửa dữ liệu nhưng chỉ có quyền xem logs, không có quyền thay record; họ nêu rằng Data Platform phải sở hữu.
+**Scenario F — Owner declines acceptance.** SRE is assigned data repair yet only has log read access, lacking record edit rights; they note Data Platform should own it.
 
-*Gợi ý:* Giữ Owner pending và điều phối người đúng. Data Domain DRI có quyền và quy trình correction, SRE có thể consulted/implementer monitoring. Không ép tên assignee để “pass checklist”.
+*Hint:* Keep `Owner pending` and route to the right person. Data Domain DRI holds authority and correction processes, while SRE can be consulted/implementer for monitoring. Never force an assignee just to "pass checklist".
 
-**Tình huống G — Owner nghỉ giữa tuần.** Một fix đã có DRI nhưng người đó nghỉ phép trước rollout. Ticket không cập nhật, workaround đang còn ON.
+**Scenario G — Owner goes on leave mid-week.** A fix has a DRI who goes on PTO before rollout. Ticket stays unupdated while workarounds remain active.
 
-*Gợi ý:* Chỉ định delegate hoặc on-call owner, handoff trạng thái, test/evidence, due và rollback, người nhận mới xác nhận; nếu không đủ người, escalated priority/risk trước khi đến hạn.
+*Hint:* Designate a delegate or on-call owner, hand off status, tests/evidence, deadlines, and rollback, with the new owner confirming; if understaffed, escalate priority/risk before the due date.
 
-**Tình huống H — Nhiều item nhỏ che rủi ro lớn.** 14 ticket trong postmortem: 12 tài liệu đã Done, 2 việc còn mở là idempotency và đối soát giao dịch. Dashboard báo “86% completed”.
+**Scenario H — Many small items mask major risk.** 14 postmortem tickets: 12 docs are Done, 2 open items are idempotency and transaction reconciliation. Dashboard shows "86% completed".
 
-*Gợi ý:* Không dùng tỷ lệ ticket để đánh giá an toàn. Hai item còn lại có thể là rủi ro cứng; tiếp tục containment/escalation theo evidence và owner, chỉ tuyên bố trạng thái đã xác minh.
+*Hint:* Do not use ticket completion percentage to judge safety. The two remaining items may be hard risks; continue containment/escalation per evidence and owners, stating only verified status.
 
-**Tình huống I — Rủi ro đã chấp thuận hết hạn.** Product owner đã chấp thuận tạm thời tắt gợi ý đến cuối tuần. Hết hạn, dependency vẫn chưa khỏe nhưng hệ thống không có review.
+**Scenario I — Approved risk expires.** Product owner approved temporarily disabling recommendations until the weekend. Upon expiry, the dependency remains unhealthy yet no review occurred.
 
-*Gợi ý:* Cần alert/review trước expiration và chủ động xin quyết định mới theo policy. Không tự bật lại flag để “trả về bình thường”, cũng không im lặng kéo dài acceptance đã hết hiệu lực.
+*Hint:* Set alerts/reviews before expiration and proactively request a fresh policy decision. Never auto-enable flags to "return to normal", nor silently extend expired acceptance.
 
-**Tình huống J — Postmortem trễ vì thiếu lịch.** Incident đã đóng, timeline đủ nhưng không ai nhận trách nhiệm tổ chức postmortem theo policy.
+**Scenario J — Postmortem delayed due to no schedule.** Incident closed, timeline complete, yet nobody took ownership for organizing the postmortem per policy.
 
-*Gợi ý:* Giao một facilitator/DRI có mốc review và đầu ra rõ; không dùng “mọi team sẽ tham dự” thay owner. Khi có kết luận, mỗi action item cần DRI, nghiệm thu, hạn và tracker liên kết.
+*Hint:* Assign a facilitator/DRI with a clear review milestone and deliverable; avoid "all teams will attend" instead of an owner. Once conclusions emerge, each action item needs a DRI, acceptance, deadline, and linked tracker.
 
-## 21. Checklist xác nhận trước khi giải tán Incident Command
+## 21. Pre-Disbanding Incident Command Confirmation Checklist
 
-**Kiểm kê việc còn lại**
+**Work Inventory**
 
-- [ ] Đã đối chiếu incident timeline, mitigation inventory, residual risks, backlog và tác động khách hàng.
-- [ ] Các việc liên quan an toàn/dữ liệu đang gây hại đã được containment hoặc giữ trong ứng cứu phù hợp, không đẩy sang ticket thường.
-- [ ] Mỗi việc có outcome, phạm vi, liên kết finding và acceptance criteria rõ.
-- [ ] Những công việc quá lớn đã được chia thành deliverables có owner riêng.
+- [ ] Cross-checked incident timeline, mitigation inventory, residual risks, backlog, and customer impact.
+- [ ] Safety/data items causing active harm contained or held in active response, not pushed to routine tickets.
+- [ ] Every item has a clear outcome, scope, finding link, and acceptance criteria.
+- [ ] Overly broad items split into separately owned deliverables.
 
-**Xác nhận trách nhiệm**
+**Accountability Confirmation**
 
-- [ ] Có **một accountable DRI** cho mỗi đầu ra, không chỉ tên team hoặc vendor.
-- [ ] Người nhận đã **acknowledge** và biết quyền, nghĩa vụ, bằng chứng cần xem.
-- [ ] Có implementer/reviewer/approver phù hợp cho dữ liệu, bảo mật, nghiệp vụ và thay đổi production.
-- [ ] Có người thay thế/đường escalation khi owner vắng mặt hoặc đổi ca.
-- [ ] Item bị từ chối nhận chưa bị đánh dấu Accepted; đã có người điều phối tìm owner.
+- [ ] **One accountable DRI** per deliverable, not just a team name or vendor.
+- [ ] Recipients **acknowledged** and know their authority, obligations, and required evidence.
+- [ ] Appropriate implementers/reviewers/approvers designated for data, security, business, and production changes.
+- [ ] Backup/escalation path defined for absence or shift rotation.
+- [ ] Declined items not marked Accepted; someone is coordinating replacement ownership.
 
-**Kế hoạch, nghiệm thu và rủi ro**
+**Planning, Acceptance, and Risk**
 
-- [ ] Priority theo ảnh hưởng/rủi ro chứ không theo số ticket; due/review có căn cứ.
-- [ ] Dependencies có owner, mốc và phương án nếu blocked.
-- [ ] Từng mitigation active có điều kiện gỡ, người chịu trách nhiệm, guardrail và cách dừng.
-- [ ] Residual risks có trigger, owner, khả năng phát hiện, giới hạn và phê duyệt đúng thẩm quyền.
-- [ ] DoD có bằng chứng nghiệp vụ và dữ liệu, không chỉ PR merged hay deploy succeeded.
-- [ ] Có cơ chế reopen/escalation nếu lỗi tái phát hoặc phát hiện sai dữ liệu.
+- [ ] Prioritized by impact/risk rather than ticket count; deadlines/reviews justified.
+- [ ] Dependencies have owners, milestones, and blocked-handling plans.
+- [ ] Active mitigations have removal preconditions, owners, guardrails, and stop procedures.
+- [ ] Residual risks have triggers, owners, detectability, bounds, and authorized approval.
+- [ ] DoD includes business and data evidence, not just PR merged or deploy succeeded.
+- [ ] Reopen/escalation path exists if errors recur or data discrepancies appear.
 
-**Bàn giao và closure**
+**Handoff and Closure**
 
-- [ ] Follow-up register đã được lưu trong tracker có thể truy cập và truy vết, không nằm riêng trong chat.
-- [ ] Snapshot thời điểm closure, link incident, owner acknowledgements và người phê duyệt được ghi.
-- [ ] Ca trực sau biết rủi ro còn lại, dashboard, runbook, thời hạn và đường liên lạc.
-- [ ] Thông báo nội bộ/khách hàng phản ánh đúng trạng thái khôi phục và phần suy giảm.
-- [ ] Postmortem không đổ lỗi, cập nhật runbook và diễn tập có owner và lịch theo policy.
-- [ ] IC/người được ủy quyền đã xác minh các gate đóng sự cố, **không chỉ việc đã phân công xong**.
+- [ ] Follow-up register stored in an accessible, traceable tracker, not solely in chat.
+- [ ] Closure snapshot, incident links, owner acknowledgments, and approvers recorded.
+- [ ] Next shift knows remaining risks, dashboards, runbooks, deadlines, and contact paths.
+- [ ] Internal/customer notices accurately reflect recovery level and degraded features.
+- [ ] Blameless postmortem, runbook updates, and drills have owners and schedules per policy.
+- [ ] IC/authorized role verified closure gates, **not merely that tasks were assigned**.
 
-## Ghi nhớ
+## Takeaways
 
-**Một công việc tiếp theo chỉ thật sự có chủ khi có một người chịu trách nhiệm cuối cùng đã nhận việc, biết kết quả phải đạt, có quyền/nguồn lực để điều phối, có hạn hoặc mốc review, và có đường cảnh báo nếu kế hoạch thất bại.** Người đó không nhất thiết tự làm tất cả; nhiệm vụ của họ là bảo đảm kết quả được hoàn tất hoặc được escalated một cách minh bạch.
+**A follow-up action truly has an owner only when one ultimately accountable person has accepted the work, understands the required outcome, has the authority/resources to coordinate it, has a deadline or review milestone, and has an escalation path if the plan fails.** That person does not have to do everything personally; their duty is ensuring the outcome is completed or transparently escalated.
 
-Trong Incident Command, hãy chuyển những kết luận sau giảm thiểu thành **follow-up register với outcome – DRI – acceptance – due/review – dependency – risk trigger – evidence**. Đừng coi việc gán ticket là nghiệm thu; đừng coi việc có owner là lý do để đóng khi an toàn dữ liệu chưa đạt. Sau closure, tracker, on-call và người chịu trách nhiệm tiếp tục giữ rủi ro trong tầm kiểm soát, xác minh các bản sửa, gỡ workaround an toàn và chuyển các bài học từ postmortem không đổ lỗi thành cải tiến runbook, quan sát và diễn tập có thể kiểm chứng.
+In Incident Command, turn post-mitigation conclusions into a **follow-up register with outcome – DRI – acceptance – due/review – dependency – risk trigger – evidence**. Never treat ticket assignment as acceptance; never treat having an owner as grounds to close when data safety is unmet. Post-closure, trackers, on-call, and accountable owners keep risks under control, verify fixes, remove workarounds safely, and translate blameless postmortem lessons into verifiable improvements to runbooks, observability, and drills.

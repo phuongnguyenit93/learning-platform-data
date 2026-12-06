@@ -1,42 +1,42 @@
-# Build image và gắn phiên bản nguồn hoặc digest
+# Building Images and Tagging with Source Revisions or Digests
 
-## 1. Mục tiêu bài học
+## 1. Lesson Objectives
 
-Trong module **DEVOPS_BACKSTAGE**, Backstage kết hợp **Software Catalog**, metadata sở hữu, **Software Templates** và **TechDocs** để tạo cổng thông tin tự phục vụ cho lập trình viên. Backend plugin kết nối portal với SCM, CI/CD, Kubernetes và registry. Khi một thay đổi được merge, CI cần build container image, gắn thông tin nguồn, đẩy image lên registry và trả về định danh có thể dùng để triển khai cũng như truy vết về commit đã tạo ra nó.
+In the **DEVOPS_BACKSTAGE** module, Backstage combines the **Software Catalog**, ownership metadata, **Software Templates**, and **TechDocs** to build a self-service developer portal. Backend plugins connect the portal to SCM, CI/CD, Kubernetes, and registries. When a change is merged, CI must build the container image, attach source metadata, push the image to a registry, and return an identifier that can be used both for deployment and for tracing back to the commit that produced it.
 
-Một image tag như **latest** hoặc **production** tiện để con người đọc nhưng có thể được di chuyển sang image khác. Git commit SHA cho biết source revision, nhưng không tự xác định image artifact đã build. Image digest xác định nội dung manifest/index trong registry, nhưng không tự cho biết source code, workflow hoặc dependency nào đã tạo ra image đó. Pipeline cần lưu cả source identity và artifact identity, sau đó liên kết chúng bằng metadata/provenance.
+An image tag like **latest** or **production** is convenient for humans to read, but it can be moved to point to another image. A Git commit SHA identifies the source revision, but it does not by itself identify the built image artifact. An image digest identifies the exact manifest/index content in a registry, but it does not by itself tell you which source code, workflow, or dependencies produced that image. Pipelines must record both source identity and artifact identity, and link them via metadata/provenance.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt application version, Git revision, image tag và image digest.
-2. Build Backstage backend image theo quy trình host build hoặc multi-stage build.
-3. Gắn OCI image labels cho source repository, revision, version và build time.
-4. Dùng Docker Buildx/GitHub Actions để build và push image.
-5. Thu thập digest do registry trả về và dùng digest trong deployment.
-6. Hiểu multi-platform image index và platform-specific manifest digest.
-7. Liên kết image với Software Catalog entity và CI/CD pipeline.
-8. Xuất build metadata, SBOM và provenance để hỗ trợ truy vết.
-9. Kiểm tra image sau khi push và xử lý lỗi build/tag/digest.
+1. Distinguish application versions, Git revisions, image tags, and image digests.
+2. Build Backstage backend images using host-build or multi-stage build workflows.
+3. Attach OCI image labels for source repository, revision, version, and build time.
+4. Use Docker Buildx/GitHub Actions to build and push images.
+5. Capture digests returned by the registry and use digests in deployments.
+6. Understand multi-platform image indexes and platform-specific manifest digests.
+7. Link images to Software Catalog entities and CI/CD pipelines.
+8. Emit build metadata, SBOMs, and provenance to support traceability.
+9. Verify images after pushing and troubleshoot build/tag/digest issues.
 
-## 2. Ba định danh cần giữ riêng
+## 2. Three Identifiers to Keep Distinct
 
-Khi build một container image, có ba loại định danh thường xuất hiện:
+When building a container image, three types of identifiers commonly appear:
 
-| Định danh | Ví dụ | Trả lời câu hỏi |
+| Identifier | Example | Question Answered |
 | --- | --- | --- |
-| **Source revision** | Git commit SHA 8a31f... | Source code chính xác nào được dùng? |
-| **Version/tag** | 1.4.0, sha-8a31f..., release-2026.11.30 | Con người hoặc pipeline gọi build/release này bằng tên gì? |
-| **Image digest** | sha256:9d1f... | Nội dung image manifest/index chính xác nào được lưu trong registry? |
+| **Source revision** | Git commit SHA 8a31f... | Which exact source code was used? |
+| **Version/tag** | 1.4.0, sha-8a31f..., release-2026.11.30 | What name do humans or pipelines call this build/release? |
+| **Image digest** | sha256:9d1f... | Which exact image manifest/index content is stored in the registry? |
 
-Các giá trị này bổ sung cho nhau:
+These values complement one another:
 
-- Git SHA định danh source revision.
-- Version/tag tạo tên dễ đọc và áp dụng quy ước release.
-- Digest định danh artifact theo nội dung và là giá trị phù hợp nhất để triển khai bất biến.
+- The Git SHA identifies the source revision.
+- The version/tag provides a human-readable name and enforces release conventions.
+- The digest identifies the artifact by content and is the most suitable value for immutable deployments.
 
-### 2.1. Tag có thể thay đổi
+### 2.1. Tags Are Mutable
 
-Tag là tên tham chiếu trong registry. Ví dụ:
+Tags are reference names in a registry. For example:
 
 ~~~text
 ghcr.io/my-business-shop/payments-api:1.4.0
@@ -44,43 +44,43 @@ ghcr.io/my-business-shop/payments-api:main
 ghcr.io/my-business-shop/payments-api:latest
 ~~~
 
-Registry có thể cho phép một tag được cập nhật để trỏ tới manifest khác. Vì vậy, hai lần pull cùng tag latest ở hai thời điểm khác nhau có thể nhận hai image khác nhau.
+A registry may allow a tag to be updated to point to a different manifest. Thus, two pulls of the same `latest` tag at different times may retrieve two different images.
 
-Tag theo commit giúp tìm image được build từ revision tương ứng:
+Tagging by commit helps locate the image built from the corresponding revision:
 
 ~~~text
 ghcr.io/my-business-shop/payments-api:sha-8a31f9c
 ~~~
 
-Tuy nhiên, tag sha-... vẫn là tag. Nếu registry cho phép ghi đè tag, nó không tự trở thành immutable. Hãy cấu hình tag immutability/retention policy ở registry nếu nền tảng hỗ trợ, và lưu digest do registry trả về.
+However, a `sha-...` tag is still a tag. If the registry allows overwriting tags, it does not automatically become immutable. Configure tag immutability/retention policies at the registry if supported by your platform, and record the digest returned by the registry.
 
-### 2.2. Digest định danh artifact
+### 2.2. Digests Identify Artifacts
 
-Image reference theo digest có dạng:
+A digest-based image reference has the form:
 
 ~~~text
 ghcr.io/my-business-shop/payments-api@sha256:9d1f4a...
 ~~~
 
-Digest là checksum mật mã của manifest hoặc image index. Khi nội dung manifest thay đổi, digest cũng thay đổi. Triển khai theo digest giúp cluster lấy đúng artifact đã được pipeline kiểm tra, kể cả khi tag dễ đọc bị di chuyển sau đó.
+A digest is a cryptographic checksum of the manifest or image index. When manifest content changes, the digest also changes. Deploying by digest ensures clusters pull the exact artifact verified by the pipeline, even if human-readable tags are moved later.
 
-Digest không thay thế kiểm tra chữ ký/provenance. Nó xác định nội dung; hệ thống deploy vẫn cần xác minh registry, nguồn phát hành và policy tin cậy trước khi triển khai.
+A digest does not replace signature/provenance verification. It identifies content; the deployment system must still verify the registry, release origin, and trust policies before deploying.
 
-### 2.3. Version không nhất thiết bằng Git SHA
+### 2.3. Version Does Not Necessarily Equal Git SHA
 
-Một release có thể có version 1.4.0, được build từ commit 8a31f.... Nhiều commit có thể được build trước khi phát hành một version, và một commit có thể được build lại với cấu hình hoặc dependency khác.
+A release may carry version `1.4.0`, built from commit `8a31f...`. Multiple commits may be built before a version is released, and a single commit may be rebuilt with different configuration or dependencies.
 
-Hãy lưu tối thiểu:
+Store at minimum:
 
-- **version:** version ứng dụng/release theo quy ước nhóm.
-- **revision:** Git commit SHA chính xác.
-- **digest:** digest của image đã push.
-- **build ID:** định danh run của CI.
-- **source:** URL repository.
+- **version:** application/release version per team convention.
+- **revision:** exact Git commit SHA.
+- **digest:** digest of the pushed image.
+- **build ID:** CI run identifier.
+- **source:** repository URL.
 
-## 3. Quy trình build image cho Backstage
+## 3. Image Build Workflow for Backstage
 
-Backstage là ứng dụng được tổ chức tùy biến theo workspace, không phải một image đóng gói sẵn dùng chung cho mọi tổ chức. Pipeline build image từ source repository của Backstage app, bao gồm frontend, backend và các plugin nội bộ.
+Backstage is an application customized per organization via its workspace, rather than a generic pre-packaged image shared across organizations. The pipeline builds the image from the Backstage app's source repository, including frontend, backend, and internal plugins.
 
 ~~~mermaid
 flowchart TD
@@ -97,11 +97,11 @@ flowchart TD
   K --> L["Verify running workload"]
 ~~~
 
-Các bước trước build bảo đảm artifact chỉ được tạo từ source đã kiểm tra. Bước sau push ghi lại digest và gắn nó với source revision. Deployment dùng cùng digest để tránh tag bị thay đổi giữa build và rollout.
+Pre-build steps ensure artifacts are only produced from verified source. Post-push steps record the digest and link it to the source revision. Deployment uses that same digest to prevent tags from shifting between build and rollout.
 
-## 4. Chuẩn bị Backstage workspace trước khi build
+## 4. Preparing the Backstage Workspace Before Building
 
-CI của Backstage thường kiểm tra lint, type, test, config schema và Docker build. Các lệnh dưới đây là ví dụ cho workspace được tạo bằng @backstage/create-app; điều chỉnh script theo package manager và cấu trúc repository thực tế.
+Backstage CI typically validates lint, types, tests, config schemas, and the Docker build. The commands below illustrate a workspace created with `@backstage/create-app`; adjust scripts to match your package manager and actual repository layout.
 
 ~~~sh
 yarn install --immutable
@@ -114,57 +114,57 @@ yarn backstage-cli config:check --lax --strict \
   --config app-config.production.yaml
 ~~~
 
-Tùy chọn --lax cho phép biến môi trường chưa có trong CI được giữ unresolved; --strict vẫn kiểm tra cấu trúc theo config schema. Không cần đưa secret production vào CI chỉ để validate schema.
+The `--lax` option allows environment variables unavailable in CI to remain unresolved; `--strict` still validates structure against config schemas. There is no need to put production secrets into CI solely to validate schemas.
 
-Backstage có thể build image sau khi backend bundle đã được tạo:
+Backstage can build the image once the backend bundle has been generated:
 
 ~~~sh
 docker build . -f packages/backend/Dockerfile \
   --tag ghcr.io/my-business-shop/devops-backstage:local
 ~~~
 
-Build context là repository root để Dockerfile truy cập yarn.lock, root package.json, Yarn configuration, backend bundle và các file cần thiết. Dockerfile nằm tại packages/backend/Dockerfile.
+The build context is the repository root so the Dockerfile can access `yarn.lock`, the root `package.json`, Yarn configuration, the backend bundle, and required files. The Dockerfile resides at `packages/backend/Dockerfile`.
 
-### 4.1. Host build và multi-stage build
+### 4.1. Host Build vs. Multi-Stage Build
 
-| Cách build | Cách hoạt động | Khi phù hợp |
+| Build Approach | How It Works | When Appropriate |
 | --- | --- | --- |
-| Host build | CI runner cài dependency, chạy TypeScript/build backend; Docker chủ yếu đóng gói bundle | Thường nhanh hơn, cache dependency hiệu quả |
-| Multi-stage build | Docker thực hiện cài dependency, build và đóng gói trong các stage | Khi muốn build hoàn toàn trong container hoặc môi trường CI yêu cầu |
+| Host build | CI runner installs dependencies, runs TypeScript/backend build; Docker mainly packages the bundle | Usually faster, caches dependencies efficiently |
+| Multi-stage build | Docker performs dependency installation, building, and packaging across stages | When fully containerized builds are desired or required by the CI environment |
 
-Với host build, dùng cùng Node.js version giữa runner và Docker base image. Khác version có thể gây lỗi native module khi chạy image. Kiểm tra .dockerignore để loại .git, node_modules, cache và file local; không đưa app-config.local.yaml hoặc secret vào build context.
+With host builds, use the same Node.js version between the runner and the Docker base image. Differing versions can cause native module failures when running the image. Check `.dockerignore` to exclude `.git`, `node_modules`, caches, and local files; never include `app-config.local.yaml` or secrets in the build context.
 
-### 4.2. Những gì không nên bake vào image
+### 4.2. What Should Not Be Baked Into the Image
 
-Image nên chứa application code và production dependencies. Các giá trị theo môi trường được inject khi chạy:
+The image should contain application code and production dependencies. Environment-specific values are injected at runtime:
 
-- Database password/connection secret.
-- SCM token, OAuth client secret và webhook secret.
-- Cloud credential hoặc kubeconfig.
-- Environment-specific endpoint và hostname.
-- Signing private key.
+- Database passwords/connection secrets.
+- SCM tokens, OAuth client secrets, and webhook secrets.
+- Cloud credentials or kubeconfig.
+- Environment-specific endpoints and hostnames.
+- Signing private keys.
 
-Không truyền secret bằng Docker ARG hoặc ENV nếu giá trị có thể xuất hiện trong image metadata/history. Dùng BuildKit secret mount cho secret thật sự cần trong bước build, và ưu tiên runtime secret manager cho credential của ứng dụng.
+Do not pass secrets via Docker `ARG` or `ENV` if values could appear in image metadata/history. Use BuildKit secret mounts for secrets genuinely required during build steps, and prefer a runtime secret manager for application credentials.
 
-## 5. Gắn source metadata bằng OCI image labels
+## 5. Attaching Source Metadata with OCI Image Labels
 
-Open Container Initiative (OCI) định nghĩa bộ key metadata chuẩn có prefix org.opencontainers.image. Các key hữu ích:
+The Open Container Initiative (OCI) defines a standard set of metadata keys prefixed with `org.opencontainers.image`. Useful keys include:
 
-| OCI key | Ý nghĩa | Ví dụ |
+| OCI Key | Meaning | Example |
 | --- | --- | --- |
-| org.opencontainers.image.source | URL source repository | https://github.com/my-business-shop/devops-backstage |
+| org.opencontainers.image.source | Source repository URL | https://github.com/my-business-shop/devops-backstage |
 | org.opencontainers.image.revision | Source control revision | 8a31f9c... |
-| org.opencontainers.image.version | Version của phần mềm được đóng gói | 1.4.0 |
-| org.opencontainers.image.created | Thời điểm build theo RFC 3339 | 2026-11-30T12:30:00Z |
-| org.opencontainers.image.vendor | Tổ chức phát hành | My Business Shop |
-| org.opencontainers.image.title | Tên image/phần mềm | DEVOPS_BACKSTAGE |
-| org.opencontainers.image.description | Mô tả phần mềm | Internal developer portal |
+| org.opencontainers.image.version | Packaged software version | 1.4.0 |
+| org.opencontainers.image.created | Build timestamp in RFC 3339 | 2026-11-30T12:30:00Z |
+| org.opencontainers.image.vendor | Publishing organization | My Business Shop |
+| org.opencontainers.image.title | Image/software name | DEVOPS_BACKSTAGE |
+| org.opencontainers.image.description | Software description | Internal developer portal |
 
-Các key này giúp registry, scanner và công cụ quản lý image nhận diện nguồn và phiên bản. org.opencontainers.image.revision là source revision, không phải image digest.
+These keys help registries, scanners, and image management tools identify the source and version. `org.opencontainers.image.revision` is the source revision, not the image digest.
 
-### 5.1. Gắn labels trong Dockerfile
+### 5.1. Attaching Labels in the Dockerfile
 
-Có thể khai báo build arguments và dùng chúng trong LABEL:
+You can declare build arguments and reference them in `LABEL`:
 
 ~~~dockerfile
 ARG SOURCE_URL
@@ -180,7 +180,7 @@ LABEL org.opencontainers.image.source=$SOURCE_URL \
       org.opencontainers.image.title="DEVOPS_BACKSTAGE"
 ~~~
 
-Đặt các lệnh này trong stage tạo final image để labels nằm trên image được push. Không đặt nhầm vào build stage trung gian rồi giả định metadata tự truyền sang final stage.
+Place these instructions in the stage producing the final image so the labels reside on the pushed image. Do not mistakenly place them in an intermediate build stage assuming metadata automatically propagates to the final stage.
 
 ~~~sh
 docker buildx build . \
@@ -193,43 +193,43 @@ docker buildx build . \
   --push
 ~~~
 
-Trong pipeline, lấy revision từ commit đang checkout, version từ tag/release metadata và build date từ CI. Không nhập thủ công các giá trị này cho mỗi build.
+In pipelines, pull the revision from the checked-out commit, version from tag/release metadata, and build date from CI. Do not enter these values manually for each build.
 
-### 5.2. Labels và manifest annotations
+### 5.2. Labels vs. Manifest Annotations
 
-Docker LABEL lưu metadata trong image config. Buildx cũng hỗ trợ annotations để gắn annotation vào OCI manifest, image index hoặc descriptor theo target được chọn. Hai cơ chế có mục đích liên quan nhưng không đồng nhất:
+Docker `LABEL` stores metadata in the image config. Buildx also supports annotations to attach annotations to OCI manifests, image indexes, or descriptors per selected target. Both mechanisms have related purposes but are not identical:
 
-- Image labels thường được đọc qua image config/inspection tools.
-- Manifest/index annotations nằm trong OCI descriptor/manifest và có thể được registry/tooling sử dụng ở tầng distribution.
+- Image labels are typically read via image config/inspection tools.
+- Manifest/index annotations reside in the OCI descriptor/manifest and can be consumed by registries/tooling at the distribution layer.
 
-Nếu cần metadata theo OCI distribution, hãy kiểm tra annotation target và registry support của Buildx. Không giả định mọi tool đọc labels cũng sẽ đọc manifest annotations hoặc ngược lại.
+If OCI distribution metadata is required, check Buildx annotation targets and registry support. Do not assume every tool that reads labels will also read manifest annotations, or vice versa.
 
-## 6. Tag strategy và quy tắc bất biến
+## 6. Tagging Strategy and Immutability Rules
 
-Một pipeline thường phát hành nhiều tag cho cùng image digest:
+A pipeline often publishes multiple tags for the same image digest:
 
-| Tag | Ý nghĩa | Quy tắc đề xuất |
+| Tag | Meaning | Recommended Rule |
 | --- | --- | --- |
-| sha-<git-sha> | Build từ source revision | Không ghi đè; bật immutability nếu registry hỗ trợ |
-| 1.4.0 | Release version | Chỉ tạo khi phát hành version; không tái sử dụng |
-| main | Build mới nhất của nhánh chính | Có thể di chuyển |
-| latest | Alias cho image mới nhất theo policy | Không dùng làm định danh production |
-| pr-123 | Build phục vụ review | Có retention/cleanup riêng |
+| sha-<git-sha> | Built from source revision | Do not overwrite; enable immutability if registry supports it |
+| 1.4.0 | Release version | Create only when releasing a version; never reuse |
+| main | Latest build on main branch | Movable |
+| latest | Policy-defined alias for latest image | Do not use as a production identifier |
+| pr-123 | Build for review | Dedicated retention/cleanup |
 
-Một commit có thể tạo nhiều image khác nhau nếu base image, dependency, build args, platform hoặc toolchain thay đổi. Do đó tag sha-<git-sha> chỉ có ý nghĩa trace source; digest mới xác định artifact cuối cùng.
+One commit can produce different images if the base image, dependencies, build args, platforms, or toolchain change. Thus, a `sha-<git-sha>` tag only traces source; the digest identifies the final artifact.
 
-### 6.1. Đề xuất quy tắc tag
+### 6.1. Recommended Tagging Rules
 
-- Pull request: tag tạm pr-<number>-<run-id> nếu cần push image cho test environment.
-- Push lên main: tag sha-<short-sha> và alias main.
-- Release tag: tag version như 1.4.0, đồng thời giữ tag theo full SHA.
-- Production deploy: luôn ghi và triển khai image@sha256:....
+- Pull request: temporary tag `pr-<number>-<run-id>` if pushing an image to a test environment is required.
+- Push to `main`: tag `sha-<short-sha>` and alias `main`.
+- Release tag: version tag such as `1.4.0`, while keeping a full-SHA tag.
+- Production deploy: always record and deploy `image@sha256:...`.
 
-Nếu registry hỗ trợ immutable tags, bật cho tag version và tag commit. Tag main/latest là alias di chuyển nên không áp immutable policy cho các tag này.
+If the registry supports immutable tags, enable it for version tags and commit tags. `main`/`latest` tags are moving aliases and should not have immutable policies enforced on them.
 
-## 7. Build và push bằng Docker Buildx
+## 7. Building and Pushing with Docker Buildx
 
-Buildx cung cấp build metadata, digest và hỗ trợ provenance/SBOM attestation. Với image được push lên registry, lấy digest từ kết quả build thay vì tự tính digest hoặc suy ra từ tag.
+Buildx provides build metadata, digests, and provenance/SBOM attestation support. For images pushed to a registry, retrieve the digest from the build output instead of computing it manually or inferring it from tags.
 
 ~~~sh
 docker buildx build . \
@@ -245,25 +245,25 @@ docker buildx build . \
   --push
 ~~~
 
-Sau khi build, file metadata có trường containerimage.digest cùng descriptor metadata. Dùng giá trị này để tạo image reference:
+After building, the metadata file contains `containerimage.digest` along with descriptor metadata. Use this value to construct the image reference:
 
 ~~~text
 ghcr.io/my-business-shop/devops-backstage@sha256:<digest>
 ~~~
 
-Không dùng containerimage.config.digest thay cho image manifest/index digest trong deployment reference. Registry image reference theo digest cần digest của manifest hoặc image index được push.
+Do not use `containerimage.config.digest` in place of the image manifest/index digest in deployment references. Digest-based registry image references require the digest of the pushed manifest or image index.
 
-### 7.1. Multi-platform image
+### 7.1. Multi-Platform Images
 
-Nếu build cho linux/amd64 và linux/arm64, registry thường lưu một image index (manifest list) tham chiếu tới manifest của từng platform. Digest được trả về cho index có thể khác digest của từng platform manifest.
+When building for `linux/amd64` and `linux/arm64`, registries usually store an image index (manifest list) referencing each platform's manifest. The digest returned for the index may differ from the digest of each platform-specific manifest.
 
-Đối với deployment đa kiến trúc, ghi lại digest của index đã push. Runtime chọn manifest phù hợp với platform node. Khi điều tra một node cụ thể, có thể cần xem thêm platform-specific digest.
+For multi-architecture deployments, record the digest of the pushed index. The runtime selects the manifest matching the node's platform. When investigating a specific node, you may also need to inspect the platform-specific digest.
 
-Không tự ghép digest của từng architecture thành một digest chung; dùng descriptor/index do Buildx và registry cung cấp.
+Do not manually combine per-architecture digests into one digest; use the descriptor/index provided by Buildx and the registry.
 
-## 8. GitHub Actions: build, push và lưu digest
+## 8. GitHub Actions: Building, Pushing, and Recording the Digest
 
-Ví dụ workflow sau minh họa luồng push image lên GitHub Container Registry (GHCR). Các action version hiển thị để dễ đọc; production nên pin action theo full commit SHA đã được review, đồng thời cập nhật có kiểm soát.
+The sample workflow below illustrates pushing an image to GitHub Container Registry (GHCR). Action versions are shown for readability; production should pin actions by reviewed full commit SHA with controlled updates.
 
 ~~~yaml
 name: Build Backstage image
@@ -342,13 +342,13 @@ jobs:
           echo "Published ${IMAGE_REF}"
 ~~~
 
-Workflow trên là mẫu cho nhánh/tag được phép phát hành. Với pull request, thường chạy lint/type/test/config và build image không push; không cấp quyền packages: write hoặc credential deploy cho workflow từ fork. Nếu cần kiểm tra image PR, dùng registry và quyền tạm phù hợp.
+The workflow above is a template for branches/tags authorized to release. For pull requests, normally run lint/type/test/config and build the image without pushing; never grant `packages: write` or deploy credentials to workflows triggered from forks. If PR image testing is needed, use a temporary registry and appropriately scoped permissions.
 
-Trong ví dụ, ref_name được dùng làm version label để minh họa cách lấy metadata từ event. Với nhánh main, giá trị này là tên nhánh chứ không phải SemVer. Nếu tổ chức yêu cầu version ứng dụng theo SemVer, hãy lấy version từ release tag hoặc metadata của package, truyền giá trị đó vào OCI version label và vẫn lưu Git SHA riêng.
+In the example, `ref_name` is used as the version label to illustrate reading metadata from the event. On `main`, this value is the branch name rather than SemVer. If your organization requires SemVer application versions, obtain the version from the release tag or package metadata, pass that value into the OCI version label, and still record the Git SHA separately.
 
-### 8.1. Truyền digest sang deployment job
+### 8.1. Passing the Digest to the Deployment Job
 
-Deployment job nên nhận output image_ref từ build job:
+The deployment job should consume the `image_ref` output from the build job:
 
 ~~~yaml
   deploy:
@@ -367,15 +367,15 @@ Deployment job nên nhận output image_ref từ build job:
           # Apply deployment using the approved deployment mechanism.
 ~~~
 
-Trong pipeline thật, bước deploy cần dùng công cụ triển khai đã được tổ chức phê duyệt. Không chỉ in digest ra log rồi để manifest production tiếp tục tham chiếu tag mutable.
+In a real pipeline, the deploy step must use an organization-approved deployment mechanism. Do not merely print the digest to logs while production manifests continue referencing a mutable tag.
 
-### 8.2. Lưu ý về Git context
+### 8.2. Note on Git Context
 
-docker/build-push-action mặc định có thể build từ Git context của event. Khi đó thay đổi file được tạo trong các step trước build không tự động xuất hiện trong build context. Nếu workflow cần build từ workspace đã checkout và có file được sinh ra trước đó, đặt context: . sau bước checkout.
+By default, `docker/build-push-action` may build from the event's Git context. When that happens, file modifications generated in steps prior to the build do not automatically appear in the build context. If the workflow needs to build from the checked-out workspace with previously generated files, specify `context: .` after the checkout step.
 
-## 9. Lưu build metadata và release record
+## 9. Storing Build Metadata and Release Records
 
-Sau khi image được push, pipeline nên lưu một record có thể được tra cứu từ deployment, Backstage hoặc hệ thống release:
+After the image is pushed, the pipeline should store a record queryable from deployments, Backstage, or a release system:
 
 ~~~json
 {
@@ -393,11 +393,11 @@ Sau khi image được push, pipeline nên lưu một record có thể được 
 }
 ~~~
 
-Đây là schema ví dụ của release record nội bộ, không phải schema bắt buộc của Backstage. Có thể lưu dưới dạng build artifact, release asset, deployment record hoặc trong plugin backend chuyên trách.
+This is an example internal release record schema, not a mandatory Backstage schema. It can be stored as a build artifact, release asset, deployment record, or inside a dedicated backend plugin.
 
-### 9.1. Liên kết với Software Catalog
+### 9.1. Linking with Software Catalog
 
-Backstage Catalog entity mô tả component và quan hệ sở hữu. Annotation có thể liên kết entity với SCM hoặc pipeline mà plugin tương ứng hiểu.
+A Backstage Catalog entity describes a component and its ownership relations. Annotations can link the entity to SCM or pipelines understood by corresponding plugins.
 
 ~~~yaml
 apiVersion: backstage.io/v1alpha1
@@ -416,22 +416,22 @@ spec:
   system: developer-platform
 ~~~
 
-github.com/project-slug và circleci.com/project-slug là annotation được Backstage/plugin hỗ trợ theo integration tương ứng. delivery.my-business-shop.io/image là custom annotation minh họa; cần plugin hoặc processor nội bộ đọc nó mới có hành vi cụ thể.
+`github.com/project-slug` and `circleci.com/project-slug` are annotations supported by Backstage/plugins for their respective integrations. `delivery.my-business-shop.io/image` is an illustrative custom annotation; an internal plugin or processor must read it for specific behavior to occur.
 
-Catalog descriptor phù hợp để lưu liên kết ổn định như repository, pipeline, registry image name hoặc dashboard. Không nên cập nhật file catalog-info.yaml bằng một commit mới sau mỗi build chỉ để ghi digest mới nhất. Digest thay đổi theo từng artifact; hãy lưu per-build digest trong release/deployment record và hiển thị qua CI/CD/deployment plugin. Nếu tổ chức muốn Catalog có pointer tới deployment hiện tại, hãy cập nhật tự động qua entity provider/processor hoặc API có kiểm soát, đồng thời giữ lịch sử release ở nơi phù hợp.
+Catalog descriptors are suited for storing stable links such as repositories, pipelines, registry image names, or dashboards. Do not update `catalog-info.yaml` with a new commit after every build just to record the latest digest. Digests change with every artifact; store per-build digests in release/deployment records and surface them via a CI/CD/deployment plugin. If your organization wants the Catalog to hold a pointer to the current deployment, update it automatically via a controlled entity provider/processor or API while keeping release history in an appropriate store.
 
-### 9.2. Không nhầm Catalog annotation với image metadata
+### 9.2. Do Not Confuse Catalog Annotations with Image Metadata
 
-Có hai lớp metadata:
+There are two metadata layers:
 
-- **OCI image labels/annotations:** đi cùng image trong registry, dùng để nhận diện source/version của artifact.
-- **Backstage Catalog annotations:** metadata trên entity, dùng để liên kết component với hệ thống bên ngoài.
+- **OCI image labels/annotations:** travel with the image in the registry, used to identify the source/version of the artifact.
+- **Backstage Catalog annotations:** metadata on the entity, used to link the component with external systems.
 
-Hai lớp có thể mang cùng repository URL hoặc version, nhưng không tự đồng bộ với nhau. Pipeline hoặc integration service cần ghi nhận và đối chiếu chúng.
+Both layers may carry the same repository URL or version, but they do not automatically synchronize with each other. Pipelines or integration services must record and reconcile them.
 
-## 10. Xác minh image sau khi push
+## 10. Verifying the Image After Pushing
 
-Sau push, xác minh registry trả đúng digest và metadata:
+After pushing, verify the registry returns the expected digest and metadata:
 
 ~~~sh
 docker buildx imagetools inspect \
@@ -442,35 +442,35 @@ docker image inspect \
   --format '{{json .Config.Labels}}'
 ~~~
 
-Kiểm tra:
+Verify:
 
-1. Registry reference đúng repository và digest.
-2. org.opencontainers.image.revision bằng commit SHA được checkout.
-3. org.opencontainers.image.source trỏ đúng repository.
-4. org.opencontainers.image.version khớp release version hoặc build convention.
-5. Image index có đúng platform cần triển khai.
-6. Provenance/SBOM attestation đã được tạo và gắn với digest mong đợi nếu pipeline yêu cầu.
-7. Image có thể pull bằng danh tính runtime của cluster.
-8. Container khởi động, health check đạt và Backstage kết nối được database/auth provider.
+1. The registry reference points to the right repository and digest.
+2. `org.opencontainers.image.revision` equals the checked-out commit SHA.
+3. `org.opencontainers.image.source` points to the right repository.
+4. `org.opencontainers.image.version` matches the release version or build convention.
+5. The image index contains the required deployment platforms.
+6. Provenance/SBOM attestations were generated and attached to the expected digest if required by the pipeline.
+7. The image can be pulled using the cluster's runtime identity.
+8. The container boots, health checks pass, and Backstage connects to the database/auth provider.
 
-Không chỉ kiểm tra tag tồn tại. Một tag có thể đã trỏ sang digest khác sau lần build.
+Do not merely check that a tag exists. A tag could already point to a different digest from a later build.
 
-## 11. Provenance, SBOM và chữ ký
+## 11. Provenance, SBOM, and Signing
 
-Digest xác định artifact nhưng không giải thích cách artifact được tạo ra. Với production release, nên liên kết digest với bằng chứng build:
+A digest identifies an artifact, but does not explain how it was produced. For production releases, link the digest to build evidence:
 
-- **Provenance:** source revision, builder/workflow, build parameters và quan hệ giữa source với artifact.
-- **SBOM:** danh sách package/dependency được đóng gói trong image.
-- **Signature:** chứng minh image/attestation được ký bởi identity hoặc key được tin cậy.
-- **Policy verification:** kiểm tra chữ ký, builder identity, source repository, branch/workflow và yêu cầu bảo mật trước deploy.
+- **Provenance:** source revision, builder/workflow, build parameters, and relationship between source and artifact.
+- **SBOM:** list of packages/dependencies packaged inside the image.
+- **Signature:** cryptographic proof that the image/attestation was signed by a trusted identity or key.
+- **Policy verification:** validating signatures, builder identity, source repository, branch/workflow, and security rules prior to deployment.
 
-Docker Buildx và docker/build-push-action hỗ trợ tạo provenance và SBOM attestations. Bật provenance: true và sbom: true là bước tạo bằng chứng; deployment pipeline vẫn phải verify attestation theo trust policy.
+Docker Buildx and `docker/build-push-action` support generating provenance and SBOM attestations. Setting `provenance: true` and `sbom: true` generates the evidence; the deployment pipeline must still verify attestations against your trust policy.
 
-Không coi label org.opencontainers.image.revision là provenance hoàn chỉnh. Label do build process ghi; nó không tự chứng minh builder đã lấy source từ commit đó hoặc pipeline được tin cậy. Dùng attestation được ký và xác minh khi cần bằng chứng chuỗi cung ứng.
+Do not treat the `org.opencontainers.image.revision` label as complete provenance. Labels are written by the build process; they do not independently prove the builder fetched source from that commit or that the pipeline was trusted. Use signed and verified attestations when supply-chain proof is required.
 
-## 12. Triển khai image bằng digest
+## 12. Deploying Images by Digest
 
-Kubernetes Deployment nên dùng image reference đầy đủ theo digest:
+Kubernetes Deployments should use the full digest-based image reference:
 
 ~~~yaml
 apiVersion: apps/v1
@@ -495,9 +495,9 @@ spec:
               containerPort: 7007
 ~~~
 
-Digest trong ví dụ là placeholder; production phải được lấy từ output thật của build job. Không copy digest minh họa vào manifest.
+The digest in this example is a placeholder; production must pull it from the actual output of the build job. Never copy example digests into manifests.
 
-Nếu dùng Helm, đặt repository và digest thành hai values riêng:
+When using Helm, keep `repository` and `digest` as two separate values:
 
 ~~~yaml
 image:
@@ -511,101 +511,101 @@ Template:
 image: "{{ .Values.image.repository }}@{{ .Values.image.digest }}"
 ~~~
 
-Không nối đồng thời tag và digest theo dạng :tag@sha256:... trừ khi công cụ yêu cầu giữ tag để hiển thị; digest vẫn là phần xác định nội dung được pull.
+Do not combine tag and digest in the `:tag@sha256:...` format unless a tool specifically requires retaining the tag for display; the digest remains the authoritative part determining what content is pulled.
 
-### 12.1. Ghi nhận image đang chạy
+### 12.1. Recording the Running Image
 
-Sau rollout, đối chiếu image reference mong muốn với image được Kubernetes runtime báo cáo:
+After rollout, compare the desired image reference against the image reported by the Kubernetes runtime:
 
 ~~~sh
 kubectl get pods -l app=devops-backstage \
   -o jsonpath='{range .items[*]}{.metadata.name}{": "}{.status.containerStatuses[0].imageID}{"\n"}{end}'
 ~~~
 
-imageID thường chứa digest đã pull, nhưng format có thể khác theo container runtime. Dùng dữ liệu này để xác minh Pod đang chạy artifact mong đợi, không chỉ kiểm tra Deployment spec.
+`imageID` usually contains the pulled digest, though formatting varies across container runtimes. Use this data to confirm Pods are running the expected artifact rather than only checking the Deployment spec.
 
-## 13. Các lỗi thường gặp
+## 13. Common Errors
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| Docker build không tìm thấy yarn.lock | Build context là packages/backend thay vì repository root | Chạy build từ root với -f packages/backend/Dockerfile |
-| Native module lỗi khi container start | Node version host build khác Node base image | Đồng bộ Node version |
-| Image build được local nhưng thiếu plugin nội bộ | Dockerfile không copy package/plugin hoặc backend bundle chưa được build | Kiểm tra yarn build:all, bundle và Dockerfile context |
-| Labels rỗng | Build args không được truyền hoặc LABEL nằm ở stage không phải final | Kiểm tra args và final stage |
-| Tag tồn tại nhưng digest thay đổi | Tag mutable bị push lại | Dùng digest đã ghi nhận và bật immutable tag policy |
-| Buildx không trả digest | Build chưa push, output không phải registry hoặc action output chưa được capture | Kiểm tra push: true và build metadata |
-| Multi-platform pull lỗi | Thiếu platform manifest hoặc registry/index không đúng | Inspect image index và platforms |
-| Deployment chạy image cũ | Manifest vẫn dùng tag cache hoặc digest chưa cập nhật | Kiểm tra rendered manifest và Pod imageID |
-| Provenance/SBOM không xuất hiện | Attestation chưa bật hoặc registry/tool không hỗ trợ | Kiểm tra Buildx flags, registry và attestation referrer |
-| Backstage Catalog không hiện build status | Thiếu CI annotation/plugin hoặc entity chưa liên kết pipeline | Kiểm tra annotation, plugin integration và quyền API |
-| Catalog hiển thị digest cũ | Metadata deployment không được cập nhật | Đọc release record/deployment plugin hoặc cập nhật entity provider |
-| Workflow không thấy file được generate trước build | Buildx đang dùng Git context mặc định | Dùng checkout và context: . |
-| Registry từ chối push | Thiếu permission/package visibility hoặc login sai | Kiểm tra token scope và registry auth |
+| Docker build cannot find yarn.lock | Build context is packages/backend instead of repository root | Run build from root with -f packages/backend/Dockerfile |
+| Native module fails when container starts | Host build Node version differs from base image Node version | Synchronize Node versions |
+| Image builds locally but lacks internal plugin | Dockerfile skips copying package/plugin or backend bundle wasn't built | Check yarn build:all, bundle, and Dockerfile context |
+| Labels are empty | Build args not passed or LABEL placed in non-final stage | Check args and final stage |
+| Tag exists but digest changed | Mutable tag was re-pushed | Use recorded digest and enable immutable tag policy |
+| Buildx returns no digest | Build was not pushed, output isn't a registry, or action output wasn't captured | Verify push: true and build metadata |
+| Multi-platform pull fails | Missing platform manifest or invalid registry/index | Inspect image index and platforms |
+| Deployment runs old image | Manifest still uses cached tag or digest wasn't updated | Check rendered manifest and Pod imageID |
+| Provenance/SBOM missing | Attestations not enabled or unsupported by registry/tool | Check Buildx flags, registry, and attestation referrers |
+| Backstage Catalog shows no build status | Missing CI annotation/plugin or entity unlinked from pipeline | Check annotations, plugin integrations, and API permissions |
+| Catalog displays stale digest | Deployment metadata not updated | Read release records/deployment plugin or update entity provider |
+| Workflow misses files generated before build | Buildx using default Git context | Use checkout and context: . |
+| Registry rejects push | Missing permissions/package visibility or bad login | Check token scopes and registry auth |
 
-### Quy trình chẩn đoán
+### Diagnostic Procedure
 
-1. Ghi lại commit SHA, workflow run ID và tag dự kiến.
-2. Kiểm tra build logs và Docker build context.
-3. Kiểm tra labels/annotations trong image config và manifest.
-4. Xác nhận registry đã nhận image.
-5. Lấy digest từ output Buildx/action hoặc registry.
-6. Inspect image theo digest và kiểm tra platform.
-7. Đối chiếu provenance/SBOM nếu release policy yêu cầu.
-8. Xác nhận release record chứa source revision và digest tương ứng.
-9. Kiểm tra Deployment spec và Pod imageID.
-10. Chỉ rollback/roll forward sau khi xác định đúng digest đang chạy và digest mục tiêu.
+1. Record the commit SHA, workflow run ID, and expected tag.
+2. Inspect build logs and Docker build context.
+3. Inspect labels/annotations in the image config and manifest.
+4. Confirm the registry received the image.
+5. Extract the digest from Buildx/action output or the registry.
+6. Inspect the image by digest and verify platforms.
+7. Cross-check provenance/SBOM if required by release policy.
+8. Confirm the release record contains the matching source revision and digest.
+9. Inspect the Deployment spec and Pod `imageID`.
+10. Roll back or roll forward only after verifying both the currently running digest and the target digest.
 
-## 14. Bài tập thực hành
+## 14. Hands-On Exercise
 
-**Tình huống:** DEVOPS_BACKSTAGE có repository Backstage monorepo. Mỗi lần merge vào main, pipeline cần build backend image và publish lên GHCR. Hiện tại Deployment dùng tag latest, Catalog entity có link tới GitHub repository nhưng không thể xác định Pod đang chạy commit nào.
+**Scenario:** DEVOPS_BACKSTAGE has a Backstage monorepo repository. On every merge to `main`, the pipeline must build the backend image and publish it to GHCR. Currently, the Deployment uses the `latest` tag, and the Catalog entity links to the GitHub repository, making it impossible to determine which commit a running Pod is executing.
 
-**Yêu cầu:**
+**Requirements:**
 
-1. Hoàn thiện CI checks: lint, typecheck, test, config validation và yarn build:all.
-2. Build image bằng Dockerfile tại packages/backend/Dockerfile với build context ở repository root.
-3. Gắn OCI labels source, revision, version, created.
-4. Push tag sha-<full-git-sha> lên registry.
-5. Bật registry tag immutability nếu có thể.
-6. Bật Buildx provenance và SBOM attestation.
-7. Capture output digest và tạo image reference repository@sha256:digest.
-8. Lưu release record gồm component, source URL, Git SHA, version, digest, build ID và platform.
-9. Liên kết Catalog entity với repository và CI/CD provider bằng annotation phù hợp.
-10. Dùng release/deployment record để hiển thị digest theo từng lần build.
-11. Thay Kubernetes Deployment từ latest sang image reference theo digest.
-12. Sau rollout, xác minh Pod imageID khớp digest mong đợi.
-13. Thử push lại một tag mutable để quan sát digest thay đổi, rồi xác nhận deployment theo digest vẫn trỏ artifact cũ.
-14. Viết runbook truy vết từ Pod → digest → release record → Git commit → workflow run.
+1. Complete CI checks: lint, typecheck, tests, config validation, and `yarn build:all`.
+2. Build the image using the Dockerfile at `packages/backend/Dockerfile` with the repository root as build context.
+3. Attach OCI labels for `source`, `revision`, `version`, and `created`.
+4. Push the `sha-<full-git-sha>` tag to the registry.
+5. Enable registry tag immutability if available.
+6. Enable Buildx provenance and SBOM attestations.
+7. Capture the output digest and form the `repository@sha256:digest` image reference.
+8. Save a release record containing component, source URL, Git SHA, version, digest, build ID, and platforms.
+9. Link the Catalog entity to the repository and CI/CD provider using appropriate annotations.
+10. Use the release/deployment record to display per-build digests.
+11. Update the Kubernetes Deployment from `latest` to a digest-based image reference.
+12. After rollout, verify Pod `imageID` matches the expected digest.
+13. Test re-pushing a mutable tag to observe the digest change, then confirm the digest-pinned deployment still points to the prior artifact.
+14. Write a traceability runbook tracing Pod → digest → release record → Git commit → workflow run.
 
-**Tiêu chí hoàn thành:** Mỗi image production có source revision và digest; pipeline không triển khai tag mutable; Catalog có liên kết tới repository/CI; release record nối được artifact với source; deployment và Pod runtime được xác minh bằng digest.
+**Completion criteria:** every production image carries a source revision and digest; the pipeline never deploys mutable tags; Catalog links to the repository/CI; release records connect artifacts to sources; deployments and Pod runtimes are verified by digest.
 
-## 15. Checklist trước production
+## 15. Pre-Production Checklist
 
-- [ ] CI checkout đúng commit và lưu full Git SHA.
-- [ ] Lint, typecheck, test và config validation pass trước image build.
-- [ ] Backstage backend bundle được build trước khi Docker đóng gói.
-- [ ] Docker build context là repository root khi dùng packages/backend/Dockerfile.
-- [ ] Node version của host build khớp base image.
-- [ ] .dockerignore loại file local, secret, cache và node_modules.
-- [ ] Không bake production secret vào image.
-- [ ] OCI source, revision, version và created labels được gắn.
-- [ ] Version/tag strategy được định nghĩa rõ.
-- [ ] Tag theo commit/release không bị ghi đè nếu registry hỗ trợ immutability.
-- [ ] Buildx push image và pipeline capture digest từ output thật.
-- [ ] Multi-platform image index được kiểm tra nếu build nhiều kiến trúc.
-- [ ] Provenance/SBOM được tạo khi release policy yêu cầu.
-- [ ] Signature/attestation được verify theo trust policy.
-- [ ] Release record lưu source revision, digest, build ID và image reference.
-- [ ] Catalog annotation liên kết repository/CI; custom annotation có consumer rõ ràng.
-- [ ] Deployment manifest dùng image@sha256:digest.
-- [ ] Pod runtime imageID được đối chiếu sau rollout.
-- [ ] Có quy trình rollback bằng digest đã biết.
-- [ ] Có retention policy cho image, build record, SBOM và provenance.
+- [ ] CI checks out the exact commit and records the full Git SHA.
+- [ ] Lint, typecheck, tests, and config validation pass before image build.
+- [ ] Backstage backend bundle is built before Docker packaging.
+- [ ] Docker build context is repository root when using `packages/backend/Dockerfile`.
+- [ ] Host build Node version matches base image.
+- [ ] `.dockerignore` excludes local files, secrets, caches, and `node_modules`.
+- [ ] No production secrets are baked into the image.
+- [ ] OCI `source`, `revision`, `version`, and `created` labels are attached.
+- [ ] Version/tag strategy is clearly defined.
+- [ ] Commit/release tags cannot be overwritten if the registry supports immutability.
+- [ ] Buildx pushes the image and the pipeline captures the digest from actual output.
+- [ ] Multi-platform image index is verified if building multiple architectures.
+- [ ] Provenance/SBOM are generated when release policy requires them.
+- [ ] Signatures/attestations are verified per trust policy.
+- [ ] Release records store source revision, digest, build ID, and image reference.
+- [ ] Catalog annotations link repository/CI; custom annotations have clear consumers.
+- [ ] Deployment manifests use `image@sha256:digest`.
+- [ ] Pod runtime `imageID` is verified after rollout.
+- [ ] A rollback procedure using known digests exists.
+- [ ] Retention policies exist for images, build records, SBOMs, and provenance.
 
-## 16. Ghi nhớ
+## 16. Key Takeaways
 
-Build image là bước tạo artifact từ source; gắn source revision và digest là bước làm cho artifact có thể truy vết và triển khai chính xác. Git SHA xác định source, tag giúp con người gọi tên build, còn digest xác định nội dung manifest/index trong registry. Với DEVOPS_BACKSTAGE, CI cần build Backstage bundle, tạo image với OCI metadata, push image, lưu digest cùng release record và liên kết component với repository/CI trong Catalog. Production deployment nên dùng repository@sha256:digest, sau đó đối chiếu Pod imageID. Provenance, SBOM và chữ ký bổ sung bằng chứng về cách image được tạo và ai phát hành nó.
+Building an image creates an artifact from source; attaching source revisions and digests makes that artifact traceable and accurately deployable. The Git SHA identifies source, tags give humans convenient names for builds, and the digest identifies exact manifest/index contents in the registry. For DEVOPS_BACKSTAGE, CI must build the Backstage bundle, construct the image with OCI metadata, push the image, store the digest alongside release records, and link the component to its repository/CI in the Catalog. Production deployments should use `repository@sha256:digest`, followed by reconciling Pod `imageID`. Provenance, SBOMs, and signatures add evidence proving how the image was built and who published it.
 
-## Tài liệu tham khảo
+## References
 
 - [Backstage — Setting up CI](https://backstage.io/docs/getting-started/ci/)
 - [Backstage — Building a Docker image](https://backstage.io/docs/deployment/docker/)

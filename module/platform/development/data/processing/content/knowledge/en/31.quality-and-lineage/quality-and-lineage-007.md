@@ -1,139 +1,139 @@
-# Phân biệt cảnh báo chất lượng với điều kiện bắt buộc dừng
+# Distinguishing Quality Warnings from Hard-Stop Conditions
 
-Một pipeline xử lý dữ liệu có thể đọc 100.000 đơn hàng, chuẩn hóa địa chỉ, lọc bản ghi lỗi, join với danh mục sản phẩm rồi tính doanh thu. Giả sử đầu vào có 0,5% khách hàng thiếu số điện thoại và có hai đơn hàng trùng mã giao dịch. Cả hai đều là vấn đề chất lượng dữ liệu, nhưng **không nhất thiết phải được xử lý theo cùng một cách**:
+A data processing pipeline may read 100,000 orders, normalize addresses, filter invalid records, join with a product catalog, and compute revenue. Suppose 0.5% of incoming customers lack a phone number and two orders share a duplicate transaction ID. Both are data quality issues, yet they **do not necessarily warrant the same response**:
 
-- Thiếu số điện thoại có thể chỉ cần phát cảnh báo nếu trường này là tùy chọn, không làm sai kết quả tính doanh thu.
-- Trùng mã giao dịch có thể là **điều kiện bắt buộc dừng xuất bản kết quả** nếu bảng đích yêu cầu mỗi giao dịch duy nhất và dữ liệu trùng có nguy cơ làm tăng doanh thu hai lần.
+- Missing phone numbers may only merit a warning if the field is optional and does not corrupt revenue calculations.
+- Duplicate transaction IDs may be a **hard stop preventing publication** if the target table requires every transaction to be unique and duplicates risk doubling revenue.
 
-Trong mô-đun **DATA_PROCESSING**, nơi pipeline sử dụng Java Collections và Stream API để chuẩn hóa, lọc, biến đổi, gom nhóm, join và tổng hợp, cần phân biệt giữa **quan sát chất lượng** và **quyết định có được phép tiếp tục**. Cùng một quy tắc kiểm tra có thể dẫn tới cảnh báo hoặc dừng, tùy hợp đồng dữ liệu, tác động nghiệp vụ và ngưỡng đã thống nhất.
+In the **DATA_PROCESSING** module, where pipelines use Java Collections and the Stream API to normalize, filter, transform, group, join, and aggregate, you must separate **quality observations** from **permission to proceed**. The same check can trigger a warning or a stop depending on the data contract, business impact, and agreed thresholds.
 
-Bài học thuộc chương **Chất lượng và truy vết**: ngoài việc đánh giá dữ liệu, ta cần ghi nhận *vì sao một lô được chấp nhận, bị cảnh báo hay bị chặn* và có thể lần theo nguồn gốc quyết định ấy.
+This lesson belongs to the **Quality and Lineage** chapter: beyond evaluating data, you must record *why a batch was accepted, warned, or blocked* and trace the origin of that decision.
 
-## 1. Ba khái niệm nền tảng: phép kiểm tra, phát hiện và hành động
+## 1. Three Foundational Concepts: Check, Finding, and Enforcement Action
 
-Đầu tiên, cần tách ba lớp thường bị gộp chung:
+First, separate three layers that are often conflated:
 
-1. **Quality check (phép kiểm tra):** một quy tắc có thể đo hoặc kiểm chứng, ví dụ `orderId` không được rỗng, `amount >= 0`, tỷ lệ null của `phone` không quá 5%.
-2. **Quality finding (kết quả phát hiện):** số liệu quan sát được, chẳng hạn 23/10.000 bản ghi thiếu `phone` hoặc có 12 khóa `orderId` bị trùng.
-3. **Enforcement action (hành động áp dụng):** tiếp tục, cảnh báo, cô lập bản ghi lỗi, thử lại, dừng bước ghi đích hoặc dừng toàn bộ job.
+1. **Quality check:** a measurable or verifiable rule, e.g., `orderId` must be non-empty, `amount >= 0`, `phone` null rate at most 5%.
+2. **Quality finding:** the observed measurement, such as 23/10,000 records missing `phone` or 12 duplicate `orderId` keys.
+3. **Enforcement action:** proceed, warn, quarantine bad records, retry, halt sink writes, or halt the entire job.
 
-Một **warning** là tín hiệu rằng dữ liệu hoặc trạng thái vận hành có vấn đề cần được chú ý, nhưng chính sách hiện tại vẫn cho phép một phạm vi xử lý nhất định tiếp tục. Một **hard stop** hay *quality gate bắt buộc dừng* là quyết định **không cho phép bước/phạm vi được bảo vệ tiếp tục** cho đến khi điều kiện chấp nhận được đáp ứng hoặc có quy trình ngoại lệ được phê duyệt.
+A **warning** signals that data or operational state has an issue needing attention, while current policy still allows a defined processing scope to proceed. A **hard stop** or *blocking quality gate* is a decision **forbidding the protected step/scope from proceeding** until acceptance criteria are met or an approved exception workflow runs.
 
-> Không nên mặc định rằng mọi lần phát hiện lỗi ở một bản ghi đều phải làm chết toàn bộ pipeline. Cũng không nên mặc định cứ đưa bản ghi lỗi vào hàng đợi cách ly là toàn bộ batch có thể công bố thành công. **Hợp đồng chất lượng quyết định phạm vi ảnh hưởng và hành động.**
+> Never assume every single-record failure must kill the entire pipeline. Conversely, never assume routing bad records to quarantine automatically lets the rest of the batch publish safely. **The quality contract dictates impact scope and action.**
 
-### Bốn trạng thái vận hành hữu ích
+### Four Useful Operational States
 
-| Trạng thái | Ý nghĩa | Hành động điển hình |
+| State | Meaning | Typical Action |
 | --- | --- | --- |
-| **PASS** | Đạt tất cả quy tắc có hiệu lực. | Tiếp tục/cho phép xuất bản theo quy trình. |
-| **WARN** | Có phát hiện cần theo dõi nhưng chưa vi phạm ngưỡng chặn. | Tiếp tục theo phạm vi cho phép, phát cảnh báo và theo dõi xu hướng. |
-| **BLOCK** | Có vi phạm bắt buộc hoặc vượt ngưỡng dừng. | Không commit/publish dữ liệu chưa được chấp nhận; xử lý hoặc cách ly theo chính sách. |
-| **UNKNOWN** | Không đủ bằng chứng để đánh giá, hoặc phép kiểm tra chưa chạy được. | Theo chính sách rủi ro: có thể chặn khi bắt buộc phải kiểm chứng, hoặc cảnh báo nếu phép kiểm tra không thiết yếu. |
+| **PASS** | Satisfies all effective rules. | Proceed / allow publication per workflow. |
+| **WARN** | Findings require attention without breaching blocking thresholds. | Proceed within allowed scope, emit alert, track trends. |
+| **BLOCK** | Violates a mandatory rule or exceeds a blocking threshold. | Do not commit/publish unaccepted data; remediate or quarantine per policy. |
+| **UNKNOWN** | Insufficient evidence to evaluate, or the check failed to run. | Follow risk policy: block if verification is mandatory, or warn if check is non-essential. |
 
-`UNKNOWN` khác `PASS`: không đo được tỷ lệ bản ghi trùng không chứng minh rằng không có bản ghi trùng. Với các quy tắc đảm bảo an toàn tài chính, quyền truy cập hoặc ràng buộc dữ liệu bắt buộc, hệ thống thường cần **fail closed**: không cho xuất bản khi không đánh giá được.
+`UNKNOWN` is not `PASS`: failing to measure the duplicate rate does not prove there are no duplicates. For financial safety, access control, or mandatory data invariants, systems generally must **fail closed**: forbid publication whenever evaluation fails.
 
-## 2. Khi nào cảnh báo, khi nào phải dừng?
+## 2. When to Warn, When to Hard-Stop?
 
-Quyết định phụ thuộc đồng thời vào **mức độ nghiêm trọng**, **phạm vi ảnh hưởng**, **khả năng phục hồi** và **hợp đồng dữ liệu**.
+The decision depends simultaneously on **severity**, **blast radius**, **recoverability**, and **the data contract**.
 
-| Tiêu chí | Thiên về cảnh báo | Thiên về bắt buộc dừng |
+| Criterion | Leans Toward Warning | Leans Toward Hard Stop |
 | --- | --- | --- |
-| Tác động nghiệp vụ | Giảm chất lượng phân tích phụ, không đổi kết quả cốt lõi. | Có thể sai số tiền, báo cáo tài chính, khóa tham chiếu hoặc quyền sử dụng dữ liệu. |
-| Trường dữ liệu | Trường tùy chọn, có giá trị mặc định đã thống nhất. | Trường bắt buộc, khóa định danh, tham số tính toán quan trọng. |
-| Tính đảo ngược | Có thể bổ sung dữ liệu sau mà không gây tác dụng phụ. | Ghi đích khó hoàn tác hoặc có thể kích hoạt hành động bên ngoài. |
-| Mức vi phạm | Nằm trong dung sai đã định nghĩa và theo dõi được. | Bất kỳ vi phạm nào của quy tắc tuyệt đối, hoặc vượt ngưỡng chặn. |
-| Khả năng kiểm chứng | Có đủ số liệu và mẫu lỗi để điều tra sau. | Không thể kiểm chứng một điều kiện bắt buộc; phát hiện thiếu metadata kiểm toán thiết yếu. |
-| Phạm vi lỗi | Một số bản ghi có thể cách ly mà không làm sai dữ liệu còn lại. | Lỗi cấu trúc/schema, sai thứ tự join, nguồn không đáng tin khiến cả lô không thể diễn giải. |
+| Business impact | Degrades secondary analytics without altering core figures. | Risks wrong monetary totals, financial statements, reference keys, or data permissions. |
+| Field role | Optional field with an agreed default. | Required field, identity key, critical calculation parameter. |
+| Reversibility | Data can be backfilled later without side effects. | Target writes are hard to undo or trigger external actions. |
+| Violation level | Within defined, monitored tolerance. | Any violation of an absolute rule, or exceeding a blocking threshold. |
+| Verifiability | Metrics and error samples suffice for later investigation. | Unable to verify a mandatory condition; essential audit metadata missing. |
+| Error scope | A subset of records can be quarantined cleanly without corrupting the rest. | Structural/schema break, wrong join cardinality, untrusted source rendering the whole batch uninterpretable. |
 
-**Một ví dụ phụ thuộc ngữ cảnh:** trường `email` trống có thể là cảnh báo đối với báo cáo doanh thu, nhưng là lỗi chặn đối với job gửi hóa đơn điện tử nếu hợp đồng yêu cầu địa chỉ email hợp lệ để giao chứng từ. Không nên gắn cố định một nhãn "nghiêm trọng" cho mọi hệ thống.
+**A context-dependent example:** an empty `email` field may be a warning for a revenue report, yet a blocking error for an e-invoicing job whose contract requires a valid email address for delivery. Never hardcode a fixed "severity" label across every system.
 
-### Hard stop không nhất thiết dừng tiến trình JVM
+### A Hard Stop Does Not Necessarily Kill the JVM Process
 
-Điều kiện bắt buộc dừng có thể áp dụng ở một trong nhiều ranh giới:
+Blocking conditions can apply at one of several boundaries:
 
-- **Record gate:** từ chối hoặc cách ly một bản ghi, trong khi các bản ghi hợp lệ vẫn được xử lý.
-- **Chunk gate:** rollback/không commit nhóm bản ghi khi điều kiện của chunk không đạt.
-- **Partition gate:** tạm dừng công bố kết quả của một phân vùng theo khách hàng, ngày hoặc nguồn.
-- **Dataset/publication gate:** cho phép tiếp tục nhập vào vùng staging nhưng **không cho quảng bá phiên bản dữ liệu** thành phiên bản tin cậy.
-- **Job gate:** dừng cả job khi vi phạm một hợp đồng bắt buộc liên quan toàn bộ dữ liệu.
+- **Record gate:** reject or quarantine one record while valid records proceed.
+- **Chunk gate:** roll back / withhold commit of a record chunk when chunk conditions fail.
+- **Partition gate:** pause publication for a single customer, date, or source partition.
+- **Dataset/publication gate:** allow ingestion into staging while **forbidding promotion of the dataset version** to trusted status.
+- **Job gate:** halt the whole job upon violating a mandatory dataset-wide contract.
 
-Cần ghi rõ **dừng cái gì**, thay vì chỉ ghi “FAIL” chung chung. Ví dụ, giữ dịch vụ ingest tiếp tục nhận sự kiện vào vùng an toàn là một lựa chọn hợp lý, trong khi quality gate vẫn chặn việc cập nhật bảng doanh thu đã chứng nhận.
+State clearly **what is being stopped**, rather than emitting a generic "FAIL". For example, keeping ingestion running into a safe zone is reasonable while the quality gate blocks updates to the certified revenue table.
 
-## 3. Thiết kế quality contract trước khi đặt ngưỡng
+## 3. Designing the Quality Contract Before Setting Thresholds
 
-**Data quality contract** là thỏa thuận giữa nguồn, nhóm xử lý và người dùng dữ liệu về các đặc tính dữ liệu cần có. Tối thiểu, mỗi quy tắc nên có:
+A **data quality contract** is an agreement among producers, processing teams, and consumers covering required data characteristics. At minimum, each rule should define:
 
-| Thành phần | Mục đích | Ví dụ |
+| Element | Purpose | Example |
 | --- | --- | --- |
-| `ruleId` / phiên bản | Định danh ổn định để kiểm toán và so sánh qua thời gian. | `DQ-ORD-001 / v3`. |
-| Đối tượng kiểm tra | Tập dữ liệu, schema, cột hoặc quan hệ được đo. | `sales_staging.order_id`. |
-| Điều kiện và mẫu số | Phát biểu có thể kiểm chứng và cách tính. | `duplicate_count / examined_rows`. |
-| Phạm vi/chu kỳ đánh giá | Khi nào và trên bao nhiêu dữ liệu. | Mỗi batch sau khi đọc hết tệp. |
-| Ngưỡng warning | Thời điểm cần cảnh báo sớm. | Tỷ lệ null `phone` lớn hơn 2%. |
-| Ngưỡng blocking | Thời điểm bị từ chối tiếp tục. | Tỷ lệ null `phone` lớn hơn 20%, nếu nghiệp vụ yêu cầu. |
-| Tính bắt buộc | Quy tắc tuyệt đối hay cho phép dung sai. | Khóa giao dịch rỗng: không chấp nhận. |
-| Hành động | Ghi log, cách ly, retry, chặn publish, dừng job. | Dừng bước ghi bảng chuẩn. |
-| Chủ sở hữu / đường xử lý | Ai nhận cảnh báo và quyết định sửa. | Nhóm dữ liệu giao dịch. |
-| Bằng chứng | Input version, bộ đếm, mẫu lỗi, lineage và trạng thái xử lý. | Run ID, checkpoint, tập bản ghi bị reject. |
+| `ruleId` / version | Stable identifier for auditing and historical comparison. | `DQ-ORD-001 / v3`. |
+| Check target | Dataset, schema, column, or relationship measured. | `sales_staging.order_id`. |
+| Condition and denominator | Testable predicate and calculation formula. | `duplicate_count / examined_rows`. |
+| Evaluation scope/cadence | When and over how much data it runs. | Every batch after full file read. |
+| Warning threshold | Point requiring early alert. | `phone` null rate above 2%. |
+| Blocking threshold | Point rejecting continuation. | `phone` null rate above 20%, if business demands. |
+| Mandatory flag | Absolute invariant vs. tolerable variance. | Empty transaction key: unacceptable. |
+| Action | Log, quarantine, retry, block publish, halt job. | Block write to certified table. |
+| Owner / escalation path | Who receives alerts and decides remediation. | Transaction data team. |
+| Evidence | Input version, counters, error samples, lineage, handling state. | Run ID, checkpoint, rejected record set. |
 
-Các ngưỡng phải dựa trên ý nghĩa nghiệp vụ, lịch sử dữ liệu, mức chấp nhận rủi ro và SLA, không chọn chỉ vì “tròn số”. Ngưỡng cho các quy tắc **bất biến** như khóa chính không rỗng có thể bằng 0; một số đặc tính **thống kê** như phân bố vùng địa lý có thể phù hợp hơn với cảnh báo xu hướng.
+Thresholds must reflect business meaning, data history, risk appetite, and SLAs—never pick numbers just because they are "round". Invariant rules like non-empty primary keys can set a threshold of 0; statistical traits like geographic share shifts often fit trend warnings better.
 
-### Ví dụ ma trận quy tắc cho pipeline đơn hàng
+### Example Rule Matrix for an Order Pipeline
 
-| Rule | Điều kiện | Cảnh báo | Bắt buộc dừng | Hành động minh họa |
+| Rule | Condition | Warning | Hard Stop | Illustrative Action |
 | --- | --- | --- | --- | --- |
-| `DQ-01` Khóa giao dịch | `orderId` phải khác rỗng và duy nhất trong phạm vi hợp đồng. | Không áp dụng nếu ràng buộc tuyệt đối. | Có bất kỳ khóa rỗng/trùng nào trong tập dữ liệu chuẩn. | Chặn công bố tập kết quả; lưu khóa gây lỗi để điều tra. |
-| `DQ-02` Giá trị tiền | `amount >= 0`; bản ghi sai có thể đưa vào quarantine. | Có bản ghi bị loại nhưng tỷ lệ không vượt 1%. | Tỷ lệ bị loại lớn hơn 1%. | Cách ly bản ghi sai; chặn batch nếu vượt ngưỡng. |
-| `DQ-03` Trường liên hệ | `phone` có thể rỗng. | Tỷ lệ null lớn hơn 2%. | Không chặn theo hợp đồng báo cáo doanh thu hiện tại. | Cảnh báo; theo dõi tỷ lệ theo nguồn. |
-| `DQ-04` Độ mới dữ liệu | Trễ so với mốc yêu cầu. | Trễ hơn 15 phút. | Trễ hơn 2 giờ đối với bản báo cáo có SLA này. | Cảnh báo sớm, chặn chứng nhận báo cáo quá hạn. |
-| `DQ-05` Đối soát tổng tiền | Tổng đầu vào hợp lệ phải khớp tổng đầu ra theo quy tắc làm tròn. | Không thay thế được kiểm tra cứng. | Sai lệch vượt dung sai tiền tệ được phê duyệt. | Chặn công bố và điều tra bước filter/join/aggregate. |
+| `DQ-01` Transaction key | `orderId` must be non-empty and unique within contract scope. | Not applicable if absolute constraint. | Any empty or duplicate key in the clean dataset. | Block publication of result set; store offending keys for investigation. |
+| `DQ-02` Monetary amount | `amount >= 0`; bad records may enter quarantine. | Rejected records exist at rate ≤ 1%. | Rejection rate exceeds 1%. | Quarantine invalid records; block batch if threshold exceeded. |
+| `DQ-03` Contact field | `phone` may be null. | Null rate exceeds 2%. | Non-blocking under current revenue report contract. | Warn; track rate per source. |
+| `DQ-04` Data freshness | Delay relative to expected schedule. | Late by over 15 minutes. | Late by over 2 hours for reports carrying this SLA. | Warn early; block certifying overdue report. |
+| `DQ-05` Amount reconciliation | Total valid input must match total output per rounding rules. | Cannot replace hard check. | Discrepancy exceeds approved currency tolerance. | Block publication and investigate filter/join/aggregate steps. |
 
-Các giá trị 1%, 2%, 15 phút và 2 giờ **chỉ là ví dụ chính sách**, không phải ngưỡng mặc định của Java hay của bất kỳ framework nào. Cần ghi rõ cách tính: `> 1%` khác `>= 1%`, và 1% của 100 bản ghi khác 1% của một triệu bản ghi xét về tác động tuyệt đối.
+Values like 1%, 2%, 15 minutes, and 2 hours **are policy examples only**, not defaults of Java or any framework. Specify exact bounds: `> 1%` differs from `>= 1%`, and 1% of 100 records differs greatly in absolute impact from 1% of one million records.
 
-## 4. Mô hình đánh giá: đo đạc → phân loại → quyết định → thực thi
+## 4. Evaluation Model: Measure → Classify → Decide → Enforce
 
 ```mermaid
 flowchart TD
-    A[Source / Batch / Stream] --> B[Chuẩn hóa và kiểm tra chất lượng]
-    B --> C[Quality findings: count, ratio, evidence]
-    C --> D{Vi phạm điều kiện bắt buộc?}
-    D -->|Có| E[BLOCK: giữ ở staging / cách ly / dừng publish]
-    D -->|Không| F{Vượt ngưỡng cảnh báo?}
-    F -->|Có| G[WARN: tiếp tục theo chính sách + alert]
-    F -->|Không| H[PASS: cho phép bước tiếp]
+    A[Source / Batch / Stream] --> B[Normalize and run quality checks]
+    B --> C[Quality findings: counts, ratios, evidence]
+    C --> D{Mandatory rule violated?}
+    D -->|Yes| E[BLOCK: hold in staging / quarantine / halt publish]
+    D -->|No| F{Warning threshold exceeded?}
+    F -->|Yes| G[WARN: proceed per policy + alert]
+    F -->|No| H[PASS: allow next step]
     E --> I[Audit / Lineage / Ownership]
     G --> I
     H --> I
 ```
 
-Quy trình nên tách thành hai bước độc lập:
+Separate the flow into two independent steps:
 
-1. **Đánh giá thuần túy:** nhận dữ liệu, tính số liệu và tạo `QualityReport`; chưa ghi tác dụng phụ ra hệ thống đích.
-2. **Thực thi quyết định:** quality gate đọc báo cáo, xét rule version và quyết định commit/publish, cách ly hoặc tạm dừng phạm vi được bảo vệ.
+1. **Pure evaluation:** inspect data, compute metrics, and build a `QualityReport`; perform zero side effects on target systems.
+2. **Decision enforcement:** the quality gate reads the report, checks the rule version, and decides to commit/publish, quarantine, or halt the protected scope.
 
-Nhờ vậy, cùng một phép kiểm tra có thể được dùng trong kiểm thử, monitoring, batch và bước kiểm chứng cuối kỳ. Phần kiểm tra không lén ghi dữ liệu trong lúc đang đánh giá; hành động dừng có thể được thử nghiệm riêng.
+This lets the exact same checks run in unit tests, monitoring, batch jobs, and final verification. Checks never secretly write data during evaluation, and stop behavior can be tested in isolation.
 
-### Ưu tiên quyết định
+### Decision Precedence
 
-Khi nhiều quy tắc cùng chạy, có thể dùng thứ tự:
+When multiple rules run together, apply precedence:
 
 ```text
 BLOCK > WARN > PASS
-UNKNOWN -> quyết định theo chính sách fail-open / fail-closed đã công bố
+UNKNOWN -> resolve per published fail-open / fail-closed policy
 ```
 
-Nếu 15 quy tắc PASS, 3 quy tắc WARN và 1 quy tắc BLOCK, **quyết định tổng phải là BLOCK** đối với phạm vi mà rule blocking áp dụng. Không được lấy trung bình severity hoặc cho phép quá bán quy tắc PASS để che lỗi bắt buộc.
+If 15 rules PASS, 3 WARN, and 1 BLOCKs, the **overall decision must be BLOCK** for the scope governed by that blocking rule. Never average severities or let a majority of PASS rules override a mandatory failure.
 
-Một quy tắc chỉ được **nâng hoặc hạ độ nghiêm trọng** bằng thay đổi policy có kiểm soát: ghi phiên bản, người phê duyệt, lý do và thời điểm hiệu lực. Không âm thầm tắt gate chỉ vì dữ liệu đầu vào đang xấu.
+A rule may only be **promoted or demoted in severity** through controlled policy changes recording version, approver, rationale, and effective timestamp. Never quietly disable a gate just because incoming data looks messy.
 
-## 5. Ví dụ Java 17: tách quality findings khỏi quyết định xuất bản
+## 5. Java 17 Example: Separating Quality Findings from Publication Decisions
 
-Ví dụ dưới đây dùng Java Collections để đánh giá một batch đơn hàng **trước bước ghi đích**. Giả định hợp đồng:
+The example below uses Java Collections to evaluate an order batch **before writing to a target**. Contract assumptions:
 
-- `orderId` rỗng hoặc trùng trong batch là vi phạm bắt buộc, dẫn đến `BLOCK`.
-- `amount` rỗng hoặc âm là bản ghi cần loại khỏi tập chuẩn và đưa vào quarantine. Nếu tỷ lệ lỗi **lớn hơn 2%** toàn batch, kết quả là `BLOCK`; nếu nhỏ hơn hoặc bằng 2%, kết quả `WARN` và chỉ các bản ghi hợp lệ mới được phép ghi trong triển khai thật.
-- `phone` rỗng là phát hiện cảnh báo, không tự chặn báo cáo doanh thu.
-- Batch rỗng bị chặn trong ví dụ vì hệ thống đang mong đợi dữ liệu cho một kỳ đã lên lịch; ở hệ thống khác, lô rỗng có thể là trạng thái hợp lệ.
+- Empty or duplicate `orderId` within the batch is a mandatory violation causing `BLOCK`.
+- Null or negative `amount` records must be excluded from the clean dataset and routed to quarantine. If the error rate exceeds **2%** of the batch, the decision is `BLOCK`; at or below 2%, the decision is `WARN`, and a real implementation writes only valid records.
+- Empty `phone` is a warning finding that does not block revenue reports.
+- Empty batches are blocked in this example because data is expected for a scheduled period; in other systems, an empty batch may be valid.
 
 ```java
 import java.math.BigDecimal;
@@ -161,13 +161,13 @@ public class QualityGateDemo {
 
         if (maxInvalidAmountRate < 0 || maxInvalidAmountRate > 1) {
             throw new IllegalArgumentException(
-                    "maxInvalidAmountRate phải nằm trong [0, 1]");
+                    "maxInvalidAmountRate must be in [0, 1]");
         }
 
         if (rows.isEmpty()) {
             return new QualityReport(
                     Decision.BLOCK, 0, 0, 0, 0,
-                    0.0, List.of("Batch rỗng, không thể xác nhận đầu vào"));
+                    0.0, List.of("Empty batch; cannot confirm input"));
         }
 
         Set<String> seenKeys = new HashSet<>();
@@ -196,13 +196,13 @@ public class QualityGateDemo {
         List<String> reasons = new ArrayList<>();
 
         if (keyViolations > 0) {
-            reasons.add("Khóa orderId rỗng hoặc trùng: " + keyViolations);
+            reasons.add("Blank or duplicate orderId keys: " + keyViolations);
         }
         if (invalidAmounts > 0) {
-            reasons.add("Amount không hợp lệ: " + invalidAmounts);
+            reasons.add("Invalid amounts: " + invalidAmounts);
         }
         if (missingPhones > 0) {
-            reasons.add("Thiếu phone: " + missingPhones);
+            reasons.add("Missing phone: " + missingPhones);
         }
 
         Decision decision;
@@ -240,16 +240,16 @@ public class QualityGateDemo {
 }
 ```
 
-Ở đây, `evaluate` **chỉ tạo báo cáo**; chưa làm bước ghi dữ liệu hay cách ly bản ghi lỗi. Khi tích hợp vào pipeline thực tế:
+Here, `evaluate` **only builds the report**; it has not yet persisted data or quarantined bad rows. When integrating into a real pipeline:
 
-1. Dựa trên `QualityReport` để phát sinh log/metric và ghi dữ liệu kiểm toán.
-2. Khi `BLOCK`, không chạy bước xuất bản được bảo vệ; lưu tập đầu vào hoặc kết quả staging để điều tra.
-3. Khi `WARN` do `amount` sai, **thực sự tách** bản ghi không hợp lệ vào quarantine và chỉ ghi phần được chấp nhận. Không được lấy nguyên danh sách đầu vào đem ghi vì kết quả gate cho phép tiếp tục.
-4. Khi `PASS`, vẫn thực hiện các kiểm tra về transaction, schema và tính nhất quán đầu ra nếu nằm trong hợp đồng tổng thể.
+1. Use `QualityReport` to emit logs/metrics and write audit records.
+2. On `BLOCK`, skip the protected publish step; keep inputs or staging outputs for investigation.
+3. On `WARN` caused by bad `amount` values, **actually route** invalid records to quarantine and write only accepted rows. Never push the entire raw input list forward just because the gate allowed continuation.
+4. On `PASS`, still uphold transactional, schema, and output-consistency checks covered by the broader contract.
 
-### Vì sao không chỉ dùng `stream().filter(...)` rồi bỏ qua lỗi?
+### Why Not Just Use `stream().filter(...)` and Drop Errors?
 
-Đoạn mã sau có thể làm mất bằng chứng về dữ liệu bị loại:
+The snippet below discards evidence of excluded data:
 
 ```java
 List<OrderRow> accepted = input.stream()
@@ -258,69 +258,69 @@ List<OrderRow> accepted = input.stream()
         .toList();
 ```
 
-Nếu chỉ giữ `accepted` mà không ghi `input.size()`, số rejected, lý do rejected và bản ghi cần đối soát, ta không thể giải thích vì sao tổng đầu ra khác tổng đầu vào. Hãy xem việc lọc như **một quyết định có bằng chứng**, chứ không phải thao tác loại bỏ âm thầm.
+Keeping only `accepted` without recording `input.size()`, rejected counts, rejection reasons, and records needing reconciliation makes it impossible to explain why output totals differ from input totals. Treat filtering as **an evidenced decision**, never silent removal.
 
-Với tập dữ liệu lớn, không nhất thiết materialize toàn bộ đầu vào vào một `List`. Có thể kiểm tra theo chunk, partition, stream hay bảng staging; nhưng phải bảo đảm số liệu cuối cùng và quy tắc chặn ở mức toàn batch được đánh giá **trước khi công bố kết quả cuối cùng**.
+For large datasets, you do not need to materialize the entire input into a `List`. Evaluate across chunks, partitions, streams, or staging tables; just ensure final metrics and batch-wide blocking rules run **before publishing final results**.
 
-## 6. Dung sai lỗi và error budget: tránh ngưỡng thiếu ngữ cảnh
+## 6. Error Tolerance and Error Budgets: Avoiding Context-Free Thresholds
 
-Một tỷ lệ lỗi không nói hết câu chuyện. Giả sử số bản ghi lỗi là 10:
+An error rate alone rarely tells the whole story. Suppose 10 records fail:
 
-- Trong batch có 100 bản ghi, tỷ lệ lỗi là 10%.
-- Trong batch có 1.000.000 bản ghi, tỷ lệ lỗi là 0,001%.
+- In a 100-record batch, the error rate is 10%.
+- In a 1,000,000-record batch, the error rate is 0.001%.
 
-Mặc dù tỷ lệ khác nhau, một lỗi đơn lẻ ở quy tắc tuyệt đối như duplicate payment key vẫn có thể nguy hiểm. Ngược lại, với dữ liệu phân tích không quan trọng, một tỷ lệ null nhỏ có thể chỉ cần cảnh báo.
+Despite the tiny percentage, a single violation of an absolute rule like a duplicate payment key remains dangerous. Conversely, in non-critical analytics, a small null rate may only need a warning.
 
-Một policy có thể dùng **ngưỡng kết hợp**:
+A policy can use **combined thresholds**:
 
 ```text
-WARN  nếu invalid_count > 0 và invalid_rate <= 1%
-BLOCK nếu invalid_rate > 1% hoặc invalid_count > 500
-BLOCK nếu duplicate_payment_id > 0  (quy tắc tuyệt đối)
+WARN  if invalid_count > 0 and invalid_rate <= 1%
+BLOCK if invalid_rate > 1% or invalid_count > 500
+BLOCK if duplicate_payment_id > 0  (absolute rule)
 ```
 
-Đây là ví dụ minh họa, cần tùy chỉnh theo nghiệp vụ. Quy tắc phải ghi rõ:
+These are illustrative and must be tailored to the domain. Rules must specify:
 
-- **Mẫu số:** số bản ghi đọc được, số bản ghi dự kiến, số bản ghi hợp lệ hay số bản ghi trong cửa sổ? Không được đổi mẫu số tùy tiện khi báo cáo.
-- **Ranh giới:** mỗi tệp, mỗi job, mỗi partition, cửa sổ 5 phút hay ngày nghiệp vụ?
-- **Cách đếm:** một bản ghi có hai lỗi được tính là một *invalid row* hay hai *violations*?
-- **Trường hợp thiếu đầu vào:** batch có 0 bản ghi là hợp lệ, cảnh báo hay chặn?
-- **Bước đo:** trước hay sau khi lọc, join và deduplicate? Các phép biến đổi làm thay đổi số lượng và ý nghĩa mẫu số.
-- **Độ trễ dữ liệu:** dữ liệu chưa đến không đồng nghĩa dữ liệu thiếu vĩnh viễn.
+- **Denominator:** records read, expected records, valid records, or records in the window? Never swap denominators casually when reporting.
+- **Boundary:** per file, per job, per partition, 5-minute window, or business day?
+- **Counting convention:** does one record with two defects count as one *invalid row* or two *violations*?
+- **Empty inputs:** is a 0-record batch valid, a warning, or a block?
+- **Measurement stage:** before or after filtering, joins, and deduplication? Transformations alter counts and denominator meaning.
+- **Data latency:** data not yet arrived is not necessarily permanently missing.
 
-### Cảnh báo sớm bằng nhiều mức ngưỡng
+### Early Alerts via Multi-Tier Thresholds
 
-Ví dụ với freshness:
+Example for freshness:
 
-| Độ trễ tính từ mốc chờ dữ liệu | Quyết định | Lý do |
+| Delay Relative to Expected Cutoff | Decision | Rationale |
 | --- | --- | --- |
-| Dưới hoặc bằng 15 phút | PASS | Trong SLA giả định. |
-| Trên 15 phút, đến 120 phút | WARN | Nguồn có dấu hiệu chậm; vẫn cho phép bước phụ thuộc chịu trễ. |
-| Trên 120 phút | BLOCK | Không công bố báo cáo có cam kết độ mới theo hợp đồng. |
+| Up to 15 minutes | PASS | Within assumed SLA. |
+| Over 15 minutes, up to 120 minutes | WARN | Source shows delay; downstream tolerant consumers may proceed. |
+| Over 120 minutes | BLOCK | Do not publish a report carrying a freshness SLA guarantee. |
 
-Nên có quy tắc chống rung (*hysteresis*) khi cảnh báo dựa trên phép đo biến động: chỉ bật cảnh báo sau nhiều kỳ vi phạm, chỉ tắt khi trở lại dưới một ngưỡng an toàn. Nhưng với **gate chặn bất biến** (như sai khóa thanh toán), không dùng hysteresis để trì hoãn phát hiện chỉ nhằm giảm cảnh báo.
+Use *hysteresis* (anti-flapping) when alerting on noisy metrics: trigger only after consecutive breaching windows, clear only after dropping safely below a recovery level. However, for **invariant blocking gates** (like invalid payment keys), never use hysteresis to delay detection merely to quiet alerts.
 
-## 7. Batch: kiểm tra trước commit và quản lý partial success
+## 7. Batch: Pre-Commit Checks and Managing Partial Success
 
-Trong batch ETL, dễ kiểm tra được **độ đầy đủ của cả lô** sau khi đọc xong nguồn. Một phương án phổ biến:
+In batch ETL, **dataset-wide completeness** is easy to check once reading finishes. A common pattern:
 
 ```mermaid
 flowchart LR
-    SRC[(Nguồn đã định danh)] --> RAW[Raw / staging]
-    RAW --> CHECK[Kiểm tra schema, khóa, tỷ lệ lỗi]
+    SRC[(Identified source)] --> RAW[Raw / staging]
+    RAW --> CHECK[Check schema, keys, error rate]
     CHECK --> GATE{Quality gate}
-    GATE -->|PASS / WARN| TRANSFORM[Chuẩn hóa / join / aggregate]
-    TRANSFORM --> RECON[Đối soát tổng và số lượng]
-    RECON --> PUB{Đủ điều kiện công bố?}
-    PUB -->|Có| TARGET[(Bảng đích đã chứng nhận)]
-    PUB -->|Không| HOLD[Giữ bản staging + báo lỗi]
+    GATE -->|PASS / WARN| TRANSFORM[Normalize / join / aggregate]
+    TRANSFORM --> RECON[Reconcile totals and counts]
+    RECON --> PUB{Eligible to publish?}
+    PUB -->|Yes| TARGET[(Certified target table)]
+    PUB -->|No| HOLD[Keep staging + report error]
     GATE -->|BLOCK| HOLD
     CHECK --> Q[(Quarantine + reason)]
 ```
 
-**Lưu ý về thứ tự:** với nhiều bài toán cần kiểm tra lại sau biến đổi: dữ liệu trước join có thể đầy đủ, nhưng phép join một-nhiều làm nhân đôi bản ghi hoặc phép group-by làm sai tổng. Do đó thường có **gate trước xử lý** và **gate sau đối soát**, mỗi gate dựa trên hợp đồng riêng.
+**Order matters:** many pipelines require post-transformation checks: pre-join data may look complete, yet a one-to-many join duplicates rows or grouping skews sums. Thus, place both a **pre-processing gate** and a **post-reconciliation gate**, each governed by its own contract.
 
-Đối với job cho phép skip một số bản ghi, cần ghi nhận cả số bản ghi chấp nhận và số bản ghi cách ly. Ví dụ:
+When a job permits skipping some records, record both accepted and quarantined counts. For example:
 
 ```text
 raw_rows       = 100000
@@ -329,61 +329,61 @@ rejected_rows  =   300
 accepted + rejected = raw_rows
 rejected_rate  = 0.30%
 
-Business rule: cho phép reject <= 0.50%
-Action: WARN + quarantine 300 bản ghi
-Publish: chỉ 99.700 bản ghi hợp lệ, sau bước đối soát
+Business rule: allow reject <= 0.50%
+Action: WARN + quarantine 300 records
+Publish: only the 99,700 valid records, after reconciliation
 ```
 
-Chỉ thực hiện công bố khi hoàn tất mọi điều kiện: số đếm nhất quán, kết quả đối soát đạt và writer đã commit thành công. Nếu commit nhiều chunk và một chunk cuối vi phạm blocking gate, **không mặc định dữ liệu ở các chunk trước được rollback**. Cần vùng staging, giao dịch/phiên bản xuất bản hoặc cờ chứng nhận dataset để tránh dữ liệu chưa đạt chất lượng bị đọc như dữ liệu cuối cùng.
+Publish only once all criteria finish: counts reconcile, totals match, and the writer commits. If committing across chunks and a late chunk trips a blocking gate, **do not assume earlier chunks rolled back automatically**. Use staging zones, transactional/versioned publishing, or dataset certification flags so unverified data is never read as final.
 
-### Hard stop và khả năng khởi động lại
+### Hard Stops and Restartability
 
-- Lưu `runId`, `datasetVersion`, tham số job, vị trí/offset đã xử lý và lỗi gốc.
-- Nếu phải chạy lại, xác định dữ liệu nào đã commit, dữ liệu nào còn đang staging và khóa idempotency để ngăn ghi trùng.
-- Chỉ mở gate lại sau khi sửa dữ liệu nguồn hoặc rule policy theo quy trình có kiểm soát; giữ lịch sử lần đánh giá trước.
-- Với giao dịch hay dữ liệu quan trọng, không sửa số liệu đầu ra trực tiếp để làm đẹp metric rồi ghi đè dấu vết nguồn gốc.
+- Save `runId`, `datasetVersion`, job parameters, processed positions/offsets, and root errors.
+- On rerun, determine what already committed, what remains staged, and use idempotency keys to prevent double writes.
+- Re-open a gate only after fixing source data or updating rule policy through controlled governance; keep prior evaluation history.
+- For transactions or critical figures, never directly edit output numbers to make metrics look clean while overwriting source trails.
 
-Spring Batch hoặc một orchestration engine có thể lưu trạng thái job, retry/skip và checkpoint. Tuy nhiên, **trạng thái Job COMPLETED không tự chứng minh dữ liệu đạt hợp đồng chất lượng**; cần gate/đối soát nghiệp vụ độc lập.
+Spring Batch or an orchestration engine can track job state, retries/skips, and checkpoints. Still, **a `COMPLETED` job status does not prove data passed quality contracts**; independent business gates and reconciliation remain essential.
 
-## 8. Streaming: gate theo sự kiện, cửa sổ và phân vùng
+## 8. Streaming: Per-Event, Window, and Partition Gates
 
-Với luồng sự kiện liên tục, không thể đợi “toàn bộ nguồn kết thúc” mới kiểm tra. Cần quyết định **ranh giới đánh giá**:
+In continuous event streams, you cannot wait for "the whole source to end" before checking. Decide the **evaluation boundary**:
 
-- **Per-event:** từ chối ngay sự kiện có schema/khóa không hợp lệ, chuyển vào dead-letter queue hoặc quarantine. Các sự kiện khác có thể tiếp tục.
-- **Per-key hoặc per-partition:** chỉ đóng băng kết quả của khách hàng/nguồn có vấn đề, nếu hợp đồng cho phép.
-- **Theo cửa sổ:** đo tỷ lệ lỗi của mỗi cửa sổ thời gian hoặc mỗi nhóm dữ liệu.
-- **Theo dataset snapshot:** chặn việc công bố một snapshot đã tổng hợp từ luồng, dù ingest vẫn tiếp tục.
-- **Toàn stream:** chỉ dừng job khi lỗi có tính hệ thống, không còn khả năng xử lý an toàn hoặc tiêu thụ tiếp sẽ làm sai dữ liệu ở quy mô lớn.
+- **Per-event:** immediately reject events failing schema/key checks, routing them to a dead-letter queue or quarantine. Other events continue.
+- **Per-key or per-partition:** freeze outputs only for the affected customer/source when the contract allows.
+- **Per-window:** measure error rates per time window or micro-batch.
+- **Per-dataset snapshot:** block publishing an aggregated stream snapshot while ingestion continues.
+- **Stream-wide:** halt the entire job only on systemic failures where safe processing is impossible or continued consumption causes widespread corruption.
 
-### Watermark và dữ liệu đến muộn
+### Watermarks and Late Data
 
-Ví dụ cần đo tỷ lệ sự kiện thiếu khóa theo cửa sổ **event time** 10:00–10:05. Sự kiện có thời gian nghiệp vụ 10:03 nhưng đến lúc 10:07 vẫn có thể thuộc cửa sổ 10:00–10:05. Vì thế:
+Suppose you measure missing-key rates in the **event-time** window 10:00–10:05. An event occurring at 10:03 yet arriving at 10:07 still belongs to 10:00–10:05. Therefore:
 
-- Định nghĩa cửa sổ và chính sách watermark/allowed lateness phù hợp SLA.
-- Đặt quy tắc phát và sửa kết quả khi có dữ liệu đến muộn.
-- Không tuyên bố tỷ lệ lỗi cuối cùng chỉ dựa trên số liệu cửa sổ còn chưa đóng.
-- Theo dõi riêng *late events*, *dropped events* và *invalid events*: sự kiện đến muộn không nhất thiết là sự kiện sai về chất lượng.
+- Define windows and watermark/allowed-lateness policies matching SLAs.
+- Define rules for emitting and revising results upon late arrivals.
+- Never declare final error rates from an unclosed window alone.
+- Track *late events*, *dropped events*, and *invalid events* separately: late does not mean low-quality.
 
-Một quality gate nhìn vào dữ liệu chưa đầy đủ quá sớm có thể chặn nhầm. Ngược lại, chờ không giới hạn để có số liệu “tuyệt đối chính xác” sẽ làm tăng độ trễ đầu ra. Cần quyết định **độ trễ chấp nhận được** cho việc đánh giá.
+A quality gate inspecting incomplete data too early blocks falsely. Waiting endlessly for "perfect accuracy" inflates output latency. Choose an explicit **acceptable evaluation latency**.
 
-### Backpressure và tín hiệu vận hành
+### Backpressure and Operational Signals
 
-Cảnh báo queue lag cao, tốc độ tiêu thụ thấp hoặc checkpoint lâu là **cảnh báo sức khỏe pipeline**. Chúng liên quan đến chất lượng đầu ra (ví dụ freshness) nhưng không phải lúc nào cũng là vi phạm nội dung dữ liệu. Nếu queue lag vượt giới hạn mà hệ thống không còn đáp ứng SLA bắt buộc, policy có thể chuyển từ WARN sang BLOCK việc công bố bản snapshot “mới nhất”.
+Alerts on high queue lag, slow throughput, or long checkpoints are **pipeline health alerts**. They affect output quality (e.g., freshness) yet are not always data-content violations. If queue lag breaks a mandatory freshness SLA, policy may escalate from WARN to BLOCKING publication of the "latest" snapshot.
 
-Không nên liên tục kill/restart toàn bộ stream chỉ vì một bản ghi lỗi cố định. Với lỗi có thể cách ly, nên lưu raw event, lý do và offset vào DLQ rồi xử lý tiếp theo hợp đồng; chính sách retry cần có giới hạn để tránh kẹt một bản ghi *poison pill*.
+Never enter a kill/restart loop across an entire stream over one permanently malformed record. For isolatable defects, capture raw event, reason, and offset to a DLQ and continue per contract; bound retries to avoid getting stuck on a *poison pill* record.
 
-## 9. Lineage và audit: giải thích vì sao một pipeline được phép chạy
+## 9. Lineage and Audits: Explaining Why a Pipeline Was Allowed to Run
 
-**Data lineage** cho biết dữ liệu đầu ra đến từ những nguồn nào và đã đi qua các bước xử lý nào. Kết hợp với báo cáo chất lượng, lineage giúp trả lời:
+**Data lineage** shows which sources and transformations produced an output. Combined with quality reports, lineage answers:
 
-- Batch này dùng phiên bản input nào, tệp/partition nào, offset nào?
-- Quy tắc nào đánh giá, phiên bản policy nào được dùng?
-- Có bao nhiêu bản ghi bị lọc, skip hoặc chuyển quarantine?
-- Quyết định cuối là PASS, WARN hay BLOCK? Ai đã xác nhận việc xử lý?
-- Bảng đích/partition nào nhận dữ liệu và trạng thái commit có thành công không?
-- Sau khi sửa dữ liệu, một lần chạy lại có dùng cùng rule và nguồn không?
+- Which input version, files/partitions, and offsets did this batch read?
+- Which rules evaluated it, and under which policy version?
+- How many records were filtered, skipped, or quarantined?
+- Was the final decision PASS, WARN, or BLOCK? Who approved processing?
+- Which target table/partition received the data, and did its commit succeed?
+- After fixing bad inputs, did the rerun use identical rules and sources?
 
-Một bản ghi audit có cấu trúc có thể như sau:
+A structured audit record can look like:
 
 ```json
 {
@@ -405,70 +405,69 @@ Một bản ghi audit có cấu trúc có thể như sau:
 }
 ```
 
-Đây là ví dụ biểu diễn dữ liệu audit, không phải schema chuẩn bắt buộc. Giá trị `warnThreshold: 0.0` có nghĩa ví dụ cảnh báo khi có bất kỳ invalid row nào, còn `blockThreshold: 0.005` chặn khi tỷ lệ lớn hơn 0,5%.
+This illustrates audit data structure, not a mandatory standard schema. `warnThreshold: 0.0` means warn on any invalid row, while `blockThreshold: 0.005` blocks when the rate exceeds 0.5%.
 
-**Lineage nên liên kết tới bằng chứng** chứ không sao chép dữ liệu nhạy cảm vào log. Với dữ liệu cá nhân, có thể dùng mã định danh, hash phù hợp, phân quyền và retention policy để hỗ trợ điều tra mà không lộ số điện thoại, email hoặc thông tin giao dịch.
+**Lineage should point to evidence** rather than copying sensitive payloads into logs. For personal data, use identifiers, appropriate hashes, access controls, and retention policies to enable investigations without exposing phone numbers, emails, or transaction details.
 
-### Khi có ngoại lệ nghiệp vụ
+### Handling Business Exceptions
 
-Đôi khi người chịu trách nhiệm dữ liệu chấp nhận phát hành dataset có cảnh báo cao hoặc xử lý trường hợp khẩn cấp. Nếu policy cho phép override, tối thiểu cần ghi lại:
+Occasionally, data owners approve releasing a dataset carrying severe warnings or handle emergencies. When policy permits overrides, record at least:
 
-1. Rule và finding bị override, dữ liệu/phiên bản bị ảnh hưởng.
-2. Người hoặc hệ thống có thẩm quyền phê duyệt và lý do.
-3. Thời gian hiệu lực, phạm vi và biện pháp giảm thiểu.
-4. Kết quả đối soát sau khi phát hành hoặc kế hoạch sửa dữ liệu.
+1. Overridden rule and finding, plus affected data/versions.
+2. Authorized human or system approver and justification.
+3. Effective duration, scope, and mitigating controls.
+4. Post-release reconciliation results or remediation plans.
 
-Không cho phép quy trình “sửa trực tiếp `status = PASS`” để che `BLOCK` trong audit. Kết quả kiểm tra gốc và quyết định ngoại lệ phải là hai thông tin tách biệt.
+Never allow workflows that "directly edit `status = PASS`" to hide a `BLOCK` in audits. Original check outcomes and exception approvals must remain separate records.
 
-## 10. Những lỗi triển khai thường gặp
+## 10. Common Implementation Mistakes
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Đánh đồng mọi null với lỗi nghiêm trọng | Dừng lô không cần thiết hoặc loại bỏ dữ liệu hợp lệ. | Phân loại trường bắt buộc/tùy chọn theo hợp đồng. |
-| Đánh đồng `WARN` với `PASS` | Người dùng không biết dữ liệu còn rủi ro. | Ghi cảnh báo, số liệu, chủ sở hữu và trạng thái xử lý. |
-| Kiểm tra tỷ lệ lỗi mà không giữ mẫu số | Số liệu khó so sánh, ngưỡng có thể bị “lách” sau khi filter. | Ghi định nghĩa mẫu số, thời điểm kiểm tra và phạm vi. |
-| Đặt gate sau khi đã ghi trực tiếp vào bảng đích | Phát hiện BLOCK quá muộn, khó thu hồi kết quả. | Dùng staging và cơ chế publish/commit có kiểm soát. |
-| Dùng skip vô hạn cho mọi exception | Che giấu lỗi hệ thống, mất dữ liệu âm thầm. | Phân loại lỗi dữ liệu và lỗi hạ tầng, đặt skip/retry limit. |
-| Tắt rule để giảm số lượng alert | Mất khả năng bảo vệ hợp đồng chất lượng. | Điều chỉnh policy có phiên bản và phê duyệt. |
-| Chỉ lưu “job failed” | Không biết lỗi ở quy tắc hoặc bản ghi nào. | Log ruleId, nguồn, số liệu, runId và lineage. |
-| Chặn toàn bộ streaming job vì một sự kiện xấu | Tăng backlog, gây gián đoạn không cần thiết. | Gate theo event/partition và DLQ khi hợp đồng cho phép. |
-| Coi timeout khi kiểm tra là PASS | Có thể công bố dữ liệu chưa kiểm chứng. | Dùng `UNKNOWN` với chính sách fail-closed ở gate bắt buộc. |
-| Mở lại job mà không đối soát kết quả đã ghi | Nguy cơ ghi trùng hoặc thiếu dữ liệu. | Lưu checkpoint, commit status và idempotency key. |
+| Treating every null as critical | Halts batches needlessly or drops valid data. | Classify required vs. optional fields per contract. |
+| Treating `WARN` identically to `PASS` | Consumers remain unaware of lingering data risk. | Record warnings, metrics, owners, and remediation status. |
+| Checking error rates without pinning the denominator | Metrics resist comparison; thresholds can be gamed post-filter. | Document denominator definition, measurement point, and scope. |
+| Placing the gate after direct target writes | Catches `BLOCK` too late; hard to retract results. | Use staging and controlled publish/commit mechanisms. |
+| Using unlimited skips for every exception | Hides systemic bugs; silently loses data. | Separate data errors from infra errors; cap skips/retries. |
+| Disabling rules to quiet alert noise | Loses quality contract protection. | Adjust policies through versioned, approved changes. |
+| Logging only "job failed" | Unknown which rule or records failed. | Log `ruleId`, source, metrics, `runId`, and lineage. |
+| Blocking an entire streaming job over one bad event | Spikes backlog, causes needless outages. | Gate per event/partition and route to DLQ when contract permits. |
+| Treating a check timeout as PASS | Risks publishing unverified data. | Emit `UNKNOWN` with fail-closed policy at mandatory gates. |
+| Restarting a job without reconciling prior writes | Risks duplicate or missing data. | Persist checkpoints, commit statuses, and idempotency keys. |
 
-## 11. Tình huống tự kiểm tra
+## 11. Self-Check Scenarios
 
-**Tình huống A.** Một báo cáo doanh thu có 5% bản ghi thiếu số điện thoại, nhưng phone là trường tùy chọn và báo cáo không dùng trường này để tính toán. Có cần dừng toàn bộ batch không?
+**Scenario A.** A revenue report has 5% records missing phone numbers, yet `phone` is optional and unused in calculations. Should the entire batch stop?
 
-**Gợi ý:** Không tự động dừng. Theo hợp đồng minh họa, cần tạo WARN, ghi tỷ lệ theo nguồn và xử lý cải thiện dữ liệu. Nếu job khác cần phone bắt buộc, chính sách của job đó có thể là BLOCK.
+**Hint:** Do not auto-stop. Under the illustrative contract, emit `WARN`, track the rate by source, and work on upstream improvement. If another job requires `phone`, that job's policy may be `BLOCK`.
 
-**Tình huống B.** Pipeline nhập 2 triệu đơn hàng, phát hiện 1 đơn hàng trùng mã thanh toán. Tỷ lệ trùng rất nhỏ. Có thể bỏ qua vì “dưới 1%” không?
+**Scenario B.** A pipeline ingests 2 million orders and detects 1 duplicate payment ID. The duplicate rate is tiny. Can it be ignored because it is "under 1%"?
 
-**Gợi ý:** Không nếu khóa thanh toán duy nhất là ràng buộc tuyệt đối. Dung sai thống kê không thay thế hard invariant; cần cách ly/đối soát và chặn phạm vi xuất bản bị ảnh hưởng.
+**Hint:** Not if unique payment keys are an absolute invariant. Statistical tolerance never replaces hard invariants; quarantine/reconcile and block the affected publication scope.
 
-**Tình huống C.** Một job có hai phép kiểm tra: số điện thoại null 5% → WARN, đối soát tổng tiền không khớp → BLOCK. Quyết định cuối nên là gì?
+**Scenario C.** A job has two checks: 5% null phones → `WARN`, revenue reconciliation mismatch → `BLOCK`. What should the final decision be?
 
-**Gợi ý:** BLOCK đối với tập dữ liệu được bảo vệ; vẫn lưu cả phát hiện WARN và BLOCK để điều tra đầy đủ. Không bỏ qua kiểm tra blocking chỉ vì những kiểm tra khác đạt.
+**Hint:** `BLOCK` for the protected dataset; retain both the `WARN` and `BLOCK` findings for full investigation. Never ignore blocking checks just because other checks passed.
 
-**Tình huống D.** Trong luồng Kafka, 10 sự kiện của cửa sổ 12:00–12:05 đến muộn sau khi hệ thống đã tính tỷ lệ lỗi. Có nên thay đổi số đo không?
+**Scenario D.** In a Kafka stream, 10 events for window 12:00–12:05 arrive late after error rates were computed. Should measurements update?
 
-**Gợi ý:** Phụ thuộc watermark, allowed lateness và chính sách phát lại/cập nhật kết quả. Cần ghi rõ số đo ở trạng thái tạm thời hay cuối cùng; không mặc định số liệu tại phút 12:05 là kết quả bất biến.
+**Hint:** Depends on watermark, allowed lateness, and result revision/re-emission policy. Mark clearly whether metrics are provisional or final; never assume numbers at 12:05 are immutable.
 
-**Tình huống E.** Bộ kiểm tra uniqueness bị lỗi kết nối và không trả về kết quả, nhưng các phép kiểm tra khác PASS. Có được xuất bản dữ liệu tài chính không?
+**Scenario E.** The uniqueness check hits a connection error and returns no result while all other checks PASS. May financial data be published?
 
-**Gợi ý:** Nếu uniqueness là ràng buộc bắt buộc, trạng thái là UNKNOWN và policy nên fail closed tại publication gate. Ghi nhận lỗi kiểm tra và thử lại; không tự chuyển UNKNOWN thành PASS.
+**Hint:** If uniqueness is a mandatory constraint, status is `UNKNOWN` and policy should fail closed at the publication gate. Log the check error and retry; never turn `UNKNOWN` into `PASS`.
 
-## 12. Checklist thiết kế một quality gate đáng tin cậy
+## 12. Checklist for Designing a Reliable Quality Gate
 
-Trước khi cho pipeline dữ liệu đi vào vận hành, trả lời được các câu hỏi sau:
+Before running a data pipeline in production, answer:
 
-- **Contract:** rule nào bắt buộc, rule nào cảnh báo, ngưỡng là bao nhiêu, ai sở hữu?
-- **Scope:** kiểm tra theo record, chunk, partition, batch hay cửa sổ? BLOCK chặn điều gì?
-- **Measurement:** mẫu số, thời điểm đo, số đếm và xử lý các bản ghi lỗi có nhất quán không?
-- **Action:** WARN đi tới hệ thống cảnh báo nào? BLOCK giữ dữ liệu ở đâu? Có quarantine và retry không?
-- **Consistency:** dữ liệu đã ghi trước lúc gate thất bại được xử lý thế nào? Có staging/commit/idempotency?
-- **Traceability:** có lưu `runId`, `ruleVersion`, input/output version, checkpoint, lý do và bằng chứng không?
-- **Recovery:** ai xử lý vấn đề, khi nào kiểm tra lại và làm sao mở gate không gây ghi trùng?
-- **Verification:** có kiểm thử cả PASS, WARN, BLOCK, UNKNOWN, dữ liệu đến muộn và lỗi hệ thống kiểm tra không?
+- **Contract:** which rules block, which warn, what are the thresholds, and who owns them?
+- **Scope:** evaluated per record, chunk, partition, batch, or window? What does `BLOCK` halt?
+- **Measurement:** are denominators, measurement timing, counts, and error handling consistent?
+- **Action:** where do `WARN` alerts go? Where does `BLOCK` hold data? Are quarantine and retries configured?
+- **Consistency:** what happens to data written before a late gate fails? Are staging, commits, and idempotency in place?
+- **Traceability:** are `runId`, `ruleVersion`, input/output versions, checkpoints, reasons, and evidence saved?
+- **Recovery:** who resolves failures, when do checks re-run, and how do gates re-open without duplicate writes?
+- **Verification:** are PASS, WARN, BLOCK, UNKNOWN, late data, and check-system failures all tested?
 
-**Ghi nhớ:** Một **cảnh báo chất lượng** giúp phát hiện và theo dõi rủi ro khi pipeline vẫn được phép tiếp tục trong phạm vi hợp đồng. Một **điều kiện bắt buộc dừng** là quality gate ngăn công bố hoặc xử lý tiếp dữ liệu có thể gây sai lệch không chấp nhận được. Sự khác biệt đến từ **hợp đồng, ngưỡng, mức tác động và ranh giới thực thi**, không chỉ từ tên lỗi. Để pipeline DATA_PROCESSING đáng tin cậy, mọi quyết định cần đi cùng số liệu, quarantine phù hợp, đối soát kết quả và lineage có thể kiểm chứng.
-
+**Key takeaway:** A **quality warning** detects and tracks risk while allowing the pipeline to proceed within contract bounds. A **hard-stop condition** is a quality gate blocking publication or continuation when unacceptable errors could occur. The distinction comes from **contracts, thresholds, impact severity, and execution boundaries**, not error names alone. For reliable DATA_PROCESSING pipelines, pair every decision with metrics, proper quarantine, output reconciliation, and verifiable lineage.

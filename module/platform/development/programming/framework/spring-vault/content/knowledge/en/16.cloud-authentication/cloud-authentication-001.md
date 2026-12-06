@@ -1,80 +1,80 @@
-# AWS IAM và yêu cầu ký để chứng minh danh tính
+# AWS IAM and Signed Requests to Prove Identity
 
-> **Chương:** Xác thực cloud  
-> **Trong module Spring Vault:** Tìm hiểu cách ứng dụng Java sử dụng danh tính workload AWS để đăng nhập HashiCorp Vault bằng yêu cầu AWS Signature Version 4 (SigV4), nhận Vault token có policy giới hạn, rồi dùng `VaultTemplate`/`VaultOperations` truy cập secret. Bài tập trung vào **AWS IAM authentication**, không phải cách Vault phát hành AWS access key bằng AWS secrets engine.
+> **Chapter:** Cloud Authentication  
+> **In the Spring Vault module:** Learn how a Java application uses an AWS workload identity to log in to HashiCorp Vault with an AWS Signature Version 4 (SigV4) signed request, receive a policy-scoped Vault token, and then use `VaultTemplate`/`VaultOperations` to access secrets. This lesson focuses on **AWS IAM authentication**, not on how Vault issues AWS access keys using the AWS secrets engine.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích cơ chế chứng minh danh tính bằng yêu cầu AWS STS `GetCallerIdentity` **đã ký**, thay vì gửi AWS secret access key trực tiếp đến Vault.
-2. Vẽ luồng: AWS credential provider → Spring Vault `AwsIamAuthentication` → Vault auth endpoint → AWS STS → Vault token → Vault policy → KV/Transit/PKI.
-3. Phân biệt **AWS IAM role**, **Vault AWS auth role**, **Vault ACL policy**, **AWS session credentials** và **Vault login token**.
-4. Thiết lập thử nghiệm an toàn gồm AWS workload role, cấu hình auth mount/role phía Vault, `X-Vault-AWS-IAM-Server-ID` và cấu hình Java/Spring Cloud Vault tương ứng.
-5. Đọc secret KV v2 sau khi login bằng IAM, hiểu các API path và capability cần cấp.
-6. Chẩn đoán lỗi AWS credentials, sai Region/STS endpoint, chữ ký SigV4, ARN binding, token TTL, policy 403 và TLS.
-7. Thiết kế kiểm thử tích hợp và giám sát để giảm replay, credential exposure và cấp quyền quá rộng.
+1. Explain the mechanism of proving identity using a **signed** AWS STS `GetCallerIdentity` request, instead of sending an AWS secret access key directly to Vault.
+2. Trace the flow: AWS credential provider → Spring Vault `AwsIamAuthentication` → Vault auth endpoint → AWS STS → Vault token → Vault policy → KV/Transit/PKI.
+3. Distinguish between an **AWS IAM role**, a **Vault AWS auth role**, a **Vault ACL policy**, **AWS session credentials**, and a **Vault login token**.
+4. Set up a safe test configuration including an AWS workload role, Vault auth mount/role configuration, `X-Vault-AWS-IAM-Server-ID`, and the corresponding Java/Spring Cloud Vault configuration.
+5. Read a KV v2 secret after logging in with IAM, and understand the required API paths and capabilities.
+6. Diagnose errors related to AWS credentials, incorrect Region/STS endpoint, SigV4 signatures, ARN binding, token TTL, policy 403s, and TLS.
+7. Design integration tests and monitoring to reduce replay risks, credential exposure, and overly broad permissions.
 
-## 1. Tại sao ứng dụng Spring trên AWS cần IAM auth với Vault?
+## 1. Why Do Spring Applications on AWS Need IAM Auth with Vault?
 
-Một `orders-service` chạy trên Amazon ECS, EC2, Lambda hoặc EKS cần lấy API key thanh toán từ HashiCorp Vault. Có hai phương án:
+An `orders-service` running on Amazon ECS, EC2, Lambda, or EKS needs to retrieve a payment API key from HashiCorp Vault. There are two approaches:
 
-- **Cách yếu:** chép một Vault root token hoặc token dùng chung vào image/`application.yml`, rồi để mọi instance dùng nó.
-- **Cách phù hợp hơn:** ứng dụng sử dụng **danh tính AWS đã được nền tảng cấp** cho workload (chẳng hạn ECS task role hoặc EC2 instance profile role) để chứng minh mình là ai. Vault xác minh danh tính này và phát **Vault token ngắn hạn với policy quyền tối thiểu**.
+- **Weak approach:** copying a Vault root token or a shared token into the image/`application.yml` and letting every instance use it.
+- **Better approach:** the application uses the **AWS identity provisioned by the platform** for the workload (such as an ECS task role or an EC2 instance profile role) to prove who it is. Vault verifies this identity and issues a **short-lived Vault token with least-privilege policies**.
 
-AWS IAM auth giúp giảm nhu cầu phân phối **một bí mật Vault tĩnh ban đầu** cho từng instance. Nó **không loại bỏ mọi bí mật**: AWS credentials vẫn tồn tại tại runtime hoặc qua cơ chế cấp phát tạm thời, Vault token vẫn là bearer token phải bảo vệ, và những API key ứng dụng đọc về vẫn có thể bị lộ nếu bị log.
+AWS IAM auth reduces the need to distribute **an initial static Vault secret** to each instance. It **does not eliminate all secrets**: AWS credentials still exist at runtime or through temporary issuance mechanisms, the Vault token is still a bearer token that must be protected, and the API keys the application reads can still be exposed if logged.
 
-Ví dụ hợp đồng mong muốn:
+Example desired contract:
 
-| Đối tượng | Ví dụ giả định | Vai trò |
+| Entity | Hypothetical Example | Role |
 |---|---|---|
-| AWS account | `123456789012` | Tài khoản sở hữu IAM role của workload |
-| AWS IAM role | `arn:aws:iam::123456789012:role/OrdersRuntimeRole` | Danh tính mà `orders-service` đang sử dụng để ký yêu cầu |
-| Vault auth mount | `auth/aws` | Nơi Vault tiếp nhận IAM login |
-| Vault AWS auth role | `orders-iam` | Ràng buộc các AWS principal được phép login |
-| Vault ACL policy | `orders-payment-read` | Chỉ cho đọc key KV đã quy định |
-| KV v2 mount | `secret/` | Nơi đặt secret tĩnh |
-| KV key logic | `prod/orders/payment` | Đường dẫn dữ liệu nghiệp vụ |
+| AWS account | `123456789012` | Account owning the workload's IAM role |
+| AWS IAM role | `arn:aws:iam::123456789012:role/OrdersRuntimeRole` | Identity that `orders-service` uses to sign requests |
+| Vault auth mount | `auth/aws` | Where Vault accepts IAM logins |
+| Vault AWS auth role | `orders-iam` | Binds the AWS principals allowed to log in |
+| Vault ACL policy | `orders-payment-read` | Allows reading only the designated KV key |
+| KV v2 mount | `secret/` | Where static secrets are stored |
+| Logical KV key | `prod/orders/payment` | Business data path |
 
-**Cần phân biệt hai chữ “role”:** `OrdersRuntimeRole` được tạo trong **AWS IAM**; `orders-iam` được tạo trong **Vault auth/aws** để ánh xạ AWS principal đến một tập Vault policies. Chúng không tự sinh ra nhau và không bắt buộc trùng tên.
+**Distinguish the two uses of the word "role":** `OrdersRuntimeRole` is created in **AWS IAM**; `orders-iam` is created in **Vault auth/aws** to map an AWS principal to a set of Vault policies. They do not automatically create each other and do not have to share the same name.
 
-## 2. Ba lớp danh tính và quyền truy cập
+## 2. Three Layers of Identity and Access Control
 
-| Lớp | Dùng chứng từ nào? | Ai kiểm tra? | Quyền nằm ở đâu? |
+| Layer | Which credential is used? | Who verifies it? | Where do permissions live? |
 |---|---|---|---|
-| **AWS identity** | AWS access key ID + secret access key, thường kèm session token tạm thời; SDK có thể lấy từ AWS runtime | AWS STS xác minh chữ ký và trả danh tính caller | AWS IAM trust relationship/policies quyết định role được cấp và các quyền AWS khác |
-| **Vault login** | Yêu cầu `GetCallerIdentity` được ký SigV4, đóng gói gửi vào `auth/aws/login` | Vault dùng STS để xác minh rồi so với Vault auth role | `bound_iam_principal_arn` và các ràng buộc của role |
-| **Vault secrets access** | Vault token nhận sau khi login thành công | Vault server kiểm tra mỗi API request | ACL policy trên path/capability, ví dụ `read` tại `secret/data/...` |
+| **AWS identity** | AWS access key ID + secret access key, typically with a temporary session token; the SDK can obtain them from the AWS runtime | AWS STS verifies the signature and returns the caller identity | AWS IAM trust relationships/policies determine which role can be assumed and other AWS permissions |
+| **Vault login** | A SigV4-signed `GetCallerIdentity` request, packaged and sent to `auth/aws/login` | Vault uses STS to verify it, then checks against the Vault auth role | `bound_iam_principal_arn` and the role's constraints |
+| **Vault secrets access** | The Vault token received after a successful login | The Vault server checks every API request | ACL policies on paths/capabilities, e.g., `read` on `secret/data/...` |
 
-Đừng nhầm:
+Do not confuse them:
 
-1. **AWS session token** (trong bộ AWS credentials tạm thời) là một phần thông tin AWS dùng để xác minh quyền ký request; nó không phải Vault token.
-2. **Vault token** được Vault phát hành sau login, dùng ở `X-Vault-Token` trên những API request tiếp theo; nó không dùng để gọi AWS STS như AWS credentials.
-3. **Vault policy** không tự cấp quyền AWS `s3:GetObject` hoặc `dynamodb:Query`. Ngược lại, một IAM role có quyền truy cập S3 không mặc nhiên được quyền đọc mọi KV path trong Vault.
-4. **Spring Security user JWT** (nếu service có REST API) là chứng từ xác thực người dùng đầu cuối, không tự được dùng làm Vault token hay AWS IAM credentials.
+1. **AWS session token** (within temporary AWS credentials) is part of the AWS credential material used to prove signing authority for a request; it is not a Vault token.
+2. **Vault token** is issued by Vault after login and sent in `X-Vault-Token` on subsequent API requests; it is not used to call AWS STS like AWS credentials.
+3. **Vault policy** does not grant AWS permissions such as `s3:GetObject` or `dynamodb:Query`. Conversely, an IAM role with S3 access is not automatically allowed to read every KV path in Vault.
+4. **Spring Security user JWT** (if the service exposes a REST API) is an end-user authentication credential, and is not automatically used as a Vault token or AWS IAM credentials.
 
-### Ví dụ tách trách nhiệm
+### Example of Separation of Responsibilities
 
-Người dùng gọi REST endpoint thanh toán bằng JWT → Spring Security kiểm tra quyền người dùng → business service sử dụng `VaultOperations` với Vault token của **orders-service** → Vault policy chỉ cho đọc API key → orders-service gọi đối tác thanh toán. Vault thấy danh tính workload đã login, không tự đánh giá người dùng có sở hữu đơn hàng hay không.
+A user calls the payment REST endpoint with a JWT → Spring Security checks user permissions → the business service uses `VaultOperations` with the Vault token of **orders-service** → the Vault policy only allows reading the API key → orders-service calls the payment partner. Vault sees the logged-in workload identity; it does not evaluate whether the user owns the order.
 
-## 3. SigV4: vì sao ký một yêu cầu STS lại chứng minh được danh tính?
+## 3. SigV4: Why Does Signing an STS Request Prove Identity?
 
-### 3.1. Khái niệm yêu cầu được ký
+### 3.1. Concept of a Signed Request
 
-AWS Signature Version 4 tạo chữ ký dựa trên nhiều thành phần của HTTP request, trong đó có HTTP method, canonical URI/query, các headers được ký, hash của payload, thời gian, service và Region. Việc tạo chữ ký yêu cầu khả năng truy cập **secret access key** tương ứng với AWS credential.
+AWS Signature Version 4 generates a signature over multiple components of an HTTP request, including the HTTP method, canonical URI/query, signed headers, payload hash, timestamp, service, and Region. Generating the signature requires access to the **secret access key** corresponding to the AWS credential.
 
-Trong Vault AWS IAM authentication, client **chuẩn bị nhưng không tự gửi trực tiếp yêu cầu STS**:
+In Vault AWS IAM authentication, the client **prepares but does not send the STS request directly**:
 
-1. Tạo HTTP request tới AWS STS cho action `GetCallerIdentity`.
-2. Ký request đó bằng AWS SigV4, thường với credential tạm thời do AWS workload role cấp.
-3. Đóng gói **method, URL, body, headers** của request đã ký trong body login gửi tới Vault.
-4. Vault kiểm tra cấu trúc/ràng buộc request rồi **gửi yêu cầu STS đã ký tới AWS**.
-5. STS xác minh chữ ký và trả danh tính AWS caller (Account/Arn/UserId); Vault đối chiếu với role được cấu hình.
-6. Nếu phù hợp, Vault cấp token gắn policies/TTL; client sử dụng token đó để gọi Vault API.
+1. Constructs an HTTP request to AWS STS for the `GetCallerIdentity` action.
+2. Signs that request using AWS SigV4, typically with temporary credentials issued to the AWS workload role.
+3. Packages the signed request's **method, URL, body, and headers** into the login body sent to Vault.
+4. Vault validates the request structure/constraints and then **forwards the signed STS request to AWS**.
+5. STS verifies the signature and returns the AWS caller identity (Account/Arn/UserId); Vault matches it against the configured role.
+6. If matched, Vault issues a token with attached policies/TTL; the client uses that token to call the Vault API.
 
-**AWS secret access key không được gửi trực tiếp đến Vault trong IAM login.** Tuy nhiên, request đã ký là **bằng chứng có thể bị lợi dụng nếu bị đánh cắp trong cửa sổ hiệu lực**, vì vậy vẫn phải bảo vệ TLS, nội dung request, logs và chống replay.
+**The AWS secret access key is not sent directly to Vault during IAM login.** However, the signed request is **proof that can be abused if stolen within its validity window**, so TLS, request contents, logs, and replay protection must still be guarded.
 
-### 3.2. Sơ đồ sequence
+### 3.2. Sequence Diagram
 
 ~~~mermaid
 sequenceDiagram
@@ -86,196 +86,196 @@ sequenceDiagram
     participant T as AWS STS
     participant K as Vault KV v2 + ACL
 
-    W->>S: Yêu cầu xác thực Vault
-    S->>A: Lấy AWS credentials hiện hành
-    A-->>S: Access key ID + secret key + session token (nếu có)
-    S->>S: Tạo POST GetCallerIdentity<br/>ký AWS SigV4 + Server-ID
+    W->>S: Request Vault authentication
+    S->>A: Obtain current AWS credentials
+    A-->>S: Access key ID + secret key + session token (if any)
+    S->>S: Build POST GetCallerIdentity<br/>sign AWS SigV4 + Server-ID
     S->>V: POST /v1/auth/aws/login<br/>role + signed STS request
-    V->>T: Gửi request STS đã ký tới AWS
+    V->>T: Forward signed STS request to AWS
     T-->>V: Caller identity: Account, Arn, UserId
-    V->>V: Kiểm tra IAM principal binding<br/>và cấu hình Vault role
-    alt Principal hợp lệ
+    V->>V: Verify IAM principal binding<br/>and Vault role configuration
+    alt Valid principal
         V-->>S: Vault token + policies + TTL
         S-->>W: Vault login token
         W->>K: GET /v1/secret/data/prod/orders/payment<br/>X-Vault-Token
-        K-->>W: Secret hoặc 403/404 theo policy
-    else Principal không hợp lệ hoặc chữ ký lỗi
-        V-->>S: Login bị từ chối
+        K-->>W: Secret or 403/404 per policy
+    else Invalid principal or signature error
+        V-->>S: Login rejected
     end
 ~~~
 
-**Điểm mạng thường bị hiểu sai:** client Java cần liên lạc với Vault và nguồn AWS credentials của workload; trong flow IAM này, **Vault server cần có đường mạng đến AWS STS** vì Vault là bên gửi signed request đi xác minh. Client không bắt buộc trực tiếp gọi STS cho hành động `GetCallerIdentity` qua luồng xác thực này. Nếu STS bị chặn ở mạng của Vault, login vẫn thất bại dù pod kết nối được tới Vault.
+**A common networking misconception:** the Java client needs connectivity to Vault and to the workload's AWS credential source; in this IAM flow, **the Vault server needs network reachability to AWS STS** because Vault is the party sending the signed request for verification. The client does not need to call STS directly for `GetCallerIdentity` in this authentication flow. If STS is blocked on Vault's network, login will still fail even if the pod can reach Vault.
 
-### 3.3. SigV4 bảo vệ những phần nào?
+### 3.3. What Parts Does SigV4 Protect?
 
-| Thành phần của STS request | Tác dụng |
+| STS Request Component | Purpose |
 |---|---|
-| HTTP method | Gắn chữ ký với thao tác; flow IAM này sử dụng POST |
-| URL/Host STS | Gắn chữ ký với endpoint AWS STS được chọn |
-| Body action/version | Chỉ định `Action=GetCallerIdentity&Version=2011-06-15` |
-| `Authorization` SigV4 | Chứa thông tin credential scope, danh sách signed headers và chữ ký; **không phải** AWS secret key |
-| `X-Amz-Date` | Gắn timestamp vào yêu cầu đã ký |
-| `X-Amz-Security-Token` | Có mặt khi dùng AWS temporary session credentials |
-| `X-Vault-AWS-IAM-Server-ID` | Header bổ sung được **ký**, giúp ràng buộc signed request với Vault server dự kiến |
+| HTTP method | Binds the signature to the operation; this IAM flow uses POST |
+| STS URL/Host | Binds the signature to the chosen AWS STS endpoint |
+| Body action/version | Specifies `Action=GetCallerIdentity&Version=2011-06-15` |
+| SigV4 `Authorization` | Contains the credential scope, list of signed headers, and signature; **not** the AWS secret key |
+| `X-Amz-Date` | Attaches a timestamp to the signed request |
+| `X-Amz-Security-Token` | Present when using AWS temporary session credentials |
+| `X-Vault-AWS-IAM-Server-ID` | An additional **signed** header that helps bind the signed request to the intended Vault server |
 
-Ở phía AWS STS, `GetCallerIdentity` trả thông tin về caller mà chữ ký xác nhận. Vault dùng identity đó để kiểm tra **ai là người ký**, không chỉ tin vào một chuỗi ARN do client tự khai báo.
+On the AWS STS side, `GetCallerIdentity` returns information about the caller confirmed by the signature. Vault uses that identity to verify **who signed the request**, rather than merely trusting an ARN string self-declared by the client.
 
-## 4. Payload IAM login: bốn trường được ký, không phải AWS password
+## 4. IAM Login Payload: Four Signed Fields, Not an AWS Password
 
-Vault nhận login tại endpoint mặc định:
+Vault receives logins at the default endpoint:
 
 ~~~text
 POST https://vault.internal.example:8200/v1/auth/aws/login
 Content-Type: application/json
 ~~~
 
-Body khái niệm:
+Conceptual body:
 
 ~~~json
 {
   "role": "orders-iam",
   "iam_http_request_method": "POST",
-  "iam_request_url": "<BASE64_URL_STS_DA_KY>",
-  "iam_request_body": "<BASE64_BODY_GET_CALLER_IDENTITY>",
-  "iam_request_headers": "<BASE64_JSON_CAC_HEADER_DA_KY>"
+  "iam_request_url": "<BASE64_SIGNED_STS_URL>",
+  "iam_request_body": "<BASE64_GET_CALLER_IDENTITY_BODY>",
+  "iam_request_headers": "<BASE64_JSON_SIGNED_HEADERS>"
 }
 ~~~
 
-Các chuỗi trong dấu ngoặc là **placeholder**, không phải payload có thể gửi để login. Thư viện Spring Vault/AWS SDK sẽ tạo và ký dữ liệu thật tại runtime. Khi sử dụng API trực tiếp, phải bảo đảm từng trường phản ánh **chính xác request đã ký**, vì thay header/body sau khi ký có thể làm chữ ký không hợp lệ.
+The bracketed strings are **placeholders**, not a payload you can send to log in. The Spring Vault/AWS SDK libraries generate and sign the real data at runtime. When calling the API directly, you must ensure each field reflects **the exact signed request**, because modifying headers or the body after signing invalidates the signature.
 
-| Trường login | Ý nghĩa |
+| Login Field | Meaning |
 |---|---|
-| `role` | Tên Vault auth role sẽ dùng để đối chiếu IAM principal và phát policies |
-| `iam_http_request_method` | Method của signed STS request, thông thường `POST` |
-| `iam_request_url` | URL của STS request, được Base64 hóa để đóng gói |
-| `iam_request_body` | Body chứa hành động `GetCallerIdentity`, Base64 hóa |
-| `iam_request_headers` | Headers của request đã ký (định dạng mà Vault API chấp nhận), bao gồm SigV4 header |
+| `role` | Name of the Vault auth role used to match the IAM principal and issue policies |
+| `iam_http_request_method` | Method of the signed STS request, typically `POST` |
+| `iam_request_url` | URL of the STS request, Base64-encoded for packaging |
+| `iam_request_body` | Body containing the `GetCallerIdentity` action, Base64-encoded |
+| `iam_request_headers` | Headers of the signed request (in the format accepted by the Vault API), including the SigV4 header |
 
-**Base64 là cách biểu diễn byte, không phải mã hóa bảo mật.** Nếu log toàn bộ login payload thì attacker có thể lấy bằng chứng đã ký còn hiệu lực; không cho payload xuất hiện trong application logs, HTTP traces, exception details hay hệ thống theo dõi có quyền truy cập rộng.
+**Base64 is a byte encoding, not security encryption.** If the entire login payload is logged, an attacker can extract a still-valid signed proof; prevent the payload from appearing in application logs, HTTP traces, exception details, or monitoring systems with broad access.
 
-Lưu ý: những trường này mô tả **signed request gửi cho STS**, không phải yêu cầu đọc `secret/data/...`. Sau khi login, client gửi **Vault token** trong các Vault API request bình thường; không cần ký mọi lần đọc KV bằng AWS SigV4.
+Note: these fields describe **the signed request sent to STS**, not a request to read `secret/data/...`. After logging in, the client sends the **Vault token** in normal Vault API requests; you do not need to sign every KV read with AWS SigV4.
 
-## 5. Chống replay bằng `X-Vault-AWS-IAM-Server-ID`
+## 5. Preventing Replay with `X-Vault-AWS-IAM-Server-ID`
 
-### 5.1. Replay là gì?
+### 5.1. What Is Replay?
 
-Giả sử attacker sao chép được signed `GetCallerIdentity` request do một workload hợp lệ gửi để login. AWS SigV4 kiểm tra thời gian nên request không dùng được vô hạn, nhưng trong **cửa sổ còn hiệu lực**, một bản sao vẫn có thể bị thử gửi lại.
+Suppose an attacker copies a signed `GetCallerIdentity` request sent by a legitimate workload to log in. AWS SigV4 validates the timestamp so the request cannot be used indefinitely, but within its **validity window**, a copy could still be re-sent.
 
-Nếu hai Vault deployments cùng chấp nhận một AWS principal và không phân biệt signed request dành cho đâu, attacker có thể thử **phát lại login request lấy từ môi trường dev sang Vault prod**. Đây là một trong những mối đe dọa mà Vault hỗ trợ giảm thiểu.
+If two Vault deployments accept the same AWS principal and do not distinguish which Vault server a signed request is intended for, an attacker could try to **replay a login request captured from a dev environment against prod Vault**. This is one of the threats Vault helps mitigate.
 
-### 5.2. Gắn signed request với một Vault server dự kiến
+### 5.2. Binding the Signed Request to an Intended Vault Server
 
-Đội Vault Ops cấu hình:
+The Vault Ops team configures:
 
 ~~~bash
-# Chỉ dành cho người quản trị và môi trường được ủy quyền.
-# Giá trị phải khớp chính xác ở phía client.
+# For authorized administrators and environments only.
+# The value must match exactly on the client side.
 vault write auth/aws/config/client \
   iam_server_id_header_value="vault.internal.example"
 ~~~
 
-Spring Vault cấu hình `serverId("vault.internal.example")`. Client thêm `X-Vault-AWS-IAM-Server-ID` vào signed STS request; header phải có mặt trong **SignedHeaders** được AWS kiểm tra. Khi login, Vault yêu cầu giá trị header trùng với cấu hình trên.
+Spring Vault configures `serverId("vault.internal.example")`. The client adds `X-Vault-AWS-IAM-Server-ID` to the signed STS request; the header must be included in **SignedHeaders** verified by AWS. At login, Vault requires the header value to match the configuration above.
 
-Điểm cần nhớ:
+Key points to remember:
 
-- Header này **không phải** một mật khẩu và **không thay thế** TLS hoặc Vault ACL policies.
-- Phải được đưa vào phần **được ký**, chứ không chỉ gắn một header tùy ý sau khi ký.
-- Tên server thường dùng DNS công bố của Vault, nhưng điều kiện thực sự là **giá trị cấu hình Vault và client phải giống nhau**.
-- Dev/test/prod nên có giá trị riêng để hạn chế khả năng phát lại giữa môi trường.
-- Cửa sổ thời gian SigV4, bảo vệ endpoint TLS, không log signed payload và least-privilege IAM/Vault roles là những lớp bảo vệ bổ sung; không một biện pháp đơn lẻ là tuyệt đối.
+- This header is **not** a password and **does not replace** TLS or Vault ACL policies.
+- It must be included in the **signed** portion, not simply appended as an arbitrary header after signing.
+- The server name commonly uses Vault's published DNS name, though the actual requirement is that **the configured value on Vault and on the client must match**.
+- Dev/test/prod should use distinct values to limit replay across environments.
+- The SigV4 time window, endpoint TLS protection, not logging signed payloads, and least-privilege IAM/Vault roles are complementary layers of defense; no single control is absolute.
 
 ~~~mermaid
 flowchart TB
-    R["Signed STS request<br/>từ workload dev"] --> DEV["Vault dev<br/>Server-ID = vault-dev.example"]
-    R -. "Replay sang prod" .-> PROD["Vault prod<br/>Server-ID = vault-prod.example"]
-    DEV --> OK["Giá trị khớp<br/>và signature hợp lệ"]
-    PROD --> NO["Server-ID không khớp<br/>login bị từ chối"]
+    R["Signed STS request<br/>from dev workload"] --> DEV["Dev Vault<br/>Server-ID = vault-dev.example"]
+    R -. "Replay to prod" .-> PROD["Prod Vault<br/>Server-ID = vault-prod.example"]
+    DEV --> OK["Value matches<br/>and signature is valid"]
+    PROD --> NO["Server-ID mismatch<br/>login rejected"]
 ~~~
 
-Không sử dụng cùng một server ID cho mọi Vault deployment chỉ vì muốn đơn giản hóa cấu hình.
+Do not use the same server ID across all Vault deployments just to simplify configuration.
 
-## 6. Điều kiện cần có ở phía AWS
+## 6. Prerequisites on the AWS Side
 
-### 6.1. Cấp danh tính cho workload, không hard-code AWS key
+### 6.1. Assign an Identity to the Workload, Do Not Hard-Code AWS Keys
 
-AWS SDK có thể nhận credentials qua một `AwsCredentialsProvider`, thường là chuỗi nguồn mặc định của SDK. Tùy nền tảng:
+The AWS SDK can obtain credentials via an `AwsCredentialsProvider`, usually the SDK's default provider chain. Depending on the platform:
 
-| Nơi chạy | Nguồn danh tính thường dùng | Ghi chú bảo mật |
+| Runtime Environment | Typical Identity Source | Security Notes |
 |---|---|---|
-| EC2 | Instance profile gắn IAM role | Hạn chế quyền truy cập instance metadata; vận hành IMDSv2 theo chính sách |
-| ECS/Fargate | ECS task role, container credential endpoint | Phân biệt **task role** cho app với **task execution role** của hạ tầng |
-| Lambda | Execution role cung cấp temporary credentials | Không nhúng static access keys vào deployment package |
-| EKS | IRSA (web identity) hoặc EKS Pod Identity tùy cluster | Service account/pod phải được gắn đúng AWS role, SDK lấy temporary credentials theo cơ chế tương ứng |
-| Laptop/test | AWS profile/SSO hoặc assumed role thử nghiệm | Dùng account/role test; xác nhận role hiện tại, tránh dùng credential admin |
+| EC2 | Instance profile attached to an IAM role | Restrict access to instance metadata; operate IMDSv2 per policy |
+| ECS/Fargate | ECS task role, container credential endpoint | Distinguish the app's **task role** from the infrastructure's **task execution role** |
+| Lambda | Execution role providing temporary credentials | Do not embed static access keys in the deployment package |
+| EKS | IRSA (web identity) or EKS Pod Identity depending on cluster | The service account/pod must be bound to the right AWS role; the SDK obtains temporary credentials accordingly |
+| Laptop/test | AWS profile/SSO or test assumed role | Use a test account/role; verify the active role and avoid using admin credentials |
 
-Với EKS, đừng đồng nhất **AWS IAM auth của Vault** với **Vault Kubernetes auth**. Một pod EKS có thể đăng nhập Vault bằng signed AWS STS request nếu nó có AWS role phù hợp; hoặc dùng Kubernetes ServiceAccount JWT qua auth method `kubernetes` của Vault. Đây là hai đường xác thực khác nhau.
+With EKS, do not equate **Vault's AWS IAM auth** with **Vault Kubernetes auth**. An EKS pod can log in to Vault using a signed AWS STS request if it has a suitable AWS role; or it can use a Kubernetes ServiceAccount JWT via Vault's `kubernetes` auth method. These are two different authentication paths.
 
-Trong production, nên ưu tiên **temporary AWS credentials** do AWS workload identity cấp. `DefaultCredentialsProvider` rất tiện, nhưng cũng có thể chọn environment variables, shared profile hoặc nguồn khác theo thứ tự ưu tiên SDK: nếu image/pod vô tình chứa credentials mạnh hơn ở một nguồn ưu tiên cao, ứng dụng có thể ký bằng **principal ngoài dự kiến**. Cần kiểm tra ARN thực tế của workload ở môi trường test, không suy từ tên role trong code.
+In production, prefer **temporary AWS credentials** issued by the AWS workload identity. `DefaultCredentialsProvider` is convenient, but it can also pick up environment variables, shared profiles, or other sources according to SDK precedence: if an image/pod accidentally contains stronger credentials in a higher-precedence source, the application may sign with an **unintended principal**. Always verify the workload's actual ARN in a test environment rather than inferring it from the role name in code.
 
-### 6.2. Không nhầm IAM permissions với Vault ACL
+### 6.2. Do Not Confuse IAM Permissions with Vault ACLs
 
-AWS IAM policies/trust policies quyết định role nào có thể được assume và AWS APIs nào role có thể gọi. Vault role binding quyết định **AWS principal nào được login**. Vault ACL policies quyết định **Vault paths nào token được phép thao tác sau login**.
+AWS IAM policies/trust policies govern which roles can be assumed and which AWS APIs a role can call. Vault role bindings govern **which AWS principals can log in**. Vault ACL policies govern **which Vault paths a token can operate on after login**.
 
-Đặc biệt, cơ chế `sts:GetCallerIdentity` dùng để xác thực caller không đồng nghĩa workload cần quyền quản trị IAM hoặc quyền đọc mọi tài nguyên AWS. Tổ chức phải kiểm soát trust relationship của role, vì nếu attacker chiếm được khả năng assume role, họ có thể tạo signed request để đăng nhập Vault trong phạm vi role binding.
+In particular, using `sts:GetCallerIdentity` to verify the caller does not mean the workload needs IAM administrative permissions or permission to read all AWS resources. The organization must control the role's trust relationship, because if an attacker gains the ability to assume the role, they can generate signed requests to log in to Vault within that role binding's scope.
 
-### 6.3. Kiểm tra ARN principal
+### 6.3. Checking the Principal ARN
 
-Khi một AWS role được assume, STS có thể trả ARN dạng:
+When an AWS role is assumed, STS can return an ARN of the form:
 
 ~~~text
 arn:aws:sts::123456789012:assumed-role/OrdersRuntimeRole/<session-name>
 ~~~
 
-Trong cấu hình Vault, bạn thường bind bằng **IAM role ARN chuẩn**:
+In Vault configuration, you typically bind using the **canonical IAM role ARN**:
 
 ~~~text
 arn:aws:iam::123456789012:role/OrdersRuntimeRole
 ~~~
 
-Vault AWS auth hiểu danh tính role/assumed-role theo cơ chế của nó. Đừng tùy ý hard-code một session ARN có tên session thay đổi mỗi lần deployment. Với role nằm trong IAM path đặc biệt, wildcard hoặc cross-account, cần đối chiếu đúng semantics ARN/unique ID của bản Vault triển khai.
+Vault AWS auth understands role/assumed-role identities through its own resolution mechanism. Do not arbitrarily hard-code a session ARN whose session name changes on every deployment. For roles with custom IAM paths, wildcards, or cross-account setups, verify the exact ARN/unique ID semantics of the deployed Vault version.
 
-## 7. Thiết lập phía Vault: auth mount, role, policy, Server-ID
+## 7. Vault-Side Setup: Auth Mount, Role, Policy, Server-ID
 
-Phần này là **lệnh mẫu cho đội quản trị trên Vault test/được ủy quyền**, không phải thứ mà business application tự làm lúc khởi động. Giả sử:
+This section shows **sample commands for administrators on an authorized/test Vault**, not something a business application should do at startup. Assume:
 
-- AWS IAM principal của `orders-service` là `arn:aws:iam::123456789012:role/OrdersRuntimeRole`.
-- Vault public DNS name là `vault.internal.example`.
-- Auth mount là `aws`, KV v2 mount là `secret`.
-- Dữ liệu cần đọc là KV key `prod/orders/payment`, chỉ có field `api-key`.
+- The AWS IAM principal of `orders-service` is `arn:aws:iam::123456789012:role/OrdersRuntimeRole`.
+- Vault's public DNS name is `vault.internal.example`.
+- The auth mount is `aws`, and the KV v2 mount is `secret`.
+- The data to read is KV key `prod/orders/payment`, containing only the `api-key` field.
 
-### 7.1. Bật auth method và cấu hình server ID
+### 7.1. Enable the Auth Method and Configure Server ID
 
 ~~~bash
-# Chạy một lần bởi Vault operator khi auth/aws chưa tồn tại.
+# Run once by a Vault operator if auth/aws does not yet exist.
 vault auth enable -path=aws aws
 
-# Bật ràng buộc signed request với Vault server dự kiến.
+# Enable binding signed requests to the intended Vault server.
 vault write auth/aws/config/client \
   iam_server_id_header_value="vault.internal.example"
 ~~~
 
-Nếu auth method đã được mount ở path khác, ví dụ `aws-prod`, endpoint login là `auth/aws-prod/login` và Spring Vault phải khai báo `.path("aws-prod")`. Không được nhầm path **auth mount** với path **KV secrets engine**.
+If the auth method is mounted at a different path, such as `aws-prod`, the login endpoint is `auth/aws-prod/login` and Spring Vault must specify `.path("aws-prod")`. Never confuse the **auth mount** path with the **KV secrets engine** path.
 
-### 7.2. Policy tối thiểu để đọc KV v2
+### 7.2. Minimal Policy to Read KV v2
 
-Ví dụ nội dung file policy `orders-payment-read.hcl` được kiểm soát bởi đội vận hành:
+Example content of policy file `orders-payment-read.hcl` managed by operations:
 
 ~~~hcl
-# secret/ là KV v2 mount; data/ nằm trong Vault ACL API path.
+# secret/ is the KV v2 mount; data/ is part of the Vault ACL API path.
 path "secret/data/prod/orders/payment" {
   capabilities = ["read"]
 }
 ~~~
 
-Áp policy thông qua công cụ quản trị Vault:
+Apply the policy using the Vault admin tool:
 
 ~~~bash
 vault policy write orders-payment-read orders-payment-read.hcl
 ~~~
 
-Ví dụ chỉ đọc **một key**, không cấp `list` toàn bộ Vault, không cho ghi/xóa secret, không cấp `transit/decrypt` hoặc `sys/*`.
+This example reads only **one key**; it does not grant `list` across all of Vault, does not allow writing/deleting secrets, and does not grant `transit/decrypt` or `sys/*`.
 
-### 7.3. Gắn AWS IAM principal vào Vault role
+### 7.3. Bind the AWS IAM Principal to a Vault Role
 
 ~~~bash
 vault write auth/aws/role/orders-iam \
@@ -286,39 +286,39 @@ vault write auth/aws/role/orders-iam \
   token_max_ttl="1h"
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-| Tùy chọn Vault role | Mục đích |
+| Vault Role Option | Purpose |
 |---|---|
-| `auth_type=iam` | Chấp nhận IAM signed STS requests, **không** phải auth type `ec2` |
-| `bound_iam_principal_arn` | Danh sách AWS IAM principal được phép login bằng role này |
-| `token_policies` | Policies gắn vào Vault token sau login |
-| `token_ttl` | TTL tăng theo từng lần cấp/renew token trong giới hạn tương ứng |
-| `token_max_ttl` | Trần thời gian hiệu lực cho token theo cấu hình |
+| `auth_type=iam` | Accepts IAM signed STS requests, **not** auth type `ec2` |
+| `bound_iam_principal_arn` | List of AWS IAM principals allowed to log in with this role |
+| `token_policies` | Policies attached to the Vault token after login |
+| `token_ttl` | Incremental TTL applied on token issuance/renewal within configured bounds |
+| `token_max_ttl` | Maximum lifetime ceiling for the token per configuration |
 
-Để giảm cấp quyền quá rộng, bind **ARN cụ thể**, tránh wildcard kiểu `arn:aws:iam::123456789012:*` khi không có yêu cầu bảo mật đã đánh giá. Đặt role riêng cho môi trường prod/test và từng workload cần phân quyền khác nhau.
+To avoid granting overly broad permissions, bind **specific ARNs** and avoid wildcards like `arn:aws:iam::123456789012:*` unless there is an evaluated security requirement. Use separate roles for prod/test environments and for workloads with distinct authorization needs.
 
-**Lưu ý quan trọng về AWS unique ID:** Ở những phiên bản Vault hỗ trợ, `resolve_aws_unique_ids` cho role IAM thường mặc định bật; Vault có thể cần quyền/khả năng gọi `iam:GetRole` hoặc `iam:GetUser` **khi cấu hình hoặc cập nhật role** để ánh xạ ARN sang unique ID. Điều này giúp tránh việc role bị xóa rồi tạo lại cùng tên tự động thừa hưởng quyền. Nếu gặp lỗi tạo role do không resolve được ID, giải quyết quyền/trust hoặc cấu hình AWS phù hợp; **không tùy tiện tắt kiểm tra unique ID** để vượt lỗi.
+**Important note on AWS unique IDs:** In Vault versions that support it, `resolve_aws_unique_ids` for IAM roles is typically enabled by default; Vault may need permission/ability to call `iam:GetRole` or `iam:GetUser` **when configuring or updating the role** to map the ARN to a unique ID. This prevents a deleted and recreated role with the same name from automatically inheriting access. If role creation fails because the ID cannot be resolved, fix the permissions/trust or AWS configuration appropriately; **do not arbitrarily disable unique ID verification** to bypass the error.
 
-**Đường mạng của Vault:** Vault phải gửi signed `GetCallerIdentity` tới AWS STS endpoint thích hợp và nhận response. Nếu Vault hoạt động trong mạng riêng, cần egress/proxy/VPC endpoint hoặc cấu hình tương ứng đã được kiểm thử. Nếu có thêm kiểm tra IAM role metadata, quyền AWS cần thiết ở phía Vault phụ thuộc cấu hình auth method.
+**Vault network reachability:** Vault must send the signed `GetCallerIdentity` request to the appropriate AWS STS endpoint and receive the response. If Vault runs on a private network, ensure egress/proxy/VPC endpoints or equivalent tested configurations are in place. If additional IAM role metadata checks are enabled, the AWS permissions required on Vault's side depend on the auth method configuration.
 
-## 8. Spring Vault Java: cấu hình `AwsIamAuthentication`
+## 8. Spring Vault Java: Configuring `AwsIamAuthentication`
 
-### 8.1. Thành phần cần thiết
+### 8.1. Required Components
 
-Trong ứng dụng Spring Boot:
+In a Spring Boot application:
 
-- Spring Vault client, ví dụ dependency `org.springframework.vault:spring-vault-core` với phiên bản tương thích.
-- AWS SDK for Java để cung cấp credentials và ký SigV4. Với **Spring Vault 4.1.x**, API Javadoc của `AwsIamAuthenticationOptions` dùng AWS SDK **v2** (`software.amazon.awssdk.auth.credentials.AwsCredentialsProvider`); dependency liên quan là `software.amazon.awssdk:auth` (quản lý version bằng BOM phù hợp).
-- Vault endpoint HTTPS với CA trust, hostname verification và connect/read timeouts.
-- IAM principal runtime đã được cấp qua EC2/ECS/Lambda/EKS hoặc cơ chế AWS phù hợp.
-- Auth mount/role và Vault policy đã được tạo **trên Vault server**.
+- Spring Vault client, such as the `org.springframework.vault:spring-vault-core` dependency at a compatible version.
+- AWS SDK for Java to provide credentials and SigV4 signing. With **Spring Vault 4.1.x**, the Javadoc API of `AwsIamAuthenticationOptions` uses AWS SDK **v2** (`software.amazon.awssdk.auth.credentials.AwsCredentialsProvider`); the relevant dependency is `software.amazon.awssdk:auth` (version-managed with an appropriate BOM).
+- An HTTPS Vault endpoint with CA trust, hostname verification, and connect/read timeouts.
+- A runtime IAM principal provisioned via EC2/ECS/Lambda/EKS or an appropriate AWS mechanism.
+- Auth mount/role and Vault policy already created **on the Vault server**.
 
-**Chú ý phiên bản:** Một số ví dụ tài liệu lịch sử của Spring Vault sử dụng class AWS SDK v1 như `BasicAWSCredentials` hoặc `InstanceProfileCredentialsProvider`. Không trộn chúng vào code dựa trên Java API của Spring Vault 4.1.x dùng AWS SDK v2. Chọn dependency và API theo đúng version dự án.
+**Version note:** Some historical Spring Vault documentation examples use AWS SDK v1 classes such as `BasicAWSCredentials` or `InstanceProfileCredentialsProvider`. Do not mix them into code targeting the Spring Vault 4.1.x Java API, which uses AWS SDK v2. Choose dependencies and APIs matching your project's version.
 
-### 8.2. Cấu hình Spring Vault theo AWS role
+### 8.2. Configuring Spring Vault for an AWS Role
 
-Ví dụ dưới đây minh họa Spring Vault 4.1.x và AWS SDK v2. Các DNS và role name là giả:
+The example below illustrates Spring Vault 4.1.x and AWS SDK v2. The DNS and role names are fictional:
 
 ~~~java
 import java.net.URI;
@@ -350,7 +350,7 @@ public class AwsIamVaultConfiguration extends AbstractVaultConfiguration {
                 .role("orders-iam")             // Vault auth role
                 .serverId("vault.internal.example")
                 .credentialsProvider(DefaultCredentialsProvider.create())
-                .region(Region.AP_SOUTHEAST_1) // Khớp Region của STS
+                .region(Region.AP_SOUTHEAST_1) // Match STS Region
                 .endpointUri(URI.create(
                     "https://sts.ap-southeast-1.amazonaws.com/"))
                 .build();
@@ -360,20 +360,20 @@ public class AwsIamVaultConfiguration extends AbstractVaultConfiguration {
 }
 ~~~
 
-Các giá trị phải ăn khớp:
+Values that must align:
 
-- `.path("aws")` tương ứng `auth/aws/login` phía Vault, **không** tương ứng mount KV `secret`.
-- `.role("orders-iam")` là **Vault AWS auth role** đã bind AWS principal.
-- `.serverId("vault.internal.example")` phải khớp `iam_server_id_header_value` của Vault và được ký cùng STS request.
-- `DefaultCredentialsProvider` lấy AWS credentials theo cơ chế AWS SDK; không tạo sẵn một IAM role. Khi test, xác minh provider trả đúng principal.
-- `.region(...)` là vùng dùng để tạo **SigV4 signature**; `.endpointUri(...)` trong ví dụ trỏ tới STS của cùng Region. Region, endpoint URI và cấu hình phía Vault phải tương thích; không chọn ngẫu nhiên hoặc trộn endpoint global với Region không phù hợp.
-- `vaultClient()` là client HTTP do `AbstractVaultConfiguration` cung cấp theo cách cấu hình. TLS trust và timeouts phải được kiểm soát trong cấu hình client thực tế.
+- `.path("aws")` corresponds to `auth/aws/login` on Vault, **not** the KV mount `secret`.
+- `.role("orders-iam")` is the **Vault AWS auth role** bound to the AWS principal.
+- `.serverId("vault.internal.example")` must match Vault's `iam_server_id_header_value` and be signed with the STS request.
+- `DefaultCredentialsProvider` obtains AWS credentials via the AWS SDK chain; it does not provision an IAM role by itself. When testing, verify the provider returns the expected principal.
+- `.region(...)` is the region used to construct the **SigV4 signature**; `.endpointUri(...)` in the example points to STS in that same Region. The Region, endpoint URI, and Vault-side configuration must be compatible; do not pick randomly or mix a global endpoint with an incompatible Region.
+- `vaultClient()` is the HTTP client provided by `AbstractVaultConfiguration` according to your configuration. TLS trust and timeouts must be controlled in your actual client configuration.
 
-**Không gọi `clientAuthentication().login()` từ controller mỗi lần có request người dùng.** Session manager của Spring Vault thực hiện việc cung cấp token/renewal/re-login theo cấu hình và loại token. Một IAM login thành công không có nghĩa mọi secrets engine đều được quyền truy cập; từng request vẫn chịu Vault policy.
+**Do not call `clientAuthentication().login()` from a controller on every user request.** Spring Vault's session manager handles token provisioning/renewal/re-login according to configuration and token type. A successful IAM login does not mean every secrets engine is accessible; each request is still subject to Vault policies.
 
-### 8.3. Sử dụng `VaultOperations` sau khi IAM login
+### 8.3. Using `VaultOperations` After IAM Login
 
-Giả sử KV v2 mount `secret/`, key logic `prod/orders/payment` chứa `api-key`:
+Assuming KV v2 mount `secret/` and logical key `prod/orders/payment` containing `api-key`:
 
 ~~~java
 import org.springframework.stereotype.Service;
@@ -405,7 +405,7 @@ public class OrdersPaymentSecretReader {
 }
 ~~~
 
-Đường đi thực tế:
+Actual path mapping:
 
 ~~~text
 Java:        kv.get("prod/orders/payment")
@@ -414,11 +414,11 @@ ACL policy:  secret/data/prod/orders/payment
 Capability:  read
 ~~~
 
-API KV của Spring Vault nhận **key logic**; đoạn `data/` được xử lý theo KV v2. Policy path không có `/v1/`. Không ghi `VaultResponse` hoặc `api-key` vào log hay trả key về cho frontend.
+Spring Vault's KV API accepts the **logical key**; the `data/` segment is handled by KV v2. Policy paths do not include `/v1/`. Never log `VaultResponse` or `api-key`, and never return the key to a frontend.
 
-## 9. Spring Cloud Vault: cùng cơ chế AWS IAM, cách cấu hình khác
+## 9. Spring Cloud Vault: Same AWS IAM Mechanism, Different Configuration Style
 
-Nếu ứng dụng chủ yếu cần **nạp secret như property khi khởi động**, Spring Cloud Vault có thể khai báo AWS IAM authentication và Config Data import:
+If the application mainly needs to **load secrets as properties at startup**, Spring Cloud Vault can configure AWS IAM authentication and Config Data import:
 
 ~~~yaml
 spring:
@@ -441,205 +441,205 @@ spring:
         backend: secret
 ~~~
 
-Điều kiện:
+Requirements:
 
-1. Có dependency Spring Cloud Vault và AWS SDK tương thích, không chỉ có Spring Security.
-2. Đã cấu hình contexts/mounts mà Spring Cloud Vault thực sự đọc; `spring.application.name` và profile có thể ảnh hưởng key paths. Ví dụ không ngụ ý nó tự đọc `prod/orders/payment` nếu chưa được cấu hình đúng context.
-3. Cơ chế AWS credentials/runtime, Vault server ID, ARN binding, TLS và policies vẫn phải khớp.
-4. `Environment` và bean đã bind secret có thể giữ giá trị cũ sau rotation; Spring Cloud Vault không tự đảm bảo mọi HTTP client/database pool thay secret đồng thời.
+1. Compatible Spring Cloud Vault and AWS SDK dependencies are present, not just Spring Security.
+2. The contexts/mounts that Spring Cloud Vault actually reads are configured; `spring.application.name` and active profiles can affect key paths. This example does not imply it automatically reads `prod/orders/payment` unless the context is configured accordingly.
+3. AWS credentials/runtime mechanisms, Vault server ID, ARN bindings, TLS, and policies must still match.
+4. `Environment` and beans already bound to secrets may retain old values after rotation; Spring Cloud Vault does not automatically ensure every HTTP client or database pool updates secrets simultaneously.
 
-**Phân biệt `spring.cloud.vault.aws-iam.*` với `spring.cloud.vault.aws.*`:** nhóm `aws-iam` dùng **đăng nhập Vault** bằng AWS IAM; cấu hình AWS **secrets backend** là bài toán khác, dùng Vault phát hành AWS credentials. Hai cơ chế có thể cùng dùng trong một hệ thống, nhưng không phải cùng endpoint hay cùng vòng đời.
+**Distinguish `spring.cloud.vault.aws-iam.*` from `spring.cloud.vault.aws.*`:** the `aws-iam` group is for **logging in to Vault** using AWS IAM; the AWS **secrets backend** configuration is a separate concern, used when Vault issues AWS credentials. Both mechanisms can coexist in a system, but they do not share the same endpoint or lifecycle.
 
-## 10. AWS IAM auth và AWS-EC2 auth không phải một
+## 10. AWS IAM Auth and AWS-EC2 Auth Are Not the Same
 
-Trong cùng auth method `aws` của Vault có hai loại chính:
+Within Vault's `aws` auth method, there are two main types:
 
-| Tiêu chí | `auth_type=iam` | `auth_type=ec2` |
+| Criterion | `auth_type=iam` | `auth_type=ec2` |
 |---|---|---|
-| Bằng chứng | Signed STS `GetCallerIdentity` bằng AWS SigV4 | Instance identity document của EC2 và chữ ký AWS phù hợp |
-| Danh tính chủ yếu | IAM user hoặc IAM role/assumed role | EC2 instance/AMI và các ràng buộc EC2 |
-| Môi trường | EC2, ECS, Lambda, EKS và workload khác có AWS credentials | EC2 |
-| Vault role binding | Thường `bound_iam_principal_arn` | Các điều kiện EC2 như AMI, instance profile, instance ID... tùy role |
-| Chống replay | Timestamp SigV4 + signed Server-ID và các lớp bảo vệ khác | Nonce/TOFU và các cơ chế cho instance identity |
+| Proof | Signed STS `GetCallerIdentity` using AWS SigV4 | EC2 instance identity document and matching AWS signature |
+| Primary identity | IAM user or IAM role/assumed role | EC2 instance/AMI and EC2 constraints |
+| Environment | EC2, ECS, Lambda, EKS, and other workloads with AWS credentials | EC2 |
+| Vault role binding | Typically `bound_iam_principal_arn` | EC2 criteria such as AMI, instance profile, instance ID, etc. depending on the role |
+| Replay protection | SigV4 timestamp + signed Server-ID and other safeguards | Nonce/TOFU and instance identity mechanisms |
 | Spring Vault class | `AwsIamAuthentication` | `AwsEc2Authentication` |
 
-Một Vault role có `auth_type=ec2` không thể được dùng như role IAM chỉ bằng cách đổi tên. Trong môi trường EC2 bạn có thể chọn một trong hai theo nhu cầu kiểm tra principal hay instance; với Lambda/ECS thường IAM auth phù hợp hơn khi có role identity.
+A Vault role with `auth_type=ec2` cannot be used as an IAM role simply by renaming it. On EC2 you can choose either depending on whether you want to verify the principal or the instance; for Lambda/ECS, IAM auth is typically more suitable when a role identity is present.
 
-AWS IAM authentication không tự chứng minh ứng dụng chạy từ **một pod hoặc một máy duy nhất**: nó chứng minh **khả năng ký bằng credential của AWS principal**. Nếu nhiều workloads cùng assume một IAM role, chúng có thể cùng thỏa role binding của Vault. Muốn tách quyền, hãy cấp IAM roles và Vault roles riêng, đồng thời giới hạn trust relationships.
+AWS IAM authentication does not by itself prove that an application runs on **a single pod or a single machine**: it proves **the ability to sign with the AWS principal's credentials**. If multiple workloads assume the same IAM role, they can all satisfy the Vault role binding. To isolate permissions, assign separate IAM roles and Vault roles, and restrict trust relationships.
 
-## 11. Ba loại thời hạn không được gộp làm một
+## 11. Three Lifetimes That Must Not Be Conflated
 
 ~~~mermaid
 flowchart LR
-    A["AWS temporary credentials<br/>có hạn theo AWS STS/session"] --> B["Ký login request SigV4<br/>có timestamp"]
-    B --> C["Vault login token<br/>TTL theo Vault auth role"]
-    C --> D["Đọc KV / gọi Transit / PKI"]
-    D --> E["Secret động của engine<br/>có lease riêng nếu được cấp"]
+    A["AWS temporary credentials<br/>expire per AWS STS/session"] --> B["Sign SigV4 login request<br/>has timestamp"]
+    B --> C["Vault login token<br/>TTL per Vault auth role"]
+    C --> D["Read KV / call Transit / PKI"]
+    D --> E["Engine dynamic secret<br/>has its own lease if issued"]
 ~~~
 
-| Thứ có vòng đời | Ai cấp/thu hồi? | Hết hạn ảnh hưởng gì? |
+| Item with a Lifecycle | Who issues/revokes it? | What happens when it expires? |
 |---|---|---|
-| **AWS temporary credentials** | AWS runtime/STS theo role/trust | Không ký được IAM login mới nếu provider không lấy được credentials hợp lệ |
-| **Signed IAM login request** | AWS SDK tạo SigV4 tại thời điểm login | Không dùng được sau cửa sổ hợp lệ; không được cache như token vĩnh viễn |
-| **Vault token** | Vault auth/token subsystem theo role | Không thể gọi Vault API khi token hết hạn/bị revoke; cần renew hoặc login lại khi đủ điều kiện |
-| **KV secret tĩnh** | Secret owner/hệ thống phát hành rồi lưu tại KV | API key có thể bị revoke ở phía nhà phát hành, không theo TTL Vault token |
-| **Dynamic database credential** | Database secrets engine theo lease | DB username/password có thể không còn được chấp nhận; cần thay pool/kết nối |
-| **PKI certificate** | Vault PKI/CA theo X.509 validity | Cần cấp lại/nạp vào TLS context trước khi hết hạn |
+| **AWS temporary credentials** | AWS runtime/STS per role/trust | Cannot sign a new IAM login if the provider cannot obtain valid credentials |
+| **Signed IAM login request** | AWS SDK generates SigV4 at login time | Cannot be used after its validity window; must not be cached as a permanent token |
+| **Vault token** | Vault auth/token subsystem per role | Cannot call the Vault API when expired/revoked; needs renewal or re-login when eligible |
+| **Static KV secret** | Secret owner/issuer, then stored in KV | The API key can be revoked by the issuer independently of the Vault token TTL |
+| **Dynamic database credential** | Database secrets engine per lease | DB username/password may stop being accepted; pools/connections must be replaced |
+| **PKI certificate** | Vault PKI/CA per X.509 validity | Must be re-issued and loaded into the TLS context before expiration |
 
-`LifecycleAwareSessionManager` có thể gia hạn hoặc đăng nhập lại khi Vault token đủ điều kiện theo cấu hình. Nếu AWS temporary credentials không còn được provider cấp nữa, một lần **re-login** sau TTL cũng có thể thất bại; ứng dụng không được trông chờ token cũ tồn tại mãi. Gia hạn Vault token không đồng nghĩa gia hạn database secret lease, và việc đổi KV version không thu hồi API key cũ ở bên thứ ba.
+`LifecycleAwareSessionManager` can renew or re-login when the Vault token is eligible according to configuration. If the AWS temporary credentials are no longer supplied by the provider, a **re-login** after TTL expiration will also fail; the application must not expect an old token to remain valid forever. Renewing a Vault token does not renew a database secret lease, and updating a KV version does not revoke an old API key on a third-party service.
 
-## 12. Bảo mật: ranh giới cần thiết ngoài SigV4
+## 12. Security: Necessary Boundaries Beyond SigV4
 
-### 12.1. Least privilege hai bên
+### 12.1. Mutual Least Privilege
 
-- Ở **AWS**, role/trust policies phải chỉ cho đúng workload assume role. Không dùng chung một AWS role có quyền rộng cho mọi ứng dụng.
-- Ở **Vault auth/aws**, bind cụ thể `bound_iam_principal_arn` và cấp Vault role/policies riêng cho từng service/môi trường.
-- Ở **Vault ACL**, cấp `read` tại đúng KV path hoặc `update` tại Transit encrypt path, không dùng `path "*"` để vượt lỗi.
-- Ở **ứng dụng**, không cho người dùng đầu cuối tùy ý đưa một Vault path rồi sử dụng quyền của workload để lấy secret; kiểm tra Spring Security/ownership riêng.
+- In **AWS**, roles/trust policies must allow only the intended workload to assume the role. Do not share one overly broad AWS role across all applications.
+- In **Vault auth/aws**, bind specific `bound_iam_principal_arn` values and assign separate Vault roles/policies per service and environment.
+- In **Vault ACLs**, grant `read` on the exact KV path or `update` on the Transit encrypt path—never use `path "*"` just to get past errors.
+- In the **application**, never let end users supply an arbitrary Vault path and use the workload's privileges to fetch secrets; enforce Spring Security/ownership checks separately.
 
-### 12.2. Bảo vệ signed request và bearer token
+### 12.2. Protecting Signed Requests and Bearer Tokens
 
-1. HTTPS giữa Spring Vault client và Vault, kiểm tra CA và hostname; Vault kết nối AWS STS qua TLS hợp lệ.
-2. Không log `Authorization` của STS request, `X-Amz-Security-Token`, `iam_request_headers`, `X-Vault-Token`, AWS secret access key hoặc Vault response chứa secret.
-3. Bật signed `X-Vault-AWS-IAM-Server-ID` riêng cho từng Vault deployment.
-4. Dùng AWS temporary credentials từ role/identity provider và hạn chế môi trường/process có thể đọc chúng.
-5. Đặt Vault token TTL hợp lý, kiểm soát renewability/revocation và cảnh báo login bất thường.
-6. Bảo vệ audit sink; audit phía Vault không thay việc scrub log/trace phía Java.
+1. Use HTTPS between the Spring Vault client and Vault with CA and hostname verification; Vault connects to AWS STS over valid TLS.
+2. Do not log the STS request's `Authorization` header, `X-Amz-Security-Token`, `iam_request_headers`, `X-Vault-Token`, AWS secret access keys, or Vault responses containing secrets.
+3. Enable a distinct signed `X-Vault-AWS-IAM-Server-ID` for each Vault deployment.
+4. Use AWS temporary credentials from a role/identity provider and restrict which environments/processes can read them.
+5. Set reasonable Vault token TTLs, control renewability/revocation, and alert on anomalous logins.
+6. Protect audit sinks; Vault-side auditing does not replace scrubbing logs/traces on the Java side.
 
-### 12.3. Quyền vận hành Vault AWS auth cũng cần kiểm soát
+### 12.3. Vault AWS Auth Administrative Permissions Also Need Controls
 
-Quyền chỉnh `auth/aws/role/*`, `auth/aws/config/client` và ACL policies có thể làm thay đổi ai được login. Không trao quyền quản trị những endpoint này cho token của ứng dụng nghiệp vụ. Quá trình tạo role phải qua review/automation được ủy quyền, có audit và negative test.
+Permission to modify `auth/aws/role/*`, `auth/aws/config/client`, and ACL policies can alter who is allowed to log in. Do not grant administrative access to these endpoints to business application tokens. Role creation processes should go through review/authorized automation, with auditing and negative tests.
 
-## 13. Chẩn đoán lỗi theo từng lớp
+## 13. Layer-by-Layer Troubleshooting
 
-| Triệu chứng | Lớp cần kiểm tra | Gợi ý nguyên nhân và hướng xử lý |
+| Symptom | Layer to Check | Likely Cause and Remediation |
 |---|---|---|
-| `Unable to load credentials`/không có credentials | AWS SDK/runtime | Instance/task/pod chưa được cấp role, profile sai, credentials provider bị env override, metadata không truy cập được |
-| `ExpiredToken` hoặc `InvalidClientTokenId` từ AWS | AWS temporary credentials/STS | Credentials hết hạn, session token không đi kèm, provider chưa refresh |
-| `SignatureDoesNotMatch`/request signature lỗi | SigV4/STS | Region, Host, method, body, signed headers, timestamp hoặc credentials không khớp |
-| Chữ ký valid nhưng Vault login bị từ chối | Vault auth role | Sai `role`, `auth_type`, `bound_iam_principal_arn` hoặc unique-ID resolution |
-| Sai `X-Vault-AWS-IAM-Server-ID` | Vault/client binding | Server ID trên Spring Vault không khớp `iam_server_id_header_value` hoặc header không nằm trong SignedHeaders |
-| Vault kết nối được nhưng STS timeout | Vault server → AWS STS | Vault egress, DNS, proxy, STS endpoint/Region, firewall hoặc sự cố AWS |
-| Vault login thành công nhưng KV trả 403 | Vault ACL | Token có policy không cho `read` trên `secret/data/prod/orders/payment`; auth và authorization là hai bước khác nhau |
-| KV trả 404/null | KV engine/path | Mount khác tên, KV v1/v2 nhầm, key bị xóa hoặc không có field |
-| TLS handshake lỗi đến Vault | Java HTTP/TLS | CA trust, hostname/certificate không khớp, certificate hết hạn, đồng hồ hệ thống |
-| Token Vault hết hạn/revoke | Session/token lifecycle | `SessionManager` renewal/re-login theo loại token; không retry vô hạn cùng token |
-| Credentials hoạt động ở laptop nhưng không ở ECS | Runtime identity | Local profile có role khác task role; cần kiểm tra principal của môi trường thật |
+| `Unable to load credentials` / no credentials | AWS SDK/runtime | Instance/task/pod has no assigned role, wrong profile, credentials provider overridden by env vars, metadata unreachable |
+| `ExpiredToken` or `InvalidClientTokenId` from AWS | AWS temporary credentials/STS | Expired credentials, missing session token, provider has not refreshed |
+| `SignatureDoesNotMatch` / request signature error | SigV4/STS | Mismatched Region, Host, method, body, signed headers, timestamp, or credentials |
+| Valid signature but Vault login rejected | Vault auth role | Wrong `role`, `auth_type`, `bound_iam_principal_arn`, or unique-ID resolution failure |
+| Invalid `X-Vault-AWS-IAM-Server-ID` | Vault/client binding | Server ID on Spring Vault does not match `iam_server_id_header_value` or header is missing from SignedHeaders |
+| Vault reachable but STS times out | Vault server → AWS STS | Vault egress, DNS, proxy, STS endpoint/Region, firewall, or AWS outage |
+| Vault login succeeds but KV returns 403 | Vault ACL | Token's policy does not allow `read` on `secret/data/prod/orders/payment`; auth and authorization are two separate steps |
+| KV returns 404/null | KV engine/path | Different mount name, KV v1/v2 mix-up, deleted key, or missing field |
+| TLS handshake error to Vault | Java HTTP/TLS | CA trust, hostname/certificate mismatch, expired certificate, system clock |
+| Vault token expired/revoked | Session/token lifecycle | `SessionManager` renewal/re-login per token type; do not retry indefinitely with the same token |
+| Credentials work on laptop but not on ECS | Runtime identity | Local profile uses a different role than the task role; verify the actual environment's principal |
 
-**Thứ tự chẩn đoán hữu ích:**
+**Useful diagnostic order:**
 
 ~~~text
-1. Workload có lấy được AWS credentials đúng role không?
-2. Region/endpoint STS và đồng hồ có đúng không?
-3. SigV4 signed request và Server-ID có khớp Vault config không?
-4. Vault server có đến được AWS STS không?
-5. ARN caller có khớp Vault auth role binding không?
-6. Vault đã cấp token với đúng policies và TTL chưa?
-7. Policy có cho đúng KV/Transit/PKI API path không?
-8. Ứng dụng dùng secret đã nhận có đúng vòng đời không?
+1. Is the workload obtaining AWS credentials for the right role?
+2. Are the STS Region/endpoint and system clock correct?
+3. Do the SigV4 signed request and Server-ID match the Vault config?
+4. Can the Vault server reach AWS STS?
+5. Does the caller ARN match the Vault auth role binding?
+6. Did Vault issue a token with the expected policies and TTL?
+7. Does the policy allow the exact KV/Transit/PKI API path?
+8. Is the application managing the retrieved secret with the right lifecycle?
 ~~~
 
-**Không sửa lỗi AWS credential chain bằng cách hard-code một access key quản trị**; không sửa Vault 403 bằng root token hoặc policy wildcard. Xác định lớp lỗi rồi sửa đúng cấu hình/role.
+**Do not fix AWS credential chain issues by hard-coding an administrative access key**; do not fix Vault 403s with a root token or wildcard policy. Identify the failing layer and fix the corresponding configuration/role.
 
-## 14. Kiểm thử tích hợp đúng vòng xác thực
+## 14. Integration Testing the Real Authentication Loop
 
-Mock `VaultOperations` chỉ chứng minh Java xử lý response giả, không chứng minh SigV4 thực sự được STS chấp nhận hoặc Vault áp role đúng. Dùng **Vault test instance** tách biệt cùng AWS test IAM role/account được cho phép; tránh dùng production principal, production secret và token root để chạy test ứng dụng.
+Mocking `VaultOperations` only proves Java handles a fake response; it does not prove SigV4 is actually accepted by STS or that Vault enforces the role properly. Use an isolated **Vault test instance** with an authorized AWS test IAM role/account; avoid using production principals, production secrets, or root tokens when running application tests.
 
-### 14.1. Ma trận test nên có
+### 14.1. Recommended Test Matrix
 
-| Kiểm thử | Dữ liệu/điều kiện | Kết quả mong đợi |
+| Test | Input / Condition | Expected Result |
 |---|---|---|
-| IAM happy path | AWS workload role đúng; Vault auth role bind đúng; Server-ID đúng | Login thành công, nhận Vault token có TTL/policy dự kiến |
-| Sai IAM role | Workload ký bằng principal khác | Vault không cấp token cho role `orders-iam` |
-| Thiếu AWS credentials | Không có provider/role hợp lệ trong test process | Login thất bại rõ, không fallback sang token hard-coded |
-| Sai Server-ID | Client ký giá trị dev, Vault yêu cầu prod | Login bị từ chối |
-| Sai STS Region/endpoint | Cấu hình không khớp signature/STS | Login bị từ chối, có telemetry nguyên nhân an toàn |
-| Vault không đến được STS | Chặn egress từ test Vault | Có timeout/lỗi có kiểm soát; không retry vô hạn |
-| Policy đúng KV v2 | Token chỉ `read` tại `secret/data/prod/orders/payment` | Java đọc đúng field giả |
-| Negative policy | Token đó truy cập key khác/Transit decrypt | Vault trả 403 |
-| Token TTL/revoke | Token hết hạn hoặc bị revoke; AWS credentials vẫn hợp lệ | Client renew/re-login hoặc fail phù hợp; không lộ token |
-| AWS role session đổi | Provider cấp temporary credentials mới hợp lệ | Login mới thành công theo role binding, không phụ thuộc session name cố định |
-| Vault TLS lỗi | CA trust hoặc hostname sai | Client từ chối kết nối, không tắt verification |
-| Log/trace/audit | Bật logging test phù hợp | Không chứa AWS key, signed login payload, Vault token hoặc plaintext KV |
+| IAM happy path | Valid AWS workload role; matching Vault auth role binding; matching Server-ID | Login succeeds, receives Vault token with expected TTL/policies |
+| Wrong IAM role | Workload signs with a different principal | Vault does not issue a token for role `orders-iam` |
+| Missing AWS credentials | No valid provider/role in test process | Login fails clearly, no fallback to a hard-coded token |
+| Wrong Server-ID | Client signs dev value, Vault requires prod | Login rejected |
+| Wrong STS Region/endpoint | Configuration mismatches signature/STS | Login rejected, with safe diagnostic telemetry |
+| Vault cannot reach STS | Block egress from test Vault | Controlled timeout/error; no infinite retry |
+| Valid KV v2 policy | Token only has `read` on `secret/data/prod/orders/payment` | Java reads the expected dummy field |
+| Negative policy | Same token accesses another key / Transit decrypt | Vault returns 403 |
+| Token TTL/revoke | Token expires or is revoked; AWS credentials remain valid | Client renews/re-logs in or fails appropriately; no token leaked |
+| AWS role session changes | Provider supplies new valid temporary credentials | New login succeeds per role binding, independent of a fixed session name |
+| Vault TLS error | Wrong CA trust or hostname | Client refuses connection, does not disable verification |
+| Log/trace/audit | Enable appropriate test logging | Contains no AWS keys, signed login payloads, Vault tokens, or plaintext KV values |
 
-### 14.2. Kịch bản end-to-end
+### 14.2. End-to-End Scenario
 
 ~~~text
 GIVEN:
-  - Vault test server với auth/aws và signed Server-ID = vault-test.example
-  - AWS IAM test role được bind với Vault role orders-iam-test
-  - KV v2 mount secret/ và key prod/orders/payment với giá trị giả
-  - Vault policy chỉ cho read key đó
-  - Spring Vault client cấu hình AWS SDK provider, role, Region và TLS
+  - Test Vault server with auth/aws and signed Server-ID = vault-test.example
+  - Test AWS IAM role bound to Vault role orders-iam-test
+  - KV v2 mount secret/ and key prod/orders/payment with a dummy value
+  - Vault policy granting read only on that key
+  - Spring Vault client configured with AWS SDK provider, role, Region, and TLS
 
 WHEN:
-  - Spring Vault tạo signed GetCallerIdentity request rồi login Vault
-  - OrdersPaymentSecretReader.requiredPaymentKey() được gọi
+  - Spring Vault builds a signed GetCallerIdentity request and logs in to Vault
+  - OrdersPaymentSecretReader.requiredPaymentKey() is called
 
 THEN:
-  - STS xác minh IAM caller, Vault trả token giới hạn quyền
-  - Java đọc được field api-key giả qua KV v2
-  - Secret/token không xuất hiện ở REST response, log hay trace
-  - Đọc key khác hoặc dùng sai AWS principal phải bị từ chối
+  - STS verifies the IAM caller, and Vault returns a scoped token
+  - Java reads the dummy api-key field via KV v2
+  - Neither the secret nor the token appears in REST responses, logs, or traces
+  - Reading another key or using the wrong AWS principal is rejected
 
 WHEN:
-  - Token Vault hết hạn hoặc Vault không liên lạc được với STS
+  - The Vault token expires or Vault loses connectivity to STS
 
 THEN:
-  - Client renew/re-login hoặc fail đúng chính sách
-  - Không fallback sang root token hay plaintext
+  - The client renews/re-logs in or fails according to policy
+  - There is no fallback to a root token or plaintext
 ~~~
 
-Để test **không cần liên hệ AWS**, có thể mock `ClientAuthentication`/`VaultOperations` và kiểm thử logic Java, nhưng đó là **unit test**, không chứng minh integration IAM SigV4. Khi xác minh thật AWS STS, chỉ chạy test trên tài khoản/hạ tầng được phép và tránh ghi raw request vào report.
+To test **without contacting AWS**, you can mock `ClientAuthentication`/`VaultOperations` and test Java logic, but that is a **unit test** and does not prove IAM SigV4 integration. When verifying against real AWS STS, run tests only against authorized accounts/infrastructure and avoid writing raw requests into reports.
 
-## 15. Bài tập tình huống
+## 15. Case Studies
 
-### Tình huống A — Có quyền AWS S3 nhưng Vault trả 403
+### Case A — Has AWS S3 Permissions but Vault Returns 403
 
-`orders-service` chạy bằng IAM role có `s3:GetObject`. AWS IAM login vào Vault thành công, nhưng đọc KV trả 403. Hãy kiểm tra **Vault ACL** trên `secret/data/prod/orders/payment` và policies của Vault token. Quyền S3 không phải quyền Vault KV; không cần tăng S3 permissions để sửa 403.
+`orders-service` runs under an IAM role with `s3:GetObject`. AWS IAM login to Vault succeeds, yet reading KV returns 403. Check the **Vault ACL** on `secret/data/prod/orders/payment` and the Vault token's policies. S3 permissions are not Vault KV permissions; do not add S3 permissions to fix a 403.
 
-### Tình huống B — EKS pod assume đúng role nhưng login Vault thất bại
+### Case B — EKS Pod Assumes the Right Role but Vault Login Fails
 
-Đã có IRSA/Pod Identity, nhưng Vault auth role bind ARN của một IAM role khác hoặc thiếu quyền resolve unique ID ở bước cấu hình. Hãy lấy caller identity theo kênh chẩn đoán an toàn của môi trường test, đối chiếu ARN chuẩn của role, Vault role binding và cấu hình STS. Đừng kết luận “EKS không hỗ trợ AWS IAM auth”.
+IRSA/Pod Identity is in place, but the Vault auth role binds a different IAM role ARN or lacks permission to resolve unique IDs at configuration time. Retrieve the caller identity via your test environment's safe diagnostic channel, compare the canonical role ARN, the Vault role binding, and the STS configuration. Do not conclude that "EKS does not support AWS IAM auth."
 
-### Tình huống C — Replay yêu cầu từ dev sang prod
+### Case C — Replaying a Request from Dev to Prod
 
-Hai Vault instances cùng cho một IAM principal login. Attacker có signed request từ dev và thử gửi sang prod. Khi hai nơi **yêu cầu Server-ID khác nhau và header đã được ký**, request dev không đáp ứng yêu cầu prod; đây là lý do dùng `X-Vault-AWS-IAM-Server-ID`. Tuy vậy, nếu attacker chiếm hẳn AWS credentials/khả năng ký của principal, cần revoke/rotate credentials, sửa trust policy và áp least privilege; Server-ID không tự loại bỏ tất cả rủi ro.
+Two Vault instances both allow the same IAM principal to log in. An attacker obtains a signed request from dev and tries sending it to prod. When the two instances **require different Server-IDs and the header is signed**, the dev request fails prod's requirement; this is why `X-Vault-AWS-IAM-Server-ID` is used. However, if the attacker compromises the principal's AWS credentials/signing capability itself, you must revoke/rotate credentials, fix the trust policy, and enforce least privilege; Server-ID alone does not eliminate all risk.
 
-### Tình huống D — Token Vault còn hiệu lực nhưng AWS credentials đã đổi
+### Case D — Vault Token Still Valid While AWS Credentials Have Changed
 
-Spring Vault có Vault token còn TTL nên những lần gọi KV tiếp theo không nhất thiết phải login IAM lại ngay. Khi token hết hạn hoặc client cần re-login, AWS credential provider phải cấp được credentials mới hợp lệ. Cần theo dõi **cả vòng đời AWS credentials lẫn Vault token**, không nhầm session token của AWS với Vault token.
+Spring Vault holds a Vault token with remaining TTL, so subsequent KV calls do not immediately need another IAM login. When the token expires or the client needs to re-login, the AWS credential provider must be able to supply new valid credentials. Monitor **both the AWS credentials lifecycle and the Vault token lifecycle**, and do not confuse AWS session tokens with Vault tokens.
 
-### Tình huống E — Spring Cloud Vault nạp secret thành công nhưng HTTP client dùng key cũ
+### Case E — Spring Cloud Vault Loads the Secret Successfully but the HTTP Client Uses the Old Key
 
-Đã login IAM và nạp KV vào Spring `Environment`, sau đó API key được rotate. Client HTTP tạo lúc startup vẫn giữ bản cũ. Đó là bài toán refresh/rebuild client và phối hợp thu hồi key với nhà cung cấp, **không** phải lỗi SigV4. Khả năng nạp secret lúc bootstrap không đồng nghĩa tất cả bean tự nhận phiên bản KV mới.
+IAM login succeeded and KV values loaded into Spring `Environment`, after which the API key was rotated. An HTTP client created at startup still holds the old copy. That is a client refresh/rebuild and third-party key revocation coordination issue, **not** a SigV4 failure. Loading secrets at bootstrap does not mean all beans automatically pick up newer KV versions.
 
-## 16. Tổng kết và câu hỏi tự kiểm tra
+## 16. Summary and Self-Check Questions
 
-**AWS IAM authentication của Vault** biến khả năng ký một yêu cầu AWS STS `GetCallerIdentity` bằng credentials của workload thành **bằng chứng danh tính**. Spring Vault giúp Java chuẩn bị request SigV4 và login; Vault server dùng AWS STS để xác minh, đối chiếu IAM principal với Vault auth role rồi phát Vault token theo policy. Sau đó, `VaultTemplate`/`VaultOperations` dùng Vault token để truy cập KV, Transit, PKI hoặc engine khác trong phạm vi cho phép.
+**Vault's AWS IAM authentication** turns the ability to sign an AWS STS `GetCallerIdentity` request with a workload's credentials into **proof of identity**. Spring Vault helps Java prepare the SigV4 request and log in; the Vault server uses AWS STS to verify it, matches the IAM principal against the Vault auth role, and issues a policy-scoped Vault token. Afterward, `VaultTemplate`/`VaultOperations` uses the Vault token to access KV, Transit, PKI, or other engines within allowed boundaries.
 
-Năm điểm cốt lõi:
+Five key takeaways:
 
-1. AWS IAM role, Vault auth role và Vault ACL policy là ba đối tượng riêng.
-2. Chữ ký SigV4 là bằng chứng đối với một request cụ thể; **không** gửi secret access key trực tiếp tới Vault.
-3. `X-Vault-AWS-IAM-Server-ID` phải được **ký** và khớp cấu hình Vault để hạn chế replay giữa deployments.
-4. Vault **phải có đường tới AWS STS** để xác minh IAM login; Java phải có AWS credentials hợp lệ để ký.
-5. AWS temporary credential TTL, Vault login token TTL và secret lease TTL là những vòng đời khác nhau.
+1. An AWS IAM role, a Vault auth role, and a Vault ACL policy are three distinct entities.
+2. A SigV4 signature proves authority for a specific request; the secret access key is **never** sent directly to Vault.
+3. `X-Vault-AWS-IAM-Server-ID` must be **signed** and match Vault's configuration to limit replay across deployments.
+4. Vault **must be able to reach AWS STS** to verify IAM logins; Java must have valid AWS credentials to sign.
+5. AWS temporary credential TTLs, Vault login token TTLs, and secret lease TTLs are separate lifecycles.
 
-**Câu hỏi tự kiểm tra:**
+**Self-Check Questions:**
 
-1. Tại sao Vault cần gửi signed `GetCallerIdentity` request tới STS thay vì tin chuỗi ARN mà client khai báo?
-2. Tên `OrdersRuntimeRole` trong IAM và `orders-iam` trong Vault giống và khác nhau thế nào?
-3. Các trường `iam_request_url`, `iam_request_body`, `iam_request_headers` và `iam_http_request_method` mô tả request nào?
-4. Vì sao `X-Vault-AWS-IAM-Server-ID` phải nằm trong `SignedHeaders` thay vì được thêm sau khi ký?
-5. Khi IAM login thành công nhưng đọc KV v2 bị 403, hãy kiểm tra path và capability nào?
-6. Trong ECS và EKS, AWS SDK lấy credentials bằng những cơ chế workload nào?
-7. Tại sao AWS session token không phải Vault login token? Khi hai token hết hạn tại những thời điểm khác nhau, hệ thống phải làm gì?
-8. Một EC2 instance profile có phải chỉ có cách AWS-EC2 auth hay cũng có thể dùng AWS-IAM auth?
-9. Nếu Vault server mất kết nối đến STS nhưng client Java vẫn đến được Vault, IAM login có thể hoạt động không?
-10. Những test nào phải chạy với AWS STS và Vault thật thay vì chỉ mock `VaultOperations`?
+1. Why must Vault send the signed `GetCallerIdentity` request to STS instead of trusting an ARN string declared by the client?
+2. How are `OrdersRuntimeRole` in IAM and `orders-iam` in Vault similar and different?
+3. Which request do `iam_request_url`, `iam_request_body`, `iam_request_headers`, and `iam_http_request_method` describe?
+4. Why must `X-Vault-AWS-IAM-Server-ID` be in `SignedHeaders` rather than appended after signing?
+5. When IAM login succeeds but reading KV v2 returns 403, which path and capability should you check?
+6. In ECS and EKS, through which workload mechanisms does the AWS SDK obtain credentials?
+7. Why is an AWS session token not a Vault login token? When the two expire at different times, what must the system do?
+8. Can an EC2 instance profile only use AWS-EC2 auth, or can it also use AWS-IAM auth?
+9. If the Vault server loses connectivity to STS while the Java client can still reach Vault, can IAM login succeed?
+10. Which tests must run against real AWS STS and Vault instead of merely mocking `VaultOperations`?
 
-## Tài liệu tham khảo chính thức
+## Official References
 
 - [Spring Vault — Authentication Methods (AWS-IAM)](https://docs.spring.io/spring-vault/reference/vault/authentication.html)
 - [Spring Vault — AwsIamAuthentication Javadoc](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/authentication/AwsIamAuthentication.html)
@@ -654,4 +654,4 @@ Năm điểm cốt lõi:
 - [AWS — Signature Version 4 Signing Process](https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_sigv-create-signed-request.html)
 - [AWS SDK for Java 2.x — Credentials Chain](https://docs.aws.amazon.com/sdk-for-java/latest/developer-guide/credentials-chain.html)
 
-> **Lưu ý phiên bản:** Phần Java minh họa API Spring Vault 4.1.x với AWS SDK v2. Các bản Spring Vault cũ có thể dùng loại AWS SDK khác, và một số hành vi Vault AWS auth (role binding, unique-ID resolution, STS endpoint/Region, token policy) phụ thuộc phiên bản/cấu hình. Mọi tài khoản, URL, tên role và ARN trong bài chỉ là ví dụ giả; khi triển khai production phải xác minh dependency, role/trust policy, Vault auth configuration, TLS và kiểm thử tích hợp trên môi trường được ủy quyền.
+> **Version note:** The Java section illustrates the Spring Vault 4.1.x API with AWS SDK v2. Older Spring Vault versions may use a different AWS SDK, and some Vault AWS auth behaviors (role binding, unique-ID resolution, STS endpoint/Region, token policy) depend on version/configuration. All accounts, URLs, role names, and ARNs in this lesson are fictional examples; for production deployments, verify dependencies, role/trust policies, Vault auth configuration, TLS, and integration tests in an authorized environment.

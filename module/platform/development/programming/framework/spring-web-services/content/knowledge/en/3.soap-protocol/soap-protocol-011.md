@@ -1,12 +1,12 @@
-# Đọc một yêu cầu, phản hồi SOAP hoàn chỉnh từ dữ liệu truyền thực tế
+# Reading a Complete SOAP Request and Response from Actual Wire Data
 
-Trong tích hợp doanh nghiệp với **Spring Web Services (Spring-WS)**, một request SOAP không đơn thuần là lời gọi method Java: client truyền **HTTP request** chứa **SOAP Envelope** dưới dạng byte, server phân tích XML, kiểm tra hợp đồng XSD/WSDL, xử lý SOAP header và ánh xạ dữ liệu sang JAXB trước khi endpoint thực thi. Response có cấu trúc tương tự, nhưng có thể mang payload thành công hoặc **SOAP Fault**.
+In enterprise integrations with **Spring Web Services (Spring-WS)**, a SOAP request is not merely a Java method call: the client transmits an **HTTP request** containing a **SOAP Envelope** as bytes, and the server parses the XML, validates against the XSD/WSDL contract, processes SOAP headers, and maps data via JAXB before the endpoint executes. The response follows a similar structure, carrying either a success payload or a **SOAP Fault**.
 
-Bài học này tập đọc một cặp bản tin trao đổi hoàn chỉnh ở mức HTTP và XML, đi từ request line, `Content-Type`, `SOAPAction`, namespace, `Header` và `Body` đến từng trường nghiệp vụ trong response. Qua đó, bạn sẽ biết cách đối chiếu dữ liệu thực nhận với **contract-first**, phân biệt lỗi transport, lỗi SOAP, lỗi validation và lỗi tại endpoint, đồng thời lưu ý interceptor, XML security và WS-Security.
+This lesson walks through reading a complete request–response pair at the HTTP and XML levels—from the request line, `Content-Type`, `SOAPAction`, namespaces, `Header`, and `Body`, down to individual business fields in the response. Through this, you will learn how to reconcile actual wire data against a **contract-first** specification, distinguish transport errors, SOAP errors, validation errors, and endpoint errors, while accounting for interceptors, XML security, and WS-Security.
 
-> **Nguồn dữ liệu trong bài:** Đây là bản tin **mô phỏng định dạng dữ liệu truyền HTTP/1.1 + SOAP 1.1**, giúp thực hành như khi đọc raw request/response. `api.example.test` và các mã đơn hàng là dữ liệu giả, không phải capture của một hệ thống đang chạy. `Content-Length` được tính từ số **byte UTF-8** của phần XML body bên dưới, quy ước XML dùng LF giữa các dòng và **không có newline sau thẻ `Envelope` cuối**; HTTP header theo giao thức dùng CRLF. Khi đọc log thật, phải kiểm tra byte gốc và cách công cụ hiển thị xuống dòng.
+> **Data source in this lesson:** This is a **simulated HTTP/1.1 + SOAP 1.1 wire capture** designed for hands-on practice reading raw requests and responses. `api.example.test` and the order IDs are dummy data, not a capture from a live system. `Content-Length` is calculated from the **UTF-8 byte** count of the XML body below, assuming XML uses LF line endings with **no trailing newline after the closing `Envelope` tag**; HTTP headers use CRLF per protocol. When reading real logs, always check the raw bytes and how your viewer displays line endings.
 
-## 1. Một trao đổi SOAP qua HTTP(S) trông như thế nào?
+## 1. What Does a SOAP Exchange over HTTP(S) Look Like?
 
 ```mermaid
 sequenceDiagram
@@ -14,29 +14,29 @@ sequenceDiagram
     participant T as HTTP(S)
     participant S as Spring-WS endpoint
     C->>T: POST /ws/orders + SOAP Envelope
-    T->>S: HTTP headers và XML body
-    Note over S: SOAP Header, XSD, JAXB, logic nghiệp vụ
+    T->>S: HTTP headers and XML body
+    Note over S: SOAP Header, XSD, JAXB, business logic
     S-->>T: HTTP status + SOAP response / Fault
-    T-->>C: HTTP headers và XML body
-    Note over C: Phân tích SOAP, JAXB unmarshal
+    T-->>C: HTTP headers and XML body
+    Note over C: Parse SOAP, JAXB unmarshal
 ```
 
-| Lớp | Những phần cần đọc | Câu hỏi quan trọng |
+| Layer | Parts to Read | Key Questions |
 | --- | --- | --- |
-| HTTP(S) | URL, HTTP method, hostname, status | Request đi đúng nơi, server trả HTTP status gì? |
-| HTTP headers | `Content-Type`, `SOAPAction`, `Content-Length` | Đúng loại SOAP và encoding chưa? |
-| SOAP Envelope | Namespace `Envelope`, `Header`, `Body` | Bản tin SOAP 1.1 hay 1.2? |
-| SOAP Header | Correlation ID, WS-Addressing, WS-Security nếu có | Metadata nào phải được xử lý? |
-| Payload XML | QName của phần tử bên trong `Body` | Có khớp phần tử request/response của XSD? |
-| Ứng dụng | Dữ liệu đơn hàng, JAXB, endpoint | Nghiệp vụ đã làm gì và trả kết quả nào? |
+| HTTP(S) | URL, HTTP method, hostname, status | Did the request reach the right destination, and what HTTP status did the server return? |
+| HTTP headers | `Content-Type`, `SOAPAction`, `Content-Length` | Are the SOAP type and character encoding correct? |
+| SOAP Envelope | `Envelope` namespace, `Header`, `Body` | Is this a SOAP 1.1 or 1.2 message? |
+| SOAP Header | Correlation ID, WS-Addressing, WS-Security if present | Which metadata must be processed? |
+| XML Payload | QName of the element inside `Body` | Does it match the XSD request/response element? |
+| Application | Order data, JAXB, endpoint | What did business logic do and what result did it return? |
 
-**Dữ liệu HTTP bên trong HTTPS được TLS mã hóa trên mạng**. Packet capture thụ động có thể chỉ thấy TLS record, không thấy văn bản SOAP; cần công cụ client, log ở nơi xử lý TLS hoặc môi trường thử nghiệm có quyền quan sát nội dung. Không bao giờ kết luận nội dung SOAP chỉ từ metadata của TCP/TLS.
+**HTTP data inside HTTPS is encrypted by TLS on the network.** Passive packet captures may show only TLS records without plaintext SOAP; you need client-side tooling, logs at the TLS termination point, or a test environment authorized to inspect plaintext. Never deduce SOAP content solely from TCP/TLS metadata.
 
-## 2. Hợp đồng ví dụ: operation và phần tử XML cần tìm
+## 2. Example Contract: Operation and XML Elements to Look For
 
-Giả sử dịch vụ SOAP có thông tin trong WSDL/XSD như sau:
+Suppose the SOAP service exposes the following details in its WSDL/XSD:
 
-| Thành phần hợp đồng | Giá trị ví dụ |
+| Contract Element | Example Value |
 | --- | --- |
 | Endpoint | `https://api.example.test/ws/orders` |
 | SOAP binding | SOAP 1.1, `document/literal` |
@@ -46,7 +46,7 @@ Giả sử dịch vụ SOAP có thông tin trong WSDL/XSD như sau:
 | Output element | `{urn:example:orders:v1}CreateOrderResponse` |
 | SOAP action | `urn:example:orders:v1/CreateOrder` |
 
-Một đoạn *binding* WSDL minh họa (giả sử file cha đã khai báo `wsdl`, `soap`, `tns` và các `message`/`portType`):
+An illustrative WSDL *binding* excerpt (assuming the parent document declares `wsdl`, `soap`, `tns`, and the `message`/`portType` definitions):
 
 ```xml
 <wsdl:binding name="OrdersSoap11Binding" type="tns:OrdersPortType">
@@ -60,11 +60,11 @@ Một đoạn *binding* WSDL minh họa (giả sử file cha đã khai báo `wsd
 </wsdl:binding>
 ```
 
-Đây chỉ là **trích đoạn**, không phải WSDL hoàn chỉnh; phần khai báo `wsdl:message`, `portType`, `service` và schema phải có trong hợp đồng thật. Khi nhận một bản SOAP từ đối tác, bắt đầu bằng **WSDL/XSD được công bố**, đừng đoán tên element từ class Java hay path HTTP.
+This is only an **excerpt**, not a complete WSDL; `wsdl:message`, `portType`, `service`, and schema declarations must exist in the real contract. When inspecting a partner's SOAP message, start from the **published WSDL/XSD**, rather than guessing element names from Java classes or HTTP paths.
 
-## 3. Request: dữ liệu HTTP trên đường truyền
+## 3. Request: HTTP Data on the Wire
 
-Đây là request mà SOAP client gửi đến endpoint:
+Here is the request sent by the SOAP client to the endpoint:
 
 ```http
 POST /ws/orders HTTP/1.1
@@ -94,36 +94,36 @@ Connection: close
 </soapenv:Envelope>
 ```
 
-Trong HTTP/1.1 thật, mỗi dòng HTTP header kết thúc bằng CRLF, sau header có một dòng CRLF trống rồi đến body XML. `Content-Length` đếm **byte của body**, không tính dòng POST hay HTTP headers. Trong XML trình bày ở đây, dấu xuống dòng là LF và byte cuối cùng chính là dấu `>` của `</soapenv:Envelope>`; thêm newline hoặc BOM vào file sẽ thay đổi `Content-Length`. Tiếng Việt thường chiếm nhiều byte UTF-8 hơn số ký tự được hiển thị.
+In real HTTP/1.1, every HTTP header line ends with CRLF, followed by a blank CRLF line before the XML body. `Content-Length` counts **body bytes**, excluding the POST line and HTTP headers. In the XML shown here, line endings are LF and the final byte is the `>` of `</soapenv:Envelope>`; adding a trailing newline or BOM to a file changes `Content-Length`. Vietnamese text often takes more UTF-8 bytes than the number of displayed characters.
 
-### 3.1. Phân tích phần HTTP
+### 3.1. Analyzing the HTTP Part
 
-| Thành phần | Ý nghĩa khi đọc bản tin | Kiểm tra khi xảy ra lỗi |
+| Component | Meaning When Reading the Message | What to Check on Failure |
 | --- | --- | --- |
-| `POST /ws/orders HTTP/1.1` | Client gửi request tới đường dẫn dịch vụ bằng POST. | Đúng URL/proxy/servlet mapping chưa? |
-| `Host: api.example.test` | Virtual host đích trong HTTP/1.1. | Có bị proxy chuyển nhầm host không? |
-| `Content-Type: text/xml; charset=utf-8` | Media type hay dùng với SOAP 1.1 và charset UTF-8. | Byte thực có đúng UTF-8? Có bị nhầm SOAP 1.2? |
-| `SOAPAction: "urn:example:orders:v1/CreateOrder"` | Action HTTP được công bố cho operation SOAP 1.1. | Có đúng `soapAction` trong WSDL và yêu cầu đối tác? |
-| `Accept: text/xml` | Client chấp nhận response ở dạng XML. | Có kỳ vọng khác ở gateway? |
-| `Content-Length: 710` | Tổng byte của XML body minh họa. | Có tính nhầm theo số ký tự Java? |
-| `Connection: close` | Ví dụ dùng kết nối đóng sau trao đổi HTTP/1.1. | Không phải cơ chế xử lý nghiệp vụ SOAP. |
+| `POST /ws/orders HTTP/1.1` | Client sends the request to the service path via POST. | Are URL, proxy, and servlet mapping correct? |
+| `Host: api.example.test` | Target virtual host in HTTP/1.1. | Did a proxy rewrite the host incorrectly? |
+| `Content-Type: text/xml; charset=utf-8` | Standard media type for SOAP 1.1 with UTF-8 charset. | Are raw bytes really UTF-8? Was SOAP 1.2 confused with 1.1? |
+| `SOAPAction: "urn:example:orders:v1/CreateOrder"` | Published HTTP action for the SOAP 1.1 operation. | Does it match `soapAction` in the WSDL and partner requirements? |
+| `Accept: text/xml` | Client accepts an XML response. | Does a gateway expect something else? |
+| `Content-Length: 710` | Total byte count of the illustrative XML body. | Was it mistakenly computed from Java character count? |
+| `Connection: close` | Example closes the connection after the HTTP/1.1 exchange. | Not a SOAP business-processing mechanism. |
 
-`SOAPAction` của SOAP 1.1 có thể được sử dụng khi định tuyến hoặc xác thực ở gateway/bên nhận. Nó không thay cho việc kiểm tra QName của payload và không chứng minh XML tuân thủ XSD. Giá trị action và cách đặt dấu nháy phải khớp yêu cầu đối tác; một số binding hợp lệ có action rỗng.
+SOAP 1.1's `SOAPAction` may be used for routing or validation at a gateway/receiver. It does not replace checking the payload QName and does not prove the XML conforms to the XSD. The action value and quoting must match partner requirements; some valid bindings use an empty action.
 
-### 3.2. `Envelope` xác định phiên bản SOAP
+### 3.2. `Envelope` Identifies the SOAP Version
 
 ```xml
 <soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/"
                   xmlns:ord="urn:example:orders:v1">
 ```
 
-Phần tử gốc `Envelope` thuộc namespace `http://schemas.xmlsoap.org/soap/envelope/`, vì vậy đây là SOAP **1.1**. Prefix `soapenv` chỉ là bí danh namespace; dùng `soap` hay `env` với **cùng URI** vẫn xác định phần tử SOAP tương đương.
+The root element `Envelope` belongs to the namespace `http://schemas.xmlsoap.org/soap/envelope/`, making this SOAP **1.1**. The prefix `soapenv` is merely a namespace alias; using `soap` or `env` bound to the **exact same URI** identifies an equivalent SOAP element.
 
-`xmlns:ord` khai báo namespace các phần tử nghiệp vụ. Với XML, định danh cần so sánh là **QName = namespace URI + local name**, không phải chuỗi prefix viết trong file. Ví dụ `ord:CreateOrderRequest` và `x:CreateOrderRequest` là tương đương nếu `ord` và `x` đều ánh xạ đến `urn:example:orders:v1`.
+`xmlns:ord` declares the namespace of the business elements. In XML, the identifier to compare is the **QName = namespace URI + local name**, not the literal prefix written in the file. For instance, `ord:CreateOrderRequest` and `x:CreateOrderRequest` are equivalent if both `ord` and `x` map to `urn:example:orders:v1`.
 
-Một SOAP Envelope có `Body` bắt buộc và `Header` tùy chọn; nếu có `Header` thì nó đứng trước `Body`.
+A SOAP Envelope has a required `Body` and an optional `Header`; if `Header` is present, it precedes `Body`.
 
-### 3.3. `Header` mang thông tin ngoài payload chính
+### 3.3. `Header` Carries Information Outside the Main Payload
 
 ```xml
 <soapenv:Header>
@@ -133,13 +133,13 @@ Một SOAP Envelope có `Body` bắt buộc và `Header` tùy chọn; nếu có 
 </soapenv:Header>
 ```
 
-Header block `ord:TraceContext` là **tùy biến của ví dụ**; nó không phải thành phần mặc định bắt buộc của SOAP hoặc Spring-WS. `correlationId` giúp ghép request và response trong log khi nhiều luồng chạy đồng thời. Ứng dụng phải chủ động đọc và, nếu muốn, sao chép correlation ID vào response; Spring-WS không tự động echo mọi custom header.
+The `ord:TraceContext` header block is **custom to this example**; it is not a built-in required component of SOAP or Spring-WS. `correlationId` helps pair requests and responses in logs when many threads run concurrently. The application must explicitly read and, if desired, copy the correlation ID into the response; Spring-WS does not automatically echo arbitrary custom headers.
 
-`soapenv:mustUnderstand="0"` ở SOAP 1.1 chỉ ra header này không bắt buộc được xử lý theo cơ chế `mustUnderstand`. Ngược lại, header có `mustUnderstand="1"` gửi đến đúng node SOAP cần được node đó hiểu và xử lý; nếu không, node phải báo SOAP Fault phù hợp. SOAP 1.1 còn có thuộc tính `actor` để chỉ định vai trò xử lý header.
+`soapenv:mustUnderstand="0"` in SOAP 1.1 indicates this header is not mandatory to process under the `mustUnderstand` mechanism. Conversely, a header with `mustUnderstand="1"` sent to a target SOAP node must be understood and processed by that node; otherwise, the node must emit an appropriate SOAP Fault. SOAP 1.1 also defines the `actor` attribute to designate the header-processing role.
 
-**Đừng nhầm SOAP Header với HTTP header.** `SOAPAction` ở ngoài XML, trong khi `TraceContext` là một phần của `Envelope`. Header bảo mật `wsse:Security`, khi có, cũng nằm trong SOAP Header.
+**Do not confuse SOAP Headers with HTTP headers.** `SOAPAction` sits outside the XML, whereas `TraceContext` is part of the `Envelope`. Security headers like `wsse:Security`, when present, also live inside the SOAP Header.
 
-### 3.4. `Body` chứa input theo XSD
+### 3.4. `Body` Contains the XSD-Defined Input
 
 ```xml
 <soapenv:Body>
@@ -152,25 +152,25 @@ Header block `ord:TraceContext` là **tùy biến của ví dụ**; nó không p
 </soapenv:Body>
 ```
 
-Phần tử payload có QName `{urn:example:orders:v1}CreateOrderRequest`. Các giá trị sau khi XML parser đọc xong:
+The payload element has QName `{urn:example:orders:v1}CreateOrderRequest`. Decoded values after the XML parser reads them:
 
-| Trường trong body | Giá trị đã giải mã | Điều cần đối chiếu |
+| Field in Body | Decoded Value | What to Verify |
 | --- | --- | --- |
-| `ord:clientOrderId` | `WEB-20261127-0042` | Mã đơn do client đưa lên, có bắt buộc hay duy nhất không? |
-| `ord:customerName` | `Nguyễn Thị Hà` | Unicode/UTF-8 có bị lỗi dấu tiếng Việt không? |
-| `ord:amount` | `1250000` | Kiểu XSD có phải `xs:decimal`, giới hạn min/max thế nào? |
-| `ord:amount/@currency` | `VND` | Có được phép và có đúng kiểu thuộc tính trong XSD? |
-| `ord:note` | `Giao sau 17:00 & gọi trước khi đến` | `&amp;` là escape XML, khi parse thành một ký tự `&`. |
+| `ord:clientOrderId` | `WEB-20261127-0042` | Client-supplied order ID; is it required or unique? |
+| `ord:customerName` | `Nguyễn Thị Hà` | Are Vietnamese Unicode/UTF-8 characters intact without mojibake? |
+| `ord:amount` | `1250000` | Is the XSD type `xs:decimal`, and what are min/max bounds? |
+| `ord:amount/@currency` | `VND` | Is the attribute allowed and typed accurately in XSD? |
+| `ord:note` | `Giao sau 17:00 & gọi trước khi đến` | `&amp;` is XML escaping, decoded on parse into a single `&` character. |
 
-`currency` không có tiền tố và, theo quy tắc namespace của XML, **không mặc nhiên kế thừa namespace của element**. XSD có thể cho phép attribute này hoặc yêu cầu nó nằm trong namespace khác; cần schema để kết luận.
+`currency` has no prefix and, under XML namespace rules, **does not automatically inherit its element's namespace**. The XSD may allow this unqualified attribute or require it in a different namespace; check the schema to be certain.
 
-Một body có đủ thẻ đóng/mở và các ký tự escape đúng thì **well-formed**; nó chưa chắc **valid theo XSD**. Ví dụ thiếu `clientOrderId`, đặt phần tử sai thứ tự, đổi URI namespace, dùng giá trị không đúng `xs:decimal` vẫn có thể khiến contract validation thất bại. XML parser và XSD validator thực hiện hai nhiệm vụ khác nhau.
+A body with matching opening/closing tags and valid character escapes is **well-formed**; that does not automatically make it **XSD-valid**. For example, omitting `clientOrderId`, reordering elements, changing the namespace URI, or passing an invalid `xs:decimal` value can still fail contract validation. An XML parser and an XSD validator perform two distinct jobs.
 
-**Không escape hai lần:** Trong Java/JAXB hãy giữ `String note = "Giao sau 17:00 & gọi trước khi đến"`. Marshaller mới tạo `&amp;` trên XML; nếu tự thay `&` thành `&amp;` trước khi marshal, JAXB có thể xuất `&amp;amp;` và bên nhận đọc sai giá trị.
+**Do not double-escape:** In Java/JAXB keep `String note = "Giao sau 17:00 & gọi trước khi đến"`. The marshaller produces `&amp;` in XML; if you manually replace `&` with `&amp;` before marshalling, JAXB may emit `&amp;amp;` and the receiver will read the wrong value.
 
-## 4. Response: đọc phần kết quả trả về
+## 4. Response: Reading the Returned Result
 
-Giả sử endpoint đã chấp nhận tạo đơn và trả response sau:
+Suppose the endpoint accepts order creation and returns the following response:
 
 ```http
 HTTP/1.1 200 OK
@@ -196,31 +196,31 @@ Connection: close
 </soapenv:Envelope>
 ```
 
-Ở response này, `Content-Length` cũng được tính theo đúng body UTF-8 in trong ví dụ, với LF giữa các dòng và không có newline cuối.
+In this response, `Content-Length` is likewise computed from the exact UTF-8 body printed in the example, with LF line endings and no trailing newline.
 
-### 4.1. HTTP 200 là gì, trạng thái nghiệp vụ là gì?
+### 4.1. What Is HTTP 200 vs. Business Status?
 
-- `HTTP/1.1 200 OK` là mã kết quả HTTP; nó không tự chứng minh nghiệp vụ đã tạo đơn thành công.
-- Payload response là phần tử `{urn:example:orders:v1}CreateOrderResponse`, phải được WSDL/XSD xác định là output phù hợp.
-- `orderId=ORD-000184` là mã server cấp. Nó khác `clientOrderId=WEB-20261127-0042` ở request.
-- `status=ACCEPTED` là **trạng thái nghiệp vụ giả định** trong hợp đồng. Ý nghĩa chính xác (đã tạo thành công hay mới tiếp nhận) tùy đặc tả dịch vụ.
-- `acceptedAmount=1250000`, `currency=VND` là dữ liệu để client kiểm tra tính nhất quán với request.
-- Header `correlationId` trong response trùng request do **logic ví dụ** chủ động truyền lại; giao thức SOAP không bắt buộc tự động sao chép custom header.
+- `HTTP/1.1 200 OK` is an HTTP outcome code; by itself it does not prove business order creation succeeded.
+- The response payload is the `{urn:example:orders:v1}CreateOrderResponse` element, which must be defined as the matching output in WSDL/XSD.
+- `orderId=ORD-000184` is the server-assigned ID. It differs from `clientOrderId=WEB-20261127-0042` in the request.
+- `status=ACCEPTED` is a **hypothetical business status** in the contract. Its exact meaning (created immediately vs. queued for processing) depends on the service specification.
+- `acceptedAmount=1250000`, `currency=VND` gives the client data to cross-check consistency against the request.
+- The `correlationId` header in the response matches the request because **example application logic** explicitly echoed it back; the SOAP protocol does not automatically copy custom headers.
 
-| Dữ liệu cần đối chiếu | Request | Response | Ý nghĩa |
+| Data to Reconcile | Request | Response | Meaning |
 | --- | --- | --- | --- |
-| SOAP version | Namespace SOAP 1.1 | Namespace SOAP 1.1 | Hai bản tin dùng cùng phiên bản. |
-| Payload QName | `CreateOrderRequest` | `CreateOrderResponse` | Đúng vai trò input/output. |
-| Correlation ID | `trc-20261127-0042` | `trc-20261127-0042` | Gắn các bản tin trong log. |
-| Mã đơn | `WEB-20261127-0042` (client) | `ORD-000184` (server) | Mỗi bên có thể dùng mã riêng. |
-| Tiền tệ/số tiền | `1250000 VND` | `1250000 VND` | Kiểm tra phản hồi nhất quán. |
-| Kết quả nghiệp vụ | Yêu cầu tạo đơn | `ACCEPTED` | Diễn giải theo contract, không chỉ theo HTTP 200. |
+| SOAP version | SOAP 1.1 namespace | SOAP 1.1 namespace | Both messages use the same version. |
+| Payload QName | `CreateOrderRequest` | `CreateOrderResponse` | Correct input/output roles. |
+| Correlation ID | `trc-20261127-0042` | `trc-20261127-0042` | Ties messages together in logs. |
+| Order ID | `WEB-20261127-0042` (client) | `ORD-000184` (server) | Each side can maintain its own identifier. |
+| Currency / amount | `1250000 VND` | `1250000 VND` | Verifies response consistency. |
+| Business outcome | Order creation request | `ACCEPTED` | Interpreted per contract, not HTTP 200 alone. |
 
-Nếu nhiều request được xử lý song song hoặc client retry, thứ tự xuất hiện của log không đủ để ghép request/response. Kết hợp correlation ID, thời gian, mã giao dịch và ngữ cảnh HTTP; cẩn trọng với khả năng có nhiều lần gửi cùng một đơn vì retry.
+When multiple requests run concurrently or clients retry, log order alone is insufficient to correlate requests and responses. Combine correlation ID, timestamps, transaction IDs, and HTTP context; watch out for multiple submissions of the same order due to retries.
 
-## 5. Khi phản hồi không thành công: đọc SOAP Fault
+## 5. When the Response Fails: Reading a SOAP Fault
 
-Một response HTTP lỗi có thể chứa SOAP Fault. Ví dụ minh họa request thiếu `clientOrderId` và tầng validation hoặc ứng dụng được cấu hình để phát Fault dưới đây:
+An error HTTP response may contain a SOAP Fault. Example illustrating a request missing `clientOrderId`, where the validation or application layer is configured to return the Fault below:
 
 ```http
 HTTP/1.1 500 Internal Server Error
@@ -245,34 +245,34 @@ Connection: close
 </soapenv:Envelope>
 ```
 
-Mẫu Fault dùng kết thúc kết nối (`Connection: close`) để xác định độ dài body trong HTTP/1.1 và bỏ `Content-Length`. Server thực tế cũng có thể gửi `Content-Length` hoặc `Transfer-Encoding: chunked`. Mã `500` trong ví dụ phù hợp với cách SOAP 1.1 HTTP binding thường biểu diễn lỗi SOAP; trạng thái thực tế phụ thuộc nơi phát lỗi và stack.
+This Fault sample relies on connection termination (`Connection: close`) to frame the HTTP/1.1 body length and omits `Content-Length`. Real servers may also send `Content-Length` or `Transfer-Encoding: chunked`. Status `500` here aligns with how the SOAP 1.1 HTTP binding normally represents SOAP faults; actual status codes depend on where the error was raised and the stack.
 
-| Thành phần Fault SOAP 1.1 | Cách đọc |
+| SOAP 1.1 Fault Element | How to Read It |
 | --- | --- |
-| `soapenv:Fault` | Nằm trong `Body`, thay thế payload trả thành công. |
-| `faultcode=soapenv:Client` | Nhóm lỗi phía yêu cầu được biểu diễn ở SOAP 1.1. |
-| `faultstring` | Mô tả để con người đọc, không nên parse như mã lỗi máy ổn định. |
-| `detail/ord:ValidationFault` | Payload chi tiết nghiệp vụ được ứng dụng quy ước. |
-| `ord:code=ORDER_VALIDATION_ERROR` | Mã lỗi minh họa dùng cho xử lý có cấu trúc. |
+| `soapenv:Fault` | Sits inside `Body`, replacing a success payload. |
+| `faultcode=soapenv:Client` | Sender-side fault category represented in SOAP 1.1. |
+| `faultstring` | Human-readable description; do not parse as a stable machine error code. |
+| `detail/ord:ValidationFault` | Application-defined business error detail payload. |
+| `ord:code=ORDER_VALIDATION_ERROR` | Illustrative error code used for structured handling. |
 
-**HTTP error không đồng nghĩa SOAP Fault.** `401` do xác thực gateway, `404` do sai URL, `502/503` do proxy hoặc timeout có thể trả HTML/JSON hoặc body rỗng. Hãy xem status và `Content-Type` trước khi cố unmarshal response thành object SOAP.
+**An HTTP error does not equate to a SOAP Fault.** `401` from gateway auth, `404` from a wrong URL, or `502/503` from a proxy or timeout may return HTML/JSON or an empty body. Check status and `Content-Type` before attempting to unmarshal a response into a SOAP object.
 
-Trong Spring-WS, SOAP Fault có thể được tạo bởi `SoapFaultMappingExceptionResolver` hay exception resolver/interceptor khác tùy cấu hình. Lỗi parse XML, schema, WS-Security có thể xảy ra trước khi endpoint chạy nên không phải lỗi nào cũng có stack trace trong method nghiệp vụ.
+In Spring-WS, SOAP Faults may be generated by `SoapFaultMappingExceptionResolver` or another configured exception resolver/interceptor. XML parsing, schema, or WS-Security errors can occur before the endpoint runs, so not every error produces a stack trace inside a business method.
 
-## 6. So sánh SOAP 1.1 và SOAP 1.2 khi đọc wire data
+## 6. Comparing SOAP 1.1 and SOAP 1.2 When Reading Wire Data
 
-Một cách nhận diện đáng tin là **namespace của `Envelope`**, kết hợp HTTP media type và WSDL binding.
+A reliable way to identify version is the **`Envelope` namespace**, combined with HTTP media type and WSDL binding.
 
-| Đặc điểm | SOAP 1.1 | SOAP 1.2 |
+| Feature | SOAP 1.1 | SOAP 1.2 |
 | --- | --- | --- |
 | `Envelope` namespace | `http://schemas.xmlsoap.org/soap/envelope/` | `http://www.w3.org/2003/05/soap-envelope` |
-| HTTP `Content-Type` thường dùng | `text/xml` | `application/soap+xml` |
-| Action HTTP | `SOAPAction` header | Thường dùng tham số `action` của `application/soap+xml` |
+| Common HTTP `Content-Type` | `text/xml` | `application/soap+xml` |
+| HTTP Action | `SOAPAction` header | Typically uses the `action` parameter of `application/soap+xml` |
 | Fault | `faultcode`, `faultstring`, `detail` | `Code`, `Reason`, `Detail` |
-| `mustUnderstand` | `0` hoặc `1` | `false`/`true` hoặc `0`/`1` |
-| Fault / HTTP status | SOAP 1.1 HTTP binding thường dùng HTTP `500` | Theo SOAP 1.2 HTTP binding, mã HTTP còn tùy loại lỗi. |
+| `mustUnderstand` | `0` or `1` | `false`/`true` or `0`/`1` |
+| Fault / HTTP status | SOAP 1.1 HTTP binding typically uses HTTP `500` | Under SOAP 1.2 HTTP binding, HTTP status also depends on fault type. |
 
-Trích đoạn SOAP 1.2 sau **không phải bản tin đầy đủ**, chỉ minh họa dấu hiệu nhận biết:
+The following SOAP 1.2 excerpt is **not a complete message**; it only illustrates the identifying markers:
 
 ```http
 POST /ws/orders HTTP/1.1
@@ -289,26 +289,26 @@ Content-Type: application/soap+xml; charset=utf-8; action="urn:example:orders:v1
 </env:Envelope>
 ```
 
-Khi chuyển phiên bản, phải đồng bộ cấu hình client, message factory, server và WSDL binding. Đổi riêng `Content-Type` không biến SOAP 1.1 XML thành SOAP 1.2.
+When switching versions, synchronize client, message factory, server, and WSDL binding configurations together. Changing `Content-Type` alone does not turn SOAP 1.1 XML into SOAP 1.2.
 
-## 7. Lần theo bản tin tới XSD, JAXB và Spring-WS endpoint
+## 7. Tracing the Message Back to XSD, JAXB, and the Spring-WS Endpoint
 
-### 7.1. Tìm đúng payload trong hợp đồng
+### 7.1. Finding the Right Payload in the Contract
 
-Trong quy trình contract-first, đọc WSDL và XSD cùng request thực tế:
+In a contract-first workflow, read the WSDL and XSD alongside the actual request:
 
-1. Tìm `wsdl:binding`, phiên bản SOAP, `style=document` và `use=literal`.
-2. Tìm `wsdl:operation` tương ứng `CreateOrder`, `soapAction`, phần `input` và `output`.
-3. Từ `wsdl:message` xác định global element XSD của request và response.
-4. So QName phần tử đầu tiên trong `soapenv:Body` với tên element, **không so literal prefix**.
-5. Kiểm tra `xs:sequence`, `minOccurs`, `maxOccurs`, thuộc tính, kiểu `xs:decimal`, enum và các ràng buộc khác.
-6. Đối chiếu schema với class sinh JAXB; sửa contract/regen mã phù hợp nếu đã thay đổi XSD.
+1. Locate `wsdl:binding`, SOAP version, `style=document`, and `use=literal`.
+2. Locate the `wsdl:operation` for `CreateOrder`, `soapAction`, `input`, and `output`.
+3. From `wsdl:message`, identify the global XSD elements for request and response.
+4. Compare the QName of the first element inside `soapenv:Body` against the element name, **not against literal prefixes**.
+5. Check `xs:sequence`, `minOccurs`, `maxOccurs`, attributes, `xs:decimal` types, enums, and other constraints.
+6. Cross-check the schema against JAXB-generated classes; update the contract or regenerate code if the XSD changed.
 
-Ví dụ, `<ord:amount currency="VND">1250000</ord:amount>` nhìn hợp lý nhưng chỉ được coi là hợp lệ XSD khi schema thực sự cho phép attribute `currency` và giá trị `amount`. Không suy cấu trúc JAXB chắc chắn từ XML nếu chưa có hợp đồng.
+For instance, `<ord:amount currency="VND">1250000</ord:amount>` looks reasonable, yet is only XSD-valid if the schema actually permits the `currency` attribute and `amount` value. Never infer definitive JAXB structure from sample XML without the contract.
 
-### 7.2. Handler của Spring-WS nhận request nào?
+### 7.2. Which Requests Does a Spring-WS Handler Accept?
 
-Ví dụ đoạn endpoint định tuyến theo QName payload (giả định lớp JAXB có `@XmlRootElement` phù hợp):
+Example endpoint routed by payload QName (assuming JAXB classes have matching `@XmlRootElement` annotations):
 
 ```java
 import org.springframework.ws.server.endpoint.annotation.Endpoint;
@@ -333,28 +333,28 @@ public class OrderEndpoint {
 }
 ```
 
-Đây là đoạn minh họa cơ chế định tuyến, **chưa phải triển khai nghiệp vụ đầy đủ**; response ví dụ ở mục 4 còn chứa `acceptedAmount`. Tùy công cụ sinh JAXB, request/response có thể cần `JAXBElement`/`ObjectFactory` thay vì class gắn `@XmlRootElement`.
+This snippet illustrates the routing mechanism and is **not a complete business implementation**; the response example in section 4 also includes `acceptedAmount`. Depending on JAXB code generation, request/response types may require `JAXBElement`/`ObjectFactory` instead of `@XmlRootElement`-annotated classes.
 
-- `@PayloadRoot` ánh xạ **QName phần tử payload**, không ánh xạ HTTP path hoặc chuỗi prefix `ord`.
-- `@RequestPayload` thường ánh xạ XML payload sang object JAXB; nó **không tự trích mọi SOAP Header**.
-- `@ResponsePayload` tạo dữ liệu body response, phối hợp marshaller.
-- `Jaxb2Marshaller` giúp chuyển JAXB object ↔ XML; `WebServiceTemplate` hỗ trợ SOAP client.
-- SOAP header, HTTP header, tracing, schema validation, security có thể xử lý tại interceptor hoặc tầng message/transport riêng.
+- `@PayloadRoot` maps the **payload element QName**, not the HTTP path or the `ord` prefix string.
+- `@RequestPayload` typically maps the XML payload to a JAXB object; it **does not automatically extract arbitrary SOAP Headers**.
+- `@ResponsePayload` produces response body data in coordination with the marshaller.
+- `Jaxb2Marshaller` converts JAXB objects ↔ XML; `WebServiceTemplate` supports SOAP clients.
+- SOAP headers, HTTP headers, tracing, schema validation, and security can be handled in interceptors or separate message/transport layers.
 
-### 7.3. Dữ liệu nhận ở Java có giống XML text nguyên văn không?
+### 7.3. Does Data Received in Java Match Raw XML Text Verbatim?
 
-| XML truyền trên dây | Sau JAXB unmarshal, có thể nhận |
+| XML on the Wire | After JAXB Unmarshalling, You May Receive |
 | --- | --- |
 | `<ord:customerName>Nguyễn Thị Hà</ord:customerName>` | `String customerName = "Nguyễn Thị Hà"` |
 | `<ord:note>... &amp; ...</ord:note>` | `String note = "... & ..."` |
-| `<ord:amount currency="VND">1250000</ord:amount>` | Một kiểu JAXB có giá trị `BigDecimal` và attribute `currency`, **nếu XSD định nghĩa như vậy**. |
-| `<ord:status>ACCEPTED</ord:status>` | `String` hoặc enum, tùy XSD và cấu hình JAXB. |
+| `<ord:amount currency="VND">1250000</ord:amount>` | A JAXB type holding a `BigDecimal` value and `currency` attribute, **if defined that way in XSD**. |
+| `<ord:status>ACCEPTED</ord:status>` | `String` or enum, depending on XSD and JAXB config. |
 
-Kiểu Java thực tế do schema và cách sinh lớp quyết định. Ký tự `&amp;` được parser giải mã trở lại thành `&`; đây là xử lý XML escaping, độc lập với byte encoding UTF-8.
+The actual Java type is governed by the schema and class generation settings. `&amp;` is decoded by the parser back into `&`; this is XML escaping, independent of UTF-8 byte encoding.
 
-## 8. Thu thập và kiểm tra dữ liệu thực tế một cách có kiểm soát
+## 8. Capturing and Inspecting Real Wire Data in a Controlled Manner
 
-Trong môi trường test được phép truy cập, tạo file `request.xml` chỉ chứa `Envelope` XML ở mục 3 (không chèn HTTP headers vào file) và gửi qua công cụ HTTP. Ví dụ PowerShell trên Windows dùng `curl.exe`, với backtick là ký tự nối dòng của PowerShell:
+In an authorized test environment, save only the XML `Envelope` from section 3 into a `request.xml` file (without putting HTTP headers into the file) and send it via an HTTP tool. Windows PowerShell example using `curl.exe`, where backticks are PowerShell line-continuation characters:
 
 ```powershell
 curl.exe --http1.1 --include --request POST `
@@ -364,66 +364,65 @@ curl.exe --http1.1 --include --request POST `
   'https://api.example.test/ws/orders'
 ```
 
-Đây là cú pháp mẫu; hostname `example.test` không trỏ tới dịch vụ thật. `--data-binary` giữ byte file gửi đi; `curl.exe` tự tính HTTP Content-Length dựa trên byte thực tế (nếu thêm newline hoặc BOM thì khác ví dụ). `--include` hiển thị response headers cùng body, có thể thêm `--verbose` để nhìn request headers. Với dữ liệu nhạy cảm, không để lộ token, cookie, thông tin người dùng hoặc WS-Security password/chữ ký trong log chia sẻ.
+This is sample syntax; the `example.test` hostname does not point to a real service. `--data-binary` preserves exact file bytes when sending; `curl.exe` calculates HTTP `Content-Length` from actual bytes (adding a trailing newline or BOM alters it relative to the example). `--include` displays response headers alongside the body, and `--verbose` can be added to inspect request headers. For sensitive data, never leak tokens, cookies, user PII, or WS-Security passwords/signatures in shared logs.
 
-Quy trình đọc một bản ghi request–response thực:
+Workflow for reading a real request–response capture:
 
-1. **Xác minh đã có toàn bộ bản tin:** method, URL, HTTP status, header, body; nhận biết trường hợp capture chỉ có TLS ciphertext hoặc proxy trả trang lỗi.
-2. **Đọc HTTP metadata:** `Content-Type`, charset, `SOAPAction`/`action`, framing, `Content-Length`; tránh giả định mọi response là XML.
-3. **Giải mã và parse XML:** kiểm tra byte UTF-8, XML declaration, entity escaping, namespace và cấu trúc SOAP Envelope.
-4. **Đọc header SOAP:** correlation ID, `mustUnderstand`, WS-Addressing hoặc WS-Security và node/role phải xử lý.
-5. **Đọc payload/Fault:** xác định QName, so XSD/WSDL; nếu Fault, xem code/reason/detail.
-6. **Đối chiếu dữ liệu hai chiều:** ID đầu vào/đầu ra, trạng thái nghiệp vụ, số tiền, thời điểm, retry và idempotency.
-7. **Khoanh vùng lỗi:** transport/gateway → XML parser → SOAP processor/security → XSD/JAXB → endpoint/business logic.
+1. **Verify the full message is captured:** method, URL, HTTP status, headers, body; recognize cases where a capture holds only TLS ciphertext or a proxy error page.
+2. **Read HTTP metadata:** `Content-Type`, charset, `SOAPAction`/`action`, framing, `Content-Length`; avoid assuming every response is XML.
+3. **Decode and parse XML:** verify UTF-8 bytes, XML declaration, entity escaping, namespaces, and SOAP Envelope structure.
+4. **Read SOAP headers:** correlation ID, `mustUnderstand`, WS-Addressing or WS-Security, and the nodes/roles required to process them.
+5. **Read payload/Fault:** determine QName, compare against XSD/WSDL; if Fault, inspect code/reason/detail.
+6. **Reconcile data bidirectionally:** input/output IDs, business status, amounts, timestamps, retries, and idempotency.
+7. **Isolate the failure layer:** transport/gateway → XML parser → SOAP processor/security → XSD/JAXB → endpoint/business logic.
 
-### 8.1. Bản tin SOAP có WS-Security cần chú ý gì?
+### 8.1. What Needs Attention in SOAP Messages with WS-Security?
 
-`wsse:Security` có thể mang timestamp, token, XML Signature và thông tin xác thực. Header có `mustUnderstand="1"` phải được SOAP node được nhắm tới xử lý phù hợp. Chữ ký XML phụ thuộc dữ liệu được ký và canonicalization; việc sửa namespace, text, khoảng trắng có ngữ nghĩa, timestamp hoặc token có thể làm kiểm tra chữ ký thất bại. Chứng chỉ TLS bảo vệ kênh; cơ chế bảo vệ thông điệp WS-Security còn phụ thuộc cấu hình riêng. Không dùng việc chứng chỉ hợp lệ để kết luận XML/XSD hợp lệ.
+`wsse:Security` can carry timestamps, tokens, XML Signatures, and authentication data. Headers with `mustUnderstand="1"` must be processed appropriately by the targeted SOAP node. XML signatures depend on the signed data and canonicalization; modifying namespaces, text, significant whitespace, timestamps, or tokens can cause signature verification to fail. TLS certificates protect the channel; WS-Security message protection depends on its own configuration. Never treat a valid certificate as proof that the XML/XSD is valid.
 
-Parser XML xử lý payload không tin cậy nên được cấu hình hạn chế DTD/external entity và entity expansion, tránh XXE. Mọi capture thử nghiệm cần che hoặc thay thế thông tin nhận dạng, secret, token, private key và dữ liệu khách hàng trước khi chia sẻ.
+XML parsers handling untrusted payloads should restrict DTDs/external entities and entity expansion to prevent XXE. Mask or replace identifiers, secrets, tokens, private keys, and customer data in any test captures before sharing.
 
-### 8.2. Nhìn triệu chứng để chọn tầng điều tra
+### 8.2. Mapping Symptoms to the Investigation Layer
 
-| Triệu chứng | Cần đọc đầu tiên | Hướng xử lý |
+| Symptom | Read First | Resolution Direction |
 | --- | --- | --- |
-| HTTP `404` | URL, method, path và reverse proxy | Có thể request chưa đến đúng dịch vụ SOAP. |
-| HTTP `415` | `Content-Type` và SOAP version | Bị từ chối media type hoặc binding không khớp. |
-| HTTP `500` kèm `Fault` | SOAP `faultcode`/`faultstring`/`detail` | Xem parser, schema, security, resolver và nghiệp vụ. |
-| HTTP `502/503` với HTML | Gateway/upstream | Không parse HTML bằng JAXB như SOAP. |
-| `Invalid byte ... UTF-8` | Raw byte, BOM, charset, declaration | Đồng bộ encoding giữa file và HTTP. |
-| `The prefix ... is not bound` | Namespace declarations | Prefix xuất hiện chưa được khai báo. |
-| Không vào `@PayloadRoot` | QName payload, endpoint mapping, WSDL | URI namespace/local name hoặc binding sai. |
-| JAXB unmarshalling error | SOAP Body, XSD và model JAXB | Mismatch element/attribute/type/namespace. |
-| SOAP `MustUnderstand` Fault | Header block, actor/role và SOAP version | Thiếu xử lý header bắt buộc. |
-| WS-Security signature invalid | Timestamp, signed references, canonicalization, certificate | Kiểm tra đồng hồ, nội dung ký, trust chain và cấu hình. |
+| HTTP `404` | URL, method, path, and reverse proxy | Request may not be reaching the right SOAP service. |
+| HTTP `415` | `Content-Type` and SOAP version | Media type rejected or binding mismatch. |
+| HTTP `500` with `Fault` | SOAP `faultcode`/`faultstring`/`detail` | Inspect parser, schema, security, resolver, and business logic. |
+| HTTP `502/503` with HTML | Gateway/upstream | Do not parse HTML with JAXB as if it were SOAP. |
+| `Invalid byte ... UTF-8` | Raw bytes, BOM, charset, declaration | Align encoding between file and HTTP headers. |
+| `The prefix ... is not bound` | Namespace declarations | An undeclared prefix appears in the XML. |
+| Never hits `@PayloadRoot` | Payload QName, endpoint mapping, WSDL | Wrong namespace URI/local name or binding. |
+| JAXB unmarshalling error | SOAP Body, XSD, and JAXB model | Element/attribute/type/namespace mismatch. |
+| SOAP `MustUnderstand` Fault | Header block, actor/role, and SOAP version | Missing handler for a mandatory header. |
+| WS-Security signature invalid | Timestamp, signed references, canonicalization, certificate | Check clock skew, signed content, trust chain, and config. |
 
-Exception cụ thể thay đổi theo Spring-WS/SAAJ, XML parser, proxy và exception resolver đang dùng; đừng gán một nguyên nhân duy nhất chỉ từ chuỗi lỗi rút gọn.
+Exact exceptions vary across Spring-WS/SAAJ, XML parsers, proxies, and exception resolvers; do not attribute a single root cause solely from a truncated error string.
 
-## 9. Bài thực hành: giải thích dữ liệu request và response
+## 9. Practice Exercise: Interpreting Request and Response Data
 
-Từ mẫu request ở mục 3, response thành công ở mục 4 và mẫu Fault ở mục 5, hãy trả lời:
+Using the sample request in section 3, successful response in section 4, and Fault sample in section 5, answer the following:
 
-| Câu hỏi | Đáp án theo bản tin minh họa |
+| Question | Answer Based on Illustrative Messages |
 | --- | --- |
-| Phiên bản SOAP là gì? | SOAP 1.1, dựa trên namespace của `Envelope`. |
-| Method/path HTTP nào gửi đi? | `POST /ws/orders`. |
-| Action nào được công bố? | `urn:example:orders:v1/CreateOrder` trong `SOAPAction`. |
-| QName của payload request? | `{urn:example:orders:v1}CreateOrderRequest`. |
-| Nội dung thật của trường `note`? | `Giao sau 17:00 & gọi trước khi đến`. |
-| Giá trị nào giúp ghép request–response? | `trc-20261127-0042`, một custom SOAP header. |
-| Server trả mã đơn nào? | `ORD-000184`. |
-| Mã HTTP của response thành công? | `200 OK`. |
-| Lỗi SOAP 1.1 nằm ở đâu? | `soapenv:Body/soapenv:Fault`. |
-| Có kết luận XSD-valid từ XML đơn lẻ được không? | Không, phải có hợp đồng XSD và thực hiện validation. |
+| What is the SOAP version? | SOAP 1.1, based on the `Envelope` namespace. |
+| Which HTTP method/path was sent? | `POST /ws/orders`. |
+| Which action was declared? | `urn:example:orders:v1/CreateOrder` in `SOAPAction`. |
+| What is the request payload QName? | `{urn:example:orders:v1}CreateOrderRequest`. |
+| What is the decoded value of `note`? | `Giao sau 17:00 & gọi trước khi đến`. |
+| Which value pairs request and response? | `trc-20261127-0042`, a custom SOAP header. |
+| Which order ID did the server return? | `ORD-000184`. |
+| What HTTP status accompanied the successful response? | `200 OK`. |
+| Where does the SOAP 1.1 error live? | `soapenv:Body/soapenv:Fault`. |
+| Can XSD validity be proven from standalone XML? | No, you must have the XSD contract and run validation. |
 
-Bài thử thêm: tạo mỗi lần **một thay đổi** trong request (`&` chưa escape trong `note`; namespace sai; `SOAPAction` không khớp; thiếu `clientOrderId`; dùng SOAP 1.2 Envelope ở endpoint SOAP 1.1). Ghi lại HTTP status, response media type, Fault (nếu có) và tầng phát lỗi. Không áp đặt rằng mọi cấu hình phải trả cùng một HTTP status; quan trọng là giải thích được **vì sao** theo binding/interceptor/gateway của hệ thống đó.
+Bonus practice: introduce **one change at a time** to the request (unescaped `&` in `note`; wrong namespace; mismatched `SOAPAction`; missing `clientOrderId`; sending a SOAP 1.2 Envelope to a SOAP 1.1 endpoint). Record the HTTP status, response media type, Fault (if any), and the layer that raised the error. Do not assume every configuration returns the same HTTP status; what matters is explaining **why** based on that system's binding, interceptors, and gateway.
 
-### Ghi nhớ
+### Key Takeaways
 
-- Đọc **HTTP trước**, sau đó **SOAP Envelope → Header → Body → QName payload → giá trị nghiệp vụ**.
-- Đối chiếu **WSDL/XSD ↔ byte/HTTP thực nhận ↔ JAXB/endpoint** trước khi quy lỗi cho một method Java.
-- **SOAP Fault, HTTP error và lỗi nghiệp vụ** là các khái niệm khác nhau; `200 OK` chưa bảo đảm xử lý nghiệp vụ đúng.
-- So sánh **URI namespace + local name**, không so literal prefix; kiểm tra `SOAPAction` theo binding.
-- `Content-Length` là số **byte body**; `&amp;` khi parse thành `&`; encoding và XML escaping giải quyết hai vấn đề khác nhau.
-- Khi có interceptor, SOAP Header, XML security, WS-Security hoặc chứng chỉ, cần theo dõi đúng tầng và bảo vệ dữ liệu trace.
-
+- Read **HTTP first**, then **SOAP Envelope → Header → Body → payload QName → business values**.
+- Reconcile **WSDL/XSD ↔ actual HTTP/bytes ↔ JAXB/endpoint** before blaming a Java method.
+- **SOAP Fault, HTTP error, and business error** are distinct concepts; `200 OK` does not guarantee business processing succeeded.
+- Compare **namespace URI + local name**, never literal prefixes; verify `SOAPAction` against the binding.
+- `Content-Length` counts **body bytes**; `&amp;` parses into `&`; character encoding and XML escaping solve two different problems.
+- When interceptors, SOAP Headers, XML security, WS-Security, or certificates are involved, inspect the exact responsible layer and protect trace data.

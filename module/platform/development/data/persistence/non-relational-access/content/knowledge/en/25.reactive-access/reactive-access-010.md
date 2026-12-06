@@ -1,35 +1,35 @@
-# Kiểm thử lỗi, hủy và hoàn tất khi xử lý dữ liệu theo luồng
+# Testing Errors, Cancellation, and Completion in Streaming Data Processing
 
-## 1. Một pipeline trả đúng dữ liệu chưa chắc đã đúng
+## 1. A Pipeline Returning the Right Data Is Not Necessarily Correct
 
-Ứng dụng Java dùng reactive API để đọc MongoDB, Redis Streams, Neo4j hoặc chuyển dữ liệu Cassandra sang một luồng `Flux<T>`. Unit test chỉ kiểm tra ba bản ghi đầu có đúng thường bỏ qua những lỗi quan trọng hơn:
+A Java application uses reactive APIs to read MongoDB, Redis Streams, Neo4j, or adapt Cassandra data into a `Flux<T>` stream. Unit tests checking only the first three records often miss far more critical failures:
 
-- Kho dữ liệu lỗi sau khi đã phát 20 bản ghi: hệ có **phát `onError`** hay âm thầm báo thành công?
-- Client hủy HTTP request khi đang quét hàng nghìn bản ghi: subscription có được **cancel** và tài nguyên được đóng không?
-- Nguồn hoàn tất bình thường: pipeline có **`onComplete` đúng một lần** và flush/checkpoint đúng thời điểm không?
-- Query bị timeout sau khi lệnh ghi đã được gửi: ứng dụng có phân biệt **unknown commit outcome** với “chưa ghi” không?
-- Retry có mở lại cursor từ đầu làm tăng số lần ghi hoặc lặp event không?
-- Consumer chỉ xin 1 bản ghi: adapter có tuân thủ **backpressure/demand** hay tạo queue vô hạn?
-- Reactive transaction bị hủy: có đóng session và rollback/abort theo đúng contract không, hay vẫn để side effect bên ngoài chạy?
+- The datastore fails after emitting 20 records: does the system **emit `onError`** or silently report success?
+- A client cancels an HTTP request while scanning thousands of records: is the subscription **canceled** and are resources closed?
+- The source finishes normally: does the pipeline emit **`onComplete` strictly once** and flush/checkpoint at the right time?
+- A query times out after a write command was sent: does the application distinguish an **unknown commit outcome** from "not written"?
+- Does a retry reopen a cursor from the start, inflating write counts or duplicating events?
+- The consumer asks for only 1 record: does the adapter honor **backpressure/demand** or build an unbounded queue?
+- A reactive transaction is canceled: does it close the session and roll back/abort per contract, or leave external side effects running?
 
-Nếu không kiểm thử **terminal signals**, **cancel path**, **resource lifecycle** và **side effects**, pipeline có thể qua test “happy path” nhưng rò connection, nhân bản lệnh ghi và trả kết quả thiếu khi production lỗi.
+Without testing **terminal signals**, **cancel paths**, **resource lifecycles**, and **side effects**, pipelines pass "happy path" tests yet leak connections, duplicate writes, and return truncated data during production failures.
 
-Bài **“Kiểm thử lỗi, hủy và hoàn tất khi xử lý dữ liệu theo luồng”** thuộc chương **Bất đồng bộ và phản ứng** của module `DATA_PERSISTENCE_NON_RELATIONAL_ACCESS`. Phạm vi module là Java truy cập các kho NoSQL kiểu document, key–value, wide-column và graph—MongoDB, Redis, Cassandra, Neo4j—đồng thời đánh giá consistency, transactions, mở rộng, truy vấn và xử lý lỗi. Bài này tập trung vào **chứng minh hành vi bằng kiểm thử** thay vì chỉ nối operator cho chạy được.
+The lesson **"Testing Errors, Cancellation, and Completion in Streaming Data Processing"** belongs to the **Asynchronous and Reactive** chapter of the `DATA_PERSISTENCE_NON_RELATIONAL_ACCESS` module. The module scope covers Java accessing document, key–value, wide-column, and graph NoSQL stores—MongoDB, Redis, Cassandra, Neo4j—while evaluating consistency, transactions, scaling, queries, and error handling. This lesson focuses on **proving behavior via tests** rather than merely wiring operators so code runs.
 
-Mục tiêu học tập:
+Learning objectives:
 
-1. Đọc đúng chuỗi Reactive Streams: `onSubscribe`, `request(n)`, `onNext`, `onError`, `onComplete`, `cancel`.
-2. Viết test xác nhận **success, error, timeout, cancellation, retry và cleanup** bằng Reactor `StepVerifier`.
-3. Dùng **virtual time** để kiểm tra timeout/backoff không đợi thật.
-4. Dùng `TestPublisher` và `PublisherProbe` để kiểm soát và quan sát nguồn/fallback.
-5. Test **backpressure**, giới hạn bộ nhớ và concurrency khi truy vấn nhiều bản ghi.
-6. Phân biệt hủy subscription với rollback database, error của read với kết quả commit chưa rõ của write.
-7. Kiểm thử dòng dữ liệu thực qua MongoDB, Redis, Neo4j, Cassandra async adapter theo khả năng mỗi driver.
-8. Thiết kế integration/fault-injection tests và checklist bảo đảm tính đúng đắn trước production.
+1. Read Reactive Streams sequences accurately: `onSubscribe`, `request(n)`, `onNext`, `onError`, `onComplete`, `cancel`.
+2. Write tests verifying **success, errors, timeouts, cancellation, retries, and cleanup** with Reactor `StepVerifier`.
+3. Use **virtual time** to verify timeouts/backoff without real-time waiting.
+4. Use `TestPublisher` and `PublisherProbe` to drive and observe sources/fallbacks.
+5. Test **backpressure**, memory bounds, and concurrency when querying many records.
+6. Distinguish subscription cancellation from database rollback, and read errors from indeterminate write commit outcomes.
+7. Test real data streams across MongoDB, Redis, Neo4j, and async Cassandra adapters per each driver's capabilities.
+8. Design integration/fault-injection tests and pre-production correctness checklists.
 
-## 2. Ngữ nghĩa Reactive Streams: tín hiệu nào là terminal?
+## 2. Reactive Streams Semantics: Which Signals Are Terminal?
 
-Một `Publisher<T>` mô tả nguồn phát dữ liệu; `Subscriber<T>` nhận subscription và yêu cầu dữ liệu qua `request(n)`.
+A `Publisher<T>` describes a data source; a `Subscriber<T>` receives a subscription and requests items via `request(n)`.
 
 ```mermaid
 sequenceDiagram
@@ -45,59 +45,59 @@ sequenceDiagram
     P-->>S: onComplete()
 ```
 
-Các quy tắc cốt lõi:
+Core rules:
 
-- `onSubscribe` cung cấp một `Subscription` hợp lệ trước `onNext`.
-- `request(n)` với `n > 0` là nhu cầu downstream; publisher tuân thủ demand không phát tùy tiện vượt nhu cầu của một subscriber.
-- `onNext` phát giá trị; trong Reactor, giá trị `null` không được phát như một item hợp lệ.
-- `onComplete` báo nguồn **hoàn tất thành công** và không phát thêm item.
-- `onError(Throwable)` báo **terminal failure** và không được theo sau bằng `onNext`/`onComplete` cho cùng subscription.
-- `Subscription.cancel()` là tín hiệu **đi từ subscriber lên upstream** để dừng nhận thêm, **không phải** một `onCancel` terminal event đối xứng với `onError`/`onComplete` ở subscriber.
+- `onSubscribe` supplies a valid `Subscription` before `onNext`.
+- `request(n)` with `n > 0` expresses downstream demand; a demand-compliant publisher never arbitrarily exceeds a subscriber's requested count.
+- `onNext` emits a value; in Reactor, `null` cannot be emitted as a valid item.
+- `onComplete` signals the source **finished successfully** and emits no further items.
+- `onError(Throwable)` signals a **terminal failure** and cannot be followed by `onNext`/`onComplete` on the same subscription.
+- `Subscription.cancel()` is a signal **from subscriber to upstream** asking to stop emissions—**not** a symmetric `onCancel` terminal event alongside `onError`/`onComplete` on the subscriber.
 
-### 2.1. Ba kết thúc có ý nghĩa khác nhau
+### 2.1. Three Terminations with Different Meanings
 
-| Tình huống | Subscriber nhìn thấy | Điều cần kiểm thử |
+| Scenario | What Subscriber Sees | What Must Be Tested |
 | --- | --- | --- |
-| Hoàn tất bình thường | `onComplete` | Dữ liệu đã phát đủ, cleanup success |
-| Lỗi | `onError` | Không báo complete, error classification, cleanup error |
-| Hủy | `cancel()` từ downstream | Upstream nhận hủy/cleanup cancel; không giả định có completion |
+| Normal completion | `onComplete` | All items emitted, success cleanup |
+| Failure | `onError` | Never reports complete, error classification, error cleanup |
+| Cancellation | `cancel()` from downstream | Upstream receives cancel / cancel cleanup; never assume completion |
 
-Với Reactor, `doFinally(SignalType)` có thể quan sát `ON_COMPLETE`, `ON_ERROR` hoặc `CANCEL` khi chuỗi xử lý đi qua operator đó. Tuy nhiên cancellation là **best effort** đối với công việc bất đồng bộ đã gửi sang database hoặc network.
+With Reactor, `doFinally(SignalType)` observes `ON_COMPLETE`, `ON_ERROR`, or `CANCEL` as the chain terminates through that operator. Yet cancellation remains **best effort** for async work already dispatched to a database or network.
 
-### 2.2. Không lấy `onComplete` làm bằng chứng database đã commit mọi write
+### 2.2. Do Not Treat `onComplete` as Proof Every Database Write Committed
 
-Trong một read-only Flux, `onComplete` thường có nghĩa nguồn dữ liệu theo contract đã kết thúc thành công. Trong một workflow ghi nhiều item, complete chỉ bảo đảm các publishers đã hoàn thành theo contract; nếu dùng `onErrorContinue`, nuốt lỗi hoặc external side effect, vẫn có thể mất records/partial outcome.
+In a read-only `Flux`, `onComplete` normally means the data source ended successfully per contract. In a multi-item write workflow, completion proves only that publishers finished per contract; if `onErrorContinue`, swallowed errors, or external side effects were present, records may still be missing or outcomes partial.
 
-Muốn bảo đảm một batch có transaction: phải có boundary transaction thực tế, commit acknowledgment, check counters/response và idempotency/reconciliation.
+To guarantee transactional batches: enforce real transaction boundaries, commit acknowledgments, verify counters/responses, and implement idempotency/reconciliation.
 
-### 2.3. Dòng vô hạn có thể không có `onComplete`
+### 2.3. Unbounded Streams May Never Emit `onComplete`
 
-Redis Streams, change streams và một số subscriptions phục vụ liên tục. Một `Flux` như vậy có thể không complete trong hoạt động bình thường. Với stream dài hạn, **cancel, timeout, stop/shutdown, checkpoint và cleanup** mới là những kết thúc vận hành cần kiểm tra.
+Redis Streams, change streams, and continuous subscriptions run indefinitely. Such a `Flux` may never complete in normal operation. For long-lived streams, **cancel, timeout, stop/shutdown, checkpoints, and cleanup** are the operational endings to verify.
 
-Không viết integration test `verifyComplete()` cho một nguồn intentionally never-ending rồi chờ vô hạn.
+Never write an integration test calling `verifyComplete()` on an intentionally never-ending source and hang forever.
 
-## 3. Reactor Mono, Flux và subscription lifecycle
+## 3. Reactor `Mono`, `Flux`, and Subscription Lifecycle
 
-- `Mono<T>` phát tối đa một item rồi complete, hoặc empty complete, hoặc error.
-- `Flux<T>` phát 0..N items, có thể complete, error hoặc chạy lâu.
-- Phần lớn publishers từ ReactiveMongoTemplate, ReactiveRedisTemplate và Reactor operators là **cold**: công việc bắt đầu khi có subscriber (có ngoại lệ hot/shared publisher).
-- Mỗi lần **subscribe** vào cold publisher có thể tái thực hiện I/O/database command.
-- `block()`, `blockFirst()` và `blockLast()` thường tạo subscription và block thread; sử dụng sai có thể làm nghẽn event loop hoặc chạy I/O lại.
+- `Mono<T>` emits at most one item then completes, completes empty, or errors.
+- `Flux<T>` emits 0..N items and may complete, error, or run long-term.
+- Most publishers from `ReactiveMongoTemplate`, `ReactiveRedisTemplate`, and Reactor operators are **cold**: work starts upon subscription (with hot/shared exceptions).
+- Each **subscribe** to a cold publisher can re-execute I/O or database commands.
+- `block()`, `blockFirst()`, and `blockLast()` typically subscribe and block the thread; misuse can stall event loops or re-run I/O.
 
-Ví dụ:
+Example:
 
 ```java
 Mono<Long> count = reactiveMongoTemplate
     .count(query, ProductDocument.class);
 
-// Chưa có subscriber: thông thường chưa gửi query.
+// No subscriber yet: normally no query sent.
 count.subscribe(System.out::println);
 
-// Subscribing lần nữa có thể gửi query lần nữa.
+// Subscribing again can send the query again.
 count.subscribe(System.out::println);
 ```
 
-### 3.1. Cold không có nghĩa an toàn replay write
+### 3.1. Cold Does Not Mean Safe Write Replay
 
 ```java
 Mono<UpdateResult> update = reactiveMongoTemplate.updateFirst(
@@ -108,17 +108,17 @@ update.subscribe();
 update.subscribe();
 ```
 
-Hai subscriptions có thể thực hiện **hai lần update**. Nếu mutation là `$inc` hoặc lưu dấu thời gian mới, effect có thể lặp. Không thiết kế write API dựa vào giả định “Mono chỉ có tối đa một item nên chỉ update một lần trên toàn hệ”.
+Two subscriptions can execute **two updates**. If the mutation is `$inc` or writes a new timestamp, effects repeat. Never design write APIs assuming "`Mono` holds at most one item so it updates only once system-wide."
 
-### 3.2. Subscription context và thread khác nhau
+### 3.2. Subscription Context and Threads Differ
 
-Một subscription có thể chạy trên thread hiện tại, event-loop hoặc scheduler. `publishOn` và `subscribeOn` thay vị trí thực thi theo quy tắc Reactor, **không tự** biến một JDBC/driver blocking call thành không chặn.
+A subscription can run on the current thread, event loop, or a scheduler. `publishOn` and `subscribeOn` shift execution locations per Reactor rules; they **never automatically** turn blocking JDBC/driver calls into non-blocking I/O.
 
-Không thực hiện `Thread.sleep`, filesystem blocking hoặc `client.syncOperation()` trực tiếp trên Netty event-loop. Nếu buộc bridge với blocking API, phải cô lập bằng `Schedulers.boundedElastic()`, đặt concurrency cap và hiểu rằng đó vẫn là blocking work.
+Never run `Thread.sleep`, blocking filesystem I/O, or `client.syncOperation()` directly on the Netty event loop. When forced to bridge a blocking API, isolate onto `Schedulers.boundedElastic()`, cap concurrency, and treat it explicitly as blocking work.
 
-## 4. Phần nào thực sự cần kiểm thử trong một pipeline NoSQL?
+## 4. What Actually Needs Testing in a NoSQL Pipeline?
 
-Một pipeline ví dụ:
+Example pipeline:
 
 ```java
 Flux<ProductView> stream =
@@ -128,44 +128,44 @@ Flux<ProductView> stream =
         .doFinally(this::recordTermination);
 ```
 
-Không chỉ kiểm:
+Do not test only:
 
 ```text
 Expected: ProductView[1], ProductView[2]
 ```
 
-mà phải kiểm cả những hành vi:
+Also verify:
 
-| Khía cạnh | Điều cần chứng minh |
+| Aspect | What Must Be Proven |
 | --- | --- |
-| Dữ liệu | Mapping, thứ tự, tenant filter đúng |
-| Empty | Không có row thì complete, khác error |
-| Error | Đúng exception/loại lỗi, không nuốt |
-| Completion | Đủ items, không duplicate terminal |
-| Cancellation | Upstream nhận cancel, resources cleanup |
-| Backpressure | Demand giới hạn, không request vô hạn ngoài ý định |
-| Timeout | Hết deadline thì error/cancel upstream theo contract |
-| Retry | Chỉ retry lỗi thích hợp, attempts bounded, no double effect |
-| Side effects | Idempotent khi publisher được resubscribe |
-| Context | Trace/tenant/auth không rơi khi đổi scheduler |
-| Transaction | Commit/rollback/close đúng boundary |
-| Cursor/stream | Không ack/checkpoint trước downstream durable success |
-| Observability | Nhận biết COMPLETE/ERROR/CANCEL, không coi cancel=error |
+| Data | Mapping, ordering, proper tenant filtering |
+| Empty | Zero rows completes cleanly, distinct from error |
+| Error | Proper exception/error class, not swallowed |
+| Completion | Expected item count, no duplicate terminals |
+| Cancellation | Upstream receives cancel, resources cleaned up |
+| Backpressure | Bounded demand, no unintended unbounded requests |
+| Timeout | Expired deadlines error/cancel upstream per contract |
+| Retry | Retries only eligible errors, bounded attempts, no double effects |
+| Side effects | Idempotent when publisher re-subscribes |
+| Context | Trace/tenant/auth preserved across scheduler hops |
+| Transaction | Commit/rollback/close at exact boundaries |
+| Cursor/stream | No ack/checkpoint before downstream durable success |
+| Observability | Separates COMPLETE/ERROR/CANCEL; never treats cancel as error |
 
-### 4.1. Đơn vị test theo mục đích
+### 4.1. Pick Test Types by Purpose
 
-Một unit test trên `Flux.just` có thể chứng minh operator chain, nhưng không chứng minh MongoDB cursor bị kill trên server khi cancel. Một integration test trên MongoDB thật có thể chứng minh kết nối/cursor behavior, nhưng không đủ để chứng minh HTTP cancel lan truyền qua proxy.
+A unit test over `Flux.just` proves an operator chain, not that a MongoDB cursor is killed on the server upon cancel. A real MongoDB integration test proves connection/cursor behavior, not that HTTP cancellation propagates through proxies.
 
-Cần kết hợp:
+Combine:
 
-1. **Unit test operators** bằng Reactor Test.
-2. **Adapter/contract tests** với fake publisher có probe.
-3. **Integration tests** với kho dữ liệu thực và network/connection fault.
-4. **End-to-end tests** kiểm tra HTTP disconnect, message redelivery và side effect.
+1. **Operator unit tests** using Reactor Test.
+2. **Adapter/contract tests** with fake publishers and probes.
+3. **Integration tests** against real datastores and network/connection faults.
+4. **End-to-end tests** verifying HTTP disconnects, message redeliveries, and side effects.
 
-## 5. `StepVerifier`: mô tả chuỗi tín hiệu mong đợi
+## 5. `StepVerifier`: Describing Expected Signal Sequences
 
-Để test Reactor, dùng dependency `io.projectreactor:reactor-test` với scope test, trong Spring Boot thường do BOM quản lý phiên bản.
+To test Reactor, include `io.projectreactor:reactor-test` in test scope (version normally managed by Spring Boot's BOM).
 
 ```java
 import reactor.core.publisher.Flux;
@@ -212,13 +212,13 @@ class FluxContractTest {
 }
 ```
 
-Test trên kiểm tra ngữ nghĩa chính xác:
+These tests verify exact semantics:
 
-- Không có chuyện `onComplete` sau `onError`.
-- Một stream có thể phát dữ liệu hợp lệ **trước khi** phát lỗi.
-- `Mono.empty()` hoàn tất bình thường, không phải exception.
+- Never `onComplete` after `onError`.
+- A stream can emit valid data **before** emitting an error.
+- `Mono.empty()` completes normally, not as an exception.
 
-### 5.1. Khi nào dùng `assertNext` và `expectNextMatches`?
+### 5.1. When to Use `assertNext` vs `expectNextMatches`
 
 ```java
 StepVerifier.create(productService.findProducts("tenant-A"))
@@ -232,9 +232,9 @@ StepVerifier.create(productService.findProducts("tenant-A"))
     .verifyComplete();
 ```
 
-`ProductView` ở đây là DTO do application định nghĩa. Chọn `assertNext` để viết assertions nhiều trường, `expectNextMatches` khi predicate gọn.
+`ProductView` here is an application-defined DTO. Use `assertNext` for multi-field assertions, and `expectNextMatches` for concise predicates.
 
-### 5.2. Phải có một terminal expectation
+### 5.2. Always Include a Terminal Expectation
 
 ```java
 StepVerifier.create(source)
@@ -242,11 +242,11 @@ StepVerifier.create(source)
     .verifyComplete();
 ```
 
-Khẳng định cụ thể rằng có đúng 5 items rồi complete. Nếu nguồn có item thứ sáu, test phải thất bại; nếu nguồn treo không complete, test sẽ chờ theo cấu hình timeout.
+This asserts strictly 5 items followed by completion. If a 6th item appears, the test fails; if the source hangs without completing, the test waits up to its timeout.
 
-Không chỉ gọi `expectNextCount(5).verify()` mà thiếu terminal/cancel expectation: kịch bản không hoàn chỉnh, có thể không phản ánh ý định.
+Never call `expectNextCount(5).verify()` without a terminal/cancel expectation: the scenario is incomplete and may miss bugs.
 
-### 5.3. Luôn có verify timeout cho nguồn không tin cậy
+### 5.3. Always Set Verification Timeouts on Untrusted Sources
 
 ```java
 StepVerifier.create(source)
@@ -255,11 +255,11 @@ StepVerifier.create(source)
     .verify(Duration.ofSeconds(3));
 ```
 
-Thời hạn kiểm thử cần đủ cho môi trường CI, nhưng không để test kẹt vô hạn nếu driver/server không hoàn tất. Với các bài test sử dụng virtual time, không phụ thuộc vào wall-clock chờ dài.
+The test timeout should fit CI stability without letting tests hang indefinitely if a driver/server stalls. Tests using virtual time do not rely on long wall-clock waits.
 
-## 6. Thử nghiệm hủy bằng `thenCancel()`
+## 6. Testing Cancellation with `thenCancel()`
 
-Một luồng vô hạn:
+An infinite stream:
 
 ```java
 import java.time.Duration;
@@ -277,9 +277,9 @@ void subscriberCanCancelInfiniteSource() {
 }
 ```
 
-`thenCancel()` làm subscriber hủy subscription sau khi nhận các items mong đợi. Không mong đợi `verifyComplete()` vì `Flux.interval` không tự complete.
+`thenCancel()` makes the subscriber cancel after receiving expected items. Do not expect `verifyComplete()` because `Flux.interval` never completes on its own.
 
-### 6.1. Kiểm tra upstream đã thực sự nhận cancel
+### 6.1. Verify Upstream Actually Received Cancel
 
 ```java
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -300,25 +300,25 @@ void cancellationIsPropagatedUpstream() {
 }
 ```
 
-`Flux.never()` không phát item hoặc terminal signal; do đó `thenCancel` là cách chủ động kết thúc test.
+`Flux.never()` emits neither items nor terminal signals; `thenCancel` explicitly ends the test.
 
-### 6.2. Cancel không đồng nghĩa undo I/O đã gửi
+### 6.2. Cancel Does Not Mean Undoing Dispatched I/O
 
-Khi HTTP client disconnect, Reactor có thể cancel reactive Mongo query, giải phóng cursor hay ngừng nhận records theo khả năng driver. Nhưng với một write request đã được server nhận, **cancel không là bằng chứng rollback**.
+When an HTTP client disconnects, Reactor can cancel reactive Mongo queries, release cursors, or stop reading records per driver capabilities. For a write request already received by the server, **cancel is not proof of rollback**.
 
 ```text
-T0: Java subscribe vào write publisher
-T1: Driver gửi lệnh ghi tới database
-T2: Client cancel HTTP request
-T3: Server commit thao tác ghi
-T4: Java không còn subscriber nhận ACK
+T0: Java subscribes to write publisher
+T1: Driver sends write command to database
+T2: Client cancels HTTP request
+T3: Server commits write operation
+T4: Java no longer has a subscriber to receive ACK
 ```
 
-Ứng dụng phải dùng operationId/idempotency/đối soát nếu đây là mutation không thể phát lại mù.
+Applications must use `operationId`/idempotency/reconciliation whenever mutations cannot be blindly replayed.
 
-## 7. Quan sát `doOnCancel`, `doOnComplete` và `doFinally`
+## 7. Observing `doOnCancel`, `doOnComplete`, and `doFinally`
 
-`doOnCancel` quan sát hủy; `doOnComplete` quan sát hoàn tất thành công của `Flux`; `doOnError` quan sát lỗi; `doFinally` chạy tại kết thúc subscription với SignalType.
+`doOnCancel` observes cancellations; `doOnComplete` observes successful `Flux` completions; `doOnError` observes errors; `doFinally` runs at subscription end with `SignalType`.
 
 ```java
 import java.util.concurrent.atomic.AtomicReference;
@@ -358,29 +358,29 @@ void distinguishesThreeTerminationPaths() {
 }
 ```
 
-Trong trường hợp callback `doFinally` ở vị trí downstream, hành vi callback có thể thực thi sau signal terminal được chuyển xuống `StepVerifier`; để tránh **race trong assertion ngoài test**, có thể kiểm tra bằng cơ chế đồng bộ hoặc chủ động dùng `then(...)`, `PublisherProbe`, polling bounded khi cần. Code trên minh họa ba outcome, và `doFinally` được kỳ vọng được gọi trong chu trình terminal/cancel. Test production nên không dựa vào scheduling không được kiểm soát.
+When `doFinally` sits downstream, its callback can run right after the terminal signal reaches `StepVerifier`; to avoid **outer test assertion races**, synchronize via `then(...)`, `PublisherProbe`, or bounded polling when needed. The snippet illustrates the three outcomes where `doFinally` runs during termination/cancellation. Production tests should avoid relying on uncontrolled scheduling.
 
-### 7.1. `doOnTerminate` không thay `doFinally`
+### 7.1. `doOnTerminate` Does Not Replace `doFinally`
 
-`doOnTerminate` quan sát termination do complete/error, không có semantics đầy đủ cho cancel. Nếu metrics chỉ đo `doOnTerminate`, các HTTP disconnect có thể không được ghi nhận.
+`doOnTerminate` observes completion/error terminations and lacks full cancellation semantics. If metrics instrument only `doOnTerminate`, HTTP disconnects may go unrecorded.
 
-`doFinally` nhận `SignalType.CANCEL` và phù hợp để ghi counters duration/cleanup theo outcome.
+`doFinally` receives `SignalType.CANCEL` and fits recording duration/cleanup counters by outcome.
 
-### 7.2. Sự khác biệt giữa error và cancel ở API
+### 7.2. Difference Between Error and Cancel at the API
 
-Một HTTP client đóng kết nối có thể làm server cancel subscription, không nhất thiết phát exception tới code business theo kiểu `onError`. Nếu application log mọi cancel thành “database failed”, cảnh báo sẽ nhiễu. Cần phân biệt do user disconnect, deadline, shutdown hay nguồn upstream error theo context.
+An HTTP client closing a connection causes the server to cancel the subscription, rather than emitting an `onError` business exception. If the app logs every cancel as "database failed," alerts become noisy. Distinguish user disconnects, deadlines, shutdowns, and upstream errors by context.
 
-### 7.3. `doOnError` không phải error recovery
+### 7.3. `doOnError` Is Not Error Recovery
 
 ```java
 source.doOnError(error -> metrics.incrementFailure());
 ```
 
-Đây là **side effect quan sát**, không tiêu thụ exception. Error vẫn chảy downstream. Để phục hồi dùng `onErrorResume` hoặc operator recovery phù hợp và ghi rõ semantics.
+This is an **observational side effect**; it does not consume the exception. Errors keep flowing downstream. To recover, use `onErrorResume` or an explicit recovery operator and document semantics.
 
-## 8. Thử nghiệm `request(n)` và backpressure
+## 8. Testing `request(n)` and Backpressure
 
-Trong Reactive Streams, subscriber có quyền quyết định nhu cầu tiêu thụ. `StepVerifier.create(publisher, 0)` khởi đầu **không yêu cầu item**.
+In Reactive Streams, subscribers govern consumption demand. `StepVerifier.create(publisher, 0)` starts with **zero items requested**.
 
 ```java
 @Test
@@ -399,37 +399,37 @@ void emitsOnlyWhenRequested() {
 }
 ```
 
-Test này kiểm tra logic demand ở ranh giới publisher, không chứng minh một driver ngoài đời luôn giữ tối đa đúng N rows trong network buffers. Drivers có thể có **fetch/batch/prefetch** riêng dù downstream mới request 1 item.
+This tests demand logic at the publisher boundary; it does not prove a real-world driver holds strictly N rows in network buffers. Drivers perform **fetches/batches/prefetching** even when downstream initially requests 1 item.
 
-### 8.1. Backpressure không tự giới hạn mọi buffer
+### 8.1. Backpressure Does Not Automatically Bound Every Buffer
 
-`flatMap` có concurrency và prefetch; `publishOn` có queue; driver có server-side cursor/buffer/round trips. Một producer hot không tuân thủ demand có thể làm data drop/buffer/overflow theo adapter/operator policy.
+`flatMap` has concurrency and prefetch; `publishOn` has queues; drivers have server-side cursors/buffers/round trips. A non-demand-respecting hot producer can trigger drops/buffering/overflow per adapter/operator policy.
 
-Test cần đo:
+Tests should measure:
 
 - Requested demand.
-- Số source requests đang in-flight.
-- Queue depth/buffer count.
-- Bộ nhớ tăng theo tải.
-- Tổng kết quả được xử lý khi downstream chậm.
-- Hành vi khi cancellation/timeout xảy ra giữa batch.
+- In-flight source requests.
+- Queue depth / buffer counts.
+- Memory growth under load.
+- Total processed results with a slow downstream.
+- Behavior when cancel/timeout hits mid-batch.
 
-### 8.2. `limitRate` và `concatMap` không thay storage correctness
+### 8.2. `limitRate` and `concatMap` Do Not Replace Storage Correctness
 
-`limitRate(32)` điều chỉnh demand upstream ở Reactor; `concatMap` tuần tự hóa các inner publishers theo emission. Cả hai có ích để kiểm soát tải, **không tự** đảm bảo transaction hoặc idempotency khi ghi dữ liệu.
+`limitRate(32)` shapes upstream Reactor demand; `concatMap` serializes inner publishers by emission. Both help manage load, **neither** guarantees transactions or idempotency on writes.
 
-### 8.3. `flatMap` có thể làm thay thứ tự
+### 8.3. `flatMap` Can Reorder Items
 
 ```java
 Flux<String> processed =
     source.flatMap(id -> asyncRead(id), 8);
 ```
 
-Đây là concurrency cap=8, nhưng kết quả có thể về khác input order. Nếu nghiệp vụ cần giữ thứ tự theo partition/source revision, dùng `concatMap` hoặc `flatMapSequential` phù hợp, và vẫn kiểm chứng **ordering across retries/processes**. Một logical stream có thể bị partition ở broker; Reactor ordering trong một JVM không tạo global ordering liên vùng.
+This caps concurrency at 8, yet results can arrive out of input order. When business requires ordering by partition or source revision, use `concatMap` or `flatMapSequential` appropriately and still test **ordering across retries/processes**. A logical stream may be partitioned across a broker; single-JVM Reactor ordering does not provide global ordering across regions.
 
-## 9. Kiểm thử lỗi giữa luồng: partial values + terminal error
+## 9. Testing Mid-Stream Errors: Partial Values + Terminal Error
 
-Một stream có thể phát 2 items rồi lỗi ở item thứ ba:
+A stream can emit 2 items and error on the third:
 
 ```java
 import java.io.IOException;
@@ -451,37 +451,37 @@ void errorAfterPartialReadsIsVisible() {
 }
 ```
 
-Điểm cần hiểu: Subscriber đã nhận `A`, `B` **không thể thu hồi** hai giá trị đó chỉ vì sau đó phát `onError`. Nếu downstream đã ghi A/B sang Redis hoặc gửi email, lỗi cuối stream không tự rollback những side effects trước.
+Key insight: once the subscriber received `A` and `B`, **those two values cannot be recalled** just because `onError` follows. If downstream wrote A/B to Redis or sent emails, a stream-end error does not roll back earlier side effects.
 
-### 9.1. Một luồng đọc dùng cho export cần trạng thái INCOMPLETE
+### 9.1. Export Streams Need an `INCOMPLETE` Status
 
-Nếu một job xuất 1 triệu records và lỗi sau record 900.000, không báo `COMPLETED` vì đã nhận 900.000 values. Trả outcome `PARTIAL/FAILED` và giữ checkpoint để retry/resume theo semantics cursor/CDC của source.
+If a 1-million-record export job fails after record 900,000, never report `COMPLETED` simply because 900,000 values emitted. Report `PARTIAL`/`FAILED` and retain checkpoints to retry/resume per source cursor/CDC semantics.
 
-### 9.2. Không tự `onErrorResume(Mono.empty())` cho mọi lỗi
+### 9.2. Never Default to `onErrorResume(Mono.empty())` for All Errors
 
 ```java
-// Anti-pattern: lỗi mạng giả thành “không có kết quả”.
+// Anti-pattern: network errors disguised as "no result."
 Mono<Product> product = repository.findById(id)
     .onErrorResume(error -> Mono.empty());
 ```
 
-Ở đây cả timeout, denied access, codec failure đều biến thành `Mono.empty()`. API có thể trả 404 dù database không khả dụng. Chỉ fallback khi **policy cho phép một loại lỗi cụ thể**, và không biến unknown write commit thành “chưa ghi”.
+Here timeouts, denied access, and codec bugs all become `Mono.empty()`. The API can return 404 while the database is down. Fall back only when **policy permits a specific error class**, and never turn unknown write commits into "not written."
 
-## 10. `onErrorResume`, `onErrorMap`, `onErrorReturn`: chọn recovery có chủ ý
+## 10. `onErrorResume`, `onErrorMap`, `onErrorReturn`: Intentional Recovery
 
-| Operator | Tác dụng | Rủi ro khi dùng sai |
+| Operator | Effect | Misuse Risk |
 | --- | --- | --- |
-| `onErrorMap` | Đổi loại exception | Mất nguyên nhân gốc nếu không giữ cause |
-| `onErrorResume` | Thay lỗi bằng publisher khác | Có thể che mất dữ liệu thiếu/error nghiêm trọng |
-| `onErrorReturn` | Trả một giá trị fallback và complete | Biến failure thành kết quả “hợp lệ” giả |
-| `doOnError` | Quan sát, metrics/log | Không phục hồi |
-| `retryWhen` | Resubscribe theo policy | Lặp I/O/write, có thể khuếch đại lỗi |
-| `onErrorComplete` | Đổi lỗi thành complete | Nguy hiểm cho export/audit |
-| `onErrorContinue` | Bỏ qua một số operator errors theo semantics cụ thể | Khó kiểm soát downstream; dễ mất record |
+| `onErrorMap` | Translate exception type | Loses root cause if `cause` omitted |
+| `onErrorResume` | Replace error with fallback publisher | Can mask missing data or serious outages |
+| `onErrorReturn` | Emit fallback value and complete | Turns failure into fake "valid" result |
+| `doOnError` | Observe, metrics/logs | Does not recover |
+| `retryWhen` | Re-subscribe per policy | Repeats I/O/writes; can amplify failures |
+| `onErrorComplete` | Turn error into completion | Dangerous for exports/audits |
+| `onErrorContinue` | Skip certain operator errors per specific semantics | Hard to reason downstream; easily drops records |
 
-### 10.1. Ánh xạ lỗi adapter theo nhóm
+### 10.1. Categorizing Adapter Errors
 
-Ví dụ:
+Example:
 
 ```java
 public sealed interface DataAccessFailure
@@ -497,9 +497,9 @@ public record UncertainWrite(String operationId, Throwable cause)
         implements DataAccessFailure {}
 ```
 
-Một sealed interface kiểu domain failure có thể được dùng trong `Result<T, Failure>`, nhưng **không trực tiếp** là Throwable để ném vào `onError`. Nếu cần Reactor error signal, dùng exception class extends RuntimeException và giữ cause/idempotency metadata.
+A sealed domain failure interface works cleanly inside `Result<T, Failure>`, though it is **not directly** a `Throwable` for `onError`. For Reactor error signals, extend `RuntimeException` and preserve `cause` and idempotency metadata.
 
-### 10.2. Test mapping theo exception class, không match log message
+### 10.2. Test Mapping by Exception Class, Not Log Message Matching
 
 ```java
 @Test
@@ -524,11 +524,11 @@ void validationErrorIsNotRetriedOrHidden() {
 }
 ```
 
-`DomainValidationException` là exception do project định nghĩa. Error mapping cần giữ cause và error code ổn định; không phụ thuộc thông điệp có thể thay theo driver/locale.
+`DomainValidationException` is a project-defined exception. Error mapping should keep causes and stable error codes rather than fragile message strings that change across driver versions or locales.
 
-## 11. Kiểm thử hủy: side effects sau cancel không được mặc định biến mất
+## 11. Testing Cancellation: Side Effects After Cancel Do Not Vanish Automatically
 
-Một subscription bị cancel sau khi nhận 2 records:
+A subscription canceled after receiving 2 records:
 
 ```mermaid
 sequenceDiagram
@@ -541,13 +541,13 @@ sequenceDiagram
     API-->>HTTP: event1, event2
     HTTP--xAPI: Disconnect
     API->>DB: Cancel subscription
-    Note over DB: Driver cố gắng dừng fetch/đóng cursor
-    Note over API: Không có onComplete thông thường
+    Note over DB: Driver attempts to stop fetch/close cursor
+    Note over API: No normal onComplete
 ```
 
-Với luồng **chỉ đọc**, cancel thường nhằm giải phóng cursor/connection/resources. Với luồng **ghi**, cancel chỉ là yêu cầu dừng tiếp tục; những writes đã được gửi hoặc committed cần cơ chế xác minh riêng.
+On **read-only** streams, cancel frees cursors/connections/resources. On **write** streams, cancel asks only to stop further work; dispatched or committed writes need dedicated verification.
 
-### 11.1. `take(n)` có thể dẫn đến cancel upstream nhưng downstream complete
+### 11.1. `take(n)` Cancels Upstream While Completing Downstream
 
 ```java
 Flux<Integer> firstTwo = Flux.range(1, 100).take(2);
@@ -557,26 +557,26 @@ StepVerifier.create(firstTwo)
     .verifyComplete();
 ```
 
-Downstream nhận `onComplete` sau 2 items, nhưng `take(2)` có thể **cancel upstream** để ngừng nguồn dài hơn. Vì vậy metrics ở tầng source và tầng API có thể khác outcome:
+Downstream sees `onComplete` after 2 items, yet `take(2)` **cancels upstream** to stop the longer source. Hence source-layer metrics and API-layer metrics record different outcomes:
 
 - Inner source: cancel.
-- Outer publisher sau `take`: complete.
+- Outer publisher after `take`: complete.
 
-Điều này không mâu thuẫn; cần test `doFinally` ở đúng vị trí pipeline.
+There is no contradiction; test `doFinally` at the exact pipeline position you want to measure.
 
-### 11.2. Ngừng fetch khác đã giải phóng mọi tài nguyên
+### 11.2. Stopping Fetches Differs from Closing Every Resource
 
-Một driver có thể buffer/fetch trước, cleanup bất đồng bộ hoặc giữ connection pool chung. Cancel không có nghĩa socket/connection phải lập tức đóng; **connection pool vẫn sống** là đúng. Test nên assert resource lease được release và active cursor không rò, không assert số TCP sockets về 0.
+Drivers may buffer/prefetch ahead, clean up asynchronously, or retain shared connection pools. Cancel does not mean sockets close immediately; keeping **connection pools alive** is normal. Tests should assert leases release and active cursors do not leak, rather than asserting TCP socket counts drop to zero.
 
-## 12. `StepVerifier.withVirtualTime`: kiểm tra timeout và backoff không chờ thật
+## 12. `StepVerifier.withVirtualTime`: Testing Timeouts and Backoff Without Real Waiting
 
-Một pipeline chờ 30 giây mới phát item sẽ khiến test chạy chậm và dễ bị flake nếu dùng thời gian thật:
+A pipeline delaying 30 seconds slows tests and flakes under real clocks:
 
 ```java
 Mono<Long> delayed = Mono.delay(Duration.ofSeconds(30));
 ```
 
-Reactor Test hỗ trợ **virtual time**: thay scheduler thời gian bằng clock điều khiển trong test.
+Reactor Test supports **virtual time**: substituting a test-controlled virtual clock for time schedulers.
 
 ```java
 import java.time.Duration;
@@ -596,28 +596,28 @@ void virtualTimeAdvancesWithoutWaitingThirtySeconds() {
 }
 ```
 
-### 12.1. Vì sao publisher phải tạo trong lambda?
+### 12.1. Why Must the Publisher Be Built Inside the Lambda?
 
-`withVirtualTime` thiết lập virtual scheduler **trước khi** gọi supplier. Nếu publisher/time-based operator đã được tạo hoặc đã capture một scheduler thật bên ngoài lambda, clock ảo không nhất thiết điều khiển được nó.
+`withVirtualTime` installs the virtual scheduler **before** calling the supplier. If a publisher or time-based operator was already constructed or captured a real scheduler outside the lambda, the virtual clock cannot control it.
 
 ```java
-// DỄ SAI nếu delay/scheduler được capture trước khi bật virtual time:
+// ERROR-PRONE if delay/scheduler is captured before virtual time installs:
 Mono<Long> source = Mono.delay(Duration.ofSeconds(30));
 StepVerifier.withVirtualTime(() -> source);
 
-// NÊN: tạo time-based publisher lazily trong supplier:
+// BETTER: construct time-based publishers lazily inside the supplier:
 StepVerifier.withVirtualTime(
     () -> Mono.delay(Duration.ofSeconds(30))
 );
 ```
 
-### 12.2. Virtual time không tua nhanh database thật
+### 12.2. Virtual Time Does Not Fast-Forward Real Databases
 
-Nó có thể điều khiển `delay`, `timeout`, `retryWhen(Retry.backoff(...))` và các scheduling operators dùng Reactor Scheduler phù hợp. Nó **không tua nhanh** MongoDB server, Redis network socket hoặc external embedding API đã chạy trên đồng hồ thật.
+It controls `delay`, `timeout`, `retryWhen(Retry.backoff(...))`, and scheduling operators using compatible Reactor Schedulers. It **never speeds up** a MongoDB server, Redis network socket, or external embedding API running on wall-clock time.
 
-Nếu muốn test database timeout deterministically, tạo fake publisher có điều khiển hoặc fault injection ở adapter; integration test thực thì sử dụng timeout thực với deadline và resource cleanup riêng.
+To test database timeouts deterministically, use controllable fake publishers or adapter fault injection; real integration tests use real timeouts with dedicated deadlines and resource cleanup.
 
-### 12.3. Test phải tránh deadlock do chưa tiến virtual clock
+### 12.3. Avoid Test Deadlocks from Unadvanced Virtual Clocks
 
 ```java
 StepVerifier.withVirtualTime(
@@ -629,11 +629,11 @@ StepVerifier.withVirtualTime(
     .verifyComplete();
 ```
 
-Nếu test `expectNext` trước `thenAwait` khi dữ liệu chỉ có thể xuất hiện sau 3 giây ảo, verifier có thể chờ mà clock không tiến. Lỗi sắp xếp expectation, không phải lỗi Reactor.
+If a test places `expectNext` before `thenAwait` when items emit only after 3 virtual seconds, the verifier waits without advancing the clock. That is an expectation ordering bug, not a Reactor bug.
 
-## 13. Test timeout: nó là lỗi hay sự hủy ngầm?
+## 13. Testing Timeouts: Is It an Error or an Implicit Cancel?
 
-Operator `timeout` có thể phát `TimeoutException` khi nguồn không phát tín hiệu đúng thời hạn và **hủy subscription upstream** khi chuyển sang timeout/fallback.
+The `timeout` operator emits `TimeoutException` when the source misses the deadline and **cancels the upstream subscription** when timing out or switching to fallback.
 
 ```java
 import java.time.Duration;
@@ -661,22 +661,22 @@ void timeoutCancelsUnresponsiveSource() {
 }
 ```
 
-**Quan sát hai phía**:
+**Observe both sides**:
 
 - Downstream: `onError(TimeoutException)`.
-- Upstream: nhận `cancel` vì timeout operator từ bỏ nguồn cũ.
+- Upstream: receives `cancel` as the timeout operator abandons the old source.
 
-Không kết luận rằng database đã rollback chỉ vì upstream subscription bị cancel.
+Never conclude the database rolled back merely because the upstream subscription canceled.
 
-### 13.1. `timeout` reset theo tín hiệu hay deadline tổng?
+### 13.1. Does `timeout` Reset per Signal or Enforce a Total Deadline?
 
-Trên `Flux`, timeout dạng Duration có thể đo khoảng chờ giữa các tín hiệu, không tự là **deadline chung cho mọi page/job**. Một stream phát item mỗi 9 giây có thể không timeout với ngưỡng 10 giây mà vẫn chạy vô hạn.
+On `Flux`, the `Duration` timeout overload measures idle gaps between signals, not automatically a **global deadline across all pages/jobs**. A stream emitting an item every 9 seconds never hits a 10-second idle timeout and can run forever.
 
-Nếu nghiệp vụ yêu cầu tổng deadline 30 giây cho export, phải xây timeout/deadline ở ranh giới tương ứng, có thể dùng elapsed time, absolute deadline, cancellation token, hoặc supervisor logic. Không nhầm **idle timeout** với **end-to-end deadline**.
+If business requires a 30-second total export deadline, enforce it at the boundary using elapsed time, absolute deadlines, cancellation tokens, or supervisor logic. Never confuse **idle timeout** with **end-to-end deadline**.
 
-### 13.2. HTTP timeout không phải storage command timeout
+### 13.2. HTTP Timeout Is Not Storage Command Timeout
 
-Có thể:
+You may have:
 
 ```text
 Client HTTP timeout = 5s
@@ -685,11 +685,11 @@ Driver socket timeout = 10s
 Server operation timeout = 30s
 ```
 
-Nếu app hủy ở giây 4 nhưng server vẫn commit write ở giây 7, outcome phía client chưa rõ. Phải có idempotency/reconciliation khi retry command, không coi timeout là bằng chứng lệnh chưa thực thi.
+If the app cancels at 4s yet the server commits the write at 7s, client-side outcome is unknown. Use idempotency/reconciliation on retries instead of treating timeouts as proof a command did not run.
 
-## 14. Test retry: đếm subscription, không chỉ số item thành công
+## 14. Testing Retries: Count Subscriptions, Not Only Successful Items
 
-`retryWhen` resubscribe vào upstream khi error phù hợp. Vì vậy source cold có thể chạy lại toàn bộ I/O.
+`retryWhen` re-subscribes upstream on qualifying errors, so a cold source can re-run all I/O.
 
 ```java
 import java.io.IOException;
@@ -728,9 +728,9 @@ void retriesTwiceThenSucceedsUsingVirtualTime() {
 }
 ```
 
-Hai lần **retry** sau lần thử ban đầu nghĩa là tối đa ba subscriptions nếu retry policy được thực hiện đủ. Đừng ghi “max retries=3” rồi hiểu nhầm rằng có đúng ba attempts tổng cộng.
+Two **retries** after the initial attempt equals up to three total subscriptions when exhausted. Never write "max retries=3" mistakenly thinking that means three total attempts.
 
-### 14.1. Test lỗi không retry được
+### 14.1. Testing Non-Retryable Errors
 
 ```java
 @Test
@@ -758,21 +758,21 @@ void validationFailureIsNotRetried() {
 }
 ```
 
-Không retry validation, permission, schema mapping, duplicate-key condition conflict như thể là lỗi mạng.
+Never retry validation, permission, schema mapping, or duplicate-key/conditional conflict errors as if they were network glitches.
 
-### 14.2. Test exhaustion riêng
+### 14.2. Test Retry Exhaustion Explicitly
 
-Một source luôn lỗi với `Retry.max(2)` có thể phát exception “retries exhausted” được wrapper theo Reactor version. Nếu cần trả đúng original cause, dùng `onRetryExhaustedThrow` hoặc kiểm tra root cause; không viết test gắn cứng message có thể thay giữa các phiên bản.
+A source always failing under `Retry.max(2)` emits a Reactor-version-dependent "retries exhausted" wrapper exception. When the original cause must surface, configure `onRetryExhaustedThrow` or inspect the root cause; avoid tests hardcoding exact wrapper messages that change across releases.
 
-### 14.3. Retry lỗi đọc khác retry lệnh ghi
+### 14.3. Read Retries Differ from Write Retries
 
-Một `findById` idempotent theo query có thể retry trên transient connection error nếu consistency/deadline cho phép. Một `INCR Redis`, `$inc MongoDB`, Cassandra counter update hoặc Neo4j `CREATE` có business side effects, không được retry mù khi ACK có thể mất.
+An idempotent `findById` read can retry on transient connection failures within consistency/deadline bounds. Redis `INCR`, MongoDB `$inc`, Cassandra counter updates, and Neo4j `CREATE` carry business side effects and must never blindly retry when ACKs can be lost.
 
-**Test retry phải xác minh trạng thái storage cuối cùng và operation ID**, không chỉ một Mono cuối cùng phát đúng giá trị.
+**Retry tests must verify final storage state and `operationId`**, not merely that a `Mono` eventually emitted the right value.
 
-## 15. Lỗi đến sau khi đã phát dữ liệu: retry có thể phát lại phần đã đọc
+## 15. Errors After Partial Emissions: Retries Can Replay Already-Read Items
 
-Một luồng:
+A stream:
 
 ```java
 Flux<String> source = Flux.concat(
@@ -781,15 +781,15 @@ Flux<String> source = Flux.concat(
 );
 ```
 
-Nếu dùng `source.retry(1)`, một subscriber có thể thấy:
+With `source.retry(1)`, a subscriber can see:
 
 ```text
 A, B, A, B, onError
 ```
 
-Bởi vì retry subscribe lại **từ đầu**, không tự biết downstream đã xử lý A/B. Cơ chế này quan trọng khi đọc nhiều bản ghi hoặc source cursor được cấp lại.
+Because retry re-subscribes **from the start**, unaware downstream already processed A and B. This matters whenever reading many records or reopening cursors.
 
-### 15.1. Ví dụ test duplicate emissions
+### 15.1. Example Test for Duplicate Emissions
 
 ```java
 @Test
@@ -806,25 +806,25 @@ void retryingPartialFluxReplaysItsPrefix() {
 }
 ```
 
-### 15.2. Không dùng `distinct()` như giải pháp tổng quát
+### 15.2. Never Use `distinct()` as a General Cure
 
-`distinct()` có thể giữ tập keys đã thấy trong memory cho cả stream; với hàng triệu records làm tăng bộ nhớ không giới hạn. Nó cũng không giải quyết side effect đã được commit ở external sink trước khi replay.
+`distinct()` retains all seen keys in memory for the entire stream; over millions of records it grows memory unboundedly. Nor does it undo side effects already committed to external sinks before replay.
 
-Muốn resume export:
+To resume exports safely:
 
-- Lưu **cursor/checkpoint** đúng semantics source.
-- Consumer idempotent theo business key+revision.
-- Persist checkpoint **sau** durable sink acknowledgment.
-- Đối soát khi source không có snapshot stable.
-- Cấu hình max in-flight/backpressure.
+- Persist **cursors/checkpoints** matching source semantics.
+- Make consumers idempotent by business key + revision.
+- Persist checkpoints **after** durable sink acknowledgments.
+- Reconcile when the source lacks stable snapshots.
+- Configure max in-flight/backpressure limits.
 
-### 15.3. Luồng nhiều item khác một transaction duy nhất
+### 15.3. Multi-Item Streams Are Not a Single Transaction
 
-Một Flux gồm 1 triệu writes không có transaction chỉ vì được nối bằng `concatMap`. Nếu item thứ 900.001 lỗi, 900.000 writes đã hoàn tất trước đó không tự rollback.
+A `Flux` of 1 million writes connected via `concatMap` is not transactional. If item 900,001 fails, the prior 900,000 completed writes do not roll back automatically.
 
-## 16. `TestPublisher`: điều khiển thời điểm phát dữ liệu, lỗi và hoàn tất
+## 16. `TestPublisher`: Controlling When Items, Errors, and Completions Emit
 
-`TestPublisher<T>` (thuộc `reactor-test`) giúp tạo nguồn test có thể phát `next`, `error` và `complete` theo ý muốn.
+`TestPublisher<T>` (from `reactor-test`) creates controllable test sources emitting `next`, `error`, and `complete` on demand.
 
 ```java
 import reactor.test.publisher.TestPublisher;
@@ -849,9 +849,9 @@ void handlesLateErrorAfterTwoItems() {
 }
 ```
 
-Đây là test deterministic về **signal sequence**. Nó không yêu cầu thực sự khởi động Redis hoặc MongoDB; backend fault-injection test vẫn cần riêng.
+This deterministically tests **signal sequences** without starting Redis or MongoDB; backend fault-injection tests remain separately required.
 
-### 16.1. Test completion cũng phải có
+### 16.1. Test Normal Completion Too
 
 ```java
 @Test
@@ -866,19 +866,19 @@ void handlesNormalCompletion() {
 }
 ```
 
-### 16.2. `TestPublisher.createNoncompliant` dành cho lỗi protocol chủ đích
+### 16.2. `TestPublisher.createNoncompliant` Is for Deliberate Protocol Violations
 
-Một số tests có thể tạo Publisher không tuân thủ, ví dụ phát quá demand hay null. Không dùng publisher noncompliant làm fake driver bình thường rồi đổ lỗi operator production khi nhận chuỗi vi phạm contract.
+Tests can create noncompliant publishers, e.g., emitting past demand or `null`. Never use a noncompliant publisher as an ordinary fake driver and blame production operators when handed contract-violating streams.
 
-Nếu chủ đích test resilience trước upstream sai Reactive Streams, phải ghi rõ violation type và expectation.
+When deliberately testing resilience against broken Reactive Streams upstreams, document the exact violation type and expectation.
 
-### 16.3. Hot events trước subscription có thể không được quan sát
+### 16.3. Hot Events Before Subscription May Be Missed
 
-Không phát test events trước khi `StepVerifier` subscribe rồi kỳ vọng cold subscriber nhận lại nếu TestPublisher hot không replay. Dùng `then(...)` để chắc chắn đã subscribe trước khi phát.
+Never emit test events before `StepVerifier` subscribes and expect a non-replaying `TestPublisher` to deliver them. Use `then(...)` so subscription happens before emission.
 
-## 17. `PublisherProbe`: chứng minh fallback hoặc cleanup branch có được subscribe
+## 17. `PublisherProbe`: Proving Fallback or Cleanup Branches Were Subscribed
 
-`PublisherProbe` là công cụ quan sát subscription/request/cancel mà không cần tự tạo nhiều AtomicBoolean.
+`PublisherProbe` observes subscription, request, and cancel events without manually wiring multiple `AtomicBoolean`s.
 
 ```java
 import reactor.core.publisher.Mono;
@@ -903,9 +903,9 @@ void usesFallbackWhenPrimaryIsEmpty() {
 }
 ```
 
-### 17.1. Phân biệt empty với error
+### 17.1. Distinguish Empty from Error
 
-`switchIfEmpty` chỉ chạy khi upstream **hoàn tất rỗng**, không tự cứu lỗi. Nếu primary emit `onError`, fallback không được subscribe trừ khi có `onErrorResume` riêng.
+`switchIfEmpty` runs only when upstream **completes empty**, never rescuing errors. When primary emits `onError`, fallback is not subscribed unless `onErrorResume` handles it.
 
 ```java
 @Test
@@ -925,26 +925,26 @@ void doesNotTreatFailureAsCacheMiss() {
 }
 ```
 
-Nếu business dùng MongoDB làm source truth và Redis làm cache, không map MongoDB timeout thành cache miss rồi trả stale fallback khi API yêu cầu dữ liệu mới nhất mà không có policy.
+When MongoDB is the source of truth and Redis is a cache, never turn a MongoDB timeout into a cache miss serving stale fallback if the API demands fresh authoritative data without a degradation policy.
 
-### 17.2. Probe có thể giúp test cancel branch
+### 17.2. Probes Can Verify Cancellation Branches
 
-`PublisherProbe.of(Flux.never())` với `probe.flux()`, kết hợp `StepVerifier.thenCancel`, có thể xác minh `assertWasCancelled()`. Tuy nhiên nếu pipeline có `take(n)`/operator cắt nguồn, test phải đặt probe đúng phía muốn quan sát.
+`PublisherProbe.of(Flux.never())` with `probe.flux()` and `StepVerifier.thenCancel` can verify `assertWasCancelled()`. When operators like `take(n)` sit in the pipeline, place the probe on the exact side you intend to observe.
 
-## 18. `Flux.usingWhen` và `Mono.usingWhen`: resource lifecycle bất đồng bộ
+## 18. `Flux.usingWhen` and `Mono.usingWhen`: Async Resource Lifecycles
 
-Một query stream có thể giữ:
+A query stream may hold:
 
-- MongoDB client session/driver cursor.
-- Neo4j reactive session/transaction.
-- Redis stream subscription/connection lease.
-- File/socket handle.
-- Temporary staging resource.
-- Transaction resource trong Spring.
+- MongoDB client sessions / driver cursors.
+- Neo4j reactive sessions / transactions.
+- Redis stream subscriptions / connection leases.
+- File/socket handles.
+- Temporary staging resources.
+- Spring transaction resources.
 
-Nếu cleanup là **async** (trả Publisher), `try-with-resources` thông thường quanh việc **tạo** Flux là quá sớm hoặc không đúng thời điểm: publisher chỉ thực sự chạy khi subscribe.
+When cleanup is **async** (returning a `Publisher`), `try-with-resources` around **creating** the `Flux` runs too early: the publisher runs only at subscribe time.
 
-`usingWhen` gắn vòng đời resource vào subscription:
+`usingWhen` ties resource lifetime to subscription:
 
 ```java
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -965,14 +965,14 @@ Flux<String> withManagedLease(CursorLease lease) {
     return Flux.usingWhen(
         Mono.just(lease),                // resource supplier
         cursor -> Flux.just("A", "B"),   // work publisher
-        CursorLease::closeAsync         // async complete cleanup
+        CursorLease::closeAsync          // async complete cleanup
     );
 }
 ```
 
-### 18.1. Ba đường cleanup khác nhau
+### 18.1. Three Distinct Cleanup Paths
 
-Overload đầy đủ:
+Full overload:
 
 ```java
 Flux.usingWhen(
@@ -984,15 +984,15 @@ Flux.usingWhen(
 );
 ```
 
-Đây là **pseudocode** vì các hàm resource/query/cleanup phải do project định nghĩa, nhưng ý nghĩa là rõ:
+This is **pseudocode** since project functions supply resources/queries/cleanup, yet the semantics are clear:
 
-- `asyncComplete`: cleanup khi work complete.
-- `asyncError`: cleanup khi work error.
-- `asyncCancel`: cleanup khi downstream cancel.
+- `asyncComplete`: cleanup when work completes.
+- `asyncError`: cleanup when work fails.
+- `asyncCancel`: cleanup when downstream cancels.
 
-Không chỉ cung cấp cleanup thành công rồi quên xử lý hủy/lỗi trong resource phức tạp. Overload ngắn có thể dùng cùng cleanup cho các trường hợp tùy contract; với transaction cần phân biệt commit, abort và cancel.
+Never wire only success cleanup and forget cancel/error paths on complex resources. Short overloads reuse one cleanup across paths per contract; for transactions, keep commit, abort, and cancel distinct.
 
-### 18.2. Test cleanup khi complete
+### 18.2. Testing Cleanup on Completion
 
 ```java
 @Test
@@ -1007,9 +1007,9 @@ void closesLeaseAfterSuccessfulFlux() {
 }
 ```
 
-Trong `usingWhen`, cleanup async completion là một phần lifecycle; nếu cleanup bị lỗi, terminal behavior có thể khác, nên test cả lỗi cleanup.
+In `usingWhen`, async cleanup completion is part of the lifecycle; if cleanup errors, terminal behavior shifts, so test cleanup failures too.
 
-### 18.3. Test cancel cleanup
+### 18.3. Testing Cleanup on Cancel
 
 ```java
 @Test
@@ -1032,33 +1032,33 @@ void closesLeaseOnCancel() {
 }
 ```
 
-Nếu cleanup là async thực sự ở scheduler/thread khác, assertion có thể cần cơ chế đồng bộ/bounded await, không phụ thuộc thời điểm callback tùy ý. Mục tiêu là chứng minh **cleanup path được subscribe và hoàn tất**, không chỉ gọi method tạo Mono mà không subscribe.
+If cleanup runs asynchronously on another thread/scheduler, assertions may need synchronization or bounded awaits rather than assuming synchronous timing. The goal is proving the **cleanup path was subscribed and completed**, not merely creating an unsubscribed `Mono`.
 
-### 18.4. Đối với transaction, cleanup không phải lúc nào là close()
+### 18.4. For Transactions, Cleanup Is Not Always Just `close()`
 
-Transaction cần quy tắc:
+Transactions need rules:
 
 - Work completes successfully → commit.
 - Work errors → rollback/abort.
-- Downstream cancels → abort/close theo contract được hỗ trợ.
-- Lỗi commit/rollback → phân loại outcome, không nuốt lỗi.
-- Session close → giải phóng lease, không tự chứng minh business write chưa commit.
+- Downstream cancels → abort/close per supported contract.
+- Commit/rollback error → classify outcome; never swallow.
+- Session close → release lease; never treat as proof a business write did not commit.
 
-Không dùng cùng `closeAsync` cho ba đường nếu domain yêu cầu commit/abort riêng.
+Never reuse the same `closeAsync` across all three branches when commit and abort differ.
 
-## 19. Test lỗi trong cleanup: không che nguyên nhân quan trọng
+## 19. Testing Cleanup Failures: Never Mask the Root Cause
 
-Một resource query phát lỗi `IOException("read failed")`, sau đó close cũng lỗi. Khi dùng `usingWhen`, Reactor có quy tắc về cách lan truyền exception từ cleanup và có thể gắn lỗi gốc ở cause/suppressed tùy tình huống/phiên bản.
+A resource query emits `IOException("read failed")`, and closing also fails. Under `usingWhen`, Reactor applies version-specific exception propagation rules and may attach suppressed/cause exceptions.
 
-Test cần:
+Tests must:
 
-1. Giữ thông tin root failure khi có thể.
-2. Phân biệt lỗi đọc và lỗi release resource.
-3. Đảm bảo telemetry không coi cleanup failure là dữ liệu nguồn đã hoàn tất.
-4. Không nuốt `abort/commit` failure làm API trả success.
-5. Đo resource leaks khi cleanup thất bại.
+1. Preserve the root failure wherever possible.
+2. Separate read failures from resource-release failures.
+3. Ensure telemetry never treats a cleanup failure as completed source work.
+4. Never swallow `abort`/`commit` failures and report API success.
+5. Measure resource leaks when cleanup fails.
 
-Ví dụ domain output:
+Example domain outcome:
 
 ```java
 public enum StreamOutcome {
@@ -1069,11 +1069,11 @@ public enum StreamOutcome {
 }
 ```
 
-`UNKNOWN_COMMIT` là trạng thái nghiệp vụ đặc biệt cho write khi không có acknowledgment cuối, **không phải một Reactive Streams signal thứ tư**. Nó có thể được biểu diễn bằng exception, result record hoặc operation status API ở application layer.
+`UNKNOWN_COMMIT` is an application-level business state for writes lacking final acknowledgment—**not a fourth Reactive Streams signal**. Represent it via exceptions, result records, or operation-status APIs.
 
-## 20. Dùng `doOnDiscard` khi operators loại bỏ dữ liệu có tài nguyên
+## 20. Using `doOnDiscard` When Operators Drop Resource-Backed Items
 
-Một số pipelines chứa objects cần release (ví dụ Netty `ByteBuf` hoặc resource-backed payload). `filter`, `take`, prefetch/cancel có thể **discard** phần tử. Reactor có `doOnDiscard(Class, Consumer)` để hỗ trợ cleanup cho operators có cơ chế discard.
+Some pipelines carry releasable objects (such as Netty `ByteBuf` or resource-backed payloads). `filter`, `take`, and prefetch/cancel can **discard** items. Reactor offers `doOnDiscard(Class, Consumer)` to clean up discarded elements where supported.
 
 ```java
 Flux<BufferHolder> filtered = source
@@ -1084,19 +1084,19 @@ Flux<BufferHolder> filtered = source
     );
 ```
 
-`BufferHolder` là type của project, có `release()`. Không dùng `doOnDiscard` như giải pháp tổng quát cho **mọi** side effect rollback hay resource close: operator support phải được kiểm tra, và cleanup function phải an toàn/idempotent cho objects.
+`BufferHolder` is a project type with `release()`. Never treat `doOnDiscard` as a general rollback or close mechanism: verify operator support and ensure cleanup functions are safe/idempotent.
 
-### 20.1. Không gọi release hai lần
+### 20.1. Never Double-Release
 
-Một object có thể vừa được discard vừa được downstream xử lý, tùy cách implement/reference counting. Nếu resource sử dụng reference counting, cần biết ownership và chỉ release bởi owner tương ứng. Test memory/leak bằng adapter và môi trường thực, không chỉ assert counter.
+An object might be both discarded and processed downstream depending on reference counting/implementation. For reference-counted resources, enforce clear ownership so only the owner releases. Test leaks with real adapters and environments rather than counter mocks alone.
 
-### 20.2. Data object thường không cần discard cleanup
+### 20.2. Ordinary Data Objects Need No Discard Cleanup
 
-Một `String`, DTO immutable hoặc domain record bình thường không cần `doOnDiscard` để “giải phóng bộ nhớ”; GC sẽ xử lý. Operator này dành cho dữ liệu nắm **tài nguyên ngoài heap hoặc cần đóng**.
+`String`s, immutable DTOs, and normal domain records need no `doOnDiscard` to "free memory"; the GC handles them. This operator targets items holding **off-heap or closeable resources**.
 
-## 21. Khi một nguồn phát nhanh hơn consumer: test bounded concurrency
+## 21. When a Producer Outpaces the Consumer: Test Bounded Concurrency
 
-Giả sử mỗi event trigger một write vào MongoDB:
+Suppose each event triggers a MongoDB write:
 
 ```java
 Flux<Void> writes = events.flatMap(
@@ -1105,38 +1105,38 @@ Flux<Void> writes = events.flatMap(
 );
 ```
 
-`flatMap` cho phép xử lý song song tối đa mức cấu hình ở nhánh inner subscription, nhưng tổng memory vẫn phụ thuộc prefetch, kích thước event, driver buffers và source behavior.
+`flatMap` runs inner subscriptions up to the configured concurrency limit, yet total memory still depends on prefetch, event sizes, driver buffers, and source behavior.
 
-### 21.1. Test số writes in-flight
+### 21.1. Testing In-Flight Write Counts
 
-Ví dụ ý tưởng với fake async writer:
+Conceptual test with a fake async writer:
 
 ```text
 Given: 100 events
 When: flatMap(writeOne, concurrency=4)
-And: mỗi writeOne chỉ hoàn tất khi test trigger
+And: each writeOne completes only when triggered by the test
 
 Assert:
   active writes <= 4
-  khi một write hoàn tất, event tiếp mới bắt đầu
-  cancel làm upstream ngừng yêu cầu/giải phóng pending resources
+  when one write finishes, the next event begins
+  cancel stops upstream requests and frees pending resources
 ```
 
-Unit test có thể dùng `Sinks.One<Void>` per write và AtomicInteger để giữ kiểm soát. Không dùng `Thread.sleep` rồi so thời điểm thực khi có thể điều khiển publisher deterministically.
+Unit tests can use `Sinks.One<Void>` per write and `AtomicInteger` to stay deterministic. Avoid `Thread.sleep` timing checks when publishers can be driven directly.
 
-### 21.2. `flatMap` không giữ order
+### 21.2. `flatMap` Does Not Preserve Order
 
-Nếu bắt buộc xử lý writes của **cùng aggregate ID** theo source revision, chọn partition-by-key/serial processing hoặc `concatMap`/`groupBy` có kiểm soát; groupBy có rủi ro nhiều groups/queues nếu keys vô hạn. Nếu không có revision guard ở sink, song song hóa có thể khiến event rev42 đến sau rev43 và ghi lùi dữ liệu.
+When writes for the **same aggregate ID** must stay in source revision order, use key-partitioned serial processing, or controlled `concatMap`/`groupBy` (remembering `groupBy` risks unbounded groups/queues on unbounded keys). Without sink revision guards, parallelizing lets rev42 arrive after rev43 and regress data.
 
-### 21.3. Backpressure không chống hot key
+### 21.3. Backpressure Does Not Prevent Hot Keys
 
-Một database item/key bị hàng nghìn writes/giây tranh chấp vẫn là hot key dù Java giới hạn concurrency=8. Cần data model/sharding/CAS/serialization phù hợp, đo P99 và retry budget.
+A single database key taking thousands of writes/second stays a hot key even if Java caps `concurrency=8`. Use appropriate data modeling, sharding, CAS, or serialization, and measure p99 and retry budgets.
 
-## 22. Context propagation: trace, tenant và reactive transaction context
+## 22. Context Propagation: Traces, Tenants, and Reactive Transaction Contexts
 
-Trong reactive code, không nên giả định `ThreadLocal` chứa tenant, trace ID hoặc transaction context vẫn đúng khi pipeline chuyển scheduler/thread.
+In reactive code, never assume a `ThreadLocal` holding tenant, trace ID, or transaction context stays valid across scheduler/thread shifts.
 
-Reactor hỗ trợ `Context` gắn với **subscription**, và Spring có các cơ chế tích hợp cho security/transaction context.
+Reactor attaches `Context` per **subscription**, and Spring integrates security/transaction contexts accordingly.
 
 ```java
 import reactor.core.publisher.Mono;
@@ -1154,20 +1154,20 @@ StepVerifier.create(
     .verifyComplete();
 ```
 
-### 22.1. Không lấy tenant từ global mutable field
+### 22.1. Never Store Tenants in Mutable Global Fields
 
 ```java
 // Anti-pattern:
 static String currentTenant;
 ```
 
-Hai subscribers concurrent có thể chia sai tenant và đọc dữ liệu của nhau. Identity/tenant nên lấy từ request principal/reactive context đáng tin cậy rồi đưa tường minh vào query filters.
+Two concurrent subscribers overwrite each other and leak cross-tenant data. Derive identity/tenant from trusted request principals/reactive security contexts and pass explicitly into query filters.
 
-### 22.2. Context không biến pipeline thành transaction
+### 22.2. `Context` Does Not Turn Pipelines into Transactions
 
-`Context` mang metadata theo subscription; nó **không tự commit/rollback database**. Reactive transaction cần `ReactiveTransactionManager`/`TransactionalOperator` hoặc driver-managed transaction boundary tương ứng.
+`Context` carries subscription metadata; it **does not commit or roll back databases**. Reactive transactions require `ReactiveTransactionManager`/`TransactionalOperator` or driver transaction boundaries.
 
-### 22.3. Test tenant propagation qua operator
+### 22.3. Testing Tenant Propagation Across Operators
 
 ```java
 @Test
@@ -1186,11 +1186,11 @@ void keepsTenantAcrossReactiveOperators() {
 }
 ```
 
-Một test tương ứng với `publishOn` có thể phát hiện code đang đọc ThreadLocal sai, nhưng phải đánh giá context propagation theo Reactor/Spring version thực tế.
+Adding `publishOn` tests catches code wrongly relying on `ThreadLocal`, though context propagation must always be verified against your actual Reactor/Spring release.
 
-## 23. Spring Data MongoDB Reactive: test cursor, lỗi và hủy
+## 23. Spring Data MongoDB Reactive: Testing Cursors, Errors, and Cancellation
 
-Spring Data MongoDB có `ReactiveMongoTemplate` và các reactive repositories. Một luồng đọc điển hình:
+Spring Data MongoDB offers `ReactiveMongoTemplate` and reactive repositories. Typical read flow:
 
 ```java
 import org.springframework.data.mongodb.core.ReactiveMongoTemplate;
@@ -1218,11 +1218,11 @@ public final class MongoProductReader {
 }
 ```
 
-`ProductDocument` là entity của dự án. Test contract nên xác nhận filter tenant thật sự đi vào query và dữ liệu ở tenant B không được phát cho tenant A.
+`ProductDocument` is a project entity. Contract tests must verify the tenant filter enters the actual query and Tenant B's records never leak to Tenant A.
 
-### 23.1. Test lỗi sau khi đã phát một số documents
+### 23.1. Testing Errors After Some Documents Emitted
 
-Một fake Mongo adapter có thể trả:
+A fake Mongo adapter might return:
 
 ```java
 Flux<ProductDocument> fake = Flux.concat(
@@ -1231,37 +1231,37 @@ Flux<ProductDocument> fake = Flux.concat(
 );
 ```
 
-`TransientMongoReadException` là exception của fake test, không phải khẳng định đó là tên class chính thức của MongoDB driver. Kiểm:
+`TransientMongoReadException` is a fake test exception, not a claim of an official MongoDB driver class name. Verify:
 
-- Doc1/doc2 đã được phát đúng.
-- `onError` được giữ, không hoàn tất thành công.
-- Không ghi checkpoint page3 trước khi downstream xử lý xong.
-- Nếu có retry, source revision/keyset cursor logic chống phát lặp side effects.
+- `doc1` and `doc2` emitted properly.
+- `onError` is preserved without false completion.
+- Page 3 is not checkpointed before downstream succeeds.
+- If retried, source revision/keyset cursors prevent duplicating side effects.
 
-### 23.2. Test hủy query thật trên integration test
+### 23.2. Testing Real Query Cancellation in Integration Tests
 
-Khi chạy MongoDB replica set trong môi trường thử nghiệm:
+Running a MongoDB replica set in a test environment:
 
-1. Seed đủ nhiều documents để cần nhiều batches/cursor fetches.
-2. Tạo `Flux` từ `ReactiveMongoTemplate.find` với query/filter xác định.
-3. Subscribe, request một số items, rồi cancel.
-4. Theo dõi driver command monitoring, session/cursor lifecycle và số active cursors theo khả năng phiên bản.
-5. Xác minh không còn một query/cursor bị giữ **ngoài thời gian cleanup hợp lý**.
-6. Đo memory/connection-pool, không đòi tất cả sockets đóng vì pool được giữ sống.
+1. Seed enough documents to span multiple batches/cursor fetches.
+2. Create a `Flux` via `ReactiveMongoTemplate.find` with an explicit filter/query.
+3. Subscribe, request a few items, and cancel.
+4. Inspect driver command monitoring, session/cursor lifecycles, and active cursor counts per driver version.
+5. Verify no query/cursor stays open **beyond a reasonable cleanup window**.
+6. Measure memory and connection pools without expecting every socket to close since pools remain pooled.
 
-Test phải tránh giả định "hủy client chắc chắn giết query trên server trong đúng 1 ms". Cancellation của database driver/network có tính bất đồng bộ và giới hạn nhất định.
+Avoid assuming "client cancel kills server queries in strictly 1 ms." Database/network cancellation is asynchronous with bounded delays.
 
-### 23.3. Reactive MongoDB cursor không phải snapshot toàn kho
+### 23.3. Reactive MongoDB Cursors Are Not Store-Wide Snapshots
 
-Một `Flux` có thể duyệt nhiều batches trong thời gian nguồn đang được ghi. Theo read concern và query strategy, kết quả có thể bị ảnh hưởng bởi concurrent changes; cursor/Reactive Streams không tự mang transaction snapshot toàn database.
+A `Flux` can iterate batches while concurrent writes occur. Depending on read concern and query strategy, concurrent mutations affect results; cursors/Reactive Streams do not automatically provide database-wide transactional snapshots.
 
-Nếu cần consistency snapshot, phải chọn MongoDB session/read concern/transaction phù hợp với deployment và giới hạn transaction lifecycle. Không dùng Reactor `cache()` hoặc `collectList()` làm bảo đảm snapshot nguồn.
+When snapshot consistency is needed, configure MongoDB sessions/read concerns/transactions matching your deployment and keep transaction lifetimes bounded. Never use Reactor `cache()` or `collectList()` as source snapshot guarantees.
 
-## 24. MongoDB reactive transaction: complete, error và cancel khác nhau
+## 24. Reactive MongoDB Transactions: Complete, Error, and Cancel Differ
 
-Một transaction MongoDB reactive dùng `ReactiveMongoTransactionManager` và Spring `TransactionalOperator` khi đã cấu hình phù hợp.
+A reactive MongoDB transaction uses `ReactiveMongoTransactionManager` and Spring's `TransactionalOperator` when properly configured.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ```java
 import org.springframework.transaction.reactive.TransactionalOperator;
@@ -1282,17 +1282,17 @@ public Mono<OrderResult> createOrder(
 }
 ```
 
-`OrderResult`, repositories, mapper là các dependency do project định nghĩa. Hai writes được chain **tuần tự** bằng `flatMap` sau khi Mono đầu phát kết quả, khác với chạy chúng song song một cách độc lập. Có transaction thật hay không còn phụ thuộc ReactiveMongoTransactionManager, replica set/sharded deployment, transaction support và cấu hình context.
+`OrderResult`, repositories, and mappers are project dependencies. Both writes chain **sequentially** via `flatMap` after the first `Mono` emits, unlike concurrent execution. Actual transactional support depends on `ReactiveMongoTransactionManager`, replica-set/sharded topology, and proper context configuration.
 
-### 24.1. Không dùng `flatMap` concurrent cho nhiều statements trong cùng Mongo transaction
+### 24.1. Never Use Concurrent `flatMap` for Multiple Statements in One Mongo Transaction
 
-Tài liệu Spring Data MongoDB lưu ý driver yêu cầu **thao tác trong một transaction được tuần tự hóa**. Nếu một `Flux` của 100 mutations dùng:
+Spring Data MongoDB documentation notes the driver requires **operations inside a transaction to be serialized**. Running a `Flux` of 100 mutations via:
 
 ```java
 events.flatMap(event -> writeInSameTransaction(event), 16)
 ```
 
-có thể tạo race trên client session/transaction. Nếu thực sự phải dùng cùng Mongo transaction, dùng `concatMap` hoặc composition tuần tự đáp ứng contract, và giới hạn độ dài/số writes do transaction resource budget.
+can trigger client-session/transaction races. When sharing a Mongo transaction, use `concatMap` or sequential composition matching the contract, bounding write counts to transaction resource budgets.
 
 ```java
 events.concatMap(event ->
@@ -1300,55 +1300,55 @@ events.concatMap(event ->
 );
 ```
 
-Đây chỉ là phần operator; cần bọc **toàn bộ** flow trong `TransactionalOperator` hoặc transaction scope chính xác, không mặc nhiên tạo transaction bằng việc dùng `concatMap`.
+This shows the operator only; wrap the **entire** flow in `TransactionalOperator` or the exact transaction scope, as `concatMap` itself creates no transaction.
 
-### 24.2. Test rollback trên error với database thật
+### 24.2. Testing Rollback on Error Against a Real Database
 
 ```text
-1. Start MongoDB replica set test environment
-2. Within one reactive transaction:
+1. Start a MongoDB replica set test environment
+2. Inside one reactive transaction:
    - insert Order ORD-701
-   - insert Audit with deliberately invalid unique key
+   - insert Audit with a deliberately conflicting unique key
 3. Expect onError (domain or duplicate key)
-4. Query outside transaction:
+4. Query outside the transaction:
    - Order ORD-701 must not exist
-   - Audit duplicate must not be inserted
+   - Duplicate Audit must not exist
 5. Verify session/resource cleanup
 ```
 
-Không chỉ mock `TransactionalOperator` để tuyên bố storage rollback; phải xác minh state cuối ở replica set phù hợp.
+Never mock `TransactionalOperator` alone and claim storage rollback; verify final state in a replica set.
 
-### 24.3. Test cancel trong transaction
+### 24.3. Testing Cancellation Inside a Transaction
 
 ```text
 Given: transaction work publisher starts a write
-When: downstream cancels before transaction is committed
-Then: transaction manager/driver should follow configured
+When: downstream cancels before the transaction commits
+Then: transaction manager/driver follows configured
       cancellation cleanup/abort semantics
-And: no application code should claim the write is committed
+And: no application code claims the write committed
 But: if commit was sent before cancellation,
-     client may have UNKNOWN outcome
+     client may observe an UNKNOWN outcome
 ```
 
-Cần fault-inject tại các điểm: trước RUN, sau RUN, trước COMMIT, sau COMMIT trước ACK. Một test cancel ở trước khi subscribe hoàn toàn **không chứng minh** outcome cho lệnh đã gửi.
+Inject faults before RUN, after RUN, before COMMIT, and after COMMIT before ACK. Canceling before subscription even begins **proves nothing** about outcomes for already-sent commands.
 
-### 24.4. @Transactional cần reactive transaction manager
+### 24.4. `@Transactional` Requires a Reactive Transaction Manager
 
-Một annotation `@Transactional` trên method trả `Mono` có thể hoạt động thông qua Spring reactive transaction mechanism khi manager tương ứng hiện diện; không lấy một `PlatformTransactionManager` synchronous hoặc local thread-bound transaction context làm bảo đảm cho toàn reactive chain.
+`@Transactional` on a `Mono`-returning method works via Spring's reactive transaction mechanism only when a matching reactive manager is registered; never treat synchronous `PlatformTransactionManager` or thread-local transaction contexts as covering reactive chains.
 
-Đặc biệt, **transaction MongoDB không bao Redis, Cassandra hoặc Neo4j** dù các calls được nối trong một `flatMap`.
+In particular, **a MongoDB transaction never covers Redis, Cassandra, or Neo4j** even when joined in one `flatMap`.
 
-## 25. MongoDB change streams: hủy luồng chưa phải ACK xử lý event
+## 25. MongoDB Change Streams: Canceling the Stream Is Not an Event-Processing ACK
 
-MongoDB change streams cung cấp một luồng thay đổi có resume tokens trong deployment phù hợp. Một ứng dụng có thể:
+MongoDB change streams emit change events with resume tokens on suitable deployments. An application might wire:
 
 ```text
 MongoDB source -> change stream -> Flux -> projection updater -> vector index
 ```
 
-Nếu subscription bị cancel sau khi đọc event E but trước khi ghi projection/ACK checkpoint, ứng dụng có thể phải xử lý E lại khi restart. Đó là **at-least-once processing** ở mức workflow, không phải bug.
+If the subscription cancels after reading event E yet before persisting the projection/checkpoint ACK, the application may reprocess E on restart. That is **at-least-once workflow processing**, not a bug.
 
-### 25.1. Checkpoint sai gây mất dữ liệu
+### 25.1. Wrong Checkpointing Causes Data Loss
 
 Anti-pattern:
 
@@ -1356,11 +1356,11 @@ Anti-pattern:
 Read event E42
 Save resumeToken(E42)
 Write projection(E42)  <-- fails
-Restart from after E42
-E42 bị bỏ qua
+Restart after E42
+E42 is skipped
 ```
 
-Đúng hướng:
+Right approach:
 
 ```text
 Read E42
@@ -1369,65 +1369,65 @@ Wait for durable acknowledgment
 Persist resumeToken(E42)
 ```
 
-Nếu projection thành công nhưng checkpoint fail, retry có thể phát lại E42; sink phải idempotent.
+If the projection succeeds while checkpointing fails, retry replays E42; the sink must be idempotent.
 
-### 25.2. Test insert/update/delete/redelivery
+### 25.2. Testing Insert/Update/Delete/Redelivery
 
-- Chạy change stream từ mốc có token.
-- Insert tài liệu và kiểm tra event.
-- Update tài liệu và kiểm tra source revision.
-- Delete tài liệu và kiểm tra tombstone được propagate.
-- Ngắt connection/cancel trước checkpoint.
-- Restart từ last durable resume token.
-- Xác minh không mất events, không resurrect tài liệu đã delete và không ghi lùi revision cũ.
+- Start the change stream from a known token.
+- Insert a document and assert the event.
+- Update the document and check `sourceRevision`.
+- Delete the document and verify tombstone propagation.
+- Drop connection/cancel before checkpointing.
+- Restart from the last durable resume token.
+- Confirm zero lost events, no resurrected deleted documents, and no stale revision regressions.
 
-### 25.3. Stream retention làm resume có thể thất bại
+### 25.3. Stream Retention Can Break Resumption
 
-Resume token có giới hạn phụ thuộc oplog/change stream retention và server behavior. Nếu job dừng quá lâu, token có thể không còn dùng được. Test runbook phải xử lý **rebuild/reconciliation** thay vì tự bắt đầu stream từ “now” rồi tuyên bố đã xử lý đủ.
+Resume tokens depend on oplog/change-stream retention and server behavior. If a job stays down too long, the token may expire. Test runbooks must handle **rebuild/reconciliation** instead of blindly restarting from "now" and claiming full coverage.
 
-## 26. Redis reactive: thao tác cache và stream có failure models khác
+## 26. Reactive Redis: Cache Operations and Streams Have Different Failure Models
 
-Redis có thể được dùng làm cache, rate limiter, counter hoặc Redis Streams. API reactive ở Java có thể đến từ:
+Redis may serve as cache, rate limiter, counter, or Redis Streams. Java reactive APIs come from:
 
 - Spring Data Redis `ReactiveRedisTemplate`.
 - Lettuce async/reactive APIs.
-- Một adapter tự bridge từ Java `CompletionStage`/publisher, nếu đã kiểm soát semantics.
+- Controlled bridges from Java `CompletionStage`/publishers.
 
-### 26.1. Cache GET: empty khác unavailable
+### 26.1. Cache `GET`: Empty Differs from Unavailable
 
 ```java
 Mono<String> cached = reactiveRedisTemplate.opsForValue()
     .get("product:P-101");
 ```
 
-Nếu key không tồn tại, một số APIs tương ứng trả empty publisher. Khi Redis down hoặc timeout, downstream phải nhận lỗi theo contract, **không mặc định là cache miss**.
+When a key is absent, matching APIs emit an empty publisher. When Redis is down or times out, downstream must see an error per contract, **not silently assume a cache miss**.
 
-Test:
+Test matrix:
 
-| Redis result | Kỳ vọng ứng dụng |
+| Redis Result | Application Expectation |
 | --- | --- |
-| Key có value | Trả value |
-| Key vắng mặt | `Mono.empty()`/fallback phù hợp |
-| Socket timeout | Error/fallback được phép và metric |
-| Codec decode lỗi | Data corruption/adapter error |
-| Cancel request | Upstream/ngữ cảnh cleanup |
-| Concurrent SET/DEL | Không giả định read atomic với writer ở store khác |
+| Key has value | Returns value |
+| Key absent | `Mono.empty()` / proper fallback |
+| Socket timeout | Permitted error/fallback and metrics |
+| Codec decode error | Data corruption/adapter error |
+| Request cancel | Upstream/context cleanup |
+| Concurrent `SET`/`DEL` | Never assume atomic reads with writers in another store |
 
-### 26.2. Reactive Redis INCR không retry mù
+### 26.2. Reactive Redis `INCR` Must Not Blindly Retry
 
 ```text
 INCR rate:user-701
-Server tăng counter
-Client timeout trước ACK
-Application retry INCR
-Counter có thể tăng hai lần
+Server increments counter
+Client times out before ACK
+Application retries INCR
+Counter increments twice
 ```
 
-Bọc `INCR` trong `Mono` không làm nó idempotent. Nếu một event ID phải được đếm đúng một lần, thiết kế dedupe key/Lua script/transaction command theo semantics Redis phù hợp, có retention window và bounded retries.
+Wrapping `INCR` in `Mono` does not make it idempotent. When an event ID must be counted strictly once, design dedup keys, Lua scripts, or transactional commands per Redis semantics, with retention windows and bounded retries.
 
-### 26.3. Redis Streams: READ không đồng nghĩa processed
+### 26.3. Redis Streams: `READ` Does Not Mean Processed
 
-Một consumer group thường có các bước:
+A consumer group typically runs:
 
 ```mermaid
 sequenceDiagram
@@ -1440,39 +1440,39 @@ sequenceDiagram
     C->>R: XACK E42
 ```
 
-`XACK` nên xảy ra **sau khi** side effect downstream bền vững, trừ khi nghiệp vụ đã thiết kế khác. Nếu cancel sau nhận E42 nhưng trước xử lý, message có thể ở pending entries list; cần recovery claim/retry theo Redis Streams contract.
+`XACK` should run **after** the downstream side effect is durable, unless business specifies otherwise. If canceled after receiving E42 yet before processing, the message remains in the pending entries list for recovery claiming/retrying per Redis Streams contracts.
 
-### 26.4. Test cancel và pending messages
+### 26.4. Testing Cancellation and Pending Messages
 
 ```text
-Given Redis stream and group with E42
-When consumer receives E42 and blocks before sink commit
-And subscription is cancelled / pod stops
-Then E42 must not be treated as acknowledged
+Given Redis stream and group containing E42
+When consumer receives E42 and stalls before sink commit
+And subscription is canceled / pod stops
+Then E42 must not be marked acknowledged
 When recovery consumer claims pending E42
 Then E42 is processed idempotently and acknowledged
 ```
 
-Nếu test chỉ xem Flux `doFinally(CANCEL)` mà không kiểm tra Redis pending/ACK state, nó chưa chứng minh workflow đúng.
+Tests checking only `Flux.doFinally(CANCEL)` without inspecting Redis pending/ACK state fail to prove the workflow.
 
-### 26.5. Redis Pub/Sub không bền như Redis Streams
+### 26.5. Redis Pub/Sub Is Not Durable Like Redis Streams
 
-Pub/Sub thường mang semantics fire-and-forget cho subscribers đang online, không phải event log có khả năng replay. Một reactive Pub/Sub Flux có thể bị cancel và mất messages trong khoảng không có subscriber; không tự có recovery như Stream consumer group.
+Pub/Sub normally carries fire-and-forget semantics for online subscribers, not a replayable event log. A reactive Pub/Sub `Flux` canceled during downtime loses messages while unsubscribed, lacking consumer-group recovery.
 
-Không xây pipeline assurance từ `subscribe(channel)` rồi hứa no-loss nếu message là bắt buộc xử lý.
+Never build guaranteed delivery over `subscribe(channel)` and claim zero loss for mandatory messages.
 
-## 27. Neo4j Java Driver reactive: transaction callback có thể phát lại values
+## 27. Neo4j Java Driver Reactive: Transaction Callbacks Can Re-Emit Values
 
-Neo4j Java Driver hiện đại có hai hướng reactive cần phân biệt:
+Modern Neo4j Java Drivers split into two reactive packages:
 
-- Package `org.neo4j.driver.reactivestreams` dùng `org.reactivestreams.Publisher`, dễ kết hợp Reactor.
-- Package `org.neo4j.driver.reactive` dùng Java `Flow.Publisher`.
+- `org.neo4j.driver.reactivestreams` uses `org.reactivestreams.Publisher`, integrating directly with Reactor.
+- `org.neo4j.driver.reactive` uses Java `Flow.Publisher`.
 
-Đừng trộn trực tiếp cả hai kiểu publisher vào `Flux.from(...)` nếu thiếu adapter phù hợp. Kiểm tra **driver version**; những API cũ như `RxSession` đã được thay đổi/xóa ở các thế hệ mới.
+Never mix the two publisher types directly into `Flux.from(...)` without a proper adapter. Check your **driver version**; older APIs like `RxSession` were changed or removed in newer generations.
 
-### 27.1. Ví dụ Reactive Streams và session cleanup
+### 27.1. Reactive Streams Example and Session Cleanup
 
-Theo cách tổ chức API của Neo4j Java Driver hiện đại:
+Following modern Neo4j Java Driver API conventions:
 
 ```java
 import org.neo4j.driver.Driver;
@@ -1510,11 +1510,11 @@ public Flux<String> followedProducts(
 }
 ```
 
-**Quan trọng:** đây là code khung API/typing để minh họa session lifecycle. Neo4j reactive transaction có overload và return types theo version; việc chuyển từ `executeRead(... Publisher<T>)` sang Reactor `Mono/Flux` phải kiểm chứng bằng build test với dependency thực. Với use case này, có thể đơn giản hóa bằng cách để transaction callback trả `Flux<Record>` và `Flux.from(session.executeRead(...))` theo driver contract; không để `ReactiveResult` lazy thoát khỏi phạm vi transaction.
+**Important:** this is an API/typing skeleton demonstrating session lifecycle. Neo4j reactive transactions vary in overloads and return types across versions; verify converting `executeRead(... Publisher<T>)` to Reactor `Mono`/`Flux` by building against your exact dependency. Here you may simplify by having the transaction callback return `Flux<Record>` and calling `Flux.from(session.executeRead(...))` per driver contract; never let a lazy `ReactiveResult` escape transaction scope.
 
-### 27.2. Managed retry có thể phát trùng những records đã stream
+### 27.2. Managed Retries Can Re-Emit Previously Streamed Records
 
-Tài liệu Neo4j Java Driver cho biết khi managed reactive transaction cần retry callback, publisher kết quả có thể phát lại **những values đã phát trước lỗi**. Ví dụ:
+Neo4j Java Driver documentation notes that when a managed reactive transaction retries its callback, the resulting publisher may re-emit **values already emitted prior to failure**. Example:
 
 ```text
 Attempt #1:
@@ -1523,31 +1523,31 @@ Attempt #1:
 Attempt #2:
   onNext(A), onNext(B), onNext(C), onComplete
 
-Subscriber có thể quan sát:
+Subscriber may observe:
   A, B, A, B, C, complete
 ```
 
-Đây là kịch bản quan trọng với pipeline export/projection. Đừng mặc định transaction callback retry chỉ tạo output sau commit mà không có duplicate emissions. Cần kiểm thử theo driver/engine và dedupe/idempotent sink nếu kết quả được xử lý thành side effects.
+This is vital for export/projection pipelines. Never assume transaction-callback retries emit only post-commit without duplicate values. Test per driver/engine and make downstream sinks deduplicated/idempotent if emissions drive side effects.
 
-### 27.3. Test Neo4j query read + cancel
+### 27.3. Testing Neo4j Read Queries + Cancellation
 
-- Dùng cluster/instance test phù hợp.
-- Mở reactive session, chạy `executeRead` và sinh đủ nhiều records.
-- Request một phần, rồi cancel.
-- Kiểm tra session cleanup và số active transactions/connections.
-- Không giữ `ReactiveResult` sau khi transaction/session đã close.
-- Không dùng cùng session cho các transactions concurrent.
-- Kiểm tra read routing/bookmarks nếu chạy cluster và yêu cầu causal read.
+- Use an appropriate test cluster/instance.
+- Open a reactive session, run `executeRead`, and produce plenty of records.
+- Request a subset, then cancel.
+- Verify session cleanup and active transaction/connection counts.
+- Never retain `ReactiveResult` after closing the transaction/session.
+- Never share one session across concurrent transactions.
+- Verify read routing/bookmarks in clusters requiring causal reads.
 
-### 27.4. Test Neo4j write + error/UNKNOWN
+### 27.4. Testing Neo4j Writes + Error/`UNKNOWN`
 
-Một `executeWrite` có thể retry transient failures. Callback không được publish Kafka/send email ngoài Neo4j nếu việc đó không idempotent. Nếu mất connection trước commit ACK, client không tự biết outcome; cần operationId/constraint/ledger và reconciliation.
+`executeWrite` can retry transient errors. Callbacks must never publish to Kafka or send emails outside Neo4j non-idempotently. If the connection drops before commit ACK, the client cannot know the outcome; use `operationId`/constraints/ledgers and reconciliation.
 
-## 28. Cassandra: Async API không tự là Reactive Streams
+## 28. Cassandra: Async APIs Are Not Automatically Reactive Streams
 
-Cassandra Java Driver 4.x chủ yếu cung cấp synchronous/asynchronous APIs, ví dụ `CqlSession.executeAsync(BoundStatement)` trả `CompletionStage<AsyncResultSet>`. Nó không tự trở thành một demand-aware Reactive Streams publisher chỉ vì Java bọc nó trong `Mono`.
+Cassandra Java Driver 4.x primarily exposes sync/async APIs, such as `CqlSession.executeAsync(BoundStatement)` returning `CompletionStage<AsyncResultSet>`. Wrapping it in `Mono` does not automatically make it a demand-aware Reactive Streams publisher.
 
-Ví dụ bridge một async query:
+Bridge example for one async query:
 
 ```java
 import reactor.core.publisher.Mono;
@@ -1564,13 +1564,13 @@ public Mono<AsyncResultSet> readPage(
 }
 ```
 
-Ở đây `AsyncResultSet`, `BoundStatement` và `CqlSession` lấy từ package `com.datastax.oss.driver.api.core...` của Java Driver 4.x. Dùng `Mono.defer` để mỗi subscription tạo một async call theo chủ ý, và ghi rõ retry/resubscription policy.
+Here `AsyncResultSet`, `BoundStatement`, and `CqlSession` come from `com.datastax.oss.driver.api.core...` in Java Driver 4.x. Use `Mono.defer` so each subscription intentionally creates a new async call, with explicit retry/resubscription policies.
 
-### 28.1. Từ CompletionStage sang Mono không có backpressure server-side
+### 28.1. `CompletionStage` to `Mono` Has No Server-Side Backpressure
 
-Một `Mono` chỉ trả **một kết quả page/response**. Driver đã có thể gửi request và nhận một page theo paging/fetch config, bất kể downstream chưa xử lý mọi row. Muốn đọc nhiều pages với demand-aware behavior cần adapter tạo Flux theo từng page, giới hạn in-flight và chỉ gọi `fetchNextPage()` khi cần.
+A `Mono` returns **one page/response**. The driver may already have dispatched the request and received a page per paging/fetch configuration regardless of downstream progress. To read multiple pages demand-awarely, build a page-by-page `Flux` adapter capping in-flight fetches and calling `fetchNextPage()` only when needed.
 
-### 28.2. Không gọi fetchNextPage vô hạn rồi collectList
+### 28.2. Never Call `fetchNextPage` Unboundedly and `collectList`
 
 ```java
 // Anti-pattern pseudocode:
@@ -1580,63 +1580,63 @@ while (hasMore) {
 return Flux.fromIterable(pages).flatMap(Mono::fromFuture);
 ```
 
-Dễ tạo quá nhiều requests và memory. Nên chain fetch page tuần tự hoặc bounded, xử lý rows rồi mới fetch tiếp theo khi downstream/sink sẵn sàng.
+This spikes concurrent requests and memory. Chain page fetches sequentially or boundedly, processing rows before requesting the next page when downstream/sink is ready.
 
-### 28.3. Kiểm thử paging cancellation
+### 28.3. Testing Paging Cancellation
 
 ```text
 Given a Cassandra query with 100 pages
-And adapter fetches one page at a time
+And the adapter fetches one page at a time
 
 When subscriber requests 10 rows then cancels:
   - adapter must not eagerly fetch all 100 pages
   - no new fetchNextPage after cancellation
   - existing in-flight fetch may still complete
-  - session/pool remains healthy/reusable
+  - session/pool remains healthy and reusable
 ```
 
-Không assert “server chắc chắn rollback SELECT” vì SELECT không phải write transaction kiểu SQL; cancellation là kiểm soát tải và client resources.
+Never assert "the server definitely rolled back the SELECT" since `SELECT` is not an SQL write transaction; cancellation bounds load and client resources.
 
-### 28.4. Cassandra write result không có cùng semantics transaction Mongo
+### 28.4. Cassandra Write Results Do Not Share Mongo Transaction Semantics
 
-CQL `UPDATE` thông thường có upsert semantics, LWT dùng `[applied]` và consistency level; một async write có thể timeout sau khi mutation đã được áp dụng. Bridge sang Reactor phải bảo toàn outcome `APPLIED / NOT_APPLIED / UNKNOWN`, không biến mọi exceptional completion thành `Mono.empty()`.
+Ordinary CQL `UPDATE`s have upsert semantics, LWTs use `[applied]` and consistency levels, and async writes can time out after mutations applied. Reactor bridges must preserve `APPLIED / NOT_APPLIED / UNKNOWN` outcomes rather than collapsing exceptional completions into `Mono.empty()`.
 
-## 29. Error classification theo kho: test một contract chung nhưng khác bằng chứng
+## 29. Per-Store Error Classification: Test One Common Contract with Store-Specific Evidence
 
-| Kho/thao tác | Lỗi có bằng chứng rõ | Tình huống unknown | Phương án |
+| Store / Operation | Evidenced Error | Unknown Case | Approach |
 | --- | --- | --- | --- |
-| MongoDB read | Codec/validation/permission error | Network read timeout | Không giả Not Found |
-| MongoDB `$inc` | Duplicate key có thể rõ | ACK mất sau update | OperationId/transaction/outbox |
-| Redis GET | Key absent vs Redis error | Socket timeout khi đọc | Retry read có budget |
-| Redis INCR | Script trả giá trị hợp lệ | ACK mất sau increment | Dedupe/atomic script theo ID |
-| Redis Streams | Event pending/ACK state | Processed nhưng XACK mất | Idempotent consumer |
-| Cassandra LWT | `[applied]=false` | CAS commit ACK mất | Ledger/read reconcile |
-| Cassandra counter | Invalid statement | Lost ACK sau counter increment | Không retry mù |
-| Neo4j read | Cypher invalid/forbidden | Connection/routing timeout | Managed retry phù hợp |
-| Neo4j write | Constraint conflict có bằng chứng | Commit ACK mất | Business key/operationId |
-| Search vector/index writes | Version/schema reject | Upsert ACK mất | Idempotent point IDs/revision fences |
+| MongoDB read | Codec/validation/permission error | Network read timeout | Never fake `NotFound` |
+| MongoDB `$inc` | Duplicate key can be clear | ACK lost after update | `operationId`/transaction/outbox |
+| Redis `GET` | Absent key vs Redis error | Read socket timeout | Budgeted read retry |
+| Redis `INCR` | Script returns valid value | ACK lost after increment | Dedup/atomic script by ID |
+| Redis Streams | Pending/ACK state | Processed yet `XACK` lost | Idempotent consumer |
+| Cassandra LWT | `[applied]=false` | CAS commit ACK lost | Ledger/read reconciliation |
+| Cassandra counter | Invalid statement | Lost ACK after counter increment | Never blindly retry |
+| Neo4j read | Invalid/forbidden Cypher | Connection/routing timeout | Suitable managed retry |
+| Neo4j write | Evidenced constraint conflict | Commit ACK lost | Business key/`operationId` |
+| Search/vector index writes | Version/schema rejection | Upsert ACK lost | Idempotent point IDs / revision fences |
 
-Không có một `onErrorResume -> retry 3 lần` đúng cho mọi driver. Source metadata, idempotency và business invariant quyết định policy.
+No universal `onErrorResume -> retry 3 times` fits every driver. Source metadata, idempotency, and business invariants drive policy.
 
-### 29.1. Test adapter chuyển exception có giữ source information không?
+### 29.1. Does the Exception Adapter Preserve Source Context?
 
 ```text
 Input: driver timeout after send
 Output: UncertainWrite(operationId, sourceCause)
 
-Không được:
+Must never become:
   -> NotFound
-  -> Applied=false có vẻ chắc chắn
-  -> Success mặc dù chưa có ACK
+  -> Applied=false as if certain
+  -> Success despite missing ACK
 ```
 
-### 29.2. Error classifier phải kiểm chứng theo version
+### 29.2. Error Classifiers Must Be Verified per Driver Version
 
-Neo4j có error codes/GQL status, MongoDB có labels/driver exceptions, Redis Lettuce có những timeout/connection errors, Cassandra có timeout/unavailable exception types. Không dựa vào so sánh chuỗi thông báo không ổn định; test trên version driver thật và cập nhật khi nâng cấp dependency.
+Neo4j exposes error codes/GQL statuses, MongoDB exposes labels/driver exceptions, Redis Lettuce exposes timeout/connection errors, and Cassandra exposes timeout/unavailable exception types. Never match fragile error message strings; test against the real driver version and re-verify on upgrades.
 
-## 30. Kiểm thử stream ghi: cancel, retry và operation ID
+## 30. Testing Write Streams: Cancel, Retry, and `operationId`
 
-Một workflow chuyển events sang MongoDB:
+A workflow writing events to MongoDB:
 
 ```java
 Flux<WriteReceipt> results = events.concatMap(
@@ -1644,16 +1644,16 @@ Flux<WriteReceipt> results = events.concatMap(
 );
 ```
 
-`writeIdempotently` phải bảo đảm stable operation ID và semantics phù hợp với storage. `concatMap` giữ thứ tự trong một subscription, nhưng không tự giải quyết exactly-once trên nhiều pods hay sau crash.
+`writeIdempotently` must ensure a stable `operationId` and storage-appropriate semantics. `concatMap` preserves order inside one subscription, yet does not solve exactly-once across pods or crashes.
 
-### 30.1. Bốn kịch bản cần test riêng
+### 30.1. Four Scenarios to Test Separately
 
-1. **Cancel trước khi subscribe:** không có database command.
-2. **Cancel sau khi gửi nhưng trước ACK:** có thể UNKNOWN, phải reconcile.
-3. **Error sau ACK nhưng trước checkpoint:** retry duplicate event, sink không double-apply.
-4. **Error trước khi gửi:** retry an toàn khi có bằng chứng chưa effect và budget.
+1. **Cancel before subscribe:** zero database commands issued.
+2. **Cancel after send yet before ACK:** possibly `UNKNOWN`, must reconcile.
+3. **Error after ACK yet before checkpoint:** retry duplicates the event; sink must not double-apply.
+4. **Error before send:** safe to retry given proof of no effect and remaining budget.
 
-### 30.2. Test fault injection sau commit
+### 30.2. Testing Post-Commit Fault Injection
 
 ```text
 Client sends op-701
@@ -1661,60 +1661,60 @@ Database applies write op-701
 Proxy drops response
 Publisher emits timeout
 Application checks operation ledger
-Application returns ALREADY_APPLIED/APPLIED after evidence
-Final business state reflects exactly one intent
+Application returns ALREADY_APPLIED/APPLIED upon evidence
+Final business state reflects strictly one intent
 ```
 
-Không chỉ mock `Mono.error(...)` ngay từ đầu, vì test đó chưa kiểm tra tình trạng server đã commit.
+Never mock `Mono.error(...)` from the very start and consider it sufficient, as that never tests whether the server committed.
 
-### 30.3. Idempotency và cold publisher
+### 30.3. Idempotency and Cold Publishers
 
-`Mono.defer(() -> write(opId))` tạo lại write khi retry/subscribe. Điều này là chủ đích nếu command có idempotency; nếu không, nó có thể gây double-write. Không giấu `UUID.randomUUID()` **bên trong** defer/retry callback khi ID phải đại diện một intent ổn định.
+`Mono.defer(() -> write(opId))` re-runs the write on retry/resubscribe. That is intentional when the command is idempotent; otherwise it causes double-writes. Never hide `UUID.randomUUID()` **inside** a defer/retry callback when the ID represents one stable business intent.
 
-## 31. Subscription sharing, hot publishers và `cache()/share()`
+## 31. Subscription Sharing, Hot Publishers, and `cache()`/`share()`
 
-Một test có thể chạy một publisher **hai lần** để chứng minh cold subscription tạo hai I/O. Nhưng khi dùng `cache()`, `share()` hoặc `publish().refCount()`, ngữ nghĩa đổi:
+A test may run a publisher **twice** to prove cold subscriptions issue two I/Os. With `cache()`, `share()`, or `publish().refCount()`, semantics change:
 
-- `cache()` có thể replay data/terminal signal từ subscription trước, giữ chúng trong memory theo cấu hình.
-- `share()` biến source thành hot/shared theo semantics operator và thời điểm subscribe.
-- `refCount` connect/disconnect upstream dựa vào số subscribers.
-- Hủy một subscriber của một hot/shared source **không nhất thiết hủy** upstream nếu subscriber khác vẫn còn.
+- `cache()` replays prior data/terminal signals, retaining them in memory per configuration.
+- `share()` turns the source hot/shared per operator semantics and subscription timing.
+- `refCount` connects/disconnects upstream based on subscriber count.
+- Canceling one subscriber on a hot/shared source **does not necessarily cancel** upstream while other subscribers remain.
 
-### 31.1. Không dùng cache() để làm idempotency cho write
+### 31.1. Never Use `cache()` as Write Idempotency
 
 ```java
 Mono<Receipt> writeMono = createOrder().cache();
 ```
 
-Trong cùng JVM với cùng object Mono, cache có thể chia sẻ/replay kết quả; nhưng:
+Within one JVM and the same `Mono` object, `cache` shares/replays the result, yet:
 
-- Pod restart mất cache.
-- Các instance khác không chia sẻ cache.
-- Network timeout/unknown commit không được giải quyết.
-- Cached error có thể được replay tùy operator semantics.
-- Không có operation ledger durable.
+- Pod restarts wipe the cache.
+- Other instances do not share the cache.
+- Network timeouts/unknown commits remain unresolved.
+- Cached errors can replay depending on operator semantics.
+- No durable operation ledger exists.
 
-Do đó cache Reactor là performance/sharing mechanism, **không phải exactly-once distributed transaction**.
+Reactor `cache` is a performance/sharing tool, **not an exactly-once distributed transaction**.
 
-### 31.2. Test hủy khi có hai subscribers
+### 31.2. Testing Cancellation with Two Subscribers
 
 ```text
-Subscriber A subscribed
-Subscriber B subscribed
+Subscriber A subscribes
+Subscriber B subscribes
 A cancels
-B still active
+B remains active
 
 Expected:
   A stops receiving
-  shared upstream may stay alive for B
-  resource cleanup occurs when the sharing policy releases it
+  shared upstream stays alive for B
+  resource cleanup runs when sharing policy releases it
 ```
 
-Đừng viết test “A cancel phải đóng Mongo driver singleton” rồi coi driver leak vì B vẫn dùng connection pool.
+Never write a test asserting "A canceling must close the singleton Mongo driver" and treat B staying connected as a driver leak.
 
-## 32. Thử nghiệm WebFlux/SSE: client disconnect khác complete
+## 32. Testing WebFlux/SSE: Client Disconnect Differs from Complete
 
-Một HTTP endpoint có thể trả:
+An HTTP endpoint may return:
 
 ```java
 @GetMapping(
@@ -1736,109 +1736,109 @@ public Flux<ServerSentEvent<EventView>> events(
 }
 ```
 
-`EventView`, `eventService` và `verifiedTenant` thuộc ứng dụng. Hãy test:
+`EventView`, `eventService`, and `verifiedTenant` belong to the application. Test:
 
-- HTTP streaming gửi đúng event IDs và tenant.
-- Response có thể kéo dài, không mong chờ onComplete.
-- Client disconnect gây cancellation tới subscription theo WebFlux/server contract.
-- Kết nối Redis/Mongo/Neo4j không rò.
-- Event ID/resume semantics theo nguồn; không tự dùng last SSE event ID như checkpoint database nếu chưa mapping rõ.
-- Khi storage lỗi sau nhiều SSE events, kết nối đóng/error rõ; client retry theo protocol.
-- Không ghi ACK cho message chỉ vì đã serialize SSE event nếu business yêu cầu người dùng thực sự xử lý/nhận; SSE delivery không phải durable delivery guarantee.
+- HTTP streaming emits accurate event IDs and tenant-scoped events.
+- Response stays open long-term without expecting `onComplete`.
+- Client disconnects propagate cancellation to the subscription per WebFlux/server contract.
+- Redis/Mongo/Neo4j connections never leak.
+- Event ID/resume semantics match the source; never blindly use the last SSE event ID as a database checkpoint without clear mapping.
+- When storage errors after several SSE events, the connection closes/errors cleanly so clients retry per protocol.
+- Never ACK messages merely for serializing SSE events if business requires client receipt/processing; SSE delivery is not a durable delivery guarantee.
 
-### 32.1. Test ở tầng HTTP không thay unit StepVerifier
+### 32.1. HTTP-Layer Tests Do Not Replace Unit `StepVerifier`
 
-`WebTestClient` có thể kiểm thử reactive WebFlux endpoints và stream. Với disconnect thực qua network, một integration test có thể mở HTTP connection, nhận N events rồi đóng để quan sát upstream cancel. Cần kiểm tra proxy/load balancer behavior, không chỉ gọi `thenCancel` trong unit test và tuyên bố tất cả HTTP infrastructure truyền cancel đúng.
+`WebTestClient` tests reactive WebFlux endpoints and streams. For real network disconnects, an integration test can open an HTTP connection, read N events, and close it to observe upstream cancellation. Verify proxy/load-balancer behavior rather than calling `thenCancel` in a unit test and claiming all HTTP infrastructure propagates cancel.
 
-### 32.2. HTTP timeout + retry có thể tạo hai subscriptions
+### 32.2. HTTP Timeout + Retry Can Spawn Two Subscriptions
 
-Nếu browser/gateway retry GET SSE, nguồn có thể nhận một subscription mới. Nếu endpoint trigger write side effect trong `doOnSubscribe`, side effect đó có thể chạy hai lần. SSE endpoint nên phân biệt read subscription với command intent, không biến một GET retry thành mutation không idempotent.
+If a browser/gateway retries an SSE `GET`, the source receives a fresh subscription. If the endpoint triggers a write side effect inside `doOnSubscribe`, it runs twice. SSE endpoints should separate read subscriptions from command intents, never turning a `GET` retry into a non-idempotent mutation.
 
-## 33. Kiến trúc kiểm thử: bốn tầng bằng chứng
+## 33. Testing Architecture: Four Layers of Evidence
 
-Nên có một chiến lược khác nhau cho các cấp:
+Use distinct strategies per tier:
 
-| Tầng | Môi trường | Được phép kết luận |
+| Tier | Environment | What Can Be Concluded |
 | --- | --- | --- |
-| **Operator unit** | `Flux.just/error/never`, fake services, `StepVerifier` | Signals/order/timeout/retry logic trong Java |
-| **Adapter contract** | `TestPublisher`, `PublisherProbe`, fake driver publisher, local resource counters | Request/cancel/cleanup đúng giao diện adapter |
-| **Database integration** | MongoDB/Redis/Neo4j/Cassandra thật trong test environment | Transaction/cursor/ACK/driver behavior và cuối cùng của dữ liệu |
-| **End-to-end/chaos** | WebFlux HTTP, proxy/network fault, app restart, multi-instance | Propagation của cancel, unknown commit, redelivery, checkpoint, replay |
+| **Operator unit** | `Flux.just/error/never`, fake services, `StepVerifier` | Java signal/order/timeout/retry logic |
+| **Adapter contract** | `TestPublisher`, `PublisherProbe`, fake driver publishers, local resource counters | Proper request/cancel/cleanup on adapter boundary |
+| **Database integration** | Real MongoDB/Redis/Neo4j/Cassandra in test env | Transaction/cursor/ACK/driver behavior and final stored state |
+| **End-to-end/chaos** | WebFlux HTTP, proxy/network faults, app restarts, multi-instance | Cancel propagation, unknown commits, redelivery, checkpoints, replay |
 
-Điểm nguy hiểm là dùng một test ở tầng đầu để khẳng định tính đúng đắn của tầng cuối.
+The danger lies in using a first-tier test to claim fourth-tier correctness.
 
-### 33.1. Testcontainers hoặc môi trường tương đương
+### 33.1. Testcontainers or Equivalent Environments
 
-Tùy khả năng project, có thể chạy:
+As project capacity permits, run:
 
-- MongoDB replica set để test transaction/change streams.
-- Redis phù hợp với Streams/consumer groups.
-- Neo4j instance hoặc cluster test tùy mục tiêu read routing/failover.
-- Cassandra node/cluster test cho paging, LWT và consistency.
-- Test network proxy (ví dụ Toxiproxy) để drop/delay responses tại điểm phù hợp.
-- Một fake HTTP consumer/WebFlux client để thực hiện disconnect.
+- A MongoDB replica set for transactions and change streams.
+- Redis configured for Streams and consumer groups.
+- A Neo4j instance or test cluster for read routing/failover tests.
+- A Cassandra node/cluster for paging, LWT, and consistency tests.
+- A test network proxy (such as Toxiproxy) to drop/delay responses at precise points.
+- A real HTTP consumer/WebFlux client to execute disconnects.
 
-Không phải tất cả tests phải chạy trước mỗi commit. Có thể chia fast unit tests, integration nightly và chaos/staging; nhưng **một tính chất cần storage evidence** không thể được tuyên bố đã xác minh nếu test chỉ dùng mocks.
+Not every test must run on every commit. Split into fast unit suites, nightly integration suites, and chaos/staging suites; however, **properties requiring storage evidence** must never be declared verified using mocks alone.
 
-### 33.2. Docker test chưa mô phỏng mọi production failure
+### 33.2. Single-Container Docker Tests Do Not Simulate Every Production Failure
 
-Một container MongoDB một node không chứng minh leader election/transaction failover; Redis standalone không mô phỏng Sentinel/Cluster; Neo4j single instance không chứng minh routing; Cassandra one-node không chứng minh consistency across replicas.
+A single-node MongoDB container proves neither leader election nor transaction failover; standalone Redis does not simulate Sentinel/Cluster; single-instance Neo4j does not prove routing; single-node Cassandra does not prove multi-replica consistency.
 
-Định nghĩa test theo **topology**, không chỉ theo tên database engine.
+Define tests by **topology**, not just database engine name.
 
-### 33.3. Test phải có cleanup và isolation
+### 33.3. Tests Need Cleanup and Isolation
 
-- Keyspace/database/test tenant riêng.
+- Dedicated keyspaces/databases/test tenants.
 - Unique IDs per test.
-- Không reuse mutable shared state giữa parallel tests ngoài chủ đích.
-- Clear/cleanup data sau test.
-- Đóng clients/driver/resources ở cuối test fixture.
-- Không chạy destructive fault injection lên production.
+- Never share mutable state across parallel tests unintentionally.
+- Clear/clean data after each test.
+- Close clients/drivers/resources at fixture teardown.
+- Never run destructive fault injection on production.
 
-## 34. Ma trận kiểm thử signals và lifecycle
+## 34. Signals and Lifecycle Test Matrix
 
-| ID | Kịch bản | Expected signals | Bằng chứng thêm |
+| ID | Scenario | Expected Signals | Additional Evidence |
 | --- | --- | --- | --- |
-| S01 | 3 items rồi thành công | `onNext×3 → onComplete` | Count=3 |
-| S02 | Empty Mono | `onComplete` | Không giả NotFound cho error |
-| S03 | Error ngay | `onError` | Không complete |
-| S04 | 2 items rồi error | `onNext×2 → onError` | Không checkpoint đủ |
-| S05 | Source never-ending | Không terminal tự nhiên | Hủy chủ động |
-| S06 | Client cancel trước item | `cancel` upstream | Resource released |
-| S07 | Client cancel sau N items | `cancel` upstream | Không fetch quá mức |
-| S08 | `take(N)` trên infinite source | Downstream complete | Upstream có thể cancel |
-| S09 | Timeout idle | Error downstream, cancel upstream | Deadline classification |
-| S10 | Retry transient read | Resubscribe bounded | Attempts và duplicates đo được |
-| S11 | Validation error | Error, không retry | Attempts=1 |
-| S12 | Retry exhaustion | Error sau budget | Không retry loop vô hạn |
-| S13 | Backpressure request 1/2 | Chỉ phát theo demand | Không buffer vô hạn |
-| S14 | Source hot quá nhanh | Drop/buffer/error theo policy | Không silent data loss |
-| S15 | resource success cleanup | Complete sau cleanup | Resource closed |
-| S16 | resource error cleanup | Error + cleanup error path | Root cause còn |
-| S17 | resource cancel cleanup | Cancel + async cleanup | Leak=0 theo timeout |
-| S18 | Cleanup itself fails | Error/telemetry rõ | Không giả success |
-| S19 | Hai subscribers vào cold write | Hai subscriptions | Dữ liệu idempotency đúng |
-| S20 | Một subscriber cancel shared source | B còn nhận dữ liệu | Ownership đúng |
-| S21 | Auth context đổi scheduler | Tenant không lẫn | Cross-tenant test |
-| S22 | HTTP disconnect | Server cancel subscription | Driver cleanup measured |
-| S23 | Driver server commit rồi ACK mất | UNKNOWN | Ledger/reconcile |
+| S01 | 3 items then success | `onNext×3 → onComplete` | Count=3 |
+| S02 | Empty `Mono` | `onComplete` | Never mistake errors for NotFound |
+| S03 | Immediate error | `onError` | Never completes |
+| S04 | 2 items then error | `onNext×2 → onError` | Do not checkpoint as complete |
+| S05 | Never-ending source | No natural terminal | Explicit cancellation |
+| S06 | Client cancels before item | Upstream `cancel` | Resource released |
+| S07 | Client cancels after N items | Upstream `cancel` | No excessive prefetching |
+| S08 | `take(N)` on infinite source | Downstream completes | Upstream cancels |
+| S09 | Idle timeout | Downstream error, upstream cancel | Deadline classification |
+| S10 | Transient read retry | Bounded re-subscriptions | Attempts and duplicates measured |
+| S11 | Validation error | Error, zero retries | Attempts=1 |
+| S12 | Retry exhaustion | Error after budget | No infinite retry loop |
+| S13 | Backpressure request 1/2 | Emits strictly per demand | No unbounded buffer |
+| S14 | Hot source too fast | Drop/buffer/error per policy | No silent data loss |
+| S15 | Resource success cleanup | Completes after cleanup | Resource closed |
+| S16 | Resource error cleanup | Error + error cleanup path | Root cause preserved |
+| S17 | Resource cancel cleanup | Cancel + async cleanup | Leak=0 within timeout |
+| S18 | Cleanup itself fails | Clear error/telemetry | Never fakes success |
+| S19 | Two subscribers on cold write | Two subscriptions | Idempotency keeps data valid |
+| S20 | One subscriber cancels shared source | B keeps receiving | Correct ownership |
+| S21 | Auth context across scheduler switch | Tenants stay isolated | Cross-tenant test |
+| S22 | HTTP disconnect | Server cancels subscription | Driver cleanup measured |
+| S23 | Driver server commits then ACK lost | `UNKNOWN` | Ledger/reconciliation |
 | S24 | CDC redelivery | Duplicate event | Idempotent sink |
-| S25 | Export fail sau partial page | Error/partial | Checkpoint không tiến sớm |
-| S26 | Shutdown trong transaction | Cancel/abort theo policy | Không báo commit giả |
+| S25 | Export fails after partial page | Error/partial | Checkpoint does not advance early |
+| S26 | Shutdown mid-transaction | Cancel/abort per policy | No fake commit reported |
 
-### 34.1. Một test chỉ thấy `verifyComplete` chưa đủ
+### 34.1. A Passing `verifyComplete` Test Is Not Enough
 
-Nếu `onErrorResume(e -> Flux.empty())` che mọi lỗi, `verifyComplete()` vẫn thành công. Test cần inject từng loại failure và assert **đúng contract**: lỗi nào không được phục hồi, fallback nào được phép, metrics nào phải tăng.
+If `onErrorResume(e -> Flux.empty())` hides every error, `verifyComplete()` still passes. Tests must inject each failure mode and assert **the exact contract**: which errors must never recover, which fallbacks are permitted, and which metrics increment.
 
-### 34.2. Cần test duration và timeout của chính test
+### 34.2. Test Durations and Test-Level Timeouts
 
-Một test lấy một stream vô hạn qua `verifyComplete` có thể treo. Sử dụng `verify(Duration.ofSeconds(N))`, `StepVerifier.setDefaultTimeout(...)` trong test harness hoặc test-framework timeout phù hợp, với N đủ ổn định trên CI.
+A test calling `verifyComplete` on an infinite stream can hang forever. Use `verify(Duration.ofSeconds(N))`, `StepVerifier.setDefaultTimeout(...)` in the test harness, or test-framework timeouts sized stably for CI.
 
-Không dùng timeout cực nhỏ gây flake, cũng không vô hiệu hóa mọi deadline.
+Avoid ultra-short timeouts that flake, as well as disabling all deadlines.
 
-## 35. Fault injection: đặt lỗi tại đúng pha I/O
+## 35. Fault Injection: Inject Failures at the Right I/O Phase
 
-Một fake luôn ném exception trước khi gọi database chỉ mô phỏng một pha. Để đánh giá correctness khi có khả năng side effect, cần phân biệt:
+A fake that always throws before reaching the database simulates only one phase. To validate correctness under side effects, distinguish:
 
 ```mermaid
 flowchart TD
@@ -1855,45 +1855,45 @@ flowchart TD
     PROCESS -. "Fault D" .-> FD["After downstream success / before checkpoint"]
 ```
 
-### 35.1. Fault A: trước gửi
+### 35.1. Fault A: Before Send
 
-Nếu có bằng chứng request chưa rời client, retry có thể an toàn hơn, nhưng classifier phải thực sự biết điểm lỗi. Một generic timeout không chứng minh lỗi xảy ra tại Fault A.
+If proof confirms the request never left the client, retrying is safer—provided the classifier genuinely knows the failure point. A generic timeout does not prove failure at Fault A.
 
-### 35.2. Fault B/C: mutation có thể đã commit
+### 35.2. Fault B/C: Mutation May Already Have Committed
 
-Nếu network mất trước response, client nhận error/cancel. Test phải xác minh:
+If the network drops before response, the client sees an error/cancel. Tests must verify:
 
-- Operation ID không đổi khi retry.
-- Không gửi mutation mới có business ID random.
-- Có cơ chế query ledger/conditional state để quyết định ALREADY_APPLIED.
-- Không trả “chắc chắn rollback” chỉ vì request không nhận ACK.
+- `operationId` stays identical on retries.
+- No new mutation with a random business ID is dispatched.
+- A ledger/conditional-state query determines `ALREADY_APPLIED`.
+- The API never returns "definitely rolled back" just because an ACK went missing.
 
-### 35.3. Fault D: downstream đã xử lý nhưng checkpoint chưa
+### 35.3. Fault D: Downstream Processed Yet Checkpoint Unsaved
 
-Job crash sau khi sink commit nhưng trước checkpoint. Khi restart, event bị phát lại; consumer idempotent phải không tạo effect lần hai.
+Job crashes after sink commit before checkpointing. On restart, the event replays; an idempotent consumer prevents a second effect.
 
-Không thể loại bỏ mọi duplicate bằng một `StepVerifier` test, vì checkpoint nằm ở kho khác và crash xuyên process. Cần integration test/chaos test có trạng thái bền.
+No `StepVerifier` test alone can eliminate all duplicates, since checkpoints live in another store across process crashes. Use stateful integration/chaos tests.
 
-### 35.4. Drop request và drop response khác nhau
+### 35.4. Dropping Requests Differs from Dropping Responses
 
-Nếu proxy **drop request trước server**, write chưa được áp dụng. Nếu proxy **drop response sau server commit**, write đã áp dụng. Cả hai có thể tạo exception tương tự phía client. Bài test chỉ inject một trong hai sẽ chưa cover failure mode còn lại.
+If a proxy **drops the request before the server**, the write never applied. If a proxy **drops the response after server commit**, the write applied. Both can raise identical client exceptions. Tests injecting only one miss the other failure mode.
 
-## 36. Cách test không dựa vào `Thread.sleep`
+## 36. Testing Without `Thread.sleep`
 
-Một test reactive chạy `Thread.sleep(1000)` rồi kiểm tra boolean có thể qua trên máy nhanh và fail trên CI.
+Reactive tests calling `Thread.sleep(1000)` and checking a boolean pass on fast laptops and flake on CI.
 
-Các công cụ tốt hơn:
+Better tools:
 
-- `StepVerifier.withVirtualTime` cho timer operators.
-- `TestPublisher` để chủ động phát item/error/complete.
-- `PublisherProbe` để assert subscription/request/cancel.
-- `Sinks.One`/`Sinks.Many` để điều khiển completion có chủ đích.
-- `CountDownLatch`, `CompletableFuture` với deadline để đồng bộ callback ngoài Reactor.
-- Testcontainers/Toxiproxy hoặc fault proxy để kiểm soát network.
-- Awaitility/condition polling bounded khi quan sát cleanup bất đồng bộ trên server.
-- Clock injection cho business expiration/deadlines.
+- `StepVerifier.withVirtualTime` for timer operators.
+- `TestPublisher` to emit items/errors/completions explicitly.
+- `PublisherProbe` to assert subscriptions/requests/cancellations.
+- `Sinks.One`/`Sinks.Many` for deliberate completion control.
+- `CountDownLatch` / `CompletableFuture` with deadlines to synchronize non-Reactor callbacks.
+- Testcontainers/Toxiproxy or fault proxies for network faults.
+- Awaitility/bounded polling when observing asynchronous server-side cleanup.
+- Clock injection for business expirations/deadlines.
 
-### 36.1. Ví dụ chủ động complete một tác vụ
+### 36.1. Example Explicitly Completing an Async Task
 
 ```java
 import reactor.core.publisher.Mono;
@@ -1917,25 +1917,25 @@ void waitsForDurableSinkBeforeEmittingReceipt() {
 }
 ```
 
-Test này chứng minh pipeline chờ acknowledgment được giả lập. **Nó không chứng minh acknowledgment là durable**, vì `Sinks.One` chỉ là in-memory signal; cần integration test của sink.
+This proves the pipeline awaits the simulated acknowledgment. **It does not prove the acknowledgment is durable**, because `Sinks.One` is purely an in-memory signal; test real sink durability via integration tests.
 
-### 36.2. Không trộn virtual scheduler với test network thật
+### 36.2. Never Mix Virtual Schedulers with Real Network Tests
 
-Nếu operator dùng Reactor virtual time nhưng driver chạy real network IO, verifier có thể tiến clock ảo quá nhanh và timeout trước khi server thực hiện xong. Chọn unit test virtual riêng, integration test real-time riêng, không ép mọi IO external nằm dưới virtual time.
+If operators run on Reactor virtual time while drivers run real network I/O, the verifier can advance virtual clocks past deadlines before the server finishes. Keep virtual-time unit tests and real-time integration tests separate rather than forcing external I/O under virtual time.
 
-## 37. Bài thực hành tổng hợp: stream order events sang read model
+## 37. Capstone Lab: Streaming Order Events to Read Models
 
-Giả sử:
+Suppose:
 
 ```text
 Source of truth: MongoDB Orders
 Event transport: Redis Streams / durable outbox
-Read model: Neo4j order graph hoặc Cassandra events_by_account
+Read model: Neo4j order graph or Cassandra events_by_account
 HTTP: Spring WebFlux SSE status updates
 Business operation ID: orderEventId
 ```
 
-Một luồng worker:
+Worker flow:
 
 ```mermaid
 flowchart LR
@@ -1946,80 +1946,80 @@ flowchart LR
     C --> N["Optional notify UI"]
 ```
 
-### 37.1. Test 1: happy path
+### 37.1. Test 1: Happy Path
 
 - Emit E1, E2, E3.
-- Source completes nếu đây là bounded batch.
-- Projection chứa E1, E2, E3 đúng version.
-- Checkpoint ở E3.
-- `StepVerifier` thấy đúng outcomes và complete.
-- Không còn active cursor/session lease.
+- Source completes if bounded batch.
+- Projection contains E1, E2, E3 at exact versions.
+- Checkpoint at E3.
+- `StepVerifier` observes expected outcomes and completion.
+- Zero lingering active cursors or session leases.
 
-### 37.2. Test 2: lỗi sau E2
+### 37.2. Test 2: Failure After E2
 
-- Source emits E1, E2; E3 gây I/O error.
-- Downstream không báo toàn batch success.
-- Checkpoint tối đa ở event đã được áp dụng bền.
-- Restart phải xử lý E3 và không double-apply E1/E2.
+- Source emits E1, E2; E3 triggers an I/O error.
+- Downstream does not report whole-batch success.
+- Checkpoint advances at most to the last durably applied event.
+- Restart processes E3 without double-applying E1/E2.
 
-### 37.3. Test 3: cancel giữa E2 và ACK
+### 37.3. Test 3: Cancel Between E2 and ACK
 
-- E2 đã được nhận nhưng downstream write chưa ACK.
-- HTTP/worker cancel.
-- Không tự XACK/checkpoint E2.
-- Recovery consumer tìm thấy pending E2.
-- Replay E2 với cùng operation ID.
-- Final read model có đúng một logical effect.
+- E2 is received yet downstream write has not ACKed.
+- HTTP/worker cancels.
+- Do not auto-`XACK`/checkpoint E2.
+- Recovery consumer claims pending E2.
+- Replays E2 with the same `operationId`.
+- Final read model reflects strictly one logical effect.
 
-### 37.4. Test 4: response của projection bị drop
+### 37.4. Test 4: Projection Response Dropped
 
-- Store commit E2.
-- ACK bị drop, Reactor nhận error.
-- Adapter trả UNKNOWN hoặc phát error có metadata operation ID.
-- Worker đối soát state/ledger.
-- Không lặp một command không idempotent.
+- Store commits E2.
+- ACK drops; Reactor receives an error.
+- Adapter returns `UNKNOWN` or emits an error carrying `operationId` metadata.
+- Worker reconciles state/ledger.
+- Never repeats a non-idempotent command.
 
-### 37.5. Test 5: nguồn gửi sai thứ tự
+### 37.5. Test 5: Out-of-Order Source Emissions
 
 ```text
-E3 revision=43 đến trước E2 revision=42
+E3 revision=43 arrives before E2 revision=42
 ```
 
-Sử dụng revision guard/serialize per aggregate để E2 không overwrite E3. `concatMap` chỉ giữ thứ tự **nhận tại một subscription**, không sửa ordering trong event transport hay nhiều pods.
+Use revision guards / per-aggregate serialization so E2 never overwrites E3. `concatMap` preserves only **arrival order on one subscription**, without fixing transport ordering or multi-pod races.
 
-### 37.6. Test 6: client SSE disconnect
+### 37.6. Test 6: SSE Client Disconnect
 
-- Browser nhận E1, E2.
-- Browser đóng connection.
-- Subscription SSE cleanup.
-- Worker durable xử lý source events **tiếp tục nếu đã tách độc lập** và không phụ thuộc browser subscriber.
-- Không mất nghiệp vụ vì client UI ngừng nghe.
+- Browser receives E1, E2.
+- Browser closes connection.
+- SSE subscription cleans up.
+- Durable worker processing source events **keeps running if decoupled** rather than depending on the browser subscriber.
+- No business loss just because a UI client stopped listening.
 
-Đây là một quyết định kiến trúc quan trọng: **đừng chạy durable business pipeline chỉ vì có một HTTP/SSE subscriber** nếu sự sống của nó không được phép phụ thuộc client.
+This is a critical architectural rule: **never run a durable business pipeline solely on an HTTP/SSE subscriber** if its survival must not depend on the client.
 
-## 38. Dấu hiệu quan sát và metrics cho ba kiểu kết thúc
+## 38. Observability and Metrics for the Three Endings
 
-Một ứng dụng nên biết ba outcome theo subscription và một outcome business đặc biệt cho write:
+Applications should distinguish three subscription outcomes plus a special business outcome for writes:
 
-| Metric/event | Nội dung |
-| --- | --- |
-| `stream_started_total` | Số subscriptions |
-| `stream_completed_total` | Hoàn tất bình thường |
-| `stream_failed_total` | Lỗi terminal theo category |
-| `stream_cancelled_total` | Cancel do client/downstream |
-| `stream_duration_seconds` | Thời gian mỗi subscription |
-| `stream_requested_total` | Demand do downstream |
-| `stream_in_flight` | Fetch/write requests đang xử lý |
-| `stream_queue_depth` | Buffer/queue hiện hành |
-| `resource_cleanup_failure_total` | Lỗi close/abort |
-| `retry_attempts_total` | Retry per source/operation |
-| `write_unknown_total` | Write results chưa xác minh |
-| `event_redelivery_total` | Message phát lại |
+| Metric / Event | Meaning |
+|---|---|
+| `stream_started_total` | Subscription count |
+| `stream_completed_total` | Normal completions |
+| `stream_failed_total` | Terminal failures by category |
+| `stream_cancelled_total` | Client/downstream cancellations |
+| `stream_duration_seconds` | Duration per subscription |
+| `stream_requested_total` | Downstream demand |
+| `stream_in_flight` | Active fetch/write requests |
+| `stream_queue_depth` | Current buffer/queue occupancy |
+| `resource_cleanup_failure_total` | Close/abort errors |
+| `retry_attempts_total` | Retries per source/operation |
+| `write_unknown_total` | Unverified write outcomes |
+| `event_redelivery_total` | Redelivered messages |
 | `checkpoint_lag` | Source offset vs durable sink offset |
-| `driver_cursor_active` | Cursor/session leases theo driver |
-| `tenant_access_denied_total` | Request/cursor trái quyền |
+| `driver_cursor_active` | Active cursor/session leases per driver |
+| `tenant_access_denied_total` | Unauthorized requests/cursors |
 
-### 38.1. Vị trí `doFinally` quyết định metrics
+### 38.1. `doFinally` Placement Determines Metrics
 
 ```java
 Flux<T> source = underlying
@@ -2029,225 +2029,225 @@ Flux<T> response = source.take(10)
     .doFinally(signal -> apiMetrics.record(signal));
 ```
 
-Trong kịch bản `take(10)`, API có thể complete nhưng underlying bị cancel. Không gộp hai metrics và kết luận “driver có lỗi” chỉ vì thấy cancel.
+In `take(10)`, the API completes while `underlying` gets canceled. Never merge both metrics and conclude "the driver errored" just from seeing cancel.
 
-### 38.2. Không dùng per-user IDs làm metric label
+### 38.2. Never Put Per-User IDs into Metric Labels
 
-User ID, operation ID, document key, Redis stream ID thường có cardinality lớn và có thể nhạy cảm. Đặt chúng trong structured logs/traces có kiểm soát quyền, còn metrics aggregate theo operation type, store, outcome/error class, tenant tier.
+User IDs, operation IDs, document keys, and Redis stream IDs have high cardinality and sensitive exposure. Put them in access-controlled structured logs/traces; aggregate metrics by operation type, store, outcome/error class, and tenant tier.
 
-### 38.3. Metrics không thay correctness test
+### 38.3. Metrics Do Not Replace Correctness Tests
 
-Zero error rate không chứng minh không mất dữ liệu nếu `onErrorContinue` đang drop mọi item lỗi. Cần reconciliation metrics và business invariants, chẳng hạn source event count vs processed distinct IDs, orphan records, duplicate side effects.
+A zero error rate does not prove zero data loss if `onErrorContinue` silently drops failing items. Track reconciliation metrics and business invariants, such as source event count vs distinct processed IDs, orphan records, and duplicate side effects.
 
-## 39. Anti-pattern thường gặp
+## 39. Common Anti-Patterns
 
-| Anti-pattern | Hậu quả | Cách sửa |
-| --- | --- | --- |
-| Test chỉ `expectNext` mà không terminal | Không biết complete/error/treo | `verifyComplete`/`expectError`/`thenCancel` |
-| Dùng `verifyComplete` cho infinite stream | Test treo | Assert N items rồi `thenCancel` |
-| `Thread.sleep` để chờ retry | CI flake/chạy chậm | Virtual time/TestPublisher |
-| Tạo timed publisher trước virtual time supplier | Scheduler thật bị capture | Tạo publisher trong lambda |
-| Timeout = rollback | Double-write sau retry | OperationId/UNKNOWN/reconcile |
-| `onErrorResume(e -> empty())` mọi lỗi | Timeout giả thành NotFound | Filter theo loại lỗi và policy |
-| Retry `$inc`/`INCR`/counter vô điều kiện | Double effects | Idempotency protocol |
-| Resubscribe cold write không chủ ý | Mutation chạy lại | Tách command intent/caching có contract |
-| `retry` Flux đã phát partial items | Duplicate onNext | Cursor/checkpoint/idempotent consumer |
-| Dùng `flatMap` parallel trong Mongo tx | Client session races | Serialize transaction operations |
-| Gọi `subscribe()` nội bộ rồi trả empty | Transaction/context/cleanup tách khỏi caller | Return composed publisher |
-| `block()` trên event-loop | Thread starvation/deadlock | Reactive composition hoặc boundedElastic cho blocking |
-| Dùng `collectList()` cho hàng triệu rows | OOM | Bounded batch/backpressure |
-| `doOnComplete` để cleanup mọi trường hợp | Leak khi error/cancel | `usingWhen`/`doFinally` phù hợp |
-| Close resource ngay sau tạo Flux | Đóng trước subscribe | Defer/usingWhen |
-| Cho rằng cancel đóng pool singleton | Phá các requests khác | Release lease/session, giữ pool |
-| `doOnError` mà tưởng recover | Error vẫn propagated | Recovery operator rõ |
-| `onErrorContinue` để “chạy hết” | Mất records khó nhìn thấy | Quarantine/batch outcome rõ |
-| Test fake error trước khi gửi write | Không cover lost ACK | Fault injection sau commit |
-| Acknowledge Redis Stream trước sink commit | Message loss khi crash | Durable sink rồi XACK |
-| Dùng Redis Pub/Sub như durable event log | Mất events khi offline | Redis Streams/outbox đúng contract |
-| Bridge Cassandra CompletionStage rồi hứa demand-aware | Fetch quá nhiều pages | Chỉ fetch page theo nhu cầu/budget |
-| Trộn Java Flow.Publisher và Reactive Streams | Type/API mismatch | Adapter/correct driver namespace |
-| Retry Neo4j callback có external side effect | Email/Kafka gửi trùng | Outbox/idempotent dispatch |
-| Ngầm dùng ThreadLocal tenant | Cross-tenant leak | Reactor Context/auth principal |
-| HTTP subscriber sở hữu durable worker | User disconnect làm mất nghiệp vụ | Worker độc lập/queue durable |
+| Anti-pattern | Consequence | Fix |
+|---|---|---|
+| Testing only `expectNext` without terminal | Unknown completion/error/hang | `verifyComplete`/`expectError`/`thenCancel` |
+| Using `verifyComplete` on infinite stream | Test hangs | Assert N items then `thenCancel` |
+| `Thread.sleep` awaiting retries | CI flakes / slow suites | Virtual time / `TestPublisher` |
+| Creating timed publisher before virtual-time supplier | Real scheduler captured | Construct publisher inside lambda |
+| Treating timeout as rollback | Double-writes on retry | `operationId`/`UNKNOWN`/reconcile |
+| `onErrorResume(e -> empty())` on all errors | Timeouts faked as `NotFound` | Filter by error class and policy |
+| Unconditional retry on `$inc`/`INCR`/counters | Double effects | Idempotency protocol |
+| Unintended resubscription on cold write | Mutation re-runs | Separate command intent / contract-backed caching |
+| Retrying `Flux` after partial emissions | Duplicate `onNext` | Cursors/checkpoints/idempotent consumers |
+| Parallel `flatMap` inside Mongo tx | Client session races | Serialize transaction operations |
+| Inner `subscribe()` returning empty | Detaches tx/context/cleanup | Return composed publisher |
+| `block()` on event loop | Thread starvation/deadlocks | Reactive composition or `boundedElastic` for blocking |
+| `collectList()` on millions of rows | OOM | Bounded batches/backpressure |
+| `doOnComplete` for all cleanup | Leaks on error/cancel | `usingWhen`/`doFinally` properly |
+| Closing resource right after building `Flux` | Closed before subscribe | `defer`/`usingWhen` |
+| Assuming cancel closes singleton pool | Breaks other requests | Release leases/sessions, keep pool alive |
+| Thinking `doOnError` recovers | Error still propagates | Explicit recovery operator |
+| `onErrorContinue` to "keep going" | Silent record loss | Quarantine/explicit batch outcomes |
+| Fake error only before write send | Misses lost ACK | Post-commit fault injection |
+| `XACK` Redis Stream before sink commit | Message loss on crash | Durable sink first, then `XACK` |
+| Using Redis Pub/Sub as durable log | Events lost offline | Redis Streams/outbox per contract |
+| Claiming bridged Cassandra `CompletionStage` is demand-aware | Over-fetching pages | Fetch pages strictly per demand/budget |
+| Mixing Java `Flow.Publisher` and Reactive Streams | Type/API mismatch | Adapter/proper driver namespace |
+| Retrying Neo4j callback with external side effects | Duplicate emails/Kafka events | Outbox/idempotent dispatch |
+| Implicit `ThreadLocal` tenant | Cross-tenant leak | Reactor `Context`/auth principal |
+| HTTP subscriber owning durable worker | User disconnect kills business work | Independent worker/durable queue |
 
-## 40. Bài tập tự luyện
+## 40. Practice Exercises
 
-### A. Phân biệt complete, error và cancel
+### A. Distinguish `complete`, `error`, and `cancel`
 
-Viết ba `Flux`:
+Write three `Flux`es:
 
 1. `Flux.just("A", "B")`.
 2. `Flux.concat(Flux.just("A"), Flux.error(...))`.
 3. `Flux.never()`.
 
-Dùng `StepVerifier` xác nhận kết thúc từng loại, đồng thời dùng `doFinally` ghi `SignalType`.
+Use `StepVerifier` to verify each termination while recording `SignalType` in `doFinally`.
 
-**Gợi ý:** Complete/Error là terminal downstream; Cancel là lệnh subscriber gửi upstream.
+**Hint:** Complete/Error are downstream terminals; Cancel is a command sent upstream by the subscriber.
 
-### B. Kiểm tra backpressure với request(0) ban đầu
+### B. Verify Backpressure Starting from `request(0)`
 
-Viết `Flux.range(1, 5)` và `StepVerifier.create(source, 0)`, lần lượt request 1, 2 và 2 items. Chứng minh không phát item trước demand.
+Write `Flux.range(1, 5)` and `StepVerifier.create(source, 0)`, sequentially requesting 1, 2, and 2 items. Prove no item emits before demand.
 
-**Gợi ý:** `thenRequest` và `expectNext`.
+**Hint:** `thenRequest` and `expectNext`.
 
-### C. Test retry hai lần bằng virtual time
+### C. Test Two Retries Using Virtual Time
 
-Tạo `Mono.defer` lỗi IOException hai lần đầu, lần ba trả “ready”; dùng `Retry.fixedDelay` 5 giây và virtual time.
+Create a `Mono.defer` throwing `IOException` twice and returning `"ready"` on attempt 3; use `Retry.fixedDelay` of 5 seconds and virtual time.
 
-**Gợi ý:** Test cần 3 subscriptions, nhưng không chờ 10 giây thật. Không retry IllegalArgumentException.
+**Hint:** The test should count 3 subscriptions without waiting 10 real seconds. Never retry `IllegalArgumentException`.
 
-### D. Stream phát một phần rồi lỗi
+### D. Stream Emitting Partial Data Before Error
 
-`Flux` phát A, B rồi IOException. Bọc `retry(1)` và ghi dữ liệu subscriber nhận được.
+A `Flux` emits A, B then `IOException`. Wrap in `retry(1)` and record what the subscriber sees.
 
-**Gợi ý:** A, B có thể bị phát lại; soạn một idempotent sink/offset strategy thay vì dùng `distinct` unbounded.
+**Hint:** A and B can replay; design an idempotent sink/offset strategy instead of unbounded `distinct`.
 
-### E. Kiểm tra cleanup của cursor
+### E. Verify Cursor Cleanup
 
-Viết một fake `CursorLease` có `closeAsync`; tạo `Flux.usingWhen`, test complete, error, cancel.
+Write a fake `CursorLease` with `closeAsync`; build `Flux.usingWhen` and test complete, error, and cancel.
 
-**Gợi ý:** Mỗi đường phải release resource; cleanup failure cần test riêng.
+**Hint:** Every path must release the resource; test cleanup failures separately.
 
-### F. Redis Streams message đã nhận nhưng chưa XACK
+### F. Redis Streams Message Received Yet Unacknowledged (`XACK`)
 
-Khi subscriber cancel ở giữa việc ghi projection, E42 nằm ở pending. Thiết kế consumer recovery và integration test.
+When a subscriber cancels mid-projection-write, E42 sits in pending. Design consumer recovery and an integration test.
 
-**Gợi ý:** Đừng XACK trước durable sink ACK; dùng idempotency key E42.
+**Hint:** Never `XACK` before durable sink ACK; use `E42` as an idempotency key.
 
-### G. MongoDB transaction chạy đồng thời
+### G. Concurrent Operations in a MongoDB Transaction
 
-Một service dùng `events.flatMap(writeMongo, 16)` trong cùng client session transaction; xảy ra race.
+A service uses `events.flatMap(writeMongo, 16)` inside one client-session transaction, causing races.
 
-**Gợi ý:** Serialize operations trong cùng transaction; test trên Mongo replica set và xác minh commit/rollback.
+**Hint:** Serialize operations inside the same transaction; test on a Mongo replica set and verify commit/rollback.
 
-### H. Neo4j managed reactive retry trùng records
+### H. Neo4j Managed Reactive Retry Replaying Records
 
-Lần đầu emit A,B rồi transient failure; lần sau emit A,B,C. Thiết kế export sink không double count.
+First attempt emits A, B then hits a transient error; second attempt emits A, B, C. Design an export sink that avoids double-counting.
 
-**Gợi ý:** Không giả định callback retry vô hình đối với downstream values; dùng source ID/revision.
+**Hint:** Never assume callback retries are invisible to downstream values; use source IDs/revisions.
 
-### I. Cassandra async paging và cancel
+### I. Async Cassandra Paging and Cancellation
 
-Adapter tự động `fetchNextPage` trước khi subscriber cần. Dữ liệu có 1 triệu rows, subscriber chỉ lấy 10.
+An adapter automatically calls `fetchNextPage` before the subscriber needs more. With 1 million rows, the subscriber takes only 10.
 
-**Gợi ý:** Test số fetchPage requests, giới hạn in-flight và stopped-on-cancel, không chỉ kiểm tra 10 rows đúng.
+**Hint:** Assert `fetchPage` request counts, in-flight bounds, and stop-on-cancel—not merely that 10 rows matched.
 
-### J. Timeout sau commit
+### J. Post-Commit Timeout
 
-MongoDB `$inc` hoặc Redis `INCR` đã commit, client thấy timeout. Viết trạng thái domain nào phù hợp và làm sao không double effect.
+MongoDB `$inc` or Redis `INCR` committed yet the client timed out. Which domain state fits and how do you avoid double effects?
 
-**Gợi ý:** UNKNOWN, operation ID, ledger/protocol idempotency; không trả NotApplied.
+**Hint:** `UNKNOWN`, `operationId`, ledger/protocol idempotency; never return `NotApplied`.
 
-### K. SSE disconnect
+### K. SSE Disconnect
 
-User đóng trình duyệt khi đang nhận event. Luồng hiển thị bị cancel nhưng durable projector không được dừng.
+A user closes the browser while receiving events. The UI stream cancels yet the durable projector must not stop.
 
-**Gợi ý:** Tách worker bền khỏi subscription của HTTP client, test qua network thật.
+**Hint:** Decouple durable workers from HTTP client subscriptions and test over real networking.
 
-### L. Context tenant qua scheduler
+### L. Tenant Context Across Schedulers
 
-Hai users tenant-A/tenant-B đồng thời gọi API; code dùng mutable static ThreadLocal/field.
+Two users from `tenant-A` and `tenant-B` call the API concurrently; code uses a mutable static `ThreadLocal`/field.
 
-**Gợi ý:** Dùng auth principal + Reactor Context và đưa tenant vào storage query, test chéo tenant.
+**Hint:** Use auth principals + Reactor `Context`, pass tenant into storage queries, and run cross-tenant tests.
 
-### M. Graceful shutdown của consumer
+### M. Graceful Consumer Shutdown
 
-Worker nhận SIGTERM khi còn 30 messages in-flight.
+A worker receives `SIGTERM` with 30 messages in flight.
 
-**Gợi ý:** Ngừng nhận mới, drain bounded theo deadline, checkpoint đã commit, release session/connection, redeliver unfinished operations idempotently.
+**Hint:** Stop accepting new work, drain within a bounded deadline, checkpoint committed items, release sessions/connections, and redeliver unfinished work idempotently.
 
-### N. Lỗi cleanup che mất lỗi xử lý
+### N. Cleanup Failure Masking Processing Failure
 
-Flux thất bại vì network, close resource lại lỗi. API chỉ báo “close failed”.
+A `Flux` fails on a network error and closing the resource also fails. The API reports only "close failed."
 
-**Gợi ý:** Giữ root cause/suppressed theo policy và ghi metrics cho cả work failure và cleanup failure.
+**Hint:** Preserve root cause/suppressed errors per policy and emit metrics for both work failures and cleanup failures.
 
-## 41. Checklist review test reactive NoSQL
+## 41. Reactive NoSQL Test Review Checklist
 
-### 41.1. Signals và backpressure
+### 41.1. Signals and Backpressure
 
-- [ ] Test có kỳ vọng terminal hoặc cancel rõ ràng?
-- [ ] Có test empty complete khác error?
-- [ ] Có test error sau khi đã phát dữ liệu?
-- [ ] Có test cancel trước item, sau N items?
-- [ ] Có phân biệt upstream cancel với downstream complete của `take(n)`?
-- [ ] Có test `request(n)`, demand thấp và prefetch thực?
-- [ ] Có giới hạn concurrency, page/batch size và queue?
-- [ ] Có tránh collectList trên dữ liệu không giới hạn?
-- [ ] Có kiểm soát thứ tự khi dùng flatMap/concatMap?
+- [ ] Do tests assert explicit terminal or cancel expectations?
+- [ ] Is empty completion tested distinctly from error?
+- [ ] Are errors emitted after partial items tested?
+- [ ] Is cancellation tested both before the first item and after N items?
+- [ ] Does `take(n)` testing separate upstream cancel from downstream complete?
+- [ ] Are `request(n)`, low demand, and actual prefetch tested?
+- [ ] Are concurrency, page/batch sizes, and queues bounded?
+- [ ] Is `collectList` avoided on unbounded datasets?
+- [ ] Is ordering explicitly controlled when using `flatMap`/`concatMap`?
 
-### 41.2. Test tools và timing
+### 41.2. Test Tools and Timing
 
-- [ ] Có dùng `StepVerifier` cho operator contract?
-- [ ] Có dùng `withVirtualTime` cho timeout/retry timers?
-- [ ] Publisher thời gian được tạo **bên trong supplier**?
-- [ ] Có dùng `TestPublisher` cho lỗi/complete chủ động?
-- [ ] Có dùng `PublisherProbe` khi cần assert fallback/cancel path?
-- [ ] Có timeout bounded cho tests không complete tự nhiên?
-- [ ] Có hạn chế `Thread.sleep`/flaky timing?
-- [ ] Có test hot/shared publisher cùng nhiều subscribers?
+- [ ] Is `StepVerifier` used for operator contracts?
+- [ ] Is `withVirtualTime` used for timeout/retry timers?
+- [ ] Are timed publishers constructed **inside the supplier**?
+- [ ] Is `TestPublisher` used for controlled error/completion injection?
+- [ ] Is `PublisherProbe` used when asserting fallback/cancel paths?
+- [ ] Are bounded timeouts set on tests that do not complete naturally?
+- [ ] Are `Thread.sleep` and timing flakes eliminated?
+- [ ] Are hot/shared publishers tested with multiple subscribers?
 
-### 41.3. Error, timeout, retry và side effects
+### 41.3. Errors, Timeouts, Retries, and Side Effects
 
-- [ ] Phân loại đúng invalid input/permission/timeout/unknown commit?
-- [ ] Có giữ cause và operation ID trong error mapping?
-- [ ] Không dùng empty fallback vô điều kiện khi source lỗi?
-- [ ] Có bounded retry/backoff/jitter/deadline và một retry owner?
-- [ ] Có test retry exhaustion và non-retryable errors?
-- [ ] Có kiểm tra số subscriptions/attempts, không chỉ cuối cùng success?
-- [ ] Có bảo vệ `$inc`/`INCR`/counter và create bằng idempotency?
-- [ ] Có fault injection **sau khi commit nhưng trước ACK**?
-- [ ] Có test partial emissions bị replay sau retry?
-- [ ] Checkpoint/ACK chỉ tiến sau durable side effect?
-- [ ] Có đối soát UNKNOWN sau cancel/timeout?
+- [ ] Are invalid input, permissions, timeouts, and unknown commits properly classified?
+- [ ] Are causes and `operationId` preserved in error mapping?
+- [ ] Are unconditional empty fallbacks avoided on source errors?
+- [ ] Are retries bounded with backoff/jitter/deadlines and one retry owner?
+- [ ] Are retry exhaustion and non-retryable errors tested?
+- [ ] Are subscription/attempt counts verified rather than just eventual success?
+- [ ] Are `$inc`/`INCR`/counters and creates protected by idempotency?
+- [ ] Is fault injection tested **after commit yet before ACK**?
+- [ ] Are partial emissions replayed after retries tested?
+- [ ] Do checkpoints/ACKs advance strictly after durable side effects?
+- [ ] Is `UNKNOWN` reconciled after cancel/timeout?
 
-### 41.4. Cleanup, transactions và source-specific behavior
+### 41.4. Cleanup, Transactions, and Store-Specific Behavior
 
-- [ ] Resource/session được mở khi subscribe và đóng ở completion/error/cancel?
-- [ ] Có test async cleanup failure?
-- [ ] Đóng lease chứ không đóng driver pool chung cho mọi request?
-- [ ] MongoDB transaction có manager đúng và operations serialized?
-- [ ] MongoDB change stream resume tokens được checkpoint đúng?
-- [ ] Redis Streams có pending/XACK/redelivery tests?
-- [ ] Redis Pub/Sub không được hứa replay/durability?
-- [ ] Neo4j reactive namespace/API đúng driver version?
-- [ ] Neo4j managed retry có thể phát lại values/callback?
-- [ ] Cassandra async paging không bị hiểu nhầm là native backpressure?
-- [ ] Reactive transaction không bị nhầm là transaction xuyên mọi NoSQL?
-- [ ] HTTP disconnect thực có propagation/cancellation test?
-- [ ] Có test shutdown, restart, lease expiry và database failover?
+- [ ] Are resources/sessions opened on subscribe and closed on complete/error/cancel?
+- [ ] Are async cleanup failures tested?
+- [ ] Are per-request leases closed without closing shared driver pools?
+- [ ] Do MongoDB transactions have the right manager and serialized operations?
+- [ ] Are MongoDB change-stream resume tokens checkpointed safely?
+- [ ] Do Redis Streams tests cover pending entries, `XACK`, and redelivery?
+- [ ] Is Redis Pub/Sub never promised replay or durability?
+- [ ] Do Neo4j reactive namespaces/APIs match the driver version?
+- [ ] Are Neo4j managed retry record/callback replays accounted for?
+- [ ] Is async Cassandra paging never mistaken for native backpressure?
+- [ ] Are reactive transactions never mistaken for cross-NoSQL distributed transactions?
+- [ ] Are real HTTP disconnects tested for cancel propagation?
+- [ ] Are shutdown, restart, lease expiry, and database failover tested?
 
-### 41.5. Security, observability và vận hành
+### 41.5. Security, Observability, and Operations
 
-- [ ] Tenant/auth được lấy từ principal/context đáng tin?
-- [ ] Không lưu mutable tenant trong global ThreadLocal/field?
-- [ ] Query/filter truy cập đúng tenant ở mọi page/retry?
-- [ ] Metrics phân biệt COMPLETED/ERRORED/CANCELLED?
-- [ ] Có metrics in-flight, requested demand, cleanup failure, redelivery?
-- [ ] Không ghi PII/operation IDs làm metric labels?
-- [ ] Có test dữ liệu bị xóa/revoked khi stream đang chạy?
-- [ ] Có test trên topology thực với lỗi network/replica failures?
-- [ ] Có báo cáo test nào chỉ unit, test nào đã kiểm chứng storage?
+- [ ] Are tenants/auth derived from trusted principals/contexts?
+- [ ] Are mutable global `ThreadLocal`/fields avoided for tenants?
+- [ ] Do queries/filters enforce tenant scope across every page and retry?
+- [ ] Do metrics distinguish `COMPLETED`, `ERRORED`, and `CANCELLED`?
+- [ ] Are in-flight ops, requested demand, cleanup failures, and redeliveries metered?
+- [ ] Are PII and `operationId`s excluded from metric labels?
+- [ ] Are deleted/revoked records mid-stream tested?
+- [ ] Are tests run on realistic topologies with network/replica failures?
+- [ ] Do reports distinguish unit proofs from storage-verified proofs?
 
-## 42. Ghi nhớ và nguồn tham khảo
+## 42. Key Takeaways and References
 
-**Ghi nhớ:**
+**Key takeaways:**
 
-- **`onComplete`, `onError` và `cancel` có nghĩa khác nhau.** Cancel không phải tín hiệu terminal downstream đối xứng với hai tín hiệu kia.
-- **Dữ liệu đã emit trước lỗi không tự bị thu hồi.** Retry/resubscribe có thể phát lại prefix của stream và gây duplicate side effects.
-- **StepVerifier giúp kiểm tra tín hiệu, demand và hủy**, TestPublisher chủ động phát events, PublisherProbe kiểm tra nhánh subscription và virtual time kiểm tra timer không đợi thật.
-- **Timeout ở Reactor thường cancel upstream**, nhưng **cancel không chứng minh database đã rollback** lệnh ghi đã gửi.
-- **Resource lifecycle phải gắn với subscription**, thường bằng `usingWhen` cho async resource/transaction cleanup.
-- **Backpressure là hợp đồng downstream demand**, không tự giới hạn mọi driver prefetch, network buffer hoặc hot source.
-- **Retry phải phù hợp idempotency của command**; một Mono nhỏ không có nghĩa write đã chỉ chạy một lần.
-- **MongoDB reactive transaction cần transaction manager và thao tác tuần tự**, Redis Streams cần ACK sau durable work, Neo4j managed reactive retry có thể phát lại records, Cassandra async bridge cần paging/backpressure adapter.
-- **Checkpoint/resume token không được đi trước durable sink ACK**; khi retry, dedupe business effect bằng operation IDs/revision.
-- **Reactive transaction không phải transaction phân tán giữa MongoDB, Redis, Cassandra và Neo4j.**
-- **Không đồng nhất successful StepVerifier unit test với đảm bảo production.** Phải có integration/chaos tests ở đúng topology, đặc biệt lỗi sau commit, cancellation và consumer restart.
+- **`onComplete`, `onError`, and `cancel` mean different things.** `cancel` is not a symmetric downstream terminal signal like the other two.
+- **Data emitted before an error cannot be recalled.** Retries/resubscriptions can replay a stream prefix and duplicate side effects.
+- **`StepVerifier` tests signals, demand, and cancellation**, `TestPublisher` drives controlled events, `PublisherProbe` inspects subscription branches, and virtual time tests timers without waiting.
+- **Reactor `timeout` normally cancels upstream**, yet **cancel does not prove the database rolled back** a dispatched write.
+- **Resource lifecycles must bind to subscription**, commonly via `usingWhen` for async resource/transaction cleanup.
+- **Backpressure is a downstream demand contract**; it does not automatically bound all driver prefetch, network buffers, or hot producers.
+- **Retries must match command idempotency**; a small `Mono` does not guarantee a write executes once.
+- **Reactive MongoDB transactions need a transaction manager and serialized operations**, Redis Streams need `XACK` after durable work, Neo4j managed reactive retries can replay records, and async Cassandra bridges need paging/backpressure adapters.
+- **Checkpoints/resume tokens must never precede durable sink ACKs**; on retries, deduplicate business effects via `operationId`s/revisions.
+- **Reactive transactions are not distributed transactions across MongoDB, Redis, Cassandra, and Neo4j.**
+- **Never equate passing `StepVerifier` unit tests with production safety.** Run topology-accurate integration and chaos tests—especially post-commit faults, cancellations, and consumer restarts.
 
-**Tài liệu đối chiếu:**
+**References:**
 
-- [Project Reactor — Reference: Testing with StepVerifier, virtual time, TestPublisher và PublisherProbe](https://projectreactor.io/docs/core/release/reference/testing.html)
+- [Project Reactor — Reference: Testing with StepVerifier, virtual time, TestPublisher, and PublisherProbe](https://projectreactor.io/docs/core/release/reference/testing.html)
 - [Project Reactor — Reference: Error Handling](https://projectreactor.io/docs/core/release/reference/coreFeatures/error-handling.html)
 - [Project Reactor — Reference: Programmatically creating a sequence / cancellation](https://projectreactor.io/docs/core/release/reference/coreFeatures/programmatically-creating-sequence.html)
 - [Project Reactor — Reference: Context](https://projectreactor.io/docs/core/release/reference/advancedFeatures/context.html)
@@ -2261,4 +2261,4 @@ Flux thất bại vì network, close resource lại lỗi. API chỉ báo “clo
 - [Apache Cassandra Java Driver 4.x — Async API and paging](https://docs.datastax.com/en/developer/java-driver/4.17/manual/core/paging/)
 - [Reactive Streams JVM Specification](https://www.reactive-streams.org/)
 
-Đối với các API Java có overload hoặc package thay đổi theo phiên bản, cần kiểm chứng code snippets với **dependency BOM, driver và database version đang triển khai**. Việc chạy unit/integration tests thực tế, đảm bảo transaction semantics và Content QA chuyên sâu thuộc các giai đoạn kiểm chứng tiếp theo, không được suy diễn là đã hoàn tất chỉ từ bước viết Knowledge.
+For Java APIs whose overloads or packages vary across versions, verify code snippets against the **exact dependency BOM, driver, and database version deployed**. Running actual unit/integration tests, verifying transaction semantics, and performing thorough Content QA belong to subsequent verification phases and must not be inferred complete merely from authoring Knowledge content.

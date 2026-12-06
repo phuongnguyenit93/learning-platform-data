@@ -1,81 +1,81 @@
-# Phân bố queue, leader và tải giữa các node trong RabbitMQ
+# Distributing Queues, Leaders, and Load Across Nodes in RabbitMQ
 
-## 1. Mục tiêu và bối cảnh
+## 1. Objectives and Context
 
-Bài thuộc chương **Hiệu năng và dung lượng** của module **INTEGRATION_MESSAGING_MESSAGE_BROKER_RABBITMQ**. Trong hệ thống nhắn tin bất đồng bộ dùng exchange, queue, binding, routing, Java Client hoặc Spring AMQP, khả năng xử lý không chỉ phụ thuộc số RabbitMQ nodes. Còn phải tính đường đi messages, vị trí queue leaders, replicas, loại queue, publisher confirms, consumer acknowledgements, prefetch, retry, dead-letter, network, CPU, RAM và disk.
+This lesson belongs to the **Performance and Capacity** chapter of module **INTEGRATION_MESSAGING_MESSAGE_BROKER_RABBITMQ**. In asynchronous messaging systems using exchanges, queues, bindings, routing, Java Client, or Spring AMQP, throughput capacity depends on far more than RabbitMQ node count. You must also account for message paths, queue leader locations, replicas, queue types, publisher confirms, consumer acknowledgements, prefetch, retries, dead-lettering, network, CPU, RAM, and disk.
 
-Giả sử có một RabbitMQ cluster ba node:
+Suppose you run a three-node RabbitMQ cluster:
 
-- `rabbit@node-a`, `rabbit@node-b`, `rabbit@node-c`, mỗi node có CPU/RAM/disk/network tương đương.
-- Service Orders publish 15.000 events/giây vào exchange `shop.events`.
-- Có 300 queues, trong đó 240 quorum queues và 60 classic queues.
-- Producer/consumer kết nối qua một load balancer trải tương đối đều trên A, B và C.
-- Một job triển khai trước đó khai báo phần lớn queues khi kết nối tới node A.
-- Dashboard thấy số connections của ba node bằng nhau, nhưng node A thường xuyên CPU cao, disk writes cao và publisher confirm latency tăng.
+- `rabbit@node-a`, `rabbit@node-b`, `rabbit@node-c`, each with identical CPU, RAM, disk, and network.
+- The Orders service publishes 15,000 events/second to exchange `shop.events`.
+- There are 300 queues: 240 quorum queues and 60 classic queues.
+- Producers and consumers connect through a load balancer roughly evenly across A, B, and C.
+- An earlier deployment job declared most queues while connected to Node A.
+- Dashboards show equal connection counts across all three nodes, yet Node A suffers high CPU, high disk writes, and climbing publisher confirm latency.
 
-**Câu hỏi:** Tại sao số connections cân bằng mà node A vẫn quá tải? Có cần tăng số node, rebalance leaders, thay replica membership hay chia nhỏ một hot queue?
+**Question:** Why is Node A overloaded when connections are balanced? Should you add nodes, rebalance leaders, change replica membership, or split a hot queue?
 
-Đây là bốn thao tác **khác nhau**, tác động vào các giới hạn khác nhau. Nếu nhận định sai, bạn có thể tăng chi phí cluster nhưng không cải thiện throughput, thậm chí tạo thêm replication traffic.
+Those are four **distinct** operations acting on different constraints. Diagnosing the wrong one can raise cluster cost without improving throughput—or even generate extra replication traffic.
 
-### Sau bài học, bạn sẽ
+### After This Lesson, You Will Be Able To
 
-1. Phân biệt **client entry node**, **queue/stream leader**, **follower/replica**, **metadata cluster** và **consumer node**.
-2. Hiểu phân bố classic queue, quorum queue và stream: điều gì được nhân bản, điều gì là một bản dữ liệu duy nhất.
-3. Chọn `queue_leader_locator=client-local` hoặc `balanced` phù hợp; hiểu giới hạn của chiến lược này.
-4. Phân biệt **rebalance leader** với **thay đổi replica membership** và **thêm cluster node**.
-5. Quan sát thực tế bằng `rabbitmqctl`, `rabbitmq-queues`, `rabbitmq-streams`, Prometheus và management UI.
-6. Dựng capacity model có message size, throughput, replication factor, retention/backlog, consumer service time và peak headroom.
-7. Thiết kế benchmark khách quan thay vì suy đoán từ số queue hay CPU trung bình.
-8. Nhận diện **hot queue**, skewed leaders, skewed followers, network hop, đĩa chậm, retry storm và consumer bottleneck.
-9. Lập runbook cân bằng tải an toàn, không vô tình phá quorum/queue availability.
-10. Dùng Java/Spring AMQP để tạo topology đúng, dùng publisher confirms/acks và kiểm thử hiệu năng.
+1. Distinguish **client entry node**, **queue/stream leader**, **follower/replica**, **cluster metadata**, and **consumer node**.
+2. Understand classic queue, quorum queue, and stream placement: what is replicated vs. stored as a single copy.
+3. Choose appropriately between `queue_leader_locator=client-local` and `balanced`, and recognize their limits.
+4. Distinguish **leader rebalancing** from **changing replica membership** and **adding cluster nodes**.
+5. Inspect real cluster state via `rabbitmqctl`, `rabbitmq-queues`, `rabbitmq-streams`, Prometheus, and Management UI.
+6. Build a capacity model covering message size, throughput, replication factor, retention/backlog, consumer service time, and peak headroom.
+7. Design objective benchmarks instead of guessing from queue counts or average CPU.
+8. Identify **hot queues**, skewed leaders, skewed followers, network hops, slow disks, retry storms, and consumer bottlenecks.
+9. Write safe load-balancing runbooks that never accidentally break quorum or queue availability.
+10. Use Java/Spring AMQP to provision topology cleanly, track confirms/acks, and benchmark performance.
 
-> **Phạm vi phiên bản:** Nội dung chủ yếu dành cho RabbitMQ 4.3+ và đề cập tính năng **AZ-aware quorum queue member placement** từ RabbitMQ 4.4. Với các releases cũ, đặc biệt RabbitMQ 3.x và classic queue mirroring, cần đọc tài liệu đúng release; không mang hướng dẫn mirror/`ha-mode` cũ vào RabbitMQ 4.x.
+> **Version scope:** Content targets mainly RabbitMQ 4.3+ and notes **AZ-aware quorum queue member placement** introduced in RabbitMQ 4.4. For older releases—especially RabbitMQ 3.x and classic queue mirroring—consult version-specific docs; never apply legacy `ha-mode` mirroring advice to RabbitMQ 4.x.
 
-## 2. Năm lớp phân bố: đừng gộp làm một
+## 2. Five Distribution Layers: Never Lump Them Together
 
 ```mermaid
 flowchart TB
     P1["Order Publisher #1"] -->|"AMQP connection"| A["Node A - client entry"]
     P2["Order Publisher #2"] -->|"AMQP connection"| B["Node B - client entry"]
     C["Node C - client entry"] --> CA["Consumer"]
-    A -->|"route operations"| QB["Queue Q leader tại B"]
+    A -->|"route operations"| QB["Queue Q leader on B"]
     B --> QB
-    QB -->|"replicate Raft log"| QA["Queue Q follower tại A"]
-    QB -->|"replicate Raft log"| QC["Queue Q follower tại C"]
-    QC -->|"deliver/ack theo topology"| CA
-    M["Khepri metadata của cluster"] -.-> A
+    QB -->|"replicate Raft log"| QA["Queue Q follower on A"]
+    QB -->|"replicate Raft log"| QC["Queue Q follower on C"]
+    QC -->|"deliver/ack per topology"| CA
+    M["Cluster Khepri metadata"] -.-> A
     M -.-> B
     M -.-> C
 ```
 
-Sơ đồ là mô hình khái niệm. Các tiến trình thực tế phức tạp hơn và một node có thể đồng thời là nơi khách hàng kết nối, leader của queue X và follower của queue Y. Với quorum queue, một số đường delivery có thể được phục vụ từ replica phù hợp; mọi state changes quan trọng vẫn phải tuân theo leader/quorum semantics.
+This diagram is a conceptual model. Real deployments are richer, and a single node simultaneously acts as client entry point, leader of Queue X, and follower of Queue Y. With quorum queues, certain deliveries may be served from eligible replicas, while critical state mutations still obey leader/quorum semantics.
 
-### 2.1. Các từ hay bị nhầm
+### 2.1. Terms Often Confused
 
-| Khái niệm | Chính xác là gì? | Nếu cân bằng thì giải quyết |
+| Concept | What It Actually Means | What Balancing It Solves |
 | --- | --- | --- |
-| **Client connection distribution** | TCP/AMQP connections và channels nối vào từng node | Chi phí socket, TLS, auth, channel/consumer process và traffic entry |
-| **Queue leader distribution** | Node đang đóng vai trò leader của từng queue hoặc stream | Chi phí ghi, ordering, Raft coordination và một phần routing/delivery |
-| **Replica/member placement** | Những nodes chứa bản sao dữ liệu của một quorum queue/stream | Disk/storage footprint, replication traffic, fault tolerance |
-| **Consumer placement** | Consumers và listener workers đang kết nối node nào; queue replica nào phục vụ delivery | Dispatch latency, inter-node network, CPU/network ở consumer entrypoint |
-| **Metadata distribution** | Definitions/vhosts/users/policies và cluster membership | Cluster management/availability, **không phải** toàn bộ queue payloads |
-| **Load distribution** | CPU, Erlang schedulers, disk IOPS, fsync latency, RAM, network, queues, confirm/ack rate | Thực tế node nào đang nghẽn, không thể suy từ count alone |
+| **Client connection distribution** | TCP/AMQP connections and channels hitting each node | Socket, TLS, auth, channel/consumer process, and ingress traffic costs |
+| **Queue leader distribution** | Node currently serving as leader for each queue or stream | Write coordination, ordering, Raft coordination, and part of routing/delivery |
+| **Replica/member placement** | Nodes storing data copies for a quorum queue or stream | Disk/storage footprint, replication traffic, fault tolerance |
+| **Consumer placement** | Which nodes host consumer connections and which replicas dispatch | Dispatch latency, inter-node traffic, consumer-side CPU/network |
+| **Metadata distribution** | Definitions/vhosts/users/policies and cluster membership | Cluster management/availability, **not** full queue message payloads |
+| **Load distribution** | CPU, Erlang schedulers, disk IOPS, fsync latency, RAM, network, queues, confirm/ack rates | Which node is actually bottlenecked—never infer from counts alone |
 
-**Cân bằng số lượng không bảo đảm cân bằng lượng công việc.** Một hot queue 20.000 messages/giây có thể nặng hơn 500 cold queues không có traffic. Một node giữ nhiều followers vẫn ghi dữ liệu xuống disk dù không giữ nhiều leaders.
+**Balancing counts does not guarantee balancing work.** One hot queue at 20,000 messages/second outweighs 500 idle cold queues. A node holding many followers still writes data to disk even if it hosts few leaders.
 
-### 2.2. Cluster RabbitMQ không tự chia tất cả queue data
+### 2.2. A RabbitMQ Cluster Does Not Auto-Partition Every Queue's Data
 
-- **Classic queue 4.x:** leader là bản queue data duy nhất; cluster peers biết queue definition nhưng không giữ message payload copy.
-- **Quorum queue:** Raft group có leader và follower members. Mỗi queue có membership và majority riêng; thông thường nhóm mặc định tối đa ba members khi đủ nodes.
-- **Stream:** append-only log, leader/writer và followers; mỗi stream hoặc partition của super stream có replica set riêng.
-- **Khepri 4.3+:** cluster metadata Raft, độc lập với Raft group của các quorum queues.
+- **Classic queue 4.x:** the leader holds the sole queue data copy; peers know the queue definition yet hold no message payload copies.
+- **Quorum queue:** a Raft group with a leader and follower members. Each queue has its own membership and majority, commonly defaulting to at most three members when enough nodes exist.
+- **Stream:** append-only log with leader/writer and followers; each stream or super-stream partition has its own replica set.
+- **Khepri 4.3+:** cluster metadata Raft store, independent of individual quorum queue Raft groups.
 
-Thêm node thứ tư **không tự làm mọi quorum queues có thêm member**. Mặc định membership được quản lý rõ ràng; tính năng **Continuous Membership Reconciliation (CMR)** có thể thử bổ sung khi được bật/cấu hình, nhưng không nên suy rằng mọi cluster đều bật tính năng này.
+Adding a fourth node **does not automatically give every quorum queue a fourth member**. Membership is normally managed explicitly; **Continuous Membership Reconciliation (CMR)** can attempt to backfill missing members when enabled/configured, but never assume every cluster enables it.
 
-## 3. Vì sao leader location ảnh hưởng throughput?
+## 3. Why Leader Location Affects Throughput
 
-### 3.1. Classic queue: một node giữ message data
+### 3.1. Classic Queue: One Node Holds Message Data
 
 ```text
 Node A                         Node B
@@ -87,109 +87,109 @@ Node C
 Consumer C  <--- inter-node delivery --- Node B
 ```
 
-Ngay cả khi producer kết nối A và consumer kết nối C, queue classic nằm trên B vẫn phải xử lý trên B. Nếu B có disk I/O chậm hoặc queue quá nóng, chuyển thêm client connections sang A/C **không nhất thiết cải thiện** throughput của queue ấy.
+Even when producers connect to A and consumers connect to C, a classic queue residing on B must still process on B. If B has slow disk I/O or a hot queue, shifting client connections to A/C **does not necessarily improve** that queue's throughput.
 
-Classic queue durable và persistent messages giúp khôi phục khi node giữ queue restart với data còn nguyên, **không replicate message sang A/C**. Tham số `queue_leader_locator` điều khiển initial leader placement, nhưng không có follower dữ liệu để tự takeover nếu B mất disk.
+Durable classic queues and persistent messages recover when the owning node restarts with its disk intact—they **do not replicate messages to A/C**. `queue_leader_locator` governs initial placement, yet no data follower exists to take over automatically if B loses its disk.
 
-### 3.2. Quorum queue: leader ghi, followers cùng tốn tài nguyên
+### 3.2. Quorum Queue: Leader Writes, Followers Still Consume Resources
 
 ```mermaid
 sequenceDiagram
-    participant P as Publisher tại Node A
-    participant L as Queue Q leader tại Node B
-    participant F1 as Queue Q follower tại A
-    participant F2 as Queue Q follower tại C
+    participant P as Publisher on Node A
+    participant L as Queue Q leader on Node B
+    participant F1 as Queue Q follower on A
+    participant F2 as Queue Q follower on C
     P->>L: Publish operation
     L->>F1: Replicate Raft log
     L->>F2: Replicate Raft log
     F1-->>L: Replication progress
     F2-->>L: Replication progress
-    L-->>P: Publisher confirm khi cam kết theo queue semantics
+    L-->>P: Publisher confirm per queue commit semantics
 ```
 
-Quorum leader xử lý state changes theo Raft và phối hợp replication. Followers cũng cần CPU, network, disk để ghi và catch up. Do vậy **chỉ rebalance leader** có thể giảm CPU đỉnh ở node nóng nhưng **không làm giảm tổng lượng dữ liệu phải nhân bản** hoặc tự chuyển followers sang node khác.
+The quorum leader handles Raft state changes and coordinates replication. Followers also spend CPU, network, and disk writing logs and catching up. Thus **rebalancing leaders alone** can trim peak CPU on an overloaded node without **reducing total replicated bytes** or automatically moving followers elsewhere.
 
-Nếu cluster có ba nodes, một quorum queue ba members **đã có data ở cả ba nodes**. Dù leader chuyển từ A sang B, cả ba vẫn chịu replication disk footprint cho queue đó.
+In a three-node cluster, a three-member quorum queue **already stores data on all three nodes**. Even if leadership shifts from A to B, all three nodes still bear replication disk footprints for that queue.
 
-### 3.3. Stream: leaders, follower reads và data locality
+### 3.3. Stream: Leaders, Follower Reads, and Data Locality
 
-Stream leader nhận writes và replicate tới các follower replicas. Với RabbitMQ Stream Protocol:
+Stream leaders accept writes and replicate to follower replicas. Under the RabbitMQ Stream Protocol:
 
-- Publisher nên kết nối trực tiếp tới node chứa stream leader để giảm inter-node hop.
-- Consumer có thể đọc từ **leader hoặc follower replica**, nên phân phối readers sang replicas giúp giảm tải leader.
-- Stream client libraries hỗ trợ metadata/topology discovery, có thể tự kết nối node phù hợp.
-- Load balancer trả ngẫu nhiên một broker node có thể phá locality; nếu node không giữ member của stream, **stream consumer có thể không hoạt động** qua node ấy.
-- Super stream gồm nhiều partitions; **mỗi partition** có leader/replica group riêng, tăng mức song song so với một stream đơn.
+- Publishers should connect directly to the stream leader's node to avoid extra inter-node hops.
+- Consumers can read from **either leader or follower replicas**, so spreading readers across replicas offloads the leader.
+- Stream client libraries perform metadata/topology discovery to connect to the proper node directly.
+- A load balancer returning random broker nodes can break locality; if a node hosts no member of the stream, **stream consumers may fail to consume** via that node.
+- Super streams split into multiple partitions; **each partition** gets its own leader/replica group, scaling parallelism beyond a single stream.
 
-Không nhầm stream protocol với AMQP 0-9-1 classic/quorum queue connections: AMQP operations có thể được broker route từ entry node đến queue leader/replica phù hợp.
+Never confuse stream protocol connections with AMQP 0-9-1 classic/quorum connections: AMQP operations are routed internally from entry nodes to the appropriate queue leader/replica.
 
-### 3.4. Một hot queue không thể “được chia CPU đều” chỉ vì nhiều nodes
+### 3.4. One Hot Queue Cannot "Share CPU Across Nodes" Just by Adding Nodes
 
-Ví dụ:
+Example:
 
 ```text
-Cluster: node A, B, C, D, E
-  - 1 quorum queue: payments.hot (3 members ở A/B/C)
-  - 100 consumers chia vào 5 nodes
-  - 1 exchange chính gửi 25.000 messages/giây vào payments.hot
+Cluster: nodes A, B, C, D, E
+  - 1 quorum queue: payments.hot (3 members on A/B/C)
+  - 100 consumers spread across 5 nodes
+  - 1 main exchange pushing 25,000 messages/second into payments.hot
 
-Node A là queue leader; B/C là followers.
-D/E chỉ là client entrypoints, không giữ member của payments.hot.
+Node A is queue leader; B/C are followers.
+D/E are only client entrypoints, holding no members of payments.hot.
 ```
 
-Thêm node F hoặc thêm nhiều connections ở D/E có thể mở rộng socket/caller capacity nhưng **không tự nhân bản hoặc chia một queue leader thành nhiều leader đồng thời**.
+Adding Node F or extra connections on D/E scales socket/caller capacity, yet **never splits a single queue leader into multiple concurrent leaders**.
 
-Nếu một queue đơn trở thành write bottleneck, các lựa chọn có kiểm soát gồm:
+If a single queue hits a write bottleneck, controlled options include:
 
-1. Tối ưu message size/publish batching, confirms, consumer latency và storage/network.
-2. Kiểm tra liệu **queue là bottleneck** hay consumer/DB mới là bottleneck.
-3. Chia workload thành **nhiều queues/partitions** theo hash business key (`orderId`, `tenantId`) nếu chấp nhận ordering theo key thay vì global ordering.
-4. Với append-only event log và replay, cân nhắc super streams/partitioned streams.
-5. Cân bằng leaders/replicas của các **partitions mới** qua nodes.
+1. Tuning message size, publish batching, confirms, consumer latency, and storage/network.
+2. Verifying whether the **queue is the bottleneck** or consumers/DB are.
+3. Sharding work across **multiple queues/partitions** by hashed business key (`orderId`, `tenantId`) if per-key ordering suffices instead of global ordering.
+4. For append-only event logs and replay, considering super streams/partitioned streams.
+5. Balancing leaders/replicas of those **new partitions** across nodes.
 
-**Không đổi một quorum queue thành classic queue chỉ để cải thiện throughput** nếu dữ liệu cần HA; đây là thay đổi durability/fault tolerance, không phải tối ưu vô hại.
+**Never downgrade a quorum queue to a classic queue just for throughput** if data needs HA: that alters durability and fault tolerance rather than performing a harmless optimization.
 
-## 4. `queue_leader_locator`: chọn leader khi tạo queue
+## 4. `queue_leader_locator`: Choosing the Leader at Queue Creation
 
-### 4.1. Hai chiến lược chính
+### 4.1. Two Primary Strategies
 
-RabbitMQ có setting `queue_leader_locator`, policy key `queue-leader-locator` và optional queue argument `x-queue-leader-locator`.
+RabbitMQ provides setting `queue_leader_locator`, policy key `queue-leader-locator`, and optional queue argument `x-queue-leader-locator`.
 
-| Giá trị | Cách chọn ban đầu | Phù hợp khi | Cần biết |
+| Value | Initial Selection | Best Suited When | Important Caveats |
 | --- | --- | --- | --- |
-| `client-local` | Ưu tiên node mà client khai báo queue đang kết nối | Queue ngắn hạn, declare connections tự cân bằng | Nếu job provisioning chỉ nối A, leaders dễ dồn về A |
-| `balanced` | Chọn node đang có ít queue leaders; với rất nhiều queues có thể chọn ngẫu nhiên | Provision tập queue lớn, admin connections không cân bằng | Cân theo **số leader**, không phải CPU/byte workload; thêm network hops |
+| `client-local` | Prefers the node the declaring client is connected to | Short-lived queues or balanced declaring connections | If IaC/provisioning connects only to A, leaders pile up on A |
+| `balanced` | Picks the node with fewest queue leaders; falls back to random above large queue counts | Provisioning many queues from unbalanced admin connections | Balances **leader count**, not CPU or byte load; adds network hops |
 
-Theo RabbitMQ clustering guide, ở mức dưới khoảng **1.000 queues trong cluster** (ngưỡng mặc định), `balanced` cố chọn node ít queues/leaders tương ứng; ở mức lớn hơn, có thể **chọn ngẫu nhiên** để tránh chi phí đếm chính xác. Đây là cơ chế heuristic, **không phải trình tối ưu CPU hoặc disk IOPS theo thời gian thực**.
+Per RabbitMQ clustering docs, below roughly **1,000 queues in the cluster** (default threshold), `balanced` tries to pick the node with fewest queues/leaders; above that, it may **pick randomly** to avoid exact-counting overhead. This is a heuristic, **not a real-time CPU or disk IOPS optimizer**.
 
-`client-local` thường là **default**. Nếu ứng dụng có load balancer phân phối các kết nối đang declare queues đồng đều, default có thể đã cho kết quả tốt. Nếu Terraform/IaC chỉ kết nối một broker node, đặt `balanced` giúp tránh một số phân bố lệch lúc khởi tạo.
+`client-local` is normally the **default**. If client/provisioning connections arrive evenly via a load balancer, default works well. If Terraform/IaC connects to a single fixed node, setting `balanced` avoids initial skew.
 
-### 4.2. Cấu hình cluster-wide trong `rabbitmq.conf`
+### 4.2. Cluster-Wide Configuration in `rabbitmq.conf`
 
 ```ini
-# Áp dụng cho lựa chọn leader của các queues được khai báo mới.
+# Applies to initial leader selection for newly declared queues.
 queue_leader_locator = balanced
 ```
 
-Cấu hình node-local cần được rollout nhất quán theo quản lý cấu hình của cluster. Nó **không chuyển toàn bộ leaders hiện hữu ngay khi thay file**, và không sửa members của quorum queues hiện có.
+Node-local config must be rolled out consistently across the cluster via config management. Changing the file **does not immediately move existing leaders** or alter members of existing quorum queues.
 
-### 4.3. Cấu hình bằng policy
+### 4.3. Configuration via Policy
 
 ```bash
-# Lab: áp dụng cho queues có tên bắt đầu bằng shop.orders.
-# Đây là thao tác thay đổi policy, chỉ chạy với approval phù hợp.
+# Lab: applies to queues whose names start with shop.orders.
+# Policy change operation: run only with proper approval.
 rabbitmqctl set_policy -p /shop \
   orders-leader-placement '^shop\.orders\.' \
   '{"queue-leader-locator":"balanced"}' \
   --apply-to queues
 
-# Xác minh policy:
+# Verify policy:
 rabbitmqctl list_policies -p /shop
 ```
 
-Chính sách phù hợp khi muốn lựa chọn các queues theo vhost/name mà không đóng cứng mọi application-specific queue arguments. Một policy **không bảo đảm chuyển leader ngay lập tức** của queue đã tồn tại; cần kiểm tra behavior theo queue type/version, cân nhắc rebalance riêng.
+Policies cleanly target queues by vhost/pattern without hardcoding operational arguments inside applications. A policy **does not guarantee immediate leader movement** on existing queues; check version/queue-type behavior and run leader rebalancing separately if needed.
 
-### 4.4. Chỉ định bằng Java Client lúc khai báo
+### 4.4. Specifying via Java Client on Declaration
 
 ```java
 import com.rabbitmq.client.Channel;
@@ -210,9 +210,9 @@ channel.queueDeclare(
 );
 ```
 
-Đây là đoạn code minh họa với `channel` đã mở. Tùy chọn `x-queue-leader-locator` là argument optional; tài liệu RabbitMQ ưu tiên policy/config vì application thường **không nên cố định quyết định vận hành trong code**. Queue type là thuộc tính khai báo, không được thay tại chỗ bằng redeclare.
+This assumes an open `channel`. `x-queue-leader-locator` is optional; RabbitMQ docs favor policies/config because applications generally **should not hardcode ops placement choices in code**. Queue type is immutable at declaration and cannot be changed in place by redeclaring.
 
-### 4.5. Spring AMQP khai báo quorum và leader locator
+### 4.5. Spring AMQP Declaring Quorum and Leader Locator
 
 ```java
 import org.springframework.amqp.core.Queue;
@@ -229,119 +229,119 @@ public class QueuePlacementConfiguration {
             .durable("shop.orders.critical")
             .quorum()
             .withArgument("x-quorum-initial-group-size", 3)
-            // Thích hợp cho lab; production nên ưu tiên policy vận hành.
+            // Suitable for lab; prefer operational policies in production.
             .withArgument("x-queue-leader-locator", "balanced")
             .build();
     }
 }
 ```
 
-Bean `Queue` mô tả topology, còn `RabbitAdmin` có thể declare queue khi ứng dụng start. Nếu cấu hình runtime là consumer read-only, hãy provision trước queue bằng IaC; đừng cấp `configure=.*` cho runtime user chỉ vì Spring tự declare topology.
+A `Queue` bean describes topology while `RabbitAdmin` declares it on startup. If runtime apps use read-only consumer accounts, pre-provision queues via IaC rather than granting `configure=.*` to runtime users just so Spring can auto-declare.
 
-### 4.6. Raft leader election không bắt buộc tuân thủ 100% gợi ý ban đầu
+### 4.6. Raft Leader Election Does Not Strictly Obey Initial Hints Forever
 
-Với quorum queues và streams, `queue_leader_locator` là **gợi ý vị trí ban đầu**; quá trình Raft leader election có yếu tố phi tất định. Queue member được đặt trên node gợi ý theo khả năng, nhưng leader cuối cùng có thể khác, nhất là sau restart/failover.
+For quorum queues and streams, `queue_leader_locator` is an **initial placement hint**; Raft leader election has non-deterministic timing. Members are placed on suggested nodes where possible, yet the eventual leader can shift, especially after restarts or failovers.
 
-**Đừng viết test: "leader phải là node B mọi lần"**. Test nên kiểm tra phân bố trung bình, majority members, workload metrics và SLA.
+**Never write tests asserting "the leader must always be Node B".** Assert average balance, majority health, workload metrics, and SLAs instead.
 
-### 4.7. Những điều không nên dùng nữa
+### 4.7. Deprecated Settings to Avoid
 
-Các setting `queue_master_locator`, `queue-master-locator` và `x-queue-master-locator` là cơ chế cũ, hỗ trợ tương thích với classic queues nhưng đã **deprecated**. Trong RabbitMQ 4.x không dùng `ha-mode`/`ha-sync-mode` để mirror classic queues; classic queue mirroring đã bị loại bỏ.
+`queue_master_locator`, `queue-master-locator`, and `x-queue-master-locator` are legacy classic-queue settings that are now **deprecated**. In RabbitMQ 4.x, never use `ha-mode`/`ha-sync-mode` to mirror classic queues; classic queue mirroring has been removed.
 
-## 5. Member placement: ai lưu dữ liệu và chịu lỗi node?
+## 5. Member Placement: Who Stores Data and Survives Node Failures?
 
-### 5.1. Quorum queue group size không bằng cluster size
+### 5.1. Quorum Queue Group Size Does Not Equal Cluster Size
 
-Giả sử cluster năm nodes A/B/C/D/E:
+Suppose a five-node cluster A/B/C/D/E:
 
 ```text
 Quorum queue Q1 -> A B C (leader A, followers B/C)
 Quorum queue Q2 -> B D E (leader E, followers B/D)
 Quorum queue Q3 -> A C D (leader D, followers A/C)
 
-Mỗi queue có 3 members, majority=2.
-Node E có Q2 member nhưng không có Q1/Q3 message copies.
+Each queue has 3 members, majority=2.
+Node E holds Q2's member yet zero message copies for Q1 or Q3.
 ```
 
-**Một cluster năm nodes không có nghĩa mọi queue có năm replicas.** Với ba members, queue thường chịu được hỏng **một** member. Group size năm có thể chịu hai member failures nhưng tốn thêm disk/network/consensus overhead.
+**A five-node cluster does not mean every queue has five replicas.** With three members, a queue tolerates **one** member failure. Five members tolerate two failures at higher disk, network, and consensus cost.
 
-| Queue replica group size | Majority | Có thể mất tối đa | Ghi chú |
+| Queue Replica Group Size | Majority | Max Tolerable Losses | Notes |
 | ---: | ---: | ---: | --- |
-| 1 | 1 | 0 | Không có HA dù queue type là quorum |
-| 2 | 2 | 0 | Không tăng fault tolerance so với 1 |
-| 3 | 2 | 1 | Lựa chọn thực tế phổ biến |
-| 4 | 3 | 1 | Overhead tăng nhưng chịu lỗi không hơn 3 |
-| 5 | 3 | 2 | Dùng khi SLA/failure domains yêu cầu |
+| 1 | 1 | 0 | Zero HA despite quorum queue type |
+| 2 | 2 | 0 | Zero fault-tolerance gain over 1 |
+| 3 | 2 | 1 | Common practical choice |
+| 4 | 3 | 1 | Higher overhead without beating 3 in fault tolerance |
+| 5 | 3 | 2 | Used when SLAs/failure domains demand it |
 
-Công thức: `majority(N) = floor(N/2) + 1`. Đếm **queue members**, không phải tổng nodes đang chạy.
+Formula: `majority(N) = floor(N/2) + 1`. Count **queue members**, not total cluster nodes.
 
-### 5.2. Thêm node không tự bổ sung members
+### 5.2. Adding a Node Does Not Auto-Assign Members
 
-`rabbitmqctl join_cluster` làm node tham gia metadata cluster. Nó **không tự đem bản sao của mọi quorum queue và stream** vào node mới. Quorum membership có thể được điều chỉnh bằng `rabbitmq-queues`; streams có CLI riêng.
+`rabbitmqctl join_cluster` joins a node to cluster metadata. It **does not automatically copy existing quorum queues and streams** onto the new node. Adjust quorum membership via `rabbitmq-queues`; streams use their own CLI.
 
 ```bash
 # Read-only:
 rabbitmq-queues quorum_status --vhost /shop shop.orders.critical
 
-# WRITE OPERATIONS — chỉ trong lab hoặc change window:
+# WRITE OPERATIONS — lab or approved change window only:
 rabbitmq-queues add_member -p /shop \
   shop.orders.critical rabbit@node-d
 
 rabbitmq-queues delete_member -p /shop \
   shop.orders.critical rabbit@node-a
 
-# Thêm members cho nhiều quorum queues dựa trên selector:
+# Add members across multiple quorum queues via selectors:
 rabbitmq-queues grow rabbit@node-d all \
   --vhost-pattern '^/shop$' \
   --queue-pattern '^shop\.orders\.'
 ```
 
-Cần có **majority hiện tại** để thay đổi membership. Sau `add_member`, replica mới phải đồng bộ log trước khi coi là healthy. Đừng gỡ member cũ ngay khi replica mới còn lag, hoặc thay đổi nhóm từ 3 thành 4 chỉ vì thấy node nhàn rỗi mà không đánh giá overhead và quorum.
+An **active majority** is required to change membership. After `add_member`, the new replica must sync logs before being considered healthy. Never remove an old member while the new one is still lagging, and never expand 3 → 4 just because a node looks idle without weighing overhead and quorum math.
 
-Lệnh `grow` ở trên chỉ là ví dụ cú pháp; việc chỉnh vhost regex cần theo exact vhost names và CLI version. Không áp dụng indiscriminately mọi queue trong production.
+`grow` syntax above is illustrative; verify exact vhost regexes and CLI flags on your release, and avoid blindly applying it to every production queue.
 
 ### 5.3. Continuous Membership Reconciliation (CMR)
 
-RabbitMQ có tùy chọn **Continuous Membership Reconciliation** cho quorum queues, giúp leaders định kỳ so membership hiện có với target group size và cố bổ sung members lên nodes phù hợp nếu đang thiếu.
+RabbitMQ offers **Continuous Membership Reconciliation**, where leaders periodically compare current membership against target group size and try to add missing members on eligible nodes.
 
-**Không hiểu CMR là auto load balancer toàn cluster:**
+**Do not mistake CMR for a cluster-wide auto load balancer:**
 
-- Nó bổ sung member khi **số lượng replicas dưới target**, không tự di chuyển tất cả members mỗi khi CPU lệch.
-- Không tự giảm membership theo mọi kịch bản decommission.
-- Cần cấu hình/đánh giá phiên bản và giám sát status để biết nó có chạy hay không.
-- Không áp dụng mặc định cho mọi stream theo cùng cách; stream replica management có tooling riêng.
+- It adds members when **replica count drops below target**, rather than migrating healthy replicas whenever CPU skews.
+- It does not handle every decommission scale-down automatically.
+- Verify configuration/version support and monitor status to know whether it is active.
+- Does not apply identically to streams; stream replicas have dedicated management tooling.
 
-### 5.4. AZ-aware placement từ RabbitMQ 4.4
+### 5.4. AZ-Aware Placement Starting in RabbitMQ 4.4
 
-Trước RabbitMQ 4.4, default replica placement có thể phân bố members mà **không hiểu AZ**. Ví dụ cluster năm nodes (AZ1 có hai, AZ2 có hai, AZ3 có một) chọn ba members nhưng vô tình hai member cùng AZ1: mất AZ1 sẽ làm queue chỉ còn 1/3.
+Before RabbitMQ 4.4, default replica placement could assign members **without AZ awareness**. On a five-node cluster (two in AZ1, two in AZ2, one in AZ3), picking three members might put two in AZ1: losing AZ1 leaves the queue at 1/3 (no majority).
 
-RabbitMQ 4.4 hỗ trợ **AZ-aware quorum queue member placement** bằng node tags:
+RabbitMQ 4.4 introduces **AZ-aware quorum queue member placement** via node tags:
 
 ```ini
-# Trên mỗi node đặt giá trị az tương ứng hạ tầng:
+# Set each node's az value to match infrastructure:
 node_tags.az = az1
 
-# Áp dụng cùng tên tag trên các nodes:
+# Apply the same tag key across nodes:
 quorum_queue.member_placement_tag = az
 ```
 
-Trên node ở AZ2 thay `az1` thành `az2`, và node AZ3 thành `az3`. Khi tính năng được hỗ trợ/cấu hình, members có thể trải qua các giá trị tag nhằm tăng khả năng chịu lỗi AZ. RabbitMQ cũng có policy key `member-placement-tag` hoặc queue argument `x-member-placement-tag`.
+On AZ2 nodes change `az1` to `az2`, and on AZ3 nodes to `az3`. When supported/configured, RabbitMQ spreads members across tag values to maximize AZ resilience. Policy key `member-placement-tag` and queue argument `x-member-placement-tag` are also supported.
 
-**Quan trọng:**
+**Important:**
 
-- AZ-aware placement ảnh hưởng **lựa chọn members khi khai báo**; không mặc định tự di chuyển queue replicas cũ.
-- Nếu node tags sai hoặc node nằm cùng physical failure domain, không có fault tolerance mong muốn.
-- Có thể xem thông tin AZ qua `rabbitmq-queues quorum_status` trên release hỗ trợ.
-- Không làm quen với 4.4 setting rồi áp dụng cho 4.3 mà không kiểm tra release.
-- Một queue có ba members trên ba nodes khác nhau **chưa đủ** chống mất AZ nếu ba nodes ở cùng AZ.
+- AZ-aware placement governs **member selection at declaration**; it does not auto-migrate legacy replicas.
+- Misconfigured tags or nodes sharing a physical failure domain defeat the fault tolerance.
+- Inspect AZ info via `rabbitmq-queues quorum_status` on supported releases.
+- Do not copy 4.4 settings onto 4.3 clusters without checking version compatibility.
+- Three members on three separate VMs **do not survive AZ loss** if all three VMs sit in the same AZ.
 
-### 5.5. Stream replica management riêng
+### 5.5. Separate Stream Replica Management
 
 ```bash
 # Read-only:
 rabbitmq-streams stream_status -p /shop shop.audit.stream
 
-# WRITE OPERATIONS — theo runbook/version:
+# WRITE OPERATIONS — follow runbook/version docs:
 rabbitmq-streams add_replica -p /shop \
   shop.audit.stream rabbit@node-d
 
@@ -349,77 +349,77 @@ rabbitmq-streams delete_replica -p /shop \
   shop.audit.stream rabbit@node-a
 ```
 
-Stream có `x-initial-cluster-size` khi khai báo, dữ liệu append-only/retention và I/O profile khác quorum work queue. Đừng chạy `rabbitmq-queues add_member` trên stream và kỳ vọng đúng; dùng `rabbitmq-streams` CLI.
+Streams use `x-initial-cluster-size` on declaration, with append-only/retention storage and I/O profiles distinct from quorum work queues. Never run `rabbitmq-queues add_member` on a stream; use `rabbitmq-streams`.
 
-## 6. Rebalance leaders: thay vai trò, không phải nhân dữ liệu mới
+## 6. Rebalancing Leaders: Shifting Roles Without Copying Data
 
-### 6.1. Vì sao leaders bị lệch?
+### 6.1. Why Do Leaders Skew?
 
-- Một provisioning job khai báo 200 queues qua node A và dùng `client-local`.
-- Node B/C từng offline lúc tạo queues.
-- Sau sự cố Raft elections, nhiều leaders tạm chuyển về cùng một node.
-- Sau rolling upgrade, cluster đã hoạt động bình thường nhưng leaders chưa phân bố lại.
-- Scale-out node D/E không tự chuyển existing queue leaders sang đó.
-- Queue/stream members chỉ nằm trên tập nodes hẹp, nên không có leader candidates ở các nodes còn lại.
+- A provisioning job declared 200 queues while connected to Node A under `client-local`.
+- Nodes B/C were offline when queues were created.
+- Past Raft elections temporarily concentrated leaders on one node.
+- After rolling upgrades, nodes returned healthy while leaders stayed concentrated.
+- Scaling out Nodes D/E did not move existing queue leaders onto them.
+- Queue/stream members reside on a narrow subset of nodes, leaving other nodes with no eligible leader candidates.
 
 ### 6.2. `rabbitmq-queues rebalance`
 
 ```bash
-# WRITE OPERATIONS: chỉ chạy trong lab/changewindow,
-# cân bằng leaders của quorum queues:
+# WRITE OPERATIONS: lab/change-window only,
+# rebalance quorum queue leaders:
 rabbitmq-queues rebalance quorum
 
-# Giới hạn theo vhost/queue name để giảm blast radius:
+# Scope by vhost/queue pattern to shrink blast radius:
 rabbitmq-queues rebalance quorum \
   --vhost-pattern '^/shop$' \
   --queue-pattern '^shop\.orders\.'
 
-# Theo CLI có hỗ trợ, các queue type có thể chọn:
+# Other queue types supported by CLI:
 rabbitmq-queues rebalance all
 rabbitmq-queues rebalance stream
 rabbitmq-queues rebalance classic
 ```
 
-**Lệnh rebalance leader không tự thêm member cho quorum queues/streams.** Nếu queue Q chỉ có replicas ở A/B/C, rebalance của Q không thể đặt leader trên D nếu D không có member của Q.
+**Leader rebalancing never adds new members to quorum queues/streams.** If Queue Q has replicas only on A/B/C, rebalancing cannot put Q's leader on Node D until D becomes a member of Q.
 
-`rebalance classic` có semantics/mức gián đoạn khác `rebalance quorum`: vì classic queue không có follower replicated, thay vị trí leader/queue có thể động đến dữ liệu và availability; phải đọc docs đúng release và đánh giá impact trước khi dùng. Không giả định mọi loại queue có Raft leader handoff giống nhau.
+`rebalance classic` carries very different semantics/disruption from `rebalance quorum`: because classic queues lack replicated followers, moving them touches availability and data locality—check release docs and impact before running. Never assume every queue type shares Raft's clean leader handoff.
 
-### 6.3. Before/after không chỉ đếm leaders
+### 6.3. Before/After Comparison Must Go Beyond Leader Counts
 
-| Chỉ số | Trước | Sau | Nhận xét |
+| Metric | Before | After | Notes |
 | --- | ---: | ---: | --- |
-| Quorum queue leader count trên A | 160 | 85 | Phân bố đều hơn về số lượng |
-| Trên B | 40 | 78 | B nhận thêm leader |
-| Trên C | 40 | 77 | C nhận thêm leader |
-| A CPU p95 | 90% | 75% | Có thể cải thiện, phải đo bằng tải thực |
-| A disk write throughput | 180 MB/s | 160 MB/s | Followers vẫn ghi, không giảm đồng đều |
-| Confirm p95 | 300 ms | 120 ms | Chỉ là kết quả giả định của benchmark |
-| Business throughput | 8.000/s | 9.200/s | Đo end-to-end, tránh suy từ counts |
+| Quorum leader count on A | 160 | 85 | More balanced numerically |
+| On B | 40 | 78 | B assumes more leaders |
+| On C | 40 | 77 | C assumes more leaders |
+| A CPU p95 | 90% | 75% | Possible improvement; measure under real load |
+| A disk write throughput | 180 MB/s | 160 MB/s | Followers still write, so drops are modest |
+| Confirm p95 | 300 ms | 120 ms | Purely hypothetical benchmark outcome |
+| Business throughput | 8,000/s | 9,200/s | Measure end-to-end rather than guessing from counts |
 
-Các số trên **hoàn toàn minh họa**. Trong thực tế CPU có thể **không giảm** nếu A vẫn giữ follower members của mọi hot queues, hoặc một queue nặng vẫn là leader trên A sau rebalance.
+All figures above are **strictly illustrative**. In reality, CPU may **not drop** if Node A still hosts follower members for all hot queues, or if one giant queue remains led by A after rebalancing.
 
-### 6.4. Trình tự an toàn trước khi rebalance
+### 6.4. Safe Pre-Rebalance Procedure
 
-1. Xác định node nóng ở CPU/disk/network hay chỉ nhiều connections.
-2. Xác nhận cluster/quorum queues/streams healthy; không rebalance lúc mất majority hoặc disk alarm chưa xử lý.
-3. Thu baseline leader count **và** hot queue throughput/bytes, confirm latency, Ready/Unacked, client errors.
-4. Phân tích replica membership: target nodes có đủ members để leader chuyển đi không?
-5. Giới hạn theo vhost/queue pattern thay vì chạy `rebalance all` đầu tiên.
-6. Tránh cùng lúc rolling node restart, CMR/grow/shrink và tăng consumer concurrency.
-7. Chạy trong window có rollback/runbook, canary subset nếu được.
-8. Quan sát election, producer confirms, consumer reconnect/redelivery, queue latency.
-9. Đợi ổn định; đo before/after theo cùng traffic profile.
-10. Nếu vẫn còn hot spot, dùng partitioning hoặc thêm capacity/storage thay vì rebalance đi rebalance lại.
+1. Determine whether the hot node suffers from CPU/disk/network saturation or merely high connection counts.
+2. Verify cluster/quorum/stream health; never rebalance while lacking majority or under unresolved disk alarms.
+3. Baseline leader counts **plus** hot queue throughput/bytes, confirm latency, Ready/Unacked, and client errors.
+4. Inspect replica membership: do target nodes actually host members eligible to take leadership?
+5. Scope via vhost/queue patterns rather than jumping straight to `rebalance all`.
+6. Avoid running rolling restarts, CMR/grow/shrink, or consumer scaling simultaneously.
+7. Execute inside a change window with a rollback plan, canarying a subset first if possible.
+8. Watch elections, producer confirms, consumer reconnects/redeliveries, and queue latencies.
+9. Let metrics stabilize; compare before/after under matching traffic profiles.
+10. If hot spots persist, partition workloads or scale storage/capacity instead of repeatedly rebalancing.
 
-**Không chạy lệnh chỉ vì “mỗi node phải có đúng số leaders như nhau”.** Đích là SLO, headroom và fault tolerance thực tế.
+**Never run commands solely to force "identical leader counts per node".** Optimize for SLOs, headroom, and fault tolerance.
 
-## 7. Phân bố client connections khác phân bố leader
+## 7. Client Connection Distribution Differs from Leader Distribution
 
-### 7.1. AMQP 0-9-1 client có thể kết nối node bất kỳ
+### 7.1. AMQP 0-9-1 Clients Can Connect to Any Node
 
-RabbitMQ cho phép AMQP clients kết nối một node trong cluster và truy cập queues có leader ở node khác. Broker route operation qua inter-node network. Điều đó giúp sử dụng load balancer cho nhiều client connections nhưng có **chi phí network hop và Erlang routing**.
+RabbitMQ lets AMQP clients connect to one node and access queues whose leaders live on peers, forwarding operations over the inter-node network. That enables load balancing across client connections at the cost of **extra network hops and Erlang routing**.
 
-Ví dụ:
+Example:
 
 ```text
 Publisher -> LB -> Node C
@@ -429,21 +429,21 @@ Publisher -> LB -> Node C
                                +--> Node B/C: Q followers
 ```
 
-Có thể tối ưu giảm hops khi biết topology/queue leader, nhưng không dùng fixed node affinity gây single-point-of-failure nếu SLA yêu cầu HA. Khi Q leader đổi do election, hardcoded locality trước đó có thể trở thành routing từ xa.
+Knowing leader locality can trim hops, yet never pin fixed node affinity as a single point of failure when HA is required. Once Q's leader fails over to another node, hardcoded affinity becomes remote routing anyway.
 
-### 7.2. Load balancer không tự phân bố queue leaders
+### 7.2. A Load Balancer Does Not Rebalance Queue Leaders
 
-Một LB round-robin chia **client connections**, không tự gọi `rabbitmq-queues rebalance`, không di chuyển queue processes và không thay đổi replica sets. Nếu job IaC chỉ dùng một fixed hostname qua bypass LB để declare, queue leaders vẫn có thể lệch.
+A round-robin LB spreads **client connections**—it never calls `rabbitmq-queues rebalance`, never moves queue processes, and never alters replica sets. If an IaC job bypasses the LB using one fixed hostname, queue leaders will still skew.
 
-Để giảm skew:
+To reduce skew:
 
-- Dùng `queue_leader_locator=balanced` cho nhóm queues phù hợp.
-- Dùng multiple endpoint list hoặc load balancing cho client connections.
-- Cân nhắc pin một số latency-sensitive clients gần queue leader **chỉ khi có phương án failover**.
-- Đảm bảo node names/DNS/TLS certificates hỗ trợ reconnect sang những nodes khác.
-- Benchmark network/CPU inter-node khi tăng số cross-node deliveries.
+- Use `queue_leader_locator=balanced` for eligible queues.
+- Supply multi-endpoint lists or load balancers for client connections.
+- Consider pinning latency-sensitive clients near queue leaders **only with proper failover fallback**.
+- Ensure DNS/node names/TLS SANs support reconnecting to peer nodes.
+- Benchmark inter-node network and CPU when cross-node deliveries rise.
 
-### 7.3. Spring Boot nhiều addresses không phải sharding
+### 7.3. Multiple Spring Boot `addresses` Is Not Sharding
 
 ```yaml
 spring:
@@ -464,242 +464,242 @@ spring:
         prefetch: 32
 ```
 
-`addresses` cho Spring Boot nhiều AMQP endpoints khi tạo/reconnect connection. **Nó không tạo ba queue shards**, không chuyển queue leaders và không tự chia một stream thành partitions. Spring listener concurrency tăng số consumers/in-flight processing, nhưng nếu queue leader/disk/DB đã nghẽn thì tăng concurrency không bảo đảm tăng throughput.
+`addresses` gives Spring Boot failover/connection endpoints. **It does not create three queue shards**, move queue leaders, or partition streams. Listener concurrency raises parallel consumers/in-flight processing, yet if the queue leader/disk/DB bottlenecks, raising concurrency will not lift throughput.
 
-Trong production, tiếp tục dùng least-privilege service credentials, AMQPS verification, publisher confirms và consumer ack/idempotency. Đừng scale consumer để chữa lỗi thiếu publisher routing/confirm.
+In production, keep least-privilege service credentials, AMQPS verification, publisher confirms, and consumer ACKs/idempotency. Never scale consumers to mask missing publisher routing or confirm failures.
 
-### 7.4. Exclusive và temporary queues
+### 7.4. Exclusive and Temporary Queues
 
-Các queue `exclusive` (thường auto-delete/server-named) gắn với declaring client connection và được đặt **client-local** bất kể `queue_leader_locator`. Chúng có semantics vòng đời khác long-lived durable/quorum queues; không cố cân bằng riêng exclusive queue leaders bằng cách đổi policy mà kỳ vọng behavior thay đổi.
+`exclusive` queues (usually auto-delete/server-named) bind to the declaring client connection and are placed **client-locally** regardless of `queue_leader_locator`. Their lifecycle differs from long-lived durable/quorum queues; do not expect policy changes to rebalance exclusive queues.
 
-Queues tạm quá nhiều có thể gây metadata churn và CPU load cho cluster, nhất là khi client reconnect liên tục và tạo queue mới. Dùng RPC direct reply-to hoặc mô hình phù hợp khi cần reply patterns thay vì tạo vô hạn temporary queues.
+Excessive temporary queues generate metadata churn and CPU load, particularly during reconnect storms. Prefer RPC Direct Reply-To or reusable reply queues rather than unbounded temporary queues.
 
-## 8. Đo tải thực tế trước khi quyết định di chuyển queue
+## 8. Measuring Actual Load Before Moving Queues
 
-### 8.1. Những gì cần lấy từ RabbitMQ CLI
+### 8.1. What to Pull from RabbitMQ CLI
 
-Các ví dụ dưới **chỉ đọc**, trừ khi đã ghi rõ thao tác thay đổi ở phần khác. Chạy trong môi trường có quyền quản trị phù hợp:
+Commands below are **read-only** unless explicitly noted elsewhere. Run with proper administrative rights:
 
 ```bash
-# Kiểm tra cluster membership và nodes online.
+# Inspect cluster membership and online nodes.
 rabbitmq-diagnostics cluster_status
 
-# Queue count/type/backlog/consumer state theo vhost.
+# Queue counts/types/backlogs/consumer states per vhost.
 rabbitmqctl list_queues -p /shop \
   name type durable messages_ready messages_unacknowledged consumers state
 
-# Liệt kê những queue có leader ở node được chọn:
+# List queues whose LEADER resides on the queried node:
 rabbitmqctl -n rabbit@node-a list_queues -p /shop --local \
   name type messages_ready messages_unacknowledged consumers
 
-# Kiểm tra node có thể bảo trì mà không mất quorum hay không.
+# Check whether a node can enter maintenance without breaking quorum.
 rabbitmq-diagnostics -n rabbit@node-a \
   check_if_node_is_quorum_critical
 
-# Chi tiết Raft members/leader và health của một quorum queue:
+# Detailed Raft members/leader and health of a quorum queue:
 rabbitmq-queues quorum_status -p /shop shop.orders.critical
 
 # Stream leader/replicas/catch-up:
 rabbitmq-streams stream_status -p /shop shop.audit.stream
 
-# Kết nối từ client vào node đang khảo sát:
+# Client connections terminating on the inspected node:
 rabbitmqctl -n rabbit@node-a list_connections \
   name peer_host user state
 ```
 
-**Lưu ý:**
+**Notes:**
 
-- `list_queues --local` lọc theo **queue leader location**, không liệt kê tất cả follower replicas trên node. Đếm followers phải dùng queue/stream status hoặc management metrics phù hợp.
-- `messages_ready` không gồm `messages_unacknowledged`; cả hai cùng liên quan backlog.
-- `quorum_status`/`stream_status` mới chứng minh membership/leader của từng đối tượng cụ thể.
-- `check_if_node_is_quorum_critical` giúp đánh giá bảo trì, **không chứng minh** một classic queue trên node đó có replica để thay thế.
-- Chạy CLI trên đúng node hoặc dùng `-n`; output có thể phụ thuộc permission/cluster health và version.
-- Tạo bảng counts bằng cách tổng hợp các kết quả read-only ở mọi node, không dựa vào một CLI liệt kê local trên node A để suy cho B/C.
+- `list_queues --local` filters by **queue leader location**, omitting follower replicas on that node. Count followers via `quorum_status`/`stream_status` or management metrics.
+- `messages_ready` excludes `messages_unacknowledged`; both represent backlog.
+- `quorum_status`/`stream_status` prove actual per-object membership and leader.
+- `check_if_node_is_quorum_critical` assesses quorum safety—it **does not prove** a classic queue on that node has a standby replica.
+- Target the intended node via `-n`; outputs depend on permissions, cluster health, and version.
+- Build summary tables by aggregating read-only outputs from every node, rather than extrapolating from Node A's local listing to B/C.
 
-### 8.2. Dashboard quản trị có ích nhưng chưa đủ
+### 8.2. Management Dashboards Help, Yet Are Incomplete
 
-RabbitMQ Management UI/HTTP API cho biết queues, leader/node, policy, consumers và nhiều metrics. Tuy nhiên:
+RabbitMQ Management UI/HTTP API exposes queues, leaders/nodes, policies, consumers, and rates. Still:
 
-- Đếm số queues/leader theo node chỉ cho biết **độ lệch về số lượng**.
-- Nếu phần lớn traffic chạy qua 2–3 queues, một nhóm leader nhỏ vẫn có thể tạo phần lớn CPU/disk/network.
-- Đồ thị **CPU trung bình theo VM** có thể che một Erlang scheduler/process đang nghẽn.
-- Queue depth giảm có thể do consumer nack/requeue hay TTL/retention, chưa chắc business xử lý thành công.
-- Một quorum queue có leader trên B nhưng followers trên A/C vẫn tạo disk writes và network.
+- Per-node queue/leader counts show only **numerical skew**.
+- If 2–3 hot queues carry most traffic, a tiny handful of leaders can drive most CPU/disk/network.
+- **VM-average CPU charts** can hide one saturated Erlang scheduler/process.
+- Shrinking queue depth can result from NACK/requeue or TTL/retention rather than business success.
+- A quorum queue led by B still drives disk writes and network on followers A and C.
 
-Để xác định hot queue, cần đo theo **rates (msg/s, bytes/s), message size, consumer ack latency, disk read/write và resource alarms** — không chỉ số message hiện có.
+To spot hot queues, measure **rates (msg/s, bytes/s), message sizes, consumer ack latency, disk read/write, and resource alarms**—never queue counts alone.
 
-### 8.3. Prometheus: broker metrics theo node và theo queue
+### 8.3. Prometheus: Per-Node and Per-Queue Broker Metrics
 
-RabbitMQ plugin `rabbitmq_prometheus` thường cung cấp endpoint `/metrics` trên cổng `15692`. Với nhiều queues, ưu tiên `/metrics/detailed` chỉ lấy families cần thiết:
+The `rabbitmq_prometheus` plugin normally exposes `/metrics` on port `15692`. At scale, prefer `/metrics/detailed` filtered to specific families:
 
 ```bash
-# Read-only, cổng phải được bảo vệ bằng network policy/firewall:
+# Read-only; protect port via network policy/firewall:
 curl --fail --silent --show-error \
   'http://rabbit-a.internal:15692/metrics'
 
-# Lấy queue metrics có giới hạn theo vhost và family:
+# Scoped queue metrics by vhost and family:
 curl --fail --silent --show-error \
   'http://rabbit-a.internal:15692/metrics/detailed?vhost=/shop&family=queue_coarse_metrics&family=queue_consumer_count&family=queue_delivery_metrics'
 ```
 
-Trong một số môi trường cần URL-encode vhost trong query string. Endpoint `/metrics/detailed` hỗ trợ tham số `family` và `vhost`, một filter `queue` dạng regex. Tránh bật thu thập tất cả per-object metrics cho hàng chục nghìn queues khiến exporter/Prometheus cũng thành bottleneck.
+Some environments require URL-encoding the vhost in query parameters. `/metrics/detailed` supports `family`, `vhost`, and a regex `queue` filter. Avoid collecting full per-object metrics across tens of thousands of queues or the exporter/Prometheus itself can bottleneck.
 
-Metrics thường gặp theo tài liệu RabbitMQ Prometheus:
+Commonly documented RabbitMQ Prometheus metrics:
 
-| Metric/family | Cần xem | Ý nghĩa |
+| Metric / Family | Inspect By | Meaning |
 | --- | --- | --- |
-| `rabbitmq_detailed_queue_messages_ready` | Theo queue và node | Ready backlog |
-| `rabbitmq_detailed_queue_messages_unacked` | Theo queue và node | Deliveries chưa ack |
-| `rabbitmq_detailed_queue_messages` | Theo queue và node | Total queue depth |
-| `rabbitmq_detailed_queue_process_reductions_total` | Theo queue leader/process | Erlang reductions, một chỉ báo hoạt động CPU logic |
-| `queue_delivery_metrics` | Theo queue | Delivery/ack/redelivery counters |
-| `node_metrics`, `node_persister_metrics` | Theo node | Memory/process limits, file descriptors, I/O |
-| System metrics từ node exporter | Theo node | CPU, disks, filesystem bytes, network throughput |
-| `rabbitmq_detailed_queue_consumers` hoặc queue_consumer_count family | Theo queue | Consumer registrations |
+| `rabbitmq_detailed_queue_messages_ready` | Queue and node | Ready backlog |
+| `rabbitmq_detailed_queue_messages_unacked` | Queue and node | Unacked deliveries |
+| `rabbitmq_detailed_queue_messages` | Queue and node | Total queue depth |
+| `rabbitmq_detailed_queue_process_reductions_total` | Queue leader/process | Erlang reductions, a proxy for logical CPU activity |
+| `queue_delivery_metrics` | Queue | Delivery/ack/redelivery counters |
+| `node_metrics`, `node_persister_metrics` | Node | Memory/process limits, file descriptors, I/O |
+| Node exporter system metrics | Node | CPU, disks, filesystem bytes, network throughput |
+| `rabbitmq_detailed_queue_consumers` or `queue_consumer_count` family | Queue | Consumer registrations |
 
-**Đọc tên series và labels thật** từ exporter: metric names khác giữa `/metrics` (prefix `rabbitmq_`) và `/metrics/detailed` (prefix `rabbitmq_detailed_`). Đừng tính tổng cùng một queue nhiều lần khi scrape nhiều nodes/replicas nếu metric đó phản ánh cùng số liệu chung; hiểu metric ownership và deduplication rule trước khi tổng hợp.
+**Verify exact series names and labels** from your exporter: prefixes differ between `/metrics` (`rabbitmq_`) and `/metrics/detailed` (`rabbitmq_detailed_`). Never sum the same logical queue multiple times across scraped nodes/replicas; understand metric ownership and deduplication rules before aggregating.
 
-### 8.4. Phân bố có thể đẹp trên giấy nhưng lệch resource
+### 8.4. Balanced on Paper, Skewed in Resource Usage
 
-Giả sử ba nodes đều có 80 quorum queue leaders:
+Suppose three nodes each hold 80 quorum queue leaders:
 
-| Chỉ số minh họa | Node A | Node B | Node C |
+| Illustrative Metric | Node A | Node B | Node C |
 | --- | ---: | ---: | ---: |
 | Leader count | 80 | 80 | 80 |
-| Hot leaders có workload cao | 10 | 1 | 0 |
+| Heavy-traffic hot leaders | 10 | 1 | 0 |
 | CPU p95 | 92% | 48% | 45% |
 | Disk write (MB/s) | 190 | 110 | 105 |
 | Erlang scheduler run queue | 12 | 2 | 2 |
 | Publisher confirm p95 (ms) | 280 | 50 | 52 |
 
-**Kết luận không phải** “leaders cân bằng nên CPU A bất thường ở OS”. Kiểm tra 10 hot queues đang đặt leader ở A, followers và data locality, message size, persistent writes, GC, compaction, I/O queue, cluster internode traffic. Rebalance một số **hot leaders** có thể hữu ích, nhưng nếu hot traffic tập trung trong **một queue**, phải giải bài toán partitioning.
+**Do not conclude** "leaders are balanced so Node A must have an OS bug." Check which 10 hot queues sit on A, follower placement and data locality, message sizes, persistent writes, GC, compaction, I/O queues, and inter-node traffic. Moving a few **hot leaders** can help, whereas if traffic concentrates in **one single queue**, partitioning is required.
 
-### 8.5. Phân biệt follower disk pressure với leader pressure
+### 8.5. Distinguishing Follower Disk Pressure from Leader Pressure
 
-Một node giữ nhiều quorum followers có thể:
+A node hosting many quorum followers can still exhibit:
 
-- Có disk write throughput rất cao dù không làm leader nhiều queues.
-- Bị thiếu free disk do backlog/retention và raft log/segment footprint.
-- Bị replication catch-up khi node vừa rejoin, tạm tăng network receive/disk write.
-- Có publisher confirms chậm do quorum commit liên quan followers bị chậm.
-- Gặp memory/disk alarms, block publishers dù số client connections ít.
+- Very high disk write throughput despite hosting few queue leaders.
+- Low free disk from backlogs/retention and Raft log/segment footprints.
+- Temporary network receive / disk write spikes during replica catch-up after rejoining.
+- Slow publisher confirms if slow followers stall quorum commits.
+- Memory/disk alarms blocking publishers even with few client connections.
 
-Nếu A chịu disk pressure do có nhiều followers, **rebalance leaders sang B/C không tự giảm số followers trên A**. Cần capacity/retention review, kiểm tra membership placement hoặc upgrade storage; mọi thay đổi replica phải giữ quorum.
+If Node A hits disk pressure from holding many followers, **moving leaders to B/C will not reduce follower count on A**. Review capacity/retention, adjust member placement, or upgrade storage while maintaining quorum throughout.
 
-## 9. Capacity model: tính theo bytes và đỉnh tải
+## 9. Capacity Model: Sizing by Bytes and Peak Load
 
-### 9.1. Các biến tối thiểu
+### 9.1. Minimum Variables
 
-Định nghĩa:
+Definitions:
 
-- `λ`: messages/giây được publish vào workload.
-- `S`: kích thước payload trung bình (bytes); nên có cả p95/p99 size.
-- `F`: số bản queue/stream replicas (1 classic, 3 quorum mặc định phổ biến).
-- `R`: retention/backlog dự kiến tính bằng giây.
-- `P`: số partitions/queues dùng để chia một workload nếu có.
-- `μ`: throughput xử lý thực tế của một consumer (messages/giây).
-- `C`: số consumer instances/threads được xử lý đồng thời.
-- `H`: mức headroom dự kiến (ví dụ 30%, phải validate).
-- `A`: số queue đích nhận cùng một message từ exchange (fanout amplification).
+- `λ`: messages/second published into the workload.
+- `S`: average payload size (bytes); also track p95/p99 sizes.
+- `F`: queue/stream replica count (1 classic, commonly 3 quorum).
+- `R`: planned retention/backlog window in seconds.
+- `P`: partitions/queues splitting the workload, if sharded.
+- `μ`: real processing throughput per consumer (messages/second).
+- `C`: concurrent consumer instances/threads.
+- `H`: target headroom (e.g., 30%, must be validated).
+- `A`: destination queues matched per exchange publish (fanout amplification).
 
-**Mọi công thức dưới đây là ước lượng sớm**, không thay benchmark. RabbitMQ lưu metadata, indices, Raft logs, segments, timestamps, x-death và overhead; write amplification/compaction khác giữa classic/quorum/stream.
+**Formulas below are early estimates**, never substitutes for benchmarks. RabbitMQ stores metadata, indexes, Raft logs, segments, timestamps, `x-death`, and overhead; write amplification and compaction vary across classic, quorum, and stream.
 
-### 9.2. Ước lượng ingress và replication bandwidth
+### 9.2. Estimating Ingress and Replication Bandwidth
 
-Đối với **một đích queue**:
+For **one target queue**:
 
 \[
 B_{\mathrm{ingress}} \approx \lambda S
 \]
 
-Với replicated queue có `F` members, tổng payload bytes được **ghi trên tất cả replicas** có cận dưới mang tính lý tưởng:
+With a replicated queue of `F` members, an ideal lower bound on total payload bytes **written across all replicas** is:
 
 \[
 B_{\mathrm{replicated\ storage}} \gtrsim F\lambda S
 \]
 
-Và traffic leader gửi tới `F-1` followers có cận dưới ước lượng:
+And outbound payload from the leader to `F-1` followers has an ideal lower bound:
 
 \[
 B_{\mathrm{leader\ outbound}} \gtrsim (F-1)\lambda S
 \]
 
-Đây **không phải công thức network exact**: Raft, TCP, TLS, AMQP, compaction, retries, writes và compression/batching có overhead hoặc thay đổi profile thực.
+These are **not exact network formulas**: Raft, TCP, TLS, AMQP, compaction, retries, writes, and compression/batching add overhead or alter real traffic profiles.
 
-**Ví dụ:** 10.000 messages/giây × 2 kB/message (2.000 bytes, hệ decimal):
+**Example:** 10,000 messages/second × 2 kB/message (2,000 bytes decimal):
 
-- Payload ingress khoảng **20 MB/s**.
-- Quorum queue có 3 replicas ⇒ tổng payload được ghi khoảng **60 MB/s** trên các replicas, *chưa tính* overhead.
-- Leader phải truyền payload tương ứng ít nhất khoảng **40 MB/s** tới hai followers, *chưa tính* protocol overhead.
-- Nếu event cùng lúc route tới **hai** quorum queues giống nhau, số copies và I/O tăng tương ứng — không xem exchange fanout là miễn phí.
+- Payload ingress ≈ **20 MB/s**.
+- 3-replica quorum queue ⇒ total written payload ≈ **60 MB/s** across replicas, *before* overhead.
+- Leader transmits at least ~**40 MB/s** of payload to two followers, *before* protocol overhead.
+- If the event fans out to **two** such quorum queues, copies and I/O scale accordingly—never treat exchange fanout as free.
 
-### 9.3. Ước lượng dung lượng backlog
+### 9.3. Estimating Backlog Capacity
 
-Nếu không có consumer xử lý trong một giờ và producer vẫn gửi ở tốc độ trên:
+If consumers stop for one hour while producers keep sending at the rate above:
 
 \[
 D_{\mathrm{logical}} \approx \lambda S R
 \]
 
-Với `λ=10.000/s`, `S=2.000 bytes`, `R=3.600s`:
+With `λ=10,000/s`, `S=2,000 bytes`, `R=3,600s`:
 
-- Backlog payload logical ~ **72 GB** cho một queue.
-- Nếu có ba replicas, payload aggregate ~ **216 GB** trên toàn replica group.
-- Chưa tính log segments, per-message overhead, indexes, reclaim delays, disk safety margin, WAL/compaction, DLQ và data của các queues khác.
-- **Không** chia 216 GB cho năm cluster nodes nếu queue chỉ có members A/B/C; D/E không giữ data queue này.
+- Logical payload backlog ≈ **72 GB** for one queue.
+- Across three replicas, aggregate payload ≈ **216 GB** across the replica group.
+- Excludes log segments, per-message overhead, indexes, reclaim lag, disk safety margin, WAL/compaction, DLQs, and other queues.
+- **Never** divide 216 GB across five cluster nodes if the queue only sits on A/B/C; D and E store none of that queue's data.
 
-Nếu mỗi node có 100 GB free disk, backlog 72 GB/replica **chưa chắc an toàn** vì overhead và disk watermark. Cần safety budget theo per-node disk space, không chỉ tổng dung lượng cluster.
+With 100 GB free disk per node, a 72 GB/replica backlog is **not necessarily safe** once overhead and disk watermarks apply. Budget safety margins per node disk, never from cluster totals alone.
 
-### 9.4. Ước lượng consumer capacity
+### 9.4. Estimating Consumer Capacity
 
-Ở giả thiết đơn giản khi các consumers làm việc độc lập với thời gian xử lý trung bình `T` giây/message:
+Under the simple assumption of independent consumers averaging `T` seconds/message:
 
 \[
 \mu \approx \frac{1}{T},\quad
 \mathrm{service\ capacity} \approx C\mu
 \]
 
-Ví dụ T=50ms ⇒ một consumer xử lý lý tưởng khoảng 20 msg/s. Với C=100 consumers ⇒ 2.000 msg/s lý tưởng; nếu ingress 2.500 msg/s, backlog tăng ít nhất khoảng 500 msg/s trước khi xét I/O, database locks và batching.
+For T=50ms ⇒ one consumer ideally handles ~20 msg/s. With C=100 consumers ⇒ 2,000 msg/s ideal; at 2,500 msg/s ingress, backlog grows at least ~500 msg/s before I/O, DB locks, and batching.
 
-Nếu yêu cầu headroom 30%, chỉ vận hành dưới khoảng 70% capacity đo được:
+Requiring 30% headroom (running below ~70% measured capacity):
 
 \[
 C_{\mathrm{planned}} \gtrsim \frac{\lambda T}{0.7}
 \]
 
-Với λ=2.500/s và T=0,05s, cần ít nhất `ceil(178,6)=179` consumer concurrency slots theo *mô hình lý tưởng*. Trong thực tế, CPU, DB pool, connection limits và queue throughput có thể chặn sớm hơn. **Không tăng consumer concurrency trực tiếp lên 179 mà không benchmark**.
+At λ=2,500/s and T=0.05s, the ideal model needs at least `ceil(178.6) = 179` concurrent consumer slots. In practice, CPU, DB pools, connection limits, and queue throughput may cap sooner. **Never raise consumer concurrency straight to 179 without benchmarking.**
 
-### 9.5. Little's Law giúp giải thích Unacked
+### 9.5. Little's Law Explains Unacked Counts
 
-Trong một hệ thống gần ổn định:
+In near-steady state:
 
 \[
 L = \lambda W
 \]
 
-Trong đó `L` là số message trung bình đang ở một giai đoạn, `λ` là throughput của giai đoạn đó, `W` là thời gian trung bình trong giai đoạn.
+Where `L` is mean items inside a stage, `λ` is stage throughput, and `W` is mean residence time in that stage.
 
-Ví dụ throughput 1.000 message/s, thời gian một message nằm ở consumer in-flight khoảng 0,2 giây ⇒ kỳ vọng trung bình khoảng **200 deliveries in-flight**. Nếu Unacked thực tế 10.000 kéo dài, cần kiểm tra prefetch quá lớn, DB chậm, consumer stuck, manual ack sai hoặc network/recovery.
+At 1,000 messages/s with 0.2 seconds mean consumer in-flight time, expect ~**200 in-flight deliveries** on average. If Unacked stays stuck at 10,000, inspect excessive prefetch, slow DBs, hung consumers, broken manual ACKs, or network recovery issues.
 
-Little's Law áp dụng cho hệ thống ổn định với cùng ranh giới đo. Không dùng trực tiếp cho hệ thống mất cân bằng trong outage rồi tin kết quả là capacity giới hạn chắc chắn.
+Little's Law holds for steady systems with consistent boundaries. Never apply it directly during an active outage and treat the number as a hard capacity limit.
 
-### 9.6. Dự trù headroom khi mất một node
+### 9.6. Planning N-1 Node-Loss Headroom
 
-Với cluster ba nodes, nếu một node có thể hỏng, **hai nodes còn lại phải đủ tài nguyên để tiếp tục workload quan trọng**:
+In a three-node cluster designed to tolerate one node failure, **two surviving nodes must carry critical workloads**:
 
-- Các quorum groups phải còn majority.
-- Leaders của queues trên node chết có thể failover sang survivors; CPU/disk/network dồn lại.
-- Client connections sẽ reconnect, gây thêm TLS/connection/channel load.
-- Followers rejoin sau đó có thể catch up, tăng I/O tạm thời.
-- Một classic queue có leader trên node chết có thể unavailable dù cluster còn 2/3.
+- Quorum groups must preserve majority.
+- Leaders from the failed node fail over to survivors, concentrating CPU/disk/network.
+- Clients reconnect, adding TLS/connection/channel spikes.
+- Rejoining followers later catch up, temporarily raising I/O.
+- Any classic queue led by the lost node becomes unavailable even with 2/3 peers up.
 
-Một cluster chạy bình thường **90% CPU trên cả ba nodes** khó bảo đảm vẫn đạt SLO khi một node mất. Headroom cần tính theo **N-1 capacity**, không chỉ traffic bình thường.
+A cluster idling at **90% CPU across all three nodes** cannot reliably meet SLOs when one node fails. Size headroom for **N-1 capacity**, not healthy traffic alone.
 
-## 10. Partitioning và sharding khi một hot queue đã tới trần
+## 10. Partitioning and Sharding When One Hot Queue Hits Its Ceiling
 
-### 10.1. Một queue leader là ranh giới xử lý
+### 10.1. One Queue Leader Is a Processing Boundary
 
-Một queue/stream partition có một leader điều phối writes. Thêm nhiều nodes không khiến một logical queue tự có nhiều leaders nhận writes độc lập. Nếu đạt trần của hot leader hoặc disk/consensus, cần **tăng số logical partitions/queues**, khi mô hình nghiệp vụ cho phép.
+A queue/stream partition has one leader coordinating writes. Adding cluster nodes never lets one logical queue spin up multiple concurrent write leaders. Once a hot leader or disk/consensus path saturates, **add logical partitions/queues** when business semantics allow.
 
 ```mermaid
 flowchart LR
@@ -712,96 +712,96 @@ flowchart LR
     Q2 --> C2["Consumers group p2"]
 ```
 
-Với classic/quorum queues, application/exchange/bindings hoặc routing code chia message vào `orders.p0`...`orders.pN`. Với RabbitMQ Streams, dùng **super stream** để chia thành nhiều stream partitions theo key.
+For classic/quorum queues, applications or exchanges/bindings route messages into `orders.p0`...`orders.pN`. For RabbitMQ Streams, use **super streams** to partition by key.
 
-### 10.2. Trade-off ordering và duplicate
+### 10.2. Ordering and Duplicate Trade-Offs
 
-| Chọn | Được lợi | Cần trả giá |
+| Choice | Benefit | Cost |
 | --- | --- | --- |
-| Một queue | Ordering theo queue rõ hơn, đơn giản | Một leader write path, có thể hot |
-| N queues theo `orderId` hash | Nhiều leaders phân tán, scale workers | Ordering chỉ theo key/partition, khó rebalancing keys |
-| N queues ngẫu nhiên | Spread tải đều khi keys đồng nhất | Không giữ ordering cùng business entity |
-| Super stream | Nhiều stream partitions, retention/replay theo key | Cần stream client protocol và quản lý partition offsets |
-| N queue với cùng message fanout | Có thêm bản cho nhiều service | **Không** giảm tổng tải, thực tế tăng số writes |
-| Một queue với nhiều consumers | Song song nghiệp vụ | Không tạo nhiều queue leaders, prefetch/DB có thể nghẽn |
+| Single queue | Simpler per-queue ordering | Single leader write path; can run hot |
+| N queues by `orderId` hash | Spreads leaders, scales workers | Ordering holds only per key/partition; key rebalancing is hard |
+| N queues round-robin/random | Even spread across partitions | Breaks per-entity ordering |
+| Super stream | Partitioned logs with key-based retention/replay | Requires stream protocol clients and partition offset management |
+| N queues via fanout | Delivers copies to multiple services | **Never** reduces total load; multiplies writes |
+| One queue with many consumers | Parallelizes consumer logic | Adds zero extra queue leaders; prefetch/DB can bottleneck |
 
-**Khi tăng số partitions từ P lên P'**, phép `hash(key) mod P` có thể chuyển keys giữa partitions và phá ordering nếu chuyển đổi không có cutover plan. Dùng consistent hashing hoặc versioned routing/migration strategy theo business constraints.
+**When scaling partitions from P to P'**, `hash(key) mod P` remaps keys and can break ordering without a cutover plan. Use consistent hashing or versioned routing/migration matching business constraints.
 
-### 10.3. Tính số partitions từ benchmark, không từ số CPU
+### 10.3. Size Partition Count from Benchmarks, Not CPU Count
 
-Giả sử đo trong điều kiện gần production: một quorum queue hot đạt **1.000 messages/s** ổn định với target p95 và replication factor 3. Muốn đạt tổng 10.000 msg/s và giữ headroom 30%:
+Suppose production-like testing shows one hot quorum queue sustains **1,000 messages/s** within target p95 at replication factor 3. To serve 10,000 msg/s total with 30% headroom:
 
 \[
 P_{\mathrm{planned}}\geq
-\left\lceil \frac{10.000}{1.000\times 0,7}\right\rceil
+\left\lceil \frac{10,000}{1,000\times 0.7}\right\rceil
 =15
 \]
 
-Đây là **ước lượng partitions ban đầu**, không phải cam kết 15 queues sẽ đạt 10.000/s. Các partitions có thể cùng chung disk/network, cùng follower nodes, cùng DB bottleneck hoặc traffic skew. Phải benchmark toàn cluster, kiểm tra p95 và N-1 behavior.
+This is an **initial partition estimate**, not a guarantee that 15 queues hit 10,000/s. Partitions may share disks/networks, follower nodes, DB bottlenecks, or skewed keys. Benchmark the whole cluster, checking p95 and N-1 behavior.
 
-### 10.4. Một hot key vẫn có thể hot sau sharding
+### 10.4. A Hot Key Stays Hot Even After Sharding
 
-Nếu 60% events đều dùng `tenantId=VIP`, hash theo `tenantId` vẫn đưa 60% vào **một partition**. Cần:
+If 60% of events carry `tenantId=VIP`, hashing by `tenantId` dumps 60% into **one partition**. You should:
 
-- Kiểm tra phân phối keys và top-K hot keys (giữ privacy, không log raw tenant IDs).
-- Chọn partition key phù hợp, có thể `orderId` thay `tenantId` nếu ordering business cho phép.
-- Dùng dedicated queue/stream cho một nhóm rất nóng với owner riêng.
-- Cân nhắc giới hạn tải/rate limit và fairness, không để một tenant chiếm toàn bộ worker pool.
-- Không làm sai phân vùng dữ liệu giữa tenants hoặc làm lộ payload qua routing key.
+- Inspect key distributions and top-K hot keys (preserving privacy—never log raw tenant IDs).
+- Pick a finer partition key—e.g., `orderId` instead of `tenantId`—when business ordering permits.
+- Isolate ultra-hot tenants onto dedicated queues/streams with explicit owners.
+- Apply rate limiting/fairness so one tenant cannot starve shared worker pools.
+- Never leak tenant data in routing keys or violate tenant isolation boundaries.
 
-## 11. Thiết kế benchmark có khả năng so sánh
+## 11. Designing Comparable Benchmarks
 
-### 11.1. Ba câu hỏi khác nhau
+### 11.1. Three Distinct Questions
 
-1. **Producer ceiling:** Broker xác nhận tối đa bao nhiêu publishes/s khi destination queues có persistence/replication tương ứng?
-2. **Consumer ceiling:** Listeners thực hiện và ack tối đa bao nhiêu messages/s trong khi DB/HTTP dependencies đáp ứng SLO?
-3. **End-to-end sustainable throughput:** Với input và output đồng thời, backlog không tăng lâu dài, p95/p99 và error rates đạt mục tiêu bao nhiêu?
+1. **Producer ceiling:** how many publishes/s can the broker confirm given target persistence/replication?
+2. **Consumer ceiling:** how many messages/s can listeners process and ack while DB/HTTP dependencies meet SLOs?
+3. **End-to-end sustainable throughput:** with ingress and egress running together, at what rate does backlog stay flat with p95/p99 and errors within target?
 
-Nếu chỉ đo producer mà không có consumers, benchmark nhanh sẽ tăng backlog/disk usage. Nếu chỉ đo consumer khi queue đã có sẵn backlog, không phản ánh toàn bộ replication/publisher confirm overhead. Cần cả ba góc nhìn.
+Measuring producers alone inflates backlogs/disk; measuring consumers alone on a pre-filled queue omits live replication and confirm overhead. Evaluate all three perspectives.
 
-### 11.2. Giữ điều kiện tương đương
+### 11.2. Keeping Conditions Equivalent
 
-| Biến | Giữ cố định khi A/B test | Vì sao |
+| Variable | Hold Fixed During A/B Tests | Why |
 | --- | --- | --- |
-| RabbitMQ/Erlang version | Chính xác release | Raft/queue semantics thay đổi giữa releases |
-| Queue type | Classic vs quorum vs stream tách riêng | Durability và replica cost khác |
-| Replication factor | 1/3/5 theo kế hoạch | Thay đổi disk/network, fault tolerance |
-| Message size distribution | Average và p95/p99, không chỉ số bytes cố định | Payload lớn tác động throughput |
-| Durable/persistent + confirms | Giữ giống production | Không benchmark fire-and-forget rồi suy cho confirmed |
-| Listener ack/prefetch | Theo production và biến một lần | In-flight/latency/backpressure |
-| Consumer workload | DB/HTTP thực tế hoặc stub có profile gần thực tế | Có thể DB mới là bottleneck |
-| Client entry distribution | LB vs direct hosts, same TLS config | Network hop/locality |
-| Number of queues/partitions | Có nhóm kiểm thử P=1/3/9/15 | Tìm lợi ích/diminishing returns |
-| Leader/member locations | Ghi lại chính xác trước test | Tránh so hai placements khác |
-| Resource limits | CPU, memory, disk, NIC, network latency | Xác định chỗ nghẽn |
-| Duration/warm-up | Đủ lâu để ổn định, compaction/retention | Tránh burst/OS cache artifacts |
+| RabbitMQ/Erlang version | Exact release | Raft/queue semantics vary across releases |
+| Queue type | Isolate classic vs. quorum vs. stream | Durability and replica costs differ |
+| Replication factor | Planned 1/3/5 | Changes disk/network and fault tolerance |
+| Message size distribution | Mean and p95/p99, not just one fixed byte size | Large payloads alter throughput |
+| Durable/persistent + confirms | Match production | Never extrapolate fire-and-forget to confirmed traffic |
+| Listener ack/prefetch | Match production; vary one at a time | Affects in-flight/latency/backpressure |
+| Consumer workload | Real DB/HTTP or realistic profile stubs | DB may be the real bottleneck |
+| Client entry distribution | LB vs. direct hosts, same TLS config | Network hops/locality |
+| Queue/partition count | Test sweep P=1/3/9/15 | Spot scaling gains and diminishing returns |
+| Leader/member locations | Record explicitly before each run | Avoid comparing differing placements |
+| Resource limits | CPU, memory, disk, NIC, network latency | Pinpoints true saturation |
+| Duration/warm-up | Long enough for steady state, compaction/retention | Avoids burst/OS cache artifacts |
 
-### 11.3. Mẫu kịch bản benchmark
+### 11.3. Sample Benchmark Matrix
 
-| Kịch bản | Queue distribution | Điều đo |
+| Scenario | Queue Distribution | What to Measure |
 | --- | --- | --- |
-| B01 | 1 quorum queue, 3 members | Baseline một leader |
-| B02 | 30 quorum queues, balanced leaders | Aggregate throughput/headroom |
-| B03 | 30 quorum queues, tất cả leaders gần node A | Tác động leader skew |
-| B04 | B02 + mỗi producer nối leader node | Network locality vs failover strategy |
-| B05 | B02 + LB round-robin | Cross-node hops/network |
-| B06 | B02 + message size tăng ×4 | I/O/network sensitivity |
-| B07 | B02 + group size 5 | Replication overhead và N-1/N-2 benefit |
-| B08 | B02 + node A offline | Failover/N-1 capacity |
+| B01 | 1 quorum queue, 3 members | Single-leader baseline |
+| B02 | 30 quorum queues, balanced leaders | Aggregate throughput and headroom |
+| B03 | 30 quorum queues, all leaders on Node A | Impact of leader skew |
+| B04 | B02 + each producer connects to leader node | Network locality vs. failover strategy |
+| B05 | B02 + round-robin LB | Cross-node hop overhead |
+| B06 | B02 + 4× message size | I/O and network sensitivity |
+| B07 | B02 + group size 5 | Replication overhead vs. N-1/N-2 benefit |
+| B08 | B02 + Node A offline | Failover / N-1 capacity |
 | B09 | B02 + follower catch-up | Network/disk repair load |
-| B10 | B02 + DB latency tăng | Consumer bottleneck và Unacked |
+| B10 | B02 + elevated DB latency | Consumer bottleneck and Unacked |
 | B11 | B02 + retry storm | Retry/DLX/requeue amplification |
-| B12 | 1 stream vs super stream P=6 | Stream partition scaling/data locality |
-| B13 | B02 + placement thay đổi nhưng leader counts bằng nhau | Hotness skew |
-| B14 | B02 + CMR/grow/add_member đang diễn ra | Membership reconfiguration overhead |
+| B12 | 1 stream vs. super stream P=6 | Stream partition scaling/data locality |
+| B13 | B02 + changed placement at equal leader counts | Hotness skew |
+| B14 | B02 + active CMR/`grow`/`add_member` | Membership reconfiguration overhead |
 
-**Chỉ chạy fault injection trong cluster test**. Không thử mất disk hoặc partition mạng trong production để tìm “con số đẹp”.
+**Run fault injections strictly in test clusters.** Never pull disks or partition networks in production just for benchmark charts.
 
-### 11.4. Các chỉ số cần ghi thành test artifacts
+### 11.4. Test Artifacts to Record
 
 ```text
 Run ID: B02-2026-11-28
-RabbitMQ version: 4.x (ghi đúng patch)
+RabbitMQ version: 4.x (record exact patch)
 Cluster: 3 nodes / hardware / zones
 Queue type: quorum; members=3
 Queues: 30; leaders A=10 B=10 C=10
@@ -821,33 +821,33 @@ Peak disk and RAM: ...
 SLO pass/fail: ...
 ```
 
-Không dùng mẫu số đo ở đây như kết quả đã chạy. Các giá trị `...` phải được điền từ benchmark thật.
+Never treat template values here as completed runs. Populate every `...` strictly from real measurements.
 
-### 11.5. Chứng minh bottleneck trước khi tối ưu
+### 11.5. Prove the Bottleneck Before Optimizing
 
-- Nếu CPU leader node cao nhưng followers/disk/net còn headroom: thử rebalance một nhóm hot leaders hoặc partitioning.
-- Nếu followers bị disk latency: di chuyển/thêm leader không tự chữa storage; nâng IOPS hoặc review backlog/retention và replica placement.
-- Nếu end-to-end latency cao nhưng RabbitMQ queue processing khỏe: DB/network consumers có thể là bottleneck.
-- Nếu connection count quá lớn nhưng queues ít: phân bố entry connections và cấu hình channels/heartbeat/TLS.
-- Nếu publisher confirm latency tăng nhưng queue count cân: xem quorum members, fsync/storage latency, replication catch-up và network.
-- Nếu queue depth tăng với retry/redelivery cao: xử lý lỗi nghiệp vụ và retry/DLX trước khi scale nodes.
+- High leader-node CPU while followers/disk/network have headroom → rebalance hot leaders or shard.
+- High disk latency on followers → moving/adding leaders won't fix storage; raise IOPS or review backlog/retention and replica placement.
+- High end-to-end latency while RabbitMQ queues stay healthy → consumer DB/network is likely the bottleneck.
+- Huge connection counts with few queues → balance client ingress and tune channels/heartbeats/TLS.
+- High confirm latency despite balanced queue counts → inspect quorum members, fsync/storage latency, catch-up replication, and network.
+- Growing queue depth with high retries/redeliveries → fix business errors and retry/DLX policies before adding nodes.
 
-## 12. Runbook: phân bố lại leaders và members an toàn
+## 12. Runbook: Safely Rebalancing Leaders and Members
 
-### 12.1. Decision tree trước khi chạy lệnh
+### 12.1. Decision Tree Before Running Commands
 
 ```mermaid
 flowchart TD
-    START["Một node CPU/disk/network cao"] --> P{"Điều gì bất cân bằng?"}
-    P -- "Connections/channels" --> C["Điều chỉnh LB/client endpoints và connection pools"]
-    P -- "Leader count / hot leaders" --> L{"Target nodes đang có queue members?"}
-    L -- Có --> RB["Canary rebalance leader subset"]
-    L -- Không --> MEM["Đánh giá grow/add_member/placement và quorum"]
+    START["One node CPU/disk/network high"] --> P{"What is imbalanced?"}
+    P -- "Connections/channels" --> C["Adjust LB/client endpoints and connection pools"]
+    P -- "Leader count / hot leaders" --> L{"Do target nodes hold queue members?"}
+    L -- Yes --> RB["Canary rebalance leader subset"]
+    L -- No --> MEM["Evaluate grow/add_member/placement and quorum"]
     P -- "Follower disk/replica skew" --> MEM
-    P -- "Một hot queue duy nhất" --> PART["Thiết kế partitioning/super stream và ordering"]
-    P -- "Consumer DB/HTTP nghẽn" --> APP["Tối ưu dependency/prefetch/concurrency"]
-    P -- "Disk/network hết headroom" --> RES["Tăng storage/network capacity, review retention"]
-    RB --> V["Đo SLA + quorum + confirms + redelivery"]
+    P -- "Single hot queue" --> PART["Design partitioning/super stream and ordering"]
+    P -- "Consumer DB/HTTP bottleneck" --> APP["Optimize dependencies/prefetch/concurrency"]
+    P -- "Disk/network out of headroom" --> RES["Scale storage/network capacity, review retention"]
+    RB --> V["Measure SLA + quorum + confirms + redeliveries"]
     MEM --> V
     PART --> V
     APP --> V
@@ -855,76 +855,76 @@ flowchart TD
     C --> V
 ```
 
-Tránh dùng mỗi thao tác `rebalance all` làm câu trả lời chung cho mọi triệu chứng.
+Never treat `rebalance all` as a blanket fix for every symptom.
 
 ### 12.2. Gate 0 — Preflight
 
-1. Ghi lại cluster/node versions, expected nodes, vhosts, queue types và leaders.
-2. Kiểm tra `rabbitmq-diagnostics cluster_status`, network health, disk/memory alarms.
-3. Với từng quorum queue/stream trong scope, kiểm tra **majority online** và followers đã catch up đủ.
-4. Kiểm tra `rabbitmq-diagnostics check_if_node_is_quorum_critical` trước các thao tác có thể dừng node.
-5. Lấy baseline CPU, IOPS, network bytes/s, queue leader counts, member counts, confirms p95, Ready/Unacked và application SLO.
-6. Xác nhận **không có một maintenance/upgrading/rebalance khác** đồng thời.
-7. Xác định canary vhost/queue pattern và kế hoạch dừng thay đổi nếu xuất hiện nack/timeout/quorum loss.
-8. Bảo đảm producers có confirms, mandatory returns khi cần; consumers có ack/idempotency; không chạy benchmark có thể làm đầy disk production.
-9. Ghi rõ ai được quyền thay membership/policy và có thông báo thay đổi.
-10. Không thay queue type `classic↔quorum↔stream` trực tiếp như cách cân tải; việc migration type là một dự án riêng.
+1. Record cluster/node versions, expected nodes, vhosts, queue types, and leaders.
+2. Check `rabbitmq-diagnostics cluster_status`, network health, and disk/memory alarms.
+3. For every quorum queue/stream in scope, verify **online majority** and synced followers.
+4. Run `rabbitmq-diagnostics check_if_node_is_quorum_critical` before any node-stopping operations.
+5. Baseline CPU, IOPS, network bytes/s, leader counts, member counts, confirm p95, Ready/Unacked, and app SLOs.
+6. Confirm **no concurrent maintenance, upgrades, or rebalances** are running.
+7. Define a canary vhost/queue pattern and abort criteria on NACKs/timeouts/quorum loss.
+8. Ensure producers track confirms/mandatory returns and consumers use ACKs/idempotency; never run disk-filling benchmarks in production.
+9. Verify change authorization and stakeholder notifications.
+10. Never convert `classic↔quorum↔stream` in place as a load-balancing trick; queue-type migration is a separate project.
 
-### 12.3. Gate 1 — Cân leader của một subset
+### 12.3. Gate 1 — Rebalance a Subset of Leaders
 
 ```bash
-# MẪU CHANGE, chỉ dùng khi đã đủ điều kiện:
+# SAMPLE CHANGE—run only once preflight gates pass:
 rabbitmq-queues rebalance quorum \
   --vhost-pattern '^/shop$' \
   --queue-pattern '^shop\.orders\.'
 
-# Sau thay đổi: read-only status theo queue.
+# Afterward: read-only per-queue verification.
 rabbitmq-queues quorum_status -p /shop shop.orders.critical
 rabbitmq-diagnostics cluster_status
 ```
 
-Theo dõi:
+Monitor:
 
-- Leader ở node nào trước/sau, số hot leaders theo node.
-- Temporary elections/unavailability, consumer redeliveries và publisher confirm timeouts.
-- Không có unexpected nack/return, queue Ready/Unacked không tăng bất thường.
-- CPU/disk/network p95 có thay đổi với **cùng workload profile** không.
-- SLO được giữ và node chưa có disk/memory alarm.
+- Leader locations before/after, and hot leaders per node.
+- Brief elections/unavailability, consumer redeliveries, and confirm timeouts.
+- Zero unexpected NACKs/returns or abnormal Ready/Unacked growth.
+- Whether CPU/disk/network p95 shift under the **same workload profile**.
+- SLO compliance and zero disk/memory alarms.
 
-Nếu leader skew được cải thiện mà CPU không giảm, xem follower pressure hoặc single hot queue.
+If leader counts balance without CPU dropping, inspect follower pressure or a single hot queue.
 
-### 12.4. Gate 2 — Thay replica members khi thật sự cần
+### 12.4. Gate 2 — Replacing Replica Members When Truly Needed
 
-Một runbook decommission node A trong cluster có queue Q gồm A/B/C và node D mới:
+Runbook to decommission Node A on Queue Q (`A/B/C`) onto replacement Node D:
 
-1. Đảm bảo Q có `3/3` healthy trước khi thay đổi.
-2. **Thêm** D bằng `rabbitmq-queues add_member` theo hướng dẫn đúng release.
-3. Chờ D đồng bộ log/replica status phù hợp; tránh gỡ A ngay khi D còn sync.
-4. Khi group size 4, majority=3; giữ đủ members online trong bước thay đổi.
-5. **Gỡ** A bằng `rabbitmq-queues delete_member` theo kế hoạch.
-6. Xác minh Q trở về nhóm B/C/D với majority `2/3`, leader healthy, confirms hoạt động.
-7. Lặp lại cho các queues cần chuyển, không lặp mù quáng mọi queue trong cluster.
-8. Chỉ decommission node A khi không còn state/replica/stream quan trọng chưa xử lý.
+1. Verify Q is `3/3` healthy beforehand.
+2. **Add** D via `rabbitmq-queues add_member` per release documentation.
+3. Wait for D to sync logs/replica state; never delete A while D is still catching up.
+4. At group size 4, majority=3; keep enough members online throughout.
+5. **Remove** A via `rabbitmq-queues delete_member` per plan.
+6. Verify Q returns to `B/C/D` with `2/3` majority, healthy leader, and flowing confirms.
+7. Repeat selectively for affected queues rather than blindly iterating the entire cluster.
+8. Decommission Node A only once no critical state/replicas/streams remain.
 
-**Trình tự cụ thể có thể cần thay đổi theo API, release, tính khả dụng và failure state.** Membership changes là state changes của quorum group nên **phải còn majority**; nếu queue đã thiếu quorum, không kỳ vọng `add_member` đơn giản có thể chữa mà không cần phục hồi các members cũ.
+**Exact steps vary by API, release, availability, and failure state.** Membership changes require Raft consensus so **majority must be online**; if a queue has already lost quorum, do not expect `add_member` alone to fix it without recovering prior members.
 
-### 12.5. Gate 3 — Quan sát sau thay đổi
+### 12.5. Gate 3 — Post-Change Verification
 
-| Gate | Nếu fail thì làm gì |
+| Gate | Action on Failure |
 | --- | --- |
-| Leader mới có thể phục vụ | Dừng thay đổi, xem queue status/election/logs |
-| Majority members còn online | Phục hồi replica/network trước khi thao tác tiếp |
-| Publisher confirm latency không vượt error budget | Throttle traffic/change, xem Raft/disk/network |
-| Consumer redelivery/DB side effects có kiểm soát | Kiểm tra ack/retry/idempotency |
-| Storage free > watermark/headroom | Dừng replica growth, mở rộng disk/review retention |
-| CPU/run queue/network p95 cải thiện hoặc ổn định | Nếu không, xem hot queue/follower bottleneck |
-| Application event SLA không giảm | Rollback kế hoạch bằng runbook, không “rebalance tiếp thử vận may” |
+| New leader actively serving | Halt changes; check queue status, elections, logs |
+| Majority of members online | Restore replicas/network before proceeding |
+| Confirm latency within error budget | Throttle load/changes; inspect Raft, disk, network |
+| Consumer redeliveries/DB side effects controlled | Inspect ACKs, retries, idempotency |
+| Storage free > watermark/headroom | Stop replica growth; expand disks/review retention |
+| CPU/run queue/network p95 improved or steady | Investigate hot queues or follower bottlenecks |
+| App event SLA unaffected | Execute rollback plan; never "rebalance again hoping for luck" |
 
-Lúc cần rollback leader rebalance, không nhất thiết có nút khôi phục vị trí leader ban đầu chính xác: Raft election có yếu tố ngẫu nhiên. Mục tiêu rollback là **khôi phục SLO và quorums**, không ép leader về một node định trước bằng thao tác rủi ro.
+To roll back a leader rebalance, there is no guaranteed "restore exact prior leader" button because Raft elections have randomness. Rollback aims to **restore SLOs and quorums**, not force a leader onto a specific node via risky commands.
 
-## 13. Phối hợp Spring AMQP: concurrency, prefetch và routing
+## 13. Coordinating Spring AMQP: Concurrency, Prefetch, and Routing
 
-### 13.1. Container concurrency không thay queue membership
+### 13.1. Container Concurrency Does Not Alter Queue Membership
 
 ```java
 import org.springframework.amqp.rabbit.config.SimpleRabbitListenerContainerFactory;
@@ -951,19 +951,19 @@ public class OrderListenerTuning {
 }
 ```
 
-`concurrentConsumers` tăng số consumer subscriptions/worker threads của Simple container; `prefetchCount` giới hạn deliveries chưa ack theo consumer/channel semantics của RabbitMQ. Nó **không tạo thêm queue replicas** và không biến một queue leader thành nhiều leaders.
+`concurrentConsumers` increases Simple container consumer subscriptions/worker threads; `prefetchCount` caps unacked deliveries per RabbitMQ consumer/channel semantics. Neither **creates extra queue replicas** nor splits one queue leader into multiple leaders.
 
-**Chọn prefetch cẩn trọng:**
+**Choose prefetch carefully:**
 
-- Prefetch quá thấp có thể khiến consumer throughput bị giới hạn bởi round-trip latency.
-- Prefetch quá cao làm nhiều messages ở trạng thái Unacked, tốn RAM và gây redelivery lớn khi consumer chết.
-- RabbitMQ quorum queues có cơ chế cap prefetch để bảo vệ queue log; không cố chỉnh vô hạn.
-- Với Spring `AcknowledgeMode.AUTO`, container ack sau listener invocation thành công theo config; không nhầm với broker `autoAck=true`.
-- DB connection pool, CPU và downstream HTTP concurrency thường là bottleneck thực sự; scale consumers phải tôn trọng các limits này.
+- Too low bottlenecks consumer throughput on network RTT.
+- Too high piles up Unacked messages, eats RAM, and triggers massive redeliveries on consumer crashes.
+- RabbitMQ quorum queues enforce prefetch caps to protect Raft logs—never try to set it unboundedly high.
+- With Spring `AcknowledgeMode.AUTO`, the container ACKs after listener completion per config; never confuse it with broker `autoAck=true`.
+- DB connection pools, CPU, and downstream HTTP concurrency are often the real limits; size consumers within them.
 
-### 13.2. Một listener xử lý nhiều shard queues
+### 13.2. One Listener Reading Multiple Shard Queues
 
-Ví dụ với ba shards đã provision:
+Example with three pre-provisioned shards:
 
 ```java
 import org.springframework.amqp.rabbit.annotation.RabbitListener;
@@ -989,13 +989,13 @@ public class ShardedOrderConsumer {
 }
 ```
 
-`OrderProcessor` là dependency nghiệp vụ do dự án cung cấp. Ví dụ chỉ minh họa subscribe nhiều queues; nó **không bảo đảm một thread/queue** hay ordering across queues. Nếu cần ordering tuyệt đối theo một key, thiết kế routing và concurrency/consumer behavior phù hợp.
+`OrderProcessor` is a project-supplied business dependency. This merely demonstrates subscribing to multiple queues; it **guarantees neither one thread per queue** nor global ordering across queues. If per-key ordering is mandatory, design routing and consumer concurrency accordingly.
 
-Một listener xử lý đồng thời từ nhiều queues có thể tạo fairness issue; cân nhắc tách listener/container per workload, gán concurrency và isolation riêng cho hot/cold shards.
+One listener spanning multiple queues can introduce fairness imbalances; consider separate listeners/containers per workload to isolate hot and cold shards.
 
-### 13.3. Publisher phải route shard nhất quán
+### 13.3. Publishers Must Route Shards Consistently
 
-Ví dụ pseudo-routing để minh họa, **không nên dùng trực tiếp với thay đổi số shard mà không có migration plan**:
+Illustrative pseudo-routing—**never change `shardCount` in production without a migration plan**:
 
 ```java
 int partition = Math.floorMod(orderId.hashCode(), shardCount);
@@ -1008,283 +1008,279 @@ rabbitTemplate.convertAndSend(
 );
 ```
 
-Yêu cầu:
+Requirements:
 
-- Exchange `shop.orders.shards` có bindings đúng tới các queues.
-- Mỗi event ID được giữ nguyên qua retries, có publisher confirms/returns.
-- Hai events của cùng `orderId` phải dùng cùng partition key nếu cần ordering per order.
-- Tăng `shardCount` thay đổi hash mapping; triển khai cutover/versioned routing có kiểm soát.
-- Không copy `orderId` vào Prometheus label hoặc log PII nếu không được phép.
+- Exchange `shop.orders.shards` binds properly to every shard queue.
+- Every event ID stays immutable across retries, backed by publisher confirms/returns.
+- Events sharing an `orderId` use identical partition keys whenever per-order ordering is required.
+- Raising `shardCount` alters hash mappings; execute versioned routing/cutovers cleanly.
+- Never put `orderId` into Prometheus labels or log unauthorized PII.
 
-### 13.4. Retry và DLQ ảnh hưởng capacity
+### 13.4. Retries and DLQs Impact Capacity
 
-Một poison message bị requeue nóng 100 lần có thể tạo 100 listener invocations cho một business event duy nhất. Retry/delay/DLX còn có thể tăng số queues/replicas và disk occupancy. Khi benchmark:
+A poison message hot-requeued 100 times triggers 100 listener calls for one event. Retries/delays/DLXs also add queues, replicas, and disk usage. In benchmarks:
 
-- Đo **unique event IDs committed/s**, không chỉ deliveries/s.
-- Theo dõi retry, redelivery và DLQ ingress/age.
-- Dự trù disk của DLQ và delay queue, cả replica footprint nếu chúng là quorum.
-- Đừng tăng concurrency để đốt CPU trong vòng lặp retry không backoff.
-- Sau failover/rebalance, ack thất lạc có thể dẫn tới redelivery; idempotency là bắt buộc với side effects quan trọng.
+- Measure **unique event IDs committed/s**, not raw deliveries/s.
+- Track retry, redelivery, and DLQ ingress/age.
+- Budget disk for DLQs and delay queues, including replica footprints if quorum-backed.
+- Never scale concurrency just to burn CPU in unbacked retry loops.
+- Post-failover/rebalance, lost ACKs trigger redeliveries; idempotency is mandatory for critical side effects.
 
-## 14. Bài thực hành có thể tái lập
+## 14. Reproducible Lab Exercises
 
-### 14.1. Chuẩn bị
+### 14.1. Setup
 
-Dùng **cluster test hoàn toàn tách production**:
+Use a **test cluster completely isolated from production**:
 
-- Ba nodes A/B/C có persistent disks, các cổng liên node hoạt động.
-- Vhost `/shop`, test user với quyền provisioning và runtime accounts tách riêng.
-- 30 quorum queues `lab.orders.p00`...`lab.orders.p29`, group size ba nếu có đủ nodes.
-- Exchange `lab.orders.shards` với bindings tới các shard queues.
-- Publisher Java/Spring có confirms/returns, consumer ack sau database commit (hoặc một fake business service có timing/IDs được kiểm soát).
-- Prometheus hoặc metric export cho CPU, disk, network, queue process reductions, Ready/Unacked, publisher confirms và business throughput.
-- Event IDs duy nhất; không dùng payload PII. Test không xóa queue đang có dữ liệu thật.
+- Three nodes A/B/C with persistent disks and healthy inter-node ports.
+- Vhost `/shop`, separating provisioning and runtime test accounts.
+- 30 quorum queues `lab.orders.p00`...`lab.orders.p29`, group size 3 where nodes permit.
+- Exchange `lab.orders.shards` bound to the shard queues.
+- Java/Spring publisher with confirms/returns; consumer ACKs post-DB commit (or a controlled synthetic service with deterministic timing/IDs).
+- Prometheus/metric exports for CPU, disk, network, queue process reductions, Ready/Unacked, confirms, and business throughput.
+- Unique event IDs; zero PII payloads; never delete queues carrying live business data.
 
-### 14.2. Lab A — `client-local` tạo leader skew
+### 14.2. Lab A — `client-local` Causes Leader Skew
 
-1. Ghi baseline `cluster_status` và per-node resource usage.
-2. Trong test, dùng một provisioning connection cố định vào node A.
-3. Đặt `queue_leader_locator=client-local` trong môi trường lab.
-4. Khai báo 30 queues mới; không redeclare queues có tên cũ/type khác.
-5. Đọc per-node `list_queues --local` và `quorum_status`.
-6. Publish/consume với cùng input rate và đo CPU/confirm latency theo node.
-7. Chụp bằng chứng skew, không chỉ nhìn số client connections.
-8. Ghi giải thích: queue declaration affinity dẫn đến initial leader concentration, dù followers ở các nodes khác.
+1. Record baseline `cluster_status` and per-node resource usage.
+2. Connect a provisioning client exclusively to Node A.
+3. Set `queue_leader_locator=client-local` in the lab.
+4. Declare 30 new queues without redeclaring old names/types.
+5. Inspect per-node `list_queues --local` and `quorum_status`.
+6. Publish/consume at fixed input rate; measure per-node CPU and confirm latency.
+7. Capture skew evidence rather than looking only at connection counts.
+8. Document why declaration affinity concentrates initial leaders while followers sit across peers.
 
-**Đạt:** Phân biệt leader skew và connection distribution.
+**Pass:** distinguish leader skew from connection distribution.
 
-### 14.3. Lab B — Chọn `balanced` khi khai báo mới
+### 14.3. Lab B — Choosing `balanced` for New Declarations
 
-1. Dùng **bộ queue names mới** cho test B.
-2. Cấu hình `queue_leader_locator=balanced` qua config/policy đúng scope.
-3. Khai báo bằng connection chỉ tới node A như lab A.
-4. Đọc per-node leader counts và so sánh với lab A.
-5. Kiểm tra thực tế leader election có thể không tuyệt đối khớp heuristic.
-6. Đo CPU/disk/network/latency và phân tích xem chênh lệch meaningful không.
+1. Use **fresh queue names** for Test B.
+2. Configure `queue_leader_locator=balanced` via scoped config/policy.
+3. Declare through a single connection to Node A just as in Lab A.
+4. Inspect per-node leader counts and compare against Lab A.
+5. Note that Raft elections may deviate slightly from the initial heuristic.
+6. Measure CPU/disk/network/latency and assess whether gains are meaningful.
 
-**Đạt:** Hiểu rằng `balanced` giúp placement ban đầu, không phải runtime CPU optimizer.
+**Pass:** recognize `balanced` guides initial placement rather than runtime CPU balancing.
 
-### 14.4. Lab C — Rebalance leaders của existing quorum queues
+### 14.4. Lab C — Rebalancing Leaders of Existing Quorum Queues
 
-1. Chọn một nhóm queues test đã healthy `3/3`.
-2. Ghi leader counts và detailed queue traffic.
-3. Chạy `rabbitmq-queues rebalance quorum --queue-pattern ...` giới hạn scope.
-4. Kiểm tra leader distribution thay đổi nhưng `quorum_status` vẫn hiển thị **cùng member sets**.
-5. Đo publisher confirms, redeliveries, listener continuity.
-6. Đối soát mọi event IDs đã confirmed và side effects.
+1. Pick a set of `3/3` healthy test queues.
+2. Record leader counts and detailed per-queue traffic.
+3. Run `rabbitmq-queues rebalance quorum --queue-pattern ...` scoped narrowly.
+4. Verify leader distribution shifted while `quorum_status` shows **the exact same member sets**.
+5. Measure publisher confirms, redeliveries, and listener continuity.
+6. Reconcile every confirmed event ID and side effect.
 
-**Đạt:** Rebalance leaders không tạo/bổ sung queue member.
+**Pass:** leader rebalancing never creates or adds queue members.
 
-### 14.5. Lab D — Thêm node nhưng queue replicas chưa tự chuyển
+### 14.5. Lab D — Adding a Node Does Not Auto-Move Queue Replicas
 
-1. Thêm node D vào cluster test theo runbook của môi trường.
-2. Đọc `cluster_status` thấy D là member metadata.
-3. Đọc `quorum_status` của vài queues cũ, xác nhận D **không tự thành member** nếu không có CMR/reconciliation configured.
-4. Thử `add_member` hoặc `grow` trên một queue lab với majority healthy.
-5. Theo dõi replica catch-up và disk/network tăng.
-6. Đọc `quorum_status` để xác minh D đã có member đúng queue.
-7. Cân nhắc xóa bớt member theo quy trình nếu mục tiêu giữ 3 replicas, không để thành 4 vô thời hạn không có lý do.
+1. Join Node D to the test cluster per environment runbook.
+2. Verify `cluster_status` lists D in cluster metadata.
+3. Inspect `quorum_status` on older queues, confirming D **did not automatically become a member** unless CMR is enabled.
+4. Run `add_member` or `grow` on one lab queue with healthy majority.
+5. Observe replica catch-up and temporary disk/network rise.
+6. Re-run `quorum_status` to verify D joined that queue.
+7. Optionally shrink back to 3 replicas per runbook rather than leaving 4 members unintentionally.
 
-**Đạt:** Phân biệt cluster membership và queue replication membership.
+**Pass:** distinguish cluster membership from queue replication membership.
 
-### 14.6. Lab E — Hot queue và sharding
+### 14.6. Lab E — Hot Queue and Sharding
 
-1. Chạy load vào một queue, ghi sustainable throughput và p95 confirm.
-2. Chia cùng tổng input thành 3/9 shards bằng partition key ổn định.
-3. Phân bố queues/leaders theo nodes và giữ replica factor như baseline.
-4. Đo per-node CPU/disk/net, total business completed/s, p95 event age.
-5. Giả lập một hot key chiếm 60% traffic; quan sát partition skew dù shard count tăng.
-6. Thử workload isolation hoặc partition key khác trong test và ghi trade-off ordering.
+1. Load a single queue; record sustainable throughput and p95 confirms.
+2. Split the same total load across 3/9 shards using a stable partition key.
+3. Spread queue leaders across nodes while keeping replica factor fixed.
+4. Measure per-node CPU/disk/network, total business completions/s, and p95 event age.
+5. Inject one hot key carrying 60% of traffic; observe partition skew despite more shards.
+6. Test dedicated queue isolation or a finer partition key and document ordering trade-offs.
 
-**Đạt:** Biết khi nào leader rebalance không đủ và cần chia workload.
+**Pass:** know when leader rebalancing is insufficient and workload partitioning is required.
 
-### 14.7. Lab F — N-1 node failover và follower catch-up
+### 14.7. Lab F — N-1 Node Failover and Follower Catch-Up
 
-1. Kiểm tra metadata/queue quorums healthy.
-2. Lưu event IDs đã được confirmed và DB commitments.
-3. Dừng một node giữ leader của vài quorum queues trong lab; còn đa số members.
-4. Quan sát leader election, publisher confirm latency và client reconnect.
-5. Kiểm tra remaining nodes có đủ CPU/disk/network headroom không.
-6. Khởi động node cũ, quan sát follower catch-up và network/disk load tăng.
-7. Đối soát event IDs, duplicates bị skip và không double-apply.
-8. Không tiếp tục dừng node thứ hai khi followers chưa catch-up.
+1. Verify metadata and queue quorums are healthy.
+2. Record confirmed event IDs and DB commits.
+3. Stop one node hosting leaders of several lab quorum queues while keeping majority.
+4. Observe leader election, confirm latency, and client reconnects.
+5. Verify surviving nodes retain enough CPU/disk/network headroom.
+6. Restart the stopped node; observe follower catch-up and network/disk spike.
+7. Reconcile event IDs, skipped duplicates, and zero double-applies.
+8. Never stop a second node before followers finish catching up.
 
-**Đạt:** Capacity planning phải tính cả failover và recovery overhead.
+**Pass:** capacity plans explicitly cover failover and recovery overhead.
 
-### 14.8. Lab G — Stream data locality
+### 14.8. Lab G — Stream Data Locality
 
-1. Tạo một stream/super stream test với replica sets đúng.
-2. Đọc `rabbitmq-streams stream_status`/stream metadata.
-3. Dùng Stream Protocol client kết nối leader node để publish; đo throughput/latency.
-4. Dùng một client qua entrypoint không hosting stream leader; quan sát extra hop/behavior.
-5. Cho stream readers ưu tiên follower replica khi thư viện và hạ tầng hỗ trợ.
-6. Nếu có LB, kiểm tra advertised hosts, topology discovery và client address resolver.
-7. Ghi rõ **stream consumers nên kết nối node có stream member**; không nhầm với AMQP 0-9-1 queue behavior.
+1. Provision a test stream/super stream with verified replica sets.
+2. Inspect `rabbitmq-streams stream_status` / stream metadata.
+3. Connect a Stream Protocol publisher directly to the leader node; measure throughput/latency.
+4. Route a client through a non-leader entry node; observe extra hops/behavior.
+5. Configure stream readers to prefer follower replicas where client/infra support it.
+6. If behind an LB, inspect advertised hosts, topology discovery, and client address resolvers.
+7. Note that **stream consumers must reach nodes hosting stream members**, unlike AMQP 0-9-1 cross-node routing.
 
-**Đạt:** Biết stream topology locality ảnh hưởng performance và availability.
+**Pass:** understand how stream topology locality affects performance and availability.
 
-## 15. Ma trận kiểm thử phân bố và hiệu năng
+## 15. Distribution and Performance Test Matrix
 
-| ID | Tình huống | Kỳ vọng / dữ liệu cần chứng minh |
+| ID | Scenario | Expected Outcome / Evidence Needed |
 | --- | --- | --- |
-| P01 | 3 nodes, 300 connections/node nhưng leaders tập trung A | Connections cân không có nghĩa CPU/disk cân |
-| P02 | 30 queues khai báo từ A với `client-local` | Leader skew có thể xuất hiện |
-| P03 | 30 queues mới với `balanced` | Placement ban đầu phân bố hợp lý hơn khi đúng heuristic |
-| P04 | Tổng queues vượt threshold khoảng 1000 | `balanced` có thể chọn random thay vì đếm chính xác |
-| P05 | `x-queue-leader-locator` trái config global | Kiểm tra precedence và leader result theo release |
-| P06 | `rebalance quorum` trên nhóm healthy | Leader locations đổi, replica members không tăng |
-| P07 | Node D join cluster 3 nodes | Queue cũ không tự có replica trên D nếu CMR không bật |
-| P08 | `add_member` khi queue 3/3 healthy | Member mới catch-up, disk/network tăng |
-| P09 | `add_member` khi queue thiếu majority | Membership change không thể cam kết bình thường |
-| P10 | Replica group 3→4 | Tốn thêm resources nhưng fault tolerance vẫn chịu một loss |
-| P11 | Replica group 3→5 | Chịu hai member losses, overhead lớn hơn |
-| P12 | AZ1 giữ 2/3 members và AZ1 mất | Queue có thể mất majority |
-| P13 | RabbitMQ 4.4 AZ-aware placement có tag đúng | Members được trải theo AZ; xác minh status |
-| P14 | Quorum followers ở A nhiều, leaders ở B/C | A vẫn có disk writes cao |
-| P15 | Một hot queue chiếm 80% traffic | Leader count cân không giải hot spot |
-| P16 | Sharding thành N queues với ordering per key | Throughput tăng nếu bottleneck thực sự ở queue và có headroom |
-| P17 | Thêm shards nhưng DB pool đã bão hòa | Business completed/s không tăng tương ứng |
-| P18 | LB round-robin client connections | Entry connections cân, queue leader location không tự đổi |
-| P19 | Stream reader chọn node không có stream member | Có thể không consume được theo Stream Protocol |
-| P20 | Stream publisher chọn leader node | Tránh extra hop; phải đo khi có failover |
-| P21 | Đổi prefetch từ 16→1024 | Unacked tăng; throughput không chắc tăng |
-| P22 | DB commit xong, ack thất lạc khi failover | Redelivery, idempotent side effect |
-| P23 | Producer mất confirm khi rebalance/election | Outcome UNKNOWN; outbox retry |
-| P24 | Replica catch-up sau restart | Temporary disk/network pressure |
-| P25 | Một node offline, cluster 3 nodes | Metadata/quorum còn majority nhưng N-1 capacity cần đủ |
-| P26 | Classic queue leader node mất | Queue có thể unavailable dù cluster còn peers |
-| P27 | DLQ/TTL backlog lớn | Disk footprint/retention cần tính cho từng queue |
-| P28 | Fanout một event đến ba quorum queues | Message write amplification tăng, không giảm tải |
-| P29 | Metrics per-object quá lớn | Prometheus exporter có thể quá tải, dùng detailed filters |
-| P30 | CPU thấp nhưng confirm latency cao | Xem disk fsync, network/quorum, flow control |
-| P31 | CPU cao nhưng Ready ít | Có thể do retries, connections, metadata churn hoặc followers |
-| P32 | `rebalance classic` như quorum queue | Kiểm tra downtime/semantics riêng, không assume safe migration |
-| P33 | Partition count tăng P→P' | Hash routing có thể đổi, kiểm tra ordering/cutover |
-| P34 | Operator/CMR đồng thời thủ công `grow` | Tránh race/over-replication và monitor desired group size |
-| P35 | Benchmark không có confirms | Không so kết quả với production confirmed publishes |
+| P01 | 3 nodes, 300 connections/node, leaders concentrated on A | Balanced connections do not mean balanced CPU/disk |
+| P02 | 30 queues declared via A with `client-local` | Leader skew emerges |
+| P03 | 30 new queues with `balanced` | Initial leaders spread better per heuristic |
+| P04 | Total queues exceed ~1,000 threshold | `balanced` may choose randomly instead of exact counting |
+| P05 | `x-queue-leader-locator` differs from global config | Verify precedence and resulting leaders on your release |
+| P06 | `rebalance quorum` on healthy group | Leaders move; replica members stay unchanged |
+| P07 | Node D joins 3-node cluster | Existing queues gain no D replicas unless CMR is enabled |
+| P08 | `add_member` on `3/3` healthy queue | New member catches up; disk/network climb |
+| P09 | `add_member` on queue lacking majority | Membership change cannot commit normally |
+| P10 | Replica group 3→4 | Extra resource cost while still tolerating only 1 loss |
+| P11 | Replica group 3→5 | Tolerates 2 member losses at higher overhead |
+| P12 | AZ1 holds 2/3 members and AZ1 fails | Queue loses majority |
+| P13 | RabbitMQ 4.4 AZ-aware placement with valid tags | Members spread across AZs; verify via status |
+| P14 | Many quorum followers on A, leaders on B/C | Node A still sees heavy disk writes |
+| P15 | One hot queue carries 80% of traffic | Equal leader counts fail to cure the hot spot |
+| P16 | Sharding to N queues with per-key ordering | Throughput climbs if queue was bottleneck and headroom exists |
+| P17 | Add shards while DB pool is saturated | Business completions/s fail to scale |
+| P18 | Round-robin LB on client connections | Balances entry connections without moving queue leaders |
+| P19 | Stream reader picks node without stream member | May fail to consume over Stream Protocol |
+| P20 | Stream publisher connects to leader node | Avoids extra hop; still test failover |
+| P21 | Raise prefetch 16→1,024 | Unacked climbs; throughput may stay flat |
+| P22 | DB commits, ACK lost during failover | Redelivery occurs; side effects stay idempotent |
+| P23 | Producer loses confirm during rebalance/election | UNKNOWN outcome; outbox retries safely |
+| P24 | Replica catch-up post-restart | Temporary disk/network pressure |
+| P25 | One node offline in 3-node cluster | Metadata/quorum keep majority, yet N-1 capacity must suffice |
+| P26 | Classic queue leader node dies | Queue unavailable even with healthy cluster peers |
+| P27 | Large DLQ/TTL backlog | Disk footprint/retention must be budgeted per queue |
+| P28 | Fanout one event to three quorum queues | Increases write amplification rather than reducing load |
+| P29 | Excessive per-object metrics | Prometheus exporter can overload; use detailed filters |
+| P30 | Low CPU with high confirm latency | Check disk fsync, replication/network/quorum, flow control |
+| P31 | High CPU with low Ready | Inspect retries, connections, metadata churn, or followers |
+| P32 | `rebalance classic` treated like quorum | Check distinct downtime/semantics; never assume safe live migration |
+| P33 | Raising partition count P→P' | Hash routing changes; verify ordering/cutover |
+| P34 | Concurrent manual `grow` and CMR | Avoid races/over-replication; monitor target group size |
+| P35 | Benchmark without confirms | Cannot compare against production confirmed publishes |
 
-Cần test trong cluster độc lập; không fault-inject production chỉ để lấy số performance tối đa.
+Run tests in an isolated cluster; never inject faults in production just for performance charts.
 
-## 16. Troubleshooting: từ triệu chứng đến hành động
+## 16. Troubleshooting: From Symptom to Action
 
-| Triệu chứng | Gốc khả dĩ | Kiểm tra | Hướng xử lý |
+| Symptom | Likely Root Cause | What to Check | Remediation |
 | --- | --- | --- | --- |
-| Node A CPU cao, connections thấp | Nhiều hot leaders hoặc followers | Local leaders, queue reductions, disk I/O | Rebalance subset, sharding hoặc storage |
-| Connections cân, confirm p95 lệch | Leader skew, network hops, slow replica | Queue leaders/members, internode network | Cân leaders, sửa network/storage |
-| Leader count cân nhưng A disk full | Follower/backlog skew | Per-node member footprint, Ready/retention | Membership/storage/retention |
-| Thêm node D mà D ít tải | Không có replica/leader/clients chuyển qua | `quorum_status`, connections | Cân connections, manage members/leaders |
-| Rebalance không hiệu quả | Hot queue single leader hoặc members chỉ ở A/B | Top-K queue throughput, members | Shard/partition, đánh giá placement |
-| Quorum queue mất leader sau rebalance | Thiếu majority, node/network unhealthy | `quorum_status`, logs | Khôi phục members, dừng thay đổi |
-| Publisher timeout/nack khi rebalance | Election, alarms, disk, network | Confirms, queue and node metrics | Canary, throttle, pause change |
-| Consumer count cao nhưng throughput thấp | DB/HTTP/CPU, prefetch, ack latency | Listener timers, DB pool, Unacked | Tối ưu bottleneck thật |
-| Ready tăng, Unacked=0 | Không consumers hoặc routing/ACL | `list_consumers`, listener logs | Khôi phục consumers/auth |
-| Ready=0, Unacked rất lớn | In-flight/DB slow, prefetch | DB wait, consumer stats | Giảm in-flight/khắc phục DB |
-| Redelivery tăng mạnh | Hot requeue loop/poison event | x-death, logs, retry rates | Retry backoff, DLQ/idempotency |
-| Một stream client không kết nối được | Stream member locality / LB metadata | `stream_status`, advertised hosts | Stream client resolver/topology |
-| Rejoin node chậm, disk/network bão hòa | Follower catch-up/full sync | Replica lag, network/IOPS | Headroom, staged recovery |
-| Queue count tăng theo số reconnects | Auto-generated temporary queue churn | Queue creation rate, client RPC pattern | Reuse/direct reply-to/limits |
-| AZ failure làm queue mất quorum | Replica placement cùng AZ | Tags + quorum status | AZ-aware 4.4, migration plan |
-| Prometheus panel trống | Sai scrape family/label/exporter | `/metrics/detailed` sample | Sửa query, không suy queue rỗng |
-| Classic leader unavailable dù cluster healthy | Classic queue single copy | `list_queues --offline`, node disk | Phục hồi node/dữ liệu; chọn HA cho dữ liệu quan trọng |
-| Node memory alarm khi Ready thấp | Unacked, large payload, metadata/connections | Memory categories, prefetch | Tuning/limits, capacity |
+| Node A high CPU, few connections | Concentrated hot leaders or followers | Local leaders, queue reductions, disk I/O | Rebalance subset, shard, or upgrade storage |
+| Balanced connections, skewed confirm p95 | Leader skew, network hops, slow replica | Queue leaders/members, inter-node network | Balance leaders, fix network/storage |
+| Balanced leaders, Node A disk full | Follower/backlog skew | Per-node member footprints, Ready/retention | Adjust membership/storage/retention |
+| Added Node D, yet D stays idle | No replicas, leaders, or clients routed to D | `quorum_status`, connections | Balance connections, manage members/leaders |
+| Rebalance had no effect | Single hot queue leader or members only on A/B | Top-K queue throughput, members | Shard/partition, review placement |
+| Quorum queue loses leader post-rebalance | Lost majority, unhealthy node/network | `quorum_status`, logs | Restore members, halt changes |
+| Publisher timeouts/NACKs during rebalance | Elections, alarms, disk, network | Confirms, queue and node metrics | Canary, throttle, pause changes |
+| High consumer count, low throughput | DB/HTTP/CPU, prefetch, ack latency | Listener timers, DB pool, Unacked | Fix the true bottleneck |
+| Ready rising, Unacked=0 | Zero consumers or routing/ACL issue | `list_consumers`, listener logs | Restore consumers/auth |
+| Ready=0, huge Unacked | Slow in-flight/DB, oversized prefetch | DB waits, consumer stats | Lower in-flight / fix DB |
+| Redeliveries spiking | Hot requeue loop / poison event | `x-death`, logs, retry rates | Retry backoff, DLQ/idempotency |
+| Stream client fails to connect | Stream member locality / LB metadata | `stream_status`, advertised hosts | Stream client resolver/topology |
+| Slow rejoining node, disk/network saturated | Follower catch-up / full sync | Replica lag, network/IOPS | Headroom, staged recovery |
+| Queue count climbs with reconnects | Auto-generated temp queue churn | Queue creation rate, client RPC pattern | Reuse / Direct Reply-To / limits |
+| AZ outage breaks queue quorum | All/most replicas placed in one AZ | Tags + quorum status | 4.4 AZ-aware placement, migration plan |
+| Empty Prometheus panels | Wrong scrape family/label/exporter | `/metrics/detailed` sample | Fix query; don't assume queue is empty |
+| Classic leader unavailable despite healthy cluster | Single-copy classic queue | `list_queues --offline`, node disk | Recover node/data; use HA queues for critical data |
+| Node memory alarm with low Ready | Unacked, large payloads, metadata/connections | Memory breakdown, prefetch | Tuning/limits, capacity |
 
-## 17. Checklist trước production
+## 17. Pre-Production Checklist
 
-- [ ] Có inventory queue types (classic/quorum/stream) và SLAs theo vhost/owner.
-- [ ] Phân biệt client entry nodes, queue leaders, replica members và metadata.
-- [ ] Không tính capacity chỉ bằng tổng số nodes hoặc tổng queue counts.
-- [ ] `queue_leader_locator` được chọn có chủ đích theo mô hình queue declaration.
-- [ ] Không dùng `queue_master_locator`/`ha-mode` legacy làm HA cho classic 4.x.
-- [ ] Replica group size 3/5 phù hợp SLA; kiểm tra majority/failure domains.
-- [ ] Với RabbitMQ 4.4 AZ-aware placement, node tags/chính sách được cấu hình và kiểm tra thực tế.
-- [ ] Trước khi thêm node, có kế hoạch đưa queue members/leaders hoặc client connections tới node mới.
-- [ ] Không kỳ vọng rebalance leader tự thêm/sao chép follower data.
-- [ ] Mọi thao tác `add_member/grow/shrink` có quorum gate, catch-up verification và rollback plan.
-- [ ] Theo dõi CPU/Erlang schedulers, disk IOPS/latency, network và storage per node.
-- [ ] Theo dõi Ready/Unacked, consumer rate, redeliveries, DLQ và message size distribution.
-- [ ] Đo publisher confirms p95/p99, nack/return/UNKNOWN và outbox pending.
-- [ ] Đo business unique events committed/s, không đồng nhất delivery attempts với throughput hữu ích.
-- [ ] Capacity model tính fanout, replication factor, retention/backlog, DLQ và network overhead.
-- [ ] Benchmark theo cùng message size, queue type, ack/confirm settings và workload.
-- [ ] Có N-1 failover test, follower catch-up test và headroom khi node offline.
-- [ ] Nếu một hot queue là bottleneck, có phương án partitioning, routing keys, ordering/cutover.
-- [ ] Spring listener concurrency/prefetch được chọn từ benchmark và DB capacity.
-- [ ] Stream clients topology-aware, biết xử lý LB và follower reads.
-- [ ] Metrics endpoints không phơi Internet và không bị high-cardinality labels.
-- [ ] Có change approval/runbook cho rebalance và member updates.
-- [ ] Đã kiểm chứng outcomes bằng app SLO, không chỉ leader counts trước/sau.
+- [ ] Maintained inventory of queue types (classic/quorum/stream) and SLAs per vhost/owner.
+- [ ] Separated client entry nodes, queue leaders, replica members, and metadata in architecture docs.
+- [ ] Never estimated capacity solely from node count or total queue count.
+- [ ] Selected `queue_leader_locator` deliberately based on queue-declaration patterns.
+- [ ] Eliminated legacy `queue_master_locator`/`ha-mode` assumptions on RabbitMQ 4.x.
+- [ ] Sized replica group size (3/5) to SLAs; verified majority and failure domains.
+- [ ] For RabbitMQ 4.4 AZ-aware placement, configured and verified node tags/policies directly.
+- [ ] Planned how new nodes receive queue members/leaders or client connections prior to scale-out.
+- [ ] Did not expect leader rebalancing to add or copy follower data.
+- [ ] Gated all `add_member`/`grow`/`shrink` actions behind quorum checks, catch-up validation, and rollback plans.
+- [ ] Monitored per-node CPU/Erlang schedulers, disk IOPS/latency, network, and storage.
+- [ ] Monitored Ready/Unacked, consumer rate, redeliveries, DLQ, and message size distributions.
+- [ ] Measured publisher confirm p95/p99, NACK/return/UNKNOWN, and pending outbox.
+- [ ] Measured unique committed business events/s instead of conflating delivery attempts with useful throughput.
+- [ ] Capacity models include fanout, replication factors, retention/backlogs, DLQs, and network overhead.
+- [ ] Benchmarked with realistic message sizes, queue types, ack/confirm settings, and workloads.
+- [ ] Executed N-1 failover, follower catch-up, and offline-node headroom tests.
+- [ ] Planned partitioning, routing keys, ordering, and cutovers if a single hot queue bottlenecks.
+- [ ] Tuned Spring listener concurrency/prefetch from benchmarks and DB capacity.
+- [ ] Configured stream clients to be topology-aware across LBs and follower reads.
+- [ ] Secured metrics endpoints off the public internet and avoided high-cardinality labels.
+- [ ] Prepared change approvals/runbooks for rebalancing and member updates.
+- [ ] Verified outcomes via app SLOs rather than before/after leader counts alone.
 
-## 18. Câu hỏi tự kiểm tra
+## 18. Self-Check Questions
 
-1. **Phân bố connections và queue leaders giống nhau không?** — Không; load balancer chỉ chia điểm vào của clients.
-2. **Một queue classic ở RabbitMQ 4.x có mấy copies của message data?** — Một copy ở leader/node chứa queue.
-3. **Quorum queue members có thể nằm trên nhiều nodes không?** — Có; mỗi queue có leader + followers, membership riêng.
-4. **Một cluster năm nodes có nghĩa quorum queue mặc định năm members?** — Không; thường mặc định tối đa ba khi đủ nodes.
-5. **`client-local` chọn leader ban đầu ở đâu?** — Ưu tiên node mà declaring client kết nối.
-6. **`balanced` đảm bảo CPU bằng nhau không?** — Không; cân theo heuristics về số queues/leaders, không cân workload bytes/CPU.
-7. **Khi số queues rất lớn, `balanced` có thể làm gì?** — Chọn ngẫu nhiên thay vì đếm chính xác để giảm overhead.
-8. **Queue locator có thể ép Raft leader ở đúng node mãi không?** — Không, election là một phần dynamic/không hoàn toàn xác định.
-9. **Lệnh cân bằng quorum leaders?** — `rabbitmq-queues rebalance quorum`.
-10. **Rebalance quorum có thay replica set không?** — Không.
-11. **Thêm node vào cluster có tự chuyển mọi queues cũ sang đó không?** — Không, cần member management/reconciliation.
-12. **`rabbitmq-queues add_member` có cần quorum hiện tại?** — Có, membership change cần consensus.
-13. **Group size 3 và 4 chịu được bao nhiêu member failure?** — Cả hai chịu được một.
-14. **CMR tự cân bằng CPU realtime không?** — Không; giúp grow membership về target khi được bật.
-15. **RabbitMQ 4.4 bổ sung placement nào?** — AZ-aware quorum member placement bằng node tags/policy.
-16. **Có ba replicas trong một AZ thì chịu được mất AZ đó không?** — Không.
-17. **Thêm 100 consumer threads vào một queue có tạo 100 queue leaders không?** — Không.
-18. **Một hot queue 90% traffic có thể vẫn nghẽn sau rebalance leader counts?** — Có.
-19. **Một queue leader có được write song song bởi ba leaders không?** — Không, một queue/partition có một leader tại một thời điểm.
-20. **Khi nào cân nhắc sharding?** — Khi bottleneck nằm ở một queue leader/partition và business chấp nhận partition ordering.
-21. **Thay P trong hash(key) mod P có ảnh hưởng ordering không?** — Có thể đổi routing của keys, cần cutover plan.
-22. **Stream consumer nên nối node nào?** — Node giữ replica của stream, theo topology discovery.
-23. **Stream producer nên nối node nào để giảm hops?** — Leader của stream.
-24. **Leader A chuyển sang B có tự giảm disk writes của follower A không?** — Không nhất thiết, A vẫn có replica.
-25. **Tại sao Ready=0 chưa chắc queue hết việc?** — Unacked có thể cao.
-26. **Một message fanout đến nhiều quorum queues có tiết kiệm storage không?** — Không, mỗi queue có replication footprint.
-27. **Cần đo gì ngoài msg/s?** — Message size, p95 confirm, business success, CPU/disk/network, backlog, redelivery.
-28. **Tại sao benchmark không publisher confirms có thể sai production?** — Bỏ qua chi phí và data safety contract.
-29. **N-1 planning nghĩa là gì?** — Nodes còn lại phải đủ quorum và capacity khi một node mất.
-30. **Một node CPU thấp nhưng publisher confirm p95 cao nên kiểm tra đâu?** — Disk latency, replication/network/quorum, flow control.
-31. **Có nên run `rebalance all` khi cluster đang mất quorum?** — Không.
-32. **Khi nào node mới có nhiều followers nhưng ít leaders?** — Membership placement/grow có thể bổ sung data mà leader chưa được chuyển.
-33. **`rabbitmqctl list_queues --local` đo gì?** — Các queues có leader trên node đang khảo sát.
-34. **Queue process reductions có thay CPU percent chính xác không?** — Không, chỉ là chỉ báo hoạt động Erlang; cần host CPU/IO correlation.
-35. **Đích tối ưu cuối cùng là leader count đều hay business SLO?** — Business SLO, headroom và khả năng chịu lỗi.
+1. **Are connection distribution and queue leader distribution the same?** — No; a load balancer only distributes client entry connections.
+2. **How many message-data copies does a RabbitMQ 4.x classic queue keep?** — One copy on the owning leader/node.
+3. **Can quorum queue members span multiple nodes?** — Yes; each queue has its own leader + followers and membership.
+4. **Does a five-node cluster mean quorum queues default to five members?** — No; commonly defaults to at most three when nodes permit.
+5. **Where does `client-local` place the initial leader?** — Prefers the node to which the declaring client connects.
+6. **Does `balanced` guarantee equal CPU load?** — No; it balances heuristically by queue/leader count, not byte or CPU workload.
+7. **At very large queue counts, what can `balanced` do?** — Fall back to random selection to avoid exact-counting overhead.
+8. **Can a queue locator pin a Raft leader to one node permanently?** — No; Raft elections have dynamic/non-deterministic behavior.
+9. **Command to rebalance quorum leaders?** — `rabbitmq-queues rebalance quorum`.
+10. **Does `rebalance quorum` change the replica set?** — No.
+11. **Does joining a new node automatically move older queues onto it?** — No; requires member management or reconciliation.
+12. **Does `rabbitmq-queues add_member` require an active quorum?** — Yes; membership changes require consensus.
+13. **How many member failures do group sizes 3 and 4 tolerate?** — Both tolerate one.
+14. **Does CMR balance CPU in real time?** — No; when enabled, it grows under-replicated groups toward target size.
+15. **What placement feature did RabbitMQ 4.4 add?** — AZ-aware quorum member placement via node tags/policies.
+16. **Can three replicas inside one AZ survive losing that AZ?** — No.
+17. **Does adding 100 consumer threads to one queue create 100 queue leaders?** — No.
+18. **Can one hot queue carrying 90% of traffic still bottleneck after rebalancing leader counts?** — Yes.
+19. **Can one queue leader accept parallel writes across three leaders simultaneously?** — No; a queue/partition has one leader at a time.
+20. **When should sharding be considered?** — When a single queue leader/partition bottlenecks and business accepts per-key ordering.
+21. **Does changing P in `hash(key) mod P` affect ordering?** — Yes, it remaps keys; a cutover plan is required.
+22. **Which node should a stream consumer connect to?** — A node hosting a replica of that stream via topology discovery.
+23. **Which node should a stream publisher connect to in order to avoid hops?** — The stream's leader.
+24. **Moving a leader from A to B automatically cuts disk writes on follower A?** — Not necessarily; A still keeps its replica.
+25. **Why does `Ready=0` not prove a queue is idle?** — `Unacked` can be high.
+26. **Does fanning out an event to multiple quorum queues save storage?** — No; each queue carries its own replication footprint.
+27. **What must be measured alongside msg/s?** — Message size, p95 confirm, business success, CPU/disk/network, backlog, redeliveries.
+28. **Why can a benchmark without publisher confirms mislead production?** — It omits confirmation cost and data-safety contracts.
+29. **What does N-1 planning mean?** — Surviving nodes retain sufficient quorum and capacity when one node fails.
+30. **If a node has low CPU yet high confirm p95, what should you inspect?** — Disk latency, replication/network/quorum, flow control.
+31. **Should you run `rebalance all` while a cluster lacks quorum?** — No.
+32. **When can a new node hold many followers yet few leaders?** — Member placement/`grow` added replicas while leaders haven't rebalanced.
+33. **What does `rabbitmqctl list_queues --local` report?** — Queues whose leader resides on the queried node.
+34. **Do queue process reductions replace exact CPU percentage?** — No; they indicate Erlang scheduler work and must be correlated with host CPU/I/O.
+35. **Is the ultimate goal equal leader counts or business SLOs?** — Business SLOs, headroom, and fault tolerance.
 
-## 19. Tóm tắt
+## 19. Summary
 
-**Phân bố queue, leader và tải trong RabbitMQ là ba bài toán liên quan nhưng không trùng nhau.**
+**Queue, leader, and load distribution in RabbitMQ are three related yet distinct problems.**
 
-- **Queue definition** được chia sẻ trong cluster metadata, còn message data đặt theo queue type.
-- **Classic queue** là single-copy leader trong RabbitMQ 4.x; **quorum queue/stream** có leader và replica members riêng, với CPU/disk/network replication overhead.
-- **Client connections** có thể cân bằng nhờ LB/multiple endpoints, nhưng queue leaders không tự chuyển theo mỗi connection.
-- **`queue_leader_locator=balanced`** hữu ích khi provisioning queues mới; nó không bảo đảm cân CPU theo workload hay reassign leaders cũ.
-- **`rabbitmq-queues rebalance quorum`** chuyển leader roles giữa members hiện hữu; **`add_member/grow/shrink`** mới liên quan replica membership.
-- **RabbitMQ 4.4** hỗ trợ AZ-aware quorum member placement khi được cấu hình, giúp giảm rủi ro members cùng failure domain.
-- Một **hot queue đơn** không tự được sharding khi thêm node; cần partitions/queues hoặc super streams khi semantics nghiệp vụ cho phép.
+- **Queue definitions** replicate across cluster metadata, while message data placement follows queue type.
+- **Classic queues** keep a single copy on their leader in RabbitMQ 4.x; **quorum queues/streams** maintain leaders and replica members with CPU/disk/network replication costs.
+- **Client connections** balance via LBs/multi-endpoint lists, yet queue leaders do not move automatically with connections.
+- **`queue_leader_locator=balanced`** helps initial placement for new queues; it neither balances workload CPU nor moves old leaders.
+- **`rabbitmq-queues rebalance quorum`** shifts leadership across existing members; **`add_member/grow/shrink`** modify replica membership.
+- **RabbitMQ 4.4** adds configurable AZ-aware quorum placement to prevent members from clustering in one failure domain.
+- A **single hot queue** does not self-shard when nodes are added; use partitioned queues or super streams when business semantics allow.
 
-Muốn tối ưu có căn cứ, đo **số lượng và độ nóng của từng queue**, CPU/Erlang scheduler, storage/network latency, replication catch-up, publisher confirms, consumer ack, backlog/Unacked, retry/DLQ và business throughput. Lập **capacity model có headroom N-1**, kiểm thử canary, rồi mới áp dụng thay đổi leader/member/partitioning.
+Tune systematically by measuring **per-queue counts and hotness**, CPU/Erlang schedulers, storage/network latency, catch-up replication, publisher confirms, consumer ACKs, backlogs/Unacked, retries/DLQ, and business throughput. Build a **capacity model with N-1 headroom**, test in canary, and only then apply leader, member, or partitioning changes.
 
-## Tài liệu tham khảo
+## References
 
-- [RabbitMQ — Clustering Guide](https://www.rabbitmq.com/docs/clustering): client routing, queue/stream leaders, `queue_leader_locator`, default `client-local` và `balanced`.
-- [RabbitMQ — Queues](https://www.rabbitmq.com/docs/queues): queue types, leader location, exclusive queue placement và replicated data.
-- [RabbitMQ — Quorum Queues](https://www.rabbitmq.com/docs/quorum-queues): Raft leader/members, default initial group size, leader rebalance, CMR, AZ-aware placement.
-- [RabbitMQ — Streams and Superstreams](https://www.rabbitmq.com/docs/streams): stream replication, super stream partitioning và retention/storage.
-- [RabbitMQ — Stream Client Connections](https://www.rabbitmq.com/docs/stream-connections): stream leader/locality, follower readers, topology discovery và load balancers.
-- [RabbitMQ — rabbitmq-queues CLI](https://www.rabbitmq.com/docs/man/rabbitmq-queues.8): `rebalance`, `grow`, `shrink`, `add_member` và `quorum_status`.
-- [RabbitMQ — rabbitmqctl CLI](https://www.rabbitmq.com/docs/man/rabbitmqctl.8): `list_queues --local`, queue types, messages và connections.
-- [RabbitMQ — rabbitmq-streams CLI](https://www.rabbitmq.com/docs/man/rabbitmq-streams.8): stream status, replica membership và super stream operations.
-- [RabbitMQ — Production Deployment Guidelines](https://www.rabbitmq.com/docs/production-checklist): CPU, RAM, disk, network, sizing và N-1 deployment considerations.
-- [RabbitMQ — Monitoring with Prometheus](https://www.rabbitmq.com/docs/prometheus): broker node/queue metrics, `/metrics/detailed` và monitoring cost.
-- [RabbitMQ — Consumer Prefetch](https://www.rabbitmq.com/docs/consumer-prefetch): per-consumer QoS, in-flight deliveries và performance.
-- [RabbitMQ — Publisher Confirms and Consumer Acknowledgements](https://www.rabbitmq.com/docs/confirms): publisher confirms, prefetch, ack semantics và safety.
-- [RabbitMQ — Upgrading RabbitMQ](https://www.rabbitmq.com/docs/upgrade): maintenance/drain, quorum health và leader rebalancing.
-- [RabbitMQ 4.4 Release — AZ-Aware Placement](https://blog.rabbitmq.com/blog/2026/10/20/rabbitmq-4.4-release): node tags và quorum member placement qua availability zones.
-- [Spring AMQP — Reference](https://docs.spring.io/spring-amqp/reference/): `QueueBuilder`, listener container concurrency và prefetch.
+- [RabbitMQ — Clustering Guide](https://www.rabbitmq.com/docs/clustering): client routing, queue/stream leaders, `queue_leader_locator`, default `client-local` and `balanced`.
+- [RabbitMQ — Queues](https://www.rabbitmq.com/docs/queues): queue types, leader locations, exclusive queue placement, and replicated data.
+- [RabbitMQ — Quorum Queues](https://www.rabbitmq.com/docs/quorum-queues): Raft leaders/members, default initial group size, leader rebalancing, CMR, AZ-aware placement.
+- [RabbitMQ — Streams and Superstreams](https://www.rabbitmq.com/docs/streams): stream replication, super stream partitioning, and retention/storage.
+- [RabbitMQ — Stream Client Connections](https://www.rabbitmq.com/docs/stream-connections): stream leader/locality, follower readers, topology discovery, and load balancers.
+- [RabbitMQ — rabbitmq-queues CLI](https://www.rabbitmq.com/docs/man/rabbitmq-queues.8): `rebalance`, `grow`, `shrink`, `add_member`, and `quorum_status`.
+- [RabbitMQ — rabbitmqctl CLI](https://www.rabbitmq.com/docs/man/rabbitmqctl.8): `list_queues --local`, queue types, messages, and connections.
+- [RabbitMQ — rabbitmq-streams CLI](https://www.rabbitmq.com/docs/man/rabbitmq-streams.8): stream status, replica membership, and super stream operations.
+- [RabbitMQ — Production Deployment Guidelines](https://www.rabbitmq.com/docs/production-checklist): CPU, RAM, disk, network, sizing, and N-1 deployment considerations.
+- [RabbitMQ — Monitoring with Prometheus](https://www.rabbitmq.com/docs/prometheus): broker node/queue metrics, `/metrics/detailed`, and monitoring costs.
+- [RabbitMQ — Consumer Prefetch](https://www.rabbitmq.com/docs/consumer-prefetch): per-consumer QoS, in-flight deliveries, and performance.
+- [RabbitMQ — Publisher Confirms and Consumer Acknowledgements](https://www.rabbitmq.com/docs/confirms): publisher confirms, prefetch, ack semantics, and safety.
+- [RabbitMQ — Upgrading RabbitMQ](https://www.rabbitmq.com/docs/upgrade): maintenance/drain, quorum health, and leader rebalancing.
+- [RabbitMQ 4.4 Release — AZ-Aware Placement](https://blog.rabbitmq.com/blog/2026/10/20/rabbitmq-4.4-release): node tags and quorum member placement across availability zones.
+- [Spring AMQP — Reference](https://docs.spring.io/spring-amqp/reference/): `QueueBuilder`, listener container concurrency, and prefetch.
 - [Spring Boot — AMQP Integration](https://docs.spring.io/spring-boot/reference/messaging/amqp.html): RabbitMQ connection endpoints, listener and publisher configuration.
-
-
-
-

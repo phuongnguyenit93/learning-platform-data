@@ -1,85 +1,85 @@
-# Thiết lập vòng lặp phát triển với bind mount hoặc Compose Watch
+# Setting Up a Development Loop with Bind Mounts or Compose Watch
 
 > **Module:** `DEVOPS_DOCKER_COMPOSE`  
-> **Chương:** Thực hành tổng hợp  
-> **Bài học:** Thiết lập vòng lặp phát triển với bind mount hoặc Compose Watch
+> **Chapter:** Integrated Exercises  
+> **Lesson:** Setting Up a Development Loop with Bind Mounts or Compose Watch
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài thực hành, bạn có thể:
+After this exercise, you will be able to:
 
-1. Dựng vòng lặp **sửa file trên host → đồng bộ tới container → quan sát thay đổi → chạy test**, mà không phải rebuild toàn bộ stack cho mỗi lần sửa mã nguồn.
-2. Phân biệt **bind mount** (filesystem host xuất hiện trực tiếp tại container path) với **Compose Watch** (Compose CLI theo dõi thay đổi và áp dụng hành động cho container/image).
-3. Chọn đúng hành động của Compose Watch: `sync` cho file đọc lại lúc runtime, `sync+restart` cho mã cần khởi động lại tiến trình và `rebuild` cho thay đổi Dockerfile/dependency.
-4. Giải thích vì sao **file đã xuất hiện trong container** không đồng nghĩa **process đã nạp lại code**, và vì sao `docker compose restart` khác `up --build` hay `up --force-recreate`.
-5. Dùng file Compose nền cùng hai overlay được chọn tường minh: `compose.bind.yaml` và `compose.watch.yaml`; tránh khởi động cả hai chế độ rồi cạnh tranh host port.
-6. Dựng stack Docker Compose gồm Python API, PostgreSQL 17, frontend/backend networks, named volume, file-backed secret, healthcheck và one-off HTTP/SQL smoke tests.
-7. Cấu hình quyền ghi path container cho Compose Watch, hiểu vai trò `USER`, `COPY --chown`, thư mục đích và các giới hạn trên Docker Desktop, WSL2, macOS, Linux.
-8. Kiểm tra `docker compose config`, `ps`, `logs`, `exec`, `run`, `watch`, `port` và trạng thái test theo đúng project để cô lập lỗi.
-9. Thiết kế `ignore` patterns và `.dockerignore` phù hợp, không đồng bộ secrets, Git metadata, database dumps, uploads hoặc dependency caches một cách vô ý.
-10. Tạo một bài kiểm thử tái hiện được cho **file nội dung**, **Python code revision**, **Dockerfile**, **SQL persistence** và xử lý các lỗi port, quyền, Watch events, stale image.
-11. Không mang bind source, `develop.watch` hoặc debug endpoints từ môi trường dev sang release, và biết vì sao Compose Watch **không phải** hot reload production.
-12. Tổng kết tiêu chí chọn workflow theo chi phí I/O, tính ổn định, trải nghiệm developer, độ tái tạo và mức bảo vệ dữ liệu.
+1. Build an **edit host file → sync to container → observe change → run test** loop without rebuilding the entire stack on every source edit.
+2. Distinguish **bind mounts** (host filesystem appears directly at a container path) from **Compose Watch** (Compose CLI monitors changes and applies actions to containers/images).
+3. Choose the right Compose Watch action: `sync` for files re-read at runtime, `sync+restart` for code requiring a process restart, and `rebuild` for Dockerfile/dependency changes.
+4. Explain why **a file appearing in the container** does not mean **the process reloaded the code**, and why `docker compose restart` differs from `up --build` or `up --force-recreate`.
+5. Use a base Compose file with two explicitly selected overlays (`compose.bind.yaml` and `compose.watch.yaml`), avoiding starting both modes simultaneously and colliding on host ports.
+6. Stand up a Docker Compose stack with a Python API, PostgreSQL 17, frontend/backend networks, a named volume, a file-backed secret, healthchecks, and one-off HTTP/SQL smoke tests.
+7. Configure container path write permissions for Compose Watch, understanding `USER`, `COPY --chown`, target directories, and platform limits across Docker Desktop, WSL2, macOS, and Linux.
+8. Inspect `docker compose config`, `ps`, `logs`, `exec`, `run`, `watch`, `port`, and test statuses per project to isolate failures.
+9. Design appropriate `ignore` patterns and `.dockerignore` files so secrets, Git metadata, database dumps, uploads, or dependency caches are never synced accidentally.
+10. Build a reproducible test covering **content files**, **Python code revisions**, **Dockerfiles**, and **SQL persistence**, while troubleshooting port, permission, Watch event, and stale-image issues.
+11. Keep source binds, `develop.watch`, and debug endpoints out of releases, and explain why Compose Watch is **not** production hot reload.
+12. Summarize criteria for choosing a workflow based on I/O cost, stability, developer experience, reproducibility, and data protection.
 
-## 1. Bài toán tích hợp và tiêu chí đầu ra
+## 1. Integration Problem and Output Criteria
 
-Trong một ứng dụng nhiều container, developer thường phải đợi `docker compose build`, `up` rồi mới kiểm được một thay đổi nhỏ. Nếu API có database và volume, rebuild liên tục gây mất thời gian nhưng **không cần thiết** khi bạn chỉ sửa file Python hoặc nội dung text.
+In a multi-container application, developers often wait through `docker compose build` and `up` just to check a small change. When the API uses a database and volume, constant rebuilds waste time and are **unnecessary** when editing a Python file or text content.
 
-Ở chiều ngược lại, bind toàn bộ repository vào container có thể:
+Conversely, bind-mounting the entire repository into a container can:
 
-- Làm mất ý nghĩa của code đã `COPY` trong image.
-- Đè file cài đặt sẵn hoặc dependency directory bằng thư mục host.
-- Tạo khác biệt UID/GID, line endings, file watching giữa Linux, macOS, Windows/WSL2.
-- Làm việc reload/import code trở nên mơ hồ nếu process giữ module trong memory.
-- Mở rộng khả năng container thấy `.env`, private keys, Git metadata hoặc secrets nếu mount quá rộng.
-- Làm môi trường dev dễ chạy nhưng release không còn tái tạo chỉ từ image artifact.
+- Defeat the purpose of code `COPY`ed into the image.
+- Shadow pre-installed files or dependency directories with host folders.
+- Cause UID/GID, line-ending, and file-watching differences across Linux, macOS, and Windows/WSL2.
+- Make code reloading/imports ambiguous if a process holds modules in memory.
+- Expose `.env`, private keys, Git metadata, or secrets to the container if the mount is too broad.
+- Make dev convenient while breaking release reproducibility from the image artifact alone.
 
-**Mục tiêu thực hành:** chọn một trong hai cách phát triển có kiểm soát, đo kết quả từ HTTP/SQL, trong khi database **không mất dữ liệu khi API được recreate**.
+**Practical goal:** pick either controlled dev workflow, verify results via HTTP and SQL, and ensure the database **never loses data when the API is recreated**.
 
-### 1.1. Ba loại thay đổi sẽ thực hành
+### 1.1. Three Types of Edits Practiced
 
-| Thứ sửa trên host | Ứng dụng sử dụng khi nào? | Bind mount | Compose Watch |
+| Edited on Host | When Does the App Use It? | Bind Mount | Compose Watch |
 | --- | --- | --- | --- |
-| `api/content/message.txt` | Được API đọc **mỗi request** | Nội dung mới hiện ở request sau | `sync` đưa file vào container, không cần restart |
-| `api/app.py` với `REVISION = "code-v1"` | Import/execution **khi process Python start** | File mới có mặt nhưng phải restart process | `sync+restart` đồng bộ rồi restart service |
-| `api/Dockerfile` | Quyết định image khi build | Restart **không** đủ để áp dụng thay đổi Dockerfile | `rebuild` rồi để Compose recreate theo workflow Watch |
+| `api/content/message.txt` | Read by API **on every request** | New content appears on next request | `sync` copies file into container; no restart needed |
+| `api/app.py` with `REVISION = "code-v1"` | Imported/executed **when Python starts** | New file is present, yet process must restart | `sync+restart` syncs then restarts service |
+| `api/Dockerfile` | Determines image at build time | Restart is **not** enough to apply Dockerfile edits | `rebuild` then Compose recreates per Watch workflow |
 
-**Không đánh đồng ba cơ chế:** file visibility, process reload và image rebuild là ba tầng riêng.
+**Do not conflate the three mechanisms:** file visibility, process reload, and image rebuild are three distinct layers.
 
-### 1.2. Tiêu chí hoàn thành
+### 1.2. Completion Criteria
 
-Học viên phải chứng minh bằng output thực tế rằng:
+Learners must demonstrate with real output that:
 
-- Stack lõi `db` và `api` healthy trong môi trường lab.
-- HTTP trả `message=hello-from-source-v1`, `revision=code-v1` ban đầu.
-- Chỉnh `message.txt` thành `hello-from-source-v2` thì HTTP thấy nội dung mới **không phải rebuild image**.
-- Chỉnh Python constant thành `code-v2` chỉ được HTTP phản ánh **sau process restart/recreate phù hợp**.
-- Watch rebuild nhận thay đổi Dockerfile, nhưng không xóa named volume PostgreSQL.
-- One-off smoke tests đi từ container cùng Docker network, không phụ thuộc chỉ vào `localhost` của host.
-- `db-smoke` chứng minh PostgreSQL đã nhận SQL authentication và giữ một record marker.
-- Không có password thật, data dump, Docker socket hoặc toàn repo bị mount/sync trong cấu hình dev.
+- Core `db` and `api` stack is healthy in the lab environment.
+- HTTP initially returns `message=hello-from-source-v1` and `revision=code-v1`.
+- Editing `message.txt` to `hello-from-source-v2` makes HTTP return the new content **without rebuilding the image**.
+- Editing the Python constant to `code-v2` appears in HTTP **only after an appropriate process restart/recreate**.
+- Watch `rebuild` picks up Dockerfile edits without deleting the PostgreSQL named volume.
+- One-off smoke tests run from containers on the Docker network rather than relying solely on host `localhost`.
+- `db-smoke` proves PostgreSQL accepted SQL authentication and persisted a marker record.
+- No real passwords, data dumps, Docker socket, or entire repositories are mounted/synced in dev config.
 
-### 1.3. Sơ đồ đường request và thay đổi
+### 1.3. Request and Change Flow Diagram
 
 ~~~mermaid
 flowchart LR
-  DEV["Editor / Git working tree"] -->|"Bind hoặc Watch"| F["/app/app.py<br/>/app/content/message.txt"]
+  DEV["Editor / Git working tree"] -->|"Bind or Watch"| F["/app/app.py<br/>/app/content/message.txt"]
   F --> API["Python API<br/>:8000"]
   API -->|"db:5432"| DB[("PostgreSQL<br/>pg_data")]
-  HOST["HTTP client host"] -->|"127.0.0.1:8086"| API
+  HOST["Host HTTP client"] -->|"127.0.0.1:8086"| API
   SMOKE["HTTP smoke<br/>frontend network"] -->|"api:8000"| API
   DBSMOKE["SQL smoke<br/>backend network"] -->|"psql db:5432"| DB
 ~~~
 
-Chỉ API publish host port; DB không mở `5432` trên host. Host port `8086` là ví dụ local-only, không được mặc nhiên suy rằng port đó an toàn để công khai trên một host production.
+Only the API publishes a host port; the DB does not open `5432` on the host. Host port `8086` is a local-only example—never assume that port is safe to expose on a production host.
 
-## 2. Khái niệm cốt lõi: edit, sync, reload, restart, rebuild, recreate
+## 2. Core Concepts: Edit, Sync, Reload, Restart, Rebuild, Recreate
 
-### 2.1. Edit trên host
+### 2.1. Host Edit
 
-Editor ghi thay đổi xuống filesystem host: file có thể được chỉnh trực tiếp hoặc save bằng thao tác ghi file tạm rồi rename/atomic replace. Công cụ Watch và bind mount có thể phát hiện/hành xử khác nhau khi gặp các kiểu save này trên từng hệ điều hành.
+Your editor writes changes to the host filesystem: files may be edited in place or saved via temporary file write + atomic rename/replace. Watch tools and bind mounts can detect and behave differently around atomic saves depending on the OS.
 
-### 2.2. Bind mount
+### 2.2. Bind Mount
 
 ~~~yaml
 services:
@@ -88,13 +88,13 @@ services:
       - ./api/app.py:/app/app.py:ro
 ~~~
 
-Với bind mount, path host được trình bày tại target container theo cơ chế filesystem Docker. Khi host sửa file, ứng dụng **có thể** nhìn thấy bytes mới ngay lúc nó đọc lại. Tuy nhiên process Python đã import file **không tự reload chỉ vì file thay đổi**.
+With a bind mount, a host path appears at the container target via Docker's filesystem mechanism. When you edit the host file, the application **can** see the new bytes as soon as it re-reads the file. However, a Python process that already imported the module **will not reload automatically** just because the file changed.
 
-Bind mount không làm Docker Compose tự biết cần `restart`/`build`; bạn tự chạy lệnh hoặc dùng một watcher của ứng dụng/framework.
+A bind mount does not automatically tell Docker Compose to `restart` or `build`; you trigger commands manually or use an app/framework-level watcher.
 
 ### 2.3. Compose Watch
 
-Khi hỗ trợ trên Docker Compose plugin đang dùng, service có thể định nghĩa:
+When supported by your Docker Compose plugin, a service can define:
 
 ~~~yaml
 develop:
@@ -104,71 +104,71 @@ develop:
       target: /app/content
 ~~~
 
-Sau khi chạy `docker compose watch` hoặc dùng Watch mode tương ứng của `docker compose up`, Compose CLI theo dõi file host rồi thực hiện hành động được cấu hình. `develop.watch` là **workflow dev**, không phải một daemon mặc định tự chạy mãi chỉ vì container đang chạy.
+Once you start `docker compose watch` or the corresponding `docker compose up` Watch mode, the Compose CLI monitors host files and executes the configured actions. `develop.watch` is a **dev workflow**, not a daemon that runs automatically forever merely because containers are up.
 
 ### 2.4. `sync`
 
-- Đồng bộ file thay đổi từ host vào container target.
-- Không tự restart process.
-- Thích hợp cho file được app đọc mỗi request, static assets hoặc code có hot-reloader **riêng**.
-- Nếu ứng dụng cache nội dung lúc startup, `sync` thôi chưa đủ.
+- Synchronizes modified files from the host to the container target.
+- Does not restart the process.
+- Ideal for files read per request, static assets, or code watched by an **internal** hot-reloader.
+- If the app caches content at startup, `sync` alone is insufficient.
 
 ### 2.5. `sync+restart`
 
-- Đồng bộ file rồi restart container/service theo semantics plugin.
-- Phù hợp cho app demo chạy `python app.py` không có internal reload.
-- Tạo khoảng gián đoạn ngắn trong lúc process restart; health status có thể chuyển tạm.
-- Khả năng hỗ trợ action phụ thuộc Compose plugin version; kiểm `docker compose version`, `docker compose watch --help` và cấu hình thực tế. Nếu không được hỗ trợ, dùng `sync` + restart thủ công hoặc cập nhật plugin.
+- Syncs files and restarts the container/service per plugin semantics.
+- Suits demo apps running `python app.py` with no internal reloader.
+- Introduces a brief interruption while the process restarts; health status may flicker temporarily.
+- Action support depends on the Compose plugin version; check `docker compose version`, `docker compose watch --help`, and your actual setup. If unsupported, fall back to `sync` + manual restart or upgrade the plugin.
 
 ### 2.6. `rebuild`
 
-- Build lại image theo build context/Dockerfile, rồi cập nhật service theo Compose Watch workflow.
-- Cần thiết khi Dockerfile, dependency build hoặc các file thuộc layer build thay đổi.
-- `rebuild` thường chậm hơn `sync`; không áp dụng nó cho mọi lần sửa text.
-- `rebuild` API **không đồng nghĩa rebuild hoặc xóa PostgreSQL volume**.
+- Rebuilds the image using the build context/Dockerfile, then updates the service via the Compose Watch workflow.
+- Required when the Dockerfile, build dependencies, or baked build-layer files change.
+- `rebuild` is typically slower than `sync`; do not use it for ordinary text edits.
+- Rebuilding the API **never rebuilds or wipes the PostgreSQL volume**.
 
-### 2.7. Phân biệt Docker Compose CLI commands
+### 2.7. Distinguishing Docker Compose CLI Commands
 
-| Lệnh | Mục tiêu | Điều không được suy ra |
+| Command | Purpose | What NOT to Infer |
 | --- | --- | --- |
-| `docker compose up -d` | Tạo/chạy/reconcile services theo model | Không tự quan sát file nếu chưa bật Watch |
-| `docker compose up -d --build` | Build image có `build` rồi tạo/chạy stack | Không phải công cụ hot reload |
-| `docker compose restart api` | Restart container/process đang có | Không tự áp dụng thay đổi env/image/mount config trong Compose |
-| `docker compose up -d --force-recreate api` | Recreate container theo model được chọn | Không tự build lại nếu image chưa thay |
-| `docker compose watch` | Theo dõi host changes và thực thi `develop.watch` | Không phải một container daemon chạy độc lập mãi |
-| `docker compose up --watch` | Kết hợp chạy stack và watch theo CLI hỗ trợ | Không thay nguyên tắc kiểm health/SQL |
-| `docker compose config` | Hiện model hiệu lực sau interpolation/merge | Không xác nhận runtime thực sự ready |
-| `docker compose logs -f api` | Theo dõi stdout/stderr của container | Không chứng minh Watch đang được bật |
+| `docker compose up -d` | Create/start/reconcile services per model | Does not watch files unless Watch is enabled |
+| `docker compose up -d --build` | Build images with `build` then start stack | Not a hot-reload tool |
+| `docker compose restart api` | Restart existing container/process | Does not apply env/image/mount edits in Compose YAML |
+| `docker compose up -d --force-recreate api` | Recreate container per selected model | Does not rebuild if the image has not changed |
+| `docker compose watch` | Watch host changes and run `develop.watch` | Not a persistent standalone container daemon |
+| `docker compose up --watch` | Combine starting stack and watching per CLI support | Does not replace health/SQL checks |
+| `docker compose config` | Print effective model after interpolation/merge | Does not verify runtime readiness |
+| `docker compose logs -f api` | Follow container stdout/stderr | Does not prove Watch is active |
 
-Nếu cần đổi `environment`, `ports`, `networks` hoặc `volumes`, thường phải áp dụng model bằng `up` để Compose recreate container nếu cần. **Restart process không thay cấu hình container đã được tạo.**
+Changing `environment`, `ports`, `networks`, or `volumes` generally requires `up` so Compose recreates the container. **Restarting a process does not alter an already-created container's configuration.**
 
-## 3. Chọn bind hay Watch bằng bài toán cụ thể
+## 3. Choosing Bind vs. Watch Using Concrete Criteria
 
-| Tiêu chí | Bind mount | Compose Watch |
+| Criterion | Bind Mount | Compose Watch |
 | --- | --- | --- |
-| Cơ chế cập nhật | Host filesystem xuất hiện tại target | CLI theo dõi, sync/restart/rebuild có chủ đích |
-| Cần process reload? | Có nếu code không tự reload | Có thể dùng `sync+restart` |
-| File lớn hoặc cây thư mục rộng | Mount toàn cây có thể tạo I/O cross-OS đáng kể | Đồng bộ có chọn lọc; vẫn có overhead Watch |
-| Bảo vệ source path | Chọn mount cực hẹp, read-only khi có thể | Chọn `path`, `ignore`, `target` cực hẹp |
-| Phụ thuộc CLI đang chạy? | Không, mount tồn tại khi container sống | Có, phải chạy/watch process để nhận edits |
-| Dependency/build changes | Cần build/recreate thủ công | `rebuild` đúng file thay đổi |
-| Quyền ghi phía container | Có thể dùng bind read-only nếu app chỉ đọc | Sync cần quyền ghi target trong container |
-| Docker Desktop/WSL2 | Cần kiểm hiệu năng file sharing | Cần kiểm filesystem events và sync permissions |
-| Độ trung thực với release image | Source bind có thể đè code image | Watch cũng sửa filesystem dev container, không phải release |
-| Phù hợp nhất | Dev đơn giản, frameworks có reload riêng | Dev cần action-driven sync/restart/rebuild |
+| Update mechanism | Host filesystem exposed at target | CLI watches and triggers intentional sync/restart/rebuild |
+| Needs process reload? | Yes if code doesn't self-reload | Can use `sync+restart` |
+| Large files or deep trees | Mounting whole trees adds noticeable cross-OS I/O | Selective sync; Watch still has watcher overhead |
+| Protecting source paths | Use narrow mounts, read-only where possible | Use narrow `path`, `ignore`, and `target` |
+| Depends on running CLI? | No, mount lives with the container | Yes, watch process must stay running for edits |
+| Dependency/build edits | Requires manual build/recreate | `rebuild` triggered for those files |
+| Container write permissions | Can be read-only if app only reads | Sync requires write permission at container target |
+| Docker Desktop/WSL2 | Must test file-sharing performance | Must test filesystem events and sync permissions |
+| Fidelity to release image | Bind mount can shadow image code | Watch also mutates dev container filesystem, not a release |
+| Best suited for | Simple dev or frameworks with own reloader | Action-driven sync/restart/rebuild workflows |
 
-**Không có lựa chọn luôn tốt hơn.** Hãy đo latency của một change nhỏ, CPU/I/O, logs và độ ổn định khi rename/save; chọn theo platform và repo thực tế.
+**Neither option is universally better.** Measure latency of a small edit, CPU/I/O, logs, and behavior on atomic saves; choose based on your platform and repository.
 
-## 4. Điều kiện tiên quyết và phạm vi an toàn
+## 4. Prerequisites and Safety Scope
 
-### 4.1. Yêu cầu môi trường
+### 4.1. Environment Requirements
 
-- Docker Engine hoặc Docker Desktop được cài và daemon reachable.
-- Docker Compose **plugin v2** với các tính năng Watch phù hợp; xác minh CLI thay vì suy đoán vì phiên bản có thể thay đổi.
-- Bash/Zsh hoặc PowerShell để tạo file và chạy lệnh.
-- HTTP client trên host (`curl` hoặc `Invoke-RestMethod`).
-- Port host `8086` rảnh, hoặc đặt `APP_PORT` khác khi chạy.
-- Quyền tạo Docker containers, build image và bind mount trong workspace riêng.
+- Docker Engine or Docker Desktop installed with a reachable daemon.
+- Docker Compose **plugin v2** with suitable Watch support; verify via CLI rather than guessing since versions evolve.
+- Bash/Zsh or PowerShell for creating files and running commands.
+- Host HTTP client (`curl` or `Invoke-RestMethod`).
+- Host port `8086` free, or override `APP_PORT` when running.
+- Permission to create containers, build images, and bind-mount within an isolated workspace.
 
 ~~~bash
 docker context show
@@ -177,28 +177,28 @@ docker compose version
 docker compose watch --help
 ~~~
 
-Nếu help không nhận lệnh/action cần thiết, cập nhật Compose plugin theo quy trình môi trường **hoặc** hoàn thành nhánh bind mount trước. Không yêu cầu tất cả người học dùng một phiên bản chính xác không được kiểm chứng.
+If `--help` does not recognize the required command or action, update the Compose plugin per environment policy **or** complete the bind-mount branch first. Learners are not assumed to share one unverified exact plugin version.
 
-### 4.2. Không làm bài trên host production
+### 4.2. Never Run This Lab on a Production Host
 
-- Không dùng secret production, DB volume production hoặc external volume dùng chung.
-- Không bind thư mục người dùng rộng, `~/.ssh`, Docker socket hoặc directory chứa mật khẩu.
-- Không publish DB ra host.
-- Không `docker compose down -v` nếu chưa chấp nhận xóa data lab thuộc đúng project.
-- Với remote Docker context, bind source path có ngữ nghĩa trên host/Engine được quản lý; tài liệu này ưu tiên **local Docker Engine/Desktop**.
+- Never use production secrets, production DB volumes, or shared external volumes.
+- Never bind broad user home directories, `~/.ssh`, the Docker socket, or password directories.
+- Never publish the DB to the host.
+- Never run `docker compose down -v` unless you accept wiping that project's lab data.
+- With a remote Docker context, bind source paths resolve on the managed Engine/host; this guide targets a **local Docker Engine/Desktop**.
 
-### 4.3. Lưu ý Linux, macOS, Windows/WSL2
+### 4.3. Notes for Linux, macOS, and Windows/WSL2
 
-- **Linux native:** owner UID/GID của source/target và quyền ghi trong container ảnh hưởng cả bind/Watch.
-- **Docker Desktop macOS/Windows:** filesystem sharing, file event translation, case sensitivity và I/O latency có thể khác Linux.
-- **WSL2:** đặt source code trong filesystem distro Linux thường giúp trải nghiệm container/Linux file watcher ổn định hơn so với host NTFS qua `/mnt/c`, nhưng cần đo trong môi trường thực.
-- **Windows PowerShell 5.1:** thao tác tạo file UTF-8 với `Set-Content` có thể sinh encoding/BOM khác kỳ vọng; ví dụ dùng .NET `WriteAllText` không BOM khi cần.
-- **macOS/Windows:** đừng mặc định `chmod 777` giải quyết vấn đề ownership; kiểm cả Docker Desktop file-sharing permissions.
-- Nếu container không có `curl`/`ss`/`nslookup`, lab dùng Python standard library thay vì cài thêm tools vào image.
+- **Native Linux:** source/target UID/GID ownership and container write permissions affect both bind and Watch.
+- **Docker Desktop macOS/Windows:** filesystem sharing, event translation, case sensitivity, and I/O latency can differ from Linux.
+- **WSL2:** keeping source inside the Linux distro filesystem often improves container/Linux file-watcher reliability over host NTFS via `/mnt/c`, though you should measure in your setup.
+- **Windows PowerShell 5.1:** `Set-Content` with UTF-8 may emit unexpected encodings/BOMs; examples use .NET `WriteAllText` without BOM where needed.
+- **macOS/Windows:** never assume `chmod 777` fixes ownership; check Docker Desktop file-sharing permissions too.
+- When containers lack `curl`/`ss`/`nslookup`, the lab uses the Python standard library instead of installing extra packages into images.
 
-## 5. Tổ chức dự án và vòng lặp thao tác
+## 5. Project Layout and Workflow Loop
 
-### 5.1. Cấu trúc thư mục
+### 5.1. Directory Structure
 
 ~~~text
 compose-devloop-lab/
@@ -220,11 +220,11 @@ compose-devloop-lab/
     └── db_password.txt
 ~~~
 
-`compose.yaml` là nền: mô tả services, networks, volume, secret và healthcheck. **Không có source bind hoặc `develop.watch` trong file nền.**
+`compose.yaml` is the base: declaring services, networks, volumes, secrets, and healthchecks. **It contains no source bind mounts and no `develop.watch`.**
 
-`compose.bind.yaml` và `compose.watch.yaml` là **hai lựa chọn thay thế nhau**, không được ghép cả hai. `compose.release.yaml` chỉ dùng cho phần kiểm “dev config không đi vào release”, không phải bản deployment Internet hoàn chỉnh.
+`compose.bind.yaml` and `compose.watch.yaml` are **mutually exclusive alternatives**—never merge both at once. `compose.release.yaml` is solely for verifying "dev config does not leak into release", not a full Internet production manifest.
 
-### 5.2. Chuẩn bị Bash/Zsh
+### 5.2. Setup on Bash/Zsh
 
 ~~~bash
 mkdir -p compose-devloop-lab/api/content
@@ -237,15 +237,15 @@ printf '%s' 'devloop-lab-only-not-production' \
 printf '%s\n' 'hello-from-source-v1' \
   > api/content/message.txt
 
-# Với lab local: bảo vệ traversal thư mục host; file phải
-# có quyền đọc phù hợp với container dùng secret.
+# Local lab: restrict host directory traversal; the file must remain
+# readable by the container using the secret.
 chmod 0700 local-secrets
 chmod 0644 local-secrets/db_password.txt
 ~~~
 
-Lưu ý quyền secret `0644` chỉ là đánh đổi của lab **file-backed** để container không cùng UID có thể đọc; directory host `0700` hạn chế host traversal theo DAC. Khi secret được mount vào container, quyền đọc có thể rộng hơn yêu cầu production. Với môi trường thật dùng secret manager/group/ACL phù hợp, không sao chép mode lab theo máy móc.
+Note that `0644` on the secret is a **file-backed lab tradeoff** so containers with different UIDs can read it, while host directory `0700` limits DAC traversal on the host. Once mounted into a container, permissions may be broader than production requires. Real environments should use a secret manager or proper group/ACL mappings rather than blindly copying lab permissions.
 
-### 5.3. Chuẩn bị Windows PowerShell
+### 5.3. Setup on Windows PowerShell
 
 ~~~powershell
 New-Item -ItemType Directory -Force compose-devloop-lab\api\content | Out-Null
@@ -265,7 +265,7 @@ Set-Location compose-devloop-lab
 )
 ~~~
 
-Windows NTFS ACL không tự tương đương mode Linux `0600`. Với credential thật cần kiểm owner, ACL và quy tắc file sharing; ví dụ chỉ tạo password thử nghiệm.
+Windows NTFS ACLs do not map directly to Linux `0600`. For real credentials, verify owners, ACLs, and file-sharing rules; the example uses only a dummy test password.
 
 ### 5.4. File `.gitignore`
 
@@ -283,17 +283,17 @@ __pycache__/
 *.pem
 ~~~
 
-`.gitignore` không xóa credential đã từng commit vào history; nếu thật sự lộ phải revoke/rotate. `.dockerignore` giới hạn build context và có mục đích khác. Không commit file chứa mật khẩu, CI tokens hoặc bản dump database.
+`.gitignore` does not remove previously committed credentials from history; real leaks require revocation/rotation. `.dockerignore` scopes the build context and serves a different purpose. Never commit password files, CI tokens, or database dumps.
 
-## 6. Ứng dụng Python minh họa hai cơ chế cập nhật
+## 6. Python Application Illustrating Both Update Mechanisms
 
-### 6.1. Nội dung `api/content/message.txt`
+### 6.1. Contents of `api/content/message.txt`
 
 ~~~text
 hello-from-source-v1
 ~~~
 
-Ứng dụng sẽ đọc file này **mỗi HTTP GET `/`**. Vì vậy nhìn thấy file mới đủ để thay response; không cần reload Python code.
+The app reads this file **on every HTTP GET `/`**. File visibility alone therefore changes the response, with no Python reload needed.
 
 ### 6.2. File `api/app.py`
 
@@ -340,7 +340,7 @@ class Handler(BaseHTTPRequestHandler):
             )
 
         if self.path == "/":
-            # Đọc lại nội dung ở MỖI request.
+            # Re-read content on EVERY request.
             message = MESSAGE_PATH.read_text("utf-8").strip()
             return self.reply(
                 200,
@@ -357,12 +357,12 @@ if __name__ == "__main__":
     ThreadingHTTPServer(("0.0.0.0", 8000), Handler).serve_forever()
 ~~~
 
-**Hai đặc điểm cố ý:**
+**Two intentional characteristics:**
 
-- `MESSAGE_PATH.read_text()` nằm trong handler, nên `message.txt` mới ảnh hưởng response ở request tiếp theo nếu file đã đồng bộ/được mount.
-- `REVISION` được định nghĩa khi process Python chạy `app.py`. Sửa file code mà không restart Python **không thay giá trị constant đang ở trong memory**.
+- `MESSAGE_PATH.read_text()` runs inside the handler, so a new `message.txt` affects the next request immediately once synced/mounted.
+- `REVISION` is evaluated when Python starts `app.py`. Editing the file without restarting Python **does not change the constant in memory**.
 
-API có health `/ready` thử TCP PostgreSQL để thực hành phụ thuộc nhiều container. **TCP thành công không chứng minh SQL authentication hoặc schema đã đúng**. Service `db-smoke` sẽ kiểm SQL.
+The API exposes `/ready` testing TCP reachability to PostgreSQL to practice multi-container dependencies. **TCP reachability does not prove SQL authentication or schema correctness**. Service `db-smoke` verifies SQL.
 
 ### 6.3. `api/Dockerfile`
 
@@ -376,8 +376,8 @@ WORKDIR /app
 COPY --chown=10001:10001 app.py /app/app.py
 COPY --chown=10001:10001 content/ /app/content/
 
-# Compose Watch sync vào /app: thư mục đích phải writable
-# bởi process/user mà cơ chế sync trong môi trường đang dùng yêu cầu.
+# Compose Watch syncs into /app: the target must be writable
+# by the process/user required by the environment's sync mechanism.
 RUN chown -R 10001:10001 /app
 
 USER 10001:10001
@@ -386,9 +386,9 @@ EXPOSE 8000
 CMD ["python", "-u", "/app/app.py"]
 ~~~
 
-`COPY --chown` và `RUN chown` cung cấp các quyền thuận lợi cho Watch đồng bộ vào `/app`. Không nên chạy production app với root chỉ để giải quyết một lỗi Watch. `WORKDIR /app` và file code/content **đều nằm trong image**, vì thế bản build đầu tiên chạy được ngay cả khi chưa bật bind/Watch.
+`COPY --chown` and `RUN chown` grant permissions so Watch can sync into `/app`. Never run a production app as root just to fix a Watch error. `WORKDIR /app` and both code and content files **live inside the image**, so the first build runs even before enabling bind or Watch.
 
-Trong Watch dev, root filesystem không đặt `read_only: true` vì sync cần ghi vào target. Ở release, cân nhắc read-only filesystem và tmpfs riêng theo policy.
+In Watch dev mode, the root filesystem omits `read_only: true` because sync must write to targets. For releases, apply a read-only root filesystem and dedicated `tmpfs` per policy.
 
 ### 6.4. `api/.dockerignore`
 
@@ -407,11 +407,11 @@ __pycache__/
 *.pem
 ~~~
 
-`build.context: ./api` chỉ gửi thư mục `api/` vào Docker builder; `local-secrets/` nằm ngoài context. Nếu sau này đổi context thành `.`, phải review lại `.dockerignore` ở đúng context root.
+`build.context: ./api` sends only `api/` to the Docker builder; `local-secrets/` sits outside the context. If you ever change the context to `.`, review `.dockerignore` at that context root.
 
-Không thêm `app.py` hoặc `content/` vào `.dockerignore`, nếu không image mới sẽ **không có các file `COPY` cần thiết**.
+Never add `app.py` or `content/` to `.dockerignore`, or new builds will **miss the files required by `COPY`**.
 
-## 7. File nền `compose.yaml` có PostgreSQL và test clients
+## 7. Base `compose.yaml` with PostgreSQL and Test Clients
 
 ~~~yaml
 name: compose_devloop_lab
@@ -531,28 +531,28 @@ secrets:
     file: ./local-secrets/db_password.txt
 ~~~
 
-### 7.1. Đọc từng phần
+### 7.1. Reading Each Section
 
-- `db` có **named volume**; PostgreSQL 17 dùng `/var/lib/postgresql/data`. Khi đổi PostgreSQL major, phải đọc hướng dẫn layout/upgrade của image đang dùng, không suy rằng tất cả version có cùng data directory.
-- `POSTGRES_PASSWORD_FILE` trỏ **file trong DB container**, được cấp từ Compose file-backed secret. `POSTGRES_PASSWORD_FILE` dùng lúc cluster init đầu; đổi file secret **không tự thay** password DB role trong cluster đã có.
-- `api` chỉ được publish trên **host loopback** khi chọn overlay dev; file nền không có `ports`. Docker network clients dùng `api:8000`, không dùng `localhost:8086` từ container khác.
-- `frontend` dành cho API và HTTP smoke. `backend` dành cho API/DB/db-smoke. `backend.internal` hỗ trợ tách topology, không thay PostgreSQL authentication.
-- `smoke` không có DB credential và không cần gắn backend. Nó gọi API qua Docker DNS để kiểm thực tế peer network.
-- `db-smoke` chỉ bật khi chạy test profile, dùng SQL và DB secret. Nó không chạy mặc định cùng `up -d`.
-- `pg_data` bền qua API restart/recreate. Nó **không phải offsite backup**.
+- `db` uses a **named volume**; PostgreSQL 17 uses `/var/lib/postgresql/data`. When changing PostgreSQL major versions, check the image's layout/upgrade documentation—never assume all versions share the same data path.
+- `POSTGRES_PASSWORD_FILE` points to **a file inside the DB container**, populated from a file-backed Compose secret. `POSTGRES_PASSWORD_FILE` applies during initial cluster creation; editing the secret file later **does not auto-update** the DB role password inside an existing cluster.
+- `api` publishes to **host loopback** only when a dev overlay is merged; the base file omits `ports`. Clients on Docker networks use `api:8000`, not `localhost:8086` from another container.
+- `frontend` connects API and HTTP smoke; `backend` connects API, DB, and `db-smoke`. `backend.internal` separates topology, not replacing PostgreSQL authentication.
+- `smoke` holds no DB credentials and does not attach to `backend`. It calls the API over Docker DNS to test peer networking realistically.
+- `db-smoke` activates only under the `test` profile, using SQL and the DB secret. It does not start automatically on `up -d`.
+- `pg_data` persists across API restarts/recreations. It is **not an off-site backup**.
 
-### 7.2. Những thứ cố ý không có ở file nền
+### 7.2. Intentionally Omitted from the Base File
 
-- Không bind source code.
-- Không `develop.watch`.
-- Không `build` cho API ở base; chỉ overlay dev mới cho phép build từ host.
-- Không expose/publish DB port 5432 ra host.
-- Không `privileged`, Docker socket mount hoặc raw DB password trong YAML.
-- Không bắt buộc một debug endpoint từ ứng dụng.
+- No source code bind mounts.
+- No `develop.watch`.
+- No API `build` in base; only dev overlays build from host source.
+- No host exposure/publishing of DB port 5432.
+- No `privileged`, Docker socket mounts, or raw DB passwords in YAML.
+- No debug endpoints required from the app.
 
-Cấu hình nền không publish host port, không build và không mount source. **Nó vẫn chưa phải manifest release hoàn chỉnh** nếu image reference, hardening, ingress, secret source và backup chưa được kiểm duyệt. Các overlay dev mới bổ sung `ports`; release giữ nguyên trạng thái không publish và được kiểm tra model cuối.
+The base config publishes no host ports, builds nothing, and mounts no source. **It is not yet a complete release manifest** without reviewed image references, hardening, ingress, secret sources, and backups. Dev overlays add `ports`; the release overlay keeps ports unpublished and is verified by a final model guard.
 
-## 8. Overlay lựa chọn 1: `compose.bind.yaml`
+## 8. Overlay Option 1: `compose.bind.yaml`
 
 ~~~yaml
 services:
@@ -577,32 +577,32 @@ services:
           create_host_path: false
 ~~~
 
-### 8.1. Vì sao mount hẹp thay vì `.:/app`?
+### 8.1. Why Narrow Mounts Instead of `.:/app`?
 
-Hai bind chỉ cho container thấy:
+These two bind mounts expose only:
 
-- `api/app.py`, file mã nguồn chính.
-- `api/content/`, thư mục nội dung text.
+- `api/app.py`, the main source file.
+- `api/content/`, the text content directory.
 
-Không mount `.git/`, `local-secrets/`, home directory, Docker socket, DB volume hay toàn bộ repository. `read_only: true` đủ vì API **chỉ đọc** mã nguồn/nội dung; host editor ghi vào source file bên ngoài container.
+They do not mount `.git/`, `local-secrets/`, home directories, the Docker socket, the DB volume, or the whole repository. `read_only: true` suffices because the API **only reads** source/content while your host editor writes externally.
 
-Nếu ứng dụng cần ghi file cache/compiled assets, tạo **đường lưu riêng** có ownership rõ, không đổi toàn bộ code mount thành writable vô điều kiện.
+If an application must write cache files or compiled assets, create a **dedicated writable path** with explicit ownership instead of making all code mounts writable unconditionally.
 
-### 8.2. Giới hạn của bind với Python
+### 8.2. Limits of Bind Mounts with Python
 
-Sửa `api/content/message.txt`: vì API đọc mỗi request, phản hồi HTTP thay ngay khi bytes mới xuất hiện trong container.
+Edit `api/content/message.txt`: because the API reads it per request, HTTP responses change as soon as the new bytes appear in the container.
 
-Sửa `api/app.py`: file trong mount thay đổi nhưng process Python vẫn giữ `REVISION` đã nạp. Chạy `docker compose restart api` để process đọc lại code. **Không cần rebuild image** cho chỉnh sửa code đã được bind.
+Edit `api/app.py`: the file in the mount changes, yet the Python process still holds the previously imported `REVISION`. Run `docker compose restart api` so Python re-reads the code. **No image rebuild is needed** for edits to bind-mounted code.
 
-### 8.3. `create_host_path: false` và khởi tạo
+### 8.3. `create_host_path: false` and Initialization
 
-Vì source paths đã được tạo trước, yêu cầu không tạo host path tự động giúp phát hiện gõ sai file. Nếu source file không tồn tại, Compose sẽ báo lỗi thay vì âm thầm tạo một **directory** làm hỏng target mount.
+Because source paths are created upfront, disabling automatic host-path creation catches typos. If a source file is missing, Compose fails explicitly instead of silently creating an empty **directory** that breaks the target mount.
 
-### 8.4. Bind mount và source ownership
+### 8.4. Bind Mounts and Source Ownership
 
-Container dùng user `10001:10001`; file mount chỉ đọc. Nếu host bảo vệ file quá chặt, process vẫn có thể `Permission denied`. Trên Linux kiểm host owner/mode; trên Desktop kiểm file sharing/ACL. Không chạy `chmod -R 777` hoặc mount toàn `/home/user` để “chữa lỗi”.
+The container runs as `10001:10001` with read-only mounts. If the host locks down file permissions too tightly, the process can still hit `Permission denied`. On Linux, check host owner/mode; on Docker Desktop, check file sharing/ACLs. Never run `chmod -R 777` or mount `/home/user` to "fix it".
 
-## 9. Overlay lựa chọn 2: `compose.watch.yaml`
+## 9. Overlay Option 2: `compose.watch.yaml`
 
 ~~~yaml
 services:
@@ -614,15 +614,15 @@ services:
       - "127.0.0.1:${APP_PORT:-8086}:8000"
     develop:
       watch:
-        # Thay nội dung: API đọc lại mỗi request, không restart.
+        # Content change: API re-reads per request, no restart.
         - action: sync
           path: ./api/content
           target: /app/content
           ignore:
             - "*.tmp"
 
-        # Thay Python source: đồng bộ rồi restart process.
-        # Ignore content và Dockerfile để tránh hai action đồng thời.
+        # Python source change: sync then restart process.
+        # Ignore content and Dockerfile to avoid overlapping actions.
         - action: sync+restart
           path: ./api
           target: /app
@@ -633,35 +633,35 @@ services:
             - __pycache__/
             - "*.pyc"
 
-        # Thay Dockerfile: cần rebuild image.
+        # Dockerfile change: rebuild image.
         - action: rebuild
           path: ./api/Dockerfile
 
-        # Thay phạm vi build context exclusion: cũng cần rebuild.
+        # Build context exclusion change: also rebuild.
         - action: rebuild
           path: ./api/.dockerignore
 ~~~
 
-### 9.1. Giải thích từng rule
+### 9.1. Explaining Each Rule
 
-| Rule | Host path | Container target | Hành động |
+| Rule | Host Path | Container Target | Action |
 | --- | --- | --- | --- |
-| 1 | `api/content/` | `/app/content/` | `sync`, không restart |
-| 2 | `api/` ngoại trừ `content/`, Dockerfile, `.dockerignore` | `/app/` | `sync+restart` cho Python source |
-| 3 | `api/Dockerfile` | Không cần target | `rebuild` image |
-| 4 | `api/.dockerignore` | Không cần target | `rebuild` theo build inputs |
+| 1 | `api/content/` | `/app/content/` | `sync`, no restart |
+| 2 | `api/` excluding `content/`, Dockerfile, `.dockerignore` | `/app/` | `sync+restart` for Python source |
+| 3 | `api/Dockerfile` | No target needed | `rebuild` image |
+| 4 | `api/.dockerignore` | No target needed | `rebuild` per build inputs |
 
-**Kiểm tra phiên bản:** các action `sync+restart` và cách Watch áp dụng pattern/file riêng tùy Docker Compose plugin hỗ trợ. Nếu `docker compose config --quiet` từ chối một action hoặc Watch help không có chức năng tương ứng, dùng phiên bản plugin phù hợp hoặc giảm cấu hình thành `sync` + restart thủ công. Đừng khẳng định một version cố định mà không xác minh tool trong môi trường thật.
+**Version check:** actions like `sync+restart` and single-file Watch pattern handling depend on your Docker Compose plugin version. If `docker compose config --quiet` rejects an action or Watch `--help` lacks it, upgrade to a supported plugin version or simplify to `sync` + manual restart. Never assume a fixed version capability without checking the actual tool.
 
-### 9.2. Vì sao `sync+restart` target là `/app`?
+### 9.2. Why Does `sync+restart` Target `/app`?
 
-Rule thứ hai quan sát thư mục `./api` và đồng bộ những file được phép vào `/app`. Nhờ đó app code được đặt đúng `/app/app.py` trước khi restart. Các exclude patterns ngăn `content/` bị đồng bộ hai lần và ngăn Dockerfile bị xem như nội dung runtime.
+The second rule watches `./api` and syncs allowed files into `/app`, placing `app.py` at `/app/app.py` before restarting. The ignore patterns prevent `content/` from syncing twice and keep `Dockerfile` from being treated as runtime content.
 
-### 9.3. `ignore` không phải chính sách bảo mật tổng thể
+### 9.3. `ignore` Is Not a Complete Security Policy
 
-`ignore` kiểm những path sẽ trigger/copy trong Watch rule tương ứng; `.dockerignore` kiểm build context, `.gitignore` kiểm Git staging. Chúng **không thay thế nhau**. Nếu thư mục `api/` sau này chứa `.env`, keys hoặc data dump, phải cập nhật cả repo/build/watch exclusions và kiểm source ownership.
+`ignore` controls which paths trigger/copy in a given Watch rule; `.dockerignore` controls the build context; `.gitignore` controls Git staging. They **do not replace one another**. If `api/` later holds `.env`, keys, or data dumps, update repo, build, and watch exclusions together and check source ownership.
 
-Ví dụ mở rộng rule thứ hai:
+Example expanded ignore list for rule two:
 
 ~~~yaml
 ignore:
@@ -678,27 +678,27 @@ ignore:
   - "*.pyc"
 ~~~
 
-Nếu bạn có `requirements.txt` hoặc `pyproject.toml` ảnh hưởng dependency installation trong image, hãy đặt **rule rebuild riêng** cho các files đó, đồng thời exclude chúng khỏi `sync+restart` để không nạp một environment có dependency chưa được cài.
+If you add `requirements.txt` or `pyproject.toml` affecting image dependencies, configure a **dedicated `rebuild` rule** for those files and exclude them from `sync+restart` so new code never runs against uninstalled dependencies.
 
-### 9.4. Điều kiện ghi trong container
+### 9.4. Container Write Requirements
 
-Compose Watch phải có cách ghi file target trong container. `/app` và `/app/content` được chown cho UID 10001 trong Dockerfile để giảm lỗi quyền. Nếu bạn đặt `read_only: true` lên root filesystem trong dev Watch, `sync` có thể fail vì không sửa được source target.
+Compose Watch must be able to write to target paths inside the container. `/app` and `/app/content` are chowned to UID 10001 in the Dockerfile to avoid permission errors. If you enable `read_only: true` on the root filesystem during Watch dev mode, `sync` can fail because it cannot write to the target.
 
-**Không chữa bằng `privileged: true` hoặc chạy container root:** hãy kiểm UID/GID, target owner, file mode và Watch output.
+**Never "fix" this with `privileged: true` or running as root:** inspect UID/GID, target ownership, file modes, and Watch output instead.
 
-### 9.5. Watch process là thành phần của vòng lặp
+### 9.5. The Watch Process Is Part of the Loop
 
-`docker compose up -d --build` **không tự đồng bộ edits** từ `develop.watch` khi không bật chế độ Watch. Sau đó cần một terminal chạy:
+`docker compose up -d --build` **does not sync edits** from `develop.watch` unless Watch mode is running. Afterward, run in a terminal:
 
 ~~~bash
 docker compose -f compose.yaml -f compose.watch.yaml watch
 ~~~
 
-Dấu hiệu hữu ích là CLI báo đang theo dõi/áp dụng hành động. Nếu terminal đóng hoặc Watch process dừng, container API có thể vẫn chạy nhưng **không nhận file host edits mới theo cơ chế Watch**. Đừng đánh đồng trạng thái `api healthy` với `watch đang active`.
+The CLI reports watching and applying actions. If you close that terminal or stop the Watch process, the API container keeps running but **receives no further host edits via Watch**. Never equate `api healthy` with `watch active`.
 
-## 10. Preflight cho cả hai chế độ
+## 10. Preflight for Both Modes
 
-### 10.1. Docker context và plugin
+### 10.1. Docker Context and Plugin
 
 ~~~bash
 docker context show
@@ -706,9 +706,9 @@ docker compose version
 docker compose watch --help
 ~~~
 
-Chỉ tiếp tục Watch nếu CLI hỗ trợ các action được khai báo. Nếu Docker Engine chạy remote, bind host path khác local editor path; Compose Watch sync có mô hình CLI/Engine khác nên cần kiểm security/latency và quyền của endpoint remote trước khi thực hành.
+Proceed with Watch only if your CLI supports the declared actions. When Docker Engine runs remotely, host bind paths differ from your local editor paths; Compose Watch sync uses a distinct CLI/Engine channel, so verify remote endpoint security, latency, and permissions before testing.
 
-### 10.2. Validate Compose model theo từng file list
+### 10.2. Validate the Compose Model for Each File Set
 
 Bind:
 
@@ -726,32 +726,32 @@ docker compose -p devloop_watch \
   config --quiet
 ~~~
 
-Dùng thêm `docker compose ... config` trong terminal được tin cậy để xem source/target paths, published ports, `develop.watch`, secrets references và **không có** bind mounts ở Watch model. `config` không xác minh Watch action thực sự chạy được: cần start/watch rồi sửa file.
+Also run `docker compose ... config` in a trusted terminal to verify source/target paths, published ports, `develop.watch`, secret references, and **no** bind mounts in the Watch model. `config` does not prove Watch actions work at runtime: you must start/watch and edit a file.
 
-### 10.3. Kiểm port host
+### 10.3. Check Host Ports
 
 ~~~bash
 docker ps --format 'table {{.Names}}\t{{.Ports}}'
 ~~~
 
-Bind và Watch dùng cùng published host port `127.0.0.1:8086:8000`. **Chạy lần lượt**; nếu hai project cùng chạy trên một Engine, sẽ có xung đột host port. Project name khác không tạo host TCP namespace riêng. Khi cần chạy song song, cấp `APP_PORT` khác nhau có kiểm chứng.
+Bind and Watch share published host port `127.0.0.1:8086:8000`. **Run them one at a time**; running both projects concurrently on one Engine collides on the host port. Different project names do not create separate host TCP namespaces. To run in parallel, explicitly assign a different `APP_PORT`.
 
-### 10.4. Khởi tạo lại file trước mỗi nhánh
+### 10.4. Reset Source Files Before Switching Branches
 
-Nếu bạn đã hoàn thành nhánh bind và sửa file từ v1 sang v2, Watch sẽ build **từ source v2**, không phải tự quay về v1. Các smoke tests mặc định kỳ vọng v1. Trước mỗi nhánh:
+If you finish the bind branch after editing files from v1 to v2, Watch will build **from v2 source** rather than reverting to v1 automatically. Default smoke tests expect v1. Before each branch:
 
-- Đặt `api/content/message.txt` trở về `hello-from-source-v1`.
-- Đặt `REVISION = "code-v1"` trong `api/app.py`.
-- Không xóa named volume chỉ vì thay code.
-- Rebuild image lần đầu với đúng Dockerfile.
+- Reset `api/content/message.txt` to `hello-from-source-v1`.
+- Reset `REVISION = "code-v1"` in `api/app.py`.
+- Do not delete the named volume just because code changed.
+- Rebuild the initial image with the matching Dockerfile.
 
-Làm điều này trong thư mục **lab riêng**, không chạy `git restore` bừa bãi trong repository có thay đổi thật của người khác.
+Do this inside your **dedicated lab directory**—never run `git restore` recklessly in a repository holding real work.
 
-## 11. Thực hành nhánh A — Khởi động bằng bind mount
+## 11. Branch A Practice — Starting with Bind Mounts
 
-Thực hiện các lệnh trong thư mục `compose-devloop-lab`. Chỉ chạy **một nhánh tại một thời điểm** để không trùng host port 8086. Trước khi bắt đầu, `app.py` chứa `code-v1` và `message.txt` chứa `hello-from-source-v1`.
+Run commands inside `compose-devloop-lab`. Run **one branch at a time** to avoid port 8086 collisions. Confirm `app.py` starts at `code-v1` and `message.txt` starts at `hello-from-source-v1`.
 
-### 11.1. Validate và xem model hiệu lực
+### 11.1. Validate and Inspect the Effective Model
 
 Bash/Zsh:
 
@@ -772,17 +772,17 @@ docker compose -p devloop_bind -f compose.yaml -f compose.bind.yaml config --qui
 docker compose -p devloop_bind -f compose.yaml -f compose.bind.yaml config
 ~~~
 
-Xác nhận:
+Verify:
 
-- API có `build.context: ./api`.
-- API có **hai bind mounts**, source paths đúng thư mục local và targets `/app/app.py`, `/app/content`.
-- API chỉ publish `127.0.0.1:8086:8000` nếu chưa override `APP_PORT`.
-- DB có `pg_data:/var/lib/postgresql/data`, file secret và backend network.
-- Model không có `develop.watch` khi chỉ dùng bind overlay.
+- API has `build.context: ./api`.
+- API has **two bind mounts** pointing from local source paths to `/app/app.py` and `/app/content`.
+- API publishes only `127.0.0.1:8086:8000` unless `APP_PORT` is overridden.
+- DB has `pg_data:/var/lib/postgresql/data`, the file secret, and the `backend` network.
+- The model contains no `develop.watch` under the bind overlay.
 
-`docker compose config` chỉ chứng minh Compose model hợp lệ; chưa chứng minh container có quyền đọc source, database ready hay API trả HTTP.
+`docker compose config` only proves the Compose model is valid; it does not prove containers can read source, the DB is ready, or the API serves HTTP.
 
-### 11.2. Build và start services lõi
+### 11.2. Build and Start Core Services
 
 Bash/Zsh:
 
@@ -802,9 +802,9 @@ docker compose -p devloop_bind -f compose.yaml -f compose.bind.yaml up -d --buil
 docker compose -p devloop_bind -f compose.yaml -f compose.bind.yaml ps -a
 ~~~
 
-Cờ `--wait` và `--wait-timeout` cần plugin Compose tương thích. Nếu không hỗ trợ, dùng `up -d --build` và thực hiện polling `/ready` có deadline. Không tăng timeout vô hạn khi logs báo DB init hoặc file secret lỗi.
+`--wait` and `--wait-timeout` require a compatible Compose plugin. If unsupported, use `up -d --build` and poll `/ready` with a deadline. Never raise timeouts indefinitely if logs report DB init or secret file failures.
 
-### 11.3. HTTP từ host
+### 11.3. HTTP from the Host
 
 Bash:
 
@@ -822,7 +822,7 @@ Invoke-RestMethod http://127.0.0.1:8086/ready
 Invoke-RestMethod http://127.0.0.1:8086/
 ~~~
 
-Kỳ vọng response `/` có dạng:
+Expected `/` response:
 
 ~~~json
 {
@@ -833,9 +833,9 @@ Kỳ vọng response `/` có dạng:
 }
 ~~~
 
-Giá trị `instance` tùy container, không copy literal placeholder vào assertion. API bind `0.0.0.0:8000` **trong container** để Docker network có thể gọi; host binding `127.0.0.1:8086:8000` nằm tại tầng port publishing, là hai vấn đề khác nhau.
+`instance` varies per container; never hardcode placeholder values in assertions. The API binds `0.0.0.0:8000` **inside the container** so Docker network peers can reach it; host binding `127.0.0.1:8086:8000` belongs to port publishing—two distinct layers.
 
-### 11.4. HTTP smoke từ container trong frontend network
+### 11.4. HTTP Smoke from a Container on `frontend`
 
 Bash/Zsh:
 
@@ -851,15 +851,15 @@ PowerShell:
 docker compose -p devloop_bind -f compose.yaml -f compose.bind.yaml --profile test run --rm --no-deps smoke
 ~~~
 
-Kỳ vọng:
+Expected:
 
 ~~~text
 PASS HTTP devloop: code-v1 hello-from-source-v1
 ~~~
 
-`smoke` **không dùng host port 8086**; nó gọi `api:8000` qua Docker DNS và `frontend` network. Điều này bắt được lỗi network/bind trong container mà một healthcheck tự gọi localhost có thể bỏ sót.
+`smoke` **does not use host port 8086**; it calls `api:8000` via Docker DNS on the `frontend` network. This catches in-container networking/bind errors that a localhost-only healthcheck would miss.
 
-### 11.5. Authenticated SQL smoke
+### 11.5. Authenticated SQL Smoke
 
 Bash/Zsh:
 
@@ -875,15 +875,15 @@ PowerShell:
 docker compose -p devloop_bind -f compose.yaml -f compose.bind.yaml --profile test run --rm --no-deps db-smoke
 ~~~
 
-Kỳ vọng:
+Expected:
 
 ~~~text
 PASS authenticated SQL marker persisted
 ~~~
 
-`db-smoke` dùng file secret, đăng nhập PostgreSQL thật, tạo bảng/record idempotent và assert kết quả. Nó minh họa **DB được giữ riêng khỏi vòng lặp code của API**.
+`db-smoke` uses the secret file, authenticates to PostgreSQL, upserts an idempotent marker, and asserts the result. It shows **the DB stays independent of the API's code loop**.
 
-### 11.6. Ghi đường cơ sở cho phép so sánh
+### 11.6. Record a Baseline for Comparison
 
 ~~~bash
 docker compose -p devloop_bind \
@@ -899,11 +899,11 @@ docker compose -p devloop_bind \
   logs --timestamps --tail=40 api db
 ~~~
 
-Ghi thời điểm, container ID, image ID nếu cần, HTTP body, health state. Đừng in raw secret file hoặc toàn bộ environment vào báo cáo lab.
+Record timestamps, container IDs, image IDs if needed, HTTP bodies, and health state. Never print raw secret files or full environments into lab reports.
 
-## 12. Bind mount thay đổi nội dung: không cần restart
+## 12. Bind Mount Content Change: No Restart Needed
 
-### 12.1. Sửa file trên host
+### 12.1. Edit the File on the Host
 
 Bash/Zsh:
 
@@ -921,9 +921,9 @@ PowerShell:
 )
 ~~~
 
-Không đổi `api/app.py`. Do bind mount trỏ thẳng thư mục host `api/content` tới `/app/content`, request tiếp theo đọc file mới.
+Leave `api/app.py` untouched. Because the bind mount maps host `api/content` directly to `/app/content`, the next request reads the updated file.
 
-### 12.2. Xác minh từ host
+### 12.2. Verify from the Host
 
 Bash/Zsh:
 
@@ -937,7 +937,7 @@ PowerShell:
 Invoke-RestMethod http://127.0.0.1:8086/
 ~~~
 
-Kỳ vọng:
+Expected:
 
 ~~~json
 {
@@ -948,9 +948,9 @@ Kỳ vọng:
 }
 ~~~
 
-**Chứng minh:** Revision vẫn `code-v1`, tức process chưa restart, nhưng nội dung mới được đọc. Nếu nội dung cũ còn, kiểm editor đã save đúng file chưa, `docker inspect .Mounts`, target path và chương trình có thật sự đọc mỗi request không.
+**Proof:** `revision` remains `code-v1`, showing the process did not restart, yet the new content is served. If stale content appears, verify the editor saved the right file, inspect `.Mounts`, check target paths, and confirm the code re-reads on each request.
 
-### 12.3. Xem file trong container bằng Python standard library
+### 12.3. Inspect the File Inside the Container with Python Stdlib
 
 ~~~bash
 docker compose -p devloop_bind \
@@ -959,15 +959,15 @@ docker compose -p devloop_bind \
   "from pathlib import Path; print(Path('/app/content/message.txt').read_text().strip())"
 ~~~
 
-PowerShell một dòng:
+PowerShell one-liner:
 
 ~~~powershell
 docker compose -p devloop_bind -f compose.yaml -f compose.bind.yaml exec -T api python -c "from pathlib import Path; print(Path('/app/content/message.txt').read_text().strip())"
 ~~~
 
-Kỳ vọng `hello-from-source-v2`. Đây là bằng chứng **bytes đã hiện ở container path**, độc lập với việc process đã restart hay chưa.
+Expect `hello-from-source-v2`. This proves **new bytes are visible at the container path**, independent of whether the process restarted.
 
-### 12.4. Chạy lại smoke với expectation mới
+### 12.4. Rerun Smoke with the New Expectation
 
 ~~~bash
 docker compose -p devloop_bind \
@@ -976,35 +976,35 @@ docker compose -p devloop_bind \
   -e EXPECT_MESSAGE=hello-from-source-v2 smoke
 ~~~
 
-Smoke vẫn kỳ vọng `code-v1`, chỉ thay expected message. Nếu response chưa đồng bộ hoặc chương trình đọc file cũ, test sẽ non-zero.
+Smoke still expects `code-v1`, updating only the expected message. If the response is unsynced or cached by the app, the test exits non-zero.
 
-## 13. Bind mount sửa code: file mới chưa có nghĩa process đã reload
+## 13. Bind Mount Code Edit: New File Does Not Mean Process Reloaded
 
-### 13.1. Dùng editor đổi đúng một constant
+### 13.1. Edit One Constant in Your Editor
 
-Trong **`api/app.py`**:
+In **`api/app.py`**:
 
 ~~~python
 REVISION = "code-v1"
 ~~~
 
-thành:
+to:
 
 ~~~python
 REVISION = "code-v2"
 ~~~
 
-Không sửa đường dẫn file, port hoặc code SQL trong thí nghiệm này.
+Do not edit file paths, ports, or SQL code in this experiment.
 
-### 13.2. Quan sát trước khi restart
+### 13.2. Observe Before Restarting
 
 ~~~bash
 curl -fsS http://127.0.0.1:8086/
 ~~~
 
-Bạn có thể thấy `revision=code-v1`, dù file `/app/app.py` trong container đã chứa `code-v2`. Lý do: Python process đã đọc code lúc khởi động, constant được giữ trong memory.
+You will still see `revision=code-v1`, even though `/app/app.py` inside the container already contains `code-v2`. Reason: Python read the code at startup and keeps the constant in memory.
 
-Để kiểm file đã mount đúng, dùng Python process **mới**:
+To verify the mounted file using a **fresh** Python process:
 
 ~~~bash
 docker compose -p devloop_bind \
@@ -1013,9 +1013,9 @@ docker compose -p devloop_bind \
   "from pathlib import Path; p=Path('/app/app.py').read_text(); print('code-v2' in p)"
 ~~~
 
-Kỳ vọng `True`, trong khi API process cũ có thể vẫn trả `code-v1`. Hai tín hiệu này không mâu thuẫn.
+Expect `True`, while the running API process still serves `code-v1`. Those two facts do not contradict each other.
 
-### 13.3. Restart đúng service API
+### 13.3. Restart Only the API Service
 
 ~~~bash
 docker compose -p devloop_bind \
@@ -1023,15 +1023,15 @@ docker compose -p devloop_bind \
   restart api
 ~~~
 
-Sau khi `/ready` trở lại 200:
+Once `/ready` returns 200 again:
 
 ~~~bash
 curl -fsS http://127.0.0.1:8086/
 ~~~
 
-Kỳ vọng `revision=code-v2`, `message=hello-from-source-v2`.
+Expect `revision=code-v2` and `message=hello-from-source-v2`.
 
-### 13.4. Smoke đầy đủ sau restart
+### 13.4. Full Smoke Check After Restart
 
 ~~~bash
 docker compose -p devloop_bind \
@@ -1041,13 +1041,13 @@ docker compose -p devloop_bind \
   -e EXPECT_MESSAGE=hello-from-source-v2 smoke
 ~~~
 
-**Kết luận:** Bind đưa bytes mới vào container, **restart làm Python nạp code mới**; không cần rebuild image vì file bind nằm đè lên file đã `COPY` trong image.
+**Conclusion:** Bind mounts make new bytes visible inside the container, while **restarting makes Python load the new code**; no image rebuild is needed because the bind mount overlays the file `COPY`ed into the image.
 
-Nếu bạn đổi Compose `environment`, `ports` hoặc mount config thay vì source code, `restart` **không tự áp dụng** model mới. Khi đó phải dùng `up`/recreate với đúng file list.
+If you change Compose `environment`, `ports`, or mount definitions instead of source code, `restart` **will not apply** the new model. Use `up`/recreation with the proper file set instead.
 
-## 14. Chấm dứt nhánh bind trước khi chuyển sang Watch
+## 14. Stopping the Bind Branch Before Switching to Watch
 
-Trước khi chuyển nhánh, dừng riêng project bind để trả lại host port:
+Before switching branches, stop the bind project to free the host port:
 
 Bash/Zsh:
 
@@ -1063,11 +1063,11 @@ PowerShell:
 docker compose -p devloop_bind -f compose.yaml -f compose.bind.yaml down
 ~~~
 
-`down` mặc định **giữ named volume** của project. Đừng chạy `down -v` chỉ để giải phóng port, vì nó có thể xóa dữ liệu PostgreSQL lab. File nguồn host vẫn ở trạng thái `code-v2`, `hello-from-source-v2` sau nhánh bind; cần reset **có chủ đích** trước thí nghiệm Watch.
+`down` **preserves the project's named volume** by default. Never run `down -v` just to release a port, as it can wipe PostgreSQL lab data. Host source files remain at `code-v2` and `hello-from-source-v2` after the bind branch; reset them **intentionally** before the Watch experiment.
 
-### 14.1. Đặt lại file nguồn mà không động tới volume
+### 14.1. Reset Source Files Without Touching the Volume
 
-Trong editor, đổi `REVISION` thành `code-v1`. Đặt nội dung text về v1:
+In your editor, revert `REVISION` to `code-v1`. Reset the text content to v1:
 
 Bash:
 
@@ -1085,11 +1085,11 @@ PowerShell:
 )
 ~~~
 
-Nếu lab nằm trong Git repository có những thay đổi thật, kiểm diff trước khi reset file; không dùng `git restore .` một cách mù quáng.
+If your lab sits inside a Git repository with real work, inspect diffs before resetting files; never run `git restore .` blindly.
 
-## 15. Thực hành nhánh B — Chạy Compose Watch
+## 15. Branch B Practice — Running Compose Watch
 
-### 15.1. Validate Watch model
+### 15.1. Validate the Watch Model
 
 ~~~bash
 docker compose -p devloop_watch \
@@ -1101,19 +1101,19 @@ docker compose -p devloop_watch \
   config
 ~~~
 
-Xác minh:
+Verify:
 
-- API có `build.context: ./api`.
-- API có **`develop.watch`** với `sync`, `sync+restart`, `rebuild`.
-- API **không có bind mounts** trong model này.
-- Host port vẫn loopback 8086 (vì dev Watch overlay).
-- DB named volume và secret không thay đổi.
+- API has `build.context: ./api`.
+- API has **`develop.watch`** with `sync`, `sync+restart`, and `rebuild`.
+- API has **no bind mounts** in this model.
+- Host port stays loopback 8086 (from the dev Watch overlay).
+- DB named volume and secret are unchanged.
 
-Nếu Compose báo lỗi schema/action, kiểm `docker compose version` và tính năng Watch được hỗ trợ. Không sửa syntax phỏng đoán hoặc bật quyền privileged để làm Watch chạy.
+If Compose rejects schema/actions, check `docker compose version` and supported Watch features. Never guess syntax or enable `privileged` to force Watch to run.
 
-### 15.2. Build và chạy services lõi ở chế độ detached
+### 15.2. Build and Start Core Services Detached
 
-Terminal A/Bash:
+Terminal A / Bash:
 
 ~~~bash
 docker compose -p devloop_watch \
@@ -1127,9 +1127,9 @@ PowerShell:
 docker compose -p devloop_watch -f compose.yaml -f compose.watch.yaml up -d --build --wait --wait-timeout 90 db api
 ~~~
 
-`up -d --build` tạo baseline image/container; **chưa tự chạy Watch**. Do project name là `devloop_watch` khác `devloop_bind`, named volume DB của nhánh Watch là một resource khác. Không suy rằng SQL marker của bind project phải xuất hiện ở Watch project.
+`up -d --build` creates the baseline image and containers; **it does not start Watch automatically**. Because project name `devloop_watch` differs from `devloop_bind`, Watch's DB named volume is a separate resource. Do not expect the bind project's SQL marker to appear inside the Watch project.
 
-### 15.3. Mở terminal thứ hai để chạy Watch ở foreground
+### 15.3. Open a Second Terminal for Foreground Watch
 
 Terminal B:
 
@@ -1145,9 +1145,9 @@ PowerShell:
 docker compose -p devloop_watch -f compose.yaml -f compose.watch.yaml watch
 ~~~
 
-Giữ terminal B đang chạy. Terminal A dành cho edit/probes. Lệnh `watch` theo dõi files và áp dụng actions; **đừng đánh đồng với `logs -f`**.
+Keep Terminal B running. Use Terminal A for edits and probes. `watch` monitors files and applies actions; **do not confuse it with `logs -f`**.
 
-Nếu Compose plugin hiện tại hỗ trợ, có thể dùng workflow một lệnh:
+If supported by your Compose plugin, you can use the single-command workflow:
 
 ~~~bash
 docker compose -p devloop_watch \
@@ -1155,11 +1155,11 @@ docker compose -p devloop_watch \
   up --watch
 ~~~
 
-Tuy nhiên cách hai-terminal ở trên dễ quan sát ranh giới giữa **container lifecycle** và **Watch process**. Khi dùng `up --watch`, hiểu cách Ctrl+C xử lý stack theo CLI hiện tại, tránh vô tình dừng DB giữa lúc kiểm thử.
+However, the two-terminal approach makes the boundary between **container lifecycle** and the **Watch process** clearer. When using `up --watch`, verify how Ctrl+C affects the stack in your CLI version to avoid accidentally stopping the DB mid-test.
 
-### 15.4. Kiểm tra baseline khi Watch đang chạy
+### 15.4. Check Baseline While Watch Is Running
 
-Tại terminal A:
+In Terminal A:
 
 ~~~bash
 curl -fsS http://127.0.0.1:8086/
@@ -1168,9 +1168,9 @@ docker compose -p devloop_watch \
   --profile test run --rm --no-deps smoke
 ~~~
 
-Kỳ vọng code/message đều v1. Nếu không, kiểm bạn đã reset file nguồn ở bước 14.1, đã build đúng image và đang gọi đúng project/port chưa.
+Expect both code and message to be v1. If not, confirm you reset source files in Step 14.1, rebuilt the image, and are hitting the right project and port.
 
-### 15.5. Quan sát logs để phân biệt startup lỗi với sync lỗi
+### 15.5. Check Logs to Distinguish Startup Errors from Sync Errors
 
 ~~~bash
 docker compose -p devloop_watch \
@@ -1178,11 +1178,11 @@ docker compose -p devloop_watch \
   logs --timestamps --tail=80 api db
 ~~~
 
-`logs` cho biết app/DB. **Watch event/action logs** phải xem ở terminal B; đừng kết luận Watch hoạt động chỉ vì API `/live` trả 200.
+`logs` shows app and DB activity. **Watch event/action logs** appear in Terminal B; never assume Watch is working just because `/live` returns 200.
 
-## 16. Watch action `sync`: thay file nội dung, không restart
+## 16. Watch Action `sync`: Updating Content Files Without Restart
 
-### 16.1. Chỉnh `message.txt` từ host
+### 16.1. Edit `message.txt` on the Host
 
 Bash:
 
@@ -1200,24 +1200,24 @@ PowerShell:
 )
 ~~~
 
-### 16.2. Xem Watch terminal
+### 16.2. Inspect the Watch Terminal
 
-Terminal B phải ghi nhận thay đổi thuộc rule `action: sync` (cú pháp output cụ thể tùy Compose version). Nếu không có event:
+Terminal B should log a change matching the `action: sync` rule (exact formatting varies by Compose version). If no event appears:
 
-- Watch process có thực sự đang chạy không?
-- File host đã save và timestamp/content đổi chưa?
-- Có đang sửa **đúng folder** mà rule `path` quan sát không?
-- `.dockerignore`/`ignore` có vô tình loại file không?
-- Docker Desktop/WSL2 có chuyển filesystem events bình thường không?
-- Có lỗi quyền ghi `/app/content` hoặc file sharing không?
+- Is the Watch process actually running?
+- Was the host file saved with an updated timestamp/content?
+- Are you editing the **exact folder** watched by `path`?
+- Did `.dockerignore` or `ignore` accidentally exclude the file?
+- Are Docker Desktop/WSL2 filesystem events propagating properly?
+- Are there write permission errors on `/app/content` or file-sharing issues?
 
-### 16.3. Đo lại từ HTTP, không dựa hoàn toàn vào Watch log
+### 16.3. Measure via HTTP Rather Than Relying Only on Watch Logs
 
 ~~~bash
 curl -fsS http://127.0.0.1:8086/
 ~~~
 
-Kỳ vọng:
+Expected:
 
 ~~~json
 {
@@ -1228,9 +1228,9 @@ Kỳ vọng:
 }
 ~~~
 
-Vì `sync` không restart, `revision` vẫn v1 và thường `instance` không đổi. Nếu request thực hiện trước khi sync hoàn tất, response có thể còn v1 trong chốc lát; **đợi event hoàn tất rồi test bằng deadline**, không tăng sleep tùy tiện rồi coi là bảo đảm.
+Because `sync` does not restart, `revision` remains v1 and `instance` usually stays unchanged. If a request lands before sync finishes, it may briefly return v1; **wait for the sync event to finish and test within a deadline** instead of adding arbitrary `sleep` calls as guarantees.
 
-### 16.4. Kiểm bytes trong container
+### 16.4. Verify Bytes Inside the Container
 
 ~~~bash
 docker compose -p devloop_watch \
@@ -1239,9 +1239,9 @@ docker compose -p devloop_watch \
   "from pathlib import Path; print(Path('/app/content/message.txt').read_text().strip())"
 ~~~
 
-Kỳ vọng `hello-from-source-v2`.
+Expect `hello-from-source-v2`.
 
-### 16.5. HTTP smoke với expected message mới
+### 16.5. HTTP Smoke with the New Expected Message
 
 ~~~bash
 docker compose -p devloop_watch \
@@ -1250,49 +1250,49 @@ docker compose -p devloop_watch \
   -e EXPECT_MESSAGE=hello-from-source-v2 smoke
 ~~~
 
-Vẫn kỳ vọng revision v1. Nếu Watch terminal báo sync thành công nhưng HTTP cũ, cần kiểm ứng dụng có cache content ở startup không. Trong lab code đã đọc lại mỗi request, vì vậy một response stale kéo dài gợi ý sai target/file/project.
+Still expect revision v1. If the Watch terminal reports a successful sync yet HTTP returns stale data, check whether the app caches content on startup. In this lab the code reads on every request, so a persistently stale response points to the wrong target, file, or project.
 
-## 17. Watch action `sync+restart`: thay Python code
+## 17. Watch Action `sync+restart`: Changing Python Code
 
-### 17.1. Đổi revision qua editor
+### 17.1. Update `REVISION` in Your Editor
 
-Trong `api/app.py`, đổi:
+In `api/app.py`, change:
 
 ~~~python
 REVISION = "code-v1"
 ~~~
 
-thành:
+to:
 
 ~~~python
 REVISION = "code-v2"
 ~~~
 
-Đừng sửa `content/message.txt` cùng lúc nếu bạn muốn quan sát riêng action.
+Do not edit `content/message.txt` at the same time if you want to observe this action in isolation.
 
-### 17.2. Theo dõi terminal B
+### 17.2. Monitor Terminal B
 
-Watch rule thứ hai quan sát `./api`, bỏ qua `content`, Dockerfile, `.dockerignore`, cache. Khi `app.py` đổi, kỳ vọng Compose:
+The second Watch rule monitors `./api` while ignoring `content`, Dockerfile, `.dockerignore`, and caches. When `app.py` changes, Compose should:
 
-1. Phát hiện thay đổi file host.
-2. Đồng bộ `app.py` vào `/app/app.py`.
-3. Restart service API theo action `sync+restart`.
-4. API process nạp revision `code-v2`.
-5. Healthcheck API lại đánh giá `/ready`.
+1. Detect the host file edit.
+2. Sync `app.py` to `/app/app.py`.
+3. Restart the API service per `sync+restart`.
+4. The API process loads revision `code-v2`.
+5. The API healthcheck re-evaluates `/ready`.
 
-Có thể có vài giây request fail trong khoảng process restart. Bài lab không hứa zero-downtime. Docker Compose Watch không thay rolling orchestrator hay reverse proxy chịu lỗi.
+Requests can fail for a few seconds during the restart. This lab does not promise zero downtime. Docker Compose Watch does not replace a rolling orchestrator or fault-tolerant reverse proxy.
 
-### 17.3. Kiểm kết quả HTTP
+### 17.3. Verify the HTTP Result
 
 ~~~bash
 curl -fsS http://127.0.0.1:8086/
 ~~~
 
-Kỳ vọng `revision=code-v2`, `message=hello-from-source-v2`.
+Expect `revision=code-v2` and `message=hello-from-source-v2`.
 
-Nếu revision vẫn v1, trước tiên kiểm Watch terminal/action đã hoàn thành và source path/container target đã đúng. **Không tự thêm `restart api` ngay lập tức**, vì như vậy bạn sẽ che mất việc Watch không tự hoạt động. Chỉ dùng manual fallback khi xác định action/phiên bản plugin không hỗ trợ.
+If `revision` stays v1, first check the Watch terminal to verify the action completed and source/target paths match. **Do not immediately run `restart api` manually**, or you will mask a Watch failure. Use a manual fallback only after confirming your plugin version lacks `sync+restart`.
 
-### 17.4. Chạy smoke end-to-end
+### 17.4. Run End-to-End Smoke
 
 ~~~bash
 docker compose -p devloop_watch \
@@ -1302,31 +1302,31 @@ docker compose -p devloop_watch \
   -e EXPECT_MESSAGE=hello-from-source-v2 smoke
 ~~~
 
-Kỳ vọng smoke exit 0. Watch event log, HTTP response và smoke exit code là **ba bằng chứng bổ sung**, không nên chỉ lấy nhãn `healthy`.
+Expect smoke to exit 0. Watch event logs, HTTP responses, and smoke exit codes provide **three complementary proofs**—do not rely solely on the `healthy` label.
 
-### 17.5. Nếu `sync+restart` không được hỗ trợ
+### 17.5. If `sync+restart` Is Unsupported
 
-Kiểm `docker compose version` và Watch configuration. Một workaround có kiểm soát là:
+Check `docker compose version` and Watch configuration. A controlled workaround is:
 
-- Chuyển rule code thành `sync` nếu plugin hỗ trợ, giữ Watch để đồng bộ file.
-- Sau khi Watch sync xong, chạy `docker compose ... restart api` thủ công.
-- Hoặc dùng dev server/framework có hot-reloader riêng và sync code tới target đúng.
+- Change the code rule to `sync` if supported, keeping Watch for file syncing.
+- After Watch sync completes, run `docker compose ... restart api` manually.
+- Or run a framework dev server with its own hot-reloader and sync code to the right target.
 
-Ghi rõ trade-off và phiên bản plugin; không giả định mọi máy đều có action tương đương.
+Document the tradeoff and plugin version; never assume every machine supports the exact same actions.
 
-## 18. Watch action `rebuild`: thay Dockerfile
+## 18. Watch Action `rebuild`: Changing the Dockerfile
 
-### 18.1. Chỉnh metadata của image an toàn
+### 18.1. Safely Edit Image Metadata
 
-Trong `api/Dockerfile`, thêm dòng sau **trước `USER 10001:10001`**:
+In `api/Dockerfile`, add the following line **before `USER 10001:10001`**:
 
 ~~~dockerfile
 LABEL org.example.devloop="lab-v2"
 ~~~
 
-Label là metadata image, không có secret. Chọn một thay đổi có thể kiểm trong image inspect mà không làm hỏng app.
+A label is image metadata containing no secrets. It provides an inspectable change without breaking the app.
 
-### 18.2. Quan sát Watch terminal B
+### 18.2. Observe Watch Terminal B
 
 Rule:
 
@@ -1335,18 +1335,18 @@ Rule:
   path: ./api/Dockerfile
 ~~~
 
-phải trigger build mới theo Compose Watch khi Dockerfile đổi và phiên bản/plugin hỗ trợ pattern file tương ứng. Nó có thể mất lâu hơn `sync`; không phải bất kỳ chỉnh sửa file nào cũng cần rebuild.
+should trigger a new build under Compose Watch when the Dockerfile changes and your plugin supports file-level Watch paths. Rebuilds take longer than `sync`; avoid triggering rebuilds on ordinary text edits.
 
-### 18.3. Xác minh image metadata
+### 18.3. Verify Image Metadata
 
 ~~~bash
 docker image inspect compose-devloop-api:local \
   --format '{{index .Config.Labels "org.example.devloop"}}'
 ~~~
 
-Kỳ vọng `lab-v2` sau rebuild thành công. Docker image tag trong lab có thể dùng lại nhưng image ID/digest thay đổi; không coi mutable tag là release provenance.
+Expect `lab-v2` after the rebuild finishes. The lab reuses the same Docker image tag, yet the image ID/digest changes; never treat mutable tags as release provenance.
 
-Tiếp tục xác minh API:
+Continue verifying the API:
 
 ~~~bash
 docker compose -p devloop_watch \
@@ -1356,11 +1356,11 @@ docker compose -p devloop_watch \
 curl -fsS http://127.0.0.1:8086/
 ~~~
 
-Nếu Watch `rebuild` thay image/container, API vẫn cần phục vụ đúng revision/message mới. Label inspect chứng minh image build input đã được xử lý; HTTP smoke chứng minh ứng dụng sau update còn chạy được.
+If Watch `rebuild` replaces the image/container, the API must still serve the latest revision and message. Label inspection proves build inputs were processed; HTTP smoke proves the updated application works.
 
-### 18.4. Dockerfile thay đổi không đồng nghĩa DB bị xóa
+### 18.4. Dockerfile Changes Do Not Wipe the Database
 
-Chạy lại SQL test:
+Rerun the SQL test:
 
 ~~~bash
 docker compose -p devloop_watch \
@@ -1368,57 +1368,57 @@ docker compose -p devloop_watch \
   --profile test run --rm --no-deps db-smoke
 ~~~
 
-Marker idempotent phải vẫn pass. API image rebuild không phải thao tác trên `pg_data`. **Một named volume bền qua container recreate nhưng không phải backup chống mất host**.
+The idempotent marker must still pass. Rebuilding the API image does not touch `pg_data`. **A named volume survives container recreation, though it is not a backup against host loss.**
 
-### 18.5. Khi thay dependencies
+### 18.5. When Changing Dependencies
 
-Nếu sau này ứng dụng có `requirements.txt`, ví dụ Dockerfile chạy `pip install -r requirements.txt`, phải:
+If an app later adds `requirements.txt` and runs `pip install -r requirements.txt` in its Dockerfile, you must:
 
-1. Đảm bảo dependency file nằm trong build context.
-2. Dùng Watch `rebuild` cho file dependency/lockfile.
-3. Exclude file đó khỏi rule `sync+restart` để tránh code mới chạy với dependency chưa được cài.
-4. Xác minh dependency version/lockfile và test sau rebuild.
-5. Không tự truyền token cài private package qua `ARG`/`ENV` làm lộ secrets trong image history.
+1. Ensure the dependency file sits inside the build context.
+2. Attach a Watch `rebuild` rule to the dependency/lockfile.
+3. Exclude that file from `sync+restart` so new code never runs against uninstalled dependencies.
+4. Verify dependency versions/lockfiles and retest after rebuild.
+5. Never pass private-package tokens via `ARG`/`ENV`, which leaks secrets into image history.
 
-Với Dockerfile hiện tại **không có third-party Python dependencies**, nên không tạo thêm `requirements.txt` giả rồi nghĩ `pip` đang được chạy.
+The current Dockerfile **has no third-party Python dependencies**, so do not create a dummy `requirements.txt` and assume `pip` is running.
 
-## 19. Ma trận kết quả và cách nhận biết update đúng tầng
+## 19. Result Matrix and Identifying Which Layer Updated
 
-| Thí nghiệm | Thay đổi file | Quan sát cần đạt | Có build image? | Có restart API? |
+| Experiment | File Edited | Expected Observation | Image Built? | API Restarted? |
 | --- | --- | --- | --- | --- |
-| Bind A | `message.txt` v1 → v2 | HTTP message v2, revision v1 | Không | Không |
-| Bind B | `app.py` code-v1 → code-v2 | Trước restart còn v1; sau restart v2 | Không | **Thủ công** |
-| Watch A | `message.txt` v1 → v2 | Watch `sync`, HTTP message v2 | Không | Không |
-| Watch B | `app.py` code-v1 → code-v2 | Watch `sync+restart`, HTTP revision v2 | Không | **Tự động theo rule** |
-| Watch C | `Dockerfile` thêm image label | Watch `rebuild`, image metadata mới | **Có** | Service được cập nhật theo Watch |
-| DB control | SQL marker | SQL authentication và marker pass | Không liên quan | Không liên quan |
+| Bind A | `message.txt` v1 → v2 | HTTP message v2, revision v1 | No | No |
+| Bind B | `app.py` code-v1 → code-v2 | Before restart v1; after restart v2 | No | **Manual** |
+| Watch A | `message.txt` v1 → v2 | Watch `sync`, HTTP message v2 | No | No |
+| Watch B | `app.py` code-v1 → code-v2 | Watch `sync+restart`, HTTP revision v2 | No | **Automatic per rule** |
+| Watch C | `Dockerfile` adds image label | Watch `rebuild`, new image metadata | **Yes** | Service updated by Watch |
+| DB control | SQL marker | SQL auth and marker pass | Unrelated | Unrelated |
 
-### 19.1. Ghi lại event timeline
+### 19.1. Recording an Event Timeline
 
 ~~~text
-T0: Developer lưu file host
-T1: Watch ghi nhận event (nếu bật)
-T2: Sync/restart/rebuild hoàn tất
-T3: HTTP /ready trả 200
-T4: HTTP / trả đúng revision/message
+T0: Developer saves host file
+T1: Watch logs event (if running)
+T2: Sync/restart/rebuild completes
+T3: HTTP /ready returns 200
+T4: HTTP / returns expected revision/message
 T5: One-off smoke assertions pass
 ~~~
 
-Không bịa độ trễ “100 ms” cho mọi máy. Windows file sharing, remote Engine, WSL2 và Docker Desktop có performance khác nhau. Nếu muốn benchmark, đo **cùng máy, cùng source, cùng số lần lặp**, ghi thời gian/tài nguyên và giới hạn từng cấu hình.
+Do not invent a "100 ms" latency claim for every machine. Windows file sharing, remote Engines, WSL2, and Docker Desktop differ in performance. To benchmark, measure **on the same host, same source, and same iteration count**, recording timings, resources, and per-configuration limits.
 
-### 19.2. `healthy` không chứng minh thay đổi mới
+### 19.2. `healthy` Does Not Prove New Code Is Active
 
-Healthcheck API trong lab gọi `/ready`: nó có thể pass ngay cả khi revision cũ vẫn đang chạy. Cần một **functional assertion** trên response `/` (revision/message). Đây là lý do smoke tests nhận `EXPECT_REVISION` và `EXPECT_MESSAGE` rõ ràng.
+The lab's API healthcheck calls `/ready`, which can still pass while an old revision is running. You need a **functional assertion** on `/` (`revision`/`message`). That is why smoke tests explicitly take `EXPECT_REVISION` and `EXPECT_MESSAGE`.
 
-### 19.3. Restart ảnh hưởng connection lifecycle
+### 19.3. Restarts Affect Connection Lifecycles
 
-`sync+restart` gián đoạn process API và có thể làm request đang chạy fail. Nếu app thật có transaction, worker queue hoặc long-lived connections, cần shutdown signal handling, retry/backoff, idempotency và kiểm tra graceful stop riêng. Không đánh giá chỉ bằng việc file đã sync.
+`sync+restart` interrupts the API process and can drop in-flight requests. Real apps handling transactions, worker queues, or long-lived connections require shutdown signal handling, retries/backoff, idempotency, and dedicated graceful-stop testing. Never evaluate solely by whether files synced.
 
-## 20. Dữ liệu PostgreSQL qua vòng lặp dev
+## 20. PostgreSQL Data Across the Dev Loop
 
-Một lỗi phổ biến là lẫn **code state** và **data state**. API container có thể được rebuild/recreate nhiều lần trong một ngày, nhưng PostgreSQL data không được phụ thuộc vào layer API.
+A common error is conflating **code state** with **data state**. The API container can be rebuilt or recreated many times a day, while PostgreSQL data must never depend on the API's container layer.
 
-### 20.1. Kiểm marker được ghi vào named volume
+### 20.1. Verify the Marker Written to the Named Volume
 
 ~~~bash
 docker compose -p devloop_watch \
@@ -1426,9 +1426,9 @@ docker compose -p devloop_watch \
   --profile test run --rm --no-deps db-smoke
 ~~~
 
-Service test tạo bảng và upsert marker `lab=persisted`. Lặp lại không làm bảng bị nhân đôi vì có `CREATE TABLE IF NOT EXISTS` và `ON CONFLICT`.
+The test service creates the table and upserts `lab=persisted`. Rerunning does not duplicate rows thanks to `CREATE TABLE IF NOT EXISTS` and `ON CONFLICT`.
 
-### 20.2. Recreate API có chủ đích
+### 20.2. Intentionally Recreate the API
 
 ~~~bash
 docker compose -p devloop_watch \
@@ -1436,7 +1436,7 @@ docker compose -p devloop_watch \
   up -d --force-recreate api
 ~~~
 
-Trong trường hợp Compose vẫn dùng image local mới nhất, app API được tạo lại theo model; DB không bị recreate nếu không cần. Sau đó:
+With the latest local image present, Compose recreates the API per the model without recreating the DB unnecessarily. Then:
 
 ~~~bash
 docker compose -p devloop_watch \
@@ -1444,14 +1444,14 @@ docker compose -p devloop_watch \
   --profile test run --rm --no-deps db-smoke
 ~~~
 
-DB SQL assertion phải pass. **Nhưng lệnh `up -d --force-recreate api` có thể khởi động/kiểm tra dependencies theo Compose model**, do đó không dùng trên môi trường không kiểm soát; trong lab chạy core đã healthy.
+The DB SQL assertion must pass. **Note that `up -d --force-recreate api` can still check/start dependencies per the Compose model**, so never run it in uncontrolled environments; here the core stack is already healthy.
 
-### 20.3. Không đồng bộ PGDATA bằng Watch hoặc bind vào API
+### 20.3. Never Sync `PGDATA` with Watch or Bind It to the API
 
-Không thêm rule:
+Never add a rule like:
 
 ~~~yaml
-# Không làm:
+# DO NOT DO THIS:
 develop:
   watch:
     - action: sync
@@ -1459,11 +1459,11 @@ develop:
       target: /var/lib/postgresql/data
 ~~~
 
-Dữ liệu PostgreSQL là state có quy tắc consistency riêng, **không phải source code** để Watch sync. Không bind trực tiếp data directory đang chạy vào nhiều DB writers. Backup phải dùng PostgreSQL-specific methods và restore drill.
+PostgreSQL data has strict consistency rules—it is **not source code** for Watch to sync. Never bind-mount a live data directory into multiple DB writers. Backups must use PostgreSQL-native methods and restore drills.
 
-### 20.4. Khi bạn đổi project name
+### 20.4. When You Change the Project Name
 
-`devloop_bind` và `devloop_watch` thường có named volumes khác nhau vì Compose tạo volume theo project. Không thấy SQL marker của project bind trong project watch **không có nghĩa đã mất dữ liệu**. Kiểm:
+`devloop_bind` and `devloop_watch` normally create separate named volumes because Compose scopes volumes by project. Not seeing the bind project's SQL marker inside the Watch project **does not mean data was lost**. Check:
 
 ~~~bash
 docker volume ls
@@ -1472,33 +1472,33 @@ docker compose -p devloop_watch \
   ps -q db
 ~~~
 
-Sau đó inspect container ID thật:
+Then inspect the real container ID:
 
 ~~~bash
 docker container inspect DB_CONTAINER_ID --format '{{json .Mounts}}'
 ~~~
 
-Thay `DB_CONTAINER_ID` bằng output của `ps -q`. Không đoán tên volume rồi chạy `docker volume rm`.
+Replace `DB_CONTAINER_ID` with the output of `ps -q`. Never guess volume names and run `docker volume rm`.
 
-## 21. Fault injection: thử các lỗi thường xảy ra
+## 21. Fault Injection: Practicing Common Failure Scenarios
 
-Thực hiện trên project lab riêng. Mỗi lỗi cần **bằng chứng trước khi sửa**, và sau khi sửa chạy lại HTTP/SQL smoke.
+Perform these on an isolated lab project. Gather **evidence before fixing** each fault, then re-run HTTP/SQL smoke tests after fixing.
 
-### 21.1. Lỗi A — Trùng host port
+### 21.1. Fault A — Host Port Collision
 
-Nếu nhánh bind còn chạy ở `127.0.0.1:8086`, khởi động nhánh Watch với cùng port trên cùng Engine có thể báo:
+If the bind branch is still running on `127.0.0.1:8086`, starting the Watch branch with the same port on the same Engine can fail with:
 
 ~~~text
 bind: address already in use
 ~~~
 
-hoặc:
+or:
 
 ~~~text
 port is already allocated
 ~~~
 
-Cách xác minh:
+How to verify:
 
 ~~~bash
 docker ps --format 'table {{.Names}}\t{{.Ports}}'
@@ -1507,7 +1507,7 @@ docker compose -p devloop_bind \
   ps -a
 ~~~
 
-Chọn **một** project để dừng, hoặc đặt `APP_PORT` khác có chủ đích. Ví dụ Bash/Zsh:
+Stop **one** of the projects, or explicitly set a different `APP_PORT`. Bash/Zsh example:
 
 ~~~bash
 APP_PORT=18086 docker compose -p devloop_watch \
@@ -1523,7 +1523,7 @@ docker compose -p devloop_watch -f compose.yaml -f compose.watch.yaml up -d api
 Remove-Item Env:APP_PORT -ErrorAction SilentlyContinue
 ~~~
 
-Nếu đổi port qua environment, dùng **cùng giá trị** cho các lần `config`/`up`/`port` cần tái lập model. Nếu port đã được đổi lúc container tạo, chạy `config` với env khác không chứng minh runtime đang publish ở đâu. Khi cần xem port thực:
+If overriding the port via environment, pass the **same value** to subsequent `config`/`up`/`port` commands to reproduce the model accurately. Running `config` with a different env later does not reflect where the live container is actually published. Check the actual runtime port with:
 
 ~~~bash
 docker compose -p devloop_watch \
@@ -1531,26 +1531,26 @@ docker compose -p devloop_watch \
   port api 8000
 ~~~
 
-### 21.2. Lỗi B — Watch chạy nhưng không đồng bộ
+### 21.2. Fault B — Watch Running Yet Not Syncing
 
-Triệu chứng: Watch terminal không ghi nhận save hoặc log báo path ignored. Kiểm:
+Symptom: the Watch terminal logs no save event or logs that the path was ignored. Check:
 
-1. CLI Watch có đang chạy foreground không?
-2. File host được save đúng `./api/content` hay `./api/app.py`?
-3. Watch rule có ignore nhầm file không?
-4. Có phải một editor đang dùng atomic rename/temporary file? Thử save bằng cách khác.
-5. Code nằm trong filesystem được Watch theo dõi hiệu quả không?
-6. Trong Watch model có path/target đúng sau merge không?
-7. Có đang sửa một checkout Git khác với working directory của Compose không?
+1. Is the Watch CLI actively running in the foreground?
+2. Was the host file saved inside `./api/content` or `./api/app.py`?
+3. Did a Watch `ignore` rule accidentally exclude the file?
+4. Is an editor using atomic rename/temp files? Try saving differently.
+5. Does the code sit on a filesystem efficiently monitored by Watch?
+6. Are `path` and `target` right in the merged Watch model?
+7. Are you editing a different Git checkout than Compose's working directory?
 
-Không tự động restart API để “làm hết lỗi” trước khi đã ghi bằng chứng vì như vậy có thể che mất nguyên nhân Watch không chạy.
+Never manually restart the API to "make the problem go away" before recording evidence—that hides why Watch failed to trigger.
 
-### 21.3. Lỗi C — `Permission denied` khi sync
+### 21.3. Fault C — `Permission denied` During Sync
 
-Triệu chứng Watch báo không ghi được `/app` hoặc `/app/content`.
+Symptom: Watch reports it cannot write to `/app` or `/app/content`.
 
-- Kiểm `USER 10001`, `COPY --chown`, `RUN chown -R /app` của Dockerfile.
-- Xem user/owner thực trong container:
+- Check `USER 10001`, `COPY --chown`, and `RUN chown -R /app` in the Dockerfile.
+- Inspect the actual user and permissions inside the container:
 
 ~~~bash
 docker compose -p devloop_watch \
@@ -1563,32 +1563,32 @@ docker compose -p devloop_watch \
   "from pathlib import Path; import os; print(os.access('/app',os.W_OK),os.access('/app/content',os.W_OK))"
 ~~~
 
-- Nếu root filesystem đã `read_only` thì Sync có thể không ghi được.
-- Xem logs Watch terminal để biết **target thật bị từ chối**.
-- Đừng bật `privileged`, root user hoặc `chmod -R 777` như bản sửa chung.
+- If the root filesystem is `read_only`, sync cannot write there.
+- Check the Watch terminal logs to identify the **exact denied target**.
+- Never enable `privileged`, root user, or `chmod -R 777` as a generic workaround.
 
-### 21.4. Lỗi D — File thay đổi nhưng API trả code cũ
+### 21.4. Fault D — File Changed Yet API Serves Old Code
 
-Nếu chỉnh `app.py` và HTTP vẫn `code-v1`:
+If you edited `app.py` and HTTP still returns `code-v1`:
 
-- Kiểm file **trong container** có `code-v2` không.
-- Nếu có mà process chưa restart: rule chỉ `sync` hoặc Watch action chưa restart.
-- Nếu process đã restart mà vẫn v1: kiểm image/container/project và path app thực sự đang chạy.
-- Nếu dùng bind mount, `docker compose restart api` là bước có chủ đích.
-- Nếu dùng Watch, cần thấy action `sync+restart` trong terminal rồi mới kết luận.
+- Check whether the file **inside the container** contains `code-v2`.
+- If yes while the process has not restarted: the rule is `sync`-only or Watch did not trigger a restart.
+- If the process restarted yet still serves v1: check image, container, project, and the actual script path being run.
+- With bind mounts, `docker compose restart api` is an explicit step.
+- With Watch, confirm `sync+restart` appeared in the Watch terminal before concluding.
 
-### 21.5. Lỗi E — Watch rebuild nhưng image vẫn cũ
+### 21.5. Fault E — Watch Rebuilds Yet Image Stays Old
 
-- Có sửa đúng `api/Dockerfile` không?
-- File đang nằm trong build context nào?
-- Rule `rebuild` có được hỗ trợ và đang chạy không?
-- Có đặt `image:` tag khác trong shell/Compose overlay so với image bạn inspect không?
-- Build có thất bại do syntax/image pull/dependency/network không?
-- Xem Watch output, build logs và actual image ID/label; không chỉ dựa vào file timestamp trên host.
+- Did you edit the right `api/Dockerfile`?
+- Which build context contains that file?
+- Is the `rebuild` rule supported and active?
+- Is a different `image:` tag set in the shell or Compose overlay than the one you are inspecting?
+- Did the build fail due to syntax, image pull, dependencies, or network?
+- Inspect Watch output, build logs, and the actual image ID/labels rather than trusting host file timestamps alone.
 
-### 21.6. Lỗi F — API unhealthy do DB
+### 21.6. Fault F — API Unhealthy Due to DB
 
-Kiểm:
+Check:
 
 ~~~bash
 docker compose -p devloop_watch \
@@ -1600,68 +1600,68 @@ docker compose -p devloop_watch \
   logs --timestamps --tail=100 db api
 ~~~
 
-Phân biệt:
+Distinguish among:
 
-- DB init chưa xong.
-- Secret source không tồn tại/permission sai.
-- PostgreSQL data directory/mount không phù hợp image.
-- API không phân giải được `db` do network khác.
-- DB reachable qua TCP nhưng SQL auth fails.
+- DB initialization not finished yet.
+- Missing secret source or wrong permissions.
+- Incompatible PostgreSQL data directory/mount for the image.
+- API cannot resolve `db` due to network mismatch.
+- DB reachable over TCP, yet SQL authentication fails.
 
-`depends_on` với `service_healthy` chỉ giúp startup ordering, không bảo đảm app không gặp DB outage sau khi khởi động. Không thêm published DB port để “sửa” Docker service name.
+`depends_on` with `service_healthy` helps startup ordering, not post-startup DB outages. Never publish the DB port to "fix" Docker service-name resolution.
 
-### 21.7. Lỗi G — Windows/WSL2 hoặc macOS file update không ổn định
+### 21.7. Fault G — Unstable File Updates on Windows/WSL2 or macOS
 
-- Kiểm đường dẫn source có nằm trên filesystem tối ưu cho Docker Desktop/WSL2 không.
-- Kiểm file-sharing permissions và event forwarding của host.
-- Tránh watch toàn bộ dependency/vendor/git directories.
-- Thử một file text đơn giản như `message.txt` trước khi điều tra full framework.
-- Ghi phiên bản Engine/Desktop/Compose, OS và editor save mode vào báo cáo lỗi.
-- Nếu Watch không ổn định, dùng bind + manual restart để duy trì workflow dev, đồng thời xử lý nguyên nhân Watch riêng.
+- Ensure source paths sit on a filesystem optimized for Docker Desktop/WSL2.
+- Check host file-sharing permissions and event forwarding.
+- Avoid watching huge dependency, vendor, or `.git` directories.
+- Test with a plain text file like `message.txt` before debugging full frameworks.
+- Include Engine/Desktop/Compose versions, OS, and editor save mode in bug reports.
+- If Watch behaves unstably, use bind mounts + manual restarts to keep dev moving while troubleshooting Watch separately.
 
-## 22. Bảng troubleshooting theo tín hiệu, không theo phỏng đoán
+## 22. Signal-Based Troubleshooting Table (No Guessing)
 
-| Tín hiệu | Lớp nghi ngờ đầu tiên | Probe và cách sửa |
+| Signal | First Suspect Layer | Probe and Fix |
 | --- | --- | --- |
-| `docker compose config` báo schema invalid | Plugin/Watch YAML | Xem version, action, indentation |
-| `port is already allocated` | Host published port | `docker ps`, project owner, đổi port/dừng đúng stack |
-| API `running` nhưng `/ready` 503 | DB TCP/readiness | `logs db api`, network, `db-smoke` |
-| `db-smoke` auth fail, `pg_isready` pass | SQL credential/schema | Secret initialization/role/password process |
-| Bind `message.txt` v2 nhưng HTTP v1 | Path/app caching | Inspect `.Mounts`, container file, code đọc mỗi request |
-| Bind `app.py` v2 nhưng code v1 | Python import memory | Restart API process đúng project |
-| Watch `sync` không kích hoạt | Watch process/path/ignore/events | Terminal B, `config`, filesystem |
-| Watch sync báo permission denied | Container target owner/read_only | UID, `/app` owner, `USER`, Dockerfile |
-| Watch `sync+restart` có event nhưng HTTP cũ | Action fail/target sai | Process logs, verify file + actual container |
-| Watch `rebuild` không đổi label | Build không chạy hoặc inspect sai image | Build logs, tag, image ID |
-| Image rebuild xong nhưng DB marker mất | Project/volume khác hoặc data bị xóa | `.Mounts`, `docker volume ls`, SQL test |
-| CPU/I/O cao trên Desktop | Watch quá rộng, file sharing overhead | Giới hạn `path`, `ignore`, benchmark |
-| `smoke` pass nhưng HTTP host fail | Host port binding/context | `docker compose port api 8000`, Docker context |
-| HTTP host pass nhưng `smoke` fail | Docker DNS/network/service bind | Frontend membership, `api:8000` |
-| `down -v` xóa DB | Dữ liệu bị xóa do cleanup | Backup/restore; sửa runbook |
-| Watch stopped nhưng containers healthy | Watch là CLI process riêng | Khởi động lại Watch cho dev, không nhầm health |
+| `docker compose config` reports invalid schema | Plugin/Watch YAML | Check version, actions, indentation |
+| `port is already allocated` | Host published port | `docker ps`, check project owner, change port or stop right stack |
+| API `running` yet `/ready` 503 | DB TCP/readiness | `logs db api`, network, `db-smoke` |
+| `db-smoke` auth fails while `pg_isready` passes | SQL credentials/schema | Secret initialization, role/password process |
+| Bind `message.txt` v2 yet HTTP v1 | Path / app caching | Inspect `.Mounts`, container file, per-request read code |
+| Bind `app.py` v2 yet code v1 | Python import memory | Restart API process in the right project |
+| Watch `sync` does not trigger | Watch process/path/ignore/events | Terminal B, `config`, filesystem |
+| Watch sync hits permission denied | Container target owner/`read_only` | UID, `/app` owner, `USER`, Dockerfile |
+| Watch `sync+restart` logs event yet HTTP is stale | Action failed / wrong target | Process logs, verify file + actual container |
+| Watch `rebuild` did not update label | Build didn't run or wrong image inspected | Build logs, tag, image ID |
+| Image rebuilt yet DB marker missing | Different project/volume or wiped data | `.Mounts`, `docker volume ls`, SQL test |
+| High CPU/I/O on Desktop | Watch too broad / file-sharing overhead | Narrow `path`, tighten `ignore`, benchmark |
+| `smoke` passes yet host HTTP fails | Host port binding/context | `docker compose port api 8000`, Docker context |
+| Host HTTP passes yet `smoke` fails | Docker DNS/network/service bind | `frontend` membership, `api:8000` |
+| `down -v` deleted DB | Destructive cleanup | Backup/restore; fix runbook |
+| Watch stopped while containers stay healthy | Watch is a separate CLI process | Restart Watch for dev; do not confuse with health |
 
-## 23. Bảo mật và ranh giới giữa dev loop với release
+## 23. Security and the Boundary Between Dev Loops and Releases
 
-### 23.1. Dev workflow không phải release workflow
+### 23.1. A Dev Workflow Is Not a Release Workflow
 
-| Thuộc tính | Cho phép trong lab dev? | Nên làm gì ở release? |
+| Attribute | Allowed in Dev Lab? | What to Do for Releases? |
 | --- | --- | --- |
-| Bind host source `./api` | Chọn đúng file/path, read-only nếu đủ | Không mang source bind vào container release |
-| `develop.watch` | Có, khi người phát triển thật sự chạy Watch | Không sử dụng trong production |
-| `build: ./api` | Có, cho local edit/build | CI build/publish image; deploy artifact được duyệt |
-| `ports: 127.0.0.1:8086:8000` | Có, để thử host-local | Ingress/network được thiết kế và review riêng |
-| `image: compose-devloop-api:local` | Có, mutable tag cho lab | Registry digest/provenance được kiểm soát |
-| Docker file secret trong repo ignored | Chỉ local demo | Secret provider, file ACL/rotation theo chính sách |
-| `USER 10001:10001` | Có | Tiếp tục non-root và hardening tương thích workload |
-| Writable `/app` cho Watch sync | Cần trong dev Watch | Release có thể read-only root filesystem |
-| DB named volume | Có | Có backup/restore, resource ownership, RPO/RTO |
-| Debug/verbose logs | Chỉ khi kiểm soát dữ liệu | Redaction, log level và retention đã review |
+| Bind host source `./api` | Narrow paths, read-only where sufficient | Never ship source bind mounts in release containers |
+| `develop.watch` | Yes, when developer actively runs Watch | Never use in production |
+| `build: ./api` | Yes, for local edit/build | CI builds/publishes image; deploy approved artifact |
+| `ports: 127.0.0.1:8086:8000` | Yes, for host-local testing | Designed and reviewed ingress/networking |
+| `image: compose-devloop-api:local` | Yes, mutable lab tag | Controlled registry digest/provenance |
+| Ignored repo secret file | Local demo only | Secret provider, file ACLs/rotation per policy |
+| `USER 10001:10001` | Yes | Continue non-root and workload-compatible hardening |
+| Writable `/app` for Watch sync | Needed in Watch dev | Releases can use read-only root filesystem |
+| DB named volume | Yes | Backups/restores, resource ownership, RPO/RTO |
+| Debug/verbose logs | Only with controlled data | Reviewed redaction, log levels, and retention |
 
-**Compose Watch thực hiện thay đổi runtime theo host source**, nên nếu dùng nhầm ở production, code thực tế có thể không còn khớp image digest đã duyệt. Vì vậy Watch configuration chỉ có trong dev overlay và pipeline release phải kiểm normalized model cuối.
+**Compose Watch mutates the runtime container from host files**, so using it accidentally in production means running code no longer matches the approved image digest. Keep Watch strictly inside dev overlays and validate the final normalized release model in CI.
 
-### 23.2. Đừng dùng profiles làm ranh giới quyền
+### 23.2. Never Use Profiles as a Permission Boundary
 
-Ví dụ:
+Example:
 
 ~~~yaml
 services:
@@ -1669,14 +1669,14 @@ services:
     profiles: ["debug"]
 ~~~
 
-Profile giúp chọn service tùy chọn, không ngăn người có Docker daemon access chạy nó. Với release, phải quản lý Docker context, permissions, pipeline, secret scope và approved Compose files.
+Profiles select optional services; they do not stop anyone with Docker daemon access from starting them. Releases must enforce Docker context controls, permissions, pipelines, secret scoping, and approved Compose files.
 
-### 23.3. Không đồng bộ secrets qua Watch
+### 23.3. Never Sync Secrets via Watch
 
-Không bao giờ cấu hình kiểu:
+Never configure something like:
 
 ~~~yaml
-# KHÔNG DÙNG:
+# DO NOT USE:
 develop:
   watch:
     - action: sync
@@ -1684,30 +1684,30 @@ develop:
       target: /app
 ~~~
 
-khi repository chứa source secret, local `.env`, files dump, Git metadata hay Docker socket. Rule quá rộng vừa tốn I/O vừa mở bề mặt lộ dữ liệu.
+when the repository holds source secrets, local `.env` files, dump files, Git metadata, or a Docker socket. Overly broad rules waste I/O and open data-leak surfaces.
 
-Chọn `./api/content` hoặc `./api` với `ignore` kỹ, thêm secret scanning và build context review. `.gitignore`, `.dockerignore` và Watch `ignore` phục vụ **ba công việc khác nhau**.
+Scope rules to `./api/content` or `./api` with thorough `ignore` patterns, add secret scanning, and review build contexts. `.gitignore`, `.dockerignore`, and Watch `ignore` serve **three distinct purposes**.
 
-### 23.4. Không sửa Watch lỗi bằng quyền root hoặc privileged
+### 23.4. Never Fix Watch Errors with Root or Privileged Mode
 
-Nếu không sync được file:
+If files fail to sync:
 
-1. Kiểm Watch process đang chạy và event path đúng.
-2. Kiểm `docker compose config`.
-3. Kiểm target `/app` và `/app/content` tồn tại, có đúng owner/mode không.
-4. Kiểm container `USER` và root filesystem writable ở dev mode.
-5. Thử đồng bộ một file text không nhạy cảm trước.
-6. Kiểm Docker Desktop/WSL2 file sharing.
+1. Confirm the Watch process is running and events target the right path.
+2. Check `docker compose config`.
+3. Confirm `/app` and `/app/content` exist with the right owner/mode.
+4. Check container `USER` and writable root filesystem in Watch dev mode.
+5. Test syncing a non-sensitive text file first.
+6. Check Docker Desktop/WSL2 file sharing.
 
-Đừng mount Docker socket, chạy `privileged: true`, mở host network hoặc cấp root vô điều kiện. Các thay đổi này không sửa nguyên nhân Watch event/target path.
+Never mount the Docker socket, enable `privileged: true`, switch to host networking, or grant root unconditionally. None of those fix Watch event or target-path bugs.
 
-### 23.5. API demo không có authentication
+### 23.5. Demo API Has No Authentication
 
-Endpoint `/` và `/ready` chỉ phục vụ học tập. Published port host loopback giảm bề mặt từ mạng ngoài theo cấu hình Docker Engine phù hợp, nhưng **không thay ứng dụng auth**. Không đưa API demo chưa có TLS/auth/quota lên Internet.
+Endpoints `/` and `/ready` are strictly educational. Publishing on host loopback narrows external network exposure on properly configured Engines, but **does not replace application authentication**. Never expose an unauthenticated/unencrypted demo API to the Internet.
 
-DB không có published host port. SQL test dùng secret chỉ cấp cho `db` và `db-smoke`. Trong hệ thống thật, API cần role DB quyền tối thiểu nếu truy vấn SQL, không tái dùng tài khoản khởi tạo cho mọi service.
+The DB has no host published port. SQL tests use a secret granted only to `db` and `db-smoke`. Real systems should give the API a least-privilege DB role rather than reusing the bootstrap admin account across services.
 
-## 24. Kiểm tra release model không mang bind/Watch/dev build
+## 24. Verifying the Release Model Excludes Bind, Watch, and Dev Builds
 
 ### 24.1. File `compose.release.yaml`
 
@@ -1726,9 +1726,9 @@ services:
       - no-new-privileges:true
 ~~~
 
-Vì file nền **không có `build`, `develop.watch`, bind mounts hoặc host `ports`**, release overlay không phải “xóa hộ” các thuộc tính dev. Nó chỉ thêm image release reference/hardening.
+Because the base file **already omits `build`, `develop.watch`, bind mounts, and host `ports`**, the release overlay does not have to "strip out" dev settings—it simply supplies the release image reference and hardening.
 
-**Giới hạn:** Đây là `release-preview` dùng Docker network để test, chưa có ingress/TLS/managed secrets/monitoring/backup thực tế. Không copy nguyên file này làm production deployment manifest.
+**Limitation:** This is a `release-preview` tested over Docker networks, without production ingress, TLS, managed secrets, monitoring, or backups. Do not copy this file verbatim as a production deployment manifest.
 
 ### 24.2. File `.env.release.example`
 
@@ -1737,9 +1737,9 @@ Vì file nền **không có `build`, `develop.watch`, bind mounts hoặc host `p
 API_RELEASE_IMAGE=compose-devloop-api:release-preview
 ~~~
 
-Đây là file mẫu không chứa secret value. Với production thật, dùng image đã được CI build/scan/test, lấy digest đã phê duyệt và cung cấp qua hệ thống release. Không dùng mutable local tag như bằng chứng bất biến.
+This template holds no secret values. In real production, CI builds, scans, tests, and publishes the image, then passes the approved digest through your release system. Never treat mutable local tags as immutable provenance.
 
-### 24.3. Bổ sung script `scripts/check_release_model.py`
+### 24.3. Adding `scripts/check_release_model.py`
 
 ~~~python
 #!/usr/bin/env python3
@@ -1821,21 +1821,21 @@ if errors:
 print("PASS: release-preview Compose model guardrails")
 ~~~
 
-Script dùng JSON đã được Compose normalize. Nó **không cần quyền xem secret values** và chỉ in lỗi metadata, tránh đăng toàn bộ model lên log công khai.
+The script consumes Compose's normalized JSON. It **does not require reading secret values** and prints only metadata errors, avoiding dumping entire models into public logs.
 
-Đây là policy **cho release-preview**: cấm tất cả host ports và bind mounts. Một production thật có thể cho phép ingress port hoặc read-only certificate/config bind đã phê duyệt; lúc ấy cần allowlist **cụ thể theo service, path, protocol và quyền**. Không bỏ hoàn toàn kiểm tra chỉ vì có một ngoại lệ hợp lệ.
+This policy targets **release-preview**: forbidding all host ports and bind mounts. Real production might permit specific ingress ports or reviewed read-only certificate/config binds; in that case, enforce an **explicit allowlist by service, path, protocol, and permissions** instead of disabling checks altogether.
 
-### 24.4. Tạo image release-preview từ baseline có kiểm soát
+### 24.4. Building the `release-preview` Image from a Controlled Baseline
 
-Sau khi kết thúc Watch và dừng project Watch, đưa `api/app.py` và `api/content/message.txt` về **v1**; có thể giữ hoặc loại bỏ metadata label thí nghiệm trong Dockerfile (nó không ảnh hưởng API). Dùng source hiện tại để build artifact demo:
+After stopping Watch and its project, reset `api/app.py` and `api/content/message.txt` back to **v1**; you may keep or remove the experimental metadata label in the Dockerfile (it does not affect the API). Build the demo artifact from current source:
 
 ~~~bash
 docker build -t compose-devloop-api:release-preview ./api
 ~~~
 
-Trong CI production thật, build nên diễn ra trong runner được kiểm soát, chạy tests, scan, lưu provenance, push registry rồi deploy theo digest. Lệnh local ở đây **không phải** quy trình production.
+In real production CI, builds run on controlled runners with tests, scanning, provenance, registry push, and digest-pinned deployment. This local command is **not** a production workflow.
 
-### 24.5. Kiểm model release với file mẫu
+### 24.5. Validating the Release Model with the Sample File
 
 Bash/Zsh:
 
@@ -1862,18 +1862,18 @@ $json | py -3 scripts/check_release_model.py
 if ($LASTEXITCODE -ne 0) { throw "Release model guard failed" }
 ~~~
 
-Kỳ vọng `PASS: release-preview Compose model guardrails`, vì model release:
+Expect `PASS: release-preview Compose model guardrails`, because the release model has:
 
-- Không có `develop.watch`.
-- Không có `build` hoặc source bind mounts.
-- Không có host published ports.
-- Có API image release-preview và read-only root filesystem.
-- Có database named volume và healthchecks.
-- Test clients ở Docker networks phù hợp.
+- No `develop.watch`.
+- No `build` or source bind mounts.
+- No host published ports.
+- The `release-preview` API image and a read-only root filesystem.
+- Database named volume and healthchecks.
+- Test clients on appropriate Docker networks.
 
-### 24.6. Negative test: trộn nhầm overlay dev vào release
+### 24.6. Negative Test: Accidentally Mixing a Dev Overlay into Release
 
-**Chỉ chạy `config | guard`, không deploy**:
+**Run only `config | guard`; do not deploy**:
 
 ~~~bash
 set -o pipefail
@@ -1884,9 +1884,9 @@ docker compose --env-file .env.release.example \
   | python3 scripts/check_release_model.py
 ~~~
 
-Model trên chứa `build`, `develop.watch` và dev published host port từ Watch overlay. **Guard phải trả non-zero.**
+This merged model retains `build`, `develop.watch`, and the dev host port from the Watch overlay. **The guard must exit non-zero.**
 
-Thử bind nhầm:
+Try mixing in the bind overlay:
 
 ~~~bash
 set -o pipefail
@@ -1897,13 +1897,13 @@ docker compose --env-file .env.release.example \
   | python3 scripts/check_release_model.py
 ~~~
 
-Model trên vẫn chứa `build`, bind mounts và host port từ bind overlay. **Guard phải trả non-zero** dù release overlay đứng cuối.
+This merged model still contains `build`, bind mounts, and the host port from the bind overlay. **The guard must exit non-zero** even though the release overlay comes last.
 
-### 24.7. Vì sao negative test là bằng chứng quan trọng?
+### 24.7. Why Are Negative Tests Crucial Evidence?
 
-`config --quiet` chỉ kiểm structure; nó có thể pass với model **hợp lệ nhưng nguy hiểm**. Một pipeline dùng `grep APP_ENV=production` có thể thấy `APP_ENV` đúng mà bỏ sót `develop.watch`/bind/ports còn lại sau merge. Production acceptance phải xét **whole effective model**.
+`config --quiet` checks only syntax/structure; it can pass on a **valid yet dangerous** model. A pipeline grepping `APP_ENV=production` can see `APP_ENV` and miss leftover `develop.watch`, binds, or ports after merging. Production acceptance must inspect the **whole effective model**.
 
-Trong CI Bash, khi negative test mong đợi non-zero, bắt status có chủ đích:
+In CI Bash scripts, when expecting a non-zero exit in a negative test, capture the status deliberately:
 
 ~~~bash
 if docker compose --env-file .env.release.example \
@@ -1919,11 +1919,11 @@ else
 fi
 ~~~
 
-Dùng `set -o pipefail` trong script driver. Đối với pipeline thực, cần phân biệt lỗi input/parser bất ngờ với lỗi rule đúng dự kiến để negative test không “pass vì Compose bị hỏng”.
+Enable `set -o pipefail` in the driver script. Real pipelines should also distinguish unexpected parser/input failures from intentional rule violations so negative tests do not "pass because Compose itself crashed".
 
-## 25. Thử release-preview không có host port và Watch
+## 25. Testing `release-preview` Without Host Ports or Watch
 
-### 25.1. Khởi động release-preview sau khi guard pass
+### 25.1. Starting `release-preview` After the Guard Passes
 
 ~~~bash
 docker compose --env-file .env.release.example \
@@ -1932,9 +1932,9 @@ docker compose --env-file .env.release.example \
   up -d --wait --wait-timeout 90 db api
 ~~~
 
-**Không thêm `--build`**. Tài liệu này giả định image `compose-devloop-api:release-preview` đã có từ bước 24.4, và source đã được đặt về v1.
+**Omit `--build`**. This step assumes `compose-devloop-api:release-preview` was built in Step 24.4 with source reset to v1.
 
-### 25.2. HTTP test chạy từ frontend network
+### 25.2. HTTP Test Running on the `frontend` Network
 
 ~~~bash
 docker compose --env-file .env.release.example \
@@ -1943,9 +1943,9 @@ docker compose --env-file .env.release.example \
   --profile test run --rm --no-deps smoke
 ~~~
 
-`smoke` gọi `http://api:8000`, không đòi host published port. Kỳ vọng `PASS HTTP devloop: code-v1 hello-from-source-v1` nếu đã build từ baseline v1. Nếu build từ source v2, phải ghi expected revision/message tương ứng artifact đã build, không tự chỉnh assertion để che image drift.
+`smoke` calls `http://api:8000` without needing any host published port. Expect `PASS HTTP devloop: code-v1 hello-from-source-v1` if built from v1 baseline. If built from v2 source, assert the matching revision/message of the built artifact rather than mutating assertions to hide image drift.
 
-### 25.3. Authenticated SQL test của release-preview
+### 25.3. Authenticated SQL Test on `release-preview`
 
 ~~~bash
 docker compose --env-file .env.release.example \
@@ -1954,37 +1954,37 @@ docker compose --env-file .env.release.example \
   --profile test run --rm --no-deps db-smoke
 ~~~
 
-SQL marker phải pass. Vì project name `devloop_release` khác hai nhánh dev, named volume của nó **được quản lý riêng** theo project naming thông thường; vẫn cần kiểm actual mount names và tránh external/global volumes dùng chung.
+The SQL marker must pass. Because `devloop_release` differs from both dev project names, its named volume is **isolated by default project naming**; still inspect actual mount names and avoid shared external/global volumes.
 
-### 25.4. Những điều release-preview chưa mô phỏng
+### 25.4. What `release-preview` Does Not Simulate
 
-- Ingress reverse proxy, TLS và authentication thật.
-- Managed DB hoặc secret manager production.
-- External backups, RPO/RTO và restore drills.
-- Tài nguyên production, runner rights và image provenance đầy đủ.
-- Zero-downtime rolling/canary deployment và graceful shutdown ở tải cao.
+- Reverse-proxy ingress, TLS, and real authentication.
+- Managed databases or production secret managers.
+- External backups, RPO/RTO, and restore drills.
+- Production resources, runner privileges, and full image provenance.
+- Zero-downtime rolling/canary rollouts and graceful shutdown under load.
 
-Release-preview chỉ chứng minh **dev loop artifacts không lọt qua Compose file selection/CI guard**, không chứng minh production readiness toàn bộ.
+`release-preview` proves only that **dev-loop artifacts do not slip past Compose file selection and CI guards**, not full production readiness.
 
-## 26. CI kiểm riêng dev loop và release artifacts
+## 26. CI Checking Dev Loops and Release Artifacts Separately
 
-Một pipeline có thể tách hai cấp:
+A pipeline can separate two stages:
 
 ~~~mermaid
 flowchart TD
-  PR["PR sửa Python/Compose/docs"] --> VAL["Validate base+bind, base+watch, base+release"]
+  PR["PR changing Python/Compose/docs"] --> VAL["Validate base+bind, base+watch, base+release"]
   VAL --> UNIT["Build image + static/unit checks"]
   UNIT --> IT["DB/API HTTP + SQL integration tests"]
   IT --> GUARD["Release JSON guard"]
-  GUARD --> NEG["Negative tests: dev overlays phải bị chặn"]
+  GUARD --> NEG["Negative tests: dev overlays must be blocked"]
   NEG --> IMG["Publish approved image digest"]
   IMG --> STAGE["Deploy staging, runtime smoke"]
   STAGE --> APPROVE{"Approval / data migration check?"}
-  APPROVE -->|"Không"| BLOCK["Block release"]
-  APPROVE -->|"Có"| PROD["Controlled production deploy"]
+  APPROVE -->|"No"| BLOCK["Block release"]
+  APPROVE -->|"Yes"| PROD["Controlled production deploy"]
 ~~~
 
-### 26.1. Những gì CI nên kiểm bằng lệnh
+### 26.1. What CI Should Verify via Commands
 
 ~~~bash
 docker compose -p ci_bind \
@@ -1998,40 +1998,40 @@ docker compose --env-file .env.release.example \
   -f compose.yaml -f compose.release.yaml config --quiet
 ~~~
 
-Sau đó chạy JSON release guard, negative tests và build/integration tests trên **runner có Docker Engine cô lập**. Tránh để PR không tin cậy có quyền truy cập secret production hoặc Docker daemon trên production host.
+Then run the JSON release guard, negative tests, and build/integration tests on an **isolated Docker Engine runner**. Never expose production secrets or production Docker daemons to untrusted PR code.
 
-### 26.2. Khi CI không có Watch terminal tương tác
+### 26.2. When CI Has No Interactive Watch Terminal
 
-Đừng làm mọi integration test phụ thuộc editor/file watcher. Test build image artifact và HTTP/SQL behavior bằng `docker compose up -d --wait`; Watch workflow có thể được kiểm riêng qua test chuyên dụng của Dev Experience hoặc manual exercise. **Khả năng test release không được phụ thuộc Watch process đang chạy.**
+Never make general integration tests depend on an interactive file watcher. Test image builds and HTTP/SQL behavior using `docker compose up -d --wait`; Watch workflows can be checked via dedicated Dev Experience tests or manual drills. **Release testability must never depend on a running Watch process.**
 
-### 26.3. CI không nên publish debug DB host port
+### 26.3. CI Should Not Publish Debug DB Host Ports
 
-Các one-off clients `smoke`/`db-smoke` đã nằm đúng network. Với CI, có thể dùng release-preview model không host ports để tránh conflict giữa jobs. Đừng thêm `5432:5432` để cho runner từ host dùng SQL client nếu test có thể chạy từ backend service.
+One-off clients `smoke` and `db-smoke` already sit on the proper networks. CI can use the portless `release-preview` model to prevent collisions across jobs. Never expose `5432:5432` to run host SQL clients when tests can run inside a backend-attached container.
 
-### 26.4. Thông tin nên thu khi test thất bại
+### 26.4. Information to Collect on Test Failures
 
-- Git commit/release digest và Compose plugin version.
-- Docker context/Engine version, project name, file list và profiles.
-- `docker compose ps -a` và logs `--timestamps`.
-- Actual image ID, health state, network/mount metadata không có secrets.
-- Watch terminal action logs khi đang test Watch.
-- HTTP/SQL assertion fail với expected/actual không nhạy cảm.
+- Git commit / release digest and Compose plugin version.
+- Docker context/Engine version, project name, file list, and active profiles.
+- `docker compose ps -a` and `--timestamps` logs.
+- Actual image IDs, health state, and non-secret network/mount metadata.
+- Watch terminal action logs when testing Watch.
+- Non-sensitive expected/actual values from failed HTTP/SQL assertions.
 
-**Không in** raw secret, Authorization headers, full environment dump hay dữ liệu upload thật vào CI log.
+**Never print** raw secrets, `Authorization` headers, full environment dumps, or real user uploads into CI logs.
 
-## 27. Dọn lab an toàn và xử lý vòng đời volume
+## 27. Safe Lab Cleanup and Managing Volume Lifecycles
 
-### 27.1. Dừng Watch foreground trước
+### 27.1. Stop Foreground Watch First
 
-Ở terminal B đang chạy:
+In Terminal B while running:
 
 ~~~text
 Ctrl+C
 ~~~
 
-Sau đó dùng terminal A để dừng đúng project. Việc dừng Watch CLI **không xóa source code trên host** và không tự thực hiện backup; hành vi container của `up --watch` hoặc phiên bản Compose cần được kiểm theo lệnh bạn đã dùng.
+Then use Terminal A to stop the right project. Stopping the Watch CLI **does not delete host source code** and does not trigger backups; check container behavior under `up --watch` for your specific Compose version.
 
-### 27.2. Dừng nhánh Watch
+### 27.2. Stop the Watch Branch
 
 ~~~bash
 docker compose -p devloop_watch \
@@ -2039,7 +2039,7 @@ docker compose -p devloop_watch \
   down
 ~~~
 
-### 27.3. Dừng nhánh bind nếu còn chạy
+### 27.3. Stop the Bind Branch If Still Running
 
 ~~~bash
 docker compose -p devloop_bind \
@@ -2047,7 +2047,7 @@ docker compose -p devloop_bind \
   down
 ~~~
 
-### 27.4. Dừng release-preview
+### 27.4. Stop `release-preview`
 
 ~~~bash
 docker compose --env-file .env.release.example \
@@ -2056,181 +2056,181 @@ docker compose --env-file .env.release.example \
   down
 ~~~
 
-`down` thông thường xóa containers/networks của project, **giữ named volumes**. Các source files trên host không mất. Không tự chạy `down -v` chỉ vì kết thúc buổi học; named volume PostgreSQL của mỗi project có thể chứa dữ liệu bạn muốn thử lại.
+Standard `down` removes containers and networks for the project while **preserving named volumes**. Host source files stay intact. Never run `down -v` casually at the end of a session; each project's PostgreSQL named volume may contain data you want to revisit.
 
-### 27.5. Chỉ xóa volume demo khi thực sự muốn reset DB
+### 27.5. Delete Demo Volumes Only When Intentionally Resetting the DB
 
-Nếu bạn **chắc chắn** đây là các project lab ephemeral và chấp nhận mất DB marker, có thể dùng đúng project trong lệnh riêng:
+If you are **certain** these are ephemeral lab projects and accept losing the DB marker, target the exact project explicitly:
 
 ~~~bash
-# Chỉ dùng với dữ liệu disposable, khi đã xác minh context/project:
+# Use strictly on disposable data after verifying context and project:
 docker compose -p devloop_bind \
   -f compose.yaml -f compose.bind.yaml down -v
 ~~~
 
-Không copy lệnh trên sang production/staging. Nếu đã chạy `down` trước đó, `down -v` ở lần sau có thể không còn đủ metadata container để xóa những volume cũ trong vài tình huống; cần xác định **actual volume name/ownership** thay vì đoán và xóa bừa.
+Never copy that command to staging or production. Note that if `down` already ran earlier, a later `down -v` may lack container metadata to clean up older volumes in some scenarios; check **actual volume names and ownership** rather than guessing and wiping blindly.
 
-### 27.6. Cập nhật kết quả lab
+### 27.6. Record Lab Results
 
-Ghi một bảng ngắn:
+Keep a short comparison table:
 
 | Evidence | Bind | Watch |
 | --- | --- | --- |
 | Compose version, OS, Docker context | ... | ... |
-| Edit `message.txt` → HTTP v2 | Pass/fail + thời điểm | Pass/fail + Watch sync log |
-| Edit `app.py` → revision v2 | Manual restart + test | Sync+restart action + test |
-| Edit Dockerfile → image label v2 | Build thủ công nếu cần | Rebuild action + inspect |
+| Edit `message.txt` → HTTP v2 | Pass/fail + timestamp | Pass/fail + Watch sync log |
+| Edit `app.py` → revision v2 | Manual restart + test | `sync+restart` action + test |
+| Edit Dockerfile → image label v2 | Manual build if tested | `rebuild` action + inspect |
 | DB SQL marker | Pass/fail | Pass/fail |
-| Errors/retries/permissions | Nêu root cause | Nêu root cause |
-| Developer experience | Đánh giá dựa trên bằng chứng | Đánh giá dựa trên bằng chứng |
+| Errors/retries/permissions | Root cause | Root cause |
+| Developer experience | Evidence-based notes | Evidence-based notes |
 
-Không cần báo những con số latency giả nếu chưa đo. Chỉ so sánh dữ liệu quan sát thực tế.
+Never fabricate latency numbers if you did not measure them. Compare only observed results.
 
-## 28. Bài tập nâng cao và tình huống đánh giá
+## 28. Advanced Exercises and Evaluation Scenarios
 
-### 28.1. Tình huống A — Framework có hot reload
+### 28.1. Scenario A — Framework with Built-In Hot Reload
 
-Giả sử bạn thay Python HTTP server bằng framework có dev server tự theo dõi source changes. Hãy quyết định:
+Suppose you replace Python's HTTP server with a framework dev server that watches source changes automatically. Decide:
 
-- Bind mount code + framework hot reload có đủ chưa?
-- Compose Watch `sync` có thể kết hợp app hot-reloader thế nào?
-- Có nên dùng `sync+restart` nữa không, hay gây restart hai tầng thừa?
-- Dependency lockfile thay đổi phải trigger `rebuild` ra sao?
-- Tài liệu nào nêu rõ giới hạn dev-only server, không dùng ở production?
+- Are bind-mounted code + framework hot reload already enough?
+- How can Compose Watch `sync` pair with the app's hot-reloader?
+- Should you avoid `sync+restart` to prevent redundant double restarts?
+- How should dependency lockfile changes still trigger `rebuild`?
+- Which docs clearly state dev-only server limits so they never ship to production?
 
-**Tiêu chí:** Không tự động kết luận “Compose Watch luôn nhanh hơn” nếu framework đã có watcher hiệu quả, và không đưa `--reload` vào image release.
+**Criteria:** Never claim "Compose Watch is always faster" when the framework already has an efficient watcher, and never ship `--reload` into release images.
 
-### 28.2. Tình huống B — Frontend có `node_modules`
+### 28.2. Scenario B — Frontend with `node_modules`
 
-Một frontend JavaScript dùng dependencies cài trong image. Nếu bind cả thư mục host vào `/app`, `node_modules` trong image có thể bị che bởi host path khác platform.
+A JavaScript frontend installs dependencies inside its image. If you bind-mount the whole host folder to `/app`, image `node_modules` can be shadowed by a cross-platform host folder.
 
-Thiết kế hai lựa chọn:
+Design both options:
 
-- Bind hẹp `src/`, `public/` và mount phụ cho thư mục dependency nếu framework cần.
-- Watch `sync` source/assets nhưng `ignore: node_modules/`, `rebuild` khi `package.json` hoặc lockfile đổi.
+- Narrowly bind `src/` and `public/`, using a separate mount/volume for dependencies if needed.
+- Watch `sync` source/assets while setting `ignore: node_modules/`, and `rebuild` when `package.json` or lockfiles change.
 
-Hãy giải thích version lockfile, ownership, cache và dev/prod artifact separation. Không đồng bộ host `node_modules` giữa các kiến trúc một cách mặc định.
+Explain lockfile versioning, ownership, caching, and dev/prod artifact separation. Never blindly sync host `node_modules` across architectures.
 
-### 28.3. Tình huống C — Repo nhiều services
+### 28.3. Scenario C — Multi-Service Monorepo
 
-Một monorepo có `api/`, `worker/`, `web/`. Nếu Watch path là `.`, một lần chạy formatter có thể trigger hàng trăm events và rebuild không cần thiết.
+A monorepo holds `api/`, `worker/`, and `web/`. If Watch uses `path: .`, running a code formatter can trigger hundreds of events and unnecessary rebuilds.
 
-Yêu cầu:
+Requirements:
 
-1. Chọn Watch path theo từng service.
-2. Dùng ignore cho `.git`, caches, build outputs, uploaded files, local secrets.
-3. Gắn `sync`/`sync+restart`/`rebuild` theo build/runtime semantics của từng service.
-4. Kiểm cùng một file không bị nhiều rule chồng chéo gây restart/rebuild lặp.
-5. Đo độ trễ và resource consumption khi đổi 1 file, 100 files.
-6. Nêu khi nào tách Compose profiles/project để giảm container footprint.
+1. Scope Watch paths per service.
+2. Ignore `.git`, caches, build outputs, uploads, and local secrets.
+3. Assign `sync` / `sync+restart` / `rebuild` matching each service's build/runtime semantics.
+4. Confirm no file matches overlapping rules causing repeated restarts/rebuilds.
+5. Measure latency and resource consumption for 1-file vs. 100-file edits.
+6. Specify when to split Compose profiles/projects to reduce container footprint.
 
-### 28.4. Tình huống D — Windows editor dùng atomic save
+### 28.4. Scenario D — Windows Editor Using Atomic Save
 
-Tệp được editor ghi vào file tạm rồi rename đè `app.py`. Bind mount **file riêng** có thể biểu hiện khác với bind thư mục khi source được thay inode hoặc Desktop file-sharing dịch sự kiện.
+An editor writes to a temp file and renames it over `app.py`. Bind-mounting a **single file** can behave differently than bind-mounting a directory when inodes swap or Docker Desktop file-sharing translates events.
 
-Hãy:
+Perform:
 
-- So nội dung file host và `/app/app.py` sau save.
-- Thử bind directory hẹp thay vì bind file nếu vấn đề phát sinh.
-- Kiểm editor save settings, Docker Desktop sharing, WSL filesystem.
-- Thử Watch `sync+restart` với path folder và ignore rõ.
-- Không xóa volume DB trong quá trình điều tra.
+- Compare host file contents against `/app/app.py` after saving.
+- Try a narrow directory bind instead of a single-file bind if issues arise.
+- Inspect editor save settings, Docker Desktop file sharing, and WSL filesystem placement.
+- Test Watch `sync+restart` on the folder path with explicit `ignore` rules.
+- Never delete the DB volume while investigating.
 
-### 28.5. Tình huống E — Watch rebuild lỗi giữa chừng
+### 28.5. Scenario E — Watch Rebuild Fails Mid-Edit
 
-Dockerfile bị chỉnh sai syntax. Watch cố rebuild và báo fail:
+A syntax error is saved in the Dockerfile. Watch tries to rebuild and fails:
 
-- Dữ liệu PostgreSQL đang ở đâu? Có bị xóa không?
-- API container cũ có còn chạy hay đã thay? **Quan sát runtime thật** thay vì phỏng đoán.
-- Roll back Dockerfile source và cho Watch rebuild lại.
-- Kiểm image label/ID và HTTP/SQL smoke sau khi sửa.
-- Không chạy `docker system prune -a` hoặc `down -v` để “dọn build lỗi”.
+- Where is the PostgreSQL data? Was it deleted?
+- Is the old API container still running or replaced? **Inspect the actual runtime** rather than guessing.
+- Revert the Dockerfile fix and let Watch rebuild again.
+- Verify image label/ID and HTTP/SQL smoke tests after recovery.
+- Never run `docker system prune -a` or `down -v` to "clean up a failed build".
 
-### 28.6. Tình huống F — Môi trường dev nhiều người dùng chung Docker Engine
+### 28.6. Scenario F — Multi-User Dev on a Shared Docker Engine
 
-Hai developer cùng publish host port 8086 và có Compose project names khác nhau. Hãy thiết kế:
+Two developers both want host port 8086 and use different Compose project names. Design:
 
-- Project name theo user/task, không trùng và được ghi log.
-- Host port allocation hoặc test bằng network-only clients.
-- Source workspace và secret source riêng.
-- Không dùng global volume `name:` trỏ DB dùng chung.
-- Cleanup chỉ theo ownership, không xóa image/volume của người khác.
-- CI guard không cho dùng Docker context production cho lab.
+- Per-user/task unique project names logged cleanly.
+- Distinct host port allocation or network-only test clients.
+- Isolated source workspaces and secret sources.
+- No global `volume.name` pointing to a shared DB.
+- Ownership-scoped cleanup that never deletes another user's images or volumes.
+- CI guards blocking production Docker contexts for labs.
 
-## 29. Câu hỏi tự kiểm tra và bài tập thực hành
+## 29. Self-Check Questions and Hands-On Exercises
 
-**Bài 1 — Bốn tầng.** Giải thích khác nhau giữa edit host file, sync/mount into container, process reload và image rebuild. Ví dụ nào cần từng tầng?
+**Exercise 1 — Four layers.** Explain the differences between editing a host file, syncing/mounting into a container, reloading a process, and rebuilding an image. Give an example requiring each.
 
-**Bài 2 — Hai phương án.** So sánh bind mount với Compose Watch theo quyền file, độ trễ cập nhật, dependency changes, Desktop/WSL2 và bảo mật.
+**Exercise 2 — Two approaches.** Compare bind mounts and Compose Watch across file permissions, update latency, dependency updates, Desktop/WSL2 behavior, and security.
 
-**Bài 3 — Baseline.** Tạo toàn bộ file dự án ở mục 5–9, chạy `docker compose config --quiet` cho base+bind và base+watch.
+**Exercise 3 — Baseline.** Create all files from Sections 5–9 and run `docker compose config --quiet` for both `base+bind` and `base+watch`.
 
-**Bài 4 — Secret.** Giải thích tại sao `POSTGRES_PASSWORD_FILE` được dùng thay raw password trong Compose YAML. Vì sao file secret lab không được commit?
+**Exercise 4 — Secrets.** Explain why `POSTGRES_PASSWORD_FILE` is used instead of raw passwords in Compose YAML. Why must the lab secret file never be committed?
 
-**Bài 5 — Networks.** Vì sao `smoke` chỉ ở frontend còn `db-smoke` chỉ ở backend? Vì sao `localhost:5432` trong API không gọi được DB?
+**Exercise 5 — Networks.** Why is `smoke` only on `frontend` while `db-smoke` is only on `backend`? Why can `localhost:5432` inside the API not reach the DB?
 
-**Bài 6 — Healthcheck.** `pg_isready` và API `/ready` đang chứng minh gì? Tại sao vẫn cần authenticated SQL assertion?
+**Exercise 6 — Healthchecks.** What do `pg_isready` and API `/ready` prove? Why is an authenticated SQL assertion still needed?
 
-**Bài 7 — Named volume.** Vì sao rebuild/recreate API không xóa record PostgreSQL? Khi nào `down -v` làm mất dữ liệu?
+**Exercise 7 — Named volumes.** Why does rebuilding/recreating the API not erase PostgreSQL records? When does `down -v` cause data loss?
 
-**Bài 8 — Bind mounts.** Tại sao chỉ mount `/app/app.py` và `/app/content`, không mount toàn repository?
+**Exercise 8 — Bind mounts.** Why mount only `/app/app.py` and `/app/content` instead of the entire repository?
 
-**Bài 9 — Bind read-only.** Container API không sửa được bind source, vậy editor host vẫn có thể cập nhật file không? Phân biệt hai chiều quyền ghi.
+**Exercise 9 — Read-only binds.** The API container cannot modify bind-mounted sources, yet can the host editor still save changes? Distinguish the two directions of write access.
 
-**Bài 10 — Bind file visibility.** Sửa `message.txt` thành v2; thu chứng cứ từ host HTTP và container file.
+**Exercise 10 — Bind file visibility.** Change `message.txt` to v2; collect evidence from both host HTTP and the container file.
 
-**Bài 11 — Python process state.** Sửa `REVISION` thành v2 nhưng chưa restart API. Vì sao HTTP có thể vẫn v1 dù source file đã đổi?
+**Exercise 11 — Python process state.** Change `REVISION` to v2 without restarting the API. Why can HTTP still return v1 even though the source file changed?
 
-**Bài 12 — Restart.** Sau `docker compose restart api`, những thay đổi nào được áp dụng? `ports` hoặc `environment` mới có tự vào container không?
+**Exercise 12 — Restart.** After `docker compose restart api`, which changes take effect? Do new `ports` or `environment` entries automatically apply to the container?
 
-**Bài 13 — HTTP smoke.** Chạy one-off smoke sau đổi message và revision với `-e EXPECT_MESSAGE`/`-e EXPECT_REVISION`; mô tả exit code khi assertion fail.
+**Exercise 13 — HTTP smoke.** Run one-off `smoke` after editing message and revision using `-e EXPECT_MESSAGE`/`-e EXPECT_REVISION`; describe the exit code when assertions fail.
 
-**Bài 14 — SQL smoke.** Chạy DB test hai lần. Vì sao upsert marker có thể lặp lại mà không tạo nhiều rows?
+**Exercise 14 — SQL smoke.** Run the DB test twice. Why can the upsert marker run repeatedly without creating duplicate rows?
 
-**Bài 15 — Watch action sync.** Xác định vì sao `api/content/message.txt` dùng `sync`, không `rebuild`.
+**Exercise 15 — Watch `sync`.** Explain why `api/content/message.txt` uses `sync` rather than `rebuild`.
 
-**Bài 16 — Watch sync+restart.** Vì sao `api/app.py` cần `sync+restart` trong lab? Điều gì khác nếu dùng framework tự reload?
+**Exercise 16 — Watch `sync+restart`.** Why does `api/app.py` require `sync+restart` in this lab? What changes if using a self-reloading framework?
 
-**Bài 17 — Watch rebuild.** Thêm Dockerfile label và xác minh qua image inspect. Vì sao thay Dockerfile không thể giải quyết chỉ bằng `restart api`?
+**Exercise 17 — Watch `rebuild`.** Add a Dockerfile label and verify via `docker image inspect`. Why can Dockerfile changes never be applied with `restart api` alone?
 
-**Bài 18 — Overlapping Watch rules.** Giải thích vì sao `content/` và Dockerfile phải bị ignore ở rule `sync+restart` nếu có rules sync/rebuild riêng.
+**Exercise 18 — Overlapping Watch rules.** Explain why `content/` and `Dockerfile` must be ignored in the `sync+restart` rule when dedicated `sync` and `rebuild` rules exist.
 
-**Bài 19 — Ignore patterns.** Đề xuất danh sách ignore phù hợp khi `api/` có `__pycache__`, `.env`, credentials, uploads và dependency caches.
+**Exercise 19 — Ignore patterns.** Propose an appropriate ignore list when `api/` contains `__pycache__`, `.env`, credentials, uploads, and dependency caches.
 
-**Bài 20 — File permissions.** Vì sao Watch sync cần ghi vào `/app`, nhưng bind read-only vẫn cho process API đọc file? `COPY --chown` giúp gì?
+**Exercise 20 — File permissions.** Why does Watch `sync` need write access to `/app`, whereas a read-only bind still lets the API process read files? What does `COPY --chown` solve?
 
-**Bài 21 — Port conflict.** Hai project khác tên cùng publish `127.0.0.1:8086`. Vì sao `-p` không tự tránh conflict? Nêu cách chọn port khác.
+**Exercise 21 — Port conflicts.** Two differently named projects both publish `127.0.0.1:8086`. Why does `-p` not prevent the conflict? Show how to assign a distinct port.
 
-**Bài 22 — Docker Desktop/WSL2.** Nếu Watch không nhận event, hãy lập một runbook có kiểm editor save mode, host path, file-sharing và actual target.
+**Exercise 22 — Docker Desktop/WSL2.** If Watch misses events, write a runbook checking editor save modes, host paths, file sharing, and the actual target.
 
-**Bài 23 — Watch process.** Vì sao API healthy không chứng minh CLI Watch đang chạy? Cần bằng chứng nào từ Watch terminal?
+**Exercise 23 — Watch process.** Why does `api healthy` not prove the Watch CLI is running? What evidence must come from the Watch terminal?
 
-**Bài 24 — Recreate semantics.** `docker compose up -d --force-recreate api` khác gì `restart api` và `up --build`?
+**Exercise 24 — Recreate semantics.** How does `docker compose up -d --force-recreate api` differ from `restart api` and `up --build`?
 
-**Bài 25 — Database isolation.** Vì sao `devloop_bind`, `devloop_watch`, `devloop_release` có thể có volumes khác nhau dù cùng logical `pg_data`?
+**Exercise 25 — Database isolation.** Why do `devloop_bind`, `devloop_watch`, and `devloop_release` create distinct volumes despite sharing the logical name `pg_data`?
 
-**Bài 26 — Security.** Vì sao không thêm Docker socket, `privileged`, root user hay public DB host port để sửa một lỗi Watch?
+**Exercise 26 — Security.** Why never add the Docker socket, `privileged`, root user, or a public DB host port to fix a Watch error?
 
-**Bài 27 — Release overlay.** Kiểm effective model của base+release không có `build`, `develop.watch`, bind source hoặc host port.
+**Exercise 27 — Release overlay.** Verify the effective model of `base+release` contains no `build`, `develop.watch`, source binds, or host ports.
 
-**Bài 28 — Negative test.** Cố tình ghép base+watch+release. Guard phải trả lỗi gì? Vì sao prod overlay đứng cuối vẫn không đủ?
+**Exercise 28 — Negative test.** Deliberately merge `base+watch+release`. What errors must the guard return? Why is placing the prod overlay last not enough?
 
-**Bài 29 — CI.** Thiết kế các bước config validation, image build/test, Watch-specific check, HTTP/SQL smoke, release guard và artifact digest.
+**Exercise 29 — CI.** Design steps for config validation, image build/test, Watch-specific checks, HTTP/SQL smoke, release guard, and artifact digests.
 
-**Bài 30 — Backend data.** Nếu muốn thay PostgreSQL 17 bằng major mới, có nên để Watch `rebuild` database image tự giải quyết data migration không? Vì sao?
+**Exercise 30 — Backend data.** When upgrading PostgreSQL 17 to a newer major release, should Watch `rebuild` on a database image automatically handle data migration? Why or why not?
 
-**Bài 31 — Tốc độ.** Đo latency của 5 lần sửa message bằng bind và Watch trên cùng máy. Ghi thời điểm và ý nghĩa thay vì bịa kết quả.
+**Exercise 31 — Speed.** Measure latency across 5 edits to `message.txt` using bind vs. Watch on the same machine. Record actual timings and caveats rather than inventing results.
 
-**Bài 32 — Rollback.** Sau khi cập nhật API code bị lỗi, cách khôi phục dev source và container khác gì rollback một release image có DB schema changes?
+**Exercise 32 — Rollback.** After a broken API edit, how does reverting dev source/containers differ from rolling back a release image accompanied by DB schema changes?
 
-**Bài 33 — Monorepo.** Thiết kế Watch rules cho `api`, `worker`, `frontend` mà không sync `node_modules`, `.git` và secrets.
+**Exercise 33 — Monorepo.** Design Watch rules for `api`, `worker`, and `frontend` without syncing `node_modules`, `.git`, or secrets.
 
-**Bài 34 — Fault injection.** Chủ động làm sai một Watch `target` rồi phân tích logs, file thực trong container và HTTP; sửa đúng path mà không xóa volume.
+**Exercise 34 — Fault injection.** Intentionally misconfigure a Watch `target`, then inspect logs, actual container files, and HTTP; fix the path without deleting volumes.
 
-**Bài 35 — Tổng kết.** Viết README tối đa một trang cho người mới: preflight, chọn bind/Watch, start/stop, expected HTTP/SQL results, lỗi thường gặp, release safety, cleanup.
+**Exercise 35 — Summary.** Write a one-page README for newcomers covering preflight, choosing bind vs. Watch, start/stop, expected HTTP/SQL outputs, common errors, release safety, and cleanup.
 
-**Tiêu chí đạt bài:** Học viên nộp hai file overlay và model `config` hợp lệ, các bằng chứng HTTP/SQL trong cả hai chế độ, ảnh/log Watch actions `sync`, `sync+restart`, `rebuild` (nếu plugin hỗ trợ), kết quả release guard và negative tests. Báo cáo phải phân biệt **file đã đồng bộ**, **process đã nạp code**, **image đã rebuild** và **data vẫn bền**. Không được tuyên bố đã kiểm thử nếu chưa chạy thực tế.
+**Passing criteria:** Learners submit both overlay files, valid `config` models, HTTP/SQL evidence in both modes, Watch action screenshots/logs (`sync`, `sync+restart`, `rebuild` where supported), release guard results, and negative test outputs. Reports must clearly separate **file synced**, **process reloaded**, **image rebuilt**, and **data preserved**. Never claim tests passed without actually running them.
 
-## Kết luận
+## Conclusion
 
-Vòng lặp phát triển Docker Compose không chỉ là “sửa file rồi refresh trình duyệt”. Nó cần hiểu **file visibility**, **process lifecycle**, **image build** và **data persistence**. Bind mount hợp với nguồn file được đọc thường xuyên hoặc framework có dev reloader; Compose Watch phù hợp khi cần quy tắc `sync`, `sync+restart`, `rebuild` rõ ràng và tránh mount source rộng. Trong cả hai cách, stack nhiều container vẫn cần Docker service DNS, healthchecks, SQL/HTTP smoke tests, secret scope và named volume bền vững. Hãy chọn overlay dev **tường minh**, kiểm Watch version/permissions/ignore patterns và đo kết quả trên platform thực tế; đừng đưa Watch, source bind hoặc debug setup vào release model. Một vòng lặp dev tốt giúp sửa nhanh mà vẫn giữ được sự rõ ràng về **code nào đang chạy, dữ liệu nào được bảo vệ và lỗi nào cần sửa ở đúng tầng**.
+A Docker Compose development loop is more than "edit a file and refresh the browser". It requires understanding **file visibility**, **process lifecycles**, **image builds**, and **data persistence**. Bind mounts suit frequently read files or frameworks with internal reloaders; Compose Watch shines when you want explicit `sync`, `sync+restart`, and `rebuild` rules without wide source mounts. Either way, multi-container stacks still depend on Docker service DNS, healthchecks, SQL/HTTP smoke tests, scoped secrets, and durable named volumes. Always select dev overlays **explicitly**, verify Watch versions, permissions, and ignore patterns, and measure behavior on your actual platform—never letting Watch, source binds, or debug setups slip into release models. A solid dev loop speeds up iteration while preserving clarity over **which code is running, which data is protected, and which layer owns each failure**.

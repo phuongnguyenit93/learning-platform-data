@@ -1,15 +1,15 @@
-# Xử lý nhiều tập kết quả và số dòng cập nhật trong thủ tục lưu trữ JPA
+# Handling Multiple Result Sets and Update Counts in JPA Stored Procedures
 
-Khi gọi một **stored procedure** từ Jakarta Persistence (JPA), nhiều ví dụ đơn giản chỉ làm một trong hai việc: lấy một danh sách entity hoặc thực hiện một thao tác cập nhật. Nhưng trong ứng dụng thực tế, **một lần gọi thủ tục có thể sinh nhiều loại kết quả nối tiếp nhau**:
+When calling a **stored procedure** from Jakarta Persistence (JPA), many simple examples do only one of two things: fetch an entity list or execute an update operation. In real-world applications, however, **a single procedure call can produce multiple sequential result types**:
 
-- Một hoặc nhiều **tập kết quả** (*result sets*) từ các câu `SELECT`.
-- Một hoặc nhiều **số dòng bị tác động** (*update counts*) từ các câu `UPDATE`, `INSERT` hoặc `DELETE`.
-- Các **tham số đầu ra** (*OUT/INOUT parameters*) do thủ tục gán.
-- Có thể cả **giá trị trả về** theo cơ chế riêng của DBMS và driver.
+- One or more **result sets** from `SELECT` statements.
+- One or more **affected row counts** (*update counts*) from `UPDATE`, `INSERT`, or `DELETE` statements.
+- **Output parameters** (*OUT/INOUT parameters*) assigned by the procedure.
+- Possibly a **return value** via a DBMS- and driver-specific mechanism.
 
-Ví dụ, thủ tục xử lý một lô đơn hàng có thể cập nhật trạng thái đơn, trả danh sách đơn sau cập nhật, đánh dấu lô đã được kiểm tra và trả danh sách nhật ký. Nếu chỉ gọi `getResultList()` một lần hoặc chỉ đọc một số dòng cập nhật, ứng dụng có thể bỏ sót dữ liệu hoặc hiểu sai kết quả thực thi.
+For example, a procedure processing a batch of orders might update order statuses, return the updated order list, mark the batch as checked, and return an audit log list. Calling `getResultList()` once or reading only one update count can cause the application to miss data or misinterpret execution results.
 
-Trong JPA, công cụ quan trọng là **`StoredProcedureQuery`** với các phương thức:
+In JPA, the key tool is **`StoredProcedureQuery`** with the methods:
 
 ```java
 boolean isResultSet = procedure.execute();
@@ -21,59 +21,59 @@ int updateCount = procedure.getUpdateCount();
 boolean nextIsResultSet = procedure.hasMoreResults();
 ```
 
-Cách dùng đúng không phải gọi cả bốn phương thức liên tiếp một cách tùy ý. Chúng phối hợp thành một **quy trình duyệt các kết quả hiện tại và chuyển sang kết quả tiếp theo**.
+Proper usage is not calling all four methods unconditionally in a row. They work together as a **process for iterating the current result and advancing to the next result**.
 
-> **Quy tắc quan trọng nhất:** `hasMoreResults() == false` **không nhất thiết có nghĩa đã hết kết quả**. Nó cũng có thể có nghĩa kết quả kế tiếp là **update count**, không phải result set. Muốn biết thật sự hết chưa, cần kết hợp với `getUpdateCount() == -1` tại đúng thời điểm.
+> **Most important rule:** `hasMoreResults() == false` **does not necessarily mean there are no more results**. It can also mean the next result is an **update count**, not a result set. To know for sure that everything is done, combine it with `getUpdateCount() == -1` at the proper point.
 
-Bài học này trình bày mô hình kết quả, cú pháp và vòng đời `StoredProcedureQuery`, ví dụ thủ tục SQL Server trả nhiều result sets xen kẽ update counts, cách lấy OUT parameters, ánh xạ kết quả, quản lý transaction, lưu ý khác biệt giữa DBMS/provider và các tình huống thường gặp.
+This lesson covers the result model, `StoredProcedureQuery` syntax and lifecycle, a SQL Server procedure example returning multiple result sets interleaved with update counts, retrieving OUT parameters, result mapping, transaction management, DBMS/provider differences, and common scenarios.
 
-## 1. Một lần gọi procedure có thể trả những gì?
+## 1. What can a single procedure call return?
 
-Giả sử ứng dụng gọi một stored procedure:
+Suppose the application calls a stored procedure:
 
 ```text
 CALL process_order_batch(batchId = 77, targetStatus = 'APPROVED')
 ```
 
-Bên trong thủ tục có thể thực hiện:
+Inside, the procedure may execute:
 
 ```text
 1. UPDATE orders ...
        -> update count: 2
 
 2. SELECT order_id, customer_name, status FROM orders ...
-       -> result set #1: 3 hàng
+       -> result set #1: 3 rows
 
 3. UPDATE batch_jobs ...
        -> update count: 1
 
 4. SELECT audit_id, event_type, event_at FROM order_audit ...
-       -> result set #2: 2 hàng
+       -> result set #2: 2 rows
 
-5. Gán OUT parameter affectedOrders = 2
+5. Assign OUT parameter affectedOrders = 2
 ```
 
-Từ góc nhìn ứng dụng, kết quả không chỉ là một danh sách:
+From the application's perspective, the output is not just a single list:
 
 ```text
-Một lần thực thi thủ tục
+One procedure execution
     |
-    +-- Phần 1: UPDATE_COUNT (2)
+    +-- Part 1: UPDATE_COUNT (2)
     |
-    +-- Phần 2: RESULT_SET (orders)
+    +-- Part 2: RESULT_SET (orders)
     |
-    +-- Phần 3: UPDATE_COUNT (1)
+    +-- Part 3: UPDATE_COUNT (1)
     |
-    +-- Phần 4: RESULT_SET (audit)
+    +-- Part 4: RESULT_SET (audit)
     |
     +-- OUT parameter: affectedOrders = 2
 ```
 
-Tuy vậy, **những phần nào thực sự được JDBC driver/JPA provider phơi bày** còn phụ thuộc DBMS, cách viết procedure, driver, cấu hình xử lý row count và hỗ trợ của provider. Danh sách trên là thứ tự logic của ví dụ, không phải cam kết mọi môi trường đều báo chính xác cùng số phần.
+However, **which parts are actually exposed by the JDBC driver/JPA provider** depends on the DBMS, how the procedure is written, the driver, row-count handling settings, and provider support. The list above reflects the example's logical order, not a guarantee that every environment reports the exact same number of segments.
 
-### 1.1. Result set là gì?
+### 1.1. What is a result set?
 
-Một **result set** là tập hàng do một câu truy vấn trả về, chẳng hạn:
+A **result set** is the set of rows returned by a query, such as:
 
 ```sql
 SELECT order_id, customer_name, status
@@ -81,7 +81,7 @@ FROM orders
 WHERE batch_id = 77;
 ```
 
-Kết quả minh họa:
+Illustrative result:
 
 | order_id | customer_name | status |
 | ---: | --- | --- |
@@ -89,21 +89,21 @@ Kết quả minh họa:
 | 502 | Bình | APPROVED |
 | 503 | Chi | APPROVED |
 
-Trong `StoredProcedureQuery`, khi kết quả hiện tại là result set, ta lấy các hàng bằng:
+In `StoredProcedureQuery`, when the current result is a result set, retrieve its rows with:
 
 ```java
 List<?> rows = procedure.getResultList();
 ```
 
-Tùy mapping, mỗi phần tử có thể là entity, DTO, `Object[]` hoặc scalar value.
+Depending on mapping, each element can be an entity, DTO, `Object[]`, or scalar value.
 
-**Result set rỗng** vẫn là một result set hợp lệ. Danh sách Java có thể rỗng, nhưng không có nghĩa thủ tục hết kết quả hoặc không thực thi thành công.
+An **empty result set** is still a valid result set. The Java list may be empty, which does not mean the procedure is out of results or failed to execute.
 
-### 1.2. Update count là gì?
+### 1.2. What is an update count?
 
-**Update count** biểu diễn số dòng bị tác động theo kết quả mà DBMS/driver báo cho một câu lệnh DML hoặc một phần thực thi có update count.
+An **update count** represents the number of affected rows reported by the DBMS/driver for a DML statement or an execution segment producing an update count.
 
-Ví dụ:
+Example:
 
 ```sql
 UPDATE orders
@@ -111,67 +111,67 @@ SET status = 'APPROVED'
 WHERE batch_id = 77 AND status <> 'APPROVED';
 ```
 
-Nếu hai hàng đang ở trạng thái khác và được cập nhật, driver có thể báo:
+If two rows were in another status and got updated, the driver may report:
 
 ```text
 update count = 2
 ```
 
-JPA cung cấp:
+JPA provides:
 
 ```java
 int affected = procedure.getUpdateCount();
 ```
 
-Nhưng phải phân biệt các giá trị:
+Distinguish these values:
 
-| Giá trị | Ý nghĩa khi đang đọc update count |
+| Value | Meaning when reading an update count |
 | ---: | --- |
-| `5` | Có update count với giá trị 5. |
-| `1` | Có update count với giá trị 1. |
-| `0` | **Có update count với giá trị 0**, vẫn là một kết quả hợp lệ. |
-| `-1` | Không có update count hiện tại để đọc; trong quy trình duyệt đúng, có thể là dấu hiệu kết thúc. |
+| `5` | There is an update count with value 5. |
+| `1` | There is an update count with value 1. |
+| `0` | **There is an update count with value 0**, still a valid result. |
+| `-1` | No current update count to read; in a proper traversal loop, can signal completion. |
 
-**Không dùng `affected <= 0` để quyết định đã hết kết quả.** Giá trị 0 có thể chỉ là một câu UPDATE không ảnh hưởng dòng nào.
+**Do not use `affected <= 0` to decide results are finished.** A value of 0 may simply be an `UPDATE` statement that matched zero rows.
 
-### 1.3. OUT parameter không phải result set
+### 1.3. An OUT parameter is not a result set
 
-Thủ tục có thể khai báo tham số đầu ra:
+A procedure may declare an output parameter:
 
 ```text
 affectedOrders OUT INTEGER
 ```
 
-Sau khi thực thi và xử lý các kết quả cần thiết, ứng dụng lấy nó bằng:
+After executing and processing required results, the application retrieves it with:
 
 ```java
 Object value =
     procedure.getOutputParameterValue("AffectedOrders");
 ```
 
-Giá trị OUT có thể cung cấp một **kết quả nghiệp vụ có tên rõ ràng**. Nó không tự động là result set hay một update count trong chuỗi kết quả JDBC.
+An OUT value provides a **clearly named business result**. It is not automatically a result set or an update count in the JDBC result stream.
 
-Trong một thủ tục có nhiều `SELECT` và DML, việc dùng OUT parameter cho **số đơn thay đổi theo quy tắc nghiệp vụ** thường rõ hơn việc giả định update count đầu tiên luôn là đúng con số cần trả cho client.
+In a procedure with multiple `SELECT` and DML statements, using an OUT parameter for **the number of orders changed according to business rules** is usually clearer than assuming the first update count is always the exact figure to return to the client.
 
-## 2. API cốt lõi của StoredProcedureQuery
+## 2. Core API of StoredProcedureQuery
 
-`StoredProcedureQuery` là giao diện của Jakarta Persistence để mô tả, đăng ký tham số, thực thi và xử lý kết quả thủ tục lưu trữ.
+`StoredProcedureQuery` is the Jakarta Persistence interface for describing, registering parameters, executing, and processing stored procedure results.
 
-Những phương thức liên quan trực tiếp:
+Directly relevant methods:
 
-| Phương thức | Vai trò |
+| Method | Role |
 | --- | --- |
-| `EntityManager.createStoredProcedureQuery(name)` | Tạo query để gọi procedure theo tên. |
-| `registerStoredProcedureParameter(...)` | Đăng ký kiểu và mode của tham số. |
-| `setParameter(...)` | Bind giá trị của tham số IN/INOUT. |
-| `execute()` | Thực thi và cho biết kết quả đầu tiên có phải result set hay không. |
-| `getResultList()` | Lấy các hàng của result set hiện tại khi phù hợp. |
-| `getSingleResult()` | Lấy một kết quả theo hợp đồng đơn trị, không phải cách duyệt mọi result sets. |
-| `getUpdateCount()` | Đọc số dòng cập nhật hiện tại hoặc `-1` nếu không có. |
-| `hasMoreResults()` | Tiến tới kết quả tiếp theo và báo nó có phải result set không. |
-| `getOutputParameterValue(...)` | Lấy giá trị tham số OUT/INOUT sau khi thực thi. |
+| `EntityManager.createStoredProcedureQuery(name)` | Create a query to call a procedure by name. |
+| `registerStoredProcedureParameter(...)` | Register parameter type and mode. |
+| `setParameter(...)` | Bind values for IN/INOUT parameters. |
+| `execute()` | Execute and indicate whether the first result is a result set. |
+| `getResultList()` | Fetch rows of the current result set when applicable. |
+| `getSingleResult()` | Fetch one result under a single-value contract, not for traversing multiple result sets. |
+| `getUpdateCount()` | Read current update row count, or `-1` if none. |
+| `hasMoreResults()` | Advance to the next result and report whether it is a result set. |
+| `getOutputParameterValue(...)` | Retrieve OUT/INOUT parameter value after execution. |
 
-Ví dụ đăng ký tham số:
+Parameter registration example:
 
 ```java
 StoredProcedureQuery procedure =
@@ -196,29 +196,29 @@ procedure.registerStoredProcedureParameter(
 );
 ```
 
-Giá trị đầu vào:
+Input values:
 
 ```java
 procedure.setParameter("BatchId", 77L);
 procedure.setParameter("TargetStatus", "APPROVED");
 ```
 
-Sau đó:
+Then:
 
 ```java
 boolean isResultSet = procedure.execute();
 ```
 
-Giá trị Boolean ở đây là **loại của kết quả đầu tiên**. Nó không có nghĩa thủ tục thành công hoặc thất bại:
+The Boolean value here is the **type of the first result**. It does not mean the procedure succeeded or failed:
 
-- `true`: kết quả đầu tiên là result set.
-- `false`: kết quả đầu tiên là update count **hoặc không có kết quả kiểu đó**.
+- `true`: the first result is a result set.
+- `false`: the first result is an update count **or there is no result of that kind**.
 
-**Không dùng `if (!procedure.execute()) throw ...` để kết luận thủ tục thất bại.** Một thủ tục chỉ cập nhật dữ liệu có thể thực thi thành công nhưng `execute()` trả `false`.
+**Never write `if (!procedure.execute()) throw ...` to conclude a procedure failed.** A data-updating procedure can execute successfully while `execute()` returns `false`.
 
-## 3. Hiểu trạng thái kết quả hiện tại
+## 3. Understanding current result state
 
-Hãy hình dung `StoredProcedureQuery` như một bộ điều hướng qua chuỗi các phần kết quả.
+Think of `StoredProcedureQuery` as a navigator stepping through a sequence of result segments.
 
 ```text
                  execute()
@@ -242,11 +242,11 @@ Hãy hình dung `StoredProcedureQuery` như một bộ điều hướng qua chu�
                      ...
 ```
 
-Điều quan trọng là **`execute()` và `hasMoreResults()` báo loại kết quả**, còn `getResultList()`/`getUpdateCount()` đọc **nội dung của kết quả hiện tại**.
+Crucially, **`execute()` and `hasMoreResults()` report the result kind**, whereas `getResultList()`/`getUpdateCount()` read the **content of the current result**.
 
-### 3.1. execute() trả true
+### 3.1. `execute()` returns true
 
-Ví dụ thủ tục bắt đầu bằng:
+For example, the procedure starts with:
 
 ```sql
 SELECT order_id, status
@@ -254,22 +254,22 @@ FROM orders
 WHERE batch_id = @BatchId;
 ```
 
-Nếu result set đó được phơi bày là kết quả đầu tiên:
+If that result set is exposed as the first result:
 
 ```java
 boolean resultSet = procedure.execute();
 
 if (resultSet) {
     List<?> rows = procedure.getResultList();
-    // Xử lý tập kết quả đầu tiên.
+    // Process the first result set.
 }
 ```
 
-Sau khi đọc xong, ứng dụng có thể chuyển sang phần tiếp theo bằng `hasMoreResults()`.
+After reading it, the application can move to the next segment via `hasMoreResults()`.
 
-### 3.2. execute() trả false
+### 3.2. `execute()` returns false
 
-Giả sử procedure bắt đầu bằng UPDATE:
+Suppose the procedure starts with an UPDATE:
 
 ```sql
 UPDATE orders
@@ -277,7 +277,7 @@ SET status = @TargetStatus
 WHERE batch_id = @BatchId;
 ```
 
-Kết quả đầu tiên có thể là update count:
+The first result may be an update count:
 
 ```java
 boolean resultSet = procedure.execute();
@@ -291,77 +291,77 @@ if (!resultSet) {
 }
 ```
 
-Nhưng nếu `getUpdateCount() == -1`, có thể không có phần kết quả hiện tại. Cần hiểu con số này theo trạng thái duyệt, không phải coi mọi `execute() == false` là đã xong.
+However, if `getUpdateCount() == -1`, there may be no current result segment. Interpret this number according to the traversal state rather than assuming every `execute() == false` means everything is done.
 
-### 3.3. hasMoreResults() trả false
+### 3.3. `hasMoreResults()` returns false
 
-`hasMoreResults()` **di chuyển sang kết quả kế tiếp**. Kết quả Boolean mô tả phần mới:
+`hasMoreResults()` **advances to the next result**. The Boolean outcome describes the new segment:
 
-- `true`: kết quả kế tiếp là result set.
-- `false`: kết quả kế tiếp là update count **hoặc không còn kết quả**.
+- `true`: the next result is a result set.
+- `false`: the next result is an update count **or no more results remain**.
 
-Đây là bẫy:
+Here is a trap:
 
 ```java
-// Không nên: có thể bỏ sót update counts.
+// Avoid: can miss update counts.
 while (procedure.hasMoreResults()) {
     List<?> rows = procedure.getResultList();
 }
 ```
 
-Nếu phần kế tiếp là update count, `hasMoreResults()` trả false và vòng lặp dừng, mặc dù phía sau có thể còn result sets khác.
+If the next segment is an update count, `hasMoreResults()` returns `false` and the loop stops, even though more result sets may follow behind it.
 
-Muốn duyệt đúng, phải đọc cả hai loại phần, rồi mới đánh giá khi nào thực sự hết.
+To traverse properly, read both segment types and only then evaluate when everything is truly finished.
 
-## 4. Vòng lặp chuẩn để duyệt result sets và update counts
+## 4. Standard loop for iterating result sets and update counts
 
-Đây là mẫu xử lý cốt lõi:
+Here is the core processing pattern:
 
 ```java
 boolean isResultSet = procedure.execute();
 
 while (true) {
     if (isResultSet) {
-        // Current result là result set.
+        // Current result is a result set.
         List<?> rows = procedure.getResultList();
         processRows(rows);
     } else {
-        // Current result là update count hoặc đã hết.
+        // Current result is an update count or finished.
         int count = procedure.getUpdateCount();
 
         if (count == -1) {
-            break; // Không còn phần kết quả để đọc.
+            break; // No more result segments to read.
         }
 
         processUpdateCount(count);
     }
 
-    // Chuyển tới phần kế tiếp.
+    // Advance to the next segment.
     isResultSet = procedure.hasMoreResults();
 }
 ```
 
-`processRows` và `processUpdateCount` ở đây là các hàm nghiệp vụ minh họa; chúng cần được triển khai nếu đưa đoạn code vào một class thật.
+`processRows` and `processUpdateCount` here are illustrative business methods; they must be implemented when placing this code into a real class.
 
-**Thứ tự quan trọng:**
+**Order matters:**
 
-1. Gọi `execute()` **một lần** để bắt đầu.
-2. Dựa vào Boolean để chọn cách đọc **phần hiện tại**.
-3. Nếu là result set, gọi `getResultList()`.
-4. Nếu không phải result set, gọi `getUpdateCount()`.
-5. Chỉ dừng khi không có result set và update count là `-1`.
-6. Sau khi xử lý phần hiện tại, gọi `hasMoreResults()` để tiến tới phần tiếp theo.
+1. Call `execute()` **once** to begin.
+2. Based on the Boolean, choose how to read the **current segment**.
+3. If it is a result set, call `getResultList()`.
+4. If it is not a result set, call `getUpdateCount()`.
+5. Stop only when there is no result set and the update count is `-1`.
+6. After handling the current segment, call `hasMoreResults()` to advance to the next segment.
 
-### 4.1. Tại sao count = 0 vẫn phải tiếp tục?
+### 4.1. Why must count = 0 still continue?
 
-Giả sử:
+Suppose:
 
 ```text
 Current result #1: update count = 0
-Next result #2: result set chứa 10 hàng
+Next result #2: result set containing 10 rows
 ```
 
-Nếu code viết:
+If the code writes:
 
 ```java
 if (count <= 0) {
@@ -369,9 +369,9 @@ if (count <= 0) {
 }
 ```
 
-nó sẽ bỏ mất result set thứ hai.
+it will skip the second result set.
 
-Cách đúng là:
+The right check is:
 
 ```java
 if (count == -1) {
@@ -379,42 +379,42 @@ if (count == -1) {
 }
 ```
 
-**0 là một update count hợp lệ**, không phải sentinel kết thúc.
+**0 is a valid update count**, not an end-of-results sentinel.
 
-### 4.2. Vì sao không gọi hasMoreResults() trước khi đọc phần đầu?
+### 4.2. Why not call hasMoreResults() before reading the first segment?
 
-Nếu gọi:
+If you call:
 
 ```java
 procedure.execute();
 procedure.hasMoreResults();
 ```
 
-rồi mới xử lý, lời gọi thứ hai **đã tiến sang phần tiếp theo**. Phần đầu có thể bị bỏ qua. Đây là một lỗi thường gặp khi người viết hiểu `hasMoreResults()` như “chỉ nhìn xem có kết quả khác không” thay vì một phép **tiến trạng thái kết quả**.
+and only then process, the second call **has already advanced to the next segment**. The first segment can be skipped. This is a common mistake when someone interprets `hasMoreResults()` as "peek whether another result exists" instead of an operation that **advances result state**.
 
-### 4.3. Vì sao không gọi getResultList() ở mọi vòng?
+### 4.3. Why not call getResultList() on every iteration?
 
-Vì phần hiện tại có thể là update count. `getResultList()` là API dành cho phần result set, không phải phép “lấy mọi dữ liệu” cho mọi loại phần. Gọi nó khi phần hiện tại không phải result set có thể dẫn đến `IllegalStateException` hoặc lỗi theo provider.
+Because the current segment may be an update count. `getResultList()` is an API for result-set segments, not a "fetch any data" call for every segment type. Calling it when the current segment is not a result set can lead to `IllegalStateException` or a provider-specific error.
 
-### 4.4. Không gọi execute() lại để lấy phần thứ hai
+### 4.4. Do not call execute() again to fetch the second segment
 
-`execute()` là thao tác **thực thi stored procedure**. Gọi lại có thể chạy lại các cập nhật và side effects của procedure.
+`execute()` is the operation that **executes the stored procedure**. Calling it again can re-run updates and side effects of the procedure.
 
-Để đọc phần tiếp theo của **cùng một lần thực thi**, dùng `hasMoreResults()`, không dùng `execute()` lần thứ hai.
+To read the next segment of the **same execution**, use `hasMoreResults()`, not a second `execute()`.
 
-## 5. Ví dụ thực tế với SQL Server trả nhiều kết quả
+## 5. Practical SQL Server example returning multiple results
 
-Để thấy rõ update count xen kẽ result sets, ta dùng **Microsoft SQL Server** làm DBMS minh họa. Không phải mọi DBMS hỗ trợ cùng cách trả nhiều tập kết quả; cú pháp tạo procedure ở phần này là **T-SQL**, không phải SQL chuẩn/JPA.
+To clearly observe update counts interleaved with result sets, we use **Microsoft SQL Server** as the illustrative DBMS. Not every DBMS supports returning multiple result sets the same way; the procedure syntax in this section is **T-SQL**, not standard SQL/JPA.
 
-Bài toán: một lô (`batch`) gồm nhiều đơn hàng. Khi xử lý lô, thủ tục cần:
+Problem statement: a `batch` contains multiple orders. When processing the batch, the procedure needs to:
 
-1. Đổi trạng thái các đơn chưa đạt trạng thái đích.
-2. Trả danh sách các đơn trong lô.
-3. Đánh dấu thời điểm kiểm tra lô.
-4. Trả danh sách audit event.
-5. Gán tham số OUT cho số đơn đã thay đổi.
+1. Change the status of orders not yet at the target status.
+2. Return the list of orders in the batch.
+3. Record the timestamp when the batch was checked.
+4. Return the list of audit events.
+5. Assign an OUT parameter for the number of orders changed.
 
-### 5.1. Schema tối giản
+### 5.1. Minimal schema
 
 ```sql
 CREATE TABLE dbo.batch_jobs (
@@ -443,7 +443,7 @@ CREATE TABLE dbo.order_audit (
 );
 ```
 
-Dữ liệu thử:
+Test data:
 
 ```sql
 INSERT INTO dbo.batch_jobs(batch_id, last_checked_at)
@@ -465,7 +465,7 @@ VALUES
     (802, 77, N'BATCH_VALIDATED', SYSUTCDATETIME());
 ```
 
-### 5.2. Stored procedure T-SQL
+### 5.2. T-SQL stored procedure
 
 ```sql
 CREATE OR ALTER PROCEDURE dbo.usp_process_order_batch
@@ -474,8 +474,8 @@ CREATE OR ALTER PROCEDURE dbo.usp_process_order_batch
     @AffectedOrders INT OUTPUT
 AS
 BEGIN
-    -- Minh họa update counts từ DML.
-    -- Bỏ NOCOUNT ON để driver có cơ hội nhận các counts.
+    -- Illustrate update counts from DML.
+    -- Keep NOCOUNT OFF so the driver can receive counts.
     SET NOCOUNT OFF;
 
     UPDATE dbo.orders
@@ -483,11 +483,11 @@ BEGIN
     WHERE batch_id = @BatchId
       AND status <> @TargetStatus;
 
-    -- Lưu ngay; @@ROWCOUNT có thể bị ghi đè
-    -- bởi các câu lệnh tiếp theo.
+    -- Save immediately; @@ROWCOUNT can be overwritten
+    -- by subsequent statements.
     SET @AffectedOrders = @@ROWCOUNT;
 
-    -- Result set #1: tất cả đơn trong lô sau cập nhật.
+    -- Result set #1: all orders in the batch after update.
     SELECT
         order_id,
         customer_name,
@@ -500,7 +500,7 @@ BEGIN
     SET last_checked_at = SYSUTCDATETIME()
     WHERE batch_id = @BatchId;
 
-    -- Result set #2: nhật ký đã có của lô.
+    -- Result set #2: existing audit events for the batch.
     SELECT
         audit_id,
         event_type,
@@ -511,36 +511,36 @@ BEGIN
 END;
 ```
 
-Đây là một ví dụ có chủ đích về **nhiều loại kết quả**. Trong ứng dụng thật, việc chọn `SET NOCOUNT ON` hay `OFF` là quyết định API thủ tục: `NOCOUNT ON` thường được dùng để giảm thông điệp row-count không cần thiết, trong khi bài này tắt nó để có thể quan sát update counts. Mỗi driver/provider có thể xử lý các phần từ procedure hơi khác nhau.
+This is an intentional example of **multiple result types**. In real applications, choosing `SET NOCOUNT ON` vs `OFF` is a procedure API decision: `NOCOUNT ON` is commonly used to suppress unnecessary row-count messages, while this lesson turns it off so update counts can be observed. Each driver/provider may expose segments from a procedure slightly differently.
 
-**Giá trị `@AffectedOrders` được gán từ `@@ROWCOUNT` ngay sau UPDATE.** Đây là con số nghiệp vụ rõ ràng về số đơn đã đổi trạng thái. Không nên thay bằng “update count thứ mấy của JDBC” vì thủ tục có thể được sửa và phát sinh thêm DML.
+**`@AffectedOrders` is assigned from `@@ROWCOUNT` immediately after the UPDATE.** This gives an explicit business figure for how many orders changed status. Do not replace it with "the Nth JDBC update count," since the procedure may be edited later and emit extra DML counts.
 
-### 5.3. Kết quả ý tưởng khi chạy
+### 5.3. Conceptual output when executed
 
-Lời gọi:
+Call:
 
 ```text
 BatchId = 77
 TargetStatus = APPROVED
 ```
 
-Hai đơn #501 và #502 được đổi từ `PENDING` thành `APPROVED`; #503 đã đúng trạng thái.
+Two orders (#501 and #502) change from `PENDING` to `APPROVED`; #503 already had the target status.
 
-Kết quả logic có thể gồm:
+Logical results may include:
 
-| Phần | Loại | Nội dung |
+| Segment | Kind | Content |
 | --- | --- | --- |
-| 1 | UPDATE_COUNT | 2 đơn được cập nhật |
-| 2 | RESULT_SET | 3 đơn trong lô |
-| 3 | UPDATE_COUNT | 1 hàng `batch_jobs` được cập nhật |
-| 4 | RESULT_SET | 2 dòng audit |
+| 1 | UPDATE_COUNT | 2 orders updated |
+| 2 | RESULT_SET | 3 orders in batch |
+| 3 | UPDATE_COUNT | 1 `batch_jobs` row updated |
+| 4 | RESULT_SET | 2 audit rows |
 | OUT | AffectedOrders | 2 |
 
-Thứ tự này phản ánh ý định procedure. Trên SQL Server, thông điệp row count từ các statement và việc driver phơi bày chúng có thể ảnh hưởng chi tiết thứ tự/số lượng phần nhìn thấy. Vì vậy code JPA nên **duyệt theo loại**, không giả định “phần 1 chắc chắn là số 2, phần 2 chắc chắn là đơn hàng” khi chưa kiểm chứng môi trường và hợp đồng output.
+This sequence reflects the procedure's intent. On SQL Server, row-count messages from statements and how the driver surfaces them can affect exact segment order/count visibility. Therefore, JPA code should **iterate by kind** rather than assuming "segment 1 is always 2, segment 2 is always orders" without verifying the environment and output contract.
 
-## 6. Gọi procedure từ JPA và đăng ký tham số
+## 6. Calling the procedure from JPA and registering parameters
 
-Mẫu gọi bằng `EntityManager`:
+Calling pattern with `EntityManager`:
 
 ```java
 import jakarta.persistence.EntityManager;
@@ -574,20 +574,20 @@ procedure.setParameter("BatchId", 77L);
 procedure.setParameter("TargetStatus", "APPROVED");
 ```
 
-### 6.1. Các mode tham số
+### 6.1. Parameter modes
 
-| `ParameterMode` | Mô tả |
+| `ParameterMode` | Description |
 | --- | --- |
-| `IN` | Ứng dụng truyền giá trị vào procedure. |
-| `OUT` | Procedure gán giá trị để ứng dụng lấy về. |
-| `INOUT` | Có giá trị đầu vào và giá trị đầu ra. |
-| `REF_CURSOR` | Dùng với database/provider hỗ trợ cursor output theo cơ chế tương ứng. |
+| `IN` | Application passes value into procedure. |
+| `OUT` | Procedure assigns value for application to retrieve. |
+| `INOUT` | Has both input value and output value. |
+| `REF_CURSOR` | Used with databases/providers supporting cursor output via the corresponding mechanism. |
 
-`@AffectedOrders` của T-SQL dùng `OUTPUT` nên ở JPA đăng ký `ParameterMode.OUT`.
+T-SQL's `@AffectedOrders` uses `OUTPUT`, so in JPA it is registered as `ParameterMode.OUT`.
 
-### 6.2. Named và positional parameters
+### 6.2. Named and positional parameters
 
-JPA cho phép những cách đăng ký phù hợp qua **tên** hoặc **vị trí**, ví dụ:
+JPA supports appropriate registration by **name** or **position**, for example:
 
 ```java
 procedure.registerStoredProcedureParameter(
@@ -604,15 +604,15 @@ procedure.setParameter(1, 77L);
 procedure.setParameter(2, "APPROVED");
 ```
 
-Khi dùng positional parameters, phải bám đúng thứ tự signature thủ tục; không được tự đổi vị trí vì tên Java khác. Cần tránh trộn hai cách đăng ký/binding trong cùng một call nếu không có lý do và chưa kiểm tra provider.
+When using positional parameters, follow the exact procedure signature order; never reorder positions because Java variable names differ. Avoid mixing the two registration/binding styles in one call without a clear reason and provider verification.
 
-Việc **bind named stored procedure parameters** có thể phụ thuộc driver, dialect và phiên bản JPA provider. Một môi trường nhất định có thể yêu cầu positional registration, dù chương trình minh họa dùng tên cho dễ đọc. Đây là lý do phải tích hợp-test với database/provider đích.
+**Binding named stored procedure parameters** can depend on driver, dialect, and JPA provider version. A given environment might require positional registration even though illustrative code uses names for readability. This is why integration testing against the target database/provider is essential.
 
-## 7. Ví dụ Java đầy đủ: đọc mọi phần kết quả
+## 7. Complete Java example: reading every result segment
 
-Ta định nghĩa một kiểu dữ liệu để giữ các phần được đọc, nhưng không cố diễn giải mọi result set thành cùng một entity.
+We define a data type to hold the segments read without forcing every result set into the same entity.
 
-Đoạn code dưới đây dùng Java 17+ (vì `record`) và Jakarta Persistence:
+The code below uses Java 17+ (for `record`) and Jakarta Persistence:
 
 ```java
 package com.example.batch;
@@ -665,12 +665,12 @@ public final class BatchProcedureReader {
         List<Segment> segments = new ArrayList<>();
         int ordinal = 0;
 
-        // Chạy procedure đúng một lần.
+        // Run procedure exactly once.
         boolean isResultSet = procedure.execute();
 
         while (true) {
             if (isResultSet) {
-                // Result set hiện tại.
+                // Current result set.
                 List<?> rows = procedure.getResultList();
 
                 segments.add(new Segment(
@@ -680,7 +680,7 @@ public final class BatchProcedureReader {
                     null
                 ));
             } else {
-                // Update count hiện tại hoặc không còn kết quả.
+                // Current update count or no more results.
                 int count = procedure.getUpdateCount();
 
                 if (count == -1) {
@@ -695,11 +695,11 @@ public final class BatchProcedureReader {
                 ));
             }
 
-            // Di chuyển tới phần tiếp theo.
+            // Advance to next segment.
             isResultSet = procedure.hasMoreResults();
         }
 
-        // Đọc OUT sau khi đã xử lý các result sets/counts.
+        // Read OUT after processing result sets/counts.
         Object output =
             procedure.getOutputParameterValue("AffectedOrders");
 
@@ -713,9 +713,9 @@ public final class BatchProcedureReader {
 }
 ```
 
-### 7.1. Cách sử dụng
+### 7.1. Usage
 
-Giả sử `em` đã được tạo và một transaction đang được quản lý phù hợp:
+Assuming `em` is created and a transaction is managed appropriately:
 
 ```java
 BatchProcedureReader reader =
@@ -745,13 +745,13 @@ for (BatchProcedureReader.Segment segment
 }
 ```
 
-Ở đây chúng ta **ghi nhận mọi phần theo thứ tự mà provider cung cấp**. Hai result sets có thể có cấu trúc hàng khác nhau, vì thế `List<?>` thay vì ép tất cả thành `List<Order>`.
+Here we **record every segment in the order supplied by the provider**. Two result sets can have different row structures, which is why `List<?>` is used instead of casting everything to `List<Order>`.
 
-### 7.2. Vì sao đọc OUT sau vòng lặp?
+### 7.2. Why read OUT after the loop?
 
-Với thủ tục trả nhiều result sets và update counts, nguyên tắc portable của JPA là **xử lý các kết quả kiểu JDBC trước khi lấy OUT parameters**.
+For procedures returning multiple result sets and update counts, the portable JPA rule is to **process JDBC-style results before retrieving OUT parameters**.
 
-Thay vì:
+Instead of:
 
 ```java
 procedure.execute();
@@ -759,42 +759,42 @@ procedure.execute();
 Object count =
     procedure.getOutputParameterValue("AffectedOrders");
 
-// Sau đó mới cố đọc các result sets...
+// And only then try to read result sets...
 ```
 
-nên:
+do:
 
 ```java
 boolean isResultSet = procedure.execute();
 
-// Duyệt tất cả result sets và update counts...
+// Iterate all result sets and update counts...
 
 Object count =
     procedure.getOutputParameterValue("AffectedOrders");
 ```
 
-Một số JDBC drivers yêu cầu hoàn tất/tiến qua phần kết quả trước khi OUT parameters có thể được truy cập một cách đáng tin cậy. Dù provider đôi khi che bớt yêu cầu này, **xử lý result sets/counts trước OUT là cách tổ chức an toàn hơn**.
+Some JDBC drivers require finishing/advancing through result segments before OUT parameters can be accessed reliably. Even when providers sometimes hide this requirement, **processing result sets/counts before OUT is the safer structure**.
 
-### 7.3. Vì sao dùng ((Number) output).intValue()?
+### 7.3. Why use `((Number) output).intValue()`?
 
-Một tham số SQL kiểu `INT` thường được provider trả về dưới dạng `Integer`. Việc ép qua `Number` trong ví dụ giúp tránh giả định quá cứng về wrapper numeric trong một số môi trường.
+An SQL `INT` parameter is usually returned by the provider as `Integer`. Casting through `Number` in the example avoids overly rigid assumptions about numeric wrappers in some environments.
 
-Tuy nhiên, kiểu JPA đã đăng ký là `Integer.class` và procedure đặt OUT ở mọi đường đi; ví dụ giả định `output` không null. Trong ứng dụng thật, nếu OUT có thể null thì cần kiểm tra trước khi chuyển.
+However, the registered JPA type is `Integer.class` and the procedure sets OUT on every path; the example assumes `output` is non-null. In real applications, if OUT can be null, check before converting.
 
-### 7.4. Vì sao vẫn lưu các update counts khi đã có OUT?
+### 7.4. Why still record update counts when OUT exists?
 
-Các update counts có thể hữu ích để:
+Update counts can be useful to:
 
-- Chẩn đoán hành vi procedure.
-- Xác định phần nào của procedure được driver báo đã tác động dữ liệu.
-- Kiểm tra hợp đồng thủ tục trong integration tests.
-- Phát hiện thay đổi không mong đợi về thứ tự phần kết quả.
+- Diagnose procedure behavior.
+- Identify which parts of the procedure the driver reports as affecting data.
+- Verify the procedure contract in integration tests.
+- Detect unexpected changes in result segment ordering.
 
-Nhưng `affectedOrders` là **kết quả nghiệp vụ có tên**, còn danh sách update counts là **chi tiết thực thi**. Không nên tự cộng mọi update count thành “số đơn được xử lý”; câu UPDATE trên `batch_jobs` cũng tạo update count dù không cập nhật một đơn nào.
+However, `affectedOrders` is the **named business result**, while the update count list is an **execution detail**. Do not sum all update counts into "number of orders processed"; the `UPDATE` on `batch_jobs` also produces an update count without updating any orders.
 
-## 8. Phân tích vòng lặp theo từng bước
+## 8. Step-by-step walkthrough of the loop
 
-Giả sử provider phơi bày chính xác chuỗi:
+Suppose the provider exposes the exact sequence:
 
 ```text
 C0: UPDATE_COUNT(2)
@@ -804,78 +804,78 @@ C3: RESULT_SET(2 audits)
 C4: END
 ```
 
-Luồng vòng lặp:
+Loop trace:
 
-| Bước | Giá trị `isResultSet` | API đọc | Dữ liệu | Sau đó |
+| Step | `isResultSet` value | Read API | Data | Next |
 | --- | --- | --- | --- | --- |
-| 1 | `false` từ `execute()` | `getUpdateCount()` | 2 | `hasMoreResults()` sang C1 |
-| 2 | `true` | `getResultList()` | 3 đơn | `hasMoreResults()` sang C2 |
-| 3 | `false` | `getUpdateCount()` | 1 | `hasMoreResults()` sang C3 |
-| 4 | `true` | `getResultList()` | 2 audit | `hasMoreResults()` sang C4 |
-| 5 | `false` | `getUpdateCount()` | -1 | Dừng |
+| 1 | `false` from `execute()` | `getUpdateCount()` | 2 | `hasMoreResults()` to C1 |
+| 2 | `true` | `getResultList()` | 3 orders | `hasMoreResults()` to C2 |
+| 3 | `false` | `getUpdateCount()` | 1 | `hasMoreResults()` to C3 |
+| 4 | `true` | `getResultList()` | 2 audits | `hasMoreResults()` to C4 |
+| 5 | `false` | `getUpdateCount()` | -1 | Stop |
 
-Giá trị `false` xuất hiện ở bước 1, 3 và 5, nhưng chỉ **bước 5** kết thúc.
+`false` appears at steps 1, 3, and 5, yet only **step 5** terminates.
 
-### 8.1. Trường hợp đầu tiên đã là result set
+### 8.1. Case where the first segment is already a result set
 
-Nếu procedure bắt đầu bằng SELECT:
+If the procedure starts with SELECT:
 
 ```text
 RESULT_SET -> UPDATE_COUNT -> RESULT_SET -> END
 ```
 
-`execute()` có thể trả `true`. Vòng lặp sẽ đọc result set đầu tiên, rồi đi tới update count, rồi result set tiếp theo như bình thường.
+`execute()` can return `true`. The loop reads the first result set, then moves to the update count, then the next result set as normal.
 
-Không cần viết một vòng lặp hoàn toàn khác chỉ vì result đầu là SELECT.
+You do not need a completely different loop just because the first result is a SELECT.
 
-### 8.2. Trường hợp không có result set
+### 8.2. Case with no result sets
 
-Một procedure chỉ thực hiện DML có thể trả:
+A DML-only procedure might return:
 
 ```text
 UPDATE_COUNT(4) -> END
 ```
 
-Vòng lặp ghi nhận count 4 và kết thúc khi `getUpdateCount() == -1`.
+The loop records count 4 and finishes when `getUpdateCount() == -1`.
 
-Nếu `SET NOCOUNT ON` hoặc driver không phơi bày row counts, có thể chỉ quan sát:
+If `SET NOCOUNT ON` is set or the driver does not expose row counts, you might only observe:
 
 ```text
 END
 ```
 
-Điều này **không tự chứng minh procedure chưa cập nhật dữ liệu**. Muốn biết con số nghiệp vụ, dùng OUT parameter hoặc một kết quả có hợp đồng rõ ràng.
+This **does not prove the procedure did not update data**. To get business counts, use an OUT parameter or an explicitly contracted result.
 
-### 8.3. Trường hợp có update count = 0
+### 8.3. Case with update count = 0
 
-Ví dụ chạy lại procedure với cùng trạng thái `APPROVED`:
+For instance, re-running the procedure with the same `APPROVED` status:
 
 ```text
 UPDATE_COUNT(0) -> RESULT_SET -> UPDATE_COUNT(1)
                -> RESULT_SET -> END
 ```
 
-Không có đơn nào phải đổi trạng thái, nhưng thủ tục vẫn thực hiện SELECT và cập nhật `batch_jobs`. Vòng lặp đúng vẫn đọc tất cả các phần.
+No order needed a status change, yet the procedure still ran its SELECTs and updated `batch_jobs`. A proper loop still reads every segment.
 
-**Đây là tình huống kiểm tra quan trọng** để phát hiện code vô tình dùng `count == 0` làm điều kiện dừng.
+**This is a crucial test scenario** to catch code that accidentally uses `count == 0` as a stop condition.
 
-## 9. Đọc các hàng của nhiều result sets
+## 9. Reading rows from multiple result sets
 
-Trong ví dụ procedure, tập kết quả đầu tiên có cột:
+In the example procedure, the first result set has columns:
 
 ```text
 order_id | customer_name | status
 ```
 
-tập kết quả thứ hai có cột:
+and the second result set has columns:
 
 ```text
 audit_id | event_type | event_at
 ```
 
-Nếu tạo stored procedure query **không cấu hình entity/SQL result mapping**, kết quả nhiều cột thường được trả dưới dạng `Object[]` cho từng hàng; kiểu scalar cụ thể phụ thuộc provider/driver.
+If you create a stored procedure query **without configuring entity/SQL result mapping**, multi-column results are normally returned as `Object[]` per row; exact scalar types depend on the provider/driver.
 
-Ví dụ xử lý:
+Handling example:
 
 ```java
 List<?> rows = procedure.getResultList();
@@ -886,15 +886,15 @@ for (Object row : rows) {
             java.util.Arrays.toString(columns)
         );
     } else {
-        // Có thể là scalar hoặc kiểu đã được mapping.
+        // May be a scalar or an already-mapped type.
         System.out.println(row);
     }
 }
 ```
 
-### 9.1. Không ép mọi result set thành một entity
+### 9.1. Do not force every result set into one entity
 
-Nếu query được tạo:
+If the query is created as:
 
 ```java
 em.createStoredProcedureQuery(
@@ -903,29 +903,29 @@ em.createStoredProcedureQuery(
 );
 ```
 
-nhưng procedure trả **cả danh sách đơn và danh sách audit với cấu trúc cột khác nhau**, không nên mặc định mọi hàng của mọi result set đều ánh xạ được thành `OrderEntity`.
+but the procedure returns **both an order list and an audit list with different column structures**, do not assume every row of every result set can map to `OrderEntity`.
 
-Với nhiều result sets không cùng cấu trúc, có thể:
+For multiple result sets with different structures, you can:
 
-1. Dùng kết quả thô `List<?>` rồi map rõ từng tập sau khi đã xác định đúng hợp đồng.
-2. Khai báo nhiều `@SqlResultSetMapping` tương ứng nếu provider và JPA version hỗ trợ đúng.
-3. Tách procedure thành các lệnh gọi riêng khi hợp đồng dữ liệu quá phức tạp.
-4. Dùng JDBC `CallableStatement` trực tiếp nếu cần kiểm soát chính xác nhiều result sets/driver-specific features.
+1. Use raw `List<?>` results and map each set explicitly once the contract is confirmed.
+2. Declare multiple matching `@SqlResultSetMapping` entries if supported properly by your provider and JPA version.
+3. Split the procedure into separate calls when the data contract becomes overly complex.
+4. Use JDBC `CallableStatement` directly if precise control over multiple result sets/driver-specific features is required.
 
-**Không chọn mapping chỉ dựa vào việc query đầu tiên có những cột khớp entity**. Phải xem toàn bộ chuỗi phần kết quả.
+**Do not choose a mapping just because the first query's columns match an entity.** Consider the entire chain of result segments.
 
-### 9.2. Thứ tự result sets cần được mô tả như một hợp đồng
+### 9.2. Result set order must be documented as a contract
 
-Giả sử application định nghĩa:
+Suppose the application defines:
 
 ```text
-Result set #1 = đơn hàng
+Result set #1 = orders
 Result set #2 = audit events
 ```
 
-Tầng procedure phải giữ thứ tự đó ổn định, và code Java phải hiểu rằng **update counts có thể xen giữa**. Khi lưu các result sets, có thể đánh số **chỉ riêng các tập kết quả** thay vì dùng ordinal của mọi phần.
+The procedure layer must keep that order stable, and Java code must recognize that **update counts may appear in between**. When storing result sets, you can number **only the result sets themselves** rather than using the ordinal across all segments.
 
-Ví dụ:
+Example:
 
 ```java
 int resultSetIndex = 0;
@@ -936,9 +936,9 @@ while (true) {
         List<?> rows = procedure.getResultList();
 
         if (resultSetIndex == 0) {
-            // Map danh sách đơn hàng.
+            // Map order list.
         } else if (resultSetIndex == 1) {
-            // Map danh sách audit.
+            // Map audit list.
         }
 
         resultSetIndex++;
@@ -947,20 +947,20 @@ while (true) {
         if (count == -1) {
             break;
         }
-        // Ghi nhận hoặc bỏ qua update count theo hợp đồng.
+        // Record or ignore update count per contract.
     }
 
     isResultSet = procedure.hasMoreResults();
 }
 ```
 
-Nếu sau này procedure thêm một SELECT debug ở đầu, cách ánh xạ dựa trên vị trí sẽ bị lệch. Vì vậy **không trả các SELECT debug tùy ý** từ procedure production có hợp đồng nhiều result sets.
+If someone later adds a debug SELECT at the start of the procedure, positional mapping will shift off by one. Therefore, **never emit ad-hoc debug SELECTs** from production procedures with a multi-result-set contract.
 
-## 10. Chuyển từng result set thành DTO
+## 10. Converting each result set to a DTO
 
-Không phải ứng dụng nào cũng cần trả `Object[]` ra tầng service. Để code rõ hơn, có thể map sang những DTO chuyên biệt.
+Not every application should pass `Object[]` up to the service layer. For clearer code, map into dedicated DTOs.
 
-Ví dụ:
+Example:
 
 ```java
 package com.example.batch;
@@ -978,9 +978,9 @@ public record AuditRow(
 ) {}
 ```
 
-Ở DTO thứ hai, ví dụ dùng `Object eventAt` để giữ tính trung lập khi JPA provider/driver có thể trả kiểu thời gian khác nhau (chẳng hạn `java.sql.Timestamp`). Trong code thực tế, nên chuẩn hóa thành kiểu thời gian cụ thể sau khi đã xác nhận mapping.
+In the second DTO, `Object eventAt` stays neutral because JPA providers/drivers can return different timestamp types (such as `java.sql.Timestamp`). In real code, normalize to a specific temporal type after confirming the mapping.
 
-### 10.1. Hàm chuyển một hàng đơn
+### 10.1. Single-row mapper for orders
 
 ```java
 static OrderRow toOrderRow(Object raw) {
@@ -999,7 +999,7 @@ static OrderRow toOrderRow(Object raw) {
 }
 ```
 
-### 10.2. Hàm chuyển một hàng audit
+### 10.2. Single-row mapper for audits
 
 ```java
 static AuditRow toAuditRow(Object raw) {
@@ -1018,31 +1018,31 @@ static AuditRow toAuditRow(Object raw) {
 }
 ```
 
-Cách map này minh họa **kiểm tra số cột và chuyển kiểu có chủ đích**. Nó giả định provider trả `Object[]` theo thứ tự cột SELECT. Để có tính portable cao hơn, đặc biệt khi nhiều provider, cần xem xét `@SqlResultSetMapping` và contract của driver.
+This mapping approach illustrates **explicit column-count checks and intentional type conversion**. It assumes the provider returns `Object[]` in SELECT column order. For higher portability, especially across providers, consider `@SqlResultSetMapping` and the driver contract.
 
-### 10.3. Đừng đoán result set theo số hàng
+### 10.3. Do not guess the result set by row count
 
-Một lỗi nguy hiểm:
+A dangerous bug:
 
 ```java
 if (rows.size() == 3) {
-    // Nghĩ đây chắc chắn là danh sách đơn.
+    // Assumes this must be the order list.
 }
 ```
 
-Số hàng có thể thay đổi theo dữ liệu. Result set đơn có thể chứa 0, 3 hoặc 300 hàng; result set audit cũng vậy. Phải xác định loại tập theo **thứ tự/hợp đồng mapping**, không theo row count.
+Row counts vary with data. An order result set can have 0, 3, or 300 rows; so can an audit result set. Identify each set by **order/mapping contract**, never by row count.
 
-### 10.4. Không giả định mọi trường numeric đều là Integer
+### 10.4. Do not assume every numeric field is an Integer
 
-Cột SQL `BIGINT` thường cần ánh xạ sang `Long`, nhưng khi nhận kết quả native chưa có type mapping, một số provider/driver có thể dùng những lớp số khác nhau. Chuyển qua `Number.longValue()` cho ví dụ đơn giản giúp tránh hardcast sai wrapper.
+An SQL `BIGINT` column should typically map to `Long`, though when receiving unmapped native results, some providers/drivers may use different numeric classes. Converting via `Number.longValue()` in simple examples avoids rigid wrapper casts.
 
-Với tiền hoặc số có độ chính xác cao, phải bảo toàn `BigDecimal`/precision theo mapping, không ép vô điều kiện sang `double`.
+For money or high-precision numbers, preserve `BigDecimal`/precision per mapping; never cast unconditionally to `double`.
 
-## 11. @SqlResultSetMapping với nhiều tập kết quả
+## 11. @SqlResultSetMapping with multiple result sets
 
-JPA hỗ trợ khai báo **`@SqlResultSetMapping`** để map hàng SQL trả về thành entity, scalar hoặc DTO bằng constructor.
+JPA supports declaring **`@SqlResultSetMapping`** to map returned SQL rows to entities, scalars, or DTOs via constructors.
 
-Ví dụ muốn map result set đơn hàng:
+Example to map the order result set:
 
 ```java
 @SqlResultSetMapping(
@@ -1058,7 +1058,7 @@ Ví dụ muốn map result set đơn hàng:
 )
 ```
 
-Và audit:
+And audit:
 
 ```java
 @SqlResultSetMapping(
@@ -1074,9 +1074,9 @@ Và audit:
 )
 ```
 
-Các annotation trên phải được khai báo tại vị trí JPA cho phép (chẳng hạn trên entity được quản lý), không phải đặt như statement Java độc lập. `OrderRowDto` và `AuditRowDto` cần constructor khớp thứ tự/kiểu tham số.
+These annotations must be placed where JPA allows them (such as on a managed entity), not as standalone Java statements. `OrderRowDto` and `AuditRowDto` need constructors matching parameter order and types.
 
-Ví dụ class DTO:
+Example DTO class:
 
 ```java
 package com.example.batch;
@@ -1101,7 +1101,7 @@ public class OrderRowDto {
 }
 ```
 
-Khi có nhiều result set mappings đã đăng ký, JPA có overload cho phép truyền các tên mapping:
+When multiple result set mappings are registered, JPA provides an overload accepting mapping names:
 
 ```java
 StoredProcedureQuery procedure =
@@ -1112,32 +1112,32 @@ StoredProcedureQuery procedure =
     );
 ```
 
-Danh sách mappings tương ứng **thứ tự các result sets**, không có nghĩa một update count cũng được coi là một result set cần mapping.
+The list of mappings corresponds to the **order of result sets**, not treating an update count as a result set needing mapping.
 
-### 11.1. Cần kiểm chứng với provider và driver
+### 11.1. Must be verified with the provider and driver
 
-Hỗ trợ nhiều result sets và mapping kết quả stored procedure có những khác biệt thực tế giữa DBMS/provider, nhất là khi procedure còn trả update counts và OUT parameters. Việc đăng ký nhiều resultSetMappings có ở API JPA không đồng nghĩa mọi dialect/provider đều triển khai đúng như nhau trong mọi driver configuration.
+Support for multiple result sets and stored procedure result mapping has practical differences across DBMSs/providers, especially when the procedure also returns update counts and OUT parameters. Having a multi-`resultSetMappings` overload in the JPA API does not mean every dialect/provider implements it identically across all driver configurations.
 
-Khi dùng Hibernate ORM, EclipseLink hoặc provider khác, phải làm **integration test với database thật** cho thủ tục nhiều result sets. Kiểm tra cả:
+When using Hibernate ORM, EclipseLink, or another provider, write **integration tests against the real database** for multi-result-set procedures. Check:
 
-- Thứ tự hai tập kết quả.
-- Cấu trúc và bí danh cột.
-- Kiểu numeric/timestamp thực tế.
-- Các update counts xen giữa.
-- OUT parameter.
-- Trạng thái transaction sau khi đọc hết.
+- Order of the two result sets.
+- Column structure and aliases.
+- Actual numeric/timestamp types.
+- Interleaved update counts.
+- OUT parameters.
+- Transaction state after reading everything.
 
-### 11.2. Không nên ép entity mapping vào dữ liệu báo cáo
+### 11.2. Do not force entity mapping onto reporting data
 
-Nếu một result set chỉ trả một số cột của entity, việc map trực tiếp thành managed entity có thể không phù hợp. Entity JPA thường yêu cầu identity, field mapping và lifecycle riêng.
+If a result set returns only a subset of an entity's columns, mapping directly to a managed entity may be inappropriate. JPA entities usually require identity, full field mappings, and lifecycle rules.
 
-Với báo cáo hoặc tổng hợp nhiều bảng, DTO/projection là lựa chọn dễ kiểm soát hơn. Đừng tạo một entity giả chỉ để giải quyết một tập kết quả không có identity.
+For reports or multi-table aggregations, DTO/projection mapping is easier to control. Do not invent a fake entity solely to satisfy a result set without identity.
 
 ## 12. @NamedStoredProcedureQuery
 
-Thay vì tạo/query/register tham số ở mỗi lần gọi, JPA còn cho phép định nghĩa thủ tục bằng annotation.
+Instead of creating the query and registering parameters on every call, JPA also lets you define procedures with annotations.
 
-Ví dụ trên một entity đã được quản lý:
+Example on a managed entity:
 
 ```java
 @NamedStoredProcedureQuery(
@@ -1163,9 +1163,9 @@ Ví dụ trên một entity đã được quản lý:
 )
 ```
 
-Đây là fragment annotation; để chạy cần đặt trên một managed class thích hợp, import `jakarta.persistence.*` và bảo đảm entity/persistence unit chứa named procedure definition.
+This is an annotation fragment; to run it, place it on an appropriate managed class, import `jakarta.persistence.*`, and ensure the entity/persistence unit includes the named procedure definition.
 
-Sử dụng:
+Usage:
 
 ```java
 StoredProcedureQuery procedure =
@@ -1177,21 +1177,21 @@ procedure.setParameter("BatchId", 77L);
 procedure.setParameter("TargetStatus", "APPROVED");
 ```
 
-Sau đó vẫn dùng vòng lặp `execute()`, `getResultList()`, `getUpdateCount()` và `hasMoreResults()`.
+Afterward, still use the `execute()`, `getResultList()`, `getUpdateCount()`, and `hasMoreResults()` loop.
 
-### 12.1. NamedStoredProcedureQuery không tự giải quyết mọi kết quả
+### 12.1. NamedStoredProcedureQuery does not resolve multiple results automatically
 
-Annotation giúp **tập trung metadata tên procedure, tham số và mapping**, nhưng không biến chuỗi nhiều result sets/update counts thành một `List<?>` duy nhất. Nếu procedure trả nhiều phần, code vẫn phải xử lý từng phần theo đúng hợp đồng.
+The annotation **centralizes procedure name, parameter, and mapping metadata**, but does not collapse a stream of multiple result sets/update counts into a single `List<?>`. If the procedure returns multiple segments, the code must still iterate each segment per contract.
 
-Một số cấu hình named procedure có thể khai báo `resultClasses` hoặc `resultSetMappings`. Với các result sets có cấu trúc khác nhau, chọn đúng mapping và kiểm tra sự tương thích với provider.
+Some named procedure configurations can specify `resultClasses` or `resultSetMappings`. For result sets with different structures, pick matching mappings and verify provider compatibility.
 
-## 13. OUT, INOUT và REF_CURSOR
+## 13. OUT, INOUT, and REF_CURSOR
 
-Thủ tục có thể kết hợp tham số với result sets.
+A procedure can combine parameters with result sets.
 
 ### 13.1. OUT
 
-Ví dụ:
+Example:
 
 ```java
 procedure.registerStoredProcedureParameter(
@@ -1201,7 +1201,7 @@ procedure.registerStoredProcedureParameter(
 );
 ```
 
-Sau khi thực thi và xử lý kết quả phù hợp:
+After executing and processing results appropriately:
 
 ```java
 Integer affectedOrders =
@@ -1210,11 +1210,11 @@ Integer affectedOrders =
     );
 ```
 
-Với thủ tục SQL Server đã trình bày, OUT được gán bằng số đơn thực sự được UPDATE.
+With the SQL Server procedure shown earlier, OUT is assigned the number of orders actually updated.
 
 ### 13.2. INOUT
 
-Với một thủ tục có tham số vừa nhận vừa xuất giá trị:
+For a procedure with a parameter that both accepts and outputs a value:
 
 ```java
 procedure.registerStoredProcedureParameter(
@@ -1226,7 +1226,7 @@ procedure.registerStoredProcedureParameter(
 procedure.setParameter("CurrentSequence", 100L);
 ```
 
-Sau khi chạy:
+After execution:
 
 ```java
 Long updatedSequence =
@@ -1235,11 +1235,11 @@ Long updatedSequence =
     );
 ```
 
-`INOUT` có hai vai trò: nhận một giá trị ban đầu và trả giá trị sau khi procedure xử lý. Không được bỏ bước bind đầu vào nếu procedure yêu cầu nó.
+`INOUT` serves two roles: accepting an initial value and returning the value after the procedure processes it. Do not skip binding the input if the procedure requires it.
 
-### 13.3. REF_CURSOR là trường hợp khác
+### 13.3. REF_CURSOR is a separate case
 
-Một số DBMS (thường được nhắc tới với Oracle, PostgreSQL và cách gọi khác nhau) sử dụng **cursor output**. JPA có `ParameterMode.REF_CURSOR`:
+Some DBMSs (commonly noted with Oracle, PostgreSQL, and differing call conventions) use **cursor outputs**. JPA provides `ParameterMode.REF_CURSOR`:
 
 ```java
 procedure.registerStoredProcedureParameter(
@@ -1249,28 +1249,28 @@ procedure.registerStoredProcedureParameter(
 );
 ```
 
-Cú pháp ví dụ chỉ minh họa mode. **Không coi `void.class` hoặc tên cursor trên là portable cho mọi DBMS/provider.** Các hệ thống Oracle/PostgreSQL/driver có yêu cầu riêng về kiểu, tên/vị trí parameter, cách transaction giữ cursor và cách đọc kết quả.
+This snippet only illustrates the mode. **Do not assume `void.class` or that cursor name is portable across all DBMSs/providers.** Oracle/PostgreSQL/drivers have specific requirements for types, parameter names/positions, how transactions keep cursors open, and how results are read.
 
-Đặc biệt, thủ tục SQL Server minh họa trước đó dùng **các SELECT thông thường tạo result sets**, không phải một OUT `REF_CURSOR`. Không trộn hai mô hình vì cùng có từ “result”.
+Specifically, the SQL Server procedure illustrated earlier uses **ordinary SELECT statements returning result sets**, not an OUT `REF_CURSOR`. Do not mix the two models just because both involve the word "result."
 
 ### 13.4. Portable result processing order
 
-Khi stored procedure trả kết quả dạng JDBC và OUT parameters, thứ tự nên theo nguyên tắc:
+When a stored procedure returns JDBC-style results and OUT parameters, follow this principle order:
 
 ```text
-1. Đăng ký parameter.
-2. Bind IN và INOUT.
+1. Register parameters.
+2. Bind IN and INOUT.
 3. execute().
-4. Đọc result sets và update counts.
-5. Đọc OUT/INOUT parameter values.
-6. Kết thúc transaction / đóng context.
+4. Read result sets and update counts.
+5. Read OUT/INOUT parameter values.
+6. End transaction / close context.
 ```
 
-Thứ tự này giảm nguy cơ gặp khác biệt driver liên quan tới output values và tài nguyên của result sets.
+This order reduces the risk of hitting driver differences related to output values and result set resources.
 
-## 14. SET NOCOUNT trên SQL Server thay đổi điều gì?
+## 14. What does SET NOCOUNT on SQL Server change?
 
-Trong SQL Server, `SET NOCOUNT` điều khiển việc gửi thông điệp về số dòng bị tác động cho nhiều statement T-SQL.
+In SQL Server, `SET NOCOUNT` controls whether affected-row-count messages are sent for many T-SQL statements.
 
 ### 14.1. SET NOCOUNT OFF
 
@@ -1278,14 +1278,14 @@ Trong SQL Server, `SET NOCOUNT` điều khiển việc gửi thông điệp về
 SET NOCOUNT OFF;
 ```
 
-Driver có thể nhận các thông điệp row count. Điều này giúp minh họa cách update counts xuất hiện cùng result sets.
+The driver can receive row-count messages. This helps demonstrate how update counts appear alongside result sets.
 
-Nhưng có những điểm cần nhớ:
+However, remember:
 
-- Số update count mà JPA provider phơi bày không nhất thiết đúng bằng số câu UPDATE bạn nhìn thấy trong source.
-- Procedure có thêm triggers/nested procedures/SQL statements có thể tạo các counts khác.
-- Một số client/provider bỏ qua hoặc hợp nhất những thông điệp nhất định.
-- Không nên dựa vào vị trí một update count nếu cần số liệu nghiệp vụ ổn định.
+- The number of update counts exposed by the JPA provider does not necessarily equal the number of `UPDATE` statements you see in source.
+- Procedures with triggers/nested procedures/additional SQL statements may produce extra counts.
+- Some clients/providers skip or coalesce certain messages.
+- Do not rely on the positional ordinal of an update count if you need a stable business figure.
 
 ### 14.2. SET NOCOUNT ON
 
@@ -1293,15 +1293,15 @@ Nhưng có những điểm cần nhớ:
 SET NOCOUNT ON;
 ```
 
-Thường được sử dụng trong stored procedures production khi ứng dụng không cần các row count messages của từng statement. Kết quả có thể gọn hơn, nhưng:
+Commonly used in production stored procedures when the application does not need per-statement row-count messages. Output can be cleaner, but:
 
-**Bật NOCOUNT ON không có nghĩa UPDATE không xảy ra.** Nó ảnh hưởng thông điệp row count được gửi, không phải chính thao tác cập nhật dữ liệu.
+**Enabling NOCOUNT ON does not mean UPDATEs do not run.** It affects the row-count messages sent, not the data modification itself.
 
-Nếu ứng dụng cần “số đơn đã xử lý”, một OUT parameter được gán đúng thời điểm bằng `@@ROWCOUNT` hoặc một result set có trường `affected_orders` thường rõ ràng hơn.
+If the application needs "number of orders processed," an OUT parameter assigned promptly from `@@ROWCOUNT` or a result set with an `affected_orders` field is usually much clearer.
 
-### 14.3. @@ROWCOUNT khác getUpdateCount()
+### 14.3. @@ROWCOUNT vs getUpdateCount()
 
-Trong T-SQL:
+In T-SQL:
 
 ```sql
 UPDATE dbo.orders
@@ -1312,15 +1312,15 @@ WHERE batch_id = @BatchId
 SET @AffectedOrders = @@ROWCOUNT;
 ```
 
-`@@ROWCOUNT` là giá trị trong **ngữ cảnh thực thi T-SQL của thủ tục**, biểu thị số dòng chịu ảnh hưởng của statement liên quan.
+`@@ROWCOUNT` is a value in the **T-SQL execution context of the procedure**, representing the row count affected by the relevant statement.
 
-`getUpdateCount()` là kết quả mà **JPA provider/driver phơi bày cho Java** ở một phần cụ thể trong chuỗi kết quả.
+`getUpdateCount()` is the result **exposed by the JPA provider/driver to Java** at a specific segment in the result stream.
 
-Hai con số có thể trùng ở trường hợp đơn giản nhưng không nên coi là một API tương đương. OUT parameter do thủ tục tự gán có hợp đồng nghiệp vụ mạnh và rõ hơn khi có nhiều DML statements.
+The two numbers may coincide in simple cases, but should not be treated as equivalent APIs. An OUT parameter assigned by the procedure itself offers a stronger, clearer business contract when multiple DML statements exist.
 
-## 15. Có nên cộng tất cả update counts?
+## 15. Should you sum all update counts?
 
-Giả sử procedure:
+Suppose a procedure runs:
 
 ```text
 UPDATE orders            -> 2
@@ -1328,60 +1328,60 @@ UPDATE batch_jobs        -> 1
 UPDATE notification_log  -> 4
 ```
 
-Tổng là 7, nhưng **7 không phải số đơn**. Nó chỉ là tổng số hàng tác động của các phần mà driver báo.
+The sum is 7, yet **7 is not the number of orders**. It is merely the total affected rows across all segments reported by the driver.
 
-Vì vậy, các ý nghĩa khác nhau:
+Thus, meanings differ:
 
-| Số liệu | Ý nghĩa có thể |
+| Metric | Possible meaning |
 | --- | --- |
-| Update count của UPDATE orders | Số hàng đơn được statement đó tác động. |
-| Update count của UPDATE batch_jobs | Số hàng batch được thay đổi. |
-| Update count của INSERT audit | Số hàng audit được tạo. |
-| OUT `AffectedOrders` | Số đơn đổi trạng thái theo contract procedure. |
-| Số hàng của result set orders | Số đơn được SELECT trả về, không nhất thiết số đơn đã cập nhật. |
+| Update count of `UPDATE orders` | Rows in `orders` affected by that statement. |
+| Update count of `UPDATE batch_jobs` | Rows in `batch_jobs` modified. |
+| Update count of `INSERT audit` | Audit rows inserted. |
+| OUT `AffectedOrders` | Orders whose status changed per procedure contract. |
+| Row count of orders result set | Orders returned by SELECT, not necessarily updated orders. |
 
-Nếu một đơn đã ở trạng thái đích, nó có thể xuất hiện trong result set orders nhưng **không được UPDATE lần này**.
+If an order was already at the target status, it can appear in the orders result set while **not being updated this time**.
 
-### 15.1. Đừng dùng rows.size() thay cho update count
+### 15.1. Do not use `rows.size()` in place of an update count
 
 ```java
 List<?> orders = procedure.getResultList();
 
-int affected = orders.size(); // Không chắc là số đơn thay đổi!
+int affected = orders.size(); // Not necessarily the number of changed orders!
 ```
 
-Trong ví dụ, `orders.size() == 3` nhưng `AffectedOrders == 2`.
+In our example, `orders.size() == 3` whereas `AffectedOrders == 2`.
 
-`rows.size()` chỉ là số hàng **trả về bởi SELECT hiện tại**. Nó không tự cho biết bao nhiêu hàng đã được sửa.
+`rows.size()` is only the number of rows **returned by the current SELECT**. It does not indicate how many rows were modified.
 
-### 15.2. Update count = 0 chưa chắc nghiệp vụ thất bại
+### 15.2. Update count = 0 does not necessarily mean business failure
 
-Nếu procedure được thiết kế idempotent (chỉ cập nhật khi status khác target), chạy lần thứ hai có thể đổi **0 đơn** vì tất cả đã APPROVED. Điều này có thể là kết quả hợp lệ.
+If a procedure is designed to be idempotent (only updating when status differs from target), running a second time may change **0 orders** because all are already `APPROVED`. That can be a valid outcome.
 
-Tuy nhiên, một batch ID không tồn tại cũng có thể cho update count 0. Nếu cần phân biệt “không có batch” và “batch hợp lệ nhưng không có gì thay đổi”, procedure phải có logic xác minh/OUT status riêng.
+However, a non-existent batch ID can also yield update count 0. If you need to distinguish "missing batch" from "valid batch with nothing to change," the procedure must have explicit validation/OUT status logic.
 
-## 16. Duyệt nhiều result sets mà không dùng quá nhiều bộ nhớ
+## 16. Iterating multiple result sets without excessive memory
 
-`getResultList()` là phương thức trả danh sách kết quả. Nếu procedure trả hàng triệu rows, lưu tất cả `List<?>` của nhiều result sets trong một object có thể tốn nhiều RAM.
+`getResultList()` returns a list of results. If a procedure returns millions of rows, storing every `List<?>` from multiple result sets inside one object can consume large amounts of RAM.
 
-Ví dụ lớp `BatchProcedureReader` trước đó ghi mọi `Segment` vào một list để **minh họa cơ chế duyệt**; đó không phải thiết kế tối ưu cho export dữ liệu lớn.
+The `BatchProcedureReader` class earlier recorded every `Segment` into a list to **illustrate the traversal mechanism**; it is not an optimal design for massive data exports.
 
-Khi dữ liệu lớn, cân nhắc:
+For large datasets, consider:
 
-- Chỉ chọn cột cần thiết trong procedure.
-- Chia yêu cầu thành các thủ tục/truy vấn có phân trang nếu domain cho phép.
-- Tránh trả toàn bộ lịch sử audit trong cùng call vốn chỉ cần trạng thái batch.
-- Dùng JDBC streaming/cursor với driver phù hợp nếu JPA không đáp ứng yêu cầu.
-- Thiết kế DTO/projection nhẹ thay vì khởi tạo hàng nghìn managed entities.
-- Theo dõi kích thước result sets và thời gian giữ connection/transaction.
+- Selecting only needed columns inside the procedure.
+- Splitting requirements into paginated procedures/queries if the domain allows.
+- Avoiding returning full audit history in a call that only needs batch status.
+- Using JDBC streaming/cursors with an appropriate driver if JPA does not meet requirements.
+- Designing lightweight DTOs/projections instead of instantiating thousands of managed entities.
+- Monitoring result set sizes and how long connections/transactions are held.
 
-Không nên giả định rằng đặt `setMaxResults(100)` trên `StoredProcedureQuery` sẽ giới hạn được mọi result set bên trong thủ tục theo cách portable. Với nhiều result sets, cơ chế giới hạn và khả năng thực thi khác nhau giữa provider/driver; nên giới hạn từ chính procedure hoặc dùng phương án API khác đã được kiểm chứng.
+Do not assume setting `setMaxResults(100)` on `StoredProcedureQuery` portably limits every result set inside a procedure. With multiple result sets, limiting mechanisms and execution behavior differ across providers/drivers; enforce limits inside the procedure itself or use another verified API approach.
 
-## 17. Thời điểm đọc kết quả và vòng đời transaction
+## 17. When to read results and transaction lifecycle
 
-Stored procedure có thể thực hiện DML. Vì vậy, nó cần được gọi trong một **transaction hợp lệ** nếu ứng dụng muốn các thay đổi được cam kết/rollback như một đơn vị.
+A stored procedure can perform DML. Therefore, it must be called inside a **valid transaction** if the application wants changes committed/rolled back as a unit.
 
-Với Java SE `RESOURCE_LOCAL`:
+With Java SE `RESOURCE_LOCAL`:
 
 ```java
 EntityManager em = emf.createEntityManager();
@@ -1398,7 +1398,7 @@ try {
         BatchProcedureReader.BatchRunResult result =
             reader.run(em, 77L, "APPROVED");
 
-        // Có thể kiểm tra result và business invariants.
+        // Can inspect result and business invariants.
 
         tx.commit();
 
@@ -1420,59 +1420,59 @@ try {
 }
 ```
 
-**Thứ tự: thực thi → xử lý kết quả → commit → phản hồi thành công.**
+**Order: execute → process results → commit → report success.**
 
-Không thông báo “đã cập nhật đơn thành công” chỉ vì `execute()` đã trả một Boolean. Lỗi constraint hoặc optimistic/concurrency-related issue vẫn có thể xảy ra trong transaction; provider hoặc database có thể rollback.
+Do not report "orders updated successfully" merely because `execute()` returned a Boolean. Constraint errors or optimistic/concurrency issues can still occur inside the transaction; the provider or database may roll back.
 
-### 17.1. Flush trước procedure khi có thay đổi pending
+### 17.1. Flush before procedure when pending changes exist
 
-Giả sử trong cùng EntityManager, ứng dụng đã thay đổi một managed entity nhưng chưa flush, sau đó procedure cần đọc trạng thái mới.
+Suppose within the same `EntityManager`, the application modified a managed entity without flushing yet, and the procedure needs to read the new state.
 
 ```java
 OrderEntity order = em.find(OrderEntity.class, orderId);
 order.setStatus("READY");
 
-// Procedure có thể đọc trực tiếp từ bảng orders.
-// Nếu cần dữ liệu vừa sửa, phải xét flush.
+// The procedure may read directly from the orders table.
+// If it needs the newly edited data, consider flushing.
 em.flush();
 
 callProcedure(em);
 ```
 
-`em.flush()` đồng bộ thay đổi đang chờ xuống database **trong transaction**, nhưng **không commit**.
+`em.flush()` synchronizes pending changes to the database **inside the transaction**, but **does not commit**.
 
-Nếu procedure đọc bảng bằng SQL và business rule cần thấy state mới, việc flush có chủ đích có thể cần thiết. Không nên mặc định mọi lời gọi stored procedure đều tự flush đúng những changes đang pending trên mọi provider/flush mode.
+If the procedure reads the table via SQL and business rules require seeing the new state, an intentional flush can be necessary. Do not assume every stored procedure call automatically flushes pending changes across every provider/flush mode.
 
-### 17.2. Procedure sửa database có thể khiến managed entities lỗi thời
+### 17.2. Procedures modifying the database can make managed entities stale
 
-Ngược lại:
+Conversely:
 
 ```java
 OrderEntity order = em.find(OrderEntity.class, orderId);
 
 callProcedureThatUpdatesOrder(em, orderId);
 
-// order Java có thể vẫn giữ status cũ.
+// Java order may still hold the old status.
 ```
 
-JPA persistence context không tự biết mọi thay đổi mà procedure thực thi trực tiếp tại database. Nếu tiếp tục dùng managed entity đã tải, có thể cần:
+The JPA persistence context does not automatically know about changes a procedure executes directly in the database. If you continue using a previously loaded managed entity, you may need:
 
 ```java
 em.refresh(order);
 ```
 
-hoặc:
+or:
 
 ```java
 em.clear();
 OrderEntity fresh = em.find(OrderEntity.class, orderId);
 ```
 
-**Cẩn trọng:** `refresh()` có thể ghi đè thay đổi chưa flush của entity; `clear()` detach tất cả managed entities, có thể khiến thay đổi chưa flush không còn được đồng bộ. Cần thiết kế luồng dữ liệu rõ ràng, không dùng các lệnh này như biện pháp xử lý mặc định thiếu suy nghĩ.
+**Be careful:** `refresh()` can overwrite unflushed entity changes; `clear()` detaches all managed entities, which can prevent unflushed changes from being synchronized. Design explicit data flows rather than applying these commands blindly as a default reflex.
 
-### 17.3. OUT parameter không đồng nghĩa đã commit
+### 17.3. OUT parameter does not mean committed
 
-Ngay cả khi:
+Even if:
 
 ```java
 int affected = ((Number)
@@ -1480,18 +1480,18 @@ int affected = ((Number)
 ).intValue();
 ```
 
-trả `2`, các update đó vẫn có thể đang nằm trong transaction **chưa commit**. Nếu transaction rollback sau đó, hai hàng không được cam kết thay đổi như procedure đã tạm thực hiện.
+returns `2`, those updates may still sit inside an **uncommitted** transaction. If the transaction rolls back afterward, those two rows are not durably modified as the procedure tentatively executed.
 
-Do đó khi trả kết quả API, phân biệt:
+Therefore, when returning API results, distinguish:
 
-- “Procedure báo đã tác động 2 hàng trong transaction”.
-- “Transaction đã commit thành công”.
+- "The procedure reported affecting 2 rows inside the transaction."
+- "The transaction committed successfully."
 
-Hai câu này không phải lúc nào cũng đồng nghĩa.
+Those two statements do not always mean the same thing.
 
-## 18. Với Spring @Transactional và JTA
+## 18. With Spring `@Transactional` and JTA
 
-Trong một ứng dụng Spring, transaction thường do framework quản lý:
+In a Spring application, transactions are normally managed by the framework:
 
 ```java
 import jakarta.persistence.EntityManager;
@@ -1516,16 +1516,16 @@ public class BatchApplicationService {
 }
 ```
 
-Ở đây:
+Here:
 
-- `@Transactional` khai báo ranh giới transaction.
-- Không tự gọi `em.getTransaction().begin()` trên EntityManager do Spring/container quản lý.
-- Procedure và các thao tác JPA khác có thể tham gia transaction tương ứng, tùy cấu hình transaction manager.
-- Commit xảy ra sau khi method trả về qua transaction interceptor; exception ở giai đoạn commit vẫn có thể tới caller.
+- `@Transactional` declares the transaction boundary.
+- Do not manually call `em.getTransaction().begin()` on a Spring/container-managed `EntityManager`.
+- The procedure and other JPA operations can participate in the corresponding transaction, depending on transaction manager configuration.
+- Commit occurs after the method returns via the transaction interceptor; commit-stage exceptions can still reach the caller.
 
-### 18.1. Không nuốt ngoại lệ để báo thành công
+### 18.1. Do not swallow exceptions to report success
 
-Không nên:
+Avoid:
 
 ```java
 @Transactional
@@ -1534,67 +1534,67 @@ public boolean process(long id) {
         // Stored procedure updates data...
         return true;
     } catch (RuntimeException ex) {
-        return false; // Có thể che lỗi và ảnh hưởng rollback policy.
+        return false; // Can mask errors and interfere with rollback policy.
     }
 }
 ```
 
-Nếu lỗi persistence làm transaction không còn hợp lệ, việc bắt rồi trả bình thường có thể dẫn tới commit lỗi hoặc thông điệp không rõ. Hãy để transaction manager rollback theo chính sách hoặc đánh dấu rollback-only chủ động nếu phải xử lý exception trong transaction.
+If a persistence error invalidates the transaction, catching and returning normally can lead to commit errors or unclear outcomes. Let the transaction manager roll back per policy, or explicitly mark rollback-only if you must handle the exception inside the transaction.
 
-### 18.2. Resource-local khác JTA
+### 18.2. Resource-local vs JTA
 
-`EntityTransaction` chỉ dành cho EntityManager thuộc persistence unit `RESOURCE_LOCAL`. JTA EntityManager có giao dịch do container/transaction manager điều phối; không dùng `em.getTransaction()` để tự begin/commit.
+`EntityTransaction` is only for `EntityManager`s belonging to a `RESOURCE_LOCAL` persistence unit. A JTA `EntityManager` has transactions coordinated by the container/transaction manager; do not use `em.getTransaction()` to begin/commit manually.
 
-Dù transaction thuộc kiểu nào, **quy tắc duyệt result sets và update counts của StoredProcedureQuery vẫn là phần logic riêng** cần xử lý đúng.
+Regardless of transaction type, **the rules for iterating `StoredProcedureQuery` result sets and update counts remain separate logic** that must be handled properly.
 
-## 19. Vòng đời tài nguyên khi đọc nhiều kết quả
+## 19. Resource lifecycle when reading multiple results
 
-Một procedure có nhiều result sets có thể giữ JDBC resources, statement và connection lâu hơn một SELECT nhỏ.
+A procedure with multiple result sets can hold JDBC resources, statements, and connections longer than a small `SELECT`.
 
-Một số thực hành tốt:
+Good practices:
 
-1. Mở EntityManager trong phạm vi đơn vị công việc rõ ràng.
-2. Bắt đầu transaction trước các thao tác DML của procedure.
-3. Duyệt các result sets/update counts theo đúng thứ tự.
-4. Lấy OUT parameters sau khi xử lý các phần cần thiết.
-5. Đóng/giải phóng tài nguyên qua vòng đời EntityManager/transaction hoặc cơ chế được framework quản lý.
-6. Không trả một `StoredProcedureQuery` chưa xử lý ra khỏi service rồi đóng EntityManager.
-7. Tránh giữ transaction mở trong lúc truyền một response HTTP lớn cho client.
+1. Open `EntityManager` within a clear unit-of-work scope.
+2. Begin the transaction before procedure DML operations.
+3. Iterate result sets/update counts in proper order.
+4. Retrieve OUT parameters after processing required segments.
+5. Close/release resources via the `EntityManager`/transaction lifecycle or framework-managed mechanism.
+6. Never return an unprocessed `StoredProcedureQuery` out of a service and close the `EntityManager`.
+7. Avoid keeping a database transaction open while streaming a large HTTP response to a client.
 
-### 19.1. Không share StoredProcedureQuery giữa thread
+### 19.1. Do not share a `StoredProcedureQuery` across threads
 
-`StoredProcedureQuery` gắn với EntityManager và chứa state: registered parameters, bindings, trạng thái thực thi và con trỏ các phần kết quả.
+`StoredProcedureQuery` is bound to an `EntityManager` and holds mutable state: registered parameters, bindings, execution state, and the result-segment cursor.
 
-Không dùng một instance làm singleton để nhiều request cùng gọi `execute()`/`hasMoreResults()`. Điều này có thể làm dữ liệu các request xen nhau và không phải cách dùng JPA an toàn.
+Never store one instance as a singleton so multiple requests call `execute()`/`hasMoreResults()` on it. That can interleave request data and is not thread-safe JPA usage.
 
-### 19.2. Không dùng hasMoreResults để nhìn trước
+### 19.2. Do not use `hasMoreResults` to peek ahead
 
-Một procedure có bốn phần kết quả. Nếu trong một thread A code gọi `hasMoreResults()` để “kiểm tra”, rồi thread B gọi tiếp, cả hai đều làm thay đổi con trỏ kết quả. Ngay cả trong một thread, gọi nhiều lần mà không đọc phần hiện tại có thể làm bỏ kết quả.
+Suppose a procedure has four result segments. If thread A calls `hasMoreResults()` to "check" and thread B calls next, both advance the result cursor. Even within a single thread, calling it multiple times without reading the current segment skips results.
 
-Cách tổ chức rõ nhất là **một vòng lặp tuần tự, một nơi sở hữu StoredProcedureQuery**, không để nhiều tầng service cùng điều khiển con trỏ.
+The clearest structure is **one sequential loop with one owner of the `StoredProcedureQuery`**, rather than letting multiple service layers manipulate the cursor.
 
-## 20. Đếm hàng do SELECT khác đếm hàng do UPDATE
+## 20. Counting rows from SELECT vs counting rows from UPDATE
 
-Một procedure vừa cập nhật vừa SELECT có ít nhất ba dạng con số:
+A procedure that both updates and SELECTs has at least three kinds of counts:
 
-### 20.1. Số dòng bị statement UPDATE tác động
+### 20.1. Rows affected by an UPDATE statement
 
 ```java
 int updateCount = procedure.getUpdateCount();
 ```
 
-Đây là số mà driver/provider báo cho **phần update count hiện tại**.
+This is the count reported by the driver/provider for the **current update count segment**.
 
-### 20.2. Số hàng trong result set được SELECT trả
+### 20.2. Rows in a result set returned by SELECT
 
 ```java
 List<?> rows = procedure.getResultList();
 int selectedRows = rows.size();
 ```
 
-Đây là số hàng trong **một result set cụ thể**, không đại diện mọi phần kết quả của procedure.
+This is the row count in **one specific result set**, not representative of all procedure segments.
 
-### 20.3. Số liệu nghiệp vụ procedure tính ra
+### 20.3. Business metric computed by the procedure
 
 ```java
 int affectedOrders = ((Number)
@@ -1602,33 +1602,33 @@ int affectedOrders = ((Number)
 ).intValue();
 ```
 
-Đây là một **OUT parameter** do SQL logic quyết định.
+This is an **OUT parameter** determined by the SQL logic.
 
-Ví dụ đối chiếu:
+Comparison example:
 
-| Đại lượng | Giá trị |
+| Metric | Value |
 | --- | ---: |
-| UPDATE đổi trạng thái orders | 2 |
-| SELECT trả tất cả orders trong batch | 3 |
-| UPDATE đánh dấu batch_jobs | 1 |
+| UPDATE changing order statuses | 2 |
+| SELECT returning all orders in batch | 3 |
+| UPDATE marking `batch_jobs` | 1 |
 | SELECT audit rows | 2 |
-| OUT AffectedOrders | 2 |
+| OUT `AffectedOrders` | 2 |
 
-Nếu API muốn “số đơn đã được duyệt” thì có thể là 3; “số đơn đổi trạng thái” là 2; “số phần tử audit” là 2. Những khái niệm này cần đặt tên và định nghĩa rõ.
+If the API wants "number of approved orders," that might be 3; "number of orders whose status changed" is 2; "number of audit entries" is 2. Name and define these concepts explicitly.
 
-**Không trả một field tên `affectedRows` mơ hồ nếu người gọi không biết nó thuộc statement nào.**
+**Do not return an ambiguous `affectedRows` field if callers cannot tell which statement it refers to.**
 
-## 21. Vì sao executeUpdate() không phải API chính cho nhiều result sets?
+## 21. Why isn't `executeUpdate()` the main API for multiple result sets?
 
-`Query.executeUpdate()` được dùng cho những truy vấn UPDATE/DELETE và một số tình huống stored procedure được thiết kế để chỉ cần một con số cập nhật.
+`Query.executeUpdate()` is used for UPDATE/DELETE queries and some stored procedures designed to return only a single update count.
 
-Nhưng với procedure có:
+However, for a procedure with:
 
 ```text
 UPDATE -> SELECT -> UPDATE -> SELECT
 ```
 
-`executeUpdate()` không phải cơ chế lý tưởng để duyệt mọi phần kết quả. Nó không thay thế chuỗi:
+`executeUpdate()` is not the right mechanism to traverse all result segments. It does not replace the sequence:
 
 ```java
 execute()
@@ -1637,37 +1637,37 @@ getUpdateCount()
 hasMoreResults()
 ```
 
-Do đó:
+Therefore:
 
-- Nếu procedure chỉ thực hiện một thao tác DML và ứng dụng chỉ cần số dòng, API cập nhật chuyên biệt có thể phù hợp tùy provider.
-- Nếu procedure có nhiều result sets hoặc nhiều update counts, dùng **`execute()` và vòng lặp duyệt**.
-- Nếu chỉ cần tổng số bản ghi thay đổi theo nghiệp vụ, cân nhắc OUT parameter và thủ tục có hợp đồng rõ, thay vì suy luận từ một count bất kỳ.
+- If a procedure performs only one DML operation and the application only needs the row count, a specialized update API may fit depending on the provider.
+- If a procedure has multiple result sets or multiple update counts, use **`execute()` and the traversal loop**.
+- If you only need the business count of modified records, consider an OUT parameter and a clearly contracted procedure rather than inferring from an arbitrary count.
 
-### 21.1. getSingleResult() không phải cách lấy result set thứ hai
+### 21.1. `getSingleResult()` is not how to fetch the second result set
 
-`getSingleResult()` có nghĩa lấy một kết quả theo hợp đồng đơn trị, không phải “lấy kết quả số 1” hay “lấy tập kết quả tiếp theo”.
+`getSingleResult()` means fetching one result under a single-row contract, not "get result #1" or "get the next result set."
 
-Với procedure trả nhiều sets, không dùng:
+For a procedure returning multiple sets, do not write:
 
 ```java
 Object first = procedure.getSingleResult();
 Object second = procedure.getSingleResult();
 ```
 
-và kỳ vọng hai lời gọi tự động chuyển qua hai result sets. Phải quản lý trạng thái bằng `hasMoreResults()`.
+expecting two calls to advance across two result sets automatically. You must manage state via `hasMoreResults()`.
 
-## 22. Có nên dùng JDBC CallableStatement trực tiếp?
+## 22. Should you use JDBC `CallableStatement` directly?
 
-JPA thuận tiện khi dự án đã dùng EntityManager, mapping và transaction. Tuy nhiên, **stored procedure nhiều result sets phức tạp** là khu vực có thể chịu nhiều khác biệt DBMS/driver/provider.
+JPA is convenient when the project already uses `EntityManager`, mappings, and transactions. However, **complex multi-result-set stored procedures** are an area subject to significant DBMS/driver/provider differences.
 
-JDBC có API mức thấp hơn:
+JDBC provides a lower-level API:
 
 ```java
 CallableStatement stmt =
     connection.prepareCall("{call dbo.usp_process_order_batch(?, ?, ?)}");
 ```
 
-Với JDBC, có thể duyệt:
+With JDBC, you can iterate:
 
 ```java
 boolean isResultSet = stmt.execute();
@@ -1675,52 +1675,52 @@ boolean isResultSet = stmt.execute();
 while (true) {
     if (isResultSet) {
         try (ResultSet rs = stmt.getResultSet()) {
-            // Đọc các hàng của result set hiện tại.
+            // Read rows of the current result set.
         }
     } else {
         int count = stmt.getUpdateCount();
         if (count == -1) {
             break;
         }
-        // Xử lý update count hiện tại.
+        // Handle current update count.
     }
 
     isResultSet = stmt.getMoreResults();
 }
 ```
 
-Mẫu logic tương tự JPA, nhưng JDBC cho quyền trực tiếp với `ResultSet`, statement/cursor và khả năng driver-specific.
+The logic pattern mirrors JPA, while JDBC grants direct control over `ResultSet`, statement/cursor handling, and driver-specific capabilities.
 
-### 22.1. Khi nào nên cân nhắc JDBC?
+### 22.1. When to consider JDBC?
 
-- Cần streaming rất nhiều hàng theo cách driver hỗ trợ.
-- Cần kiểm soát chính xác nhiều result sets với những schema khác nhau.
-- Provider JPA không hỗ trợ một loại cursor/OUT parameter riêng của DBMS.
-- Có yêu cầu JDBC-specific về fetch size, multiple active result sets, metadata.
-- Cần xử lý update counts hoặc warning chi tiết mà tầng JPA không phơi bày đầy đủ.
+- Streaming very large row counts using driver-supported mechanisms.
+- Precise control over multiple result sets with differing schemas.
+- JPA provider does not support a DBMS-specific cursor/OUT parameter type.
+- JDBC-specific requirements for fetch size, multiple active result sets, or metadata.
+- Handling detailed update counts or warnings not fully surfaced by the JPA layer.
 
-Nếu ứng dụng đang dùng Spring/JPA và chuyển riêng một thao tác sang JDBC, **phải phối hợp transaction/connection đúng cách**, không tự mở connection khác rồi giả định nó tham gia cùng transaction của EntityManager.
+If an application using Spring/JPA moves one operation to JDBC, **coordinate transaction/connection sharing properly** rather than opening a separate connection and assuming it joins the `EntityManager`'s transaction.
 
-### 22.2. Không trộn result set JDBC và JPA tùy tiện
+### 22.2. Do not mix JDBC ResultSets and JPA carelessly
 
-Khi dùng JDBC thô, code phải đóng `ResultSet`, `CallableStatement` và quản lý kết nối theo đúng framework. Nếu JPA và JDBC cùng dùng một database, việc dùng hai connection khác transaction có thể khiến procedure nhìn thấy trạng thái khác hoặc không có nguyên tử chung.
+When using raw JDBC, code must close `ResultSet`, `CallableStatement`, and manage connections per framework rules. If JPA and JDBC share a database, using two connections in different transactions can cause the procedure to see different state or lack shared atomicity.
 
-Cần lựa chọn công cụ dựa trên yêu cầu thực tế, không mặc định JPA luôn bao phủ mọi tính năng thủ tục đặc thù của một DBMS.
+Choose tools based on actual requirements rather than assuming JPA always covers every specialized procedural feature of a DBMS.
 
-## 23. Lỗi thứ tự đọc kết quả và cách khắc phục
+## 23. Result-reading order mistakes and how to fix them
 
-### Sai lầm 1 — Chỉ gọi getResultList() một lần
+### Mistake 1 — Calling `getResultList()` only once
 
 ```java
 procedure.execute();
 List<?> rows = procedure.getResultList();
 ```
 
-Nếu phần đầu là update count, cách này có thể không hợp lệ. Nếu procedure có nhiều result sets, code cũng bỏ sót các phần sau.
+If the first segment is an update count, this can be invalid. If the procedure has multiple result sets, the code also misses later segments.
 
-**Cách đúng:** dựa vào `execute()` và duyệt với `hasMoreResults()`.
+**Right approach:** check `execute()` and iterate using `hasMoreResults()`.
 
-### Sai lầm 2 — Chỉ lặp khi hasMoreResults() trả true
+### Mistake 2 — Looping only while `hasMoreResults()` returns true
 
 ```java
 while (procedure.hasMoreResults()) {
@@ -1728,151 +1728,151 @@ while (procedure.hasMoreResults()) {
 }
 ```
 
-Cách này bỏ phần đầu và có thể dừng ở update count.
+This skips the first segment and can stop at an update count.
 
-**Cách đúng:** xử lý phần đầu từ `execute()`, sau đó chuyển kết quả; khi Boolean false kiểm tra `getUpdateCount()`.
+**Right approach:** handle the first segment from `execute()`, then advance results; when Boolean is `false`, check `getUpdateCount()`.
 
-### Sai lầm 3 — Coi false là lỗi hoặc kết thúc
+### Mistake 3 — Treating `false` as an error or completion
 
-`execute() == false` hoặc `hasMoreResults() == false` có thể đơn giản là **update count hiện tại**.
+`execute() == false` or `hasMoreResults() == false` may simply indicate a **current update count**.
 
-**Cách đúng:** kiểm tra `getUpdateCount()`.
+**Right approach:** check `getUpdateCount()`.
 
-### Sai lầm 4 — Coi update count = 0 là kết thúc
+### Mistake 4 — Treating update count = 0 as completion
 
-`0` là một kết quả DML hợp lệ.
+`0` is a valid DML result.
 
-**Cách đúng:** chỉ xem `-1` là dấu hiệu không có update count hiện tại trong vòng lặp đang ở nhánh false.
+**Right approach:** treat only `-1` as signaling no current update count in the `false` branch of the loop.
 
-### Sai lầm 5 — Gọi execute() nhiều lần để lấy nhiều result sets
+### Mistake 5 — Calling `execute()` multiple times to get multiple result sets
 
-Làm thế có thể chạy lại procedure và lặp tác dụng cập nhật.
+Doing so can re-run the procedure and repeat update side effects.
 
-**Cách đúng:** `execute()` một lần, `hasMoreResults()` để tiến trong cùng lượt chạy.
+**Right approach:** `execute()` once, `hasMoreResults()` to advance within the same execution.
 
-### Sai lầm 6 — Dùng getSingleResult() thay cho hasMoreResults()
+### Mistake 6 — Using `getSingleResult()` instead of `hasMoreResults()`
 
-`getSingleResult()` không phải lệnh next result set.
+`getSingleResult()` is not a next-result-set command.
 
-**Cách đúng:** dùng `getResultList()` trên từng phần result set và `hasMoreResults()` để tiến.
+**Right approach:** call `getResultList()` on each result-set segment and `hasMoreResults()` to advance.
 
-### Sai lầm 7 — Lấy OUT trước khi xử lý result sets
+### Mistake 7 — Reading OUT before processing result sets
 
-Có thể không portable giữa drivers, đặc biệt với nhiều result sets và update counts.
+May not be portable across drivers, especially with multiple result sets and update counts.
 
-**Cách đúng:** duyệt các phần trước, rồi lấy OUT parameter.
+**Right approach:** iterate all segments first, then retrieve the OUT parameter.
 
-### Sai lầm 8 — Cộng mọi update count thành số đơn đã xử lý
+### Mistake 8 — Summing all update counts into processed orders
 
-Procedure có thể cập nhật nhiều bảng. Tổng affected rows không mang một nghĩa nghiệp vụ chung.
+A procedure may update multiple tables. Total affected rows do not represent one uniform business meaning.
 
-**Cách đúng:** lấy OUT parameter chuyên biệt hoặc kết quả được thiết kế có tên.
+**Right approach:** read a dedicated OUT parameter or explicitly named result.
 
-### Sai lầm 9 — Dùng rows.size() thay cho số dòng cập nhật
+### Mistake 9 — Using `rows.size()` instead of updated row count
 
-Result set có thể chứa những hàng không được thay đổi lần này.
+A result set can contain rows that were not modified this run.
 
-**Cách đúng:** phân biệt selected row count với affected row count.
+**Right approach:** distinguish selected row count from affected row count.
 
-### Sai lầm 10 — Ánh xạ mọi result set về một entity class
+### Mistake 10 — Mapping every result set to one entity class
 
-Các sets có thể có cột và kiểu khác nhau.
+Sets may have different columns and types.
 
-**Cách đúng:** định nghĩa mapping/DTO riêng theo hợp đồng từng set.
+**Right approach:** define separate mappings/DTOs per each set's contract.
 
-### Sai lầm 11 — Dựa vào số dòng để đoán loại result set
+### Mistake 11 — Guessing the result set type by row count
 
-Cả orders và audit có thể cùng có 2 hàng.
+Both orders and audits can happen to have 2 rows.
 
-**Cách đúng:** xác định thứ tự hoặc mapping kết quả một cách có kiểm soát.
+**Right approach:** identify results by controlled ordering or explicit mappings.
 
-### Sai lầm 12 — Giả định SQL Server NOCOUNT ON làm DML không chạy
+### Mistake 12 — Assuming SQL Server `NOCOUNT ON` prevents DML from running
 
-NOCOUNT điều khiển thông điệp row count, không phải bản thân UPDATE/DELETE.
+`NOCOUNT` controls row-count messages, not the `UPDATE`/`DELETE` itself.
 
-**Cách đúng:** đọc OUT contract hoặc kiểm tra dữ liệu đã commit.
+**Right approach:** read the OUT contract or verify committed data.
 
-### Sai lầm 13 — Nghĩ StoredProcedureQuery tự cập nhật persistence context
+### Mistake 13 — Thinking `StoredProcedureQuery` refreshes the persistence context automatically
 
-Procedure thay đổi database nhưng managed entities đã tải có thể stale.
+Procedures modify the database while already-loaded managed entities can become stale.
 
-**Cách đúng:** flush khi cần trước call; refresh/clear/reload có chủ đích sau call.
+**Right approach:** flush before calling when needed; intentionally refresh/clear/reload after calling.
 
-### Sai lầm 14 — Trả thành công trước commit
+### Mistake 14 — Returning success before commit
 
-OUT parameter có giá trị không chứng minh transaction đã commit.
+A populated OUT parameter does not prove the transaction committed.
 
-**Cách đúng:** commit thành công rồi mới xác nhận kết quả nghiệp vụ.
+**Right approach:** commit successfully before confirming the business outcome.
 
-### Sai lầm 15 — Share StoredProcedureQuery giữa nhiều thread
+### Mistake 15 — Sharing a `StoredProcedureQuery` across threads
 
-Con trỏ results và parameter bindings là trạng thái mutable.
+The result cursor and parameter bindings are mutable state.
 
-**Cách đúng:** một query/context phù hợp cho một đơn vị công việc.
+**Right approach:** one query/context per unit of work.
 
-### Sai lầm 16 — Không kiểm thử với database/provider thật
+### Mistake 16 — Not testing against a real database/provider
 
-Hỗ trợ nhiều result sets phụ thuộc driver/dialect và cách SQL gửi row count.
+Multi-result-set support depends on the driver/dialect and how SQL emits row counts.
 
-**Cách đúng:** integration tests trên đúng DBMS, driver và JPA provider dùng trong production.
+**Right approach:** integration tests on the exact DBMS, driver, and JPA provider used in production.
 
-## 24. Kiểm thử các trường hợp bắt buộc
+## 24. Mandatory test cases
 
-Đối với một stored procedure có nhiều phần kết quả, nên xây bộ integration tests tối thiểu:
+For a stored procedure with multiple result segments, build a minimal integration test suite:
 
-| Tình huống | Điều cần xác nhận |
+| Scenario | What to verify |
 | --- | --- |
-| Có ít nhất một hàng đổi trạng thái | OUT affectedOrders và dữ liệu sau UPDATE đúng. |
-| Không có hàng nào phải đổi | Update count 0 (nếu được phơi bày) không làm bỏ các result sets sau. |
-| Batch không tồn tại | Phân biệt kết quả rỗng với lỗi nghiệp vụ theo contract. |
-| Result set orders rỗng | Vẫn đọc được các phần tiếp theo. |
-| Result set audit rỗng | Không nhầm result set rỗng với kết thúc chuỗi. |
-| Có update count trước SELECT | `execute() == false` vẫn xử lý đúng. |
-| Có update count giữa hai SELECT | `hasMoreResults() == false` không làm dừng quá sớm. |
-| OUT parameter | Đọc được sau khi duyệt các phần. |
-| Procedure phát lỗi DB | Transaction rollback, không trả thành công. |
-| Procedure đổi dữ liệu managed đã tải | Context có thể stale; luồng reload xử lý đúng. |
-| Thay NOCOUNT ON/OFF | Ứng dụng không phụ thuộc cứng vào số lượng counts. |
-| Driver/provider nâng phiên bản | Hợp đồng nhiều result sets vẫn được hỗ trợ. |
+| At least one row changes status | OUT `affectedOrders` and post-UPDATE data are accurate. |
+| Zero rows need changing | Update count 0 (if exposed) does not skip subsequent result sets. |
+| Batch does not exist | Distinguish empty result from business error per contract. |
+| Orders result set is empty | Subsequent segments are still read. |
+| Audit result set is empty | Empty result set is not mistaken for end of sequence. |
+| Update count precedes SELECT | `execute() == false` is handled properly. |
+| Update count between two SELECTs | `hasMoreResults() == false` does not stop early. |
+| OUT parameter | Readable after iterating segments. |
+| Procedure raises DB error | Transaction rolls back; success is not returned. |
+| Procedure modifies already-loaded managed data | Context can be stale; reload flow handles it properly. |
+| Toggling `NOCOUNT ON`/`OFF` | Application does not hard-depend on exact count segment counts. |
+| Upgrading driver/provider version | Multi-result-set contract remains supported. |
 
-### 24.1. Vì sao dùng database thật?
+### 24.1. Why use a real database?
 
-Mock `StoredProcedureQuery` có thể chứng minh vòng lặp Java chọn đúng nhánh, nhưng **không kiểm chứng**:
+Mocking `StoredProcedureQuery` can prove your Java loop picks the right branches, but **cannot verify**:
 
-- Driver trả bao nhiêu update counts.
-- Thứ tự phần từ stored procedure.
-- OUT parameter có sẵn ở thời điểm nào.
-- Kiểu Java của cột `BIGINT`, `DATETIME2`.
-- Cách provider áp dụng `@SqlResultSetMapping`.
-- Giao dịch rollback khi SQL Server ném lỗi giữa procedure.
+- How many update counts the driver returns.
+- Segment ordering from the stored procedure.
+- When OUT parameters become available.
+- Java types for `BIGINT`, `DATETIME2` columns.
+- How the provider applies `@SqlResultSetMapping`.
+- Transaction rollback when SQL Server raises an error mid-procedure.
 
-Các điểm ấy phải được kiểm tra bằng **integration test** trên môi trường thật hoặc container database phù hợp. Bài này không yêu cầu chạy test; đây là cách thiết kế kiểm thử khi triển khai hệ thống thực tế.
+Those points must be verified with **integration tests** on a real environment or suitable container database. This lesson does not require running tests; this is how testing should be designed when implementing real systems.
 
-### 24.2. Đừng kiểm tra update counts bằng giả định mong manh
+### 24.2. Do not test update counts with brittle assumptions
 
-Nếu contract của ứng dụng là “AffectedOrders = 2”, test nên ưu tiên:
+If the application's contract is "`AffectedOrders = 2`", tests should prioritize:
 
-1. OUT parameter `AffectedOrders` có giá trị 2.
-2. Trạng thái orders sau commit đúng.
-3. Hai result sets mang nội dung dự kiến.
+1. OUT parameter `AffectedOrders` equals 2.
+2. Order statuses after commit are correct.
+3. Both result sets contain expected contents.
 
-Nếu cần test số update counts cụ thể, hãy ghi rõ đó là **hợp đồng của thủ tục và driver đã chọn**, không phải một bảo đảm portable chung của JPA.
+If you need to assert exact update counts, document that it is **the contract of the chosen procedure and driver**, not a universal portable JPA guarantee.
 
-## 25. Kết quả rỗng, null và lỗi
+## 25. Empty results, nulls, and errors
 
-Đừng gom mọi trường hợp thành một loại.
+Do not lump every edge case into one category.
 
-### 25.1. Result set rỗng
+### 25.1. Empty result set
 
 ```java
 List<?> rows = procedure.getResultList();
 
 if (rows.isEmpty()) {
-    // Tập kết quả hợp lệ nhưng không chứa hàng.
+    // Valid result set containing zero rows.
 }
 ```
 
-Đọc xong vẫn có thể `hasMoreResults()` để lấy những phần tiếp.
+After reading it, you can still call `hasMoreResults()` for subsequent segments.
 
 ### 25.2. Update count = 0
 
@@ -1880,61 +1880,61 @@ if (rows.isEmpty()) {
 int count = procedure.getUpdateCount();
 
 if (count == 0) {
-    // Statement không báo ảnh hưởng hàng nào.
+    // Statement reported affecting zero rows.
 }
 ```
 
-Vẫn có thể còn result sets sau đó.
+More result sets may still follow.
 
-### 25.3. Không có update count hiện tại
+### 25.3. No current update count
 
 ```java
 int count = procedure.getUpdateCount();
 
 if (count == -1) {
-    // Ở nhánh xử lý non-result-set của vòng lặp,
-    // đây là dấu hiệu không còn phần để đọc.
+    // In the non-result-set branch of the loop,
+    // this signals no more segments remain to read.
 }
 ```
 
-Không đọc `getUpdateCount()` tùy tiện ngay khi `execute() == true` rồi suy ra đã hết; lúc đó phần hiện tại là result set và API trả `-1` không mô tả phần tiếp theo.
+Do not call `getUpdateCount()` arbitrarily right when `execute() == true` and infer everything is done; at that moment the current segment is a result set, and `-1` from the API does not describe the next segment.
 
-### 25.4. OUT parameter null
+### 25.4. Null OUT parameter
 
-Thủ tục có thể gán OUT thành NULL, hoặc không gán giá trị theo logic. Nếu contract cho phép null, kiểm tra:
+A procedure can set OUT to NULL, or leave it unassigned by logic. If the contract allows null, check:
 
 ```java
 Object value =
     procedure.getOutputParameterValue("SomeOptionalOut");
 
 if (value == null) {
-    // Xử lý theo business contract.
+    // Handle per business contract.
 }
 ```
 
-Không ép `((Number) value).intValue()` trước khi biết value khác null.
+Do not evaluate `((Number) value).intValue()` before knowing `value` is non-null.
 
-### 25.5. Procedure ném lỗi
+### 25.5. Procedure throws an error
 
-Một lỗi trong SQL/procedure có thể được báo thành `PersistenceException` hoặc một ngoại lệ liên quan do provider chuyển đổi. Khi procedure có DML, phải xử lý transaction rollback và không coi dữ liệu một số result sets đã đọc là đã commit.
+An error inside SQL/the procedure can surface as `PersistenceException` or a related provider-translated exception. When the procedure contains DML, handle transaction rollback and do not treat rows already read from earlier result sets as committed.
 
-## 26. Bảo mật và kiểm soát tác động
+## 26. Security and impact control
 
-Gọi stored procedure **không tự động an toàn hơn** viết JPQL. Một procedure có thể cập nhật hoặc xóa dữ liệu hàng loạt.
+Calling a stored procedure **is not automatically safer** than writing JPQL. A procedure can bulk-update or delete data.
 
-Các nguyên tắc:
+Principles:
 
-1. **Validate đầu vào:** ID batch hợp lệ, trạng thái nằm trong tập cho phép, giới hạn số lượng lô.
-2. **Phân quyền thực thi:** không cho mọi caller gọi một procedure có quyền update trên toàn database.
-3. **Giới hạn tenant:** nếu có multi-tenancy, procedure phải kiểm tra/được truyền tenant ID từ nguồn tin cậy.
-4. **Không nối chuỗi thành SQL động không kiểm soát bên trong procedure:** parameter của JPA chỉ bảo vệ cách Java truyền giá trị; SQL động tự ghép trong procedure vẫn có thể nguy hiểm.
-5. **Kiểm soát transaction:** procedure có side effects phải có quy trình rollback hoặc idempotency phù hợp.
-6. **Giảm dữ liệu trả về:** không trả toàn bộ thông tin nhạy cảm trong một result set chỉ vì thủ tục có thể SELECT nhiều bảng.
-7. **Log có chọn lọc:** ghi ID giao dịch, loại kết quả, thời gian và counts phù hợp; tránh log thông tin cá nhân trong từng row.
+1. **Validate inputs:** valid batch ID, status in allowed set, batch size limits.
+2. **Restrict execution privileges:** do not let every caller invoke a procedure with database-wide update privileges.
+3. **Enforce tenant boundaries:** in multi-tenant systems, the procedure must verify or receive tenant ID from a trusted source.
+4. **Never concatenate strings into uncontrolled dynamic SQL inside the procedure:** JPA parameters only protect how Java passes values; hand-built dynamic SQL inside the procedure remains dangerous.
+5. **Control transactions:** procedures with side effects need proper rollback or idempotency handling.
+6. **Minimize returned data:** do not return sensitive fields in a result set just because the procedure can SELECT across multiple tables.
+7. **Log selectively:** log transaction IDs, result kinds, durations, and appropriate counts; avoid logging personal data row by row.
 
-### 26.1. Caller không nên tự chọn tên procedure từ input
+### 26.1. Callers must not pick procedure names from input
 
-Không làm:
+Never do:
 
 ```java
 String procedureName = request.getParameter("procedure");
@@ -1942,58 +1942,58 @@ String procedureName = request.getParameter("procedure");
 em.createStoredProcedureQuery(procedureName);
 ```
 
-nếu không có whitelist rõ và phân quyền. `procedureName` là **cấu trúc thao tác có quyền DB**, không phải một parameter value an toàn chỉ vì `StoredProcedureQuery` có thể bind IN params.
+without a strict whitelist and authorization checks. `procedureName` is a **privileged DB operation identifier**, not a safe parameter value simply because `StoredProcedureQuery` binds IN params.
 
-### 26.2. OUT value không thay authorization
+### 26.2. OUT values do not replace authorization
 
-Một procedure có thể trả `AffectedOrders = 2` dù caller không được phép tác động hai đơn ấy nếu thủ tục và tầng ứng dụng không kiểm tra quyền. **Truy vấn có kết quả hợp lệ về kỹ thuật không chứng minh kết quả hợp lệ về bảo mật hoặc nghiệp vụ.**
+A procedure can return `AffectedOrders = 2` even if the caller was unauthorized to touch those two orders unless the procedure and application layer enforce permissions. **A technically valid query result does not prove security or business validity.**
 
-## 27. Tối ưu thiết kế procedure nhiều kết quả
+## 27. Optimizing multi-result procedure design
 
-Một procedure trả nhiều result sets có thể giảm số lần round-trip giữa ứng dụng và database, nhưng cũng làm **hợp đồng giao tiếp phức tạp hơn**.
+A procedure returning multiple result sets can reduce round trips between application and database, but also makes **the communication contract more complex**.
 
-Khi thiết kế, nên cân nhắc:
+When designing, consider:
 
-- Mỗi result set có một **schema cột ổn định** và được đặt tên rõ.
-- Tránh các `SELECT` debug vô ý làm thay đổi thứ tự.
-- OUT parameters có mục đích nghiệp vụ rõ ràng.
-- Không phụ thuộc vào update count từ DML phụ trợ nếu business logic cần con số cụ thể.
-- Có chính sách `SET NOCOUNT` thống nhất trên SQL Server.
-- Procedure được version/quản lý migration cùng ứng dụng.
-- Có integration tests kiểm tra nhiều result sets và counts.
-- Tránh trả quá nhiều hàng trong một call.
-- Có error code/exception contract rõ nếu một bước thất bại.
+- Each result set has a **stable column schema** and clear naming.
+- Avoid accidental debug `SELECT`s that shift ordering.
+- OUT parameters serve clear business purposes.
+- Avoid relying on update counts from auxiliary DML when business logic needs an exact number.
+- Establish a consistent `SET NOCOUNT` policy on SQL Server.
+- Version and migrate procedures alongside the application.
+- Maintain integration tests verifying multiple result sets and counts.
+- Avoid returning huge row counts in a single call.
+- Define a clear error code/exception contract when a step fails.
 
-### 27.1. Khi nào nên tách procedure?
+### 27.1. When should a procedure be split?
 
-Nếu một procedure hiện làm tất cả:
+If a single procedure currently does everything:
 
 ```text
-Cập nhật đơn
--> Lấy đơn
--> Lấy audit
--> Lấy thống kê
--> Lấy lịch sử khách
--> Lấy sản phẩm liên quan
+Update orders
+-> Fetch orders
+-> Fetch audits
+-> Fetch statistics
+-> Fetch customer history
+-> Fetch related products
 ```
 
-nó có thể trở nên khó kiểm soát:
+it can become hard to maintain:
 
-- Hợp đồng nhiều result sets dễ vỡ khi sửa SQL.
-- Provider mapping phức tạp.
-- Một phần kết quả có thể rất lớn.
-- Khó phân quyền riêng các tập dữ liệu.
-- Khó phân trang độc lập từng result set.
+- The multi-result-set contract breaks easily when editing SQL.
+- Provider mapping becomes complex.
+- One result segment can grow huge.
+- Hard to authorize datasets independently.
+- Hard to paginate each result set independently.
 
-Tùy use case, có thể tách thành **một command procedure** trả OUT/summary và các **query chuyên biệt** cho báo cáo. Tuy nhiên, nếu nhiều tập kết quả cần snapshot nhất quán trong đúng một lượt xử lý, giữ chúng trong cùng procedure/transaction có thể là lựa chọn hợp lý.
+Depending on the use case, you can split into **a command procedure** returning OUT/summary and **dedicated queries** for reports. However, if multiple result sets require a consistent snapshot in one processing pass, keeping them in one procedure/transaction can be a reasonable choice.
 
-Không có quy tắc “càng nhiều SELECT trong procedure càng nhanh”. Cần đo workload, round-trips và chi phí kết quả.
+There is no rule that "more SELECTs in a procedure is always faster." Measure workload, round trips, and result overhead.
 
-## 28. Ví dụ xử lý theo kiểu API service
+## 28. API service handling example
 
-Một service có thể chuyển kết quả procedure thành DTO rõ ràng thay vì trả `StoredProcedureQuery` ra tầng HTTP.
+A service can transform procedure outputs into a clear DTO instead of returning `StoredProcedureQuery` to the HTTP layer.
 
-Ví dụ một kết quả nghiệp vụ:
+Example business result:
 
 ```java
 public record ProcessBatchResponse(
@@ -2004,7 +2004,7 @@ public record ProcessBatchResponse(
 ) {}
 ```
 
-Ứng dụng có thể chuyển:
+The application can transform:
 
 ```java
 BatchProcedureReader.BatchRunResult raw =
@@ -2032,17 +2032,17 @@ ProcessBatchResponse response =
     );
 ```
 
-Đây là DTO thống kê kết quả đọc. Trong ứng dụng thật, response cần trả **dữ liệu nghiệp vụ mà client yêu cầu**, không nhất thiết cần lộ số phần update count phụ trợ của JDBC.
+This is a DTO summarizing what was read. In a real application, the response should return the **business data requested by the client**, without needing to expose auxiliary JDBC update count segment totals.
 
-### 28.1. Không trả 200/204 trước khi transaction hoàn tất
+### 28.1. Do not return 200/204 before transaction completion
 
-Nếu transaction do Spring quản lý, kết quả method còn đi qua transaction interceptor trước khi trả về HTTP layer. Nếu commit thất bại, exception phải được phản ánh đúng.
+With Spring-managed transactions, the method return still passes through the transaction interceptor before reaching the HTTP layer. If commit fails, the exception must propagate properly.
 
-Với Java SE tự quản lý, chỉ trả response success sau khi `tx.commit()` hoàn tất thành công.
+With manual Java SE management, only return a success response after `tx.commit()` succeeds.
 
-### 28.2. API không cần biết driver phơi bày bao nhiêu counts
+### 28.2. APIs do not need to know how many counts the driver exposed
 
-Một REST client thường muốn:
+A REST client normally wants:
 
 ```json
 {
@@ -2051,7 +2051,7 @@ Một REST client thường muốn:
 }
 ```
 
-chứ không cần:
+rather than:
 
 ```json
 {
@@ -2061,13 +2061,13 @@ chứ không cần:
 }
 ```
 
-Vì thế việc duyệt counts có thể nằm trong tầng persistence/adapter; tầng application trả contract nghiệp vụ ổn định.
+Thus, count traversal belongs inside the persistence/adapter layer; the application layer exposes a stable business contract.
 
-## 29. Các tình huống thực hành
+## 29. Practice scenarios
 
-### Bài 1 — UPDATE trước SELECT
+### Exercise 1 — UPDATE before SELECT
 
-Stored procedure trả:
+A stored procedure returns:
 
 ```text
 UPDATE_COUNT(5)
@@ -2075,13 +2075,13 @@ RESULT_SET(10 rows)
 END
 ```
 
-**Câu hỏi:** `execute()` thường trả gì khi phần đầu được phơi bày đúng là UPDATE_COUNT?
+**Question:** What does `execute()` normally return when the first segment exposed is `UPDATE_COUNT`?
 
-**Giải thích:** `false`. Code phải gọi `getUpdateCount()` trước, xử lý 5, rồi `hasMoreResults()` để chuyển sang result set.
+**Explanation:** `false`. Code must call `getUpdateCount()` first, handle 5, then call `hasMoreResults()` to advance to the result set.
 
-### Bài 2 — false không phải kết thúc
+### Exercise 2 — `false` does not mean completion
 
-Procedure trả:
+A procedure returns:
 
 ```text
 RESULT_SET
@@ -2090,46 +2090,46 @@ RESULT_SET
 END
 ```
 
-**Câu hỏi:** Vì sao vòng lặp chỉ chạy khi `hasMoreResults() == true` bị lỗi?
+**Question:** Why does a loop that only runs while `hasMoreResults() == true` fail?
 
-**Giải thích:** Khi bước tiếp theo là update count, `hasMoreResults()` trả false nhưng vẫn còn phần kết quả. Phải kiểm tra `getUpdateCount()` rồi tiếp tục.
+**Explanation:** When the next step is an update count, `hasMoreResults()` returns `false` even though more segments remain. Check `getUpdateCount()` and continue.
 
-### Bài 3 — Update count 0
+### Exercise 3 — Update count 0
 
-Procedure chạy hai lần với cùng trạng thái mục tiêu. Lần thứ hai UPDATE orders không đổi hàng nào.
+A procedure runs twice with the same target status. On the second run, `UPDATE orders` modifies zero rows.
 
-**Câu hỏi:** Có nên kết thúc vòng lặp khi count bằng 0?
+**Question:** Should the loop stop when count is 0?
 
-**Giải thích:** Không. `0` là update count hợp lệ; cần tiếp tục để đọc những result sets sau.
+**Explanation:** No. `0` is a valid update count; continue to read subsequent result sets.
 
-### Bài 4 — getResultList() sai thời điểm
+### Exercise 4 — `getResultList()` at the wrong time
 
 ```java
-boolean first = procedure.execute(); // false vì update count
+boolean first = procedure.execute(); // false due to update count
 List<?> rows = procedure.getResultList();
 ```
 
-**Giải thích:** Không gọi `getResultList()` nếu current result không phải result set. Đọc `getUpdateCount()` khi Boolean false, trừ trường hợp giá trị -1 báo hết.
+**Explanation:** Do not call `getResultList()` if the current result is not a result set. Read `getUpdateCount()` when Boolean is `false`, unless `-1` signals completion.
 
-### Bài 5 — OUT parameter với nhiều SELECT
+### Exercise 5 — OUT parameter with multiple SELECTs
 
-Thủ tục có hai SELECT và OUT `AffectedOrders`.
+A procedure has two SELECTs and OUT `AffectedOrders`.
 
-**Câu hỏi:** Thứ tự xử lý portable nên là gì?
+**Question:** What should the portable processing order be?
 
-**Giải thích:** `execute()`, duyệt result sets/counts, rồi `getOutputParameterValue(...)`.
+**Explanation:** `execute()`, iterate result sets/counts, then `getOutputParameterValue(...)`.
 
-### Bài 6 — Hai counts không cùng nghĩa
+### Exercise 6 — Two counts with different meanings
 
-Có UPDATE orders (2 hàng) và UPDATE batch_jobs (1 hàng).
+There is `UPDATE orders` (2 rows) and `UPDATE batch_jobs` (1 row).
 
-**Câu hỏi:** Tổng 3 có phải ba đơn được cập nhật?
+**Question:** Does the sum 3 mean three orders were updated?
 
-**Giải thích:** Không. Có hai đơn và một batch record. Nên dùng OUT có ý nghĩa rõ như `AffectedOrders = 2`.
+**Explanation:** No. Two orders and one batch record were updated. Use a clearly named OUT parameter such as `AffectedOrders = 2`.
 
-### Bài 7 — Result set đầu tiên rỗng
+### Exercise 7 — First result set is empty
 
-Procedure trả:
+A procedure returns:
 
 ```text
 RESULT_SET(0 rows)
@@ -2137,170 +2137,170 @@ RESULT_SET(4 rows)
 END
 ```
 
-**Câu hỏi:** Khi `getResultList().isEmpty()`, đã hết chưa?
+**Question:** When `getResultList().isEmpty()`, are results finished?
 
-**Giải thích:** Chưa chắc. Một result set rỗng vẫn là phần kết quả hợp lệ. Phải `hasMoreResults()` để đọc phần tiếp theo.
+**Explanation:** Not necessarily. An empty result set is still a valid result segment. Call `hasMoreResults()` to read the next segment.
 
-### Bài 8 — Mapping sai kiểu
+### Exercise 8 — Wrong mapping type
 
-Procedure trả một tập orders và một tập audit khác cột, nhưng query khai báo mọi result set là `OrderEntity.class`.
+A procedure returns an orders set and an audit set with different columns, yet the query declares every result set as `OrderEntity.class`.
 
-**Giải thích:** Mapping có thể thất bại hoặc dữ liệu sai. Chọn nhiều `@SqlResultSetMapping` tương ứng hoặc map từng set sang DTO rõ ràng.
+**Explanation:** Mapping can fail or produce bad data. Choose multiple matching `@SqlResultSetMapping`s or map each set explicitly to DTOs.
 
-### Bài 9 — NOCOUNT ON
+### Exercise 9 — `NOCOUNT ON`
 
-Thủ tục dùng `SET NOCOUNT ON` và không có update counts nhìn thấy từ driver.
+A procedure uses `SET NOCOUNT ON` and no update counts are visible from the driver.
 
-**Câu hỏi:** Có thể kết luận procedure không cập nhật hàng nào không?
+**Question:** Can you conclude the procedure updated zero rows?
 
-**Giải thích:** Không. NOCOUNT ảnh hưởng thông điệp row count; phải dựa vào OUT contract/dữ liệu và transaction.
+**Explanation:** No. `NOCOUNT` affects row-count messages; rely on the OUT contract/data and transaction.
 
-### Bài 10 — Không muốn đọc audit
+### Exercise 10 — Unwanted audit rows
 
-Một API chỉ muốn biết số đơn đã đổi trạng thái, nhưng procedure trả 100.000 hàng audit.
+An API only needs the count of orders whose status changed, yet the procedure returns 100,000 audit rows.
 
-**Giải thích:** Nên thay đổi hợp đồng procedure hoặc tách API/query theo nhu cầu. Đừng dùng một stored procedure trả dữ liệu khổng lồ chỉ để lấy một OUT parameter nếu kiến trúc có thể tránh.
+**Explanation:** Change the procedure contract or separate APIs/queries per need. Avoid using a stored procedure returning massive data just to read one OUT parameter when the architecture can avoid it.
 
-### Bài 11 — Procedure gọi lại
+### Exercise 11 — Re-executing the procedure
 
 ```java
 procedure.execute();
 procedure.execute();
 ```
 
-**Câu hỏi:** Có phải hai lần gọi lấy hai result sets?
+**Question:** Do two calls fetch two result sets?
 
-**Giải thích:** Không. Đây có thể là hai lần thực thi thủ tục, dẫn đến tác dụng cập nhật lặp lại. Dùng `hasMoreResults()`.
+**Explanation:** No. This can execute the procedure twice, repeating update side effects. Use `hasMoreResults()`.
 
-### Bài 12 — Update trực tiếp khiến entity stale
+### Exercise 12 — Direct update makes entity stale
 
-Entity Order#501 đã được `em.find` tải trước procedure. Procedure đổi status rồi trả result set.
+Entity `Order#501` was loaded with `em.find` before the procedure. The procedure changes status and returns a result set.
 
-**Giải thích:** Managed Order#501 có thể giữ status cũ trong persistence context. Nếu cần state mới, dùng refresh/clear/reload có chủ đích, tránh làm mất thay đổi chưa flush.
+**Explanation:** Managed `Order#501` may retain its old status in the persistence context. If fresh state is needed, use refresh/clear/reload deliberately without discarding unflushed changes.
 
-### Bài 13 — Rollback sau khi đọc OUT
+### Exercise 13 — Rollback after reading OUT
 
-Procedure báo `AffectedOrders = 2` nhưng transaction sau đó lỗi và rollback.
+The procedure reports `AffectedOrders = 2`, then the transaction fails and rolls back.
 
-**Câu hỏi:** Có được báo cho client rằng hai đơn đã thay đổi thành công không?
+**Question:** Can you tell the client two orders changed successfully?
 
-**Giải thích:** Không. OUT mô tả tác động trong quá trình thực thi; transaction rollback nghĩa thay đổi chưa được commit.
+**Explanation:** No. OUT describes impact during execution; transaction rollback means changes were not committed.
 
-### Bài 14 — OUT có giá trị null
+### Exercise 14 — Null OUT value
 
-Procedure cho phép `AffectedOrders` null nếu batch ID không có.
+A procedure allows `AffectedOrders` to be null when the batch ID is missing.
 
-**Giải thích:** Kiểm tra null trước khi cast `Number.intValue()`; phân loại “batch không tồn tại” theo business contract.
+**Explanation:** Check for null before calling `Number.intValue()`; classify "batch not found" per the business contract.
 
-### Bài 15 — Kiểm thử portability
+### Exercise 15 — Portability testing
 
-Cùng một procedure được nâng phiên bản JDBC driver. Ứng dụng trước đây thấy 2 update counts, bây giờ thấy 3.
+The JDBC driver for the same procedure is upgraded. Previously the app saw 2 update counts; now it sees 3.
 
-**Giải thích:** Hãy kiểm tra SQL/NOCOUNT/driver/provider. Nếu hợp đồng chỉ cần `AffectedOrders` và hai result sets, không nên để tầng nghiệp vụ phụ thuộc vào số count phụ trợ.
+**Explanation:** Inspect SQL/`NOCOUNT`/driver/provider behavior. If the contract only needs `AffectedOrders` and two result sets, the business layer should not depend on auxiliary count totals.
 
-## 30. Câu hỏi tự kiểm tra
+## 30. Self-check questions
 
-**1. StoredProcedureQuery có thể trả hơn một result set không?**
+**1. Can `StoredProcedureQuery` return more than one result set?**
 
-Có, tùy procedure, DBMS, driver và JPA provider.
+Yes, depending on the procedure, DBMS, driver, and JPA provider.
 
-**2. StoredProcedureQuery có thể trả update counts xen giữa các result sets không?**
+**2. Can `StoredProcedureQuery` return update counts interleaved with result sets?**
 
-Có thể; đây là lý do cần duyệt cả hai loại.
+Yes; this is why both segment kinds must be traversed.
 
-**3. `execute() == true` nghĩa là gì?**
+**3. What does `execute() == true` mean?**
 
-Kết quả đầu tiên là một result set, không phải tuyên bố transaction đã commit.
+The first result is a result set, not a claim that the transaction committed.
 
-**4. `execute() == false` có nghĩa procedure thất bại không?**
+**4. Does `execute() == false` mean the procedure failed?**
 
-Không. Kết quả đầu tiên có thể là update count hoặc không có kết quả loại đó.
+No. The first result may be an update count or there may be no result of that kind.
 
-**5. `hasMoreResults()` có chỉ kiểm tra mà không thay đổi vị trí không?**
+**5. Does `hasMoreResults()` only inspect without changing position?**
 
-Không. Nó tiến sang phần kết quả tiếp theo.
+No. It advances to the next result segment.
 
-**6. `hasMoreResults() == false` có nghĩa chắc chắn đã hết không?**
+**6. Does `hasMoreResults() == false` guarantee everything is finished?**
 
-Không. Phần kế tiếp có thể là update count.
+No. The next segment may be an update count.
 
-**7. Khi nào nên gọi `getResultList()`?**
+**7. When should `getResultList()` be called?**
 
-Khi current result là result set.
+When the current result is a result set.
 
-**8. `getUpdateCount() == 0` có nghĩa gì?**
+**8. What does `getUpdateCount() == 0` mean?**
 
-Một update count hợp lệ với giá trị 0; không phải tín hiệu kết thúc.
+A valid update count of 0; not a termination signal.
 
-**9. `getUpdateCount() == -1` dùng thế nào trong vòng lặp?**
+**9. How is `getUpdateCount() == -1` used in the loop?**
 
-Khi đang ở nhánh không phải result set, nó biểu thị không có update count hiện tại và được dùng làm điểm dừng.
+In the non-result-set branch, it indicates there is no current update count and serves as the termination point.
 
-**10. Vì sao không gọi `execute()` nhiều lần để lấy result set tiếp?**
+**10. Why not call `execute()` multiple times to fetch the next result set?**
 
-Vì đó là thao tác thực thi procedure, có thể chạy lại DML.
+Because it executes the procedure, potentially re-running DML.
 
-**11. Khi nào nên đọc OUT parameter nếu có nhiều JDBC results?**
+**11. When should OUT parameters be read if there are multiple JDBC results?**
 
-Sau khi đã xử lý các result sets và update counts.
+After processing all result sets and update counts.
 
-**12. `getResultList().size()` có phải số dòng UPDATE không?**
+**12. Is `getResultList().size()` the number of updated rows?**
 
-Không. Nó là số hàng SELECT trả về trong result set hiện tại.
+No. It is the number of rows returned by SELECT in the current result set.
 
-**13. Có nên cộng mọi update count để trả affectedOrders không?**
+**13. Should you sum every update count to return `affectedOrders`?**
 
-Không, nếu procedure cập nhật nhiều bảng hoặc nhiều loại dữ liệu khác nhau.
+No, if the procedure updates multiple tables or different kinds of records.
 
-**14. `SET NOCOUNT ON` trên SQL Server có ngăn UPDATE không?**
+**14. Does `SET NOCOUNT ON` in SQL Server prevent UPDATEs?**
 
-Không. Nó ảnh hưởng thông điệp số dòng, không dừng DML.
+No. It affects row-count messages, not DML execution.
 
-**15. Hỗ trợ multiple result sets có giống nhau ở mọi DBMS không?**
+**15. Is multiple result-set support identical across all DBMSs?**
 
-Không. SQL dialect, driver và provider quyết định nhiều chi tiết thực tế.
+No. SQL dialects, drivers, and providers determine many practical details.
 
-**16. Có thể dùng một entity result class cho hai result sets khác cột không?**
+**16. Can one entity result class be used for two result sets with different columns?**
 
-Không nên. Cần mapping phù hợp từng tập hoặc xử lý raw/DTO.
+No. Provide matching mappings per set or handle raw/DTOs.
 
-**17. `@SqlResultSetMapping` dùng để làm gì?**
+**17. What is `@SqlResultSetMapping` used for?**
 
-Mô tả cách ánh xạ kết quả SQL sang entity, scalar hoặc DTO.
+Describing how SQL results map to entities, scalars, or DTOs.
 
-**18. `@NamedStoredProcedureQuery` có tự tiêu thụ mọi result set không?**
+**18. Does `@NamedStoredProcedureQuery` automatically consume every result set?**
 
-Không. Nó khai báo metadata thủ tục; cách duyệt vẫn phải đúng.
+No. It declares procedure metadata; traversal code must still be right.
 
-**19. Bulk update từ procedure có tự cập nhật managed entity đã tải trong persistence context không?**
+**19. Do bulk updates from a procedure automatically refresh managed entities already loaded in the persistence context?**
 
-Không được giả định; context có thể stale.
+Do not assume so; the context can be stale.
 
-**20. Chỉ cần OUT parameter có số 2 đã đủ xác nhận xóa/cập nhật bền vững không?**
+**20. Is having an OUT parameter equal to 2 enough to confirm durable deletion/updates?**
 
-Không. Transaction vẫn phải commit thành công.
+No. The transaction must still commit successfully.
 
-**21. Khi nào nên xem xét JDBC CallableStatement?**
+**21. When should JDBC `CallableStatement` be considered?**
 
-Khi cần xử lý nhiều result sets/driver-specific features phức tạp mà tầng JPA không đáp ứng ổn định.
+When complex multi-result-set or driver-specific features are needed that the JPA layer does not support reliably.
 
-**22. Vì sao phải có integration test với database thật?**
+**22. Why are integration tests against a real database required?**
 
-Vì số counts, thứ tự phần kết quả, kiểu cột và hành vi OUT/cursor phụ thuộc DBMS/driver/provider.
+Because count totals, segment order, column types, and OUT/cursor behavior depend on the DBMS/driver/provider.
 
-**23. Có nên trả StoredProcedureQuery còn mở ra khỏi service đã đóng EntityManager không?**
+**23. Should an open `StoredProcedureQuery` be returned out of a service after closing the `EntityManager`?**
 
-Không. Query và các kết quả phụ thuộc vòng đời persistence context/connection.
+No. The query and its results depend on the persistence context/connection lifecycle.
 
-**24. Một result set rỗng có chứng minh thủ tục hết kết quả không?**
+**24. Does an empty result set prove the procedure has no more results?**
 
-Không. Có thể còn update count hoặc result set khác.
+No. Further update counts or result sets may remain.
 
-## 31. Ghi nhớ cốt lõi
+## 31. Core takeaways
 
-Khi gọi stored procedure từ JPA, **một lần `execute()` có thể tạo ra cả một chuỗi các result sets và update counts**. Vì thế, ứng dụng cần xử lý **theo trạng thái hiện tại**, không theo giả định rằng mọi procedure chỉ trả một `List<?>` hoặc một affected row count.
+When calling a stored procedure from JPA, **a single `execute()` can produce a whole sequence of result sets and update counts**. Therefore, the application must process **according to the current state**, not assume every procedure returns only one `List<?>` or one affected row count.
 
-Quy trình nền tảng:
+Foundational workflow:
 
 ```java
 boolean isResultSet = procedure.execute();
@@ -2308,7 +2308,7 @@ boolean isResultSet = procedure.execute();
 while (true) {
     if (isResultSet) {
         List<?> rows = procedure.getResultList();
-        // Xử lý rows.
+        // Process rows.
     } else {
         int count = procedure.getUpdateCount();
 
@@ -2316,21 +2316,21 @@ while (true) {
             break;
         }
 
-        // Xử lý update count, kể cả count = 0.
+        // Handle update count, including count = 0.
     }
 
     isResultSet = procedure.hasMoreResults();
 }
 
-// Sau khi xử lý result sets/counts:
+// After processing result sets/counts:
 Object out = procedure.getOutputParameterValue("AffectedOrders");
 ```
 
-Hãy ghi nhớ bốn phân biệt quyết định:
+Remember four decisive distinctions:
 
-1. **`execute()` và `hasMoreResults()` báo loại kết quả**, không trực tiếp báo thành công/thất bại nghiệp vụ.
-2. **`false` không đồng nghĩa hết kết quả**; cần `getUpdateCount()`, và `0` khác `-1`.
-3. **Số hàng SELECT, update count và OUT parameter là ba khái niệm khác nhau**; chọn đúng số liệu để trả cho nghiệp vụ.
-4. **Procedure cập nhật database không tự làm mới persistence context và không tự cam kết transaction**; phải xử lý flush, reload, exception và commit phù hợp.
+1. **`execute()` and `hasMoreResults()` report result kinds**, not direct business success/failure.
+2. **`false` does not mean out of results**; check `getUpdateCount()`, and `0` differs from `-1`.
+3. **SELECT row counts, update counts, and OUT parameters are three distinct concepts**; return the right metric for the business logic.
+4. **Procedures updating the database do not automatically refresh the persistence context or commit transactions**; handle flushing, reloading, exceptions, and commits properly.
 
-Cuối cùng, **khả năng trả nhiều result sets không hoàn toàn portable giữa các DBMS, JDBC drivers và JPA providers**. Muốn dùng trong production, cần định nghĩa rõ schema/thứ tự từng tập kết quả, chính sách row counts, OUT parameters, mapping và transaction; sau đó kiểm chứng bằng integration tests trên database thực tế. Làm đúng những điều đó sẽ giúp ứng dụng đọc đầy đủ kết quả thủ tục, tránh bỏ sót dữ liệu hoặc báo sai số dòng cập nhật.
+Finally, **returning multiple result sets is not fully portable across DBMSs, JDBC drivers, and JPA providers**. For production use, explicitly define each result set's schema/order, row-count policy, OUT parameters, mappings, and transactions; then verify with integration tests on a real database. Following these practices ensures the application reads every procedure result completely, avoiding missed data or inaccurate update counts.

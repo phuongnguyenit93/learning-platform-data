@@ -1,84 +1,84 @@
-# Tách backend, state và quyền thực thi giữa development, staging, production
+# Separating Backends, State, and Execution Permissions Across Development, Staging, and Production
 
-Một hệ thống thường có nhiều môi trường như development, staging và production. Mỗi môi trường có dữ liệu, mức độ quan trọng, người dùng và quyền vận hành khác nhau. Nếu các môi trường dùng chung state hoặc cùng một danh tính triển khai có quyền rộng, một thao tác nhầm workspace hoặc một pipeline sai cấu hình có thể thay đổi nhầm hạ tầng production.
+A system typically has multiple environments such as development, staging, and production. Each environment has different data, criticality, users, and operational permissions. If environments share a state or use a single deployment identity with broad permissions, selecting the wrong workspace or misconfiguring a pipeline can accidentally modify production infrastructure.
 
-Terraform cho phép tách môi trường bằng root module, backend, state, workspace, biến đầu vào và provider credentials. Tuy nhiên, các cơ chế này không tạo ra mức cô lập giống nhau. Trong module **DEVOPS_INFRASTRUCTURE_MANAGEMENT_INFRASTRUCTURE_AS_CODE_TERRAFORM**, người học cần biết cách đặt ranh giới state, cấp quyền theo môi trường và tổ chức quy trình promotion để cùng một phiên bản cấu hình có thể đi qua development, staging rồi production một cách có kiểm soát.
+Terraform allows separating environments using root modules, backends, states, workspaces, input variables, and provider credentials. However, these mechanisms do not provide the same level of isolation. In the **DEVOPS_INFRASTRUCTURE_MANAGEMENT_INFRASTRUCTURE_AS_CODE_TERRAFORM** module, learners need to know how to establish state boundaries, grant permissions per environment, and organize a promotion process so the same configuration version can move through development, staging, and then production in a controlled manner.
 
-## Mục tiêu
+## Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Giải thích vì sao development, staging và production cần state độc lập.
-- Thiết kế backend và state key riêng cho từng môi trường.
-- Phân biệt Terraform CLI workspaces với các workspace trong HCP Terraform.
-- Tách backend credentials khỏi provider credentials.
-- Cấp cloud identity và quyền thực thi tối thiểu theo môi trường.
-- Tổ chức pipeline promotion, review plan và phê duyệt production.
-- Di chuyển state hiện có sang backend riêng một cách an toàn.
-- Nhận diện các lỗi thường gặp khi chọn nhầm môi trường hoặc dùng chung quyền truy cập.
+- Explain why development, staging, and production need independent states.
+- Design separate backends and state keys for each environment.
+- Distinguish Terraform CLI workspaces from workspaces in HCP Terraform.
+- Separate backend credentials from provider credentials.
+- Grant least-privilege cloud identities and execution permissions per environment.
+- Organize a promotion pipeline, plan review, and production approval.
+- Safely migrate existing state to a separate backend.
+- Identify common errors when selecting the wrong environment or sharing access permissions.
 
-## 1. Vì sao cần tách môi trường?
+## 1. Why Separate Environments?
 
-Development thường phục vụ thử nghiệm và thay đổi nhanh. Staging mô phỏng cấu hình production để kiểm tra tích hợp và quy trình phát hành. Production phục vụ người dùng thật, chứa dữ liệu quan trọng và yêu cầu kiểm soát thay đổi chặt chẽ.
+Development usually serves experimentation and rapid iteration. Staging mirrors production configuration to verify integration and release procedures. Production serves real users, holds critical data, and requires strict change controls.
 
-Ba môi trường có thể dùng cùng một module Terraform, nhưng không nên mặc định dùng chung state hoặc cùng quyền triển khai.
+The three environments can use the same Terraform module, but should not by default share state or the same deployment permissions.
 
-| Khía cạnh | Development | Staging | Production |
+| Aspect | Development | Staging | Production |
 | --- | --- | --- | --- |
-| Mục tiêu | Phát triển, thử nghiệm | Kiểm thử trước phát hành | Phục vụ người dùng thật |
-| Dữ liệu | Dữ liệu giả hoặc đã khử định danh | Bộ dữ liệu kiểm thử gần thực tế | Dữ liệu vận hành được bảo vệ |
-| Thay đổi | Thường xuyên, linh hoạt | Theo đợt kiểm thử/phát hành | Có review và phê duyệt |
-| Quyền triển khai | Nhóm phát triển | Nhóm phát hành/QA và CI | CI/CD được kiểm soát, người có thẩm quyền phê duyệt |
-| Hậu quả khi thao tác sai | Có thể tái tạo | Ảnh hưởng kiểm thử và lịch phát hành | Gián đoạn dịch vụ, mất dữ liệu hoặc vi phạm chính sách |
+| Goal | Development, experimentation | Pre-release testing | Serving real users |
+| Data | Synthetic or anonymized data | Production-like test dataset | Protected operational data |
+| Changes | Frequent, flexible | Per test/release batch | Reviewed and approved |
+| Deployment permissions | Development team | Release/QA team and CI | Controlled CI/CD, authorized approvers |
+| Consequence of mistakes | Can be recreated | Affects testing and release schedule | Service outage, data loss, or policy violation |
 
-Tách môi trường giúp giảm phạm vi ảnh hưởng khi có lỗi, ngăn credential development truy cập production và cho phép review kế hoạch thay đổi theo mức độ rủi ro.
+Separating environments reduces blast radius when errors occur, prevents development credentials from accessing production, and enables reviewing change plans according to risk level.
 
-## 2. Phân biệt cấu hình, backend, state và quyền thực thi
+## 2. Distinguishing Configuration, Backend, State, and Execution Permissions
 
-Để cô lập môi trường, cần hiểu bốn lớp khác nhau:
+To isolate environments, understand four distinct layers:
 
-- **Cấu hình Terraform:** HCL, module, biến và output mô tả hạ tầng mong muốn.
-- **Backend:** nơi lưu state và cơ chế phối hợp truy cập state.
-- **State:** dữ liệu Terraform dùng để liên kết resource address với tài nguyên thực tế của một môi trường.
-- **Quyền thực thi:** danh tính và quyền mà Terraform dùng để đọc/tạo/sửa/xóa tài nguyên ở cloud hoặc nền tảng đích.
+- **Terraform configuration:** HCL, modules, variables, and outputs describing desired infrastructure.
+- **Backend:** where state is stored and the mechanism coordinating state access.
+- **State:** data Terraform uses to link resource addresses to real resources in an environment.
+- **Execution permissions:** the identity and permissions Terraform uses to read/create/modify/delete resources on the cloud or target platform.
 
-Backend credentials và provider credentials có mục đích riêng. Backend được truy cập trong giai đoạn khởi tạo để đọc/ghi state; provider được dùng để gọi API quản lý resource. Một pipeline có thể có quyền đọc state nhưng không có quyền sửa cloud, hoặc có quyền triển khai development nhưng không được đọc state production.
+Backend credentials and provider credentials serve distinct purposes. The backend is accessed during initialization to read/write state; providers are used to call APIs that manage resources. A pipeline may have permission to read state without permission to modify cloud resources, or have permission to deploy development without being allowed to read production state.
 
 ```mermaid
 flowchart TD
-    A[Git commit / Terraform configuration] --> B[Pipeline development]
-    A --> C[Pipeline staging]
-    A --> D[Pipeline production]
-    B --> E[Backend + state dev]
-    C --> F[Backend + state staging]
-    D --> G[Backend + state production]
+    A[Git commit / Terraform configuration] --> B[Development pipeline]
+    A --> C[Staging pipeline]
+    A --> D[Production pipeline]
+    B --> E[Backend + dev state]
+    C --> F[Backend + staging state]
+    D --> G[Backend + production state]
     B --> H[Cloud role dev]
     C --> I[Cloud role staging]
     D --> J[Cloud role production]
 ```
 
-Mỗi pipeline dùng cùng phiên bản source đã được chọn nhưng kết nối tới backend, state và cloud identity phù hợp với môi trường đích.
+Each pipeline uses the same selected source version while connecting to the backend, state, and cloud identity appropriate for the target environment.
 
-## 3. Nguyên tắc thiết kế ranh giới môi trường
+## 3. Principles for Designing Environment Boundaries
 
-Một thiết kế có kiểm soát nên áp dụng các nguyên tắc sau:
+A controlled design should apply the following principles:
 
-1. Mỗi môi trường có state riêng và không ghi chung một state file.
-2. Backend key/path hoặc workspace state location được xác định rõ theo môi trường.
-3. Quyền đọc/ghi backend được giới hạn theo nhóm hoặc pipeline cần dùng.
-4. Provider dùng cloud identity riêng cho development, staging và production.
-5. Production có tài khoản, subscription hoặc project riêng khi nền tảng và mô hình tổ chức cho phép.
-6. Pipeline xác định môi trường từ cấu hình được kiểm soát, không dựa vào một chuỗi nhập tùy ý.
-7. Plan được tạo và review riêng cho từng môi trường.
-8. Saved plan chỉ được apply vào đúng môi trường và state đã dùng để tạo plan đó.
-9. State, plan và credentials được bảo vệ như dữ liệu nhạy cảm.
-10. Mọi thao tác apply production cần có audit trail và cơ chế phê duyệt phù hợp.
+1. Each environment has its own state and does not write to a shared state file.
+2. Backend keys/paths or workspace state locations are clearly defined per environment.
+3. Backend read/write permissions are restricted to the teams or pipelines that need them.
+4. Providers use separate cloud identities for development, staging, and production.
+5. Production has a separate account, subscription, or project when the platform and organizational model allow.
+6. Pipelines determine the environment from controlled configuration, not from an arbitrary user-supplied string.
+7. Plans are generated and reviewed separately for each environment.
+8. Saved plans are applied only to the exact environment and state used to generate them.
+9. State, plans, and credentials are protected as sensitive data.
+10. Every production apply operation has an audit trail and an appropriate approval mechanism.
 
-Tên workspace hoặc biến `environment = "prod"` tự nó không phải ranh giới bảo mật. Ranh giới bảo mật phải được thực thi bằng quyền backend, cloud IAM, account separation và chính sách CI/CD.
+A workspace name or an `environment = "prod"` variable is not by itself a security boundary. Security boundaries must be enforced through backend permissions, cloud IAM, account separation, and CI/CD policies.
 
-## 4. Chiến lược tổ chức root module
+## 4. Root Module Organization Strategies
 
-Có nhiều cách tổ chức mã nguồn. Một cách dễ kiểm soát là dùng các root module riêng theo môi trường và tái sử dụng child module chung:
+There are multiple ways to organize source code. A manageable approach is using separate root modules per environment while reusing shared child modules:
 
 ```text
 terraform/
@@ -103,9 +103,9 @@ terraform/
         └── terraform.tfvars
 ```
 
-Mỗi thư mục môi trường là một root module độc lập. Các root module có thể gọi cùng child module bằng local path hoặc module source đã ghim phiên bản.
+Each environment directory is an independent root module. Root modules can invoke the same child modules via local paths or pinned module sources.
 
-Ví dụ trong `environments/development/main.tf`:
+Example in `environments/development/main.tf`:
 
 ```hcl
 module "application" {
@@ -117,31 +117,31 @@ module "application" {
 }
 ```
 
-Staging và production gọi cùng module nhưng truyền giá trị khác nhau. Thay đổi module dùng chung cần được review vì có thể ảnh hưởng cả ba môi trường.
+Staging and production invoke the same module while passing different values. Changes to shared modules require review because they can affect all three environments.
 
-Ưu điểm của root module riêng:
+Advantages of separate root modules:
 
-- Backend config và state location rõ ràng.
-- Có thể cấp quyền đọc/ghi backend theo thư mục hoặc pipeline.
-- Dễ gắn biến và cloud identity riêng cho từng môi trường.
-- Production có thể có quy trình review và lịch triển khai khác.
-- Tránh phụ thuộc vào việc người vận hành nhớ chọn đúng CLI workspace.
+- Clear backend configuration and state location.
+- Backend read/write permissions can be granted per directory or pipeline.
+- Easy to attach separate variables and cloud identities per environment.
+- Production can have a different review process and deployment schedule.
+- Avoids relying on operators remembering to select the right CLI workspace.
 
-Đổi lại, cần giữ các root module đồng bộ về module version, provider constraints và cấu trúc biến. Có thể giảm lặp bằng child module và template/repository convention, nhưng mỗi root module vẫn phải có state riêng.
+In return, root modules must be kept aligned on module versions, provider constraints, and variable structures. Duplication can be reduced with child modules and template/repository conventions, while each root module still retains its own state.
 
-## 5. Tách backend và state key
+## 5. Separating Backends and State Keys
 
-Remote backend thường dùng một state object/key cho mỗi môi trường. Ví dụ S3 backend có thể dùng cùng bucket nhưng các key riêng:
+Remote backends typically use one state object/key per environment. For example, an S3 backend can use the same bucket with separate keys:
 
-| Môi trường | State key minh họa |
+| Environment | Illustrative state key |
 | --- | --- |
 | Development | `terraform/development/terraform.tfstate` |
 | Staging | `terraform/staging/terraform.tfstate` |
 | Production | `terraform/production/terraform.tfstate` |
 
-Với root module riêng, backend block có thể khai báo backend nhưng để thông số môi trường trong file cấu hình backend được truyền lúc init.
+With separate root modules, the backend block can declare the backend type while placing environment-specific settings in a backend configuration file passed during init.
 
-Trong `backend.tf`:
+In `backend.tf`:
 
 ```hcl
 terraform {
@@ -149,7 +149,7 @@ terraform {
 }
 ```
 
-Trong `backend.hcl` của development:
+In development's `backend.hcl`:
 
 ```hcl
 bucket       = "company-terraform-state"
@@ -159,26 +159,26 @@ encrypt      = true
 use_lockfile = true
 ```
 
-Khởi tạo trong đúng thư mục root module:
+Initialize in the right root module directory:
 
 ```bash
 cd environments/development
 terraform init -backend-config=backend.hcl
 ```
 
-Staging và production dùng backend config riêng, trong đó `key` phải khác. Backend config file không phải nơi lưu access key hoặc secret. Hãy dùng role, profile hoặc danh tính workload do môi trường chạy cấp.
+Staging and production use separate backend configs with distinct `key` values. A backend config file is not a place to store access keys or secrets. Use roles, profiles, or workload identities provided by the runtime environment.
 
-### Cùng bucket hay tách bucket/account?
+### Same bucket or separate bucket/account?
 
-Các key khác nhau trong một bucket có thể tạo state độc lập, nhưng vẫn chia sẻ một số ranh giới quản trị như bucket policy, encryption key và quyền quản lý bucket. Với production quan trọng, có thể dùng bucket hoặc tài khoản lưu state riêng để giảm phạm vi ảnh hưởng và giới hạn quyền truy cập mạnh hơn.
+Different keys in a single bucket create independent states, yet still share certain administrative boundaries such as bucket policies, encryption keys, and bucket management permissions. For critical production environments, a separate bucket or state storage account can reduce blast radius and enforce stricter access limits.
 
-Nếu dùng chung bucket, policy cần giới hạn object path và lock file theo môi trường. Không cấp quyền wildcard cho toàn bộ prefix production cho runner development.
+If sharing a bucket, policies must restrict object paths and lock files by environment. Never grant wildcard permissions over the entire production prefix to a development runner.
 
-## 6. Backend credentials khác provider credentials
+## 6. Backend Credentials Differ from Provider Credentials
 
-Terraform khởi tạo backend trước khi thực hiện các thao tác provider. Vì vậy, quyền truy cập backend không tự động kế thừa từ provider block.
+Terraform initializes the backend before executing provider operations. Consequently, backend access permissions are not automatically inherited from the provider block.
 
-Ví dụ provider AWS dùng role triển khai theo môi trường:
+Example AWS provider using a per-environment deployment role:
 
 ```hcl
 variable "aws_region" {
@@ -198,33 +198,33 @@ provider "aws" {
 }
 ```
 
-Development có thể nhận role `TerraformDevelopmentRole`, staging nhận `TerraformStagingRole`, production nhận `TerraformProductionRole`. Provider config và biến đầu vào được cấp bởi pipeline môi trường tương ứng.
+Development can receive `TerraformDevelopmentRole`, staging receives `TerraformStagingRole`, and production receives `TerraformProductionRole`. The provider config and input variables are supplied by each environment's pipeline.
 
-Backend S3 trong ví dụ trước cần danh tính có quyền truy cập bucket và object state. Provider AWS cần danh tính có quyền quản lý tài nguyên đích. Hai quyền này có thể thuộc hai account khác nhau và phải được cấp độc lập.
+The S3 backend in the earlier example requires an identity with permission to access the bucket and state object. The AWS provider requires an identity with permission to manage target resources. These two permissions may belong to different accounts and must be granted independently.
 
-Không nhúng credentials vào HCL, `backend.hcl`, `terraform.tfvars` hoặc Git. Ưu tiên OIDC/workload identity, role assumption và short-lived credentials. Nếu phải dùng token tĩnh, lưu trong secret manager và giới hạn phạm vi.
+Do not embed credentials in HCL, `backend.hcl`, `terraform.tfvars`, or Git. Prefer OIDC/workload identity, role assumption, and short-lived credentials. If static tokens must be used, store them in a secret manager and limit their scope.
 
-## 7. Cấp quyền thực thi riêng theo môi trường
+## 7. Granting Separate Execution Permissions per Environment
 
-Mỗi môi trường nên có role/service principal riêng với quyền tối thiểu cần thiết.
+Each environment should have its own role/service principal with least-privilege permissions.
 
-| Quyền | Development | Staging | Production |
+| Permission | Development | Staging | Production |
 | --- | --- | --- | --- |
-| Đọc state | Nhóm phát triển và CI dev | CI staging, nhóm phát hành được phép | CI production và người được ủy quyền |
-| Ghi state | CI dev và operator được phép | CI staging sau review | CI production sau approval |
-| Tạo/sửa tài nguyên | Trong phạm vi dev account/project | Trong phạm vi staging | Role riêng, policy chặt và audit |
-| Xóa tài nguyên | Theo chính sách lab/dev | Có review | Hạn chế và có phê duyệt rõ ràng |
-| Truy cập secret | Secret dev | Secret staging | Secret production, phạm vi tối thiểu |
+| Read state | Development team and dev CI | Staging CI, authorized release team | Production CI and authorized personnel |
+| Write state | Dev CI and authorized operators | Staging CI after review | Production CI after approval |
+| Create/modify resources | Within dev account/project scope | Within staging scope | Dedicated role, strict policies, and audit |
+| Delete resources | Per lab/dev policy | Subject to review | Restricted and explicitly approved |
+| Access secrets | Dev secrets | Staging secrets | Production secrets, minimal scope |
 
-Quyền đọc state cũng cần được bảo vệ vì state có thể chứa password, endpoint nội bộ, ID, thông tin cấu hình và các giá trị nhạy cảm. Không chỉ giới hạn quyền ghi.
+State read permissions must also be protected because state can contain passwords, internal endpoints, IDs, configuration details, and sensitive values. Do not restrict only write permissions.
 
-Với cloud account separation, runner development không nên có quyền assume role production. Production role chỉ tin cậy pipeline identity cụ thể và có thể yêu cầu approval, protected branch hoặc environment protection từ CI/CD.
+With cloud account separation, a development runner should not be allowed to assume the production role. The production role should trust only the specific pipeline identity and can require approvals, protected branches, or environment protection from CI/CD.
 
-## 8. Biến đầu vào và provider theo môi trường
+## 8. Input Variables and Providers per Environment
 
-Mỗi root module có thể dùng biến đầu vào khác nhau:
+Each root module can use different input variables:
 
-`terraform.tfvars` của development:
+Development `terraform.tfvars`:
 
 ```hcl
 aws_region           = "ap-southeast-1"
@@ -233,7 +233,7 @@ instance_type        = "t3.small"
 subnet_id            = "subnet-dev-example"
 ```
 
-`terraform.tfvars` của production:
+Production `terraform.tfvars`:
 
 ```hcl
 aws_region           = "ap-southeast-1"
@@ -242,24 +242,24 @@ instance_type        = "m7i.large"
 subnet_id            = "subnet-prod-example"
 ```
 
-Các ID và ARN trên chỉ minh họa định dạng. Không đặt password, token hoặc private key trong tfvars được commit. Với dữ liệu nhạy cảm, dùng cơ chế secret injection và đánh dấu variable `sensitive = true` khi phù hợp; vẫn phải bảo vệ state và plan vì sensitive không mã hóa dữ liệu.
+The IDs and ARNs above only illustrate formatting. Do not place passwords, tokens, or private keys in committed tfvars. For sensitive data, use secret injection mechanisms and mark variables `sensitive = true` where appropriate; still protect state and plans because `sensitive` does not encrypt data.
 
-Provider configuration nên được đặt ở root module. Child module khai báo `required_providers` và nhận provider configuration từ caller khi cần. Điều này giúp root module kiểm soát account, region và role cho từng môi trường.
+Provider configurations should be placed in the root module. Child modules declare `required_providers` and receive provider configurations from the caller when needed. This lets the root module control the account, region, and role for each environment.
 
-## 9. Phân biệt CLI workspaces với HCP Terraform workspaces
+## 9. Distinguishing CLI Workspaces from HCP Terraform Workspaces
 
-Từ “workspace” được dùng cho hai khái niệm khác nhau:
+The word "workspace" is used for two different concepts:
 
-- **Terraform CLI workspace:** nhiều state riêng cho cùng một cấu hình và cùng backend configuration của một working directory.
-- **HCP Terraform workspace:** một đơn vị quản lý riêng trong HCP Terraform/Terraform Enterprise, có state, variables, runs, permissions và các thiết lập workspace tương ứng.
+- **Terraform CLI workspace:** multiple separate states for the same configuration and same backend configuration within one working directory.
+- **HCP Terraform workspace:** a dedicated management unit in HCP Terraform/Terraform Enterprise with its own state, variables, runs, permissions, and workspace settings.
 
-Không nên đánh đồng hai khái niệm này. HCP Terraform workspace có thể là ranh giới quản trị mạnh hơn nhờ quyền, variable sets và run controls của dịch vụ. CLI workspace chủ yếu giúp tách state logic cho cùng một cấu hình.
+Do not equate these two concepts. An HCP Terraform workspace can act as a stronger governance boundary thanks to the service's permissions, variable sets, and run controls. CLI workspaces mainly separate logical states for a single configuration.
 
-## 10. Khi nào dùng Terraform CLI workspaces?
+## 10. When to Use Terraform CLI Workspaces?
 
-CLI workspace hữu ích khi nhiều instance của cùng cấu hình cần state riêng nhưng dùng cùng backend configuration và mô hình quyền thực thi tương tự.
+CLI workspaces are useful when multiple instances of the same configuration need separate states while sharing the same backend configuration and a similar execution permission model.
 
-Các lệnh cơ bản:
+Basic commands:
 
 ```bash
 terraform workspace list
@@ -268,7 +268,7 @@ terraform workspace new development
 terraform workspace select development
 ```
 
-Có thể dùng tên workspace để chọn một số giá trị cấu hình:
+The workspace name can be used to choose certain configuration values:
 
 ```hcl
 locals {
@@ -276,21 +276,21 @@ locals {
 }
 ```
 
-Backend hỗ trợ workspace sẽ lưu state của từng workspace ở vị trí riêng theo quy ước backend. Với S3 backend, workspace không mặc định thường được đặt dưới `workspace_key_prefix` cùng tên workspace và key đã cấu hình.
+A backend supporting workspaces stores each workspace's state in a separate location per backend convention. With the S3 backend, non-default workspaces are normally placed under `workspace_key_prefix` together with the workspace name and configured key.
 
-CLI workspace có các giới hạn quan trọng:
+CLI workspaces have important limitations:
 
-- Các workspace dùng chung backend configuration.
-- Người có quyền truy cập backend có thể có khả năng truy cập nhiều workspace state.
-- Workspace không tự cấp cloud role hoặc giới hạn quyền provider.
-- Một người có thể chọn nhầm workspace nếu pipeline không kiểm tra context.
-- Workspace không phải security boundary độc lập.
+- Workspaces share a backend configuration.
+- Anyone with backend access may be able to access multiple workspace states.
+- Workspaces do not automatically grant cloud roles or restrict provider permissions.
+- Someone can select the wrong workspace if the pipeline does not verify context.
+- Workspaces are not an independent security boundary.
 
-Vì vậy, không nên chỉ tạo các CLI workspace tên `development`, `staging`, `production` rồi xem đó là đủ để cô lập production. Nếu môi trường cần backend, account, credentials hoặc quyền khác nhau, dùng root module/backend/pipeline riêng hoặc mô hình HCP Terraform workspace với quyền tách biệt.
+Therefore, do not merely create CLI workspaces named `development`, `staging`, and `production` and treat that as sufficient to isolate production. If environments require different backends, accounts, credentials, or permissions, use separate root modules/backends/pipelines or an HCP Terraform workspace model with separated permissions.
 
-## 11. Dùng HCP Terraform workspace cho môi trường riêng
+## 11. Using HCP Terraform Workspaces for Separate Environments
 
-Với HCP Terraform, có thể tạo workspace riêng cho từng môi trường, ví dụ:
+With HCP Terraform, you can create a separate workspace for each environment, for example:
 
 ```text
 application-development
@@ -298,150 +298,150 @@ application-staging
 application-production
 ```
 
-Mỗi workspace có thể có:
+Each workspace can have:
 
-- State riêng và lịch sử state riêng.
-- Variables và variable sets riêng.
-- VCS connection hoặc execution mode theo chính sách.
-- Quyền truy cập theo team/project.
-- Run triggers, queue và policy checks.
-- Approval hoặc quy trình áp dụng riêng tùy cấu hình tổ chức.
+- Its own state and state history.
+- Its own variables and variable sets.
+- VCS connection or execution mode per policy.
+- Team/project-based access permissions.
+- Run triggers, queues, and policy checks.
+- Separate approvals or apply workflows depending on organization configuration.
 
-Các workspace có thể dùng cùng repository hoặc cùng module source nhưng chạy với biến và credentials khác nhau. Cần cấu hình quyền và workspace variables cẩn thận; chỉ đặt tên workspace khác nhau chưa đủ nếu team hoặc token có quyền rộng trên toàn organization.
+Workspaces can use the same repository or same module source while running with different variables and credentials. Configure permissions and workspace variables carefully; simply naming workspaces differently is insufficient if teams or tokens hold broad organization-wide permissions.
 
-## 12. Promotion từ development sang staging và production
+## 12. Promotion from Development to Staging and Production
 
-Promotion nên đưa cùng một phiên bản source qua các môi trường, trong khi mỗi môi trường có state, biến và cloud identity riêng.
+Promotion should advance the same source version across environments while each environment keeps its own state, variables, and cloud identity.
 
-Một luồng triển khai minh họa:
+An illustrative deployment flow:
 
 ```mermaid
 flowchart TD
-    A[Commit đã review] --> B[Plan development]
+    A[Reviewed commit] --> B[Plan development]
     B --> C[Apply development]
-    C --> D[Test và xác nhận]
+    C --> D[Test and verify]
     D --> E[Plan staging]
-    E --> F[Review và apply staging]
+    E --> F[Review and apply staging]
     F --> G[Integration/acceptance tests]
     G --> H[Plan production]
-    H --> I[Approval production]
+    H --> I[Production approval]
     I --> J[Apply production]
-    J --> K[Health checks và audit]
+    J --> K[Health checks and audit]
 ```
 
-Các nguyên tắc:
+Principles:
 
-1. Dùng commit hoặc artifact source đã xác định rõ để triển khai qua các môi trường.
-2. Tạo plan riêng trong từng môi trường vì state, variables và provider credentials khác nhau.
-3. Review plan staging trước khi promotion sang production.
-4. Production plan cần được review riêng; không tái sử dụng saved plan development hoặc staging.
-5. Apply đúng saved plan production đã được phê duyệt, trong đúng root module, backend và workspace.
-6. Sau apply, chạy health check và kiểm tra drift/observability theo quy trình.
+1. Use a clearly identified commit or source artifact to deploy across environments.
+2. Generate a separate plan in each environment since states, variables, and provider credentials differ.
+3. Review the staging plan before promoting to production.
+4. The production plan must be reviewed separately; do not reuse a saved plan from development or staging.
+5. Apply the exact approved production saved plan in the right root module, backend, and workspace.
+6. After apply, run health checks and drift/observability checks per procedure.
 
-Không sao chép state development sang staging hoặc production để “promote” hạ tầng. State đại diện cho resource instance của một môi trường cụ thể. Cũng không dùng saved plan được tạo ở development để apply production vì plan gắn với state, cấu hình và đầu vào của môi trường tạo ra nó.
+Never copy development state to staging or production to "promote" infrastructure. State represents resource instances of one specific environment. Likewise, never use a saved plan generated in development to apply production because a plan is tied to the state, configuration, and inputs of the environment that created it.
 
-## 13. Pipeline phải xác minh môi trường trước khi chạy
+## 13. Pipelines Must Verify the Environment Before Running
 
-Pipeline nên xác định môi trường bằng cấu hình đã được kiểm soát và xác minh các giá trị quan trọng trước `terraform init`, `plan` và `apply`.
+Pipelines should determine the environment from controlled configuration and verify critical values before `terraform init`, `plan`, and `apply`.
 
-Một checklist trước plan:
+A pre-plan checklist:
 
-- Root module directory đúng môi trường.
-- Backend config và state key đúng môi trường.
-- Workspace đúng nếu dùng workspace.
-- Cloud account/subscription/project đúng.
-- Provider role/service principal đúng.
-- Variable file và secret scope đúng.
-- Commit/module version đúng phiên bản đã được review.
-- Locking/concurrency được bật và không có run khác đang ghi cùng state.
+- Root module directory matches the environment.
+- Backend config and state key match the environment.
+- Workspace is correct if workspaces are used.
+- Cloud account/subscription/project is correct.
+- Provider role/service principal is correct.
+- Variable file and secret scope are correct.
+- Commit/module version matches the reviewed revision.
+- Locking/concurrency is enabled and no other run is writing to the same state.
 
-Một bước xác minh bổ sung có thể gọi API identity của cloud hoặc dùng data source identity để kiểm tra account ID. Nếu account ID không khớp allowlist của môi trường, pipeline cần dừng trước apply.
+An additional verification step can call the cloud identity API or use an identity data source to check the account ID. If the account ID does not match the environment's allowlist, the pipeline must halt before apply.
 
-Không dựa vào tên thư mục hoặc biến `environment` đơn lẻ để chứng minh đang ở production. Hãy đối chiếu backend state location và danh tính cloud thực tế.
+Do not rely on a directory name or `environment` variable alone to prove you are in production. Cross-check the backend state location and actual cloud identity.
 
-## 14. State locking và concurrency theo môi trường
+## 14. State Locking and Concurrency per Environment
 
-Mỗi state riêng có phạm vi lock riêng. Điều này cho phép development và staging triển khai song song nếu chúng không chia sẻ state, nhưng hai job cùng ghi state production vẫn phải được tuần tự hóa.
+Each separate state has its own lock scope. This allows development and staging to deploy in parallel if they do not share state, while two jobs writing to production state must still be serialized.
 
-Thực hành phù hợp:
+Recommended practices:
 
-- Bật locking theo khả năng backend.
-- Tạo concurrency group trong CI/CD theo môi trường và state key.
-- Không cho hai apply production chạy đồng thời.
-- Có thời gian chờ hợp lý với `-lock-timeout`.
-- Không dùng `-lock=false` để né lock contention.
-- Chỉ force-unlock khi đã xác minh tiến trình giữ khóa không còn hoạt động.
-- Lưu audit log cho các lần apply và thay đổi state.
+- Enable locking per backend capabilities.
+- Create CI/CD concurrency groups per environment and state key.
+- Prevent two production applies from running concurrently.
+- Set a reasonable wait with `-lock-timeout`.
+- Do not use `-lock=false` to bypass lock contention.
+- Only force-unlock after verifying the lock-holding process is no longer active.
+- Store audit logs for applies and state changes.
 
-Tách state không có nghĩa mọi thao tác đều có thể chạy song song: các môi trường vẫn có thể dùng chung API quota, account-level resource hoặc dependency bên ngoài. Cần tính đến giới hạn của nền tảng và các tài nguyên dùng chung.
+Separating state does not mean every operation can run in parallel: environments may still share API quotas, account-level resources, or external dependencies. Account for platform limits and shared resources.
 
-## 15. Chia sẻ thông tin giữa các môi trường
+## 15. Sharing Information Across Environments
 
-Đôi khi staging cần biết endpoint của một dịch vụ dùng chung hoặc production cần đọc thông tin của một nền tảng trung tâm. Không nên chia sẻ state toàn bộ chỉ để lấy một giá trị.
+Occasionally staging needs the endpoint of a shared service or production needs information from a central platform. Avoid sharing an entire state just to fetch one value.
 
-Một số lựa chọn:
+Options include:
 
-- Dùng output đã công bố qua service catalog hoặc hệ thống cấu hình được quản lý.
-- Truyền giá trị qua pipeline artifact có quyền truy cập giới hạn.
-- Dùng data source truy vấn API/service discovery khi phù hợp.
-- Nếu dùng `terraform_remote_state`, chỉ cấp quyền backend tối thiểu cần thiết và hiểu rằng quyền đọc state có thể cho phép truy cập nhiều dữ liệu hơn output được tiêu thụ.
+- Using outputs published through a service catalog or managed configuration system.
+- Passing values via a pipeline artifact with restricted access.
+- Using a data source to query an API/service discovery where appropriate.
+- If using `terraform_remote_state`, grant only the minimal backend permissions needed and recognize that state read access may expose more data than the consumed output.
 
-Tránh dependency vòng giữa state của các môi trường. Nếu development cần output từ production và production lại phụ thuộc state development, thiết kế promotion sẽ khó dự đoán và phục hồi. Tách nền tảng dùng chung thành state riêng có vòng đời rõ ràng nếu thực sự cần.
+Avoid circular dependencies between environment states. If development needs outputs from production and production depends on development state, promotion designs become unpredictable and hard to recover. Split shared platform components into a dedicated state with a clear lifecycle if truly necessary.
 
-## 16. Di chuyển từ state dùng chung sang state riêng
+## 16. Migrating from Shared State to Separate States
 
-Nếu hệ thống hiện tại đang dùng chung state hoặc backend key cho nhiều môi trường, cần lập kế hoạch tách trước khi sửa cấu hình.
+If a system currently shares a state or backend key across multiple environments, plan the split before editing configurations.
 
-Quy trình tổng quát:
+General procedure:
 
-1. Dừng các pipeline và operator có thể ghi state liên quan.
-2. Xác định resource nào thuộc development, staging và production.
-3. Kiểm tra state hiện tại, backup và xác nhận mapping resource address/ID.
-4. Tạo backend/key riêng cho từng môi trường và cấu hình quyền truy cập.
-5. Quyết định state nào sẽ tiếp tục quản lý resource hiện tại; không chia một state thành nhiều state bằng cách copy file một cách mù quáng.
-6. Dùng quy trình import hoặc state move có kiểm soát để gán resource vào đúng state đích.
-7. Chạy plan riêng cho từng môi trường và kiểm tra mọi create/destroy/replacement.
-8. Review và apply theo thứ tự đã thống nhất.
-9. Xác nhận state cũ không còn được pipeline sử dụng và quyền truy cập cũ được thu hồi.
+1. Pause pipelines and operators that could write to the affected state.
+2. Identify which resources belong to development, staging, and production.
+3. Inspect the current state, back it up, and confirm resource address/ID mappings.
+4. Create separate backends/keys for each environment and configure access permissions.
+5. Decide which state will continue managing existing resources; do not split one state into multiple states by blindly copying state files.
+6. Use controlled import or state move procedures to assign resources into the right target states.
+7. Run separate plans for each environment and inspect every create/destroy/replacement.
+8. Review and apply in the agreed order.
+9. Confirm the old state is no longer used by pipelines and revoke old access permissions.
 
-Khi chỉ đổi backend nhưng vẫn giữ nguyên một state logic trong cùng root module, `terraform init -migrate-state` có thể chuyển state sang backend mới. `terraform init -reconfigure` dùng khi muốn khởi tạo lại backend configuration mà không di chuyển state. Hai tùy chọn có mục đích khác nhau; phải backup và đọc thông báo Terraform trước khi xác nhận migration.
+When only changing backends while preserving one logical state in the same root module, `terraform init -migrate-state` can move the state to the new backend. `terraform init -reconfigure` is used when reinitializing backend configuration without migrating state. These two flags have different purposes; always back up and read Terraform's prompt before confirming migration.
 
-Nếu cần tách một state thành nhiều state theo môi trường, `-migrate-state` không tự phân loại resource theo môi trường. Cần thiết kế mapping, import hoặc thao tác state phù hợp cho từng nhóm resource.
+If splitting one state into multiple environment states, `-migrate-state` does not automatically classify resources by environment. Design mappings, imports, or state operations appropriately for each resource group.
 
-## 17. Drift và kiểm tra định kỳ theo môi trường
+## 17. Drift and Periodic Checks per Environment
 
-Mỗi môi trường có state và lịch sử thay đổi riêng, vì vậy cần theo dõi drift riêng. Một thay đổi hợp lệ trong development có thể là sai lệch nghiêm trọng ở production.
+Each environment has its own state and change history, so drift must be tracked separately. A valid change in development can be a critical discrepancy in production.
 
-Quy trình phát hiện drift:
+Drift detection workflow:
 
-1. Chạy plan định kỳ trong đúng root module/backend/workspace.
-2. Xác định resource và thuộc tính bị thay đổi bên ngoài.
-3. Kiểm tra audit log, cloud activity log và controller.
-4. Quyết định cập nhật HCL, chấp nhận thay đổi có chủ đích hoặc khôi phục trạng thái mong muốn.
-5. Review plan trước khi apply.
+1. Run periodic plans in the right root module/backend/workspace.
+2. Identify resources and attributes modified externally.
+3. Inspect audit logs, cloud activity logs, and controllers.
+4. Decide whether to update HCL, accept an intentional change, or restore desired state.
+5. Review the plan before applying.
 
-Không dùng một state chung để kiểm tra drift cho nhiều môi trường. Cũng không áp dụng tự động mọi plan có drift production nếu chưa có chính sách xử lý và phê duyệt phù hợp.
+Never use a single shared state to check drift across multiple environments. Also never auto-apply plans with production drift without appropriate handling policies and approvals.
 
-## 18. Lỗi thường gặp và cách xử lý
+## 18. Common Errors and Troubleshooting
 
-| Biểu hiện | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Resolution |
 | --- | --- | --- |
-| Development plan hiển thị resource production | Chọn nhầm backend key, workspace hoặc root module | Dừng trước apply; xác minh state location và cloud identity. |
-| Hai môi trường ghi đè state nhau | Dùng chung backend key hoặc state path | Tách state key và kiểm tra backend configuration. |
-| Runner dev có thể thay đổi production | Dùng chung role hoặc trust policy quá rộng | Tách cloud role/account và giới hạn assume role. |
-| Workspace đúng tên nhưng sai account | CLI workspace không tự đổi provider credentials | Xác minh cloud identity qua API/data source và policy. |
-| `terraform init` kết nối sai state | Backend config hoặc working directory sai | Kiểm tra root module và backend config trước init. |
-| Saved plan bị từ chối khi apply | State/configuration đã thay đổi hoặc plan thuộc môi trường khác | Tạo plan mới trong đúng môi trường và review lại. |
-| Production thay đổi không có approval | Pipeline thiếu protected environment hoặc approval gate | Bổ sung kiểm soát CI/CD và audit. |
-| Không thể đọc remote state | Backend role thiếu quyền hoặc key sai | Kiểm tra quyền đọc object, lock metadata và state key. |
-| Tách state bằng cách copy file gây trùng resource | Cùng một resource xuất hiện trong nhiều state | Xác định owner duy nhất, dùng import/state migration có kế hoạch. |
-| Nghĩ sensitive variable đã được mã hóa | `sensitive` chỉ che một số đầu ra CLI | Bảo vệ state, plan và secret store độc lập. |
+| Development plan shows production resources | Wrong backend key, workspace, or root module selected | Stop before apply; verify state location and cloud identity. |
+| Two environments overwrite each other's state | Shared backend key or state path | Separate state keys and inspect backend configuration. |
+| Dev runner can modify production | Shared role or overly broad trust policy | Separate cloud roles/accounts and restrict role assumption. |
+| Right workspace name but wrong account | CLI workspaces do not switch provider credentials | Verify cloud identity via API/data source and policy. |
+| `terraform init` connects to the wrong state | Wrong backend config or working directory | Check root module and backend config before init. |
+| Saved plan rejected on apply | State/configuration changed or plan belongs to another environment | Generate a fresh plan in the right environment and re-review. |
+| Production changed without approval | Pipeline lacks protected environment or approval gate | Add CI/CD controls and auditing. |
+| Unable to read remote state | Backend role lacks permissions or wrong key | Check object read, lock metadata, and state key permissions. |
+| Splitting state by file copy causes duplicate resources | Same resource appears in multiple states | Assign a single owner; use planned import/state migration. |
+| Assuming sensitive variable is encrypted | `sensitive` only masks certain CLI outputs | Protect state, plans, and secret stores independently. |
 
-## 19. Bài thực hành
+## 19. Hands-On Lab
 
-Mục tiêu là thiết kế ba root module riêng cho development, staging và production. Có thể dùng `terraform_data` để thực hành mà không cần tài khoản cloud.
+The goal is to design three separate root modules for development, staging, and production. You can use `terraform_data` to practice without a cloud account.
 
-Tạo cấu trúc:
+Create the structure:
 
 ```text
 environment-lab/
@@ -460,7 +460,7 @@ environment-lab/
         └── terraform.tfvars
 ```
 
-Module dùng chung trong `modules/service/main.tf`:
+Shared module in `modules/service/main.tf`:
 
 ```hcl
 variable "environment" {
@@ -483,7 +483,7 @@ output "service_info" {
 }
 ```
 
-Trong mỗi root module, gọi cùng module với giá trị môi trường tương ứng:
+In each root module, call the same module with the matching environment values:
 
 ```hcl
 variable "environment" {
@@ -506,29 +506,29 @@ output "service_info" {
 }
 ```
 
-Thực hiện:
+Steps:
 
-1. Tạo `terraform.tfvars` riêng cho từng root module với environment và service name phù hợp.
-2. Chạy `terraform init`, `terraform validate` và `terraform plan` riêng trong từng thư mục.
-3. Apply trong từng thư mục lab, sau đó dùng `terraform state list` để xác nhận mỗi root module có state riêng.
-4. Thay đổi input development và xác nhận state staging/production không thay đổi.
-5. Mô tả cách cấu hình remote backend với key riêng cho từng môi trường.
-6. Mô tả ba provider role khác nhau và quyền backend cần có cho từng pipeline.
-7. Viết flow promotion: cùng commit source, plan riêng, test staging và approval production.
-8. Giải thích vì sao không dùng saved plan development để apply production.
-9. Dùng `terraform destroy` trong từng thư mục lab để dọn tài nguyên thử nghiệm.
+1. Create a separate `terraform.tfvars` for each root module with appropriate environment and service name.
+2. Run `terraform init`, `terraform validate`, and `terraform plan` separately in each directory.
+3. Apply in each lab directory, then use `terraform state list` to confirm each root module has its own state.
+4. Change the development input and confirm staging/production states remain unchanged.
+5. Describe how to configure a remote backend with separate keys per environment.
+6. Describe three distinct provider roles and required backend permissions for each pipeline.
+7. Write a promotion flow: same source commit, separate plans, staging tests, and production approval.
+8. Explain why a development saved plan must not be applied to production.
+9. Run `terraform destroy` in each lab directory to clean up test resources.
 
-Trong báo cáo, lập bảng backend key, state location, provider identity, người có quyền apply và approval requirement cho từng môi trường.
+In your report, tabulate backend key, state location, provider identity, authorized apply actors, and approval requirements for each environment.
 
-## Tự kiểm tra
+## Self-Check
 
-- Vì sao development, staging và production cần state độc lập?
-- Backend credentials khác provider credentials như thế nào?
-- Tên workspace có tự tạo ranh giới bảo mật không?
-- Khi nào CLI workspace phù hợp và khi nào cần root module/backend riêng?
-- HCP Terraform workspace khác CLI workspace ở những điểm nào?
-- Vì sao mỗi môi trường phải tạo plan riêng?
-- Pipeline nên xác minh account, role, backend và workspace trước apply ra sao?
-- `terraform init -migrate-state` khác `terraform init -reconfigure` như thế nào?
-- Vì sao không nên sao chép state development sang production?
-- Cần những lớp kiểm soát nào trước khi apply production?
+- Why do development, staging, and production require independent states?
+- How do backend credentials differ from provider credentials?
+- Does a workspace name create a security boundary by itself?
+- When are CLI workspaces suitable and when are separate root modules/backends needed?
+- How do HCP Terraform workspaces differ from CLI workspaces?
+- Why must each environment generate its own plan?
+- How should a pipeline verify account, role, backend, and workspace before apply?
+- How does `terraform init -migrate-state` differ from `terraform init -reconfigure`?
+- Why should development state never be copied to production?
+- Which layers of control are needed before applying to production?

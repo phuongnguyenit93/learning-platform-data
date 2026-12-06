@@ -1,359 +1,359 @@
-# Chuẩn hóa vòng đời sự cố và mẫu hồ sơ trước khi mở rộng tự động hóa
+# Standardizing Incident Lifecycle and Record Templates Before Scaling Automation
 
-Một tổ chức có thể mua incident platform, kết nối alert, bật chatbot và tự động tạo ticket trong vài ngày. Nhưng nếu mỗi đội hiểu “incident declared”, “mitigated”, “restored” và “resolved” theo một cách khác nhau, hệ thống mới chỉ tự động hóa sự không nhất quán. Một service có thể đóng ticket khi API trả 200, đội khác chờ queue drain, còn đội thứ ba chỉ resolve sau khi data owner xác nhận reconciliation. Báo cáo tổng hợp vì thế không thể so sánh, workflow tự động có thể chuyển trạng thái sai và các thông báo gửi cho stakeholder có thể mâu thuẫn.
+An organization can buy an incident platform, connect alerts, enable a chatbot, and automatically create tickets within days. Yet if each team interprets "incident declared," "mitigated," "restored," and "resolved" differently, the new system merely automates inconsistency. One service might close a ticket when an API returns 200, another waits for queues to drain, and a third resolves only after the data owner confirms reconciliation. Aggregate reports therefore become incomparable, automated workflows can transition states erroneously, and stakeholder updates can contradict one another.
 
-**Chuẩn hóa vòng đời sự cố và mẫu hồ sơ trước khi mở rộng tự động hóa** là bước nền tảng trong lộ trình áp dụng incident management. Tổ chức thống nhất các giai đoạn và trạng thái incident, tiêu chí phân cấp severity, vai trò và quyền quyết định, các mốc thời gian, dữ liệu tối thiểu cần ghi, mẫu communications, recovery criteria và cách đóng hồ sơ. Khi các định nghĩa này được các đội sử dụng ổn định và có bằng chứng, tổ chức mới nên tự động hóa việc tạo hồ sơ, routing, nhắc cập nhật, tổng hợp timeline, kiểm tra completeness và các hành động có rủi ro thấp.
+**Standardizing the incident lifecycle and record templates before scaling automation** is a foundational step in the incident management adoption roadmap. The organization aligns on incident phases and statuses, severity classification criteria, roles and decision rights, timeline milestones, minimum required data fields, communications templates, recovery criteria, and closure rules. Only once teams use these definitions consistently with supporting evidence should the organization automate record creation, routing, update reminders, timeline aggregation, completeness checks, and low-risk actions.
 
-Chuẩn hóa không có nghĩa ép mọi service vào một runbook giống hệt nhau. Cần thống nhất ngôn ngữ, lifecycle, dữ liệu và các control chung; domain owner vẫn định nghĩa recovery criteria, business impact và thao tác kỹ thuật phù hợp với service. Mục tiêu là tạo một quy trình đủ nhất quán để phối hợp và đo lường, đồng thời đủ linh hoạt để phản ánh đặc thù của từng hệ thống.
+Standardization does not mean forcing every service into an identical runbook. Common terminology, lifecycle, data, and shared controls should be unified, while domain owners still define recovery criteria, business impacts, and technical procedures tailored to each service. The goal is a process consistent enough to coordinate and measure, yet flexible enough to reflect each system's characteristics.
 
-Bài học thuộc chương **Lộ trình áp dụng** của module DEVOPS_INCIDENT_MANAGEMENT. Module xây dựng năng lực quản lý sự cố dịch vụ từ phát hiện, phân cấp mức độ ảnh hưởng và tổ chức Incident Command đến điều tra, giảm thiểu, xác nhận khôi phục; đồng thời rèn luyện truyền thông khẩn cấp, postmortem không đổ lỗi, cải tiến runbook và diễn tập ứng phó. Nội dung này tập trung vào chuẩn hóa cách vận hành và hồ sơ để tạo nền tảng cho việc mở rộng tự động hóa có kiểm soát.
+This lesson belongs to the **Adoption Roadmap** chapter of the DEVOPS_INCIDENT_MANAGEMENT module. The module builds service incident management capabilities from detection, impact severity classification, and Incident Command organization through investigation, mitigation, and recovery verification, while training emergency communication, blameless postmortems, runbook improvement, and response drills. This content focuses on standardizing operations and records to create a foundation for controlled automation scaling.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Giải thích vì sao phải thống nhất incident lifecycle và record schema trước khi tự động hóa.
-2. Phân biệt lifecycle phase, incident status, severity và workstream state.
-3. Thiết kế state model với entry/exit criteria, authority và audit trail.
-4. Chuẩn hóa severity, impact dimensions, ownership và escalation.
-5. Xác định các trường dữ liệu tối thiểu cho incident record và event timeline.
-6. Xây dựng các mẫu intake, triage, command, communications, mitigation, recovery và closure.
-7. Thiết lập taxonomy, timestamp semantics, evidence references và data quality rules.
-8. Xây dựng governance cho template, policy, version và exception.
-9. Triển khai roadmap theo discovery, design, pilot, rollout và continuous improvement.
-10. Đánh giá automation readiness và chọn workflow có rủi ro phù hợp.
+1. Explain why the incident lifecycle and record schema must be unified before automating.
+2. Distinguish lifecycle phases, incident statuses, severities, and workstream states.
+3. Design a state model with entry/exit criteria, authority, and an audit trail.
+4. Standardize severity, impact dimensions, ownership, and escalation.
+5. Define minimum data fields for incident records and event timelines.
+6. Build templates for intake, triage, command, communications, mitigation, recovery, and closure.
+7. Establish taxonomy, timestamp semantics, evidence references, and data quality rules.
+8. Establish governance for templates, policies, versioning, and exceptions.
+9. Execute a roadmap across discovery, design, pilot, rollout, and continuous improvement.
+10. Assess automation readiness and select workflows with appropriate risk profiles.
 
-## 1. Vì sao phải chuẩn hóa trước khi tự động hóa?
+## 1. Why Standardize Before Automating?
 
-Tự động hóa làm tăng tốc độ thực hiện một quy trình. Nếu quy trình chưa rõ, nó cũng làm lỗi lan nhanh hơn và trên phạm vi rộng hơn.
+Automation accelerates how a process executes. If the process is unclear, it also spreads errors faster and more widely.
 
-### 1.1. Những vấn đề thường xuất hiện khi mỗi đội tự định nghĩa
+### 1.1. Common Issues When Each Team Defines Its Own Terms
 
-- Severity SEV-1 ở đội này tương đương SEV-2 ở đội khác.
-- Một đội coi mitigation là lúc command được gửi; đội khác coi là lúc impact giảm.
-- Incident được đóng khi alert hết; đội khác chờ business journey và data verification.
-- Không thống nhất ai có quyền declare, downgrade hoặc resolve.
-- Một số hồ sơ thiếu impact onset, affected service hoặc customer scope.
-- Status update được viết trong nhiều kênh với thông tin không đồng nhất.
-- Postmortem action không có owner, due date hoặc acceptance criteria.
-- Automation tạo ticket trùng, gửi page sai team hoặc đóng incident quá sớm.
+- SEV-1 on one team equates to SEV-2 on another.
+- One team considers mitigation to be when a command is issued; another considers it when impact drops.
+- Incidents are closed when alerts clear; another team waits for business journey and data verification.
+- Disagreement over who has authority to declare, downgrade, or resolve.
+- Some records omit impact onset, affected services, or customer scope.
+- Status updates are posted across multiple channels with conflicting information.
+- Postmortem actions lack owners, due dates, or acceptance criteria.
+- Automation creates duplicate tickets, pages the wrong team, or closes incidents prematurely.
 
-Các vấn đề này khiến dashboard không đáng tin, handoff khó khăn và việc phân tích xu hướng thiếu cơ sở.
+These issues render dashboards untrustworthy, complicate handoffs, and undermine trend analysis.
 
-### 1.2. Nguyên tắc thiết kế
+### 1.2. Design Principles
 
-Một chuẩn dùng chung nên:
+A shared standard should:
 
-- Định nghĩa thuật ngữ và trạng thái theo cách có thể kiểm tra.
-- Phân biệt quy trình bắt buộc với hướng dẫn theo domain.
-- Ghi rõ owner, authority và escalation.
-- Có dữ liệu tối thiểu đủ để điều phối, audit và phân tích.
-- Cho phép unknown/estimated thay vì ép người dùng điền giá trị giả.
-- Có audit trail cho thay đổi trạng thái, severity và timestamp.
-- Có exception path cho incident đặc biệt.
-- Được thử trong pilot và cải tiến từ feedback.
+- Define terminology and states in verifiable ways.
+- Distinguish mandatory processes from domain-specific guidance.
+- Explicitly define owners, authority, and escalation.
+- Capture minimum data sufficient for coordination, auditing, and analysis.
+- Allow unknown/estimated values instead of forcing users to enter fabricated data.
+- Maintain an audit trail for changes to states, severities, and timestamps.
+- Include an exception path for special incidents.
+- Be tested in a pilot and refined from feedback.
 
-### 1.3. Chuẩn hóa ngôn ngữ trước giao diện
+### 1.3. Standardize Language Before Configuring UI
 
-Đừng bắt đầu bằng việc cấu hình field trên một công cụ. Trước hết hãy thống nhất:
+Do not start by configuring fields in a tool. First agree on:
 
-- Incident là gì và khi nào cần mở record?
-- Khi nào declare incident?
-- Những trạng thái nào có ý nghĩa?
-- Ai được quyền chuyển trạng thái?
-- “Mitigated”, “restored”, “resolved” và “closed” khác nhau ra sao?
-- Bằng chứng nào cần có trước mỗi transition?
+- What constitutes an incident and when should a record be opened?
+- When is an incident declared?
+- Which states are meaningful?
+- Who is authorized to transition states?
+- How do "mitigated," "restored," "resolved," and "closed" differ?
+- What evidence is required before each transition?
 
-Sau khi có câu trả lời, mới ánh xạ vào ticketing, paging, chatops hoặc service management platform.
+Only after answering these should you map them into ticketing, paging, ChatOps, or service management platforms.
 
-## 2. Phân biệt lifecycle phase, status, severity và workstream
+## 2. Distinguishing Lifecycle Phase, Status, Severity, and Workstream
 
-Bốn khái niệm này liên quan nhưng không thay thế nhau.
+These four concepts are related but do not replace one another.
 
-| Khái niệm | Trả lời câu hỏi | Ví dụ |
+| Concept | Answers the Question | Example |
 |---|---|---|
-| Lifecycle phase | Incident đang ở giai đoạn hoạt động nào? | Intake, triage, command, mitigation, recovery, post-incident |
-| Incident status | Trạng thái tổng thể của hồ sơ là gì? | Open, active, monitoring, resolved, closed |
-| Severity | Mức độ nghiêm trọng theo impact/risk là gì? | SEV-1, SEV-2, SEV-3 |
-| Workstream state | Một nhánh công việc đang ở đâu? | Investigating, blocked, mitigated, verified |
+| Lifecycle phase | Which operational stage is the incident in? | Intake, triage, command, mitigation, recovery, post-incident |
+| Incident status | What is the overall state of the record? | Open, active, monitoring, resolved, closed |
+| Severity | How serious is it by impact/risk? | SEV-1, SEV-2, SEV-3 |
+| Workstream state | Where does a specific line of work stand? | Investigating, blocked, mitigated, verified |
 
-Một incident có thể ở phase recovery, status Monitoring, severity SEV-2 trong khi workstream payment reconciliation vẫn ở trạng thái Investigating. Không nên ép tất cả workstream phải có cùng trạng thái với incident cha.
+An incident can be in the recovery phase, status Monitoring, severity SEV-2 while the payment reconciliation workstream remains Investigating. Do not force all workstreams to share the parent incident's state.
 
-### 2.1. Phase không phải state
+### 2.1. Phase Is Not State
 
-Phase mô tả hoạt động chính đang diễn ra. Status mô tả lifecycle state của record. Tổ chức có thể dùng tên khác, nhưng cần có mapping rõ ràng.
+Phase describes the primary ongoing activity. Status describes the lifecycle state of the record. Organizations may use different names, provided there is a clear mapping.
 
-Ví dụ:
+Example:
 
 - Phase: Triage.
 - Status: Active.
 - Severity: SEV-2.
 - Workstream: Customer impact assessment — In progress.
 
-### 2.2. Severity không phải priority của task
+### 2.2. Severity Is Not Task Priority
 
-Severity phản ánh mức độ tác động/rủi ro của incident theo policy. Priority của task phản ánh thứ tự xử lý một action item. Không hạ severity chỉ vì team thiếu người hoặc có việc khác ưu tiên.
+Severity reflects the incident's impact/risk level per policy. Task priority reflects the execution order of an action item. Never lower severity merely because a team is short-staffed or has competing priorities.
 
-### 2.3. Incident status không thay thế business health
+### 2.3. Incident Status Does Not Replace Business Health
 
-Incident record có thể ở Monitoring trong khi service đã đạt SLO; hoặc service metric nhìn chung tốt nhưng một cohort còn impact và incident vẫn Active. State transition phải dựa trên recovery criteria, không chỉ vào trạng thái màu xanh của dashboard.
+An incident record may be in Monitoring while the service meets its SLO, or overall service metrics may look healthy while one cohort remains impacted and the incident stays Active. State transitions must rely on recovery criteria, not merely green dashboards.
 
-## 3. Chuẩn hóa vòng đời incident end-to-end
+## 3. Standardizing the End-to-End Incident Lifecycle
 
-Một lifecycle tham khảo gồm các giai đoạn dưới đây. Tổ chức có thể gộp/tách phase, nhưng phải giữ các decision points và evidence quan trọng.
+A reference lifecycle includes the phases below. Organizations may merge or split phases, but must preserve key decision points and evidence.
 
-### 3.1. Detect and intake
+### 3.1. Detect and Intake
 
-Mục tiêu:
+Objectives:
 
-- Nhận tín hiệu từ monitoring, support, customer, partner hoặc nhân viên.
-- Ghi nhận thời điểm, nguồn và service nghi ngờ.
-- Xác định có khả năng là incident hay chỉ là operational event.
-- Tạo record hoặc liên kết vào incident hiện có.
+- Receive signals from monitoring, support, customers, partners, or staff.
+- Record timestamp, source, and suspected service.
+- Determine whether it is likely an incident or merely an operational event.
+- Create a record or link to an existing incident.
 
-Entry criteria: có signal hoặc report cần đánh giá.
+Entry criteria: a signal or report requires evaluation.
 
-Exit criteria: record được tạo/liên kết và có owner intake hoặc on-call nhận xử lý.
+Exit criteria: record is created/linked and an intake owner or on-call responder picks it up.
 
-### 3.2. Triage and assess
+### 3.2. Triage and Assess
 
-Mục tiêu:
+Objectives:
 
-- Xác minh user/business impact.
-- Xác định scope, severity và urgency.
-- Tìm service owner/dependency liên quan.
-- Chọn incident declaration/escalation path.
+- Verify user/business impact.
+- Determine scope, severity, and urgency.
+- Identify relevant service owners/dependencies.
+- Select incident declaration/escalation path.
 
-Entry criteria: signal được tiếp nhận.
+Entry criteria: signal is acknowledged.
 
-Exit criteria: impact/severity ban đầu và next action được ghi; unknowns có owner.
+Exit criteria: initial impact/severity and next actions are logged; unknowns have owners.
 
-### 3.3. Declare and command
+### 3.3. Declare and Command
 
-Mục tiêu:
+Objectives:
 
-- Declare incident theo policy.
-- Chỉ định Incident Commander và các role cần thiết.
-- Thiết lập kênh phối hợp, incident record và update cadence.
-- Xác định objectives và decision authority.
+- Declare incident per policy.
+- Designate Incident Commander and necessary roles.
+- Establish coordination channel, incident record, and update cadence.
+- Define objectives and decision authority.
 
-Entry criteria: severity/impact đạt điều kiện declare hoặc người có authority quyết định.
+Entry criteria: severity/impact meets declaration criteria or an authorized person decides.
 
-Exit criteria: command structure hoạt động và các workstream có owner.
+Exit criteria: command structure is active and workstreams have owners.
 
-### 3.4. Investigate and coordinate
+### 3.4. Investigate and Coordinate
 
-Mục tiêu:
+Objectives:
 
-- Xây dựng hypothesis và thu thập evidence.
-- Phân công workstream.
-- Phối hợp service/dependency/vendor/security/data owners.
-- Duy trì situational awareness và decision log.
+- Form hypotheses and collect evidence.
+- Assign workstreams.
+- Coordinate service/dependency/vendor/security/data owners.
+- Maintain situational awareness and decision log.
 
-Exit criteria: có đủ hiểu biết để chọn mitigation, hoặc có quyết định containment tạm thời khi root cause chưa rõ.
+Exit criteria: sufficient understanding to select a mitigation, or a temporary containment decision while root cause remains unclear.
 
-### 3.5. Mitigate and contain
+### 3.5. Mitigate and Contain
 
-Mục tiêu:
+Objectives:
 
-- Giảm impact hoặc ngăn lan rộng.
-- Thực hiện action trong authority.
-- Đo effective state và impact reduction.
-- Xác định residual risk.
+- Reduce impact or prevent spread.
+- Execute actions within authority.
+- Measure effective state and impact reduction.
+- Identify residual risk.
 
-Exit criteria: impact giảm theo tiêu chí đã định hoặc có quyết định escalation/alternative plan.
+Exit criteria: impact drops per defined criteria or an escalation/alternative plan is decided.
 
-### 3.6. Restore and verify
+### 3.6. Restore and Verify
 
-Mục tiêu:
+Objectives:
 
-- Khôi phục user journey/service.
-- Xử lý queue, data reconciliation và downstream.
-- Kiểm tra SLI/SLO, business invariants và cohort.
-- Theo dõi stable window.
+- Restore user journeys/services.
+- Process queues, data reconciliation, and downstream systems.
+- Verify SLIs/SLOs, business invariants, and cohorts.
+- Observe stability window.
 
-Exit criteria: recovery criteria đạt và domain owner xác nhận.
+Exit criteria: recovery criteria are met and domain owners confirm.
 
-### 3.7. Resolve and close
+### 3.7. Resolve and Close
 
-Mục tiêu:
+Objectives:
 
-- IC/authority xác nhận incident đã resolved.
-- Ghi residual work và follow-up.
-- Gửi final status.
-- Hoàn thiện record theo closure requirements.
+- IC/authority confirms incident is resolved.
+- Record residual work and follow-up.
+- Send final status.
+- Complete record per closure requirements.
 
-Resolved và Closed có thể là hai trạng thái riêng. Closed không có nghĩa mọi post-incident action đã hoàn thành; action được theo dõi trong backlog riêng.
+Resolved and Closed can be separate statuses. Closed does not mean every post-incident action is finished; actions are tracked in a separate backlog.
 
-### 3.8. Post-incident review and improve
+### 3.8. Post-Incident Review and Improve
 
-Mục tiêu:
+Objectives:
 
-- Tổ chức postmortem phù hợp với impact/risk.
-- Xây dựng timeline và contributing factors.
-- Ghi action có owner, due date và acceptance criteria.
-- Cập nhật alert, runbook, architecture và training.
-- Theo dõi action tới khi có evidence hoàn tất.
+- Conduct a postmortem commensurate with impact/risk.
+- Build timeline and contributing factors.
+- Log actions with owners, due dates, and acceptance criteria.
+- Update alerts, runbooks, architecture, and training.
+- Track actions until completion evidence is verified.
 
-## 4. Thiết kế state model và transition rules
+## 4. Designing the State Model and Transition Rules
 
-Một state model rõ giúp người dùng và automation biết điều gì được phép xảy ra tiếp theo.
+A clear state model tells both humans and automation what is permitted next.
 
-### 4.1. Ví dụ incident status
+### 4.1. Example Incident Statuses
 
-| Status | Ý nghĩa | Điều kiện vào |
+| Status | Meaning | Entry Condition |
 |---|---|---|
-| New | Record vừa được tạo, chưa triage | Intake tạo hồ sơ |
-| Acknowledged | Có người nhận trách nhiệm xử lý ban đầu | On-call/owner xác nhận |
-| Active | Incident đang được điều tra/điều phối/mitigate | Triage xác nhận incident |
-| Monitoring | Mitigation/recovery đã có hiệu lực, đang xác minh ổn định | Có recovery evidence ban đầu |
-| Resolved | Recovery criteria đạt và authority xác nhận | IC/domain owner phê duyệt |
-| Closed | Hồ sơ đã hoàn thiện các closure fields bắt buộc | Closure review hoàn tất |
-| Cancelled/Non-incident | Signal không phải incident hoặc record trùng | Có lý do và người xác nhận |
+| New | Record just created, untriaged | Intake creates record |
+| Acknowledged | Someone accepted initial handling responsibility | On-call/owner confirms |
+| Active | Incident under investigation/coordination/mitigation | Triage confirms incident |
+| Monitoring | Mitigation/recovery effective, verifying stability | Initial recovery evidence exists |
+| Resolved | Recovery criteria met and authority confirms | IC/domain owner approves |
+| Closed | Record has all mandatory closure fields completed | Closure review finished |
+| Cancelled/Non-incident | Signal is not an incident or record is duplicate | Reason and confirmer recorded |
 
-Đây là ví dụ, không phải chuẩn bắt buộc cho mọi tổ chức. Có thể thêm trạng thái Pending vendor, Blocked hoặc Reopened nếu chúng phục vụ workflow. Tránh tạo quá nhiều state chỉ để phản ánh từng task nhỏ.
+This is an example, not a mandatory standard for every organization. Statuses like Pending vendor, Blocked, or Reopened may be added if they serve the workflow. Avoid creating excessive states merely to reflect minor tasks.
 
-### 4.2. Transition cần có guard
+### 4.2. Transitions Need Guards
 
-Mỗi transition nên có:
+Each transition should define:
 
 - Source state.
 - Target state.
-- Điều kiện vào.
-- Role có authority.
+- Entry condition.
+- Authorized role.
 - Required fields/evidence.
-- Side effect (notification, routing, automation).
+- Side effects (notifications, routing, automation).
 - Audit event.
-- Cách rollback/reopen nếu chuyển nhầm.
+- How to roll back/reopen if transitioned by mistake.
 
-Ví dụ Active → Monitoring yêu cầu mitigation effective timestamp, impact trend và residual risk. Monitoring → Resolved yêu cầu recovery criteria, stable window và owner verification.
+For example, Active → Monitoring requires mitigation effective timestamp, impact trend, and residual risk. Monitoring → Resolved requires recovery criteria, a stable window, and owner verification.
 
-### 4.3. Reopen và recurrence
+### 4.3. Reopen and Recurrence
 
-Nếu impact tái phát sau khi resolved:
+If impact recurs after being resolved:
 
-- Xác định cùng incident/impact episode hay incident mới.
-- Liên kết record cũ và record mới.
-- Giữ lịch sử resolved transition.
-- Ghi recurrence reason và evidence.
-- Reopen theo policy, không xóa dấu vết lần resolve trước.
+- Determine whether it is the same incident/impact episode or a new incident.
+- Link old and new records.
+- Preserve resolved transition history.
+- Record recurrence reason and evidence.
+- Reopen per policy without erasing prior resolution traces.
 
-### 4.4. Cancelled/duplicate
+### 4.4. Cancelled/Duplicate
 
-Record không phải incident hoặc bị duplicate cần:
+Non-incident or duplicate records require:
 
 - Reason code.
-- Link tới record chính nếu duplicate.
-- Người xác nhận.
+- Link to primary record if duplicate.
+- Confirmer.
 - Timestamp.
-- Evidence/nguồn signal.
+- Evidence/signal source.
 
-Không xóa record để làm giảm incident count.
+Never delete records to lower incident counts.
 
-## 5. Chuẩn hóa severity và impact assessment
+## 5. Standardizing Severity and Impact Assessment
 
-Severity phải được hiểu thống nhất, nhưng ngưỡng cụ thể cần được tổ chức định nghĩa theo service criticality và business risk.
+Severity must be understood consistently, though exact thresholds must be defined by the organization based on service criticality and business risk.
 
-### 5.1. Impact dimensions
+### 5.1. Impact Dimensions
 
-- Availability: chức năng có truy cập được không?
-- Correctness/integrity: kết quả và dữ liệu có chính xác không?
-- Latency/freshness: phản hồi hoặc dữ liệu có bị chậm không?
-- Scope: bao nhiêu user, tenant, region hoặc operation bị ảnh hưởng?
-- Business criticality: journey có liên quan thanh toán, login, fulfillment hoặc safety?
-- Security/privacy: có dấu hiệu exposure hoặc unauthorized access không?
-- Duration/trajectory: impact đang tăng, giảm hay tái phát?
-- Workaround: người dùng có cách thay thế chấp nhận được không?
+- Availability: is the function accessible?
+- Correctness/integrity: are results and data accurate?
+- Latency/freshness: are responses or data delayed?
+- Scope: how many users, tenants, regions, or operations are affected?
+- Business criticality: does the journey involve payments, login, fulfillment, or safety?
+- Security/privacy: are there signs of exposure or unauthorized access?
+- Duration/trajectory: is impact growing, shrinking, or recurring?
+- Workaround: do users have an acceptable alternative?
 
-### 5.2. Severity rubric minh họa
+### 5.2. Illustrative Severity Rubric
 
-| Mức | Mô tả tổng quát | Ví dụ |
+| Level | General Description | Example |
 |---|---|---|
-| SEV-1 | Tác động nghiêm trọng, diện rộng hoặc rủi ro dữ liệu/security cao; cần command ngay | Critical journey ngừng trên nhiều region; integrity/security incident nghiêm trọng |
-| SEV-2 | Tác động đáng kể tới một service/cohort quan trọng; workaround hạn chế hoặc không có | Checkout lỗi đáng kể ở một region; queue freshness vượt cam kết |
-| SEV-3 | Tác động giới hạn, có workaround hoặc phạm vi nhỏ | Một nhóm tenant bị ảnh hưởng nhưng có phương án thay thế |
-| SEV-4 | Tác động thấp, không khẩn cấp hoặc chỉ ảnh hưởng nội bộ | Lỗi dashboard không làm suy giảm user journey |
+| SEV-1 | Severe, widespread impact or high data/security risk; requires immediate command | Critical journey down across multiple regions; severe integrity/security incident |
+| SEV-2 | Significant impact on a key service/cohort; limited or no workaround | Checkout failing significantly in one region; queue freshness breaching commitment |
+| SEV-3 | Limited impact, workaround exists, or small scope | One tenant group affected with an available workaround |
+| SEV-4 | Low impact, non-urgent, or internal-only | Dashboard bug not degrading user journeys |
 
-Severity criteria chính thức cần nêu threshold, ví dụ user percentage, revenue/transaction risk, duration, data impact và service tier. Không dùng bảng minh họa này thay cho policy đã được phê duyệt.
+Formal severity criteria must specify thresholds such as user percentages, revenue/transaction risk, duration, data impact, and service tier. Do not substitute this illustrative table for an approved policy.
 
-### 5.3. Initial, current và highest severity
+### 5.3. Initial, Current, and Highest Severity
 
-Lưu:
+Store:
 
 - Initial severity.
 - Current severity.
 - Highest severity.
 - Severity change history.
-- Reason/evidence và approver.
+- Reason/evidence and approver.
 
-Không ghi đè initial severity khi incident phát triển. Dữ liệu lịch sử cần phản ánh impact tại từng thời điểm.
+Never overwrite initial severity as an incident evolves. Historical data must reflect impact at each point in time.
 
-### 5.4. Severity và response expectation
+### 5.4. Severity and Response Expectations
 
-Với mỗi severity, định nghĩa:
+For each severity, define:
 
-- Acknowledge expectation.
-- Incident declaration/IC requirement.
+- Acknowledgement expectations.
+- Incident declaration/IC requirements.
 - Update cadence.
 - Required roles.
 - Escalation path.
-- Postmortem expectation.
+- Postmortem expectations.
 
-Đặt expectation phù hợp với staffing và service criticality. Không ghi thời hạn không có người/nguồn lực để thực hiện.
+Set expectations aligned with staffing and service criticality. Do not specify deadlines without the people and resources to meet them.
 
-## 6. Chuẩn hóa vai trò, ownership và authority
+## 6. Standardizing Roles, Ownership, and Authority
 
-Incident record cần làm rõ ai chịu trách nhiệm và ai có quyền quyết định.
+The incident record must clarify who is accountable and who holds decision authority.
 
-### 6.1. Vai trò tối thiểu
+### 6.1. Minimum Roles
 
-| Role | Trách nhiệm |
+| Role | Responsibilities |
 |---|---|
-| Incident Commander | Điều phối, ưu tiên, decision log và recovery declaration |
-| Technical Lead | Điều phối điều tra và kỹ thuật |
-| Service Owner | Xác nhận service behavior, domain risk và recovery |
-| Communications Lead | Status update nội bộ/khách hàng theo policy |
-| Scribe | Timeline, action, decision và evidence |
-| Vendor Liaison | Làm việc với provider/partner |
-| Security/Data Lead | Xử lý security/privacy/integrity concern |
-| Support Lead | Tổng hợp customer impact và support response |
+| Incident Commander | Coordination, priorities, decision log, and recovery declaration |
+| Technical Lead | Investigation and technical coordination |
+| Service Owner | Confirms service behavior, domain risk, and recovery |
+| Communications Lead | Internal/customer status updates per policy |
+| Scribe | Timeline, actions, decisions, and evidence |
+| Vendor Liaison | Interfaces with providers/partners |
+| Security/Data Lead | Handles security/privacy/integrity concerns |
+| Support Lead | Aggregates customer impact and support response |
 
-### 6.2. Authority matrix
+### 6.2. Authority Matrix
 
-Policy cần nói rõ ai được quyền:
+Policy must specify who is authorized to:
 
-- Declare incident.
+- Declare an incident.
 - Assign/change severity.
-- Approve mitigation có blast radius.
+- Approve mitigations with blast radius.
 - Invoke failover/rollback.
-- Disable feature/operation.
+- Disable features/operations.
 - Authorize data repair/replay.
-- Send external/customer communication.
-- Resolve/reopen/close incident.
+- Send external/customer communications.
+- Resolve/reopen/close incidents.
 
-Authority phụ thuộc loại action. IC điều phối không đồng nghĩa có quyền tự phê duyệt mọi thay đổi dữ liệu hoặc security.
+Authority depends on action type. Commanding an incident does not automatically grant authority to approve all data or security changes.
 
-### 6.3. Ownership theo service
+### 6.3. Service-Level Ownership
 
-Mỗi service cần:
+Each service needs:
 
 - Primary owner/team.
 - On-call route.
-- Backup/escalation contact.
+- Backup/escalation contacts.
 - Critical dependencies.
 - Service tier/criticality.
 - Recovery criteria.
 - Runbook/playbook links.
 
-Incident platform có thể lấy các thông tin này từ service catalog khi nguồn đã đáng tin và có owner.
+The incident platform can pull these from the service catalog once the source is reliable and has an owner.
 
-## 7. Chuẩn hóa incident record: dữ liệu tối thiểu
+## 7. Standardizing Incident Records: Minimum Data
 
-Incident record là nguồn sự thật để điều phối và phân tích. Cần đủ dữ liệu để hiểu sự cố mà không biến intake thành một biểu mẫu quá dài.
+The incident record is the source of truth for coordination and analysis. It needs enough data to understand the incident without turning intake into a bloated form.
 
-### 7.1. Trường cốt lõi
+### 7.1. Core Fields
 
-| Nhóm | Trường |
+| Group | Fields |
 |---|---|
 | Identity | Incident ID, title, parent/related IDs |
 | Classification | Service, environment, incident type, severity |
@@ -363,13 +363,13 @@ Incident record là nguồn sự thật để điều phối và phân tích. C�
 | Coordination | Channel/bridge, workstreams, vendor case IDs |
 | Status | Current state, state history, next update |
 | Evidence | Dashboard/log/trace/change references |
-| Decisions | Decision log and approver |
+| Decisions | Decision log and approvers |
 | Recovery | Criteria, verification evidence, residual risk |
 | Closure | Resolution summary, follow-up links, closure owner |
 
-### 7.2. Required vs conditional fields
+### 7.2. Required vs. Conditional Fields
 
-Không yêu cầu người intake biết ngay root cause, exact impact onset hoặc final recovery time. Dùng field status:
+Do not require intake reporters to immediately know root cause, exact impact onset, or final recovery time. Use field statuses:
 
 - Required at intake.
 - Required before declaration.
@@ -378,21 +378,21 @@ Không yêu cầu người intake biết ngay root cause, exact impact onset ho�
 - Required before close.
 - Conditional by incident type/severity.
 
-Cho phép unknown/estimated kèm reason. Không ép điền giá trị giả để vượt validation.
+Permit unknown/estimated values with reasons. Never force fabricated entries just to pass form validation.
 
-### 7.3. Trường không nên là free text duy nhất
+### 7.3. Fields That Should Not Be Free Text Only
 
-Các trường phục vụ báo cáo như severity, service, environment, incident type, state và impact category nên có taxonomy chuẩn. Summary/description vẫn cần free text để giữ bối cảnh.
+Reporting fields like severity, service, environment, incident type, state, and impact category should use a standardized taxonomy. Summary/description fields still need free text to preserve context.
 
-### 7.4. Không thu thập dữ liệu nhạy cảm không cần thiết
+### 7.4. Do Not Collect Unnecessary Sensitive Data
 
-Incident record không nên chứa password, token, private key, raw payment credential hoặc PII ngoài policy. Dùng evidence reference và secure location khi cần.
+Incident records must not contain passwords, tokens, private keys, raw payment credentials, or out-of-policy PII. Use evidence references and secure storage locations when needed.
 
-## 8. Chuẩn hóa event timeline và timestamp
+## 8. Standardizing Event Timelines and Timestamps
 
-Timeline cần phân biệt event thực tế với thời điểm ghi nhận.
+Timelines must distinguish when an event actually happened from when it was recorded.
 
-### 8.1. Event types
+### 8.1. Event Types
 
 - impact_onset.
 - signal_generated.
@@ -410,37 +410,37 @@ Timeline cần phân biệt event thực tế với thời điểm ghi nhận.
 - resolved.
 - closed.
 
-### 8.2. Timestamp semantics
+### 8.2. Timestamp Semantics
 
-Mỗi event nên có:
+Each event should include:
 
-- event_time (khi event xảy ra).
-- observed_at (khi hệ thống quan sát).
-- recorded_at (khi ghi vào record).
+- event_time (when the event occurred).
+- observed_at (when the system observed it).
+- recorded_at (when logged in the record).
 - source/system.
 - actor.
 - timezone/UTC.
-- confidence: confirmed, estimated, approximate hoặc unknown.
+- confidence: confirmed, estimated, approximate, or unknown.
 
-### 8.3. Không ghi đè timeline
+### 8.3. Never Overwrite Timelines
 
-Nếu timestamp sai:
+If a timestamp is incorrect:
 
-- Giữ giá trị cũ.
-- Ghi giá trị điều chỉnh.
-- Nêu reason và evidence.
-- Ghi người sửa và thời điểm.
-- Giữ audit history.
+- Keep the old value.
+- Record the adjusted value.
+- State the reason and evidence.
+- Log who edited it and when.
+- Preserve audit history.
 
-Incident có nhiều impact wave hoặc cohort cần lưu nhiều interval, không chỉ một start/end duy nhất.
+Incidents with multiple impact waves or cohorts require storing multiple intervals rather than just a single start/end pair.
 
-## 9. Chuẩn hóa các mẫu hồ sơ theo lifecycle
+## 9. Standardizing Lifecycle Templates
 
-Template giúp người tham gia ghi đúng thông tin tại đúng thời điểm. Template phải ngắn gọn, có hướng dẫn field và không yêu cầu thông tin chưa thể biết.
+Templates help participants record the right information at the right time. Templates must be concise, include field guidance, and never demand currently unknowable details.
 
-### 9.1. Intake template
+### 9.1. Intake Template
 
-Nội dung:
+Contents:
 
 - What happened?
 - When first observed?
@@ -452,10 +452,10 @@ Nội dung:
 - Immediate safety/security concern.
 - Initial owner/next action.
 
-### 9.2. Triage template
+### 9.2. Triage Template
 
 - Affected journey/cohort/region.
-- Known vs unknown impact.
+- Known vs. unknown impact.
 - Severity and rationale.
 - Trend: increasing/stable/decreasing.
 - Suspected service/dependency.
@@ -463,7 +463,7 @@ Nội dung:
 - Required roles/escalation.
 - Next assessment time.
 
-### 9.3. Incident command template
+### 9.3. Incident Command Template
 
 - Incident objective.
 - IC/Scribe/Technical Lead/Comms/Vendor Liaison.
@@ -474,7 +474,7 @@ Nội dung:
 - Known facts/unknowns.
 - Next decision/review time.
 
-### 9.4. Mitigation decision template
+### 9.4. Mitigation Decision Template
 
 - Problem and evidence.
 - Proposed action.
@@ -487,7 +487,7 @@ Nội dung:
 - Applied/effective timestamps.
 - Verification result.
 
-### 9.5. Recovery template
+### 9.5. Recovery Template
 
 - Critical journeys and recovery thresholds.
 - SLI/SLO evidence.
@@ -499,7 +499,7 @@ Nội dung:
 - Domain owner sign-off.
 - IC decision.
 
-### 9.6. Closure template
+### 9.6. Closure Template
 
 - Resolution summary.
 - Impact duration/scope.
@@ -507,17 +507,17 @@ Nội dung:
 - Final severity and history.
 - Related change/vendor records.
 - Communications completed.
-- Postmortem required? rationale.
+- Postmortem required? Rationale.
 - Follow-up actions and owners.
 - Closure reviewer/date.
 
-## 10. Template governance và versioning
+## 10. Template Governance and Versioning
 
-Template có thể trở thành một phần của workflow tự động. Vì vậy, thay đổi schema cần có governance.
+Templates can become part of automated workflows. Therefore, schema changes require governance.
 
-### 10.1. Mỗi template cần
+### 10.1. Every Template Needs
 
-- Template ID và version.
+- Template ID and version.
 - Purpose/scope.
 - Owner.
 - Required/optional/conditional fields.
@@ -527,66 +527,66 @@ Template có thể trở thành một phần của workflow tự động. Vì v�
 - Change history.
 - Migration/deprecation notes.
 
-### 10.2. Thay đổi breaking
+### 10.2. Breaking Changes
 
-Nếu đổi field name, allowed values hoặc state semantics, kiểm tra:
+If changing field names, allowed values, or state semantics, check:
 
-- API/integration.
-- Dashboard/report.
-- Automation rule.
+- APIs/integrations.
+- Dashboards/reports.
+- Automation rules.
 - Existing records.
-- Export/warehouse schema.
+- Export/warehouse schemas.
 - Training and documentation.
 
-Có thể cần schema version và migration window. Không xóa field cũ ngay nếu consumer còn phụ thuộc.
+Schema versioning and a migration window may be needed. Do not delete old fields immediately while consumers still depend on them.
 
-### 10.3. Một nguồn chuẩn
+### 10.3. Single Source of Truth
 
-Lưu template chuẩn ở canonical source. Các công cụ incident management, chatops và analytics nên lấy từ source đã version hóa hoặc có quy trình đồng bộ. Tránh duy trì nhiều bản copy không có owner.
+Store canonical templates in a canonical source. Incident management tools, ChatOps, and analytics should pull from a versioned source or follow a synchronization process. Avoid maintaining multiple unowned copies.
 
-## 11. Chuẩn hóa communications và update cadence
+## 11. Standardizing Communications and Update Cadence
 
-Communications template nên dùng chung cấu trúc, nhưng nội dung phải phản ánh confirmed facts.
+Communications templates should share a common structure, while content must reflect confirmed facts.
 
-### 11.1. Internal update
+### 11.1. Internal Updates
 
-Các thành phần:
+Components:
 
 - Incident ID, status, severity.
-- Impact đã xác nhận.
-- Thay đổi kể từ update trước.
-- Mitigation/actions và hiệu lực.
+- Confirmed impact.
+- Changes since the last update.
+- Mitigation/actions and effectiveness.
 - Unknowns/residual risks.
-- Workstream owner.
+- Workstream owners.
 - Next update time.
 
-### 11.2. Customer update
+### 11.2. Customer Updates
 
-Theo policy, nêu:
+Per policy, state:
 
-- Chức năng bị ảnh hưởng.
-- Thời gian/đối tượng bị ảnh hưởng nếu đã xác nhận.
-- Trạng thái hiện tại.
-- Workaround đã xác minh.
-- Thời điểm cập nhật tiếp theo.
+- Affected functionality.
+- Affected timeframe/audience if confirmed.
+- Current status.
+- Verified workarounds.
+- Next update time.
 
-Không nêu root cause hoặc ETA chưa được xác nhận.
+Never state unconfirmed root causes or ETAs.
 
-### 11.3. Update cadence
+### 11.3. Update Cadence
 
-Cadence có thể theo severity và mức thay đổi impact. Khi không có tiến triển mới, vẫn có thể gửi update ngắn nếu đã hứa thời điểm cập nhật. Nếu cadence thay đổi, ghi ai quyết định và lý do.
+Cadence can follow severity and rate of impact change. When there is no new progress, still send a brief update if a promised update time arrives. If cadence changes, record who decided and why.
 
-### 11.4. Canonical status
+### 11.4. Canonical Status
 
-Incident record là nguồn status chuẩn; chat channel hỗ trợ phối hợp. Nếu status trong chat khác record, IC/Scribe cần cập nhật và làm rõ nguồn nào hiện hành.
+The incident record is the canonical status source; chat channels support coordination. If status in chat diverges from the record, the IC/Scribe must update and clarify which source is current.
 
-## 12. Chuẩn hóa recovery và closure criteria
+## 12. Standardizing Recovery and Closure Criteria
 
-Không thể tự động hóa resolve/close nếu không biết “recovered” nghĩa là gì.
+Resolve/close cannot be automated if "recovered" is undefined.
 
-### 12.1. Recovery criteria theo service
+### 12.1. Recovery Criteria by Service
 
-Service owner định nghĩa:
+Service owners define:
 
 - Critical user journeys.
 - SLI/SLO thresholds.
@@ -595,75 +595,75 @@ Service owner định nghĩa:
 - Data integrity invariants.
 - Provider/downstream dependencies.
 - Cohort/region coverage.
-- Required domain sign-off.
+- Required domain sign-offs.
 
-### 12.2. Mitigated, restored, verified, resolved
+### 12.2. Mitigated, Restored, Verified, Resolved
 
-| Term | Định nghĩa |
+| Term | Definition |
 |---|---|
-| Mitigated | Impact đã giảm/được containment theo tiêu chí |
-| Restored | Critical service journey đạt recovery threshold |
-| Verified | Data/downstream/monitoring và residual scope đã được kiểm tra |
-| Resolved | IC/authority xác nhận incident đáp ứng closure policy |
-| Closed | Record hoàn tất metadata và review cần thiết |
+| Mitigated | Impact has been reduced/contained per criteria |
+| Restored | Critical service journey meets recovery thresholds |
+| Verified | Data/downstream/monitoring and residual scope have been checked |
+| Resolved | IC/authority confirms incident satisfies closure policy |
+| Closed | Record has completed required metadata and reviews |
 
-### 12.3. Closure không có nghĩa postmortem actions hoàn tất
+### 12.3. Closure Does Not Mean Postmortem Actions Are Complete
 
-Incident có thể đóng khi recovery criteria đạt và hồ sơ được hoàn thiện. Action sau incident tiếp tục trong backlog có owner, due date và acceptance criteria. Liên kết action với incident ID để giữ traceability.
+An incident can be closed once recovery criteria are met and the record is complete. Post-incident actions continue in a backlog with owners, due dates, and acceptance criteria. Link actions to the incident ID to preserve traceability.
 
-### 12.4. Reopen policy
+### 12.4. Reopen Policy
 
-Nếu impact tái phát hoặc recovery verification không còn hợp lệ, có thể reopen hoặc tạo incident liên quan theo policy. Ghi reason và link; không xóa trạng thái resolved trước đó.
+If impact recurs or recovery verification becomes invalid, reopen or create a linked incident per policy. Log the reason and link; never delete the prior resolved status.
 
-## 13. Data governance và chất lượng hồ sơ
+## 13. Data Governance and Record Quality
 
-Tự động hóa và analytics phụ thuộc vào dữ liệu có cấu trúc và đáng tin.
+Automation and analytics depend on structured, trustworthy data.
 
-### 13.1. Data quality rules
+### 13.1. Data Quality Rules
 
-- Incident ID duy nhất.
-- Service và severity dùng taxonomy được quản lý.
-- Timestamp có timezone và semantics.
-- Required fields phụ thuộc lifecycle stage.
-- State transitions hợp lệ.
-- Owner/approver là identity/role hợp lệ.
-- Evidence references truy cập được.
-- PII/secrets không xuất hiện ngoài policy.
-- Duplicate/parent-child relationships rõ.
+- Unique Incident IDs.
+- Services and severities use a managed taxonomy.
+- Timestamps have timezones and semantics.
+- Required fields depend on lifecycle stage.
+- State transitions are valid.
+- Owners/approvers are valid identities/roles.
+- Evidence references are accessible.
+- PII/secrets do not appear out of policy.
+- Duplicate/parent-child relationships are clear.
 
-### 13.2. Không ép completeness bằng dữ liệu giả
+### 13.2. Do Not Force Completeness With Fake Data
 
-Nếu chưa biết impact onset, lưu unknown/estimated và tạo follow-up. Không dùng declaration time để thay thế mà không chú thích. Nếu root cause chưa rõ, ghi “unknown/under investigation” thay vì chọn một nguyên nhân tạm để qua form.
+If impact onset is unknown, store unknown/estimated and create a follow-up. Never substitute declaration time without annotation. If root cause is unclear, record "unknown/under investigation" instead of picking a placeholder cause just to submit the form.
 
-### 13.3. Retention và access
+### 13.3. Retention and Access
 
-Quy định:
+Specify:
 
-- Ai có thể xem/sửa record.
-- Evidence nào cần restricted access.
-- Retention period theo policy.
-- Cách redaction.
-- Audit trail.
+- Who can view/edit records.
+- Which evidence needs restricted access.
+- Retention periods per policy.
+- Redaction methods.
+- Audit trails.
 - Export/analytics access.
 
-Incident record có thể chứa thông tin security, customer hoặc vendor nhạy cảm; không mặc định mọi participant đều cần quyền xem tất cả evidence.
+Incident records may contain sensitive security, customer, or vendor data; do not assume every participant needs permission to view all evidence.
 
-## 14. Roadmap áp dụng theo giai đoạn
+## 14. Phased Adoption Roadmap
 
-Một rollout hiệu quả đi theo các bước nhỏ, có exit criteria và feedback loop.
+An effective rollout moves in small steps with exit criteria and feedback loops.
 
-### Giai đoạn 0 — Discovery và baseline
+### Phase 0 — Discovery and Baseline
 
-Mục tiêu: hiểu quy trình hiện tại và xác định khoảng trống.
+Goal: understand current processes and identify gaps.
 
-Hoạt động:
+Activities:
 
-- Phỏng vấn service owners, SRE, support, security, data và incident commanders.
-- Thu thập workflow/templates hiện có.
-- Phân tích một mẫu incident đã khử dữ liệu nhạy cảm.
-- Liệt kê severity, status, role và field đang được dùng.
-- Xác định công cụ, integration và source of truth.
-- Đo baseline: missing fields, state inconsistencies, update delays, closure quality.
+- Interview service owners, SRE, support, security, data, and incident commanders.
+- Collect existing workflows/templates.
+- Analyze a sample of incidents with sensitive data scrubbed.
+- Catalog severities, statuses, roles, and fields currently in use.
+- Identify tools, integrations, and sources of truth.
+- Measure baselines: missing fields, state inconsistencies, update delays, closure quality.
 
 Deliverables:
 
@@ -675,24 +675,24 @@ Deliverables:
 
 Exit criteria:
 
-- Có owner cho discovery.
-- Các khác biệt chính được ghi nhận.
-- Sponsor và service owners đồng ý phạm vi thiết kế.
+- Discovery has an owner.
+- Key discrepancies are documented.
+- Sponsor and service owners agree on design scope.
 
-### Giai đoạn 1 — Thiết kế standard tối thiểu
+### Phase 1 — Design the Minimum Standard
 
-Mục tiêu: tạo minimum viable incident standard.
+Goal: create a minimum viable incident standard.
 
-Hoạt động:
+Activities:
 
-- Chốt lifecycle phases và status model.
-- Định nghĩa severity rubric và response expectations.
-- Chốt role/authority/escalation.
-- Xác định required/conditional fields.
-- Viết intake, triage, command, update, mitigation, recovery và closure templates.
-- Định nghĩa event/timestamp semantics.
-- Xác định privacy, retention và audit requirements.
-- Thiết lập exception/reopen/duplicate policy.
+- Finalize lifecycle phases and status model.
+- Define severity rubric and response expectations.
+- Finalize roles/authority/escalation.
+- Define required/conditional fields.
+- Author intake, triage, command, update, mitigation, recovery, and closure templates.
+- Define event/timestamp semantics.
+- Define privacy, retention, and audit requirements.
+- Establish exception/reopen/duplicate policies.
 
 Deliverables:
 
@@ -706,21 +706,21 @@ Deliverables:
 Exit criteria:
 
 - Domain owners review.
-- Security/privacy/data requirements được xác nhận.
-- Có ví dụ record hoàn chỉnh và được walkthrough.
+- Security/privacy/data requirements confirmed.
+- A complete sample record exists and has been walked through.
 
-### Giai đoạn 2 — Pilot trên phạm vi nhỏ
+### Phase 2 — Small-Scale Pilot
 
-Mục tiêu: kiểm tra chuẩn trong công việc thực tế.
+Goal: validate the standard in real operations.
 
-Hoạt động:
+Activities:
 
-- Chọn 2–3 service có mức độ và kiến trúc khác nhau.
-- Đào tạo on-call/IC/support.
-- Dùng templates và lifecycle chuẩn trong incident thật theo policy.
-- Thu thập friction và missing fields.
-- Thực hiện tabletop để kiểm tra state transitions và recovery gates.
-- So sánh báo cáo giữa các service.
+- Select 2–3 services varying in criticality and architecture.
+- Train on-call/IC/support staff.
+- Apply standard templates and lifecycle in real incidents per policy.
+- Collect friction points and missing fields.
+- Run tabletops to test state transitions and recovery gates.
+- Compare reporting across services.
 
 Deliverables:
 
@@ -732,23 +732,23 @@ Deliverables:
 
 Exit criteria:
 
-- Người dùng hiểu state/severity.
-- Record đủ dữ liệu cho triage và review.
-- Không có blocker nghiêm trọng về authority/privacy.
-- Service owners xác nhận recovery criteria khả thi.
+- Users understand states/severities.
+- Records capture sufficient data for triage and review.
+- No severe blockers on authority/privacy.
+- Service owners confirm recovery criteria are practical.
 
-### Giai đoạn 3 — Chuẩn hóa và mở rộng adoption
+### Phase 3 — Standardize and Expand Adoption
 
-Mục tiêu: đưa standard vào các đội có liên quan.
+Goal: roll out the standard to relevant teams.
 
-Hoạt động:
+Activities:
 
-- Version hóa và publish standard/templates.
-- Tích hợp vào onboarding/on-call handoff.
-- Cập nhật service catalog/runbook links.
-- Thiết lập training và champion network.
-- Mở rộng theo service tier hoặc business domain.
-- Thiết lập review cadence và exception handling.
+- Version and publish standards/templates.
+- Integrate into onboarding/on-call handoffs.
+- Update service catalog/runbook links.
+- Establish training and a champion network.
+- Expand by service tier or business domain.
+- Establish review cadence and exception handling.
 
 Deliverables:
 
@@ -760,51 +760,51 @@ Deliverables:
 
 Exit criteria:
 
-- Các service trong scope có owner, severity mapping và recovery criteria.
-- Người trực biết cách mở/triage/update/resolve incident.
-- Data quality đạt ngưỡng pilot đã thống nhất.
+- In-scope services have owners, severity mappings, and recovery criteria.
+- On-call staff know how to open/triage/update/resolve incidents.
+- Data quality meets agreed pilot thresholds.
 
-### Giai đoạn 4 — Tự động hóa có kiểm soát
+### Phase 4 — Controlled Automation
 
-Mục tiêu: giảm thao tác lặp lại mà vẫn giữ authority và safety.
+Goal: reduce repetitive manual steps while preserving authority and safety.
 
-Ưu tiên:
+Priorities:
 
-- Auto-create incident từ alert đủ điều kiện.
-- Auto-populate service/owner/severity suggestion từ service catalog.
-- Auto-link alert, dashboard, change và vendor case.
+- Auto-create incidents from qualifying alerts.
+- Auto-populate service/owner/severity suggestions from the service catalog.
+- Auto-link alerts, dashboards, changes, and vendor cases.
 - Auto-capture event timestamps.
-- Nhắc update theo cadence.
-- Kiểm tra field completeness trước closure.
-- Tạo post-incident action record từ template đã duyệt.
+- Send update reminders on cadence.
+- Check field completeness before closure.
+- Create post-incident action records from approved templates.
 
-Không tự động:
+Do NOT automate:
 
-- Hạ severity chỉ dựa trên một metric.
-- Resolve/close khi chỉ alert xanh.
-- Thực hiện destructive mitigation không có authority.
-- Retry payment/data operation khi outcome unknown.
-- Gửi customer communication chưa được phê duyệt.
+- Lowering severity based on a single metric.
+- Resolving/closing solely when alerts turn green.
+- Executing destructive mitigations without authority.
+- Retrying payment/data operations when outcomes are unknown.
+- Sending unapproved customer communications.
 
 Exit criteria:
 
-- Data contracts ổn định.
-- Owner và exception path rõ.
-- Audit/rollback/monitoring cho automation sẵn sàng.
-- Human approval được giữ ở decision có rủi ro.
+- Data contracts are stable.
+- Owners and exception paths are clear.
+- Audit/rollback/monitoring for automation are ready.
+- Human approval is preserved for risky decisions.
 
-### Giai đoạn 5 — Đo lường và cải tiến liên tục
+### Phase 5 — Continuous Measurement and Improvement
 
-Mục tiêu: duy trì chất lượng khi hệ thống và tổ chức thay đổi.
+Goal: maintain quality as systems and the organization evolve.
 
-Hoạt động:
+Activities:
 
-- Review incident records và transition anomalies.
-- Đo TTD/TTA/TTM/TTR và data completeness.
-- Phân tích postmortem/action completion.
-- Review template/version theo lịch và event trigger.
-- Chạy drill cho automation failure và handoff.
-- Retire field/workflow không còn phù hợp.
+- Review incident records and transition anomalies.
+- Measure TTD/TTA/TTM/TTR and data completeness.
+- Analyze postmortem/action completion.
+- Review templates/versions on schedule and upon event triggers.
+- Run drills for automation failures and handoffs.
+- Retire obsolete fields/workflows.
 
 Deliverables:
 
@@ -813,292 +813,292 @@ Deliverables:
 - Improvement backlog.
 - Automation risk review.
 
-## 15. Chọn pilot service và phạm vi rollout
+## 15. Selecting Pilot Services and Rollout Scope
 
-Không nên chọn pilot chỉ vì service có đội ngũ nhiệt tình hoặc ít incident.
+Do not select a pilot merely because a service has an enthusiastic team or few incidents.
 
-### 15.1. Tiêu chí chọn pilot
+### 15.1. Pilot Selection Criteria
 
-- Có service owner và on-call rõ.
-- Có critical user journey/SLI.
-- Có đủ incident examples để kiểm tra workflow.
-- Có dependency nội bộ hoặc external để kiểm tra coordination.
-- Có người tham gia feedback.
-- Có mức độ rủi ro phù hợp để thử quy trình.
-- Có thể đo baseline và kết quả.
+- Clear service owner and on-call rotation.
+- Critical user journey/SLI exists.
+- Enough incident examples to test workflows.
+- Internal or external dependencies to test coordination.
+- Participants available for feedback.
+- Appropriate risk level to test processes.
+- Ability to measure baselines and results.
 
-### 15.2. Portfolio pilot
+### 15.2. Pilot Portfolio
 
-Một nhóm pilot có thể gồm:
+A pilot cohort might include:
 
-- Một service API đồng bộ.
-- Một service xử lý queue/event bất đồng bộ.
-- Một journey phụ thuộc vendor.
-- Một platform/shared dependency.
+- A synchronous API service.
+- An asynchronous queue/event-processing service.
+- A vendor-dependent journey.
+- A platform/shared dependency.
 
-Sự đa dạng này giúp kiểm tra standard có đủ linh hoạt trước khi mở rộng.
+This diversity tests whether the standard is flexible enough before scaling.
 
-### 15.3. Không chọn pilot quá lớn
+### 15.3. Do Not Pick an Oversized Pilot
 
-Nếu pilot gồm quá nhiều service và stakeholder, khó xác định vấn đề đến từ standard, tooling hay coordination. Bắt đầu đủ nhỏ để quan sát và đủ đa dạng để kiểm tra các failure mode quan trọng.
+If a pilot includes too many services and stakeholders, it becomes hard to tell whether issues stem from the standard, tooling, or coordination. Start small enough to observe and diverse enough to test key failure modes.
 
-## 16. Automation readiness: điều kiện trước khi bật workflow
+## 16. Automation Readiness: Prerequisites Before Enabling Workflows
 
-Mỗi automation cần một readiness assessment riêng. Không phải toàn bộ incident lifecycle phải tự động hóa cùng lúc.
+Each automation requires its own readiness assessment. Not every part of the incident lifecycle should be automated at once.
 
-### 16.1. Readiness gates
+### 16.1. Readiness Gates
 
-| Gate | Câu hỏi |
+| Gate | Question |
 |---|---|
-| Definition | Trigger/state/field có định nghĩa ổn định? |
-| Ownership | Có owner và backup cho workflow? |
-| Data | Input có nguồn tin cậy, timestamp và quality flag? |
-| Authority | Action có nằm trong quyền của automation? |
-| Safety | Có guardrail, rate limit và stop condition? |
-| Idempotency | Retry có gây duplicate record/action không? |
-| Observability | Có log, metric và audit cho automation? |
-| Recovery | Có rollback/disable path? |
-| Human override | Người có thẩm quyền có thể pause/override? |
-| Testing | Có unit/integration/simulation/drill? |
+| Definition | Are triggers/states/fields stably defined? |
+| Ownership | Do an owner and backup exist for the workflow? |
+| Data | Do inputs have reliable sources, timestamps, and quality flags? |
+| Authority | Does the action fall within automation authority? |
+| Safety | Are guardrails, rate limits, and stop conditions in place? |
+| Idempotency | Do retries avoid creating duplicate records/actions? |
+| Observability | Are logs, metrics, and audits captured for automation? |
+| Recovery | Is there a rollback/disable path? |
+| Human override | Can an authorized person pause/override? |
+| Testing | Are unit/integration/simulation/drill tests in place? |
 
-### 16.2. Bắt đầu bằng low-risk automation
+### 16.2. Start With Low-Risk Automation
 
-Ví dụ:
+Examples:
 
-- Prefill service metadata từ catalog.
-- Tạo draft incident record từ alert.
-- Gắn dashboard/runbook links.
-- Ghi event timestamp từ paging system.
-- Nhắc người phụ trách cập nhật.
-- Phát hiện missing required fields.
-- Tạo draft postmortem/action list.
+- Prefilling service metadata from the catalog.
+- Creating draft incident records from alerts.
+- Attaching dashboard/runbook links.
+- Recording event timestamps from the paging system.
+- Reminding owners to post updates.
+- Detecting missing required fields.
+- Creating draft postmortem/action lists.
 
-Các workflow này giảm thao tác lặp lại mà không tự đưa ra quyết định recovery có rủi ro cao.
+These workflows reduce repetitive tasks without making high-risk recovery decisions automatically.
 
-### 16.3. Human-in-the-loop
+### 16.3. Human-in-the-Loop
 
-Giữ người có authority cho:
+Keep authorized humans in charge of:
 
-- Severity override.
-- Major mitigation approval.
-- Failover hoặc data repair.
-- Security containment có ảnh hưởng rộng.
-- External/customer communication.
-- Resolve/close nếu recovery criteria phức tạp.
+- Severity overrides.
+- Major mitigation approvals.
+- Failovers or data repairs.
+- Broad-impact security containment.
+- External/customer communications.
+- Resolving/closing when recovery criteria are complex.
 
-Có thể tự động đề xuất hoặc thu thập evidence, nhưng quyền quyết định cần rõ.
+Automation can suggest or gather evidence, but decision authority must remain clear.
 
-### 16.4. Automation failure mode
+### 16.4. Automation Failure Modes
 
-Chuẩn bị cho:
+Prepare for:
 
-- Duplicate alert/record.
-- Stale service catalog mapping.
+- Duplicate alerts/records.
+- Stale service catalog mappings.
 - Missing/late telemetry.
-- Wrong severity suggestion.
-- Notification delivery failure.
-- State transition race.
-- Retry storm.
+- Incorrect severity suggestions.
+- Notification delivery failures.
+- State transition races.
+- Retry storms.
 - Automation credential expiry.
-- Workflow chạy khi incident đã cancelled/resolved.
+- Workflows firing after an incident is cancelled/resolved.
 
-Mỗi failure mode cần owner, alerting, fallback và cách tắt automation an toàn.
+Each failure mode needs an owner, alerting, fallback, and a safe way to disable the automation.
 
-## 17. Đo adoption và hiệu quả chuẩn hóa
+## 17. Measuring Adoption and Standardization Effectiveness
 
-Không đo adoption chỉ bằng số lượng người đã tham gia training hoặc số template đã publish.
+Do not measure adoption solely by training attendance or published templates.
 
-### 17.1. Adoption metrics
+### 17.1. Adoption Metrics
 
-- Tỷ lệ service trong scope có owner và on-call route.
-- Tỷ lệ incident dùng lifecycle/status chuẩn.
-- Tỷ lệ incident có severity rationale.
-- Tỷ lệ record có required fields theo stage.
-- Tỷ lệ workstream có owner.
-- Tỷ lệ update đúng cadence.
-- Tỷ lệ recovery có evidence/domain sign-off.
-- Tỷ lệ closure record liên kết follow-up actions.
+- Percentage of in-scope services with owners and on-call routes.
+- Percentage of incidents using the standard lifecycle/statuses.
+- Percentage of incidents with severity rationale.
+- Percentage of records with stage-required fields.
+- Percentage of workstreams with owners.
+- Percentage of updates meeting cadence.
+- Percentage of recoveries with evidence/domain sign-off.
+- Percentage of closure records linked to follow-up actions.
 
-### 17.2. Process quality
+### 17.2. Process Quality
 
-- Thời gian từ alert tới acknowledgement/triage.
-- Tỷ lệ state transition hợp lệ.
-- Số incident bị reopen/recurrence.
-- Tỷ lệ duplicate records.
-- Tỷ lệ missing/estimated timestamps.
-- Tỷ lệ action có owner/acceptance criteria.
-- Action completion và retest rate.
+- Time from alert to acknowledgement/triage.
+- Percentage of valid state transitions.
+- Count of reopened/recurring incidents.
+- Duplicate record rate.
+- Missing/estimated timestamp rate.
+- Percentage of actions with owners/acceptance criteria.
+- Action completion and retest rates.
 
-### 17.3. Outcome metrics
+### 17.3. Outcome Metrics
 
-- TTD/TTA/TTM/TTR theo severity/service/journey.
+- TTD/TTA/TTM/TTR by severity/service/journey.
 - User impact duration.
 - SLO/error budget impact.
 - Residual data/queue recovery time.
-- Recurrence của failure mode.
-- Runbook/alert improvement được kiểm chứng.
+- Failure mode recurrence.
+- Verified runbook/alert improvements.
 
-### 17.4. Không tối ưu adoption bằng cách ép điền
+### 17.4. Do Not Optimize Adoption by Forcing Entries
 
-Một record có đủ field nhưng toàn giá trị mặc định không phải record chất lượng. Theo dõi evidence, unknowns, correction rate và feedback. Nếu form quá dài, rút gọn hoặc chuyển field sang conditional.
+A fully populated record filled with default values is not a quality record. Track evidence, unknowns, correction rates, and feedback. If forms are too long, trim them or make fields conditional.
 
-## 18. Quản trị thay đổi và thúc đẩy adoption
+## 18. Change Management and Driving Adoption
 
-Chuẩn hóa incident management ảnh hưởng đến thói quen, vai trò và cách đánh giá công việc. Cần quản lý thay đổi như một chương trình vận hành.
+Standardizing incident management affects habits, roles, and how work is evaluated. Manage the change as an operational program.
 
-### 18.1. Stakeholder map
+### 18.1. Stakeholder Map
 
 - Engineering/service owners.
 - SRE/platform/on-call.
 - Support/customer operations.
 - Security/privacy.
-- Data/finance/payment.
+- Data/finance/payments.
 - Vendor management/procurement.
 - Leadership/risk/compliance.
 
-Mỗi nhóm có nhu cầu khác nhau. IC cần workflow nhanh; leadership cần status đáng tin; data owner cần recovery proof; support cần customer-safe wording.
+Each group has distinct needs. ICs need fast workflows; leadership needs reliable status; data owners need recovery proof; support needs customer-safe wording.
 
-### 18.2. Champion network
+### 18.2. Champion Network
 
-Chọn champion tại các domain để:
+Select champions within domains to:
 
-- Thu feedback.
-- Hỗ trợ pilot.
-- Giải thích severity/state.
-- Nhận diện template friction.
-- Chia sẻ bài học giữa các đội.
-- Báo exception và training gap.
+- Collect feedback.
+- Support the pilot.
+- Explain severity/states.
+- Identify template friction.
+- Share lessons across teams.
+- Report exceptions and training gaps.
 
-Champion không thay thế policy owner hoặc service owner.
+Champions do not replace policy owners or service owners.
 
-### 18.3. Training theo vai trò
+### 18.3. Role-Based Training
 
-| Nhóm | Nội dung |
+| Group | Content |
 |---|---|
-| On-call | Intake, triage, severity, record, escalation |
+| On-call | Intake, triage, severity, records, escalation |
 | IC | Command structure, decisions, updates, recovery gates |
-| Technical lead | Workstream, evidence, mitigation and verification |
+| Technical lead | Workstreams, evidence, mitigation and verification |
 | Communications/Support | Confirmed facts, customer impact, update cadence |
-| Service owner | Ownership, recovery criteria, runbook and sign-off |
-| Tool/platform admin | Schema, access, automation guardrails, audit |
-| Leadership | Severity, escalation, decision authority and status interpretation |
+| Service owner | Ownership, recovery criteria, runbooks and sign-off |
+| Tool/platform admin | Schema, access, automation guardrails, audits |
+| Leadership | Severity, escalation, decision authority, and status interpretation |
 
-### 18.4. Feedback channel
+### 18.4. Feedback Channel
 
-Cho phép người dùng báo:
+Allow users to report:
 
-- Field khó hiểu.
-- Template quá dài.
-- Status transition thiếu.
-- Alert routing sai.
-- Thiếu quyền.
-- Recovery criteria không phù hợp.
-- Automation gây duplicate hoặc noise.
+- Confusing fields.
+- Overly long templates.
+- Missing status transitions.
+- Incorrect alert routing.
+- Missing permissions.
+- Unsuitable recovery criteria.
+- Automation causing duplicates or noise.
 
-Review feedback định kỳ và ghi quyết định giữ/sửa/bỏ với lý do.
+Review feedback periodically and record keep/fix/drop decisions with rationale.
 
-## 19. Migration từ quy trình cũ
+## 19. Migrating From Legacy Processes
 
-Không cần sửa lịch sử hàng loạt nếu chưa có mapping đáng tin.
+Do not bulk-modify historical data without reliable mappings.
 
-### 19.1. Mapping state
+### 19.1. State Mapping
 
-Tạo mapping giữa legacy states và standard states:
+Create a mapping between legacy states and standard states:
 
-| Legacy state | Standard state gợi ý | Điều kiện |
+| Legacy State | Suggested Standard State | Condition |
 |---|---|---|
-| New/Reported | New | Chưa triage |
-| Assigned | Acknowledged hoặc Active | Tùy đã xác nhận trách nhiệm chưa |
-| In Progress | Active | Đang xử lý |
-| Workaround | Active/Monitoring | Phụ thuộc impact và recovery evidence |
-| Fixed | Monitoring hoặc Resolved | Cần xác minh tiêu chí |
-| Done | Closed | Chỉ khi closure requirements đạt |
-| Duplicate | Cancelled/Non-incident | Có link tới record chính |
+| New/Reported | New | Untriaged |
+| Assigned | Acknowledged or Active | Depending on whether ownership is confirmed |
+| In Progress | Active | Under handling |
+| Workaround | Active/Monitoring | Depends on impact and recovery evidence |
+| Fixed | Monitoring or Resolved | Needs criteria verification |
+| Done | Closed | Only when closure requirements pass |
+| Duplicate | Cancelled/Non-incident | Linked to primary record |
 
-Không map tự động khi legacy value mơ hồ. Ghi Unknown/Needs review.
+Never auto-map when legacy values are ambiguous. Mark as Unknown/Needs review.
 
-### 19.2. Mapping severity
+### 19.2. Severity Mapping
 
-So sánh rubric cũ và mới bằng sample incident đã khử dữ liệu. Lưu original severity và mapped severity cùng mapping version. Không dùng mapped severity để thay đổi kết quả lịch sử mà không có audit.
+Compare old and new rubrics using scrubbed sample incidents. Preserve original severity and mapped severity alongside the mapping version. Never use mapped severity to alter historical outcomes without an audit trail.
 
-### 19.3. Migration data
+### 19.3. Data Migration
 
-- Xác định source of truth.
-- Backup/export theo policy.
-- Chọn field mapping.
-- Kiểm tra duplicate/parent-child.
-- Kiểm tra timezone.
-- Giữ legacy ID.
-- Ghi migration batch/version.
-- Validate sample và reconcile counts.
-- Có rollback plan.
+- Identify the source of truth.
+- Backup/export per policy.
+- Choose field mappings.
+- Check duplicates/parent-child links.
+- Check timezones.
+- Preserve legacy IDs.
+- Record migration batch/version.
+- Validate samples and reconcile counts.
+- Have a rollback plan.
 
-### 19.4. Coexistence window
+### 19.4. Coexistence Window
 
-Trong giai đoạn chuyển đổi, có thể cần đọc legacy record nhưng chỉ tạo mới ở workflow chuẩn. Nêu rõ ngày cutover, ngoại lệ và cách xử lý incident đang mở qua thời điểm cutover.
+During transition, teams may need to read legacy records while creating new ones only in the standard workflow. State the cutover date, exceptions, and how incidents open across the cutover boundary are handled.
 
-## 20. Governance và ownership của standard
+## 20. Governance and Ownership of the Standard
 
-Chuẩn phải có người quản lý, lịch review và quy trình exception.
+Standards require custodians, review schedules, and an exception process.
 
-### 20.1. Vai trò governance
+### 20.1. Governance Roles
 
-- Standard Owner: chịu trách nhiệm nội dung và version.
-- Incident Process Council: phê duyệt thay đổi lớn và exception.
-- Service Owner: định nghĩa domain impact/recovery criteria.
-- Tool Owner: triển khai schema/integration/automation.
-- Data Owner: taxonomy, retention và analytics semantics.
-- Security/Privacy: access và sensitive data requirements.
-- Training Lead/Champions: adoption và feedback.
+- Standard Owner: accountable for content and versions.
+- Incident Process Council: approves major changes and exceptions.
+- Service Owner: defines domain impact/recovery criteria.
+- Tool Owner: implements schemas/integrations/automation.
+- Data Owner: taxonomy, retention, and analytics semantics.
+- Security/Privacy: access and sensitive data requirements.
+- Training Lead/Champions: adoption and feedback.
 
-### 20.2. Review triggers
+### 20.2. Review Triggers
 
-Review standard khi:
+Review the standard when:
 
-- Incident nghiêm trọng bộc lộ gap.
-- State/field gây hiểu nhầm.
-- Service portfolio hoặc operating model thay đổi.
-- Tool migration/schema change.
-- Security/privacy requirement thay đổi.
-- Automation gây lỗi hoặc duplicate.
-- Exercise cho thấy role/authority không rõ.
+- A severe incident exposes a gap.
+- States/fields cause confusion.
+- Service portfolio or operating model changes.
+- Tool migration/schema changes occur.
+- Security/privacy requirements change.
+- Automation causes errors or duplicates.
+- Exercises reveal unclear roles/authority.
 
-### 20.3. Exception policy
+### 20.3. Exception Policy
 
-Exception cần:
+Exceptions require:
 
-- Lý do.
+- Reason.
 - Service/scope.
 - Risk.
 - Compensating control.
 - Approver.
 - Expiry/review date.
-- Migration plan nếu exception tạm thời.
+- Migration plan if the exception is temporary.
 
-Không để exception vĩnh viễn chỉ vì đội chưa có thời gian áp dụng standard.
+Never grant permanent exceptions merely because a team lacked time to adopt the standard.
 
-## 21. Ví dụ lộ trình 90 ngày
+## 21. Example 90-Day Roadmap
 
-Đây là ví dụ để tổ chức điều chỉnh theo quy mô, không phải deadline mặc định.
+This is an example for organizations to scale to size, not a default deadline.
 
-| Thời gian | Trọng tâm | Kết quả |
+| Timeframe | Focus | Output |
 |---|---|---|
-| Tuần 1–2 | Discovery và baseline | Current-state map, gap register, sponsor |
-| Tuần 3–4 | Thiết kế lifecycle, severity, role và record schema | Draft standard và template pack |
-| Tuần 5 | Review liên chức năng và tabletop | Standard được hiệu chỉnh, recovery gates rõ |
-| Tuần 6–7 | Pilot trên 2–3 service | Record thật/pilot feedback và friction log |
-| Tuần 8 | Điều chỉnh template, taxonomy và training | Candidate standard version 1 |
-| Tuần 9–10 | Rollout theo domain/service tier | Owner register và adoption tracking |
-| Tuần 11 | Bật low-risk automation | Draft record, metadata, timestamp, reminders |
-| Tuần 12–13 | Review outcome và mở rộng có điều kiện | Automation readiness review và roadmap tiếp |
+| Weeks 1–2 | Discovery and baseline | Current-state map, gap register, sponsor |
+| Weeks 3–4 | Design lifecycle, severity, roles, and record schema | Draft standard and template pack |
+| Week 5 | Cross-functional review and tabletop | Calibrated standard, clear recovery gates |
+| Weeks 6–7 | Pilot on 2–3 services | Real records/pilot feedback and friction log |
+| Week 8 | Refine templates, taxonomy, and training | Candidate standard version 1 |
+| Weeks 9–10 | Rollout by domain/service tier | Owner register and adoption tracking |
+| Week 11 | Enable low-risk automation | Draft records, metadata, timestamps, reminders |
+| Weeks 12–13 | Outcome review and conditional expansion | Automation readiness review and next roadmap |
 
-### 21.1. Điều kiện để tiếp tục qua từng giai đoạn
+### 21.1. Conditions to Advance Between Phases
 
-Không mở rộng chỉ vì đã hết tuần. Chuyển giai đoạn khi exit criteria đạt, owner xác nhận và các blocker quan trọng được xử lý hoặc có exception được phê duyệt.
+Do not advance merely because weeks have elapsed. Advance when exit criteria are met, owners confirm, and key blockers are resolved or covered by an approved exception.
 
-## 22. Mẫu incident record chuẩn
+## 22. Sample Standard Incident Record
 
-YAML sau minh họa cấu trúc dữ liệu. Điều chỉnh field names và enum theo incident platform của tổ chức.
+The YAML below illustrates the data structure. Adjust field names and enums to match the organization's incident platform.
 
 ```yaml
 incident:
@@ -1168,21 +1168,21 @@ incident:
     follow_up_action_refs: []
 ```
 
-Không đưa secret, raw payment credentials hoặc PII vào record. Field null/unknown phải được giữ đúng nghĩa, không tự điền bằng giá trị giả.
+Do not include secrets, raw payment credentials, or PII in records. Null/unknown fields must retain their proper meaning rather than being populated with fake values.
 
-## 23. Mẫu lifecycle transition matrix
+## 23. Sample Lifecycle Transition Matrix
 
-| From | To | Required evidence | Authority | Automation guidance |
+| From | To | Required Evidence | Authority | Automation Guidance |
 |---|---|---|---|---|
-| New | Acknowledged | Owner/ack event | On-call/assigned team | Có thể tự ghi ack từ paging audit |
-| Acknowledged | Active | Triage xác nhận incident | Incident lead/IC theo policy | Có thể đề xuất, cần xác nhận nếu severity cao |
-| Active | Monitoring | Mitigation effective và impact trend | IC + domain owner khi cần | Tạo draft/nhắc evidence; không tự chuyển chỉ từ command success |
-| Monitoring | Resolved | Recovery criteria và sign-off | IC/authorized owner | Có thể validate field; quyết định vẫn có authority |
-| Resolved | Closed | Closure fields và review | Closure owner | Có thể kiểm tra completeness |
-| Resolved | Active/Reopened | Recurrence hoặc recovery invalid | IC/authorized role | Tạo alert/suggest; không xóa history |
-| New/Active | Cancelled | Non-incident/duplicate reason | Authorized triage owner | Có thể gợi ý duplicate, cần xác nhận |
+| New | Acknowledged | Owner/ack event | On-call/assigned team | Can auto-record ack from paging audit |
+| Acknowledged | Active | Triage confirms incident | Incident lead/IC per policy | Can suggest, require confirmation for high severity |
+| Active | Monitoring | Mitigation effective and impact trend | IC + domain owner when needed | Create draft/remind for evidence; do not auto-transition on command success alone |
+| Monitoring | Resolved | Recovery criteria and sign-off | IC/authorized owner | Can validate fields; decision remains with authority |
+| Resolved | Closed | Closure fields and review | Closure owner | Can check completeness |
+| Resolved | Active/Reopened | Recurrence or invalid recovery | IC/authorized role | Alert/suggest; never erase history |
+| New/Active | Cancelled | Non-incident/duplicate reason | Authorized triage owner | Can suggest duplicate, requires confirmation |
 
-## 24. Mẫu internal status update
+## 24. Sample Internal Status Update
 
 ```text
 INCIDENT UPDATE — [UTC timestamp]
@@ -1210,7 +1210,7 @@ Recovery:
 Next update: [UTC time]
 ```
 
-## 25. Mẫu closure review
+## 25. Sample Closure Review
 
 ```yaml
 closure_review:
@@ -1233,147 +1233,147 @@ closure_review:
   due_date: "2026-12-03"
 ```
 
-Closure review minh họa đang blocked vì thiếu evidence. Không chuyển Closed chỉ để hoàn tất workflow.
+The sample closure review is blocked due to missing evidence. Do not transition to Closed merely to complete a workflow.
 
-## 26. Những lỗi thường gặp khi chuẩn hóa và mở rộng
+## 26. Common Mistakes When Standardizing and Scaling
 
-| Sai lầm | Hậu quả | Cách làm tốt hơn |
+| Mistake | Consequence | Better Practice |
 |---|---|---|
-| Bắt đầu bằng cấu hình tool | Tool phản ánh các định nghĩa chưa thống nhất | Chốt lifecycle, role và data semantics trước |
-| Trộn phase với status | Workflow khó hiểu và analytics sai | Tách phase/status/severity/workstream |
-| Severity không có rubric | Đội phân cấp khác nhau | Dùng impact dimensions và examples |
-| Chỉ có một status “resolved” | Không biết mitigation/recovery đang ở đâu | Tách Monitoring, Resolved, Closed theo nhu cầu |
-| Required fields quá nhiều lúc intake | Chậm triage, dữ liệu bị bịa | Required theo lifecycle stage |
-| Ép timestamp chính xác khi không có evidence | Metrics sai | Cho phép estimated/unknown và confidence |
-| Free text cho mọi taxonomy | Khó phân tích | Controlled values cộng narrative |
-| Auto-close theo alert green | Bỏ sót queue/data/customer impact | Recovery gates và owner sign-off |
-| Auto-lower severity | Che impact | Human authority và audit |
-| Không có reopen policy | Recurrence bị mất dấu | Reopen/link và giữ transition history |
-| Pilot quá rộng | Không tìm được nguyên nhân friction | Pilot nhỏ nhưng đa dạng |
-| Training chỉ một lần | Adoption giảm sau rollout | Role-based training và champions |
-| Không có template owner | Schema drift | Versioning và governance |
-| Migration ghi đè lịch sử | Mất traceability | Giữ legacy values và mapping version |
-| KPI completeness hình thức | Field đầy nhưng không đáng tin | Đo evidence và correction rate |
-| Automation không có kill switch | Lỗi lan rộng | Guardrail, monitoring, disable/rollback |
-| Exception không hết hạn | Standard bị phân mảnh | Owner, approver và expiry |
-| Không đo action effectiveness | Postmortem backlog không cải thiện | Acceptance criteria và retest |
+| Starting by configuring the tool | Tool reflects inconsistent definitions | Finalize lifecycle, roles, and data semantics first |
+| Mixing phase with status | Confusing workflow and wrong analytics | Separate phase/status/severity/workstream |
+| Severity without a rubric | Teams classify differently | Use impact dimensions and examples |
+| Only one "resolved" status | Cannot tell where mitigation/recovery stands | Separate Monitoring, Resolved, Closed as needed |
+| Too many required fields at intake | Slow triage, fabricated data | Require fields by lifecycle stage |
+| Forcing exact timestamps without evidence | Inaccurate metrics | Allow estimated/unknown and confidence |
+| Free text for all taxonomies | Hard to analyze | Controlled values plus narrative |
+| Auto-closing on green alerts | Misses queue/data/customer impact | Recovery gates and owner sign-off |
+| Auto-lowering severity | Masks impact | Human authority and audit trail |
+| No reopen policy | Recurrence loses traceability | Reopen/link and preserve transition history |
+| Oversized pilot | Cannot isolate causes of friction | Small yet diverse pilot |
+| One-off training | Adoption fades post-rollout | Role-based training and champions |
+| No template owner | Schema drift | Versioning and governance |
+| Migration overwrites history | Loss of traceability | Keep legacy values and mapping versions |
+| Cosmetic completeness KPIs | Fields full but untrustworthy | Measure evidence and correction rates |
+| Automation without a kill switch | Errors spread widely | Guardrails, monitoring, disable/rollback |
+| Unexpiring exceptions | Standard fragments | Owners, approvers, and expiries |
+| Not measuring action effectiveness | Postmortem backlog fails to improve | Acceptance criteria and retesting |
 
-## 27. Tình huống thực hành
+## 27. Practice Scenarios
 
-**Tình huống A — Hai đội dùng “resolved” khác nhau.** Một đội dùng khi mitigation chạy; đội kia chờ data reconciliation.
+**Scenario A — Two teams use "resolved" differently.** One uses it when mitigation runs; the other waits for data reconciliation.
 
-*Gợi ý:* Tách Mitigated, Restored, Verified, Resolved và Closed; định nghĩa entry/exit criteria.
+*Suggested Guidance:* Separate Mitigated, Restored, Verified, Resolved, and Closed; define entry/exit criteria.
 
-**Tình huống B — Tool yêu cầu root cause lúc intake.**
+**Scenario B — Tool requires root cause at intake.**
 
-*Gợi ý:* Chuyển root cause thành field conditional/post-incident; intake chỉ cần symptom, impact, source và owner.
+*Suggested Guidance:* Move root cause to conditional/post-incident fields; intake needs only symptoms, impact, source, and owner.
 
-**Tình huống C — Severity SEV-1 ở một service nhưng SEV-3 ở service khác cho impact tương tự.**
+**Scenario C — Severity is SEV-1 in one service yet SEV-3 in another for similar impact.**
 
-*Gợi ý:* Xây severity rubric theo impact dimensions và service criticality, review bằng sample incidents.
+*Suggested Guidance:* Build a severity rubric using impact dimensions and service criticality, and review with sample incidents.
 
-**Tình huống D — Alert tự tạo nhiều incident record trùng.**
+**Scenario D — Alerts auto-create multiple duplicate incident records.**
 
-*Gợi ý:* Định nghĩa deduplication key, parent/child link và human review cho ambiguous match.
+*Suggested Guidance:* Define deduplication keys, parent/child links, and human review for ambiguous matches.
 
-**Tình huống E — Automation tự đóng incident khi alert hết.**
+**Scenario E — Automation auto-closes incidents when alerts clear.**
 
-*Gợi ý:* Tắt auto-close, xác định recovery gates và yêu cầu IC/domain owner xác nhận.
+*Suggested Guidance:* Disable auto-close, define recovery gates, and require IC/domain owner confirmation.
 
-**Tình huống F — Pilot service không có recovery criteria.**
+**Scenario F — Pilot service lacks recovery criteria.**
 
-*Gợi ý:* Tạm dừng automation readiness; service owner định nghĩa critical journeys, SLI và data invariants.
+*Suggested Guidance:* Pause automation readiness; service owner defines critical journeys, SLIs, and data invariants.
 
-**Tình huống G — Migration severity làm thay đổi lịch sử.**
+**Scenario G — Severity migration alters historical records.**
 
-*Gợi ý:* Giữ original value, mapped value và mapping version; không overwrite audit history.
+*Suggested Guidance:* Preserve original values, mapped values, and mapping versions; never overwrite audit history.
 
-**Tình huống H — Một incident đang mở qua ngày cutover.**
+**Scenario H — An incident stays open across the cutover date.**
 
-*Gợi ý:* Quy định coexistence mapping, giữ record ID và chuyển state có audit; không tạo record mới không liên kết.
+*Suggested Guidance:* Define coexistence mapping, retain the record ID, and transition states with audit trails; do not create unlinked new records.
 
-**Tình huống I — Template yêu cầu customer count nhưng chưa có dữ liệu.**
+**Scenario I — Template demands customer count before data exists.**
 
-*Gợi ý:* Cho phép unknown/estimated, ghi source/confidence và tạo follow-up.
+*Suggested Guidance:* Allow unknown/estimated, record source/confidence, and create a follow-up.
 
-**Tình huống J — IC có quyền declare nhưng không có quyền data repair.**
+**Scenario J — IC has declaration authority but lacks data repair authority.**
 
-*Gợi ý:* Authority matrix tách quyền điều phối khỏi quyền domain; yêu cầu Data Owner approval.
+*Suggested Guidance:* The authority matrix separates coordination authority from domain authority; require Data Owner approval.
 
-**Tình huống K — Dashboard báo TTR giảm nhưng incident reopen tăng.**
+**Scenario K — Dashboard shows TTR dropping while incident reopens rise.**
 
-*Gợi ý:* Phân tích recovery criteria, close timing, severity mix và recurrence; không kết luận chỉ từ TTR.
+*Suggested Guidance:* Analyze recovery criteria, closure timing, severity mix, and recurrence; do not judge from TTR alone.
 
-**Tình huống L — Một team muốn exception vĩnh viễn.**
+**Scenario L — A team requests a permanent exception.**
 
-*Gợi ý:* Ghi risk, compensating control, approver và expiry/review date; yêu cầu migration plan.
+*Suggested Guidance:* Log risk, compensating controls, approver, and expiry/review date; require a migration plan.
 
-**Tình huống M — Incident record có raw token trong log excerpt.**
+**Scenario M — An incident record contains a raw token in a log excerpt.**
 
-*Gợi ý:* Hạn chế access, xử lý exposure theo policy, redact/rotate nếu cần và sửa evidence handling.
+*Suggested Guidance:* Restrict access, handle exposure per policy, redact/rotate if needed, and fix evidence handling.
 
-**Tình huống N — Automation gửi customer update từ draft AI-generated.**
+**Scenario N — Automation sends customer updates from an AI-generated draft.**
 
-*Gợi ý:* Yêu cầu approval và confirmed facts; giới hạn automation ở tạo draft/validation nếu chưa có authority.
+*Suggested Guidance:* Require approval and confirmed facts; restrict automation to drafting/validation without publishing authority.
 
-**Tình huống O — Service owner thay đổi recovery criteria trong incident.**
+**Scenario O — Service owner changes recovery criteria mid-incident.**
 
-*Gợi ý:* Ghi decision, reason, authority và timestamp; không sửa tiêu chí ngầm để đạt resolved.
+*Suggested Guidance:* Log decision, reason, authority, and timestamp; never quietly alter criteria to reach resolved.
 
-**Tình huống P — Pilot đạt adoption nhưng on-call phản hồi form quá dài.**
+**Scenario P — Pilot achieves adoption, yet on-call engineers report forms are too long.**
 
-*Gợi ý:* Xem field usage và lifecycle stage, chuyển field sang conditional hoặc auto-populate có nguồn; giữ lại dữ liệu thực sự cần.
+*Suggested Guidance:* Audit field usage by lifecycle stage, make fields conditional or auto-populated from trusted sources, and keep only truly needed data.
 
-## 28. Checklist chuẩn hóa trước tự động hóa
+## 28. Pre-Automation Standardization Checklist
 
-**Lifecycle và severity**
+**Lifecycle and severity**
 
-- [ ] Lifecycle phases được định nghĩa.
-- [ ] Status có entry/exit criteria và transition authority.
-- [ ] Phase, status, severity và workstream được tách rõ.
-- [ ] Severity rubric có impact dimensions và examples.
-- [ ] Severity changes có history, reason và approver.
-- [ ] Reopen, duplicate, cancelled và exception được định nghĩa.
+- [ ] Lifecycle phases are defined.
+- [ ] Statuses have entry/exit criteria and transition authority.
+- [ ] Phase, status, severity, and workstream are clearly separated.
+- [ ] Severity rubric includes impact dimensions and examples.
+- [ ] Severity changes retain history, reasons, and approvers.
+- [ ] Reopen, duplicate, cancelled, and exceptions are defined.
 
-**Roles và recovery**
+**Roles and recovery**
 
-- [ ] IC, Technical Lead, Scribe, Communications và domain owners rõ.
-- [ ] Authority matrix bao gồm declare, mitigation, data/security và resolve.
-- [ ] Service owner/on-call route/dependency được quản lý.
-- [ ] Critical user journeys và recovery criteria được định nghĩa.
-- [ ] Mitigated, restored, verified, resolved và closed được phân biệt.
+- [ ] IC, Technical Lead, Scribe, Communications, and domain owners are clear.
+- [ ] Authority matrix covers declaration, mitigation, data/security, and resolution.
+- [ ] Service owners/on-call routes/dependencies are managed.
+- [ ] Critical user journeys and recovery criteria are defined.
+- [ ] Mitigated, restored, verified, resolved, and closed are distinguished.
 
-**Record và templates**
+**Records and templates**
 
-- [ ] Incident ID và schema version ổn định.
-- [ ] Required/conditional fields theo lifecycle stage.
-- [ ] Taxonomy cho service, type, severity, status và impact.
-- [ ] Timeline có event semantics, UTC và confidence.
-- [ ] Intake, triage, command, mitigation, recovery, update và closure templates sẵn sàng.
-- [ ] Evidence references, privacy và retention được xác định.
-- [ ] Template có owner, version và change history.
+- [ ] Incident IDs and schema versions are stable.
+- [ ] Required/conditional fields follow lifecycle stages.
+- [ ] Taxonomies exist for service, type, severity, status, and impact.
+- [ ] Timelines include event semantics, UTC, and confidence.
+- [ ] Intake, triage, command, mitigation, recovery, update, and closure templates are ready.
+- [ ] Evidence references, privacy, and retention are defined.
+- [ ] Templates have owners, versions, and change history.
 
 **Adoption**
 
-- [ ] Current-state map và baseline được thu thập.
-- [ ] Pilot có service đa dạng và owner tham gia.
-- [ ] Training theo role và champion network.
-- [ ] Feedback/exception workflow hoạt động.
-- [ ] Migration giữ legacy ID và audit history.
-- [ ] Exit criteria được dùng trước khi mở rộng.
+- [ ] Current-state map and baseline are collected.
+- [ ] Pilot includes diverse services and engaged owners.
+- [ ] Role-based training and champion network exist.
+- [ ] Feedback/exception workflows operate.
+- [ ] Migration preserves legacy IDs and audit history.
+- [ ] Exit criteria gate expansion.
 
 **Automation readiness**
 
-- [ ] Trigger/state/data semantics ổn định.
-- [ ] Input có source, quality và ownership.
-- [ ] Idempotency và duplicate handling được test.
-- [ ] Audit, monitoring, kill switch và rollback sẵn sàng.
-- [ ] Human approval giữ cho quyết định rủi ro.
-- [ ] Automation failure scenarios đã được diễn tập.
-- [ ] Closure không chỉ dựa vào alert green.
+- [ ] Trigger/state/data semantics are stable.
+- [ ] Inputs have sources, quality flags, and ownership.
+- [ ] Idempotency and duplicate handling are tested.
+- [ ] Audits, monitoring, kill switches, and rollbacks are ready.
+- [ ] Human approvals are retained for risky decisions.
+- [ ] Automation failure scenarios have been drilled.
+- [ ] Closure never relies solely on green alerts.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Hãy chuẩn hóa cách tổ chức xử lý và ghi nhận incident trước khi tự động hóa các bước đó.** Thống nhất lifecycle, severity, role/authority, state transitions, timestamps, recovery gates và mẫu hồ sơ; thử bằng pilot có scope rõ; điều chỉnh từ evidence và feedback; sau đó mới mở rộng và tự động hóa từng workflow có rủi ro phù hợp.
+**Standardize how the organization handles and records incidents before automating those steps.** Align on the lifecycle, severity, roles/authority, state transitions, timestamps, recovery gates, and record templates; validate via a well-scoped pilot; refine from evidence and feedback; and only then scale and automate workflows commensurate with risk.
 
-Automation readiness đòi hỏi định nghĩa ổn định, dữ liệu có nguồn, owner rõ, audit trail, idempotency, safety guardrails, human override và rollback. Tự động hóa nên bắt đầu từ thu thập metadata, liên kết evidence, nhắc cập nhật và kiểm tra completeness. Các quyết định về severity, mitigation có blast radius, data repair, customer communication và recovery vẫn phải có authority phù hợp. Một quy trình chuẩn chỉ có giá trị khi các đội áp dụng được, dữ liệu phản ánh đúng thực tế và việc cải tiến được kiểm chứng qua incident lẫn diễn tập.
+Automation readiness demands stable definitions, sourced data, clear ownership, audit trails, idempotency, safety guardrails, human overrides, and rollbacks. Automation should begin with metadata enrichment, evidence linking, update reminders, and completeness checks. Decisions on severity, mitigations with blast radius, data repair, customer communications, and recovery must still retain appropriate authority. A standard only holds value when teams can adopt it, data reflects reality, and improvements are verified through both incidents and drills.

@@ -1,8 +1,8 @@
-# Quy tắc kế thừa, loại trừ và thứ tự callback
+# Callback Inheritance, Exclusion, and Ordering Rules
 
-Khi một entity trong JPA phát sinh sự kiện vòng đời, ví dụ được `persist`, `update`, `remove` hoặc `load`, callback không nhất thiết chỉ là một phương thức trong chính entity đó. Ứng dụng có thể khai báo callback ở **entity**, **mapped superclass**, **entity listener class**, hoặc khai báo **default listeners** cho toàn persistence unit. Nếu có kế thừa, một thao tác lưu đơn giản có thể kích hoạt cả chuỗi phương thức.
+When a JPA entity triggers a lifecycle event—such as `persist`, `update`, `remove`, or `load`—the callback is not necessarily a single method inside that entity class. An application may declare callbacks on the **entity**, a **mapped superclass**, an **entity listener class**, or declare **default listeners** for the entire persistence unit. With inheritance, a simple save operation can trigger an entire chain of methods.
 
-Ví dụ, một `PurchaseOrder` kế thừa `AuditedEntity`, cả hai có `@PrePersist`; đồng thời superclass và subclass mỗi lớp đăng ký listener riêng:
+For example, `PurchaseOrder` extends `AuditedEntity`, both having `@PrePersist`; meanwhile, superclass and subclass each register their own listener:
 
 ```java
 @MappedSuperclass
@@ -20,33 +20,33 @@ class PurchaseOrder extends AuditedEntity {
 }
 ```
 
-Khi gọi `entityManager.persist(order)`, các callback không được gọi ngẫu nhiên. Theo quy tắc Jakarta Persistence, **listeners bên ngoài được gọi trước callback khai báo trực tiếp trong entity/mapped superclass**, và các phần tử thừa kế thường được xử lý **từ lớp cha tổng quát nhất đến lớp con cụ thể nhất**. Nếu có default listener, nó được gọi trước các entity listeners.
+When `entityManager.persist(order)` is called, callbacks are not invoked randomly. Under Jakarta Persistence rules, **external listeners are invoked before callbacks declared directly on the entity/mapped superclass**, and inherited elements are generally processed **from the most general superclass down to the most specific subclass**. If default listeners exist, they are invoked before entity listeners.
 
-Mặt khác, `@ExcludeDefaultListeners` và `@ExcludeSuperclassListeners` cho phép loại trừ **những nhóm listener khác nhau**, nhưng không phải cơ chế tắt mọi callback ở lớp cha. Việc override phương thức callback trong Java lại tạo ra một kiểu thay đổi thứ tự/kết quả khác nữa.
+On the other hand, `@ExcludeDefaultListeners` and `@ExcludeSuperclassListeners` exclude **different groups of listeners**, yet neither is a mechanism to turn off all callbacks in superclasses. Overriding a callback method in Java creates yet another kind of change in ordering and outcome.
 
-Bài này giải thích **quy tắc kế thừa, loại trừ và thứ tự callback** trong chương **Sự kiện vòng đời** của module **Data Persistence Relational Access ORM JPA**. Nội dung được xây dựng theo ngữ nghĩa của Jakarta Persistence 3.2, đồng thời nêu rõ những chỗ thứ tự không được bảo đảm portable và những khác biệt cần chú ý khi dùng Hibernate hoặc XML metadata.
+This lesson explains **callback inheritance, exclusion, and ordering rules** in the **Lifecycle Events** chapter of the **Data Persistence Relational Access ORM JPA** module. Content is based on Jakarta Persistence 3.2 semantics, while highlighting where ordering is not guaranteed portable and which differences matter when using Hibernate or XML metadata.
 
-## 1. Callback vòng đời là gì?
+## 1. What is a lifecycle callback?
 
-**Lifecycle callback** là phương thức được JPA provider gọi khi một entity đi qua sự kiện nhất định trong vòng đời persistence.
+A **lifecycle callback** is a method invoked by the JPA provider when an entity passes through a specific event in its persistence lifecycle.
 
-Các annotation callback chuẩn thường gặp:
+Common standard callback annotations:
 
-| Annotation | Ý nghĩa khái quát | Điểm cần nhớ |
+| Annotation | General meaning | Key point to remember |
 |---|---|---|
-| `@PrePersist` | Trước thao tác đưa entity mới vào quản lý/persist theo lifecycle | Có thể khởi tạo field không phải quan hệ |
-| `@PostPersist` | Sau thao tác INSERT/persist được đồng bộ vào DB theo semantics provider | Không đồng nghĩa toàn transaction đã commit |
-| `@PreUpdate` | Trước database UPDATE của entity managed bị thay đổi | Không bắt buộc chạy chỉ vì gọi một setter |
-| `@PostUpdate` | Sau database UPDATE theo lifecycle | Có thể xảy ra trong flush, trước commit |
-| `@PreRemove` | Trước entity bị remove | Không đồng nghĩa đã DELETE/commit xong |
-| `@PostRemove` | Sau DELETE/removal theo lifecycle | Không bảo đảm side effect ngoài DB được commit |
-| `@PostLoad` | Sau khi entity được nạp vào context hoặc refresh | Có thể kích hoạt khi load từ cache/provider, không chỉ câu SQL trực tiếp |
+| `@PrePersist` | Before putting a new entity under management/persisting per lifecycle | May initialize non-relationship fields |
+| `@PostPersist` | After the INSERT/persist operation is synchronized to the DB per provider semantics | Does not mean the entire transaction committed |
+| `@PreUpdate` | Before database UPDATE of a modified managed entity | Not forced to run merely because a setter was called |
+| `@PostUpdate` | After database UPDATE per lifecycle | May occur during flush, before commit |
+| `@PreRemove` | Before the entity is removed | Does not mean DELETE/commit finished |
+| `@PostRemove` | After DELETE/removal per lifecycle | Does not guarantee external side effects committed |
+| `@PostLoad` | After entity is loaded into context or refreshed | Can trigger when loading from cache/provider, not just direct SQL |
 
-Các annotation trên nằm trong package `jakarta.persistence`. Đừng nhầm chúng với callback của Spring, Hibernate event system hoặc domain events tự định nghĩa.
+These annotations live in package `jakarta.persistence`. Do not confuse them with Spring callbacks, the Hibernate event system, or custom domain events.
 
-### 1.1. Một event có thể có nhiều callbacks
+### 1.1. One event can have multiple callbacks
 
-Giả sử một `@PreUpdate` event:
+Suppose a `@PreUpdate` event occurs:
 
 ```text
 DefaultChangeListener.onPreUpdate(...)
@@ -64,23 +64,23 @@ AuditedEntity.beforeUpdate()
 PurchaseOrder.beforeUpdate()
 ```
 
-Đây là ví dụ về một chuỗi có đầy đủ các cấp; thực tế nhóm nào xuất hiện phụ thuộc annotation, XML metadata và exclusion.
+This illustrates a chain with all tiers present; which groups actually appear depends on annotations, XML metadata, and exclusions.
 
-### 1.2. Callback không phải business command
+### 1.2. A callback is not a business command
 
-`order.ship()` là hành động nghiệp vụ do code gọi. `@PreUpdate` là sự kiện do provider gọi khi entity được cập nhật. Không nên dùng callback để thay mọi quy tắc domain, vì thao tác bulk JPQL/native SQL, transaction timing và quan hệ có thể khiến callback không chạy theo cách bạn tưởng.
+`order.ship()` is a business action called by code. `@PreUpdate` is an event invoked by the provider when the entity is updated. Do not use callbacks to replace all domain rules, because bulk JPQL/native SQL, transaction timing, and relationships can prevent callbacks from firing the way you imagine.
 
-## 2. Ba nơi khai báo callback
+## 2. Three places to declare callbacks
 
-Về mặt kiến trúc, JPA cho phép callback xuất hiện ở ba vị trí:
+Architecturally, JPA allows callbacks in three positions:
 
-1. **Trong entity class**.
-2. **Trong mapped superclass** hoặc superclass entity.
-3. **Trong entity listener class** được liên kết bằng `@EntityListeners` hoặc metadata XML.
+1. **Inside the entity class**.
+2. **Inside a mapped superclass** or entity superclass.
+3. **Inside an entity listener class** bound via `@EntityListeners` or XML metadata.
 
-Ngoài ra, **default entity listeners** có thể được cấu hình cho persistence unit qua XML descriptor.
+Additionally, **default entity listeners** can be configured for the persistence unit via an XML descriptor.
 
-### 2.1. Callback trực tiếp trong entity
+### 2.1. Callback directly inside an entity
 
 ```java
 import jakarta.persistence.Entity;
@@ -104,9 +104,9 @@ public class CatalogItem {
 }
 ```
 
-Với dạng này, callback không nhận đối số vì nó đang chạy **trên chính entity instance**.
+In this form, the callback takes no arguments because it runs **on the entity instance itself**.
 
-### 2.2. Callback trong mapped superclass
+### 2.2. Callback inside a mapped superclass
 
 ```java
 import jakarta.persistence.MappedSuperclass;
@@ -127,11 +127,11 @@ public abstract class AuditedEntity {
 }
 ```
 
-Mọi entity subclass thích hợp thừa kế persistent fields/methods từ `AuditedEntity`. Callback `assignCreatedAt` có thể được áp dụng cho lifecycle của các entity con theo quy tắc inheritance.
+Every applicable entity subclass inherits persistent fields/methods from `AuditedEntity`. The `assignCreatedAt` callback applies to child entities' lifecycles per inheritance rules.
 
-`@MappedSuperclass` **không phải `@Entity` độc lập**, nên không thể mặc định gọi `em.find(AuditedEntity.class, id)` như khi tìm một entity class bình thường. Vai trò ở đây là chia sẻ mapping/callback logic trong cây kế thừa.
+`@MappedSuperclass` **is not an independent `@Entity`**, so you cannot call `em.find(AuditedEntity.class, id)` as you would for a normal entity class. Its role here is sharing mapping/callback logic across the inheritance tree.
 
-### 2.3. Callback trong entity listener class
+### 2.3. Callback inside an entity listener class
 
 ```java
 import jakarta.persistence.PrePersist;
@@ -149,7 +149,7 @@ public class AuditListener {
 }
 ```
 
-Đăng ký:
+Registration:
 
 ```java
 import jakarta.persistence.Entity;
@@ -162,76 +162,76 @@ public class CatalogItem {
 }
 ```
 
-Listener là class riêng, method nhận entity instance làm đối số. Một listener class có thể được dùng lại cho nhiều entity types khi chữ ký/phạm vi phù hợp.
+A listener is a separate class whose method receives the entity instance as an argument. One listener class can be reused across multiple entity types when its signature and scope fit.
 
-### 2.4. Sự khác biệt về chữ ký method
+### 2.4. Method signature differences
 
-| Vị trí | Dạng callback |
+| Location | Callback form |
 |---|---|
-| Entity hoặc mapped superclass | `void method()` |
-| Entity listener class | `void method(S entity)`, trong đó `S` là kiểu phù hợp với entity được nghe |
+| Entity or mapped superclass | `void method()` |
+| Entity listener class | `void method(S entity)`, where `S` is a type compatible with the listened entity |
 
-Ví dụ:
+Examples:
 
 ```java
 @PreUpdate
 protected void onEntityUpdate() {
-    // Trong entity: không tham số
+    // In entity: no parameters
 }
 ```
 
 ```java
 @PreUpdate
 public void onListenerUpdate(PurchaseOrder order) {
-    // Trong listener: nhận entity
+    // In listener: receives entity
 }
 ```
 
-Nếu listener được áp dụng cho nhiều entity classes không có cùng base type, một tham số `Object` có thể thích hợp hơn. Nếu nó chỉ nghe `PurchaseOrder`, kiểu `PurchaseOrder` giúp code rõ ràng.
+If a listener applies to multiple entity classes lacking a common base type, an `Object` parameter may be more suitable. If it listens only to `PurchaseOrder`, using `PurchaseOrder` keeps the code explicit.
 
-## 3. Quy tắc tổng quát: thứ tự các nhóm callback
+## 3. General rule: ordering of callback groups
 
-Với **cùng một lifecycle event**, thứ tự theo Jakarta Persistence 3.2 có thể ghi nhớ như sau:
+For **the same lifecycle event**, the order under Jakarta Persistence 3.2 can be remembered as follows:
 
-<escape>1.</escape> **Default entity listeners** trong persistence unit, theo thứ tự khai báo XML.
+<escape>1.</escape> **Default entity listeners** in the persistence unit, in XML declaration order.
 
-<escape>2.</escape> **Entity listener classes** từ hierarchy, bắt đầu superclass tổng quát nhất rồi đi xuống subclass; các listeners cùng một cấp chạy theo thứ tự trong `@EntityListeners({...})`.
+<escape>2.</escape> **Entity listener classes** across the hierarchy, starting from the most general superclass down to the subclass; listeners at the same level run in their `@EntityListeners({...})` array order.
 
-<escape>3.</escape> **Callback methods trực tiếp trên entity và các superclass**, từ superclass tổng quát nhất xuống lớp entity cụ thể nhất.
+<escape>3.</escape> **Callback methods directly on the entity and its superclasses**, from the most general superclass down to the most specific entity class.
 
-Sơ đồ:
+Diagram:
 
 ```mermaid
 flowchart TD
-    E["Một lifecycle event của PurchaseOrder"]
-    D["1. Default listeners (XML)\nD1 rồi D2"]
-    A["2a. Listeners của base class\nBaseL1 rồi BaseL2"]
-    B["2b. Listeners của intermediate class\nMiddleL"]
-    C["2c. Listeners của PurchaseOrder\nOrderL1 rồi OrderL2"]
-    I["3a. Callback của base class"]
-    J["3b. Callback của intermediate class"]
-    K["3c. Callback của PurchaseOrder"]
+    E["A lifecycle event of PurchaseOrder"]
+    D["1. Default listeners (XML)\nD1 then D2"]
+    A["2a. Base class listeners\nBaseL1 then BaseL2"]
+    B["2b. Intermediate class listeners\nMiddleL"]
+    C["2c. PurchaseOrder listeners\nOrderL1 then OrderL2"]
+    I["3a. Base class callback"]
+    J["3b. Intermediate class callback"]
+    K["3c. PurchaseOrder callback"]
 
     E --> D --> A --> B --> C --> I --> J --> K
 ```
 
-Điều cốt lõi là **tất cả nhóm listener được xử lý trước nhóm callback khai báo trực tiếp** trong entity hierarchy, không phải mỗi superclass thực hiện cả listener và entity callback rồi mới chuyển xuống subclass.
+The crucial point is that **all listener groups are processed before the group of direct callbacks declared** in the entity hierarchy—not each superclass running both its listeners and its direct entity callback before moving down to the subclass.
 
-### 3.1. Thứ tự không phụ thuộc file/class name
+### 3.1. Order does not depend on file or class names
 
-Tên method `beforePersistA` không khiến nó chạy trước `beforePersistB`. Theo annotation metadata, thứ tự listeners trong mảng `@EntityListeners` mới có ý nghĩa.
+Naming a method `beforePersistA` does not make it run before `beforePersistB`. Under annotation metadata, the order of listeners in the `@EntityListeners` array is what matters.
 
-### 3.2. Không so thứ tự giữa các event khác loại bằng một danh sách duy nhất
+### 3.2. Do not compare ordering across different event types as one flat list
 
-Các quy tắc ở đây nói về **các callback cùng event**: ví dụ tất cả `@PrePersist`. Không có một quy tắc đơn giản “mọi `@PostLoad` luôn chạy trước mọi `@PreUpdate` của mọi entity” trong mọi transaction; thời điểm events gắn với operation, flush và association access.
+These rules describe **callbacks for the same event**: e.g., all `@PrePersist` callbacks. There is no simple rule like "every `@PostLoad` always runs before every `@PreUpdate` across all entities" in every transaction; event timing depends on operations, flushes, and association access.
 
-### 3.3. Default listeners có thể không tồn tại
+### 3.3. Default listeners may not exist
 
-Nếu persistence unit chưa cấu hình default listener, bước 1 bỏ qua. Nếu superclass/entity không đăng ký listeners, bước 2 có thể bỏ trống. Nếu entity không có callback riêng, bước 3 cũng có thể không có method nào.
+If the persistence unit configures no default listeners, step 1 is skipped. If superclasses/entities register no listeners, step 2 may be empty. If the entity has no direct callbacks, step 3 may also have no methods.
 
-## 4. Ví dụ cây kế thừa đầy đủ
+## 4. Complete inheritance hierarchy example
 
-Xây dựng ba tầng:
+Build three levels:
 
 ```text
 AuditedRoot              @MappedSuperclass
@@ -243,9 +243,9 @@ BusinessDocument          @MappedSuperclass
 PurchaseOrder             @Entity
 ```
 
-Tại mỗi tầng có thể đăng ký listeners và callback riêng.
+At each level, separate listeners and callbacks can be registered.
 
-### 4.1. Superclass tổng quát nhất
+### 4.1. Most general superclass
 
 ```java
 import jakarta.persistence.*;
@@ -268,7 +268,7 @@ public abstract class AuditedRoot {
 }
 ```
 
-### 4.2. Superclass trung gian
+### 4.2. Intermediate superclass
 
 ```java
 import jakarta.persistence.*;
@@ -285,7 +285,7 @@ public abstract class BusinessDocument
 }
 ```
 
-### 4.3. Entity cụ thể
+### 4.3. Concrete entity
 
 ```java
 import jakarta.persistence.*;
@@ -312,9 +312,9 @@ public class PurchaseOrder extends BusinessDocument {
 }
 ```
 
-Ở ví dụ này, mỗi class có **một phương thức `@PrePersist`**. Chúng có tên khác nhau và không override nhau.
+In this example, each class has **one `@PrePersist` method**. They have different names and do not override one another.
 
-### 4.4. Các listener classes
+### 4.4. The listener classes
 
 ```java
 import jakarta.persistence.PrePersist;
@@ -365,13 +365,13 @@ public class OrderMetricsListener {
 }
 ```
 
-Các top-level classes trên chỉ được đặt chung trong một khối để dễ quan sát. Khi viết project Java thật, các `public` classes thường nằm ở source files riêng theo tên class. `CallbackTrace` là helper minh họa trong test; không phải API JPA.
+The top-level classes above are placed in one code block purely for readability. In a real Java project, `public` classes typically reside in separate source files matching their class names. `CallbackTrace` is an illustrative test helper, not a JPA API.
 
-### 4.5. Nếu chưa cấu hình default listeners
+### 4.5. Without configured default listeners
 
-Với event `@PrePersist`, kỳ vọng thứ tự:
+For the `@PrePersist` event, expect this order:
 
-| Vị trí | Phương thức |
+| Position | Method |
 |---:|---|
 | 1 | `BaseSecurityListener.verify` |
 | 2 | `BaseMetricsListener.track` |
@@ -382,17 +382,17 @@ Với event `@PrePersist`, kỳ vọng thứ tự:
 | 7 | `BusinessDocument.documentBeforePersist` |
 | 8 | `PurchaseOrder.orderBeforePersist` |
 
-**Chú ý:** listener ở `AuditedRoot` được gọi trước listener ở `BusinessDocument` và `PurchaseOrder`; nhưng callback trực tiếp `AuditedRoot.rootBeforePersist` **không được chen vào** ngay sau `BaseMetricsListener`. Nó chờ sau toàn bộ nhóm listeners.
+**Note:** listeners on `AuditedRoot` run before listeners on `BusinessDocument` and `PurchaseOrder`; however, the direct callback `AuditedRoot.rootBeforePersist` **does not jump in** right after `BaseMetricsListener`. It waits until after the entire listener group.
 
-### 4.6. Khi có default listeners
+### 4.6. With default listeners present
 
-Nếu persistence unit khai báo hai default listeners `DefaultAuditListener` và `DefaultRoutingListener`, chúng chạy **trước** vị trí 1 và 2 ở bảng trên, theo thứ tự khai báo trong XML.
+If the persistence unit declares two default listeners `DefaultAuditListener` and `DefaultRoutingListener`, they run **before** positions 1 and 2 in the table above, in their XML declaration order.
 
-## 5. Default entity listeners được khai báo ở đâu?
+## 5. Where are default entity listeners declared?
 
-Theo Jakarta Persistence 3.2, default entity listeners được khai báo qua **XML descriptor** ở phần persistence-unit defaults. Đây là những listener classes áp dụng cho entities trong persistence unit trừ khi được loại trừ.
+Per Jakarta Persistence 3.2, default entity listeners are declared in the **XML descriptor** inside persistence-unit defaults. These are listener classes applied to entities in the persistence unit unless excluded.
 
-Ví dụ `META-INF/orm.xml` minh họa:
+Illustrative `META-INF/orm.xml`:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -417,30 +417,30 @@ Ví dụ `META-INF/orm.xml` minh họa:
 </entity-mappings>
 ```
 
-Ví dụ chỉ thể hiện thành phần XML liên quan; ứng dụng cần thiết lập schema/version, bootstrap và đường dẫn mapping file theo môi trường sử dụng.
+The example shows only the relevant XML elements; an application must configure schema/version, bootstrap, and mapping file paths for its environment.
 
-### 5.1. Thứ tự default listeners
+### 5.1. Default listener order
 
-Theo thứ tự XML:
+Per the XML order:
 
 ```text
 DefaultAuditListener.onCreate
 DefaultMetricsListener.countCreate
 ```
 
-sẽ chạy trước entity listeners khai báo trên `AuditedRoot`/`BusinessDocument`/`PurchaseOrder`.
+will run before the entity listeners declared on `AuditedRoot`/`BusinessDocument`/`PurchaseOrder`.
 
-### 5.2. Default listeners và entity listeners không cùng phạm vi
+### 5.2. Default listeners and entity listeners have different scopes
 
-`DefaultAuditListener` được chọn ở cấp persistence unit; `OrderMetricsListener` được chọn cho entity hierarchy cụ thể. Vì vậy loại trừ default listeners bằng một annotation khác với loại trừ superclass listeners.
+`DefaultAuditListener` is selected at the persistence-unit level; `OrderMetricsListener` is selected for a specific entity hierarchy. Therefore, excluding default listeners uses a different annotation from excluding superclass listeners.
 
-### 5.3. XML có thể thay đổi thứ tự annotation
+### 5.3. XML can alter annotation ordering
 
-`orm.xml` không chỉ dùng cho default listeners. XML mapping có thể chỉ định entity listener bindings, callback methods hoặc **override order** mà annotation metadata thường tạo ra. Nếu thứ tự thực tế khác dự kiến, cần kiểm tra cả XML descriptor chứ không chỉ nhìn `@EntityListeners` trong source code.
+`orm.xml` is not only for default listeners. XML mappings can specify entity listener bindings, callback methods, or **override the order** that annotation metadata would normally produce. If runtime order differs from expectations, inspect XML descriptors rather than looking only at `@EntityListeners` in source code.
 
-## 6. Một annotation có nhiều listeners: thứ tự có ý nghĩa
+## 6. Multiple listeners in one annotation: order matters
 
-Khai báo:
+Declaration:
 
 ```java
 @EntityListeners({
@@ -450,7 +450,7 @@ Khai báo:
 })
 ```
 
-Đối với cùng event, khi không bị XML override hoặc exclusion khác, thứ tự là:
+For the same event, absent XML overrides or other exclusions, the order is:
 
 ```text
 NormalizationListener
@@ -458,15 +458,15 @@ NormalizationListener
     -> AuditListener
 ```
 
-### 6.1. Đổi thứ tự phần tử có thể đổi hành vi
+### 6.1. Reordering elements can change behavior
 
-Nếu validation cần kiểm tra giá trị đã được normalize, thứ tự `NormalizationListener` trước `ValidationListener` có thể quan trọng. Tuy vậy, **đặt business dependency mạnh giữa những callbacks riêng lẻ thường làm thiết kế khó kiểm thử**. Với các thao tác nghiệp vụ quan trọng, service/domain method rõ ràng có thể phù hợp hơn.
+If validation must inspect an already normalized value, placing `NormalizationListener` before `ValidationListener` can matter. Still, **creating strong business dependencies across separate callbacks usually makes designs hard to test**. For critical business operations, an explicit service/domain method may be more appropriate.
 
-### 6.2. Không nên dùng nhiều callback cùng event trong một class
+### 6.2. Do not declare multiple callbacks for the same event in one class
 
-Theo quy tắc Jakarta Persistence 3.2, **một class không khai báo hơn một lifecycle callback method cho cùng một event**. Muốn thực hiện nhiều hành động ở cùng event, gộp chúng trong một callback method hoặc tách thành nhiều listener classes được sắp thứ tự có chủ đích.
+Per Jakarta Persistence 3.2 rules, **a class must not declare more than one lifecycle callback method for the same event**. To run multiple actions on the same event, combine them inside a single callback method or split them into multiple intentionally ordered listener classes.
 
-Ví dụ nên tránh:
+Example to avoid:
 
 ```java
 @PrePersist
@@ -476,9 +476,9 @@ void initializeCode() {}
 void initializeTime() {}
 ```
 
-trong **cùng một entity class hoặc listener class**.
+inside **the same entity class or listener class**.
 
-Giải pháp:
+Solution:
 
 ```java
 @PrePersist
@@ -488,9 +488,9 @@ void prepareForInsert() {
 }
 ```
 
-hoặc dùng hai listener classes riêng trong `@EntityListeners({CodeListener.class, TimeListener.class})` nếu sự tách biệt thật sự cần thiết.
+or use two separate listener classes in `@EntityListeners({CodeListener.class, TimeListener.class})` if separation is genuinely needed.
 
-### 6.3. Một method có thể tham gia nhiều events
+### 6.3. One method can participate in multiple events
 
 ```java
 @PrePersist
@@ -500,11 +500,11 @@ void normalizeForWrite() {
 }
 ```
 
-Một method được chỉ định cho nhiều callback events là hợp lệ. Tuy nhiên nó sẽ chạy theo **mỗi event mà provider thực sự phát sinh**, chứ không phải “chắc chắn một lần cho mỗi transaction”.
+Designating one method for multiple callback events is valid. However, it runs per **actual event raised by the provider**, not "guaranteed once per transaction".
 
-## 7. Kế thừa callback từ entity hoặc mapped superclass
+## 7. Inheriting callbacks from an entity or mapped superclass
 
-Giả sử:
+Suppose:
 
 ```java
 @MappedSuperclass
@@ -529,11 +529,11 @@ public class Invoice extends TimestampedEntity {
 }
 ```
 
-Khi persist một `Invoice`, phương thức callback `TimestampedEntity.fillTimestamp` là một callback được khai báo trong hierarchy.
+When persisting an `Invoice`, `TimestampedEntity.fillTimestamp` is a callback declared in the hierarchy.
 
-### 7.1. Superclass có thể là entity class
+### 7.1. A superclass can be an entity class
 
-Không chỉ `@MappedSuperclass`:
+Not only `@MappedSuperclass`:
 
 ```java
 @Entity
@@ -553,17 +553,17 @@ public class Invoice extends Document {
 }
 ```
 
-Trong trường hợp này, callback của entity superclass `Document` được xử lý trước callback riêng ở `Invoice` khi cùng event, miễn không bị override.
+In this case, the entity superclass `Document`'s callback runs before `Invoice`'s own callback for the same event, provided it is not overridden.
 
-### 7.2. Superclass tổng quát nhất trước
+### 7.2. Most general superclass first
 
-Với:
+With:
 
 ```text
 AuditedRoot -> Document -> Invoice
 ```
 
-các callback method tương ứng một event ở ba lớp chạy theo:
+corresponding callback methods for an event across the three classes run as:
 
 ```text
 AuditedRoot callback
@@ -571,13 +571,13 @@ AuditedRoot callback
     -> Invoice callback
 ```
 
-**Sau** các entity listener callbacks liên quan.
+**After** the relevant entity listener callbacks.
 
-### 7.3. Đừng nhầm `@MappedSuperclass` với Java inheritance thuần túy
+### 7.3. Do not confuse `@MappedSuperclass` with plain Java inheritance
 
-JPA diễn giải metadata từ mapped superclass/entity hierarchy. Một helper class Java bất kỳ không trở thành mapped superclass chỉ vì entity `extends` nó; việc metadata callback được provider nhận diện phải tuân thủ các quy tắc mapped classes và annotation/XML trong persistence model.
+JPA interprets metadata from the mapped superclass/entity hierarchy. An arbitrary Java helper class does not become a mapped superclass merely because an entity `extends` it; callback metadata recognized by the provider must follow mapped-class and annotation/XML rules in the persistence model.
 
-## 8. `@ExcludeDefaultListeners`: loại trừ listener mặc định
+## 8. `@ExcludeDefaultListeners`: excluding default listeners
 
 Annotation:
 
@@ -585,7 +585,7 @@ Annotation:
 import jakarta.persistence.ExcludeDefaultListeners;
 ```
 
-Dùng trên entity hoặc mapped superclass:
+Used on an entity or mapped superclass:
 
 ```java
 @Entity
@@ -596,18 +596,18 @@ public class PurchaseOrder extends AuditedRoot {
 }
 ```
 
-Tác dụng: **không gọi default listeners của persistence unit** cho entity ấy và các subclass thuộc phạm vi kế thừa của nó.
+Effect: **do not invoke the persistence unit's default listeners** for that entity and subclasses within its inheritance scope.
 
-Nó **không** có nghĩa:
+It does **not** mean:
 
-- Không gọi `OrderListener`.
-- Không gọi listeners đã đăng ký ở superclass.
-- Không gọi callback methods trực tiếp trong entity/superclasses.
-- Không gọi callback của mọi event khác.
+- Skipping `OrderListener`.
+- Skipping listeners registered on superclasses.
+- Skipping direct callback methods inside the entity/superclasses.
+- Skipping callbacks for all other events.
 
-### 8.1. Minh họa thứ tự
+### 8.1. Order illustration
 
-Trước khi loại trừ:
+Before exclusion:
 
 ```text
 DefaultAuditListener
@@ -617,7 +617,7 @@ AuditedRoot.@PrePersist
 PurchaseOrder.@PrePersist
 ```
 
-Sau khi gắn `@ExcludeDefaultListeners` trên `PurchaseOrder`:
+After placing `@ExcludeDefaultListeners` on `PurchaseOrder`:
 
 ```text
 BaseSecurityListener
@@ -626,17 +626,17 @@ AuditedRoot.@PrePersist
 PurchaseOrder.@PrePersist
 ```
 
-Chỉ nhóm default listener biến mất.
+Only the default listener group disappears.
 
-### 8.2. Tác dụng tới descendants
+### 8.2. Effect on descendants
 
-Nếu `SpecialOrder extends PurchaseOrder`, quy tắc exclude default listeners của `PurchaseOrder` cũng áp dụng cho các subclass của nó. Vì vậy annotation trên một mapped superclass hoặc base entity có thể ảnh hưởng **rộng hơn một entity cụ thể**.
+If `SpecialOrder extends PurchaseOrder`, `PurchaseOrder`'s default-listener exclusion rule also applies to its subclasses. Hence an annotation on a mapped superclass or base entity can affect **more than just one specific entity**.
 
-### 8.3. Trường hợp dùng
+### 8.3. Use case
 
-Một hệ thống có `DefaultAuditListener` để ghi metadata cho hầu hết entities, nhưng một entity đặc thù có chính sách audit khác và muốn loại nó khỏi default chain. Khi dùng annotation, cần ghi rõ vì sao để không vô tình bỏ qua một quy tắc compliance dùng chung.
+A system has `DefaultAuditListener` recording metadata for most entities, yet a special entity has a different audit policy and wants to opt out of the default chain. When applying the annotation, document why so a shared compliance rule is not bypassed accidentally.
 
-## 9. `@ExcludeSuperclassListeners`: loại listeners từ lớp cha
+## 9. `@ExcludeSuperclassListeners`: excluding listeners from parent classes
 
 Annotation:
 
@@ -644,7 +644,7 @@ Annotation:
 import jakarta.persistence.ExcludeSuperclassListeners;
 ```
 
-Ví dụ:
+Example:
 
 ```java
 @MappedSuperclass
@@ -669,19 +669,19 @@ public class PurchaseOrder extends AuditedRoot {
 }
 ```
 
-Với `@ExcludeSuperclassListeners` trên `PurchaseOrder`:
+With `@ExcludeSuperclassListeners` on `PurchaseOrder`:
 
-- Các **entity listener classes gắn với superclass `AuditedRoot`** bị loại khỏi callback chain dành cho PurchaseOrder.
-- `OrderListener` gắn trực tiếp vào PurchaseOrder **vẫn chạy**.
-- Default listeners, nếu không bị exclude riêng, **vẫn chạy**.
-- Callback method `AuditedRoot.rootBeforePersist` khai báo trực tiếp trong mapped superclass **vẫn chạy**.
-- Callback method `PurchaseOrder.orderBeforePersist` **vẫn chạy**.
+- **Entity listener classes attached to superclass `AuditedRoot`** are excluded from PurchaseOrder's callback chain.
+- `OrderListener` attached directly to PurchaseOrder **still runs**.
+- Default listeners, unless separately excluded, **still run**.
+- Callback method `AuditedRoot.rootBeforePersist` declared directly in the mapped superclass **still runs**.
+- Callback method `PurchaseOrder.orderBeforePersist` **still runs**.
 
-Đây là khác biệt dễ nhầm nhất trong chủ đề.
+This is the easiest distinction to misunderstand in this topic.
 
-### 9.1. Trước và sau khi loại trừ
+### 9.1. Before and after exclusion
 
-**Không gắn annotation:**
+**Without the annotation:**
 
 ```text
 DefaultListener
@@ -692,7 +692,7 @@ AuditedRoot.rootBeforePersist
 PurchaseOrder.orderBeforePersist
 ```
 
-**Có `@ExcludeSuperclassListeners`:**
+**With `@ExcludeSuperclassListeners`:**
 
 ```text
 DefaultListener
@@ -701,15 +701,15 @@ AuditedRoot.rootBeforePersist
 PurchaseOrder.orderBeforePersist
 ```
 
-### 9.2. Tại sao superclass callback không bị loại?
+### 9.2. Why is the superclass callback not excluded?
 
-Vì `@ExcludeSuperclassListeners` nói về **entity listener classes đăng ký trên superclasses**, không nói về **lifecycle callback methods khai báo trực tiếp trong entity/mapped superclass**.
+Because `@ExcludeSuperclassListeners` refers to **entity listener classes registered on superclasses**, not **lifecycle callback methods declared directly in the entity/mapped superclass**.
 
-Nếu bạn muốn một subclass không thực hiện callback method từ superclass, đó là bài toán **override method** hoặc thiết kế lại callback hierarchy, không phải tác dụng của `@ExcludeSuperclassListeners`.
+If you want a subclass not to run a callback method from a superclass, that is a problem of **method overriding** or redesigning the callback hierarchy, not the effect of `@ExcludeSuperclassListeners`.
 
-### 9.3. Phạm vi ở các subclass bên dưới
+### 9.3. Scope in lower subclasses
 
-Nếu:
+If:
 
 ```text
 AuditedRoot
@@ -717,15 +717,15 @@ AuditedRoot
       -> SpecialOrder (@EntityListeners(SpecialListener))
 ```
 
-`SpecialOrder` cũng không sử dụng các listeners đã bị loại từ `AuditedRoot` theo metadata kế thừa; `OrderListener` và `SpecialListener` có thể vẫn được áp dụng theo quy tắc gắn trên các lớp trong subtree. Những listeners bị exclude không được “tự động quay lại” chỉ vì thêm một subclass.
+`SpecialOrder` likewise does not use the listeners excluded from `AuditedRoot` per inherited metadata; `OrderListener` and `SpecialListener` may still apply per attachment rules in the subtree. Excluded listeners do not "automatically come back" just by adding a subclass.
 
-### 9.4. Listener trực tiếp ở superclass có thể được thêm lại tường minh bằng XML
+### 9.4. A listener on a superclass can be explicitly re-added via XML
 
-Đặc tả cho phép metadata XML gắn listener classes tường minh; trong một số trường hợp, một listener vốn bị exclude ở nhóm default/superclass nếu được **liệt kê tường minh** lại cho entity/mapped superclass sẽ được áp dụng. Do vậy cần xem cả effective metadata khi XML có mặt; không chỉ đoán từ annotation trên source.
+The specification allows XML metadata to bind listener classes explicitly; in certain cases, a listener excluded at the default/superclass level will still apply if **explicitly listed** for the entity/mapped superclass. Thus inspect effective metadata when XML is present rather than guessing solely from source annotations.
 
-## 10. Kết hợp cả hai annotation loại trừ
+## 10. Combining both exclusion annotations
 
-Một entity có thể cần **không dùng default listeners** và **không dùng listeners khai báo trên superclasses**:
+An entity may need **neither default listeners** nor **listeners declared on superclasses**:
 
 ```java
 @Entity
@@ -739,12 +739,12 @@ public class SpecialOrder extends AuditedRoot {
 
     @PrePersist
     protected void beforeCreate() {
-        // Callback trực tiếp của entity
+        // Direct callback of the entity
     }
 }
 ```
 
-Với một `@PrePersist` event, nếu superclass có `rootBeforePersist()`, thứ tự các callback còn lại thường là:
+For a `@PrePersist` event, if the superclass has `rootBeforePersist()`, the remaining callback order is typically:
 
 ```text
 SpecialOrderListener.@PrePersist
@@ -752,20 +752,20 @@ AuditedRoot.rootBeforePersist
 SpecialOrder.beforeCreate
 ```
 
-**Hai nhóm bị loại** là:
+**The two excluded groups** are:
 
-1. Default listeners từ persistence unit.
-2. Entity listener classes khai báo trên superclasses.
+1. Default listeners from the persistence unit.
+2. Entity listener classes declared on superclasses.
 
-**Không bị loại**:
+**Not excluded**:
 
-1. Entity listener class của chính `SpecialOrder`.
-2. Callback method khai báo trên `AuditedRoot` nếu không bị override.
-3. Callback method khai báo trên `SpecialOrder`.
+1. `SpecialOrder`'s own entity listener class.
+2. Callback methods declared on `AuditedRoot` unless overridden.
+3. Callback methods declared on `SpecialOrder`.
 
-### 10.1. Bảng đối chiếu ngắn
+### 10.1. Short comparison table
 
-Giả định chuỗi gốc:
+Assuming the base chain:
 
 ```text
 D = Default listener
@@ -774,27 +774,27 @@ E = Entity's own listener
 B = Base direct callback
 C = Child direct callback
 
-Không loại trừ:             D -> S -> E -> B -> C
-@ExcludeDefaultListeners:   S -> E -> B -> C
-@ExcludeSuperclassListeners:D -> E -> B -> C
-Cả hai annotation:               E -> B -> C
+No exclusion:                D -> S -> E -> B -> C
+@ExcludeDefaultListeners:    S -> E -> B -> C
+@ExcludeSuperclassListeners: D -> E -> B -> C
+Both annotations:                 E -> B -> C
 ```
 
-Bảng trên dành cho ví dụ **một superclass, một entity**; cây kế thừa sâu có thể có thêm nhiều listeners ở các cấp và XML metadata, nhưng logic nhóm vẫn như vậy.
+This table applies to the **one superclass, one entity** example; deeper inheritance trees can have additional listeners at multiple levels plus XML metadata, yet the grouping logic remains the same.
 
-### 10.2. Vì sao không có `@ExcludeSuperclassCallbacks`?
+### 10.2. Why is there no `@ExcludeSuperclassCallbacks`?
 
-Các annotation chuẩn nêu trên chỉ cung cấp cơ chế exclude nhóm listeners. Đối với callback methods được khai báo trực tiếp trong entity/mapped superclass, dùng **quy tắc inheritance/override** của Java/JPA hoặc thay đổi thiết kế; không tự tạo tên annotation không tồn tại trong chuẩn.
+The standard annotations above only provide mechanisms to exclude listener groups. For callback methods declared directly in entities/mapped superclasses, use Java/JPA **inheritance/override rules** or change the design; do not invent annotation names that do not exist in the standard.
 
-### 10.3. Cẩn trọng với base entity dùng chung
+### 10.3. Be careful with shared base entities
 
-Đặt `@ExcludeDefaultListeners` trên một mapped superclass có hàng chục entity con có thể khiến **mọi descendant trong nhánh đó** bỏ qua default auditing. Khi review thay đổi, cần kiểm tra tác động toàn hierarchy, không chỉ entity vừa sửa.
+Putting `@ExcludeDefaultListeners` on a mapped superclass with dozens of child entities can cause **every descendant in that branch** to skip default auditing. When reviewing changes, check impact across the whole hierarchy, not just the modified entity.
 
-## 11. Override callback method ở lớp con
+## 11. Overriding a callback method in a subclass
 
-JPA cho phép lớp con **override inherited callback method cùng loại event**. Khi callback đó bị override, **phương thức ở superclass bị override không được tự động gọi thêm** theo quy tắc callback inheritance.
+JPA allows a subclass to **override an inherited callback method for the same event type**. When that callback is overridden, **the overridden superclass method is not automatically invoked additionally** under callback inheritance rules.
 
-Ví dụ:
+Example:
 
 ```java
 @MappedSuperclass
@@ -819,26 +819,26 @@ public class SpecialOrder extends AuditedRoot {
 }
 ```
 
-Với một `@PrePersist` event của `SpecialOrder`, **không có hai independent callback methods** `AuditedRoot.prepareCreate` và `SpecialOrder.prepareCreate` được gọi nối tiếp bởi JPA. Subclass đã override phương thức kế thừa.
+For a `@PrePersist` event on `SpecialOrder`, **there are not two independent callback methods** `AuditedRoot.prepareCreate` and `SpecialOrder.prepareCreate` called sequentially by JPA. The subclass overrode the inherited method.
 
-### 11.1. Nếu muốn giữ phần việc của superclass?
+### 11.1. What if you want to keep the superclass's work?
 
-Trong phương thức override, có thể gọi `super` có chủ đích:
+Inside the overriding method, you can intentionally call `super`:
 
 ```java
 @Override
 @PrePersist
 protected void prepareCreate() {
-    super.prepareCreate(); // Gọi bằng Java, không phải JPA callback riêng
+    super.prepareCreate(); // Called via Java, not a separate JPA callback
     System.out.println("special prepare");
 }
 ```
 
-Khi đó code base chạy do **lời gọi Java tường minh**, không do provider phát thêm một callback độc lập cho method đã bị override.
+Then the base code runs due to an **explicit Java call**, not because the provider dispatches an extra independent callback for the overridden method.
 
-### 11.2. Khi muốn cả base và child là hai callbacks riêng
+### 11.2. When you want both base and child to be two separate callbacks
 
-Thay vì override:
+Instead of overriding:
 
 ```java
 @MappedSuperclass
@@ -857,28 +857,28 @@ public class SpecialOrder extends AuditedRoot {
 }
 ```
 
-Hai phương thức có tên khác nhau, không override; thứ tự là **base callback rồi child callback**, sau khi tất cả applicable listener classes đã chạy.
+The two methods have different names and do not override; the order is **base callback then child callback**, after all applicable listener classes have run.
 
-### 11.3. Vì sao nên dùng `@Override` và annotation callback tường minh?
+### 11.3. Why use `@Override` and explicit callback annotations?
 
-Method-level annotations trong Java không tự hoạt động giống `@Inherited` của type annotations. Khi subclass chủ ý thay callback, ghi rõ `@Override` và `@PrePersist` giúp người đọc hiểu behavior; đừng dựa vào một phương thức trùng tên không annotation rồi đoán JPA provider sẽ xử lý thế nào.
+Method-level annotations in Java do not behave like `@Inherited` on type annotations. When a subclass intentionally replaces a callback, writing both `@Override` and `@PrePersist` makes behavior clear to readers; do not rely on an unannotated method with the same name and guess how a JPA provider will treat it.
 
-### 11.4. Overloading không phải overriding
+### 11.4. Overloading is not overriding
 
 ```java
 protected void prepareCreate() {}
 protected void prepareCreate(String source) {}
 ```
 
-Hai chữ ký khác nhau là overload, không override. Một callback trực tiếp trên entity cần **không có tham số**, nên `prepareCreate(String source)` không phải một entity callback hợp lệ nếu được đánh dấu `@PrePersist`.
+Two different signatures constitute overloading, not overriding. A direct callback on an entity must take **no parameters**, so `prepareCreate(String source)` is not a valid entity callback if annotated with `@PrePersist`.
 
-### 11.5. Phương thức private của superclass
+### 11.5. Private methods on a superclass
 
-Trong Java, phương thức `private` không được override theo nghĩa Java thông thường. Nếu superclass và subclass có private methods trùng tên, không được giả định chúng tạo thành quan hệ override chỉ dựa trên chuỗi tên. Để xây callback hierarchy rõ, ưu tiên `protected` với các tên khác nhau hoặc override tường minh theo contract; tránh thiết kế phải đoán reflection behavior.
+In Java, `private` methods are not overridden in the normal Java sense. If a superclass and subclass have `private` methods with the same name, do not assume they form an override relationship based purely on the name string. To build a clear callback hierarchy, prefer `protected` with distinct names or explicit overrides per contract; avoid designs requiring guesswork about reflection behavior.
 
-## 12. Override entity listener method là vấn đề khác
+## 12. Overriding entity listener methods is a separate concern
 
-Ngoài callbacks nằm trong entities, một **entity listener class** có thể có chính cây kế thừa Java:
+Besides callbacks inside entities, an **entity listener class** can have its own Java inheritance tree:
 
 ```java
 public class BaseListener {
@@ -897,19 +897,19 @@ public class SpecializedListener extends BaseListener {
 }
 ```
 
-Khi `SpecializedListener` được đăng ký, phải xét quy tắc callback method inheritance/override đối với listener class **riêng**, không nhầm với hai listener classes `@EntityListeners({BaseListener.class, SpecializedListener.class})`.
+When `SpecializedListener` is registered, you must consider callback method inheritance/override rules for that **individual** listener class, rather than confusing it with two listener classes `@EntityListeners({BaseListener.class, SpecializedListener.class})`.
 
-### 12.1. Hai trường hợp cần phân biệt
+### 12.1. Two cases to distinguish
 
-**Trường hợp A — Một registered listener kế thừa callback method:**
+**Case A — One registered listener inherits a callback method:**
 
 ```java
 @EntityListeners(SpecializedListener.class)
 ```
 
-Provider nhận listener class đó và các callback methods phù hợp theo inheritance/override semantics.
+The provider receives that listener class and its applicable callback methods per inheritance/override semantics.
 
-**Trường hợp B — Hai registered listeners tách biệt:**
+**Case B — Two separate registered listeners:**
 
 ```java
 @EntityListeners({
@@ -918,15 +918,15 @@ Provider nhận listener class đó và các callback methods phù hợp theo in
 })
 ```
 
-Đây là danh sách **hai listener classes được đăng ký**, mỗi listener có thể được xử lý theo metadata riêng. Không coi chúng là “một listener inheritance chain” rồi tự động suy ra chỉ một callback; nếu muốn một listener duy nhất, chỉ đăng ký loại phù hợp.
+This is a list of **two registered listener classes**, each processed according to its own metadata. Do not treat them as "one listener inheritance chain" and automatically assume only one callback runs; if only one listener is desired, register only the appropriate type.
 
-### 12.2. Tránh trùng hành vi do đăng ký lặp
+### 12.2. Avoid duplicate behavior from redundant registration
 
-Nếu `BaseListener` và `SpecializedListener` cùng thực hiện một audit side effect, việc đăng ký cả hai có thể dẫn đến hiệu ứng trùng lặp. Nên thiết kế trách nhiệm mỗi listener độc lập và test invocation sequence trên provider mục tiêu.
+If `BaseListener` and `SpecializedListener` perform the same audit side effect, registering both can cause duplicate effects. Design each listener's responsibility independently and test the invocation sequence on your target provider.
 
-## 13. Listener kế thừa qua nhiều cấp và exclusion ở lớp trung gian
+## 13. Inheriting listeners across multiple levels and intermediate exclusion
 
-Xét cây:
+Consider the tree:
 
 ```text
 AuditedRoot
@@ -946,7 +946,7 @@ SpecialOrder
   @EntityListeners(SpecialListener)
 ```
 
-Đối với `PurchaseOrder`:
+For `PurchaseOrder`:
 
 ```text
 RootListener       -- excluded
@@ -954,7 +954,7 @@ DocumentListener   -- excluded
 OrderListener      -- included
 ```
 
-Đối với `SpecialOrder`:
+For `SpecialOrder`:
 
 ```text
 RootListener       -- excluded by inherited rule
@@ -963,28 +963,28 @@ OrderListener      -- included
 SpecialListener    -- included
 ```
 
-Default listeners vẫn được áp dụng nếu không bị exclude riêng. Các callback methods trực tiếp trên `AuditedRoot` và `BusinessDocument` vẫn có thể chạy.
+Default listeners still apply unless excluded separately. Direct callback methods on `AuditedRoot` and `BusinessDocument` can still run.
 
-### 13.1. Đừng đọc `@ExcludeSuperclassListeners` như “xóa mọi thứ ở trên”
+### 13.1. Do not read `@ExcludeSuperclassListeners` as "erase everything above"
 
-Nó ngăn **inherited entity listener classes** trong phần hierarchy phía trên điểm khai báo, không xóa inheritance Java hay JPA mapping fields/methods/callbacks.
+It stops **inherited entity listener classes** from the hierarchy above the annotation point; it does not erase Java inheritance or JPA-mapped fields, methods, or direct callbacks.
 
-### 13.2. Khi XML explicitly rebind một listener
+### 13.2. When XML explicitly rebinds a listener
 
-Đặc tả cho phép liên kết listeners theo XML. Nếu một listener từng bị exclude nhưng lại được liệt kê tường minh cho entity/mapped superclass, effective configuration có thể đưa listener đó trở lại theo quy tắc XML. Vì vậy bài toán cuối cùng là **effective listener metadata** chứ không phải chỉ tập annotations ở một file.
+The specification allows binding listeners via XML. If a previously excluded listener is explicitly listed for an entity or mapped superclass, effective configuration can bring that listener back per XML rules. Thus the final truth is **effective listener metadata**, not just the annotations in a single file.
 
-### 13.3. Mở rộng cây kế thừa cần regression tests
+### 13.3. Extending an inheritance tree requires regression tests
 
-Thêm một mapped superclass giữa hai lớp hoặc chuyển `@EntityListeners` từ class này sang class khác có thể đổi thứ tự và nhóm bị exclude. Đây là thay đổi behavior có thể quan trọng với auditing/validation, dù public entity API vẫn giống nhau.
+Inserting a mapped superclass between two classes or moving `@EntityListeners` from one class to another can alter ordering and excluded groups. That is a behavior change potentially critical to auditing/validation, even if the public entity API remains identical.
 
-## 14. Kế thừa class không đồng nghĩa thứ tự cascade giữa entities
+## 14. Class inheritance does not mean cascade order across entities
 
-Đây là giới hạn rất quan trọng:
+This is a crucial boundary:
 
-- **Thứ tự callback theo inheritance hierarchy** của *một entity instance* được đặc tả.
-- **Thứ tự callbacks giữa parent entity và related child entities do cascade** không được đặc tả chặt chẽ giống vậy.
+- **Callback ordering along the inheritance hierarchy** of *one entity instance* is specified.
+- **Callback ordering between a parent entity and related child entities during cascade** is not strictly specified in the same way.
 
-Ví dụ:
+Example:
 
 ```java
 @Entity
@@ -1021,7 +1021,7 @@ public class OrderItem {
 }
 ```
 
-Khi persist order và cascade persist items, **không dựa vào một thứ tự portable tuyệt đối** như:
+When persisting an order and cascading persist to items, **do not rely on an absolute portable order** such as:
 
 ```text
 Order @PrePersist
@@ -1029,13 +1029,13 @@ Item 1 @PrePersist
 Item 2 @PrePersist
 ```
 
-hoặc chiều ngược lại. Jakarta Persistence cho phép provider quyết định thứ tự callback so với cascade lifecycle events đến các entity liên quan.
+or the reverse. Jakarta Persistence lets the provider determine callback ordering relative to cascaded lifecycle events on related entities.
 
-### 14.1. Vì sao chuyện này quan trọng?
+### 14.1. Why does this matter?
 
-Nếu `OrderItem.@PrePersist` yêu cầu một biến tạm được `PurchaseOrder.@PrePersist` thiết lập trước đó, logic có thể phụ thuộc vào thứ tự không được đảm bảo.
+If `OrderItem.@PrePersist` expects a temporary variable initialized earlier by `PurchaseOrder.@PrePersist`, the logic can depend on an unguaranteed order.
 
-Cách tốt hơn:
+Better approach:
 
 ```java
 Order order = factory.create(...);
@@ -1043,15 +1043,15 @@ order.assignItems(...);
 repository.persist(order);
 ```
 
-Hãy khởi tạo invariants trong domain/factory/service **trước khi gọi persist**, thay vì tạo dependency nhạy cảm giữa lifecycle callbacks của nhiều entity instances.
+Initialize invariants in the domain/factory/service **before calling persist**, rather than building fragile dependencies between lifecycle callbacks of multiple entity instances.
 
-### 14.2. Thứ tự elements trong List không phải thứ tự callbacks portable
+### 14.2. Element order in a `List` is not portable callback order
 
-`items` là `List` trong Java không tự bảo đảm JPA cascade gọi `@PrePersist` của các items theo index 0, 1, 2 trên mọi provider và mapping. Đây là hai tầng quy tắc khác nhau.
+`items` being a Java `List` does not guarantee JPA cascades `@PrePersist` across items at indices 0, 1, 2 across every provider and mapping. Those are two separate layers of rules.
 
-## 15. Đặc tả quy định thứ tự trong một event, không phải thứ tự toàn transaction
+## 15. The spec defines order within one event, not across a whole transaction
 
-Một transaction có thể:
+A transaction might do:
 
 ```text
 persist A
@@ -1063,57 +1063,57 @@ flush
 commit
 ```
 
-Các callback khác nhau có thể xảy ra:
+Different callbacks may occur:
 
-- Ngay khi gọi `persist`/`remove` theo event semantics.
-- Khi provider flush SQL INSERT/UPDATE/DELETE.
-- Sau khi entity được load/refresh.
-- Ở các thời điểm phụ thuộc ID generation, flush mode và provider.
+- Immediately on `persist`/`remove` per event semantics.
+- When the provider flushes SQL INSERT/UPDATE/DELETE.
+- After an entity is loaded/refreshed.
+- At points depending on ID generation, flush mode, and provider.
 
-Do đó, từ quy tắc “default listener trước superclass listener” không thể suy ra một thứ tự toàn cục cho mọi entity/events trong transaction.
+Hence, from "default listeners before superclass listeners", you cannot deduce a global order across all entities and events in a transaction.
 
-### 15.1. Thứ tự `@PrePersist` và `@PostPersist`
+### 15.1. Order of `@PrePersist` and `@PostPersist`
 
-`@PrePersist` được gọi ở giai đoạn persist lifecycle; `@PostPersist` được gọi sau database insert tương ứng. Nhưng không nên giả định `@PostPersist` là “transaction đã commit thành công”. Nếu callback gửi email/kết nối ngoài database ngay thời điểm đó, transaction vẫn có thể rollback sau đó.
+`@PrePersist` is called during the persist lifecycle; `@PostPersist` is called after the corresponding database insert. Never assume `@PostPersist` means "the transaction committed successfully". If a callback sends email or hits an external system right then, the transaction can still roll back later.
 
-### 15.2. `@PreUpdate`/`@PostUpdate` phụ thuộc SQL UPDATE thực tế
+### 15.2. `@PreUpdate`/`@PostUpdate` depend on actual SQL UPDATE
 
 ```java
 Product product = em.find(Product.class, 101L);
 product.setName(product.getName());
 ```
 
-Nếu provider không phát hiện persistent state thay đổi và không tạo UPDATE, không nên mặc định `@PreUpdate`/`@PostUpdate` vẫn được gọi. Thậm chí thay đổi ở to-many relation hoặc collection membership có thể làm provider thực hiện những DML khác mà không có database UPDATE trên parent row.
+If the provider detects no persistent state change and generates no UPDATE, do not assume `@PreUpdate`/`@PostUpdate` still run. Even modifying a to-many relation or collection membership may cause the provider to issue other DML without a database UPDATE on the parent row.
 
-### 15.3. `@PostLoad` không có nghĩa mọi `find` đều gọi lại
+### 15.3. `@PostLoad` does not mean every `find` re-runs it
 
-Lần load đầu vào persistence context có thể phát sinh `@PostLoad`. Nhưng:
+The initial load into the persistence context can raise `@PostLoad`. However:
 
 ```java
 Product a = em.find(Product.class, 101L);
 Product b = em.find(Product.class, 101L);
 ```
 
-lần `find` thứ hai có thể trả chính managed instance trong L1, không có load event mới. Không thiết kế một counter kiểu “mỗi lời gọi find tăng một” trong `@PostLoad`.
+the second `find` may return the same managed instance in L1, with no new load event. Do not design a counter like "increment by one per `find` call" inside `@PostLoad`.
 
-### 15.4. Provider có thể flush trước query
+### 15.4. Providers can flush before a query
 
-Với `FlushModeType.AUTO`, một JPQL query có thể dẫn đến flush pending changes để đảm bảo query thấy state cần thiết, tùy provider/query. Điều đó có thể làm `@PreUpdate` xảy ra **trước khi method chứa query trả về**, khác dự đoán “chỉ khi commit”.
+With `FlushModeType.AUTO`, a JPQL query may cause pending changes to flush so the query sees the required state, depending on the provider/query. That can cause `@PreUpdate` to occur **before the method executing the query returns**, contrary to expecting "only at commit".
 
-## 16. Override không phải loại trừ toàn bộ callback nhóm cha
+## 16. Overriding is not excluding an entire parent callback group
 
-Có ba thao tác cần phân biệt:
+Distinguish three operations:
 
-| Bạn muốn gì? | Cơ chế | Hệ quả |
+| What do you want? | Mechanism | Consequence |
 |---|---|---|
-| Không chạy default listeners của persistence unit | `@ExcludeDefaultListeners` | Loại nhóm default; nhóm superclass/entity vẫn theo quy tắc |
-| Không chạy listeners đăng ký ở superclasses | `@ExcludeSuperclassListeners` | Không loại callback methods trực tiếp trên superclasses |
-| Không chạy implementation callback đã kế thừa cùng method/signature | Override callback method | Super implementation bị override không tự được provider gọi |
-| Muốn chạy cả base và child callback độc lập | Khai báo hai phương thức callback khác tên | Base trước child sau listener classes |
-| Muốn thêm một listener riêng của subclass | `@EntityListeners(SubListener.class)` | Thêm vào chuỗi listeners theo hierarchy |
-| Muốn điều chỉnh default/callback order qua metadata | XML descriptor | Effective metadata có thể thay annotation order |
+| Do not run persistence-unit default listeners | `@ExcludeDefaultListeners` | Excludes default group; superclass/entity groups still follow rules |
+| Do not run listeners registered on superclasses | `@ExcludeSuperclassListeners` | Does not exclude direct callback methods on superclasses |
+| Do not run an inherited callback implementation with the same method/signature | Override the callback method | Overridden super implementation is not auto-invoked by provider |
+| Run both base and child callbacks independently | Declare two differently named callback methods | Base before child, after listener classes |
+| Add a dedicated listener on a subclass | `@EntityListeners(SubListener.class)` | Added to the listener chain per hierarchy |
+| Adjust defaults/callback order via metadata | XML descriptor | Effective metadata can override annotation order |
 
-### 16.1. Một anti-pattern
+### 16.1. An anti-pattern
 
 ```java
 @MappedSuperclass
@@ -1127,28 +1127,28 @@ public class AuditedRoot {
 @Entity
 @ExcludeSuperclassListeners
 public class Payment extends AuditedRoot {
-    // Developer tưởng fillAudit không chạy.
+    // Developer thought fillAudit would not run.
 }
 ```
 
-Sai vì `fillAudit` là **direct callback method trên mapped superclass**, không phải entity listener class được gắn ở superclass.
+Wrong because `fillAudit` is a **direct callback method on the mapped superclass**, not an entity listener class attached to the superclass.
 
-### 16.2. Một cách sửa phù hợp
+### 16.2. An appropriate fix
 
-Nếu chỉ một vài entity cần bỏ audit initialization, thay vì override trống một cách khó bảo trì, có thể:
+If only a few entities need to skip audit initialization, instead of hard-to-maintain empty overrides, you can:
 
-- Tách auditing listener để cho phép exclude đúng nhóm.
-- Tách base classes theo domain semantics.
-- Tạo strategy/service factory khởi tạo audit theo use case.
-- Dùng override tường minh khi thật sự cần thay đổi callback behavior, kèm integration test.
+- Extract an auditing listener so the proper group can be excluded.
+- Separate base classes along domain semantics.
+- Create a strategy/service factory initializing audit metadata per use case.
+- Use explicit overrides when genuinely changing callback behavior, backed by integration tests.
 
-Chọn thiết kế làm rõ **mục đích nghiệp vụ** thay vì chỉ tìm cách “tắt callback cho chạy được”.
+Choose a design that clarifies **business intent** rather than just hacking around "how to turn off a callback".
 
-## 17. Callback method signatures hợp lệ
+## 17. Valid callback method signatures
 
-Jakarta Persistence 3.2 quy định:
+Jakarta Persistence 3.2 specifies:
 
-### 17.1. Trong entity/mapped superclass
+### 17.1. Inside an entity/mapped superclass
 
 ```java
 @PrePersist
@@ -1157,9 +1157,9 @@ protected void beforeInsert() {
 }
 ```
 
-Trả về `void`, không có tham số.
+Returns `void`, no parameters.
 
-### 17.2. Trong listener class
+### 17.2. Inside a listener class
 
 ```java
 @PrePersist
@@ -1168,13 +1168,13 @@ public void beforeInsert(PurchaseOrder order) {
 }
 ```
 
-Trả về `void`, một tham số có kiểu thích hợp với entity được callback.
+Returns `void`, one parameter of a type compatible with the callback target entity.
 
-### 17.3. Visibility và modifiers
+### 17.3. Visibility and modifiers
 
-Callback methods có thể là `public`, `protected`, package-private hoặc `private`, nhưng **không được `static` hoặc `final`** theo chuẩn.
+Callback methods can be `public`, `protected`, package-private, or `private`, yet **must not be `static` or `final`** per the specification.
 
-Ví dụ không hợp lệ:
+Invalid examples:
 
 ```java
 @PrePersist
@@ -1193,19 +1193,19 @@ public boolean beforeInsert() {
 }
 ```
 
-Trong ví dụ cuối, return type không phải `void`.
+In the last example, the return type is not `void`.
 
 ### 17.4. Entity listener constructor
 
-Jakarta Persistence 3.2 quy định entity listener class cần **public no-argument constructor**. Ở môi trường Jakarta EE có CDI được bật, listener classes cũng có thể sử dụng CDI dependency injection theo điều kiện/khả năng môi trường đó, nhưng không nên giả định listener tùy ý được tạo bằng Spring container chỉ vì class có `@Component`.
+Jakarta Persistence 3.2 requires entity listener classes to have a **public no-argument constructor**. In a Jakarta EE environment with CDI enabled, listener classes may also use CDI dependency injection per environment conditions/capabilities, yet do not assume an arbitrary listener will be constructed by the Spring container simply because it carries `@Component`.
 
-### 17.5. Chữ ký gắn với class hierarchy
+### 17.5. Signatures tied to class hierarchies
 
-Listener method nhận `PurchaseOrder` không thể tự động dùng cho mọi entity không có quan hệ kiểu phù hợp. Một generic listener có thể dùng tham số `Object`; khi cần thao tác với field chung, dùng interface hoặc mapped superclass làm parameter type theo chuẩn.
+A listener method taking `PurchaseOrder` cannot automatically be used for unrelated entities lacking a compatible type relationship. A generic listener can take `Object`; when operating on shared fields, use an interface or mapped superclass as the parameter type per spec.
 
-## 18. Callback không phải nơi gọi EntityManager tùy ý
+## 18. Callbacks are not the place for arbitrary `EntityManager` calls
 
-Một số tác vụ hấp dẫn để đặt vào callback:
+Some tempting tasks to put in a callback:
 
 ```java
 @PrePersist
@@ -1215,45 +1215,45 @@ void beforeCreate() {
 }
 ```
 
-Trong portable JPA applications, **không nên** gọi `EntityManager` hoặc query operations, truy cập các entity instances khác hoặc chỉnh quan hệ bên trong callback. Điều đó có thể gây:
+In portable JPA applications, **do not** invoke `EntityManager` or query operations, access other entity instances, or modify relationships inside a callback. Doing so can cause:
 
-- Reentrancy và flush recursion.
+- Reentrancy and flush recursion.
 - Inconsistent persistence context state.
 - Provider-specific behavior.
-- N+1 hoặc SQL phát sinh bất ngờ.
-- Lifecycle callbacks bị gọi thêm ngoài dự đoán.
-- Vòng lặp cascade và xử lý thứ tự khó kiểm soát.
+- N+1 or unexpected SQL emission.
+- Additional unpredictable lifecycle callback invocations.
+- Cascade loops and hard-to-control ordering.
 
-Đặc tả cho phép callback thay đổi **non-relationship state của chính entity**. Nên dùng callback cho các việc nhỏ, xác định và độc lập.
+The specification permits callbacks to modify **non-relationship state of the entity itself**. Use callbacks for small, deterministic, independent work.
 
-### 18.1. Các tác vụ tương đối phù hợp
+### 18.1. Relatively suitable tasks
 
-Ví dụ:
+Examples:
 
-- Gắn `createdAt` khi null trong `@PrePersist`.
-- Gắn `updatedAt` trong `@PreUpdate`.
-- Chuẩn hóa chuỗi đơn giản.
-- Kiểm tra invariant cục bộ đơn giản và ném unchecked exception khi sai.
-- Khởi tạo transient derived field sau `@PostLoad`.
+- Setting `createdAt` when null in `@PrePersist`.
+- Setting `updatedAt` in `@PreUpdate`.
+- Simple string normalization.
+- Checking simple local invariants and throwing unchecked exceptions on failure.
+- Initializing transient derived fields after `@PostLoad`.
 
-### 18.2. Các tác vụ cần cân nhắc tránh
+### 18.2. Tasks to consider avoiding
 
-- Gửi email, thông báo webhook, JMS message với yêu cầu “chỉ gửi sau commit”.
-- Gọi external HTTP API và giả định rollback có thể hoàn tác side effect.
-- Truy vấn nhiều repository để quyết định xử lý cross-entity invariant.
-- Thêm/xóa entities khác trong cùng persistence context.
-- Sửa quan hệ hai chiều và cascade graph phức tạp.
-- Phụ thuộc vào thứ tự các callback của những child entities khác.
+- Sending emails, webhooks, or JMS messages requiring "send only after commit".
+- Calling external HTTP APIs assuming rollback can undo side effects.
+- Querying multiple repositories to decide cross-entity invariants.
+- Adding/removing other entities in the same persistence context.
+- Modifying bidirectional relationships and complex cascade graphs.
+- Relying on callback ordering across other child entities.
 
-### 18.3. Nếu thật sự cần audit/outbox?
+### 18.3. What if you really need audit/outbox?
 
-Với audit có nghiệp vụ mạnh, hãy dùng service/transaction boundary, database constraints, outbox hoặc một persistence event integration được thiết kế và kiểm thử rõ. Không mặc định `@PostPersist` được gọi sau khi transaction commit.
+For strong business auditing, use service/transaction boundaries, database constraints, an outbox, or a well-tested persistence event integration. Do not assume `@PostPersist` is called after the transaction commits.
 
-## 19. Callback ném exception: chuỗi sẽ dừng
+## 19. Callback throws an exception: the chain stops
 
-Jakarta Persistence cho phép lifecycle callbacks ném unchecked/runtime exception.
+Jakarta Persistence allows lifecycle callbacks to throw unchecked/runtime exceptions.
 
-Ví dụ:
+Example:
 
 ```java
 public class ValidationListener {
@@ -1268,13 +1268,13 @@ public class ValidationListener {
 }
 ```
 
-Khi callback ném runtime exception:
+When a callback throws a runtime exception:
 
-- Các callback tiếp theo trong cùng chuỗi **không tiếp tục được gọi**.
-- Nếu callback chạy trong transaction và persistence context đã joined transaction, transaction bị đánh dấu rollback theo semantics chuẩn.
-- Application phải xử lý error ở transaction boundary; không coi việc callback đầu đã chạy là “đã lưu thành công”.
+- Subsequent callbacks in the same chain **are not invoked**.
+- If the callback runs inside an active transaction joined by the persistence context, the transaction is marked for rollback per standard semantics.
+- The application must handle errors at the transaction boundary; do not treat earlier callbacks having run as "saved successfully".
 
-### 19.1. Ví dụ thứ tự bị cắt
+### 19.1. Example of a truncated chain
 
 ```text
 DefaultListener                  OK
@@ -1284,25 +1284,25 @@ AuditedRoot.@PrePersist         NOT CALLED
 PurchaseOrder.@PrePersist       NOT CALLED
 ```
 
-### 19.2. Không dùng exception cho logic “skip callback nhưng vẫn commit”
+### 19.2. Do not use exceptions for "skip callback yet still commit" logic
 
-Ném exception không tương đương “bỏ qua listener này, chạy phần khác”. Nó có semantics lỗi/rollback mạnh hơn. Nếu cần selectively skip một nhiệm vụ bên trong callback, dùng điều kiện rõ ràng hoặc cấu hình exclude phù hợp.
+Throwing an exception is not equivalent to "skip this listener and run the rest". It carries strong failure/rollback semantics. To selectively skip work inside a callback, use an explicit condition or an appropriate exclusion configuration.
 
-### 19.3. Rollback không đảo ngược side effects ngoài database
+### 19.3. Rollback does not undo side effects outside the database
 
-Nếu DefaultListener đã gửi email rồi BaseSecurityListener ném lỗi, database transaction có thể rollback nhưng email không tự thu hồi. Đây là một lý do tránh side effects ngoài DB trong lifecycle callbacks.
+If DefaultListener already sent an email and then BaseSecurityListener throws an error, the database transaction may roll back yet the email cannot be recalled. That is another reason to avoid non-DB side effects in lifecycle callbacks.
 
-## 20. XML mapping và annotation metadata: thứ tự thực tế lấy ở đâu?
+## 20. XML mapping and annotation metadata: where does actual order come from?
 
-Ngoài `@EntityListeners`, JPA cho phép dùng `orm.xml` để:
+In addition to `@EntityListeners`, JPA allows `orm.xml` to:
 
-- Khai báo default listeners.
-- Liên kết entity listener classes với entity hoặc mapped superclass.
-- Chọn callback methods bằng các XML elements `pre-persist`, `post-load`...
-- Bổ sung hoặc override ordering/binding theo quy tắc metadata.
-- Loại default/superclass listeners qua XML elements tương ứng.
+- Declare default listeners.
+- Bind entity listener classes to entities or mapped superclasses.
+- Select callback methods using XML elements `pre-persist`, `post-load`, etc.
+- Supplement or override ordering/bindings per metadata rules.
+- Exclude default/superclass listeners via the corresponding XML elements.
 
-Ví dụ biểu diễn listener cho một entity:
+Example showing listeners for an entity:
 
 ```xml
 <entity class="example.order.PurchaseOrder">
@@ -1317,7 +1317,7 @@ Ví dụ biểu diễn listener cho một entity:
 </entity>
 ```
 
-Ví dụ là một đoạn nằm trong `entity-mappings` đầy đủ, không phải file XML tự chạy.
+This snippet is an excerpt inside a complete `entity-mappings` document, not a standalone runnable XML file.
 
 ### 20.1. XML exclusion
 
@@ -1328,32 +1328,32 @@ Ví dụ là một đoạn nằm trong `entity-mappings` đầy đủ, không ph
 </entity>
 ```
 
-Các phần tử này biểu diễn mục đích tương ứng với `@ExcludeDefaultListeners` và `@ExcludeSuperclassListeners` theo metadata rules.
+These elements express the intents matching `@ExcludeDefaultListeners` and `@ExcludeSuperclassListeners` per metadata rules.
 
-### 20.2. Vì sao debug phải xem XML?
+### 20.2. Why inspect XML when debugging?
 
-Một class:
+A class:
 
 ```java
 @EntityListeners({A.class, B.class})
 class PurchaseOrder { ... }
 ```
 
-trông như sẽ gọi A trước B. Nhưng nếu effective XML metadata override/bind listeners theo cách khác, runtime ordering có thể khác. Với hệ thống legacy dùng `orm.xml` hoặc nhiều modules, code review chỉ nhìn annotations dễ bỏ sót.
+looks as if it will call A before B. Yet if effective XML metadata overrides/binds listeners differently, runtime ordering may differ. In legacy systems using `orm.xml` or multiple modules, code reviews inspecting only annotations can miss this.
 
-### 20.3. Đừng lấy package name làm thứ tự
+### 20.3. Do not treat package names as ordering
 
-Class ở `example.audit` không mặc nhiên chạy trước class ở `example.sales`. Thứ tự lấy từ các cấp metadata và vị trí đăng ký listeners, không phải thứ tự classpath hay package.
+A class in `example.audit` does not inherently run before a class in `example.sales`. Order comes from metadata tiers and listener registration positions, not classpath or package order.
 
-### 20.4. Jakarta Persistence version cần xác định
+### 20.4. Identify the Jakarta Persistence version
 
-Bài này dùng quy tắc Jakarta Persistence **3.2**. Các phiên bản phát triển/đề xuất trong tương lai có thể mở rộng cách đăng ký default listeners hoặc callback types. Khi dự án nâng spec/provider version, nên xem effective version và migration notes; không tự áp behavior từ bản dự thảo cho ứng dụng đang chạy 3.2.
+This lesson uses Jakarta Persistence **3.2** rules. Future releases or proposals may extend how default listeners or callback types are registered. When upgrading spec/provider versions, inspect the effective version and migration notes rather than applying draft behavior to an application running 3.2.
 
-## 21. Ví dụ audit thực tế có kế thừa callback
+## 21. Practical audit example with callback inheritance
 
-Một use case thường gặp là tự đặt `createdAt` và `updatedAt` cho nhiều entities.
+A common use case is automatically setting `createdAt` and `updatedAt` across many entities.
 
-### 21.1. Mapped superclass dùng chung
+### 21.1. Shared mapped superclass
 
 ```java
 package example.audit;
@@ -1391,9 +1391,9 @@ public abstract class TimestampedEntity {
 }
 ```
 
-Đây là hai callbacks **khác loại event** trong cùng class, hợp lệ. Phương thức chỉ sửa non-relationship fields của entity.
+These are two callbacks for **different event types** in the same class, which is valid. The methods modify only non-relationship fields of the entity.
 
-### 21.2. Listener riêng cho audit information
+### 21.2. Dedicated listener for audit information
 
 ```java
 package example.audit;
@@ -1406,18 +1406,18 @@ public class ChangeAuditListener {
 
     @PrePersist
     public void beforeCreate(Object entity) {
-        // Ví dụ: ghi diagnostics nhẹ vào một sink phù hợp.
-        // Tránh gọi EntityManager/query operations ở đây.
+        // Example: write lightweight diagnostics to a suitable sink.
+        // Avoid EntityManager/query operations here.
     }
 
     @PreUpdate
     public void beforeChange(Object entity) {
-        // Ví dụ: thống kê trong bộ nhớ của unit of work.
+        // Example: in-memory unit-of-work statistics.
     }
 }
 ```
 
-### 21.3. Entity kế thừa và thêm kiểm tra riêng
+### 21.3. Subclass entity adding dedicated checks
 
 ```java
 package example.order;
@@ -1454,7 +1454,7 @@ public class PurchaseOrder extends TimestampedEntity {
 }
 ```
 
-`OrderValidationListener` có thể chứa:
+`OrderValidationListener` may contain:
 
 ```java
 package example.order;
@@ -1475,9 +1475,9 @@ public class OrderValidationListener {
 }
 ```
 
-### 21.4. Thứ tự `@PrePersist`
+### 21.4. `@PrePersist` order
 
-Khi không có default listener:
+Without default listeners:
 
 ```text
 1. ChangeAuditListener.beforeCreate
@@ -1486,32 +1486,32 @@ Khi không có default listener:
 4. PurchaseOrder.prepareOrder
 ```
 
-Nếu cấu hình một `DefaultListener`, nó đứng **trước bước 1**.
+If a `DefaultListener` is configured, it precedes **step 1**.
 
-### 21.5. Thứ tự `@PreUpdate`
+### 21.5. `@PreUpdate` order
 
-Vì `OrderValidationListener` chỉ có `@PrePersist`, với `@PreUpdate`:
+Because `OrderValidationListener` only has `@PrePersist`, for `@PreUpdate`:
 
 ```text
 1. ChangeAuditListener.beforeChange
 2. TimestampedEntity.beforeUpdate
 ```
 
-`PurchaseOrder.prepareOrder` **không chạy** cho update vì nó chỉ được đánh dấu `@PrePersist`. Nếu muốn validate cả update, thêm `@PreUpdate` cho callback phù hợp hoặc đặt validation ở domain/service và Bean Validation.
+`PurchaseOrder.prepareOrder` **does not run** on update because it is annotated only with `@PrePersist`. To validate on updates as well, add `@PreUpdate` to the appropriate callback or place validation in the domain/service layer and Bean Validation.
 
-### 21.6. Giới hạn của ví dụ
+### 21.6. Limitations of this example
 
-- `Instant.now()` trong callback làm timestamp phụ thuộc application clock. Nếu cần một clock chung nhất quán, thiết kế clock abstraction hoặc database timestamp policy phù hợp.
-- `@PreUpdate` chỉ gắn với database UPDATE thực sự của entity; chỉ đổi children mà parent row không update có thể không bump `updatedAt`.
-- Đừng dựa vào callback để sửa trạng thái entity nếu update được thực hiện bằng bulk JPQL hoặc native SQL.
-- Callback audit không nên phát email/event ra hệ thống ngoài trước commit.
-- Code mẫu tập trung giải thích callback chain, không phải giải pháp auditing đầy đủ cho compliance.
+- `Instant.now()` inside callbacks ties timestamps to the application clock. If a consistent shared clock is needed, design a suitable clock abstraction or database timestamp policy.
+- `@PreUpdate` applies only to actual database UPDATEs of the entity; changing children without updating the parent row may not bump `updatedAt`.
+- Do not rely on callbacks to update entity state if updates occur via bulk JPQL or native SQL.
+- Audit callbacks should not emit emails/events externally before commit.
+- The sample code focuses on explaining callback chains, not a full compliance-grade auditing solution.
 
-## 22. Khi subclass muốn audit khác mà không mất timestamp base
+## 22. When a subclass wants different auditing without losing base timestamps
 
-Giả sử `ExternalOrder` không dùng `ChangeAuditListener` của `TimestampedEntity`, nhưng vẫn cần `createdAt`/`updatedAt` do base callback thiết lập.
+Suppose `ExternalOrder` does not use `TimestampedEntity`'s `ChangeAuditListener`, yet still needs `createdAt`/`updatedAt` set by the base callback.
 
-Thiết kế:
+Design:
 
 ```java
 @Entity
@@ -1535,7 +1535,7 @@ public class ExternalOrder extends TimestampedEntity {
 }
 ```
 
-Với `@PrePersist`:
+For `@PrePersist`:
 
 ```text
 ExternalOrderListener.callback
@@ -1543,38 +1543,38 @@ TimestampedEntity.beforeInsert
 ExternalOrder.validatePartnerReference
 ```
 
-`ChangeAuditListener` bị loại do là listener khai báo ở superclass. Nhưng `TimestampedEntity.beforeInsert` vẫn chạy vì nó là **direct callback**.
+`ChangeAuditListener` is excluded because it is a listener declared on the superclass. Yet `TimestampedEntity.beforeInsert` still runs because it is a **direct callback**.
 
-### 22.1. Nếu muốn giữ base audit listener nhưng loại default?
+### 22.1. What if you want to keep the base audit listener but exclude defaults?
 
-Dùng:
+Use:
 
 ```java
 @ExcludeDefaultListeners
 @EntityListeners(ExternalOrderListener.class)
 ```
 
-Khi đó `ChangeAuditListener` từ `TimestampedEntity` vẫn được áp dụng.
+Then `ChangeAuditListener` from `TimestampedEntity` still applies.
 
-### 22.2. Nếu muốn không chạy base timestamp callback?
+### 22.2. What if you want NOT to run the base timestamp callback?
 
-`@ExcludeSuperclassListeners` không đủ. Cần thay đổi hierarchy hoặc override callback có chủ đích:
+`@ExcludeSuperclassListeners` is not enough. You must reshape the hierarchy or intentionally override the callback:
 
 ```java
 @Override
 @PrePersist
 protected void beforeInsert() {
-    // Cố ý không gọi super.beforeInsert().
-    // Phải bảo đảm createdAt/updatedAt được quản lý
-    // theo một cơ chế khác phù hợp schema.
+    // Intentionally omit super.beforeInsert().
+    // Must ensure createdAt/updatedAt are managed
+    // by another schema-compatible mechanism.
 }
 ```
 
-Điều này có thể làm vi phạm NOT NULL columns nếu subclass không khởi tạo timestamps bằng cách khác. Vì thế **override trống** chỉ để chặn behavior thường khó bảo trì; thiết kế base classes rõ trách nhiệm sẽ tốt hơn.
+This can violate NOT NULL columns unless the subclass initializes timestamps another way. Therefore **empty overrides** just to suppress behavior are usually hard to maintain; designing base classes with clear responsibilities is better.
 
-## 23. Khi nào một callback chạy nhiều lần?
+## 23. When does a callback run multiple times?
 
-Một số người viết:
+Some developers write:
 
 ```java
 @PostLoad
@@ -1583,18 +1583,18 @@ protected void afterLoad() {
 }
 ```
 
-rồi kỳ vọng callback chạy đúng một lần trong suốt vòng đời của entity trong toàn application. Điều này không đúng:
+and expect the callback to run exactly once over an entity's entire lifetime across the application. That is incorrect:
 
-- Một entity có thể được load ở nhiều persistence contexts khác nhau.
-- `EntityManager.refresh` có thể kích hoạt `@PostLoad` một lần nữa.
-- L2 hit vẫn có thể dẫn đến materialization/load event vào context mới.
-- Một managed entity đã có trong L1 được trả lại bởi `find` thường không tạo load event mới.
+- An entity can be loaded in many different persistence contexts.
+- `EntityManager.refresh` can trigger `@PostLoad` again.
+- An L2 cache hit can still produce a materialization/load event into a fresh context.
+- A managed entity already in L1 returned by `find` normally does not produce a new load event.
 
-Do đó `@PostLoad` phải được thiết kế **idempotent hoặc ít nhất không phụ thuộc vào một lần gọi duy nhất trên toàn hệ thống**.
+Hence `@PostLoad` must be designed to be **idempotent or at least independent of single-invocation guarantees across the system**.
 
-### 23.1. Không nên nhân giá trị mỗi lần PostLoad
+### 23.1. Do not accumulate values on every PostLoad
 
-Sai:
+Wrong:
 
 ```java
 @PostLoad
@@ -1603,7 +1603,7 @@ void init() {
 }
 ```
 
-Nếu được gọi nhiều lần, giá trị dẫn xuất bị cộng dồn sai. Tốt hơn:
+If called multiple times, the derived value accumulates erroneously. Better:
 
 ```java
 @PostLoad
@@ -1612,15 +1612,15 @@ void init() {
 }
 ```
 
-với `calculateFromCurrentState()` là một phép gán/xác định lại từ state hiện hành, không cộng dồn dựa vào trạng thái tạm từ lần callback trước.
+where `calculateFromCurrentState()` recomputes from current state rather than accumulating onto stale state from a previous callback.
 
-### 23.2. Listener dùng counter cần phân biệt transaction state
+### 23.2. Listeners using counters must distinguish transaction state
 
-Ghi metrics vào một counter in-memory có thể tiếp tục tồn tại ngay cả khi DB transaction rollback. Điều đó có thể phù hợp cho **số lần thử xử lý**, nhưng không nhất thiết phù hợp cho **số bản ghi đã commit thành công**. Muốn đếm commits, thiết kế instrumentation theo transaction outcome.
+Recording metrics to an in-memory counter can persist even when the DB transaction rolls back. That may suit **attempt counts**, but does not necessarily reflect **successfully committed records**. To count commits, tie instrumentation to transaction outcomes.
 
-## 24. Các trường hợp callback không tự chạy
+## 24. Cases where callbacks do not run automatically
 
-Kế thừa callback metadata chỉ có ý nghĩa **khi một lifecycle event phù hợp thật sự phát sinh**.
+Inheriting callback metadata only matters **when a relevant lifecycle event actually occurs**.
 
 ### 24.1. Bulk JPQL UPDATE
 
@@ -1634,7 +1634,7 @@ int affected = em.createQuery(
     .executeUpdate();
 ```
 
-Bulk JPQL UPDATE không duyệt từng managed entity theo lifecycle thông thường. Vì vậy đừng mong:
+Bulk JPQL UPDATE does not traverse each managed entity through the ordinary lifecycle. So do not expect:
 
 ```text
 DefaultUpdateListener
@@ -1643,7 +1643,7 @@ PurchaseOrder.@PreUpdate
 PurchaseOrder.@PostUpdate
 ```
 
-được gọi cho từng row bị bulk update. Cần tự đảm bảo audit, version increment và cache/persistence-context consistency cho bulk operation nếu nghiệp vụ yêu cầu.
+to run for each bulk-updated row. Handle auditing, version increments, and cache/persistence-context consistency explicitly for bulk operations if required by the business.
 
 ### 24.2. Bulk JPQL DELETE
 
@@ -1655,7 +1655,7 @@ em.createQuery(
     .executeUpdate();
 ```
 
-Không mong đợi mọi `@PreRemove`/`@PostRemove`/`CascadeType.REMOVE` trên từng managed entity được gọi như khi `em.remove(order)`.
+Do not expect `@PreRemove`/`@PostRemove`/`CascadeType.REMOVE` to run per managed entity as with `em.remove(order)`.
 
 ### 24.3. Native SQL/JDBC UPDATE
 
@@ -1665,27 +1665,27 @@ SET status = 'ARCHIVED'
 WHERE status = 'CANCELLED';
 ```
 
-Truy vấn database bên ngoài entity lifecycle không tự kích hoạt Java entity callbacks.
+Database queries outside the entity lifecycle do not automatically fire Java entity callbacks.
 
-### 24.4. Thay đổi quan hệ nhưng không đổi parent row
+### 24.4. Relationship change without parent row change
 
-Khi thêm một `OrderItem`, database có thể chỉ INSERT child row. Không nên giả định `PurchaseOrder.@PreUpdate` sẽ được gọi nếu parent row không UPDATE. Nếu cần tính lại total hoặc audit parent do child change, hãy dùng domain service/aggregate command hoặc một cơ chế phù hợp hơn.
+Adding an `OrderItem` may only INSERT the child row in the database. Do not assume `PurchaseOrder.@PreUpdate` will run if the parent row is not updated. To recalculate totals or audit the parent on child changes, use domain services/aggregate commands or another appropriate mechanism.
 
-### 24.5. Setter chưa chắc có UPDATE
+### 24.5. A setter does not guarantee an UPDATE
 
 ```java
 order.setStatus(order.getStatus());
 ```
 
-Nếu provider nhận thấy persistent state không thay đổi, có thể không phát SQL UPDATE và không có `@PreUpdate`. Không dùng lifecycle callback như một phương tiện đếm số lời gọi setter.
+If the provider sees persistent state is unchanged, it may emit no SQL UPDATE and no `@PreUpdate`. Do not use lifecycle callbacks to count setter invocations.
 
-### 24.6. Constraint/validation bên ngoài lifecycle callback
+### 24.6. Constraints/validation outside lifecycle callbacks
 
-Database CHECK, UNIQUE, FK, JPA Bean Validation và application service validations là các cơ chế khác. Một row được lưu qua bulk/native write có thể bỏ callback Java nhưng vẫn chịu database constraints. Ngược lại callback chạy thành công không có nghĩa database commit chắc chắn thành công.
+Database CHECK, UNIQUE, FK, JPA Bean Validation, and application service validations are distinct mechanisms. A row written via bulk/native SQL can bypass Java callbacks while remaining subject to database constraints. Conversely, a callback succeeding does not guarantee database commit will succeed.
 
-## 25. Bean Validation và lifecycle callbacks
+## 25. Bean Validation and lifecycle callbacks
 
-Jakarta Persistence có tích hợp Bean Validation cho các sự kiện thích hợp như persist/update/remove khi provider được cấu hình. Ví dụ:
+Jakarta Persistence integrates with Bean Validation on appropriate events such as persist/update/remove when configured on the provider. Example:
 
 ```java
 @Entity
@@ -1705,33 +1705,33 @@ public class Product {
 }
 ```
 
-Các annotations như `@NotBlank` thuộc Jakarta Validation. Tuy nhiên không nên đồng nhất:
+Annotations like `@NotBlank` belong to Jakarta Validation. However, do not conflate:
 
-- `@PrePersist` là lifecycle callback.
-- Bean Validation là validation framework tích hợp tại persistence lifecycle.
-- Database NOT NULL/CHECK là constraints của RDBMS.
+- `@PrePersist` is a lifecycle callback.
+- Bean Validation is a validation framework integrated at persistence lifecycle points.
+- Database NOT NULL/CHECK are RDBMS constraints.
 
-Nếu ứng dụng phụ thuộc vào thứ tự chính xác giữa validation framework, custom callbacks và flush behavior, cần kiểm chứng hợp đồng của Jakarta Persistence version và provider/integration thực tế. Bài học callback ordering trước hết là **thứ tự giữa lifecycle callbacks**, không phải lời hứa thứ tự cho mọi validation và database trigger.
+If an application depends on exact ordering between the validation framework, custom callbacks, and flush behavior, verify the contract of your Jakarta Persistence version and actual provider/integration. This callback ordering lesson covers **ordering among lifecycle callbacks**, not an ordering promise across all validators and database triggers.
 
-### 25.1. Callback có thể chuẩn hóa state trước khi persistence
+### 25.1. Callbacks can normalize state before persistence
 
-Việc chuẩn hóa các non-relationship fields trong `@PrePersist` có thể hợp lệ, nhưng nếu logic là một business invariant quan trọng, đặt kiểm tra ở domain/service và Bean Validation thường giúp bắt lỗi sớm hơn trước khi gọi persistence.
+Normalizing non-relationship fields in `@PrePersist` can be valid, yet if the logic represents an important business invariant, checking it in domain/service code and Bean Validation catches errors earlier before persistence is invoked.
 
-### 25.2. Không gọi repository từ một validator/listener để tránh vòng reentrancy
+### 25.2. Do not call repositories from a validator/listener to avoid reentrancy loops
 
-Một callback gọi query để kiểm tra uniqueness có thể không portable và gây flush/query recursive behavior. Với uniqueness, dựa vào database UNIQUE constraint cho enforcement; có thể kết hợp application pre-check để cải thiện UX nhưng phải xử lý race khi commit.
+A callback issuing a query to verify uniqueness can be non-portable and trigger recursive flushes/queries. For uniqueness, rely on database UNIQUE constraints for enforcement; optionally add an application pre-check for UX while handling commit-time races.
 
-## 26. Listener với CDI hoặc dependency injection
+## 26. Listeners with CDI or dependency injection
 
-Entity listeners thường cần dependency như clock, tenant context hoặc audit metadata provider.
+Entity listeners often want dependencies such as a clock, tenant context, or audit metadata provider.
 
-### 26.1. Jakarta EE và CDI
+### 26.1. Jakarta EE and CDI
 
-Trong môi trường Jakarta EE có CDI enabled, JPA listener classes có thể được CDI quản lý/inject theo rules của môi trường. Nhưng điều này là khả năng tích hợp container; **không suy ra mọi Java SE JPA bootstrap đều tự thực hiện CDI injection**.
+In a Jakarta EE environment with CDI enabled, JPA listener classes can be managed/injected by CDI per environment rules. That is a container integration capability; **do not assume every plain Java SE JPA bootstrap performs CDI injection automatically**.
 
 ### 26.2. Spring/Hibernate
 
-Trong Spring Boot + Hibernate, một số tích hợp có thể hỗ trợ injection vào listeners thông qua cấu hình bean containers/provider-specific cơ chế. Nhưng một class bất kỳ ghi:
+In Spring Boot + Hibernate, certain integrations can inject into listeners via bean container/provider-specific mechanisms. Yet an arbitrary class written as:
 
 ```java
 @Component
@@ -1741,21 +1741,21 @@ public class AuditListener {
 }
 ```
 
-không nên được mặc nhiên giả định là Spring-managed trong mọi JPA provider/version. Hãy xác minh integration thực tế và tránh service/query side effects ở callback.
+must not be blindly assumed Spring-managed across all JPA providers/versions. Verify the actual integration and avoid service/query side effects in callbacks.
 
-### 26.3. Default listeners từ XML có thể gây phụ thuộc rộng
+### 26.3. Default listeners from XML can create broad coupling
 
-Một default listener được áp vào tất cả entities có thể không phù hợp với những entity types thiếu fields mà listener dự kiến. Dùng interface/metadata rõ hoặc thiết kế listener generic an toàn. Khi exception xảy ra trong default listener, nhiều entity operations có thể bị ảnh hưởng.
+A default listener applied to every entity may clash with entity types lacking fields the listener expects. Use explicit interfaces/metadata or design safe generic listeners. When a default listener throws an exception, many entity operations can be disrupted.
 
 ### 26.4. Thread safety
 
-Listener instances có thể được provider tái sử dụng giữa các operations theo implementation. Không đặt per-entity mutable state trong instance fields mà không có synchronization/context management; tránh giả định một listener instance mới được tạo cho mỗi entity event.
+Listener instances can be reused across operations by the provider per implementation. Do not place per-entity mutable state in instance fields without synchronization/context management; do not assume a fresh listener instance is created per entity event.
 
-## 27. Dùng test trace để quan sát thứ tự một cách rõ ràng
+## 27. Using a test trace to observe ordering clearly
 
-Một cách học đơn giản là ghi event names vào danh sách **chỉ trong integration test**. Tránh dùng `System.out` như cơ chế audit production.
+A simple learning technique is recording event names into a list **only during integration tests**. Avoid `System.out` as a production auditing mechanism.
 
-### 27.1. Helper trace cho test
+### 27.1. Trace helper for tests
 
 ```java
 package example.test;
@@ -1788,9 +1788,9 @@ public final class CallbackTrace {
 }
 ```
 
-`ThreadLocal` giúp tránh trộn trace giữa các threads trong những tests đồng bộ đơn giản. Nó **không phải** một audit infrastructure an toàn cho production hoặc cho callbacks chạy trên threads khác. Luôn cleanup trong `finally`, nhất là khi test runner dùng thread pool.
+`ThreadLocal` avoids mixing traces across threads in simple synchronous tests. It is **not** a safe audit infrastructure for production or for callbacks running on other threads. Always clean up in `finally`, especially when the test runner uses a thread pool.
 
-### 27.2. Listener mẫu
+### 27.2. Sample listeners
 
 ```java
 public class BaseListener {
@@ -1812,7 +1812,7 @@ public class ChildListener {
 }
 ```
 
-### 27.3. Mapped superclass và entity test
+### 27.3. Test mapped superclass and entity
 
 ```java
 @MappedSuperclass
@@ -1874,11 +1874,11 @@ void invokesListenersBeforeEntityCallbacks() {
 }
 ```
 
-Mã trên giả định **không có default listener** cho `TestRecord`, XML không override order và một persistence unit có thể persist entity mẫu. Nếu có default listeners, phải đưa events của chúng vào expected trace hoặc loại chúng trong fixture theo policy. Đây là **test skeleton**; cần imports, EMF bootstrap, schema và JUnit setup.
+The code assumes **no default listener** applies to `TestRecord`, XML does not override order, and a persistence unit can persist the sample entity. If default listeners exist, include their events in the expected trace or exclude them in the fixture per policy. This is a **test skeleton**; imports, EMF bootstrap, schema, and JUnit setup are needed.
 
-### 27.5. Test loại trừ superclass listeners
+### 27.5. Testing exclusion of superclass listeners
 
-Tạo entity:
+Create entity:
 
 ```java
 @Entity
@@ -1896,7 +1896,7 @@ public class ExcludedRecord extends BaseRecord {
 }
 ```
 
-Kỳ vọng của `@PrePersist` (nếu không có default listeners):
+Expected `@PrePersist` sequence (absent default listeners):
 
 ```text
 ChildListener
@@ -1904,30 +1904,30 @@ BaseRecord
 ExcludedRecord
 ```
 
-Đây là một cách kiểm chứng thực tế rằng **`BaseListener` bị exclude nhưng `BaseRecord.baseCallback` vẫn chạy**.
+This practically verifies that **`BaseListener` is excluded while `BaseRecord.baseCallback` still runs**.
 
-### 27.6. Test loại trừ default listeners
+### 27.6. Testing exclusion of default listeners
 
-Trong persistence unit có default XML listener:
+In a persistence unit with a default XML listener:
 
 ```java
 @Entity
 @ExcludeDefaultListeners
 @EntityListeners(ChildListener.class)
 public class NoDefaultRecord extends BaseRecord {
-    // @Id + callback theo fixture.
+    // @Id + callback per fixture.
 }
 ```
 
-Test mong đợi default listener không xuất hiện, nhưng `BaseListener` và `ChildListener` vẫn được gọi nếu không exclude super. Có thể test trên cùng EMF với các fixture classes rõ ràng.
+The test expects the default listener not to appear, while `BaseListener` and `ChildListener` still run unless superclass listeners are also excluded. Can be tested on the same EMF with distinct fixture classes.
 
-### 27.7. Test override
+### 27.7. Testing overrides
 
-Một entity subclass override `@PrePersist` method của mapped superclass. Test trace nên cho thấy **chỉ callback override** ở slot đó, không tự có thêm invocation độc lập của method bị override. Nếu override gọi `super.method()`, trace của base xuất hiện do Java call explicit; điều đó khác JPA invocation ordering.
+An entity subclass overrides a `@PrePersist` method from a mapped superclass. The test trace should show **only the overriding callback** in that slot, with no extra independent invocation of the overridden method. If the override calls `super.method()`, the base trace appears due to the explicit Java call, which is distinct from JPA invocation ordering.
 
-## 28. Quan sát các event khác với `@PrePersist`
+## 28. Observing events other than `@PrePersist`
 
-Ví dụ trước tập trung vào `@PrePersist` vì dễ trigger rõ ràng. Nhưng **quy tắc thứ tự giữa listeners và direct callbacks áp dụng cho cùng lifecycle event nói chung**. Điều cần điều chỉnh là lúc event được provider phát sinh.
+Earlier examples focused on `@PrePersist` because it is easy to trigger cleanly. However, **the ordering rules between listeners and direct callbacks apply to the same lifecycle event in general**. What changes is when the provider raises the event.
 
 ### 28.1. `@PostLoad`
 
@@ -1956,7 +1956,7 @@ public class Product extends ReadModelBase {
 }
 ```
 
-Nếu listeners có `@PostLoad` phù hợp, khi entity **được load vào persistence context mới** thứ tự là:
+If the listeners have matching `@PostLoad` methods, when the entity **is loaded into a fresh persistence context**, the order is:
 
 ```text
 BaseLoadListener
@@ -1965,9 +1965,9 @@ ReadModelBase.baseLoaded
 Product.productLoaded
 ```
 
-Nếu có default `@PostLoad` listener, nó đứng đầu. Một `em.refresh(product)` có thể kích hoạt PostLoad lại; một `em.find` trả object đã managed không nhất thiết kích hoạt lại.
+If a default `@PostLoad` listener exists, it comes first. `em.refresh(product)` can trigger PostLoad again; `em.find` returning an already-managed object does not necessarily re-trigger it.
 
-### 28.2. `@PreUpdate` và `@PostUpdate`
+### 28.2. `@PreUpdate` and `@PostUpdate`
 
 ```java
 @PreUpdate
@@ -1977,21 +1977,21 @@ protected void beforeUpdate() {
 
 @PostUpdate
 protected void afterUpdate() {
-    // Không mặc định commit đã hoàn tất.
+    // Do not assume commit has completed.
 }
 ```
 
-Để test:
+To test:
 
-1. Mở transaction.
-2. Load entity managed.
-3. Sửa một mapped scalar thực sự.
-4. Gọi `em.flush()`.
-5. Quan sát callback order cho PreUpdate và PostUpdate.
+1. Open a transaction.
+2. Load a managed entity.
+3. Modify a mapped scalar field to a genuinely different value.
+4. Call `em.flush()`.
+5. Observe callback order for PreUpdate and PostUpdate.
 
-Không chỉ gọi setter rồi lập tức kiểm tra `PostUpdate`, vì event có thể chờ flush/SQL UPDATE.
+Do not just call a setter and immediately check `PostUpdate`, because the event may wait for flush/SQL UPDATE.
 
-### 28.3. `@PreRemove` và `@PostRemove`
+### 28.3. `@PreRemove` and `@PostRemove`
 
 ```java
 em.getTransaction().begin();
@@ -2001,59 +2001,59 @@ em.flush();
 em.getTransaction().rollback();
 ```
 
-Observe trace trong test; đừng suy ra vì `@PostRemove` đã gọi thì DELETE transaction chắc chắn sẽ commit. Nếu rollback, database row vẫn có thể tồn tại, dù callbacks/side effects đã được thực thi.
+Observe the trace in the test; do not conclude because `@PostRemove` ran that the DELETE transaction is guaranteed to commit. On rollback, the database row can still remain even though callbacks/side effects executed.
 
-### 28.4. `@PostPersist` và generated IDs
+### 28.4. `@PostPersist` and generated IDs
 
-Với `GenerationType.IDENTITY`, ID thường chỉ có sau INSERT, nên `@PrePersist` không phải nơi portable để phụ thuộc generated ID. `@PostPersist` xảy ra sau entity INSERT theo lifecycle và có thể quan sát ID được sinh, nhưng không đồng nghĩa commit thành công. Với SEQUENCE/TABLE/UUID generation, thời điểm ID có sẵn sớm hơn theo loại generation; không dùng thứ tự callback để giả định mọi provider cấp ID giống nhau.
+With `GenerationType.IDENTITY`, the ID is typically assigned only after INSERT, so `@PrePersist` is not a portable place to depend on generated IDs. `@PostPersist` runs after the entity INSERT per lifecycle and can observe the generated ID, yet does not mean commit succeeded. With SEQUENCE/TABLE/UUID generation, IDs become available earlier depending on the generation type; do not use callback order to assume every provider assigns IDs identically.
 
-### 28.5. Bulk operations vẫn khác
+### 28.5. Bulk operations remain different
 
-Không test callback order bằng:
+Do not test callback order using:
 
 ```java
 em.createQuery("update Product p set p.name = 'X'")
   .executeUpdate();
 ```
 
-vì đây là bulk operation không đi qua per-entity managed lifecycle như việc sửa Product rồi flush.
+because this is a bulk operation that does not pass through the per-entity managed lifecycle like modifying Product and flushing.
 
-## 29. Tình huống thực tế: audit listener bị gọi hai lần
+## 29. Practical scenario: audit listener called twice
 
-Giả sử đội dự án ghi log:
+Suppose the project team observes logs:
 
 ```text
 Audit event: Order created
 Audit event: Order created
 ```
 
-Những nguyên nhân cần cân nhắc:
+Possible causes to check:
 
-- Listener được gắn như default listener và một entity listener cụ thể.
-- Hai listener classes khác nhau cùng gọi một audit service.
-- Subclass kế thừa listener của superclass nhưng developer thêm listener mới có hành động trùng.
-- Một callback direct gọi tường minh `super` và logic audit lặp ở method khác.
-- Có nhiều event hoặc nhiều lifecycle operations thực sự, không chỉ một.
-- Provider có effective XML metadata khác với source annotations.
-- Một retry sau rollback thực hiện lại persist, nên side effect ngoài DB lặp lại.
+- The listener is attached both as a default listener and as a specific entity listener.
+- Two different listener classes both call the same audit service.
+- The subclass inherits the superclass listener and a developer added a new listener performing the same action.
+- A direct callback explicitly calls `super`, and audit logic is duplicated in another method.
+- Multiple events or multiple lifecycle operations actually occurred, not just one.
+- Effective XML metadata differs from source annotations.
+- A retry after rollback re-ran persist, repeating an external non-DB side effect.
 
-### 29.1. Không sửa bằng cách đổi thứ tự tùy tiện
+### 29.1. Do not fix by arbitrarily reordering
 
-Nếu hai listener classes cùng thực hiện một tác vụ, đổi mảng `@EntityListeners({A,B})` thành `{B,A}` không loại trùng. Cần xác định **ai sở hữu trách nhiệm audit**.
+If two listener classes perform the same task, changing `@EntityListeners({A,B})` to `{B,A}` does not eliminate duplication. Determine **who owns the audit responsibility**.
 
-### 29.2. Một chiến lược giải quyết
+### 29.2. A resolution strategy
 
-1. Kiểm tra default listeners trong `orm.xml`.
-2. Kiểm tra toàn bộ superclass/mapped-superclass listener declarations.
-3. Kiểm tra entity listener declarations tại subclass.
-4. Xem direct callbacks có gọi cùng service không.
-5. Xem callback methods có override/gọi super không.
-6. Dùng trace integration test theo một event.
-7. Tách audit “attempt” khỏi audit “committed change”.
+1. Check default listeners in `orm.xml`.
+2. Check all superclass/mapped-superclass listener declarations.
+3. Check entity listener declarations on the subclass.
+4. Check whether direct callbacks call the same service.
+5. Check whether callback methods override/call `super`.
+6. Use a trace integration test for a single event.
+7. Separate "attempted" auditing from "committed change" auditing.
 
-Một audit event cần exactly-once processing thường không nên phụ thuộc vào các callbacks có thể chạy trước rollback; cần transaction/outbox/idempotency strategy.
+An audit event needing exactly-once processing normally should not depend on callbacks that can fire before rollback; use a transaction/outbox/idempotency strategy.
 
-## 30. Tình huống thực tế: superclass callback vẫn chạy dù đã exclude
+## 30. Practical scenario: superclass callback still runs despite exclusion
 
 Code:
 
@@ -2072,13 +2072,13 @@ class ChildEntity extends BaseEntity {
 }
 ```
 
-Developer báo “`@ExcludeSuperclassListeners` không hoạt động vì `setCreatedAt` vẫn chạy”.
+A developer reports "`@ExcludeSuperclassListeners` is broken because `setCreatedAt` still runs".
 
-**Giải thích:** annotation hoạt động đúng. `BaseEntity.setCreatedAt` là callback method **trong mapped superclass**, không phải entity listener class được đăng ký ở superclass.
+**Explanation:** the annotation works correctly. `BaseEntity.setCreatedAt` is a callback method **inside the mapped superclass**, not an entity listener class registered on the superclass.
 
-### 30.1. Khi nào nó mới bị loại?
+### 30.1. When would it be excluded?
 
-Nếu base khai báo:
+If the base declared:
 
 ```java
 @MappedSuperclass
@@ -2086,20 +2086,20 @@ Nếu base khai báo:
 class BaseEntity { ... }
 ```
 
-thì `@ExcludeSuperclassListeners` trên Child loại các callback của `BaseAuditListener` khi chúng được kế thừa qua base.
+then `@ExcludeSuperclassListeners` on Child excludes callbacks on `BaseAuditListener` inherited from the base.
 
-### 30.2. Cách tránh nhầm
+### 30.2. How to avoid confusion
 
-Trong review, đừng gọi mọi `@PrePersist` ở superclass là “superclass listener”. Dùng đúng thuật ngữ:
+In reviews, do not call every `@PrePersist` in a superclass a "superclass listener". Use exact terminology:
 
-- **Superclass entity listener class**: một class được liên kết qua `@EntityListeners` ở superclass.
-- **Superclass callback method**: một phương thức được đánh dấu `@PrePersist`/… trực tiếp trên superclass.
+- **Superclass entity listener class**: a class linked via `@EntityListeners` on a superclass.
+- **Superclass callback method**: a method annotated with `@PrePersist`/etc. directly on a superclass.
 
-Chúng chịu các quy tắc loại trừ khác nhau.
+They are governed by different exclusion rules.
 
-## 31. Tình huống thực tế: thêm `@ExcludeDefaultListeners` làm mất auditing toàn hệ thống
+## 31. Practical scenario: adding `@ExcludeDefaultListeners` disables auditing system-wide
 
-Một persistence unit có default listener `ComplianceListener` để tạo audit metadata. Một developer thêm:
+A persistence unit has a default listener `ComplianceListener` generating audit metadata. A developer adds:
 
 ```java
 @MappedSuperclass
@@ -2107,7 +2107,7 @@ Một persistence unit có default listener `ComplianceListener` để tạo aud
 abstract class PartnerEntity { ... }
 ```
 
-Sau đó tất cả entity subclasses:
+Subsequently, all entity subclasses:
 
 ```text
 PartnerCompany
@@ -2115,83 +2115,83 @@ PartnerInvoice
 PartnerPayment
 ```
 
-có thể bị loại khỏi default listener chain. Vấn đề không chỉ ở một entity mà ảnh hưởng cả subtree.
+can be dropped from the default listener chain. The issue affects not just one entity, but the entire subtree.
 
-### 31.1. Bài học
+### 31.1. Lessons
 
-- Annotate exclusion ở cấp **hẹp nhất** phù hợp mục tiêu.
-- Ghi tài liệu lý do loại trừ.
-- Kiểm tra những subclass hiện hữu và subclass sẽ thêm sau.
-- Với compliance-critical auditing, dùng test bảo vệ những entity types phải có audit.
-- Không xem default listener là phương tiện duy nhất để đảm bảo ràng buộc pháp lý/transactional audit.
+- Annotate exclusions at the **narrowest** level matching the goal.
+- Document the reason for exclusion.
+- Check existing subclasses and future subclasses.
+- For compliance-critical auditing, write tests safeguarding which entity types must be audited.
+- Do not treat default listeners as the sole mechanism enforcing legal/transactional audit invariants.
 
-### 31.2. Không dùng lớp cha chung chỉ để gắn exclusion
+### 31.2. Do not use a shared superclass just to attach an exclusion
 
-Nếu hierarchy không thể hiện đúng domain semantics, tách type hierarchy hoặc listener bindings có thể tốt hơn áp một annotation loại trừ rộng và rồi tạo nhiều ngoại lệ ở descendants.
+If the hierarchy does not reflect true domain semantics, separating type hierarchies or listener bindings is often better than applying a broad exclusion annotation and adding exceptions down the descendants.
 
-## 32. Định hướng thiết kế khi có nhiều listener classes
+## 32. Design guidance when multiple listener classes exist
 
-Khi dùng nhiều callbacks, nên phân chia rõ:
+When using multiple callbacks, separate responsibilities clearly:
 
-| Nhu cầu | Vị trí khả thi | Lưu ý |
+| Need | Possible placement | Notes |
 |---|---|---|
-| Gán timestamps cho mọi entity trong một hierarchy | Callback mapped superclass | Đơn giản, không phụ thuộc vào listener exclusion |
-| Cross-cutting audit metadata cho persistence unit | Default listener XML | Scope rộng, cần kiểm soát exclusion |
-| Audit đặc thù nhóm document | Listener ở mapped superclass document | Kế thừa xuống subtree, có thể exclude |
-| Validation cụ thể cho Order | Callback hoặc listener ở Order | Chọn một nơi sở hữu, tránh trùng |
-| Normalize scalar field | Callback trực tiếp | Không gọi query/relation mutation |
-| Enforce multi-row business invariant | Domain/service + DB constraint | Callback đơn lẻ không phải transaction coordinator |
-| Publish event sau commit | Transactional outbox/after-commit workflow | Không phụ thuộc `@PostPersist` |
-| Đếm successful writes | Transaction outcome instrumentation | Callback có thể chạy rồi rollback |
-| Tính lại derived field lúc load | `@PostLoad` | Idempotent, không phụ thuộc số lần gọi |
+| Set timestamps for all entities in a hierarchy | Mapped superclass callback | Simple, unaffected by listener exclusions |
+| Cross-cutting audit metadata for persistence unit | XML default listener | Wide scope; manage exclusions carefully |
+| Document-group-specific auditing | Listener on document mapped superclass | Inherited by subtree; can be excluded |
+| Order-specific validation | Callback or listener on Order | Pick one owner; avoid duplication |
+| Normalize scalar field | Direct callback | Do not call queries or mutate relations |
+| Enforce multi-row business invariant | Domain/service + DB constraint | Single callback is not a transaction coordinator |
+| Publish post-commit event | Transactional outbox/after-commit workflow | Do not depend on `@PostPersist` |
+| Count successful writes | Transaction outcome instrumentation | Callbacks can run and then roll back |
+| Recompute derived field on load | `@PostLoad` | Idempotent, independent of invocation count |
 
-### 32.1. Nguyên tắc trách nhiệm duy nhất
+### 32.1. Single responsibility principle
 
-Nếu `DefaultAuditListener` và `BaseAuditListener` đều gán cùng `createdAt`, thứ tự có thể làm kết quả cuối cùng phụ thuộc listener nào ghi sau. Tốt hơn **một component chịu trách nhiệm** gán field, components khác chỉ observe hoặc validate.
+If both `DefaultAuditListener` and `BaseAuditListener` assign `createdAt`, ordering can make the final value depend on whichever writes last. Better to have **one component own** assigning the field while others only observe or validate.
 
-### 32.2. Không tạo ordering dependency không cần thiết
+### 32.2. Avoid unnecessary ordering dependencies
 
-Giả sử:
+Suppose:
 
 ```text
-Listener A phải tạo token
-Listener B phải đọc token
-Listener C phải gọi service
-Entity callback phải sửa token lần nữa
+Listener A must create token
+Listener B must read token
+Listener C must call service
+Entity callback must modify token again
 ```
 
-Đây là một choreography quá phức tạp cho một JPA lifecycle event. Hãy xem việc gom logic trong domain factory hoặc service trước persistence. Callback order là một công cụ xác định, không phải lý do buộc toàn workflow sống trong callback chain.
+That is an overly complex choreography for a JPA lifecycle event. Consider consolidating logic inside a domain factory or service before persistence. Callback ordering is a deterministic tool, not a reason to force an entire workflow into a callback chain.
 
-## 33. Bảng chẩn đoán nhanh
+## 33. Quick diagnostic table
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Resolution |
 |---|---|---|
-| Callback của base chạy trước child | Inheritance ordering đúng | Giữ hai methods khác tên nếu muốn cả hai |
-| Listener của child chạy trước base direct callback | Listeners luôn trước direct callbacks | Không giả định xử lý từng class thành một khối |
-| Default listener vẫn chạy dù exclude superclass | `@ExcludeSuperclassListeners` không loại default | Dùng `@ExcludeDefaultListeners` khi đúng mục đích |
-| Superclass listener vẫn chạy dù exclude default | `@ExcludeDefaultListeners` không loại superclass | Dùng `@ExcludeSuperclassListeners` |
-| Superclass direct callback vẫn chạy sau exclude superclass | Annotation chỉ loại registered listener classes | Override/restructure callback |
-| Cả hai loại listeners bị loại | Gắn cả hai exclusions | Own listener/direct callbacks vẫn có |
-| Callback base không chạy | Subclass override cùng callback type | Dùng tên khác để có hai callbacks, hoặc gọi super |
-| Callback chạy trùng | Nhiều registrations hoặc duplicate responsibilities | Xem hierarchy, default/XML, trace |
-| Thứ tự khác annotation list | XML metadata có thể override | Xem effective metadata |
-| `@PreUpdate` không chạy sau setter | Có thể không có SQL UPDATE | Tạo persistent change thực và flush trong test |
-| `@PostLoad` không chạy lần find thứ hai | Entity đã managed trong L1 | Dùng context mới/refresh khi test load |
-| `@PostPersist` chạy nhưng transaction rollback | Callback không phải after-commit | Dùng outbox/transaction success logic |
-| Callback child xảy ra trước parent | Cascade inter-entity ordering không portable | Không phụ thuộc cross-entity callback order |
-| Callback không chạy ở bulk JPQL update/delete | Bulk bypass lifecycle per entity | Tách bulk strategy/audit |
-| Listener thiếu dependency injection | Bootstrap/container integration khác | Xác minh provider/CDI/Spring config |
-| Callback gọi query gây lỗi/SQL bất ngờ | Reentrancy không portable | Chuyển logic sang service |
-| Listener ném exception, những callback sau không chạy | Runtime exception làm dừng chuỗi | Xử lý rollback/conflict |
-| Entity không có `@PrePersist` riêng vẫn bị gọi listener | Inherited/default listener bindings | Xem toàn hierarchy |
-| Class có hai `@PrePersist` methods bị lỗi | Trùng callback event trong class | Gộp method hoặc tách listeners |
-| API REST không thấy callback của DB trigger | DB trigger không phải JPA listener | Phân biệt application vs DB lifecycle |
+| Base callback runs before child | Inheritance ordering working properly | Keep distinct method names if both are wanted |
+| Child listener runs before base direct callback | Listeners always run before direct callbacks | Do not assume each class runs as one block |
+| Default listener still runs despite excluding superclass | `@ExcludeSuperclassListeners` does not exclude defaults | Use `@ExcludeDefaultListeners` when intended |
+| Superclass listener still runs despite excluding defaults | `@ExcludeDefaultListeners` does not exclude superclass | Use `@ExcludeSuperclassListeners` |
+| Superclass direct callback still runs after excluding superclass | Annotation only excludes registered listener classes | Override/restructure callback |
+| Both listener groups excluded | Both exclusions applied | Own listeners/direct callbacks still run |
+| Base callback does not run | Subclass overrode the same callback type | Use distinct names for two callbacks, or call `super` |
+| Callback runs twice | Multiple registrations or duplicate responsibilities | Inspect hierarchy, default/XML, and trace |
+| Order differs from annotation list | XML metadata may override | Inspect effective metadata |
+| `@PreUpdate` didn't run after setter | Possibly no SQL UPDATE | Create an actual persistent change and flush in test |
+| `@PostLoad` didn't run on second `find` | Entity already managed in L1 | Use fresh context/refresh when testing load |
+| `@PostPersist` ran yet transaction rolled back | Callbacks are not after-commit | Use outbox/transaction success logic |
+| Child callback ran before parent | Cascade inter-entity ordering is non-portable | Do not depend on cross-entity callback order |
+| Callback didn't run on bulk JPQL update/delete | Bulk bypasses per-entity lifecycle | Separate bulk strategy/auditing |
+| Listener lacks dependency injection | Different bootstrap/container integration | Verify provider/CDI/Spring configuration |
+| Callback querying DB causes errors/unexpected SQL | Non-portable reentrancy | Move logic to service |
+| Listener throws exception, later callbacks don't run | Runtime exception halts chain | Handle rollback/conflict |
+| Entity without own `@PrePersist` still fires listener | Inherited/default listener bindings | Inspect full hierarchy |
+| Class with two `@PrePersist` methods fails | Duplicate callback event in one class | Merge methods or split listeners |
+| REST API misses callback from DB trigger | DB trigger is not a JPA listener | Distinguish application vs. DB lifecycle |
 
-## 34. Bài tập thực hành
+## 34. Practice exercises
 
-### Bài 1 — Tính thứ tự callback trong hierarchy
+### Exercise 1 — Compute callback order in a hierarchy
 
-Giả sử:
+Suppose:
 
 ```text
 Default listeners: D1, D2
@@ -2209,21 +2209,21 @@ Entity C extends B:
     @PrePersist void c()
 ```
 
-**Yêu cầu:** viết đúng thứ tự tất cả callbacks cho `@PrePersist` của C. Giải thích vì sao `a()` không chen ngay sau `A2`.
+**Task:** write the exact order of all callbacks for C's `@PrePersist`. Explain why `a()` does not jump in right after `A2`.
 
-### Bài 2 — Loại default listeners
+### Exercise 2 — Exclude default listeners
 
-Từ bài 1, thêm `@ExcludeDefaultListeners` trên C. Liệt kê những callbacks còn lại. Tại sao A1 và A2 vẫn chạy?
+From Exercise 1, add `@ExcludeDefaultListeners` on C. List the remaining callbacks. Why do `A1` and `A2` still run?
 
-### Bài 3 — Loại superclass listeners
+### Exercise 3 — Exclude superclass listeners
 
-Từ bài 1, thay bằng `@ExcludeSuperclassListeners` trên C. Liệt kê những callbacks còn lại. Tại sao `a()` và `b()` vẫn chạy?
+From Exercise 1, replace with `@ExcludeSuperclassListeners` on C. List the remaining callbacks. Why do `a()` and `b()` still run?
 
-### Bài 4 — Kết hợp hai loại trừ
+### Exercise 4 — Combine both exclusions
 
-Gắn cả `@ExcludeDefaultListeners` và `@ExcludeSuperclassListeners` trên C. Viết chuỗi mới. Nếu D extends C, chính sách loại trừ nào tiếp tục tác động lên D?
+Put both `@ExcludeDefaultListeners` and `@ExcludeSuperclassListeners` on C. Write the new chain. If D extends C, which exclusion policies continue affecting D?
 
-### Bài 5 — Override callback
+### Exercise 5 — Override callback
 
 Mapped superclass:
 
@@ -2234,295 +2234,295 @@ protected void beforeInsert() {
 }
 ```
 
-Subclass override với `@Override @PrePersist` và in “child”. Hãy dự đoán output nếu không gọi `super.beforeInsert()` và nếu gọi super tường minh. Vì sao đây không phải hai callbacks độc lập?
+Subclass overrides with `@Override @PrePersist` and prints "child". Predict the output without calling `super.beforeInsert()` and with calling `super` explicitly. Why are these not two independent callbacks?
 
-### Bài 6 — Không override
+### Exercise 6 — No override
 
-Đổi tên callback subclass thành `beforeInsertChild()`. So sánh output với bài 5; nêu thứ tự base/child khi cùng event.
+Rename the subclass callback to `beforeInsertChild()`. Compare the output with Exercise 5; state the base/child order for the same event.
 
-### Bài 7 — Một class hai callbacks cùng event
+### Exercise 7 — Two callbacks for the same event in one class
 
-Một listener class có hai methods đều `@PrePersist`. Hãy viết lại thành một method điều phối hai tác vụ hoặc hai listener classes khác nhau trong `@EntityListeners({...})`.
+A listener class has two methods both marked `@PrePersist`. Rewrite it into one method coordinating both tasks or two distinct listener classes in `@EntityListeners({...})`.
 
-### Bài 8 — Default listener qua XML
+### Exercise 8 — Default listener via XML
 
-Viết đoạn `orm.xml` khai báo default listeners `AuditListener` và `MetricsListener` theo thứ tự. Gắn `@ExcludeDefaultListeners` vào một entity và giải thích sự khác biệt so với `@ExcludeSuperclassListeners`.
+Write an `orm.xml` snippet declaring default listeners `AuditListener` and `MetricsListener` in order. Add `@ExcludeDefaultListeners` to an entity and explain the difference from `@ExcludeSuperclassListeners`.
 
-### Bài 9 — Cascade parent/child
+### Exercise 9 — Parent/child cascade
 
-Order có 3 Items và `cascade = PERSIST`. Developer muốn `@PrePersist` của Order luôn chạy trước cả ba callbacks Item.
+Order has 3 Items and `cascade = PERSIST`. A developer wants Order's `@PrePersist` to always run before all three Item callbacks.
 
-**Yêu cầu:** giải thích vì sao không nên phụ thuộc vào inter-entity callback ordering và chuyển invariant initialization sang domain factory/service.
+**Task:** explain why you should not rely on inter-entity callback ordering and move invariant initialization into a domain factory/service.
 
-### Bài 10 — `@PreUpdate` không chạy
+### Exercise 10 — `@PreUpdate` does not run
 
-Code chỉ gọi `order.setStatus(order.getStatus())` rồi commit. Vì sao callback có thể không chạy? Thiết kế một integration test sửa persistent state thật rồi `flush`.
+Code only calls `order.setStatus(order.getStatus())` and commits. Why might the callback not run? Design an integration test modifying actual persistent state and calling `flush`.
 
-### Bài 11 — `@PostLoad` và L1 cache
+### Exercise 11 — `@PostLoad` and L1 cache
 
-Load Product bằng `find` hai lần trong cùng EM. Vì sao PostLoad không nhất thiết được gọi hai lần? So sánh với `refresh` và fresh EntityManager.
+Load Product via `find` twice in the same EM. Why is PostLoad not necessarily invoked twice? Compare with `refresh` and a fresh EntityManager.
 
-### Bài 12 — Runtime exception dừng chuỗi
+### Exercise 12 — Runtime exception halts chain
 
-Chuỗi D1 → BaseListener → ChildListener → BaseCallback → ChildCallback. BaseListener ném IllegalStateException.
+Chain `D1 → BaseListener → ChildListener → BaseCallback → ChildCallback`. `BaseListener` throws `IllegalStateException`.
 
-**Yêu cầu:** xác định callbacks nào đã chạy/chưa chạy và transaction outcome dự kiến. Tại sao không tiếp tục commit?
+**Task:** identify which callbacks ran and which did not, and the expected transaction outcome. Why not continue committing?
 
-### Bài 13 — Bulk update không gọi callback
+### Exercise 13 — Bulk update skips callbacks
 
-Một ứng dụng dùng `@PreUpdate` để gán `updatedAt`. Sau đó thêm bulk JPQL UPDATE trạng thái cho 10.000 orders.
+An application uses `@PreUpdate` to set `updatedAt`. Later it adds a bulk JPQL UPDATE changing status on 10,000 orders.
 
-**Yêu cầu:** giải thích vì sao timestamps/callback audit có thể không được cập nhật và đề xuất một chiến lược riêng cho bulk DML.
+**Task:** explain why callback timestamps/auditing may not update and propose a dedicated strategy for bulk DML.
 
-### Bài 14 — Audit listener trùng
+### Exercise 14 — Duplicate audit listener
 
-`GlobalAuditListener` đăng ký default, `OrderAuditListener` đăng ký trên mapped superclass, `PurchaseOrder` có direct `@PrePersist` gọi audit service.
+`GlobalAuditListener` is registered as default, `OrderAuditListener` is registered on a mapped superclass, and `PurchaseOrder` has a direct `@PrePersist` calling the audit service.
 
-**Yêu cầu:** lập callback sequence, nhận diện duplicate responsibility và thiết kế lại cho một nguồn audit duy nhất.
+**Task:** trace the callback sequence, identify duplicated responsibility, and redesign for a single audit source.
 
-### Bài 15 — Kế thừa exclusion qua class trung gian
+### Exercise 15 — Inheriting exclusion via intermediate class
 
-`A -> B -> C -> D`, B gắn `@ExcludeSuperclassListeners`, C và D đăng ký listener riêng. Liệt kê những inherited listeners nào bị exclude, những listeners nào vẫn xuất hiện và vì sao default listeners không bị loại bởi annotation đó.
+`A -> B -> C -> D`, B carries `@ExcludeSuperclassListeners`, and C and D register their own listeners. List which inherited listeners are excluded, which listeners still appear, and why default listeners are not excluded by that annotation.
 
-### Bài 16 — Listener injection
+### Exercise 16 — Listener injection
 
-Một listener được đánh dấu Spring `@Component` nhưng dependency luôn null khi provider tạo instance. Hãy giải thích khác biệt listener construction do JPA provider với bean lifecycle của Spring và đề xuất phương án tích hợp được xác minh.
+A listener is annotated with Spring `@Component`, yet its dependency is always null when the provider instantiates it. Explain the difference between listener construction by a JPA provider vs. Spring bean lifecycle and propose a verified integration approach.
 
-### Bài 17 — After-commit event
+### Exercise 17 — After-commit event
 
-`@PostPersist` gửi webhook, sau đó transaction rollback. Giải thích vì sao webhook không thể bị rollback, và chuyển sang outbox hoặc workflow sau commit có retry/idempotency.
+`@PostPersist` sends a webhook, and then the transaction rolls back. Explain why the webhook cannot be rolled back, and migrate to an outbox or post-commit workflow with retries and idempotency.
 
-### Bài 18 — Integration test callback ordering
+### Exercise 18 — Integration test for callback ordering
 
-Tạo `CallbackTrace`, hai listener classes ở base/child, hai direct callbacks, một default listener trong XML. Viết JUnit assertion cho order. Lần lượt gắn từng exclude annotation rồi cập nhật expected trace.
+Create `CallbackTrace`, two listener classes on base/child, two direct callbacks, and one default listener in XML. Write JUnit assertions for the order. Apply each exclude annotation one by one and update the expected trace.
 
-### Bài 19 — XML override
+### Exercise 19 — XML override
 
-Entity khai báo `@EntityListeners({A.class,B.class})` nhưng XML mapping chọn thứ tự khác. Hãy giải thích vì sao thứ tự runtime phải dựa trên effective metadata; xây một integration test kiểm chứng provider đang dùng.
+An entity declares `@EntityListeners({A.class,B.class})`, yet XML mapping selects a different order. Explain why runtime ordering must be determined from effective metadata; build an integration test verifying the active provider.
 
-### Bài 20 — Callback inheritance và domain design
+### Exercise 20 — Callback inheritance and domain design
 
-Một hệ thống có 6 cấp mapped superclass chỉ để chia sẻ audit/validation callbacks, dẫn đến chuỗi 15 listeners.
+A system has 6 levels of mapped superclasses purely to share audit/validation callbacks, creating a chain of 15 listeners.
 
-**Yêu cầu:** đề xuất refactor ranh giới domain/service, chỗ dùng direct callbacks, chỗ dùng listener classes và cách giảm coupling vào callback ordering.
+**Task:** propose refactoring domain/service boundaries, where to keep direct callbacks, where to use listener classes, and how to reduce coupling to callback ordering.
 
-## 35. Câu hỏi tự kiểm tra
+## 35. Self-check questions
 
-**1. Callback JPA có thể nằm ở đâu?**
+**1. Where can JPA callbacks reside?**
 
-Trong entity, mapped superclass, entity listener class; default listeners có thể được khai báo cấp persistence unit.
+Inside an entity, mapped superclass, or entity listener class; default listeners can be declared at the persistence-unit level.
 
-**2. Entity callback method nhận mấy tham số?**
+**2. How many parameters does an entity callback method take?**
 
-Không có tham số, return `void`.
+Zero parameters, returning `void`.
 
-**3. Entity listener callback nhận gì?**
+**3. What does an entity listener callback receive?**
 
-Một tham số entity với kiểu phù hợp, return `void`.
+One entity parameter of a compatible type, returning `void`.
 
-**4. Nhóm nào chạy trước trong một event?**
+**4. Which group runs first in an event?**
 
-Default listeners, nếu có và không bị exclude.
+Default listeners, if present and not excluded.
 
-**5. Sau default listeners là nhóm nào?**
+**5. Which group comes after default listeners?**
 
-Entity listener classes gắn với hierarchy, từ superclass tổng quát nhất xuống subclass.
+Entity listener classes attached to the hierarchy, from the most general superclass down to the subclass.
 
-**6. Direct callbacks trong entity hierarchy chạy khi nào?**
+**6. When do direct callbacks in the entity hierarchy run?**
 
-Sau các applicable listener classes, từ superclass tổng quát nhất đến entity subclass.
+After all applicable listener classes, from the most general superclass down to the entity subclass.
 
-**7. Trong `@EntityListeners({A.class,B.class})`, ai chạy trước?**
+**7. In `@EntityListeners({A.class,B.class})`, which runs first?**
 
-A trước B cho cùng event, trừ khi effective XML metadata override.
+A before B for the same event, unless effective XML metadata overrides it.
 
-**8. `@ExcludeDefaultListeners` loại nhóm nào?**
+**8. Which group does `@ExcludeDefaultListeners` exclude?**
 
-Default listeners của persistence unit, không loại superclass listener classes hoặc direct callbacks.
+Persistence-unit default listeners; it does not exclude superclass listener classes or direct callbacks.
 
-**9. `@ExcludeSuperclassListeners` loại nhóm nào?**
+**9. Which group does `@ExcludeSuperclassListeners` exclude?**
 
-Entity listener classes được gắn ở các superclasses phía trên, không loại default listeners.
+Entity listener classes attached to ancestor superclasses; it does not exclude default listeners.
 
-**10. Nó có loại direct `@PrePersist` của mapped superclass không?**
+**10. Does it exclude a direct `@PrePersist` on a mapped superclass?**
 
-Không.
+No.
 
-**11. Gắn cả hai exclusions có tắt callback của entity hiện tại không?**
+**11. Does applying both exclusions disable callbacks on the current entity?**
 
-Không; own entity listeners và direct callbacks vẫn theo rules.
+No; the entity's own listeners and direct callbacks still follow rules.
 
-**12. Exclusion ở một superclass có áp cho subclass dưới nó không?**
+**12. Does an exclusion on a superclass apply to subclasses beneath it?**
 
-Có, theo inheritance scope của annotation.
+Yes, per the annotation's inheritance scope.
 
-**13. Có thể dùng `@ExcludeSuperclassCallbacks` không?**
+**13. Can you use `@ExcludeSuperclassCallbacks`?**
 
-Không; đây không phải annotation callback exclusion chuẩn.
+No; that is not a standard callback exclusion annotation.
 
-**14. Khi subclass override inherited callback method cùng event, super method có tự chạy thêm không?**
+**14. When a subclass overrides an inherited callback method for the same event, does the super method still run automatically?**
 
-Không; overridden superclass method không được invoked như một callback riêng.
+No; an overridden superclass method is not invoked as a separate callback.
 
-**15. Muốn chạy logic base khi override thì làm gì?**
+**15. How do you run base logic when overriding?**
 
-Gọi `super.method()` tường minh nếu phù hợp, hoặc khai báo hai callbacks không override.
+Call `super.method()` explicitly if appropriate, or declare two non-overriding callbacks.
 
-**16. Overload method có thay override không?**
+**16. Does overloading a method replace overriding?**
 
-Không. Entity callback method phải có chữ ký no-argument.
+No. Entity callback methods must have a no-argument signature.
 
-**17. Callback method có thể `static` hoặc `final` không?**
+**17. Can callback methods be `static` or `final`?**
 
-Không theo Jakarta Persistence callback rules.
+No, per Jakarta Persistence callback rules.
 
-**18. Một class có thể có hai `@PrePersist` methods không?**
+**18. Can one class have two `@PrePersist` methods?**
 
-Không; mỗi class không được có hơn một callback method cho cùng event.
+No; each class may have at most one callback method for the same event.
 
-**19. Một method có thể vừa `@PrePersist` vừa `@PreUpdate` không?**
+**19. Can one method carry both `@PrePersist` and `@PreUpdate`?**
 
-Có, vì là các event khác nhau.
+Yes, because those are different events.
 
-**20. Default listener được khai báo ở đâu trong Jakarta Persistence 3.2?**
+**20. Where are default listeners declared in Jakarta Persistence 3.2?**
 
-Qua persistence-unit defaults trong XML descriptor.
+Via persistence-unit defaults in the XML descriptor.
 
-**21. XML có thể tác động callback ordering không?**
+**21. Can XML affect callback ordering?**
 
-Có, nó có thể thiết lập hoặc override ordering/binding theo metadata rules.
+Yes, it can establish or override ordering/bindings per metadata rules.
 
-**22. Thứ tự callback của parent và child khi cascade có chắc chắn không?**
+**22. Is callback order between parent and child guaranteed during cascade?**
 
-Không; inter-entity cascade callback ordering không portable.
+No; inter-entity cascade callback ordering is non-portable.
 
-**23. `@PreUpdate` có bắt buộc chạy sau mọi setter không?**
+**23. Must `@PreUpdate` run after every setter?**
 
-Không; nó gắn với update lifecycle/SQL UPDATE thực tế.
+No; it is tied to the actual update lifecycle/SQL UPDATE.
 
-**24. `@PostLoad` có chạy mỗi khi `find` được gọi không?**
+**24. Does `@PostLoad` run every time `find` is called?**
 
-Không; find có thể trả managed instance đã có trong persistence context.
+No; `find` may return a managed instance already in the persistence context.
 
-**25. `@PostPersist` có đồng nghĩa commit xong không?**
+**25. Does `@PostPersist` mean commit succeeded?**
 
-Không.
+No.
 
-**26. Bulk JPQL UPDATE/DELETE có gọi callbacks trên từng entity không?**
+**26. Do bulk JPQL UPDATE/DELETE invoke callbacks on each entity?**
 
-Không theo per-entity lifecycle.
+Not under the per-entity lifecycle.
 
-**27. Callback được phép làm gì với state entity?**
+**27. What is a callback allowed to do with entity state?**
 
-Có thể thay non-relationship state; portable applications nên tránh query/EntityManager operations và quan hệ/other entities.
+Modify non-relationship state; portable applications should avoid query/EntityManager operations and relationships/other entities.
 
-**28. Runtime exception trong callback ảnh hưởng chuỗi ra sao?**
+**28. How does a runtime exception in a callback affect the chain?**
 
-Dừng các callbacks tiếp theo và có thể đánh dấu transaction rollback theo điều kiện chuẩn.
+It halts subsequent callbacks and can mark the transaction for rollback per standard rules.
 
-**29. Listener có nhất thiết là Spring bean không?**
+**29. Is a listener necessarily a Spring bean?**
 
-Không; listener construction/injection phụ thuộc JPA provider và container integration.
+No; listener construction/injection depends on the JPA provider and container integration.
 
-**30. Vì sao không đặt mọi business logic trong callback?**
+**30. Why not put all business logic in callbacks?**
 
-Thời điểm/ordering liên quan flush, cascade, bulk và transaction có giới hạn; domain/service rõ ràng dễ kiểm thử hơn.
+Timing/ordering around flushes, cascades, bulk operations, and transactions have limits; explicit domain/service code is easier to test.
 
-**31. `@PostLoad` có nên cộng dồn transient field mỗi lần không?**
+**31. Should `@PostLoad` accumulate onto a transient field each time?**
 
-Không nên; callback có thể chạy lại khi refresh/new context.
+No; the callback can re-run on refresh or in a new context.
 
-**32. `@ExcludeSuperclassListeners` trên một mapped superclass có ảnh hưởng descendants không?**
+**32. Does `@ExcludeSuperclassListeners` on a mapped superclass affect descendants?**
 
-Có; phải xét toàn subtree.
+Yes; the entire subtree must be considered.
 
-**33. Listener class đăng ký ở subclass có bị loại khi subclass gắn `@ExcludeSuperclassListeners` không?**
+**33. Is a listener class registered on a subclass excluded when that subclass has `@ExcludeSuperclassListeners`?**
 
-Không; annotation loại inherited listeners từ các superclasses phía trên.
+No; the annotation excludes listeners inherited from ancestor superclasses.
 
-**34. Nếu listener bị exclude nhưng liệt kê tường minh lại trong XML thì sao?**
+**34. What if an excluded listener is explicitly listed again in XML?**
 
-Effective metadata có thể áp lại listener theo quy tắc explicit listing; phải xem XML configuration.
+Effective metadata may re-apply the listener per explicit listing rules; inspect XML configuration.
 
-**35. Cách tốt nhất để kiểm chứng thứ tự trên project thực là gì?**
+**35. What is the best way to verify ordering on a real project?**
 
-Integration test với JPA provider/metadata thật và trace danh sách callbacks cho một event.
+An integration test using the real JPA provider/metadata and tracing the callback list for an event.
 
-## 36. Checklist thiết kế và đọc thứ tự callback
+## 36. Checklist for designing and reading callback order
 
-Trước khi thêm hoặc sửa lifecycle callback:
+Before adding or modifying a lifecycle callback:
 
-1. **Event đúng chưa?** `@PrePersist`, `@PreUpdate`, `@PostLoad`… không có thời điểm giống nhau.
-2. **Callback được khai báo ở đâu?** Default listener, entity listener hay direct callback?
-3. **Hierarchy có mấy cấp?** Có entity superclasses và mapped superclasses nào?
-4. **Default listener XML có tồn tại không?** Thứ tự khai báo ra sao?
-5. **Mỗi `@EntityListeners` có mảng listeners thứ tự thế nào?**
-6. **Superclass listeners đã được kế thừa chưa?** Có exclusion ở cấp trung gian không?
-7. **`@ExcludeDefaultListeners` có đang loại một audit rule quan trọng không?**
-8. **`@ExcludeSuperclassListeners` có bị hiểu nhầm là tắt direct superclass callbacks không?**
-9. **Có callback bị override không?** `@Override` và callback annotation đã rõ?
-10. **Có hai methods cùng event trong một class không?** Nên gộp/tách theo rule.
-11. **XML có override annotations hoặc rebind listener không?**
-12. **Callback có phụ thuộc thứ tự cascade giữa hai entities không?** Tránh vì không portable.
-13. **Callback có gọi EntityManager/query hoặc sửa relations không?** Cân nhắc chuyển sang service.
-14. **Có side effect ngoài transaction không?** Không gửi event/email theo giả định `@PostPersist` là after-commit.
-15. **Runtime exception có làm rollback phù hợp không?** Các callbacks sau nó sẽ không chạy.
-16. **Bulk DML/native SQL có bypass callback không?** Phải có cơ chế xử lý riêng.
-17. **Callback có thể chạy nhiều lần không?** Đặc biệt `@PostLoad`/refresh và transaction retry.
-18. **Integration test đã dùng provider + effective metadata thực?** Không chỉ mock entity methods.
-19. **Refactor hierarchy có đổi listener chain không?** Test đủ descendants quan trọng.
-20. **Chức năng có thể nằm ở domain/service thay vì callback không?** Ưu tiên điều khiển rõ khi complexity cao.
+1. **Right event?** `@PrePersist`, `@PreUpdate`, `@PostLoad`, etc. do not share the same timing.
+2. **Where is the callback declared?** Default listener, entity listener, or direct callback?
+3. **How many hierarchy levels?** Which entity superclasses and mapped superclasses exist?
+4. **Do XML default listeners exist?** What is their declaration order?
+5. **What order is in each `@EntityListeners` array?**
+6. **Are superclass listeners inherited?** Are there exclusions at intermediate levels?
+7. **Is `@ExcludeDefaultListeners` dropping an important audit rule?**
+8. **Is `@ExcludeSuperclassListeners` mistaken for disabling direct superclass callbacks?**
+9. **Is any callback overridden?** Are `@Override` and the callback annotation explicit?
+10. **Are there two methods for the same event in one class?** Merge or split per rule.
+11. **Does XML override annotations or rebind listeners?**
+12. **Does the callback depend on cascade order between two entities?** Avoid, as it is non-portable.
+13. **Does the callback invoke `EntityManager`/queries or mutate relations?** Consider moving to a service.
+14. **Are there external side effects outside the transaction?** Do not send events/emails assuming `@PostPersist` is after-commit.
+15. **Do runtime exceptions trigger appropriate rollback?** Subsequent callbacks will not run.
+16. **Does bulk DML/native SQL bypass callbacks?** Put separate handling in place.
+17. **Can the callback run multiple times?** Especially `@PostLoad`/refresh and transaction retries.
+18. **Do integration tests use the real provider and effective metadata?** Do not just mock entity methods.
+19. **Did refactoring the hierarchy alter the listener chain?** Test key descendants thoroughly.
+20. **Can the feature live in domain/service code instead of a callback?** Prefer explicit control as complexity rises.
 
-## 37. Nguồn tham khảo
+## 37. References
 
-Các quy tắc chính trong bài dựa trên đặc tả công khai và API của Jakarta Persistence:
+The main rules in this lesson are based on the public Jakarta Persistence specification and API:
 
-- [Jakarta Persistence 3.2 Specification – Entity Listeners and Callback Methods](https://jakarta.ee/specifications/persistence/3.2/jakarta-persistence-spec-3.2.html) — xem mục **3.6**, đặc biệt **3.6.2** (chữ ký callback methods), **3.6.4** (thứ tự và exclusion), **3.6.5** (exception), **3.6.6** (XML metadata).
-- [Jakarta Persistence 3.2 Specification – XML descriptor](https://jakarta.ee/specifications/persistence/3.2/jakarta-persistence-spec-3.2.html) — xem cách khai báo default listeners, entity listener bindings và các phần tử loại trừ.
-- [Hibernate ORM User Guide](https://docs.hibernate.org/orm/6.2/userguide/html_single/) — tài liệu provider-specific về lifecycle callbacks; hành vi/cấu hình chi tiết cần đối chiếu phiên bản Hibernate mà dự án sử dụng.
+- [Jakarta Persistence 3.2 Specification – Entity Listeners and Callback Methods](https://jakarta.ee/specifications/persistence/3.2/jakarta-persistence-spec-3.2.html) — see section **3.6**, especially **3.6.2** (callback method signatures), **3.6.4** (ordering and exclusion), **3.6.5** (exceptions), and **3.6.6** (XML metadata).
+- [Jakarta Persistence 3.2 Specification – XML descriptor](https://jakarta.ee/specifications/persistence/3.2/jakarta-persistence-spec-3.2.html) — see declaring default listeners, entity listener bindings, and exclusion elements.
+- [Hibernate ORM User Guide](https://docs.hibernate.org/orm/6.2/userguide/html_single/) — provider-specific documentation on lifecycle callbacks; check exact behavior/configuration against the Hibernate version your project uses.
 
-Tài liệu provider-specific có thể minh họa SQL và timing của provider, nhưng khi cần **thứ tự portable**, nên ưu tiên contract của Jakarta Persistence version được ứng dụng sử dụng.
+Provider-specific documentation illustrates provider SQL and timing, yet when **portable ordering** is required, prioritize the contract of the Jakarta Persistence version your application targets.
 
-## 38. Tổng kết
+## 38. Summary
 
-**Quy tắc kế thừa, loại trừ và thứ tự callback** giúp nhiều entity listeners và callback methods cùng phối hợp mà không phải dựa vào một thứ tự ngẫu nhiên. Với cùng một lifecycle event trong Jakarta Persistence 3.2, thứ tự tổng quát là:
+**Callback inheritance, exclusion, and ordering rules** allow multiple entity listeners and callback methods to cooperate without relying on random execution order. For a single lifecycle event in Jakarta Persistence 3.2, the general order is:
 
 ```text
 Default listeners (XML order)
     |
     v
-Entity listeners của các superclasses
-    (lớp cha tổng quát nhất -> lớp con)
+Superclass entity listeners
+    (most general superclass -> subclass)
     |
     v
-Entity listeners của entity hiện tại
-    (theo @EntityListeners declaration order)
+Current entity's listeners
+    (in @EntityListeners declaration order)
     |
     v
-Direct callback methods của các superclasses
-    (lớp cha tổng quát nhất -> lớp con)
+Superclasses' direct callback methods
+    (most general superclass -> subclass)
     |
     v
-Direct callback method của entity hiện tại
+Current entity's direct callback method
 ```
 
-Những điểm cốt lõi:
+Key takeaways:
 
-1. **Default listeners chạy đầu tiên**, trừ khi bị loại bằng `@ExcludeDefaultListeners` hoặc XML metadata tương ứng.
-2. **Entity listeners khai báo ở superclasses được kế thừa**, được gọi trước listeners ở subclasses; thứ tự cùng cấp theo `@EntityListeners({...})`.
-3. **Direct callback methods của entity/mapped-superclass chạy sau listener classes**, từ superclass tổng quát nhất đến entity hiện tại.
-4. **`@ExcludeDefaultListeners` chỉ loại default listeners**; nó không mặc nhiên loại listeners của superclass.
-5. **`@ExcludeSuperclassListeners` chỉ loại entity listener classes gắn với superclasses**; nó không tự loại default listeners hoặc direct callback methods ở superclasses.
-6. **Override một inherited callback method cùng event khiến superclass method bị override không được provider gọi như callback riêng**. Nếu cần cả hai callback, dùng method names khác hoặc gọi super tường minh khi phù hợp.
-7. **Exclusions được áp dụng cả trong subtree kế thừa**. Một annotation trên mapped superclass có thể ảnh hưởng nhiều entities.
-8. **XML descriptor có thể định nghĩa hoặc thay đổi effective listener bindings/order**, vì vậy phải xem cả metadata ngoài Java annotations.
-9. **Thứ tự cascade callbacks giữa những entity instances khác nhau không portable**. Không dùng lifecycle callback chain để điều phối cross-entity business invariants.
-10. **Callbacks không phải after-commit hooks** và không tự chạy cho bulk JPQL/native DML. Tránh external side effects hoặc query operations trong callbacks.
-11. **Runtime exception dừng callback chain**, và trong transaction thích hợp có thể làm transaction rollback.
-12. **Integration tests trên provider thật** là cách đáng tin để xác nhận metadata hierarchy và nhận diện lỗi exclusion, override hoặc callback bị gọi trùng.
+1. **Default listeners run first**, unless excluded via `@ExcludeDefaultListeners` or corresponding XML metadata.
+2. **Entity listeners declared on superclasses are inherited**, invoked before subclass listeners; same-level order follows `@EntityListeners({...})`.
+3. **Direct callback methods on entities/mapped superclasses run after listener classes**, from the most general superclass to the current entity.
+4. **`@ExcludeDefaultListeners` excludes only default listeners**; it does not exclude superclass listeners by default.
+5. **`@ExcludeSuperclassListeners` excludes only entity listener classes attached to superclasses**; it does not automatically exclude default listeners or direct callback methods on superclasses.
+6. **Overriding an inherited callback method for the same event prevents the overridden superclass method from being invoked by the provider as a separate callback**. To run both, use distinct method names or invoke `super` explicitly when appropriate.
+7. **Exclusions propagate through the inheritance subtree**. Placing an annotation on a mapped superclass can affect many entities.
+8. **XML descriptors can define or alter effective listener bindings and order**, so always check metadata beyond Java annotations.
+9. **Cascade callback order across different entity instances is not portable**. Do not use lifecycle callback chains to orchestrate cross-entity business invariants.
+10. **Callbacks are not after-commit hooks** and do not run automatically for bulk JPQL/native DML. Avoid external side effects or query operations inside callbacks.
+11. **Runtime exceptions halt the callback chain**, and within an active transaction can cause transaction rollback.
+12. **Integration tests against the real provider** are the reliable way to verify hierarchy metadata and catch exclusion, override, or duplicate-invocation bugs.
 
-Quy tắc dễ nhớ nhất:
+The easiest rule to remember:
 
-> **Listener bên ngoài trước, callback trong entity sau; trong mỗi nhóm có kế thừa, xử lý từ lớp cha xuống lớp con. Hai annotation loại trừ nhắm đến hai nhóm listener khác nhau, không tắt mọi callback ở superclass.**
+> **External listeners first, in-entity callbacks after; within each inherited group, process from parent down to child. The two exclusion annotations target two distinct listener groups and do not disable all callbacks on superclasses.**
 
-Khi nắm rõ quy tắc này, bạn có thể đọc một entity hierarchy phức tạp, dự đoán chuỗi callbacks cho từng lifecycle event, chọn đúng annotation loại trừ và tránh những lỗi khó phát hiện khi refactor persistence model.
+Once you master this rule, you can read a complex entity hierarchy, predict callback sequences per lifecycle event, choose the right exclusion annotation, and avoid subtle bugs when refactoring persistence models.

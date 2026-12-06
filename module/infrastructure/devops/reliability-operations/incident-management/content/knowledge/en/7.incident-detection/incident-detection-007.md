@@ -1,289 +1,289 @@
-# Đối chiếu tín hiệu từ nhiều nguồn để giảm nhận định sai
+# Correlating Signals Across Multiple Sources to Reduce Misjudgment
 
-> **Chương:** Phát hiện sự cố  
+> **Chapter:** Incident Detection  
 > **Module:** DEVOPS_INCIDENT_MANAGEMENT  
-> **Trọng tâm:** Kết hợp tín hiệu kỹ thuật, kết quả nghiệp vụ và phản ánh từ bên ngoài để **nhận diện đúng tác động của sự cố**, giảm báo động giả và giảm bỏ sót. Bài học kết nối quá trình phát hiện với phân cấp mức độ ảnh hưởng, Incident Command, điều tra, giảm thiểu, truyền thông, xác nhận khôi phục, postmortem không đổ lỗi và cải tiến runbook.
+> **Focus:** Combining technical signals, business outcomes, and external reports to **accurately identify incident impact**, cutting false alarms and missed incidents. This lesson connects detection to impact classification, Incident Command, investigation, mitigation, communication, recovery verification, blameless postmortems, and runbook improvement.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **tín hiệu**, **bằng chứng**, **giả thuyết**, **kết luận đã xác minh** và **quyết định vận hành**.
-2. Phân loại mức độ liên quan, độ mới, độ bao phủ, tính độc lập và chất lượng của các nguồn: metrics/SLI, logs, traces, synthetic, RUM, dữ liệu nghiệp vụ, hỗ trợ khách hàng và đối tác.
-3. Chuẩn hóa thời điểm, cửa sổ đo, đối tượng, đơn vị, cohort và định nghĩa thành công trước khi so sánh hai nguồn có vẻ mâu thuẫn.
-4. Giải thích vì sao “hai dashboard cùng đỏ” chưa chắc là hai bằng chứng độc lập, và “hai dashboard cùng xanh” không chứng minh người dùng đang ổn.
-5. Áp dụng quy trình triage dựa trên giả thuyết và bằng chứng, xử lý trường hợp tín hiệu bất đồng, mất telemetry hoặc ít lưu lượng mà không bỏ qua rủi ro nghiêm trọng.
-6. Viết tóm tắt tác động và quyết định escalation có mức độ chắc chắn rõ ràng, sử dụng kết quả đối chiếu để điều phối Incident Command và xác nhận khôi phục.
-7. Đánh giá chất lượng cảnh báo và cải tiến đường phát hiện thông qua postmortem, runbook và diễn tập.
+1. Distinguish **signal**, **evidence**, **hypothesis**, **verified finding**, and **operational decision**.
+2. Classify relevance, freshness, coverage, independence, and quality across sources: metrics/SLIs, logs, traces, synthetics, RUM, business data, customer support, and partners.
+3. Normalize timestamps, measurement windows, subjects, units, cohorts, and success definitions before comparing seemingly contradictory sources.
+4. Explain why "two red dashboards" are not necessarily two independent pieces of evidence, and why "two green dashboards" do not prove users are fine.
+5. Apply hypothesis- and evidence-driven triage, handling conflicting signals, missing telemetry, or low traffic without ignoring severe risks.
+6. Write impact summaries and escalation decisions with explicit confidence levels, using correlation results to coordinate Incident Command and verify recovery.
+7. Evaluate alert quality and improve detection paths via postmortems, runbooks, and drills.
 
-## 2. Một tín hiệu đơn lẻ không phải toàn bộ sự thật
+## 2. A Single Signal Is Not the Whole Truth
 
-Hãy xét ba tình huống:
+Consider three situations:
 
-- **CPU 95%, người dùng vẫn hoàn tất tác vụ đúng hạn:** hệ thống có thể đang chịu tải cao nhưng vẫn đủ năng lực. Đây là tín hiệu rủi ro capacity; chưa đủ chứng minh có sự cố đang ảnh hưởng người dùng.
-- **Gateway báo lỗi HTTP 5xx bằng 0, nhưng người dùng không nhận biên nhận thanh toán:** API có thể trả 202 rồi thất bại ở consumer bất đồng bộ. Kết quả nghiệp vụ mới là điểm cần xác minh.
-- **Synthetic tại một vùng bị lỗi, RUM và SLI toàn cục bình thường:** có thể là lỗi của chính máy chạy probe, mạng vùng đó, hoặc một sự cố thật chỉ ảnh hưởng cùng tuyến mạng. Không được kết luận ngay theo đa số dashboard.
+- **95% CPU while users finish tasks on time:** the system may be under heavy load yet still have enough capacity. This is a capacity-risk signal, not proof of an active user-facing incident.
+- **Gateway reports zero HTTP 5xx, yet users receive no payment receipts:** the API may return 202 and fail in an async consumer. Business outcomes are what need verification.
+- **Synthetics in one region fail while RUM and global SLIs look normal:** it could be a broken probe host, that region's network, or a real incident hitting the same network path. Never decide by dashboard majority vote.
 
-Điểm chung là mỗi nguồn quan sát một **ranh giới**, **thời điểm**, **mẫu người dùng** và **điều kiện thành công** khác nhau. Đối chiếu nhằm trả lời câu hỏi *“Giả thuyết nào được dữ liệu ủng hộ, trong phạm vi nào, với mức độ chắc chắn ra sao?”*.
+The common thread is that every source observes a different **boundary**, **timestamp**, **user sample**, and **success condition**. Correlation answers: *"Which hypothesis does the data support, within what scope, and with what confidence?"*
 
-### 2.1. Năm khái niệm không nên trộn lẫn
+### 2.1. Five Concepts Not to Conflate
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 | --- | --- | --- |
-| **Tín hiệu (signal)** | Một giá trị/sự kiện đáng chú ý được nguồn quan sát ghi nhận | Tỷ lệ checkout không đạt tăng lên 3% |
-| **Bằng chứng (evidence)** | Tín hiệu đã có ngữ cảnh, nguồn và giới hạn đủ để hỗ trợ hoặc bác bỏ giả thuyết | 300/10.000 checkout hợp lệ quá hạn tại provider B từ 10:05 đến 10:15 |
-| **Giả thuyết (hypothesis)** | Lời giải thích có thể kiểm chứng | Consumer phiên bản mới không đọc được callback của provider B |
-| **Kết luận đã xác minh (verified finding)** | Điều đã được kiểm chứng bằng phép đo/đối chiếu phù hợp | Giao dịch của provider B thực sự không chuyển sang trạng thái cuối đúng hạn |
-| **Quyết định (decision)** | Hành động vận hành theo tác động/rủi ro và chính sách | Mở incident, rollback consumer, đối soát giao dịch tồn và cập nhật người dùng |
+| **Signal** | A notable value or event recorded by an observability source | Failed checkout ratio rose to 3% |
+| **Evidence** | A signal paired with context, source, and limits sufficient to support or refute a hypothesis | 300/10,000 valid checkouts overdue on provider B from 10:05 to 10:15 |
+| **Hypothesis** | A testable explanation | New consumer version fails to parse provider B callbacks |
+| **Verified finding** | Something confirmed through appropriate measurement or cross-check | Provider B transactions actually failed to reach final state on time |
+| **Decision** | Operational action based on impact/risk and policy | Declare incident, roll back consumer, reconcile stuck transactions, update users |
 
-Một log `ERROR` không tự khẳng định khách hàng đã thất bại. Một phản ánh “thanh toán mất tiền” cũng chưa tự chứng minh mất tiền thật; nhưng phản ánh này có thể đủ rủi ro để **escalate ngay và kiểm chứng khẩn** thay vì chờ thêm nhiều tín hiệu.
+One `ERROR` log line does not prove customers are failing. One user report saying "payment took my money" does not prove actual double billing—yet it can carry enough risk to **escalate and verify urgently** rather than waiting for more signals.
 
-### 2.2. Hai sai lầm đối nghịch
+### 2.2. Two Opposing Errors
 
-**False positive (báo động giả):** công cụ báo có sự cố nghiêm trọng dù không có suy giảm đáng kể như định nghĩa. Ví dụ probe dùng tài khoản đã hết hạn, khiến cảnh báo “không đăng nhập được” dù tài khoản thật vẫn hoạt động.
+**False positive:** tooling flags a severe incident when no defined degradation occurred. For example, a probe uses an expired account, triggering "login down" alerts while real accounts work fine.
 
-**False negative (bỏ sót):** có tác động thật nhưng hệ thống không phát hiện. Ví dụ dashboard chỉ đo HTTP 5xx, trong khi 20% phiên thanh toán nhận 202 rồi treo quá deadline.
+**False negative:** real impact happens while monitoring misses it. For example, dashboards track only HTTP 5xx while 20% of checkouts receive 202 and hang past deadline.
 
-Cần cân bằng hai loại sai lầm, nhưng **không đặt mục tiêu bằng 0 cho mọi loại cảnh báo**. Với lỗi mất dữ liệu, thanh toán trùng hoặc sai quyền truy cập, giá phải trả cho bỏ sót có thể lớn hơn nhiều so với việc kiểm chứng một báo động chưa chắc chắn.
+Balance both errors, while **never targeting zero false positives everywhere**. For data loss, duplicate charges, or broken authorization, the cost of missing one real incident far outweighs checking an uncertain alert.
 
-## 3. Bản đồ các nguồn chứng cứ
+## 3. Map of Evidence Sources
 
-| Nguồn | Điều quan sát tốt | Câu hỏi cần đặt khi sử dụng | Điểm mù điển hình |
+| Source | Observes Well | Questions to Ask When Using | Typical Blind Spots |
 | --- | --- | --- | --- |
-| **SLI/metrics từ server** | Tỷ lệ lỗi, độ trễ, lưu lượng, biến động theo cohort | Mẫu số là request hay thao tác logic? Đã gồm timeout và tác vụ quá hạn chưa? | HTTP 200/202 nhưng kết quả sai; không có request vì client không tải được |
-| **Metrics hạ tầng** | CPU, RAM, saturation, dung lượng, queue, network | Đây là triệu chứng người dùng hay nguy cơ kỹ thuật? | Tài nguyên bình thường dù logic nghiệp vụ lỗi |
-| **Logs** | Sự kiện, chuyển trạng thái, exception, retry, dependency | Log được phát ở bước nào? Có mất log hay đổi cấu hình ghi log không? | Lỗi không tạo exception; nhiều dòng chỉ phản ánh một thao tác |
-| **Distributed traces** | Đường đi và độ trễ từng bước của một thao tác | Có sampling? Context có xuyên qua async và dependency không? | Một trace không chứng minh quy mô hay mọi phiên đều ổn |
-| **Synthetic probes** | Hành trình kiểm tra từ một hoặc nhiều điểm ngoài dịch vụ | Probe có kiểm tra kết quả cuối? Tài khoản/fixture còn hiệu lực? | Chỉ bao phủ kịch bản định trước; lỗi của probe làm đỏ giả |
-| **RUM / client telemetry** | Lỗi trình duyệt, thiết bị, tốc độ tải, hành vi thật | Dữ liệu có bị ad blocker, crash trước khi gửi hay sampling không? | Trang không tải được có thể không phát sự kiện |
-| **Domain events và đối soát** | Thanh toán được xác nhận, bản ghi đúng, dữ liệu đủ và mới | Nguồn có thẩm quyền là gì? Dữ liệu nguồn có độc lập với đích không? | Sự kiện đến muộn; hai hệ cùng dùng logic sai |
-| **Support/Customer Success** | Triệu chứng và tác động theo góc nhìn người dùng | Báo cáo xảy ra lúc nào, thuộc nhóm nào, có trùng lặp? | Thiên lệch vì không phải người dùng nào cũng mở ticket |
-| **Thông báo từ đối tác** | Webhook, callback, API, trạng thái của nhà cung cấp | Thông báo từ phía đối tác có áp dụng cho luồng của mình không? | Đối tác báo ảnh hưởng rộng, trong khi có fallback; hoặc gửi báo muộn |
+| **Server SLIs/metrics** | Error rate, latency, volume, cohort shifts | Is the denominator requests or logical ops? Are timeouts and overdue tasks included? | HTTP 200/202 with wrong outcomes; zero requests when clients cannot load |
+| **Infrastructure metrics** | CPU, RAM, saturation, capacity, queues, network | Is this a user symptom or a technical risk? | Resources look normal while business logic fails |
+| **Logs** | Events, state changes, exceptions, retries, dependencies | At which step emitted? Were logs dropped or logging configs changed? | Bugs without exceptions; many lines from one operation |
+| **Distributed traces** | Step-by-step path and latency of one operation | Is sampling active? Does context cross async and dependency hops? | One trace does not prove scale or that every session is healthy |
+| **Synthetic probes** | Test journeys from one or more external points | Does the probe check final content? Are test accounts/fixtures valid? | Covers only scripted flows; broken probes cause false reds |
+| **RUM / client telemetry** | Browser errors, devices, load speeds, real behavior | Is data blocked by ad blockers, pre-send crashes, or sampling? | Pages failing to load may emit zero events |
+| **Domain events & reconciliation** | Confirmed payments, accurate records, completeness, freshness | What is the authoritative source? Is source independent of target? | Late events; two systems sharing buggy logic |
+| **Support / Customer Success** | User-perceived symptoms and impact | When did reports occur, which cohort, are they duplicates? | Selection bias because most users do not file tickets |
+| **Partner notices** | Webhooks, callbacks, APIs, provider status | Does the partner's notice apply to our active flow? | Partner reports broad impact while fallbacks save us, or notifies late |
 
-Không có bảng xếp hạng cố định “traces đáng tin hơn support” hay “synthetic đáng tin hơn metrics”. **Độ tin cậy phụ thuộc câu hỏi.** Để chứng minh API latency, metrics gateway có thể tốt; để chứng minh một giao dịch đã hoàn tất đúng, ledger hoặc đối soát theo khóa nghiệp vụ phù hợp hơn.
+There is no fixed ranking like "traces beat support" or "synthetics beat metrics." **Trustworthiness depends on the question.** To prove API latency, gateway metrics work well; to prove a transaction finalized accurately, ledgers or business-key reconciliation fit better.
 
-### 3.1. Nhóm theo vai trò, không theo tên công cụ
+### 3.1. Group by Role, Not Tool Name
 
-- **Triệu chứng người dùng:** end-to-end completion, latency thật, correctness, freshness, RUM, synthetic, phản ánh khách hàng.
-- **Chẩn đoán cơ chế:** logs, traces, retry, DLQ, thay đổi schema, deployment marker, dependency metrics.
-- **Nguy cơ dự báo:** saturation, disk gần đầy, certificate sắp hết hạn, queue age tiến gần deadline.
-- **Độ tin cậy của hệ đo:** exporter heartbeat, scrape, collector, scheduler, số mẫu, tuổi dữ liệu, clock skew.
+- **User symptoms:** end-to-end completion, real latency, correctness, freshness, RUM, synthetics, customer reports.
+- **Mechanism diagnosis:** logs, traces, retries, DLQs, schema changes, deploy markers, dependency metrics.
+- **Predictive risk:** saturation, near-full disks, expiring certificates, queue age approaching deadlines.
+- **Measurement reliability:** exporter heartbeats, scrapes, collectors, schedulers, sample counts, data age, clock skew.
 
-Các nhóm có thể trùng nhau. Ví dụ `queue_oldest_message_age_seconds` vừa giúp dự báo nguy cơ vừa mô tả việc user đang chờ quá lâu nếu đó là chỉ số trực tiếp của một hành trình bất đồng bộ.
+Roles can overlap. For instance, `queue_oldest_message_age_seconds` warns of impending risk while also measuring how long users have been waiting if it directly backs an async journey.
 
-## 4. Chất lượng bằng chứng: kiểm tra trước khi tin
+## 4. Evidence Quality: Check Before Trusting
 
-Một thông báo “chỉ số lỗi tăng” không đủ để đưa ra quyết định nếu thiếu các thuộc tính tối thiểu. Với mỗi tín hiệu, hãy hỏi theo sáu chiều:
+A notice saying "error metric up" cannot drive decisions without minimal context. Evaluate every signal across six dimensions:
 
-| Chiều | Câu hỏi | Ví dụ gây kết luận sai |
+| Dimension | Question | Example Causing Wrong Conclusions |
 | --- | --- | --- |
-| **Relevance — liên quan** | Có đo đúng hành trình, nhóm người dùng và điều kiện thành công đang nghi ngờ không? | Dùng `GET /health` để bác bỏ lỗi thanh toán |
-| **Freshness — độ mới** | Mẫu cuối cùng xuất hiện khi nào; có trễ do batch hay ingestion? | Dashboard giữ giá trị xanh cuối cùng từ 30 phút trước |
-| **Coverage — độ bao phủ** | Mẫu có gồm vùng, phiên bản, nhà cung cấp và request thất bại trước khi vào server không? | RUM chỉ đo trang đã tải thành công |
-| **Reliability — chất lượng nguồn** | Instrumentation, clock, sampling, schema và pipeline thu thập có đáng tin không? | Exporter chết làm tỷ lệ lỗi “biến mất” |
-| **Independence — tính độc lập** | Nguồn này có dựa trên đúng dữ liệu/logic của nguồn trước không? | Log lỗi được tạo từ cùng counter lỗi HTTP |
-| **Specificity — độ cụ thể** | Có xác định được triệu chứng, tác động và nhóm ảnh hưởng không? | “Dịch vụ chậm” nhưng không có hành trình hay vùng |
+| **Relevance** | Does it measure the suspected journey, cohort, and success condition? | Using `GET /health` to dismiss payment failures |
+| **Freshness** | When did the last sample arrive; is batching or ingestion lagging? | Dashboard freezes last green value from 30 minutes ago |
+| **Coverage** | Does it cover regions, versions, providers, and pre-server failures? | RUM tracks only pages that loaded successfully |
+| **Reliability** | Are instrumentation, clocks, sampling, schemas, and pipelines healthy? | Dead exporter makes error rate "disappear" |
+| **Independence** | Does this source derive from the exact same data/logic as the previous one? | Error logs emitted from the same HTTP error counter |
+| **Specificity** | Does it pinpoint symptom, impact, and affected cohort? | "Service slow" with no journey or region |
 
-### 4.1. Không nhầm “không có dữ liệu” với “không có lỗi”
+### 4.1. Never Confuse "No Data" with "No Errors"
 
-Một metric không có chuỗi hoặc mẫu số bằng 0 **không cung cấp bằng chứng tỷ lệ thành công bằng 100%**. Nguyên nhân có thể là:
+An empty metric vector or zero denominator **provides zero proof of 100% success**. Causes can include:
 
-- Lưu lượng thật bằng 0 theo chu kỳ bình thường.
-- Người dùng không thể đến server do DNS, TLS hoặc lỗi client.
-- Exporter/collector/ingestion ngừng hoạt động.
-- Instrumentation không được bật sau một phiên bản mới.
-- Một cohort không được gắn nhãn hoặc bị lọc khỏi dashboard.
+- Real traffic dropped to zero during a normal quiet period.
+- Users cannot reach servers due to DNS, TLS, or client bugs.
+- Exporters, collectors, or ingestion pipelines stopped running.
+- Instrumentation was accidentally disabled after a release.
+- A cohort lost its label or was filtered out of the dashboard.
 
-Phải có cảnh báo **độ khỏe của telemetry** và một đường xác minh từ ngoài vào, chẳng hạn synthetic hoặc kiểm tra hoạt động thật từ nguồn nghiệp vụ. Khi chưa có dữ liệu đáng tin, ghi trạng thái **“chưa xác định”** thay vì “đang khỏe”.
+Maintain **telemetry-health alerts** alongside an outside-in check such as synthetics or real business-source activity checks. When trustworthy data is absent, report status as **"unknown"** rather than "healthy."
 
-### 4.2. Chú ý thiên lệch do sampling và lượng mẫu nhỏ
+### 4.2. Watch Sampling and Small-Sample Bias
 
-Traces thường được lấy mẫu, RUM có thể lấy mẫu hoặc bị chặn, còn ticket hỗ trợ phụ thuộc hành vi báo lỗi. Không thể dùng số trace lỗi hoặc số ticket như **mẫu số toàn bộ thao tác** nếu chưa có cơ chế đếm đầy đủ.
+Traces are usually sampled, RUM can be sampled or blocked, and support tickets depend on reporting behavior. Never use failing trace counts or ticket counts as the **denominator of total operations** without complete counting.
 
-Ví dụ, trong một giờ có 1 lỗi/2 giao dịch: tỷ lệ lỗi 50% nhưng chỉ có một lỗi được quan sát; cần xét số mẫu, mức trọng yếu và bằng chứng độc lập. Với giao dịch an toàn hoặc không thể đảo ngược, **một lỗi đáng tin vẫn có thể đủ để escalate**.
+For instance, 1 failure out of 2 transactions in an hour gives a 50% error rate based on just one observed failure; weigh sample size, criticality, and independent proof. For safety-critical or irreversible transactions, **one credible failure can still justify escalation**.
 
-### 4.3. Tính độc lập quan trọng hơn số lượng màn hình
+### 4.3. Independence Matters More Than Screen Count
 
-Ví dụ có ba biểu đồ đều đỏ:
+Suppose three charts all turn red:
 
-1. `http_requests_total{status="500"}` tăng.
-2. Dashboard “API error rate” được tính từ chính counter trên.
-3. Log `request_failed` được middleware ghi cùng lúc tăng.
+1. `http_requests_total{status="500"}` rises.
+2. The "API error rate" dashboard computed from that exact counter spikes.
+3. Middleware `request_failed` logs spike simultaneously.
 
-Ba nơi hiển thị đều có thể xuất phát từ **một cơ chế phát hiện**. Chúng giúp mô tả một vấn đề, nhưng chưa phải ba phép kiểm chứng độc lập.
+All three views may stem from **one detection mechanism**. They describe one phenomenon, not three independent verifications.
 
-Một synthetic từ vùng khác thực hiện được hành trình thật và một kiểm tra nghiệp vụ dựa trên nguồn giao dịch độc lập có thể bổ sung độ tin cậy mạnh hơn. Ngược lại, synthetic và metric cùng dùng một backend giả hoặc một fixture sai cũng có thể tạo **ảo giác đồng thuận**.
+An external synthetic from another region completing a real journey and a domain check against an independent transaction source add far stronger confidence. Conversely, if synthetics and metrics share one mock backend or broken fixture, they can create an **illusion of agreement**.
 
-## 5. Chuẩn hóa trước khi đối chiếu
+## 5. Normalize Before Correlating
 
-Hai nguồn bất đồng có thể chỉ vì chúng đo **khác thời điểm, khác đơn vị hoặc khác nhóm**.
+Two sources may disagree simply because they measure **different times, different units, or different cohorts**.
 
-### 5.1. Chuẩn hóa thời gian
+### 5.1. Normalize Timestamps
 
-Phân biệt các mốc:
+Distinguish:
 
-- `event_time`: thời điểm thao tác hoặc lỗi được quan sát tại nguồn.
-- `recorded_at`: khi hệ thống ghi sự kiện/log.
-- `ingested_at`: khi hệ thống quan sát nhận telemetry.
-- `reported_at`: khi người dùng/đối tác gửi báo cáo.
-- `detected_at`: khi alert/đội trực nhận biết vấn đề.
-- `impact_start_at`: thời điểm bắt đầu tác động được xác minh hoặc ước lượng sau điều tra.
+- `event_time`: when the operation or failure occurred at the source.
+- `recorded_at`: when the system logged the event.
+- `ingested_at`: when the observability backend received telemetry.
+- `reported_at`: when the user/partner submitted a report.
+- `detected_at`: when alerts/on-call recognized the issue.
+- `impact_start_at`: verified or estimated impact start determined after investigation.
 
-Ví dụ support gửi ticket lúc 10:25 về giao dịch lỗi lúc 10:03, trong khi metric thấy lỗi tăng từ 10:04. Không được kết luận “support báo chậm 21 phút” nếu chưa biết họ đã nhìn thấy lỗi từ lúc nào và có bao nhiêu khoảng trễ trong quá trình gửi.
+For example, support files a ticket at 10:25 for a failed transaction at 10:03, while metrics show errors climbing from 10:04. Do not conclude "support was 21 minutes late" without knowing when the user noticed it and what submission delays occurred.
 
-Đồng hồ giữa client và server có thể lệch; sử dụng timezone thống nhất (thường UTC), ghi nguồn timestamp, độ tin cậy và sai số hợp lý. Khi xem trend theo phút, cần xét độ trễ thu thập; hai đường đồ thị lệch 3 phút chưa chắc mô tả quan hệ nhân quả.
+Client and server clocks can drift; standardize on one timezone (usually UTC) and record timestamp provenance, confidence, and error bounds. When inspecting minute-by-minute trends, factor in ingestion lag; two graphs offset by 3 minutes do not prove causation.
 
-### 5.2. Chuẩn hóa định nghĩa thành công
+### 5.2. Normalize Success Definitions
 
-| So sánh sai | Vì sao sai | Cách đối chiếu đúng |
+| Invalid Comparison | Why Wrong | Proper Correlation |
 | --- | --- | --- |
-| HTTP 2xx với checkout thành công | `202` nghĩa là đã tiếp nhận, không chứng minh kết quả cuối | Đo trạng thái đơn hàng/thu tiền đúng trong deadline |
-| Job `SUCCESS` với báo cáo đầy đủ | Tiến trình có thể kết thúc dù bỏ sót bản ghi | Đối soát theo cutoff, completeness và correctness |
-| API p95 với thời gian load trang | API bỏ qua network, frontend, JS và retry | RUM/end-to-end synthetic cùng định nghĩa thời gian |
-| Tổng số request với tổng số người dùng | Một người có thể gửi nhiều request/retry | Phân biệt request, session, thao tác logic và người dùng |
-| Log `ERROR` với số giao dịch thất bại | Một giao dịch có thể sinh nhiều log lỗi, rồi retry thành công | Liên kết operation ID và kết quả cuối, khử trùng lặp |
-| Ticket mới với sự cố mới | Một người dùng có thể gửi nhiều ticket; ticket có độ trễ | Gộp triệu chứng, giữ liên kết report gốc |
+| HTTP 2xx vs. checkout success | `202` means accepted, not final completion | Measure accurate order/charge state within deadline |
+| Job `SUCCESS` vs. complete report | Process can exit cleanly despite dropped rows | Reconcile by cutoff, completeness, and correctness |
+| API p95 vs. page load time | API omits network, frontend, JS, and retries | Compare RUM/E2E synthetics using matching timing boundaries |
+| Total requests vs. total users | One user can send multiple requests/retries | Separate requests, sessions, logical ops, and unique users |
+| `ERROR` logs vs. failed transactions | One transaction can log several errors then succeed on retry | Correlate by operation ID and final state; deduplicate |
+| New tickets vs. new incidents | One user can file multiple tickets; tickets lag | Group by symptom while keeping original report links |
 
-### 5.3. Chuẩn hóa cohort và cửa sổ đo
+### 5.3. Normalize Cohorts and Windows
 
-Trước khi so sánh, chốt rõ: `service`, `environment`, `journey`, `region`, `provider`, `app_version`, loại tenant, mốc bắt đầu–kết thúc và mẫu số.
+Before comparing, lock down: `service`, `environment`, `journey`, `region`, `provider`, `app_version`, tenant type, start–end bounds, and denominator.
 
-Ví dụ một dashboard cho biết checkout success toàn hệ thống **99,6%**, còn synthetic provider B thất bại 100%. Hai số này không mâu thuẫn nếu provider B chỉ chiếm 1% giao dịch. Cần tính **SLI của provider B trong cùng khoảng thời gian** mới so sánh trực tiếp được.
+Suppose a global dashboard shows **99.6%** checkout success while provider B synthetics fail 100%. Those numbers do not contradict each other if provider B carries only 1% of volume. Compute **provider B's SLI over the same window** to compare directly.
 
-Không thêm `user_id`, `trace_id`, `session_id` hay URL chứa ID vào metric label để có thể phân nhóm đến từng cá nhân; điều đó tăng cardinality và rủi ro lộ dữ liệu. Khi cần tra cứu cá thể, dùng log/trace theo quyền hạn và chỉ đưa dữ liệu tổng hợp vào kênh incident.
+Never add `user_id`, `trace_id`, `session_id`, or URLs with IDs to metric labels just to slice down to individuals; that inflates cardinality and data-leak risk. Use permissioned logs/traces for individual lookups and post only aggregates in shared incident channels.
 
-## 6. Đối chiếu theo giả thuyết, không biểu quyết bằng số dashboard
+## 6. Correlate by Hypothesis, Not Dashboard Voting
 
-Một cách thực hành hiệu quả là lập **bảng giả thuyết và dự đoán**: nếu giả thuyết đúng, ta kỳ vọng nhìn thấy tín hiệu gì ở những nguồn khác?
+An effective practice is building a **hypothesis and prediction matrix**: if this hypothesis holds, what signals do we expect elsewhere?
 
-| Giả thuyết | Bằng chứng kỳ vọng | Dấu hiệu làm yếu giả thuyết | Thử nghiệm kế tiếp |
+| Hypothesis | Expected Evidence | Disconfirming Evidence | Next Test |
 | --- | --- | --- | --- |
-| **Dịch vụ thật sự lỗi cho người dùng** | SLI end-to-end giảm, synthetic hoặc RUM fail, phản ánh độc lập cùng triệu chứng | Kết quả nghiệp vụ đúng trên các cohort đại diện, chỉ probe đơn lẻ fail | Chạy kiểm tra E2E từ điểm/nhóm bị ảnh hưởng, đối soát domain outcome |
-| **Chỉ probe bị hỏng** | Cùng máy probe fail nhiều dịch vụ, token/fixture probe lỗi, các điểm khác qua | Người dùng thật và synthetic vùng khác cũng thất bại ở cùng bước | Kiểm tra scheduler, account thử, DNS/route của probe; chạy probe thứ hai |
-| **Đường mạng/vùng bị suy giảm** | RUM/ISP reports cục bộ, synthetic từ vùng đó fail, server metrics có thể bình thường | Người dùng cùng mạng vẫn hoàn tất; lỗi có ở mọi vùng khác | So sánh nhiều điểm mạng, DNS/TLS và cohort client |
-| **Backend tải cao** | Latency, saturation, queue wait, retry cùng tăng; SLI người dùng giảm | Tài nguyên ổn, chỉ kết quả một provider bị sai | Mở trace thuộc nhóm lỗi và xem dependency |
-| **Lỗi xử lý bất đồng bộ** | HTTP 202 vẫn cao nhưng completion giảm, backlog/DLQ hoặc pending age tăng | Mọi transaction được xác nhận đúng hạn theo nguồn độc lập | Đối soát operation ID, deadline, callback/consumer logs |
-| **Dữ liệu quan sát bị mất** | Exporter/collector heartbeat mất, số mẫu giảm bất thường, synthetic vẫn có tín hiệu | Pipeline đo còn đầy đủ, traffic đã giảm thật theo nguồn độc lập | Kiểm tra scrape/ingestion, expected series, business events |
+| **Service truly failing for users** | End-to-end SLI drops, synthetics or RUM fail, independent reports share symptom | Business outcomes accurate across representative cohorts, only one probe fails | Run E2E check from affected vantage/cohort, reconcile domain outcomes |
+| **Only probe is broken** | Same probe host fails multiple services, probe token/fixture invalid, other vantages pass | Real users and probes in other regions fail at the same step | Inspect scheduler, test account, probe DNS/route; run second probe |
+| **Network path / region degraded** | Local RUM/ISP reports, probes from that region fail, server metrics look fine | Users on the same network complete fine; errors appear across all regions | Compare multiple network vantages, DNS/TLS, and client cohorts |
+| **Backend overloaded** | Latency, saturation, queue wait, retries rise together; user SLIs drop | Resources calm, only one provider's outcomes fail | Open failing-cohort traces and inspect dependencies |
+| **Async processing bug** | HTTP 202 stays high while completion drops, backlog/DLQ or pending age climbs | All transactions confirmed on time per independent source | Reconcile operation IDs, deadlines, callback/consumer logs |
+| **Observability data lost** | Exporter/collector heartbeats stop, sample count drops sharply, synthetics still report | Collection pipeline complete, traffic genuinely dropped per independent source | Check scrapes/ingestion, expected series, business events |
 
-### 6.1. Tại sao biểu quyết đa số dễ sai?
+### 6.1. Why Majority Voting Misleads
 
-Một quy tắc “ba nguồn xanh, một nguồn đỏ, vậy dịch vụ khỏe” có thể bỏ sót sự cố nếu ba nguồn xanh chỉ đo HTTP server còn nguồn đỏ là **giao dịch nghiệp vụ thực tế**. Một bằng chứng có độ liên quan trực tiếp cao có thể quan trọng hơn nhiều bảng tổng hợp gián tiếp.
+A rule saying "three green sources, one red source, so the service is healthy" misses real incidents if the three greens measure only the HTTP server while the red measures **actual business transactions**. One highly relevant piece of evidence outweighs multiple indirect summaries.
 
-Ngược lại, không thể coi một thông điệp mạng xã hội chưa xác minh là bằng chứng outage toàn bộ hệ thống. Cần xét **nguồn, điều được đo, độ độc lập, phạm vi ảnh hưởng và rủi ro**.
+Conversely, do not treat an unverified social media post as proof of a total outage. Weigh **source, what is measured, independence, blast radius, and risk**.
 
-### 6.2. Không suy nhân quả chỉ từ thời điểm gần nhau
+### 6.2. Never Infer Causation from Temporal Proximity Alone
 
-“Deploy lúc 10:00, lỗi lúc 10:02” là một **mối liên hệ đáng điều tra**, chưa đủ khẳng định deploy gây lỗi. Đồng thời có thể có sự cố đối tác, tăng traffic hoặc pipeline telemetry đổi cấu hình.
+"Deployed at 10:00, errors at 10:02" is a **lead worth investigating**, not proof the deploy caused the outage. A partner outage, traffic spike, or telemetry config shift could have coincided.
 
-Hãy kiểm chứng:
+Verify by:
 
-1. So sánh cohort nhận deploy và chưa nhận deploy.
-2. Xem thay đổi metric, trace, log, tỷ lệ lỗi trước/sau theo cùng hành trình.
-3. Kiểm tra hành vi khi rollback hoặc thu hẹp rollout có an toàn hay không.
-4. Theo dõi kết quả sau thay đổi và kiểm soát nhiễu thời điểm.
-5. Ghi rõ giả thuyết chưa xác nhận trong timeline và truyền thông.
+1. Comparing cohorts that received the deploy against those that did not.
+2. Checking metrics, traces, logs, and error ratios before and after for the same journey.
+3. Assessing whether rollback or narrowing the rollout is safe to test.
+4. Observing post-change outcomes while controlling for timing noise.
+5. Explicitly marking unconfirmed hypotheses in timelines and communications.
 
-**Rollback cải thiện SLI** là bằng chứng hữu ích cho mối liên hệ, nhưng cần xem có yếu tố khác đồng thời thay đổi và hậu quả tồn đọng đã được xử lý hay chưa.
+**Rollback improving SLIs** supports the link, yet check whether other factors changed simultaneously and whether residual effects still need cleanup.
 
-## 7. Quy trình đối chiếu trong triage sự cố
+## 7. Correlation Workflow in Incident Triage
 
 ```mermaid
 flowchart TD
-    A[Alert hoặc phản ánh bất thường] --> B[Chuẩn hóa: thời gian, journey, cohort, đơn vị]
-    B --> C{Nguồn đo còn đáng tin?}
-    C -- Không chắc --> D[Kiểm tra telemetry health; dùng nguồn độc lập]
-    C -- Có --> E[Xác định tác động và giả thuyết]
+    A[Alert or Abnormal Report] --> B[Normalize: Time, Journey, Cohort, Unit]
+    B --> C{Are Measurement Sources Trustworthy?}
+    C -- Unsure --> D[Check Telemetry Health; Use Independent Sources]
+    C -- Yes --> E[Define Impact and Hypotheses]
     D --> E
-    E --> F[So sánh SLI, RUM, synthetic và business outcome]
-    F --> G[Kiểm tra log, trace, dependency và thay đổi gần đây]
-    G --> H{Tác động hoặc rủi ro đáng kể?}
-    H -- Có --> I[Escalate / Incident Command]
-    H -- Chưa xác minh --> J[Giao owner và thời điểm kiểm chứng lại]
-    I --> K[Giảm thiểu an toàn và truyền thông]
-    K --> L[Đối chiếu hồi phục với nguồn độc lập]
-    L --> M{Chất lượng và hậu quả tồn đã ổn?}
-    M -- Chưa --> G
-    M -- Có --> N[Đóng theo quy trình; postmortem và runbook]
+    E --> F[Compare SLI, RUM, Synthetics, and Business Outcomes]
+    F --> G[Inspect Logs, Traces, Dependencies, Recent Changes]
+    G --> H{Significant Impact or Risk?}
+    H -- Yes --> I[Escalate / Incident Command]
+    H -- Unverified --> J[Assign Owner and Re-verification Time]
+    I --> K[Safe Mitigation and Communication]
+    K --> L[Cross-Check Recovery with Independent Sources]
+    L --> M{Quality and Residual Effects Healthy?}
+    M -- No --> G
+    M -- Yes --> N[Close per Process; Postmortem and Runbook]
     J --> F
 ```
 
-### 7.1. Tám bước thực hành
+### 7.1. Eight Practical Steps
 
-**Bước 1 — Xác định đúng triệu chứng.** Viết một câu “Người dùng/nhóm X không hoàn tất hành trình Y trong thời gian Z”, nêu mốc và bằng chứng. Tránh mô tả ban đầu chỉ là “CPU cao” hoặc “database lỗi”.
+**Step 1 — State the exact symptom.** Write one sentence: "Users/cohort X cannot complete journey Y during timeframe Z," citing timestamps and evidence. Avoid starting with "high CPU" or "database broken."
 
-**Bước 2 — Chuẩn hóa nguồn đo.** Kiểm tra timezone, mốc sự kiện, số mẫu, định nghĩa `good/bad`, đồng hồ và độ trễ xuất dữ liệu. Đảm bảo đang so sánh cùng thời gian, hành trình và cohort.
+**Step 2 — Normalize sources.** Check timezones, event timestamps, sample counts, `good/bad` definitions, clocks, and export lag. Ensure comparisons cover matching time, journey, and cohort.
 
-**Bước 3 — Tạo bảng chứng cứ.** Phân loại quan sát thành ủng hộ, phản bác, chưa biết. Ghi nguồn, owner, độ mới, giới hạn và liên kết; phân biệt điều đã xác minh với giả thuyết.
+**Step 3 — Build an evidence table.** Categorize observations as supporting, refuting, or unknown. Record source, owner, freshness, limitations, and links; separate verified facts from hypotheses.
 
-**Bước 4 — Tìm kiểm chứng độc lập.** Ưu tiên dữ liệu kết quả nghiệp vụ, synthetic từ ngoài vào, RUM/cohort thật, báo cáo đối tác hoặc hỗ trợ đã xác nhận khi chúng đo đúng triệu chứng. Không coi hai dashboard dựa trên một counter là hai phép thử độc lập.
+**Step 4 — Seek independent corroboration.** Prioritize business outcomes, outside-in synthetics, real RUM/cohort telemetry, or verified partner/support reports when they measure the exact symptom. Never treat two dashboards sharing one counter as two independent tests.
 
-**Bước 5 — Khoanh vùng và so sánh đối chứng.** Cắt theo vùng, app version, provider, tenant class, route hoặc shard; so sánh nhóm lỗi với nhóm khỏe có cùng điều kiện thời gian.
+**Step 5 — Isolate and run control comparisons.** Slice by region, app version, provider, tenant class, route, or shard; compare failing cohorts against healthy cohorts over the same period.
 
-**Bước 6 — Điều tra cơ chế.** Dùng trace/log, deployment marker, dependency latency, queue/DLQ/retry để kiểm chứng nguyên nhân. Nếu bước này chưa chắc, vẫn có thể điều phối ứng phó theo tác động đã biết.
+**Step 6 — Investigate mechanism.** Use traces/logs, deploy markers, dependency latency, and queues/DLQs/retries to test root-cause hypotheses. Even while this remains uncertain, coordinate response around known impact.
 
-**Bước 7 — Quyết định và giảm thiểu.** Dựa trên tác động, mức độ khẩn và rủi ro của việc chờ, kích hoạt Incident Command hoặc giao owner theo dõi với thời điểm kiểm tra lại. Ghi quyết định, bằng chứng và điều còn bất định.
+**Step 7 — Decide and mitigate.** Based on impact, urgency, and cost of waiting, activate Incident Command or assign a monitored owner with a re-check time. Document decisions, evidence, and remaining uncertainty.
 
-**Bước 8 — Đối chiếu sau biện pháp.** Xác nhận cả **nguồn triệu chứng ban đầu** lẫn **nguồn độc lập** đã cải thiện. Kiểm tra backlog, giao dịch pending, dữ liệu sai và những trường hợp chưa khôi phục trước khi kết luận incident kết thúc.
+**Step 8 — Corroborate post-mitigation.** Verify improvement in both the **initial symptom source** and **independent sources**. Check backlogs, pending transactions, wrong data, and unresolved cases before closing the incident.
 
-### 7.2. Mẫu bảng chứng cứ cho người trực
+### 7.2. Sample Evidence Table for On-Call
 
-| Thời điểm | Nguồn | Quan sát | Phạm vi và số mẫu | Hỗ trợ điều gì? | Giới hạn |
+| Time | Source | Observation | Scope & Sample Size | What It Supports | Limitations |
 | --- | --- | --- | --- | --- | --- |
-| 10:10 | SLI checkout | 300/10.000 thao tác logic quá hạn | Provider B, region-a, 10 phút | Có tác động tới completion | Cần kiểm tra instrumentation |
-| 10:11 | Synthetic E2E | 3/4 phép thử fail ở xác nhận thanh toán | Provider B, hai điểm đo | Phù hợp triệu chứng từ bên ngoài | Chỉ kiểm thử account thử |
-| 10:12 | Support | 6 khách hàng mô tả giao dịch pending | Chưa ước lượng toàn bộ người bị ảnh hưởng | Triệu chứng có ở người dùng thật | Có thể trùng ticket và báo trễ |
-| 10:13 | Gateway HTTP 5xx | 0,1%, gần baseline | Toàn dịch vụ | Gateway ít trả lỗi server | Không phản bác lỗi sau HTTP 202 |
-| 10:14 | Consumer log | `callback_schema_rejected` tăng | Chỉ provider B | Gợi ý cơ chế lỗi | Chưa chứng minh toàn bộ giao dịch bị tác động |
+| 10:10 | Checkout SLI | 300/10,000 logical ops overdue | Provider B, region-a, 10m | Active completion impact | Verify instrumentation |
+| 10:11 | Synthetic E2E | 3/4 checks fail at payment confirmation | Provider B, two vantage points | Matches external symptom | Test accounts only |
+| 10:12 | Support | 6 customers report pending transactions | Total affected users unknown | Confirms real-user symptom | Potential duplicates and reporting lag |
+| 10:13 | Gateway HTTP 5xx | 0.1%, near baseline | Service-wide | Gateway rarely emits server errors | Does not rule out post-202 failures |
+| 10:14 | Consumer logs | `callback_schema_rejected` rising | Provider B only | Suggests failure mechanism | Does not prove all transactions affected |
 
-Các số liệu ở bảng là **giả định để minh họa**. Với dữ liệu thật, cần đưa liên kết dashboard/ticket đã làm sạch vào công cụ quản lý incident, giữ quyền truy cập thích hợp.
+Figures in this table are **hypothetical for illustration**. In live incidents, link sanitized dashboards/tickets inside your incident management tool with proper access controls.
 
-## 8. Ví dụ cách tổng hợp bằng chứng mà không suy diễn quá mức
+## 8. Synthesizing Evidence Without Over-Inferring
 
-### 8.1. Đối chiếu một báo động HTTP
+### 8.1. Cross-Checking an HTTP Alarm
 
-| Bằng chứng thấy được | Diễn giải phù hợp | Điều không nên khẳng định |
+| Observed Evidence | Appropriate Interpretation | Claim to Avoid |
 | --- | --- | --- |
-| `http_5xx_rate` tăng, SLI thành công giảm, synthetic fail cùng endpoint | Nhiều nguồn đang mô tả suy giảm có khả năng ảnh hưởng người dùng | “Đã biết database là nguyên nhân” |
-| `http_5xx_rate` tăng nhưng thao tác logic vẫn đạt SLO nhờ retry | Có lỗi nội bộ và nguy cơ tăng tải; cần đánh giá tác động, latency và dự phòng | “Không cần quan tâm vì người dùng chưa lỗi” |
-| HTTP 5xx ổn, domain completion giảm, support báo pending | Có triệu chứng nghiệp vụ mà metric HTTP bỏ sót | “Không có sự cố vì API xanh” |
-| Synthetic một điểm fail, synthetic vùng khác và hành trình thật ổn | Chưa rõ lỗi cục bộ hay probe; cần thử mạng/fixture khác | “Chắc chắn probe hỏng” |
-| Tất cả metric trống, ticket người dùng tăng | Không có telemetry đáng tin; cần điều tra cả suy giảm và hệ đo | “Hệ thống khỏe vì error rate không hiện” |
+| `http_5xx_rate` up, success SLI down, synthetics fail on same endpoint | Multiple sources show degradation likely impacting users | "Database is definitely the root cause" |
+| `http_5xx_rate` up while logical ops still meet SLO via retries | Internal errors and extra load risk; evaluate impact, latency, redundancy | "Ignore it because users haven't failed yet" |
+| HTTP 5xx flat, domain completion down, support reports pending | Business symptom missed by HTTP metrics | "No incident because the API is green" |
+| One probe location fails, other regions and real journeys look fine | Unclear if local network or probe bug; test alternate networks/fixtures | "Probe is definitely broken" |
+| All metrics empty, user tickets rising | Lacking trustworthy telemetry; investigate both degradation and monitoring | "System is healthy because error rate isn't showing" |
 
-**Nguồn nào “thắng” phụ thuộc giả thuyết đang xét.** Nếu muốn biết thanh toán đã được ghi nhận chính xác, báo cáo đối soát theo transaction ID có trọng lượng khác dashboard network latency. Nếu muốn tìm nguyên nhân tăng độ trễ, traces và queue saturation có giá trị đặc biệt.
+**Which source "wins" depends on the hypothesis.** To verify whether payments settled accurately, transaction-ID reconciliation outweighs network latency graphs. To isolate a latency spike, traces and queue saturation carry special weight.
 
-### 8.2. Mô hình mức độ chắc chắn đơn giản
+### 8.2. Simple Confidence Model
 
-Để phối hợp, đội có thể dùng trạng thái bằng chứng:
+To coordinate cleanly, teams can track evidence states:
 
-| Trạng thái | Ý nghĩa | Hành động |
+| State | Meaning | Action |
 | --- | --- | --- |
-| **Chưa xác minh** | Một hoặc vài tín hiệu, chưa biết có phản ánh tác động thật không | Owner kiểm tra nhanh, thu bằng chứng phù hợp |
-| **Có bằng chứng đáng tin** | Tín hiệu đo đúng triệu chứng, có ngữ cảnh, chưa đủ xác định đầy đủ phạm vi | Đánh giá tác động/rủi ro; có thể mở incident ngay |
-| **Đã xác minh tác động** | Kết quả người dùng hoặc domain outcome đã được kiểm chứng theo cohort/thời gian | Điều phối giảm thiểu, truyền thông sự thật đã biết |
-| **Cơ chế gây lỗi được xác nhận** | Giả thuyết kỹ thuật đã được kiểm chứng đủ để hành động | Chọn biện pháp, rollback hoặc sửa; tiếp tục theo dõi hệ quả |
-| **Phục hồi được xác nhận** | Nguồn triệu chứng, nguồn kiểm chứng độc lập và tồn đọng đã đạt tiêu chí | Chốt thời điểm kết thúc tác động theo quy trình |
+| **Unverified** | One or a few signals; unclear if real impact exists | Owner inspects quickly and gathers targeted evidence |
+| **Credible evidence** | Signal measures the right symptom with context; full scope unclear | Assess impact/risk; open incident immediately if warranted |
+| **Impact verified** | User or domain outcome confirmed by cohort/time | Coordinate mitigation and communicate verified facts |
+| **Mechanism confirmed** | Technical hypothesis verified sufficiently to act | Pick remediation, roll back or fix; monitor side effects |
+| **Recovery verified** | Symptom source, independent checks, and backlog meet criteria | Finalize impact end time per process |
 
-Không nên bắt buộc đi lần lượt từng trạng thái như một thủ tục duyệt. Khi phát hiện rủi ro cao như thanh toán trùng, lỗi phân quyền hoặc mất dữ liệu, **mức độ khẩn cấp của việc bảo vệ người dùng có thể đòi hỏi hành động trước khi mọi nguồn thống nhất**.
+Never enforce walking sequentially through every state like a bureaucracy. When severe risks arise—such as duplicate charges, broken permissions, or data loss—**urgency to protect users may require acting before all sources align**.
 
-## 9. Mức độ độc lập của bằng chứng và cảnh báo trùng
+## 9. Evidence Independence and Duplicate Alerts
 
-### 9.1. Các quan hệ dễ gây ảo giác đồng thuận
+### 9.1. Relationships That Create False Consensus
 
-- **Metric và dashboard:** biểu đồ thứ hai thường chỉ là cách hiển thị lại cùng dữ liệu.
-- **Logs và traces:** cùng một span lỗi có thể sinh log lỗi; không phải hai giao dịch độc lập.
-- **RUM và synthetic:** đều qua một CDN/đường DNS; đồng thời fail có thể chứng minh một điểm chung nhưng chưa chỉ ra root cause.
-- **Support và mạng xã hội:** cùng một khách hàng có thể gửi ticket, đăng bài và gọi hotline.
-- **Hai hệ báo cáo:** nếu cùng đọc một read model sai, “đối soát bằng nhau” chưa xác minh dữ liệu nguồn đúng.
-- **Synthetic và domain events:** nếu synthetic dùng fixture được sinh từ chính dữ liệu lỗi, phép thử có thể xác nhận sai lẫn nhau.
+- **Metrics and dashboards:** a second chart often just re-renders the same underlying series.
+- **Logs and traces:** one failing span emits an error log; that is not two separate failing transactions.
+- **RUM and synthetics:** both may traverse the same CDN/DNS; failing together highlights a shared path, not yet root cause.
+- **Support and social media:** the same customer may file a ticket, post online, and call the hotline.
+- **Two reporting systems:** if both read from one bad read model, "matching totals" fail to prove source truth.
+- **Synthetics and domain events:** if synthetics rely on fixtures generated by the broken data path, checks can falsely validate each other.
 
-### 9.2. Kết hợp thông tin đúng cách
+### 9.2. Combining Signals Properly
 
-Có thể ghi quan hệ nguồn dưới dạng:
+Map source dependencies explicitly:
 
 ```text
-HTTP request counter ----> Dashboard API error rate
+HTTP request counter ----> API error rate dashboard
            |
-           +------------> Alert error ratio
+           +------------> Error ratio alert
            |
            +------------> Middleware error log
 
@@ -293,38 +293,38 @@ Support tickets ---------------> User-reported symptom
 Partner reconciliation --------> Independent outcome check
 ```
 
-Ba đầu ra đầu tiên **chia sẻ nguồn dữ liệu**; hãy xem chúng là một cụm quan sát. Các nguồn ở dưới bổ sung góc nhìn khác, nhưng vẫn cần kiểm tra chúng có cùng lỗi triển khai, cùng dependency và cùng định nghĩa giao dịch hay không.
+The top three outputs **share one data source**; treat them as a single observation cluster. The lower sources bring distinct perspectives, though you should still verify whether they share deployment bugs, dependencies, or transaction definitions.
 
-**Không dùng quy tắc cứng “ít nhất 2 nguồn đỏ mới mở incident”.** Quy tắc này có thể làm chậm xử lý một tín hiệu độc lập nhưng rất đáng tin và có rủi ro nghiêm trọng. Thay vào đó, nêu rõ khi nào cần kiểm chứng thêm, khi nào cần phản ứng ngay, ai quyết định và dựa trên bằng chứng nào.
+**Avoid rigid rules like "require at least 2 red sources before opening an incident."** Such rules delay response to a single highly credible, severe signal. Instead, document when extra verification is needed, when to act immediately, who decides, and on what evidence.
 
-### 9.3. Tại sao không nên nhân xác suất máy móc?
+### 9.3. Why Mechanical Probability Multiplication Fails
 
-Về mặt thống kê, nếu hai phép thử **thực sự độc lập có điều kiện** theo tình trạng sự cố, việc cả hai cùng báo lỗi có thể tăng độ tin cậy. Nhưng trong thực tế SLI, logs, traces, RUM và synthetic thường chia sẻ dependency, thiết bị, logic nghiệp vụ hoặc lỗi instrument.
+Statistically, two **truly conditionally independent** tests failing together increase certainty. In practice, however, SLIs, logs, traces, RUM, and synthetics often share dependencies, hosts, business logic, or instrumentation bugs.
 
-Ví dụ, một lệnh deploy làm sai quy tắc phân loại `good/bad` có thể khiến cả hai dashboard SLI và cảnh báo burn rate cùng đỏ dù kết quả người dùng không đổi. Nhân hai “độ tin cậy 90%” hoặc cộng số màn hình xanh/đỏ sẽ tạo cảm giác chắc chắn giả.
+For instance, a deploy breaking `good/bad` classification can turn both the SLI dashboard and burn-rate alert red even when user experience never changed. Multiplying two "90% confidences" or tallying green/red screens creates false certainty.
 
-Nếu dùng mô hình thống kê để tổng hợp alert, cần mô hình hóa quan hệ phụ thuộc, chất lượng dữ liệu, tỷ lệ sự cố nền và kiểm định trên incident lịch sử. Trong triage thực tế, **bảng chứng cứ và kiểm chứng độc lập rõ ràng** thường đáng hành động hơn một điểm tin cậy không giải thích được.
+If statistical alert aggregation is used, model shared dependencies, data quality, base incident rates, and backtest against historical incidents. In practical triage, **an explicit evidence table and clean independent checks** are far more actionable than an opaque confidence score.
 
-## 10. Đối chiếu tín hiệu theo quy trình thiết bị và hệ thống
+## 10. System and Device Signal Correlation Workflow
 
-### 10.1. Đặt ngữ cảnh tương quan có cấu trúc
+### 10.1. Structured Correlation Metadata
 
-Một ứng dụng có thể ghi metadata thống nhất để nối dữ liệu:
+Applications can emit consistent metadata to join telemetry:
 
-| Trường | Mục đích | Ví dụ |
+| Field | Purpose | Example |
 | --- | --- | --- |
-| `service.name` | Xác định nguồn kỹ thuật | `checkout-api` |
-| `deployment.environment` | Không trộn production với staging | `production` |
-| `service.version` | Đối chiếu theo lần triển khai | `2026.12.01` |
-| `journey` | Xác định chức năng người dùng | `checkout_confirmation` |
-| `region` / `provider` | Khoanh cohort | `region-a`, `provider-b` |
-| `occurred_at` / `observed_at` | Phân biệt thời điểm sự kiện và quan sát | UTC ISO 8601 |
-| `trace_id` / `span_id` | Tìm logs và traces cho một yêu cầu | ID kỹ thuật theo quy ước |
-| `operation_id` | Gom retry vào thao tác logic, có kiểm soát truy cập | Mã giao dịch nội bộ đã làm sạch |
+| `service.name` | Identify technical source | `checkout-api` |
+| `deployment.environment` | Separate production from staging | `production` |
+| `service.version` | Correlate with releases | `2026.12.01` |
+| `journey` | Identify user workflow | `checkout_confirmation` |
+| `region` / `provider` | Isolate cohorts | `region-a`, `provider-b` |
+| `occurred_at` / `observed_at` | Separate event time from observation time | UTC ISO 8601 |
+| `trace_id` / `span_id` | Find logs and traces for one request | Standardized technical ID |
+| `operation_id` | Group retries per logical operation with access control | Sanitized internal transaction ID |
 
-`trace_id` và `operation_id` nên xuất hiện trong log/traces khi có giá trị điều tra, **không làm label metrics**. Không dùng email, token, số thẻ hay payload chứa thông tin cá nhân làm khóa tương quan xuất hiện trên dashboard chung.
+Include `trace_id` and `operation_id` in logs/traces where useful for debugging, **not as metric labels**. Never use emails, tokens, card numbers, or PII payloads as correlation keys exposed on shared dashboards.
 
-### 10.2. Ví dụ ghi nhận một quan sát chuẩn hóa
+### 10.2. Normalized Observation Record Example
 
 ```json
 {
@@ -349,26 +349,26 @@ Một ứng dụng có thể ghi metadata thống nhất để nối dữ liệu
 }
 ```
 
-Đây là **ví dụ cấu trúc**, không phải schema bắt buộc. Không gắn trường “severity=SEV1” tự động chỉ vì một probe thất bại; severity là đánh giá tác động và rủi ro theo chính sách.
+This is an **illustrative structure**, not a mandatory schema. Never auto-set `severity=SEV1` solely from a failing probe; severity requires policy-based impact and risk judgment.
 
-### 10.3. Tương quan metrics → traces → logs
+### 10.3. Correlating Metrics → Traces → Logs
 
-Một luồng thực hành:
+A practical flow:
 
-1. Từ SLI checkout theo `provider-b`, xác định phút có tỷ lệ quá hạn tăng và tổng số thao tác bị ảnh hưởng.
-2. Chọn trace đại diện cho một thao tác `bad` (nếu backend hỗ trợ exemplar, liên kết thẳng từ metric; nếu không tìm theo service, thời gian, route, status và các thuộc tính thích hợp).
-3. Xem span gateway, service, consumer và dependency, lưu ý tracing có thể bị tách ở queue hoặc bị sampling.
-4. Tra logs bằng `trace_id`, `operation_id` hoặc bộ lọc thời gian + cohort, tìm lỗi schema, timeout, retry và trạng thái cuối.
-5. Xác minh qua nguồn nghiệp vụ độc lập liệu giao dịch thật có pending quá hạn không.
+1. From the checkout SLI by `provider-b`, find the exact minute overdue ratios spiked and total affected operations.
+2. Select a representative trace for a `bad` operation (jump via exemplar if supported, or search by service, time, route, status, and attributes).
+3. Inspect gateway, service, consumer, and dependency spans, keeping queue trace splits and sampling in mind.
+4. Query logs by `trace_id`, `operation_id`, or time + cohort filters for schema errors, timeouts, retries, and final state.
+5. Verify via an independent business source whether real transactions are stuck pending past deadline.
 
-**Hạn chế:** một trace lỗi cho biết *cách một thao tác thất bại*; nó không tự chứng minh *bao nhiêu thao tác bị ảnh hưởng*. Tỷ lệ lỗi phải lấy từ phép đo có mẫu số đầy đủ hoặc nguồn nghiệp vụ tương ứng.
+**Limitation:** a failing trace shows *how one operation failed*; it cannot prove *how many operations failed*. Error rates require measurements with full denominators or matching business sources.
 
-### 10.4. Ví dụ truy vấn SLI và telemetry health
+### 10.4. Example SLI and Telemetry-Health Queries
 
-Giả sử counter `checkout_outcomes_total{result="good|bad",provider="..."}` ghi đúng một kết quả cho mỗi checkout hợp lệ đã đến hạn:
+Assume counter `checkout_outcomes_total{result="good|bad",provider="..."}` records exactly one outcome per valid due checkout:
 
 ```promql
-# Tỷ lệ checkout không đạt theo provider trong 10 phút
+# Checkout failure rate by provider over 10 minutes
 sum by (provider) (
   increase(checkout_outcomes_total{result="bad"}[10m])
 )
@@ -379,179 +379,179 @@ sum by (provider) (
 ```
 
 ```promql
-# Số thao tác không đạt theo provider để đi kèm tỷ lệ
+# Failed operation count by provider to accompany the ratio
 sum by (provider) (
   increase(checkout_outcomes_total{result="bad"}[10m])
 )
 ```
 
 ```promql
-# Kiểm tra một series SLI kỳ vọng của provider B mất hoàn toàn trong 10 phút
+# Detect complete disappearance of an expected provider B SLI series over 10 minutes
 absent_over_time(
   checkout_outcomes_total{provider="provider-b",result="good"}[10m]
 )
 ```
 
-Các truy vấn chỉ **minh họa** và cần xác minh contract instrumentation. Kết quả `absent_over_time` chỉ có nghĩa nếu series `good` được **khởi tạo và kỳ vọng xuất hiện** kể cả khi chưa có giao dịch mới. Nếu thiếu lưu lượng hợp lệ, cần kết hợp `up`, exporter heartbeat và synthetic thay vì coi absent tự thân là sự cố người dùng. Trong production phải xử lý mẫu số 0, series `bad` vắng mặt và reset counter.
+Queries are **illustrative** and require validating instrumentation contracts. `absent_over_time` is meaningful only if the `good` series is **initialized and expected to exist** even with zero new transactions. During low traffic, pair with `up`, exporter heartbeats, and synthetics instead of treating absence alone as a user outage. Production rules must handle zero denominators, missing `bad` series, and counter resets.
 
-## 11. Khi tín hiệu mâu thuẫn: sáu kịch bản thực tế
+## 11. When Signals Conflict: Six Real-World Scenarios
 
-### Kịch bản A — Synthetic đỏ, người dùng thật vẫn bình thường
+### Scenario A — Synthetics Red, Real Users Normal
 
-**Giả thuyết:** probe hết hạn credential hoặc điểm mạng probe lỗi. Kiểm tra thời gian token/fixture, scheduler, cùng bài test từ điểm khác, và các tín hiệu RUM/domain outcome ở đúng vùng. Nếu chỉ probe lỗi, sửa probe và ghi nhận false positive; nếu người dùng cùng đường mạng bị tác động, mở incident theo phạm vi tương ứng.
+**Hypothesis:** expired probe credentials or probe network fault. Check token/fixture validity, scheduler, identical test from another vantage, and RUM/domain outcomes in that region. If only the probe failed, fix the probe and log a false positive; if real users on that network path suffer, open an incident matching that scope.
 
-### Kịch bản B — HTTP 5xx xanh, SLI nghiệp vụ đỏ
+### Scenario B — HTTP 5xx Green, Business SLI Red
 
-**Giả thuyết:** lỗi bất đồng bộ hoặc sai kết quả nghiệp vụ sau khi API trả `202`. Kiểm tra thao tác logic quá deadline, pending age, DLQ, partner callback và đối soát. Đánh giá incident theo ảnh hưởng checkout; không bác bỏ chỉ vì HTTP 5xx không tăng.
+**Hypothesis:** async failure or wrong business outcome after HTTP `202`. Check logical ops past deadline, pending age, DLQ, partner callbacks, and reconciliation. Classify incident by checkout impact; never dismiss it because HTTP 5xx stayed flat.
 
-### Kịch bản C — CPU cao, SLI người dùng ổn
+### Scenario C — CPU High, User SLI Steady
 
-**Giả thuyết:** batch job hoặc autoscaling xử lý tải hợp lệ. Kiểm tra saturation, queue, độ trễ đuôi, trend capacity và thời gian tới cạn tài nguyên. Có thể cần hành động phòng ngừa, nhưng không tự tuyên bố người dùng đã bị sự cố.
+**Hypothesis:** batch job or autoscaling handling valid load. Check saturation, queues, tail latency, capacity trends, and time-to-exhaust. Preventive action may be needed without declaring a user-facing incident yet.
 
-### Kịch bản D — Ticket tăng, dashboard xanh
+### Scenario D — Tickets Rising, Dashboards Green
 
-**Giả thuyết:** lỗi chỉ ở một app version, ISP, tenant hoặc phép đo thiếu. Gộp ticket theo triệu chứng, kiểm tra duplicate, thời điểm, phiên bản; xem RUM/synthetic đúng cohort và source business outcome. Một khách hàng trọng yếu bị mất tính đúng đắn có thể cần escalation dù toàn cục ít biến động.
+**Hypothesis:** failure isolated to one app version, ISP, tenant, or missing telemetry. Group tickets by symptom, check duplicates, timestamps, and versions; inspect cohort-specific RUM/synthetics and source business outcomes. An enterprise customer losing correctness may warrant escalation despite flat global numbers.
 
-### Kịch bản E — Hai hệ thống dữ liệu báo “khớp”, khách hàng thấy dữ liệu sai
+### Scenario E — Two Data Systems Report "Match," Customers See Wrong Data
 
-**Giả thuyết:** hai bản sao cùng lấy từ một nguồn đã sai hoặc cùng logic mapping lỗi. Xác định **nguồn có thẩm quyền độc lập**, cutoff, event time và các bất biến nghiệp vụ; đối soát khóa/bản ghi thay vì chỉ tổng số dòng.
+**Hypothesis:** both replicas ingest from one corrupted source or share buggy mapping logic. Identify an **independent authoritative source**, cutoffs, event times, and invariants; reconcile keys/records instead of row counts alone.
 
-### Kịch bản F — Dashboard im lặng đúng lúc traffic rơi về 0
+### Scenario F — Dashboards Quiet Right When Traffic Drops to 0
 
-**Giả thuyết:** client/DNS/CDN chặn request, hoặc instrumentation hỏng. Kiểm tra synthetic ngoài vào, số phiên bắt đầu hành trình, DNS/TLS, RUM, hỗ trợ và telemetry heartbeat. Không coi việc không có HTTP errors là bằng chứng phục hồi.
+**Hypothesis:** client/DNS/CDN blocking requests, or instrumentation broken. Check external synthetics, journey start counts, DNS/TLS, RUM, support, and telemetry heartbeats. Never treat zero HTTP errors as recovery proof.
 
-## 12. Điều phối Incident Command khi sự thật còn chưa hoàn chỉnh
+## 12. Coordinating Incident Command Under Incomplete Truth
 
-Một đội phản ứng tốt **không chờ root cause mới điều phối**. Điều cần có lúc mở incident là tác động/rủi ro đủ đáng tin và một kế hoạch kiểm chứng, giảm thiểu phù hợp.
+A strong response team **does not wait for root cause before coordinating**. Opening an incident requires only credible impact/risk and a sound verification and mitigation plan.
 
-### 12.1. Phân công rõ câu hỏi và nguồn bằng chứng
+### 12.1. Assign Clear Questions and Evidence Ownership
 
-| Vai trò | Câu hỏi phải trả lời |
+| Role | Questions to Answer |
 | --- | --- |
-| **On-call / initial triage** | Tín hiệu có tin được không? Có tác động nào đang xảy ra và cần ai tham gia? |
-| **Incident Commander** | Mức độ ảnh hưởng, ưu tiên, owner, quyết định giảm thiểu và mốc cập nhật tiếp theo là gì? |
-| **Investigation lead** | Giả thuyết kỹ thuật nào được logs, traces và change timeline ủng hộ hoặc bác bỏ? |
-| **SLI/impact owner** | Bao nhiêu thao tác/người dùng thuộc cohort nào bị ảnh hưởng; SLO và backlog đang diễn biến thế nào? |
-| **Support/partner liaison** | Người dùng/đối tác phản ánh gì, dữ liệu có trùng không, hậu quả nào chưa được xử lý? |
-| **Communications lead** | Có thể truyền đạt điều gì chắc chắn, điều gì chưa biết và khi nào cập nhật lại? |
+| **On-call / initial triage** | Are signals trustworthy? Is active impact occurring, and who needs to join? |
+| **Incident Commander** | What are impact severity, priorities, owners, mitigation decisions, and next update time? |
+| **Investigation lead** | Which technical hypotheses do logs, traces, and change timelines support or refute? |
+| **SLI/impact owner** | How many operations/users in which cohorts are affected; how are SLOs and backlogs trending? |
+| **Support/partner liaison** | What are users/partners reporting, are tickets deduplicated, what unresolved cases remain? |
+| **Communications lead** | What can be stated with certainty, what remains unknown, and when is the next update? |
 
-Trong đơn vị nhỏ, một người có thể đảm nhiệm nhiều vai trò, nhưng **trách nhiệm theo câu hỏi** phải rõ. Giao một người cập nhật bảng chứng cứ và timeline để tránh việc nhiều nhóm đưa ra kết luận khác nhau từ các cửa sổ dữ liệu khác nhau.
+In smaller teams, one person may hold multiple roles, yet **question ownership** must stay explicit. Assign one owner to maintain the evidence table and timeline so different teams do not draw conflicting conclusions from misaligned windows.
 
-### 12.2. Quyết định theo tác động, không cần đồng thuận tuyệt đối
+### 12.2. Decide by Impact, Without Requiring Unanimous Consensus
 
-- **Tác động đã xác minh:** ví dụ checkout sai trạng thái, người dùng không thể hoàn tất thanh toán. Mở incident theo policy dù chưa biết lỗi nằm ở code hay đối tác.
-- **Nguy cơ cao nhưng chưa xác minh hết:** ví dụ nghi thanh toán trùng, mất dữ liệu, sai quyền truy cập. Escalate và thực hiện biện pháp an toàn đã quy định, đồng thời kiểm chứng nhanh.
-- **Tín hiệu chưa đủ, rủi ro thấp:** giao owner điều tra, thời điểm đánh giá lại và trigger escalation; không để báo cáo thất lạc.
-- **Tín hiệu kỹ thuật đơn lẻ nhưng capacity có thể cạn:** xử lý cảnh báo phòng ngừa phù hợp, theo dõi khoảng cách đến tác động người dùng.
+- **Verified impact:** e.g., wrong checkout states leaving users unable to finish payment. Open an incident per policy even before knowing whether the bug sits in code or a partner.
+- **High risk, not fully verified:** e.g., suspected duplicate charges, data loss, broken permissions. Escalate and apply prescribed safety controls while verifying rapidly.
+- **Insufficient signal, low risk:** assign an owner to investigate, a re-check time, and escalation triggers; never let the report vanish.
+- **Single technical risk threatening capacity exhaustion:** handle via proactive capacity alerts and monitor distance to user impact.
 
-Chính sách severity là riêng của tổ chức; không quy đổi máy móc “hai nguồn đỏ = SEV1” hay “burn rate > 14× = SEV1”. Cần xét chức năng thiết yếu, quy mô, độ dài tác động, nguy cơ hậu quả khó đảo ngược và workaround.
+Severity policy belongs to the organization; never convert mechanically like "two red sources = SEV1" or "burn rate > 14× = SEV1." Weigh critical functions, scale, duration, irreversible harm risk, and workarounds.
 
-### 12.3. Truyền thông khi nguồn còn bất đồng
+### 12.3. Communicating While Sources Disagree
 
-Một thông điệp tốt tách **sự thật**, **giả thuyết**, **hành động** và **mốc tiếp theo**:
+A clear message separates **facts**, **hypotheses**, **actions**, and **next update**:
 
 ```text
-Đã xác nhận:
-- Một phần thao tác checkout qua provider B không được xác nhận
-  trong thời hạn dự kiến từ khoảng 10:05 (mốc đang kiểm chứng).
-- API tiếp nhận yêu cầu vẫn trả lời bình thường; hiện chưa chứng minh
-  rằng mọi phương thức thanh toán đều bị ảnh hưởng.
+Confirmed:
+- Some checkout operations via provider B are not confirming within
+  the expected deadline starting around 10:05 (timestamp under check).
+- The intake API continues responding normally; there is no proof
+  that all payment methods are affected.
 
-Đang điều tra:
-- Cách callback được xử lý sau thay đổi cấu hình gần đây.
-- Quy mô giao dịch pending và khả năng có kết quả không nhất quán.
+Investigating:
+- How callbacks are handled following a recent configuration change.
+- Volume of pending transactions and potential inconsistent outcomes.
 
-Đang thực hiện:
-- Kiểm tra và giảm thiểu luồng callback, đối soát giao dịch tồn,
-  theo dõi SLI theo provider và synthetic.
+Actions underway:
+- Inspecting and mitigating callback processing, reconciling stuck
+  transactions, monitoring per-provider SLIs and synthetics.
 
-Cập nhật tiếp theo:
-- [thời điểm, timezone, kênh].
+Next update:
+- [timestamp, timezone, channel].
 ```
 
-Không công bố nguyên nhân, thời gian khôi phục hay giới hạn phạm vi như một sự thật khi chưa có bằng chứng. Không đưa dữ liệu khách hàng, token, số thẻ hoặc log nhạy cảm lên kênh thông báo chung.
+Never present unverified causes, ETAs, or scope bounds as confirmed facts. Never post customer data, tokens, card numbers, or sensitive logs to shared channels.
 
-## 13. Case study xuyên suốt: checkout hỏng nhưng gateway vẫn xanh
+## 13. End-to-End Case Study: Checkout Broken While Gateway Stays Green
 
-### 13.1. Bối cảnh và chuỗi tín hiệu
+### 13.1. Context and Signal Sequence
 
-Một nền tảng thương mại điện tử sử dụng gateway, checkout-api, queue, consumer callback và hai provider thanh toán. Sau một thay đổi định dạng callback, chỉ provider B có giao dịch không nhận trạng thái cuối đúng hạn.
+An e-commerce platform runs a gateway, `checkout-api`, a queue, a callback consumer, and two payment providers. After a callback format change, only provider B transactions miss timely final confirmation.
 
-Toàn bộ con số và thời điểm sau đây là **dữ liệu giả định dùng trong bài học**.
+All figures and timestamps below are **hypothetical data used for this lesson**.
 
-| Giờ | Tín hiệu | Nhận định lúc đó | Phép kiểm chứng |
+| Time | Signal | Assessment at the Time | Verification Step |
 | --- | --- | --- | --- |
-| **10:00** | SLI checkout bình thường; provider A/B có completion trên 99,9% | Baseline | Lưu change marker và dashboard |
-| **10:04** | Deploy consumer callback phiên bản mới | Một thay đổi có liên quan về thời điểm | Chưa coi deploy là nguyên nhân |
-| **10:08** | Log `callback_schema_rejected` tăng ở B | Có lỗi xử lý callback | Kiểm tra trạng thái nghiệp vụ cuối |
-| **10:10** | 300/10.000 checkout thuộc B trong 10 phút quá hạn (3% lỗi) | Có suy giảm thực tế đáng kể ở cohort B | Đối chiếu domain outcomes và deadline |
-| **10:11** | Gateway HTTP 5xx vẫn ~0,1% | Gateway không phản ánh lỗi sau HTTP 202 | Giữ sự phân biệt “accepted” và “completed” |
-| **10:12** | 3/4 synthetic E2E B fail tại hai điểm đo | Xác nhận triệu chứng từ ngoài vào | Kiểm tra fixture và kết quả step cuối |
-| **10:13** | Support nhận 6 phản ánh pending, timestamp khác nhau | Có người dùng thật bị ảnh hưởng | Gộp trùng và đối chiếu theo operation ID được che dữ liệu |
-| **10:16** | Trace API trả 202 nhanh, consumer mất nhánh cập nhật trạng thái | Mạnh thêm giả thuyết lỗi callback/consumer | Kiểm tra DLQ, retry và schema version |
-| **10:20** | IC mở incident, chỉ định owner và đầu mối đối tác | Có tác động đáng tin, chưa cần root cause chắc chắn | Đề xuất rollback cấu hình an toàn |
-| **10:27** | Rollback consumer, callback bắt đầu được xử lý | Có bằng chứng biện pháp cải thiện | Theo dõi SLI B và pending backlog |
-| **10:40** | Cửa sổ SLI ngắn phục hồi, synthetic qua | Lỗi mới đã giảm | Chưa đóng nếu giao dịch tồn còn |
-| **11:05** | Đối soát xác nhận giao dịch tồn được xử lý, không phát hiện trùng trong phạm vi kiểm tra | Có bằng chứng phục hồi nghiệp vụ | Chốt phạm vi, cập nhật người dùng, chuẩn bị postmortem |
+| **10:00** | Checkout SLI normal; providers A/B > 99.9% completion | Baseline | Save change markers and dashboards |
+| **10:04** | New callback consumer deployed | Temporally adjacent change | Do not treat deploy as proven cause |
+| **10:08** | `callback_schema_rejected` logs rise for B | Callback processing error exists | Inspect final business states |
+| **10:10** | 300/10,000 checkouts for B in 10m overdue (3% error) | Real degradation in cohort B | Check domain outcomes and deadlines |
+| **10:11** | Gateway HTTP 5xx still ~0.1% | Gateway misses post-HTTP-202 failures | Keep "accepted" vs. "completed" distinct |
+| **10:12** | 3/4 B E2E synthetics fail across two vantages | External confirmation of symptom | Verify fixtures and final step result |
+| **10:13** | Support receives 6 pending reports with varied timestamps | Real users affected | Deduplicate and trace sanitized operation IDs |
+| **10:16** | API traces return 202 fast; consumer drops state-update branch | Strengthens callback/consumer hypothesis | Check DLQ, retries, and `schema_version` |
+| **10:20** | IC declares incident, assigns owners and partner liaison | Credible impact; root cause certainty not required | Propose safe config rollback |
+| **10:27** | Consumer rolled back, callbacks resume processing | Evidence mitigation improves flow | Monitor B SLI and pending backlog |
+| **10:40** | Short-window SLI recovers, synthetics pass | New failures stopped | Do not close while stuck transactions remain |
+| **11:05** | Reconciliation confirms stuck transactions resolved, zero duplicates found in checked scope | Business recovery verified | Finalize scope, update users, prepare postmortem |
 
-### 13.2. Vì sao đây là đối chiếu có giá trị?
+### 13.2. Why This Correlation Added Value
 
-- **HTTP 5xx** đo phản hồi gateway, không bác bỏ việc callback không hoàn tất.
-- **SLI domain** đo kết quả cuối nên phát hiện đúng triệu chứng và số mẫu.
-- **Synthetic** kiểm tra chuỗi nghiệp vụ từ góc ngoài vào, nhưng chỉ bao phủ tài khoản và provider thử.
-- **Support** xác nhận người dùng thật gặp triệu chứng, dù sáu ticket không thể dùng để ước lượng tỷ lệ lỗi toàn hệ thống.
-- **Logs và traces** chỉ ra đường đi gây lỗi; chúng có thể chia sẻ instrumentation, không cần đếm thành hai nguồn độc lập.
-- **Đối soát giao dịch** xác minh tình trạng sau giảm thiểu và ngăn đóng incident khi còn tiền/đơn chờ.
+- **HTTP 5xx** measured gateway responses and could not disprove stalled callbacks.
+- **Domain SLI** measured final outcomes and captured exact symptoms and sample counts.
+- **Synthetics** tested the business chain from outside, though limited to test accounts/providers.
+- **Support** confirmed real users felt symptoms, even though six tickets could not estimate global error rates.
+- **Logs and traces** pinpointed the failing path; because they may share instrumentation, avoid counting them as two independent sources.
+- **Transaction reconciliation** verified post-mitigation state and prevented premature closure while money/orders remained stuck.
 
-### 13.3. Từ giả thuyết đến nguyên nhân đã xác nhận
+### 13.3. From Hypothesis to Confirmed Cause
 
-Tại 10:08, quan sát mới chỉ cho thấy một loại log tăng. Tại 10:10–10:13, bằng chứng từ SLI, synthetic và người dùng đủ để kết luận **có tác động**. Lúc đó vẫn chưa biết nguyên nhân chắc chắn. Đến khi kiểm tra schema version và luồng consumer, giả thuyết về callback được củng cố; rollback có thể là biện pháp giảm thiểu theo runbook nếu tương thích trạng thái và idempotency đã được đánh giá.
+At 10:08, observations showed only one rising log pattern. By 10:10–10:13, SLIs, synthetics, and user reports proved **impact**. Root cause remained unconfirmed then. Inspecting `schema_version` and consumer execution strengthened the callback hypothesis; rolling back served as a runbook mitigation once state compatibility and idempotency were evaluated.
 
-Sau khôi phục, postmortem không đổ lỗi có thể đề xuất:
+Post-recovery, a blameless postmortem might propose:
 
-1. Bổ sung hợp đồng schema với provider và kiểm tra tương thích trong canary.
-2. Tạo SLI completion theo provider, deadline và số mẫu; không chỉ HTTP 5xx.
-3. Tăng độ bao phủ synthetic E2E ở bước xác nhận cuối.
-4. Chuẩn hóa cảnh báo mất telemetry và báo cáo pending theo cohort.
-5. Cập nhật runbook rollback/replay callback với kiểm tra idempotency và đối soát.
-6. Diễn tập tình huống nguồn giám sát “xanh” nhưng người dùng giao dịch thất bại.
+1. Add provider schema contracts and compatibility checks in canary pipelines.
+2. Build per-provider completion SLIs with deadlines and sample counts instead of HTTP 5xx alone.
+3. Expand E2E synthetic coverage through the final confirmation step.
+4. Standardize missing-telemetry alerts and per-cohort pending reports.
+5. Update callback rollback/replay runbooks with idempotency and reconciliation steps.
+6. Drill "monitoring green while user transactions fail" scenarios.
 
-Mỗi action item cần owner, thời hạn và bằng chứng nghiệm thu rõ ràng.
+Every action item needs an owner, due date, and clear acceptance evidence.
 
-## 14. Đối chiếu để xác nhận khôi phục
+## 14. Correlating to Verify Recovery
 
-Một cảnh báo tự biến mất hoặc pod trở lại `Ready` **chưa đủ**. Cần kiểm chứng cùng định nghĩa triệu chứng ban đầu và đối chiếu nguồn đủ độc lập.
+An auto-resolved alert or pods returning to `Ready` is **not enough**. Verify against the original symptom definition and independent sources.
 
-| Cần xác nhận | Bằng chứng phù hợp |
+| What to Confirm | Appropriate Evidence |
 | --- | --- |
-| **Lỗi mới đã dừng** | SLI end-to-end theo cohort trở về ngưỡng, số mẫu và telemetry đủ tin cậy |
-| **Người dùng có thể thực hiện lại hành trình** | Synthetic E2E ở những điểm bị ảnh hưởng và RUM/feedback mới |
-| **Kết quả nghiệp vụ đúng** | Đối soát giao dịch theo nguồn có thẩm quyền, bất biến nghiệp vụ đạt |
-| **Không còn hậu quả tồn** | Queue/DLQ, pending age, dữ liệu cũ, giao dịch sai được xử lý hoặc có owner theo dõi |
-| **Phạm vi sự cố không mở rộng** | Theo dõi region, version, provider và các cohort liên quan |
-| **Telemetry vẫn khỏe** | Có dữ liệu mới, exporter/probe hoạt động, không còn khoảng mù đo lường |
-| **Truyền thông được cập nhật** | Support/đối tác/người dùng nhận trạng thái dựa trên dữ kiện mới nhất |
+| **New failures stopped** | End-to-end cohort SLIs back within threshold, with reliable sample counts and telemetry |
+| **Users can complete journeys again** | Passing E2E synthetics at affected vantages plus fresh RUM/feedback |
+| **Business outcomes accurate** | Reconciliation passes against authoritative source, business invariants hold |
+| **No unresolved residual effects** | Queues/DLQs, pending age, stale data, wrong transactions cleared or actively owned |
+| **Scope no longer expanding** | Monitor regions, versions, providers, and adjacent cohorts |
+| **Telemetry healthy** | Fresh samples arriving, exporters/probes active, no lingering blind spots |
+| **Communications updated** | Support/partners/users notified based on latest verified facts |
 
-Một số nguồn có thể phục hồi ở thời điểm khác nhau. Ví dụ callback xử lý lại thành công lúc 10:40, nhưng giao dịch cũ đến 11:05 mới đối soát xong. Phải ghi rõ **thời điểm ngừng tác động mới** và **thời điểm xử lý hậu quả tồn**; không nhập hai mốc thành một mà mất ý nghĩa.
+Sources may recover at different times. For example, callbacks resume succeeding at 10:40, yet old transactions finish reconciling at 11:05. Record **new-impact end time** and **residual-cleanup time** separately rather than collapsing them into one meaningless timestamp.
 
-## 15. Đo hiệu quả hệ thống cảnh báo và đối chiếu
+## 15. Measuring Alerting and Correlation Effectiveness
 
-Muốn giảm nhận định sai lâu dài, cần đánh giá cảnh báo so với các incident đã xác minh. Đừng tối ưu chỉ để có ít trang báo hơn.
+To cut misjudgment long term, evaluate alerts against verified incidents rather than optimizing solely for fewer pages.
 
-| Chỉ số | Định nghĩa nên xem | Giới hạn khi diễn giải |
+| Metric | Suggested Definition | Interpretation Caveats |
 | --- | --- | --- |
-| **Precision của alert** | Trong các cảnh báo được đánh giá, tỷ lệ có sự cố/tác động thật theo định nghĩa | Phụ thuộc chất lượng gắn nhãn và phạm vi alert |
-| **Recall của alert** | Trong các incident phù hợp, tỷ lệ được cảnh báo phát hiện | Incident không được phát hiện hoàn toàn khó đếm |
-| **Thời gian phát hiện** | Từ bắt đầu tác động ước tính tới tổ chức nhận biết | Mốc bắt đầu có thể bất định và xác định lại |
-| **False page rate** | Số page đánh thức on-call nhưng không cần ứng phó khẩn | Cần phân biệt alert dự báo có ích với báo động giả |
-| **Deduplication quality** | Một incident tạo bao nhiêu alert/ticket trùng; có gộp nhầm incident không | Gộp quá mạnh có thể che nguyên nhân độc lập |
-| **Time to verify** | Từ tín hiệu đầu tiên đến tác động được xác minh | Đo toàn quy trình gồm support, đối tác và on-call |
-| **Telemetry coverage** | Bao nhiêu hành trình/cohort có SLI và kiểm chứng ngoài vào hữu ích | Có metric không đồng nghĩa đã đo đúng kết quả người dùng |
-| **Recovery verification completeness** | Bao nhiêu incident có bằng chứng kết quả nghiệp vụ và xử lý tồn | Không mọi incident đều có cùng loại dữ liệu |
+| **Alert precision** | Share of evaluated alerts tied to real incidents/impact per policy | Depends on labeling quality and alert scope |
+| **Alert recall** | Share of qualifying incidents detected by alerts | Undetected incidents are hard to count completely |
+| **Detection latency** | Estimated impact start until organization recognizes it | Start time may be uncertain and revised later |
+| **False page rate** | Pages waking on-call that required no urgent action | Separate useful predictive warnings from false alarms |
+| **Deduplication quality** | Duplicate alerts/tickets per incident; erroneous incident merges | Over-merging hides independent causes |
+| **Time to verify** | First signal until impact is verified | Measures end-to-end flow across support, partners, on-call |
+| **Telemetry coverage** | Share of journeys/cohorts with useful SLIs and external checks | Having metrics does not prove measuring true user outcomes |
+| **Recovery verification completeness** | Share of incidents with verified business outcomes and residual checks | Not all incidents share the same data artifacts |
 
-### 15.1. Ví dụ precision và recall
+### 15.1. Precision and Recall Example
 
-Giả sử trong một kỳ giả định có **10 incident thật** thuộc phạm vi cần phát hiện. Hệ thống phát **20 cảnh báo**; **8 cảnh báo** tương ứng với 8 incident thật khác nhau, còn 12 cảnh báo không phản ánh incident cần page. Hệ thống bỏ sót 2 incident.
+Suppose a hypothetical period has **10 real incidents** requiring detection. The system fires **20 alerts**; **8 alerts** map to 8 distinct real incidents, while 12 reflect no pageable incident. The system missed 2 incidents.
 
 \[
 \mathrm{Precision}=\frac{8}{8+12}=40\%
@@ -561,119 +561,119 @@ Giả sử trong một kỳ giả định có **10 incident thật** thuộc ph�
 \mathrm{Recall}=\frac{8}{8+2}=80\%
 \]
 
-Diễn giải: cảnh báo gây nhiễu còn nhiều và vẫn có incident bị bỏ sót. Mẫu minh họa này giả định mỗi cảnh báo được gán một nhãn và 8 cảnh báo đúng đại diện 8 incident riêng; trong thực tế **nhiều alert có thể cùng một incident**, cần deduplicate và chọn đơn vị đánh giá nhất quán. Không nên nâng precision bằng cách tắt mọi alert khó kiểm chứng nếu điều đó làm recall ở các hành trình quan trọng suy giảm.
+Interpretation: alert noise remains high while incidents are still being missed. This simplified example assumes one label per alert and 8 alerts mapping 1-to-1 to 8 incidents; in reality, **multiple alerts can belong to one incident**, requiring deduplication and consistent evaluation units. Never raise precision simply by silencing hard-to-verify alerts if that hurts recall on critical journeys.
 
-### 15.2. Cải tiến từ incident đã xảy ra
+### 15.2. Improving After Incidents
 
-Sau mỗi incident có false positive, false negative hoặc mâu thuẫn nguồn:
+After any false positive, false negative, or source conflict:
 
-1. Dựng lại **timeline** và nguồn đầu tiên thực sự quan sát được tác động.
-2. Xác định **khoảng mù**: thiếu cohort, thiếu kết quả nghiệp vụ, sampling, probe không đại diện, mất ingestion.
-3. Ghi rõ nguồn nào **độc lập**, nguồn nào chỉ sao chép cùng dữ liệu.
-4. Điều chỉnh ngưỡng, số mẫu, cửa sổ thời gian, synthetic và quy tắc kết quả cuối.
-5. Thêm nhánh runbook “khi nguồn A đỏ nhưng nguồn B xanh”, chỉ rõ kiểm tra tiếp theo.
-6. Đặt owner/điều kiện nghiệm thu và chạy diễn tập với kịch bản tương tự.
+1. Reconstruct the **timeline** and identify which source truly observed impact first.
+2. Identify **blind spots**: missing cohorts, missing business outcomes, sampling, unrepresentative probes, dropped ingestion.
+3. Document which sources were **independent** versus duplicating the same underlying data.
+4. Tune thresholds, sample minimums, windows, synthetics, and final-outcome rules.
+5. Add a runbook branch for "when Source A is red while Source B is green," specifying next checks.
+6. Assign owners/acceptance criteria and drill a similar scenario.
 
-Mục tiêu là phát hiện **đúng ảnh hưởng**, ra quyết định đáng tin nhanh hơn và bảo vệ khả năng phản ứng của đội trực.
+The goal is detecting **real impact** accurately, making reliable decisions faster, and protecting on-call responsiveness.
 
-## 16. Bài thực hành: tín hiệu bất đồng sau một đợt rollout
+## 16. Hands-On Exercise: Conflicting Signals After a Rollout
 
-### 16.1. Đề bài
+### 16.1. Prompt
 
-Một dịch vụ đăng nhập có frontend, identity-api, hệ thống SSO đối tác và cache. Phiên bản ứng dụng di động `v5.4` được phát hành cho 5% người dùng. Trong 20 phút sau rollout, đội trực nhìn thấy:
+A login service comprises a frontend, `identity-api`, a partner SSO system, and a cache. Mobile app `v5.4` rolls out to 5% of users. Over the 20 minutes following rollout, on-call observes:
 
-| Nguồn | Kết quả | Ghi chú |
+| Source | Result | Notes |
 | --- | --- | --- |
-| HTTP 5xx toàn dịch vụ | 0,1%, không đổi | Chỉ đo tại identity-api |
-| CPU identity-api | 40%, ổn định | Không phản ánh client redirect |
-| RUM theo `app_version=v5.4` | 18% hành trình đăng nhập không hoàn tất | Một số thiết bị có thể thiếu telemetry |
-| RUM toàn dịch vụ | 99,1% thành công | Lưu lượng phiên bản mới chỉ chiếm 5% |
-| Synthetic browser desktop | Pass | Dùng phiên bản web, không chạy mobile flow |
-| Synthetic mobile flow | Fail 3/4 lần | Cần kiểm tra test fixture và vùng |
-| Support | 9 ticket “đăng nhập quay vòng” | Có thể có ticket trùng |
-| SSO partner | Tăng lỗi callback redirect URI ở client mới | Chưa rõ lỗi phía app hay phía đối tác |
-| Logs từ identity-api | Không có exception đáng kể | Phần lỗi có thể xảy ra trước API |
+| Service-wide HTTP 5xx | 0.1%, unchanged | Measured only at `identity-api` |
+| `identity-api` CPU | 40%, steady | Does not reflect client redirects |
+| RUM for `app_version=v5.4` | 18% of login journeys incomplete | Some devices may lack telemetry |
+| Service-wide RUM | 99.1% success | New version carries only 5% of traffic |
+| Desktop browser synthetic | Pass | Tests web version, skips mobile flow |
+| Mobile flow synthetic | Fails 3/4 runs | Check test fixture and region |
+| Support | 9 tickets: "login loop" | May include duplicate tickets |
+| SSO partner | Rising redirect URI callback errors on new client | Unclear if app or partner bug |
+| `identity-api` logs | No notable exceptions | Failures may occur before reaching API |
 
-**Nhiệm vụ:**
+**Tasks:**
 
-1. Chọn hai nguồn **đo trực tiếp triệu chứng** và hai nguồn **chẩn đoán nguyên nhân**. Giải thích vì sao HTTP 5xx/CPU bình thường không phản bác RUM.
-2. Chỉ ra ít nhất hai cặp tín hiệu **không độc lập hoàn toàn** và một phép xác minh bổ sung có tính độc lập cao hơn.
-3. Viết một câu mô tả tác động đã biết, phân biệt điều đã xác minh và điều chưa biết.
-4. Đề xuất thứ tự năm phép kiểm chứng để khoanh vùng theo phiên bản, thiết bị, callback và đường đi request.
-5. Đưa ra quyết định mở incident hoặc tiếp tục kiểm chứng theo rủi ro, nêu owner và thời điểm đánh giá lại.
-6. Đề xuất giảm thiểu có điều kiện, tiêu chí phục hồi và thông điệp cập nhật cho bộ phận hỗ trợ.
-7. Chọn ba cải tiến runbook/telemetry để lần sau ít phải tranh luận giữa các nguồn hơn.
+1. Pick two sources **directly measuring symptoms** and two **diagnosing cause**. Explain why normal HTTP 5xx/CPU do not refute RUM.
+2. Identify at least two pairs of signals that are **not fully independent** and one additional check with higher independence.
+3. Write a one-sentence description of known impact, separating verified facts from unknowns.
+4. Propose an ordered sequence of five checks to isolate by version, device, callback, and request path.
+5. Decide whether to declare an incident or keep checking based on risk, naming owner and re-evaluation time.
+6. Propose conditional mitigation, recovery criteria, and an update message for support.
+7. Choose three runbook/telemetry improvements so future incidents spark less debate across sources.
 
-### 16.2. Gợi ý đáp án
+### 16.2. Suggested Answers
 
-**Câu 1.** RUM theo phiên bản và synthetic mobile đo trực tiếp khả năng hoàn tất đăng nhập; support phản ánh trải nghiệm thật, dù thiên lệch theo người báo. SSO partner callback errors và logs/traces redirect giúp điều tra cơ chế. HTTP 5xx từ identity-api không thấy client bị login loop hoặc callback thất bại trước khi vào API.
+**Question 1.** Per-version RUM and mobile synthetics directly measure login completion; support reflects real user pain despite reporter bias. SSO partner callback errors and redirect logs/traces help diagnose mechanism. `identity-api` HTTP 5xx cannot see clients stuck in redirect loops or failing callbacks before hitting the API.
 
-**Câu 2.** Dashboard RUM toàn dịch vụ và RUM theo phiên bản cùng xuất phát từ một pipeline; CPU và HTTP 5xx dù khác metric vẫn chỉ quan sát cùng backend, không chứng minh mobile journey hoàn tất. Synthetic mobile chạy một luồng gần giống nhưng fixture có thể chung với RUM không? Cần kiểm tra. Một thử nghiệm độc lập tốt là đăng nhập bằng **thiết bị/tài khoản kiểm thử có kiểm soát ở v5.4**, xác minh session thật và đối chiếu log callback của SSO partner tại cùng thời điểm.
+**Question 2.** Global RUM and per-version RUM come from the same pipeline; CPU and HTTP 5xx, though different metrics, observe only the same backend without proving mobile journey completion. Check whether mobile synthetics share fixtures with RUM. A strong independent check is logging in on a **controlled test device/account running v5.4**, verifying a real session, and inspecting SSO partner callback logs at the same timestamp.
 
-**Câu 3.** Ví dụ: “Từ sau rollout v5.4, một tập người dùng mobile gặp login loop; RUM ghi nhận 18% hành trình phiên bản mới không hoàn tất trong khoảng đo, synthetic mobile có thất bại và support nhận phản ánh tương tự. Phạm vi chính xác và nguyên nhân callback vẫn đang kiểm chứng.”
+**Question 3.** Example: "Since the v5.4 rollout, a subset of mobile users experiences a login loop; cohort RUM shows 18% incomplete journeys in the measurement window, mobile synthetics fail, and support reports matching symptoms. Exact blast radius and callback cause remain under verification."
 
-**Câu 4.** Kiểm tra độ mới/số mẫu RUM; phân nhóm theo thiết bị, vùng và version; tái hiện trên thiết bị kiểm thử; so sánh redirect URI và session/token flow ở bản cũ/mới; xác minh log/trace và mã lỗi thực tế tại SSO partner. Kiểm tra thay đổi deploy/flag cùng mốc.
+**Question 4.** Verify RUM freshness and sample count; slice by device, region, and version; reproduce on a test device; compare redirect URIs and session/token flows between old and new releases; verify logs/traces and real error codes at the SSO partner. Check coinciding deploys/flags.
 
-**Câu 5.** Nếu đăng nhập là hành trình thiết yếu, RUM 18% thất bại ở cohort rollout và xác minh độc lập phù hợp có thể đủ để **mở incident theo chính sách**, dù toàn cục còn tốt. Severity phụ thuộc người dùng bị ảnh hưởng, khả năng lan rộng và workaround. Nếu chưa đủ mẫu, vẫn cần owner, mốc kiểm chứng sớm và điều kiện escalate; không gạt bỏ vì chỉ 5% rollout.
+**Question 5.** Since login is critical, 18% cohort RUM failure during rollout corroborated independently suffices to **declare an incident per policy**, even while global numbers look healthy. Severity weighs affected users, spread potential, and workarounds. If sample counts are still small, assign an owner, an early re-check time, and escalation triggers; never dismiss it just because rollout is at 5%.
 
-**Câu 6.** Cân nhắc tạm dừng rollout/rollback hoặc sửa cấu hình redirect đã được kiểm chứng; tránh đổi endpoint SSO hàng loạt khi chưa rõ phạm vi. Xác nhận RUM v5.4 phục hồi, mobile synthetic pass trong nhiều lần, đăng nhập thật có session hoạt động, ticket mới giảm và không còn vòng lặp ở nhóm bị ảnh hưởng. Support truyền thông đúng nhóm, không khẳng định root cause chưa xác nhận.
+**Question 6.** Consider pausing rollout/rolling back or applying a verified redirect config fix; avoid mass-changing SSO endpoints before confirming scope. Confirm v5.4 RUM recovers, mobile synthetics pass multiple runs, real logins yield working sessions, new tickets drop, and loops cease in the affected cohort. Support communicates to the right cohort without asserting unconfirmed root cause.
 
-**Câu 7.** Bổ sung SLI login **theo app version**, synthetic mobile kiểm tra bước cuối, và runbook bảng đối chiếu lỗi redirect SSO với RUM/log/traces. Diễn tập tình huống dashboard backend xanh nhưng một cohort mobile thất bại, có owner và điều kiện nghiệm thu.
+**Question 7.** Add login completion SLI **by app version**, mobile synthetics asserting the final authenticated step, and a runbook matrix mapping SSO redirect errors to RUM/logs/traces. Drill "backend green while one mobile cohort fails" with owners and acceptance tests.
 
-## 17. Runbook rút gọn để dùng trong ca trực
+## 17. Compact On-Call Runbook
 
 ```text
 TRIGGER
-- SLI/RUM/synthetic cảnh báo triệu chứng người dùng
-- Support hoặc đối tác báo lỗi đáng tin
-- Metrics/logs/traces bất thường, nguy cơ mất dữ liệu hoặc capacity
-- Telemetry mất hoặc các nguồn quan sát bất đồng
+- SLI/RUM/synthetic alerts on user symptoms
+- Credible failure reported by support or partner
+- Anomalous metrics/logs/traces, data-loss or capacity risk
+- Missing telemetry or conflicting observability sources
 
 NORMALIZE
-1. Ghi journey, thời điểm, cửa sổ, timezone, source và cohort.
-2. Chốt định nghĩa kết quả tốt/xấu, tử số/mẫu số và số mẫu.
-3. Kiểm tra nguồn đo còn cập nhật; xác định sampling và độ trễ.
-4. Ghi điểm mù, mâu thuẫn và nguồn cùng phụ thuộc.
+1. Record journey, timestamps, window, timezone, source, and cohort.
+2. Lock good/bad definitions, numerator/denominator, and sample size.
+3. Verify source freshness; account for sampling and lag.
+4. Note blind spots, conflicts, and shared-dependency sources.
 
 CORROBORATE
-5. Đo tác động thật qua SLI/domain outcome/client journey.
-6. Chọn kiểm chứng ngoài vào độc lập phù hợp.
-7. So sánh cohort lỗi/khỏe và phạm vi ảnh hưởng.
-8. Dùng logs/traces/change timeline để thử giả thuyết.
-9. Lưu bảng evidence: observed / hypothesis / unknown / next test.
+5. Measure true impact via SLIs / domain outcomes / client journeys.
+6. Run appropriate independent outside-in checks.
+7. Compare failing vs healthy cohorts and blast radius.
+8. Use logs/traces/change timeline to test hypotheses.
+9. Maintain evidence table: observed / hypothesis / unknown / next test.
 
 DECIDE
-10. Escalate ngay khi có tác động/rủi ro nghiêm trọng.
-11. Với tín hiệu chưa rõ, giao owner và mốc kiểm tra lại.
-12. Incident Commander phân công điều tra, mitigation, truyền thông.
+10. Escalate immediately for severe impact or high risk.
+11. For unclear signals, assign owner and re-check time.
+12. Incident Commander assigns investigation, mitigation, comms.
 
 RECOVER
-13. Xác nhận triệu chứng ban đầu đã hết theo đúng cohort.
-14. Xác nhận từ một hoặc nhiều nguồn độc lập phù hợp.
-15. Đối soát dữ liệu, backlog, giao dịch pending và hậu quả tồn.
-16. Ghi thời điểm, cập nhật support/đối tác và kết thúc theo policy.
+13. Confirm initial symptom cleared in affected cohorts.
+14. Confirm via one or more independent sources.
+15. Reconcile data, backlog, pending transactions, residual effects.
+16. Record timestamps, update support/partners, close per policy.
 
 IMPROVE
-17. Postmortem không đổ lỗi: lỗ hổng phát hiện, nguồn gây hiểu nhầm.
-18. Cập nhật SLI, synthetic, runbook, dashboard, ownership.
-19. Diễn tập lại ca nguồn mâu thuẫn và ca mất telemetry.
+17. Blameless postmortem: detection gaps, misleading sources.
+18. Update SLIs, synthetics, runbooks, dashboards, ownership.
+19. Drill conflicting-signal and missing-telemetry scenarios.
 ```
 
-### Checklist trước khi kết luận về sự cố
+### Pre-Conclusion Incident Checklist
 
-- [ ] Tín hiệu mô tả đúng hành trình người dùng và có dữ kiện tác động.
-- [ ] Đã so sánh cùng khoảng thời gian, timezone và cohort.
-- [ ] Có định nghĩa `good/bad`, mẫu số, số lượng và chính sách retry.
-- [ ] Đã kiểm tra hệ đo không thiếu dữ liệu hoặc giữ mẫu cũ.
-- [ ] Đã nhận diện nguồn nào cùng phụ thuộc và nguồn nào thực sự bổ sung góc nhìn.
-- [ ] Có nguồn kiểm chứng độc lập hoặc kế hoạch kiểm chứng cụ thể, kèm giới hạn.
-- [ ] Phân biệt quan sát, giả thuyết, nguyên nhân đã xác nhận và quyết định.
-- [ ] Đã xét rủi ro cao mà không yêu cầu đủ số dashboard đỏ.
-- [ ] Có on-call/Incident Commander/owner và thời điểm cập nhật phù hợp.
-- [ ] Có tiêu chí phục hồi dựa trên kết quả người dùng và xử lý hậu quả tồn.
-- [ ] Có dữ liệu và phân quyền phù hợp, không để lộ PII/secrets trong kênh chung.
-- [ ] Có action item cải tiến khi nguồn xung đột hoặc cảnh báo bỏ sót tác động.
+- [ ] Signals accurately describe a user journey with concrete impact facts.
+- [ ] Comparisons use matching time windows, timezones, and cohorts.
+- [ ] `good/bad` definitions, denominators, counts, and retry rules are clear.
+- [ ] Measurement systems checked for missing data or stale cached values.
+- [ ] Shared-dependency sources distinguished from genuinely independent views.
+- [ ] Independent verification completed or explicitly planned, with limits noted.
+- [ ] Observations, hypotheses, confirmed causes, and decisions kept distinct.
+- [ ] High-risk issues weighed without waiting for a quota of red dashboards.
+- [ ] On-call/Incident Commander/owners and update times clearly assigned.
+- [ ] Recovery criteria verify user outcomes and residual impact resolution.
+- [ ] Evidence access properly restricted without leaking PII/secrets in shared channels.
+- [ ] Owned action items created whenever sources conflicted or alerts missed impact.
 
-## 18. Ghi nhớ
+## 18. Key Takeaways
 
-**Đối chiếu tín hiệu là kiểm tra những điều các nguồn thực sự chứng minh, trong đúng phạm vi và đúng thời gian, chứ không phải đếm số màn hình xanh hay đỏ.** Metrics cung cấp quy mô và xu hướng; logs/traces cho đường đi và cơ chế; synthetic/RUM cho góc nhìn ngoài vào; dữ liệu nghiệp vụ, hỗ trợ khách hàng và đối tác giúp xác nhận kết quả người dùng nhận được. Hãy chuẩn hóa định nghĩa, đánh giá chất lượng và tính độc lập, giữ rõ điều chưa biết, kiểm chứng giả thuyết bằng nguồn phù hợp và quyết định ứng phó theo **tác động cùng rủi ro thực tế**. Những kết luận đó giúp Incident Commander điều phối kịp thời, truyền thông trung thực, giảm thiểu an toàn, xác nhận khôi phục đủ chiều và cải tiến runbook qua postmortem không đổ lỗi.
+**Signal correlation tests what sources genuinely prove within the right scope and timeframe, rather than counting green versus red screens.** Metrics supply scale and trends; logs/traces reveal paths and mechanisms; synthetics/RUM give an outside-in view; business data, support, and partners verify real outcomes users receive. Normalize definitions, weigh quality and independence, keep unknowns explicit, test hypotheses against fitting sources, and base response decisions on **real impact and risk**. Those conclusions enable the Incident Commander to coordinate swiftly, communicate honestly, mitigate safely, verify multi-dimensional recovery, and improve runbooks through blameless postmortems.

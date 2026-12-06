@@ -1,28 +1,28 @@
-# Điều tra search thiếu kết quả hoặc trả dữ liệu không đúng quyền
+# Investigating Missing Search Results or Unauthorized Data Exposure
 
-> **Chương:** Xử lý sự cố  
-> **Mô-đun:** DEVOPS_BACKSTAGE  
-> **Phạm vi:** điều tra luồng tìm kiếm của Backstage từ giao diện, API, search collator, index và search engine tới Software Catalog và permission policy; xử lý kết quả bị thiếu, cũ, sai bộ lọc hoặc làm lộ dữ liệu ngoài quyền của người dùng.
+> **Chapter:** Troubleshooting  
+> **Module:** DEVOPS_BACKSTAGE  
+> **Scope:** investigating Backstage search pipelines from UI, API, search collators, index, and search engine to the Software Catalog and permission policies; resolving missing, stale, duplicate, misfiltered results, or exposure of data beyond user permissions.
 
-## 1. Mục tiêu và nguyên tắc xử lý
+## 1. Objectives and Handling Principles
 
-Search trong developer portal là điểm truy cập nhanh tới service, API, tài liệu, nhóm sở hữu và tài nguyên DevOps. Một lỗi search có thể khiến người dùng không tìm thấy tài nguyên cần thiết; lỗi nghiêm trọng hơn có thể làm lộ tên, mô tả, đường dẫn repository, snippet hoặc metadata của tài nguyên mà người dùng không được phép xem.
+Search in a developer portal provides fast access to services, APIs, documentation, owning teams, and DevOps resources. A search bug can prevent users from locating needed resources; more seriously, it can leak names, descriptions, repository paths, snippets, or metadata of resources a user is unauthorized to view.
 
-Sau bài này, người vận hành có thể:
+After this lesson, operators will be able to:
 
-1. Tái hiện lỗi bằng cùng query, user, role, filter, môi trường và thời điểm.
-2. Phân biệt lỗi giao diện, API, collator, indexing, search engine, Catalog ingestion và authorization.
-3. Truy vết một tài nguyên từ nguồn dữ liệu tới document trong search index.
-4. Phát hiện nguyên nhân khiến kết quả thiếu, cũ, trùng, sai thứ tự hoặc không khớp filter.
-5. Kiểm tra quyền ở backend theo danh tính và resource, không dựa vào việc ẩn kết quả trên frontend.
-6. Kiểm thử các vai trò khác nhau để xác minh cả quyền xem và khả năng chống rò rỉ qua snippet, facet, pagination, suggestion hoặc API trực tiếp.
-7. Khôi phục indexing hoặc cấu hình có kiểm soát, theo dõi tác động và lưu bằng chứng.
+1. Reproduce defects using the exact query, user, role, filters, environment, and timestamp.
+2. Distinguish UI, API, collator, indexing, search engine, Catalog ingestion, and authorization failures.
+3. Trace a resource from its data source to a document in the search index.
+4. Identify causes of missing, stale, duplicate, misordered, or filter-mismatched results.
+5. Enforce backend permissions by identity and resource rather than relying on frontend hiding.
+6. Test across multiple roles to verify both authorized visibility and resistance to leaks via snippets, facets, pagination, suggestions, or direct API calls.
+7. Restore indexing or configuration in a controlled way, monitor impact, and preserve evidence.
 
-**Nguyên tắc ưu tiên:** nếu có dấu hiệu người dùng nhìn thấy kết quả ngoài quyền, coi đó là sự cố bảo mật. Ghi nhận phạm vi, ngăn tiếp tục lộ dữ liệu theo quy trình của tổ chức, rồi mới tối ưu chất lượng search. Không mở rộng quyền hoặc tắt permission policy để làm kết quả xuất hiện trở lại.
+**Priority principle:** if there is any sign users see results beyond their permissions, treat it as a security incident. Record scope, stop ongoing exposure per organizational procedure, and only then optimize search quality. Never widen permissions or disable permission policies just to make results reappear.
 
-## 2. Mô hình luồng tìm kiếm cần hiểu
+## 2. Understanding the Search Pipeline Model
 
-Backstage có thể tổng hợp kết quả từ nhiều nguồn. Cấu trúc triển khai thay đổi theo phiên bản, plugin và search engine được cấu hình, nhưng luồng khái quát thường gồm:
+Backstage can aggregate results from multiple sources. Implementation details vary by version, plugins, and configured search engine, yet the conceptual flow typically includes:
 
 ~~~text
 User / Browser
@@ -57,93 +57,93 @@ Search engine
          providers  build   data sources
 ~~~
 
-Các thành phần chính:
+Key components:
 
-- **Search UI:** nhận query, loại document, filter, sort và page; hiển thị kết quả.
-- **Search API/backend:** xác thực request, xử lý query, gọi engine và áp dụng authorization theo thiết kế của hệ thống.
-- **Search collator:** thu thập document từ Catalog, TechDocs hoặc nguồn khác; chuyển dữ liệu nguồn thành tài liệu có thể tìm kiếm.
-- **Search index/engine:** lưu và truy vấn document đã được index; engine có thể là PostgreSQL hoặc một backend khác tùy cấu hình.
-- **Nguồn dữ liệu:** Catalog entity, tài liệu TechDocs, repository hoặc dữ liệu do plugin cung cấp.
-- **Permission policy:** quyết định danh tính được phép thực hiện hành động nào trên resource nào. Cách tích hợp vào search phải được kiểm tra trong phiên bản và plugin thực tế.
+- **Search UI:** accepts queries, document types, filters, sort, and pages; displays results.
+- **Search API/backend:** authenticates requests, processes queries, calls the engine, and applies authorization per system design.
+- **Search collator:** collects documents from Catalog, TechDocs, or other sources; transforms source data into searchable documents.
+- **Search index/engine:** stores and queries indexed documents; the engine may be PostgreSQL or another configured backend.
+- **Data sources:** Catalog entities, TechDocs pages, repositories, or plugin-provided data.
+- **Permission policy:** determines which actions an identity may perform on which resources. Integration into search must be verified in the actual version and plugins deployed.
 
-Search index là bản chiếu phục vụ truy vấn. Nó không nhất thiết là nguồn dữ liệu chuẩn và có thể cập nhật trễ so với Catalog hoặc repository. Entity hiển thị trong Catalog không tự động chứng minh rằng search document đã được tạo; ngược lại, document cũ có thể còn trong index sau khi nguồn đã thay đổi hoặc quyền đã bị thu hồi.
+The search index is a query-optimized projection. It is not automatically the authoritative data source and may lag behind the Catalog or repositories. An entity appearing in the Catalog does not prove a search document exists; conversely, stale documents may linger in the index after sources changed or access was revoked.
 
-## 3. Phân loại triệu chứng trước khi sửa
+## 3. Classify Symptoms Before Making Changes
 
-| Triệu chứng | Nhóm nguyên nhân có thể gặp | Kiểm tra đầu tiên |
+| Symptom | Potential Cause Category | First Check |
 |---|---|---|
-| Không có kết quả cho mọi query | Search API, engine, backend hoặc index ngừng hoạt động | Health/log, request API, engine connectivity |
-| Chỉ thiếu một Component | Catalog ingestion, collator filter, annotation hoặc index stale | Entity tồn tại và collator có document không |
-| Chỉ một loại kết quả bị thiếu | Collator/module tương ứng không chạy hoặc type filter sai | Document type, schedule và log của collator |
-| Kết quả cũ sau khi source đã sửa | Index chưa được cập nhật, refresh bị lỗi hoặc cache | Timestamp, collator run và index state |
-| Query trả kết quả khi nhập một từ nhưng không trả cụm từ | Tokenization, analyzer, stemming hoặc query semantics | So sánh query đơn giản và phrase |
-| Kết quả bị lặp | Nhiều location/provider/collator cùng tạo document hoặc key không ổn định | Document identity, origin và collator |
-| Kết quả đúng nhưng filter sai | Filter mapping, namespace/kind, document type hoặc query parser | Request parameters và document fields |
-| Người dùng A thấy, người dùng B không thấy | Khác role, group membership, permission hoặc cache theo identity | So sánh token context và policy decision |
-| Người dùng thường thấy tài nguyên nội bộ | Backend authorization thiếu hoặc áp dụng không nhất quán | Kiểm tra API trực tiếp và mọi response field |
-| Search UI ẩn kết quả nhưng API vẫn trả | Chỉ lọc trên frontend | Backend response và permission enforcement |
-| Chỉ snippet/facet/suggestion làm lộ dữ liệu | Trường dữ liệu phụ chưa được bảo vệ | Kiểm tra toàn bộ payload, không chỉ result link |
+| No results for any query | Search API, engine, backend, or index outage | Health/logs, API request, engine connectivity |
+| Single Component missing | Catalog ingestion, collator filter, annotation, or stale index | Whether entity exists and collator emitted document |
+| Single result type missing | Corresponding collator/module not running or wrong type filter | Document type, schedule, and collator logs |
+| Stale results after source update | Index not updated, refresh error, or caching | Timestamps, collator run, and index state |
+| Single-word queries work, phrases fail | Tokenization, analyzer, stemming, or query semantics | Compare single-term vs. phrase queries |
+| Duplicate results | Multiple locations/providers/collators emit docs or unstable keys | Document identity, origin, and collators |
+| Right results, wrong filtering | Filter mapping, namespace/kind, document type, or query parser | Request parameters and document fields |
+| User A sees results, User B does not | Differing roles, group memberships, permissions, or identity-keyed cache | Compare token contexts and policy decisions |
+| Regular users see internal resources | Missing or inconsistent backend authorization | Call API directly and inspect all response fields |
+| Search UI hides results, API still returns them | Frontend-only filtering | Backend responses and permission enforcement |
+| Only snippets/facets/suggestions leak data | Secondary fields unprotected | Inspect entire payload, not just result links |
 
-Không bắt đầu bằng cách rebuild toàn bộ index. Trước tiên phải xác định lỗi thuộc nguồn dữ liệu, quá trình thu thập, truy vấn hay quyền; rebuild không sửa được permission policy sai và có thể làm lộ thêm dữ liệu nếu document được tạo từ nguồn chưa lọc.
+Do not start by rebuilding the entire index. First pinpoint whether the fault lies in the data source, collection, querying, or permissions; rebuilding cannot fix a broken permission policy and can expose more data if documents are indexed from unfiltered sources.
 
-## 4. Thu thập thông tin tái hiện lỗi
+## 4. Collecting Reproduction Details
 
-Mỗi lần điều tra cần ghi:
+In every investigation, record:
 
-- Môi trường, cluster/namespace, URL portal và phiên bản Backstage.
-- Release ID hoặc image digest của frontend/backend.
-- Query chính xác, ký tự hoa/thường, dấu tiếng Việt, dấu nháy và ký tự đặc biệt.
-- Document type, filter, sort, page limit và page cursor.
-- Tài khoản test, role và nhóm được ánh xạ; không ghi token hoặc claim nhạy cảm.
-- Tài nguyên mong đợi, entity ref hoặc URL nguồn.
-- Thời điểm source thay đổi, thời điểm collator chạy và thời điểm lỗi quan sát.
-- Kết quả thực tế theo từng user: có kết quả, không có kết quả hay có dữ liệu vượt quyền.
+- Environment, cluster/namespace, portal URL, and Backstage version.
+- Release ID or image digest of frontend/backend.
+- Exact query, casing, Vietnamese diacritics, quotes, and special characters.
+- Document type, filters, sort, page limit, and page cursor.
+- Test accounts, mapped roles, and groups; omit raw tokens or sensitive claims.
+- Expected resource, entity ref, or source URL.
+- Source update time, collator run time, and failure observation time.
+- Actual outcome per user: results returned, no results, or unauthorized data visible.
 
-### 4.1. Tạo bộ query tái hiện
+### 4.1. Build a Reproduction Query Suite
 
-Dùng cùng bộ query cho mỗi vai trò:
+Run the same query suite per role:
 
-| Query | Mục đích |
+| Query | Purpose |
 |---|---|
-| Tên chính xác của Component | Kiểm tra exact/near-exact match |
-| Một phần tên | Kiểm tra tokenization và prefix behavior |
-| Từ mô tả trong metadata | Kiểm tra trường text được index |
-| Owner hoặc tên Group | Kiểm tra owner metadata có được đưa vào document |
-| Tên tài liệu TechDocs | Kiểm tra collator tài liệu |
-| Từ khóa không tồn tại | Xác nhận empty state bình thường |
-| Từ khóa của tài nguyên bị hạn chế | Kiểm tra authorization và rò rỉ |
+| Exact Component name | Check exact/near-exact matching |
+| Partial name | Check tokenization and prefix behavior |
+| Words from metadata description | Check full-text indexed fields |
+| Owner or Group name | Check whether owner metadata enters documents |
+| TechDocs page title | Check docs collator |
+| Non-existent keyword | Confirm normal empty state |
+| Keyword of a restricted resource | Test authorization and leaks |
 
-Dùng một tài nguyên được phép xem và một tài nguyên cố ý bị giới hạn làm test fixture. Đặt tên giả lập, không dùng tên dự án hoặc thông tin nhạy cảm trong production.
+Use one authorized resource and one intentionally restricted resource as test fixtures. Use synthetic names rather than production project names or sensitive data.
 
-### 4.2. Kiểm tra đường request trong browser
+### 4.2. Inspect Request Path in Browser
 
-Mở Developer Tools ở môi trường được phép và ghi nhận:
+Open Developer Tools in an authorized environment and record:
 
-- Request search được gửi tới endpoint nào.
-- Query/filter/type/page parameters thực tế.
-- HTTP status, response time và lỗi network.
-- Response body có result, total, facets, cursor hoặc metadata gì.
-- Có request retry, cache hit hoặc response từ service worker không.
+- Which endpoint the search request hits.
+- Actual query/filter/type/page parameters.
+- HTTP status, latency, and network errors.
+- Response body structure: results, totals, facets, cursors, or metadata.
+- Any retries, cache hits, or service worker responses.
 
-Redact Authorization header, cookie, query có dữ liệu cá nhân và nội dung nhạy cảm trước khi lưu HAR hoặc screenshot. Không chia sẻ file HAR nguyên bản nếu có credential.
+Redact `Authorization` headers, cookies, queries containing personal data, and sensitive payloads before saving HAR files or screenshots. Never share unredacted HAR files if they hold credentials.
 
-## 5. Kiểm tra Search API và backend
+## 5. Inspecting the Search API and Backend
 
-### 5.1. Phân biệt lỗi frontend với backend
+### 5.1. Separate Frontend from Backend Errors
 
-- Nếu UI không gửi request khi submit, kiểm tra SearchBar, route, state và frontend plugin registration.
-- Nếu request trả 4xx, kiểm tra input, query parameters, auth và permission.
-- Nếu request trả 5xx hoặc timeout, kiểm tra backend log, engine connection và downstream.
-- Nếu API trả kết quả đúng nhưng UI hiển thị sai, kiểm tra mapping, result renderer, filter state và cache phía frontend.
-- Nếu API trả kết quả sai, tiếp tục truy vết backend, engine và collator.
+- If UI sends no request on submit: check SearchBar, routes, state, and frontend plugin registration.
+- If request returns 4xx: check inputs, query parameters, auth, and permissions.
+- If request returns 5xx or times out: check backend logs, engine connectivity, and downstream health.
+- If API returns right results yet UI renders wrongly: check mapping, result renderers, filter state, and frontend caching.
+- If API returns wrong results: trace backend, engine, and collators.
 
-Không chỉ nhìn status 200. Kiểm tra response có đúng document type, title, location, filter, pagination và nội dung mong đợi hay không.
+Do not check only HTTP 200. Verify the response contains expected document types, titles, locations, filters, pagination, and content.
 
-### 5.2. Kiểm tra endpoint
+### 5.2. Inspect the Endpoint
 
-Một số cấu hình Backstage expose search query qua backend route dạng /api/search/query. Endpoint, HTTP method, request schema và response có thể khác theo phiên bản/plugin. Xác nhận route thực tế từ cấu hình và network trace trước khi dùng lệnh kiểm tra.
+Some Backstage configurations expose search queries via a backend route like `/api/search/query`. Exact endpoints, HTTP methods, request schemas, and responses vary by version/plugin. Confirm the actual route from configuration and network traces before running test commands.
 
-Ví dụ minh họa gọi GET query bằng token của tài khoản thử nghiệm:
+Illustrative GET query example using a test account token:
 
 ~~~bash
 curl --fail-with-body --get "$BACKSTAGE_URL/api/search/query" \
@@ -151,46 +151,46 @@ curl --fail-with-body --get "$BACKSTAGE_URL/api/search/query" \
   --data-urlencode "term=orders"
 ~~~
 
-Lệnh trên chỉ dùng nếu phiên bản Search backend đang cài hỗ trợ route và query shape tương ứng. Dùng token ngắn hạn của test user, không echo token, không ghi shell history dùng chung và không chạy bằng tài khoản admin khi đang kiểm tra quyền của user thường.
+Run this only if your installed Search backend supports that route and query shape. Use short-lived tokens for test users, never echo tokens, avoid shared shell history, and do not test as an admin when verifying regular user permissions.
 
-### 5.3. Kiểm tra log backend
+### 5.3. Inspect Backend Logs
 
-Tìm log theo thời gian request và correlation/request ID. Phân loại:
+Search logs by request timestamp and correlation/request ID. Classify:
 
-- Authentication hoặc identity resolution failure.
-- Permission policy decision hoặc lỗi gọi permission service.
-- Query parse/validation error.
-- Search engine timeout, connection pool exhausted hoặc index unavailable.
-- Collator scheduling, collection hoặc indexing error.
-- Lỗi mapping/serialization của document.
-- Rate limit, retry hoặc upstream timeout.
+- Authentication or identity resolution failures.
+- Permission policy decisions or permission service errors.
+- Query parse/validation errors.
+- Search engine timeouts, exhausted connection pools, or unavailable indices.
+- Collator scheduling, collection, or indexing failures.
+- Document mapping/serialization errors.
+- Rate limits, retries, or upstream timeouts.
 
-Nếu log hiện tại không có request ID, ghi timestamp chính xác và đối chiếu trace/log trong cùng cửa sổ. Không bật debug logging rộng trên production nếu có thể làm lộ token hoặc nội dung tài liệu.
+If logs lack request IDs, record exact timestamps and correlate traces/logs within the same window. Avoid broad debug logging in production if it could expose tokens or document contents.
 
-## 6. Điều tra nguồn dữ liệu và Catalog collator
+## 6. Investigating Data Sources and the Catalog Collator
 
-Nếu chỉ thiếu một entity hoặc một nhóm entity, xác định tài nguyên có tồn tại và hợp lệ trong nguồn hay không trước khi kiểm tra search engine.
+If only one entity or group of entities is missing, verify the resource exists and is valid at the source before inspecting the search engine.
 
-### 6.1. Xác minh entity trong Catalog
+### 6.1. Verify Entity in Catalog
 
-Kiểm tra:
+Check:
 
-1. Entity ref có đúng kind, namespace và name không.
-2. Entity đã được ingest thành công chưa.
-3. Origin/location có trỏ tới nguồn đúng không.
-4. catalog-info.yaml có parse và validate được không.
-5. Owner, system, lifecycle và annotation có giá trị hợp lệ không.
-6. Provider/location có lỗi fetch hoặc permission không.
-7. Entity có bị exclude bởi rule/filter của collator không.
+1. Entity ref has right kind, namespace, and name.
+2. Entity ingested cleanly.
+3. Origin/location points to the right source.
+4. `catalog-info.yaml` parses and validates.
+5. Owner, system, lifecycle, and annotations hold valid values.
+6. Provider/location has no fetch or permission errors.
+7. Entity is not excluded by collator rules/filters.
 
-Ví dụ Component:
+Example Component:
 
 ~~~yaml
 apiVersion: backstage.io/v1alpha1
 kind: Component
 metadata:
   name: billing-api
-  description: API xử lý thanh toán thử nghiệm
+  description: Test payment processing API
   annotations:
     backstage.io/techdocs-ref: dir:.
 spec:
@@ -199,264 +199,264 @@ spec:
   owner: group:default/platform-team
 ~~~
 
-Đây là fixture minh họa. Annotation TechDocs và owner phải phù hợp với cấu hình thực tế; không thêm metadata tùy tiện để “ép” entity xuất hiện trong search.
+This is an illustrative fixture. TechDocs annotations and owners must match actual configuration; never add arbitrary metadata just to "force" an entity into search.
 
-### 6.2. Entity có trong Catalog nhưng thiếu trong search
+### 6.2. Entity Exists in Catalog, Missing in Search
 
-Kiểm tra theo thứ tự:
+Check in order:
 
-- Catalog entity thực sự được hiển thị qua API/UI cho user đang thử.
-- Search collator dành cho Catalog đã được đăng ký và khởi tạo.
-- Scheduler/job của collator có chạy gần thời điểm cần kiểm tra.
-- Collator có thu thập entity đó hay loại vì filter/annotation.
-- Việc chuyển entity thành SearchDocument có lỗi hoặc bỏ field nào.
-- Index có document tương ứng và document type đúng.
-- Search engine có thể tìm document bằng query đơn giản.
+- Catalog entity is actually visible via API/UI to the test user.
+- Catalog search collator is registered and initialized.
+- Collator scheduler/job ran recently.
+- Collator collects the entity rather than excluding it via filters/annotations.
+- Transforming the entity into a `SearchDocument` does not throw errors or drop fields.
+- The index holds a matching document with the right document type.
+- The search engine finds the document via a simple query.
 
-Một entity có thể hợp lệ trong Catalog nhưng không có trong index do collator chưa chạy, lỗi permission đọc nguồn, filter, mapping hoặc indexing failure. Xác định đúng tầng trước khi thực hiện reindex.
+An entity may be valid in the Catalog yet absent from the index due to unrun collators, source read permission failures, filters, mapping errors, or indexing failures. Pinpoint the exact layer before triggering a reindex.
 
-### 6.3. Owner metadata không đồng nghĩa quyền truy cập
+### 6.3. Owner Metadata Does Not Equal Access Rights
 
-Owner giúp xác định trách nhiệm quản lý và quan hệ tổ chức. Không mặc định rằng chỉ owner mới được xem entity hoặc tất cả thành viên của Group owner đều có quyền đọc mọi trường dữ liệu. Quyền thực tế phải được định nghĩa bởi permission policy, resource rules và cách tích hợp của plugin.
+`owner` defines management accountability and organizational relationships. Never assume only owners can view an entity or that all members of an owner Group can read every field. Actual access must be governed by permission policies, resource rules, and plugin integrations.
 
-Nếu yêu cầu sản phẩm là giới hạn khả năng khám phá theo owner/group, cần triển khai quy tắc authorization rõ ràng ở backend. Chỉ đưa owner vào filter UI không bảo vệ dữ liệu.
+If product requirements restrict discovery by owner/group, implement explicit backend authorization rules. Putting owner filters only in the UI does not protect data.
 
-## 7. Kiểm tra collator và search index
+## 7. Inspecting Collators and the Search Index
 
-### 7.1. Kiểm tra từng collator
+### 7.1. Check Each Collator
 
-Với mỗi nguồn, ghi:
+For each source, record:
 
-| Thuộc tính | Cần xác minh |
+| Attribute | What to Verify |
 |---|---|
-| Tên collator | Plugin/package và nguồn dữ liệu |
-| Registration | Backend có load module và đăng ký collator không |
-| Schedule | Chu kỳ, lần chạy gần nhất, timeout và retry |
-| Source access | Quyền đọc Catalog/TechDocs/SCM hoặc API |
-| Document count | Số document thu thập, bỏ qua và lỗi |
-| Document identity | Key ổn định, tránh trùng hoặc ghi đè nhầm |
-| Mapping | title, text, location, type và filter metadata |
-| Authorization | Document được lọc hoặc bảo vệ theo policy ra sao |
+| Collator name | Plugin/package and data source |
+| Registration | Backend loads module and registers collator |
+| Schedule | Cadence, last run, timeouts, and retries |
+| Source access | Read permissions to Catalog/TechDocs/SCM or API |
+| Document count | Collected, skipped, and errored document counts |
+| Document identity | Stable keys avoiding duplicates or accidental overwrites |
+| Mapping | `title`, `text`, `location`, `type`, and filter metadata |
+| Authorization | How documents are filtered or protected per policy |
 
-Một collator thành công ở lần chạy gần nhất không đảm bảo document hiện tại đúng. So sánh source timestamp, collator run timestamp và index state.
+A collator succeeding on its last run does not guarantee current documents are accurate. Compare source timestamps, collator run timestamps, and index state.
 
-### 7.2. Phân biệt indexing với querying
+### 7.2. Distinguish Indexing from Querying
 
-- **Indexing:** lấy source, tạo document, cập nhật/xóa document trong index.
-- **Querying:** parse query, chọn document type/filter, áp dụng authorization và trả kết quả.
+- **Indexing:** reading sources, building documents, updating/deleting documents in the index.
+- **Querying:** parsing queries, applying document types/filters, enforcing authorization, returning results.
 
-Nếu document chưa được index, sửa query không thể tạo ra kết quả. Nếu document đã có nhưng query không tìm được, kiểm tra analyzer, mapping, filter, type và pagination.
+If a document was never indexed, tweaking queries cannot produce results. If a document exists yet queries fail to find it, inspect analyzers, mappings, filters, types, and pagination.
 
-### 7.3. Kiểm tra document mẫu
+### 7.3. Inspect a Sample Document
 
-Nếu engine hoặc công cụ quản trị cho phép kiểm tra an toàn, tìm một document bằng khóa không nhạy cảm và đối chiếu:
+If the engine or admin tools allow safe inspection, locate a document using a non-sensitive key and compare:
 
-- Document identity có ổn định không.
-- Source URL/location có đúng không.
-- Type và namespace có đúng không.
-- Title/text có chứa nội dung mong muốn không.
-- Timestamp/version có mới không.
-- Các trường filter có phản ánh nguồn hiện tại không.
-- Trường nhạy cảm có bị đưa vào index ngoài chủ đích không.
+- Is document identity stable?
+- Is source URL/location accurate?
+- Are type and namespace right?
+- Do title/text contain expected content?
+- Are timestamps/versions up to date?
+- Do filter fields reflect current sources?
+- Did sensitive fields accidentally enter the index?
 
-Không truy vấn trực tiếp index production bằng quyền rộng nếu chưa có quy trình được phê duyệt. Không export toàn bộ index để điều tra một document.
+Never query the production index directly with broad privileges without an approved procedure. Never export the entire index to debug a single document.
 
-### 7.4. Reindex có kiểm soát
+### 7.4. Controlled Reindexing
 
-Chỉ reindex sau khi đã xác định nguyên nhân và đánh giá tác động:
+Reindex only after pinpointing the root cause and assessing impact:
 
-1. Ghi số document và trạng thái hiện tại.
-2. Xác định collator/source bị ảnh hưởng.
-3. Xác minh lỗi nguồn, mapping hoặc permission đã được sửa.
-4. Kiểm tra cơ chế full rebuild/incremental update của engine đang dùng.
-5. Thực hiện trên staging hoặc phạm vi nhỏ trước.
-6. Theo dõi thời gian chạy, lỗi, document count và tài nguyên.
-7. Kiểm tra kết quả bằng bộ query và vai trò đã định nghĩa.
-8. Có phương án phục hồi index hoặc quay lại cấu hình trước nếu rebuild làm mất dữ liệu cần thiết.
+1. Record current document counts and state.
+2. Identify affected collators/sources.
+3. Verify source, mapping, or permission bugs are fixed.
+4. Understand your engine's full-rebuild vs. incremental-update mechanics.
+5. Test on staging or a narrow scope first.
+6. Monitor runtime duration, errors, document counts, and resource usage.
+7. Validate results using the defined query suite and roles.
+8. Keep a rollback/recovery plan for the index or prior configuration if rebuilding drops needed data.
 
-Reindex có thể làm tăng tải backend/database và tạo khoảng trống kết quả trong lúc rebuild, tùy engine. Không xóa index thủ công hoặc chạy nhiều rebuild đồng thời khi chưa hiểu semantics của engine.
+Reindexing can spike backend/database load and cause temporary result gaps depending on the engine. Never manually wipe indices or run concurrent rebuilds without understanding engine semantics.
 
-## 8. Điều tra query, filter và relevance
+## 8. Investigating Queries, Filters, and Relevance
 
-### 8.1. Query semantics
+### 8.1. Query Semantics
 
-So sánh lần lượt:
+Compare sequentially:
 
-- Từ khóa ngắn với tên đầy đủ.
-- Không dấu với có dấu tiếng Việt.
-- Một từ với cụm từ.
-- Exact term với một phần term.
-- Query có dấu gạch nối, dấu chấm hoặc ký tự đặc biệt.
-- Query có và không có filter.
-- Query với từng document type.
+- Short keywords vs. full names.
+- Unaccented vs. Vietnamese-accented terms.
+- Single words vs. multi-word phrases.
+- Exact terms vs. partial terms.
+- Queries with hyphens, dots, or special characters.
+- Queries with vs. without filters.
+- Queries per document type.
 
-Search engine có thể token hóa, chuẩn hóa dấu, stemming hoặc phân tích cụm từ khác nhau. Không mặc định mọi engine xử lý tiếng Việt như nhau.
+Search engines differ in tokenization, diacritic folding, stemming, and phrase handling. Never assume all engines process Vietnamese identically.
 
-### 8.2. Filter và pagination
+### 8.2. Filters and Pagination
 
-Kiểm tra:
+Check:
 
-- Filter key có khớp field được index không.
-- Filter value có đúng kiểu, namespace và casing không.
-- Có filter mặc định do UI thêm vào không.
-- Page cursor/page limit có làm người dùng chỉ xem trang đầu không.
-- Sort order có đẩy kết quả cần thiết xuống dưới không.
-- Filter nhiều giá trị dùng AND hay OR theo semantics của API.
-- Kết quả bị giới hạn bởi maximum page size hoặc query timeout không.
+- Do filter keys match indexed fields?
+- Do filter values match expected types, namespaces, and casing?
+- Does the UI inject default filters?
+- Do page cursors/page limits confine users to the first page?
+- Does sort order bury relevant results?
+- Do multi-value filters use AND or OR per API semantics?
+- Are results truncated by maximum page size or query timeouts?
 
-Một filter sai có thể tạo empty state dù index chứa document. Tái hiện request với cùng query nhưng bỏ từng filter một để cô lập điều kiện làm mất kết quả.
+A wrong filter can produce an empty state even when documents exist in the index. Re-run the exact query while dropping filters one by one to isolate the condition hiding results.
 
-### 8.3. Relevance và ranking
+### 8.3. Relevance and Ranking
 
-Khi kết quả tồn tại nhưng thứ tự không hợp lý, kiểm tra:
+When results exist yet appear in an unexpected order, check:
 
-- Trường nào được đưa vào full-text search.
-- Trọng số title so với description/text.
-- Boost theo loại document hoặc metadata.
-- Query parser và analyzer.
-- Duplicate document làm kết quả quan trọng bị đẩy xuống.
-- Ranking có áp dụng sau filter hay không.
+- Which fields are included in full-text search.
+- Weighting of `title` vs. `description`/`text`.
+- Boosting by document type or metadata.
+- Query parsers and analyzers.
+- Duplicate documents pushing important results down.
+- Whether ranking runs after filtering.
 
-Không sửa ranking để bù cho lỗi index hoặc permission. Relevance là chất lượng sắp xếp; authorization là điều kiện bảo vệ dữ liệu.
+Never tweak ranking to compensate for indexing or permission bugs. Relevance governs ordering quality; authorization governs data protection.
 
-## 9. Điều tra quyền truy cập và nguy cơ rò rỉ
+## 9. Investigating Access Permissions and Data Exposure Risks
 
-Đây là phần ưu tiên cao nhất khi search trả dữ liệu không đúng quyền.
+This is top priority whenever search returns data beyond a user's permissions.
 
-### 9.1. Xác định nguồn sự thật của quyền
+### 9.1. Identify the Source of Truth for Permissions
 
-Vẽ rõ:
+Map clearly:
 
-1. User đăng nhập bằng provider nào.
-2. Identity resolver ánh xạ sang user entity nào.
-3. Group membership được đồng bộ từ đâu.
-4. Permission policy và rule nào áp dụng.
-5. Resource nào được bảo vệ: Catalog entity, TechDocs page, repository, pipeline hay document search.
-6. Plugin/collator nào có trách nhiệm thực thi hoặc truyền tiếp authorization.
-7. Search backend có kiểm tra quyền trước khi trả document không.
-8. Các endpoint tải chi tiết tài nguyên có kiểm tra quyền độc lập không.
+1. Which provider the user signed in through.
+2. Which User entity the identity resolver mapped to.
+3. Where group memberships sync from.
+4. Which permission policies and rules apply.
+5. Which resources are protected: Catalog entities, TechDocs pages, repositories, pipelines, or search documents.
+6. Which plugins/collators enforce or forward authorization.
+7. Whether the search backend checks permissions before returning documents.
+8. Whether detail endpoints check permissions independently.
 
-Permission framework và plugin integration thay đổi theo phiên bản. Kiểm tra các permission definition, policy rule, module và backend wiring thực sự được đăng ký trong portal. Không suy ra rằng cài permission framework đồng nghĩa mọi search collator đã tự động bảo vệ từng document.
+Permission framework and plugin integrations evolve across versions. Inspect the actual permission definitions, policy rules, modules, and backend wiring registered in your portal. Never assume installing the permission framework means every search collator automatically enforces per-document authorization.
 
-### 9.2. Phân biệt ẩn UI với authorization backend
+### 9.2. Distinguish UI Hiding from Backend Authorization
 
-Ẩn một card hoặc filter trên frontend chỉ cải thiện trải nghiệm. Người dùng vẫn có thể gọi trực tiếp Search API hoặc endpoint khác. Vì vậy:
+Hiding a card or filter in the frontend only improves UX. Users can still call the Search API or other endpoints directly. Therefore:
 
-- Backend phải xác thực danh tính và áp dụng authorization phù hợp.
-- Mọi đường truy cập tới dữ liệu chi tiết phải có kiểm tra quyền riêng.
-- Search response không được trả trường nhạy cảm chỉ vì link đích đã bị chặn.
-- Cache phải phân tách theo user/permission context nếu response khác nhau theo quyền.
-- Facet, count, suggestion và snippet cũng cần được đánh giá về khả năng tiết lộ thông tin.
+- The backend must authenticate identity and enforce authorization properly.
+- Every access path to detailed data must enforce its own permission checks.
+- Search responses must not return sensitive fields merely because destination links are blocked.
+- Caches must partition by user/permission context whenever responses vary by permissions.
+- Facets, counts, suggestions, and snippets must also be audited for information leakage.
 
-Nếu policy chỉ lọc ở frontend, ghi nhận đây là lỗ hổng thiết kế và xử lý theo quy trình security của tổ chức.
+If policies filter only on the frontend, log it as a design vulnerability and handle it per your organization's security workflow.
 
-### 9.3. Kiểm thử ma trận vai trò
+### 9.3. Role Matrix Testing
 
-Dùng tài khoản test đại diện:
+Use representative test accounts:
 
-| Vai trò | Tài nguyên public/internal được phép | Tài nguyên hạn chế |
+| Role | Permitted Public/Internal Resources | Restricted Resources |
 |---|---|---|
-| Anonymous hoặc chưa đăng nhập | Theo policy công khai | Không thấy |
-| Developer thông thường | Tài nguyên được phép theo role/group | Không thấy |
-| Member của owner group | Theo policy được cấp cho group | Không thấy tài nguyên ngoài phạm vi |
-| Maintainer/owner | Tài nguyên thuộc phạm vi trách nhiệm | Không tự động có quyền admin toàn portal |
-| Portal admin | Theo quyền quản trị được cấp | Vẫn phải tuân thủ audit và policy |
+| Anonymous or unauthenticated | Per public policy | Hidden |
+| Regular developer | Permitted per role/group | Hidden |
+| Member of owner group | Permitted for group | Out-of-scope resources hidden |
+| Maintainer/owner | Resources within responsibility scope | Does not imply portal-wide admin |
+| Portal admin | Per granted admin rights | Still subject to audits and policies |
 
-Không giả định tên role trong bảng tồn tại sẵn. Ánh xạ tới role/group thật của tổ chức và kiểm tra permission policy đang chạy.
+Do not assume the role names in the table exist out of the box. Map them to your organization's real roles/groups and inspect the active permission policy.
 
-Với mỗi user, chạy cùng query và kiểm tra:
+For each user, run the exact same queries and inspect:
 
-- Kết quả trong Search UI.
-- Response Search API trực tiếp.
-- Total/count/facet.
-- Snippet/title/location/metadata.
-- Autocomplete hoặc suggestion nếu có.
-- Trang entity/TechDocs/repository khi mở link.
-- Pagination và page cursor.
-- Kết quả sau khi quyền/group membership bị thu hồi.
+- Search UI results.
+- Direct Search API responses.
+- Totals/counts/facets.
+- Snippets/titles/locations/metadata.
+- Autocomplete or suggestions if enabled.
+- Entity/TechDocs/repository pages when opening links.
+- Pagination and page cursors.
+- Results after permissions/group memberships are revoked.
 
-Tài nguyên bị hạn chế không được lộ qua bất kỳ trường hoặc endpoint nào mà user không được phép đọc.
+Restricted resources must not leak through any field or endpoint a user is unauthorized to read.
 
-### 9.4. Cache và thay đổi quyền
+### 9.4. Caching and Permission Changes
 
-Một lỗi thường gặp là quyền đã thay đổi nhưng search result cache hoặc index chưa được cập nhật.
+A frequent failure occurs when permissions change while search result caches or indices stay stale.
 
-Điều tra:
+Investigate:
 
-- Cache nằm ở frontend, reverse proxy, API gateway, backend hay search engine.
-- Cache key có chứa user/role/permission context không.
-- TTL và invalidation khi group membership hoặc policy thay đổi.
-- Search document có lưu access metadata cũ không.
-- Collator có đồng bộ việc thu hồi quyền/xóa entity không.
-- Endpoint chi tiết có re-check quyền khi user mở kết quả không.
+- Whether caching sits in the frontend, reverse proxy, API gateway, backend, or search engine.
+- Whether cache keys include user/role/permission context.
+- TTLs and invalidation when group memberships or policies change.
+- Whether search documents store stale access metadata.
+- Whether collators sync permission revocations/entity deletions.
+- Whether detail endpoints re-verify permissions when users open results.
 
-Nếu không thể chứng minh cache tách biệt theo authorization context, không cache response chứa kết quả bị giới hạn dùng chung cho nhiều user.
+If you cannot prove caches isolate by authorization context, never share cached responses holding restricted results across users.
 
-### 9.5. Xử lý khi phát hiện lộ dữ liệu
+### 9.5. Responding to Confirmed Data Exposure
 
-1. Ghi nhận query, user test, document, response field và thời điểm.
-2. Dùng quy trình incident/security của tổ chức để hạn chế truy cập hoặc dừng đường trả dữ liệu bị ảnh hưởng.
-3. Không xóa log hoặc index trước khi lưu evidence được phép.
-4. Xác định tất cả nguồn/collator/plugin và endpoint có thể lộ cùng dữ liệu.
-5. Sửa backend authorization hoặc document filtering ở đúng lớp.
-6. Kiểm tra cache, index cũ, facet và suggestion.
-7. Kiểm thử lại bằng vai trò không được phép, bao gồm API trực tiếp.
-8. Ghi phạm vi, thời gian phơi lộ, người xử lý và quyết định đóng sự cố.
+1. Record query, test user, document, exposed response fields, and timestamp.
+2. Follow your organization's incident/security procedure to restrict access or halt the affected data path.
+3. Do not delete logs or indices before preserving approved evidence.
+4. Identify all sources/collators/plugins and endpoints capable of leaking the same data.
+5. Fix backend authorization or document filtering at the right layer.
+6. Audit caches, stale indices, facets, and suggestions.
+7. Retest with unauthorized roles, including direct API calls.
+8. Record scope, exposure window, operators, and closure decisions.
 
-Không chia sẻ payload chứa dữ liệu bị lộ trong ticket/chat công khai. Chỉ lưu phần tối thiểu đã được redacted theo quy định.
+Never paste payloads containing leaked data into public tickets/chats. Store only minimal redacted excerpts per policy.
 
-## 10. Cây quyết định điều tra nhanh
+## 10. Quick Diagnostic Decision Tree
 
 ~~~text
-Search có lỗi?
+Search failing?
     |
-    +-- UI không gửi request?
+    +-- UI not sending requests?
     |       |
-    |       +-- Kiểm tra frontend state, route, plugin
+    |       +-- Check frontend state, routes, plugins
     |
-    +-- API lỗi hoặc timeout?
+    +-- API erroring or timing out?
     |       |
-    |       +-- Kiểm tra auth, backend log, engine connection
+    |       +-- Check auth, backend logs, engine connection
     |
-    +-- API trả rỗng?
+    +-- API returning empty?
     |       |
-    |       +-- Source có dữ liệu?
-    |       |      |
-    |       |      +-- Không: sửa Catalog/provider/source
-    |       |      |
-    |       |      +-- Có: collator đã index document?
-    |       |                |
-    |       |                +-- Chưa: sửa collator/schedule/indexing
-    |       |                +-- Rồi: kiểm tra query/filter/analyzer
+    |       +-- Does source have data?
+    |              |
+    |              +-- No: fix Catalog/provider/source
+    |              |
+    |              +-- Yes: did collator index document?
+    |                        |
+    |                        +-- No: fix collator/schedule/indexing
+    |                        +-- Yes: check query/filter/analyzer
     |
-    +-- API trả dữ liệu cũ/sai?
+    +-- API returning stale/wrong data?
     |       |
-    |       +-- Đối chiếu source, document, mapping, cache và ranking
+    |       +-- Cross-check source, document, mapping, cache, and ranking
     |
-    +-- API trả tài nguyên ngoài quyền?
+    +-- API returning unauthorized resources?
             |
-            +-- Ưu tiên xử lý security incident
-            +-- Kiểm tra backend permission, collator, cache, facets
-            +-- Test lại API trực tiếp theo ma trận vai trò
+            +-- Prioritize security incident response
+            +-- Check backend permissions, collators, cache, facets
+            +-- Retest API directly across role matrix
 ~~~
 
-## 11. Runbook xử lý sự cố theo trình tự
+## 11. Sequential Incident Runbook
 
-### Bước 1 — Xác định mức độ ảnh hưởng
+### Step 1 — Assess Impact Scope
 
-- Không có kết quả với mọi user: kiểm tra availability của Search backend/engine.
-- Chỉ một nguồn thiếu kết quả: khoanh vùng collator và source.
-- Một user/role bị sai: kiểm tra identity, group, policy và cache.
-- Có kết quả ngoài quyền: ưu tiên containment/security response.
-- Kết quả cũ hoặc trùng: kiểm tra freshness, document identity và index update.
+- No results for any user: check Search backend/engine availability.
+- Results missing from one source only: isolate collator and source.
+- One user/role seeing wrong results: check identity, groups, policies, and caches.
+- Unauthorized results visible: prioritize containment/security response.
+- Stale or duplicate results: check freshness, document identity, and index updates.
 
-### Bước 2 — Tái hiện có kiểm soát
+### Step 2 — Controlled Reproduction
 
-Chạy cùng bộ query với một tài khoản được phép và một tài khoản không được phép. Ghi request parameters, response đã redacted và timestamp. Không dùng tài khoản admin để đại diện hành vi của user thường.
+Run the exact same query suite using an authorized account and an unauthorized account. Record request parameters, redacted responses, and timestamps. Never use an admin account to represent regular user behavior.
 
-### Bước 3 — Truy vết một document
+### Step 3 — Trace a Single Document
 
-Chọn một tài nguyên cần tìm, lần theo:
+Pick a target resource and trace:
 
 ~~~text
 Source record / Catalog entity
@@ -480,190 +480,190 @@ API response
 Search UI
 ~~~
 
-Ghi lại bước đầu tiên mà dữ liệu bị mất, cũ, biến đổi sai hoặc không còn được bảo vệ.
+Pinpoint the first stage where data drops, goes stale, transforms incorrectly, or loses protection.
 
-### Bước 4 — Sửa nguyên nhân tại đúng lớp
+### Step 4 — Fix at the Right Layer
 
-- Source lỗi: sửa entity descriptor/provider hoặc quyền đọc source.
-- Collator lỗi: sửa registration, schedule, filter, mapping hoặc error handling.
-- Index lỗi: dùng quy trình incremental/full reindex phù hợp.
-- Query/filter lỗi: sửa request mapping, analyzer hoặc UI state.
-- Permission lỗi: sửa backend policy/integration, kiểm tra cache và tất cả response fields.
+- Source error: fix entity descriptor/provider or source read permissions.
+- Collator error: fix registration, schedule, filters, mappings, or error handling.
+- Index error: execute appropriate incremental/full reindex workflow.
+- Query/filter error: fix request mapping, analyzers, or UI state.
+- Permission error: fix backend policies/integration, audit caches and all response fields.
 
-Không dùng một thay đổi rộng như cấp quyền admin hoặc tắt filter để giải quyết lỗi cục bộ.
+Never apply broad workarounds like granting admin rights or disabling filters to fix localized bugs.
 
-### Bước 5 — Xác minh sau sửa
+### Step 5 — Post-Fix Verification
 
-- Chạy lại query ban đầu và query đối chứng.
-- Kiểm tra kết quả theo từng vai trò.
-- Kiểm tra Search API trực tiếp.
-- Kiểm tra title, snippet, location, facet, count và pagination.
-- Mở link đích để xác nhận endpoint chi tiết cũng bảo vệ đúng.
-- Xác minh document freshness và không có duplicate.
-- Theo dõi error rate, latency, collator schedule và index health.
+- Re-run initial queries and control queries.
+- Verify results across every role.
+- Verify direct Search API responses.
+- Verify titles, snippets, locations, facets, counts, and pagination.
+- Open target links to confirm detail endpoints also enforce access.
+- Verify document freshness and zero duplicates.
+- Monitor error rates, latency, collator schedules, and index health.
 
-### Bước 6 — Đóng sự cố
+### Step 6 — Close Incident
 
-Ghi root cause, release/config revision, tài nguyên bị ảnh hưởng, thời gian phát hiện/phục hồi, test evidence, rủi ro còn lại và người chịu trách nhiệm. Nếu chưa xác minh được quyền hoặc freshness, giữ trạng thái mở/HOLD thay vì kết luận đã xử lý xong.
+Record root cause, release/config revisions, affected resources, detection/recovery timestamps, test evidence, residual risks, and owners. If permissions or freshness remain unverified, keep the incident open/HOLD instead of marking it resolved.
 
-## 12. Ví dụ tình huống và cách chẩn đoán
+## 12. Scenario Walkthroughs and Diagnosis
 
-### Tình huống A — Component có trong Catalog nhưng search không tìm thấy
+### Scenario A — Component Exists in Catalog, Missing in Search
 
-**Triệu chứng:** trang entity mở được bằng URL trực tiếp, nhưng tìm tên Component không có kết quả.
+**Symptom:** Entity page opens via direct URL, yet searching the Component name returns zero results.
 
-**Điều tra:**
+**Investigation:**
 
-1. Xác nhận entity ref và trạng thái Catalog.
-2. Kiểm tra user có quyền xem entity không.
-3. Kiểm tra Catalog collator registration và lần chạy gần nhất.
-4. Kiểm tra entity có bị filter khỏi collator không.
-5. Tìm document theo entity ref trong index bằng công cụ được phép.
-6. Nếu document không có, kiểm tra collator log/mapping; nếu có, kiểm tra type/filter/analyzer/query.
-7. Chạy lại query với tên ngắn và bỏ filter để cô lập nguyên nhân.
+1. Confirm entity ref and Catalog status.
+2. Check whether the user has permission to view the entity.
+3. Check Catalog collator registration and last run time.
+4. Check whether the entity was filtered out of the collator.
+5. Look up the document by entity ref in the index using approved tools.
+6. If document is absent, inspect collator logs/mapping; if present, inspect types/filters/analyzers/queries.
+7. Retry with a shorter name and drop filters to isolate the cause.
 
-**Khôi phục:** sửa collator/filter/mapping hoặc indexing job, cập nhật document theo quy trình phù hợp, rồi chạy lại ma trận query. Không thêm một entity trùng chỉ để search có kết quả.
+**Recovery:** fix collator/filters/mapping or indexing jobs, update the document via the system's workflow, and rerun the query matrix. Never add a duplicate entity just to force a search hit.
 
-### Tình huống B — User ngoài team thấy tên service nội bộ
+### Scenario B — External User Sees Internal Service Name
 
-**Triệu chứng:** user thông thường tìm tên một service hạn chế và thấy title/snippet dù không mở được trang entity.
+**Symptom:** A regular user searches a restricted service name and sees its title/snippet despite being blocked from opening the entity page.
 
-**Điều tra:**
+**Investigation:**
 
-1. Ghi lại query và response đã redacted.
-2. Xác nhận identity/group của user test.
-3. Gọi Search API trực tiếp bằng credential của user đó trong môi trường an toàn.
-4. Kiểm tra search backend có áp dụng permission policy cho document hay chỉ kiểm tra quyền khi mở link.
-5. Kiểm tra facet, count, suggestion và cache.
-6. Kiểm tra document source/collator có access metadata hoặc filter đúng không.
+1. Record query and redacted response.
+2. Confirm test user's identity/groups.
+3. Call the Search API directly using that user's credentials in a safe environment.
+4. Check whether the search backend enforces permission policies on documents or checks access only when opening links.
+5. Check facets, counts, suggestions, and caches.
+6. Check whether document sources/collators attach accurate access metadata or filters.
 
-**Khôi phục:** hạn chế đường trả dữ liệu theo quy trình incident, sửa authorization ở backend/collator, vô hiệu hoặc làm mới cache phù hợp, cập nhật index khi cần và test lại bằng user không có quyền. Không coi việc endpoint entity trả 403 là đủ nếu search response vẫn làm lộ metadata.
+**Recovery:** restrict the leaking data path per incident workflow, fix backend/collator authorization, invalidate or partition caches properly, update the index if needed, and retest with an unauthorized user. Never consider an entity endpoint returning 403 sufficient while search responses still expose metadata.
 
-### Tình huống C — Search chỉ trả dữ liệu cũ sau khi đổi owner
+### Scenario C — Search Returns Stale Data After Owner Change
 
-**Triệu chứng:** Catalog đã cập nhật owner nhưng kết quả search hoặc filter owner vẫn hiển thị nhóm cũ.
+**Symptom:** Catalog updated the owner, yet search results or owner filters still display the old group.
 
-**Điều tra:**
+**Investigation:**
 
-1. So sánh entity hiện tại với SearchDocument.
-2. Kiểm tra collator schedule và thời gian index lần cuối.
-3. Xác minh field owner được mapping vào document từ nguồn nào.
-4. Kiểm tra cache và query filter.
-5. Kiểm tra quyền sau khi owner/group membership thay đổi.
+1. Compare the current entity against its `SearchDocument`.
+2. Check collator schedule and last index timestamp.
+3. Verify which source maps the `owner` field into the document.
+4. Check caches and query filters.
+5. Check permissions following the owner/group membership change.
 
-**Khôi phục:** sửa mapping hoặc schedule nếu cần, cập nhật document và cache theo cơ chế của hệ thống, rồi kiểm tra search và quyền của cả owner cũ lẫn owner mới.
+**Recovery:** fix mapping or schedules if needed, update documents and caches per system mechanics, then verify search and permissions for both old and new owners.
 
-### Tình huống D — TechDocs tìm được tiêu đề nhưng mở trang bị lỗi
+### Scenario D — TechDocs Title Found in Search, Opening Page Fails
 
-**Triệu chứng:** Search trả document TechDocs nhưng click vào trang tài liệu trả 404/403.
+**Symptom:** Search returns a TechDocs document, yet clicking the page returns 404/403.
 
-**Điều tra:** kiểm tra document location, publisher path, artifact hiện có, quyền đọc storage, entity annotation và authorization ở endpoint tài liệu.
+**Investigation:** inspect document location, publisher path, existing artifacts, storage read permissions, entity annotations, and authorization on the docs endpoint.
 
-**Khôi phục:** sửa source/publisher/path hoặc permission tương ứng; publish lại khi cần. Search document và TechDocs artifact có vòng đời riêng, vì vậy phải xác minh cả hai sau khi sửa.
+**Recovery:** fix source/publisher/path or corresponding permissions; republish if needed. Search documents and TechDocs artifacts have independent lifecycles, so verify both after fixes.
 
-## 13. Observability và cảnh báo
+## 13. Observability and Alerting
 
-Theo dõi theo từng collator, search engine và endpoint:
+Monitor per collator, search engine, and endpoint:
 
-| Tín hiệu | Ý nghĩa |
+| Signal | Meaning |
 |---|---|
-| Search API request rate | Lưu lượng và biến động sử dụng |
-| Search API error rate | Lỗi 4xx/5xx và lỗi upstream |
-| Query latency p50/p95/p99 | Trải nghiệm và nghẽn truy vấn |
-| Engine connection/timeout | Sức khỏe search engine |
-| Collator run success/failure | Tính liên tục của ingestion |
-| Collator duration | Job có chạy quá chu kỳ không |
-| Document count/changes | Phát hiện index rỗng, giảm bất thường hoặc tăng đột biến |
-| Index freshness lag | Độ trễ từ source tới search |
-| Permission deny/error | Lỗi policy và hành vi truy cập |
-| Cache hit/invalidation | Nguy cơ dữ liệu cũ hoặc cache sai identity |
+| Search API request rate | Traffic and usage spikes |
+| Search API error rate | 4xx/5xx and upstream errors |
+| Query latency p50/p95/p99 | User experience and query bottlenecks |
+| Engine connections/timeouts | Search engine health |
+| Collator run success/failure | Ingestion continuity |
+| Collator duration | Whether jobs overrun schedules |
+| Document count/churn | Detect empty indices, sudden drops, or spikes |
+| Index freshness lag | Delay from source update to searchability |
+| Permission denies/errors | Policy failures and access behavior |
+| Cache hits/invalidations | Risk of stale data or cross-identity cache |
 
-Cảnh báo nên có ngưỡng theo baseline và mức độ dịch vụ. Ví dụ:
+Alerts should use baseline-derived thresholds and service severity. Examples:
 
-- Search API 5xx vượt ngưỡng trong một cửa sổ liên tục.
-- p95 latency tăng mạnh so với baseline.
-- Collator thất bại liên tiếp hoặc freshness lag vượt SLA nội bộ.
-- Document count giảm bất thường sau release.
-- Permission service timeout hoặc policy evaluation lỗi.
-- Phát hiện response có tài nguyên không được phép trong kiểm thử bảo mật.
+- Search API 5xx exceeds threshold over a sustained window.
+- p95 latency spikes well above baseline.
+- Collators fail consecutively or freshness lag breaches internal SLAs.
+- Document count drops abnormally post-release.
+- Permission service timeouts or policy evaluation errors.
+- Security tests detect unauthorized resources in responses.
 
-Không đặt alert chỉ dựa vào tổng document count. Một index có số lượng document bình thường vẫn có thể thiếu một nguồn hoặc lộ document hạn chế.
+Never alert based purely on total document count. An index with a normal document count can still miss an entire source or leak restricted documents.
 
-## 14. Phòng ngừa tái diễn
+## 14. Recurrence Prevention
 
-### 14.1. Quản lý chất lượng Catalog và nguồn dữ liệu
+### 14.1. Catalog and Data Source Quality
 
-- Chuẩn hóa catalog descriptor và validate trong CI.
-- Yêu cầu owner/group hợp lệ và metadata tối thiểu.
-- Kiểm tra repository/location access bằng integration identity.
-- Theo dõi provider errors và unresolved relations.
-- Định nghĩa source of truth cho từng loại entity và tài liệu.
+- Standardize catalog descriptors and validate in CI.
+- Require valid owners/groups and minimum metadata.
+- Verify repository/location access via integration identities.
+- Monitor provider errors and unresolved relations.
+- Define sources of truth for every entity type and document set.
 
-### 14.2. Quản lý collator/index
+### 14.2. Collator/Index Governance
 
-- Version hóa cấu hình collator và document mapping.
-- Kiểm thử document fixture trước khi nâng cấp plugin/engine.
-- Có cơ chế cập nhật và xóa document khi source thay đổi hoặc bị thu hồi.
-- Đặt timeout/retry/backoff phù hợp.
-- Theo dõi freshness lag, document count và job failure.
-- Có runbook reindex và phục hồi index đã được diễn tập.
+- Version-control collator configs and document mappings.
+- Test document fixtures before upgrading plugins/engines.
+- Implement update and deletion handling when sources change or are revoked.
+- Configure sensible timeouts/retries/backoff.
+- Monitor freshness lag, document counts, and job failures.
+- Rehearse reindex and index recovery runbooks.
 
-### 14.3. Quản lý quyền
+### 14.3. Permission Governance
 
-- Kiểm tra permission policy ở backend cho mọi đường trả dữ liệu.
-- Xác minh identity resolver và Group membership.
-- Tách quyền quản trị khỏi quyền đọc search.
-- Test negative authorization trong CI/staging.
-- Kiểm tra cả Search API, endpoint chi tiết, facets, snippets và suggestions.
-- Phân tách cache theo quyền hoặc tránh cache response nhạy cảm dùng chung.
-- Kiểm tra lại quyền sau khi chuyển owner hoặc thu hồi membership.
+- Enforce backend permission policies across every data-returning route.
+- Verify identity resolvers and Group memberships.
+- Separate admin rights from search read rights.
+- Run negative authorization tests in CI/staging.
+- Audit the Search API, detail endpoints, facets, snippets, and suggestions.
+- Partition caches by permissions or avoid shared caching of sensitive responses.
+- Re-verify permissions after owner transfers or membership revocations.
 
-### 14.4. Kiểm thử trước khi phát hành
+### 14.4. Pre-Release Testing
 
-Mỗi thay đổi liên quan search cần chạy:
+Every search-related change should pass:
 
-1. Unit/contract test cho query mapping và document transformation.
-2. Integration test cho từng collator và search engine.
-3. Functional test cho query, filter, sort và pagination.
-4. Authorization test theo nhiều role.
-5. Negative test chứng minh user không quyền không nhận document hoặc metadata.
-6. Regression test cho cache và thay đổi membership.
-7. Load test phù hợp với lượng document và query dự kiến.
-8. Reindex/recovery rehearsal khi thay engine hoặc schema.
+1. Unit/contract tests for query mapping and document transformation.
+2. Integration tests for each collator and search engine.
+3. Functional tests for queries, filters, sorting, and pagination.
+4. Multi-role authorization tests.
+5. Negative tests proving unauthorized users receive neither documents nor metadata.
+6. Regression tests for caches and membership changes.
+7. Load tests matching expected document and query volumes.
+8. Reindex/recovery rehearsals when changing engines or schemas.
 
-## 15. Bài thực hành
+## 15. Practice Exercise
 
-**Bối cảnh:** portal có Catalog, TechDocs và một plugin DevOps. Team Platform nhận hai báo cáo: developer không tìm thấy một API mới đăng ký; một user không thuộc team lại nhìn thấy snippet của một service nội bộ.
+**Context:** A portal runs Catalog, TechDocs, and a DevOps plugin. The Platform team receives two reports: developers cannot find a newly registered API, while a user outside a team sees snippets of an internal service.
 
-### Nhiệm vụ
+### Tasks
 
-1. Chọn một Component và một tài liệu TechDocs làm fixture được phép tìm.
-2. Chọn một fixture hạn chế chỉ owner group được xem theo policy lab.
-3. Tạo ba user test đại diện: developer, owner và user ngoài team.
-4. Ghi baseline query, result, filter, document type và response theo từng user.
-5. Mô phỏng một Catalog collator không cập nhật document sau khi source thay đổi.
-6. Xác định document bị thiếu ở source, collator, index hay query.
-7. Khôi phục indexing và xác nhận freshness.
-8. Mô phỏng cấu hình search trả metadata hạn chế cho user ngoài team trong môi trường test.
-9. Xác định response field bị lộ: title, snippet, location, count, facet hay suggestion.
-10. Sửa backend authorization/collator theo policy được định nghĩa.
-11. Kiểm tra API trực tiếp, UI và endpoint chi tiết bằng user ngoài team.
-12. Thu hồi membership của một user test và kiểm tra cache/index sau thay đổi.
-13. Lưu log đã redacted, query, document ref, policy decision và kết quả test.
-14. Viết incident record nêu root cause, containment, remediation, verification và residual risk.
+1. Pick one Component and one TechDocs document as authorized fixtures.
+2. Pick one restricted fixture viewable only by the owner group per lab policy.
+3. Create three representative test users: developer, owner, and external user.
+4. Record baseline queries, results, filters, document types, and responses per user.
+5. Simulate a Catalog collator failing to update documents after a source edit.
+6. Determine whether the document stalled at source, collator, index, or query.
+7. Restore indexing and verify freshness.
+8. Simulate a search config returning restricted metadata to the external user in a test environment.
+9. Identify which response fields leaked: title, snippet, location, count, facet, or suggestion.
+10. Fix backend authorization/collator per defined policy.
+11. Test the direct API, UI, and detail endpoints using the external user.
+12. Revoke one test user's membership and verify caches/indices afterward.
+13. Save redacted logs, queries, document refs, policy decisions, and test outputs.
+14. Write an incident record detailing root cause, containment, remediation, verification, and residual risk.
 
-### Mẫu kết quả điều tra
+### Investigation Result Template
 
-| Trường | Giá trị |
+| Field | Value |
 |---|---|
 | Incident/Lab ID | |
 | Environment/release | |
 | User role | |
-| Query và filters | |
+| Query and filters | |
 | Expected result | |
 | Actual result | |
 | Source/entity ref | |
-| Collator và run time | |
+| Collator and run time | |
 | Document/index state | |
 | API response | |
 | Permission decision | |
@@ -673,58 +673,58 @@ Mỗi thay đổi liên quan search cần chạy:
 | Evidence location | |
 | Residual risk/owner | |
 
-### Câu hỏi tự đánh giá
+### Self-Assessment Questions
 
-1. Entity có trong Catalog nhưng thiếu trong search có chứng minh Catalog lỗi không?  
-   *Không. Cần kiểm tra collator, document mapping, index, filter và query.*
+1. Does an entity existing in Catalog yet missing from search prove the Catalog is broken?  
+   *No. You must inspect collators, document mapping, index, filters, and queries.*
 
-2. Vì sao không nên rebuild index ngay khi search trả rỗng?  
-   *Vì có thể lỗi nằm ở query, permission hoặc nguồn; rebuild có thể gây tải và không giải quyết nguyên nhân.*
+2. Why should you avoid rebuilding the index immediately when search returns empty results?  
+   *Because the bug may lie in queries, permissions, or sources; rebuilding adds load without fixing the cause.*
 
-3. UI ẩn một kết quả có đủ để bảo vệ dữ liệu không?  
-   *Không. Search API và mọi endpoint phải kiểm tra quyền ở backend.*
+3. Is hiding a result in the UI sufficient to protect data?  
+   *No. The Search API and all endpoints must enforce permissions on the backend.*
 
-4. Vì sao title hoặc facet cũng có thể là dữ liệu nhạy cảm?  
-   *Tên service, nhóm sở hữu, số lượng hoặc đường dẫn có thể tiết lộ hệ thống nội bộ dù nội dung chi tiết bị chặn.*
+4. Why can a title or facet still constitute sensitive data?  
+   *Service names, owning groups, counts, or paths can disclose internal systems even when full details are blocked.*
 
-5. Khi Group membership bị thu hồi, điều gì cần kiểm tra ngoài Catalog?  
-   *Identity mapping, permission decision, search document, cache, suggestion và endpoint chi tiết.*
+5. When Group membership is revoked, what must be checked beyond the Catalog?  
+   *Identity mapping, permission decisions, search documents, caches, suggestions, and detail endpoints.*
 
-6. Khi nào cần reindex?  
-   *Khi đã xác định document index thiếu/cũ hoặc mapping thay đổi và đã sửa nguyên nhân ở source/collator; thực hiện theo quy trình phù hợp với engine.*
+6. When is reindexing appropriate?  
+   *Once missing/stale index documents or mapping changes are confirmed and source/collator causes are fixed; execute using engine-appropriate procedures.*
 
-## 16. Checklist đóng sự cố
+## 16. Incident Closure Checklist
 
-**Tái hiện và khoanh vùng**
+**Reproduction and Isolation**
 
-- [ ] Query, filter, document type, user role và môi trường đã được ghi.
-- [ ] Đã phân biệt UI, API, collator, index, engine, source và permission.
-- [ ] Có tài nguyên đối chứng được phép và tài nguyên hạn chế.
+- [ ] Query, filters, document type, user role, and environment recorded.
+- [ ] UI, API, collator, index, engine, source, and permissions distinguished.
+- [ ] Authorized control resource and restricted resource tested.
 
-**Chất lượng kết quả**
+**Result Quality**
 
-- [ ] Source/entity hợp lệ và đúng owner metadata.
-- [ ] Collator registration, schedule và log đã được kiểm tra.
-- [ ] Document identity, mapping, freshness và duplicate đã được xác minh.
-- [ ] Query semantics, filter, ranking và pagination đã được kiểm tra.
-- [ ] Reindex chỉ chạy khi có nguyên nhân và kế hoạch phục hồi rõ ràng.
+- [ ] Source/entity is valid with right owner metadata.
+- [ ] Collator registration, schedule, and logs inspected.
+- [ ] Document identity, mapping, freshness, and duplicates verified.
+- [ ] Query semantics, filters, ranking, and pagination checked.
+- [ ] Reindexing ran only with clear root cause and recovery plan.
 
 **Authorization**
 
-- [ ] Identity và group membership được xác minh.
-- [ ] Backend permission policy được kiểm tra.
-- [ ] Search API trực tiếp không trả tài nguyên ngoài quyền.
-- [ ] Snippet, location, facet, count và suggestion không làm lộ dữ liệu.
-- [ ] Cache được phân tách theo authorization context hoặc không cache dữ liệu nhạy cảm dùng chung.
-- [ ] Endpoint chi tiết kiểm tra quyền độc lập.
-- [ ] Negative test sau thu hồi quyền đạt.
+- [ ] Identity and group memberships verified.
+- [ ] Backend permission policy inspected.
+- [ ] Direct Search API returns zero unauthorized resources.
+- [ ] Snippets, locations, facets, counts, and suggestions leak no data.
+- [ ] Caches partition by authorization context or skip shared caching of sensitive data.
+- [ ] Detail endpoints check permissions independently.
+- [ ] Negative tests after permission revocation pass.
 
-**Đóng sự cố**
+**Incident Closure**
 
-- [ ] Đã chạy lại query và smoke test theo từng role.
-- [ ] Search API latency/error và collator freshness trở lại bình thường.
-- [ ] Evidence đã redacted và lưu đúng nơi.
-- [ ] Root cause, remediation, owner và residual risk được ghi.
-- [ ] Security incident đã được chuyển đúng quy trình nếu có lộ dữ liệu.
+- [ ] Re-ran queries and smoke tests across all roles.
+- [ ] Search API latency/errors and collator freshness returned to normal.
+- [ ] Redacted evidence stored properly.
+- [ ] Root cause, remediation, owner, and residual risks documented.
+- [ ] Security incident escalated per policy if data exposure occurred.
 
-**Kết quả mong đợi:** người vận hành xác định được tại sao kết quả bị thiếu hoặc sai quyền bằng cách truy vết từ nguồn dữ liệu qua collator, index, query và backend authorization. Search chỉ được xem là phục hồi khi user hợp lệ tìm thấy đúng tài nguyên, user không hợp lệ không nhận được cả document lẫn metadata nhạy cảm, và kết quả đã cập nhật theo trạng thái nguồn hiện tại.
+**Expected outcome:** operators pinpoint why results were missing or improperly exposed by tracing from data sources through collators, index, queries, and backend authorization. Search is considered recovered only when authorized users locate expected resources, unauthorized users receive neither documents nor sensitive metadata, and results reflect current source state.

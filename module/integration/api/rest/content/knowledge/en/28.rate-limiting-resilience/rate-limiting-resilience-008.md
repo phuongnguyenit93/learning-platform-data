@@ -1,112 +1,112 @@
-# Circuit breaker, bulkhead và tránh lỗi lan truyền trong REST API
+# Circuit breakers, bulkheads, and preventing cascading failures in REST APIs
 
-## 1. Bài toán: một dịch vụ chậm làm cả hệ thống ngừng phục vụ
+## 1. The problem: one slow service brings down the whole system
 
-Giả sử `Order API` cần hỏi `Inventory API` trước khi xác nhận đơn hàng. Bình thường Inventory trả lời trong 80 ms. Khi cơ sở dữ liệu của Inventory quá tải, lời gọi bắt đầu mất 10–20 giây; Order API vẫn nhận request, tiếp tục mở kết nối, giữ thread và retry. Sau một thời gian, **Order API cũng hết thread, connection pool hoặc hàng đợi**, dù database của chính nó vẫn khỏe. Những endpoint không cần Inventory cũng có thể bị ảnh hưởng.
+Suppose `Order API` checks `Inventory API` before confirming an order. Normally Inventory responds in 80 ms. When Inventory's database overloads, calls begin taking 10–20 seconds; Order API keeps accepting requests, opening connections, holding threads, and retrying. Soon **Order API also runs out of threads, connection pools, or queues**, even though its own database is healthy. Endpoints that do not even touch Inventory suffer as well.
 
 ```mermaid
 flowchart LR
     A[Client] --> O[Order API]
     O --> I[Inventory API]
     O --> P[Payment API]
-    I --> D[(Inventory DB chậm)]
+    I --> D[(Slow Inventory DB)]
     D -. timeout / 5xx .-> I
-    I -. lỗi và độ trễ .-> O
-    O -. giữ thread, retry, hàng đợi .-> A
-    O -. chiếm tài nguyên chung .-> P
+    I -. errors and latency .-> O
+    O -. holds threads, retries, queues .-> A
+    O -. starves shared resources .-> P
 ```
 
-Lỗi lan truyền (*cascading failure*) xảy ra khi một thành phần không sẵn sàng kéo cạn tài nguyên của những thành phần vẫn đang hoạt động. Hai kỹ thuật quan trọng:
+A *cascading failure* occurs when one unavailable component exhausts the resources of otherwise healthy components. Two key techniques:
 
-- **Circuit breaker**: ngừng gửi thêm yêu cầu tới một dependency đã có dấu hiệu lỗi nghiêm trọng; thử lại có kiểm soát khi dependency hồi phục.
-- **Bulkhead**: cô lập và giới hạn **số lời gọi đồng thời** hoặc vùng tài nguyên dành cho một dependency, để dependency đó không chiếm hết năng lực của ứng dụng.
+- **Circuit breaker**: stops sending new requests to a dependency showing severe failure signs, probing recovery in a controlled way.
+- **Bulkhead**: isolates and limits **concurrent calls** or resource pools allocated to one dependency so it cannot consume the entire application's capacity.
 
-Chúng phải kết hợp **timeout/deadline**, **retry có ngân sách**, **backpressure**, hợp đồng HTTP và thiết kế fallback đúng ngữ nghĩa. Circuit breaker **không** thay thế connection pool; bulkhead **không** chữa lỗi của upstream; cả hai đều không tự tạo ra dữ liệu đúng khi dependency ngừng hoạt động.
+They must pair with **timeouts/deadlines**, **budgeted retries**, **backpressure**, proper HTTP contracts, and semantically sound fallbacks. A circuit breaker does **not** replace connection pools; a bulkhead does **not** fix a broken upstream; neither invents valid data when a dependency is down.
 
-Bài thuộc chương **Giới hạn và chống lỗi** của module **INTEGRATION_API_REST**: thiết kế API dựa trên resource/URI, phương thức, mã HTTP và hợp đồng dữ liệu rõ; thực hành phân trang, cache, idempotency, OpenAPI, xác thực/phân quyền, xử lý lỗi và kiểm thử bằng Java/Spring.
+This lesson belongs to the **Rate limiting and resilience** chapter of **INTEGRATION_API_REST**: designing APIs around resources/URIs, methods, HTTP status codes, and clear data contracts; practicing pagination, caching, idempotency, OpenAPI, authentication/authorization, error handling, and Java/Spring testing.
 
-**Mục tiêu:** giải thích hai cơ chế và cách tránh retry storm; chọn chính sách theo dependency; triển khai Java/Spring với Resilience4j; thiết kế `503`, `429`, `Retry-After` và fallback đúng HTTP; kiểm thử circuit mở, bulkhead đầy, timeout, bảo mật và phục hồi.
+**Goals:** explain both patterns and how to avoid retry storms; choose per-dependency policies; implement Java/Spring with Resilience4j; design semantically accurate `503`, `429`, `Retry-After`, and fallbacks; and test open circuits, full bulkheads, timeouts, security, and recovery.
 
-## 2. Failure chain và ngân sách tài nguyên
+## 2. Failure chains and resource budgets
 
-### 2.1. Tại sao timeout đơn lẻ không đủ?
+### 2.1. Why a single timeout is not enough?
 
-Giả sử mỗi request đặt read timeout 15 giây. Trong 15 giây ấy, **mỗi lời gọi blocking vẫn chiếm một servlet/worker thread**; nếu concurrency tăng nhanh hơn pool có thể xử lý, hàng đợi tích lũy. Thêm retry tại cả gateway, Order API và HTTP client có thể nhân số request đổ vào Inventory đúng lúc nó đang yếu.
+Suppose every request has a 15-second read timeout. Throughout those 15 seconds, **each blocking call still ties up a servlet/worker thread**; if concurrency outpaces pool capacity, queues build up. Adding retries at the gateway, Order API, and HTTP client multiplies requests slamming Inventory right when it is weakest.
 
 ```text
 Client  -> Gateway -> Order API -> Inventory
-           retry       retry         lỗi/độ trễ
+           retry       retry         errors/latency
 
-Một request đầu vào có thể tạo nhiều lần thử ở mỗi tầng.
+One inbound request can trigger multiple attempts at each layer.
 ```
 
-Một request HTTP timeout **không chứng minh** upstream chưa thực hiện tác động. Với `POST` giữ hàng hoặc thu tiền, retry chỉ an toàn khi có hợp đồng idempotency cụ thể và hệ thống lưu kết quả/operation theo key. Không chữa một lỗi tải bằng cách tăng vô hạn thread pool, max connections hay số lần retry.
+An HTTP timeout **does not prove** upstream failed to execute a side effect. For `POST` inventory reservations or payment captures, retries are safe only with an explicit idempotency contract and key-scoped outcome storage. Never try to fix overload by infinitely raising thread pools, max connections, or retry counts.
 
-### 2.2. Đặt chính sách theo đường gọi
+### 2.2. Setting policies per call path
 
-| Control | Trả lời câu hỏi | Không giải quyết |
+| Control | Question answered | Does not solve |
 | --- | --- | --- |
-| **Deadline/timeout** | Một request được chờ tối đa bao lâu? | Upstream sau timeout chắc chắn đã dừng hay chưa |
-| **Circuit breaker** | Dependency có đủ khỏe để gửi thêm lời gọi? | Giới hạn concurrency của dependency khỏe nhưng chậm |
-| **Bulkhead** | Bao nhiêu lời gọi được đi vào phần việc này cùng lúc? | Tỷ lệ lỗi và quá tải tại upstream |
-| **Rate limit** | Một user/tenant/client được gửi bao nhiêu request trong cửa sổ? | Cô lập riêng một downstream trong service |
-| **Retry budget** | Khi nào và được thử lại tối đa bao nhiêu lần? | Tính đúng một lần của side effect |
-| **Fallback** | Có kết quả thay thế nào *đúng nghiệp vụ*? | Tạo ra tính đúng đắn khi không có nguồn dữ liệu tin cậy |
+| **Deadline/timeout** | How long may one request wait at most? | Whether upstream actually stopped after timeout |
+| **Circuit breaker** | Is the dependency healthy enough to send more calls? | Bounding concurrency of a slow-but-healthy dependency |
+| **Bulkhead** | How many concurrent calls may enter this work? | Upstream error rates or overload |
+| **Rate limit** | How many requests may a user/tenant/client send per window? | Isolating one downstream inside the service |
+| **Retry budget** | When and at most how many times to retry? | Exactly-once execution of side effects |
+| **Fallback** | Is there a *business-valid* substitute result? | Creating correctness without a trusted source |
 
-Với đường gọi đồng bộ `Order → Inventory`, cần đo arrival rate, p95/p99 upstream latency, số connection/threads, giới hạn DB và SLO của API. Số request đang xử lý trung bình có thể ước lượng theo **Little's Law**: `inFlight ≈ requestRate × serviceTime`. Khi thời gian chờ tăng gấp nhiều lần, số in-flight cũng tăng tương ứng nếu không đặt giới hạn.
+For synchronous `Order → Inventory` calls, measure arrival rate, p95/p99 upstream latency, connection/thread counts, DB limits, and API SLOs. Average active requests approximate **Little's Law**: `inFlight ≈ requestRate × serviceTime`. If wait time rises severalfold, in-flight count rises proportionally unless bounded.
 
-### 2.3. Thiết kế khả năng chịu lỗi phải bảo toàn hợp đồng REST
+### 2.3. Resilience design must preserve REST contracts
 
-`GET /api/inventory/sku-7` là thao tác đọc. Khi upstream không sẵn sàng, caller có thể nhận `503 Service Unavailable` hoặc dữ liệu cache được cho phép theo contract. Với `POST /api/reservations`, trả `200` cùng một số lượng tồn kho ước đoán **không** thể thay cho việc đã giữ hàng thành công. Nếu lệnh đã được tiếp nhận bền vững nhưng còn xử lý, `202 Accepted` + `Location` tới operation resource là một mô hình riêng; không trả `202` chỉ vì circuit breaker đang mở.
+`GET /api/inventory/sku-7` is a read. When upstream is unavailable, callers can receive `503 Service Unavailable` or contract-permitted cached data. For `POST /api/reservations`, returning `200` with a guessed stock count **cannot** substitute for a real reservation. If a command was durably accepted for deferred processing, `202 Accepted` + `Location` to an operation resource is a separate pattern; never return `202` merely because a circuit breaker is open.
 
-## 3. Circuit breaker: state machine chặn lỗi lặp lại
+## 3. Circuit breaker: a state machine blocking repeated failures
 
-Circuit breaker quan sát những lời gọi hoàn tất qua nó và quyết định cho phép lời gọi kế tiếp hay không:
+A circuit breaker observes completed calls passing through it and decides whether subsequent calls may proceed:
 
 ```mermaid
 stateDiagram-v2
     [*] --> CLOSED
-    CLOSED --> OPEN: Đủ số mẫu và ngưỡng lỗi/chậm
-    OPEN --> HALF_OPEN: Hết khoảng chờ / có phép thử
-    HALF_OPEN --> CLOSED: Thử nghiệm đạt tiêu chí
-    HALF_OPEN --> OPEN: Thử nghiệm thất bại
+    CLOSED --> OPEN: Enough samples and error/slow threshold tripped
+    OPEN --> HALF_OPEN: Wait duration elapsed / probe allowed
+    HALF_OPEN --> CLOSED: Probes meet success criteria
+    HALF_OPEN --> OPEN: Probes fail
 ```
 
-| State | Hành vi | Ý nghĩa |
+| State | Behavior | Meaning |
 | --- | --- | --- |
-| **CLOSED** | Cho lời gọi đi qua; ghi nhận thành công, lỗi, độ trễ | Đang giám sát dependency |
-| **OPEN** | Từ chối nhanh, **không** gọi upstream | Cho dependency thời gian hồi phục, bảo vệ caller |
-| **HALF_OPEN** | Chỉ cho một số lời gọi thử nghiệm đi qua | Xác định có thể đóng lại hay cần mở tiếp |
+| **CLOSED** | Lets calls through; records successes, errors, latency | Monitoring dependency health |
+| **OPEN** | Fails fast; does **not** call upstream | Gives dependency time to recover; protects caller |
+| **HALF_OPEN** | Allows only a small number of probe calls through | Determines whether to close again or stay open |
 
-Một breaker không đo “tổng lỗi từ trước đến nay”. Thường dùng **sliding window** theo số lời gọi hoặc thời gian, kết hợp `minimumNumberOfCalls`, ngưỡng **failure rate** và tùy cấu hình ngưỡng **slow-call rate**. Khi chưa có đủ mẫu, breaker chưa nhất thiết mở dù vài lần gọi đầu đã lỗi; điều này giúp tránh kết luận dựa trên một lần bất thường.
+A breaker does not measure “all errors since the beginning of time.” It typically uses a count-based or time-based **sliding window**, combining `minimumNumberOfCalls`, a **failure rate** threshold, and optionally a **slow-call rate** threshold. Until enough samples accumulate, a few initial errors need not trip the breaker, avoiding overreaction to isolated anomalies.
 
-Ví dụ cấu hình học tập: cửa sổ 40 lời gọi, tối thiểu 20 mẫu, ngưỡng lỗi 50%, chờ 15 giây khi OPEN, chỉ thử 5 lời gọi HALF_OPEN. Các con số này **không phải quy tắc chung**: với dependency lưu lượng thấp, cửa sổ dựa theo thời gian có thể hợp lý hơn; với API ghi cực nhạy cảm, cần xem cả loại lỗi và hậu quả.
+Illustrative learning configuration: 40-call window, minimum 20 samples, 50% failure rate, 15-second wait in OPEN, 5 HALF_OPEN probes. These numbers are **not universal rules**: low-traffic dependencies may suit time-based windows better, while sensitive write APIs require inspecting error types and side effects.
 
-### 3.1. Lỗi nào nên làm breaker mở?
+### 3.1. Which errors should trip the breaker?
 
-Không được đếm tất cả HTTP `4xx` như “Inventory đang hỏng”. Ví dụ:
+Do not count every HTTP `4xx` as “Inventory is broken.” For instance:
 
-- `404 Not Found` cho SKU không tồn tại và `400 Bad Request` do input sai thường là **kết quả nghiệp vụ/client**, không phản ánh sức khỏe dependency.
-- `401`/`403` có thể là lỗi credential/cấu hình tích hợp; cần cảnh báo khẩn, nhưng retry/hồi phục breaker theo thời gian **không tự sửa** token/scope.
-- Timeout, connection reset và nhiều `5xx` là tín hiệu dependency hoặc đường mạng không khỏe.
-- `429 Too Many Requests` có thể chỉ ra quota bị vượt; chính sách breaker có thể coi là overload để giảm áp lực, nhưng phải phân biệt với quota của từng tenant.
-- Bản thân `CallNotPermittedException` là **lời gọi bị chặn khi OPEN**, không phải một lỗi upstream mới cần tính vào failure rate.
+- `404 Not Found` for a nonexistent SKU and `400 Bad Request` for bad input are **business/client outcomes**, not dependency health failures.
+- `401`/`403` may indicate integration credential/config issues; trigger urgent alerts, since waiting for breaker recovery **will not fix** broken tokens or scopes.
+- Timeouts, connection resets, and many `5xx` responses signal an unhealthy dependency or network path.
+- `429 Too Many Requests` can signal exhausted quota; breaker policy may treat it as overload to ease pressure, though per-tenant quotas must be distinguished from service-wide limits.
+- `CallNotPermittedException` itself represents **a call blocked while OPEN**, not a new upstream error to add to failure statistics.
 
-Phân loại theo API contract, không đơn giản theo một regex status. `ignoreException` của Resilience4j có nghĩa **không tính** exception đó là thành công hay thất bại trong thống kê; vẫn phải ánh xạ HTTP kết quả cho caller.
+Classify errors by API contract rather than a naive status regex. Resilience4j's `ignoreException` means **neither success nor failure is recorded** in breaker metrics; you still must map an appropriate HTTP status for the caller.
 
-### 3.2. Scope của breaker phải hợp lý
+### 3.2. Keep breaker scope reasonable
 
-Thường dùng một circuit breaker **theo upstream hoặc nhóm operation có cùng failure domain**, ví dụ `inventory-read` tách `payment-charge`. Nếu dùng chung breaker cho mọi đối tác, một lỗi của Inventory có thể làm ngưng Payments dù Payments khỏe. Nếu tạo breaker mới cho từng request/user/ID, dữ liệu mẫu bị chia nhỏ và số lượng breaker/metrics tăng vô hạn.
+Typically maintain one circuit breaker **per upstream or operation group sharing a failure domain**, such as separating `inventory-read` from `payment-charge`. Sharing one breaker across all partners lets an Inventory outage halt Payments even when Payments is healthy. Spawning a breaker per request/user/ID fragments sample windows and grows breaker/metric counts without bound.
 
-Breaker là trạng thái **cục bộ của từng instance** khi dùng thư viện trong process; nhiều replica có thể mở/đóng vào các thời điểm khác nhau. Đây không tự động là lỗi. Nếu cần global traffic shed, thực hiện ở gateway/load-balancer hoặc một policy phối hợp có chủ đích, thay vì mặc định chia sẻ một trạng thái duy nhất qua network.
+In-process breakers track **per-instance** state; replicas may open and close at slightly different times. That is not inherently a bug. When global traffic shedding is needed, enforce it at the gateway/load balancer or via an intentional coordinated policy rather than synchronizing every call's breaker state across the network.
 
-## 4. Bulkhead: chặn một dependency chiếm hết tài nguyên
+## 4. Bulkhead: stopping one dependency from hogging all resources
 
-Tên gọi lấy từ các khoang kín nước trên tàu: một khoang hỏng không làm ngập mọi khoang. Trong API, bulkhead phân chia năng lực để lời gọi tới một dependency xấu không chiếm hết thread, connection hay memory của ứng dụng.
+The name comes from watertight ship compartments: one flooded compartment does not sink the whole ship. In APIs, a bulkhead partitions capacity so calls to an unhealthy dependency cannot exhaust threads, connections, or memory across the application.
 
 ### 4.1. Semaphore bulkhead
 
-**Semaphore bulkhead** giới hạn số lời gọi đang thực thi:
+A **semaphore bulkhead** caps concurrently executing calls:
 
 ```text
 Incoming 50 requests
@@ -114,81 +114,81 @@ Incoming 50 requests
        v
   Inventory bulkhead: maxConcurrentCalls = 12
        |             \ 
-       |              \--> lời gọi vượt giới hạn: từ chối / chờ hữu hạn
+       |              \--> excess calls: reject / bounded wait
        v
   <= 12 concurrent HTTP calls to Inventory
 ```
 
-Nó không tạo worker threads riêng: nếu REST client đồng bộ đang chặn, tối đa 12 lời gọi đó vẫn giữ thread caller trong thời gian chạy. Khi hết slot, có thể **fail fast** (`maxWaitDuration=0`) hoặc chờ hữu hạn. Chờ quá lâu làm tăng tail latency; không “cứ xếp hàng là không mất request”.
+It creates no extra worker threads: with a blocking REST client, up to 12 calls still occupy caller threads while running. When slots fill, **fail fast** (`maxWaitDuration=0`) or wait boundedly. Long waits inflate tail latency; “queuing” does not magically prevent dropped requests.
 
 ### 4.2. Thread-pool bulkhead
 
-**Thread-pool bulkhead** đưa việc xử lý blocking sang một executor có số thread và queue hữu hạn, cô lập workload khỏi thread pool khác. Điểm đánh đổi là chuyển ngữ cảnh, hàng đợi và chi phí bộ nhớ; nó **không làm JDBC hoặc HTTP blocking thành non-blocking**. Với Spring MVC, vẫn phải hiểu request thread, servlet async/`CompletableFuture` và cơ chế cancellation của công việc bên ngoài.
+A **thread-pool bulkhead** offloads blocking calls onto an isolated executor with bounded threads and queue, protecting other thread pools. The trade-off is context switching, queue latency, and memory overhead; it **does not turn blocking JDBC or HTTP into non-blocking I/O**. In Spring MVC, you still must understand request threads, async servlet/`CompletableFuture` behavior, and external task cancellation.
 
-| Quyết định | Semaphore bulkhead | Thread-pool bulkhead |
+| Decision | Semaphore bulkhead | Thread-pool bulkhead |
 | --- | --- | --- |
-| Giới hạn | Lời gọi đồng thời | Worker threads + queue |
-| Execution | Thường trên thread caller | Trên pool riêng |
-| Hợp với | Client non-blocking hoặc blocking đã có executor phù hợp | Cách ly thư viện blocking khỏi nhóm công việc khác |
-| Nguy cơ | Caller chờ và mất servlet threads | Queue phình, context propagation, overhead |
+| Caps | Concurrent calls | Worker threads + queue |
+| Execution | Usually on caller thread | On dedicated pool |
+| Fits | Non-blocking clients or blocking calls with managed executors | Isolating blocking libraries from unrelated workloads |
+| Risk | Callers block and exhaust servlet threads | Queue bloat, context propagation, thread overhead |
 
-**Không đặt tất cả dependencies vào cùng một bulkhead.** Có thể đặt riêng `inventory`, `payments` và `notification`, đồng thời giữ một mức bảo vệ global cho CPU/DB/socket. Nếu Payments quan trọng hơn Notifications, cần quota tài nguyên và ưu tiên theo năng lực thực tế; bulkhead của một integration không ngăn mọi đường lỗi lan truyền khác.
+**Do not put all dependencies in a single bulkhead.** Separate `inventory`, `payments`, and `notification`, while preserving global guards for CPU/DB/sockets. If Payments is more critical than Notifications, allocate capacity and priority accordingly; one integration bulkhead will not stop unrelated failure cascades.
 
-## 5. Phối hợp timeout, circuit breaker, bulkhead và retry
+## 5. Coordinating timeouts, circuit breakers, bulkheads, and retries
 
-### 5.1. Mỗi control quan sát một loại sự kiện
+### 5.1. Each control observes a different event
 
-Một lời gọi đồng bộ có thể đi theo thứ tự:
+A synchronous call might proceed in this order:
 
 ```text
 GET /api/orders/{id}
   |
-  +-- Kiểm tra authentication / tenant / quyền trên resource
+  +-- Check authentication / tenant / resource permission
   |
-  +-- Deadline còn đủ? ---------- không --> trả lỗi đúng contract
+  +-- Enough deadline left? ---- no --> return contractual error
   |
-  +-- Bulkhead: còn slot? ------- không --> từ chối nhanh (không gửi upstream)
+  +-- Bulkhead: slot free? ----- no --> fail fast (no upstream call)
         |
-        +-- Circuit breaker: OPEN? -- có --> từ chối nhanh (không gửi upstream)
+        +-- Circuit breaker: OPEN? -- yes --> fail fast (no upstream call)
               |
-              +-- HTTP client với connect/read timeout
+              +-- HTTP client with connect/read timeouts
                     |
                     +-- Inventory REST API
 ```
 
-**Thứ tự có ý nghĩa.** Nếu breaker bọc ngoài bulkhead, một `BulkheadFullException` có thể bị tính là lỗi dependency nếu chưa cấu hình ignore; đây là **từ chối cục bộ**, không phải Inventory trả lỗi. Ví dụ Java bên dưới cố ý để `Bulkhead` bọc ngoài `CircuitBreaker`, vì vậy lời gọi bị bulkhead từ chối chưa đi vào bộ đếm của breaker. Khi dùng annotations/AOP, thứ tự aspect có thể khác và cần được xác minh từ phiên bản/configuration.
+**Order matters.** If the circuit breaker wraps outside the bulkhead, `BulkheadFullException` could be counted as a dependency failure unless ignored; that is a **local capacity rejection**, not an Inventory failure. The Java example below deliberately wraps `Bulkhead` outside `CircuitBreaker`, so bulkhead rejections never enter breaker statistics. With annotations/AOP, aspect ordering can differ and must be verified against library version/configuration.
 
-Timeout của HTTP client phải được cấu hình **bên trong** lời gọi mà breaker theo dõi. Nếu chỉ có timeout ở gateway sau khi worker đã gửi request, circuit breaker có thể chưa quan sát kết quả trong khoảng thời gian mong muốn. `slowCallDurationThreshold` của breaker chỉ **ghi nhận lời gọi chậm sau khi nó kết thúc**; không tự hủy socket đang chờ.
+HTTP client timeouts must sit **inside** the call observed by the breaker. If only an outer gateway times out after the worker sent the request, the breaker may miss failures within the desired window. Resilience4j's `slowCallDurationThreshold` **records slow calls only after completion**; it does not abort stuck sockets on its own.
 
-### 5.2. Không xếp retry vô hạn giữa các tầng
+### 5.2. Never stack unbounded retries across layers
 
-Ví dụ một client có hai lần retry và một service trung gian cũng retry có thể tạo nhiều lời gọi downstream cho cùng một ý định. Chỉ định **tầng sở hữu retry budget**, áp giới hạn số lần/tổng deadline, exponential backoff + jitter, và theo dõi attempts thay vì che retry trong từng library.
+If a client retries twice and an intermediate service also retries, downstream receives multiplied calls for one user intent. Designate **one layer as retry owner**, enforce attempt caps and total deadlines, use exponential backoff + jitter, and track attempts instead of hiding retries inside libraries.
 
-Các phép retry nên thỏa mãn:
+Retries should satisfy:
 
-1. Chỉ retry lỗi **tạm thời và phù hợp HTTP contract**, như connection failure, `502/503/504` hoặc `429` theo chính sách; không retry `400`, `401`, `403`, `409`, `412` như một sự cố mạng.
-2. Có thời gian chờ và budget chung; nếu deadline chỉ còn rất ít, trả lời thay vì mở thêm attempt.
-3. Khi breaker OPEN, **không retry liên tục `CallNotPermittedException`**. Một retry loop lúc này chỉ tăng tải cục bộ và log.
-4. Với POST có side effect, giữ **cùng idempotency key và payload** nếu hợp đồng cho phép replay; nếu chưa có guarantee, tra cứu operation/status thay vì phát lệnh mới.
-5. Tôn trọng `Retry-After` khi có ý nghĩa, nhưng không tin vào một giá trị quá lớn/không phù hợp ngân sách; server cũng phải chống retry storm từ nhiều callers đồng thời.
+1. Retry only **transient, contract-approved** failures such as connection errors, `502/503/504`, or `429` per policy; never retry `400`, `401`, `403`, `409`, or `412` as network glitches.
+2. Enforce timeouts and a shared budget; if little deadline remains, return instead of starting another attempt.
+3. When the breaker is OPEN, **never loop retrying `CallNotPermittedException`**. Retrying there just burns local CPU and floods logs.
+4. For side-effecting POSTs, preserve **the same idempotency key and payload** if contract allows replay; without guarantees, query operation/status instead of issuing a new command.
+5. Respect `Retry-After` when meaningful, yet cap unreasonable values against your budget; servers must also guard against concurrent client retry storms.
 
-**Timeout không có nghĩa rollback.** Nếu Order API timeout khi gọi `POST /reservations`, Inventory có thể đã commit. Circuit breaker bảo vệ khả năng phục vụ, **không** bảo đảm exactly-once. Transactional outbox, idempotency record và reconciliation là những bài toán riêng.
+**Timeout does not mean rollback.** If Order API times out calling `POST /reservations`, Inventory may already have committed. Circuit breakers protect availability, **not** exactly-once semantics. Transactional outboxes, idempotency records, and reconciliation address those separately.
 
-## 6. Chọn HTTP status và fallback đúng ngữ nghĩa REST
+## 6. Choosing semantically sound HTTP statuses and fallbacks
 
-Circuit breaker và bulkhead là **cơ chế nội bộ**; response vẫn phải mô tả kết quả mà client quan sát được.
+Circuit breakers and bulkheads are **internal controls**; responses must still accurately convey the outcome observed by the client.
 
-| Tình huống | Kết quả gợi ý | Lưu ý |
+| Situation | Suggested outcome | Note |
 | --- | --- | --- |
-| Caller vượt quota request của chính mình | `429 Too Many Requests` | `Retry-After` hoặc rate-limit fields nếu policy dùng |
-| Dependency không sẵn sàng / breaker OPEN | `503 Service Unavailable` | Có thể kèm `Retry-After`, không tiết lộ tên hạ tầng nội bộ |
-| Bulkhead của một dependency đã đầy | `503 Service Unavailable` | Đây là **bảo vệ capacity**; không mặc định là quota của user |
-| Gateway thực sự timeout chờ upstream | `504 Gateway Timeout` | Chỉ khi vai trò gateway/proxy và semantics phù hợp |
-| Inventory báo không có SKU | `404 Not Found` theo API public | Không biến 404 thành failure-rate signal mặc định |
-| Conflict khi giữ hàng, ETag sai | `409 Conflict` / `412 Precondition Failed` | Không retry như timeout; phải xử lý domain conflict |
-| Đã tiếp nhận operation bền vững, chưa xử lý xong | `202 Accepted` + `Location` | Không trả 202 chỉ vì breaker OPEN |
+| Caller exceeded its own request quota | `429 Too Many Requests` | `Retry-After` or rate-limit fields if policy uses them |
+| Dependency unavailable / breaker OPEN | `503 Service Unavailable` | May include `Retry-After`; never expose internal hostnames |
+| Dependency bulkhead full | `503 Service Unavailable` | **Capacity protection**; do not mislabel as user quota |
+| Gateway actually timed out waiting on upstream | `504 Gateway Timeout` | Only when acting as gateway/proxy with matching semantics |
+| Inventory reports SKU nonexistent | `404 Not Found` per public API | Do not count 404 as a failure-rate signal by default |
+| Reservation conflict, stale ETag | `409 Conflict` / `412 Precondition Failed` | Do not retry like timeout; handle domain conflict |
+| Operation durably accepted, still running | `202 Accepted` + `Location` | Never return 202 simply because breaker is OPEN |
 
-Ví dụ khi Inventory chưa khả dụng và **không có fallback an toàn**:
+Example when Inventory is unavailable and **no safe fallback exists**:
 
 ```http
 HTTP/1.1 503 Service Unavailable
@@ -204,23 +204,23 @@ Retry-After: 2
 }
 ```
 
-`Retry-After: 2` chỉ là **gợi ý thời điểm có thể thử lại**, không phải bảo đảm breaker đã CLOSED sau đúng hai giây. Đừng để client tự retry vô hạn vì một header. Với dữ liệu có chứa tenant hoặc giá trị nhạy cảm, cân nhắc `Cache-Control: private, no-store` và bảo vệ các headers tương tự.
+`Retry-After: 2` is only a **hint of when to retry**, not a guarantee the breaker will be CLOSED in two seconds. Never let clients retry infinitely based on a header. For responses tied to tenants or sensitive data, consider `Cache-Control: private, no-store` and safeguard related headers.
 
-### 6.1. Khi nào fallback được phép?
+### 6.1. When is fallback permitted?
 
-Fallback có thể hợp lý với **GET dữ liệu tham khảo**: trả giá tồn kho cache **có TTL và dấu thời điểm** nếu client chấp nhận tính cũ; API contract phải nói rõ giá trị có thể stale, và cache phải cách ly theo tenant/quyền. Nó **không** phù hợp nếu dữ liệu đó dùng để bảo đảm giữ hàng chắc chắn, quyết định thanh toán hoặc kiểm tra quyền.
+Fallback can make sense for **reference GET data**: returning cached stock **with TTL and timestamp** if clients tolerate staleness, the API contract documents potential staleness, and cache keys isolate tenants/permissions. It is **not** valid for confirming hard inventory holds, payment decisions, or permission checks.
 
-Không viết fallback:
+Never write a fallback like:
 
 ```java
 catch (Exception ignored) {
-    return new InventoryView(sku, 9999); // Sai: tạo tồn kho giả.
+    return new InventoryView(sku, 9999); // Wrong: fabricates fake stock.
 }
 ```
 
-Với `POST` thu tiền, giữ hàng, duyệt đơn, thay vì trả thành công giả khi upstream không rõ kết quả, hãy trả lỗi phù hợp hoặc **tạo operation resource bền vững** nếu kiến trúc hỗ trợ. Nếu phản hồi trả một phần dữ liệu, hợp đồng phải mô tả **partial/degraded** một cách tường minh; `206 Partial Content` không phải mã chung cho “nghiệp vụ chỉ trả được một nửa” (206 dành cho range requests).
+For `POST` charges, reservations, or order approvals, rather than faking success when upstream state is unknown, return an error or **create a durable operation resource** if supported. If returning partial data, the contract must define **partial/degraded** payloads explicitly; `206 Partial Content` is not a general status for “business returned half a JSON object” (206 is for HTTP range requests).
 
-### 6.2. OpenAPI cũng cần mô tả điều kiện quá tải
+### 6.2. OpenAPI must also document overload conditions
 
 ```yaml
 paths:
@@ -246,15 +246,15 @@ paths:
               schema: { type: string }
 ```
 
-Đây là **đoạn OpenAPI minh họa**, cần ghép với `openapi`, `info`, `components`, response content schema và security scheme của API thực tế. Không cố khai báo một `CircuitBreaker` như HTTP status: client chỉ nên biết kết quả/contract, không phụ thuộc thư viện nội bộ.
+This is an **illustrative OpenAPI fragment**; combine it with `openapi`, `info`, `components`, response content schemas, and real security schemes. Never expose `CircuitBreaker` as an HTTP status: clients depend on observable outcomes and contracts, not internal library names.
 
-## 7. Triển khai Java/Spring bằng Resilience4j
+## 7. Java/Spring implementation with Resilience4j
 
-Ví dụ sử dụng **Java 17, Spring Boot 3.2+ / Spring Framework 6.1+, Spring MVC** và **Resilience4j 2.x**. Dùng `RestClient` để gọi Inventory; `CircuitBreaker` và `Bulkhead` là **singleton beans theo dependency**. Đoạn code cố ý ghép decorator tường minh để thấy rõ thứ tự, không cần AOP annotations.
+Example uses **Java 17, Spring Boot 3.2+ / Spring Framework 6.1+, Spring MVC**, and **Resilience4j 2.x**. It calls Inventory via `RestClient`, with `CircuitBreaker` and `Bulkhead` registered as **per-dependency singleton beans**. Decorators are composed explicitly to make order unmistakable without AOP annotations.
 
-Các dependency phù hợp gồm Spring Web MVC, Spring validation/test, `resilience4j-circuitbreaker` và `resilience4j-bulkhead`; nếu muốn dùng annotation `@CircuitBreaker`/`@Bulkhead`, bổ sung integration `resilience4j-spring-boot3`, Spring AOP và configuration tương ứng. Không trộn code ví dụ tường minh với annotation chồng nhiều lần khiến một lời gọi bị bảo vệ lặp.
+Required dependencies include Spring Web MVC, Spring validation/test, `resilience4j-circuitbreaker`, and `resilience4j-bulkhead`; to use `@CircuitBreaker`/`@Bulkhead` annotations, add `resilience4j-spring-boot3`, Spring AOP, and corresponding configuration. Never mix explicit decorators and stacked annotations on the same call, which double-counts protections.
 
-### 7.1. Cấu hình RestClient, breaker và semaphore bulkhead
+### 7.1. Configuring RestClient, breaker, and semaphore bulkhead
 
 ```java
 package example.inventory;
@@ -300,7 +300,7 @@ class InventoryResilienceConfiguration {
             .slowCallDurationThreshold(Duration.ofSeconds(1))
             .waitDurationInOpenState(Duration.ofSeconds(15))
             .permittedNumberOfCallsInHalfOpenState(5)
-            // 4xx nghiệp vụ không làm breaker mở; 429 có thể báo quá tải.
+            // Business 4xx does not open the breaker; 429 may signal overload.
             .ignoreException(t -> t instanceof RestClientResponseException ex
                 && ex.getStatusCode().is4xxClientError()
                 && ex.getStatusCode().value() != 429)
@@ -318,11 +318,11 @@ class InventoryResilienceConfiguration {
 }
 ```
 
-Các giá trị **700 ms, 1,5 s, 40 mẫu, 12 concurrent** chỉ để minh họa cách kết nối các controls; chọn thực tế bằng đo latency, traffic, khả năng của upstream, budget API và load tests. Read timeout của request factory không nhất thiết là **tổng deadline** cho mọi byte và retry; cần một deadline tổng nếu workflow gồm nhiều bước.
+Values like **700 ms, 1.5 s, 40 samples, 12 concurrent** only illustrate wiring; choose production values from latency measurements, traffic, upstream capacity, API budgets, and load tests. Request factory read timeout is not necessarily the **overall deadline** across all bytes and retries; enforce an end-to-end deadline for multi-step workflows.
 
-`ignoreException` phải được review theo **hợp đồng cụ thể**: ví dụ `404` cho SKU không tồn tại không làm breaker mở, còn `429` của Inventory là tín hiệu overload được tính trong bản mẫu. Một `401` do credential hết hạn không được xem là “Inventory đã chết”; tuy nhiên vẫn phải alert và sửa tích hợp, không tự bỏ qua lỗi. Đặc tính exception từ HTTP client/factory khác nhau theo phiên bản; cần test phân loại thật với mock server.
+`ignoreException` must be reviewed against **your exact contract**: e.g., `404` for missing SKU should not open the breaker, whereas Inventory `429` signals overload in this sample. A `401` from expired credentials does not mean “Inventory is dead,” yet still requires alerts and integration fixes rather than silent suppression. Exception types vary across HTTP client/factory versions; verify classification against a mock server.
 
-### 7.2. Bảo vệ một lời gọi outbound, không tạo breaker mỗi lần
+### 7.2. Guarding an outbound call without recreating the breaker each time
 
 ```java
 package example.inventory;
@@ -384,7 +384,7 @@ class ProtectedInventoryGateway {
         Supplier<InventoryView> call = () -> downstream.fetch(sku);
         Supplier<InventoryView> measured =
             CircuitBreaker.decorateSupplier(breaker, call);
-        // Bulkhead chạy trước breaker: local reject không tính upstream fail.
+        // Bulkhead runs before breaker: local rejects do not count as upstream failures.
         Supplier<InventoryView> guarded =
             Bulkhead.decorateSupplier(bulkhead, measured);
         try {
@@ -393,7 +393,7 @@ class ProtectedInventoryGateway {
             if (error.getStatusCode().value() == 404) {
                 throw new ResponseStatusException(HttpStatus.NOT_FOUND);
             }
-            // 4xx từ upstream khác không tự chuyển thành 401/403 của caller.
+            // Other upstream 4xx must not blindly become caller 401/403.
             throw new InventoryDependencyException(error);
         } catch (ResourceAccessException error) {
             throw new InventoryDependencyException(error);
@@ -402,11 +402,11 @@ class ProtectedInventoryGateway {
 }
 ```
 
-**Tại sao kiểm tra `404` sau decorator?** Breaker đã nhận exception từ HTTP client và bỏ qua lỗi 4xx theo `ignoreException`; ứng dụng tiếp đó chuyển tình huống không có SKU sang public `404`. Không chuyển upstream `401/403` thành public `401/403` nếu đó là **lỗi credential giữa hai service**: caller có thể đã xác thực hợp lệ, còn service đang gặp lỗi tích hợp. Trong trường hợp này phải log an toàn/alert và trả lỗi dependency tổng quát.
+**Why check `404` after the decorator?** The breaker saw the HTTP client exception and ignored 4xx per `ignoreException`; the application then translates missing SKU into public `404`. Never pass upstream `401/403` through as public `401/403` when it stems from **service-to-service credentials**: the caller may be legitimately authenticated while the service has an integration fault. Log safely, alert, and return a general dependency error.
 
-`BulkheadFullException` và `CallNotPermittedException` **không bị bắt** trong đoạn trên: chúng tiếp tục tới HTTP error handler. Mỗi lời gọi dùng một `Supplier` mới nhưng giữ cùng breaker/bulkhead beans; **không tạo `CircuitBreaker.of(...)` trong method `get`** vì làm mất số liệu thống kê và khả năng OPEN.
+`BulkheadFullException` and `CallNotPermittedException` are **left uncaught** here so they reach the HTTP error handler. Each call wraps a fresh `Supplier` around shared singleton breaker/bulkhead beans; **never call `CircuitBreaker.of(...)` inside `get`**, which loses history and stops the circuit from opening.
 
-### 7.3. Chuyển từ lỗi nội bộ thành HTTP response ổn định
+### 7.3. Translating internal failures into stable HTTP responses
 
 ```java
 package example.inventory;
@@ -440,13 +440,13 @@ class InventoryErrorAdvice {
 }
 ```
 
-Khi làm API facade, controller có thể gọi `ProtectedInventoryGateway.get(sku)` rồi trả `200`/`404`/`503` theo hợp đồng. Đừng nhúng raw stack trace, host nội bộ, secrets hoặc token của downstream vào `ProblemDetail`; telemetry riêng có thể lưu nguyên nhân lỗi đã được lọc PII. `Retry-After` chỉ là gợi ý có giới hạn, không được công khai chính xác toàn bộ cấu hình breaker nếu policy không cho phép.
+As an API facade, a controller calls `ProtectedInventoryGateway.get(sku)` and returns `200`/`404`/`503` per contract. Never embed raw stack traces, internal hosts, secrets, or downstream tokens in `ProblemDetail`; dedicated telemetry can record PII-scrubbed root causes. `Retry-After` is a bounded hint and must not disclose exact internal breaker timings if policy forbids it.
 
-**Bảo mật:** controller vẫn cần xác thực/phân quyền cho caller trước khi gọi gateway. `InventoryHttpGateway` phải sử dụng **machine credential được cấp đúng audience/scope hoặc mTLS** theo chính sách của Inventory; không tự forward access token của người dùng tới một host bên thứ ba. Tách circuit/pool theo trust policy và không dùng cache fallback đa tenant chung khi chứa dữ liệu nhạy cảm.
+**Security:** the controller still must authenticate and authorize callers before invoking the gateway. `InventoryHttpGateway` must use **properly scoped/audienced machine credentials or mTLS** per Inventory's policy; never blindly forward end-user access tokens to third-party hosts. Isolate circuits/pools by trust boundary and never use a shared multi-tenant fallback cache for sensitive data.
 
-## 8. Nếu ứng dụng dùng WebFlux hoặc ThreadPoolBulkhead
+## 8. When using WebFlux or ThreadPoolBulkhead
 
-WebFlux có thể dùng Resilience4j thông qua module tích hợp Reactor (`resilience4j-reactor`). Pipeline reactive cần bảo vệ **tại subscription**, không chỉ tại lúc tạo `Mono`:
+WebFlux can integrate Resilience4j via the Reactor module (`resilience4j-reactor`). Guard reactive pipelines **at subscription time**, not just at `Mono` construction:
 
 ```java
 import java.time.Duration;
@@ -463,47 +463,47 @@ Mono<InventoryView> getStock(String sku) {
 }
 ```
 
-Đây là **method minh họa** trong một service có `webClient`, `breaker`, `bulkhead` đã được inject. `BulkheadOperator` ở ngoài chiếm slot trước breaker; timeout xảy ra bên trong breaker để có thể được ghi nhận. **Không** gọi `.block()` trên event-loop thread để dùng bulkhead, và không cho một `Flux` vô hạn giữ mãi slot nếu policy yêu cầu giám sát theo stream. Khi dùng streaming/SSE, cần chính sách quota subscriber và cleanup on cancel riêng.
+This is an **illustrative method** inside a service with injected `webClient`, `breaker`, and `bulkhead`. `BulkheadOperator` on the outside acquires a slot before the breaker; timeout sits inside the breaker so timeouts are recorded. **Never** call `.block()` on an event-loop thread to use a semaphore bulkhead, and never let an infinite `Flux` hold a slot forever when streaming needs per-stream monitoring. For streaming/SSE, design dedicated subscriber quotas and cleanup-on-cancel.
 
-Với thư viện JDBC/HTTP blocking, một `ThreadPoolBulkhead` có thể cô lập worker threads, nhưng không xóa blocking I/O. `TimeLimiter` áp cho `CompletableFuture` có thể hoàn thành phía caller bằng timeout mà **không đảm bảo đã dừng** truy vấn/side effect đang chạy; backend vẫn cần connection timeout, read timeout, cancel/transaction deadline và shutdown logic. Không tạo pool riêng cho từng HTTP request.
+For blocking JDBC/HTTP libraries, `ThreadPoolBulkhead` isolates worker threads without eliminating blocking I/O. `TimeLimiter` wrapping `CompletableFuture` can time out the caller **without guaranteeing underlying work stopped**; backends still need connection timeouts, read timeouts, cancellation/transaction deadlines, and clean shutdowns. Never create a new pool per HTTP request.
 
-## 9. Quan sát, bảo mật và kiểm soát khi triển khai
+## 9. Observability, security, and rollout controls
 
-### 9.1. Metrics giúp phân biệt phục hồi và che giấu sự cố
+### 9.1. Metrics separating recovery from masked incidents
 
-Theo dõi các chỉ số theo **dependency/operation có cardinality hữu hạn**:
+Monitor metrics scoped by **bounded-cardinality dependency/operation**:
 
-| Quan sát | Hướng hành động |
+| Observation | Actionable insight |
 | --- | --- |
-| `CLOSED → OPEN → HALF_OPEN` transitions | Điều tra dependency, thời gian phục hồi và flapping |
-| Calls `successful`/`failed`/`ignored`/`not permitted` | Tách lỗi upstream khỏi lỗi policy và circuit đang OPEN |
-| Failure rate, slow-call rate, thời gian chờ downstream | Đánh giá ngưỡng/window, timeout và SLO |
-| Bulkhead available permits, rejected calls, wait duration | Kiểm tra concurrency, queue, nhu cầu ưu tiên |
-| Connection pool active/idle/pending, thread count | Phát hiện queue và pool exhaustion |
-| HTTP `429/503`, retry attempts, retry budget spent | Phát hiện retry storm hoặc throttling không cân đối |
-| Fallback served + data age/TTL | Ngăn fallback stale bị hiểu là kết quả mới |
+| `CLOSED → OPEN → HALF_OPEN` transitions | Investigate dependency health, recovery times, and flapping |
+| `successful`/`failed`/`ignored`/`not permitted` calls | Separate upstream faults from policy errors and open circuits |
+| Failure rate, slow-call rate, downstream latency | Tune window/thresholds, timeouts, and SLOs |
+| Bulkhead available permits, rejected calls, wait duration | Evaluate concurrency, queuing, and prioritization needs |
+| Connection pool active/idle/pending, thread counts | Catch queue and pool exhaustion |
+| HTTP `429/503`, retry attempts, retry budget spent | Spot retry storms or miscalibrated throttling |
+| Fallback served + data age/TTL | Prevent stale fallbacks from passing as live results |
 
-Đặt alert khi breaker OPEN quá lâu, tần suất OPEN/CLOSED lặp lại, rejection tăng hoặc dependency latency vượt ngân sách; **không chỉ alert dựa trên 5xx tổng** vì OPEN có thể giảm số lỗi upstream nhưng cũng giảm availability của API. Dashboard cần thể hiện request được chấp nhận, bị loại, được fallback và tác động đến nghiệp vụ.
+Alert when breakers stay OPEN too long, oscillate rapidly, rejections spike, or dependency latency exceeds budgets; **do not alert solely on aggregate 5xx**, because an OPEN circuit reduces upstream errors at the expense of API availability. Dashboards should show accepted, shed, and fallback-served traffic alongside business impact.
 
-Không đặt `userId`, raw `orderId`, full URL, bearer token hoặc idempotency key trong metric labels; dùng dependency name, route template, status group và tenant tier hữu hạn theo chính sách. Security logs có thể ghi event/trace ID đã được bảo vệ, không ghi payload thanh toán hoặc chứng chỉ riêng.
+Never place `userId`, raw `orderId`, full URLs, bearer tokens, or idempotency keys in metric labels; use dependency name, route template, status family, and bounded tenant tiers per policy. Security logs may capture protected event/trace IDs—never payment payloads or private credentials.
 
-### 9.2. Tách lỗi tải khỏi lạm dụng của caller
+### 9.2. Separating load failures from caller abuse
 
-**Rate limiting** kiểm soát tần suất gửi request theo identity/tenant/API key, còn **bulkhead** giới hạn công việc đồng thời theo dependency và **circuit breaker** phản ứng với sức khỏe dependency. Một user cố ý flood endpoint có thể tiêu tốn semaphore permit của các user khác dù breaker luôn CLOSED. Cần có ingress rate limit, per-tenant quota, authentication/authorization trước công việc tốn kém và các chính sách công bằng theo mức độ nhạy cảm.
+**Rate limiting** bounds request frequency by identity/tenant/API key, whereas **bulkheads** cap concurrent work per dependency and **circuit breakers** react to dependency health. A single user flooding an endpoint can exhaust semaphore permits for everyone else while the breaker stays CLOSED. Enforce ingress rate limits, per-tenant quotas, auth/authz before expensive work, and fairness policies aligned to sensitivity.
 
-Ví dụ request không có scope `orders:read` nên bị `403` trước khi gọi Inventory. Không dùng “fallback sang dữ liệu cache” để bỏ qua object-level authorization khi service policy không truy cập được. Nếu quyền đã bị thu hồi nhưng response cũ còn trong cache, cache key/TTL/invalidations phải tiếp tục tôn trọng tenant và quyền truy cập.
+For example, requests lacking `orders:read` must fail with `403` before calling Inventory. Never “fall back to cached data” to bypass object-level authorization when a policy service is unreachable. If permissions were revoked while stale responses remain cached, cache keys/TTLs/invalidation must continue respecting tenant and access rules.
 
-### 9.3. Test và rollout ngưỡng cấu hình
+### 9.3. Testing and rolling out threshold changes
 
-Ngưỡng của breaker và bulkhead là **chính sách vận hành có thể thay đổi**, không phải “đặt một lần là xong”. Cần quan sát traffic thật, mô phỏng degradation (slow, timeout, connection reset, 5xx, quota 429), đo tail latency và canary rollout. Khi quá ít request, `minimumNumberOfCalls` lớn khiến breaker không mở kịp; khi quá nhạy, breaker có thể OPEN vì lỗi thoáng qua rồi flapping.
+Breaker and bulkhead thresholds are **tunable operational policies**, not set-and-forget constants. Observe live traffic, inject degradation (slow responses, timeouts, connection resets, 5xx, 429), measure tail latency, and roll out via canaries. At low traffic, a large `minimumNumberOfCalls` prevents opening in time; if overly sensitive, transient blips cause OPEN/CLOSED flapping.
 
-Khi ứng dụng có nhiều replica, **mỗi replica có trạng thái breaker riêng**: dashboard có thể báo instance A OPEN và B CLOSED cùng lúc. Đừng ép dùng lock toàn cục cho mọi lời gọi chỉ để state thống nhất; quyết định có cần coordinated shed ở ingress hay không dựa trên failure domain.
+Across multiple replicas, **each replica keeps independent breaker state**: dashboards can show instance A OPEN while B is CLOSED. Do not introduce global locks on every call just to unify state; decide whether coordinated ingress shedding is warranted based on the failure domain.
 
-## 10. Kiểm thử circuit breaker và bulkhead đúng hành vi
+## 10. Testing circuit breaker and bulkhead behavior
 
-### 10.1. Circuit OPEN phải không gửi thêm HTTP request
+### 10.1. An OPEN circuit must send no more HTTP requests
 
-Đây là integration-style test **Java 17, JUnit 5, Spring Test, Resilience4j**. Dùng `MockRestServiceServer` để đếm request thực do `RestClient` tạo; trong test tạo breaker/bulkhead riêng để không rò state sang test khác. Sử dụng các lớp `InventoryHttpGateway`, `ProtectedInventoryGateway` ở mục 7.
+This is a **Java 17, JUnit 5, Spring Test, Resilience4j** integration-style test. `MockRestServiceServer` counts real requests emitted by `RestClient`; instantiate isolated breaker/bulkhead instances per test so state does not leak across tests. Uses `InventoryHttpGateway` and `ProtectedInventoryGateway` from Section 7.
 
 ```java
 package example.inventory;
@@ -554,16 +554,16 @@ class InventoryResilienceTest {
         assertEquals(CircuitBreaker.State.OPEN, breaker.getState());
         assertThrows(CallNotPermittedException.class,
             () -> gateway.get("sku-7"));
-        server.verify(); // Hai HTTP calls, không có request thứ ba.
+        server.verify(); // Two HTTP calls, no third request.
     }
 }
 ```
 
-**Điểm cần hiểu:** `MockRestServiceServer` xác minh request Spring gửi xuống request adapter; nó không thử TCP/TLS thật. Test này cũng không chứng minh HALF_OPEN tự hồi phục: nên có ca riêng với **clock hoặc chuyển state có kiểm soát**, cung cấp đủ các lời gọi thành công trong HALF_OPEN và xác minh breaker trở về CLOSED. Không dùng `Thread.sleep(15000)` trong CI để chờ breaker đổi state.
+**Important caveat:** `MockRestServiceServer` verifies requests handed to Spring's request adapter; it does not test real TCP/TLS. This test also does not prove HALF_OPEN recovery: add a separate test with a **controlled clock or state transition**, feed enough successful HALF_OPEN probes, and assert return to CLOSED. Never use `Thread.sleep(15000)` in CI waiting for breaker timers.
 
-### 10.2. Semaphore bulkhead đầy phải từ chối mà không gửi việc thứ hai
+### 10.2. Full semaphore bulkhead must reject without sending a second call
 
-Unit test dùng `CountDownLatch` để giữ lời gọi thứ nhất đang chiếm slot, không dựa vào sleep/race:
+Unit test using `CountDownLatch` to hold the first call in its slot deterministically, avoiding sleeps and races:
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -610,65 +610,64 @@ class SemaphoreBulkheadTest {
 }
 ```
 
-Đây là test **số permit** của một semaphore bulkhead; không thử REST server. Kết hợp thêm HTTP test với mock server để xác minh request bị bulkhead từ chối không được gửi đến upstream. Trong production, kiểm tra executor/connection pool vẫn bị giới hạn và không tạo hàng nghìn requests đang chờ acquire permit.
+This verifies semaphore bulkhead **permit count**, not a REST server. Combine with HTTP mock-server tests proving bulkhead-rejected calls never hit upstream. In production, verify executors and connection pools stay bounded without queuing thousands of threads waiting for permits.
 
-### 10.3. Test matrix cho hệ thống hoàn chỉnh
+### 10.3. Full-system test matrix
 
-| Tình huống | Điều phải chứng minh |
+| Scenario | Must prove |
 | --- | --- |
-| 404/400 nghiệp vụ từ Inventory | Không mở breaker chỉ vì lỗi client; HTTP được ánh xạ đúng |
-| Nhiều 5xx/connection timeout | Breaker OPEN theo ngưỡng/window; lời gọi tiếp theo fail fast |
-| OPEN → HALF_OPEN với ít probe | Không mở flood; thành công phục hồi, thất bại quay OPEN |
-| Bulkhead đã đạt `maxConcurrentCalls` | Lời gọi vượt giới hạn bị từ chối, số outbound không tăng |
-| Gateway/client cùng bật retry | Retry budget không nhân lên; không retry OPEN liên tục |
-| POST tạo reservation timeout sau khi server commit | Giữ idempotency key; không tạo hai reservation |
-| Fallback cache dữ liệu của tenant A | Tenant B không nhận dữ liệu A, TTL/freshness rõ |
-| Hết hạn token khi dependency đang lỗi | Không bypass auth, không log bearer token |
-| Rolling deploy / restart instance | Breaker state mới được khởi tạo có chủ đích, alerts đúng |
-| Dependency hồi phục / health probe | Traffic trở lại có giới hạn, không gây surge tức thời |
+| Business 404/400 from Inventory | Does not open breaker on client errors; HTTP mapped accurately |
+| Sustained 5xx/connect timeouts | Breaker opens per threshold/window; subsequent calls fail fast |
+| OPEN → HALF_OPEN with limited probes | No sudden flood; successes recover, failures reopen |
+| Bulkhead reaches `maxConcurrentCalls` | Excess calls rejected; outbound count stops growing |
+| Gateway/client both have retries | Retry budget does not multiply; OPEN calls are not retried continuously |
+| Reservation POST times out after server commit | Preserves idempotency key; never creates two reservations |
+| Fallback cache with Tenant A's data | Tenant B never sees A's data; TTL/freshness clear |
+| Token expires during dependency outage | Auth is not bypassed; bearer tokens are not logged |
+| Rolling deploy / instance restart | Fresh breaker states initialize cleanly; alerts behave properly |
+| Dependency recovers / health probes | Traffic ramps smoothly without an instant surge |
 
-**Đừng chỉ assert `status().isServiceUnavailable()`:** phải chứng minh upstream **không nhận thêm request** khi breaker OPEN, không có side effect bị lặp sau timeout, và các requests độc lập vẫn hoạt động dưới tải. Cần kiểm thử HTTP trên loopback/WireMock hoặc môi trường integration với network fault injection để kiểm tra socket timeout thật; MockRestServiceServer đơn lẻ không làm được việc đó.
+**Do not assert `status().isServiceUnavailable()` alone:** prove upstream **receives zero extra requests** while OPEN, no side effects duplicate after timeouts, and independent endpoints keep serving under load. Test HTTP over loopback/WireMock or integration environments with network fault injection to exercise real socket timeouts, which `MockRestServiceServer` alone cannot simulate.
 
-## 11. Các phản mẫu và quyết định thay thế
+## 11. Anti-patterns and alternative decisions
 
-| Phản mẫu | Hệ quả | Hướng sửa |
+| Anti-pattern | Consequence | Fix |
 | --- | --- | --- |
-| Tạo `CircuitBreaker` trong mỗi request | State luôn mới; không có window đủ mẫu | Singleton registry/bean theo failure domain |
-| Dùng chung một breaker cho Inventory và Payments | Một upstream lỗi chặn cả upstream khác | Tách breaker/bulkhead theo dependency và criticality |
-| Đếm 400/404 thành lỗi dependency | OPEN dù API vận hành đúng | Phân loại exception theo contract |
-| Bulkhead không có timeout hoặc queue vô hạn | Thay vì fail fast, request nghẽn ở hàng chờ | Bounded permits/queue và tổng deadline |
-| Breaker OPEN nhưng retry mọi lỗi | Tăng công việc vô ích, retry storm | Không retry `CallNotPermittedException` |
-| Chỉ đặt breaker, không đặt read timeout | Lời gọi chậm giữ permit/thread rất lâu | Timeout/deadline thực ở HTTP client |
-| Fallback thành `available=9999` hoặc `success=true` | Tạo dữ liệu giả, sai nghiệp vụ | Chỉ fallback có nguồn, TTL và contract |
-| Dùng `429` cho mọi lỗi dependency | Gán sai trách nhiệm cho caller | `503` cho service unavailable; `429` cho caller quota |
-| Tắt auth khi upstream lỗi | Rò dữ liệu/leo thang quyền đúng lúc sự cố | Kiểm tra quyền trước fallback/cache |
-| Chỉ kiểm tra HTTP status trong test | Không biết upstream còn bị flood hoặc side effect lặp | Đếm outbound calls, DB state, metrics |
+| Creating `CircuitBreaker` per request | Always fresh state; window never fills | Singleton registry/bean per failure domain |
+| Sharing one breaker for Inventory and Payments | One broken upstream blocks healthy ones | Separate breakers/bulkheads by dependency and criticality |
+| Counting 400/404 as dependency failures | Opens even while API works properly | Classify exceptions per contract |
+| Bulkhead without timeout or unbounded queue | Requests pile in queues instead of failing fast | Bounded permits/queues and overall deadline |
+| Breaker OPEN yet retries catch everything | Wasted local work and retry storms | Never retry `CallNotPermittedException` |
+| Breaker configured without read timeout | Slow calls tie up permits/threads indefinitely | Enforce real timeouts/deadlines on HTTP client |
+| Fallback returning `available=9999` or `success=true` | Fabricates false business data | Only use sourced, TTL-bounded, contractual fallbacks |
+| Using `429` for all dependency errors | Blames caller unfairly | `503` for service unavailable; `429` for caller quota |
+| Disabling auth when upstream fails | Data leaks or privilege escalation during incidents | Enforce auth/permissions before fallback/cache |
+| Checking only HTTP status in tests | Misses upstream flooding or duplicate side effects | Count outbound calls, DB state, and metrics |
 
-**Quyết định quan trọng nhất:** nếu một tác vụ cần vài phút và có thể tiếp tục sau client disconnect, một HTTP request blocking với circuit/bulkhead **không phải** giải pháp duy nhất. Chuyển sang `202 Accepted` + operation resource, queue bền vững, idempotency và worker độc lập khi nghiệp vụ cho phép.
+**Most important decision:** if an operation needs minutes and can outlive client disconnects, blocking HTTP requests with circuits/bulkheads are **not** the only option. Switch to `202 Accepted` + operation resources, durable queues, idempotency, and independent workers when business rules allow.
 
-## 12. Bài tập: khoanh vùng lỗi và bảo vệ API đơn hàng
+## 12. Exercise: isolating failures and protecting the Orders API
 
-**Bối cảnh:** Order API nhận khoảng **100 request/giây** cần đọc tồn kho. Inventory thường hoàn tất sau **100 ms**, nhưng khi database bị nghẽn, thời gian xử lý tăng lên **2 giây**. Order API có 80 worker threads dùng chung với các endpoint thanh toán. Client gửi GET và POST tạo reservation; gateway và service hiện cùng tự retry khi timeout.
+**Context:** Order API receives ~**100 requests/second** reading inventory. Inventory normally finishes in **100 ms**, but under DB contention processing jumps to **2 seconds**. Order API has 80 worker threads shared with payment endpoints. Clients send GETs and reservation-creating POSTs; both gateway and service currently auto-retry on timeouts.
 
-**Yêu cầu:**
+**Tasks:**
 
-1. Dùng `inFlight ≈ λ × W` ước lượng concurrency bình thường và khi Inventory chậm; giải thích vì sao các endpoint không dùng Inventory cũng bị ảnh hưởng.
-2. Đề xuất semaphore bulkhead cho Inventory và circuit breaker theo dependency. Chỉ rõ trạng thái CLOSED/OPEN/HALF_OPEN và loại lỗi nào được tính; tại sao phải có `minimumNumberOfCalls`?
-3. Chọn timeout, retry budget và HTTP response cho: caller vượt quota, Inventory timeout, breaker OPEN, SKU không có, reservation đã commit nhưng client mất kết nối.
-4. Viết test để chứng minh 5xx liên tục mở breaker; khi OPEN không còn outbound call; bulkhead không dùng quá N slots; và retry POST không tạo hai reservations.
-5. Nếu fallback lấy cache tồn kho, xác định điều kiện nào được trả `200` và điều kiện nào bắt buộc fail closed; nêu tác động đến authorization và dữ liệu theo tenant.
+1. Using `inFlight ≈ λ × W`, estimate normal concurrency vs. slow Inventory; explain why non-Inventory endpoints also degrade.
+2. Propose a semaphore bulkhead for Inventory and a per-dependency circuit breaker. Specify CLOSED/OPEN/HALF_OPEN states, counted errors, and why `minimumNumberOfCalls` is necessary.
+3. Choose timeouts, retry budgets, and HTTP responses for: caller over quota, Inventory timeout, breaker OPEN, nonexistent SKU, and reservation committed before client disconnect.
+4. Outline tests proving sustained 5xx opens the breaker, OPEN sends zero outbound calls, bulkhead caps at N slots, and POST retries never create two reservations.
+5. If falling back to cached inventory, state when `200` is allowed vs. when fail-closed is mandatory, noting authorization and tenant-data impacts.
 
-**Gợi ý lời giải:** với 100 req/s, 100 ms tương ứng khoảng **10 lời gọi in-flight** nếu ở trạng thái ổn định; với 2 giây là khoảng **200** nếu không giới hạn – vượt năng lực 80 worker. Chọn bulkhead theo khả năng downstream đã đo (ví dụ 12–16 slots ban đầu chỉ để thử tải), timeout nhỏ hơn ngân sách API, breaker có window/ngưỡng đủ mẫu và HALF_OPEN probes hữu hạn. `429` dành cho quota caller, `503` cho dependency unavailable, `404` cho SKU thực sự không tồn tại; timeout sau POST **không chứng minh** reservation thất bại. Với POST, giữ cùng idempotency key/payload và đối soát kết quả hoặc dùng operation resource. Cache chỉ được dùng nếu contract cho phép stale data và auth/tenant vẫn được kiểm tra, không dùng để khẳng định đã giữ hàng.
+**Solution hints:** at 100 req/s, 100 ms implies ~**10 in-flight calls** in steady state; at 2 seconds that becomes ~**200** if unbounded—exceeding the 80 workers. Size the bulkhead to measured downstream capacity (e.g., 12–16 initial slots for load testing), keep timeouts within API budgets, configure breaker windows/thresholds and bounded HALF_OPEN probes. Use `429` for caller quota, `503` for dependency unavailable, and `404` for truly missing SKUs; POST timeout **does not prove** reservation failure. Keep the same idempotency key/payload on POST and reconcile status or use operation resources. Only serve cached data when contracts allow staleness and auth/tenant checks pass—never to confirm hard stock reservations.
 
-## 13. Kết luận và checklist triển khai
+## 13. Conclusion and deployment checklist
 
-Circuit breaker **giảm lời gọi tới dependency đang lỗi**, bulkhead **giữ một lỗi không chiếm hết năng lực của hệ thống**. Hai kỹ thuật bổ trợ nhau nhưng cần timeout thực, retry budget, quota ở ranh giới và fallback đúng nghiệp vụ. Khi OPEN hoặc đầy bulkhead, trả HTTP response theo hợp đồng – thường `503` – thay vì tạo thành công giả; với side effect phải bảo vệ idempotency và kết quả không chắc chắn.
+Circuit breakers **cut calls to failing dependencies**, and bulkheads **keep one failure from consuming the entire system's capacity**. Together they still require real timeouts, retry budgets, boundary quotas, and business-valid fallbacks. When OPEN or bulkhead-full, return contractual HTTP responses—usually `503`—rather than faking success; protect side effects with idempotency and uncertain-outcome handling.
 
-Checklist trước release: xác định failure domain và owner; timeout ở client/DB/gateway; breaker phân loại exceptions đúng; bulkhead/queue hữu hạn; `429/503` và `Retry-After` có ý nghĩa; quyền truy cập và cache không rò tenant; telemetry cảnh báo OPEN/rejection; test không gửi outbound khi fail fast; load/fault-injection xác minh endpoint độc lập vẫn hoạt động.
+Pre-release checklist: define failure domains and owners; set client/DB/gateway timeouts; classify breaker exceptions cleanly; bound bulkheads/queues; emit meaningful `429/503` and `Retry-After`; ensure permissions and caches never leak across tenants; alert on OPEN/rejections; test zero outbound calls when failing fast; and run load/fault-injection tests verifying independent endpoints stay responsive.
 
-### Tham khảo
+### References
 
-- [Resilience4j – CircuitBreaker](https://resilience4j.readme.io/docs/circuitbreaker) và [Bulkhead](https://resilience4j.readme.io/docs/bulkhead): state, sliding window và giới hạn đồng thời.
-- [Resilience4j – Retry](https://resilience4j.readme.io/docs/retry): retry có điều kiện và ngân sách.
-- [RFC 9110 – HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110) và [RFC 9457 – Problem Details](https://www.rfc-editor.org/rfc/rfc9457): ý nghĩa status và lỗi HTTP.
-
+- [Resilience4j – CircuitBreaker](https://resilience4j.readme.io/docs/circuitbreaker) and [Bulkhead](https://resilience4j.readme.io/docs/bulkhead): states, sliding windows, and concurrency limits.
+- [Resilience4j – Retry](https://resilience4j.readme.io/docs/retry): conditional and budgeted retries.
+- [RFC 9110 – HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110) and [RFC 9457 – Problem Details](https://www.rfc-editor.org/rfc/rfc9457): HTTP statuses and error contracts.

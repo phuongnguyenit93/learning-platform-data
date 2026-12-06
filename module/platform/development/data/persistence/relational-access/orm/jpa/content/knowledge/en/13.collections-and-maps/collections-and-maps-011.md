@@ -1,22 +1,22 @@
-# Giữ quyền quản lý tập hợp khi entity đang được theo dõi trong JPA
+# Preserving Collection Management When Entities Are Tracked in JPA
 
-Trong JPA, một entity được **managed** (đang được theo dõi trong *persistence context*) có thể chứa `List`, `Set` hoặc `Map` ánh xạ xuống database. Khi entity đang managed, các collection này không chỉ là “một biến Java chứa dữ liệu”: JPA provider có thể dùng chúng để **theo dõi thay đổi, lưu snapshot, tải lười (*lazy loading*) và quyết định SQL cần ghi khi flush**.
+In JPA, a **managed** entity (currently tracked inside a *persistence context*) can contain `List`, `Set`, or `Map` fields mapped to the database. While the entity is managed, these collections are not merely "Java variables holding data": the JPA provider can use them to **track changes, store snapshots, perform lazy loading, and decide what SQL to emit on flush**.
 
-Vì vậy, thao tác sau tuy hợp lệ về cú pháp Java nhưng có thể gây lỗi hoặc hành vi khó dự đoán trong ORM:
+Consequently, the following operation, though valid Java syntax, can cause errors or unpredictable ORM behavior:
 
 ```java
 order.setLines(new ArrayList<>(incomingLines));
 ```
 
-Trong nhiều mapping, đặc biệt với Hibernate và `orphanRemoval = true`, việc **thay thế hẳn object collection** của entity đang managed có thể làm mất tham chiếu đến collection mà provider đang theo dõi. Cách tiếp cận phù hợp hơn thường là **giữ nguyên đối tượng collection của entity và thay đổi nội dung thông qua các phương thức có kiểm soát**.
+In many mappings—especially with Hibernate and `orphanRemoval = true`—**replacing the entire collection object** on a managed entity can drop the reference to the collection the provider is tracking. A much safer approach is **keeping the entity's existing collection object and modifying its contents through controlled methods**.
 
-> **Nguyên tắc trung tâm:** Khi entity đã managed, hãy để ORM tiếp tục quản lý collection được ánh xạ. Thêm, sửa, xóa phần tử trên collection hiện hữu; hạn chế gán một collection mới vào field. Với quan hệ hai chiều, phải cập nhật đúng owning side; với `orphanRemoval`, phải phân biệt “gỡ liên kết” và “xóa entity con”.
+> **Core principle:** Once an entity is managed, let the ORM continue managing its mapped collection. Add, modify, or remove elements on the existing collection; avoid assigning a new collection instance to the field. For bidirectional relationships, update the owning side properly; with `orphanRemoval`, distinguish "unlinking" from "deleting the child entity".
 
-Bài học tập trung vào điều đó trong chương **Tập hợp và Map** của ORM/JPA: cơ chế managed collection, khác biệt giữa collection entity và collection giá trị, API bảo vệ bất biến, tình huống merge/detached, `Map`, hiệu năng SQL và cách xử lý lỗi thường gặp. Các ví dụ sử dụng API `jakarta.persistence` và một số hành vi đặc trưng của Hibernate; khi chi tiết phụ thuộc provider, bài sẽ nêu rõ.
+This lesson focuses on that topic within the **Collections and Maps** chapter of ORM/JPA: managed collection mechanics, differences between entity collections and value collections, invariant-protecting APIs, merge/detached scenarios, `Map`s, SQL performance, and troubleshooting common errors. Examples use `jakarta.persistence` APIs along with certain Hibernate-specific behaviors; where behavior depends on the provider, the lesson notes it explicitly.
 
-## 1. Một entity chứa collection được JPA quản lý như thế nào?
+## 1. How Does JPA Manage an Entity Containing a Collection?
 
-Giả sử một đơn hàng có nhiều dòng sản phẩm:
+Suppose an order has multiple product lines:
 
 ```java
 @Entity
@@ -32,38 +32,38 @@ public class PurchaseOrder {
 }
 ```
 
-Về mặt Java, `lines` có kiểu giao diện `List<OrderLine>`. Nhưng sau khi JPA tải `PurchaseOrder` từ database, Hibernate có thể sử dụng một loại collection riêng như `PersistentBag`, `PersistentList` hoặc các wrapper khác tùy mapping. Với `Set` hoặc `Map`, provider có thể sử dụng những wrapper tương ứng.
+On the Java side, `lines` has interface type `List<OrderLine>`. Yet after JPA loads `PurchaseOrder` from the database, Hibernate may substitute a custom collection type such as `PersistentBag`, `PersistentList`, or other wrappers depending on the mapping. For `Set` or `Map`, the provider uses corresponding wrappers.
 
-Ý nghĩa:
+Implications:
 
-- Một collection có thể **chưa được tải dữ liệu đầy đủ** nếu mapping là LAZY.
-- Provider có thể lưu **snapshot** để biết những phần tử nào đã thêm, xóa hoặc thay đổi.
-- Một thao tác như `add`, `remove`, `put` hoặc `clear` có thể được provider ghi nhận để đồng bộ tại `flush`.
-- Provider quyết định cách sinh `INSERT`, `DELETE`, `UPDATE` cho bảng liên quan dựa trên mapping, trạng thái entity và cách thay đổi.
-- Cách triển khai cụ thể của wrapper là chi tiết ORM; ứng dụng nên lập trình theo hợp đồng JPA/collection thay vì phụ thuộc trực tiếp vào tên class của Hibernate.
+- A collection may **not be fully loaded yet** if the mapping is `LAZY`.
+- The provider may keep a **snapshot** to track which elements were added, removed, or modified.
+- Operations like `add`, `remove`, `put`, or `clear` can be recorded by the provider to synchronize at `flush`.
+- The provider decides how to emit `INSERT`, `DELETE`, and `UPDATE` for the associated table based on mapping, entity state, and how changes occurred.
+- Exact wrapper implementations are ORM internals; applications should code against `List`, `Set`, or `Map` interfaces rather than depending directly on Hibernate class names.
 
-### Ba trạng thái cần phân biệt
+### Three States to Distinguish
 
-| Trạng thái owner | Collection trong bộ nhớ | Điều gì xảy ra khi sửa? |
+| Owner State | In-Memory Collection | What Happens on Modification? |
 |---|---|---|
-| **New/transient** | Thường là `ArrayList`, `HashSet`, `HashMap` do code khởi tạo | Chỉ thay đổi trạng thái object; cần persist owner và mapping/cascade phù hợp để lưu. |
-| **Managed** | Provider có thể gắn wrapper và snapshot vào persistence context | Các thay đổi phù hợp với mapping có thể được phát hiện và ghi lúc flush. |
-| **Detached** | Object không còn được context hiện tại theo dõi | Sửa collection không tự phát SQL; cần làm việc với managed instance hoặc merge đúng cách. |
+| **New/transient** | Usually `ArrayList`, `HashSet`, `HashMap` initialized by code | Only modifies object state; owner must be persisted with appropriate mapping/cascade to save. |
+| **Managed** | Provider may attach wrapper and snapshot to the persistence context | Mapping-compatible changes can be detected and written on flush. |
+| **Detached** | Object is no longer tracked by the current context | Editing the collection does not emit SQL automatically; work with a managed instance or merge properly. |
 
-Khi code viết:
+When code writes:
 
 ```java
 PurchaseOrder order = entityManager.find(PurchaseOrder.class, 100L);
 List<OrderLine> lines = order.getLines();
 ```
 
-cần xem `lines` là **collection persistent thuộc trạng thái của managed order**. Đây là ý “giữ quyền quản lý tập hợp”: code nghiệp vụ sử dụng collection, còn ORM tiếp tục sở hữu việc theo dõi và đồng bộ nó.
+treat `lines` as **a persistent collection belonging to the managed order's state**. That is what "preserving collection management" means: business code uses the collection while the ORM retains ownership of tracking and synchronizing it.
 
-## 2. Phân biệt thay đổi nội dung và thay thế object collection
+## 2. Mutating Collection Contents vs. Replacing the Collection Object
 
-Hai đoạn code dưới đây rất khác nhau trong bối cảnh managed entity.
+The two snippets below behave very differently on a managed entity.
 
-**Cập nhật nội dung collection hiện có:**
+**Updating the existing collection's contents:**
 
 ```java
 PurchaseOrder order = entityManager.find(PurchaseOrder.class, orderId);
@@ -72,7 +72,7 @@ order.getLines().add(newLine);
 order.getLines().remove(oldLine);
 ```
 
-**Thay thế toàn bộ reference của field:**
+**Replacing the entire field reference:**
 
 ```java
 PurchaseOrder order = entityManager.find(PurchaseOrder.class, orderId);
@@ -80,42 +80,42 @@ PurchaseOrder order = entityManager.find(PurchaseOrder.class, orderId);
 order.setLines(new ArrayList<>(requestLines));
 ```
 
-Đoạn đầu sử dụng collection đang gắn với entity và cho provider cơ hội theo dõi thao tác. Đoạn sau trỏ field `lines` sang một object Java khác. Điều này có thể:
+The first uses the collection attached to the entity, letting the provider track operations. The second points the `lines` field to a different Java object. This can:
 
-1. Khiến wrapper/snapshot cũ không còn được tham chiếu từ entity.
-2. Làm provider phải suy luận lại chênh lệch toàn bộ collection.
-3. Gây lỗi đặc thù Hibernate nếu collection cũ có `orphanRemoval = true` hoặc chiến lược xóa orphan tương ứng.
-4. Không cập nhật owning side trong quan hệ hai chiều nếu phần tử mới chưa được gán parent.
-5. Gây nhiều `DELETE`/`INSERT` hơn mong muốn, đặc biệt với element collection hoặc một số loại list/bag.
-6. Làm mất các object con đã managed và trạng thái đang được theo dõi nếu đầu vào chứa những entity detached hoặc object chưa được persist.
+1. Leave the old wrapper/snapshot unreferenced by the entity.
+2. Force the provider to re-infer diffs across the entire collection.
+3. Trigger Hibernate-specific errors if the old collection uses `orphanRemoval = true` or related orphan-deletion strategies.
+4. Fail to update the owning side in bidirectional relationships if new elements do not have their parent assigned.
+5. Emit more `DELETE`/`INSERT`s than expected, especially with element collections or certain lists/bags.
+6. Lose managed child objects and tracked state if the incoming list holds detached or unpersisted objects.
 
-**Cẩn trọng với phát biểu tuyệt đối:** JPA không định nghĩa một quy tắc chung “mọi phép gán collection mới đều bất hợp lệ”. Một số provider hoặc mapping có thể xử lý thay thế tham chiếu trong những trường hợp nhất định. Tuy nhiên, với mã nghiệp vụ muốn chạy ổn định trên managed entity, **mutate collection hiện hữu và sử dụng API domain** là lựa chọn dễ kiểm soát hơn.
+**Beware of absolute claims:** JPA does not define a universal rule saying "every assignment of a new collection is illegal." Some providers or mappings can handle reference replacement in certain scenarios. However, for business code meant to behave predictably on managed entities, **mutating the existing collection through domain APIs** is far easier to control.
 
-### Một hình dung về vòng đời collection
+### Visualizing the Collection Lifecycle
 
 ```mermaid
 flowchart TD
-    A[Entity được tải vào persistence context] --> B[Provider theo dõi collection và trạng thái]
-    B --> C{Ứng dụng thay đổi thế nào?}
-    C -->|add/remove/put trên collection hiện hữu| D[Provider ghi nhận biến đổi phù hợp mapping]
-    C -->|Gán collection object hoàn toàn mới| E[Collection cũ có thể bị bỏ tham chiếu]
-    D --> F[Flush: tính SQL cần thực thi]
-    E --> G[Khó suy luận delta, có thể lỗi orphan collection]
-    F --> H[Commit hoặc rollback]
+    A[Entity loaded into persistence context] --> B[Provider tracks collection and state]
+    B --> C{How does the application mutate it?}
+    C -->|add/remove/put on existing collection| D[Provider records changes per mapping]
+    C -->|Assign brand-new collection object| E[Old collection may become dereferenced]
+    D --> F[Flush: compute SQL to execute]
+    E --> G[Harder delta tracking; possible orphan collection error]
+    F --> H[Commit or rollback]
 ```
 
-## 3. Ví dụ đầy đủ: `PurchaseOrder` quản lý các `OrderLine`
+## 3. Complete Example: `PurchaseOrder` Managing `OrderLine`s
 
-Giả sử nghiệp vụ yêu cầu:
+Suppose business rules require:
 
-- Một `OrderLine` chỉ thuộc một `PurchaseOrder`.
-- Xóa một dòng khỏi đơn hàng nghĩa là **xóa dòng đó khỏi database**.
-- Mỗi dòng có ID và có thể cập nhật số lượng riêng.
-- Không cho code bên ngoài thay trực tiếp object `List<OrderLine>` của owner.
+- An `OrderLine` belongs to only one `PurchaseOrder`.
+- Removing a line from an order means **deleting that line from the database**.
+- Each line has an ID and can update its quantity independently.
+- External code cannot directly replace the owner's `List<OrderLine>` object.
 
-Đây là một thiết kế có thể dùng `@OneToMany(mappedBy = "order", cascade = ALL, orphanRemoval = true)`.
+This design can use `@OneToMany(mappedBy = "order", cascade = ALL, orphanRemoval = true)`.
 
-### 3.1. Entity phía owner aggregate
+### 3.1. Aggregate Owner Entity
 
 ```java
 import jakarta.persistence.*;
@@ -172,16 +172,16 @@ public class PurchaseOrder {
 }
 ```
 
-Ở đây:
+Here:
 
-- Field collection được **khởi tạo một lần** khi entity mới được tạo.
-- Không có public setter `setLines(List<OrderLine>)`.
-- Getter trả về view không cho bên ngoài trực tiếp sửa collection; các thay đổi đi qua `addLine`/`removeLine`.
-- Các method thao tác **trên chính `lines` hiện hữu**, không dùng `this.lines = new ArrayList<>(...)`.
-- Khi thêm/xóa, helper cập nhật cả field owning `OrderLine.order`.
-- `orphanRemoval = true` có ý nghĩa **xóa entity con** khi nó bị loại khỏi quan hệ sở hữu, không chỉ đặt FK thành `NULL`.
+- The collection field is **initialized once** when the entity is instantiated.
+- There is no public `setLines(List<OrderLine>)` setter.
+- The getter returns an unmodifiable view preventing external code from mutating the collection directly; edits go through `addLine`/`removeLine`.
+- Methods operate **on the existing `lines` instance**, never writing `this.lines = new ArrayList<>(...)`.
+- When adding/removing, helpers also update the owning `OrderLine.order` field.
+- `orphanRemoval = true` means **deleting the child entity** when removed from the owning association, not just setting the FK to `NULL`.
 
-Một entity con tối giản:
+A minimal child entity:
 
 ```java
 import jakarta.persistence.*;
@@ -230,9 +230,9 @@ public class OrderLine {
 }
 ```
 
-Hai class trên giả định mỗi OrderLine chỉ có một owner tại một thời điểm và bị xóa khi gỡ khỏi order. Với `orphanRemoval = true`, **không nên chuyển một OrderLine đang được theo dõi từ order cũ sang order mới** bằng cách remove khỏi collection cũ rồi add vào collection mới nếu nghiệp vụ thật sự muốn giữ cùng hàng; một thao tác loại khỏi owner có thể khiến entity bị lên lịch xóa. Nếu nghiệp vụ cần chuyển con giữa nhiều parent, cân nhắc mô hình **không dùng orphan removal** và một API chuyển owner phù hợp.
+Both classes assume each `OrderLine` has one owner at a time and is deleted when removed from the order. With `orphanRemoval = true`, **do not transfer a tracked `OrderLine` from an old order to a new order** by removing from the old collection and adding to the new collection if the business really intends to keep the same row; removing from the owner can schedule the entity for deletion. If business rules require moving children across parents, consider a model **without orphan removal** and an explicit ownership-transfer API.
 
-### 3.2. Tạo order cùng các dòng mới
+### 3.2. Creating an Order with New Lines
 
 ```java
 @Transactional
@@ -246,9 +246,9 @@ public void createOrder(EntityManager em) {
 }
 ```
 
-Vì `cascade = CascadeType.ALL` bao gồm `PERSIST`, khi persist order, các dòng đã được thêm vào collection có thể được persist theo. Cột `order_id` trong `order_lines` được xác định bởi owning side `OrderLine.order`, đã được helper thiết lập.
+Because `cascade = CascadeType.ALL` includes `PERSIST`, persisting `order` can persist the lines already added to the collection. The `order_id` column in `order_lines` is determined by the owning side `OrderLine.order`, already set by the helper.
 
-SQL minh họa:
+Illustrative SQL:
 
 ```sql
 INSERT INTO purchase_orders (version) VALUES (?);
@@ -260,9 +260,9 @@ INSERT INTO order_lines (order_id, sku, quantity)
 VALUES (?, 'SKU-B', 1);
 ```
 
-Đây là SQL minh họa không phản ánh chính xác mọi câu lệnh, tên cột hoặc thứ tự của provider. Với `IDENTITY`, SQL có thể cần chạy sớm để sinh ID.
+This illustrative SQL does not reflect exact statement counts, column names, or ordering of every provider. With `IDENTITY`, SQL may need to execute early to generate IDs.
 
-### 3.3. Thêm dòng khi order đã managed
+### 3.3. Adding a Line When the Order Is Already Managed
 
 ```java
 @Transactional
@@ -274,14 +274,14 @@ public void addItem(EntityManager em, Long orderId) {
     }
 
     order.addLine(new OrderLine("SKU-C", 3));
-    // Không gọi order.setLines(...).
-    // Cascade PERSIST và transaction giúp đồng bộ entity con.
+    // Do not call order.setLines(...).
+    // Cascade PERSIST and the transaction synchronize the child entity.
 }
 ```
 
-Sau khi collection và owning side được cập nhật, JPA có thể insert dòng mới khi flush.
+Once the collection and owning side are updated, JPA can insert the new line on flush.
 
-### 3.4. Xóa dòng khi order đã managed
+### 3.4. Removing a Line When the Order Is Already Managed
 
 ```java
 @Transactional
@@ -300,21 +300,21 @@ public void removeItem(EntityManager em, Long orderId, Long lineId) {
         );
 
     order.removeLine(found);
-    // orphanRemoval = true -> xóa OrderLine khỏi database khi flush.
+    // orphanRemoval = true -> deletes OrderLine from database on flush.
 }
 ```
 
-Nếu một dòng được loại khỏi collection với `orphanRemoval = true`, provider có thể tạo:
+When a line is removed from the collection with `orphanRemoval = true`, the provider can emit:
 
 ```sql
 DELETE FROM order_lines WHERE id = ?;
 ```
 
-Không cần thay collection thành list mới để biểu diễn “không còn dòng đó”. Xóa đúng **phần tử** và để collection managed tiếp tục được theo dõi.
+No new list needs to replace the collection to express "that line is gone". Remove the exact **element** and let the managed collection remain tracked.
 
-## 4. Vì sao helper methods lại quan trọng?
+## 4. Why Are Helper Methods Important?
 
-Trong quan hệ hai chiều:
+In bidirectional relationships:
 
 ```java
 @OneToMany(mappedBy = "order")
@@ -325,42 +325,42 @@ private List<OrderLine> lines;
 private PurchaseOrder order;
 ```
 
-**Phía owning** là `OrderLine.order`. Nếu thêm child vào collection inverse nhưng không gán parent:
+**The owning side** is `OrderLine.order`. If you add a child to the inverse collection without setting its parent:
 
 ```java
 order.getLines().add(newLine);
-// newLine.getOrder() vẫn null
+// newLine.getOrder() is still null
 ```
 
-thì object graph không nhất quán và foreign key có thể không được ghi đúng.
+the object graph is inconsistent and the foreign key may not be written properly.
 
-Ngược lại, nếu chỉ:
+Conversely, if you only call:
 
 ```java
 newLine.attachTo(order);
 ```
 
-thì owning side đã có giá trị, nhưng `order.lines` hiện tại có thể chưa chứa dòng mới, gây hành vi khó hiểu khi code duyệt collection ngay sau đó.
+the owning side is populated, yet `order.lines` in memory may not contain the new line yet, causing confusing behavior if subsequent code iterates over the collection.
 
-Một helper tốt đáp ứng cả hai điều:
+A good helper achieves both:
 
-1. **Giữ nguyên collection** đang được quản lý.
-2. **Cập nhật đúng owning side** của quan hệ.
+1. **Preserves the managed collection** instance.
+2. **Updates the owning side** of the relationship properly.
 
-Với quan hệ một chiều, không nhất thiết có hai phía để đồng bộ. Với quan hệ nhiều-nhiều hai chiều, cũng phải xác định owning side và thiết kế helper phù hợp thay vì mặc định bên nào gọi `add` cũng sinh SQL.
+For unidirectional relationships, there are not two sides to synchronize. For bidirectional many-to-many relationships, likewise identify the owning side and design appropriate helpers rather than assuming calling `add` on either side generates SQL.
 
-## 5. Lỗi Hibernate: collection bị bỏ tham chiếu khi `orphanRemoval`
+## 5. Hibernate Error: Collection Dereferenced with `orphanRemoval`
 
-Một biểu hiện thường gặp khi code thay reference collection trên managed owner là thông báo có dạng:
+A common symptom when code replaces a collection reference on a managed owner is a message like:
 
 ```text
 A collection with cascade="all-delete-orphan"
 was no longer referenced by the owning entity instance
 ```
 
-Thông báo này thuộc **Hibernate**, không phải tên exception chuẩn mà JPA bắt buộc mọi provider phải phát ra. Nó thường xuất hiện khi Hibernate từng quản lý một collection có orphan-removal, sau đó field của owner được gán sang object collection mới khiến wrapper cũ không còn được owner tham chiếu theo cách mong đợi.
+This message comes from **Hibernate**, not a standard exception name JPA mandates every provider to throw. It typically occurs when Hibernate was managing a collection with orphan-removal, and then the owner's field was reassigned to a new collection object, leaving the old wrapper no longer referenced by the owner as expected.
 
-Ví dụ không nên áp dụng trực tiếp cho managed entity:
+Example not to apply directly to managed entities:
 
 ```java
 @Entity
@@ -374,57 +374,57 @@ public class PurchaseOrder {
     private List<OrderLine> lines = new ArrayList<>();
 
     public void setLines(List<OrderLine> incoming) {
-        this.lines = incoming; // Rủi ro với managed collection.
+        this.lines = incoming; // Risky with managed collections.
     }
 }
 ```
 
-Thao tác có vẻ “thay nội dung”, nhưng về Java nó **thay object field**:
+The operation looks like "replacing contents", yet in Java it **replaces the object field**:
 
 ```text
-Trước:  order.lines ---> Hibernate persistent collection wrapper
-Sau:    order.lines ---> new ArrayList<...>
+Before: order.lines ---> Hibernate persistent collection wrapper
+After:  order.lines ---> new ArrayList<...>
                          |
-                         +-- wrapper cũ không còn ở field
+                         +-- old wrapper no longer in field
 ```
 
-Provider có thể không còn xử lý sự thay đổi như một phép cập nhật bình thường của collection mà nó đang theo dõi.
+The provider may no longer be able to treat the change as a normal update to the collection it was tracking.
 
-### Mẫu thay thế an toàn hơn
+### Safer Alternative Pattern
 
-Không cung cấp setter toàn bộ collection:
+Do not expose a setter for the whole collection:
 
 ```java
-public void addLine(OrderLine line) { /* cập nhật trên lines */ }
+public void addLine(OrderLine line) { /* update on lines */ }
 
-public void removeLine(OrderLine line) { /* cập nhật trên lines */ }
+public void removeLine(OrderLine line) { /* update on lines */ }
 ```
 
-Nếu nghiệp vụ thật sự muốn **thay toàn bộ nội dung**, cần định nghĩa ý nghĩa từng phần tử:
+If business logic genuinely requires **replacing all contents**, define what happens to each element:
 
-- Phần tử nào giữ nguyên ID và chỉ cập nhật field?
-- Phần tử nào là mới?
-- Phần tử nào bị xóa?
-- Có phần tử nào được phép chuyển sang owner khác không?
-- Collection dùng `List` có thứ tự có ý nghĩa hay không?
-- Có cascade và orphan removal không?
+- Which elements keep their ID and only update fields?
+- Which elements are new?
+- Which elements are deleted?
+- Can any elements move to another owner?
+- Does the collection use a `List` whose order is meaningful?
+- Are cascade and orphan removal enabled?
 
-Đừng mặc định `clear(); addAll(incoming);` luôn đúng. Với entity collection và orphan removal, nó có thể tạo xóa/hủy những phần tử vốn cần được giữ lại, hoặc đụng trạng thái entity đã bị lên lịch xóa.
+Do not assume `clear(); addAll(incoming);` is always right. With entity collections and orphan removal, it can delete/destroy elements meant to be retained, or collide with entities already scheduled for deletion.
 
-## 6. `clear()`, `addAll()` và đồng bộ theo chênh lệch
+## 6. `clear()`, `addAll()`, and Diff-Based Synchronization
 
-Khi nói “không thay reference collection”, nhiều người thay bằng:
+When told "do not replace the collection reference", many developers substitute:
 
 ```java
 this.lines.clear();
 this.lines.addAll(incoming);
 ```
 
-Về mặt reference, cách này vẫn giữ object collection hiện hữu. Tuy nhiên **giữ reference là điều kiện kỹ thuật, chưa đủ để bảo đảm đúng nghiệp vụ**.
+Reference-wise, this keeps the existing collection object. However, **keeping the reference is a technical condition, not enough by itself to ensure business correctness**.
 
-### Với `@ElementCollection`
+### With `@ElementCollection`
 
-Ví dụ danh sách các mã nhãn thuần giá trị:
+For example, a list of pure-value label codes:
 
 ```java
 @ElementCollection
@@ -436,7 +436,7 @@ Ví dụ danh sách các mã nhãn thuần giá trị:
 private Set<String> labels = new HashSet<>();
 ```
 
-Nếu yêu cầu “thay toàn bộ bộ nhãn”, có thể:
+If the requirement is "replace the entire label set", you can write:
 
 ```java
 public void replaceLabels(Collection<String> newLabels) {
@@ -449,9 +449,9 @@ public void replaceLabels(Collection<String> newLabels) {
 }
 ```
 
-Đây là **collection của giá trị**, không phải entity độc lập có ID. Provider có thể xóa/chèn lại một hoặc nhiều hàng của collection table, tùy mapping và cách theo dõi.
+This is a **value collection**, not independent entities with IDs. The provider may delete and reinsert one or more rows of the collection table, depending on mapping and tracking.
 
-Với set lớn, nếu chỉ khác một vài phần tử, có thể thao tác theo chênh lệch để giảm thay đổi:
+For large sets where only a few elements differ, you can apply a delta update to minimize changes:
 
 ```java
 public void synchronizeLabels(Set<String> wanted) {
@@ -464,21 +464,21 @@ public void synchronizeLabels(Set<String> wanted) {
 }
 ```
 
-Phép này vẫn có thể kích hoạt tải collection và SQL tùy provider. “Ít thao tác Java” không đồng nghĩa “ít SQL” trong mọi mapping.
+This can still trigger collection loading and SQL depending on the provider. "Fewer Java operations" does not automatically mean "fewer SQL statements" across every mapping.
 
-### Với entity collection và orphan removal
+### With Entity Collections and Orphan Removal
 
-Giả sử request chứa ID của các OrderLine cũ cùng dữ liệu của các dòng mới. Nếu dùng `clear()`, những OrderLine đang managed có thể bị xóa bởi orphan removal trước khi ứng dụng cố thêm lại.
+Suppose a request carries IDs of existing `OrderLine`s alongside data for new lines. Calling `clear()` may mark managed `OrderLine`s for deletion via orphan removal before the application tries to add them back.
 
-Thay vì vậy, **đồng bộ theo ID**:
+Instead, **synchronize by ID**:
 
-1. Xác định những ID hiện có cần giữ.
-2. Với dòng giữ lại, cập nhật field trên **entity đang managed**, không thay bằng một object khác có cùng ID.
-3. Với dòng thật sự bị gỡ, gọi `removeLine` để orphan removal xử lý.
-4. Với dòng mới chưa có ID, gọi `addLine(new OrderLine(...))`.
-5. Duy trì đúng owning side và các bất biến như số lượng dương.
+1. Determine which existing IDs to keep.
+2. For retained lines, update fields on **the managed entity**, rather than substituting another object with the same ID.
+3. For lines truly removed, call `removeLine` so orphan removal handles them.
+4. For new lines without IDs, call `addLine(new OrderLine(...))`.
+5. Maintain the owning side and invariants like positive quantities.
 
-Một skeleton minh họa:
+An illustrative skeleton:
 
 ```java
 public void applyChanges(
@@ -509,13 +509,13 @@ public void applyChanges(
 }
 ```
 
-Giả sử `NewLineCommand` là một DTO với `sku()` và `quantity()`. Đoạn này biểu diễn **ngữ nghĩa “danh sách ID cũ gửi lên là danh sách muốn giữ”**, không phải một API universal; cần xác thực ID thuộc order, dữ liệu trùng, version/authorization và thứ tự theo nghiệp vụ. Đặc biệt, một PATCH request chỉ sửa một dòng **không nên** bị hiểu là thay toàn bộ collection khiến các dòng còn lại bị xóa.
+Assume `NewLineCommand` is a DTO with `sku()` and `quantity()`. This snippet expresses **the semantics "the submitted list of old IDs is the list to retain"**, not a universal API; validate that IDs belong to the order, reject duplicates, check versions/authorization, and handle ordering per business rules. In particular, a `PATCH` request editing a single line **must not** be interpreted as replacing the whole collection and deleting the remaining lines.
 
-## 7. Khi nào collection có thể được tạo hoặc gán mới?
+## 7. When Can a Collection Be Created or Reassigned?
 
-Có ba tình huống khác nhau.
+There are three distinct situations.
 
-### 7.1. Entity mới, chưa managed
+### 7.1. New, Unmanaged Entity
 
 ```java
 public PurchaseOrder() {
@@ -523,55 +523,55 @@ public PurchaseOrder() {
 }
 ```
 
-Khởi tạo collection cho một entity mới là bình thường. Trong constructor/factory có thể tạo nội dung ban đầu miễn sao giữ đúng quan hệ và invariants. Trước khi JPA tiếp nhận, provider chưa có wrapper của chính entity đó để theo dõi.
+Initializing a collection for a new entity is normal. Inside constructors/factories you can populate initial contents provided relationships and invariants are preserved. Before JPA adopts the entity, the provider has not attached a tracking wrapper to it yet.
 
-Tuy nhiên, vẫn nên tránh public setter nhận list tùy ý nếu class dùng lâu dài sau khi entity được load. Một public setter dễ bị gọi lại khi entity đã managed.
+Even so, avoid public setters accepting arbitrary lists if the class will be used after entities are loaded. A public setter is easily called accidentally once the entity is managed.
 
-### 7.2. Entity đang managed
+### 7.2. Managed Entity
 
 ```java
 PurchaseOrder order = em.find(PurchaseOrder.class, id);
 order.addLine(new OrderLine("X", 1));
 ```
 
-Ưu tiên giữ collection hiện có. Đây là trường hợp trọng tâm của bài.
+Prefer keeping the existing collection. This is the core case of this lesson.
 
-### 7.3. Entity detached
+### 7.3. Detached Entity
 
 ```java
 PurchaseOrder detached = loadAndCloseContext();
 detached.addLine(new OrderLine("X", 1));
 ```
 
-Các thao tác chỉ thay object detached. Khi muốn lưu, không nên dựa vào việc `detached` đã sửa là database tự cập nhật. Có thể làm việc trong transaction mới, tải lại managed owner và áp lệnh nghiệp vụ; hoặc sử dụng `merge` đúng ngữ nghĩa nếu phù hợp.
+These operations only modify the detached object. When saving changes, do not assume modifying `detached` updates the database automatically. Open a new transaction, load the managed owner, and apply the business command; or use `merge` with proper semantics when appropriate.
 
-Trong Hibernate, một collection wrapper gắn với session cũ có thể không được tự do sử dụng như một list thông thường ở mọi thời điểm, nhất là nếu chưa được khởi tạo và session đã đóng. Sửa dữ liệu detached cùng object graph lớn cần kế hoạch rõ ràng.
+In Hibernate, a collection wrapper tied to a closed session may not behave freely like a plain list in all situations, especially if uninitialized when the session closed. Editing detached objects with large object graphs requires an explicit plan.
 
-## 8. `EntityManager.merge()` không biến detached instance thành managed
+## 8. `EntityManager.merge()` Does Not Turn the Detached Instance Managed
 
-Một sai lầm phổ biến:
+A common mistake:
 
 ```java
-PurchaseOrder detached = ...; // đã tách khỏi persistence context
+PurchaseOrder detached = ...; // detached from persistence context
 entityManager.merge(detached);
 
 detached.getLines().add(new OrderLine("SKU-Z", 2));
 ```
 
-Theo JPA, `merge` **trả về một managed instance** và sao chép trạng thái theo các quy tắc của merge. Nó không bảo đảm đối tượng `detached` ban đầu trở thành managed. Thay đổi `detached` sau `merge` không mặc nhiên được theo dõi.
+In JPA, `merge` **returns a managed instance** and copies state according to merge rules. It does not make the original `detached` reference managed. Edits to `detached` after `merge` are not automatically tracked.
 
-Đúng hơn:
+More accurately:
 
 ```java
 PurchaseOrder managed = entityManager.merge(detached);
 managed.addLine(new OrderLine("SKU-Z", 2));
 ```
 
-Nhưng ngay cả như vậy, merge một object graph detached với collection không đầy đủ hoặc chứa các entity khác trạng thái có thể gây cập nhật/xóa ngoài ý định, đặc biệt khi mapping có cascade MERGE và orphan removal.
+Even then, merging a detached object graph with incomplete collections or mixed entity states can trigger unintended updates/deletes, especially when mappings use cascade `MERGE` and orphan removal.
 
-### Cách thường rõ nghĩa hơn cho API cập nhật
+### A Clearer Pattern for Update APIs
 
-Thay vì deserialize toàn bộ entity từ request rồi merge:
+Instead of deserializing a whole entity from a request and calling `merge`:
 
 ```java
 @Transactional
@@ -594,13 +594,13 @@ public void updateQuantity(Long orderId, Long lineId, int quantity) {
 }
 ```
 
-Ta tải **managed aggregate**, xác thực quyền sở hữu rồi thao tác trên entity/collection hiện có. API không cần gửi một `List<OrderLine>` hoàn chỉnh chỉ để sửa số lượng của một dòng.
+Load the **managed aggregate**, validate ownership, and mutate the existing entity/collection. The API does not need to submit a complete `List<OrderLine>` just to update one line's quantity.
 
-## 9. `@ElementCollection`: collection giá trị cũng được theo dõi
+## 9. `@ElementCollection`: Value Collections Are Also Tracked
 
-Ngoài quan hệ với entity khác, JPA hỗ trợ collection chứa scalar hoặc `@Embeddable` qua `@ElementCollection`.
+Beyond entity associations, JPA supports collections of scalars or `@Embeddable`s via `@ElementCollection`.
 
-Ví dụ email phụ của một khách hàng:
+Example of a customer's alternate emails:
 
 ```java
 @Entity
@@ -636,7 +636,7 @@ public class Customer {
 }
 ```
 
-Schema minh họa:
+Illustrative schema:
 
 ```sql
 CREATE TABLE customer_emails (
@@ -647,37 +647,37 @@ CREATE TABLE customer_emails (
 );
 ```
 
-Ở đây mỗi email là **giá trị thuộc Customer**, không phải entity có ID riêng. Khi xóa một email khỏi collection, có thể xóa một hàng khỏi collection table; khi xóa Customer, các giá trị collection thường được xóa theo lifecycle của owner.
+Here each email is **a value owned by `Customer`**, not an entity with its own ID. Removing an email from the collection can delete a row from the collection table; deleting `Customer` removes collection values according to the owner's lifecycle.
 
-Một `@ElementCollection` có thể dùng bảng phụ nhưng **các phần tử vẫn không phải entity có lifecycle riêng**. Không gọi `entityManager.remove(email)` để xóa một chuỗi; hãy sửa collection owner.
+An `@ElementCollection` may use an auxiliary table, yet **its elements still lack independent entity lifecycles**. Do not call `entityManager.remove(email)` to delete a string; modify the owner's collection instead.
 
-### Vì sao vẫn cần giữ collection wrapper?
+### Why Still Preserve the Collection Wrapper?
 
-Vì provider cũng theo dõi thay đổi các phần tử giá trị. Dù dùng `Set<String>` hay `List<SomeEmbeddable>`, việc thay toàn bộ object collection trong field managed có thể dẫn đến việc ORM phải xử lý lại mapping và snapshots. Thao tác trên instance hiện tại và giữ API rõ nghĩa thường dễ bảo trì hơn.
+Because the provider tracks changes on value elements too. Whether using `Set<String>` or `List<SomeEmbeddable>`, replacing the whole collection object in a managed field can force the ORM to reprocess mappings and snapshots. Mutating the existing instance through a clear API is much easier to maintain.
 
-## 10. `List`, `Set` và `Map`: cấu trúc Java ảnh hưởng ánh xạ
+## 10. `List`, `Set`, and `Map`: How Java Structures Affect Mapping
 
-| Kiểu | Ý nghĩa trong Java | Điểm lưu ý với JPA |
+| Type | Meaning in Java | JPA Considerations |
 |---|---|---|
-| `List<E>` | Có thứ tự truy cập, cho phép phần tử trùng theo hợp đồng List | Muốn lưu **thứ tự bền vững**, cân nhắc `@OrderColumn` hoặc phương án khác; hành vi SQL phụ thuộc mapping. |
-| `Set<E>` | Không có phần tử trùng theo `equals`/`hashCode` | Equality ổn định là rất quan trọng, nhất là entity có ID được sinh sau persist. |
-| `Map<K,V>` | Truy cập phần tử theo key, mỗi key duy nhất | Phải xác định key lưu ở đâu: thuộc tính entity, cột key riêng, hay một entity key. |
-| `Collection<E>` | Khái quát thao tác thêm/xóa/duyệt | Khả năng đặt hàng, trùng lặp và cách ORM theo dõi tùy mapping cụ thể. |
+| `List<E>` | Access order, allows duplicates under `List` contract | To persist **durable order**, consider `@OrderColumn` or another approach; SQL behavior depends on mapping. |
+| `Set<E>` | No duplicate elements per `equals`/`hashCode` | Stable equality is crucial, especially for entities with post-persist generated IDs. |
+| `Map<K,V>` | Access elements by key, each key unique | Must specify where the key lives: entity attribute, separate key column, or entity key. |
+| `Collection<E>` | Generalizes add/remove/iterate operations | Ordering, duplicates, and ORM tracking depend on the specific mapping. |
 
-Việc đổi `List` sang `Set` không chỉ là “tối ưu code”:
+Switching `List` to `Set` is not just a "code optimization":
 
-- `Set` đòi chiến lược `equals/hashCode` phù hợp.
-- `List` có thể cần thứ tự ổn định theo nghiệp vụ, khác với thứ tự không được bảo đảm từ SQL.
-- `Map` đòi quy tắc xác định key ổn định.
-- Mapping và SQL khi insert/remove/reorder có thể khác nhau đáng kể.
+- `Set` demands an appropriate `equals/hashCode` strategy.
+- `List` may need business-stable ordering, distinct from unguaranteed SQL order.
+- `Map` demands stable key identification rules.
+- Mappings and SQL for insert/remove/reorder can differ substantially.
 
-Hãy chọn loại collection theo ngữ nghĩa nghiệp vụ trước rồi mới cân nhắc hiệu năng và cấu hình provider.
+Pick the collection type from business semantics first, then tune performance and provider settings.
 
-## 11. `List` có thứ tự: `@OrderBy` khác `@OrderColumn`
+## 11. Ordered `List`: `@OrderBy` vs. `@OrderColumn`
 
-Một `List<OrderLine>` không tự đảm bảo database luôn trả về cùng thứ tự nếu mapping không có chiến lược đặt hàng. Có hai cơ chế dễ nhầm:
+A `List<OrderLine>` does not guarantee the database returns the same order unless the mapping defines an ordering strategy. Two mechanisms are easily confused:
 
-**Sắp xếp khi đọc theo thuộc tính:**
+**Sorting on read by attribute:**
 
 ```java
 @OneToMany(mappedBy = "order")
@@ -685,9 +685,9 @@ Một `List<OrderLine>` không tự đảm bảo database luôn trả về cùng
 private List<OrderLine> lines = new ArrayList<>();
 ```
 
-`@OrderBy` sắp xếp dựa trên giá trị thuộc tính trong entity/embeddable và không mặc nhiên tạo một cột để JPA lưu các vị trí trong `List`.
+`@OrderBy` sorts based on attribute values in the entity/embeddable and does not implicitly create a column for JPA to store `List` positions.
 
-**Lưu vị trí collection trong cột:**
+**Storing collection positions in a column:**
 
 ```java
 @OneToMany
@@ -696,37 +696,37 @@ private List<OrderLine> lines = new ArrayList<>();
 private List<OrderLine> lines = new ArrayList<>();
 ```
 
-Đây là một **biến thể mapping một chiều** minh họa cách dùng `@OrderColumn`; nó không phải cấu hình thay thế trực tiếp cần sao chép vào mapping `mappedBy` phía trên. Khi `@OrderColumn` được dùng, JPA quản lý các giá trị vị trí trên bảng phù hợp, và reorder có thể dẫn đến nhiều câu `UPDATE`.
+This is a **unidirectional mapping variant** illustrating `@OrderColumn`; it is not a drop-in snippet to copy onto the `mappedBy` mapping above. When `@OrderColumn` is used, JPA manages position values in the appropriate table, and reordering can emit multiple `UPDATE`s.
 
-**Bài học liên quan:** giữ nguyên collection instance khi reorder không có nghĩa reorder miễn phí. Các thao tác `remove(index)`, `add(index, value)` có thể đòi cập nhật các vị trí khác. Nếu vị trí hiển thị có ý nghĩa nghiệp vụ, cần xem dữ liệu và SQL thực tế.
+**Related lesson:** preserving the collection instance during a reorder does not make reordering free. Operations like `remove(index)` or `add(index, value)` may require updating other positions. If display positions have business meaning, check actual data and SQL.
 
-## 12. `Set`, entity equality và ID sinh tự động
+## 12. `Set`, Entity Equality, and Auto-Generated IDs
 
-Ví dụ:
+Example:
 
 ```java
 @OneToMany(mappedBy = "order")
 private Set<OrderLine> lines = new HashSet<>();
 ```
 
-Một `HashSet` xác định trùng lặp qua `equals` và `hashCode`. Nếu entity có ID được sinh sau persist, cách viết:
+`HashSet` checks duplicates using `equals` and `hashCode`. If an entity gets its ID after `persist`, writing:
 
 ```java
 @Override
 public int hashCode() {
-    return Objects.hash(id); // id từ null thành giá trị sau persist
+    return Objects.hash(id); // id changes from null to a value after persist
 }
 ```
 
-có thể gây vấn đề nếu hash code thay đổi **sau khi phần tử đã nằm trong Set**. Khi đó việc `remove`/`contains` có thể không hoạt động như người viết dự kiến, dẫn đến trạng thái collection khó đồng bộ.
+can cause failures if the hash code changes **after the element is already in the `Set`**. Then `remove`/`contains` may not work as expected, leaving collection state difficult to synchronize.
 
-Không có một công thức `equals/hashCode` tuyệt đối phù hợp mọi entity JPA, nhất là khi xét proxy, ID sinh và business keys. Cần chọn chiến lược nhất quán, tránh tính hash từ các field thay đổi sau khi thêm vào Set, và hiểu tình trạng ID trước/sau persist.
+There is no single `equals/hashCode` recipe suitable for every JPA entity, especially considering proxies, generated IDs, and business keys. Pick a consistent strategy, avoid computing hashes from fields that mutate after insertion into a `Set`, and understand ID state before/after `persist`.
 
-Với `@ElementCollection Set<String>`, chuỗi là giá trị bất biến nên bài toán dễ hơn. Với `Set<Embeddable>` mutable, việc sửa các field tham gia `hashCode` trong khi object ở Set cũng có thể phá lookup.
+With `@ElementCollection Set<String>`, strings are immutable so things are simpler. With a mutable `Set<Embeddable>`, mutating fields used in `hashCode` while the object sits in the `Set` also breaks lookups.
 
-### Không dùng `equals` để so ID nghiệp vụ một cách tùy tiện
+### Do Not Abuse `equals` for Arbitrary Business ID Matching
 
-Nếu API muốn xóa OrderLine ID 12, cách an toàn là tìm theo ID:
+If an API wants to remove `OrderLine` ID 12, the safe approach is finding it by ID:
 
 ```java
 OrderLine target = lines.stream()
@@ -737,28 +737,28 @@ OrderLine target = lines.stream()
 removeLine(target);
 ```
 
-Không nên tạo `new OrderLine(...)` rồi `remove` và hy vọng collection sẽ coi object mới là cùng một entity, trừ khi chiến lược equality được thiết kế chính xác cho mục tiêu đó.
+Do not instantiate `new OrderLine(...)`, pass it to `remove`, and expect the collection to treat the new object as the same entity unless equality was explicitly designed for that exact purpose.
 
-## 13. `Map` trong JPA: hai cách hiểu về khóa
+## 13. `Map` in JPA: Two Ways to Understand Keys
 
-Trong Java:
+In Java:
 
 ```java
 Map<String, String> translations = new HashMap<>();
-translations.put("vi", "Bàn phím");
+translations.put("vi", "Ban phim");
 translations.put("en", "Keyboard");
 ```
 
-Khi map được lưu bằng JPA, cần phân biệt:
+When a map is persisted with JPA, distinguish:
 
-1. **Key là dữ liệu độc lập của collection table**, ví dụ cột `locale` cùng cột `label`. Phù hợp với `@ElementCollection Map<String,String>`.
-2. **Key lấy từ một thuộc tính của entity value**, ví dụ `ProductTranslation.locale`. Phù hợp với `@MapKey(name = "locale")` trong entity association.
+1. **Key is independent data in a collection table**, e.g., column `locale` alongside column `label`. Fits `@ElementCollection Map<String,String>`.
+2. **Key comes from an attribute of the value entity**, e.g., `ProductTranslation.locale`. Fits `@MapKey(name = "locale")` in an entity association.
 
-Hai cách có ý nghĩa cập nhật khác nhau. Việc thay `Map` instance ở managed entity vẫn có các rủi ro chung như `List`/`Set`; thêm vào đó còn cần bảo đảm key ổn định và đồng bộ với đối tượng mà nó biểu diễn.
+Both have different update semantics. Replacing the `Map` instance on a managed entity carries the same general risks as `List`/`Set`; additionally, you must keep keys stable and synchronized with the objects they represent.
 
-## 14. Ví dụ `@ElementCollection Map<String, String>`
+## 14. Example: `@ElementCollection Map<String, String>`
 
-Một sản phẩm lưu tên hiển thị theo ngôn ngữ, không cần tạo entity riêng cho từng bản dịch:
+A product stores display names per language without needing a separate entity per translation:
 
 ```java
 import jakarta.persistence.*;
@@ -792,7 +792,7 @@ public class Product {
         if (text == null || text.isBlank()) {
             throw new IllegalArgumentException("Label required");
         }
-        labels.put(locale, text); // Cập nhật map hiện có.
+        labels.put(locale, text); // Updates existing map.
     }
 
     public void removeLabel(String locale) {
@@ -805,7 +805,7 @@ public class Product {
 }
 ```
 
-DDL minh họa:
+Illustrative DDL:
 
 ```sql
 CREATE TABLE product_labels (
@@ -817,18 +817,18 @@ CREATE TABLE product_labels (
 );
 ```
 
-Điểm quan trọng:
+Key points:
 
-- `@ElementCollection` cho biết các phần tử là **giá trị thuộc Product**.
-- `@CollectionTable` chọn bảng của collection.
-- `@MapKeyColumn` mô tả cột lưu **key của map**.
-- `@Column` mô tả cột lưu **value** (ở đây là `String`).
-- `labels.put("vi", "...")` thay đổi một entry trong **map hiện hữu**; provider đồng bộ bảng collection khi flush.
-- `labels = new HashMap<>(requestLabels)` thay thế map đang managed, nên không phải lựa chọn mặc định cho cập nhật.
+- `@ElementCollection` indicates elements are **values belonging to `Product`**.
+- `@CollectionTable` selects the collection's table.
+- `@MapKeyColumn` describes the column holding the **map key**.
+- `@Column` describes the column holding the **value** (here `String`).
+- `labels.put("vi", "...")` modifies an entry inside **the existing map**; the provider synchronizes the collection table on flush.
+- `labels = new HashMap<>(requestLabels)` replaces the managed map, so it is not the default way to update.
 
-### Thay toàn bộ nội dung map giá trị
+### Replacing the Entire Contents of a Value Map
 
-Khi muốn đổi toàn bộ bộ nhãn, có thể chọn chính sách replace giá trị:
+When you want to replace the entire label set, you can choose value-replacement semantics:
 
 ```java
 public void replaceLabels(Map<String, String> incoming) {
@@ -849,7 +849,7 @@ public void replaceLabels(Map<String, String> incoming) {
 }
 ```
 
-Đây là **cập nhật collection giá trị** theo semantics “thay tất cả”. Nếu số entries rất lớn hoặc chỉ thay một vài key, một phương thức đồng bộ theo chênh lệch sẽ hợp lý hơn.
+This is a **value collection update** with "replace all" semantics. If entry counts are large or only a few keys changed, a diff-based synchronization method is wiser.
 
 ```java
 public void synchronizeLabels(Map<String, String> wanted) {
@@ -863,11 +863,11 @@ public void synchronizeLabels(Map<String, String> wanted) {
 }
 ```
 
-Vẫn giữ nguyên map instance và có thể giảm số thao tác xóa/thêm. Tuy nhiên SQL thực tế còn tùy Hibernate/JPA provider, mapping, batching và cơ chế snapshot; không thể cam kết đúng một `UPDATE` cho mỗi `put`.
+This keeps the map instance intact and can reduce deletions/insertions. Still, actual SQL depends on the Hibernate/JPA provider, mapping, batching, and snapshot mechanism; you cannot assume exactly one `UPDATE` per `put`.
 
-## 15. `@MapKey(name = "...")` khi value là entity
+## 15. `@MapKey(name = "...")` When Values Are Entities
 
-Giả sử mỗi bản dịch có ID, trạng thái kiểm duyệt và lịch sử riêng. Khi đó các bản dịch có thể là entity:
+Suppose each translation needs an ID, moderation status, and history. Translations can then be entities:
 
 ```java
 @Entity
@@ -908,7 +908,7 @@ public class ProductTranslation {
 }
 ```
 
-Owner aggregate ánh xạ map:
+The owning aggregate maps the `Map`:
 
 ```java
 @Entity
@@ -957,117 +957,117 @@ public class ProductCatalog {
 }
 ```
 
-Các class trong ví dụ sử dụng imports chuẩn của Jakarta Persistence, `Map`, `HashMap`, `Collections` và `Objects`.
+The classes in this example use standard Jakarta Persistence imports, `Map`, `HashMap`, `Collections`, and `Objects`.
 
-Chú ý:
+Note:
 
-- `@MapKey(name = "locale")` dùng **tên thuộc tính Java của ProductTranslation** để xác định key.
-- Nó không giống `@MapKeyColumn` trên element collection key/value thuần.
-- Field `ProductTranslation.product` giữ FK `product_id` và là owning side của association.
-- `Map` ở `ProductCatalog` là inverse side; helper phải cập nhật cả map lẫn owning reference.
-- `orphanRemoval = true` sẽ coi phần tử bị gỡ là orphan trong vòng đời collection.
+- `@MapKey(name = "locale")` uses **the Java attribute name on `ProductTranslation`** to determine the key.
+- It is not the same as `@MapKeyColumn` on pure key/value element collections.
+- `ProductTranslation.product` holds the `product_id` FK and is the owning side of the association.
+- The `Map` on `ProductCatalog` is the inverse side; helpers must update both the map and the owning reference.
+- `orphanRemoval = true` treats removed elements as orphans in the collection lifecycle.
 
-### Map key lấy từ thuộc tính entity phải ổn định
+### Map Keys Derived from Entity Attributes Must Be Stable
 
-Nếu một `ProductTranslation` đang ở map với key `"vi"` mà code đổi `translation.locale` thành `"vi-VN"`, map Java **không được bảo đảm tự động đổi key**. Provider có thể không đồng bộ cấu trúc map trong bộ nhớ chỉ vì thuộc tính dùng làm key đã đổi.
+If a `ProductTranslation` sits in the map under key `"vi"` and code mutates `translation.locale` to `"vi-VN"`, the Java map **is not guaranteed to re-key automatically**. The provider may not synchronize the in-memory map structure merely because the key-providing attribute changed.
 
-Do đó, với map có `@MapKey(name = "locale")`:
+Therefore, with maps using `@MapKey(name = "locale")`:
 
-- Nên xem `locale` là **khóa ổn định** trong vòng đời phần tử, hoặc
-- Thiết kế thao tác đổi key có kiểm soát, gỡ entry cũ, cập nhật thuộc tính và thêm lại đúng cách, đồng thời hiểu rủi ro orphan removal/constraint.
-- Nếu key thực sự có thể đổi thường xuyên, cân nhắc dùng ID riêng, không gắn lifecycle của entity với việc thay key, hoặc chọn mapping đơn giản hơn.
+- Treat `locale` as a **stable key** during the element's lifecycle, or
+- Design a controlled re-key operation that removes the old entry, updates the attribute, and re-adds it properly while accounting for orphan removal and constraints.
+- If keys truly change often, consider using separate IDs, decoupling entity lifecycle from key changes, or choosing a simpler mapping.
 
-Trong ví dụ này, cố ý **không cung cấp setter cho `locale`**; đổi ngôn ngữ nên là một quyết định nghiệp vụ tách biệt, có thể xem như thay bản dịch cũ bằng bản dịch mới.
+In this example, **no setter is intentionally provided for `locale`**; changing language should be a separate business decision, effectively replacing the old translation with a new one.
 
-## 16. `Map.remove(key)` có đồng nghĩa `DELETE` không?
+## 16. Does `Map.remove(key)` Mean `DELETE`?
 
-Phải đọc mapping.
+Check the mapping.
 
-| Mapping | `map.remove(key)` thường có ý nghĩa |
+| Mapping | What `map.remove(key)` usually means |
 |---|---|
-| `@ElementCollection Map<K,V>` | Gỡ giá trị khỏi collection thuộc owner; provider có thể xóa hàng collection table tương ứng. |
-| `@OneToMany(mappedBy = ..., orphanRemoval = true) Map<K,Entity>` | Entity bị gỡ khỏi collection sở hữu có thể bị xóa khỏi database. |
-| `@OneToMany` không orphan removal | Gỡ khỏi map inverse **không tự thay FK** nếu owning side không cập nhật. |
-| `@ManyToMany Map<K,Entity>` | Gỡ liên kết trong join table theo owning mapping; không mặc nhiên xóa entity đích. |
+| `@ElementCollection Map<K,V>` | Removes a value from the owner's collection; provider may delete the matching collection-table row. |
+| `@OneToMany(mappedBy = ..., orphanRemoval = true) Map<K,Entity>` | Entity removed from the owning collection may be deleted from the database. |
+| `@OneToMany` without orphan removal | Removing from an inverse map **does not automatically update the FK** if the owning side is unchanged. |
+| `@ManyToMany Map<K,Entity>` | Removes the link in the join table per owning mapping; does not delete the target entity by default. |
 
-Đừng viết helper Map chỉ có:
+Do not write a `Map` helper with only:
 
 ```java
 translations.remove(locale);
 ```
 
-rồi mặc định foreign key hoặc row entity tự xử lý đúng trong mọi trường hợp. Với quan hệ hai chiều, helper cần cập nhật owning side nếu ngữ nghĩa của thao tác là gỡ quan hệ.
+and assume foreign keys or entity rows are always handled properly. For bidirectional associations, helpers must update the owning side when the operation means removing the relationship.
 
-Ngược lại, nếu remove khỏi `@ElementCollection`, phần tử không có entity ID riêng nên collection owner chính là nguồn thông tin về những giá trị hiện tồn tại.
+Conversely, when removing from an `@ElementCollection`, elements lack separate entity IDs, so the owner's collection itself is the source of truth for existing values.
 
-## 17. `Map` với key từ entity khác: tránh nhầm `@MapKeyJoinColumn`
+## 17. `Map` with Keys from Another Entity: Avoid Confusing `@MapKeyJoinColumn`
 
-JPA hỗ trợ các kiểu map phức tạp hơn, như key là một entity thay vì `String` hoặc `Long`. Khi key là entity được lưu qua khóa ngoại, `@MapKeyJoinColumn` có thể dùng để ánh xạ cột join cho key trong mapping tương ứng.
+JPA supports more complex maps where keys are entities rather than `String` or `Long`. When a key is an entity persisted via a foreign key, `@MapKeyJoinColumn` maps the join column for the key in the appropriate mapping.
 
-Không nên dùng `@MapKeyColumn` một cách máy móc cho entity key. Khác biệt ý nghĩa:
+Do not mechanically use `@MapKeyColumn` for entity keys. Semantic differences:
 
-- `@MapKeyColumn` thường mô tả **basic map key** được lưu như một cột dữ liệu.
-- `@MapKey(name = "...")` lấy key từ **thuộc tính của value entity**.
-- `@MapKeyJoinColumn` ánh xạ **foreign key tham chiếu entity dùng làm map key**.
+- `@MapKeyColumn` normally describes a **basic map key** stored as a data column.
+- `@MapKey(name = "...")` derives the key from **an attribute of the value entity**.
+- `@MapKeyJoinColumn` maps **a foreign key referencing the entity used as the map key**.
 
-Đối với đa số use case như nhãn theo locale hoặc dòng sản phẩm theo mã SKU, map key scalar ổn định đơn giản hơn, dễ hiểu và dễ kiểm soát dirty checking.
+For most use cases such as labels by locale or product lines by SKU, stable scalar map keys are simpler, clearer, and easier to control under dirty checking.
 
-## 18. Khi `Map` hoặc `Set` có key mutable
+## 18. When a `Map` or `Set` Has Mutable Keys
 
-Ví dụ:
+Example:
 
 ```java
 Map<String, ProductTranslation> byLocale = ...;
 ProductTranslation translation = byLocale.get("vi");
 ```
 
-Nếu code sửa thuộc tính `translation.locale` thành `"en"` mà không cập nhật map, vẫn có thể xảy ra:
+If code mutates `translation.locale` to `"en"` without updating the map, you can end up with:
 
 ```text
 byLocale.get("vi") -> translation(locale="en")
 byLocale.get("en") -> null
 ```
 
-Đó là **lỗi nhất quán trong object graph Java** trước cả khi xét SQL. Trong JPA managed collection, provider còn phải giải quyết ảnh hưởng tới snapshot và key columns. Tránh các thao tác này bằng quy tắc bất biến của key hoặc method thay key có kiểm soát.
+That is **an inconsistency bug in the Java object graph** before SQL is even considered. In JPA managed collections, the provider must also reconcile snapshot and key columns. Prevent this via key immutability rules or controlled key-replacement methods.
 
-Với `Set<Entity>`, thay field được sử dụng bởi `equals`/`hashCode` sau khi thêm vào set gây vấn đề tương tự: entity vẫn nằm trong backing collection nhưng `contains`/`remove` có thể không tìm đúng vị trí.
+With `Set<Entity>`, changing fields used by `equals`/`hashCode` after adding to the set causes the same problem: the entity remains in the backing collection, yet `contains`/`remove` may no longer locate it.
 
-**Thiết kế key ổn định thường quan trọng hơn việc chọn HashMap hay TreeMap**. Nếu cần thứ tự có ý nghĩa trong Map, điều đó là một yêu cầu mapping/đọc riêng; không nên mặc định cách sắp xếp của Java Map được lưu xuống database.
+**Designing stable keys usually matters more than choosing `HashMap` vs. `TreeMap`.** If meaningful ordering is required in a `Map`, that is a separate mapping/read requirement; do not assume Java `Map` ordering is automatically persisted to the database.
 
-## 19. Lazy loading và thời điểm thao tác trên managed collection
+## 19. Lazy Loading and Timing of Operations on Managed Collections
 
-Thông thường `@OneToMany` và `@ElementCollection` có mặc định `LAZY`. Khi lấy owner:
+Normally `@OneToMany` and `@ElementCollection` default to `LAZY`. When fetching the owner:
 
 ```java
 PurchaseOrder order = entityManager.find(
     PurchaseOrder.class, orderId);
 ```
 
-collection `order.lines` có thể chưa được tải. Khi code gọi:
+the `order.lines` collection may not be loaded yet. When code calls:
 
 ```java
 order.getLines().size();
 ```
 
-provider có thể thực hiện SELECT để tải collection hoặc thực thi chiến lược khác tùy phiên bản/optimization. Dù không truy cập từng phần tử, các thao tác `clear`, `removeIf`, `putAll` cũng có thể khiến ORM cần tải hoặc kiểm tra trạng thái hiện hữu để tính delta.
+the provider may issue a `SELECT` to load the collection or apply another strategy depending on version/optimizations. Even without iterating individual elements, operations like `clear`, `removeIf`, and `putAll` can still force the ORM to load or inspect existing state to compute deltas.
 
-Một lỗi phổ biến:
+A common error:
 
 ```java
-PurchaseOrder detached = service.loadOrder(); // transaction đã đóng
-detached.getLines().size(); // có thể gặp lỗi lazy
+PurchaseOrder detached = service.loadOrder(); // transaction already closed
+detached.getLines().size(); // may throw lazy error
 ```
 
-Trong Hibernate, thao tác với collection LAZY chưa khởi tạo sau khi session đóng có thể ném `LazyInitializationException`. Giải pháp không phải thay wrapper bằng `new ArrayList<>()` cho khỏi lỗi, vì như vậy lại làm mất dữ liệu hoặc làm sai trạng thái collection.
+In Hibernate, touching an uninitialized `LAZY` collection after the session closes can throw `LazyInitializationException`. The solution is never replacing the wrapper with `new ArrayList<>()` to silence the error, as that loses data or corrupts collection state.
 
-Giải pháp phù hợp hơn là:
+Better solutions are:
 
-1. Thực hiện thao tác nghiệp vụ trong transaction với managed entity.
-2. Tải trước collection cần thiết qua `JOIN FETCH` hoặc entity graph khi use case yêu cầu.
-3. Trả DTO ra API thay vì serialize trực tiếp object graph lớn và dựa vào lazy loading ngoài transaction.
-4. Dùng truy vấn chuyên biệt nếu chỉ cần đếm hoặc cập nhật một phần tử, thay vì luôn tải toàn collection.
+1. Perform business operations inside a transaction on managed entities.
+2. Preload needed collections via `JOIN FETCH` or entity graphs when the use case demands it.
+3. Return DTOs to APIs instead of serializing large object graphs and relying on lazy loading outside transactions.
+4. Use dedicated queries when only counting or updating a single element instead of loading the entire collection.
 
-### Ví dụ fetch join
+### Fetch Join Example
 
 ```java
 PurchaseOrder order = entityManager.createQuery(
@@ -1079,22 +1079,22 @@ PurchaseOrder order = entityManager.createQuery(
 .getSingleResult();
 ```
 
-Cách fetch phù hợp phụ thuộc kích thước collection; fetch join một tập hợp lớn hoặc nhiều collection cùng lúc có thể tạo số hàng SQL lớn và tác động tới phân trang. Không dùng fetch join bừa bãi chỉ để tránh việc xác định ranh giới transaction.
+The right fetch strategy depends on collection size; fetch-joining huge collections or multiple collections at once can inflate SQL row counts and break pagination. Do not use fetch joins indiscriminately just to avoid defining transaction boundaries.
 
-## 20. Trạng thái collection và transaction: thay đổi chưa phải đã lưu
+## 20. Collection State and Transactions: Modified Does Not Mean Saved
 
-Xét service:
+Consider a service:
 
 ```java
 @Transactional
 public void addLabel(Long productId, String locale, String label) {
     Product product = entityManager.find(Product.class, productId);
     product.putLabel(locale, label);
-    // Method kết thúc, transaction manager xử lý flush/commit.
+    // Method ends, transaction manager handles flush/commit.
 }
 ```
 
-Luồng thông thường:
+Typical flow:
 
 ```mermaid
 sequenceDiagram
@@ -1102,45 +1102,45 @@ sequenceDiagram
     participant PC as Persistence Context
     participant DB as Database
     S->>PC: find managed Product
-    PC-->>S: Product với Map managed
+    PC-->>S: Product with managed Map
     S->>PC: labels.put(locale, label)
-    Note over PC: Thay đổi collection được ghi nhận/theo dõi
-    S->>PC: flush khi cần
-    PC->>DB: SQL trên product_labels
-    DB-->>PC: SQL thành công hoặc lỗi constraint
-    S->>DB: commit hoặc rollback
+    Note over PC: Collection change recorded/tracked
+    S->>PC: flush when needed
+    PC->>DB: SQL on product_labels
+    DB-->>PC: SQL succeeds or constraint error
+    S->>DB: commit or rollback
 ```
 
-**Đưa một phần tử vào map trong Java không đồng nghĩa nó đã xuất hiện bền vững trong database**. Provider có thể trì hoãn câu SQL cho tới flush. SQL đã gửi vẫn có thể rollback.
+**Putting an element into a Java map does not mean it is durably saved in the database yet.** The provider can defer SQL until flush. Sent SQL can still roll back.
 
-Nếu transaction thất bại, trạng thái Java trong những entity còn giữ reference không được đảm bảo tự quay về giá trị trước khi thao tác; sau rollback nên kết thúc/loại bỏ persistence context không còn phù hợp và tải lại dữ liệu nếu cần.
+If a transaction fails, Java state in entities still holding references is not guaranteed to revert to pre-operation values; after rollback, discard/close the failed persistence context and reload data if needed.
 
-## 21. Phân biệt entity collection và value collection về vòng đời
+## 21. Lifecycle Differences Between Entity Collections and Value Collections
 
-Hai ví dụ dưới đây có vẻ giống nhau trong Java:
+Two declarations look similar in Java:
 
 ```java
 List<OrderLine> lines;
 Set<String> labels;
 ```
 
-nhưng chúng là hai mapping rất khác nhau.
+yet they are completely different mappings.
 
-| Đặc điểm | `@OneToMany List<OrderLine>` | `@ElementCollection Set<String>` |
+| Characteristic | `@OneToMany List<OrderLine>` | `@ElementCollection Set<String>` |
 |---|---|---|
-| Phần tử | Entity có ID riêng | Basic value, không có entity ID |
-| Có thể `find` phần tử theo ID? | Có, nếu entity được ánh xạ và có ID | Không |
-| Persistence lifecycle | Entity có thể new, managed, detached, removed | Giá trị đi theo collection của owner |
-| Gỡ phần tử | Có thể chỉ gỡ liên kết hoặc xóa entity, tùy orphan removal/owning side | Thay đổi tập giá trị owner, thường xóa hàng collection tương ứng |
-| Có owning side quan hệ entity? | Có, với `mappedBy` thường là field `@ManyToOne` ở child | Collection owner quản lý giá trị; không có association entity khác |
-| Đồng bộ toàn bộ từ request | Cần so theo ID, giữ entity managed, xử lý orphan | Thường có thể clear/addAll theo ý nghĩa replace, nhưng cân nhắc SQL |
-| Có key/equals phức tạp? | Có thể có ID sinh, proxy, equality | Chuỗi/số thường có equality ổn định hơn |
+| Element | Entity with its own ID | Basic value, no entity ID |
+| Can `find` element by ID? | Yes, if mapped as an entity with an ID | No |
+| Persistence lifecycle | Entity can be new, managed, detached, removed | Values follow the owner's collection |
+| Removing an element | May only unlink or delete entity, depending on orphan removal / owning side | Mutates owner's value set; typically deletes matching collection row |
+| Has an entity association owning side? | Yes; with `mappedBy`, usually the child's `@ManyToOne` field | Owner's collection manages values; no separate association entity |
+| Full sync from request | Must match by ID, retain managed entities, handle orphans | Can often clear/addAll for replace semantics, watching SQL cost |
+| Complex keys/equality? | May involve generated IDs, proxies, equality | Strings/numbers generally have simpler, stable equality |
 
-Vì vậy không nên mang nguyên một API `replaceChildren(List<Child>)` từ element collection sang entity collection mà không phân tích semantics.
+Therefore, do not copy a `replaceChildren(List<Child>)` API from an element collection onto an entity collection without analyzing its semantics.
 
-## 22. Tránh Lombok setter hoặc builder thay thế collection ngoài ý muốn
+## 22. Avoid Lombok Setters or Builders Unintentionally Replacing Collections
 
-Các công cụ sinh code như Lombok giúp giảm boilerplate nhưng có thể tạo API quá rộng cho entity:
+Code-generation tools like Lombok cut boilerplate yet can generate overly broad APIs on entities:
 
 ```java
 @Data
@@ -1151,14 +1151,14 @@ public class PurchaseOrder {
 }
 ```
 
-`@Data` có thể sinh setter cho `lines` cùng `equals/hashCode/toString` dựa trên fields. Với entity JPA có quan hệ hai chiều hoặc LAZY, những method này có thể dẫn tới:
+`@Data` can generate a setter for `lines` as well as `equals/hashCode/toString` over all fields. On JPA entities with bidirectional or `LAZY` associations, these methods can cause:
 
-- Vô tình thay wrapper bằng một list mới.
-- So sánh hoặc in log làm kích hoạt lazy loading và duyệt object graph.
-- Vòng tham chiếu trong `toString` giữa parent và child.
-- Vấn đề equality với entity ID được sinh và collection có cấu trúc thay đổi.
+- Accidental replacement of wrappers with new lists.
+- Comparisons or log printing triggering lazy loading and object-graph traversal.
+- Recursive loops in `toString` between parent and child.
+- Equality bugs with generated entity IDs and mutating collections.
 
-Không có nghĩa mọi annotation Lombok đều không dùng được với entity. Nhưng nên chọn có chủ đích:
+That does not mean all Lombok annotations are unusable on entities, only that they should be chosen deliberately:
 
 ```java
 @Getter
@@ -1168,18 +1168,18 @@ public class PurchaseOrder {
     @OneToMany(mappedBy = "order", orphanRemoval = true)
     private List<OrderLine> lines = new ArrayList<>();
 
-    // Không sinh @Setter cho lines.
-    // Dùng addLine/removeLine có kiểm soát.
+    // Do not generate @Setter for lines.
+    // Use controlled addLine/removeLine.
 }
 ```
 
-Với `@Builder`, cần để ý field default collection có thể không được giữ nếu builder không thiết lập mặc định theo cách thư viện yêu cầu (chẳng hạn `@Builder.Default` trong Lombok). Constructor của JPA và builder cũng cần tương thích. Đây là vấn đề về cách sinh code, không phải yêu cầu riêng của JPA; vẫn cần đảm bảo entity mới có collection được khởi tạo hợp lệ.
+With `@Builder`, watch out that field default collection initializers may be dropped unless configured explicitly per library rules (e.g., `@Builder.Default` in Lombok). JPA constructors and builders must also remain compatible. This is a code-generation concern rather than a JPA requirement, yet new entities still must start with properly initialized collections.
 
-## 23. Getter có nên trả collection mutable trực tiếp?
+## 23. Should Getters Return Mutable Collections Directly?
 
-Có hai chiến lược thường gặp.
+Two common strategies exist.
 
-**Chiến lược A – Getter cho phép mutate:**
+**Strategy A – Getter allows mutation:**
 
 ```java
 public List<OrderLine> getLines() {
@@ -1187,9 +1187,9 @@ public List<OrderLine> getLines() {
 }
 ```
 
-Ưu điểm: đơn giản, có thể gọi `getLines().add(...)`. Nhược điểm: mọi caller có thể bỏ qua helper, làm quan hệ hai chiều không nhất quán hoặc xóa phần tử trái nghiệp vụ.
+Pros: simple; callers can call `getLines().add(...)`. Cons: any caller can bypass helpers, leaving bidirectional relationships inconsistent or deleting elements against business rules.
 
-**Chiến lược B – Getter chỉ đọc và API domain:**
+**Strategy B – Read-only getter and domain API:**
 
 ```java
 public List<OrderLine> getLines() {
@@ -1200,15 +1200,15 @@ public void addLine(OrderLine line) { /* ... */ }
 public void removeLine(OrderLine line) { /* ... */ }
 ```
 
-Ưu điểm: giới hạn đường cập nhật, dễ bảo vệ owning side/invariants. Nhược điểm: phải viết thêm method cho từng thao tác nghiệp vụ và hiểu cách JPA truy cập field.
+Pros: restricts mutation paths and protects owning sides/invariants. Cons: requires writing methods for each business operation and understanding JPA field access.
 
-**Cần phân biệt:** `Collections.unmodifiableList(lines)` là một **view**, không phải một bản sao độc lập. Khi `lines` thay đổi qua API domain, view phản ánh nội dung mới. Nó không làm database trở thành read-only; nó chỉ chặn caller sửa collection qua view.
+**Distinction:** `Collections.unmodifiableList(lines)` is a **view**, not an independent copy. When `lines` mutates through domain APIs, the view reflects the updated contents. It does not make the database read-only; it simply blocks callers from mutating the collection through the view.
 
-Không nên trả `new ArrayList<>(lines)` rồi để caller tưởng việc sửa bản sao đó sẽ được JPA lưu. Bản sao độc lập không phải collection managed. Nếu trả bản sao vì muốn bảo vệ encapsulation, nên đặt tên hoặc tài liệu API thể hiện rõ đó chỉ là snapshot.
+Do not return `new ArrayList<>(lines)` and let callers assume editing that copy will be persisted by JPA. A detached copy is not the managed collection. If returning a copy for encapsulation, name or document the API clearly as a snapshot.
 
-## 24. API nhận toàn bộ collection từ DTO: đừng gán vào entity
+## 24. APIs Receiving Whole Collections from DTOs: Do Not Assign Directly to Entities
 
-Tình huống REST:
+REST scenario:
 
 ```json
 {
@@ -1220,7 +1220,7 @@ Tình huống REST:
 }
 ```
 
-Không nên viết:
+Avoid writing:
 
 ```java
 @Transactional
@@ -1228,21 +1228,21 @@ public void updateOrder(UpdateOrderRequest request) {
     PurchaseOrder managed = entityManager.find(
         PurchaseOrder.class, request.orderId());
 
-    managed.setLines(mapToEntities(request.lines())); // Rủi ro.
+    managed.setLines(mapToEntities(request.lines())); // Risky.
 }
 ```
 
-Có nhiều câu hỏi phải xử lý:
+Many questions must be answered:
 
-- ID 301 có thuộc order 100 không?
-- Những ID cũ **không xuất hiện** trong request có bị xóa không, hay request chỉ cập nhật một phần?
-- ID null có nghĩa tạo dòng mới không?
-- Request có chứa ID của order khác nhằm chuyển/quyền truy cập sai không?
-- Nếu entity có `@Version`, request đang sửa phiên bản nào?
-- Các dòng mới có SKU hợp lệ và số lượng dương không?
-- Có được đổi thứ tự hay không?
+- Does ID 301 actually belong to order 100?
+- Are existing IDs **missing** from the request supposed to be deleted, or is the request a partial update?
+- Does a null ID mean creating a new line?
+- Could the request smuggle an ID belonging to another order to tamper with/access unauthorized data?
+- If the entity has `@Version`, which version is the request modifying?
+- Do new lines have valid SKUs and positive quantities?
+- Is reordering allowed?
 
-Cách rõ ràng hơn là một service áp dụng command lên **managed aggregate**:
+A clearer approach is a service applying commands onto the **managed aggregate**:
 
 ```java
 @Transactional
@@ -1254,66 +1254,66 @@ public void updateOrder(UpdateOrderRequest request) {
         throw new IllegalArgumentException("Order not found");
     }
 
-    // Xác thực quyền, ID con, phiên bản và semantics của request.
-    // Gọi order.updateQuantity(...), order.addLine(...),
-    // order.removeLine(...) trên những phần tử thực sự thay đổi.
+    // Validate permissions, child IDs, version, and request semantics.
+    // Call order.updateQuantity(...), order.addLine(...),
+    // order.removeLine(...) on elements that actually changed.
 }
 ```
 
-Nếu API là PATCH, thường cần sửa đúng phần tử yêu cầu. Nếu API là PUT toàn bộ collection, cần đồng bộ chênh lệch với semantics “phần tử vắng mặt bị xóa”, và phải làm rõ ràng điều đó trong hợp đồng API.
+For `PATCH` APIs, usually edit only the targeted elements. For `PUT` APIs replacing an entire collection, perform diff synchronization with explicit "omitted elements are removed" semantics clearly documented in the API contract.
 
-## 25. SQL có thể khác nhau dù Java chỉ gọi `add`/`remove`
+## 25. SQL Can Vary Even When Java Only Calls `add`/`remove`
 
-Giả sử gọi:
+Suppose code calls:
 
 ```java
-product.putLabel("vi", "Bàn phím cơ");
+product.putLabel("vi", "Mechanical Keyboard");
 ```
 
-hoặc:
+or:
 
 ```java
 order.removeLine(line);
 ```
 
-Không thể suy ra mỗi thao tác Java tương ứng chính xác một câu SQL. SQL tùy:
+You cannot deduce that each Java operation maps to exactly one SQL statement. SQL depends on:
 
-- Collection là `@OneToMany`, `@ManyToMany` hay `@ElementCollection`.
-- Collection là `List`, `Set` hay `Map`.
-- Có ID riêng, khóa collection, order column và unique constraints hay không.
-- Có orphan removal/cascade không.
-- Entity con managed hay new/detached.
-- Provider có batching và cách diff snapshot thế nào.
-- Transaction flush khi nào.
+- Whether the collection is `@OneToMany`, `@ManyToMany`, or `@ElementCollection`.
+- Whether the collection is `List`, `Set`, or `Map`.
+- Presence of separate IDs, collection keys, order columns, and unique constraints.
+- Whether orphan removal / cascade is active.
+- Whether child entities are managed or new/detached.
+- How the provider handles batching and snapshot diffing.
+- When the transaction flushes.
 
-Một provider có thể dùng `DELETE` và `INSERT` cho các giá trị element collection; với entity có ID, nó có thể cập nhật hoặc xóa đúng hàng; với thứ tự list, có thể phải cập nhật nhiều vị trí. **Giữ wrapper giúp ORM theo dõi tốt hơn, nhưng không bảo đảm SQL tối thiểu cho mọi loại collection.**
+A provider may use `DELETE` and `INSERT` for element collection values; for entities with IDs, it may update or delete exact rows; for ordered lists, it may update multiple positions. **Preserving the wrapper helps the ORM track changes cleanly, yet does not guarantee minimal SQL for every collection type.**
 
-Muốn điều chỉnh hiệu năng, cần quan sát SQL trong tình huống thật thay vì đoán từ số lần gọi `add`/`remove`.
+To tune performance, inspect SQL in real scenarios instead of guessing from `add`/`remove` call counts.
 
-## 26. Một số lỗi thường gặp và nguyên nhân
+## 26. Common Errors and Causes
 
-| Biểu hiện | Nguyên nhân thường gặp | Hướng xử lý |
+| Symptom | Typical Cause | Fix |
 |---|---|---|
-| Hibernate báo collection with `all-delete-orphan` no longer referenced | Thay field collection managed bằng instance mới | Không gán list/map mới; cập nhật nội dung collection hiện có qua helper. |
-| Thêm child vào parent collection nhưng FK không cập nhật | Parent collection là inverse, chưa gán owning `child.parent` | Helper cập nhật hai phía; xác định owning side. |
-| `remove(child)` không xóa row | Mapping không `orphanRemoval` hoặc child không thực sự bị loại khỏi relation | Chọn chính sách lifecycle; cập nhật owning side/collection. |
-| Xóa một child nhưng lại xóa cả parent | Cascade REMOVE trên `@ManyToOne` tham chiếu dùng chung | Bỏ cascade xóa không phù hợp. |
-| `clear(); addAll()` làm mất những child cần giữ | Orphan removal xóa các entity cũ | Đồng bộ theo ID, update managed child thay vì tạo object mới. |
-| `Set.remove(entity)` không tìm ra phần tử | `hashCode` thay đổi khi ID/field đổi | Thiết kế equality/hash ổn định, tìm theo ID khi thích hợp. |
-| `Map.get(newKey)` trả null sau khi sửa property làm key | Key Map không tự đổi theo property mutable | Duy trì key bất biến hoặc cập nhật map theo domain method. |
-| `@MapKey(name)` không tìm thấy property | Dùng tên cột SQL thay vì tên thuộc tính Java | Dùng đúng property ở value entity. |
-| `@MapKeyColumn` dùng sai cho entity key | Nhầm basic key với foreign-key key | Xác định đúng kiểu key và mapping liên quan. |
-| Sửa detached collection nhưng database không đổi | Owner không còn managed trong context hiện tại | Tải managed entity rồi apply command, hoặc merge đúng cách. |
-| Sau `merge(detached)`, sửa `detached` không được lưu | `merge` trả về object managed khác | Dùng giá trị trả về từ `merge` hoặc managed aggregate. |
-| Truy cập collection ngoài transaction báo lazy error | Collection chưa khởi tạo sau khi context đóng | Fetch dữ liệu trong transaction/DTO. |
-| Thay `List` gây quá nhiều `DELETE/INSERT` | Mapping diff/snapshot và replace semantics | Xác định cách cập nhật theo chênh lệch; đo SQL thực tế. |
-| JSON serializer truy cập mọi collection gây N+1 | Trả entity graph trực tiếp qua API | DTO/projection, fetch plan có kiểm soát. |
-| Collection `null` khi tạo entity bằng builder | Builder không áp dụng field initializer | Cấu hình default hoặc constructor/factory đúng. |
-| Runtime lặp vô hạn trong `toString` | Entity quan hệ hai chiều được in tự động | Không đưa association vào `toString` tùy tiện. |
+| Hibernate reports collection with `all-delete-orphan` no longer referenced | Replaced managed collection field with a new instance | Do not assign a new list/map; mutate existing collection contents via helpers. |
+| Added child to parent collection yet FK did not update | Parent collection is inverse, owning `child.parent` unset | Helpers update both sides; identify owning side. |
+| `remove(child)` does not delete row | Mapping lacks `orphanRemoval` or child wasn't truly unlinked | Choose lifecycle policy; update owning side/collection. |
+| Deleting one child deletes the parent too | Cascade `REMOVE` on `@ManyToOne` referencing shared parent | Remove inappropriate delete cascade. |
+| `clear(); addAll()` loses children that should remain | Orphan removal deletes existing entities | Synchronize by ID, updating managed children instead of creating new objects. |
+| `Set.remove(entity)` fails to find element | `hashCode` changed when ID/field mutated | Design stable equality/hash; find by ID when appropriate. |
+| `Map.get(newKey)` returns null after editing key property | `Map` key does not auto-update with mutable property | Keep keys immutable or update map via domain methods. |
+| `@MapKey(name)` fails to find property | Used SQL column name instead of Java attribute name | Use the exact property on the value entity. |
+| `@MapKeyColumn` misused for an entity key | Confused basic keys with foreign-key keys | Identify key type and matching mapping. |
+| Edited detached collection yet DB did not change | Owner is no longer managed in current context | Load managed entity and apply command, or merge properly. |
+| Edits on `detached` after `merge(detached)` are not saved | `merge` returns a different managed object | Use the return value of `merge` or load the managed aggregate. |
+| Accessing collection outside transaction throws lazy error | Collection uninitialized after context closed | Fetch data inside transaction / map to DTOs. |
+| Replacing `List` triggers excessive `DELETE`/`INSERT`s | Mapping diff/snapshot and replace semantics | Apply delta updates; inspect real SQL. |
+| JSON serializer touches every collection causing N+1 | Returning entity graph directly from API | Use DTOs/projections and controlled fetch plans. |
+| Collection is `null` when entity created by builder | Builder ignored field initializer | Configure defaults or proper constructors/factories. |
+| Infinite recursion in `toString` at runtime | Bidirectional entities printed automatically | Never blindly include associations in `toString`. |
 
-## 27. Quan sát SQL khi chỉnh sửa collection
+## 27. Observing SQL When Modifying Collections
 
-Trong ứng dụng Hibernate 6/Spring Boot, có thể bật log SQL ở môi trường phát triển:
+In a Hibernate 6 / Spring Boot application, enable SQL logging in development:
 
 ```yaml
 logging:
@@ -1322,75 +1322,75 @@ logging:
     org.hibernate.orm.jdbc.bind: TRACE
 ```
 
-Cần tránh bật logging bind parameter chứa dữ liệu khách hàng hoặc thông tin nhạy cảm ở production không được kiểm soát.
+Avoid enabling bind-parameter logging containing customer data or sensitive values unchecked in production.
 
-Một thử nghiệm hành vi khi phát triển có thể lần lượt:
+A practical development verification sequence:
 
-1. Tải managed owner và quan sát SELECT (nếu có).
-2. Thêm một phần tử qua helper.
-3. Flush trong transaction.
-4. Quan sát các `INSERT`/`UPDATE`/`DELETE` lên bảng collection/child.
-5. Rollback hoặc commit theo mục tiêu test.
-6. Tải lại ở persistence context mới để xem dữ liệu cuối cùng.
+1. Load the managed owner and observe `SELECT`s (if any).
+2. Add an element via a helper.
+3. Flush within the transaction.
+4. Observe `INSERT`/`UPDATE`/`DELETE` statements on collection/child tables.
+5. Roll back or commit per test goal.
+6. Reload in a fresh persistence context to inspect final persisted data.
 
-Đây là kỹ thuật hiểu ORM khi xây ứng dụng. Không nên chỉ nhìn SQL mà bỏ qua ràng buộc dữ liệu và trạng thái transaction. Việc gọi `flush` là đồng bộ xuống database, không phải commit.
+This is a key technique for understanding an ORM while building applications. Never look only at SQL while ignoring data constraints and transaction state. Calling `flush` synchronizes to the database; it does not commit.
 
-Với Hibernate, một số class name như `PersistentBag` có thể xuất hiện khi debug. Không nên ép kiểu:
+With Hibernate, internal class names like `PersistentBag` may appear in debuggers. Never cast to them:
 
 ```java
 PersistentBag bag = (PersistentBag) order.getLines();
 ```
 
-vì ứng dụng sẽ phụ thuộc cụ thể vào Hibernate và loại wrapper mà mapping chọn. Chỉ sử dụng giao diện `List`/`Set`/`Map` và các API JPA phù hợp nếu không có yêu cầu đặc biệt.
+as the application becomes coupled to Hibernate and specific mapping wrappers. Stick strictly to `List`/`Set`/`Map` interfaces and standard JPA APIs unless there is a special reason.
 
-## 28. Transaction, đồng thời và mất cập nhật
+## 28. Transactions, Concurrency, and Lost Updates
 
-Giữ collection managed **không tự giải quyết** mọi xung đột đồng thời.
+Keeping a collection managed **does not automatically resolve** all concurrency conflicts.
 
-Giả sử hai transaction cùng tải Product với map nhãn:
+Suppose two transactions both load `Product` with its label map:
 
-- T1 đổi nhãn tiếng Việt.
-- T2 xóa nhãn tiếng Anh.
-- Mỗi transaction sửa collection hiện có của instance riêng trong persistence context riêng.
+- T1 updates the Vietnamese label.
+- T2 removes the English label.
+- Each transaction mutates its own instance's existing collection in its own persistence context.
 
-Database và provider quyết định khả năng nhận diện xung đột, thứ tự SQL và kết quả cuối cùng theo isolation, locking và mapping. Với owner có `@Version`, mức độ tăng version khi collection thay đổi có thể phụ thuộc loại association, bên sở hữu và provider; **không mặc định mọi thay đổi collection inverse sẽ làm tăng version owner**.
+The database and provider determine conflict detection, SQL ordering, and final outcome based on isolation level, locking, and mapping. When the owner has `@Version`, whether collection changes increment the owner's version depends on association type, owning side, and provider; **do not assume every inverse collection edit increments the owner's version**.
 
-Nếu bài toán đòi ngăn lost update giữa những lần sửa collection, cần đánh giá:
+If the problem requires preventing lost updates across collection edits, evaluate:
 
-- `@Version` ở entity nào?
-- Mapping collection thuộc owner và SQL được cập nhật ra sao?
-- Unique constraints/foreign keys bảo vệ tình huống nào?
-- Có cần optimistic/pessimistic locking ở aggregate root không?
-- API có gửi version/precondition hay không?
-- Chính sách retry/idempotency khi gặp tranh chấp?
+- Which entity carries `@Version`?
+- Which owner owns the collection mapping and how is SQL updated?
+- What do unique constraints/foreign keys protect?
+- Is optimistic/pessimistic locking needed on the aggregate root?
+- Do APIs pass versions/preconditions?
+- What is the retry/idempotency policy on contention?
 
-Một collection wrapper giúp theo dõi thay đổi **trong một persistence context**; nó không phải cơ chế tự động hợp nhất mọi thao tác từ nhiều transaction.
+A collection wrapper tracks changes **within a single persistence context**; it is not a distributed merge mechanism across concurrent transactions.
 
-## 29. Quy tắc khi làm việc với collection trong entity
+## 29. Rules When Working with Collections on Entities
 
-Khi đọc một class JPA có field:
+When reading a JPA class with a field:
 
 ```java
 @OneToMany(mappedBy = "parent")
 private List<Child> children = new ArrayList<>();
 ```
 
-hãy trả lời lần lượt:
+answer in sequence:
 
-1. **Collection đang ở trạng thái gì?** Entity mới, managed hay detached?
-2. **Nó lưu entity hay value?** `@OneToMany` hay `@ElementCollection`?
-3. **Có orphan removal không?** Gỡ phần tử có thể làm xóa hẳn child không?
-4. **Phía nào sở hữu liên kết?** `mappedBy` thường chỉ inverse; cần gán owning side ở child.
-5. **Có key/thứ tự quan trọng không?** `Set`, `List`, `Map` có ngữ nghĩa khác nhau.
-6. **API muốn thay toàn bộ hay sửa một phần?** Đừng hiểu PATCH như full replace.
-7. **Đang thao tác trên managed child hay một bản sao detached?** Giữ identity của entity đã load.
-8. **Có cần fetch trước không?** Collection LAZY có thể gây SELECT hoặc lỗi ngoài transaction.
-9. **Code có đang gán list/map mới không?** Tránh bỏ tham chiếu collection đang được provider theo dõi.
-10. **Dữ liệu có bất biến nghiệp vụ và concurrency không?** Transaction, validation, version và constraint cần đi cùng mapping.
+1. **What state is the collection in?** New, managed, or detached entity?
+2. **Does it hold entities or values?** `@OneToMany` or `@ElementCollection`?
+3. **Is orphan removal enabled?** Will removing an element delete the child entirely?
+4. **Which side owns the link?** `mappedBy` usually denotes inverse; set the owning side on the child.
+5. **Do keys or order matter?** `Set`, `List`, and `Map` have distinct semantics.
+6. **Does the API intend full replacement or partial edit?** Never treat `PATCH` as full replacement.
+7. **Are you mutating a managed child or a detached copy?** Preserve identity of loaded entities.
+8. **Must it be fetched upfront?** `LAZY` collections can cause extra `SELECT`s or post-transaction errors.
+9. **Is code assigning a new list/map?** Avoid dereferencing the provider-tracked collection.
+10. **Are there business invariants and concurrency risks?** Transactions, validation, versions, and constraints must accompany mappings.
 
-## 30. Tóm lược bằng hai mô hình cập nhật
+## 30. Summary via Two Update Patterns
 
-### Mô hình không nên mặc định dùng
+### Pattern to Avoid by Default
 
 ```java
 @Transactional
@@ -1400,9 +1400,9 @@ public void replaceAll(Long id, List<OrderLine> fromRequest) {
 }
 ```
 
-Nhược điểm: thay reference collection đang managed, không rõ semantics xóa/giữ child, dễ bỏ qua owning side và trạng thái entity; có thể gặp lỗi Hibernate với orphan removal.
+Drawbacks: replaces the managed collection reference, obscures child retention/deletion semantics, easily skips the owning side and entity state, and risks Hibernate errors with orphan removal.
 
-### Mô hình có chủ đích
+### Deliberate Pattern
 
 ```java
 @Transactional
@@ -1418,17 +1418,17 @@ public void addLine(Long orderId, String sku, int quantity) {
 }
 ```
 
-Điểm mạnh: dùng managed owner, sửa collection hiện có thông qua API domain, đồng bộ owning side và làm rõ ý nghĩa nghiệp vụ của thao tác. Nếu cần replace toàn bộ, viết logic diff theo identity thay vì thay list reference; nếu là `@ElementCollection Map` thuần giá trị, có thể `clear/putAll` trên map managed với quy tắc kiểm tra đầu vào.
+Strengths: uses a managed owner, mutates the existing collection through domain APIs, synchronizes the owning side, and makes the business intent explicit. When full replacement is required, implement identity-based diff logic instead of swapping list references; for pure-value `@ElementCollection Map`s, `clear`/`putAll` on the managed map can be used alongside input validation rules.
 
-## 31. Ghi nhớ cốt lõi
+## 31. Core Takeaways
 
-Trong JPA, `List`, `Set` và `Map` được ánh xạ không chỉ biểu diễn dữ liệu Java mà còn là một phần cơ chế **persistence tracking**. Khi entity trở thành managed, provider có thể giữ wrapper và snapshot để nhận biết các thay đổi. Vì vậy:
+In JPA, mapped `List`, `Set`, and `Map` fields do not merely represent Java data—they are also part of **persistence tracking**. Once an entity becomes managed, the provider may keep wrappers and snapshots to detect changes. Therefore:
 
-- **Giữ reference collection hiện có** và cập nhật các phần tử qua method phù hợp; tránh public setter thay toàn bộ collection của managed entity.
-- **Phân biệt thay giá trị với xóa entity con**: `@ElementCollection` khác `@OneToMany`; `orphanRemoval = true` có tác động vòng đời thật.
-- **Đồng bộ owning side trong quan hệ hai chiều**: collection ở parent dùng `mappedBy` thường không phải phía quyết định FK.
-- **Với `Map`, bảo vệ key và hiểu cách key được ánh xạ**: `@MapKeyColumn`, `@MapKey(name)` và entity key không đồng nghĩa.
-- **Đừng dùng merge hoặc full replacement để che sự khác nhau giữa managed và detached**; tải managed aggregate và áp dụng command thường rõ ràng hơn.
-- **Xem SQL và transaction thực tế** nếu cần đánh giá hiệu năng, orphan removal, thứ tự hay concurrency; collection wrapper không thay thế domain invariants.
+- **Preserve the existing collection reference** and mutate elements through appropriate methods; avoid public setters replacing an entire collection on managed entities.
+- **Distinguish changing values from deleting child entities**: `@ElementCollection` differs from `@OneToMany`; `orphanRemoval = true` has real lifecycle effects.
+- **Synchronize the owning side in bidirectional relationships**: a parent collection with `mappedBy` is normally not the side controlling the FK.
+- **For `Map`, protect keys and understand how keys are mapped**: `@MapKeyColumn`, `@MapKey(name)`, and entity keys are not synonymous.
+- **Do not use `merge` or full replacement to mask differences between managed and detached states**; loading the managed aggregate and applying commands is usually far clearer.
+- **Inspect actual SQL and transactions** when evaluating performance, orphan removal, ordering, or concurrency; collection wrappers do not replace domain invariants.
 
-**“Giữ quyền quản lý tập hợp khi entity đang được theo dõi”** nghĩa là để ORM tiếp tục quản lý collection persistent và chỉ thay đổi nội dung theo ngữ nghĩa nghiệp vụ. Đó là nền tảng để dirty checking, cascade, orphan removal, ánh xạ collection và Map hoạt động đúng như mong đợi trong ứng dụng JPA.
+**"Preserving collection management when entities are tracked"** means letting the ORM keep managing the persistent collection and only changing its contents according to business semantics. That is the foundation for dirty checking, cascades, orphan removal, and collection/`Map` mappings working reliably in JPA applications.

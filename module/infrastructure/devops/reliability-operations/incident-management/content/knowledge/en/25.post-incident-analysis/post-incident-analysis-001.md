@@ -1,839 +1,840 @@
-# Mục đích của postmortem và tiêu chí cần tổ chức
+# Purpose of a Postmortem and Criteria for Conducting One
 
-Một sự cố thanh toán kéo dài 24 phút. Đội trực đã chuyển traffic, tắt một feature flag và phục hồi luồng giao dịch mới. Dashboard sau đó xanh trở lại. Nhưng vẫn còn giao dịch timeout chưa rõ trạng thái, một nhóm khách hàng bị tính phí hai lần và đội hỗ trợ nhận nhiều yêu cầu mà không biết cách đối soát. Nếu chỉ ghi “đã rollback và dịch vụ hoạt động bình thường”, tổ chức sẽ bỏ lỡ những điều quan trọng nhất: vì sao thay đổi gây tác động, vì sao hệ thống không phát hiện sớm, quyết định ứng phó nào có hiệu quả, phần dữ liệu nào còn rủi ro và cần cải tiến điều gì để lần sau giảm thiệt hại.
+A payment incident lasted 24 minutes. The on-call team shifted traffic, disabled a feature flag, and restored the new transaction flow. Afterward, the dashboard turned green again. However, there were still timed-out transactions in an unknown state, a group of customers were double-charged, and the support team received many requests without knowing how to reconcile them. If the team only records "rolled back and service returned to normal," the organization will miss the most important lessons: why the change caused impact, why the system failed to detect it early, which response decisions were effective, which data remains at risk, and what needs to be improved to reduce damage next time.
 
-**Postmortem** là hoạt động phân tích có cấu trúc sau incident nhằm tái dựng điều đã xảy ra, hiểu các điều kiện và cơ chế dẫn tới tác động, đánh giá khả năng phát hiện/ứng phó/phục hồi, rồi chuyển bài học thành hành động có người sở hữu và có thể kiểm chứng. Nó tạo ra hiểu biết dùng chung để cải thiện độ tin cậy của dịch vụ và cách tổ chức vận hành.
+A **postmortem** is a structured post-incident analysis aimed at reconstructing what happened, understanding the conditions and mechanisms that led to impact, evaluating detection/response/recovery capabilities, and turning lessons into owned, verifiable actions. It builds shared understanding to improve service reliability and how the organization operates.
 
-Bài **“Mục đích của postmortem và tiêu chí cần tổ chức”** thuộc chương **Phân tích sau sự cố**, module **DEVOPS_INCIDENT_MANAGEMENT**. Bài giải thích postmortem phục vụ mục tiêu gì, khác gì với điều tra lỗi hoặc đánh giá hiệu suất cá nhân, khi nào cần tổ chức một buổi review chính thức, khi nào có thể dùng lightweight review, ai cần tham gia, cần chuẩn bị bằng chứng gì và đầu ra nào giúp tổ chức học được từ sự cố.
+The lesson **"Purpose of a Postmortem and Criteria for Conducting One"** belongs to the **Post-Incident Analysis** chapter of the **DEVOPS_INCIDENT_MANAGEMENT** module. This lesson explains what goals a postmortem serves, how it differs from defect investigation or individual performance evaluation, when to hold a formal review, when a lightweight review can be used, who needs to participate, what evidence must be prepared, and what outputs help the organization learn from an incident.
 
-> **Nguyên tắc:** Tổ chức postmortem vì có điều cần học và cải thiện, không phải để tìm người chịu lỗi. Chọn mức độ phân tích tương xứng với tác động, độ phức tạp, rủi ro tái diễn và giá trị học hỏi. Mọi kết luận cần phân biệt dữ kiện, giả thuyết và điều chưa biết.
+> **Principle:** Conduct a postmortem because there is something to learn and improve, not to find someone to blame. Choose an analysis depth proportional to impact, complexity, recurrence risk, and learning value. Every conclusion must distinguish facts, hypotheses, and unknowns.
 
-Các mốc thời gian, ngưỡng, cấp độ sự cố và vai trò trong ví dụ chỉ nhằm minh họa. Tổ chức phải dùng chính sách severity, SLO, nghĩa vụ pháp lý, bảo mật và quy trình nội bộ của mình. Không có một ngưỡng SEV hoặc thời lượng postmortem chung cho mọi hệ thống.
+The timestamps, thresholds, incident levels, and roles in the examples are illustrative only. Organizations must apply their own severity policy, SLOs, legal and security obligations, and internal processes. There is no single SEV threshold or postmortem duration that fits every system.
 
-## 1. Kết quả học tập
+## 1. Learning Outcomes
 
-Sau bài này, bạn có thể:
+After completing this lesson, you can:
 
-1. Giải thích mục đích của postmortem và giá trị của việc học sau incident đối với reliability.
-2. Phân biệt postmortem với incident report, root cause analysis, troubleshooting, audit và đánh giá hiệu suất cá nhân.
-3. Xác định incident, near miss và control failure nào cần postmortem đầy đủ, review rút gọn hoặc ghi nhận thường lệ.
-4. Áp dụng tiêu chí dựa trên tác động người dùng, dữ liệu, bảo mật, thời gian, độ phức tạp, tái diễn và khả năng phát hiện.
-5. Nhận diện các trường hợp cần review bắt buộc theo chính sách hoặc nghĩa vụ bên ngoài.
-6. Giải thích cách tiếp cận blameless và tạo môi trường trao đổi an toàn, có trách nhiệm.
-7. Chuẩn bị timeline, telemetry, change records, customer impact và các bằng chứng liên quan.
-8. Xác định thành phần tham gia, vai trò facilitator, scribe, service owner và action owner.
-9. Tổ chức buổi postmortem có cấu trúc và chuyển kết quả thành action items có thể kiểm chứng.
-10. Theo dõi việc thực hiện, đánh giá hiệu quả và cập nhật runbook, control, training hoặc kiến trúc.
+1. Explain the purpose of a postmortem and the value of post-incident learning for reliability.
+2. Distinguish a postmortem from an incident report, root cause analysis, troubleshooting, audit, and individual performance evaluation.
+3. Determine which incidents, near misses, and control failures require a full postmortem, lightweight review, or routine record.
+4. Apply criteria based on user impact, data, security, duration, complexity, recurrence, and detectability.
+5. Identify cases requiring mandatory review under policy or external obligations.
+6. Explain the blameless approach and foster a safe, accountable discussion environment.
+7. Prepare timelines, telemetry, change records, customer impact, and relevant evidence.
+8. Identify participants and the roles of facilitator, scribe, service owner, and action owner.
+9. Facilitate a structured postmortem meeting and convert outcomes into verifiable action items.
+10. Track implementation, evaluate effectiveness, and update runbooks, controls, training, or architecture.
 
-## 2. Postmortem là gì?
+## 2. What Is a Postmortem?
 
-Postmortem là một cuộc xem xét sau sự cố có mục tiêu học hỏi. Đội tái dựng bối cảnh, diễn biến, tác động và phản ứng để hiểu hệ thống đã hoạt động như thế nào trong điều kiện thực tế.
+A postmortem is a post-incident review aimed at learning. The team reconstructs the context, sequence of events, impact, and response to understand how the system behaved under real conditions.
 
-Một postmortem tốt trả lời được:
-- Người dùng và hoạt động kinh doanh nào bị ảnh hưởng?
-- Sự cố bắt đầu và kết thúc khi nào, theo định nghĩa nào?
-- Hệ thống hoặc thay đổi nào góp phần tạo ra triệu chứng?
-- Đội phát hiện sự cố bằng tín hiệu nào? Tín hiệu nào thiếu hoặc đến muộn?
-- Các quyết định ứng phó được đưa ra dựa trên thông tin gì?
-- Mitigation nào giúp giảm tác động, mitigation nào không hiệu quả hoặc tạo side effect?
-- Vì sao phục hồi mất thời gian như vậy?
-- Dữ liệu, giao dịch, bảo mật hoặc khách hàng còn vấn đề gì?
-- Kiểm soát nào hoạt động tốt, kiểm soát nào có khoảng trống?
-- Cần thay đổi điều gì, ai sở hữu và làm sao biết thay đổi có hiệu quả?
+A good postmortem answers:
+- Which users and business operations were affected?
+- When did the incident start and end, and under what definition?
+- Which systems or changes contributed to the symptoms?
+- By which signals did the team detect the incident? Which signals were missing or delayed?
+- What information were response decisions based on?
+- Which mitigations reduced impact, and which were ineffective or caused side effects?
+- Why did recovery take as long as it did?
+- What issues remain with data, transactions, security, or customers?
+- Which controls worked well, and which controls had gaps?
+- What needs to change, who owns it, and how will we know the change is effective?
 
-Postmortem không nhất thiết phải tìm được một nguyên nhân duy nhất. Sự cố phân tán thường hình thành từ nhiều điều kiện cùng lúc: thay đổi, cấu hình, tải, phụ thuộc, dữ liệu, telemetry, quyền hạn và quyết định vận hành. Mục tiêu là hiểu cơ chế đủ tốt để cải thiện hệ thống.
+A postmortem does not necessarily have to find a single root cause. Distributed incidents typically emerge from multiple concurrent conditions: changes, configuration, load, dependencies, data, telemetry, permissions, and operational decisions. The goal is to understand the mechanism well enough to improve the system.
 
-### 2.1. Postmortem không chỉ dành cho lỗi code
+### 2.1. Postmortems Are Not Only for Code Bugs
 
-Có thể học từ:
-- Release hoặc config change gây regression.
-- Provider/network/database outage.
-- Capacity exhaustion hoặc traffic spike.
-- Data corruption, duplicate hoặc mất giao dịch.
-- Security incident và quyền truy cập bất thường.
-- Alerting, monitoring hoặc escalation failure.
-- Failover, backup/restore hoặc disaster recovery.
-- Queue backlog, retry storm hoặc scheduled job.
-- Incident kéo dài vì coordination, handoff hoặc communication.
-- Near miss: sự cố suýt xảy ra nhưng được ngăn trước khi gây tác động lớn.
+Learning can come from:
+- Releases or config changes causing regressions.
+- Provider, network, or database outages.
+- Capacity exhaustion or traffic spikes.
+- Data corruption, duplicates, or lost transactions.
+- Security incidents and anomalous access privileges.
+- Alerting, monitoring, or escalation failures.
+- Failover, backup/restore, or disaster recovery events.
+- Queue backlogs, retry storms, or scheduled jobs.
+- Incidents prolonged by coordination, handoff, or communication issues.
+- Near misses: incidents that nearly occurred but were prevented before causing major impact.
 
-### 2.2. Khi không có một root cause duy nhất
+### 2.2. When There Is No Single Root Cause
 
-Có thể kết thúc phân tích bằng một tập cơ chế và điều kiện góp phần được hỗ trợ bởi evidence. Ví dụ:
-- Config mới tăng retry.
-- Provider latency tăng trong cùng khoảng thời gian.
-- Dashboard không phân đoạn theo provider.
-- Circuit breaker chưa kích hoạt vì ngưỡng dựa trên HTTP error.
-- Đội trực thử thêm timeout trước khi xác minh thay đổi đầu tiên.
+Analysis can conclude with a set of mechanisms and contributing conditions supported by evidence. For example:
+- A new config increased retries.
+- Provider latency increased during the same window.
+- Dashboards were not segmented by provider.
+- The circuit breaker did not trip because its threshold relied on HTTP errors.
+- On-call tried increasing timeouts before verifying the initial change.
 
-Không cần ép tất cả thành một câu “root cause”. Một mô hình nguyên nhân có nhiều nhánh thường chính xác và hữu ích hơn.
+Do not force everything into a single "root cause" sentence. A multi-branch causal model is often more accurate and useful.
 
-## 3. Mục đích của postmortem
+## 3. Purpose of a Postmortem
 
-### 3.1. Hiểu tác động thực tế
+### 3.1. Understand Actual Impact
 
-Dashboard của service không phải lúc nào cũng thể hiện đầy đủ hậu quả. Postmortem cần nhìn cả:
-- Người dùng không thể hoàn tất hành trình.
-- Giao dịch thành công một phần hoặc trạng thái UNKNOWN.
-- Dữ liệu sai, duplicate, missing hoặc không nhất quán.
-- Khách hàng phải thử lại hoặc liên hệ hỗ trợ.
-- Nhóm nội bộ bị gián đoạn công việc.
-- Chi phí vận hành, doanh thu hoặc nghĩa vụ dịch vụ bị ảnh hưởng.
-- Rủi ro bảo mật, quyền riêng tư hoặc tuân thủ.
+Service dashboards do not always reflect the full consequences. A postmortem must also look at:
+- Users unable to complete their journey.
+- Partially succeeded transactions or UNKNOWN states.
+- Corrupted, duplicated, missing, or inconsistent data.
+- Customers forced to retry or contact support.
+- Internal teams whose work was disrupted.
+- Operational costs, revenue, or service commitments affected.
+- Security, privacy, or compliance risks.
 
-Đo tác động bằng định nghĩa rõ ràng: số user/tenant/giao dịch, vùng, thời gian, tỷ lệ và mẫu số. Nếu số liệu chưa chắc chắn, ghi khoảng ước tính và nguồn dữ liệu.
+Measure impact with clear definitions: number of users/tenants/transactions, region, time window, rates, and denominators. If figures are uncertain, record an estimated range and the data source.
 
-### 3.2. Hiểu cơ chế và điều kiện góp phần
+### 3.2. Understand Mechanisms and Contributing Conditions
 
-Postmortem tìm cách giải thích:
-- Điều gì đã xảy ra trong hệ thống?
-- Tại sao điều kiện đó có thể tồn tại?
-- Những lớp bảo vệ nào đã ngăn, phát hiện hoặc không phát hiện?
-- Những thay đổi và quyết định nào làm tác động tăng hoặc giảm?
-- Yếu tố nào nằm ngoài quyền kiểm soát của đội?
+A postmortem seeks to explain:
+- What happened in the system?
+- Why could that condition exist?
+- Which protective layers prevented, detected, or failed to detect it?
+- Which changes and decisions increased or decreased impact?
+- Which factors were outside the team's control?
 
-Mục tiêu không phải tạo một câu chuyện đơn giản mà là một mô hình có thể được kiểm tra và dùng để cải tiến.
+The goal is not to craft a simple story, but a model that can be tested and used for improvement.
 
-### 3.3. Cải thiện phát hiện và ứng phó
+### 3.3. Improve Detection and Response
 
-Đánh giá:
-- Alert có đúng triệu chứng và mức độ ưu tiên?
-- On-call có đủ context và runbook?
-- Severity có được phân cấp đúng?
-- Incident Commander có được chỉ định kịp thời?
-- Các nhóm có ownership và kênh liên lạc rõ?
-- Thông tin cập nhật có chính xác và đúng nhịp?
-- Mitigation có được kiểm chứng sau khi thực hiện?
-- Handoff và residual work có owner?
+Evaluate:
+- Did alerts reflect the right symptom and priority?
+- Did on-call have sufficient context and runbooks?
+- Was severity classified accurately?
+- Was an Incident Commander assigned in time?
+- Did teams have clear ownership and communication channels?
+- Were status updates accurate and at the right cadence?
+- Were mitigations verified after execution?
+- Did handoffs and residual work have owners?
 
-### 3.4. Tăng khả năng phục hồi
+### 3.4. Increase Recovery Capability
 
-Một postmortem cần cải thiện khả năng:
-- Giảm blast radius.
-- Phát hiện regression sớm.
-- Dừng thay đổi nguy hiểm.
-- Rollback hoặc fix-forward an toàn.
-- Bảo vệ dữ liệu và xử lý trạng thái UNKNOWN.
-- Khôi phục dịch vụ theo bằng chứng.
-- Tiếp tục vận hành khi một dependency không sẵn sàng.
+A postmortem should improve the ability to:
+- Reduce blast radius.
+- Detect regressions early.
+- Stop hazardous changes.
+- Roll back or fix forward safely.
+- Protect data and handle UNKNOWN states.
+- Restore service based on evidence.
+- Continue operating when a dependency is unavailable.
 
-### 3.5. Chuyển bài học thành thay đổi có thể đo
+### 3.5. Turn Lessons Into Measurable Changes
 
-Đầu ra không chỉ là tài liệu. Có thể là:
-- Code/config/pipeline guardrail.
-- Alert, SLI hoặc synthetic check.
-- Runbook hoặc decision tree.
-- Quyền hạn/preauthorization.
-- Dependency/capacity architecture.
-- Test, chaos exercise hoặc tabletop.
-- Quy trình support, data reconciliation hoặc customer communication.
-- Training/onboarding và ownership update.
+Outputs are not just documents. They can include:
+- Code, config, or pipeline guardrails.
+- Alerts, SLIs, or synthetic checks.
+- Runbooks or decision trees.
+- Permissions or preauthorization.
+- Dependency or capacity architecture.
+- Tests, chaos exercises, or tabletop drills.
+- Support workflows, data reconciliation, or customer communication.
+- Training/onboarding and ownership updates.
 
-Một action item chỉ có giá trị khi có owner, deadline hoặc checkpoint, tiêu chí hoàn thành và bằng chứng hiệu lực.
+An action item only has value when it has an owner, deadline or checkpoint, completion criteria, and effectiveness evidence.
 
-## 4. Postmortem khác gì các hoạt động khác?
+## 4. How Postmortems Differ from Other Activities
 
-Các hoạt động có thể dùng chung evidence nhưng trả lời những câu hỏi khác nhau.
+Activities may share evidence, yet answer different questions.
 
-| Hoạt động | Câu hỏi chính | Đầu ra thường có |
+| Activity | Primary Question | Typical Outputs |
 |---|---|---|
-| **Incident report** | Chuyện gì đã xảy ra và tác động là gì? | Tóm tắt, timeline, trạng thái, thông báo |
-| **Postmortem** | Hệ thống và tổ chức có thể học gì để giảm tái diễn/tác động? | Phân tích, contributing factors, action items |
-| **Root cause analysis (RCA)** | Cơ chế hoặc chuỗi nguyên nhân nào dẫn tới failure? | Causal model/hypotheses và evidence |
-| **Troubleshooting** | Làm sao khôi phục dịch vụ ngay bây giờ? | Chẩn đoán và thao tác mitigation |
-| **Audit/compliance review** | Quy trình/kiểm soát có đáp ứng yêu cầu? | Findings, evidence, compliance actions |
-| **Performance review** | Một cá nhân thực hiện công việc ra sao? | Phản hồi/quản lý nhân sự riêng biệt |
+| **Incident report** | What happened and what was the impact? | Summary, timeline, status, notifications |
+| **Postmortem** | What can the system and organization learn to reduce recurrence/impact? | Analysis, contributing factors, action items |
+| **Root cause analysis (RCA)** | What mechanism or causal chain led to the failure? | Causal model/hypotheses and evidence |
+| **Troubleshooting** | How do we restore the service right now? | Diagnostics and mitigation actions |
+| **Audit/compliance review** | Do processes/controls meet requirements? | Findings, evidence, compliance actions |
+| **Performance review** | How did an individual perform their job? | Separate HR feedback/management process |
 
-RCA có thể là một phần của postmortem, nhưng postmortem rộng hơn: nó còn xem xét phát hiện, tác động, response, coordination, recovery và cải tiến.
+RCA can be part of a postmortem, but a postmortem is broader: it also examines detection, impact, response, coordination, recovery, and improvements.
 
-### 4.1. Postmortem không phải buổi tìm người chịu lỗi
+### 4.1. A Postmortem Is Not a Blame Session
 
-Không dùng postmortem để:
-- Bêu tên người thao tác.
-- Đánh giá năng lực cá nhân dựa trên kết quả trong tình huống thiếu thông tin.
-- Ép người tham gia nhận lỗi.
-- Tìm một cá nhân để giải thích cho một lỗi hệ thống.
-- Thay thế quy trình HR, security investigation hoặc xử lý hành vi cố ý.
+Do not use a postmortem to:
+- Name and shame operators.
+- Judge individual competence based on outcomes in low-information situations.
+- Pressure participants into admitting fault.
+- Find a single person to explain a systemic failure.
+- Replace HR processes, security investigations, or handling of intentional misconduct.
 
-Nếu có dấu hiệu vi phạm cố ý, gian lận hoặc vấn đề nhân sự, xử lý theo quy trình riêng và giữ ranh giới rõ. Postmortem reliability vẫn cần hiểu điều kiện kỹ thuật/vận hành đã cho phép sự cố xảy ra, trong phạm vi phù hợp và an toàn.
+If there are signs of intentional violation, fraud, or HR issues, handle them through a separate process and keep boundaries clear. A reliability postmortem still needs to understand the technical/operational conditions that allowed the incident to happen, within an appropriate and safe scope.
 
-## 5. Tiêu chí quyết định có cần tổ chức postmortem
+## 5. Criteria for Deciding Whether to Hold a Postmortem
 
-Không phải mọi alert hoặc lỗi nhỏ đều cần một cuộc họp postmortem đầy đủ. Cần một cơ chế quyết định nhất quán, minh bạch và tương xứng.
+Not every alert or minor error needs a full postmortem meeting. A consistent, transparent, and proportional decision mechanism is needed.
 
-### 5.1. Các yếu tố nên xem xét
+### 5.1. Factors to Consider
 
-- **Severity:** mức độ ảnh hưởng theo chính sách SEV.
-- **Customer impact:** số người dùng/tenant, hành trình và thời gian bị ảnh hưởng.
-- **Business impact:** giao dịch, doanh thu, vận hành hoặc cam kết dịch vụ.
-- **Data integrity:** mất, sai, duplicate, exposure hoặc trạng thái không rõ.
-- **Security/privacy:** truy cập trái phép, credential, dữ liệu nhạy cảm hoặc kiểm soát bảo mật.
-- **Duration:** thời gian từ impact start tới mitigation/restoration.
-- **Recurrence:** sự cố lặp lại hoặc cùng failure mode xuất hiện ở nhiều service.
-- **Response complexity:** nhiều đội, nhiều thay đổi, quyết định khó hoặc handoff phức tạp.
-- **Detection/recovery gap:** phát hiện muộn, alert không hoạt động, rollback khó.
-- **Near miss:** có nguy cơ cao nhưng tình cờ được ngăn.
-- **Learning value:** có bài học áp dụng cho nhiều dịch vụ hoặc control chung.
-- **External obligation:** yêu cầu pháp lý, hợp đồng, regulator, security policy hoặc khách hàng.
+- **Severity:** impact level per SEV policy.
+- **Customer impact:** number of affected users/tenants, journeys, and duration.
+- **Business impact:** transactions, revenue, operations, or service commitments.
+- **Data integrity:** loss, corruption, duplication, exposure, or unknown state.
+- **Security/privacy:** unauthorized access, credentials, sensitive data, or security controls.
+- **Duration:** time from impact start to mitigation/restoration.
+- **Recurrence:** repeated incidents or the same failure mode across multiple services.
+- **Response complexity:** multiple teams, multiple changes, difficult decisions, or complex handoffs.
+- **Detection/recovery gap:** late detection, non-functioning alerts, difficult rollback.
+- **Near miss:** high potential risk prevented by chance.
+- **Learning value:** lessons applicable to multiple services or shared controls.
+- **External obligation:** legal, contractual, regulatory, security policy, or customer requirements.
 
-### 5.2. Severity là tín hiệu quan trọng, không phải tiêu chí duy nhất
+### 5.2. Severity Is an Important Signal, Not the Only Criterion
 
-Một incident SEV1/SEV2 thường cần postmortem theo policy. Tuy nhiên:
-- Một SEV thấp nhưng gây mất dữ liệu có thể cần phân tích đầy đủ.
-- Một security incident nhỏ về số lượng user vẫn có thể phải review bắt buộc.
-- Một near miss có blast radius tiềm tàng rất lớn có thể đáng tổ chức review.
-- Nhiều SEV thấp cùng failure mode có thể cho thấy control gap hệ thống.
-- Một alert false positive đã được xử lý đúng, không có impact và không có bài học mới có thể chỉ cần ghi nhận nhẹ.
+A SEV1/SEV2 incident typically requires a postmortem under policy. However:
+- A lower SEV causing data loss may need a full analysis.
+- A security incident affecting a small number of users may still require a mandatory review.
+- A near miss with a very large potential blast radius may warrant a review.
+- Multiple low SEVs with the same failure mode may indicate a systemic control gap.
+- A false-positive alert handled properly, with no impact and no new lessons, may only need a light record.
 
-Không tự suy ra tiêu chí chính thức của tổ chức từ tên SEV; dùng severity policy thực tế.
+Do not infer official organizational criteria from SEV labels alone; use the actual severity policy.
 
-## 6. Ma trận chọn mức review
+## 6. Review-Level Selection Matrix
 
-Có thể dùng ba mức để tổ chức effort phù hợp. Tên và ngưỡng cần được điều chỉnh theo policy nội bộ.
+Three tiers can be used to allocate effort appropriately. Names and thresholds should be adapted to internal policy.
 
-| Mức review | Khi nào phù hợp | Cách thực hiện |
+| Review Level | When Appropriate | How to Execute |
 |---|---|---|
-| **Full postmortem** | Tác động lớn, dữ liệu/bảo mật, incident phức tạp, tái diễn, recovery gap hoặc bắt buộc theo policy | Facilitator, evidence pack, buổi review, report và action tracking |
-| **Lightweight review** | Tác động giới hạn nhưng có learning, response gap nhỏ hoặc near miss cần ghi lại | Review ngắn, timeline, finding và một số action có owner |
-| **Routine record** | Không có impact đáng kể, xử lý theo runbook, không có control gap/learning mới | Ghi incident record, lý do không cần review sâu và link evidence |
+| **Full postmortem** | High impact, data/security, complex incident, recurrence, recovery gap, or policy-mandated | Facilitator, evidence pack, review meeting, report, and action tracking |
+| **Lightweight review** | Limited impact but clear learning, minor response gap, or near miss worth recording | Short review, timeline, findings, and a few owned actions |
+| **Routine record** | No significant impact, handled per runbook, no new control gap/learning | Record incident entry, rationale for no deep review, and evidence links |
 
-### 6.1. Full postmortem
+### 6.1. Full Postmortem
 
-Nên chọn khi có một hoặc nhiều dấu hiệu:
-- Incident severity cao theo policy.
-- Nhiều user/tenant hoặc hành trình trọng yếu bị gián đoạn.
-- Mất/sai/duplicate dữ liệu hoặc trạng thái giao dịch không rõ.
-- Security/privacy impact hoặc nghi ngờ exposure.
-- Incident kéo dài hoặc thời gian phát hiện/khôi phục vượt mục tiêu.
-- Nhiều service/dependency/đội tham gia.
-- Có nhiều mitigation hoặc change stacking.
-- Rollback/failover/restore không diễn ra như dự kiến.
-- Sự cố tái diễn sau một action item trước đó.
-- Có yêu cầu hợp đồng, pháp lý, regulator hoặc executive review.
+Choose this when one or more signs are present:
+- High-severity incident per policy.
+- Many users/tenants or critical journeys disrupted.
+- Data loss, corruption, duplication, or unknown transaction state.
+- Security/privacy impact or suspected exposure.
+- Prolonged incident or detection/recovery time exceeding targets.
+- Multiple services, dependencies, or teams involved.
+- Multiple mitigations or change stacking.
+- Rollback, failover, or restore did not behave as expected.
+- Recurrence after a previous action item.
+- Contractual, legal, regulatory, or executive review requirements.
 
-### 6.2. Lightweight review
+### 6.2. Lightweight Review
 
-Có thể phù hợp khi:
-- Tác động nhỏ và được giới hạn nhanh.
-- Một alert phát hiện đúng nhưng runbook thiếu một bước.
-- Near miss có cơ chế đơn giản, dễ mô tả.
-- Incident không nghiêm trọng nhưng lặp lại nhiều lần.
-- Có một cải tiến cụ thể có thể thực hiện mà không cần buổi họp lớn.
+Appropriate when:
+- Impact was small and quickly contained.
+- An alert detected correctly, but the runbook missed a step.
+- A near miss has a simple, easy-to-describe mechanism.
+- Non-critical incidents repeat frequently.
+- There is a concrete improvement that can be implemented without a large meeting.
 
-Lightweight không có nghĩa bỏ evidence hoặc trách nhiệm. Vẫn ghi điều gì xảy ra, vì sao đáng học, hành động nào cần làm và ai sở hữu.
+Lightweight does not mean skipping evidence or accountability. Still record what happened, why it is worth learning from, what action is needed, and who owns it.
 
-### 6.3. Routine record
+### 6.3. Routine Record
 
-Có thể không tổ chức postmortem riêng khi:
-- Không có customer/business/data/security impact.
-- Alert false positive được xác nhận và không phản ánh control gap đáng kể.
-- Một transient failure tự hồi phục theo thiết kế, có telemetry đủ và không cần thay đổi.
-- Xử lý thường lệ theo runbook, không có quyết định bất thường hoặc learning mới.
-- Không có yêu cầu bắt buộc khác.
+A separate postmortem may be skipped when:
+- There is no customer, business, data, or security impact.
+- A false-positive alert is confirmed and does not reflect a significant control gap.
+- A transient failure self-recovers as designed, with sufficient telemetry and no changes needed.
+- Handled routinely per runbook, with no unusual decisions or new learnings.
+- No other mandatory requirements apply.
 
-Ghi lý do lựa chọn mức review để quyết định có thể được hiểu lại sau này. Nếu pattern lặp lại, tổng hợp nhiều routine records để xem xét theo cụm.
-## 7. Các tiêu chí cần tổ chức review bắt buộc
+Record the rationale for choosing the review level so the decision can be understood later. If a pattern repeats, aggregate routine records to review them as a cluster.
 
-Ngoài severity, một số điều kiện nên kích hoạt review chính thức bất kể số lượng user bị ảnh hưởng. Đây là các tiêu chí cần được đối chiếu với policy tổ chức.
+## 7. Mandatory Review Criteria
 
-### 7.1. Dữ liệu và giao dịch
+Beyond severity, certain conditions should trigger a formal review regardless of the number of affected users. These criteria must be checked against organizational policy.
 
-- Mất, sai, duplicate hoặc lộ dữ liệu.
-- Giao dịch ở trạng thái UNKNOWN mà không thể xác định kết quả ngay.
-- Reconciliation hoặc restore phải thực hiện thủ công.
-- Migration, replay hoặc recovery tạo side effect ngoài dự kiến.
-- Có nguy cơ ảnh hưởng tính toàn vẹn của ledger, billing, order hoặc entitlement.
+### 7.1. Data and Transactions
 
-### 7.2. Bảo mật và quyền riêng tư
+- Data loss, corruption, duplication, or exposure.
+- Transactions in an UNKNOWN state whose outcome cannot be determined immediately.
+- Reconciliation or restore had to be performed manually.
+- Migration, replay, or recovery created unintended side effects.
+- Risk to the integrity of ledgers, billing, orders, or entitlements.
 
-- Truy cập trái phép hoặc nghi ngờ credential/token bị lộ.
-- IAM/WAF/firewall/security control bị tắt hoặc bypass.
-- Dữ liệu nhạy cảm có thể đã bị truy cập hoặc gửi sai nơi.
-- Break-glass/elevated access không được kiểm soát hoặc không có audit.
-- Security response cần phối hợp nhiều đội hoặc có nghĩa vụ thông báo.
+### 7.2. Security and Privacy
 
-Security incident có thể cần một investigation bảo mật riêng với quyền truy cập hạn chế. Postmortem reliability cần phối hợp theo phạm vi được phép và không sao chép secret, exploit detail hoặc PII vào tài liệu phổ thông.
+- Unauthorized access or suspected credential/token exposure.
+- IAM, WAF, firewall, or security controls disabled or bypassed.
+- Sensitive data may have been accessed or sent to the wrong destination.
+- Uncontrolled or unaudited break-glass/elevated access.
+- Security response required cross-team coordination or notification obligations.
 
-### 7.3. Kiểm soát và recovery failure
+Security incidents may require a separate security investigation with restricted access. Reliability postmortems must coordinate within permitted scope and never copy secrets, exploit details, or PII into general-audience documents.
 
-- Backup/restore hoặc disaster recovery test/operation thất bại.
-- Rollback không an toàn, không khả dụng hoặc gây thêm tác động.
-- Failover có nguy cơ split-brain hoặc data loss.
-- Monitoring/alerting quan trọng bị thiếu hoặc không hoạt động.
-- Một change control bị bypass hoặc enforcement không như thiết kế.
-- Runbook sai, lỗi thời hoặc không có owner.
-- Một action item cũ đã đóng nhưng failure mode tái diễn.
+### 7.3. Control and Recovery Failures
 
-### 7.4. Near miss và rủi ro tiềm tàng
+- Backup/restore or disaster recovery test/operation failed.
+- Rollback was unsafe, unavailable, or caused additional impact.
+- Failover risked split-brain or data loss.
+- Critical monitoring/alerting was missing or failed to operate.
+- A change control was bypassed or enforcement did not work as designed.
+- Runbook was wrong, outdated, or unowned.
+- A previously closed action item failed to prevent recurrence of the failure mode.
 
-Near miss đáng review khi:
-- Blast radius tiềm tàng lớn.
-- Một hành động thủ công hoặc tình cờ ngăn data loss/security exposure.
-- Canary/guardrail phát hiện ở phút cuối.
-- Một dependency hoặc vùng khác suýt bị ảnh hưởng.
-- Cùng một điều kiện đã xuất hiện nhiều lần.
-- Kết quả tốt phụ thuộc may mắn, không phải control có chủ đích.
+### 7.4. Near Misses and Potential Risk
 
-Near miss là nguồn học hỏi có giá trị. Không đợi người dùng bị thiệt hại mới cải tiến.
+A near miss is worth reviewing when:
+- Potential blast radius was large.
+- Manual action or chance prevented data loss or security exposure.
+- A canary or guardrail caught the issue at the last minute.
+- Another dependency or region was nearly affected.
+- The same condition has appeared multiple times.
+- A good outcome depended on luck rather than intentional controls.
 
-## 8. Decision tree: chọn mức postmortem
+Near misses are valuable learning sources. Do not wait until users suffer harm to improve.
+
+## 8. Decision Tree: Selecting the Postmortem Level
 
 ~~~mermaid
 flowchart TD
-    A["Incident, near miss hoặc control failure"] --> B{"Có yêu cầu bắt buộc theo policy, pháp lý hoặc security?"}
-    B -- "Có" --> C["Full review theo yêu cầu"]
-    B -- "Không" --> D{"Có data/security impact hoặc rủi ro integrity?"}
-    D -- "Có" --> C
-    D -- "Không" --> E{"Severity/impact/recurrence/recovery gap lớn?"}
-    E -- "Có" --> C
-    E -- "Không" --> F{"Có bài học cụ thể hoặc near miss đáng kể?"}
-    F -- "Có" --> G["Lightweight review"]
-    F -- "Không" --> H["Routine record và lý do"]
+    A["Incident, near miss, or control failure"] --> B{"Mandatory under policy, legal, or security?"}
+    B -- "Yes" --> C["Full review as required"]
+    B -- "No" --> D{"Data/security impact or integrity risk?"}
+    D -- "Yes" --> C
+    D -- "No" --> E{"Major severity, impact, recurrence, or recovery gap?"}
+    E -- "Yes" --> C
+    E -- "No" --> F{"Specific lesson or significant near miss?"}
+    F -- "Yes" --> G["Lightweight review"]
+    F -- "No" --> H["Routine record and rationale"]
     C --> I["Evidence, facilitator, participants, report"]
-    G --> J["Timeline, finding, owner và action"]
-    H --> K["Theo dõi pattern và tổng hợp định kỳ"]
+    G --> J["Timeline, finding, owner, and action"]
+    H --> K["Track patterns and aggregate periodically"]
 ~~~
 
-### 8.1. Dùng ma trận thay vì cộng điểm máy móc
+### 8.1. Use a Matrix Instead of Mechanical Scoring
 
-Có thể dùng ma trận để chuẩn hóa quyết định, nhưng không nên để một điểm số thấp bù cho yếu tố critical như data loss hoặc security exposure. Một tiêu chí bắt buộc phải có quyền override mức review.
+A matrix can standardize decisions, but a low score must never offset critical factors like data loss or security exposure. Mandatory criteria must be able to override the review level.
 
-### 8.2. Ghi lại quyết định
+### 8.2. Record the Decision
 
-Incident record nên ghi:
-- Mức review được chọn.
-- Người/role quyết định.
-- Tiêu chí áp dụng.
-- Các unknowns còn tồn.
-- Lý do không tổ chức full postmortem nếu incident có một số dấu hiệu đáng chú ý.
-- Thời điểm xem xét lại nếu có thêm bằng chứng.
+The incident record should state:
+- Chosen review level.
+- Decision owner/role.
+- Applied criteria.
+- Remaining unknowns.
+- Rationale for not holding a full postmortem if the incident had notable signals.
+- Time to revisit if additional evidence emerges.
 
-### 8.3. Nhiều incident nhỏ có thể cần một review chung
+### 8.3. Multiple Small Incidents May Require a Joint Review
 
-Nếu một failure mode tạo ra nhiều incident nhỏ, review từng incident riêng có thể che mất pattern. Có thể tổ chức:
-- Trend review theo tuần/tháng.
-- Review theo service/dependency.
-- Thematic review theo failure mode.
-- Review sau chuỗi near miss.
-- Reliability review theo control family.
+If one failure mode generates many minor incidents, reviewing each individually can obscure patterns. Consider holding:
+- Weekly/monthly trend reviews.
+- Service/dependency reviews.
+- Thematic reviews by failure mode.
+- Reviews following a series of near misses.
+- Reliability reviews by control family.
 
-Ví dụ 12 lần alert timeout ngắn trong tháng có thể không cần 12 full postmortems, nhưng cần một review chung về retry, capacity, provider behavior và alert thresholds.
+For example, 12 brief timeout alerts in a month may not need 12 full postmortems, but they warrant a joint review of retries, capacity, provider behavior, and alert thresholds.
 
-## 9. Khi nào nên tổ chức postmortem?
+## 9. When Should a Postmortem Be Held?
 
-Thời điểm tổ chức cần cân bằng giữa tính kịp thời và khả năng có đủ bằng chứng.
+Timing must balance timeliness with having sufficient evidence.
 
-### 9.1. Không tổ chức khi đội còn đang khôi phục
+### 9.1. Do Not Hold It While the Team Is Still Recovering
 
-Trong lúc incident đang active:
-- Ưu tiên containment, service restoration và data safety.
-- Scribe vẫn ghi timeline/decision/change log.
-- Không kéo toàn bộ responders vào buổi phân tích dài.
-- Chỉ thu thập evidence không làm ảnh hưởng việc ứng phó.
-- Ghi lại câu hỏi cần điều tra sau.
+While an incident is active:
+- Prioritize containment, service restoration, and data safety.
+- Scribe still records the timeline, decisions, and change log.
+- Do not pull all responders into a long analysis meeting.
+- Only gather evidence that does not interfere with response.
+- Note questions to investigate afterward.
 
-Postmortem không thay thế Incident Command và không được làm chậm mitigation.
+A postmortem does not replace Incident Command and must not slow mitigation.
 
-### 9.2. Chờ đủ ổn định để phân tích, không chờ mọi việc đóng hết
+### 9.2. Wait Until Stable Enough to Analyze, Not Until Everything Is Closed
 
-Có thể bắt đầu chuẩn bị sau khi:
-- Incident đã mitigated/restored theo scope hoặc đã có quyết định chuyển trạng thái.
-- Người tham gia chính không còn phải trực tiếp điều phối mitigation.
-- Evidence quan trọng đã được bảo toàn.
-- Có thể phân biệt các việc còn tồn và giao owner.
-- Facilitator có thể tổ chức review mà không ảnh hưởng response.
+Preparation can begin once:
+- The incident is mitigated/restored within scope or has transitioned state.
+- Key participants are no longer directly coordinating mitigation.
+- Critical evidence has been preserved.
+- Remaining work can be separated and assigned owners.
+- The facilitator can run the review without affecting response.
 
-Không nhất thiết phải chờ mọi ticket, giao dịch pending hoặc customer case đóng xong. Những residuals đó cần được ghi và có owner.
+It is not necessary to wait for every ticket, pending transaction, or customer case to close. Those residuals must be documented and assigned owners.
 
-### 9.3. Thời hạn nên được quy định trong policy
+### 9.3. Deadlines Should Be Defined in Policy
 
-Tổ chức có thể đặt SLA nội bộ, ví dụ:
-- Chỉ định facilitator và mức review ngay khi incident kết thúc.
-- Chuẩn bị evidence trong vài ngày làm việc.
-- Tổ chức review trong cửa sổ phù hợp với severity.
-- Phát hành draft và action items sau buổi họp.
-- Theo dõi action items tới khi hoàn tất.
+An organization can set internal SLAs, for example:
+- Assign a facilitator and review level as soon as the incident ends.
+- Prepare evidence within a few business days.
+- Hold the review within a window appropriate to severity.
+- Publish the draft and action items after the meeting.
+- Track action items to completion.
 
-Đây chỉ là ví dụ vận hành. Chọn thời hạn thực tế dựa trên mức độ phức tạp, ca trực, múi giờ, yêu cầu bảo mật và độ sẵn có của bằng chứng. Không trì hoãn quá lâu khiến context bị mất.
+These are operational examples only. Choose realistic deadlines based on complexity, on-call shifts, time zones, security requirements, and evidence availability. Do not delay so long that context is lost.
 
-### 9.4. Khi nào cần review lại?
+### 9.4. When Is a Re-Review Needed?
 
-Tổ chức follow-up nếu:
-- Có evidence mới làm thay đổi causal model.
-- Một giao dịch hoặc data side effect được xác nhận sau buổi review.
-- Một action item không đạt hoặc bị bypass.
-- Incident cùng failure mode tái diễn.
-- Một control mới gây false positive hoặc tác dụng phụ.
-- Có yêu cầu bổ sung từ security, customer, legal hoặc regulator.
+Hold a follow-up if:
+- New evidence changes the causal model.
+- A transaction or data side effect is confirmed after the review.
+- An action item is not met or is bypassed.
+- An incident with the same failure mode recurs.
+- A new control causes false positives or side effects.
+- Additional requests arrive from security, customers, legal, or regulators.
 
-## 10. Blameless culture: học hỏi mà vẫn có accountability
+## 10. Blameless Culture: Learning While Maintaining Accountability
 
-Blameless không có nghĩa không có trách nhiệm hoặc mọi hành động đều đúng. Nó có nghĩa phân tích quyết định trong **bối cảnh thông tin, công cụ, áp lực và lựa chọn có sẵn tại thời điểm đó**, thay vì kết luận dựa trên hindsight.
+Blameless does not mean zero responsibility or that every action was right. It means analyzing decisions within **the context of information, tools, pressures, and options available at that time**, rather than judging with hindsight.
 
-### 10.1. Câu hỏi blameless
+### 10.1. Blameless Questions
 
-Thay vì hỏi:
-- Ai đã deploy sai?
-- Vì sao kỹ sư không biết điều đó nguy hiểm?
-- Ai quên bật alert?
-- Tại sao đội không làm đúng quy trình?
+Instead of asking:
+- Who deployed the bad change?
+- Why didn't the engineer know that was dangerous?
+- Who forgot to enable the alert?
+- Why didn't the team follow the process?
 
-Hãy hỏi:
-- Người thực hiện nhìn thấy thông tin gì tại thời điểm quyết định?
-- Giao diện/pipeline/runbook thể hiện trạng thái ra sao?
-- Những lựa chọn nào có sẵn và chi phí của mỗi lựa chọn?
-- Có tín hiệu nào cho thấy thao tác sẽ an toàn?
-- Quyền, review và guardrail có phù hợp không?
-- Điều gì khiến một quyết định có vẻ hợp lý lúc đó?
-- Hệ thống có thể phát hiện hoặc giới hạn hành động sai thế nào?
+Ask:
+- What information did the operator see at the time of the decision?
+- How did the UI, pipeline, or runbook display the state?
+- What options were available, and what was the cost of each option?
+- Were there signals suggesting the operation would be safe?
+- Were permissions, reviews, and guardrails appropriate?
+- What made a decision seem reasonable at the time?
+- How could the system detect or limit an erroneous action?
 
-### 10.2. Blameless không xóa bỏ accountability
+### 10.2. Blameless Does Not Erase Accountability
 
-Vẫn cần:
-- Ghi actor, thời điểm, scope và hành động theo audit.
-- Xác định owner của action items.
-- Thực hiện các nghĩa vụ security/legal theo quy trình riêng.
-- Sửa hành vi cố ý hoặc vi phạm có chủ đích qua kênh phù hợp.
-- Bảo đảm người có quyền quyết định chịu trách nhiệm về rủi ro được chấp nhận.
+We still need to:
+- Record actors, timestamps, scope, and actions for audit purposes.
+- Assign owners to action items.
+- Fulfill security/legal obligations through separate processes.
+- Address intentional misconduct or deliberate violations through appropriate channels.
+- Ensure decision-makers take responsibility for accepted risks.
 
-Điểm khác biệt là postmortem reliability không biến một cá nhân thành lời giải thích cuối cùng cho một sự cố phức tạp.
+The difference is that a reliability postmortem does not turn an individual into the final explanation for a complex incident.
 
-### 10.3. Psychological safety trong buổi review
+### 10.3. Psychological Safety in the Review Meeting
 
-Facilitator cần:
-- Nêu rõ mục tiêu học hỏi và phạm vi buổi họp.
-- Không ngắt lời để phán xét.
-- Tách fact khỏi suy đoán.
-- Cho phép người tham gia nói “tôi không nhớ” hoặc “chưa biết”.
-- Tránh câu hỏi mang tính buộc tội.
-- Ghi nhận các quyết định khó và trade-off.
-- Bảo vệ người báo near miss hoặc control gap.
-- Kết thúc bằng hành động cải tiến, không phải xếp hạng cá nhân.
+The facilitator must:
+- Clearly state the learning goal and meeting scope.
+- Never interrupt to pass judgment.
+- Separate facts from speculation.
+- Allow participants to say "I don't remember" or "I don't know yet."
+- Avoid accusatory questions.
+- Acknowledge difficult decisions and trade-offs.
+- Protect anyone reporting a near miss or control gap.
+- Conclude with improvement actions, not individual rankings.
 
-### 10.4. Khi người tham gia bất đồng
+### 10.4. When Participants Disagree
 
-Không ép đồng thuận bằng chức danh. Ghi:
-- Các giả thuyết khác nhau.
-- Evidence ủng hộ/phản bác từng giả thuyết.
-- Unknowns và dữ liệu cần thêm.
-- Ai sẽ xác minh và khi nào.
-- Kết luận tạm thời nếu chưa đủ evidence.
+Do not force consensus by seniority. Record:
+- Competing hypotheses.
+- Evidence supporting or refuting each hypothesis.
+- Unknowns and additional data needed.
+- Who will verify and when.
+- Interim conclusions if evidence is insufficient.
 
-Một postmortem tốt có thể ghi “chưa xác định được” thay vì tạo một root cause chắc chắn giả tạo.
+A good postmortem can state "not yet determined" rather than manufacturing a false certainty around a root cause.
 
-## 11. Ai cần tham gia?
+## 11. Who Needs to Participate?
 
-Mời đúng người có kiến thức và trách nhiệm với các phần liên quan. Không cần mời toàn bộ tổ chức.
+Invite the right people with knowledge and responsibility for the relevant parts. There is no need to invite the entire organization.
 
-| Vai trò | Đóng góp |
+| Role | Contribution |
 |---|---|
-| **Facilitator** | Điều phối review, giữ nguyên tắc blameless, phân biệt fact/hypothesis và kiểm soát phạm vi |
-| **Incident Commander** | Bối cảnh severity, quyết định, coordination và trạng thái incident |
-| **Scribe** | Timeline, change/decision log, evidence links và ghi nhận câu hỏi |
-| **Service Owner** | Kiến trúc, user journey, dependency, SLO và residual risks |
-| **On-call/Responders** | Điều đã thấy, quyết định, thao tác và khó khăn thực tế |
-| **Platform/Release Owner** | Deployment, config, pipeline, rollback và automation |
-| **SRE/Observability** | Alert, telemetry, SLI/SLO, detection và capacity |
-| **Data/Domain Owner** | Transaction, migration, queue, ledger và invariants |
-| **Security/Privacy** | IAM, exposure, audit và giới hạn chia sẻ evidence |
-| **Support/Business Liaison** | Customer impact, support volume, communication và business outcome |
-| **Communications Lead** | Nội dung và thời điểm cập nhật |
-| **Action Owners** | Cam kết thực hiện và xác minh các cải tiến |
+| **Facilitator** | Coordinates review, upholds blameless principles, separates fact/hypothesis, and manages scope |
+| **Incident Commander** | Context on severity, decisions, coordination, and incident state |
+| **Scribe** | Timeline, change/decision log, evidence links, and capturing questions |
+| **Service Owner** | Architecture, user journeys, dependencies, SLOs, and residual risks |
+| **On-call/Responders** | What was observed, decisions, actions taken, and practical difficulties |
+| **Platform/Release Owner** | Deployment, config, pipeline, rollback, and automation |
+| **SRE/Observability** | Alerts, telemetry, SLI/SLOs, detection, and capacity |
+| **Data/Domain Owner** | Transactions, migrations, queues, ledgers, and invariants |
+| **Security/Privacy** | IAM, exposure, audit, and evidence-sharing boundaries |
+| **Support/Business Liaison** | Customer impact, support volume, communication, and business outcomes |
+| **Communications Lead** | Update content and timing |
+| **Action Owners** | Commitment to implement and verify improvements |
 
-### 11.1. Facilitator nên độc lập ở mức phù hợp
+### 11.1. The Facilitator Should Be Appropriately Independent
 
-Với incident phức tạp, người điều phối không nên đồng thời là người duy nhất bảo vệ quyết định của chính mình. Facilitator có thể từ SRE/reliability hoặc nhóm khác có kỹ năng phân tích. Với incident nhỏ, service owner có thể kiêm vai nếu vẫn duy trì được cách tiếp cận khách quan.
+For complex incidents, the facilitator should not simultaneously be the sole person defending their own decisions. The facilitator can come from SRE/reliability or another group with analytical skills. For smaller incidents, the service owner can serve in this role if they maintain an objective approach.
 
-### 11.2. Mời người có bối cảnh, không chỉ người có chức danh
+### 11.2. Invite People with Context, Not Just Titles
 
-Một kỹ sư trực tiếp chạy mitigation, support agent tiếp nhận cuộc gọi hoặc data analyst đối soát có thể cung cấp thông tin mà quản lý không có. Mời họ theo scope và thời lượng phù hợp.
+An engineer who directly ran mitigation, a support agent handling calls, or a data analyst reconciling records can provide information managers lack. Invite them according to appropriate scope and duration.
 
-### 11.3. Người ngoài tổ chức
+### 11.3. External Participants
 
-Vendor, cloud provider hoặc khách hàng có thể cung cấp evidence, nhưng:
-- Chỉ chia sẻ dữ liệu được phép.
-- Dùng một đầu mối liên lạc.
-- Không để cuộc họp biến thành tranh luận trách nhiệm hợp đồng.
-- Ghi rõ nguồn và độ tin cậy của thông tin bên ngoài.
+Vendors, cloud providers, or customers can provide evidence, but:
+- Only share permitted data.
+- Use a single point of contact.
+- Do not let the meeting turn into a contractual liability dispute.
+- Record the source and reliability of external information.
 
-## 12. Chuẩn bị evidence trước buổi postmortem
+## 12. Preparing Evidence Before the Postmortem
 
-Chất lượng review phụ thuộc vào bằng chứng được bảo toàn. Chuẩn bị một evidence pack đủ dùng, không cần gom mọi log vào một tài liệu.
+Review quality depends on preserved evidence. Prepare a sufficient evidence pack without dumping every log into one document.
 
-### 12.1. Incident record
+### 12.1. Incident Record
 
-- Incident ID, severity và service.
-- Impact start, detection, mitigation, restoration và resolution timestamps.
-- Incident Commander, responders và các workstream.
-- Thay đổi severity hoặc scope trong suốt incident.
-- Các lần handoff/escalation.
-- Trạng thái residual work.
+- Incident ID, severity, and service.
+- Impact start, detection, mitigation, restoration, and resolution timestamps.
+- Incident Commander, responders, and workstreams.
+- Severity or scope changes throughout the incident.
+- Handoffs and escalations.
+- Residual work status.
 
-### 12.2. Timeline và decision/change log
+### 12.2. Timeline and Decision/Change Log
 
-- Alert và thời điểm con người nhận biết.
-- Các quyết định, giả thuyết và lý do.
-- Thay đổi deploy/config/flag/routing/IAM.
-- Thao tác thủ công và automation.
-- Kết quả được quan sát sau từng hành động.
-- Thời điểm communication và customer update.
-- Rollback, failover, replay hoặc recovery actions.
+- Alerts and when humans became aware.
+- Decisions, hypotheses, and rationale.
+- Deploy, config, flag, routing, and IAM changes.
+- Manual actions and automation.
+- Observed results after each action.
+- Communication and customer update timestamps.
+- Rollback, failover, replay, or recovery actions.
 
-### 12.3. Technical evidence
+### 12.3. Technical Evidence
 
-- Logs, metrics, traces và dashboard links.
-- SLI/SLO và error budget.
-- Deployment/artifact/config revisions.
-- Runtime inventory và effective state.
-- Dependency/provider status.
-- Database/queue/worker state.
-- Capacity, saturation, network và replication.
-- Alert rules, silence, threshold và routing.
+- Logs, metrics, traces, and dashboard links.
+- SLI/SLOs and error budgets.
+- Deployment, artifact, and config revisions.
+- Runtime inventory and effective state.
+- Dependency and provider status.
+- Database, queue, and worker state.
+- Capacity, saturation, network, and replication.
+- Alert rules, silences, thresholds, and routing.
 
-### 12.4. Customer/business/data evidence
+### 12.4. Customer/Business/Data Evidence
 
-- Số lượng user/tenant/giao dịch bị ảnh hưởng.
-- Good events và eligible events.
-- Pending/unknown/duplicate/missing records.
-- Support tickets và customer reports.
-- Provider reconciliation hoặc ledger.
-- Business process bị gián đoạn.
-- Compensation/refund hoặc customer remediation nếu có.
+- Number of affected users, tenants, or transactions.
+- Good events and eligible events.
+- Pending, unknown, duplicate, or missing records.
+- Support tickets and customer reports.
+- Provider reconciliation or ledger.
+- Disrupted business processes.
+- Compensation, refunds, or customer remediation if applicable.
 
-### 12.5. Evidence hygiene
+### 12.5. Evidence Hygiene
 
-- Bảo toàn timestamp và timezone.
-- Ghi nguồn, truy vấn, phạm vi và độ mới.
-- Phân biệt event time và ingestion time.
-- Không chụp một dashboard stale rồi coi là bằng chứng cuối.
-- Không copy secret, token, session cookie hoặc PII vào report.
-- Dùng secure links và quyền truy cập phù hợp.
-- Không chỉnh sửa audit history; nếu có annotation, giữ bản gốc.
-- Lưu snapshot hoặc export theo retention policy.
+- Preserve timestamps and time zones.
+- Record sources, queries, scope, and freshness.
+- Distinguish event time from ingestion time.
+- Do not screenshot a stale dashboard and treat it as final evidence.
+- Never copy secrets, tokens, session cookies, or PII into the report.
+- Use secure links and appropriate access permissions.
+- Do not alter audit history; if adding annotations, preserve the original.
+- Save snapshots or exports according to retention policy.
 
-## 13. Chuẩn bị và điều phối buổi postmortem
+## 13. Preparing and Facilitating the Postmortem Meeting
 
-Một buổi review có cấu trúc giúp đội hiểu cùng một sự kiện, thay vì tranh luận từ những ký ức khác nhau.
+A structured review helps the team align on a shared understanding of the event rather than debating differing memories.
 
-### 13.1. Trước buổi họp
+### 13.1. Before the Meeting
 
-Facilitator và Scribe nên:
-1. Xác nhận mức review và mục tiêu.
-2. Chỉ định người tham gia theo vai trò.
-3. Gửi agenda, phạm vi và nguyên tắc blameless.
-4. Chuẩn bị incident timeline sơ bộ và evidence links.
-5. Đánh dấu fact, hypothesis và unknown.
-6. Xác định phần dữ liệu/bảo mật cần hạn chế truy cập.
-7. Gửi câu hỏi chuẩn bị cho responders.
-8. Ghi trước các residual actions cần owner.
-9. Dành thời gian cho người tham gia ở nhiều múi giờ.
-10. Thống nhất ai sẽ phê duyệt report và nơi lưu trữ.
+The Facilitator and Scribe should:
+1. Confirm the review level and goals.
+2. Assign participants by role.
+3. Send the agenda, scope, and blameless principles.
+4. Prepare a draft incident timeline and evidence links.
+5. Mark facts, hypotheses, and unknowns.
+6. Identify data/security sections requiring restricted access.
+7. Send preparation questions to responders.
+8. Pre-list residual actions needing owners.
+9. Accommodate participants across time zones.
+10. Agree on who approves the report and where it is stored.
 
-### 13.2. Agenda tham khảo cho full postmortem
+### 13.2. Reference Agenda for a Full Postmortem
 
-| Phần | Nội dung | Thời lượng tham khảo |
+| Section | Content | Suggested Duration |
 |---|---|---:|
-| Mở đầu | Mục tiêu, phạm vi, blameless principles | 5 phút |
-| Impact | Người dùng, dữ liệu, kinh doanh, duration | 10 phút |
-| Timeline | Sự kiện, quyết định, change và evidence | 15 phút |
-| Causal analysis | Cơ chế, contributing factors, control gaps | 20 phút |
-| Response/recovery | Detection, coordination, mitigation, handoff | 10 phút |
-| Improvements | Control/action options, risk và priority | 15 phút |
-| Kết thúc | Owner, deadline, unknowns và next review | 5 phút |
+| Opening | Goals, scope, blameless principles | 5 min |
+| Impact | Users, data, business, duration | 10 min |
+| Timeline | Events, decisions, changes, and evidence | 15 min |
+| Causal analysis | Mechanisms, contributing factors, control gaps | 20 min |
+| Response/recovery | Detection, coordination, mitigation, handoff | 10 min |
+| Improvements | Control/action options, risk, and priority | 15 min |
+| Closing | Owners, deadlines, unknowns, and next review | 5 min |
 
-Thời lượng chỉ là gợi ý; incident phức tạp có thể cần nhiều buổi. Không kéo dài họp chỉ để ép đạt một kết luận.
+Durations are suggestions; complex incidents may require multiple sessions. Do not drag out a meeting just to force a conclusion.
 
-### 13.3. Mở đầu buổi review
+### 13.3. Opening the Review
 
-Facilitator có thể nói:
+The facilitator might say:
 
-> Mục tiêu hôm nay là hiểu cách hệ thống và đội vận hành đã phản ứng trong điều kiện thực tế, xác định điều gì giúp giảm tác động và điều gì cần cải thiện. Chúng ta sẽ xem xét bằng chứng, phân biệt dữ kiện với giả thuyết và không dùng hindsight để phán xét quyết định của người trực. Nếu chưa biết, chúng ta ghi nhận là chưa biết và giao việc xác minh.
+> Today's goal is to understand how the system and operations team responded under real conditions, identify what helped reduce impact, and determine what needs improvement. We will examine evidence, separate facts from hypotheses, and avoid using hindsight to judge responders' decisions. Where we don't know, we will record it as unknown and assign verification.
 
-### 13.4. Giữ phạm vi buổi họp
+### 13.4. Keeping the Meeting on Scope
 
-Nếu cuộc thảo luận chuyển sang:
-- Tranh luận cá nhân.
-- Tối ưu kiến trúc không liên quan tới failure mode.
-- Vấn đề nhân sự/HR.
-- Security detail không được phép chia sẻ.
-- Một giải pháp chưa có evidence.
+If discussion drifts toward:
+- Personal disputes.
+- Architectural optimizations unrelated to the failure mode.
+- HR/personnel matters.
+- Security details not permitted for sharing.
+- Solutions unsupported by evidence.
 
-Facilitator ghi lại thành follow-up riêng hoặc đưa về câu hỏi chính. Không để một chủ đề chiếm toàn bộ buổi review.
+The facilitator records them as separate follow-ups or steers back to the core questions. Do not let one topic consume the entire review.
 
-## 14. Tái dựng timeline đáng tin cậy
+## 14. Reconstructing a Reliable Timeline
 
-Timeline là nền tảng để mọi người hiểu cùng một diễn biến. Nó cần phân biệt **thời điểm hệ thống phát sinh sự kiện, thời điểm telemetry ghi nhận và thời điểm con người biết**.
+A timeline is the foundation for everyone to understand the same sequence of events. It must distinguish **when the system generated the event, when telemetry recorded it, and when humans became aware of it**.
 
-### 14.1. Các mốc nên có
+### 14.1. Milestones to Include
 
 - Last known good.
 - First observed symptom.
-- Impact start ước tính.
+- Estimated impact start.
 - Alert fired.
 - Alert acknowledged.
 - Human recognition.
-- Incident declared/severity assigned.
+- Incident declared / severity assigned.
 - Incident Commander assigned.
-- Hypothesis/decision points.
-- Mitigation requested/applied/effective.
+- Hypothesis / decision points.
+- Mitigation requested / applied / effective.
 - Impact reduced.
-- Service restored trong từng scope.
-- Data reconciliation/cleanup.
-- Customer/internal communication.
-- Incident downgraded/closed.
+- Service restored in each scope.
+- Data reconciliation / cleanup.
+- Customer / internal communication.
+- Incident downgraded / closed.
 - Post-incident review decision.
 
-### 14.2. Mẫu timeline
+### 14.2. Sample Timeline
 
-| Thời gian UTC | Sự kiện | Nguồn | Độ tin cậy |
+| Time UTC | Event | Source | Confidence |
 |---|---|---|---|
-| 08:57 | Config revision 47 được apply | Deployment audit | Cao |
-| 09:02 | Provider latency bắt đầu tăng | Metrics | Trung bình |
-| 09:04 | Checkout success giảm ở region A | Business SLI | Cao |
-| 09:06 | Alert được gửi | Alert history | Cao |
-| 09:09 | On-call acknowledge | Paging system | Cao |
-| 09:13 | Incident SEV2 được khai báo | Incident record | Cao |
-| 09:18 | Retry policy được revert | Change ledger | Cao |
-| 09:22 | Runtime nhận revision cũ ở 90% Pod | Runtime inventory | Trung bình |
-| 09:31 | SLI bắt đầu phục hồi | Dashboard | Cao |
-| 09:44 | Giao dịch mới ổn định, pending còn 74 | Domain reconciliation | Cao |
+| 08:57 | Config revision 47 applied | Deployment audit | High |
+| 09:02 | Provider latency began rising | Metrics | Medium |
+| 09:04 | Checkout success dropped in region A | Business SLI | High |
+| 09:06 | Alert sent | Alert history | High |
+| 09:09 | On-call acknowledged | Paging system | High |
+| 09:13 | SEV2 incident declared | Incident record | High |
+| 09:18 | Retry policy reverted | Change ledger | High |
+| 09:22 | Runtime picked up old revision in 90% of Pods | Runtime inventory | Medium |
+| 09:31 | SLI began recovering | Dashboard | High |
+| 09:44 | New transactions stable, 74 still pending | Domain reconciliation | High |
 
-Các con số chỉ minh họa.
+Numbers are illustrative only.
 
-### 14.3. Ghi độ bất định
+### 14.3. Recording Uncertainty
 
-Không ghi chính xác 09:02 nếu chỉ biết impact bắt đầu trong khoảng 09:00–09:05. Có thể ghi:
-- Thời điểm chính xác từ audit.
-- Khoảng ước tính từ telemetry.
-- Thời điểm nhận biết của con người.
-- Nguồn và giới hạn của từng mốc.
+Do not record an exact 09:02 if you only know impact started between 09:00 and 09:05. You can record:
+- Exact timestamps from audits.
+- Estimated intervals from telemetry.
+- Time of human recognition.
+- Source and limitations of each milestone.
 
-Không sửa timeline để tạo một câu chuyện gọn hơn bằng cách bỏ sự kiện mâu thuẫn.
+Do not edit the timeline to create a tidier story by omitting conflicting events.
 
-### 14.4. Decision log khác timeline
+### 14.4. Decision Log vs. Timeline
 
-Timeline ghi điều gì xảy ra. Decision log ghi:
-- Quyết định nào được đưa ra?
-- Ai/role quyết định?
-- Bằng chứng nào có lúc đó?
-- Các lựa chọn đã cân nhắc?
-- Rủi ro/side effects được dự đoán?
-- Kết quả thực tế là gì?
-- Có cần follow-up?
+A timeline records what happened. A decision log records:
+- What decision was made?
+- Who/which role decided?
+- What evidence was available then?
+- What options were considered?
+- What risks/side effects were anticipated?
+- What was the actual outcome?
+- Is follow-up needed?
 
-Hai loại record liên kết với nhau nhưng không thay thế nhau.
+The two records link together but do not replace each other.
 
-## 15. Phân tích causal factors mà không ép một root cause
+## 15. Analyzing Causal Factors Without Forcing One Root Cause
 
-Dùng timeline để tìm cơ chế và điều kiện góp phần. Một incident có thể có nhiều lớp:
-- Trigger.
+Use the timeline to identify mechanisms and contributing conditions. An incident may have multiple layers:
+- Triggers.
 - Latent conditions.
 - Amplifiers.
 - Detection gaps.
 - Recovery/coordination gaps.
 
-### 15.1. Mô hình causal chain
+### 15.1. Causal Chain Model
 
 ~~~mermaid
 flowchart TD
-    A["Điều kiện nền: retry mặc định cao"] --> B["Change mới làm provider chậm"]
-    B --> C["Retry khuếch đại request"]
+    A["Background condition: high default retries"] --> B["New change slows provider"]
+    B --> C["Retries amplify requests"]
     C --> D["Provider saturation"]
-    D --> E["Checkout success giảm"]
-    E --> F["Alert chỉ theo HTTP 5xx nên phát hiện muộn"]
-    F --> G["Mitigation đầu chưa kiểm tra effective config"]
-    G --> H["Thêm timeout làm connection giữ lâu hơn"]
-    H --> I["Tác động kéo dài"]
-    J["Canary business SLI thiếu"] -. "Không chặn promotion" .-> C
-    K["Runbook thiếu provider saturation signal"] -. "Chậm chọn mitigation" .-> G
+    D --> E["Checkout success drops"]
+    E --> F["HTTP 5xx-only alert detects late"]
+    F --> G["Initial mitigation skipped checking effective config"]
+    G --> H["Increasing timeout holds connections longer"]
+    H --> I["Impact prolonged"]
+    J["Missing canary business SLI"] -. "Did not block promotion" .-> C
+    K["Runbook lacked provider saturation signal"] -. "Delayed mitigation choice" .-> G
 ~~~
 
-Sơ đồ minh họa các giả thuyết. Khi viết postmortem thật, chỉ nối quan hệ nhân quả khi có evidence hoặc ghi rõ là giả thuyết cần xác minh.
+The diagram illustrates hypotheses. When writing a real postmortem, only draw causal links backed by evidence or clearly mark them as hypotheses needing verification.
 
-### 15.2. Câu hỏi theo lớp
+### 15.2. Questions by Layer
 
 **Trigger**
-- Thay đổi hoặc điều kiện nào làm triệu chứng bắt đầu?
-- Có bằng chứng thời gian và runtime state?
+- Which change or condition caused symptoms to start?
+- Is there timestamp and runtime state evidence?
 
 **Latent conditions**
-- Config/default/test/architecture nào khiến hệ thống nhạy cảm?
-- Vì sao điều kiện đó tồn tại và không được phát hiện trước?
+- Which config, defaults, tests, or architecture made the system sensitive?
+- Why did those conditions exist and go undetected earlier?
 
 **Amplifiers**
-- Retry, traffic, queue, concurrency hoặc dependency nào làm impact lớn?
-- Có side effects hoặc change stacking?
+- Which retries, traffic, queues, concurrency, or dependencies enlarged the impact?
+- Were there side effects or change stacking?
 
 **Detection**
-- Alert/SLI có phản ánh user outcome?
-- Missing/stale telemetry hoặc label nào che khuất?
+- Did alerts/SLIs reflect user outcomes?
+- Did missing/stale telemetry or labels obscure the issue?
 
 **Response**
-- Incident Command, ownership, communication và decision process có hỗ trợ?
-- Mitigation nào hiệu quả, không hiệu quả hoặc làm xấu thêm?
+- Did Incident Command, ownership, communication, and decision processes support responders?
+- Which mitigations helped, failed, or made things worse?
 
 **Recovery**
-- Rollback, failover, data reconciliation và handoff có gì khó?
-- Residual risks nào còn tồn?
+- What difficulties arose with rollback, failover, data reconciliation, and handoff?
+- What residual risks remain?
 
-### 15.3. Dùng “5 whys” có giới hạn
+### 15.3. Using "5 Whys" with Boundaries
 
-5 whys có thể giúp khám phá chuỗi câu hỏi, nhưng:
-- Không ép đúng năm câu.
-- Không dừng ở “con người không cẩn thận”.
-- Không giả định một nguyên nhân duy nhất.
-- Không coi câu trả lời đầu tiên là sự thật.
-- Kiểm tra từng mối liên hệ bằng evidence.
-- Mở rộng sang nhiều nhánh khi hệ thống có nhiều điều kiện góp phần.
+5 Whys can help explore a question chain, but:
+- Do not force exactly five questions.
+- Do not stop at "human carelessness."
+- Do not assume a single cause.
+- Do not treat the first answer as fact.
+- Verify each link with evidence.
+- Branch out when the system has multiple contributing conditions.
 
-### 15.4. Phân biệt correlation và causation
+### 15.4. Distinguishing Correlation from Causation
 
-Hai sự kiện xảy ra gần nhau không chứng minh sự kiện đầu gây sự kiện sau. Cần xem:
-- Thay đổi có effective ở đúng scope không?
-- Metric có đúng cohort/version?
-- Có yếu tố bên ngoài cùng lúc?
-- Expected signal có xuất hiện?
-- Có bằng chứng từ trace/log/audit/data?
-- Một giả thuyết khác có giải thích tốt hơn?
+Two events occurring close together do not prove the first caused the second. Check:
+- Was the change effective in the right scope?
+- Did the metric match the right cohort/version?
+- Were external factors occurring simultaneously?
+- Did expected signals appear?
+- Is there evidence from traces, logs, audits, or data?
+- Does another hypothesis explain it better?
 
-Nếu chưa xác định được, ghi mức tin cậy và câu hỏi cần xác minh.
+If undetermined, record the confidence level and verification questions.
 
-## 16. Đánh giá detection và response
+## 16. Evaluating Detection and Response
 
-Postmortem cần phân tích không chỉ tại sao incident xảy ra mà còn cách tổ chức nhận biết và phản ứng.
+A postmortem must analyze not only why the incident occurred, but how the organization recognized and responded to it.
 
-### 16.1. Detection review
+### 16.1. Detection Review
 
-- Alert có phát hiện đúng symptom?
-- Alert có đúng severity/owner/routing?
-- User report có tới trước telemetry?
-- SLI có mẫu số, freshness và phân đoạn?
-- Synthetic checks có đi qua hành trình thật?
-- Có noise, duplicate alert hoặc silence không expiry?
-- Có metric missing được coi nhầm là zero?
-- Có khoảng trống giữa impact start và human recognition?
+- Did the alert detect the right symptom?
+- Did the alert have the right severity, owner, and routing?
+- Did user reports arrive before telemetry?
+- Did the SLI have proper denominators, freshness, and segmentation?
+- Did synthetic checks traverse real user journeys?
+- Were there noise, duplicate alerts, or silences without expiry?
+- Was missing data mistaken for zero?
+- Was there a gap between impact start and human recognition?
 
-### 16.2. Response review
+### 16.2. Response Review
 
-- Ai khai báo incident và theo tiêu chí nào?
-- Incident Commander được chỉ định khi nào?
-- Có workstream/owner rõ?
-- Các quyết định có decision record?
-- Change ledger có đầy đủ?
-- Có thao tác song song/xung đột?
-- Mitigation có được đọc lại và xác minh effective state?
-- Communications có nêu facts, unknowns và next update?
-- Escalation và vendor coordination có hiệu quả?
+- Who declared the incident and by what criteria?
+- When was the Incident Commander assigned?
+- Were workstreams and owners clear?
+- Did decisions have decision records?
+- Was the change ledger complete?
+- Were there parallel or conflicting actions?
+- Were mitigations read back and verified for effective state?
+- Did communications state facts, unknowns, and next updates?
+- Were escalation and vendor coordination effective?
 
-### 16.3. Recovery review
+### 16.3. Recovery Review
 
-- Service restored được xác nhận theo user journey hay chỉ process health?
-- Dữ liệu pending/unknown có được đối soát?
-- Rollback/fix-forward có an toàn?
-- Queue/worker/replication đã ổn định?
-- Temporary access, alert silence và config override được xử lý?
-- Residual work có owner và checkpoint?
+- Was service restoration confirmed by user journey or only process health?
+- Were pending/unknown data reconciled?
+- Was rollback or fix-forward safe?
+- Did queues, workers, and replication stabilize?
+- Were temporary access, alert silences, and config overrides cleaned up?
+- Did residual work have owners and checkpoints?
 
-### 16.4. Không dùng thời gian phản ứng như bảng xếp hạng cá nhân
+### 16.4. Do Not Use Response Times as Personal Leaderboards
 
-MTTA/MTTR có thể giúp tìm xu hướng, nhưng cần định nghĩa start/end nhất quán và hiểu bối cảnh. Không dùng chúng để phạt người trực khi alert sai, quyền không đủ hoặc runbook không có. Phân tích system conditions trước khi kết luận.
+MTTA/MTTR can help identify trends, but require consistent start/end definitions and context. Never use them to penalize on-call responders when alerts were wrong, permissions were insufficient, or runbooks were missing. Analyze system conditions before drawing conclusions.
 
-## 17. Từ finding đến action item
+## 17. From Finding to Action Item
 
-Một finding giải thích một gap; action item mô tả cách giảm gap. Hai thứ không nên trộn lẫn.
+A finding explains a gap; an action item describes how to close the gap. Do not mix the two.
 
-### 17.1. Cấu trúc action item
+### 17.1. Action Item Structure
 
-Mỗi action nên có:
-- **Finding:** evidence cho thấy điều gì?
-- **Risk:** nếu không làm, điều gì có thể lặp lại?
-- **Action:** thay đổi cụ thể nào sẽ thực hiện?
-- **Owner:** role/người chịu trách nhiệm.
-- **Priority:** dựa trên impact, recurrence và residual risk.
-- **Due date/checkpoint:** thời điểm kiểm tra tiến độ.
-- **Acceptance criteria:** điều kiện hoàn thành.
-- **Effectiveness evidence:** phép test/drill/metric chứng minh hiệu quả.
-- **Dependencies:** đội hoặc thay đổi cần phối hợp.
+Each action should include:
+- **Finding:** what does the evidence show?
+- **Risk:** if left undone, what could recur?
+- **Action:** what specific change will be made?
+- **Owner:** accountable role/person.
+- **Priority:** based on impact, recurrence, and residual risk.
+- **Due date/checkpoint:** when progress is checked.
+- **Acceptance criteria:** completion conditions.
+- **Effectiveness evidence:** test/drill/metric proving effectiveness.
+- **Dependencies:** teams or changes requiring coordination.
 
-### 17.2. Ví dụ action item
+### 17.2. Action Item Examples
 
-| Finding | Action | Acceptance/effectiveness evidence |
+| Finding | Action | Acceptance/Effectiveness Evidence |
 |---|---|---|
-| Canary không có business success metric | Thêm SLI theo version/cohort và gate promotion | Fault injection làm pipeline pause; release hợp lệ vẫn pass |
-| Config emergency bị GitOps ghi đè | Thêm reconcile preflight và emergency override inventory | Drill không cho controller apply stale desired state |
-| Giao dịch UNKNOWN bị retry mù | Xây reconciliation workflow và idempotency check | Test replay không tạo duplicate side effect |
-| Alert không có owner | Đồng bộ service ownership vào routing | Synthetic alert tới đúng on-call |
-| Rollback chưa test sau schema change | Thêm old-reader/new-data contract test và rehearsal | Rollback drill đạt trên fixture có dữ liệu mới |
+| Canary lacked business success metric | Add SLI by version/cohort and promotion gate | Fault injection pauses pipeline; valid releases still pass |
+| Emergency config overwritten by GitOps | Add reconcile preflight and emergency override inventory | Drill prevents controller from applying stale desired state |
+| UNKNOWN transactions retried blindly | Build reconciliation workflow and idempotency check | Replay test creates no duplicate side effects |
+| Alert had no owner | Sync service ownership into routing | Synthetic alert reaches the right on-call |
+| Rollback untested after schema change | Add old-reader/new-data contract test and rehearsal | Rollback drill passes on fixture with new data |
 
-### 17.3. Tránh action item không kiểm chứng được
+### 17.3. Avoid Unverifiable Action Items
 
-Yếu:
-- Nâng cao nhận thức.
-- Cải thiện monitoring.
-- Viết lại quy trình.
-- Tăng cường phối hợp.
-- Cẩn thận hơn khi deploy.
+Weak:
+- Raise awareness.
+- Improve monitoring.
+- Rewrite processes.
+- Strengthen coordination.
+- Be more careful when deploying.
 
-Có thể giữ các hoạt động đào tạo/tài liệu nhưng cần chỉ rõ:
-- Ai cần biết điều gì?
-- Khi nào họ dùng?
-- Công cụ/quy trình nào thay đổi?
-- Làm sao kiểm tra họ có thể thực hiện?
-- Control kỹ thuật/vận hành nào bổ sung?
+Training/documentation activities can be kept, but must specify:
+- Who needs to know what?
+- When will they use it?
+- What tool/process changes?
+- How will you test that they can perform it?
+- What technical/operational controls supplement it?
 
-### 17.4. Ưu tiên action items
+### 17.4. Prioritizing Action Items
 
-Ưu tiên theo:
-- Mức nghiêm trọng nếu tái diễn.
-- Khả năng tái diễn và tần suất exposure.
-- Số lượng service/user/data chịu ảnh hưởng.
-- Khả năng phát hiện trước khi impact lớn.
-- Thời gian phục hồi.
-- Rủi ro bảo mật/tuân thủ.
-- Chi phí và tác dụng phụ của control.
+Prioritize by:
+- Severity if it recurs.
+- Likelihood of recurrence and exposure frequency.
+- Number of affected services, users, or data records.
+- Ability to detect before major impact.
+- Recovery time.
+- Security/compliance risk.
+- Cost and side effects of the control.
 
-Không ưu tiên chỉ vì action item dễ làm hoặc thuộc đội đang có mặt trong cuộc họp.
+Do not prioritize just because an action item is easy or belongs to a team present in the meeting.
 
-## 18. Cấu trúc báo cáo postmortem
+## 18. Postmortem Report Structure
 
-Báo cáo cần đủ thông tin để người không tham gia incident hiểu tác động, diễn biến, phân tích và hành động. Không cần biến thành bản ghi mọi chat hoặc mọi lệnh.
+The report should provide enough information for someone who did not participate in the incident to understand the impact, events, analysis, and actions. It does not need to be a transcript of every chat message or command.
 
-### 18.1. Các phần đề xuất
+### 18.1. Suggested Sections
 
-1. **Metadata:** incident ID, service, severity, ngày, facilitator, owner.
-2. **Executive summary:** chuyện gì xảy ra, tác động chính, trạng thái.
-3. **Customer/business impact:** phạm vi, duration, dữ liệu và hậu quả.
-4. **Detection:** cách phát hiện, độ trễ, alert/user report.
-5. **Timeline:** các sự kiện, quyết định, change và recovery.
+1. **Metadata:** incident ID, service, severity, date, facilitator, owner.
+2. **Executive summary:** what happened, key impact, status.
+3. **Customer/business impact:** scope, duration, data, and consequences.
+4. **Detection:** how it was detected, delay, alerts/user reports.
+5. **Timeline:** events, decisions, changes, and recovery.
 6. **Causal analysis:** trigger, mechanisms, contributing conditions, control gaps.
-7. **Response assessment:** điều đã giúp, điều cản trở, coordination.
-8. **Recovery/residuals:** service restored scope, data cleanup và việc còn tồn.
-9. **What went well / what was difficult / where we were lucky:** yếu tố hỗ trợ, khó khăn và may mắn.
+7. **Response assessment:** what helped, what hindered, coordination.
+8. **Recovery/residuals:** service restored scope, data cleanup, and remaining items.
+9. **What went well / what was difficult / where we were lucky:** supporting factors, challenges, and luck.
 10. **Action items:** owner, priority, due date, acceptance/effectiveness evidence.
-11. **Unknowns/appendix:** giả thuyết chưa xác minh, evidence links, glossary.
+11. **Unknowns/appendix:** unverified hypotheses, evidence links, glossary.
 
-### 18.2. Executive summary nên ngắn và chính xác
+### 18.2. Executive Summary Should Be Short and Accurate
 
-Một đoạn summary tốt nêu:
-- Hành trình/service bị ảnh hưởng.
-- Thời gian hoặc khoảng thời gian.
-- Mức độ và phạm vi.
-- Cách giảm thiểu/khôi phục.
-- Hậu quả còn tồn.
-- Bài học hoặc hành động quan trọng.
+A good summary states:
+- Affected journey/service.
+- Time or time window.
+- Magnitude and scope.
+- Mitigation/recovery approach.
+- Residual consequences.
+- Key lessons or actions.
 
-Không đưa causal claim chưa được xác minh vào summary như một sự thật.
+Do not put unverified causal claims into the summary as fact.
 
-### 18.3. What went well / difficult / lucky
+### 18.3. What Went Well / Difficult / Lucky
 
-Các phần này hữu ích khi không dùng để xếp hạng người:
-- **Went well:** telemetry, runbook, teamwork, preauthorization hoặc fallback đã giúp giảm impact.
-- **Difficult:** thiếu evidence, tool latency, ownership, dependency, unclear policy.
-- **Lucky:** traffic thấp, một khách hàng phát hiện sớm, provider tự phục hồi, một backup tình cờ còn dùng được.
+These sections are useful when not used to rank people:
+- **Went well:** telemetry, runbooks, teamwork, preauthorization, or fallbacks that reduced impact.
+- **Difficult:** missing evidence, tool latency, ownership, dependencies, unclear policy.
+- **Lucky:** low traffic, a customer reporting early, provider self-recovering, a backup happening to still be usable.
 
-Yếu tố “lucky” cần được biến thành câu hỏi: nếu may mắn không xảy ra, hậu quả sẽ thế nào và control nào cần bổ sung?
+"Lucky" factors should be turned into questions: if luck hadn't held, what would the consequences have been, and what control needs to be added?
 
-## 19. Mẫu postmortem report
+## 19. Postmortem Report Template
 
 ~~~markdown
 # Postmortem — [Incident title]
@@ -897,191 +898,191 @@ Yếu tố “lucky” cần được biến thành câu hỏi: nếu may mắn 
 - Related incidents/changes:
 ~~~
 
-Đây là cấu trúc tham khảo. Dùng template của tổ chức nếu đã có; không tạo report song song làm phân tán nguồn sự thật.
+This is a reference structure. Use your organization's template if one already exists; do not create parallel reports that fragment the source of truth.
 
-## 20. Ví dụ A: incident do release và detection gap
+## 20. Example A: Incident from Release and Detection Gap
 
-**Tình huống giả định:** Một release thay đổi cách tính phí khiến 0,4% giao dịch bị tính hai lần. HTTP success vẫn cao nên dashboard availability không báo động. Support nhận khiếu nại trước khi alert reconciliation phát hiện.
+**Hypothetical scenario:** A release changed fee calculation, causing 0.4% of transactions to be double-charged. HTTP success remained high, so availability dashboards did not alert. Support received complaints before batch reconciliation alerts detected it.
 
-### 20.1. Vì sao cần full postmortem?
+### 20.1. Why Is a Full Postmortem Needed?
 
-- Có tác động tài chính và data integrity.
-- Business metric không được dùng trong canary.
-- Detection phụ thuộc vào support và batch reconciliation.
-- Cần refund/compensation và xác minh giao dịch.
-- Failure mode có thể ảnh hưởng nhiều service dùng chung billing library.
+- Financial and data integrity impact.
+- Business metrics were not used in the canary.
+- Detection relied on support and batch reconciliation.
+- Refunds/compensation and transaction verification were required.
+- The failure mode could affect multiple services sharing the billing library.
 
-### 20.2. Câu hỏi phân tích
+### 20.2. Analysis Questions
 
-- Candidate release đã effective ở cohort nào?
-- Idempotency key được tạo ở đâu và có thay đổi không?
-- Retry có phát sinh side effect thứ hai?
-- Canary có đo số charge trên mỗi order không?
-- Vì sao HTTP success vẫn cao?
-- Batch reconciliation chạy theo chu kỳ nào?
-- Rollback có an toàn sau khi giao dịch đã được ghi?
-- Ai sở hữu customer remediation?
+- In which cohorts was the candidate release effective?
+- Where were idempotency keys generated, and did they change?
+- Did retries trigger a second side effect?
+- Did the canary measure charge count per order?
+- Why did HTTP success remain high?
+- On what schedule does batch reconciliation run?
+- Is rollback safe after transactions have been recorded?
+- Who owns customer remediation?
 
-### 20.3. Action items có thể kiểm chứng
+### 20.3. Verifiable Action Items
 
-- Contract/idempotency test với retry và timeout.
-- Business invariant charge count per order.
-- Canary guardrail theo version/cohort.
-- Alert khi charge/order vượt giới hạn.
-- Reconciliation workflow với owner và customer support guidance.
-- Rollback/fix-forward rehearsal trên dữ liệu đã có side effect.
+- Contract/idempotency tests with retries and timeouts.
+- Business invariant for charge count per order.
+- Canary guardrail by version/cohort.
+- Alert when charges/order exceed limits.
+- Reconciliation workflow with an owner and customer support guidance.
+- Rollback/fix-forward rehearsal on data that already has side effects.
 
-### 20.4. Mức review
+### 20.4. Review Level
 
-Full postmortem là phù hợp vì có data/business impact và control gap. Chỉ ghi “release lỗi, đã rollback” sẽ bỏ qua hậu quả giao dịch và khả năng tái diễn.
+A full postmortem is appropriate due to data/business impact and control gaps. Simply recording "bad release, rolled back" misses transaction consequences and recurrence risk.
 
-## 21. Ví dụ B: near miss do rollback không tương thích
+## 21. Example B: Near Miss from Incompatible Rollback
 
-**Tình huống giả định:** Trong canary, một service ghi event version mới. Alert phát hiện consumer cũ không parse được payload. Đội pause rollout và fix-forward adapter trước khi phần lớn traffic bị ảnh hưởng. Không có customer impact đáng kể.
+**Hypothetical scenario:** During a canary, a service wrote events in a new version. An alert detected that old consumers could not parse the payload. The team paused the rollout and deployed a fix-forward adapter before most traffic was affected. No significant customer impact occurred.
 
-### 21.1. Có cần postmortem không?
+### 21.1. Is a Postmortem Needed?
 
-Có thể chọn lightweight hoặc full review tùy blast radius và policy. Near miss đáng chú ý vì:
-- Một lượng event đã được ghi theo version mới.
-- Rollback binary cũ có thể không đọc được dữ liệu mới.
-- Guardrail phát hiện trước khi rollout rộng.
-- Test compatibility đã bỏ sót mixed-version case.
+A lightweight or full review can be chosen depending on blast radius and policy. The near miss is notable because:
+- Some events were already written in the new version.
+- Rolling back to the old binary might fail to read the new data.
+- Guardrails caught it before broad rollout.
+- Compatibility tests missed the mixed-version case.
 
-Nếu event có thể gây mất dữ liệu hoặc incident ảnh hưởng nhiều service, cần nâng lên full review.
+If events could have caused data loss or the incident affected multiple services, escalate to a full review.
 
-### 21.2. Bài học
+### 21.2. Lessons
 
-Near miss cho thấy một control đã hoạt động (canary alert) và một control còn thiếu (mixed-version contract test). Review cần ghi cả hai, không chỉ tập trung vào lỗi.
+The near miss shows both a control that worked (canary alert) and a control that was missing (mixed-version contract test). The review must capture both, not focus solely on the bug.
 
-## 22. Ví dụ C: alert false positive không cần full postmortem
+## 22. Example C: False-Positive Alert Not Needing a Full Postmortem
 
-**Tình huống giả định:** Synthetic check báo lỗi 30 giây do test credential hết hạn. Không có customer impact; credential được rotation theo quy trình, alert routing hoạt động đúng và không có sự cố service.
+**Hypothetical scenario:** A synthetic check failed for 30 seconds due to an expired test credential. There was no customer impact; the credential was rotated per procedure, alert routing worked properly, and there was no service outage.
 
-### 22.1. Mức review phù hợp
+### 22.1. Appropriate Review Level
 
-Routine record có thể đủ nếu:
-- Đã xác nhận không có impact.
-- Alert phát hiện đúng lỗi synthetic.
-- Credential được xử lý theo runbook.
-- Không có control gap hoặc pattern lặp đáng kể.
-- Không có policy bắt buộc full review.
+A routine record may suffice if:
+- Zero impact is confirmed.
+- The alert accurately caught the synthetic failure.
+- The credential was handled per runbook.
+- There is no control gap or significant recurring pattern.
+- No policy mandates a full review.
 
-Nếu credential expiry lặp lại, rotation control không hiệu quả hoặc synthetic check bị hiểu nhầm là service outage nhiều lần, cần lightweight/trend review.
+If credential expiry recurs, rotation controls fail, or synthetic checks are repeatedly mistaken for service outages, hold a lightweight or trend review.
 
-### 22.2. Bài học
+### 22.2. Lessons
 
-Không tổ chức full postmortem cho mọi alert giúp giữ thời gian của đội cho các sự cố có learning value cao. Điều quan trọng là ghi lý do và theo dõi pattern.
+Not holding a full postmortem for every alert preserves team time for incidents with high learning value. The key is recording the rationale and tracking patterns.
 
-## 23. Bảo mật, riêng tư và phân phối báo cáo
+## 23. Security, Privacy, and Report Distribution
 
-Postmortem có thể chứa dữ liệu nhạy cảm. Cần chia sẻ đủ để học hỏi nhưng đúng người, đúng mục đích và đúng quyền.
+Postmortems can contain sensitive data. Share enough to learn, but with the right people, purpose, and permissions.
 
-### 23.1. Không đưa vào report phổ thông
+### 23.1. Do Not Include in General-Audience Reports
 
-- Password, secret, API key, token, session cookie.
-- PII hoặc thông tin thanh toán chi tiết.
-- Payload khách hàng nguyên bản nếu không cần.
-- Exploit details hoặc security indicators bị hạn chế.
-- Thông tin hợp đồng hoặc pháp lý chưa được phép công bố.
-- Nội dung chat riêng tư không liên quan.
+- Passwords, secrets, API keys, tokens, session cookies.
+- PII or detailed payment information.
+- Raw customer payloads if unnecessary.
+- Restricted exploit details or security indicators.
+- Contractual or legal information not cleared for disclosure.
+- Unrelated private chat messages.
 
-Dùng ID đã mask, aggregate, secure link và kho evidence có quyền truy cập.
+Use masked IDs, aggregates, secure links, and access-controlled evidence stores.
 
-### 23.2. Phân biệt internal learning và external communication
+### 23.2. Distinguish Internal Learning from External Communication
 
-- Internal postmortem có thể chứa technical details cần cho reliability.
-- Customer-facing incident summary tập trung vào impact, timeline, remediation và prevention ở mức phù hợp.
-- Security investigation có thể có report restricted riêng.
-- Regulatory/legal submission theo format và approval riêng.
-- Không gửi report nội bộ nguyên bản cho khách hàng nếu chưa review dữ liệu và nghĩa vụ.
+- Internal postmortems may include technical details needed for reliability.
+- Customer-facing incident summaries focus on impact, timeline, remediation, and prevention at an appropriate level.
+- Security investigations may have separate restricted reports.
+- Regulatory/legal submissions follow separate formats and approvals.
+- Do not send raw internal reports to customers without reviewing data and obligations.
 
-### 23.3. Access và retention
+### 23.3. Access and Retention
 
-- Có owner tài liệu.
-- Dùng nhóm quyền theo vai trò.
-- Ghi lịch sử chỉnh sửa.
-- Lưu evidence theo retention policy.
-- Không dùng link công khai cho dashboard/log.
-- Xóa hoặc redact dữ liệu nhạy cảm theo quy trình.
-- Giữ khả năng truy vết nguồn của kết luận.
+- Assign a document owner.
+- Use role-based access groups.
+- Record edit history.
+- Retain evidence per retention policy.
+- Do not use public links for dashboards/logs.
+- Delete or redact sensitive data per process.
+- Maintain traceability back to conclusion sources.
 
-## 24. Theo dõi action items sau postmortem
+## 24. Tracking Action Items After the Postmortem
 
-Buổi họp không kết thúc trách nhiệm cải tiến. Action items cần được quản lý như công việc reliability có ưu tiên và evidence.
+The meeting does not end improvement responsibility. Action items must be managed as prioritized reliability work with evidence.
 
-### 24.1. Trạng thái action item
+### 24.1. Action Item Statuses
 
-| Trạng thái | Ý nghĩa |
+| Status | Meaning |
 |---|---|
-| **Proposed** | Đề xuất từ finding, chưa có owner/approval cuối |
-| **Accepted** | Owner và priority đã được xác nhận |
-| **In progress** | Đang thực hiện |
-| **Blocked** | Có dependency hoặc rủi ro cần giải quyết |
-| **Implemented** | Code/config/policy/runbook đã thay đổi |
-| **Verified** | Test/drill/metric chứng minh acceptance criteria |
-| **Closed** | Owner/assurance xác nhận và evidence lưu |
-| **Deferred/rejected** | Chưa làm, có lý do và risk acceptance |
+| **Proposed** | Suggested from a finding, no final owner/approval yet |
+| **Accepted** | Owner and priority confirmed |
+| **In progress** | Being executed |
+| **Blocked** | Has a dependency or risk to resolve |
+| **Implemented** | Code/config/policy/runbook changed |
+| **Verified** | Test/drill/metric proves acceptance criteria |
+| **Closed** | Owner/assurance confirmed and evidence saved |
+| **Deferred/rejected** | Not done, with rationale and risk acceptance |
 
-Không chuyển từ Implemented sang Closed nếu chưa có evidence khi action yêu cầu kiểm chứng hiệu lực.
+Do not move from Implemented to Closed without evidence when the action requires effectiveness verification.
 
-### 24.2. Review action items
+### 24.2. Reviewing Action Items
 
-- Theo dõi overdue và blocked.
-- Escalate action critical chưa có owner.
-- Nhóm các action chung để tránh nhiều ticket trùng.
-- Kiểm tra phụ thuộc và thứ tự.
-- Đánh giá false positives hoặc operational cost của control.
-- Mở lại action khi incident tái diễn hoặc test thất bại.
-- Định kỳ tổng hợp theo failure mode/service.
+- Track overdue and blocked items.
+- Escalate critical unowned actions.
+- Group common actions to avoid duplicate tickets.
+- Check dependencies and sequencing.
+- Evaluate false positives or operational costs of controls.
+- Reopen actions if the incident recurs or tests fail.
+- Aggregate periodically by failure mode/service.
 
-### 24.3. Không đóng action bằng cách sửa câu chữ
+### 24.3. Do Not Close Actions by Rewording
 
-Ví dụ “cải thiện alert” được đổi thành “thêm dashboard” nhưng không có threshold/owner/action thì finding chưa được giải quyết. Cần acceptance criteria có thể quan sát và test.
+For example, changing "improve alerts" to "add dashboard" without a threshold, owner, or action leaves the finding unresolved. Observable, testable acceptance criteria are required.
 
-### 24.4. Học hỏi ở cấp hệ thống
+### 24.4. System-Level Learning
 
-Nếu nhiều postmortem cùng chỉ ra:
-- thiếu ownership;
+If multiple postmortems consistently reveal:
+- missing ownership;
 - config drift;
-- alert không có business context;
-- rollback không được test;
-- data UNKNOWN không có owner;
+- alerts lacking business context;
+- untested rollbacks;
+- unowned UNKNOWN data;
 
-thì cần một chương trình cải tiến chung, không chỉ một action nhỏ ở từng service.
+then a shared improvement program is needed, not just small actions in individual services.
 
-## 25. Đo chất lượng postmortem
+## 25. Measuring Postmortem Quality
 
-Không đo chất lượng bằng số trang hoặc số lượng action item. Một postmortem hữu ích phải giúp người khác hiểu incident và tạo ra cải tiến có hiệu lực.
+Do not measure quality by page count or number of action items. A useful postmortem helps others understand the incident and produces effective improvements.
 
-### 25.1. Các tín hiệu chất lượng
+### 25.1. Quality Signals
 
-- Impact có định lượng và nguồn rõ.
-- Timeline có timestamp/timezone và độ tin cậy.
-- Fact/hypothesis/unknown được tách.
-- Causal model giải thích được nhiều điều kiện góp phần.
-- Phân tích response/recovery, không chỉ code defect.
-- Có what went well/difficult/lucky.
-- Action items có owner, priority, due date và acceptance criteria.
-- Evidence và privacy được xử lý đúng.
-- Có review action items sau đó.
-- Incident cùng failure mode giảm hoặc impact/detection/recovery được cải thiện.
+- Impact is quantified with clear sources.
+- Timeline includes timestamps/time zones and confidence.
+- Facts, hypotheses, and unknowns are separated.
+- Causal model explains multiple contributing conditions.
+- Analyzes response/recovery, not just code defects.
+- Includes what went well / difficult / lucky.
+- Action items have owners, priorities, due dates, and acceptance criteria.
+- Evidence and privacy are handled properly.
+- Action items are reviewed afterward.
+- Incidents with the same failure mode decrease, or impact/detection/recovery improves.
 
-### 25.2. Chỉ số ở cấp chương trình
+### 25.2. Program-Level Metrics
 
-| Chỉ số | Ý nghĩa | Cẩn trọng |
+| Metric | Meaning | Caution |
 |---|---|---|
-| % incident đủ tiêu chí có review | Coverage của quy trình | Cần policy criteria rõ |
-| Thời gian từ incident tới review | Độ kịp thời | Không đánh đổi chất lượng evidence |
-| % action items có owner | Accountability | Owner phải có quyền/nguồn lực |
-| % action items overdue | Khả năng thực hiện | Phân biệt blocked với thiếu ưu tiên |
-| % action items verified | Mức đóng theo evidence | Kiểm tra chất lượng test |
-| Recurrence theo failure mode | Tác động học hỏi | Không suy kết quả từ một kỳ ngắn |
-| Detection/mitigation/recovery trends | Hiệu quả vận hành | Chuẩn hóa định nghĩa và bối cảnh |
-| Near miss được báo cáo | Khả năng học sớm | Tăng báo cáo có thể là dấu hiệu văn hóa tốt |
+| % of eligible incidents reviewed | Process coverage | Requires clear policy criteria |
+| Time from incident to review | Timeliness | Do not trade off evidence quality |
+| % of action items with owners | Accountability | Owners need authority/resources |
+| % of overdue action items | Execution capability | Distinguish blocked from deprioritized |
+| % of verified action items | Evidence-based closure | Check test quality |
+| Recurrence by failure mode | Learning impact | Do not infer from a short window |
+| Detection/mitigation/recovery trends | Operational effectiveness | Standardize definitions and context |
+| Reported near misses | Early-learning capability | Increased reporting may signal a healthy culture |
 
-Không đặt mục tiêu làm số incident hoặc số near miss báo cáo về 0; điều đó có thể khuyến khích che giấu vấn đề.
+Do not set targets to drive reported incidents or near misses to zero; that can encourage hiding problems.
 
-## 26. Runbook: quyết định và tổ chức postmortem
+## 26. Runbook: Deciding and Conducting a Postmortem
 
 ~~~text
 RUNBOOK — Decide and conduct a post-incident review
@@ -1154,9 +1155,9 @@ TRIGGER
    - Review effectiveness and retire redundant controls safely.
 ~~~
 
-Runbook này là khung hướng dẫn; tiêu chí bắt buộc, thời hạn và quyền truy cập thực tế phải theo policy của tổ chức.
+This runbook is a guiding framework; actual mandatory criteria, deadlines, and access permissions must follow organizational policy.
 
-## 27. Mẫu quyết định mức postmortem
+## 27. Postmortem Level Decision Template
 
 ~~~yaml
 postmortem_decision:
@@ -1189,11 +1190,11 @@ postmortem_decision:
       checkpoint: "2026-12-02T12:00:00+07:00"
 ~~~
 
-Đây là ví dụ schema học tập, không phải định dạng bắt buộc của một công cụ incident. Không đưa dữ liệu khách hàng thật hoặc thông tin nhạy cảm vào YAML phổ thông.
+This is an educational schema example, not a mandatory format for any incident tool. Do not put real customer data or sensitive information into general-purpose YAML.
 
-## 28. Mẫu câu hỏi chuẩn bị cho người tham gia
+## 28. Participant Preparation Questions Template
 
-Gửi trước buổi họp để người tham gia chuẩn bị context:
+Send before the meeting so participants can prepare context:
 
 ~~~text
 POSTMORTEM PARTICIPANT PREP
@@ -1211,255 +1212,255 @@ POSTMORTEM PARTICIPANT PREP
 11. What remains unknown and who could verify it?
 ~~~
 
-Người tham gia không cần viết lại toàn bộ incident. Câu trả lời ngắn, gắn timestamp và evidence sẽ hữu ích hơn ký ức dài nhưng không rõ nguồn.
+Participants do not need to rewrite the whole incident. Short answers tied to timestamps and evidence are more useful than long recollections without clear sources.
 
-## 29. Diễn tập: chọn đúng mức review và giữ cách tiếp cận blameless
+## 29. Exercises: Choosing the Right Review Level and Staying Blameless
 
-### 29.1. Tabletop tám lượt
+### 29.1. Eight-Turn Tabletop
 
-**Lượt 1 — SEV cao:** payment outage ảnh hưởng nhiều tenant. Người học xác định full postmortem và các policy trigger.
+**Turn 1 — High SEV:** A payment outage affects multiple tenants. Learners identify a full postmortem and policy triggers.
 
-**Lượt 2 — Data UNKNOWN:** giao dịch timeout chưa rõ kết quả, chưa biết có duplicate. Người học quyết định review đầy đủ về data integrity và giao owner điều tra.
+**Turn 2 — UNKNOWN Data:** Timed-out transactions have unknown outcomes; duplicates are unknown. Learners decide on a full data integrity review and assign an investigation owner.
 
-**Lượt 3 — Near miss:** canary guardrail dừng rollout trước khi customer cohort nhận traffic. Người học cân nhắc lightweight/full review theo blast radius và policy.
+**Turn 3 — Near miss:** Canary guardrail halts rollout before customer cohorts receive traffic. Learners weigh lightweight vs. full review based on blast radius and policy.
 
-**Lượt 4 — Alert false positive:** synthetic credential hết hạn, không có service impact, runbook xử lý đúng. Người học chọn routine record và ghi lý do.
+**Turn 4 — False-positive alert:** Synthetic credential expired, no service impact, runbook handled it properly. Learners choose a routine record and document the rationale.
 
-**Lượt 5 — Recurrence:** bảy incident nhỏ cùng provider timeout trong tháng. Người học đề xuất thematic review thay vì chỉ đóng từng ticket.
+**Turn 5 — Recurrence:** Seven minor incidents with the same provider timeout in a month. Learners propose a thematic review instead of just closing individual tickets.
 
-**Lượt 6 — Bất đồng causal model:** responder cho rằng provider outage, service owner cho rằng retry config góp phần. Người học tách facts, hypotheses và evidence cần thêm.
+**Turn 6 — Causal model disagreement:** Responder attributes it to provider outage; service owner notes retry config contributed. Learners separate facts, hypotheses, and needed evidence.
 
-**Lượt 7 — Buổi review nóng:** một người bị hỏi “ai deploy sai?”. Facilitator chuyển câu hỏi về thông tin, control và điều kiện tại thời điểm quyết định.
+**Turn 7 — Heated review:** Someone is asked "who deployed the bad code?" The facilitator redirects the question to information, controls, and conditions at decision time.
 
-**Lượt 8 — Action items:** nhóm đề xuất “cải thiện monitoring” và “đào tạo on-call”. Người học viết lại thành action có owner, acceptance và effectiveness test.
+**Turn 8 — Action items:** The team proposes "improve monitoring" and "train on-call." Learners rewrite them into actions with owners, acceptance criteria, and effectiveness tests.
 
-### 29.2. Diễn tập kỹ thuật/evidence
+### 29.2. Technical/Evidence Drill
 
-- Tạo timeline từ alert history, deploy audit và user SLI.
-- Thêm một sự kiện có event time khác ingestion time.
-- Cung cấp dashboard stale và một query đúng.
-- Giả lập một transaction UNKNOWN.
-- Thêm một mitigation có partial apply.
-- Yêu cầu người học phân biệt fact và hypothesis.
-- Yêu cầu viết causal chain có hai contributing factors.
-- Đưa vào một near miss không có customer impact.
-- Đánh giá có cần full review theo policy.
-- Tạo action item rồi yêu cầu kiểm thử acceptance criteria.
+- Build a timeline from alert history, deploy audit, and user SLIs.
+- Include an event where event time differs from ingestion time.
+- Provide a stale dashboard alongside an accurate query.
+- Simulate an UNKNOWN transaction.
+- Include a mitigation with a partial apply.
+- Require learners to distinguish facts from hypotheses.
+- Require writing a causal chain with two contributing factors.
+- Include a near miss with zero customer impact.
+- Evaluate whether a full review is required by policy.
+- Create an action item and require testing acceptance criteria.
 
-Không dùng dữ liệu khách hàng thật, secret hoặc destructive production operation để diễn tập.
+Do not use real customer data, secrets, or destructive production operations in drills.
 
-### 29.3. Tiêu chí đạt
+### 29.3. Passing Criteria
 
-| Năng lực | Bằng chứng |
+| Competency | Evidence |
 |---|---|
-| **Review selection** | Chọn đúng full/lightweight/routine và nêu lý do |
-| **Policy awareness** | Nhận diện mandatory triggers |
-| **Impact analysis** | Có user/business/data/security scope và mẫu số |
-| **Evidence** | Nguồn, timezone, freshness và confidence rõ |
-| **Causal reasoning** | Phân biệt trigger, mechanism, contributing condition và gap |
-| **Blameless facilitation** | Không đổ lỗi, không ép root cause |
-| **Response analysis** | Đánh giá detection, command, mitigation và recovery |
-| **Action quality** | Owner, priority, deadline, acceptance và effectiveness |
-| **Privacy** | Evidence được chia sẻ đúng quyền |
-| **Follow-through** | Có cách theo dõi và mở lại action khi tái diễn |
+| **Review selection** | Chooses full/lightweight/routine accurately and states rationale |
+| **Policy awareness** | Identifies mandatory triggers |
+| **Impact analysis** | Includes user/business/data/security scope and denominators |
+| **Evidence** | Source, time zone, freshness, and confidence are clear |
+| **Causal reasoning** | Distinguishes trigger, mechanism, contributing condition, and gap |
+| **Blameless facilitation** | No blaming, no forcing a root cause |
+| **Response analysis** | Evaluates detection, command, mitigation, and recovery |
+| **Action quality** | Owner, priority, deadline, acceptance, and effectiveness |
+| **Privacy** | Evidence shared with proper permissions |
+| **Follow-through** | Mechanism to track and reopen actions on recurrence |
 
-## 30. Bài tập áp dụng có lời giải
+## 30. Applied Exercises with Solutions
 
-### Bài A — Incident SEV1 nhưng service đã phục hồi
+### Exercise A — SEV1 Incident Already Recovered
 
-Một outage kéo dài 18 phút ảnh hưởng luồng đăng nhập của nhiều tenant. Đội đã rollback và traffic phục hồi.
+An outage lasted 18 minutes, affecting login flows across multiple tenants. The team rolled back and traffic recovered.
 
-**Câu hỏi:** Có cần postmortem?
+**Question:** Is a postmortem needed?
 
-**Gợi ý:** Thường cần full postmortem theo policy vì impact lớn. Service restored không xóa nhu cầu học về trigger, detection, response, blast radius và recovery.
+**Guidance:** Usually a full postmortem is required by policy due to large impact. Service restoration does not eliminate the need to learn about triggers, detection, response, blast radius, and recovery.
 
-### Bài B — Alert false positive đơn lẻ
+### Exercise B — Isolated False-Positive Alert
 
-Synthetic check báo lỗi 20 giây do test credential hết hạn. Không có customer impact và runbook rotation hoạt động.
+A synthetic check failed for 20 seconds due to an expired test credential. No customer impact occurred and the rotation runbook worked.
 
-**Câu hỏi:** Mức review nào phù hợp?
+**Question:** Which review level is appropriate?
 
-**Gợi ý:** Routine record nếu không có policy trigger, control gap hoặc pattern lặp. Ghi lý do và nguồn evidence.
+**Guidance:** Routine record if there are no policy triggers, control gaps, or recurring patterns. Record the rationale and evidence sources.
 
-### Bài C — Near miss có blast radius lớn
+### Exercise C — Near Miss with Large Blast Radius
 
-Một lệnh xóa nhầm namespace bị policy chặn trước khi chạy. Không có downtime.
+An accidental namespace deletion command was blocked by policy before execution. Zero downtime occurred.
 
-**Câu hỏi:** Có cần review?
+**Question:** Is a review needed?
 
-**Gợi ý:** Ít nhất lightweight review; có thể full nếu quyền rộng, policy gần như bị bypass hoặc có nguy cơ data loss lớn. Phân tích vì sao lệnh có thể được đề xuất và control đã ngăn nó ra sao.
+**Guidance:** At least a lightweight review; possibly full if permissions were overly broad, policy was nearly bypassed, or large data loss risk existed. Analyze why the command could be proposed and how the control stopped it.
 
-### Bài D — Duplicate payment với HTTP 200
+### Exercise D — Duplicate Payments with HTTP 200
 
-Một canary tạo duplicate payment nhưng HTTP success không giảm.
+A canary generated duplicate payments while HTTP success did not drop.
 
-**Câu hỏi:** Vì sao severity theo availability không đủ?
+**Question:** Why is availability-based severity insufficient?
 
-**Gợi ý:** Data/business impact có thể nghiêm trọng dù service availability xanh. Review phải xem ledger, idempotency, cohort, alert và customer remediation.
+**Guidance:** Data/business impact can be severe even when service availability is green. The review must examine ledgers, idempotency, cohorts, alerts, and customer remediation.
 
-### Bài E — 12 incident nhỏ cùng failure mode
+### Exercise E — 12 Minor Incidents with the Same Failure Mode
 
-Mỗi tuần có vài alert provider timeout, từng lần tự hồi phục trong 2 phút.
+Each week brings several provider timeout alerts, each self-recovering within 2 minutes.
 
-**Câu hỏi:** Có cần 12 full postmortems?
+**Question:** Are 12 full postmortems needed?
 
-**Gợi ý:** Không nhất thiết. Gom thành thematic review để phân tích trend retry/capacity/provider và control gap ở cấp hệ thống.
+**Guidance:** Not necessarily. Group into a thematic review to analyze retry/capacity/provider trends and system-level control gaps.
 
-### Bài F — Không biết impact start chính xác
+### Exercise F — Exact Impact Start Unknown
 
-Dashboard chỉ có dữ liệu tổng hợp 5 phút, alert gửi lúc 09:10, support báo khách hàng từ 09:07.
+The dashboard only has 5-minute aggregated data; the alert fired at 09:10; support reported customer issues starting at 09:07.
 
-**Câu hỏi:** Ghi timeline ra sao?
+**Question:** How should the timeline record this?
 
-**Gợi ý:** Ghi khoảng impact start nếu chưa xác định, alert time, support report time và nguồn. Không tự gán 09:07 là chính xác cho mọi user.
+**Guidance:** Record the impact start interval if undetermined, along with the alert time, support report time, and sources. Do not assign 09:07 as exact for all users.
 
-### Bài G — Hai giả thuyết nguyên nhân khác nhau
+### Exercise G — Two Competing Causal Hypotheses
 
-Một nhóm nghi provider outage, nhóm khác nghi retry policy.
+One group suspects a provider outage; another suspects the retry policy.
 
-**Câu hỏi:** Facilitator cần làm gì?
+**Question:** What should the facilitator do?
 
-**Gợi ý:** Liệt kê evidence ủng hộ/phản bác từng giả thuyết, xác minh effective config, provider status và attempts/transaction. Ghi unknown nếu chưa đủ, không bỏ phiếu theo chức danh.
+**Guidance:** List evidence supporting/refuting each hypothesis, verify effective config, provider status, and attempts/transaction. Record unknown if evidence is insufficient; do not vote by job title.
 
-### Bài H — Người trực nói “tôi không nhớ”
+### Exercise H — Responder Says "I Don't Remember"
 
-Trong buổi review, responder không nhớ chính xác lệnh đã chạy.
+During the review, a responder cannot recall the exact command they ran.
 
-**Câu hỏi:** Có thể coi đây là thiếu trách nhiệm?
+**Question:** Can this be treated as irresponsibility?
 
-**Gợi ý:** Không. Kiểm tra audit, shell history theo policy, change log và timeline. Ghi giới hạn trí nhớ; thiết kế hệ thống tự lưu evidence để không phụ thuộc hồi tưởng.
+**Guidance:** No. Check audits, policy-compliant shell history, change logs, and timelines. Note memory limits; design systems to capture evidence automatically rather than relying on recall.
 
-### Bài I — Không có customer impact nhưng rollback thất bại
+### Exercise I — No Customer Impact, Failed Rollback
 
-Canary không có traffic thật nhưng rollback path không hoạt động do schema incompatibility.
+A canary had no live traffic, but the rollback path failed due to schema incompatibility.
 
-**Câu hỏi:** Có cần review?
+**Question:** Is a review needed?
 
-**Gợi ý:** Có thể lightweight hoặc full tùy blast radius và policy. Đây là recovery gap và near miss có giá trị học hỏi.
+**Guidance:** Lightweight or full depending on blast radius and policy. This is a recovery gap and near miss with high learning value.
 
-### Bài J — Security incident có report restricted
+### Exercise J — Security Incident with Restricted Report
 
-Một credential nghi bị lộ, Security team đang điều tra trong kho hạn chế.
+A credential is suspected exposed; the Security team is investigating in a restricted repository.
 
-**Câu hỏi:** Postmortem reliability có được sao chép toàn bộ log?
+**Question:** Should the reliability postmortem copy all logs?
 
-**Gợi ý:** Không. Phối hợp qua owner, dùng facts/secure links được phép và tách restricted security investigation. Không đưa secret/PII vào report phổ thông.
+**Guidance:** No. Coordinate through owners, use permitted facts/secure links, and separate the restricted security investigation. Never put secrets/PII into general-audience reports.
 
-### Bài K — Incident không có root cause duy nhất
+### Exercise K — Incident Without a Single Root Cause
 
-Provider latency tăng, retry tăng, alert chậm và config propagation không đồng nhất.
+Provider latency rose, retries increased, alerts were delayed, and config propagation was inconsistent.
 
-**Câu hỏi:** Báo cáo có thất bại nếu không có một root cause?
+**Question:** Did the report fail if there isn't one root cause?
 
-**Gợi ý:** Không. Ghi causal model đa yếu tố, độ tin cậy và unknowns. Mục tiêu là action giảm recurrence/impact.
+**Guidance:** No. Document a multi-factor causal model, confidence levels, and unknowns. The goal is actions that reduce recurrence/impact.
 
-### Bài L — Action item “cải thiện monitoring”
+### Exercise L — "Improve Monitoring" Action Item
 
-**Câu hỏi:** Viết lại thế nào?
+**Question:** How should this be rewritten?
 
-**Gợi ý:** Chỉ rõ user journey/SLI, labels, sample/freshness, threshold, owner, notification, action khi fail và fault-injection test.
+**Guidance:** Specify the user journey/SLI, labels, sampling/freshness, threshold, owner, notification, action upon failure, and fault-injection test.
 
-### Bài M — Facilitator cũng là người quyết định mitigation gây lỗi
+### Exercise M — Facilitator Made the Mitigation Decision That Caused Issues
 
-**Câu hỏi:** Có nên dùng cùng người làm facilitator?
+**Question:** Should the same person facilitate?
 
-**Gợi ý:** Với incident phức tạp hoặc nhạy cảm, nên có facilitator độc lập ở mức phù hợp để giảm xung đột lợi ích và bảo đảm không phòng vệ quyết định của chính mình.
+**Guidance:** For complex or sensitive incidents, use an appropriately independent facilitator to reduce conflicts of interest and ensure they are not defending their own decisions.
 
-### Bài N — Còn 74 giao dịch UNKNOWN khi họp
+### Exercise N — 74 Transactions Still UNKNOWN at Meeting Time
 
-**Câu hỏi:** Có hoãn postmortem đến khi tất cả giao dịch được đối soát?
+**Question:** Should the postmortem be delayed until all transactions are reconciled?
 
-**Gợi ý:** Không nhất thiết. Ghi residual work, owner và checkpoint; phân tích những gì đã biết, cập nhật report khi có evidence mới.
+**Guidance:** Not necessarily. Record the residual work, owner, and checkpoint; analyze what is already known and update the report when new evidence arrives.
 
-### Bài O — Action item đã merged
+### Exercise O — Action Item Merged
 
-Một alert mới đã được triển khai, ticket chuyển Done, nhưng chưa test paging route.
+A new alert was implemented and the ticket moved to Done, but the paging route wasn't tested.
 
-**Câu hỏi:** Có đóng action không?
+**Question:** Should the action be closed?
 
-**Gợi ý:** Chưa. Cần test end-to-end để xác nhận signal, routing, owner và hành động.
+**Guidance:** Not yet. End-to-end testing is needed to confirm signal, routing, owner, and action.
 
-### Bài P — Postmortem trở thành buổi đánh giá cá nhân
+### Exercise P — Postmortem Becomes an Individual Evaluation
 
-Quản lý hỏi responder vì sao không chọn rollback sớm hơn.
+A manager asks a responder why they didn't roll back sooner.
 
-**Câu hỏi:** Facilitator phản hồi ra sao?
+**Question:** How should the facilitator respond?
 
-**Gợi ý:** Đưa câu hỏi về evidence và lựa chọn có tại thời điểm đó: rollback có an toàn không, schema/data state ra sao, người trực biết gì, runbook và authority thế nào.
+**Guidance:** Redirect to evidence and options available at that time: was rollback safe, what was the schema/data state, what did the on-call know, and what were the runbook and authority?
 
-### Bài Q — Incident không nghiêm trọng nhưng lặp lại
+### Exercise Q — Non-Critical but Recurring Incident
 
-Một service có nhiều lần queue backlog nhỏ, không vượt SEV2.
+A service experiences frequent small queue backlogs, never exceeding SEV2.
 
-**Câu hỏi:** Có cần review chung?
+**Question:** Is a joint review needed?
 
-**Gợi ý:** Có thể thematic/lightweight review. Recurrence và xu hướng toil là lý do học hỏi dù từng incident nhỏ.
+**Guidance:** A thematic/lightweight review is appropriate. Recurrence and toil trends justify learning even if individual incidents are small.
 
-### Bài R — Báo cáo có chứa token
+### Exercise R — Report Contains a Token
 
-Scribe paste raw log có bearer token vào draft postmortem.
+The scribe pasted a raw log containing a bearer token into the postmortem draft.
 
-**Câu hỏi:** Xử lý?
+**Question:** How to handle?
 
-**Gợi ý:** Dừng chia sẻ, theo security procedure để xử lý exposure/rotation nếu cần, redact theo policy, giữ audit phù hợp và chỉ chia sẻ secure reference. Không tiếp tục phát tán bản có secret.
+**Guidance:** Stop sharing, follow security procedures to handle exposure/rotation if needed, redact per policy, maintain appropriate audit trails, and share only secure references. Do not continue distributing the draft containing secrets.
 
-## 31. Những sai lầm phổ biến khi tổ chức postmortem
+## 31. Common Mistakes When Conducting Postmortems
 
-| Sai lầm | Vì sao không hữu ích | Cách làm phù hợp |
+| Mistake | Why It Is Unhelpful | Appropriate Practice |
 |---|---|---|
-| Chỉ tổ chức khi tìm được root cause | Có thể bỏ qua detection/response/control gaps | Review cả khi causal model còn nhiều unknown |
-| Chọn mức review chỉ theo SEV | Bỏ sót data/security/near miss/recurrence | Dùng nhiều tiêu chí và mandatory overrides |
-| Đợi mọi residual work đóng | Context bị mất và review quá muộn | Review với residual register và owner |
-| Hỏi “ai gây lỗi?” | Tạo phòng vệ và bỏ qua system conditions | Hỏi thông tin, công cụ, lựa chọn và control |
-| Timeline chỉ dựa trên trí nhớ | Sai timestamp và bỏ sót quyết định | Audit, telemetry, timezone và confidence |
-| Gộp correlation thành cause | Kết luận sai và control không đúng | Kiểm chứng causal links |
-| Chỉ nói về code defect | Bỏ qua data, dependency, alert và coordination | Phân tích toàn lifecycle |
-| Mời quá nhiều người | Buổi họp khó tập trung | Mời theo kiến thức và trách nhiệm |
-| Action item chung chung | Không thể đo hiệu lực | Owner, acceptance, test và due date |
-| Đóng ticket khi code merged | Control có thể không hoạt động | Kiểm thử failure behavior |
-| Report chứa secret/PII | Tạo thêm rủi ro | Redact, secure link và access control |
-| Đếm số action items làm thước đo | Khuyến khích tạo ticket ít giá trị | Đo recurrence, detection, impact và effectiveness |
-| Không review action overdue | Bài học không thành thay đổi | Governance, escalation và review |
-| Không xem near miss | Mất cơ hội ngăn sự cố lớn | Có tiêu chí near-miss review |
-| Coi blameless là không accountability | Bỏ qua ownership và nghĩa vụ | Tách learning khỏi HR/security process |
+| Only holding one when a root cause is found | May miss detection/response/control gaps | Review even when the causal model still has many unknowns |
+| Selecting review level by SEV alone | Misses data/security/near-miss/recurrence issues | Use multiple criteria and mandatory overrides |
+| Waiting for all residual work to close | Context fades and reviews happen too late | Review with a residual register and owners |
+| Asking "who caused the error?" | Creates defensiveness and hides system conditions | Ask about information, tools, options, and controls |
+| Memory-only timelines | Wrong timestamps and missed decisions | Audits, telemetry, time zones, and confidence |
+| Conflating correlation with causation | Wrong conclusions and misaligned controls | Verify causal links |
+| Focusing only on code defects | Ignores data, dependencies, alerts, and coordination | Analyze the full lifecycle |
+| Inviting too many people | Unfocused meetings | Invite by knowledge and responsibility |
+| Vague action items | Impossible to measure effectiveness | Owner, acceptance, test, and due date |
+| Closing tickets on code merge | Controls might not work | Test failure behavior |
+| Reports containing secrets/PII | Creates new risk | Redact, use secure links, and enforce access control |
+| Counting action items as a metric | Encourages low-value tickets | Measure recurrence, detection, impact, and effectiveness |
+| Not reviewing overdue actions | Lessons never become changes | Governance, escalation, and reviews |
+| Ignoring near misses | Misses chances to prevent major incidents | Establish near-miss review criteria |
+| Treating blameless as zero accountability | Neglects ownership and obligations | Separate learning from HR/security processes |
 
-## 32. Checklist: có nên tổ chức postmortem?
+## 32. Checklist: Should You Hold a Postmortem?
 
-- [ ] **Policy:** Có yêu cầu mandatory từ severity, security, legal, customer hoặc regulator?
-- [ ] **Impact:** Có user/business impact đáng kể hoặc hành trình trọng yếu?
-- [ ] **Data:** Có mất, sai, duplicate, exposure hoặc transaction UNKNOWN?
-- [ ] **Security/privacy:** Có credential, access, data exposure hoặc control bypass?
-- [ ] **Duration:** Thời gian impact/detection/recovery có vượt mục tiêu?
-- [ ] **Recurrence:** Failure mode đã xảy ra trước đó hoặc đang tăng?
-- [ ] **Near miss:** Có nguy cơ lớn được ngăn bởi may mắn hoặc guardrail?
-- [ ] **Complexity:** Có nhiều service, dependency, team hoặc thay đổi?
-- [ ] **Detection:** Alert/monitoring có thiếu, sai hoặc đến muộn?
-- [ ] **Recovery:** Rollback/failover/restore/reconciliation có gap?
-- [ ] **Learning value:** Có control/architecture/process có thể cải thiện?
-- [ ] **Review level:** Full, lightweight hay routine record đã được chọn có lý do?
-- [ ] **Facilitator:** Có người điều phối phù hợp và giữ blameless?
-- [ ] **Evidence:** Timeline, impact, change log, telemetry và residuals được bảo toàn?
-- [ ] **Participants:** Đã mời đúng người có context và domain knowledge?
-- [ ] **Privacy:** Evidence được chia sẻ đúng quyền, không lộ secret/PII?
-- [ ] **Report:** Facts, hypotheses, unknowns, causal factors và response được tách?
-- [ ] **Actions:** Mỗi action có owner, priority, due date, acceptance và effectiveness?
-- [ ] **Follow-up:** Có lịch review action, recurrence và control effectiveness?
-- [ ] **Learning:** Bài học có được đưa vào runbook, test, control hoặc training?
+- [ ] **Policy:** Are there mandatory triggers from severity, security, legal, customer, or regulatory obligations?
+- [ ] **Impact:** Was there significant user/business impact or disruption to critical journeys?
+- [ ] **Data:** Was there loss, corruption, duplication, exposure, or UNKNOWN transactions?
+- [ ] **Security/privacy:** Were credentials, access, data exposure, or control bypasses involved?
+- [ ] **Duration:** Did impact, detection, or recovery duration exceed targets?
+- [ ] **Recurrence:** Has this failure mode happened before or is it trending up?
+- [ ] **Near miss:** Was major risk prevented by luck or a guardrail?
+- [ ] **Complexity:** Were multiple services, dependencies, teams, or changes involved?
+- [ ] **Detection:** Was alerting/monitoring missing, inaccurate, or late?
+- [ ] **Recovery:** Were there gaps in rollback, failover, restore, or reconciliation?
+- [ ] **Learning value:** Are there controls, architecture, or processes that can be improved?
+- [ ] **Review level:** Was full, lightweight, or routine record chosen with clear rationale?
+- [ ] **Facilitator:** Is there an appropriate facilitator upholding blameless principles?
+- [ ] **Evidence:** Are timeline, impact, change log, telemetry, and residuals preserved?
+- [ ] **Participants:** Were the right people with context and domain knowledge invited?
+- [ ] **Privacy:** Is evidence shared with proper permissions, without exposing secrets/PII?
+- [ ] **Report:** Are facts, hypotheses, unknowns, causal factors, and response separated?
+- [ ] **Actions:** Does every action have an owner, priority, due date, acceptance, and effectiveness criteria?
+- [ ] **Follow-up:** Is there a schedule to review actions, recurrence, and control effectiveness?
+- [ ] **Learning:** Have lessons been integrated into runbooks, tests, controls, or training?
 
-Năm câu hỏi nhanh trước khi quyết định:
+Five quick questions before deciding:
 
-> **Có tác động hoặc rủi ro nào đủ đáng kể để tổ chức cần học từ sự kiện này?**  
-> **Có trigger bắt buộc về dữ liệu, bảo mật, severity hoặc nghĩa vụ bên ngoài không?**  
-> **Có near miss, recurrence, detection gap hoặc recovery gap đáng phân tích?**  
-> **Full review, lightweight review hay routine record phù hợp nhất với evidence và learning value?**  
-> **Ai sẽ điều phối, evidence nào cần bảo toàn và ai sở hữu các cải tiến sau review?**
+> **Was there enough impact or risk that the organization needs to learn from this event?**  
+> **Is there a mandatory trigger involving data, security, severity, or external obligations?**  
+> **Is there a near miss, recurrence, detection gap, or recovery gap worth analyzing?**  
+> **Is a full review, lightweight review, or routine record best suited to the evidence and learning value?**  
+> **Who will facilitate, what evidence needs preservation, and who owns post-review improvements?**
 
-## 33. Kết luận thực hành
+## 33. Practical Conclusion
 
-Postmortem giúp tổ chức hiểu incident trong bối cảnh thực tế và cải thiện khả năng phát hiện, điều phối, giảm thiểu, phục hồi và bảo vệ dữ liệu. Nó không phải một buổi tìm người chịu lỗi hoặc một bản báo cáo để lưu trữ. Giá trị nằm ở causal understanding đủ tin cậy, bài học có thể chuyển thành action và việc theo dõi đến khi cải tiến chứng minh được hiệu lực.
+A postmortem helps an organization understand an incident in real context and improve detection, coordination, mitigation, recovery, and data protection. It is not a blame session or a report filed away to gather dust. Value lies in sufficiently reliable causal understanding, lessons converted into actions, and tracking until improvements prove effective.
 
-Không cần full postmortem cho mọi alert. Hãy dùng severity, customer/business impact, data/security risk, recurrence, near miss, response/recovery complexity và yêu cầu bắt buộc để chọn mức review. Ghi lại lý do, bảo toàn evidence và không để thời gian review làm gián đoạn ứng phó đang diễn ra.
+Not every alert needs a full postmortem. Use severity, customer/business impact, data/security risk, recurrence, near misses, response/recovery complexity, and mandatory requirements to choose the review level. Document the rationale, preserve evidence, and never let review timing disrupt ongoing response.
 
-Một postmortem tốt phân biệt fact, hypothesis và unknown; tái dựng timeline bằng nguồn đáng tin; phân tích nhiều điều kiện góp phần; xem xét cả điều đã làm tốt và điều gây khó khăn; bảo vệ người tham gia khỏi cách quy kết hindsight; đồng thời vẫn xác định rõ owner và trách nhiệm thực hiện cải tiến.
+A good postmortem separates facts, hypotheses, and unknowns; reconstructs timelines from reliable sources; analyzes multiple contributing conditions; examines both what went well and what was difficult; protects participants from hindsight judgment; and clearly defines owners and accountability for executing improvements.
 
-**Kết quả cuối cùng không phải là một root cause nghe có vẻ dứt khoát. Kết quả là tổ chức hiểu rõ hơn cách incident hình thành và phản ứng, biết điều gì cần thay đổi, ai sẽ làm, và có bằng chứng cho thấy lần sau hệ thống sẽ phát hiện sớm hơn, giới hạn tác động tốt hơn hoặc phục hồi an toàn hơn.**
+**The ultimate outcome is not a root cause that sounds definitive. The outcome is an organization that better understands how incidents form and unfold, knows what must change, knows who will do it, and has evidence that next time the system will detect earlier, contain impact better, or recover more safely.**

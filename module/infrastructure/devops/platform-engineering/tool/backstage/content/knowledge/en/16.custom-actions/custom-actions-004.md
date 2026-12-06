@@ -1,34 +1,34 @@
-# Đọc workspace tạm và thao tác đường dẫn an toàn
+# Reading Temporary Workspaces and Safe Path Manipulation
 
-> **Học phần:** DEVOPS_BACKSTAGE  
-> **Chương:** Custom actions  
-> **Mục tiêu:** Xây dựng custom Scaffolder action có thể đọc, tạo, cập nhật và xóa file trong workspace của một lần chạy template mà không cho phép đường dẫn thoát khỏi thư mục được cấp. Bài học áp dụng vào các workflow tự phục vụ của Backstage, nơi Software Templates tạo repository, catalog descriptor, cấu hình CI/CD và tài liệu TechDocs.
+> **Module:** DEVOPS_BACKSTAGE  
+> **Chapter:** Custom actions  
+> **Objective:** Build custom Scaffolder actions that can read, create, update, and delete files in a template run's workspace without allowing paths to escape the assigned directory. This lesson applies to Backstage self-service workflows where Software Templates create repositories, catalog descriptors, CI/CD configurations, and TechDocs documentation.
 
-## 1. Vì sao custom action cần hiểu workspace?
+## 1. Why Do Custom Actions Need to Understand Workspaces?
 
-Custom action mở rộng khả năng của Backstage Scaffolder bằng logic riêng của tổ chức. Một action có thể tạo file cấu hình, đọc metadata đã sinh, chuyển đổi nội dung, kiểm tra cấu trúc repository hoặc chuẩn bị artifact cho bước publish tiếp theo.
+Custom actions extend Backstage Scaffolder with organization-specific logic. An action might generate configuration files, read generated metadata, transform content, validate repository structure, or prepare artifacts for a subsequent publish step.
 
-Trong một portal kết hợp Software Catalog, Software Templates và TechDocs, các file trung gian thường được tạo trong cùng một lần chạy:
+In a portal combining Software Catalog, Software Templates, and TechDocs, intermediate files are typically created within the same run:
 
-- Template fetch skeleton vào workspace.
-- Custom action bổ sung file CI/CD hoặc policy.
-- Action khác kiểm tra catalog-info.yaml và README.
-- Publish action đẩy kết quả lên Git.
-- Một bước tiếp theo có thể dùng file được tạo để đăng ký entity hoặc build tài liệu.
+- A template fetches a skeleton into the workspace.
+- A custom action adds CI/CD or policy files.
+- Another action validates `catalog-info.yaml` and `README`.
+- A publish action pushes the result to Git.
+- A subsequent step can use the created files to register entities or build documentation.
 
-Nếu custom action ghi file vào thư mục không đúng, bước publish có thể lấy nhầm dữ liệu. Nếu action nhận tên file từ người dùng rồi ghép trực tiếp với workspace path, người dùng có thể thử đường dẫn như ../../outside.txt để ghi ra ngoài vùng làm việc. Đây là lỗi path traversal và có thể ảnh hưởng tới file khác trên máy chạy Backstage.
+If a custom action writes files into the wrong directory, the publish step may pick up incorrect data. If an action takes a filename from a user and concatenates it directly with the workspace path, a user could try a path like `../../outside.txt` to write outside the working area. That is a path traversal vulnerability and can affect other files on the machine running Backstage.
 
-Cần hiểu ba nguyên tắc:
+Three principles must be understood:
 
-1. Workspace là vùng làm việc của một task Scaffolder.
-2. Mọi đường dẫn xuất phát từ input cần được giới hạn bên trong workspace hoặc thư mục tạm mà action sở hữu.
-3. Không coi tên file, thư mục hoặc nội dung archive do người dùng cung cấp là dữ liệu đáng tin cậy.
+1. The workspace is the working directory of a single Scaffolder task.
+2. Any path derived from input must be constrained inside the workspace or a temporary directory owned by the action.
+3. Never treat filenames, directory names, or archive contents provided by users as trusted data.
 
-## 2. ctx.workspacePath là gì?
+## 2. What Is ctx.workspacePath?
 
-Khi Scaffolder gọi handler của custom action, context có thuộc tính `ctx.workspacePath` chứa đường dẫn tuyệt đối tới thư mục làm việc của lần chạy template.
+When Scaffolder invokes a custom action's handler, the context provides `ctx.workspacePath`, which holds the absolute path to the working directory for that template run.
 
-Ví dụ:
+Example:
 
 ~~~typescript
 async handler(ctx) {
@@ -36,22 +36,22 @@ async handler(ctx) {
 }
 ~~~
 
-Workspace là nơi các action trong cùng task trao đổi file. Nếu một action tạo `catalog-info.yaml` tại đây, action sau có thể đọc file đó trước khi publish repository.
+The workspace is where actions in the same task exchange files. If one action creates `catalog-info.yaml` here, a later action can read that file before publishing the repository.
 
-Các đặc điểm quan trọng:
+Key characteristics:
 
-- Workspace thuộc về một lần chạy template/task.
-- Nhiều step trong cùng task dùng chung vùng làm việc này.
-- Các action có thể đọc kết quả do step trước tạo ra.
-- Đường dẫn workspace do Scaffolder cấp; không tự suy ra từ `process.cwd()` hoặc thư mục source code của backend.
-- Không lưu dữ liệu nghiệp vụ lâu dài trong workspace vì đây là vùng làm việc của task, không phải storage bền vững.
+- A workspace belongs to a single template/task run.
+- Multiple steps in the same task share this working area.
+- Actions can read outputs produced by preceding steps.
+- The workspace path is provisioned by Scaffolder; never infer it from `process.cwd()` or the backend source code directory.
+- Do not store long-lived business data in the workspace because it is a task working area, not persistent storage.
 
 ~~~mermaid
 flowchart TD
   Task["Scaffolder task"]
-  Workspace["ctx.workspacePath<br/>workspace của task"]
+  Workspace["ctx.workspacePath<br/>task workspace"]
   Fetch["fetch:template"]
-  Custom["Custom action<br/>đọc / ghi file"]
+  Custom["Custom action<br/>read / write files"]
   Publish["publish action"]
   Register["catalog:register"]
 
@@ -62,30 +62,30 @@ flowchart TD
   Publish --> Register
 ~~~
 
-Ví dụ: fetch:template tạo `skeleton/README.md`, custom action đọc file đó để thêm nội dung vận hành, sau đó publish action sử dụng kết quả đã hoàn thiện.
+Example: `fetch:template` generates `skeleton/README.md`, a custom action reads that file to append operational content, and a publish action then uses the finalized result.
 
-### 2.1. Không dùng process.cwd() làm workspace
+### 2.1. Do Not Use process.cwd() as the Workspace
 
-`process.cwd()` là thư mục làm việc của tiến trình Node.js. Nó có thể là thư mục cài đặt backend, thư mục container hoặc một vị trí do cách khởi chạy service quyết định.
+`process.cwd()` is the working directory of the Node.js process. It may be the backend installation directory, a container directory, or a location determined by how the service was launched.
 
-Nếu custom action ghi file vào `process.cwd()`, file có thể nằm ngoài task workspace và không được publish cùng repository. Nếu input điều khiển đường dẫn, lỗi còn có thể ghi đè file ứng dụng.
+If a custom action writes files to `process.cwd()`, the files may sit outside the task workspace and will not be published with the repository. If input controls the path, a bug could overwrite application files.
 
-Luôn bắt đầu từ `ctx.workspacePath` khi file là một phần của nội dung template. Chỉ dùng đường dẫn cấu hình cố định cho dữ liệu mà action thực sự được phép truy cập bên ngoài workspace và đã có ranh giới bảo vệ riêng.
+Always start from `ctx.workspacePath` when a file is part of the template's output. Only use fixed configured paths for data that the action is explicitly permitted to access outside the workspace under its own security boundary.
 
-## 3. Phân biệt workspace với thư mục tạm riêng của action
+## 3. Distinguishing the Workspace from an Action's Private Temporary Directory
 
-Backstage cung cấp `ctx.createTemporaryDirectory()` để custom action tạo một thư mục tạm riêng trên runner. Thư mục này được tự động dọn dẹp theo vòng đời mà Scaffolder quản lý.
+Backstage provides `ctx.createTemporaryDirectory()` so a custom action can create its own temporary directory on the runner. This directory is automatically cleaned up according to the lifecycle managed by Scaffolder.
 
-| Nhu cầu | Nơi lưu phù hợp | Lý do |
+| Need | Appropriate storage location | Reason |
 | --- | --- | --- |
-| File cần step sau đọc hoặc publish | `ctx.workspacePath` | Chia sẻ trong task |
-| File cấu hình được tạo cho repository | `ctx.workspacePath` | Là một phần của kết quả template |
-| Archive tải về chỉ để giải nén/kiểm tra | Thư mục từ `ctx.createTemporaryDirectory()` | Không làm bẩn output repository |
-| File JSON trung gian chỉ dùng trong một action | Thư mục tạm của action | Tách dữ liệu scratch khỏi kết quả |
-| Cache hoặc dữ liệu cần tồn tại qua nhiều task | Cache service hoặc storage phù hợp | Workspace không phải nơi lưu trữ lâu dài |
-| Báo cáo cần người dùng tải xuống hoặc publish | Workspace hoặc output được thiết kế rõ ràng | Cần tồn tại tới bước tiêu thụ |
+| Files that subsequent steps must read or publish | `ctx.workspacePath` | Shared across the task |
+| Configuration files generated for the repository | `ctx.workspacePath` | Part of the template result |
+| Downloaded archive only for extraction/inspection | Directory from `ctx.createTemporaryDirectory()` | Avoids polluting repository output |
+| Intermediate JSON files used only within one action | Action temporary directory | Separates scratch data from output |
+| Cache or data that must persist across tasks | Cache service or proper storage | Workspace is not durable storage |
+| Reports users need to download or publish | Workspace or explicitly designed output | Must exist until the consuming step |
 
-Ví dụ tạo thư mục tạm:
+Example of creating a temporary directory:
 
 ~~~typescript
 async handler(ctx) {
@@ -93,58 +93,58 @@ async handler(ctx) {
 
   ctx.logger.info('Created temporary workspace for intermediate files');
 
-  // Lưu archive hoặc dữ liệu trung gian trong scratchPath.
+  // Store downloaded archives or intermediate data inside scratchPath.
 }
 ~~~
 
-Nếu action tải một archive về để đọc metadata rồi chỉ ghi các file cần thiết vào repository, hãy tải archive vào thư mục tạm. Sau khi xử lý, chỉ đưa output mong muốn vào `ctx.workspacePath`.
+If an action downloads an archive to inspect metadata and only writes the required files into the repository, download the archive into the temporary directory. After processing, place only the desired output into `ctx.workspacePath`.
 
-Không tự tạo thư mục ngẫu nhiên dưới `/tmp` hoặc ổ đĩa hệ thống. Dùng helper của context để Scaffolder quản lý vòng đời thư mục tạm.
+Do not create random directories under `/tmp` or system drives manually. Use the context helper so Scaffolder manages the temporary directory lifecycle.
 
-### 3.1. Workspace và task recovery
+### 3.1. Workspace and Task Recovery
 
-Task recovery và workspace serialization là hai khả năng liên quan nhưng khác nhau. Khi bật task recovery, Scaffolder có thể tiếp tục task sau khi worker dừng. Tuy nhiên, workspace filesystem không tự được lưu bền vững chỉ vì recovery được bật.
+Task recovery and workspace serialization are related but distinct capabilities. When task recovery is enabled, Scaffolder can resume a task after a worker stops. However, the workspace filesystem is not automatically persisted just because recovery is enabled.
 
-Nếu cần workspace tồn tại qua lần restart, phải cài và cấu hình workspace provider tương ứng bằng `scaffolder.taskRecovery.workspaceProvider`. Nếu không có provider serialization, không thiết kế custom action dựa trên giả định file trong workspace chắc chắn còn sau khi backend restart.
+If the workspace must survive restarts, install and configure an appropriate workspace provider via `scaffolder.taskRecovery.workspaceProvider`. Without workspace serialization configured, never design custom actions assuming workspace files are guaranteed to remain after a backend restart.
 
-## 4. Path traversal: rủi ro khi ghép đường dẫn từ input
+## 4. Path Traversal: The Risk of Concatenating Paths from Input
 
-Giả sử template cho phép người dùng nhập tên file:
+Suppose a template lets the user enter a filename:
 
 ~~~yaml
 parameters:
-  - title: File cần tạo
+  - title: File to create
     required:
       - filename
     properties:
       filename:
-        title: Tên file
+        title: File name
         type: string
 ~~~
 
-Custom action có thể nhận `ctx.input.filename`. Nếu viết:
+A custom action might receive `ctx.input.filename`. If you write:
 
 ~~~typescript
 const targetPath = path.join(ctx.workspacePath, ctx.input.filename);
 await fs.outputFile(targetPath, ctx.input.contents);
 ~~~
 
-đây là cách xử lý không an toàn. Người dùng có thể gửi các giá trị như:
+this handling is unsafe. Users could send values such as:
 
-| Input | Ý định tấn công hoặc lỗi |
+| Input | Attack intent or error |
 | --- | --- |
-| `../../outside.txt` | Lùi ra khỏi workspace |
-| `../../../app-config.yaml` | Thử ghi vào cấu hình backend |
-| `/etc/hosts` | Dùng đường dẫn tuyệt đối trên Linux |
-| `C:\Windows\Temp\file.txt` | Dùng đường dẫn tuyệt đối trên Windows |
-| `..\..\outside.txt` | Dùng dấu phân cách Windows để traversal |
-| `folder/../../outside.txt` | Traversal sau một đoạn đường dẫn hợp lệ |
+| `../../outside.txt` | Step out of the workspace |
+| `../../../app-config.yaml` | Attempt to overwrite backend configuration |
+| `/etc/hosts` | Use an absolute path on Linux |
+| `C:\Windows\Temp\file.txt` | Use an absolute path on Windows |
+| `..\..\outside.txt` | Use Windows path separators for traversal |
+| `folder/../../outside.txt` | Traversal after a valid path prefix |
 
-`path.join()` hoặc `path.resolve()` chỉ chuẩn hóa đường dẫn; chúng không tự áp dụng chính sách rằng kết quả phải nằm bên trong workspace. Không dùng phép nối chuỗi, template string hoặc join thông thường làm ranh giới bảo mật cho input do người dùng kiểm soát.
+`path.join()` or `path.resolve()` only normalize paths; they do not enforce a policy that the result must stay inside the workspace. Never use string concatenation, template strings, or plain joins as a security boundary for user-controlled input.
 
-## 5. Dùng resolveSafeChildPath để giới hạn đường dẫn
+## 5. Using resolveSafeChildPath to Constrain Paths
 
-Backstage cung cấp hàm `resolveSafeChildPath(base, path)` từ package `@backstage/backend-plugin-api`. Hàm nhận thư mục gốc và đường dẫn đích, sau đó trả về đường dẫn được bảo đảm nằm trong hoặc trùng với thư mục gốc; nếu đường dẫn thoát khỏi base, thao tác sẽ bị từ chối.
+Backstage provides `resolveSafeChildPath(base, path)` from `@backstage/backend-plugin-api`. It takes a base directory and a target path, returning a path guaranteed to be inside or equal to the base directory; if the path escapes the base, the operation is rejected.
 
 ~~~typescript
 import { resolveSafeChildPath } from '@backstage/backend-plugin-api';
@@ -155,9 +155,9 @@ const targetPath = resolveSafeChildPath(
 );
 ~~~
 
-Dùng helper này cho các thao tác đọc, ghi, xóa, kiểm tra hoặc giải nén file khi đường dẫn có thể bắt nguồn từ input.
+Use this helper for reading, writing, deleting, checking, or extracting files whenever a path may originate from input.
 
-Ví dụ ghi file:
+File writing example:
 
 ~~~typescript
 import { resolveSafeChildPath } from '@backstage/backend-plugin-api';
@@ -174,11 +174,11 @@ async function writeWorkspaceFile(
 }
 ~~~
 
-### 5.1. Base path phải là đúng thư mục được phép
+### 5.1. The Base Path Must Be the Exact Allowed Directory
 
-Đối số thứ nhất xác định ranh giới. Nếu truyền nhầm thư mục gốc rộng như `/` hoặc thư mục cài đặt backend, helper sẽ bảo vệ trong phạm vi quá lớn và không đạt mục tiêu cô lập task.
+The first argument defines the boundary. Passing an overly broad base directory such as `/` or the backend installation directory protects too wide a scope and fails to isolate the task.
 
-Ví dụ đúng:
+Correct example:
 
 ~~~typescript
 const targetPath = resolveSafeChildPath(
@@ -187,7 +187,7 @@ const targetPath = resolveSafeChildPath(
 );
 ~~~
 
-Ví dụ không đúng về mặt thiết kế:
+Architecturally incorrect example:
 
 ~~~typescript
 const targetPath = resolveSafeChildPath(
@@ -196,19 +196,19 @@ const targetPath = resolveSafeChildPath(
 );
 ~~~
 
-Hãy chọn base path nhỏ nhất mà action cần sử dụng. Nếu action xử lý archive trong scratch directory, base path phải là scratch directory chứ không phải toàn bộ filesystem.
+Choose the narrowest base path the action needs. If an action processes an archive inside a scratch directory, the base path must be the scratch directory, not the entire filesystem.
 
-### 5.2. Dùng isChildPath khi chỉ cần kiểm tra
+### 5.2. Using isChildPath When Only Checking
 
-Nếu chỉ muốn kiểm tra một đường dẫn đã có có nằm trong thư mục cho phép hay không, Backstage cũng cung cấp `isChildPath`. Hàm này phù hợp cho một phép kiểm tra, còn khi cần tạo đường dẫn an toàn để thao tác thì dùng `resolveSafeChildPath`.
+If you only need to check whether an existing path resides within an allowed directory, Backstage also provides `isChildPath`. That function is suitable for a predicate check, whereas `resolveSafeChildPath` should be used to build a safe target path for file operations.
 
-Không tự viết lại logic kiểm tra bằng phép so sánh chuỗi như `target.startsWith(base)`. So sánh chuỗi có thể nhầm các đường dẫn có tiền tố giống nhau, khác separator hoặc khác cách chuẩn hóa.
+Do not re-implement path containment checks using string comparisons such as `target.startsWith(base)`. String prefix checks can be fooled by sibling directories sharing a prefix, differing separators, or normalization differences.
 
-## 6. Kiểm tra input trước khi thao tác filesystem
+## 6. Validating Inputs Before Filesystem Operations
 
-Schema input của custom action nên giới hạn kiểu dữ liệu, độ dài và định dạng. Với đường dẫn tương đối, nên từ chối các dạng tuyệt đối, segment traversal, separator không mong muốn và giá trị rỗng.
+A custom action's input schema should constrain data types, lengths, and formats. For relative paths, reject absolute paths, traversal segments, unexpected separators, and empty values.
 
-Ví dụ helper kiểm tra đường dẫn tương đối dùng separator dấu gạch chéo:
+Example helper validating relative paths that use forward-slash separators:
 
 ~~~typescript
 import { posix, win32 } from 'node:path';
@@ -232,20 +232,20 @@ function assertRelativeWorkspacePath(value: string) {
 }
 ~~~
 
-Helper này đặt quy ước input cho template, còn `resolveSafeChildPath` vẫn là lớp bảo vệ đường dẫn cuối cùng. Không bỏ helper an toàn chỉ vì schema đã lọc các chuỗi `..`.
+This helper enforces the template input convention, while `resolveSafeChildPath` remains the final path-containment safeguard. Never omit the safe resolver just because the schema filters `..` strings.
 
-Một số nguyên tắc:
+Key guidelines:
 
-- Chấp nhận đường dẫn tương đối như `config/app.yaml`.
-- Giới hạn độ dài đường dẫn và kích thước nội dung.
-- Không chấp nhận đường dẫn tuyệt đối nếu action chỉ cần thao tác trong workspace.
-- Chuẩn hóa quy ước separator để template chạy nhất quán trên Windows và Linux.
-- Dùng allowlist extension nếu action chỉ xử lý một số loại file.
-- Không tin giá trị do frontend gửi; input schema và handler backend phải cùng xác thực.
+- Accept relative paths such as `config/app.yaml`.
+- Bound path length and content size.
+- Reject absolute paths if the action only operates inside the workspace.
+- Standardize separator conventions so templates run consistently on Windows and Linux.
+- Use an extension allowlist if the action only processes specific file types.
+- Never trust values sent by the frontend; both the input schema and backend handler must validate.
 
-## 7. Ví dụ custom action ghi file an toàn
+## 7. Example Custom Action for Safe File Writing
 
-Action sau nhận đường dẫn tương đối và nội dung, kiểm tra input, giải quyết đường dẫn trong workspace rồi tạo file. Action cũng trả về đường dẫn tương đối để step tiếp theo có thể tham chiếu mà không tiết lộ absolute path của runner.
+The following action accepts a relative path and contents, validates the input, resolves the path inside the workspace, and creates the file. It also returns the relative path so subsequent steps can reference it without exposing the runner's absolute path.
 
 ~~~typescript
 import { posix, win32, dirname } from 'node:path';
@@ -299,23 +299,23 @@ export const createWorkspaceFileAction = () =>
   });
 ~~~
 
-Các điểm quan trọng:
+Key takeaways:
 
-- ID action có namespace để tránh trùng với built-in action.
-- Input schema giới hạn đường dẫn và kích thước nội dung.
-- Handler kiểm tra quy ước đường dẫn tương đối.
-- `resolveSafeChildPath` tạo target path trong workspace.
-- `ensureDir` tạo thư mục cha nếu cần.
-- `outputFile` ghi nội dung UTF-8.
-- Output chỉ trả relative path, không trả đường dẫn tuyệt đối trên runner.
+- The action ID is namespaced to avoid colliding with built-in actions.
+- The input schema bounds path length and content size.
+- The handler enforces the relative path convention.
+- `resolveSafeChildPath` builds the target path inside the workspace.
+- `ensureDir` creates parent directories if needed.
+- `outputFile` writes UTF-8 contents.
+- Output returns only the relative path, not the runner's absolute path.
 
-Không log nội dung file nếu file có thể chứa secret, token hoặc cấu hình nội bộ. Nếu action nhận dữ liệu nhạy cảm, phải kiểm soát cả log và output của Scaffolder task.
+Do not log file contents if the file could contain secrets, tokens, or internal configurations. If an action handles sensitive data, both Scaffolder task logs and outputs must be controlled.
 
-## 8. Đọc file trong workspace an toàn
+## 8. Safely Reading Files Inside the Workspace
 
-Đọc file cũng cần giới hạn đường dẫn. Nếu người dùng có thể chọn tên file, không dùng trực tiếp giá trị đó với `fs.readFile()`.
+Reading files also requires path containment. If users can choose a filename, never pass that value directly to `fs.readFile()`.
 
-Ví dụ:
+Example:
 
 ~~~typescript
 import { resolveSafeChildPath } from '@backstage/backend-plugin-api';
@@ -342,22 +342,22 @@ async function readWorkspaceText(
 }
 ~~~
 
-`lstat()` lấy metadata của chính path entry và cho phép kiểm tra file có phải symbolic link hay không. Giới hạn kích thước giúp tránh đọc một file rất lớn vào bộ nhớ chỉ vì input trỏ tới file đó.
+`lstat()` retrieves metadata for the path entry itself and lets you check whether the file is a symbolic link. Size limits prevent loading a huge file into memory just because an input pointed to it.
 
-Nếu action đọc nhiều file:
+If an action reads multiple files:
 
-- Xác định thư mục gốc cần đọc.
-- Resolve từng đường dẫn con bằng helper an toàn.
-- Duyệt thư mục với `readdir({ withFileTypes: true })`.
-- Bỏ qua hoặc từ chối symbolic link nếu nghiệp vụ không cần chúng.
-- Chỉ đọc loại file nằm trong allowlist.
-- Giới hạn số file, kích thước mỗi file và tổng dữ liệu đọc.
+- Determine the base directory to read from.
+- Resolve each child path with a safe helper.
+- Traverse directories with `readdir({ withFileTypes: true })`.
+- Skip or reject symbolic links unless explicitly required by business logic.
+- Only read file types on an allowlist.
+- Limit file count, per-file size, and total bytes read.
 
-## 9. Liệt kê thư mục và duyệt cây file
+## 9. Listing Directories and Traversing File Trees
 
-Một custom action có thể cần tạo manifest hoặc kiểm tra cấu trúc repository. Khi duyệt cây file, cần kiểm soát mọi entry thay vì đệ quy theo đường dẫn do input tự tạo.
+A custom action might need to generate a manifest or inspect repository structure. When traversing a file tree, control every entry rather than recursing over paths assembled from input.
 
-Ví dụ duyệt một thư mục con:
+Example listing a subdirectory:
 
 ~~~typescript
 import { resolveSafeChildPath } from '@backstage/backend-plugin-api';
@@ -382,22 +382,22 @@ async function listWorkspaceFiles(
 }
 ~~~
 
-Ví dụ trên chỉ liệt kê file trực tiếp trong thư mục. Nếu cần duyệt đệ quy, hãy:
+The example above lists only direct files in the directory. If recursive traversal is required:
 
-1. Resolve thư mục gốc một lần.
-2. Dùng `Dirent` để phân biệt file, directory và symbolic link.
-3. Chỉ đệ quy vào directory thực.
-4. Từ chối hoặc bỏ qua symbolic link theo chính sách.
-5. Giới hạn độ sâu và số entry.
-6. Resolve đường dẫn từng child trước khi đọc hoặc ghi.
+1. Resolve the base directory once.
+2. Use `Dirent` to distinguish files, directories, and symbolic links.
+3. Recurse only into real directories.
+4. Reject or skip symbolic links per policy.
+5. Bound traversal depth and entry count.
+6. Resolve each child path before reading or writing.
 
-Không dùng `readdir()` rồi ghép tên entry vào path bằng chuỗi nối trực tiếp.
+Never call `readdir()` and concatenate entry names onto paths via plain string concatenation.
 
-## 10. Xóa file hoặc thư mục mà không xóa nhầm workspace
+## 10. Deleting Files or Directories Without Deleting the Workspace
 
-Custom action có thể cần xóa file tạm hoặc thư mục build. Phải xác định rõ action chỉ được xóa đối tượng nào.
+A custom action may need to remove temporary files or build directories. You must strictly define which targets the action is allowed to delete.
 
-Ví dụ xóa một file tương đối:
+Example deleting a relative file:
 
 ~~~typescript
 import { resolveSafeChildPath } from '@backstage/backend-plugin-api';
@@ -423,47 +423,47 @@ async function removeWorkspaceFile(
 }
 ~~~
 
-Không dùng input để xóa trực tiếp workspace root. Không chạy `fs.emptyDir(ctx.workspacePath)` hoặc `fs.remove(ctx.workspacePath)` trừ khi action thực sự chịu trách nhiệm kết thúc và dọn toàn bộ workspace theo một thiết kế được kiểm soát rõ ràng.
+Never use raw input to delete the workspace root directly. Never run `fs.emptyDir(ctx.workspacePath)` or `fs.remove(ctx.workspacePath)` unless the action is explicitly responsible for finalizing and cleaning the entire workspace under a tightly controlled design.
 
-Với thao tác xóa thư mục đệ quy, hãy xác minh path nằm trong thư mục con chuyên biệt mà action tạo ra. Tránh cho template truyền một đường dẫn rộng như `.` hoặc `output/..`.
+For recursive directory deletion, verify the path sits inside a dedicated subdirectory created by the action. Prevent templates from passing broad paths like `.` or `output/..`.
 
-## 11. Symbolic link, archive extraction và bản vá bảo mật
+## 11. Symbolic Links, Archive Extraction, and Security Patches
 
-Chỉ dùng `resolveSafeChildPath` chưa đủ để bỏ qua việc cập nhật dependency và kiểm soát symbolic link.
+Using `resolveSafeChildPath` alone is not an excuse to skip dependency updates or symbolic link checks.
 
-Một symbolic link có thể trỏ từ một vị trí trong workspace tới một file hoặc thư mục ở ngoài workspace. Một chuỗi link trung gian hoặc dangling symlink có thể làm cho đường dẫn cuối cùng khác với đường dẫn mà người viết action tưởng rằng đang thao tác.
+A symbolic link can point from a location inside the workspace to a file or directory outside the workspace. An intermediate link chain or dangling symlink can cause the resolved destination to differ from the path the action author believed was being accessed.
 
-Backstage đã công bố GHSA-2p49-45hj-7mc9 / CVE-2026-24047 về khả năng vượt qua kiểm tra `resolveSafeChildPath` qua symlink chain và dangling symlink. Advisory liệt kê `@backstage/cli-common` phiên bản đến 0.1.16 là affected và từ 0.1.17 là patched; phần mô tả đồng thời nêu helper nằm trong `@backstage/backend-plugin-api` và yêu cầu kiểm tra phiên bản đã được sửa. Hãy đối chiếu advisory, release notes và lockfile để xác nhận toàn bộ dependency đang dùng đã nhận bản vá. <https://github.com/backstage/backstage/security/advisories/GHSA-2p49-45hj-7mc9>
+Backstage published GHSA-2p49-45hj-7mc9 / CVE-2026-24047 regarding bypassing `resolveSafeChildPath` checks via symlink chains and dangling symlinks. The advisory lists `@backstage/cli-common` versions up to 0.1.16 as affected and from 0.1.17 as patched; its description also notes the helper resides in `@backstage/backend-plugin-api` and advises checking for patched versions. Cross-reference the advisory, release notes, and lockfiles to confirm all dependencies in use have received the patch. <https://github.com/backstage/backstage/security/advisories/GHSA-2p49-45hj-7mc9>
 
-Các biện pháp cần thực hiện:
+Measures to take:
 
-- Dùng phiên bản Backstage và dependency path-resolution đã được vá.
-- Không cho phép template không tin cậy tạo symbolic link tùy ý.
-- Khi duyệt thư mục, không đệ quy qua symbolic link nếu không có nhu cầu rõ ràng.
-- Khi đọc file, kiểm tra loại file bằng `lstat` và từ chối symlink nếu action chỉ cần regular file.
-- Chạy backend bằng user hệ điều hành có quyền filesystem tối thiểu.
-- Cô lập backend trong container hoặc runtime có filesystem access giới hạn.
-- Không cho Scaffolder ghi vào thư mục chứa config, source code hoặc secret của backend.
+- Use patched Backstage and path-resolution dependency versions.
+- Do not allow untrusted templates to create arbitrary symbolic links.
+- When traversing directories, do not follow symbolic links unless there is a clear requirement.
+- When reading files, check file type with `lstat` and reject symlinks if the action only expects regular files.
+- Run the backend under an OS user with minimal filesystem permissions.
+- Isolate the backend in a container or runtime with restricted filesystem access.
+- Never let Scaffolder write to directories containing backend configuration, source code, or secrets.
 
-### 11.1. Zip Slip khi giải nén archive
+### 11.1. Zip Slip When Extracting Archives
 
-Archive có thể chứa entry như `../../outside.txt` hoặc đường dẫn tuyệt đối. Nếu thư viện giải nén ghi file theo tên entry mà không giới hạn base directory, archive có thể ghi ra ngoài thư mục đích.
+Archives can contain entries like `../../outside.txt` or absolute paths. If an extraction library writes files using entry names without constraining the base directory, the archive can write outside the target directory.
 
-Khi giải nén:
+When extracting:
 
-1. Đọc metadata từng entry trước khi ghi.
-2. Từ chối đường dẫn tuyệt đối và segment traversal.
-3. Resolve mỗi entry bằng `resolveSafeChildPath(extractRoot, entryPath)`.
-4. Từ chối symbolic link và hard link nếu không có use case được kiểm soát.
-5. Giới hạn số lượng file, tổng dung lượng sau giải nén và độ sâu thư mục.
-6. Chỉ cho phép extension hoặc loại file cần thiết.
-7. Không tự động giải nén vào `ctx.workspacePath` nếu archive không đáng tin cậy; dùng scratch directory trước rồi chuyển các file đã kiểm tra sang workspace.
+1. Inspect each entry's metadata before writing.
+2. Reject absolute paths and traversal segments.
+3. Resolve each entry using `resolveSafeChildPath(extractRoot, entryPath)`.
+4. Reject symbolic links and hard links unless a controlled use case exists.
+5. Limit file count, total extracted size, and directory depth.
+6. Allow only required extensions or file types.
+7. Do not automatically extract into `ctx.workspacePath` if the archive is untrusted; use a scratch directory first and then copy verified files to the workspace.
 
-Không dựa vào tên archive hoặc việc file được tải từ SCM nội bộ để mặc định nội dung an toàn.
+Never assume an archive's contents are safe based on its filename or because it was downloaded from an internal SCM.
 
-## 12. Dùng thư mục tạm để tải và xử lý dữ liệu trung gian
+## 12. Using Temporary Directories to Download and Process Intermediate Data
 
-Ví dụ tải một archive vào thư mục tạm, sau đó chỉ đưa file kết quả đã kiểm tra vào workspace:
+Example of downloading an archive into a temporary directory and moving only validated output files into the workspace:
 
 ~~~typescript
 import type { ActionContext } from '@backstage/plugin-scaffolder-node';
@@ -477,8 +477,8 @@ async function prepareArchive(ctx: ActionContext) {
     'source.zip',
   );
 
-  // Tải archive vào archivePath bằng HTTP client có timeout và giới hạn kích thước.
-  // Kiểm tra archive, entry path, loại file và dung lượng trước khi sử dụng.
+  // Download archive to archivePath using an HTTP client with timeout and size limit.
+  // Inspect archive, entry paths, file types, and size before using.
 
   const outputPath = resolveSafeChildPath(
     ctx.workspacePath,
@@ -489,47 +489,47 @@ async function prepareArchive(ctx: ActionContext) {
 }
 ~~~
 
-Đoạn code tập trung vào ranh giới filesystem; phần tải và giải nén cần dùng thư viện có hỗ trợ giới hạn kích thước, timeout và kiểm tra entry. Không giải nén archive bằng một lệnh shell chứa path do người dùng gửi.
+This snippet focuses on filesystem boundaries; downloading and extracting should use libraries supporting size limits, timeouts, and entry inspection. Never extract archives using a shell command containing user-supplied paths.
 
-Dữ liệu trung gian nên được xóa tự động cùng thư mục tạm. Chỉ file kết quả cần bước tiếp theo mới được ghi vào workspace.
+Intermediate data should be automatically removed along with the temporary directory. Only final files needed by subsequent steps should be written to the workspace.
 
-## 13. Hủy thao tác, giới hạn tài nguyên và log
+## 13. Cancellation, Resource Limits, and Logging
 
-Custom action chạy trong task Scaffolder. Nếu task bị hủy hoặc backend cần dừng action, context có thể cung cấp `ctx.signal`. Các thao tác mạng hoặc công việc dài nên tôn trọng signal này khi thư viện hỗ trợ.
+Custom actions execute within a Scaffolder task. If a task is canceled or the backend needs to abort an action, the context may provide `ctx.signal`. Network calls or long-running operations should respect this signal when supported by the underlying library.
 
-Một số giới hạn nên áp dụng:
+Limits that should be enforced:
 
-| Tài nguyên | Kiểm soát |
+| Resource | Control |
 | --- | --- |
-| Kích thước input | Giới hạn độ dài filename và contents trong schema |
-| Kích thước file đọc | Kiểm tra `stat.size` trước khi load vào memory |
-| Số lượng file | Giới hạn số entry khi scan workspace |
-| Độ sâu thư mục | Dừng traversal khi vượt ngưỡng |
-| Archive | Giới hạn compressed size, uncompressed size và số entry |
-| Thời gian xử lý | Dùng timeout cho network request và hỗ trợ abort signal |
-| Dung lượng workspace | Chỉ tạo output cần thiết; không nhân bản file lớn không cần thiết |
+| Input size | Bound filename length and contents in the schema |
+| Read file size | Check `stat.size` before loading into memory |
+| File count | Limit number of entries when scanning the workspace |
+| Directory depth | Stop traversal beyond a threshold |
+| Archives | Limit compressed size, uncompressed size, and entry count |
+| Processing time | Use timeouts on network requests and support abort signals |
+| Workspace disk usage | Write only needed outputs; avoid unnecessary duplication of large files |
 
-Log nên ghi thông tin phục vụ điều tra như task ID, step ID, relative path và kết quả thao tác. Không log nội dung file nhạy cảm, token, secret hoặc absolute path nếu không cần thiết.
+Logs should record diagnostic information such as task ID, step ID, relative path, and operation outcome. Avoid logging sensitive file contents, tokens, secrets, or unnecessary absolute paths.
 
-Ví dụ:
+Example:
 
 ~~~typescript
 ctx.logger.info('Processing workspace file for task ' + ctx.task.id);
 ~~~
 
-Không trả toàn bộ file content hoặc secret trong `ctx.output`. Chỉ xuất các metadata cần thiết để step tiếp theo sử dụng.
+Never return full file contents or secrets in `ctx.output`. Emit only the metadata needed by subsequent steps.
 
-### 13.1. Không dùng workspace làm nơi lưu trạng thái bền vững
+### 13.1. Do Not Use the Workspace as Persistent State Storage
 
-Nếu action cần ghi nhận rằng một API call đã tạo resource ở hệ thống bên ngoài, hãy dùng checkpoint hoặc storage phù hợp để quản lý trạng thái và khả năng retry. Không giả định file trong workspace sẽ là bản ghi bền vững sau task recovery.
+If an action needs to record that an API call created a resource in an external system, use checkpoints or appropriate storage to manage state and retryability. Never assume workspace files act as a durable record across task recovery.
 
-Tài liệu Backstage phân biệt task recovery với workspace serialization. Nếu workflow cần khôi phục filesystem sau restart, phải cấu hình workspace provider tương ứng; nếu không, thiết kế action sao cho có thể tái tạo file hoặc xử lý lại một cách an toàn.
+Backstage documentation distinguishes task recovery from workspace serialization. If a workflow must recover filesystem state after a restart, configure an appropriate workspace provider; otherwise, design actions so they can safely regenerate files or re-process work.
 
-## 14. Đăng ký custom action và dùng trong template
+## 14. Registering Custom Actions and Using Them in Templates
 
-Custom action được tạo bằng `createTemplateAction` và đăng ký với Scaffolder backend. Tên action nên có namespace của tổ chức và theo dạng provider:entity:verb để tránh xung đột với action built-in.
+Custom actions are created with `createTemplateAction` and registered with the Scaffolder backend. Action names should carry an organizational namespace and follow `provider:entity:verb` to prevent collisions with built-in actions.
 
-Ví dụ đăng ký action qua backend module:
+Example registering an action through a backend module:
 
 ~~~typescript
 import { createBackendModule } from '@backstage/backend-plugin-api';
@@ -552,14 +552,14 @@ export const customScaffolderModule = createBackendModule({
 });
 ~~~
 
-Cách đăng ký module và extension point cần khớp với backend system và package version của ứng dụng.
+Module and extension point registration must match your application's backend system and package versions.
 
-Template có thể gọi action:
+A template can invoke the action:
 
 ~~~yaml
 steps:
   - id: create-config
-    name: Tạo file cấu hình
+    name: Create configuration file
     action: my-company:workspace:file:create
     input:
       relativePath: config/service.yaml
@@ -575,13 +575,13 @@ steps:
       repoUrl: github.com?owner=platform-engineering&repo=payments-api
 ~~~
 
-Action đầu ghi file trong workspace; publish action sau có thể đưa file đó vào repository. Nếu action ghi nhầm vào scratch directory, file sẽ không được publish cùng kết quả template.
+The first action writes the file in the workspace; the subsequent publish action pushes that file into the repository. If the action mistakenly wrote to a scratch directory, the file would not be published with the template output.
 
-## 15. Kiểm thử custom action với workspace giả lập
+## 15. Testing Custom Actions with a Mock Workspace
 
-Backstage cung cấp `createMockActionContext` trong package `@backstage/plugin-scaffolder-node-test-utils`. Test có thể cung cấp workspacePath riêng để kiểm tra file được ghi vào đúng nơi.
+Backstage provides `createMockActionContext` in `@backstage/plugin-scaffolder-node-test-utils`. Tests can pass a dedicated `workspacePath` to verify files are written to the exact expected location.
 
-Ví dụ:
+Example:
 
 ~~~typescript
 import fs from 'fs-extra';
@@ -627,125 +627,125 @@ describe('my-company:workspace:file:create', () => {
 });
 ~~~
 
-### 15.1. Ma trận kiểm thử bảo mật
+### 15.1. Security Test Matrix
 
-| Trường hợp | Kết quả mong đợi |
+| Case | Expected outcome |
 | --- | --- |
-| `generated/README.md` | Ghi thành công bên trong workspace |
-| `../outside.txt` | Bị từ chối |
-| `/etc/passwd` | Bị từ chối |
-| Đường dẫn Windows tuyệt đối | Bị từ chối |
-| Đường dẫn chứa segment `..` | Bị từ chối |
-| File không tồn tại khi đọc | Trả lỗi rõ ràng |
-| Directory thay cho file | Bị từ chối |
-| File vượt giới hạn kích thước | Bị từ chối |
-| Symbolic link trỏ ra ngoài | Bị từ chối; dependency path resolution phải được vá |
-| Archive có entry traversal | Entry bị từ chối trước khi ghi |
-| Task bị hủy | Action dừng khi thao tác hỗ trợ abort signal |
-| Scratch directory | Được cleanup theo vòng đời của helper |
+| `generated/README.md` | Written successfully inside the workspace |
+| `../outside.txt` | Rejected |
+| `/etc/passwd` | Rejected |
+| Windows absolute path | Rejected |
+| Path containing `..` segment | Rejected |
+| Missing file when reading | Clear error returned |
+| Directory instead of file | Rejected |
+| File exceeding size limit | Rejected |
+| Symbolic link pointing outside | Rejected; path resolution dependency must be patched |
+| Archive containing traversal entries | Entries rejected before writing |
+| Task canceled | Action stops when operation supports abort signal |
+| Scratch directory | Cleaned up per helper lifecycle |
 
-Test symlink nên chạy trên môi trường hỗ trợ symlink và có quyền tạo link. Kiểm thử cần bao gồm link trực tiếp, link chain và dangling link; đồng thời xác nhận dependency đang dùng có bản vá bảo mật.
+Symlink tests should run on an environment supporting symlinks with permission to create them. Testing should cover direct links, link chains, and dangling links, while also confirming installed dependencies carry the security patch.
 
-## 16. Những lỗi thường gặp và cách xử lý
+## 16. Common Pitfalls and How to Fix Them
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Fix |
 | --- | --- | --- |
-| File không xuất hiện trong repository | Action ghi vào thư mục tạm thay vì workspace | Ghi output cần publish vào `ctx.workspacePath` |
-| File nằm trong thư mục backend | Dùng `process.cwd()` hoặc đường dẫn hard-code | Dùng workspace path do context cấp |
-| Action báo path escapes base | Input có traversal hoặc đường dẫn tuyệt đối | Kiểm tra relative path và resolve an toàn |
-| Ghi file thành công nhưng bước sau không đọc được | Các step dùng đường dẫn khác nhau hoặc file nằm sai thư mục | Chuẩn hóa relative path trong toàn workflow |
-| File đọc được nhưng nội dung quá lớn | Không có giới hạn kích thước | Kiểm tra `stat.size` trước khi đọc |
-| Archive ghi file ra ngoài thư mục đích | Zip Slip hoặc symlink entry | Kiểm tra từng entry và dùng safe child path |
-| Action hoạt động trên Linux nhưng lỗi trên Windows | Separator hoặc đường dẫn ổ đĩa không được xử lý thống nhất | Dùng helper của Backstage và quy ước relative path rõ ràng |
-| Symlink traversal vẫn có thể xảy ra | Dependency path resolution chưa nhận bản vá | Kiểm tra advisory và lockfile, nâng cấp dependency |
-| Workspace mất sau khi restart | Task recovery chưa cấu hình workspace provider | Cấu hình provider hoặc thiết kế lại để tái tạo workspace |
-| Thư mục tạm còn dữ liệu ngoài dự kiến | Dùng thư mục tự tạo thay vì context helper | Dùng `ctx.createTemporaryDirectory()` |
-| Xóa nhầm file khác | Xóa path từ input mà không giới hạn base hoặc phạm vi | Resolve safe path, kiểm tra root và loại file trước khi xóa |
+| File missing from repository | Action wrote to temporary directory instead of workspace | Write outputs meant for publishing into `ctx.workspacePath` |
+| File ends up in backend directory | Used `process.cwd()` or hardcoded path | Use the workspace path provided by context |
+| Action throws path escapes base | Input contains traversal or absolute path | Validate relative path and resolve safely |
+| File written successfully but next step cannot read it | Steps use different paths or file is in wrong directory | Standardize relative paths across the workflow |
+| File read succeeds but content is huge | No size limit enforced | Check `stat.size` before reading |
+| Archive writes files outside target directory | Zip Slip or symlink entry | Validate every entry and use safe child path resolution |
+| Action works on Linux but fails on Windows | Path separators or drive letters handled inconsistently | Use Backstage helpers and strict relative path conventions |
+| Symlink traversal still possible | Path-resolution dependency lacks patch | Check advisories and lockfiles; upgrade dependencies |
+| Workspace lost after restart | Task recovery lacks workspace provider configuration | Configure workspace provider or redesign to regenerate workspace |
+| Temporary directory retains unexpected data | Used manually created directory instead of context helper | Use `ctx.createTemporaryDirectory()` |
+| Wrong file deleted | Deleted path from input without base containment or scope checks | Resolve safe path, check against root, and verify file type before deleting |
 
-## 17. Bài thực hành: tạo action đọc và ghi manifest an toàn
+## 17. Lab Exercise: Creating a Safe Manifest Reader and Writer Action
 
-### Mục tiêu
+### Objective
 
-Tạo custom action cho template Payments API để:
+Create a custom action for the Payments API template to:
 
-- Đọc một file cấu hình trong workspace.
-- Kiểm tra file tồn tại và không vượt giới hạn kích thước.
-- Tạo manifest JSON trong thư mục generated.
-- Trả về relative path để step tiếp theo sử dụng.
-- Từ chối đường dẫn thoát khỏi workspace.
+- Read a configuration file inside the workspace.
+- Verify the file exists and does not exceed a size limit.
+- Write a JSON manifest into the `generated` directory.
+- Return the relative path for subsequent steps to consume.
+- Reject paths that escape the workspace.
 
-### Bước 1 — Khai báo input
+### Step 1 — Declare Inputs
 
-Tạo input gồm:
+Define inputs including:
 
-- `sourcePath`: đường dẫn tương đối tới file cần đọc.
-- `outputPath`: đường dẫn tương đối tới file manifest cần ghi.
-- `maxBytes`: giới hạn kích thước file đọc, có default và maximum phù hợp.
+- `sourcePath`: relative path to the file to read.
+- `outputPath`: relative path to the manifest file to write.
+- `maxBytes`: read file size limit with an appropriate default and maximum.
 
-### Bước 2 — Kiểm tra đường dẫn
+### Step 2 — Validate Paths
 
-- Từ chối đường dẫn rỗng và tuyệt đối.
-- Từ chối segment `.` và `..`.
-- Từ chối backslash nếu quy ước action dùng `/`.
-- Dùng `resolveSafeChildPath` cho source và destination.
+- Reject empty and absolute paths.
+- Reject `.` and `..` segments.
+- Reject backslashes if the action convention requires `/`.
+- Use `resolveSafeChildPath` for both source and destination.
 
-### Bước 3 — Đọc source
+### Step 3 — Read Source
 
-- Dùng `lstat` để kiểm tra file thường.
-- Kiểm tra kích thước trước khi đọc.
-- Đọc theo encoding đã quy định.
-- Xử lý `ENOENT`, `EACCES` và file không phải regular file.
+- Use `lstat` to verify it is a regular file.
+- Check size before reading.
+- Read with the specified encoding.
+- Handle `ENOENT`, `EACCES`, and non-regular files.
 
-### Bước 4 — Tạo manifest
+### Step 4 — Generate Manifest
 
-- Parse nội dung theo format dự kiến.
-- Chỉ lấy các field cần thiết.
-- Ghi JSON vào output path trong workspace.
-- Trả relative path qua `ctx.output`.
+- Parse contents according to the expected format.
+- Extract only needed fields.
+- Write JSON to the output path inside the workspace.
+- Return the relative path via `ctx.output`.
 
-### Bước 5 — Kiểm thử
+### Step 5 — Test
 
-Thử file hợp lệ, file thiếu, directory thay cho file, file quá lớn, path traversal, absolute path và symlink. Xác nhận mọi trường hợp bị từ chối đều không tạo file ngoài workspace.
+Test a valid file, a missing file, a directory instead of a file, an oversized file, path traversal, an absolute path, and a symlink. Confirm every rejected case creates no files outside the workspace.
 
-### Tiêu chí hoàn thành
+### Completion Criteria
 
-- Action chỉ thao tác trong workspace được cấp.
-- File được tạo có thể được step publish tiếp theo sử dụng.
-- Scratch data không xuất hiện trong repository.
-- Input không hợp lệ bị từ chối ở backend.
-- File lớn, symlink và archive được kiểm soát.
-- Log không chứa nội dung nhạy cảm.
-- Test bao gồm cả path hợp lệ và path traversal.
+- Action operates solely within the assigned workspace.
+- Created file can be consumed by a subsequent publish step.
+- Scratch data does not appear in the repository.
+- Invalid inputs are rejected on the backend.
+- Large files, symlinks, and archives are controlled.
+- Logs contain no sensitive contents.
+- Tests cover both valid paths and path traversal attempts.
 
-## 18. Checklist trước khi phát hành custom action thao tác filesystem
+## 18. Pre-Release Checklist for Filesystem Custom Actions
 
-- [ ] Xác định file nào thuộc output repository và file nào chỉ là scratch.
-- [ ] Dùng `ctx.workspacePath` cho file cần chia sẻ giữa các step.
-- [ ] Dùng `ctx.createTemporaryDirectory()` cho dữ liệu trung gian.
-- [ ] Không dùng `process.cwd()` hoặc path hard-code làm workspace.
-- [ ] Không nối chuỗi hoặc chỉ dùng `path.join()` với input không tin cậy.
-- [ ] Dùng `resolveSafeChildPath` với base path nhỏ nhất phù hợp.
-- [ ] Kiểm tra input là relative path theo quy ước của action.
-- [ ] Kiểm tra kiểu file bằng `lstat` khi đọc hoặc xóa.
-- [ ] Không đi theo symbolic link ngoài phạm vi đã cho phép.
-- [ ] Cập nhật dependency theo advisory symlink/path traversal hiện hành.
-- [ ] Giới hạn kích thước file, số lượng entry, độ sâu và dung lượng archive.
-- [ ] Kiểm tra từng archive entry trước khi giải nén.
-- [ ] Không cho phép xóa workspace root hoặc thư mục rộng ngoài phạm vi action.
-- [ ] Dùng `ctx.signal` cho thao tác dài nếu thư viện hỗ trợ.
-- [ ] Không log secret hoặc nội dung file nhạy cảm.
-- [ ] Kiểm thử traversal trên cả Windows và Linux khi ứng dụng chạy đa nền tảng.
-- [ ] Kiểm thử symlink chain và dangling symlink với dependency đã vá.
-- [ ] Nếu dùng task recovery, cấu hình workspace provider khi cần serialization.
+- [ ] Identified which files belong in repository output versus scratch space.
+- [ ] Using `ctx.workspacePath` for files shared across steps.
+- [ ] Using `ctx.createTemporaryDirectory()` for intermediate data.
+- [ ] Not using `process.cwd()` or hardcoded paths as a workspace.
+- [ ] Not using string concatenation or plain `path.join()` on untrusted inputs.
+- [ ] Using `resolveSafeChildPath` with the narrowest appropriate base path.
+- [ ] Validating inputs as relative paths matching action conventions.
+- [ ] Checking file types via `lstat` before reading or deleting.
+- [ ] Not following symbolic links outside permitted scope.
+- [ ] Updated dependencies per current symlink/path-traversal advisories.
+- [ ] Bounded file size, entry count, depth, and archive volume.
+- [ ] Validated every archive entry before extraction.
+- [ ] Disallowed deleting the workspace root or broad out-of-scope directories.
+- [ ] Using `ctx.signal` for long operations where supported by libraries.
+- [ ] Not logging secrets or sensitive file contents.
+- [ ] Tested traversal on both Windows and Linux when running cross-platform.
+- [ ] Tested symlink chains and dangling symlinks with patched dependencies.
+- [ ] Configured a workspace provider if task recovery requires filesystem serialization.
 
-## Tài liệu tham khảo
+## References
 
-- [Backstage — Writing Custom Actions](https://backstage.io/docs/features/software-templates/writing-custom-actions/): tạo action, schema input/output, context và temporary directory.
-- [Backstage — ActionContext API](https://backstage.io/api/next/types/_backstage_plugin-scaffolder-node.index.ActionContext.html): workspacePath, createTemporaryDirectory, signal và các thuộc tính context.
-- [Backstage — resolveSafeChildPath API](https://backstage.io/api/next/functions/_backstage_backend-plugin-api.index.resolveSafeChildPath.html): giới hạn đường dẫn bên trong base path.
-- [Backstage — SECURITY.md](https://github.com/backstage/backstage/blob/master/SECURITY.md): quy tắc local file path resolution và khuyến nghị dùng resolveSafeChildPath.
-- [Backstage — Writing Tests For Actions](https://backstage.io/docs/features/software-templates/writing-tests-for-actions/): createMockActionContext và workspacePath trong unit test.
-- [Backstage — Software Template Configuration](https://backstage.io/docs/features/software-templates/configuration/): task recovery và workspace serialization.
-- [Backstage — GHSA-2p49-45hj-7mc9](https://github.com/backstage/backstage/security/advisories/GHSA-2p49-45hj-7mc9): symlink chain/dangling symlink bypass trong resolveSafeChildPath, công bố tháng 1/2026.
+- [Backstage — Writing Custom Actions](https://backstage.io/docs/features/software-templates/writing-custom-actions/): creating actions, input/output schemas, context, and temporary directories.
+- [Backstage — ActionContext API](https://backstage.io/api/next/types/_backstage_plugin-scaffolder-node.index.ActionContext.html): `workspacePath`, `createTemporaryDirectory`, `signal`, and context properties.
+- [Backstage — resolveSafeChildPath API](https://backstage.io/api/next/functions/_backstage_backend-plugin-api.index.resolveSafeChildPath.html): constraining paths inside a base path.
+- [Backstage — SECURITY.md](https://github.com/backstage/backstage/blob/master/SECURITY.md): local file path resolution rules and recommendations for `resolveSafeChildPath`.
+- [Backstage — Writing Tests For Actions](https://backstage.io/docs/features/software-templates/writing-tests-for-actions/): `createMockActionContext` and `workspacePath` in unit tests.
+- [Backstage — Software Template Configuration](https://backstage.io/docs/features/software-templates/configuration/): task recovery and workspace serialization.
+- [Backstage — GHSA-2p49-45hj-7mc9](https://github.com/backstage/backstage/security/advisories/GHSA-2p49-45hj-7mc9): symlink chain/dangling symlink bypass in `resolveSafeChildPath`, published January 2026.
 
-> **Lưu ý phiên bản:** API của Scaffolder context và helper path có thể thay đổi theo phiên bản Backstage. Các ví dụ dùng createTemplateAction, ctx.workspacePath, ctx.createTemporaryDirectory và resolveSafeChildPath; đối chiếu package đang khóa trong repository và kiểm tra advisory bảo mật trước khi phát hành.
+> **Version note:** Scaffolder context APIs and path helpers may change across Backstage versions. These examples use `createTemplateAction`, `ctx.workspacePath`, `ctx.createTemporaryDirectory`, and `resolveSafeChildPath`; verify the pinned packages in your repository and check security advisories before releasing.

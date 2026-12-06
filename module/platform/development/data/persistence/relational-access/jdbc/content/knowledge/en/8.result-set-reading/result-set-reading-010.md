@@ -1,59 +1,59 @@
-# Kiểm tra trường hợp mong đợi không quá một bản ghi
+# Checking Queries Expected to Return at Most One Record
 
-Trong **JDBC (Java Database Connectivity)**, `ResultSet` cho phép chương trình Java duyệt các hàng mà câu lệnh SQL trả về từ cơ sở dữ liệu quan hệ. Với truy vấn danh sách, ứng dụng thường lặp `while (rs.next())`. Nhưng với truy vấn tìm **một khách hàng theo khóa**, **một cấu hình theo tên**, hoặc **một bản ghi theo cặp khóa nghiệp vụ**, yêu cầu có thể là **không quá một hàng**.
+In **JDBC (Java Database Connectivity)**, `ResultSet` lets a Java program iterate through rows returned by an SQL statement from a relational database. For list queries, applications usually loop with `while (rs.next())`. However, for queries looking up **one customer by key**, **one configuration setting by name**, or **one record by a business key pair**, the requirement may be **at most one row**.
 
-“Không quá một hàng” có nghĩa là chấp nhận **0 hoặc 1 hàng** và xem **từ 2 hàng trở lên là vi phạm giả định**. Đây là quy tắc về *số lượng kết quả* (cardinality), không phải quy tắc tự động chọn hàng đầu tiên. Chỉ gọi `rs.next()` một lần rồi trả dữ liệu có thể vô tình che giấu lỗi dữ liệu trùng, lỗi `JOIN` hoặc truy vấn thiếu điều kiện.
+"At most one row" means accepting **0 or 1 row** and treating **2 or more rows as a violated assumption**. This is a rule about *result cardinality*, not a rule to automatically take the first row. Calling `rs.next()` once and returning data can accidentally hide duplicate-data bugs, `JOIN` errors, or missing filter conditions in a query.
 
-Bài thuộc chương **Đọc ResultSet** này giải thích cách kiểm tra chính xác cả ba trạng thái `0 / 1 / >1`, trình bày mã JDBC hoàn chỉnh, phân biệt kỳ vọng “tối đa một” với “đúng một”, và nêu những giới hạn của việc kiểm tra ở tầng ứng dụng.
+This lesson in the **ResultSet Reading** chapter explains how to check all three states `0 / 1 / >1` accurately, presents complete JDBC code, distinguishes "at most one" from "exactly one", and outlines the limits of checking in the application layer.
 
-## 1. Định nghĩa rõ hợp đồng kết quả
+## 1. Clearly Defining the Result Contract
 
-Ví dụ cần tìm khách hàng bằng cặp `(tenant_id, email)`. Theo thiết kế, có thể chưa có khách hàng tương ứng, hoặc có một khách hàng. Nếu có nhiều hàng cùng khớp, ứng dụng cần phát hiện một bất thường.
+Suppose we need to find a customer by the `(tenant_id, email)` pair. By design, there may be no matching customer yet, or there may be one customer. If multiple rows match, the application needs to detect an anomaly.
 
-| Số hàng SQL trả về | “Không quá một bản ghi” | “Phải đúng một bản ghi” | Cách ứng dụng xử lý |
+| SQL rows returned | "At most one record" | "Must be exactly one record" | How the application handles it |
 | --- | --- | --- | --- |
-| **0** | Hợp lệ | Không hợp lệ | Trả `Optional.empty()`/`null` theo hợp đồng hoặc báo không tìm thấy |
-| **1** | Hợp lệ | Hợp lệ | Đọc và trả về bản ghi |
-| **2 trở lên** | Không hợp lệ | Không hợp lệ | Báo lỗi vi phạm tính duy nhất; không âm thầm lấy hàng đầu |
+| **0** | Valid | Invalid | Return `Optional.empty()`/`null` per contract or report not found |
+| **1** | Valid | Valid | Read and return the record |
+| **2 or more** | Invalid | Invalid | Report a uniqueness violation; do not silently take the first row |
 
-Trong ứng dụng Java hiện đại, `Optional<T>` thường diễn đạt tốt hợp đồng **0 hoặc 1 đối tượng**. Nếu nghiệp vụ yêu cầu **đúng một** đối tượng, dùng kiểu `T` và báo lỗi cho cả trường hợp không có hàng lẫn trường hợp nhiều hàng. Hai hợp đồng này cần được đặt tên và xử lý riêng.
+In modern Java applications, `Optional<T>` expresses the **0 or 1 object** contract cleanly. When business logic requires **exactly one** object, return type `T` and raise an error for both zero rows and multiple rows. These two contracts should be named and handled separately.
 
-**Điểm cần phân biệt:** một hàng có cột SQL `NULL` vẫn là **một hàng**. `ResultSet.next()` xác định sự tồn tại của hàng; `getString(...) == null` hay `getObject(...) == null` chỉ nói về giá trị của **một cột**, không xác định số hàng.
+**Point to distinguish:** a row with an SQL `NULL` column is still **one row**. `ResultSet.next()` determines row existence; `getString(...) == null` or `getObject(...) == null` speaks only to the value of **one column**, not the number of rows.
 
-## 2. `ResultSet.next()` hoạt động như thế nào?
+## 2. How Does `ResultSet.next()` Work?
 
-Với `ResultSet` dạng **forward-only** thông thường, con trỏ ban đầu nằm **trước hàng đầu tiên**:
+With a standard **forward-only** `ResultSet`, the cursor starts **before the first row**:
 
 ~~~text
-Trạng thái ban đầu:
-  [trước hàng 1] -> [hàng 1] -> [hàng 2] -> ... -> [sau hàng cuối]
+Initial state:
+  [before row 1] -> [row 1] -> [row 2] -> ... -> [after last row]
 
-Lần next() thứ nhất:
-  true  -> chuyển tới hàng 1
-  false -> tập kết quả rỗng, không có hàng 1
+First next() call:
+  true  -> moves to row 1
+  false -> result set is empty, no row 1
 
-Lần next() thứ hai (chỉ khi lần đầu là true):
-  true  -> tồn tại hàng 2; kết quả vi phạm kỳ vọng "không quá một"
-  false -> hàng 1 là hàng duy nhất trong tập kết quả đang duyệt
+Second next() call (only when the first was true):
+  true  -> row 2 exists; result violates the "at most one" expectation
+  false -> row 1 is the only row in the iterated result set
 ~~~
 
-Vì vậy, chỉ cần **tối đa hai lần gọi `next()`** để kiểm tra kỳ vọng, không cần đếm hết toàn bộ số hàng.
+Therefore, it takes **at most two calls to `next()`** to check this expectation—there is no need to count all rows.
 
 ~~~mermaid
 flowchart TD
-    A["Thực thi truy vấn, nhận ResultSet"] --> B{"rs.next() lần 1?"}
-    B -->|"false"| C["0 hàng: Optional.empty()"]
-    B -->|"true"| D["Đọc / ánh xạ hàng đầu tiên"]
-    D --> E{"rs.next() lần 2?"}
-    E -->|"false"| F["1 hàng: trả đối tượng"]
-    E -->|"true"| G["Có ít nhất 2 hàng: báo vi phạm kỳ vọng"]
+    A["Execute query, obtain ResultSet"] --> B{"1st rs.next()?"}
+    B -->|"false"| C["0 rows: Optional.empty()"]
+    B -->|"true"| D["Read / map the first row"]
+    D --> E{"2nd rs.next()?"}
+    E -->|"false"| F["1 row: return object"]
+    E -->|"true"| G["At least 2 rows exist: report expectation violation"]
 ~~~
 
-Hãy chú ý rằng lần gọi `next()` thứ hai **di chuyển con trỏ**. Nếu cần ánh xạ hàng đầu tiên, phải làm việc đó **trước** khi gọi `next()` lần hai, hoặc thiết kế cách lưu dữ liệu phù hợp. Không thể mặc định quay lại hàng đầu trên mọi `ResultSet`.
+Note that the second `next()` call **moves the cursor**. If you need to map the first row, you must do so **before** calling `next()` the second time, or store the data appropriately. You cannot assume you can rewind to the first row on every `ResultSet`.
 
-## 3. Ví dụ Java hoàn chỉnh: đọc 0 hoặc 1 khách hàng
+## 3. Complete Java Example: Reading 0 or 1 Customer
 
-Giả sử bảng `customer` có các cột `id`, `tenant_id`, `full_name` và `email`. Hàm sau nhận kết nối do bên gọi quản lý, mã tenant **đã được xác thực** và email cần tra cứu.
+Assume the `customer` table has columns `id`, `tenant_id`, `full_name`, and `email`. The method below takes a caller-managed connection, an **authenticated** tenant ID, and the email to look up.
 
 ~~~java
 import java.sql.Connection;
@@ -66,7 +66,7 @@ import java.util.Optional;
 public final class CustomerLookup {
     private CustomerLookup() {}
 
-    // Record yêu cầu Java 16 trở lên.
+    // Record requires Java 16 or later.
     public record Customer(long id, String fullName, String email) {}
 
     public static Optional<Customer> findAtMostOne(
@@ -89,10 +89,10 @@ public final class CustomerLookup {
 
             try (ResultSet rs = ps.executeQuery()) {
                 if (!rs.next()) {
-                    return Optional.empty(); // 0 hàng.
+                    return Optional.empty(); // 0 rows.
                 }
 
-                // Ánh xạ khi con trỏ còn ở hàng đầu tiên.
+                // Map while cursor is still on the first row.
                 Customer customer = new Customer(
                         rs.getLong("id"),
                         rs.getString("full_name"),
@@ -100,36 +100,36 @@ public final class CustomerLookup {
                 );
 
                 if (rs.next()) {
-                    // Có ít nhất hai hàng. Không trả hàng đầu để che lỗi.
+                    // At least two rows exist. Do not return the first row to hide the error.
                     throw new IllegalStateException(
-                            "Truy vấn trả nhiều hơn một khách hàng");
+                            "Query returned more than one customer");
                 }
 
-                return Optional.of(customer); // Chính xác 1 hàng.
+                return Optional.of(customer); // Exactly 1 row.
             }
         }
     }
 }
 ~~~
 
-Code minh họa Java 17 (hỗ trợ `record` và text block). Với Java cũ hơn, thay `record` bằng POJO, text block bằng chuỗi thông thường; **logic `rs.next()` hai lần không thay đổi**.
+This code illustrates Java 17 (supporting `record` and text blocks). On older Java, replace `record` with a POJO and text blocks with normal strings; **the two-`rs.next()` logic stays the same**.
 
-Lý do thiết kế:
+Design rationale:
 
-1. `PreparedStatement` gắn `tenant_id` và `email` bằng tham số, tránh đưa giá trị đầu vào vào cú pháp SQL.
-2. `rs.next()` đầu tiên kiểm tra có hàng hay không. Kết quả `false` dẫn đến `Optional.empty()`.
-3. Khi có hàng đầu, ứng dụng ánh xạ đúng các cột cần thiết trước khi di chuyển con trỏ.
-4. `rs.next()` thứ hai kiểm tra **sự tồn tại của hàng tiếp theo**. Nếu có, báo lỗi vi phạm kỳ vọng.
-5. Chỉ khi lần `next()` thứ hai trả `false` mới trả `Optional.of(customer)`.
-6. `try-with-resources` đóng `ResultSet` và `PreparedStatement` cả khi `return` hoặc ném ngoại lệ.
+1. `PreparedStatement` binds `tenant_id` and `email` as parameters, avoiding putting input values into SQL syntax.
+2. The first `rs.next()` checks whether a row exists. A `false` result yields `Optional.empty()`.
+3. When a first row exists, the application maps the needed columns before moving the cursor.
+4. The second `rs.next()` checks **whether a next row exists**. If so, it throws an error for the violated expectation.
+5. Only when the second `next()` returns `false` does it return `Optional.of(customer)`.
+6. `try-with-resources` closes `ResultSet` and `PreparedStatement` both on `return` and when exceptions are thrown.
 
-Hàm **không tự đóng `Connection`**, vì quyền sở hữu connection thuộc về mã gọi. Nếu connection lấy từ pool, bên gọi phải đóng/trả pool ở ranh giới nghiệp vụ phù hợp.
+The method **does not close `Connection` itself**, because connection ownership belongs to the caller. If the connection came from a pool, the caller must close/return it to the pool at the appropriate business boundary.
 
-`authenticatedTenantId` phải lấy từ ngữ cảnh xác thực/ủy quyền đáng tin cậy. Việc dùng `PreparedStatement` ngăn SQL injection ở giá trị, nhưng không thay thế kiểm tra quyền truy cập.
+`authenticatedTenantId` must come from a trusted authentication/authorization context. Using `PreparedStatement` prevents SQL injection in values, but does not replace access-control checks.
 
-## 4. Vì sao `if (rs.next())` một lần là chưa đủ?
+## 4. Why Is a Single `if (rs.next())` Not Enough?
 
-Đoạn mã sau thường xuất hiện trong các ví dụ nhập môn:
+The following snippet often appears in introductory examples:
 
 ~~~java
 try (ResultSet rs = ps.executeQuery()) {
@@ -143,9 +143,9 @@ try (ResultSet rs = ps.executeQuery()) {
 }
 ~~~
 
-Nó trả một kết quả nếu có hàng đầu, nhưng **không xác minh hàng thứ hai có tồn tại hay không**. Nếu SQL trả năm khách hàng, hàm vẫn lặng lẽ trả khách hàng đầu tiên. Trường hợp này chỉ phù hợp khi hợp đồng là **“lấy một hàng bất kỳ/đã xác định theo thứ tự”** hoặc tính duy nhất đã được đảm bảo bởi thiết kế khác và ta không cần kiểm tra vi phạm tại đây.
+It returns a result if a first row exists, yet **never verifies whether a second row exists**. If SQL returns five customers, the method silently returns the first one. That pattern is only appropriate when the contract is **"take any single row / the first row defined by ordering"**, or when uniqueness is guaranteed elsewhere and we do not need to detect violations here.
 
-Với hợp đồng “không quá một”, cần thêm:
+For an "at most one" contract, add:
 
 ~~~java
 if (!rs.next()) {
@@ -154,24 +154,24 @@ if (!rs.next()) {
 
 Customer first = mapCustomer(rs);
 if (rs.next()) {
-    throw new IllegalStateException("Có nhiều hơn một bản ghi");
+    throw new IllegalStateException("More than one record found");
 }
 return Optional.of(first);
 ~~~
 
-Trong đoạn rút gọn này, `mapCustomer(rs)` là hàm giả định ánh xạ hàng hiện tại; ví dụ hoàn chỉnh ở phần trước đã viết trực tiếp việc ánh xạ. Không nên xem ví dụ rút gọn là một phương thức tự biên dịch độc lập.
+In this abbreviated snippet, `mapCustomer(rs)` is a placeholder helper mapping the current row; the complete example in the previous section writes the mapping directly. Do not treat the abbreviated snippet as a standalone compilable method.
 
-### Tránh dùng `ResultSet.getRow()` để đếm kết quả
+### Avoid Using `ResultSet.getRow()` to Count Results
 
-`rs.getRow()` trả chỉ số **hàng hiện tại** (theo hợp đồng JDBC), không phải tổng số hàng có trong tập kết quả. Khi con trỏ đang ở hàng đầu tiên, `getRow() == 1` vẫn **không chứng minh** chỉ có một hàng.
+`rs.getRow()` returns the index of the **current row** (per the JDBC contract), not the total number of rows in the result set. While the cursor is on the first row, `getRow() == 1` still **does not prove** there is only one row.
 
-`rs.isLast()` hoặc chuyển `rs.last()` rồi đọc số thứ tự hàng cũng không phải lựa chọn mặc định: một số thao tác phụ thuộc loại result set/khả năng driver, có thể cần buffering hoặc di chuyển con trỏ phức tạp. **Hai lần `next()`** làm việc với kiểu `TYPE_FORWARD_ONLY` thông dụng và đủ để phát hiện từ hai hàng trở lên.
+`rs.isLast()` or moving with `rs.last()` to read the row number is also not a good default: those operations depend on result set type and driver support, and may require buffering or complex cursor movement. **Two calls to `next()`** work on the standard `TYPE_FORWARD_ONLY` type and suffice to detect two or more rows.
 
-## 5. “Không quá một” khác “chính xác một”
+## 5. "At Most One" Differs from "Exactly One"
 
-Hai yêu cầu gần giống nhưng hành vi trường hợp 0 hàng khác nhau:
+The two requirements are similar, yet behavior in the 0-row case differs:
 
-**Không quá một hàng:** người dùng có thể chưa tồn tại. Kết quả 0 hàng là bình thường.
+**At most one row:** the user may not exist yet. A 0-row result is normal.
 
 ~~~java
 Optional<CustomerLookup.Customer> maybeCustomer =
@@ -180,29 +180,29 @@ Optional<CustomerLookup.Customer> maybeCustomer =
 if (maybeCustomer.isPresent()) {
     System.out.println(maybeCustomer.get().fullName());
 } else {
-    System.out.println("Chưa có khách hàng tương ứng");
+    System.out.println("No matching customer yet");
 }
 ~~~
 
-**Chính xác một hàng:** nghiệp vụ biết chắc một cấu hình đã được khởi tạo hoặc một bản ghi khóa chính bắt buộc phải có. Không tìm thấy là lỗi kỳ vọng:
+**Exactly one row:** business logic knows a configuration has already been initialized or a primary-key record must exist. Not finding it is an expectation error:
 
 ~~~java
 CustomerLookup.Customer customer =
         CustomerLookup.findAtMostOne(connection, tenantId, email)
                 .orElseThrow(() ->
                         new java.util.NoSuchElementException(
-                                "Không tìm thấy khách hàng bắt buộc"));
+                                "Required customer not found"));
 ~~~
 
-Hàm `findAtMostOne` vẫn phát hiện lỗi nhiều hàng, còn `orElseThrow` xử lý 0 hàng. Trong API thực tế, có thể dùng hai phương thức đặt tên khác nhau như `findOptional(...)` và `getRequired(...)` để người gọi hiểu ngay hợp đồng.
+`findAtMostOne` still catches the multiple-row error, while `orElseThrow` handles 0 rows. In real APIs, you can expose two distinctly named methods such as `findOptional(...)` and `getRequired(...)` so callers immediately understand the contract.
 
-Không nên trả `new Customer(0, "", "")` để biểu thị “không có hàng”: ID 0 hay chuỗi rỗng có thể là dữ liệu hợp lệ hoặc tạo nhầm lẫn với bản ghi thật.
+Do not return `new Customer(0, "", "")` to mean "no row": ID 0 or empty strings might be valid data or cause confusion with a real record.
 
-## 6. Khi nào nên dùng `LIMIT 2` hoặc `FETCH FIRST 2 ROWS ONLY`?
+## 6. When Should `LIMIT 2` or `FETCH FIRST 2 ROWS ONLY` Be Used?
 
-Vòng lặp `next()` hai lần **không cần** đọc mọi hàng trong Java. Tuy vậy, driver/DBMS có thể đã bắt đầu tạo hoặc truyền nhiều dữ liệu cho một câu SQL trả hàng lớn. Nếu hệ quản trị hỗ trợ, giới hạn kết quả ở **tối đa hai hàng** có thể giảm lượng công việc cần truyền/đọc và vẫn đủ xác định vi phạm kỳ vọng.
+Calling `next()` twice **avoids** reading every row in Java. Even so, the driver or DBMS may have already started producing or transmitting large volumes of data for an SQL query returning many rows. If the DBMS supports it, capping results at **at most two rows** can reduce transfer and read work while still detecting expectation violations.
 
-Ví dụ với PostgreSQL/MySQL/SQLite và các DBMS có cú pháp tương ứng:
+Example for PostgreSQL/MySQL/SQLite and DBMSs with matching syntax:
 
 ~~~sql
 SELECT id, full_name, email
@@ -211,7 +211,7 @@ WHERE tenant_id = ? AND email = ?
 LIMIT 2;
 ~~~
 
-Ví dụ cú pháp tiêu chuẩn SQL được hỗ trợ bởi một số DBMS:
+Example using standard SQL syntax supported by some DBMSs:
 
 ~~~sql
 SELECT id, full_name, email
@@ -220,7 +220,7 @@ WHERE tenant_id = ? AND email = ?
 FETCH FIRST 2 ROWS ONLY;
 ~~~
 
-Khả năng hỗ trợ, vị trí cú pháp và chi tiết thực thi phụ thuộc DBMS/phiên bản. Một lựa chọn theo JDBC là `Statement.setMaxRows(2)` để giới hạn số hàng trong `ResultSet` mà statement tạo ra, nhưng vẫn cần kiểm chứng hiệu quả thực tế với driver:
+Support, clause placement, and execution details depend on the DBMS and version. A JDBC option is `Statement.setMaxRows(2)` to limit the number of rows in the `ResultSet` produced by the statement, though actual effectiveness should be verified with the driver:
 
 ~~~java
 try (PreparedStatement ps = connection.prepareStatement(sql)) {
@@ -228,30 +228,30 @@ try (PreparedStatement ps = connection.prepareStatement(sql)) {
     ps.setLong(1, authenticatedTenantId);
     ps.setString(2, email);
     try (ResultSet rs = ps.executeQuery()) {
-        // Dùng rs.next() hai lần như ví dụ hoàn chỉnh.
+        // Call rs.next() twice as in the complete example.
     }
 }
 ~~~
 
-**Tuyệt đối không đặt giới hạn bằng 1 khi nhiệm vụ là phát hiện bản ghi trùng**:
+**Never set a limit of 1 when the goal is detecting duplicate records**:
 
 ~~~sql
--- Sai cho mục tiêu KIỂM TRA tính duy nhất:
+-- Wrong for the goal of VERIFYING uniqueness:
 SELECT id, full_name
 FROM customer
 WHERE tenant_id = ? AND email = ?
 LIMIT 1;
 ~~~
 
-Nếu DB thực tế có 10 hàng trùng, `LIMIT 1` chỉ cho chương trình thấy một hàng; lần `rs.next()` thứ hai sẽ trả `false` dù dữ liệu bên dưới vi phạm kỳ vọng. **Giới hạn hai hàng** là đủ để phát hiện trường hợp `>1`; giới hạn một hàng che khuất nó.
+If the DB actually has 10 duplicate rows, `LIMIT 1` lets the program see only one row; the second `rs.next()` call returns `false` even though the underlying data violates expectations. **Limiting to two rows** is enough to detect `>1`; limiting to one row masks it.
 
-Với mục tiêu **chọn hàng ưu tiên trong nhiều hàng**, `ORDER BY ... LIMIT 1` có thể hoàn toàn hợp lý, nhưng đó là một hợp đồng khác: “lấy hàng đứng đầu theo thứ tự đã định”, không phải “xác minh tập kết quả tối đa một hàng”.
+When the goal is **picking a preferred row among many**, `ORDER BY ... LIMIT 1` can be completely valid, but that is a different contract: "get the top row according to a defined order", not "verify the result set has at most one row".
 
-## 7. Kiểm tra bằng Java không thay thế ràng buộc UNIQUE trong cơ sở dữ liệu
+## 7. Checking in Java Does Not Replace a Database UNIQUE Constraint
 
-Giả sử cặp `(tenant_id, email)` phải là duy nhất. Vòng lặp `rs.next()` hai lần phát hiện trùng **khi đọc**, nhưng không ngăn một thao tác khác chèn bản ghi trùng vào DB.
+Suppose `(tenant_id, email)` must be unique. Calling `rs.next()` twice detects duplicates **on read**, but does not prevent another operation from inserting a duplicate record into the DB.
 
-Nếu tính duy nhất là **bất biến nghiệp vụ**, nên đặt ràng buộc ở cơ sở dữ liệu:
+If uniqueness is a **business invariant**, enforce the constraint in the database:
 
 ~~~sql
 ALTER TABLE customer
@@ -259,33 +259,33 @@ ADD CONSTRAINT uq_customer_tenant_email
 UNIQUE (tenant_id, email);
 ~~~
 
-Cú pháp trên là SQL minh họa phổ biến; cần kiểm tra hệ quản trị và cấu trúc schema. Giả sử hai cột `tenant_id`, `email` đều `NOT NULL`, ràng buộc đảm bảo không có hai hàng cùng cặp giá trị theo quy tắc so sánh/index của DB.
+The syntax above is common illustrative SQL; check your DBMS and schema structure. Assuming both `tenant_id` and `email` are `NOT NULL`, the constraint ensures no two rows share the same pair of values according to the DB's comparison/index rules.
 
-| Lớp kiểm soát | Làm được gì? | Không giải quyết được gì một mình? |
-| --- | --- | --- |
-| **`rs.next()` hai lần** | Phát hiện truy vấn hiện tại trả ít nhất 2 hàng | Không ngăn dữ liệu trùng được ghi vào DB |
-| **`UNIQUE` constraint/index** | Ngăn các bản ghi trùng theo khóa được DB định nghĩa, kể cả khi ghi đồng thời | Không đảm bảo truy vấn `JOIN` hay phép chiếu tùy ý chỉ trả một hàng |
-| **Kiểm tra nghiệp vụ trước khi `INSERT`** | Cho thông báo thuận tiện hoặc kiểm tra chính sách | Có thể bị race condition giữa kiểm tra và ghi |
-| **Transaction** | Nhóm thao tác và điều khiển mức cô lập | Chỉ bắt đầu transaction không tự đảm bảo tính duy nhất |
+| Control layer | What it can do | What it cannot solve alone |
+|---|---|---|
+| **Calling `rs.next()` twice** | Detects that the current query returns at least 2 rows | Does not prevent duplicate data from being written to the DB |
+| **`UNIQUE` constraint/index** | Prevents duplicates on the DB-defined key, even under concurrent writes | Does not guarantee an arbitrary `JOIN` or projection returns only one row |
+| **Business check before `INSERT`** | Provides friendly messages or policy checks | Can suffer a race condition between check and write |
+| **Transaction** | Groups operations and controls isolation level | Starting a transaction alone does not guarantee uniqueness |
 
-Khi cột được phép chứa `NULL`, cách ràng buộc `UNIQUE` xử lý nhiều giá trị null có thể khác nhau giữa DBMS và cấu hình. Nếu mục tiêu là duy nhất theo email, cần xác định chính sách null/case/collation/chuẩn hóa email cho phù hợp.
+When columns allow `NULL`, how a `UNIQUE` constraint handles multiple null values can vary across DBMSs and configurations. If the goal is uniqueness by email, define appropriate null, case, collation, and email-normalization policies.
 
-### Race condition: hai request cùng thấy “chưa có”
+### Race Condition: Two Requests Both See "Not Found Yet"
 
 ~~~text
-Request A: SELECT theo email -> 0 hàng
-Request B: SELECT theo email -> 0 hàng
+Request A: SELECT by email -> 0 rows
+Request B: SELECT by email -> 0 rows
 Request A: INSERT customer (...)
 Request B: INSERT customer (...)
 ~~~
 
-Hai truy vấn đọc ban đầu đều đúng tại thời điểm của chúng, nhưng nếu không có ràng buộc đủ mạnh, hai lệnh `INSERT` có thể gây dữ liệu trùng. Ràng buộc `UNIQUE` ở DB giúp bảo vệ bất biến trong trường hợp cạnh tranh; một request có thể nhận lỗi constraint và phải xử lý theo quy tắc nghiệp vụ.
+Both initial read queries were accurate at their moment in time, yet without a strong enough constraint, the two `INSERT` statements can create duplicate data. A DB `UNIQUE` constraint protects the invariant under contention; one request may receive a constraint error and must handle it per business rules.
 
-Thậm chí `SELECT ... FOR UPDATE` đối với một hàng **chưa tồn tại** không phải cơ chế đảm bảo tính duy nhất có thể mang qua mọi DBMS/isolation. Không dựa vào việc “đã kiểm tra trước” để thay thế constraint.
+Even `SELECT ... FOR UPDATE` on a row that **does not exist yet** is not a portable uniqueness-enforcement mechanism across all DBMSs and isolation levels. Do not rely on "checked beforehand" in place of a constraint.
 
-## 8. Một `JOIN` có thể làm tăng số hàng dù thực thể là duy nhất
+## 8. A `JOIN` Can Multiply Rows Even When the Entity Is Unique
 
-Giả sử bảng `customer` có duy nhất một khách hàng với `id = 42`, nhưng khách hàng đó có ba đơn hàng:
+Suppose the `customer` table has only one customer with `id = 42`, yet that customer has three orders:
 
 ~~~sql
 SELECT c.id, c.full_name, o.id AS order_id
@@ -294,7 +294,7 @@ JOIN orders AS o ON o.customer_id = c.id
 WHERE c.id = ?;
 ~~~
 
-Kết quả có thể gồm:
+The result may contain:
 
 | `c.id` | `full_name` | `order_id` |
 | --- | --- | --- |
@@ -302,9 +302,9 @@ Kết quả có thể gồm:
 | 42 | Mai | 702 |
 | 42 | Mai | 703 |
 
-Nếu hàm kỳ vọng **không quá một hàng** và dùng `rs.next()` hai lần, nó sẽ báo lỗi — đúng theo hợp đồng *số hàng của truy vấn*, nhưng chưa chắc vi phạm bất biến *một khách hàng*. Vấn đề là `JOIN` một-nhiều đã nhân bản hàng khách hàng.
+If the method expects **at most one row** and calls `rs.next()` twice, it will throw an error—accurate under the *query row-count* contract, though not necessarily a violation of the *single customer* invariant. The issue is that a one-to-many `JOIN` duplicated the customer row.
 
-Khi chỉ cần kiểm tra khách hàng **có đơn hàng hay không**, có thể dùng `EXISTS`:
+When you only need to check **whether the customer has any orders**, you can use `EXISTS`:
 
 ~~~sql
 SELECT c.id, c.full_name
@@ -317,9 +317,9 @@ WHERE c.id = ?
   );
 ~~~
 
-Truy vấn này không tạo thêm một hàng kết quả cho mỗi đơn hàng. Nếu cần cả danh sách đơn hàng, có thể lấy thực thể khách hàng trước rồi truy vấn danh sách đơn hàng riêng, hoặc thiết kế bộ ánh xạ one-to-many đúng cách; **đừng bắt một API “một hàng” xử lý một truy vấn trả nhiều hàng quan hệ rồi gọi đó là dữ liệu trùng**.
+This query does not generate an extra result row per order. If you also need the list of orders, fetch the customer entity first and query the order list separately, or design a proper one-to-many mapper; **do not force a "single-row" API to handle a query returning multiple relational rows and call it duplicate data**.
 
-### Dùng `DISTINCT` có thể làm mất tín hiệu cần phát hiện
+### Using `DISTINCT` Can Hide Signals You Want to Detect
 
 ~~~sql
 SELECT DISTINCT c.id, c.full_name
@@ -328,11 +328,11 @@ JOIN orders AS o ON o.customer_id = c.id
 WHERE c.id = ?;
 ~~~
 
-`DISTINCT` có thể gom nhiều hàng cùng giá trị cột được chọn thành một hàng. Điều đó đôi khi phù hợp khi nghiệp vụ chỉ cần một khách hàng; nhưng cũng có thể **che dữ liệu trùng** nếu bạn đang cố kiểm tra khóa logic không được DB đảm bảo. Hãy xác định mục tiêu là **duy nhất về hàng kết quả**, **duy nhất về thực thể** hay **duy nhất về khóa nghiệp vụ** trước khi thay truy vấn.
+`DISTINCT` can collapse multiple rows with identical selected column values into one row. That is sometimes appropriate when business logic only needs one customer; however, it can also **mask duplicate data** if you are trying to check a logical key not enforced by the DB. Clarify whether your goal is **result-row uniqueness**, **entity uniqueness**, or **business-key uniqueness** before changing the query.
 
-## 9. Dữ liệu `NULL` không phải là “không tìm thấy”
+## 9. `NULL` Data Is Not "Not Found"
 
-Ví dụ một hàng người dùng có `nickname = NULL`:
+For example, a user row has `nickname = NULL`:
 
 ~~~sql
 SELECT id, nickname
@@ -340,30 +340,30 @@ FROM app_user
 WHERE id = ?;
 ~~~
 
-Khi truy vấn trả đúng một hàng, `rs.next()` đầu tiên trả `true` dù `rs.getString("nickname")` là `null`.
+When the query returns one row, the first `rs.next()` returns `true` even though `rs.getString("nickname")` is `null`.
 
 ~~~java
 if (!rs.next()) {
-    // Không có hàng.
+    // No rows.
     return Optional.empty();
 }
 
 long id = rs.getLong("id");
-String nickname = rs.getString("nickname"); // Có thể null.
+String nickname = rs.getString("nickname"); // May be null.
 
 if (rs.next()) {
-    throw new IllegalStateException("Nhiều hàng");
+    throw new IllegalStateException("Multiple rows");
 }
-// Có một hàng, bất kể nickname null hay không.
+// Exactly one row exists, regardless of whether nickname is null.
 ~~~
 
-Với `getInt`/`getLong` khi cột SQL có thể null, các phương thức trả kiểu nguyên thủy có thể trả `0`. Gọi `rs.wasNull()` ngay sau lần đọc đó nếu cần phân biệt `NULL` với giá trị số 0, hoặc chọn cách ánh xạ nullable phù hợp.
+With `getInt`/`getLong` on nullable SQL columns, primitive-returning methods can return `0`. Call `rs.wasNull()` immediately after that read if you need to distinguish `NULL` from numeric 0, or choose an appropriate nullable mapping.
 
-Đừng dùng `getString("nickname") != null` như một điều kiện xác định hàng tồn tại. Chỉ `next()` mới trả lời liệu có hàng hiện tại hay không.
+Never use `getString("nickname") != null` as a check for row existence. Only `next()` answers whether a current row exists.
 
-## 10. Có nên chạy `SELECT COUNT(*)` trước?
+## 10. Should You Run `SELECT COUNT(*)` First?
 
-Một cách khác là đếm:
+Another approach is counting first:
 
 ~~~sql
 SELECT COUNT(*)
@@ -371,20 +371,20 @@ FROM customer
 WHERE tenant_id = ? AND email = ?;
 ~~~
 
-Sau đó nếu count bằng 1 thì chạy `SELECT` lần nữa để lấy nội dung. Cách này thường **không cần thiết** cho yêu cầu “trả 0/1 đối tượng và phát hiện trùng”:
+Then, if count equals 1, run `SELECT` again to fetch the contents. This approach is usually **unnecessary** for the requirement "return 0/1 object and detect duplicates":
 
-- Cần thêm một lần thực thi SQL để lấy dữ liệu thật.
-- `COUNT(*)` có thể phải xét nhiều hàng hơn việc chỉ lấy hai hàng, tùy kế hoạch truy vấn.
-- Giữa câu đếm và câu lấy dữ liệu, một transaction khác có thể thay đổi số hàng nếu isolation không giữ hai truy vấn trên một snapshot thích hợp.
-- Đếm bằng 1 trước đó **không đảm bảo** câu truy vấn sau vẫn có đúng một hàng.
+- It requires an extra SQL round-trip to fetch the actual data.
+- `COUNT(*)` may have to scan more rows than simply fetching two rows, depending on the query plan.
+- Between the count query and the data query, another transaction could change the row count if isolation does not keep both queries on a suitable snapshot.
+- An earlier count of 1 **does not guarantee** the subsequent query still has exactly one row.
 
-Nếu nghiệp vụ thực sự cần **số lượng chính xác** để làm thống kê hoặc phân trang, `COUNT(*)` là công cụ đúng. Nếu chỉ muốn nhận biết **0, 1, hay từ 2 trở lên**, lấy tối đa hai hàng rồi gọi `next()` hai lần thường gọn hơn.
+If business logic genuinely needs the **exact count** for statistics or pagination, `COUNT(*)` is the right tool. If you only want to tell **0, 1, or 2+**, fetching at most two rows and calling `next()` twice is usually cleaner.
 
-Trường hợp cần kiểm tra tính duy nhất **trong toàn DB**, ngoài ứng dụng phải dùng ràng buộc dữ liệu và kế hoạch kiểm tra phù hợp. Một truy vấn hạn chế hai hàng chỉ cho biết **tập kết quả theo điều kiện và thời điểm thực thi** có ít nhất hai hàng hay không.
+When you need to verify uniqueness **across the entire DB**, use data constraints and an appropriate verification plan outside the application. A query capped at two rows only tells whether **the result set for that filter at execution time** has at least two rows.
 
-## 11. Xử lý lỗi “nhiều hơn một bản ghi” ở tầng ứng dụng
+## 11. Handling "More Than One Record" Errors in the Application Layer
 
-Khi lần `next()` thứ hai trả `true`, ứng dụng có thể ném một ngoại lệ riêng:
+When the second `next()` call returns `true`, the application can throw a dedicated exception:
 
 ~~~java
 public final class NonUniqueResultException
@@ -395,82 +395,82 @@ public final class NonUniqueResultException
 }
 ~~~
 
-Khi đó thay `IllegalStateException` trong ví dụ trước bằng `NonUniqueResultException` để tầng service có thể phân loại rõ lỗi.
+Then replace `IllegalStateException` in the earlier example with `NonUniqueResultException` so the service layer can categorize the error clearly.
 
-Tùy nghiệp vụ, có thể phân biệt:
+Depending on business logic, you can distinguish:
 
-- **Không tìm thấy (0):** bình thường với tìm kiếm tùy chọn; trả `Optional.empty()` hoặc HTTP 404 ở API đọc theo ID, theo hợp đồng.
-- **Một bản ghi (1):** trả dữ liệu.
-- **Nhiều bản ghi (>=2):** lỗi chất lượng dữ liệu hoặc lỗi truy vấn; cần ghi nhận để điều tra và sửa bất biến/query. Không tự chọn ngẫu nhiên một hàng để trả như thành công.
+- **Not found (0):** normal for optional lookups; return `Optional.empty()` or HTTP 404 in an ID-lookup API per contract.
+- **One record (1):** return the data.
+- **Multiple records (>=2):** data quality bug or query bug; log it to investigate and fix the invariant or query. Never randomly pick one row and return it as success.
 
-Thông điệp ghi log nên cung cấp **tên truy vấn/chức năng**, loại lỗi và định danh tương quan khi cần, đồng thời tránh in toàn bộ dữ liệu cá nhân như email hoặc hồ sơ. Trường hợp vi phạm kỳ vọng không nhất thiết là lỗi do người dùng và không nên tiết lộ schema nội bộ ra phản hồi API.
+Log messages should include the **query/feature name**, error type, and correlation identifier when needed, while avoiding printing full personal data such as emails or profiles. An expectation violation is not necessarily a user error and should not leak internal schema details in API responses.
 
-**Không gọi ngoại lệ nhiều hàng là `SQLException` bắt buộc:** lỗi vi phạm kỳ vọng có thể do logic ứng dụng phát hiện sau khi JDBC đã trả dữ liệu thành công. Việc chọn exception checked hay unchecked phụ thuộc quy ước dự án. Nếu DB thực sự từ chối một `UNIQUE` constraint, lỗi đó thường đến qua `SQLException` hoặc exception đã được framework ánh xạ.
+**Do not assume a multiple-row exception must be `SQLException`:** an expectation violation can be detected by application logic after JDBC has successfully returned data. Choosing checked vs. unchecked exceptions depends on project conventions. When the DB itself rejects a `UNIQUE` constraint, that error usually arrives via `SQLException` or a framework-mapped exception.
 
-## 12. Kiểm thử đủ các trường hợp biên
+## 12. Testing All Edge Cases
 
-Một bộ kiểm thử tích hợp có ích cần dùng bảng dữ liệu thử nghiệm có thể kiểm soát, giao dịch/cleanup được quản lý và truy vấn đúng như sản phẩm.
+A useful integration test suite needs controllable test tables, managed transactions/cleanup, and queries matching production.
 
-| Dữ liệu ứng với điều kiện | Kết quả mong đợi | Lỗi mã thường phát hiện |
+| Matching data | Expected result | Code bug typically caught |
 | --- | --- | --- |
-| **0 hàng** | `Optional.empty()` | Gọi `getXxx` trước `next()`, ném lỗi không cần thiết |
-| **1 hàng** | `Optional.of(record)` | Gọi `next()` thêm mà quên lưu dữ liệu hàng đầu |
-| **2 hàng** | Báo vi phạm tính duy nhất | Trả hàng đầu hoặc dùng `LIMIT 1` |
-| **3+ hàng** | Báo vi phạm giống 2 hàng | Đếm toàn bộ không cần thiết |
-| **1 hàng nhưng có cột NULL** | Vẫn xem là 1 hàng | Nhầm null với “không tồn tại” |
-| **JOIN một-nhiều** | Xác định đúng số hàng theo SQL | Nhầm số hàng với số thực thể duy nhất |
-| **Hai thao tác ghi đồng thời** | DB vẫn bảo vệ khóa duy nhất | Chỉ dựa vào `SELECT` kiểm tra trước khi `INSERT` |
-| **Truy vấn có `LIMIT 2`** | Phát hiện hàng thứ hai | Thiếu `next()` lần hai |
-| **Truy vấn có `LIMIT 1`** | Không đủ thông tin để kiểm tra | Báo sai là dữ liệu duy nhất |
+| **0 rows** | `Optional.empty()` | Calling `getXxx` before `next()`, throwing unnecessary errors |
+| **1 row** | `Optional.of(record)` | Calling `next()` again before saving the first row's data |
+| **2 rows** | Reports uniqueness violation | Returning the first row or using `LIMIT 1` |
+| **3+ rows** | Reports same violation as 2 rows | Unnecessarily counting all rows |
+| **1 row with a NULL column** | Still treated as 1 row | Confusing null with "does not exist" |
+| **One-to-many JOIN** | Determines exact SQL row count | Confusing row count with unique entity count |
+| **Two concurrent writes** | DB still protects unique key | Relying only on a pre-`INSERT` `SELECT` check |
+| **Query with `LIMIT 2`** | Detects second row | Missing the second `next()` |
+| **Query with `LIMIT 1`** | Insufficient information to check | Falsely reporting data as unique |
 
-### Kiểm tra dòng chảy với dữ liệu giả định
+### Tracing Execution Flow with Hypothetical Data
 
 ~~~text
-Kịch bản A: 0 hàng
-  rs.next() lần 1 = false
+Scenario A: 0 rows
+  1st rs.next() = false
   -> Optional.empty()
 
-Kịch bản B: 1 hàng
-  rs.next() lần 1 = true
-  ánh xạ hàng 1
-  rs.next() lần 2 = false
-  -> Optional.of(hàng 1)
+Scenario B: 1 row
+  1st rs.next() = true
+  map row 1
+  2nd rs.next() = false
+  -> Optional.of(row 1)
 
-Kịch bản C: ít nhất 2 hàng
-  rs.next() lần 1 = true
-  ánh xạ hàng 1
-  rs.next() lần 2 = true
-  -> báo lỗi; không trả hàng 1
+Scenario C: at least 2 rows
+  1st rs.next() = true
+  map row 1
+  2nd rs.next() = true
+  -> report error; do not return row 1
 ~~~
 
-Nếu bài kiểm thử tạo dữ liệu trùng trên cột đã có `UNIQUE`, DB có thể từ chối dữ liệu thử trước khi bạn kịp chạy truy vấn. Để thử nhánh “nhiều hàng”, có thể dùng một truy vấn trên bảng test không đặt ràng buộc đó, hoặc một truy vấn `JOIN` chủ đích trả nhiều hàng. Không tháo bỏ ràng buộc bảo vệ dữ liệu sản phẩm chỉ để chạy bài thử.
+If a test creates duplicate data on a column that already has `UNIQUE`, the DB may reject the test data before you even run the query. To test the "multiple rows" branch, you can run a query against a test table without that constraint, or use a `JOIN` query that intentionally returns multiple rows. Never drop constraints protecting production data just to run a test.
 
-## 13. Những lỗi cần tránh khi triển khai thật
+## 13. Mistakes to Avoid in Production
 
-| Cách viết / giả định | Hậu quả | Cách làm đúng |
-| --- | --- | --- |
-| `if (rs.next()) return ...` mà không kiểm tra thêm | Che giấu nhiều hàng trùng | Gọi `rs.next()` lần hai |
-| `SELECT ... LIMIT 1` để kiểm tra duy nhất | DB chỉ trả tối đa 1 dù có nhiều hàng thực tế | Dùng tối đa 2 hàng hoặc không giới hạn |
-| Dùng `getRow()` để suy ra tổng số hàng | Chỉ biết vị trí con trỏ | Dùng `next()` để phát hiện hàng thứ hai |
-| Gọi `rs.next()` lần hai trước khi đọc hàng đầu | Mất vị trí hàng đầu trên result set forward-only | Ánh xạ hàng đầu rồi mới kiểm tra tiếp |
-| Dùng `COUNT(*)` rồi `SELECT` và coi kết quả bất biến | Có thể khác nhau khi dữ liệu thay đổi đồng thời | Kiểm tra trực tiếp trên một ResultSet; dùng constraint |
-| Dùng truy vấn `JOIN` một-nhiều rồi yêu cầu một hàng | Nhầm bản ghi quan hệ với thực thể duy nhất | Thiết kế SQL/mapper theo cardinality thực |
-| Lấy `getString(...) == null` làm kiểm tra tồn tại | Nhầm SQL NULL với thiếu hàng | Dùng `rs.next()` cho số hàng |
-| Chỉ kiểm tra trước `INSERT`, không có `UNIQUE` | Hai request có thể đồng thời tạo trùng | Đặt ràng buộc DB và xử lý lỗi constraint |
-| Quên đóng `ResultSet`/`PreparedStatement` | Rò rỉ cursor và tài nguyên DB | Dùng `try-with-resources` |
-| Trả hàng đầu tiên khi thực tế có nhiều hàng | Che lỗi dữ liệu có thể ảnh hưởng người dùng | Báo lỗi có kiểm soát và điều tra nguyên nhân |
+| Code / assumption | Consequence | Correct practice |
+|---|---|---|
+| `if (rs.next()) return ...` with no further check | Hides multiple duplicate rows | Call `rs.next()` a second time |
+| `SELECT ... LIMIT 1` to check uniqueness | DB returns at most 1 even if many rows exist | Cap at 2 rows or leave uncapped |
+| Using `getRow()` to infer total row count | Only shows current cursor position | Use `next()` to detect a second row |
+| Calling `rs.next()` a second time before reading row 1 | Loses row 1 position on forward-only result sets | Map row 1 first, then check further |
+| Running `COUNT(*)` then `SELECT` and assuming immutability | Counts may differ under concurrent changes | Check directly on one ResultSet; use constraints |
+| Using a one-to-many `JOIN` query and expecting one row | Confuses relational rows with a unique entity | Design SQL/mappers for actual cardinality |
+| Checking `getString(...) == null` for row existence | Confuses SQL NULL with missing row | Use `rs.next()` for row count |
+| Checking only before `INSERT`, with no `UNIQUE` | Two requests can concurrently insert duplicates | Enforce DB constraint and handle constraint errors |
+| Forgetting to close `ResultSet`/`PreparedStatement` | Cursor and DB resource leaks | Use `try-with-resources` |
+| Returning the first row when multiple rows exist | Masks data bugs that may affect users | Fail in a controlled way and investigate root cause |
 
-## 14. Quy trình thực hành khi viết hàm “tối đa một bản ghi”
+## 14. Practical Workflow for Writing an "At Most One Record" Method
 
-1. **Xác định ý nghĩa duy nhất:** theo khóa chính, khóa nghiệp vụ, thực thể hay hàng SQL sau `JOIN`.
-2. **Chọn hợp đồng trả về:** `Optional<T>` cho 0 hoặc 1; kiểu `T` với lỗi “không tìm thấy” nếu phải đúng 1.
-3. **Viết SQL đủ điều kiện:** bao gồm tenant/quyền bắt buộc, cột cần đọc; bind các giá trị bằng `PreparedStatement`.
-4. **Không dùng `LIMIT 1` để chứng minh duy nhất:** nếu cần giới hạn dữ liệu, chỉ giới hạn tối đa **2 hàng**.
-5. **Gọi `rs.next()` thứ nhất:** nếu `false`, xử lý 0 hàng.
-6. **Ánh xạ hàng đầu:** thực hiện khi con trỏ vẫn ở hàng đầu.
-7. **Gọi `rs.next()` thứ hai:** nếu `true`, báo lỗi có ít nhất hai hàng; nếu `false`, trả bản ghi duy nhất.
-8. **Đóng tài nguyên:** `ResultSet`/`PreparedStatement` bằng `try-with-resources` và quản lý `Connection` theo bên sở hữu.
-9. **Bảo vệ bất biến ở DB:** thêm `UNIQUE` khi dữ liệu thực sự phải duy nhất; xử lý cạnh tranh ghi.
-10. **Kiểm thử 0/1/2+ hàng**, trường hợp `NULL`, `JOIN` làm tăng số hàng và các đường lỗi.
+1. **Define what uniqueness means:** by primary key, business key, entity, or SQL row after `JOIN`.
+2. **Choose the return contract:** `Optional<T>` for 0 or 1; type `T` with a "not found" error if it must be exactly 1.
+3. **Write complete SQL filters:** include required tenant/authorization conditions and needed columns; bind values with `PreparedStatement`.
+4. **Do not use `LIMIT 1` to prove uniqueness:** if limiting rows, cap at **2 rows**.
+5. **Call the first `rs.next()`:** if `false`, handle 0 rows.
+6. **Map the first row:** do this while the cursor is still on row 1.
+7. **Call the second `rs.next()`:** if `true`, report that at least two rows exist; if `false`, return the single record.
+8. **Close resources:** close `ResultSet`/`PreparedStatement` with `try-with-resources` and manage `Connection` according to ownership.
+9. **Protect the invariant in the DB:** add `UNIQUE` when data must truly stay unique; handle write contention.
+10. **Test 0/1/2+ rows**, `NULL` cases, row-multiplying `JOIN`s, and error paths.
 
-**Quy tắc dễ nhớ:** với truy vấn JDBC mong đợi **không quá một bản ghi**, lần `rs.next()` thứ nhất trả lời “có hàng hay không”, còn lần thứ hai trả lời “có hơn một hàng hay không”. Chỉ trả đối tượng sau khi đã xác nhận lần thứ hai là `false`. Nếu tính duy nhất là yêu cầu dữ liệu lâu dài, hãy bảo vệ nó thêm bằng ràng buộc tương ứng ở cơ sở dữ liệu.
+**Rule of thumb:** for a JDBC query expecting **at most one record**, the first `rs.next()` answers "is there a row?", and the second answers "is there more than one row?". Only return the object after confirming the second call is `false`. If uniqueness is a lasting data requirement, enforce it as well with the corresponding constraint in the database.

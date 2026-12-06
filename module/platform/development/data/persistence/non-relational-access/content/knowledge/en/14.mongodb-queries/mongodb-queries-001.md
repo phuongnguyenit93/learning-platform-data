@@ -1,8 +1,8 @@
-# Xây dựng bộ lọc bằng biểu thức có kiểu và tham số dữ liệu
+# Building Filters with Typed Expressions and Data Parameters
 
-## 1. Vì sao cần bộ lọc có kiểu thay vì ghép chuỗi truy vấn?
+## 1. Why Do We Need Typed Filters Instead of Concatenating Query Strings?
 
-Một API Java tìm kiếm đơn hàng thường nhận `tenantId` từ phiên đăng nhập, `status`, khoảng ngày, tổng tiền tối thiểu, mã khách hàng và danh sách SKU. MongoDB cho phép diễn đạt bộ lọc thành BSON document, ví dụ:
+A Java order-search API typically receives `tenantId` from the authenticated session, `status`, a date range, a minimum total amount, a customer ID, and a list of SKUs. MongoDB allows expressing filters as BSON documents, for example:
 
 ~~~javascript
 db.orders.find({
@@ -16,30 +16,30 @@ db.orders.find({
 });
 ~~~
 
-Điều quan trọng là **`totalMinor` phải được so với số**, `createdAt` phải được so với BSON Date và `tenantId` phải là điều kiện bắt buộc do server quyết định. Nếu ứng dụng biến mọi giá trị đầu vào thành chuỗi JSON tự ghép, truy vấn dễ bị sai kiểu, sai phép so sánh, lỗi escape hoặc thậm chí cho người gọi điều khiển các toán tử mà API không cho phép.
+The critical point is that **`totalMinor` must be compared against a number**, `createdAt` must be compared against a BSON Date, and `tenantId` must be a mandatory condition decided by the server. If the application turns every input value into a manually concatenated JSON string, queries easily suffer from wrong types, wrong comparisons, escaping bugs, or even allowing the caller to control operators that the API does not permit.
 
-Trong chương **Truy vấn MongoDB** của module **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS**, chúng ta học cách ứng dụng Java truy cập NoSQL dạng document, key-value, wide-column và graph, với trọng tâm chọn driver, thiết kế đọc/ghi, chỉ mục, tính nhất quán, giao dịch, mở rộng và xử lý lỗi trên MongoDB, Redis, Cassandra, Neo4j. Bài này tập trung vào **MongoDB query filter** được tạo bằng API BSON/`Filters` của MongoDB Java Driver; những kho khác không mặc nhiên dùng cùng cú pháp hoặc kiểu dữ liệu.
+In the **MongoDB Queries** chapter of the **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS** module, we learn how Java applications access document, key-value, wide-column, and graph NoSQL stores, focusing on driver selection, read/write design, indexing, consistency, transactions, scaling, and error handling across MongoDB, Redis, Cassandra, and Neo4j. This lesson focuses on **MongoDB query filters** built with the BSON/`Filters` API of the MongoDB Java Driver; other stores do not implicitly use the same syntax or data types.
 
-Sau khi học, bạn có thể:
+After completing this lesson, you will be able to:
 
-1. Biểu diễn điều kiện `eq`, `gte`, `lt`, `in`, `and`, `or`, `exists` và `elemMatch` bằng các **BSON filter builders**.
-2. Chuyển đúng kiểu từ request Java sang `ObjectId`, `Date`, `Long`, `Decimal128`, `UUID` và danh sách có giới hạn.
-3. Xây dựng bộ lọc động từ DTO đã kiểm tra, **không cho client gửi nguyên MongoDB operator document**.
-4. Truy vấn các trường lồng nhau, mảng, null và trường thiếu mà không thay đổi ý nghĩa nghiệp vụ.
-5. Gắn bộ lọc với phân quyền tenant, index, projection, sort, keyset pagination, timeout và logging an toàn.
-6. Kiểm thử ý nghĩa truy vấn với dữ liệu thực, đặc biệt ở các ranh giới kiểu và trường hợp cạnh tranh.
+1. Express `eq`, `gte`, `lt`, `in`, `and`, `or`, `exists`, and `elemMatch` conditions using **BSON filter builders**.
+2. Convert Java request types accurately into `ObjectId`, `Date`, `Long`, `Decimal128`, `UUID`, and bounded lists.
+3. Build dynamic filters from validated DTOs **without letting clients send raw MongoDB operator documents**.
+4. Query nested fields, arrays, nulls, and missing fields without altering business semantics.
+5. Combine filters with tenant authorization, indexes, projections, sorting, keyset pagination, timeouts, and safe logging.
+6. Test query semantics against realistic data, especially at type boundaries and under concurrency cases.
 
-> **Nguyên tắc:** Giá trị đầu vào là **dữ liệu**, không phải cú pháp truy vấn. Tên trường và toán tử được chọn từ danh sách do ứng dụng kiểm soát; giá trị phải được validate và chuyển sang đúng kiểu BSON trước khi gọi driver.
+> **Principle:** Input values are **data**, not query syntax. Field names and operators are chosen from an application-controlled list; values must be validated and converted to the proper BSON types before calling the driver.
 
-## 2. Ba lớp riêng biệt: input → biểu thức lọc → thực thi
+## 2. Three Separate Layers: Input → Filter Expression → Execution
 
 ~~~mermaid
 flowchart TD
-    C["HTTP / message: dữ liệu không tin cậy"]
-    D["DTO có trường cố định, parse/validate"]
-    A["Authentication + authorization\nlấy tenantId tin cậy"]
-    T["Chuyển kiểu: ObjectId, Instant → Date,\nLong, Enum, danh sách có giới hạn"]
-    B["Java Filters builder → Bson\nfield/operator cố định ở code"]
+    C["HTTP / message: untrusted data"]
+    D["DTO with fixed fields, parse/validate"]
+    A["Authentication + authorization\nobtain trusted tenantId"]
+    T["Type conversion: ObjectId, Instant → Date,\nLong, Enum, bounded list"]
+    B["Java Filters builder → Bson\nfields/operators fixed in code"]
     Q["MongoCollection.find(Bson)\n+ sort/projection/limit"]
     I["MongoDB query planner + indexes"]
     R["Document/POJO mapping + response"]
@@ -47,65 +47,65 @@ flowchart TD
     A --> B
 ~~~
 
-Phân biệt rõ:
+Distinguish clearly:
 
-- **Validation:** `status` chỉ được là một trong `PENDING/PAID/CANCELLED`, giới hạn `limit` và khoảng thời gian; `tenantId` được lấy từ ngữ cảnh xác thực.
-- **Filter expression:** Java tạo đối tượng `Bson` bằng `Filters.eq`, `Filters.and`, `Filters.gte`… Với giá trị truyền vào, driver thực hiện BSON encoding.
-- **Execution:** `MongoCollection.find(filter)` gửi biểu thức đến MongoDB; query planner quyết định dùng index nào. Filter đúng kiểu chưa tự bảo đảm truy vấn nhanh hoặc caller có quyền truy cập.
+- **Validation:** `status` can only be one of `PENDING/PAID/CANCELLED`, `limit` and the time range are bounded; `tenantId` is obtained from the authentication context.
+- **Filter expression:** Java creates a `Bson` object using `Filters.eq`, `Filters.and`, `Filters.gte`, etc. For the passed values, the driver performs BSON encoding.
+- **Execution:** `MongoCollection.find(filter)` sends the expression to MongoDB; the query planner decides which index to use. A properly typed filter does not automatically guarantee a fast query or that the caller is authorized.
 
-Không nên dùng những đoạn nối chuỗi như:
+Avoid string-concatenation code such as:
 
 ~~~java
-// Không dùng raw string từ request để ghép thành câu truy vấn.
+// Do not concatenate raw strings from the request into a query.
 String json = "{status: '" + statusFromRequest
         + "', tenantId: '" + tenantIdFromRequest + "'}";
-// collection.find(Document.parse(json)); // Tránh cách làm này.
+// collection.find(Document.parse(json)); // Avoid this approach.
 ~~~
 
-Ở ví dụ này, dữ liệu được nối vào **cú pháp**. Ngoài rủi ro chèn cấu trúc, `status` và `tenantId` cũng không được validate từ nguồn tin cậy. BSON builders giúp tách kiểu dữ liệu khỏi biểu thức, nhưng **không thay thế bước giới hạn field/operator và authorization**.
+In this example, data is concatenated into **syntax**. Beyond structural injection risks, `status` and `tenantId` are also not validated from a trusted source. BSON builders separate data types from expressions, but they **do not replace field/operator allowlisting and authorization**.
 
-## 3. Hình dạng BSON filter và các phép so sánh thông dụng
+## 3. BSON Filter Shape and Common Comparison Operators
 
-### 3.1. Bộ lọc là document của toán tử, không phải SQL string
+### 3.1. A Filter Is a Document of Operators, Not a SQL String
 
-Các biểu thức `mongosh`:
+`mongosh` expressions:
 
 ~~~javascript
-// Bằng đúng một trạng thái.
+// Exact match for a single status.
 { status: "PAID" }
 
-// Tổng tiền lớn hơn hoặc bằng một ngưỡng.
+// Total amount greater than or equal to a threshold.
 { totalMinor: { $gte: NumberLong("200000") } }
 
-// Cùng thỏa nhiều điều kiện; MongoDB hiểu các field khác nhau là AND.
+// Satisfies multiple conditions together; MongoDB treats distinct fields as AND.
 {
   tenantId: "TENANT-A",
   status: "PAID",
   totalMinor: { $gte: NumberLong("200000") }
 }
 
-// OR của hai trạng thái.
+// OR of two statuses.
 { $or: [{ status: "PAID" }, { status: "CANCELLED" }] }
 ~~~
 
-Các toán tử cơ bản:
+Basic operators:
 
-| Điều kiện | `mongosh` | Java `Filters` | Lưu ý |
+| Condition | `mongosh` | Java `Filters` | Notes |
 |---|---|---|---|
-| Bằng | `{status:"PAID"}` | `eq("status","PAID")` | Tên field trong source code, value có kiểu |
-| Khác | `{status:{$ne:"PAID"}}` | `ne("status","PAID")` | `$ne` cũng khớp field không tồn tại trong các trường hợp thông dụng |
-| Lớn hơn | `{$gt:100}` | `gt("totalMinor",100L)` | Dùng đúng đơn vị/kiểu số |
-| Lớn hơn/bằng | `{$gte:100}` | `gte("totalMinor",100L)` | Không nhầm `gt` và `gte` ở biên |
-| Nhỏ hơn | `{$lt:100}` | `lt("totalMinor",100L)` | Rất hữu ích cho khoảng thời gian nửa mở |
-| Nhỏ hơn/bằng | `{$lte:100}` | `lte("totalMinor",100L)` | Có thể làm trùng giá trị biên khi phân lô |
-| Thuộc tập | `{$in:["PAID","CANCELLED"]}` | `in("status",values)` | Giới hạn số lượng phần tử |
-| Không thuộc tập | `{$nin:[...]}` | `nin("status",values)` | Có thể khớp document thiếu field |
-| Tất cả điều kiện | `{$and:[...]}` | `and(filters)` | Dùng khi kết hợp động |
-| Một trong nhiều | `{$or:[...]}` | `or(filters)` | Nhóm logic rõ ràng |
-| Field tồn tại | `{$exists:true}` | `exists("field",true)` | Không có nghĩa field khác `null` |
-| Phần tử mảng | `{$elemMatch:{...}}` | `elemMatch("items",filter)` | Buộc nhiều điều kiện cùng khớp một phần tử |
+| Equals | `{status:"PAID"}` | `eq("status","PAID")` | Field name in source code, typed value |
+| Not equals | `{status:{$ne:"PAID"}}` | `ne("status","PAID")` | `$ne` also matches missing fields in common cases |
+| Greater than | `{$gt:100}` | `gt("totalMinor",100L)` | Use the right unit/numeric type |
+| Greater than or equal | `{$gte:100}` | `gte("totalMinor",100L)` | Do not confuse `gt` and `gte` at boundaries |
+| Less than | `{$lt:100}` | `lt("totalMinor",100L)` | Very useful for half-open time intervals |
+| Less than or equal | `{$lte:100}` | `lte("totalMinor",100L)` | Can cause boundary duplicates during batching |
+| In set | `{$in:["PAID","CANCELLED"]}` | `in("status",values)` | Bound the number of elements |
+| Not in set | `{$nin:[...]}` | `nin("status",values)` | May match documents missing the field |
+| All conditions | `{$and:[...]}` | `and(filters)` | Used when combining dynamically |
+| Any of several | `{$or:[...]}` | `or(filters)` | Group logic clearly |
+| Field exists | `{$exists:true}` | `exists("field",true)` | Does not mean the field is non-`null` |
+| Array element | `{$elemMatch:{...}}` | `elemMatch("items",filter)` | Forces multiple conditions to match the same element |
 
-Java MongoDB Sync Driver tạo `Bson` mà không cần tự viết JSON:
+The MongoDB Java Sync Driver creates `Bson` without hand-writing JSON:
 
 ~~~java
 import org.bson.conversions.Bson;
@@ -124,11 +124,11 @@ Bson filter = and(
 );
 ~~~
 
-Các toán tử có thể gộp vào một đối tượng `Bson`. Không dùng SQL placeholder `?` bằng cách giả lập trong chuỗi JSON; với MongoDB Java driver, **truyền giá trị qua builder/codec** là cách thực hiện truy vấn có tham số theo ý nghĩa ứng dụng.
+Operators can be combined into a single `Bson` object. Do not simulate SQL `?` placeholders in JSON strings; with the MongoDB Java driver, **passing values through builders/codecs** is the application-level equivalent of parameterized queries.
 
-### 3.2. AND/OR phải giữ đúng nhóm logic
+### 3.2. AND/OR Must Preserve Proper Logical Grouping
 
-Yêu cầu “đơn thuộc tenant A, và trạng thái là PAID **hoặc** CANCELLED” là:
+The requirement "orders belonging to tenant A, and status is PAID **or** CANCELLED" is:
 
 ~~~javascript
 {
@@ -149,7 +149,7 @@ Bson filter = and(
 );
 ~~~
 
-**Không** viết:
+Do **not** write:
 
 ~~~javascript
 {
@@ -160,34 +160,34 @@ Bson filter = and(
 }
 ~~~
 
-Nhánh thứ hai không có ràng buộc tenant và có thể cho phép đọc đơn `CANCELLED` của tenant khác. Đặt điều kiện tenant **bên ngoài toàn bộ `or`** theo cấu trúc logic muốn diễn đạt, không chỉ ghép vào một nhánh.
+The second branch lacks a tenant constraint and could allow reading `CANCELLED` orders belonging to other tenants. Place the tenant condition **outside the entire `or`** according to the intended logical structure, not merely inside one branch.
 
-## 4. BSON value có kiểu: ObjectId, chuỗi, số và thời gian
+## 4. Typed BSON Values: ObjectId, Strings, Numbers, and Time
 
-### 4.1. ObjectId không phải chuỗi 24 ký tự
+### 4.1. ObjectId Is Not a 24-Character String
 
-Một collection lưu `_id` dạng BSON ObjectId:
+A collection stores `_id` as a BSON ObjectId:
 
 ~~~javascript
 { _id: ObjectId("6749d7a1234567890abcde01"), status: "PAID" }
 ~~~
 
-Hai bộ lọc dưới đây **không cùng kiểu**:
+The two filters below **do not have the same type**:
 
 ~~~java
 import org.bson.types.ObjectId;
 
-// Đúng nếu _id trong collection là ObjectId:
+// Correct if _id in the collection is ObjectId:
 Bson byObjectId = eq("_id",
         new ObjectId("6749d7a1234567890abcde01"));
 
-// Không khớp BSON ObjectId vì Java String được mã hóa là BSON String:
+// Does not match BSON ObjectId because Java String is encoded as BSON String:
 Bson byText = eq("_id", "6749d7a1234567890abcde01");
 ~~~
 
-Ở ranh giới API, kiểm tra `ObjectId.isValid(idText)` rồi parse; parse hợp lệ chỉ chứng minh định dạng, không chứng minh document tồn tại hay người gọi có quyền đọc. Nếu collection đã chọn `_id` dạng UUID hoặc String, hãy dùng đúng kiểu đó, không tự chuyển mọi ID sang ObjectId.
+At the API boundary, check `ObjectId.isValid(idText)` before parsing; a valid parse only proves format, not that the document exists or that the caller has read permission. If the collection uses `UUID` or `String` for `_id`, use that exact type—do not blindly convert every ID to `ObjectId`.
 
-### 4.2. Số nguyên, tiền tệ và Decimal128
+### 4.2. Integers, Currency, and Decimal128
 
 ~~~java
 import org.bson.types.Decimal128;
@@ -199,13 +199,13 @@ Bson exactDecimal = gte("unitPrice",
         new Decimal128(new BigDecimal("125.50")));
 ~~~
 
-`3` trong Java là `int` và `200_000L` là `long`. BSON có các kiểu số khác nhau; MongoDB có quy tắc so sánh số giữa một số kiểu numeric, nhưng **đọc/mapping Java và dữ liệu lưu vẫn cần thống nhất**. Không biến giá tiền chính xác thành `double` một cách vô ý. Với `Decimal128`, kiểm tra scale, precision, trường hợp ngoại lệ và khả năng biểu diễn theo hợp đồng.
+`3` in Java is an `int` and `200_000L` is a `long`. BSON has distinct numeric types; MongoDB has numeric comparison rules across certain numeric types, yet **Java reading/mapping and stored data still need consistency**. Do not inadvertently turn exact monetary amounts into `double`. With `Decimal128`, check scale, precision, edge cases, and representability against the contract.
 
-Ngưỡng tiền nên được diễn đạt theo cùng đơn vị với dữ liệu lưu: `totalMinor >= 200_000L` chỉ đúng nếu `totalMinor` thực sự là **số nguyên theo đơn vị nhỏ nhất được quy định**, không phải chuỗi `"200000"`.
+Monetary thresholds should be expressed in the same unit as the stored data: `totalMinor >= 200_000L` is only valid if `totalMinor` is actually an **integer in the specified minor unit**, not the string `"200000"`.
 
-### 4.3. Khoảng thời gian nửa mở: `[from, to)`
+### 4.3. Half-Open Time Intervals: `[from, to)`
 
-Trong ứng dụng báo cáo, lọc “trọn tháng 11 UTC” nên dùng:
+In reporting applications, filtering for "the entire month of November UTC" should use:
 
 ~~~javascript
 db.orders.find({
@@ -233,35 +233,35 @@ Bson timeRange = and(
 );
 ~~~
 
-BSON Date lưu thời điểm tuyệt đối với độ chính xác **mili giây**. Nếu `Instant` có nano giây, phải xác định quy tắc chuyển đổi/độ chính xác trước khi lọc ở ranh giới. Không so sánh BSON Date với chuỗi ISO-8601 chỉ vì chuỗi nhìn giống thời gian.
+BSON Date stores an absolute point in time with **millisecond** precision. If `Instant` carries nanoseconds, conversion/precision rules must be defined before filtering at boundaries. Do not compare a BSON Date with an ISO-8601 string just because the string looks like a timestamp.
 
-Nếu API nhận ngày địa phương như `2026-11-29`, phải xác định **timezone nghiệp vụ** trước khi chuyển thành `Instant`; “nửa đêm UTC” khác “nửa đêm tại Việt Nam”. Không áp dụng UTC tùy tiện khi người dùng muốn ngày theo địa phương.
+If the API accepts a local date like `2026-11-29`, the **business timezone** must be determined before converting to `Instant`; "midnight UTC" differs from "midnight in Vietnam". Do not arbitrarily apply UTC when users expect local calendar days.
 
-### 4.4. UUID, null và danh sách
+### 4.4. UUID, Null, and Lists
 
-Với UUID lưu BSON Binary, Java codec/`UuidRepresentation` phải phù hợp với dữ liệu đã lưu. Một UUID được biểu diễn ở REST dưới dạng String chưa tự tương đương với BSON String. Nếu dữ liệu cũ dùng legacy representation, không thay đổi codec mà chưa có migration.
+For UUIDs stored as BSON Binary, the Java codec/`UuidRepresentation` must match the stored data. A UUID represented in REST as a String is not automatically equivalent to a BSON String. If legacy data uses a legacy representation, do not change the codec without a migration.
 
-Với danh sách giá trị, Java `Filters.in("status", statuses)` mã hóa các phần tử theo kiểu của chúng, không biến thành chuỗi phân tách bởi dấu phẩy. Đặt giới hạn số phần tử để tránh bộ lọc `$in` quá lớn gây nặng query planner, memory và băng thông.
+For lists of values, Java `Filters.in("status", statuses)` encodes elements according to their types rather than turning them into a comma-separated string. Place an upper bound on element count to prevent overly large `$in` filters from straining the query planner, memory, and bandwidth.
 
-## 5. Một bộ lọc động an toàn từ DTO Java
+## 5. A Safe Dynamic Filter from a Java DTO
 
-### 5.1. Hợp đồng tìm kiếm
+### 5.1. Search Contract
 
-Giả sử endpoint tìm đơn theo các tham số:
+Suppose an order search endpoint accepts these parameters:
 
 ~~~http
 GET /orders?status=PAID&customerId=C-19&from=2026-11-01T00:00:00Z&to=2026-12-01T00:00:00Z&minTotalMinor=200000
 ~~~
 
-**Không** nhận `tenantId` trong query parameter để quyết định quyền: service lấy tenant từ thông tin xác thực. Các trường cho phép là `status`, `customerId`, `from`, `to`, `minTotalMinor` và danh sách SKU (nếu có). Trên API thật, nên giới hạn kích thước query string, độ dài từng giá trị và số danh sách ngay ở HTTP layer.
+Do **not** accept `tenantId` in a query parameter to decide permissions: the service obtains the tenant from authentication details. Allowed fields are `status`, `customerId`, `from`, `to`, `minTotalMinor`, and a list of SKUs (if present). In a real API, query string size, individual value lengths, and list counts should be bounded right at the HTTP layer.
 
-Một bản thiết kế đơn giản bằng Java 17:
+A simple design in Java 17:
 
 ~~~java
 import java.time.Instant;
 import java.util.List;
 
-// DTO đã được HTTP layer giải mã; mọi field tùy chọn có thể null.
+// DTO decoded by the HTTP layer; any optional field may be null.
 record OrderSearchRequest(
         String status,
         String customerId,
@@ -272,9 +272,9 @@ record OrderSearchRequest(
 ) {}
 ~~~
 
-Khi dùng record hoặc Bean Validation, vẫn cần kiểm tra quan hệ giữa field: `from < to`, giới hạn khoảng thời gian và chỉ cho phép status đã công bố.
+Even when using records or Bean Validation, cross-field relationships must still be checked: `from < to`, bounded time window, and allowing only published statuses.
 
-### 5.2. Bộ lọc xây bằng `List<Bson>`
+### 5.2. Filter Built with `List<Bson>`
 
 ~~~java
 import org.bson.conversions.Bson;
@@ -310,7 +310,7 @@ public final class OrderQueryFactory {
         }
 
         List<Bson> filters = new ArrayList<>();
-        // Điều kiện bắt buộc trên TOÀN bộ biểu thức.
+        // Mandatory condition across the ENTIRE expression.
         filters.add(eq("tenantId", authenticatedTenantId));
 
         if (input.status() != null) {
@@ -363,18 +363,18 @@ public final class OrderQueryFactory {
 }
 ~~~
 
-Giải thích từng lựa chọn:
+Explanation of each choice:
 
-- `tenantId` là tham số **tin cậy từ authentication context**, không phải field do người dùng tự chọn. Điều kiện này luôn xuất hiện trước khi gọi database.
-- Danh sách field và operator nằm **cố định trong code**; `input.status()` được mã hóa thành giá trị BSON String, không thể tự biến thành `$ne`.
-- `status` là tập giá trị hữu hạn. Nếu cần biểu thức `OR` nhiều trạng thái, validate từng giá trị rồi dùng `in("status", statuses)` với giới hạn.
-- `Date.from(Instant)` tạo BSON Date phù hợp thông qua codec; `Long` tạo giá trị số nguyên, không phải chuỗi.
-- `skus` giới hạn tối đa 20 phần tử và kiểm tra từng mã; `in("items.sku", skus)` khớp document có ít nhất một item có SKU thuộc tập. Nó **không bắt buộc cùng item thỏa các điều kiện khác** nếu các điều kiện kia lọc đường dẫn mảng khác, xem mục 7.
-- Khi không có bộ lọc tùy chọn, biểu thức vẫn có `tenantId`, tránh truy vấn vô tình toàn bộ collection.
+- `tenantId` is a **trusted parameter from the authentication context**, not a user-chosen field. This condition always appears before calling the database.
+- The list of fields and operators is **fixed in code**; `input.status()` is encoded as a BSON String value and cannot turn itself into `$ne`.
+- `status` is a finite set of values. If an `OR` expression over multiple statuses is needed, validate each value and then use `in("status", statuses)` with a size bound.
+- `Date.from(Instant)` produces the appropriate BSON Date via the codec; `Long` produces an integer value, not a string.
+- `skus` is capped at 20 elements and each code is validated; `in("items.sku", skus)` matches documents containing at least one item whose SKU belongs to the set. It **does not force the same item to satisfy other conditions** if those conditions filter other array paths—see Section 7.
+- When no optional filters are supplied, the expression still includes `tenantId`, avoiding accidental full-collection queries.
 
-Đây là mã minh họa cho một DTO đã được parse. Trong ứng dụng thật cần kiểm soát **cửa sổ một phía** (`from` có mà `to` không có), độ lớn toàn request, giới hạn cursor, quyền theo customer/role và schema cụ thể. Cách validate `tenantId` bằng regex là thêm kiểm tra format, **không tự tạo được tính tin cậy** nếu nguồn vẫn là giá trị do client cung cấp.
+This is illustrative code for an already-parsed DTO. In a real application, you also need to control **one-sided windows** (`from` provided without `to`), overall request size, cursor limits, customer/role permissions, and the concrete schema. Validating `tenantId` with regex adds a format check, **it does not create trustworthiness on its own** if the source is still a client-supplied value.
 
-### 5.3. Gọi repository với projection, sort và limit
+### 5.3. Calling the Repository with Projection, Sort, and Limit
 
 ~~~java
 import com.mongodb.client.MongoCollection;
@@ -424,30 +424,30 @@ public final class OrderSearchRepository {
 }
 ~~~
 
-Chỉ trả những field cần dùng có thể giảm dữ liệu truyền và giảm lộ thông tin, nhưng projection **không thay thế authorization**. `excludeId()` chỉ phù hợp khi response không cần dùng `_id` làm cursor; nếu ứng dụng phân trang bằng `_id` thì phải giữ nó trong dữ liệu nội bộ cho việc xây next-page token, dù không nhất thiết hiển thị raw ID cho client.
+Returning only the needed fields reduces data transfer and reduces information exposure, but projection **does not replace authorization**. `excludeId()` is only appropriate when the response does not need `_id` as a cursor; if the application paginates by `_id`, it must retain it internally to build the next-page token, even if raw IDs are not necessarily exposed to the client.
 
-`limit(50)` giới hạn số document trả về nhưng không đảm bảo server chỉ quét tối đa 50 bản ghi. Cần index và query plan; `maxTime` là deadline phía database cho hoạt động được hỗ trợ, không phải bảo đảm toàn bộ HTTP request hoàn thành trong 2 giây, và cần cấu hình timeout mạng/request riêng.
+`limit(50)` bounds the number of documents returned, not the guarantee that the server scans at most 50 records. Indexes and query plans are still needed; `maxTime` is a database-side deadline for supported operations, not a guarantee that the entire HTTP request finishes within 2 seconds, and separate network/request timeouts must be configured.
 
-## 6. Null, field không tồn tại và so sánh không bằng
+## 6. Null, Missing Fields, and Inequality Comparisons
 
-### 6.1. `eq("paidAt", null)` có thể khớp hai trường hợp
+### 6.1. `eq("paidAt", null)` Can Match Two Cases
 
-Trong MongoDB, truy vấn:
+In MongoDB, the query:
 
 ~~~javascript
 db.orders.find({ paidAt: null });
 ~~~
 
-thường khớp **document có `paidAt: null`** và document **không có field `paidAt`**. Nếu hợp đồng phân biệt “chưa từng có field” và “field hiện diện nhưng null”, phải thể hiện thêm điều kiện:
+typically matches **documents with `paidAt: null`** and documents **without the `paidAt` field**. If the contract distinguishes "never had the field" from "field present but null", additional conditions must be expressed:
 
 ~~~javascript
-// Field đã tồn tại, bất kể giá trị là null hay khác null.
+// Field exists, whether its value is null or non-null.
 db.orders.find({ paidAt: { $exists: true } });
 
-// Field hoàn toàn không tồn tại.
+// Field does not exist at all.
 db.orders.find({ paidAt: { $exists: false } });
 
-// Field được lưu rõ với kiểu BSON Null.
+// Field is explicitly stored with BSON Null type.
 db.orders.find({ paidAt: { $type: 10 } });
 ~~~
 
@@ -461,25 +461,25 @@ Bson present = exists("paidAt", true);
 Bson explicitNull = type("paidAt", BsonType.NULL);
 ~~~
 
-Nếu chuẩn hóa schema để tất cả đơn luôn có `paidAt` và chỉ cho phép null hoặc Date, query và UI sẽ dễ hiểu hơn. Ngược lại, dữ liệu legacy thường có field thiếu; cần có chính sách migration hoặc mapping rõ.
+Standardizing the schema so every order always has `paidAt` and only allows null or Date makes queries and UIs easier to reason about. Conversely, legacy data often has missing fields; a clear migration or mapping policy is needed.
 
-### 6.2. `$ne` và `$nin` có thể khớp field thiếu
+### 6.2. `$ne` and `$nin` Can Match Missing Fields
 
 ~~~javascript
-// Có thể bao gồm document không có status.
+// May include documents without status.
 { status: { $ne: "PAID" } }
 
-// Chỉ lấy trạng thái nằm trong tập đã định nghĩa thì rõ ràng hơn:
+// Taking only statuses in a defined set is clearer:
 { status: { $in: ["PENDING", "CANCELLED"] } }
 ~~~
 
-“Không phải PAID” không luôn tương đương “đang PENDING hoặc CANCELLED” nếu còn dữ liệu thiếu trạng thái, null hoặc schema cũ. Tùy nghiệp vụ, thêm `exists/type` hoặc dùng tập enum đã validate. Đừng dùng phủ định như một cách bỏ qua validation.
+"Not PAID" is not always equivalent to "currently PENDING or CANCELLED" if there is data with missing status, null, or legacy schemas. Depending on business rules, add `exists/type` or use a validated enum set. Do not use negation as a way to skip validation.
 
-## 7. Embedded document và array: phải hiểu ý nghĩa của từng phần tử
+## 7. Embedded Documents and Arrays: Understand Per-Element Semantics
 
-### 7.1. Bộ lọc đường dẫn trường lồng nhau
+### 7.1. Nested Field Path Filters
 
-Giả sử một document có:
+Suppose a document has:
 
 ~~~javascript
 {
@@ -490,7 +490,7 @@ Giả sử một document có:
 }
 ~~~
 
-Truy vấn:
+Query:
 
 ~~~javascript
 { "shipping.address.countryCode": "VN" }
@@ -502,11 +502,11 @@ Java:
 Bson sameCountry = eq("shipping.address.countryCode", "VN");
 ~~~
 
-Đường dẫn `shipping.address.countryCode` phải do code chọn; không nhận trực tiếp chuỗi field path từ request mà không có allowlist. Với nested arrays và các kiểu không đồng nhất, cần test trên dữ liệu thật vì cách biểu diễn khác nhau có thể thay đổi kết quả.
+The path `shipping.address.countryCode` must be selected by code; never accept a raw field path string from the request without an allowlist. With nested arrays and heterogeneous types, test against real data because differing representations can alter results.
 
-### 7.2. Hai điều kiện trên array có thể khớp hai phần tử khác nhau
+### 7.2. Two Conditions on an Array Can Match Two Different Elements
 
-Xét đơn hàng:
+Consider an order:
 
 ~~~javascript
 {
@@ -517,7 +517,7 @@ Xét đơn hàng:
 }
 ~~~
 
-Truy vấn:
+The query:
 
 ~~~javascript
 {
@@ -526,7 +526,7 @@ Truy vấn:
 }
 ~~~
 
-có thể trả document này, vì `BOOK-01` khớp **phần tử thứ nhất**, còn `quantity >= 5` khớp **phần tử thứ hai**. Nếu yêu cầu là “có một item vừa là BOOK-01 vừa có quantity >= 5”, phải dùng **`$elemMatch`**:
+can return this document because `BOOK-01` matches **the first element**, while `quantity >= 5` matches **the second element**. If the requirement is "has an item that is both BOOK-01 and has quantity >= 5", **`$elemMatch`** must be used:
 
 ~~~javascript
 {
@@ -548,25 +548,25 @@ Bson sameItem = elemMatch("items", and(
 ));
 ~~~
 
-Không nên dùng một bộ lọc với nhiều dotted paths trên cùng array rồi mặc định chúng luôn khớp **cùng một phần tử**. Đây là lỗi logic dễ lọt qua test nếu dữ liệu thử chỉ có một item trong mỗi đơn.
+Do not write a filter with multiple dotted paths on the same array assuming they will always match **the same element**. This is a logic bug that easily slips past tests if test data only has one item per order.
 
-### 7.3. `$in`, `$all` và việc mảng rỗng
+### 7.3. `$in`, `$all`, and Empty Arrays
 
 ~~~javascript
-// Có ít nhất một tag nằm trong tập được cho.
+// Has at least one tag in the given set.
 { tags: { $in: ["priority", "gift"] } }
 
-// Có cả hai tag (không nhất thiết theo thứ tự trong mảng).
+// Has both tags (not necessarily in array order).
 { tags: { $all: ["priority", "gift"] } }
 ~~~
 
-Không được coi `$in` và `$all` là tương đương. Với list do người dùng truyền, cần giới hạn số lượng và kiểm soát phần tử rỗng. Nếu API diễn đạt “không chọn filter nào”, thường **bỏ điều kiện** thay vì gửi `$in: []` (vốn không khớp giá trị nào).
+Do not treat `$in` and `$all` as equivalent. For user-supplied lists, bound the count and check for empty elements. If the API expresses "no filter selected", typically **omit the condition** rather than sending `$in: []` (which matches no values).
 
-## 8. Tìm kiếm chuỗi và Regex: dữ liệu vẫn phải là literal
+## 8. String Search and Regex: Data Must Still Be Literal
 
-### 8.1. Vì sao regex từ client nguy hiểm?
+### 8.1. Why Client-Supplied Regex Is Dangerous
 
-Nếu cho phép người dùng truyền `q="(a+)+"` và đưa thẳng vào regex, pattern có thể làm thay đổi ý nghĩa tìm kiếm hoặc tạo tải CPU rất cao tùy bộ máy regex và dữ liệu. Nếu API chỉ hỗ trợ tìm **tiền tố literal**, cần escape chuỗi như dữ liệu:
+If users are allowed to pass `q="(a+)+"` and it is fed directly into regex, the pattern can alter search semantics or cause very high CPU load depending on the regex engine and data. If the API only supports **literal prefix** search, escape the string as data:
 
 ~~~java
 import java.util.regex.Pattern;
@@ -582,22 +582,22 @@ public static Bson prefixName(String userText) {
 }
 ~~~
 
-`Pattern.quote` khiến ký tự regex từ người dùng được hiểu là **ký tự literal** trong mẫu Java. Dù vậy, regex chưa chắc dùng index hiệu quả, đặc biệt với tìm kiếm không neo đầu hoặc tùy chọn không phân biệt hoa thường; cần benchmark trên phiên bản MongoDB/driver thực tế. Với tính năng tìm kiếm văn bản đa ngôn ngữ, xem xét search index/phương án tìm kiếm phù hợp thay vì lạm dụng regex.
+`Pattern.quote` causes regex metacharacters from the user to be interpreted as **literal characters** in the Java pattern. Even so, regex is not guaranteed to use an index effectively, especially for unanchored searches or case-insensitive options; benchmark on the actual MongoDB/driver versions. For multilingual text search, consider appropriate search indexes/solutions instead of overusing regex.
 
-### 8.2. Collation, case folding và unicode
+### 8.2. Collation, Case Folding, and Unicode
 
-So sánh chuỗi còn phụ thuộc collation và quy tắc chuẩn hóa. Một hệ muốn tìm username không phân biệt hoa/thường cần một hợp đồng rõ:
+String comparison also depends on collation and normalization rules. A system wanting case-insensitive username lookup needs an explicit contract:
 
-- Lưu `usernameCanonical` với quy tắc chuẩn hóa đã thống nhất.
-- Hoặc sử dụng collation/index tương thích cho truy vấn equality phù hợp.
-- Không dựa vào việc `toLowerCase()` mặc định theo locale của máy chủ cho mọi ngôn ngữ.
-- Không cho một request chọn collation tùy ý để biến quy tắc uniqueness hoặc lựa chọn index thành hành vi không dự đoán.
+- Store `usernameCanonical` using an agreed-upon normalization rule.
+- Or use a compatible collation/index for the corresponding equality query.
+- Do not rely on the server's default locale `toLowerCase()` across all languages.
+- Do not let a request pick an arbitrary collation that turns uniqueness rules or index selection into unpredictable behavior.
 
-Regex case-insensitive không phải phương án thay thế trực tiếp cho **unique index case-insensitive** hay chuẩn hóa ID.
+Case-insensitive regex is not a direct substitute for a **case-insensitive unique index** or ID normalization.
 
-## 9. Dynamic sort và projection cũng phải qua allowlist
+## 9. Dynamic Sort and Projection Must Also Go Through an Allowlist
 
-Bộ lọc typed chưa đủ bảo vệ ứng dụng nếu client có thể gửi tùy ý tên field để sắp xếp, project hoặc chọn pipeline. Ví dụ `sortField` là một giá trị chuỗi từ HTTP request:
+Typed filters are not enough to protect the application if clients can send arbitrary field names for sorting, projection, or pipeline selection. For example, `sortField` is a string value from an HTTP request:
 
 ~~~java
 import org.bson.conversions.Bson;
@@ -614,13 +614,13 @@ public static Bson safeSort(String sortCode) {
 }
 ~~~
 
-Ứng dụng chỉ nhận ba **mã sort đã công bố**; caller không được đưa thẳng `sortCode` làm tên field và không thể yêu cầu sort theo trường nhạy cảm. Nếu sort field có thể trùng nhau giữa nhiều document, thêm khóa phụ ổn định như `_id` để tránh thứ tự trang không xác định.
+The application accepts only three **published sort codes**; callers cannot pass `sortCode` directly as a field name and cannot request sorting by sensitive fields. If the sort field can tie across multiple documents, add a deterministic tie-breaker such as `_id` to avoid nondeterministic page ordering.
 
-Projection cũng nên cố định theo **view/role**: chẳng hạn endpoint danh sách chỉ trả `_id, status, createdAt, totalMinor`; không trả metadata thanh toán hoặc nội dung nhạy cảm chỉ vì client tự cung cấp danh sách fields.
+Projection should also be fixed per **view/role**: for instance, a list endpoint only returns `_id, status, createdAt, totalMinor`; never return payment metadata or sensitive content just because a client supplied its own field list.
 
-## 10. Pagination: tránh bỏ sót/nhân đôi và không quét dữ liệu vô hạn
+## 10. Pagination: Avoiding Skipped/Duplicated Items and Unbounded Scans
 
-### 10.1. `skip`/`limit` đơn giản nhưng có chi phí
+### 10.1. `skip`/`limit` Is Simple but Has a Cost
 
 ~~~javascript
 db.orders.find({ tenantId: "TENANT-A" })
@@ -629,11 +629,11 @@ db.orders.find({ tenantId: "TENANT-A" })
   .limit(50);
 ~~~
 
-`skip` lớn có thể khiến database phải đi qua nhiều kết quả trước khi trả trang, tùy kế hoạch thực thi. Nếu có bản ghi mới xuất hiện giữa hai lần lấy trang, việc dựa vào offset có thể khiến phần tử bị **trùng hoặc bỏ sót**. Với tập dữ liệu lớn và luồng “load more”, cân nhắc **keyset/cursor pagination**.
+Large `skip` values can force the database to walk through many results before returning a page, depending on the execution plan. If new records appear between two page fetches, relying on offsets can cause items to be **duplicated or skipped**. For large datasets and "load more" flows, consider **keyset/cursor pagination**.
 
-### 10.2. Keyset pagination với sort ổn định
+### 10.2. Keyset Pagination with Deterministic Sort
 
-Giả sử sort giảm dần theo `createdAt` rồi `_id`. Trang đầu trả phần tử cuối có `createdAt=2026-11-20T10:00:00Z` và `_id=A`. Trang sau cần lọc:
+Suppose results are sorted descending by `createdAt` then `_id`. The first page returns a last item with `createdAt=2026-11-20T10:00:00Z` and `_id=A`. The next page needs to filter:
 
 ~~~javascript
 {
@@ -672,9 +672,9 @@ public static Bson afterCursor(
 }
 ~~~
 
-Nếu có thêm điều kiện `status` hoặc `customerId`, chúng phải giữ nguyên từ trang đầu sang trang sau. Cursor nên chứa/được ràng buộc với bộ lọc và hướng sort, có kiểm tra toàn vẹn nếu truyền cho client. Khi dữ liệu bị cập nhật/xóa giữa các trang, keyset giảm một số vấn đề của offset nhưng **không tạo snapshot nhất quán của toàn bộ tập kết quả** nếu API không áp dụng cơ chế tương ứng.
+If there are additional `status` or `customerId` conditions, they must remain identical from the first page to subsequent pages. The cursor should contain or be bound to the filter and sort direction, with integrity verification if sent to the client. When data is updated or deleted between pages, keyset reduces some offset anomalies but **does not provide a consistent snapshot of the entire result set** unless the API applies an appropriate mechanism.
 
-Index minh họa cho truy vấn theo tenant và thời gian:
+Illustrative index for queries by tenant and time:
 
 ~~~javascript
 db.orders.createIndex(
@@ -683,11 +683,11 @@ db.orders.createIndex(
 );
 ~~~
 
-Nếu phần lớn truy vấn có `status` equality, có thể cần index khác với `status` trước `createdAt`. Không tạo nhiều index theo mọi hoán vị mà chưa đo workload.
+If most queries include an equality filter on `status`, a different index with `status` before `createdAt` may be needed. Do not create indexes for every permutation without measuring the workload.
 
-## 11. Index và query plan: đúng kiểu chưa đủ để chạy nhanh
+## 11. Indexes and Query Plans: Right Types Are Not Enough to Be Fast
 
-Một bộ lọc logic đúng vẫn có thể scan hàng triệu document. Xem kế hoạch:
+A logically correct filter can still scan millions of documents. Inspect the plan:
 
 ~~~javascript
 db.orders.find({
@@ -702,15 +702,15 @@ db.orders.find({
   .explain("executionStats");
 ~~~
 
-Đánh giá:
+Evaluate:
 
-- `totalDocsExamined` so với `nReturned`: truy vấn có đọc quá nhiều document không?
-- `totalKeysExamined` và `winningPlan`: index có phục vụ được điều kiện equality, range, sort không?
-- Có `COLLSCAN` hay sort tốn bộ nhớ không? Index chỉ có ích khi phù hợp trường, thứ tự và hướng sort.
-- Điều kiện `tenantId` có nằm trong index và query hay không?
-- Các biến thể filter động có làm query plan và latency thay đổi đáng kể không?
+- `totalDocsExamined` vs `nReturned`: is the query reading too many documents?
+- `totalKeysExamined` and `winningPlan`: does the index serve the equality, range, and sort conditions?
+- Is there a `COLLSCAN` or memory-intensive sort? An index only helps when its fields, order, and sort direction match.
+- Is the `tenantId` condition included in both the index and the query?
+- Do dynamic filter variations cause query plans and latency to change significantly?
 
-Một index khả dĩ cho mẫu truy vấn cố định:
+A candidate index for a fixed query pattern:
 
 ~~~javascript
 db.orders.createIndex(
@@ -719,15 +719,15 @@ db.orders.createIndex(
 );
 ~~~
 
-Tuy nhiên, nếu request **không lọc `status`**, index này có thể không phục vụ sort `createdAt` hiệu quả giống index chỉ theo `tenantId, createdAt, _id`. Quy tắc equality–sort–range có ích khi thiết kế, nhưng quyết định cuối phải dựa trên `explain`, cardinality, phân bố dữ liệu, workload và phiên bản MongoDB. Mỗi index cũng tăng dung lượng lưu và chi phí INSERT/UPDATE/DELETE.
+However, if a request **does not filter on `status`**, this index may not serve sorting by `createdAt` as effectively as an index on `tenantId, createdAt, _id`. The equality–sort–range guideline is useful for design, but final decisions must rely on `explain`, cardinality, data distribution, workload, and MongoDB version. Each index also increases storage size and INSERT/UPDATE/DELETE overhead.
 
-Các bộ lọc `$or`, `$in` có danh sách dài, regex không neo đầu hoặc phép toán phức tạp cần giám sát riêng. Dùng `limit` không phải là giấy phép bỏ qua index.
+`$or` filters, `$in` filters with long lists, unanchored regexes, or complex operations require separate monitoring. Using `limit` is not a license to skip indexing.
 
-## 12. An toàn truy vấn: operator injection, tenant và giới hạn tài nguyên
+## 12. Query Safety: Operator Injection, Tenants, and Resource Bounds
 
-### 12.1. Operator injection từ JSON filter tùy ý
+### 12.1. Operator Injection from Arbitrary JSON Filters
 
-Một ví dụ nguy hiểm khi API nhận raw JSON map:
+A dangerous example when an API accepts a raw JSON map:
 
 ~~~json
 {
@@ -735,37 +735,37 @@ Một ví dụ nguy hiểm khi API nhận raw JSON map:
 }
 ~~~
 
-Nếu service định nhận `username` dạng chuỗi nhưng cho phép object với toán tử `$ne` rồi dùng làm query, người gọi có thể thay đổi nghĩa so sánh. Những biến thể nguy hiểm khác có thể liên quan `$or`, `$where` hoặc operator không nằm trong hợp đồng endpoint.
+If a service expects `username` as a string but allows an object containing `$ne` and passes it into a query, the caller can alter the comparison semantics. Other dangerous variants can involve `$or`, `$where`, or operators outside the endpoint contract.
 
-**Cách an toàn:** DTO khai báo `username: String`, từ chối object, validate format rồi build `Filters.eq("username", value)`. Nếu API cho phép lọc có cấu trúc, phải dùng một **ngôn ngữ filter giới hạn**: enum field, enum operator, value type và giới hạn độ phức tạp; compiler nội bộ dịch sang BSON. Không truyền trực tiếp raw BSON/JSON do client điều khiển sang `find`.
+**Safe approach:** The DTO declares `username: String`, rejects objects, validates format, and builds `Filters.eq("username", value)`. If an API allows structured filtering, it must use a **constrained filter language**: field enum, operator enum, value types, and complexity limits; an internal compiler translates it to BSON. Never pass client-controlled raw BSON/JSON directly to `find`.
 
-### 12.2. Tenant là điều kiện bất biến của mọi nhánh
+### 12.2. Tenant Is an Invariant Across Every Branch
 
 ~~~java
-// Đúng theo mục tiêu: ràng buộc tenant bao trùm hai nhánh.
+// Correct per the goal: tenant constraint wraps both branches.
 Bson tenantSafe = and(
         eq("tenantId", authenticatedTenantId),
         or(eq("status", "PAID"), eq("status", "CANCELLED"))
 );
 ~~~
 
-Trong service đa tenant, `authenticatedTenantId` phải đến từ ngữ cảnh xác thực/ủy quyền của server. Không dùng header/query/body `tenantId` chưa xác thực để phân quyền. MongoDB filter **không tự thay thế authorization**: API còn phải kiểm tra quyền xem loại đơn, khách hàng, trường nhạy cảm và thao tác.
+In a multi-tenant service, `authenticatedTenantId` must come from the server's authentication/authorization context. Never use an unverified `tenantId` header/query/body for authorization. A MongoDB filter **does not replace authorization on its own**: the API must still check permissions on order types, customers, sensitive fields, and actions.
 
-### 12.3. Resource exhaustion là một lỗi bảo mật/vận hành
+### 12.3. Resource Exhaustion Is a Security and Operational Bug
 
-Giới hạn:
+Bound:
 
-1. Số phép OR và số phần tử `$in`, chiều dài chuỗi, khoảng ngày, độ sâu biểu thức.
-2. Số bản ghi/trang tối đa và số trang/bucket một request được truy cập.
-3. Timeouts và deadline ở HTTP/driver/database; có cơ chế hủy hoặc dừng khi caller không chờ nữa.
-4. Số request đồng thời/circuit breaker khi database quá tải.
-5. Các trường được phép sort/project, và số lượng query mẫu được tạo động.
+1. Number of OR clauses and `$in` elements, string lengths, date ranges, and expression depth.
+2. Maximum records per page and maximum pages/buckets a single request may access.
+3. Timeouts and deadlines across HTTP/driver/database; support cancellation or stopping when the caller no longer waits.
+4. Concurrent request limits / circuit breakers when the database is overloaded.
+5. Allowed sort/projection fields and the number of dynamically generated query shapes.
 
-Không log toàn bộ filter chứa dữ liệu cá nhân, access token hoặc dữ liệu nhạy cảm. Khi đo hiệu năng, ưu tiên log tên loại filter, count predicate, tên index, request/correlation ID đã xử lý và latency; tránh tạo metric tag có giá trị người dùng/cardinality vô hạn.
+Do not log entire filters containing personal data, access tokens, or sensitive values. For performance telemetry, prefer logging filter category names, predicate counts, index names, processed request/correlation IDs, and latency; avoid metric tags with user values or unbounded cardinality.
 
-## 13. Filter cho UPDATE/DELETE: vẫn phải kiểm soát cạnh tranh
+## 13. Filters for UPDATE/DELETE: Concurrency Control Still Applies
 
-Mặc dù bài này tập trung đọc, cùng `Bson filter` còn được dùng trong `updateOne`, `deleteOne` và `findOneAndUpdate`. Ví dụ cập nhật trạng thái đơn theo version:
+Although this lesson focuses on reads, the same `Bson filter` is also used in `updateOne`, `deleteOne`, and `findOneAndUpdate`. Example updating order status by version:
 
 ~~~java
 import com.mongodb.client.MongoCollection;
@@ -801,13 +801,13 @@ public static boolean markPaid(
 }
 ~~~
 
-Trên một document MongoDB, điều kiện và cập nhật có thể được thực hiện nguyên tử trong phạm vi được hỗ trợ. Hai request cùng `version=7` tranh chấp: chỉ request có điều kiện còn đúng tại thời điểm cập nhật được áp dụng. Tuy vậy, `modifiedCount=0` chưa phân biệt được **đơn không tồn tại**, **đã đổi trạng thái**, **version cũ** hay **lần ghi trước của cùng request đã thành công nhưng response bị mất**.
+On a single MongoDB document, the condition and update can be performed atomically within supported bounds. Two requests racing with `version=7`: only the request whose condition still holds at update time is applied. However, `modifiedCount=0` does not by itself distinguish between **order not found**, **status already changed**, **stale version**, or **a prior write of the same request that succeeded whose response was lost**.
 
-Nếu thao tác có tác dụng phụ hoặc retry, thiết kế **idempotency key**, expectedVersion và kết quả từ nguồn có thẩm quyền. Không dùng một truy vấn `find` kiểm tra version trước rồi `updateOne` không điều kiện: sẽ tái tạo lỗi TOCTOU.
+If the operation has side effects or retries, design an **idempotency key**, `expectedVersion`, and authoritative result reconciliation. Do not perform a `find` to check version first followed by an unconditional `updateOne`: that reintroduces a TOCTOU race.
 
-## 14. Kiểm thử semantics và kiểu của bộ lọc
+## 14. Testing Filter Semantics and Types
 
-### 14.1. Tập dữ liệu test cố ý khó
+### 14.1. Deliberately Tricky Test Dataset
 
 ~~~javascript
 db.test_orders.insertMany([
@@ -828,7 +828,7 @@ db.test_orders.insertMany([
     totalMinor: NumberLong("199999"),
     createdAt: ISODate("2026-11-30T23:59:59Z"),
     items: [{ sku: "BOOK-01", quantity: 6 }]
-    // Không có paidAt
+    // No paidAt
   },
   {
     _id: ObjectId("6749d7a1234567890abcde03"),
@@ -839,64 +839,64 @@ db.test_orders.insertMany([
 ]);
 ~~~
 
-**Chỉ chạy ví dụ trên database kiểm thử.** Collection `test_orders` minh họa sự khác biệt null/missing, tenant, giá trị tại biên, và hai điều kiện trên array.
+**Run examples only against a test database.** The `test_orders` collection illustrates null vs. missing, tenant isolation, boundary values, and two conditions on an array.
 
-### 14.2. Ma trận kiểm thử quan trọng
+### 14.2. Key Test Matrix
 
-| Trường hợp | Điều kiện | Kỳ vọng |
+| Case | Condition | Expected |
 |---|---|---|
-| Phân quyền tenant | Truy vấn tenant A với `status=PAID` | Không bao giờ trả document tenant B |
-| Biên số | `minTotalMinor=200000` | Khớp giá trị bằng 200000, loại 199999 |
-| Biên ngày | `from=2026-11-01T00:00:00Z` | Bao gồm document đúng tại `from` |
-| Biên ngày kết thúc | `to=2026-12-01T00:00:00Z` | Không bao gồm document tại đúng `to` |
-| Sai kiểu ID | Chuỗi hex 24 ký tự dùng như BSON String | Không khớp ObjectId; phải parse đúng kiểu |
-| Null so với missing | `{paidAt:null}` so với `{$type:10}` | Hai truy vấn có thể trả khác nhau |
-| Array cross-element | `items.sku=BOOK-01` + `items.quantity>=5` | Có thể khớp do hai phần tử khác nhau |
-| `elemMatch` | Cùng một item `BOOK-01` có quantity>=5 | Chỉ khớp khi cả hai thuộc cùng phần tử |
-| Status không hợp lệ | `status=UNKNOWN` | Reject từ validator trước khi gọi DB |
-| Operator injection | `status={"$ne":null}` | Reject kiểu JSON object khi DTO yêu cầu chuỗi |
-| `$in` quá lớn | 10.000 mã SKU | Reject do vượt hạn mức endpoint |
-| Sort không được hỗ trợ | `sort=secretField` | Reject, không đưa raw field vào database |
-| Pagination trùng thời gian | Hai document cùng `createdAt` | Dùng `_id` phá hòa, cursor ổn định |
-| Retry update | Hai lệnh cùng `expectedVersion` | Không ghi đè state từ lệnh đã thắng |
+| Tenant authorization | Query tenant A with `status=PAID` | Never return tenant B documents |
+| Numeric boundary | `minTotalMinor=200000` | Matches 200000, excludes 199999 |
+| Date start boundary | `from=2026-11-01T00:00:00Z` | Includes documents at exact `from` |
+| Date end boundary | `to=2026-12-01T00:00:00Z` | Excludes documents at exact `to` |
+| Wrong ID type | 24-char hex string used as BSON String | Does not match ObjectId; must parse to the right type |
+| Null vs. missing | `{paidAt:null}` vs. `{$type:10}` | The two queries can return different results |
+| Cross-element array | `items.sku=BOOK-01` + `items.quantity>=5` | May match across two different elements |
+| `elemMatch` | Same item `BOOK-01` with quantity>=5 | Matches only when both belong to the same element |
+| Invalid status | `status=UNKNOWN` | Rejected by validator before calling DB |
+| Operator injection | `status={"$ne":null}` | Rejected as JSON object when DTO expects String |
+| Oversized `$in` | 10,000 SKU codes | Rejected for exceeding endpoint quota |
+| Unsupported sort | `sort=secretField` | Rejected, never pass raw field to database |
+| Equal-timestamp pagination | Two documents with same `createdAt` | Uses `_id` tie-breaker, stable cursor |
+| Retried update | Two commands with same `expectedVersion` | Does not overwrite state from the winning command |
 
-### 14.3. Unit test và integration test khác nhau
+### 14.3. Unit Tests vs. Integration Tests Differ
 
-**Unit test** cho `OrderQueryFactory.build(...)` kiểm tra validation, danh sách filter, field được phép và dữ liệu typed. Có thể serialize BSON filter thông qua codec registry của driver để so cấu trúc logic, tránh khẳng định sai về cách Java builder tối ưu hóa biểu thức.
+**Unit tests** for `OrderQueryFactory.build(...)` verify validation, filter lists, allowed fields, and typed data. BSON filters can be serialized through the driver's codec registry to assert logical structure, avoiding false assumptions about how Java builders optimize expressions.
 
-**Integration test** trên phiên bản MongoDB phù hợp cần xác minh kết quả query thực: cách khớp `null`/missing, mảng với `elemMatch`, ObjectId vs String, date precision, collation, index và `explain`. Mock collection không chứng minh được query planner hoặc semantics trên server.
+**Integration tests** against a matching MongoDB version are needed to verify actual query behavior: `null`/missing matching, arrays with `elemMatch`, ObjectId vs. String, date precision, collation, indexes, and `explain`. Mocking the collection does not prove server query planner behavior or semantics.
 
-Không nên viết test mà tất cả document đều có cùng kiểu chuẩn duy nhất rồi kết luận filter an toàn với dữ liệu legacy. Hãy cố ý tạo trường bị thiếu, BSON Long/Int khác nhau, mảng nhiều phần tử và các ngày ngay sát ranh giới.
+Do not write tests where every document has one clean canonical type and conclude the filter is safe for legacy data. Deliberately create missing fields, mixed BSON Long/Int values, multi-element arrays, and timestamps right on boundaries.
 
-## 15. Lỗi thường gặp và checklist review code
+## 15. Common Pitfalls and Code Review Checklist
 
-| Lỗi | Biểu hiện | Cách sửa |
+| Pitfall | Symptom | Fix |
 |---|---|---|
-| Ghép JSON/BSON query bằng string | Sai escape, có thể bị điều khiển operator | DTO cố định + `Filters`/codec |
-| Truyền raw JSON object làm value | `$ne`/`$or` đổi ngữ nghĩa truy vấn | Validate đúng scalar/list type; không nhận operator từ client |
-| Lọc `_id` String khi lưu ObjectId | Không tìm thấy document dù ID trông giống nhau | Parse và lưu đúng BSON type |
-| So sánh ngày dạng String | Khoảng ngày sai hoặc query không dùng index theo date | `Instant` → `Date`, kiểm tra timezone/precision |
-| Dùng `double` với tiền | Sai số, điều kiện ở biên không ổn định | Long minor units/Decimal128 theo hợp đồng |
-| Để client chọn tên field trong query | Đọc/sort theo trường nhạy cảm, tăng tải | Allowlist/enum field và sort |
-| Đặt tenant chỉ trong một nhánh OR | Có thể lộ dữ liệu tenant khác | Bao toàn bộ OR bằng AND tenant tin cậy |
-| `eq(field,null)` để kiểm tra explicit null | Khớp cả field thiếu | Dùng `$type:10` hoặc schema rõ |
-| Nhiều điều kiện dotted path lên cùng array | Khớp hai phần tử khác nhau | Dùng `$elemMatch` |
-| Regex không escape/không giới hạn | Regex injection và truy vấn chậm | Literal prefix, quota, search index khi phù hợp |
-| Không có `limit`/index | COLLSCAN lớn, hết tài nguyên | Giới hạn request, sort, projection, `explain` |
-| Tạo filter động nhưng không xét nhánh rỗng | Có thể thành scan toàn collection | Điều kiện tenant bắt buộc và chính sách filter tối thiểu |
-| `skip` lớn và sort không ổn định | Trang chậm, trùng/bỏ sót | Keyset pagination, phá hòa bằng `_id` |
-| Kiểm tra version bằng FIND rồi ghi không điều kiện | Lost update | Dùng `updateOne` với expectedVersion trong filter |
+| Concatenating JSON/BSON queries via strings | Escaping bugs, possible operator control | Fixed DTO + `Filters`/codec |
+| Passing raw JSON objects as values | `$ne`/`$or` alters query semantics | Validate exact scalar/list type; reject client operators |
+| Filtering `_id` as String when stored as ObjectId | Document not found even though ID looks identical | Parse and store with exact BSON type |
+| Comparing dates as Strings | Wrong date ranges or query skips date index | `Instant` → `Date`, verify timezone/precision |
+| Using `double` for money | Precision loss, unstable boundary conditions | Long minor units / Decimal128 per contract |
+| Letting clients pick query field names | Reading/sorting sensitive fields, heavy load | Allowlist/enum for fields and sorts |
+| Putting tenant only inside one OR branch | Risk of leaking other tenants' data | Wrap entire OR with trusted tenant AND |
+| `eq(field,null)` to check explicit null | Matches missing fields too | Use `$type:10` or explicit schema |
+| Multiple dotted-path conditions on same array | Matches two different elements | Use `$elemMatch` |
+| Unescaped/unbounded regex | Regex injection and slow queries | Literal prefix, quota, search index when appropriate |
+| Missing `limit`/index | Large COLLSCAN, resource exhaustion | Request bounds, sort, projection, `explain` |
+| Building dynamic filter without empty-branch check | Can turn into full-collection scan | Mandatory tenant condition and minimum filter policy |
+| Large `skip` and unstable sort | Slow pages, duplicates/skips | Keyset pagination with `_id` tie-breaker |
+| Checking version with FIND then unconditional write | Lost update | Use `updateOne` with expectedVersion in filter |
 
-Checklist trước khi merge:
+Pre-merge checklist:
 
-1. **Trường và operator** có được chọn từ code/allowlist, không từ raw query của client?
-2. **Tenant và quyền** có bao toàn bộ biểu thức, đặc biệt các nhánh `OR`?
-3. **Kiểu BSON** có đúng: ObjectId, UUID, String, Int64, Decimal128, Date, null?
-4. **Giới hạn** có đủ: kích thước request, `$in`/`$or`, khoảng ngày, regex, limit, deadline?
-5. **Mảng và nested field** có dùng `$elemMatch` khi phải khớp cùng phần tử?
-6. **Sort và pagination** có thứ tự ổn định, cursor an toàn và không scan quá lớn?
-7. **Index phù hợp** đã được đo bằng `explain` trên dữ liệu giống production?
-8. **Test** có trường thiếu/null, mixed type legacy, các biên thời gian và tenant khác?
-9. **Đọc/ghi cạnh tranh** có dùng điều kiện version/transaction đúng khi filter được dùng để cập nhật?
+1. Are **fields and operators** selected from code/allowlists rather than raw client queries?
+2. Do **tenant and authorization** wrap the entire expression, especially `OR` branches?
+3. Are **BSON types** accurate: ObjectId, UUID, String, Int64, Decimal128, Date, null?
+4. Are **bounds** sufficient: request size, `$in`/`$or`, date range, regex, limit, deadline?
+5. Do **arrays and nested fields** use `$elemMatch` when conditions must match the same element?
+6. Do **sorting and pagination** have deterministic order, safe cursors, and no oversized scans?
+7. Have **appropriate indexes** been measured with `explain` on production-like data?
+8. Do **tests** cover missing/null fields, legacy mixed types, time boundaries, and other tenants?
+9. Do **concurrent reads/writes** use proper version conditions or transactions when filters perform updates?
 
-**Kết luận:** Một MongoDB query an toàn và đúng không bắt đầu từ chuỗi JSON được ghép, mà từ **hợp đồng đầu vào có kiểu**, **ngữ cảnh phân quyền đáng tin cậy**, **biểu thức BSON do ứng dụng kiểm soát** và **kiểm thử với index/query plan thực**. `Filters` giúp Java biểu đạt equality, range, logic, mảng, null và ObjectId rõ ràng; nhưng hiệu quả cuối cùng còn phụ thuộc thiết kế schema, cách lưu BSON, việc giới hạn tài nguyên, xử lý concurrency và quyền truy cập của từng người dùng.
+**Conclusion:** A safe and accurate MongoDB query does not begin with a concatenated JSON string, but with a **typed input contract**, a **trusted authorization context**, **application-controlled BSON expressions**, and **testing against real indexes and query plans**. `Filters` lets Java express equality, ranges, logic, arrays, nulls, and ObjectIds cleanly; yet final effectiveness still depends on schema design, BSON storage types, resource bounds, concurrency handling, and per-user authorization.

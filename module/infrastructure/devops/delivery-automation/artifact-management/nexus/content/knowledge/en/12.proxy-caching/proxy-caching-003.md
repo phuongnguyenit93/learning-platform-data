@@ -1,89 +1,89 @@
-# Hiểu negative cache khi artifact chưa tồn tại
+# Understanding Negative Cache When an Artifact Does Not Yet Exist
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Sonatype Nexus Repository được dùng làm điểm truy cập tập trung cho Maven, npm, Docker và nhiều định dạng artifact trong CI/CD. Khi Nexus **proxy** một registry bên ngoài, không phải yêu cầu nào cũng tìm được package. Nếu upstream trả về kết quả “không tồn tại”, Nexus có thể ghi nhớ kết quả đó để **không phải hỏi lại upstream cho những yêu cầu lặp lại**. Cơ chế này gọi là **negative cache**, trên giao diện Nexus thường mang tên **Not Found Cache (NFC)**.
+Sonatype Nexus Repository serves as a centralized access point for Maven, npm, Docker, and many artifact formats in CI/CD. When Nexus **proxies** an external registry, not every request finds a package. If the upstream returns a “not found” result, Nexus can remember that result so it **does not have to re-query the upstream on repeated requests**. This mechanism is called **negative cache**, commonly named **Not Found Cache (NFC)** in the Nexus UI.
 
-Negative cache giúp bảo vệ upstream khỏi các request vô ích, giảm latency và hạn chế nguy cơ bị rate limit. Nhưng nó cũng tạo ra một tình huống dễ gây nhầm lẫn: **artifact vừa được publish lên upstream vẫn có thể trả 404 qua Nexus proxy** cho đến khi bản ghi “not found” hết hạn hoặc cache được invalidated hợp lệ.
+Negative caching protects upstreams from futile requests, reduces latency, and limits rate-limiting exposure. However, it also creates a confusing situation: **an artifact just published to the upstream can still return 404 through the Nexus proxy** until the “not found” entry expires or the cache is properly invalidated.
 
-Bài thuộc chương **Proxy và cache** của module vận hành Sonatype Nexus Repository. Sau bài này, bạn có thể:
+This lesson belongs to the **Proxy and Cache** chapter of the Sonatype Nexus Repository operations module. After completing it, you will be able to:
 
-- Giải thích chu trình cache một **kết quả không tìm thấy**, phân biệt với cache binary và metadata đã tồn tại.
-- Xác định nơi cấu hình **Not Found Cache Enabled** và **Not Found Cache TTL**, hiểu giá trị mặc định và đánh đổi khi thay đổi.
-- Phân biệt Nexus **proxy**, **hosted**, **group**, cache ở Maven/npm/Docker client và cache ở hệ thống proxy/CDN khác.
-- Chẩn đoán trường hợp “upstream đã có artifact nhưng Nexus vẫn trả 404” theo một chuỗi kiểm tra có bằng chứng.
-- Dùng **Invalidate Cache** đúng phạm vi (UI hoặc REST API), không xóa artifact hay can thiệp blob store/database.
-- Thiết kế chính sách TTL và runbook phù hợp cả hiệu năng, độ tươi của phiên bản và tính an toàn chuỗi cung ứng.
-- Kiểm thử tình huống artifact chưa có → publish ở upstream → xuất hiện qua Nexus bằng môi trường thử nghiệm.
+- Explain the caching lifecycle of a **not-found result**, distinguishing it from caching existing binaries and metadata.
+- Locate **Not Found Cache Enabled** and **Not Found Cache TTL**, and understand default values and tuning trade-offs.
+- Distinguish Nexus **proxy**, **hosted**, and **group** repositories, caches in Maven/npm/Docker clients, and caches in external proxies/CDNs.
+- Diagnose “upstream has the artifact, yet Nexus still returns 404” using an evidence-based verification sequence.
+- Use **Invalidate Cache** with the right scope (UI or REST API) without deleting artifacts or touching the blob store/database directly.
+- Design TTL policies and runbooks balancing performance, version freshness, and supply chain safety.
+- Test the scenario: missing artifact → publish upstream → visible via Nexus in a test environment.
 
-> **Phạm vi:** Nexus Repository 3.x, tập trung vào *proxy repositories*. Các trường Not Found Cache được Sonatype ghi nhận với giá trị mặc định **1.440 phút (24 giờ)**; mặc định thực tế có thể bị thay đổi bởi cấu hình/phiên bản. Hướng dẫn khái niệm và API dưới đây cần được đối chiếu với bản Nexus đang chạy. Không đánh đồng mọi lỗi HTTP 404 với negative cache.
+> **Scope:** Nexus Repository 3.x, focused on *proxy repositories*. Sonatype documents Not Found Cache fields with a default value of **1,440 minutes (24 hours)**; actual defaults can be altered by configuration or version. Conceptual and API instructions below should be verified against your running Nexus instance. Do not equate every HTTP 404 error with negative caching.
 
-## 1. Negative cache là gì?
+## 1. What Is Negative Cache?
 
-### 1.1. Cache “đã tìm thấy” và “chưa tìm thấy”
+### 1.1. “Found” vs. “Not Found” Cache
 
-Một proxy repository của Nexus nằm giữa client và remote registry:
+A Nexus proxy repository sits between clients and a remote registry:
 
 ~~~mermaid
 flowchart LR
-    Client["CI / Maven / npm / Docker"] --> Group["Nexus group đọc (tùy chọn)"]
+    Client["CI / Maven / npm / Docker"] --> Group["Nexus read group (optional)"]
     Group --> Proxy["Nexus proxy repository"]
-    Proxy --> Remote["Registry upstream"]
-    Proxy --> Pos["Positive cache: nội dung/metadata có thật"]
-    Proxy --> Neg["Negative cache: kết quả không tìm thấy"]
+    Proxy --> Remote["Upstream registry"]
+    Proxy --> Pos["Positive cache: existing content/metadata"]
+    Proxy --> Neg["Negative cache: not-found results"]
 ~~~
 
-Khi client hỏi một artifact, proxy có các tình huống khái niệm:
+When a client requests an artifact, the proxy has these conceptual cases:
 
-| Tình huống | Proxy làm gì? | Kết quả cho client |
+| Case | What Does the Proxy Do? | Result for Client |
 |---|---|---|
-| Có asset trong cache và còn hợp lệ | Phục vụ dữ liệu đã lưu; có thể kiểm tra cập nhật theo chính sách | Thường trả nội dung thành công |
-| Chưa có asset, không có bản ghi “not found” còn hiệu lực | Hỏi upstream theo URL/định dạng được cấu hình | Trả kết quả upstream và có thể lưu cache |
-| Upstream báo **không tìm thấy**, NFC bật | Ghi nhận kết quả âm theo TTL | Client thấy “not found” |
-| Cùng yêu cầu lặp lại trong thời hạn NFC | Có thể trả “not found” **mà không hỏi lại upstream** | Client tiếp tục thấy “not found” |
-| Bản ghi NFC hết hạn hoặc bị invalidate | Cho phép kiểm tra upstream lại | Nếu đã publish thì có cơ hội tải nội dung mới |
+| Asset is in cache and still valid | Serves stored data; may check for updates per policy | Typically returns content successfully |
+| Asset not cached, no active “not found” entry | Queries upstream per configured URL/format | Returns upstream result and may cache it |
+| Upstream reports **not found**, NFC enabled | Records negative result for the TTL duration | Client sees “not found” |
+| Same request repeated within NFC window | Can return “not found” **without re-querying upstream** | Client continues seeing “not found” |
+| NFC entry expires or is invalidated | Permits rechecking upstream | If published, can now fetch the new content |
 
-**Định nghĩa:** Negative cache là **bản ghi rằng một yêu cầu trước đó không tìm thấy nội dung ở nguồn remote**, không phải “một artifact bị lỗi” được lưu thành file JAR, tarball hoặc Docker layer. Mục đích của nó là tránh lặp lại các lần gọi upstream cho cùng yêu cầu trong một khoảng thời gian.
+**Definition:** Negative cache is **a record that a previous request found no content at the remote source**, not “a broken artifact” saved as a JAR, tarball, or Docker layer file. Its goal is to avoid repeating upstream calls for the same request over a set period.
 
-Không nên suy đoán rằng Nexus dùng nguyên một cache key chung cho mọi giao thức: cách biểu diễn URL, thông tin metadata, request và asset có thể khác giữa Maven, npm, Docker và phiên bản Nexus. Trong xử lý sự cố, phải xem **repository proxy cụ thể và đường dẫn thực tế** được client yêu cầu.
+Do not assume Nexus uses one identical cache key format across all protocols: URL representations, metadata details, requests, and assets can differ across Maven, npm, Docker, and Nexus versions. During troubleshooting, inspect the **specific proxy repository and exact path** requested by the client.
 
-### 1.2. Vì sao negative cache có lợi?
+### 1.2. Why Is Negative Caching Beneficial?
 
-Các hệ thống build có thể hỏi cùng một package không tồn tại hàng nghìn lần:
+Build systems can request the same nonexistent package thousands of times:
 
-- Một nhánh CI vẫn yêu cầu dependency version bị viết nhầm.
-- Dependency scanner/plugin kiểm tra nhiều phiên bản chưa từng được publish.
-- Nhiều runner chạy song song cùng một commit, cùng phát sinh các request giống nhau.
-- Một registry public đã từ chối một tọa độ version không hợp lệ.
+- A CI branch keeps requesting a misspelled dependency version.
+- Dependency scanners or plugins probe many unpublished versions.
+- Many runners execute concurrently on the same commit, generating identical requests.
+- A public registry rejects an invalid version coordinate.
 
-Nếu **mỗi** request đều chuyển tiếp ra upstream, hệ thống phải chịu nhiều kết nối, TLS handshake, độ trễ và chi phí mạng. Remote registry có thể áp rate limit hoặc chặn traffic bất thường. NFC giúp tránh một phần chi phí đó.
+If **every** request were forwarded upstream, the system would incur repeated connections, TLS handshakes, latency, and network cost. Remote registries might enforce rate limits or block unusual traffic. NFC helps prevent part of this overhead.
 
-### 1.3. Mặt trái: kết quả 404 có thể lỗi thời
+### 1.3. The Downside: A 404 Result Can Become Stale
 
-Khi artifact **chưa tồn tại ở thời điểm truy vấn**, kết quả “not found” là chính xác. Nếu artifact **được publish sau thời điểm đó**, bản ghi âm trước đây có thể tiếp tục khiến client thấy 404.
+When an artifact **did not exist at query time**, the “not found” response was accurate. If the artifact **is published afterward**, the prior negative entry may keep causing clients to see 404.
 
-Điều quan trọng là **phân biệt “chưa tồn tại lúc hỏi lần đầu” với “hiện tại không tồn tại”**. Negative cache không thể tự biết ngay rằng remote vừa xuất bản một version mới.
+It is essential to **distinguish “did not exist on first query” from “does not exist right now.”** Negative cache cannot automatically know the instant a remote publishes a new version.
 
-## 2. Ví dụ theo thời gian: 404 sau khi publish
+## 2. Timeline Example: 404 After Publishing
 
-Giả sử hệ thống có:
+Suppose a setup includes:
 
-- **Upstream**: Maven hosted của một Nexus đối tác, ví dụ `https://upstream.example.org/repository/releases/`.
-- **Downstream proxy**: `maven-partner-proxy` trên Nexus của công ty, trỏ tới upstream.
-- **Group đọc**: `maven-company`, chứa `maven-partner-proxy` và các member đã được phê duyệt.
+- **Upstream**: A partner Nexus Maven hosted repo, e.g., `https://upstream.example.org/repository/releases/`.
+- **Downstream proxy**: `maven-partner-proxy` on the company's Nexus pointing to the upstream.
+- **Read group**: `maven-company`, containing `maven-partner-proxy` and other approved members.
 - **Artifact**: `com.example.partner:integration-client:4.2.0`.
-- **Not Found Cache TTL**: `1440` phút — chỉ là cấu hình giả định theo default tài liệu.
+- **Not Found Cache TTL**: `1440` minutes — hypothetical setting matching documented defaults.
 
-### 2.1. Dòng thời gian
+### 2.1. Timeline
 
-| Thời điểm ví dụ | Diễn biến | Quan sát |
+| Example Time | Event | Observation |
 |---|---|---|
-| **09:00** | CI A hỏi `integration-client:4.2.0` qua group. Artifact chưa có ở upstream. | Remote trả 404; proxy có thể ghi nhận negative cache |
-| **09:05** | Đối tác publish bản `4.2.0` lên upstream thành công. | Upstream đã có POM/JAR |
-| **09:07** | CI B yêu cầu đúng artifact qua cùng Nexus proxy. | Vẫn có thể nhận 404 vì NFC cũ chưa hết hạn |
-| **09:10** | Quản trị xác minh upstream có artifact và proxy có NFC; thực hiện targeted cache invalidation được phê duyệt. | NFC proxy bị purge; request sau có thể hỏi upstream |
-| **09:11** | CI chạy lại với cache client được kiểm soát. | Nếu URL/quyền/metadata đúng, có thể tải được POM/JAR |
-| **Không invalidate** | Chờ đến khi bản ghi NFC hết hạn theo TTL. | Request mới sau thời hạn có thể kiểm tra lại upstream |
+| **09:00** | CI A requests `integration-client:4.2.0` via group. Artifact is not yet on upstream. | Remote returns 404; proxy can record a negative cache entry |
+| **09:05** | Partner publishes `4.2.0` to upstream successfully. | Upstream now has the POM/JAR |
+| **09:07** | CI B requests the exact same artifact via the same Nexus proxy. | May still get 404 because old NFC entry has not expired |
+| **09:10** | Admin verifies upstream has artifact and proxy holds NFC; runs approved targeted cache invalidation. | Proxy NFC is purged; next request can query upstream |
+| **09:11** | CI retries with controlled client cache. | If URL/permissions/metadata are valid, POM/JAR downloads |
+| **Without invalidation** | Wait until NFC entry expires per TTL. | New requests after expiration can recheck upstream |
 
 ~~~mermaid
 sequenceDiagram
@@ -93,83 +93,83 @@ sequenceDiagram
     participant Remote as Maven hosted upstream
     CI->>Group: GET integration-client-4.2.0.pom
     Group->>Proxy: Resolve artifact
-    Proxy->>Remote: GET POM (chưa được publish)
+    Proxy->>Remote: GET POM (not yet published)
     Remote-->>Proxy: 404 Not Found
-    Note over Proxy: NFC ghi nhận lần không tìm thấy
+    Note over Proxy: NFC records the not-found result
     Proxy-->>Group: Not found
     Group-->>CI: 404
-    Note over Remote: 09:05: publish thành công
-    CI->>Group: GET cùng POM lần hai
-    Group->>Proxy: Resolve cùng yêu cầu
-    Note over Proxy: Negative cache còn TTL
-    Proxy-->>Group: Not found (không cần hỏi upstream)
+    Note over Remote: 09:05: published successfully
+    CI->>Group: GET same POM second time
+    Group->>Proxy: Resolve same request
+    Note over Proxy: Negative cache TTL still active
+    Proxy-->>Group: Not found (no need to query upstream)
     Group-->>CI: 404
-    Note over Proxy: TTL hết hoặc invalidate cache có kiểm soát
-    CI->>Group: Thử lại khi client cho phép truy vấn
+    Note over Proxy: TTL expires or controlled cache invalidation
+    CI->>Group: Retry when client allows querying
     Group->>Proxy: Resolve POM
-    Proxy->>Remote: GET POM mới
+    Proxy->>Remote: GET new POM
     Remote-->>Proxy: 200 + POM
     Proxy-->>Group: POM
     Group-->>CI: 200
 ~~~
 
-**Lưu ý:** Đây là mô hình giải thích, không khẳng định mọi định dạng và phiên bản đều thực hiện các bước đúng từng request như sơ đồ. Client còn có **cache riêng**; metadata, quyền truy cập, CDN và group merge cũng có thể ảnh hưởng thời gian thấy artifact. Thời gian trong bảng **không phải** cam kết artifact chắc chắn xuất hiện ngay sau một thao tác invalidate.
+**Note:** This is an explanatory model and does not assert every format and version performs these exact steps request-for-request. Clients also maintain **their own caches**; metadata, access permissions, CDNs, and group merging can also affect visibility timing. Timings in the table are **not** a guarantee that an artifact always appears immediately after an invalidation.
 
-### 2.2. Câu hỏi “vừa publish xong, sao vẫn 404?”
+### 2.2. Answering “Just Published, Why Still 404?”
 
-Hãy tách hai mệnh đề:
+Separate two propositions:
 
-1. **Upstream hiện có version 4.2.0**: chứng minh bằng GET đúng URL với identity có quyền đọc, hoặc bằng log publish và đọc lại từ nguồn gốc.
-2. **Nexus proxy/group hiện trả version 4.2.0**: chứng minh bằng GET qua chính endpoint mà CI dùng.
+1. **Upstream currently has version 4.2.0**: prove via GET on the exact URL with a read-authorized identity, or via publish logs plus a read-back from the origin.
+2. **Nexus proxy/group currently returns version 4.2.0**: prove via GET on the exact endpoint CI uses.
 
-Nếu (1) thành công còn (2) thất bại, **NFC là một giả thuyết đáng kiểm tra**, chứ chưa phải kết luận duy nhất. Có thể proxy trỏ sai upstream, group thiếu member, role/content selector chặn truy cập, metadata đã cũ, remote đang lỗi hoặc Maven giữ cache kết quả thất bại.
+If (1) succeeds and (2) fails, **NFC is a strong hypothesis to investigate**, though not the only possible conclusion. The proxy could point to the wrong upstream, the group could be missing the member, roles/content selectors could block access, metadata could be stale, the remote could be failing, or Maven could be caching the prior failure locally.
 
-## 3. Ba chính sách cache thường bị nhầm lẫn
+## 3. Three Commonly Confused Cache Policies
 
-Trong cấu hình **proxy repository**, Sonatype phân biệt ít nhất ba nhóm tùy chọn:
+In **proxy repository** configuration, Sonatype distinguishes at least three groups of options:
 
-| Tùy chọn | Cái gì được lưu/đánh giá? | Tác dụng chính | Liên quan đến artifact mới? |
+| Option | What Is Cached/Evaluated? | Primary Effect | Relevant to New Artifacts? |
 |---|---|---|---|
-| **Maximum component age** | Nội dung/component đã từng lấy được | Sau thời hạn, Nexus có thể hỏi remote để kiểm tra content có đổi không | Chủ yếu kiểm tra bản đã tồn tại; hữu ích với image tag có thể thay đổi |
-| **Maximum metadata age** | Metadata phiên bản, chỉ mục/package information đã cache | Sau thời hạn, có thể làm mới danh sách phiên bản và khả năng resolve | Quan trọng khi remote thường xuyên có **version mới** |
-| **Negative Cache Enabled + TTL** | Kết quả **không tìm thấy** từ lần hỏi remote trước | Trì hoãn việc hỏi lại cùng yêu cầu không tồn tại | Quan trọng khi artifact **từ chưa có chuyển sang đã có** |
+| **Maximum component age** | Previously fetched content/components | After expiration, Nexus can check remote if content changed | Mainly checks existing items; useful for mutable image tags |
+| **Maximum metadata age** | Cached version metadata, index/package info | After expiration, can refresh version lists and resolution | Critical when remote frequently gets **new versions** |
+| **Negative Cache Enabled + TTL** | **Not found** results from prior remote queries | Delays re-asking the same nonexistent request | Critical when an artifact **transitions from missing to present** |
 
-Tài liệu Sonatype giải thích:
+Sonatype documentation notes:
 
-- **Not Found Cache TTL mặc định: 1.440 phút (24 giờ)**; nhập theo **phút**.
-- **Maximum metadata age = 0** có ý nghĩa thường xuyên kiểm tra metadata mới khi cần; **-1** có thể ngăn việc kiểm tra phiên bản mới. Đây **không** phải giá trị thích hợp mặc định cho upstream thường xuyên phát hành.
-- Với Maven release bất biến, **Maximum component age = -1** có thể tránh kiểm tra lại content đã có; không dùng suy luận này cho mọi nguồn có khả năng đổi tag/nội dung.
-- Các giá trị mặc định hoặc cách diễn giải cụ thể theo format/version phải kiểm tra trên instance, đặc biệt khi chạy Docker proxy và upstream có tag mutable.
+- **Default Not Found Cache TTL: 1,440 minutes (24 hours)**; entered in **minutes**.
+- **Maximum metadata age = 0** means checking for new metadata frequently as needed; **-1** can prevent checking for new versions. `-1` is **not** an appropriate default for upstreams with frequent releases.
+- For immutable Maven releases, **Maximum component age = -1** avoids rechecking existing content; do not apply this reasoning blindly to sources with mutable tags or content.
+- Exact defaults and format/version interpretations should be checked on your instance, especially when running Docker proxies and upstreams with mutable tags.
 
-Nguồn: [Sonatype — Configurable Repository Fields](https://help.sonatype.com/en/configurable-repository-fields.html) và [How should I configure Proxy Repository Cache setting](https://support.sonatype.com/hc/en-us/articles/115010182627-How-should-I-configure-Proxy-Repository-Cache-setting).
+Sources: [Sonatype — Configurable Repository Fields](https://help.sonatype.com/en/configurable-repository-fields.html) and [How should I configure Proxy Repository Cache setting](https://support.sonatype.com/hc/en-us/articles/115010182627-How-should-I-configure-Proxy-Repository-Cache-setting).
 
-### 3.1. Không dùng Maximum metadata age để thay TTL của NFC
+### 3.1. Do Not Use Maximum Metadata Age as a Substitute for NFC TTL
 
-Ví dụ `Maximum metadata age = 10` phút **không đồng nghĩa** mọi 404 sẽ tự biến mất trong 10 phút. Nếu một request asset riêng đã nằm trong Not Found Cache với TTL lớn hơn, nó có thể tiếp tục bị coi là chưa tồn tại. Ngược lại, nếu chỉ metadata bị cũ, giảm NFC sẽ không tự làm mới đúng phiên bản trong danh sách metadata.
+For instance, `Maximum metadata age = 10` minutes **does not mean** every 404 vanishes in 10 minutes. If a specific asset request is already in the Not Found Cache with a longer TTL, it may keep returning not found. Conversely, if only metadata is stale, lowering NFC will not refresh the version list in metadata.
 
-### 3.2. Không dùng Maximum component age để xử lý một artifact chưa hề tồn tại
+### 3.2. Do Not Use Maximum Component Age to Fix an Artifact That Never Existed
 
-Trường này hướng tới **kiểm tra nội dung đã cache thành công**. Nếu client chưa từng lấy được phiên bản 4.2.0, vấn đề thường nằm ở **khám phá metadata**, **NFC**, nguồn upstream hoặc request path. Hãy chẩn đoán từng lớp, không đổi tất cả trường cache về `0` theo phản xạ.
+That field targets **revalidating content already cached successfully**. If a client has never retrieved version 4.2.0, the issue usually lies in **metadata discovery**, **NFC**, upstream availability, or the request path. Diagnose layer by layer rather than reflexively setting all cache fields to `0`.
 
-### 3.3. Negative cache khác “client nhớ lần trước 404”
+### 3.3. Negative Cache Is Not “Client Remembers Previous 404”
 
-Maven có thể ghi trạng thái tải thất bại trong local repository, Gradle có dependency metadata cache, npm có cache client và Docker có cache layer/manifest. Vì thế **một client tiếp tục báo 404 chưa đủ chứng minh NFC của Nexus còn hiệu lực**.
+Maven can record failed downloads in its local repository, Gradle has a dependency metadata cache, npm has a client cache, and Docker caches layers/manifests. Thus **a client repeatedly reporting 404 does not by itself prove Nexus NFC is still active**.
 
-Một phép thử tốt cần dùng cùng tọa độ và endpoint qua HTTP, so sánh với client sạch hoặc cache được kiểm soát. Không xóa toàn bộ cache của hàng trăm CI runner chỉ để xử lý một artifact nghi bị stale.
+A proper test uses the exact coordinates and endpoint over HTTP, comparing against a clean client or isolated cache. Do not wipe local caches across hundreds of CI runners just to troubleshoot one suspected stale artifact.
 
-## 4. Negative cache nằm ở repository nào?
+## 4. Which Repository Holds the Negative Cache?
 
-### 4.1. Proxy là nơi có NFC
+### 4.1. Proxies Hold NFC
 
-Sonatype nêu rõ trong hướng dẫn xử lý lỗi: **group repository không có Not Found Cache riêng; Not Found Cache thuộc các proxy repository là member của group**. Như vậy:
+Sonatype states clearly in troubleshooting guides: **group repositories do not have their own Not Found Cache; Not Found Cache belongs to the proxy repositories that are members of the group**. Accordingly:
 
-- `maven-partner-proxy` có thể cache một lần upstream báo “không tìm thấy”.
-- `maven-company` là group giúp client truy cập chung nhưng **không phải** một NFC độc lập cho mọi member.
-- `maven-releases` hosted nhận artifact do pipeline publish; lỗi 404 ở hosted có thể đơn giản vì asset chưa được upload hoặc quyền/path sai — không mặc nhiên do NFC của một proxy khác.
+- `maven-partner-proxy` can cache a remote “not found” response.
+- `maven-company` is a group providing a unified endpoint for clients, **not** an independent NFC across all members.
+- `maven-releases` hosted receives pipeline-published artifacts; a 404 on a hosted repo may simply mean the asset was never uploaded or permissions/paths are wrong—not NFC from another proxy.
 
-Nếu group chứa nhiều proxy upstream, mỗi proxy có cấu hình NFC riêng. Cùng tên artifact xuất hiện hoặc không xuất hiện ở các member khác nhau, tùy nội dung và quyền.
+If a group contains multiple upstream proxies, each proxy has its own NFC configuration. The same artifact name may appear or fail across different members depending on content and permissions.
 
-### 4.2. Ví dụ hai đường đọc khác nhau
+### 4.2. Example of Two Different Read Paths
 
 ~~~mermaid
 flowchart TD
@@ -179,29 +179,29 @@ flowchart TD
     Group --> PX2["maven-partner-proxy"]
     PX1 --> Public["Maven Central"]
     PX2 --> Partner["Partner Maven hosted"]
-    PX1 -.-> NFC1["Not Found Cache riêng của PX1"]
-    PX2 -.-> NFC2["Not Found Cache riêng của PX2"]
+    PX1 -.-> NFC1["PX1's own Not Found Cache"]
+    PX2 -.-> NFC2["PX2's own Not Found Cache"]
 ~~~
 
-**Điều cần nhớ:**
+**Key points to remember:**
 
-- Publish **trực tiếp vào hosted member** khác với publish vào **remote được một proxy member theo dõi**. Trường hợp remote publish sau lần 404 đầu tiên là tình huống NFC điển hình.
-- Nếu artifact đã vào hosted cùng instance nhưng group chưa có member hoặc content selector từ chối, **invalidate proxy NFC không giải quyết** được thiếu group member/quyền.
-- Một **group có thể cache/merge metadata riêng** theo format; invalidate group còn có thể ảnh hưởng các cache/member liên quan. Không gọi tên mọi stale metadata là NFC.
+- Publishing **directly into a hosted member** differs from publishing to a **remote watched by a proxy member**. The remote-publish-after-initial-404 case is the classic NFC scenario.
+- If an artifact is already in a hosted repo on the same instance, yet the group is missing that member or a content selector denies it, **invalidating proxy NFC will not fix** missing group membership or permissions.
+- A **group can cache/merge its own metadata** depending on format; invalidating a group can also impact related member caches. Do not label every stale metadata symptom as NFC.
 
-### 4.3. Vì sao không nên “clear cache toàn bộ”?
+### 4.3. Why You Should Not “Clear All Caches”
 
-Invalidate cache trên **proxy cụ thể** tác động hẹp hơn. Invalidate **group** có thể lan tới các member của group và làm stale metadata được kiểm tra lại; đặc biệt các proxy có nhiều lưu lượng sẽ phát sinh thêm yêu cầu upstream.
+Invalidating cache on a **specific proxy** has a narrow blast radius. Invalidating a **group** can cascade to group members and trigger rechecking of stale metadata; high-traffic proxies in particular will send extra requests upstream.
 
-Nexus **không xóa các binary đã cache** khi thực hiện Invalidate Cache thông thường; Sonatype mô tả thao tác này làm hết hạn cached metadata/component age và **purge Not Found Cache**. Nhưng nó **tạo áp lực kiểm tra lại từ xa**, nên cần chọn phạm vi đúng và quan sát lưu lượng sau thay đổi.
+Nexus **does not delete cached binaries** during a standard Invalidate Cache; Sonatype describes the action as expiring cached metadata/component ages and **purging the Not Found Cache**. Still, it **creates revalidation load remotely**, so scope it properly and monitor traffic afterward.
 
-Nguồn: [Repository Actions](https://help.sonatype.com/en/repository-actions.html).
+Source: [Repository Actions](https://help.sonatype.com/en/repository-actions.html).
 
-## 5. Chẩn đoán 404 theo định dạng artifact
+## 5. Diagnosing 404s by Artifact Format
 
-### 5.1. Maven: chú ý GAV, POM/JAR và metadata
+### 5.1. Maven: Watch GAV, POM/JAR, and Metadata
 
-Giả sử CI yêu cầu:
+Suppose CI requests:
 
 ~~~text
 groupId:    com.example.partner
@@ -216,11 +216,11 @@ com/example/partner/integration-client/4.2.0/
   integration-client-4.2.0.pom
   integration-client-4.2.0.jar
 
-Cấp artifactId:
+artifactId level:
 com/example/partner/integration-client/maven-metadata.xml
 ~~~
 
-Một phép thử chỉ đọc từ máy có quyền truy cập Nexus:
+A read-only test from a host authorized to reach Nexus:
 
 ~~~bash
 NEXUS="https://nexus.example.org"
@@ -235,367 +235,367 @@ curl -sS -o /dev/null -w 'group_http=%{http_code}\n' \
   "$NEXUS/repository/$GROUP/$PATH_TO_POM"
 ~~~
 
-Ví dụ không chứa password và giả định quyền đọc cho phép request; nếu yêu cầu auth, phải cung cấp **read-only credential** qua cách an toàn và không ghi token vào URL/log.
+This example contains no passwords and assumes read permissions allow the request; if auth is required, supply **read-only credentials** securely and never record tokens in URLs or logs.
 
-**Khi phân tích:**
+**When analyzing:**
 
-1. Xác nhận GAV và Maven path từ POM thực tế, không tự đoán dấu gạch/phiên bản.
-2. Kiểm tra **upstream** thật sự có POM/JAR bằng một phép thử có quyền, hoặc evidence từ owner upstream.
-3. Thử **proxy trực tiếp**, sau đó **group**: nếu proxy 200 nhưng group 404, xem group membership, rules, quyền và metadata, không vội đổ cho NFC.
-4. So metadata cấp `artifactId` khi dùng version ranges/`latest`, và metadata cấp `-SNAPSHOT` khi dùng snapshot timestamp.
-5. Xác nhận local Maven cache và chính sách update của client.
+1. Confirm GAV and Maven path from the actual POM—do not guess hyphens or versions.
+2. Verify the **upstream** actually has the POM/JAR with an authorized test, or evidence from the upstream owner.
+3. Test the **proxy directly**, then the **group**: if the proxy returns 200 while the group returns 404, inspect group membership, rules, permissions, and metadata rather than blaming NFC prematurely.
+4. Inspect `artifactId`-level metadata when using version ranges/`latest`, and `-SNAPSHOT`-level metadata when resolving snapshot timestamps.
+5. Check local Maven cache and client update policy.
 
-Ví dụ:
+Example:
 
 ~~~bash
-# Chạy trong Maven project dùng mirror tới Nexus đã cấu hình hợp lệ.
-# -U yêu cầu Maven kiểm tra cập nhật dependency SNAPSHOT / metadata.
+# Run in a Maven project configured with a valid mirror to Nexus.
+# -U tells Maven to check for updated SNAPSHOT / metadata dependencies.
 mvn -B -ntp -U -s settings.xml dependency:resolve
 ~~~
 
-`mvn -U` **không thể bắt buộc Nexus bỏ qua NFC**. Nó xử lý hành vi kiểm tra ở Maven client; nếu proxy trả 404 từ negative cache còn hiệu lực, Maven có thể vẫn báo thiếu. Dùng local repository riêng khi cần loại bỏ ảnh hưởng cache trên CI runner:
+`mvn -U` **cannot force Nexus to bypass NFC**. It governs checking behavior in the Maven client; if the proxy returns 404 from an active negative cache, Maven can still report the artifact missing. Use a dedicated local repository when you need to isolate runner cache effects:
 
 ~~~bash
 mvn -B -ntp -U -s settings.xml \
   -Dmaven.repo.local=./.m2-nfc-test dependency:resolve
 ~~~
 
-Chỉ dùng thư mục test được phép; không xóa `~/.m2` dùng chung trên máy runner.
+Only use an authorized test directory; never delete shared `~/.m2` caches on CI runners.
 
-### 5.2. npm: package metadata, scope và dist-tag
+### 5.2. npm: Package Metadata, Scopes, and Dist-Tags
 
-npm client thường cần registry metadata để tìm version và tarball. Ví dụ package nội bộ phát hành qua upstream npm registry, được Nexus proxy bằng `npm-partner-proxy`.
+The npm client typically relies on registry metadata to locate versions and tarballs. Suppose an internal package is published to an upstream npm registry proxied by Nexus via `npm-partner-proxy`.
 
-Nếu CI hỏi version **trước khi nó được publish**, một request npm đến upstream có thể trả Not Found. Negative cache proxy có thể lưu thông tin đó. Sau publish, có thể cần kiểm tra lại cả **package metadata** và **tarball** theo URL cụ thể.
+If CI queries a version **before it is published**, an npm request to upstream may return Not Found. The proxy's negative cache may store that state. After publishing, you may need to verify both **package metadata** and the **tarball** at its specific URL.
 
-Ví dụ truy vấn từ client với registry Nexus:
+Example query from a client using a Nexus registry:
 
 ~~~bash
 npm view @acme/checkout-utils@2.0.0 version \
   --registry=https://nexus.example.org/repository/npm-company/
 ~~~
 
-**Không suy rằng mọi lỗi npm “No matching version found” đều do NFC.** Có thể package tồn tại nhưng version bị giấu bởi metadata lỗi thời, dist-tag `latest` chưa chuyển, package bị gỡ/quarantine, token không đủ quyền, upstream trả `429`, hoặc lockfile vẫn ghim bản khác.
+**Do not assume every npm “No matching version found” error is NFC.** The package might exist while the version is hidden by stale metadata, the `latest` dist-tag hasn't moved, the package was unpublished/quarantined, the token lacks permissions, the upstream returned `429`, or a lockfile pins an older version.
 
-Để phân biệt, kiểm tra:
+To distinguish, inspect:
 
-- Registry thực tế trong `.npmrc` hoặc biến môi trường CI.
-- Metadata package tại endpoint phù hợp và URL tarball được metadata công bố.
-- Package name có scope (ví dụ `@acme/checkout-utils`); khi tự tạo HTTP URL cần mã hóa ký tự theo protocol, không tùy tiện suy đường dẫn từ tên hiển thị.
-- `npm ci` dựa vào lockfile; vừa publish version mới **không làm một lockfile cũ tự cập nhật**.
-- npm cache cục bộ, CDN/upstream và Nexus proxy cache có thể tạo các thời gian làm mới khác nhau.
+- The actual registry in `.npmrc` or CI environment variables.
+- Package metadata at the proper endpoint and the tarball URL advertised in that metadata.
+- Scoped package names (such as `@acme/checkout-utils`); when constructing HTTP URLs manually, URL-encode characters per protocol instead of guessing paths from display names.
+- `npm ci` relies on the lockfile; publishing a new version **does not automatically update an existing lockfile**.
+- Local npm cache, upstream/CDN caches, and Nexus proxy cache can all refresh on different schedules.
 
-**Một chiến lược tốt:** dùng `npm view` để xác minh registry/Nexus có nhìn thấy version, sau đó chạy `npm ci` trên workspace đã cập nhật lockfile và runner sạch/được kiểm soát. Không xóa tarball trong blob store để “ép” npm tải lại.
+**A good strategy:** use `npm view` to verify whether the registry/Nexus sees the version, then run `npm ci` on a workspace with an updated lockfile and a clean/controlled runner. Do not delete tarballs in the blob store to “force” npm to re-download.
 
-### 5.3. Docker/OCI: tag chưa tồn tại khác tag đã bị thay đổi
+### 5.3. Docker/OCI: Nonexistent Tag vs. Reassigned Tag
 
-Với Docker proxy, client yêu cầu manifest theo tag/digest. Nếu upstream chưa có tag `payments-api:2.1.0` tại lần hỏi đầu, tùy format/endpoint, proxy có thể ghi nhận trạng thái không tìm thấy theo cache được hỗ trợ. Khi tag vừa xuất hiện, cần phân biệt:
+With a Docker proxy, clients request manifests by tag or digest. If upstream did not have tag `payments-api:2.1.0` on the first query, depending on format/endpoint, the proxy may cache a not-found result as supported. Once the tag appears, distinguish:
 
-- **Tag trước đó không tồn tại**: tình huống gần với negative cache.
-- **Tag đã tồn tại nhưng được cập nhật để trỏ digest khác**: chủ yếu liên quan đến **Maximum component age** và hành vi cache manifest, không nên chỉ chỉnh NFC.
-- **Manifest tồn tại nhưng layer không tải được**: có thể là permission, storage, upstream, digest/manifest hoặc protocol, không nhất thiết NFC.
-- **Image thuộc hosted nội bộ**: không áp dụng một cách máy móc quy tắc NFC của proxy public.
+- **Tag previously did not exist**: closer to a negative cache scenario.
+- **Tag already existed and was updated to point to a new digest**: primarily governed by **Maximum component age** and manifest caching behavior—do not focus only on NFC.
+- **Manifest exists but layers fail to download**: could be permissions, storage, upstream, digest/manifest, or protocol—not necessarily NFC.
+- **Image resides in an internal hosted repo**: do not mechanically apply public proxy NFC rules.
 
-Ví dụ thao tác đọc (chỉ trong môi trường được phép):
+Example read operation (authorized environments only):
 
 ~~~bash
-# Tên host/port của Docker registry qua Nexus phụ thuộc cấu hình
-# Docker connector hoặc reverse proxy; ví dụ chỉ mang tính minh họa.
+# The Docker registry host/port through Nexus depends on your
+# Docker connector or reverse proxy configuration; illustrative only.
 docker pull docker.nexus.example.org/library/sample:2.1.0
 ~~~
 
-Khi log trả `manifest unknown` hoặc `not found`, ghi lại **registry host, repository path, tag/digest, thời điểm, identity** và xác minh upstream. Không tự chọc vào bucket chứa layer. Với production, nên pin image bằng **digest** khi cần tái lập chính xác bản đã phê duyệt.
+When logs report `manifest unknown` or `not found`, record the **registry host, repository path, tag/digest, timestamp, and identity**, then verify upstream. Never tamper directly with storage buckets holding layers. For production, pin images by **digest** when exact reproducibility of an approved build is required.
 
-## 6. Quy trình chẩn đoán “upstream có, Nexus vẫn 404”
+## 6. Diagnostic Workflow: “Upstream Has It, Yet Nexus Still Returns 404”
 
-### 6.1. Thu thập bằng chứng trước khi chỉnh cache
+### 6.1. Gather Evidence Before Touching Cache
 
-Một runbook ngắn gồm bảy câu hỏi:
+A concise seven-question runbook:
 
-1. Client nào báo lỗi: Maven, Gradle, npm, Docker hay HTTP script? **Thời điểm** và **request cụ thể** là gì?
-2. URL Nexus đang truy cập là **group**, **proxy** hay **hosted**? Nếu group, member nào thực sự có thể chứa artifact?
-3. Upstream đã publish thành công chưa? Có thể **đọc lại POM/JAR/package manifest** từ upstream bằng account được phép không?
-4. Cùng artifact qua **proxy trực tiếp** có 404 hay chỉ group mới 404?
-5. Proxy đó có **Not Found Cache Enabled** không, TTL bao nhiêu phút? Lần không tìm thấy đầu tiên diễn ra trước hay sau thời điểm publish?
-6. Client có cache lỗi riêng hoặc dùng `--offline`, lockfile cũ, wrong version, wrong repository ID không?
-7. Có bằng chứng rủi ro khác: `401/403`, routing rule, content selector, group member order, TLS/upstream outage, firewall/quarantine hoặc remote rate limit?
+1. Which client reported the error: Maven, Gradle, npm, Docker, or an HTTP script? What are the **timestamp** and **exact request**?
+2. Is the accessed Nexus URL a **group**, **proxy**, or **hosted** repository? If a group, which member should actually hold the artifact?
+3. Did the upstream publish succeed? Can you **read back the POM/JAR/package manifest** from upstream using an authorized account?
+4. Does the same artifact return 404 via the **direct proxy**, or only via the group?
+5. Does that proxy have **Not Found Cache Enabled**, what is its TTL in minutes, and did the first miss happen before or after the publish?
+6. Does the client have its own failure cache or use `--offline`, a stale lockfile, wrong version, or wrong repository ID?
+7. Are there signs of other issues: `401/403`, routing rules, content selectors, group member order, TLS/upstream outages, firewall/quarantine, or remote rate limits?
 
-Nếu thiếu bằng chứng upstream có artifact, đừng cho rằng Nexus đang “giữ 404 sai”. Một bản publish có thể đang trong quá trình hoàn tất, đã bị reject hoặc được upload nhầm registry.
+Without proof that the upstream actually has the artifact, do not claim Nexus is “falsely holding a 404.” A publish might still be in flight, rejected, or uploaded to the wrong registry.
 
-### 6.2. Sơ đồ quyết định
+### 6.2. Decision Flowchart
 
 ~~~mermaid
 flowchart TD
-    Start["Client báo artifact không tìm thấy"] --> Path{"Đúng GAV/package/tag và URL Nexus?"}
-    Path -->|Không| FixPath["Sửa tọa độ, repo endpoint hoặc config client"]
-    Path -->|Đúng| Origin{"Upstream/hosted gốc xác nhận artifact tồn tại?"}
-    Origin -->|Không| Publish["Xem publish logs, quyền, version và nguồn thật"]
-    Origin -->|Có| Kind{"Yêu cầu đang qua Nexus proxy?"}
-    Kind -->|Không| Group["Kiểm tra hosted/group membership, RBAC, metadata"]
-    Kind -->|Có| Direct{"Proxy trực tiếp vẫn báo không tìm thấy?"}
-    Direct -->|Không| Group
-    Direct -->|Có| NFC{"NFC bật và có dấu hiệu miss trước publish?"}
-    NFC -->|Có| Invalidate["Xem xét invalidate đúng proxy / TTL sau phê duyệt"]
-    NFC -->|Chưa rõ| Other["Xem metadata cache, upstream, auth, routing, logs"]
-    Invalidate --> Check["Kiểm tra lại từ client cache riêng"]
+    Start["Client reports artifact not found"] --> Path{"Correct GAV/package/tag and Nexus URL?"}
+    Path -->|No| FixPath["Fix coordinates, repo endpoint, or client config"]
+    Path -->|Yes| Origin{"Origin upstream/hosted confirms artifact exists?"}
+    Origin -->|No| Publish["Check publish logs, permissions, version, and true origin"]
+    Origin -->|Yes| Kind{"Is request going through a Nexus proxy?"}
+    Kind -->|No| Group["Check hosted/group membership, RBAC, metadata"]
+    Kind -->|Yes| Direct{"Does direct proxy still report not found?"}
+    Direct -->|No| Group
+    Direct -->|Yes| NFC{"NFC enabled and signs of miss prior to publish?"}
+    NFC -->|Yes| Invalidate["Consider invalidating specific proxy / TTL after approval"]
+    NFC -->|Unclear| Other["Check metadata cache, upstream, auth, routing, logs"]
+    Invalidate --> Check["Retest from an isolated client cache"]
     Other --> Check
     Group --> Check
-    Check --> Result{"POM/JAR/package/manifest và client resolve thành công?"}
-    Result -->|Có| Done["Ghi kết quả, bổ sung runbook và metrics"]
-    Result -->|Không| Escalate["Điều tra sâu, hỗ trợ Platform/Sonatype khi cần"]
+    Check --> Result{"POM/JAR/package/manifest and client resolution succeed?"}
+    Result -->|Yes| Done["Record results, update runbook and metrics"]
+    Result -->|No| Escalate["Deep investigation, escalate to Platform/Sonatype if needed"]
 ~~~
 
-### 6.3. Bảng phân biệt nguyên nhân
+### 6.3. Cause Differentiation Table
 
-| Tín hiệu | Có chắc là NFC? | Cần xác minh |
+| Signal | Definitely NFC? | What to Verify |
 |---|---|---|
-| Upstream vừa publish sau một lần 404, proxy vẫn 404 | **Khả năng cao hơn** | NFC enabled/TTL, thời điểm first miss, path và logs |
-| Proxy 200, nhưng group 404 | **Không đủ** | Member group, quyền, metadata group, routing/selector |
-| Hosted có artifact nhưng chưa trong group | **Không** | Thêm/điều chỉnh member sau review, xác minh read path |
-| Maven vẫn lỗi, GET cùng POM qua proxy trả 200 | **Không còn là NFC ở proxy cho path đó** | `.m2`, `.lastUpdated`, mirror và policy client |
-| npm view báo không có version, metadata upstream cũ | **Không đủ** | Dist-tag, metadata age, lockfile, upstream publish |
-| Nexus trả `401/403` | **Không kết luận NFC** | Token, auth realm, role, content selectors |
-| Gateway trả `502/504` | **Không kết luận NFC** | Network, proxy upstream, TLS, timeout |
-| Upstream trả `429` | **Không kết luận NFC** | Rate limit, retry policy và điều phối traffic |
-| Docker tag cũ vẫn ra digest cũ | **Có thể là cache nội dung** | Maximum component age, manifest/registry protocol |
-| Cache đã invalidate, upstream thực vẫn 404 | **Không phải bản ghi NFC cũ còn hiệu lực là nguyên nhân chính** | Publish chưa có, nhầm URL, quyền/upstream |
+| Upstream published right after a 404, proxy still 404 | **Higher likelihood** | NFC enabled/TTL, time of first miss, path, and logs |
+| Proxy 200, yet group 404 | **Insufficient** | Group members, permissions, group metadata, routing/selectors |
+| Hosted has artifact, not yet in group | **No** | Add/adjust member after review, verify read path |
+| Maven still fails, GET same POM via proxy returns 200 | **No longer proxy NFC for that path** | `.m2`, `.lastUpdated`, mirrors, and client policies |
+| `npm view` says version missing, upstream metadata stale | **Insufficient** | Dist-tag, metadata age, lockfile, upstream publish |
+| Nexus returns `401/403` | **Do not conclude NFC** | Tokens, auth realms, roles, content selectors |
+| Gateway returns `502/504` | **Do not conclude NFC** | Network, upstream proxy, TLS, timeouts |
+| Upstream returns `429` | **Do not conclude NFC** | Rate limits, retry policy, and traffic pacing |
+| Old Docker tag still resolves to old digest | **Likely positive content cache** | Maximum component age, manifest/registry protocol |
+| Cache invalidated, real upstream still 404 | **Not an active old NFC record as root cause** | Not yet published, wrong URL, permissions/upstream |
 
-HTTP `404` chỉ là **triệu chứng ở client**; chính sách auth/proxy đôi khi làm cùng một sự cố xuất hiện với mã lỗi khác. Chẩn đoán phải dựa vào nhiều điểm quan sát, không chỉ một log line.
+HTTP `404` is merely a **client-side symptom**; auth or proxy policies sometimes surface the same root problem under different status codes. Diagnosis must rely on multiple observation points, not a single log line.
 
-## 7. Cấu hình Not Found Cache trong Nexus
+## 7. Configuring Not Found Cache in Nexus
 
-### 7.1. Vào đúng proxy repository
+### 7.1. Open the Right Proxy Repository
 
-Với tài khoản có quyền quản trị repository:
+With an account holding repository administration permissions:
 
-1. Mở **Settings → Repositories** (vị trí menu Classic UI có thể khác theo bản).
-2. Chọn **proxy repository** cần kiểm tra, ví dụ `maven-partner-proxy`; không nhầm với `maven-company` group.
-3. Kiểm tra **Negative Cache**: `Not Found Cache Enabled` và `Not Found Cache TTL` (đơn vị **phút**).
-4. Ghi lại cấu hình hiện tại và **Maximum metadata age** / **Maximum component age** để hiểu toàn bộ chu trình.
-5. Nếu cần thay đổi chính sách, ghi lý do, owner, mức tải upstream, kế hoạch rollback và kiểm thử trước khi Save.
+1. Open **Settings → Repositories** (Classic UI menu paths may differ by version).
+2. Select the target **proxy repository**, e.g., `maven-partner-proxy`; do not confuse it with the `maven-company` group.
+3. Inspect **Negative Cache**: `Not Found Cache Enabled` and `Not Found Cache TTL` (in **minutes**).
+4. Record the current values alongside **Maximum metadata age** / **Maximum component age** to understand the full lifecycle.
+5. If a policy change is needed, document the reason, owner, upstream load impact, rollback plan, and test before saving.
 
-Giá trị `1440` phút là mặc định Sonatype công bố, không có nghĩa tất cả tổ chức đang dùng 24 giờ. Người vận hành phải **đọc giá trị thực** đang cấu hình; việc trước đây thay từ 1.440 xuống 15 phút có thể là quyết định đã được cân nhắc để hỗ trợ pipeline đối tác.
+The value `1440` minutes is Sonatype's documented default, not a guarantee that every organization runs 24 hours. Operators must **read the actual configured value**; a previous reduction from 1,440 to 15 minutes might have been a deliberate decision to support a partner pipeline.
 
-### 7.2. Cân nhắc khi giảm TTL
+### 7.2. Considerations When Lowering TTL
 
-Nếu proxy tới hosted nội bộ/đối tác vừa được publish thường xuyên, chờ 24 giờ có thể không đáp ứng SLA. Có thể đánh giá **TTL nhỏ hơn**, chẳng hạn 5, 15 hoặc 30 phút trong môi trường thử nghiệm, theo yêu cầu nghiệp vụ.
+If a proxy targets a frequently updated internal or partner hosted repo, waiting 24 hours may violate SLAs. You can evaluate a **smaller TTL**—such as 5, 15, or 30 minutes—in a test environment per business requirements.
 
-Đây là **ví dụ tham số để đo**, không phải mức tối ưu chung:
+These are **example parameters to measure**, not universal optima:
 
-| Loại upstream | Hành vi | Định hướng chính sách |
+| Upstream Type | Behavior | Policy Direction |
 |---|---|---|
-| Public registry lớn, nhiều package không tồn tại | Nhiều request lặp lại; nguy cơ rate limit | Giữ NFC enabled và TTL đủ dài trừ khi có lý do rõ |
-| Nội bộ/đối tác publish version mới liên tục | Nhiều artifact bị hỏi trước khi xuất hiện | Giảm TTL có kiểm soát hoặc đồng bộ publish/consumer tốt hơn |
-| Registry có rate limit thấp hoặc kết nối đắt | Mỗi miss gây thêm round trip và chi phí | Tránh TTL quá thấp và hạn chế request vô ích |
-| Pipeline cần artifact ngay sau publish | Độ tươi quan trọng hơn một số cache hit | Thiết kế trigger sau publish, kiểm tra readiness và invalidate có chọn lọc |
-| Upstream không đáng tin cậy | Có nguy cơ 404 do upstream/routing bất thường | Ưu tiên khắc phục upstream/policy; không tắt NFC tùy tiện |
+| Large public registry, many nonexistent lookups | Frequent repeated requests; rate-limit risk | Keep NFC enabled and TTL sufficiently long unless clearly justified |
+| Internal/partner publishing new versions continuously | Many artifacts queried before appearing | Lower TTL carefully or improve publish/consumer synchronization |
+| Registry with low rate limits or expensive links | Every miss adds round-trips and cost | Avoid overly low TTLs and curb futile requests |
+| Pipelines needing artifacts immediately after publish | Freshness outweighs some cache hits | Design post-publish triggers, readiness checks, and selective invalidation |
+| Unreliable upstream | Risk of 404s due to abnormal upstream/routing issues | Fix upstream/policies first; do not disable NFC arbitrarily |
 
-**Trade-off:** TTL ngắn giảm cửa sổ 404 lỗi thời nhưng tăng số request đến upstream. TTL dài giảm request nhưng khiến artifact mới xuất hiện chậm sau một lần missing trước đó. Đừng tắt NFC toàn bộ registry chỉ vì một package xuất hiện chậm; phải hiểu request volume, dependency patterns và SLA.
+**Trade-off:** A short TTL shrinks the stale-404 window but increases upstream request load. A long TTL reduces upstream requests but delays newly published artifacts after a prior miss. Do not disable NFC across an entire registry just because one package appeared late; understand request volume, dependency patterns, and SLAs.
 
-### 7.3. Cân nhắc bảo mật và provenance
+### 7.3. Security and Provenance Considerations
 
-Không nên tạo một cơ chế tự động “thấy 404 là tắt cache hoặc chuyển sang registry public khác”. Việc bypass Nexus có thể:
+Never build an automatic fallback that “on 404, disables cache or switches to another public registry.” Bypassing Nexus can:
 
-- Vượt qua kiểm soát nguồn package và Repository Firewall/policy intake đang được áp dụng.
-- Làm client tải một gói trùng tên từ nguồn không được phê duyệt (**dependency confusion**).
-- Phá khả năng truy vết package/digest và gây khác biệt giữa dev/CI/production.
-- Tiết lộ package name nội bộ cho registry ngoài.
+- Circumvent package source controls and Repository Firewall/intake policies.
+- Cause clients to download an identically named package from an unapproved source (**dependency confusion**).
+- Break package/digest traceability and create divergence between dev, CI, and production.
+- Leak internal package names to external registries.
 
-Nếu thư viện nội bộ chưa có ở Nexus, ưu tiên xác minh **pipeline publish và nguồn gốc thật**, thay vì thêm một public fallback vào Maven/npm/Docker client.
+If an internal library is missing from Nexus, first verify the **publish pipeline and true origin**, rather than adding a public fallback in Maven/npm/Docker clients.
 
-## 8. Làm mới bằng Invalidate Cache đúng phạm vi
+## 8. Refreshing Safely via Scoped Invalidate Cache
 
-### 8.1. Tác dụng thực tế của Invalidate Cache
+### 8.1. Actual Effect of Invalidate Cache
 
-Theo Sonatype, **Invalidate Cache**:
+According to Sonatype, **Invalidate Cache**:
 
-- Làm stale các giá trị cached liên quan **Maximum metadata age** và **Maximum component age** để request kế tiếp có thể kiểm tra lại upstream.
-- **Xóa/purge Not Found Cache** của repository proxy liên quan.
-- **Không xóa file binary/component đã cache** trong blob store.
-- Có thể áp dụng tới các member liên quan nếu invalidate **group**; vì vậy nhóm có nhiều proxy có thể tạo nhiều HTTP request upstream ở lần sử dụng tiếp theo.
+- Marks cached values tied to **Maximum metadata age** and **Maximum component age** as stale so the next request can recheck upstream.
+- **Clears/purges the Not Found Cache** of the relevant proxy repository.
+- **Does not delete cached binary/component files** in the blob store.
+- Can apply to relevant members if run on a **group**; thus a group with many proxies can generate significant upstream HTTP traffic on subsequent reads.
 
-**Không nhầm** với `Cleanup Policy`, xóa component, `Compact Blob Store` hay rebuild search index. Những thao tác đó có mục đích và rủi ro khác, **không phải cách tiêu chuẩn để chữa stale 404 do NFC**.
+**Do not confuse** this with `Cleanup Policy`, component deletion, `Compact Blob Store`, or rebuilding search indexes. Those operations have different purposes and risks, and **are not standard fixes for stale 404s caused by NFC**.
 
-### 8.2. Thao tác trên giao diện
+### 8.2. UI Procedure
 
-Quy trình khuyến nghị trong sự cố:
+Recommended workflow during an incident:
 
-1. Xác nhận bằng chứng: upstream có artifact, path đúng, NFC proxy có thể đang giữ negative result.
-2. Chọn **proxy repository** có liên quan trong **Settings → Repositories**.
-3. Thực hiện **Invalidate Cache** trên đúng proxy bằng tài khoản có quyền và theo quy trình thay đổi đã được phê duyệt.
-4. Ghi thời điểm thao tác và repository bị ảnh hưởng.
-5. Thử lại GET **đúng path** trên proxy/group, sau đó chạy Maven/npm/Docker client với cache được kiểm soát.
-6. Theo dõi upstream request rate, lỗi 429/5xx và các pipeline khác sau khi cache được làm mới.
+1. Confirm evidence: upstream has the artifact, path is correct, and proxy NFC may hold the negative entry.
+2. Select the relevant **proxy repository** under **Settings → Repositories**.
+3. Run **Invalidate Cache** on that exact proxy using an authorized account under approved change procedures.
+4. Record the timestamp and affected repository.
+5. Retry GET for the **exact path** on the proxy/group, then run the Maven/npm/Docker client with a controlled cache.
+6. Monitor upstream request rates, 429/5xx errors, and other pipelines after the refresh.
 
-Khi một group có nhiều member, invalidate **proxy mục tiêu** thường là bước có tác động hẹp hơn. Chỉ invalidate group nếu cần làm mới metadata/group hoặc các member liên quan và đã chấp nhận tác động lan rộng.
+When a group has multiple members, invalidating the **target proxy** is usually the narrower action. Only invalidate the group if group metadata or multiple members truly need refreshing and the broader impact is accepted.
 
-### 8.3. REST API cho automation có phê duyệt
+### 8.3. REST API for Approved Automation
 
-Nexus REST API có endpoint:
+The Nexus REST API provides:
 
 ~~~http
 POST /service/rest/v1/repositories/{repositoryName}/invalidate-cache
 ~~~
 
-API áp dụng cho **proxy hoặc group**, theo tài liệu tham chiếu của Nexus. Ví dụ dùng `curl` để invalidate **một proxy đã xác định rõ**:
+This endpoint applies to a **proxy or group**, per Nexus API reference. Example using `curl` to invalidate **a clearly identified proxy**:
 
 ~~~bash
 NEXUS="https://nexus.example.org"
 TARGET_REPOSITORY="maven-partner-proxy"
 
-# Lệnh này gây thay đổi trạng thái cache: chỉ chạy sau phê duyệt.
-# curl -u chỉ nêu username, có thể hỏi password tương tác;
-# không nhúng password/token vào URL hoặc source code.
+# This command mutates cache state: run only after approval.
+# curl -u specifies username only so it can prompt interactively;
+# never embed passwords/tokens in URLs or source code.
 curl -sS -u ops-repository-admin -X POST \
   -o /dev/null -w 'invalidate_http=%{http_code}\n' \
   "$NEXUS/service/rest/v1/repositories/$TARGET_REPOSITORY/invalidate-cache"
 ~~~
 
-Không chạy lệnh này trên production trong bài tập khi chưa có quyền và change approval. Mã HTTP thành công tùy endpoint/version; nên kiểm tra status và response theo API instance, **không tuyên bố thành công chỉ vì command đã thực thi**. Nếu trả 401/403, kiểm tra quyền API; nếu 404, xác minh tên repository và API base path.
+Do not run this command against production during training without authorization and change approval. Success HTTP codes vary by endpoint/version; verify status and response against your API instance rather than **declaring success just because the command ran**. On 401/403, check API permissions; on 404, verify the repository name and API base path.
 
-**Trong automation CI:** không phát token quản trị Nexus cho tất cả pipeline dự án. Nếu muốn invalidate sau khi upstream publish, dùng workflow riêng có bảo vệ, chỉ cho phép repository định danh được phê duyệt, hạn chế tần suất và ghi audit. Một cơ chế tốt hơn đôi khi là cho consumer chờ **bằng chứng upstream và Nexus đã sẵn sàng** thay vì xóa cache trên mọi lần build.
+**In CI automation:** do not hand out Nexus admin tokens to all project pipelines. If post-publish invalidation is needed, use a dedicated protected workflow restricted to approved repository names, rate-limited, and audited. Often a better pattern is having consumers wait for **readiness proof from upstream and Nexus** rather than invalidating cache on every build.
 
-### 8.4. Điều cần lưu ý sau invalidate
+### 8.4. Post-Invalidation Caveats
 
-- Request sau invalidate vẫn có thể trả 404 nếu upstream chưa có nội dung hoặc path/quyền sai.
-- Maven/Gradle/npm client có thể còn cache kết quả thất bại và không tạo request mới; hãy kiểm tra bằng client test/cụ thể.
-- Group metadata có thể được làm mới ở thời điểm khác tùy format và cấu hình; cần so proxy trực tiếp và group.
-- Ở giờ cao điểm, invalidate nhiều group/proxy có thể làm tăng đột biến outbound requests. Giới hạn và theo dõi tác động.
-- Nếu một artifact bị tạm khóa bởi policy bảo mật, **invalidate không được dùng để vượt qua quyết định chặn**.
+- Requests after invalidation can still return 404 if the upstream lacks the content or paths/permissions are wrong.
+- Maven/Gradle/npm clients may still cache prior failures and avoid making a new request; verify with an isolated test client.
+- Group metadata may refresh on a different schedule depending on format and settings; compare direct proxy vs. group.
+- During peak hours, invalidating multiple groups/proxies can spike outbound requests. Scope carefully and monitor impact.
+- If an artifact is quarantined/blocked by a security policy, **invalidation must never be used to bypass the block**.
 
-## 9. Thiết kế vận hành để tránh negative cache gây gián đoạn CI
+## 9. Operational Design to Prevent Negative Cache CI Disruptions
 
-### 9.1. Không cho consumer chạy trước khi producer publish
+### 9.1. Do Not Let Consumers Run Before Producers Publish
 
-Đối với upstream nội bộ hoặc đối tác do doanh nghiệp kiểm soát, một cấu hình cache tốt không cứu được pipeline có thứ tự không đúng.
+For internal or partner-controlled upstreams, even optimal cache tuning cannot save an out-of-order pipeline.
 
 ~~~mermaid
 flowchart TD
-    Build["Producer build + test"] --> Publish["Publish vào upstream hosted"]
-    Publish --> Verify["Read-back từ upstream bằng read-only account"]
-    Verify --> Ready{"POM/JAR/manifest thực sự sẵn sàng?"}
-    Ready -->|Không| Wait["Điều tra publish, chưa kích hoạt consumer"]
-    Ready -->|Có| ProxyCheck["Kiểm tra qua Nexus proxy/group"]
-    ProxyCheck --> ProxyReady{"Proxy đọc được?"}
-    ProxyReady -->|Không| Diagnose["Xem NFC/TTL/metadata/quyền; invalidate có kiểm soát"]
+    Build["Producer build + test"] --> Publish["Publish to upstream hosted"]
+    Publish --> Verify["Read-back from upstream with read-only account"]
+    Verify --> Ready{"POM/JAR/manifest actually ready?"}
+    Ready -->|No| Wait["Investigate publish, hold consumer trigger"]
+    Ready -->|Yes| ProxyCheck["Check via Nexus proxy/group"]
+    ProxyCheck --> ProxyReady{"Readable via proxy?"}
+    ProxyReady -->|No| Diagnose["Check NFC/TTL/metadata/permissions; controlled invalidate"]
     Diagnose --> ProxyCheck
-    ProxyReady -->|Có| Consume["Kích hoạt CI consumer"]
-    Consume --> Record["Ghi GAV/digest/checksum và kết quả"]
+    ProxyReady -->|Yes| Consume["Trigger CI consumer"]
+    Consume --> Record["Record GAV/digest/checksum and outcome"]
 ~~~
 
-Nếu hai hệ thống là **cùng Nexus instance**, cân nhắc cho client dùng group có **hosted member** trực tiếp thay vì publish vào một upstream rồi đọc lại qua proxy không cần thiết. Nếu upstream do đối tác kiểm soát, cần giao thức bàn giao version/đường dẫn và xác minh publication hoàn tất trước khi fan-out CI.
+If both systems are on the **same Nexus instance**, consider having clients read a group containing the **hosted member** directly instead of publishing to an upstream and re-proxying unnecessarily. If a partner controls the upstream, establish a version/path handoff protocol and confirm publication completes before fanning out CI jobs.
 
-### 9.2. Thiết lập SLA theo mức độ thay đổi của nguồn
+### 9.2. Set SLAs Based on Source Volatility
 
-Một chính sách cache không nên được chọn chỉ theo cảm giác “càng thấp càng mới”. Ví dụ:
+A cache policy should not be picked by intuition (“shorter is fresher”). For example:
 
-- **Maven releases công cộng**: artifact version thường bất biến; NFC mặc định có thể hợp lý khi nhiều dependency sai.
-- **Partner Maven releases**: đối tác phát hành 20 lần/ngày, CI nhiều khi hỏi version chưa có; cần TTL thấp hơn, nhưng đo trước outbound load.
-- **npm public**: package metadata/dist-tag thay đổi; phối hợp NFC với metadata max age và policy supply chain.
-- **Docker proxy**: tag có thể mutable; cần xem cả component cache age khi image tag đã tồn tại, chứ không chỉ NFC.
+- **Public Maven releases**: versions are typically immutable; default NFC is sensible when builds contain typos.
+- **Partner Maven releases**: partner releases 20 times/day and CI often polls early; lower TTLs may be needed, after measuring outbound load.
+- **Public npm**: package metadata/dist-tags change; coordinate NFC with metadata max age and supply chain policies.
+- **Docker proxies**: tags can be mutable; check component cache age for existing tags, not just NFC.
 
-Tạo bảng theo dõi cho từng proxy: owner, remote URL, format, thông số max-age, NFC enabled/TTL, lưu lượng request, mức lỗi 404/429/5xx, đường xử lý khi upstream publish gói mới.
+Maintain an inventory table per proxy: owner, remote URL, format, max-age parameters, NFC enabled/TTL, request volume, 404/429/5xx rates, and handling steps when upstream publishes new packages.
 
-### 9.3. Tránh spam retry
+### 9.3. Avoid Retry Spam
 
-Nếu CI thiếu package do NFC, retry mỗi giây trên hàng trăm runner **không chắc giúp thấy nhanh hơn** trong TTL. Nó chỉ tạo lưu lượng tới Nexus và tăng log. Dùng exponential backoff có giới hạn trong workflow hợp lệ, phân biệt lỗi tạm thời với version/path sai và dừng sau khoảng chờ có SLA. Khi có publication event tin cậy, dùng nó để điều phối consumer thay vì đoán thời điểm có gói.
+If CI is missing a package due to NFC, retrying every second across hundreds of runners **is unlikely to surface it any faster** within the TTL window. It just floods Nexus with traffic and bloats logs. Use bounded exponential backoff in legitimate workflows, distinguish transient failures from wrong versions/paths, and stop after an SLA-defined wait. When reliable publication events exist, trigger consumers from those events instead of polling blindly.
 
-## 10. Monitoring và dấu hiệu cần cảnh báo
+## 10. Monitoring and Meaningful Alert Signals
 
-### 10.1. Những số liệu nên ghi
+### 10.1. Metrics Worth Recording
 
-| Nhóm chỉ số | Mục đích | Nguồn quan sát |
+| Metric Group | Purpose | Observation Source |
 |---|---|---|
-| HTTP status theo repository/format | Phát hiện tăng 404 bất thường | Nexus access/request logs, reverse proxy/ingress |
-| Outbound request đến upstream | Biết proxy có hỏi lại hay không, nhận diện retry/rate limit | Nexus outbound logs/metrics, network telemetry |
-| Tỷ lệ 429/5xx/timeout | Phát hiện upstream quá tải hoặc mạng lỗi | HTTP telemetry và logs |
-| Thời gian từ publish tới first successful proxy read | Đo mức độ tươi thực tế theo SLA | Producer CI event + consumer test |
-| Tần suất manual invalidate | Phát hiện cấu hình TTL không phù hợp hoặc pipeline hỏi trước publish | Audit/change log |
-| Số cache invalidation theo group | Đánh giá tác động trên nhiều proxy | Repository management audit |
-| Metadata/component/NFC TTL | Giúp liên hệ sự cố với chính sách cache | Nexus repository config snapshot |
-| Nexus/CI client cache hit | Phân biệt cache của runner và cache của server | CI build log và monitoring |
+| HTTP status by repository/format | Detect abnormal 404 spikes | Nexus access/request logs, reverse proxy/ingress |
+| Outbound requests to upstream | Confirm whether proxy re-queries remote, spot retries/rate limits | Nexus outbound logs/metrics, network telemetry |
+| 429/5xx/timeout rates | Detect upstream overload or network faults | HTTP telemetry and logs |
+| Time from publish to first successful proxy read | Measure actual freshness against SLA | Producer CI events + consumer tests |
+| Manual invalidation frequency | Spot ill-suited TTLs or consumers polling before publish | Audit/change logs |
+| Cache invalidations by group | Assess multi-proxy blast radius | Repository management audit |
+| Metadata/component/NFC TTLs | Correlate incidents with cache policies | Nexus repository config snapshots |
+| Nexus vs. CI client cache hits | Separate runner cache from server cache | CI build logs and monitoring |
 
-Không giả định mọi phiên bản Nexus xuất sẵn một metric tên `negative_cache_hits`. Nếu không có counter công khai, thu thập bằng chứng từ **log, timeline request** và sự chênh lệch giữa upstream trực tiếp với proxy. Bật logging chi tiết phải có thời hạn và được phê duyệt vì log có thể chứa package names, URL nội bộ hoặc thông tin nhạy cảm.
+Do not assume every Nexus version exposes a built-in metric named `negative_cache_hits`. If no public counter exists, gather evidence from **logs, request timelines**, and discrepancies between direct upstream and proxy responses. Time-box and authorize verbose debug logging because logs may capture package names, internal URLs, or sensitive metadata.
 
-### 10.2. Alert có ý nghĩa hơn “mọi 404 đều là sự cố”
+### 10.2. Alerts Smarter Than “Every 404 Is an Incident”
 
-Một tỷ lệ 404 cao có thể đến từ package/version sai trong ứng dụng; không phải cứ 404 là Nexus hỏng. Cảnh báo nên xét đồng thời:
+A high 404 rate can stem from typos in application dependencies; not every 404 means Nexus is broken. Useful alerts combine conditions:
 
-- Một artifact **được xác nhận đã publish** nhưng **liên tục không tải được qua proxy** sau cửa sổ TTL/SLA.
-- 404 mới xuất hiện đồng loạt sau thay đổi group member, proxy URL hoặc chính sách auth.
-- Upstream bắt đầu trả 429/5xx sau khi giảm TTL hoặc invalidate nhóm lớn.
-- Nhiều CI release job bị chặn dù upstream có package và đúng quyền.
+- An artifact **confirmed published** yet **continuously failing via proxy** beyond the TTL/SLA window.
+- Sudden new 404s immediately after modifying group members, proxy URLs, or auth policies.
+- Upstream starting to return 429/5xx after lowering TTLs or invalidating large groups.
+- Multiple CI release jobs blocked even though the package exists upstream with valid permissions.
 
-Với tỷ lệ request, so sánh theo endpoint và team để tránh trộn 404 do “not found bình thường” với 404 của release quan trọng.
+Segment request rates by endpoint and team so routine “normal not found” noise does not mask critical release 404s.
 
-## 11. Các tình huống xử lý sự cố
+## 11. Troubleshooting Scenarios
 
-### Tình huống A — Maven artifact mới ở đối tác nhưng proxy vẫn 404
+### Scenario A — New Partner Maven Artifact Still Returns 404 on Proxy
 
-**Bối cảnh:** Đối tác publish `com.example.partner:integration-client:4.2.0` lúc 09:05. Trước đó CI đã yêu cầu artifact lúc 09:00 và nhận 404. `maven-partner-proxy` đặt Not Found Cache TTL 1.440 phút.
+**Context:** Partner published `com.example.partner:integration-client:4.2.0` at 09:05. CI had requested it earlier at 09:00 and received 404. `maven-partner-proxy` has Not Found Cache TTL = 1,440 minutes.
 
-**Suy luận:** NFC là ứng viên hợp lý vì request “không tìm thấy” đến trước publication. Không có gì lạ nếu một request tiếp theo qua proxy vẫn trả 404 trong TTL.
+**Reasoning:** NFC is a plausible candidate because the “not found” request occurred prior to publication. Subsequent proxy requests returning 404 during the TTL window are expected.
 
-**Runbook:** xác minh upstream bằng POM/JAR GET có quyền; đọc config proxy và log; thử proxy trực tiếp; nếu đủ bằng chứng thì invalidate **proxy đích** theo change approval; thử lại bằng Maven cache riêng; nếu vẫn 404, kiểm tra metadata, group membership và role.
+**Runbook:** verify upstream via authorized POM/JAR GET; check proxy config and logs; test proxy directly; with sufficient evidence, invalidate the **target proxy** under change approval; retest with an isolated Maven cache; if still 404, inspect metadata, group membership, and roles.
 
-### Tình huống B — Maven POM ở proxy đã có nhưng group chưa thấy
+### Scenario B — Maven POM Present on Proxy, Missing via Group
 
-**Bối cảnh:** GET POM qua `maven-partner-proxy` trả 200, nhưng GET đúng POM qua `maven-company` trả 404.
+**Context:** GET POM through `maven-partner-proxy` returns 200, while GET for the same POM through `maven-company` returns 404.
 
-**Suy luận:** Không thể quy trực tiếp cho NFC còn giữ bản ghi âm của **proxy đối với cùng path** vì proxy đã trả POM. Cần xem **group membership, content selector, metadata group, các điều kiện route và quyền**.
+**Reasoning:** This cannot be blamed directly on proxy NFC holding a negative entry **for that same path**, since the proxy already returned the POM. Check **group membership, content selectors, group metadata, routing rules, and permissions**.
 
-**Runbook:** so member list, thứ tự, quyền dùng credential giống CI; nếu chỉ metadata group lỗi thời, cân nhắc invalidate **group** sau khi đánh giá impact. Không chạy cleanup hoặc xóa blob.
+**Runbook:** compare member lists, ordering, and permissions using the same identity as CI; if only group metadata is stale, consider invalidating the **group** after impact review. Do not run cleanup or delete blobs.
 
-### Tình huống C — npm vừa publish nhưng lockfile không đổi
+### Scenario C — npm Package Just Published, Lockfile Unchanged
 
-**Bối cảnh:** Version `@acme/checkout-utils@2.0.0` đã tồn tại ở upstream và proxy đã trả metadata mới, nhưng `npm ci` vẫn cài bản `1.9.0`.
+**Context:** Version `@acme/checkout-utils@2.0.0` exists upstream and the proxy already returns updated metadata, yet `npm ci` still installs `1.9.0`.
 
-**Suy luận:** Có thể `package-lock.json` vẫn pin 1.9.0. Đây không phải vấn đề NFC nếu `npm view ...@2.0.0` qua Nexus đã thành công.
+**Reasoning:** `package-lock.json` likely pins 1.9.0. This is not an NFC issue if `npm view ...@2.0.0` via Nexus already succeeds.
 
-**Runbook:** kiểm tra semver range, lockfile, registry trong `.npmrc`, version thực đã chọn; cập nhật dependency/lockfile qua quy trình review rồi chạy CI test. Không invalidate toàn registry nếu không cần.
+**Runbook:** inspect semver ranges, lockfile, registry in `.npmrc`, and selected version; update dependencies/lockfile through code review and run CI tests. Do not invalidate the whole registry unnecessarily.
 
-### Tình huống D — Docker tag cũ vẫn trỏ manifest cũ
+### Scenario D — Existing Docker Tag Still Resolves to Old Manifest
 
-**Bối cảnh:** Upstream đổi tag `stable` sang digest mới. Nexus Docker proxy vẫn phục vụ digest cũ; chưa từng có 404 trước đó.
+**Context:** Upstream moved the `stable` tag to a new digest. The Nexus Docker proxy still serves the old digest; there was no prior 404.
 
-**Suy luận:** Đây thiên về **positive component cache/staleness**, không phải negative cache. Hãy kiểm tra maximum component age, upstream, registry manifest và policy immutable-tag của tổ chức.
+**Reasoning:** This points to **positive component caching/staleness**, not negative caching. Check maximum component age, upstream, registry manifests, and your organization's immutable-tag policy.
 
-**Runbook:** xác minh digest upstream qua công cụ được phê duyệt, xem caching policy của Docker proxy và cân nhắc invalidate theo phạm vi; với môi trường release, ưu tiên deployment theo digest đã phê duyệt để tránh tag mutable gây bất ngờ.
+**Runbook:** verify upstream digest via approved tools, review Docker proxy caching policy, and consider scoped invalidation; for release environments, prefer digest-pinned deployments to avoid mutable-tag surprises.
 
-### Tình huống E — CI chạy `mvn -U` vẫn 404
+### Scenario E — CI Runs `mvn -U` and Still Gets 404
 
-**Bối cảnh:** Developer nói đã thêm `-U`, nhưng CI vẫn báo `Could not find artifact`.
+**Context:** A developer reports adding `-U`, yet CI still fails with `Could not find artifact`.
 
-**Suy luận:** `-U` yêu cầu **Maven client** cập nhật thông tin theo policy, không ép Nexus proxy bỏ NFC. Mặt khác, client có thể đang hỏi nhầm group/version hoặc không có quyền.
+**Reasoning:** `-U` instructs the **Maven client** to check updates per policy; it does not force the Nexus proxy to ignore NFC. Additionally, the client might be querying the wrong group/version or lack permissions.
 
-**Runbook:** thử request HTTP đúng POM/JAR tới proxy; kiểm tra upstream và TTL; nếu NFC được xác nhận thì invalidate đúng proxy theo quy trình; sau đó chạy lại `-U` trên cache riêng để tách server/client.
+**Runbook:** test HTTP GET for the exact POM/JAR against the proxy; check upstream and TTLs; if NFC is confirmed, invalidate the specific proxy per procedure; then re-run `-U` with an isolated cache to separate server and client layers.
 
-### Tình huống F — Nhiều 404 do package bị đánh máy sai
+### Scenario F — High 404 Volume Caused by a Misspelled Package
 
-**Bối cảnh:** Một module POM chứa dependency `org.example:utilitiy:3.1` thay vì `org.example:utility:3.1`. Toàn bộ runner CI liên tục hỏi tên sai.
+**Context:** A module POM lists dependency `org.example:utilitiy:3.1` instead of `org.example:utility:3.1`. All CI runners repeatedly request the misspelled name.
 
-**Suy luận:** Đây là một trong những tình huống mà negative cache **đang có ích**, vì lặp lại hỏi upstream sẽ không tạo ra artifact.
+**Reasoning:** This is a case where negative caching **is helping**, because repeatedly querying upstream will never produce the artifact.
 
-**Runbook:** sửa tọa độ, mở PR và khóa version đúng. Không giảm TTL, tắt cache hoặc thêm registry public chỉ để làm im 404.
+**Runbook:** fix the coordinates, open a PR, and lock the right version. Do not lower TTLs, disable caching, or add public registries just to silence 404s.
 
-## 12. Bài tập thực hành: tái hiện negative cache trong staging
+## 12. Hands-On Exercise: Reproducing Negative Cache in Staging
 
-### 12.1. Chuẩn bị môi trường được phép
+### 12.1. Preparing an Authorized Environment
 
-Bài tập chỉ thực hiện ở **Nexus staging/test**, không tác động production:
+Execute this exercise only in **Nexus staging/test**, never affecting production:
 
-- Một **Maven hosted upstream** `maven-upstream-test` được phép upload bản thử.
-- Một **Maven proxy downstream** `maven-upstream-proxy` trỏ đúng URL upstream. Có thể dùng hai instance Nexus hoặc một hệ thống test có cấu hình proxy/remote hợp lệ theo kiến trúc đã duyệt; tránh tạo vòng proxy hoặc xung đột endpoint.
-- Một **Maven group** `maven-training-read` chứa proxy downstream.
-- Một artifact định danh riêng chưa tồn tại, ví dụ `org.example.training:nfc-demo:0.0.7`.
-- Tài khoản test publish chỉ được ghi hosted upstream; account consumer chỉ được read qua proxy/group.
-- Đã ghi lại **NFC Enabled/TTL**, max component age, max metadata age và thời điểm bắt đầu.
+- A **Maven hosted upstream** `maven-upstream-test` where test uploads are allowed.
+- A **downstream Maven proxy** `maven-upstream-proxy` pointing to the upstream URL. You can use two Nexus instances or a single test system with approved proxy/remote configuration; avoid proxy loops or endpoint conflicts.
+- A **Maven group** `maven-training-read` containing the downstream proxy.
+- A dedicated nonexistent artifact, e.g., `org.example.training:nfc-demo:0.0.7`.
+- A test publish account restricted to writing to the hosted upstream; a consumer account restricted to reading via proxy/group.
+- Recorded **NFC Enabled/TTL**, max component age, max metadata age, and start timestamp.
 
-### 12.2. Các bước thực hành
+### 12.2. Hands-On Steps
 
-**Bước 1 — Xác nhận artifact chưa có ở upstream.** Tìm đúng POM/JAR bằng hosted URL và xác nhận nhận Not Found (không phải 401/403). Tránh tìm kiếm bằng tên gần giống.
+**Step 1 — Confirm the artifact is absent upstream.** Query the exact POM/JAR using the hosted URL and verify you get Not Found (not 401/403). Avoid approximate name searches.
 
-**Bước 2 — Tạo lần không tìm thấy đầu tiên qua proxy.** Dùng HTTP GET hoặc một Maven client test với cache độc lập để yêu cầu đúng POM:
+**Step 2 — Trigger the first miss through the proxy.** Use HTTP GET or a test Maven client with an isolated cache to request the exact POM:
 
 ~~~bash
 PROXY_BASE="https://nexus-staging.example.org/repository/maven-upstream-proxy"
@@ -605,93 +605,93 @@ curl -sS -o /dev/null -w 'first_proxy_http=%{http_code}\n' \
   "$PROXY_BASE/$ARTIFACT_PATH"
 ~~~
 
-Lưu timestamp và response. Nếu proxy không trả 404, kiểm tra upstream đã có gói, quyền auth hoặc cấu hình test trước khi tiếp tục. **Không giả định mọi response 404 chắc chắn tạo NFC**: cần đối chiếu request thực sự đi tới remote, trạng thái NFC và log.
+Save the timestamp and response. If the proxy does not return 404, check whether the upstream already had the package, auth permissions, or test config before continuing. **Do not assume every 404 automatically creates an NFC entry**: verify the request actually reached the remote, NFC status, and logs.
 
-**Bước 3 — Publish artifact qua phương thức được hỗ trợ.** Dùng `mvn deploy`, `maven-deploy-plugin` hoặc Gradle `maven-publish` với hosted upstream trong môi trường test. Không chép POM/JAR vào thư mục blob store. Ghi commit/version và bản publish thành công.
+**Step 3 — Publish the artifact via a supported method.** Use `mvn deploy`, `maven-deploy-plugin`, or Gradle `maven-publish` to the test hosted upstream. Do not copy POM/JAR files directly into the blob store directory. Record the commit/version and publish completion.
 
-**Bước 4 — Xác minh upstream đã có dữ liệu.** GET POM/JAR trực tiếp từ upstream bằng account được phép, xác nhận HTTP 200 và checksum nếu cần.
+**Step 4 — Verify the upstream now has the artifact.** GET the POM/JAR directly from upstream using an authorized account, confirming HTTP 200 and checksum if needed.
 
-**Bước 5 — Yêu cầu lại qua proxy trong TTL.** Dùng cùng URL và so trạng thái; với NFC enabled và dữ liệu còn trong thời hạn, bạn có thể quan sát lại kết quả không tìm thấy dù upstream hiện đã có artifact. Nếu không tái hiện được, có thể request đầu chưa tạo NFC, cache đã hết hạn/bị invalidate hoặc endpoint được xử lý khác theo format/version. Ghi kết quả thực, không sửa log để khớp kỳ vọng.
+**Step 5 — Re-query via proxy within TTL.** Use the same URL and compare statuses; with NFC enabled and within the TTL window, you may observe the not-found result again even though upstream now holds the artifact. If not reproduced, the initial request may not have triggered NFC, the cache may have expired/invalidated, or the endpoint may be handled differently by format/version. Record real observations—do not alter logs to fit expectations.
 
-**Bước 6 — Thử Invalidate Cache đúng proxy.** Xin phép người quản trị staging, invalidate `maven-upstream-proxy`, rồi gọi lại cùng POM/JAR. Kiểm tra GET qua group với danh tính consumer.
+**Step 6 — Test Invalidate Cache on the specific proxy.** Obtain staging admin permission, invalidate `maven-upstream-proxy`, then re-query the same POM/JAR. Verify GET through the group using the consumer identity.
 
-**Bước 7 — So sánh client cache.** Maven `-U` hoặc cache test mới có ảnh hưởng gì so với HTTP GET trực tiếp? Ghi nhận cả request qua proxy và qua group.
+**Step 7 — Compare client cache.** How do Maven `-U` or a fresh test cache behave compared to direct HTTP GET? Record both proxy and group requests.
 
-**Bước 8 — Thảo luận tối ưu.** Giả sử 100 runner mỗi phút hỏi một version chưa có: TTL 5 phút và 1.440 phút khác nhau thế nào về số lần kiểm tra upstream và thời gian chờ artifact? Không cần bịa số request thực; hãy giải thích rằng request rate, cache key, client concurrency và TTL quyết định lượng traffic.
+**Step 8 — Optimization discussion.** Suppose 100 runners per minute request a nonexistent version: how do a 5-minute TTL and a 1,440-minute TTL differ in upstream checks and artifact wait time? Do not fabricate exact request counts; explain how request rate, cache keys, client concurrency, and TTL govern traffic.
 
-### 12.3. Bảng kết quả cần nộp
+### 12.3. Result Submission Table
 
-| Thử nghiệm | Expected logic | Kết quả thực |
+| Test Step | Expected Logic | Observed Result |
 |---|---|---|
-| Upstream trước publish | 404 đúng vì gói chưa có | Ghi HTTP/time |
-| Proxy request lần đầu | Có thể trả 404 và ghi NFC | Ghi HTTP/log |
-| Upstream sau publish | 200 với đúng POM/JAR | Ghi HTTP/checksum |
-| Proxy sau publish, trước TTL | Có thể vẫn 404 do NFC | Ghi HTTP/time |
-| Proxy sau invalidate | Có thể đọc được gói nếu không có lỗi khác | Ghi HTTP/time |
-| Group sau invalidate | Consumer read được đúng version | Ghi HTTP/time |
-| Maven cache test | Resolve được bằng chính endpoint Nexus | Ghi command/output |
-| Tác động tới upstream | Request có tăng khi cache bị làm mới không? | Ghi logs/metrics |
+| Upstream before publish | 404 accurate because package does not exist | Record HTTP/time |
+| First proxy request | May return 404 and record NFC | Record HTTP/log |
+| Upstream after publish | 200 with valid POM/JAR | Record HTTP/checksum |
+| Proxy after publish, before TTL | May remain 404 due to NFC | Record HTTP/time |
+| Proxy after invalidate | Readable if no other error exists | Record HTTP/time |
+| Group after invalidate | Consumer reads correct version | Record HTTP/time |
+| Maven cache test | Resolves via exact Nexus endpoint | Record command/output |
+| Impact on upstream | Did requests rise upon cache refresh? | Record logs/metrics |
 
-**Yêu cầu kết luận:** chỉ ghi “đã tái hiện negative cache” khi có timeline, bằng chứng upstream có gói và việc thay đổi trạng thái theo hết hạn/invalidate phù hợp. Đừng suy ra mọi 404 trong tương lai đều có nguyên nhân này.
+**Conclusion standard:** only report “reproduced negative cache” when supported by a timeline, proof the upstream had the package, and the corresponding state transition upon expiration/invalidation. Never assume all future 404s share this single cause.
 
-## 13. Câu hỏi ôn tập
+## 13. Review Questions
 
-**Câu 1. Negative cache khác positive cache ở điểm nào?**  
-Negative cache lưu *kết quả đã không tìm thấy* thay vì nội dung/metadata thành công. TTL tránh hỏi lại remote trong thời gian quy định.
+**Q1. How does negative cache differ from positive cache?**  
+Negative cache stores a *not-found result* instead of successful content/metadata. Its TTL avoids re-querying the remote for the configured duration.
 
-**Câu 2. NFC nằm ở Nexus group hay proxy?**  
-Theo tài liệu Sonatype, NFC thuộc các **proxy repository**; group không có NFC riêng. Invalidate group có thể tác động cache các member.
+**Q2. Does NFC live on a Nexus group or proxy?**  
+Per Sonatype documentation, NFC belongs to **proxy repositories**; groups do not have their own NFC. Invalidating a group can affect member caches.
 
-**Câu 3. TTL mặc định của Not Found Cache là bao nhiêu?**  
-Sonatype công bố **1.440 phút / 24 giờ**, nhưng người quản trị phải kiểm tra cấu hình thực tế.
+**Q3. What is the default Not Found Cache TTL?**  
+Sonatype documents **1,440 minutes / 24 hours**, though operators must inspect the actual configured value.
 
-**Câu 4. Vì sao `mvn -U` vẫn có thể thấy 404?**  
-`-U` tác động kiểm tra/cập nhật của Maven client, không buộc Nexus proxy bỏ qua NFC còn hạn.
+**Q4. Why might `mvn -U` still encounter 404?**  
+`-U` governs Maven client update checks and does not force a Nexus proxy to bypass an active NFC entry.
 
-**Câu 5. Có nên disable NFC trên toàn bộ hệ thống không?**  
-Không có lý do chung để làm vậy. Việc disable/giảm TTL tăng request đến upstream, chi phí và nguy cơ rate limit; cần đo theo từng proxy và nhu cầu publication.
+**Q5. Should NFC be disabled system-wide?**  
+There is no general reason to do so. Disabling or slashing TTLs increases upstream requests, cost, and rate-limit risk; tune per proxy based on publication requirements.
 
-**Câu 6. Khi upstream 200 nhưng group 404, làm gì?**  
-So proxy trực tiếp với group, member, quyền, content selector và metadata; không vội invalidate toàn bộ Nexus.
+**Q6. What should you do when upstream returns 200 but the group returns 404?**  
+Compare direct proxy vs. group, members, permissions, content selectors, and metadata; do not immediately invalidate all of Nexus.
 
-**Câu 7. Invalidate Cache có xóa artifact đã cache không?**  
-Sonatype mô tả nó **không xóa cached binary**. Nó làm expire cache age và purge NFC, khiến request sau có thể kiểm tra lại upstream.
+**Q7. Does Invalidate Cache delete cached artifacts?**  
+Sonatype documents that it **does not delete cached binaries**. It expires cache ages and purges NFC so subsequent requests can recheck upstream.
 
-**Câu 8. Một Docker tag vừa đổi digest nhưng trước đó luôn tồn tại thì có chắc là NFC không?**  
-Không. Đây chủ yếu là câu chuyện **positive component cache/manifest staleness** và mutable tags.
+**Q8. If a Docker tag changed its digest but always existed previously, is that definitely NFC?**  
+No. That is primarily **positive component cache/manifest staleness** and mutable tag behavior.
 
-**Câu 9. Vì sao 404 cũng có thể là tín hiệu bảo mật?**  
-Nếu client tự động bỏ Nexus chuyển sang registry public khác khi gặp 404, có thể vượt qua policy và tăng nguy cơ dependency confusion.
+**Q9. Why can a 404 also be a security signal?**  
+If clients automatically fall back from Nexus to public registries upon seeing 404, they can bypass policies and raise dependency confusion risks.
 
-**Câu 10. Có thể chữa NFC bằng cách xóa blob trong data directory không?**  
-Không. Xóa blob trực tiếp có thể phá nhất quán database↔blob và làm mất các artifact đang sử dụng; dùng UI/REST **Invalidate Cache** theo quyền.
+**Q10. Can NFC be fixed by deleting blobs in the data directory?**  
+No. Deleting blobs directly can break database↔blob consistency and delete artifacts in use; use authorized UI/REST **Invalidate Cache** instead.
 
-## 14. Checklist vận hành
+## 14. Operational Checklist
 
-- [ ] Ghi **repository name, format, type và upstream URL**; phân biệt group/proxy/hosted.
-- [ ] Xác nhận đúng GAV/package/tag/digest, repository endpoint và identity của client.
-- [ ] Xác minh **upstream có artifact** bằng thao tác đọc được phép, không chỉ dựa vào log publish.
-- [ ] Đọc các thông số **Not Found Cache Enabled/TTL**, Maximum metadata age, Maximum component age.
-- [ ] Phân biệt 404 thực, NFC còn hiệu lực, metadata lỗi thời và cache ở client.
-- [ ] Với group, thử cùng path qua **proxy member trực tiếp** để thu hẹp phạm vi.
-- [ ] Không dùng `mvn -U` hoặc `npm cache clean` như biện pháp thay thế cho kiểm tra NFC server.
-- [ ] Không xóa/ghi trực tiếp blob store hoặc database nhằm “chữa cache”.
-- [ ] Chỉ **Invalidate Cache** đúng proxy khi đã có bằng chứng và quyền/phê duyệt; hiểu tác động nếu chọn group.
-- [ ] Sau invalidate, thử lại POM/JAR/npm metadata/Docker manifest bằng client/cache được kiểm soát.
-- [ ] Theo dõi outbound request, HTTP 429/5xx, latency và lỗi CI sau thay đổi.
-- [ ] Thiết kế **producer publish → verify → consumer resolve**, hạn chế consumer hỏi version trước thời điểm xuất bản.
-- [ ] Có owner và ngày rà soát định kỳ TTL theo từng proxy; không giảm TTL toàn bộ do một sự cố đơn lẻ.
-- [ ] Lưu biên bản gồm timestamp, endpoint, phiên bản Nexus, tình trạng NFC, HTTP status trước/sau và quyết định thay đổi.
+- [ ] Record **repository name, format, type, and upstream URL**; distinguish group/proxy/hosted.
+- [ ] Verify exact GAV/package/tag/digest, repository endpoint, and client identity.
+- [ ] Confirm **upstream has the artifact** via an authorized read, not just publish logs.
+- [ ] Inspect **Not Found Cache Enabled/TTL**, Maximum metadata age, and Maximum component age.
+- [ ] Distinguish genuine 404s, active NFC entries, stale metadata, and client caches.
+- [ ] For groups, test the same path via the **direct proxy member** to narrow scope.
+- [ ] Do not use `mvn -U` or `npm cache clean` as a substitute for checking server NFC.
+- [ ] Never directly delete/modify the blob store or database to “fix cache.”
+- [ ] Only **Invalidate Cache** on the specific proxy with evidence and approval; understand group impact if targeting a group.
+- [ ] After invalidating, retest the POM/JAR/npm metadata/Docker manifest with a controlled client/cache.
+- [ ] Monitor outbound requests, HTTP 429/5xx, latency, and CI failures after changes.
+- [ ] Design **producer publish → verify → consumer resolve**, minimizing consumer polling before publication.
+- [ ] Assign owners and periodic review dates for per-proxy TTLs; avoid global TTL cuts over a single incident.
+- [ ] Archive records including timestamps, endpoints, Nexus version, NFC state, before/after HTTP status, and change decisions.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-1. [Sonatype — Configurable Repository Fields](https://help.sonatype.com/en/configurable-repository-fields.html): các trường **Not Found Cache Enabled**, **Not Found Cache TTL** (mặc định 1.440 phút) và các nhóm cấu hình repository.
-2. [Sonatype Support — How should I configure Proxy Repository Cache setting](https://support.sonatype.com/hc/en-us/articles/115010182627-How-should-I-configure-Proxy-Repository-Cache-setting): phân biệt maximum component age, maximum metadata age, negative cache và tác dụng invalidate.
-3. [Sonatype — Repository Actions](https://help.sonatype.com/en/repository-actions.html): **Invalidate Cache** đối với proxy/group, purge NFC, metadata/component cache và tác động đến group members.
-4. [Sonatype Support — Repository: Troubleshooting Artifact Download Failures](https://support.sonatype.com/hc/en-us/articles/23865666617747-Repository-Troubleshooting-Artifact-Download-Failures): NFC chỉ ở proxy, các nguyên nhân 404 khác như group membership, quyền và metadata.
-5. [Sonatype — Repository Types](https://help.sonatype.com/en/repository-types.html): hành vi hosted/proxy/group và cache trong repository proxy.
-6. [Sonatype — Nexus Repository API Reference](https://help.sonatype.com/en/api-reference.html): endpoint `POST /v1/repositories/{repositoryName}/invalidate-cache` trong REST API.
-7. [Sonatype — Scaling with Proxy Nodes](https://help.sonatype.com/en/scaling-with-proxy-nodes.html): cân nhắc cache giữa proxy nodes và hệ thống upstream.
-8. [Apache Maven — Introduction to Repositories](https://maven.apache.org/guides/introduction/introduction-to-repositories.html): remote/local Maven repository và hành vi phân giải dependency.
-9. [npm — Configuring npm](https://docs.npmjs.com/cli/v10/using-npm/config): registry, cache và cấu hình npm client.
-10. [Docker — Registry HTTP API V2](https://distribution.github.io/distribution/spec/api/): manifest, blob, HTTP response và mã lỗi trong Docker registry protocol.
+1. [Sonatype — Configurable Repository Fields](https://help.sonatype.com/en/configurable-repository-fields.html): **Not Found Cache Enabled**, **Not Found Cache TTL** (default 1,440 minutes), and repository configuration sections.
+2. [Sonatype Support — How should I configure Proxy Repository Cache setting](https://support.sonatype.com/hc/en-us/articles/115010182627-How-should-I-configure-Proxy-Repository-Cache-setting): distinguishing maximum component age, maximum metadata age, negative cache, and invalidation effects.
+3. [Sonatype — Repository Actions](https://help.sonatype.com/en/repository-actions.html): **Invalidate Cache** for proxy/group, NFC purging, metadata/component cache, and group member impact.
+4. [Sonatype Support — Repository: Troubleshooting Artifact Download Failures](https://support.sonatype.com/hc/en-us/articles/23865666617747-Repository-Troubleshooting-Artifact-Download-Failures): proxy-only NFC and other 404 causes such as group membership, permissions, and metadata.
+5. [Sonatype — Repository Types](https://help.sonatype.com/en/repository-types.html): hosted/proxy/group behavior and proxy caching.
+6. [Sonatype — Nexus Repository API Reference](https://help.sonatype.com/en/api-reference.html): `POST /v1/repositories/{repositoryName}/invalidate-cache` in the REST API.
+7. [Sonatype — Scaling with Proxy Nodes](https://help.sonatype.com/en/scaling-with-proxy-nodes.html): cache considerations across proxy nodes and upstreams.
+8. [Apache Maven — Introduction to Repositories](https://maven.apache.org/guides/introduction/introduction-to-repositories.html): remote/local Maven repositories and dependency resolution behavior.
+9. [npm — Configuring npm](https://docs.npmjs.com/cli/v10/using-npm/config): registries, caching, and npm client configuration.
+10. [Docker — Registry HTTP API V2](https://distribution.github.io/distribution/spec/api/): manifests, blobs, HTTP responses, and error codes in the Docker registry protocol.

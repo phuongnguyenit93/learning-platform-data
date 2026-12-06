@@ -1,44 +1,44 @@
-# Standalone mode và distributed mode
+# Standalone Mode and Distributed Mode
 
-## Mục tiêu
+## Objectives
 
-Kafka Connect có hai cách triển khai worker: standalone và distributed. Cả hai đều chạy source connector để đưa dữ liệu từ hệ thống bên ngoài vào Kafka, hoặc sink connector để chuyển dữ liệu từ Kafka sang hệ thống đích. Khác biệt lớn nhất nằm ở cách worker quản lý offset, lưu cấu hình, phân phối task và phục hồi khi một process gặp sự cố.
+Kafka Connect has two ways to deploy workers: standalone and distributed. Both run source connectors to bring data from external systems into Kafka, or sink connectors to move data from Kafka to destination systems. The biggest differences lie in how workers manage offsets, store configurations, distribute tasks, and recover when a process fails.
 
-Standalone phù hợp cho học tập, thử connector hoặc một tiến trình thu thập dữ liệu đơn giản. Distributed phù hợp cho production khi cần nhiều worker, tự phân phối task và tiếp tục hoạt động khi một worker bị lỗi. Chọn mode sai có thể tạo single point of failure, duplicate processing hoặc mất vị trí đọc khi khởi động lại.
+Standalone fits learning, testing connectors, or a simple data collection process. Distributed fits production when you need multiple workers, automatic task distribution, and continued operation when one worker fails. Choosing the wrong mode can introduce a single point of failure, duplicate processing, or loss of reading position upon restart.
 
-Bài học này giải thích kiến trúc hai mode, cấu hình worker, internal topics, REST API, cách mở rộng và quy trình chuyển đổi.
+This lesson explains the architecture of both modes, worker configurations, internal topics, the REST API, scaling, and the migration procedure.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt worker, connector và task.
-- Mô tả cách standalone và distributed lưu trạng thái, offset.
-- Cấu hình và khởi chạy mỗi mode.
-- Thiết kế internal topics cho distributed cluster.
-- Quản lý connector qua REST API và kiểm tra task status.
-- Mở rộng worker, triển khai plugin đồng nhất và xử lý rebalance.
-- Chọn mode theo yêu cầu availability, throughput và vận hành.
+- Distinguish between worker, connector, and task.
+- Describe how standalone and distributed store state and offsets.
+- Configure and start each mode.
+- Design internal topics for a distributed cluster.
+- Manage connectors via the REST API and check task status.
+- Scale workers, deploy plugins consistently, and handle rebalances.
+- Choose a mode based on availability, throughput, and operational requirements.
 
-## 1. Kafka Connect gồm những thành phần nào?
+## 1. What components make up Kafka Connect?
 
-Kafka Connect là framework tích hợp dữ liệu chạy độc lập với ứng dụng producer/consumer thông thường. Một Connect worker là process JVM chạy runtime của framework và thực thi connector tasks.
+Kafka Connect is a data integration framework that runs independently of ordinary producer/consumer applications. A Connect worker is a JVM process running the framework runtime and executing connector tasks.
 
-| Thành phần | Vai trò |
+| Component | Role |
 |---|---|
-| Worker | Process Kafka Connect; nạp plugin, nhận cấu hình và quản lý lifecycle của connector/task |
-| Connector | Thành phần định nghĩa cách kết nối với hệ thống nguồn hoặc đích, tạo và quản lý tasks |
-| Task | Đơn vị công việc thực tế; đọc dữ liệu từ source hoặc ghi dữ liệu sang sink |
-| Converter | Chuyển đổi giữa Kafka Connect data model và bytes được ghi/đọc trong Kafka |
-| Transformation (SMT) | Biến đổi nhẹ từng record như đổi tên field, thêm metadata hoặc route topic |
-| Plugin | Gói chứa connector, converter, transformation hoặc thành phần mở rộng |
-| Offset | Vị trí tiến độ của source hoặc sink connector để tiếp tục sau restart |
+| Worker | Kafka Connect process; loads plugins, receives configs, and manages connector/task lifecycles |
+| Connector | Component defining how to connect to a source or destination system, creating and managing tasks |
+| Task | Actual unit of work; reads data from a source or writes data to a sink |
+| Converter | Translates between the Kafka Connect data model and bytes written to/read from Kafka |
+| Transformation (SMT) | Lightweight per-record transformation such as renaming fields, adding metadata, or routing topics |
+| Plugin | Package containing connectors, converters, transformations, or extensions |
+| Offset | Progress position of a source or sink connector to resume after a restart |
 
-Ví dụ source connector đọc bảng orders từ database. Connector có thể chia công việc thành nhiều tasks, mỗi task đọc một tập bảng hoặc một phạm vi dữ liệu. Các tasks phát record vào Kafka topic. Sink connector thực hiện chiều ngược lại: đọc topic và ghi record vào database, search engine hoặc object storage.
+For example, a source connector reads the `orders` table from a database. The connector can split the work into multiple tasks, each reading a set of tables or a data range. Tasks emit records into Kafka topics. A sink connector performs the reverse: reading topics and writing records to a database, search engine, or object storage.
 
-`tasks.max` là giới hạn số task tối đa mà connector được phép tạo. Connector có thể tạo ít hơn vì khả năng song song phụ thuộc vào plugin, số partition, số bảng hoặc cách chia nguồn. Tăng `tasks.max` không bảo đảm throughput tăng tương ứng.
+`tasks.max` is the maximum number of tasks a connector is allowed to create. A connector may create fewer because parallelism depends on the plugin, partition count, table count, or source splitting. Increasing `tasks.max` does not guarantee a proportional increase in throughput.
 
 ## 2. Standalone mode
 
-Trong standalone mode, toàn bộ công việc của một Connect worker chạy trong một process. Worker có thể chạy một hoặc nhiều connector; các task được thực thi bằng những thread trong cùng process.
+In standalone mode, all work of a Connect worker runs inside a single process. The worker can run one or more connectors; tasks execute on threads within the same process.
 
 ```mermaid
 flowchart TD
@@ -54,21 +54,21 @@ flowchart TD
     B --> I[Local offset file]
 ```
 
-Đặc điểm:
+Characteristics:
 
-- Khởi động một process bằng `connect-standalone.sh`.
-- Cấu hình worker được truyền qua một file properties.
-- Có thể truyền thêm một hoặc nhiều file cấu hình connector khi khởi động; các connector này cùng chạy trong process đó.
-- Có thể tạo connector bằng REST API sau khi worker đã chạy.
-- Source connector lưu offset vào file local được khai báo bởi `offset.storage.file.filename`.
-- Không có cơ chế tự phân phối task giữa nhiều standalone worker.
-- Nếu process hoặc máy chủ dừng, toàn bộ connector/task trong process đó dừng theo.
+- Starts a single process using `connect-standalone.sh`.
+- Worker configuration is passed via a properties file.
+- One or more connector configuration files can be passed at startup; those connectors run together in that process.
+- Connectors can also be created via the REST API after the worker has started.
+- Source connectors store offsets in a local file declared by `offset.storage.file.filename`.
+- There is no mechanism to automatically distribute tasks across multiple standalone workers.
+- If the process or host stops, all connectors/tasks in that process stop.
 
-Standalone không có fault tolerance ở cấp Connect cluster. Có thể khởi động lại worker và tiếp tục từ offset file còn nguyên, nhưng không có worker khác tự nhận task trong thời gian process chính bị lỗi.
+Standalone has no Connect-cluster-level fault tolerance. You can restart the worker and resume if the offset file remains intact, but no other worker automatically takes over tasks while the primary process is down.
 
 ### 2.1. Offset file
 
-Ví dụ:
+Example:
 
 ```properties
 bootstrap.servers=localhost:9092
@@ -80,29 +80,29 @@ offset.storage.file.filename=/var/lib/kafka-connect/standalone.offsets
 offset.flush.interval.ms=10000
 ```
 
-`offset.storage.file.filename` là nơi lưu source connector offsets trong standalone mode. Thư mục chứa file phải tồn tại, có quyền ghi và nằm trên storage bền vững nếu cần tiếp tục sau khi máy/container được thay thế.
+`offset.storage.file.filename` is where source connector offsets are stored in standalone mode. The directory containing the file must exist, be writable, and reside on persistent storage if you need to resume after a machine or container replacement.
 
-File này không phải nơi lưu mọi offset của Connect. Sink connector tiêu thụ Kafka bằng consumer group; tiến độ đọc của sink được Kafka lưu trong consumer group offsets trên broker. Khi điều tra hoặc sao lưu standalone, cần phân biệt source offset file với sink consumer offsets.
+This file does not store every offset in Connect. Sink connectors consume Kafka using a consumer group; sink reading progress is stored by Kafka in consumer group offsets on the brokers. When investigating or backing up standalone, distinguish the source offset file from sink consumer offsets.
 
-Không đặt cùng một offset file cho nhiều standalone worker chạy đồng thời. Mỗi process standalone quản lý trạng thái riêng; chúng không tham gia cùng một Connect cluster để điều phối task.
+Do not configure the same offset file for multiple concurrently running standalone workers. Each standalone process manages its own state; they do not join a Connect cluster to coordinate tasks.
 
-Nếu file offset bị xóa hoặc mất, source connector có thể đọc lại từ vị trí ban đầu hoặc vị trí mặc định do plugin quyết định. Hậu quả có thể là phát lại dữ liệu và tạo duplicate ở downstream. Hành vi cụ thể phụ thuộc connector và cách nó xác định source partition/offset.
+If the offset file is deleted or lost, the source connector may re-read from the initial position or a default position decided by the plugin. The consequence can be replaying data and creating duplicates downstream. Exact behavior depends on the connector and how it defines source partitions/offsets.
 
-### 2.2. Khởi chạy standalone
+### 2.2. Starting standalone
 
-Lệnh:
+Command:
 
 ```bash
 bin/connect-standalone.sh config/connect-standalone.properties config/orders-source.properties
 ```
 
-Worker config là tham số đầu tiên; các file sau là cấu hình connector. Có thể truyền nhiều file connector:
+The worker config is the first argument; subsequent files are connector configs. Multiple connector files can be passed:
 
 ```bash
 bin/connect-standalone.sh config/connect-standalone.properties config/orders-source.properties config/orders-sink.properties
 ```
 
-Ví dụ file connector source:
+Example source connector file:
 
 ```properties
 name=local-file-source
@@ -112,22 +112,22 @@ file=/tmp/orders.txt
 topic=connect-orders-demo
 ```
 
-`FileStreamSourceConnector` là connector ví dụ. Trong Kafka 4.1, plugin ví dụ này không tự động nằm trong classpath hoặc `plugin.path` mặc định của worker. Nếu dùng cho lab, cần cài gói `connect-file` đúng phiên bản và thêm thư mục plugin vào `plugin.path`. Trong production, nên dùng connector được hỗ trợ cho hệ thống nguồn thực tế.
+`FileStreamSourceConnector` is an example connector. In Kafka 4.1, this example plugin is not automatically included on the worker's default classpath or `plugin.path`. If using it for a lab, install the matching-version `connect-file` package and add its plugin directory to `plugin.path`. In production, use supported connectors for your actual source systems.
 
-### 2.3. Khi nào dùng standalone?
+### 2.3. When to use standalone?
 
-Standalone thích hợp khi:
+Standalone is suitable when:
 
-- Học Kafka Connect và kiểm tra connector lần đầu.
-- Phát triển SMT hoặc thử converter trong môi trường local.
-- Chạy một job tích hợp nhỏ, có thể chấp nhận gián đoạn khi host lỗi.
-- Cần quy trình đơn giản, không cần điều phối nhiều worker.
+- Learning Kafka Connect and testing a connector for the first time.
+- Developing SMTs or testing converters locally.
+- Running a small integration job where downtime during a host failure is acceptable.
+- Needing a simple workflow without multi-worker coordination.
 
-Không nên coi việc chạy hai standalone process giống cấu hình là một cluster dự phòng. Chúng không tự chia task, không chia sẻ offset file và có thể cùng đọc/ghi một nguồn nếu cấu hình trùng nhau.
+Do not treat running two standalone processes with identical configurations as a redundant cluster. They do not divide tasks among themselves, do not share offset files, and can concurrently read/write the same source if configured identically.
 
 ## 3. Distributed mode
 
-Trong distributed mode, nhiều Connect worker tham gia cùng một cluster group. Các worker dùng chung `group.id` và cùng tham chiếu đến internal topics để phối hợp lưu cấu hình, offset và trạng thái.
+In distributed mode, multiple Connect workers join the same cluster group. Workers share a `group.id` and point to the same internal topics to coordinate storing configurations, offsets, and status.
 
 ```mermaid
 flowchart TD
@@ -148,29 +148,29 @@ flowchart TD
     I --> L[Status topic]
 ```
 
-Đặc điểm:
+Characteristics:
 
-- Mỗi worker vẫn là một process riêng, nhưng các worker cùng group hình thành một Connect cluster.
-- Connector configuration được quản lý tập trung và lưu trong Kafka internal topics.
-- Source connector offsets được lưu trong offset storage topic.
-- Connector/task status được ghi vào status storage topic.
-- Connect tự phân phối connector tasks giữa các worker và cân bằng lại khi membership hoặc cấu hình thay đổi.
-- Khi một worker mất, các task được phân phối lại cho worker còn hoạt động nếu cluster còn đủ tài nguyên.
-- Có thể thêm/bớt worker để thay đổi năng lực thực thi.
+- Each worker is still a separate process, but workers in the same group form a Connect cluster.
+- Connector configurations are managed centrally and stored in Kafka internal topics.
+- Source connector offsets are stored in the offset storage topic.
+- Connector/task statuses are written to the status storage topic.
+- Connect automatically distributes connector tasks among workers and rebalances when membership or configs change.
+- When a worker is lost, tasks are reassigned to surviving workers if the cluster has sufficient resources.
+- Workers can be added or removed to scale execution capacity.
 
-Distributed mode cung cấp fault tolerance cho task assignment và trạng thái framework. Điều đó không có nghĩa mọi connector đều exactly-once hoặc mọi lỗi ở hệ thống nguồn/đích đều tự được khôi phục. Semantics xử lý vẫn phụ thuộc connector, offset handling, transaction và hệ thống bên ngoài.
+Distributed mode provides fault tolerance for task assignment and framework state. That does not mean every connector is exactly-once or that every failure in a source/destination system recovers automatically. Processing semantics still depend on the connector, offset handling, transactions, and external systems.
 
-## 4. Ba internal topics của distributed mode
+## 4. Three internal topics of distributed mode
 
-Distributed cluster cần ba topic nội bộ. Các topic này là metadata/state quan trọng; không dùng chung với topic business data.
+A distributed cluster requires three internal topics. These topics hold critical metadata/state; never share them with business data topics.
 
-| Internal topic | Dữ liệu | Cấu hình khuyến nghị |
+| Internal topic | Data | Recommended config |
 |---|---|---|
-| `config.storage.topic` | Connector config và task config | Một partition, replication factor cao, `cleanup.policy=compact` |
-| `offset.storage.topic` | Source connector offsets | Nhiều partition, replication factor cao, `cleanup.policy=compact` |
-| `status.storage.topic` | Connector và task status | Nhiều partition, replication factor cao, `cleanup.policy=compact` |
+| `config.storage.topic` | Connector configs and task configs | One partition, high replication factor, `cleanup.policy=compact` |
+| `offset.storage.topic` | Source connector offsets | Multiple partitions, high replication factor, `cleanup.policy=compact` |
+| `status.storage.topic` | Connector and task status | Multiple partitions, high replication factor, `cleanup.policy=compact` |
 
-Ví dụ tên topic:
+Example topic names:
 
 ```text
 connect-prod-configs
@@ -180,25 +180,25 @@ connect-prod-status
 
 ### 4.1. Config topic
 
-Config topic nên có đúng một partition vì toàn bộ Connect cluster cần một thứ tự nhất quán cho các thay đổi cấu hình.
+The config topic must have exactly one partition because the entire Connect cluster requires a single consistent ordering for configuration updates.
 
-Không tăng số partition của config topic sau khi cluster đã sử dụng. Nếu config topic có nhiều partition, Connect cluster có thể gặp lỗi hoặc không đảm bảo cách khôi phục cấu hình theo thiết kế.
+Do not increase the partition count of the config topic after the cluster has used it. If the config topic has multiple partitions, the Connect cluster may error or fail to guarantee configuration recovery as designed.
 
 ### 4.2. Offset topic
 
-Offset topic lưu tiến độ của source connectors. Topic này thường có nhiều partition để phân phối lưu trữ và truy cập offset.
+The offset topic stores progress for source connectors. This topic typically has multiple partitions to distribute offset storage and access.
 
-Kafka 4.1 mặc định `offset.storage.partitions=25`; đây là giá trị mặc định khi worker tạo topic, không phải số bắt buộc cho mọi cluster. Cần sizing theo số lượng connector/task và tải cập nhật offset. Số partition của offset topic không thể tùy tiện đổi sau khi topic đã được tạo và sử dụng.
+Kafka 4.1 defaults `offset.storage.partitions=25`; this is the default when a worker creates the topic, not a mandatory count for every cluster. Size it according to the number of connectors/tasks and offset update load. The partition count of the offset topic cannot be arbitrarily changed once the topic has been created and used.
 
 ### 4.3. Status topic
 
-Status topic lưu trạng thái connector và task. Kafka 4.1 mặc định `status.storage.partitions=5`.
+The status topic stores connector and task status. Kafka 4.1 defaults `status.storage.partitions=5`.
 
-### 4.4. Replication và compaction
+### 4.4. Replication and compaction
 
-Với production cluster có đủ broker, thường đặt replication factor 3 cho cả ba internal topics. Replication factor phải không lớn hơn số broker có thể nhận replica.
+For production clusters with enough brokers, replication factor 3 is typically set for all three internal topics. The replication factor must not exceed the number of brokers eligible to host replicas.
 
-Ví dụ tạo topic trước khi khởi động Connect:
+Example pre-creating the topics before starting Connect:
 
 ```bash
 bin/kafka-topics.sh --bootstrap-server broker1:9092 --create --topic connect-prod-configs --partitions 1 --replication-factor 3 --config cleanup.policy=compact
@@ -208,13 +208,13 @@ bin/kafka-topics.sh --bootstrap-server broker1:9092 --create --topic connect-pro
 bin/kafka-topics.sh --bootstrap-server broker1:9092 --create --topic connect-prod-status --partitions 5 --replication-factor 3 --config cleanup.policy=compact
 ```
 
-Nên tạo internal topics thủ công để kiểm soát partition count, replication factor và cleanup policy. Nếu worker tự tạo topic với broker defaults không phù hợp, việc sửa lại sau khi cluster đã chạy có thể phức tạp và rủi ro.
+Pre-creating internal topics is recommended to control partition count, replication factor, and cleanup policy. If a worker auto-creates topics with unsuitable broker defaults, fixing them after the cluster is running can be complex and risky.
 
-Không xóa, đổi tên hoặc truncate các internal topics khi cluster đang sử dụng. Mất config topic có thể làm mất cấu hình connector; mất offset topic có thể khiến source connector không biết vị trí tiếp tục và phát lại dữ liệu; mất status topic làm mất thông tin trạng thái đã lưu.
+Do not delete, rename, or truncate internal topics while the cluster is in use. Losing the config topic can wipe connector configs; losing the offset topic can cause source connectors to lose their resume position and replay data; losing the status topic loses persisted state information.
 
-## 5. Cấu hình distributed worker
+## 5. Configuring a distributed worker
 
-Ví dụ file `connect-distributed.properties`:
+Example `connect-distributed.properties` file:
 
 ```properties
 bootstrap.servers=broker1:9092,broker2:9092,broker3:9092
@@ -242,47 +242,47 @@ offset.flush.interval.ms=60000
 listeners=http://0.0.0.0:8083
 ```
 
-Tất cả worker trong cùng Connect cluster phải dùng thống nhất:
+All workers in the same Connect cluster must consistently configure:
 
 - `group.id`.
-- `bootstrap.servers` và security configuration tới Kafka cluster.
-- Tên ba internal topics và các thiết lập liên quan.
-- Converter mặc định hoặc policy override tương thích.
-- Plugin và phiên bản plugin mà các connector cần.
+- `bootstrap.servers` and security configurations to the Kafka cluster.
+- Names of the three internal topics and related settings.
+- Default converters or compatible override policies.
+- Plugins and plugin versions required by the connectors.
 
-`group.id` định danh Connect cluster, không phải consumer group ID của ứng dụng business. Nếu hai Connect cluster độc lập dùng cùng `group.id` và cùng internal topics, chúng sẽ tham gia cùng một nhóm và có thể chia sẻ cấu hình/task ngoài ý muốn.
+`group.id` identifies the Connect cluster, not a business application's consumer group ID. If two independent Connect clusters use the same `group.id` and the same internal topics, they will join the same group and may share configs/tasks unexpectedly.
 
-Khởi động từng worker bằng cùng worker configuration:
+Start each worker with the same worker configuration:
 
 ```bash
 bin/connect-distributed.sh config/connect-distributed.properties
 ```
 
-Có thể chạy các worker trên những máy/container khác nhau. Khi worker mới tham gia, cluster sẽ thực hiện rebalance để phân phối task.
+Workers can run on different machines or containers. When a new worker joins, the cluster performs a rebalance to distribute tasks.
 
-## 6. So sánh hai mode
+## 6. Comparing the two modes
 
-| Tiêu chí | Standalone | Distributed |
+| Criterion | Standalone | Distributed |
 |---|---|---|
-| Process | Một process cho worker | Nhiều worker process cùng cluster group |
-| Cấu hình connector | File properties/JSON hoặc REST API | REST API |
-| Source offset storage | File local qua `offset.storage.file.filename` | Kafka offset storage topic |
-| Connector config storage | Worker quản lý cục bộ; không có config topic dùng chung | Kafka config storage topic |
-| Task assignment | Trong cùng process | Connect cluster tự phân phối tasks giữa worker |
-| Rebalance | Không có cluster rebalance | Có rebalance khi worker/config/task thay đổi |
-| Worker failure | Các connector/task trong process dừng | Task có thể được gán lại cho worker còn sống |
-| Horizontal scaling | Không có phối hợp scale | Thêm worker để tăng khả năng chạy task |
-| High availability | Không có HA ở cấp Connect cluster | Có khả năng chịu lỗi worker nếu còn worker và Kafka nội bộ hoạt động |
-| Vận hành | Đơn giản, phù hợp lab | Cần quản lý internal topics, REST endpoints, plugin đồng nhất và rebalance |
-| Exactly-once source support | Không hỗ trợ framework-level exactly-once source | Có thể bật nếu connector hỗ trợ và cấu hình cluster đáp ứng |
+| Process | Single process for the worker | Multiple worker processes sharing a cluster group |
+| Connector config | Properties/JSON file or REST API | REST API |
+| Source offset storage | Local file via `offset.storage.file.filename` | Kafka offset storage topic |
+| Connector config storage | Worker manages locally; no shared config topic | Kafka config storage topic |
+| Task assignment | Within the same process | Connect cluster distributes tasks across workers |
+| Rebalance | No cluster rebalance | Rebalances when workers/configs/tasks change |
+| Worker failure | Connectors/tasks in the process stop | Tasks can be reassigned to surviving workers |
+| Horizontal scaling | No coordinated scaling | Add workers to increase task capacity |
+| High availability | No Connect-cluster-level HA | Tolerates worker loss while other workers and internal Kafka remain healthy |
+| Operations | Simple, fits labs | Requires managing internal topics, REST endpoints, plugin parity, and rebalances |
+| Exactly-once source support | No framework-level exactly-once source support | Can be enabled if connector supports it and cluster config satisfies requirements |
 
-REST API có sẵn ở cả hai mode. Điểm khác là distributed mode dùng REST API như giao diện quản lý chung và để worker liên lạc với nhau; request nhận ở follower có thể được forward tới leader worker.
+The REST API is available in both modes. The difference is that distributed mode uses the REST API as the shared management interface and for worker-to-worker communication; requests received by a follower can be forwarded to the leader worker.
 
-## 7. REST API quản lý connector
+## 7. REST API for managing connectors
 
-Connect REST API mặc định lắng nghe HTTP ở port `8083` nếu không cấu hình `listeners`. Có thể cấu hình listener HTTP/HTTPS riêng. Trong production, giới hạn truy cập REST API bằng network policy, firewall, reverse proxy hoặc cơ chế authentication/authorization phù hợp; không công khai endpoint quản trị ra Internet.
+The Connect REST API listens on HTTP port `8083` by default if `listeners` is not configured. Separate HTTP/HTTPS listeners can be configured. In production, restrict access to the REST API via network policies, firewalls, reverse proxies, or proper authentication/authorization; do not expose administrative endpoints to the public Internet.
 
-### 7.1. Kiểm tra worker và plugin
+### 7.1. Checking workers and plugins
 
 ```bash
 curl http://localhost:8083/
@@ -290,9 +290,9 @@ curl http://localhost:8083/connectors
 curl http://localhost:8083/connector-plugins
 ```
 
-`GET /connector-plugins` chỉ kiểm tra plugin trên worker xử lý request. Trong lúc rolling upgrade hoặc plugin deployment chưa đồng nhất, kết quả từ các worker khác nhau có thể khác nhau.
+`GET /connector-plugins` only checks plugins on the worker handling the request. During a rolling upgrade or when plugin deployment is inconsistent, responses from different workers may differ.
 
-### 7.2. Tạo connector
+### 7.2. Creating a connector
 
 File `connector.json`:
 
@@ -308,15 +308,15 @@ File `connector.json`:
 }
 ```
 
-Tạo connector:
+Create the connector:
 
 ```bash
 curl -X POST http://localhost:8083/connectors -H "Content-Type: application/json" --data-binary @connector.json
 ```
 
-Standalone cũng hỗ trợ tạo connector qua REST sau khi worker đã khởi động. Trong distributed mode, cấu hình connector được quản lý qua REST API thay vì truyền file connector trên command line.
+Standalone also supports creating connectors via REST after the worker starts. In distributed mode, connector configurations are managed through the REST API rather than passing connector files on the command line.
 
-### 7.3. Kiểm tra trạng thái và cấu hình
+### 7.3. Checking status and config
 
 ```bash
 curl http://localhost:8083/connectors/orders-file-source/config
@@ -324,99 +324,99 @@ curl http://localhost:8083/connectors/orders-file-source/status
 curl http://localhost:8083/connectors/orders-file-source/tasks
 ```
 
-Status response cho biết connector/task đang `RUNNING`, `FAILED`, `PAUSED` hoặc trạng thái tương ứng; đồng thời có thể cho biết worker đang chạy task và thông tin lỗi nếu thất bại.
+The status response shows whether the connector/tasks are `RUNNING`, `FAILED`, `PAUSED`, or in a corresponding state; it may also report which worker is running the task and error details on failure.
 
-### 7.4. Pause, resume, restart và delete
+### 7.4. Pause, resume, restart, and delete
 
 ```bash
-# Pause connector và các task
+# Pause connector and tasks
 curl -X PUT http://localhost:8083/connectors/orders-file-source/pause
 
 # Resume connector
 curl -X PUT http://localhost:8083/connectors/orders-file-source/resume
 
-# Restart connector và task instances
+# Restart connector and task instances
 curl -X POST "http://localhost:8083/connectors/orders-file-source/restart?includeTasks=true&onlyFailed=true"
 
-# Xóa connector
+# Delete connector
 curl -X DELETE http://localhost:8083/connectors/orders-file-source
 ```
 
-Pause giữ các resource mà task đang nắm giữ để có thể tiếp tục nhanh. Stop dừng task và giải phóng resource; một số thao tác quản lý offset chỉ được phép khi connector ở trạng thái stopped. Không nhầm pause với stop.
+`pause` keeps the resources held by tasks so they can resume quickly. `stop` halts tasks and releases resources; some offset management operations are only permitted when the connector is in the `stopped` state. Do not confuse `pause` with `stop`.
 
-## 8. Task assignment và rebalance
+## 8. Task assignment and rebalance
 
-Trong distributed mode, connector xác định số task có thể tạo; worker cluster phân phối những task đó cho các worker.
+In distributed mode, the connector determines how many tasks can be created; the worker cluster distributes those tasks among workers.
 
-Ví dụ:
+Example:
 
-- Cluster có ba worker.
-- Connector có `tasks.max=6`.
-- Connector thực tế tạo được bốn task.
-- Bốn task được phân phối lên tối đa ba worker; một worker có thể nhận hai task.
+- Cluster has three workers.
+- Connector has `tasks.max=6`.
+- Connector actually creates four tasks.
+- Four tasks are distributed across up to three workers; one worker may receive two tasks.
 
-Số worker không đồng nghĩa số task. Nếu connector chỉ tạo một task, thêm nhiều worker không làm connector đó chạy song song hơn.
+Worker count does not equal task count. If a connector creates only one task, adding more workers does not make that connector run more in parallel.
 
-Rebalance có thể xảy ra khi:
+Rebalances can occur when:
 
-- Worker mới gia nhập cluster.
-- Worker mất kết nối hoặc bị dừng.
-- Connector được tạo, xóa hoặc cập nhật cấu hình.
-- Số task của connector thay đổi.
-- Worker được nâng cấp hoặc restart.
+- A new worker joins the cluster.
+- A worker disconnects or stops.
+- A connector is created, deleted, or has its config updated.
+- A connector's task count changes.
+- A worker is upgraded or restarted.
 
-Trong rebalance, task có thể dừng ở worker cũ và được khởi động ở worker mới. Thời gian phục hồi phụ thuộc connector shutdown, flush/commit offset, kết nối nguồn/đích và thời gian worker tham gia lại group.
+During a rebalance, tasks may stop on the old worker and start on a new worker. Recovery time depends on connector shutdown, flushing/committing offsets, source/destination connections, and the time it takes workers to rejoin the group.
 
-### 8.1. Thiết kế để rebalance an toàn
+### 8.1. Designing for safe rebalances
 
-- Dùng shutdown grace period phù hợp để task flush dữ liệu và commit tiến độ.
-- Đảm bảo source connector xử lý offset đúng trước khi phát lại record.
-- Đảm bảo sink connector có thể xử lý lại record mà không tạo side effect trùng.
-- Theo dõi số lần rebalance và thời gian task khởi động lại.
-- Tránh cập nhật hàng loạt connector liên tục gây rebalance không cần thiết.
-- Đảm bảo worker có CPU, memory, network và file descriptors đủ cho tasks được phân công.
+- Use an appropriate shutdown grace period so tasks flush data and commit progress.
+- Ensure source connectors handle offsets properly before replaying records.
+- Ensure sink connectors can reprocess records without creating duplicate side effects.
+- Monitor rebalance counts and task restart times.
+- Avoid rapid batch connector updates that cause unnecessary rebalances.
+- Ensure workers have sufficient CPU, memory, network, and file descriptors for assigned tasks.
 
 ### 8.2. Exactly-once source support
 
-Kafka Connect có framework-level exactly-once support cho source connectors trong distributed mode nếu connector hỗ trợ và cluster được cấu hình phù hợp. Standalone worker không cung cấp cơ chế exactly-once source này.
+Kafka Connect has framework-level exactly-once support for source connectors in distributed mode if the connector supports it and the cluster is configured appropriately. Standalone workers do not provide this exactly-once source mechanism.
 
-Đây không phải bảo đảm exactly-once chung cho mọi source/sink connector. Cần kiểm tra connector có hỗ trợ, worker cluster bật đúng chế độ, ACL/transaction configuration đầy đủ và hệ thống nguồn có semantics phù hợp. Với sink ghi ra database hoặc API, vẫn cần đánh giá idempotency/transaction ở đích.
+This is not a universal exactly-once guarantee for every source/sink connector. You must verify connector support, enable the proper mode on the worker cluster, ensure complete ACL/transaction configurations, and confirm source system semantics. For sinks writing to databases or APIs, destination-side idempotency/transactions still need evaluation.
 
-Với cluster mới dùng Kafka 4.1, cấu hình worker có thể bật hỗ trợ này bằng:
+For new clusters using Kafka 4.1, worker configuration can enable this support with:
 
 ```properties
 exactly.once.source.support=enabled
 ```
 
-Tất cả worker trong cluster phải được cấu hình theo quy trình của Kafka và connector; không bật chỉ vì muốn có nhãn exactly-once nếu plugin không hỗ trợ.
+All workers in the cluster must be configured following Kafka and connector procedures; do not enable it just to get an "exactly-once" label if the plugin does not support it.
 
-## 9. Plugin deployment trong distributed cluster
+## 9. Plugin deployment in a distributed cluster
 
-Plugin gồm connector, converter và transformation. Worker tìm plugin thông qua `plugin.path` và classpath.
+Plugins include connectors, converters, and transformations. Workers locate plugins via `plugin.path` and the classpath.
 
-Ví dụ:
+Example:
 
 ```properties
 plugin.path=/opt/kafka/plugins,/opt/company/connectors
 ```
 
-Các thư mục trong `plugin.path` cần chứa JAR và dependency theo layout mà Connect plugin scanner hỗ trợ. Đặt từng plugin trong thư mục riêng giúp giảm xung đột dependency giữa các connector.
+Directories in `plugin.path` should contain JARs and dependencies in the layout supported by the Connect plugin scanner. Placing each plugin in its own subdirectory reduces dependency conflicts between connectors.
 
-Trong distributed cluster:
+In a distributed cluster:
 
-- Cài cùng connector plugin trên tất cả worker có thể nhận task.
-- Dùng phiên bản plugin nhất quán giữa các worker.
-- Đồng bộ dependency và cấu hình converter/SMT.
-- Sau khi thêm JAR, restart worker để plugin được discovery.
-- Kiểm tra plugin list trên từng worker, đặc biệt sau rolling upgrade.
+- Install the same connector plugins on all workers that can receive tasks.
+- Use consistent plugin versions across workers.
+- Synchronize dependencies and converter/SMT configurations.
+- After adding JARs, restart workers so plugins are discovered.
+- Inspect the plugin list on each worker, especially after a rolling upgrade.
 
-Nếu worker A có connector plugin nhưng worker B không có, task có thể chạy ở A rồi thất bại khi rebalance sang B. Vì vậy, plugin parity là điều kiện vận hành của distributed cluster.
+If worker A has the connector plugin but worker B does not, tasks may run on A and fail when rebalanced to B. Therefore, plugin parity is an operational requirement of a distributed cluster.
 
-Không chép một bộ JAR khác phiên bản vào từng worker trong lúc connector đang chạy mà không có kế hoạch rolling upgrade. Version mismatch có thể gây lỗi class loading, serialization hoặc thay đổi behavior giữa các task.
+Do not copy a different version of a JAR set onto individual workers while connectors are running without a rolling upgrade plan. Version mismatches can cause classloading errors, serialization failures, or behavioral differences between tasks.
 
-## 10. Converter và connector configuration
+## 10. Converters and connector configuration
 
-Converter được cấu hình ở worker và có thể override ở cấp connector:
+Converters are configured at the worker level and can be overridden at the connector level:
 
 ```properties
 key.converter=org.apache.kafka.connect.storage.StringConverter
@@ -424,195 +424,195 @@ value.converter=org.apache.kafka.connect.json.JsonConverter
 value.converter.schemas.enable=false
 ```
 
-Converter xác định cách Kafka Connect data model được chuyển thành bytes trong Kafka. Nó tách biệt với connector: cùng một connector có thể sử dụng JSON, Avro hoặc Protobuf tùy converter/plugin được cài.
+Converters determine how the Kafka Connect data model is translated into bytes in Kafka. They are decoupled from the connector: the same connector can use JSON, Avro, or Protobuf depending on the installed converter/plugin.
 
-Các connector config phổ biến:
+Common connector configs:
 
-| Thuộc tính | Ý nghĩa |
+| Property | Meaning |
 |---|---|
-| `name` | Tên duy nhất của connector |
-| `connector.class` | Class hoặc alias của plugin |
-| `tasks.max` | Số task tối đa connector có thể tạo |
-| `key.converter` | Override converter của key |
-| `value.converter` | Override converter của value |
-| `topics` | Topic nguồn mà sink connector đọc |
-| `topics.regex` | Regex chọn topic cho sink connector |
+| `name` | Unique name of the connector |
+| `connector.class` | Class or alias of the plugin |
+| `tasks.max` | Maximum number of tasks the connector may create |
+| `key.converter` | Override for the key converter |
+| `value.converter` | Override for the value converter |
+| `topics` | Source topics read by a sink connector |
+| `topics.regex` | Regex selecting topics for a sink connector |
 
-Các thuộc tính còn lại phụ thuộc connector cụ thể. Luôn kiểm tra plugin config definition và dùng API validate trước khi tạo connector:
+Remaining properties depend on the specific connector. Always inspect the plugin config definition and use the validate API before creating a connector:
 
 ```bash
 curl -X PUT "http://localhost:8083/connector-plugins/org.apache.kafka.connect.file.FileStreamSourceConnector/config/validate" -H "Content-Type: application/json" --data-binary @connector-config-only.json
 ```
 
-API validation giúp phát hiện sai tên thuộc tính, thiếu config bắt buộc và giá trị không hợp lệ trước khi task khởi chạy.
+The validation API catches misspelled property names, missing required configs, and invalid values before tasks launch.
 
-## 11. Security và vận hành REST endpoint
+## 11. Security and operating the REST endpoint
 
-Worker kết nối Kafka để quản lý internal topics, source producer và sink consumer. Trên cluster bảo mật, các cấu hình SSL/SASL có thể cần áp dụng riêng cho:
+Workers connect to Kafka to manage internal topics, source producers, and sink consumers. On secured clusters, SSL/SASL settings may need to apply separately to:
 
-- Kết nối quản lý/internal topics của worker.
-- Producer được source tasks sử dụng.
-- Consumer được sink tasks sử dụng.
+- Worker management/internal topic connections.
+- Producers used by source tasks.
+- Consumers used by sink tasks.
 
-Không giả định một cấu hình client duy nhất tự áp dụng cho mọi kết nối nếu worker hoặc connector dùng prefix/override riêng. Cấp ACL tối thiểu cho internal topics, business topics và connector resources.
+Do not assume a single client configuration automatically applies to every connection if workers or connectors use separate prefixes/overrides. Grant least-privilege ACLs for internal topics, business topics, and connector resources.
 
-REST API quản trị Connect cần được bảo vệ:
+The Connect management REST API must be protected:
 
-- Chỉ cho phép mạng quản trị hoặc service account tin cậy truy cập.
-- Dùng HTTPS khi truyền qua network không tin cậy.
-- Đặt authentication/authorization ở proxy hoặc extension phù hợp với triển khai.
-- Không đưa password, token hoặc private key vào connector config lưu ở nơi không được bảo vệ.
-- Dùng ConfigProvider/secret store để tham chiếu secret ngoài file cấu hình khi có thể.
-- Audit thay đổi connector config, restart, pause và offset management.
+- Only allow administrative networks or trusted service accounts to access it.
+- Use HTTPS when traversing untrusted networks.
+- Place authentication/authorization at a proxy or extension appropriate to the deployment.
+- Do not put passwords, tokens, or private keys in connector configs stored in unprotected locations.
+- Use a `ConfigProvider`/secret store to reference secrets outside config files whenever possible.
+- Audit connector config changes, restarts, pauses, and offset management operations.
 
-Trong distributed mode, REST API còn được dùng cho giao tiếp worker-to-worker. Cấu hình advertised host/port/listener phải là địa chỉ mà các worker khác có thể truy cập, nhất là khi chạy trong container, Kubernetes hoặc sau load balancer.
+In distributed mode, the REST API is also used for worker-to-worker communication. The configured advertised host/port/listener must be an address reachable by other workers, especially when running in containers, Kubernetes, or behind a load balancer.
 
-## 12. Monitoring và troubleshooting
+## 12. Monitoring and troubleshooting
 
-Theo dõi ít nhất các nhóm sau:
+Monitor at least the following groups:
 
-| Nhóm | Chỉ số/trạng thái cần quan sát |
+| Group | Metrics/status to observe |
 |---|---|
 | Worker | Worker alive, JVM heap/GC, CPU, memory, thread pool, REST request failures |
-| Connector | RUNNING/FAILED/PAUSED, connector restart, config validation errors |
-| Task | Số task RUNNING/FAILED, task assignment, task startup/shutdown time |
-| Source | Poll rate, records produced, source offset commit failures, source lag nếu connector cung cấp |
-| Sink | Records read, records sent, batch latency, sink retry/failure, consumer lag |
-| Rebalance | Số lần rebalance, thời gian rebalance, thời gian task phục hồi |
+| Connector | `RUNNING`/`FAILED`/`PAUSED`, connector restarts, config validation errors |
+| Task | Count of `RUNNING`/`FAILED` tasks, task assignment, task startup/shutdown time |
+| Source | Poll rate, records produced, source offset commit failures, source lag if provided by connector |
+| Sink | Records read, records sent, batch latency, sink retries/failures, consumer lag |
+| Rebalance | Rebalance count, rebalance duration, task recovery time |
 | Internal topics | Topic availability, ISR, under-replicated partitions, disk usage |
-| Error handling | Retry count, skipped records, DLQ/DLT throughput và lỗi publish DLQ |
+| Error handling | Retry count, skipped records, DLQ/DLT throughput, and DLQ publish failures |
 
-Tên JMX metric cụ thể phụ thuộc Kafka version và connector. Dùng metric reference của phiên bản triển khai và plugin vendor; không tạo alert dựa trên một tên metric giả định có ở mọi connector.
+Exact JMX metric names depend on the Kafka version and connector. Use the metric reference for your deployed version and plugin vendor; do not create alerts based on a single metric name assumed to exist across all connectors.
 
-### 12.1. Worker không khởi động
+### 12.1. Worker fails to start
 
-Kiểm tra:
+Check:
 
-1. `bootstrap.servers` có truy cập được không?
-2. Internal topics đã tồn tại đúng tên/partition/replication/cleanup policy chưa?
-3. `group.id` và internal topic config có đồng nhất trên mọi worker không?
-4. Worker có quyền đọc/ghi internal topics không?
-5. `plugin.path` có tồn tại và chứa plugin hợp lệ không?
-6. Có lỗi class loading hoặc dependency conflict không?
+1. Is `bootstrap.servers` reachable?
+2. Do the internal topics exist with the right names, partition counts, replication, and cleanup policies?
+3. Are `group.id` and internal topic configs consistent across all workers?
+4. Does the worker have read/write permissions on the internal topics?
+5. Does `plugin.path` exist and contain valid plugins?
+6. Are there classloading errors or dependency conflicts?
 
-### 12.2. Connector ở trạng thái FAILED
+### 12.2. Connector is in FAILED state
 
-Kiểm tra:
+Check:
 
-1. `GET /connectors/{name}/status` và trạng thái từng task.
-2. Error trace trong worker log.
-3. Plugin class và config có đúng không?
-4. Credential, ACL, network và endpoint của source/sink có hợp lệ không?
-5. Converter, schema và SMT có xử lý được record không?
-6. Source/sink system có rate limit hoặc transaction timeout không?
+1. `GET /connectors/{name}/status` and the state of each task.
+2. Error trace in the worker logs.
+3. Are the plugin class and config correct?
+4. Are credentials, ACLs, network, and source/sink endpoints valid?
+5. Can the converters, schemas, and SMTs process the records?
+6. Does the source/sink system have rate limits or transaction timeouts?
 
-Không restart liên tục trước khi hiểu nguyên nhân; restart chỉ xóa triệu chứng tạm thời nếu cấu hình hoặc dữ liệu vẫn sai.
+Do not restart repeatedly before understanding the root cause; restarting only clears temporary symptoms if the config or data remains broken.
 
-### 12.3. Task không phân phối hoặc không tăng throughput
+### 12.3. Tasks not distributed or throughput not increasing
 
-- Kiểm tra connector thực sự tạo bao nhiêu task.
-- Kiểm tra `tasks.max` và khả năng parallelism của plugin.
-- Kiểm tra worker có plugin version giống nhau.
-- Kiểm tra worker capacity và task assignment.
-- Kiểm tra source partition/table split hoặc sink topic partitions.
-- Kiểm tra bottleneck ở database, API, network hoặc Kafka broker.
+- Check how many tasks the connector actually created.
+- Check `tasks.max` and the plugin's parallelism capability.
+- Check that workers have matching plugin versions.
+- Check worker capacity and task assignments.
+- Check source partition/table splits or sink topic partitions.
+- Check bottlenecks in the database, API, network, or Kafka brokers.
 
-### 12.4. Duplicate hoặc bỏ sót dữ liệu sau restart
+### 12.4. Duplicates or missing data after restart
 
-- Kiểm tra offset file nếu chạy standalone.
-- Kiểm tra offset storage topic và trạng thái rebalance nếu chạy distributed.
-- Kiểm tra thời điểm flush/commit offset so với lúc ghi dữ liệu.
-- Kiểm tra source connector có thể phát lại record khi chưa commit offset hay không.
-- Kiểm tra sink có idempotent hoặc upsert theo key không.
-- Đối chiếu source coordinates, event ID và sink transaction log.
+- Check the offset file if running standalone.
+- Check the offset storage topic and rebalance state if running distributed.
+- Check when offsets are flushed/committed relative to when data is written.
+- Check whether the source connector can replay records when offsets have not yet been committed.
+- Check whether the sink is idempotent or upserts by key.
+- Reconcile source coordinates, event IDs, and sink transaction logs.
 
-## 13. Chuyển từ standalone sang distributed
+## 13. Migrating from standalone to distributed
 
-Chuyển mode không chỉ là đổi `connect-standalone.sh` thành `connect-distributed.sh`. Cách lưu offset thay đổi từ local file sang Kafka offset topic; cấu hình connector cũng chuyển sang cơ chế quản lý tập trung.
+Changing modes is not just switching `connect-standalone.sh` to `connect-distributed.sh`. Offset storage changes from a local file to a Kafka offset topic; connector configurations also move to centralized management.
 
-Quy trình chuyển đổi cần có kế hoạch:
+The migration needs a plan:
 
-1. Lập danh sách connector, plugin, phiên bản plugin và config hiện tại.
-2. Dừng standalone worker có kiểm soát để không còn hai tiến trình cùng xử lý một nguồn/đích.
-3. Sao lưu offset file và cấu hình connector; ghi lại source position và sink group offsets liên quan.
-4. Tạo distributed internal topics đúng partition, replication và compaction.
-5. Cài cùng plugin/dependency lên tất cả distributed workers.
-6. Cấu hình `group.id`, internal topics, security, converters và REST listeners.
-7. Xác định cách khởi tạo offset cho từng connector. Không giả định offset file standalone tự động được nhập vào distributed offset topic.
-8. Nếu plugin có công cụ/API migration offset, làm theo tài liệu của plugin. Nếu không, xác định vị trí bắt đầu mới và đánh giá khả năng replay/duplicate.
-9. Tạo connector qua REST API, khởi động ở thời điểm được kiểm soát và theo dõi trạng thái.
-10. Đối chiếu số record, source position, sink data và duplicate trước khi kết thúc migration.
+1. Inventory current connectors, plugins, plugin versions, and configurations.
+2. Stop the standalone worker in a controlled manner so two processes are not processing the same source/destination concurrently.
+3. Back up the offset file and connector configs; record relevant source positions and sink group offsets.
+4. Create distributed internal topics with the right partitions, replication, and compaction.
+5. Install identical plugins/dependencies on all distributed workers.
+6. Configure `group.id`, internal topics, security, converters, and REST listeners.
+7. Decide how to initialize offsets for each connector. Do not assume the standalone offset file is automatically imported into the distributed offset topic.
+8. If the plugin provides an offset migration tool/API, follow the plugin documentation. Otherwise, determine the new starting position and assess replay/duplicate impact.
+9. Create connectors via the REST API, start them in a controlled window, and monitor status.
+10. Reconcile record counts, source positions, sink data, and duplicates before completing migration.
 
-Không chạy song song standalone cũ và distributed mới với cùng source partition hoặc cùng sink target trừ khi connector và nghiệp vụ có cơ chế fencing/ownership rõ ràng. Nếu không, cả hai có thể đọc hoặc ghi trùng.
+Do not run the old standalone worker and new distributed cluster concurrently against the same source partition or sink target unless the connector and business logic have explicit fencing/ownership mechanisms. Otherwise, both may read or write duplicates.
 
-## 14. Chọn mode theo nhu cầu
+## 14. Choosing a mode by requirement
 
-| Nhu cầu | Lựa chọn |
+| Need | Choice |
 |---|---|
-| Học Kafka Connect trên laptop | Standalone |
-| Kiểm tra plugin/SMT/converter | Standalone |
-| Một tác vụ đơn giản, chấp nhận dừng khi host lỗi | Standalone |
-| Nhiều connector production cần quản lý tập trung | Distributed |
-| Cần tự động phân phối tasks giữa nhiều worker | Distributed |
-| Cần phục hồi task khi một worker gặp sự cố | Distributed |
-| Cần tăng số worker theo tải | Distributed |
-| Cần framework-level exactly-once source support | Distributed và connector phải hỗ trợ |
+| Learning Kafka Connect on a laptop | Standalone |
+| Testing plugins/SMTs/converters | Standalone |
+| A simple job where stopping on host failure is acceptable | Standalone |
+| Multiple production connectors needing centralized management | Distributed |
+| Need automatic task distribution across multiple workers | Distributed |
+| Need task recovery when a worker fails | Distributed |
+| Need to scale workers with load | Distributed |
+| Need framework-level exactly-once source support | Distributed and connector must support it |
 
-Distributed mode yêu cầu vận hành thêm internal topics, worker membership, plugin parity, REST network và monitoring. Đổi lại, nó cung cấp khả năng mở rộng và phục hồi task tốt hơn standalone.
+Distributed mode requires operating internal topics, worker membership, plugin parity, REST networking, and monitoring. In return, it provides better scalability and task recovery than standalone.
 
-## 15. Bài thực hành và tự kiểm tra
+## 15. Hands-on labs and self-check
 
-### Thực hành A — Chạy standalone
+### Lab A — Running standalone
 
-1. Chuẩn bị Kafka broker local.
-2. Tạo `connect-standalone.properties` với `bootstrap.servers`, converters, `plugin.path` và `offset.storage.file.filename`.
-3. Cài connector plugin dùng trong lab.
-4. Tạo connector properties cho một source connector.
-5. Khởi động bằng `connect-standalone.sh`.
-6. Kiểm tra topic nhận record và quan sát offset file được tạo/cập nhật.
-7. Dừng worker, khởi động lại và quan sát connector tiếp tục theo offset đã lưu.
+1. Prepare a local Kafka broker.
+2. Create `connect-standalone.properties` with `bootstrap.servers`, converters, `plugin.path`, and `offset.storage.file.filename`.
+3. Install the connector plugin used in the lab.
+4. Create connector properties for a source connector.
+5. Start using `connect-standalone.sh`.
+6. Check the topic receiving records and observe the offset file being created/updated.
+7. Stop the worker, restart it, and observe the connector resuming from the stored offset.
 
-### Thực hành B — Chạy distributed cluster
+### Lab B — Running a distributed cluster
 
-1. Chuẩn bị Kafka cluster lab có đủ broker cho replication factor đã chọn.
-2. Tạo config topic một partition, offset topic nhiều partition và status topic nhiều partition; đặt `cleanup.policy=compact`.
-3. Tạo file `connect-distributed.properties` với `group.id` và internal topic names.
-4. Khởi động hai worker bằng cùng cấu hình.
-5. Kiểm tra REST endpoint và plugin list.
-6. Tạo connector qua `POST /connectors`.
-7. Kiểm tra connector status và task assignment.
-8. Khởi động worker thứ ba, quan sát rebalance.
-9. Dừng một worker và kiểm tra task được phân phối lại.
+1. Prepare a lab Kafka cluster with enough brokers for the chosen replication factor.
+2. Create a single-partition config topic, a multi-partition offset topic, and a multi-partition status topic; set `cleanup.policy=compact`.
+3. Create `connect-distributed.properties` with `group.id` and internal topic names.
+4. Start two workers using the same configuration.
+5. Check the REST endpoint and plugin list.
+6. Create a connector via `POST /connectors`.
+7. Inspect connector status and task assignments.
+8. Start a third worker and observe the rebalance.
+9. Stop one worker and verify tasks are redistributed.
 
-### Thực hành C — So sánh failure recovery
+### Lab C — Comparing failure recovery
 
-1. Chạy cùng connector trong lab standalone và distributed.
-2. Ghi lại source position và số record đã phát.
-3. Dừng process standalone đột ngột rồi khởi động lại.
-4. Dừng một worker distributed trong khi các worker khác còn sống.
-5. So sánh thời gian phục hồi, task reassignment và duplicate.
-6. Giải thích vì sao distributed mode không tự bảo đảm exactly-once cho mọi connector.
+1. Run the same connector in the standalone and distributed labs.
+2. Record the source position and number of emitted records.
+3. Abruptly stop the standalone process and restart it.
+4. Stop one distributed worker while the others stay alive.
+5. Compare recovery time, task reassignment, and duplicates.
+6. Explain why distributed mode does not automatically guarantee exactly-once for every connector.
 
-### Câu hỏi tự kiểm tra
+### Self-check questions
 
-1. Worker, connector và task khác nhau như thế nào?
-2. Standalone lưu source offsets ở đâu?
-3. Vì sao nhiều standalone worker không tự tạo thành một Connect cluster?
-4. Distributed mode dùng ba internal topics nào?
-5. Vì sao config storage topic chỉ nên có một partition?
-6. Offset storage topic cần compaction để làm gì?
-7. `group.id` định danh điều gì và vì sao phải nhất quán trên các worker?
-8. `tasks.max` có bảo đảm connector tạo đúng số task đó không?
-9. REST API có được hỗ trợ trong standalone mode không?
-10. Vì sao plugin phải đồng nhất trên tất cả distributed workers?
-11. Exactly-once source support có áp dụng cho standalone không?
-12. Vì sao chuyển standalone sang distributed cần kế hoạch offset riêng?
+1. How do worker, connector, and task differ?
+2. Where does standalone store source offsets?
+3. Why do multiple standalone workers not automatically form a Connect cluster?
+4. What three internal topics does distributed mode use?
+5. Why should the config storage topic have only one partition?
+6. Why does the offset storage topic need compaction?
+7. What does `group.id` identify, and why must it be consistent across workers?
+8. Does `tasks.max` guarantee the connector creates that exact number of tasks?
+9. Is the REST API supported in standalone mode?
+10. Why must plugins be identical across all distributed workers?
+11. Does exactly-once source support apply to standalone?
+12. Why does migrating from standalone to distributed require a separate offset plan?
 
-## Kết luận
+## Conclusion
 
-Standalone mode chạy toàn bộ connector tasks trong một process và lưu source offsets vào file local, phù hợp cho lab hoặc tích hợp đơn giản. Distributed mode dùng nhiều worker cùng `group.id`, lưu config/offset/status trong ba Kafka internal topics và tự phân phối lại tasks khi cluster thay đổi. Khi triển khai distributed production, cần tạo internal topics đúng partition, replication và compaction; đồng bộ plugin/config trên mọi worker; bảo vệ REST API; theo dõi rebalance và task status. Chọn mode dựa trên yêu cầu availability, scaling và khả năng vận hành, đồng thời lập kế hoạch offset cẩn thận khi chuyển đổi.
+Standalone mode runs all connector tasks in a single process and saves source offsets to a local file, fitting labs or simple integrations. Distributed mode uses multiple workers sharing a `group.id`, stores configs/offsets/statuses in three Kafka internal topics, and automatically redistributes tasks when the cluster changes. When deploying distributed mode in production, create internal topics with proper partitions, replication, and compaction; synchronize plugins/configs across all workers; secure the REST API; and monitor rebalances and task statuses. Choose a mode based on availability, scaling, and operational requirements, and plan offsets carefully when migrating.
 
-## Tài liệu tham khảo
+## References
 
 - [Apache Kafka 4.1 — Kafka Connect User Guide](https://kafka.apache.org/41/kafka-connect/user-guide/)
 - [Apache Kafka 4.1 — Kafka Connect Configs](https://kafka.apache.org/41/configuration/kafka-connect-configs/)

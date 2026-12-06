@@ -1,10 +1,10 @@
-# Ngăn tái sử dụng nhầm ngữ cảnh khi dùng bộ luồng
+# Preventing Accidental Context Reuse When Using Thread Pools
 
-## 1. Tình huống mở đầu: một luồng xử lý hai tổ chức khác nhau
+## 1. Opening Scenario: One Thread Processing Two Different Organizations
 
-Trong hệ thống SaaS đa tổ chức (multi-tenancy), mỗi request hoặc công việc nền phải đọc và ghi **đúng dữ liệu của tổ chức được phép**. Một ứng dụng Spring + Hibernate có thể định tuyến database/schema hoặc thêm điều kiện `tenant_id` dựa vào ngữ cảnh tổ chức hiện tại.
+In a multi-tenancy SaaS system, every request or background job must read and write **only the authorized organization's data**. A Spring + Hibernate application can route databases/schemas or add `tenant_id` predicates based on the current organization context.
 
-Giả sử hệ thống dùng `ThreadLocal<String>` để ghi tenant ID:
+Suppose the system uses `ThreadLocal<String>` to store the tenant ID:
 
 ```java
 public final class TenantContext {
@@ -25,26 +25,26 @@ public final class TenantContext {
 }
 ```
 
-Một worker:
+A worker:
 
 ```java
 executor.execute(() -> {
     TenantContext.set("tenant-A");
     importOrders();
-    // Quên clear().
+    // Forgot clear().
 });
 ```
 
-Sau đó thread pool dùng lại **chính thread cũ** để chạy tác vụ tenant B:
+Later, the thread pool reuses the **exact same thread** to run a task for tenant B:
 
 ```java
 executor.execute(() -> {
-    // Không set tenant vì code nghĩ tác vụ không cần.
+    // Did not set tenant because code thinks the task needs none.
     generateReport();
 });
 ```
 
-Nếu `generateReport()` đọc `TenantContext.get()` và thấy `tenant-A`, nó có thể truy cập dữ liệu A dù tác vụ mới thuộc B hoặc không được chọn tenant nào.
+If `generateReport()` reads `TenantContext.get()` and sees `tenant-A`, it can access A's data even though the new task belongs to B or has no selected tenant.
 
 ```text
 Pooled thread: worker-1
@@ -52,40 +52,40 @@ Pooled thread: worker-1
   +-- Job 1: Tenant A
   |     set ThreadLocal = A
   |     query schema A
-  |     return; KHÔNG clear
+  |     return; NO clear
   |
   +-- Job 2: Tenant B
-        quên set context
-        get ThreadLocal = A  <-- RÒ NGỮ CẢNH
-        query schema A       <-- CÓ THỂ RÒ DỮ LIỆU
+        forgot to set context
+        get ThreadLocal = A  <-- CONTEXT LEAK
+        query schema A       <-- POSSIBLE DATA LEAK
 ```
 
-**Chủ đề của bài** không chỉ là nhớ gọi `ThreadLocal.remove()`. Một giải pháp đúng còn phải bảo đảm:
+**The topic of this lesson** is more than remembering to call `ThreadLocal.remove()`. A sound solution must also guarantee:
 
-- Tenant identity lấy từ nguồn đáng tin và được kiểm quyền.
-- Tenant context được xác định **trước khi mở Hibernate Session/transaction hoặc lấy JDBC connection**.
-- Ngữ cảnh được ràng buộc theo **một tác vụ**, không theo vòng đời thread trong pool.
-- Mọi exit path (thành công, exception, timeout, cancel) đều dọn đúng context.
-- Không truyền `Session`, `EntityManager` hoặc transaction resources giữa threads.
-- Connection pool trả connection về trạng thái an toàn khi release.
-- Cache, native SQL, background jobs và truy vấn by-ID không phá cách ly tenant.
-- Kiểm thử có chủ đích tình huống **tenant A rồi tenant B trên cùng worker thread**.
+- Tenant identity comes from a trusted source and is authorized.
+- Tenant context is resolved **before opening a Hibernate `Session`/transaction or acquiring a JDBC connection**.
+- Context is bound to **a single task**, not to a pooled thread's lifetime.
+- Every exit path (success, exception, timeout, cancellation) cleans up the context properly.
+- `Session`, `EntityManager`, or transaction resources are never passed across threads.
+- Connection pools return connections to a safe state on release.
+- Caches, native SQL, background jobs, and by-ID queries never break tenant isolation.
+- Tests intentionally verify **tenant A followed by tenant B on the same worker thread**.
 
-## 2. “Nhiều tổ chức” là gì trong Hibernate?
+## 2. What Does "Multi-Tenancy" Mean in Hibernate?
 
-Multi-tenancy là một ứng dụng phục vụ nhiều khách hàng/tổ chức nhưng phải cô lập dữ liệu và quyền truy cập.
+Multi-tenancy is one application serving multiple customers/organizations while isolating data and access permissions.
 
-Ba mô hình lưu trữ thường gặp:
+Three common storage models:
 
-| Mô hình | Đặc điểm | Rủi ro khi dùng sai tenant context |
+| Model | Characteristics | Risk with wrong tenant context |
 |---|---|---|
-| **Database-per-tenant** | Mỗi tổ chức có database riêng | Lấy sai DataSource/connection và đọc toàn bộ DB tenant khác |
-| **Schema-per-tenant** | Nhiều schema trên cùng database | Dùng sai `schema` / `search_path` của connection |
-| **Shared-table/discriminator** | Nhiều tenant dùng chung bảng, có `tenant_id` | Quên hoặc dùng sai tenant predicate, đọc chéo hàng |
+| **Database-per-tenant** | Each organization has its own database | Picks wrong `DataSource`/connection and reads another tenant's entire DB |
+| **Schema-per-tenant** | Multiple schemas in the same database | Uses wrong connection `schema` / `search_path` |
+| **Shared-table/discriminator** | Multiple tenants share tables with `tenant_id` | Missing or wrong tenant predicate reads rows across tenants |
 
-Không có mô hình nào tự giải quyết tất cả lỗi ứng dụng. Database/schema riêng tạo ranh giới vật lý rõ hơn nhưng vẫn có thể chọn nhầm nguồn dữ liệu. Shared-table cần tenant restriction nhất quán trên mọi đường query/mutation, có thể bổ sung database Row-Level Security (RLS).
+No model fixes all application bugs by itself. Dedicated databases/schemas create clearer physical boundaries yet can still route to the wrong source. Shared tables require consistent tenant restrictions across every query/mutation path, optionally reinforced with database Row-Level Security (RLS).
 
-### Ví dụ shared-table
+### Shared-Table Example
 
 ```sql
 CREATE TABLE invoices (
@@ -100,56 +100,56 @@ INSERT INTO invoices VALUES
     ('tenant-B', 1001, 900000);
 ```
 
-Hai hóa đơn có thể có cùng invoice ID nhưng thuộc hai tổ chức. Dùng `invoiceId` đơn lẻ mà không kiểm tra tenant có thể truy cập nhầm đối tượng.
+Two invoices can share the same invoice ID yet belong to two organizations. Using `invoiceId` alone without checking the tenant can access the wrong object.
 
-## 3. Những loại context dễ bị nhầm
+## 3. Types of Context Commonly Confused
 
-| Context | Phạm vi/thành phần | Có nên sao chép qua executor? |
+| Context | Scope/components | Copy across executors? |
 |---|---|---|
-| **Tenant ID** | Định danh tổ chức dùng để routing/authorization | Truyền **giá trị đáng tin**, thiết lập lại theo task |
-| **Hibernate Session** | Persistence Context, identity map, pending changes | **Không** |
-| **EntityManager thực** | Context quản lý entities | **Không** |
-| **Spring transaction context** | Bound connection, synchronization, commit/rollback | **Không** |
-| **JDBC Connection** | Kết nối và trạng thái schema/DB session | **Không** |
-| **SecurityContext** | Authentication/authorities | Chỉ qua cơ chế bảo mật được thiết kế; không tự sao chép mù |
-| **MDC/trace context** | Correlation ID, trace/span | Có thể propagate bằng thư viện/decorator thích hợp |
-| **Job metadata** | jobId, tenantId, actorId, retry attempt | Nên lưu/truyền explicit |
+| **Tenant ID** | Organization identifier for routing/authorization | Pass **trusted value**, re-install per task |
+| **Hibernate `Session`** | Persistence Context, identity map, pending changes | **No** |
+| **Concrete `EntityManager`** | Context managing entities | **No** |
+| **Spring transaction context** | Bound connection, synchronizations, commit/rollback | **No** |
+| **JDBC `Connection`** | Connection and DB session/schema state | **No** |
+| **`SecurityContext`** | Authentication/authorities | Only via designed security mechanisms; never blind copy |
+| **MDC/trace context** | Correlation ID, trace/span | Can propagate via appropriate libraries/decorators |
+| **Job metadata** | `jobId`, `tenantId`, `actorId`, retry attempt | Should be stored/passed explicitly |
 
-Một nhiệm vụ của tenant A không phải một đối tượng Java có thể “mang toàn bộ request context” qua mọi thread. Những gì cần giữ là **định danh và điều kiện thực thi**, còn resources phải được khởi tạo trong unit of work của worker.
+A task for tenant A is not a Java object that can "carry the entire request context" across threads. What should persist are **identifiers and execution inputs**, while resources are created fresh inside the worker's unit of work.
 
-## 4. Vì sao ThreadLocal không phải bộ nhớ riêng cho từng task?
+## 4. Why Is `ThreadLocal` Not Per-Task Storage?
 
-`ThreadLocal` gắn một giá trị với một **Java Thread**, không gắn với một `Runnable` hoặc `CompletableFuture`.
+`ThreadLocal` attaches a value to a **Java `Thread`**, not to a `Runnable` or `CompletableFuture`.
 
-Ở thread pool:
+In a thread pool:
 
 ```text
-Thread worker-1 sống nhiều giờ
-  Runnable A chạy 20 ms
-  Runnable B chạy 50 ms
-  Runnable C chạy 10 ms
+Thread worker-1 lives for hours
+  Runnable A runs 20 ms
+  Runnable B runs 50 ms
+  Runnable C runs 10 ms
 ```
 
-Nếu A set ThreadLocal mà không remove, B/C có thể thấy giá trị của A.
+If A sets `ThreadLocal` without calling `remove`, B and C can see A's value.
 
-### Không chỉ là giá trị stale
+### Not Just a Stale Value
 
-Một ThreadLocal có thể giữ reference đến:
+A `ThreadLocal` can hold references to:
 
 - Tenant ID.
-- Request DTO, principal hoặc tenant config object.
-- Một Map chứa nhiều thông tin request.
-- Classloader/objects có vòng đời dài.
+- Request DTOs, principals, or tenant config objects.
+- A `Map` holding extensive request data.
+- Long-lived classloaders/objects.
 
-Trong long-lived pooled threads, reference bị giữ lâu có thể gây **memory retention**. Nguy hiểm nhất với multi-tenancy là stale tenant identity trở thành **lựa chọn định tuyến hoặc điều kiện truy cập dữ liệu sai**.
+On long-lived pooled threads, retained references cause **memory retention**. Most dangerously for multi-tenancy, a stale tenant identity turns into **wrong routing or wrong data-access filters**.
 
-### Đừng dùng null làm một “tenant mặc định”
+### Never Use `null` as a "Default Tenant"
 
-Nếu resolver trả `null` rồi hệ thống âm thầm chọn `tenant-A` hoặc public schema, một tác vụ thiếu context có thể chạy trên tenant không mong muốn.
+If the resolver receives `null` and silently picks `tenant-A` or the `public` schema, a task missing context can run against an unintended tenant.
 
-Đối với đường ghi/đọc nhạy cảm, **thiếu tenant phải fail closed**, trừ khi đây là một thao tác system-wide có quyền và API riêng, được thiết kế rõ.
+For sensitive read/write paths, **missing tenant must fail closed**, unless it is an explicitly authorized, clearly designed system-wide operation with its own API.
 
-## 5. Ví dụ lỗi: exception khiến tenant context còn sót
+## 5. Bug Example: An Exception Leaves Tenant Context Behind
 
 Code:
 
@@ -157,15 +157,15 @@ Code:
 public void execute(ImportJob job) {
     TenantContext.set(job.tenantId());
 
-    importCsv(job); // Có thể ném RuntimeException.
+    importCsv(job); // May throw RuntimeException.
 
     TenantContext.clear();
 }
 ```
 
-Nếu `importCsv` ném exception thì `clear` **không chạy**.
+If `importCsv` throws an exception, `clear` **does not run**.
 
-Đúng hơn:
+Better:
 
 ```java
 public void execute(ImportJob job) {
@@ -178,15 +178,15 @@ public void execute(ImportJob job) {
 }
 ```
 
-`finally` chạy cả khi method return bình thường hoặc ném exception thông thường. Dù vậy, nó không giải quyết trường hợp task đã mở Session/connection **trước** khi set tenant, và không thay thế xử lý crash/kill process, vì process dừng thì cũng không tiếp tục tasks.
+`finally` runs on both normal returns and standard exceptions. Still, it does not fix a task that opened a Session/connection **before** setting the tenant, nor does it handle process crashes/kills—though a dead process executes no further tasks.
 
-### Nên kiểm thử với lỗi thật
+### Test with Real Failures
 
-Hãy seed task A chủ động ném exception rồi task B chạy trên cùng thread trong pool 1 worker. Nếu B thấy tenant A, cleanup đang sai.
+Seed task A to intentionally throw an exception, then run task B on the same thread in a 1-worker pool. If B sees tenant A, cleanup is broken.
 
-## 6. Dùng Scope để đóng/mở tenant context có cấu trúc
+## 6. Using a `Scope` for Structured Opening/Closing of Tenant Context
 
-Một API scope gọn giúp caller ít quên cleanup:
+A concise scope API helps callers avoid forgetting cleanup:
 
 ```java
 import java.util.Objects;
@@ -241,7 +241,7 @@ public final class TenantContext {
 }
 ```
 
-Sử dụng:
+Usage:
 
 ```java
 try (TenantContext.Scope ignored =
@@ -250,24 +250,24 @@ try (TenantContext.Scope ignored =
 }
 ```
 
-Khi rời block, `close()` khôi phục giá trị trước đó hoặc remove nếu trước đó chưa có context.
+When exiting the block, `close()` restores the previous value or removes it if none existed prior.
 
-### Lưu ý quan trọng về nested scopes
+### Crucial Note on Nested Scopes
 
-Việc **khôi phục previous** hữu ích nếu application có nested scopes hợp lệ. Nhưng nó cũng có thể **khôi phục một tenant stale vốn đã nằm sẵn trên pooled thread**.
+**Restoring `previous`** is useful when the application has legitimate nested scopes. Yet it can also **restore a stale tenant that was already lingering on a pooled thread**.
 
-Vì vậy, ở **ranh giới ngoài cùng của mỗi executor task**, cần thêm chính sách:
+Therefore, at the **outermost boundary of each executor task**, add this policy:
 
-- Phát hiện tenant context tồn đọng đầu task là lỗi hoặc cảnh báo quan trọng.
-- Chỉ lấy tenant từ payload/context hợp lệ của tác vụ mới.
-- Xóa tenant context ở `finally` cuối task, kể cả khi xử lý lỗi.
-- Không tiếp tục dùng “previous” không đáng tin như tenant của job tiếp theo.
+- Detect any lingering tenant context at task start as an error or critical alert.
+- Source the tenant solely from the new task's valid payload/context.
+- Clear tenant context in `finally` at task end, even on error paths.
+- Never keep an untrusted `previous` value as the next job's tenant.
 
-Scope là cấu trúc ngôn ngữ hỗ trợ cleanup; tính đúng phụ thuộc vào **lifecycle boundary** được thiết kế.
+`Scope` is a language construct supporting cleanup; correctness depends on the designed **lifecycle boundary**.
 
-## 7. Ranh giới ngoài cùng của worker phải sạch
+## 7. The Outermost Worker Boundary Must Start and End Clean
 
-Một wrapper xử lý rõ từng job:
+A wrapper explicitly handling each job:
 
 ```java
 public final class TenantJobBoundary {
@@ -282,8 +282,8 @@ public final class TenantJobBoundary {
         String tenantId = job.tenantId();
 
         if (TenantContext.peek() != null) {
-            // Cảnh báo/metric về context tồn đọng.
-            // Không dùng lại tenant cũ.
+            // Log alert/metric about lingering context.
+            // Never reuse the stale tenant.
             TenantContext.clear();
         }
 
@@ -291,67 +291,67 @@ public final class TenantJobBoundary {
                 TenantContext.use(tenantId)) {
             workerService.process(job.id());
         } finally {
-            // Ranh giới task ngoài cùng: dọn cả trong error path.
+            // Outermost task boundary: clean even on error paths.
             TenantContext.clear();
         }
     }
 }
 ```
 
-`TrustedJob` đại diện payload đã xác thực từ kho job/queue; `tenantId` không được lấy tùy tiện từ input của người khác.
+`TrustedJob` represents a verified payload from the job store/queue; `tenantId` must never come arbitrarily from someone else's input.
 
-### Vì sao vừa use() vừa clear()?
+### Why Use Both `use()` and `clear()`?
 
-`use()` hỗ trợ cấu trúc scope và nested calls. `clear()` cuối outer boundary bảo đảm pooled thread không mang tenant sang **task kế tiếp**.
+`use()` provides structured scoping and nested call support. `clear()` at the end of the outer boundary guarantees pooled threads carry no tenant into the **next task**.
 
-Nếu hệ thống của bạn có executor/task wrappers lồng nhau thực sự cần duy trì outer context, phải định nghĩa lifecycle chính xác, không xóa context của parent khi parent vẫn chạy. Quy tắc **clear tại outermost task boundary** áp dụng khi worker thread đang hoàn tất một task độc lập.
+If your system has nested executor/task wrappers that legitimately maintain an outer context while the parent runs, define exact lifecycles so an inner task does not wipe out a live parent's context. The **clear at outermost task boundary** rule applies when a worker thread completes an independent task.
 
-## 8. Cẩn thận: tenant phải có trước khi transaction/Session được mở
+## 8. Watch Out: Tenant Must Exist Before the Transaction/`Session` Opens
 
-Code sai:
+Wrong code:
 
 ```java
 @Transactional
 public void runJob(TrustedJob job) {
     TenantContext.set(job.tenantId());
 
-    // Transaction advice có thể đã mở/bind EntityManager
-    // hoặc connection trước khi vào thân method.
+    // Transaction advice may have already opened/bound the EntityManager
+    // or connection before entering the method body.
     repository.findAll();
 }
 ```
 
-Trong Spring proxy mode, transaction interceptor chạy **trước method body**. Tùy transaction manager, việc tạo/bind EntityManager hoặc lấy JDBC connection có thể đã diễn ra với tenant context thiếu hoặc stale.
+In Spring proxy mode, the transaction interceptor runs **before the method body**. Depending on the transaction manager, creating/binding the `EntityManager` or acquiring the JDBC connection may already have occurred with a missing or stale tenant context.
 
-Hậu quả:
+Consequences:
 
-- Hibernate Session được tạo với tenant sai.
-- `CurrentTenantIdentifierResolver` trả tenant cũ.
-- Routing DataSource đã chọn DB sai.
-- JDBC connection đã đặt schema sai.
+- Hibernate `Session` is created with the wrong tenant.
+- `CurrentTenantIdentifierResolver` returns the old tenant.
+- Routing `DataSource` picks the wrong DB.
+- JDBC connection sets the wrong schema.
 
-**Không coi việc set ThreadLocal ở dòng đầu thân method `@Transactional` là luôn đủ sớm.**
+**Never assume setting `ThreadLocal` on the first line of a `@Transactional` method is always early enough.**
 
-### Mẫu đúng: đặt context ở bean ngoài, gọi bean transactional phía trong
+### Correct Pattern: Set Context in an Outer Bean, Call an Inner Transactional Bean
 
 ```text
-TenantJobBoundary (không @Transactional)
+TenantJobBoundary (not @Transactional)
     |
-    |-- xác thực tenant
+    |-- verify tenant
     |-- TenantContext.use(tenant)
     |
     v
 TenantWorkerService (@Transactional, Spring proxy)
     |
-    |-- tạo/bind EntityManager theo tenant
-    |-- lấy Connection đúng
-    |-- query và commit
+    |-- create/bind EntityManager for tenant
+    |-- acquire right Connection
+    |-- query and commit
     |
     v
 return -> close Scope -> clear
 ```
 
-## 9. Mẫu Spring đầy đủ: dispatcher + transactional worker
+## 9. Complete Spring Pattern: Dispatcher + Transactional Worker
 
 DTO:
 
@@ -377,7 +377,7 @@ public class TenantJobDispatcher {
 
     public void dispatch(TrustedJob job) {
         String tenantId = job.tenantId();
-        // Kiểm tra chữ ký/nguồn và quyền truy cập job ở tầng phù hợp.
+        // Verify signature/source and job access permissions at the right layer.
 
         try (TenantContext.Scope ignored =
                 TenantContext.use(tenantId)) {
@@ -415,21 +415,21 @@ public class TenantTransactionalWorker {
 }
 ```
 
-Mẫu giả định `InvoiceRepository.findPendingForTenant` là repository method có tenant predicates hoặc Hibernate tenancy routing phù hợp, `Invoice.markProcessed()` được domain định nghĩa.
+This pattern assumes `InvoiceRepository.findPendingForTenant` is a repository method with tenant predicates or matching Hibernate tenancy routing, and `Invoice.markProcessed()` is domain-defined.
 
-### Lý do tách hai beans
+### Why Separate Two Beans?
 
-`TenantJobDispatcher.dispatch` **không transactional**: nó đặt tenant trước.
+`TenantJobDispatcher.dispatch` is **not transactional**: it sets the tenant first.
 
-`TenantTransactionalWorker.process` là bean khác: lời gọi qua Spring proxy mở transaction sau khi tenant đã hiện diện.
+`TenantTransactionalWorker.process` is a separate bean: invoking it through its Spring proxy opens the transaction after the tenant is already present.
 
-`TenantContext.clear` được gọi sau khi transaction method đã return hoặc throw; tức là sau transaction completion bình thường.
+`TenantContext.clear` runs after the transactional method returns or throws—that is, after normal transaction completion.
 
-Trong production, cần thêm outermost thread cleanup và xử lý job failure/retry. Không chia một entity manager hoặc transaction từ caller sang worker.
+In production, also add outermost thread cleanup and job failure/retry handling. Never share an entity manager or transaction from caller to worker.
 
-## 10. Self-invocation và rủi ro không đi qua Spring proxy
+## 10. Self-Invocation and Bypassing the Spring Proxy
 
-Sai:
+Wrong:
 
 ```java
 @Service
@@ -443,27 +443,27 @@ public class TenantJobService {
 
     @Transactional
     public void process(long id) {
-        // Có thể không mở transaction do self-invocation.
+        // May fail to open a transaction due to self-invocation.
     }
 }
 ```
 
-Với Spring AOP proxy mode mặc định, `this.process(...)` không đi qua proxy nên `@Transactional` có thể bị bỏ qua.
+With Spring AOP's default proxy mode, `this.process(...)` skips the proxy, so `@Transactional` can be bypassed.
 
-Tương tự, `this.processAsync(...)` có thể bỏ qua `@Async`.
+Similarly, `this.processAsync(...)` can bypass `@Async`.
 
-Giải pháp ưu tiên:
+Preferred solution:
 
 - Dispatcher bean.
-- Worker bean riêng, được inject qua Spring.
-- Transaction annotation trên method được gọi qua proxy.
-- Integration test xác nhận transaction đang active và tenant đúng.
+- Separate worker bean injected by Spring.
+- Transaction annotation on methods invoked through the proxy.
+- Integration tests verifying the transaction is active and the tenant is right.
 
-Không tự tạo service bằng `new` rồi kỳ vọng annotations được Spring intercept.
+Never instantiate a service manually with `new` expecting Spring to intercept its annotations.
 
-## 11. @Async chạy ở thread khác: không mang theo tenant ThreadLocal
+## 11. `@Async` Runs on Another Thread: Does Not Carry the Tenant `ThreadLocal`
 
-Ví dụ:
+Example:
 
 ```java
 @Transactional
@@ -473,24 +473,24 @@ public void acceptInvoice(long invoiceId, String tenantId) {
 }
 ```
 
-Ngay cả khi request thread có tenant đúng, `@Async` thường chạy trên thread của executor:
+Even when the request thread has the right tenant, `@Async` typically runs on an executor thread:
 
 ```text
-http-1:  TenantContext = tenant-A
-worker-7: TenantContext = null hoặc stale tenant-B
+http-1:   TenantContext = tenant-A
+worker-7: TenantContext = null or stale tenant-B
 ```
 
-Không có contract mặc định rằng `ThreadLocal` của caller được copy sang worker.
+There is no default contract copying the caller's `ThreadLocal` to the worker.
 
-### Đừng truyền live Hibernate objects
+### Never Pass Live Hibernate Objects
 
 ```java
-asyncWorker.processAsync(managedInvoice); // Không khuyến khích.
+asyncWorker.processAsync(managedInvoice); // Strongly discouraged.
 ```
 
-Entity có thể detached khi request kết thúc; lazy properties có thể fail; Session và EntityManager không thread-safe.
+The entity may detach once the request finishes; lazy properties can fail; `Session` and `EntityManager` are not thread-safe.
 
-Thay bằng:
+Replace with:
 
 ```java
 asyncWorker.processAsync(
@@ -498,9 +498,9 @@ asyncWorker.processAsync(
 );
 ```
 
-Worker dùng command để tạo context và **nạp entity lại trong transaction mới**.
+The worker uses the command to set context and **reload the entity inside a fresh transaction**.
 
-## 12. Mẫu @Async với tenant boundary ở đúng vị trí
+## 12. `@Async` Pattern with the Tenant Boundary in the Right Place
 
 Outer async bean:
 
@@ -560,20 +560,20 @@ public class TenantInvoiceProcessor {
 }
 ```
 
-Đây là một mẫu cho **in-process async**. Nó không đảm bảo task đã được lưu bền vững sau khi process crash. Đối với công việc không được phép thất lạc, dùng durable job table/queue hoặc transactional outbox.
+This pattern suits **in-process async**. It does not guarantee task durability if the process crashes. For work that must never be lost, use a durable job table/queue or transactional outbox.
 
-### Điều kiện đúng
+### Preconditions
 
-- `@EnableAsync` và named executor đã cấu hình.
-- Method `@Async` được gọi qua Spring proxy từ bean khác.
-- Tenant ID từ command đáng tin hoặc đã được kiểm quyền.
-- Không có transaction/Session được mở trước `TenantContext.use`.
-- Worker transactional không share Session với caller.
-- Có cleanup ở finally kể cả khi exception.
+- `@EnableAsync` and the named executor are configured.
+- The `@Async` method is called through a Spring proxy from another bean.
+- The command's tenant ID is trusted or already authorized.
+- No transaction/Session opens before `TenantContext.use`.
+- The transactional worker never shares a Session with the caller.
+- Cleanup runs in `finally`, even on exceptions.
 
-## 13. Cấu hình ThreadPoolTaskExecutor có giới hạn
+## 13. Configuring a Bounded `ThreadPoolTaskExecutor`
 
-Ví dụ:
+Example:
 
 ```java
 @Configuration
@@ -598,7 +598,7 @@ public class TenantAsyncConfig {
 }
 ```
 
-Imports minh họa:
+Illustrative imports:
 
 ```java
 import java.util.concurrent.ThreadPoolExecutor;
@@ -608,30 +608,30 @@ import org.springframework.scheduling.annotation.EnableAsync;
 import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
 ```
 
-Tại sao cần bounded pool?
+Why is a bounded pool needed?
 
-1. Mỗi worker transaction có thể giữ một DB connection.
-2. Worker quá nhiều có thể cạn HikariCP pool và gây chờ cho request chính.
-3. Một tenant lớn có thể gây nghẽn các tenant nhỏ.
-4. Queue quá lớn làm backlog khó kiểm soát.
-5. Executor queue chỉ ở bộ nhớ, không durable.
+1. Each worker transaction can hold a DB connection.
+2. Too many workers can exhaust the HikariCP pool and starve primary requests.
+3. One large tenant can congest smaller tenants.
+4. Overly large queues make backlogs hard to control.
+5. Executor queues live only in memory and are not durable.
 
-`corePoolSize=4`, `maxPoolSize=8` và `queueCapacity=100` là **giá trị minh họa**, cần chỉnh theo database/connection capacity và service-level objectives.
+`corePoolSize=4`, `maxPoolSize=8`, and `queueCapacity=100` are **illustrative values**—tune them to your database/connection capacity and service-level objectives.
 
-## 14. TaskDecorator: truyền metadata có kiểm soát
+## 14. `TaskDecorator`: Controlled Metadata Propagation
 
-Spring `TaskDecorator` cho phép bọc task được executor chạy. Nó có thể capture tenant ID tại thời điểm submit, thiết lập tenant đúng trong worker, rồi cleanup.
+Spring's `TaskDecorator` lets you wrap tasks executed by the executor. It can capture the tenant ID at submit time, install the right tenant on the worker, and clean up afterward.
 
-Mẫu minh họa:
+Illustrative pattern:
 
 ```java
 executor.setTaskDecorator(task -> {
     String capturedTenant = TenantContext.peek();
 
     return () -> {
-        // Task boundary là nơi xóa mọi context tồn đọng.
+        // The task boundary clears any lingering context.
         if (TenantContext.peek() != null) {
-            // Ghi metric/cảnh báo về stale state.
+            // Emit metric/alert about stale state.
             TenantContext.clear();
         }
 
@@ -642,7 +642,7 @@ executor.setTaskDecorator(task -> {
                     task.run();
                 }
             } else {
-                task.run(); // Worker phải fail closed nếu cần tenant.
+                task.run(); // Worker must fail closed if tenant is required.
             }
         } finally {
             TenantContext.clear();
@@ -651,77 +651,77 @@ executor.setTaskDecorator(task -> {
 });
 ```
 
-Đoạn code phải được thêm **trước `executor.initialize()`** trong bean configuration.
+Add this code **before `executor.initialize()`** in the bean configuration.
 
-### Ưu điểm
+### Benefits
 
-- Giúp propagate một giá trị tenant đã xác thực qua một executor đã được quản lý.
-- Không truyền EntityManager/connection/transaction.
-- Có cleanup kể cả khi task ném exception.
-- Thích hợp khi nhiều lời gọi `@Async` hợp lệ đều cần cùng policy.
+- Propagates a verified tenant value through a managed executor.
+- Never passes `EntityManager`, connections, or transactions.
+- Cleans up even if the task throws an exception.
+- Fits well when many valid `@Async` calls share the same policy.
 
-### Giới hạn và trade-off
+### Limitations and Trade-Offs
 
-- Chỉ có tác dụng với những tasks **thực sự chạy qua executor được trang trí**.
-- Không bao phủ `CompletableFuture.supplyAsync(...)` dùng common pool nếu không truyền executor.
-- Không bao phủ tự tạo `new Thread(...)` hoặc executor khác.
-- Capture ThreadLocal tại submit có thể sai nếu caller context đã stale.
-- Với background job được lấy từ persistent queue, tenant nên đến từ **job record đáng tin**, không phải từ ngữ cảnh tình cờ của dispatcher.
-- Một task không có tenant không nên tự chọn tenant mặc định.
+- Applies only to tasks **actually submitted to the decorated executor**.
+- Does not cover `CompletableFuture.supplyAsync(...)` using the common pool unless you pass the executor.
+- Does not cover manual `new Thread(...)` or other executors.
+- Capturing `ThreadLocal` at submit time can be wrong if the caller context is already stale.
+- For background jobs pulled from a persistent queue, the tenant must come from the **trusted job record**, not the dispatcher's incidental context.
+- A task lacking a tenant must never pick a default tenant.
 
-Đây là giải pháp propagation cho **trusted per-task metadata**, không phải toàn bộ isolation policy.
+This is a propagation solution for **trusted per-task metadata**, not an entire isolation policy.
 
-## 15. Chọn nơi thiết lập tenant: decorator hay command?
+## 15. Choosing Where to Set the Tenant: Decorator or Command?
 
-Hai cách thường gặp:
+Two common approaches:
 
-| Cách | Nguồn tenant | Phù hợp |
+| Approach | Tenant source | Best fit |
 |---|---|---|
-| TaskDecorator capture context | Tenant trên submitter thread | In-process handoff từ request đã xác thực |
-| Job command + outer worker boundary | `tenantId` trong payload/job record đáng tin | Queue, scheduled job, retry sau restart, distributed workers |
+| `TaskDecorator` captures context | Tenant on submitter thread | In-process handoff from an authenticated request |
+| Job command + outer worker boundary | `tenantId` in trusted payload/job record | Queues, scheduled jobs, retries after restart, distributed workers |
 
-**Không nên bật cả hai một cách mù quáng** nếu một task có thể nhận hai tenant khác nhau.
+**Never blindly enable both** if a task might receive two different tenants.
 
-Ví dụ:
+Example:
 
 ```text
 Submitter ThreadLocal = tenant-A
 Job payload tenantId = tenant-B
 ```
 
-Nếu decorator set A nhưng worker command set B, phải coi đó là một **conflict** cần phát hiện/ghi log chứ không lặng lẽ đổi qua đổi lại. Xác định **một nguồn sự thật** cho mỗi loại task và assert sự nhất quán.
+If the decorator sets A while the worker command sets B, treat that as a **conflict** to detect and log rather than silently flipping back and forth. Define **one source of truth** per task type and assert consistency.
 
-Trong durable job, ưu tiên tenant trong job row đã được tạo/ủy quyền hợp lệ và kiểm tra lại khi claim.
+For durable jobs, prefer the tenant stored in the validly created/authorized job row and re-check it when claiming the job.
 
-## 16. Không dùng InheritableThreadLocal cho worker pool
+## 16. Never Use `InheritableThreadLocal` for Worker Pools
 
-`InheritableThreadLocal` sao chép giá trị từ parent thread **khi tạo child thread**, không phải khi submit **mỗi task**.
+`InheritableThreadLocal` copies values from the parent thread **when the child thread is created**, not when **each task** is submitted.
 
-Trong thread pool:
+In a thread pool:
 
 ```text
-Pool tạo worker-1 lúc tenant-A đang active
-  -> worker-1 có thể thừa hưởng A
+Pool creates worker-1 while tenant-A is active
+  -> worker-1 may inherit A
 
-Sau đó:
+Later:
   submit job B
   submit job C
-  -> worker-1 vẫn có giá trị đã thừa hưởng
+  -> worker-1 still holds the inherited value
 ```
 
-Nó có thể làm leak khó đoán hơn vì worker thread được khởi tạo vào thời điểm khác với xử lý task.
+This makes leaks even less predictable because worker threads are spawned at unrelated times from task execution.
 
-Không coi `InheritableThreadLocal` là cơ chế truyền tenant an toàn cho pool, `@Async` hoặc async pipelines.
+Never treat `InheritableThreadLocal` as a safe tenant propagation mechanism for pools, `@Async`, or async pipelines.
 
-### Tương tự với CompletableFuture
+### Same with `CompletableFuture`
 
 ```java
 CompletableFuture.supplyAsync(() -> loadInvoices());
 ```
 
-thường dùng common `ForkJoinPool` nếu không truyền executor. Không có bảo đảm tenant của caller được chuyển qua, và task chạy trong một pool ngoài chính sách bạn quản lý.
+normally uses the common `ForkJoinPool` when no executor is supplied. There is no guarantee the caller's tenant is forwarded, and the task runs in a pool outside your control.
 
-Nếu thật sự cần in-process async:
+If in-process async is genuinely needed:
 
 ```java
 CompletableFuture.supplyAsync(
@@ -730,35 +730,35 @@ CompletableFuture.supplyAsync(
 );
 ```
 
-Đảm bảo wrapper thiết lập/cleanup tenant trong task; không chỉ truyền một executor bất kỳ là đủ.
+Ensure the wrapper sets and cleans up the tenant inside the task; merely passing an arbitrary executor is not enough.
 
-## 17. Virtual threads không xóa nhu cầu tenant scope
+## 17. Virtual Threads Do Not Eliminate Tenant Scoping
 
-Với virtual threads trên các Java/Spring versions hỗ trợ, mỗi task có thể có virtual thread riêng thay vì dùng lại platform thread theo cùng cách một fixed pool hoạt động.
+With virtual threads on supporting Java/Spring versions, each task gets its own virtual thread rather than reusing platform threads the way a fixed pool does.
 
-Điều này thay đổi mô hình reuse, nhưng:
+This changes the reuse model, yet:
 
-- Context vẫn phải được thiết lập đúng trước Session/transaction.
-- Không chuyển transaction và EntityManager giữa threads.
-- Job payload phải có tenant đáng tin.
-- Missing tenant vẫn phải fail closed.
-- Executor/connection pool và database capacity vẫn hữu hạn.
-- Các thư viện có thể dùng ThreadLocal hoặc context propagation với semantics cần kiểm tra.
+- Context must still be established properly before `Session`/transaction.
+- Never transfer transactions or `EntityManager`s across threads.
+- Job payloads still need a trusted tenant.
+- Missing tenants must still fail closed.
+- Executor/connection pools and database capacity remain finite.
+- Libraries may use `ThreadLocal` or context propagation whose semantics must be verified.
 
-Không diễn giải “dùng virtual threads” thành “multi-tenancy tự an toàn”.
+Never translate "using virtual threads" into "multi-tenancy is automatically safe."
 
-## 18. @Scheduled không có tenant request nào để kế thừa
+## 18. `@Scheduled` Has No Request Tenant to Inherit
 
-Một tác vụ định kỳ:
+A periodic task:
 
 ```java
 @Scheduled(fixedDelay = 60_000)
 public void expireInvoices() {
-    // Scheduler không phải HTTP request của tenant cụ thể.
+    // Scheduler is not an HTTP request for a specific tenant.
 }
 ```
 
-Nếu muốn xử lý mọi tenant, phải thiết kế **một vòng lặp điều phối tenants hợp lệ**:
+If all tenants must be processed, design an **orchestration loop over valid tenants**:
 
 ```java
 @Component
@@ -778,9 +778,9 @@ public class InvoiceExpirationScheduler {
 }
 ```
 
-Ví dụ giả định `TenantRegistry` và `createExpirationJob` là services có quyền truy xuất danh sách tenants và tạo job. Không truy vấn một tenant DB trước khi tenant context đã được thiết lập, và không thực hiện transaction dài bao toàn bộ tenants.
+This assumes `TenantRegistry` and `createExpirationJob` are authorized services fetching active tenants and creating jobs. Never query a tenant DB before the tenant context is set, and never wrap all tenants in one long transaction.
 
-### Tách transaction theo tenant
+### Separate Transactions per Tenant
 
 ```text
 Scheduler:
@@ -789,28 +789,28 @@ Scheduler:
   tenant C -> transaction C -> commit -> cleanup
 ```
 
-Không mang cùng Hibernate Session qua ba tenants. Tại mỗi lần, tenant được chọn trước khi tạo Session/connection.
+Never carry the same Hibernate `Session` across three tenants. On every pass, pick the tenant before opening a `Session`/connection.
 
-## 19. Message consumers và tenant context
+## 19. Message Consumers and Tenant Context
 
 Consumer:
 
 ```java
 @KafkaListener(topics = "invoice-jobs")
 public void handle(InvoiceJobMessage message) {
-    // Không có HTTP request context.
+    // No HTTP request context.
 }
 ```
 
-Trong một message consumer, tenant phải đến từ:
+In a message consumer, the tenant must come from:
 
-- Trusted event envelope đã được kiểm chứng.
-- Message/job record lấy từ nguồn có phân quyền.
-- Aggregate lookup có kiểm soát hoặc routing metadata tin cậy.
+- A verified, trusted event envelope.
+- A message/job record loaded from an authorized source.
+- Controlled aggregate lookups or trusted routing metadata.
 
-Không tự tin rằng header `tenantId` luôn đáng tin nếu producer không được xác thực hoặc topic cho phép bên ngoài gửi thông điệp.
+Never assume a `tenantId` header is automatically trustworthy if the producer is unauthenticated or external parties can publish to the topic.
 
-### Mẫu xử lý
+### Handling Pattern
 
 ```java
 public void handle(InvoiceJobMessage message) {
@@ -825,28 +825,28 @@ public void handle(InvoiceJobMessage message) {
 }
 ```
 
-Nếu Kafka listener được annotate `@Transactional` ngay trên method và transaction bắt đầu **trước khi set tenant**, có thể mở sai context. Tách outer message handler không transactional với inner transactional service rõ ràng.
+If a Kafka listener method is annotated directly with `@Transactional` and the transaction starts **before setting the tenant**, the wrong context can be opened. Keep the non-transactional outer message handler cleanly separated from the inner transactional service.
 
-## 20. HTTP request: tenant phải được thiết lập từ nguồn đáng tin
+## 20. HTTP Requests: Tenant Must Be Established from a Trusted Source
 
-Một anti-pattern:
+Anti-pattern:
 
 ```java
 String tenantId = request.getHeader("X-Tenant-Id");
 TenantContext.set(tenantId);
 ```
 
-Client có thể tự sửa header. Nếu dữ liệu routing chỉ dựa vào giá trị này, kẻ tấn công có thể đổi tenant.
+Clients can alter headers at will. If data routing relies solely on that value, attackers can switch tenants.
 
-Một cách phù hợp hơn:
+A better approach:
 
-1. Xác thực request.
-2. Lấy tenant membership/claim được xác thực hoặc route mapping đáng tin.
-3. Kiểm tra người dùng có quyền thao tác tenant được yêu cầu.
-4. Thiết lập tenant context trước khi repository/transaction mở.
-5. Dọn ở `finally` khi request lifecycle hoàn tất.
+1. Authenticate the request.
+2. Read the verified tenant membership/claim or trusted route mapping.
+3. Verify the user has permission to operate on the requested tenant.
+4. Set the tenant context before opening repositories/transactions.
+5. Clean up in `finally` when the request lifecycle completes.
 
-### Filter minh họa
+### Illustrative Filter
 
 ```java
 @Component
@@ -879,19 +879,19 @@ public class TenantRequestFilter extends OncePerRequestFilter {
 }
 ```
 
-`TenantAuthorizationService.resolveAuthorizedTenant` là **helper giả định**, phải kiểm quyền thật bằng authenticated identity, không đơn giản trả header từ request.
+`TenantAuthorizationService.resolveAuthorizedTenant` is a **hypothetical helper** that must enforce real permissions from the authenticated identity, not simply echo a request header.
 
-### Filter order và async servlet
+### Filter Ordering and Async Servlets
 
-Tenant filter phải chạy trước điểm tạo EntityManager/connection hoặc truy cập persistence. Một số ứng dụng có Open EntityManager in View (OSIV), security filters hoặc asynchronous servlet dispatch khiến thứ tự/lifecycle phức tạp hơn.
+The tenant filter must run before `EntityManager`/connection creation or any persistence access. Open EntityManager in View (OSIV), security filters, and asynchronous servlet dispatches make ordering/lifecycles trickier.
 
-Với servlet async dispatch và tasks được chạy ở thread khác, **không coi một doFilterInternal trên request thread là đủ cho mọi worker**; dùng async task boundary/context propagation có kiểm soát và kiểm thử filter dispatch configuration.
+With servlet async dispatches and tasks offloaded to other threads, **never rely on a single `doFilterInternal` on the request thread covering every worker**; use controlled async task boundaries/context propagation and test filter dispatch configurations.
 
-## 21. Hibernate tenant resolver lấy tenant bằng cách nào?
+## 21. How Does the Hibernate Tenant Resolver Obtain the Tenant?
 
-Trong Hibernate có cơ chế `CurrentTenantIdentifierResolver` để xác định tenant ID hiện hành khi tạo/tra cứu Session theo configuration.
+Hibernate offers `CurrentTenantIdentifierResolver` to determine the current tenant ID when creating/looking up a `Session` per configuration.
 
-Ví dụ ý tưởng:
+Conceptual example:
 
 ```java
 import org.hibernate.context.spi.CurrentTenantIdentifierResolver;
@@ -911,58 +911,58 @@ public final class ThreadTenantResolver
 }
 ```
 
-Kiểu generic và cách đăng ký resolver phụ thuộc Hibernate ORM version/bootstrapping setup; ví dụ này dành cho những phiên bản dùng `CurrentTenantIdentifierResolver<String>`.
+Generic type parameters and resolver registration depend on Hibernate ORM version and bootstrapping; this example targets versions using `CurrentTenantIdentifierResolver<String>`.
 
-### Giới hạn cần nhớ
+### Limitations to Remember
 
-- Resolver **không tự xác thực** tenant.
-- Resolver chỉ đọc tenant do ứng dụng cung cấp/đã chuẩn bị.
-- Nếu ThreadLocal còn tenant cũ, resolver cũng trả tenant cũ.
-- Đổi ThreadLocal sau khi Session đã tạo không có nghĩa Session tự chuyển DB/schema.
-- Một số Session được tạo với explicit tenant ID, không nhất thiết đọc resolver như mọi đường bootstrapping.
+- The resolver **does not authenticate** the tenant.
+- The resolver only reads whatever tenant the application supplied/prepared.
+- If `ThreadLocal` retains an old tenant, the resolver returns the old tenant too.
+- Mutating `ThreadLocal` after the `Session` is created does not switch the `Session`'s DB/schema.
+- Some Sessions opened with explicit tenant IDs may not consult the resolver on every bootstrap path.
 
-**Resolver không sửa một lifecycle context sai.** Nó chỉ là mắt xích chuyển tenant đã được xác định sang Hibernate.
+**The resolver cannot fix a broken context lifecycle.** It is simply the bridge forwarding an already-determined tenant to Hibernate.
 
-## 22. validateExistingCurrentSessions() không phải kiểm tra quyền
+## 22. `validateExistingCurrentSessions()` Is Not a Permission Check
 
-`validateExistingCurrentSessions()` cho Hibernate biết có cần kiểm tra tenant ID đang yêu cầu với một current Session đã tồn tại trong current-session context hay không (theo contract cụ thể của version).
+`validateExistingCurrentSessions()` tells Hibernate whether to compare the requested tenant ID against an existing current `Session` in the current-session context (per version-specific contracts).
 
-Nó có thể giúp phát hiện một số trường hợp cố dùng cùng current Session với tenant ID khác.
+It can help catch attempts to reuse the same current `Session` with a different tenant ID.
 
-Tuy nhiên:
+However:
 
-- Không phải authorization.
-- Không kiểm tra user thuộc tenant hay không.
-- Không bao quát tất cả `openSession()` hoặc EntityManager lifecycles.
-- Không bảo đảm ThreadLocal luôn được cleanup.
-- Không thay thế tests với thread pool và Session reuse.
+- It is not authorization.
+- It does not check whether the user belongs to the tenant.
+- It does not cover all `openSession()` or `EntityManager` lifecycles.
+- It does not guarantee `ThreadLocal` is always cleaned up.
+- It does not replace tests for thread pools and `Session` reuse.
 
-Đừng bật `validateExistingCurrentSessions=true` rồi tuyên bố hệ thống đã chống cross-tenant access.
+Do not turn on `validateExistingCurrentSessions=true` and claim cross-tenant access is now prevented.
 
-## 23. Cấu hình Hibernate multitenancy khác tùy đời phiên bản
+## 23. Hibernate Multitenancy Configuration Differs Across Versions
 
-Hibernate ORM có nhiều cách cấu hình tenant resolution:
+Hibernate ORM provides multiple ways to configure tenant resolution:
 
 - `CurrentTenantIdentifierResolver`.
-- `MultiTenantConnectionProvider` để chọn/định tuyến connection cho database/schema tenancy.
-- Tenant identifier được truyền khi mở Session theo API tương ứng.
-- `@TenantId` cho discriminator/shared-table tenancy ở các version hỗ trợ.
-- Tích hợp JPA/Spring Data và tenant context trong application infrastructure.
+- `MultiTenantConnectionProvider` for selecting/routing connections in database/schema tenancy.
+- Explicit tenant identifiers passed when opening a `Session` via builder APIs.
+- `@TenantId` for discriminator/shared-table tenancy in supporting versions.
+- JPA/Spring Data and tenant context integration in application infrastructure.
 
-Vì API, property keys và một số bootstrapping detail thay đổi qua Hibernate 5.x/6.x/7.x, không copy một config example của phiên bản khác mà không đối chiếu Javadocs/runtime dependency.
+Because APIs, property keys, and bootstrapping details changed across Hibernate 5.x/6.x/7.x, never copy a config snippet from another version without verifying Javadocs and runtime dependencies.
 
-Kiểm tra phiên bản:
+Check version:
 
 ```java
 String ormVersion =
     org.hibernate.Version.getVersionString();
 ```
 
-Sau đó dùng tài liệu đúng bản và kiểm chứng integration test trên DB mục tiêu.
+Then consult matching documentation and verify with integration tests on your target DB.
 
-## 24. Explicit tenant identifier khi mở Session
+## 24. Explicit Tenant Identifier When Opening a `Session`
 
-Thay vì resolver đọc ThreadLocal, một số đường API cho phép truyền tenant rõ:
+Instead of having a resolver read `ThreadLocal`, some APIs allow passing the tenant explicitly:
 
 ```java
 try (Session session = sessionFactory.withOptions()
@@ -983,23 +983,23 @@ try (Session session = sessionFactory.withOptions()
 }
 ```
 
-Đây là hướng tốt khi muốn **tenant là tham số tường minh** cho một Session xử lý background task.
+This is a clean approach when you want **the tenant as an explicit parameter** for a Session processing a background task.
 
-### Không vừa mở Session tenant A vừa đổi ThreadLocal sang B
+### Never Open a Session for Tenant A While Switching `ThreadLocal` to B
 
-Tenant identity của Session/connection không nên được xem là mutable per-query parameter. Khi dùng một Session đã mở cho tenant A, đừng đổi ThreadLocal sang B rồi tiếp tục dùng Session đó.
+The tenant identity of a `Session`/connection must never be treated as a mutable per-query parameter. Once a Session is open for tenant A, never flip `ThreadLocal` to B and keep using that Session.
 
-Một unit of work/Session nên gắn với **một tenant cố định**. Muốn làm B, đóng/hoàn tất Session A và tạo Session mới cho B.
+Each unit of work/`Session` must bind to **one fixed tenant**. To work on B, close/complete Session A and open a new Session for B.
 
-### Explicit session cũng cần authorization
+### Explicit Sessions Also Require Authorization
 
-API `tenantIdentifier(...)` không xác thực quyền. Chỉ truyền `trustedTenantId` sau khi xác nhận nguồn và quyền truy cập.
+`tenantIdentifier(...)` does not check permissions. Pass `trustedTenantId` only after verifying source and access rights.
 
-## 25. MultiTenantConnectionProvider và trạng thái JDBC connection
+## 25. `MultiTenantConnectionProvider` and JDBC Connection State
 
-Trong schema-per-tenant, Hibernate có thể dùng `MultiTenantConnectionProvider` để lấy connection cho tenant cụ thể.
+In schema-per-tenant, Hibernate uses `MultiTenantConnectionProvider` to acquire a connection for a specific tenant.
 
-Ý tưởng:
+Concept:
 
 ```text
 Tenant identifier = tenant-A
@@ -1008,7 +1008,7 @@ Tenant identifier = tenant-A
 MultiTenantConnectionProvider.getConnection(A)
       |
       v
-Connection chọn schema A
+Connection selects schema A
       |
       v
 Hibernate SQL
@@ -1023,13 +1023,13 @@ Reset schema/connection session state
 Return connection to pool
 ```
 
-Nếu connection sau job A còn `search_path = tenant_A` rồi được trả về pool, job B có thể nhận chính connection ấy và **dùng sai schema** nếu provider không đặt lại trạng thái đúng.
+If a connection after job A still holds `search_path = tenant_A` when returned to the pool, job B can receive that very connection and **use the wrong schema** if the provider fails to restore state properly.
 
-ThreadLocal cleanup và connection reset là **hai trách nhiệm độc lập**.
+`ThreadLocal` cleanup and connection reset are **two independent responsibilities**.
 
-## 26. Reset schema trong finally khi release connection
+## 26. Resetting Schema in `finally` When Releasing a Connection
 
-Ví dụ đơn giản mô tả nguyên tắc (không phải toàn bộ interface implementation):
+Simple example illustrating the principle (not a complete interface implementation):
 
 ```java
 Connection acquireForTenant(String tenantId)
@@ -1057,41 +1057,41 @@ void releaseForTenant(Connection connection)
 }
 ```
 
-Trong ví dụ trên, `public` chỉ là schema mặc định **của một hệ thống PostgreSQL giả định**. Đừng dùng nó trên DB khác hoặc một ứng dụng mà `public` cũng chứa dữ liệu nhạy cảm.
+In this snippet, `public` is simply the default schema **of a hypothetical PostgreSQL setup**. Never use it blindly on another DB or an application where `public` also holds sensitive data.
 
-### Điều kiện quan trọng
+### Critical Conditions
 
-- `schemaRegistry.requireAllowedSchema` ánh xạ tenant ID sang schema **đã cho phép**, không nối trực tiếp input vào SQL identifier.
-- `Connection.setSchema` có mức hỗ trợ khác nhau theo JDBC driver/database.
-- Có database dùng `SET search_path` hoặc session context riêng, cần reset tương ứng.
-- Nếu reset thất bại, connection có thể không an toàn để trả lại pool; phải theo policy discard/evict của pool/provider.
-- Reset có thể cần xử lý transaction state trước khi tiếp tục tái sử dụng connection.
-- Phải kiểm thử với pool thật, không chỉ một connection mới trên mỗi test.
+- `schemaRegistry.requireAllowedSchema` maps the tenant ID to an **allowlisted** schema rather than concatenating input into SQL identifiers.
+- `Connection.setSchema` support varies by JDBC driver/database.
+- Databases using `SET search_path` or custom session contexts must reset accordingly.
+- If resetting fails, the connection may be unsafe to return to the pool; follow pool/provider discard/eviction policies.
+- Resetting may require handling transaction state before reusing the connection.
+- Always test against a real pool, not just one fresh connection per test.
 
-**Không coi `connection.close()` của pooled connection luôn xóa mọi custom session variable/schema state**, trừ khi pool/driver documentation và integration test xác nhận.
+**Never assume `connection.close()` on a pooled connection clears all custom session variables or schema states** unless pool/driver documentation and integration tests prove it.
 
-## 27. Không trộn tenant trên cùng JDBC transaction
+## 27. Never Mix Tenants on the Same JDBC Transaction
 
-Một transaction:
+A transaction:
 
 ```text
 BEGIN
   query tenant A
-  đổi ThreadLocal sang tenant B
+  switch ThreadLocal to tenant B
   query tenant B
 COMMIT
 ```
 
-có thể đang dùng **cùng connection** được bind với transaction, cùng Hibernate Session tenant A. Đổi ThreadLocal không tự switch schema/connection hoặc reset Persistence Context.
+may be using the **exact same connection** bound to the transaction and the same tenant-A Hibernate Session. Changing `ThreadLocal` does not switch schemas/connections or reset the Persistence Context.
 
-### Vì sao nguy hiểm?
+### Why Is This Dangerous?
 
-- Identity map có thể giữ entity ID trùng của A và B.
-- SQL có thể chạy trên schema A dù ThreadLocal báo B.
-- Dirty checking có thể flush entities cũ vào nơi không dự tính.
-- JDBC transaction không được split tự động theo tenant.
+- The identity map can hold colliding entity IDs from A and B.
+- SQL can run on schema A even though `ThreadLocal` says B.
+- Dirty checking can flush stale entities into unexpected places.
+- A JDBC transaction is never split automatically per tenant.
 
-Nên chọn:
+Prefer:
 
 ```text
 Tenant A:
@@ -1101,39 +1101,39 @@ Tenant B:
   set B -> open tx B -> work B -> commit -> close -> clear
 ```
 
-Nếu nghiệp vụ yêu cầu thay đổi nhiều tenants trong một operation, cần coordination/saga hoặc giao dịch được thiết kế đặc biệt; đừng giả định một Hibernate Session làm được atomic cross-tenant work.
+If business logic must modify multiple tenants in one operation, use coordination/sagas or purposefully designed distributed handling; never expect one Hibernate Session to perform atomic cross-tenant work.
 
-## 28. Persistence Context và identity map cũng có ranh giới tenant
+## 28. Persistence Context and Identity Map Have Tenant Boundaries Too
 
-Trong Session stateful, Hibernate quản lý entity theo identity trong Persistence Context.
+In a stateful `Session`, Hibernate tracks entities by identity inside the Persistence Context.
 
-Giả sử hai tenant đều có `Invoice#1001`.
+Suppose two tenants both have `Invoice#1001`.
 
-Nếu một Session tenant A đã nạp:
+If a tenant-A Session loaded:
 
 ```java
 Invoice invoiceA = session.find(Invoice.class, 1001L);
 ```
 
-đừng đổi ThreadLocal sang B rồi:
+never flip `ThreadLocal` to B and run:
 
 ```java
 Invoice invoiceB = session.find(Invoice.class, 1001L);
 ```
 
-và kỳ vọng invoiceB luôn là hàng tenant B.
+expecting `invoiceB` to always be tenant B's row.
 
-`session.find` có thể trả entity đã nằm trong identity map hoặc dùng tenant identity đã gắn với Session A.
+`session.find` may return the entity already sitting in the identity map or use the tenant identity bound to Session A.
 
-### Nguyên tắc
+### Principle
 
-**Một Persistence Context chỉ thuộc về một tenant/unit of work.** Không sử dụng lại context giữa tenants, ngay cả khi service method chỉ “đọc” và IDs có vẻ giống nhau.
+**One Persistence Context belongs to one tenant/unit of work.** Never reuse a context across tenants, even when service methods are "read-only" and IDs look similar.
 
-Spring `@PersistenceContext` thường inject proxy có thể lấy EntityManager theo current transaction. Điều đó không cho phép chia sẻ EntityManager thực hoặc một transaction xuyên tenants.
+Spring `@PersistenceContext` typically injects a proxy that resolves the `EntityManager` per active transaction. That still does not permit sharing a concrete `EntityManager` or single transaction across tenants.
 
-## 29. ThreadLocal cleanup không thay cho Session cleanup
+## 29. `ThreadLocal` Cleanup Does Not Replace `Session` Cleanup
 
-Sai:
+Wrong:
 
 ```java
 Session session = factory.openSession();
@@ -1142,20 +1142,20 @@ TenantContext.set("tenant-A");
 TenantContext.clear();
 
 TenantContext.set("tenant-B");
-// Tái sử dụng session đã tạo cho A.
+// Reuses the session already created for A.
 ```
 
-`TenantContext.clear()` chỉ xóa giá trị ThreadLocal; nó **không đóng Session**, không rollback transaction và không làm connection chuyển schema.
+`TenantContext.clear()` only removes the `ThreadLocal` value; it **does not close the Session**, roll back the transaction, or make the connection switch schemas.
 
-Thực hành tốt:
+Best practices:
 
-- Dùng `try-with-resources` cho Session tự mở.
-- Commit/rollback transaction có cấu trúc.
-- Dùng Spring-managed transactional service cho JPA thông thường.
-- Đóng Session trước khi kết thúc scope tenant.
-- Dọn tenant ở finally ngoài cùng.
+- Use `try-with-resources` for manually opened Sessions.
+- Commit/roll back transactions cleanly.
+- Use Spring-managed transactional services for standard JPA.
+- Close the Session before exiting the tenant scope.
+- Clear the tenant in the outermost `finally`.
 
-Thứ tự lý tưởng:
+Ideal sequence:
 
 ```text
 Validate tenant
@@ -1167,13 +1167,13 @@ Validate tenant
   -> clear tenant
 ```
 
-## 30. Spring @Transactional và @Async: ranh giới tách biệt
+## 30. Spring `@Transactional` and `@Async`: Separate Boundaries
 
-`@Transactional` của Spring imperative thường gắn transaction resources với **thread hiện tại**.
+Imperative Spring `@Transactional` typically binds transaction resources to the **current thread**.
 
-`@Async` chuyển method sang **executor thread khác** khi lời gọi đi qua Spring proxy.
+`@Async` shifts method execution to a **different executor thread** when called through a Spring proxy.
 
-Một method request:
+A request method:
 
 ```java
 @Transactional
@@ -1183,24 +1183,24 @@ public void createInvoice(...) {
 }
 ```
 
-không chuyển transaction của request sang worker. Nếu worker bắt đầu trước commit, nó có thể không thấy Invoice mới.
+does not hand off the request's transaction to the worker. If the worker starts before commit, it will not even see the new `Invoice`.
 
-### Đúng hơn
+### Better
 
-- Commit business transaction trước khi worker phụ thuộc dữ liệu.
-- Có thể dùng `@TransactionalEventListener(AFTER_COMMIT)` cho in-process handoff.
-- Với yêu cầu không được mất job, dùng transactional outbox/job table trong cùng transaction.
-- Worker tạo **transaction riêng**, tenant scope riêng, Session riêng.
+- Commit the business transaction before workers depend on the data.
+- Consider `@TransactionalEventListener(AFTER_COMMIT)` for in-process handoffs.
+- When jobs must never be lost, persist a transactional outbox/job row in the same transaction.
+- Workers create **their own transaction**, tenant scope, and Session.
 
-### AFTER_COMMIT không bảo đảm durability
+### `AFTER_COMMIT` Does Not Guarantee Durability
 
-Nếu process crash sau DB commit nhưng trước khi enqueue/running task, event chỉ trong memory có thể mất. Outbox giúp lưu ý định công việc bền vững để dispatcher retry.
+If the process crashes after DB commit yet before enqueuing/running the task, an in-memory event is lost. An outbox persists the work intent durably so dispatchers can retry.
 
-Không phụ thuộc `Thread.sleep` để “chờ commit”; đây là race condition, không phải timeout cố định.
+Never rely on `Thread.sleep` to "wait for commit"; that is a race condition, not synchronization.
 
-## 31. Sự khác nhau giữa tenant và actor trong job
+## 31. Difference Between Tenant and Actor in Jobs
 
-Một job có thể được khởi tạo bởi user của tenant A, nhưng được thực thi nhiều giờ sau bởi service account.
+A job may be initiated by a user in tenant A and executed hours later by a service account.
 
 Payload:
 
@@ -1213,24 +1213,24 @@ public record JobMetadata(
 ) {}
 ```
 
-Trong worker:
+Inside the worker:
 
-- `tenantId`: quyết định data isolation/routing.
-- `requestedByUserId`: audit ai khởi tạo.
-- `servicePrincipal`: quyền thực thi của worker.
-- `traceId`: liên kết logs/traces.
+- `tenantId`: governs data isolation and routing.
+- `requestedByUserId`: audits who initiated the job.
+- `servicePrincipal`: the worker's execution permissions.
+- `traceId`: links logs and traces.
 
-Đừng thay tenant ID bằng user ID hoặc lấy “current logged-in user” từ SecurityContext trên background thread rồi suy ra tenant.
+Never substitute user ID for tenant ID, or pull "current logged-in user" from `SecurityContext` on a background thread to infer the tenant.
 
-### Authorization tại thời điểm enqueue và execute
+### Authorization at Enqueue Time vs. Execution Time
 
-Một hệ thống có thể kiểm quyền khi tạo job, rồi cho job tiếp tục ngay cả khi người dùng đăng xuất. Hệ thống khác phải revalidate quyền lúc worker chạy.
+One system checks permissions when creating the job and lets the job finish even if the user logs out. Another system re-validates permissions when the worker executes.
 
-Hai lựa chọn có business semantics khác nhau. Quy định rõ và audit quyết định; **đừng để việc thiếu SecurityContext trong worker tự quyết định policy**.
+These choices carry different business semantics. Specify and audit the policy explicitly—**never let a missing `SecurityContext` in a worker decide policy by accident**.
 
-## 32. SecurityContext và MDC không phải transaction context
+## 32. `SecurityContext` and MDC Are Not Transaction Contexts
 
-Spring Security có `SecurityContextHolder`, logging có MDC:
+Spring Security uses `SecurityContextHolder`; logging uses MDC:
 
 ```java
 SecurityContextHolder.getContext()
@@ -1238,26 +1238,26 @@ SecurityContextHolder.getContext()
 MDC.get("traceId");
 ```
 
-Nhiều trường hợp chúng được gắn ThreadLocal. Có thể propagate qua executor với:
+Often these are `ThreadLocal`-backed. They can be propagated across executors using:
 
-- Delegating SecurityContext wrappers do Spring Security cung cấp.
-- `TaskDecorator` cho MDC hoặc các metadata được phép.
+- Delegating `SecurityContext` wrappers provided by Spring Security.
+- A `TaskDecorator` for MDC or approved metadata.
 - Distributed tracing/context propagation libraries.
 
-**Tuyệt đối không làm**:
+**Never do**:
 
 ```text
 Copy all ThreadLocals
-  bao gồm EntityManager/Session/Connection/transaction
+  including EntityManager/Session/Connection/transaction
 ```
 
-vì transaction không thể được chuyển tùy tiện sang thread khác mà giữ nguyên bảo đảm Hibernate/Spring.
+because transactions cannot be arbitrarily transferred across threads while preserving Hibernate/Spring guarantees.
 
-Thay vì clone toàn bộ context, hãy truyền **tập dữ liệu tối thiểu** được kiểm soát và tạo transaction trong worker thread.
+Rather than cloning every context, pass a controlled **minimal dataset** and create transactions inside the worker thread.
 
-## 33. MDC cleanup quan trọng dù chỉ là log
+## 33. MDC Cleanup Matters Even Though It Is Only for Logs
 
-Giả sử worker-1 xử lý:
+Suppose `worker-1` handles:
 
 ```text
 Job A:
@@ -1267,9 +1267,9 @@ Job B:
   tenantId=B, traceId=trace-B
 ```
 
-Nếu MDC không được cleanup, logs của B có thể gắn nhãn A, làm điều tra sự cố sai hoặc lộ metadata tổ chức.
+If MDC is not cleaned up, B's logs can carry A's tags, misleading incident investigations or leaking organization metadata.
 
-Mẫu:
+Pattern:
 
 ```java
 Map<String, String> captured = MDC.getCopyOfContextMap();
@@ -1287,13 +1287,13 @@ Runnable wrapped = () -> {
 };
 ```
 
-Với nested execution trên cùng thread, có thể cần lưu/khôi phục previous MDC. Với **outermost independent executor task**, việc clear ở finally giúp tránh leak sang task kế tiếp.
+For nested executions on the same thread, saving/restoring the previous MDC may be needed. For **outermost independent executor tasks**, clearing in `finally` prevents leaks into the next task.
 
-Không dùng MDC làm nguồn sự thật quyết định database tenant. Logging context có thể bị set hoặc override vì mục đích observability.
+Never use MDC as the source of truth deciding the database tenant. Logging contexts can be modified or overridden for observability purposes.
 
-## 34. Không coi @Filter là tenant security tuyệt đối
+## 34. Never Treat `@Filter` as Absolute Tenant Security
 
-Một ứng dụng có thể dùng Hibernate dynamic filter:
+An application may use Hibernate dynamic filters:
 
 ```java
 @FilterDef(
@@ -1315,36 +1315,36 @@ public class Invoice {
 }
 ```
 
-Và:
+And:
 
 ```java
 session.enableFilter("tenantFilter")
        .setParameter("tenantId", tenantId);
 ```
 
-Filter có thể áp cho nhiều entity queries, nhưng cần lưu ý:
+Filters apply to many entity queries, yet note:
 
-- Direct `find(id)` và to-one identifier load có thể không áp filter theo mặc định ở Hibernate 6.6/7.x nếu `applyToLoadByKey=false`.
-- Entity/collection đã được nạp vào Persistence Context không tự bị revoke khi đổi filter.
-- Native SQL/JdbcTemplate không tự kế thừa filter.
-- Bulk DML phải kiểm tra scope riêng.
-- Nếu worker không bật filter trong Session mới, query có thể không giới hạn.
+- Direct `find(id)` and to-one identifier loads may skip filters by default in Hibernate 6.6/7.x if `applyToLoadByKey=false`.
+- Entities/collections already loaded into the Persistence Context are not revoked when changing filters.
+- Native SQL/`JdbcTemplate` do not inherit filters automatically.
+- Bulk DML requires checking scope separately.
+- If a worker forgets to enable the filter in a fresh Session, queries run unfiltered.
 
-### Giải pháp đúng với shared-table tenant
+### Proper Solutions for Shared-Table Tenants
 
-- Dùng Hibernate tenant discriminator mapping phù hợp version (ví dụ `@TenantId` nếu áp dụng).
-- Với queries nhạy cảm, kiểm tra tenant predicate rõ.
-- Dùng composite keys/foreign keys có tenant scope khi cần.
-- Xem database RLS như lớp bảo vệ bổ sung nếu topology hỗ trợ.
-- Viết tests direct lookup, lazy relations, native/bulk operations.
+- Use a Hibernate tenant discriminator mapping appropriate for your version (e.g., `@TenantId` if applicable).
+- For sensitive queries, verify explicit tenant predicates.
+- Use tenant-scoped composite keys/foreign keys when needed.
+- Consider database RLS as an extra defense layer if the topology supports it.
+- Write tests for direct lookups, lazy relations, native SQL, and bulk operations.
 
-Không dùng một ThreadLocal+`@Filter` như **biên bảo mật duy nhất** nếu hệ thống có yêu cầu cách ly nghiêm ngặt.
+Never use `ThreadLocal` + `@Filter` as the **sole security boundary** when strict isolation is required.
 
-## 35. @TenantId với shared-table multi-tenancy
+## 35. `@TenantId` with Shared-Table Multi-Tenancy
 
-Hibernate các phiên bản 6.x/7.x hỗ trợ `@TenantId` để biểu diễn tenant discriminator trong mapping được hỗ trợ.
+Hibernate 6.x/7.x supports `@TenantId` to declare a tenant discriminator in supported mappings.
 
-Ví dụ:
+Example:
 
 ```java
 @Entity
@@ -1362,23 +1362,23 @@ public class Invoice {
 }
 ```
 
-Hibernate có thể dùng tenant ID của Session trong việc ghi/lọc entity theo cơ chế discriminator multitenancy, tránh phụ thuộc hoàn toàn vào việc mỗi service nhớ enable một dynamic filter.
+Hibernate uses the Session's tenant ID when writing and filtering entities under discriminator multitenancy, avoiding complete reliance on every service remembering to enable a dynamic filter.
 
-Tuy nhiên:
+However:
 
-- Tính năng, các ràng buộc mapping và hỗ trợ bulk/native operations cần đối chiếu version.
-- Không tự cho phép client chọn tenant ID.
-- Connection/Session vẫn phải được tạo với tenant đúng.
-- Không dùng raw native SQL không có tenant scope rồi tin `@TenantId` sẽ tự rewrite.
-- Row-level constraints và tenant-scoped foreign keys vẫn cần thiết kế ở database.
+- Features, mapping constraints, and bulk/native operation support must be verified against your version.
+- Never allow clients to pick the tenant ID freely.
+- Connections/Sessions must still be created with the right tenant.
+- Never run unscoped raw native SQL assuming `@TenantId` rewrites it automatically.
+- Row-level constraints and tenant-scoped foreign keys are still needed in the database.
 
-`@TenantId` không thay thế authentication/authorization, nhưng phù hợp hơn một filter tùy ý bật/tắt cho một số shared-table designs.
+`@TenantId` does not replace authentication/authorization, though it is cleaner than optional enable/disable filters for certain shared-table designs.
 
-## 36. Row-Level Security ở database
+## 36. Database Row-Level Security
 
-Trên database hỗ trợ RLS như PostgreSQL, có thể cấu hình policy để chính database giới hạn hàng mà DB session được phép truy cập.
+On databases supporting RLS like PostgreSQL, policies can make the database itself restrict rows accessible to a DB session.
 
-Ý tưởng:
+Concept:
 
 ```sql
 SELECT *
@@ -1386,32 +1386,32 @@ FROM invoices
 WHERE tenant_id = current_setting('app.tenant_id');
 ```
 
-Với PostgreSQL, RLS policy có thể tham chiếu session setting tương tự, nhưng thiết kế cụ thể cần xử lý:
+With PostgreSQL, an RLS policy can reference a similar session setting, though concrete designs must address:
 
-- Ai được quyền set `app.tenant_id`?
-- Có dùng `SET LOCAL` trong transaction hay custom session variables không?
-- Làm sao tránh rò session setting khi connection trở về pool?
-- DB role có bypass RLS hoặc table owner privilege không?
-- Native SQL và background jobs có được enforce?
-- Có thể đặt tenant khác tùy ý qua JDBC SQL không?
+- Who is permitted to set `app.tenant_id`?
+- Using `SET LOCAL` inside transactions or custom session variables?
+- How to prevent session settings from leaking when connections return to the pool?
+- Do DB roles have RLS bypass or table-owner privileges?
+- Are native SQL and background jobs covered?
+- Can another tenant be set arbitrarily via JDBC SQL?
 
-**RLS mạnh hơn app-level filter ở phạm vi nhiều đường SQL**, nhưng nếu application DB role được phép tự đặt arbitrary tenant và không có auth binding, nó vẫn có thể dùng sai tenant. Cần thiết kế defense in depth.
+**RLS is stronger than app-level filters across many SQL paths**, yet if the application DB role can set arbitrary tenants without auth binding, it can still hit the wrong tenant. Design defense in depth.
 
-## 37. Connection pool reset cả trạng thái DB session tùy chỉnh
+## 37. Connection Pools Must Reset Custom DB Session State Too
 
-Một pooled JDBC connection có thể giữ nhiều trạng thái:
+A pooled JDBC connection can retain many states:
 
-- Schema/current catalog.
-- Auto-commit và transaction isolation.
+- Current schema/catalog.
+- Auto-commit and transaction isolation.
 - Read-only mode.
-- Session variables/custom `SET`.
-- Temporary tables/session-level settings.
-- Role/search path.
-- Time zone hoặc các thông số vendor-specific.
+- Session variables / custom `SET`.
+- Temporary tables / session-level settings.
+- Role / `search_path`.
+- Time zones or vendor-specific settings.
 
-Không chỉ xóa ThreadLocal trong Java. Sau khi dùng connection A, trạng thái connection trước khi trả lại pool phải được reset theo policy/provider.
+Clearing `ThreadLocal` in Java is not enough. After using connection A, connection state must be reset per policy/provider before returning to the pool.
 
-### Bẫy khi reset chỉ trong success path
+### Trap When Resetting Only in the Success Path
 
 ```java
 Connection c = pool.getConnection();
@@ -1421,100 +1421,100 @@ c.setSchema(defaultSchema);
 c.close();
 ```
 
-Nếu `doWork` lỗi, reset/close có thể không được chạy.
+If `doWork` fails, reset/close may never execute.
 
-Mẫu có `try/finally`, và nếu reset thất bại, phải loại connection khỏi pool hoặc đóng hỏng theo contract của pool thay vì trả lại không an toàn.
+Use `try/finally`, and if resetting fails, remove/evict or close the broken connection per the pool's contract rather than returning an unsafe connection.
 
-### Thiết lập schema ở thời điểm nào?
+### When Should the Schema Be Set?
 
-Ngay sau khi lấy connection và trước mọi query/prepare statement cần tenant. Nếu transaction đã dùng connection trước đó, thay schema giữa transaction là một thay đổi nguy hiểm cần tránh.
+Right after acquiring the connection and before any tenant-sensitive query or prepared statement. If a transaction already used the connection, changing schemas mid-transaction is a dangerous mutation to avoid.
 
-## 38. L2 cache không phải biên tenant và phải được kiểm thử
+## 38. L2 Cache Is Not a Tenant Boundary and Must Be Tested
 
-Hibernate second-level cache có thể lưu entity data/collections chia sẻ giữa Sessions.
+Hibernate's second-level cache stores entity/collection data shared across Sessions.
 
-Trong multi-tenancy chuẩn của Hibernate, provider/cache key design có thể bao gồm tenant identifier theo API, nhưng không nên suy diễn rằng **mọi custom cache key/filter-based tenancy** đều được phân vùng đúng.
+In standard Hibernate multi-tenancy, provider/cache key designs can include the tenant identifier per API, yet do not infer that **all custom cache keys or filter-based tenancies** are partitioned properly.
 
-Ví dụ:
+Example:
 
 ```text
 Tenant A: Invoice#1001 = 500000
 Tenant B: Invoice#1001 = 900000
 ```
 
-Nếu cache được keyed chỉ bằng `entityName + id` trong một custom layer, dữ liệu A/B có thể đè lên hoặc bị trả nhầm.
+If a custom layer keys caches solely by `entityName + id`, data for A and B can overwrite or bleed into each other.
 
-### Cần kiểm tra
+### What to Verify
 
-- Hibernate multitenancy cache key semantics theo version.
-- Cache region names, tenant identifier và custom cache implementations.
-- Application-level caches (Caffeine/Redis) có tenant in key không.
-- Collection cache có tương thích filter động không.
-- Cache evictions/updates có tenant scope.
-- Quá trình chuyển request A → B trên pooled thread có bị ảnh hưởng bởi cached Session/data.
+- Hibernate multitenancy cache key semantics for your version.
+- Cache region names, tenant identifiers, and custom cache implementations.
+- Whether application-level caches (Caffeine/Redis) include the tenant in keys.
+- Compatibility of collection caches with dynamic filters.
+- Tenant scope of cache evictions/updates.
+- Whether switching requests A → B on a pooled thread interacts with cached Session/data.
 
-Trong custom key, thường cần:
+In custom keys, you typically need:
 
 ```text
 cache key = tenantId + entityType + entityId (+ version/scope)
 ```
 
-Không cho phép thiếu tenant ngầm định thành “global cache key” cho dữ liệu private.
+Never allow a missing tenant to implicitly form a "global cache key" for private data.
 
-## 39. JPA EntityManager proxy và Session lifecycle
+## 39. JPA `EntityManager` Proxies and `Session` Lifecycles
 
-Một singleton Spring service:
+A singleton Spring service:
 
 ```java
 @PersistenceContext
 private EntityManager entityManager;
 ```
 
-thường nhận một shared proxy có thể phân giải EntityManager theo transaction/thread. Điều đó được Spring hỗ trợ.
+normally receives a shared proxy that resolves the `EntityManager` per transaction/thread. Spring supports this.
 
-Nhưng **không** có nghĩa một EntityManager thực hoặc Hibernate Session do:
+However, that **does not** mean a concrete `EntityManager` or Hibernate `Session` created by:
 
 ```java
 EntityManager em = emf.createEntityManager();
 ```
 
-tạo ra có thể được chia sẻ đồng thời giữa tasks.
+can be shared concurrently across tasks.
 
-Không đưa `em`, `session` hay managed entity graph vào queue hoặc DTO.
+Never place `em`, `session`, or managed entity graphs into queues or DTOs.
 
-Ở mỗi background job:
+In every background job:
 
-1. Có tenant ID đáng tin.
-2. Đặt tenant context.
-3. Vào bean transactional hoặc tạo Session riêng với explicit tenant.
-4. Load dữ liệu theo tenant.
-5. Commit/rollback.
+1. Obtain a trusted tenant ID.
+2. Install the tenant context.
+3. Enter a transactional bean or open a fresh `Session` with an explicit tenant.
+4. Load data for the tenant.
+5. Commit/roll back.
 6. Close/release resources.
-7. Dọn tenant context.
+7. Clean up the tenant context.
 
-## 40. Open EntityManager in View và filter order
+## 40. Open EntityManager in View and Filter Ordering
 
-Trong một số cấu hình Spring web, Open EntityManager in View (OSIV) giữ EntityManager trong HTTP request để lazy loading ở view/controller layer.
+In some Spring web configurations, Open EntityManager in View (OSIV) keeps the `EntityManager` open throughout the HTTP request for lazy loading at the view/controller layer.
 
-Với multi-tenancy, điều này đặt câu hỏi quan trọng:
+With multi-tenancy, this raises a vital question:
 
-> Tenant đã được resolve trước khi OSIV tạo EntityManager hay chưa?
+> Has the tenant been resolved before OSIV creates the `EntityManager`?
 
-Nếu tenant chỉ được đặt ở controller hoặc service, có thể **quá muộn** cho một EntityManager đã được tạo/bind trước đó.
+If the tenant is set only in the controller or service, it can be **too late** for an `EntityManager` already created/bound earlier.
 
-### Cách tiếp cận
+### Approach
 
-- Xác định filter/interceptor order thật.
-- Đặt tenant authentication/routing trước ORM resource acquisition.
-- Cân nhắc tắt OSIV nếu domain/service đã quản lý fetch đầy đủ.
-- Không dùng lazy loading lúc serialize JSON để thay cho data access authorization.
-- Kiểm tra nested servlet/async dispatch.
+- Check exact filter/interceptor ordering.
+- Place tenant authentication/routing ahead of ORM resource acquisition.
+- Consider turning off OSIV if domain/services manage fetching completely.
+- Never rely on lazy loading during JSON serialization as a substitute for data-access authorization.
+- Inspect nested servlet/async dispatches.
 
-Không kết luận “OSIV bật thì tenant context được tự động theo request” mà không kiểm tra thứ tự tạo Session và những thread khác tham gia.
+Never assume "because OSIV is on, tenant context follows the request automatically" without checking Session creation order and participating threads.
 
-## 41. @TransactionalEventListener sau commit và tenant context
+## 41. `@TransactionalEventListener` After Commit and Tenant Context
 
-Một service:
+A service:
 
 ```java
 @Transactional
@@ -1537,18 +1537,18 @@ public void afterCommit(InvoiceCreatedEvent event) {
 }
 ```
 
-`AFTER_COMMIT` giúp tránh việc async worker đọc invoice **chưa commit**, nhưng:
+`AFTER_COMMIT` prevents the async worker from reading an **uncommitted** invoice, yet:
 
-- Listener có thể chạy khi Spring transaction resources/synchronization đang được hoàn tất.
-- Không thực hiện thêm DB writes trong callback rồi giả định transaction đã commit sẽ commit lần nữa.
-- Async worker ở thread khác phải đặt tenant theo event payload và mở transaction mới.
-- Event chưa persist bền vững có thể mất nếu app crash sau commit.
+- The listener may run while Spring transaction resources/synchronizations are finalizing.
+- Never perform extra DB writes inside the callback assuming the committed transaction will commit again.
+- Async workers on other threads must set the tenant from the event payload and open a fresh transaction.
+- Events not durably persisted can be lost if the app crashes after commit.
 
-Nếu công việc không được phép mất, lưu outbox event/job record trong transaction gốc, dispatcher đọc sau commit.
+When work cannot be lost, persist an outbox event/job row inside the original transaction and dispatch after commit.
 
-## 42. Tenant payload trong transactional outbox
+## 42. Tenant Payload in a Transactional Outbox
 
-Ví dụ bảng:
+Example table:
 
 ```sql
 CREATE TABLE outbox_events (
@@ -1561,7 +1561,7 @@ CREATE TABLE outbox_events (
 );
 ```
 
-Trong transaction ghi Invoice:
+Inside the transaction writing Invoice:
 
 ```text
 BEGIN tenant A
@@ -1581,15 +1581,15 @@ load trusted outbox event
   -> mark outcome and clear
 ```
 
-Outbox thường đạt **at-least-once delivery**, nên worker phải idempotent. Nếu retry job A, phải luôn thực thi lại trong tenant A; không được kế thừa tenant từ task trước đó.
+Outbox patterns usually achieve **at-least-once delivery**, so workers must be idempotent. When retrying job A, always re-execute inside tenant A—never inherit a tenant from the preceding task.
 
-### Metadata từ nguồn tin cậy
+### Metadata from a Trusted Source
 
-Nếu một external message có `tenantId` khác với outbox/job row trong DB, phải xác định policy reject/quarantine, không lấy bừa giá trị vừa đến.
+If an external message carries a `tenantId` differing from the DB outbox/job row, define a reject/quarantine policy rather than blindly accepting the incoming value.
 
-## 43. Retry phải có tenant context và transaction mới
+## 43. Retries Must Have a Fresh Tenant Context and Fresh Transaction
 
-Một job A gặp deadlock:
+Job A encounters a deadlock:
 
 ```text
 attempt 1:
@@ -1602,57 +1602,57 @@ attempt 1:
 backoff
 
 attempt 2:
-  tenant A set từ persisted job
+  tenant A set from persisted job
   begin NEW transaction A
   re-read current state
   commit
   clear tenant
 ```
 
-Không:
+Do not:
 
-- Tái sử dụng transaction/Session đã lỗi.
-- Giữ tenant ThreadLocal trong suốt thời gian delay nếu thread được dùng cho task khác.
-- Retry tự chọn “tenant hiện tại” từ pooled thread.
-- Chuyển business ID mà quên tenant ID.
+- Reuse a failed transaction/Session.
+- Keep the tenant `ThreadLocal` held across the backoff delay if the thread serves other tasks.
+- Let a retry pick "current tenant" from a pooled thread.
+- Forward a business ID while dropping the tenant ID.
 
-### Retry ở tầng nào?
+### Which Layer Handles Retries?
 
-Nếu dùng Spring Retry/Resilience4j, cần kiểm tra thứ tự decorator/advice:
+With Spring Retry or Resilience4j, verify decorator/advice ordering:
 
 ```text
 tenant boundary
    -> retry coordinator
-       -> transactional worker lần 1
-       -> transactional worker lần 2
+       -> transactional worker attempt 1
+       -> transactional worker attempt 2
 ```
 
-Mỗi attempt phải có transaction mới; tenant phải được xác định trước mỗi transaction. Khi retry từ durable queue sau restart, tenant phải được lấy lại từ dữ liệu đáng tin.
+Each attempt needs a fresh transaction; the tenant must be set prior to every transaction. When retrying from a durable queue after a restart, re-read the tenant from trusted persisted data.
 
-## 44. Cancellation, timeout và exception không được để sót context
+## 44. Cancellation, Timeouts, and Exceptions Must Leave No Context Behind
 
-Các đường kết thúc khác success:
+Non-success termination paths:
 
-- RuntimeException/SQLException.
-- Executor rejection khi submit.
-- InterruptedException/cancel request.
-- Transaction timeout.
-- Worker mất connection.
-- Retry exhausted.
-- Consumer nack/dead-letter.
+- `RuntimeException`/`SQLException`.
+- Executor rejection at submit time.
+- `InterruptedException`/cancellation requests.
+- Transaction timeouts.
+- Worker connection drops.
+- Exhausted retries.
+- Consumer nacks/dead-letters.
 
-`try/finally` trong worker đảm bảo cleanup ở các đường Java control flow bình thường/có exception. Nhưng:
+`try/finally` inside the worker guarantees cleanup across normal and exceptional Java control flow. Still:
 
-- Nếu task bị **reject trước khi chạy**, wrapper trong worker không thực thi; caller phải xử lý trạng thái job.
-- Nếu process bị kill, không có cleanup code chạy; connection pool sẽ đóng theo lifecycle process, nhưng công việc cần durable retry.
-- Timeout không tự rollback các chunks đã commit.
-- Khi nested scopes, việc clear ở sai mức có thể xóa context của outer caller còn hoạt động.
+- If a task is **rejected before running**, the worker wrapper never runs; the caller must handle job state.
+- If the process is killed, no cleanup runs; connection pools close with the process, while work needs durable retries.
+- Timeouts do not automatically roll back already-committed chunks.
+- With nested scopes, clearing at the wrong level can wipe an active outer caller's context.
 
-Mỗi task độc lập cần **một outer cleanup boundary** xác định rõ, thay vì scatter `set/clear` ở nhiều method rời rạc.
+Each independent task needs **one clearly defined outer cleanup boundary**, rather than scattering `set`/`clear` calls across unrelated methods.
 
-## 45. Parallel streams và nested futures
+## 45. Parallel Streams and Nested Futures
 
-Ví dụ:
+Example:
 
 ```java
 List<InvoiceResult> results = invoiceIds.parallelStream()
@@ -1660,9 +1660,9 @@ List<InvoiceResult> results = invoiceIds.parallelStream()
     .toList();
 ```
 
-`parallelStream` có thể chạy các phần việc trên nhiều threads, không phải tất cả đều có tenant context của caller. Nếu `processInvoice` đọc ThreadLocal, kết quả không đáng tin.
+`parallelStream` can execute work across multiple threads, not all carrying the caller's tenant context. If `processInvoice` reads `ThreadLocal`, results are unreliable.
 
-Tương tự:
+Similarly:
 
 ```java
 CompletableFuture.supplyAsync(...)
@@ -1670,19 +1670,19 @@ CompletableFuture.supplyAsync(...)
     .thenComposeAsync(...);
 ```
 
-Mỗi async stage có thể chạy ở thread/executor khác. Context không tự được bảo đảm qua toàn bộ chuỗi.
+Each async stage can run on a different thread/executor. Context is not guaranteed across the entire chain.
 
-### Phương án
+### Approaches
 
-- Biến tenant thành một phần của immutable command.
-- Truyền executor được quản lý tới mọi stage cần chạy riêng.
-- Bọc mỗi stage cần database bằng tenant scope và transaction riêng.
-- Tránh chạy JPA EntityManager/Session trên parallel stream.
-- Nếu cần fan-out, thiết kế concurrency và DB pool limits rõ.
+- Make the tenant part of an immutable command.
+- Pass a managed executor to every async stage.
+- Wrap every stage needing the database with its own tenant scope and transaction.
+- Avoid running JPA `EntityManager`/`Session` inside parallel streams.
+- When fanning out, enforce explicit concurrency and DB pool limits.
 
-## 46. Nhiều tenants trong một batch job
+## 46. Multiple Tenants Inside One Batch Job
 
-Một bulk import có thể chứa rows của nhiều organizations:
+A bulk import may contain rows from multiple organizations:
 
 ```text
 Row 1: tenant-A
@@ -1703,52 +1703,52 @@ public void importAll(List<Row> rows) {
 }
 ```
 
-Transaction/Session có thể đã mở trước vòng lặp; việc đổi TenantContext không tạo các DB connections/transactions đúng tenant.
+The transaction/`Session` is already open before the loop; flipping `TenantContext` does not create tenant-appropriate DB connections or transactions.
 
-### Thiết kế
+### Design
 
-1. Kiểm tra nguồn và authorization của từng row/tenant.
-2. Chia các rows theo tenant.
-3. Với mỗi tenant: bắt đầu **outer tenant boundary**.
-4. Mở transaction riêng theo chunk cho tenant ấy.
-5. Commit/rollback; đóng Session/connection.
-6. Clear tenant trước tenant tiếp theo.
+1. Verify provenance and authorization for every row/tenant.
+2. Partition rows by tenant.
+3. For each tenant: enter an **outer tenant boundary**.
+4. Open separate chunk transactions for that tenant.
+5. Commit/roll back; close `Session`/connection.
+6. Clear the tenant before the next tenant.
 
 ```text
 Partition by tenant
-  A: rows [1,3] -> transaction A1, A2...
+  A: rows [1,3] -> transactions A1, A2...
   B: rows [2]   -> transaction B1...
   C: rows [4]   -> transaction C1...
 ```
 
-Nếu cần global all-or-nothing xuyên nhiều databases, đây là một bài toán distributed transactions/saga; không giải quyết bằng `@Transactional` trong một JVM và ThreadLocal đổi giá trị.
+If global all-or-nothing semantics across multiple databases are needed, that is a distributed transaction/saga problem—never solvable with `@Transactional` in one JVM and a mutable `ThreadLocal`.
 
-## 47. Một tenant nhiều jobs: giới hạn fairness
+## 47. One Tenant with Many Jobs: Fairness Limits
 
-Ví dụ:
+Example:
 
 ```text
-tenant-A: 100000 pending jobs
+tenant-A: 100,000 pending jobs
 tenant-B: 10 pending jobs
 tenant-C: 20 pending jobs
 ```
 
-Nếu một executor FIFO duy nhất nhận toàn bộ jobs A trước, B/C có thể bị starvation. Dù tenant context không leak, hệ thống vẫn vận hành không công bằng.
+If a single FIFO executor grabs all of A's jobs first, B and C suffer starvation. Even without leaking tenant context, the system operates unfairly.
 
-Các chiến lược:
+Strategies:
 
-- Giới hạn concurrency per tenant.
+- Per-tenant concurrency limits.
 - Weighted fair scheduling.
-- Partitioned queues và worker quotas.
-- Backpressure và rate limit.
-- Thời gian transaction/chunk rõ.
-- Metrics hàng đợi và latency theo tenant.
+- Partitioned queues and worker quotas.
+- Backpressure and rate limiting.
+- Bounded transaction/chunk durations.
+- Per-tenant queue depth and latency metrics.
 
-**Context isolation** và **resource fairness** là hai mục tiêu bổ sung, không thay thế nhau.
+**Context isolation** and **resource fairness** are complementary goals that do not replace each other.
 
-## 48. Tests: một worker thread xử lý A rồi B
+## 48. Tests: One Worker Thread Processing A Then B
 
-Đây là test đơn giản nhưng cực kỳ quan trọng.
+This is a simple yet vital test.
 
 ```java
 ExecutorService executor =
@@ -1769,17 +1769,17 @@ try {
     });
 
     assertEquals("tenant-A", first.get());
-    assertNull(second.get());  // Không còn A ở worker thread.
+    assertNull(second.get());  // No A left on the worker thread.
 } finally {
     executor.shutdownNow();
 }
 ```
 
-Test này xác nhận **Java context cleanup**. Nó **chưa chứng minh** Session và DB connection isolation, vì chưa chạy truy vấn Hibernate.
+This test verifies **Java context cleanup**. It **does not prove** `Session` and DB connection isolation, since it runs no Hibernate queries.
 
-### Test lỗi
+### Failure Test
 
-Chạy A nhưng ném exception:
+Run A and throw an exception:
 
 ```java
 executor.submit(() -> {
@@ -1791,11 +1791,11 @@ executor.submit(() -> {
 });
 ```
 
-Sau đó submit B và xác nhận không có tenant A. Chỉ `Future.get()` trên task lỗi để quan sát exception, không để test treo.
+Then submit B and verify no `tenant-A` remains. Call `Future.get()` on the failing task to inspect the exception without hanging the test.
 
-## 49. Tests: định tuyến connection đúng khi pool tái sử dụng
+## 49. Tests: Proper Connection Routing Under Pool Reuse
 
-Với schema-per-tenant, tạo:
+With schema-per-tenant, create:
 
 ```text
 tenant_a.invoices
@@ -1805,21 +1805,21 @@ tenant_b.invoices
   id=1001 amount=900000
 ```
 
-Test dùng connection pool nhỏ (ví dụ tối đa 1 connection) để tăng khả năng tái sử dụng:
+Test with a tiny connection pool (e.g., max 1 connection) to force reuse:
 
-1. Mở Session tenant A, đọc Invoice#1001.
-2. Commit/close Session A, trả connection.
-3. Mở Session tenant B, đọc Invoice#1001.
-4. Xác nhận amount B là 900000.
-5. Mở Session tenant A lần nữa, amount vẫn 500000.
-6. Lặp với exception/rollback ở A trước khi B bắt đầu.
-7. Quan sát JDBC current schema/`search_path` trước và sau release.
+1. Open tenant A Session, read `Invoice#1001`.
+2. Commit/close Session A, return connection.
+3. Open tenant B Session, read `Invoice#1001`.
+4. Assert B's amount is `900000`.
+5. Open tenant A Session again; amount is still `500000`.
+6. Repeat with an exception/rollback in A before B begins.
+7. Inspect JDBC current schema/`search_path` before and after release.
 
-Không chỉ kiểm tra ThreadLocal được clear: phải kiểm tra **SQL thực sự chạy ở schema/database nào**.
+Do not merely assert `ThreadLocal` is cleared: verify **which schema/database the SQL actually hit**.
 
-## 50. Tests: shared-table cách ly truy vấn và mutations
+## 50. Tests: Shared-Table Query and Mutation Isolation
 
-Seed hai tenants cùng business ID:
+Seed two tenants with identical business IDs:
 
 ```sql
 INSERT INTO invoices(tenant_id, invoice_id, amount)
@@ -1828,146 +1828,146 @@ VALUES
 ('tenant-B', 1001, 900000);
 ```
 
-Kiểm thử:
+Test:
 
 - HQL/Criteria list queries.
 - Direct `find` by ID.
-- Lazy `@ManyToOne` và collection loads.
-- JPQL/HQL bulk UPDATE/DELETE.
-- Native SQL/JdbcTemplate.
+- Lazy `@ManyToOne` and collection loads.
+- JPQL/HQL bulk `UPDATE`/`DELETE`.
+- Native SQL/`JdbcTemplate`.
 - Spring Data `findById`/custom repositories.
-- L2/application cache.
-- Background tasks sau request.
+- L2/application caches.
+- Background tasks after requests.
 
-Với mô hình dùng Hibernate tenancy, API Identifier có thể cần có identity key tenant-aware; thiết kế đúng mapping trước khi viết test.
+When using Hibernate tenancy, identifier APIs may need tenant-aware identity keys; align mappings before writing tests.
 
-### Ví dụ assertion nghiệp vụ
+### Business Assertion Example
 
-Trong context A, một thao tác update Invoice#1001 chỉ thay row A, row B không đổi. Sau một retry và worker thread reuse, invariant này vẫn phải đúng.
+In context A, updating `Invoice#1001` changes only row A while row B remains untouched. Even after retries and worker thread reuse, this invariant must hold.
 
-## 51. Tests: tenant A, B, exception, cancellation và scheduler
+## 51. Tests: Tenant A, B, Exceptions, Cancellation, and Schedulers
 
-Ma trận:
+Matrix:
 
-| Test | Mục tiêu |
+| Test | Objective |
 |---|---|
-| A → B trên 1 thread | Không dùng tenant A cho B |
-| A throws → B | Cleanup trong exception path |
-| Task không có tenant | Fail closed, không dùng default tenant |
-| A → system task → B | Không kế thừa tenant A vào system task |
-| Concurrent A/B trên 2 threads | Không ghi chéo context |
-| Nested tenant scope trong cùng thread | Khôi phục previous đúng hoặc reject cross-tenant nesting |
-| @Async cùng named executor | Propagation/cleanup đúng |
-| CompletableFuture common pool | Xác nhận không dựa vào propagation ngầm |
-| @Scheduled không request | Từng tenant có scope riêng |
-| Message retry sau restart | Tenant lấy từ durable record |
-| RLS/session variable | Reset sau mỗi connection |
-| L2 cache hit/miss | Không trả data chéo tenant |
+| A → B on 1 thread | Never use tenant A for B |
+| A throws → B | Cleanup on exception path |
+| Task without tenant | Fail closed, no default tenant |
+| A → system task → B | System task does not inherit tenant A |
+| Concurrent A/B on 2 threads | No cross-context overwrites |
+| Nested tenant scope on same thread | Restores previous cleanly or rejects cross-tenant nesting |
+| `@Async` with named executor | Proper propagation/cleanup |
+| `CompletableFuture` common pool | Confirm no reliance on implicit propagation |
+| `@Scheduled` without request | Each tenant gets isolated scope |
+| Message retry after restart | Tenant read from durable record |
+| RLS/session variable | Reset after every connection |
+| L2 cache hit/miss | Zero cross-tenant cached data |
 
-Thực hiện trên DB vendor/version thực tế nếu đang kiểm tra `Connection.setSchema`, tenant discriminator hay RLS. H2/in-memory database không luôn mô phỏng đúng semantics của PostgreSQL/MySQL/Oracle.
+Run against your real DB vendor/version when verifying `Connection.setSchema`, tenant discriminators, or RLS. H2/in-memory databases do not always mirror PostgreSQL/MySQL/Oracle semantics.
 
-## 52. Logging/observability khi phát hiện context stale
+## 52. Logging/Observability When Stale Context Is Detected
 
-Một hệ thống nên có:
+A system should maintain:
 
-- `tenantId` từ trusted context trên logs quan trọng (đã được redacted đúng).
+- `tenantId` from trusted context on key logs (properly redacted).
 - `jobId`, `traceId`, `attempt`.
-- Metric tenant-context-missing.
-- Metric stale-context-found-at-task-start.
-- Metric tenant mismatch giữa command và Session/connection.
-- DB connection acquisition failures theo tenant.
-- Count job retries/cross-tenant authorization failures.
+- `tenant-context-missing` metric.
+- `stale-context-found-at-task-start` metric.
+- Tenant mismatch metric between command and Session/connection.
+- Per-tenant DB connection acquisition failures.
+- Job retry and cross-tenant authorization failure counts.
 
-### Không log dữ liệu nhạy cảm
+### Never Log Sensitive Data
 
-Tenant ID có thể là metadata business nhạy cảm; không log raw tokens, passwords hoặc toàn bộ request payload.
+Tenant IDs can be sensitive business metadata; never log raw tokens, passwords, or entire request payloads.
 
-Một stale context là dấu hiệu cần điều tra nghiêm túc. Đừng sửa bằng cách nuốt exception rồi dùng tenant mặc định và tiếp tục truy vấn.
+A stale context is a signal requiring serious investigation. Never mask it by swallowing exceptions, picking a default tenant, and continuing to query.
 
-## 53. Phát hiện mismatch giữa job và session
+## 53. Detecting Mismatches Between Job and Session
 
-Khi có khả năng kiểm tra tenant identifier của Session theo API Hibernate version đang dùng, có thể xác nhận:
+When your Hibernate version's API lets you inspect a Session's tenant identifier, verify:
 
 ```text
 Expected tenant (trusted job record): tenant-B
 Actual Hibernate Session tenant:       tenant-A
 ```
 
-Nếu khác nhau:
+If they differ:
 
-1. **Dừng job** trước khi đọc/ghi.
-2. Rollback transaction nếu đang active.
-3. Đóng Session/connection theo đúng lifecycle.
-4. Báo lỗi, ghi metric và log không chứa PII.
-5. Quarantine/retry sau khi sửa nguyên nhân routing.
+1. **Halt the job** before reading or writing.
+2. Roll back any active transaction.
+3. Close the Session/connection per lifecycle.
+4. Raise an error, emit metrics, and log without PII.
+5. Quarantine/retry only after fixing the routing root cause.
 
-Đừng cố “đổi ThreadLocal về B” trong Session A rồi tiếp tục. Tenant session đã gắn resource A; tạo Session/transaction đúng từ đầu.
+Never attempt to "flip `ThreadLocal` back to B" inside Session A and continue. That Session already holds A's resources; build a clean Session/transaction from the start.
 
-## 54. Một số sai lầm phổ biến
+## 54. Common Misconceptions
 
-### “ThreadLocal tự xóa khi Runnable chạy xong”
+### "ThreadLocal clears automatically when a Runnable finishes"
 
-Sai với pooled thread. Runnable kết thúc nhưng Thread còn sống và ThreadLocal value có thể còn.
+False for pooled threads. The `Runnable` finishes, yet the `Thread` stays alive and its `ThreadLocal` value can persist.
 
-### “Chỉ cần set tenant ở controller”
+### "Setting tenant in the controller is enough"
 
-Chưa đủ nếu OSIV/transaction/connection mở trước đó hoặc có async workers.
+Insufficient if OSIV/transactions/connections open earlier or async workers run afterward.
 
-### “Chỉ cần clear trong success path”
+### "Clearing in the success path is enough"
 
-Sai. Phải dùng `finally` để xử lý exception.
+False. Use `finally` to cover exceptions.
 
-### “Scope khôi phục previous nên không thể leak”
+### "Scope restores previous, so leaks are impossible"
 
-Không tuyệt đối. Nếu previous stale, nó lại được khôi phục. Outer task boundary phải sạch.
+Not unconditionally. If `previous` was stale, it restores stale state. Outermost task boundaries must start clean.
 
-### “@Async kế thừa transaction và tenant”
+### "`@Async` inherits the transaction and tenant"
 
-Không mặc định. Worker thread cần context và transaction riêng.
+Not by default. Worker threads need their own context and transaction.
 
-### “@Transactional ở method đã set tenant sớm”
+### "`@Transactional` on a method sets tenant early enough if put on line one"
 
-Không chắc. Transaction interceptor có thể mở resources trước method body.
+Not guaranteed. The transaction interceptor may open resources before the method body runs.
 
-### “MultiTenantConnectionProvider sẽ tự sửa ThreadLocal stale”
+### "`MultiTenantConnectionProvider` fixes stale ThreadLocals automatically"
 
-Không. Provider định tuyến theo tenant ID nó nhận được; input sai vẫn gây routing sai.
+No. The provider routes by whatever tenant ID it receives; stale input still produces wrong routing.
 
-### “ThreadLocal.clear đủ để đổi tenant của Hibernate Session”
+### "`ThreadLocal.clear` switches an open Hibernate Session's tenant"
 
-Không. Session và connection đã gắn tenant theo lifecycle riêng.
+No. Sessions and connections bind their tenant along their own lifecycle.
 
-### “Connection.close luôn reset custom schema”
+### "`Connection.close` always resets custom schemas"
 
-Không mặc định được bảo đảm cho mọi pool/driver và custom variables.
+Not guaranteed across all pools/drivers and custom session variables.
 
-### “InheritableThreadLocal truyền tenant theo từng task”
+### "`InheritableThreadLocal` propagates tenant per task"
 
-Không. Nó inherit tại thời điểm tạo thread và nguy hiểm với pool reuse.
+No. It inherits at thread creation time and is hazardous with pool reuse.
 
-### “@Filter sẽ ngăn mọi find(id) và native SQL đọc chéo tenant”
+### "`@Filter` blocks all `find(id)` and native SQL cross-tenant reads"
 
-Không. Đường load-by-ID, native/bulk và caches phải được kiểm tra.
+No. Load-by-ID paths, native/bulk SQL, and caches must be checked separately.
 
-### “Cứ bật RLS là an toàn, không cần tin cậy tenant setting”
+### "Enabling RLS makes everything safe without trusting the tenant setting"
 
-Không. Nếu DB role có bypass hoặc application tự chọn tenant setting tùy ý, policy vẫn có lỗ hổng.
+No. If the DB role can bypass RLS or the app sets arbitrary tenants, vulnerabilities remain.
 
-### “Một transaction có thể đổi tenant giữa các rows”
+### "One transaction can switch tenants between rows"
 
-Không nên. Tenant là thuộc tính unit of work/Session, không phải biến query tùy ý.
+No. Tenant is a unit-of-work/Session attribute, not a per-query variable.
 
-### “Job không có tenant thì dùng tenant-A mặc định”
+### "Jobs without a tenant should default to `tenant-A`"
 
-Nguy hiểm. Thiếu tenant phải fail closed trên đường nghiệp vụ yêu cầu isolation.
+Dangerous. Missing tenants must fail closed on paths requiring isolation.
 
-### “Một executor pool lớn xử lý nhiều tenants nhanh hơn”
+### "A larger executor pool processes multiple tenants faster"
 
-Không chắc. Connection pool/DB contention và fairness có thể tệ hơn.
+Not necessarily. Connection pool/DB contention and fairness may degrade.
 
-## 55. Bài thực hành 1: chứng minh ThreadLocal leakage
+## 55. Practice 1: Proving `ThreadLocal` Leakage
 
-Viết:
+Write:
 
 ```java
 ExecutorService executor =
@@ -1977,36 +1977,36 @@ executor.submit(() -> TenantContext.set("tenant-A")).get();
 String leaked = executor.submit(TenantContext::peek).get();
 ```
 
-Kỳ vọng `leaked` là tenant-A trong bản code lỗi.
+Expect `leaked` to equal `tenant-A` in the buggy version.
 
-Tiếp theo:
+Next:
 
-1. Đưa `set` vào `try/finally clear`.
-2. Chạy lại test.
-3. Tạo exception ở task A.
-4. Chạy task B không có tenant.
-5. Assert B không lấy tenant A.
-6. Thêm metric phát hiện stale context trước task.
+1. Wrap `set` with `try/finally clear`.
+2. Re-run the test.
+3. Throw an exception in task A.
+4. Run task B with no tenant.
+5. Assert B does not pick up `tenant-A`.
+6. Add a metric detecting stale context at task start.
 
-Đừng xem đây là test toàn bộ hệ thống; cần test Session/connection routing riêng.
+Do not stop here and treat this as testing the whole system; test Session/connection routing separately.
 
-## 56. Bài thực hành 2: đặt tenant trước @Transactional
+## 56. Practice 2: Setting Tenant Before `@Transactional`
 
-Tạo một Hibernate resolver đọc `TenantContext.requireCurrent()`.
+Create a Hibernate resolver reading `TenantContext.requireCurrent()`.
 
-1. Viết method `@Transactional` tự set tenant ở dòng đầu thân method.
-2. Đo khi nào EntityManager/connection được tạo.
-3. Refactor thành dispatcher không transaction gọi worker transactional qua bean khác.
-4. Assert tenant đúng trong Session.
-5. Thử self-invocation để thấy advice có thể không chạy.
-6. Test hai tenants cùng invoice ID.
-7. Verify transaction rollback/close trước khi tenant clear.
+1. Write a `@Transactional` method setting tenant on the first line of its body.
+2. Measure when the `EntityManager`/connection is created.
+3. Refactor into a non-transactional dispatcher calling a separate transactional worker bean.
+4. Assert the right tenant inside the Session.
+5. Try self-invocation to observe advice being bypassed.
+6. Test two tenants sharing an invoice ID.
+7. Verify transaction rollback/close occurs before clearing the tenant.
 
-Không phụ thuộc vào timing tình cờ của datasource nếu framework hiện tại defer connection acquisition; thiết kế đúng phải bảo đảm tenant có **trước mọi lần resource có thể được tạo**.
+Do not rely on accidental lazy datasource connection acquisition; proper design ensures the tenant exists **before any resource can be created**.
 
-## 57. Bài thực hành 3: JDBC schema reset
+## 57. Practice 3: JDBC Schema Reset
 
-Tạo PostgreSQL test database với hai schemas:
+Create a PostgreSQL test database with two schemas:
 
 ```sql
 CREATE SCHEMA tenant_a;
@@ -2026,139 +2026,139 @@ INSERT INTO tenant_b.invoices VALUES(1001, 900000);
 ```
 
 1. Pool size 1.
-2. Lấy connection cho tenant A, query amount.
-3. Close/release, lấy lại cho B.
-4. Query amount B.
-5. Cố tình bỏ reset schema trong DB test và quan sát rủi ro.
-6. Thêm reset trong `finally`.
-7. Simulate SQL exception trước release.
-8. Đảm bảo connection không trả lại pool nếu reset thất bại theo contract pool.
+2. Acquire a connection for tenant A, query `amount`.
+3. Close/release, reacquire for B.
+4. Query B's `amount`.
+5. Deliberately omit schema reset in the test DB and observe the leak risk.
+6. Add reset inside `finally`.
+7. Simulate an SQL exception before release.
+8. Ensure the connection is not returned to the pool if reset fails per pool contract.
 
-## 58. Bài thực hành 4: @Async, TaskDecorator và message retry
+## 58. Practice 4: `@Async`, `TaskDecorator`, and Message Retries
 
-1. Tạo named `ThreadPoolTaskExecutor` với một worker.
-2. Tạo jobs A/B; lần lượt submit.
-3. Thử `@Async` không decorator và không explicit command tenant.
-4. Thêm TaskDecorator capture tenant + cleanup.
-5. Thử submit từ caller thiếu tenant; worker phải fail closed nếu cần tenant.
-6. Thử exception ở A rồi chạy B.
-7. So sánh với command chứa tenant ID đọc từ durable job row.
-8. Tắt/mở lại ứng dụng giả lập retry sau restart; không dựa vào ThreadLocal đã mất.
+1. Create a named `ThreadPoolTaskExecutor` with one worker.
+2. Create jobs A and B; submit sequentially.
+3. Test `@Async` without a decorator and without an explicit command tenant.
+4. Add a `TaskDecorator` capturing tenant + cleanup.
+5. Submit from a caller lacking a tenant; worker must fail closed if a tenant is required.
+6. Throw an exception in A, then run B.
+7. Compare with commands carrying a tenant ID read from a durable job row.
+8. Simulate restarting the app for a retry; never rely on lost `ThreadLocal`s.
 
-Giải thích vì sao TaskDecorator giúp **in-process context propagation** nhưng không thay thế durable identity của queued jobs.
+Explain why `TaskDecorator` helps **in-process context propagation** yet does not replace durable identities for queued jobs.
 
-## 59. Bài thực hành 5: multi-tenant query, cache và bảo mật
+## 59. Practice 5: Multi-Tenant Queries, Caching, and Security
 
-Seed hai tenants có Invoice ID trùng.
+Seed two tenants sharing an Invoice ID.
 
-1. Kiểm tra repository queries theo tenant.
-2. Kiểm tra `findById`/HQL/direct load.
-3. Kiểm tra lazy to-one/collection.
-4. Kiểm tra native SQL và bulk UPDATE.
-5. Bật L2 hoặc custom cache; kiểm tra tenant trong key.
-6. Chạy A/B trên same executor thread.
-7. Kiểm tra kết quả không đổi khi thứ tự task đảo lại.
-8. Thêm RLS nếu DB hỗ trợ, và test bằng SQL ngoài Hibernate.
+1. Test repository queries per tenant.
+2. Test `findById`/HQL/direct loads.
+3. Test lazy to-one/collections.
+4. Test native SQL and bulk `UPDATE`.
+5. Enable L2 or custom cache; check tenant in keys.
+6. Run A/B on the same executor thread.
+7. Verify results remain identical when task order is reversed.
+8. Add RLS if supported by the DB, and test with non-Hibernate SQL.
 
-Trong mỗi test, assert **không chỉ count** mà cả dữ liệu trả về đúng tenant.
+In every test, assert **not only counts** but actual tenant-correct returned values.
 
-## 60. Bài thực hành 6: scheduler xử lý mọi tenant
+## 60. Practice 6: Scheduler Processing All Tenants
 
-Giả sử:
+Suppose:
 
 ```text
 active tenants: A, B, C
 ```
 
-Tạo scheduler:
+Build a scheduler:
 
-1. Lấy danh sách tenants từ trusted registry.
-2. Tạo một job/transaction boundary cho mỗi tenant.
-3. Gắn job ID và tenant ID vào mỗi command.
-4. Gây lỗi khi chạy B.
-5. Xác nhận C vẫn có thể được xử lý theo failure policy.
-6. Xác nhận không có Session/connection của B được dùng cho C.
-7. Với nhiều replicas, thêm distributed job claiming/idempotency.
-8. Đo fairness và connection pool.
+1. Fetch tenant list from a trusted registry.
+2. Create one job/transaction boundary per tenant.
+3. Attach job ID and tenant ID to each command.
+4. Inject a failure while processing B.
+5. Verify C can still be processed per failure policy.
+6. Verify neither Session nor connection from B is reused for C.
+7. With multiple replicas, add distributed job claiming/idempotency.
+8. Measure fairness and connection pool usage.
 
-Không nhầm “tách transaction” với “tự động đảm bảo exactly-once job execution”.
+Do not confuse "separate transactions" with "automatic exactly-once job execution."
 
-## 61. Câu hỏi tự kiểm tra
+## 61. Self-Check Questions
 
-1. Vì sao `ThreadLocal` có thể giữ tenant A sau khi Runnable kết thúc?
-2. `ThreadLocal.remove()` khác `set(null)` ở điểm nào về cleanup semantics?
-3. Tại sao cần `try/finally` thay vì clear cuối happy path?
-4. Vì sao việc restore previous trong nested scope chưa chắc ngăn leak ở outer task?
-5. Tenant nên lấy từ đâu trong HTTP request?
-6. Vì sao không lấy raw `X-Tenant-Id` làm chứng cứ authorization?
-7. Tại sao tenant phải được đặt trước khi mở transaction/Session?
-8. `@Transactional` method body có chắc chạy trước transaction interceptor không?
-9. Vì sao `@Async` cần tenant/transaction riêng?
-10. Vì sao không truyền managed entity/Session qua executor?
-11. `TaskDecorator` có tự bao phủ `ForkJoinPool.commonPool` không?
-12. `InheritableThreadLocal` sao chép context tại thời điểm nào?
-13. Tenant context cleanup có tự reset JDBC `search_path` không?
-14. Nếu connection reset schema thất bại, nên làm gì với connection?
-15. `CurrentTenantIdentifierResolver` có xác thực tenant identity không?
-16. `validateExistingCurrentSessions` có thay thế authorization không?
-17. Có được đổi tenant giữa cùng Hibernate Session không?
-18. Vì sao L1 identity map làm reuse Session giữa tenants nguy hiểm?
-19. `@Filter` có bảo đảm mọi native SQL/by-ID lookup tuân theo tenant không?
-20. `@TenantId` và DB RLS có thể giúp điều gì, nhưng còn giới hạn nào?
-21. Vì sao scheduled job không nên dùng “tenant cuối cùng trong ThreadLocal”?
-22. Outbox giúp job context tồn tại qua restart như thế nào?
-23. Khi retry, vì sao phải tạo transaction mới cùng trusted tenant?
-24. Vì sao một pool quá lớn có thể làm tenant khác bị starvation?
-25. Test tối thiểu nào phát hiện A → B leak trên pooled thread?
+1. Why can `ThreadLocal` retain `tenant-A` after a `Runnable` finishes?
+2. How does `ThreadLocal.remove()` differ from `set(null)` in cleanup semantics?
+3. Why is `try/finally` needed instead of clearing only at the end of the happy path?
+4. Why does restoring `previous` in a nested scope not necessarily prevent leaks at outer task boundaries?
+5. Where should the tenant come from in an HTTP request?
+6. Why must raw `X-Tenant-Id` never serve as proof of authorization?
+7. Why must the tenant be set before opening a transaction/`Session`?
+8. Does a `@Transactional` method body always run before the transaction interceptor?
+9. Why does `@Async` need its own tenant and transaction?
+10. Why should managed entities or `Session`s never be passed across an executor?
+11. Does `TaskDecorator` automatically cover `ForkJoinPool.commonPool`?
+12. When does `InheritableThreadLocal` copy context?
+13. Does tenant context cleanup automatically reset JDBC `search_path`?
+14. If resetting a connection's schema fails, what must happen to the connection?
+15. Does `CurrentTenantIdentifierResolver` authorize the tenant identity?
+16. Does `validateExistingCurrentSessions` replace authorization?
+17. May tenants be switched mid-way within one Hibernate `Session`?
+18. Why does the L1 identity map make reusing a `Session` across tenants dangerous?
+19. Does `@Filter` guarantee all native SQL/by-ID lookups obey the tenant?
+20. What do `@TenantId` and DB RLS help with, and what limitations remain?
+21. Why must a scheduled job never use "the last tenant left in `ThreadLocal`"?
+22. How does an outbox help job context survive restarts?
+23. On retry, why must a fresh transaction be opened with a trusted tenant?
+24. Why can an oversized pool starve other tenants?
+25. What minimal test detects an A → B leak on a pooled thread?
 
-**Gợi ý:** (1) thread tồn tại lâu hơn task; (2) remove xóa entry theo cơ chế ThreadLocal; (3) xử lý exceptions; (4) previous có thể stale; (5) identity/membership đã xác thực; (6) header do client sửa được; (7) ORM/connection routing có thể xảy ra sớm; (8) không; (9) thread-bound; (10) không thread-safe/detached; (11) không; (12) khi tạo child thread; (13) không; (14) discard/evict; (15) không; (16) không; (17) không nên; (18) cached entity identity; (19) không; (20) hỗ trợ enforcement theo mapping/DB nhưng không tự xác thực actor; (21) stale tenant; (22) persist tenant/job row; (23) reset failed state; (24) resource contention; (25) single-thread executor A rồi B, gồm exception path.
+**Hints:** (1) thread outlives the task; (2) `remove` deletes the entry per `ThreadLocal` mechanics; (3) handles exceptions; (4) `previous` may be stale; (5) verified identity/membership; (6) headers are client-editable; (7) ORM/connection routing can happen early; (8) no; (9) thread-bound; (10) not thread-safe/detached; (11) no; (12) on child thread creation; (13) no; (14) discard/evict; (15) no; (16) no; (17) no; (18) cached entity identity; (19) no; (20) assist mapping/DB enforcement, do not authenticate actors; (21) stale tenant; (22) persists tenant/job row; (23) resets failed state; (24) resource contention; (25) single-thread executor A then B, including an exception path.
 
-## 62. Checklist production cho context isolation
+## 62. Production Checklist for Context Isolation
 
-| Kiểm tra | Tại sao quan trọng |
+| Check | Why it matters |
 |---|---|
-| Trusted tenant resolution | Không cho client tự chọn data scope không được phép |
-| Fail closed khi thiếu tenant | Không rơi về một tenant mặc định tùy ý |
-| Tenant setup trước transaction/Session | Tránh ORM/DB routing sai |
-| Một Session cho một tenant | Không dùng identity map/connection xuyên tổ chức |
-| Outer task `finally` cleanup | Tránh ThreadLocal stale ở pooled threads |
-| Nested scope restore policy | Không phá caller context hoặc khôi phục stale state |
-| @Async named executor | Biết chính xác thread pool/context propagation |
-| No unmanaged CompletableFuture common pool | Tránh bỏ qua policy |
-| TaskDecorator/command consistency | Tránh hai nguồn tenant trái nhau |
-| Scheduler/message consumer tenant scoping | Không có request context để kế thừa |
-| Transactional worker bean/proxy | Boundary đúng và tránh self-invocation |
-| Connection schema/variable reset | Pool trả connection sạch |
-| Cache keys/regions tenant-aware | Không rò data qua L2/custom caches |
-| Native/bulk/by-ID tests | Không chỉ test HQL list query |
-| RLS/DB isolation khi cần | Defense in depth |
-| Retry từ durable job record | Tenant vẫn đúng sau crash/restart |
-| Job idempotency & claims | Tránh xử lý trùng trên nhiều replicas |
-| Logs/metrics context mismatch | Phát hiện sự cố sớm |
-| A → B same-thread integration test | Tái hiện lỗi pool reuse |
-| Authorization across tenants | Chứng minh không đọc/ghi chéo |
+| Trusted tenant resolution | Prevents clients from picking unauthorized data scopes |
+| Fail closed when tenant is missing | Prevents falling back to an arbitrary default tenant |
+| Tenant setup before transaction/`Session` | Prevents wrong ORM/DB routing |
+| One `Session` per tenant | Never shares identity maps/connections across organizations |
+| Outer task `finally` cleanup | Prevents stale `ThreadLocal` on pooled threads |
+| Nested scope restore policy | Avoids breaking caller context or restoring stale state |
+| `@Async` named executor | Exact knowledge of thread pool and context propagation |
+| No unmanaged `CompletableFuture` common pool | Avoids bypassing policies |
+| `TaskDecorator`/command consistency | Avoids conflicting tenant sources |
+| Scheduler/message consumer tenant scoping | No HTTP request context to inherit |
+| Transactional worker bean/proxy | Proper boundaries and avoids self-invocation |
+| Connection schema/variable reset | Pool returns clean connections |
+| Tenant-aware cache keys/regions | Prevents L2/custom cache leaks |
+| Native/bulk/by-ID tests | Goes beyond HQL list queries |
+| RLS/DB isolation when needed | Defense in depth |
+| Retry from durable job records | Tenant stays right across crashes/restarts |
+| Job idempotency & claims | Prevents duplicate processing across replicas |
+| Context mismatch logs/metrics | Early incident detection |
+| A → B same-thread integration test | Reproduces pool reuse bugs |
+| Cross-tenant authorization | Proves zero cross-reads/writes |
 
-## 63. Nguyên tắc cần ghi nhớ
+## 63. Principles to Remember
 
-1. **ThreadLocal gắn với Java Thread, không gắn với một request hoặc task**; pooled threads có thể dùng lại giá trị tenant cũ.
-2. **Tenant phải được lấy từ nguồn đáng tin và kiểm quyền**, không nhận trực tiếp từ header/message tùy ý.
-3. **Thiết lập tenant trước khi tạo Hibernate Session, EntityManager transaction hoặc lấy JDBC connection.** Set trong thân `@Transactional` đôi khi quá muộn.
-4. **Một unit of work/Session gắn với đúng một tenant**; không đổi ThreadLocal rồi dùng lại Persistence Context.
-5. **Dọn context trong `finally` ở ranh giới ngoài cùng của task**. Nested scopes phải có chính sách restore/clear nhất quán.
-6. **@Async, scheduled jobs và message consumers cần context riêng.** Context của HTTP request không tự được chuyển sang worker thread.
-7. **TaskDecorator chỉ truyền metadata có chủ đích**, không copy Hibernate Session/transaction resources.
-8. **InheritableThreadLocal không phải cơ chế propagation cho thread pools**; nó inherit lúc tạo thread.
-9. **Connection pool cũng cần reset schema/session variables** khi trả kết nối; ThreadLocal cleanup không làm việc đó.
-10. **CurrentTenantIdentifierResolver không phải authorization layer**; input sai vẫn định tuyến sai.
-11. **Shared-table @Filter không phải tenant security tuyệt đối**. Xem xét `@TenantId`, explicit predicates và DB RLS.
-12. **L1/L2 caches và association loading phải được kiểm thử xuyên tenant**, không chỉ danh sách HQL.
-13. **Retry phải có tenant đáng tin và transaction mới mỗi attempt**; không kế thừa tenant còn sót.
-14. **Durable job/outbox lưu tenant cùng ý định xử lý**, để restart không phải dựa vào ThreadLocal.
-15. **Test A → B trên cùng worker thread, cả khi A thất bại** là kiểm thử tối thiểu để chứng minh không tái sử dụng nhầm ngữ cảnh.
+1. **`ThreadLocal` attaches to a Java `Thread`, not a request or task**; pooled threads can reuse stale tenant values.
+2. **Tenants must come from trusted sources and be authorized**, never accepted raw from arbitrary headers or messages.
+3. **Set the tenant before creating a Hibernate `Session`, `EntityManager` transaction, or acquiring a JDBC connection.** Setting it inside a `@Transactional` body can be too late.
+4. **One unit of work/`Session` binds to exactly one tenant**; never switch `ThreadLocal` and reuse a Persistence Context.
+5. **Clean up context in `finally` at the task's outermost boundary.** Nested scopes require consistent restore/clear policies.
+6. **`@Async`, scheduled jobs, and message consumers need dedicated context.** HTTP request context does not transfer automatically to worker threads.
+7. **`TaskDecorator` propagates only deliberate metadata**, never copying Hibernate `Session`s or transaction resources.
+8. **`InheritableThreadLocal` is not a propagation mechanism for thread pools**; it inherits at thread creation time.
+9. **Connection pools also need schema/session variable resets** on connection return; `ThreadLocal` cleanup does not do that.
+10. **`CurrentTenantIdentifierResolver` is not an authorization layer**; bad inputs still route wrong.
+11. **Shared-table `@Filter` is not absolute tenant security.** Consider `@TenantId`, explicit predicates, and DB RLS.
+12. **L1/L2 caches and association loading must be tested across tenants**, not just HQL lists.
+13. **Retries need a trusted tenant and a fresh transaction per attempt**; never inherit leftover tenants.
+14. **Durable jobs/outboxes persist the tenant alongside the work intent** so restarts do not depend on `ThreadLocal`.
+15. **Testing A → B on the same worker thread, including when A fails**, is the minimum test proving no accidental context reuse.
 
-Khi dùng bộ luồng trong hệ thống Hibernate đa tổ chức, một thiết kế an toàn coi **tenant identity là đầu vào bất biến của mỗi unit of work**. Resolver đọc đúng tenant, Session/transaction dùng đúng tenant, connection được reset trước khi về pool, và ThreadLocal được dọn khi task kết thúc. Một lời gọi `remove()` là cần thiết nhưng chỉ có ý nghĩa khi được đặt trong **toàn bộ chuỗi bảo đảm** đó.
+When using thread pools in a multi-organization Hibernate system, a safe design treats **tenant identity as an immutable input to every unit of work**. The resolver reads the right tenant, the `Session`/transaction uses the right tenant, the connection resets before returning to the pool, and `ThreadLocal` is cleared when the task finishes. Calling `remove()` is necessary, yet meaningful only as part of that **complete chain of guarantees**.
 
-### Tài liệu tham khảo chính thức
+### Official References
 
 - [Hibernate ORM User Guide — Multitenancy](https://docs.hibernate.org/orm/current/userguide/html_single/#multitenacy)
 - [Hibernate ORM Javadocs — CurrentTenantIdentifierResolver](https://docs.hibernate.org/orm/current/javadocs/org/hibernate/context/spi/CurrentTenantIdentifierResolver.html)

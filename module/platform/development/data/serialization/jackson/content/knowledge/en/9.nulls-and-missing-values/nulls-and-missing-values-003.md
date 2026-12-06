@@ -1,16 +1,16 @@
-# Thiết kế giá trị mặc định tại constructor hoặc thuộc tính
+# Designing Default Values in Constructors or Properties
 
-Khi Jackson deserialize JSON thành object Java, không phải trường nào trong JSON cũng xuất hiện. Có request chỉ gửi một vài thuộc tính, còn các thuộc tính khác cần giữ giá trị mặc định để ứng dụng hoạt động đúng.
+When Jackson deserializes JSON into a Java object, not every field is present in the JSON. Some requests send only a few properties, while other properties need to keep default values so the application works properly.
 
-Ví dụ, một API tìm kiếm có thể mặc định dùng trang đầu tiên, mỗi trang 20 kết quả và sắp xếp theo thời gian tạo. Client chỉ gửi `keyword` thì ứng dụng vẫn cần có `page`, `pageSize` và `sort` hợp lệ.
+For example, a search API might default to the first page, 20 results per page, and sorting by creation time. When the client only sends `keyword`, the application still needs valid `page`, `pageSize`, and `sort` values.
 
-Trong Java, các giá trị mặc định có thể được thiết lập tại **field initializer** hoặc **constructor**. Khi Jackson tạo object theo cách dùng constructor không tham số rồi gán các property có trong JSON, giá trị khởi tạo sẽ được giữ lại nếu property tương ứng bị thiếu. Tuy nhiên, một property xuất hiện với giá trị JSON `null` lại là tình huống khác: mặc định Jackson có thể gán `null` vào thuộc tính tham chiếu và ghi đè giá trị ban đầu.
+In Java, default values can be set at a **field initializer** or in a **constructor**. When Jackson creates an object by invoking a no-arg constructor and then assigning the properties present in the JSON, initial values will be retained if the corresponding properties are missing. However, a property appearing with JSON `null` is a different situation: by default, Jackson may assign `null` to a reference property and overwrite the initial value.
 
-Vì vậy, khi thiết kế giá trị mặc định, cần phân biệt rõ ba trạng thái: property bị thiếu, property có giá trị `null` và property có giá trị cụ thể.
+Therefore, when designing default values, you must clearly distinguish three states: a missing property, a property with a `null` value, and a property with a concrete value.
 
-## 1. Giá trị mặc định trong Java
+## 1. Default Values in Java
 
-Java cho phép khởi tạo giá trị ngay tại khai báo field:
+Java allows initializing values directly at the field declaration:
 
 ```java
 public class SearchOptions {
@@ -20,7 +20,7 @@ public class SearchOptions {
 }
 ```
 
-Field initializer được thực hiện khi object được tạo. Nếu muốn thực hiện logic khởi tạo nhiều bước hoặc giá trị mặc định phụ thuộc nhau, bạn có thể đặt logic đó trong constructor:
+Field initializers execute when the object is created. If you want to perform multi-step initialization logic or have default values that depend on each other, you can place that logic in the constructor:
 
 ```java
 public class SearchOptions {
@@ -36,18 +36,18 @@ public class SearchOptions {
 }
 ```
 
-Với constructor không tham số, hai cách trên đều tạo ra object có giá trị ban đầu. Field initializer thường ngắn gọn cho giá trị đơn giản; constructor phù hợp khi cần diễn đạt quy tắc khởi tạo hoặc bảo đảm một số bất biến của object.
+With a no-arg constructor, both approaches above produce an object with initial values. Field initializers are usually concise for simple values; constructors are suitable when you need to express initialization rules or enforce certain object invariants.
 
-## 2. Jackson xử lý property bị thiếu như thế nào?
+## 2. How Does Jackson Handle Missing Properties?
 
-Với JavaBean có constructor không tham số, luồng deserialize khái quát là:
+For a JavaBean with a no-arg constructor, the general deserialization flow is:
 
-1. Jackson tạo instance bằng constructor.
-2. Jackson đọc các property có trong JSON.
-3. Với mỗi property được nhận diện, Jackson chuyển giá trị sang kiểu Java và gán qua field, setter hoặc cơ chế truy cập phù hợp.
-4. Property không xuất hiện trong JSON thường không được gán lại.
+1. Jackson creates an instance using the constructor.
+2. Jackson reads the properties present in the JSON.
+3. For each recognized property, Jackson converts the value to the Java type and assigns it via a field, setter, or appropriate accessor mechanism.
+4. Properties not present in the JSON are normally not reassigned.
 
-Ví dụ:
+Example:
 
 ```java
 import java.util.ArrayList;
@@ -93,7 +93,7 @@ public class SearchOptions {
 }
 ```
 
-Khi đọc JSON:
+When reading the JSON:
 
 ```json
 {
@@ -101,7 +101,7 @@ Khi đọc JSON:
 }
 ```
 
-Jackson tạo `SearchOptions`, sau đó gán `page = 2`. Các property `pageSize`, `sort` và `tags` không xuất hiện nên không bị gán lại. Kết quả vẫn có:
+Jackson creates `SearchOptions`, then assigns `page = 2`. The `pageSize`, `sort`, and `tags` properties do not appear and are not reassigned. The result still has:
 
 ```text
 page     = 2
@@ -110,17 +110,17 @@ sort     = "createdAt"
 tags     = []
 ```
 
-Đây là cách đơn giản và thường phù hợp nhất để thiết kế default cho DTO có thể được tạo bằng constructor không tham số.
+This is the simplest and usually most suitable way to design defaults for DTOs that can be instantiated with a no-arg constructor.
 
-## 3. Property bị thiếu khác với property có JSON null
+## 3. Missing Properties Differ from Properties with JSON Null
 
-Hãy so sánh hai JSON sau:
+Compare the following two JSON documents:
 
 ```json
 {}
 ```
 
-và:
+and:
 
 ```json
 {
@@ -128,25 +128,25 @@ và:
 }
 ```
 
-JSON thứ nhất không chứa property `sort`. Nếu Jackson tạo bean từ constructor không tham số và không có bước nào khác gán property đó, giá trị initializer `"createdAt"` vẫn được giữ.
+The first JSON does not contain the `sort` property. If Jackson creates the bean from the no-arg constructor and no other step assigns that property, the initializer value `"createdAt"` is preserved.
 
-JSON thứ hai có property `sort` với giá trị `null`. Đây là một giá trị đầu vào rõ ràng. Với thuộc tính tham chiếu như `String`, chính sách mặc định thường gán `null` vào property, khiến giá trị mặc định `"createdAt"` bị ghi đè.
+The second JSON has the `sort` property with the value `null`. This is an explicit input value. For a reference property like `String`, the default policy normally assigns `null` to the property, causing the default value `"createdAt"` to be overwritten.
 
-Có thể nhìn thấy sự khác biệt qua bảng:
+The difference can be seen in this table:
 
-| JSON đầu vào | Hành vi thông thường với bean có field initializer `sort = "createdAt"` | Kết quả |
+| Input JSON | Typical behavior for bean with field initializer `sort = "createdAt"` | Result |
 | --- | --- | --- |
-| Không có `sort` | Không có thao tác gán cho property | `"createdAt"` |
-| `"sort": null` | Gán null cho thuộc tính tham chiếu | `null` |
-| `"sort": "name"` | Gán giá trị được gửi | `"name"` |
+| Missing `sort` | No assignment operation for the property | `"createdAt"` |
+| `"sort": null` | Assigns `null` to the reference property | `null` |
+| `"sort": "name"` | Assigns the sent value | `"name"` |
 
-Đây là khác biệt quan trọng khi thiết kế API. Client có thể hiểu “không gửi trường” là dùng mặc định, nhưng “gửi null” là chủ động xóa giá trị. Nếu ứng dụng muốn cả hai tình huống đều giữ default, cần cấu hình xử lý null rõ ràng.
+This is an important distinction when designing APIs. Clients may interpret "omitting the field" as using the default, while "sending `null`" actively clears the value. If the application wants both situations to keep the default, explicit null-handling configuration is required.
 
-## 4. Dùng @JsonSetter(nulls = Nulls.SKIP) để giữ default khi nhận null
+## 4. Using @JsonSetter(nulls = Nulls.SKIP) to Keep Defaults When Receiving Null
 
-Jackson cung cấp `Nulls.SKIP` để bỏ qua việc gán khi giá trị đầu vào là JSON `null`. Khi setter không được gọi, giá trị đã có từ field initializer hoặc constructor được giữ nguyên.
+Jackson provides `Nulls.SKIP` to skip assignment when the input value is JSON `null`. When the setter is not invoked, the existing value from the field initializer or constructor is preserved.
 
-Ví dụ:
+Example:
 
 ```java
 import com.fasterxml.jackson.annotation.JsonSetter;
@@ -189,23 +189,23 @@ public class SearchOptions {
 }
 ```
 
-Khi deserialize `{"sort": null}`, Jackson bỏ qua thao tác gán `sort`; giá trị `"createdAt"` đã được khởi tạo vẫn còn nguyên. Khi deserialize `{"sort": "name"}`, setter được gọi với giá trị `"name"` và property nhận giá trị mới.
+When deserializing `{"sort": null}`, Jackson skips assigning `sort`; the initialized value `"createdAt"` remains intact. When deserializing `{"sort": "name"}`, the setter is called with `"name"` and the property receives the new value.
 
-`Nulls.SKIP` có thể áp dụng cho từng property. Vì thế, bạn có thể giữ default cho `sort` nhưng vẫn cho phép một property khác nhận null theo hợp đồng.
+`Nulls.SKIP` can be applied per property. Thus, you can keep a default for `sort` while still allowing another property to accept `null` according to the contract.
 
-### 4.1. Các chính sách null thường gặp
+### 4.1. Common null policies
 
-`@JsonSetter` có tùy chọn `nulls` với các giá trị trong `Nulls`:
+`@JsonSetter` has the `nulls` option with values in `Nulls`:
 
-| Chính sách | Ý nghĩa khi property có JSON null |
+| Policy | Meaning when property has JSON null |
 | --- | --- |
-| `Nulls.SET` | Gán null theo hành vi thông thường cho kiểu đích. |
-| `Nulls.SKIP` | Bỏ qua việc gán; giá trị hiện tại của object được giữ lại. |
-| `Nulls.FAIL` | Báo lỗi khi gặp null. |
-| `Nulls.AS_EMPTY` | Yêu cầu deserializer cung cấp giá trị rỗng phù hợp cho kiểu đích. |
-| `Nulls.DEFAULT` | Dùng chính sách null mặc định đã cấu hình. |
+| `Nulls.SET` | Assigns `null` following normal behavior for the target type. |
+| `Nulls.SKIP` | Skips assignment; the object's current value is preserved. |
+| `Nulls.FAIL` | Reports an error when encountering `null`. |
+| `Nulls.AS_EMPTY` | Asks the deserializer to provide an appropriate empty value for the target type. |
+| `Nulls.DEFAULT` | Uses the configured default null policy. |
 
-Ví dụ, với collection, `AS_EMPTY` có thể biến JSON null thành collection rỗng theo empty value mà deserializer hỗ trợ:
+For example, with collections, `AS_EMPTY` can turn JSON `null` into an empty collection based on the empty value supported by the deserializer:
 
 ```java
 @JsonSetter(nulls = Nulls.AS_EMPTY)
@@ -214,13 +214,13 @@ public void setTags(List<String> tags) {
 }
 ```
 
-Hãy phân biệt `nulls` với `contentNulls`. `nulls` áp dụng cho chính property, ví dụ toàn bộ `tags` là null. `contentNulls` áp dụng cho phần tử null bên trong collection hoặc map, ví dụ `tags` có dạng `["java", null]`.
+Distinguish `nulls` from `contentNulls`. `nulls` applies to the property itself, for example when all of `tags` is `null`. `contentNulls` applies to `null` elements inside a collection or map, for example when `tags` has the form `["java", null]`.
 
-## 5. Giá trị mặc định cho kiểu primitive
+## 5. Default Values for Primitive Types
 
-Các kiểu primitive như `int`, `long` và `boolean` không thể chứa null. Khi JSON gửi null cho primitive, Jackson có hành vi riêng; mặc định, nếu không bật `FAIL_ON_NULL_FOR_PRIMITIVES`, null có thể được chuyển thành giá trị primitive mặc định như `0` hoặc `false`.
+Primitive types such as `int`, `long`, and `boolean` cannot hold `null`. When JSON sends `null` for a primitive, Jackson has specific behavior; by default, if `FAIL_ON_NULL_FOR_PRIMITIVES` is not enabled, `null` may be converted to the primitive default value such as `0` or `false`.
 
-Điều đó có thể làm mất giá trị initializer. Ví dụ:
+That can overwrite the initializer value. Example:
 
 ```java
 public class PagingRequest {
@@ -236,15 +236,15 @@ public class PagingRequest {
 }
 ```
 
-Với `{}`, `pageSize` giữ giá trị `20`. Nhưng với `{"pageSize": null}`, nếu null được chuyển thành primitive default và setter được gọi, giá trị có thể thành `0`.
+With `{}`, `pageSize` keeps the value `20`. However, with `{"pageSize": null}`, if `null` is converted to the primitive default and the setter is called, the value can become `0`.
 
-Nếu muốn giữ default khi null, có thể áp dụng `@JsonSetter(nulls = Nulls.SKIP)` cho property. Nếu muốn từ chối null để client phải gửi giá trị hợp lệ hoặc bỏ hẳn property, có thể bật `DeserializationFeature.FAIL_ON_NULL_FOR_PRIMITIVES`.
+If you want to keep the default on `null`, you can apply `@JsonSetter(nulls = Nulls.SKIP)` to the property. If you want to reject `null` so the client must send a valid value or omit the property altogether, you can enable `DeserializationFeature.FAIL_ON_NULL_FOR_PRIMITIVES`.
 
-Một lựa chọn khác là dùng wrapper `Integer` hoặc `Boolean` khi ứng dụng cần phân biệt rõ “không có giá trị” với `0` hoặc `false`. Sau khi deserialize, tầng validation hoặc nghiệp vụ sẽ quyết định cách diễn giải null.
+Another option is to use a wrapper `Integer` or `Boolean` when the application needs to clearly distinguish "no value" from `0` or `false`. After deserialization, the validation or business layer decides how to interpret `null`.
 
-## 6. Giá trị mặc định tại constructor
+## 6. Default Values in Constructors
 
-Field initializer phù hợp với giá trị đơn giản. Constructor phù hợp khi giá trị mặc định cần logic hoặc cần thiết lập nhiều field cùng nhau:
+Field initializers are suitable for simple values. Constructors are suitable when default values require logic or need to set multiple fields together:
 
 ```java
 public class ReportOptions {
@@ -274,15 +274,15 @@ public class ReportOptions {
 }
 ```
 
-Với JSON `{}`, object giữ `format = "CSV"` và `includeHeader = true`, vì các setter tương ứng không được gọi. Nếu JSON gửi `{"format": "JSON"}`, giá trị được cung cấp sẽ thay thế default.
+With JSON `{}`, the object retains `format = "CSV"` and `includeHeader = true` because the corresponding setters are not called. If JSON sends `{"format": "JSON"}`, the supplied value replaces the default.
 
-Hãy tránh đặt logic khởi tạo phụ thuộc vào database, network hoặc trạng thái môi trường trong constructor của DTO chỉ để phục vụ deserialize. Constructor nên khởi tạo trạng thái nội tại đơn giản; nghiệp vụ cần dữ liệu bên ngoài nên được thực hiện ở service hoặc factory riêng.
+Avoid placing initialization logic that depends on databases, networks, or environment state inside a DTO constructor solely for deserialization. Constructors should initialize simple internal state; business logic requiring external data should be performed in a separate service or factory.
 
-## 7. Constructor-based deserialization và record
+## 7. Constructor-Based Deserialization and Records
 
-Với immutable object hoặc Java record, Jackson thường tạo object thông qua constructor thay vì tạo bean rỗng rồi gọi setter. Khi đó, default trong constructor không tham gia theo cùng cách với JavaBean có constructor không tham số.
+With immutable objects or Java records, Jackson typically creates the object through a constructor instead of instantiating an empty bean and calling setters. In that case, constructor defaults do not participate in the same way as a JavaBean with a no-arg constructor.
 
-Ví dụ record có thể tự chuẩn hóa null trong compact constructor:
+For example, a record can normalize `null` inside a compact constructor:
 
 ```java
 public record ReportOptions(String format, boolean includeHeader) {
@@ -294,51 +294,51 @@ public record ReportOptions(String format, boolean includeHeader) {
 }
 ```
 
-Constructor trên đặt `format` thành `"CSV"` nếu tham số nhận được là null. Điều này có thể áp dụng cho cả trường hợp property bị thiếu và trường hợp JSON gửi explicit null nếu cả hai cùng được chuyển thành tham số null.
+The constructor above sets `format` to `"CSV"` if the received parameter is `null`. This can apply to both a missing property and an explicit JSON `null` if both are passed as a `null` parameter.
 
-Điểm cần lưu ý là compact constructor này không phân biệt được hai ý nghĩa:
+The point to note is that this compact constructor cannot distinguish two meanings:
 
-- Client không gửi `format`, nên ứng dụng muốn dùng default.
-- Client gửi `"format": null`, có thể muốn xóa giá trị hoặc báo lỗi.
+- The client did not send `format`, so the application wants to use the default.
+- The client sent `"format": null`, possibly intending to clear the value or trigger an error.
 
-Nếu cần phân biệt hai trường hợp trong mô hình immutable, cần thiết kế thêm cơ chế thể hiện sự hiện diện của property, chẳng hạn builder có trạng thái đã được gán, custom deserializer hoặc xử lý JSON tree trước khi tạo object. Không nên giả định rằng constructor luôn biết một tham số null đến từ property bị thiếu hay explicit null.
+If you need to distinguish the two cases in an immutable model, you must design an additional mechanism to represent property presence, such as a builder that tracks assigned state, a custom deserializer, or processing the JSON tree before creating the object. Do not assume that the constructor always knows whether a `null` parameter came from a missing property or an explicit `null`.
 
-Với creator constructor, có thể dùng `@JsonProperty(required = true)` cho tham số bắt buộc. Thuộc tính `required` chủ yếu có ý nghĩa đối với creator property; nó không phải cơ chế đặt default. Ngoài ra, các feature như `FAIL_ON_MISSING_CREATOR_PROPERTIES` và `FAIL_ON_NULL_CREATOR_PROPERTIES` có thể thay đổi cách mapper xử lý tham số creator bị thiếu hoặc null.
+With a creator constructor, you can use `@JsonProperty(required = true)` for required parameters. The `required` attribute primarily applies to creator properties; it is not a mechanism for setting defaults. In addition, features such as `FAIL_ON_MISSING_CREATOR_PROPERTIES` and `FAIL_ON_NULL_CREATOR_PROPERTIES` can change how the mapper handles missing or `null` creator parameters.
 
-## 8. @JsonProperty(defaultValue) có tự áp dụng default không?
+## 8. Does @JsonProperty(defaultValue) Automatically Apply a Default?
 
-`@JsonProperty` có thuộc tính `defaultValue`, nhưng cần hiểu đúng mục đích của nó:
+`@JsonProperty` has a `defaultValue` attribute, but its purpose must be understood correctly:
 
 ```java
 @JsonProperty(value = "format", defaultValue = "CSV")
 private String format;
 ```
 
-Trong Jackson Databind lõi, `defaultValue` chủ yếu là metadata để các công cụ hoặc tích hợp khác sử dụng, ví dụ mô tả schema hoặc tài liệu. Không nên dựa vào annotation này để kỳ vọng `ObjectMapper` tự gán `"CSV"` khi JSON thiếu property.
+In core Jackson Databind, `defaultValue` is primarily metadata for other tools or integrations to use, such as schema descriptions or documentation. Do not rely on this annotation expecting `ObjectMapper` to automatically assign `"CSV"` when JSON lacks the property.
 
-Muốn default thực sự có hiệu lực, hãy khởi tạo field/constructor, dùng builder có default rõ ràng, hoặc viết custom deserializer nếu quy tắc phức tạp. Nếu explicit null cần được xử lý riêng, kết hợp với chính sách null phù hợp như `Nulls.SKIP`, `Nulls.FAIL` hoặc logic tạo object tương ứng.
+To make defaults actually take effect, initialize fields/constructors, use a builder with explicit defaults, or write a custom deserializer if rules are complex. If explicit `null` needs separate handling, combine it with an appropriate null policy such as `Nulls.SKIP`, `Nulls.FAIL`, or corresponding object creation logic.
 
-## 9. Bảng quyết định thiết kế default
+## 9. Default Design Decision Table
 
-| Yêu cầu | Cách triển khai thường phù hợp |
+| Requirement | Commonly suitable implementation |
 | --- | --- |
-| Property không có trong JSON thì dùng giá trị mặc định | Field initializer hoặc constructor không tham số |
-| Property có JSON null cũng giữ giá trị đã khởi tạo | `@JsonSetter(nulls = Nulls.SKIP)` |
-| Property có JSON null thì dùng giá trị rỗng | `@JsonSetter(nulls = Nulls.AS_EMPTY)` nếu kiểu có empty value phù hợp |
-| Property có JSON null phải bị từ chối | `@JsonSetter(nulls = Nulls.FAIL)` hoặc feature phù hợp cho primitive/creator |
-| Mọi property phải được gửi trong constructor-based DTO | Creator property `required = true` hoặc `FAIL_ON_MISSING_CREATOR_PROPERTIES` |
-| Default phụ thuộc nhiều tham số hoặc logic nghiệp vụ | Factory/service hoặc builder có quy tắc rõ ràng |
-| Cần phân biệt missing với explicit null trong immutable DTO | Custom deserializer, builder theo dõi presence hoặc xử lý tree trước khi tạo object |
+| Property absent from JSON uses default value | Field initializer or no-arg constructor |
+| Property with JSON `null` also keeps initialized value | `@JsonSetter(nulls = Nulls.SKIP)` |
+| Property with JSON `null` uses empty value | `@JsonSetter(nulls = Nulls.AS_EMPTY)` if the type has a suitable empty value |
+| Property with JSON `null` must be rejected | `@JsonSetter(nulls = Nulls.FAIL)` or appropriate feature for primitives/creators |
+| Every property must be sent in a constructor-based DTO | Creator property `required = true` or `FAIL_ON_MISSING_CREATOR_PROPERTIES` |
+| Default depends on multiple parameters or business logic | Factory/service or builder with explicit rules |
+| Need to distinguish missing from explicit `null` in an immutable DTO | Custom deserializer, presence-tracking builder, or tree processing before object creation |
 
-## 10. Ghi nhớ
+## 10. Takeaways
 
-Giá trị mặc định trong DTO là một phần của hợp đồng dữ liệu, không chỉ là tiện ích của Java. Khi dùng Jackson với bean có constructor không tham số, field initializer hoặc constructor thường cung cấp default cho property bị thiếu. Property có mặt với JSON null lại có thể ghi đè default; hãy chọn rõ chính sách null thay vì giả định missing và null giống nhau.
+Default values in a DTO are part of the data contract, not just a Java convenience. When using Jackson with a bean that has a no-arg constructor, field initializers or constructors usually supply defaults for missing properties. A property present with JSON `null` can overwrite the default; choose a null policy explicitly instead of assuming missing and `null` are the same.
 
-- Field initializer phù hợp với default đơn giản.
-- Constructor phù hợp với logic khởi tạo nội tại và bất biến của object.
-- `Nulls.SKIP` giữ giá trị hiện có khi JSON gửi null.
-- Primitive không chứa null; cần chú ý hành vi chuyển null thành `0`/`false` hoặc bật chế độ từ chối.
-- Creator constructor/record cần xử lý default theo tham số; null không tự cho biết property đã bị thiếu hay được gửi explicit null.
-- `@JsonProperty(defaultValue = ...)` không tự động áp dụng default trong Jackson Databind lõi.
+- Field initializers are suitable for simple defaults.
+- Constructors are suitable for internal initialization logic and object invariants.
+- `Nulls.SKIP` keeps the existing value when JSON sends `null`.
+- Primitives cannot hold `null`; pay attention to the behavior converting `null` to `0`/`false` or enable rejection mode.
+- Creator constructors/records handle defaults via parameters; `null` alone does not indicate whether a property was missing or sent as explicit `null`.
+- `@JsonProperty(defaultValue = ...)` does not automatically apply defaults in core Jackson Databind.
 
-Khi thiết kế một request DTO, hãy xác định riêng hành vi cho property bị thiếu, property null và property có giá trị. Quy định rõ ba trường hợp này giúp API dễ dự đoán, tránh vô tình xóa default và giảm lỗi do client gửi payload không đầy đủ.
+When designing a request DTO, specify separate behaviors for missing properties, `null` properties, and valued properties. Clearly defining these three cases makes the API predictable, avoids accidentally wiping out defaults, and reduces errors caused by clients sending incomplete payloads.

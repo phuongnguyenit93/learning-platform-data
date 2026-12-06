@@ -1,91 +1,91 @@
-# Nguy cơ cấp thêm token hoặc secret động khi thử lại yêu cầu ghi
+# Risk of Issuing Extra Tokens or Dynamic Secrets When Retrying Write Requests
 
-## Mục tiêu và bối cảnh
+## Objectives and Context
 
-Trong **Spring Vault**, ứng dụng Java có thể gọi HashiCorp Vault bằng `VaultTemplate` hoặc interface `VaultOperations`, xác thực theo workload và chịu giới hạn bởi Vault policy. Bên cạnh việc đọc KV secrets, ứng dụng còn có những thao tác **phát hành tài nguyên mới**: tạo Vault token con, lấy database credentials động, cấp chứng thư PKI hoặc xin credentials từ cloud secrets engine. Một lần gọi có thể tạo đối tượng mới với **TTL, lease, chi phí và quyền truy cập riêng**.
+In **Spring Vault**, a Java application can call HashiCorp Vault via `VaultTemplate` or the `VaultOperations` interface, authenticating by workload and constrained by Vault policies. Beyond reading KV secrets, applications perform operations that **issue new resources**: creating child Vault tokens, acquiring dynamic database credentials, issuing PKI certificates, or requesting credentials from cloud secrets engines. A single call can create a new object with its own **TTL, lease, cost, and access permissions**.
 
-Vấn đề nằm ở hành vi **retry khi kết quả chưa chắc chắn**. Giả sử Vault đã tạo thành công một token hoặc tài khoản database, nhưng phản hồi HTTP bị mất trên đường về. Client chỉ thấy timeout và gửi lại cùng request; Vault có thể phát hành một token hoặc credentials **thứ hai**. Cả hai đều tồn tại cho tới khi hết hạn hoặc được thu hồi theo cơ chế của chúng, trong khi ứng dụng chỉ biết tài nguyên được trả về ở lần sau.
+The danger lies in **retrying when the outcome is uncertain**. Suppose Vault successfully creates a token or database account, yet the HTTP response is lost in transit. The client sees only a timeout and resends the same request; Vault may issue a **second** token or credential set. Both remain active until they expire or are revoked under their respective lifecycles, while the application knows only the resource returned on the second attempt.
 
-Bài thuộc chương **Lỗi và khả năng phục hồi**, tập trung vào chủ đề **nguy cơ cấp thêm token hoặc secret động khi thử lại yêu cầu ghi**. Sau khi học, bạn sẽ có thể:
+This lesson belongs to the **Errors and Resilience** chapter and focuses on **the risk of issuing extra tokens or dynamic secrets when retrying write requests**. After completing it, you will be able to:
 
-1. Phân biệt **at-most-once**, **at-least-once** và yêu cầu **idempotency** trong các lời gọi tạo tài nguyên ở Vault.
-2. Nhận biết vì sao `auth/token/create`, `database/creds/<role>` và `pki/issue/<role>` có thể phát sinh tài nguyên khi gọi lại.
-3. Phân loại lỗi “đã bị từ chối rõ ràng” với lỗi **không biết phía Vault đã xử lý hay chưa**.
-4. Thiết kế ứng dụng Spring Vault có trạng thái nghiệp vụ, kiểm soát retry, theo dõi lease/token và đối soát khi phản hồi bị mất.
-5. Viết kiểm thử tích hợp mô phỏng “Vault đã tạo tài nguyên nhưng client chưa nhận response”, giám sát và thu hồi có giới hạn quyền.
+1. Distinguish **at-most-once**, **at-least-once**, and **idempotency** requirements in Vault resource-issuing calls.
+2. Recognize why `auth/token/create`, `database/creds/<role>`, and `pki/issue/<role>` can spawn extra resources when retried.
+3. Separate "explicitly rejected" errors from errors where **it is unknown whether Vault processed the request**.
+4. Design a Spring Vault application with stateful tracking, retry controls, lease/token tracking, and reconciliation when responses are lost.
+5. Write integration tests simulating "Vault created the resource, yet the client never received the response", along with monitoring and least-privilege revocation.
 
-## 1. Một request giống nhau chưa chắc có cùng kết quả
+## 1. The Same Request Does Not Guarantee the Same Result
 
-**Idempotent** có nghĩa gửi cùng một thao tác nhiều lần gây cùng hiệu ứng trạng thái như gửi một lần. Với Vault, điều này phụ thuộc **endpoint và hành vi secrets engine**, không được suy ra chỉ từ tên phương thức Java `read`/`write` hoặc HTTP method `GET`/`POST`.
+**Idempotent** means sending the same operation multiple times has the same state effect as sending it once. With Vault, this depends on **the endpoint and secrets engine behavior**, and must never be inferred solely from Java method names like `read`/`write` or HTTP methods like `GET`/`POST`.
 
-| Lời gọi ví dụ | HTTP method thường dùng | Có thể tạo tài nguyên mới mỗi lần? | Hệ quả khi retry |
+| Example Call | Typical HTTP Method | Can Create a New Resource Every Time? | Consequence of Retrying |
 |---|---|---|---|
-| `POST /v1/auth/token/create/<role>` | POST | **Có**, mỗi lần có thể tạo token con khác | Tăng số token có quyền, có thể sinh token không được quản lý |
-| `GET /v1/database/creds/<role>` | GET | **Có**, mỗi lần thường tạo cặp username/password và lease mới | Tăng tài khoản database, lease và rủi ro credential còn hiệu lực không được sử dụng |
-| `POST /v1/pki/issue/<role>` | POST | **Có**, thường phát hành leaf certificate và private key mới | Sinh thêm chứng thư, serial và audit record; certificate đầu tiên có thể bị bỏ quên |
-| `GET /v1/secret/data/<path>` (KV v2) | GET | Không phát hành dynamic secret; đọc phiên bản KV hiện có | Retry đọc thường không tạo credential/token mới, nhưng dữ liệu có thể đổi giữa hai lần đọc |
-| `POST /v1/sys/leases/renew` | POST | Thường gia hạn **lease đã biết**, không cấp credential mới | Cần biết đúng lease; vẫn phải xét semantics và lỗi của endpoint |
-| `POST /v1/auth/token/renew-self` | POST | Gia hạn token hiện có khi được phép | Không đồng nghĩa tạo token con mới |
+| `POST /v1/auth/token/create/<role>` | POST | **Yes**, each call can create a distinct child token | Multiplies privileged tokens, potentially creating untracked tokens |
+| `GET /v1/database/creds/<role>` | GET | **Yes**, each call typically creates a new username/password and lease | Multiplies database accounts, leases, and unused active credentials |
+| `POST /v1/pki/issue/<role>` | POST | **Yes**, typically issues a new leaf certificate and private key | Generates extra certificates, serials, and audit records; the first cert may be orphaned |
+| `GET /v1/secret/data/<path>` (KV v2) | GET | Does not issue a dynamic secret; reads current KV version | Retrying reads normally creates no new credentials/tokens, though data may change between reads |
+| `POST /v1/sys/leases/renew` | POST | Typically extends a **known lease**, not issuing new credentials | Requires the exact lease; still examine endpoint semantics and errors |
+| `POST /v1/auth/token/renew-self` | POST | Extends the existing token when permitted | Does not create a new child token |
 
-**Điểm dễ nhầm:** Dù bài đề cập “yêu cầu ghi”, `GET database/creds/<role>` cũng có **hiệu ứng cấp phát**. Vault CLI dùng `vault read database/creds/orders-ro` để tạo database credentials động; “read” ở đây là lệnh API, **không phải đọc lại một secret tĩnh**. Cần phân loại theo **tác dụng**, không chỉ HTTP method.
+**Common pitfall:** although the title mentions "write requests", `GET database/creds/<role>` also has **an issuance side effect**. The Vault CLI runs `vault read database/creds/orders-ro` to create dynamic database credentials; "read" here is an API verb, **not reading back a static secret**. Classify by **effect**, not just HTTP method.
 
-### Cơ chế cấp phát và vòng đời
+### Issuance Mechanisms and Lifecycles
 
-Một số tài nguyên có **lease**, gồm dynamic database credentials và các dynamic secret khác; Vault trả `lease_id`, `lease_duration` và `renewable`. Lease hết hạn thì Vault cố gắng thu hồi tài nguyên tương ứng, ví dụ xóa hoặc vô hiệu hóa tài khoản database tùy plugin/cấu hình. Nếu revoke thất bại, tài nguyên bên ngoài có thể tồn tại lâu hơn mong muốn; vì vậy TTL không thay thế giám sát.
+Some resources carry a **lease**, including dynamic database credentials and other dynamic secrets; Vault returns `lease_id`, `lease_duration`, and `renewable`. When a lease expires, Vault attempts to revoke the corresponding resource—for example, deleting or disabling the database user depending on the plugin/configuration. If revocation fails, the external resource can outlive its intended lifetime; hence TTL never replaces monitoring.
 
-Token loại **service** thường có TTL, có thể có accessor và quan hệ token cha–con. Khi token cha bị revoke, các token con thông thường và lease gắn với chúng cũng bị revoke; **orphan token** không phụ thuộc cha theo cách đó. **Batch token** có đặc tính khác (không có accessor, không được renew/revoke thủ công như service token), nên không áp dụng máy móc một quy trình truy tìm service-token accessor cho mọi loại token. Trong Spring Vault, `SessionManager` quản lý phiên xác thực theo cấu hình; việc một service tự tạo token con cho từng request là hoạt động riêng và cần cân nhắc.
+**Service** tokens typically have a TTL, an accessor, and parent–child relationships. When a parent token is revoked, ordinary child tokens and their attached leases are also revoked; **orphan tokens** do not depend on a parent in that way. **Batch tokens** have different traits (no accessor, not manually renewable/revocable like service tokens), so never mechanically apply a service-token accessor workflow to every token type. In Spring Vault, `SessionManager` manages authentication sessions per configuration; having a service mint child tokens per request is a separate operation requiring careful thought.
 
-**Chứng thư PKI** là một trường hợp phát hành tài nguyên khác, nhưng không phải chứng thư leaf nào cũng gắn với renewable lease; thời hạn X.509 `NotAfter` vẫn độc lập với TTL token Vault. Không áp dụng hướng xử lý lease database một cách rập khuôn cho certificate.
+**PKI certificates** are another resource-issuance case, yet not every leaf certificate is tied to a renewable lease; X.509 `NotAfter` validity remains independent of Vault token TTLs. Never copy database lease workflows blindly onto certificates.
 
-## 2. Kịch bản nguy hiểm: thành công ở Vault, thất bại ở client
+## 2. The Dangerous Scenario: Success in Vault, Failure at Client
 
-Xét ứng dụng đặt mua hàng cần phát hành một tài khoản database tạm cho job `job-781`:
+Consider an order service that needs a temporary database account for job `job-781`:
 
 ```mermaid
 sequenceDiagram
-    participant App as Ứng dụng Java
+    participant App as Java Application
     participant Vault as Vault Database Engine
     participant DB as Database
-    App->>Vault: GET /database/creds/orders-ro (lần 1)
+    App->>Vault: GET /database/creds/orders-ro (attempt 1)
     Vault->>DB: CREATE USER credentials-A
-    DB-->>Vault: Đã tạo user A
-    Vault--xApp: Response lease-A bị mất / read timeout
-    Note over App: Không biết user A đã được tạo
+    DB-->>Vault: User A created
+    Vault--xApp: Response lease-A lost / read timeout
+    Note over App: Unknown whether user A was created
     App->>Vault: GET /database/creds/orders-ro (retry)
     Vault->>DB: CREATE USER credentials-B
-    DB-->>Vault: Đã tạo user B
+    DB-->>Vault: User B created
     Vault-->>App: username B + lease-B
-    Note over DB: Cả A và B có thể đang tồn tại
+    Note over DB: Both A and B may now exist
 ```
 
-Trong kịch bản này, phía client chỉ có thông tin của `credentials-B`. `credentials-A` có thể tiếp tục tồn tại đến khi lease hết hạn hoặc bị revoke, vì vậy phát sinh một **tài nguyên không được ứng dụng theo dõi**. Đây là ví dụ hiệu ứng **at-least-once** từ việc gửi lại thao tác phát hành.
+In this scenario, the client holds only `credentials-B`. `credentials-A` can continue existing until its lease expires or is revoked, leaving an **untracked resource**. This illustrates an **at-least-once** effect caused by resending an issuance operation.
 
-Một chuỗi sự kiện tương tự xảy ra với:
+A similar sequence occurs with:
 
-- `POST /auth/token/create/orders-worker`: hai lần thành công tạo hai token, có thể là hai child token dưới cùng cha; token đầu tiên có thể không có ai sử dụng nhưng vẫn có quyền.
-- `POST /pki/issue/orders-server`: Vault có thể ký hai chứng thư leaf với serial khác nhau; phản hồi lần đầu chứa private key bị mất nên certificate đã cấp có thể trở thành orphan ở góc nhìn ứng dụng.
-- `GET /aws/creds/<role>` hoặc engine cấp động khác: phát hành hai bộ credentials ở provider bên ngoài nếu engine thực sự tạo resource mới mỗi yêu cầu.
+- `POST /auth/token/create/orders-worker`: two successes create two tokens, potentially two child tokens under the same parent; the first token may sit unused while holding active privileges.
+- `POST /pki/issue/orders-server`: Vault may sign two leaf certificates with distinct serials; because the first response carrying the private key was lost, the issued certificate becomes an orphan from the application's perspective.
+- `GET /aws/creds/<role>` or other dynamic engines: issues two credential sets in the external provider whenever the engine creates a new resource per call.
 
-Không thể khẳng định **mọi timeout đều đã tạo tài nguyên**, cũng không thể khẳng định **không có tài nguyên nào được tạo**. Hành vi đúng là bảo lưu sự không chắc chắn cho tới khi có chứng cứ.
+You cannot assert that **every timeout created a resource**, nor that **no resource was created**. The right behavior is to preserve uncertainty until evidence arrives.
 
-### “Timeout” nằm ở giai đoạn nào?
+### Which Stage Did the "Timeout" Occur In?
 
-| Trạng thái quan sát được | Khả năng request đã gây hiệu ứng | Cách xử lý ban đầu |
+| Observed State | Likelihood Request Caused Side Effects | Initial Handling |
 |---|---|---|
-| Validation client thất bại trước khi gửi HTTP | Chưa gửi Vault request | Sửa đầu vào; không có lý do để phát hành lại theo retry mạng |
-| Không thể kết nối trước khi gửi byte nào, có bằng chứng rõ ràng | Chưa có request đến Vault từ lần thử đó | Có thể xem xét kết nối lại theo policy |
-| Read timeout sau khi request đã gửi | **Không xác định**: Vault có thể đã xử lý | Đánh dấu `UNKNOWN`; không tự phát hành lần hai |
-| Kết nối bị reset/response body mất | **Không xác định** | Ghi nhận correlation ID/timestamp; đối soát |
-| HTTP 403 do không có quyền trên endpoint | Vault đã từ chối truy cập trước thao tác thông thường | Sửa auth/ACL; không retry liên tục |
-| HTTP 400 do dữ liệu không hợp lệ, có body từ chối rõ ràng | Request thường không được thực hiện như yêu cầu | Sửa dữ liệu/cấu hình, không retry y nguyên |
-| HTTP 429/5xx hoặc timeout qua proxy, không có xác nhận chi tiết | Có thể đã/đang được xử lý tùy vị trí lỗi | Xử lý bảo thủ như `UNKNOWN` nếu không chứng minh chưa tạo |
-| HTTP 2xx với body được xác thực đầy đủ | Có kết quả của lần phát hành tương ứng | Ghi nhận token/lease/serial và sử dụng theo vòng đời |
+| Client validation fails before HTTP send | No Vault request sent | Fix input; no reason to reissue via network retry |
+| Unable to connect before sending any bytes, with clear evidence | No request reached Vault from that attempt | Reconnecting may be considered per policy |
+| Read timeout after request was sent | **Unknown**: Vault may have processed it | Mark `UNKNOWN`; do not auto-issue a second time |
+| Connection reset / response body lost | **Unknown** | Record correlation ID/timestamp; reconcile |
+| HTTP 403 due to missing endpoint permission | Vault normally denied access before executing | Fix auth/ACL; do not retry continuously |
+| HTTP 400 due to invalid data, with clear rejection body | Request generally did not execute as asked | Fix payload/config; do not retry unchanged |
+| HTTP 429/5xx or proxy timeout, without detailed confirmation | May have been/be processing depending on failure point | Treat conservatively as `UNKNOWN` unless proven not created |
+| HTTP 2xx with fully validated body | Result of that issuance attempt received | Persist token/lease/serial and manage per lifecycle |
 
-Không gom hết ngoại lệ `VaultException`, `RestClientException` và `SocketTimeoutException` thành một nhánh “retry ngay”. Kết luận được phép dựa trên **giai đoạn xảy ra lỗi và điều đã biết chắc**, không dựa đơn thuần vào tên exception.
+Do not lump `VaultException`, `RestClientException`, and `SocketTimeoutException` into a single "retry immediately" branch. Conclusions must rest on **where the failure occurred and what is proven**, never on exception names alone.
 
-### Ví dụ hai lần gọi giống nhau với token
+### Example: Two Identical Calls for a Token
 
-Operator tạo token role `orders-worker` và chỉ cấp cho service đặc quyền phát hành token quyền `update` đúng đường dẫn. Lời gọi minh họa:
+An operator creates token role `orders-worker` and grants the token-issuing service only `update` on that exact path. Illustrative call:
 
 ```http
 POST /v1/auth/token/create/orders-worker HTTP/1.1
@@ -95,7 +95,7 @@ Content-Type: application/json
 {"ttl":"20m"}
 ```
 
-Response của token creation có khu vực `auth`, bao gồm `client_token` và, đối với service token, thường có `accessor`, `lease_duration` cùng `renewable`:
+The token creation response has an `auth` section containing `client_token` and, for service tokens, typically `accessor`, `lease_duration`, and `renewable`:
 
 ```json
 {
@@ -109,85 +109,85 @@ Response của token creation có khu vực `auth`, bao gồm `client_token` và
 }
 ```
 
-Nếu response A bị mất và client gọi lại endpoint, response B có thể mang `client_token` và `accessor` khác. Vault token creation **không tự cung cấp idempotency key nghiệp vụ** để bảo đảm cùng một token được trả lại khi request lặp. Tránh sử dụng tùy chọn đặt token `id` thủ công bằng quyền root để mô phỏng idempotency: đây là khả năng đặc quyền, tăng rủi ro bảo mật và không phải giải pháp chung cho workload.
+If response A is lost and the client calls the endpoint again, response B can contain a different `client_token` and `accessor`. Vault token creation **does not inherently provide a business idempotency key** ensuring the same token is returned on repeat requests. Avoid using privileged options to manually set token `id` via root permissions to simulate idempotency: that requires elevated privileges, increases security exposure, and is not a general workload pattern.
 
-Với child token cùng namespace, Vault có thể thừa hưởng policy từ token cha nếu không chỉ định chính sách phù hợp; operator nên hạn chế token role/ACL và **không cấp quyền phát hành token cho các service không thật sự cần**.
+For child tokens in the same namespace, Vault may inherit policies from the parent token if none are specified; operators should constrain token roles/ACLs and **never grant token-issuing permissions to services that do not strictly need them**.
 
-## 3. Ranh giới giữa retry hợp lý và retry nguy hiểm
+## 3. The Boundary Between Reasonable and Dangerous Retries
 
-Trước khi bật retry trong RestTemplate, HTTP client, service mesh, gateway hoặc job orchestrator, cần phân nhóm thao tác:
+Before enabling retries in `RestTemplate`, HTTP clients, service meshes, gateways, or job orchestrators, group operations:
 
-| Nhóm | Ví dụ | Chiến lược |
+| Group | Examples | Strategy |
 |---|---|---|
-| Đọc tĩnh, không cấp phát | `GET secret/data/orders/config` (KV v2) | Có thể retry lỗi tạm thời sau khi xét tính nhất quán phiên bản |
-| Đọc nhưng phát hành tài nguyên | `GET database/creds/orders-ro` | **Không retry tự động khi kết quả chưa chắc chắn** |
-| POST tạo token/chứng thư | `POST auth/token/create/...`, `POST pki/issue/...` | Áp dụng quy trình phát hành có trạng thái và đối soát |
-| Gia hạn tài nguyên đã biết | `POST sys/leases/renew`, `POST auth/token/renew-self` | Xác minh lease/token và TTL thực nhận, phân loại lỗi trước khi xử lý |
-| Thu hồi tài nguyên đã biết | `POST sys/leases/revoke`, `POST auth/token/revoke-accessor` | Kiểm tra đúng ID/đối tượng, giới hạn quyền và ghi sự kiện thu hồi |
+| Static read, no issuance | `GET secret/data/orders/config` (KV v2) | May retry transient errors after considering version consistency |
+| Read that issues resources | `GET database/creds/orders-ro` | **Do not auto-retry when outcome is uncertain** |
+| POST creating tokens/certificates | `POST auth/token/create/...`, `POST pki/issue/...` | Apply stateful issuance workflow and reconciliation |
+| Renewing known resources | `POST sys/leases/renew`, `POST auth/token/renew-self` | Verify lease/token and actual TTL, classify errors before acting |
+| Revoking known resources | `POST sys/leases/revoke`, `POST auth/token/revoke-accessor` | Verify exact ID/target, scope permissions, and log revocation events |
 
-**Retry có exponential backoff và jitter chỉ giảm tải và xung đột; nó không tạo tính idempotent**. Hai request cách nhau 100 ms hay 30 giây vẫn có thể phát hành hai credentials. Tương tự, circuit breaker giúp tránh gọi dồn dập khi Vault có sự cố nhưng không giải quyết một request bị mất response.
+**Retries with exponential backoff and jitter only reduce load and contention; they do not create idempotency.** Two requests 100 ms or 30 seconds apart can still issue two credentials. Similarly, circuit breakers prevent hammering Vault during outages, yet cannot resolve a single request whose response was lost.
 
-### Những lớp có thể tự retry ngoài ý muốn
+### Layers That Can Retry Unintentionally
 
-1. **Mã Java:** vòng lặp `try/catch`, `@Retryable`, Spring Retry, Resilience4j Retry hoặc wrapper chung `retryOnException`.
-2. **HTTP và proxy:** interceptor, client retry, service mesh/ingress, API gateway, load balancer, proxy có policy retry.
-3. **Message/Job:** job được scheduler chạy lại, sự kiện từ queue giao lại (at-least-once), request HTTP được người dùng bấm lại hoặc worker được restart.
-4. **SDK và infrastructure tự động:** một số thành phần có thể retry khi gặp điều kiện kết nối cụ thể; phải đọc cấu hình và quan sát từng hệ thống.
+1. **Java code:** `try/catch` loops, `@Retryable`, Spring Retry, Resilience4j Retry, or generic `retryOnException` wrappers.
+2. **HTTP and proxies:** interceptors, client retries, service mesh/ingress, API gateways, load balancers, or proxies with retry policies.
+3. **Messages/Jobs:** scheduler job re-runs, at-least-once queue redeliveries, user double-clicks on HTTP requests, or worker restarts.
+4. **Automatic SDK/infrastructure behavior:** some components retry on specific connection conditions; inspect configurations and observe every layer.
 
-Vì retry có thể xảy ra ở **nhiều tầng**, chỉ bỏ `@Retryable` ở service chưa đủ. Người vận hành cần xác định lớp nào kiểm soát retry tới các endpoint có hiệu ứng phát hành và tránh để một lời gọi bị nhân đôi theo nhiều lớp.
+Because retries can happen across **multiple layers**, simply removing `@Retryable` on a service is not enough. Operators must verify which layer governs retries toward resource-issuing endpoints and prevent multi-layer request multiplication.
 
-## 4. Mô hình cấp phát có trạng thái: bảo toàn điều đã biết
+## 4. Stateful Issuance Model: Preserving What Is Known
 
-Nếu một sự kiện nghiệp vụ `job-781` chỉ được sử dụng **một bộ credentials đang hoạt động**, service cần có **ID nghiệp vụ ổn định** và nơi lưu trạng thái bền vững. Client HTTP hoặc queue có thể gửi lại cùng `requestId`; ứng dụng phải nhận ra đây là **cùng yêu cầu nghiệp vụ**, dù không thể chuyển tùy ý ID đó thành “idempotency key” của Vault.
+If a business event `job-781` may hold only **one active credential set**, the service needs a **stable business ID** and durable state storage. An HTTP client or queue may redeliver the same `requestId`; the application must recognize it as **the same business request**, even though Vault cannot natively treat that ID as a Vault "idempotency key".
 
-| Trạng thái | Ý nghĩa | Hành động nếu nhận lại cùng ID |
+| State | Meaning | Action When Receiving the Same ID Again |
 |---|---|---|
-| `NEW` | Chưa đăng ký trong hệ thống | Có thể claim quyền phát hành cho ID này |
-| `DISPATCHING` | Đã ghi ý định gửi lời gọi có hiệu ứng; có thể đang gọi Vault | **Không phát hành song song**; xem là có khả năng đã gửi |
-| `ACTIVE` | Đã nhận và ghi an toàn credential/token cùng metadata | Trả thông tin tham chiếu hiện có; không cấp lần thứ hai |
-| `UNKNOWN` | Đã gửi hoặc có thể đã gửi, nhưng không xác nhận được kết quả | Đối soát/điều tra; **không retry tự động** |
-| `FAILED_FINAL` | Có bằng chứng thao tác bị từ chối trước khi tạo tài nguyên | Sửa lỗi hoặc tạo workflow mới theo policy |
-| `REVOKED` / `EXPIRED` | Tài nguyên đã thu hồi hoặc hết hạn, có đối soát phù hợp | Chỉ phát hành mới theo quy trình rotation rõ ràng |
+| `NEW` | Not yet registered in the system | May claim issuance rights for this ID |
+| `DISPATCHING` | Recorded intent to send an issuing call; may currently be calling Vault | **Do not issue in parallel**; treat as potentially already sent |
+| `ACTIVE` | Safely received and persisted credential/token plus metadata | Return existing reference; never issue a second time |
+| `UNKNOWN` | Sent or potentially sent, outcome unconfirmed | Reconcile/investigate; **do not auto-retry** |
+| `FAILED_FINAL` | Proof that the operation was rejected before creating resources | Fix root cause or open a new workflow per policy |
+| `REVOKED` / `EXPIRED` | Resource revoked or expired with proper reconciliation | Issue replacement only via explicit rotation workflow |
 
-### Quy trình khuyến nghị
+### Recommended Workflow
 
-1. **Định danh:** Sinh hoặc nhận một `businessRequestId` duy nhất, ổn định qua retry HTTP, queue redelivery, process restart và nhiều instance.
-2. **Claim có tính nguyên tử:** Lưu bản ghi `DISPATCHING` bằng unique constraint/CAS trong cơ sở dữ liệu dùng chung, **commit trước khi gọi Vault**. Chỉ một worker giành quyền phát hành ID; worker khác trả trạng thái hoặc chờ kết quả.
-3. **Gửi tối đa một request** tới endpoint cấp phát cho phiên xử lý đó. Tắt mọi retry HTTP tự động áp lên endpoint này hoặc dùng policy đặc thù không resend khi outcome không chắc chắn.
-4. **Nếu có phản hồi xác nhận:** Kiểm tra field bắt buộc; ghi dữ liệu bí mật vào kho bảo vệ và metadata `lease_id`/`accessor`/`serial_number` phù hợp, sau đó đánh dấu `ACTIVE` một cách bền vững trước khi bàn giao cho phía tiêu thụ.
-5. **Nếu timeout/mất response/lỗi sau khi gửi:** Ghi `UNKNOWN` và thông tin không nhạy cảm như ID nghiệp vụ, thời điểm, engine/role, loại lỗi. Không chờ vòng retry tổng quát gọi Vault lần hai.
-6. **Đối soát và kết thúc:** Kiểm tra tài nguyên đã ghi nhận, bằng chứng audit và hệ thống ngoài, hoặc chờ/thu hồi theo chính sách. Chỉ mở một yêu cầu cấp mới nếu đã chấp nhận được rủi ro tài nguyên cũ và có quy tắc chuyển trạng thái rõ ràng.
+1. **Identify:** Generate or accept a unique `businessRequestId` that stays stable across HTTP retries, queue redeliveries, process restarts, and multiple instances.
+2. **Atomic claim:** Persist a `DISPATCHING` record using a unique constraint/CAS in shared storage, **committed before calling Vault**. Only one worker wins issuance rights for that ID; other workers return status or wait for the result.
+3. **Send at most one request** to the issuance endpoint for that execution attempt. Disable automatic HTTP retries on this endpoint or apply a dedicated policy that never resends on ambiguous outcomes.
+4. **On confirmed response:** Validate required fields; persist secrets to secure storage and metadata (`lease_id`/`accessor`/`serial_number`) safely, then durably mark `ACTIVE` before handing off to consumers.
+5. **On timeout / lost response / post-send failure:** Record `UNKNOWN` along with non-sensitive metadata such as business ID, timestamp, engine/role, and error type. Do not let a generic retry loop call Vault a second time.
+6. **Reconcile and finalize:** Inspect recorded artifacts, audit evidence, and external systems, or wait/revoke per policy. Open a new issuance request only after accepting legacy-resource risk under explicit state-transition rules.
 
 ```mermaid
 flowchart TD
-    A["Nhận businessRequestId"] --> B{"Đã có bản ghi?"}
-    B -->|ACTIVE| C["Dùng lại tham chiếu đã xác nhận"]
-    B -->|DISPATCHING / UNKNOWN| D["Trả đang xử lý / cần đối soát"]
-    B -->|Chưa có| E["Claim ID và commit DISPATCHING"]
-    E --> F["Gọi Vault một lần"]
-    F --> G{"Đã có kết quả đáng tin?"}
-    G -->|Có| H["Lưu secret an toàn + lease/accessor"]
+    A["Receive businessRequestId"] --> B{"Record exists?"}
+    B -->|ACTIVE| C["Reuse confirmed reference"]
+    B -->|DISPATCHING / UNKNOWN| D["Return in-progress / needs reconciliation"]
+    B -->|Not found| E["Claim ID and commit DISPATCHING"]
+    E --> F["Call Vault once"]
+    F --> G{"Reliable result received?"}
+    G -->|Yes| H["Store secret safely + lease/accessor"]
     H --> I["Commit ACTIVE"]
-    G -->|Không| J["Ghi UNKNOWN"]
-    J --> K["Audit/đối soát/thu hồi có kiểm soát"]
-    K --> L["Chỉ cấp lại theo quyết định nghiệp vụ"]
+    G -->|No| J["Record UNKNOWN"]
+    J --> K["Audit/reconcile/controlled revocation"]
+    K --> L["Reissue only by business decision"]
 ```
 
-**Ranh giới không thể loại bỏ hoàn toàn:** Cơ sở dữ liệu ứng dụng và Vault là hai hệ thống khác nhau. Không có transaction nguyên tử bao trùm việc “Vault tạo token/user” và “ứng dụng lưu metadata”. Nếu Vault đã cấp thành công nhưng ứng dụng crash trước khi ghi `ACTIVE`, bản ghi local vẫn ở `DISPATCHING`/`UNKNOWN`. Một unique key trong database **ngăn ứng dụng phát hành trùng một cách vô ý**, nhưng **không chứng minh được exactly-once trên Vault** sau sự cố mạng/process.
+**An irreducible boundary:** The application database and Vault are two separate systems. No atomic transaction spans "Vault creates token/user" and "application saves metadata". If Vault succeeds and the app crashes before committing `ACTIVE`, the local record stays in `DISPATCHING`/`UNKNOWN`. A database unique key **prevents the application from accidentally double-issuing**, yet **cannot guarantee exactly-once on Vault** across network/process crashes.
 
-Nếu hệ thống ưu tiên **không phát hành trùng**, có thể chọn at-most-one dispatch với nhánh `UNKNOWN` cần xử lý thủ công hoặc chính sách chờ TTL. Điều đó đánh đổi **availability**, vì một request thực tế chưa tới Vault cũng có thể bị giữ lại để đối soát. Nếu ưu tiên “cứ thử lại cho tới khi thành công”, cần chấp nhận rủi ro tạo nhiều tài nguyên và thiết kế cleanup/giới hạn rõ ràng.
+If the system prioritizes **never double-issuing**, choose at-most-once dispatch with an `UNKNOWN` branch requiring manual reconciliation or waiting out TTL. That trades off **availability**, because a request that never reached Vault may also pause for reconciliation. If you prioritize "keep trying until it succeeds", you must accept duplicate-resource risk and design clear cleanup and caps.
 
-### Vì sao “idempotency key” ở phía client chưa đủ?
+### Why a Client-Side "Idempotency Key" Is Not Enough
 
-Thêm header `X-Idempotency-Key` hoặc field `businessRequestId` vào một request không tự buộc Vault trả lại cùng token/secret. Với các endpoint cấp phát đang xét, **không có hợp đồng idempotency theo business ID được minh họa trong API**. Nếu cần chống lặp, phải xây **dịch vụ điều phối và lưu trạng thái** phía ứng dụng, hoặc sử dụng endpoint đã được nhà cung cấp bảo đảm semantics phù hợp; không suy đoán Vault có cơ chế dedupe ngầm.
+Adding an `X-Idempotency-Key` header or `businessRequestId` field to a request does not force Vault to return the same token/secret. For the issuance endpoints considered here, **the API provides no business-ID idempotency contract**. To prevent duplicates, build **stateful orchestration** on the application side, or use endpoints where the provider explicitly guarantees such semantics; never assume Vault deduplicates silently.
 
-Tương tự, đừng dựa vào giá trị plaintext/role giống nhau để suy ra cùng resource: hai lần `database/creds/orders-ro` có thể cho hai username khác nhau; hai lần token create có thể có token/accessor khác; hai lần PKI issue có thể ra serial khác.
+Likewise, never infer same-resource identity from matching plaintexts or roles: two `database/creds/orders-ro` calls can yield different usernames; two token creations yield distinct tokens/accessors; two PKI issuances yield distinct serials.
 
-## 5. Tích hợp Spring Vault: tách thao tác phát hành khỏi retry
+## 5. Spring Vault Integration: Separating Issuance from Retries
 
-### Adapter chỉ cấp một lần qua VaultOperations
+### Single-Dispatch Adapter via `VaultOperations`
 
-Giả sử nhóm vận hành đã bật **database secrets engine**, cấu hình kết nối database và dynamic role `orders-ro`. Workload chỉ được Vault policy cấp `read` tại `database/creds/orders-ro`. Ví dụ Java 17+ dùng `VaultOperations` được Spring inject:
+Assume operations enabled the **database secrets engine**, configured the database connection, and created dynamic role `orders-ro`. The workload holds a Vault policy granting only `read` on `database/creds/orders-ro`. Java 17+ example with Spring-injected `VaultOperations`:
 
 ```java
 import java.util.Map;
@@ -207,7 +207,7 @@ public final class VaultDatabaseCredentialIssuer {
     }
 
     public IssuedDatabaseCredential issueOnce() {
-        // Mỗi lời gọi GET này có thể tạo user + lease MỚI.
+        // Each GET call here can create a NEW user + lease.
         VaultResponse response = vault.read(PATH);
 
         if (response == null || response.getData() == null) {
@@ -225,8 +225,8 @@ public final class VaultDatabaseCredentialIssuer {
                 || password.isBlank()
                 || leaseId == null || leaseId.isBlank()
                 || response.getLeaseDuration() <= 0) {
-            // Có thể Vault đã tạo resource nhưng response không đủ thông tin.
-            // Người gọi phải lưu UNKNOWN và đối soát; không retry y nguyên.
+            // Vault may have created the resource while response metadata is incomplete.
+            // Callers must record UNKNOWN and reconcile; do not retry unchanged.
             throw new IllegalStateException("Dynamic credential metadata is invalid");
         }
 
@@ -250,28 +250,28 @@ public final class VaultDatabaseCredentialIssuer {
 }
 ```
 
-Đây là **adapter phát hành một lần**, **không có `@Retryable`**. Giá trị `password` nằm trong `String` theo dạng dữ liệu Java nhận từ Vault; cần hạn chế thời gian lưu/giữ trong bộ nhớ, không serialize record thành JSON hoặc ghi log, và dùng kho bí mật phù hợp khi cần lưu bền vững. Override `toString()` chỉ giảm rủi ro log vô tình, **không thay thế** kiểm soát xuất dữ liệu, heap dump, trace hay serialization. Trong hệ thống thực, nên dùng DTO nội bộ với quyền truy cập hạn chế thay vì truyền credential xuyên các tầng không cần thiết.
+This is a **single-issuance adapter**, **with no `@Retryable`**. The `password` sits in a `String` as returned by Vault's Java representation; minimize its memory lifetime, never serialize the record to JSON or log it, and use an appropriate secure store when persistence is needed. Overriding `toString()` only reduces accidental log leaks—it **does not replace** data-export, heap-dump, trace, or serialization controls. In production systems, pass restricted internal DTOs instead of spreading credentials across unnecessary layers.
 
-`VaultOperations.read(PATH)` trả `VaultResponse` với dữ liệu credentials và metadata `getLeaseId()`, `getLeaseDuration()`, `isRenewable()`. Đây là metadata của **dynamic lease**, không phải trường trong KV v2. Khi request timeout, đoạn mã có thể ném `VaultException`/`RestClientException` hoặc exception khác, nhưng điều đó **không thể chứng minh** Vault chưa tạo credential.
+`VaultOperations.read(PATH)` returns a `VaultResponse` containing credential data and metadata (`getLeaseId()`, `getLeaseDuration()`, `isRenewable()`). That metadata belongs to the **dynamic lease**, not KV v2 fields. On timeout, this method may throw `VaultException`, `RestClientException`, or another exception—none of which **prove** Vault did not create a credential.
 
-### Application service quản lý businessRequestId
+### Application Service Managing `businessRequestId`
 
-Vì một method `issueOnce()` tự nó không đảm bảo điều phối request lặp, phía application service cần một journal bền vững. **Giả mã Java** (các phương thức `journal.*` và `secureStore.*` là contract của ứng dụng, không phải API có sẵn trong Spring Vault):
+Because `issueOnce()` alone cannot coordinate repeated requests, the application service needs a durable journal. **Java pseudocode** (`journal.*` and `secureStore.*` represent application contracts, not built-in Spring Vault APIs):
 
 ```java
 public IssuanceStatus issueFor(String businessRequestId) {
-    // reserveAndCommit dùng unique key + transaction ngắn.
+    // reserveAndCommit uses a unique key + short transaction.
     if (!journal.reserveAndCommit(businessRequestId, "DISPATCHING")) {
-        // ACTIVE: trả tham chiếu đã có. UNKNOWN/DISPATCHING: chờ đối soát.
+        // ACTIVE: return existing reference. UNKNOWN/DISPATCHING: await reconciliation.
         return journal.currentStatus(businessRequestId);
     }
 
     try {
         var issued = databaseCredentialIssuer.issueOnce();
 
-        // Ghi secret vào secure store, metadata lease và cập nhật ACTIVE
-        // theo thứ tự nhất quán của hệ thống ứng dụng.
-        // Nếu quá trình lưu lỗi, phải giữ UNKNOWN/đối soát.
+        // Persist secret to secure store, lease metadata, and ACTIVE status
+        // in the application's consistent ordering.
+        // If persistence fails, retain UNKNOWN / reconcile.
         secureStore.persistRestricted(businessRequestId, issued);
         journal.confirmActive(
             businessRequestId,
@@ -280,7 +280,7 @@ public IssuanceStatus issueFor(String businessRequestId) {
 
         return IssuanceStatus.ACTIVE;
     } catch (RuntimeException failure) {
-        // Có thể Vault đã cấp credentials rồi nhưng response bị mất.
+        // Vault may have already issued credentials while the response was lost.
         journal.markUnknownBestEffort(businessRequestId, "ISSUE_OUTCOME_UNKNOWN");
         throw new DependencyUncertainException(
             "Credential issuance outcome requires reconciliation", failure);
@@ -288,13 +288,13 @@ public IssuanceStatus issueFor(String businessRequestId) {
 }
 ```
 
-Đây là mô hình **sơ đồ triển khai**, chưa cung cấp transaction storage, encryption, fencing token, exception classes hay logic đối soát; các phần đó phải được hiện thực cụ thể. `reserveAndCommit` cần được ghi bền **trước** gọi mạng. Nếu process chết trước `markUnknownBestEffort`, một worker giám sát phải phát hiện bản ghi `DISPATCHING` quá lâu rồi chuyển sang xử lý không chắc chắn. Với nhiều instance, journal phải dùng cơ chế claim nguyên tử và chống race condition, không phải `HashMap` trong bộ nhớ một JVM.
+This is an **architectural sketch**, omitting transaction storage, encryption, fencing tokens, exception classes, and reconciliation logic; those must be implemented concretely. `reserveAndCommit` must persist **before** the network call. If the process crashes before `markUnknownBestEffort`, a supervisor worker must detect stale `DISPATCHING` rows and transition them for reconciliation. Across multiple instances, the journal must use atomic claims and race protection—never an in-JVM `HashMap`.
 
-Tránh bọc **cả request Vault trong một transaction database** rồi rollback trạng thái khi Vault lỗi: rollback local không undo được user/token đã tạo bên ngoài. Nếu `secureStore.persistRestricted` thành công nhưng `confirmActive` thất bại, ứng dụng cần đối soát cả hai nơi, không tự cấp credential mới.
+Avoid wrapping **the Vault request inside a database transaction** and rolling back local state when Vault fails: local rollback does not undo a user/token created externally. If `secureStore.persistRestricted` succeeds while `confirmActive` fails, reconcile both stores rather than issuing a new credential.
 
-### Policy phù hợp với hành vi phát hành
+### Policies Aligned with Issuance Behavior
 
-Ví dụ ACL cho workload chỉ cần dynamic database credential:
+Example ACL for a workload needing only dynamic database credentials:
 
 ```hcl
 path "database/creds/orders-ro" {
@@ -302,108 +302,108 @@ path "database/creds/orders-ro" {
 }
 ```
 
-Quyền `read` ở endpoint này **cho phép phát hành nhiều credentials**, khác với `read` ở KV secret tĩnh. Chỉ cấp cho workload cần thiết, giới hạn role và lease TTL từ phía database engine, phối hợp quota/rate limit nếu môi trường hỗ trợ. Không cấp `auth/token/create/*` cho workload lấy credentials chỉ để kết nối database.
+`read` on this endpoint **permits issuing many credentials**, unlike `read` on static KV secrets. Grant it only to workloads that truly need it, constrain roles and lease TTLs in the database engine, and pair with quotas/rate limits where supported. Never grant `auth/token/create/*` to a workload that only needs database credentials.
 
-Nếu một service riêng phải **tạo child token**, tách interface `TokenIssuer`, cấp `update` trên token role đã được operator giới hạn policy/TTL, và áp dụng **cùng mô hình journal**. Không cho API công khai nhận `policies` hoặc `ttl` tùy ý rồi chuyển nguyên vào `auth/token/create`; người dùng không được tự leo quyền qua endpoint ứng dụng.
+If a dedicated service must **issue child tokens**, isolate a `TokenIssuer` interface, grant `update` only on a token role whose policies/TTL are operator-restricted, and apply the **same journal pattern**. Never let public APIs pass arbitrary `policies` or `ttl` straight into `auth/token/create`; users must not escalate privileges through application endpoints.
 
-### SecretLeaseContainer hỗ trợ lifecycle, không tự tạo idempotency
+### `SecretLeaseContainer` Manages Lifecycle, Not Network Idempotency
 
-Spring Vault có `SecretLeaseContainer` để đăng ký một đường dẫn dynamic secret, theo dõi lease, **renew** trước hạn và **rotate/request** secret khi cần. Ví dụ khai báo trên container đã được cấu hình:
+Spring Vault provides `SecretLeaseContainer` to register a dynamic secret path, track leases, **renew** before expiry, and **rotate/request** secrets when needed. Example registration on a configured container:
 
 ```java
-// container: SecretLeaseContainer đã được Spring cấu hình và quản lý vòng đời.
+// container: Spring-configured SecretLeaseContainer managing lifecycles.
 container.requestRenewableSecret("database/creds/orders-ro");
-// Hoặc, nếu cần cấp mới/rotation theo chu kỳ sống:
+// Or, if re-issuance/rotation is needed across lifecycles:
 container.requestRotatingSecret("database/creds/orders-ro");
 ```
 
-Container giúp tránh code tự gọi `vault.read(...)` trong từng HTTP request và cung cấp event về lease; **renew** của lease đã biết khác với **request một credential mới**. Tuy nhiên, khi container khởi động lần đầu, đăng ký một secret chưa có, hoặc rotation sau expiry, nó vẫn có thể gọi endpoint phát hành. Nếu mất phản hồi tại thời điểm đó, cần kiểm tra cách ứng dụng ghi nhận event, xử lý lỗi và đặc tính của backend. Đừng tuyên bố container bảo đảm exactly-once trên Vault qua mạng.
+The container avoids calling `vault.read(...)` on every HTTP request and emits lease events; **renewing** an existing lease differs from **requesting a new credential**. Still, on initial startup, first secret registration, or post-expiry rotation, it still calls the issuance endpoint. If a response drops at that moment, inspect event handling, error listeners, and backend behavior. Never claim the container guarantees exactly-once issuance over the network.
 
-Đối với phiên xác thực, `SessionManager`/`SessionLeaseContainer` (theo phiên bản và cách cấu hình Spring Vault) giúp theo dõi token, login/renewal và xử lý khi session hết hạn. **Gia hạn token hiện tại** không phải tạo child token mỗi lần request. Nên dùng auth method phù hợp workload và để hạ tầng quản lý phiên, thay vì tự mint token cho mỗi lần gọi API nghiệp vụ.
+For authentication sessions, `SessionManager`/`SessionLeaseContainer` (depending on Spring Vault version and configuration) tracks tokens, handles login/renewal, and responds to expiry. **Renewing the current token** does not create a new child token per request. Use workload-appropriate auth methods and let session management handle lifecycle instead of minting tokens on every business API call.
 
-## 6. Đối soát và thu hồi khi đã tạo tài nguyên dư
+## 6. Reconciling and Revoking Surplus Resources
 
-Khi hệ thống báo `UNKNOWN`, mục tiêu của đối soát là xác định **tài nguyên nào thực sự tồn tại, ai đang sử dụng và có thể thu hồi an toàn hay không**. Không phải mọi loại resource đều có đường tra cứu đưa lại secret gốc; nhiều credential hoặc private key chỉ xuất hiện trong phản hồi phát hành ban đầu. Nếu response chứa password/token bị mất, không giả định có thể đọc lại nguyên giá trị ấy.
+When the system reports `UNKNOWN`, reconciliation aims to determine **which resources actually exist, who is using them, and whether they can be safely revoked**. Not every resource type has a lookup endpoint that returns the original secret; many credentials and private keys appear only in the initial issuance response. If a response containing a password or token was lost, do not assume the raw value can be read again.
 
-### Trường hợp đã lưu được lease ID hoặc token accessor
+### When a Lease ID or Token Accessor Was Saved
 
-| Tài nguyên | Dấu vết phù hợp | Hành động có thể thực hiện khi được ủy quyền |
+| Resource | Suitable Artifact | Authorized Action |
 |---|---|---|
-| Dynamic database secret | `lease_id`, role, thời điểm cấp, username | Kiểm tra lease, xác minh không còn consumer và revoke **đúng lease** |
-| Service token con | `auth.accessor` hoặc token ID được bảo vệ | Lookup/revoke theo **accessor cụ thể** với quyền phù hợp; phân tích ảnh hưởng tới các lease/con của token |
-| PKI leaf certificate | Serial number, issuer, subject/SAN | Thu hồi theo **serial** nếu PKI và chính sách thu hồi hỗ trợ; điều tra trust/revocation distribution |
-| Resource ngoài Vault | Định danh provider, username/key ID, thời gian tạo | Operator đối soát cả Vault lẫn provider và xóa/vô hiệu hóa đúng đối tượng |
+| Dynamic database secret | `lease_id`, role, timestamp, username | Inspect lease, confirm zero active consumers, and revoke that **exact lease** |
+| Child service token | `auth.accessor` or protected token ID | Lookup/revoke by **exact accessor** with proper permissions; assess impact on child leases/tokens |
+| PKI leaf certificate | Serial number, issuer, subject/SAN | Revoke by **serial** if PKI and policy support it; verify trust/CRL distribution |
+| External resource | Provider ID, username/key ID, creation time | Operator reconciles both Vault and provider and deletes/disables the exact object |
 
-Ví dụ lệnh **chỉ dành cho vận hành có quyền**, với định danh đã được xác nhận và thay thế placeholder:
+Example commands **strictly for authorized operators**, using confirmed identifiers in place of placeholders:
 
 ```bash
-# Dynamic secret: tra cứu và thu hồi đúng lease ID
+# Dynamic secret: look up and revoke the exact lease ID
 vault lease lookup "<exact_lease_id>"
 vault lease revoke "<exact_lease_id>"
 
-# Service token: tra cứu/revoke đúng token accessor đã lưu
+# Service token: look up/revoke the exact saved token accessor
 vault token lookup -accessor "<exact_service_token_accessor>"
 vault token revoke -accessor "<exact_service_token_accessor>"
 ```
 
-Các lệnh là thao tác **có hiệu ứng thật** trong môi trường Vault được kết nối; chỉ chạy sau khi xác nhận tài nguyên và phạm vi ảnh hưởng. Token accessor không dùng để xác thực trực tiếp như token value nhưng có thể là đầu mối để revoke, do đó cần hạn chế truy cập. Batch token không có accessor theo cơ chế service token và không dùng quy trình này.
+These commands **mutate real state** in the connected Vault environment; run them only after confirming the target resource and blast radius. A token accessor cannot authenticate like a token value, yet can enable revocation, so restrict access to it. Batch tokens do not have service-token accessors and do not follow this workflow.
 
-Thu hồi **child service token** có thể làm vô hiệu token đó cùng những tài nguyên con/lease gắn với nó. Thu hồi **parent token** có thể kéo theo cả cây child token và dynamic leases; không dùng việc revoke toàn bộ parent để xử lý một request `UNKNOWN` nếu chưa xác định mọi workload bị ảnh hưởng. Tương tự, tránh `revoke-prefix` trên diện rộng để “dọn nhanh” vì có thể gián đoạn nhiều dịch vụ hợp lệ.
+Revoking a **child service token** invalidates that token along with its attached leases and descendants. Revoking a **parent token** can cascade across an entire tree of child tokens and dynamic leases; never revoke an entire parent to clean up one `UNKNOWN` request without assessing every affected workload. Likewise, avoid broad `revoke-prefix` commands as a "quick cleanup", since that can disrupt healthy services.
 
-### Trường hợp mất hoàn toàn response: không có lease ID/accessor
+### When the Response Was Completely Lost: No Lease ID / Accessor
 
-Đây là nhánh khó nhất. Có thể triển khai quy trình:
+This is the hardest branch. Follow this procedure:
 
-1. **Dùng dấu vết sẵn có:** `businessRequestId`, khoảng thời gian, tên engine/role, identity gọi Vault, node/namespace và trace ID ứng dụng không chứa secret. Nếu nhận được `request_id` từ một phản hồi khác, có thể lưu để phục vụ audit; khi **chưa nhận response**, không được bịa ra Vault `request_id`.
-2. **Nhờ operator tra cứu audit logs được phép:** Audit có thể giúp xác định request nào đã tới Vault, kết quả chung và dấu vết endpoint. Nhiều trường nhạy cảm được Vault audit HMAC hoặc làm mờ; audit **không phải kho khôi phục plaintext token/password đã mất**.
-3. **Kiểm tra hệ thống ngoài và metadata có thẩm quyền:** Với database, đối soát những user do Vault tạo theo role/khung thời gian; với cloud credentials, kiểm tra tài nguyên phía provider; với PKI, kiểm tra serial/chứng thư đã cấp theo khả năng hệ thống. Không suy rằng trùng timestamp hoặc tên prefix tự nó đủ chứng minh chủ sở hữu.
-4. **Chỉ revoke khi nhận diện đúng đối tượng:** Nếu không có bằng chứng xác thực, giữ `UNKNOWN` và báo động thay vì đoán lease ID/username rồi xóa. Khi cần khắc phục sự cố bảo mật cấp cao, quyết định thu hồi diện rộng thuộc quy trình vận hành được phê duyệt.
-5. **Quyết định khi nào có thể phát hành lại:** Có thể chờ TTL, nhưng TTL không bảo đảm resource ngoài Vault đã được revoke tức thì nếu engine/backend gặp lỗi. Kiểm tra quy trình làm sạch và giới hạn nghiệp vụ trước khi mở một request mới.
+1. **Use available traces:** `businessRequestId`, time window, engine/role name, calling workload identity, node/namespace, and secret-free app trace ID. If a `request_id` was observed on another response, it helps auditing; when **no response arrived**, never fabricate a Vault `request_id`.
+2. **Have an operator inspect authorized audit logs:** Audits can show which requests reached Vault, general outcomes, and endpoint traces. Many sensitive fields are HMAC'd or redacted in Vault audits; audits are **not a recovery vault for lost plaintext tokens/passwords**.
+3. **Inspect external systems and authoritative metadata:** For databases, match Vault-created users by role/time window; for cloud credentials, inspect provider IAM resources; for PKI, inspect issued serials/certificates where supported. Never assume matching timestamps or name prefixes alone prove ownership.
+4. **Revoke only when the target is positively identified:** Without solid proof, keep `UNKNOWN` and alert rather than guessing lease IDs or usernames to delete. Broad emergency revocation belongs to approved security incident workflows.
+5. **Decide when re-issuance is allowed:** You may wait out TTL, yet TTL does not guarantee external cleanup succeeded immediately if the engine/backend failed. Verify cleanup health and business limits before opening a new request.
 
-Ngay cả với audit đầy đủ, có những trường hợp **không thể khôi phục chính xác token/password bị mất**. Phương án khả thi khi đó là để credential hết hạn/thu hồi an toàn theo quyền của operator, sau đó cấp mới có kiểm soát. Đây là lý do phải ưu tiên **ghi nhận và bảo vệ kết quả cấp phát ngay khi nhận được**, trước khi đánh dấu bước nghiệp vụ hoàn tất.
+Even with full auditing, there are cases where **a lost token/password cannot be recovered**. The viable path is letting the credential expire or revoking it safely via operator privileges, then issuing a replacement under controls. This is why **persisting and protecting issuance results immediately upon receipt**—before marking the business step complete—is paramount.
 
-### Lease renewal khác với cấp mới
+### Lease Renewal vs. Re-Issuance
 
-Một dynamic credential đã biết có thể gắn lease có thể gia hạn theo chính sách. Nếu ứng dụng có `lease_id` hợp lệ, nên dùng cơ chế renewal được Spring Vault quản lý hoặc API lease renewal thay vì tự gọi `database/creds/<role>` định kỳ để “làm mới”:
+A known dynamic credential can hold a renewable lease per policy. When the application has a valid `lease_id`, use Spring Vault-managed renewal or the lease-renewal API instead of periodically calling `database/creds/<role>` to "refresh":
 
-| Hoạt động | Tác động dự kiến |
+| Action | Expected Effect |
 |---|---|
-| Renew lease hiện có | Kéo dài quyền sử dụng **cùng resource** nếu engine và giới hạn TTL cho phép |
-| Rotate hoặc issue lại credentials | Có thể tạo resource mới và cần chuyển consumer |
-| Revoke lease | Vô hiệu hóa resource được cấp theo lease, tùy khả năng của backend |
-| Token renew | Kéo dài phiên/token theo policy, không tự động tạo child token mới |
-| Token create | Tạo token mới, cần quản lý quyền và vòng đời riêng |
+| Renew existing lease | Extends validity of **the same resource** within engine and max-TTL limits |
+| Rotate or re-issue credentials | May create a new resource requiring consumer cutover |
+| Revoke lease | Disables the leased resource depending on backend capabilities |
+| Token renew | Extends session/token per policy without creating a new child token |
+| Token create | Creates a new token requiring independent permissions and lifecycle tracking |
 
-Nếu lease không renewable, đã chạm max TTL, hoặc token gắn lease bị revoke, không thể trông chờ renewal vô hạn. Ứng dụng cần rotation chủ động, chuyển connection pool sang credential mới và đóng kết nối cũ phù hợp thời điểm revoke, tránh xử lý lại toàn bộ request cấp phát mỗi khi có lỗi mạng thoáng qua.
+If a lease is non-renewable, hits max TTL, or its parent token is revoked, renewal cannot continue indefinitely. The application must proactively rotate, switch connection pools to the new credential, and close old connections aligned with revocation—rather than re-running full issuance on every transient network glitch.
 
-## 7. Ngăn phát hành thừa ngay từ thiết kế hệ thống
+## 7. Preventing Surplus Issuance by Design
 
-### Giảm số lần gọi phát hành
+### Reduce Issuance Frequency
 
-Không nên lấy `database/creds/<role>` cho **mỗi HTTP request** nếu credential được dùng bởi cả connection pool của service. Thường một instance hoặc một nhóm tác vụ dùng một identity/credential theo vòng đời đã quản lý; chính sách cách ly tùy rủi ro và yêu cầu kiểm toán của hệ thống.
+Do not fetch `database/creds/<role>` on **every HTTP request** when credentials back a shared service connection pool. Typically, each instance or task group uses one managed identity/credential lifecycle; isolation granularity depends on system risk and audit requirements.
 
-| Kiểu ứng dụng | Thiết kế phù hợp hơn |
+| Application Pattern | Better Design |
 |---|---|
-| Spring Boot kết nối database thường xuyên | Cấp/renew credential theo vòng đời datasource/pool, rotate có kế hoạch |
-| Job ngắn hạn thực sự cần credential riêng | Một `businessRequestId` cho một job, journal trạng thái, TTL ngắn và cleanup |
-| Dịch vụ gọi Vault bằng workload auth | Để `SessionManager` quản lý token đăng nhập; tránh tạo child token theo từng request |
-| Dịch vụ phát hành token cho hệ thống khác | Cô lập thành Token Issuer có policy/role, journal, audit và quy trình revoke |
-| Dịch vụ xin TLS certificate | Cấp theo vòng đời TLS identity, giám sát `NotAfter`, không issue cho mỗi connection |
+| Spring Boot app querying a database continuously | Issue/renew credentials aligned with datasource/pool lifecycle; rotate on schedule |
+| Short-lived job genuinely needing isolated credentials | One `businessRequestId` per job, state journal, short TTL, and cleanup |
+| Service calling Vault via workload auth | Let `SessionManager` manage login tokens; avoid per-request child tokens |
+| Service issuing tokens for other systems | Isolate into a `TokenIssuer` with role/policy caps, journal, audit, and revocation flow |
+| Service obtaining TLS certificates | Issue per TLS identity lifecycle, monitor `NotAfter`, never issue per connection |
 
-Với những dịch vụ **thực sự cần** token/credential khác nhau cho mỗi tác vụ, vẫn phải chấp nhận nhiều tài nguyên là thiết kế nghiệp vụ, nhưng mỗi tài nguyên cần có owner, TTL, mục tiêu sử dụng và dữ liệu truy vết rõ ràng.
+For services that **genuinely require** distinct tokens/credentials per task, multiple resources are expected by design—yet every resource needs a clear owner, TTL, purpose, and traceability metadata.
 
-### Giới hạn từ phía Vault và hạ tầng
+### Vault and Infrastructure Guardrails
 
-- Hạn chế **TTL và max TTL** theo loại token/secret engine, không để một retry vô ý tạo resource tồn tại dài bất thường.
-- Cấp quyền **least privilege** cho Vault identity; với token issuance, dùng token role giới hạn policy/TTL, tránh cho workload cấp root hoặc orphan token nếu không có lý do.
-- Cấu hình **quota, rate limit, số lượng connection và khả năng thu hồi** theo bản Vault và môi trường vận hành, bảo đảm không làm nghẽn hệ thống phía sau.
-- Đặt retry policy theo **endpoint** và semantics; không áp một `retryOn5xx` toàn cục lên tất cả `VaultOperations.write(...)` và `VaultOperations.read(...)`.
-- Ghi trạng thái nghiệp vụ trước khi thực hiện request phát hành; dùng unique constraint và điều phối nguyên tử giữa nhiều instance.
-- Không đưa secret vào dead-letter queue, audit ứng dụng hoặc alert. Nếu job cần được phát lại, chỉ phát lại **tham chiếu ID và trạng thái**.
+- Cap **TTL and max TTL** per token type and secrets engine so an accidental retry never leaves long-lived orphan resources.
+- Enforce **least privilege** on Vault identities; for token issuance, use token roles restricting policies/TTLs, avoiding root or orphan token issuance without strong justification.
+- Configure **quotas, rate limits, connection pools, and revocation capacity** appropriate to your Vault version and environment so backends do not saturate.
+- Scope retry policies by **endpoint** and semantics; never attach a global `retryOn5xx` across all `VaultOperations.write(...)` and `VaultOperations.read(...)` calls.
+- Persist business intent before sending issuance requests; enforce unique constraints and atomic claims across instances.
+- Never place secrets into dead-letter queues, application audits, or alerts. If a job must replay, replay only **ID references and state**.
 
-### Ví dụ hợp đồng HTTP cho nghiệp vụ cấp phát
+### Example HTTP Contract for an Issuance Workflow
 
-Một HTTP API công khai của ứng dụng có thể nhận:
+An internal application API might accept:
 
 ```http
 POST /internal/credential-requests HTTP/1.1
@@ -413,114 +413,114 @@ Idempotency-Key: job-781
 {"purpose":"orders-readonly"}
 ```
 
-`Idempotency-Key` **ở đây là hợp đồng của ứng dụng**, dùng làm `businessRequestId` trong journal và cần kiểm tra quyền/người gọi, độ duy nhất, thời hạn lưu và chống reuse cùng ID cho payload khác. Đây **không phải** header được Vault mặc định diễn giải. Service có thể trả `202 Accepted` với trạng thái `DISPATCHING/UNKNOWN`, hoặc trả tham chiếu `ACTIVE` đã xác nhận nếu người gọi gửi lại cùng ID.
+`Idempotency-Key` **here is an application-level contract**, used as `businessRequestId` in the journal, requiring caller authorization, uniqueness, retention limits, and payload-mismatch protection. It is **not** a header Vault natively interprets. The service can return `202 Accepted` for `DISPATCHING/UNKNOWN`, or return the confirmed `ACTIVE` reference if the caller resends the same ID.
 
-Không trả trực tiếp password/token mới chỉ vì caller gọi lại endpoint. Hệ thống phải có quy tắc **ai được phép xem một secret một lần**, lưu secret đã nhận ở đâu, và liệu có thể truy xuất lại qua kho bí mật của ứng dụng hay không. Nếu buộc trả credential một lần duy nhất, cần thiết kế luồng bàn giao an toàn và khả năng hủy/đối soát khi response trả về caller bị mất, vì đó cũng là một cửa sổ lỗi tương tự.
+Never return raw new passwords/tokens simply because a caller polls or repeats the endpoint. Define strict rules for **who may view a secret once**, where received secrets are stored, and whether re-retrieval from an application secret store is allowed. If a credential must be returned once, design a secure handoff and cancellation/reconciliation flow in case the response back to the caller drops, as that presents the same failure window.
 
-## 8. Giám sát và ứng phó sự cố
+## 8. Monitoring and Incident Response
 
-Các metric hữu ích:
+Useful metrics:
 
-| Metric gợi ý | Mục tiêu quan sát |
+| Suggested Metric | Monitoring Goal |
 |---|---|
-| `vault_issuance_attempts_total{engine,role,outcome}` | Số lần thử phát hành, phân loại thành công/known failure/unknown |
-| `vault_issuance_unknown_total{engine,role}` | Số request mất xác nhận, cần đối soát |
-| `vault_issuance_unknown_age_seconds` | Tuổi của request `UNKNOWN` lâu nhất hoặc phân bố tuổi |
-| `vault_active_lease_count{role}` | Lease hiện được ứng dụng theo dõi theo role |
-| `vault_lease_renewal_failures_total{role}` | Lỗi gia hạn và nguy cơ hết hạn resource |
-| `vault_issuance_reconcile_total{result}` | Số trường hợp được đối soát/thu hồi hoặc còn chưa rõ |
-| `vault_issuance_duration_seconds{engine,role}` | Độ trễ để phân biệt tăng latency và phát hành trùng |
+| `vault_issuance_attempts_total{engine,role,outcome}` | Issuance attempts split by success / known failure / unknown |
+| `vault_issuance_unknown_total{engine,role}` | Unconfirmed requests requiring reconciliation |
+| `vault_issuance_unknown_age_seconds` | Age of oldest or distribution of `UNKNOWN` requests |
+| `vault_active_lease_count{role}` | Active leases tracked by the application per role |
+| `vault_lease_renewal_failures_total{role}` | Renewal failures risking resource expiry |
+| `vault_issuance_reconcile_total{result}` | Outcomes of reconciliation/revocation vs. still unresolved |
+| `vault_issuance_duration_seconds{engine,role}` | Latency to distinguish slowness from duplicate issuance |
 
-Nên so sánh **số resource đã phát hành** (từ Vault/audit/provider, trong phạm vi quan sát được) với **số resource ứng dụng có metadata**. Chênh lệch tăng sau outage hoặc deployment có thể là dấu hiệu cấp phát dư. Lưu ý một số dữ liệu từ Vault/engine có thể không có công cụ list trực tiếp cho workload, vì vậy nhiệm vụ đối soát thường cần operator.
+Compare **issued resources** (from Vault/audits/providers within authorized visibility) against **resources tracked in application metadata**. A growing gap after outages or deployments signals surplus issuance. Note that workloads often cannot list all Vault/engine objects directly, so reconciliation frequently requires an operator.
 
-Không đưa `client_token`, password, private key, toàn bộ `VaultResponse` hoặc tokenization data vào metric label, log hay tracing. `lease_id`/`accessor` có thể được lưu trong hệ thống vận hành hạn chế quyền; không biến chúng thành label metric có cardinality cao hoặc công khai ra HTTP. Có thể log một correlation ID tự tạo cùng engine/role, HTTP status đã chuẩn hóa và phase `before_send/after_send/response_received` khi có thể xác định chính xác.
+Never put `client_token`, passwords, private keys, full `VaultResponse` objects, or tokenization data into metric labels, logs, or traces. `lease_id`/`accessor` may be stored in access-controlled operational stores; never expose them in high-cardinality metric labels or public HTTP responses. You may log an app-generated correlation ID alongside engine/role, normalized HTTP status, and phase (`before_send/after_send/response_received`) when determinable accurately.
 
-### Playbook sự cố mất phản hồi khi phát hành
+### Playbook for Lost Responses During Issuance
 
-1. **Cô lập retry:** Tắt hoặc giới hạn pipeline gây resend; kiểm tra policy ở cả app, client/proxy, queue và scheduler.
-2. **Đánh dấu request có nguy cơ:** Quét `DISPATCHING` quá lâu, đưa sang `UNKNOWN`, ngăn worker khác cấp tiếp.
-3. **Đối soát ưu tiên:** Kiểm tra tài nguyên nhận được, journal, audit, lease/token metadata và hệ thống ngoài theo phạm vi quyền.
-4. **Thu hồi có mục tiêu:** Revoke bằng lease ID/accessor/serial đã xác minh và bảo đảm không còn consumer hợp lệ phụ thuộc.
-5. **Khôi phục luồng nghiệp vụ:** Chỉ phát hành lại khi đã xử lý rủi ro trùng, theo chính sách owner/TTL/quota.
-6. **Ngăn tái diễn:** Bổ sung fault-injection test “server đã xử lý nhưng response bị mất” và cảnh báo tỷ lệ `UNKNOWN`.
+1. **Isolate retries:** Disable or throttle pipelines causing resends; inspect policies in the app, client/proxy, queue, and scheduler.
+2. **Flag at-risk requests:** Sweep stale `DISPATCHING` records into `UNKNOWN`, blocking other workers from re-issuing.
+3. **Prioritize reconciliation:** Check received artifacts, journals, audits, lease/token metadata, and external systems within authorized scope.
+4. **Targeted revocation:** Revoke verified lease IDs/accessors/serials after confirming no legitimate consumer depends on them.
+5. **Restore business flow:** Reissue only after duplicate risk is resolved under owner/TTL/quota policies.
+6. **Prevent recurrence:** Add "server processed, response lost" fault-injection tests and alerts on `UNKNOWN` rates.
 
-## 9. Kiểm thử tích hợp và fault injection
+## 9. Integration Testing and Fault Injection
 
-Các unit test mock `VaultOperations` có ích để kiểm tra ứng dụng **không tự retry sau exception**, nhưng không xác minh được Vault có tạo user/token trước khi response bị mất. Để kiểm chứng đúng rủi ro của bài, cần thử một lần trên **Vault dev/test cô lập**, đi kèm database test cho dynamic role hoặc token role được quản trị riêng.
+Unit tests mocking `VaultOperations` are helpful to prove the app **does not auto-retry after an exception**, yet cannot prove whether Vault created a user/token before the response dropped. To verify the real risk in this lesson, test against an **isolated dev/test Vault** paired with a test database for dynamic roles or a dedicated test token role.
 
-| Kịch bản | Thiết lập | Điều phải xác minh |
+| Scenario | Setup | What Must Be Verified |
 |---|---|---|
-| Tạo hai token với hai request giống hệt | Dùng `auth/token/create/<test-role>` ở Vault lab | Hai response có thể có token ID/accessor khác, tồn tại độc lập theo TTL/quan hệ cha–con |
-| Đọc dynamic DB creds hai lần | Gọi `GET database/creds/<test-role>` hai lần | Hai username/`lease_id` thường khác nhau; mỗi lần đọc có thể phát hành tài khoản mới |
-| Đọc KV v2 hai lần | `GET secret/data/<test-path>` | Không tạo lease dynamic/token mới chỉ vì đọc lại bản ghi KV |
-| Lỗi validation trước khi request gửi | Chặn dữ liệu sai ở adapter | Không có lời gọi Vault và không tạo resource |
-| HTTP 403 do policy thiếu quyền | Token workload chỉ có quyền không đúng path | Đánh dấu lỗi cấu hình/phân quyền, không retry vòng lặp |
-| Fault “server xử lý xong, client mất response” | Proxy test **cho request đi qua Vault rồi ngắt phản hồi** | Chỉ một lời gọi phát hành ở adapter; trạng thái `UNKNOWN`; không tự gọi lại |
-| Cùng businessRequestId tới hai app instances đồng thời | Hai worker dùng chung journal có unique constraint | Chỉ một worker claim được và gửi request; worker còn lại đọc trạng thái |
-| Process crash giữa khi gửi request và lưu `ACTIVE` | Dừng worker tại cửa sổ lỗi được kiểm soát | Bản ghi `DISPATCHING` quá hạn được phát hiện, chuyển vào hàng đối soát |
-| Mất database kết quả sau khi đã nhận lease | Giả lập lỗi `secureStore`/journal | Không cấp lại tự động; ghi nhận leak risk và triển khai cleanup có kiểm soát |
-| Revoke đúng lease đã biết | Dùng `vault lease revoke` trong lab | Tài khoản/credential bị vô hiệu hóa theo khả năng engine, không ảnh hưởng resource khác |
-| Token cha bị revoke | Tạo child service token trong lab, thu hồi cha | Kiểm tra ảnh hưởng tới child token và lease để hiểu blast radius |
-| Vượt TTL / backend revoke bị lỗi | Cô lập downstream hoặc giả lập thất bại cleanup | Cảnh báo tồn đọng, không tuyên bố TTL bảo đảm tài nguyên đã biến mất tức thì |
+| Two identical token creation calls | Use `auth/token/create/<test-role>` in lab Vault | Responses can return distinct token IDs/accessors existing independently per TTL/parent–child rules |
+| Two dynamic DB cred reads | Call `GET database/creds/<test-role>` twice | Usernames/`lease_id`s typically differ; each read can issue a new account |
+| Two KV v2 reads | `GET secret/data/<test-path>` | No new dynamic lease/token created merely by re-reading KV |
+| Validation error before sending | Reject invalid input in adapter | Zero Vault calls and zero resources created |
+| HTTP 403 due to missing policy | Workload token lacks path permission | Classified as config/authz error; no retry loop |
+| Fault "server completed, client lost response" | Test proxy **forwards request to Vault then drops response** | Only one issuance call from adapter; state `UNKNOWN`; no auto-resend |
+| Same `businessRequestId` hits two app instances concurrently | Two workers share journal with unique constraint | Only one worker claims and dispatches; the other reads status |
+| Process crashes between sending request and saving `ACTIVE` | Stop worker inside controlled fault window | Stale `DISPATCHING` record detected and moved to reconciliation queue |
+| Local DB failure after receiving lease | Simulate `secureStore`/journal failure | No automatic reissue; leak risk recorded and controlled cleanup triggered |
+| Revoke exact known lease | Run `vault lease revoke` in lab | Credential disabled per engine capabilities without affecting other resources |
+| Parent token revoked | Create child service token in lab, revoke parent | Observe impact on child tokens and leases to verify blast radius |
+| Exceeding TTL / backend revoke fails | Isolate downstream or simulate cleanup failure | Backlog alert fires; do not claim TTL guarantees instant external removal |
 
-### Thử nghiệm bắt buộc: response bị mất sau khi Vault đã tạo resource
+### Mandatory Test: Response Dropped After Vault Created Resource
 
-Một bài test đúng phải tạo được trình tự sau:
+A proper test should produce this exact sequence:
 
 ```text
-T0  App ghi DISPATCHING(job-781) vào journal, commit.
-T1  App gửi GET /database/creds/orders-ro tới Vault.
-T2  Vault tạo user-1 và lease-1; HTTP response được tạo.
-T3  Test proxy drop response, app nhận read timeout.
-T4  App ghi UNKNOWN(job-781); không gửi GET lần hai.
-T5  Client/queue phát lại job-781.
-T6  App nhận biết ID cũ và trả trạng thái UNKNOWN, không cấp user-2.
-T7  Operator đối soát user-1/lease-1 và thu hồi hoặc để hết hạn.
+T0  App writes DISPATCHING(job-781) to journal and commits.
+T1  App sends GET /database/creds/orders-ro to Vault.
+T2  Vault creates user-1 and lease-1; HTTP response generated.
+T3  Test proxy drops response; app receives read timeout.
+T4  App records UNKNOWN(job-781); does not send a second GET.
+T5  Client/queue redelivers job-781.
+T6  App recognizes existing ID and returns UNKNOWN status without issuing user-2.
+T7  Operator reconciles user-1/lease-1 and revokes or lets it expire.
 ```
 
-Nếu test chỉ **tắt Vault trước khi request đến server**, nó kiểm tra lỗi kết nối, **chưa chứng minh** hệ thống ứng phó với “server đã xử lý nhưng client mất response”. Tại T2, kiểm tra bằng công cụ quan sát được ủy quyền của Vault/database test để xác nhận tài nguyên thật sự đã được tạo. Không dùng database sản xuất hay root token production cho các ca fault injection.
+If a test merely **shuts down Vault before the request arrives**, it tests connection errors, **not** "server processed while client lost the response". At T2, inspect authorized Vault/test-database observability to confirm the resource was actually created. Never use production databases or production root tokens for fault-injection tests.
 
-### Bài tập quyết định retry
+### Retry Decision Exercise
 
-Giả sử trong vòng một phút có bốn lỗi:
+Suppose four errors occur within one minute:
 
-1. API đọc KV v2 nhận timeout trên một GET không có tác dụng cấp phát.
-2. API `auth/token/create` nhận timeout sau khi client đã gửi request nhưng chưa thấy response.
-3. API `database/creds/orders-ro` nhận lỗi kết nối sau khi proxy đã nhận request đầy đủ.
-4. API `auth/token/create` nhận HTTP 403 do policy không cho tạo token.
+1. A KV v2 read API hits a timeout on a non-issuing GET.
+2. `auth/token/create` hits a timeout after the client sent the request with no response received.
+3. `database/creds/orders-ro` hits a connection error after the proxy received the full request.
+4. `auth/token/create` returns HTTP 403 because the policy forbids token creation.
 
-Đề xuất:
+Recommendations:
 
-- **Trường hợp 1:** có thể retry theo policy đọc và giới hạn tải; chú ý bản ghi KV có thể đổi giữa lần thử.
-- **Trường hợp 2 và 3:** đánh dấu `UNKNOWN` và đối soát; **không** coi timeout là bằng chứng thất bại chắc chắn.
-- **Trường hợp 4:** sửa auth/ACL hoặc quy trình cấp quyền; retry lại ngay với cùng policy không giải quyết được lỗi.
+- **Case 1:** may retry under the read policy and load limits; note that the KV entry may change between attempts.
+- **Cases 2 and 3:** mark `UNKNOWN` and reconcile; **never** treat timeout as proof of failure.
+- **Case 4:** fix auth/ACL or permission provisioning; retrying immediately under the same policy will not fix it.
 
-Nếu bài toán kinh doanh bắt buộc phải có credential mới dù trường hợp 2 hoặc 3 vẫn chưa rõ kết quả, phải xác định **chấp nhận rủi ro phát hành dư**, cách giới hạn số lần, TTL và kế hoạch rà soát/thu hồi.
+If business requirements insist on a fresh credential even while Case 2 or 3 remains unresolved, explicitly document **acceptance of surplus-issuance risk**, attempt caps, TTL limits, and a review/revocation plan.
 
-## 10. Checklist trước khi đưa vào production
+## 10. Production Readiness Checklist
 
-1. **Liệt kê endpoint sinh tài nguyên:** token creation, dynamic credentials, PKI issue và mọi API GET/POST khác có tác dụng cấp phát.
-2. **Xác định điểm retry:** HTTP client, Spring Retry/Resilience4j, service mesh, load balancer, queue, job scheduler và khả năng người dùng gửi lại request.
-3. **Chặn duplicate nghiệp vụ:** có `businessRequestId` ổn định, unique constraint và claim nguyên tử trên storage chung; không sử dụng map trong bộ nhớ làm nguồn sự thật.
-4. **Lưu ý định phát hành trước request:** trạng thái `DISPATCHING` được commit trước network call; crash hoặc timeout không xóa mất lịch sử.
-5. **Phân biệt kết quả:** `ACTIVE` chỉ khi thông tin tài nguyên và metadata đã được lưu an toàn; `UNKNOWN` khi kết quả chưa xác nhận; không retry `UNKNOWN` tự động.
-6. **Sử dụng vòng đời đúng:** renew khi có lease phù hợp, rotate khi cần; không tạo secret mới mỗi request nếu không có yêu cầu.
-7. **Giới hạn blast radius:** role/policy theo workload, TTL phù hợp, revoke theo đúng lease/accessor/serial; không mở quyền thu hồi diện rộng cho service bình thường.
-8. **Không lộ bí mật:** token/password/private key và response động không xuất hiện trong log, HTTP response công khai, metric label hay dead-letter queue.
-9. **Đối soát được:** có audit/quyền operator, metadata không nhạy cảm, cảnh báo `UNKNOWN` lâu và quy trình quyết định cấp lại.
-10. **Kiểm thử lỗi khó nhất:** Vault thực sự tạo resource rồi response bị drop; đảm bảo hệ thống không tự phát hành lần thứ hai.
+1. **Inventory resource-issuing endpoints:** token creation, dynamic credentials, PKI issuance, and any GET/POST APIs with allocation side effects.
+2. **Audit all retry layers:** HTTP client, Spring Retry/Resilience4j, service mesh, load balancer, queues, job schedulers, and user resubmissions.
+3. **Prevent business duplicates:** enforce stable `businessRequestId`, unique constraints, and atomic claims in shared storage; never use an in-memory map as source of truth.
+4. **Persist intent before calling:** commit `DISPATCHING` prior to the network call so crashes or timeouts do not erase history.
+5. **Separate outcomes cleanly:** mark `ACTIVE` only after securely persisting resource and metadata; mark `UNKNOWN` when unconfirmed; never auto-retry `UNKNOWN`.
+6. **Use proper lifecycles:** renew eligible leases and rotate on schedule instead of minting new secrets on every request when unnecessary.
+7. **Bound blast radius:** scope roles/policies per workload, set tight TTLs, revoke by exact lease/accessor/serial; never grant broad revocation privileges to ordinary services.
+8. **Prevent secret leaks:** keep tokens, passwords, private keys, and dynamic responses out of logs, public HTTP responses, metric labels, and dead-letter queues.
+9. **Ensure reconcilability:** maintain operator audit access, non-sensitive metadata, alerts for aging `UNKNOWN` items, and clear reissue rules.
+10. **Test the hardest failure:** verify that when Vault creates a resource and the response drops, the system never auto-issues a second one.
 
-**Thông điệp then chốt:** Một lỗi timeout chỉ phản ánh **client chưa nhận được câu trả lời**, không nói chắc server chưa thực hiện yêu cầu. Với Vault, điều đó có thể để lại token, database user, cloud credential hoặc certificate mới. Cách phục hồi an toàn là **ghi nhận ý định, hạn chế resend, lưu kết quả/lease một cách bền vững và đối soát các trường hợp không chắc chắn**. Các công cụ retry và lease renewal hỗ trợ độ tin cậy nhưng không tự bảo đảm exactly-once cho thao tác phát hành.
+**Key takeaway:** a timeout means only **the client did not receive an answer**, never proving the server skipped execution. With Vault, that can leave behind a brand-new token, database user, cloud credential, or certificate. Safe resilience means **persisting intent, curbing resends, durably recording results/leases, and reconciling uncertain outcomes**. Retry utilities and lease renewal improve reliability, yet cannot by themselves make issuance operations exactly-once.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-1. [HashiCorp Vault — Lease, renew and revoke](https://developer.hashicorp.com/vault/docs/concepts/lease): dynamic secrets, lease ID, TTL, renewal, revoke và giới hạn khi backend không thu hồi thành công.
-2. [HashiCorp Vault — Database secrets engine](https://developer.hashicorp.com/vault/docs/secrets/databases): credentials động, role và cơ chế thu hồi database user.
-3. [HashiCorp Vault — Database HTTP API](https://developer.hashicorp.com/vault/api-docs/secret/databases): `GET /database/creds/:name` sinh cặp credentials mới.
-4. [HashiCorp Vault — Token auth HTTP API](https://developer.hashicorp.com/vault/api-docs/auth/token): `auth/token/create`, token accessor, renew và revoke.
-5. [HashiCorp Vault — Tokens](https://developer.hashicorp.com/vault/docs/concepts/tokens): service/batch token, quan hệ cha–con và orphan tokens.
-6. [HashiCorp Vault — PKI HTTP API](https://developer.hashicorp.com/vault/api-docs/secret/pki): `issue`, serial và revocation của chứng thư.
-7. [Spring Vault — VaultOperations Javadoc](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/core/VaultOperations.html): `read`, `write` và hành vi client API.
-8. [Spring Vault — VaultResponse Javadoc](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/support/VaultResponse.html): metadata `lease_id`, `lease_duration`, `renewable`, `request_id`.
-9. [Spring Vault — Credentials rotation](https://docs.spring.io/spring-vault/reference/vault/credential-rotation.html): `SecretLeaseContainer`, renewal, rotation và tích hợp lifecycle với session.
-10. [Spring Vault — SecretLeaseContainer Javadoc](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/core/lease/SecretLeaseContainer.html): `requestRenewableSecret`, `requestRotatingSecret` và event lease.
+1. [HashiCorp Vault — Lease, renew and revoke](https://developer.hashicorp.com/vault/docs/concepts/lease): dynamic secrets, lease IDs, TTLs, renewal, revocation, and limits when backend revocation fails.
+2. [HashiCorp Vault — Database secrets engine](https://developer.hashicorp.com/vault/docs/secrets/databases): dynamic credentials, roles, and database user revocation mechanisms.
+3. [HashiCorp Vault — Database HTTP API](https://developer.hashicorp.com/vault/api-docs/secret/databases): `GET /database/creds/:name` issuing new credential pairs.
+4. [HashiCorp Vault — Token auth HTTP API](https://developer.hashicorp.com/vault/api-docs/auth/token): `auth/token/create`, token accessors, renewal, and revocation.
+5. [HashiCorp Vault — Tokens](https://developer.hashicorp.com/vault/docs/concepts/tokens): service/batch tokens, parent–child hierarchies, and orphan tokens.
+6. [HashiCorp Vault — PKI HTTP API](https://developer.hashicorp.com/vault/api-docs/secret/pki): `issue`, serials, and certificate revocation.
+7. [Spring Vault — VaultOperations Javadoc](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/core/VaultOperations.html): `read`, `write`, and client API behavior.
+8. [Spring Vault — VaultResponse Javadoc](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/support/VaultResponse.html): `lease_id`, `lease_duration`, `renewable`, and `request_id` metadata.
+9. [Spring Vault — Credentials rotation](https://docs.spring.io/spring-vault/reference/vault/credential-rotation.html): `SecretLeaseContainer`, renewal, rotation, and session lifecycle integration.
+10. [Spring Vault — SecretLeaseContainer Javadoc](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/core/lease/SecretLeaseContainer.html): `requestRenewableSecret`, `requestRotatingSecret`, and lease events.

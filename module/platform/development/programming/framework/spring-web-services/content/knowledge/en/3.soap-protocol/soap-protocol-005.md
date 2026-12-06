@@ -1,21 +1,21 @@
-# mustUnderstand, actor, role và trách nhiệm xử lý header trong SOAP
+# mustUnderstand, actor, role, and Header Processing Responsibility in SOAP
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **SOAP Header**, **header block** và **SOAP Body**, giải thích vì sao các thành phần trung gian cần xử lý header riêng với payload nghiệp vụ.
-- Hiểu chính xác ý nghĩa của `mustUnderstand` trong SOAP 1.1 và SOAP 1.2: **node nhận đúng vai trò phải hiểu và xử lý một header bắt buộc**, nếu không phải sinh SOAP Fault.
-- Phân biệt thuộc tính `actor` của SOAP 1.1 với `role` của SOAP 1.2; nhận biết các URI vai trò định nghĩa sẵn và giá trị mặc định.
-- Xác định trách nhiệm của **sender**, **intermediary** (nút trung gian) và **ultimate receiver** (nút đích cuối cùng) khi một thông điệp đi qua nhiều hệ thống.
-- Biết ý nghĩa của `relay` trong SOAP 1.2 và giới hạn của cơ chế chuyển tiếp header.
-- Vận dụng các quy tắc trên vào dịch vụ **Spring Web Services (Spring-WS)** phát triển theo hướng **contract-first**, có XSD/WSDL, JAXB, interceptor, WS-Security và SOAP Fault.
+- Distinguish **SOAP Header**, **header block**, and **SOAP Body**, and explain why intermediaries need to process headers separately from the business payload.
+- Accurately understand the meaning of `mustUnderstand` in SOAP 1.1 and SOAP 1.2: **a receiving node matching the target role must understand and process a mandatory header**, or else generate a SOAP Fault.
+- Distinguish SOAP 1.1's `actor` attribute from SOAP 1.2's `role`; recognize predefined role URIs and default values.
+- Identify the responsibilities of the **sender**, **intermediary**, and **ultimate receiver** when a message traverses multiple systems.
+- Know the meaning of `relay` in SOAP 1.2 and the limitations of header forwarding mechanisms.
+- Apply these rules to **Spring Web Services (Spring-WS)** services developed **contract-first** with XSD/WSDL, JAXB, interceptors, WS-Security, and SOAP Faults.
 
-## 1. Vì sao SOAP cần header?
+## 1. Why Does SOAP Need Headers?
 
-SOAP là giao thức trao đổi thông điệp dựa trên XML. **Body** mang dữ liệu nghiệp vụ chính (ví dụ `GetOrderRequest`), còn **Header** chứa các khối thông tin bổ trợ phục vụ việc xử lý thông điệp: bảo mật, định tuyến, tương quan yêu cầu, giao dịch, chính sách hoặc theo dõi luồng xử lý.
+SOAP is an XML-based message exchange protocol. **Body** carries the primary business data (e.g., `GetOrderRequest`), whereas **Header** contains supplementary blocks that support message processing: security, routing, request correlation, transactions, policies, or flow tracking.
 
-Ví dụ một bản tin SOAP 1.1:
+Example of a SOAP 1.1 message:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -34,38 +34,38 @@ Ví dụ một bản tin SOAP 1.1:
 </soap:Envelope>
 ```
 
-Trong ví dụ:
+In this example:
 
-- `soap:Envelope` là phần tử gốc của thông điệp.
-- `soap:Header` là nơi đặt các **header block**. `trk:CorrelationId` là một header block vì nó là *phần tử con trực tiếp* của `Header`.
-- `soap:Body` chứa payload nghiệp vụ `ord:GetOrderRequest`.
-- `soap:mustUnderstand="0"` cho biết header `CorrelationId` không bắt buộc phải được hiểu theo quy tắc `mustUnderstand`.
+- `soap:Envelope` is the root element of the message.
+- `soap:Header` is where **header blocks** reside. `trk:CorrelationId` is a header block because it is a *direct child element* of `Header`.
+- `soap:Body` contains the business payload `ord:GetOrderRequest`.
+- `soap:mustUnderstand="0"` indicates that the `CorrelationId` header is not mandatory to understand under `mustUnderstand` rules.
 
-Đừng nhầm **SOAP Header** với **HTTP header**. `soap:Header` nằm *trong XML Envelope*, còn các trường như `Content-Type` hay `SOAPAction`, khi áp dụng, thuộc lớp truyền tải HTTP. Cũng đừng nhầm header block với mọi phần tử lồng sâu bên trong nó: các thuộc tính xử lý của SOAP gắn vào **header block**, không tự động gắn cho từng phần tử con.
+Do not confuse **SOAP Header** with **HTTP header**. `soap:Header` resides *inside the XML Envelope*, whereas fields like `Content-Type` or `SOAPAction`, when used, belong to the HTTP transport layer. Also do not confuse a header block with elements nested deeper inside it: SOAP processing attributes attach to the **header block**, not automatically to every child element.
 
-### Luồng thông điệp có trung gian
+### Message Flow with an Intermediary
 
 ```text
-Ứng dụng gọi dịch vụ
+Caller Application
         |
         v
 SOAP client ----[Envelope + Header + Body]----> Gateway
                                              (intermediary)
                                                     |
-                                           xử lý header được nhắm tới
+                                           process targeted headers
                                                     |
                                                     v
                                               SOAP endpoint
                                            (ultimate receiver)
                                                     |
-                                              xử lý nghiệp vụ
+                                              process business logic
 ```
 
-Gateway và endpoint cuối có thể **không cùng trách nhiệm**. Một header chứa chính sách bảo mật cho gateway không nhất thiết phải được endpoint nghiệp vụ diễn giải, và ngược lại. Thuộc tính `actor`/`role` cho biết header được nhắm tới **loại node hoặc vai trò nào**, còn `mustUnderstand` quy định **nghĩa vụ hiểu/xử lý** của node đã được nhắm tới.
+The gateway and the final endpoint may **not share the same responsibilities**. A header containing a security policy for the gateway does not necessarily need to be interpreted by the business endpoint, and vice versa. The `actor`/`role` attribute specifies **which node type or role** the header targets, while `mustUnderstand` specifies the **understanding/processing obligation** of that targeted node.
 
-## 2. Header block, namespace và thuộc tính xử lý của SOAP
+## 2. Header Blocks, Namespaces, and SOAP Processing Attributes
 
-Các thuộc tính điều khiển SOAP phải thuộc **namespace của phiên bản SOAP tương ứng**. Chúng xuất hiện trên phần tử header block, chẳng hạn:
+SOAP control attributes must belong to the **namespace of the corresponding SOAP version**. They appear on the header block element, for example:
 
 ```xml
 <sec:Security
@@ -77,61 +77,61 @@ Các thuộc tính điều khiển SOAP phải thuộc **namespace của phiên 
 </sec:Security>
 ```
 
-Đây là một **minh họa header bảo mật tự định nghĩa**; `sec:Security` ở ví dụ này không phải cú pháp WS-Security chuẩn. Điểm cần chú ý là `soap:mustUnderstand` và `soap:actor` thuộc namespace Envelope của **SOAP 1.1**, không phải namespace `sec`. Việc dùng cùng tên thuộc tính nhưng bỏ tiền tố SOAP sẽ thay đổi nghĩa:
+This is a **custom security header illustration**; `sec:Security` in this example is not standard WS-Security syntax. Note that `soap:mustUnderstand` and `soap:actor` belong to the **SOAP 1.1** Envelope namespace, not the `sec` namespace. Using the same attribute names without the SOAP prefix changes the meaning:
 
 ```xml
-<!-- Không tương đương: mustUnderstand ở đây không nằm trong namespace SOAP -->
+<!-- Not equivalent: mustUnderstand here is not in the SOAP namespace -->
 <sec:Security xmlns:sec="urn:example:security:v1"
               mustUnderstand="1"/>
 ```
 
-Một SOAP node phải xét **tên đầy đủ** của thuộc tính (namespace URI và local name), không chỉ xét chuỗi ký tự hiển thị. Tương tự, tên header `sec:Security` được xác định bằng cặp namespace URI + `Security`; tiền tố `sec` có thể thay đổi mà không đổi định danh phần tử.
+A SOAP node must inspect the **qualified name** of the attribute (namespace URI and local name), not just the displayed string. Similarly, the header name `sec:Security` is identified by the namespace URI + `Security` pair; the prefix `sec` can change without altering the element's identity.
 
-## 3. mustUnderstand: yêu cầu phải hiểu và xử lý header
+## 3. mustUnderstand: Requiring Header Understanding and Processing
 
-`mustUnderstand` là thuộc tính của **header block**, cho phép sender nói với SOAP node được nhắm tới rằng: *Header này là điều kiện bắt buộc để xử lý đúng thông điệp*.
+`mustUnderstand` is an attribute on a **header block** that lets the sender tell the targeted SOAP node: *This header is a mandatory precondition for properly processing the message*.
 
-### 3.1. Giá trị hợp lệ theo phiên bản
+### 3.1. Valid Values by Version
 
-| Nội dung | SOAP 1.1 | SOAP 1.2 |
+| Detail | SOAP 1.1 | SOAP 1.2 |
 | --- | --- | --- |
-| Namespace Envelope | `http://schemas.xmlsoap.org/soap/envelope/` | `http://www.w3.org/2003/05/soap-envelope` |
-| Thuộc tính | `env:mustUnderstand` | `env:mustUnderstand` |
-| Giá trị biểu thị bắt buộc | `"1"` | `"true"` hoặc `"1"` |
-| Giá trị biểu thị không bắt buộc | `"0"` | `"false"` hoặc `"0"` |
-| Khi không khai báo | Tương đương không bắt buộc | Tương đương không bắt buộc |
-| Khi node đích không hiểu header bắt buộc | Sinh SOAP Fault mã `MustUnderstand` | Sinh SOAP Fault có `env:Code/env:Value` là `env:MustUnderstand` |
+| Envelope Namespace | `http://schemas.xmlsoap.org/soap/envelope/` | `http://www.w3.org/2003/05/soap-envelope` |
+| Attribute | `env:mustUnderstand` | `env:mustUnderstand` |
+| Value meaning mandatory | `"1"` | `"true"` or `"1"` |
+| Value meaning optional | `"0"` | `"false"` or `"0"` |
+| When omitted | Equivalent to optional | Equivalent to optional |
+| When target node does not understand a mandatory header | Generates SOAP Fault with code `MustUnderstand` | Generates SOAP Fault with `env:Code/env:Value` set to `env:MustUnderstand` |
 
-**Không dùng `mustUnderstand="true"` trong SOAP 1.1**: SOAP 1.1 quy định giá trị `0` hoặc `1`. Trong SOAP 1.2, thuộc tính này tuân theo biểu diễn boolean phù hợp và có thể dùng `true/false` hoặc `1/0`.
+**Do not use `mustUnderstand="true"` in SOAP 1.1**: SOAP 1.1 specifies `"0"` or `"1"`. In SOAP 1.2, this attribute follows the XML Schema boolean representation and accepts `true`/`false` or `1`/`0`.
 
-### 3.2. Điều kiện để phải xử lý
+### 3.2. Conditions Triggering Mandatory Processing
 
-Quy tắc chính gồm hai điều kiện **đồng thời**:
+The core rule consists of two **simultaneous** conditions:
 
-1. Header block được **nhắm tới** SOAP node hiện tại (theo `actor` hoặc `role`).
-2. Header block có `mustUnderstand` mang giá trị **true**.
+1. The header block is **targeted at** the current SOAP node (via `actor` or `role`).
+2. The header block has `mustUnderstand` set to **true**.
 
-Khi cả hai đúng, node phải **hiểu và xử lý header theo ngữ nghĩa được định nghĩa cho header đó**, hoặc tạo SOAP Fault `MustUnderstand`. Không được âm thầm bỏ qua rồi tiếp tục xử lý body như thể không có header.
+When both hold, the node must **understand and process the header according to its defined semantics**, or generate a `MustUnderstand` SOAP Fault. It must not silently ignore the header and continue processing the body as if the header were absent.
 
-Nếu `mustUnderstand` là false hoặc vắng mặt, SOAP không bắt node phải hiểu header đó theo quy tắc này. Tuy nhiên, *không bắt buộc theo giao thức* không đồng nghĩa với *không quan trọng với nghiệp vụ*: chính sách ứng dụng vẫn có thể yêu cầu xử lý, kiểm tra hoặc từ chối thông điệp vì lý do riêng.
+If `mustUnderstand` is false or absent, SOAP does not force the node to understand that header under this rule. However, *optional at the protocol level* does not mean *unimportant to business logic*: application policies may still require processing, checking, or rejecting the message for their own reasons.
 
-Nếu header bắt buộc được gửi cho **node khác**, nó không làm node hiện tại phải phát sinh `MustUnderstand` Fault chỉ vì node hiện tại không hiểu nội dung. Việc chuyển tiếp thông điệp vẫn phải tuân thủ mô hình xử lý SOAP.
+If a mandatory header is addressed to **another node**, it does not force the current node to throw a `MustUnderstand` Fault merely because the current node does not understand its contents. Message forwarding must still follow the SOAP processing model.
 
-### 3.3. “Understand” không chỉ là đọc được XML
+### 3.3. "Understanding" Is More Than Reading XML
 
-“Hiểu” một header không đơn thuần là parser đọc được XML hay schema cho phép phần tử đó tồn tại. Node phải có phần mềm thực thi **ý nghĩa xử lý của header**.
+"Understanding" a header is not merely being able to parse its XML or allowing the element in a schema. The node must have software that enforces the **processing semantics of the header**.
 
-Ví dụ, header yêu cầu xác thực chữ ký không được coi là đã xử lý chỉ vì gateway đã đọc tên phần tử `Security`. Gateway phải thực hiện bước xác minh tương ứng. Nếu không hỗ trợ loại header bắt buộc, lỗi `MustUnderstand` là phù hợp; nếu đã hỗ trợ nhưng chữ ký **không hợp lệ**, đó là lỗi xử lý hoặc bảo mật theo đặc tả áp dụng, không nên mặc định diễn giải thành “không hiểu header”.
+For example, a header requiring signature verification is not considered processed simply because the gateway read the `Security` element name. The gateway must perform the corresponding verification step. If the node does not support that type of mandatory header, a `MustUnderstand` error is appropriate; if it supports it yet the signature is **invalid**, that is a processing or security error per the applicable specification, and should not be misclassified by default as "did not understand header."
 
-> `mustUnderstand="1"` không làm cho một header trở nên bảo mật hơn. Thuộc tính chỉ biểu thị **nghĩa vụ xử lý**; việc bảo mật thật sự phụ thuộc vào xác minh chữ ký, token, timestamp, chứng chỉ, chính sách tin cậy và các biện pháp phù hợp.
+> `mustUnderstand="1"` does not make a header more secure. The attribute only expresses a **processing obligation**; real security depends on verifying signatures, tokens, timestamps, certificates, trust policies, and appropriate safeguards.
 
-## 4. SOAP 1.1: actor xác định node nhận header
+## 4. SOAP 1.1: actor Identifies the Node Receiving the Header
 
-Trong **SOAP 1.1**, thuộc tính `soap:actor` chỉ ra SOAP actor dự kiến xử lý header. Giá trị là một URI; hệ thống phải có cách xác định vai trò mà từng node đảm nhiệm.
+In **SOAP 1.1**, the `soap:actor` attribute indicates the intended SOAP actor to process the header. Its value is a URI; the system must have a way of identifying which roles each node fulfills.
 
-### 4.1. Ba tình huống thường gặp
+### 4.1. Three Common Scenarios
 
-**Không có `actor`:** header được nhắm tới **ultimate receiver**, tức node đích cuối cùng của đường đi SOAP.
+**No `actor`:** the header is targeted at the **ultimate receiver**, the final destination node of the SOAP path.
 
 ```xml
 <trk:CorrelationId
@@ -142,7 +142,7 @@ Trong **SOAP 1.1**, thuộc tính `soap:actor` chỉ ra SOAP actor dự kiến x
 </trk:CorrelationId>
 ```
 
-**`actor="http://schemas.xmlsoap.org/soap/actor/next"`:** header được nhắm tới **SOAP node kế tiếp** trên đường xử lý thông điệp. Đây là URI actor đặc biệt được SOAP 1.1 định nghĩa.
+**`actor="http://schemas.xmlsoap.org/soap/actor/next"`:** the header is targeted at the **next SOAP node** along the message processing path. This is a special actor URI defined by SOAP 1.1.
 
 ```xml
 <gw:GatewayPolicy
@@ -154,7 +154,7 @@ Trong **SOAP 1.1**, thuộc tính `soap:actor` chỉ ra SOAP actor dự kiến x
 </gw:GatewayPolicy>
 ```
 
-**`actor="urn:example:roles:audit-gateway"`:** header được nhắm tới node đảm nhận actor do hệ thống định nghĩa. URI này không tự tạo tuyến đường mạng; chỉ node được thiết kế/cấu hình đảm nhiệm actor đó mới là đối tượng xử lý phù hợp.
+**`actor="urn:example:roles:audit-gateway"`:** the header is targeted at a node fulfilling an application-defined actor. This URI does not create a network route by itself; only a node designed/configured to act in that role is an appropriate processor.
 
 ```xml
 <aud:AuditContext
@@ -166,26 +166,26 @@ Trong **SOAP 1.1**, thuộc tính `soap:actor` chỉ ra SOAP actor dự kiến x
 </aud:AuditContext>
 ```
 
-### 4.2. Trách nhiệm của intermediary trong SOAP 1.1
+### 4.2. Responsibilities of an Intermediary in SOAP 1.1
 
-Một intermediary xử lý các header block **được nhắm tới mình**. Nếu header đó có `mustUnderstand="1"` mà không thể hiểu và xử lý, intermediary phải trả về SOAP Fault. Khi trung gian chuyển tiếp bản tin, các header mà nó đã xử lý dành cho chính nó không mặc nhiên được giữ nguyên như thể chưa xử lý; nếu cần truyền kết quả xuống node sau, cơ chế giao thức có thể tạo header thích hợp cho chặng tiếp theo.
+An intermediary processes header blocks **targeted at itself**. If such a header has `mustUnderstand="1"` and the intermediary cannot understand and process it, it must return a SOAP Fault. When the intermediary forwards the message, headers it has already consumed for itself are not automatically kept as if unprocessed; if results need to be passed downstream, the protocol mechanism may generate appropriate headers for the next hop.
 
-Lưu ý: `actor/next` nghĩa là **node xử lý kế tiếp**, không có nghĩa là “chỉ gateway đầu tiên trên mọi hệ thống” hoặc “endpoint cuối cùng”. Khi bản tin được chuyển tiếp qua nhiều hop, một header `actor/next` còn xuất hiện trên thông điệp chuyển tiếp có thể lại được nhắm tới hop kế tiếp.
+Note: `actor/next` means **the next processing node**, not "only the first gateway in every system" or "the final endpoint." When a message traverses multiple hops, an `actor/next` header left on the forwarded message would target the subsequent hop.
 
-## 5. SOAP 1.2: role thay cho actor, thêm relay
+## 5. SOAP 1.2: role Replaces actor, Adding relay
 
-SOAP 1.2 dùng thuộc tính `env:role` (không dùng `env:actor` như SOAP 1.1). Cách xác định node đích cụ thể hơn nhờ các **role URI chuẩn**:
+SOAP 1.2 uses the `env:role` attribute (not `env:actor` as in SOAP 1.1). Target node identification is clearer thanks to **standard role URIs**:
 
-| Vai trò SOAP 1.2 | URI | Ý nghĩa |
+| SOAP 1.2 Role | URI | Meaning |
 | --- | --- | --- |
-| `next` | `http://www.w3.org/2003/05/soap-envelope/role/next` | Mọi SOAP node nhận và xử lý bản tin trên đường đi có thể đảm nhiệm role này, gồm intermediary và ultimate receiver. |
-| `ultimateReceiver` | `http://www.w3.org/2003/05/soap-envelope/role/ultimateReceiver` | Node đích cuối cùng. Đây cũng là role mặc định khi header block không có `role`. |
-| `none` | `http://www.w3.org/2003/05/soap-envelope/role/none` | Không SOAP node nào được nhận xử lý header với tư cách role này. Hữu ích khi muốn mang thông tin qua các hop mà không nhắm đến node nào để xử lý. |
-| Role tùy biến | Ví dụ `urn:example:roles:security-gateway` | Chỉ những node đảm nhiệm role do hệ thống quy định mới là đối tượng xử lý. |
+| `next` | `http://www.w3.org/2003/05/soap-envelope/role/next` | Any SOAP node receiving and processing the message along the path can play this role, including intermediaries and the ultimate receiver. |
+| `ultimateReceiver` | `http://www.w3.org/2003/05/soap-envelope/role/ultimateReceiver` | The final destination node. This is also the default role when a header block omits `role`. |
+| `none` | `http://www.w3.org/2003/05/soap-envelope/role/none` | No SOAP node is permitted to process the header in this role. Useful for carrying data across hops without targeting any node for processing. |
+| Custom role | E.g., `urn:example:roles:security-gateway` | Only nodes fulfilling the system-defined role are intended processors. |
 
-SOAP 1.2 **không định nghĩa** thuộc tính `actor` trên header theo cách SOAP 1.1. Ngược lại, `role` và `relay` của SOAP 1.2 không phải thuộc tính điều khiển tương đương trong SOAP 1.1.
+SOAP 1.2 **does not define** an `actor` attribute on headers in the SOAP 1.1 sense. Conversely, SOAP 1.2's `role` and `relay` are not equivalent control attributes in SOAP 1.1.
 
-### 5.1. Ví dụ role tùy biến
+### 5.1. Custom Role Example
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -206,13 +206,13 @@ SOAP 1.2 **không định nghĩa** thuộc tính `actor` trên header theo cách
 </env:Envelope>
 ```
 
-Nếu gateway được cấu hình đảm nhiệm role `urn:example:roles:security-gateway`, nó phải hiểu và xử lý `gw:Policy`. Nếu gateway không đảm nhiệm role đó, chỉ riêng giá trị `mustUnderstand="true"` **không khiến gateway phải xử lý** header.
+If the gateway is configured to act in the `urn:example:roles:security-gateway` role, it must understand and process `gw:Policy`. If the gateway does not fulfill that role, `mustUnderstand="true"` alone **does not obligate the gateway to process** the header.
 
-### 5.2. relay trong SOAP 1.2
+### 5.2. relay in SOAP 1.2
 
-SOAP 1.2 có thêm thuộc tính `env:relay` trên header block để điều khiển việc **chuyển tiếp header chưa được xử lý** ở intermediary. Thuộc tính này nhận giá trị boolean, thường viết `"true"` hoặc `"false"` (cũng có thể `"1"` hoặc `"0"`). Khi vắng mặt, giá trị mặc định là false.
+SOAP 1.2 introduces the `env:relay` attribute on header blocks to control **forwarding of unprocessed headers** at an intermediary. This attribute takes a boolean value, typically written `"true"` or `"false"` (also `"1"` or `"0"`). When omitted, the default is false.
 
-Ví dụ:
+Example:
 
 ```xml
 <diag:TraceContext
@@ -225,59 +225,59 @@ Ví dụ:
 </diag:TraceContext>
 ```
 
-Một intermediary được nhắm tới nhưng **không xử lý** header tùy chọn này có thể phải chuyển tiếp nó theo quy tắc `relay`, để hop sau còn có cơ hội dùng. Với các header không nhắm tới intermediary hiện tại, quá trình chuyển tiếp còn phụ thuộc các quy tắc chung về relay và đường đi của SOAP.
+An intermediary that is targeted yet **does not process** this optional header may be required to forward it under the `relay` rules so downstream hops still have a chance to use it. For headers not targeted at the current intermediary, forwarding also depends on general SOAP relay and path rules.
 
-Cần phân biệt:
+Keep these distinctions clear:
 
-- `mustUnderstand` quyết định **khi nào node được nhắm tới bắt buộc hiểu/xử lý**.
-- `role` quyết định **header nhắm tới ai**.
-- `relay` liên quan đến **việc giữ/chuyển tiếp header chưa xử lý** khi thông điệp đi qua intermediary.
+- `mustUnderstand` determines **when a targeted node is required to understand/process**.
+- `role` determines **who the header is targeted at**.
+- `relay` governs **retaining/forwarding an unprocessed header** as the message passes through an intermediary.
 
-`relay="true"` **không xóa nghĩa vụ** xử lý một header `mustUnderstand="true"` được nhắm tới node hiện tại. Intermediary không thể tùy tiện chuyển tiếp một header bắt buộc mà nó không hiểu để né lỗi `MustUnderstand`.
+`relay="true"` **does not remove the obligation** to process a `mustUnderstand="true"` header targeted at the current node. An intermediary cannot arbitrarily forward a mandatory header it does not understand just to avoid a `MustUnderstand` error.
 
-## 6. Quy trình quyết định xử lý một SOAP Header
+## 6. Decision Workflow for Processing a SOAP Header
 
-Mỗi SOAP node cần xác định vai trò của mình và chọn những header block được nhắm tới mình. Có thể dùng quy trình tư duy sau:
+Each SOAP node must determine its own roles and select the header blocks targeted at it. You can follow this mental model:
 
 ```mermaid
 flowchart TD
-    A[Nhận SOAP Envelope] --> B[Nhận diện phiên bản và role/actor của node]
-    B --> C[Đọc một header block]
-    C --> D{Header nhắm tới node hiện tại?}
-    D -- Không --> E[Không xử lý như header đích; áp dụng quy tắc chuyển tiếp]
-    D -- Có --> F{Node hiểu và hỗ trợ header?}
-    F -- Có --> G[Xử lý theo ngữ nghĩa của header]
-    F -- Không --> H{mustUnderstand = true?}
-    H -- Có --> I[Sinh SOAP Fault MustUnderstand]
-    H -- Không --> J[Có thể bỏ qua; nếu chuyển tiếp thì theo quy tắc SOAP]
-    E --> K[Tiếp tục với header khác]
+    A[Receive SOAP Envelope] --> B[Identify SOAP version and node's roles/actors]
+    B --> C[Read a header block]
+    C --> D{Header targeted at current node?}
+    D -- No --> E[Do not process as target header; apply forwarding rules]
+    D -- Yes --> F{Does node understand and support header?}
+    F -- Yes --> G[Process according to header semantics]
+    F -- No --> H{mustUnderstand = true?}
+    H -- Yes --> I[Generate MustUnderstand SOAP Fault]
+    H -- No --> J[May ignore; if forwarding, follow SOAP rules]
+    E --> K[Continue with next header]
     G --> K
     J --> K
-    K --> L{Còn header?}
-    L -- Có --> C
-    L -- Không --> M[Xử lý tiếp thông điệp khi các yêu cầu bắt buộc đã đạt]
+    K --> L{More headers?}
+    L -- Yes --> C
+    L -- No --> M[Continue processing message once mandatory requirements are met]
 ```
 
-Sơ đồ minh họa quyết định về **khả năng hiểu header**. Nếu node hiểu header nhưng **xử lý thất bại** (ví dụ token sai, chữ ký không khớp), thông điệp vẫn có thể phải dừng và phát sinh một SOAP Fault thích hợp khác tùy đặc tả và chính sách.
+The diagram illustrates decisions regarding **header comprehension**. If a node understands the header yet **processing fails** (e.g., invalid token, mismatched signature), the message may still need to halt and emit another appropriate SOAP Fault depending on the specification and policy.
 
-### 6.1. Bảng quyết định nhanh
+### 6.1. Quick Decision Table
 
-| Nhắm tới node hiện tại? | `mustUnderstand` | Node hiểu và xử lý được? | Kết quả theo quy tắc mustUnderstand |
+| Targeted at Current Node? | `mustUnderstand` | Node Understands and Can Process? | Outcome per mustUnderstand Rules |
 | --- | --- | --- | --- |
-| Có | True | Có | Phải thực hiện việc xử lý bắt buộc; nếu thành công thì tiếp tục. |
-| Có | True | Không | **Bắt buộc phát sinh Fault `MustUnderstand`.** |
-| Có | False/vắng mặt | Không | SOAP không buộc sinh `MustUnderstand`; có thể bỏ qua theo chính sách. |
-| Có | False/vắng mặt | Có | Có thể xử lý theo nhu cầu hoặc quy tắc ứng dụng. |
-| Không | True | Không | Không phát sinh `MustUnderstand` chỉ vì node hiện tại không hiểu; xử lý tuyến/chuyển tiếp theo giao thức. |
-| Không | False/vắng mặt | Bất kỳ | Không có nghĩa vụ xử lý theo cơ chế mustUnderstand tại node này. |
+| Yes | True | Yes | Must perform mandatory processing; proceed if successful. |
+| Yes | True | No | **Must generate a `MustUnderstand` Fault.** |
+| Yes | False/omitted | No | SOAP does not force `MustUnderstand`; may ignore per policy. |
+| Yes | False/omitted | Yes | May process as needed or per application rules. |
+| No | True | No | Does not raise `MustUnderstand` just because current node doesn't understand it; route/forward per protocol. |
+| No | False/omitted | Any | No processing obligation under `mustUnderstand` at this node. |
 
-Đừng suy luận rằng **bất cứ header nào có mustUnderstand=true cũng phải được mọi node xử lý**. Điều kiện được nhắm tới bởi `actor`/`role` là thiết yếu.
+Never infer that **any header with mustUnderstand=true must be processed by every node**. Being targeted via `actor`/`role` is essential.
 
-## 7. Ví dụ thực tế: client → gateway → endpoint
+## 7. Real-World Example: client → gateway → endpoint
 
-Giả sử ứng dụng gửi yêu cầu đọc đơn hàng qua một gateway bảo mật trước khi tới endpoint nghiệp vụ.
+Suppose an application sends an order-lookup request through a security gateway before reaching the business endpoint.
 
-### 7.1. SOAP 1.1: header bắt buộc cho hop kế tiếp
+### 7.1. SOAP 1.1: Mandatory Header for the Next Hop
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -300,16 +300,16 @@ Giả sử ứng dụng gửi yêu cầu đọc đơn hàng qua một gateway b�
 </soap:Envelope>
 ```
 
-Diễn giải:
+Explanation:
 
-1. **Client:** chọn `gw:GatewayPolicy` với `actor/next` và `mustUnderstand="1"` vì chính sách gateway là điều kiện bắt buộc trước khi xử lý yêu cầu. Header `trk:CorrelationId` không có actor nên mặc định nhắm tới ultimate receiver.
-2. **Gateway:** là SOAP node kế tiếp, vì vậy `gw:GatewayPolicy` được nhắm tới nó. Nếu không hỗ trợ `GatewayPolicy`, gateway phải tạo SOAP Fault `MustUnderstand`. Nếu hiểu, gateway thực hiện chính sách; nếu kiểm tra thất bại, trả lỗi thích hợp.
-3. **Chuyển tiếp:** nếu gateway đã xử lý `GatewayPolicy` thành công, thông điệp chuyển tiếp không nên vô tình khiến backend phải xử lý lại cùng header bắt buộc như một `actor/next` chưa được giải quyết. Việc loại bỏ hoặc thay thế header phải tuân thủ quy tắc forwarding của SOAP và chính sách hệ thống.
-4. **Endpoint cuối:** nhận payload `ord:GetOrderRequest` và header `trk:CorrelationId` nhắm tới mình. Vì `mustUnderstand="0"`, việc endpoint không hiểu correlation ID không tự tạo lỗi `MustUnderstand`; ứng dụng vẫn có thể yêu cầu header này theo chính sách riêng.
+1. **Client:** marks `gw:GatewayPolicy` with `actor/next` and `mustUnderstand="1"` because the gateway policy is a mandatory precondition before processing the request. `trk:CorrelationId` has no actor, so it defaults to targeting the ultimate receiver.
+2. **Gateway:** is the next SOAP node, so `gw:GatewayPolicy` targets it. If it does not support `GatewayPolicy`, the gateway must generate a `MustUnderstand` SOAP Fault. If it understands it, the gateway enforces the policy; if validation fails, it returns an appropriate error.
+3. **Forwarding:** once the gateway has processed `GatewayPolicy` successfully, the forwarded message should not accidentally force the backend to reprocess the same mandatory header as an unresolved `actor/next`. Removing or replacing headers must obey SOAP forwarding rules and system policies.
+4. **Final endpoint:** receives the `ord:GetOrderRequest` payload and the `trk:CorrelationId` header addressed to it. Since `mustUnderstand="0"`, the endpoint not understanding the correlation ID does not automatically trigger a `MustUnderstand` error; the application can still require this header under its own policy.
 
-Header `gw:GatewayPolicy` là ví dụ đào tạo tự định nghĩa. Trong tích hợp thật, nếu triển khai WS-Security, cần dùng đúng cấu trúc header và chuẩn token/chữ ký theo hồ sơ WS-Security áp dụng.
+The `gw:GatewayPolicy` header is a custom training example. In real integrations implementing WS-Security, use the proper header structure and token/signature standards from the applicable WS-Security profile.
 
-### 7.2. SOAP 1.2: role rõ ràng và header relay
+### 7.2. SOAP 1.2: Explicit Role and Relay Header
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -335,11 +335,11 @@ Header `gw:GatewayPolicy` là ví dụ đào tạo tự định nghĩa. Trong t�
 </env:Envelope>
 ```
 
-Trong ví dụ này, gateway **phải được cấu hình đảm nhiệm** role `urn:example:roles:security-gateway` để header chính sách nhắm tới nó. Trace header dùng role khác và `relay=true` để hỗ trợ luồng chuyển tiếp nếu chưa được xử lý. Việc header đến được node quan sát hay không còn phụ thuộc tuyến SOAP, các role được node đảm nhiệm và quy tắc xử lý của từng intermediary; `role` không phải địa chỉ định tuyến HTTP.
+In this example, the gateway **must be configured to act in** the `urn:example:roles:security-gateway` role so the policy header targets it. The Trace header uses a different role and `relay=true` to support forwarding if unprocessed. Whether the header reaches an observability node still depends on the SOAP path, the roles each node assumes, and each intermediary's processing rules; `role` is not an HTTP routing address.
 
-## 8. Khi nào phát sinh SOAP Fault MustUnderstand?
+## 8. When Is a MustUnderstand SOAP Fault Generated?
 
-Một node được nhắm tới bởi header bắt buộc mà không hiểu ngữ nghĩa của header phải **dừng quy trình xử lý tương ứng** và phát sinh SOAP Fault `MustUnderstand`. Cú pháp Fault khác giữa SOAP 1.1 và SOAP 1.2.
+A node targeted by a mandatory header that does not understand the header's semantics must **halt the corresponding processing flow** and generate a `MustUnderstand` SOAP Fault. Fault syntax differs between SOAP 1.1 and SOAP 1.2.
 
 ### 8.1. SOAP 1.1 Fault
 
@@ -349,13 +349,13 @@ Một node được nhắm tới bởi header bắt buộc mà không hiểu ng�
     <soap:Body>
         <soap:Fault>
             <faultcode>soap:MustUnderstand</faultcode>
-            <faultstring>Header GatewayPolicy bắt buộc nhưng không được hỗ trợ</faultstring>
+            <faultstring>Mandatory GatewayPolicy header is not supported</faultstring>
         </soap:Fault>
     </soap:Body>
 </soap:Envelope>
 ```
 
-Trong SOAP 1.1, `faultcode` mang giá trị QName `soap:MustUnderstand`; `faultstring` cung cấp lý do ở dạng văn bản. Một SOAP Fault là thành phần của **Body**, không đặt trực tiếp trong Header. Lỗi này nói về nghĩa vụ hiểu header, **không trực tiếp khẳng định** token hoặc chữ ký đã bị xác định sai.
+In SOAP 1.1, `faultcode` holds the QName `soap:MustUnderstand`; `faultstring` provides a textual reason. A SOAP Fault belongs inside **Body**, never directly inside Header. This error concerns the header comprehension obligation and **does not directly imply** that a token or signature failed verification.
 
 ### 8.2. SOAP 1.2 Fault
 
@@ -368,42 +368,42 @@ Trong SOAP 1.1, `faultcode` mang giá trị QName `soap:MustUnderstand`; `faults
                 <env:Value>env:MustUnderstand</env:Value>
             </env:Code>
             <env:Reason>
-                <env:Text xml:lang="vi">Header bắt buộc không được hỗ trợ</env:Text>
+                <env:Text xml:lang="en">Mandatory header is not supported</env:Text>
             </env:Reason>
         </env:Fault>
     </env:Body>
 </env:Envelope>
 ```
 
-SOAP 1.2 dùng `env:Code` và `env:Reason` thay cho `faultcode` và `faultstring`. Trong SOAP 1.2 còn có thể dùng header chuẩn `env:NotUnderstood` để chỉ rõ header block nào không được hiểu theo đặc tả. Để tương thích, client cần phân tích Fault theo **đúng phiên bản Envelope**, không áp dụng cùng một XPath trích `faultcode` cho cả hai phiên bản.
+SOAP 1.2 uses `env:Code` and `env:Reason` instead of `faultcode` and `faultstring`. SOAP 1.2 can also include the standard `env:NotUnderstood` header to pinpoint which header block was not understood per the spec. For compatibility, clients must parse Faults according to the **exact Envelope version**, rather than applying a single XPath extracting `faultcode` across both versions.
 
-### 8.3. Phân biệt MustUnderstand với các lỗi khác
+### 8.3. Distinguishing MustUnderstand from Other Errors
 
-| Tình huống | Cách phân loại hợp lý |
+| Scenario | Appropriate Classification |
 | --- | --- |
-| Header bắt buộc nhắm tới node nhưng node không triển khai ngữ nghĩa header. | SOAP `MustUnderstand`. |
-| Node hiểu header chữ ký nhưng xác minh chữ ký thất bại. | Lỗi bảo mật theo chính sách/WS-Security (SOAP Fault tương ứng), không mặc định là `MustUnderstand`. |
-| Header XML sai cấu trúc, SOAP Envelope sai phiên bản hoặc không thể parse. | Lỗi cú pháp/phiên bản/bản tin; không đánh đồng với `MustUnderstand`. |
-| Body sai XSD của hợp đồng sau khi đọc thông điệp. | Lỗi validation/payload theo cơ chế của dịch vụ, không nhất thiết là `MustUnderstand`. |
-| Endpoint xử lý được header nhưng dữ liệu nghiệp vụ không tồn tại. | Lỗi nghiệp vụ hoặc SOAP Fault nghiệp vụ tùy hợp đồng. |
+| Mandatory header targets the node, yet the node does not implement its semantics. | SOAP `MustUnderstand`. |
+| Node understands the signature header, yet signature verification fails. | Security error per policy/WS-Security (corresponding SOAP Fault), not `MustUnderstand` by default. |
+| Malformed header XML, wrong SOAP Envelope version, or unparseable message. | Syntax/version/message error; do not equate with `MustUnderstand`. |
+| Body violates the contract XSD after reading the message. | Validation/payload error per service mechanism, not necessarily `MustUnderstand`. |
+| Endpoint processes the header cleanly, yet business data does not exist. | Business error or business SOAP Fault depending on the contract. |
 
-## 9. Liên hệ với Spring Web Services và contract-first
+## 9. Connection to Spring Web Services and Contract-First
 
-Trong module `SPRING_WEB_SERVICES`, ta xây dựng dịch vụ SOAP theo hướng **contract-first**: thiết kế XSD cho payload, công bố hoặc duy trì WSDL, ánh xạ XML qua JAXB và xử lý bằng Spring-WS endpoint. Cần nhận ra ranh giới trách nhiệm:
+In the `SPRING_WEB_SERVICES` module, we build SOAP services using a **contract-first** approach: designing XSDs for payloads, publishing or maintaining WSDLs, mapping XML via JAXB, and handling requests with Spring-WS endpoints. Recognize the responsibility boundaries:
 
-| Tầng | Trách nhiệm điển hình với SOAP Header |
+| Layer | Typical Responsibility for SOAP Headers |
 | --- | --- |
-| **Hợp đồng XSD/WSDL** | Mô tả phần tử payload, kiểu dữ liệu; WSDL có thể mô tả header được truyền theo binding và cách các bên trao đổi thông điệp. Bản thân WSDL/XSD không thay thế quy tắc xử lý header khi chạy thực tế. |
-| **SOAP message/stack** | Nhận biết phiên bản Envelope, phần Header/Body và quy tắc xử lý SOAP, bao gồm những yêu cầu `mustUnderstand` khi áp dụng. |
-| **Intermediary/gateway** | Đảm nhiệm các actor/role đã cấu hình, xử lý header nhắm tới mình, tạo Fault hoặc chuyển tiếp theo giao thức. |
-| **Interceptor của Spring-WS** | Xử lý yêu cầu trước/sau endpoint; phù hợp cho kiểm tra bảo mật, log/correlation, kiểm tra header và các chính sách dùng chung. |
-| **Endpoint Spring-WS** | Xử lý payload nghiệp vụ khi các điều kiện thông điệp liên quan đã được đáp ứng; có thể truy cập header khi nghiệp vụ thực sự cần. |
-| **JAXB** | Ánh xạ XML payload (và các kiểu được cấu hình) sang đối tượng Java; không tự xác nhận mọi header SOAP đã được hiểu/xử lý. |
-| **SOAP client** | Tạo Envelope và các header cần thiết theo hợp đồng, phiên bản SOAP, role/actor và chính sách bảo mật đã thỏa thuận. |
+| **XSD/WSDL contract** | Describes payload elements and data types; WSDL can describe headers carried by the binding and how parties exchange messages. WSDL/XSD alone does not replace runtime header processing rules. |
+| **SOAP message/stack** | Recognizes Envelope version, Header/Body sections, and SOAP processing rules, including `mustUnderstand` requirements when applicable. |
+| **Intermediary/gateway** | Assumes configured actors/roles, processes headers targeted at it, generates Faults, or forwards per protocol. |
+| **Spring-WS interceptor** | Processes requests before/after the endpoint; well-suited for security checks, logging/correlation, header inspection, and shared policies. |
+| **Spring-WS endpoint** | Processes the business payload once message preconditions are met; may access headers when business logic genuinely needs them. |
+| **JAXB** | Maps the XML payload (and configured types) to Java objects; does not automatically verify that all SOAP headers were understood/processed. |
+| **SOAP client** | Constructs the Envelope and required headers per the agreed contract, SOAP version, role/actor, and security policy. |
 
-### 9.1. Endpoint và header không phải cùng một bài toán
+### 9.1. Endpoints and Headers Are Not the Same Problem
 
-Ví dụ một endpoint được ánh xạ theo payload root:
+Example of an endpoint mapped by payload root:
 
 ```java
 @Endpoint
@@ -413,87 +413,87 @@ public class OrderEndpoint {
     @PayloadRoot(namespace = NS, localPart = "GetOrderRequest")
     @ResponsePayload
     public GetOrderResponse getOrder(@RequestPayload GetOrderRequest request) {
-        // Xử lý nghiệp vụ sau các bước xác nhận/xử lý thông điệp cần thiết.
+        // Process business logic after required message validation/processing steps.
         GetOrderResponse response = new GetOrderResponse();
-        // Đặt dữ liệu trả về theo mô hình JAXB của dự án.
+        // Populate return data according to the project's JAXB model.
         return response;
     }
 }
 ```
 
-Đoạn Java chỉ minh họa **định tuyến endpoint theo payload**, giả sử các kiểu JAXB tương ứng đã được định nghĩa. `@PayloadRoot` không bảo đảm rằng mọi SOAP header bắt buộc đều đã được xử lý, và không thay thế cơ chế bảo mật. Đừng đánh đồng “route đúng endpoint” với “thỏa yêu cầu header”.
+This Java snippet only illustrates **endpoint routing by payload**, assuming corresponding JAXB types are defined. `@PayloadRoot` does not guarantee that all mandatory SOAP headers have been processed, nor does it replace security mechanisms. Never equate "routed to the right endpoint" with "header requirements satisfied."
 
-### 9.2. Nơi xử lý header trong ứng dụng
+### 9.2. Where Headers Are Handled in an Application
 
-Một thiết kế Spring-WS thực tế thường phân việc như sau:
+A practical Spring-WS design typically divides work as follows:
 
-1. **SOAP client** tạo header với namespace và giá trị `mustUnderstand` phù hợp, đồng thời không trộn thuộc tính SOAP 1.1/1.2.
-2. **Gateway (nếu có)** xác định actor/role mà nó thực sự đảm nhiệm, kiểm tra các header bắt buộc được nhắm tới và chuyển tiếp thông điệp an toàn.
-3. **Security interceptor** (ví dụ interceptor dùng WSS4J khi triển khai WS-Security) xác minh các yêu cầu như chữ ký, timestamp hoặc token trước khi cho phép thao tác nghiệp vụ. Cần xác nhận cấu hình về version, bộ xác thực, khóa/chứng chỉ và xử lý Fault.
-4. **Custom interceptor** hoặc thành phần xử lý SOAP message đảm nhiệm các header đặc thù như correlation, giao dịch hay chính sách riêng. Xác nhận nó đọc đúng namespace/local name và có hành vi rõ ràng khi không hỗ trợ.
-5. **Endpoint** tập trung vào payload đã được phép xử lý; nếu cần dữ liệu header, sử dụng cơ chế truy cập header thích hợp với API Spring-WS đang dùng.
-6. **Client và server** kiểm thử các trường hợp có/không có header, sai role, sai namespace, header bắt buộc không hiểu và header bảo mật không hợp lệ.
+1. **SOAP client** builds headers with the right namespace and `mustUnderstand` value, without mixing SOAP 1.1/1.2 attributes.
+2. **Gateway (if present)** identifies the actors/roles it actually fulfills, validates mandatory headers targeting it, and forwards the message securely.
+3. **Security interceptor** (e.g., an interceptor using WSS4J when implementing WS-Security) verifies requirements such as signatures, timestamps, or tokens before permitting business operations. Verify configuration for version, validators, keys/certificates, and Fault handling.
+4. **Custom interceptor** or SOAP message processor handles specialized headers such as correlation, transactions, or custom policies. Ensure it matches exact namespace/local name and behaves explicitly when unsupported.
+5. **Endpoint** focuses on the authorized payload; if header data is needed, use the header-access API suitable for your Spring-WS version.
+6. **Client and server** test cases with/without headers, wrong roles, wrong namespaces, unrecognized mandatory headers, and invalid security headers.
 
-Chính sách xử lý **tự động** `mustUnderstand` ở một ứng dụng cụ thể phụ thuộc vào SOAP stack, bộ xử lý thông điệp, các interceptor và cấu hình triển khai. Không nên mặc định rằng chỉ vì cấu hình WSDL hay có một interceptor bất kỳ, Spring-WS sẽ tự động thực thi mọi header tùy biến.
+Whether `mustUnderstand` is handled **automatically** in a specific application depends on the SOAP stack, message handlers, interceptors, and deployment configuration. Do not assume that merely configuring a WSDL or registering any interceptor causes Spring-WS to automatically enforce every custom header.
 
-### 9.3. WS-Security không chỉ là một nhãn header
+### 9.3. WS-Security Is Not Just a Header Label
 
-Trong tích hợp bảo mật, header WS-Security mang các cấu trúc chuẩn, chẳng hạn thông tin token, timestamp, chữ ký hoặc dữ liệu tham chiếu cần kiểm tra. Nếu sender đánh dấu header bảo mật là bắt buộc đối với node nhận, node không thể chỉ thấy tên header rồi coi như đã hiểu.
+In security integrations, the WS-Security header carries standard structures such as tokens, timestamps, signatures, or reference elements to verify. If the sender marks the security header as mandatory for the receiving node, the node cannot simply recognize the header name and treat it as understood.
 
-Những việc cần kiểm tra thường gồm: thuật toán/chính sách cho phép, tính hợp lệ của token, chứng chỉ và chuỗi tin cậy, tính toàn vẹn chữ ký, giới hạn thời gian và phòng chống replay theo chính sách. Thất bại **xác minh bảo mật** phải được xử lý theo cơ chế lỗi bảo mật tương ứng; `MustUnderstand` chỉ dành cho tình huống không thể hiểu/xử lý ngữ nghĩa header bắt buộc.
+Checks typically include: allowed algorithms/policies, token validity, certificates and trust chains, signature integrity, time bounds, and replay prevention per policy. **Security verification failures** must be handled via the corresponding security error mechanism; `MustUnderstand` is strictly for cases where the node cannot understand/process the semantics of a mandatory header.
 
-Vì vậy, ba cơ chế có mục đích khác nhau: **XSD validation** bảo đảm dữ liệu hợp đồng; **mustUnderstand** buộc node đích xử lý một header; **WS-Security** xác minh các yêu cầu bảo mật thực tế.
+Thus, the three mechanisms serve distinct purposes: **XSD validation** ensures contract data validity; **mustUnderstand** forces the target node to handle a header; **WS-Security** verifies actual security requirements.
 
-## 10. Những nhầm lẫn thường gây lỗi tích hợp
+## 10. Common Misconceptions That Cause Integration Failures
 
-### “Header có mustUnderstand=true thì mọi hop đều phải hiểu”
+### "If a header has mustUnderstand=true, every hop must understand it"
 
-Sai. Chỉ SOAP node được **nhắm tới** bởi `actor`/`role` mới chịu nghĩa vụ đó. Một header bảo mật dành cho role gateway tùy biến không tự động phải được endpoint nghiệp vụ ở phía sau hiểu.
+False. Only SOAP nodes **targeted** by `actor`/`role` carry that obligation. A security header intended for a custom gateway role does not automatically have to be understood by the downstream business endpoint.
 
-### “actor và role đổi tên cho nhau là đủ”
+### "Renaming actor and role to each other is enough"
 
-Không đúng. `actor` là thuộc tính của SOAP 1.1; `role` là thuộc tính của SOAP 1.2. Namespace Envelope, giá trị hợp lệ của `mustUnderstand`, các URI role chuẩn và hình dạng SOAP Fault đều khác nhau.
+Incorrect. `actor` is a SOAP 1.1 attribute; `role` is a SOAP 1.2 attribute. The Envelope namespace, valid `mustUnderstand` values, standard role URIs, and SOAP Fault structures all differ.
 
-### “Chỉ cần đặt role URI trong XML thì gateway sẽ nhận được thông điệp”
+### "Putting a role URI in XML makes the gateway receive the message"
 
-Không. `actor`/`role` chỉ định **trách nhiệm xử lý header ở cấp SOAP**; chúng không thay thế DNS, URL, HTTP routing hay cấu hình gateway. Một role tùy biến chỉ có tác dụng khi node được thiết kế đảm nhiệm role đó.
+No. `actor`/`role` designates **SOAP-level header processing responsibility**; they do not replace DNS, URLs, HTTP routing, or gateway configuration. A custom role only takes effect when a node is configured to act in that role.
 
-### “Header có mustUnderstand=false thì phải bỏ qua”
+### "A header with mustUnderstand=false must be ignored"
 
-Không. Nó chỉ không yêu cầu hành vi bắt buộc theo cơ chế `mustUnderstand`. Node vẫn có thể hiểu/xử lý header, và ứng dụng có thể đặt chính sách riêng.
+No. It simply does not mandate processing under the `mustUnderstand` mechanism. A node can still understand/process the header, and the application may enforce its own policies.
 
-### “relay=true giúp không cần hiểu header bắt buộc”
+### "relay=true removes the need to understand a mandatory header"
 
-Không. Nếu node hiện tại được nhắm tới bởi một header bắt buộc nhưng không hiểu, nó không thể dùng `relay` như cách né lỗi. `relay` của SOAP 1.2 điều chỉnh việc chuyển tiếp header **chưa được xử lý** theo quy tắc giao thức.
+No. If the current node is targeted by a mandatory header it does not understand, it cannot use `relay` as a way to dodge the error. SOAP 1.2's `relay` governs forwarding of **unprocessed** headers under protocol rules.
 
-### “Khai báo header ở WSDL là bảo đảm an toàn”
+### "Declaring a header in WSDL guarantees safety"
 
-Không. WSDL mô tả hợp đồng; thực thi lúc chạy vẫn phải xác nhận namespace, role, giá trị `mustUnderstand`, quy tắc forwarding và cơ chế bảo mật thực sự.
+No. WSDL describes the contract; runtime execution must still validate namespaces, roles, `mustUnderstand` values, forwarding rules, and actual security mechanisms.
 
-## 11. Kiểm thử tương thích SOAP Header
+## 11. SOAP Header Interoperability Testing
 
-Khi kiểm thử endpoint hoặc hệ thống tích hợp Spring-WS, hãy tạo **bản tin SOAP thật** và kiểm tra cả phản hồi lẫn hành vi của các intermediary. Chỉ gọi trực tiếp phương thức Java của endpoint sẽ bỏ qua nhiều cơ chế xử lý SOAP.
+When testing Spring-WS endpoints or integrated systems, construct **real SOAP messages** and inspect both responses and intermediary behavior. Invoking the endpoint's Java method directly bypasses many SOAP processing mechanisms.
 
-| Tình huống kiểm thử | Điều cần quan sát |
+| Test Scenario | What to Observe |
 | --- | --- |
-| Header bắt buộc, đúng role, node có hỗ trợ. | Header được xử lý; request chỉ tiếp tục khi các điều kiện bắt buộc đạt. |
-| Header bắt buộc, đúng role, node không hỗ trợ. | Sinh SOAP Fault `MustUnderstand`; không lặng lẽ bỏ qua. |
-| Header bắt buộc nhưng nhắm role khác. | Node hiện tại không sinh `MustUnderstand` chỉ vì không hiểu; quan sát forwarding. |
-| Header tùy chọn, đúng role, node không hỗ trợ. | Không bắt buộc trả `MustUnderstand`; hành vi ứng dụng phải có chủ đích. |
-| SOAP 1.1 dùng `actor/next`. | Node kế tiếp nhận nghĩa vụ xử lý; kiểm tra việc chuyển tiếp sau khi xử lý. |
-| SOAP 1.2 dùng role `none`. | Không node nào xử lý như header được nhắm tới role đó; quan sát quy tắc relay. |
-| SOAP 1.2 có `relay=true` trên header chưa xử lý. | Kiểm tra header có được chuyển tiếp theo quy tắc SOAP ở mỗi hop liên quan. |
-| Gửi header sai namespace SOAP hoặc sai phiên bản. | Kiểm tra parser/stack từ chối hoặc không coi đó là thuộc tính điều khiển đúng; không âm thầm hiểu nhầm. |
-| Header WS-Security được nhận diện nhưng chứng thực thất bại. | Lỗi bảo mật đúng loại, không mặc nhiên trả `MustUnderstand`. |
-| Dịch vụ SOAP 1.1 và client SOAP 1.2 không khớp. | Lỗi version/binding rõ ràng thay vì xử lý sai nội dung. |
+| Mandatory header, matching role, node supports it. | Header is processed; request only continues when mandatory conditions succeed. |
+| Mandatory header, matching role, node does not support it. | Emits `MustUnderstand` SOAP Fault; does not silently ignore. |
+| Mandatory header targeting a different role. | Current node does not emit `MustUnderstand` merely for not understanding it; observe forwarding. |
+| Optional header, matching role, node does not support it. | Not forced to return `MustUnderstand`; application behavior must be intentional. |
+| SOAP 1.1 using `actor/next`. | Next node assumes processing duty; inspect forwarding behavior after processing. |
+| SOAP 1.2 using role `none`. | No node processes it as a header targeting that role; observe relay rules. |
+| SOAP 1.2 with `relay=true` on unprocessed header. | Verify whether the header is forwarded per SOAP rules at each relevant hop. |
+| Sending header with wrong SOAP namespace or version. | Verify parser/stack rejects it or does not treat it as a valid control attribute; never silently misinterpret. |
+| WS-Security header recognized, yet verification fails. | Proper security error returned, not `MustUnderstand` by default. |
+| Mismatched SOAP 1.1 service and SOAP 1.2 client. | Clear version/binding error instead of misprocessing content. |
 
-Khi kiểm thử, ghi lại tối thiểu: **SOAP version**, namespace của Envelope và header, **actor/role mà node đảm nhiệm**, giá trị `mustUnderstand`/`relay`, node/hop xử lý, phản hồi SOAP Fault và trạng thái nghiệp vụ. Nếu dùng bộ SOAP message mock, bổ sung kiểm thử tích hợp qua gateway/HTTP thật để kiểm chứng đường chuyển tiếp.
+During testing, record at minimum: **SOAP version**, Envelope and header namespaces, **actors/roles assumed by each node**, `mustUnderstand`/`relay` values, processing node/hop, SOAP Fault response, and business status. If using mock SOAP messages, add integration tests over real gateways/HTTP to verify the forwarding path.
 
-## 12. Bài tập thực hành và đáp án
+## 12. Practice Exercises and Answers
 
-### Bài 1. mustUnderstand có tạo lỗi ở gateway?
+### Exercise 1. Does mustUnderstand Trigger an Error at the Gateway?
 
-Client gửi SOAP 1.2 với header:
+A client sends SOAP 1.2 with the header:
 
 ```xml
 <cust:Context
@@ -503,36 +503,36 @@ Client gửi SOAP 1.2 với header:
     env:mustUnderstand="true">VIP</cust:Context>
 ```
 
-Gateway không phải ultimate receiver và không hiểu `cust:Context`. Gateway có bắt buộc trả `MustUnderstand` Fault không?
+The gateway is not the ultimate receiver and does not understand `cust:Context`. Is the gateway required to return a `MustUnderstand` Fault?
 
-**Đáp án:** Không, chỉ vì không hiểu header này. Header nhắm tới ultimate receiver, nên nghĩa vụ `mustUnderstand` thuộc về node cuối. Gateway vẫn phải tuân thủ các quy tắc SOAP về chuyển tiếp header không nhắm tới mình.
+**Answer:** No, not merely for failing to understand this header. The header targets the ultimate receiver, so the `mustUnderstand` obligation rests on the final node. The gateway must still obey SOAP rules for forwarding headers not targeted at itself.
 
-### Bài 2. Bắt buộc nhưng không hỗ trợ
+### Exercise 2. Mandatory Yet Unsupported
 
-Một gateway SOAP 1.1 nhận `gw:GatewayPolicy` có `soap:actor="http://schemas.xmlsoap.org/soap/actor/next"` và `soap:mustUnderstand="1"`. Gateway không triển khai ý nghĩa của header. Có thể chuyển thẳng request đến endpoint không?
+A SOAP 1.1 gateway receives `gw:GatewayPolicy` with `soap:actor="http://schemas.xmlsoap.org/soap/actor/next"` and `soap:mustUnderstand="1"`. The gateway does not implement the semantics of this header. May it forward the request directly to the endpoint?
 
-**Đáp án:** Không. Header được nhắm tới gateway và bắt buộc phải hiểu/xử lý. Gateway phải sinh SOAP Fault `MustUnderstand`, không được bỏ qua để tiếp tục theo đường bình thường.
+**Answer:** No. The header is targeted at the gateway and is mandatory to understand/process. The gateway must generate a `MustUnderstand` SOAP Fault and must not ignore it to continue down the normal path.
 
-### Bài 3. Nhận diện lỗi phiên bản
+### Exercise 3. Identifying a Version Error
 
-Một client gửi Envelope SOAP 1.1 nhưng đặt `soap:mustUnderstand="true"` và `soap:role="urn:example:roles:gateway"`. Tại sao thông điệp không đúng mục đích?
+A client sends a SOAP 1.1 Envelope yet specifies `soap:mustUnderstand="true"` and `soap:role="urn:example:roles:gateway"`. Why does this message fail its intended purpose?
 
-**Đáp án:** SOAP 1.1 yêu cầu giá trị `mustUnderstand` dạng `"0"` hoặc `"1"` và dùng thuộc tính `actor` để định danh node nhận header, không dùng `role` của SOAP 1.2. Cần sửa cả giá trị và thuộc tính để khớp đúng SOAP 1.1; nếu muốn dùng `role`, phải thực hiện toàn bộ hợp đồng/Envelope theo SOAP 1.2.
+**Answer:** SOAP 1.1 requires `mustUnderstand` values to be `"0"` or `"1"` and uses the `actor` attribute to identify the target node, not SOAP 1.2's `role`. Both the value and the attribute must be fixed to match SOAP 1.1; if `role` is desired, the entire contract/Envelope must use SOAP 1.2.
 
-### Bài 4. Phân biệt hiểu và xác minh
+### Exercise 4. Distinguishing Understanding from Verification
 
-Một endpoint hỗ trợ WS-Security, nhận diện và phân tích header bảo mật, nhưng chữ ký XML không hợp lệ. Có nên tự động trả `MustUnderstand` không?
+An endpoint supports WS-Security, recognizes and parses the security header, yet the XML signature is invalid. Should it automatically return `MustUnderstand`?
 
-**Đáp án:** Không. Endpoint đã có khả năng hiểu loại header; vấn đề nằm ở **xác minh bảo mật thất bại**. Phản hồi cần tuân thủ lỗi bảo mật và chính sách tương ứng.
+**Answer:** No. The endpoint already understands the header type; the issue is a **failed security verification**. The response must follow the corresponding security error and policy.
 
-### Bài 5. Thiết kế header cho dịch vụ doanh nghiệp
+### Exercise 5. Designing Headers for an Enterprise Service
 
-Một hệ thống cần (a) gateway kiểm tra chính sách trước khi chuyển tiếp, (b) endpoint đích đọc mã tương quan nếu có. Hãy chọn cách biểu diễn ở mức SOAP.
+A system needs (a) the gateway to enforce a policy before forwarding, and (b) the target endpoint to read a correlation ID if present. Choose how to represent these at the SOAP level.
 
-**Gợi ý đáp án:** Đối với SOAP 1.1, gửi header chính sách gateway với `actor/next` và `mustUnderstand="1"` nếu gateway chính là SOAP node kế tiếp; gửi header correlation không có `actor` (mặc định nhắm ultimate receiver) và `mustUnderstand="0"` nếu tùy chọn. Với SOAP 1.2, dùng role tùy biến phù hợp cho gateway (node đã cấu hình đảm nhiệm role), đánh dấu chính sách `mustUnderstand="true"`, còn correlation có thể dùng role mặc định `ultimateReceiver` và `mustUnderstand="false"`. Kiểm thử cả đường đi và lỗi khi header bắt buộc không được hỗ trợ.
+**Suggested Answer:** For SOAP 1.1, send the gateway policy header with `actor/next` and `mustUnderstand="1"` if the gateway is the next SOAP node; send the correlation header without `actor` (defaulting to the ultimate receiver) and `mustUnderstand="0"` if optional. For SOAP 1.2, use an appropriate custom role for the gateway (on a node configured to assume that role), mark the policy `mustUnderstand="true"`, and let the correlation header use the default `ultimateReceiver` role with `mustUnderstand="false"`. Test both the happy path and the error path when mandatory headers are unsupported.
 
-## Ghi nhớ
+## Key Takeaways
 
-**`actor` (SOAP 1.1) và `role` (SOAP 1.2) trả lời câu hỏi “node nào chịu trách nhiệm xử lý header?”. `mustUnderstand` trả lời câu hỏi “khi được nhắm tới, node có bắt buộc phải hiểu/xử lý header này không?”. `relay` trong SOAP 1.2 điều chỉnh việc chuyển tiếp header chưa xử lý qua intermediary.**
+**`actor` (SOAP 1.1) and `role` (SOAP 1.2) answer the question "which node is responsible for processing this header?". `mustUnderstand` answers "when targeted, is the node required to understand/process this header?". `relay` in SOAP 1.2 governs forwarding unprocessed headers across intermediaries.**
 
-Ba cơ chế phối hợp để các bên thực thi đúng trách nhiệm khi thông điệp SOAP đi qua client, gateway và endpoint. Trong Spring Web Services, thực hiện điều này cần thiết kế hợp đồng rõ ràng, interceptor phù hợp, cấu hình WS-Security đúng, xử lý Fault chính xác và kiểm thử tương thích trên đường truyền thực tế.
+These three mechanisms work together so every party enforces its proper responsibilities as a SOAP message travels across clients, gateways, and endpoints. In Spring Web Services, realizing this requires clear contract design, appropriate interceptors, proper WS-Security configuration, accurate Fault handling, and interoperability testing over real wire traffic.

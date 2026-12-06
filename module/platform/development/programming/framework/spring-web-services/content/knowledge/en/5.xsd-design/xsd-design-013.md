@@ -1,109 +1,109 @@
-# Thiết kế schema theo khả năng tương tác của các nền tảng khác nhau
+# Designing Schemas for Cross-Platform Interoperability
 
-## 1. Bối cảnh và mục tiêu
+## 1. Context and Goals
 
-Một dịch vụ SOAP xây dựng bằng Spring Web Services (Spring-WS) thường phải trao đổi thông điệp với các hệ thống dùng Java/JAXB, .NET, Python, PHP hoặc nền tảng ESB. Khi triển khai **contract-first**, XSD/WSDL là hợp đồng chung, còn mỗi hệ thống có thư viện XML và cơ chế sinh mã riêng. **Schema hợp lệ không tự đảm bảo các nền tảng sẽ sinh và hiểu cùng một thông điệp XML.**
+A SOAP service built with Spring Web Services (Spring-WS) frequently exchanges messages with systems running Java/JAXB, .NET, Python, PHP, or ESB platforms. In **contract-first** development, XSD/WSDL is the shared contract, while each platform uses its own XML libraries and code generators. **A valid schema does not automatically guarantee that every platform generates and interprets the exact same XML message.**
 
-Ví dụ: phần tử tùy chọn có thể được JAXB ánh xạ thành `JAXBElement`, trong khi client .NET tạo property có cờ `Specified`. Hai object nhìn khác nhau nhưng vẫn có thể biểu diễn cùng XML. Ngược lại, hai object cùng chứa giá trị `null` có thể sinh hai XML khác nhau: không có phần tử, hoặc phần tử có `xsi:nil="true"`. Nếu hợp đồng không quy định ngữ nghĩa, client sẽ hiểu khác nhau.
+For example, an optional element may map to `JAXBElement` in JAXB, while a .NET client generates a property paired with a `Specified` flag. Two objects look different yet still produce the same XML. Conversely, two objects both holding `null` can emit two different XML shapes: either an omitted element or an element with `xsi:nil="true"`. Without explicit contract semantics, clients diverge.
 
-Bài học thuộc chương **Thiết kế XSD** của module **SPRING_WEB_SERVICES**, tập trung vào việc phát triển SOAP service theo hướng contract-first, thiết kế schema để dùng với WSDL/JAXB, endpoint và SOAP client Spring-WS, đồng thời tính đến SOAP Fault, interceptor, XML security, WS-Security, chứng chỉ và kiểm thử tương thích giữa các nền tảng.
+This lesson belongs to the **XSD Design** chapter of module `SPRING_WEB_SERVICES`, focusing on contract-first SOAP services, designing schemas for WSDL/JAXB, Spring-WS endpoints and SOAP clients, while accounting for SOAP Faults, interceptors, XML security, WS-Security, certificates, and cross-platform compatibility testing.
 
-Mục tiêu:
+Goals:
 
-1. Phân biệt XML đúng cú pháp, đúng XSD, đúng WSDL/SOAP binding và tương thích thực tế.
-2. Thiết kế QName, namespace, kiểu dữ liệu, ràng buộc và số lần xuất hiện dễ dùng qua nhiều ngôn ngữ.
-3. Giảm các rủi ro liên quan đến `minOccurs`, `nillable`, ngày giờ, decimal, enum, collection và codegen.
-4. Xây dựng hợp đồng XSD/WSDL document/literal có thể trao đổi qua Spring-WS và client khác nhau.
-5. Thiết lập ma trận kiểm thử XML thật, phiên bản hợp đồng và chính sách bảo mật.
+1. Distinguish well-formed XML, XSD validity, WSDL/SOAP binding compliance, and practical interoperability.
+2. Design QNames, namespaces, data types, constraints, and occurrences that map cleanly across languages.
+3. Reduce risks tied to `minOccurs`, `nillable`, date/times, decimals, enums, collections, and codegen.
+4. Build document/literal XSD/WSDL contracts exchangeable across Spring-WS and heterogeneous clients.
+5. Establish real-XML test matrices, contract versioning, and security policies.
 
-## 2. Khả năng tương tác có nhiều cấp độ
+## 2. Interoperability Has Multiple Levels
 
-| Cấp | Tiêu chí | Ví dụ thất bại |
+| Level | Criterion | Example Failure |
 | --- | --- | --- |
-| XML well-formed | Tài liệu có cú pháp XML hợp lệ. | Tag không đóng hoặc ký tự đặc biệt không escape. |
-| XSD-valid | Phần tử đúng QName, thứ tự, kiểu, cardinality. | Phần tử con thiếu namespace hoặc sai thứ tự `xs:sequence`. |
-| WSDL-valid | Message/operation/binding khớp hợp đồng. | Dùng SOAP 1.2 gọi SOAP 1.1 endpoint. |
-| Tooling-compatible | Client sinh mã, marshal và unmarshal được. | Codegen không hỗ trợ cách dùng `xs:choice` phức tạp. |
-| Semantic-compatible | Hai phía hiểu cùng ý nghĩa nghiệp vụ. | DateTime thiếu timezone, tiền tệ không rõ đơn vị. |
-| Security-compatible | Chính sách TLS/WS-Security được hiểu thống nhất. | Chữ ký XML bị sai sau khi middleware sửa thông điệp. |
+| Well-formed XML | Document has valid XML syntax. | Unclosed tag or unescaped special character. |
+| XSD-valid | Elements match QNames, order, types, cardinality. | Child element missing namespace or wrong `xs:sequence` order. |
+| WSDL-valid | Messages/operations/bindings match the contract. | Calling a SOAP 1.1 endpoint with SOAP 1.2. |
+| Tooling-compatible | Clients can run codegen, marshal, and unmarshal. | Code generator fails on complex `xs:choice` constructs. |
+| Semantic-compatible | Both parties agree on business meaning. | DateTime lacks timezone; currency unit is ambiguous. |
+| Security-compatible | TLS/WS-Security policies align across sides. | XML signature breaks after middleware alters message formatting. |
 
-Điều quan trọng là **không lấy việc sinh mã thành công làm bằng chứng duy nhất**. Client còn phải gửi XML thật đến endpoint, nhận response/Fault, đọc đúng dữ liệu biên và xử lý đúng các tình huống lỗi.
+Crucially, **never treat successful code generation as sufficient proof**. Clients must also send real XML to the endpoint, handle responses/Faults, decode boundary values, and handle failure scenarios properly.
 
-### 2.1. Tư duy contract-first
+### 2.1. Contract-First Mindset
 
-Với contract-first:
+With contract-first:
 
-- XSD công bố cấu trúc dữ liệu XML; WSDL công bố operation, message và SOAP binding.
-- Java class JAXB, C# proxy hay Python data model chỉ là biểu diễn kỹ thuật của hợp đồng.
-- Khi refactor class nội bộ hoặc database, XML công khai không nhất thiết phải đổi.
-- Khi thay đổi namespace, QName hoặc kiểu XML, phải đánh giá tác động trên tất cả client kể cả khi Java code vẫn biên dịch.
+- XSD publishes XML data structures; WSDL publishes operations, messages, and SOAP bindings.
+- JAXB Java classes, C# proxies, or Python data models are merely technical projections of the contract.
+- Refactoring internal classes or databases does not require changing public XML.
+- Modifying namespaces, QNames, or XML types requires impact analysis across all clients even if Java code still compiles.
 
-Vì vậy, **định danh phần tử trong XML và ý nghĩa dữ liệu** cần được quản lý như một giao diện phiên bản hóa lâu dài.
+Therefore, **XML element identities and data semantics** must be managed as a long-lived versioned interface.
 
-## 3. Lập hồ sơ nền tảng mục tiêu
+## 3. Profiling Target Platforms
 
-Trước khi thiết kế schema, thống nhất các ràng buộc:
+Before designing the schema, align on these constraints:
 
-| Chủ đề | Điều cần xác định |
+| Topic | What to Determine |
 | --- | --- |
-| SOAP | SOAP 1.1/1.2, HTTP binding, media type và SOAPAction/Action. |
-| WSDL | WSDL 1.1, document/literal hay binding cụ thể theo đối tác. |
-| XSD | Tập tính năng XML Schema được hỗ trợ; XSD 1.0 thường là nền tảng có độ phủ rộng. |
-| Toolchain | JAXB/XJC hoặc CXF trên Java; Connected Services/dotnet-svcutil trên .NET; SOAP/XML library của nền tảng khác. |
-| Dữ liệu | Precision/scale, timezone, null, empty string, list rỗng, enum và mã lỗi. |
-| Bảo mật | HTTPS/mTLS, WS-Security, chữ ký XML, mã hóa, chứng chỉ và trust store. |
-| Vận hành | Timeout, max payload, retry, SOAP Fault, compatibility test và vòng đời phiên bản. |
+| SOAP | SOAP 1.1/1.2, HTTP binding, media types, and SOAPAction/Action. |
+| WSDL | WSDL 1.1, document/literal or partner-specific bindings. |
+| XSD | Supported XML Schema feature set; XSD 1.0 usually provides the broadest coverage. |
+| Toolchain | JAXB/XJC or CXF on Java; Connected Services/`dotnet-svcutil` on .NET; other platform SOAP/XML libraries. |
+| Data | Precision/scale, timezones, null, empty string, empty list, enums, and error codes. |
+| Security | HTTPS/mTLS, WS-Security, XML signatures, encryption, certificates, and truststores. |
+| Operations | Timeouts, max payload, retries, SOAP Faults, compatibility tests, and version lifecycle. |
 
-**Tránh giả định mọi nền tảng hỗ trợ XSD 1.1.** Các khả năng như `xs:assert`, `xs:alternative` có thể không được các trình sinh client hoặc validator phổ biến hỗ trợ. Nếu cần tương thích rộng, nên bắt đầu bằng một subset XSD 1.0 đơn giản và chuyển quy tắc nghiệp vụ phức tạp sang validation ứng dụng có kiểm thử.
+**Avoid assuming every platform supports XSD 1.1.** Features like `xs:assert` and `xs:alternative` may lack support in common client generators or validators. For broad interoperability, start with a clean XSD 1.0 subset and move complex business rules into tested application validation.
 
-Nếu đối tác yêu cầu WS-I Basic Profile, phải xác nhận **phiên bản, profile và phạm vi** cụ thể. Tuân thủ cú pháp XML hay SOAP nói chung chưa chứng minh đáp ứng chính sách tích hợp của họ.
+If a partner requires WS-I Basic Profile compliance, confirm the exact **version, profile, and scope**. General XML or SOAP syntax compliance alone does not prove adherence to their integration profile.
 
-## 4. Namespace và QName quyết định phần tử nào được đọc
+## 4. Namespaces and QNames Determine Which Element Is Read
 
-Một phần tử có QName gồm **namespace URI + local name**. Prefix chỉ là bí danh.
+An element's QName combines **namespace URI + local name**. Prefixes are just aliases.
 
-Hai phần tử sau tương đương về QName:
+These two elements have equivalent QNames:
 
 ```xml
 <inv:invoiceId xmlns:inv="urn:example:invoice:v1">INV-0042</inv:invoiceId>
 <m:invoiceId xmlns:m="urn:example:invoice:v1">INV-0042</m:invoiceId>
 ```
 
-Phần tử sau không tương đương nếu không có default namespace:
+The following element is not equivalent without a default namespace:
 
 ```xml
 <invoiceId>INV-0042</invoiceId>
 ```
 
-Bởi vậy:
+Therefore:
 
-1. Công bố `targetNamespace` ổn định, ví dụ `urn:example:invoice:v1`.
-2. Chọn chính sách nhất quán về `elementFormDefault`; với `qualified`, các phần tử con trong ví dụ đều cần namespace phù hợp.
-3. Tìm phần tử bằng QName, không bằng chuỗi prefix `inv` hoặc `m`.
-4. Không sửa namespace chỉ vì thay địa chỉ endpoint giữa development, staging và production.
-5. Khi chia nhiều XSD, dùng `xs:include` cho schema phù hợp cùng namespace, `xs:import` cho schema namespace khác theo quy tắc của XML Schema.
-6. Đừng xem namespace URI là URL bắt buộc phải tải được; `schemaLocation`/WSDL import và cơ chế phân phối artifact là vấn đề riêng.
+1. Publish a stable `targetNamespace`, e.g., `urn:example:invoice:v1`.
+2. Pick a consistent `elementFormDefault` policy; with `qualified`, all local child elements in the example require the matching namespace.
+3. Match elements by QName, never by prefix strings `inv` or `m`.
+4. Never change namespaces just because endpoint URLs differ across development, staging, and production.
+5. When splitting across multiple XSDs, use `xs:include` for same-namespace schemas and `xs:import` for cross-namespace schemas per XML Schema rules.
+6. Never treat a namespace URI as a mandatory downloadable URL; `schemaLocation`/WSDL imports and artifact distribution are separate concerns.
 
-**Sai lầm điển hình:** Java endpoint `@PayloadRoot(namespace="urn:example:invoice:v1", localPart="GetInvoiceStatusRequest")` sẽ không nhận phần tử gốc cùng local name nhưng namespace rỗng. Đây là lỗi contract, không phải lỗi tìm method trong Java.
+**Typical mistake:** A Java endpoint `@PayloadRoot(namespace="urn:example:invoice:v1", localPart="GetInvoiceStatusRequest")` will reject a root element with the same local name yet an empty namespace. That is a contract bug, not a Java method-lookup failure.
 
-## 5. Chọn kiểu dữ liệu dễ ánh xạ
+## 5. Choosing Data Types That Map Cleanly
 
-| XSD | Java/JAXB điển hình | .NET điển hình | Lưu ý liên nền tảng |
+| XSD | Typical Java/JAXB | Typical .NET | Cross-Platform Notes |
 | --- | --- | --- | --- |
-| `xs:string` | `String` | `string` | Quy định Unicode, khoảng trắng, độ dài nếu cần. |
-| `xs:boolean` | `boolean`/`Boolean` | `bool`/`bool?` | Lexical form hợp lệ gồm `true`, `false`, `1`, `0`; không dùng `yes/no`. |
-| `xs:int` | `int`/`Integer` | `int` | Giới hạn 32 bit; ID thường nên dùng string. |
-| `xs:long` | `long`/`Long` | `long` | Giới hạn 64 bit; hệ JavaScript cần chú ý integer precision. |
-| `xs:decimal` | `BigDecimal` | `decimal` | Phù hợp tiền, tránh lỗi floating point; thống nhất scale/currency. |
-| `xs:double` | `Double` | `double` | Có sai số nhị phân, không mặc định dùng cho số tiền. |
-| `xs:dateTime` | Thường `XMLGregorianCalendar` | Kiểu DateTime tùy tooling | Phải công bố timezone/offset; XSD 1.0 cho phép thiếu timezone. |
-| `xs:base64Binary` | `byte[]` hoặc attachment mapping | `byte[]` | Cân nhắc MTOM khi có payload nhị phân lớn và hai bên hỗ trợ. |
+| `xs:string` | `String` | `string` | Specify Unicode, whitespace, and length rules if needed. |
+| `xs:boolean` | `boolean`/`Boolean` | `bool`/`bool?` | Valid lexical forms are `true`, `false`, `1`, `0`; never send `yes/no`. |
+| `xs:int` | `int`/`Integer` | `int` | 32-bit range; identifiers normally belong in strings. |
+| `xs:long` | `long`/`Long` | `long` | 64-bit range; JavaScript stacks must watch integer precision. |
+| `xs:decimal` | `BigDecimal` | `decimal` | Ideal for money, avoiding floating-point drift; agree on scale/currency. |
+| `xs:double` | `Double` | `double` | Binary rounding error; avoid by default for money. |
+| `xs:dateTime` | Usually `XMLGregorianCalendar` | DateTime type per tooling | Must define timezone/offset rules; XSD 1.0 permits omitting timezone. |
+| `xs:base64Binary` | `byte[]` or attachment mapping | `byte[]` | Consider MTOM for large binary payloads when both sides support it. |
 
-Các ánh xạ trên mang tính ví dụ, **không phải cam kết về class sinh ra**. Kết quả phụ thuộc phiên bản công cụ, cách bind, tính optional/nillable và nội dung WSDL.
+These mappings are illustrative, **not guarantees on generated classes**. Exact output depends on tool versions, bindings, optional/nillable flags, and WSDL definitions.
 
-### 5.1. Tiền và số thập phân
+### 5.1. Money and Decimals
 
-Đối với số tiền, `xs:decimal` là lựa chọn phổ biến:
+For monetary amounts, `xs:decimal` is standard:
 
 ```xml
 <xs:simpleType name="MoneyAmountType">
@@ -115,34 +115,34 @@ Các ánh xạ trên mang tính ví dụ, **không phải cam kết về class s
 </xs:simpleType>
 ```
 
-Dữ liệu hợp lệ về dạng số là `1200.50`, không phải chuỗi định dạng hiển thị theo locale như `1.200,50`. `1200.5` và `1200.50` có thể là cùng giá trị decimal, nên nếu nghiệp vụ bắt buộc hiển thị chính xác số chữ số sau dấu phẩy, cần công bố quy tắc riêng.
+Valid numeric lexical data is `1200.50`, not locale-formatted display strings like `1.200,50`. `1200.5` and `1200.50` represent the same decimal value, so if business rules demand a fixed number of trailing fractional digits in text, specify that formatting rule separately.
 
-Schema không tự giải quyết currency, quy tắc làm tròn, tính thuế hay giới hạn thanh toán. Những điều đó phải thuộc hợp đồng nghiệp vụ và kiểm thử.
+Schemas do not automatically resolve currency, rounding rules, tax calculation, or payment limits. Those belong in business contracts and tests.
 
-### 5.2. Ngày giờ và timezone
+### 5.2. Date/Times and Timezones
 
-XSD 1.0 `xs:dateTime` cho phép cả hai biểu diễn:
+XSD 1.0 `xs:dateTime` permits both representations:
 
 ```xml
 <updatedAt>2026-11-27T09:00:00</updatedAt>
 <updatedAt>2026-11-27T09:00:00+07:00</updatedAt>
 ```
 
-Giá trị đầu không có timezone; không được tự động xem là UTC hoặc giờ server. Với timestamp biểu diễn thời điểm tuyệt đối, nên thống nhất yêu cầu luôn có offset và ưu tiên UTC:
+The first lacks a timezone; never assume it is UTC or server time. For timestamps denoting absolute instants, agree to always require offsets and prefer UTC:
 
 ```xml
 <updatedAt>2026-11-27T02:00:00Z</updatedAt>
 ```
 
-Không tuyên bố chỉ khai báo `xs:dateTime` trong XSD 1.0 đã ép được offset. Cần validation nghiệp vụ và test kết hợp, hoặc ràng buộc lexical được tất cả nền tảng chấp nhận.
+Do not claim bare `xs:dateTime` in XSD 1.0 enforces offsets. Add business validation and joint tests, or a lexical constraint accepted across all platforms.
 
-### 5.3. Định danh không phải số học
+### 5.3. Identifiers Are Not Arithmetic Numbers
 
-Mã hóa đơn `000042` hoặc mã khách hàng có thể chứa số 0 đầu, gạch nối và ký tự theo quy tắc mới. `xs:string` với `minLength`/`maxLength`/`pattern` thường thích hợp hơn `xs:int`. Không biến business ID thành số chỉ vì các ví dụ hiện tại toàn chữ số.
+Invoice code `000042` or customer codes can carry leading zeros, hyphens, and letters in future formats. `xs:string` with `minLength`/`maxLength`/`pattern` is usually better than `xs:int`. Never make a business ID numeric merely because current examples happen to be all digits.
 
-## 6. Phân biệt absent, nil và empty
+## 6. Distinguishing Absent, Nil, and Empty
 
-Với phần tử:
+For an element:
 
 ```xml
 <xs:element name="note"
@@ -151,34 +151,34 @@ Với phần tử:
             nillable="true"/>
 ```
 
-có ít nhất ba cách biểu diễn cần được định nghĩa:
+at least three distinct representations must be defined:
 
 ```xml
-<!-- 1. Không xuất hiện phần tử note: không cung cấp dữ liệu. -->
+<!-- 1. note element omitted: no data supplied. -->
 
-<!-- 2. Có phần tử nhưng giá trị null. -->
+<!-- 2. Element present with null value. -->
 <inv:note xmlns:inv="urn:example:invoice:v1"
           xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
           xsi:nil="true"/>
 
-<!-- 3. Có phần tử với chuỗi rỗng. -->
+<!-- 3. Element present with empty string. -->
 <inv:note xmlns:inv="urn:example:invoice:v1"/>
 ```
 
-| Cấu hình | Omitted | `xsi:nil="true"` | Ý nghĩa |
+| Configuration | Omitted | `xsi:nil="true"` | Meaning |
 | --- | --- | --- | --- |
-| `minOccurs="1", nillable="false"` | Sai XSD | Sai XSD | Phải hiện diện với giá trị hợp lệ. |
-| `minOccurs="0", nillable="false"` | Hợp lệ | Sai XSD | Có hoặc không có phần tử. |
-| `minOccurs="1", nillable="true"` | Sai XSD | Hợp lệ | Bắt buộc có phần tử, có thể nil. |
-| `minOccurs="0", nillable="true"` | Hợp lệ | Hợp lệ | Cần quy định rõ sự khác nhau giữa omitted và nil. |
+| `minOccurs="1", nillable="false"` | Invalid XSD | Invalid XSD | Must appear with a valid value. |
+| `minOccurs="0", nillable="false"` | Valid | Invalid XSD | Element present or absent. |
+| `minOccurs="1", nillable="true"` | Invalid XSD | Valid | Element required, may be nil. |
+| `minOccurs="0", nillable="true"` | Valid | Valid | Must explicitly define difference between omitted and nil. |
 
-Không nhất thiết dùng cả absent và nil; nếu nghiệp vụ chỉ cần “có hoặc không”, mô hình `minOccurs=0, nillable=false` dễ xử lý hơn.
+You do not always need both absent and nil; when business logic only needs "present or absent," `minOccurs=0, nillable=false` is simpler to handle.
 
-Với API cập nhật, có thể quy định **omitted = giữ nguyên**, **nil = xóa giá trị**, **present = cập nhật**. Nhưng khi đó phải kiểm tra Java/JAXB và client .NET có giữ được ba trạng thái sau serialization hay không. `null` trong object Java/C# **không đủ** để suy ra XML được tạo.
+For update APIs, you might define **omitted = keep unchanged**, **nil = clear value**, **present = update**. Even then, verify whether Java/JAXB and .NET clients preserve all three states after serialization. A `null` in a Java/C# object is **not enough** to infer what XML gets emitted.
 
-## 7. Danh sách, thứ tự và số lượng phần tử
+## 7. Lists, Ordering, and Element Multiplicity
 
-Ví dụ:
+Example:
 
 ```xml
 <xs:element name="lines" minOccurs="0">
@@ -191,45 +191,45 @@ Ví dụ:
 </xs:element>
 ```
 
-Nếu `lines` xuất hiện, cấu trúc này bắt buộc có ít nhất một `line`; container rỗng `<lines/>` không hợp lệ. Nếu muốn chấp nhận container rỗng, cân nhắc `minOccurs="0"` ở phần tử `line` và giải thích cách phân biệt absent container với empty list.
+When `lines` appears, this structure requires at least one `line`; an empty container `<lines/>` is invalid. To accept empty containers, consider `minOccurs="0"` on `line` and document how an absent container differs from an empty list.
 
-Các rủi ro khác:
+Other pitfalls:
 
-- `xs:sequence` yêu cầu **đúng thứ tự**, không giống object JSON thường không gắn thứ tự khóa.
-- `xs:choice` bảo đảm chọn một nhánh nhưng có thể tạo API codegen khó thao tác nếu lồng nhiều cấp; dùng khi cần ràng buộc này và đã test.
-- `xs:all` có ngữ nghĩa khác sequence và giới hạn riêng; đừng chọn chỉ để né thứ tự nếu chưa xác nhận tooling.
-- `maxOccurs="unbounded"` không thay giới hạn kích thước vận hành; cần ngăn payload quá lớn.
-- Container vắng mặt, có 0 item, có 1 item và có nhiều item phải có cách diễn giải nhất quán.
+- `xs:sequence` demands **exact element order**, unlike JSON objects whose keys are typically unordered.
+- `xs:choice` enforces selecting one branch, yet multi-level nested choices can yield awkward generated APIs; use when that constraint is needed and verified.
+- `xs:all` has different semantics from sequence and strict XSD 1.0 limits; do not pick it merely to avoid ordering without checking tooling support.
+- `maxOccurs="unbounded"` does not replace operational size limits; defend against oversized payloads.
+- Absent container, 0 items, 1 item, and many items must all have consistent interpretations.
 
-## 8. Những tính năng XSD cần cân nhắc trước khi công bố
+## 8. XSD Features to Weigh Carefully Before Publishing
 
-| Tính năng | Vấn đề tiềm ẩn | Gợi ý |
+| Feature | Potential Issue | Recommendation |
 | --- | --- | --- |
-| `xs:anyType` | Codegen có thể trả `Object`/DOM không có kiểu nghiệp vụ. | Dùng complex type cụ thể khi có thể. |
-| `xs:any` | Wildcard làm client xử lý phần mở rộng không đồng nhất. | Chỉ dùng với extension policy, namespace và `processContents` rõ. |
-| `xs:choice` phức tạp | Java/C# có thể sinh mô hình polymorphic khó dùng. | Giữ choice gọn hoặc chia operation nếu phù hợp. |
-| `xs:union`, `xs:list` | Kiểu ánh xạ khác biệt giữa công cụ. | Thử codegen hoặc chọn kiểu đơn giản. |
-| `xsi:type`, substitution groups | Client phải biết các subtype và cách ánh xạ kế thừa. | Hạn chế polymorphism công khai nếu không cần. |
-| Recursive type | Dễ tạo payload lớn, khác biệt khi duyệt object graph. | Giới hạn độ sâu và kiểm thử. |
-| `mixed="true"` | Kết hợp text và element khó ánh xạ dữ liệu doanh nghiệp. | Tránh nếu chỉ cần dữ liệu cấu trúc. |
-| XSD 1.1 assertions/alternatives | Tooling hỗ trợ không đều. | Ưu tiên subset XSD 1.0 với đối tác đa dạng. |
-| Import XSD từ mạng ngoài | Codegen/build phụ thuộc DNS, TLS và hosting. | Package schema, dùng import tương đối/catalog, version rõ. |
+| `xs:anyType` | Codegen may produce untyped `Object`/DOM nodes. | Use concrete complex types whenever possible. |
+| `xs:any` | Wildcards lead to inconsistent extension handling across clients. | Use only with clear extension policy, namespaces, and `processContents`. |
+| Complex `xs:choice` | Java/C# may generate awkward polymorphic models. | Keep choices shallow or split operations where appropriate. |
+| `xs:union`, `xs:list` | Mapping varies across tools. | Test codegen or prefer simpler types. |
+| `xsi:type`, substitution groups | Clients must know all subtypes and inheritance mappings. | Limit public polymorphism unless required. |
+| Recursive types | Risk oversized payloads and divergent object-graph traversal. | Bound nesting depth and test thoroughly. |
+| `mixed="true"` | Interleaved text and elements map poorly to business DTOs. | Avoid when exchanging structured data. |
+| XSD 1.1 assertions/alternatives | Uneven tooling support. | Prefer an XSD 1.0 subset for diverse partner ecosystems. |
+| External network XSD imports | Codegen/builds depend on DNS, TLS, and remote uptime. | Package schemas locally, use relative imports/catalogs, and version clearly. |
 
-Những cấu trúc này **không sai chuẩn**. Mức độ chấp nhận phụ thuộc yêu cầu và bằng chứng test với stack thực tế.
+These constructs are **not invalid per spec**. Acceptance depends on requirements and test evidence across real target stacks.
 
-## 9. Ví dụ xuyên suốt: tra cứu trạng thái hóa đơn
+## 9. End-to-End Example: Invoice Status Lookup
 
-Giả sử một doanh nghiệp cung cấp operation `GetInvoiceStatus` cho ba client: Java/JAXB, .NET và Python. Hợp đồng dùng SOAP 1.1, WSDL 1.1, document/literal và XSD 1.0.
+Suppose an enterprise exposes `GetInvoiceStatus` to three clients: Java/JAXB, .NET, and Python. The contract uses SOAP 1.1, WSDL 1.1, document/literal, and XSD 1.0.
 
 - Namespace: `urn:example:invoice:v1`.
-- Request có `invoiceId`.
-- Response có `invoiceId`, `state`, `paidAmount` tùy chọn, `updatedAt` tùy chọn, `note` tùy chọn.
-- `state` dùng string với danh mục mã như `PENDING`, `PAID`; client có fallback nếu có mã mới.
-- Trường hợp operation thất bại có thể dùng SOAP Fault với typed `detail`.
+- Request contains `invoiceId`.
+- Response contains `invoiceId`, `state`, optional `paidAmount`, optional `updatedAt`, and optional `note`.
+- `state` uses string with documented codes such as `PENDING`, `PAID`; clients include a fallback for unrecognized future codes.
+- Operation failures can return a SOAP Fault with a typed `detail`.
 
-### 9.1. XSD hoàn chỉnh
+### 9.1. Complete XSD
 
-Artifact ví dụ tên `invoice-v1.xsd`:
+Sample artifact `invoice-v1.xsd`:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -300,11 +300,11 @@ Artifact ví dụ tên `invoice-v1.xsd`:
 </xs:schema>
 ```
 
-Thiết kế này dùng **global elements** cho WSDL message, giữ thứ tự XML rõ ràng, dùng string cho ID và status mở rộng, decimal cho tiền. Trường `updatedAt` cần chính sách UTC bổ sung vì XSD 1.0 không tự ép timezone. `note` cố ý biểu diễn absent/nil/empty để minh họa vấn đề tương tác; nếu không có nhu cầu nghiệp vụ, có thể bỏ nillable.
+This design uses **global elements** for WSDL messages, keeps XML ordering clean, uses strings for IDs and extensible status, and decimal for money. `updatedAt` needs an explicit UTC policy because XSD 1.0 does not enforce timezones natively. `note` intentionally illustrates absent/nil/empty for interoperability; if unnecessary for business logic, omit `nillable`.
 
-### 9.2. SOAP request/response đúng hợp đồng
+### 9.2. Contract-Compliant SOAP Request/Response
 
-Request SOAP 1.1 qua HTTP (địa chỉ và SOAPAction chỉ là ví dụ):
+SOAP 1.1 over HTTP request (URL and SOAPAction are illustrative):
 
 ```http
 POST /soap/invoice/v1 HTTP/1.1
@@ -343,11 +343,11 @@ Response:
 </soapenv:Envelope>
 ```
 
-Prefix có thể đổi từ `inv` sang bất kỳ tiền tố nào trỏ đúng URI; thứ tự `invoiceId`, `state`, `paidAmount`, `updatedAt`, `note` phải phù hợp `xs:sequence`.
+Prefix `inv` can be swapped for any prefix bound to the same URI; element sequence `invoiceId`, `state`, `paidAmount`, `updatedAt`, `note` must obey `xs:sequence`.
 
-### 9.3. Hai lỗi XSD mà client phải phát hiện
+### 9.3. Two XSD Errors Clients Should Catch
 
-**Sai namespace của trường con:**
+**Wrong child element namespace:**
 
 ```xml
 <inv:GetInvoiceStatusRequest xmlns:inv="urn:example:invoice:v1">
@@ -355,7 +355,7 @@ Prefix có thể đổi từ `inv` sang bất kỳ tiền tố nào trỏ đúng
 </inv:GetInvoiceStatusRequest>
 ```
 
-**Sai thứ tự `xs:sequence`:**
+**Wrong `xs:sequence` order:**
 
 ```xml
 <inv:GetInvoiceStatusResponse xmlns:inv="urn:example:invoice:v1">
@@ -365,13 +365,13 @@ Prefix có thể đổi từ `inv` sang bất kỳ tiền tố nào trỏ đúng
 </inv:GetInvoiceStatusResponse>
 ```
 
-XML vẫn đúng cú pháp nhưng không hợp lệ theo schema. Nếu client bỏ qua XSD, hai hệ thống có thể xử lý khác nhau; vì thế cần bật validation và test thông điệp thật.
+The XML is syntactically well-formed yet schema-invalid. If a client skips XSD validation, two systems may behave inconsistently; enable validation and test real messages.
 
-## 10. WSDL document/literal với các global elements
+## 10. Document/Literal WSDL with Global Elements
 
-WSDL 1.1 công bố operation, message, binding và endpoint. Với yêu cầu tương tác rộng, cấu trúc SOAP document/literal dùng một global element làm body wrapper thường dễ dùng hơn SOAP RPC/encoded cũ.
+WSDL 1.1 exposes operations, messages, bindings, and endpoints. For wide interoperability, SOAP document/literal using a global element as the body wrapper is usually far cleaner than legacy SOAP RPC/encoded.
 
-WSDL minh họa dưới đây tham chiếu `invoice-v1.xsd`. Địa chỉ `example.invalid` là placeholder, không phải máy chủ thật.
+The illustrative WSDL below references `invoice-v1.xsd`. `example.invalid` is a placeholder, not a real server.
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -437,18 +437,18 @@ WSDL minh họa dưới đây tham chiếu `invoice-v1.xsd`. Địa chỉ `examp
 </wsdl:definitions>
 ```
 
-Điểm cần kiểm tra:
+Items to verify:
 
-- `wsdl:part` tham chiếu global XSD element bằng `element`, không suy ra từ class Java.
-- Binding đặt `style="document"`, `use="literal"` và SOAPAction nhất quán với client.
-- Các wrapper Request/Response theo quy ước document/literal wrapped có ích cho nhiều tooling, nhưng **không đảm bảo** mọi client tạo chữ ký phương thức giống nhau.
-- `wsdl:fault` khai báo typed fault; server vẫn phải tạo SOAP Fault có `detail` đúng QName và cấu trúc.
-- Bộ XSD/WSDL phải được đóng gói để import `invoice-v1.xsd` giải quyết được trong build client, kể cả khi CI không có internet.
-- SOAP 1.2 có Envelope namespace, Fault format và media type khác SOAP 1.1; không tự thay binding mà giữ nguyên request SOAP.
+- `wsdl:part` references global XSD elements via `element`, never inferred from Java classes.
+- Binding sets `style="document"`, `use="literal"`, and `SOAPAction` aligned with clients.
+- Request/Response wrappers following document/literal wrapped conventions help many toolkits, yet **do not guarantee** every client generates identical method signatures.
+- `wsdl:fault` declares typed faults; the server must still produce SOAP Faults whose `detail` matches the QName and structure.
+- XSD/WSDL bundles must be packaged so importing `invoice-v1.xsd` resolves during client builds even without internet access in CI.
+- SOAP 1.2 uses a different Envelope namespace, Fault structure, and media type from SOAP 1.1; never change bindings without updating SOAP requests accordingly.
 
-## 11. Ánh xạ Spring-WS và JAXB
+## 11. Spring-WS and JAXB Mapping
 
-Spring-WS định tuyến payload theo QName. Ví dụ cấu trúc endpoint:
+Spring-WS routes payloads by QName. Illustrative endpoint structure:
 
 ```java
 @Endpoint
@@ -476,28 +476,28 @@ public class InvoiceEndpoint {
 }
 ```
 
-`InvoiceService` và `InvoiceContractMapper` là lớp ứng dụng giả định. `GetInvoiceStatusRequest` và `GetInvoiceStatusResponse` được hiểu là lớp JAXB đã sinh từ XSD; chữ ký cụ thể tùy tooling có thể yêu cầu `JAXBElement<T>`. Đây là ví dụ kiến trúc, không phải mã có thể chạy độc lập.
+`InvoiceService` and `InvoiceContractMapper` are hypothetical application classes. `GetInvoiceStatusRequest` and `GetInvoiceStatusResponse` represent JAXB classes generated from the XSD; actual signatures may require `JAXBElement<T>` depending on tooling. This is an architectural illustration, not standalone runnable code.
 
-Một số nguyên tắc:
+Core guidelines:
 
-- Tách JAXB DTO khỏi domain model để refactor backend không phá hợp đồng công khai.
-- Đừng lấy kiểu Java suy ra toàn bộ XSD constraint: `BigDecimal` không nói `totalDigits`, `nillable` hay `minOccurs`.
-- Bật/kiểm thử schema validation phù hợp, ví dụ interceptor hỗ trợ validation trong Spring-WS; việc dùng JAXB không có nghĩa mọi XSD facet luôn được kiểm tra tại runtime.
-- Phân biệt lỗi parse, lỗi schema, lỗi business, lỗi security, SOAP Fault và timeout không có SOAP response.
-- Khi định nghĩa typed SOAP Fault, cấu hình exception resolver phù hợp; WSDL `fault` không tự sinh chi tiết Fault.
-- `WebServiceTemplate` cần marshaller/unmarshaller và SOAPAction nếu binding yêu cầu; hành vi đọc Fault phụ thuộc cấu hình `FaultMessageResolver`.
+- Separate JAXB DTOs from domain models so backend refactoring never alters public contracts.
+- Never infer full XSD constraints from Java types alone: `BigDecimal` does not reveal `totalDigits`, `nillable`, or `minOccurs`.
+- Enable and test schema validation appropriately, such as Spring-WS validation interceptors; using JAXB does not mean every XSD facet is validated at runtime.
+- Distinguish parse errors, schema errors, business errors, security errors, SOAP Faults, and timeouts with no SOAP response.
+- When defining typed SOAP Faults, configure an appropriate exception resolver; WSDL `fault` does not generate fault details automatically.
+- `WebServiceTemplate` requires marshaler/unmarshaler and `SOAPAction` if mandated by the binding; fault handling depends on `FaultMessageResolver` configuration.
 
-Spring-WS có thể tạo WSDL bằng `DefaultWsdl11Definition` từ XSD ở một số cấu hình. Dù thuận tiện, hãy review WSDL được xuất: operation, binding, import, Fault, SOAPAction và địa chỉ. Nếu đối tác yêu cầu hợp đồng đã ký kết chính xác, có thể công bố WSDL tĩnh đã kiểm soát phiên bản.
+Spring-WS can generate WSDL via `DefaultWsdl11Definition` from XSD in some setups. Though convenient, review the emitted WSDL thoroughly: operations, bindings, imports, Faults, `SOAPAction`, and addresses. When partners demand an exact signed-off contract, publish a version-controlled static WSDL.
 
-## 12. Những lỗi liên nền tảng thường gặp
+## 12. Common Cross-Platform Issues
 
-### 12.1. JAXB và .NET sinh class khác nhau
+### 12.1. JAXB and .NET Generate Different Classes
 
-Khác biệt `JAXBElement`, property nullable hoặc `Specified` không nhất thiết là vấn đề. Hãy so sánh **XML marshal thực tế** trước khi sửa XSD chỉ để các lớp trông giống nhau.
+Differences in `JAXBElement`, nullable properties, or `Specified` flags are not necessarily bugs. Compare **actual marshaled XML** before altering the XSD just to make generated classes look similar.
 
-### 12.2. Enum được sinh cứng
+### 12.2. Hard-Generated Enums
 
-Khi dùng:
+When using:
 
 ```xml
 <xs:simpleType name="InvoiceStateType">
@@ -508,133 +508,133 @@ Khi dùng:
 </xs:simpleType>
 ```
 
-một server thêm `PARTIALLY_PAID` có thể làm client cũ không unmarshal được. Nếu trạng thái được mở rộng thường xuyên, `xs:string` cộng registry mã và fallback an toàn có thể thích hợp hơn. Với tập giá trị đóng cần validation mạnh, enum vẫn hữu ích nếu quản lý version.
+a server adding `PARTIALLY_PAID` can prevent legacy clients from unmarshaling. If statuses evolve frequently, `xs:string` plus a documented code registry and safe fallback may fit better. For closed sets needing strict validation, enums remain useful under disciplined versioning.
 
-### 12.3. Ngày giờ bị bỏ timezone
+### 12.3. Timestamps Dropping Timezones
 
-Java/client A có thể gửi `2026-11-27T02:00:00Z`, client B gửi `2026-11-27T09:00:00` và nghĩ hai giá trị bằng nhau. Bên nhận không thể suy timezone từ giá trị thứ hai. Cần quy định UTC/offset và test điều kiện biên.
+Client A may send `2026-11-27T02:00:00Z`, while Client B sends `2026-11-27T09:00:00` assuming they match. The receiver cannot infer a timezone from the second value. Enforce UTC/offset policies and test boundary conditions.
 
-### 12.4. Prefix, whitespace và thứ tự attribute
+### 12.4. Prefixes, Whitespace, and Attribute Order
 
-Không so XML theo chuỗi byte khi mục tiêu là so **ý nghĩa XML**. Prefix khác nhau có thể cùng QName; thứ tự attribute không mang ý nghĩa theo XML thông thường. Nhưng khi dùng XML Digital Signature/WS-Security, canonicalization và phần tử được ký rất quan trọng: tránh tự ý reserialize thông điệp đã ký.
+Never compare XML as raw byte strings when comparing **XML meaning**. Different prefixes can represent the same QName; attribute order carries no meaning in plain XML. However, with XML Digital Signatures/WS-Security, canonicalization and signed elements matter critically: never arbitrarily reserialize signed messages.
 
-### 12.5. Import WSDL thất bại
+### 12.5. WSDL Import Failures
 
-WSDL chạy trên máy phát triển nhưng client generator ở CI báo không tìm thấy schema do `schemaLocation` phụ thuộc mạng, TLS hoặc đường dẫn máy cá nhân. Cần đóng gói artifact, cố định version, dùng đường dẫn tương đối hoặc XML catalog đáng tin cậy.
+A WSDL works on a developer's laptop yet fails in CI client generators because `schemaLocation` depends on network access, TLS, or local machine paths. Package artifacts together, pin versions, and use relative paths or a reliable XML catalog.
 
-## 13. Versioning và tương thích hai chiều
+## 13. Versioning and Two-Way Compatibility
 
-Một thay đổi “có vẻ nhỏ” vẫn có thể phá client cũ:
+Even a "seemingly small" edit can break legacy clients:
 
-| Thay đổi | Nguy cơ |
+| Change | Risk |
 | --- | --- |
-| Đổi targetNamespace hoặc tên global element | Thay QName và định tuyến payload. |
-| Đổi thứ tự trong `xs:sequence` | Không qua schema validation. |
-| Thêm trường bắt buộc | Client cũ không gửi đủ dữ liệu. |
-| Thêm trường optional | Client/schema cũ có thể từ chối phần tử mới khi server gửi. |
-| Thêm giá trị `xs:enumeration` | Client cũ sinh enum không chấp nhận mã mới. |
-| Đổi `minOccurs`, `nillable`, default | Thay ngữ nghĩa absent/nil/value. |
-| Thu hẹp giới hạn số/độ dài | Dữ liệu từng hợp lệ có thể bị từ chối. |
-| Đổi SOAP version hoặc chính sách security | Client cũ không có binding/chứng chỉ phù hợp. |
+| Rename `targetNamespace` or global element | Breaks QNames and payload routing. |
+| Reorder elements in `xs:sequence` | Fails schema validation. |
+| Add a required field | Legacy clients omit the field. |
+| Add an optional field | Old client schemas may reject responses containing the new element. |
+| Add an `xs:enumeration` value | Old clients with generated enums reject the new code. |
+| Change `minOccurs`, `nillable`, default | Alters absent/nil/value semantics. |
+| Tighten numeric/length bounds | Previously valid data gets rejected. |
+| Change SOAP version or security policy | Legacy clients lack matching bindings/certificates. |
 
-**Backward compatibility** là khả năng client cũ tiếp tục làm việc với server mới theo kỳ vọng. **Forward compatibility** là khả năng client mới làm việc với server cũ hoặc chấp nhận mở rộng theo cơ chế đã thiết kế. Hai hướng cần kiểm thử riêng.
+**Backward compatibility** means older clients continue working against the new server as expected. **Forward compatibility** means newer clients work with older servers or safely tolerate designed extensions. Test both directions separately.
 
-Chiến lược thường dùng:
+Common strategies:
 
-1. Lưu XSD/WSDL có version trong source control và artifact repository.
-2. Dùng namespace có version, ví dụ `urn:example:invoice:v1`; với thay đổi phá vỡ rõ ràng, phát hành `v2` và kế hoạch migration.
-3. Giữ endpoint/contract cũ song song nếu đối tác nâng cấp theo lịch khác nhau.
-4. Định nghĩa cách client xử lý mã trạng thái hoặc mã lỗi không nhận biết.
-5. Không âm thầm thay đổi file WSDL tại đường dẫn cũ mà không thông báo và đánh giá tác động.
-6. Quản lý chính sách chứng chỉ và thuật toán tương thích qua các giai đoạn nâng cấp.
+1. Store versioned XSDs/WSDLs in source control and artifact repositories.
+2. Use versioned namespaces such as `urn:example:invoice:v1`; for clear breaking changes, release `v2` with a migration plan.
+3. Run old endpoints/contracts in parallel when partners upgrade on different schedules.
+4. Define how clients handle unrecognized status or error codes.
+5. Never silently overwrite a WSDL file at an existing URL without notifying partners and assessing impact.
+6. Coordinate certificate and cryptographic algorithm policies across upgrade phases.
 
-`minOccurs="0"` không tự đảm bảo việc thêm phần tử optional tương thích với client cũ; schema của client cũ vẫn có thể không biết phần tử mới.
+`minOccurs="0"` does not guarantee adding an optional element is safe for old clients; an old client's strict schema still knows nothing about the new element.
 
-## 14. Ma trận kiểm thử tương thích
+## 14. Interoperability Test Matrix
 
 ```mermaid
 flowchart TD
-    A[Chốt XSD/WSDL có version] --> B[Validate XML mẫu]
-    B --> C[Sinh Java/JAXB client]
-    B --> D[Sinh .NET client]
-    B --> E[Tạo client nền tảng thứ ba]
-    C --> F[Gửi SOAP request]
+    A[Freeze versioned XSD/WSDL] --> B[Validate sample XMLs]
+    B --> C[Generate Java/JAXB client]
+    B --> D[Generate .NET client]
+    B --> E[Build third-platform client]
+    C --> F[Send SOAP requests]
     D --> F
     E --> F
     F --> G[Spring-WS endpoint]
-    G --> H[Kiểm tra response, Fault và policy]
-    H --> I[Kiểm thử security và chứng chỉ]
-    I --> J[Đóng băng regression fixtures]
+    G --> H[Verify responses, Faults, and policies]
+    H --> I[Test security and certificates]
+    I --> J[Lock down regression fixtures]
 ```
 
-| Ca kiểm thử | Java/JAXB | .NET | Client khác |
+| Test Case | Java/JAXB | .NET | Other Client |
 | --- | --- | --- | --- |
-| Đọc WSDL/XSD và import | Pass | Pass | Pass |
-| Marshal đúng QName/namespace | Pass | Pass | Pass |
-| Đọc đúng decimal và dateTime offset | Pass | Pass | Pass |
-| Omitted/nil/empty phân biệt theo contract | Pass | Pass | Pass |
-| `xs:sequence` và list cardinality | Pass | Pass | Pass |
-| Mã trạng thái mới có fallback | Pass | Pass | Pass |
-| SOAP Fault typed `detail` | Pass | Pass | Pass |
-| Sai schema hoặc SOAP binding bị từ chối | Pass | Pass | Pass |
-| WS-Security/chứng chỉ khi áp dụng | Pass | Pass | Pass |
+| Read WSDL/XSD and resolve imports | Pass | Pass | Pass |
+| Marshal matching QNames/namespaces | Pass | Pass | Pass |
+| Parse decimal and dateTime offsets accurately | Pass | Pass | Pass |
+| Distinguish omitted/nil/empty per contract | Pass | Pass | Pass |
+| `xs:sequence` order and list cardinality | Pass | Pass | Pass |
+| Fallback for new status codes | Pass | Pass | Pass |
+| SOAP Fault with typed `detail` | Pass | Pass | Pass |
+| Reject bad schemas or SOAP bindings | Pass | Pass | Pass |
+| WS-Security/certificates where applicable | Pass | Pass | Pass |
 
-Toolchain ví dụ: JAXB/XJC, Apache CXF trên Java; Connected Services hoặc `dotnet-svcutil` trên .NET; Python SOAP client như Zeep. Phiên bản và tùy chỉnh codegen cần được ghi rõ; không giả định các công cụ sinh cùng kiểu dữ liệu.
+Example toolchains: JAXB/XJC, Apache CXF on Java; Connected Services or `dotnet-svcutil` on .NET; Python SOAP clients like Zeep. Document tool versions and codegen customizations; never assume different tools emit identical data types.
 
-### 14.1. Bộ dữ liệu biên
+### 14.1. Boundary Test Data
 
-- ID có số 0 đầu, chuỗi dài sát `maxLength`, ký tự sai pattern.
-- Decimal đúng/sai precision, giá trị 0, giá trị âm, lỗi định dạng theo locale.
-- DateTime có `Z`, có offset, thiếu offset để kiểm policy.
-- Optional field absent, nil, empty string, present.
-- Danh sách rỗng, một phần tử, nhiều phần tử, payload vượt giới hạn vận hành.
-- Namespace đúng với prefix khác, namespace sai, sai thứ tự, phần tử lạ.
-- Mã state mới, SOAP Fault có typed detail, lỗi kết nối không có SOAP response.
-- Dữ liệu Unicode, ký tự XML escape, chữ ký số và payload lớn nếu có.
+- IDs with leading zeros, strings near `maxLength`, pattern-violating characters.
+- Valid/invalid decimal precision, zero, negatives, locale-formatted strings.
+- DateTimes with `Z`, numeric offsets, and missing offsets to verify policy enforcement.
+- Optional fields tested across absent, nil, empty string, and populated states.
+- Empty list, single-item list, multi-item list, payloads exceeding operational caps.
+- Correct namespace with alternate prefix, wrong namespace, wrong element order, unknown elements.
+- New status codes, SOAP Faults with typed details, connection failures with no SOAP response.
+- Unicode data, escaped XML characters, digital signatures, and large payloads where relevant.
 
-Test object Java thuần không đủ. **XML qua mạng** là bằng chứng: client A marshal, server Spring-WS xử lý, client B unmarshal, và ngược lại khi có giao tiếp hai chiều.
+Unit testing Java objects alone is insufficient. **XML on the wire** is the real proof: Client A marshals, Spring-WS server processes, Client B unmarshals, and vice versa for bidirectional flows.
 
-## 15. Bảo mật XML và WS-Security cũng là vấn đề tương thích
+## 15. XML Security and WS-Security Are Also Interoperability Concerns
 
-XSD không thay thế cấu hình an toàn cho XML parser. Trong môi trường doanh nghiệp:
+XSD never replaces secure XML parser configuration. In enterprise deployments:
 
-- Chống external entities, DTD/entity expansion, giới hạn kích thước và độ sâu tài liệu; bảo vệ cơ chế tải schema từ nguồn không tin cậy.
-- Kiểm tra WS-Security profile thực tế: token, XML Signature, encryption, timestamp, replay, thuật toán và certificate trust.
-- Phân biệt TLS/mTLS trên kênh với chữ ký/mã hóa cấp thông điệp.
-- Đảm bảo các phần tử nghiệp vụ thực sự được ký và được ứng dụng xử lý đúng, tránh nhầm lẫn do XML wrapping.
-- Không sửa XML đã ký tùy ý; canonicalization và signature reference phải được stack security xử lý đúng.
-- Khi chứng chỉ hết hạn, thay khóa hoặc thay thuật toán, kiểm thử client cũ theo lịch rollout.
-- Không lộ private key, stack trace, SQL hay thông tin nội bộ trong SOAP Fault/log.
+- Block external entities and DTD/entity expansion, cap document size and depth, and protect schema loading from untrusted sources.
+- Verify the real WS-Security profile: tokens, XML Signatures, encryption, timestamps, replay protection, algorithms, and certificate trust.
+- Distinguish transport-level TLS/mTLS from message-level signatures/encryption.
+- Ensure business-critical elements are actually covered by signatures and processed accurately, avoiding XML signature wrapping bugs.
+- Never arbitrarily reserialize signed XML; canonicalization and signature references must be handled cleanly by the security stack.
+- When certificates expire or keys/algorithms rotate, test legacy clients against the rollout schedule.
+- Never expose private keys, stack traces, SQL, or internal secrets in SOAP Faults or logs.
 
-Spring-WS có thể phối hợp interceptor và WSS4J, nhưng chỉ dùng SOAP/XSD không tự động bật đầy đủ các cơ chế bảo mật. Cần kiểm thử client thực của đối tác với thông điệp đã ký.
+Spring-WS integrates interceptors and WSS4J, yet using SOAP/XSD does not automatically enable security controls. Test signed messages with actual partner clients.
 
-## 16. Checklist trước khi công bố hợp đồng
+## 16. Pre-Publication Contract Checklist
 
-- [ ] Namespace, QName và `elementFormDefault` nhất quán, không phụ thuộc prefix.
-- [ ] XSD chỉ dùng các tính năng đã được toàn bộ nền tảng mục tiêu thử nghiệm.
-- [ ] WSDL document/literal có request/response global element, `wsdl:part` và binding rõ.
-- [ ] Kiểu ID, decimal, dateTime và quy tắc locale/timezone được công bố.
-- [ ] `minOccurs`, `nillable`, empty string và empty list có ngữ nghĩa rõ.
-- [ ] Thứ tự `xs:sequence`, `xs:choice` và `maxOccurs` được thử với codegen thực.
-- [ ] XSD/WSDL import resolve được ở CI và môi trường đối tác.
-- [ ] Mã trạng thái/lỗi mới có chiến lược tương thích và fallback.
-- [ ] SOAP Fault, validation, timeout, retry và idempotency được phân biệt.
-- [ ] XML parser, WS-Security và chứng chỉ được cấu hình/kiểm thử đúng policy.
-- [ ] Có ma trận Java/.NET/nền tảng khác chạy thông điệp XML thật.
-- [ ] Mọi thay đổi contract được đánh giá trên client cũ, có chiến lược versioning.
+- [ ] Namespaces, QNames, and `elementFormDefault` are consistent and prefix-independent.
+- [ ] XSD uses only features verified across all target platforms.
+- [ ] Document/literal WSDL clearly defines request/response global elements, `wsdl:part`, and bindings.
+- [ ] ID, decimal, dateTime, and locale/timezone rules are explicitly documented.
+- [ ] `minOccurs`, `nillable`, empty strings, and empty lists have unambiguous semantics.
+- [ ] `xs:sequence`, `xs:choice`, and `maxOccurs` are tested with real codegen tools.
+- [ ] XSD/WSDL imports resolve cleanly in CI and partner environments.
+- [ ] New status/error codes have compatibility and fallback strategies.
+- [ ] SOAP Faults, validation, timeouts, retries, and idempotency are clearly separated.
+- [ ] XML parsers, WS-Security, and certificates are configured and tested against policy.
+- [ ] Cross-platform test matrix (Java/.NET/other) passes with real XML messages.
+- [ ] Every contract change is evaluated against legacy clients with a clear versioning plan.
 
-## 17. Bài tập áp dụng
+## 17. Applied Exercises
 
-**Bài tập 1 — Phân tích lỗi XML:** Dựa vào `invoice-v1.xsd`, tạo một request thiếu `invoiceId`, một response sai thứ tự, một response dùng số tiền `1.200,50` và một response chứa `note xsi:nil="true"`. Dự đoán và giải thích kết quả schema validation.
+**Exercise 1 — Analyzing XML Errors:** Based on `invoice-v1.xsd`, craft a request missing `invoiceId`, a misordered response, a response containing amount `1.200,50`, and a response containing `note xsi:nil="true"`. Predict and explain schema validation results.
 
-**Bài tập 2 — So sánh codegen:** Tạo Java/JAXB và .NET client từ cùng WSDL. Serialize `note` ở ba trạng thái absent/nil/empty; lưu XML để đối chiếu. Nếu kết quả khác contract, điều chỉnh binding hoặc đơn giản hóa schema.
+**Exercise 2 — Comparing Codegen:** Generate Java/JAXB and .NET clients from the same WSDL. Serialize `note` in absent, nil, and empty states; save and compare the resulting XML. If behavior diverges from the contract, adjust bindings or simplify the schema.
 
-**Bài tập 3 — Thiết kế version mới:** Thêm trạng thái `PARTIALLY_PAID` và trường `settledAt`. Lập bảng các client bị ảnh hưởng, đề xuất fallback, xác định thay đổi nào cần namespace version mới và viết contract tests cần thiết.
+**Exercise 3 — Designing a New Version:** Add status `PARTIALLY_PAID` and field `settledAt`. List affected clients, propose fallbacks, identify which edits require a new namespace version, and write the necessary contract tests.
 
-**Bài tập 4 — Xác thực security:** Dùng client thực để kiểm thử chữ ký XML, thời gian chứng chỉ, sai namespace và sai timestamp theo policy đã thống nhất; phân biệt lỗi XSD, lỗi SOAP binding và lỗi WS-Security.
+**Exercise 4 — Security Verification:** Use a real client to test XML signatures, certificate validity windows, wrong namespaces, and invalid timestamps per agreed policy; distinguish XSD errors, SOAP binding errors, and WS-Security errors.
 
-## 18. Kết luận
+## 18. Conclusion
 
-Một XSD có khả năng tương tác tốt là **hợp đồng XML được định nghĩa chính xác, có cách ánh xạ dự đoán được trên các nền tảng mục tiêu và được chứng minh bằng kiểm thử SOAP thực tế**. Những quyết định như namespace, kiểu decimal, dateTime, `xs:sequence`, `minOccurs` và `nillable` có ảnh hưởng trực tiếp đến độ ổn định của Java/JAXB, .NET và các SOAP client khác.
+An interoperable XSD is an **accurately defined XML contract whose mapping is predictable across target platforms and proven through real SOAP testing**. Choices around namespaces, decimal types, dateTime, `xs:sequence`, `minOccurs`, and `nillable` directly govern stability across Java/JAXB, .NET, and other SOAP clients.
 
-Trong Spring-WS, contract-first tách XSD/WSDL khỏi triển khai endpoint, cho phép ánh xạ JAXB, xử lý SOAP Fault, cấu hình interceptor và áp dụng WS-Security có kiểm soát. Việc quản lý version, thực hiện regression test đa nền tảng và xác thực chính sách bảo mật giúp hợp đồng tiếp tục vận hành ổn định khi các hệ thống tích hợp thay đổi.
+In Spring-WS, contract-first design decouples XSD/WSDL from endpoint implementation, enabling controlled JAXB mapping, SOAP Fault handling, interceptors, and WS-Security. Disciplined versioning, cross-platform regression tests, and security policy verification keep contracts running reliably as integrated systems evolve.

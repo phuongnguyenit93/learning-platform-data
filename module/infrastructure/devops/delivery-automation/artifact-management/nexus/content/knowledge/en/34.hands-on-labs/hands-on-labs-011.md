@@ -1,29 +1,29 @@
-# Tự đánh giá độ đúng, khả năng tái tạo build và chi phí vận hành
+# Self-Assessing Accuracy, Build Reproducibility, and Operational Cost
 
-Sonatype Nexus Repository giúp tập trung lưu trữ, proxy và phân phối artifact trong chuỗi build. Tuy nhiên, việc pipeline tải được một dependency chưa đủ để kết luận hệ thống đang vận hành tốt. Nhóm cần biết artifact có đúng nguồn và đúng phiên bản hay không, một commit có tạo lại được cùng kết quả trên runner mới hay không, và chi phí lưu trữ, truyền dữ liệu, build cùng vận hành có nằm trong giới hạn chấp nhận được hay không.
+Sonatype Nexus Repository centralizes artifact storage, proxying, and distribution in the build pipeline. However, a pipeline successfully downloading a dependency is not enough to conclude the system is operating properly. Teams need to know whether artifacts come from the right source and version, whether a commit produces the same output on a fresh runner, and whether storage, data transfer, compute, and operational costs stay within acceptable limits.
 
-Bài thực hành này xây dựng một phép đánh giá có thể lặp lại cho ba hệ sinh thái Maven, npm và Docker. Người học tạo một lượt chạy nền, kiểm tra luồng đọc và ghi qua Nexus, chạy lại trên môi trường sạch, so sánh dấu vân tay artifact, sau đó đo mức sử dụng tài nguyên và ước tính chi phí. Các phép thử dùng repository và runner dành riêng cho lab để không ảnh hưởng artifact hoặc pipeline production.
+This hands-on lab establishes a repeatable assessment across three ecosystems: Maven, npm, and Docker. Learners perform a baseline run, verify read and write flows through Nexus, rerun in clean environments, compare artifact fingerprints, and then measure resource usage and estimate costs. Tests use dedicated lab repositories and runners so production artifacts and pipelines are unaffected.
 
-## Mục tiêu và sản phẩm bàn giao
+## Objectives and Deliverables
 
-Sau bài thực hành, người học có thể:
+After completing this lab, learners will be able to:
 
-- Xác nhận dependency được lấy từ đúng hosted, proxy hoặc group repository trên Nexus.
-- Phát hiện cấu hình cho phép ghi sai repository, ghi đè release hoặc dùng quyền rộng hơn nhu cầu.
-- Tái tạo build từ commit cố định trên runner không có cache cục bộ và so sánh kết quả bằng checksum hoặc digest.
-- Phân biệt cache của runner với cache proxy trên Nexus khi phân tích thời gian và lưu lượng.
-- Ước tính chi phí theo dung lượng lưu trữ, truyền dữ liệu, thời gian compute, backup và công vận hành.
-- Đề xuất thay đổi có số liệu hỗ trợ về quyền, retention, cache và quy mô hạ tầng.
+- Confirm dependencies are fetched from the intended hosted, proxy, or group repository on Nexus.
+- Detect configurations that permit writing to the wrong repository, overwriting releases, or granting overly broad permissions.
+- Reproduce a build from a fixed commit on runners without local caches and compare outputs by checksum or digest.
+- Distinguish runner-local caches from Nexus proxy caches when analyzing duration and traffic.
+- Estimate monthly cost across storage, data transfer, compute, backups, and operational effort.
+- Propose data-backed adjustments to permissions, retention, caching, and infrastructure sizing.
 
-Sản phẩm cuối cùng là một phiếu kết quả gồm cấu hình repository, bằng chứng request, kết quả kiểm tra tính toàn vẹn, kết quả build lặp lại, số liệu tài nguyên, phép tính chi phí và các hành động cần thực hiện.
+The final deliverable is a results worksheet containing repository configurations, request evidence, integrity check results, repeatable build results, resource metrics, cost calculations, and follow-up action items.
 
-## Bối cảnh và sơ đồ lab
+## Scenario and Lab Diagram
 
-Giả sử một nhóm phát triển dịch vụ nội bộ cần dùng thư viện Maven, package npm và image Docker. Nexus cung cấp các điểm đọc qua group repository và các điểm ghi riêng cho artifact do tổ chức phát hành.
+Assume an internal service development team uses Maven libraries, npm packages, and Docker images. Nexus provides read endpoints via group repositories and separate write endpoints for artifacts published by the organization.
 
 ```mermaid
 flowchart LR
-    CI[Runner CI sạch] --> MG[Maven group]
+    CI[Clean CI runner] --> MG[Maven group]
     CI --> NG[npm group]
     CI --> DG[Docker group]
     MG --> MH[Maven hosted]
@@ -40,33 +40,33 @@ flowchart LR
     CI -->|Push image| DH
 ```
 
-Tên repository và endpoint trong lab là giá trị minh họa. Thay bằng cấu hình của môi trường thử nghiệm đang sử dụng. Mô hình có thể chỉ triển khai một hoặc hai hệ sinh thái; ghi rõ phần không áp dụng trong phiếu kết quả.
+Repository names and endpoints in this lab are illustrative. Replace them with your test environment's configuration. The model may cover only one or two ecosystems; mark non-applicable sections clearly in the results worksheet.
 
-| Thành phần | Ví dụ | Vai trò |
+| Component | Example | Role |
 |---|---|---|
-| Maven group | `maven-public` | Điểm đọc dependency và plugin Maven |
-| Maven hosted | `maven-releases` | Lưu release do tổ chức phát hành |
-| Maven proxy | `maven-central` | Proxy Maven Central hoặc upstream đã duyệt |
-| npm group | `npm-all` | Điểm đọc package nội bộ và package proxy |
-| npm hosted | `npm-internal` | Lưu package do nhóm phát hành |
-| npm proxy | `npmjs-proxy` | Proxy npm registry đã duyệt |
-| Docker group | `docker-all` | Điểm pull image qua các thành viên group |
-| Docker hosted | `docker-internal` | Lưu image nội bộ được build |
-| Docker proxy | `docker-hub-proxy` | Proxy registry upstream đã duyệt |
+| Maven group | `maven-public` | Read endpoint for Maven dependencies and plugins |
+| Maven hosted | `maven-releases` | Stores releases published by the organization |
+| Maven proxy | `maven-central` | Proxies Maven Central or approved upstreams |
+| npm group | `npm-all` | Read endpoint for internal and proxied packages |
+| npm hosted | `npm-internal` | Stores packages published by the team |
+| npm proxy | `npmjs-proxy` | Proxies the approved npm registry |
+| Docker group | `docker-all` | Pull endpoint across group members |
+| Docker hosted | `docker-internal` | Stores internally built images |
+| Docker proxy | `docker-hub-proxy` | Proxies approved upstream registries |
 
-## Chuẩn bị
+## Preparation
 
-### Quyền và môi trường
+### Permissions and environment
 
-Chuẩn bị một project có pipeline build thực tế hoặc một project mẫu đại diện cho dịch vụ của nhóm. Chọn một commit cố định và ghi lại mã commit. Cần có quyền đọc repository group, quyền ghi vào hosted repository thử nghiệm và quyền xem log hoặc số liệu dung lượng Nexus. Nếu không có quyền quản trị Nexus, nhờ quản trị viên cung cấp số liệu blob store, request log và cấu hình cleanup cần thiết; không dùng tài khoản quản trị để chạy job CI.
+Prepare a project with a real build pipeline or a sample project representative of your team's services. Select a fixed commit and record the commit SHA. You need read access to group repositories, write access to test hosted repositories, and access to Nexus logs or storage metrics. If you lack Nexus admin rights, ask an administrator for blob store metrics, request logs, and cleanup settings; never use an admin account to run CI jobs.
 
-Tạo một runner tạm thời hoặc runner có workspace và cache riêng. Với Docker, nên dùng daemon hoặc builder dùng một lần. Dùng tài khoản CI chỉ có quyền đọc trên group và quyền ghi tối thiểu trên hosted repository được giao. Đưa token vào secret store của CI. Không lưu token trong Git, không in biến môi trường ra log và không đưa thông tin xác thực vào phiếu bàn giao.
+Provision an ephemeral runner or a runner with isolated workspace and caches. For Docker, use an isolated daemon or disposable builder. Use a CI account with only read access on groups and minimal write access on assigned hosted repositories. Store tokens in the CI secret store. Never save tokens in Git, print environment variables to logs, or include credentials in handover worksheets.
 
-Chạy lab trên repository thử nghiệm hoặc namespace riêng. Không thử ghi đè release thật, không xóa cache proxy production, không chạy cleanup hay compact trên blob store production trong bài thực hành này. Nếu cần thử chính sách từ chối ghi đè, tạo một tọa độ hoặc tag dùng riêng cho lab.
+Run the lab in dedicated test repositories or namespaces. Never attempt to overwrite real releases, clear production proxy caches, or run cleanup/compaction on production blob stores during this lab. To test overwrite-denial policies, create dedicated lab coordinates or tags.
 
-### Ghi thông số đầu vào
+### Record input parameters
 
-Điền các endpoint và biến môi trường tương ứng. Các tên biến dưới đây chỉ là quy ước cho ví dụ lệnh:
+Fill in the corresponding endpoints and environment variables. The variable names below are conventions for command examples:
 
 ```text
 NEXUS_MAVEN_GROUP_URL=https://nexus.example.com/repository/maven-public/
@@ -75,31 +75,31 @@ NEXUS_NPM_GROUP_URL=https://nexus.example.com/repository/npm-all/
 NEXUS_NPM_HOSTED_URL=https://nexus.example.com/repository/npm-lab/
 NEXUS_DOCKER_GROUP=nexus.example.com:18443
 NEXUS_DOCKER_HOSTED=nexus.example.com:18444
-CI_COMMIT_SHA=<commit-co-dinh-cua-lab>
+CI_COMMIT_SHA=<fixed-lab-commit>
 ```
 
-Đặt username, password và token trong secret store của CI, ví dụ `NEXUS_USERNAME`, `NEXUS_PASSWORD`, `NEXUS_NPM_TOKEN` và `NEXUS_DOCKER_PASSWORD`. Không điền giá trị bí mật vào tài liệu này. Ghi lại phiên bản Maven, npm, Node.js, Docker/BuildKit và image runner vì thay đổi toolchain có thể làm kết quả build khác nhau.
+Place usernames, passwords, and tokens in the CI secret store, such as `NEXUS_USERNAME`, `NEXUS_PASSWORD`, `NEXUS_NPM_TOKEN`, and `NEXUS_DOCKER_PASSWORD`. Do not enter real secrets into this document. Record Maven, npm, Node.js, Docker/BuildKit, and runner image versions because toolchain changes can alter build outputs.
 
-## Phần 1 — Lập đường cơ sở
+## Part 1 — Establish a Baseline
 
-Chạy pipeline hiện tại với cách cấu hình thông thường của nhóm. Chưa thay cache hoặc repository trong lượt này. Ghi lại:
+Run the existing pipeline using the team's normal configuration without changing caches or repositories yet. Record:
 
-- Commit, phiên bản công cụ, runner và trạng thái thành công/thất bại.
-- Thời gian từ lúc job bắt đầu tới khi build và test hoàn tất.
-- Thời gian cài dependency, thời gian build và thời gian publish nếu có.
-- Dung lượng artifact đầu ra, checksum hoặc digest nếu pipeline đã tạo.
-- Số liệu request và lưu lượng Nexus có thể truy xuất cho job.
-- Trạng thái cache của Maven, npm, Docker và BuildKit.
+- Commit, tool versions, runner, and pass/fail status.
+- Total duration from job start until build and tests finish.
+- Dependency installation time, build time, and publish time if applicable.
+- Output artifact size, checksums, or digests if produced by the pipeline.
+- Retrievable Nexus request counts and traffic metrics for the job.
+- Cache state for Maven, npm, Docker, and BuildKit.
 
-Lượt chạy này là mốc so sánh hiệu năng của pipeline đang dùng. Nếu job thành công, điều đó chưa chứng minh dependency đã được tải qua Nexus: cache runner có thể đã chứa toàn bộ dependency hoặc image. Ghi rõ các cache hiện hữu để tránh xem lượt chạy nền là bằng chứng kiểm chứng nguồn.
+This run serves as the performance baseline for the current pipeline. A passing job alone does not prove dependencies were fetched through Nexus: runner caches may already have held all dependencies or images. Explicitly document existing caches so the baseline run is not mistaken for source verification.
 
-## Phần 2 — Kiểm tra độ đúng của artifact và quyền repository
+## Part 2 — Verify Artifact Accuracy and Repository Permissions
 
-### Kiểm tra đường đọc và đường ghi
+### Verify read and write paths
 
-Đối chiếu cấu hình CI với sơ đồ repository đã thống nhất. Các bước resolve dependency cần dùng group repository; bước publish cần dùng hosted repository tương ứng. Kiểm tra cả cấu hình trong pipeline lẫn cấu hình mà công cụ thực sự nhận được.
+Compare CI configuration against the agreed repository diagram. Dependency resolution steps must use group repositories; publishing steps must use the corresponding hosted repositories. Inspect both pipeline configuration and the effective configuration received by the tools.
 
-Với Maven, dùng mirror trỏ tới group trong `settings.xml`. Ví dụ cấu hình tối giản:
+For Maven, use a mirror pointing to the group in `settings.xml`. Minimal configuration example:
 
 ```xml
 <settings>
@@ -120,53 +120,53 @@ Với Maven, dùng mirror trỏ tới group trong `settings.xml`. Ví dụ cấu
 </settings>
 ```
 
-`id` trong `server` khớp với `id` của mirror. Với npm, kiểm tra `registry` và scope registry trong `.npmrc`; trường xác thực phải khớp hostname cùng path của endpoint. Với Docker, kiểm tra mọi lệnh `FROM`, `pull` và `push`: image nền cần được lấy qua Docker group, còn image do pipeline phát hành cần được đẩy tới Docker hosted. Đăng nhập Nexus ở một bước riêng không đảm bảo các lệnh sau tự động dùng endpoint đó.
+The `id` in `server` matches the mirror's `id`. For npm, inspect `registry` and scoped registries in `.npmrc`; auth entries must match the endpoint hostname and path. For Docker, check every `FROM`, `pull`, and `push` command: base images should be pulled through the Docker group, while pipeline-built images must be pushed to Docker hosted. Logging into Nexus in a separate step does not guarantee subsequent commands automatically use that endpoint.
 
-Kiểm tra request log hoặc giao diện quản trị Nexus để xác nhận request từ runner đến đúng repository. Đối chiếu thời điểm, principal, đường dẫn artifact và trạng thái HTTP với log CI. Nếu proxy cache đã có artifact, Nexus vẫn phải ghi nhận request từ runner dù không có lượt tải mới từ upstream.
+Inspect Nexus request logs or the admin UI to verify runner requests hit the intended repositories. Correlate timestamps, principals, artifact paths, and HTTP statuses against CI logs. If the proxy cache already holds the artifact, Nexus must still record the runner request even when no upstream fetch occurs.
 
-### Kiểm tra quyền tối thiểu và chính sách ghi
+### Verify least privilege and write policies
 
-Dùng tài khoản CI dành cho lab để thực hiện các thao tác sau:
+Using the lab CI account, perform the following checks:
 
-1. Đọc một dependency đã được phép qua group repository.
-2. Thử publish một artifact thử nghiệm vào hosted repository được chỉ định.
-3. Thử ghi vào group repository bằng một tọa độ hoặc tag thử nghiệm. Kết quả mong đợi là bị từ chối nếu group chỉ được thiết kế cho đọc.
-4. Kiểm tra hành vi khi publish lại cùng release hoặc cùng tag thử nghiệm. Kết quả phải phù hợp với chính sách phát hành mà nhóm đã chọn.
+1. Read an authorized dependency through the group repository.
+2. Attempt to publish a test artifact to the designated hosted repository.
+3. Attempt to write to the group repository using test coordinates or tags. The expected outcome is denial if the group is designed as read-only.
+4. Test behavior when republishing the same release or test tag. Results must align with the team's release policy.
 
-Maven release thường nên được bảo vệ khỏi redeploy; snapshot có thể có quy tắc cập nhật riêng. Với npm và Docker, hành vi ghi đè phụ thuộc cấu hình repository và quy trình phát hành. Không mặc định mọi định dạng đều có cùng cơ chế bất biến. Nếu hệ thống không ngăn việc thay thế một tag, nhóm cần xác định biện pháp kiểm soát như quyền publish giới hạn, tag theo phiên bản, lưu digest và kiểm tra trước khi phát hành.
+Maven releases should normally be protected against redeploys; snapshots may follow separate update rules. For npm and Docker, overwrite behavior depends on repository settings and release workflows. Do not assume every format shares the same immutability mechanism. If the registry does not prevent replacing a tag, the team must enforce controls such as restricted publish rights, versioned tags, digest recording, and pre-release checks.
 
-Ghi nhận thao tác nào được phép, thao tác nào bị từ chối và repository đã xử lý request. Nếu tài khoản CI có thể xóa, quản trị repository hoặc ghi vào kho không thuộc phạm vi job, đánh dấu là phát hiện cần thu hẹp quyền.
+Record which operations succeeded, which were denied, and which repository handled each request. If the CI account can delete, administer repositories, or write outside job scope, flag it as a finding to narrow permissions.
 
-### Kiểm tra tính toàn vẹn
+### Verify integrity
 
-Chọn ít nhất một artifact đầu vào và một artifact đầu ra của mỗi hệ sinh thái được sử dụng. Lấy checksum từ nguồn phát hành đáng tin cậy hoặc từ manifest được pipeline tạo ra. Với file tải về, tính SHA-256 tại runner:
+Select at least one input artifact and one output artifact for each ecosystem in use. Obtain checksums from an authoritative release source or a pipeline-generated manifest. For downloaded files, compute SHA-256 on the runner:
 
 ```bash
 sha256sum path/to/artifact
 ```
 
-So sánh kết quả với checksum đã được lưu độc lập. Với Maven, ghi tọa độ groupId/artifactId/version và checksum của file JAR hoặc POM. Với npm, kiểm tra `package-lock.json` và trường `integrity`, đồng thời ghi phiên bản package thực tế. Với Docker, ghi image reference cùng digest manifest; tag đơn thuần có thể được trỏ sang nội dung khác theo chính sách registry.
+Compare results against independently stored checksums. For Maven, record groupId/artifactId/version coordinates and the JAR or POM checksum. For npm, check `package-lock.json` and the `integrity` field, and record the actual resolved package version. For Docker, record the image reference along with the manifest digest; a bare tag can be repointed to different content depending on registry policy.
 
-Không xem checksum do chính bước tải xuống vừa tính là bằng chứng độc lập về tính đúng. Checksum chỉ có ý nghĩa đối chiếu khi giá trị kỳ vọng đến từ nguồn tin cậy, chẳng hạn metadata phát hành đã xác minh, manifest được lưu cùng bản build đã ký hoặc digest đã được phê duyệt.
+Never treat a checksum computed solely from the download step itself as independent proof of authenticity. Checksums validate integrity only when compared against expected values from a trusted source, such as verified release metadata, a signed build manifest, or an approved digest.
 
-## Phần 3 — Đo khả năng tái tạo build
+## Part 3 — Measure Build Reproducibility
 
-### Cố định đầu vào
+### Pin inputs
 
-Trước khi chạy lại, khóa các yếu tố có thể làm thay đổi kết quả:
+Before rerunning, lock down factors that could alter output:
 
-- Dùng cùng commit và cùng cấu hình build; ghi lại biến build có ảnh hưởng tới nội dung artifact.
-- Khai báo phiên bản dependency, plugin và toolchain rõ ràng. Maven cần kiểm tra cả plugin, parent POM và BOM; npm cần lockfile được commit; Dockerfile cần pin image nền bằng digest khi yêu cầu độ tái tạo cao.
-- Dùng image runner và phiên bản công cụ cố định. Ghi lại kiến trúc CPU, hệ điều hành và phiên bản Docker/BuildKit nếu chúng ảnh hưởng output.
-- Bảo đảm build không lấy dữ liệu động từ URL ngoài luồng dependency đã khai báo, chẳng hạn script cài binary không khóa phiên bản.
+- Use the exact same commit and build configuration; document build variables that affect artifact contents.
+- Explicitly declare dependency, plugin, and toolchain versions. Maven must check plugins, parent POMs, and BOMs; npm requires a committed lockfile; Dockerfiles should pin base images by digest when high reproducibility is required.
+- Use fixed runner images and tool versions. Record CPU architecture, OS, and Docker/BuildKit versions if they affect output.
+- Ensure builds do not pull unpinned dynamic inputs outside declared dependency channels, such as unversioned binary installer scripts.
 
-Nexus cung cấp một điểm phân phối artifact tập trung và cache proxy; bản thân Nexus không làm cho build trở nên tái lập. Kết quả còn phụ thuộc việc khóa dependency, toolchain, cấu hình build và các dữ liệu đầu vào khác.
+Nexus provides centralized artifact distribution and a proxy cache; Nexus alone does not make builds reproducible. Reproducibility also depends on pinned dependencies, toolchains, build configurations, and inputs.
 
-### Chạy trên hai môi trường sạch
+### Run on two clean environments
 
-Tạo hai runner độc lập hoặc hai lượt chạy trên runner dùng một lần. Mỗi lượt cần workspace mới, local cache mới và không import cache Docker/BuildKit từ lần trước. Chỉ cho runner truy cập Nexus cùng các dịch vụ nội bộ thật sự cần cho pipeline; chặn đường tải dependency trực tiếp từ registry công cộng trong phạm vi môi trường lab. Nexus vẫn cần kết nối upstream của proxy nếu artifact chưa có trong proxy cache.
+Provision two independent runners or two runs on ephemeral runners. Each run needs a fresh workspace, fresh local caches, and no imported Docker/BuildKit caches from prior runs. Allow runners to reach only Nexus and genuinely required internal services; block direct downloads from public registries within the lab scope. Nexus still needs upstream access for its proxies if an artifact is not yet cached.
 
-Với Maven, chỉ định local repository riêng cho mỗi lượt:
+For Maven, specify a dedicated local repository per run:
 
 ```bash
 set -eu
@@ -178,7 +178,7 @@ mvn -B -s ci/settings.xml \
   "-Dmaven.repo.local=${MAVEN_REPO}" clean verify
 ```
 
-Với npm, dùng `npm ci` theo lockfile và cache mới:
+For npm, use `npm ci` against the lockfile with a fresh cache:
 
 ```bash
 set -eu
@@ -189,162 +189,162 @@ test ! -e "$NPM_CACHE"
 npm ci --cache "$NPM_CACHE" --prefer-online
 ```
 
-Đảm bảo `.npmrc` hiệu lực của job trỏ tới npm group. Ví dụ cấu hình cho môi trường lab:
+Ensure the job's effective `.npmrc` points to the npm group. Example lab configuration:
 
 ```ini
 registry=https://nexus.example.com/repository/npm-all/
 //nexus.example.com/repository/npm-all/:_authToken=${NEXUS_NPM_TOKEN}
 ```
 
-Đường dẫn xác thực phải khớp hostname và path của registry. Nếu pipeline dùng pnpm, Yarn hoặc công cụ khác, giữ đúng package manager của dự án và cấp cache riêng cho nó; không đổi công cụ giữa hai lượt so sánh.
+The auth path must match the registry hostname and path. If the pipeline uses pnpm, Yarn, or another tool, keep the project's actual package manager and give it a fresh cache; do not switch tools between the two comparison runs.
 
-Với Docker, dùng daemon/builder mới, image nền tham chiếu qua Docker group và tắt cache layer cho lượt đánh giá:
+For Docker, use a fresh daemon/builder, reference base images through the Docker group, and disable layer caching for the evaluation run:
 
 ```bash
 docker build --pull --no-cache \
   -t "$NEXUS_DOCKER_HOSTED/team/service:${CI_COMMIT_SHA}" .
 ```
 
-Lệnh trên minh họa việc tạo image mới; Dockerfile phải chỉ rõ registry Nexus trong `FROM`. Nếu pipeline dùng BuildKit cache từ xa, không import cache đó trong hai lượt kiểm tra. Khi cần xác minh publish, push image vào Docker hosted thử nghiệm và lưu digest trả về.
+This command illustrates building a fresh image; the Dockerfile must explicitly reference the Nexus registry in `FROM`. If the pipeline uses remote BuildKit caching, do not import that cache during the two test runs. When verifying publish, push the image to the test Docker hosted repository and record the returned digest.
 
-### So sánh kết quả
+### Compare outputs
 
-Với mỗi lượt, lưu log build, danh sách dependency, phiên bản công cụ, kích thước artifact và checksum SHA-256 hoặc digest OCI. So sánh đầu ra giữa hai lượt chạy cùng commit.
+For each run, save build logs, dependency lists, tool versions, artifact sizes, and SHA-256 checksums or OCI digests. Compare outputs between the two runs from the same commit.
 
-| Kết quả | Diễn giải | Hành động |
+| Result | Interpretation | Action |
 |---|---|---|
-| Checksum/digest giống nhau | Đầu ra phù hợp với mức tái tạo đã kiểm tra | Lưu bằng chứng và cấu hình đầu vào |
-| Checksum khác nhưng nội dung logic tương đương | Có thể có timestamp, metadata, thứ tự file hoặc thông tin build thay đổi | Kiểm tra cấu hình reproducible build và metadata trong artifact |
-| Dependency hoặc phiên bản công cụ khác | Đầu vào chưa được khóa hoặc cấu hình runner khác nhau | Khóa version, lockfile, image runner và plugin |
-| Lượt chạy sạch không tải được artifact | Group, proxy, quyền, upstream hoặc network policy có vấn đề | Đối chiếu log CI, request log Nexus và log proxy |
-| Build thành công nhưng không có request Nexus | Cache ngoài dự kiến hoặc công cụ đang dùng endpoint khác | Kiểm tra cache, URL trong lockfile, mirror và mọi lệnh pull |
+| Identical checksums/digests | Output meets the tested reproducibility level | Save evidence and input configurations |
+| Different checksums with logically equivalent content | Timestamps, metadata, file ordering, or build info may vary | Check reproducible-build settings and embedded metadata |
+| Different dependencies or tool versions | Inputs were not fully pinned or runner configs differed | Pin versions, lockfiles, runner images, and plugins |
+| Clean run cannot download artifacts | Issue with group, proxy, permissions, upstream, or network policy | Correlate CI logs, Nexus request logs, and proxy logs |
+| Build succeeds with no Nexus requests | Unexpected cache or tool using a different endpoint | Check caches, lockfile URLs, mirrors, and all pull commands |
 
-Không phải mọi định dạng artifact đều mặc định tạo ra byte giống hệt nhau. Nếu nhóm yêu cầu reproducible build ở mức byte, cần cấu hình công cụ build để loại bỏ timestamp và metadata biến thiên, đồng thời cố định môi trường. Nếu chỉ cần tái tạo chức năng, phải định nghĩa rõ phép kiểm tra tương đương, ví dụ cùng dependency graph, cùng test và cùng digest image nền; không đánh dấu đạt chỉ dựa trên việc pipeline kết thúc với mã 0.
+Not every artifact format produces byte-for-byte identical output by default. If your team requires byte-level reproducible builds, configure build tools to strip variable timestamps and metadata and freeze the environment. If only functional reproducibility is required, define explicit equivalence checks—such as identical dependency graphs, passing tests, and identical base image digests—rather than marking pass solely because the pipeline exited with code 0.
 
-### Phân biệt cache runner và cache Nexus
+### Distinguish runner cache from Nexus cache
 
-Sau hai lượt cache sạch ở runner, có thể chạy thêm một lượt với cùng commit để quan sát hiệu năng khi proxy cache đã ấm. Ghi riêng:
+After the two clean-runner runs, execute one additional run on the same commit to observe performance when caches are warm. Record separately:
 
-- Cache runner: Maven local repository, npm cache, Docker image/layer và BuildKit cache.
-- Cache Nexus: artifact đã được proxy repository lưu trên máy chủ Nexus.
-- Upstream: registry hoặc repository bên ngoài mà Nexus proxy truy cập khi cache miss.
+- Runner cache: Maven local repository, npm cache, Docker image/layer cache, and BuildKit cache.
+- Nexus cache: artifacts already stored by proxy repositories on the Nexus server.
+- Upstream: external registries or repositories Nexus proxies contact on a cache miss.
 
-Nếu runner sạch vẫn gửi request tới Nexus và build thành công, đó là bằng chứng luồng phân phối hoạt động. Nếu Nexus không tải lại từ upstream, có thể proxy cache đã phục vụ artifact. Không xóa cache proxy production để ép cache miss. Nếu cần kiểm tra hành vi cache miss, dùng proxy repository thử nghiệm và một artifact chưa được cache trong môi trường đó.
+If a clean runner still sends requests to Nexus and builds successfully, that proves the distribution flow works. If Nexus does not re-fetch from upstream, the proxy cache served the artifact. Never clear a production proxy cache to force a cache miss. If you need to test cache-miss behavior, use a test proxy repository and an artifact not yet cached in that environment.
 
-## Phần 4 — Đo chi phí vận hành
+## Part 4 — Measure Operational Cost
 
-### Thu thập số liệu
+### Collect metrics
 
-Chọn một khoảng đo đủ dài để bao gồm nhiều pipeline và chu kỳ cleanup, chẳng hạn một tuần hoặc một chu kỳ phát hành. Với mỗi job, ghi thời gian build, thời gian chờ, số byte tải từ Nexus, số byte publish, số lần request, số lần retry và trạng thái thành công. Với Nexus, ghi dung lượng blob store đầu kỳ/cuối kỳ, mức tăng theo repository hoặc định dạng nếu giao diện quản trị cung cấp, lưu lượng mạng, CPU/RAM và thời gian gián đoạn.
+Choose a measurement window long enough to span multiple pipelines and cleanup cycles, such as one week or one release cycle. For each job, record build duration, queue wait time, bytes downloaded from Nexus, bytes published, request counts, retry counts, and success status. For Nexus, record starting/ending blob store capacity, growth by repository or format if available in the admin UI, network traffic, CPU/RAM, and downtime.
 
-Ghi riêng dữ liệu backup: dung lượng bản sao, số bản giữ lại, thời gian tạo và thời gian phục hồi thử nghiệm. Nếu backup lưu sang object storage hoặc vùng khác, ghi chi phí lưu trữ và truyền dữ liệu tương ứng. Ghi thời gian nhân sự dành cho xử lý lỗi, cấp quyền, dọn repository và bảo trì.
+Record backup metrics separately: backup size, retained copies, backup duration, and drill restore duration. If backups are stored in object storage or another region, include corresponding storage and data-transfer costs. Track staff hours spent troubleshooting, managing permissions, cleaning repositories, and performing maintenance.
 
-| Nhóm chi phí | Số liệu cần thu | Ví dụ nguồn đo |
+| Cost category | Metrics to collect | Example measurement sources |
 |---|---|---|
-| Lưu trữ | Dung lượng blob store, tăng trưởng theo ngày/tháng, dung lượng backup | Dashboard Nexus, hệ thống lưu trữ và backup |
-| Truyền dữ liệu | Byte từ runner tới Nexus, byte từ Nexus tới upstream, byte publish | Network metrics, proxy logs, CI logs |
-| Compute | CPU/RAM và thời gian phục vụ Nexus; phút runner cho mỗi build | Monitoring Nexus và CI |
-| Vận hành | Giờ quản trị, xử lý incident, cập nhật và kiểm tra restore | Timesheet hoặc nhật ký vận hành |
-| Độ tin cậy | Job thất bại do Nexus, thời gian gián đoạn, thời gian phục hồi | CI history và incident records |
+| Storage | Blob store size, daily/monthly growth, backup size | Nexus dashboard, storage and backup systems |
+| Data transfer | Bytes from runners to Nexus, Nexus to upstream, published bytes | Network metrics, proxy logs, CI logs |
+| Compute | CPU/RAM and uptime for Nexus; runner minutes per build | Nexus and CI monitoring |
+| Operations | Admin hours, incident handling, upgrades, restore drills | Timesheets or operational logs |
+| Reliability | Jobs failed due to Nexus, downtime, recovery time | CI history and incident records |
 
-Không cộng trùng lưu lượng cùng một request ở nhiều điểm đo. Ví dụ byte runner tải từ Nexus và byte Nexus tải từ upstream là hai chặng khác nhau; chúng có thể đều phát sinh chi phí nhưng phải gắn đúng đơn giá của từng chặng.
+Do not double-count traffic for the same request across measurement points. For example, bytes transferred from Nexus to a runner and bytes fetched by Nexus from upstream are two distinct hops; both may incur cost, but each must be multiplied by its own unit rate.
 
-### Ước tính dung lượng và chi phí
+### Estimate capacity and cost
 
-Nếu có số liệu dung lượng blob store ở hai thời điểm, ước tính tăng trưởng tháng theo công thức:
+Given blob store size measurements at two points in time, estimate monthly growth using:
 
 \[
 G_{month}=\frac{S_{end}-S_{start}}{D}\times 30
 \]
 
-Trong đó \(S_{start}\) và \(S_{end}\) là dung lượng cùng đơn vị, còn \(D\) là số ngày giữa hai lần đo. Đây là ước tính tuyến tính; cần kiểm tra lại khi có đợt phát hành lớn, retention thay đổi hoặc cleanup chạy theo lịch.
+Where \(S_{start}\) and \(S_{end}\) are capacities in the same unit, and \(D\) is the number of days between measurements. This is a linear estimate; revisit it around major releases, retention changes, or scheduled cleanups.
 
-Ước tính chi phí tháng bằng các thành phần có đơn giá thực tế của tổ chức:
+Estimate monthly cost using your organization's actual unit rates:
 
 \[
 C_{month}=S\times R_s+B_{out}\times R_{out}+B_{up}\times R_{up}+H_n\times R_n+H_r\times R_r+H_o\times R_o+C_{backup}
 \]
 
-Trong đó:
+Where:
 
-- \(S\): dung lượng lưu trữ trung bình trong tháng; \(R_s\): đơn giá lưu trữ trên mỗi GB-tháng.
-- \(B_{out}\), \(B_{up}\): lượng dữ liệu truyền tới runner và từ Nexus tới upstream; \(R_{out}\), \(R_{up}\): đơn giá tương ứng.
-- \(H_n\), \(H_r\): giờ compute được phân bổ cho Nexus và runner; \(R_n\), \(R_r\): đơn giá mỗi giờ tương ứng.
-- \(H_o\): giờ công vận hành; \(R_o\): chi phí nhân sự quy đổi mỗi giờ.
-- \(C_{backup}\): chi phí backup, bản sao và kiểm tra phục hồi.
+- \(S\): average monthly storage capacity; \(R_s\): unit storage cost per GB-month.
+- \(B_{out}\), \(B_{up}\): data transferred to runners and from Nexus to upstream; \(R_{out}\), \(R_{up}\): corresponding unit transfer rates.
+- \(H_n\), \(H_r\): compute hours allocated to Nexus and runners; \(R_n\), \(R_r\): corresponding hourly rates.
+- \(H_o\): operational labor hours; \(R_o\): hourly labor cost rate.
+- \(C_{backup}\): backup, replication, and restore testing costs.
 
-Đơn giá có thể bằng 0 hoặc được tính gộp trong hạ tầng dùng chung. Ghi rõ giả định và đơn vị; không dùng một đơn giá lưu trữ để đại diện cho compute, egress và nhân sự. Khi so sánh hai cấu hình, dùng cùng khoảng thời gian, cùng số build thành công và cùng cách phân bổ chi phí.
+Unit rates may be zero or bundled into shared infrastructure. Document all assumptions and units; never use a single storage rate as a proxy for compute, egress, and labor. When comparing two configurations, use the same time window, same successful build count, and same cost allocation rules.
 
-Tính thêm chi phí trên mỗi build thành công:
+Also compute cost per successful build:
 
 \[
 C_{build}=\frac{C_{month}}{N_{successful\ builds}}
 \]
 
-Nếu muốn so sánh chi phí theo nhóm dự án, phân bổ theo dung lượng, request, byte truyền hoặc số job tùy dữ liệu sẵn có. Nêu rõ phương pháp phân bổ để nhóm khác có thể diễn giải cùng kết quả.
+To compare costs across project teams, allocate by storage, requests, transferred bytes, or job count depending on available telemetry. State the allocation methodology clearly so other teams interpret the results consistently.
 
-### Đánh giá retention và cleanup
+### Evaluate retention and cleanup
 
-Phân loại artifact trước khi đặt chính sách lưu giữ:
+Classify artifacts before setting retention policies:
 
-- Release đã phát hành: lưu theo yêu cầu truy vết, rollback và tuân thủ của tổ chức.
-- Snapshot và build thử: có thể có thời hạn ngắn hơn, nhưng cần giữ đủ cho nhánh đang hoạt động và điều tra sự cố.
-- Proxy cache: dùng chính sách phù hợp với tần suất sử dụng, dung lượng và khả năng tải lại từ upstream.
-- Docker image: xác định cách xử lý tag cũ, digest đang được triển khai và image phục vụ rollback.
+- Published releases: retain per organizational traceability, rollback, and compliance requirements.
+- Snapshots and test builds: may have shorter lifetimes, while keeping enough history for active branches and incident investigation.
+- Proxy caches: apply policies matched to usage frequency, capacity, and upstream re-fetch availability.
+- Docker images: specify handling of old tags, currently deployed digests, and rollback images.
 
-Trong repository thử nghiệm, xem trước số lượng và dung lượng artifact sẽ bị cleanup theo chính sách dự kiến. Xác nhận các phiên bản đang được triển khai hoặc cần rollback không nằm trong tập bị xóa. Sau khi được phê duyệt, chạy cleanup trong môi trường lab và đo lại dung lượng. Một số blob store chỉ giải phóng dung lượng vật lý sau tác vụ compact tương ứng; kiểm tra trạng thái và hướng dẫn của phiên bản Nexus đang vận hành trước khi kết luận cleanup không hiệu quả.
+In a test repository, preview the count and size of artifacts slated for cleanup under the proposed policy. Confirm that currently deployed or rollback versions are excluded from deletion. Once approved, run cleanup in the lab environment and re-measure storage. Some blob stores reclaim physical space only after the corresponding compaction task runs; check your Nexus version's status and documentation before concluding cleanup had no effect.
 
-Đừng xóa artifact chỉ để đạt một con số dung lượng. So sánh dung lượng tiết kiệm với chi phí tải lại, thời gian build, rủi ro mất khả năng rollback và yêu cầu lưu trữ. Với proxy, cache quá ngắn có thể làm tăng lượt tải upstream; cache quá dài có thể giữ nội dung ít dùng. Chọn retention theo dữ liệu sử dụng thực tế.
+Do not delete artifacts merely to hit a storage target. Weigh storage savings against re-download cost, build time, loss of rollback capability, and compliance requirements. For proxies, overly short caches increase upstream fetches; overly long caches retain stale unused content. Base retention choices on actual usage telemetry.
 
-## Phiếu ghi kết quả
+## Results Worksheet
 
-Điền một dòng cho mỗi lượt chạy. Có thể mở rộng bảng theo số job hoặc định dạng artifact:
+Fill in one row per run. Expand the table as needed for multiple jobs or artifact formats:
 
-| Lượt | Commit | Cache runner | Kết quả | Thời gian | Byte Nexus | SHA-256/digest | Ghi chú |
+| Run | Commit | Runner cache | Outcome | Duration | Nexus bytes | SHA-256/digest | Notes |
 |---|---|---|---|---:|---:|---|---|
-| A — baseline |  | Hiện trạng |  |  |  |  |  |
-| B — clean 1 |  | Trống |  |  |  |  |  |
-| C — clean 2 |  | Trống |  |  |  |  |  |
-| D — warm |  | Có chủ đích |  |  |  |  |  |
+| A — baseline |  | Current state |  |  |  |  |  |
+| B — clean 1 |  | Empty |  |  |  |  |  |
+| C — clean 2 |  | Empty |  |  |  |  |  |
+| D — warm |  | Intentional |  |  |  |  |  |
 
-Ghi thêm số liệu vận hành:
+Record additional operational metrics:
 
-| Chỉ số | Giá trị | Đơn vị/khoảng đo | Nguồn |
+| Metric | Value | Unit/window | Source |
 |---|---:|---|---|
-| Blob store đầu kỳ |  | GB |  |
-| Blob store cuối kỳ |  | GB |  |
-| Tăng trưởng ước tính |  | GB/tháng |  |
-| Backup và retention |  | GB, ngày |  |
-| Dữ liệu runner tải từ Nexus |  | GB |  |
-| Dữ liệu Nexus lấy từ upstream |  | GB |  |
-| Thời gian compute |  | giờ |  |
-| Giờ công vận hành |  | giờ |  |
-| Chi phí tháng ước tính |  | tiền tệ/tháng |  |
-| Chi phí mỗi build thành công |  | tiền tệ/build |  |
+| Starting blob store |  | GB |  |
+| Ending blob store |  | GB |  |
+| Estimated growth |  | GB/month |  |
+| Backups and retention |  | GB, days |  |
+| Data downloaded by runners from Nexus |  | GB |  |
+| Data fetched by Nexus from upstream |  | GB |  |
+| Compute time |  | hours |  |
+| Operational labor hours |  | hours |  |
+| Estimated monthly cost |  | currency/month |  |
+| Cost per successful build |  | currency/build |  |
 
-## Tiêu chí đánh giá
+## Evaluation Criteria
 
-Đánh dấu đạt khi có bằng chứng tương ứng. Nếu một định dạng không được dự án sử dụng, ghi “không áp dụng” và nêu lý do.
+Mark passing when corresponding evidence is attached. If a format is not used by the project, mark "not applicable" and state why.
 
-- [ ] Maven, npm và Docker (nếu áp dụng) resolve hoặc pull qua đúng group repository trên Nexus.
-- [ ] Publish đi tới hosted repository được chỉ định; quyền ghi vào group hoặc repository ngoài phạm vi bị từ chối.
-- [ ] Chính sách release, snapshot và tag được kiểm tra bằng artifact thử nghiệm; hành vi ghi đè phù hợp quy định nhóm.
-- [ ] Checksum hoặc digest được đối chiếu với giá trị kỳ vọng từ nguồn đáng tin cậy.
-- [ ] Hai lượt build từ runner sạch dùng cùng commit, lockfile, toolchain và cấu hình đầu vào đã ghi lại.
-- [ ] Kết quả hai lượt được so sánh bằng checksum/digest hoặc phép kiểm tra tương đương đã định nghĩa trước.
-- [ ] Request log Nexus chứng minh runner đã sử dụng Nexus; không nhầm cache runner với cache proxy.
-- [ ] Có số liệu lưu trữ, truyền dữ liệu, compute, backup và giờ công trong khoảng đo xác định.
-- [ ] Công thức chi phí nêu rõ đơn vị, đơn giá và cách phân bổ; chi phí mỗi build thành công được tính khi có dữ liệu.
-- [ ] Retention và cleanup được xem xét trong môi trường thử nghiệm, có kiểm tra tác động tới rollback.
+- [ ] Maven, npm, and Docker (where applicable) resolve or pull through the proper Nexus group repository.
+- [ ] Publishing targets designated hosted repositories; writes to groups or out-of-scope repositories are denied.
+- [ ] Release, snapshot, and tag policies are tested with sample artifacts; overwrite behavior matches team rules.
+- [ ] Checksums or digests are compared against expected values from a trusted source.
+- [ ] Two clean-runner builds use the exact same commit, lockfiles, toolchains, and recorded input configs.
+- [ ] Outputs of both runs are compared by checksum/digest or predefined equivalence criteria.
+- [ ] Nexus request logs prove runners used Nexus; runner caches are not confused with proxy caches.
+- [ ] Storage, data transfer, compute, backup, and labor metrics are collected over a defined window.
+- [ ] Cost formula clearly states units, unit rates, and allocation method; cost per successful build is calculated when data is available.
+- [ ] Retention and cleanup are reviewed in a test environment, including rollback impact checks.
 
-Một đánh giá tốt phải ghi cả giới hạn đo. Ví dụ: thiếu log theo repository thì không thể phân bổ chính xác dung lượng; chỉ có một lượt build thì chưa thể kết luận độ tái tạo; không có checksum kỳ vọng độc lập thì chưa thể khẳng định artifact đúng nguồn. Ghi rõ dữ liệu còn thiếu và người hoặc hệ thống cần cung cấp dữ liệu đó.
+A thorough assessment also documents measurement limitations. For example: missing per-repository logs prevent exact storage attribution; a single build run cannot establish reproducibility; lacking an independent expected checksum prevents proving origin authenticity. Note any missing telemetry and the owner or system needed to supply it.
 
-## Kết luận và hành động sau lab
+## Post-Lab Conclusions and Action Items
 
-Từ phiếu kết quả, phân loại phát hiện theo mức ảnh hưởng và đề xuất hành động có thể đo lại. Ví dụ: sửa mirror hoặc registry URL nếu request đi sai đường; thu hẹp quyền nếu CI có thể ghi vào repository không cần thiết; khóa dependency và image digest nếu hai lượt build dùng đầu vào khác nhau; điều chỉnh retention nếu dung lượng tăng nhanh hơn dự báo; hoặc cải thiện backup nếu thời gian phục hồi vượt mục tiêu của nhóm.
+From the worksheet, classify findings by impact and propose measurable actions. For instance: fix mirror or registry URLs if requests bypass Nexus; narrow permissions if CI can write to unnecessary repositories; pin dependencies and image digests if two builds used different inputs; tune retention if storage grows faster than forecast; or improve backups if restore duration exceeds team targets.
 
-Mỗi hành động nên có người phụ trách, thời hạn, chỉ số trước/sau và một lượt kiểm tra lại trên runner sạch. Sau khi thay đổi, chạy lại cùng commit hoặc cùng bộ dữ liệu kiểm thử để so sánh. Lưu log CI, request log Nexus, checksum/digest, số liệu blob store và bảng chi phí cùng mã lần chạy để kết quả có thể được kiểm tra độc lập.
+Every action item should have an owner, due date, before/after metrics, and a re-verification run on a clean runner. After making changes, rerun the same commit or test dataset to compare results. Archive CI logs, Nexus request logs, checksums/digests, blob store metrics, and cost tables with the run ID so results can be audited independently.
 
-## Dọn dẹp môi trường lab
+## Lab Environment Cleanup
 
-Sau khi lưu bằng chứng, xóa các package, image, tag và tài khoản thử nghiệm theo quy trình quản trị của môi trường lab. Thu hồi token tạm thời, dừng runner dùng một lần và xác nhận repository thử nghiệm không còn dữ liệu cần giữ. Không xóa log hoặc manifest đang được dùng làm bằng chứng. Nếu lab sử dụng blob store hoặc repository dùng chung, chỉ quản trị viên được ủy quyền mới thực hiện cleanup theo chính sách đã duyệt.
+After archiving evidence, remove test packages, images, tags, and lab accounts per your lab governance process. Revoke temporary tokens, stop disposable runners, and verify test repositories no longer hold unnecessary data. Do not delete logs or manifests serving as evidence. If the lab shares a blob store or repository, only authorized administrators should execute cleanup under approved policies.

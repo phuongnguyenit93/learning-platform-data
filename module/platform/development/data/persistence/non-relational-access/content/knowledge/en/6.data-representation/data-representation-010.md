@@ -1,66 +1,66 @@
-# Kiểm tra dữ liệu đầu vào và giữ bất biến trước khi gọi kho lưu trữ
+# Validating Input Data and Enforcing Invariants Before Calling Data Stores
 
-## 1. Vì sao validation phải bắt đầu trước lời gọi NoSQL?
+## 1. Why Must Validation Start Before Any NoSQL Call?
 
-Trong một dịch vụ Java, dữ liệu từ HTTP request, hàng đợi, tác vụ định kỳ hoặc một dịch vụ khác có thể đi thẳng vào MongoDB, Redis, Cassandra hay Neo4j. Nếu chỉ kiểm tra xem driver có ghi được hay không, ứng dụng vẫn có thể lưu những dữ liệu **đúng kiểu kỹ thuật nhưng sai quy tắc nghiệp vụ**: số lượng đặt hàng âm, mã sản phẩm rỗng, đơn hàng chuyển từ `CANCELLED` về `PAID`, thời gian sự kiện sai múi giờ hoặc quan hệ đồ thị nối hai tenant khác nhau.
+In a Java service, data from HTTP requests, message queues, scheduled jobs, or other services can flow straight into MongoDB, Redis, Cassandra, or Neo4j. If you check only whether the driver accepts the write, the application can still persist data that is **technically well-typed yet violates business rules**: negative order quantities, blank product codes, orders transitioning from `CANCELLED` back to `PAID`, event timestamps with wrong time zones, or graph relationships linking two different tenants.
 
-Chương **Biểu diễn dữ liệu** thuộc module **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS** khảo sát cách Java làm việc với NoSQL dạng document, key-value, wide-column và graph. Khi thiết kế đọc/ghi qua MongoDB, Redis, Cassandra, Neo4j, ta cần xử lý tính hợp lệ ngay từ ranh giới ứng dụng, **trước khi** tạo BSON document, Redis key/value, CQL bound statement hay Cypher parameters. Đồng thời, các quyết định liên quan đến dữ liệu đang thay đổi phải được thực thi lại bằng thao tác nguyên tử hoặc ràng buộc ở kho có thẩm quyền.
+The **Data Representation** chapter of the **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS** module examines how Java works with document, key-value, wide-column, and graph NoSQL systems. When designing reads/writes across MongoDB, Redis, Cassandra, and Neo4j, validate inputs right at the application boundary—**before** building BSON documents, Redis keys/values, CQL bound statements, or Cypher parameters. At the same time, invariants involving mutable state must be enforced again using atomic operations or constraints at the authoritative store.
 
-Mục tiêu sau bài học:
+Learning objectives for this lesson:
 
-- Phân biệt **kiểm tra cấu trúc đầu vào**, **chuẩn hóa biểu diễn**, **bất biến nghiệp vụ** và **ràng buộc đồng thời của database**.
-- Xây dựng luồng `request → validated command → domain operation → repository → driver` với lỗi rõ ràng và không ghi dữ liệu sai.
-- Hiểu cách biểu diễn `null`, số, tiền, thời gian, ID, danh sách và dữ liệu không tin cậy trên bốn họ NoSQL.
-- Sử dụng các primitive như MongoDB conditional update/unique index, Redis script nguyên tử, Cassandra conditional write và Neo4j constraints để bảo vệ bất biến trước race condition.
-- Kiểm thử dữ liệu độc hại, sai kiểu, duplicate request, truy cập chéo tenant và các yêu cầu cạnh tranh.
+- Separate **input structural validation**, **representation canonicalization**, **business invariants**, and **database concurrency constraints**.
+- Build a `request → validated command → domain operation → repository → driver` pipeline with clear errors and zero invalid writes.
+- Understand how `null`, numbers, money, time, IDs, collections, and untrusted inputs behave across all four NoSQL families.
+- Use primitives such as MongoDB conditional updates/unique indexes, atomic Redis scripts, Cassandra conditional writes, and Neo4j constraints to protect invariants against race conditions.
+- Test malicious payloads, type mismatches, duplicate requests, cross-tenant access, and concurrent requests.
 
-> **Nguyên tắc cốt lõi:** Kiểm tra sớm để trả lỗi dễ hiểu và tránh gọi database vô ích; **kiểm tra sớm không thay thế bảo đảm nguyên tử và ràng buộc của kho lưu trữ** khi nhiều request cùng ghi.
+> **Core principle:** Validate early to return clear errors and avoid wasted database calls; **early validation never replaces store-level atomicity and constraints** when multiple requests write concurrently.
 
-## 2. Năm lớp trách nhiệm cần tách biệt
+## 2. Five Layers of Responsibility to Separate
 
-| Lớp | Câu hỏi chính | Ví dụ với lệnh giữ hàng |
+| Layer | Key Question | Example for an Inventory Reservation Command |
 |---|---|---|
-| **Giải mã và kiểm tra cấu trúc** (shape/type) | Payload có đúng loại, đủ trường và trong giới hạn kích thước không? | `quantity` phải là số nguyên JSON; `sku` là chuỗi; body không quá giới hạn API |
-| **Chuẩn hóa biểu diễn** (canonicalization) | Các giá trị tương đương có một cách biểu diễn nhất quán không? | `sku` theo định dạng đã công bố; thời gian UTC; mã tiền tệ in hoa nếu hợp đồng cho phép |
-| **Kiểm tra giá trị và quan hệ trường** | Mỗi trường có hợp lệ và các trường có hợp nhau không? | `1 <= quantity <= 20`; `startAt < endAt`; không chấp nhận trường xung đột |
-| **Bất biến nghiệp vụ và quyền** | Lệnh có được phép thực hiện trong trạng thái hiện tại không? | Tenant đã xác thực được phép đặt hàng; tồn kho không được âm; đơn không được chuyển trạng thái sai |
-| **Ràng buộc khi ghi** | Nếu hai lệnh xảy ra cùng lúc, trạng thái có còn hợp lệ không? | Cập nhật tồn kho theo điều kiện `available >= quantity`; dùng khóa idempotency và unique constraint |
+| **Decoding and structural checks** (shape/type) | Does the payload have the right types, required fields, and bounded size? | `quantity` must be a JSON integer; `sku` is a string; body stays under API size limits |
+| **Representation canonicalization** | Do equivalent values map to one consistent representation? | `sku` follows published format; UTC timestamps; uppercase currency codes if contract allows |
+| **Value and cross-field validation** | Is each field valid and consistent with related fields? | `1 <= quantity <= 20`; `startAt < endAt`; no conflicting fields |
+| **Business invariants and authorization** | Is the command allowed in the current state? | Authenticated tenant may place orders; stock cannot go negative; valid order state transitions |
+| **Write-time constraints** | If two commands execute concurrently, does the state stay valid? | Conditional stock decrement `available >= quantity`; idempotency keys and unique constraints |
 
-Các lớp phối hợp nhưng không thay thế nhau. Chẳng hạn, Bean Validation có thể từ chối `quantity = -2`, nhưng tại thời điểm ứng dụng đọc `available = 5`, một request khác có thể đã giữ 4 sản phẩm. Muốn bảo đảm không giữ quá tồn kho, thao tác giảm số lượng phải có **điều kiện nguyên tử tại nơi sở hữu tồn kho**.
+These layers complement rather than replace one another. For instance, Bean Validation can reject `quantity = -2`, yet between the moment the app reads `available = 5` and updates stock, another request may already have reserved 4 units. To guarantee you never oversell, the decrement itself must enforce an **atomic condition where inventory is owned**.
 
 ~~~mermaid
 flowchart TD
-    I["HTTP / message / batch: dữ liệu không tin cậy"]
-    D["Giải mã và giới hạn kích thước"]
-    V["Validation: kiểu, khoảng, định dạng, quan hệ trường"]
-    C["Chuẩn hóa theo hợp đồng API"]
-    A["Authorization + domain command bất biến"]
-    S["Kiểm tra quy tắc nghiệp vụ"]
+    I["HTTP / message / batch: untrusted input"]
+    D["Decode and enforce size limits"]
+    V["Validation: types, ranges, formats, cross-field rules"]
+    C["Canonicalize per API contract"]
+    A["Authorization + immutable domain command"]
+    S["Enforce business rules"]
     R["Repository: parameterized driver call"]
-    G["Database: điều kiện ghi, uniqueness, transaction"]
-    O["Kết quả: thành công hoặc lỗi đã ánh xạ"]
+    G["Database: write conditions, uniqueness, transactions"]
+    O["Outcome: success or mapped error"]
     I --> D --> V --> C --> A --> S --> R --> G --> O
-    V -.->|"Sai dữ liệu"| O
-    A -.->|"Không có quyền"| O
-    G -.->|"Xung đột / duplicate / timeout"| O
+    V -.->|"Invalid input"| O
+    A -.->|"Unauthorized"| O
+    G -.->|"Conflict / duplicate / timeout"| O
 ~~~
 
-**Cần lưu ý:** sơ đồ trên biểu diễn thứ tự kiểm tra logic. Các bước kiểm tra không nhất thiết gọi database lần lượt trước thao tác ghi. Với một bất biến phụ thuộc trạng thái mới nhất, nên mã hóa ngay vào bộ lọc cập nhật/transaction; một truy vấn “kiểm tra trước” tách rời chỉ có ý nghĩa phản hồi sớm hoặc hỗ trợ giao diện.
+**Note:** the diagram shows logical evaluation order. Checks do not all require separate database queries prior to writes. For invariants depending on latest mutable state, embed the condition directly inside the update filter or transaction; a separate "pre-check" query only provides early user feedback or UI hints.
 
-## 3. Xác định hợp đồng dữ liệu ngay tại ranh giới hệ thống
+## 3. Define the Data Contract at the System Boundary
 
-### 3.1. Không tin dữ liệu vì nó đã được deserialize
+### 3.1. Never Trust Data Just Because It Deserialized
 
-Jackson, JSON-B hoặc một framework có thể chuyển JSON thành Java object, nhưng quá trình deserialize chỉ kiểm tra được một phần về cú pháp và kiểu. Những vấn đề vẫn có thể xảy ra:
+Jackson, JSON-B, or a web framework can deserialize JSON into Java objects, yet deserialization verifies only basic syntax and types. Issues can still slip through:
 
-- Thiếu trường bắt buộc; kiểu wrapper `Integer` nhận `null`; dùng primitive `int` có thể che giấu thiếu dữ liệu bằng giá trị mặc định.
-- Một số cấu hình chuyển chuỗi `"5"` thành số `5`, số thập phân sang số nguyên hoặc bỏ qua trường không biết. Đây là **coercion** phải được quyết định theo hợp đồng API, không mặc định là luôn đúng.
-- Trường `role`, `tenantId`, `status` do client cung cấp được gán thẳng vào entity, tạo lỗ hổng **mass assignment**.
-- JSON có mảng cực lớn, nesting quá sâu hoặc chuỗi quá dài, có thể tiêu tốn bộ nhớ trước khi business validation chạy.
+- Missing required fields; wrapper `Integer` receives `null`; primitive `int` silently masks missing data with defaults.
+- Default configurations may coerce `"5"` into `5`, truncate decimals to integers, or ignore unknown properties. **Coercion** must be an explicit API contract choice, never an accidental default.
+- Client-supplied `role`, `tenantId`, or `status` fields mapped straight onto database entities create **mass assignment** vulnerabilities.
+- JSON payloads with huge arrays, deep nesting, or massive strings can exhaust memory before business validation runs.
 
-Thiết lập giới hạn kích thước body, độ sâu và số phần tử ở tầng tiếp nhận; với JSON contract nghiêm ngặt, cấu hình hành vi với unknown properties, coercion và trường bắt buộc. Dùng DTO chuyên biệt cho từng thao tác, **không bind request trực tiếp vào entity/document của database**.
+Enforce body size, nesting depth, and array element limits at the ingress layer; for strict JSON contracts, explicitly configure unknown-property handling, coercion, and required fields. Use operation-specific DTOs—**never bind HTTP requests directly onto database entities or documents**.
 
-Ví dụ endpoint giữ hàng nhận:
+For example, a reservation endpoint receives:
 
 ~~~json
 {
@@ -70,66 +70,66 @@ Ví dụ endpoint giữ hàng nhận:
 }
 ~~~
 
-`tenantId`, quyền đặt hàng và danh tính người gọi được lấy từ **ngữ cảnh xác thực phía server**, không lấy từ body do client tự khai. Tương tự, `createdAt`, `version` và trạng thái gốc thường do server kiểm soát.
+`tenantId`, ordering permissions, and caller identity come from the **server-side authentication context**, never from client-supplied request bodies. Similarly, `createdAt`, `version`, and initial status are typically server-controlled.
 
-### 3.2. Xác định cách xử lý thiếu, rỗng, null và giá trị mặc định
+### 3.2. Define Handling for Missing, Empty, Null, and Default Values
 
-| Đầu vào | Ý nghĩa có thể khác nhau | Quy tắc nên công bố |
+| Input | Differing Possible Meanings | Rule to Publish |
 |---|---|---|
-| Không có field | Client không gửi thông tin | Reject nếu bắt buộc; với PATCH có thể hiểu là “không thay đổi” |
-| `null` | Chủ động xóa giá trị hoặc dữ liệu không có | Chỉ cho phép với field nullable; phân biệt null với omitted trong PATCH |
-| `""` | Chuỗi rỗng | Có thể không hợp lệ cho ID, nhưng hợp lệ cho ghi chú cho phép rỗng |
-| `0` | Giá trị số thật | Không tự thay thành default khi số 0 có ý nghĩa nghiệp vụ |
-| `[]` | Danh sách rỗng | Có thể hợp lệ; khác với danh sách chưa gửi |
-| Field bổ sung | Schema version mới hoặc lỗi client | Chọn reject, ignore có chủ đích hoặc hỗ trợ mở rộng có kiểm soát |
+| Field omitted | Client did not send the field | Reject if required; in PATCH may mean "no change" |
+| `null` | Explicitly clearing value or absent data | Permit only on nullable fields; distinguish null from omitted in PATCH |
+| `""` | Empty string | Likely invalid for IDs, yet valid for optional notes |
+| `0` | Real numeric zero | Never replace with a default when zero has business meaning |
+| `[]` | Empty list | May be valid; distinct from an omitted list |
+| Extra fields | Newer schema version or client bug | Explicitly reject, ignore intentionally, or support controlled extensions |
 
-Ví dụ với cập nhật hồ sơ: `displayName` *không xuất hiện* có thể nghĩa là giữ nguyên, còn `displayName: null` có thể nghĩa là xóa. Dùng một DTO duy nhất với `String displayName` có thể khiến hai trường hợp đều thành `null`. Khi hợp đồng cần phân biệt, sử dụng kiểu hiện diện (presence wrapper), JSON Patch hoặc command riêng.
+For example, when updating a profile, omitting `displayName` may mean "keep existing," while `displayName: null` means "clear." A single DTO with `String displayName` collapses both into `null`. When the contract distinguishes them, use a presence wrapper, JSON Patch, or dedicated commands.
 
-### 3.3. Chuẩn hóa phải có quy tắc và tránh thay đổi danh tính
+### 3.3. Canonicalization Must Follow Rules and Preserve Identity
 
-Chuẩn hóa không phải “luôn trim và lowercase mọi chuỗi”. Hãy xác định rõ:
+Canonicalization does not mean "blindly trim and lowercase every string." Specify clearly:
 
-- **ID do server cấp:** thường không tự sửa vì có thể trỏ sang thực thể khác; reject khi sai định dạng.
-- **Mã nghiệp vụ:** có thể yêu cầu chữ hoa hoặc dạng chuẩn; nếu chấp nhận biến thể thì canonicalize **trước khi** kiểm tra uniqueness.
-- **Tên hiển thị:** Unicode hợp lệ; chỉ trim/normalize khi quy tắc sản phẩm cho phép, giữ nguyên ý nghĩa của văn bản người dùng.
-- **Mật khẩu, token, chữ ký, idempotency key:** không tự ý trim/lowercase; giữ chính xác byte/chuỗi theo giao thức.
-- **Email/tên miền:** không áp dụng quy tắc lowercase hoặc Unicode một cách tùy tiện cho toàn bộ giá trị; cần hợp đồng định danh rõ.
+- **Server-issued IDs:** generally do not auto-correct, because altering characters could target a different entity; reject malformed inputs.
+- **Business codes:** may require uppercase or canonical formatting; if variants are accepted, canonicalize **before** checking uniqueness.
+- **Display names:** valid Unicode; trim/normalize only per product rules while preserving user intent.
+- **Passwords, tokens, signatures, idempotency keys:** never trim or lowercase automatically; preserve exact bytes/strings per protocol.
+- **Emails / domains:** never apply arbitrary lowercasing or Unicode transforms across the entire value without an explicit identity contract.
 
-Nếu một ứng dụng cho phép `sku = " sku-a123 "` và chuẩn hóa thành `SKU-A123`, việc so sánh trùng phải dùng **cùng giá trị chuẩn ở tất cả các đường ghi**. Nếu dịch vụ A viết bản chuẩn, dịch vụ B lại giữ nguyên chuỗi, index unique có thể không ngăn hai thực thể tương đương theo nghiệp vụ.
+If an application accepts `sku = " sku-a123 "` and normalizes it to `SKU-A123`, duplicate checks must use the **exact same canonical value across all write paths**. If Service A writes canonical forms while Service B writes raw strings, unique indexes may fail to prevent business duplicates.
 
-## 4. Chọn kiểu biểu diễn phù hợp trước khi serialize
+## 4. Choose Proper Representations Before Serialization
 
-| Nhóm dữ liệu | Trong Java | Khi lưu NoSQL | Lỗi phổ biến cần tránh |
+| Data Category | In Java | In NoSQL Storage | Common Mistakes to Avoid |
 |---|---|---|---|
-| Tiền/số cần chính xác thập phân | `BigDecimal` với scale và precision do nghiệp vụ xác định | MongoDB `Decimal128`; Cassandra `decimal`; biểu diễn chuỗi/số nguyên theo đơn vị nhỏ nhất ở Redis nếu được quy định; Neo4j có thể cần dạng số nguyên đơn vị nhỏ hoặc chuỗi có hợp đồng | Dùng `double` cho tiền, mất độ chính xác; convert không kiểm soát |
-| Số lượng nguyên | `int`/`long` với ranh giới rõ | BSON `int32`/`int64`; CQL `int`/`bigint`; Redis integer string; Neo4j integer | Tràn số, âm hoặc giá trị vượt phạm vi nghiệp vụ |
-| Thời điểm tuyệt đối | `Instant` hoặc epoch với đơn vị rõ | BSON Date, CQL timestamp, Redis ISO-8601/epoch theo hợp đồng, Neo4j temporal type | Trộn local time, timezone và timestamp; nhầm giây với mili giây |
-| ID | `UUID` hoặc value object có định dạng cụ thể | BSON UUID/string, CQL uuid, Redis key, Neo4j property có constraint | Suy đoán ID từ kiểu hiển thị; cho phép key không hợp lệ |
-| Trạng thái hữu hạn | Enum/domain type | Chuỗi hoặc mã số ổn định, có policy tương thích | Nhận trạng thái không được phép; thay mã enum phá dữ liệu cũ |
-| Tập hợp | Collection có giới hạn số phần tử và kích thước | Document array, Redis Set/List, Cassandra collection hoặc quan hệ Neo4j theo mô hình | Mảng/collection tăng vô hạn, JSON quá lớn, truy vấn toàn bộ |
-| Giá trị nhạy cảm | Loại chuyên biệt và quy tắc quyền | Mã hóa/giới hạn theo kho, kiểm soát log và projection | Ghi plain text ngoài hợp đồng, log toàn bộ input |
+| Money / exact decimals | `BigDecimal` with business-defined scale and precision | MongoDB `Decimal128`; Cassandra `decimal`; Redis decimal string or minor-unit integer per contract; Neo4j minor-unit integer or contracted string | Using `double` for money, losing precision; unchecked conversions |
+| Integer quantities | `int`/`long` with explicit bounds | BSON `int32`/`int64`; CQL `int`/`bigint`; Redis integer string; Neo4j integer | Overflow, negative values, or exceeding business bounds |
+| Absolute instants | `Instant` or unit-explicit epoch | BSON Date, CQL timestamp, Redis ISO-8601/epoch per contract, Neo4j temporal type | Mixing local time, time zones, and instants; confusing seconds and milliseconds |
+| IDs | `UUID` or formatted value object | BSON UUID/string, CQL `uuid`, Redis key, constrained Neo4j property | Guessing ID type from appearance; allowing malformed keys |
+| Finite statuses | Enum / domain type | Stable strings or codes with compatibility policy | Accepting disallowed statuses; renaming enums and breaking old records |
+| Collections | Size- and count-bounded collections | Document arrays, Redis Sets/Lists, Cassandra collections, or Neo4j relationships | Unbounded arrays/collections, oversized JSON, full-collection scans |
+| Sensitive values | Dedicated types with access controls | Store-appropriate encryption/restrictions, redacted logs and projections | Writing plaintext outside contract, logging full inputs |
 
-**MongoDB:** BSON phân biệt nhiều kiểu số và giá trị thời gian; cần kiểm soát mapping. Chẳng hạn `BigDecimal` không nên biến ngầm thành `double` khi ứng dụng cần số tiền chính xác. BSON Date có độ chính xác thời gian tính bằng mili giây; nếu nguồn có nano giây, phải chủ động quyết định cách làm tròn hoặc giữ metadata bổ sung.
+**MongoDB:** BSON distinguishes multiple numeric and temporal types; control mappings explicitly. For instance, `BigDecimal` must not silently become `double` when exact currency is needed. BSON Date has millisecond resolution; if inputs carry nanoseconds, decide explicitly how to round/truncate or preserve extra metadata.
 
-**Redis:** key/value không cung cấp schema nghiệp vụ tự động cho đa số cách lưu. String `"001"`, `"1"` và `"true"` không thể được xem là tương đương nếu chưa có hợp đồng parser. Redis integer operation yêu cầu giá trị theo định dạng số nguyên phù hợp; nếu đã lưu JSON thì không thể gọi `INCR` trực tiếp lên chuỗi JSON.
+**Redis:** key-value storage provides no automatic business schema for most payloads. Strings `"001"`, `"1"`, and `"true"` cannot be treated as equivalent without a parser contract. Redis integer commands require valid integer-formatted values; you cannot call `INCR` directly on a JSON string.
 
-**Cassandra:** CQL types là ranh giới kỹ thuật nhưng không kiểm tra được mọi invariant. Bảng sự kiện có thể nhận một timestamp hợp lệ về kiểu nhưng thuộc tương lai hàng chục năm. Partition key được tính từ thời gian phải có công thức nhất quán giữa writer và reader.
+**Cassandra:** CQL types form a technical boundary, not complete invariant enforcement. An events table may accept a well-typed timestamp fifty years in the future. Time-derived partition keys must use identical computation rules across writers and readers.
 
-**Neo4j:** property, label và relationship mang ngữ nghĩa đồ thị. Kiểm tra endpoint của quan hệ có cùng tenant, hướng quan hệ, kiểu node và trạng thái trước khi tạo. Unique constraint kiểm soát danh tính; không tự thực hiện authorization hay mọi quy tắc đường đi trong graph.
+**Neo4j:** properties, labels, and relationships carry graph semantics. Verify that relationship endpoints belong to the same tenant and match expected direction, node labels, and states before linking. Uniqueness constraints enforce identity; they do not enforce authorization or arbitrary path rules.
 
-## 5. Thiết kế DTO → command bất biến trong Java
+## 5. Designing DTO → Immutable Command in Java
 
-Ta xây dựng API giữ hàng. Request chỉ mang dữ liệu từ client; command sau kiểm tra có đủ ngữ cảnh tin cậy để service/repository sử dụng. Ví dụ dùng Java 17 với `record`; mã minh họa các quy tắc riêng của hệ thống giả định.
+Let us build an inventory reservation API. The request carries untrusted client input; after validation, the command carries verified context for services and repositories. Example in Java 17 using `record` (rules shown illustrate a hypothetical system):
 
 ~~~java
 import java.util.Objects;
 import java.util.UUID;
 import java.util.regex.Pattern;
 
-// Payload từ JSON. Integer (thay vì int) giúp phát hiện thiếu/null.
+// JSON payload. Integer (instead of int) detects missing/null.
 record ReserveRequest(String sku, Integer quantity, String requestId) {}
 
-// Giá trị đã qua validation, được tạo bởi server.
+// Validated values constructed by the server.
 record ReserveCommand(
         String tenantId,
         String sku,
@@ -140,7 +140,7 @@ record ReserveCommand(
         Objects.requireNonNull(tenantId, "tenantId");
         Objects.requireNonNull(sku, "sku");
         Objects.requireNonNull(requestId, "requestId");
-        // Bảo vệ invariant ngay cả khi code khác tạo command trực tiếp.
+        // Protect invariants even if other code constructs the command directly.
         if (!tenantId.matches("TENANT-[A-Z0-9]{3,20}")
                 || !sku.matches("SKU-[A-Z0-9]{3,16}")) {
             throw new IllegalArgumentException("invalid domain identity");
@@ -166,7 +166,7 @@ final class ReserveValidator {
         if (input == null) {
             throw new IllegalArgumentException("body is required");
         }
-        // Tenant lấy từ danh tính đã xác thực, KHÔNG lấy từ request body.
+        // Tenant comes from authenticated identity, NOT from request body.
         if (authenticatedTenantId == null
                 || !TENANT.matcher(authenticatedTenantId).matches()) {
             throw new IllegalArgumentException("invalid tenant context");
@@ -199,19 +199,19 @@ final class ReserveValidator {
 }
 ~~~
 
-Đặc điểm quan trọng:
+Key properties:
 
-1. **Validation hoàn tất trước khi gọi repository.** Nếu thiếu `sku` hoặc `quantity` không hợp lệ, không tạo database command.
-2. **Giá trị do server quyết định được tách riêng.** Không có field `tenantId` trong `ReserveRequest`, vì client không có quyền tự đổi tenant của mình.
-3. **`ReserveCommand` là giá trị bất biến theo API.** Constructor tiếp tục bảo vệ định dạng định danh và khoảng số lượng, kể cả khi code khác tạo command trực tiếp; repository có thể tin kiểu và phạm vi cơ bản, nhưng không được giả định trạng thái database vẫn như lúc validation.
-4. **Dùng kiểu cụ thể:** `UUID` đã parse, `int` có ranh giới. Không truyền raw `Map<String,Object>` đến tận lớp driver rồi kiểm tra rải rác.
-5. **Hợp đồng không tự chuẩn hóa ID.** Ví dụ chỉ cho phép `SKU-A123`; `sku-a123` bị từ chối. Nếu muốn chấp nhận chữ thường, phải xác lập một quy tắc chuẩn hóa thống nhất và áp dụng trước kiểm tra khác.
+1. **Validation completes before invoking the repository.** If `sku` is missing or `quantity` is invalid, no database command is built.
+2. **Server-determined values are separated.** `ReserveRequest` has no `tenantId` field, because clients cannot choose or spoof their tenant.
+3. **`ReserveCommand` is immutable per API contract.** Its compact constructor continues enforcing identity formats and quantity bounds even if created directly elsewhere; repositories can trust basic types and bounds, while never assuming database state still matches validation time.
+4. **Use concrete types:** parsed `UUID`, bounded `int`. Avoid passing raw `Map<String,Object>` all the way to drivers with scattered checks.
+5. **The contract does not silently normalize IDs.** Only `SKU-A123` is valid; `sku-a123` is rejected. If lowercase must be accepted, apply one uniform canonicalization rule before subsequent checks.
 
-Ở API thực tế, dùng error object có mã lỗi/field thay vì trả nguyên stack trace. `IllegalArgumentException` trong ví dụ phục vụ giải thích; có thể thay bằng `ValidationException` chuyên biệt hoặc kết quả kiểu `Either/Result`. Không đưa thông tin nội bộ từ ngoại lệ driver vào response.
+In production APIs, return structured error objects with error/field codes instead of raw stack traces. `IllegalArgumentException` here aids clarity; swap in a domain `ValidationException` or `Either/Result` type. Never leak internal driver exception details in responses.
 
-### 5.1. Kiểm tra cấu trúc nhiều trường
+### 5.1. Cross-Field Validation
 
-Với lệnh tạo đợt khuyến mại:
+For a promotion-creation command:
 
 ~~~text
 promotion:
@@ -221,13 +221,13 @@ promotion:
   status: DRAFT
 ~~~
 
-Ràng buộc cục bộ gồm `startAt < endAt`, phần trăm giảm nằm trong khoảng nghiệp vụ và trạng thái tạo mới phải là `DRAFT`. Nhưng nếu có quy định **một sản phẩm không được có hai khuyến mại đang hiệu lực chồng thời gian**, việc query kiểm tra trước rồi insert sau dễ bị race. Cần mô hình sở hữu, transaction/lock/serialization thích hợp và xử lý xung đột ngay tại điểm commit. Không nên coi một Bean Validation custom query là bảo đảm tuyệt đối cho quy tắc chồng khoảng thời gian.
+Local constraints include `startAt < endAt`, discount percentage within business limits, and initial status equal to `DRAFT`. However, for a rule like **"one product cannot have two overlapping active promotions,"** querying first and inserting afterward is vulnerable to races. Enforce ownership, appropriate locking/transactions/serialization, and handle conflicts at commit time. Never rely on a Bean Validation database lookup as an absolute guarantee against overlapping intervals.
 
-### 5.2. Giới hạn kích thước và số lượng
+### 5.2. Size and Count Limits
 
-Kiểm tra cả **độ dài ký tự** lẫn **kích thước dữ liệu lưu/truyền**. Với Unicode, số lượng `char` trong Java, code point và byte UTF-8 là các đại lượng khác nhau. Giới hạn 200 ký tự giao diện không đồng nghĩa giới hạn 200 byte trên Redis key hoặc JSON payload.
+Enforce both **character length** and **wire/storage byte size**. Under Unicode, Java `char` counts, Unicode code points, and UTF-8 byte lengths differ. A 200-character UI limit does not equal 200 bytes in a Redis key or JSON payload.
 
-Ví dụ chỉ khi hợp đồng yêu cầu **tối đa 256 byte UTF-8**:
+Example when the contract specifies **at most 256 UTF-8 bytes**:
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -241,29 +241,29 @@ static void validateKey(String value) {
 }
 ~~~
 
-Nếu cần đếm code point hoặc giới hạn số phần tử mảng, hãy định nghĩa và kiểm tra riêng. Tránh cắt chuỗi theo byte một cách tùy tiện khiến UTF-8 hỏng hoặc làm thay đổi định danh. Giới hạn kích thước toàn request cần thực thi ngay ở lớp HTTP/message consumer để bảo vệ trước khi parser cấp phát bộ nhớ lớn.
+If counting code points or array elements, define and check those bounds separately. Avoid arbitrarily slicing strings by byte count, which can corrupt UTF-8 sequences or alter identifiers. Enforce overall request size limits at the HTTP/message ingress layer before parsers allocate large memory buffers.
 
-## 6. Giữ bất biến khi có nhiều request cùng ghi: MongoDB
+## 6. Enforcing Invariants Under Concurrent Writes: MongoDB
 
-### 6.1. “Đã kiểm tra đủ tồn” vẫn có thể bán vượt tồn
+### 6.1. "Checked Enough Stock" Can Still Oversell
 
-Giả sử kho còn `available = 5`. Hai request mỗi request muốn giữ `4` sản phẩm:
+Suppose stock has `available = 5`. Two concurrent requests each want to reserve `4` units:
 
 ~~~mermaid
 sequenceDiagram
     participant A as Request A
     participant B as Request B
     participant DB as MongoDB inventory
-    A->>DB: Đọc available = 5
-    B->>DB: Đọc available = 5
-    A->>A: 5 >= 4, hợp lệ
-    B->>B: 5 >= 4, hợp lệ
-    A->>DB: Trừ 4
-    B->>DB: Trừ 4
-    Note over DB: Nếu ghi thiếu điều kiện nguyên tử,<br/>bất biến available >= 0 có thể bị phá
+    A->>DB: Read available = 5
+    B->>DB: Read available = 5
+    A->>A: 5 >= 4, valid
+    B->>B: 5 >= 4, valid
+    A->>DB: Subtract 4
+    B->>DB: Subtract 4
+    Note over DB: Without an atomic conditional write,<br/>available >= 0 invariant can break
 ~~~
 
-Vì vậy, kiểm tra số lượng `1..20` là bước validation đầu vào; còn quy tắc `available >= quantity` phải được đặt vào điều kiện cập nhật tại MongoDB.
+Therefore, checking `quantity` in `1..20` is input validation, while `available >= quantity` must sit inside the MongoDB update filter.
 
 ~~~java
 import com.mongodb.client.MongoCollection;
@@ -294,22 +294,22 @@ public final class InventoryRepository {
 }
 ~~~
 
-Giả định collection đã có **unique index cho cặp `(tenantId, sku)`**, mỗi SKU có đúng một document kiểm soát tồn kho của tenant. `updateOne` trên một document với điều kiện và `$inc` là thao tác nguyên tử theo phạm vi document; hai request tranh chấp không thể cùng giảm từ giá trị đã không còn đủ điều kiện. Nếu `modifiedCount = 0`, ứng dụng cần xác định nên báo hết hàng, không tồn tại hoặc xung đột theo hợp đồng; một truy vấn phụ có thể hỗ trợ phân loại lỗi nhưng không được dùng làm điều kiện an toàn của lần ghi đã xảy ra.
+Assuming the collection has a **unique index on `(tenantId, sku)`**, each SKU has exactly one inventory document per tenant. `updateOne` on a single document with a predicate and `$inc` is document-atomic; two competing requests cannot both decrement from an insufficient balance. When `modifiedCount = 0`, the application must distinguish out-of-stock, non-existent SKU, or conflict per contract; a follow-up query can help classify the failure, yet must never serve as the safety guard for the write itself.
 
-**Điều chưa giải quyết:** Nếu cùng request được gửi lại sau timeout, lệnh có thể trừ hàng **lần thứ hai**. `requestId` trong `ReserveCommand` chưa được dùng trong ví dụ trên; nó chỉ có ý nghĩa idempotency khi hệ thống **lưu và kiểm tra bền vững**, với ràng buộc unique và quyết định nghiệp vụ trong một giao dịch/đơn vị nguyên tử thích hợp.
+**Unresolved issue:** if the same request is retried after a timeout, it could decrement stock a **second time**. `requestId` in `ReserveCommand` is not yet used above; it provides idempotency only when **durably persisted and checked** via unique constraints and business state within an atomic unit/transaction.
 
-Một quy trình đầy đủ khi cần tránh trừ hai lần:
+Full workflow when preventing double-reservation:
 
-1. Dùng khóa nghiệp vụ `(tenantId, requestId)` và lưu dấu vết request; cùng ID nhưng payload khác phải được xem là xung đột.
-2. Trong **một MongoDB transaction hỗ trợ đa document**, tạo record reservation/idempotency có unique index và giảm inventory có điều kiện; chỉ commit khi cả hai thành công.
-3. Nếu điều kiện tồn kho không thỏa, không đánh dấu reservation thành công.
-4. Khi nhận duplicate hoặc lỗi commit chưa rõ kết quả, tra cứu trạng thái record theo request ID, rồi trả lại kết quả đã xác nhận. Retry transaction theo loại lỗi được driver hỗ trợ, tránh lặp tác dụng phụ ngoài database trong callback.
+1. Key by `(tenantId, requestId)` and store a request fingerprint; identical ID with a different payload must raise a conflict.
+2. Within a **multi-document MongoDB transaction**, insert the reservation/idempotency record (backed by a unique index) and conditionally decrement inventory; commit only if both succeed.
+3. If inventory condition fails, do not record the reservation as succeeded.
+4. On duplicate key or uncertain commit outcomes, look up the persisted reservation state by request ID and return the confirmed outcome. Retry transactions using driver-supported transient-error rules, keeping external side effects out of transaction callbacks.
 
-Nếu chỉ cần ghi một document, có thể thiết kế chứa cả trạng thái idempotency cần thiết trong cùng document và cập nhật nguyên tử, nhưng phải cân nhắc kích thước/bộ nhớ của tập ID tăng trưởng. Không có một công thức áp dụng cho mọi mô hình dữ liệu.
+If everything fits in one document, you can store bounded idempotency state inside that document and update atomically, watching array growth and document size limits. No single pattern fits every data model.
 
-### 6.2. Ràng buộc schema và chỉ mục tại database
+### 6.2. Database Schema Validation and Indexes
 
-MongoDB hỗ trợ collection validation bằng `$jsonSchema` và unique index. Ví dụ minh họa cho dữ liệu tồn kho:
+MongoDB supports collection validation with `$jsonSchema` and unique indexes. Illustrative configuration for inventory:
 
 ~~~javascript
 db.runCommand({
@@ -335,11 +335,11 @@ db.inventory.createIndex(
 );
 ~~~
 
-Đây là ví dụ **cấu hình cho collection đang tồn tại**; triển khai thật cần kiểm tra/migrate dữ liệu cũ và chọn cách tạo collection/index an toàn. Database validation giúp ngăn writer khác ghi dữ liệu sai schema; unique index ngăn trùng cặp key. Nhưng cả hai không tự xử lý logic chuyển trạng thái đơn hàng, quyền truy cập hay duplicate command có nội dung khác.
+This configures **an existing collection**; real deployments must audit/migrate legacy records and roll out validators/indexes safely. Database validation stops stray writers from persisting malformed types, and unique indexes prevent key duplicates. Neither enforces order state transitions, authorization, or payload mismatches on duplicate commands.
 
-### 6.3. Optimistic concurrency cho thay đổi trạng thái
+### 6.3. Optimistic Concurrency for State Transitions
 
-Khi cập nhật trạng thái, nên mô hình hóa **chuyển trạng thái hợp lệ**, không để client tự gán bất kỳ chuỗi nào:
+For status updates, enforce **valid transitions** rather than letting clients assign arbitrary strings:
 
 ~~~javascript
 db.orders.updateOne(
@@ -356,20 +356,20 @@ db.orders.updateOne(
 );
 ~~~
 
-Nếu không sửa được document nào, trạng thái/phiên bản có thể đã đổi hoặc đối tượng không tồn tại. Dựa trên kết quả đó, service trả lỗi xung đột hoặc thực hiện retry có chủ đích. Không “sửa cho đúng” bằng cách đọc lại rồi ghi đè trạng thái mới nếu chưa xác định transition hợp lệ.
+If zero documents match, either the status/version changed or the order does not exist. Return a conflict or execute an intentional retry based on that result. Never "fix" it by blindly re-reading and overwriting without checking transition validity.
 
-## 7. Redis: kiểm tra key/value và đặt phép kiểm tra cạnh ghi
+## 7. Redis: Key/Value Validation and Atomic Checks at Write Time
 
-Redis thường chứa cache, bộ đếm, session hoặc trạng thái ngắn hạn. Vì key-value không mang schema nghiệp vụ rõ như DTO, writer phải thống nhất:
+Redis commonly stores caches, counters, sessions, or short-lived state. Because key-value pairs lack DTO-like business schemas, writers must standardize:
 
-- **Namespace và phiên bản key**: ví dụ `rate:v1:{tenantId}:{userId}`; không ghép ID chưa kiểm tra khiến key không nhất quán hoặc chạm namespace khác.
-- **Định dạng value**: số nguyên thập phân, JSON có version hay binary; parser phải biết giá trị nào được chấp nhận.
-- **Giới hạn TTL/kích thước**: thời hạn hợp lệ, số phần tử cho phép, kích thước payload và cách xử lý key đã có kiểu khác.
-- **Tính nhất quán**: cache có thể cũ; không đưa dữ liệu cache vào quyết định nghiệp vụ quan trọng nếu không có hợp đồng xác thực độ mới.
+- **Key namespaces and versioning:** e.g., `rate:v1:{tenantId}:{userId}`; never interpolate unvalidated IDs that break consistency or collide across namespaces.
+- **Value formats:** decimal integers, versioned JSON, or binary; parsers must specify accepted forms.
+- **TTL and size bounds:** valid lifetimes, max element counts, payload caps, and handling of keys holding unexpected Redis types.
+- **Consistency:** caches can be stale; never base critical business decisions on cached state without a freshness contract.
 
-### 7.1. Lệnh kiểm tra rồi ghi tách rời tạo race
+### 7.1. Separate Check-Then-Write Commands Create Races
 
-Ví dụ cần chặn người dùng vượt `10` lần gọi trong một cửa sổ thời gian. Mã giả:
+Suppose you need to cap a user at `10` requests per window. Pseudocode:
 
 ~~~text
 count = Redis.GET(key)
@@ -378,13 +378,13 @@ if count < 10:
     accept()
 ~~~
 
-Hai request có thể cùng đọc `9` rồi cả hai tăng thành `11`. Validation đầu vào đã hợp lệ nhưng invariant “không quá 10” bị phá do **check–then–act**.
+Two requests can both read `9` and both increment to `11`. Input validation passed, yet the "at most 10" invariant breaks due to **check–then–act**.
 
-Một cách thực thi nguyên tử trên **một Redis server/key** là dùng Lua script (đây chỉ là một ví dụ về fixed window limiter, không phải cấu hình chống gian lận hoàn chỉnh):
+One atomic approach on a **single Redis server/key** uses a Lua script (illustrative fixed-window limiter only, not a complete anti-abuse system):
 
 ~~~lua
--- KEYS[1]: key đã xây dựng từ ID có kiểm tra
--- ARGV[1]: limit dương, ARGV[2]: TTL tính theo giây, đều đã validate
+-- KEYS[1]: key built from validated IDs
+-- ARGV[1]: positive limit, ARGV[2]: TTL in seconds, both validated
 local limit = tonumber(ARGV[1])
 local ttl = tonumber(ARGV[2])
 if (not limit) or (not ttl) or limit < 1 or ttl < 1 then
@@ -406,16 +406,16 @@ end
 return 1
 ~~~
 
-Lua script chạy tuần tự với những lệnh khác trên cùng Redis server, nên phần kiểm tra và tăng không bị một command khác xen vào. Tuy vậy:
+Lua scripts execute sequentially relative to other commands on the same Redis server, preventing interleaving between check and increment. Keep in mind:
 
-- Lua atomicity ở **phạm vi thực thi Redis**, không tạo transaction chung với MongoDB hoặc hệ thống thanh toán.
-- Script được viết riêng cho limiter đơn giản; khi counter có dữ liệu được ghi từ luồng khác hoặc TTL hết hạn giữa các thao tác ngoài script, phải có quy tắc vận hành thống nhất.
-- Trong Redis Cluster, các thao tác script nhiều key phải tuân thủ giới hạn định tuyến hash slot.
-- Rate limit là công cụ bảo vệ tải; nếu cần hạn mức tài chính hoặc tồn kho bền vững, phải đánh giá lại yêu cầu persistence/failover và nguồn gốc có thẩm quyền.
+- Lua atomicity is scoped to **Redis execution** and does not span MongoDB or payment systems.
+- This script targets simple counters; if other flows modify the key or TTL expires between external calls, keep operational rules consistent.
+- In Redis Cluster, multi-key scripts must respect hash-slot routing constraints.
+- Rate limits protect load; for financial limits or durable inventory, evaluate persistence/failover guarantees and authoritative sources.
 
-### 7.2. Kiểm tra serialization và stale cache
+### 7.2. Validating Serialized Payloads and Stale Caches
 
-Giả sử cache lưu đơn hàng JSON:
+Suppose a cache stores order JSON:
 
 ~~~json
 {
@@ -426,13 +426,13 @@ Giả sử cache lưu đơn hàng JSON:
 }
 ~~~
 
-Khi đọc cache, ứng dụng nên kiểm tra `schemaVersion`, các trường tối thiểu và giá trị enum hợp lệ trước khi dùng. Nếu parse lỗi hoặc version không hỗ trợ, **coi là cache miss và nạp lại từ nguồn**; không “sửa đại” trường quan trọng rồi trả kết quả. Với dữ liệu dẫn xuất có thể cũ, quyết định quan trọng phải dựa vào nơi có thẩm quyền hoặc quy trình xác thực version phù hợp.
+On read, validate `schemaVersion`, required fields, and valid enum codes before use. If parsing fails or the version is unsupported, **treat it as a cache miss and reload from the source**; never guess missing fields and return fabricated data. For derived data that may lag, critical decisions must consult the authoritative store or perform version verification.
 
-## 8. Cassandra: kiểu CQL, partition key và invariant theo phạm vi
+## 8. Cassandra: CQL Types, Partition Keys, and Scoped Invariants
 
-### 8.1. Kiểm tra dữ liệu trước khi bind CQL
+### 8.1. Validating Data Before Binding CQL
 
-Với wide-column, thiết kế schema gắn chặt với truy vấn và khóa phân vùng. Ví dụ dữ liệu cảm biến:
+In wide-column stores, schemas tie directly to queries and partition keys. Sensor data example:
 
 ~~~sql
 CREATE TABLE measurements_by_device_day (
@@ -451,16 +451,16 @@ CREATE TABLE measurements_by_device_day (
 );
 ~~~
 
-Trước khi gọi Cassandra Java Driver, service cần xác minh:
+Before calling the Cassandra Java Driver, the service must verify:
 
-1. `tenantId` lấy từ identity được xác thực và quyền đối với `deviceId` đã được kiểm tra.
-2. `eventId` có cấu trúc và tính bất biến được quy định để retry không tạo một event mới.
-3. `measuredAt` là thời điểm hợp lệ theo phạm vi thiết bị: không quá xa tương lai và không quá cũ so với retention, theo chính sách nghiệp vụ.
-4. `bucketDay` phải **được tính** từ `measuredAt` theo UTC thống nhất; không nhận tùy ý từ client. Nếu chọn bucket dựa trên thời điểm nhận (ingest time) thì mọi reader/writer phải cùng hợp đồng đó.
-5. `value` có range, scale, độ chính xác và đơn vị đo được kiểm soát; không nhận `NaN`/vô cực từ dữ liệu float đầu vào nếu đang lưu decimal.
-6. `payload` (nếu có) có giới hạn dung lượng; không gom hàng triệu sự kiện vào một CQL collection không giới hạn.
+1. `tenantId` comes from authenticated identity and access to `deviceId` is authorized.
+2. `eventId` has a defined structure and stability so retries do not mint new events.
+3. `measuredAt` lies within valid device bounds: neither unreasonably far in the future nor older than retention rules permit.
+4. `bucketDay` is **derived** from `measuredAt` consistently in UTC—never accepted arbitrarily from clients. If bucketing by ingest time instead, all writers and readers must share that contract.
+5. `value` passes range, scale, precision, and unit checks; reject `NaN`/Infinity from upstream floats when storing `decimal`.
+6. Any `payload` has bounded size; never pack millions of events into an unbounded CQL collection.
 
-Ví dụ Java dùng CqlSession và prepared statement:
+Java example using `CqlSession` and a prepared statement:
 
 ~~~java
 import com.datastax.oss.driver.api.core.CqlSession;
@@ -492,7 +492,7 @@ public final class MeasurementRepository {
             UUID eventId,
             BigDecimal value
     ) {
-        // Ví dụ: validation nghiệp vụ cần được gọi ở service trước method này.
+        // Business validation should run in the service before this method.
         LocalDate bucketDay =
                 measuredAt.atZone(ZoneOffset.UTC).toLocalDate();
 
@@ -503,11 +503,11 @@ public final class MeasurementRepository {
 }
 ~~~
 
-Prepared statement với bound values giúp tách câu CQL và giá trị, tránh ghép literal từ request vào query. **Prepared statement không tự xác thực quyền hay toàn bộ invariant**. Các tham số không được `null` nếu nằm trong primary key; cần kiểm tra trước để trả lỗi ứng dụng dễ hiểu. Quy tắc giữ thời gian/dữ liệu phải nhất quán khi nhiều client viết chung một bảng.
+Prepared statements with bound parameters separate CQL syntax from values, preventing literal concatenation injection. **Prepared statements do not validate authorization or full invariants.** Primary-key parameters must not be `null`; check upfront to return clear application errors. Timestamp/bucketing rules must match across all clients writing to the table.
 
-### 8.2. Conditional write/LWT và giới hạn của nó
+### 8.2. Conditional Writes / LWT and Their Limits
 
-Nếu muốn dùng event ID chống ghi trùng theo cùng primary key, Cassandra có thể dùng:
+To deduplicate writes sharing the same primary key using `eventId`, Cassandra supports:
 
 ~~~sql
 INSERT INTO measurements_by_device_day (
@@ -516,17 +516,17 @@ INSERT INTO measurements_by_device_day (
 IF NOT EXISTS;
 ~~~
 
-`IF NOT EXISTS` là conditional write dùng lightweight transaction (LWT) trong phạm vi key liên quan và có chi phí cao hơn ghi thường; phải kiểm tra cờ `[applied]` và xử lý khi không được áp dụng. Nó chỉ ngăn trùng **trong phạm vi primary key giống hệt**, không mặc nhiên bảo đảm `eventId` duy nhất trên mọi ngày, tenant, bảng hoặc phân vùng. Nếu producer có thể gửi cùng event ID với timestamp khác, cần một chiến lược định danh/deduplication khác.
+`IF NOT EXISTS` is a conditional write using lightweight transactions (LWT) scoped to the target key with higher write cost; check the `[applied]` flag and handle false outcomes. It prevents duplicates **only within an identical primary key**, not globally across days, tenants, tables, or partitions. If a producer resends the same `eventId` with a different timestamp, you need a separate deduplication strategy.
 
-Đừng cố áp dụng “check by SELECT rồi INSERT” để bảo đảm duy nhất khi nhiều writer cùng chạy: các SELECT độc lập có thể đều thấy chưa tồn tại. Với invariant xuyên nhiều partition, cần cân nhắc lại nơi sở hữu dữ liệu hoặc một cơ chế điều phối phù hợp.
+Never rely on "check via SELECT then INSERT" to enforce uniqueness under concurrent writers: independent `SELECT`s can both observe absence. For invariants spanning partitions, reconsider data ownership or add a coordination mechanism.
 
-## 9. Neo4j: invariant của node, quan hệ và tenant
+## 9. Neo4j: Node, Relationship, and Tenant Invariants
 
-NoSQL graph thêm một lớp ý nghĩa: dữ liệu có thể có đúng kiểu property nhưng **sai quan hệ**. Ví dụ người dùng tenant A được nối với nhóm bảo mật tenant B, hoặc một node `User` tự theo dõi chính mình trong khi nghiệp vụ cấm.
+Graph NoSQL introduces another invariant dimension: properties can be properly typed while **relationships are invalid**. For example, a user in Tenant A gets linked to a security group in Tenant B, or a `User` node follows itself when business rules forbid self-loops.
 
-### 9.1. Chuẩn bị tham số và kiểm tra endpoint
+### 9.1. Parameterization and Endpoint Checks
 
-Một thao tác tạo quan hệ theo tenant:
+Creating a tenant-scoped relationship:
 
 ~~~cypher
 MATCH (from:User {tenantId: $tenantId, userId: $fromId})
@@ -535,13 +535,13 @@ WHERE from.userId <> to.userId
 MERGE (from)-[:FOLLOWS]->(to)
 ~~~
 
-Ở service, `tenantId` đến từ authentication context, còn `fromId`/`toId` phải được kiểm tra định dạng và quyền thao tác. Cypher dùng **parameterized query** cho giá trị; không ghép chuỗi ID trực tiếp vào query để tránh injection. Nếu client được phép chọn label/relationship type động thì cần một allowlist đóng và mã nguồn kiểm soát, vì nhiều thành phần cú pháp không thể thay bằng parameter như giá trị property.
+At the service layer, `tenantId` comes from the authentication context, while `fromId`/`toId` are format-validated and authorized. Cypher uses **parameterized queries** for values; never concatenate IDs directly into Cypher strings to avoid injection. If clients can select dynamic labels or relationship types, enforce a strict closed allowlist in code, because structural syntax tokens cannot be parameterized like property values.
 
-`MERGE` giúp diễn đạt mong muốn tìm hoặc tạo quan hệ, nhưng **không phải giải pháp chung cho mọi race, tính duy nhất hay tất cả invariant nghiệp vụ**. Phải đánh giá constraints và mức tranh chấp trong graph thực tế.
+`MERGE` expresses match-or-create intent, yet **it does not solve all races, uniqueness, or business invariants automatically**. Evaluate constraints and contention in the actual graph.
 
-### 9.2. Constraint chỉ bảo vệ phần có thể diễn đạt ở database
+### 9.2. Constraints Enforce Only What the Database Can Express
 
-Ví dụ Neo4j Cypher 5:
+Neo4j Cypher 5 example:
 
 ~~~cypher
 CREATE CONSTRAINT user_identity_unique IF NOT EXISTS
@@ -549,11 +549,11 @@ FOR (u:User)
 REQUIRE (u.tenantId, u.userId) IS UNIQUE;
 ~~~
 
-Constraint ngăn hai node `User` có cùng cặp giá trị `(tenantId,userId)` khi các thuộc tính này hiện diện. Nếu cần bắt buộc thuộc tính luôn tồn tại, cần bổ sung kiểm tra ở ứng dụng và/hoặc ràng buộc property existence phù hợp với khả năng edition/version triển khai. Unique constraint **không tự kiểm tra** quyền của người gửi, hướng quan hệ hay cấm chu trình; những invariant đó cần được thiết kế ở tầng nghiệp vụ và transaction.
+The constraint prevents two `User` nodes from sharing `(tenantId, userId)` when both properties are present. To require properties to always exist, combine application validation with property-existence constraints available in your Neo4j edition/version. Unique constraints **do not verify** caller permissions, relationship direction, or cycle prohibition; enforce those in business logic and transactions.
 
-### 9.3. Không tạo dữ liệu nhạy cảm từ body
+### 9.3. Never Populate Sensitive Fields from Request Bodies
 
-Ví dụ API có payload:
+Suppose an API receives:
 
 ~~~json
 {
@@ -563,115 +563,115 @@ Ví dụ API có payload:
 }
 ~~~
 
-Nếu endpoint chỉ được phép sửa tên hiển thị, ứng dụng phải bỏ hoặc từ chối `role`/`tenantId` theo contract; **không** dùng `SET u += $body` với toàn bộ map không kiểm soát. Hãy xây dựng map property cụ thể từ validated command để ngăn mass assignment và cập nhật quyền ngoài ý muốn.
+If the endpoint only allows editing display name, discard or reject `role`/`tenantId` per contract; **never** run `SET u += $body` with an unfiltered request map. Build an explicit property map from the validated command to prevent mass assignment and unauthorized privilege escalation.
 
-## 10. Bất biến xuyên kho và giới hạn của pre-validation
+## 10. Cross-Store Invariants and the Limits of Pre-Validation
 
-Trong hệ dùng MongoDB, Redis, Cassandra và Neo4j cùng lúc, một đơn hàng có thể được ghi ở MongoDB, cache ở Redis, lưu projection theo khách ở Cassandra và tạo cạnh mua hàng ở Neo4j. Giả sử client gửi yêu cầu thanh toán:
+In a system combining MongoDB, Redis, Cassandra, and Neo4j, an order may be written to MongoDB, cached in Redis, projected by customer in Cassandra, and linked as a purchase edge in Neo4j. Suppose a client submits a payment request:
 
-1. Validate số tiền/đơn vị tiền tệ, order ID và ngữ cảnh tenant.
-2. Kiểm tra tại nguồn gốc rằng đơn còn được thanh toán, sử dụng điều kiện ghi/transaction thích hợp.
-3. Lưu trạng thái đã thanh toán và sự kiện outbox trong cùng đơn vị commit có thẩm quyền khi cần phát sự kiện chắc chắn.
-4. Worker cập nhật Redis/Cassandra/Neo4j qua hành vi idempotent, có retry, checkpoint và đối soát.
+1. Validate amount/currency, order ID, and tenant context.
+2. Verify at the authoritative source that the order can still be paid, using conditional writes or a transaction.
+3. Persist the paid status and an outbox event within the same authoritative commit unit when reliable event emission is required.
+4. Workers update Redis/Cassandra/Neo4j idempotently, with retries, checkpoints, and reconciliation.
 
-Không thể dùng một lệnh `MongoClient` rồi mong Redis, Cassandra và Neo4j cùng rollback khi một đích lỗi. Các phép kiểm tra tại API cũng không thể biến một hệ cập nhật bất đồng bộ thành nhất quán tức thời.
+You cannot run a `MongoClient` command and expect Redis, Cassandra, and Neo4j to roll back automatically if one target fails. Nor can API-level pre-checks turn asynchronous updates into instant consistency.
 
-| Loại bất biến | Ví dụ | Nơi/kiểu bảo vệ phù hợp |
+| Invariant Type | Example | Appropriate Enforcement |
 |---|---|---|
-| Định dạng, khoảng giá trị | `quantity 1..20`, SKU theo regex | API/DTO/domain constructor trước driver |
-| Danh tính và phân quyền | Người dùng chỉ tạo đơn trong tenant mình | Authentication + authorization tại service và truy vấn có tenant scope |
-| Duy nhất | Một SKU thuộc đúng một tenant; một request ID chỉ xử lý một lần | Unique index/constraint hoặc cơ chế điều phối có thẩm quyền |
-| Trạng thái hợp lệ khi cạnh tranh | Chỉ chuyển `PENDING → PAID` nếu version đúng | Conditional update/transaction tại nguồn gốc |
-| Phụ thuộc nhiều document | Ghi reservation và trừ tồn kho cùng thành công | Transaction nếu kho hỗ trợ và mô hình cho phép |
-| Dữ liệu dẫn xuất cập nhật đúng | Một sự kiện không tăng doanh số hai lần | Consumer idempotent, version/checkpoint, đối soát với nguồn |
-| Hành động xuyên nhiều hệ | Thanh toán, cập nhật cache và đồ thị | Nguồn có thẩm quyền + outbox/CDC/saga theo yêu cầu; giám sát hội tụ |
+| Format and value bounds | `quantity 1..20`, SKU regex | API/DTO/domain constructors before the driver |
+| Identity and authorization | Users only create orders in their tenant | Authentication + authorization at service + tenant-scoped queries |
+| Uniqueness | One SKU per tenant; one request ID processed once | Unique index/constraint or authoritative coordinator |
+| Concurrent state validity | Transition `PENDING → PAID` only at matching version | Conditional update / transaction at the authoritative store |
+| Multi-document dependency | Create reservation and decrement stock together | Transaction when supported by the store and model |
+| Derived-data accuracy | One event never increments revenue twice | Idempotent consumers, versions/checkpoints, reconciliation |
+| Cross-system workflows | Payment, cache update, and graph update | Authoritative store + outbox/CDC/saga as needed; convergence monitoring |
 
-**Chú ý về TOCTOU (time-of-check to time-of-use):** giữa lúc kiểm tra và lúc sử dụng, dữ liệu có thể đổi. Vì vậy, với bất biến phụ thuộc trạng thái đang thay đổi, điều kiện bắt buộc phải gắn vào **thao tác thay đổi được commit**, không chỉ nằm trong một phương thức validate được gọi trước đó.
+**Beware TOCTOU (time-of-check to time-of-use):** data can change between checking and writing. Therefore, invariants depending on mutable state must be attached to the **committed mutation operation**, not just checked in an earlier validation method.
 
-## 11. Xử lý lỗi để người gọi hiểu và không làm hỏng dữ liệu
+## 11. Error Handling That Informs Callers Without Corrupting Data
 
-Nên phân biệt **input lỗi**, **quy tắc nghiệp vụ bị từ chối** và **lỗi hạ tầng**:
+Distinguish **invalid input**, **rejected business rules**, and **infrastructure failures**:
 
-| Tình huống | Ví dụ | Phản hồi/hành động tham khảo |
+| Situation | Example | Reference Response / Action |
 |---|---|---|
-| Payload sai cấu trúc | JSON không hợp lệ, `quantity` là object | `400 Bad Request` với mã lỗi trường |
-| Giá trị không hợp lệ | `quantity = -1`, thời gian kết thúc trước bắt đầu | `422 Unprocessable Content` hoặc `400` theo hợp đồng API |
-| Thiếu quyền | Tenant khác hoặc scope không cho phép | `403` / `404` theo mô hình tiết lộ thông tin được chọn |
-| Xung đột trạng thái | Version đã thay đổi, đơn không còn `PENDING` | `409 Conflict` hoặc mã lỗi domain phù hợp |
-| Request trùng | `requestId` đã được xử lý với payload giống hệt | Trả kết quả đã lưu; nếu payload khác, trả xung đột |
-| Uniqueness constraint violation | Hai writer tạo cùng business key | Chuyển sang lỗi xung đột rõ nghĩa; không lộ thông tin chi tiết DB |
-| Timeout/không rõ commit | Ghi thành công nhưng response bị mất | Tra cứu theo idempotency key/nguồn gốc trước khi retry mù quáng |
-| Database không sẵn sàng | Pool cạn, replica lỗi, partition không reachable | Retry có giới hạn/backoff và deadline; báo lỗi tạm thời phù hợp |
+| Malformed payload | Invalid JSON, `quantity` is an object | `400 Bad Request` with field error code |
+| Invalid value | `quantity = -1`, end time before start time | `422 Unprocessable Content` or `400` per API contract |
+| Unauthorized | Different tenant or disallowed scope | `403` / `404` per chosen information-disclosure policy |
+| State conflict | Version changed, order no longer `PENDING` | `409 Conflict` or domain conflict code |
+| Duplicate request | `requestId` already processed with identical payload | Return stored result; if payload differs, return conflict |
+| Uniqueness violation | Two writers create the same business key | Map to clear conflict error without exposing internal DB details |
+| Timeout / unknown commit | Write succeeded yet response was lost | Query by idempotency key / authoritative source before blind retry |
+| Database unavailable | Pool exhausted, replica down, partition unreachable | Bounded backoff retries with deadlines; report temporary failure |
 
-Các HTTP status trên là **gợi ý thiết kế**, không phải luật chung. Quan trọng là API công bố hợp đồng ổn định. Không ghi nguyên payload có token, mật khẩu, thông tin cá nhân hoặc secret vào log validation. Khi theo dõi lỗi, nên thống kê mã lỗi/field và correlation ID; giới hạn logging dữ liệu không tin cậy để tránh log injection và tràn log.
+These HTTP statuses are **design suggestions**, not universal law. What matters is publishing a consistent API contract. Never log raw payloads containing tokens, passwords, personal data, or secrets in validation logs. Track error codes/fields and correlation IDs; sanitize/bound untrusted data in logs to prevent log injection and log flooding.
 
-## 12. Kiểm thử theo tầng và theo tình huống cạnh tranh
+## 12. Layered and Concurrency Testing
 
-### 12.1. Ma trận kiểm tra tối thiểu
+### 12.1. Minimum Test Matrix
 
-| Ca kiểm thử | Dữ liệu / điều kiện | Kỳ vọng |
+| Test Case | Input / Condition | Expected Behavior |
 |---|---|---|
-| Thiếu field | Không có `quantity` hoặc `sku` | Reject trước khi repository chạy |
-| Sai kiểu | `quantity: "3"` trong API yêu cầu JSON number | Reject nếu hợp đồng cấm coercion |
-| Ngoài biên | `quantity = 0`, `quantity = 21` | Reject; biên `1` và `20` được chấp nhận |
-| ID sai định dạng | SKU ký tự lạ hoặc UUID không parse được | Reject có mã lỗi ổn định |
-| Truy cập chéo tenant | Client cố truyền `tenantId` khác | Không chấp nhận quyền từ body; truy vấn bị scope theo tenant đã xác thực |
-| Chuỗi quá lớn | `sku`/ghi chú vượt giới hạn byte/ký tự | Reject sớm, không tạo giá trị cache/document khổng lồ |
-| Duplicate request | Hai lần cùng `requestId` | Không trừ tồn kho hai lần nếu hợp đồng idempotency đã được triển khai |
-| Đồng thời thiếu tồn | Tồn 5, hai request mỗi request đặt 4 | Tối đa một request thành công |
-| Đua phiên bản | Hai request đổi từ version 7 | Chỉ cập nhật hợp lệ, request còn lại nhận conflict |
-| Lỗi Redis cache | Cache chứa schemaVersion không biết | Bỏ cache và đọc nguồn, nếu hợp đồng cho phép |
-| Cassandra event trùng | Cùng eventId nhưng payload/timestamp khác | Theo quy tắc dedup, không mặc nhiên coi là cùng khóa nếu partition thay đổi |
-| Neo4j quan hệ sai | Hai node khác tenant hoặc self-loop bị cấm | Không tạo cạnh |
+| Missing field | Omitted `quantity` or `sku` | Rejected before repository runs |
+| Wrong type | `quantity: "3"` in an API requiring JSON number | Rejected if contract forbids coercion |
+| Out of bounds | `quantity = 0`, `quantity = 21` | Rejected; boundaries `1` and `20` accepted |
+| Malformed ID | Invalid SKU characters or unparseable UUID | Rejected with stable error code |
+| Cross-tenant access | Client passes a different `tenantId` | Body privilege ignored; queries scoped to authenticated tenant |
+| Oversized string | `sku`/note exceeds byte/char cap | Rejected early; avoids oversized documents/cache entries |
+| Duplicate request | Two requests with same `requestId` | Does not double-decrement stock when idempotency is implemented |
+| Concurrent low stock | Stock 5, two requests each reserve 4 | At most one request succeeds |
+| Version race | Two updates targeting version 7 | Only valid update succeeds; the other gets conflict |
+| Bad Redis cache | Cache contains unknown `schemaVersion` | Discard cache and reload source, if contract allows |
+| Cassandra duplicate event | Same `eventId` with differing payload/timestamp | Handled per dedup rules; never assumed identical key if partition changes |
+| Invalid Neo4j relationship | Nodes in different tenants or forbidden self-loop | No edge created |
 
-### 12.2. Kiểm tra concurrency có ý nghĩa
+### 12.2. Meaningful Concurrency Tests
 
-Với inventory trong MongoDB, tạo dữ liệu thử nghiệm `available=5` và chạy đồng thời hai lệnh `reserve(quantity=4)` với ID request khác nhau. Kiểm tra **bất biến cuối cùng**: `available` không âm, chỉ một lệnh được commit, kết quả idempotency phản ánh đúng từng request. Chỉ chạy test đơn luồng sẽ bỏ lỡ lỗi check–then–act.
+For MongoDB inventory, seed `available=5` and execute two concurrent `reserve(quantity=4)` commands with distinct request IDs. Assert the **final invariants**: `available` is non-negative, at most one command commits, and idempotency records match each request. Running only single-threaded tests misses check–then–act races.
 
-Với Redis limiter, chạy nhiều lệnh cùng key và kiểm tra số lần được chấp thuận không vượt limit trong một cửa sổ được định nghĩa rõ; đồng thời thử restart/failover nếu có yêu cầu độ bền. Với Cassandra, kiểm tra nhiều producer, bản ghi muộn và tính duy nhất trong phạm vi primary key; với Neo4j, thử hai request tạo cùng node/quan hệ, đo hiệu quả constraint và transaction.
+For Redis limiters, run concurrent commands on the same key and verify accepted count never exceeds the limit within a clearly defined window; also test restart/failover if durability is required. For Cassandra, test concurrent producers, delayed records, and primary-key uniqueness; for Neo4j, run concurrent node/edge creation to verify constraints and transactions.
 
-Test cần chạy trên môi trường và phiên bản database phù hợp, không chỉ mock repository, vì mock không tái hiện được race và semantics của driver. Tuy nhiên, **unit test validator** vẫn rất hữu ích để bắt nhanh biên, null, ký tự lạ, overflow và các tổ hợp trường sai.
+Run tests against real database versions and engines—not mocked repositories—because mocks never reproduce race conditions or driver semantics. Still, **validator unit tests** remain valuable for rapidly catching boundary values, nulls, invalid characters, overflows, and invalid field combinations.
 
-### 12.3. Câu hỏi khi review code
+### 12.3. Code Review Questions
 
-1. Mọi đường ghi (HTTP, consumer, job, admin tool) có đi qua cùng hợp đồng validation hoặc một mức bảo vệ tương đương không?
-2. Giá trị nào lấy từ danh tính server và giá trị nào do client cung cấp? Có field nhạy cảm nào bind trực tiếp vào entity không?
-3. Việc normalize có thể làm đổi danh tính, tạo collision hoặc phá chữ ký không?
-4. Kiểu Java có bảo toàn số chính xác, timestamp và sự khác biệt null/omitted không?
-5. Có đoạn mã nào `SELECT/GET → if → UPDATE/SET` để bảo vệ invariant giữa nhiều request không?
-6. Index/constraint/transaction ở database có khớp với phạm vi business key và tenant không?
-7. Duplicate, retry và timeout chưa rõ kết quả có làm thao tác được áp dụng hai lần không?
-8. Dữ liệu cache/projection sai phiên bản được xử lý theo hợp đồng nào?
-9. Payload quá lớn, mảng không giới hạn, key tăng vô hạn có bị chặn trước khi tạo áp lực lên database không?
-10. Lỗi validation có rõ cho client và an toàn cho log không?
+1. Do all write paths (HTTP, event consumers, jobs, admin tools) pass through the same validation contract or equivalent protection?
+2. Which values come from server identity and which come from clients? Are any sensitive fields bound straight onto entities?
+3. Could normalization alter identity, cause collisions, or break signatures?
+4. Do Java types preserve exact numbers, timestamps, and null-vs-omitted distinctions?
+5. Is there any `SELECT/GET → if → UPDATE/SET` pattern protecting an invariant across concurrent requests?
+6. Do database indexes, constraints, and transactions match business-key and tenant scopes?
+7. Can duplicates, retries, or ambiguous timeouts apply an operation twice?
+8. How are mismatched cache/projection versions handled under the contract?
+9. Are oversized payloads, unbounded arrays, and unbounded keys blocked before stressing the database?
+10. Are validation errors clear to callers and safe for logs?
 
-## 13. Bài tập thực hành
+## 13. Practice Exercises
 
-**Bài tập A — Số tiền trong đơn hàng.** Client gửi `{"price": 0.1, "currency": "VND"}`, server lưu giá trị bằng Java `double`. Vấn đề gì có thể xảy ra?
+**Exercise A — Monetary amounts on orders.** A client sends `{"price": 0.1, "currency": "VND"}`, and the server stores it in a Java `double`. What can go wrong?
 
-**Gợi ý:** `double` dùng dấu phẩy động nhị phân, không phù hợp tính tiền cần chính xác. Dùng kiểu/cách biểu diễn theo đơn vị tiền tệ được quy định (ví dụ số nguyên đơn vị nhỏ nhất hoặc `BigDecimal` có scale phù hợp), kiểm tra giá trị không âm và giới hạn. Không tự cho rằng VND có cùng số chữ số thập phân với mọi tiền tệ.
+**Hint:** `double` uses binary floating point, unsuitable for money requiring exactness. Use a representation aligned with the currency's rules (such as integer minor units or `BigDecimal` with defined scale), validate non-negative values and bounds, and never assume VND has the same decimal count as every other currency.
 
-**Bài tập B — Ghi đè trạng thái.** Hai request cùng nhận đơn `PENDING`; một yêu cầu hủy và một yêu cầu thanh toán. Cả hai đều validate thành công ở service trước khi cập nhật. Làm thế nào ngăn chuyển trạng thái sai?
+**Exercise B — Overwriting status.** Two requests both read an order in `PENDING`; one requests cancel and the other requests pay. Both pass service-level validation before updating. How do you prevent an illegal state overwrite?
 
-**Gợi ý:** Đặt trạng thái mong đợi và `version` vào điều kiện cập nhật tại nguồn có thẩm quyền; thao tác không match trả xung đột, sau đó ứng dụng quyết định lộ trình nghiệp vụ tiếp theo.
+**Hint:** Include the expected status and `version` in the conditional update at the authoritative store; a zero-match signals conflict so the application can decide the next business step.
 
-**Bài tập C — Redis rate limit.** Hai request đều đọc bộ đếm `9` và muốn tăng lên tối đa `10`. Vì sao gọi `GET` rồi `INCR` chưa đủ?
+**Exercise C — Redis rate limiting.** Two requests both read counter `9` and want to increment up to max `10`. Why are separate `GET` and `INCR` calls insufficient?
 
-**Gợi ý:** Race condition. Dùng thao tác nguyên tử phù hợp như Lua script/primitive thiết kế đúng; kiểm tra key, limit, TTL và định nghĩa hành vi khi Redis failover.
+**Hint:** Race condition. Use an appropriate atomic operation such as a well-designed Lua script/primitive; validate key, limit, and TTL, and define behavior during Redis failover.
 
-**Bài tập D — Cassandra duplicate.** Consumer nhận lại sự kiện cùng `eventId` nhưng tính `bucketDay` theo thời điểm nhận mới, khác ngày gốc. `IF NOT EXISTS` có chống được hai hàng không?
+**Exercise D — Cassandra duplicates.** A consumer re-receives an event with the same `eventId`, yet computes `bucketDay` from the new ingest timestamp on a different day. Does `IF NOT EXISTS` prevent two rows?
 
-**Gợi ý:** Không nếu primary key khác do bucket khác. Cần chuẩn hóa cách chọn bucket, định danh sự kiện và/hoặc cơ chế dedup tại nơi có thẩm quyền.
+**Hint:** No, because the primary key differs due to the different bucket. Standardize bucket derivation, event identification, and/or authoritative deduplication.
 
-**Bài tập E — Neo4j mass assignment.** API sửa tên người dùng nhưng service dùng `SET u += $requestBody`. Client thêm `role: "ADMIN"`. Cách sửa?
+**Exercise E — Neo4j mass assignment.** A rename-user endpoint runs `SET u += $requestBody`, and a client includes `role: "ADMIN"`. How do you fix this?
 
-**Gợi ý:** DTO riêng cho sửa tên, chỉ chấp nhận field `displayName`, kiểm tra quyền, build map parameter rõ ràng và cập nhật property cho phép; không truyền map toàn bộ request vào graph.
+**Hint:** Use a dedicated DTO for renaming that accepts only `displayName`, enforce authorization, build an explicit parameter map, and update only allowed properties—never pass raw request maps into graph queries.
 
-## 14. Ghi nhớ
+## 14. Key Takeaways
 
-- **Validate trước driver** để từ chối dữ liệu sai kiểu, sai phạm vi, sai định dạng, thiếu quyền hoặc vượt giới hạn tài nguyên.
-- **Tách DTO không tin cậy và domain command đã xác thực**; không nhận quyền, tenant, version hay trạng thái do server quản lý trực tiếp từ request body.
-- **Bảo toàn biểu diễn** của số chính xác, thời gian, ID, null và enum trước khi chuyển sang BSON, Redis value, CQL hoặc Cypher.
-- **Giữ invariant dưới concurrency tại nơi commit** bằng conditional update, unique constraint, transaction, LWT hoặc primitive nguyên tử thích hợp. Pre-validation một mình không chống được race.
-- **Retry và idempotency là phần của tính đúng đắn**: timeout không chứng minh lần ghi chưa thành công; request lặp phải được xử lý theo khóa và kết quả bền vững nếu nghiệp vụ yêu cầu.
-- **Cùng một quy tắc cho mọi đường ghi** và kiểm chứng bằng test biên, test cạnh tranh, kiểm thử schema evolution cùng giám sát lỗi thực tế.
+- **Validate before the driver** to reject wrong types, out-of-range values, invalid formats, missing authorization, or resource-cap violations.
+- **Separate untrusted DTOs from validated domain commands**; never accept server-managed roles, tenants, versions, or statuses straight from request bodies.
+- **Preserve representations** of exact numbers, timestamps, IDs, nulls, and enums before converting to BSON, Redis values, CQL, or Cypher.
+- **Enforce concurrency invariants at commit time** with conditional updates, unique constraints, transactions, LWTs, or atomic primitives. Pre-validation alone does not stop races.
+- **Retries and idempotency are part of correctness:** a timeout does not prove a write failed; repeated requests must be handled using durable keys and stored outcomes where required.
+- **Apply uniform rules across every write path** and verify with boundary tests, concurrency tests, schema evolution checks, and production error monitoring.

@@ -1,60 +1,60 @@
-# Điều tra lỗi xác thực, phân quyền, tài khoản và vùng triển khai
+# Investigating Authentication, Authorization, Account, and Region Errors
 
-## 1. Vì sao cần tách các nhóm lỗi?
+## 1. Why separate these error groups?
 
-Terraform thường gọi nhiều hệ thống trong một lần chạy: cloud provider API, state backend, module registry, secret manager, Kubernetes API hoặc dịch vụ nội bộ. Một lỗi kết nối hay quyền truy cập có thể xuất hiện ở bước init, plan, refresh hoặc apply, nhưng nguyên nhân nằm ở các lớp khác nhau.
+Terraform often calls multiple systems in a single run: cloud provider APIs, state backend, module registry, secret managers, Kubernetes API, or internal services. A connection or access error can appear during init, plan, refresh, or apply, yet originate in different layers.
 
-Khi điều tra, cần phân biệt ít nhất bốn câu hỏi:
+When investigating, distinguish at least four questions:
 
-1. **Xác thực (authentication):** hệ thống có xác định được danh tính đang gọi API không?
-2. **Phân quyền (authorization):** danh tính đó có được phép thực hiện hành động trên tài nguyên không?
-3. **Ngữ cảnh tài khoản (account context):** request có đang nhắm đúng account, subscription, project, tenant hoặc role không?
-4. **Vùng và endpoint (region/endpoint):** request có đi tới đúng region, partition, cloud environment và API endpoint không?
+1. **Authentication:** can the system identify who is calling the API?
+2. **Authorization:** is that identity allowed to perform the action on the resource?
+3. **Account context:** is the request targeting the right account, subscription, project, tenant, or role?
+4. **Region and endpoint:** is the request going to the right region, partition, cloud environment, and API endpoint?
 
-Một credential hợp lệ vẫn có thể không có quyền. Một role có đủ quyền vẫn có thể được assume trong nhầm account. Một account đúng vẫn có thể gọi nhầm region hoặc endpoint. Nếu chỉ tăng quyền hoặc thay token ngay khi thấy lỗi, nhóm có thể che mất nguyên nhân và mở rộng blast radius.
+A valid credential may still lack permissions. A role with sufficient permissions may be assumed in the wrong account. The right account may still call the wrong region or endpoint. Broadening permissions or rotating tokens immediately upon seeing an error can mask the root cause and expand the blast radius.
 
-Hãy phân loại lỗi trước, xác minh identity và target context, sau đó mới điều chỉnh credential, policy hoặc cấu hình provider.
+Classify the error first, verify the identity and target context, and only then adjust credentials, policies, or provider configuration.
 
-## 2. Phân biệt authentication và authorization
+## 2. Distinguishing authentication and authorization
 
-**Authentication** xác minh caller là ai. Ví dụ: access key hợp lệ, OIDC token được trust, service principal đăng nhập thành công hoặc Kubernetes token được API server chấp nhận.
+**Authentication** verifies who the caller is. Examples: a valid access key, a trusted OIDC token, a service principal signing in successfully, or a Kubernetes token accepted by the API server.
 
-**Authorization** quyết định caller được làm gì. Ví dụ: role có quyền tạo volume, principal có quyền đọc resource group hoặc Kubernetes RoleBinding cho phép cập nhật Deployment trong namespace.
+**Authorization** decides what the caller is allowed to do. Examples: a role having permission to create a volume, a principal allowed to read a resource group, or a Kubernetes RoleBinding allowing updates to a Deployment in a namespace.
 
-| Quan sát | Lớp có khả năng liên quan | Câu hỏi đầu tiên |
+| Observation | Likely layer | First question |
 |---|---|---|
-| Invalid credentials, invalid signature | Authentication | Credential source có đúng và còn hiệu lực không? |
-| Expired token/session | Authentication/session | Token hết hạn hay refresh không hoạt động? |
-| AccessDenied, Forbidden | Authorization | Principal và policy nào đang được áp dụng? |
-| Resource not found ở account khác | Account context | Provider đang dùng đúng account/project chưa? |
-| Endpoint/region unavailable | Region/endpoint | Provider đang gọi đúng region và partition không? |
-| DNS timeout hoặc TLS error | Network/endpoint | Runner có phân giải và xác minh đúng endpoint không? |
+| Invalid credentials, invalid signature | Authentication | Is the credential source right and still valid? |
+| Expired token/session | Authentication/session | Did the token expire or did refresh fail? |
+| AccessDenied, Forbidden | Authorization | Which principal and policies are being evaluated? |
+| Resource not found in another account | Account context | Is the provider using the right account/project? |
+| Endpoint/region unavailable | Region/endpoint | Is the provider calling the right region and partition? |
+| DNS timeout or TLS error | Network/endpoint | Can the runner resolve and verify the right endpoint? |
 
-HTTP status không phải lúc nào cũng đủ để kết luận. Một số API trả 404 để che sự tồn tại của tài nguyên mà caller không được phép xem. Hãy kết hợp response, provider diagnostic, identity hiện tại và audit log.
+HTTP status codes are not always enough to draw conclusions. Some APIs return 404 to conceal the existence of resources the caller is not permitted to see. Combine the response, provider diagnostic, current identity, and audit logs.
 
-## 3. Vẽ credential chain trước khi thay đổi cấu hình
+## 3. Mapping the credential chain before changing configuration
 
-Provider có thể lấy credential từ nhiều nguồn: biến môi trường, profile, file cấu hình, workload identity, instance role, managed identity hoặc credential process. Thứ tự ưu tiên phụ thuộc SDK, provider và môi trường chạy.
+A provider can obtain credentials from multiple sources: environment variables, profiles, config files, workload identity, instance roles, managed identities, or credential processes. Precedence depends on the SDK, provider, and runtime environment.
 
-Trước khi sửa, ghi lại:
+Before making changes, record:
 
-- Provider alias nào phát sinh lỗi.
-- Credential source dự kiến.
-- Credential source thực tế trên runner.
-- Identity/role cuối cùng sau khi assume role hoặc federation.
-- Account/project/subscription đích.
-- Region và endpoint.
-- Job hoặc người đã khởi chạy Terraform.
+- Which provider alias raised the error.
+- Expected credential source.
+- Actual credential source on the runner.
+- Final identity/role after role assumption or federation.
+- Target account/project/subscription.
+- Region and endpoint.
+- Job or user that triggered Terraform.
 
-Không in toàn bộ environment hoặc file credential để tìm key. Các thao tác đó có thể làm lộ secret vào log CI. Dùng lệnh identity của cloud CLI hoặc data source chỉ hiển thị định danh không nhạy cảm, và kiểm soát quyền đọc output.
+Do not print the entire environment or credential files to find keys. Those actions can leak secrets into CI logs. Use cloud CLI identity commands or data sources that expose only non-sensitive identifiers, and control output access.
 
-## 4. Provider credentials và backend credentials là hai luồng riêng
+## 4. Provider credentials and backend credentials are two separate flows
 
-Terraform khởi tạo backend bằng lệnh init. Backend xác thực để đọc/ghi state và thực hiện locking. Provider xác thực để gọi API quản lý resource.
+Terraform initializes the backend via `init`. The backend authenticates to read/write state and perform locking. The provider authenticates to call resource management APIs.
 
-Hai luồng này có thể dùng cùng credential chain nhưng không mặc nhiên giống nhau.
+These two flows may share a credential chain, but they are not identical by default.
 
-Ví dụ một cấu hình dùng AWS provider và S3 backend:
+Example configuration using the AWS provider and S3 backend:
 
 ~~~hcl
 terraform {
@@ -70,15 +70,15 @@ provider "aws" {
 }
 ~~~
 
-Nếu init báo AccessDenied, kiểm tra quyền backend như đọc/ghi object, truy cập lock mechanism và KMS key. Nếu init thành công nhưng plan báo AccessDenied khi gọi EC2, kiểm tra provider identity và IAM permission cho API tương ứng.
+If `init` reports AccessDenied, check backend permissions such as reading/writing objects, accessing the lock mechanism, and KMS keys. If `init` succeeds but `plan` reports AccessDenied when calling EC2, check the provider identity and IAM permissions for the corresponding API.
 
-Provider assume_role không tự động cấu hình quyền cho S3 backend. Backend cần credential và target riêng theo cơ chế backend hỗ trợ.
+Provider `assume_role` does not automatically configure permissions for the S3 backend. The backend needs its own credentials and target configuration according to what the backend supports.
 
-## 5. Xác minh danh tính thực tế trước khi plan/apply
+## 5. Verifying actual identity before plan/apply
 
-Không nên suy luận identity từ tên profile, tên role trong biến hoặc tên job. Hãy xác minh principal thực sự được cloud nhận diện.
+Do not infer identity from a profile name, role name in a variable, or job name. Verify the actual principal recognized by the cloud.
 
-Ví dụ AWS data source:
+AWS data source example:
 
 ~~~hcl
 data "aws_caller_identity" "current" {}
@@ -94,40 +94,40 @@ output "execution_identity" {
 }
 ~~~
 
-Output trên cung cấp account ID, ARN và region để kiểm tra ngữ cảnh. Không output access key, secret key, session token hoặc credential file.
+The output above provides the account ID, ARN, and region to verify context. Do not output access keys, secret keys, session tokens, or credential files.
 
-Trong CI, có thể dùng cloud CLI identity command trước khi chạy Terraform, nhưng phải bảo đảm CLI và Terraform sử dụng cùng credential source. Nếu CLI dùng profile A còn provider lấy environment credential B, kết quả xác minh CLI không đại diện cho provider.
+In CI, a cloud CLI identity command can be run before Terraform, provided both the CLI and Terraform use the same credential source. If the CLI uses profile A while the provider picks up environment credential B, the CLI verification result does not represent the provider.
 
-Nếu có nhiều provider alias, cần xác minh từng alias hoặc từng role/account đích.
+If multiple provider aliases exist, verify each alias or each target role/account.
 
-## 6. Điều tra AWS authentication
+## 6. Investigating AWS authentication
 
-AWS provider có thể nhận credential qua nhiều cơ chế, ví dụ:
+The AWS provider can receive credentials through several mechanisms, such as:
 
 - Environment variables.
-- Shared credentials/configuration profile.
-- IAM role gắn với compute.
+- Shared credentials/configuration profiles.
+- IAM role attached to compute.
 - Web identity/OIDC.
-- Assume role từ source identity.
-- Credential process hoặc SDK chain.
+- Assume role from a source identity.
+- Credential process or SDK chain.
 
-Lỗi thường gặp:
+Common errors:
 
-- Access key ID không hợp lệ hoặc đã bị vô hiệu hóa.
-- Secret key không khớp.
-- Session token bị thiếu hoặc hết hạn.
-- OIDC token có issuer/audience/subject không khớp trust policy.
-- Runner lấy nhầm profile hoặc biến môi trường.
-- Clock trên runner lệch làm chữ ký request không hợp lệ.
-- Role assumption bị từ chối hoặc session không được refresh.
+- Invalid or disabled access key ID.
+- Secret key mismatch.
+- Missing or expired session token.
+- OIDC token issuer/audience/subject mismatch with trust policy.
+- Runner picking up the wrong profile or environment variables.
+- Clock skew on the runner causing invalid request signatures.
+- Role assumption denied or session not refreshed.
 
-Không tạo key mới ngay khi thấy lỗi. Trước tiên xác minh Terraform đang dùng credential source nào, thời điểm hết hạn, role cuối cùng và CloudTrail event tương ứng.
+Do not create new keys immediately upon seeing an error. First verify which credential source Terraform is using, expiration time, final role, and corresponding CloudTrail events.
 
-## 7. AWS AssumeRole và chuỗi role
+## 7. AWS AssumeRole and role chains
 
-Một pipeline có thể bắt đầu từ OIDC role rồi assume một deployment role trong account đích.
+A pipeline may start from an OIDC role and then assume a deployment role in a target account.
 
-Luồng khái quát:
+General flow:
 
 ~~~text
 CI workload
@@ -138,16 +138,16 @@ CI workload
   -> AWS provider API
 ~~~
 
-Cần kiểm tra cả hai phía:
+Check both sides:
 
-- Source principal có quyền gọi AssumeRole trên target role không?
-- Trust policy của target role có tin cậy source principal không?
-- External ID hoặc session tag có được yêu cầu không?
-- Target role có policy cho resource/action cần thiết không?
-- Session duration có nằm trong giới hạn không?
-- SCP, permission boundary hoặc session policy có thu hẹp quyền không?
+- Does the source principal have permission to call `AssumeRole` on the target role?
+- Does the target role's trust policy trust the source principal?
+- Is an External ID or session tag required?
+- Does the target role have policies for the required resources/actions?
+- Is the session duration within limits?
+- Do SCPs, permission boundaries, or session policies narrow permissions?
 
-Ví dụ provider:
+Provider example:
 
 ~~~hcl
 provider "aws" {
@@ -160,74 +160,74 @@ provider "aws" {
 }
 ~~~
 
-Ví dụ này chỉ minh họa provider assume role. Credential nguồn vẫn phải được cung cấp bằng cơ chế phù hợp; target role phải có trust policy cho phép source identity.
+This example only illustrates provider role assumption. Source credentials must still be supplied by an appropriate mechanism; the target role must have a trust policy allowing the source identity.
 
-## 8. Lỗi token hết hạn và refresh
+## 8. Expired tokens and refresh errors
 
-Thông báo ExpiredToken hoặc tương đương thường xuất hiện khi session credential hết hạn trước khi Terraform hoàn tất.
+`ExpiredToken` or equivalent messages typically occur when session credentials expire before Terraform completes.
 
-Các nguyên nhân có thể gồm:
+Possible causes include:
 
-- Plan/apply chạy lâu hơn session duration.
-- CI chỉ cấp token một lần và không refresh.
-- Credential process bị lỗi hoặc không còn chạy.
-- OIDC token có thời hạn ngắn nhưng job chờ approval quá lâu.
-- Apply job tái sử dụng artifact nhưng không cấp credential mới.
-- Runner giữ credential cache cũ.
+- Plan/apply runs longer than the session duration.
+- CI issues a token once and does not refresh it.
+- The credential process fails or is no longer running.
+- Short-lived OIDC token expires while the job waits too long for approval.
+- The apply job reuses an artifact without issuing fresh credentials.
+- The runner retains a stale credential cache.
 
-Saved plan có thể được tạo ở job plan, nhưng apply job thường cần credential hợp lệ riêng tại thời điểm apply. Không lưu session token trong artifact để dùng lại sau approval.
+A saved plan may be created in the plan job, but the apply job usually needs its own valid credentials at apply time. Do not store session tokens in artifacts for reuse after approval.
 
-Cách xử lý:
+Remediation:
 
-1. Kiểm tra thời điểm cấp và hết hạn credential.
-2. Xác minh provider/SDK có hỗ trợ refresh cho credential source đó không.
-3. Cấp credential mới trong apply job sau approval.
-4. Chọn session duration phù hợp với thời gian job và giới hạn nền tảng.
-5. Nếu apply thất bại giữa chừng, kiểm tra state và tài nguyên trước khi chạy lại.
+1. Check credential issuance and expiration times.
+2. Verify whether the provider/SDK supports refresh for that credential source.
+3. Issue fresh credentials in the apply job after approval.
+4. Choose a session duration aligned with job duration and platform limits.
+5. If apply fails midway, check state and resources before re-running.
 
-Không giả định mọi loại credential đều tự refresh. Hãy kiểm tra behavior của SDK/provider và execution environment thực tế.
+Do not assume every credential type refreshes automatically. Check the behavior of the SDK/provider and the actual execution environment.
 
-## 9. OIDC federation: kiểm tra issuer, audience và subject
+## 9. OIDC federation: checking issuer, audience, and subject
 
-Khi CI dùng OIDC, cloud identity provider xác minh token dựa trên claims. Ba thuộc tính thường quan trọng:
+When CI uses OIDC, the cloud identity provider verifies tokens based on claims. Three attributes are usually critical:
 
-- **Issuer (iss):** hệ thống phát hành token.
-- **Audience (aud):** dịch vụ mà token được cấp cho.
-- **Subject (sub):** danh tính workload, repository, branch, environment hoặc workflow theo nền tảng.
+- **Issuer (iss):** the system that issued the token.
+- **Audience (aud):** the service the token was issued for.
+- **Subject (sub):** the workload identity, repository, branch, environment, or workflow per the platform.
 
-Nếu một claim không khớp trust policy, AssumeRole hoặc federation có thể bị từ chối dù job đã xin được token.
+If any claim does not match the trust policy, `AssumeRole` or federation may be denied even if the job obtained a token.
 
-Kiểm tra:
+Check:
 
-- Issuer URL đúng và đã đăng ký.
-- Audience khớp giá trị cloud mong đợi.
-- Subject đúng repository/ref/environment.
-- Workflow event có nằm trong phạm vi tin cậy.
-- Protected branch/environment được cấu hình.
-- Token được cấp đúng job và không bị lộ vào log.
+- Issuer URL is correct and registered.
+- Audience matches the expected cloud value.
+- Subject matches the repository/ref/environment.
+- Workflow event falls within the trusted scope.
+- Protected branches/environments are configured.
+- Token is issued to the right job and not exposed in logs.
 
-Không nới trust condition thành wildcard rộng chỉ để pipeline chạy qua. Hãy xác định claim thực tế từ tài liệu CI và policy, rồi giới hạn theo nguồn chạy cần thiết.
+Do not loosen trust conditions to broad wildcards just to make a pipeline pass. Determine the exact claims from CI documentation and policies, and restrict to the necessary execution sources.
 
-## 10. Điều tra Azure authentication
+## 10. Investigating Azure authentication
 
-Azure provider có thể xác thực bằng service principal, managed identity, workload identity federation hoặc Azure CLI tùy môi trường và cấu hình provider.
+The Azure provider can authenticate via service principal, managed identity, workload identity federation, or Azure CLI depending on the environment and provider configuration.
 
-Các câu hỏi cần xác minh:
+Questions to verify:
 
-- Tenant ID nào đang được dùng?
-- Client/application ID nào đang xác thực?
-- Credential hoặc federated identity có hợp lệ không?
-- Subscription context nào được chọn?
-- Principal có role assignment ở scope cần thiết không?
-- Provider có đang dùng cloud environment đúng không?
+- Which Tenant ID is being used?
+- Which Client/Application ID is authenticating?
+- Is the credential or federated identity valid?
+- Which Subscription context is selected?
+- Does the principal have role assignments at the required scope?
+- Is the provider using the right cloud environment?
 
-Lỗi đăng nhập thường liên quan tenant, client ID, secret/certificate, federated credential hoặc token audience. Lỗi quyền thường liên quan role assignment, scope hoặc deny assignment.
+Sign-in errors typically relate to tenant, client ID, secret/certificate, federated credential, or token audience. Permission errors typically relate to role assignments, scope, or deny assignments.
 
-Không nhầm Tenant ID với Subscription ID. Tenant là ranh giới danh tính; subscription là phạm vi tài nguyên và billing trong Azure.
+Do not confuse Tenant ID with Subscription ID. A tenant is the identity boundary; a subscription is a resource and billing scope in Azure.
 
-## 11. Azure provider: xác minh tenant và subscription
+## 11. Azure provider: verifying tenant and subscription
 
-Ví dụ cấu hình provider:
+Provider configuration example:
 
 ~~~hcl
 provider "azurerm" {
@@ -238,7 +238,7 @@ provider "azurerm" {
 }
 ~~~
 
-Có thể dùng data source để xem context mà provider đang sử dụng:
+A data source can be used to inspect the context the provider is using:
 
 ~~~hcl
 data "azurerm_client_config" "current" {}
@@ -253,53 +253,53 @@ output "azure_execution_context" {
 }
 ~~~
 
-Các giá trị trên là định danh, không phải secret. Tuy vậy, chỉ hiển thị chúng trong nơi có quyền truy cập phù hợp vì account metadata có thể là thông tin nội bộ.
+These values are identifiers, not secrets. Even so, expose them only where access is appropriately restricted since account metadata may be internal information.
 
-So sánh tenant/subscription thực tế với target environment đã được phê duyệt trước khi apply.
+Compare the actual tenant/subscription against the approved target environment before applying.
 
-## 12. Azure RBAC và scope
+## 12. Azure RBAC and scope
 
-Azure role assignment có thể được gán ở nhiều scope:
+Azure role assignments can be scoped at multiple levels:
 
 - Management group.
 - Subscription.
 - Resource group.
-- Resource cụ thể.
+- Specific resource.
 
-Một principal có Contributor ở resource group A không mặc nhiên có quyền trên resource group B. Role assignment cũng có thể bị giới hạn bởi deny assignment, management policy hoặc quyền ở tầng cao hơn.
+A principal with Contributor on resource group A does not automatically have permissions on resource group B. Role assignments can also be restricted by deny assignments, management policies, or higher-level permissions.
 
-Khi gặp AuthorizationFailed, xác định:
+When encountering `AuthorizationFailed`, identify:
 
-1. Principal object ID thực tế.
-2. Action bị từ chối.
-3. Resource ID và scope.
-4. Role assignment hiện có.
-5. Deny assignment hoặc policy liên quan.
-6. Thời điểm role assignment được tạo và thời gian propagation.
+1. Actual principal object ID.
+2. Denied action.
+3. Resource ID and scope.
+4. Existing role assignments.
+5. Relevant deny assignments or policies.
+6. When the role assignment was created and propagation time.
 
-Không cấp Owner trên toàn subscription chỉ để khắc phục một lỗi tạo resource. Xác định action thiếu và cấp role/scope hẹp nhất đáp ứng nhu cầu.
+Do not grant Owner across an entire subscription just to fix one resource creation error. Identify the missing action and grant the narrowest role/scope that meets the requirement.
 
-## 13. Điều tra Google Cloud authentication
+## 13. Investigating Google Cloud authentication
 
-Google provider thường dùng Application Default Credentials (ADC), service account impersonation hoặc Workload Identity Federation.
+The Google provider typically uses Application Default Credentials (ADC), service account impersonation, or Workload Identity Federation.
 
-Cần xác minh:
+Verify:
 
-- Credential source đang được chọn.
-- Principal cuối cùng sau impersonation.
-- Project ID mục tiêu.
+- Which credential source is being selected.
+- Final principal after impersonation.
+- Target Project ID.
 - Organization/folder/project hierarchy.
-- API cần thiết đã được enable chưa.
-- IAM role có scope đúng project/resource không.
-- Quota project có được cấu hình đúng nếu cần.
+- Whether required APIs are enabled.
+- Whether IAM roles are scoped to the right project/resource.
+- Whether the quota project is properly configured if needed.
 
-Một lỗi authentication có thể do ADC lấy nhầm tài khoản local hoặc credential file không phù hợp với CI. Lỗi authorization có thể do service account thiếu IAM role, hoặc principal không có quyền impersonate service account đích.
+An authentication error may occur because ADC picked up the wrong local account or an unsuitable credential file for CI. An authorization error may occur because the service account lacks an IAM role, or the principal lacks permission to impersonate the target service account.
 
-Không đưa service account private key JSON vào repository hoặc artifact. Ưu tiên Workload Identity Federation hoặc cơ chế credential ngắn hạn.
+Do not put service account private key JSON files into repositories or artifacts. Prefer Workload Identity Federation or short-lived credential mechanisms.
 
-## 14. Google Cloud project và impersonation
+## 14. Google Cloud project and impersonation
 
-Ví dụ cấu hình provider:
+Provider configuration example:
 
 ~~~hcl
 provider "google" {
@@ -308,38 +308,38 @@ provider "google" {
 }
 ~~~
 
-Nếu dùng service account impersonation, provider cần principal nguồn có quyền impersonate service account đích theo policy phù hợp.
+If using service account impersonation, the provider needs the source principal to have permission to impersonate the target service account under the appropriate policy.
 
-Xác minh các giá trị:
+Verify these values:
 
-- Project ID, không chỉ project display name.
-- Project number nếu policy hoặc service yêu cầu.
-- Service account email được impersonate.
-- Principal nguồn.
-- Role impersonation cần thiết.
-- IAM permission trên tài nguyên đích.
-- API enablement và quota project.
+- Project ID, not just the project display name.
+- Project number if required by policies or services.
+- Service account email being impersonated.
+- Source principal.
+- Required impersonation role.
+- IAM permissions on the target resource.
+- API enablement and quota project.
 
-Project được chọn trong provider có thể khác project dùng cho quota hoặc credential. Kiểm tra rõ từng context khi API trả lỗi quota hoặc permission.
+The project selected in the provider may differ from the project used for quota or credentials. Check each context explicitly when the API returns quota or permission errors.
 
-## 15. Phân biệt account context và quyền truy cập
+## 15. Distinguishing account context from access permissions
 
-Một lỗi “resource not found” có thể do:
+A "resource not found" error can happen because:
 
-- Resource thực sự không tồn tại.
-- Provider đang ở account/subscription/project khác.
-- Region không đúng.
-- Resource ID hoặc name sai.
-- Principal không được phép nhìn thấy resource.
-- API endpoint hoặc cloud partition không đúng.
+- The resource truly does not exist.
+- The provider is in a different account/subscription/project.
+- The region is incorrect.
+- The resource ID or name is wrong.
+- The principal is not permitted to see the resource.
+- The API endpoint or cloud partition is wrong.
 
-Đừng kết luận resource đã bị xóa chỉ từ một thông báo 404. Hãy xác minh caller identity, target account, region, resource ID và audit log.
+Do not conclude a resource was deleted solely from a 404 message. Verify caller identity, target account, region, resource ID, and audit logs.
 
-Đối với môi trường nhiều account, nên ghi rõ target account/project/subscription trong pipeline metadata và output chẩn đoán. Có thể dùng policy để chặn apply nếu identity hoặc account không nằm trong allowlist.
+For multi-account environments, record the target account/project/subscription explicitly in pipeline metadata and diagnostic outputs. Policies can be used to block apply if the identity or account is not on an allowlist.
 
-## 16. Kiểm tra account guardrail trước khi apply
+## 16. Account guardrails before apply
 
-Có thể thêm precondition hoặc policy check để xác minh account mục tiêu. Ví dụ AWS:
+Preconditions or policy checks can be added to verify the target account. AWS example:
 
 ~~~hcl
 data "aws_caller_identity" "current" {}
@@ -354,37 +354,37 @@ resource "aws_s3_bucket" "logs" {
   lifecycle {
     precondition {
       condition     = data.aws_caller_identity.current.account_id == var.expected_account_id
-      error_message = "AWS provider đang dùng sai account so với môi trường đã chọn."
+      error_message = "AWS provider is using the wrong account for the selected environment."
     }
   }
 }
 ~~~
 
-Precondition giúp dừng resource operation khi account không đúng. Trong module thực tế, nên đặt guardrail ở vị trí phù hợp với resource scope hoặc policy layer để không lặp logic quá nhiều.
+A precondition stops a resource operation when the account does not match. In real modules, place guardrails at an appropriate scope or policy layer to avoid excessive logic duplication.
 
-Một check trong HCL không thay thế bảo vệ IAM, trust policy hoặc CI environment. Kẻ có quyền sửa cấu hình vẫn có thể sửa expected account. Hãy kết hợp protected variables, review và organization policy.
+An HCL check does not replace IAM protections, trust policies, or CI environment controls. Anyone with permission to edit the configuration can also edit the expected account. Combine with protected variables, code review, and organization policies.
 
-## 17. Region và endpoint là một phần của target context
+## 17. Region and endpoint as part of target context
 
-Region không chỉ là biến tiện lợi. Nó quyết định API endpoint, nơi resource được tạo, khả năng truy cập dịch vụ và một số giới hạn.
+Region is not just a convenience variable. It determines the API endpoint, where resources are created, service availability, and certain limits.
 
-Các lỗi thường gặp:
+Common errors:
 
-- Provider dùng region mặc định từ environment thay vì biến module.
-- Profile local chọn region khác CI.
-- Provider alias trỏ tới region khác.
-- Resource được tham chiếu ở region không đúng.
-- Service chưa có mặt ở region được chọn.
-- Endpoint riêng hoặc cloud partition không khớp.
-- Region của snapshot, volume hoặc key không tương thích.
+- Provider uses a default region from the environment instead of a module variable.
+- Local profile selects a different region than CI.
+- Provider alias points to a different region.
+- Resource is referenced in the wrong region.
+- Service is not available in the selected region.
+- Custom endpoint or cloud partition mismatch.
+- Incompatible region for a snapshot, volume, or key.
 
-Hãy xác minh region thực tế của từng provider alias và so sánh với environment target. Đừng chỉ nhìn biến đầu vào; environment hoặc profile có thể ghi đè tùy credential/configuration chain.
+Verify the actual region of each provider alias and compare it with the target environment. Do not look only at input variables; environment variables or profiles can override values depending on the credential/configuration chain.
 
-## 18. AWS region, partition và endpoint
+## 18. AWS region, partition, and endpoint
 
-AWS có nhiều partition, ví dụ commercial, China và GovCloud. ARN và endpoint phụ thuộc partition. Một role ARN hoặc service endpoint hợp lệ trong partition này có thể không dùng được ở partition khác.
+AWS has multiple partitions, such as commercial, China, and GovCloud. ARNs and endpoints depend on the partition. A role ARN or service endpoint valid in one partition may not work in another.
 
-Ví dụ provider:
+Provider example:
 
 ~~~hcl
 provider "aws" {
@@ -392,7 +392,7 @@ provider "aws" {
 }
 ~~~
 
-Khi dùng endpoint override hoặc private endpoint, hãy kiểm tra:
+When using an endpoint override or private endpoint, check:
 
 - Region.
 - Partition.
@@ -401,13 +401,13 @@ Khi dùng endpoint override hoặc private endpoint, hãy kiểm tra:
 - TLS certificate.
 - Proxy.
 - VPC endpoint policy.
-- IAM permission và resource policy.
+- IAM permissions and resource policies.
 
-Không cấu hình endpoint override để che lỗi DNS hoặc dùng sai region. Endpoint phải khớp cloud environment và dịch vụ thật.
+Do not configure an endpoint override to mask DNS errors or use the wrong region. The endpoint must match the real cloud environment and service.
 
-## 19. Provider alias cho nhiều account hoặc region
+## 19. Provider aliases for multiple accounts or regions
 
-Một root module có thể quản lý nhiều account/region. Provider alias làm rõ context:
+A root module can manage multiple accounts/regions. Provider aliases make the context explicit:
 
 ~~~hcl
 provider "aws" {
@@ -435,13 +435,13 @@ resource "aws_s3_bucket" "backup_logs" {
 }
 ~~~
 
-Với alias, cần xác minh identity và region riêng cho từng provider. Không suy ra resource thuộc account nào chỉ từ tên resource address.
+With aliases, verify the identity and region separately for each provider. Do not infer which account a resource belongs to solely from the resource address name.
 
-Child module cần khai báo provider requirements và nhận provider configuration phù hợp qua meta-argument providers. Nếu mapping alias sai, module có thể tạo resource trong account/region khác dự kiến.
+Child modules need to declare provider requirements and receive appropriate provider configurations via the `providers` meta-argument. If alias mapping is wrong, a module may create resources in an unintended account/region.
 
-## 20. Child module và provider mapping
+## 20. Child modules and provider mapping
 
-Ví dụ gọi module với provider alias:
+Example calling a module with a provider alias:
 
 ~~~hcl
 module "regional_network" {
@@ -455,283 +455,283 @@ module "regional_network" {
 }
 ~~~
 
-Nếu module cần nhiều alias, khai báo configuration_aliases trong required_providers của child module và truyền từng alias từ caller theo đúng tên.
+If a module requires multiple aliases, declare `configuration_aliases` in the child module's `required_providers` and pass each alias from the caller under the exact name.
 
-Lỗi provider configuration thường xuất hiện khi child module yêu cầu alias nhưng caller không truyền, hoặc module dùng default provider ngoài dự kiến.
+Provider configuration errors often appear when a child module requires an alias that the caller fails to pass, or the module falls back to an unintended default provider.
 
-Khi điều tra, đọc provider requirements của module đang chạy và xác định mapping thực tế. Không thêm provider block tùy tiện vào child module dùng chung nếu kiến trúc yêu cầu caller kiểm soát credential.
+When investigating, read the provider requirements of the running module and determine the actual mapping. Do not arbitrarily add `provider` blocks inside shared child modules if the architecture requires the caller to control credentials.
 
-## 21. Lỗi 401, 403 và 404
+## 21. Errors 401, 403, and 404
 
-Các mã thường gặp:
+Common codes:
 
-| Mã | Ý nghĩa phổ biến | Hướng điều tra |
+| Code | Common meaning | Investigation direction |
 |---|---|---|
-| 401 Unauthorized | Credential thiếu, sai, hết hạn hoặc token không được chấp nhận | Xác minh credential source, issuer, audience, thời hạn |
-| 403 Forbidden | Identity đã được nhận diện nhưng không có quyền hoặc bị policy chặn | Xác minh principal, action, resource scope, deny policy |
-| 404 Not Found | Resource không tồn tại hoặc API che resource do quyền/context | Xác minh account, region, resource ID và quyền đọc |
-| 429 Too Many Requests | Rate limit hoặc quota API | Kiểm tra throttling, retry và concurrency |
-| 5xx | Lỗi dịch vụ hoặc endpoint | Kiểm tra service health, endpoint và retry có kiểm soát |
+| 401 Unauthorized | Missing, invalid, expired credentials, or unaccepted token | Verify credential source, issuer, audience, expiration |
+| 403 Forbidden | Identity recognized but lacks permissions or blocked by policy | Verify principal, action, resource scope, deny policies |
+| 404 Not Found | Resource does not exist or API hides resource due to permissions/context | Verify account, region, resource ID, and read permissions |
+| 429 Too Many Requests | Rate limit or API quota | Check throttling, retry, and concurrency |
+| 5xx | Service or endpoint error | Check service health, endpoint, and controlled retry |
 
-Một số provider chuyển lỗi API thành thông báo riêng. Dùng diagnostic đầy đủ nhưng đã lọc secret; kết hợp audit event để biết principal, action và resource thực tế.
+Some providers translate API errors into custom messages. Use full diagnostics with secrets scrubbed; combine with audit events to identify the actual principal, action, and resource.
 
-Không thay 401 bằng cách cấp thêm IAM policy. Không thay 403 bằng cách tạo key mới nếu authentication đã thành công.
+Do not fix a 401 by adding IAM policies. Do not fix a 403 by creating new keys if authentication already succeeded.
 
-## 22. Lỗi AccessDenied và cách tìm policy gây từ chối
+## 22. AccessDenied errors and finding the denying policy
 
-Một request có thể bị từ chối bởi nhiều lớp policy:
+A request can be denied by multiple policy layers:
 
-- Identity policy gắn với user/role/service account.
+- Identity policy attached to user/role/service account.
 - Resource-based policy.
-- Trust policy khi assume role.
+- Trust policy when assuming a role.
 - Permission boundary.
 - Session policy.
-- Organization policy hoặc service control policy.
+- Organization policy or service control policy.
 - VPC endpoint policy.
-- Key policy của KMS.
-- Deny assignment hoặc policy ở nền tảng khác.
+- KMS key policy.
+- Deny assignment or policy on another platform.
 
-Policy allow ở một lớp không bảo đảm request được phép nếu có explicit deny hoặc một lớp kiểm soát khác chặn.
+An allow policy at one layer does not guarantee the request is permitted if there is an explicit deny or another control layer blocks it.
 
-Quy trình:
+Workflow:
 
-1. Ghi lại action và resource bị từ chối.
-2. Xác định principal thực tế.
-3. Xác định account/project/subscription và scope.
-4. Tìm audit event tương ứng.
-5. Kiểm tra identity policy và resource policy.
-6. Kiểm tra boundary, organization policy và endpoint policy.
-7. Thay đổi policy hẹp nhất cần thiết.
-8. Chạy lại plan và review tác động.
+1. Record the denied action and resource.
+2. Identify the actual principal.
+3. Identify the account/project/subscription and scope.
+4. Find the corresponding audit event.
+5. Inspect the identity policy and resource policy.
+6. Inspect boundaries, organization policies, and endpoint policies.
+7. Make the narrowest necessary policy change.
+8. Re-run `plan` and review the impact.
 
-Không dùng quyền administrator tạm thời như cách chẩn đoán mặc định. Nếu cần break-glass, phải có approval, thời hạn, audit và thu hồi rõ ràng.
+Do not use temporary administrator permissions as a default diagnostic approach. If break-glass access is required, there must be explicit approval, time bounds, auditing, and revocation.
 
-## 23. Lỗi region hoặc resource không tìm thấy
+## 23. Region or resource not found errors
 
-Nếu resource được tạo ở region A nhưng data source tìm ở region B, Terraform có thể báo không tìm thấy dù resource vẫn tồn tại.
+If a resource was created in region A but a data source searches in region B, Terraform may report it not found even though the resource exists.
 
-Với nhiều provider alias, kiểm tra:
+With multiple provider aliases, check:
 
-- Resource được tạo bởi alias nào.
-- Data source dùng alias nào.
-- Module nhận provider mapping nào.
-- Region của resource và data source.
-- Account của cả hai.
-- Provider endpoint override.
+- Which alias created the resource.
+- Which alias the data source uses.
+- Which provider mapping the module receives.
+- The region of both the resource and data source.
+- The account of both.
+- Provider endpoint overrides.
 
-Một resource address trong Terraform state không tự chỉ ra cloud region nếu provider context thay đổi. Không sửa state để giải quyết lỗi region trước khi xác minh remote object.
+A resource address in Terraform state does not by itself indicate the cloud region if the provider context changed. Do not edit state to resolve a region error before verifying the remote object.
 
-## 24. DNS, proxy và private endpoint
+## 24. DNS, proxy, and private endpoints
 
-Lỗi authentication có thể bị nhầm với lỗi network. Ví dụ, runner gọi endpoint sai hoặc proxy trả response HTML/401 thay vì API response dự kiến.
+Authentication errors can be confused with network errors. For example, a runner calls the wrong endpoint or a proxy returns an HTML/401 response instead of the expected API response.
 
-Kiểm tra theo lớp:
+Check layer by layer:
 
-1. DNS có phân giải hostname đúng không?
-2. TCP/TLS có kết nối tới endpoint không?
-3. Certificate chain và hostname có hợp lệ không?
-4. Proxy có sửa request/header hoặc chặn endpoint không?
-5. Private endpoint có đúng region/VPC/subnet không?
-6. Token có được gửi tới đúng audience/service không?
+1. Does DNS resolve the hostname properly?
+2. Can TCP/TLS connect to the endpoint?
+3. Are the certificate chain and hostname valid?
+4. Is a proxy modifying requests/headers or blocking the endpoint?
+5. Is the private endpoint in the right region/VPC/subnet?
+6. Is the token sent to the right audience/service?
 
-Không tắt certificate verification hoặc bỏ qua proxy policy để “thử cho chạy”. Hãy sửa trust store, DNS, allowlist hoặc endpoint configuration theo kiến trúc.
+Do not disable certificate verification or bypass proxy policies just to "try to make it work". Fix the trust store, DNS, allowlist, or endpoint configuration according to the architecture.
 
-## 25. Thời gian hệ thống và chữ ký request
+## 25. System time and request signing
 
-Một số cơ chế xác thực ký request dựa trên timestamp. Nếu đồng hồ runner lệch nhiều, chữ ký có thể bị từ chối dù access key đúng.
+Some authentication mechanisms sign requests based on timestamps. If the runner's clock is skewed significantly, signatures can be rejected even when the access key is valid.
 
-Dấu hiệu:
+Signs:
 
-- SignatureDoesNotMatch.
-- Request timestamp nằm ngoài cửa sổ cho phép.
-- Token “not yet valid” hoặc đã hết hạn.
-- Lỗi chỉ xuất hiện trên một runner.
+- `SignatureDoesNotMatch`.
+- Request timestamp outside the allowed window.
+- Token "not yet valid" or already expired.
+- Error occurs only on one runner.
 
-Kiểm tra đồng bộ thời gian của host/container và cấu hình NTP theo môi trường. Không chia sẻ log chứa Authorization header hoặc signed request URL vì chúng có thể chứa thông tin dùng để truy cập.
+Check host/container time synchronization and NTP configuration per environment. Do not share logs containing `Authorization` headers or signed request URLs because they may contain credentials usable for access.
 
-## 26. Provider configuration và biến môi trường
+## 26. Provider configuration and environment variables
 
-Biến môi trường có thể ảnh hưởng provider selection, credential source, region hoặc endpoint. Một runner tái sử dụng có thể còn biến từ job trước nếu không được cô lập đúng cách.
+Environment variables can affect provider selection, credential sources, regions, or endpoints. A reused runner may still carry variables from a previous job if not isolated properly.
 
-Các thực hành:
+Practices:
 
-- Dùng runner ephemeral hoặc job isolation khi phù hợp.
-- Khai báo region/account rõ ràng.
-- Không dump toàn bộ environment.
-- Xóa credential file tạm sau job theo policy.
-- Không dùng cùng profile mặc định cho nhiều môi trường.
-- Tránh để biến môi trường ghi đè cấu hình một cách khó nhận biết.
-- Ghi metadata không nhạy cảm về identity và target context.
+- Use ephemeral runners or job isolation where appropriate.
+- Declare region/account explicitly.
+- Do not dump the entire environment.
+- Delete temporary credential files after jobs per policy.
+- Do not share the same default profile across multiple environments.
+- Avoid letting environment variables silently override configuration.
+- Record non-sensitive metadata about identity and target context.
 
-Khi lỗi chỉ xảy ra trên CI mà local chạy được, so sánh credential source, provider version, environment variables, runner image, DNS/proxy và target context. Không copy toàn bộ credential local lên CI.
+When an error occurs only in CI while local works, compare credential source, provider version, environment variables, runner image, DNS/proxy, and target context. Do not copy full local credentials into CI.
 
-## 27. Chẩn đoán trong Terraform plan/apply
+## 27. Diagnosing in Terraform plan/apply
 
-Plan và apply có thể gọi API khác nhau. Plan thường refresh resource, truy vấn data source và tính thay đổi; apply còn gọi các API tạo, cập nhật hoặc xóa.
+`plan` and `apply` may call different APIs. `plan` typically refreshes resources, queries data sources, and computes changes; `apply` also calls APIs to create, update, or delete.
 
-Vì vậy:
+Therefore:
 
-- Plan thành công không chứng minh apply role có quyền ghi.
-- Apply bị 403 không nhất thiết có nghĩa plan role sai.
-- Một data source có thể cần quyền đọc riêng.
-- Refresh có thể thất bại trước khi Terraform hiển thị resource diff.
-- Provider alias có thể dùng role khác nhau cho các resource.
+- A successful `plan` does not prove the apply role has write permissions.
+- A 403 during `apply` does not necessarily mean the plan role is wrong.
+- A data source may require separate read permissions.
+- Refresh may fail before Terraform displays resource diffs.
+- Provider aliases may use different roles for different resources.
 
-Ghi rõ bước thất bại: init, refresh, data source, plan, create, update, delete hay state write. Từ đó khoanh vùng backend, provider và action.
+Record the exact failing step: init, refresh, data source, plan, create, update, delete, or state write. From there, isolate the backend, provider, and action.
 
-Không bật debug log chứa request/response nhạy cảm trên pipeline công khai. Nếu cần diagnostic sâu, dùng runner hạn chế quyền, thời gian lưu ngắn và lọc token/header trước khi chia sẻ.
+Do not enable debug logs containing sensitive requests/responses on public pipelines. If deep diagnostics are needed, use a restricted-access runner, short retention, and scrub tokens/headers before sharing.
 
-## 28. Quy trình điều tra theo thứ tự
+## 28. Ordered investigation workflow
 
-Một runbook ngắn:
+A short runbook:
 
-**Bước 1 — Xác định phạm vi**
+**Step 1 — Scope the issue**
 
-- Workspace, run ID, commit và root module.
-- Job và bước Terraform thất bại.
-- Provider resource/data source liên quan.
-- Environment và target account.
+- Workspace, run ID, commit, and root module.
+- Failing job and Terraform step.
+- Related provider resource/data source.
+- Environment and target account.
 
-**Bước 2 — Xác minh identity**
+**Step 2 — Verify identity**
 
-- Credential source dự kiến và thực tế.
-- Principal/role cuối cùng.
-- Token/session còn hạn.
-- Trust/federation condition.
+- Expected and actual credential source.
+- Final principal/role.
+- Token/session validity.
+- Trust/federation conditions.
 
-**Bước 3 — Xác minh target context**
+**Step 3 — Verify target context**
 
 - Account/subscription/project.
 - Tenant/organization.
 - Region/partition/endpoint.
-- Provider alias và child module mapping.
+- Provider aliases and child module mappings.
 
-**Bước 4 — Phân loại lỗi**
+**Step 4 — Classify the error**
 
 - Authentication.
 - Authorization.
 - Account mismatch.
 - Region/endpoint.
 - Network/DNS/TLS.
-- Quota/rate limit hoặc service error.
+- Quota/rate limit or service error.
 
-**Bước 5 — Kiểm tra policy/audit**
+**Step 5 — Check policies/audits**
 
-- Action và resource bị từ chối.
+- Denied action and resource.
 - Role assignment/identity policy.
-- Resource policy, boundary và organization policy.
-- Audit event.
+- Resource policy, boundaries, and organization policies.
+- Audit events.
 
-**Bước 6 — Sửa tối thiểu và xác minh**
+**Step 6 — Apply minimal fix and verify**
 
-- Điều chỉnh đúng credential, context hoặc permission.
-- Tạo plan mới nếu cấu hình hoặc identity thay đổi.
-- Review plan.
-- Chạy apply chỉ sau approval phù hợp.
-- Ghi lại kết quả và nguyên nhân gốc.
+- Adjust the right credentials, context, or permissions.
+- Generate a new plan if configuration or identity changed.
+- Review the plan.
+- Run apply only after appropriate approval.
+- Record results and root cause.
 
-## 29. Bảng triệu chứng và hướng xử lý
+## 29. Symptom and remediation table
 
-| Triệu chứng | Nguyên nhân có thể | Bước kiểm tra |
+| Symptom | Possible cause | Check step |
 |---|---|---|
-| InvalidClientTokenId | Access key sai hoặc đã bị thu hồi | Kiểm tra source và trạng thái credential |
-| ExpiredToken | Session hết hạn | Kiểm tra thời hạn và refresh |
-| AccessDenied khi AssumeRole | Source thiếu quyền hoặc trust policy sai | Kiểm tra hai phía role assumption |
-| AccessDenied khi tạo resource | IAM action hoặc resource scope thiếu | Tìm action/resource trong audit |
-| 401 từ Azure API | Tenant/client/federation không đúng | Xác minh tenant, client ID và audience |
-| 403 từ Azure Resource Manager | RBAC scope hoặc deny assignment | Kiểm tra principal và role assignment |
-| Google ADC lấy sai account | Credential chain ưu tiên nguồn khác | Xác minh ADC source và impersonation |
-| Google permission denied | IAM role thiếu hoặc sai project | Kiểm tra project ID và policy |
-| Resource not found | Sai account, region hoặc ID | Xác minh identity và target context |
-| Endpoint timeout | DNS, route, proxy hoặc firewall | Kiểm tra từ chính runner |
-| SignatureDoesNotMatch | Credential hoặc clock/request signing | Kiểm tra credential source và thời gian |
-| Plan chạy được, apply bị từ chối | Apply cần write permission riêng | Kiểm tra apply identity và action |
+| InvalidClientTokenId | Wrong or revoked access key | Check credential source and status |
+| ExpiredToken | Session expired | Check expiration and refresh |
+| AccessDenied during AssumeRole | Source lacks permission or wrong trust policy | Check both sides of role assumption |
+| AccessDenied creating resource | Missing IAM action or resource scope | Find action/resource in audit logs |
+| 401 from Azure API | Wrong tenant/client/federation | Verify tenant, client ID, and audience |
+| 403 from Azure Resource Manager | RBAC scope or deny assignment | Check principal and role assignments |
+| Google ADC picks wrong account | Credential chain prioritizes another source | Verify ADC source and impersonation |
+| Google permission denied | Missing IAM role or wrong project | Check project ID and policies |
+| Resource not found | Wrong account, region, or ID | Verify identity and target context |
+| Endpoint timeout | DNS, route, proxy, or firewall | Check from the runner itself |
+| SignatureDoesNotMatch | Credential or clock/request signing | Check credential source and system time |
+| Plan works, apply denied | Apply requires separate write permissions | Check apply identity and actions |
 
-## 30. Ví dụ kiểm tra target account bằng policy
+## 30. Example checking target account with policy
 
-Ngoài HCL precondition, tổ chức có thể dùng policy-as-code để chặn plan khi account/project không nằm trong danh sách cho phép.
+Beyond HCL preconditions, organizations can use policy-as-code to block plans when the account/project is not in an allowlist.
 
-Một policy nên kiểm tra:
+A policy should check:
 
 - Provider configuration target.
 - Resource account/project/subscription.
-- Environment tag hoặc workspace mapping.
-- Principal/role được dùng cho apply nếu metadata có sẵn.
+- Environment tags or workspace mappings.
+- Principal/role used for apply if metadata is available.
 - Region allowlist.
-- Resource type và phạm vi thay đổi.
+- Resource types and scope of changes.
 
-Policy chỉ có thể kiểm tra dữ liệu được cung cấp trong input. Không giả định mọi credential claim đều xuất hiện trong JSON plan. Với identity thực tế, cần lấy metadata từ runner/cloud audit hoặc một bước preflight đáng tin cậy.
+Policies can only inspect data provided in their input. Do not assume all credential claims appear in plan JSON. For actual identity, fetch metadata from the runner/cloud audit or a trusted preflight step.
 
-Không đặt account allowlist chỉ trong biến do PR không tin cậy có thể tự sửa. Dùng protected environment variables, policy repository được bảo vệ hoặc organization-level guardrail.
+Do not place account allowlists only in variables that untrusted PRs can edit. Use protected environment variables, protected policy repositories, or organization-level guardrails.
 
-## 31. Bảo vệ dữ liệu khi điều tra
+## 31. Protecting data during investigation
 
-Diagnostic output có thể chứa thông tin nhạy cảm. Trước khi lưu log hoặc gửi cho người khác, hãy loại bỏ:
+Diagnostic output can contain sensitive information. Before saving logs or sending them to others, strip out:
 
-- Access key, secret key và session token.
-- Authorization header và signed URL.
-- Client secret, private key và certificate private material.
-- Nội dung credential file.
-- Raw state hoặc saved plan.
-- Secret value từ variable/data source.
-- Endpoint nội bộ nếu policy yêu cầu hạn chế chia sẻ.
+- Access keys, secret keys, and session tokens.
+- Authorization headers and signed URLs.
+- Client secrets, private keys, and certificate private material.
+- Credential file contents.
+- Raw state or saved plans.
+- Secret values from variables/data sources.
+- Internal endpoints if policy restricts sharing.
 
-Nên lưu run ID, timestamp, principal ARN/object ID, account/project ID, region, action, resource ID và error code nếu các metadata đó được phép chia sẻ.
+Save run ID, timestamp, principal ARN/object ID, account/project ID, region, action, resource ID, and error code when that metadata is permitted to be shared.
 
-Không yêu cầu developer gửi token hoặc password vào ticket để chẩn đoán. Dùng audit log và identity metadata thay cho bí mật xác thực.
+Do not ask developers to paste tokens or passwords into tickets for diagnosis. Use audit logs and identity metadata instead of authentication secrets.
 
-## 32. Những cách sửa dễ làm tình hình xấu hơn
+## 32. Fixes that easily make things worse
 
-| Cách xử lý sai | Rủi ro | Cách làm phù hợp |
+| Wrong approach | Risk | Appropriate approach |
 |---|---|---|
-| Cấp Administrator/Owner để hết 403 | Blast radius tăng mạnh | Tìm action và scope bị thiếu |
-| Tạo static key mới ngay khi 401 | Che credential chain đang lấy nhầm nguồn | Xác minh principal và credential source |
-| Tắt MFA hoặc federation condition | Hạ thấp trust boundary | Sửa claim hoặc trust mapping chính xác |
-| Đổi region ngẫu nhiên | Resource có thể được tạo nhầm nơi | Xác minh target environment và provider alias |
-| Bỏ endpoint TLS verification | Mở nguy cơ MITM | Sửa CA trust và endpoint |
-| In toàn bộ environment | Lộ token và secret | In allowlist metadata không nhạy cảm |
-| Sửa state để resource “xuất hiện” | Làm sai mapping và che nguyên nhân | Xác minh account/region rồi mới cân nhắc state operation |
-| Retry apply cũ sau khi credential lỗi | State có thể đã thay đổi một phần | Kiểm tra state và tạo plan mới |
-| Dùng một role cho mọi account | Khó giới hạn quyền và audit | Tách role theo environment/account |
-| Cấp quyền backend quá rộng | Lộ state và dữ liệu nhạy cảm | Tách quyền state access theo key/workspace |
+| Granting Administrator/Owner to stop 403 | Blast radius increases sharply | Find missing action and scope |
+| Creating new static keys immediately on 401 | Hides credential chain picking wrong source | Verify principal and credential source |
+| Disabling MFA or federation conditions | Lowers trust boundary | Fix exact claims or trust mapping |
+| Changing region randomly | Resources may be created in wrong place | Verify target environment and provider aliases |
+| Disabling endpoint TLS verification | Opens MITM risk | Fix CA trust and endpoint |
+| Printing the entire environment | Leaks tokens and secrets | Print non-sensitive allowlisted metadata |
+| Editing state so resource "appears" | Breaks mapping and hides root cause | Verify account/region before considering state operations |
+| Retrying old apply after credential error | State may have partially changed | Inspect state and generate a new plan |
+| Using one role for all accounts | Hard to restrict permissions and audit | Separate roles per environment/account |
+| Granting overly broad backend permissions | Exposes state and sensitive data | Scope state access by key/workspace |
 
-## 33. Checklist trước khi apply
+## 33. Pre-apply checklist
 
 **Authentication**
 
-- Credential source có được xác định rõ không?
-- Principal thực tế có khớp workload hoặc người chạy không?
-- Token/session còn hiệu lực trong thời gian job không?
-- OIDC issuer, audience và subject có khớp trust policy không?
-- Có tránh lưu static key và in secret ra log không?
+- Is the credential source clearly identified?
+- Does the actual principal match the workload or user?
+- Is the token/session valid for the job duration?
+- Do OIDC issuer, audience, and subject match the trust policy?
+- Are static keys avoided and secrets kept out of logs?
 
 **Authorization**
 
-- Role có action cần thiết cho resource không?
-- Resource scope có hẹp đúng phạm vi không?
-- Trust policy, resource policy, boundary và organization policy đã được kiểm tra chưa?
-- Backend có quyền state/lock riêng phù hợp không?
+- Does the role have the required actions for the resources?
+- Is the resource scope narrowly bounded?
+- Have trust policies, resource policies, boundaries, and organization policies been checked?
+- Does the backend have separate, appropriate state/lock permissions?
 
-**Account và region**
+**Account and region**
 
-- Account/subscription/project/tenant có đúng môi trường không?
-- Provider alias và child module mapping có chính xác không?
-- Region/partition/endpoint có đúng không?
-- Data source và resource có dùng cùng context mong đợi không?
-- Có guardrail chặn apply vào account ngoài allowlist không?
+- Do account/subscription/project/tenant match the environment?
+- Are provider aliases and child module mappings accurate?
+- Are region/partition/endpoint correct?
+- Do data sources and resources use the same expected context?
+- Is there a guardrail blocking apply to accounts outside the allowlist?
 
-**Vận hành**
+**Operations**
 
-- Đã biết bước nào thất bại và action/resource cụ thể chưa?
-- Audit log có thể xác định principal và lý do từ chối không?
-- Plan đã được tạo lại sau khi thay đổi context/policy chưa?
-- Approval có gắn với đúng plan không?
-- Có lưu run metadata mà không lưu credential không?
+- Are the failing step and specific action/resource known?
+- Can audit logs identify the principal and denial reason?
+- Was the plan regenerated after context/policy changes?
+- Is approval tied to the right plan?
+- Is run metadata saved without saving credentials?
 
-## 34. Ghi nhớ
+## 34. Key takeaways
 
-Khi Terraform gặp lỗi xác thực, phân quyền, account hoặc region, hãy kiểm tra theo bốn lớp riêng: credential có xác thực được không, principal có quyền thực hiện action không, provider đang nhắm đúng account/project/subscription không, và request có đi tới đúng region/endpoint không. Provider credentials và backend credentials cũng cần được điều tra riêng.
+When Terraform hits authentication, authorization, account, or region errors, check across four distinct layers: whether credentials authenticate, whether the principal is authorized for the action, whether the provider targets the right account/project/subscription, and whether requests reach the right region/endpoint. Provider credentials and backend credentials also need to be investigated separately.
 
-Xác minh identity thực tế thay vì suy đoán từ profile hoặc tên role. Kiểm tra trust policy khi assume role/federation, policy và resource scope khi gặp 403, account context khi gặp 404, region/partition/endpoint khi resource không được tìm thấy hoặc API không khả dụng. Với nhiều provider alias, xác minh từng alias và mapping vào child module.
+Verify actual identity instead of guessing from profile or role names. Check trust policies during role assumption/federation, policies and resource scopes for 403s, account context for 404s, and region/partition/endpoints when resources are missing or APIs are unavailable. With multiple provider aliases, verify each alias and its mapping into child modules.
 
-Sửa nguyên nhân hẹp nhất, bảo vệ credential và diagnostic output, tạo plan mới khi identity hoặc target context thay đổi, rồi review trước apply. Không cấp quyền quản trị rộng, tắt TLS/MFA hoặc sửa state để che lỗi. Một quy trình chẩn đoán tốt giúp khôi phục pipeline mà vẫn giữ được least privilege, đúng môi trường và khả năng audit.
+Fix the narrowest root cause, protect credentials and diagnostic output, generate a new plan when identity or target context changes, and review before applying. Do not grant broad admin rights, disable TLS/MFA, or edit state to hide errors. A solid diagnostic process restores pipelines while preserving least privilege, environment accuracy, and auditability.

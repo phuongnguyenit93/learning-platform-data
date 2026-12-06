@@ -1,45 +1,45 @@
-# Hiểu không gián đoạn là mục tiêu cần kiểm chứng thay vì thuộc tính mặc định
+# Understanding Zero-Downtime as a Verifiable Goal Rather Than a Default Property
 
-Trong triển khai phần mềm, cụm từ **zero-downtime deployment** (triển khai không gián đoạn) thường được gắn với Rolling Update, Blue-Green hoặc Canary. Cách gọi này dễ tạo cảm giác rằng chỉ cần chọn một chiến lược là hệ thống tự động không gián đoạn. Thực tế, chiến lược triển khai chỉ quyết định **cách thay thế phiên bản và điều phối lưu lượng**. Trải nghiệm liên tục của người dùng còn phụ thuộc vào khả năng sẵn sàng của ứng dụng, đường đi của yêu cầu, tài nguyên dự phòng, tính tương thích dữ liệu, kết nối đang mở và cách đội vận hành kiểm chứng kết quả.
+In software deployment, the phrase **zero-downtime deployment** is routinely attached to Rolling Update, Blue-Green, or Canary. This phrasing easily creates the impression that merely picking a strategy makes a system interruption-free. In reality, a deployment strategy only governs **how versions are replaced and how traffic is orchestrated**. Uninterrupted user experience also depends on application readiness, request paths, spare capacity, data compatibility, open connections, and how operations verifies outcomes.
 
-Bài học này thuộc phần **Tổng quan chiến lược** của `DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY`. Mục tiêu là hiểu cách so sánh Recreate, Rolling Update, Blue-Green và Canary theo downtime, tài nguyên và rủi ro; đồng thời biết cách kiểm chứng việc chuyển lưu lượng, health check, quan sát bản phát hành, tương thích dữ liệu và rollback trên Kubernetes hoặc nền tảng cloud.
+This lesson belongs to the **Strategy Overview** chapter of `DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY`. The objective is to compare Recreate, Rolling Update, Blue-Green, and Canary by downtime, resources, and risk, while learning how to verify traffic shifting, health checks, release observability, data compatibility, and rollback on Kubernetes or cloud platforms.
 
-## 1. “Không gián đoạn” phải được định nghĩa từ phía người dùng
+## 1. “Zero Downtime” Must Be Defined from the User's Perspective
 
-Một Deployment báo `Successfully rolled out` có nghĩa là bộ điều khiển Kubernetes đã đạt trạng thái triển khai mong muốn theo các tín hiệu mà nó biết. Thông báo này **không chứng minh** rằng mọi request của người dùng đều thành công. Pod có thể ở trạng thái `Ready` nhưng một luồng thanh toán vẫn lỗi; Service có thể đã đổi đích nhưng client giữ kết nối cũ; API vẫn trả HTTP 200 trong khi tác vụ ghi dữ liệu bị bỏ sót.
+A Deployment reporting `Successfully rolled out` means the Kubernetes controller reached its desired state based on the signals it knows. This status **does not prove** every user request succeeded. Pods can report `Ready` while a checkout flow fails; a Service may switch targets while clients hold old connections; an API can return HTTP 200 while data writes are silently dropped.
 
-Ví dụ, một hệ thống đặt hàng có ba luồng: xem sản phẩm, tạo đơn và nhận xác nhận. Khi triển khai phiên bản mới, trang xem sản phẩm vẫn hoạt động nhưng 2% thao tác tạo đơn trả HTTP 503 trong 30 giây. Từ góc nhìn hạ tầng có thể không thấy thời gian “tắt toàn bộ dịch vụ”; từ góc nhìn khách hàng, đợt phát hành **đã gây gián đoạn**.
+For example, an ordering system has three flows: browse products, place order, and receive confirmation. During a new release, browsing stays up while 2% of order placements return HTTP 503 for 30 seconds. From an infrastructure view, there was no “full service shutdown”; from a customer's view, the release **caused an outage**.
 
-Cần xác định ranh giới của tuyên bố “không gián đoạn” trước khi triển khai:
+Define the boundaries of any “zero downtime” claim before deploying:
 
-| Câu hỏi | Ví dụ về tiêu chí có thể kiểm chứng |
+| Question | Example of Verifiable Criterion |
 | --- | --- |
-| Ai và luồng nào phải được phục vụ? | Người dùng thực hiện đọc sản phẩm, tạo đơn, thanh toán; cả API và tác vụ nền có ảnh hưởng đến đơn |
-| Đo trong khoảng nào? | Từ trước khi đổi phiên bản, suốt quá trình chuyển lưu lượng, đến sau khi ổn định |
-| Thế nào là yêu cầu thành công? | Phản hồi đúng mã/trạng thái nghiệp vụ, dữ liệu được ghi đúng một lần, không mất đơn |
-| Mức ảnh hưởng cho phép? | Không có lỗi 5xx **do bản phát hành gây ra** trong bài kiểm thử; p95 latency không vượt ngưỡng đã định |
-| Khi nào dừng hoặc quay lại? | Lỗi tăng vượt ngưỡng, độ trễ xấu đi, health check không đạt, có bất thường dữ liệu |
+| Who and which flows must stay served? | Users browsing products, placing orders, paying; both APIs and background jobs affecting orders |
+| Over what window is it measured? | From pre-swap, throughout traffic shifting, until post-stabilization |
+| What counts as a successful request? | Valid business response/status, data persisted once accurately, zero lost orders |
+| What impact is tolerated? | Zero 5xx errors **caused by the release** during tests; p95 latency within defined threshold |
+| When to stop or revert? | Errors breach threshold, latency degrades, health checks fail, data anomalies appear |
 
-Một cách biểu đạt chỉ số sẵn sàng theo request là:
+One way to express request-level availability is:
 
 \[
 \text{Availability}_{\text{request}} =
-\frac{\text{số request hợp lệ thành công}}{\text{tổng số request hợp lệ đã nhận}}
+\frac{\text{successful valid requests}}{\text{total valid requests received}}
 \]
 
-Tỷ lệ này cần đi kèm **cửa sổ đo, nguồn lưu lượng, khối lượng mẫu và các luồng nghiệp vụ**. Không có request lỗi trong một phút ít lưu lượng không đủ chứng minh hệ thống an toàn khi cao điểm. Trường hợp không phát sinh request cũng không thể kết luận hệ thống đạt 100% availability.
+This ratio must accompany a **measurement window, traffic source, sample volume, and business flows**. Zero errors during one low-traffic minute proves nothing for peak load. Zero requests received also cannot be reported as 100% availability.
 
-Trong thực tế, “zero downtime” nên được hiểu như một **mục tiêu chấp nhận phát hành có phạm vi rõ ràng**, thay vì lời bảo đảm tuyệt đối cho mọi tình huống. Đội triển khai cần chứng minh rằng không xuất hiện gián đoạn đáng kể hoặc vượt ngưỡng chấp nhận trong các luồng đã xác định và biết rõ giới hạn của bằng chứng đó.
+In practice, “zero downtime” should be treated as a **scoped release acceptance target**, not an absolute guarantee across all conditions. The deployment team must prove no significant or threshold-breaching interruption occurred across defined flows and know the limits of that evidence.
 
-### Ba lớp thường bị nhầm lẫn
+### Three Frequently Confused Layers
 
-1. **Quá trình triển khai thành công:** Deployment/Release đạt trạng thái dự kiến, Pod mới được tạo, phiên bản cũ được giảm dần.
-2. **Hạ tầng vẫn có endpoint phục vụ:** Load balancer/Service nhìn thấy ít nhất một backend sẵn sàng.
-3. **Người dùng và dữ liệu không bị gián đoạn:** Request quan trọng hoàn tất đúng, độ trễ chấp nhận được, không rơi việc, không phát sinh dữ liệu sai.
+1. **Deployment process succeeded:** Deployment/Release reached expected state, new Pods created, old version scaled down.
+2. **Infrastructure still has serving endpoints:** Load balancer/Service sees at least one ready backend.
+3. **Users and data suffered no interruption:** Critical requests complete accurately, latency stays acceptable, no dropped jobs, no bad writes.
 
-Lớp 1 không tự suy ra lớp 2; lớp 2 cũng không tự suy ra lớp 3. Đây là lý do kiểm chứng phải đi từ endpoint kỹ thuật đến kết quả nghiệp vụ.
+Layer 1 does not imply Layer 2; Layer 2 does not imply Layer 3. Verification must therefore span from technical endpoints to business outcomes.
 
-## 2. Đường đi của một request có nhiều điểm có thể gián đoạn
+## 2. A Request Path Has Multiple Points of Interruption
 
 ```text
 Client / Mobile / Browser
@@ -54,76 +54,76 @@ DNS / Load Balancer / API Gateway / Ingress
   EndpointSlice -> Pod Ready
           |
           v
-  API v1 hoặc v2 đang phục vụ
+   API v1 or v2 serving
           |
           +------> Database / Cache / Message broker
           |
           +------> Worker / External service
 ```
 
-Mỗi lớp có thể tạo ra khoảng trống riêng. Ví dụ:
+Each layer can introduce its own gap. For instance:
 
-- **Lưu lượng:** Bộ định tuyến hoặc endpoint cập nhật chậm; proxy tiếp tục gửi request vào Pod đang tắt; DNS cache giữ địa chỉ cũ.
-- **Ứng dụng:** Process mở cổng nhưng chưa nạp cấu hình, chưa làm nóng cache, chưa sẵn sàng xử lý nghiệp vụ.
-- **Kết nối:** Request đang chạy, WebSocket, gRPC stream hoặc kết nối giữ lâu bị cắt khi Pod nhận tín hiệu kết thúc.
-- **Tài nguyên:** Không còn CPU, RAM, IP hoặc quota để tạo Pod mới; autoscaler chưa tăng node kịp.
-- **Dữ liệu:** Phiên bản cũ và mới dùng cùng database nhưng khác cấu trúc hoặc quy ước ghi; rollback mã nguồn khiến dữ liệu mới không còn đọc được.
-- **Phụ thuộc:** Database, hàng đợi hoặc dịch vụ ngoài đang lỗi, khiến health check quá đơn giản vẫn báo xanh.
+- **Traffic:** routers or endpoints update slowly; proxies forward requests to terminating Pods; DNS caches retain stale addresses.
+- **Application:** process binds a port before loading config, warming caches, or becoming ready for business logic.
+- **Connections:** in-flight requests, WebSockets, gRPC streams, or keep-alive connections break when a Pod receives termination signals.
+- **Resources:** insufficient CPU, RAM, IPs, or quota to schedule new Pods; autoscaler lags node provisioning.
+- **Data:** old and new versions share a database with differing schemas or write conventions; rolling back code leaves unreadable data.
+- **Dependencies:** database, broker, or external API fails while overly simplistic health checks still pass.
 
-Do đó, việc không gián đoạn là thuộc tính **đầu cuối của hệ thống trong một kịch bản sử dụng**, không phải một cờ cấu hình trên `Deployment`.
+Hence, zero downtime is an **end-to-end system property in a specific scenario**, not a boolean flag on a `Deployment`.
 
-## 3. Bốn chiến lược: cơ chế khác nhau, bằng chứng cần thu cũng khác nhau
+## 3. Four Strategies: Different Mechanisms, Different Evidence Needed
 
-| Chiến lược | Cách chuyển phiên bản | Downtime kỳ vọng | Nhu cầu tài nguyên | Điểm rủi ro chính | Hướng rollback |
+| Strategy | Version Transition | Expected Downtime | Resource Demand | Primary Risk Points | Rollback Direction |
 | --- | --- | --- | --- | --- | --- |
-| **Recreate** | Dừng toàn bộ bản cũ rồi mới khởi động bản mới | Thường **có khoảng trống phục vụ** nếu chỉ có nhóm Pod này | Thấp, ít phải chạy đồng thời hai bản | Ngừng phục vụ trong lúc thay thế, khởi động mới lỗi | Tạo lại bản cũ; có thể chậm và vẫn có downtime |
-| **Rolling Update** | Tăng dần Pod mới và giảm dần Pod cũ | **Có thể gần như không gián đoạn** nếu đủ Pod, sức chứa, readiness và draining tốt | Cần phần tài nguyên tăng thêm theo `maxSurge` | Hai bản cùng chạy; request vào Pod chưa sẵn sàng hoặc đang kết thúc | `rollout undo` / triển khai lại bản trước; không tự hoàn tác dữ liệu |
-| **Blue-Green** | Duy trì hai môi trường, kiểm thử bản mới rồi chuyển đích lưu lượng | Có thể giảm khoảng chuyển đổi, nhưng **chuyển route không tuyệt đối tức thời** | Thường cao, có lúc gần gấp đôi lớp ứng dụng | Sai tuyến lưu lượng, phiên kết nối cũ, dữ liệu dùng chung không tương thích | Chuyển route về môi trường cũ nếu dữ liệu còn tương thích |
-| **Canary** | Đưa một phần lưu lượng đến bản mới, tăng tỷ lệ theo tín hiệu quan sát | Giảm phạm vi ảnh hưởng ban đầu, **không loại bỏ lỗi cho nhóm canary** | Phụ thuộc quy mô canary và cách định tuyến; cần sức chứa cho cả hai bản | Mẫu nhỏ che giấu lỗi, metric sai, hành vi khác biệt theo nhóm người dùng | Đặt tỷ lệ canary về 0, giữ/khôi phục bản ổn định |
+| **Recreate** | Stop all old instances before starting new ones | Usually **has a service gap** if only this Pod group serves | Low, little concurrent two-version running | Outage during replacement, new startup failures | Recreate old version; can be slow and still causes downtime |
+| **Rolling Update** | Scale up new Pods gradually while scaling down old | **Can be near zero** with enough Pods, capacity, readiness, and draining | Needs extra resources per `maxSurge` | Coexisting versions; requests hitting unready or terminating Pods | `rollout undo` / redeploy prior version; does not revert data |
+| **Blue-Green** | Run two environments, verify new, switch traffic target | Can shrink cutover window, though **route switches are not strictly instant** | High, often nearly double app-tier capacity | Misrouted traffic, old open sessions, incompatible shared data | Switch route back to old environment if data remains compatible |
+| **Canary** | Route a traffic slice to new version, scale ratio by signals | Limits initial blast radius, **does not eliminate errors for canary cohort** | Depends on canary size and routing; needs capacity for both | Small samples hide bugs, skewed metrics, cohort inconsistencies | Set canary share to 0, keep/restore stable version |
 
-Những kỳ vọng trên **không phải cam kết SLA**. Recreate chủ động chấp nhận một khoảng ngừng phục vụ trong nhiều cấu hình. Rolling, Blue-Green và Canary chỉ tạo điều kiện để đạt mục tiêu không gián đoạn khi các tiền đề còn lại được đáp ứng.
+These expectations are **not SLA commitments**. Recreate deliberately accepts downtime in many setups. Rolling, Blue-Green, and Canary only create the conditions for zero downtime when the remaining prerequisites are met.
 
-### Chọn chiến lược theo điều kiện thực tế
+### Picking a Strategy Based on Real Conditions
 
-- **Recreate:** Phù hợp môi trường thử nghiệm, dịch vụ có cửa sổ bảo trì được chấp nhận hoặc ứng dụng không thể chạy song song hai phiên bản. Cần công bố downtime và kế hoạch khởi động lại.
-- **Rolling Update:** Thích hợp dịch vụ stateless hoặc các phiên bản có thể tương thích lẫn nhau; ưu tiên khi tài nguyên dự phòng có giới hạn và muốn dùng trực tiếp Deployment của Kubernetes.
-- **Blue-Green:** Hữu ích khi cần kiểm thử một môi trường đầy đủ trước lúc đổi lưu lượng và có đủ tài nguyên cho hai môi trường. Cần xem xét trạng thái phiên, dữ liệu và đường đi qua gateway.
-- **Canary:** Hữu ích khi bản phát hành có rủi ro chưa biết, có bộ định tuyến hỗ trợ chia lưu lượng và có đủ telemetry để quyết định tăng/giảm tỷ lệ. Canary không thay thế kiểm thử trước phát hành.
+- **Recreate:** suits test environments, services with accepted maintenance windows, or apps unable to run two versions together. Requires announcing downtime and a restart plan.
+- **Rolling Update:** fits stateless services or mutually compatible versions; preferred when spare capacity is limited and native Kubernetes Deployments suffice.
+- **Blue-Green:** helpful when a full environment needs validation prior to cutover and capacity allows two fleets. Evaluate session state, data, and gateway paths.
+- **Canary:** helpful when releases carry unknown risk, weighted routing exists, and telemetry suffices to drive ramp/abort decisions. Canary does not replace pre-release testing.
 
-Kubernetes Deployment hỗ trợ sẵn `Recreate` và `RollingUpdate`. Blue-Green và Canary thường cần tổ chức thêm nhiều Deployment, Service, Gateway/Ingress, service mesh hoặc công cụ progressive delivery. Một Service Kubernetes thông thường **không có tham số chia 95%/5% lưu lượng giữa hai phiên bản**.
+Kubernetes Deployment natively supports `Recreate` and `RollingUpdate`. Blue-Green and Canary typically require organizing extra Deployments, Services, Gateway/Ingress rules, service meshes, or progressive delivery tools. A plain Kubernetes Service **has no parameter to split 95%/5% traffic across two versions**.
 
-## 4. Các điều kiện tối thiểu để Rolling Update tiến gần mục tiêu
+## 4. Minimum Conditions for Rolling Update to Approach Zero Downtime
 
-### 4.1. Đủ bản sao và năng lực phục vụ
+### 4.1. Adequate Replicas and Serving Capacity
 
-Với `replicas: 3`, `maxUnavailable: 0` và `maxSurge: 1`, Deployment có thể tạo thêm một Pod mới trong khi giữ số Pod khả dụng mong muốn ở mức ba trong quá trình thay thế. Tuy nhiên:
+With `replicas: 3`, `maxUnavailable: 0`, and `maxSurge: 1`, Deployment can create one extra Pod while keeping desired available Pods at three during replacement. However:
 
-- Scheduler phải **đặt được Pod mới**; quota và node phải còn chỗ.
-- Ba Pod phải đủ xử lý mức lưu lượng thực tế; số lượng replica không tương đương hiệu năng.
-- Nếu tất cả Pod cùng nằm trên một node, lỗi node vẫn gây gián đoạn; cân nhắc topology spread, affinity và nhiều failure domain.
-- PodDisruptionBudget hỗ trợ kiểm soát một số dạng gián đoạn tự nguyện, **không thay thế** cấu hình Rolling Update hoặc bảo đảm request không lỗi.
+- The scheduler must **place the new Pod**; quotas and nodes must have room.
+- Three Pods must handle live traffic; replica count alone does not equal throughput.
+- If all Pods sit on one node, a node failure still drops service; consider topology spread, affinity, and multiple failure domains.
+- PodDisruptionBudget helps regulate voluntary disruptions, **not replace** Rolling Update settings or guarantee zero failed requests.
 
-### 4.2. Health check đo đúng vòng đời ứng dụng
+### 4.2. Health Checks Measuring Real App Lifecycle
 
-Ba loại probe trong Kubernetes có mục đích khác nhau:
+The three Kubernetes probe types answer different questions:
 
-| Probe | Câu hỏi cần trả lời | Sai lầm thường gặp |
+| Probe | Question to Answer | Common Mistake |
 | --- | --- | --- |
-| `startupProbe` | Ứng dụng đã khởi động xong chưa? | Không cho ứng dụng đủ thời gian khởi động |
-| `readinessProbe` | **Pod này có thể nhận request mới ngay bây giờ không?** | Trả 200 ngay khi process mở cổng, dù nghiệp vụ chưa sẵn sàng |
-| `livenessProbe` | Ứng dụng có bị kẹt đến mức cần khởi động lại không? | Phụ thuộc quá chặt vào database bên ngoài, gây restart hàng loạt khi DB trục trặc |
+| `startupProbe` | Has the app finished starting up? | Not granting enough startup time |
+| `readinessProbe` | **Can this Pod accept new requests right now?** | Returning 200 as soon as the port opens before business logic is ready |
+| `livenessProbe` | Is the app wedged badly enough to restart? | Tightly coupling to external DBs, triggering fleet-wide restarts on DB blips |
 
-Readiness phải phản ánh năng lực thực sự để xử lý luồng phục vụ; tuy vậy không nên đưa mọi phụ thuộc không thiết yếu vào đó, vì có thể khiến toàn bộ endpoint đồng loạt biến mất khi một phụ thuộc phụ gặp lỗi. Kiểm thử nghiệp vụ độc lập vẫn cần thiết.
+Readiness must reflect real ability to serve traffic; yet avoid bundling non-essential dependencies so all endpoints do not vanish together when a minor dependency fails. Independent business verification remains essential.
 
-### 4.3. Kết thúc Pod có kiểm soát
+### 4.3. Controlled Pod Termination
 
-Khi Pod bắt đầu kết thúc, quá trình cập nhật endpoint và quá trình dừng ứng dụng không diễn ra như một giao dịch nguyên tử. Ứng dụng cần xử lý `SIGTERM`, ngừng nhận request mới khi phù hợp, cho request đang chạy hoàn tất, đóng kết nối/tác vụ nền an toàn và thoát trước `terminationGracePeriodSeconds`. Một `preStop` ngắn có thể giúp tạo khoảng đệm cho việc cập nhật tuyến lưu lượng, nhưng **`sleep` đơn thuần không bảo đảm graceful shutdown**.
+When a Pod begins terminating, endpoint updates and process shutdown do not happen atomically. Apps must handle `SIGTERM`, stop accepting new work where appropriate, finish in-flight requests, safely close connections/background jobs, and exit before `terminationGracePeriodSeconds`. A short `preStop` delay can cushion route propagation lag, though **`sleep` alone does not guarantee graceful shutdown**.
 
-Với WebSocket, gRPC stream, upload lớn hoặc job kéo dài, cần định nghĩa hành vi khi kết nối bị ngắt: reconnect, resume, checkpoint hoặc chuyển phiên. Chỉ đếm HTTP 5xx sẽ bỏ sót các gián đoạn này.
+For WebSockets, gRPC streams, large uploads, or long jobs, define disconnection behavior: reconnect, resume, checkpoint, or session handoff. Counting only HTTP 5xx misses these interruptions.
 
-### 4.4. Ví dụ Deployment Rolling Update
+### 4.4. Rolling Update Deployment Example
 
-Manifest sau minh họa các điểm kiểm soát cơ bản cho API chạy trên cổng 8080:
+This manifest illustrates basic control points for an API listening on port 8080:
 
 ```yaml
 apiVersion: apps/v1
@@ -185,9 +185,9 @@ spec:
               memory: 512Mi
 ```
 
-Đây là **cấu hình minh họa**, không phải mẫu bảo đảm không gián đoạn: image phải tồn tại; ứng dụng phải cung cấp `/healthz`, `/readyz` và xử lý `SIGTERM`; container phải có `/bin/sh` để chạy ví dụ `preStop`. Với image tối giản không chứa shell, hãy dùng cơ chế drain phù hợp trong ứng dụng. Thời gian probe, grace period, tài nguyên và số replica phải được đo theo tải thật.
+This is an **illustrative configuration**, not a zero-downtime guarantee template: the image must exist; the app must expose `/healthz`, `/readyz`, and handle `SIGTERM`; the container needs `/bin/sh` to run the `preStop` example. For distroless images without a shell, implement draining directly in the application. Probe timings, grace periods, resources, and replicas must be tuned under real load.
 
-Để đưa Pod vào tuyến lưu lượng nội bộ, Service có thể dùng:
+To expose Pods internally, a Service can use:
 
 ```yaml
 apiVersion: v1
@@ -202,62 +202,62 @@ spec:
       targetPort: 8080
 ```
 
-Service chọn các Pod theo label; trạng thái readiness quyết định Pod có được coi là endpoint sẵn sàng để nhận lưu lượng hay không. Một client đi qua Ingress, gateway hoặc load balancer bên ngoài vẫn có thêm các thành phần cần kiểm tra.
+The Service selects Pods by label; readiness determines whether a Pod enters active endpoints to receive traffic. Clients crossing an Ingress, gateway, or external load balancer introduce additional hops to verify.
 
-## 5. Kiểm chứng Rolling Update qua một lần phát hành
+## 5. Verifying Rolling Update Through a Release
 
-Giả sử checkout API đang chạy phiên bản `v1`, muốn phát hành `v2`. Không nên bắt đầu bằng nút “Deploy”, mà bằng **mốc đo trước phát hành**: request rate, tỷ lệ lỗi, p95/p99 latency, số kết nối, thời gian tạo đơn, độ trễ hàng đợi và số đơn hợp lệ.
+Suppose `checkout-api` runs `v1` and we want to release `v2`. Do not start with the “Deploy” button—start with a **pre-release baseline**: request rate, error rate, p95/p99 latency, connection count, order creation time, queue lag, and valid order count.
 
-### Trước khi đổi phiên bản
+### Before Version Swap
 
-1. Xác nhận có đủ Pod đang `Ready`, phân bố Pod phù hợp và còn tài nguyên để chạy `maxSurge`.
-2. Gửi request thử xuyên qua đúng đường đi của người dùng, gồm **đọc và ghi**; đối chiếu dữ liệu sau ghi.
-3. Tạo tải tổng hợp liên tục ở mức phù hợp trong môi trường thử nghiệm; ghi lại các chỉ số trước khi thay đổi.
-4. Bảo đảm phiên bản cũ và mới có thể cùng tồn tại với schema, sự kiện và cache hiện tại.
-5. Chuẩn bị sẵn cách rollback và tiêu chí tự động/dùng tay để kích hoạt.
+1. Confirm enough Pods are `Ready`, properly spread, and capacity exists for `maxSurge`.
+2. Send test requests along the exact user path, covering **reads and writes**; verify persisted data.
+3. Generate steady synthetic load at an appropriate test rate; record metrics prior to changes.
+4. Ensure old and new versions can coexist with current schemas, events, and caches.
+5. Prepare rollback steps and automated/manual triggers.
 
-### Trong lúc rollout
+### During Rollout
 
-Các lệnh sau giả định đã tạo Deployment từ manifest và có quyền dùng `kubectl` trong đúng namespace:
+Commands below assume the Deployment was created from the manifest and `kubectl` access exists in the target namespace:
 
 ```bash
-# Quan sát trạng thái ban đầu.
+# Inspect initial state.
 kubectl get deployment checkout-api
 kubectl get pods -l app=checkout-api -o wide
 
-# Cập nhật container tên "api" sang phiên bản mới.
+# Update container "api" to new version.
 kubectl set image deployment/checkout-api api=registry.example.com/checkout-api:v2
 
-# Xác nhận Deployment tiến đến trạng thái mong muốn.
+# Confirm Deployment reaches desired state.
 kubectl rollout status deployment/checkout-api --timeout=10m
 kubectl get pods -l app=checkout-api -o wide
 kubectl get endpointslices -l kubernetes.io/service-name=checkout-api
 
-# Khi có dấu hiệu bất thường, xem lịch sử và quay về bản trước.
+# If anomalies appear, inspect history and revert to prior revision.
 kubectl rollout history deployment/checkout-api
 kubectl rollout undo deployment/checkout-api
 kubectl rollout status deployment/checkout-api --timeout=10m
 ```
 
-Trong một terminal khác có thể chạy `kubectl get pods -l app=checkout-api --watch` để thấy Pod mới được tạo và Pod cũ kết thúc. Để chứng minh không gián đoạn cần **đồng thời** quan sát nguồn phát tải, gateway/Ingress, log, metric, trace và kết quả nghiệp vụ. Lệnh `rollout status` chỉ là một trong nhiều tín hiệu.
+In a second terminal, run `kubectl get pods -l app=checkout-api --watch` to observe new Pods starting and old Pods terminating. Proving zero downtime requires **simultaneously** monitoring the load generator, gateway/Ingress, logs, metrics, traces, and business outcomes. `rollout status` is only one signal among many.
 
-### Sau khi rollout báo thành công
+### After Rollout Reports Success
 
-So sánh cửa sổ trước/trong/sau triển khai. Kiểm tra cả lượng request nhận được: giảm đột ngột về 0 có thể là dấu hiệu lưu lượng bị chặn hoặc thất lạc, chứ không phải “không có lỗi”. Kiểm tra đơn hàng trùng, thất lạc hoặc ở trạng thái treo. Để một khoảng quan sát đủ dài cho các tác vụ nền, timeout và retry muộn thể hiện lỗi.
+Compare pre/during/post-deployment windows. Check incoming request volume too: a sudden drop to zero can indicate blocked or lost traffic rather than “zero errors”. Check for duplicate, missing, or stuck orders. Maintain a long enough observation window for background jobs, timeouts, and delayed retries to surface faults.
 
-Đặt `maxUnavailable: 0` không ngăn lỗi logic của `v2`, timeout ở gateway, DB migration không tương thích hoặc kết nối bị cắt. Vì thế, **rollout xanh không đồng nghĩa hành trình khách hàng xanh**.
+Setting `maxUnavailable: 0` does not prevent `v2` logic bugs, gateway timeouts, incompatible DB migrations, or severed connections. Therefore, **a green rollout does not equal a green customer journey**.
 
-## 6. Blue-Green: kiểm thử bản mới trước khi đổi tuyến
+## 6. Blue-Green: Testing the New Version Before Switching Routes
 
-Blue-Green duy trì hai nhóm môi trường (ví dụ `blue=v1`, `green=v2`). Đường phục vụ chính đang trỏ tới Blue; Green được dựng lên, kiểm thử qua đường nội bộ/đường thử riêng rồi mới nhận lưu lượng sản xuất.
+Blue-Green maintains two environment fleets (e.g., `blue=v1`, `green=v2`). Primary traffic routes to Blue; Green is provisioned, tested over an internal/dedicated test route, and only then given production traffic.
 
 ```text
-                      trước chuyển                   sau chuyển
+                       before switch                   after switch
 Client -> Router -> BLUE (v1)          Client -> Router -> GREEN (v2)
-                  GREEN (v2) thử trước                   BLUE (v1) giữ để quay về
+                  GREEN (v2) pre-tested                  BLUE (v1) kept for rollback
 ```
 
-Một cách tổ chức trên Kubernetes là hai Deployment với label `app: checkout-api` và lần lượt `slot: blue` / `slot: green`. Service chính ban đầu chọn Blue:
+One Kubernetes pattern uses two Deployments labeled `app: checkout-api` plus `slot: blue` / `slot: green`. The primary Service initially selects Blue:
 
 ```yaml
 apiVersion: v1
@@ -273,22 +273,22 @@ spec:
       targetPort: 8080
 ```
 
-Sau khi Green vượt qua smoke test, kiểm thử ghi/đọc và quan sát đầy đủ, có thể cập nhật selector sang `slot: green` (lệnh minh họa):
+After Green passes smoke tests, read/write checks, and full validation, update the selector to `slot: green` (illustrative command):
 
 ```bash
 kubectl set selector service/checkout-api app=checkout-api,slot=green
 kubectl get service checkout-api -o yaml
 ```
 
-Khi có sự cố, đổi selector về `slot=blue` **nếu dữ liệu và giao thức vẫn cho phép**. Đây là ví dụ Blue-Green dùng Service selector trong cluster; nếu chuyển ở DNS, gateway hoặc cloud load balancer, thời gian lan truyền cấu hình, connection draining và cache của client có thể khác. Một số request/connection đang mở vẫn có thể đi tới Blue sau khi đổi selector; không nên xóa Blue ngay lập tức.
+On failure, switch the selector back to `slot=blue` **if data and protocols still permit**. This example uses an in-cluster Service selector; if switching at DNS, gateway, or cloud load balancer layers, config propagation times, connection draining, and client caching will differ. Open requests/connections may still hit Blue briefly after switching; do not delete Blue right away.
 
-**Bằng chứng cần thu:** trạng thái Green trước chuyển; số request và lỗi ở mỗi slot trước/sau; độ trễ lan truyền thay đổi tuyến; tác vụ đang chạy trên Blue; kết quả rollback thực tế. Khả năng đổi route nhanh chỉ là một thành phần của khả năng phục hồi.
+**Evidence to collect:** Green health before switch; requests and errors per slot before/after; route propagation lag; active work on Blue; actual rollback test outcome. Fast route switching is only one piece of resilience.
 
-## 7. Canary: giới hạn phạm vi ảnh hưởng rồi mở rộng dựa trên dữ liệu
+## 7. Canary: Limiting Blast Radius Then Expanding Based on Data
 
-Canary đưa một tỷ lệ nhỏ request sang phiên bản mới để đánh giá dưới lưu lượng thật. Ví dụ: `95% stable (v1) / 5% canary (v2)`; nếu tín hiệu tốt, tăng lên 25%, 50%, 100%. Tỷ lệ cụ thể, thời gian chờ và ngưỡng quyết định phải phụ thuộc mức traffic và yêu cầu nghiệp vụ.
+Canary sends a small percentage of requests to the new version to evaluate under live traffic. Example: `95% stable (v1) / 5% canary (v2)`; if signals look good, ramp to 25%, 50%, 100%. Exact percentages, wait times, and thresholds must depend on traffic volume and business requirements.
 
-Nếu cụm đã cài **Gateway API** và có Gateway/controller hỗ trợ `HTTPRoute`, có thể định tuyến có trọng số tới hai Service riêng:
+If the cluster has **Gateway API** and a Gateway/controller supporting `HTTPRoute`, weighted routing can split across two separate Services:
 
 ```yaml
 apiVersion: gateway.networking.k8s.io/v1
@@ -312,68 +312,68 @@ spec:
           weight: 5
 ```
 
-Mẫu này yêu cầu hai Service, Gateway và controller **đã tồn tại**; không thể áp dụng nguyên trạng trên một cluster chỉ có Kubernetes Service cơ bản. Trọng số thường điều khiển phân phối request/kết nối theo cách thực thi của gateway; nó không bảo đảm chính xác 5% **người dùng duy nhất**, nhất là khi có session, long-lived connection hoặc lưu lượng ít.
+This pattern requires the two Services, Gateway, and controller to **already exist**; it cannot be applied as-is on a cluster with only basic Kubernetes Services. Weights generally control request/connection distribution per gateway implementation; they do not guarantee exactly 5% of **unique users**, especially with sessions, long-lived connections, or low traffic.
 
-Quy trình quyết định có thể mô tả như sau:
+The decision workflow can be depicted as:
 
 ```text
-Deploy canary -> route 5% -> đủ dữ liệu quan sát?
+Deploy canary -> route 5% -> sufficient observation data?
                                     |
-                             chưa --+--> giữ tỷ lệ / quan sát thêm
+                              no ---+--> hold weight / observe longer
                                     |
-                                   có
+                                   yes
                                     |
-                        lỗi/latency/nghiệp vụ đạt ngưỡng?
+                    errors/latency/business within thresholds?
                               /                   \
-                            không                  có
-                             |                      |
-                    route canary về 0         tăng 25% -> 50% -> 100%
-                    điều tra và sửa           tiếp tục kiểm tra mỗi chặng
+                            no                    yes
+                             |                     |
+                   set canary route to 0    ramp 25% -> 50% -> 100%
+                   investigate and fix      keep verifying each stage
 ```
 
-Khi dừng Canary, ưu tiên chuyển trọng số về 0 hoặc tắt đường chọn canary, kiểm tra các kết nối còn sống, rồi mới thu hồi Pod. Hãy thiết kế các chốt quyết định dựa trên số mẫu tối thiểu và dữ liệu phân theo phiên bản. Chỉ nhìn error rate toàn hệ thống có thể che khuất lỗi nghiêm trọng ở 5% canary.
+When halting Canary, first drop weight to 0 or disable canary selection, check active connections, and only then terminate Pods. Base decision gates on minimum sample counts and version-sliced data. Watching only system-wide error rates can hide severe failures in the 5% canary slice.
 
-Ví dụ, nếu canary xử lý 100 request và chưa có lỗi, bằng chứng vẫn yếu hơn nhiều so với một đợt có hàng chục nghìn request phân bố ở các luồng quan trọng. Nên kiểm tra thêm tỷ lệ chuyển đổi đơn hàng, thanh toán, sự kiện nền và nhóm khách hàng bị ảnh hưởng. Nếu lỗi chỉ xuất hiện ở tài khoản dùng cấu hình cũ, traffic ngẫu nhiên có thể không phát hiện; cần thêm synthetic test hoặc định tuyến theo cohort để kiểm chứng.
+For example, if canary handled 100 requests with zero errors, evidence is far weaker than tens of thousands of requests across critical paths. Also inspect order conversion, payments, background events, and affected customer segments. If a bug only hits accounts with legacy configs, random traffic might miss it; add synthetic tests or cohort routing to verify.
 
-## 8. Tương thích dữ liệu: điều kiện thường quyết định rollback có thật sự khả thi
+## 8. Data Compatibility: Often Decides Whether Rollback Is Truly Viable
 
-Trong Rolling, Blue-Green và Canary, **hai phiên bản có thể tồn tại đồng thời**. Chúng cũng có thể ghi/đọc trên cùng database, cache hoặc message broker. Nếu bản `v2` đổi schema theo cách bản `v1` không hiểu, việc quay lại `v1` có thể gây hỏng luồng nghiệp vụ dù thao tác Kubernetes thành công.
+In Rolling, Blue-Green, and Canary, **two versions can coexist**. They may also read/write the same database, cache, or message broker. If `v2` modifies the schema in a way `v1` cannot read, reverting to `v1` can break business flows even when Kubernetes rollback succeeds.
 
-Ví dụ, bảng `orders` đang dùng cột `shipping_address`. `v2` muốn thay bằng `delivery_address`. Thực hiện ngay `DROP shipping_address` khi còn Pod `v1` sẽ khiến các request qua `v1` lỗi; khi rollback về `v1`, lỗi vẫn còn.
+Example: `orders` table uses column `shipping_address`. `v2` wants to replace it with `delivery_address`. Running `DROP shipping_address` immediately while `v1` Pods remain breaks `v1` requests; rolling back to `v1` still leaves it broken.
 
-Áp dụng chuỗi **expand → migrate → contract**:
+Apply the **expand → migrate → contract** sequence:
 
-1. **Expand:** Thêm `delivery_address` theo cách tương thích ngược (ví dụ cột nullable); giữ `shipping_address`. Phiên bản ứng dụng chuyển tiếp có thể đọc cả hai và ghi theo thỏa thuận tương thích.
-2. **Migrate:** Backfill dữ liệu cũ, quan sát bản mới, kiểm tra tính nhất quán. Trong thời gian hai bản cùng chạy, thống nhất rõ cách ghi/đọc để tránh dữ liệu lệch.
-3. **Contract:** Chỉ bỏ cột cũ khi đã xác nhận không còn consumer cũ và đã qua cửa sổ cần rollback. Giai đoạn này thường là **một phát hành riêng**.
+1. **Expand:** add `delivery_address` backward-compatibly (e.g., nullable column); keep `shipping_address`. Transitional app versions can read both and write per compatibility contract.
+2. **Migrate:** backfill legacy rows, monitor new version, check consistency. While both run concurrently, establish clear read/write rules to prevent divergence.
+3. **Contract:** drop old column only once confirmed no old consumers remain and the rollback window has passed. This phase is usually **a separate release**.
 
 ```text
 Schema A         -> Schema A + B       -> Schema A + B       -> Schema B
 App v1           -> App v1 / v2        -> App v2             -> App v2
-                      rollback khả thi khi v1 vẫn đọc được dữ liệu phát sinh
+                      rollback viable while v1 still reads newly produced data
 ```
 
-Tương tự, cần xét định dạng message trên queue, API contract, cache key, event schema và idempotency. Khi client retry do timeout, thao tác tạo đơn phải dùng idempotency key hoặc cơ chế tương đương để không tạo hai đơn. Với consumer, cần xử lý at-least-once delivery và tránh mất hoặc xử lý lặp bản tin.
+Similarly, evaluate queue message formats, API contracts, cache keys, event schemas, and idempotency. When clients retry after timeouts, order creation must use idempotency keys or equivalent so duplicate orders are not created. Consumers must handle at-least-once delivery without losing or double-processing messages.
 
-**Rollback ứng dụng không tự động rollback dữ liệu.** Nếu `v2` đã ghi dữ liệu mà `v1` không đọc được hoặc đã thực hiện migration phá hủy, phương án an toàn có thể là sửa tiến (roll forward), khôi phục dữ liệu có kiểm soát hoặc vô hiệu hóa tính năng bằng feature flag. Quyết định này phải được chuẩn bị trước khi phát hành.
+**Application rollback does not automatically roll back data.** If `v2` wrote data `v1` cannot parse or ran a destructive migration, the safe option may be roll-forward fixes, controlled data recovery, or disabling the feature via feature flag. Decide this before releasing.
 
-## 9. Quan sát phát hành: đo khác biệt theo phiên bản và theo nghiệp vụ
+## 9. Release Observability: Measuring Differences by Version and Business Outcome
 
-Một dashboard tối thiểu nên có:
+A minimal dashboard should cover:
 
-| Nhóm tín hiệu | Cần quan sát | Vì sao cần |
+| Signal Group | What to Watch | Why It Matters |
 | --- | --- | --- |
-| Lưu lượng | Requests/giây và tỷ lệ route theo `release`, `slot` hoặc `version` | Biết có traffic thực sự tới bản mới, có mất traffic không |
-| Lỗi | 5xx, timeout, reset connection, lỗi nghiệp vụ theo phiên bản | Nhận ra lỗi của canary bị che trong số trung bình |
-| Độ trễ | p50, p95, p99, thời gian end-to-end tại gateway và ứng dụng | Phát hiện “không lỗi nhưng quá chậm” |
-| Sức khỏe | Ready/NotReady, restart, OOMKilled, rollout progress, endpoint | Giải thích cơ chế thay thế Pod |
-| Tài nguyên | CPU, RAM, quota, pending Pods, autoscaling | Phát hiện rollout thiếu sức chứa |
-| Dữ liệu và việc nền | Lỗi ghi DB, độ trễ queue, số job thất bại/lặp, số đơn thành công | Kiểm tra đúng kết quả nghiệp vụ |
+| Traffic | Requests/sec and route ratios by `release`, `slot`, or `version` | Confirms traffic reaches the new build without silent drops |
+| Errors | 5xx, timeouts, connection resets, business errors per version | Catches canary errors hidden inside averages |
+| Latency | p50, p95, p99, end-to-end times at gateway and app | Catches “no errors, yet way too slow” regressions |
+| Health | Ready/NotReady, restarts, OOMKilled, rollout progress, endpoints | Explains Pod replacement mechanics |
+| Resources | CPU, RAM, quotas, pending Pods, autoscaling | Spots insufficient capacity during rollout |
+| Data & background | DB write errors, queue lag, failed/duplicate jobs, successful orders | Verifies true business outcomes |
 
-Nếu ứng dụng đã xuất metric Prometheus có label ổn định `app`, `release` và `status`, có thể dùng các biểu thức **minh họa** sau. Tên metric/label phải được điều chỉnh theo hệ thống thật:
+If the app exports Prometheus metrics with stable `app`, `release`, and `status` labels, these **illustrative** expressions can be used. Adapt metric/label names to your real system:
 
 ```promql
-# Tỷ lệ 5xx theo bản phát hành trong 5 phút.
+# 5xx error rate by release over 5 minutes.
 sum by (release) (
   rate(http_requests_total{app="checkout-api",status=~"5.."}[5m])
 )
@@ -384,7 +384,7 @@ sum by (release) (
 ```
 
 ```promql
-# p95 latency theo bản phát hành.
+# p95 latency by release.
 histogram_quantile(
   0.95,
   sum by (release, le) (
@@ -393,78 +393,78 @@ histogram_quantile(
 )
 ```
 
-Chuỗi metric không tồn tại, lưu lượng bằng 0 hoặc số mẫu quá ít **không phải bằng chứng thành công**. Đối chiếu metric từ gateway và phía client với metric bên trong ứng dụng để tìm lỗi không tới được process. Trace gắn version giúp theo dấu request đi qua nhiều thành phần; log cần có correlation/request ID để điều tra.
+Missing metric series, zero traffic, or tiny sample counts **are not proof of success**. Cross-check gateway/client metrics against app-internal metrics to spot failures never reaching the process. Version-tagged traces track requests across hops; logs need correlation/request IDs for investigation.
 
-### Đặt ngưỡng chấp nhận trước khi quan sát
+### Set Acceptance Thresholds Before Observing
 
-Ví dụ **chỉ dành cho bài thực hành**, nhóm giả định checkout API chịu 20 request/giây với mục tiêu p95 dưới 300 ms:
+Example **strictly for practice**: assume `checkout-api` handles 20 requests/sec targeting p95 under 300 ms:
 
-- Trong cửa sổ thử nghiệm, không có 5xx/timeout **do rollout gây ra** ở các luồng đo được.
-- Không có đơn thất lạc hoặc trùng; tỷ lệ ghi đơn thành công không giảm so với baseline.
-- p95 không vượt 300 ms và không tăng bất thường so với trước triển khai.
-- Số request tại điểm vào và số kết quả được ghi nhận giải thích được với nhau; không có lỗ hổng telemetry.
-- Nếu bất kỳ tiêu chí dừng nào bị vi phạm, ngừng tăng lưu lượng và bắt đầu quy trình rollback/điều tra.
+- During the test window, zero 5xx/timeouts **caused by rollout** across measured flows.
+- Zero lost or duplicate orders; order write success rate does not drop below baseline.
+- p95 stays under 300 ms with no abnormal spike compared to pre-deploy.
+- Entry request counts reconcile with recorded outcomes; no telemetry blind spots.
+- If any stop criterion is violated, halt traffic expansion and start rollback/investigation.
 
-Những con số này **không phải tiêu chuẩn chung cho production**. Chúng dùng để biến lời hứa “không gián đoạn” thành một bài kiểm thử có thể pass/fail. Trong hệ thống thật, nhóm phải lấy SLO, khối lượng traffic và tính nghiêm trọng nghiệp vụ để xác định ngưỡng, cửa sổ và độ tin cậy thống kê.
+These numbers are **not universal production standards**. They turn a vague “zero downtime” promise into a pass/fail test. In real systems, derive thresholds, windows, and statistical confidence from SLOs, traffic volume, and business criticality.
 
-## 10. Thực hành: chứng minh điều đã xảy ra, kể cả lúc lỗi
+## 10. Practice: Proving What Happened, Including Failure Cases
 
-**Bối cảnh:** `checkout-api:v1` đang phục vụ đơn hàng. Phát hành `v2` bằng Rolling Update trước; sau đó so sánh với cách tổ chức Blue-Green hoặc Canary trên môi trường đã có router thích hợp.
+**Context:** `checkout-api:v1` is serving orders. Release `v2` via Rolling Update first; then compare with Blue-Green or Canary setups where an appropriate router exists.
 
-### Phần A — Dựng mốc đo
+### Part A — Establish Baseline
 
-1. Xác nhận endpoint `/readyz` chỉ thành công khi instance thực sự có thể phục vụ.
-2. Tạo lưu lượng liên tục gồm đọc sản phẩm, tạo đơn bằng idempotency key và đọc lại trạng thái đơn. Lưu timestamp, HTTP status, latency, request ID, release ID và mã đơn.
-3. Ghi baseline đủ dài để thấy biến động tự nhiên. Không gọi trạng thái “không gián đoạn” nếu chỉ test một request.
+1. Confirm `/readyz` succeeds only when the instance can genuinely serve traffic.
+2. Generate continuous traffic mixing product reads, order writes with idempotency keys, and order status reads. Log timestamp, HTTP status, latency, request ID, release ID, and order ID.
+3. Capture a baseline long enough to show natural variance. Never claim “zero downtime” from testing a single request.
 
-### Phần B — Rollout có quan sát
+### Part B — Observed Rollout
 
-1. Bắt đầu đổi `v1 → v2` bằng Rolling Update, đồng thời quan sát Pod, EndpointSlice, metrics tại ingress và kết quả ghi đơn.
-2. Ghi thời điểm Pod mới Ready, thời điểm Pod cũ nhận termination, thời điểm request cuối qua bản cũ và thời điểm toàn bộ traffic sang bản mới.
-3. Đối chiếu số request thành công/thất bại, p95, số đơn và backlog trước/trong/sau.
-4. Không kết luận PASS chỉ vì `kubectl rollout status` trả exit code 0.
+1. Start swapping `v1 → v2` via Rolling Update while watching Pods, EndpointSlices, ingress metrics, and order writes.
+2. Record when new Pods become Ready, when old Pods receive termination, when the last request hits the old version, and when 100% traffic reaches the new version.
+3. Compare successful/failed requests, p95, order counts, and backlog before/during/after.
+4. Do not mark PASS simply because `kubectl rollout status` exited 0.
 
-### Phần C — Thử tình huống thất bại có kiểm soát
+### Part C — Controlled Failure Injection
 
-Trong môi trường thử nghiệm, lần lượt gây một trong các sự cố sau rồi xem hệ thống có phát hiện và quay lại đúng hay không:
+In a test environment, inject each failure below one at a time and check whether the system detects it and reverts cleanly:
 
-| Tình huống | Quan sát mong đợi | Hành động cần đánh giá |
+| Scenario | Expected Observation | Action to Evaluate |
 | --- | --- | --- |
-| `v2` trả 200 ở readiness khi chưa nạp đủ cấu hình | Pod được route sớm; lỗi nghiệp vụ tăng dù Ready | Siết readiness, thêm smoke test theo đường đi thật |
-| Pod đang xử lý request dài bị dừng | Kết nối bị reset/timeout, công việc có thể dở dang | Graceful drain, timeout, resume/retry idempotent |
-| Cluster không đủ chỗ cho `maxSurge` | Pod mới Pending, rollout đứng yên | Nâng quota/capacity hoặc điều chỉnh kế hoạch triển khai |
-| `v2` dùng schema không tương thích `v1` | Bản cũ lỗi khi chạy song song hoặc sau rollback | Expand–migrate–contract, giữ compatibility window |
-| Canary có lỗi 10% nhưng chỉ nhận 5% traffic | Tỷ lệ lỗi tổng thể nhỏ, dễ bị bỏ qua | Đọc metric tách theo phiên bản và đặt gate riêng |
+| `v2` returns 200 on readiness before config finishes loading | Pods get traffic early; business errors climb despite Ready | Tighten readiness, add real-path smoke tests |
+| Pod serving long request is terminated | Connection reset/timeout, work left incomplete | Graceful drain, timeouts, idempotent resume/retry |
+| Cluster lacks capacity for `maxSurge` | New Pods stay Pending, rollout stalls | Increase quota/capacity or adjust rollout plan |
+| `v2` uses schema incompatible with `v1` | Old version fails during overlap or post-rollback | Expand–migrate–contract, keep compatibility window |
+| Canary has 10% errors while taking 5% traffic | Aggregate error rate looks tiny, easy to miss | Split metrics by version and set isolated gates |
 
-### Phần D — Kiểm tra rollback thật
+### Part D — Real Rollback Verification
 
-- **Rolling:** Dùng `kubectl rollout undo`, đo thời gian hệ thống phục hồi và kiểm tra lại thao tác tạo/đọc đơn.
-- **Blue-Green:** Chuyển Service/gateway về Blue, xác nhận request mới đến Blue và request còn mở được xử lý; kiểm tra dữ liệu Blue vẫn hiểu.
-- **Canary:** Đưa tỷ lệ route của canary về 0, xác nhận metric lưu lượng sang canary giảm; xử lý các kết nối/công việc chưa hoàn tất.
+- **Rolling:** run `kubectl rollout undo`, measure recovery time, and re-test order creation/reads.
+- **Blue-Green:** switch Service/gateway back to Blue, confirm new requests reach Blue and open ones drain; verify Blue still understands persisted data.
+- **Canary:** drop canary route weight to 0, confirm traffic metrics to canary drop; handle any incomplete connections/jobs.
 
-Mỗi lần kiểm tra cần lưu bằng chứng: thời gian bắt đầu/kết thúc, phiên bản đang nhận lưu lượng, biểu đồ lỗi/độ trễ, trạng thái DB/queue và kết quả thao tác nghiệp vụ. Nếu hệ thống chỉ có khả năng “bấm rollback” mà chưa từng kiểm tra đầu cuối, chưa thể khẳng định khả năng phục hồi.
+Save evidence for every test: start/end timestamps, active traffic-receiving versions, error/latency charts, DB/queue state, and business operation outcomes. If a system can only “press rollback” without end-to-end verification, resilience is unproven.
 
-### Phiếu ghi kết quả thực hành
+### Lab Verification Sheet
 
-| Phép kiểm | Trước rollout | Trong rollout | Sau/rollback | Kết luận |
+| Check | Pre-rollout | During Rollout | Post/Rollback | Verdict |
 | --- | --- | --- | --- | --- |
-| Tỷ lệ request thành công và số mẫu | Ghi baseline | Có/không phát sinh lỗi | Trở lại bình thường? | PASS/FAIL |
-| p95 latency và timeout | Ghi baseline | So với ngưỡng | Đã phục hồi? | PASS/FAIL |
-| Pod Ready, endpoint và traffic theo release | `v1` | `v1` + `v2` | Đúng bản mong muốn? | PASS/FAIL |
-| Đơn ghi đúng một lần, đọc lại được | Kiểm tra | Kiểm tra khi hai bản cùng chạy | Kiểm tra sau rollback | PASS/FAIL |
-| Kết nối dài và job nền | Kiểm tra | Có bị ngắt/mất việc? | Có cơ chế resume? | PASS/FAIL |
+| Request success rate & sample count | Record baseline | Any errors? | Back to normal? | PASS/FAIL |
+| p95 latency & timeouts | Record baseline | Compare threshold | Recovered? | PASS/FAIL |
+| Ready Pods, endpoints & traffic by release | `v1` | `v1` + `v2` | Expected version? | PASS/FAIL |
+| Orders persisted once & readable | Verify | Verify with coexisting versions | Verify post-rollback | PASS/FAIL |
+| Long connections & background jobs | Verify | Dropped/lost work? | Resume working? | PASS/FAIL |
 
-**Tiêu chí hoàn thành bài thực hành:** Người học giải thích được tại sao cấu hình triển khai giúp giảm downtime nhưng không tự bảo đảm zero downtime; thu được số liệu xác minh; phát hiện ít nhất một kiểu gián đoạn vượt ra ngoài trạng thái Pod; và chứng minh rollback không làm hỏng tính nhất quán dữ liệu trong kịch bản đã chọn.
+**Lab completion criteria:** learners explain why deployment config reduces downtime without guaranteeing zero downtime; collect verification metrics; identify at least one failure mode beyond Pod status; and prove rollback preserves data consistency in the chosen scenario.
 
-## 11. Quy trình ra quyết định khi phát hành
+## 11. Release Decision Workflow
 
-Trước mỗi đợt triển khai, trả lời theo thứ tự:
+Before every deployment, answer in order:
 
-1. **Định nghĩa thành công:** Luồng nào không được gián đoạn, SLO/SLI nào phải giữ, ngưỡng lỗi và độ trễ là bao nhiêu?
-2. **Kiểm tra tiền đề:** Có đủ capacity, readiness/draining đúng, phiên bản chồng lấp được, dữ liệu tương thích và có telemetry theo release chưa?
-3. **Chọn cách chuyển:** Recreate nếu chấp nhận downtime; Rolling khi chồng lấp phiên bản khả thi; Blue-Green khi cần thử môi trường trước chuyển; Canary khi cần giới hạn phạm vi ảnh hưởng và điều khiển theo số liệu.
-4. **Tạo bằng chứng:** Synthetic load, kiểm thử đọc/ghi, đo ở client/gateway/app và giám sát sau chuyển.
-5. **Chuẩn bị quay lại:** Định nghĩa tín hiệu dừng, người chịu trách nhiệm, tuyến rollback, kiểm tra kết nối còn mở và khả năng đọc dữ liệu của bản cũ.
-6. **Kết luận có phạm vi:** Ghi rõ thử nghiệm đã bao phủ luồng nào, cửa sổ nào, lưu lượng bao nhiêu, còn rủi ro nào chưa được kiểm chứng.
+1. **Define success:** Which flows cannot drop, which SLOs/SLIs hold, what are error and latency limits?
+2. **Verify prerequisites:** Is there enough capacity, accurate readiness/draining, version overlap safety, data compatibility, and release-scoped telemetry?
+3. **Pick transition method:** Recreate if downtime is allowed; Rolling when versions overlap safely; Blue-Green when pre-switch full-environment testing is needed; Canary when blast radius must be bounded and data-driven.
+4. **Produce evidence:** synthetic load, read/write checks, client/gateway/app measurements, post-switch monitoring.
+5. **Prepare fallback:** define stop signals, accountable owner, rollback route, open-connection handling, and old-version data readability.
+6. **Scoped conclusion:** state which flows, windows, and traffic volumes were covered, plus any unverified risks.
 
-Đừng đánh đồng “không thấy downtime” với “đã chứng minh không có downtime”. Một chiến lược triển khai tốt tạo **điều kiện vận hành an toàn**; một quy trình phát hành tốt còn đo được trải nghiệm người dùng, kiểm soát thay đổi dữ liệu và chủ động phục hồi khi thực tế lệch khỏi kỳ vọng.
+Do not equate “did not notice downtime” with “proved zero downtime”. A sound deployment strategy creates **safe operational conditions**; a sound release process measures user experience, governs data evolution, and recovers decisively when reality diverges from expectations.

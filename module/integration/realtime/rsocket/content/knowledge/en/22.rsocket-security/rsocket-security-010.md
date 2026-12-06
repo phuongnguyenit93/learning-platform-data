@@ -1,59 +1,59 @@
-# Xử lý token hết hạn, thu hồi quyền và kết nối đang hoạt động
+# Handling Token Expiration, Permission Revocation, and Active Connections
 
-Một RSocket connection có thể sống lâu hơn access token được dùng khi mở nó. Vì vậy, xác thực thành công ở thời điểm `SETUP` không có nghĩa token sẽ tiếp tục hợp lệ trong toàn bộ thời gian connection tồn tại. Tương tự, một stream đã được mở có thể vẫn chạy sau khi quyền của người dùng thay đổi, bởi authorization thường được kiểm tra khi request bắt đầu chứ không phải trên từng payload tiếp theo của stream.
+An RSocket connection can outlive the access token used to open it. Consequently, succeeding at authentication during `SETUP` does not mean the token remains valid for the entire lifetime of the connection. Similarly, an already open stream can keep running after a user's permissions change, because authorization is typically evaluated when a request starts rather than on every subsequent payload in the stream.
 
-Để xử lý đúng token hết hạn và thu hồi quyền, cần xác định danh tính được xác thực ở phạm vi nào, kiểm tra token ở thời điểm nào, và làm gì với connection hoặc stream đã được mở trước khi quyền thay đổi. Bài học này tập trung vào Spring Security RSocket, JWT, kiểm tra thu hồi và cách chủ động kết thúc tương tác đang hoạt động.
+To handle token expiration and permission revocation properly, you must define the scope at which identity is authenticated, when tokens are checked, and what happens to connections or streams opened before permissions changed. This lesson focuses on Spring Security RSocket, JWTs, revocation checks, and actively terminating ongoing interactions.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân biệt xác thực ở `SETUP` với xác thực trên từng request.
-- Giải thích vì sao token hết hạn không tự đóng một RSocket connection đang mở.
-- Cấu hình JWT authentication và authorization cho RSocket bằng Spring Security.
-- Gửi bearer token trong setup metadata hoặc request metadata.
-- Xử lý token hết hạn, refresh và thu hồi bằng `jti`, denylist hoặc phiên bản quyền.
-- Kiểm tra lại quyền hiện tại thay vì chỉ tin role claim cũ trong JWT.
-- Theo dõi connection và stream đang hoạt động để dừng chúng khi cần.
-- Thiết kế chính sách khi revocation store lỗi, race condition và kiểm thử bảo mật.
+- Distinguish authentication at `SETUP` from per-request authentication.
+- Explain why an expired token does not automatically close an open RSocket connection.
+- Configure JWT authentication and authorization for RSocket with Spring Security.
+- Send bearer tokens in setup metadata or request metadata.
+- Handle token expiration, refresh, and revocation using `jti`, denylists, or permission versions.
+- Re-check current permissions instead of trusting stale role claims inside a JWT.
+- Track active connections and streams to terminate them when required.
+- Design failure policies for unreachable revocation stores, race conditions, and security tests.
 
-## 1. Vấn đề: vòng đời token và vòng đời connection khác nhau
+## 1. The Problem: Token Lifecycles and Connection Lifecycles Differ
 
-Access token thường có thời hạn ngắn, trong khi RSocket connection được thiết kế để tồn tại lâu và multiplex nhiều request. Hai vòng đời này không tự đồng bộ.
+Access tokens are usually short-lived, whereas RSocket connections are designed to stay open long-term and multiplex many requests. These two lifecycles do not synchronize automatically.
 
-Ví dụ:
+For example:
 
-- 09:00: client mở RSocket connection với JWT hết hạn lúc 09:15.
-- 09:10: client mở một request-stream và nhận dữ liệu liên tục.
-- 09:15: JWT hết hạn.
-- 09:20: stream vẫn có thể đang hoạt động nếu server chỉ xác thực token tại `SETUP` hoặc chỉ kiểm tra authorization lúc stream bắt đầu.
-- 09:22: quản trị viên thu hồi quyền người dùng.
+- 09:00: the client opens an RSocket connection with a JWT expiring at 09:15.
+- 09:10: the client opens a request-stream and receives continuous data.
+- 09:15: the JWT expires.
+- 09:20: the stream can still remain active if the server only authenticated the token at `SETUP` or only checked authorization when the stream started.
+- 09:22: an administrator revokes the user's permissions.
 
-Nếu hệ thống không có chính sách kiểm tra lại và kết thúc tương tác, connection vẫn có thể tồn tại sau thời điểm token hết hạn hoặc quyền đã bị thu hồi.
+If the system lacks re-checking and interaction termination policies, the connection can remain active after token expiration or permission revocation.
 
-Cần tách ba khái niệm:
+Separate three concepts:
 
-| Khái niệm | Câu hỏi cần trả lời |
+| Concept | Question to Answer |
 |---|---|
-| Authentication | Token có hợp lệ và đại diện cho ai tại thời điểm kiểm tra? |
-| Authorization | Principal đó hiện có được phép thực hiện route/resource này không? |
-| Connection/session lifecycle | Những connection và stream nào cần tiếp tục, bị hạn chế hoặc phải đóng? |
+| Authentication | Is the token valid and who does it represent at check time? |
+| Authorization | Is that principal currently permitted to access this route/resource? |
+| Connection/session lifecycle | Which connections and streams should continue, be restricted, or be closed? |
 
-Token hợp lệ không tự động có nghĩa người dùng có quyền với mọi route. Ngược lại, quyền bị thu hồi cũng không tự động đóng socket nếu ứng dụng không triển khai cơ chế kết thúc connection.
+A valid token does not automatically grant permission for every route. Conversely, revoking a permission does not automatically close sockets unless the application implements connection termination logic.
 
-## 2. Xác thực ở SETUP và xác thực theo từng request
+## 2. Authentication at SETUP vs. Per Request
 
-Spring Security RSocket hỗ trợ xác thực ở thời điểm thiết lập connection, ở mỗi request hoặc kết hợp cả hai.
+Spring Security RSocket supports authenticating at connection setup, per request, or both.
 
-| Mô hình | Credential được gửi ở đâu? | Phù hợp khi nào? | Giới hạn |
+| Model | Where Credentials Are Sent | Suitable When | Limitations |
 |---|---|---|---|
-| Authentication tại SETUP | Metadata của frame `SETUP` | Một connection chỉ đại diện cho một người dùng hoặc một thiết bị | Token được kiểm tra khi mở phiên; không tự được kiểm tra lại khi token hết hạn |
-| Authentication theo request | Metadata của từng request | Một connection được chia sẻ bởi nhiều người dùng hoặc nhiều request identity | Các request mới được xác thực riêng; stream đã mở cần cơ chế re-check/terminate |
-| Kết hợp cả hai | Credential dịch vụ ở SETUP, token người dùng ở từng request | Backend dùng connection chung nhưng vẫn cần xác thực service và user | Cần quy định rõ principal nào chịu trách nhiệm cho từng quyết định |
+| Authentication at `SETUP` | `SETUP` frame metadata | One connection represents a single user or device | Token checked at session open; not automatically re-checked on expiry |
+| Per-request authentication | Individual request metadata | One connection is shared by multiple users or request identities | New requests authenticate separately; open streams need re-check/termination |
+| Combining both | Service credentials at `SETUP`, user token per request | Backend uses shared connections yet needs service and user auth | Must clearly define which principal governs each decision |
 
-Spring Security lưu ý rằng khi một connection được nhiều người dùng chia sẻ, credential nên được gửi trên từng request để authorization dựa trên danh tính người dùng thực hiện request đó. Một mô hình kết hợp có thể yêu cầu quyền `SETUP` cho service mở connection, sau đó xác thực từng người dùng ở request metadata. Trong ví dụ, service principal không nên được cấp scope `devices.read`; nhờ vậy, việc thiếu user token không thể vô tình dùng quyền của service để gọi route dành cho người dùng.
+Spring Security notes that when a connection is shared among multiple users, credentials should be sent per request so authorization relies on the identity of the user executing that request. A combined model can require `SETUP` authority for the connecting service, then authenticate each user via request metadata. In such setups, the service principal should not be granted `devices.read` scopes; that prevents a missing user token from accidentally using the service's permissions to invoke user routes.
 
-### Luồng xác thực theo request
+### Per-Request Authentication Flow
 
 ~~~mermaid
 sequenceDiagram
@@ -63,22 +63,22 @@ sequenceDiagram
     C->>S: SETUP (service credential)
     S->>A: Authenticate setup
     A-->>S: Service principal
-    C->>S: REQUEST (route + bearer token user)
+    C->>S: REQUEST (route + user bearer token)
     S->>A: Authenticate JWT
     A->>A: Check signature, exp, issuer, claims
     A-->>S: User Authentication
     S->>A: Authorize route/resource
     A-->>S: Allow or deny
-    S-->>C: Response hoặc stream
+    S-->>C: Response or stream
 ~~~
 
-Với request-stream và request-channel, request ban đầu mang metadata để xác thực và phân quyền. Các payload tiếp theo thuộc cùng interaction không tự mang lại một lần kiểm tra authorization mới.
+With request-stream and request-channel, the initial request carries metadata for authentication and authorization. Subsequent payloads in the same interaction do not automatically trigger a new authorization check.
 
-## 3. Cấu hình JWT authentication và route authorization
+## 3. Configuring JWT Authentication and Route Authorization
 
-Spring Security cung cấp `RSocketSecurity` để cấu hình xác thực và authorization theo payload. Với JWT, DSL `jwt(...)` sử dụng `ReactiveJwtDecoder` để kiểm tra token. Cần một decoder được cấu hình với issuer đáng tin cậy.
+Spring Security provides `RSocketSecurity` to configure payload authentication and authorization. For JWT, the `jwt(...)` DSL uses `ReactiveJwtDecoder` to verify tokens. A decoder configured with a trusted issuer is required.
 
-Ví dụ cấu hình:
+Example configuration:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -119,22 +119,22 @@ public class RSocketSecurityConfiguration {
 }
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- `issuerJwtDecoder()` lấy cấu hình khóa và issuer từ identity provider.
-- `.jwt(...)` bật hỗ trợ bearer token metadata.
-- `.setup().hasRole("SERVICE")` yêu cầu principal mở connection có role `SERVICE`.
-- Route `devices.admin.*` yêu cầu role `ADMIN`.
-- Route `devices.private.*` yêu cầu scope `devices.read` được ánh xạ thành authority `SCOPE_devices.read`; các request còn lại yêu cầu principal đã xác thực.
-- `.anyExchange().denyAll()` từ chối exchange không khớp rule, bao gồm payload không có metadata xác thực nếu không có rule cụ thể cho chúng.
+- `issuerJwtDecoder()` loads key and issuer configuration from the identity provider.
+- `.jwt(...)` enables bearer token metadata support.
+- `.setup().hasRole("SERVICE")` requires the connecting principal to hold role `SERVICE`.
+- Route `devices.admin.*` requires role `ADMIN`.
+- Route `devices.private.*` requires scope `devices.read` mapped to authority `SCOPE_devices.read`; remaining requests require an authenticated principal.
+- `.anyExchange().denyAll()` denies unmatched exchanges, including payloads without authentication metadata if no explicit rule covers them.
 
-Các rule được xét theo thứ tự; rule khớp đầu tiên được áp dụng. Hãy đặt rule cụ thể trước rule tổng quát. `ReactiveJwtDecoder` cần kiểm tra chữ ký và các claim bắt buộc như `iss`, `exp`, `nbf`; nếu ứng dụng cần kiểm tra `aud`, hãy cấu hình validator audience phù hợp.
+Rules are evaluated in order; the first matching rule applies. Place specific rules before general rules. `ReactiveJwtDecoder` must verify signatures and required claims such as `iss`, `exp`, and `nbf`; if the application requires checking `aud`, configure an appropriate audience validator.
 
-Trong Spring Boot có dependency RSocket Security phù hợp, auto-configuration đăng ký `SecuritySocketAcceptorInterceptor` vào server. Nếu không dùng auto-configuration, cần gắn interceptor này vào server socket acceptor. Không đăng ký hai lần khi Boot đã tự cấu hình.
+In Spring Boot with matching RSocket Security dependencies, auto-configuration registers `SecuritySocketAcceptorInterceptor` on the server. Without auto-configuration, attach this interceptor to the server socket acceptor manually. Do not register it twice when Boot already auto-configures it.
 
-## 4. Gửi bearer token ở SETUP
+## 4. Sending Bearer Tokens at SETUP
 
-Với mô hình một connection cho một principal, client có thể gửi token trong setup metadata. Spring Security dùng MIME type của RSocket Authentication Metadata Extension.
+In a one-connection-per-principal model, the client can send the token in setup metadata. Spring Security uses the RSocket Authentication Metadata Extension MIME type.
 
 ~~~java
 import io.rsocket.metadata.WellKnownMimeType;
@@ -154,15 +154,15 @@ Mono<RSocketRequester> requesterMono = RSocketRequester.builder()
         .connectTcp("rsocket.internal", 7000);
 ~~~
 
-Server xác thực token trong lúc xử lý `SETUP`. Nếu token đã hết hạn tại thời điểm mở connection, authentication thất bại và connection không được thiết lập theo chính sách bảo mật.
+The server validates the token while processing `SETUP`. If the token is already expired when opening the connection, authentication fails and the connection is not established per security policy.
 
-Nhưng nếu token hợp lệ lúc `SETUP` rồi hết hạn sau đó, việc token đi qua mốc `exp` không tự động phát một frame đóng connection. Server cần có chính sách session TTL, re-authentication hoặc chủ động đóng connection khi đến hạn.
+However, if the token was valid at `SETUP` and expires later, passing the `exp` timestamp does not automatically emit a connection-close frame. The server needs a session TTL policy, re-authentication, or active connection closure upon expiry.
 
-Không dùng setup token của một người dùng để đại diện cho nhiều người dùng khác nhau trên cùng connection. Nếu connection được chia sẻ bởi backend service, dùng credential service ở `SETUP` và gửi token người dùng ở từng request.
+Never use one user's setup token to represent multiple different users over the same connection. If the connection is shared by a backend service, use service credentials at `SETUP` and pass user tokens on each request.
 
-## 5. Gửi bearer token trên từng request
+## 5. Sending Bearer Tokens Per Request
 
-Với connection dùng chung, client có thể gửi token của người dùng ở metadata của mỗi request:
+For shared connections, the client can send the user's token in each request's metadata:
 
 ~~~java
 import io.rsocket.metadata.WellKnownMimeType;
@@ -188,58 +188,58 @@ public Mono<DeviceStatus> findStatus(
 }
 ~~~
 
-Mỗi lần gọi method, client truyền token hiện hành. Khi access token được refresh, request tiếp theo có thể dùng token mới mà không cần tạo connection mới chỉ vì token người dùng thay đổi.
+On each method invocation, the client passes the current token. Once the access token refreshes, the next request can use the new token without creating a new connection just because the user token changed.
 
-`BearerTokenMetadata` biểu diễn bearer token trong authentication metadata extension. Hãy dùng đúng MIME type `MESSAGE_RSOCKET_AUTHENTICATION` và phiên bản Spring Security tương thích ở client/server.
+`BearerTokenMetadata` represents a bearer token in the authentication metadata extension. Use the exact `MESSAGE_RSOCKET_AUTHENTICATION` MIME type and compatible Spring Security versions on client and server.
 
-Token không được ghi vào log, metric tag hoặc tracing baggage. Trên môi trường production, bảo vệ transport bằng TLS; metadata authentication không tự mã hóa dữ liệu trên đường truyền.
+Tokens must never appear in logs, metric tags, or tracing baggage. In production environments, protect the transport with TLS; authentication metadata does not encrypt wire data by itself.
 
-## 6. Token hết hạn: điều gì xảy ra với request mới?
+## 6. Expired Tokens: What Happens to New Requests?
 
-JWT decoder kiểm tra thời hạn token khi token được xác thực. Nếu `exp` đã qua hoặc token chưa có hiệu lực do `nbf`, authentication sẽ thất bại. Với request-level authentication, request tiếp theo gửi token cũ sẽ bị từ chối.
+The JWT decoder checks token expiration when the token is verified. If `exp` has passed or the token is not yet valid per `nbf`, authentication fails. With per-request authentication, subsequent requests sending the old token are rejected.
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected Outcome |
 |---|---|
-| Token đã hết hạn trước SETUP | Không tạo connection được xác thực |
-| Token hợp lệ lúc SETUP, hết hạn sau đó | Connection có thể vẫn mở nếu không có session-expiry policy |
-| Token request-level hết hạn trước request mới | Request mới bị authentication từ chối |
-| Token request-level hết hạn khi stream đang chạy | Stream hiện tại có thể tiếp tục nếu không có cơ chế kiểm tra lại |
-| Client gửi token mới sau refresh | Request mới có thể được xác thực bằng token mới |
-| Client tiếp tục gửi token cũ sau refresh | Request mới bị từ chối khi token cũ không còn hợp lệ |
+| Token already expired before `SETUP` | Authenticated connection is not established |
+| Token valid at `SETUP`, expires later | Connection can stay open without a session-expiry policy |
+| Request-level token expires before a new request | New request rejected by authentication |
+| Request-level token expires while a stream is running | Running stream can continue without a re-check mechanism |
+| Client sends new token after refresh | New request can authenticate with the fresh token |
+| Client keeps sending old token after refresh | New request rejected once old token is invalid |
 
-Một access token hết hạn không nhất thiết làm connection transport mất hiệu lực. JWT decoder chỉ được gọi khi authentication interceptor xử lý credential; nếu connection đã được xác thực một lần ở SETUP và không có bước xác thực lại, server không tự chạy decoder theo đồng hồ cho connection đó.
+An expired access token does not inherently invalidate the transport connection. The JWT decoder runs only when the authentication interceptor processes credentials; if a connection authenticated once at `SETUP` and has no re-authentication step, the server does not run the decoder on a timer for that connection.
 
-### Refresh token và reconnect
+### Refresh Tokens and Reconnects
 
-Refresh token thường được dùng tại identity provider để lấy access token mới. Không gửi refresh token cho RSocket server như bearer credential. Client giữ refresh token trong thành phần quản lý danh tính an toàn, đổi lấy access token mới rồi:
+Refresh tokens are used with the identity provider to obtain fresh access tokens. Never send refresh tokens to the RSocket server as bearer credentials. Keep refresh tokens inside a secure identity component, exchange them for a new access token, and then:
 
-- Với request-level auth: gửi access token mới trong metadata của request tiếp theo.
-- Với setup-level auth: mở connection/session mới bằng access token mới, theo chính sách reconnect của ứng dụng.
-- Với stream đang chạy: quyết định có cho stream kết thúc tự nhiên, yêu cầu mở lại stream bằng token mới hay hủy stream và subscribe lại.
+- With request-level auth: send the new access token in the metadata of subsequent requests.
+- With setup-level auth: open a new connection/session with the new access token, per the application's reconnect policy.
+- With running streams: decide whether to let the stream finish naturally, require reopening the stream with the fresh token, or cancel and resubscribe.
 
-Không retry vô hạn bằng access token đã hết hạn. Khi server trả lỗi authentication, client cần refresh qua identity provider; nếu refresh thất bại, yêu cầu người dùng đăng nhập lại hoặc kết thúc phiên.
+Do not retry indefinitely with an expired access token. When the server returns an authentication error, the client must refresh via the identity provider; if refresh fails, prompt the user to re-authenticate or end the session.
 
-## 7. JWT và thu hồi token
+## 7. JWTs and Token Revocation
 
-JWT thường được xác thực cục bộ bằng chữ ký và claim. Nếu không có trạng thái phía server, một JWT đã phát hành vẫn có thể được chấp nhận cho đến `exp`, kể cả khi người dùng đã logout hoặc quản trị viên muốn thu hồi nó sớm.
+JWTs are typically validated locally using signatures and claims. Without server-side state, an issued JWT remains acceptable until `exp`, even if the user logged out or an administrator wanted to revoke it early.
 
-Để hỗ trợ thu hồi trước hạn, ứng dụng cần thêm trạng thái hoặc cơ chế kiểm tra trực tuyến. Một số cách phổ biến:
+To support early revocation, the application needs server-side state or online checks. Common approaches:
 
-| Cách | Dữ liệu cần kiểm tra | Đặc điểm |
+| Approach | Data Checked | Characteristics |
 |---|---|---|
-| Denylist theo `jti` | ID duy nhất của từng token | Thu hồi một token cụ thể |
-| Token/session version | Phiên bản token hiện hành của user | Thu hồi hàng loạt token cũ của một principal |
-| Account/session status | Trạng thái tài khoản hoặc session | Khóa tài khoản hoặc kết thúc mọi session |
-| OAuth2 token introspection | Trạng thái token tại authorization server | Có thể biết token còn active hay không; thêm độ trễ và phụ thuộc dịch vụ |
-| Access token TTL ngắn | `exp` | Giới hạn thời gian token tồn tại nhưng không thu hồi tức thời |
+| Denylist by `jti` | Unique ID of each token | Revokes a specific token |
+| Token/session version | Current token version of the user | Bulk-revokes old tokens for a principal |
+| Account/session status | Account or session status | Locks accounts or ends all sessions |
+| OAuth2 token introspection | Token status at authorization server | Knows if token is still active; adds latency and service dependency |
+| Short access token TTL | `exp` | Limits exposure window without immediate revocation |
 
-Denylist nên lưu `jti` thay vì raw token. TTL của entry có thể kết thúc tại thời điểm token hết hạn để tránh giữ dữ liệu lâu hơn cần thiết. Khi quyền bị thu hồi, phát sự kiện invalidation để các cache và connection registry cập nhật nhanh.
+Denylists should store `jti` rather than raw tokens. Entry TTLs can expire at the token's expiration timestamp to avoid retaining data longer than needed. When permissions are revoked, emit invalidation events so caches and connection registries update quickly.
 
-Nếu dùng JWT không có `jti`, có thể dùng hash của token làm khóa denylist, nhưng cần cân nhắc chi phí và chính sách lưu trữ. Tuyệt đối không ghi token nguyên bản vào log hoặc database chỉ để tra cứu.
+If using JWTs without `jti`, a token hash can serve as the denylist key, factoring in overhead and retention policy. Never write plaintext tokens to logs or databases merely for lookup.
 
-## 8. Tích hợp kiểm tra revocation vào ReactiveJwtDecoder
+## 8. Integrating Revocation Checks into ReactiveJwtDecoder
 
-Một cách triển khai là bọc decoder xác minh chữ ký/claim bằng một bước kiểm tra denylist bất đồng bộ. `TokenRevocationStore` là interface do ứng dụng định nghĩa, ví dụ truy vấn Redis hoặc một store tập trung. Khi dùng mẫu này, thay bean `issuerJwtDecoder` ở phần trước bằng bean `jwtDecoder` dưới đây để Spring Security chỉ có một `ReactiveJwtDecoder` chính.
+One implementation wraps the signature/claim decoder with an asynchronous denylist lookup. `TokenRevocationStore` is an application-defined interface, e.g., querying Redis or a central store. When adopting this pattern, replace the earlier `issuerJwtDecoder` bean with the `jwtDecoder` bean below so Spring Security has one primary `ReactiveJwtDecoder`.
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -282,23 +282,23 @@ public class RevocationJwtDecoderConfiguration {
 }
 ~~~
 
-Ví dụ giả định token có claim `jti` và `TokenRevocationStore.isRevoked(jti)` trả `Mono<Boolean>`. Decoder gốc vẫn xác minh chữ ký và claim chuẩn; wrapper chỉ thêm bước kiểm tra trạng thái thu hồi.
+This example assumes tokens include a `jti` claim and `TokenRevocationStore.isRevoked(jti)` returns `Mono<Boolean>`. The underlying decoder still verifies signatures and standard claims; the wrapper simply adds a revocation check.
 
-Store cần luôn phát ra `true` hoặc `false`; không trả `Mono.empty()`, vì khi đó decoder không tạo được một kết quả JWT đã xác thực. Lỗi truy cập store phải được xử lý theo fail-open/fail-closed policy đã chọn.
+The store must always emit `true` or `false`; never return `Mono.empty()`, as the decoder would then fail to produce a verified JWT result. Store access errors must follow the chosen fail-open or fail-closed policy.
 
-Nếu revocation store không truy cập được, cần quyết định fail-closed hay fail-open. Với route nhạy cảm, fail-closed thường an toàn hơn: không thể xác minh trạng thái thì không cấp quyền. Nếu chọn fail-open cho một số route ít rủi ro, phải giới hạn thời gian cache và ghi metric/cảnh báo rõ ràng. Không âm thầm coi lỗi Redis hoặc introspection là token hợp lệ.
+If the revocation store becomes unreachable, decide between fail-closed and fail-open. For sensitive routes, fail-closed is normally safer: if status cannot be verified, do not grant access. If choosing fail-open for low-risk routes, cap cache duration and emit clear metrics/alerts. Never silently treat Redis or introspection errors as valid tokens.
 
-## 9. Thu hồi quyền khác với thu hồi token
+## 9. Revoking Permissions Differs from Revoking Tokens
 
-Một token có thể còn hợp lệ về chữ ký và thời hạn nhưng người dùng đã mất một quyền cụ thể. Ví dụ người dùng vẫn được đọc telemetry nhưng không còn quyền điều khiển thiết bị.
+A token can remain valid in signature and expiration while the user has lost a specific permission. For instance, a user may still read telemetry while losing device control rights.
 
-Nếu role/permission chỉ được đọc từ JWT claim, quyền cũ có thể tiếp tục được dùng cho tới khi token hết hạn hoặc bị thu hồi. Có ba hướng xử lý:
+If roles/permissions are read exclusively from JWT claims, stale permissions can remain usable until the token expires or is revoked. Three options exist:
 
-1. Phát hành access token mới với claim đã cập nhật và thu hồi token cũ.
-2. Kiểm tra permission hiện tại ở authorization manager cho từng request.
-3. So sánh claim phiên bản quyền trong JWT với phiên bản hiện tại lưu ở server.
+1. Issue a new access token with updated claims and revoke the old token.
+2. Check current permissions in an authorization manager on each request.
+3. Compare a permission-version claim in the JWT against the current version stored on the server.
 
-Ví dụ dùng custom access rule để kiểm tra quyền hiện tại:
+Example using a custom access rule to check current permissions:
 
 ~~~java
 rsocket.authorizePayload(authorize -> authorize
@@ -312,41 +312,41 @@ rsocket.authorizePayload(authorize -> authorize
 );
 ~~~
 
-Đoạn code minh họa ý tưởng custom `ReactiveAuthorizationManager`; chữ ký context và cách lấy route variables cần khớp với phiên bản Spring Security đang dùng. Kiểm tra quyền ở request mới giúp áp dụng thay đổi nhanh hơn so với chỉ dựa trên role claim cũ.
+This snippet illustrates a custom `ReactiveAuthorizationManager`; context signatures and route variable retrieval must match your Spring Security version. Checking current permissions on new requests applies changes faster than relying on stale role claims.
 
-Một cách khác là thêm claim `authz_ver` vào token. Khi admin thay đổi quyền, tăng version ở user record. Request chỉ được phép nếu version trong JWT bằng version hiện tại. Cách này thu hồi mọi token có quyền cũ mà không cần lưu từng token ID, nhưng vẫn cần tra cứu/cache phiên bản hiện tại.
+Another approach adds an `authz_ver` claim to tokens. When an admin updates permissions, increment the version on the user record. Requests succeed only if the JWT's version matches the current version. This invalidates all tokens carrying stale permissions without storing individual token IDs, though it still requires looking up or caching the current version.
 
-## 10. Vì sao stream đang chạy không tự bị thu hồi?
+## 10. Why Running Streams Are Not Automatically Revoked
 
-Authorization của Spring Security RSocket được thực hiện tại request mang metadata. Với request-stream, metadata xuất hiện khi request bắt đầu; các payload tiếp theo của stream không phải request mới và không tự chạy lại authorization rule.
+Spring Security RSocket authorization executes on requests carrying metadata. With request-stream, metadata appears when the request starts; subsequent payloads in the stream are not new requests and do not automatically re-run authorization rules.
 
-Điều đó có nghĩa:
+This means:
 
-- Request mới sau khi token hết hạn có thể bị từ chối.
-- Một request-stream đã mở trước thời điểm hết hạn có thể vẫn tiếp tục.
-- Quyền bị thu hồi không tự động phát tín hiệu tới các stream đã mở.
-- Nếu cần áp dụng thu hồi ngay, ứng dụng phải quản lý subscription và chủ động kết thúc chúng.
+- New requests after token expiration may be denied.
+- A request-stream opened prior to expiration can keep running.
+- Revoked permissions do not automatically signal already open streams.
+- If immediate revocation is needed, the application must track subscriptions and actively terminate them.
 
-Đây là khác biệt quan trọng giữa kiểm tra authorization ở đầu request và kiểm tra liên tục trong suốt vòng đời stream.
+This is a critical distinction between checking authorization at request start versus enforcing it continuously over a stream's lifetime.
 
-### Gắn stream với principal và session
+### Binding Streams to Principals and Sessions
 
-Khi một stream được mở, hãy lưu thông tin tối thiểu để có thể kết thúc đúng stream khi cần:
+When a stream opens, store the minimal metadata needed to terminate the right stream when required:
 
-- subject hoặc principal ID.
-- jti hoặc token/session version.
-- connection/session ID nội bộ.
-- route và resource ID.
-- thời điểm hết hạn token.
-- handle hủy stream hoặc tín hiệu revocation.
+- Subject or principal ID.
+- `jti` or token/session version.
+- Internal connection/session ID.
+- Route and resource ID.
+- Token expiration timestamp.
+- Stream cancellation handle or revocation signal.
 
-Không lưu raw access token trong registry. Một registry có thể ánh xạ `jti` hoặc principal ID tới các session/stream handle đang hoạt động.
+Never store raw access tokens in the registry. A registry can map `jti` or principal IDs to active session/stream handles.
 
-## 11. Kết thúc stream khi token hết hạn hoặc quyền bị thu hồi
+## 11. Terminating Streams on Token Expiration or Permission Revocation
 
-Với stream dài hạn, có thể kết hợp thời điểm hết hạn với một publisher phát tín hiệu thu hồi. Ví dụ dưới đây dùng `takeUntilOther` để kết thúc stream khi revocation signal phát ra:
+For long-lived streams, combine the expiration timestamp with a publisher emitting revocation signals. The example below uses `takeUntilOther` to terminate the stream when a revocation signal fires:
 
-Giá trị `tokenExpiresAt` phải được lấy từ claim `exp` của JWT đã được xác thực, không nhận trực tiếp từ payload do client tự khai báo.
+`tokenExpiresAt` must be taken from the verified JWT's `exp` claim, never directly from a client-supplied payload.
 
 ~~~java
 public Flux<DeviceReading> streamReadings(
@@ -372,149 +372,149 @@ public Flux<DeviceReading> streamReadings(
 }
 ~~~
 
-Ví dụ cho thấy ba tín hiệu dừng: token tới hạn, principal bị thu hồi và token cụ thể bị thu hồi. `whenPrincipalRevoked` và `whenTokenRevoked` là API giả định của ứng dụng, trả publisher hoàn tất khi có sự kiện revoke. Trong code production, cần tính clock skew, cancellation và cách biểu diễn kết thúc stream. Nếu muốn client nhận terminal error thay vì complete bình thường, hãy phát lỗi domain từ tín hiệu dừng.
+This example shows three stop signals: token expiration, principal revocation, and specific token revocation. `whenPrincipalRevoked` and `whenTokenRevoked` are illustrative application APIs returning publishers that complete upon a revocation event. In production code, account for clock skew, cancellation, and how stream termination is signaled. If the client should receive a terminal error instead of a normal completion, emit a domain error from the stop signal.
 
-Với nhiều token của cùng principal, cần theo dõi cả token ID và principal. Thu hồi một `jti` chỉ nên dừng các stream gắn với token đó; khóa tài khoản hoặc thu hồi toàn bộ session nên dừng tất cả stream thuộc principal.
+When a single principal holds multiple tokens, track both token ID and principal. Revoking one `jti` should stop only streams tied to that token; locking an account or revoking all sessions should stop every stream belonging to that principal.
 
-### Đóng toàn bộ connection
+### Closing the Entire Connection
 
-Nếu token được xác thực ở SETUP và đại diện cho duy nhất một principal, policy có thể yêu cầu đóng toàn bộ connection khi token hết hạn hoặc bị thu hồi. Để làm được điều này, server cần registry connection/session và một handle có thể đóng connection từ phía server.
+If a token was authenticated at `SETUP` and represents a single principal, policy may require closing the entire connection when the token expires or is revoked. To do this, the server needs a connection/session registry and a handle able to close the connection from the server side.
 
-Khi sự kiện revocation tới:
+When a revocation event arrives:
 
-1. Tìm session theo `jti`, principal hoặc session ID.
-2. Ngăn request mới được chấp nhận trên session đó.
-3. Hủy stream đang chạy hoặc gửi terminal error theo policy.
-4. Đóng connection nếu identity ở SETUP đã mất hiệu lực.
-5. Xóa session khỏi registry và giải phóng tài nguyên.
+1. Look up sessions by `jti`, principal, or session ID.
+2. Prevent new requests from being accepted on those sessions.
+3. Cancel running streams or send terminal errors per policy.
+4. Close the connection if the `SETUP` identity is no longer valid.
+5. Remove the session from the registry and release resources.
 
-Cách gọi API đóng connection phụ thuộc việc ứng dụng dùng raw `RSocket`, Spring `RSocketRequester` ở phía server hay một lớp quản lý connection riêng. Không nên giả định chỉ xóa entry khỏi registry là đã đóng transport.
+Which close API to call depends on whether the application uses raw `RSocket`, server-side Spring `RSocketRequester`, or a custom connection manager. Never assume removing an entry from a registry automatically closes the transport.
 
-## 12. Cửa sổ race giữa kiểm tra quyền và mở stream
+## 12. Race Window Between Permission Checks and Opening Streams
 
-Có thể xảy ra race condition:
+A race condition can occur:
 
-1. Request được xác thực và authorization cho phép.
-2. Admin thu hồi quyền.
-3. Stream vừa được đăng ký vào registry sau sự kiện revoke.
-4. Stream tiếp tục chạy vì đã bỏ lỡ tín hiệu thu hồi.
+1. The request is authenticated and authorized.
+2. An admin revokes permissions.
+3. The stream finishes registering in the registry after the revocation event.
+4. The stream continues running because it missed the revocation signal.
 
-Để tránh bỏ sót:
+To prevent missed revocations:
 
-- Đăng ký stream handle ngay sau khi authorization thành công.
-- Sau khi đăng ký, kiểm tra lại trạng thái revoke/version trước khi phát dữ liệu đầu tiên.
-- Dùng store có thứ tự hoặc version/epoch để phát hiện event revoke đến trước khi stream đăng ký.
-- Khi revoke, đánh dấu trạng thái principal/session là revoked trước, sau đó phát tín hiệu hủy.
-- Dọn registry khi stream complete, error hoặc cancel.
+- Register the stream handle immediately after authorization succeeds.
+- After registering, re-check revocation/version status before emitting the first item.
+- Use an ordered store or version/epoch to detect revocation events that arrived before stream registration.
+- During revocation, mark the principal/session status as revoked first, then emit cancellation signals.
+- Clean up the registry when the stream completes, errors, or cancels.
 
-Với hệ thống phân tán, một node có thể nhận sự kiện revoke chậm hơn node khác. Nếu cần thu hồi tức thời, dùng cơ chế phát sự kiện có đảm bảo, shared state hoặc kiểm tra trạng thái trực tiếp ở request nhạy cảm. Cache cục bộ cần TTL ngắn và cơ chế invalidation.
+In distributed systems, one node may receive revocation events slightly later than another. If immediate revocation is critical, use guaranteed event delivery, shared state, or direct status lookups on sensitive requests. Local caches need short TTLs and invalidation mechanisms.
 
-## 13. Client xử lý token hết hạn và refresh
+## 13. Client Handling of Expired Tokens and Refresh
 
-Client cần phân biệt lỗi authentication với lỗi mạng hoặc lỗi nghiệp vụ. Một luồng xử lý điển hình:
+Clients must distinguish authentication errors from network or business errors. A typical handling flow:
 
 ~~~mermaid
 flowchart TD
-    A[Request RSocket] --> B{Authentication thành công?}
-    B -->|Có| C[Thực hiện request]
+    A[RSocket Request] --> B{Authentication succeeded?}
+    B -->|Yes| C[Execute request]
     B -->|Token expired| D[Refresh access token]
-    D --> E{Refresh thành công?}
-    E -->|Có| F[Gửi request mới với token mới]
-    E -->|Không| G[Kết thúc phiên và yêu cầu đăng nhập]
-    B -->|Revoked / disabled| H[Không retry bằng token cũ]
-    H --> I[Đăng xuất hoặc yêu cầu cấp quyền lại]
-    C --> J{Connection hoặc stream còn hợp lệ?}
-    J -->|Có| K[Tiếp tục]
-    J -->|Bị server terminate| L[Mở lại interaction theo policy]
+    D --> E{Refresh succeeded?}
+    E -->|Yes| F[Send new request with new token]
+    E -->|No| G[End session and require login]
+    B -->|Revoked / disabled| H[Do not retry with old token]
+    H --> I[Log out or request re-authorization]
+    C --> J{Connection or stream still valid?}
+    J -->|Yes| K[Continue]
+    J -->|Terminated by server| L[Reopen interaction per policy]
 ~~~
 
-Với request-level auth, client có thể giữ requester dùng chung và thêm token mới vào metadata của request tiếp theo. Với setup-level auth, client có thể phải tạo connection mới vì identity được gắn với connection lúc mở phiên.
+With request-level auth, the client can keep its shared requester and attach the fresh token to the next request's metadata. With setup-level auth, the client may have to create a new connection because identity was bound at session start.
 
-Không tự động retry mọi lỗi `AccessDeniedException`. Một lỗi do token hết hạn có thể giải quyết bằng refresh; một lỗi do token bị thu hồi hoặc user bị khóa cần dừng retry và yêu cầu đăng nhập/cấp quyền lại. Với request có side effect, chỉ retry khi có idempotency key hoặc trạng thái đối soát.
+Do not blindly retry every `AccessDeniedException`. An error caused by token expiration can be resolved via refresh; an error caused by a revoked token or locked user requires stopping retries and prompting for re-login/re-authorization. For requests with side effects, retry only with idempotency keys or reconciliation state.
 
-## 14. Chính sách cache và khả năng sẵn sàng
+## 14. Caching Policy and Availability
 
-Kiểm tra revocation ở mỗi request giúp phản ứng nhanh nhưng có thể tăng tải lên Redis, database hoặc identity provider. Cache giảm tải nhưng tạo một khoảng trễ giữa lúc thu hồi và lúc mọi node nhìn thấy trạng thái mới.
+Checking revocation on every request provides fast reaction but can add load to Redis, databases, or identity providers. Caching reduces load yet creates a lag window between revocation and when all nodes observe the new state.
 
-| Chính sách | Ưu điểm | Rủi ro |
+| Policy | Advantage | Risk |
 |---|---|---|
-| Tra cứu store mỗi request | Thu hồi có hiệu lực nhanh | Tăng độ trễ và phụ thuộc store |
-| Cache trạng thái active ngắn hạn | Giảm số lần tra cứu | Có cửa sổ stale trong thời gian TTL |
-| Push invalidation event tới mọi node | Cập nhật nhanh khi event được nhận | Cần đảm bảo delivery, retry và xử lý node offline |
-| Token TTL ngắn | Giảm thời gian token cũ còn hiệu lực | Không thu hồi tức thời và tăng tần suất refresh |
+| Store lookup per request | Revocation takes effect quickly | Higher latency and store dependency |
+| Short-lived active status cache | Fewer store lookups | Stale window during TTL |
+| Push invalidation events to all nodes | Fast updates once events arrive | Requires delivery guarantees, retries, and offline-node handling |
+| Short token TTL | Limits stale token validity window | Not immediate revocation and increases refresh frequency |
 
-Với dữ liệu nhạy cảm hoặc lệnh điều khiển thiết bị, ưu tiên kiểm tra trạng thái hiện tại hoặc cache có invalidation đáng tin cậy. Với telemetry ít rủi ro, có thể chấp nhận TTL ngắn nếu được ghi rõ trong threat model.
+For sensitive data or device control commands, prefer checking current state or caches with reliable invalidation. For lower-risk telemetry, short TTLs may be acceptable if explicitly documented in the threat model.
 
-## 15. Kiểm thử token expiry, revocation và stream active
+## 15. Testing Token Expiry, Revocation, and Active Streams
 
-Một bộ integration test nên kiểm tra riêng từng tầng:
+An integration test suite should test each layer independently:
 
-| Ca thử | Thiết lập | Kết quả mong đợi |
+| Test Case | Setup | Expected Outcome |
 |---|---|---|
-| Token hết hạn trước SETUP | Gửi JWT có `exp` trong quá khứ | SETUP authentication thất bại |
-| Token hết hạn sau SETUP | Mở connection bằng token còn hạn, chờ tới exp | Connection không tự đóng nếu không có session expiry policy |
-| Token request-level hết hạn | Gửi request mới bằng token cũ sau exp | Request bị authentication từ chối |
-| Refresh token thành công | Request kế tiếp mang JWT mới | Request mới được xác thực |
-| Token có jti bị denylist | Đánh dấu ID đã revoke rồi gửi request | Authentication thất bại |
-| Quyền route bị thu hồi | Cập nhật permission store hoặc authz_ver | Request mới bị authorization từ chối |
-| Stream mở trước revoke | Mở stream, phát sự kiện revoke | Stream bị complete/error theo policy |
-| Connection identity bị revoke | Mở session bằng setup token rồi revoke | Registry đóng connection và dừng stream |
-| Revocation store không truy cập được | Làm Redis/introspection timeout | Hành vi fail-open/fail-closed đúng policy |
-| Race khi revoke | Phát revoke đồng thời với mở stream | Không có stream mới tiếp tục sau khi trạng thái revoke đã có hiệu lực |
-| Logout | Revoke token/session rồi gửi request tiếp | Token/session cũ bị từ chối |
+| Token expired before `SETUP` | Send JWT with `exp` in the past | `SETUP` authentication fails |
+| Token expires after `SETUP` | Open connection with valid token, advance past `exp` | Connection does not auto-close without a session-expiry policy |
+| Request-level token expired | Send new request with old token after `exp` | Request rejected by authentication |
+| Token refresh succeeds | Next request carries fresh JWT | New request authenticates |
+| Token with denylisted `jti` | Mark ID revoked then send request | Authentication fails |
+| Route permission revoked | Update permission store or `authz_ver` | New request rejected by authorization |
+| Stream opened before revocation | Open stream, emit revocation event | Stream completes/errors per policy |
+| Connection identity revoked | Open session with setup token then revoke | Registry closes connection and stops streams |
+| Revocation store unreachable | Trigger Redis/introspection timeout | Fail-open/fail-closed behavior matches policy |
+| Race during revocation | Emit revocation concurrently with opening stream | No new stream continues once revoked state takes effect |
+| Logout | Revoke token/session then send next request | Old token/session rejected |
 
-Dùng clock giả lập hoặc JWT test token có thời hạn ngắn để kiểm thử expiry. Không cần chờ thời gian thật dài. Với stream, dùng `StepVerifier` và test publisher để kích hoạt revocation signal rồi xác minh stream kết thúc đúng cách.
+Use mocked clocks or short-lived test JWTs to test expiration without waiting long wall-clock durations. For streams, use `StepVerifier` and test publishers to trigger revocation signals and confirm streams terminate properly.
 
-## 16. Logging, metrics và audit
+## 16. Logging, Metrics, and Auditing
 
-Nên theo dõi:
+Monitor:
 
-- Số token hết hạn bị từ chối theo route và client type.
-- Số token bị revoke và số request bị deny.
-- Số connection đang hoạt động theo principal/session.
-- Số stream bị kết thúc bởi expiry hoặc permission change.
-- Độ trễ cập nhật revocation event giữa các node.
-- Số lần revocation store lỗi hoặc timeout.
-- Số request được refresh token thành công/thất bại ở client.
-- Thời gian từ lúc revoke đến lúc stream/connection bị dừng.
+- Expired tokens rejected by route and client type.
+- Revoked tokens and denied requests.
+- Active connections per principal/session.
+- Streams terminated due to expiry or permission changes.
+- Revocation event propagation lag across nodes.
+- Revocation store errors or timeouts.
+- Successful/failed token refreshes on the client.
+- Elapsed time from revocation to stream/connection termination.
 
-Audit log nên lưu subject, jti đã hash hoặc ID không nhạy cảm, route, quyết định authorization, lý do kết thúc và timestamp. Không lưu bearer token, refresh token, password hoặc toàn bộ authentication metadata.
+Audit logs should capture subject, hashed `jti` or non-sensitive ID, route, authorization decision, termination reason, and timestamp. Never log bearer tokens, refresh tokens, passwords, or full authentication metadata.
 
-## 17. Các lỗi thiết kế thường gặp
+## 17. Common Design Mistakes
 
-| Lỗi | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Chỉ xác thực JWT tại SETUP cho connection dùng lâu dài | Token hết hạn nhưng connection vẫn hoạt động | Dùng request-level auth hoặc session expiry policy |
-| Cho rằng JWT stateless tự thu hồi được | Token bị logout vẫn hợp lệ đến exp | Denylist, token version hoặc introspection |
-| Chỉ kiểm tra authorization khi stream bắt đầu | Stream tiếp tục sau khi quyền bị thu hồi | Theo dõi và hủy stream bằng revocation signal |
-| Chỉ cập nhật role ở database nhưng tin claim cũ | JWT cũ vẫn có role đã bị gỡ | Re-check permission hoặc so sánh authz version |
-| Dùng raw token làm khóa registry | Rò rỉ credential và khó quản lý | Dùng jti, subject và session ID |
-| Cache active token quá lâu | Thu hồi có hiệu lực chậm | TTL ngắn và push invalidation |
-| Fail-open khi revocation store lỗi mà không có policy | Request nhạy cảm có thể được cấp quyền sai | Fail-closed cho thao tác rủi ro cao |
-| Xóa session registry nhưng không đóng connection | Connection/stream vẫn tiếp tục | Gọi close/cancel trên resource thực tế |
-| Revoke và register stream không đồng bộ | Stream mới có thể lọt qua race | Đăng ký rồi re-check, dùng version/epoch |
-| Retry token đã bị revoke | Tạo tải vô ích và có thể lặp side effect | Dừng retry, refresh hoặc yêu cầu cấp quyền lại |
+| Authenticating JWT only at `SETUP` for long-lived connections | Token expires while connection remains active | Use per-request auth or session-expiry policy |
+| Assuming stateless JWTs revoke automatically | Logged-out tokens remain valid until `exp` | Denylist, token version, or introspection |
+| Checking authorization only at stream start | Streams continue after permissions are revoked | Monitor and cancel streams via revocation signals |
+| Updating roles in DB while trusting stale claims | Old JWTs still carry removed roles | Re-check permissions or compare `authz` version |
+| Using raw tokens as registry keys | Credential exposure and management issues | Use `jti`, subject, and session ID |
+| Caching active tokens too long | Revocation takes effect slowly | Short TTLs and push invalidation |
+| Failing open on revocation store errors without policy | Sensitive requests may be wrongly authorized | Fail-closed for high-risk operations |
+| Deleting session registry entry without closing connection | Connections/streams stay alive | Invoke actual close/cancel on underlying resources |
+| Unsynchronized revoke and stream registration | New streams can slip through race | Register then re-check; use versions/epochs |
+| Retrying revoked tokens | Wasted load and possible duplicate side effects | Stop retries; refresh or re-authorize |
 
-## 18. Checklist triển khai
+## 18. Implementation Checklist
 
-- [ ] Chọn rõ authentication tại SETUP, request-level hay kết hợp.
-- [ ] Connection dùng chung nhiều user phải mang credential ở từng request.
-- [ ] JWT decoder kiểm tra chữ ký, issuer, thời hạn và audience theo yêu cầu.
-- [ ] Route authorization có rule cụ thể và default-deny phù hợp.
-- [ ] Có chiến lược thu hồi token bằng jti, token version hoặc introspection.
-- [ ] Permission thay đổi được kiểm tra lại ở request mới.
-- [ ] Stream dài hạn có TTL hoặc revocation signal để kết thúc.
-- [ ] Connection identity bị revoke có registry và close policy.
-- [ ] Revocation store có timeout, cache TTL và fail-open/fail-closed policy.
-- [ ] Xử lý race giữa revoke và đăng ký stream.
-- [ ] Client refresh token đúng nơi và không retry token đã revoke.
-- [ ] Có metric, audit và integration test cho expiry/revoke/active stream.
+- [ ] Explicitly choose `SETUP`, per-request, or combined authentication.
+- [ ] Connections shared across multiple users must carry credentials on every request.
+- [ ] JWT decoder verifies signature, issuer, expiration, and audience as required.
+- [ ] Route authorization has explicit rules and appropriate default-deny.
+- [ ] Token revocation strategy exists using `jti`, token version, or introspection.
+- [ ] Permission changes are re-checked on new requests.
+- [ ] Long-lived streams have TTLs or revocation signals for termination.
+- [ ] Revoked connection identities have a registry and close policy.
+- [ ] Revocation store has timeouts, cache TTLs, and a fail-open/fail-closed policy.
+- [ ] Race between revocation and stream registration is handled.
+- [ ] Clients refresh tokens appropriately and do not retry revoked tokens.
+- [ ] Metrics, audits, and integration tests cover expiry/revocation/active streams.
 
-## Kết luận
+## Conclusion
 
-Token, quyền và connection có vòng đời riêng. JWT hết hạn được phát hiện khi token được xác thực; nếu chỉ xác thực tại `SETUP`, connection đang mở không tự đóng khi đồng hồ vượt exp. Với connection chia sẻ, xác thực token trên từng request giúp các request mới nhận quyết định mới nhất, nhưng stream đã mở vẫn cần TTL hoặc revocation signal riêng vì authorization không tự chạy lại trên từng payload. Để thu hồi trước hạn, bổ sung denylist theo jti, token version hoặc introspection; để thu hồi quyền, kiểm tra permission hiện tại; và để dừng session đang hoạt động, duy trì registry cùng chính sách cancel/close rõ ràng.
+Tokens, permissions, and connections have separate lifecycles. Expired JWTs are detected when a token is verified; if authentication runs only at `SETUP`, open connections do not close automatically when the clock passes `exp`. For shared connections, per-request token authentication ensures new requests reflect the latest validation decision, though already open streams still need dedicated TTLs or revocation signals because authorization does not automatically re-run on each payload. To revoke early, add `jti` denylists, token versions, or introspection; to revoke permissions, check current permissions; and to stop active sessions, maintain a registry with explicit cancel/close policies.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Security Reference – RSocket Security](https://docs.spring.io/spring-security/reference/reactive/integrations/rsocket.html)
 - [Spring Security API – RSocketSecurity](https://docs.spring.io/spring-security/reference/api/java/org/springframework/security/config/annotation/rsocket/RSocketSecurity.html)

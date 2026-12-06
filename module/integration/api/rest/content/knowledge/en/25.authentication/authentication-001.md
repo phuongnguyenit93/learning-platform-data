@@ -1,33 +1,33 @@
-# Phân biệt xác thực, phân quyền và bảo mật đường truyền
+# Distinguishing Authentication, Authorization, and Transport Security
 
-> **Chương:** Xác thực  
-> **Module:** `INTEGRATION_API_REST` — thiết kế REST API theo resource, URI, HTTP method/status và hợp đồng dữ liệu; thực hành OpenAPI, phân trang, cache, idempotency, xác thực, phân quyền, xử lý lỗi và kiểm thử bằng Java/Spring hoặc công nghệ tương đương.
+> **Chapter:** Authentication  
+> **Module:** `INTEGRATION_API_REST` — designing REST APIs by resource, URI, HTTP method/status, and data contract; practicing OpenAPI, pagination, caching, idempotency, authentication, authorization, error handling, and testing with Java/Spring or equivalent technologies.
 
-Một client gọi `GET /api/orders/42` qua HTTPS, đính kèm `Authorization: Bearer <access-token>`. Hệ thống phải trả lời **ba câu hỏi độc lập**:
+A client calls `GET /api/orders/42` over HTTPS, attaching `Authorization: Bearer <access-token>`. The system must answer **three independent questions**:
 
-1. **Xác thực (authentication, AuthN):** Ai đang gửi request? Token hay phiên đăng nhập có đáng tin không?
-2. **Phân quyền (authorization, AuthZ):** Danh tính ấy có được đọc **đơn 42** hay chỉ được đọc đơn của mình?
-3. **Bảo mật đường truyền (transport security):** Dữ liệu giữa các điểm kết nối có được bảo vệ khỏi nghe lén, thay đổi và giả mạo đầu cuối không?
+1. **Authentication (AuthN):** Who is sending the request? Is the token or login session trustworthy?
+2. **Authorization (AuthZ):** Is that identity allowed to read **order 42**, or only its own orders?
+3. **Transport security:** Is the data between connection endpoints protected against eavesdropping, tampering, and endpoint spoofing?
 
-Một API có TLS nhưng thiếu phân quyền vẫn có thể để người A đọc đơn của người B; một API xác minh JWT đầy đủ nhưng truyền token qua HTTP không mã hóa có thể làm lộ credential. Bài này tách ba trách nhiệm, sau đó ghép chúng trong kiến trúc REST với **OAuth 2.0 Bearer/JWT, TLS, Spring Security 6 / Spring Boot 3, OpenAPI và kiểm thử**.
+An API with TLS but missing authorization can still let person A read person B's order; an API that fully verifies JWTs but transmits tokens over unencrypted HTTP can leak credentials. This lesson separates the three responsibilities, then combines them in a REST architecture with **OAuth 2.0 Bearer/JWT, TLS, Spring Security 6 / Spring Boot 3, OpenAPI, and testing**.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-- Phân biệt chính xác **xác minh danh tính**, **quyết định quyền trên hành động/tài nguyên** và **bảo vệ kênh truyền**.
-- Hiểu vòng đời access token, điều cần kiểm tra khi API nhận JWT hoặc opaque token và giới hạn của mTLS.
-- Phân biệt `401 Unauthorized`, `403 Forbidden`, `404 Not Found` khi che giấu tài nguyên; dùng `WWW-Authenticate` đúng với HTTP.
-- Thiết kế TLS end-to-end qua load balancer/API gateway, tránh giả mạo forwarded headers và bỏ quên các hop nội bộ.
-- Cấu hình một Spring Security resource server dùng Bearer token, scope và kiểm tra ownership/tenant tại service.
-- Đánh giá CORS, CSRF, cookie, cache và logging; viết security tests thực chất, không chỉ mock một principal có sẵn.
-- Xây dựng OpenAPI security contract và giải một bài tập thiết kế/kiểm thử API đa tenant.
+- Accurately distinguish **identity verification**, **permission decisions on actions/resources**, and **transport channel protection**.
+- Understand the access token lifecycle, what to check when an API receives a JWT or opaque token, and the limits of mTLS.
+- Distinguish `401 Unauthorized`, `403 Forbidden`, and `404 Not Found` when hiding resources; use `WWW-Authenticate` correctly with HTTP.
+- Design end-to-end TLS through a load balancer/API gateway, avoiding spoofed forwarded headers and overlooked internal hops.
+- Configure a Spring Security resource server using Bearer tokens, scopes, and ownership/tenant checks in the service layer.
+- Evaluate CORS, CSRF, cookies, caching, and logging; write meaningful security tests rather than only mocking a pre-built principal.
+- Build an OpenAPI security contract and solve a multi-tenant API design/testing exercise.
 
-## 1. Ba lớp bảo vệ, ba câu hỏi
+## 1. Three Layers of Defense, Three Questions
 
-| Lớp | Câu hỏi | Cơ chế | Không bảo đảm |
+| Layer | Question | Mechanism | Does Not Guarantee |
 | --- | --- | --- | --- |
-| **AuthN** | Caller là ai? | Login/session, access token, client certificate | Caller có quyền đọc mọi đơn. |
-| **AuthZ** | Caller được làm gì trên resource nào? | Scope, role, tenant/owner ACL | Token không bị nghe lén. |
-| **TLS** | Kết nối có riêng tư/toàn vẹn, peer có đúng? | HTTPS, certificate validation, mTLS | JSON/logic nghiệp vụ hay quyền chính xác. |
+| **AuthN** | Who is the caller? | Login/session, access token, client certificate | That the caller is allowed to read every order. |
+| **AuthZ** | What can the caller do on which resource? | Scope, role, tenant/owner ACL | That the token was not eavesdropped on. |
+| **TLS** | Is the connection private/integral, and is the peer genuine? | HTTPS, certificate validation, mTLS | Valid JSON/business logic or correct permissions. |
 
 ```mermaid
 flowchart LR
@@ -40,19 +40,19 @@ flowchart LR
     Z -- "PASS" --> S["Service/DB"]
 ```
 
-Alice có `orders.read` và gọi `GET /api/orders/42`. AuthN xác minh Alice; AuthZ kiểm tra **đơn 42** thuộc tập Alice được xem; TLS bảo vệ từng hop của request/response. Ba việc độc lập: có HTTPS không ngăn IDOR, có JWT hợp lệ không chứng minh owner, có ACL không thay mã hóa credential trên mạng.
+Alice has `orders.read` and calls `GET /api/orders/42`. AuthN verifies Alice; AuthZ checks that **order 42** belongs to the set Alice is permitted to view; TLS protects each hop of the request/response. The three concerns are independent: having HTTPS does not prevent IDOR, having a valid JWT does not prove ownership, and having an ACL does not replace encrypting credentials on the network.
 
-Sơ đồ mô tả các lớp logic; gateway/filter có thể chặn trước MVC và TLS handshake diễn ra trước HTTP.
+The diagram depicts the logical layers; a gateway/filter may block before MVC, and the TLS handshake happens before HTTP.
 
-## 2. Authentication: mô hình và credential
+## 2. Authentication: Models and Credentials
 
-| Mô hình | Công dụng | Điều cần nhớ |
+| Model | Purpose | Key Points to Remember |
 | --- | --- | --- |
-| **Session cookie** | Browser đăng nhập, server quản lý session | `Secure`/`HttpOnly`/`SameSite`, CSRF và invalidation. |
-| **OAuth2 access token** | Client gọi resource server | Bearer là secret, cần issuer/audience/scope/time checks. |
-| **OIDC ID token** | Client nhận thông tin xác thực người dùng | Không mặc định dùng thay access token gọi API. |
-| **API key** | Định danh một ứng dụng/caller theo chính sách | Không tự xác thực user cuối; rotation/permission/rate limits. |
-| **mTLS certificate** | Xác thực workload trong kết nối TLS | Không tự cấp quyền theo order hoặc đại diện người dùng. |
+| **Session cookie** | Browser login, server-managed session | `Secure`/`HttpOnly`/`SameSite`, CSRF, and invalidation. |
+| **OAuth2 access token** | Client calling a resource server | Bearer is a secret; requires issuer/audience/scope/time checks. |
+| **OIDC ID token** | Client receiving user authentication info | Do not use by default in place of an access token to call APIs. |
+| **API key** | Identifying an application/caller under a policy | Does not authenticate end users by itself; rotation/permission/rate limits. |
+| **mTLS certificate** | Authenticating a workload at the TLS connection | Does not grant per-order permissions or represent an end user by itself. |
 
 ```http
 GET /api/orders/42 HTTP/1.1
@@ -60,13 +60,13 @@ Authorization: Bearer <access-token>
 Accept: application/json
 ```
 
-Resource server kiểm tra credential rồi mới dựng principal. **OAuth2 không đồng nghĩa JWT:** access token có thể là JWT tự chứa hoặc opaque token cần introspection. **OIDC** thêm chức năng xác thực người dùng, trong khi API vẫn phải kiểm tra access token được cấp cho mình.
+The resource server verifies the credential before constructing a principal. **OAuth2 does not mean JWT:** an access token can be a self-contained JWT or an opaque token requiring introspection. **OIDC** adds user authentication, while the API must still verify the access token issued to it.
 
-Bearer nghĩa là ai **sở hữu** token có thể trình token để yêu cầu quyền tương ứng. TLS giảm nghe lén nhưng không ngăn token bị lộ từ log, máy bị xâm phạm hoặc XSS; dùng TTL, scope/audience hẹp và bảo vệ token trong suốt vòng đời.
+Bearer means whoever **possesses** the token can present it to claim the corresponding access. TLS reduces eavesdropping but does not prevent a token from leaking via logs, compromised hosts, or XSS; use short TTLs, narrow scopes/audiences, and protect the token throughout its lifecycle.
 
-## 3. JWT: kiểm tra chữ ký mới chỉ là một phần
+## 3. JWT: Checking the Signature Is Only Part of It
 
-JWT có thể chứa claims như:
+A JWT may contain claims such as:
 
 ```json
 {
@@ -79,52 +79,52 @@ JWT có thể chứa claims như:
 }
 ```
 
-Đây là **payload minh họa**; không dùng giá trị trên làm bằng chứng token hợp lệ. Bất cứ ai cũng có thể **decode** phần claims của JWT mà không xác minh chữ ký. Một resource server cần kiểm tra ít nhất:
+This is an **illustrative payload**; do not treat the values above as proof of a valid token. Anyone can **decode** the claims section of a JWT without verifying the signature. A resource server must check at least:
 
-1. **Signature/algorithm**: chữ ký hợp lệ với khóa tin cậy và thuật toán được cấu hình cho issuer; không chấp nhận `alg=none` hay thuật toán do token tùy ý ép chọn.
-2. **Issuer (`iss`)**: đúng authorization server được tin cậy; kiểm tra metadata/JWK endpoint qua HTTPS đáng tin.
-3. **Audience (`aud`)**: token được phát cho API hiện tại, không dùng ID token hoặc access token dành cho resource khác.
-4. **Thời hạn**: `exp`, `nbf`, và clock skew giới hạn; token hết hạn thì từ chối.
-5. **Subject và scope/authorities**: danh tính ổn định trong phạm vi issuer, các quyền cần thiết cho operation; không coi claim `role=ADMIN` tự động đáng tin nếu issuer/policy không cho phép.
-6. **Revocation/rotation**: kế hoạch đổi khóa, token TTL, xử lý token bị thu hồi khi chính sách yêu cầu. JWT tự chứa không tự lập tức bị vô hiệu hóa chỉ vì user logout.
+1. **Signature/algorithm**: valid signature against a trusted key and the algorithm configured for the issuer; never accept `alg=none` or let the token arbitrarily dictate the algorithm.
+2. **Issuer (`iss`)**: matches a trusted authorization server; fetch/verify metadata/JWK endpoints over trusted HTTPS.
+3. **Audience (`aud`)**: the token was issued for the current API, not an ID token or an access token intended for another resource.
+4. **Validity period**: `exp`, `nbf`, and bounded clock skew; reject expired tokens.
+5. **Subject and scope/authorities**: a stable identity within the issuer's scope and the permissions needed for the operation; do not treat a `role=ADMIN` claim as automatically trustworthy if the issuer/policy does not allow it.
+6. **Revocation/rotation**: key rotation plan, token TTL, and handling revoked tokens when policy requires it. A self-contained JWT is not automatically invalidated just because a user logs out.
 
-**Phân biệt `sub` và user ID trong database:** `sub` là subject do issuer xác định, không nhất thiết là ID nội bộ; nếu chấp nhận nhiều issuer, danh tính nên được ánh xạ theo cặp (`issuer`, `subject`) hoặc identity mapping đáng tin, tránh trùng `sub` giữa tenant/issuer.
+**Distinguishing `sub` from a database user ID:** `sub` is the subject defined by the issuer, not necessarily an internal ID; if multiple issuers are accepted, identities should be mapped by the pair (`issuer`, `subject`) or a trusted identity mapping to avoid `sub` collisions across tenants/issuers.
 
-Ví dụ sai: server chỉ gọi `Base64.decode(payload)`, đọc `scope=orders.read` rồi cho truy cập. Đây là **đọc dữ liệu do client cung cấp**, không phải xác thực.
+Anti-pattern: the server only calls `Base64.decode(payload)`, reads `scope=orders.read`, and grants access. This is **reading client-supplied data**, not authentication.
 
-### Mặt trái của token dài hạn
+### Downsides of Long-Lived Tokens
 
-Token kéo dài nhiều ngày khiến một lần lộ credential gây thiệt hại lớn. Dùng access token có thời hạn phù hợp, refresh token chỉ ở client được phép giữ an toàn, rotation/revocation theo rủi ro và giới hạn audience/scope. Với machine-to-machine, cân nhắc OAuth client credentials và/hoặc mTLS workload authentication; không nhét shared static API key vào source code.
+Tokens lasting many days make a single credential leak far more damaging. Use appropriately scoped access-token lifetimes, keep refresh tokens only on clients allowed to store them securely, apply rotation/revocation based on risk, and restrict audience/scope. For machine-to-machine communication, consider OAuth client credentials and/or mTLS workload authentication; never embed a shared static API key in source code.
 
-## 4. Authorization: scope không thay ownership
+## 4. Authorization: Scope Does Not Replace Ownership
 
-Token đã hợp lệ mới đến câu hỏi: **caller có quyền thực thi operation trên resource cụ thể không?**
+Only after a token is valid does the next question arise: **does the caller have permission to execute the operation on this specific resource?**
 
-| Mức kiểm soát | Ví dụ | Phải bổ sung |
+| Control Level | Example | Must Supplement With |
 | --- | --- | --- |
-| **Scope** | `orders.read` | Không chỉ ra đơn nào được đọc. |
-| **RBAC** | `SUPPORT_AGENT` | Tenant/assignment và quyền theo nhiệm vụ. |
-| **ABAC/relationship** | `tenantId`, `ownerSubject` | Thuộc tính phải đến từ nguồn tin cậy. |
-| **Object ACL** | Caller có quan hệ với order 42 | Kiểm tra trên dữ liệu thật ở service/DB. |
+| **Scope** | `orders.read` | Does not specify which orders can be read. |
+| **RBAC** | `SUPPORT_AGENT` | Tenant/assignment and task-based permissions. |
+| **ABAC/relationship** | `tenantId`, `ownerSubject` | Attributes must come from a trusted source. |
+| **Object ACL** | Caller has a relationship to order 42 | Verify against real data in the service/DB. |
 
-**BOLA/IDOR:** user đổi `/orders/42` thành `/orders/43` của người khác; JWT, scope và HTTPS đều có thể đúng, nhưng trả order 43 vẫn là lỗ hổng.
+**BOLA/IDOR:** a user changes `/orders/42` to `/orders/43` belonging to someone else; the JWT, scope, and HTTPS may all be valid, yet returning order 43 is still a vulnerability.
 
-Triển khai theo lớp: filter xác thực token; method security kiểm tra permission; service/repository lọc `id + owner/tenant`; transaction/DB bảo vệ hành động ghi khi trạng thái thay đổi đồng thời. Không lấy `ownerId` hoặc `tenantId` do client tự khai để cấp quyền.
+Implement in layers: filters authenticate the token; method security checks permissions; the service/repository filters by `id + owner/tenant`; transactions/DB protect writes under concurrent state changes. Never accept a self-declared `ownerId` or `tenantId` from the client to grant permissions.
 
-**403 hay 404?** Khi policy cho phép công khai tồn tại nhưng cấm thao tác, 403 có thể phù hợp. Nếu cần che sự tồn tại của order khác quyền, trả 404 như resource không tìm thấy, không vô tình tiết lộ owner qua body/timing khác biệt.
+**403 or 404?** When policy permits disclosing existence while forbidding the action, 403 may be appropriate. When the existence of unauthorized orders must be hidden, return 404 as if the resource were not found, without accidentally leaking the owner via differing response bodies or timing.
 
-## 5. HTTP 401, 403 và 404: cùng một request, ba ý nghĩa
+## 5. HTTP 401, 403, and 404: One Request, Three Meanings
 
-Giả sử endpoint `GET /api/orders/42` yêu cầu access token và permission `orders.read`.
+Suppose the endpoint `GET /api/orders/42` requires an access token and the `orders.read` permission.
 
-| Trạng thái | Ví dụ | Client nên làm gì? |
+| Status | Example | What Should the Client Do? |
 | --- | --- | --- |
-| **401 Unauthorized** | Không có Bearer token, token sai chữ ký/hết hạn/sai audience. | Xác thực lại hoặc lấy token mới theo flow hợp lệ; không retry vô hạn. |
-| **403 Forbidden** | Token hợp lệ, caller thiếu permission `orders.read` hoặc không có quyền theo policy. | Không tự refresh vô hạn; cần thay đổi quyền/đăng nhập đúng account. |
-| **404 Not Found** | Không có order hoặc API chủ ý che order ngoài quyền. | Không suy đoán từ mã lỗi rằng order có/không có trong database. |
-| **200 OK** | Đã xác thực, có scope và quyền resource; đơn được tìm thấy. | Dùng response theo HTTP caching/contract. |
+| **401 Unauthorized** | Missing Bearer token, invalid signature/expired/wrong audience. | Re-authenticate or obtain a new token via a valid flow; do not retry indefinitely. |
+| **403 Forbidden** | Valid token, caller lacks `orders.read` permission or is denied by policy. | Do not refresh indefinitely; requires different permissions or logging into the right account. |
+| **404 Not Found** | Order does not exist, or the API intentionally hides unauthorized orders. | Do not infer from the status code whether the order exists in the database. |
+| **200 OK** | Authenticated, has scope and resource permission; order found. | Use the response according to HTTP caching/contract rules. |
 
-RFC về HTTP authentication yêu cầu **401 có `WWW-Authenticate` challenge** phù hợp. Với Bearer, một response điển hình:
+HTTP authentication RFCs require **401 to include an appropriate `WWW-Authenticate` challenge**. For Bearer, a typical response is:
 
 ```http
 HTTP/1.1 401 Unauthorized
@@ -132,7 +132,7 @@ WWW-Authenticate: Bearer realm="orders-api"
 Cache-Control: no-store
 ```
 
-Với token không hợp lệ, challenge có thể nêu mã lỗi tiêu chuẩn:
+For an invalid token, the challenge can include the standard error code:
 
 ```http
 HTTP/1.1 401 Unauthorized
@@ -140,7 +140,7 @@ WWW-Authenticate: Bearer realm="orders-api", error="invalid_token"
 Cache-Control: no-store
 ```
 
-Khi token đã hợp lệ nhưng **thiếu scope**, một API theo Bearer token error semantics có thể trả:
+When a token is valid but **lacks scope**, an API following Bearer token error semantics can return:
 
 ```http
 HTTP/1.1 403 Forbidden
@@ -148,52 +148,52 @@ WWW-Authenticate: Bearer realm="orders-api", error="insufficient_scope", scope="
 Cache-Control: no-store
 ```
 
-**Không lộ token, thông tin user khác hay nội dung xác minh chữ ký** trong `WWW-Authenticate`, Problem Details hoặc logs. 403 không bắt buộc luôn có Bearer header khi lý do là ownership/policy thay vì thiếu OAuth scope. Security error handler phụ thuộc runtime; không tùy tiện bắt mọi `AccessDeniedException` rồi trả `401`.
+**Do not leak tokens, other users' information, or signature-verification details** in `WWW-Authenticate`, Problem Details, or logs. A 403 does not always require a Bearer header when the denial is due to ownership/policy rather than a missing OAuth scope. Security error handlers depend on the runtime; do not arbitrarily catch every `AccessDeniedException` and turn it into `401`.
 
-**Phân biệt lỗi input:** `400` có thể do JSON hoặc parameter không hợp lệ, `415` do request media type, `409` do xung đột trạng thái nghiệp vụ, `412` do `If-Match` stale. Chúng không thay thế 401/403 và không được dùng để che lỗi lập trình 5xx.
+**Distinguishing input errors:** `400` may result from invalid JSON or parameters, `415` from the request media type, `409` from business state conflicts, and `412` from a stale `If-Match`. They do not replace 401/403 and must not be used to mask 5xx programming errors.
 
-## 6. TLS/HTTPS: bảo vệ kết nối, không trao quyền nghiệp vụ
+## 6. TLS/HTTPS: Protecting the Connection, Not Granting Business Permissions
 
-TLS cung cấp chủ yếu **bảo mật nội dung, toàn vẹn dữ liệu và xác thực peer bằng chứng chỉ** cho một kết nối. Trong cấu hình HTTPS phổ biến, client xác thực **server certificate** và tên host; mTLS có thêm xác thực certificate phía client. TLS không hiểu claim `scope`, order owner hay JSON schema.
+TLS primarily provides **content confidentiality, data integrity, and certificate-based peer authentication** for a connection. In standard HTTPS setups, the client verifies the **server certificate** and hostname; mTLS adds client-side certificate verification. TLS has no understanding of `scope` claims, order owners, or JSON schemas.
 
-Một triển khai nên có:
+A deployment should include:
 
-- **TLS 1.2/1.3** với cipher suites an toàn, ưu tiên TLS 1.3 nơi tương thích; tắt SSL/TLS cũ và cấu hình yếu.
-- **Certificate validation đầy đủ**: certificate chain, SAN/hostname, hiệu lực, trust anchor; không dùng `trustAll` hoặc bỏ hostname verification trong production.
-- **HTTPS ở mọi đường mang credential/PII**, gồm browser→gateway và gateway→service nếu đi qua mạng; thiết kế trust boundary giữa các hop.
-- **HTTP → HTTPS redirect** khi phù hợp và HSTS ở edge cho browser, sau khi kiểm tra tác động subdomain/rollout.
-- **Secure cookie** cho session, cùng `HttpOnly` và `SameSite` phù hợp; TLS không tự ngăn XSS hoặc CSRF.
-- **Certificate rotation, alert expiry** và kiểm thử sau mỗi lần thay ingress/cert/proxy.
+- **TLS 1.2/1.3** with strong cipher suites, preferring TLS 1.3 where compatible; disable legacy SSL/TLS and weak configurations.
+- **Full certificate validation**: certificate chain, SAN/hostname, validity period, and trust anchor; never use `trustAll` or skip hostname verification in production.
+- **HTTPS on every path carrying credentials/PII**, including browser→gateway and gateway→service across networks; design trust boundaries across hops.
+- **HTTP → HTTPS redirect** where appropriate and HSTS at the edge for browsers, after checking subdomain/rollout impact.
+- **Secure cookies** for sessions, along with appropriate `HttpOnly` and `SameSite`; TLS does not prevent XSS or CSRF by itself.
+- **Certificate rotation, expiry alerts**, and verification after every ingress/cert/proxy change.
 
-**Một chứng chỉ TLS hợp lệ không chứng minh API đáng tin về nghiệp vụ.** Nó chứng minh kết nối tới peer khớp chính sách tin cậy/cert, không chứng minh response có đúng số tiền hay principal được phép thực thi.
+**A valid TLS certificate does not prove the API is trustworthy in business terms.** It proves the connection reaches a peer matching the trust/certificate policy, not that the response has the right monetary amount or that the principal is authorized to act.
 
-### 6.1 TLS termination tạo thêm trust boundary
+### 6.1 TLS Termination Introduces Another Trust Boundary
 
 ```mermaid
 flowchart LR
     C["Browser / Mobile"] -- "HTTPS TLS 1" --> E["Ingress / LB"]
-    E -- "HTTPS TLS 2 hoặc mTLS" --> A["Orders API"]
-    A -- "TLS nội bộ" --> D["Payment / DB nếu áp dụng"]
-    E -. "Không tin X-Forwarded-* từ public client" .- X["Trusted proxy config"]
+    E -- "HTTPS TLS 2 or mTLS" --> A["Orders API"]
+    A -- "Internal TLS" --> D["Payment / DB if applicable"]
+    E -. "Do not trust X-Forwarded-* from public clients" .- X["Trusted proxy config"]
 ```
 
-Nếu load balancer giải mã TLS rồi chuyển HTTP plaintext qua một mạng khác, **TLS từ client chỉ bảo vệ hop tới load balancer**. Quyết định dùng TLS/mTLS trên hop sau dựa vào trust boundary/threat model nhưng không nên suy rằng “client dùng HTTPS nên mọi lưu lượng nội bộ đã được mã hóa”.
+If a load balancer terminates TLS and forwards plaintext HTTP over another network, **TLS from the client only protects the hop to the load balancer**. Whether to use TLS/mTLS on downstream hops depends on the trust boundary/threat model, but never assume that "because the client uses HTTPS, all internal traffic is encrypted."
 
-`Forwarded` / `X-Forwarded-Proto` / `X-Forwarded-Host` có thể giúp backend biết URI công khai khi ở sau proxy, nhưng **chỉ tin headers do proxy tin cậy đặt hoặc chuẩn hóa**. Nếu nhận trực tiếp header này từ client, có nguy cơ tạo redirect sai scheme/host, sai `Location`, host-header injection hay bỏ qua chính sách HTTPS ở application.
+`Forwarded` / `X-Forwarded-Proto` / `X-Forwarded-Host` can help a backend determine the public URI behind a proxy, but **only trust headers set or normalized by a trusted proxy**. Accepting these headers directly from clients risks wrong scheme/host redirects, incorrect `Location` headers, host-header injection, or bypassing HTTPS enforcement in the application.
 
-### 6.2 mTLS có thay Bearer token không?
+### 6.2 Does mTLS Replace Bearer Tokens?
 
-mTLS **xác thực danh tính ở cấp kết nối TLS**, thường hiệu quả cho service-to-service: client certificate map tới workload identity. Nó **không mặc nhiên** xác thực người dùng cuối đang thao tác qua browser, và cũng không thực thi permission theo order. Một hệ thống có thể kết hợp mTLS (workload) + access token (delegated end user) + resource-level authorization.
+mTLS **authenticates identity at the TLS connection level**, which is often effective for service-to-service calls: the client certificate maps to a workload identity. It **does not by default** authenticate an end user interacting through a browser, nor does it enforce per-order permissions. A system can combine mTLS (workload) + access token (delegated end user) + resource-level authorization.
 
-Nếu chứng chỉ từ mTLS gateway chuyển danh tính cho backend qua header, phải giới hạn backend chỉ nhận từ trusted proxy/mTLS link và đảm bảo header được gateway **xóa/ghi đè**, không tin header caller tự gửi.
+If an mTLS gateway forwards certificate identity to the backend via a header, the backend must only accept requests from the trusted proxy/mTLS link and ensure the gateway **strips/overwrites** the header rather than trusting caller-supplied headers.
 
-## 7. Spring Security: thực thi Authentication trước Authorization
+## 7. Spring Security: Enforcing Authentication Before Authorization
 
-Ở Spring Boot 3 / Spring Security 6, ứng dụng dùng OAuth2 Resource Server có thể xác thực Bearer JWT rồi kiểm tra scope và owner. Các đoạn dưới là **skeleton để học**, cần dependencies, cấu hình issuer/keys, storage và error handling thực tế.
+In Spring Boot 3 / Spring Security 6, an OAuth2 Resource Server application can validate Bearer JWTs and then check scopes and ownership. The snippets below are **learning skeletons** and require actual dependencies, issuer/key configuration, storage, and error handling.
 
-### 7.1 Dependency và issuer tin cậy
+### 7.1 Dependencies and Trusted Issuer
 
-Ứng dụng cần Spring Web, Spring Security và OAuth2 Resource Server với hỗ trợ decode JWT. Một cấu hình tham khảo:
+The application needs Spring Web, Spring Security, and OAuth2 Resource Server with JWT decoding support. A reference configuration:
 
 ```yaml
 spring:
@@ -204,9 +204,9 @@ spring:
           issuer-uri: https://id.example.test/realms/shop
 ```
 
-Issuer là nơi phát hành token đã được tổ chức tin cậy. Runtime cần tải/kiểm tra metadata/JWK hợp lệ và validate signature/issuer/time. **Còn phải kiểm tra audience** `orders-api`: cấu hình audience validator hoặc thuộc tính cấu hình tương ứng phiên bản Spring Boot, rồi test token hợp lệ về chữ ký nhưng `aud` sai. Không coi `issuer-uri` là đủ bảo đảm audience được phép.
+The issuer is the token-issuing authority trusted by the organization. At runtime, it must fetch/verify valid metadata/JWKs and validate signature/issuer/time. **You must also check the audience** `orders-api`: configure an audience validator or the corresponding Spring Boot property for your version, then test a token with a valid signature but wrong `aud`. Do not treat `issuer-uri` as sufficient to guarantee an allowed audience.
 
-### 7.2 Cấu hình SecurityFilterChain
+### 7.2 Configuring SecurityFilterChain
 
 ```java
 import org.springframework.context.annotation.*;
@@ -223,8 +223,8 @@ public class ApiSecurityConfig {
     @Bean
     SecurityFilterChain apiSecurity(HttpSecurity http) throws Exception {
         http
-            // CHỈ phù hợp khi API thuần stateless Bearer header,
-            // không dùng cookie/session để tự động xác thực request.
+            // ONLY suitable when the API is purely stateless with a Bearer header,
+            // and does not use cookies/sessions to authenticate requests automatically.
             .csrf(csrf -> csrf.disable())
             .sessionManagement(session -> session
                 .sessionCreationPolicy(SessionCreationPolicy.STATELESS))
@@ -240,13 +240,13 @@ public class ApiSecurityConfig {
 }
 ```
 
-`authenticated()` chỉ yêu cầu **AuthN** cho route. Nó không đủ để phân quyền đơn hàng. `@EnableMethodSecurity` kích hoạt method security, còn `@PreAuthorize` cần quyền được ánh xạ từ token (ví dụ `scope: "orders.read"` thành authority `SCOPE_orders.read` theo converter cấu hình).
+`authenticated()` only enforces **AuthN** for the route. It is not enough to authorize orders. `@EnableMethodSecurity` activates method security, and `@PreAuthorize` relies on authorities mapped from the token (e.g., `scope: "orders.read"` mapped to `SCOPE_orders.read` by the configured converter).
 
-**Quan trọng về CSRF:** tắt CSRF chỉ có cơ sở khi API thực sự không dựa vào credential mà browser tự gửi (session/cookie/basic auth phù hợp) để xác thực các thay đổi trạng thái. Nếu ứng dụng dùng **cookie session hoặc refresh cookie có hành vi ghi**, cần CSRF defense và SameSite/cors policy phù hợp; không sao chép `csrf.disable()` sang mọi ứng dụng Spring.
+**Important note on CSRF:** disabling CSRF is only justified when the API truly does not rely on credentials automatically sent by the browser (sessions/cookies/applicable basic auth) to authenticate state changes. If the application uses **session cookies or refresh cookies for write actions**, proper CSRF defenses and SameSite/CORS policies are required; do not blindly copy `csrf.disable()` into every Spring application.
 
-## 8. Kiểm tra quyền trên resource trong service
+## 8. Checking Resource Permissions in the Service
 
-Controller không nên xem claim `orders.read` là “đọc được mọi đơn”:
+The controller must not treat the `orders.read` claim as "can read every order":
 
 ```java
 import org.springframework.http.ResponseEntity;
@@ -278,7 +278,7 @@ class OrderController {
 }
 ```
 
-Tại service:
+In the service:
 
 ```java
 import org.springframework.http.HttpStatus;
@@ -310,38 +310,38 @@ class OrderService {
 }
 ```
 
-Đây là **mẫu ownership đơn giản**: caller sở hữu order nếu `ownerSubject` khớp. Trong sản phẩm thật, identity mapping có thể phải dùng `(issuer, sub)`, tenant ID đáng tin, quyền nhân viên hỗ trợ, scope và trạng thái account. Service/repository nên áp các điều kiện đó **trong chính truy vấn hoặc transaction**; không nhận `ownerId` tự khai từ query/header/body làm authority.
+This is a **simple ownership pattern**: the caller owns the order if `ownerSubject` matches. In real products, identity mapping may need `(issuer, sub)`, a trusted tenant ID, support-agent roles, scopes, and account status. The service/repository should enforce those conditions **within the query or transaction itself**; never accept a self-declared `ownerId` from query/header/body as authority.
 
-Với POST/PUT/DELETE, kiểm tra cả **hành động**, **resource state** và **quyền**; dùng update có điều kiện/CAS hoặc lock khi cần. Việc kiểm tra một lần trước khi ghi không tự bảo đảm dữ liệu không bị thay đổi bởi request cạnh tranh.
+For POST/PUT/DELETE, check the **action**, **resource state**, and **permissions**; use conditional updates/CAS or locking when needed. Checking once before writing does not guarantee the data has not been modified by a concurrent request.
 
-### Vì sao trả 404 cho đơn không thuộc quyền?
+### Why Return 404 for Unauthorized Orders?
 
-`findByIdAndOwnerSubject` không tìm thấy có thể do ID không tồn tại hoặc thuộc user khác. Trả cùng `404` có thể giảm khả năng liệt kê ID. Đừng để khác biệt timing/message/cache tiết lộ thông tin mà status đã cố che. Nếu policy yêu cầu thông báo rõ `403`, phải thiết kế mức thông tin có thể công bố.
+`findByIdAndOwnerSubject` returning empty can mean either the ID does not exist or it belongs to another user. Returning the same `404` can reduce ID enumeration. Do not let differences in timing/message/cache leak information the status code is meant to hide. If policy requires explicitly returning `403`, design what information may be disclosed.
 
-## 9. Trình duyệt: CORS, CSRF và token storage
+## 9. Browsers: CORS, CSRF, and Token Storage
 
-- **CORS** giới hạn JavaScript từ origin khác đọc response trong browser; **không phải authentication/authorization**. curl, mobile và backend không dùng cùng cơ chế browser CORS. Preflight `OPTIONS` không thay kiểm tra quyền ở request thực.
-- **CSRF** liên quan browser tự gửi credential như cookie session tới endpoint làm thay đổi trạng thái. Dùng CSRF token/Origin checks và `SameSite` theo threat model; nếu Bearer token được client chủ động thêm header, nguy cơ CSRF khác nhưng XSS/token theft vẫn còn.
-- **XSS/token storage:** `localStorage` có thể bị script xâm phạm đọc; `HttpOnly` cookie giảm đọc bằng JS nhưng vẫn cần CSRF defense. Mô hình BFF có thể giữ access token phía server và dùng session cookie được bảo vệ.
+- **CORS** restricts JavaScript from another origin from reading responses in the browser; **it is not authentication/authorization**. curl, mobile apps, and backends do not follow the browser CORS mechanism. `OPTIONS` preflight does not replace permission checks on the actual request.
+- **CSRF** involves the browser automatically sending credentials such as session cookies to state-changing endpoints. Use CSRF tokens/Origin checks and `SameSite` per your threat model; if a Bearer token is explicitly attached by the client in a header, the CSRF risk differs, though XSS/token theft remains.
+- **XSS/token storage:** `localStorage` can be read by compromised scripts; `HttpOnly` cookies reduce JS access but still require CSRF defenses. A BFF pattern can keep access tokens server-side and use a protected session cookie.
 
-CORS cần allowlist origin/method/header và cấu hình credentials chính xác; không dùng wildcard origin với credentialed browser requests. Không có cách lưu token nào an toàn tuyệt đối khi client bị xâm phạm: giới hạn scope, TTL, thiết lập CSP và giảm XSS vẫn cần thiết.
+CORS requires an allowlist of origins/methods/headers and proper credentials configuration; never use a wildcard origin with credentialed browser requests. No client-side token storage is completely immune if the client is compromised: narrow scopes, short TTLs, CSP, and XSS mitigation remain essential.
 
-## 10. Logs, cache và các chặng giao tiếp
+## 10. Logs, Caching, and Communication Hops
 
-| Rủi ro dù đã có HTTPS/JWT | Biện pháp |
+| Risk Even with HTTPS/JWT | Mitigation |
 | --- | --- |
-| Log `Authorization`, cookies, JWT | Redact; chỉ log route template, code lỗi và trace ID đáng tin. |
-| CDN trả order của Alice cho Bob | `Cache-Control: private/no-store` khi phù hợp; cache phải phân tách theo auth. |
-| Token xuất hiện trong query/referrer | Đưa credential vào Authorization/cookie bảo vệ, không URL. |
-| Hậu trường HTTP plaintext qua mạng khác | TLS/mTLS cho hop theo trust boundary. |
-| JWT metadata/key đổi bất ngờ | Tin issuer/JWKS qua HTTPS, timeout, rotation và tests. |
-| Bearer bị sao chép từ log/XSS | TTL ngắn, scope/audience nhỏ; cân nhắc proof-of-possession nếu cần. |
+| Logging `Authorization`, cookies, JWTs | Redact; log only route templates, error codes, and trusted trace IDs. |
+| CDN serving Alice's order to Bob | `Cache-Control: private/no-store` where appropriate; caches must partition by auth. |
+| Token appearing in query/referrer | Put credentials in Authorization/protected cookies, not URLs. |
+| Backend plaintext HTTP across another network | TLS/mTLS per hop according to the trust boundary. |
+| Unexpected JWT metadata/key changes | Trust issuer/JWKS over HTTPS, timeouts, rotation, and tests. |
+| Bearer token copied from logs/XSS | Short TTL, narrow scope/audience; consider proof-of-possession if needed. |
 
-Public data vẫn có thể cache khi policy cho phép; `no-store` đặc biệt phù hợp với nội dung/token nhạy cảm. Không lấy toàn bộ JWT để debug; chỉ ghi metadata đã được phép và có chính sách retention.
+Public data can still be cached when policy allows; `no-store` is especially suited for sensitive content/tokens. Never capture full JWTs for debugging; log only approved metadata under a retention policy.
 
-## 11. OpenAPI: mô tả bảo mật mà không nhầm với runtime
+## 11. OpenAPI: Describing Security Without Confusing It with Runtime
 
-OpenAPI 3.1 mô tả Bearer auth và hành vi response, nhưng **không tự bật Spring Security hay TLS**.
+OpenAPI 3.1 describes Bearer auth and response behavior, but **does not automatically enable Spring Security or TLS**.
 
 ```yaml
 openapi: 3.1.0
@@ -397,38 +397,38 @@ components:
         totalMinor: { type: integer, format: int64 }
 ```
 
-`bearerFormat: JWT` chỉ là thông tin gợi ý định dạng. `security: [{bearerAuth: []}]` không mô tả scope semantics theo cách OAuth2 security scheme; nếu cần trình bày OAuth scopes trong spec, dùng một **`type: oauth2` scheme** với flows/scopes đúng loại client, đồng thời giữ endpoint authentication/authorization thực tế nhất quán.
+`bearerFormat: JWT` is merely a formatting hint. `security: [{bearerAuth: []}]` does not express scope semantics the way an OAuth2 security scheme does; if you need to document OAuth scopes in the spec, use a **`type: oauth2` scheme** with the flows/scopes matching the client type, while keeping actual endpoint authentication/authorization consistent.
 
-`servers.url` dùng HTTPS là cam kết hợp đồng, **không tự cấu hình certificate**. Tài liệu nên giải thích token issuer/audience, quyền `orders.read`, cách hoạt động 401/403/404 và chính sách không trả raw token. Các trường `Authorization` không được khai báo như parameter `in: header`; dùng security scheme.
+`servers.url` using HTTPS is a contract commitment, **not automatic certificate configuration**. Documentation should explain the token issuer/audience, the `orders.read` permission, how 401/403/404 behave, and the policy of never returning raw tokens. `Authorization` fields must not be declared as `in: header` parameters; use security schemes.
 
-## 12. Kiểm thử ba lớp bảo vệ
+## 12. Testing All Three Layers of Defense
 
-Một bộ security tests có ý nghĩa phải kiểm tra **JWT validation thực**, **authorization trên resource** và **TLS edge configuration**. Chỉ test controller trả 200 khi truyền sẵn principal không chứng minh lớp nào đã an toàn.
+A meaningful security test suite must verify **real JWT validation**, **resource-level authorization**, and **TLS edge configuration**. Testing only that a controller returns 200 when passed a pre-built principal proves none of the layers are secure.
 
-| ID | Điều kiện | Kỳ vọng |
+| ID | Condition | Expected |
 | --- | --- | --- |
-| T01 | Không gửi Bearer token | **401** và `WWW-Authenticate: Bearer...`. |
-| T02 | JWT sai chữ ký, hết hạn hoặc `nbf` chưa tới | **401**; service không chạy. |
-| T03 | JWT chữ ký đúng nhưng `iss`/`aud` sai | **401**; không nhận token cho API khác. |
-| T04 | Token hợp lệ, thiếu `orders.read` | **403**; không gọi truy vấn order. |
-| T05 | Token hợp lệ + scope đúng, order thuộc caller | **200**, schema đúng. |
-| T06 | Token hợp lệ + scope đúng, order thuộc tenant/user khác | **403/404** theo policy, không lộ dữ liệu. |
-| T07 | Token đã đổi hoặc thiếu quyền admin | Không thể thực hiện POST/DELETE trái quyền. |
-| T08 | Gửi `X-User-Id: admin` giả | Không làm thay đổi authenticated principal. |
-| T09 | HTTP tới edge | Chuyển sang HTTPS hoặc từ chối theo policy; không cấp token qua plaintext. |
-| T10 | HTTPS với certificate sai hostname/CA hết hạn | Client chuẩn **không tin** kết nối. |
-| T11 | Gateway→API không có TLS trái với policy | Kiểm tra cấu hình/đường truyền thất bại trước production. |
-| T12 | CORS origin không được duyệt / CSRF với cookie session | Bị xử lý theo chính sách mà không bypass authentication. |
-| T13 | Cache/proxy và hai principal | Không lộ response riêng tư của user A sang B. |
-| T14 | Role/scope mới sau thay token | Consumer + permission tests bắt contract drift. |
+| T01 | No Bearer token sent | **401** and `WWW-Authenticate: Bearer...`. |
+| T02 | JWT with invalid signature, expired, or `nbf` not yet reached | **401**; service does not execute. |
+| T03 | JWT with valid signature but wrong `iss`/`aud` | **401**; reject tokens meant for other APIs. |
+| T04 | Valid token, missing `orders.read` | **403**; do not query orders. |
+| T05 | Valid token + right scope, order belongs to caller | **200**, correct schema. |
+| T06 | Valid token + right scope, order belongs to another tenant/user | **403/404** per policy, no data leak. |
+| T07 | Tampered token or missing admin permission | Cannot perform unauthorized POST/DELETE. |
+| T08 | Forged `X-User-Id: admin` sent | Does not alter the authenticated principal. |
+| T09 | HTTP to the edge | Redirect to HTTPS or reject per policy; never issue tokens over plaintext. |
+| T10 | HTTPS with mismatched hostname or expired CA | Standard clients **do not trust** the connection. |
+| T11 | Gateway→API lacks TLS against policy | Configuration/transport check fails before production. |
+| T12 | Unapproved CORS origin / CSRF with cookie session | Handled per policy without bypassing authentication. |
+| T13 | Cache/proxy and two principals | Never leaks user A's private response to B. |
+| T14 | New role/scope after token changes | Consumer + permission tests catch contract drift. |
 
-### 12.1 MockMvc kiểm thử authorization
+### 12.1 MockMvc Testing for Authorization
 
-Spring Security Test cho phép tạo principal JWT giả để **test filter/method authorization**, ví dụ:
+Spring Security Test lets you create a mock JWT principal to **test filter/method authorization**, for example:
 
 ```java
 // Skeleton: @WebMvcTest / MockMvc + Spring Security Test,
-// controller và service mock đã cấu hình phù hợp.
+// with controller and mocked service properly configured.
 @Test
 void missingTokenReturns401() throws Exception {
     mvc.perform(get("/api/orders/42"))
@@ -459,49 +459,49 @@ void correctScopeCannotReadAnotherOwnersOrder() throws Exception {
 }
 ```
 
-**Giới hạn:** `with(jwt())` tạo authentication cho test, **không kiểm tra chữ ký/issuer/audience/expiry của token thực**. Phải bổ sung integration tests cho `JwtDecoder` với khóa kiểm thử/JWK endpoint được kiểm soát (hoặc opaque-token introspection nếu dùng opaque token), cùng test auth entry point, error mapper và owner/tenant query với database. Đừng ghi “JWT verified” chỉ vì test `with(jwt())` PASS.
+**Limitation:** `with(jwt())` creates an authentication object for tests and **does not verify signature/issuer/audience/expiry of a real token**. You must add integration tests for `JwtDecoder` with test keys/a controlled JWK endpoint (or opaque-token introspection if using opaque tokens), along with tests for the auth entry point, error mapper, and owner/tenant database queries. Never claim "JWT verified" just because `with(jwt())` tests pass.
 
-### 12.2 TLS không thể được chứng minh chỉ bằng MockMvc
+### 12.2 TLS Cannot Be Proven with MockMvc Alone
 
-MockMvc không thực hiện TLS handshake và không chứng minh certificate chain, hostname validation hay proxy TLS termination. Cần **end-to-end/network configuration tests** tại ingress/gateway (kể cả hop nội bộ), kiểm tra redirect/HSTS, certificate rotation và mọi đường vào trái phép. Client test phải bật **certificate verification đúng chuẩn**, không dùng `-k`/`trustAll` rồi xem kết quả 200 là thành công bảo mật.
+MockMvc does not perform a TLS handshake and does not prove the certificate chain, hostname validation, or proxy TLS termination. You need **end-to-end/network configuration tests** at the ingress/gateway (including internal hops), checking redirects/HSTS, certificate rotation, and any unauthorized entry paths. Test clients must keep **proper certificate verification enabled**, never using `-k`/`trustAll` and treating a 200 result as security success.
 
-### 12.3 Kiểm thử phân quyền tại DB
+### 12.3 Testing Authorization at the Database
 
-Integration test cần tạo hai user Alice/Bob, hai order khác owner; gọi API với token của Alice đến ID của Bob và xác nhận **không có dữ liệu/side effect**, ngay cả khi thay path/query/body. Nếu policy trả 404 cho resource không thuộc quyền, test response và payload không tiết lộ tenant/owner; không chỉ assert exception trong service.
+Integration tests should create two users Alice/Bob and two orders with different owners; call the API with Alice's token targeting Bob's ID and verify **no data or side effects occur**, even when varying the path/query/body. If policy returns 404 for unauthorized resources, test that the response and payload do not leak tenant/owner info; do not only assert an exception inside the service.
 
-## 13. Ba tình huống chẩn đoán
+## 13. Three Diagnostic Scenarios
 
-**A. Alice đổi URI sang order của Bob.** HTTPS và token `orders.read` đều hợp lệ (**TLS/AuthN PASS**), nhưng service phải chặn **AuthZ theo resource** bằng 403/404.
+**A. Alice changes the URI to Bob's order.** Both HTTPS and the `orders.read` token are valid (**TLS/AuthN PASS**), but the service must block **resource-level AuthZ** with 403/404.
 
-**B. JWT có chữ ký đúng nhưng `aud=billing-api`.** Kênh TLS và chữ ký có thể hợp lệ, song **Orders API phải từ chối token** vì audience sai: 401 trước khi kiểm tra ownership.
+**B. A JWT has a valid signature but `aud=billing-api`.** The TLS channel and signature may be valid, yet **Orders API must reject the token** because the audience is wrong: 401 before checking ownership.
 
-**C. Browser→gateway dùng HTTPS, gateway→backend dùng HTTP ngoài trust boundary.** Browser thấy kết nối an toàn nhưng còn một hop plaintext: bảo mật đường truyền **chưa đủ**. Cần TLS/mTLS backend và chuẩn hóa forwarded headers.
+**C. Browser→gateway uses HTTPS, gateway→backend uses HTTP outside the trust boundary.** The browser sees a secure connection, but there is still a plaintext hop: transport security is **insufficient**. Backend TLS/mTLS and normalized forwarded headers are required.
 
-## 14. Bài thực hành: Orders API đa tenant
+## 14. Lab Exercise: Multi-Tenant Orders API
 
-Thiết kế `GET /api/orders/{id}`, `POST /api/orders` và `PATCH /api/orders/{id}` cho SaaS có user và support agent, chạy sau ingress TLS. Token có `iss`, `sub`, `aud=orders-api`, `scope`; order có `tenantId`, `ownerSubject`, `status` và `version`.
+Design `GET /api/orders/{id}`, `POST /api/orders`, and `PATCH /api/orders/{id}` for a SaaS with users and support agents, running behind a TLS ingress. Tokens contain `iss`, `sub`, `aud=orders-api`, `scope`; orders have `tenantId`, `ownerSubject`, `status`, and `version`.
 
-**Nhiệm vụ:**
+**Tasks:**
 
-1. Vẽ trust boundaries client → gateway → API → DB, xác định hop dùng TLS/mTLS và vị trí certificate validation.
-2. Thiết kế AuthN kiểm tra signature, issuer, audience, expiry, key rotation; thiếu/sai token trả 401 với Bearer challenge.
-3. Thiết kế AuthZ cho `orders.read/create/write`, owner/tenant và role support; giải thích vì sao scope chưa đủ.
-4. Viết Spring SecurityFilterChain, `@PreAuthorize` và repository query giới hạn theo danh tính tin cậy.
-5. Viết OpenAPI 3.1 security scheme, 401/403/404 và 412 nếu `If-Match` cũ.
-6. Viết tối thiểu tám tests: missing token, sai signature/issuer/audience, expired token, thiếu scope, tenant khác, đúng owner, giả mạo user header. Có thêm TLS ingress/JWT decoder/DB integration tests.
-7. Chọn CSRF/CORS policy nếu frontend dùng cookie/BFF; thiết kế cache/log không để token/PII/order của tenant khác bị lộ.
+1. Draw trust boundaries client → gateway → API → DB, identifying hops using TLS/mTLS and where certificate validation occurs.
+2. Design AuthN checking signature, issuer, audience, expiry, and key rotation; missing/invalid tokens return 401 with a Bearer challenge.
+3. Design AuthZ for `orders.read/create/write`, owner/tenant, and support role; explain why scopes alone are insufficient.
+4. Write the Spring `SecurityFilterChain`, `@PreAuthorize`, and repository queries scoped to trusted identity.
+5. Write the OpenAPI 3.1 security scheme, 401/403/404 responses, and 412 for a stale `If-Match`.
+6. Write at least eight tests: missing token, invalid signature/issuer/audience, expired token, missing scope, different tenant, valid owner, and spoofed user header. Include TLS ingress/JWT decoder/DB integration tests.
+7. Choose a CSRF/CORS policy if the frontend uses cookies/BFF; design caching/logging so tokens/PII/other tenants' orders cannot leak.
 
-**Tiêu chí đạt:** 401 dành cho AuthN failure; 403 hoặc 404 cho AuthZ theo policy. JWT được kiểm tra đầy đủ; TLS không thay object ACL. Chủ đơn/tenant không lấy từ body và update PATCH dùng CAS/version. MockMvc `jwt()` test scope/ACL, **không thay** decoder và TLS tests.
+**Passing Criteria:** 401 is used for AuthN failures; 403 or 404 for AuthZ per policy. JWTs are fully validated; TLS does not replace object ACLs. Order owner/tenant are not taken from the body, and PATCH updates use CAS/version. MockMvc `jwt()` tests scope/ACL, **not** decoder or TLS tests.
 
-## 15. Checklist trước khi phát hành
+## 15. Pre-Release Checklist
 
-- [ ] Định nghĩa riêng AuthN, permission trên operation và ownership/tenant trên resource.
-- [ ] Verify token signature/issuer/audience/time; opaque token có introspection theo chính sách.
-- [ ] Trả 401 + `WWW-Authenticate` đúng; 403/404 theo policy, không lộ thông tin.
-- [ ] Enforce BOLA/IDOR ở service/DB; ghi dữ liệu bằng transaction/condition phù hợp.
-- [ ] HTTPS/certificate validation ở edge và các hop; proxy headers chỉ tin nguồn kiểm soát.
-- [ ] Cookie/CSRF/CORS/XSS theo credential thực tế, không dùng CORS làm AuthZ.
-- [ ] Không log/cross-cache token, PII hay order ngoài quyền; có rotation/revocation plan.
-- [ ] OpenAPI nhất quán với Spring; test JWT decoder, DB ACL và TLS end-to-end.
+- [ ] Separately define AuthN, operation permissions, and resource ownership/tenant.
+- [ ] Verify token signature/issuer/audience/time; opaque tokens have policy-compliant introspection.
+- [ ] Return 401 + proper `WWW-Authenticate`; 403/404 per policy without leaking information.
+- [ ] Enforce BOLA/IDOR at the service/DB; guard writes with appropriate transactions/conditions.
+- [ ] HTTPS/certificate validation at the edge and across hops; trust proxy headers only from controlled sources.
+- [ ] Cookie/CSRF/CORS/XSS aligned with actual credentials; never use CORS as AuthZ.
+- [ ] Never log/cross-cache tokens, PII, or unauthorized orders; have a rotation/revocation plan.
+- [ ] OpenAPI matches Spring; test the JWT decoder, DB ACLs, and TLS end-to-end.
 
-**Kết luận:** AuthN trả lời *ai gửi request*, AuthZ trả lời *được làm gì trên resource nào*, còn TLS bảo vệ *bytes trên từng kết nối*. Một REST API đáng tin cần kiểm chứng từng lớp và toàn bộ đường đi client → gateway → service → database.
+**Conclusion:** AuthN answers *who sent the request*, AuthZ answers *what they can do on which resource*, and TLS protects *bytes on each connection*. A trustworthy REST API must verify each layer and the entire client → gateway → service → database path.

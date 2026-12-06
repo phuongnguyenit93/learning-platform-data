@@ -1,23 +1,23 @@
-# Cấu hình profile, tài khoản, URL, TLS và timeout
+# Configuring Profiles, Credentials, URLs, TLS, and Timeouts
 
-> **Chương:** Spring Boot  
-> **Học phần:** `INTEGRATION_MESSAGING_MESSAGE_BROKER_ACTIVEMQ` — Apache ActiveMQ Classic và Artemis trong giao tiếp bất đồng bộ với queue, topic, routing và JMS; thực hành producer/consumer Java, acknowledgment, transaction, redelivery, DLQ, bảo mật và vận hành broker đáng tin cậy.  
-> **Trọng tâm:** Tổ chức cấu hình Spring Boot theo `local`, `staging`, `prod`, quản lý credential, lựa chọn broker URL, kết nối TLS và xác định đúng phạm vi của từng timeout. Ví dụ dùng **Spring Boot 3.4.5, Java 17, Jakarta JMS và Artemis native client**. Những khác biệt với ActiveMQ Classic được nêu riêng, không trộn hai họ client.
+> **Chapter:** Spring Boot  
+> **Module:** `INTEGRATION_MESSAGING_MESSAGE_BROKER_ACTIVEMQ` — Apache ActiveMQ Classic and Artemis for asynchronous communication with queues, topics, routing, and JMS; hands-on Java producers/consumers, acknowledgments, transactions, redelivery, DLQs, security, and reliable broker operations.  
+> **Focus:** Structuring Spring Boot configuration across `local`, `staging`, and `prod`, managing credentials, choosing broker URLs, configuring TLS connections, and scoping each timeout accurately. Examples use **Spring Boot 3.4.5, Java 17, Jakarta JMS, and the Artemis native client**. Differences with ActiveMQ Classic are noted separately without mixing the two client families.
 
-## 1. Bài toán: cùng một worker nhưng ba môi trường khác nhau
+## 1. Problem: one worker across three different environments
 
-Dịch vụ `shipping-worker` tiêu thụ queue `shipping.commands`. Trong máy lập trình, Artemis chạy ở `127.0.0.1:61616`. Ở staging, broker chạy trong mạng riêng và có TLS. Ở production, hệ thống yêu cầu chứng chỉ hợp lệ, tài khoản chuyên dụng, timeout và retry được kiểm soát.
+The `shipping-worker` service consumes queue `shipping.commands`. On a developer machine, Artemis runs at `127.0.0.1:61616`. In staging, the broker sits on a private network with TLS. In production, the system enforces valid certificates, dedicated accounts, controlled timeouts, and bounded retries.
 
-Những sai lầm thực tế:
+Real-world mistakes:
 
-- Ứng dụng production vô tình kết nối `localhost` vì một cấu hình mặc định từ file chung.
-- Mật khẩu broker được commit vào Git hoặc in ra log khi bật debug.
-- Client bật TLS nhưng chứng chỉ server có SAN không khớp hostname; developer tắt xác thực chứng chỉ để “sửa nhanh”.
-- Đặt `spring.jms.template.receive-timeout=3s` rồi tưởng mọi callback của `@JmsListener` sẽ bị ngắt sau ba giây.
-- Producer nhận timeout ở lệnh gửi rồi retry bằng ID mới, trong khi broker có thể đã nhận message trước khi phản hồi bị mất.
-- Ứng dụng tăng số reconnect attempts nhưng tưởng mình đã thiết lập HA, dù broker chỉ có một node.
+- Production accidentally connects to `localhost` due to a default in a shared config file.
+- Broker passwords are committed to Git or printed in debug logs.
+- The client enables TLS, but the server certificate SAN does not match the hostname; a developer disables certificate verification as a "quick fix."
+- Someone sets `spring.jms.template.receive-timeout=3s` and assumes every `@JmsListener` callback aborts after three seconds.
+- A producer hits a send timeout and retries with a new ID, even though the broker already accepted the message before the response was lost.
+- An application raises reconnect attempts and believes it has configured HA, despite the broker being a single node.
 
-Cần phân biệt **bốn lớp**:
+Distinguish **four layers**:
 
 ~~~mermaid
 flowchart LR
@@ -25,15 +25,15 @@ flowchart LR
   C --> N["Netty TCP/TLS + authentication"]
   N --> B["Artemis acceptor CORE + authorization"]
   C --> J["Spring JMS template / listener container"]
-  J --> W["Nghiệp vụ + database"]
+  J --> W["Business logic + database"]
   B --> Q["Address / queue / redelivery"]
 ~~~
 
-Profile quyết định **đưa thông số nào vào ứng dụng**; client quyết định **kết nối thế nào**; broker quyết định **chấp nhận và phân quyền thế nào**; listener quyết định **ACK và xử lý nghiệp vụ thế nào**. Một thuộc tính của lớp này không tự thay thế thuộc tính lớp khác.
+Profiles control **which values enter the application**; the client controls **how connections are established**; the broker controls **acceptance and authorization**; listeners control **ACK and business processing**. A property at one layer does not substitute for another layer.
 
-## 2. Chọn đúng Spring Boot starter và JMS namespace
+## 2. Choosing the right Spring Boot starter and JMS namespace
 
-Với Artemis native JMS và Spring Boot 3.x, dùng starter Artemis do Boot quản lý dependency:
+For Artemis native JMS and Spring Boot 3.x, use the Boot-managed Artemis starter:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -70,23 +70,23 @@ Với Artemis native JMS và Spring Boot 3.x, dùng starter Artemis do Boot qu�
 </project>
 ~~~
 
-Spring Boot BOM quản lý phiên bản Artemis JMS client tương ứng; không thêm tùy ý một bản `artemis-jakarta-client` khác và cho rằng chắc chắn tương thích. Mốc phiên bản minh họa trên **không** phải tuyên bố “mới nhất”; khi nâng cấp cần kiểm thử khả năng tương thích client/broker, TLS và reconnect.
+The Spring Boot BOM manages the corresponding Artemis JMS client version; do not arbitrarily add a different `artemis-jakarta-client` version assuming compatibility. The version shown above is illustrative and **not** a claim of being "latest"; when upgrading, test client/broker compatibility, TLS, and reconnects.
 
-**Phân biệt:**
+**Key distinctions:**
 
-| Chủ đề | Artemis native | ActiveMQ Classic |
+| Topic | Artemis native | ActiveMQ Classic |
 |---|---|---|
-| Spring Boot starter | `spring-boot-starter-artemis` | `spring-boot-starter-activemq` tương ứng bản Boot/client |
-| Property nhóm kết nối | `spring.artemis.*` | `spring.activemq.*` |
-| Client wire protocol điển hình | Artemis **Core** | Classic **OpenWire** |
-| API JMS trong Boot 3 | `jakarta.jms` | Phải chọn Classic client tương thích **Jakarta**; Classic 5.x cũ có `javax.jms` |
-| TLS và URL option | Netty transport option Artemis | Tùy chọn transport riêng của Classic/OpenWire |
+| Spring Boot starter | `spring-boot-starter-artemis` | `spring-boot-starter-activemq` matching Boot/client version |
+| Connection property group | `spring.artemis.*` | `spring.activemq.*` |
+| Typical client wire protocol | Artemis **Core** | Classic **OpenWire** |
+| JMS API in Boot 3 | `jakarta.jms` | Must choose a **Jakarta-compatible** Classic client; legacy Classic 5.x uses `javax.jms` |
+| TLS and URL options | Artemis Netty transport options | Classic/OpenWire-specific transport options |
 
-**Port 61616 không quyết định protocol.** Artemis broker có thể mở acceptor đa giao thức, nhưng nếu code dùng Artemis native client thì acceptor phải chấp nhận **CORE**. Không thay client Classic bằng Artemis chỉ bằng cách đổi URL.
+**Port 61616 does not determine the protocol.** An Artemis broker may expose multi-protocol acceptors, but if the code uses the Artemis native client, the acceptor must permit **CORE**. Do not swap Classic and Artemis clients merely by editing the URL.
 
-## 3. Thiết kế cấu hình profile: chung, local, staging, prod
+## 3. Designing profile configuration: base, local, staging, prod
 
-Tổ chức tập tin:
+File layout:
 
 ~~~text
 src/main/resources/
@@ -96,9 +96,9 @@ src/main/resources/
   application-prod.yml
 ~~~
 
-Profile là công cụ chọn **nguồn cấu hình**, không phải cơ chế bảo mật. Một file riêng vẫn không an toàn nếu commit mật khẩu thật.
+Profiles are a mechanism for selecting **configuration sources**, not a security mechanism. Separate files are still unsafe if real passwords are committed.
 
-### 3.1. Cấu hình chung: `application.yml`
+### 3.1. Base configuration: `application.yml`
 
 ~~~yaml
 spring:
@@ -121,13 +121,13 @@ app:
     shipping-queue: shipping.commands
 ~~~
 
-- `spring.artemis.mode=native` nói rõ ứng dụng sẽ kết nối **broker ngoài tiến trình**, không dựa vào embedded server khi classpath/môi trường thay đổi.
-- User/password là **credential broker**, được lấy từ nguồn ngoài qua placeholder. Không có default như `admin/admin`.
-- Không đặt broker URL mặc định ở file chung; mỗi profile cung cấp endpoint rõ ràng.
-- `spring.jms.listener.concurrency` và `max-concurrency` áp dụng cho Spring JMS listener container khi được cấu hình qua Boot hoặc Boot configurer; đây là số consumer, **không** phải số broker hay số connection HA.
-- `spring.jms.template.receive-timeout` chỉ ảnh hưởng thao tác **receive đồng bộ** bằng `JmsTemplate`, không trực tiếp quy định thời gian callback `@JmsListener`.
+- `spring.artemis.mode=native` explicitly declares the app connects to an **external broker process**, rather than relying on an embedded server if the classpath/environment changes.
+- User/password are **broker credentials** injected externally via placeholders. No defaults like `admin/admin`.
+- Leave broker URL unset in the base file; each profile supplies an explicit endpoint.
+- `spring.jms.listener.concurrency` and `max-concurrency` apply to Spring JMS listener containers configured via Boot or Boot's configurer; they govern consumer threads, **not** broker count or HA connections.
+- `spring.jms.template.receive-timeout` affects only **synchronous receive** calls on `JmsTemplate`, not `@JmsListener` callback execution time.
 
-### 3.2. Profile `local`
+### 3.2. `local` profile
 
 `application-local.yml`:
 
@@ -141,9 +141,9 @@ spring:
       max-concurrency: 1
 ~~~
 
-Điều kiện: broker Artemis local thực sự lắng nghe endpoint đó. Nếu worker chạy **trong Docker container**, `127.0.0.1` chỉ chính container worker; hãy dùng DNS của service broker, không dùng loopback của host theo thói quen.
+Prerequisite: a local Artemis broker is listening on that endpoint. If the worker runs **inside a Docker container**, `127.0.0.1` points to the worker container itself; use the broker service's DNS name rather than loopback out of habit.
 
-### 3.3. Profile `staging`
+### 3.3. `staging` profile
 
 `application-staging.yml`:
 
@@ -157,9 +157,9 @@ spring:
       max-concurrency: 2
 ~~~
 
-Staging nên mô phỏng **TLS, DNS và quyền truy cập** của production thay vì luôn chạy plaintext. Biến `ARTEMIS_STAGING_URL` được cấp khi triển khai; nếu thiếu, không fallback sang local.
+Staging should mirror **TLS, DNS, and access permissions** from production rather than always running plaintext. `ARTEMIS_STAGING_URL` is supplied at deployment; if missing, never fall back to local.
 
-### 3.4. Profile `prod` có TLS
+### 3.4. `prod` profile with TLS
 
 `application-prod.yml`:
 
@@ -173,42 +173,42 @@ spring:
       max-concurrency: 6
 ~~~
 
-Giải thích từng phần:
+Part-by-part breakdown:
 
-- `ARTEMIS_HOST` phải là DNS hostname thật của broker và **khớp SAN** trên chứng chỉ server.
-- Cổng **61617** chỉ là ví dụ về **acceptor TLS**; broker thực tế phải được cấu hình đúng port.
-- `sslEnabled=true` kích hoạt TLS của Artemis Netty connector.
-- `trustStorePath` và `trustStorePassword` cấu hình vật liệu tin cậy của client, không phải mật khẩu đăng nhập broker.
-- `verifyHost=true` yêu cầu xác minh server hostname; không tắt trong production.
-- Không có default cho hostname/truststore/mật khẩu; thiếu secret phải được coi là lỗi triển khai.
+- `ARTEMIS_HOST` must be the broker's real DNS hostname and **match a SAN** on the server certificate.
+- Port **61617** is only an example **TLS acceptor** port; the actual broker must listen on the configured port.
+- `sslEnabled=true` enables TLS on the Artemis Netty connector.
+- `trustStorePath` and `trustStorePassword` configure client trust material, not the broker login password.
+- `verifyHost=true` enforces server hostname verification; never disable it in production.
+- No defaults exist for hostname/truststore/passwords; missing secrets must be treated as a deployment error.
 
-**Lưu ý bảo mật:** URI chứa `trustStorePassword`, dù giá trị đến từ environment variable, **vẫn có thể lộ** khi log resolved URL, crash dump, actuator config hoặc diagnostics. Với yêu cầu bảo mật cao, nên đưa secret vào **native transport configuration** hoặc cơ chế secret/SSL configuration do đội vận hành quản lý, không in connection URL đã nội suy. Ví dụ URI giúp hiểu mapping, **không phải** cách tốt nhất để truyền secret trong mọi production.
+**Security note:** a URI containing `trustStorePassword`, even when populated from an environment variable, **can still leak** in resolved URL logs, crash dumps, Actuator config, or diagnostics. Under strict security requirements, supply secrets via **native transport configuration** or an ops-managed SSL/secret mechanism rather than logging interpolated connection URIs. The URI example illustrates parameter mapping, **not** the safest secret-passing pattern for every production system.
 
-### 3.5. Kích hoạt profile và xác định nguồn override
+### 3.5. Activating profiles and tracing overrides
 
-Trên PowerShell, phát triển local:
+In PowerShell for local development:
 
 ~~~powershell
 $env:SPRING_PROFILES_ACTIVE = "local"
 $env:ARTEMIS_USER = "lab"
-$env:ARTEMIS_PASSWORD = "mat-khau-cua-broker-lab"
+$env:ARTEMIS_PASSWORD = "lab-broker-password"
 mvn spring-boot:run
 ~~~
 
-Production cấp `SPRING_PROFILES_ACTIVE=prod` và các biến host/truststore/credential từ secret manager hoặc deployment configuration, không lấy credential development.
+Production provides `SPRING_PROFILES_ACTIVE=prod` along with host/truststore/credential variables from a secret manager or deployment config—never development credentials.
 
-Spring Boot có nhiều property source. **Command-line argument, environment variable, profile-specific YAML và base YAML có thứ tự precedence**; trong các trường hợp thông dụng, command-line/env có thể override file. Chẳng hạn `SPRING_ARTEMIS_BROKER_URL` có thể thay giá trị trong profile. Vì vậy:
+Spring Boot merges many property sources. **Command-line arguments, environment variables, profile-specific YAML, and base YAML follow a precedence order**; typically, command-line/env values override files. For example, `SPRING_ARTEMIS_BROKER_URL` can replace the profile's value. Therefore:
 
-1. Xác minh profile đang active.
-2. Xác minh **nguồn cấu hình cuối cùng** của URL/user nhưng không in password.
-3. Rà biến môi trường cũ còn trong deployment.
-4. Không bật `local` và `prod` đồng thời trừ khi có quy tắc override rõ và đã kiểm chứng.
+1. Verify which profiles are active.
+2. Verify the **final effective source** for URL/user without printing passwords.
+3. Check for leftover stale environment variables in the deployment.
+4. Never activate `local` and `prod` together unless override rules are explicit and tested.
 
-`ARTEMIS_USER` là biến **tự chọn tên** được Spring resolve bằng placeholder; `SPRING_ARTEMIS_USER` là tên relaxed binding trực tiếp vào property `spring.artemis.user`. Nếu cả hai có mặt, cần hiểu precedence thực tế, không nhìn một file YAML rồi kết luận ứng dụng đang dùng một giá trị nhất định.
+`ARTEMIS_USER` is a **custom variable name** resolved via Spring placeholders; `SPRING_ARTEMIS_USER` uses relaxed binding directly into `spring.artemis.user`. If both exist, understand actual precedence rather than reading one YAML file and assuming what the app uses.
 
-## 4. URL, transport và xác thực: chẩn đoán từ dưới lên
+## 4. URLs, transport, and authentication: diagnose bottom-up
 
-Một connection đi qua các lớp:
+A connection traverses these layers:
 
 ~~~text
 Spring Boot ConnectionFactory
@@ -217,10 +217,10 @@ Spring Boot ConnectionFactory
 DNS / TCP socket / firewall / container networking
           |
           v
-TLS handshake và xác thực chứng chỉ broker (nếu bật)
+TLS handshake & broker certificate validation (if enabled)
           |
           v
-Artemis acceptor cho phép CORE protocol
+Artemis acceptor permitting CORE protocol
           |
           v
 Broker authentication (user/password)
@@ -232,35 +232,35 @@ Broker authorization (send/consume/create queue...)
 Address/queue routing
 ~~~
 
-| Triệu chứng | Kiểm tra lớp nào trước? |
+| Symptom | Which layer to inspect first? |
 |---|---|
-| `Connection refused` | Port listener, Docker/Kubernetes mapping, firewall |
-| DNS không resolve | Hostname/service discovery, DNS search domain |
-| TLS handshake failed | Chứng chỉ, CA, truststore, TLS version/cipher |
-| Hostname mismatch | SAN certificate so với host của URL |
-| Kết nối TCP được nhưng protocol handshake lỗi | Acceptor có `CORE` không; client đúng dòng Artemis? |
-| Authentication failed | `spring.artemis.user/password` và broker user store |
-| Authorization denied | Role và `security-setting` trên đúng address/queue |
-| Listener kết nối nhưng queue luôn rỗng | Routing, destination, selector, scheduled/expiry, không vội đổi timeout |
+| `Connection refused` | Listener port, Docker/Kubernetes mapping, firewall |
+| DNS fails to resolve | Hostname/service discovery, DNS search domain |
+| TLS handshake failed | Certificates, CA, truststore, TLS version/ciphers |
+| Hostname mismatch | Certificate SAN vs. URL host |
+| TCP connects but protocol handshake fails | Does acceptor enable `CORE`? Does client match Artemis? |
+| Authentication failed | `spring.artemis.user/password` and broker user store |
+| Authorization denied | Roles and `security-setting` on the right address/queue |
+| Listener connects yet queue appears empty | Routing, destination, selector, scheduled/expiry; do not rush to tweak timeouts |
 
-**Không sửa lỗi TLS bằng cách tăng receive timeout**, và không sửa lỗi authorization bằng cách bật quyền admin toàn cục.
+**Never fix TLS errors by raising receive timeouts**, and never fix authorization errors by granting global admin rights.
 
-### 4.1. Broker credential khác secret TLS
+### 4.1. Broker credentials vs. TLS secrets
 
-| Secret/tài nguyên | Chức năng |
+| Secret/resource | Function |
 |---|---|
-| `ARTEMIS_USER` / `ARTEMIS_PASSWORD` | Danh tính đăng nhập broker |
-| Client truststore | Tin CA/certificate server để xác thực broker |
-| Truststore password | Mở truststore nếu định dạng/cấu hình yêu cầu |
-| Broker keystore | Chứng chỉ + private key broker cung cấp cho TLS |
-| Client keystore khi mTLS | Chứng chỉ + private key do client xuất trình |
-| Broker roles | Quyền `send`, `consume`, `browse` và tạo destination |
+| `ARTEMIS_USER` / `ARTEMIS_PASSWORD` | Broker login identity |
+| Client truststore | Trusts server CA/certificate to authenticate the broker |
+| Truststore password | Unlocks the truststore if required by format/config |
+| Broker keystore | Server certificate + private key presented for TLS |
+| Client keystore (mTLS) | Client certificate + private key presented by the client |
+| Broker roles | `send`, `consume`, `browse`, and destination creation permissions |
 
-TLS bảo vệ kết nối và xác thực server; broker authentication/authorization vẫn là lớp riêng. **TLS thành công không có nghĩa user có quyền consume.**
+TLS secures transport and authenticates the server; broker authentication/authorization remains a separate layer. **A successful TLS handshake does not imply the user has `consume` permission.**
 
-### 4.2. Quyền tối thiểu ở broker
+### 4.2. Least-privilege permissions on the broker
 
-Trích đoạn XML trong phần `security-settings` của Artemis `broker.xml` khi các role đã được khai báo đúng:
+XML snippet inside `<security-settings>` of Artemis `broker.xml` once roles are defined:
 
 ~~~xml
 <security-setting match="shipping.#">
@@ -269,94 +269,94 @@ Trích đoạn XML trong phần `security-settings` của Artemis `broker.xml` k
 </security-setting>
 ~~~
 
-Nếu service chỉ tiêu thụ, cấp role consume; nếu vừa phát vừa nhận, cấp các role cần thiết. Hợp nhất với rule hiện có; không tạo nhiều rule trùng/đè mâu thuẫn. Không dùng tài khoản quản trị broker cho tất cả service.
+If a service only consumes, grant `consume`; if it both publishes and consumes, grant the needed roles. Merge with existing rules without creating conflicting overlaps. Never share a broker administrator account across all services.
 
-## 5. TLS phía broker và client phải đồng bộ
+## 5. Broker-side and client-side TLS must align
 
-### 5.1. Artemis acceptor CORE dùng TLS
+### 5.1. Artemis CORE acceptor with TLS
 
-Trong phần `acceptors` **hiện hữu** của Artemis `broker.xml`, ví dụ một acceptor riêng:
+Inside the **existing** `<acceptors>` section of Artemis `broker.xml`, an example dedicated acceptor:
 
 ~~~xml
-<!-- Ví dụ cấu trúc: KHÔNG để REPLACE_ME trong production. -->
+<!-- Structural example: DO NOT leave REPLACE_ME in production. -->
 <acceptor name="core-tls">
     tcp://0.0.0.0:61617?protocols=CORE;sslEnabled=true;keyStorePath=/run/secrets/broker.p12;keyStorePassword=REPLACE_ME;keyStoreType=PKCS12;needClientAuth=false
 </acceptor>
 ~~~
 
-- `protocols=CORE`: Artemis JMS native client dùng Core wire protocol.
-- `sslEnabled=true`: bật TLS tại acceptor.
-- `keyStorePath`: chứa private key và chứng chỉ server.
-- `needClientAuth=false`: **server-authenticated TLS**, client không bắt buộc xuất trình cert của riêng mình; broker vẫn yêu cầu user/password theo auth settings.
-- `0.0.0.0`: listener bind các interface trong môi trường broker. Cần bảo vệ bằng firewall/network policy; **không tự public port lên Internet**.
+- `protocols=CORE`: the Artemis JMS native client uses the Core wire protocol.
+- `sslEnabled=true`: enables TLS on the acceptor.
+- `keyStorePath`: holds the server's private key and certificate.
+- `needClientAuth=false`: **server-authenticated TLS**, where clients do not have to present client certs; the broker still enforces user/password per auth settings.
+- `0.0.0.0`: binds the listener across broker interfaces. Protect it with firewalls/network policies; **never expose this port directly to the public Internet**.
 
-Đoạn XML chỉ minh họa cấu hình; mật khẩu sản xuất cần xử lý bằng secret/password masking cơ chế của version broker, không lưu plaintext vào repo. Với mTLS, broker bật yêu cầu client cert và truststore phù hợp, client bổ sung keystore/certificate. **Không gọi server-auth TLS là mTLS.**
+This XML is illustrative; production passwords must use the secret/password-masking features of your broker version rather than storing plaintext in the repo. For mTLS, the broker enables client cert verification with an appropriate truststore, and the client supplies a keystore/certificate. **Do not call server-auth TLS "mTLS."**
 
-### 5.2. Xác minh SAN và truststore
+### 5.2. Verifying SANs and truststores
 
-Giả sử URL là `tcp://mq.internal.example:61617` và certificate có DNS SAN `mq.internal.example`: hostname verification có cơ sở thành công.
+Suppose the URL is `tcp://mq.internal.example:61617` and the certificate contains DNS SAN `mq.internal.example`: hostname verification can succeed.
 
-Nếu URL dùng IP `10.10.4.8` nhưng certificate chỉ có DNS SAN `mq.internal.example`, xác minh hostname **có thể thất bại** dù CA được tin cậy. Sửa URL/DNS hoặc phát hành cert SAN đúng, **không** tắt `verifyHost`.
+If the URL uses IP `10.10.4.8` while the certificate only lists DNS SAN `mq.internal.example`, hostname verification **may fail** even when the CA is trusted. Fix the URL/DNS or issue a certificate with the proper SAN—**never** disable `verifyHost`.
 
-Không dùng `trustAll=true`, `verifyHost=false`, “accept all certificates” hoặc truststore vô hiệu trong production. Khi certificate rotation, chuẩn bị **giai đoạn overlap trust**, kiểm thử staging và kế hoạch restart/reload ConnectionFactory nếu client không tự đọc lại truststore.
+Never use `trustAll=true`, `verifyHost=false`, "accept all certificates," or an empty/no-op truststore in production. During certificate rotation, plan a **trust overlap window**, test in staging, and prepare ConnectionFactory restarts/reloads if clients do not hot-reload truststores.
 
-### 5.3. Không log chuỗi URL đã chứa secret
+### 5.3. Never log URLs containing secrets
 
-Khi khởi động app, có thể log:
+On app startup, you can safely log:
 
 ~~~text
 profile=prod brokerHost=mq.internal.example brokerPort=61617
 tlsEnabled=true jmsListenerContainers=1
 ~~~
 
-Không log:
+Never log:
 
 ~~~text
 spring.artemis.broker-url=<full URL with trustStorePassword>
 spring.artemis.password=<secret>
 ~~~
 
-Hạn chế truy cập `/actuator/env`, `/actuator/configprops` và debug log; yêu cầu sanitization, authentication và phân quyền. Không dùng command-line args với mật khẩu thực khi có cơ chế secret quản lý phù hợp vì chúng có thể xuất hiện trong process listing, lịch sử lệnh hoặc telemetry.
+Restrict access to `/actuator/env`, `/actuator/configprops`, and debug logs; enforce sanitization, authentication, and authorization. Avoid passing real passwords via command-line arguments when a secret manager is available, as CLI args can surface in process listings, shell history, or telemetry.
 
-## 6. Timeout: một tên gọi nhưng nhiều ranh giới khác nhau
+## 6. Timeouts: one word, many distinct boundaries
 
-Bảng sau là phần quan trọng nhất khi vận hành:
+The table below is the most important operational reference:
 
-| Deadline/cơ chế | Thuộc API hoặc property | Nó giới hạn điều gì? | Không giới hạn điều gì? |
+| Deadline/mechanism | API or property | What does it bound? | What does it NOT bound? |
 |---|---|---|---|
-| **TCP connect / TLS handshake** | Artemis Netty transport-specific options | Thiết lập socket và TLS theo transport | Thời gian xử lý JMS message |
-| **Broker call timeout** | `ActiveMQConnectionFactory.setCallTimeout(...)` | Chờ phản hồi của một số thao tác đồng bộ phía client/provider | Không chứng minh consumer xử lý xong |
-| **Connection liveness** | `clientFailureCheckPeriod`, `connectionTTL` và broker policy | Phát hiện kết nối không còn hoạt động | Callback nghiệp vụ dài bao lâu |
-| **Native reconnect** | `retryInterval`, `reconnectAttempts` | Khoảng cách/số lần client thử khôi phục | Không tự sinh broker HA |
-| **Spring JMS listener receive polling** | `DefaultJmsListenerContainerFactory.setReceiveTimeout(...)` | Thời gian chờ một vòng receive nội bộ container | Không giết callback đang xử lý |
-| **Spring JMS listener recovery** | `setRecoveryInterval(...)` | Nhịp container thử phục hồi khi lỗi | Không sửa sai mật khẩu/protocol |
-| **JmsTemplate sync receive** | `spring.jms.template.receive-timeout` | Thời gian một lệnh `JmsTemplate.receive(...)` chờ message | Không áp dụng cho `@JmsListener` |
-| **Message TTL** | JMS time-to-live / broker expiry | Thời hạn tồn tại của message | Không phải timeout producer send |
-| **HTTP/DB timeout** | HTTP client, JDBC driver, DB transaction | Deadline nghiệp vụ/downstream | Không tự chốt JMS ACK khi không có xử lý lỗi |
+| **TCP connect / TLS handshake** | Artemis Netty transport-specific options | Socket setup and TLS at transport layer | JMS message processing duration |
+| **Broker call timeout** | `ActiveMQConnectionFactory.setCallTimeout(...)` | Waiting for responses on certain synchronous client/provider calls | Does not prove consumer finished processing |
+| **Connection liveness** | `clientFailureCheckPeriod`, `connectionTTL`, and broker policy | Detecting dead connections | How long business callbacks take |
+| **Native reconnect** | `retryInterval`, `reconnectAttempts` | Interval/attempts for client recovery | Does not create broker HA |
+| **Spring JMS listener receive polling** | `DefaultJmsListenerContainerFactory.setReceiveTimeout(...)` | Wait time for one internal container receive cycle | Does not kill an active business callback |
+| **Spring JMS listener recovery** | `setRecoveryInterval(...)` | Interval at which Spring retries listener recovery on error | Does not fix wrong passwords/protocols |
+| **JmsTemplate sync receive** | `spring.jms.template.receive-timeout` | How long `JmsTemplate.receive(...)` waits for a message | Does not apply to `@JmsListener` |
+| **Message TTL** | JMS time-to-live / broker expiry | Message lifetime | Not a producer send timeout |
+| **HTTP/DB timeouts** | HTTP client, JDBC driver, DB transaction | Business/downstream call deadlines | Does not settle JMS ACK without error handling |
 
-### 6.1. Ví dụ hai lỗi đặt sai timeout
+### 6.1. Two common timeout configuration mistakes
 
-**Lỗi A — nghĩ 3 giây là thời gian tối đa của listener.** `spring.jms.template.receive-timeout: 3s` chỉ dùng cho `JmsTemplate.receive`. Nếu `@JmsListener` gọi HTTP mất 90 giây mà HTTP client không đặt deadline, callback vẫn có thể kẹt; phải cấu hình timeout cho HTTP/DB và cách xử lý exception/rollback.
+**Mistake A — thinking 3 seconds caps listener execution.** `spring.jms.template.receive-timeout: 3s` applies only to `JmsTemplate.receive`. If `@JmsListener` makes an HTTP call taking 90 seconds without an HTTP client deadline, the callback still hangs; configure HTTP/DB timeouts and exception/rollback handling.
 
-**Lỗi B — coi timeout send là message chắc chắn không tới broker.** Nếu broker nhận/commit nhưng phản hồi bị mất do network, client có thể báo timeout. Producer retry có thể gửi trùng. Dùng **eventId ổn định, transactional outbox khi có DB write, idempotent consumer** để xử lý kết quả không chắc chắn.
+**Mistake B — treating a send timeout as proof the message never reached the broker.** If the broker received/committed the message but the reply was lost on the network, the client can throw a timeout. A producer retry may send a duplicate. Use a **stable `eventId`, transactional outbox when writing to DB, and idempotent consumers** to handle uncertain outcomes.
 
-### 6.2. Recovery không tương đương HA
+### 6.2. Recovery is not HA
 
-`setRetryInterval(2_000)` và `setReconnectAttempts(10)` giúp client thử lại; nếu broker chỉ có một node đang hỏng, những giá trị này không tạo server dự phòng. Broker HA yêu cầu topology, backup/replication hoặc shared-store, và client biết các endpoint/failover topology phù hợp.
+`setRetryInterval(2_000)` and `setReconnectAttempts(10)` let the client retry; if the broker is a single failed node, those settings create no standby server. Broker HA requires clustering/backup/replication or shared-store topology, plus client knowledge of the failover endpoints.
 
-`connectionTTL`, `clientFailureCheckPeriod` cũng không phải timeout business transaction. Đặt TTL quá ngắn có thể gây false disconnect khi GC pause hoặc mạng trễ; cân chỉnh bằng latency thực và kiểm thử failover, không tùy tiện giảm xuống vài trăm mili giây.
+Similarly, `connectionTTL` and `clientFailureCheckPeriod` are not business transaction timeouts. Setting TTL too low causes false disconnects during GC pauses or network jitter; tune against real latency and failover tests rather than cutting them blindly to a few hundred milliseconds.
 
-## 7. Hai cách cấu hình Artemis ConnectionFactory
+## 7. Two ways to configure an Artemis ConnectionFactory
 
-### 7.1. Phương án A — Spring Boot auto-configuration
+### 7.1. Option A — Spring Boot auto-configuration
 
-Nếu chỉ cần URL, user, password và listener/template properties, dùng `spring.artemis.*` + `spring.jms.*` từ profile như mục 3. Đây là lựa chọn đơn giản, tránh tự tạo bean và bỏ lỡ customizations mặc định.
+When only URL, user, password, and listener/template properties are needed, use `spring.artemis.*` + `spring.jms.*` per profile as in section 3. This is the simplest option and avoids losing default customizations by overriding beans prematurely.
 
-Spring Boot tự cung cấp bean JMS cần thiết khi classpath và configuration thỏa điều kiện. Việc dùng `spring.jms.listener.concurrency`, `max-concurrency` phụ thuộc listener container được Boot tạo/configurer áp dụng.
+Spring Boot provides the necessary JMS beans whenever classpath and configuration conditions are met. Whether `spring.jms.listener.concurrency` and `max-concurrency` apply depends on the Boot-created listener container or Boot configurer.
 
-### 7.2. Phương án B — native ConnectionFactory cho call timeout/retry
+### 7.2. Option B — native ConnectionFactory for call timeout/retry
 
-Nếu cần kiểm soát **Artemis-specific** API, tạo bean rõ ràng và dùng một nhóm property do ứng dụng sở hữu:
+If you need **Artemis-specific** APIs, declare an explicit bean backed by application-owned properties:
 
 ~~~yaml
 app:
@@ -395,15 +395,15 @@ public class ArtemisNativeClientConfig {
 }
 ~~~
 
-**Không bật đồng thời hai chiến lược một cách mơ hồ.** Khi tự tạo bean `ConnectionFactory`, Boot auto-configuration có thể back off, nên `spring.artemis.broker-url/user/password` **không mặc nhiên áp lên bean tự tạo**. Nếu dùng phương án B, các property `app.artemis-client.*` là nguồn dữ liệu cho factory. Cần kiểm tra cấu hình caching/pooling và lifecycle khi thay bean mặc định.
+**Do not ambiguously mix both strategies.** Once you declare a `ConnectionFactory` bean, Boot auto-configuration may back off, meaning `spring.artemis.broker-url/user/password` **do not automatically apply to your custom bean**. With Option B, `app.artemis-client.*` feeds the factory. Verify caching/pooling and lifecycle when replacing the default bean.
 
-`setCallTimeout` là timeout cấp **Artemis client**, không phải JMS-standard timeout và không phải business processing deadline. `setReconnectAttempts(10)` là policy client, không đảm bảo failover sang broker khác. Sau timeout vẫn cần idempotency khi retry.
+`setCallTimeout` is an **Artemis client** timeout, not a JMS-standard timeout and not a business processing deadline. `setReconnectAttempts(10)` is a client policy and does not guarantee failover to another broker. Idempotency on retry remains mandatory after timeouts.
 
-**TLS không được bỏ qua ở phương án B:** `url` vẫn cần transport SSL/truststore hợp lệ, hoặc cấu hình native TransportConfiguration an toàn. Khi password của truststore không được phép nằm trong URL/log, cần cấp nó qua một secret-aware transport configuration phù hợp.
+**Do not skip TLS in Option B:** `url` still needs valid SSL/truststore options or secure native `TransportConfiguration` setup. When truststore passwords cannot appear in URLs or logs, supply them via an appropriate secret-aware transport configuration.
 
-## 8. Listener: bật transaction và đặt recovery timeout rõ ràng
+## 8. Listeners: enabling transactions and setting recovery timeouts explicitly
 
-Bổ sung `@EnableJms` và bean Spring JMS listener factory. Để **giữ các thuộc tính listener từ Spring Boot profile**, dùng `DefaultJmsListenerContainerFactoryConfigurer` trước, sau đó override phần cần thiết:
+Add `@EnableJms` and a Spring JMS listener factory bean. To **retain listener properties from Spring Boot profiles**, apply `DefaultJmsListenerContainerFactoryConfigurer` first, then override specific settings:
 
 ~~~java
 package lab.shipping;
@@ -434,15 +434,15 @@ public class JmsListenerConfig {
 }
 ~~~
 
-**Đọc đúng ý nghĩa:**
+**Read each option accurately:**
 
-- `setSessionTransacted(true)`: listener hoàn tất thành công thì container commit transaction JMS; lỗi phù hợp dẫn đến rollback/redelivery theo provider/broker policy.
-- `setRecoveryInterval(5000L)`: nhịp khôi phục listener của Spring; không áp lên producer call.
-- `setReceiveTimeout(1000L)`: khoảng chờ receive nội bộ của container, không ngắt business handler sau 1 giây.
-- `configurer.configure(...)`: giữ các thiết lập Boot, gồm concurrency được lấy từ profile; setter gọi **sau** configurer có quyền override từng giá trị.
-- Nếu muốn thay recovery/receive interval theo profile, thay số hardcode bằng property `app.jms.*` có kiểu và đơn vị rõ ràng.
+- `setSessionTransacted(true)`: when the listener succeeds, the container commits the JMS transaction; qualifying errors trigger rollback/redelivery per provider/broker policy.
+- `setRecoveryInterval(5000L)`: Spring's listener recovery interval; does not apply to producer calls.
+- `setReceiveTimeout(1000L)`: the container's internal receive wait; does not abort a business handler after 1 second.
+- `configurer.configure(...)`: preserves Boot defaults, including profile concurrency; setters called **after** the configurer override individual settings.
+- To vary recovery/receive intervals by profile, replace hard-coded numbers with strongly typed, unit-explicit `app.jms.*` properties.
 
-Ứng dụng Spring Boot:
+Spring Boot application:
 
 ~~~java
 package lab.shipping;
@@ -460,7 +460,7 @@ public class ShippingApplication {
 }
 ~~~
 
-Listener minh họa:
+Example listener:
 
 ~~~java
 package lab.shipping;
@@ -476,19 +476,19 @@ public class ShippingListener {
         containerFactory = "jmsListenerContainerFactory")
     public void onMessage(String orderId) {
         if (orderId.startsWith("FAIL:")) {
-            throw new IllegalStateException("Lỗi nghiệp vụ mô phỏng");
+            throw new IllegalStateException("Simulated business failure");
         }
-        // Demo chưa ghi DB. Production cần idempotency + DB commit.
+        // Demo does not write to DB. Production needs idempotency + DB commit.
         System.out.println("BUSINESS_SIMULATED orderId=" + orderId);
     }
 }
 ~~~
 
-Nếu code **catch exception rồi return bình thường**, container có thể **commit JMS ACK dù nghiệp vụ thất bại**. Không nuốt lỗi chỉ vì muốn giảm log. Với real DB, phải commit thay đổi nghiệp vụ trước khi ACK JMS; crash giữa hai commit có thể gây redelivery, nên consumer phải nhận diện trùng theo eventId.
+If code **catches exceptions and returns normally**, the container may **commit the JMS ACK even though business work failed**. Never swallow errors just to reduce log noise. With a real DB, commit business changes before JMS ACK; crashes between the two commits can cause redelivery, so consumers must deduplicate by `eventId`.
 
-## 9. Producer Spring JMS và sự khác biệt giữa send, receive, TTL
+## 9. Spring JMS producer and differences between send, receive, and TTL
 
-Sử dụng `JmsTemplate` cho producer:
+Using `JmsTemplate` for the producer:
 
 ~~~java
 package lab.shipping;
@@ -518,69 +518,69 @@ public class ShippingPublisher {
 }
 ~~~
 
-`convertAndSend` hoàn tất không có nghĩa consumer đã xử lý xong. Đó là một **mốc producer** theo semantics provider/client. Nếu timeout đúng khi broker trả response, kết quả có thể chưa rõ; giữ eventId ổn định để retry và dedup.
+`convertAndSend` returning does not mean the consumer has finished processing. It is a **producer milestone** governed by provider/client semantics. If a timeout strikes right as the broker returns its response, the outcome may be uncertain; preserve a stable `eventId` for retries and deduplication.
 
-`spring.jms.template.receive-timeout` chỉ áp dụng cho việc gọi `template.receive(queue)`/các phương thức receive đồng bộ liên quan; **không phải timeout của `template.convertAndSend`**. Nếu thiết lập JMS time-to-live (TTL) cho message, đó là **thời hạn tồn tại của message**, không phải kết nối mạng, thời gian consumer hoặc producer call timeout.
+`spring.jms.template.receive-timeout` applies only to calling `template.receive(queue)` and related synchronous receive methods; **it is not a timeout on `template.convertAndSend`**. Setting JMS time-to-live (TTL) on a message governs **message expiration**, not network connections, consumer duration, or producer call timeouts.
 
-## 10. Chạy thử và fault injection theo profile
+## 10. Testing and fault injection by profile
 
 ### 10.1. Local smoke test
 
-Với Artemis broker đã chạy, queue `shipping.commands` tồn tại và user có quyền, chạy:
+With an Artemis broker running, queue `shipping.commands` provisioned, and an authorized user, run:
 
 ~~~powershell
 $env:SPRING_PROFILES_ACTIVE = "local"
 $env:ARTEMIS_USER = "lab"
-$env:ARTEMIS_PASSWORD = "mat-khau-cua-lab"
+$env:ARTEMIS_PASSWORD = "lab-password"
 mvn spring-boot:run
 ~~~
 
-Quan sát:
+Observe:
 
-- Spring Boot xác nhận active profile là local.
-- Listener container được tạo và kết nối đến đúng broker.
-- Broker management cho thấy consumer gắn vào đúng queue.
-- Khi gọi `ShippingPublisher.publish(eventId, orderId)` từ một endpoint/test harness được cấp quyền, message vào queue; listener xử lý mẫu và commit JMS nếu thành công.
-- Với payload bắt đầu `FAIL:`, listener ném exception; quan sát redelivery/DLQ theo chính sách broker. Không phát thử poison message trên queue sản xuất.
+- Spring Boot confirms the active profile is `local`.
+- The listener container starts and connects to the right broker.
+- Broker management shows a consumer attached to the right queue.
+- When calling `ShippingPublisher.publish(eventId, orderId)` from an authorized endpoint/test harness, the message enters the queue; the listener processes it and commits JMS on success.
+- With a payload starting with `FAIL:`, the listener throws; observe redelivery/DLQ per broker policy. Never inject poison test messages into production queues.
 
-### 10.2. Thử TLS trước khi lên production
+### 10.2. Testing TLS before production
 
-Ở staging, triển khai URI TLS/truststore qua secret provider; kiểm tra độc lập:
+In staging, supply the TLS URI/truststore via your secret provider and verify independently:
 
-1. Đúng host và port acceptor, không dùng loopback sai namespace.
-2. Acceptor hỗ trợ Core và có TLS.
-3. Certificate chain được truststore tin, SAN đúng tên DNS.
-4. Đăng nhập broker hợp lệ.
-5. Quyền `send`/`consume` khớp address.
-6. Khi broker restart, listener phục hồi theo policy; redelivery không tạo tác dụng nghiệp vụ trùng.
+1. Correct host and acceptor port, no cross-namespace loopback.
+2. Acceptor supports Core and has TLS enabled.
+3. Certificate chain is trusted by the truststore, and SAN matches DNS name.
+4. Broker login succeeds.
+5. `send`/`consume` permissions match the address.
+6. On broker restart, the listener recovers per policy; redeliveries cause no duplicate business effects.
 
-### 10.3. Ma trận chẩn đoán
+### 10.3. Diagnostic matrix
 
-| Thử nghiệm | Kỳ vọng / cách phân loại |
+| Test | Expected result / classification |
 |---|---|
-| Thiếu `ARTEMIS_HOST` ở prod | Property không đủ để tạo URL hợp lệ; không fallback về local |
-| Dùng nhầm `localhost` trong container | Lỗi kết nối TCP/DNS; sửa service discovery |
-| Acceptor chỉ AMQP/OpenWire | Artemis native Core client không khớp protocol |
-| Broker TLS, client plaintext | TLS/transport handshake lỗi |
-| Truststore không có CA | Không xác thực được certificate chain |
-| URL host khác SAN | Hostname verification thất bại |
-| Sai broker user/password | Authentication failed |
-| Đúng user nhưng thiếu role consume | Authorization denied |
-| Queue không có/route sai | Listener có thể không nhận hoặc bị lỗi theo broker policy |
-| `spring.jms.template.receive-timeout` giảm từ 3s còn 1s | Chỉ thay thời gian chờ lệnh receive đồng bộ |
-| `setCallTimeout` nhỏ hơn độ trễ broker | Có thể báo timeout với kết quả gửi không chắc chắn |
-| Broker mất kết nối rồi trở lại | Kiểm tra client reconnect, Spring listener recovery, redelivery |
-| Downstream HTTP treo | Cần deadline HTTP riêng; listener receive-timeout không sửa được |
+| Missing `ARTEMIS_HOST` in prod | Property fails to form a valid URL; no fallback to local |
+| Misused `localhost` inside container | TCP/DNS connection failure; fix service discovery |
+| Acceptor allows only AMQP/OpenWire | Artemis native Core client protocol mismatch |
+| Broker TLS, client plaintext | TLS/transport handshake error |
+| Truststore lacks CA | Certificate chain validation fails |
+| URL host differs from SAN | Hostname verification fails |
+| Wrong broker user/password | Authentication failed |
+| Valid user lacking `consume` role | Authorization denied |
+| Missing queue/wrong route | Listener fails to receive or errors per broker policy |
+| `spring.jms.template.receive-timeout` lowered 3s → 1s | Alters only synchronous receive wait time |
+| `setCallTimeout` smaller than broker latency | Can throw timeout with uncertain send outcome |
+| Broker disconnects and returns | Verify client reconnect, Spring listener recovery, redelivery |
+| Downstream HTTP hangs | Requires HTTP-specific deadline; listener receive-timeout cannot fix it |
 
-Không giải quyết **TLS handshake failure** bằng cách tăng `receiveTimeout`. Không giải quyết **authentication failed** bằng cách giảm connection TTL. Không giải quyết message duplicate bằng cách chặn mọi retry.
+Never resolve **TLS handshake failures** by raising `receiveTimeout`. Never resolve **authentication failures** by lowering connection TTL. Never avoid duplicate messages by banning all retries.
 
-## 11. Đối chiếu cấu hình khi dùng ActiveMQ Classic
+## 11. Configuration comparison when using ActiveMQ Classic
 
-Với ứng dụng được xây bằng **ActiveMQ Classic client** tương thích phiên bản Spring Boot đang dùng, nhóm property khác Artemis:
+For an application built with an **ActiveMQ Classic client** compatible with your Spring Boot version, the property namespace differs from Artemis:
 
 ~~~yaml
-# Dành cho ứng dụng dùng starter/client Classic,
-# KHÔNG ghép vào cấu hình Artemis native của ví dụ chính.
+# For applications using the Classic starter/client;
+# DO NOT merge into the main example's Artemis native config.
 spring:
   activemq:
     broker-url: "tcp://classic-broker.internal:61616"
@@ -588,22 +588,22 @@ spring:
     password: "${CLASSIC_PASSWORD}"
 ~~~
 
-Những khác biệt phải kiểm tra:
+Differences to verify:
 
-- Starter phù hợp có thể là `spring-boot-starter-activemq`, không phải Artemis starter.
-- OpenWire transport của Classic và Core transport của Artemis khác nhau; một URL `tcp://` không chứng minh chúng tương thích.
-- Classic cũ có client `javax.jms`; Spring Boot 3 dùng `jakarta.jms`. Chọn bộ client tương thích, không thay package/import một cách tùy tiện.
-- TLS URL/options, reconnect, send sync/async, prefetch và redelivery policy của Classic có tên/cơ chế riêng. **Không copy `sslEnabled`/`trustStorePath` trong Artemis URL sang Classic và mặc định chạy được.**
-- Các API chung của Spring JMS như `JmsTemplate` và listener container vẫn có cách dùng tương tự; phần vendor-specific phải được cấu hình theo provider đã chọn.
+- The appropriate starter is `spring-boot-starter-activemq`, not the Artemis starter.
+- Classic's OpenWire transport and Artemis's Core transport differ; a `tcp://` URL does not prove compatibility.
+- Legacy Classic used `javax.jms`; Spring Boot 3 uses `jakarta.jms`. Pick a compatible client rather than arbitrarily rewriting packages/imports.
+- Classic TLS URLs/options, reconnects, sync/async sends, prefetch, and redelivery policies have distinct names and mechanics. **Do not copy `sslEnabled`/`trustStorePath` from an Artemis URL into Classic assuming it works.**
+- Shared Spring JMS APIs like `JmsTemplate` and listener containers work similarly; vendor-specific settings must match the chosen provider.
 
-Nếu Artemis broker mở acceptor tương thích OpenWire cho một Classic client, ứng dụng đó vẫn mang **cấu hình client Classic**, không chuyển sang `spring.artemis.*` chỉ vì tên broker.
+If an Artemis broker exposes an OpenWire-compatible acceptor to a Classic client, that application still uses **Classic client configuration**, never switching to `spring.artemis.*` merely because the broker is Artemis.
 
-## 12. Những sai lầm cấu hình khó phát hiện
+## 12. Subtle configuration pitfalls
 
-### 12.1. Có default mật khẩu hoặc endpoint production sai
+### 12.1. Default passwords or wrong production endpoints
 
 ~~~yaml
-# KHÔNG nên là default dùng được trong production:
+# SHOULD NOT be usable defaults in production:
 spring:
   artemis:
     broker-url: "tcp://localhost:61616"
@@ -611,91 +611,91 @@ spring:
     password: admin
 ~~~
 
-Thay bằng profile rõ ràng và biến bắt buộc. Không coi file `application-prod.yml` là secret store; nó vẫn thường nằm trong Git/JAR.
+Replace with explicit profiles and required variables. Never treat `application-prod.yml` as a secret store; it is usually baked into Git/JARs.
 
-### 12.2. Tắt TLS validation
+### 12.2. Disabling TLS validation
 
-Các tùy chọn như `trustAll=true`, `verifyHost=false` hoặc bỏ qua certificate checks có thể khiến connection “thành công” nhưng làm mất đảm bảo danh tính server. Trong production, sửa CA chain, SAN hoặc host name.
+Options like `trustAll=true`, `verifyHost=false`, or skipping certificate checks may make connections "succeed" while stripping server identity verification. In production, fix the CA chain, SAN, or hostname.
 
-### 12.3. Một biến timeout áp cho mọi chỗ
+### 12.3. Using one timeout variable for everything
 
-- `receive-timeout` của JmsTemplate không giới hạn listener callback.
-- Recovery interval Spring JMS không phải reconnectAttempts của Artemis client.
-- Call timeout không là message TTL.
-- Connection TTL không là DB/HTTP deadline.
-- TCP connect timeout không xác định trạng thái transaction nghiệp vụ.
+- `JmsTemplate`'s `receive-timeout` does not bound listener callbacks.
+- Spring JMS recovery interval is not the Artemis client's `reconnectAttempts`.
+- Call timeout is not message TTL.
+- Connection TTL is not a DB/HTTP deadline.
+- TCP connect timeout does not determine business transaction status.
 
-### 12.4. Tăng concurrency trong khi lỗi là một hot group
+### 12.4. Increasing concurrency when the bottleneck is a hot group
 
-Nếu nhiều message của cùng `JMSXGroupID` chỉ được đưa đến một owner để bảo toàn thứ tự, tăng `spring.jms.listener.max-concurrency` không làm nhóm đó xử lý đồng thời. Nếu bottleneck là DB connection pool, tăng listener cũng có thể làm hệ tệ hơn.
+If messages sharing a `JMSXGroupID` are pinned to a single owner to preserve ordering, raising `spring.jms.listener.max-concurrency` will not parallelize that group. If the bottleneck is the DB connection pool, adding listeners can even degrade stability.
 
-### 12.5. Tạo custom ConnectionFactory nhưng chờ Boot tự bind
+### 12.5. Defining a custom ConnectionFactory while expecting Boot binding
 
-Khi `@Bean ConnectionFactory` đã được tự khai báo, đừng nghĩ Boot luôn lấy `spring.artemis.broker-url` và sửa bean đó. Phải xác định **đúng property được custom bean dùng** và kiểm thử effective configuration.
+Once a `@Bean ConnectionFactory` is manually declared, do not assume Boot applies `spring.artemis.broker-url` to it. Identify **the exact properties read by the custom bean** and test the effective configuration.
 
-### 12.6. Ứng dụng ready nhưng listener không khỏe
+### 12.6. Application ready while listeners are unhealthy
 
-Spring ApplicationContext khởi động hoặc HTTP health trả OK chưa chắc listener đã kết nối broker và xử lý được message. Với hệ phụ thuộc JMS, cần monitoring consumer count, oldest message age, redelivery và health/recovery policy rõ ràng.
+A started Spring `ApplicationContext` or OK HTTP health check does not guarantee listeners are connected to the broker and processing messages. For JMS-dependent systems, monitor consumer counts, oldest message age, redelivery, and explicit health/recovery policies.
 
-## 13. Runbook triển khai an toàn
+## 13. Safe deployment runbook
 
-**Bước 1 — kiểm tra nguồn cấu hình.** Xác định active profile, các environment variables và config mount. Chỉ log tên profile/host đã redact; không in password, URL có secret hoặc nội dung truststore.
+**Step 1 — inspect configuration sources.** Verify active profiles, environment variables, and mounted configs. Log only redacted profile/host names; never print passwords, URLs containing secrets, or truststore contents.
 
-**Bước 2 — xác minh broker endpoint.** DNS, service name, port, acceptor protocol CORE, firewall, network policy và container namespace.
+**Step 2 — verify broker endpoint.** DNS, service name, port, CORE acceptor protocol, firewalls, network policies, and container namespaces.
 
-**Bước 3 — xác minh TLS.** Truststore, SAN, CA chain, certificate expiry, server-auth hay mTLS, version/cipher. Không disable hostname verification.
+**Step 3 — verify TLS.** Truststore, SANs, CA chain, certificate expiration, server-auth vs. mTLS, TLS versions/ciphers. Never disable hostname verification.
 
-**Bước 4 — xác minh credential/RBAC.** User/password riêng theo service, role send/consume, secret rotation và số auth failures.
+**Step 4 — verify credentials/RBAC.** Dedicated per-service user/password, send/consume roles, secret rotation, and auth failure counts.
 
-**Bước 5 — đối chiếu từng timeout.** Ghi rõ giá trị, đơn vị, owner, thao tác mà timeout áp dụng và expected recovery. Tránh cấu hình vô hạn không có giám sát.
+**Step 5 — reconcile every timeout.** Document value, unit, owner, target operation, and expected recovery. Avoid unmonitored infinite waits.
 
-**Bước 6 — kiểm thử ngắt kết nối.** Broker restart, lost network, timeout khi send/commit, consumer crash và delayed downstream. Kiểm tra trạng thái không chắc chắn của producer, redelivery và business idempotency.
+**Step 6 — test disconnections.** Broker restarts, network loss, send/commit timeouts, consumer crashes, and slow downstream calls. Verify producer uncertain-outcome handling, redelivery, and business idempotency.
 
-**Bước 7 — nghiệm thu quan sát.** Theo dõi kết nối/listener consumer count, queue age, enqueue/dequeue, message redelivery, DLQ, TLS/auth failures, p95/p99 xử lý. Không chỉ nhìn “connection succeeded”.
+**Step 7 — validate observability.** Monitor connection/listener consumer counts, queue age, enqueue/dequeue rates, redeliveries, DLQs, TLS/auth failures, and p95/p99 processing latency. Never stop at "connection succeeded."
 
-## 14. Câu hỏi kiểm tra
+## 14. Verification questions
 
-**1. Đặt `spring.jms.template.receive-timeout=2s` có giết callback `@JmsListener` sau 2 giây không?**  
-Không. Đây là timeout receive đồng bộ của `JmsTemplate`. Business handler cần HTTP/DB timeout riêng và cách rollback/retry phù hợp.
+**1. Does setting `spring.jms.template.receive-timeout=2s` kill a `@JmsListener` callback after 2 seconds?**  
+No. That is `JmsTemplate`'s synchronous receive timeout. Business handlers need their own HTTP/DB timeouts and proper rollback/retry handling.
 
-**2. TLS handshake thành công nhưng listener bị từ chối `consume` có mâu thuẫn không?**  
-Không. TLS, broker authentication và authorization là các lớp độc lập.
+**2. Is it contradictory if the TLS handshake succeeds yet the listener is denied `consume`?**  
+No. TLS, broker authentication, and authorization are independent layers.
 
-**3. Client báo timeout khi producer gửi persistent message; có thể kết luận message chắc chắn chưa đến broker?**  
-Không. Broker có thể đã xử lý trước khi response mất. Retry phải giữ eventId và consumer idempotent.
+**3. The client reports a timeout when the producer sends a persistent message; can you conclude the message definitely did not reach the broker?**  
+No. The broker may have processed it before the response was lost. Retries must keep `eventId`, and consumers must be idempotent.
 
-**4. Một custom `ConnectionFactory` bean đọc `app.artemis-client.url`. Đổi `spring.artemis.broker-url` có chắc đổi endpoint không?**  
-Không. Custom bean chỉ dùng các property nó thật sự đọc.
+**4. A custom `ConnectionFactory` bean reads `app.artemis-client.url`. Will changing `spring.artemis.broker-url` change its endpoint?**  
+No. A custom bean uses only the properties it actually reads.
 
-**5. Bật `reconnectAttempts=10` tạo được broker HA chưa?**  
-Chưa. Cần broker topology/backup, HA/failover configuration và recovery test thực tế.
+**5. Does enabling `reconnectAttempts=10` give you broker HA?**  
+No. You need broker topology/backups, HA/failover configuration, and real recovery testing.
 
-**6. Vì sao không bỏ password truststore thẳng trong URI rồi log URL khi startup?**  
-URI đã nội suy có thể lộ credential; cần secret management và redaction.
+**6. Why not put the truststore password straight into the URI and log the URL on startup?**  
+An interpolated URI can leak credentials; use proper secret management and redaction.
 
-**7. Khi chạy Spring Boot trong container, URL `tcp://127.0.0.1:61616` trỏ tới đâu?**  
-Trỏ vào network namespace của container worker, không tự trỏ tới broker container khác.
+**7. When running Spring Boot in a container, where does `tcp://127.0.0.1:61616` point?**  
+It points to the worker container's own network namespace, not another broker container.
 
-## 15. Checklist trước deploy
+## 15. Pre-deployment checklist
 
-- [ ] Đúng starter/client và JMS namespace cho Artemis hoặc Classic.
-- [ ] Profile local/staging/prod được khai báo và kích hoạt rõ ràng.
-- [ ] Base config không có credential/URL production giả định.
-- [ ] Broker URL dùng đúng DNS, port, namespace và protocol acceptor.
-- [ ] Broker user/password cấp qua secret provider, có role tối thiểu.
-- [ ] TLS bật cả client và server, verify hostname, truststore hợp lệ.
-- [ ] Phân biệt broker auth và TLS client cert/mTLS.
-- [ ] Không log URL chứa truststore password hoặc expose Actuator config public.
-- [ ] Mọi timeout có lớp, đơn vị và mục tiêu rõ ràng.
-- [ ] Reconnect/recovery có giới hạn và được thử với broker restart.
-- [ ] Listener transaction/rollback phù hợp; lỗi nghiệp vụ không bị nuốt.
-- [ ] Producer retry giữ event ID, consumer idempotent.
-- [ ] Nếu tự tạo ConnectionFactory, đã xác minh thuộc tính thực sự được bind.
-- [ ] Đã thử sai DNS, sai password, sai SAN, mất broker và consumer redelivery.
-- [ ] Có metrics: consumer count, queue age, error/timeout rate, redelivery và DLQ.
+- [ ] Correct starter/client and JMS namespace for Artemis or Classic.
+- [ ] `local`/`staging`/`prod` profiles defined and activated explicitly.
+- [ ] Base configuration contains no assumed production credentials or URLs.
+- [ ] Broker URL uses valid DNS, port, namespace, and acceptor protocol.
+- [ ] Broker user/password provided by a secret provider with least-privilege roles.
+- [ ] TLS enabled on both client and server, hostname verified, truststore valid.
+- [ ] Distinguished broker authentication from TLS client certs/mTLS.
+- [ ] Never log URLs containing truststore passwords or expose Actuator config publicly.
+- [ ] Every timeout has a clear layer, unit, and target.
+- [ ] Reconnect/recovery is bounded and tested across broker restarts.
+- [ ] Listener transactions/rollback configured properly; business errors are not swallowed.
+- [ ] Producer retries preserve event IDs; consumers are idempotent.
+- [ ] If using a custom ConnectionFactory, verified which properties are actually bound.
+- [ ] Tested wrong DNS, wrong password, wrong SAN, broker outage, and consumer redelivery.
+- [ ] Metrics cover consumer count, queue age, error/timeout rates, redelivery, and DLQ.
 
-## 16. Kết luận
+## 16. Conclusion
 
-**Profile xác định cấu hình nào có hiệu lực; URL và TLS xác định endpoint cùng danh tính broker; user/password và role xác định quyền; timeout xác định ranh giới của từng thao tác.** Không dùng một giá trị `timeout` để thay thế mọi deadline, cũng không coi TLS thành công là đã được cấp quyền xử lý queue.
+**Profiles decide which configuration takes effect; URLs and TLS establish the endpoint and broker identity; user/password and roles enforce permissions; timeouts bound individual operations.** Never use a single `timeout` setting to stand in for every deadline, and never mistake a successful TLS handshake for queue access rights.
 
-Với Spring Boot và Artemis, nên ưu tiên cấu hình chuẩn `spring.artemis.*` và `spring.jms.*` khi đáp ứng đủ nhu cầu; chỉ tạo native ConnectionFactory riêng khi cần API provider-specific và kiểm soát được việc override. Dù cấu hình tốt đến đâu, **send thành công hoặc reconnect thành công vẫn không chứng minh nghiệp vụ consumer đã hoàn tất**: transaction, idempotency, redelivery/DLQ và vận hành phải được kiểm chứng riêng.
+With Spring Boot and Artemis, prefer standard `spring.artemis.*` and `spring.jms.*` configuration when sufficient; create a custom native `ConnectionFactory` only when provider-specific APIs are required and override behavior is controlled. Regardless of how clean configuration looks, **a successful send or reconnect still does not prove consumer business completion**: transactions, idempotency, redelivery/DLQ, and operations must be verified independently.

@@ -1,14 +1,14 @@
-# Tham chiếu bằng khóa và nhúng dữ liệu
+# Key Referencing vs. Data Embedding
 
-Một đơn hàng cần hiển thị tên sản phẩm và đơn giá tại thời điểm khách đặt mua. Trong khi đó, thông tin sản phẩm ở danh mục có thể thay đổi nhiều lần: đổi tên, thay giá, ngừng bán hoặc xóa khỏi trang mua hàng. Nếu đơn hàng chỉ giữ **productId** rồi đọc toàn bộ thông tin từ danh mục hiện tại, hóa đơn cũ có nguy cơ hiển thị sai. Nếu đơn hàng sao chép cả hồ sơ sản phẩm, hệ thống lại dễ dư thừa dữ liệu và khó đồng bộ. Đây là bài toán điển hình của hai cách tổ chức quan hệ giữa dữ liệu: **tham chiếu bằng khóa (reference)** và **nhúng dữ liệu (embedding)**.
+An order needs to display the product name and unit price at the time the customer placed the order. Meanwhile, product information in the catalog can change many times: renamed, repriced, discontinued, or removed from the storefront. If the order stores only **productId** and reads everything from the current catalog, old invoices risk displaying wrong details. If the order copies the entire product record, the system risks data redundancy and synchronization headaches. This is the classic problem behind two ways of organizing relationships between data: **key referencing (reference)** and **data embedding (embedding)**.
 
-Bài học thuộc chương **Định danh và quan hệ** của **DATA_PERSISTENCE_FUNDAMENTALS**. Người học sẽ thiết kế quan hệ bền vững giữa các thực thể, so sánh mô hình quan hệ và mô hình tài liệu, tổ chức truy cập persistence trong Java, xử lý cập nhật đồng thời, tiến hóa schema, bảo mật và hiệu năng. Trọng tâm là hiểu **ngữ nghĩa và vòng đời dữ liệu** trước khi chọn cấu trúc lưu trữ.
+This lesson belongs to the **Identity and Relationships** chapter of **DATA_PERSISTENCE_FUNDAMENTALS**. Learners will design durable relationships between entities, compare relational and document models, organize persistence access in Java, handle concurrent updates, schema evolution, security, and performance. The focus is understanding **data semantics and lifecycles** before choosing storage structures.
 
-## 1. Hai cách biểu diễn quan hệ
+## 1. Two Ways to Represent Relationships
 
-Xét hai thực thể: sản phẩm **P17** và đơn hàng **O101**.
+Consider two entities: product **P17** and order **O101**.
 
-**Tham chiếu bằng khóa:** bản ghi đơn hàng hoặc dòng đơn hàng lưu định danh sản phẩm và truy cập sản phẩm khi cần.
+**Key referencing:** the order record or order line stores the product identifier and looks up the product when needed.
 
 ~~~json
 {
@@ -19,7 +19,7 @@ Xét hai thực thể: sản phẩm **P17** và đơn hàng **O101**.
 }
 ~~~
 
-**Nhúng dữ liệu:** đối tượng cha chứa trực tiếp thông tin mà nó cần dùng, thường là một giá trị con hoặc bản chụp của thực thể khác.
+**Data embedding:** the parent object directly holds the information it needs, typically a child value or a snapshot of another entity.
 
 ~~~json
 {
@@ -29,7 +29,7 @@ Xét hai thực thể: sản phẩm **P17** và đơn hàng **O101**.
       "productId": "P17",
       "quantity": 2,
       "productSnapshot": {
-        "name": "Sổ tay A5",
+        "name": "Notebook A5",
         "unitPriceMinor": 45000,
         "currency": "VND"
       }
@@ -38,56 +38,56 @@ Xét hai thực thể: sản phẩm **P17** và đơn hàng **O101**.
 }
 ~~~
 
-Trong ví dụ thứ hai, đơn hàng vẫn **tham chiếu** sản phẩm qua **productId**, đồng thời **nhúng bản chụp** tên và giá tại thời điểm đặt hàng. Hai kỹ thuật không loại trừ nhau.
+In the second example, the order still **references** the product via **productId**, while **embedding a snapshot** of the name and price at checkout time. The two techniques are not mutually exclusive.
 
-Phân biệt ba câu hỏi:
+Distinguish three questions:
 
-- **Dữ liệu thuộc về ai?** Sản phẩm trong danh mục có vòng đời riêng; bản chụp giá trong đơn thuộc ngữ cảnh đơn hàng.
-- **Ứng dụng cần trạng thái nào?** Thông tin sản phẩm hiện tại hay thông tin đã được xác nhận trong quá khứ?
-- **Quan hệ được đảm bảo ở đâu?** Cơ sở dữ liệu có khóa ngoại hay ứng dụng cần tự kiểm tra và đối soát?
+- **Who owns the data?** The catalog product has its own lifecycle; the price snapshot inside the order belongs to the order context.
+- **Which state does the application need?** Current product details or details confirmed in the past?
+- **Where is the relationship enforced?** Does the database have foreign keys, or must the application validate and reconcile?
 
-Một trường mang tên **productId** không tự tạo ràng buộc toàn vẹn. Ràng buộc thực tế phụ thuộc cơ chế của kho lưu trữ và cách thiết kế chương trình.
+A field named **productId** does not create an integrity constraint on its own. Actual enforcement depends on the storage engine's capabilities and how the program is designed.
 
-## 2. Tham chiếu bằng khóa: giữ định danh để kết nối
+## 2. Key Referencing: Keeping Identifiers to Connect Data
 
-Tham chiếu thường là một ID ổn định như **customer_id**, **product_id** hoặc một khóa ghép gồm **tenant_id + entity_id**. Mô hình quan hệ sử dụng khóa ngoại; kho tài liệu có thể lưu một trường ID và thực hiện tra cứu bổ sung.
+A reference is usually a stable ID like **customer_id**, **product_id**, or a composite key such as **tenant_id + entity_id**. Relational models use foreign keys; document stores may store an ID field and perform secondary lookups.
 
-Ví dụ logic:
+Logical example:
 
 ~~~text
 PRODUCTS
-P17 -> name="Sổ tay A5", currentPrice=45000
+P17 -> name="Notebook A5", currentPrice=45000
 
 ORDER_ITEMS
 (O101, line 1) -> productId=P17, quantity=2
 (O102, line 1) -> productId=P17, quantity=1
 ~~~
 
-Khi đổi tên sản phẩm ở bản ghi danh mục, mọi nơi **chủ động đọc dữ liệu hiện tại** theo ID sẽ thấy tên mới. Không cần sao chép bản cập nhật vào hàng nghìn dòng đơn hàng.
+When renaming the product in the catalog record, every place **actively reading current data** by ID sees the new name. There is no need to rewrite thousands of order lines.
 
-### Thuận lợi
+### Advantages
 
-1. **Một nơi giữ trạng thái hiện tại:** tránh các bản sao bất đồng bộ của dữ liệu thường xuyên thay đổi.
-2. **Tái sử dụng thực thể:** nhiều đơn hàng cùng tham chiếu một sản phẩm hoặc nhiều bài viết cùng tham chiếu một tác giả.
-3. **Quan hệ nhiều-nhiều rõ ràng:** dùng bảng liên kết hoặc tập định danh, thay vì nhân bản cả thực thể.
-4. **Cập nhật hợp lý:** sửa một sản phẩm không bắt buộc ghi lại tất cả đơn hàng chứa nó.
-5. **Khả năng bảo vệ toàn vẹn:** cơ sở dữ liệu quan hệ có thể dùng **FOREIGN KEY** ngăn tham chiếu mồ côi.
+1. **Single source of current state:** avoids out-of-sync copies of frequently changing data.
+2. **Entity reuse:** many orders reference one product, or many articles reference one author.
+3. **Clean many-to-many relationships:** uses join tables or identifier sets instead of duplicating full entities.
+4. **Reasonable updates:** editing a product does not force rewriting every order containing it.
+5. **Integrity enforcement:** relational databases can use **FOREIGN KEY** constraints to prevent orphan references.
 
-### Chi phí và giới hạn
+### Costs and Limitations
 
-- Khi đọc cả cha lẫn thông tin liên quan, có thể cần **JOIN**, nhiều query hoặc nhiều lần gọi dịch vụ.
-- **N+1 query** xuất hiện nếu lấy N đơn hàng rồi truy vấn từng sản phẩm riêng lẻ.
-- Trong hệ phân tán, tham chiếu sang dịch vụ khác tạo phụ thuộc mạng, độ trễ và nguy cơ lỗi tạm thời.
-- Nếu thực thể được tham chiếu bị xóa hoặc không còn quyền truy cập, mã tham chiếu có thể không giải được.
-- Tham chiếu tới **dữ liệu hiện tại** không bảo toàn thông tin lịch sử tại thời điểm phát sinh giao dịch.
+- Reading both parent and related details may require **JOINs**, extra queries, or extra service calls.
+- **N+1 queries** occur when fetching N orders and then querying each product individually.
+- In distributed systems, referencing another service introduces network dependencies, latency, and transient failure risks.
+- If the referenced entity is deleted or access is revoked, the reference ID may become unresolvable.
+- Referencing **current data** does not preserve historical state at transaction time.
 
-**Lưu ý:** Khi cần lưu quan hệ, không nên mặc định dùng khóa tự nhiên dễ thay đổi (như email hoặc tên sản phẩm). Một ID bất biến thường giúp liên kết ổn định hơn. Nếu dùng khóa ghép, cần bảo vệ đầy đủ các thành phần khóa, đặc biệt ranh giới tenant.
+**Note:** When storing relationships, avoid mutable natural keys (such as email or product name) by default. An immutable ID usually keeps links more stable. When using composite keys, protect all key components—especially tenant boundaries.
 
-## 3. Nhúng dữ liệu: giữ giá trị cạnh nơi sử dụng
+## 3. Data Embedding: Keeping Values Beside Where They Are Used
 
-Nhúng là lưu một phần dữ liệu phụ thuộc vào bản ghi cha. Trong document database, nhúng thường thể hiện bằng object hoặc mảng con. Trong RDBMS, dữ liệu con có thể nằm ở cột cùng bảng, ở kiểu **JSON/JSONB**, hoặc trong bảng phụ thuộc được quản lý cùng transaction. Cần phân biệt **khái niệm nhúng theo mô hình** với **cách biểu diễn vật lý** của từng hệ quản trị.
+Embedding stores dependent data inside the parent record. In document databases, embedding usually appears as nested objects or arrays. In an RDBMS, child data may sit in columns of the same table, in **JSON/JSONB** columns, or in a dependent table managed within the same transaction. Distinguish **conceptual modeling embedding** from **physical representation** in a given DBMS.
 
-Ví dụ document đơn hàng:
+Example order document:
 
 ~~~json
 {
@@ -100,7 +100,7 @@ Ví dụ document đơn hàng:
       "lineNo": 1,
       "catalogProductId": "P17",
       "productSnapshot": {
-        "displayName": "Sổ tay A5",
+        "displayName": "Notebook A5",
         "unitPriceMinor": 45000,
         "currency": "VND"
       },
@@ -110,78 +110,78 @@ Ví dụ document đơn hàng:
 }
 ~~~
 
-Tên và đơn giá được **chụp lại khi chốt đơn**. Chúng không còn đóng vai trò là bản sao cần đồng bộ theo danh mục. Nếu tên sản phẩm đổi sau một tuần, hóa đơn vẫn giữ tên đã xác nhận. Đây là **nhúng có chủ đích vì ngữ nghĩa lịch sử**.
+The name and unit price are **captured when placing the order**. They no longer act as copies requiring catalog synchronization. If the product name changes a week later, the invoice keeps the confirmed name. This is **intentional embedding for historical semantics**.
 
-### Khi nhúng thường phù hợp
+### When Embedding Usually Fits Well
 
-- Dữ liệu con là **value object** có ý nghĩa trong phạm vi thực thể cha, ví dụ địa chỉ giao hàng tại thời điểm đặt đơn.
-- Con có **vòng đời phụ thuộc** cha, thường được tạo, chỉnh sửa, xóa cùng cha.
-- Con có số lượng **được giới hạn hợp lý**, ví dụ vài dòng thông tin cấu hình hoặc mảng nhỏ.
-- Phần lớn lượt đọc cần **toàn bộ nhóm dữ liệu** và backend xử lý thuận lợi việc đọc/cập nhật cùng đơn vị.
-- Yêu cầu nhất quán tập trung ở một **đơn vị cập nhật nguyên tử** được backend hỗ trợ.
+- Child data is a **value object** meaningful within the parent entity's scope, such as shipping address at order placement.
+- Children have a **lifecycle dependent** on the parent—typically created, edited, and deleted together with it.
+- The number of children is **reasonably bounded**, such as a few configuration entries or a small array.
+- Most reads need the **entire data group** and the backend handles reading/updating it as one unit efficiently.
+- Consistency requirements center on a single **atomic update unit** supported by the backend.
 
-### Khi nhúng gây vấn đề
+### When Embedding Causes Problems
 
-- Danh sách con tăng không giới hạn, ví dụ nhúng toàn bộ bình luận vào bài viết có hàng triệu bình luận.
-- Nhiều tiến trình cùng sửa các phần khác nhau của tài liệu lớn, làm tăng tranh chấp và chi phí ghi lại.
-- Thực thể con cần được truy vấn, phân trang, cấp quyền hoặc quản lý độc lập với cha.
-- Một giá trị thay đổi liên tục nhưng bị nhân bản trong quá nhiều cha, như **tồn kho hiện tại** của sản phẩm.
-- Giá trị phình to vượt giới hạn kích thước record/document của backend hoặc gây tốn băng thông khi chỉ cần một trường nhỏ.
+- Child lists grow unboundedly, e.g., embedding all comments inside an article that receives millions of comments.
+- Multiple processes concurrently edit different parts of a large document, increasing contention and rewrite cost.
+- Child entities need to be queried, paginated, authorized, or managed independently of the parent.
+- A rapidly changing value is duplicated across too many parents, such as a product's **current stock level**.
+- Values bloat past backend record/document size limits or waste bandwidth when only a small field is needed.
 
-**Đừng xem nhúng là “cứ sao chép càng nhiều càng nhanh”.** Mỗi bản sao đều có chi phí lưu trữ, cập nhật, bảo mật, migration và khôi phục.
+**Do not treat embedding as "copy more to go faster."** Every copy carries storage, update, security, migration, and recovery costs.
 
-## 4. Thực thể, value object và ranh giới vòng đời
+## 4. Entities, Value Objects, and Lifecycle Boundaries
 
-Một tiêu chí thiết kế hữu ích là phân biệt **entity** với **value object**.
+A useful design criterion is distinguishing an **entity** from a **value object**.
 
-- **Entity:** có danh tính và vòng đời riêng. Hai sản phẩm có cùng tên và giá vẫn có thể là hai sản phẩm khác nhau. Chúng thường được tham chiếu bằng ID.
-- **Value object:** được xác định bởi các thuộc tính mang giá trị, chẳng hạn cặp **số tiền + loại tiền** hoặc **địa chỉ giao hàng đã xác nhận**. Chúng thường phù hợp để nhúng trong thực thể sở hữu.
+- **Entity:** has its own identity and lifecycle. Two products with the same name and price can still be two different products. Entities are usually referenced by ID.
+- **Value object:** defined by its attribute values, such as an **amount + currency** pair or a **confirmed shipping address**. Value objects usually embed naturally inside their owning entity.
 
-Ví dụ, **Product** trong danh mục là một entity. **ProductSnapshot** nằm trong đơn là dữ liệu lịch sử: không cần cập nhật khi Product đổi giá. **OrderLine** có thể được xem là thành phần có danh tính cục bộ trong Order (ví dụ **lineNo**) để xử lý sửa/xóa dòng trước khi chốt.
+For example, **Product** in the catalog is an entity. **ProductSnapshot** inside an order is historical data: it should not update when Product changes price. **OrderLine** can be treated as a component with local identity inside Order (such as **lineNo**) to handle line edits/removals before confirmation.
 
 ~~~mermaid
 flowchart LR
-    P["Product P17<br/>Danh mục hiện tại"] -->|ID tham chiếu| L["OrderLine 1<br/>productId=P17"]
-    L -->|chứa| S["ProductSnapshot<br/>Tên và giá lúc mua"]
-    O["Order O101"] -->|sở hữu| L
+    P["Product P17<br/>Current catalog"] -->|Referenced ID| L["OrderLine 1<br/>productId=P17"]
+    L -->|contains| S["ProductSnapshot<br/>Name & price at purchase"]
+    O["Order O101"] -->|owns| L
 ~~~
 
-Ranh giới sở hữu quyết định quy tắc thay đổi: chỉnh **Product** không phải lý do để cập nhật **ProductSnapshot** của đơn đã hoàn tất. Nếu nghiệp vụ yêu cầu sửa đơn, đó là một **nghiệp vụ sửa đơn** với quy tắc và dấu vết riêng.
+Ownership boundaries dictate change rules: updating **Product** is no reason to modify **ProductSnapshot** on a finalized order. If business rules allow editing an order, that is a dedicated **order-amendment operation** with its own rules and audit trail.
 
-## 5. So sánh theo truy cập, cập nhật và toàn vẹn
+## 5. Comparing Access, Updates, and Integrity
 
-| Khía cạnh | Tham chiếu bằng khóa | Nhúng dữ liệu |
+| Aspect | Key Referencing | Data Embedding |
 |---|---|---|
-| Đọc thông tin liên quan | JOIN, lookup hoặc gọi thêm dịch vụ; có thể tối ưu bằng batch | Thường có sẵn khi đọc cha |
-| Sửa dữ liệu dùng chung | Một nơi giữ bản hiện tại | Có thể phải cập nhật nhiều bản sao, nếu chúng cần đồng bộ |
-| Bảo toàn trạng thái lịch sử | Phải có snapshot/version riêng | Phù hợp để giữ giá trị tại thời điểm phát sinh |
-| Quan hệ một-nhiều lớn | Thường dễ phân trang và quản lý riêng | Mảng lớn có thể gây phình và tranh chấp |
-| Quan hệ nhiều-nhiều | Dùng bảng liên kết/ID rõ ràng | Dễ nhân bản nhiều phía nếu nhúng cả thực thể |
-| Toàn vẹn tham chiếu | FK trong RDBMS; một số kho khác phải kiểm tra bằng ứng dụng | Quan hệ cha-con nội bộ đơn giản; tham chiếu ngoài vẫn cần kiểm tra |
-| Transaction | Có thể cần transaction liên bảng/nhiều key | Nếu toàn bộ nằm trong một đơn vị atomic, cập nhật nội bộ có thể thuận lợi |
-| Tiến hóa schema | Một bảng hoặc entity có thể đổi độc lập | Mọi snapshot/document đời cũ có thể cần bộ đọc tương thích |
-| Bảo mật | Cần ủy quyền cả khi đi theo tham chiếu | Dữ liệu nhạy cảm có thể bị sao chép sang nhiều bản ghi |
-| Hiệu năng | Tùy chỉ mục, JOIN, mạng, batching | Tùy kích thước tài liệu, chọn lọc trường, tần suất cập nhật |
+| Reading related info | JOIN, lookup, or extra service call; optimizable with batching | Usually present when reading parent |
+| Updating shared data | One place holds current state | May require updating many copies if they must stay synced |
+| Preserving historical state | Requires separate snapshot/versioning | Naturally suits capturing point-in-time values |
+| Large one-to-many | Usually easy to paginate and manage separately | Large arrays cause bloat and contention |
+| Many-to-many | Clear join table / ID lists | Easily duplicates both sides if full entities are embedded |
+| Referential integrity | FKs in RDBMS; some stores require application checks | Internal parent-child is simple; external references still need checks |
+| Transactions | May require cross-table/multi-key transactions | If contained in one atomic unit, internal updates can be convenient |
+| Schema evolution | One table or entity can evolve independently | Older embedded snapshots/documents may need compatible readers |
+| Security | Authorization needed even when following references | Sensitive data can get copied into many records |
+| Performance | Depends on indexes, JOINs, network, batching | Depends on document size, field projection, update frequency |
 
-Đây là các **xu hướng**, không phải cam kết chung. Một JOIN trên hệ quan hệ có chỉ mục tốt có thể nhanh hơn tải một document rất lớn. Ngược lại, trong hệ phân tán, việc phải gọi 4 dịch vụ để dựng một response có thể chậm hơn nhúng một snapshot nhỏ.
+These are **tendencies**, not universal guarantees. A well-indexed JOIN in a relational database can outperform loading a huge document. Conversely, in a distributed system, calling 4 services to assemble one response may be slower than embedding a small snapshot.
 
-## 6. Quan hệ một-một, một-nhiều và nhiều-nhiều
+## 6. One-to-One, One-to-Many, and Many-to-Many
 
-### Một-một (1:1)
+### One-to-One (1:1)
 
-Ví dụ **User** và **UserPreferences**. Nếu preferences nhỏ và luôn đọc/ghi cùng user, nhúng có thể đơn giản. Nếu preferences có quyền truy cập hoặc vòng đời riêng, có thể tách bảng/document và tham chiếu bằng **userId**.
+For example, **User** and **UserPreferences**. If preferences are small and always read/written with the user, embedding can be simple. If preferences have distinct access permissions or lifecycles, separating tables/documents and referencing via **userId** may make more sense.
 
-Không nên kết luận “1:1 thì luôn nhúng”: quyền truy cập, sự khác nhau về tần suất cập nhật và cách phân vùng có thể khiến việc tách hợp lý hơn.
+Do not conclude "1:1 always means embed": permissions, differing update frequencies, and partitioning can make separation preferable.
 
-### Một-nhiều (1:N)
+### One-to-Many (1:N)
 
-Ví dụ **Order** có vài **OrderLine**: nhúng nhiều dòng vào một đơn có thể thích hợp, tùy giới hạn kích thước của đơn. **Post** có hàng triệu **Comment**: nên cho comment có ID riêng và truy cập qua khóa ngoại/postId để phân trang, lọc và quản lý tải.
+For example, an **Order** with a few **OrderLine** items: embedding lines inside one order can work depending on order size limits. A **Post** with millions of **Comment** items: give comments their own IDs and access them via foreign key / postId for pagination, filtering, and load control.
 
-Một ranh giới quan trọng là **tăng trưởng có giới hạn không**. Dữ liệu tăng theo thời gian không nên được nhúng vô hạn chỉ vì API ban đầu cần hiển thị vài phần tử.
+A critical boundary is **whether growth is bounded**. Data that grows unboundedly over time should not be embedded forever merely because initial API views need a few elements.
 
-### Nhiều-nhiều (N:M)
+### Many-to-Many (N:M)
 
-Ví dụ **Student** và **Course**. Khi cả hai có vòng đời độc lập và một học viên tham gia nhiều khóa học, mô hình liên kết thường rõ ràng hơn:
+For example, **Student** and **Course**. When both have independent lifecycles and a student takes multiple courses, an association model is usually clearer:
 
 ~~~text
 students (student_id)
@@ -189,14 +189,14 @@ courses  (course_id)
 enrollments (student_id, course_id, enrolled_at, status)
 ~~~
 
-**Enrollment** có thể là một thực thể quan hệ chứa trạng thái học tập. Nhúng toàn bộ danh sách Course vào mỗi Student và toàn bộ danh sách Student vào mỗi Course sẽ làm dữ liệu lặp lại và phát sinh hai nơi cần đồng bộ.
+**Enrollment** can be a relational entity holding study status. Embedding the full Course list inside every Student and the full Student list inside every Course duplicates data and creates two places to keep in sync.
 
-## 7. Thiết kế kết hợp: tham chiếu dữ liệu hiện tại, nhúng snapshot lịch sử
+## 7. Hybrid Design: Reference Current Data, Embed Historical Snapshots
 
-Với nghiệp vụ đặt hàng, có hai nhu cầu khác nhau:
+In ordering workflows, there are two distinct needs:
 
-1. **Tham chiếu để biết sản phẩm nào đã được mua:** lưu **productId** ổn định và kiểm tra rằng sản phẩm thuộc tenant thích hợp.
-2. **Nhúng để biết điều gì đã được xác nhận khi mua:** lưu tên hiển thị, đơn giá, đơn vị tiền, thuế/giảm giá và thuộc tính cấu hình có ảnh hưởng đến nghĩa vụ giao hàng.
+1. **Reference to know which product was bought:** store stable **productId** and verify the product belongs to the right tenant.
+2. **Embed to know what was confirmed at purchase:** store display name, unit price, currency, taxes/discounts, and configuration attributes affecting fulfillment obligations.
 
 ~~~mermaid
 sequenceDiagram
@@ -204,22 +204,22 @@ sequenceDiagram
     participant A as Java Order Service
     participant DB as Database
     C->>A: Place order (productId, quantity)
-    A->>DB: Đọc sản phẩm và giá hợp lệ
-    DB-->>A: ID, tên, giá, tiền tệ
-    A->>A: Xây order line + snapshot
-    A->>DB: Ghi Order và OrderLine trong transaction
-    DB-->>A: Commit thành công
+    A->>DB: Read valid product and price
+    DB-->>A: ID, name, price, currency
+    A->>A: Build order line + snapshot
+    A->>DB: Write Order and OrderLine in transaction
+    DB-->>A: Commit succeeds
     A-->>C: orderId
-    Note over A,DB: Đổi giá danh mục sau này không đổi snapshot của đơn đã chốt
+    Note over A,DB: Later catalog price changes do not alter confirmed order snapshots
 ~~~
 
-**Lưu ý về nghiệp vụ:** giá hiển thị có thể khác giá thực thanh toán do chương trình khuyến mãi, thuế, vận chuyển, làm tròn hoặc thỏa thuận. Snapshot phải chứa **giá được xác nhận thực tế** và đủ dữ liệu để giải thích số tiền, không chỉ đơn giá danh mục. Cần chọn quy tắc làm tròn và kiểu số phù hợp; không sử dụng **double** làm cơ sở tính tiền.
+**Business note:** displayed catalog prices can differ from final paid amounts due to promotions, taxes, shipping, rounding, or agreements. Snapshots must capture **the actual confirmed price** and sufficient breakdown to explain the amount, not solely catalog list price. Choose appropriate rounding rules and numeric types; never use **double** for monetary calculations.
 
-**Về đồng thời:** nếu giá có thể đổi giữa lúc đọc và lúc commit đơn, ứng dụng phải quy định thời điểm khóa giá hoặc cơ chế kiểm tra phiên bản. Ví dụ SQL dưới đây dùng khóa đọc thích hợp cho một luồng tối giản; hệ thống thanh toán thực tế còn cần giải quyết báo giá, tồn kho, thanh toán và idempotency.
+**On concurrency:** if prices can change between reading and committing the order, the application must define a price-lock moment or version check. The SQL example below uses row share locking suited to a minimal flow; real checkout systems also address quotes, inventory, payment, and idempotency.
 
-## 8. Ví dụ cơ sở dữ liệu quan hệ với khóa ngoại và snapshot
+## 8. Relational Database Example with Foreign Keys and Snapshots
 
-Dưới đây là schema PostgreSQL. Mỗi tenant có sản phẩm và đơn hàng riêng; khóa ghép đảm bảo một dòng đơn không được trỏ tới sản phẩm thuộc tenant khác.
+Below is a PostgreSQL schema. Each tenant owns its own products and orders; composite keys ensure an order line cannot point to a product belonging to another tenant.
 
 ~~~sql
 CREATE TABLE products (
@@ -262,15 +262,15 @@ CREATE INDEX idx_order_items_product
     ON order_items (tenant_id, product_id);
 ~~~
 
-**Giải thích từng phần:**
+**Part-by-part explanation:**
 
-- **product_id** là tham chiếu tới entity Product; **product_name_at_order**, **unit_price_minor_at_order** và **currency_at_order** là bản chụp nghiệp vụ được lưu cùng OrderItem.
-- Khóa ngoại ghép **(tenant_id, product_id)** kiểm tra phạm vi tenant tại cơ sở dữ liệu. Chỉ thêm trường **tenant_id** mà không ràng buộc FK đúng cặp sẽ chưa đủ.
-- PK của **order_items** chứa **line_no** để phân biệt nhiều dòng trong một đơn, kể cả hai dòng có cùng productId nhưng cấu hình khác nhau.
-- FK tới Product mặc định không cho xóa Product khi còn được tham chiếu, trừ khi có hành động hoặc thay đổi ràng buộc. Có thể áp dụng **ngừng bán/soft delete** cho danh mục và giữ bản ghi Product để bảo toàn quan hệ lịch sử.
-- Chỉ mục phụ trên **(tenant_id, product_id)** giúp các đường truy vấn ngược từ sản phẩm sang các dòng đơn; chỉ mục cần được lựa chọn theo workload thực tế.
+- **product_id** references the Product entity; **product_name_at_order**, **unit_price_minor_at_order**, and **currency_at_order** are the business snapshot stored alongside OrderItem.
+- The composite foreign key **(tenant_id, product_id)** enforces tenant scope in the database. Merely adding a **tenant_id** column without pairing it in the FK would be insufficient.
+- The PK of **order_items** includes **line_no** to distinguish multiple lines in one order, even if two lines share the same productId with different options.
+- The FK to Product blocks deleting a Product while referenced, unless configured otherwise. You can use **discontinue/soft delete** in the catalog and retain the Product record to preserve historical links.
+- The secondary index on **(tenant_id, product_id)** aids reverse queries from product to order lines; choose indexes based on real workloads.
 
-Ví dụ truy vấn đọc hóa đơn:
+Query example to read an invoice:
 
 ~~~sql
 SELECT oi.order_id,
@@ -285,9 +285,9 @@ WHERE oi.tenant_id = $1 AND oi.order_id = $2
 ORDER BY oi.line_no;
 ~~~
 
-Không cần JOIN sang Product để dựng **thông tin đã chốt trên đơn**. Nếu UI cần hiển thị liên kết đến danh mục hiện tại, có thể lấy Product riêng và phân biệt trường nào từ snapshot, trường nào từ bản ghi mới nhất.
+No JOIN to Product is needed to build **confirmed order details**. If the UI also links to the live catalog, fetch Product separately and clearly distinguish snapshot fields from latest-record fields.
 
-Ví dụ truy vấn cần thêm tên hiện tại:
+Query example when the current name is also needed:
 
 ~~~sql
 SELECT oi.line_no,
@@ -301,11 +301,11 @@ WHERE oi.tenant_id = $1 AND oi.order_id = $2
 ORDER BY oi.line_no;
 ~~~
 
-PostgreSQL sử dụng cú pháp tham số **$1, $2** ở cấp SQL prepared statement. Trong JDBC **PreparedStatement** thông thường, dùng dấu **?**; không dùng nguyên các ký hiệu **$1, $2** ở câu Java.
+PostgreSQL uses **$1, $2** parameter syntax at the SQL prepared-statement level. In standard JDBC **PreparedStatement**, use **?**; do not pass **$1, $2** literally in Java code.
 
-### Đọc và cập nhật nhất quán
+### Consistent Reads and Updates
 
-Câu SELECT riêng lẻ chưa đảm bảo dữ liệu danh mục không thay đổi ngay trước khi ghi snapshot. Nếu sản phẩm phải được chốt giá đúng với bản ghi đã kiểm tra, có thể chọn **SELECT ... FOR SHARE** trong cùng transaction với các INSERT, để giao dịch UPDATE cùng hàng sản phẩm phải chờ. Mức isolation và chính sách locking của cơ sở dữ liệu cần được xác định theo yêu cầu chính xác của ứng dụng.
+A standalone SELECT does not guarantee catalog data won't change right before the snapshot is written. If the product price must be locked to the exact row inspected, you can use **SELECT ... FOR SHARE** inside the same transaction as the INSERTs so concurrent UPDATEs on that product row must wait. Database isolation levels and locking policies must match the application's exact accuracy requirements.
 
 ~~~sql
 BEGIN;
@@ -315,7 +315,7 @@ FROM products
 WHERE tenant_id = $1 AND id = $2 AND active = TRUE
 FOR SHARE;
 
--- Xây snapshot từ chính dữ liệu vừa đọc trong transaction.
+-- Build the snapshot from the exact data just read in the transaction.
 INSERT INTO orders (tenant_id, id) VALUES ($1, $3);
 
 INSERT INTO order_items (
@@ -326,11 +326,11 @@ INSERT INTO order_items (
 COMMIT;
 ~~~
 
-Giá trị **$5, $6, $7** phải được gán từ kết quả SELECT do server kiểm soát; không lấy giá khách hàng gửi lên làm nguồn tin cậy. Nếu không tìm thấy Product hợp lệ, phải hủy giao dịch. Đây là ví dụ luồng một sản phẩm, chưa gồm logic thuế, chiết khấu, tồn kho và thanh toán. Việc đặt hàng với nhiều product cần thống nhất thứ tự khóa và chiến lược tránh deadlock theo quy mô thật.
+Values **$5, $6, $7** must be populated from the server-verified SELECT result; never trust client-submitted prices. If no valid active Product is found, abort the transaction. This is a single-product flow omitting taxes, discounts, inventory, and payment logic. Multi-product ordering requires consistent lock ordering and deadlock-avoidance strategies at real scale.
 
-## 9. Nhúng trong document database và giới hạn nguyên tử
+## 9. Embedding in Document Databases and Atomicity Limits
 
-Một mô hình document có thể giữ Order và OrderLine trong cùng một document, còn Product là document khác. Ví dụ khái niệm:
+A document model may store Order and OrderLine in one document while keeping Product in another document. Conceptual example:
 
 ~~~json
 {
@@ -343,7 +343,7 @@ Một mô hình document có thể giữ Order và OrderLine trong cùng một d
       "lineNo": 1,
       "productId": "P17",
       "snapshot": {
-        "name": "Sổ tay A5",
+        "name": "Notebook A5",
         "unitPriceMinor": 45000,
         "currency": "VND"
       },
@@ -353,13 +353,13 @@ Một mô hình document có thể giữ Order và OrderLine trong cùng một d
 }
 ~~~
 
-Nếu backend hỗ trợ cập nhật nguyên tử **một document**, việc thay đổi những field thuộc cùng Order có thể được commit như một đơn vị. Nhưng **Product document** vẫn là đơn vị riêng. Khi cập nhật cả Product và Order, cần kiểm tra backend hỗ trợ transaction nhiều document hay phải giải quyết bằng thiết kế khác.
+If the backend supports atomic **single-document** updates, changing fields within the same Order commits as one unit. However, the **Product document** remains a separate unit. When updating both Product and Order, check whether the backend supports multi-document transactions or whether a different design is required.
 
-Đừng suy ra một cách chung rằng mọi hệ NoSQL đều không có transaction; cũng đừng suy ra mọi ghi nhiều document đều nguyên tử. Phải đọc cam kết thực tế về phạm vi atomicity, isolation, replica và acknowledgement của sản phẩm đang dùng.
+Never generalize that all NoSQL systems lack transactions, nor assume all multi-document writes are atomic. Read the actual guarantees on atomicity scope, isolation, replicas, and write acknowledgments of your specific product.
 
-### Cảnh báo về mảng nhúng tăng không giới hạn
+### Warning About Unbounded Embedded Arrays
 
-Giả sử document Customer lưu toàn bộ đơn hàng đã mua:
+Suppose a Customer document stores all placed orders:
 
 ~~~json
 {
@@ -371,15 +371,15 @@ Giả sử document Customer lưu toàn bộ đơn hàng đã mua:
 }
 ~~~
 
-Khi khách hàng có hàng chục nghìn đơn, document ngày càng lớn; việc phân trang, ghi thêm đơn và phục hồi trở nên phức tạp. Cách thực dụng hơn là để **Order** có ID riêng và **customerId**, sau đó đánh chỉ mục theo **(tenantId, customerId, placedAt)** cho trang lịch sử mua hàng. Chỉ nhúng **tóm tắt giới hạn số lượng** nếu UI thật sự cần và có chính sách cập nhật rõ ràng.
+Once a customer has tens of thousands of orders, the document bloats; pagination, appending new orders, and recovery become cumbersome. A more practical approach gives **Order** its own ID and **customerId**, then indexes by **(tenantId, customerId, placedAt)** for purchase history pages. Only embed **bounded summaries** if the UI truly requires them and an explicit update policy exists.
 
-### Tham chiếu trong document database không đồng nghĩa có FK
+### References in Document Databases Do Not Imply FKs
 
-Nếu document Order chỉ giữ **productId**, backend có thể không tự kiểm tra Product tồn tại. Ứng dụng có thể kiểm tra trước khi tạo, nhưng Product vẫn có thể bị xóa giữa hai thao tác nếu không có cơ chế đồng bộ phù hợp. Cần chọn chính sách: giữ Product lịch sử, soft delete, tự đối soát, hay áp dụng transaction được hỗ trợ. Không coi “đã GET được Product” là cam kết tồn tại vĩnh viễn.
+If an Order document stores only **productId**, the backend may not verify Product existence automatically. The application can check before creation, yet the Product could still be deleted between operations without appropriate synchronization. Choose a policy: keep historical Products, soft delete, periodic reconciliation, or supported transactions. Never treat "GET Product succeeded" as a guarantee of eternal existence.
 
-## 10. Triển khai trong Java: phân biệt identity và snapshot
+## 10. Implementation in Java: Separating Identity and Snapshots
 
-Một lớp domain có thể biểu diễn ID tham chiếu và giá trị nhúng bằng các kiểu riêng. Java 17 **record** phù hợp cho DTO và value object không cần identity riêng.
+A domain layer can represent referenced IDs and embedded values using dedicated types. Java 17 **records** fit DTOs and value objects that do not need mutable entity identity.
 
 ~~~java
 import java.util.List;
@@ -425,18 +425,18 @@ record Order(UUID id, UUID tenantId, List<OrderLine> lines) {
 }
 ~~~
 
-Ở đây:
+Here:
 
-- **ProductId** giữ identity của Product được tham chiếu. Nó không chứa tên hay giá hiện tại.
-- **ProductSnapshot** là value object nằm trong OrderLine. Giá trị này được chốt tại thời điểm tạo giao dịch.
-- **Order** sở hữu danh sách OrderLine; khi dùng thiết kế bất biến, cập nhật tạo trạng thái Order mới và repository quyết định cách ghi an toàn.
-- **Money** sử dụng đơn vị nhỏ nhất dưới dạng **long** để minh họa. Trong hệ thống thực tế, quy tắc số chữ số thập phân của từng loại tiền, làm tròn và giới hạn tràn số phải được xử lý rõ; **BigDecimal** có thể phù hợp hơn cho các phép tính nghiệp vụ.
+- **ProductId** holds the identity of the referenced Product. It carries neither current name nor current price.
+- **ProductSnapshot** is a value object inside OrderLine. Its value is locked at transaction creation time.
+- **Order** owns the OrderLine list; with an immutable design, updates construct a new Order state and the repository handles safe persistence.
+- **Money** uses minor units as a **long** for illustration. In real systems, currency decimal precision, rounding rules, and overflow bounds must be handled explicitly; **BigDecimal** may be more appropriate for business calculations.
 
-Không nên cho controller tùy ý lấy **productName** hay **price** từ request để ghi vào snapshot: dịch vụ đặt hàng phải dùng nguồn định giá đã được xác thực và áp dụng các quy tắc khuyến mãi, thuế, thanh toán.
+Never let a controller blindly accept **productName** or **price** from the request to populate snapshots: the order service must consult verified pricing sources and apply promotion, tax, and payment rules.
 
-### Ví dụ repository JDBC với transaction
+### JDBC Repository Example with Transactions
 
-Ví dụ sau minh họa cách một dịch vụ Java đọc Product và lưu **Order + OrderItem** trong cùng transaction; dùng PostgreSQL như ở phần schema trước:
+The following example shows a Java service reading Product and saving **Order + OrderItem** in one transaction using the PostgreSQL schema above:
 
 ~~~java
 import java.sql.Connection;
@@ -529,145 +529,145 @@ final class JdbcOrderWriter {
 }
 ~~~
 
-**Các giới hạn của ví dụ:** đây là luồng ghi đơn một sản phẩm để thấy **ràng buộc tham chiếu** và **snapshot**. Hệ thống thực tế cần transaction boundary do framework hoặc lớp ứng dụng quản lý; kiểm tra quyền của tenant theo danh tính đã xác thực; xử lý timeout/unknown commit, idempotency, giới hạn số lượng, tồn kho, báo giá, thuế, discount, thanh toán và các lỗi constraint. Nếu kết nối lỗi ở giai đoạn commit, **client có thể không biết transaction đã commit hay chưa**, nên retry cùng yêu cầu cần có idempotency key, không đơn giản tạo orderId mới và thực hiện lại.
+**Example limitations:** this single-product write flow highlights **referential constraints** and **snapshots**. Real systems need framework- or application-managed transaction boundaries; tenant authorization tied to authenticated identities; handling timeouts/unknown commit outcomes, idempotency, quantity caps, inventory, quotes, taxes, discounts, payments, and constraint errors. If the connection drops at commit time, **the client may not know whether the transaction committed**, so retrying the same request needs an idempotency key rather than simply generating a new orderId.
 
-### Tránh N+1 khi đọc tham chiếu
+### Avoiding N+1 When Reading References
 
-Giả sử API trả 100 đơn hàng, mỗi đơn có 5 dòng. Nếu đọc từng **productId** riêng lẻ, tầng repository có thể tạo hàng trăm query. Có các cách thay thế:
+Suppose an API returns 100 orders, each with 5 lines. Fetching each **productId** individually can generate hundreds of queries in the repository layer. Alternatives include:
 
-- Dùng JOIN nếu thông tin cần lấy nằm trong cùng RDBMS và chỉ mục phù hợp.
-- Lấy danh sách **productId** duy nhất rồi đọc theo batch, ghép kết quả bằng Map, vẫn kiểm soát tenant.
-- Chỉ đọc snapshot cho màn hình hóa đơn; không tải Product khi không cần thông tin hiện tại.
-- Với ORM, chọn fetch plan rõ ràng để tránh N+1 và tránh tải dư dữ liệu qua nhiều quan hệ.
+- Use a JOIN when the target data sits in the same RDBMS with suitable indexes.
+- Collect unique **productId**s and batch-fetch them, joining results in a Map while enforcing tenant scope.
+- Read only the snapshot for invoice screens; skip loading Product when live data is unnecessary.
+- With an ORM, define explicit fetch plans to avoid N+1 queries and over-fetching across associations.
 
-Không bật eager loading cho mọi quan hệ một cách máy móc. Cần đo SQL thực tế, số lượt truy vấn, kích thước dữ liệu và độ trễ p95/p99 theo các kịch bản sử dụng.
+Do not turn on eager loading everywhere mechanically. Measure actual SQL, query counts, payload sizes, and p95/p99 latency against realistic usage scenarios.
 
-## 11. Cập nhật, xóa và đồng thời
+## 11. Updates, Deletions, and Concurrency
 
-Tham chiếu và nhúng tạo những loại lỗi khác nhau:
+Referencing and embedding produce distinct failure modes:
 
-**Lỗi khi tham chiếu:** Product P17 đã bị xóa, OrderLine vẫn chứa productId P17. Nếu DB không có FK hoặc không thực thi cùng phạm vi, tham chiếu có thể mồ côi. Nếu có FK, việc xóa có thể bị từ chối; thiết kế phải quy định xóa cứng, ngừng bán hay lưu lịch sử.
+**Referencing error:** Product P17 is deleted while OrderLine still holds productId P17. Without an FK or matching scope enforcement, references can become orphaned. With an FK, deletion may be rejected; the design must specify hard delete, discontinuation, or history retention.
 
-**Lỗi khi nhúng:** Product được đổi tên, nhưng 10.000 tài liệu nhúng bản sao có mục đích hiển thị **tên hiện tại** vẫn là tên cũ. Khi đó bản sao là dữ liệu đồng bộ, cần kế hoạch cập nhật, event, version và đối soát. Nếu các snapshot phản ánh **tên tại thời điểm mua**, việc không đổi tên trong đơn lại là hành vi đúng.
+**Embedding error:** A Product is renamed, yet 10,000 documents embedding a copy intended to show the **current name** still hold the old name. Here the copy is synchronized data requiring update plans, events, versioning, and reconciliation. When snapshots represent **the name at purchase time**, leaving orders unchanged is the correct behavior.
 
-**Lost update trên tài liệu nhúng:**
+**Lost update on embedded documents:**
 
 ~~~text
-t1  A đọc Order version=8, quantity=1
-t2  B đọc Order version=8, quantity=1
-t3  A tăng quantity lên 2, ghi cả document
-t4  B sửa địa chỉ giao hàng, ghi cả document từ version=8
-    -> có thể làm quantity quay về 1
+t1  A reads Order version=8, quantity=1
+t2  B reads Order version=8, quantity=1
+t3  A increments quantity to 2, writes whole document
+t4  B edits shipping address, writes whole document from version=8
+    -> may revert quantity back to 1
 ~~~
 
-Cách xử lý thường là **compare-and-set theo version** hoặc cập nhật nguyên tử đúng trường khi backend hỗ trợ. Nếu ghi có điều kiện thất bại, ứng dụng đọc lại và giải quyết conflict theo luật nghiệp vụ. **Version nằm trong JSON chưa đủ**, kiểm tra điều kiện và ghi phải diễn ra nguyên tử.
+The usual solution is **version-based compare-and-set** or field-level atomic updates when supported by the backend. If a conditional write fails, the application re-reads and resolves the conflict per business rules. **Storing a version field in JSON is not enough**—condition verification and writing must occur atomically.
 
-### Khi nào cần transaction nhiều bản ghi?
+### When Are Multi-Record Transactions Needed?
 
-- Tạo Order và nhiều OrderItem trong schema quan hệ.
-- Chuyển một đối tượng từ cha A sang cha B kèm cập nhật chỉ mục phụ.
-- Ghi trạng thái và phát event trong cùng nghiệp vụ, cần cơ chế nhất quán như **transactional outbox** nếu dùng message broker.
-- Cập nhật cả bản gốc lẫn bản sao vật chất hóa mà người dùng bắt buộc thấy ngay nhất quán.
+- Creating Order and multiple OrderItem rows in a relational schema.
+- Moving an object from parent A to parent B along with updating secondary indexes.
+- Persisting state and publishing an event for the same business action, requiring a pattern like **transactional outbox** when using a message broker.
+- Updating both source records and materialized copies that users must immediately observe consistently.
 
-Không phải mọi quan hệ phân tán đều có transaction bao trùm. Khi dùng eventual consistency, mô tả rõ thời gian trễ chấp nhận được, trạng thái tạm thời, cách retry, cơ chế idempotent và quy trình sửa sai.
+Not every distributed relationship has a spanning transaction. When using eventual consistency, document acceptable lag windows, intermediate states, retry mechanisms, idempotency, and repair workflows.
 
-## 12. Tiến hóa schema và di chuyển giữa hai cách lưu
+## 12. Schema Evolution and Migrating Between the Two Approaches
 
-Theo thời gian, bạn có thể cần chuyển từ nhúng toàn bộ thông tin liên hệ của khách hàng trong từng đơn sang **customerId** tham chiếu, hoặc chuyển từ tra cứu giá hiện tại sang snapshot giá chốt đơn. Migration phải bảo vệ dữ liệu cũ và nghĩa của chúng.
+Over time, you may need to migrate from embedding full customer contact details in every order to referencing **customerId**, or from looking up live prices to embedding order-time price snapshots. Migrations must safeguard legacy data and its meaning.
 
-### Từ nhúng sang tham chiếu
+### From Embedding to Referencing
 
-1. Xác định thuộc tính nào thực sự đại diện cho cùng một entity, không gộp nhầm hai người chỉ vì trùng tên.
-2. Xây một bảng/document thực thể đích, cấp ID ổn định và quy tắc UNIQUE phù hợp.
-3. Backfill ID trong các cha bằng quy trình có thể chạy lại; kiểm tra giá trị thiếu, mơ hồ và xung đột.
-4. Trong giai đoạn chuyển tiếp, dùng bộ đọc hỗ trợ cả định dạng cũ và mới; có cơ chế đồng bộ khi cần.
-5. Thêm FK/chỉ mục hoặc quy tắc kiểm tra tham chiếu; đối soát số lượng hàng mồ côi.
-6. Chỉ bỏ field nhúng cũ khi đã xác minh không có hệ thống nào cần giá trị cũ để giải thích lịch sử.
+1. Identify which attributes truly represent the same entity; never merge two people solely by matching name.
+2. Build the target entity table/document with stable IDs and appropriate UNIQUE rules.
+3. Backfill IDs on parents via a repeatable process; inspect missing, ambiguous, and conflicting values.
+4. During transition, use readers supporting both old and new formats; synchronize as needed.
+5. Add FKs/indexes or reference checks; reconcile orphan counts.
+6. Drop legacy embedded fields only after verifying no system needs old values to explain history.
 
-### Từ tham chiếu sang snapshot nhúng
+### From Referencing to Embedded Snapshots
 
-1. Xác định **thời điểm lịch sử** cần lưu: lúc tạo đơn, xác nhận giá hay lúc thanh toán.
-2. Xem nguồn dữ liệu có giữ **lịch sử phiên bản** hay không. Không thể suy ra chính xác giá mua trong quá khứ chỉ từ giá hiện tại.
-3. Backfill các snapshot có thể xác minh từ bảng lịch sử/giao dịch; với phần thiếu, đánh dấu chất lượng dữ liệu và xử lý theo nghiệp vụ.
-4. Cập nhật luồng tạo mới để chụp snapshot trong transaction/quy trình nhất quán.
-5. Hỗ trợ đọc các schema version cũ, kiểm tra dung lượng record/document và lập kế hoạch dọn dữ liệu không còn dùng.
+1. Identify the exact **historical point** to capture: order creation, price confirmation, or payment.
+2. Check whether the source retains **version history**. You cannot accurately deduce past purchase prices from current prices alone.
+3. Backfill verifiable snapshots from history/transaction tables; flag missing data quality gaps and handle per business rules.
+4. Update creation flows to capture snapshots within consistent transactions/workflows.
+5. Support reading legacy schema versions, monitor record/document sizes, and plan cleanup of obsolete data.
 
-**Không được lặng lẽ ghi giá hiện tại vào trường “giá lúc mua” của đơn hàng cũ.** Đó là thay đổi sự thật nghiệp vụ, dù câu lệnh backfill chạy thành công.
+**Never silently write current prices into the "price at purchase" field of old orders.** That falsifies business facts, even if the backfill script succeeds cleanly.
 
-### Version của dữ liệu nhúng
+### Versioning Embedded Data
 
-Có thể lưu **schemaVersion** của document để bộ đọc nhận diện định dạng cũ. Ví dụ tên trường đổi từ **unitPrice** sang **unitPriceMinor** cần migration và quy tắc chuyển đổi rõ (loại tiền, số chữ số thập phân, làm tròn). Nếu trường bổ sung có default, phải xác định default có đúng với bản ghi lịch sử không; tránh tự gán một giá trị sai nhưng hợp lệ về mặt kỹ thuật.
+Documents can carry a **schemaVersion** so readers recognize older layouts. For instance, renaming **unitPrice** to **unitPriceMinor** requires migration and explicit conversion rules (currency, decimal digits, rounding). If a newly added field has a default, verify whether that default is accurate for historical records; avoid silently inserting technically valid yet historically false defaults.
 
-## 13. Bảo mật, sao lưu và quan sát
+## 13. Security, Backups, and Observability
 
-Các bản sao nhúng làm tăng số vị trí chứa dữ liệu. Nếu nhúng **email**, **địa chỉ giao hàng**, **số điện thoại** hoặc dữ liệu nhạy cảm trong nhiều đơn, việc kiểm soát truy cập, mã hóa, logging, lưu giữ và yêu cầu xóa theo quy định trở nên phức tạp hơn.
+Embedded copies multiply the places where data lives. Embedding **emails**, **shipping addresses**, **phone numbers**, or sensitive fields across many orders complicates access control, encryption, logging, retention, and regulatory erasure requests.
 
-Một số nguyên tắc:
+Key principles:
 
-- **Tenant isolation:** tham chiếu phải mang đủ phạm vi tenant hoặc được DB đảm bảo bằng FK ghép; khi đọc document cũng phải lọc theo tenant lấy từ ngữ cảnh xác thực, không tin tenantId tự khai từ client.
-- **Least privilege:** chỉ nhúng thuộc tính mà use case thực sự cần; không lưu toàn bộ Product/Customer chứa trường nhạy cảm nếu đơn chỉ cần tên hiển thị.
-- **Tách dữ liệu lịch sử hợp pháp:** snapshot có thể cần giữ để chứng minh giao dịch, trong khi các trường thông tin cá nhân khác phải được ẩn, xóa hoặc xử lý theo chính sách lưu trữ. Quyết định cần căn cứ yêu cầu nghiệp vụ và pháp lý.
-- **Khôi phục nhất quán:** khi backup/restore, xác minh các quan hệ FK, tài liệu tham chiếu, chỉ mục phụ và snapshot không bị mất một phía do khôi phục lệch thời điểm.
-- **Quan sát tính toàn vẹn:** đo tỷ lệ tham chiếu mồ côi, bản sao hiện tại bị trễ, lỗi decode schema, xung đột phiên bản, timeout, query N+1 và dung lượng tài liệu.
-- **Thông tin trong log:** log correlation ID, orderId và mã lỗi thích hợp, hạn chế log toàn bộ snapshot có PII.
+- **Tenant isolation:** references must carry tenant scope or be enforced via composite FKs; document queries must likewise filter by tenant from the authenticated context, never trusting client-declared tenantIds.
+- **Least privilege:** embed only attributes the use case genuinely needs; do not duplicate full Product/Customer records containing sensitive fields when an order only needs a display name.
+- **Separate lawful historical records:** snapshots may need retention to prove transactions, while other personal fields must be masked, deleted, or handled per retention policy. Base decisions on business and legal requirements.
+- **Consistent recovery:** during backup/restore, verify FKs, referenced documents, secondary indexes, and snapshots do not lose one side due to mismatched restore timestamps.
+- **Integrity observability:** track orphan reference rates, lagging current-state copies, schema decode errors, version conflicts, timeouts, N+1 queries, and document sizes.
+- **Log hygiene:** log correlation IDs, orderIds, and appropriate error codes; avoid logging entire snapshots containing PII.
 
-Với hệ thống nhiều nguồn, có thể dùng event để cập nhật các **read model** nhúng dữ liệu tổng hợp. Event là thông báo thay đổi, không tự bảo đảm đã cập nhật tất cả bản sao. Cần idempotency, version/ordering, retry, dead-letter, giám sát lag và kế hoạch rebuild.
+In multi-source systems, events can update **read models** embedding aggregated data. Events announce changes—they do not automatically guarantee all copies are up to date. Implement idempotency, version/ordering checks, retries, dead-letter queues, lag monitoring, and rebuild plans.
 
-## 14. Đánh giá hiệu năng theo đường truy cập
+## 14. Evaluating Performance by Access Path
 
-Không thể chọn tham chiếu hay nhúng chỉ bằng số lượng bảng hoặc số lần JOIN. Cần đo chính xác **truy vấn nghiệp vụ**:
+Do not choose referencing vs. embedding simply by counting tables or JOINs. Measure the exact **business queries**:
 
-| Tình huống | Cần đo | Hướng cân nhắc |
+| Scenario | What to Measure | Considerations |
 |---|---|---|
-| Hiển thị chi tiết đơn hàng | Số query, p95 thời gian, byte đọc, hiệu quả index | Snapshot trong đơn tránh phải JOIN danh mục hiện tại |
-| Danh sách 100 đơn | N+1 query, batch size, số dòng scan | JOIN/batch theo ID, phân trang |
-| Cập nhật tên sản phẩm | Số bản sao cần đổi, write amplification, lag | Tham chiếu cho trạng thái hiện tại |
-| Một customer có hàng triệu đơn | Kích thước tài liệu, chi phí phân trang | Đơn có ID riêng và chỉ mục theo customer |
-| Nhiều người sửa một document | Xung đột version, retry, độ trễ ghi | Chia aggregate hoặc cập nhật theo trường/atomic operation |
-| Đọc liên vùng/dịch vụ | Số round trip, timeout, độ trễ mạng | Read model/snapshot có kiểm soát |
+| Show order details | Query count, p95 latency, bytes read, index efficiency | Order-level snapshots avoid joining live catalog |
+| List 100 orders | N+1 queries, batch size, rows scanned | JOIN/batch by ID, pagination |
+| Rename a product | Copies to update, write amplification, lag | Reference for live state |
+| One customer with millions of orders | Document size, pagination cost | Give orders own IDs and index by customer |
+| Many writers editing one document | Version conflicts, retries, write latency | Split aggregates or use atomic field updates |
+| Cross-region / cross-service reads | Round trips, timeouts, network latency | Controlled read models / snapshots |
 
-Các giá trị p50, p95 và p99 nên được đo trong tải đại diện, cùng kích thước dữ liệu và mô hình đọc/ghi thực tế. **Ít truy vấn hơn** không đồng nghĩa **độ trễ luôn thấp hơn** nếu mỗi truy vấn phải đọc khối dữ liệu lớn. Ngược lại, mô hình tham chiếu tốt cũng có thể hoạt động hiệu quả nhờ chỉ mục, JOIN có kế hoạch tốt và connection pool đúng kích thước.
+Measure p50, p95, and p99 under representative load, dataset sizes, and realistic read/write mixes. **Fewer queries** does not automatically mean **lower latency** if each query reads huge payloads. Conversely, well-indexed relational reference models perform efficiently with well-planned JOINs and properly sized connection pools.
 
-## 15. Quy trình lựa chọn mô hình
+## 15. Model Selection Process
 
-Trước khi thiết kế quan hệ, trả lời lần lượt:
+Before designing relationships, answer sequentially:
 
-1. **Đơn vị định danh là gì?** Con có ID và vòng đời riêng không, hay chỉ là giá trị thuộc cha?
-2. **Đường đọc phổ biến nhất?** Đọc cả cha-con hay truy vấn con độc lập, lọc/sắp xếp/phân trang theo thuộc tính nào?
-3. **Quy mô tăng trưởng?** Số con nhỏ, có giới hạn hay tăng vô tận?
-4. **Tần suất cập nhật và người ghi?** Mỗi phía có thể thay đổi độc lập, có nhiều người sửa đồng thời không?
-5. **Cần dữ liệu hiện tại hay lịch sử?** Tên/giá hiện tại và tên/giá lúc giao dịch có cùng ý nghĩa không?
-6. **Ranh giới nhất quán?** Những field nào bắt buộc thay đổi cùng nhau; backend có transaction hoặc atomic operation ở phạm vi đó không?
-7. **Toàn vẹn tham chiếu và cô lập tenant?** FK, khóa ghép, kiểm tra ứng dụng hoặc đối soát vận hành nào phải có?
-8. **Bảo mật và lưu giữ?** Nhúng bản sao có làm lan rộng dữ liệu cá nhân hoặc gây khó khăn cho xóa dữ liệu không?
-9. **Đo và kiểm chứng:** đã có bằng chứng về chi phí JOIN, số query, write amplification và kích thước tài liệu dưới tải đại diện chưa?
+1. **What is the unit of identity?** Does the child have its own ID and lifecycle, or is it merely a value belonging to the parent?
+2. **What is the most common read path?** Reading parent-and-child together or querying children independently—filtering, sorting, and paginating on which attributes?
+3. **What is the growth scale?** Small, bounded child count or unbounded growth?
+4. **Update frequency and writers?** Can each side change independently, and do multiple writers edit concurrently?
+5. **Is live data or historical data needed?** Do current name/price and transaction-time name/price mean the same thing?
+6. **Consistency boundaries?** Which fields must change together; does the backend offer transactions or atomic operations at that scope?
+7. **Referential integrity and tenant isolation?** Which FKs, composite keys, application checks, or operational reconciliations are required?
+8. **Security and retention?** Does embedding copies spread personal data or complicate erasure?
+9. **Measure and verify:** do you have evidence of JOIN cost, query count, write amplification, and document sizes under representative load?
 
-Một chiến lược thường hiệu quả là **tham chiếu thực thể có danh tính, vòng đời độc lập**, **nhúng value object thuộc về cha**, và **giữ snapshot khi lịch sử không được phép đổi theo bản ghi hiện tại**. Đây là định hướng để đặt câu hỏi, không phải quy tắc áp dụng máy móc.
+An often effective strategy is **referencing entities that have independent identity and lifecycles**, **embedding value objects owned by the parent**, and **capturing snapshots whenever history must not mutate with live records**. Treat this as a questioning framework rather than a rigid formula.
 
-## 16. Bài thực hành: mô hình hóa đơn hàng và danh mục
+## 16. Practical Exercise: Modeling Orders and Catalog
 
-Dịch vụ Java bán hàng phục vụ nhiều tenant. Danh mục gồm sản phẩm có **productId**, tên, giá bán và tồn kho; một đơn hàng có từ một đến vài chục dòng. Khách hàng có thể xem hóa đơn sau nhiều năm; sản phẩm có thể đổi giá, đổi tên hoặc ngừng bán. API cần liệt kê đơn theo khách hàng, truy cập chi tiết đơn theo **orderId** và đôi khi tìm các đơn có chứa một sản phẩm.
+A multi-tenant Java sales service has a catalog of products with **productId**, name, selling price, and stock; an order contains one to a few dozen lines. Customers may view invoices years later; products may change price, rename, or be discontinued. APIs must list orders by customer, fetch order details by **orderId**, and occasionally find orders containing a specific product.
 
-**Yêu cầu:**
+**Tasks:**
 
-1. Chọn trường nào trong OrderLine nên là **tham chiếu**, trường nào là **snapshot nhúng**; giải thích ý nghĩa khi giá sản phẩm thay đổi.
-2. Đề xuất schema SQL với PK, FK, constraint tenant và chỉ mục phù hợp cho các đường truy vấn.
-3. Phác thảo document Order có mảng line giới hạn và đề xuất thời điểm cần tách dòng đơn thành entity riêng.
-4. Nêu cách tạo Order và các line trong một transaction; xác định xử lý khi Product bị xóa hoặc hết hàng giữa lúc đặt đơn.
-5. Phân tích lỗi **N+1** khi hiển thị 100 đơn cùng danh mục; đưa ra hai cách giảm query.
-6. Mô tả race condition khi hai tác vụ cùng sửa document đơn và cách dùng version/CAS.
-7. Lập kế hoạch migration nếu schema cũ chỉ lưu productId và không lưu giá tại thời điểm mua.
-8. Đề xuất các chỉ số quan sát cho chất lượng dữ liệu, p95 truy vấn, lag cập nhật và lỗi giải mã.
+1. Choose which fields in OrderLine should be **references** and which should be **embedded snapshots**; explain what happens when product prices change.
+2. Propose an SQL schema with PKs, FKs, tenant constraints, and suitable indexes for the query paths.
+3. Sketch an Order document with a bounded line array and state when order lines should be split into separate entities.
+4. Describe how to create Order and lines in one transaction; specify handling if the Product is deleted or out of stock mid-checkout.
+5. Analyze the **N+1** bug when listing 100 orders alongside catalog details; give two ways to reduce queries.
+6. Describe the race condition when two tasks edit an order document concurrently and how to use version/CAS.
+7. Plan a migration if an older schema stored only productId without saving purchase-time prices.
+8. Propose observability metrics for data quality, query p95, update lag, and decode errors.
 
-**Gợi ý hướng giải:** OrderLine tham chiếu Product qua khóa **(tenantId, productId)** nhưng giữ **productNameAtOrder**, **unitPriceAtOrder**, **currency** và thông tin cấu thành giá thực đã xác nhận như snapshot. Order được truy vấn theo khóa tenant/orderId; danh sách đơn theo khách hàng dùng chỉ mục **(tenantId, customerId, placedAt)** nếu schema có customerId. Product có vòng đời độc lập; việc ngừng bán không làm mất tham chiếu lịch sử. Transaction ghi Order/OrderItem và cơ chế đồng bộ tồn kho phải phản ánh đúng quy tắc nghiệp vụ. Giá lịch sử không thể tái dựng chính xác chỉ từ giá hiện tại; dữ liệu cũ cần lịch sử giá hoặc dấu hiệu rằng giá trị chưa xác định.
+**Solution hints:** OrderLine references Product via **(tenantId, productId)** while preserving **productNameAtOrder**, **unitPriceAtOrder**, **currency**, and confirmed pricing components as a snapshot. Orders are queried by tenant/orderId; customer order lists use an index on **(tenantId, customerId, placedAt)** if customerId is in the schema. Product has an independent lifecycle; discontinuation does not erase historical references. Transactions writing Order/OrderItem and inventory sync mechanisms must reflect exact business rules. Historical prices cannot be accurately reconstructed from current prices alone; legacy records require price history or explicit indicators that historical values are unknown.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-- Vì sao lưu **productId** trong OrderLine không tự bảo đảm sản phẩm tồn tại nếu backend không hỗ trợ FK?
-- Tại sao cùng một OrderLine có thể vừa chứa **productId** vừa chứa **productSnapshot**?
-- Trường hợp nào nên tách danh sách con thành bảng/document riêng dù ban đầu chỉ có một mảng nhỏ?
-- Vì sao một lần cập nhật document nguyên tử vẫn chưa chắc tránh được lost update của hai lần đọc rồi ghi?
-- Khác nhau giữa bản sao cần đồng bộ với **snapshot lịch sử** là gì?
-- Làm thế nào chuyển từ mô hình chỉ tham chiếu sang snapshot mà không tạo sai lệch dữ liệu lịch sử?
+- Why does storing **productId** in OrderLine not automatically guarantee the product exists if the backend lacks FKs?
+- Why can the same OrderLine contain both **productId** and **productSnapshot**?
+- When should a child list be moved to a separate table/document even if it starts as a small array?
+- Why does an atomic single-document update not automatically prevent lost updates across two read-then-write flows?
+- What is the difference between a copy that must stay synchronized and a **historical snapshot**?
+- How do you migrate from a reference-only model to snapshots without introducing historical data inaccuracies?
 
-Sau bài học, người học cần giải thích được sự khác nhau giữa tham chiếu bằng khóa và nhúng dữ liệu, quyết định dựa trên vòng đời và đường truy cập của thực thể, xây ranh giới persistence Java phù hợp, đồng thời bảo vệ tính toàn vẹn, tính nhất quán và giá trị lịch sử của dữ liệu.
+After this lesson, learners should be able to explain the difference between key referencing and data embedding, decide based on entity lifecycles and access paths, design appropriate Java persistence boundaries, and protect data integrity, consistency, and historical accuracy.

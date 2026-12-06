@@ -1,43 +1,43 @@
-# Phân biệt upsert với insert hoặc update thuần túy
+# Distinguishing Upsert from Pure Insert or Pure Update
 
-## 1. Ba thao tác có ba hợp đồng khác nhau
+## 1. Three Operations Have Three Distinct Contracts
 
-Trong module **MYBATIS**, ứng dụng Java chủ động viết SQL, còn MyBatis bind tham số và ánh xạ kết quả theo cấu hình. Vì vậy, việc chọn INSERT, UPDATE hay upsert là lựa chọn về hợp đồng dữ liệu và nghiệp vụ, không phải chỉ đổi tên một phương thức Mapper.
+In the **MYBATIS** module, the Java application explicitly writes SQL while MyBatis binds parameters and maps results per configuration. Choosing `INSERT`, `UPDATE`, or upsert is therefore a choice about data and business contracts, not merely renaming a Mapper method.
 
-Bài học thuộc chương **Câu lệnh CRUD**, tập trung vào ba ý định:
+This lesson belongs to the **CRUD Statements** chapter and focuses on three intents:
 
-- **INSERT:** tạo một bản ghi mới; xung đột khóa/ràng buộc được xử lý theo hợp đồng tạo mới.
-- **UPDATE:** sửa các bản ghi đang tồn tại và khớp điều kiện WHERE; không tự tạo khi không tìm thấy.
-- **Upsert:** cố gắng tạo mới, nhưng khi gặp loại xung đột đã định nghĩa thì xử lý theo nhánh cập nhật tương ứng.
+- **INSERT:** creates a new record; key/constraint conflicts are handled under a creation contract.
+- **UPDATE:** modifies existing records matching `WHERE` conditions; does not create a record when none is found.
+- **Upsert:** attempts to create a record, and when a defined conflict occurs, handles it via the corresponding update branch.
 
-Upsert thường được gọi là “insert hoặc update”, nhưng không đồng nghĩa mọi lỗi INSERT đều phải chuyển sang UPDATE. Cần xác định rõ **khóa nào làm bản ghi được xem là đã tồn tại** và **các cột nào được phép thay đổi khi xung đột**.
+Upsert is often called "insert or update," yet that does not mean every `INSERT` failure should become an `UPDATE`. You must clearly define **which key marks a record as already existing** and **which columns are allowed to change on conflict**.
 
-Sau bài học, bạn cần chọn thao tác theo yêu cầu nghiệp vụ, viết Mapper rõ nghĩa và kiểm thử cả nhánh tạo mới, cập nhật, xung đột cùng xử lý đồng thời.
+After this lesson, you should choose the operation matching business requirements, write clear Mappers, and test creation, update, conflict, and concurrency paths.
 
-## 2. Bảng so sánh hành vi
+## 2. Behavior Comparison Table
 
-| Tình huống | INSERT thuần | UPDATE thuần | Upsert có nhánh cập nhật |
+| Scenario | Pure INSERT | Pure UPDATE | Upsert with Update Branch |
 | --- | --- | --- | --- |
-| Chưa có bản ghi theo khóa nghiệp vụ | Tạo bản ghi nếu dữ liệu hợp lệ | Không tác động dòng nào | Tạo bản ghi nếu dữ liệu hợp lệ |
-| Đã có bản ghi khớp điều kiện/khóa | Có thể lỗi do ràng buộc duy nhất | Cập nhật theo WHERE | Xử lý nhánh cập nhật theo khóa xung đột |
-| Vi phạm CHECK hoặc khóa ngoại | Có thể lỗi | Có thể lỗi | Vẫn có thể lỗi |
-| Không muốn cho phép tạo mới | Thường không phù hợp | Phù hợp với hợp đồng chỉ sửa | Có thể trái hợp đồng vì nó có nhánh tạo |
-| Muốn phát hiện tạo trùng | Giữ rõ ý định tạo mới | Không biểu diễn tạo mới | Có thể che mất tín hiệu trùng nếu dùng không đúng |
-| Muốn đồng bộ một bản ghi theo khóa ổn định | Cần xử lý trường hợp tồn tại | Cần xử lý trường hợp chưa có | Có thể phù hợp nếu chính sách cập nhật rõ |
+| No record exists for the business key | Creates record if data is valid | Affects zero rows | Creates record if data is valid |
+| Record already exists matching key/condition | May fail due to unique constraint | Updates per `WHERE` | Runs update branch on conflict key |
+| `CHECK` or foreign key violation | May fail | May fail | Can still fail |
+| Creation must not be allowed | Usually unsuitable | Fits an update-only contract | May violate contract since it has a creation branch |
+| Duplicate creation must be detected | Keeps creation intent explicit | Does not represent creation | Can hide duplicate signals if misused |
+| Syncing a record by a stable key | Must handle existing case | Must handle missing case | Suitable if update policy is clear |
 
-Bảng mô tả ý nghĩa, không giả định mọi hệ quản trị có cùng cú pháp hoặc cùng cách báo số dòng tác động.
+The table describes semantics and does not assume every database engine shares the same syntax or reports affected row counts identically.
 
-## 3. MyBatis không tự biến một phương thức thành upsert
+## 3. MyBatis Does Not Turn a Method into Upsert Automatically
 
-Đặt tên Mapper như sau chưa xác định được hành vi:
+Naming a Mapper method like this does not determine its behavior:
 
 ```java
 int saveProduct(ProductWrite item);
 ```
 
-SQL phía sau có thể là INSERT, UPDATE hoặc một câu upsert. MyBatis không tự kiểm tra tồn tại rồi chọn câu lệnh dựa trên tên `saveProduct` hay một field id có null hay không.
+The underlying SQL could be an `INSERT`, an `UPDATE`, or an upsert. MyBatis does not check existence and pick a statement based on the name `saveProduct` or whether an `id` field is null.
 
-Với một upsert viết bằng cú pháp INSERT có xử lý xung đột, có thể dùng phần tử `<insert>` trong Mapper XML:
+For an upsert written using `INSERT` conflict-handling syntax, you can use the `<insert>` element in Mapper XML:
 
 ```xml
 <insert id="upsertProduct">
@@ -45,25 +45,25 @@ Với một upsert viết bằng cú pháp INSERT có xử lý xung đột, có 
 </insert>
 ```
 
-Tên phần tử XML không làm SQL có tính di động giữa các cơ sở dữ liệu. MyBatis vẫn gửi cú pháp do ứng dụng viết xuống hệ quản trị tương ứng.
+The XML tag name does not make SQL portable across databases. MyBatis sends the syntax written by the application to the underlying engine.
 
-Một số hệ quản trị có cú pháp như `ON CONFLICT`, một số có `ON DUPLICATE KEY UPDATE`, và một số hỗ trợ các dạng `MERGE`. Không coi các tên gọi đó là hợp đồng tương đương hoàn toàn về khóa xung đột, đồng thời, số dòng tác động hoặc lấy khóa sinh.
+Some engines have syntax like `ON CONFLICT`, some have `ON DUPLICATE KEY UPDATE`, and some support forms of `MERGE`. Do not treat those names as completely identical contracts regarding conflict keys, concurrency, affected row counts, or generated-key retrieval.
 
-Các ví dụ chạy được về cú pháp trong bài dùng **PostgreSQL**. Khi dùng hệ quản trị khác, cần thiết kế lại SQL theo khả năng và hợp đồng của môi trường đó.
+Runnable syntax examples in this lesson use **PostgreSQL**. On another database engine, redesign the SQL according to that environment's capabilities and contract.
 
-## 4. Xác định đúng khóa nghiệp vụ trước khi viết SQL
+## 4. Identify the Right Business Key Before Writing SQL
 
-Xét danh mục sản phẩm nhiều tenant:
+Consider a multi-tenant product catalog:
 
 ```text
-id        → khóa kỹ thuật của bản ghi
- tenantId → phạm vi tenant
- sku      → mã sản phẩm trong tenant
+id        → technical key of the record
+tenantId  → tenant scope
+sku       → product code within the tenant
 ```
 
-Hai bản ghi có cùng SKU nhưng khác tenant có thể là hai sản phẩm khác nhau. Do đó, khóa xác định một sản phẩm của ví dụ là `(tenant_id, sku)`, không phải riêng `sku`.
+Two records with the same SKU in different tenants can be two distinct products. Thus, the identifying key of a product in this example is `(tenant_id, sku)`, not `sku` alone.
 
-Lược đồ PostgreSQL cho cơ sở dữ liệu thử:
+PostgreSQL schema for a test database:
 
 ```sql
 CREATE TABLE product_catalog (
@@ -78,13 +78,13 @@ CREATE TABLE product_catalog (
 );
 ```
 
-Script giả định bảng chưa tồn tại và chỉ dùng trong môi trường thử. Cơ chế xác thực tenant, chuẩn hóa SKU và hợp đồng thời gian cần được thiết kế trong ứng dụng thực tế.
+The script assumes the table does not yet exist and is for a test environment. Tenant authentication, SKU normalization, and timestamp contracts must be designed in a real application.
 
-Ràng buộc UNIQUE là cơ sở để cơ sở dữ liệu phát hiện xung đột khóa nghiệp vụ. Chỉ kiểm tra trùng ở Java không tạo ra mức bảo vệ tương đương khi nhiều yêu cầu chạy đồng thời.
+A `UNIQUE` constraint is the foundation for the database to detect business-key conflicts. Checking duplicates only in Java does not provide equivalent protection when multiple requests execute concurrently.
 
-Việc dùng `NOT NULL` cho các thành phần khóa giúp tránh hiểu mơ hồ về bản ghi “trùng khóa” khi có giá trị null. Các quy tắc so sánh chuỗi, hoa/thường và chuẩn hóa SKU cũng phải nhất quán với yêu cầu duy nhất của ứng dụng.
+Making key components `NOT NULL` avoids ambiguity over "duplicate key" records with null values. String comparison rules, case sensitivity, and SKU normalization must also align with the application's uniqueness requirements.
 
-## 5. INSERT thuần: tạo mới và phát hiện trùng
+## 5. Pure INSERT: Create New and Detect Duplicates
 
 ```sql
 INSERT INTO product_catalog (
@@ -93,19 +93,19 @@ INSERT INTO product_catalog (
 VALUES (?, ?, ?, ?);
 ```
 
-Nếu `(tenant_id, sku)` chưa tồn tại, câu lệnh tạo mới. Nếu đã tồn tại và vi phạm UNIQUE, INSERT không tự đổi thành UPDATE.
+If `(tenant_id, sku)` does not exist, the statement creates a record. If it already exists and violates `UNIQUE`, `INSERT` does not turn into an `UPDATE`.
 
-INSERT thuần phù hợp khi:
+Pure `INSERT` fits when:
 
-- Tác vụ có ý định tạo một sản phẩm mới.
-- Sản phẩm trùng là một lỗi cần báo cho caller.
-- Không được phép âm thầm sửa sản phẩm đã có.
+- The task intends to create a new product.
+- A duplicate product is an error that must be reported to the caller.
+- Silently modifying an existing product is not permitted.
 
-Ví dụ, màn hình “Tạo sản phẩm” gửi trùng SKU có thể cần thông báo xung đột. Nếu đổi thành upsert, người dùng có thể vô tình ghi đè tên và giá của sản phẩm đang tồn tại, làm thay đổi hợp đồng chức năng.
+For example, a "Create Product" screen submitting a duplicate SKU may need to report a conflict. Switching it to upsert could let a user accidentally overwrite an existing product's name and price, altering the feature's contract.
 
-Đừng dùng upsert chỉ để làm biến mất mọi lỗi trùng. Trước hết xác định tạo trùng là tình huống bình thường của đồng bộ hay là lỗi nghiệp vụ cần giữ lại.
+Do not use upsert merely to make duplicate errors vanish. First decide whether duplicates are a normal sync scenario or a business error that must be preserved.
 
-## 6. UPDATE thuần: sửa bản ghi đã có
+## 6. Pure UPDATE: Modify Existing Records
 
 ```sql
 UPDATE product_catalog
@@ -116,21 +116,21 @@ WHERE tenant_id = ?
   AND sku = ?;
 ```
 
-Nếu không có bản ghi khớp, UPDATE không tự tạo mới. Caller có thể xử lý trường hợp không tìm thấy theo hợp đồng, chẳng hạn báo lỗi hoặc kết thúc mà không thay đổi.
+If no matching record exists, `UPDATE` does not create one automatically. The caller can handle the not-found case per contract, such as reporting an error or finishing with no change.
 
-UPDATE thuần phù hợp khi:
+Pure `UPDATE` fits when:
 
-- Chức năng chỉ được phép sửa một sản phẩm đang tồn tại.
-- Không tồn tại là trạng thái cần phân biệt với tạo mới.
-- Có điều kiện trạng thái hoặc phiên bản phải được giữ khi cập nhật.
+- The feature is only allowed to modify an existing product.
+- Absence must be distinguished from creation.
+- Status or version preconditions must hold during the update.
 
-Ví dụ một yêu cầu “sửa giá sản phẩm đã duyệt” không nên tạo một sản phẩm mới chỉ vì mã không còn tồn tại. Tạo mới có thể cần nhiều dữ liệu và bước kiểm duyệt khác mà yêu cầu sửa giá không có.
+For example, a "change approved product price" request should not create a new product just because the SKU no longer exists. Creating a product may require additional fields and approval steps that a price-update request lacks.
 
-Số dòng UPDATE cần được diễn giải theo SQL, driver và hệ quản trị. Không áp dụng tùy tiện một quy tắc đếm dòng của môi trường khác, đặc biệt khi giá trị mới bằng giá trị cũ hoặc có trigger/cấu hình ảnh hưởng hành vi.
+`UPDATE` row counts must be interpreted per SQL, driver, and engine. Do not blindly apply another environment's row-counting rule, especially when new values equal old values or triggers/settings affect behavior.
 
-## 7. Upsert: xác định nhánh xử lý xung đột
+## 7. Upsert: Define the Conflict Resolution Branch
 
-Với PostgreSQL:
+In PostgreSQL:
 
 ```sql
 INSERT INTO product_catalog (
@@ -144,30 +144,30 @@ DO UPDATE SET
     updated_at = CURRENT_TIMESTAMP;
 ```
 
-Ý nghĩa:
+Semantics:
 
-1. Cố gắng tạo bản ghi với các giá trị mới.
-2. Nếu có xung đột trên khóa `(tenant_id, sku)`, cập nhật bản ghi tương ứng.
-3. Chỉ cập nhật các cột được liệt kê trong nhánh `DO UPDATE`.
+1. Attempt to insert a record with the new values.
+2. On conflict over `(tenant_id, sku)`, update the matching record.
+3. Update only the columns listed in the `DO UPDATE` branch.
 
-`EXCLUDED` đại diện cho các giá trị của dòng đang được đề nghị chèn trong cơ chế ON CONFLICT của PostgreSQL. Nó không phải tên một bảng do ứng dụng cần tạo thêm.
+`EXCLUDED` represents the values of the proposed row in PostgreSQL's `ON CONFLICT` mechanism. It is not a separate table the application needs to create.
 
-Trong ví dụ:
+In the example:
 
-- `id` kỹ thuật của bản ghi đã có được giữ lại.
-- `created_at` của bản ghi đã có không bị ghi đè vì không nằm trong SET.
-- `display_name`, `unit_price` được thay bằng giá trị đầu vào.
-- `updated_at` được cập nhật theo biểu thức đã chọn.
+- The existing record's technical `id` is preserved.
+- `created_at` on the existing record is not overwritten because it is not in `SET`.
+- `display_name` and `unit_price` are replaced with input values.
+- `updated_at` is updated using the chosen expression.
 
-Đây là chính sách **đầu vào mới được phép thay tên và giá theo khóa sản phẩm**. Nó chưa xác định đầu vào nào mới hơn về mặt nghiệp vụ và chưa chống một bản tin cũ đến muộn ghi đè dữ liệu mới.
+This expresses a policy where **incoming input is allowed to replace name and price by product key**. It does not yet determine which input is newer in business terms or prevent a stale late-arriving message from overwriting newer data.
 
-### Upsert không phải bỏ qua mọi lỗi
+### Upsert Does Not Ignore All Errors
 
-Câu lệnh vẫn có thể lỗi vì dữ liệu không hợp lệ, vi phạm ràng buộc khác, thiếu quyền, lỗi kết nối, chờ khóa hoặc deadlock. Conflict target chỉ giải quyết loại xung đột đã được định nghĩa, không phải một khối catch cho toàn bộ lỗi cơ sở dữ liệu.
+The statement can still fail due to invalid data, other constraint violations, insufficient permissions, connection errors, lock waits, or deadlocks. The conflict target resolves only the defined conflict type, not a catch-all block for every database error.
 
-## 8. Ví dụ Mapper phân biệt rõ ba thao tác
+## 8. Mapper Example Clearly Separating All Three Operations
 
-### 8.1. Đối tượng ghi dữ liệu
+### 8.1. Write Input Object
 
 ```java
 package example.mybatis;
@@ -207,7 +207,7 @@ public final class ProductWrite {
 }
 ```
 
-Mã tenant phải đến từ phạm vi truy cập tin cậy. Kiểm tra dương chưa thay thế phân quyền. Ứng dụng thực tế còn cần quy tắc độ dài, precision/scale, chuẩn hóa SKU và các ràng buộc riêng của chức năng.
+The tenant ID must come from a trusted access scope. Checking for a positive number does not replace authorization. Real applications also need length rules, precision/scale checks, SKU normalization, and feature-specific constraints.
 
 ### 8.2. Interface
 
@@ -229,7 +229,7 @@ public interface ProductWriteMapper {
 }
 ```
 
-Tên phương thức công khai chính sách tạo, sửa hoặc upsert. Không dùng cùng một tên overload để mong MyBatis tự chọn SQL theo kiểu đầu vào.
+Method names make the create, update, or upsert policy explicit. Do not overload the same method name expecting MyBatis to pick SQL by input type.
 
 ### 8.3. Mapper XML
 
@@ -289,11 +289,11 @@ Tên phương thức công khai chính sách tạo, sửa hoặc upsert. Không 
 </mapper>
 ```
 
-Đăng ký XML trong cấu hình MyBatis với namespace khớp interface, DataSource PostgreSQL và driver thích hợp. Các giá trị đều dùng bind `#{...}`; không cần `${...}` để quyết định một bản ghi đã tồn tại.
+Register the XML in MyBatis configuration with a namespace matching the interface, a PostgreSQL DataSource, and an appropriate driver. All values use `#{...}` binding; `${...}` is not needed to decide whether a record exists.
 
-Các select trả scalar để tập trung vào sự khác nhau giữa ba kiểu ghi. Nếu cần đọc nhiều cột thành DTO, chọn resultType hoặc resultMap theo hình dạng dữ liệu.
+The selects return scalars to stay focused on the differences among the three write styles. If you need multiple columns mapped into a DTO, choose `resultType` or `resultMap` based on the data shape.
 
-## 9. Thực hiện upsert trong giao dịch Java thuần
+## 9. Executing Upsert in a Standalone Java Transaction
 
 ```java
 public static void saveProduct(
@@ -320,72 +320,72 @@ public static void saveProduct(
 }
 ```
 
-Các kiểu SqlSessionFactory, SqlSession và ExecutorType thuộc `org.apache.ibatis.session`. Ví dụ dùng SINGLE-row upsert PostgreSQL đã khai báo ở trên, không có điều kiện bỏ qua ở nhánh cập nhật và dùng executor SIMPLE để đọc kết quả trực tiếp.
+`SqlSessionFactory`, `SqlSession`, and `ExecutorType` belong to `org.apache.ibatis.session`. The example uses the single-row PostgreSQL upsert declared above, with no skip condition on the update branch and `SIMPLE` executor for direct result reading.
 
-Trong ngữ cảnh ví dụ đó, số dòng tác động thông thường là 1 cho cả nhánh chèn lẫn nhánh cập nhật. **Không dùng giá trị 1 để kết luận nhánh nào đã chạy.** Cách kiểm tra này cũng phải được điều chỉnh nếu bổ sung nhánh no-op, điều kiện WHERE hoặc môi trường có hành vi khác.
+In that example context, the affected row count is normally 1 for both the insert branch and the update branch. **Do not use the value 1 to conclude which branch ran.** That check must also be adjusted if a no-op branch, `WHERE` condition, or environment with different behavior is introduced.
 
-Một câu upsert có cơ chế xử lý xung đột tại cơ sở dữ liệu không làm toàn bộ nghiệp vụ nhiều bước tự có giao dịch. Nếu còn ghi bảng liên quan, cần đặt các thao tác trong ranh giới commit/rollback phù hợp.
+An upsert statement with database-level conflict resolution does not automatically make a multi-step business operation transactional. If related tables are also written, wrap all operations within appropriate commit/rollback boundaries.
 
-## 10. Vì sao SELECT rồi INSERT/UPDATE không tương đương một upsert?
+## 10. Why `SELECT` Then `INSERT`/`UPDATE` Is Not Equivalent to an Upsert
 
-Cách tách ở Java:
+Splitting in Java:
 
 ```text
-SELECT theo tenant và SKU
-  ├─ chưa có → INSERT
-  └─ đã có  → UPDATE
+SELECT by tenant and SKU
+  ├─ absent  → INSERT
+  └─ present → UPDATE
 ```
 
-Có thể gặp lịch thực thi:
+Can encounter this schedule:
 
-| Thời điểm | Yêu cầu A | Yêu cầu B |
+| Time | Request A | Request B |
 | --- | --- | --- |
-| 1 | SELECT thấy chưa có | |
-| 2 | | SELECT cũng thấy chưa có |
-| 3 | INSERT thành công | |
-| 4 | | INSERT gặp xung đột UNIQUE |
+| 1 | `SELECT` sees absent | |
+| 2 | | `SELECT` also sees absent |
+| 3 | `INSERT` succeeds | |
+| 4 | | `INSERT` hits `UNIQUE` conflict |
 
-Một lần SELECT trước đó không đặt chỗ cho bản ghi tương lai theo mọi cơ chế isolation/khóa. Ràng buộc duy nhất vẫn cần tồn tại để bảo vệ dữ liệu.
+A prior `SELECT` does not reserve a future record across all isolation/locking mechanisms. A unique constraint must still exist to protect the data.
 
-Upsert dựa trên conflict target cho phép cơ sở dữ liệu giải quyết cạnh tranh chèn/cập nhật theo cơ chế của chính câu lệnh. Tuy nhiên, nó vẫn có thể phải chờ khóa và vẫn cần xử lý lỗi đồng thời theo hợp đồng hệ quản trị.
+An upsert based on a conflict target lets the database resolve insert/update contention within the statement's own mechanism. Still, it can wait on locks and must handle concurrency errors per the engine's contract.
 
-Không khẳng định mọi câu `MERGE` hoặc mọi cách “insert rồi catch lỗi” có cùng hành vi đồng thời với `ON CONFLICT` trong PostgreSQL.
+Do not claim every `MERGE` statement or "insert then catch error" pattern has identical concurrency semantics to PostgreSQL's `ON CONFLICT`.
 
-### Không catch mọi lỗi INSERT rồi UPDATE
+### Do Not Catch Every INSERT Error and Run UPDATE
 
-Ví dụ sai về tư duy:
+Flawed reasoning example:
 
 ```text
-thử INSERT
-catch mọi lỗi:
-    chạy UPDATE
+try INSERT
+catch any error:
+    run UPDATE
 ```
 
-Lỗi có thể là mất kết nối, giá âm hoặc thiếu quyền, không phải bản ghi đã tồn tại. Ngoài ra, với PostgreSQL, một lỗi statement trong giao dịch thông thường có thể làm giao dịch rơi vào trạng thái lỗi; cần rollback hoặc cơ chế savepoint phù hợp trước khi tiếp tục, không mặc định có thể chạy UPDATE ngay trên cùng giao dịch.
+The error could be a lost connection, negative price, or missing privilege, not an existing record. Furthermore, in PostgreSQL, a statement error in a regular transaction can put the transaction into an aborted state; you must roll back or use an appropriate savepoint rather than assuming you can run `UPDATE` right away in the same transaction.
 
-Nếu chọn một chiến lược bắt lỗi có chủ đích, phải phân loại đúng lỗi và quản lý giao dịch rõ ràng. Không dùng cách đó như bản thay thế đơn giản cho upsert mà chưa kiểm chứng.
+If choosing an intentional error-catching strategy, classify errors accurately and manage transactions explicitly. Do not use it as a casual substitute for upsert without testing.
 
-## 11. Số dòng tác động không phải khóa sinh hoặc kết quả nghiệp vụ
+## 11. Affected Row Count Is Neither Generated Key Nor Business Outcome
 
-Ba loại kết quả cần tách biệt:
+Three distinct result types to separate:
 
-1. Số dòng tác động mà driver báo.
-2. Khóa kỹ thuật của bản ghi.
-3. Kết quả nghiệp vụ như “đã tạo”, “đã sửa”, “bỏ qua bản tin cũ”.
+1. Affected row count reported by the driver.
+2. Technical key of the record.
+3. Business outcome such as "created," "updated," or "ignored stale message."
 
-`int` trả từ phương thức Mapper ghi thông thường biểu diễn kết quả đếm theo đường JDBC/MyBatis tương ứng, không tự là id mới và không luôn phân biệt được nhánh insert/update.
+The `int` returned from a normal write Mapper method represents the count from the corresponding JDBC/MyBatis path; it is not automatically the new ID and does not always distinguish insert vs. update branches.
 
-Giữa các hệ quản trị hoặc cấu hình driver, cách báo số dòng của upsert có thể khác. Không sao chép một bảng diễn giải kết quả của một hệ quản trị sang hệ khác.
+Across database engines or driver settings, upsert row-count reporting can vary. Do not copy one engine's row-count interpretation table onto another engine.
 
-Nếu dùng generated keys, kiểm chứng cả nhánh chèn và nhánh cập nhật với đúng driver. Đối tượng đầu vào bất biến như ProductWrite trong ví dụ không được thiết kế để MyBatis gán ngược một field id.
+If using generated keys, test both the insert branch and update branch with the actual driver. An immutable input object like `ProductWrite` in the example is not designed for MyBatis to assign an `id` field back into it.
 
-Một số cơ sở dữ liệu hỗ trợ trả dữ liệu từ thao tác ghi qua cú pháp như RETURNING. Nếu chọn đường này, cần khai báo Mapper tương thích với tập kết quả trả về, đặc tính ghi dữ liệu và phiên bản MyBatis đang dùng. Không chỉ thêm resultType vào một `<insert>` rồi giả định int sẽ trở thành id.
+Some databases support returning data from writes via syntax such as `RETURNING`. If using that path, declare a Mapper compatible with returned result sets, write-behavior settings, and your MyBatis version. Do not just add `resultType` to `<insert>` assuming `int` will turn into an ID.
 
-Trong bài thực hành, có thể đọc lại id bằng khóa `(tenant_id, sku)` trong phạm vi giao dịch được thiết kế để đối chiếu. Cần nêu rõ phép đọc đó kiểm chứng điều gì; nó không tự cung cấp một nhãn “vừa insert” cho mọi trường hợp đồng thời.
+In a practice project, you can read back the ID by `(tenant_id, sku)` within a suitably scoped transaction to inspect. Be clear what that read verifies; it does not automatically provide a "just inserted" label under all concurrency cases.
 
-## 12. No-op, DO NOTHING và cập nhật khi thật sự thay đổi
+## 12. No-op, DO NOTHING, and Updating Only When Actually Changed
 
-### 12.1. DO NOTHING không phải nhánh UPDATE
+### 12.1. DO NOTHING Is Not an UPDATE Branch
 
 ```sql
 INSERT INTO product_catalog (
@@ -395,13 +395,13 @@ VALUES (?, ?, ?, ?)
 ON CONFLICT (tenant_id, sku) DO NOTHING;
 ```
 
-Nếu xung đột khóa, dữ liệu hiện có được giữ nguyên. Đây là chính sách “tạo nếu chưa có, bỏ qua khi đã có”, khác với “đồng bộ tên và giá mới”.
+On key conflict, existing data stays untouched. This is a "create if absent, skip if present" policy, different from "sync new name and price."
 
-Đừng đặt tên phương thức khiến caller nghĩ nó đã cập nhật dữ liệu nếu SQL thực tế dùng DO NOTHING.
+Do not name a method so callers think it updates data if the SQL actually uses `DO NOTHING`.
 
-### 12.2. Tránh update không cần thiết khi hợp đồng cho phép
+### 12.2. Avoiding Unnecessary Updates When Allowed by Contract
 
-Có thể thêm điều kiện cho nhánh cập nhật PostgreSQL:
+You can add a condition to the PostgreSQL update branch:
 
 ```sql
 ON CONFLICT (tenant_id, sku)
@@ -413,30 +413,30 @@ WHERE product_catalog.display_name IS DISTINCT FROM EXCLUDED.display_name
    OR product_catalog.unit_price IS DISTINCT FROM EXCLUDED.unit_price;
 ```
 
-Khi không có giá trị thay đổi theo điều kiện đó, nhánh cập nhật có thể không tác động dòng. Caller phải chấp nhận và diễn giải kết quả no-op đúng hợp đồng; không giữ kiểm tra `affectedRows != 1` của ví dụ trước mà không sửa.
+When no values changed under that condition, the update branch may affect zero rows. Callers must accept and interpret the no-op outcome per contract; do not keep the previous example's `affectedRows != 1` check unmodified.
 
-Việc hạn chế cập nhật không cần thiết có thể giảm một số tác động phụ và công việc ghi, nhưng cần xem trigger, audit và yêu cầu cập nhật timestamp thực tế.
+Suppressing unnecessary updates can reduce side effects and write work, though you must account for triggers, audits, and actual timestamp update requirements.
 
-## 13. Idempotency: cùng khóa chưa đủ để kết luận xử lý lặp an toàn
+## 13. Idempotency: Same Key Alone Does Not Mean Safe Retry
 
-Gửi lại cùng dữ liệu cho upsert có thể không tạo thêm bản ghi vì khóa nghiệp vụ đã được bảo vệ. Tuy nhiên:
+Resending the same data to an upsert may avoid creating extra records because the business key is protected. However:
 
-- updated_at có thể thay đổi mỗi lần thực thi.
-- Trigger hoặc audit có thể ghi thêm sự kiện.
-- Nhánh cập nhật có thể tăng bộ đếm.
-- Ứng dụng có thể phát thêm thông báo hoặc tác vụ bên ngoài.
+- `updated_at` may change on every execution.
+- Triggers or audits may record extra events.
+- The update branch may increment counters.
+- The application may emit extra notifications or external tasks.
 
-Ví dụ cộng dồn tồn kho trong nhánh update không có cùng tính chất với thay một ảnh chụp tồn kho. Nếu cùng sự kiện “tăng thêm 5” được gửi hai lần, phép cộng có thể tăng thành 10 dù chỉ có một bản ghi theo khóa.
+For example, adding to stock inside the update branch lacks the properties of replacing a stock snapshot. If the same "add 5" event is sent twice, addition can raise stock by 10 even with only one row per key.
 
-Nếu cần chống xử lý lặp, thiết kế khóa yêu cầu/sự kiện, bảng ghi nhận đã xử lý hoặc cơ chế tương đương trong ranh giới giao dịch phù hợp. Không coi unique key của sản phẩm là bằng chứng mọi tác động nghiệp vụ đã idempotent.
+If duplicate processing must be prevented, design a request/event key, a processed-events table, or an equivalent mechanism within appropriate transaction boundaries. Do not treat a product's unique key as proof that all business side effects are idempotent.
 
-Cũng không dùng thao tác xóa rồi chèn lại như một upsert tương đương. Cách đó có thể đổi id, tác động khóa ngoại, trigger và lịch sử dữ liệu. Các cơ chế mang tên replace của từng hệ quản trị cần được đánh giá theo ngữ nghĩa riêng.
+Also do not use delete-then-reinsert as an equivalent to upsert. That can change IDs, affect foreign keys, triggers, and data history. Engine-specific features named replace must be evaluated by their own semantics.
 
-## 14. Bản tin đến sai thứ tự và version
+## 14. Out-of-Order Messages and Versioning
 
-Upsert ở phần đầu cho phép đầu vào đang được thực thi thay tên/giá. Nếu một bản tin cũ đến muộn, nó vẫn có thể ghi đè dữ liệu mới nếu không có quy tắc phiên bản.
+The initial upsert lets whatever input is executing overwrite name/price. If an older message arrives late, it can still overwrite newer data unless versioning rules exist.
 
-Với một bảng snapshot được thiết kế riêng có khóa `(tenant_id, sku)` và cột `source_version`, một chính sách có thể là chỉ nhận phiên bản cao hơn:
+For a dedicated snapshot table with key `(tenant_id, sku)` and column `source_version`, a policy could accept only higher versions:
 
 ```sql
 INSERT INTO product_snapshots (
@@ -451,96 +451,96 @@ DO UPDATE SET
 WHERE EXCLUDED.source_version > product_snapshots.source_version;
 ```
 
-Đây là ví dụ cho lược đồ có source_version tương ứng, không phải statement có thể chạy nguyên trên bảng product_catalog ban đầu. Cần thiết kế nguồn version, miền so sánh và quy tắc null rõ ràng.
+This example targets a schema with `source_version`, not a statement runnable verbatim on the initial `product_catalog` table. Define the version source, comparison domain, and null rules explicitly.
 
-Các tình huống cần quy định:
+Cases to specify:
 
-- Phiên bản cao hơn: chấp nhận cập nhật.
-- Phiên bản thấp hơn: bỏ qua hoặc báo trạng thái theo hợp đồng.
-- Cùng phiên bản, cùng nội dung: có thể là xử lý lặp.
-- Cùng phiên bản, khác nội dung: có thể là lỗi nguồn dữ liệu cần phát hiện.
+- Higher version: accept update.
+- Lower version: skip or report status per contract.
+- Same version, same content: likely duplicate delivery.
+- Same version, different content: possible upstream data bug to detect.
 
-Điều kiện `>` không tự phát hiện xung đột nội dung ở cùng phiên bản. Nó cũng khác optimistic locking cho thao tác người dùng yêu cầu cập nhật đúng một expected version; hai hợp đồng cần được phân biệt.
+The `>` condition does not automatically detect content conflicts at the same version. It also differs from optimistic locking for user actions requiring updates against an exact expected version; distinguish those two contracts.
 
-## 15. Khi nào không nên thay INSERT/UPDATE bằng upsert?
+## 15. When Not to Replace INSERT/UPDATE with Upsert
 
-| Yêu cầu | Lựa chọn cần cân nhắc |
+| Requirement | Option to Consider |
 | --- | --- |
-| Tạo mới và báo trùng cho người dùng | INSERT thuần cùng xử lý xung đột nghiệp vụ |
-| Sửa tài nguyên bắt buộc đã tồn tại | UPDATE có điều kiện phù hợp |
-| Cập nhật đúng trạng thái hoặc expected version | UPDATE kiểm soát trạng thái/phiên bản |
-| Đồng bộ dữ liệu theo khóa ổn định | Upsert cùng chính sách thứ tự, cột cập nhật rõ |
-| Chỉ tạo nếu chưa có, giữ bản ghi hiện tại | Cơ chế bỏ qua xung đột có chủ đích |
-| Xử lý sự kiện cộng dồn | Thiết kế chống xử lý lặp cùng cập nhật nguyên tử phù hợp |
+| Create new and report duplicate to user | Pure `INSERT` with business conflict handling |
+| Modify a resource that must already exist | Conditional `UPDATE` |
+| Update only at an exact status or expected version | `UPDATE` enforcing status/version |
+| Sync data by stable key | Upsert with explicit ordering policy and update columns |
+| Create only if absent, keeping existing record | Intentional conflict-ignoring mechanism |
+| Process additive events | Idempotency design with suitable atomic updates |
 
-Đặc biệt, một bản ghi đã xóa hoặc bị vô hiệu hóa không luôn được phép tạo lại chỉ vì có yêu cầu cũ đến muộn. Cần xét chính sách xóa mềm, trạng thái và nguồn cập nhật trước khi dùng upsert như một đường ghi chung.
+In particular, a deleted or deactivated record should not always be resurrected just because an old request arrives late. Review soft-delete policies, statuses, and update sources before turning upsert into a universal write path.
 
-Không để phương thức “sửa giá” vô tình có khả năng tạo một sản phẩm thiếu các thông tin bắt buộc khác của quy trình tạo mới.
+Do not let a "price edit" method accidentally create a product missing required fields from the creation flow.
 
-## 16. Batch, cache và tích hợp Spring Boot
+## 16. Batch, Cache, and Spring Boot Integration
 
 ### Batch
 
-Khi dùng executor BATCH, int trả ngay từ từng lần gọi Mapper không phải kết quả đếm cuối cùng như ví dụ SIMPLE. Lỗi có thể xuất hiện khi flush hoặc commit, và kết quả từng nhóm cần được kiểm tra theo BatchResult cùng driver.
+When using `ExecutorType.BATCH`, the immediate `int` returned from each Mapper call is not the final count as in the `SIMPLE` example. Errors may surface during flush or commit, and per-group outcomes must be checked via `BatchResult` and driver behavior.
 
-Upsert nhiều dòng trong một SQL và nhiều lời gọi upsert qua JDBC batch là hai cách tổ chức khác nhau. Cả hai cần thử dữ liệu trùng khóa trong đầu vào và hành vi lỗi từng phần theo môi trường sử dụng.
+A single SQL multi-row upsert and multiple upsert calls via JDBC batch are two different organizations. Both must be tested with duplicate keys in the input and partial-failure behavior in the target environment.
 
-Flush không đồng nghĩa commit. Commit từng lô làm các lô trước có thể được giữ lại khi lô sau lỗi; khi đó cần cơ chế chạy lại phù hợp.
+Flushing is not committing. Committing per batch allows earlier batches to persist when a later batch fails; when doing so, design appropriate re-run mechanisms.
 
 ### Cache
 
-Upsert là thao tác ghi. Cấu hình mapped statement và cache phải phản ánh đặc tính đó. Không mặc định mọi cache ở namespace khác hoặc hệ thống khác đều biết dữ liệu đã thay đổi.
+Upsert is a write operation. Mapped statement and cache settings must reflect that nature. Do not assume caches in other namespaces or external systems automatically know data changed.
 
-Khi kiểm thử đọc lại, dùng phiên mới hoặc kiểm soát cache rõ ràng để quan sát trạng thái sau giao dịch, không chỉ một đối tượng đã giữ trong phiên cũ.
+When testing read-backs, use a fresh session or explicit cache control to observe post-transaction state rather than an object already cached in an old session.
 
 ### Spring Boot
 
-Trong MyBatis-Spring, dùng Mapper được inject và ranh giới giao dịch Spring theo cấu hình dự án. Không tự commit/rollback phiên được quản lý như đoạn Java thuần.
+In MyBatis-Spring, use injected Mappers and Spring transaction boundaries per project configuration. Do not manually commit/roll back managed sessions as in standalone Java snippets.
 
-Một statement upsert nguyên tử không thay thế `@Transactional` hoặc cơ chế tương ứng cho nghiệp vụ ghi nhiều bảng. Retry sau timeout/commit lỗi vẫn phải xét khả năng tác vụ đã được thực hiện và các tác động phụ của nó.
+An atomic upsert statement does not replace `@Transactional` or an equivalent mechanism for multi-table writes. Retrying after timeouts or commit errors must still consider whether the work already executed and its side effects.
 
-## 17. Ma trận kiểm thử bắt buộc theo hợp đồng đã chọn
+## 17. Required Test Matrix Based on the Chosen Contract
 
-| Tình huống | Điều cần xác nhận |
+| Scenario | What to Verify |
 | --- | --- |
-| INSERT khóa mới | Tạo đúng một bản ghi với giá trị đúng |
-| INSERT khóa đã có | Báo trùng theo hợp đồng, không âm thầm sửa |
-| UPDATE khóa không có | Không tự tạo bản ghi |
-| Upsert khóa mới | Tạo dòng mới và các cột mặc định đúng |
-| Upsert khóa đã có | Giữ id/created_at nếu chính sách yêu cầu, sửa đúng cột |
-| Cùng SKU khác tenant | Hai phạm vi dữ liệu không bị gộp nhầm |
-| Giá âm hoặc dữ liệu vi phạm ràng buộc | Báo lỗi, không chuyển mọi lỗi thành update |
-| Hai yêu cầu đồng thời cùng khóa | Ràng buộc duy nhất giữ được tính đúng đắn; xử lý chờ/lỗi rõ |
-| Lặp lại cùng input | Đúng chính sách timestamp, audit và tác động phụ |
-| Bản tin cũ đến muộn | Đúng chính sách source version nếu có |
-| Lỗi giữa nghiệp vụ nhiều bước | Dữ liệu rollback theo ranh giới đã thiết kế |
-| Batch thất bại | Kết quả flush/commit và dữ liệu còn lại được giải thích được |
+| `INSERT` new key | Creates exactly one record with accurate values |
+| `INSERT` existing key | Reports duplicate per contract, does not silently edit |
+| `UPDATE` missing key | Does not create a record |
+| Upsert new key | Creates new row and accurate default columns |
+| Upsert existing key | Preserves `id`/`created_at` if policy requires, edits right columns |
+| Same SKU, different tenant | Two data scopes are not conflated |
+| Negative price or constraint violation | Raises error, does not turn every error into update |
+| Two concurrent requests, same key | Unique constraint preserves correctness; wait/error handled clearly |
+| Repeated identical input | Matches timestamp, audit, and side-effect policies |
+| Late-arriving stale message | Matches `source_version` policy if present |
+| Failure mid-multi-step flow | Data rolls back per designed boundaries |
+| Batch failure | Flush/commit results and remaining data are explainable |
 
-Không chỉ kiểm tra số dòng tác động. Đọc lại các cột quan trọng và khóa kỹ thuật bằng một phiên phù hợp sau khi giao dịch kết thúc.
+Do not check only affected row counts. Read back key columns and technical keys in an appropriate session after the transaction ends.
 
-Với kiểm thử đồng thời, kết quả cuối cùng phải được đối chiếu với chính sách nghiệp vụ. Nếu hai input có giá khác nhau mà không có source version hay ưu tiên, đừng mặc định luôn biết trước giá cuối cùng chỉ từ thứ tự gửi ở client.
+In concurrency tests, compare final results against business policy. If two inputs have different prices without a source version or precedence rule, do not assume the final price is always predictable solely from client send order.
 
-## 18. Bài thực hành và câu hỏi tự kiểm tra
+## 18. Practice Exercises and Self-Check Questions
 
-Trong cơ sở dữ liệu thử riêng:
+In a dedicated test database:
 
-1. Đăng ký Mapper của ví dụ và INSERT một SKU mới.
-2. Thử INSERT lại cùng khóa, quan sát lỗi và kết thúc giao dịch lỗi đúng cách.
-3. UPDATE một SKU không tồn tại, xác minh không có bản ghi mới.
-4. Upsert hai lần cùng khóa với hai mức giá, kiểm tra id và created_at được giữ, giá đổi đúng.
-5. Thử cùng SKU ở tenant khác.
-6. Bổ sung nhánh no-op hoặc mô hình source version theo một hợp đồng rõ ràng.
-7. Thử hai công việc đồng thời và một tình huống rollback nghiệp vụ nhiều bước.
+1. Register the example Mapper and `INSERT` a new SKU.
+2. Try `INSERT`ing the same key again, observe the error, and end the failed transaction properly.
+3. `UPDATE` a non-existent SKU and verify no new record is created.
+4. Upsert twice on the same key with two prices; check that `id` and `created_at` are preserved and price updates accurately.
+5. Test the same SKU in another tenant.
+6. Add a no-op branch or `source_version` model following an explicit contract.
+7. Run two concurrent tasks and a multi-step business rollback scenario.
 
-Trước khi hoàn tất, trả lời được:
+Before finishing, make sure you can answer:
 
-- Khóa kỹ thuật khác khóa xung đột nghiệp vụ thế nào?
-- Vì sao SELECT rồi INSERT vẫn có thể gặp cạnh tranh?
-- EXCLUDED trong PostgreSQL biểu diễn dữ liệu nào?
-- Vì sao upsert không nên thay mọi thao tác tạo hoặc sửa?
-- Số dòng tác động có cho biết chắc nhánh insert/update hay id mới không?
-- DO NOTHING khác DO UPDATE như thế nào?
-- Vì sao một bản ghi theo khóa duy nhất chưa bảo đảm xử lý sự kiện lặp là an toàn?
-- Bản tin cũ đến muộn được ngăn ghi đè bằng hợp đồng nào?
+- How does a technical key differ from a business conflict key?
+- Why can `SELECT` followed by `INSERT` still suffer from race conditions?
+- What data does `EXCLUDED` represent in PostgreSQL?
+- Why should upsert not replace every create or update operation?
+- Does affected row count reliably reveal whether the insert or update branch ran, or the new ID?
+- How does `DO NOTHING` differ from `DO UPDATE`?
+- Why does a single record under a unique key not guarantee duplicate event processing is safe?
+- Which contract prevents late stale messages from overwriting newer data?
 
-Chọn INSERT để tạo, UPDATE để sửa hoặc upsert để xử lý xung đột theo chính sách rõ ràng. Khi khóa, cột cập nhật, ranh giới giao dịch và kết quả trả về được mô tả đúng, MyBatis có thể thực thi SQL nhất quán mà không che mất ý nghĩa nghiệp vụ của thao tác ghi.
+Choose `INSERT` to create, `UPDATE` to edit, or upsert to resolve conflicts under an explicit policy. When keys, updated columns, transaction boundaries, and return values are accurately described, MyBatis can execute SQL consistently without obscuring the business intent of the write operation.

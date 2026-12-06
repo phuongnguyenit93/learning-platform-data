@@ -1,183 +1,183 @@
-# Consumer không nhận dữ liệu do group, offset hoặc isolation level
+# Consumer not receiving data due to group, offset, or isolation level
 
-Khi Kafka consumer không nhận được record, cần xác định dữ liệu đang thiếu ở đâu trong đường đi: topic có record hay không, partition đã được assign cho consumer chưa, group đang đọc từ offset nào và record có đủ điều kiện hiển thị theo isolation level hay chưa. Một lệnh `poll()` trả về tập rỗng chỉ cho biết lần fetch đó không trả về record; nó không tự chứng minh broker mất dữ liệu hoặc producer chưa gửi.
+When a Kafka consumer receives no records, you need to pinpoint where data is missing along the pipeline: whether the topic has records, whether partitions are assigned to the consumer, which offset the group is reading from, and whether records are visible under the configured isolation level. An empty result from `poll()` only indicates that fetch returned no records; it does not prove the broker lost data or the producer failed to send.
 
-Bài này tập trung vào ba nhóm nguyên nhân thường gây hiểu nhầm: consumer group và partition assignment, committed offset cùng `auto.offset.reset`, và `isolation.level` với giao dịch Kafka. Quy trình chẩn đoán đi từ bằng chứng đơn giản đến cấu hình và code, có ví dụ Kafka CLI, Java Consumer và Spring Kafka.
+This lesson focuses on three commonly misunderstood root-cause areas: consumer groups and partition assignment, committed offsets alongside `auto.offset.reset`, and `isolation.level` with Kafka transactions. The diagnostic workflow moves from basic evidence to configs and code, with Kafka CLI, Java Consumer, and Spring Kafka examples.
 
-## 1. Nhìn đúng đường đi của một record
+## 1. Seeing the full path of a record
 
-Một record chỉ tới được business handler khi các điều kiện chính đều đúng:
+A record only reaches the business handler when every key condition holds:
 
-1. Producer ghi record vào đúng cluster và topic.
-2. Topic có partition chứa record và partition có leader hoạt động.
-3. Consumer kết nối đúng cluster, subscribe đúng topic hoặc assign đúng partition.
-4. Consumer group được assign partition cho member hiện tại.
-5. Consumer có vị trí đọc hợp lệ và vị trí đó chưa vượt quá phần dữ liệu có thể đọc.
-6. Record được phép hiển thị theo `isolation.level`.
-7. Listener/application không pause partition, bỏ qua record hoặc bị lỗi trước khi gọi business handler.
+1. The producer wrote the record to the right cluster and topic.
+2. The topic has partitions containing records, and partitions have active leaders.
+3. The consumer connects to the right cluster and subscribes to the right topic or assigns the right partitions.
+4. The consumer group assigns partitions to the current member.
+5. The consumer has a valid read position that is not ahead of readable data.
+6. The record is visible according to `isolation.level`.
+7. The listener/application has not paused partitions, filtered out records, or errored before invoking the business handler.
 
-Sơ đồ tổng quát:
+Overview diagram:
 
 ```mermaid
 flowchart TD
-    A[Producer ghi record] --> B[Topic / partition]
-    B --> C{Consumer kết nối đúng cluster?}
-    C -- Không --> X[Kiểm tra bootstrap và advertised.listeners]
-    C -- Có --> D{Subscribe / assignment đúng?}
-    D -- Không --> Y[Kiểm tra group, topic và partition]
-    D -- Có --> E{Có offset hợp lệ?}
-    E -- Không --> F[auto.offset.reset hoặc offset reset]
-    E -- Có --> G{Record nằm trong vùng đọc được?}
-    G -- Không --> H[Kiểm tra LEO, LSO và transaction]
-    G -- Có --> I{Partition đang bị pause?}
-    I -- Có --> J[Resume partition]
-    I -- Không --> K[Kiểm tra poll, fetch và listener]
+    A[Producer writes record] --> B[Topic / partition]
+    B --> C{Consumer connected to right cluster?}
+    C -- No --> X[Check bootstrap and advertised.listeners]
+    C -- Yes --> D{Subscription / assignment valid?}
+    D -- No --> Y[Check group, topic, and partitions]
+    D -- Yes --> E{Valid offset exists?}
+    E -- No --> F[auto.offset.reset or offset reset]
+    E -- Yes --> G{Record within readable range?}
+    G -- No --> H[Check LEO, LSO, and transactions]
+    G -- Yes --> I{Partition paused?}
+    I -- Yes --> J[Resume partition]
+    I -- No --> K[Check poll, fetch, and listener]
     K --> L[Business handler]
 ```
 
-Hãy thu thập bằng chứng trước khi reset offset. Reset sai có thể khiến consumer đọc lại dữ liệu cũ hoặc bỏ qua dữ liệu chưa xử lý.
+Gather evidence before resetting offsets. An incorrect reset can cause consumers to reprocess old data or skip unprocessed records.
 
-## 2. Phân biệt các dấu hiệu ban đầu
+## 2. Distinguishing initial symptoms
 
-| Dấu hiệu | Khả năng cần kiểm tra trước |
+| Symptom | What to inspect first |
 |---|---|
-| `poll()` luôn trả về rỗng, assignment rỗng | Consumer chưa join group, subscribe sai, topic pattern chưa match hoặc rebalance chưa hoàn tất |
-| Assignment có partition nhưng không có record | Offset ở cuối log, topic chưa có dữ liệu mới, partition bị pause hoặc `read_committed` bị giới hạn bởi LSO |
-| Một vài consumer trong group nhận record, member khác không nhận | Số member lớn hơn số partition hoặc assignment phân phối không đều |
-| Group mới không đọc được dữ liệu cũ | `auto.offset.reset=latest` khi chưa có committed offset hợp lệ |
-| Đổi `group.id` thì consumer không nhận lịch sử | Group mới chưa có offset và bắt đầu từ `latest` |
-| CLI cho thấy lag lớn nhưng `read_committed` không tiến | Có thể có transaction đang mở, hoặc consumer chưa xử lý/fetch được dữ liệu |
-| `poll()` ném `TopicAuthorizationException` hoặc `GroupAuthorizationException` | ACL thiếu quyền; đây thường là lỗi rõ trong log/exception, không chỉ là empty poll |
-| Consumer đọc được record nhưng listener không xử lý | Kiểm tra deserializer, error handler, filter, pause/resume và listener container |
+| `poll()` always returns empty, assignment is empty | Consumer has not joined group, wrong subscription, topic pattern mismatch, or rebalance incomplete |
+| Partitions assigned, yet no records returned | Offset is at log end, no new data in topic, partition paused, or `read_committed` blocked by LSO |
+| Some consumers in group receive records while others get none | More members than partitions or uneven assignment |
+| New group does not read historical data | `auto.offset.reset=latest` when no valid committed offset exists |
+| Changing `group.id` causes consumer to miss history | New group has no offsets and starts from `latest` |
+| CLI shows high lag while `read_committed` does not advance | Open transaction may exist, or consumer cannot fetch/process data |
+| `poll()` throws `TopicAuthorizationException` or `GroupAuthorizationException` | Missing ACL permissions; typically clear in logs/exceptions, not just an empty poll |
+| Consumer reads records yet listener does not process | Check deserializer, error handler, filter, pause/resume, and listener container |
 
-Không dùng một dấu hiệu đơn lẻ để kết luận. Ví dụ, lag bằng 0 có thể nghĩa là consumer đã đọc hết dữ liệu hiện có; nó không phải lỗi nếu producer chưa ghi thêm record.
+Never draw conclusions from a single symptom. For example, zero lag can simply mean the consumer has caught up with all existing data; it is not an error if the producer has not written new records.
 
-## 3. Kiểm tra producer và topic trước
+## 3. Checking producer and topic first
 
-Trước khi điều tra group, xác nhận producer ghi vào đúng cluster/topic. Hai môi trường dev và staging có thể dùng tên topic giống nhau nhưng bootstrap server khác nhau.
+Before investigating the group, confirm the producer writes to the right cluster/topic. Dev and staging environments often share topic names while using different bootstrap servers.
 
-Liệt kê topic:
+List topics:
 
 ```bash
 kafka-topics.sh --bootstrap-server kafka-1:9092 --list
 ```
 
-Xem partition, leader và replica:
+Inspect partitions, leaders, and replicas:
 
 ```bash
 kafka-topics.sh --bootstrap-server kafka-1:9092 --describe --topic orders
 ```
 
-Đọc kết quả:
+Reading the output:
 
-- `PartitionCount` phải phù hợp với thiết kế consumer concurrency.
-- Mỗi partition cần có leader hợp lệ.
-- `Replicas` và `Isr` cho biết vị trí replica và tập replica đồng bộ.
-- Nếu topic không tồn tại, kiểm tra tên topic, quyền truy cập và chính sách tạo topic.
-- Nếu topic có partition nhưng chưa có record, kiểm tra producer, routing key, serializer và cluster đích.
+- `PartitionCount` must align with consumer concurrency design.
+- Each partition must have a valid leader.
+- `Replicas` and `Isr` show replica placement and the in-sync replica set.
+- If the topic does not exist, check topic name, permissions, and topic creation policy.
+- If the topic has partitions yet no records, check the producer, routing keys, serializers, and target cluster.
 
-Topic name phân biệt chữ hoa/chữ thường. Một consumer subscribe `Orders` sẽ không đọc topic `orders`.
+Topic names are case-sensitive. A consumer subscribed to `Orders` will not read topic `orders`.
 
-Nếu cần xác minh có record, dùng consumer kiểm tra độc lập với group ID mới và offset policy có chủ đích. Không chạy console consumer chung group production: member debug có thể tham gia rebalance và, nếu commit offset, làm thay đổi checkpoint của ứng dụng. `--from-beginning` chỉ quyết định điểm bắt đầu khi group chưa có offset hợp lệ; nó không tự ghi đè committed offset hiện tại.
+To verify records exist, run an independent inspection consumer with a new group ID and explicit offset policy. Never run a console consumer inside a production group: a debug member triggers a rebalance and, if it commits offsets, alters the application's checkpoint. `--from-beginning` only sets the starting point when the group has no valid offset; it does not overwrite existing committed offsets.
 
-## 4. Kiểm tra consumer group và trạng thái member
+## 4. Checking consumer group and member state
 
-Consumer dùng `subscribe()` sẽ tham gia consumer group thông qua `group.id`. Group coordinator phân phối partition cho các member. Trong consumer group truyền thống, tại một thời điểm một partition chỉ được assign cho tối đa một member trong group đó.
+Consumers using `subscribe()` join a consumer group via `group.id`. The group coordinator distributes partitions among members. In a classic consumer group, a partition is assigned to at most one member in that group at any time.
 
-Liệt kê group:
+List groups:
 
 ```bash
 kafka-consumer-groups.sh --bootstrap-server kafka-1:9092 --list
 ```
 
-Xem offset và lag của một group:
+Inspect offsets and lag for a group:
 
 ```bash
 kafka-consumer-groups.sh --bootstrap-server kafka-1:9092 --describe --group orders-service
 ```
 
-Kết quả thường có các cột:
+Output typically includes these columns:
 
-| Cột | Ý nghĩa |
+| Column | Meaning |
 |---|---|
 | `GROUP` | Consumer group |
-| `TOPIC` | Topic được group đọc |
+| `TOPIC` | Topic read by the group |
 | `PARTITION` | Partition |
-| `CURRENT-OFFSET` | Offset đã commit của group |
-| `LOG-END-OFFSET` | Offset cuối log mà công cụ báo cáo |
-| `LAG` | Khoảng cách offset theo phép tính của công cụ |
-| `CONSUMER-ID` | Member đang sở hữu partition |
-| `HOST` | Host của member |
-| `CLIENT-ID` | Client ID dùng để chẩn đoán |
+| `CURRENT-OFFSET` | Group's committed offset |
+| `LOG-END-OFFSET` | Log end offset reported by the tool |
+| `LAG` | Offset gap as calculated by the tool |
+| `CONSUMER-ID` | Member currently owning the partition |
+| `HOST` | Member's host |
+| `CLIENT-ID` | Client ID used for diagnostics |
 
-Nếu `CURRENT-OFFSET` là `-`, group chưa có committed offset cho partition đó hoặc offset không có sẵn trong kết quả. Khi không có committed offset, client có thể phải áp dụng `auto.offset.reset`.
+If `CURRENT-OFFSET` is `-`, the group has no committed offset for that partition or no offset is available in the output. Without a committed offset, the client applies `auto.offset.reset`.
 
-Kiểm tra member và assignment:
+Inspect members and assignments:
 
 ```bash
 kafka-consumer-groups.sh --bootstrap-server kafka-1:9092 --describe --group orders-service --members --verbose
 ```
 
-Kiểm tra trạng thái group:
+Inspect group state:
 
 ```bash
 kafka-consumer-groups.sh --bootstrap-server kafka-1:9092 --describe --group orders-service --state
 ```
 
-Tên trạng thái cụ thể tùy phiên bản và thời điểm truy vấn. Các trạng thái như `Stable`, `PreparingRebalance` hoặc `CompletingRebalance` giúp xác định group đã ổn định hay đang thay đổi membership.
+Exact state names depend on version and query timing. States such as `Stable`, `PreparingRebalance`, or `CompletingRebalance` indicate whether the group is steady or undergoing membership changes.
 
-### Cách đọc assignment
+### Reading assignments
 
-- Nếu member không có partition, member đó sẽ không nhận record từ topic trong thời điểm hiện tại.
-- Nếu một member sở hữu partition, hãy đối chiếu partition đó với offset và dữ liệu.
-- Nếu group liên tục rebalance, kiểm tra member restart, heartbeat, xử lý record quá lâu, network và `max.poll.interval.ms`.
-- Nếu group không xuất hiện trong danh sách, có thể ứng dụng chưa join group hoặc group chưa có offset được lưu; kiểm tra log và runtime consumer.
+- If a member owns no partitions, it will receive no records from the topic at this time.
+- If a member owns partitions, correlate those partitions with offsets and data.
+- If the group continuously rebalances, check member restarts, heartbeats, long record processing, network, and `max.poll.interval.ms`.
+- If the group is missing from the list, the application may not have joined yet or the group has no stored offsets; inspect logs and runtime consumers.
 
-## 5. Consumer nhiều hơn partition
+## 5. More consumers than partitions
 
-Giả sử topic `orders` có 3 partition và ứng dụng chạy 5 consumer trong cùng group:
+Suppose topic `orders` has 3 partitions and the application runs 5 consumers in the same group:
 
-| Consumer | Assignment minh họa |
+| Consumer | Illustrative assignment |
 |---|---|
 | consumer-1 | `orders-0` |
 | consumer-2 | `orders-1` |
 | consumer-3 | `orders-2` |
-| consumer-4 | Không có partition |
-| consumer-5 | Không có partition |
+| consumer-4 | No partitions |
+| consumer-5 | No partitions |
 
-Hai consumer cuối có thể đang hoạt động bình thường nhưng không nhận record vì không có partition để đọc. Tăng số consumer vượt quá số partition không làm tăng parallelism của một topic theo cách mong muốn.
+The last two consumers may be healthy yet receive no records because there are no partitions left to read. Scaling consumers beyond the partition count does not increase per-topic parallelism as desired.
 
-Cách xử lý:
+Remediation:
 
-- Giảm concurrency/replica nếu số consumer quá lớn so với partition.
-- Tăng partition nếu cần thêm parallelism và chấp nhận hệ quả về ordering, key distribution, storage và vận hành.
-- Kiểm tra assignment thực tế bằng `--members --verbose`, không chỉ nhìn số pod hoặc số thread.
-- Nếu cần mọi instance nhận toàn bộ sự kiện, mỗi logical application phải dùng group ID riêng. Các member trong cùng một group chia nhau partition.
+- Reduce concurrency/replicas if consumers significantly outnumber partitions.
+- Increase partitions if more parallelism is needed and you accept the trade-offs in ordering, key distribution, storage, and operations.
+- Inspect actual assignments via `--members --verbose`, not just pod or thread counts.
+- If every instance must receive all events, each logical application must use its own `group.id`. Members sharing a group split partitions among themselves.
 
-Không nhầm `client.id` với `group.id`. `client.id` giúp nhận diện client trong log/metrics; `group.id` xác định nhóm consumer cùng chia sẻ assignment và committed offset.
+Do not confuse `client.id` with `group.id`. `client.id` identifies a client in logs/metrics; `group.id` defines the group sharing partition assignments and committed offsets.
 
-## 6. Kiểm tra API subscribe, assign và topic pattern
+## 6. Checking subscribe, assign, and topic pattern APIs
 
-Có hai cách chính để xác định partition consumer đọc:
+There are two main ways to determine which partitions a consumer reads:
 
-- `subscribe(...)`: consumer tham gia group và để group coordinator phân phối partition.
-- `assign(...)`: ứng dụng tự chỉ định partition; consumer không dùng group assignment để phân phối partition theo cách của `subscribe`.
+- `subscribe(...)`: the consumer joins a group and lets the group coordinator distribute partitions.
+- `assign(...)`: the application manually specifies partitions; the consumer does not use group assignment to distribute partitions like `subscribe`.
 
-Ví dụ subscribe topic:
+Topic subscription example:
 
 ```java
 consumer.subscribe(List.of("orders"));
 ```
 
-Ví dụ subscribe theo regex:
+Regex subscription example:
 
 ```java
 consumer.subscribe(Pattern.compile("orders\\..*"));
 ```
 
-Nếu dùng regex, tên topic phải match pattern. Kiểm tra dấu chấm, dấu gạch, chữ hoa/thường và escape trong regex.
+When using regex, topic names must match the pattern. Check dots, hyphens, casing, and regex escaping.
 
-Ví dụ assign thủ công:
+Manual assignment example:
 
 ```java
 consumer.assign(List.of(
@@ -186,76 +186,76 @@ consumer.assign(List.of(
 ));
 ```
 
-Không dùng `subscribe()` và `assign()` lẫn lộn trong cùng một luồng điều khiển consumer. Với manual assignment, ứng dụng chịu trách nhiệm phân phối partition, xử lý khi partition thay đổi và quản lý offset phù hợp.
+Do not mix `subscribe()` and `assign()` in the same consumer control flow. With manual assignment, the application is responsible for distributing partitions, handling partition count changes, and managing offsets appropriately.
 
-Sau khi gọi `subscribe()`, assignment thường chưa có ngay lập tức. Consumer phải gọi `poll()` để tham gia group protocol và nhận assignment. Vì vậy, đừng kết luận subscribe thất bại chỉ vì `assignment()` rỗng trước lần poll đầu tiên.
+Right after calling `subscribe()`, assignments are generally not populated yet. The consumer must call `poll()` to enter the group protocol and receive assignments. Therefore, do not conclude `subscribe()` failed just because `assignment()` is empty before the first poll.
 
-## 7. Kiểm tra offset đã commit
+## 7. Checking committed offsets
 
-Offset là vị trí tiếp theo consumer group sẽ đọc trong một partition, theo cách Kafka lưu committed offset. Nếu group đã commit offset 500, lần đọc tiếp theo thường bắt đầu từ offset 500; record có offset nhỏ hơn đã nằm trước checkpoint của group.
+An offset is the next position a consumer group will read in a partition, per Kafka's committed offset storage model. If a group committed offset 500, the next read normally begins at offset 500; records with lower offsets sit behind the group's checkpoint.
 
-Có ba giá trị cần phân biệt:
+Three values must be distinguished:
 
-- **Committed offset:** checkpoint được lưu cho group.
-- **Consumer position:** vị trí tiếp theo mà consumer instance sẽ đọc trong partition hiện tại.
-- **Log end offset (LEO):** ranh giới cuối của log partition tại thời điểm đo.
+- **Committed offset:** the checkpoint saved for the group.
+- **Consumer position:** the next position the consumer instance will read in the current partition.
+- **Log end offset (LEO):** the end boundary of the partition log at measurement time.
 
-Nếu committed offset bằng log end offset, consumer đã bắt kịp dữ liệu hiện có. `poll()` trả về rỗng cho đến khi có record mới là hành vi bình thường.
+If committed offset equals log end offset, the consumer has caught up to available data. `poll()` returning empty until new records arrive is normal behavior.
 
-Nếu committed offset thấp hơn log end offset nhưng consumer không tiến, kiểm tra assignment, pause, fetch, transaction visibility và lỗi xử lý.
+If committed offset is below log end offset yet the consumer makes no progress, inspect assignment, pause state, fetch behavior, transaction visibility, and processing errors.
 
-### auto.offset.reset không reset offset đã commit
+### auto.offset.reset does not reset already committed offsets
 
-`auto.offset.reset` chỉ được áp dụng khi consumer không tìm thấy offset hợp lệ cho partition, ví dụ:
+`auto.offset.reset` is only applied when the consumer finds no valid offset for a partition, for example:
 
-- Group chưa từng commit offset.
-- Offset đã commit không còn hợp lệ vì dữ liệu cũ bị retention xóa.
-- Offset nằm ngoài phạm vi log hiện có.
+- The group has never committed an offset.
+- The committed offset is no longer valid because old data was deleted by retention.
+- The offset falls outside the current log range.
 
-Nó không tự ghi đè một committed offset còn hợp lệ chỉ vì bạn đổi giá trị property.
+It does not overwrite an existing valid committed offset just because you changed the property value.
 
-Các giá trị thường dùng:
+Common values:
 
-| Giá trị | Hành vi khi cần reset |
+| Value | Behavior when reset is needed |
 |---|---|
-| `earliest` | Bắt đầu từ offset sớm nhất còn được giữ trong partition |
-| `latest` | Bắt đầu từ cuối log hiện tại; chỉ đọc record mới được ghi sau đó |
-| `none` | Ném lỗi nếu không có offset hợp lệ thay vì tự reset |
+| `earliest` | Start from the earliest offset still retained in the partition |
+| `latest` | Start from the current end of the log; read only new records written afterward |
+| `none` | Throw an error if no valid offset exists instead of auto-resetting |
 
-`latest` là lựa chọn dễ gây hiểu nhầm với group mới: topic có thể chứa hàng triệu record cũ, nhưng consumer bắt đầu ở cuối log và không đọc lịch sử. Điều này không phải Kafka xóa dữ liệu.
+`latest` commonly surprises new groups: a topic may contain millions of historical records, yet the consumer starts at the log end and reads no history. Kafka did not delete the data.
 
-## 8. Kiểm tra group.id có bị đổi không
+## 8. Checking whether group.id changed
 
-`group.id` xác định committed offset namespace. Nếu ứng dụng đổi từ `orders-service-v1` sang `orders-service-v2`, Kafka coi đó là một group khác.
+`group.id` defines the committed offset namespace. If an application changes from `orders-service-v1` to `orders-service-v2`, Kafka treats it as a different group.
 
-Ví dụ cấu hình:
+Example configuration:
 
 ```properties
 group.id=orders-service-v2
 auto.offset.reset=latest
 ```
 
-Nếu `orders-service-v2` chưa có committed offset, nó có thể bắt đầu từ cuối log. Người vận hành nhìn thấy topic còn dữ liệu nhưng consumer không đọc dữ liệu cũ.
+If `orders-service-v2` has no committed offset yet, it starts at the end of the log. Operators see data in the topic yet observe the consumer missing older records.
 
-Kiểm tra các nguyên nhân đổi group ngoài ý muốn:
+Check for unintentional group changes:
 
-- Tên group chứa profile/environment hoặc suffix được tạo động.
-- Spring property `spring.kafka.consumer.group-id` bị override.
-- Annotation `@KafkaListener(groupId = "...")` ghi đè group ID dự kiến.
-- Nhiều service dùng nhầm cùng một group ID dù cần nhận độc lập.
-- Deployment cũ và mới chạy đồng thời với group ID khác nhau.
+- Group name embeds profile/environment or dynamically generated suffixes.
+- Spring property `spring.kafka.consumer.group-id` is overridden.
+- Annotation `@KafkaListener(groupId = "...")` overrides the expected group ID.
+- Multiple services accidentally share one group ID even though each needs independent delivery.
+- Old and new deployments run concurrently with different group IDs.
 
-Dùng group ID riêng cho từng logical consumer application nếu mỗi ứng dụng cần nhận toàn bộ event. Dùng chung group ID giữa các instance của cùng ứng dụng nếu muốn chúng chia nhau partition.
+Use distinct group IDs for each logical consumer application if each must receive all events. Share one group ID across instances of the same application if they should split partitions.
 
-## 9. Kiểm tra offset bằng Kafka CLI
+## 9. Checking offsets with Kafka CLI
 
-Xem trạng thái group:
+Inspect group state:
 
 ```bash
 kafka-consumer-groups.sh --bootstrap-server kafka-1:9092 --describe --group orders-service
 ```
 
-Nếu cần đọc lại dữ liệu từ đầu, phải dừng tất cả consumer member của group trước khi reset. Chạy dry-run trước:
+If re-reading from the start is required, stop all consumer members in the group before resetting. Run a dry-run first:
 
 ```bash
 kafka-consumer-groups.sh --bootstrap-server kafka-1:9092 \
@@ -266,7 +266,7 @@ kafka-consumer-groups.sh --bootstrap-server kafka-1:9092 \
   --dry-run
 ```
 
-Đọc kỹ offset dự kiến. Nếu đúng mục tiêu, mới thực thi:
+Review projected offsets carefully. Only if they match your intent should you execute:
 
 ```bash
 kafka-consumer-groups.sh --bootstrap-server kafka-1:9092 \
@@ -277,34 +277,34 @@ kafka-consumer-groups.sh --bootstrap-server kafka-1:9092 \
   --execute
 ```
 
-Một số lựa chọn reset thường dùng:
+Common reset options:
 
-| Option | Ý nghĩa |
+| Option | Meaning |
 |---|---|
-| `--to-earliest` | Offset sớm nhất còn được giữ |
-| `--to-latest` | Offset cuối log |
-| `--to-offset N` | Đặt offset cụ thể |
-| `--shift-by N` | Dịch offset tương đối |
-| `--to-datetime ...` | Tìm offset theo timestamp nếu phiên bản/tool hỗ trợ |
+| `--to-earliest` | Earliest retained offset |
+| `--to-latest` | Log end offset |
+| `--to-offset N` | Set an explicit offset |
+| `--shift-by N` | Shift offset relatively |
+| `--to-datetime ...` | Look up offset by timestamp if supported by version/tool |
 
-Lưu ý:
+Notes:
 
-- Group phải không còn member hoạt động khi thực hiện reset offset bằng CLI.
-- Dùng `--dry-run` để xem trước và lưu lại kết quả.
-- Reset offset không xóa record trong topic; nó thay đổi checkpoint của group.
-- Reset về earliest có thể làm business xử lý lại dữ liệu, vì vậy cần kiểm tra idempotency và tác động downstream.
-- Reset về latest có thể bỏ qua toàn bộ record đang tồn tại.
-- Nếu dữ liệu cũ đã bị retention xóa, `earliest` chỉ là offset sớm nhất còn tồn tại, không phải offset 0.
+- The group must have no active members when resetting offsets via CLI.
+- Use `--dry-run` to preview and record results.
+- Resetting offsets does not delete records in the topic; it changes the group's checkpoint.
+- Resetting to earliest may cause business logic to reprocess data, so verify idempotency and downstream impact.
+- Resetting to latest skips all existing records.
+- If old data was removed by retention, `earliest` is the earliest remaining offset, not necessarily offset `0`.
 
-## 10. Kiểm tra seek, seekToBeginning và seekToEnd
+## 10. Checking seek, seekToBeginning, and seekToEnd
 
-Ứng dụng có thể thay đổi vị trí đọc trong code bằng:
+Applications can alter read position in code via:
 
-- `seek(partition, offset)`: đặt position cụ thể.
-- `seekToBeginning(partitions)`: chuyển về đầu dữ liệu còn giữ của partition.
-- `seekToEnd(partitions)`: chuyển về cuối log của partition.
+- `seek(partition, offset)`: set an explicit position.
+- `seekToBeginning(partitions)`: move to the earliest retained data of the partitions.
+- `seekToEnd(partitions)`: move to the log end of the partitions.
 
-Ví dụ:
+Example:
 
 ```java
 TopicPartition partition = new TopicPartition("orders", 0);
@@ -316,22 +316,22 @@ if (consumer.assignment().contains(partition)) {
 }
 ```
 
-Các thao tác seek ảnh hưởng đến position của consumer instance. Nếu ứng dụng commit position mới, lần chạy sau có thể tiếp tục từ checkpoint đó. Vì vậy, kiểm tra code có gọi seek khi khởi động, khi xử lý lỗi hoặc trong rebalance callback hay không.
+Seek operations update the consumer instance's position. If the application commits the new position, subsequent runs resume from that checkpoint. Therefore, inspect code for `seek` calls during startup, error handling, or rebalance callbacks.
 
-`seekToEnd()` thường được dùng để bỏ qua dữ liệu cũ và chỉ đọc dữ liệu mới. Nếu vô tình gọi trong startup path, consumer có thể trông như không nhận record cho tới khi producer ghi thêm.
+`seekToEnd()` is often used to skip older records and read only new ones. If accidentally invoked in the startup path, the consumer appears to receive nothing until producers write fresh records.
 
-## 11. Kiểm tra isolation.level
+## 11. Checking isolation.level
 
-Kafka consumer hỗ trợ hai isolation level quan trọng:
+Kafka consumers support two key isolation levels:
 
-| Giá trị | Record consumer có thể đọc |
+| Value | Records the consumer can read |
 |---|---|
-| `read_uncommitted` | Đọc record thường và record transactional trước khi transaction được commit; record đã abort cũng có thể được nhìn thấy |
-| `read_committed` | Chỉ trả về record transactional đã commit và record không thuộc transaction; record thuộc transaction bị abort được lọc bỏ |
+| `read_uncommitted` | Reads normal records and transactional records even before commit; aborted records can also be seen |
+| `read_committed` | Returns only committed transactional records and non-transactional records; records from aborted transactions are filtered out |
 
-`read_uncommitted` là default của Kafka consumer nếu không cấu hình khác. `read_committed` thường được dùng khi consumer cần chỉ xử lý kết quả giao dịch đã commit, ví dụ đọc output từ Kafka Streams với exactly-once processing.
+`read_uncommitted` is the default if unconfigured. `read_committed` is typically used when consumers must process only committed transaction outcomes, such as reading output from Kafka Streams with exactly-once processing.
 
-Cấu hình Java:
+Java configuration:
 
 ```java
 props.put(
@@ -345,71 +345,71 @@ Spring Boot:
 spring.kafka.consumer.properties.isolation.level=read_committed
 ```
 
-### Tình huống dễ gặp
+### Common pitfall
 
-Một producer mở transaction, ghi record A, sau đó ghi record B. Trước khi transaction commit, consumer `read_committed` không trả về các record đó. Khi transaction commit, các record hợp lệ mới được hiển thị. Nếu transaction abort, record trong transaction bị lọc khỏi kết quả của `read_committed`.
+A producer begins a transaction, writes record A, then writes record B. Before the transaction commits, a `read_committed` consumer does not return those records. Once the transaction commits, valid records become visible. If the transaction aborts, its records are filtered out of `read_committed` results.
 
-Consumer `read_uncommitted` có thể nhìn thấy record transactional trước khi commit và cả record thuộc transaction bị abort. Vì vậy, hai consumer cùng đọc một topic có thể nhìn thấy tập record khác nhau do isolation level khác nhau.
+A `read_uncommitted` consumer can see transactional records prior to commit as well as records from aborted transactions. Thus, two consumers reading the same topic can observe different record sets due to differing isolation levels.
 
-Không nhầm `acks=all` với transaction commit. `acks=all` nói về xác nhận replica khi producer ghi; một record đã nhận acknowledgement trong transaction vẫn chưa được `read_committed` consumer nhìn thấy cho tới khi transaction commit.
+Do not confuse `acks=all` with transaction commit. `acks=all` concerns replica acknowledgement when the producer writes; a record acknowledged inside a transaction remains invisible to `read_committed` consumers until the transaction commits.
 
-## 12. Hiểu Last Stable Offset (LSO)
+## 12. Understanding Last Stable Offset (LSO)
 
-Với partition có transaction đang mở, Kafka duy trì Last Stable Offset (LSO) để xác định ranh giới mà `read_committed` consumer có thể đọc an toàn.
+For partitions with open transactions, Kafka maintains the Last Stable Offset (LSO) to mark the boundary up to which `read_committed` consumers may safely read.
 
-Các khái niệm:
+Key concepts:
 
-- **LEO (Log End Offset):** ranh giới cuối log, vị trí tiếp theo để append record.
-- **HW (High Watermark):** ranh giới record đã được replicate theo điều kiện Kafka dùng để xác nhận khả năng đọc thông thường.
-- **LSO (Last Stable Offset):** ranh giới ổn định cho `read_committed`, không vượt quá HW và bị giới hạn bởi transaction chưa hoàn tất sớm nhất. Có thể hiểu LSO là giá trị nhỏ hơn giữa HW và offset bắt đầu của transaction chưa ổn định đầu tiên; nếu không có transaction đang mở thì LSO bằng HW.
+- **LEO (Log End Offset):** end boundary of the log, next position for appending records.
+- **HW (High Watermark):** boundary of records replicated per Kafka's normal readability guarantee.
+- **LSO (Last Stable Offset):** stable boundary for `read_committed`, never exceeding HW and bounded by the earliest incomplete transaction. You can think of LSO as the minimum of HW and the start offset of the first unstable transaction; when no transactions are open, LSO equals HW.
 
-Cả hai isolation level đều không đọc vượt quá HW. `read_committed` có thêm ranh giới LSO, vì vậy transaction đang mở có thể khiến consumer dừng trước HW.
+Neither isolation level reads past HW. `read_committed` adds the LSO boundary, so an open transaction can halt consumers ahead of HW.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```text
 Offset:  100 101 102 103 104 105 106 107 108 109
          |   |   |   |   |   |   |   |   |   |
 Record:  A   B   T1  C   D   E   T2  F   G   H
                          ^           ^
-                    transaction T1 còn mở
+                    transaction T1 still open
 
-Giả sử transaction T1 bắt đầu tại offset 102 và chưa kết thúc.
-read_committed chỉ đọc các offset nằm trước LSO.
-Các record từ ranh giới T1 trở đi chưa được coi là ổn định để trả về.
+Suppose transaction T1 starts at offset 102 and has not finished.
+read_committed only reads offsets before LSO.
+Records from T1's boundary onward are not yet stable to return.
 ```
 
-Trong thực tế, LSO là ranh giới offset do broker xác định; ví dụ trên chỉ minh họa rằng một transaction chưa kết thúc có thể chặn khả năng đọc các record nằm phía sau nó trong cùng partition. Không thể suy ra LSO chính xác chỉ từ một con số consumer lag thông thường.
+In practice, LSO is an offset boundary maintained by the broker; the diagram above simply illustrates how an unfinished transaction can block reading subsequent records in the same partition. You cannot deduce exact LSO solely from a generic consumer lag figure.
 
-Nếu `read_committed` consumer không tiến nhưng producer vẫn ghi thêm dữ liệu, hãy kiểm tra transaction đang mở hoặc transaction chưa được commit/abort. Khi transaction được hoàn tất, LSO có thể tiến lên và consumer tiếp tục đọc.
+If a `read_committed` consumer stalls while producers continue writing data, check for open or uncommitted/unaborted transactions. Once the transaction completes, LSO advances and the consumer resumes reading.
 
-## 13. Chẩn đoán transaction đang mở hoặc bị treo
+## 13. Diagnosing open or hung transactions
 
-Kiểm tra producer có sử dụng:
+Check whether the producer uses:
 
 - `transactional.id`.
 - `initTransactions()`.
 - `beginTransaction()`.
-- `commitTransaction()` hoặc `abortTransaction()`.
+- `commitTransaction()` or `abortTransaction()`.
 
-Một producer bắt đầu transaction rồi không kết thúc có thể làm `read_committed` consumer bị chặn ở LSO. Tình huống này thường xuất hiện khi application crash giữa transaction, code quên commit/abort, transaction timeout hoặc producer cũ vẫn giữ trạng thái transaction.
+A producer that starts a transaction and never finishes it can block `read_committed` consumers at LSO. This typically happens when an application crashes mid-transaction, code forgets to commit/abort, transactions time out, or an old producer retains transaction state.
 
-Quy trình điều tra:
+Investigation workflow:
 
-1. Xác định partition mà consumer không đọc tiếp.
-2. So sánh committed offset, position và end offset có sẵn.
-3. Xác định consumer đang dùng `read_committed` hay `read_uncommitted`.
-4. Kiểm tra producer transactional đang ghi vào partition đó.
-5. Đọc log producer, transaction coordinator và broker quanh thời điểm bắt đầu transaction.
-6. Kiểm tra application có luôn commit/abort trong mọi nhánh code không.
-7. Kiểm tra transaction timeout và producer fencing.
-8. Chỉ restart hoặc thay đổi producer sau khi hiểu trạng thái transaction và khả năng hoàn tất/abort.
+1. Identify the partition where the consumer is stalled.
+2. Compare committed offset, position, and available end offset.
+3. Verify whether the consumer uses `read_committed` or `read_uncommitted`.
+4. Identify transactional producers writing to that partition.
+5. Read producer, transaction coordinator, and broker logs around the transaction start time.
+6. Check whether the application always commits or aborts across every code branch.
+7. Check transaction timeouts and producer fencing.
+8. Restart or modify the producer only after understanding the transaction state and commit/abort behavior.
 
-Không tự ý xóa transaction state hoặc can thiệp log segment để giải phóng LSO. Dùng Kafka transaction protocol và quy trình vận hành phù hợp; nếu transaction không thể hoàn tất, cần xử lý producer identity/transaction lifecycle theo runbook của cluster.
+Never manually delete transaction state or tamper with log segments to advance LSO. Use Kafka's transaction protocol and proper operational runbooks; if a transaction cannot finish, manage producer identity/transaction lifecycle per cluster runbooks.
 
-## 14. Ví dụ producer transaction và hai consumer isolation level
+## 14. Example transactional producer and both consumer isolation levels
 
-Producer transactional minh họa:
+Illustrative transactional producer:
 
 ```java
 producer.initTransactions();
@@ -419,7 +419,7 @@ try {
     producer.send(new ProducerRecord<>("orders", "order-1", "created"));
     producer.send(new ProducerRecord<>("orders", "order-2", "paid"));
 
-    // Các record chỉ được read_committed nhìn thấy sau commit.
+    // Records become visible to read_committed only after commit.
     producer.commitTransaction();
 } catch (RuntimeException ex) {
     producer.abortTransaction();
@@ -427,9 +427,9 @@ try {
 }
 ```
 
-Trong ứng dụng thật, cần xử lý cả lỗi phát sinh trong `commitTransaction()`, fencing và shutdown. Không tiếp tục sử dụng producer sau lỗi transaction khiến trạng thái của nó không còn hợp lệ.
+In real applications, also handle failures during `commitTransaction()`, fencing, and shutdown. Do not continue using a producer after a transaction error leaves its state invalid.
 
-Consumer đọc committed records:
+Consumer reading committed records:
 
 ```properties
 group.id=orders-audit
@@ -438,7 +438,7 @@ isolation.level=read_committed
 auto.offset.reset=earliest
 ```
 
-Consumer đọc cả uncommitted records:
+Consumer reading uncommitted records as well:
 
 ```properties
 group.id=orders-debug
@@ -447,19 +447,19 @@ isolation.level=read_uncommitted
 auto.offset.reset=earliest
 ```
 
-Hai group ID riêng cho phép quan sát cùng topic theo hai isolation level mà không chia sẻ committed offset. Chỉ dùng `read_uncommitted` cho mục đích cần quan sát record chưa commit; không dùng nó cho business consumer cần loại bỏ dữ liệu đã abort.
+Separate group IDs let both consumers observe the same topic under different isolation levels without sharing committed offsets. Use `read_uncommitted` only when inspecting uncommitted records is required; never use it for business consumers that must filter out aborted data.
 
-## 15. Kiểm tra partition có bị pause không
+## 15. Checking whether partitions are paused
 
-Một consumer có assignment nhưng không fetch record có thể đã pause partition.
+A consumer with valid assignments that fetches no records may have paused its partitions.
 
-Java Consumer có các API:
+Java Consumer APIs:
 
-- `pause(partitions)`: tạm dừng fetch từ các partition được chỉ định.
-- `resume(partitions)`: tiếp tục fetch.
-- `paused()`: xem các partition hiện đang pause.
+- `pause(partitions)`: temporarily stop fetching from specified partitions.
+- `resume(partitions)`: resume fetching.
+- `paused()`: list currently paused partitions.
 
-Ví dụ log trạng thái:
+Example status log:
 
 ```java
 Set<TopicPartition> assigned = consumer.assignment();
@@ -469,23 +469,23 @@ System.out.println("assigned=" + assigned);
 System.out.println("paused=" + paused);
 ```
 
-Nếu `assigned` có partition nhưng `paused` chứa tất cả partition, consumer sẽ không nhận record từ các partition đó cho tới khi resume.
+If `assigned` contains partitions while `paused` contains all of them, the consumer receives no records from those partitions until resumed.
 
-Tìm nguyên nhân pause:
+Find why partitions were paused:
 
-- Backpressure hoặc xử lý downstream chậm.
-- Application tự pause khi queue nội bộ đầy.
-- Error handler hoặc retry flow tạm dừng partition.
-- Spring listener container được gọi `pause()` hoặc `pausePartition()`.
-- Logic resume không chạy khi xử lý xong.
+- Backpressure or slow downstream processing.
+- Application pauses when an internal queue fills up.
+- Error handler or retry flow pauses partitions.
+- Spring listener container called `pause()` or `pausePartition()`.
+- Resume logic fails to execute after work finishes.
 
-Đảm bảo mọi đường code pause đều có điều kiện resume rõ ràng, kể cả exception và shutdown.
+Ensure every pause code path has a clear resume condition, including on exceptions and shutdown.
 
-## 16. Kiểm tra poll loop và thời gian xử lý
+## 16. Checking the poll loop and processing duration
 
-Consumer cần gọi `poll()` thường xuyên để nhận record, tham gia group protocol và duy trì membership. Nếu business processing chặn thread quá lâu, consumer có thể vượt `max.poll.interval.ms`, rời group và gây rebalance.
+Consumers must call `poll()` regularly to receive records, participate in the group protocol, and maintain membership. If business processing blocks the thread too long, the consumer can exceed `max.poll.interval.ms`, leave the group, and trigger a rebalance.
 
-Ví dụ vòng lặp quan sát trạng thái:
+Example observation loop:
 
 ```java
 while (running) {
@@ -505,86 +505,86 @@ while (running) {
 }
 ```
 
-Trong code production, cần bổ sung shutdown handling, exception handling, commit strategy và logging phù hợp. Không gọi `poll()` từ nhiều thread trên cùng một KafkaConsumer; KafkaConsumer không thread-safe.
+Production code must add shutdown handling, exception handling, commit strategy, and proper logging. Never call `poll()` from multiple threads on the same `KafkaConsumer`; `KafkaConsumer` is not thread-safe.
 
-Nếu xử lý record lâu:
+If record processing is slow:
 
-- Giảm `max.poll.records` để giới hạn số record mỗi batch.
-- Tối ưu business processing.
-- Dùng worker pool có thiết kế commit/ordering rõ ràng.
-- Cân nhắc pause/resume để tạo backpressure.
-- Điều chỉnh `max.poll.interval.ms` dựa trên thời gian xử lý đo được, không tăng tùy tiện.
-- Đảm bảo thread poll vẫn hoạt động đúng và không commit offset trước khi xử lý hoàn tất nếu cần at-least-once.
+- Reduce `max.poll.records` to bound records per batch.
+- Optimize business processing.
+- Use a worker pool with explicit commit/ordering design.
+- Consider pause/resume for backpressure.
+- Tune `max.poll.interval.ms` based on measured processing times, not arbitrarily.
+- Ensure the poll thread remains active and never commits offsets prior to completion if at-least-once is required.
 
-## 17. Kiểm tra fetch configuration và traffic thấp
+## 17. Checking fetch configuration and low traffic
 
-Một số cấu hình fetch ảnh hưởng thời gian consumer nhận record:
+Several fetch settings affect when a consumer receives records:
 
-| Config | Tác động |
+| Config | Impact |
 |---|---|
-| `fetch.min.bytes` | Số byte tối thiểu broker cố gắng gom trước khi trả fetch response |
-| `fetch.max.wait.ms` | Thời gian broker tối đa chờ đạt `fetch.min.bytes` trước khi trả response |
-| `max.partition.fetch.bytes` | Giới hạn dữ liệu fetch cho mỗi partition trong một request |
-| `fetch.max.bytes` | Giới hạn tổng dữ liệu fetch trong một request |
+| `fetch.min.bytes` | Minimum bytes the broker tries to accumulate before returning a fetch response |
+| `fetch.max.wait.ms` | Maximum time the broker waits to reach `fetch.min.bytes` before responding |
+| `max.partition.fetch.bytes` | Fetch data limit per partition in a single request |
+| `fetch.max.bytes` | Total fetch data limit in a single request |
 
-Nếu đặt `fetch.min.bytes` quá cao trong workload ít traffic, consumer có thể phải chờ lâu hơn dù đã có một vài record. `fetch.max.wait.ms` giới hạn thời gian chờ theo cấu hình broker/client protocol.
+Setting `fetch.min.bytes` too high in low-traffic workloads can make consumers wait longer even when a few records are ready. `fetch.max.wait.ms` caps wait time per broker/client protocol settings.
 
-Đây thường là vấn đề latency, không phải cách giải thích mặc định cho việc consumer không bao giờ nhận dữ liệu. Trước khi thay config, đo fetch rate, fetch latency, traffic thực và kích thước record.
+This is usually a latency issue, not the default explanation for a consumer never receiving data. Before changing configs, measure fetch rate, fetch latency, actual traffic, and record sizes.
 
-Không đặt giới hạn fetch nhỏ hơn kích thước batch lớn nhất mà ứng dụng cần đọc nếu chưa hiểu behavior và cảnh báo của Kafka. Broker/client có một số cơ chế để đảm bảo tiến triển khi batch đầu tiên vượt giới hạn fetch; đừng dùng giới hạn này như một bộ lọc record.
+Do not set fetch limits smaller than the largest batch the application must read without understanding Kafka's behavior and warnings. Brokers/clients have mechanisms to ensure progress when the first batch exceeds fetch limits; do not use fetch limits as a record filter.
 
-## 18. Kiểm tra ACL và kết nối
+## 18. Checking ACLs and connectivity
 
-Consumer thường cần quyền đọc topic và quyền sử dụng consumer group tương ứng. Nếu thiếu quyền, Kafka thường trả exception authorization thay vì âm thầm bỏ qua record.
+Consumers typically need permission to read the topic and use the corresponding consumer group. When permissions are missing, Kafka throws authorization exceptions rather than silently skipping records.
 
-Các exception thường gặp:
+Common exceptions:
 
-- `TopicAuthorizationException`: không đủ quyền với topic.
-- `GroupAuthorizationException`: không đủ quyền với group.
-- `ClusterAuthorizationException`: không đủ quyền cho thao tác cluster-level.
-- `AuthenticationException`: lỗi xác thực.
-- `TimeoutException` hoặc lỗi network: không lấy được metadata/fetch response đúng hạn.
+- `TopicAuthorizationException`: insufficient topic permissions.
+- `GroupAuthorizationException`: insufficient group permissions.
+- `ClusterAuthorizationException`: insufficient permissions for cluster-level operations.
+- `AuthenticationException`: authentication failure.
+- `TimeoutException` or network error: failed to receive metadata/fetch responses in time.
 
-Admin có thể kiểm tra ACL theo topic/group bằng CLI:
+Admins can inspect topic/group ACLs via CLI:
 
 ```bash
 kafka-acls.sh --bootstrap-server kafka-1:9092 --list --topic orders
 kafka-acls.sh --bootstrap-server kafka-1:9092 --list --group orders-service
 ```
 
-Cú pháp và cơ chế authorization phụ thuộc authorizer/security setup của cluster. Dùng tài khoản admin được cấp quyền để xem ACL; không cấp quyền rộng hơn cần thiết chỉ để làm mất exception.
+Syntax and authorization checks depend on the cluster's authorizer and security setup. Use an authorized admin account to inspect ACLs; never grant broader permissions than required just to silence exceptions.
 
-Nếu kết nối không ổn định, kiểm tra:
+If connectivity is unstable, check:
 
-- `bootstrap.servers` có trỏ đúng cluster không.
-- DNS và port của listener.
-- `advertised.listeners` mà broker trả về có thể truy cập từ network của consumer không.
-- TLS truststore/keystore và SASL mechanism/credential.
-- Network policy, firewall và routing giữa application với broker.
+- Does `bootstrap.servers` point to the right cluster?
+- Listener DNS and ports.
+- Is `advertised.listeners` returned by brokers reachable from the consumer's network?
+- TLS truststore/keystore and SASL mechanism/credentials.
+- Network policies, firewalls, and routing between application and brokers.
 
-Lỗi kết nối thường có dấu vết trong log như metadata timeout, disconnect hoặc authentication failure. Không đổi offset để chữa lỗi network.
+Connectivity issues leave traces in logs such as metadata timeouts, disconnects, or authentication failures. Never alter offsets to fix network errors.
 
-## 19. Kiểm tra lỗi deserialize và error handler
+## 19. Checking deserialization errors and error handlers
 
-Consumer có thể fetch record nhưng ứng dụng không gọi business handler vì deserialization thất bại hoặc error handler chuyển record sang nhánh khác.
+A consumer may fetch records yet never invoke the business handler because deserialization failed or an error handler routed the record elsewhere.
 
-Kiểm tra:
+Check:
 
-- Key/value deserializer có đúng kiểu dữ liệu và schema không.
-- Record tombstone/null có được hỗ trợ không.
-- Header hoặc schema version có thay đổi không.
-- `ErrorHandlingDeserializer` và `DefaultErrorHandler` có được cấu hình không.
-- Record có bị gửi sang Dead Letter Topic (DLT) không.
-- Listener có filter strategy loại record không.
-- Log có `SerializationException`, `DeserializationException` hoặc lỗi schema registry không.
+- Do key/value deserializers match the data types and schemas?
+- Are tombstone/null records handled?
+- Did headers or schema versions change?
+- Are `ErrorHandlingDeserializer` and `DefaultErrorHandler` configured?
+- Was the record routed to a Dead Letter Topic (DLT)?
+- Does the listener have a filter strategy dropping the record?
+- Do logs show `SerializationException`, `DeserializationException`, or Schema Registry errors?
 
-Một số lỗi deserialize có thể làm listener không nhận được object business dù consumer đã fetch record. Hãy kiểm tra log của container và DLT/record recovery path, không chỉ kiểm tra số lần gọi method listener.
+Some deserialization errors prevent the listener from receiving business objects even though the consumer fetched the record. Check container logs and DLT/record recovery paths, not just listener method invocation counts.
 
-## 20. Spring Kafka: kiểm tra listener container
+## 20. Spring Kafka: checking the listener container
 
-Với annotation `@KafkaListener`, cần phân biệt consumer client đã poll record với listener method đã được gọi.
+With `@KafkaListener`, distinguish between the consumer client polling records and the listener method being invoked.
 
-Ví dụ cấu hình:
+Example configuration:
 
 ```properties
 spring.kafka.bootstrap-servers=kafka-1:9092
@@ -607,28 +607,28 @@ public void consume(OrderEvent event) {
 }
 ```
 
-Các điểm cần kiểm tra:
+Items to inspect:
 
-- `spring.kafka.consumer.group-id` và `groupId` trên annotation có khớp group dự kiến không.
-- `topics` hoặc `topicPattern` có đúng tên/pattern không.
-- `concurrency` có lớn hơn số partition không.
-- Listener container có `autoStartup=false` hoặc chưa được start không.
-- Container có đang pause hoặc bị dừng bởi lifecycle/error handler không.
-- Deserializer và message converter có đọc đúng payload không.
-- `DefaultErrorHandler`, retry topic hoặc DLT có chuyển record khỏi luồng xử lý chính không.
-- Profile/environment có override bootstrap, group ID, isolation level hay topic không.
+- Do `spring.kafka.consumer.group-id` and `groupId` on the annotation match the expected group?
+- Are `topics` or `topicPattern` exact?
+- Does `concurrency` exceed the partition count?
+- Does the listener container have `autoStartup=false` or remain unstarted?
+- Is the container paused or stopped by lifecycle/error handlers?
+- Do deserializers and message converters parse the payload properly?
+- Are `DefaultErrorHandler`, retry topics, or DLTs diverting records off the main flow?
+- Do profiles/environments override bootstrap, group ID, isolation level, or topics?
 
-Dùng `KafkaListenerEndpointRegistry` để kiểm tra container theo listener ID khi cần. Log trạng thái container, assignment và pause state trong môi trường có kiểm soát; tránh in payload nhạy cảm vào log production.
+Use `KafkaListenerEndpointRegistry` to inspect containers by listener ID when needed. Log container status, assignments, and pause state in a controlled manner; avoid printing sensitive payloads to production logs.
 
-## 21. Spring Kafka và group ID: annotation có thể ghi đè cấu hình
+## 21. Spring Kafka and group ID: annotations can override configuration
 
-Ví dụ:
+Example:
 
 ```properties
 spring.kafka.consumer.group-id=orders-default
 ```
 
-Nhưng listener:
+Yet the listener has:
 
 ```java
 @KafkaListener(
@@ -641,224 +641,224 @@ public void audit(OrderEvent event) {
 }
 ```
 
-Listener trên sử dụng group ID `orders-audit`. Khi kiểm tra bằng CLI, cần describe đúng group đang chạy. Nếu chỉ kiểm tra `orders-default`, có thể kết luận sai rằng listener không có member.
+The listener above uses group ID `orders-audit`. When checking with CLI, describe the actual running group. Inspecting only `orders-default` can falsely suggest the listener has no active members.
 
-Giữ group ID rõ ràng cho từng logical consumer application. Đừng dùng một group ID chung cho hai listener độc lập nếu cả hai cần nhận toàn bộ event; khi cùng group, Kafka sẽ phân phối partition giữa chúng.
+Keep group IDs explicit per logical consumer application. Never share one group ID across two independent listeners if both must receive every event; sharing a group splits partitions between them.
 
-## 22. Kiểm tra consumer group rebalance
+## 22. Checking consumer group rebalances
 
-Rebalance xảy ra khi member tham gia/rời group, partition thay đổi hoặc coordinator cần phân phối lại assignment.
+Rebalances occur when members join/leave a group, partitions change, or the coordinator must redistribute assignments.
 
-Nguyên nhân thường gặp:
+Common causes:
 
-- Pod/container restart liên tục.
-- Consumer xử lý một batch vượt `max.poll.interval.ms`.
-- Heartbeat không tới coordinator đúng hạn do GC pause, CPU starvation hoặc network.
-- Deploy tăng/giảm replica.
-- Topic tăng partition.
-- Static member ID trùng hoặc member cũ chưa rời group.
-- Subscription của member khác nhau.
+- Pods/containers restarting repeatedly.
+- Consumer processing a batch longer than `max.poll.interval.ms`.
+- Heartbeats missing the coordinator due to GC pauses, CPU starvation, or network issues.
+- Deployments scaling replicas up or down.
+- Topic partition counts increasing.
+- Duplicate static member IDs or old members not cleanly leaving the group.
+- Differing member subscriptions.
 
-Cần phân biệt:
+Distinguish:
 
-- `session.timeout.ms`: thời gian coordinator chờ heartbeat trước khi coi member mất.
-- `heartbeat.interval.ms`: nhịp gửi heartbeat trong consumer group protocol tương ứng.
-- `max.poll.interval.ms`: giới hạn thời gian giữa các lần poll trước khi consumer bị coi là không tiến triển.
+- `session.timeout.ms`: how long the coordinator waits for heartbeats before declaring a member lost.
+- `heartbeat.interval.ms`: heartbeat cadence in the corresponding consumer group protocol.
+- `max.poll.interval.ms`: maximum delay between polls before the consumer is considered stalled.
 
-Nếu group liên tục rebalance, consumer có thể thường xuyên mất assignment và không xử lý ổn định. Đọc log consumer coordinator và group state, sau đó tìm member restart hoặc thời gian xử lý quá dài. Không chỉ tăng timeout để che một handler bị treo.
+If a group continuously rebalances, consumers repeatedly lose assignments and cannot process steadily. Read consumer coordinator logs and group state, then locate restarting members or slow processing. Never merely raise timeouts to hide a hung handler.
 
-## 23. Static membership và group.instance.id
+## 23. Static membership and group.instance.id
 
-Static membership cho phép consumer có `group.instance.id` ổn định để hạn chế rebalance không cần thiết khi member restart trong điều kiện phù hợp.
+Static membership assigns a consumer a stable `group.instance.id` to avoid unnecessary rebalances during brief member restarts under appropriate conditions.
 
-Nếu nhiều instance dùng cùng `group.instance.id`, coordinator có thể fencing member cũ/mới và phát sinh `FencedInstanceIdException`. Mỗi static member trong cùng group cần identity duy nhất.
+If multiple instances share the same `group.instance.id`, the coordinator may fence old/new members and raise `FencedInstanceIdException`. Every static member in the same group needs a unique identity.
 
-Kiểm tra:
+Check:
 
-- ID có được tạo từ pod name/ordinal ổn định không.
-- Hai replica có vô tình nhận cùng ID do config cố định không.
-- Khi scale hoặc thay pod, identity có được cập nhật đúng không.
-- Có log fencing hoặc member replacement không.
+- Is the ID derived from a stable pod name/ordinal?
+- Could two replicas accidentally receive the same hardcoded ID?
+- When scaling or replacing pods, are identities updated properly?
+- Are there fencing or member replacement logs?
 
-Không bật static membership nếu chưa có cách bảo đảm uniqueness và lifecycle identity.
+Do not enable static membership unless uniqueness and lifecycle identity are guaranteed.
 
-## 24. Phân tích lag mà không kết luận vội
+## 24. Analyzing lag without jumping to conclusions
 
-Lag thường được hiểu là khoảng cách giữa offset group đã commit và offset cuối mà công cụ dùng để so sánh. Đây là chỉ báo hữu ích nhưng không cho biết toàn bộ nguyên nhân consumer không trả record.
+Lag is generally understood as the difference between the group's committed offset and the end offset reported by the inspection tool. It is a useful indicator, yet does not explain every reason a consumer returns no records.
 
-| Quan sát | Diễn giải có thể |
+| Observation | Possible interpretation |
 |---|---|
-| `LAG=0`, assignment có partition | Consumer đã bắt kịp ranh giới được báo cáo; chờ record mới là bình thường |
-| `LAG` tăng liên tục | Producer ghi nhanh hơn consumer xử lý, consumer bị pause hoặc không poll |
-| `LAG` cao nhưng `poll()` rỗng với `read_committed` | Kiểm tra LSO và transaction chưa kết thúc |
-| `CURRENT-OFFSET` là `-` | Group chưa có committed offset; kiểm tra reset policy |
-| Một partition lag cao, partition khác bằng 0 | Key skew, partition hotspot hoặc consumer xử lý không đều |
-| Group không có member | Ứng dụng chưa chạy, không join được hoặc group đã rời |
+| `LAG=0`, partitions assigned | Consumer caught up to reported boundary; waiting for new records is normal |
+| `LAG` growing steadily | Producer writes faster than consumer processes, consumer is paused, or not polling |
+| High `LAG` yet empty `poll()` under `read_committed` | Check LSO and open transactions |
+| `CURRENT-OFFSET` is `-` | Group has no committed offset; check reset policy |
+| One partition has high lag, others are 0 | Key skew, partition hotspot, or uneven consumer processing |
+| Group has no members | Application is not running, failed to join, or left the group |
 
-Trong `read_committed`, dữ liệu transactional sau LSO chưa thể trả về cho consumer. Do đó, không nên coi `LOG-END-OFFSET - CURRENT-OFFSET` là số record chắc chắn có thể đọc ngay. Đối chiếu thêm transaction state và khả năng tiến của LSO.
+Under `read_committed`, transactional data past LSO cannot be returned to consumers yet. Hence, never treat `LOG-END-OFFSET - CURRENT-OFFSET` as the exact count of immediately readable records. Cross-check transaction state and LSO progression.
 
-## 25. Bảng quyết định xử lý nhanh
+## 25. Quick resolution decision table
 
-| Tình huống đã xác nhận | Hướng xử lý |
+| Confirmed situation | Resolution |
 |---|---|
-| Topic sai hoặc không tồn tại | Sửa topic name/cluster và kiểm tra producer |
-| Không có leader hoặc ISR bất thường | Điều tra broker/replication trước khi sửa consumer |
-| Assignment rỗng sau nhiều lần poll | Kiểm tra group, subscription, regex, ACL và rebalance |
-| Member không có partition, consumer count lớn hơn partition count | Giảm concurrency hoặc thiết kế lại partition count |
-| Group mới có offset `-`, reset policy là `latest` | Chọn rõ có cần replay lịch sử hay chỉ nhận record mới |
-| Committed offset bằng cuối log | Chờ producer ghi record mới hoặc kiểm tra producer |
-| Offset vượt ngoài dữ liệu còn giữ | Xác định replay policy và reset offset có kiểm soát |
-| Consumer bị pause | Tìm nơi pause và đảm bảo resume |
-| `read_committed` đứng ở LSO | Điều tra transaction producer chưa commit/abort |
-| Authorization exception | Sửa ACL/authentication theo least privilege |
-| Deserialization error | Sửa Serde/schema hoặc error recovery path |
-| Rebalance liên tục | Điều tra restart, poll interval, heartbeat, GC và network |
-| Listener không chạy dù consumer fetch | Kiểm tra Spring container, filter, converter và error handler |
+| Wrong or missing topic | Fix topic name/cluster and check producer |
+| Missing leader or abnormal ISR | Investigate broker/replication before changing consumer |
+| Empty assignment after multiple polls | Check group, subscription, regex, ACLs, and rebalances |
+| Member has no partitions, consumers outnumber partitions | Reduce concurrency or redesign partition count |
+| New group has offset `-`, reset policy is `latest` | Decide explicitly whether to replay history or read new records only |
+| Committed offset equals log end | Wait for new producer records or inspect producer |
+| Offset outside retained data | Determine replay policy and perform controlled offset reset |
+| Consumer paused | Find pause trigger and ensure resume |
+| `read_committed` stalled at LSO | Investigate uncommitted/unaborted producer transaction |
+| Authorization exception | Fix ACLs/authentication using least privilege |
+| Deserialization error | Fix Serde/schema or error recovery path |
+| Continuous rebalances | Investigate restarts, poll interval, heartbeats, GC, and network |
+| Listener not running despite consumer fetch | Inspect Spring container, filters, converters, and error handlers |
 
-## 26. Quy trình chẩn đoán theo thứ tự
+## 26. Ordered diagnostic workflow
 
-Thực hiện tuần tự để tránh thay đổi trạng thái trước khi thu thập bằng chứng.
+Follow these steps sequentially to avoid mutating state before gathering evidence.
 
-### Bước 1: xác nhận cluster và topic
+### Step 1: confirm cluster and topic
 
-- So sánh `bootstrap.servers` giữa producer và consumer.
-- Kiểm tra topic tồn tại và đúng tên.
-- Xem partition, leader và ISR.
-- Xác nhận producer đã ghi record vào đúng topic/partition.
+- Compare `bootstrap.servers` between producer and consumer.
+- Verify the topic exists with the exact name.
+- Check partitions, leaders, and ISR.
+- Confirm the producer wrote records to the right topic/partitions.
 
-### Bước 2: xác nhận group và assignment
+### Step 2: confirm group and assignment
 
-- Ghi lại `group.id` runtime thực tế.
-- Dùng `--describe --group` để xem offset/lag.
-- Dùng `--members --verbose` để xem partition assignment.
-- Dùng `--state` để kiểm tra group đang stable hay rebalance.
-- Kiểm tra số consumer so với số partition.
+- Record the actual runtime `group.id`.
+- Run `--describe --group` to inspect offsets/lag.
+- Run `--members --verbose` to inspect partition assignments.
+- Run `--state` to check whether the group is stable or rebalancing.
+- Compare consumer count against partition count.
 
-### Bước 3: xác nhận offset
+### Step 3: confirm offsets
 
-- Xác định group có committed offset hay chưa.
-- So sánh committed offset với position và end offset.
-- Kiểm tra `auto.offset.reset`.
-- Tìm code gọi `seek`, `seekToBeginning` hoặc `seekToEnd`.
-- Chỉ reset sau khi dừng group, chạy dry-run và xác nhận tác động replay/skip.
+- Determine whether the group already has committed offsets.
+- Compare committed offset against position and end offset.
+- Check `auto.offset.reset`.
+- Search code for `seek`, `seekToBeginning`, or `seekToEnd`.
+- Reset only after stopping the group, running dry-run, and confirming replay/skip impact.
 
-### Bước 4: xác nhận isolation level
+### Step 4: confirm isolation level
 
-- Đọc effective value của `isolation.level`.
-- Nếu là `read_committed`, kiểm tra producer transactional.
-- Kiểm tra transaction có commit/abort và LSO có tiến không.
-- Không đổi sang `read_uncommitted` cho business consumer chỉ để làm record xuất hiện nếu điều đó vi phạm yêu cầu dữ liệu.
+- Read the effective `isolation.level`.
+- If `read_committed`, inspect transactional producers.
+- Verify transactions commit/abort and LSO advances.
+- Never switch a business consumer to `read_uncommitted` just to reveal records if that violates data guarantees.
 
-### Bước 5: xác nhận poll và listener
+### Step 5: confirm poll and listener
 
-- Log assignment, paused partitions và poll result.
-- Kiểm tra exception, deserialize, error handler và DLT.
-- Với Spring, kiểm tra listener container lifecycle, concurrency và filter.
-- Đối chiếu thời gian xử lý với `max.poll.interval.ms`.
+- Log assignments, paused partitions, and poll results.
+- Inspect exceptions, deserialization, error handlers, and DLTs.
+- With Spring, check listener container lifecycle, concurrency, and filters.
+- Compare processing time against `max.poll.interval.ms`.
 
-### Bước 6: chỉ thay đổi sau khi có nguyên nhân
+### Step 6: change only after confirming root cause
 
-- Sửa group ID hoặc topic subscription nếu cấu hình sai.
-- Chọn reset policy theo yêu cầu đọc lịch sử.
-- Resume partition nếu đã pause ngoài ý muốn.
-- Hoàn tất/abort transaction qua producer lifecycle phù hợp.
-- Sửa ACL hoặc network.
-- Thực hiện reset offset có kiểm soát và ghi nhận checkpoint trước/sau.
+- Fix group ID or topic subscription if misconfigured.
+- Pick reset policy matching historical replay needs.
+- Resume partitions if paused unintentionally.
+- Complete/abort transactions through proper producer lifecycle.
+- Fix ACLs or network issues.
+- Perform controlled offset resets and record before/after checkpoints.
 
-## 27. Log và metrics cần quan sát
+## 27. Logs and metrics to observe
 
-Trong môi trường test/staging, bật log đủ chi tiết để thấy:
+In test/staging environments, enable enough logging detail to observe:
 
-- Bootstrap server và cluster ID (nếu ứng dụng có ghi nhận).
-- Group ID và client ID.
+- Bootstrap servers and cluster ID (if logged by the app).
+- Group ID and client ID.
 - Subscription/topic pattern.
-- Assigned partitions và rebalance callback.
-- Committed offset và position khi cần chẩn đoán.
-- Pause/resume event.
-- Fetch exception, authorization exception và deserialization exception.
-- Listener/container state và error handler path.
+- Assigned partitions and rebalance callbacks.
+- Committed offsets and positions during diagnostics.
+- Pause/resume events.
+- Fetch exceptions, authorization exceptions, and deserialization exceptions.
+- Listener/container state and error handler paths.
 - Producer transaction begin/commit/abort.
 
-Các consumer metric hữu ích gồm fetch rate/latency, records consumed rate/total, records lag và commit latency. Tên metric/JMX MBean cụ thể có thể khác theo Kafka client version và metrics binder. So sánh theo client ID, group, topic/partition và thời gian để tìm consumer hoặc partition bất thường.
+Useful consumer metrics include fetch rate/latency, records consumed rate/total, records lag, and commit latency. Exact metric/JMX MBean names depend on Kafka client version and metrics binders. Compare by client ID, group, topic/partition, and time to spot abnormal consumers or partitions.
 
-Không log credential, access token, payload nhạy cảm hoặc thông tin cá nhân để chẩn đoán. Chỉ bật debug protocol trong thời gian ngắn và giới hạn phạm vi vì log có thể rất lớn.
+Never log credentials, access tokens, sensitive payloads, or personal data for troubleshooting. Only enable protocol debug logging briefly and narrowly, as log volume can be massive.
 
-## 28. Những thao tác không nên làm khi chưa có bằng chứng
+## 28. Actions to avoid without evidence
 
-- Không reset offset về earliest chỉ vì listener không log record.
-- Không reset về latest để "làm sạch lag" nếu chưa xác nhận dữ liệu có thể bỏ qua.
-- Không đổi group ID ngẫu nhiên trong production; điều đó tạo group mới và có thể đổi điểm bắt đầu.
-- Không đổi `read_committed` thành `read_uncommitted` nếu business yêu cầu chỉ đọc transaction đã commit.
-- Không tăng partition chỉ để làm consumer hiện tại nhận dữ liệu khi nguyên nhân là offset hoặc ACL.
-- Không tăng `max.poll.interval.ms` để che business handler treo.
-- Không xóa topic hoặc transaction state để giải phóng consumer.
-- Không chạy nhiều consumer debug cùng group với ứng dụng production nếu không muốn thay đổi assignment.
-- Không dùng `--execute` reset offset trước khi xem kết quả `--dry-run`.
+- Do not reset offsets to earliest merely because the listener is not logging records.
+- Do not reset to latest to "clear lag" without confirming data can be skipped.
+- Do not change group IDs randomly in production; that creates a new group and can alter the starting offset.
+- Do not switch `read_committed` to `read_uncommitted` if business logic requires reading only committed transactions.
+- Do not add partitions just to make current consumers receive data when the cause is offsets or ACLs.
+- Do not increase `max.poll.interval.ms` to mask a hung business handler.
+- Do not delete topics or transaction state to unblock a consumer.
+- Do not run multiple debug consumers in the production group unless you intend to alter assignments.
+- Do not run `--execute` on offset resets before reviewing `--dry-run` output.
 
-## 29. Ví dụ runbook cho sự cố thực tế
+## 29. Real-world incident runbook example
 
-**Tình huống:** `orders-service` không ghi log xử lý đơn mới. Producer báo send thành công, topic `orders` có 12 partition.
+**Scenario:** `orders-service` logs no processing of new orders. Producer reports successful sends; topic `orders` has 12 partitions.
 
-1. Chạy `kafka-topics.sh --describe` để xác nhận topic, leader và ISR.
-2. Chạy `kafka-consumer-groups.sh --describe --group orders-service`.
-3. Nếu `CURRENT-OFFSET` bằng `LOG-END-OFFSET`, kiểm tra producer có ghi thêm record sau thời điểm đo không.
-4. Nếu member không có assignment, chạy `--members --verbose` và kiểm tra concurrency so với 12 partition.
-5. Nếu group mới và offset chưa có, đọc `auto.offset.reset`. Nếu là `latest`, xác nhận business có cần replay lịch sử không trước khi đổi.
-6. Nếu assignment có nhưng consumer dùng `read_committed`, điều tra transaction đang mở và LSO.
-7. Nếu consumer có fetch nhưng listener không chạy, kiểm tra deserializer, Spring container và DLT.
-8. Ghi lại nguyên nhân, offset trước/sau, thay đổi config và kết quả xác nhận.
+1. Run `kafka-topics.sh --describe` to confirm topic, leaders, and ISR.
+2. Run `kafka-consumer-groups.sh --describe --group orders-service`.
+3. If `CURRENT-OFFSET` equals `LOG-END-OFFSET`, verify whether the producer wrote records after the measurement time.
+4. If members lack assignments, run `--members --verbose` and compare concurrency against the 12 partitions.
+5. If the group is new with no offsets, check `auto.offset.reset`. If `latest`, confirm with the business whether historical replay is needed before changing.
+6. If assignments exist and the consumer uses `read_committed`, investigate open transactions and LSO.
+7. If the consumer fetches yet the listener never runs, check deserializers, Spring containers, and DLTs.
+8. Record root cause, before/after offsets, config changes, and verification results.
 
-Runbook phải kết thúc bằng một bằng chứng: record test mới được đọc, offset tiến, listener xử lý đúng và group trở lại trạng thái ổn định.
+The runbook must conclude with evidence: a new test record is read, offsets advance, the listener processes cleanly, and the group returns to a stable state.
 
-## 30. Checklist phòng ngừa
+## 30. Prevention checklist
 
-**Topic và cluster**
+**Topic and cluster**
 
-- [ ] Producer và consumer trỏ đúng cluster.
-- [ ] Topic name/pattern chính xác.
-- [ ] Partition có leader và replica state phù hợp.
-- [ ] ACL cho topic và group đã được cấp đúng.
+- [ ] Producer and consumer point to the right cluster.
+- [ ] Topic name/pattern is exact.
+- [ ] Partitions have healthy leaders and replica state.
+- [ ] ACLs for topic and group are properly granted.
 
-**Group và assignment**
+**Group and assignment**
 
-- [ ] `group.id` ổn định, đúng logical application.
-- [ ] Số consumer concurrency phù hợp với partition count.
-- [ ] Assignment được quan sát sau khi poll.
-- [ ] Không rebalance liên tục.
-- [ ] Static member ID duy nhất nếu sử dụng.
+- [ ] `group.id` is stable and matches the logical application.
+- [ ] Consumer concurrency aligns with partition count.
+- [ ] Assignments are observed after polling.
+- [ ] No continuous rebalances.
+- [ ] Unique static member IDs if used.
 
-**Offset**
+**Offsets**
 
-- [ ] `auto.offset.reset` được chọn rõ ràng.
-- [ ] Biết group đã có committed offset hay chưa.
-- [ ] Không có seek ngoài ý muốn.
-- [ ] Có quy trình dry-run trước khi reset.
-- [ ] Có idempotency/replay plan khi đọc lại dữ liệu.
+- [ ] `auto.offset.reset` is explicitly chosen.
+- [ ] Know whether the group already has committed offsets.
+- [ ] No unintended `seek` calls.
+- [ ] Dry-run procedure in place prior to resets.
+- [ ] Idempotency/replay plan ready when re-reading data.
 
-**Isolation và transaction**
+**Isolation and transactions**
 
-- [ ] `isolation.level` phù hợp với contract dữ liệu.
-- [ ] Producer transaction luôn commit hoặc abort.
-- [ ] Có cách điều tra transaction mở và LSO.
-- [ ] Không nhầm `acks=all` với transaction commit.
+- [ ] `isolation.level` matches the data contract.
+- [ ] Producer transactions always commit or abort.
+- [ ] Tooling/procedure ready to investigate open transactions and LSO.
+- [ ] Do not confuse `acks=all` with transaction commit.
 
 **Application**
 
-- [ ] Poll loop chạy thường xuyên.
-- [ ] Processing time nằm trong giới hạn phù hợp.
-- [ ] Pause/resume có cặp logic rõ ràng.
-- [ ] Deserializer/error handler/DLT có monitoring.
-- [ ] Spring listener container được start và không bị pause ngoài ý muốn.
+- [ ] Poll loop executes regularly.
+- [ ] Processing times stay within acceptable limits.
+- [ ] Pause/resume logic is clearly paired.
+- [ ] Deserializers, error handlers, and DLTs are monitored.
+- [ ] Spring listener containers are started and not unintentionally paused.
 
-## 31. Ghi nhớ
+## 31. Key takeaways
 
-Khi consumer không nhận record, hãy xác minh đúng cluster/topic trước, sau đó kiểm tra group membership và partition assignment. Tiếp theo đối chiếu committed offset, consumer position, end offset và `auto.offset.reset`. Nếu consumer dùng `read_committed`, kiểm tra transaction đang mở và Last Stable Offset vì record phía sau transaction chưa hoàn tất có thể chưa được trả về.
+When a consumer receives no records, confirm the right cluster/topic first, then check group membership and partition assignment. Next, compare committed offset, consumer position, end offset, and `auto.offset.reset`. If the consumer uses `read_committed`, inspect open transactions and Last Stable Offset because records behind an unfinished transaction may not be returned yet.
 
-`auto.offset.reset` chỉ áp dụng khi không có offset hợp lệ; nó không ghi đè committed offset đang tồn tại. Consumer nhiều hơn partition có thể có member idle. Hai ứng dụng cần nhận toàn bộ event phải dùng group ID riêng. `read_committed` bảo vệ business khỏi record transaction bị abort, do đó không nên đổi isolation level chỉ để làm dữ liệu xuất hiện.
+`auto.offset.reset` applies only when no valid offset exists; it does not overwrite existing committed offsets. Having more consumers than partitions leaves excess members idle. Two applications needing all events must use distinct group IDs. `read_committed` protects business logic from aborted transactional records, so never relax isolation level just to make data appear.
 
-Chỉ reset offset, thay group ID hoặc thay isolation level sau khi xác nhận nguyên nhân và hiểu tác động tới replay, bỏ qua dữ liệu và tính đúng đắn nghiệp vụ.
+Reset offsets, change group IDs, or alter isolation levels only after confirming the root cause and understanding the impact on replay, skipped data, and business correctness.
 
-## Tài liệu tham khảo
+## References
 
 - [Apache Kafka – Consumer Configs](https://kafka.apache.org/documentation/#consumerconfigs)
 - [Apache Kafka – Consumer Groups](https://kafka.apache.org/documentation/#intro_consumers)
@@ -866,4 +866,3 @@ Chỉ reset offset, thay group ID hoặc thay isolation level sau khi xác nhậ
 - [Apache Kafka – Transactional Messaging](https://kafka.apache.org/documentation/#transactions)
 - [Apache Kafka – Consumer API](https://kafka.apache.org/40/javadoc/org/apache/kafka/clients/consumer/KafkaConsumer.html)
 - [Spring for Apache Kafka – Reference](https://docs.spring.io/spring-kafka/reference/)
-

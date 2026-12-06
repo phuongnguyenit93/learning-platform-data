@@ -1,46 +1,46 @@
-# Cấu hình theo môi trường và quản lý secret
+# Environment-Specific Configuration and Secret Management
 
-Một REST API chạy tốt trên máy lập trình viên nhưng thất bại sau khi triển khai: `orders-api` trỏ nhầm vào cơ sở dữ liệu staging, frontend production bị CORS từ chối, token JWT không được chấp nhận vì sai issuer, hoặc thông tin truy cập đối tác bị vô tình in vào log. Những lỗi này thường không nằm trong thuật toán nghiệp vụ; chúng xuất phát từ việc **cấu hình theo môi trường** và **secret** không được thiết kế như một phần của hợp đồng triển khai.
+A REST API that runs fine on a developer's machine can fail after deployment: `orders-api` mistakenly points to the staging database, the production frontend is rejected by CORS, JWT tokens are not accepted due to a wrong issuer, or partner credentials are accidentally printed into logs. These bugs usually do not lie in business algorithms; they stem from **environment-specific configuration** and **secrets** not being designed as part of the deployment contract.
 
-Bài này thuộc chương **Triển khai và vận hành** của module `INTEGRATION_API_REST`. Phạm vi là một REST API Java/Spring thiết kế theo resource, URI, HTTP method/status và hợp đồng dữ liệu; có phân trang, cache, idempotency, OpenAPI, xác thực, phân quyền, xử lý lỗi và kiểm thử. Ví dụ xuyên suốt là `orders-api` gọi `payment-api` và lưu vào PostgreSQL. Cùng một image triển khai lên `dev`, `staging` và `production`, nhưng cấu hình runtime và quyền lấy secret khác nhau.
+This lesson belongs to the **Deployment and Operations** chapter of the `INTEGRATION_API_REST` module. The scope is a Java/Spring REST API designed around resources, URIs, HTTP methods/statuses, and data contracts; featuring pagination, caching, idempotency, OpenAPI, authentication, authorization, error handling, and testing. The running example is `orders-api` calling `payment-api` and persisting to PostgreSQL. The same image is deployed to `dev`, `staging`, and `production`, while runtime configuration and secret access permissions differ.
 
-Nguyên tắc quan trọng: **mã ứng dụng và artifact không được chứa bí mật hay địa chỉ phụ thuộc cố định cho một môi trường**. Môi trường quyết định cấu hình lúc triển khai, nhưng không được tùy tiện làm yếu kiểm soát bảo mật của chính API.
+Key principle: **application code and artifacts must not contain secrets or hardcoded dependency addresses for a single environment**. The environment determines configuration at deployment time, but must not arbitrarily weaken the API's own security controls.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt config thông thường, secret, feature flag và dữ liệu nghiệp vụ; nhận diện nơi nào không được đặt credential.
-2. Thiết kế cùng một artifact chạy qua dev/test/staging/prod bằng cấu hình ngoại sinh, có mặc định an toàn và quy tắc ưu tiên rõ ràng.
-3. Sử dụng Spring Boot `application.yaml`, Spring profiles, environment variables, `@ConfigurationProperties` và startup validation đúng mục đích.
-4. Quản lý secret theo nguyên tắc least privilege: cấp phát runtime, không để trong Git/image, hạn chế log, có vòng đời xoay/thu hồi và audit.
-5. Phối hợp Docker/Kubernetes/secret manager để triển khai, kiểm readiness, rollback và khắc phục lỗi không làm rò bí mật.
-6. Kiểm thử các tình huống sai cấu hình, secret thiếu/hết hạn, lỗi xác thực HTTP, cấu hình CORS/JWT sai và thay đổi khi rolling deployment.
+1. Distinguish regular config, secrets, feature flags, and business data; identify where credentials must not be placed.
+2. Design a single artifact to run across dev/test/staging/prod using externalized configuration, safe defaults, and clear precedence rules.
+3. Use Spring Boot `application.yaml`, Spring profiles, environment variables, `@ConfigurationProperties`, and startup validation for their intended purposes.
+4. Manage secrets following the principle of least privilege: runtime provisioning, never storing in Git/images, restricting logging, having a rotation/revocation lifecycle, and auditing.
+5. Coordinate Docker/Kubernetes/secret managers to deploy, check readiness, roll back, and troubleshoot without leaking secrets.
+6. Test scenarios involving misconfiguration, missing/expired secrets, HTTP authentication errors, wrong CORS/JWT configurations, and changes during rolling deployments.
 
-## 2. Cấu hình và secret: phải phân loại trước
+## 2. Configuration and Secrets: Classify First
 
-**Configuration** là các tham số giúp chương trình biết cách hoạt động trong một môi trường: URL của dependency, timeout, connection pool size, CORS allowed origins, OAuth issuer, cache TTL, quota hoặc logging level. **Secret** là thông tin mà nếu bị lộ có thể giúp người khác vượt qua một ranh giới bảo mật: password, API key, OAuth client secret, private key, token, credential DB hay mTLS private key.
+**Configuration** consists of parameters that tell a program how to operate in an environment: dependency URLs, timeouts, connection pool sizes, CORS allowed origins, OAuth issuer, cache TTL, quotas, or logging levels. A **Secret** is information that, if exposed, could help someone bypass a security boundary: passwords, API keys, OAuth client secrets, private keys, tokens, DB credentials, or mTLS private keys.
 
-| Giá trị | Phân loại | Ví dụ | Vị trí quản lý thích hợp |
+| Value | Classification | Example | Appropriate management location |
 |---|---|---|---|
-| Payment API base URL | Config | `https://payments.prod.example` | Cấu hình triển khai theo môi trường |
-| Timeout HTTP | Config | `2s` | Config được validate và đo bằng SLO |
-| Spring `issuer-uri`/JWKS URI | Config tin cậy | `https://id.example.com/realms/shop` | Config được phê duyệt; không lấy từ request JWT |
-| CORS allowed origins | Security config | `https://app.example.com` | Allowlist exact origin, review thay đổi |
-| Database JDBC URL | Config nhạy cảm về hạ tầng | `jdbc:postgresql://db.internal:5432/orders` | Config không public; **không gắn user/password vào URL** |
-| Database password | Secret | Giá trị credential | Secret manager/mount runtime |
-| Payment API key | Secret | Key đối tác | Secret manager/mount runtime |
-| JWT verification public key/JWKS | Public key/trust config | Public JWKS | Có thể công khai; vẫn cần nguồn issuer tin cậy |
-| JWT signing private key | Secret đặc biệt nhạy cảm | Private key PEM/KMS handle | KMS/HSM/secret manager; hạn chế quyền ký |
-| Feature flag phát hành UI | Config | `checkout_v2=true` | Flag/config service có audit |
-| Flag bỏ qua authorization | Thiết kế nguy hiểm | `disable-auth=true` | **Không** dùng như một toggle vận hành production |
-| Order ID, amount, tenant | Dữ liệu nghiệp vụ | `ord_42` | Database/transaction; không lưu như secret cấu hình |
+| Payment API base URL | Config | `https://payments.prod.example` | Environment-specific deployment configuration |
+| HTTP timeout | Config | `2s` | Config validated and measured against SLOs |
+| Spring `issuer-uri`/JWKS URI | Trust config | `https://id.example.com/realms/shop` | Approved config; never taken from request JWT |
+| CORS allowed origins | Security config | `https://app.example.com` | Exact origin allowlist, review changes |
+| Database JDBC URL | Infrastructure-sensitive config | `jdbc:postgresql://db.internal:5432/orders` | Non-public config; **do not embed user/password in URL** |
+| Database password | Secret | Credential value | Secret manager/runtime mount |
+| Payment API key | Secret | Partner key | Secret manager/runtime mount |
+| JWT verification public key/JWKS | Public key/trust config | Public JWKS | May be public; still requires a trusted issuer source |
+| JWT signing private key | Especially sensitive secret | Private key PEM/KMS handle | KMS/HSM/secret manager; restrict signing permissions |
+| UI release feature flag | Config | `checkout_v2=true` | Audited flag/config service |
+| Flag bypassing authorization | Dangerous design | `disable-auth=true` | **Do not** use as a production operational toggle |
+| Order ID, amount, tenant | Business data | `ord_42` | Database/transaction; do not store as config secrets |
 
-**Không phải mọi config đều public.** URL nội bộ, topology mạng, hostname dịch vụ hoặc schema cơ sở dữ liệu có thể nhạy cảm và nên giới hạn quyền đọc. Tuy nhiên, cần phân biệt mức bảo vệ: một tham số timeout không nên bị đưa vào secret store chỉ để “bảo mật hơn”, trong khi password lại bị đặt trong ConfigMap cho tiện.
+**Not all configs are public.** Internal URLs, network topology, service hostnames, or database schemas can be sensitive and should have restricted read access. However, protection levels must be distinguished: a timeout parameter should not be placed in a secret store just to be "more secure", while a password is placed in a ConfigMap for convenience.
 
-### 2.1. Chỉ một artifact, nhiều môi trường
+### 2.1. One Artifact, Multiple Environments
 
-Mẫu triển khai ưu tiên:
+Preferred deployment pattern:
 
 ```mermaid
 flowchart LR
@@ -57,40 +57,40 @@ flowchart LR
     M --> P
 ```
 
-Image được build **một lần**, sau đó promote theo digest qua môi trường. Không build lại code chỉ để thay JDBC URL hoặc API key. Kết quả là binary được test ở staging giống binary production, dễ truy lỗi và rollback. Lưu config revision và deployment revision riêng để phân biệt thay đổi code với thay đổi vận hành.
+The image is built **once**, then promoted by digest across environments. Do not rebuild code just to change a JDBC URL or API key. As a result, the binary tested in staging is identical to the production binary, making debugging and rollback straightforward. Store config revisions and deployment revisions separately to distinguish code changes from operational changes.
 
-Nên có **cùng tên property** và cùng schema ở mọi môi trường, khác **giá trị**. Dev/test có thể dùng fake service hoặc secret thử nghiệm; staging dùng hệ thống gần production nhưng vẫn cô lập dữ liệu; production dùng least-privilege identity/credential thực và chính sách chặt.
+There should be **the same property names** and the same schema across all environments, differing only in **values**. Dev/test can use fake services or test secrets; staging uses a production-like system with isolated data; production uses real least-privilege identities/credentials and strict policies.
 
-| Thuộc tính | Development | Test/CI | Staging | Production |
+| Property | Development | Test/CI | Staging | Production |
 |---|---|---|---|---|
-| `app.payment.base-url` | Local mock/test server | MockWebServer/Testcontainers | Sandbox đối tác | Payment service production |
-| `app.payment.request-timeout` | `3s` để debug | `300ms` có kiểm soát | Gần production | Theo SLO/telemetry |
-| `spring.datasource.url` | DB riêng developer | DB tạm theo test | DB staging riêng | DB production riêng |
-| DB password/API key | Fake/local-only | Credential CI scope hẹp | Secret staging | Secret production |
+| `app.payment.base-url` | Local mock/test server | MockWebServer/Testcontainers | Partner sandbox | Production payment service |
+| `app.payment.request-timeout` | `3s` for debugging | Controlled `300ms` | Near production | Based on SLO/telemetry |
+| `spring.datasource.url` | Developer-dedicated DB | Ephemeral per-test DB | Dedicated staging DB | Dedicated production DB |
+| DB password/API key | Fake/local-only | Narrow-scope CI credential | Staging secret | Production secret |
 | CORS allowlist | `http://localhost:5173` | Origin fixture | `https://staging-app.example.com` | `https://app.example.com` |
 | JWT issuer/audience | Test realm | Mock issuer/test keys | Staging identity provider | Production identity provider |
-| Logging | Có thể verbose, vẫn redaction | Assert không lộ secret | Debug có thời hạn | Level giới hạn, structured logs |
-| Health readiness | Kiểm startup/config | Test fail-fast | Bắt buộc | Bắt buộc + rollout gates |
+| Logging | Can be verbose, still with redaction | Assert no secret leakage | Time-bounded debug | Restricted level, structured logs |
+| Health readiness | Check startup/config | Fail-fast tests | Mandatory | Mandatory + rollout gates |
 
-Không sao chép secret hoặc dữ liệu cá nhân production về dev/test để “giống thật”. Kể cả staging gần production cũng phải có credential, database, identity, network policy và audit riêng; nếu dùng dữ liệu sản xuất cho kiểm thử thì phải có quy trình bảo vệ/ẩn danh phù hợp.
+Do not copy production secrets or personal data to dev/test to make it "realistic". Even staging environments close to production must have separate credentials, databases, identities, network policies, and audits; if production data is ever used for testing, appropriate protection/anonymization processes must be in place.
 
-## 3. Quy tắc externalized config và precedence
+## 3. Externalized Config Rules and Precedence
 
-Spring Boot có nhiều nguồn property: file config được đóng gói, file bên ngoài, environment variables, Java system properties, command-line args, test overrides và các nguồn do ứng dụng/secret provider bổ sung. **Nguồn có độ ưu tiên cao hơn có thể ghi đè giá trị thấp hơn**; thứ tự đầy đủ phụ thuộc phiên bản và vị trí config data, nên cần kiểm tài liệu Spring Boot của bản đang chạy thay vì tự ghi nhớ một danh sách cố định.
+Spring Boot has multiple property sources: packaged config files, external files, environment variables, Java system properties, command-line args, test overrides, and sources added by the application or secret providers. **Higher-precedence sources can override lower-precedence values**; the exact order depends on the version and config data location, so check the Spring Boot documentation for the running version rather than memorizing a fixed list.
 
-Trong thiết kế, nên quy ước rõ:
+In design, establish clear conventions:
 
-1. `application.yaml` trong image chứa **mặc định không nhạy cảm và an toàn**, không chứa password/API key production.
-2. File `application-<profile>.yaml` có thể mang những khác biệt không bí mật cho dev/test. Mọi cấu hình production quan trọng nên có nguồn deploy được quản lý và review.
-3. Deployment cung cấp biến môi trường hoặc file config/secret mount; lệnh CLI có thể override, do đó phải kiểm pipeline launch/entrypoint để tránh biến ngoài ý muốn.
-4. Secret manager cấp credential theo identity runtime; secret không đi qua Git, build cache, Docker build args, CLI arguments hay public HTTP response.
-5. Ứng dụng validate contract config ngay lúc khởi động và **không cho pod nhận traffic nếu thiếu config bắt buộc**.
+1. `application.yaml` inside the image contains **non-sensitive and safe defaults**, with no production passwords or API keys.
+2. `application-<profile>.yaml` files may carry non-secret differences for dev/test. All critical production configurations should come from managed, reviewed deployment sources.
+3. Deployment supplies environment variables or config/secret file mounts; CLI commands can override them, so inspect launch/entrypoint pipelines to avoid unintended variables.
+4. The secret manager issues credentials based on runtime identity; secrets must never pass through Git, build caches, Docker build args, CLI arguments, or public HTTP responses.
+5. The application validates the config contract at startup and **prevents the pod from receiving traffic if required config is missing**.
 
-### 3.1. Spring profiles không phải ranh giới bảo mật
+### 3.1. Spring Profiles Are Not a Security Boundary
 
-Profile như `dev`, `test`, `staging`, `prod` giúp chọn nhóm cấu hình hoặc bean. Profile được chọn qua deployment (`SPRING_PROFILES_ACTIVE=prod`), **không phải bằng path/query/header của HTTP request**. Nếu nhầm profile có thể dẫn tới dùng sai dependency, nhưng profile không tự ngăn được tài khoản service truy cập secret/mạng production: IAM, network policy và sự cô lập môi trường vẫn cần thiết.
+Profiles such as `dev`, `test`, `staging`, and `prod` select configuration groups or beans. Profiles are selected via deployment (`SPRING_PROFILES_ACTIVE=prod`), **not via HTTP request paths, queries, or headers**. Choosing the wrong profile can point to the wrong dependencies, but a profile does not by itself prevent a service account from accessing production secrets or networks: IAM, network policies, and environment isolation are still required.
 
-Ví dụ cấu hình cơ bản (không chứa secret):
+Basic configuration example (containing no secrets):
 
 ```yaml
 # application.yaml
@@ -113,7 +113,7 @@ management:
 ```
 
 ```yaml
-# application-dev.yaml (không commit credential thật)
+# application-dev.yaml (do not commit real credentials)
 app:
   payment:
     base-url: http://localhost:9091
@@ -124,9 +124,9 @@ app:
   public-base-url: http://localhost:8080
 ```
 
-Giá trị `*.invalid` khiến deployment chưa cấu hình không vô tình gọi production. Trong ứng dụng thật, có thể **không cung cấp mặc định cho property bắt buộc** và để startup validation thất bại ngay, thay vì sử dụng giá trị giả để chạy nửa vời. Hai lựa chọn phải có mục đích rõ; ví dụ minh họa bên dưới dùng kiểm tra validation cho các property.
+Values like `*.invalid` prevent an unconfigured deployment from accidentally calling production. In a real application, you can **omit defaults for required properties** and let startup validation fail immediately, rather than using dummy values that run half-broken. Both choices must be intentional; the illustrative example below uses validation checks on the properties.
 
-Ở production, deployment cung cấp:
+In production, deployment provides:
 
 ```text
 SPRING_PROFILES_ACTIVE=prod
@@ -136,19 +136,19 @@ APP_PUBLICBASEURL=https://api.example.com
 APP_CORS_ALLOWEDORIGINS_0=https://app.example.com
 ```
 
-Đây là ví dụ quy tắc **Spring relaxed binding** khi chuyển tên property canonical sang env: thay dấu chấm bằng `_`, **bỏ dấu gạch ngang**, viết hoa và dùng `_0` cho phần tử list. Ví dụ `app.payment.base-url` tương ứng `APP_PAYMENT_BASEURL`, không phải `APP_PAYMENT_BASE_URL`. Với **list origins**, cần **test kết quả bind** trên phiên bản Boot đang dùng, không giả định một chuỗi ngăn dấu phẩy luôn giữ đúng list/escaping. Khi cấu hình phức tạp, ưu tiên file ngoài image được review.
+This illustrates **Spring relaxed binding** rules when converting canonical property names to env vars: replace dots with `_`, **remove hyphens**, uppercase, and use `_0` for list elements. For example, `app.payment.base-url` corresponds to `APP_PAYMENT_BASEURL`, not `APP_PAYMENT_BASE_URL`. For **lists of origins**, always **test the binding result** on the Spring Boot version in use rather than assuming a comma-separated string preserves list/escaping behavior. For complex configurations, prefer reviewed external files outside the image.
 
-### 3.2. Đừng để config quyết định danh tính từ dữ liệu client
+### 3.2. Never Let Client Data Drive Identity Config
 
-Các property như `jwt.issuer-uri`, `allowed-origins`, `payment.base-url` và `database.host` là **nguồn tin cậy của server**. Không lấy issuer/JWKS URL từ trường `iss`/`jku` của JWT rồi fetch tùy ý; không phản chiếu mọi `Origin` trong CORS; không nhận `paymentBaseUrl` từ body để đổi đích gọi API có credential. Các mẫu đó có thể mở lỗi xác thực, phân quyền hoặc SSRF.
+Properties like `jwt.issuer-uri`, `allowed-origins`, `payment.base-url`, and `database.host` are **server sources of truth**. Never take an issuer/JWKS URL from a JWT's `iss`/`jku` claim and fetch it arbitrarily; never reflect arbitrary `Origin` headers in CORS; never accept `paymentBaseUrl` from a request body to redirect API calls that carry credentials. Those patterns can open authentication, authorization, or SSRF vulnerabilities.
 
-Nếu nghiệp vụ hỗ trợ nhiều đối tác, tạo registry ID → endpoint đã phê duyệt, phân quyền tenant được sử dụng đối tác nào, và kiểm đích tại outbound transport. Cấu hình môi trường và lựa chọn runtime của người dùng phải có ranh giới rõ.
+If the business supports multiple partners, create an ID → approved endpoint registry, authorize which partners a tenant may use, and validate targets at the outbound transport layer. Environment configuration and user runtime choices must have a clear boundary.
 
-## 4. Spring Boot: bind kiểu mạnh và validate fail-fast
+## 4. Spring Boot: Strongly Typed Binding and Fail-Fast Validation
 
-Đọc cấu hình rải rác bằng hàng chục `System.getenv()`/`@Value` khiến property name trùng lặp, thiếu validation và khó test. Ưu tiên `@ConfigurationProperties` cho nhóm config có hợp đồng rõ, kiểu dữ liệu cụ thể và `@Validated` cùng Jakarta Validation.
+Reading configuration scattered across dozens of `System.getenv()`/`@Value` calls leads to duplicated property names, missing validation, and hard-to-test code. Prefer `@ConfigurationProperties` for config groups with clear contracts, specific data types, and `@Validated` with Jakarta Validation.
 
-### 4.1. ConfigurationProperties có kiểu dữ liệu và validation
+### 4.1. Typed ConfigurationProperties with Validation
 
 ```java
 package com.example.orders.config;
@@ -179,7 +179,7 @@ public record OrdersSettings(
 }
 ```
 
-Đăng ký bằng:
+Register with:
 
 ```java
 @SpringBootApplication
@@ -191,7 +191,7 @@ public class OrdersApplication {
 }
 ```
 
-Spring Boot parse thời lượng như `1500ms`, `2s` thành `Duration` và bind nested group `app.payment.*` thành record. `@NotNull` và `@NotEmpty` ngăn thiếu giá trị, nhưng **chưa đảm bảo URL dùng HTTPS, timeout dương hay origin hợp lệ**. Đây là các **cross-field/semantic invariants** phải kiểm thêm bằng custom Jakarta Validator hoặc startup policy:
+Spring Boot parses durations like `1500ms` or `2s` into `Duration` and binds nested `app.payment.*` groups into records. `@NotNull` and `@NotEmpty` prevent missing values, but **do not yet guarantee that URLs use HTTPS, timeouts are positive, or origins are valid**. These are **cross-field/semantic invariants** that must be additionally checked via a custom Jakarta Validator or startup policy:
 
 ```java
 package com.example.orders.config;
@@ -264,11 +264,11 @@ public final class ConfigPolicy {
 }
 ```
 
-Đây là **mẫu rút gọn**: production nên có quy tắc profile/môi trường rõ ràng (ví dụ chỉ cho HTTP localhost ở dev), không cho `http://untrusted.example` trong production, kiểm port/IDN/trailing dot nhất quán. Constructor validation tại binding phù hợp hơn nếu muốn fail trước khi tạo bean phụ thuộc; `@PostConstruct` vẫn đạt fail-fast trong giai đoạn dựng Spring context nhưng có thể chạy sau một số khởi tạo khác. Tránh đưa URL có userinfo, secret hoặc giá trị nhạy cảm vào exception message.
+This is a **simplified pattern**: production should enforce explicit profile/environment rules (for example, allowing HTTP localhost only in dev), disallow `http://untrusted.example` in production, and check ports/IDNs/trailing dots consistently. Constructor validation during binding is preferable if you want to fail before dependent beans are created; `@PostConstruct` still achieves fail-fast behavior during Spring context startup, though it may run after some other initializations. Avoid putting URLs with userinfo, secrets, or sensitive values into exception messages.
 
-Lưu ý `URI.getPath()` có thể là chuỗi rỗng hoặc `/` khi origin có slash cuối; ví dụ này **cố ý chỉ chấp nhận origin không kèm path**. Một origin chính thức chỉ gồm scheme, host, port; điều này giảm mơ hồ của cấu hình.
+Note that `URI.getPath()` can be an empty string or `/` when an origin has a trailing slash; this example **intentionally accepts only origins without a path**. A canonical origin consists solely of scheme, host, and port; this reduces configuration ambiguity.
 
-### 4.2. CORS Spring Security dùng config, không reflect request
+### 4.2. Spring Security CORS Uses Config, Not Request Reflection
 
 ```java
 @Bean
@@ -288,15 +288,15 @@ CorsConfigurationSource corsConfigurationSource(OrdersSettings settings) {
 }
 ```
 
-Đây là phần bean cần import các lớp `org.springframework.web.cors`. Security chain cần gọi `http.cors(Customizer.withDefaults())` để preflight được xử lý trước JWT authentication. Khi dùng cookie/session và `credentials: include`, phải dùng exact allowed origins, `Access-Control-Allow-Credentials: true` nếu cần và bảo vệ CSRF; không cho ACAO wildcard kết hợp credentials. CORS không phải ranh giới xác thực, dù được cấu hình từ file production.
+This bean requires importing `org.springframework.web.cors` classes. The security chain must call `http.cors(Customizer.withDefaults())` so preflight requests are handled before JWT authentication. When using cookies/sessions with `credentials: include`, you must use exact allowed origins, `Access-Control-Allow-Credentials: true` if required, and CSRF protection; never combine wildcard ACAO with credentials. CORS is not an authentication boundary, even when configured from production files.
 
-### 4.3. Tách security config khỏi business feature flags
+### 4.3. Separate Security Config from Business Feature Flags
 
-Không dùng các flag vận hành như `security.enabled=false` hoặc `skip-jwt-validation=true` để “chữa” sự cố production. Các property đáng tin của resource server như `spring.security.oauth2.resourceserver.jwt.issuer-uri` phải được kiểm bằng test token thật, và audience validator phải đúng API. Nếu issuer đổi khi migrate identity provider, cần kế hoạch chuyển đổi đã phê duyệt, không cho nhận mọi issuer/algorithm trong thời gian chuyển tiếp.
+Do not use operational flags like `security.enabled=false` or `skip-jwt-validation=true` to "fix" production incidents. Trusted resource server properties like `spring.security.oauth2.resourceserver.jwt.issuer-uri` must be tested with real tokens, and audience validators must match the API. If the issuer changes during an identity provider migration, follow an approved transition plan rather than accepting any issuer or algorithm during the transition window.
 
-## 5. Vòng đời một secret: tạo, phân phối, sử dụng, xoay, thu hồi
+## 5. Secret Lifecycle: Create, Distribute, Use, Rotate, Revoke
 
-Secret management không chỉ là “đưa password ra khỏi source code”. Một secret có **nguồn tạo, chủ sở hữu, phạm vi quyền, nơi lưu, thời hạn, lần đọc, sự kiện xoay và bước thu hồi**. Nếu chưa biết ai có thể truy cập secret, secret nào đang còn hiệu lực và cách thay thế khi lộ, hệ thống vẫn dễ gặp sự cố.
+Secret management is not just "moving passwords out of source code". A secret has a **creation source, owner, permission scope, storage location, expiration, read events, rotation events, and revocation step**. If you do not know who can access a secret, which secret versions are still valid, and how to replace one when leaked, the system remains fragile.
 
 ```mermaid
 flowchart LR
@@ -310,59 +310,59 @@ flowchart LR
     H --> I[Expire / Delete securely]
 ```
 
-| Bước | Trách nhiệm vận hành | Bằng chứng/test |
+| Step | Operational responsibility | Evidence/test |
 |---|---|---|
-| Phát hành | Secret đủ entropy, đúng issuer, đúng môi trường, scope thấp nhất | Credential sandbox không dùng được ở production; không dùng chung giữa service |
-| Lưu trữ | Secret manager/KMS với encryption, RBAC và audit | Quyền đọc/ghi được tách; không commit secret vào Git |
-| Phân phối | Workload identity/service account lấy đúng secret khi chạy | Pod A không đọc secret của pod/tenant B |
-| Sử dụng | Chỉ gửi credential tới dependency đích, qua TLS đã xác thực | Không lộ vào URL/query, redirect, log, trace, heap dump tùy tiện |
-| Xoay | Tạo phiên bản mới, chuyển client, xác nhận rồi thu hồi cũ | Test overlap/rollback theo cơ chế đối tác hỗ trợ |
-| Thu hồi | Khi nhân sự rời dự án, lộ khóa, service bị chiếm quyền | Secret cũ không còn quyền; có audit thời điểm và owner |
-| Giám sát | Theo dõi lỗi lấy secret, gần hết hạn, sử dụng bất thường | Alert có mã lỗi/secret reference, **không in giá trị** |
+| Issue | Sufficient entropy, right issuer, right environment, lowest scope | Sandbox credentials do not work in production; not shared across services |
+| Store | Secret manager/KMS with encryption, RBAC, and audit | Read/write permissions separated; no secrets committed to Git |
+| Distribute | Workload identity/service account fetches only its own secrets at runtime | Pod A cannot read secrets of pod/tenant B |
+| Use | Send credential only to target dependency over verified TLS | Not leaked into URLs/queries, redirects, logs, traces, or arbitrary heap dumps |
+| Rotate | Create new version, switch clients, verify, then revoke old version | Test overlap/rollback according to partner-supported mechanisms |
+| Revoke | When staff leave, keys leak, or a service is compromised | Old secret loses access; audit records timestamp and owner |
+| Monitor | Track secret fetch errors, near-expiration, anomalous usage | Alerts carry error codes/secret references, **never print values** |
 
-### 5.1. Secret thường lộ qua đâu?
+### 5.1. Where Do Secrets Commonly Leak?
 
-Những đường rò rỉ cần đưa vào threat model:
+Leakage vectors to include in the threat model:
 
-- **Source control:** `application-prod.yaml` có password, file `.env` bị commit, test fixture chứa token thật, lịch sử Git còn giữ key sau khi xóa dòng.
-- **Build/CI:** Dockerfile `ARG API_KEY` hoặc `ENV TOKEN=...` đưa credential vào image layer/history; build log in biến môi trường; artifact/test report đính kèm response có token.
-- **Runtime:** process environment, command-line arguments, `/proc`, debug endpoint, thread/heap dump, core dump, JVM diagnostic command; dữ liệu có thể bị đọc bởi người/process có quyền phù hợp.
-- **HTTP:** `?api_key=...` trong query bị ghi ở reverse proxy/access log; header `Authorization` bị log toàn bộ; redirect sang host không tin cậy; TLS verification bị vô hiệu hóa.
-- **Framework/observability:** exception tự in config object, `@ConfigurationProperties` record mặc định `toString` có secret; Actuator `env`/`configprops` hoặc trace/span attributes bị lộ.
-- **Browser/frontend:** secret server được đưa vào bundle JS, file cấu hình static, `NEXT_PUBLIC_*`/`VITE_*`, HTML hoặc response JSON. Mọi giá trị gửi xuống browser đều phải xem là công khai với người dùng.
-- **Vận hành:** paste credential vào ticket/chat/dashboard, chụp màn hình console hoặc chia sẻ manifest chứa Secret YAML plaintext.
+- **Source control:** `application-prod.yaml` containing passwords, committed `.env` files, test fixtures with real tokens, Git history retaining keys after line deletion.
+- **Build/CI:** Dockerfile `ARG API_KEY` or `ENV TOKEN=...` baking credentials into image layers/history; build logs printing env vars; artifacts/test reports attaching responses with tokens.
+- **Runtime:** process environment, command-line arguments, `/proc`, debug endpoints, thread/heap dumps, core dumps, JVM diagnostic commands; readable by users or processes with sufficient privileges.
+- **HTTP:** `?api_key=...` in query strings logged by reverse proxies/access logs; `Authorization` headers logged in full; redirects to untrusted hosts; TLS verification disabled.
+- **Framework/observability:** exceptions printing config objects, `@ConfigurationProperties` records with default `toString` exposing secrets; Actuator `env`/`configprops` or trace/span attributes exposed.
+- **Browser/frontend:** server secrets bundled into JS, static config files, `NEXT_PUBLIC_*`/`VITE_*`, HTML, or JSON responses. Everything sent to the browser must be treated as public to the user.
+- **Operations:** pasting credentials into tickets/chats/dashboards, console screenshots, or sharing manifests containing plaintext Secret YAML.
 
-Nếu phát hiện secret đã commit vào Git, **xóa file hoặc sửa commit không đủ**: phải thu hồi/xoay credential theo quy trình, đánh giá nơi đã clone/cache/index repository và làm sạch lịch sử nếu phù hợp. Không giả định một secret “không ai xem” chỉ vì repository là private.
+If a secret is found committed to Git, **deleting the file or amending the commit is not enough**: you must revoke/rotate the credential per procedure, assess where the repository was cloned/cached/indexed, and scrub history if appropriate. Never assume a secret is "unseen" simply because a repository is private.
 
-### 5.2. Mô hình quyền truy cập secret
+### 5.2. Secret Access Permission Model
 
-Ưu tiên **workload identity** để runtime xác thực với secret manager, thay vì phải cất thêm một “master API key” trong pod để đọc các secret khác. Ví dụ: service account `orders-api` chỉ có quyền đọc secret `orders/prod/payment-api-key` và `orders/prod/db-credentials`; không có quyền list tất cả secret, không thể sửa hay cấp quyền, không truy cập secret staging hoặc của service khác.
+Prefer **workload identity** so the runtime authenticates directly with the secret manager, instead of storing yet another "master API key" inside the pod to fetch other secrets. For example, service account `orders-api` only has read permission for `orders/prod/payment-api-key` and `orders/prod/db-credentials`; it cannot list all secrets, modify or grant permissions, or access staging or another service's secrets.
 
-Ràng buộc thêm:
+Additional constraints:
 
-1. **Environment isolation:** tách tài khoản/cloud project, namespace, VPC, key policy khi khả thi; không tái sử dụng prod credential ở dev/staging.
-2. **Least privilege:** DB user chỉ được thao tác schema/table cần thiết; payment key chỉ được gọi API nghiệp vụ cần dùng.
-3. **Short-lived credentials:** ưu tiên dynamic DB credential, workload identity hoặc token ngắn hạn khi hệ thống hỗ trợ; giảm thời gian rủi ro nếu bị lộ.
-4. **Audit:** ai/công việc nào đã đọc, cập nhật, revoke; giám sát hành vi bất thường mà không ghi plaintext.
-5. **Emergency access:** quyền break-glass có phê duyệt, thời hạn, log và quy trình thu hồi; không dùng tài khoản admin cố định trong config ứng dụng.
+1. **Environment isolation:** separate cloud accounts/projects, namespaces, VPCs, and key policies where feasible; never reuse prod credentials in dev/staging.
+2. **Least privilege:** DB user only accesses required schemas/tables; payment key only calls required business APIs.
+3. **Short-lived credentials:** prefer dynamic DB credentials, workload identity, or short-lived tokens when supported; reduces exposure window if compromised.
+4. **Audit:** who/which job read, updated, or revoked; monitor anomalous behavior without logging plaintext.
+5. **Emergency access:** break-glass access requires approval, expiration, logging, and revocation procedures; never use a static admin account in application config.
 
-Đừng mặc định mọi secret manager đều tự xoay tất cả credential. **Rotation policy, ứng dụng cập nhật secret và bên cấp credential chấp nhận phiên bản mới** là ba phần có thể độc lập và phải cùng được kiểm chứng.
+Do not assume every secret manager automatically rotates all credentials. **Rotation policy, application credential reload, and provider acceptance of the new version** are three independent parts that must all be verified together.
 
-## 6. Nạp secret vào Spring Boot ở runtime
+## 6. Loading Secrets into Spring Boot at Runtime
 
-Có ba hướng phổ biến:
+There are three common approaches:
 
-| Cách cấp | Ưu điểm | Hạn chế cần tính |
+| Provisioning method | Pros | Trade-offs to account for |
 |---|---|---|
-| **Environment variable** `DB_PASSWORD` | Dễ triển khai, nhiều framework hỗ trợ | Có thể bị lộ qua công cụ debug/inspect/process environment; thay đổi thường cần restart; không nên in env |
-| **File mount** (K8s Secret/CSI/secret agent) | Có thể giới hạn file permission, dễ cấu hình `configtree` | App cần biết đường dẫn, read permission, refresh/restart semantics; secret vẫn tồn tại trong filesystem container |
-| **Secret manager SDK** qua workload identity | IAM/lease/audit, dynamic credential, chủ động refresh | Phụ thuộc mạng/latency/quota, cache/TTL/circuit breaker, xử lý lỗi và bootstrap identity |
+| **Environment variable** `DB_PASSWORD` | Easy to deploy, widely supported by frameworks | Can leak via debug/inspect tools or process environment; changes usually require restart; do not print env |
+| **File mount** (K8s Secret/CSI/secret agent) | File permissions can be restricted, easy to configure with `configtree` | App needs path, read permissions, refresh/restart semantics; secret still resides on container filesystem |
+| **Secret manager SDK** via workload identity | IAM/leases/audit, dynamic credentials, active refresh | Network/latency/quota dependency, cache/TTL/circuit breaker, error handling and bootstrap identity |
 
-Khi dùng env var, secret có thể tồn tại trong process environment và dump; file mount cũng không “an toàn tuyệt đối” vì process có quyền đọc file vẫn có thể tiết lộ. Chọn cách dựa vào threat model và nền tảng; bắt buộc kết hợp IAM/RBAC, hạn chế debug quyền cao, audit và redaction.
+With env vars, secrets exist in the process environment and dumps; file mounts are not "absolutely safe" either since a process with read access can still expose them. Choose based on threat model and platform; always combine with IAM/RBAC, restricted privileged debugging, auditing, and redaction.
 
-### 6.1. Spring Config Data với configtree
+### 6.1. Spring Config Data with configtree
 
-Spring Boot hỗ trợ `configtree:` để đọc mỗi file trong một thư mục thành một property; thích hợp với secret được mount thành file. Ví dụ **đường dẫn file trong container**:
+Spring Boot supports `configtree:` to read each file in a directory as a property; well suited for mounted secret files. Example **file paths inside the container**:
 
 ```text
 /run/secrets/
@@ -371,18 +371,18 @@ Spring Boot hỗ trợ `configtree:` để đọc mỗi file trong một thư m�
   spring.datasource.password
 ```
 
-Trong runtime, cấu hình:
+At runtime, configure:
 
 ```yaml
-# application-prod.yaml: đường dẫn, KHÔNG chứa nội dung secret
+# application-prod.yaml: path only, NO secret contents
 spring:
   config:
     import: "configtree:/run/secrets/"
 ```
 
-File `/run/secrets/app.payment.api-key` chứa *giá trị* key, không chứa `app.payment.api-key=...`; tên file là tên property. Khai báo `configtree:` (không có `optional:`) khiến thiếu thư mục nạp cấu hình gây lỗi khởi động, phù hợp các deployment bắt buộc secret. Nếu chọn `optional:configtree:...` để tiện development, cần validation bắt buộc ở lớp bean để production không âm thầm bỏ qua secret. Các file được mount **phải có tên/key phù hợp** và app phải có quyền đọc; quy tắc xử lý tên key và thứ tự property source tuân Spring Boot bản chạy thực.
+The file `/run/secrets/app.payment.api-key` contains the key *value*, not `app.payment.api-key=...`; the filename is the property name. Declaring `configtree:` (without `optional:`) causes a startup failure if the config directory is missing, appropriate for deployments requiring secrets. If choosing `optional:configtree:...` for development convenience, enforce bean-level validation so production cannot silently skip secrets. Mounted files **must have matching names/keys** and the app must have read permission; key name handling and property source ordering follow the running Spring Boot version.
 
-Một bean đóng gói credential, không vô tình in bằng `record.toString()`:
+A bean encapsulating the credential without accidentally printing it via `record.toString()`:
 
 ```java
 package com.example.orders.integration;
@@ -416,9 +416,9 @@ public final class PaymentCredential {
 }
 ```
 
-Validation trên giả định API key theo hợp đồng **không cho ký tự xuống dòng**. Nếu secret file được tạo bằng lệnh thêm newline cuối, nên sửa cách cấp secret (ví dụ tránh newline khi tạo key), không tự `trim()` mọi credential: có secret hợp lệ chứa whitespace và việc tự cắt có thể đổi ý nghĩa. `String` trong JVM không có cơ chế xóa bộ nhớ bảo đảm; với loại khóa nhạy cảm hơn như private key, ưu tiên KMS/HSM hoặc cơ chế ký không xuất private key vào application heap.
+The validation above assumes the API key contract **forbids newline characters**. If a secret file was created by a command appending a trailing newline, fix the secret provisioning (e.g., avoid trailing newlines when creating the key) rather than blindly calling `trim()` on all credentials: some valid secrets contain whitespace and trimming can alter meaning. `String` in the JVM has no guaranteed memory zeroing; for more sensitive keys such as private keys, prefer KMS/HSM or signing mechanisms that never export the private key onto the application heap.
 
-Một client đi tới host **đã cố định từ server config** và gửi key chỉ cho service đó:
+A client calling a host **fixed from server config** and sending the key only to that service:
 
 ```java
 package com.example.orders.integration;
@@ -446,13 +446,13 @@ class PaymentClientConfiguration {
 }
 ```
 
-**Điều kiện không thể bỏ qua:** HTTP transport cần giới hạn redirect, scheme/host/port được phép, TLS certificate verification, timeout, retries và response size. Không cho caller cung cấp URL đích rồi dùng client có `X-Api-Key` để gọi URL đó; đó là nguy cơ SSRF/credential exfiltration. Với redirect, cấu hình theo mặc định **không theo redirect** hoặc kiểm từng hop/strip credential theo origin; không giả định interceptor tự bảo vệ key. Chỉ dùng outbound auth scheme thực sự được nhà cung cấp quy định; `X-Api-Key` ở đây là hợp đồng giả định.
+**Non-negotiable conditions:** the HTTP transport must restrict redirects, allowed schemes/hosts/ports, TLS certificate verification, timeouts, retries, and response size. Never allow callers to supply a target URL and then use a client carrying `X-Api-Key` to call it; that risks SSRF and credential exfiltration. For redirects, default to **not following redirects** or validate each hop and strip credentials across origins; do not assume the interceptor automatically protects the key. Only use the outbound auth scheme actually specified by the provider; `X-Api-Key` here is an assumed contract.
 
-Nếu credential được thay ở secret store hoặc file mount sau startup, bean `PaymentCredential` trên **không tự reload giá trị**. Cần restart/rolling deployment hoặc cơ chế refresh được thiết kế và test riêng, đặc biệt nếu thay credential liên quan HTTP connection, JDBC pool, mTLS session hoặc signer.
+If a credential is updated in the secret store or mounted file after startup, the `PaymentCredential` bean above **will not reload the value automatically**. A restart/rolling deployment or a specifically designed and tested refresh mechanism is required, especially if rotating credentials involves HTTP connections, JDBC pools, mTLS sessions, or signers.
 
-### 6.2. Kubernetes ConfigMap và Secret: ví dụ đường đi
+### 6.2. Kubernetes ConfigMap and Secret: Path Example
 
-Ví dụ manifest được rút gọn. `ConfigMap` chỉ chứa tham số **không bí mật**; `Secret` đã được provision riêng từ secret manager/external secret controller hoặc quy trình quản trị. Không đưa literal secret vào source code hoặc chính manifest này:
+Simplified example manifest. `ConfigMap` holds only **non-secret** parameters; `Secret` is provisioned separately from a secret manager/external secret controller or administrative workflow. Do not place literal secrets into source code or this manifest itself:
 
 ```yaml
 apiVersion: v1
@@ -507,72 +507,72 @@ spec:
                 path: spring.datasource.password
 ```
 
-Kubernetes Secret **không phải encryption chỉ vì YAML chứa base64**. Cần cấu hình encryption at rest (thường thông qua KMS), RBAC, giới hạn quyền đọc API server/etcd, namespace isolation và workload identity. Secret mount là file được kubelet quản lý; khi secret thay, projected volume thông thường có thể cập nhật sau một khoảng trễ, **nhưng Spring Config Data đã bind lúc startup không tự refresh bean hoặc connection pool**. Một CSI driver/secret agent khác còn có refresh semantics riêng. Vì vậy việc xoay key phải kết hợp secret backend, cơ chế sync, restart/refresh ứng dụng và kiểm kết nối.
+A Kubernetes Secret **is not encrypted merely because YAML contains base64**. You must configure encryption at rest (typically via KMS), RBAC, restricted API server/etcd read access, namespace isolation, and workload identity. Secret mounts are files managed by kubelet; when a Secret changes, standard projected volumes may update after a delay, **but Spring Config Data bound at startup does not automatically refresh beans or connection pools**. A different CSI driver or secret agent also has its own refresh semantics. Therefore, key rotation must coordinate the secret backend, sync mechanism, application restart/refresh, and connection verification.
 
-Trong ví dụ, khi profile `prod` active, `application-prod.yaml` import `configtree:/run/secrets/`; các file tên property dưới mount cung cấp credential. `envFrom` đưa cấu hình thường từ ConfigMap vào môi trường. Một deployment thực phải điền **digest hợp lệ**, cấu hình resource requests/limits, readiness/liveness, network policy, service accounts/RBAC và rollout strategy trước khi dùng. Đừng áp manifest rút gọn trên production như một thiết kế bảo mật hoàn chỉnh.
+In the example, when profile `prod` is active, `application-prod.yaml` imports `configtree:/run/secrets/`; the property-named files under the mount provide the credentials. `envFrom` injects regular configuration from the ConfigMap into the environment. A real deployment must fill in a **valid digest**, configure resource requests/limits, readiness/liveness, network policies, service accounts/RBAC, and a rollout strategy before use. Do not treat this simplified manifest as a complete production security design.
 
-Nếu staging và production dùng chung cluster, đừng chỉ dựa vào namespace như một ranh giới tuyệt đối: kiểm RBAC, IAM, network policy, admission policies và tách vùng dữ liệu. Việc có `serviceAccountName` cũng chưa chứng minh đã có quyền IAM phù hợp hoặc không có quyền quá rộng.
+If staging and production share a cluster, do not rely solely on namespaces as an absolute boundary: verify RBAC, IAM, network policies, admission policies, and data separation. Having a `serviceAccountName` alone does not prove IAM permissions are appropriate or not overly broad.
 
-## 7. Xoay vòng, thu hồi và sự cố lấy secret
+## 7. Rotation, Revocation, and Secret Retrieval Failures
 
-Secret rotation phải trả lời bốn câu hỏi: **ai phát phiên bản mới, bên nhận chấp nhận phiên bản nào, ứng dụng tải phiên bản mới ra sao và khi nào phiên bản cũ bị thu hồi**. Thay value trong secret manager không tự làm ứng dụng đã cache credential đổi theo.
+Secret rotation must answer four questions: **who issues the new version, which versions the receiver accepts, how the application loads the new version, and when the old version is revoked**. Changing the value in a secret manager does not automatically update applications that already cached the credential.
 
-### 7.1. Quy trình rotation có khoảng chồng lấn
+### 7.1. Rotation Procedure with Overlap Window
 
-Giả sử payment provider hỗ trợ hai API key cùng hiệu lực:
+Suppose the payment provider supports two simultaneously valid API keys:
 
-1. Chuẩn bị key **B** với quyền giống mức tối thiểu cần thiết của key **A**; lưu ở secret manager theo version, không gửi value qua ticket.
-2. Cấu hình runtime mới dùng B: secret mount mới hoặc token provider. Rolling deployment/cơ chế reload đáng tin cậy để từng pod chuyển B.
-3. Thực hiện canary, health/readiness và một số gọi thử được kiểm soát. Metric xác nhận tỷ lệ lỗi xác thực với payment provider không tăng; xác nhận tất cả pod đang dùng B theo **version metadata**, không log giá trị key.
-4. Chỉ sau khi consumer đã chuyển, thu hồi A. Theo dõi lỗi muộn do một job, worker hoặc cronjob còn dùng key cũ.
-5. Ghi audit rotation và rút ngắn vòng đời những token/cert/credentials tương tự nếu cần.
+1. Prepare key **B** with the same least-privilege permissions needed as key **A**; store it in the secret manager by version, never send the value through a ticket.
+2. Update the new runtime to use B: new secret mount or token provider. Perform a rolling deployment or reliable reload mechanism so each pod switches to B.
+3. Run canary checks, health/readiness, and controlled test calls. Metrics confirm the authentication error rate with the payment provider has not increased; verify all pods are using B via **version metadata**, without logging the key value.
+4. Only after all consumers have switched, revoke A. Monitor for late errors from a job, worker, or cronjob still using the old key.
+5. Record rotation audit logs and shorten lifetimes of similar tokens/certs/credentials if needed.
 
-Nếu provider không cho chạy song song hai credential, cần kế hoạch cutover/rủi ro downtime, rollback hoặc một cơ chế chuyển đổi có hỗ trợ chính thức; không được giả định luôn có thể giữ key A để rollback. Với DB password, cách triển khai phụ thuộc database, pool và khả năng tồn tại hai tài khoản/credential. Với JWT **signing key**, thiết kế rotation thường gồm phát public key mới lên JWKS, bắt đầu ký bằng private key mới, giữ public key cũ đủ lâu để validate token chưa hết hạn, rồi mới gỡ; public key không phải secret nhưng private signing key phải được bảo vệ.
+If the provider does not allow two credentials simultaneously, you need a cutover/downtime-risk plan, rollback plan, or an officially supported transition mechanism; never assume you can always keep key A for rollback. For DB passwords, implementation depends on the database, connection pool, and whether two accounts/credentials can coexist. For JWT **signing keys**, rotation design typically publishes the new public key to JWKS, begins signing with the new private key, keeps the old public key long enough to validate unexpired tokens, and only then removes it; public keys are not secrets, but private signing keys must be protected.
 
-### 7.2. Khi secret manager hoặc mount lỗi
+### 7.2. When the Secret Manager or Mount Fails
 
-Tình huống cần phân biệt:
+Distinguish scenarios:
 
-| Sự cố | Hành vi an toàn | Sai lầm cần tránh |
+| Failure | Safe behavior | Mistake to avoid |
 |---|---|---|
-| Secret bắt buộc thiếu khi startup | **Fail fast**, pod không ready | Khởi động với empty key hoặc fallback secret cũ không được phép |
-| Secret manager không thể truy cập tạm thời | Có thể dùng credential đã cache **còn hợp lệ**, đúng policy TTL/lease; alert | Tắt TLS verification hoặc dùng default admin credential |
-| Secret hết hạn/đã revoke | Dừng gọi downstream bằng secret hết quyền, refresh hoặc fail | Retry liên tục với cùng key hỏng, tạo thác lỗi |
-| Secret mới không hoạt động | Tạm dừng rollout, điều tra version và provider auth | In giá trị secret để debug |
-| Secret bị lộ | Revoke/rotate khẩn cấp, đánh giá logs/artifacts/dữ liệu đã truy cập | Chỉ xóa dòng config rồi coi như đã xử lý |
-| Mất permission đọc secret | Không ready/không nhận thêm traffic cần secret, cảnh báo RBAC | Mở rộng quyền đọc toàn namespace/secret store |
+| Required secret missing at startup | **Fail fast**, pod stays not ready | Starting with an empty key or unauthorized old fallback secret |
+| Secret manager temporarily unreachable | May use a **still-valid** cached credential per TTL/lease policy; alert | Disabling TLS verification or using a default admin credential |
+| Secret expired/revoked | Stop calling downstream with the invalid secret, refresh or fail | Retrying continuously with the same broken key, causing a failure cascade |
+| New secret does not work | Pause rollout, investigate version and provider auth | Printing the secret value to debug |
+| Secret leaked | Emergency revoke/rotate, assess accessed logs/artifacts/data | Deleting the config line and treating it as resolved |
+| Lost secret read permission | Become not ready / stop taking traffic needing the secret, alert on RBAC | Widening read permissions across the whole namespace/secret store |
 
-**Fail closed** nghĩa là không tự bỏ qua xác thực hoặc chọn key mặc định khi secret lỗi. Tuy nhiên “fail closed” cũng phải gắn với nhu cầu nghiệp vụ: một endpoint chỉ đọc danh mục public có thể vẫn hoạt động nếu payment key lỗi, trong khi endpoint tạo thanh toán phải từ chối có kiểm soát. Phân chia readiness/degraded mode theo khả năng phục vụ thật; không để health check đơn giản tuyên bố mọi route khỏe khi thành phần thanh toán bắt buộc không hoạt động.
+**Fail closed** means not bypassing authentication or picking a default key when a secret fails. However, "fail closed" must align with business needs: a read-only public catalog endpoint may stay operational if the payment key fails, whereas a payment creation endpoint must reject requests cleanly. Separate readiness/degraded modes according to actual serving capability; do not let a simplistic health check claim all routes are healthy when a required payment component is down.
 
-### 7.3. Không giả định rotation là tự động
+### 7.3. Do Not Assume Rotation Is Automatic
 
-Một secret mount thay đổi không đồng nghĩa các đối tượng sau đã nhận giá trị mới:
+A change in a mounted secret file does not mean the following objects have picked up the new value:
 
-- Bean Spring `@ConfigurationProperties`/`@Value` được tạo lúc startup.
-- `RestClient` interceptor giữ instance credential cũ.
-- JDBC connection pool có connection đang mở hoặc thông tin auth được cache.
-- TLS `SSLContext`, client certificate hoặc HTTP connection pool giữ session đã tạo.
-- Scheduled job, worker riêng hoặc consumer queue không được rolling restart cùng web deployment.
+- Spring `@ConfigurationProperties`/`@Value` beans created at startup.
+- `RestClient` interceptors holding an old credential instance.
+- JDBC connection pools with open connections or cached auth credentials.
+- TLS `SSLContext`, client certificates, or HTTP connection pools holding established sessions.
+- Scheduled jobs, separate workers, or queue consumers not rolling-restarted alongside the web deployment.
 
-Cần **version observability** an toàn: có thể log mã version không nhạy cảm, hash định danh version từ secret manager hoặc thời điểm rotate (theo chính sách), nhưng không log raw secret hay hash trực tiếp của password yếu có thể bị dò offline. Với TLS/JWT, verify key ID/certificate serial có kiểm soát, không in private key.
+You need safe **version observability**: you may log non-sensitive version codes, non-sensitive version identifier hashes from the secret manager, or rotation timestamps (per policy), but never log raw secrets or direct hashes of weak passwords susceptible to offline brute-forcing. For TLS/JWT, verify key IDs/certificate serials cleanly without printing private keys.
 
-## 8. Cấu hình sai ảnh hưởng hợp đồng HTTP như thế nào?
+## 8. How Does Misconfiguration Affect the HTTP Contract?
 
-Trong REST API, lỗi cấu hình có thể biến thành status HTTP mà client nhìn thấy. Cần phân biệt **lỗi credential của client** với **lỗi credential/config của chính service**. Không đẩy nguyên upstream error hoặc secret version ra cho người dùng.
+In a REST API, configuration errors can surface as HTTP status codes seen by clients. Distinguish **client credential errors** from **the service's own credential/config errors**. Never pass raw upstream errors or secret versions out to users.
 
-| Tình huống | Kết quả HTTP thường phù hợp | Quy tắc quan trọng |
+| Scenario | Typically appropriate HTTP outcome | Key rule |
 |---|---|---|
-| Client không gửi JWT hoặc JWT sai chữ ký/issuer/audience/expiry | `401 Unauthorized` + Bearer challenge | Không nới validator chỉ để “API chạy” |
-| JWT hợp lệ nhưng scope hoặc quyền sở hữu đơn hàng không đủ | `403 Forbidden` (hoặc 404 theo policy) | Cấu hình CORS không thay authorization |
-| JSON sai cú pháp hoặc field không hợp lệ | `400 Bad Request`/`422 Unprocessable Content` theo contract | Không nhầm với secret/config lỗi |
-| Payment dependency trả `401` vì **API key của orders-api** bị revoke | Lỗi upstream/dependency, thường ánh xạ `502` hoặc `503` theo policy | **Không** chuyển thành 401 làm client nghĩ token của họ sai; alert vận hành |
-| Secret manager mất kết nối và không có credential hợp lệ | Service tạm không phục vụ một số operation: thường `503 Service Unavailable` | Fail closed, không gửi request có key rỗng |
-| Outbound request tới payment timeout | `504 Gateway Timeout` nếu API đóng vai gateway và hợp đồng quy định | Giữ timeout budget, idempotency; không lặp POST thanh toán mù |
-| Rate limit bị vượt | `429 Too Many Requests` | Quota của API là chính sách riêng; secret lỗi không phải 429 |
-| Secret bắt buộc thiếu khi pod startup | Không ready/không nhận request | Không cần tạo response 500 cho traffic khi startup chưa hợp lệ |
-| CORS origin chưa được allowlist | Browser không đọc response cross-origin | Không cấp quyền resource chỉ bằng cách thêm origin vào allowlist |
+| Client sends no JWT or JWT has wrong signature/issuer/audience/expiry | `401 Unauthorized` + Bearer challenge | Do not relax the validator just to "make the API work" |
+| Valid JWT but insufficient scope or order ownership | `403 Forbidden` (or 404 per policy) | CORS config does not replace authorization |
+| Malformed JSON or invalid field | `400 Bad Request`/`422 Unprocessable Content` per contract | Do not confuse with secret/config failure |
+| Payment dependency returns `401` because **`orders-api`'s API key** was revoked | Upstream/dependency error, typically mapped to `502` or `503` per policy | **Do not** forward as 401 making the client think their token is wrong; alert ops |
+| Secret manager unreachable and no valid credential available | Service temporarily unable to serve some operations: typically `503 Service Unavailable` | Fail closed, never send requests with an empty key |
+| Outbound request to payment times out | `504 Gateway Timeout` if the API acts as a gateway and the contract specifies it | Maintain timeout budget, idempotency; do not blindly retry payment POST |
+| Rate limit exceeded | `429 Too Many Requests` | API quota is a separate policy; secret error is not 429 |
+| Required secret missing at pod startup | Not ready / receives no requests | Do not serve 500 responses to traffic when startup is invalid |
+| CORS origin not allowlisted | Browser blocks reading cross-origin response | Do not grant resource permissions just by adding an origin to the allowlist |
 
-Ví dụ khi cấu hình payment key bị thu hồi, nếu API còn xử lý request và chủ động trả lỗi tạm thời:
+Example when a payment key configuration is revoked, if the API is still handling requests and proactively returns a temporary error:
 
 ```http
 HTTP/1.1 503 Service Unavailable
@@ -588,17 +588,17 @@ X-Correlation-ID: 5d70ee7d-df62-4ca7-a2cb-8b1e61cb6c20
 }
 ```
 
-Response **không** chứa “Payment key v3 rejected by host 10.0.2.9”, raw upstream body, secret value, stack trace hay tên tài khoản DB. Log nội bộ có thể ghi `errorCode=PAYMENT_CREDENTIAL_REJECTED`, `deploymentRevision` và **secret version reference không nhạy cảm** để người vận hành điều tra. `Retry-After` chỉ nên xuất hiện khi hệ thống có cơ sở dự đoán thời điểm phục hồi; đừng tạo retry storm trên lỗi cấu hình có thể kéo dài.
+The response **must not** contain "Payment key v3 rejected by host 10.0.2.9", raw upstream bodies, secret values, stack traces, or DB account names. Internal logs may record `errorCode=PAYMENT_CREDENTIAL_REJECTED`, `deploymentRevision`, and a **non-sensitive secret version reference** for operators to investigate. `Retry-After` should only appear when the system has grounds to predict recovery time; avoid creating a retry storm on a configuration failure that could persist.
 
-### 8.1. Kết nối với idempotency và các tác vụ có side effect
+### 8.1. Connection to Idempotency and Side-Effecting Operations
 
-Nếu `POST /v1/payments` timeout ngay sau khi upstream đã commit, xoay secret hoặc rollback app rồi retry **không chứng minh** transaction chưa ghi. API nên yêu cầu/hỗ trợ `Idempotency-Key`, lưu request fingerprint và kết quả theo tenant/người gọi, đồng thời có resource tra trạng thái thanh toán hoặc đối soát. Idempotency key không phải secret, nhưng không được dùng như bằng chứng phân quyền hay để người khác truy vấn giao dịch.
+If `POST /v1/payments` times out right after upstream has committed, rotating the secret or rolling back the app and retrying **does not prove** the transaction was not recorded. The API should require/support `Idempotency-Key`, store the request fingerprint and outcome scoped by tenant/caller, and provide a payment status lookup or reconciliation resource. An idempotency key is not a secret, yet it must not be used as authorization proof or allow others to query transactions.
 
-Khi cấu hình JWT issuer/JWKS mới được rollout, xác thực JWT phải còn dựa trên issuer/audience/algorithm/key set tin cậy. Việc đổi issuer đột ngột không đồng nghĩa mọi request cần trả 500; token không hợp lệ theo chính sách mới thường trả 401, nhưng sự cố cutover phải được xử lý bằng migration/compatibility plan, không cho hệ thống chấp nhận mọi issuer.
+When a new JWT issuer/JWKS configuration is rolled out, JWT validation must still rely on trusted issuer/audience/algorithm/key sets. Suddenly changing the issuer does not mean every request should return 500; tokens invalid under the new policy normally return 401, while cutover issues must be handled via a migration/compatibility plan rather than letting the system accept any issuer.
 
-### 8.2. OpenAPI và môi trường
+### 8.2. OpenAPI and Environments
 
-OpenAPI mô tả **hợp đồng API ổn định** như `paths`, method, status, schemas, auth schemes; các môi trường có thể khác server base URL. Không chèn API key, password, Bearer token thật hay JDBC URL nội bộ vào spec và `examples`.
+OpenAPI describes the **stable API contract** such as `paths`, methods, statuses, schemas, and auth schemes; environments may differ in server base URLs. Never embed real API keys, passwords, Bearer tokens, or internal JDBC URLs into the spec or `examples`.
 
 ```yaml
 openapi: 3.1.0
@@ -629,11 +629,11 @@ components:
       bearerFormat: JWT
 ```
 
-Ví dụ spec rút gọn để minh họa bảo mật/config, không thay một OpenAPI hoàn chỉnh. Có thể có một bản spec với `servers` theo từng môi trường hoặc runtime-generated server URL đã chuẩn hóa; không để host thực từ `Host`/`X-Forwarded-Host` do client tùy ý giả mạo thành link công khai. Nếu xử lý forwarded headers sau reverse proxy, chỉ tin proxy đã được cấu hình.
+Simplified spec example to illustrate security/config, not a substitute for a complete OpenAPI spec. You can maintain a spec with environment-specific `servers` or a normalized runtime-generated server URL; never turn an arbitrary client-spoofed `Host`/`X-Forwarded-Host` into public links. If processing forwarded headers behind a reverse proxy, trust only configured proxies.
 
-## 9. CI/CD: build một lần, kiểm cấu hình rồi promote
+## 9. CI/CD: Build Once, Validate Config, Then Promote
 
-Thay đổi config hoặc secret **là thay đổi vận hành có rủi ro**, không “miễn review” vì code không đổi. Một pipeline hợp lý:
+A config or secret change **is a risky operational change**, not "review-exempt" simply because code did not change. A sound pipeline:
 
 ```mermaid
 flowchart TD
@@ -649,29 +649,29 @@ flowchart TD
     I -->|No| K[Stop rollout / rollback safely]
 ```
 
-### 9.1. Trước khi deploy
+### 9.1. Before Deploy
 
-- **Secret scanning** trên code, Git history, test artifacts và CI output; không in tất cả environment variables để debug pipeline. Có quy trình revoke khi phát hiện key lộ.
-- **Static/dep scanning và SBOM:** đánh giá dependency dễ bị khai thác, provenance và image signing theo khả năng platform. Khóa image digest để tránh tag bị đổi sau review.
-- **Config schema validation:** mọi property bắt buộc có giá trị và kiểu hợp lệ; production không có `localhost`, `*.invalid`, HTTP không TLS (trừ ngoại lệ đã duyệt), demo issuer, wildcard CORS hoặc flag bỏ auth.
-- **Manifest/policy validation:** namespace, service account, RBAC, mounts, network policy, TLS, health probes, resource limits. CI không cần quyền đọc giá trị production secrets để validate rằng **secret reference tồn tại và quyền được phê duyệt**.
-- **Migrations:** schema DB tương thích với cả version cũ/mới trong rolling deployment, không để rollback code phụ thuộc schema đã bị xóa ngay.
+- **Secret scanning** across code, Git history, test artifacts, and CI output; never print all environment variables to debug pipelines. Have a revocation workflow when a leaked key is detected.
+- **Static/dep scanning and SBOM:** evaluate exploitable dependencies, provenance, and image signing as supported by the platform. Pin image digests to prevent tag mutation after review.
+- **Config schema validation:** every required property has a valid value and type; production has no `localhost`, `*.invalid`, unencrypted HTTP (except approved exceptions), demo issuers, wildcard CORS, or auth-bypass flags.
+- **Manifest/policy validation:** namespaces, service accounts, RBAC, mounts, network policies, TLS, health probes, resource limits. CI does not need read access to production secret values to validate that **secret references exist and permissions are approved**.
+- **Migrations:** DB schema is compatible with both old and new versions during rolling deployments; do not make code rollbacks depend on schema elements that were immediately dropped.
 
-### 9.2. Rollout an toàn
+### 9.2. Safe Rollout
 
-1. Triển khai ở staging bằng **chính image digest** sẽ lên production, nhưng staging secrets và dữ liệu tách biệt.
-2. Chạy smoke test: health/readiness, `GET` public/nonpublic theo auth contract, `401` với token invalid, `403` thiếu scope, `201/Location` nếu tạo tài nguyên thử, CORS preflight từ origin hợp lệ và bị cấm.
-3. Với payment, chỉ kiểm luồng sandbox hoặc transaction thử có cơ chế đối soát; không thực hiện thu tiền thật không cần thiết chỉ để kiểm rollout.
-4. Canary một phần traffic production; theo dõi `5xx`, `401/403` bất thường, latency p95/p99, payment provider auth failure, secret fetch failure, connection pool và readiness flaps. Cần baseline trước rollout để phân biệt lỗi mới.
-5. Promote từng bước, giữ release revision/config revision/secret reference version trong audit. Nếu rollback, **đừng tự phục hồi secret đã bị revoke hoặc khóa bị lộ** chỉ vì bản cũ chạy dễ hơn.
+1. Deploy to staging using the **exact same image digest** bound for production, but with isolated staging secrets and data.
+2. Run smoke tests: health/readiness, public/non-public `GET` per auth contract, `401` on invalid token, `403` on missing scope, `201/Location` if creating test resources, CORS preflight from allowed and disallowed origins.
+3. For payments, test only sandbox flows or test transactions with reconciliation; do not execute unnecessary real charges just to verify a rollout.
+4. Canary a slice of production traffic; monitor `5xx`, unusual `401/403`, p95/p99 latency, payment provider auth failures, secret fetch failures, connection pools, and readiness flaps. Keep a pre-rollout baseline to distinguish new regressions.
+5. Promote step by step, keeping release revision, config revision, and secret reference version in the audit trail. If rolling back, **never restore a revoked secret or compromised key** just because the older version runs more easily.
 
-Một production rollout có thể phải deploy app và secret theo thứ tự: cung cấp secret B được provider chấp nhận → đổi secret reference, rollout pod → xác nhận → revoke A. Nếu đảo thứ tự hoặc quên worker nền, có thể gây gián đoạn. Lịch kiểm tra rotation và rollback cần được diễn tập.
+A production rollout may require deploying app and secrets in order: provision secret B accepted by the provider → update secret reference, roll out pods → verify → revoke A. Reversing the order or forgetting background workers can cause outages. Rotation and rollback procedures should be rehearsed regularly.
 
-## 10. Readiness, liveness và config drift
+## 10. Readiness, Liveness, and Config Drift
 
-**Liveness** trả lời ứng dụng có nên bị restart không; **readiness** trả lời instance này có nhận traffic hay chưa. Nếu cấu hình không hợp lệ, app nên fail startup; nếu một dependency tạm chậm, đừng tự động giết/restart mọi pod vì liveness phụ thuộc DB hoặc secret manager, tạo restart storm.
+**Liveness** answers whether the application should be restarted; **readiness** answers whether this instance should receive traffic yet. If configuration is invalid, the app should fail startup; if a dependency is temporarily slow, do not automatically kill/restart every pod because liveness depends on the DB or secret manager, creating a restart storm.
 
-Ví dụ Spring Boot Actuator tối giản:
+Minimal Spring Boot Actuator example:
 
 ```yaml
 management:
@@ -686,25 +686,25 @@ management:
         include: health,info
 ```
 
-Trong Kubernetes, probe có thể gọi `/actuator/health/liveness` và `/actuator/health/readiness` nếu được cấu hình phù hợp. Phân quyền truy cập Actuator, quản lý `management.server.port`/management network và `show-details` cần được review; **không expose `/actuator/env`, `/actuator/configprops`, `/actuator/heapdump` hoặc debug endpoints ra Internet**. Ngay cả khi framework có cơ chế sanitize, không nên dựa duy nhất vào việc hiển thị che giá trị.
+In Kubernetes, probes can call `/actuator/health/liveness` and `/actuator/health/readiness` when configured appropriately. Actuator access authorization, `management.server.port`/management network management, and `show-details` must be reviewed; **never expose `/actuator/env`, `/actuator/configprops`, `/actuator/heapdump`, or debug endpoints to the Internet**. Even when the framework provides sanitization, do not rely solely on display masking.
 
-Readiness cần đại diện khả năng phục vụ traffic thực: đủ config bắt buộc, server đã sẵn sàng, pool khởi tạo phù hợp, endpoint critical có thể hoạt động theo policy. Tuy nhiên, việc cho readiness phụ thuộc toàn bộ upstream có thể khiến mọi pod cùng bị loại khỏi load balancer khi một dependency gặp sự cố; chọn dependency check có chủ đích và tách trạng thái degraded theo nghiệp vụ. Một lỗi payment key có thể làm `POST /v1/payments` tạm không phục vụ, nhưng `GET /v1/catalog` vẫn khỏe; kiến trúc đơn monolith có thể cần quyết định readiness riêng hoặc tách workload để giảm ảnh hưởng.
+Readiness should represent actual ability to serve traffic: required configs present, server ready, pools appropriately initialized, critical endpoints operational per policy. However, making readiness depend on every upstream can remove all pods from the load balancer when a single dependency has issues; select dependency checks intentionally and separate degraded states by business function. A payment key failure might make `POST /v1/payments` temporarily unavailable while `GET /v1/catalog` remains healthy; monolithic architectures may need deliberate readiness decisions or workload separation to reduce blast radius.
 
-### 10.1. Config drift
+### 10.1. Config Drift
 
-Config drift xảy ra khi hai replica cùng version code nhưng có property/secret reference khác nhau, hoặc staging và production lệch một thuộc tính không được ghi nhận. Drift có thể gây lỗi “chỉ 1/3 request trả 401” vì một pod dùng JWT issuer cũ.
+Config drift occurs when two replicas running the same code version have different property/secret references, or when staging and production diverge on an unrecorded attribute. Drift can cause issues like "only 1/3 of requests return 401" because one pod uses an old JWT issuer.
 
-Ghi nhận **config revision/hash của dữ liệu không nhạy cảm và reference/version ID** sau review, không ghi giá trị secret. So sánh revision giữa replicas, alert khi lệch. Nếu cần fingerprint để phát hiện khác secret, dùng metadata/version có sẵn của secret manager thay vì băm password đơn giản và xuất hash ra log; hash secret yếu vẫn có thể giúp tấn công offline.
+Record **config revisions/hashes of non-sensitive data and reference/version IDs** after review, never logging secret values. Compare revisions across replicas and alert on divergence. If a fingerprint is needed to detect differing secrets, use metadata/versions provided by the secret manager rather than hashing passwords directly and printing hashes to logs; hashes of weak secrets still aid offline attacks.
 
-Thay đổi nguồn env/config thường cần **rollout restart**. Không giả định cập nhật ConfigMap, Secret hay hệ thống flag sẽ tự làm mọi bean, client, pool và job cập nhật theo thời gian thực. Nếu cần dynamic config, định nghĩa nhất quán nguồn, TTL, atomicy, audit, validation và rollback; tránh hot reload các security property như issuer/algorithms/CORS một cách không kiểm soát.
+Changing env/config sources typically requires a **rollout restart**. Do not assume updating a ConfigMap, Secret, or flag system automatically updates every bean, client, pool, and job in real time. If dynamic config is needed, consistently define source, TTL, atomicity, audit, validation, and rollback; avoid uncontrolled hot-reloading of security properties like issuers, algorithms, or CORS.
 
-## 11. Kiểm thử cấu hình và secret theo nhiều tầng
+## 11. Testing Configuration and Secrets Across Layers
 
-Chỉ chạy unit test của `OrderService` không phát hiện được thiếu property, lỗi bind Duration, CORS wildcard trên production hoặc pod không đọc được file mount. Cần kiểm từ **schema/config class** đến **HTTP API và môi trường triển khai**.
+Running unit tests on `OrderService` alone will not catch missing properties, `Duration` binding errors, wildcard CORS in production, or a pod lacking permission to read a mounted file. Test from **schema/config classes** up to the **HTTP API and deployment environment**.
 
-### 11.1. Unit/application context test: sai cấu hình phải fail-fast
+### 11.1. Unit/Application Context Tests: Misconfiguration Must Fail Fast
 
-Với Spring Boot Test, `ApplicationContextRunner` cho phép tạo một context gọn, truyền property test và xác minh startup validation:
+With Spring Boot Test, `ApplicationContextRunner` creates a lightweight context, passes test properties, and verifies startup validation:
 
 ```java
 package com.example.orders.config;
@@ -763,51 +763,51 @@ class OrdersSettingsTest {
 }
 ```
 
-Mẫu test giả định có `spring-boot-starter-validation` cùng các dependency test, và `ConfigPolicy`/`OrdersSettings` như mục 4. Ở các phiên bản Boot khác nhau, hãy kiểm API test hỗ trợ đúng `hasNotFailed()/hasFailed()`; điều quan trọng là **context thật fail** và lỗi không in secret. Nếu test config lấy giá trị từ môi trường máy developer/CI, cần chủ động loại override ngoài ý muốn hoặc dùng tên property chuyên biệt.
+This test example assumes `spring-boot-starter-validation` along with test dependencies, and `ConfigPolicy`/`OrdersSettings` as in Section 4. Across different Spring Boot versions, verify test API support for `hasNotFailed()/hasFailed()`; what matters is that **the context genuinely fails** and the error does not print secrets. If test config picks up values from developer/CI machine environments, actively clear unintended overrides or use isolated property names.
 
-Test bổ sung cần có:
+Additional tests to include:
 
-- Thiếu một field bắt buộc (base URL, timeout, allowed origins, issuer/audience) → context không ready; không tiếp tục sử dụng default tùy tiện.
-- ConfigMap dùng tên `APP_PAYMENT_BASE_URL` sai quy tắc cho `app.payment.base-url` → test binder để phát hiện key không được đọc đúng.
-- Timeout bằng `abc`, `0ms` hoặc `-1s`; CORS origin có path hoặc userinfo; payment URL trỏ `localhost` trong profile prod.
-- Hai property source ghi đè nhau → quan sát **giá trị hiệu lực đã được sanitize**, không dump toàn bộ environment.
-- Profile `dev` không được phép khi deployment target là production theo admission/pipeline policy; test `SPRING_PROFILES_ACTIVE=prod` từ manifest.
+- Missing a required field (base URL, timeout, allowed origins, issuer/audience) → context is not ready; do not continue with arbitrary defaults.
+- ConfigMap using `APP_PAYMENT_BASE_URL` violating relaxed binding rules for `app.payment.base-url` → test the binder to catch keys not being read properly.
+- Timeout set to `abc`, `0ms`, or `-1s`; CORS origin containing a path or userinfo; payment URL pointing to `localhost` in the prod profile.
+- Two property sources overriding each other → inspect **sanitized effective values**, without dumping the entire environment.
+- `dev` profile forbidden when the deployment target is production per admission/pipeline policy; test `SPRING_PROFILES_ACTIVE=prod` from manifests.
 
-### 11.2. Test secret từ nguồn runtime, không dùng secret thật
+### 11.2. Testing Secrets from Runtime Sources Without Real Secrets
 
-Với local/CI, dùng fake credential **được tạo riêng cho test**. Có thể khởi tạo một thư mục tạm chứa các file mang tên `app.payment.api-key`, `spring.datasource.username` và `spring.datasource.password` rồi cấu hình `spring.config.import=configtree:<temp-dir>/`. Xác minh:
+For local/CI, use fake credentials **generated specifically for testing**. You can create a temporary directory containing files named `app.payment.api-key`, `spring.datasource.username`, and `spring.datasource.password`, then configure `spring.config.import=configtree:<temp-dir>/`. Verify:
 
-1. File đầy đủ, permission phù hợp và key giả có format đúng → application context có thể khởi động.
-2. File secret thiếu hoặc import path sai → startup fail; không chạy với key rỗng.
-3. Key giả chứa CR/LF khi hợp đồng cấm → fail-fast mà không in giá trị key.
-4. File bị thay **sau startup** → test mô tả rõ bean giữ credential cũ cho đến reload/restart, không giả định hot reload.
-5. Error/log/trace/HTTP response không chứa chuỗi marker giả, ví dụ `UNIT_TEST_PAYMENT_KEY_DO_NOT_LOG_42`. Test phải thu log/trace bằng harness có kiểm soát và assert marker vắng mặt.
+1. Complete files, proper permissions, and valid fake key format → application context starts successfully.
+2. Missing secret file or wrong import path → startup fails; does not run with an empty key.
+3. Fake key containing CR/LF when forbidden by contract → fail-fast without printing the key value.
+4. File modified **after startup** → test explicitly documents that the bean keeps the old credential until reload/restart, without assuming hot reload.
+5. Error/log/trace/HTTP responses do not contain a fake marker string such as `UNIT_TEST_PAYMENT_KEY_DO_NOT_LOG_42`. Tests must capture logs/traces via a controlled harness and assert the marker is absent.
 
-Test không đòi CI đọc secret production. Nếu CI cần một secret thật để kiểm tích hợp đối tác sandbox, dùng **credential sandbox scope hẹp** qua identity/secret store, hạn chế retention và revoke sau khi không dùng. Không biến một token do developer copy từ production thành “fixture tạm”.
+Tests should not require CI to read production secrets. If CI needs a real secret to test partner sandbox integration, use a **narrow-scoped sandbox credential** via an identity/secret store, limit retention, and revoke when no longer needed. Never turn a token copied by a developer from production into a "temporary fixture".
 
-### 11.3. HTTP contract và Security test
+### 11.3. HTTP Contract and Security Tests
 
-Để chứng minh config bảo mật có hiệu lực, kiểm endpoint như một client thật:
+To prove security configuration is effective, test endpoints like a real client:
 
-| Kịch bản | Thiết lập | Kỳ vọng |
+| Scenario | Setup | Expectation |
 |---|---|---|
-| JWT hợp lệ | Issuer/audience/signature/scope đúng với env | `GET /v1/orders/{id}` trả kết quả theo quyền resource |
-| JWT từ issuer khác | Token vẫn đúng chữ ký của issuer khác | `401`, không chấp nhận vì endpoint production misconfigured |
-| JWT không đủ scope | Token hợp lệ, thiếu `orders:write` | `403` khi `POST /v1/orders` |
-| Order của tenant khác | Token hợp lệ, đúng scope chung | Bị chặn tại service (403 hoặc 404 theo contract) |
-| Origin staging ở production | `Origin: https://staging-app.example.com` | Không được cấp ACAO production; preflight không duyệt |
-| Origin production | `Origin: https://app.example.com` | CORS chính xác, allowed headers/methods đúng |
-| Provider key giả không hợp lệ | Mock payment trả 401 cho **credential backend** | API không chuyển thành 401 “token client sai”; phân loại dependency lỗi |
-| Secret provider tạm down | Không có credential hợp lệ | Fail closed; operation phụ thuộc secret trả 503/không ready theo policy |
-| Error response | Sai token, validation lỗi, dependency down | Problem JSON/status đúng, không chứa giá trị secret |
-| Cache/header | Dữ liệu cá nhân và `Location` sau POST | `Cache-Control` phù hợp; URI công khai theo env, không lộ private host |
+| Valid JWT | Correct issuer/audience/signature/scope for the env | `GET /v1/orders/{id}` returns result per resource permissions |
+| JWT from another issuer | Token validly signed by a different issuer | `401`, never accepted due to misconfigured production endpoint |
+| JWT lacking scope | Valid token, missing `orders:write` | `403` on `POST /v1/orders` |
+| Order of another tenant | Valid token, correct general scope | Blocked by service (403 or 404 per contract) |
+| Staging origin in production | `Origin: https://staging-app.example.com` | Not granted production ACAO; preflight denied |
+| Production origin | `Origin: https://app.example.com` | Correct CORS, allowed headers/methods accurate |
+| Invalid fake provider key | Mock payment returns 401 for **backend credential** | API does not return 401 "invalid client token"; classifies as dependency error |
+| Secret provider temporarily down | No valid credential available | Fail closed; secret-dependent operations return 503/not ready per policy |
+| Error response | Invalid token, validation error, dependency down | Proper Problem JSON/status, contains no secret values |
+| Cache/headers | Personal data and `Location` after POST | Appropriate `Cache-Control`; environment-specific public URI, no private host leaked |
 
-`MockMvc` có thể kiểm method/status/header/JSON và Security filters, nhưng `jwt()` của `spring-security-test` tạo Authentication giả; **nó không chứng minh JWT thực có issuer, audience và signature đúng**. Để kiểm config JWT, dùng integration test với issuer/JWKS test server và token ký thật hoặc một test identity provider. Đồng thời cần test ứng dụng đằng sau gateway/TLS vì forwarded headers, CORS, `Location` và auth lỗi có thể bị proxy đổi.
+`MockMvc` can verify methods/statuses/headers/JSON and Security filters, but `spring-security-test`'s `jwt()` creates a mock Authentication; **it does not prove a real JWT has valid issuer, audience, and signature**. To test JWT config, use integration tests with a test issuer/JWKS server and real signed tokens or a test identity provider. Also test the app behind a gateway/TLS since forwarded headers, CORS, `Location`, and auth errors can be altered by proxies.
 
-Một fragment MockMvc minh họa:
+An illustrative MockMvc fragment:
 
 ```java
-// Test này cần Spring Security Test và filter chain thật.
+// This test requires Spring Security Test and the real filter chain.
 mockMvc.perform(get("/v1/orders/ord_42"))
     .andExpect(status().isUnauthorized())
     .andExpect(header().string(
@@ -821,69 +821,69 @@ mockMvc.perform(post("/v1/orders")
     .andExpect(status().isForbidden());
 ```
 
-Đoạn trên là fragment trong lớp test đã import `MockMvc`/Spring Security matchers; không phải chương trình Java độc lập. Nó kiểm scope/method, còn test tenant ownership, config secret và JWT thật phải là các test khác. Không tắt `SecurityFilterChain` hoặc CSRF policy của API cookie chỉ vì test không đi qua auth.
+The snippet above is a fragment inside a test class importing `MockMvc`/Spring Security matchers; not a standalone Java program. It checks scopes/methods, whereas tenant ownership, secret config, and real JWT verification belong in separate tests. Do not disable `SecurityFilterChain` or cookie API CSRF policies just so tests can skip auth.
 
-### 11.4. Kiểm thử Docker/Kubernetes và rotation
+### 11.4. Testing Docker/Kubernetes and Rotation
 
-Trong một namespace test cô lập, dựng ConfigMap/Secret **giả**, chạy pod và kiểm:
+In an isolated test namespace, create **fake** ConfigMaps/Secrets, run pods, and verify:
 
-- Secret mount có đúng tên file/property và permission; workload không thấy secret của namespace/service khác.
-- Pod không ready nếu secret bắt buộc thiếu, sai path hoặc service account thiếu quyền; error không log secret value.
-- Sau khi thay secret B, chọn cơ chế **rolling restart** như thiết kế; xác minh từng pod đang dùng B qua hành vi sandbox/version metadata, không qua việc in secret.
-- Khi revoke A, không còn web pod, cronjob, queue worker nào gọi bằng A; audit và alert xuất hiện nếu có consumer sót.
-- Rollback image hoạt động với schema/config hiện tại và secret **còn hợp lệ**; không phục hồi key đã revoke do lộ.
-- HTTP `401/403` từ client, `503` khi dependency không phục vụ và CORS/header/cache policy nhất quán qua ingress.
-- Secret outage, DB auth failure và startup delay không dẫn tới restart storm hoặc pod liên tục nhận traffic khi chưa ready.
+- Secret mounts have the right filenames/properties and permissions; workloads cannot see secrets from other namespaces/services.
+- Pod is not ready if a required secret is missing, path is wrong, or service account lacks permission; errors do not log secret values.
+- After replacing with secret B, perform a **rolling restart** as designed; verify each pod uses B via sandbox behavior or version metadata, not by printing secrets.
+- When A is revoked, no web pod, cronjob, or queue worker continues calling with A; audits and alerts fire if any consumer remains.
+- Image rollback works with current schema/config and **still-valid** secrets; never restore keys revoked due to leakage.
+- Client `401/403`, `503` when dependencies are unavailable, and CORS/header/cache policies remain consistent through ingress.
+- Secret outages, DB auth failures, and startup delays do not trigger restart storms or allow unready pods to receive traffic.
 
-Kubernetes test nên tránh thao tác gây nguy hiểm trên cluster thật; dùng môi trường test có dữ liệu và credential riêng. **Không dùng lệnh `kubectl get secret -o yaml` để gỡ lỗi rồi đính output vào ticket**. Quan sát tên/phiên bản secret reference và trạng thái mount từ deployment/pod metadata đã phân quyền là đủ cho phần lớn bước xác minh.
+Kubernetes tests should avoid destructive actions on real clusters; use a test environment with isolated data and credentials. **Never run `kubectl get secret -o yaml` for debugging and paste the output into a ticket.** Observing secret reference names/versions and mount status from authorized deployment/pod metadata is sufficient for most verification steps.
 
-## 12. Quan sát và runbook khi cấu hình/secret gặp sự cố
+## 12. Observability and Runbooks for Config/Secret Incidents
 
-Metric, log và audit cần giúp xác định **tham số hoặc giai đoạn lỗi** nhưng không lộ giá trị. Một số tín hiệu:
+Metrics, logs, and audits must pinpoint the **failing parameter or stage** without exposing values. Examples of signals:
 
-| Tín hiệu | Nhãn nên dùng | Điều cần tránh |
+| Signal | Recommended labels | What to avoid |
 |---|---|---|
-| `config.validation.failure.total` | service, environment, reason code hữu hạn | In toàn bộ object config trong metric |
-| `secret.fetch.failure.total` | provider type, failure category, service | Gắn secret path/token/username tùy ý làm label |
-| `secret.rotation.lag.seconds` | credential class, environment | Lộ raw secret hoặc hash password yếu |
-| `http.client.requests` | dependency alias, status class | Log full Authorization/URI query chứa credential |
-| `http.server.requests` | method, route template, status | Metric label có order ID, tenant ID, request ID vô hạn |
-| `deployment.config.revision` | revision ID đã review | Công bố JSON config chứa thông tin nhạy cảm |
-| `readiness.flaps.total` | deployment, reason code | Tự restart mọi pod khi một upstream chậm |
+| `config.validation.failure.total` | service, environment, bounded reason code | Printing entire config objects in metrics |
+| `secret.fetch.failure.total` | provider type, failure category, service | Using arbitrary secret paths/tokens/usernames as labels |
+| `secret.rotation.lag.seconds` | credential class, environment | Exposing raw secrets or hashes of weak passwords |
+| `http.client.requests` | dependency alias, status class | Logging full Authorization/query URIs containing credentials |
+| `http.server.requests` | method, route template, status | Unbounded metric labels with order ID, tenant ID, request ID |
+| `deployment.config.revision` | reviewed revision ID | Exposing JSON configs containing sensitive details |
+| `readiness.flaps.total` | deployment, reason code | Automatically restarting all pods when an upstream is slow |
 
-Một log có thể giữ `errorCode=SECRET_NOT_AVAILABLE`, service, config revision và trace/correlation ID để tìm sự kiện. Đối với errors trả cho client, chỉ dùng title/detail không lộ dependency nội bộ hoặc path secret store. Trace/span attributes cũng được coi là telemetry; không gắn `apiKey`, `Authorization`, token, password hay JDBC URL có credential.
+A log entry can retain `errorCode=SECRET_NOT_AVAILABLE`, service, config revision, and trace/correlation ID to locate events. For errors returned to clients, use titles/details that do not expose internal dependencies or secret store paths. Trace/span attributes also count as telemetry; never attach `apiKey`, `Authorization`, tokens, passwords, or JDBC URLs with credentials.
 
-### 12.1. Sự cố: sau rollout 1/3 request trả 401
-
-Runbook:
-
-1. Xác minh `401` ở **API resource server** hay từ upstream payment. Nếu upstream trả 401 do service key thì đừng yêu cầu client đăng nhập lại.
-2. So sánh deployment/config revision trên các replicas; kiểm issuer URI, audience, trusted JWKS và rollout order **bằng giá trị config không nhạy cảm**.
-3. Kiểm network/TLS tới identity provider, cache JWKS và quy trình xoay khóa; đừng tắt kiểm JWT signature.
-4. Nếu chỉ một replica sai, stop rollout/đưa instance lỗi khỏi traffic; điều chỉnh config và redeploy theo revision đã phê duyệt.
-5. Test token hợp lệ/sai issuer/sai audience và thử CORS/response lỗi trước khi promote. Ghi rõ thay đổi nào đã khắc phục.
-
-### 12.2. Sự cố: payment bắt đầu trả lỗi sau khi xoay key
+### 12.1. Incident: After Rollout 1/3 of Requests Return 401
 
 Runbook:
 
-1. Tìm thời điểm version key B được phát hành, mount và được từng pod/worker nạp; đối chiếu với tỷ lệ lỗi provider auth và idempotency failures.
-2. Xác minh workload identity/service account có quyền đọc secret B, mount path/property đúng, Spring bean/client đã thực sự dùng version mới. **Không** in value để “so sánh”.
-3. Kiểm provider đã cho B quyền/scope đúng và có chấp nhận song song A/B không.
-4. Nếu B lỗi, dừng rollout; quay lại A **chỉ khi A vẫn hợp lệ và chưa bị revoke vì lộ**. Nếu không, tạo B2 theo quy trình thay thế và điều phối cutover.
-5. Kiểm job nền/worker và JDBC/HTTP pool có còn dùng version cũ; đo hồi phục và audit kết quả. Với thanh toán, đối soát giao dịch có response timeout để tránh retry gây charge trùng.
+1. Determine whether `401` comes from the **API resource server** or upstream payment. If upstream returns 401 due to a service key, do not ask clients to re-authenticate.
+2. Compare deployment/config revisions across replicas; check issuer URI, audience, trusted JWKS, and rollout order **using non-sensitive config values**.
+3. Check network/TLS to the identity provider, JWKS cache, and key rotation process; never disable JWT signature verification.
+4. If only one replica is wrong, halt rollout / drain the faulty instance from traffic; fix config and redeploy the approved revision.
+5. Test valid tokens, wrong issuer, wrong audience, and check CORS/error responses before promoting. Document which change resolved the issue.
 
-### 12.3. Sự cố: phát hiện API key trong Git hoặc log
+### 12.2. Incident: Payment Starts Returning Errors After Key Rotation
 
-1. Phân loại secret, scope và nơi nó có thể đã xuất hiện (Git history, build cache, image, CI logs, log collector, ticket, chat). Không chia sẻ lại secret trong báo cáo.
-2. Thu hồi/xoay credential **ngay theo mức độ nguy cơ**, điều phối consumer và nhà cung cấp; không chờ làm sạch Git rồi mới revoke.
-3. Kiểm audit quyền sử dụng secret, hoạt động bất thường, khả năng truy cập dữ liệu; xem xét các token/credential khác có thể bị lộ cùng môi trường.
-4. Loại bỏ nguồn rò rỉ (debug logging, toString, query URL, secret env dump, thiếu RBAC), chỉnh access/retention và lịch sử artifacts phù hợp.
-5. Bổ sung regression tests, scanner/policy và diễn tập rotation; theo dõi cho tới khi không còn key cũ được sử dụng.
+Runbook:
 
-### 12.4. Chẩn đoán nhanh nhưng không xem giá trị secret
+1. Identify when key version B was issued, mounted, and loaded by each pod/worker; correlate with provider auth error rates and idempotency failures.
+2. Verify the workload identity/service account has permission to read secret B, mount path/property matches, and Spring beans/clients actually loaded the new version. **Do not** print values to "compare".
+3. Verify the provider granted B the right permissions/scopes and supports A/B overlap.
+4. If B is broken, pause rollout; roll back to A **only if A is still valid and not revoked due to compromise**. Otherwise, issue B2 via the replacement process and coordinate cutover.
+5. Check background jobs/workers and JDBC/HTTP pools for stale versions; measure recovery and audit outcomes. For payments, reconcile transactions that timed out to avoid retries causing duplicate charges.
 
-Trong môi trường Kubernetes có quyền đọc deployment metadata, các lệnh như sau chỉ nhằm quan sát rollout/pod status, **không đọc nội dung Secret**:
+### 12.3. Incident: API Key Found in Git or Logs
+
+1. Classify the secret, its scope, and where it may have appeared (Git history, build cache, images, CI logs, log collectors, tickets, chats). Do not re-paste the secret in reports.
+2. Revoke/rotate the credential **immediately according to risk severity**, coordinating consumers and providers; do not wait for Git cleanup before revoking.
+3. Audit secret usage, anomalous activity, and accessed data; inspect other tokens/credentials that may have been exposed in the same environment.
+4. Eliminate the leak source (debug logging, toString, query URLs, secret env dumps, missing RBAC), adjust access/retention and artifact history appropriately.
+5. Add regression tests, scanners/policies, and rotation drills; monitor until no calls use the old key.
+
+### 12.4. Quick Diagnosis Without Viewing Secret Values
+
+In a Kubernetes environment with read access to deployment metadata, commands like the following only inspect rollout/pod status **without reading Secret contents**:
 
 ```bash
 kubectl -n prod rollout status deployment/orders-api
@@ -891,13 +891,13 @@ kubectl -n prod get pods -l app=orders-api
 kubectl -n prod describe deployment orders-api
 ```
 
-Không chạy lệnh trên môi trường thật nếu không có quyền/quy trình vận hành. `describe` có thể cho thấy **tên key/reference hoặc environment không nhạy cảm**, nhưng vẫn phải kiểm log/output trước khi chia sẻ; một số môi trường có annotation/args chứa dữ liệu cần bảo vệ. Không sử dụng `kubectl exec ... printenv`, `cat /run/secrets/...` hay dump Actuator `env` làm đầu ra mặc định của runbook.
+Do not run commands on real environments without proper authorization and operational procedures. `describe` may show **key/reference names or non-sensitive environment variables**, so still inspect logs/output before sharing; some environments contain annotations/args that hold sensitive data. Never use `kubectl exec ... printenv`, `cat /run/secrets/...`, or Actuator `env` dumps as standard runbook outputs.
 
-## 13. Bài tập thực hành
+## 13. Hands-On Exercises
 
-### Bài 1 — Phân loại giá trị và thiết kế cấu hình bốn môi trường
+### Exercise 1 — Classify Values and Design Four-Environment Config
 
-Một nhóm có các giá trị:
+A team has these values:
 
 ```text
 DATABASE_URL
@@ -912,13 +912,13 @@ CHECKOUT_V2_ENABLED
 AUTHENTICATION_DISABLED
 ```
 
-Yêu cầu: phân loại config, secret, public key/trust config, feature flag và **anti-pattern**; lập bảng dev/test/staging/prod. Giải thích giá trị nào được đóng gói trong `application.yaml`, giá trị nào được inject runtime, giá trị nào phải có IAM/RBAC và bước kiểm fail-fast.
+Task: classify into config, secret, public key/trust config, feature flag, and **anti-pattern**; build a dev/test/staging/prod matrix. Explain which values belong in `application.yaml`, which are injected at runtime, which require IAM/RBAC, and the fail-fast validation steps.
 
-*Gợi ý kiểm tra:* `DATABASE_PASSWORD`, `PAYMENT_API_KEY`, `JWT_SIGNING_PRIVATE_KEY` là secret; issuer/CORS/base URL là security config tin cậy, không lấy từ người dùng; `AUTHENTICATION_DISABLED` không nên là flag được phép bật production. Một image duy nhất; không dùng production credential ở test.
+*Check hints:* `DATABASE_PASSWORD`, `PAYMENT_API_KEY`, and `JWT_SIGNING_PRIVATE_KEY` are secrets; issuer/CORS/base URL are trusted security configs, never taken from users; `AUTHENTICATION_DISABLED` should never be an allowed production toggle. Single image; never use production credentials in tests.
 
-### Bài 2 — Bắt lỗi Spring relaxed binding và startup validation
+### Exercise 2 — Catch Spring Relaxed Binding Errors and Startup Validation
 
-Ứng dụng đọc `app.payment.base-url`, `app.payment.request-timeout` và `app.cors.allowed-origins`. Manifest khai:
+An application reads `app.payment.base-url`, `app.payment.request-timeout`, and `app.cors.allowed-origins`. The manifest declares:
 
 ```yaml
 env:
@@ -930,93 +930,93 @@ env:
     value: https://app.example.com
 ```
 
-Yêu cầu: chỉnh tên biến môi trường theo quy tắc Spring Boot canonical-to-env, viết test `ApplicationContextRunner` xác minh bind thành công và test URL `ftp://...`/timeout `-1s` phải fail startup. Giải thích vì sao không thể kết luận biến đã bind chỉ từ việc `printenv` cho thấy nó tồn tại.
+Task: fix the environment variable names per Spring Boot canonical-to-env rules, write an `ApplicationContextRunner` test verifying binding succeeds, and write tests where `ftp://...` URLs or `-1s` timeouts fail startup. Explain why seeing a variable in `printenv` does not prove it bound properly.
 
-*Gợi ý kiểm tra:* dạng env tương ứng là `APP_PAYMENT_BASEURL`, `APP_PAYMENT_REQUESTTIMEOUT`, `APP_CORS_ALLOWEDORIGINS_0`. Kiểm property source thực, profile, binder và validation; không dump toàn bộ env hoặc in secret trong test log.
+*Check hints:* the matching env var forms are `APP_PAYMENT_BASEURL`, `APP_PAYMENT_REQUESTTIMEOUT`, and `APP_CORS_ALLOWEDORIGINS_0`. Verify actual property sources, profiles, binder, and validation; never dump full env or print secrets in test logs.
 
-### Bài 3 — Secret mount và Spring configtree
+### Exercise 3 — Secret Mount and Spring configtree
 
-Thiết kế Kubernetes deployment cho `orders-api` cần DB username/password và payment API key. Giá trị được tạo trong secret manager và sync vào Kubernetes Secret có ba key; Spring Boot dùng `configtree:/run/secrets/`.
+Design a Kubernetes deployment for `orders-api` requiring DB username/password and a payment API key. Values are generated in a secret manager and synced into a Kubernetes Secret with three keys; Spring Boot uses `configtree:/run/secrets/`.
 
-Yêu cầu: trình bày mount path/tên file sao cho trở thành `spring.datasource.username`, `spring.datasource.password` và `app.payment.api-key`; đảm bảo pod không ready khi thiếu secret. Đưa ra test với file giả trong CI và giải thích vì sao `base64` không phải encryption at rest.
+Task: specify the mount path and filenames so they map to `spring.datasource.username`, `spring.datasource.password`, and `app.payment.api-key`; ensure pods stay not ready when secrets are missing. Provide a CI test with mock files and explain why `base64` is not encryption at rest.
 
-*Gợi ý kiểm tra:* dùng Secret volume `items[].path` đúng tên Spring property; `spring.config.import` không optional hoặc validator fail-fast; namespace/RBAC, service account, encryption at rest và secret read audit. Không nhúng literal secret vào ConfigMap hoặc image.
+*Check hints:* use Secret volume `items[].path` matching Spring property names; non-optional `spring.config.import` or fail-fast validator; namespace/RBAC, service account, encryption at rest, and secret read auditing. Never embed literal secrets in ConfigMaps or images.
 
-### Bài 4 — Quy trình xoay API key không gián đoạn
+### Exercise 4 — Zero-Downtime API Key Rotation
 
-Payment provider cho phép hai key A và B cùng có hiệu lực. Hệ thống có ba replica web, hai worker xử lý queue và một scheduled job; các consumer giữ credential trong bean/connection pool từ startup.
+The payment provider allows keys A and B to be valid simultaneously. The system has three web replicas, two queue workers, and one scheduled job; consumers hold credentials in beans/connection pools from startup.
 
-Yêu cầu: lập thứ tự phát B, cập nhật secret reference, rolling restart các consumer, xác nhận chuyển phiên bản và revoke A. Xác định điểm dừng/rollback nếu một worker không nhận B hoặc provider từ chối B.
+Task: sequence issuing B, updating secret references, rolling-restarting consumers, verifying the version switch, and revoking A. Identify stop/rollback points if one worker fails to pick up B or the provider rejects B.
 
-*Gợi ý kiểm tra:* overlap A+B, canary, version metadata thay vì log secret, không quên worker/cronjob. Chỉ revoke A sau khi tất cả consumer chuyển và có bằng chứng. Nếu A bị lộ/thu hồi khẩn cấp, không dùng A làm phương án rollback.
+*Check hints:* A+B overlap, canary, version metadata instead of logging secrets, and do not forget workers/cronjobs. Only revoke A after all consumers switch and evidence confirms it. If A was leaked or emergency-revoked, never use A as a rollback target.
 
-### Bài 5 — Phân biệt 401 của người dùng và 401 của upstream
+### Exercise 5 — Distinguish Client 401 from Upstream 401
 
-Client gửi `POST /v1/orders` với JWT hợp lệ, scope `orders:write` đúng. `orders-api` gọi payment provider bằng API key vừa bị revoke; provider trả `401 Unauthorized`.
+A client sends `POST /v1/orders` with a valid JWT and proper `orders:write` scope. `orders-api` calls the payment provider using a recently revoked API key; the provider returns `401 Unauthorized`.
 
-Yêu cầu: chọn status mà `orders-api` nên trả theo vai trò gateway và hợp đồng lỗi, thiết kế body `application/problem+json`, log/metric/alert. Giải thích vì sao không được tự động chuyển `401` của provider thành `401` của client và tại sao retry liên tục cùng API key hỏng có thể gây quá tải.
+Task: choose the HTTP status `orders-api` should return given its gateway role and error contract, design the `application/problem+json` body, and specify logs/metrics/alerts. Explain why a provider's `401` must not automatically become a client `401` and why continuously retrying with the same broken API key risks overload.
 
-*Gợi ý kiểm tra:* ánh xạ sang lỗi dependency như `502`/`503` theo policy; response không lộ provider hostname/key; nội bộ log error code/secret version reference có kiểm soát; dừng retry vô ích, trigger rotation/rollback phù hợp. Không đổi JWT validator để “sửa” lỗi provider.
+*Check hints:* map to a dependency error like `502`/`503` per policy; response must not leak provider hostname or key; internal logs record a controlled error code and secret version reference; stop futile retries and trigger proper rotation/rollback. Never alter the JWT validator to "fix" a provider error.
 
-### Bài 6 — Audit rò rỉ credential
+### Exercise 6 — Credential Leak Audit
 
-Một developer để `PAYMENT_API_KEY` trong Docker `ARG` lúc build; CI in biến đó khi `set -x`; Logback in `record PaymentProperties(apiKey=...)` vào error log. Có người phát hiện secret xuất hiện trong log collector.
+A developer put `PAYMENT_API_KEY` in a Docker `ARG` at build time; CI printed the variable under `set -x`; Logback logged `record PaymentProperties(apiKey=...)` into error logs. Someone spotted the secret in the log collector.
 
-Yêu cầu: xác định đường rò rỉ, xử lý khẩn cấp, cách thay đổi mã/build pipeline, cơ chế phát hiện tái diễn và điều gì cần kiểm trước khi đóng incident.
+Task: identify all leak paths, emergency actions, code/pipeline fixes, recurrence detection mechanisms, and verification checks before closing the incident.
 
-*Gợi ý kiểm tra:* thu hồi/rotate ngay, đánh giá image layers/CI logs/log retention và truy cập bất thường, thay bằng runtime secret manager, redaction và `toString` an toàn, secret scanning, least privilege. Xóa dòng khỏi source không làm credential đã lộ trở nên an toàn.
+*Check hints:* revoke/rotate immediately, assess image layers, CI logs, log retention, and anomalous access; replace with runtime secret manager, redaction and safe `toString`, secret scanning, and least privilege. Deleting lines from source does not make an exposed credential safe.
 
-### Bài 7 — Test toàn tuyến từ startup đến HTTP
+### Exercise 7 — End-to-End Test from Startup to HTTP
 
-Tạo test suite cho `orders-api` bằng Spring Boot và một mock payment server:
+Build a test suite for `orders-api` with Spring Boot and a mock payment server:
 
-1. Thiếu `app.payment.api-key` → application context fail.
-2. Base URL không hợp lệ/timeout âm → context fail.
-3. Config đúng, JWT sai issuer → HTTP 401 + Bearer challenge.
-4. JWT hợp lệ thiếu scope → HTTP 403.
-5. Payment mock trả 401 với backend key giả → API trả dependency error theo contract, không rò key.
-6. Mock provider timeout → HTTP 504 khi API đóng vai gateway, giữ idempotency.
-7. CORS origin staging không được production chấp thuận.
+1. Missing `app.payment.api-key` → application context fails.
+2. Invalid base URL/negative timeout → context fails.
+3. Valid config, wrong JWT issuer → HTTP 401 + Bearer challenge.
+4. Valid JWT missing scope → HTTP 403.
+5. Mock payment returns 401 for fake backend key → API returns dependency error per contract without leaking key.
+6. Mock provider times out → HTTP 504 when API acts as gateway, preserving idempotency.
+7. Staging CORS origin is rejected in production.
 
-*Tiêu chí đạt:* phân tầng rõ unit/context test, HTTP integration test và gateway smoke; credential đều là test fixtures; header/Problem Details chính xác; không test bằng cách tắt Security filter hoặc gọi production service.
+*Passing criteria:* clear separation across unit/context tests, HTTP integration tests, and gateway smoke tests; all credentials are test fixtures; accurate headers/Problem Details; never test by disabling Security filters or calling production services.
 
-### Bài 8 — Thiết kế release và rollback khi đổi DB credential
+### Exercise 8 — Design Release and Rollback When Changing DB Credentials
 
-Staging vượt tất cả tests, nhưng production có một replica dùng config revision cũ và DB password đã bị thay đổi. Hãy thiết kế canary, readiness, dấu hiệu metrics và kế hoạch rollback. Giải thích khi nào phải rollback code, rollback config reference hoặc **không được** dùng lại secret đã thu hồi.
+Staging passes all tests, yet production has one replica running an old config revision while the DB password was rotated. Design canary, readiness, metric signals, and a rollback plan. Explain when to roll back code, roll back config references, or **never** reuse a revoked secret.
 
-*Gợi ý kiểm tra:* so revision trên replicas, xác nhận password mới đã được DB chấp nhận và pool đã refresh; canary và SLO gates; nếu secret cũ bị lộ, phải sửa forward bằng credential mới chứ không rollback secret cũ. Mọi thay đổi có audit và test lại.
+*Check hints:* compare revisions across replicas, confirm the DB accepts the new password and pools refreshed; canary and SLO gates; if the old secret was compromised, roll forward with a new credential rather than rolling back to the old secret. All changes must be audited and re-tested.
 
-## 14. Checklist đưa REST API vào production
+## 14. Production Readiness Checklist for REST APIs
 
-| Nhóm | Câu hỏi cần kiểm |
+| Area | Check question |
 |---|---|
-| Build | Cùng một immutable image digest được promote qua các môi trường? Có provenance/SBOM/scanning phù hợp? |
-| Config contract | Các property quan trọng có tên, kiểu, mô tả, default an toàn, validation và owner? |
-| Precedence | Đã kiểm giá trị thực sau bind, profile và nguồn override? Không có config vô tình đến từ CLI/host env? |
-| Environment | Dev/test/staging/prod có DB, identity, network, secret, audit và dữ liệu được cô lập? |
-| Secrets | Không có plaintext secret trong Git/history, image/build args, pipeline log, ticket, static web bundle? |
-| Identity | Secret manager dùng workload identity/RBAC tối thiểu, có audit và quyền tách đọc/ghi? |
-| Runtime | File mount/configtree/SDK hoạt động; secret không optional nếu bắt buộc; startup fail khi thiếu? |
-| Security | HTTPS/TLS verification bật, credential chỉ đến host allowlist; không SSRF hoặc leak qua redirect? |
-| JWT/CORS | Issuer/audience/JWKS và allowed origins theo từng môi trường đúng; không disable auth/CSRF? |
-| HTTP contract | 401/403/502/503/504 được phân biệt; Problem Details và log không lộ secret? |
-| Rotation | Có owner, version, overlap/revoke, restart/reload plan cho web + queue + scheduled jobs? |
-| Health | Liveness không phụ thuộc upstream dễ lỗi; readiness đại diện khả năng nhận traffic? Actuator bị bảo vệ? |
-| Deploy | Có rollout canary, SLO gates, migration compatibility, stop/rollback và audit revision? |
-| Tests | Có config binding, fail-fast, secret missing/expired, JWT/CORS, provider failure, HTTP integration, rotation và redaction tests? |
-| Monitoring | Theo dõi config drift, secret fetch errors, auth failures, SLO, readiness flaps, deployment/secret version metadata? |
-| Incident | Có runbook lộ credential, mất secret manager, sai issuer/DB password và phương án phục hồi không dùng key đã lộ? |
+| Build | Is the exact same immutable image digest promoted across environments? Are provenance/SBOM/scanning in place? |
+| Config contract | Do critical properties have names, types, descriptions, safe defaults, validation, and owners? |
+| Precedence | Have effective values been checked after binding, profiles, and overrides? No accidental CLI/host env overrides? |
+| Environment | Do dev/test/staging/prod isolate DBs, identities, networks, secrets, audits, and data? |
+| Secrets | Are plaintext secrets absent from Git/history, images/build args, pipeline logs, tickets, and static web bundles? |
+| Identity | Does the secret manager use least-privilege workload identity/RBAC, auditing, and read/write separation? |
+| Runtime | Do file mounts/configtree/SDK work; are required secrets non-optional; does startup fail when missing? |
+| Security | Is HTTPS/TLS verification enabled, credentials restricted to allowlisted hosts; no SSRF or redirect leaks? |
+| JWT/CORS | Are issuer/audience/JWKS and allowed origins accurate per environment; auth/CSRF not disabled? |
+| HTTP contract | Are 401/403/502/503/504 distinguished; Problem Details and logs leak no secrets? |
+| Rotation | Are owner, versioning, overlap/revocation, and restart/reload plans in place for web + queues + scheduled jobs? |
+| Health | Is liveness independent of fragile upstreams; does readiness reflect ability to serve traffic? Is Actuator protected? |
+| Deploy | Are canary rollouts, SLO gates, migration compatibility, stop/rollback, and revision audits established? |
+| Tests | Do tests cover config binding, fail-fast, missing/expired secrets, JWT/CORS, provider failures, HTTP integration, rotation, and redaction? |
+| Monitoring | Are config drift, secret fetch errors, auth failures, SLOs, readiness flaps, and deployment/secret version metadata tracked? |
+| Incident | Are runbooks ready for credential leaks, secret manager outages, wrong issuers/DB passwords, and recovery without reusing leaked keys? |
 
-## 15. Tài liệu chuẩn để đọc thêm
+## 15. Further Reading
 
-- **The Twelve-Factor App — Config:** tách cấu hình có thể thay đổi theo triển khai khỏi mã và artifact.
-- **Spring Boot Reference — Externalized Configuration, Profiles, Config Data và Type-safe Configuration Properties:** property sources/precedence, relaxed binding, `configtree:`, `@ConfigurationProperties` và validation.
-- **Spring Security Reference — OAuth 2.0 Resource Server / CORS:** cấu hình issuer/JWKS, JWT verification, CORS với browser và cách giữ authentication/authorization độc lập.
-- **Kubernetes Documentation — Secrets, ConfigMaps, RBAC, Service Accounts và Configure Liveness/Readiness/Startup Probes:** runtime mount, secret handling, access control và health checks. Base64 trong Secret manifest không phải mã hóa.
-- **OWASP Secrets Management Cheat Sheet:** vòng đời secret, quyền tối thiểu, xoay vòng, audit và giảm lộ credential.
-- **OWASP API Security Top 10:** các rủi ro authentication/authorization, SSRF và cấu hình bảo mật sai trong API.
-- **RFC 9110 — HTTP Semantics:** ý nghĩa `401`, `403`, `429`, `502`, `503`, `504`, `Retry-After`.
-- **RFC 9457 — Problem Details for HTTP APIs:** cấu trúc error response không để lộ thông tin hạ tầng.
-- **OpenAPI Specification 3.1:** định nghĩa `servers`, security schemes, request/response headers, status và media type.
+- **The Twelve-Factor App — Config:** separating configuration that varies across deployments from code and artifacts.
+- **Spring Boot Reference — Externalized Configuration, Profiles, Config Data, and Type-safe Configuration Properties:** property sources/precedence, relaxed binding, `configtree:`, `@ConfigurationProperties`, and validation.
+- **Spring Security Reference — OAuth 2.0 Resource Server / CORS:** configuring issuer/JWKS, JWT verification, browser CORS, and keeping authentication/authorization independent.
+- **Kubernetes Documentation — Secrets, ConfigMaps, RBAC, Service Accounts, and Configure Liveness/Readiness/Startup Probes:** runtime mounts, secret handling, access control, and health checks. Base64 in Secret manifests is not encryption.
+- **OWASP Secrets Management Cheat Sheet:** secret lifecycle, least privilege, rotation, auditing, and minimizing credential exposure.
+- **OWASP API Security Top 10:** authentication/authorization risks, SSRF, and security misconfigurations in APIs.
+- **RFC 9110 — HTTP Semantics:** meanings of `401`, `403`, `429`, `502`, `503`, `504`, `Retry-After`.
+- **RFC 9457 — Problem Details for HTTP APIs:** error response structure without leaking infrastructure details.
+- **OpenAPI Specification 3.1:** defining `servers`, security schemes, request/response headers, statuses, and media types.
 
-**Điểm cần nhớ:** một ứng dụng REST có thể cùng image ở mọi môi trường mà vẫn an toàn nếu cấu hình được quản lý như một hợp đồng có validation và audit, còn secret được phát hành, cấp quyền, nạp và xoay bằng cơ chế riêng ở runtime. Không có công cụ nào thay được ranh giới tin cậy: `application.yaml`, Kubernetes Secret, secret manager, Spring Security, gateway và CI/CD phải phối hợp để bảo vệ cả HTTP API lẫn tài nguyên bên dưới. Một rollout chỉ hoàn tất khi **cấu hình đúng, secret còn hợp lệ, các replica đã nhận phiên bản dự kiến, kiểm thử HTTP đạt và hệ thống có thể quan sát/khôi phục khi lỗi**.
+**Key takeaway:** a REST application can share the exact same image across every environment safely when configuration is managed as a validated, audited contract and secrets are issued, scoped, loaded, and rotated via dedicated runtime mechanisms. No single tool replaces trust boundaries: `application.yaml`, Kubernetes Secrets, secret managers, Spring Security, gateways, and CI/CD must work together to protect both the HTTP API and underlying resources. A rollout is complete only when **configurations are right, secrets are valid, replicas run the expected versions, HTTP tests pass, and the system can observe and recover from failures**.

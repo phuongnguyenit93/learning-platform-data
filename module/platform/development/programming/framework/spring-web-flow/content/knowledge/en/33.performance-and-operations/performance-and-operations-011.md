@@ -1,118 +1,118 @@
-# Tách tác vụ lâu chạy khỏi thời gian xử lý một yêu cầu
+# Separating Long-Running Tasks from Single-Request Processing Time
 
-## 1. Vấn đề không chỉ là người dùng phải chờ
+## 1. The Problem Is Not Just User Wait Time
 
-Trong một hành trình Spring Web Flow, người dùng chọn khoảng ngày, xác nhận bộ lọc rồi yêu cầu tạo báo cáo đặt phòng. Nếu action tạo báo cáo mất vài phút và chạy ngay trong request xác nhận, toàn bộ request phải chờ đến khi xử lý xong.
+In a Spring Web Flow journey, a user selects a date range, confirms filters, and requests generating a booking report. If the report generation action takes several minutes and runs synchronously inside the confirmation request, the entire HTTP request must wait until processing finishes.
 
-Trong thời gian đó, ứng dụng có thể giữ thread phục vụ HTTP, tài nguyên kết nối và khóa bảo vệ flow execution. Khi người dùng bấm lại hoặc có nhiều yêu cầu tương tự, hệ thống vừa tăng thời gian phản hồi vừa khó phân biệt công việc đang chạy với yêu cầu bị gửi trùng.
+During that time, the application can hold onto an HTTP worker thread, connection resources, and the flow execution protection lock. When users click again or many similar requests arrive, the system suffers both rising response times and difficulty distinguishing active work from duplicate submissions.
 
-Bài này thuộc chương **Hiệu năng và vận hành** của module **SPRING_WEB_FLOW**. Mục tiêu là tách vòng đời tác vụ khỏi một lần tương tác web: request ngắn nhận yêu cầu, tác vụ nền thực hiện công việc, các request sau đọc trạng thái và tiếp tục flow.
+This lesson belongs to the **Performance and Operations** chapter of the **SPRING_WEB_FLOW** module. Its goal is to decouple task lifecycles from a single web interaction: a short request accepts the work, a background worker executes it, and subsequent requests read status and advance the flow.
 
-Ví dụ dùng mô hình tạo báo cáo. Các đoạn Java minh họa JDK 17 và các API Spring phổ biến; nhận xét về khóa và request context dựa trên Spring Web Flow **3.0.1**. Mã là các phần ghép nối kiến trúc, không phải ứng dụng hoàn chỉnh với database, broker và template đã triển khai.
+Examples use a report generation model. Java snippets illustrate JDK 17 and common Spring APIs; notes on locking and request context are based on Spring Web Flow **3.0.1**. Code snippets are architectural building blocks, not a complete application with pre-configured database, broker, and templates.
 
-## 2. Vì sao action lâu chạy làm flow khó vận hành?
+## 2. Why Do Long-Running Actions Make Flows Hard to Operate?
 
-Trong triển khai `FlowExecutorImpl` 3.0.1, đường resume lấy khóa repository trước khi đọc execution, gọi `resume` rồi lưu hoặc xóa execution; khóa được nhả trong `finally`. Vì thế, nếu action chạy lâu trong lần resume, thời gian nằm trong vùng bảo vệ cũng có thể kéo dài. Xem [FlowExecutorImpl](https://raw.githubusercontent.com/spring-projects/spring-webflow/v3.0.1/spring-webflow/src/main/java/org/springframework/webflow/executor/FlowExecutorImpl.java).
+In the 3.0.1 `FlowExecutorImpl` implementation, the resume path acquires the repository lock before loading the execution, invokes `resume`, and then saves or removes the execution; the lock is released in `finally`. Thus, if an action runs long during a resume, the time spent inside the protected critical section stretches as well. See [FlowExecutorImpl](https://raw.githubusercontent.com/spring-projects/spring-webflow/v3.0.1/spring-webflow/src/main/java/org/springframework/webflow/executor/FlowExecutorImpl.java).
 
-Phạm vi và cách phối hợp khóa còn phụ thuộc repository/conversation manager; không suy ra mọi ứng dụng đều có cùng mức khóa hoặc cùng hành vi giữa các node. Điều cần đo là thời gian xử lý thực tế và thời gian chờ khóa của cấu hình đang dùng.
+Lock scope and coordination also depend on the repository/conversation manager; never assume all applications have the exact same locking granularity or cross-node behavior. Measure actual execution times and lock wait times in your running setup.
 
-Những cách sau vẫn buộc request chờ tác vụ:
+The following patterns still force the request to wait on the task:
 
 ```java
-// Vẫn chờ kết quả ngay trong action.
+// Still waits for the result directly inside the action.
 Report result = reportService.buildReport(command);
 
-// Đã đưa sang thread khác nhưng lại chờ nó xong trong request hiện tại.
+// Offloaded to another thread, yet still blocks the current request waiting for it.
 Report resultFromFuture = reportExecutor.submit(
         () -> reportService.buildReport(command)).get();
 ```
 
-Tương tự, gọi `join()`, `Thread.sleep()` trong vòng lặp kiểm tra hoặc đợi latch trong action chỉ đổi hình thức chờ. Tăng HTTP timeout có thể giảm số lần bị ngắt giữa chừng, nhưng không làm request ngắn hơn hoặc giảm tải công việc.
+Similarly, calling `join()`, `Thread.sleep()` in a polling loop, or waiting on a latch inside an action merely changes how the thread blocks. Raising HTTP timeouts may reduce mid-flight aborts, but does not shorten requests or reduce workload.
 
-### Ước lượng đơn giản để nhận ra rủi ro
+### Quick Estimate to Spot the Risk
 
-Giả sử có 6 yêu cầu tạo báo cáo mỗi giây và mỗi báo cáo mất trung bình 20 giây. Trong trạng thái ổn định, số công việc đang được xử lý/chờ phản hồi có thể ở cỡ:
+Suppose 6 report requests arrive per second and each report averages 20 seconds. In steady state, in-flight/waiting work is on the order of:
 
 ```text
-6 yêu cầu/giây × 20 giây = 120 yêu cầu đang tồn tại
+6 requests/second × 20 seconds = 120 concurrent in-progress requests
 ```
 
-Đây là ước lượng minh họa từ tốc độ đến và thời gian trung bình, không phải kích thước thread pool được khuyến nghị. Sau khi tách nền, 120 công việc không tự biến mất; chúng được quản lý ở tầng job/worker thay vì buộc 120 request tương ứng chờ hoàn tất.
+This is an illustrative estimate from arrival rate and average duration, not a recommended thread pool size. After offloading to the background, those 120 tasks do not vanish; they are managed at the job/worker layer instead of forcing 120 corresponding HTTP requests to block until completion.
 
-## 3. Mô hình tiếp nhận, thực thi và quan sát kết quả
+## 3. Acceptance, Execution, and Observation Model
 
 ```mermaid
 sequenceDiagram
-    participant U as Trình duyệt
+    participant U as Browser
     participant F as Spring Web Flow
-    participant J as Dịch vụ job và kho trạng thái
+    participant J as Job Service and State Store
     participant W as Worker
 
-    U->>F: submit form đã hợp lệ
-    F->>J: tiếp nhận command cùng khóa chống trùng
-    J-->>F: jobId đã được tiếp nhận
-    F-->>U: view đang xử lý
-    W->>J: nhận hoặc claim job
-    W->>W: tạo báo cáo
-    U->>J: request ngắn đọc trạng thái có phân quyền
+    U->>F: submit valid form
+    F->>J: accept command with idempotency key
+    J-->>F: accepted jobId
+    F-->>U: processing view
+    W->>J: receive or claim job
+    W->>W: build report
+    U->>J: short authorized status read request
     J-->>U: RUNNING
-    W->>J: lưu kết quả rồi đánh dấu SUCCEEDED
-    U->>F: refresh trạng thái flow
-    F->>J: đọc trạng thái có thẩm quyền
-    J-->>F: SUCCEEDED và artifactId
-    F-->>U: view kết quả
+    W->>J: store result then mark SUCCEEDED
+    U->>F: refresh flow status
+    F->>J: read authoritative status
+    J-->>F: SUCCEEDED and artifactId
+    F-->>U: result view
 ```
 
-Một hệ thống có thể dùng polling ngay qua flow hoặc một endpoint Spring MVC riêng. Sơ đồ kết hợp endpoint chỉ đọc để cập nhật giao diện và event flow để điều hướng. Worker không tự sửa `flowScope` hoặc giữ một HTTP request mở đến khi làm xong.
+A system may poll directly through the flow or via a separate Spring MVC endpoint. The diagram combines a read-only endpoint for UI updates with a flow event for navigation. The worker never mutates `flowScope` itself or holds an HTTP request open until finished.
 
-### Hai vòng đời tách biệt
+### Two Separate Lifecycles
 
-| Vòng đời flow | Vòng đời job |
+| Flow Lifecycle | Job Lifecycle |
 | --- | --- |
-| Gắn với hành trình và phiên tương tác | Gắn với công việc đã được tiếp nhận |
-| Có thể hết hạn hoặc bị người dùng rời bỏ | Có thể tiếp tục nếu chính sách cho phép |
-| Giữ form, `jobId` và trạng thái phục vụ hiển thị | Giữ command, chủ sở hữu, trạng thái, lần thử và kết quả |
-| Chuyển state khi xử lý event trong request | Thay đổi khi worker claim, chạy và kết thúc |
+| Tied to user journey and interactive session | Tied to accepted unit of work |
+| Can expire or be abandoned by the user | Can continue if policy permits |
+| Holds form, `jobId`, and display state | Holds command, owner, state, attempts, and result |
+| Transitions state when processing events in requests | Changes when worker claims, runs, and finishes |
 
-Không dùng execution key của flow làm định danh bền vững duy nhất cho job. Execution key phục vụ việc tiếp tục flow; job cần ID và chính sách tra cứu riêng.
+Never use the flow's execution key as the sole durable identifier for a job. Execution keys serve flow continuation; jobs need their own IDs and lookup policies.
 
-## 4. Hợp đồng cần chốt trước khi viết worker
+## 4. Contracts to Finalize Before Writing the Worker
 
-Với ví dụ tạo báo cáo, một job có thể đi qua các trạng thái:
+For the report generation example, a job may traverse these states:
 
 ```mermaid
 stateDiagram-v2
     [*] --> QUEUED
     QUEUED --> RUNNING: worker claim
-    RUNNING --> SUCCEEDED: kết quả đã sẵn sàng
-    RUNNING --> FAILED: hết chính sách thử lại
-    QUEUED --> CANCELLED: chấp nhận hủy trước khi chạy
-    RUNNING --> CANCELLED: worker dừng tại điểm cho phép
+    RUNNING --> SUCCEEDED: result ready
+    RUNNING --> FAILED: retries exhausted
+    QUEUED --> CANCELLED: cancelled before start
+    RUNNING --> CANCELLED: worker stops at checkpoint
 ```
 
-Đây là mô hình đề xuất cho ứng dụng, không phải tập state dựng sẵn của Spring Web Flow. Nếu có retry, trạng thái nội bộ có thể thêm `RETRY_WAIT` hoặc lần thử riêng. Không đưa trạng thái FAILED ra giao diện như kết thúc cuối cùng khi hệ thống vẫn đang tự retry.
+This is a proposed application model, not a built-in Spring Web Flow state set. If retries exist, internal states may add `RETRY_WAIT` or per-attempt tracking. Never surface `FAILED` to the UI as final while the system is still retrying automatically.
 
-Các thuộc tính tối thiểu thường cần có:
+Minimum fields typically needed:
 
-| Dữ liệu | Mục đích |
+| Data | Purpose |
 | --- | --- |
-| `jobId` | Định danh công việc |
-| `ownerId` và tenant nếu có | Kiểm soát ai được đọc, hủy và lấy kết quả |
-| Loại job và command đã chụp | Xác định công việc cần làm, không phụ thuộc form đang bị sửa |
-| Khóa chống trùng và dấu vết payload | Nhận diện việc gửi lại cùng một ý định |
-| Trạng thái, version, timestamps | Cập nhật có điều kiện, điều tra và đo thời gian |
-| Attempt, lease/heartbeat nếu cần | Phát hiện worker chết và kiểm soát việc xử lý lại |
-| `artifactId` hoặc mã lỗi ổn định | Trả kết quả/giải thích thất bại mà không giữ exception trong flow |
+| `jobId` | Work identifier |
+| `ownerId` and tenant if applicable | Controls who may read, cancel, and fetch results |
+| Job type and captured command | Specifies work to run, independent of editable form state |
+| Idempotency key and payload fingerprint | Detects resubmissions of the same intent |
+| State, version, timestamps | Conditional updates, diagnostics, and timing |
+| Attempts, lease/heartbeat if needed | Detects dead workers and governs reprocessing |
+| `artifactId` or stable error code | Returns results/failure reasons without storing exceptions in flow |
 
-Chỉ trả “đã tiếp nhận” khi hệ thống đã đạt mức cam kết mà sản phẩm định nghĩa. Với job cần sống qua restart, lời cam kết đó thường đòi hỏi trạng thái hoặc thông điệp đã được lưu bền vững, không chỉ có một `Runnable` trong RAM.
+Only return "accepted" once the system reaches the durability commitment defined by the product. For jobs that must survive restarts, that commitment typically requires persisted state or messages—not merely a `Runnable` in RAM.
 
-## 5. Một lớp nối giữa flow và dịch vụ job
+## 5. A Bridge Layer Between the Flow and the Job Service
 
-### 5.1. Command là dữ liệu bất biến
+### 5.1. Commands Are Immutable Data
 
-Không truyền nguyên model mutable đang nằm trong flow sang worker. Chụp dữ liệu thành command, tách các lựa chọn cần thiết khỏi request context và các tài nguyên đang mở.
+Do not pass mutable models sitting in the flow straight to a worker. Snapshot inputs into a command, separating needed choices from the request context and open resources.
 
-Ví dụ hợp đồng Java; mỗi kiểu public đặt trong file riêng khi triển khai:
+Example Java contract; place each public type in its own file in implementation:
 
 ```java
 package example.reports;
@@ -158,13 +158,13 @@ public interface ReportJobs {
 }
 ```
 
-`submit` ở đây có hợp đồng: xác thực command/quyền, tiếp nhận công việc nhanh, chống trùng theo owner và khóa, trả lại cùng job khi cùng ý định được gửi lại. Nó không chờ tạo báo cáo. `findOwned` phải kiểm tra quyền sở hữu trên máy chủ, không chỉ tìm theo UUID.
+`submit` here carries this contract: validate command/permissions, accept work quickly, deduplicate by owner and key, and return the existing job when the same intent is resubmitted. It does not wait for report generation. `findOwned` must enforce ownership server-side rather than looking up solely by UUID.
 
-Nếu command có collection, record chỉ làm tham chiếu field bất biến; vẫn cần sao chép và kiểm soát phần tử để tránh worker đọc dữ liệu đã bị thay đổi.
+If a command contains collections, records only make the field reference immutable; you must still defensively copy and bound elements so workers never see mutated data.
 
-### 5.2. Action chỉ tiếp nhận hoặc đọc trạng thái
+### 5.2. Actions Only Submit or Read Status
 
-Đoạn dưới giả định ứng dụng có `ReportForm` với `toCommand()`, bean service `ReportJobs`, và hai exception nghiệp vụ `JobCapacityExceededException`, `JobNotVisibleException`. Form được bind và validate ở bước edit; `toCommand()` tạo một command mới. Các kiểu và kho job này là thành phần ứng dụng cần triển khai, không phải API của Web Flow.
+The snippet below assumes the app has `ReportForm` with `toCommand()`, a `ReportJobs` service bean, and two business exceptions `JobCapacityExceededException` and `JobNotVisibleException`. The form is bound and validated in the edit step; `toCommand()` constructs a new command. These types and the job store are application components you implement, not Web Flow APIs.
 
 ```java
 package example.reports;
@@ -191,7 +191,7 @@ public final class ReportJobActions {
             context.getMessageContext().addMessage(new MessageBuilder()
                     .error()
                     .code("report.capacity.exceeded")
-                    .defaultText("Hệ thống đang bận, vui lòng thử lại sau")
+                    .defaultText("The system is busy, please try again later")
                     .build());
             return "busy";
         }
@@ -217,15 +217,15 @@ public final class ReportJobActions {
 }
 ```
 
-`RequestContext` chỉ được dùng trong lời gọi action hiện tại để ghi ID/trạng thái và thông điệp. Nó không được truyền xuống `jobs.submit` hay capture trong tác vụ nền. Các field được đưa vào flow đều là dữ liệu nhỏ, không phải `Future`, executor hoặc đối tượng worker.
+`RequestContext` is used solely inside the current action invocation to write IDs/status and messages. It is never passed into `jobs.submit` or captured by background tasks. Fields stored in flow scope are all small data items—never a `Future`, executor, or worker object.
 
-Trong Spring Web Flow 3.0.1, [RequestContextHolder](https://raw.githubusercontent.com/spring-projects/spring-webflow/v3.0.1/spring-webflow/src/main/java/org/springframework/webflow/execution/RequestContextHolder.java) gắn context với thread hiện tại và không kế thừa nó sang thread con. Dù tự truyền được một tham chiếu Java, việc đó vẫn không tạo ra quyền sửa execution an toàn ngoài request.
+In Spring Web Flow 3.0.1, [RequestContextHolder](https://raw.githubusercontent.com/spring-projects/spring-webflow/v3.0.1/spring-webflow/src/main/java/org/springframework/webflow/execution/RequestContextHolder.java) binds context to the current thread and does not inherit it across child threads. Even passing a Java reference manually does not grant safe authority to mutate the execution outside the request.
 
-`busy` trong hợp đồng này nghĩa là công việc chưa được tiếp nhận. Nếu submit thất bại ở mức mạng và chưa biết server đã commit hay chưa, cần tra cứu/gửi lại bằng cùng khóa chống trùng; không đổi sang khóa mới rồi mặc định job cũ chưa tồn tại.
+`busy` in this contract means the job was not accepted. If submission fails at the network layer and it is unknown whether the server committed, query/resubmit using the same idempotency key; never mint a new key and assume the prior job doesn't exist.
 
-## 6. Mô hình hóa trang chờ bằng state và event
+## 6. Modeling the Waiting Page with States and Events
 
-Flow dưới dùng các bean/model của ứng dụng đã nêu. Giả định có tích hợp Spring MVC, đăng nhập, view resolver, Bean Validation provider và cấu hình validator thích hợp. `currentUser.name` phải là định danh chủ thể phù hợp với chính sách tài khoản của ứng dụng; hệ thống nhiều tenant cần truyền/xác định thêm tenant phía máy chủ.
+The flow below uses the application beans/models already introduced. It assumes Spring MVC integration, authentication, view resolver, Bean Validation provider, and validator config are wired. `currentUser.name` must be a principal identifier matching the application's account policy; multi-tenant systems must also supply/verify the tenant server-side.
 
 ```xml
 <flow xmlns="http://www.springframework.org/schema/webflow"
@@ -289,28 +289,28 @@ Flow dưới dùng các bean/model của ứng dụng đã nêu. Giả định c
 </flow>
 ```
 
-Flow chỉ chờ tương tác tiếp theo tại `waiting`; không có thread Java chạy vòng lặp để giữ nó ở đó. Khi worker đổi trạng thái job, flow không tự nhảy state. Một request mới gửi event `refresh`, action đọc trạng thái có thẩm quyền rồi quyết định transition.
+The flow simply pauses at `waiting` awaiting the next interaction; no Java thread loops to keep it there. When the worker updates job status, the flow does not automatically jump states. A subsequent request sends the `refresh` event, the action reads authoritative state, and then decides the transition.
 
-`leave` nghĩa là rời hành trình web và có thể quay lại tra cứu job qua chức năng khác. Nó không gửi yêu cầu hủy công việc. Nếu giao diện cần nút hủy, phải thêm lệnh hủy riêng và phản ánh rằng worker có thể chỉ dừng ở điểm kiểm tra tiếp theo.
+`leave` means exiting the web journey while keeping the option to inspect the job later via another feature. It does not request job cancellation. If the UI needs a cancel button, add an explicit cancellation command and communicate that the worker may only stop at its next checkpoint.
 
-Không tạo job trong `on-render`: render lặp lại, refresh hoặc quay lại bằng lịch sử có thể phát sinh nhiều công việc. `on-render` có thể đọc trạng thái nhanh để hiển thị nếu cần, nhưng việc tiếp nhận công việc phải có event và hợp đồng chống trùng rõ ràng.
+Never create jobs inside `on-render`: re-renders, refreshes, or history Back navigation can spawn multiple jobs. `on-render` may perform fast read-only status checks for display if needed, while job submission requires an explicit event and clear deduplication contract.
 
-Khi job đã SUCCEEDED, view kết quả dùng `artifactId` qua một endpoint tải có phân quyền. Đừng giữ toàn bộ file báo cáo trong flow scope; số lượng snapshot và nhiều phiên đồng thời sẽ nhân chi phí bộ nhớ.
+Once the job is `SUCCEEDED`, the result view uses `artifactId` through an authorized download endpoint. Never keep the entire report file inside flow scope; snapshot counts and concurrent sessions would multiply memory cost.
 
-## 7. Chọn cơ chế chạy nền theo yêu cầu tồn tại của công việc
+## 7. Choosing Background Execution Based on Job Durability Needs
 
-| Cách thực thi | Phù hợp khi | Giới hạn cần chấp nhận |
+| Execution Mechanism | Appropriate When | Limitations to Accept |
 | --- | --- | --- |
-| Executor trong tiến trình web | Công việc ngắn vừa phải, có thể tái tạo hoặc có cơ chế khôi phục riêng | Queue RAM không tự sống qua restart; cạnh tranh tài nguyên với web |
-| Job được lưu DB và worker claim | Cần theo dõi bền vững, điều phối bằng trạng thái lưu trữ | Phải xử lý claim, lease, retry và truy vấn hiệu quả |
-| Broker/hàng đợi bền vững và worker riêng | Cần tách khả năng mở rộng và chịu tải | Phải xử lý giao hàng lặp, ack và tính nhất quán với DB |
-| Nền tảng batch/workflow phù hợp | Công việc nhiều bước, checkpoint, khối lượng lớn | Có thêm mô hình vận hành và chi phí tích hợp |
+| In-process web executor | Moderately short tasks, recreatable or with separate recovery | RAM queue does not survive restarts; shares resources with web requests |
+| DB-persisted jobs claimed by workers | Need durable tracking, coordinated via stored state | Must implement claims, leases, retries, and efficient queries |
+| Durable broker/queue with dedicated workers | Need independent scaling and backpressure isolation | Must handle redeliveries, acks, and DB consistency |
+| Dedicated batch/workflow platform | Multi-step tasks, checkpoints, high volume | Adds operational model and integration overhead |
 
-Spring cung cấp `TaskExecutor` để trừu tượng hóa việc thực thi tác vụ; giao diện này không cam kết mọi implementation đều bất đồng bộ. Ví dụ một executor đồng bộ vẫn chạy task ngay trên thread gọi. Tham khảo [Task Execution and Scheduling](https://docs.spring.io/spring-framework/reference/integration/scheduling.html).
+Spring provides `TaskExecutor` to abstract task execution; the interface does not guarantee every implementation is asynchronous. For example, a synchronous executor still runs tasks directly on the calling thread. See [Task Execution and Scheduling](https://docs.spring.io/spring-framework/reference/integration/scheduling.html).
 
-Không cần dựng broker chỉ vì một lời gọi mất thêm vài trăm mili giây. Quyết định dựa trên thời gian xử lý, khả năng tái tạo, yêu cầu sống qua restart và mức tải, thay vì chỉ dựa vào tên annotation “async”.
+Do not stand up a message broker just because one call adds a few hundred milliseconds. Base your choice on processing duration, recreatability, restart survival requirements, and load—rather than simply the word "async" on an annotation.
 
-### Cấu hình pool có giới hạn cho trường hợp chạy trong tiến trình
+### Configuring a Bounded Pool for In-Process Execution
 
 ```java
 package example.reports;
@@ -336,89 +336,89 @@ public class ReportExecutorConfig {
 }
 ```
 
-Các số 4 và 40 chỉ minh họa pool cố định và queue hữu hạn, không phải cấu hình tối ưu chung. Bean được Spring quản lý vòng đời; cấu hình này chỉ tạo executor, chưa tạo kho job bền vững hay worker khôi phục công việc sau restart.
+The numbers 4 and 40 merely illustrate a fixed pool and bounded queue, not a universally optimal config. Spring manages bean lifecycle; this config creates only the executor, not a durable job store or post-restart job recovery.
 
-[ThreadPoolTaskExecutor](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/scheduling/concurrent/ThreadPoolTaskExecutor.html) cho phép cấu hình pool/queue và có cơ chế báo task bị từ chối. Ở lớp tiếp nhận, phải chuyển tình huống hết khả năng nhận thành phản hồi nghiệp vụ thích hợp hoặc chính sách xếp hàng bền vững.
+[ThreadPoolTaskExecutor](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/scheduling/concurrent/ThreadPoolTaskExecutor.html) configures pool/queue sizes and surfaces task rejections. At the submission layer, translate capacity exhaustion into an appropriate business response or a durable queuing policy.
 
-Nếu dùng `CallerRunsPolicy` trong đường submit từ HTTP, task bị từ chối có thể chạy ngay trên thread gọi, làm request trở lại lâu như trước. Các quy tắc queue và rejection được mô tả trong [ThreadPoolExecutor JDK 17](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/ThreadPoolExecutor.html). Chọn policy phải phù hợp với cam kết thời gian tiếp nhận.
+Using `CallerRunsPolicy` on an HTTP submit path can cause rejected tasks to run directly on the calling HTTP thread, making requests slow again. Queue and rejection rules are documented in [ThreadPoolExecutor JDK 17](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/ThreadPoolExecutor.html). Pick a policy aligned with your acceptance latency guarantees.
 
-Queue quá lớn có thể chỉ che thiếu năng lực bằng việc cho người dùng chờ lâu hơn. Pool quá lớn có thể chuyển nghẽn sang DB, bộ nhớ hoặc dịch vụ bên ngoài. Cần đo cả hệ thống trước khi tăng một con số.
+An overly huge queue merely masks insufficient capacity by making users wait longer. An overly huge pool shifts bottlenecks onto the DB, memory, or external services. Measure the whole system before bumping any number.
 
-## 8. @Async và Servlet async giải quyết những phần nào?
+## 8. What Do `@Async` and Servlet Async Solve?
 
-### 8.1. @Async không phải kho job
+### 8.1. `@Async` Is Not a Job Store
 
-`@Async` có thể chuyển lời gọi qua executor khi được cấu hình và gọi đúng qua proxy Spring. Gọi nội bộ cùng một instance trong chế độ proxy thông thường không đi qua interceptor async. Nếu dùng annotation này, nên tách bean tiếp nhận và bean thực thi hoặc chọn cấu trúc gọi đã được kiểm chứng.
+`@Async` can dispatch calls onto an executor when configured and invoked properly through a Spring proxy. Self-invocation within the same instance under standard proxy mode bypasses the async interceptor. When using this annotation, separate the accepting bean from the executing bean or use a verified invocation structure.
 
-Các kiểu trả về của [Async API](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/scheduling/annotation/Async.html) có thể là `void`, `Future` hoặc `CompletableFuture` phù hợp. Đó là handle theo dõi thực thi trong tiến trình, không tự cung cấp lịch sử job, phân quyền, hàng đợi bền vững hay khôi phục sau restart.
+Return types supported by the [Async API](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/scheduling/annotation/Async.html) include `void`, `Future`, or `CompletableFuture`. These are in-process execution handles—they do not automatically provide job history, authorization, durable queues, or post-restart recovery.
 
-Trong action flow, đừng lưu `CompletableFuture` vào flow scope rồi đợi lần render sau đọc kết quả. Cách đó gắn trạng thái phiên với đối tượng runtime và không giải quyết việc khôi phục job khi node chết. Lưu `jobId` và đọc trạng thái qua dịch vụ job sẽ có hợp đồng rõ hơn.
+In flow actions, never put a `CompletableFuture` into flow scope expecting a later render to read its result. Doing so ties session state to a runtime object and fails to recover jobs if the node dies. Storing `jobId` and reading status via a job service yields a much cleaner contract.
 
-Nếu async method trả `void`, lỗi worker cũng không thể được đưa ngược về request đã kết thúc như lỗi validation đồng bộ. Worker cần lưu trạng thái lỗi và ứng dụng cần quan sát được exception qua cơ chế xử lý/log thích hợp.
+When an `@Async` method returns `void`, worker failures cannot propagate back to the already-completed request like synchronous validation errors. Workers must persist failure state, and the application must observe exceptions through proper handlers/logging.
 
-### 8.2. Servlet async vẫn có một response đang chờ
+### 8.2. Servlet Async Still Holds an Open Response
 
-Spring MVC hỗ trợ `Callable`, `DeferredResult` và `WebAsyncTask` cho xử lý request bất đồng bộ. Thread xử lý ban đầu có thể được giải phóng trong khi response còn mở để hoàn tất sau. Xem [Asynchronous Requests](https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-ann-async.html).
+Spring MVC supports `Callable`, `DeferredResult`, and `WebAsyncTask` for asynchronous request processing. The initial servlet thread can be released while the HTTP response stays open to complete later. See [Asynchronous Requests](https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-ann-async.html).
 
-Điều này khác với mô hình job trong bài: request tiếp nhận đã kết thúc, công việc có định danh riêng, và người dùng dùng request khác để đọc kết quả. Servlet async có thể phù hợp cho một kết quả trong giới hạn thời gian chờ cho phép; nó không tự làm công việc sống qua restart hoặc làm phiên flow tồn tại mãi.
+This differs from the job model in this lesson: here the submission request finishes immediately, the work gets its own identifier, and the user reads results on subsequent requests. Servlet async can fit results bounded within a request timeout; it does not make work survive restarts or keep flow sessions alive indefinitely.
 
-Không suy ra action của Web Flow có đầy đủ cơ chế return-value handling như một phương thức `@Controller` MVC chỉ vì cả hai được đặt trong cùng ứng dụng. Hãy tích hợp qua các điểm mở rộng được hỗ trợ và kiểm tra hành vi thực tế.
+Never assume a Web Flow action shares the full return-value handling of an MVC `@Controller` method merely because both live in the same app. Integrate via supported extension points and verify actual behavior.
 
-## 9. Tiếp nhận bền vững và chống gửi trùng
+## 9. Durable Acceptance and Duplicate Submission Prevention
 
-### 9.1. Job ID và khóa chống trùng có nhiệm vụ khác nhau
+### 9.1. Job ID and Idempotency Key Have Distinct Roles
 
-`jobId` nhận diện công việc đã được tạo. Khóa chống trùng nhận diện cùng một ý định gửi yêu cầu trước cả khi trình duyệt biết job ID.
+`jobId` identifies the created job. The idempotency key identifies a single submission intent even before the browser knows the job ID.
 
-Trong flow ví dụ, `submissionKey` được tạo một lần khi bắt đầu hành trình. Gửi lại sau timeout hoặc quay lại một snapshot cũ cần dùng lại khóa đó nếu vẫn là cùng command. Tầng tiếp nhận có thể dùng unique constraint theo `(owner, jobType, idempotencyKey)` và kiểm tra thêm dấu vết payload:
+In the example flow, `submissionKey` is generated once at journey start. Retrying after a timeout or going back to an old snapshot must reuse that key if it represents the same command. The acceptance layer can enforce a unique constraint on `(owner, jobType, idempotencyKey)` and additionally verify a payload fingerprint:
 
-- Cùng khóa, cùng payload: trả lại job đã tiếp nhận.
-- Cùng khóa, payload khác: từ chối hoặc yêu cầu một ý định mới rõ ràng; không âm thầm trả kết quả của bộ lọc cũ.
-- Người dùng chủ động tạo báo cáo khác: tạo khóa mới cho lần yêu cầu đó.
+- Same key, same payload: return the already accepted job.
+- Same key, different payload: reject or require an explicit new intent; never silently return results for old filters.
+- User intentionally creates a different report: generate a fresh key for that new request.
 
-Khóa trong flow không tự bảo vệ các flow mới được mở ở tab khác. Nếu nghiệp vụ cần chống trùng xuyên nhiều hành trình, phải định nghĩa phạm vi chống trùng tại dịch vụ nghiệp vụ, không chỉ dựa vào một biến của phiên web.
+A key inside a flow does not protect new flows opened in other tabs. If business rules require deduplication across multiple journeys, define the deduplication scope in the business service rather than relying solely on a web session variable.
 
-Nút submit bị vô hiệu hóa sau khi bấm giúp trải nghiệm tốt hơn nhưng không thay thế unique constraint hoặc cơ chế đồng bộ của tầng tiếp nhận.
+Disabling the submit button in the UI improves UX, yet never replaces unique constraints or synchronization at the acceptance layer.
 
-### 9.2. Tránh khoảng trống giữa ghi DB và gửi việc
+### 9.2. Avoiding the Gap Between DB Write and Work Dispatch
 
-Giả sử request ghi bản ghi QUEUED vào DB rồi gửi message. Nếu process chết sau commit và trước lúc gửi, job có thể nằm mãi ở QUEUED. Làm ngược lại, gửi message trước khi commit, có thể khiến worker nhận job chưa tồn tại hoặc đã rollback.
+Suppose a request writes a `QUEUED` record to the DB and then publishes a message. If the process crashes after commit and before publishing, the job can stay stuck in `QUEUED` forever. Reversing the order—publishing before committing—can cause workers to pick up jobs that do not yet exist or rolled back.
 
-Hai thiết kế thường dùng:
+Two common designs:
 
-1. Ghi job vào DB; worker định kỳ claim trực tiếp các job hợp lệ từ DB bằng thao tác có điều kiện.
-2. Ghi job và outbox trong cùng transaction; một dispatcher đọc outbox, gửi message và xử lý việc gửi lại theo hợp đồng đã chọn.
+1. Write the job to the DB; workers periodically claim eligible jobs directly from the DB via conditional updates.
+2. Write the job and an outbox entry in the same transaction; a dispatcher reads the outbox, publishes messages, and handles retries per contract.
 
-Với outbox, dispatcher vẫn có thể gửi message hơn một lần nếu chết ở thời điểm chưa ghi nhận đã gửi. Worker phải nhận diện job/lần thực thi và chống tạo tác động trùng. Outbox không đồng nghĩa với mọi side effect chỉ xảy ra một lần trong mọi hệ thống bên ngoài.
+Even with an outbox, the dispatcher can publish a message more than once if it crashes before marking it sent. Workers must identify jobs/attempts and prevent duplicate side effects. Outbox does not mean external side effects automatically happen once across external systems.
 
-`@TransactionalEventListener` có thể gắn xử lý với phase transaction, mặc định là sau commit. Tuy nhiên, một listener trong tiến trình không tự trở thành kho thông điệp có khả năng phát lại sau crash. Tham khảo [Transaction-bound Events](https://docs.spring.io/spring-framework/reference/data-access/transaction/event.html).
+`@TransactionalEventListener` can bind handlers to transaction phases, defaulting to after-commit. However, an in-process listener does not become a message store capable of replaying after a crash. See [Transaction-bound Events](https://docs.spring.io/spring-framework/reference/data-access/transaction/event.html).
 
-### 9.3. Worker có transaction và vòng đời riêng
+### 9.3. Workers Have Their Own Transactions and Lifecycles
 
-Worker phải mở transaction phù hợp cho phần claim hoặc cập nhật của nó. Transaction thread-bound của request không tự truyền sang thread mới; điều này được nêu trong [Transactional API](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/transaction/annotation/Transactional.html).
+Workers must open appropriate transactions for their claim and status updates. A request's thread-bound transaction does not propagate to a new thread; this is documented in the [Transactional API](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/transaction/annotation/Transactional.html).
 
-Không giữ một DB transaction hoặc persistence context mở trong toàn bộ thời gian tạo file vài phút chỉ để báo cáo có trạng thái RUNNING. Hãy thiết kế các đoạn cập nhật ngắn, xử lý dữ liệu theo lô hoặc snapshot/version nghiệp vụ nếu cần tính nhất quán.
+Never keep a single DB transaction or persistence context open for the entire multi-minute report generation just to mark `RUNNING`. Use short update transactions, batch processing, or business snapshots/versions when consistency is needed.
 
-Một vòng xử lý worker ở mức hợp đồng có thể là:
+A contract-level worker loop might look like:
 
 ```text
-claim(jobId) với cập nhật trạng thái/version có điều kiện
-→ đọc command đã lưu và kiểm tra điều kiện thực thi
-→ tạo báo cáo với timeout của dependency
-→ lưu artifact vào kho kết quả
-→ cập nhật SUCCEEDED cùng artifactId nếu vẫn sở hữu lần claim
-→ ack message nếu có
+claim(jobId) via conditional status/version update
+→ read persisted command and verify execution preconditions
+→ generate report with dependency timeouts
+→ store artifact in result store
+→ update SUCCEEDED with artifactId only if claim ownership still holds
+→ ack message if applicable
 ```
 
-Đánh dấu SUCCEEDED sau khi artifact sẵn sàng để đọc. Nếu worker chết giữa các bước, hệ thống cần phát hiện job treo và đối soát artifact mồ côi hoặc lần xử lý đang dang dở.
+Mark `SUCCEEDED` only after the artifact is ready to be read. If a worker dies mid-step, the system must detect stalled jobs and reconcile orphaned artifacts or incomplete runs.
 
-Nếu dùng lease, việc lease hết hạn không chứng minh worker cũ đã dừng. Cần version/fencing hoặc điều kiện cập nhật phù hợp để worker cũ không ghi đè kết quả mới. Đối với side effect bên ngoài DB, cần khóa chống trùng/hợp đồng tương ứng với hệ thống đích.
+When using leases, lease expiration does not prove the old worker actually stopped. Use versioning/fencing or conditional updates so a zombie worker cannot overwrite newer results. For side effects outside the DB, enforce idempotency keys/contracts with the target system.
 
-## 10. Polling mà không tạo thêm điểm nghẽn
+## 10. Polling Without Creating a New Bottleneck
 
-### 10.1. Endpoint trạng thái chỉ đọc
+### 10.1. Read-Only Status Endpoint
 
-Một controller MVC bên cạnh flow có thể cho trang chờ đọc trạng thái:
+An MVC controller alongside the flow lets the waiting page read status:
 
 ```java
 package example.reports;
@@ -443,7 +443,7 @@ public final class ReportJobStatusController {
 
     @GetMapping("/{jobId}")
     public ResponseEntity<JobSnapshot> status(@PathVariable UUID jobId,
-                                               Principal principal) {
+                                              Principal principal) {
         JobSnapshot snapshot = jobs.findOwned(jobId, principal.getName());
         return ResponseEntity.ok()
                 .cacheControl(CacheControl.noStore())
@@ -452,137 +452,137 @@ public final class ReportJobStatusController {
 }
 ```
 
-Giả định cấu hình bảo mật buộc đăng nhập cho endpoint, nên `principal` phải có trước khi gọi controller. Ứng dụng cần ánh xạ lỗi không thấy/không được phép theo chính sách của nó và chỉ trả metadata được phép công khai. UUID khó đoán không thay thế kiểm tra quyền sở hữu.
+Assuming security configuration enforces authentication on this endpoint, `principal` must exist before entering the controller. The app should map missing/forbidden errors per policy and return only safe public metadata. Hard-to-guess UUIDs never replace ownership checks.
 
-Endpoint này không gọi `submit`, không sửa flow execution và không trả nội dung file lớn. `artifactId` chỉ là tham chiếu; endpoint tải kết quả phải kiểm tra quyền riêng.
+This endpoint never calls `submit`, never mutates the flow execution, and never streams large file contents. `artifactId` is merely a reference; the download endpoint must enforce its own authorization checks.
 
-Khi endpoint báo trạng thái kết thúc, trình duyệt gửi event `refresh` tới flow execution URL hiện tại. Flow đọc lại trạng thái qua `ReportJobs`; không tin trực tiếp một tham số client như `success=true` để đi tới result.
+Once the endpoint reports a terminal state, the browser sends the `refresh` event to the current flow execution URL. The flow re-reads authoritative status via `ReportJobs`; never trust a client parameter like `success=true` to jump straight to `result`.
 
-### 10.2. Giãn khoảng kiểm tra và tránh request chồng nhau
+### 10.2. Backoff Poll Intervals and Avoid Overlapping Requests
 
-Ví dụ chính sách giao diện: kiểm tra sau 2 giây, sau đó tăng lên 5 giây và tối đa 10 giây, có jitter nhỏ để tránh mọi trang gửi cùng nhịp. Các con số chỉ là điểm bắt đầu để đo, không phải mặc định của Web Flow.
+Example UI policy: check after 2 seconds, then step up to 5 seconds and cap at 10 seconds, adding small jitter so pages do not synchronize bursts. These numbers are starting points for measurement, not Web Flow defaults.
 
-Mỗi trang chỉ nên có một lượt kiểm tra đang chờ. Dùng cách lên lịch lần tiếp theo sau khi lượt trước hoàn tất giúp tránh `setInterval` tạo nhiều request chồng nhau khi server chậm.
+Each page should allow at most one in-flight status request at a time. Scheduling the next poll only after the previous one completes prevents `setInterval` from piling up overlapping requests when the server slows down.
 
-Khi tab ẩn, có thể giảm nhịp; khi người dùng rời trang hoặc job đã kết thúc thì dừng polling. Với lỗi tạm thời, hiển thị “chưa đọc được trạng thái” và backoff, không tự đổi job thành FAILED.
+When the tab is hidden, reduce polling cadence; when the user leaves the page or the job finishes, stop polling. On transient errors, show "unable to read status yet" and back off—never mark the job `FAILED` on the client.
 
-Ước lượng tải đọc:
+Read load estimate:
 
 ```text
-4.000 trang đang theo dõi / 5 giây mỗi lượt ≈ 800 request trạng thái/giây
+4,000 watching pages / 5 seconds per poll ≈ 800 status requests/second
 ```
 
-Đây là tải đọc dù worker có thể chỉ có vài chục job chạy. Cần truy vấn trạng thái nhẹ, index thích hợp và tránh đọc toàn bộ command/artifact mỗi lượt.
+This is read traffic even when workers only run a few dozen jobs. Keep status queries lightweight with proper indexes, and avoid reading full commands/artifacts on every poll.
 
-Nếu gửi mọi lượt poll như event flow, mỗi lượt có thể đi qua khóa và snapshot của execution. Endpoint chỉ đọc tách tải quan sát ra khỏi việc điều hướng; khi vẫn chọn polling qua flow, cần đo chi phí đó và dùng execution URL/key mới nhất sau mỗi response.
+If every poll is sent as a flow event, each poll can hit execution locks and snapshots. A read-only endpoint separates observation load from navigation; if you still choose to poll through the flow, measure that cost and always use the latest execution URL/key returned by each response.
 
-SSE hoặc WebSocket có thể giảm polling trong một số tình huống, nhưng thông báo đẩy chỉ là tín hiệu để cập nhật. Sau mất kết nối, ứng dụng vẫn cần nguồn trạng thái có thẩm quyền và cách đồng bộ lại.
+SSE or WebSockets can reduce polling in some architectures, yet push notifications remain hints to refresh. After disconnects, applications still require an authoritative state source and resync path.
 
-## 11. Timeout, retry, hủy và phiên hết hạn
+## 11. Timeouts, Retries, Cancellation, and Session Expiration
 
-### 11.1. Tách các loại timeout
+### 11.1. Separating Timeout Types
 
-| Loại giới hạn | Khi hết hạn | Ý nghĩa đối với công việc |
+| Limit Type | When Expired | Meaning for the Job |
 | --- | --- | --- |
-| Timeout request tiếp nhận | Client chưa biết có được tiếp nhận không | Cần tra cứu/gửi lại cùng khóa chống trùng |
-| Timeout request đọc trạng thái | Chưa lấy được trạng thái lần này | Job có thể vẫn chạy bình thường |
-| Deadline của job | Công việc vượt giới hạn nghiệp vụ | Cần chính sách dừng, đánh dấu và đối soát |
-| Timeout của dependency | Một lời gọi DB/HTTP/file store quá lâu | Phân loại retry và kết quả chưa biết |
-| Lease/heartbeat timeout | Không thấy worker gia hạn quyền claim | Có thể cần nhận lại; worker cũ chưa chắc đã dừng |
-| Hết hạn phiên/flow execution | Không còn tiếp tục được hành trình cũ | Job có thể vẫn tồn tại và có thể tra cứu bằng quyền phù hợp |
+| Submission request timeout | Client does not know if job was accepted | Query/resubmit using the same idempotency key |
+| Status read timeout | Failed to fetch status this turn | Job may still be running normally |
+| Job deadline | Task exceeded business time limit | Needs stop, status marking, and reconciliation policies |
+| Dependency timeout | A DB/HTTP/file-store call took too long | Classify retryability and ambiguous outcomes |
+| Lease/heartbeat timeout | Worker stopped renewing claim | May need reclaim; old worker isn't guaranteed dead |
+| Session/flow execution expiration | Old journey can no longer resume | Job may still exist and remain queryable with proper auth |
 
-Không dùng một số timeout duy nhất cho tất cả. Timeout HTTP cũng không chứng minh thao tác bên ngoài đã bị hủy, nhất là khi bên nhận vẫn tiếp tục sau khi kết nối bị đóng.
+Never use one blanket timeout for everything. An HTTP timeout also does not prove the downstream operation was cancelled, especially when the receiver keeps running after the socket closes.
 
-### 11.2. Retry có ngân sách và phân loại lỗi
+### 11.2. Budgeted Retries and Error Classification
 
-Lỗi tạm thời có thể được thử lại theo backoff và số lần tối đa. Lỗi dữ liệu, không có quyền hoặc yêu cầu không còn hợp lệ thường cần phản hồi khác, không tự retry liên tục.
+Transient errors can be retried with backoff and a maximum retry budget. Validation errors, permission errors, or invalid requests usually require a distinct response rather than blind retries.
 
-Retry worker và retry request tiếp nhận là hai việc khác nhau. Gửi lại cùng submission key nên tìm đúng job; retry attempt của job phải tuân theo hợp đồng claim và side effect. Chọn “thử lại” trên giao diện sau thất bại cần xác định đó là chạy lại cùng job hay tạo một yêu cầu mới.
+Worker retries and submission-request retries are two different things. Resubmitting with the same submission key should return the existing job; a job's retry attempts must obey claim and side-effect contracts. A UI "Retry" button after failure must clarify whether it re-runs the same job or submits a new request.
 
-Không tạo job mới chỉ vì một lượt polling thất bại. Không coi việc người dùng bấm back rồi submit lại là bằng chứng họ muốn tạo thêm một công việc độc lập.
+Never create a new job merely because a poll failed. Never treat a user pressing Back and clicking submit again as proof they want a second independent job.
 
-### 11.3. Hủy là một yêu cầu có thể cần phối hợp
+### 11.3. Cancellation Is a Coordinated Request
 
-Với job đang QUEUED, hệ thống có thể hủy trước khi claim bằng cập nhật có điều kiện. Với job đang RUNNING, worker thường phải kiểm tra cờ hủy ở điểm phù hợp và dọn tài nguyên trước khi xác nhận CANCELLED.
+For a `QUEUED` job, the system can cancel before claim via conditional update. For a `RUNNING` job, the worker usually must poll a cancellation flag at safe checkpoints and release resources before confirming `CANCELLED`.
 
-Đóng tab, kết thúc flow hoặc hủy một `Future` không tự hoàn tác công việc đã ghi ở hệ thống khác. Nếu sản phẩm cần bồi hoàn, hãy thiết kế thao tác bù ở tầng nghiệp vụ. Cũng cần chốt cách xử lý race giữa “hủy” và “hoàn tất”.
+Closing a tab, ending a flow, or cancelling a `Future` does not roll back side effects already written in external systems. If compensation is needed, design explicit compensating actions in business logic. Also define how races between "cancel" and "complete" resolve.
 
-### 11.4. Theo dõi lại sau khi flow hết hạn
+### 11.4. Following Up After the Flow Expires
 
-Job đã được lưu bền vững nên có thể được tra cứu qua trang công việc của tài khoản hoặc đường dẫn có kiểm tra quyền. Nếu cần mở flow mới để xem kết quả, flow mới nhận job ID như dữ liệu đầu vào rồi đọc lại trạng thái; không cố khôi phục request context đã hết hạn.
+Durably saved jobs remain inspectable via an account jobs page or an authorized URL. If a new flow must open to view results, the new flow takes `jobId` as input and re-reads state—never attempt to revive an expired request context.
 
-Quyền xem job và thời gian giữ artifact có thể khác thời gian sống của HTTP session. Giao diện cần phân biệt “hết phiên”, “không có quyền”, “job không còn được lưu” và “artifact đã hết hạn” theo chính sách phù hợp.
+Job viewing rights and artifact retention periods may differ from HTTP session lifetimes. The UI should distinguish "session expired", "unauthorized", "job no longer retained", and "artifact expired" per policy.
 
-## 12. Đo hiệu quả và đặt giới hạn tài nguyên
+## 12. Measuring Effectiveness and Setting Resource Limits
 
-### 12.1. Đo từng đoạn thời gian
+### 12.1. Measuring Each Segment
 
 ```text
-T_tiếp_nhận = lúc trả jobId - lúc request đến
-T_xếp_hàng  = lúc worker bắt đầu - lúc job được tiếp nhận
-T_thực_thi  = lúc kết thúc - lúc worker bắt đầu
-T_toàn_bộ   = lúc kết quả sẵn sàng - lúc job được tiếp nhận
+T_accept  = time jobId returned - request arrival time
+T_queue   = worker start time - job accepted time
+T_exec    = finish time - worker start time
+T_total   = result ready time - job accepted time
 ```
 
-Cần đo p50/p95/p99 cho đoạn quan trọng, tỷ lệ từ chối và tỷ lệ lỗi. Request tiếp nhận nhanh nhưng queue tăng không ngừng là hệ thống đang dời thời gian chờ, chưa giải quyết thiếu năng lực.
+Measure p50/p95/p99 for key segments alongside rejection and error rates. Fast acceptance combined with an endlessly growing queue merely defers wait time without solving a capacity deficit.
 
-Những số liệu thường hữu ích:
+Useful operational metrics:
 
-- Số job queued/running, tuổi job cũ nhất và thời gian chờ queue.
-- Số worker hoạt động, queue depth, rejection và throughput hoàn tất.
-- Thời gian từng dependency, mức dùng DB pool, CPU, heap và I/O.
-- Số retry, job treo, lease hết hạn, job thất bại và kết quả chưa đối soát.
-- Lưu lượng polling, độ trễ endpoint trạng thái và tỷ lệ yêu cầu tiếp tục flow bị chờ khóa.
+- Queued/running job counts, oldest job age, and queue wait times.
+- Active workers, queue depth, rejections, and completion throughput.
+- Per-dependency durations, DB pool usage, CPU, heap, and I/O.
+- Retries, stalled jobs, expired leases, failed jobs, and unreconciled outcomes.
+- Polling traffic, status endpoint latency, and flow resume lock-wait rates.
 
-Job ID và correlation ID hữu ích trong log/tracing; không dùng từng job ID làm nhãn metric vì số lượng giá trị sẽ tăng theo công việc. Log không cần chứa toàn bộ command hoặc dữ liệu nhạy cảm trong báo cáo.
+Job IDs and correlation IDs belong in logs/traces; never put per-job IDs into metric labels because cardinality grows unboundedly with work. Logs do not need full commands or sensitive report payloads.
 
-### 12.2. Tính năng lực dựa trên công việc thực
+### 12.2. Calculating Capacity from Real Work
 
-Nếu có `C` worker slot, mỗi job mất trung bình `S` giây và không có giới hạn khác, throughput lý tưởng cỡ `C / S` job mỗi giây. Đây chỉ là ước lượng để kiểm tra tính hợp lý; CPU, DB, giới hạn API ngoài và phân bố thời gian có thể làm năng lực thực thấp hơn.
+With `C` worker slots, each job averaging `S` seconds, and no other bottlenecks, ideal throughput is roughly `C / S` jobs per second. This is a sanity-check estimate; CPU, DB, external API limits, and duration skew can yield lower real capacity.
 
-Với 4 slot và 20 giây/job, ước lượng là 0,2 job/giây. Nếu nhận bền vững 6 job/giây như ví dụ đầu, queue sẽ tăng rất nhanh trừ khi tăng năng lực, tối ưu công việc hoặc giảm lượng nhận. Tách nền không cho phép nhận vô hạn.
+With 4 slots at 20 seconds/job, capacity is ~0.2 jobs/second. Under a sustained arrival rate of 6 jobs/second from the opening example, queues will grow rapidly unless you add capacity, speed up the work, or throttle intake. Backgrounding does not permit unbounded intake.
 
-Đặt quota theo người dùng/tenant, giới hạn kích thước báo cáo và tổng số job đang tồn tại khi nghiệp vụ cần. Nếu task nền dùng chung DB pool với web, phải để đủ khả năng phục vụ request ngắn; tăng worker mà không xét DB pool có thể làm cả trang trạng thái chậm theo.
+Enforce per-user/tenant quotas, report size caps, and active job caps when business rules allow. If background tasks share a DB pool with web traffic, reserve headroom for short web requests; scaling up workers without sizing DB pools can slow down even the status endpoint.
 
-### 12.3. Shutdown và dọn dữ liệu là phần của thiết kế
+### 12.3. Shutdown and Cleanup Are Part of the Design
 
-Khi triển khai phiên bản mới, ngừng nhận/claim thêm theo chính sách, cho công việc đang chạy thời gian kết thúc hợp lý và dùng lease/queue để công việc chưa hoàn tất được tiếp nhận lại an toàn. Graceful shutdown không bảo đảm mọi báo cáo dài sẽ xong trước khi tiến trình bị dừng.
+During new deployments, stop accepting/claiming new jobs per policy, give running tasks reasonable time to finish, and rely on leases/queues so incomplete jobs are safely re-claimed. Graceful shutdown does not guarantee every multi-minute report completes before process termination.
 
-Cần retention cho job, outbox, file tạm và artifact. Chỉ xóa khi đáp ứng chính sách nghiệp vụ và không làm mất công việc đang chạy hoặc kết quả người dùng còn được quyền lấy. Theo dõi file mồ côi do worker chết trước khi cập nhật kết quả.
+Define retention policies for jobs, outboxes, temporary files, and artifacts. Delete only per business policy without destroying active jobs or results users still have a right to download. Track orphaned files left when workers crash prior to updating results.
 
-## 13. Kiểm thử mà không phụ thuộc vào sleep
+## 13. Testing Without Relying on `sleep`
 
-Test flow có thể dùng `ReportJobs` giả lập: submit trả ngay một UUID, còn trạng thái được fixture điều khiển từ QUEUED tới RUNNING rồi SUCCEEDED. Điều này kiểm tra được điều hướng mà không cần thật sự tạo file lớn.
+Flow tests can use a mocked/stubbed `ReportJobs`: `submit` immediately returns a UUID, while fixtures drive state from `QUEUED` to `RUNNING` to `SUCCEEDED`. This verifies navigation without actually building large files.
 
-| Kịch bản | Điều cần khẳng định |
+| Scenario | What to Assert |
 | --- | --- |
-| Submit hợp lệ | Action trả nhanh sau khi được tiếp nhận; flow dừng ở waiting và giữ job ID |
-| QUEUED hoặc RUNNING | Refresh vẫn về waiting, không gọi submit lần nữa |
-| SUCCEEDED | Chỉ trạng thái đọc từ service mới đưa flow tới result |
-| FAILED hoặc CANCELLED | Đi theo nhánh tương ứng, không ngụ ý tạo lại công việc |
-| Gửi lại cùng khóa và payload | Trả cùng job; không tạo thêm bản ghi nghiệp vụ |
-| Cùng khóa nhưng đổi bộ lọc | Từ chối/giải quyết theo chính sách, không trả nhầm kết quả |
-| Hàng đợi hoặc quota đầy | Phản hồi bận rõ ràng; không báo đã nhận một job chưa tồn tại |
-| Tài khoản khác đọc job ID | Không lấy được trạng thái/kết quả của chủ sở hữu khác |
-| Phiên flow hết hạn khi worker đang chạy | Job vẫn theo đúng chính sách; người dùng có đường theo dõi lại |
-| Worker chết sau tạo artifact, trước SUCCEEDED | Cơ chế đối soát/retry không tạo tác động sai hoặc báo kết quả chưa sẵn sàng |
-| Hai worker cùng nhận thông báo | Claim và điều kiện cập nhật bảo vệ kết quả theo hợp đồng |
-| Mất response submit sau commit | Gửi lại cùng khóa tìm được job đã tiếp nhận |
+| Valid submit | Action returns quickly once accepted; flow pauses in `waiting` holding `jobId` |
+| `QUEUED` or `RUNNING` | `refresh` returns to `waiting` without calling `submit` again |
+| `SUCCEEDED` | Only authoritative status from the service advances the flow to `result` |
+| `FAILED` or `CANCELLED` | Routes to matching branch without silently recreating work |
+| Resubmit same key and payload | Returns same job; creates no extra business records |
+| Same key with changed filters | Rejects/resolves per policy, never returns mismatched results |
+| Queue or quota full | Clear busy response; never reports accepting a non-existent job |
+| Another account reads `jobId` | Cannot access another owner's status/results |
+| Flow expires while worker runs | Job continues per policy; user has a follow-up path |
+| Worker dies after artifact creation, before `SUCCEEDED` | Reconciliation/retry avoids corrupt side effects or exposing unready results |
+| Two workers receive same notification | Conditional claims and updates protect results per contract |
+| Submit response lost after commit | Resubmitting same key locates the already accepted job |
 
-Ở mức unit/flow test, điều khiển trạng thái bằng stub, latch hoặc executor dành cho test thay vì `Thread.sleep(10000)`. Với latch/future trong test, luôn có timeout hữu hạn để test không treo; việc chờ trong test khác với việc giữ request production chờ tác vụ.
+At the unit/flow test layer, drive states with stubs, latches, or test executors instead of `Thread.sleep(10000)`. Always bound test latches/futures with finite timeouts so suites never hang; waiting inside tests is completely different from blocking production requests on tasks.
 
-Kiểm thử tích hợp cần đi qua database/queue thực tế của cấu hình cần kiểm chứng để xác minh commit, claim và phục hồi. Kiểm thử tải phải đo cả tiếp nhận, thời gian hoàn tất và polling; chỉ đo action submit có thể bỏ sót việc queue bị dồn mãi.
+Integration tests should exercise the real database/queue of your target config to verify commits, claims, and recovery. Load tests must measure submission, completion time, and polling together; measuring only `submit` misses unbounded queue growth.
 
-Các tình huống trên là kế hoạch kiểm chứng cho người học; tài liệu này không tuyên bố đã chạy các kiểm thử trên một ứng dụng triển khai sẵn.
+These scenarios form a verification plan for learners; this document does not claim to have executed them against a pre-built deployment.
 
-## 14. Bài thực hành
+## 14. Practice Exercise
 
-1. Chọn một action tạo báo cáo đang chạy đồng bộ và ghi nhận thời gian request, thời gian service cùng dữ liệu đang giữ trong flow.
-2. Thiết kế command, job ID, owner, khóa chống trùng và trạng thái kết thúc theo hợp đồng rõ ràng.
-3. Thay action lâu chạy bằng lời gọi tiếp nhận ngắn; flow giữ job ID và vào waiting.
-4. Cho worker xử lý command độc lập rồi ghi kết quả vào kho job/artifact.
-5. Bổ sung endpoint trạng thái hoặc event refresh có kiểm tra quyền; dừng polling khi không còn cần.
-6. Tái hiện gửi lại submit, queue đầy, worker chết và flow hết hạn; ghi lại điều kiện phục hồi của mỗi tình huống.
-7. So sánh thời gian tiếp nhận, thời gian hoàn tất và tải tài nguyên trước/sau; điều chỉnh giới hạn theo dữ liệu đo.
+1. Pick a synchronously running report-generation action and record request duration, service duration, and data kept in the flow.
+2. Design the command, job ID, owner, idempotency key, and terminal states under an explicit contract.
+3. Replace the long action with a fast acceptance call; keep `jobId` in the flow and transition to `waiting`.
+4. Have a worker process the command independently and write results to the job/artifact store.
+5. Add an authorized status endpoint or `refresh` event; stop polling when no longer needed.
+6. Reproduce duplicate submissions, full queues, worker crashes, and expired flows; document recovery conditions for each.
+7. Compare acceptance latency, completion time, and resource usage before/after; tune limits from measured data.
 
-Kết quả cần đạt là một hành trình web tiếp tục được bằng các request ngắn, trong khi công việc có vòng đời và khả năng quan sát riêng. Người dùng biết yêu cầu đã được tiếp nhận hay chưa, có thể xem lại kết quả, và không tạo thêm công việc chỉ vì phải thử lại một lần tương tác web.
+The goal is a web journey driven by short requests, while background work has an independent lifecycle and observability. Users know whether their request was accepted, can review results later, and never spawn duplicate work merely by retrying a web interaction.

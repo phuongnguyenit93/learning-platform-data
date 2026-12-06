@@ -1,150 +1,150 @@
-# Chi phí bộ nhớ, độ trễ và bảo vệ trước payload quá lớn
+# Memory Cost, Latency, and Protection Against Oversized Payloads
 
-RSocket cho phép một payload được chia thành nhiều frame nhỏ hơn để truyền qua transport. Cơ chế fragmentation giúp một thông điệp lớn phù hợp với giới hạn frame của kết nối, nhưng không làm cho thông điệp đó tự động trở thành một luồng dữ liệu nhỏ và không bảo đảm ứng dụng tiêu thụ được từng mảnh ngay khi chúng đến. Trong nhiều triển khai, receiver phải thu thập và ghép các fragment trước khi chuyển payload hoàn chỉnh lên tầng ứng dụng.
+RSocket allows a payload to be split into smaller frames for transmission over a transport. Fragmentation helps a large message fit within the connection's frame limits, but it does not automatically turn that message into a stream of small items and does not guarantee the application can consume individual pieces as they arrive. In many implementations, the receiver must collect and reassemble the fragments before delivering the complete payload to the application layer.
 
-Vì vậy, fragmentation giải quyết bài toán kích thước frame trên đường truyền; nó không thay thế giới hạn kích thước payload, backpressure, kiểm soát bộ nhớ hoặc thiết kế streaming ở tầng nghiệp vụ. Nếu ứng dụng gửi một file lớn dưới dạng một payload duy nhất, receiver vẫn có thể cần bộ nhớ cho toàn bộ payload sau khi ghép. Để bảo vệ dịch vụ realtime, cần tính đến số byte, số fragment, số thông điệp đang xử lý đồng thời, chi phí giải mã và tốc độ consumer.
+Therefore, fragmentation solves the wire-level frame size problem; it does not replace payload size limits, backpressure, memory controls, or business-layer streaming design. If an application sends a large file as a single payload, the receiver may still require memory for the entire payload after reassembly. To protect real-time services, you must account for byte counts, fragment counts, concurrently processed messages, decoding costs, and consumer speed.
 
-## 1. Frame, payload và fragmentation
+## 1. Frame, Payload, and Fragmentation
 
-RSocket trao đổi các frame trên một transport như TCP hoặc WebSocket. Frame có header chứa thông tin như stream ID, loại frame và flags. Payload là nội dung ứng dụng được mang trong các frame tương tác; nó có thể gồm data và metadata.
+RSocket exchanges frames over a transport such as TCP or WebSocket. A frame has a header containing information such as stream ID, frame type, and flags. A payload is the application content carried in interaction frames; it can consist of data and metadata.
 
-Khi payload lớn hơn kích thước frame mà transport hoặc cấu hình cho phép, RSocket có thể chia payload thành nhiều fragment. Các fragment thuộc cùng một stream và được đánh dấu để receiver biết còn fragment tiếp theo hay đã đến mảnh cuối. Khi đã có đủ fragment, receiver ghép lại thành payload để chuyển cho tầng xử lý.
+When a payload exceeds the frame size permitted by the transport or configuration, RSocket can split the payload into multiple fragments. Fragments belong to the same stream and are marked so the receiver knows whether more fragments follow or the final piece has arrived. Once all fragments are present, the receiver reassembles them into a payload to pass to the processing layer.
 
 ```mermaid
 flowchart LR
-    A[Payload ứng dụng lớn] --> B[Fragmentation]
+    A[Large application payload] --> B[Fragmentation]
     B --> C[Frame 1: fragment]
     B --> D[Frame 2: fragment]
-    B --> E[Frame N: fragment cuối]
+    B --> E[Frame N: final fragment]
     C --> F[Transport]
     D --> F
     E --> F
-    F --> G[Receiver thu thập fragment]
+    F --> G[Receiver collects fragments]
     G --> H[Reassembly]
-    H --> I[Payload hoàn chỉnh]
+    H --> I[Complete payload]
     I --> J[Application handler]
 ```
 
-Ở mức khái niệm:
+At a conceptual level:
 
-- **Payload:** thông điệp logic mà ứng dụng gửi hoặc nhận.
-- **Frame:** đơn vị giao thức được đóng gói để truyền trên kết nối.
-- **Fragment:** một phần của payload được mang trong frame.
-- **Reassembly:** quá trình ghép các phần về payload logic ban đầu.
-- **Maximum frame size / fragment size:** giới hạn kích thước frame hoặc fragment do transport/thư viện/cấu hình áp dụng.
+- **Payload:** the logical message sent or received by the application.
+- **Frame:** the protocol unit packaged for transmission over the connection.
+- **Fragment:** a portion of a payload carried inside a frame.
+- **Reassembly:** the process of combining parts back into the original logical payload.
+- **Maximum frame size / fragment size:** the limit on frame or fragment size enforced by the transport/library/configuration.
 
-Một payload logic có thể cần nhiều frame. Ngược lại, việc một payload vừa với frame không có nghĩa nó an toàn với bộ nhớ hoặc decoder của ứng dụng.
+A single logical payload may require multiple frames. Conversely, the fact that a payload fits in a frame does not mean it is safe for the application's memory or decoder.
 
-## 2. Fragmentation khác TCP segmentation và WebSocket fragmentation
+## 2. Fragmentation Differs from TCP Segmentation and WebSocket Fragmentation
 
-Ba cơ chế có thể cùng xuất hiện nhưng nằm ở các tầng khác nhau:
+All three mechanisms can occur together, yet they operate at different layers:
 
-| Cơ chế | Tầng | Mục đích | Ứng dụng thường nhìn thấy gì? |
+| Mechanism | Layer | Purpose | What does the application typically see? |
 |---|---|---|---|
-| RSocket payload fragmentation | Giao thức RSocket | Chia một payload thành nhiều RSocket frame theo giới hạn fragment | Thư viện thường reassemble trước khi giao payload cho handler |
-| TCP segmentation | Transport TCP/IP | Chia byte stream thành các TCP segment phù hợp với MTU, congestion và receive window | TCP ghép lại byte stream; ứng dụng không nhận ranh giới segment |
-| WebSocket fragmentation | Giao thức WebSocket | Chia một WebSocket message thành nhiều WebSocket frame | WebSocket stack reassemble message theo quy tắc WebSocket |
+| RSocket payload fragmentation | RSocket protocol | Split one payload into multiple RSocket frames per fragment limit | The library usually reassembles before delivering payload to handler |
+| TCP segmentation | TCP/IP transport | Split byte stream into TCP segments matching MTU, congestion, and receive window | TCP reassembles byte stream; application does not see segment boundaries |
+| WebSocket fragmentation | WebSocket protocol | Split one WebSocket message into multiple WebSocket frames | WebSocket stack reassembles message per WebSocket rules |
 
-TCP segmentation không thay thế RSocket fragmentation. TCP có thể chia một frame RSocket thành nhiều segment, nhưng frame RSocket vẫn có thể vượt giới hạn frame mà peer hoặc implementation chấp nhận. Tương tự, WebSocket fragmentation là cơ chế của WebSocket; nó không đồng nghĩa với việc RSocket payload được chia thành nhiều RSocket frame.
+TCP segmentation does not replace RSocket fragmentation. TCP can split an RSocket frame into multiple segments, yet the RSocket frame can still exceed the frame limit accepted by a peer or implementation. Similarly, WebSocket fragmentation is a WebSocket mechanism; it does not mean an RSocket payload was split into multiple RSocket frames.
 
-Khi phân tích packet capture, cần xác định tầng đang quan sát. Một TCP segment nhỏ không chứng minh payload RSocket đã được fragment. Một WebSocket message có nhiều frame cũng không tự cho biết RSocket đã tạo bao nhiêu payload fragment.
+When analyzing packet captures, identify which layer you are observing. Small TCP segments do not prove an RSocket payload was fragmented. A WebSocket message spanning multiple frames likewise does not indicate how many RSocket payload fragments were created.
 
-## 3. Fragmentation hoạt động ở mức giao thức
+## 3. Protocol-Level Mechanics of Fragmentation
 
-RSocket sử dụng cờ `F` (Follows) để cho biết còn fragment tiếp theo trong chuỗi fragment. Các frame mang fragment thuộc cùng stream; receiver theo dõi trạng thái ghép để biết khi nào payload đã hoàn chỉnh. Fragment cuối không báo còn phần tiếp theo.
+RSocket uses the `F` (Follows) flag to indicate more fragments follow in a fragment sequence. Frames carrying fragments belong to the same stream; the receiver tracks reassembly state to know when a payload is complete. The final fragment does not signal that more parts follow.
 
-Tùy loại interaction và vị trí của payload trong stream, fragment đầu tiên gắn với frame mở tương tác hoặc frame payload tương ứng; các phần tiếp theo tiếp tục mang phần còn lại. Ứng dụng nên để RSocket implementation xử lý định dạng fragment thay vì tự dựng hoặc tự ghép RSocket frame ở tầng handler.
+Depending on the interaction type and the payload's position in the stream, the first fragment is attached to the interaction-opening frame or the corresponding payload frame; subsequent parts continue carrying the remainder. Applications should let the RSocket implementation handle fragment formatting rather than manually building or reassembling RSocket frames at the handler layer.
 
-Các điểm cần nhớ:
+Key points to remember:
 
-- Fragmentation không tạo ra nhiều request nghiệp vụ độc lập. Các mảnh vẫn thuộc một payload logic.
-- Fragment không phải là chunk API mà handler có thể xử lý độc lập.
-- Receiver cần đủ fragment để hoàn thành reassembly trước khi xử lý payload theo contract thông thường.
-- Mất kết nối giữa chuỗi fragment có thể khiến payload không hoàn chỉnh; việc phục hồi phụ thuộc transport, session và khả năng resumption đã cấu hình.
-- Giới hạn fragment size không đồng nghĩa có giới hạn tổng kích thước payload sau reassembly.
+- Fragmentation does not create multiple independent business requests. The pieces still belong to one logical payload.
+- A fragment is not an API chunk that a handler can process independently.
+- The receiver needs all fragments to complete reassembly before processing the payload under normal contracts.
+- Losing the connection mid-fragment sequence can leave an incomplete payload; recovery depends on transport, session, and configured resumption capabilities.
+- Limiting fragment size does not imply a limit on total payload size after reassembly.
 
-Không nên dựa vào việc receiver sẽ phát hiện mọi payload quá lớn trước khi cấp phát bộ nhớ. Một implementation có thể cần giữ các fragment hoặc buffer ghép trong lúc chờ phần còn lại. Cần cấu hình giới hạn ở tầng transport/protocol và kiểm tra thêm ở tầng ứng dụng.
+Do not rely on the receiver detecting every oversized payload before allocating memory. An implementation may need to hold fragments or a reassembly buffer while waiting for the remaining parts. Limits must be configured at the transport/protocol layer and additionally validated at the application layer.
 
-## 4. Chi phí bộ nhớ của một payload lớn
+## 4. Memory Cost of a Large Payload
 
-Một payload lớn có thể tiêu thụ nhiều bộ nhớ hơn kích thước byte ban đầu. Tùy implementation và pipeline, hệ thống có thể đồng thời giữ:
+A large payload can consume more memory than its raw byte size. Depending on the implementation and pipeline, the system may simultaneously retain:
 
-- Buffer chứa fragment vừa nhận.
-- Buffer reassembly cho payload hoàn chỉnh.
-- ByteBuf hoặc DataBuffer được giữ bởi handler.
-- Object Java tạo ra sau deserialize, có thể lớn hơn nhiều so với bytes đã mã hóa.
-- Bản sao dữ liệu phát sinh khi chuyển đổi charset, giải nén, ánh xạ DTO hoặc ghi log.
-- Buffer downstream đang chờ xử lý nếu producer nhanh hơn consumer.
+- Buffers holding newly received fragments.
+- The reassembly buffer for the complete payload.
+- `ByteBuf` or `DataBuffer` instances held by the handler.
+- Java objects created after deserialization, which can be much larger than the encoded bytes.
+- Data copies created during charset conversion, decompression, DTO mapping, or logging.
+- Downstream buffers waiting to be processed if the producer is faster than the consumer.
 
-Vì thế, không nên ước lượng heap chỉ bằng số byte trên mạng. Một JSON 2 MB có thể tạo ra nhiều object và chuỗi Java; một payload nén 2 MB có thể giải nén thành hàng trăm MB. Nếu nhiều request như vậy chạy đồng thời, áp lực bộ nhớ tăng nhanh.
+Therefore, do not estimate heap usage solely from bytes on the network. A 2 MB JSON payload can allocate many Java objects and strings; a 2 MB compressed payload can decompress into hundreds of MB. When many such requests run concurrently, memory pressure rises rapidly.
 
-Có thể dùng mô hình ước lượng đơn giản:
+A simple estimation model can be used:
 
 \[
 M_{peak} \approx C \times (M_{fragments} + M_{reassembled} + M_{decoded} + M_{queued}) + M_{shared}
 \]
 
-Trong đó:
+Where:
 
-- `C` là số payload lớn đang được xử lý đồng thời.
-- `M_fragments` là bộ nhớ giữ các fragment.
-- `M_reassembled` là bộ nhớ của payload đã ghép.
-- `M_decoded` là bộ nhớ của object sau giải mã.
-- `M_queued` là dữ liệu đang chờ downstream xử lý.
-- `M_shared` là bộ nhớ dùng chung như pool, cache và cấu trúc quản lý kết nối.
+- `C` is the number of large payloads being processed concurrently.
+- `M_fragments` is memory holding fragments.
+- `M_reassembled` is memory for the reassembled payload.
+- `M_decoded` is memory for objects after decoding.
+- `M_queued` is data waiting for downstream processing.
+- `M_shared` is shared memory such as pools, caches, and connection-management structures.
 
-Đây là mô hình lập kế hoạch, không phải công thức đo chính xác cho mọi implementation. Zero-copy, pooled buffer hoặc decoder streaming có thể giảm một số bản sao; nhưng không nên giả định các tối ưu đó loại bỏ hoàn toàn chi phí reassembly và object allocation.
+This is a planning model, not an exact measurement formula for every implementation. Zero-copy, pooled buffers, or streaming decoders can eliminate some copies; however, do not assume those optimizations completely eliminate reassembly and object allocation costs.
 
-Ví dụ, 40 request đồng thời, mỗi request có payload 8 MB, riêng dữ liệu reassembled đã có thể cần khoảng 320 MB. Nếu mỗi request còn giữ buffer fragment, object đã deserialize và queue downstream, mức heap thực tế có thể cao hơn đáng kể.
+For example, with 40 concurrent requests each carrying an 8 MB payload, the reassembled data alone can require around 320 MB. If each request also retains fragment buffers, deserialized objects, and downstream queues, actual heap usage can be considerably higher.
 
-## 5. Chi phí độ trễ và thông lượng
+## 5. Latency and Throughput Cost
 
-Fragmentation làm một payload logic trở thành nhiều frame. Mỗi frame có header và chi phí xử lý riêng. Với payload có kích thước `P` và dung lượng fragment hữu dụng trung bình `F`, số fragment xấp xỉ:
+Fragmentation turns one logical payload into multiple frames. Each frame carries its own header and processing overhead. Given a payload of size `P` and average usable fragment capacity `F`, the approximate number of fragments is:
 
 \[
 N = \left\lceil \frac{P}{F} \right\rceil
 \]
 
-Dung lượng `F` nhỏ hơn giới hạn frame tổng vì frame còn header, metadata và các trường giao thức. Giá trị thực tế phụ thuộc cấu hình và implementation.
+Usable capacity `F` is smaller than the total frame limit because a frame also holds headers, metadata, and protocol fields. Actual values depend on configuration and implementation.
 
-Tác động có thể gồm:
+Impacts may include:
 
-- Nhiều header và lần xử lý frame hơn.
-- Nhiều lần ghi/đọc hoặc callback transport hơn.
-- Reassembly phải chờ đủ mảnh trước khi handler nhận payload hoàn chỉnh.
-- Bộ nhớ bị giữ lâu hơn nếu fragment đến chậm hoặc kết nối có jitter.
-- Một stream có payload lớn có thể cạnh tranh tài nguyên với các stream khác trên cùng connection.
+- More headers and frame processing passes.
+- More transport writes/reads or callbacks.
+- Reassembly must wait for all pieces before the handler receives the complete payload.
+- Memory is held longer if fragments arrive slowly or the connection experiences jitter.
+- A stream with large payloads can contend for resources with other streams on the same connection.
 
-Fragmentation không nhất thiết làm tổng số byte payload tăng nhiều, nhưng overhead frame tăng theo số fragment. Nếu fragment quá nhỏ, overhead và số lần xử lý tăng. Nếu fragment quá lớn, có thể vượt giới hạn transport hoặc tạo buffer lớn. Hãy chọn kích thước dựa trên benchmark, đặc tính mạng và giới hạn của implementation.
+Fragmentation does not necessarily increase total payload bytes by much, but frame overhead scales with fragment count. If fragments are too small, overhead and processing iterations increase. If fragments are too large, transport limits may be exceeded or large buffers created. Choose sizes based on benchmarks, network characteristics, and implementation limits.
 
-Độ trễ của payload lớn còn phụ thuộc băng thông, round-trip, congestion, tốc độ consumer và thời gian reassembly. Ngay cả khi các fragment được truyền liên tục, ứng dụng có thể chỉ nhận payload sau khi fragment cuối đến. Nếu cần xử lý từng phần ngay khi nhận, hãy thiết kế stream gồm nhiều message nhỏ ở tầng ứng dụng.
+Latency of large payloads also depends on bandwidth, round-trip time, congestion, consumer speed, and reassembly time. Even when fragments are transmitted continuously, the application may receive the payload only after the final fragment arrives. If parts need to be processed immediately upon receipt, design a stream of multiple small messages at the application layer.
 
-## 6. Fragmentation không phải application-level streaming
+## 6. Fragmentation Is Not Application-Level Streaming
 
-Đây là khác biệt quan trọng nhất khi gửi file, video, ảnh lớn hoặc dữ liệu nhị phân.
+This is the most important distinction when sending files, video, large images, or binary data.
 
-| Tiêu chí | RSocket fragmentation | Application chunking / streaming |
+| Criterion | RSocket fragmentation | Application chunking / streaming |
 |---|---|---|
-| Đơn vị | Một payload được chia thành frame | Nhiều payload nghiệp vụ độc lập |
-| Handler | Thường nhận payload sau reassembly | Có thể xử lý từng chunk khi đến |
-| Bộ nhớ | Có thể cần buffer toàn payload | Có thể giới hạn bộ nhớ theo chunk/window |
-| Backpressure | Áp dụng theo interaction và demand ở tầng protocol | Có thể điều khiển từng message/chunk bằng Reactive Streams demand |
-| Phục hồi | Phục hồi frame/phiên nếu resumption hỗ trợ | Có thể tiếp tục theo transfer ID, sequence hoặc offset do ứng dụng quản lý |
-| Kiểm tra tính toàn vẹn | Theo payload logic hoặc transport | Có thể kiểm tra checksum từng chunk và checksum toàn bộ file |
+| Unit | One payload split into frames | Multiple independent business payloads |
+| Handler | Usually receives payload after reassembly | Can process each chunk upon arrival |
+| Memory | May need to buffer entire payload | Can bound memory per chunk/window |
+| Backpressure | Applied per interaction and protocol-level demand | Can regulate each message/chunk via Reactive Streams demand |
+| Recovery | Frame/session recovery if resumption supports it | Can resume by application-managed transfer ID, sequence, or offset |
+| Integrity checks | Per logical payload or transport | Can verify per-chunk checksum and whole-file checksum |
 
-Nếu một file 200 MB được gửi dưới dạng một payload duy nhất, fragmentation chỉ chia payload thành nhiều frame để truyền. Receiver vẫn có thể phải ghép lại 200 MB trước khi handler xử lý. Nếu ứng dụng chia file thành các chunk 256 KB và gửi thành một stream, server có thể ghi từng chunk xuống storage, xác nhận tiến độ và giới hạn số chunk đang chờ.
+If a 200 MB file is sent as a single payload, fragmentation only splits the payload into multiple frames for transmission. The receiver may still have to reassemble 200 MB before the handler runs. If the application splits the file into 256 KB chunks and sends them as a stream, the server can write each chunk to storage, acknowledge progress, and bound the number of pending chunks.
 
-Với dữ liệu lớn, hãy ưu tiên application-level streaming khi:
+For large data, prefer application-level streaming when:
 
-- Payload có thể lớn hơn ngân sách bộ nhớ của một request.
-- Muốn hiển thị tiến độ hoặc xác nhận từng phần.
-- Cần resume upload/download từ offset đã lưu.
-- Muốn giới hạn concurrency và buffer theo số chunk.
-- Cần kiểm tra checksum, sequence hoặc quyền truy cập theo từng phần.
+- The payload may exceed the memory budget of a single request.
+- Progress display or per-part acknowledgment is desired.
+- Resuming upload/download from a saved offset is needed.
+- Concurrency and buffers should be bounded by chunk count.
+- Checksums, sequences, or permissions must be verified per part.
 
-## 7. Thiết kế chunk protocol ở tầng ứng dụng
+## 7. Designing an Application-Layer Chunk Protocol
 
-Một chunk nên mang đủ thông tin để server xác định nó thuộc transfer nào, vị trí nào và có phải chunk cuối không. Ví dụ:
+A chunk should carry enough information for the server to identify which transfer it belongs to, its position, and whether it is the last chunk. Example:
 
 ```java
 public record UploadChunk(
@@ -157,18 +157,18 @@ public record UploadChunk(
 ) {}
 ```
 
-Một protocol upload cần định nghĩa:
+An upload protocol should define:
 
-- **Transfer ID:** định danh duy nhất của phiên upload nghiệp vụ.
-- **Sequence/offset:** phát hiện chunk trùng, thiếu hoặc sai thứ tự.
-- **Chunk size limit:** giới hạn bytes tối đa của từng chunk.
-- **Total size:** tổng kích thước dự kiến, nếu biết trước.
-- **Checksum:** xác minh chunk và/hoặc toàn bộ nội dung.
-- **Completion:** dấu hiệu kết thúc và điều kiện để công bố file hoàn chỉnh.
-- **Resume:** cách client tiếp tục từ offset đã được server xác nhận.
-- **Expiry/cleanup:** dọn dữ liệu tạm khi client bỏ dở hoặc transfer hết hạn.
+- **Transfer ID:** unique identifier of the business upload session.
+- **Sequence/offset:** detects duplicate, missing, or out-of-order chunks.
+- **Chunk size limit:** maximum bytes allowed per chunk.
+- **Total size:** expected total size, if known in advance.
+- **Checksum:** verifies each chunk and/or the entire content.
+- **Completion:** completion marker and conditions to publish the finished file.
+- **Resume:** how the client resumes from the offset already acknowledged by the server.
+- **Expiry/cleanup:** cleaning up temporary data when a client abandons or a transfer expires.
 
-Ví dụ request-channel trong Spring RSocket cho upload có phản hồi tiến độ:
+Example of request-channel in Spring RSocket for an upload with progress feedback:
 
 ```java
 @Controller
@@ -186,7 +186,7 @@ public class UploadController {
 }
 ```
 
-Client gửi các chunk và nhận acknowledgment:
+The client sends chunks and receives acknowledgments:
 
 ```java
 Flux<UploadAck> acknowledgements = requester
@@ -195,57 +195,57 @@ Flux<UploadAck> acknowledgements = requester
     .retrieveFlux(UploadAck.class);
 ```
 
-Ví dụ dùng `concatMap` để xử lý tuần tự và giữ thứ tự chunk. Nếu cần ghi song song, phải giới hạn concurrency và thiết kế storage để xử lý offset/out-of-order một cách an toàn. Không dùng `flatMap` không giới hạn cho hàng nghìn chunk đang chờ.
+The example uses `concatMap` for sequential processing and preserving chunk order. If parallel writes are needed, bound concurrency and design storage to handle offsets/out-of-order writes safely. Never use unbounded `flatMap` for thousands of pending chunks.
 
-Với download, client có thể gửi một request mô tả file rồi nhận `Flux<DownloadChunk>` qua request-stream. Như vậy, server phát từng chunk và client ghi dần ra file thay vì đợi một payload duy nhất hoàn chỉnh.
+For downloads, the client can send a request describing the file and receive a `Flux<DownloadChunk>` via request-stream. This way, the server emits individual chunks and the client writes incrementally to a file rather than waiting for a single massive payload to complete.
 
-## 8. Backpressure không thay thế giới hạn byte
+## 8. Backpressure Does Not Replace Byte Limits
 
-RSocket `REQUEST_N` điều tiết số payload được phép phát trên một stream. Nó không giới hạn số byte của mỗi payload. Một demand 10 có thể cho phép nhận 10 payload rất nhỏ hoặc 10 payload cực lớn.
+RSocket `REQUEST_N` throttles the number of payloads permitted to be emitted on a stream. It does not limit the byte count of each payload. A demand of 10 can allow receiving 10 tiny payloads or 10 enormous payloads.
 
-Hãy kết hợp nhiều lớp bảo vệ:
+Combine multiple layers of protection:
 
-| Lớp | Giới hạn nên có | Ví dụ |
+| Layer | Limits to have | Example |
 |---|---|---|
-| Frame/transport | Kích thước frame tối đa | Max frame/fragment size của transport và RSocket implementation |
-| Payload logic | Tổng bytes của một message sau reassembly | Max inbound payload bytes |
-| Metadata | Tổng bytes và số entry | Max metadata bytes, max entry count |
-| Application chunk | Kích thước mỗi chunk và tổng transfer | 256 KB mỗi chunk, 200 MB mỗi transfer (giá trị minh họa) |
-| Reactive pipeline | Demand, prefetch và concurrency | `limitRate`, `flatMap` có giới hạn |
-| Connection/user | Số stream, request và byte theo thời gian | Quota theo principal hoặc tenant |
-| Process | Tổng bộ nhớ và số tác vụ đang hoạt động | Bounded queue, admission control |
+| Frame/transport | Maximum frame size | Max frame/fragment size of transport and RSocket implementation |
+| Logical payload | Total bytes of one message after reassembly | Max inbound payload bytes |
+| Metadata | Total bytes and entry count | Max metadata bytes, max entry count |
+| Application chunk | Size per chunk and total transfer | 256 KB per chunk, 200 MB per transfer (illustrative values) |
+| Reactive pipeline | Demand, prefetch, and concurrency | `limitRate`, bounded `flatMap` |
+| Connection/user | Streams, requests, and bytes over time | Quotas per principal or tenant |
+| Process | Total memory and active tasks | Bounded queues, admission control |
 
-Không nên chỉ dựa vào `REQUEST_N` để bảo vệ heap. Cũng không nên chỉ giới hạn frame size rồi cho phép tổng payload không giới hạn: attacker có thể gửi rất nhiều fragment để buộc receiver giữ buffer lớn.
+Do not rely solely on `REQUEST_N` to protect the heap. Also do not cap only frame size while leaving aggregate payload size unbounded: an attacker can send many fragments to force the receiver to hold large buffers.
 
-## 9. Bảo vệ trước payload quá lớn và dữ liệu độc hại
+## 9. Protection Against Oversized Payloads and Malicious Data
 
-Payload lớn có thể đến từ client hợp lệ gửi file lớn, client lỗi cấu hình hoặc hành vi tấn công. Server cần kiểm tra cả kích thước và chi phí giải mã.
+Large payloads can come from legitimate clients sending big files, misconfigured clients, or malicious behavior. The server must check both size and decoding cost.
 
-### Giới hạn trước khi deserialize
+### Limit Before Deserializing
 
-Đặt max frame size ở transport/protocol layer để từ chối frame vượt giới hạn sớm. Đặt max reassembled payload size nếu implementation hỗ trợ. Sau khi payload đến tầng ứng dụng, kiểm tra riêng kích thước data và metadata trước khi chuyển sang cấu trúc nghiệp vụ hoặc lưu trữ.
+Set a max frame size at the transport/protocol layer to reject oversized frames early. Set a max reassembled payload size if supported by the implementation. Once a payload reaches the application layer, check data and metadata sizes separately before converting into business structures or persisting.
 
-Kiểm tra sau deserialize có thể đã quá muộn để ngăn decoder cấp phát bộ nhớ. Với JSON, CBOR hoặc serializer khác, cần giới hạn kích thước đầu vào, độ sâu lồng nhau, số phần tử collection và độ dài string ngay ở decoder nếu thư viện hỗ trợ.
+Checking after deserialization may be too late to stop the decoder from allocating memory. For JSON, CBOR, or other serializers, bound input size, nesting depth, collection element counts, and string lengths right in the decoder if supported by the library.
 
-### Giới hạn metadata
+### Limit Metadata
 
-Metadata thường nhỏ nhưng có thể bị lợi dụng để gửi rất nhiều entry, route dài, token lớn hoặc cấu trúc lồng sâu. Hãy đặt giới hạn bytes, số entry và độ dài từng trường. Chỉ giải mã MIME type được hỗ trợ; từ chối dữ liệu sai định dạng.
+Metadata is typically small, but can be abused to send numerous entries, long routes, large tokens, or deeply nested structures. Enforce byte limits, entry limits, and per-field length limits. Only decode supported MIME types; reject malformed data.
 
-### Cẩn trọng với compression
+### Be Careful with Compression
 
-Nén giảm bytes truyền qua mạng nhưng dữ liệu giải nén có thể lớn hơn rất nhiều. Đây là rủi ro decompression bomb. Cần giới hạn kích thước sau giải nén, tỷ lệ nén, thời gian CPU và số tác vụ giải nén đồng thời. Không tin kích thước do client khai báo; đo số bytes thực tế khi giải nén.
+Compression reduces wire bytes, but decompressed data can be vastly larger. This is the decompression bomb risk. Limit decompressed size, compression ratio, CPU time, and concurrent decompression tasks. Never trust client-declared sizes; measure actual bytes while decompressing.
 
-### Admission control và quota
+### Admission Control and Quotas
 
-Giới hạn số payload lớn đang reassemble đồng thời, tổng byte buffer theo connection/principal và số transfer đang hoạt động. Nếu vượt quota, từ chối sớm hoặc áp dụng backpressure có giới hạn. Không giữ vô hạn request trong hàng đợi chờ bộ nhớ.
+Limit the number of large payloads concurrently reassembling, total buffer bytes per connection/principal, and active transfers. When quotas are exceeded, reject early or apply bounded backpressure. Do not queue unbounded requests waiting for memory.
 
-### Xác thực và phân quyền
+### Authentication and Authorization
 
-Xác thực peer trước khi cho phép upload hoặc xử lý nội dung đắt đỏ. Kiểm tra quyền trên route và tài nguyên đích. Tenant ID hoặc transfer ID do client gửi không tự chứng minh client có quyền ghi vào tài nguyên đó.
+Authenticate peers before allowing uploads or expensive processing. Check permissions on target routes and resources. A client-sent tenant ID or transfer ID does not by itself prove the client is authorized to write to that resource.
 
-## 10. Kiểm tra kích thước ở tầng ứng dụng
+## 10. Application-Layer Size Validation
 
-Ví dụ dưới đây minh họa kiểm tra kích thước trên một DTO đã được giải mã. Nó là lớp kiểm tra bổ sung; giới hạn frame và giới hạn decoder vẫn cần được đặt ở tầng thấp hơn để ngăn cấp phát quá lớn trước khi handler chạy.
+The example below illustrates size checks on a decoded DTO. It is an additional validation layer; frame limits and decoder limits still need to be configured at lower layers to prevent oversized allocations before the handler runs.
 
 ```java
 public final class PayloadLimits {
@@ -266,87 +266,87 @@ public final class PayloadLimits {
 }
 ```
 
-Các giới hạn 256 KB và 16 KB chỉ là giá trị ví dụ. Hãy chọn ngưỡng riêng cho từng route và loại dữ liệu. Một route tìm trạng thái thiết bị có thể chỉ cần vài KB; route upload chunk có thể cho phép vài trăm KB; một transfer lớn phải được chia thành nhiều chunk thay vì nới giới hạn payload đơn lên hàng trăm MB.
+The 256 KB and 16 KB limits are illustrative values only. Choose thresholds tailored to each route and data type. A device status lookup route might only need a few KB; a chunk upload route might allow a few hundred KB; a large transfer must be split into multiple chunks rather than raising single-payload limits to hundreds of MB.
 
-Khi từ chối payload quá lớn, trả lỗi có mã rõ ràng theo contract, chẳng hạn `PAYLOAD_TOO_LARGE`. Không trả stack trace hoặc thông tin nội bộ cho client. Ghi metric về route, principal đã được xác thực, kích thước thực tế và lý do từ chối; tránh ghi nội dung payload nhạy cảm.
+When rejecting an oversized payload, return an error with a clear code per contract, such as `PAYLOAD_TOO_LARGE`. Do not expose stack traces or internal details to the client. Record metrics on route, authenticated principal, actual size, and rejection reason; avoid logging sensitive payload contents.
 
-## 11. Giữ bộ nhớ bounded trong pipeline
+## 11. Keeping Memory Bounded in Pipelines
 
-Ngay cả khi payload riêng lẻ đã có giới hạn, nhiều request đồng thời vẫn có thể làm cạn bộ nhớ. Cần quản lý concurrency và queue ở các tầng:
+Even when individual payloads are bounded, many concurrent requests can still exhaust memory. Concurrency and queues must be managed across layers:
 
-- Giới hạn số upload đang chạy trên mỗi user/tenant và toàn process.
-- Giới hạn số chunk đang được xử lý đồng thời.
-- Dùng `concatMap` khi cần tuần tự; dùng `flatMap(mapper, concurrency)` khi có thể chạy song song với giới hạn rõ ràng.
-- Tránh `collectList()` hoặc `join` toàn bộ chunk thành một `byte[]` lớn nếu mục tiêu là streaming.
-- Ghi chunk xuống file/object storage sớm, giải phóng buffer sau khi xử lý và chỉ giữ metadata tiến độ cần thiết.
-- Đặt timeout cho thời gian chờ chunk tiếp theo và expiry cho transfer bỏ dở.
-- Khi client hủy hoặc connection mất, dừng subscription và dọn tài nguyên tạm theo chính sách.
+- Limit active uploads per user/tenant and across the entire process.
+- Limit the number of chunks being processed concurrently.
+- Use `concatMap` when sequential execution is needed; use `flatMap(mapper, concurrency)` with an explicit bound when parallel execution is safe.
+- Avoid `collectList()` or joining all chunks into one large `byte[]` if the goal is streaming.
+- Write chunks to file/object storage early, release buffers after processing, and retain only necessary progress metadata.
+- Set timeouts waiting for the next chunk and expiry for abandoned transfers.
+- When a client cancels or the connection drops, stop the subscription and clean up temporary resources per policy.
 
-Ví dụ giới hạn concurrency khi xử lý chunk:
+Example of limiting concurrency when processing chunks:
 
 ```java
 Flux<UploadAck> acknowledgements = chunks
     .flatMap(uploadService::acceptChunk, 4);
 ```
 
-Ở đây tối đa bốn lời gọi `acceptChunk` được xử lý đồng thời. Chỉ dùng kiểu song song nếu service bảo đảm ghi đúng offset, xử lý chunk trùng và bảo toàn tính toàn vẹn. Nếu cần thứ tự tuyệt đối, dùng `concatMap` hoặc một cơ chế sắp xếp/commit theo sequence.
+Here at most four `acceptChunk` calls run concurrently. Only use parallel processing if the service guarantees accurate offset writes, handles duplicate chunks, and preserves integrity. If strict ordering is required, use `concatMap` or a sequence-based ordering/commit mechanism.
 
-Không nên dựa vào việc Netty dùng pooled ByteBuf để cho phép giữ buffer tùy ý. Buffer pool giảm chi phí cấp phát nhưng không làm bộ nhớ trở nên vô hạn; giữ reference quá lâu vẫn làm pool cạn và gây áp lực lên process.
+Do not rely on Netty's pooled `ByteBuf` to justify holding buffers arbitrarily. Buffer pools reduce allocation cost, but do not make memory infinite; holding references too long still starves the pool and pressures the process.
 
-## 12. Xử lý lỗi, cancellation và dữ liệu chưa hoàn chỉnh
+## 12. Handling Errors, Cancellation, and Incomplete Data
 
-Một chuỗi fragment không hoàn chỉnh không phải payload nghiệp vụ hợp lệ. Nếu transport mất giữa chừng, RSocket implementation có thể báo lỗi stream/connection hoặc xử lý theo resumption nếu phiên còn phục hồi được. Ứng dụng không nên tự coi phần bytes đã nhận là một payload hoàn chỉnh.
+An incomplete fragment sequence is not a valid business payload. If the transport drops mid-way, the RSocket implementation may signal a stream/connection error or handle it via resumption if the session is recoverable. The application should never treat partially received bytes as a complete payload.
 
-Với application-level chunking, server cần quản lý transfer state:
+With application-level chunking, the server must manage transfer state:
 
-- Chunk sai checksum: từ chối chunk và cho phép gửi lại theo quy tắc.
-- Chunk trùng sequence: trả acknowledgment idempotent nếu nội dung giống; từ chối nếu nội dung khác.
-- Thiếu sequence hoặc offset: yêu cầu gửi lại hoặc ghi vào vùng tạm có giới hạn.
-- Transfer hết hạn: dọn file tạm và metadata.
-- Client hủy: ngừng nhận chunk, đánh dấu transfer tạm dừng hoặc hủy theo contract.
-- Chunk cuối: chỉ công bố file hoàn chỉnh sau khi kiểm tra tổng kích thước và checksum toàn bộ.
+- Chunk with invalid checksum: reject chunk and allow retransmission per rules.
+- Chunk with duplicate sequence: return an idempotent acknowledgment if content matches; reject if content differs.
+- Missing sequence or offset: request retransmission or write to a bounded staging area.
+- Expired transfer: clean up temporary files and metadata.
+- Client cancellation: stop accepting chunks, mark transfer paused or cancelled per contract.
+- Final chunk: publish the finished file only after verifying total size and full checksum.
 
-Cancellation không tự xóa các tác dụng phụ đã commit. Nếu server đã ghi một phần dữ liệu xuống storage, cần biết phần nào đã được xác nhận và có thể tiếp tục từ offset nào. Dùng transfer ID cùng sequence/offset để tránh ghi lặp hoặc bỏ sót dữ liệu khi resume ở tầng ứng dụng.
+Cancellation does not automatically undo already-committed side effects. If the server has already written part of the data to storage, it must know what has been acknowledged and which offset can be resumed from. Use transfer ID together with sequence/offset to prevent duplicate writes or data gaps when resuming at the application layer.
 
-## 13. Quan sát và kiểm thử tải
+## 13. Observability and Load Testing
 
-Theo dõi cả protocol và application streaming:
+Monitor both protocol and application streaming:
 
-- Kích thước payload trước/sau giải nén và kích thước metadata.
-- Số fragment trên mỗi payload, nếu implementation cung cấp metric.
-- Thời gian từ fragment đầu đến fragment cuối và thời gian reassembly.
-- Số payload lớn đang hoạt động, tổng byte buffer và số lần từ chối do vượt giới hạn.
-- Heap usage, direct memory, pooled buffer usage và allocation rate.
-- Số upload/download đang chạy, số chunk outstanding và queue depth.
-- Tỷ lệ timeout, cancellation, checksum failure, retry và transfer hết hạn.
-- Latency p50/p95/p99 và throughput theo route, loại payload và kích thước.
+- Payload size before/after decompression and metadata size.
+- Number of fragments per payload, if the implementation exposes metrics.
+- Time from first fragment to final fragment and reassembly time.
+- Number of active large payloads, total buffer bytes, and rejections due to limit violations.
+- Heap usage, direct memory, pooled buffer usage, and allocation rate.
+- Number of active uploads/downloads, outstanding chunks, and queue depth.
+- Rates of timeouts, cancellations, checksum failures, retries, and expired transfers.
+- p50/p95/p99 latency and throughput by route, payload type, and size.
 
-Các bài kiểm thử nên bao gồm:
+Test suites should cover:
 
-1. Payload nhỏ vừa trong một frame.
-2. Payload lớn buộc phải fragmentation và được reassemble chính xác.
-3. Payload vượt max frame hoặc max reassembled payload bị từ chối.
-4. Nhiều payload lớn đồng thời để đo peak heap/direct memory.
-5. Consumer chậm để xác minh demand và buffer không tăng vô hạn.
-6. Metadata quá lớn hoặc có quá nhiều entry.
-7. Payload nén có tỷ lệ giải nén bất thường.
-8. Ngắt kết nối giữa các fragment và kiểm tra hành vi lỗi/resumption.
-9. Upload chunk sai thứ tự, trùng sequence, sai checksum và thiếu chunk cuối.
-10. Client hủy transfer và server dọn tài nguyên đúng hạn.
+1. Small payload fitting inside a single frame.
+2. Large payload forcing fragmentation and reassembling accurately.
+3. Payloads exceeding max frame or max reassembled payload are rejected.
+4. Multiple concurrent large payloads to measure peak heap/direct memory.
+5. Slow consumer to verify demand and that buffers do not grow unbounded.
+6. Oversized metadata or metadata with too many entries.
+7. Compressed payload with an abnormal decompression ratio.
+8. Disconnecting mid-fragment sequence and verifying error/resumption behavior.
+9. Out-of-order upload chunks, duplicate sequences, bad checksums, and missing final chunk.
+10. Client cancels transfer and server cleans up resources on time.
 
-Đo cả warm-up và tải kéo dài. Một bài test gửi một payload lớn rồi kết thúc chưa bộc lộ memory leak do buffer chưa được release hoặc transfer tạm chưa được dọn. Với Netty, nên quan sát cả heap và direct memory vì ByteBuf có thể sử dụng bộ nhớ ngoài heap.
+Measure both warm-up and sustained load. A test that sends one large payload and exits will not expose memory leaks from unreleased buffers or uncleaned temporary transfers. With Netty, observe both heap and direct memory because `ByteBuf` can use off-heap memory.
 
-## 14. Quy tắc thiết kế
+## 14. Design Rules
 
-1. Dùng RSocket fragmentation để phù hợp giới hạn frame; không xem nó là application-level streaming.
-2. Đặt giới hạn frame, payload sau reassembly và metadata riêng biệt.
-3. Ước lượng peak memory theo số request đồng thời, fragment, payload đã ghép, object decode và queue downstream.
-4. Dùng request-stream/request-channel với chunk nghiệp vụ cho file hoặc dữ liệu lớn cần xử lý từng phần.
-5. Thiết kế transfer ID, sequence/offset, checksum, acknowledgment và expiry cho chunk protocol.
-6. Dùng `REQUEST_N` để điều tiết số payload, đồng thời giới hạn byte, concurrency và buffer.
-7. Giới hạn dữ liệu sau giải nén và độ phức tạp của decoder.
-8. Giải phóng buffer, xử lý cancellation và dọn transfer dở dang.
-9. Đo heap, direct memory, reassembly latency và số fragment dưới tải thực tế.
-10. Từ chối payload vượt giới hạn sớm với mã lỗi ổn định và log an toàn.
+1. Use RSocket fragmentation to fit frame limits; do not treat it as application-level streaming.
+2. Set separate limits for frames, post-reassembly payloads, and metadata.
+3. Estimate peak memory based on concurrent requests, fragments, reassembled payloads, decoded objects, and downstream queues.
+4. Use request-stream/request-channel with business chunks for files or large data needing incremental processing.
+5. Design transfer IDs, sequence/offset, checksums, acknowledgments, and expiry for chunk protocols.
+6. Use `REQUEST_N` to throttle payload counts while separately bounding bytes, concurrency, and buffers.
+7. Bound decompressed data and decoder complexity.
+8. Release buffers, handle cancellation, and clean up incomplete transfers.
+9. Measure heap, direct memory, reassembly latency, and fragment counts under realistic load.
+10. Reject oversized payloads early with stable error codes and safe logs.
 
-Fragmentation giúp RSocket truyền một payload lớn qua các frame có kích thước phù hợp, nhưng receiver vẫn có thể phải giữ và ghép toàn bộ payload trước khi ứng dụng xử lý. Muốn kiểm soát bộ nhớ và độ trễ, cần giới hạn payload logic, số request đồng thời, metadata, decoder và buffer. Với dữ liệu rất lớn, application-level chunking kết hợp request-stream hoặc request-channel, backpressure và kiểm tra tính toàn vẹn là lựa chọn phù hợp hơn.
+Fragmentation helps RSocket transmit a large payload across appropriately sized frames, yet the receiver may still have to retain and reassemble the entire payload before application processing. To control memory and latency, limit logical payloads, concurrent requests, metadata, decoders, and buffers. For very large data, application-level chunking combined with request-stream or request-channel, backpressure, and integrity checks is the more suitable choice.

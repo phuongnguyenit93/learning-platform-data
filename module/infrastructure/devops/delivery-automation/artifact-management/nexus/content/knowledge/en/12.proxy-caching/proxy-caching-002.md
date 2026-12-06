@@ -1,280 +1,280 @@
-# Hiểu thời hạn bộ nhớ đệm component và metadata trong Nexus Repository
+# Understanding Component and Metadata Cache Expiration in Nexus Repository
 
-## 1. Bối cảnh: vì sao artifact mới chưa xuất hiện?
+## 1. Context: Why Hasn't a New Artifact Appeared Yet?
 
-**Sonatype Nexus Repository** thường được triển khai làm điểm truy cập duy nhất cho Maven, Gradle, npm, Docker và các hệ sinh thái artifact khác. Các **proxy repository** của Nexus tải và lưu bản sao nội dung từ một **remote repository** (upstream) để giảm độ trễ, băng thông và số request ra bên ngoài.
+**Sonatype Nexus Repository** is commonly deployed as a single access point for Maven, Gradle, npm, Docker, and other artifact ecosystems. Nexus **proxy repositories** download and store copies of content from a **remote repository** (upstream) to reduce latency, bandwidth usage, and external requests.
 
-Lợi ích của cache cũng tạo ra những câu hỏi vận hành:
+The benefits of caching also raise operational questions:
 
-- Một phiên bản vừa được publish vào upstream, nhưng CI tải qua Nexus vẫn nhận `404 Not Found`.
-- `maven-metadata.xml` hoặc danh sách version vẫn cũ, dù artifact mới đã tồn tại ở remote.
-- Một Docker tag đã được cập nhật ở registry upstream, nhưng `docker pull` qua Nexus vẫn trả manifest cũ.
-- Nexus còn phục vụ một JAR cũ dù upstream đã ghi đè cùng một version.
-- Quản trị viên bấm **Invalidate Cache** nhưng dung lượng blob store không giảm.
+- A new version was just published upstream, yet CI downloading through Nexus still receives `404 Not Found`.
+- `maven-metadata.xml` or the version list remains stale, even though the new artifact exists on the remote.
+- A Docker tag was updated on the upstream registry, yet `docker pull` via Nexus still returns the old manifest.
+- Nexus still serves an old JAR even though the upstream overwrote the same version.
+- An administrator clicks **Invalidate Cache**, yet blob store disk usage does not decrease.
 
-Các hiện tượng trên có thể liên quan đến **hai thời hạn cache chính**: **Maximum component age** và **Maximum metadata age**. Để xử lý đầy đủ trường hợp không tìm thấy artifact, cần hiểu thêm **Negative Cache / Not Found Cache TTL**. Chúng là các thiết lập **trên từng proxy repository**, không phải cơ chế retention hay backup.
+These behaviors can involve **two primary cache expiration settings**: **Maximum component age** and **Maximum metadata age**. To handle missing-artifact scenarios completely, you also need to understand **Negative Cache / Not Found Cache TTL**. These are **per-proxy-repository** settings, not retention or backup mechanisms.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, người đọc có thể:
+After this lesson, the reader will be able to:
 
-1. Phân biệt *component*, *metadata* và *kết quả không tìm thấy* trong cache.
-2. Giải thích được ý nghĩa của `-1`, `0` và các giá trị dương tính bằng **phút**.
-3. Dự đoán khi nào Nexus phục vụ bản cache, khi nào revalidate hoặc hỏi lại remote.
-4. Cấu hình thời hạn phù hợp cho Maven release, Maven snapshot, npm và Docker.
-5. Chọn giữa **đợi hết TTL**, **Invalidate Cache**, chỉnh cấu hình hay điều tra client cache, thay vì xóa dữ liệu thủ công.
+1. Distinguish *component*, *metadata*, and *not-found results* in the cache.
+2. Explain the meaning of `-1`, `0`, and positive values measured in **minutes**.
+3. Predict when Nexus serves a cached copy versus when it revalidates or re-queries the remote.
+4. Configure appropriate expiration settings for Maven releases, Maven snapshots, npm, and Docker.
+5. Choose between **waiting for TTL expiration**, **Invalidate Cache**, adjusting configuration, or investigating client caches instead of manually deleting data.
 
-> **Phạm vi:** Bài tập trung vào **proxy repository của Nexus Repository 3**, trong phạm vi vận hành lưu trữ và phân phối artifact phục vụ CI/CD. Hành vi chính xác có thể phụ thuộc format, phiên bản Nexus, remote server, group repository và client. Các giá trị đề xuất là **điểm khởi đầu để đo lường**, không phải cấu hình tối ưu bắt buộc cho mọi tổ chức.
+> **Scope:** This lesson focuses on **Nexus Repository 3 proxy repositories** within the scope of artifact storage and distribution operations for CI/CD. Exact behavior may depend on format, Nexus version, remote server, group repository, and client. Suggested values are **starting points for measurement**, not mandatory optimal settings for every organization.
 
-## 2. Sơ đồ đường đi của một request
+## 2. Request Path Diagram
 
 ```mermaid
 flowchart LR
-    C["Maven / Gradle / npm / Docker"] --> G["Nexus group<br/>ví dụ maven-public"]
+    C["Maven / Gradle / npm / Docker"] --> G["Nexus group<br/>e.g., maven-public"]
     G --> H["Nexus hosted<br/>maven-releases"]
     G --> P["Nexus proxy<br/>maven-central"]
     P --> CACHE[("Cache: blobs, metadata,<br/>not-found records")]
-    P -->|"Miss / cần revalidate"| U["Upstream registry"]
-    U -->|"Component, metadata,<br/>404 hoặc lỗi"| P
+    P -->|"Miss / needs revalidation"| U["Upstream registry"]
+    U -->|"Component, metadata,<br/>404, or error"| P
 ```
 
-Đối với một **proxy repository**:
+For a **proxy repository**:
 
-1. Client gửi request đến Nexus (có thể qua group).
-2. Nexus xem nội dung hoặc trạng thái tương ứng đã được cache hay chưa.
-3. Nếu có cache hợp lệ theo thiết lập và điều kiện của format, Nexus có thể trả dữ liệu mà **không gửi request tới upstream**.
-4. Nếu nội dung chưa được cache hoặc đã đến thời điểm phải kiểm tra lại, Nexus có thể liên hệ remote để lấy mới hoặc **revalidate** dữ liệu đang lưu.
-5. Nexus phục vụ client từ cache khi thích hợp và cập nhật trạng thái cache.
+1. The client sends a request to Nexus (possibly through a group).
+2. Nexus checks whether the corresponding content or status is already cached.
+3. If a valid cache entry exists according to settings and format rules, Nexus can return the data **without sending a request to the upstream**.
+4. If the content is not yet cached or has reached the age where rechecking is required, Nexus may contact the remote to fetch a new copy or **revalidate** stored data.
+5. Nexus serves the client from the cache when appropriate and updates the cache state.
 
-**Một lần “hết hạn” không đồng nghĩa “tự động xóa file” hoặc “tự tải lại ngay”.** Thông thường revalidation diễn ra khi có request liên quan sau thời hạn; Nexus không nhất thiết chủ động quét và tải lại mọi artifact vào đúng thời điểm TTL kết thúc.
+**“Expiration” does not mean “automatic file deletion” or “immediate background re-download.”** Revalidation typically occurs when a relevant request arrives after the age limit; Nexus does not necessarily scan and re-download every artifact proactively the moment a TTL expires.
 
-### Ba loại dữ liệu cần phân biệt
+### Three Data Types to Distinguish
 
-| Loại | Ví dụ | Câu hỏi cache trả lời |
+| Type | Examples | Question the Cache Answers |
 |---|---|---|
-| **Component / artifact content** | JAR/POM, npm tarball, Docker manifest hoặc layer (tùy cách format phân loại) | “Bản component đã lưu có cần hỏi remote xem nó đổi chưa?” |
-| **Metadata** | Maven `maven-metadata.xml`, danh sách phiên bản npm, thông tin index/manifest theo format | “Danh sách version/thuộc tính package có cần làm mới không?” |
-| **Negative result** | Remote trả `404` cho một tên phiên bản hoặc đường dẫn | “Có nên hỏi lại remote về thứ trước đó đã được xác nhận không tồn tại?” |
+| **Component / artifact content** | JAR/POM, npm tarball, Docker manifest or layer (depending on format classification) | “Does the stored component need to check the remote to see if it changed?” |
+| **Metadata** | Maven `maven-metadata.xml`, npm version list, format-specific index/manifest info | “Does the version list / package attributes need to be refreshed?” |
+| **Negative result** | Remote returned `404` for a version name or path | “Should we ask the remote again about something previously confirmed not to exist?” |
 
-Không nên dựa vào phần mở rộng tệp để tự quyết định chắc chắn thành phần nào là component hoặc metadata của mọi format. Nexus có xử lý **đặc thù định dạng**, ví dụ Maven metadata có thể chịu tương tác của cả hai thiết lập tuổi cache. Khi cần chẩn đoán chính xác, đối chiếu request URL và tài liệu của format/release đang chạy.
+Do not rely solely on file extensions to assume which items count as components versus metadata across all formats. Nexus applies **format-specific handling**—for example, Maven metadata can be affected by interactions between both cache age settings. When exact diagnosis is needed, check the request URL and documentation for the running format/release.
 
 ## 3. Maximum Component Age
 
-**Maximum component age** là số phút tối đa Nexus cho phép một **component đã được cache** tồn tại trước khi *cần kiểm tra xem upstream có phiên bản nội dung bị thay đổi hay không*, khi có request phù hợp.
+**Maximum component age** is the maximum number of minutes Nexus allows a **cached component** to exist before *checking whether the upstream has a modified version of that content*, when an eligible request arrives.
 
-Ví dụ: một proxy Maven đã lưu `com/acme/lib/1.2.0/lib-1.2.0.jar`. Nếu remote luôn phát hành release **bất biến**, kiểm tra lại nội dung JAR trong mọi lượt tải không đem lại nhiều giá trị, nhưng lại tăng chi phí HTTP và có thể gây rate limit.
+For example, a Maven proxy has stored `com/acme/lib/1.2.0/lib-1.2.0.jar`. If the remote always publishes **immutable** releases, rechecking the JAR contents on every download adds little value while increasing HTTP overhead and risking rate limits.
 
-### Giá trị đặc biệt
+### Special Values
 
-| Giá trị | Ý nghĩa | Khi nào cân nhắc |
+| Value | Meaning | When to Consider |
 |---|---|---|
-| `-1` | **Không kiểm tra remote để tìm bản component đã cache bị redeploy**; ưu tiên phục vụ bản đã lưu | Release bất biến, artifact gắn digest/bất biến; chấp nhận rằng nội dung ghi đè bất thường sẽ không tự thấy |
-| `0` | **Kiểm tra khả năng component thay đổi ở mỗi request phù hợp** | Điều tra ngắn hạn hoặc upstream cho phép redeploy; tạo thêm tải mạng |
-| `60` | Sau khoảng 60 phút tuổi cache, request tiếp theo có thể kích hoạt kiểm tra remote | Kho nội bộ có khả năng ghi đè và cần độ mới cao |
-| `1440` | Một ngày (24 giờ) | Mốc mặc định thường gặp cho proxy có nội dung thay đổi |
+| `-1` | **Do not check remote for redeployed versions of an already-cached component**; prefer serving the stored copy | Immutable releases, digest-pinned/immutable artifacts; accepts that anomalous overwrites will not be automatically detected |
+| `0` | **Check for component changes on every eligible request** | Short-term investigation or upstreams that allow redeployments; adds network load |
+| `60` | After roughly 60 minutes of cache age, the next request may trigger a remote check | Internal repos where overwrites are possible and high freshness is needed |
+| `1440` | One day (24 hours) | Common default for proxies with mutable content |
 
-**Chú ý:** `-1` không có nghĩa Nexus *không bao giờ tải component mới*. Khi client yêu cầu một **component chưa cache** và metadata/negative cache cho phép nhận diện nó, Nexus vẫn có thể tải component mới từ upstream. `-1` chỉ vô hiệu hóa việc kiểm tra lại **nội dung đã lưu** vì upstream có thể đã redeploy cùng tọa độ.
+**Note:** `-1` does not mean Nexus *never downloads new components*. When a client requests an **uncached component** and metadata/negative cache allow discovering it, Nexus can still download the new component from upstream. `-1` only disables rechecking **already-stored content** in case the upstream redeployed at the same coordinates.
 
-### Ví dụ theo dòng thời gian
+### Timeline Example
 
-Giả sử component tuổi tối đa **60 phút**:
+Suppose Maximum component age is **60 minutes**:
 
 ```text
-09:00  Client A tải app-1.0.jar lần đầu
-       → Nexus lấy từ remote, lưu cache và trả client.
+09:00  Client A downloads app-1.0.jar for the first time
+       → Nexus fetches from remote, caches it, and returns to client.
 
-09:15  Client B tải lại cùng URL
-       → Cache còn trong thời hạn, thường trả bản lưu.
+09:15  Client B requests the same URL again
+       → Cache is still within age limit; stored copy is typically returned.
 
-09:35  Upstream ghi đè app-1.0.jar (không khuyến nghị với release).
-       → Nexus không tự nhận biết ngay chỉ vì upstream thay đổi.
+09:35  Upstream overwrites app-1.0.jar (not recommended for releases).
+       → Nexus does not detect this immediately just because upstream changed.
 
-10:01  Client C tải cùng URL
-       → Đã quá component age 60 phút; request có thể
-         kích hoạt kiểm tra/revalidation với remote.
-       → Nếu phát hiện thay đổi, Nexus có thể lấy bản mới.
+10:01  Client C requests the same URL
+       → 60-minute component age has elapsed; request may
+         trigger check/revalidation with remote.
+       → If a change is detected, Nexus can fetch the new copy.
 ```
 
-Mốc thời gian ở trên minh họa điều kiện kiểm tra, **không cam kết** một request mạng phát sinh chính xác lúc 10:01. Remote có thể hỗ trợ hoặc không hỗ trợ conditional request, Nexus có thể gặp lỗi mạng, và một số loại metadata chịu quy tắc phối hợp khác.
+The timestamps above illustrate the check condition, **not a guarantee** that a network request fires at exactly 10:01. The remote may or may not support conditional requests, Nexus may encounter network errors, and certain metadata types follow combined rules.
 
-### Nên đặt bao nhiêu?
+### What Value Should You Set?
 
-Với **Maven release bất biến**, tài liệu Sonatype khuyến nghị `-1` để tránh yêu cầu kiểm tra nội dung đã cache. Với một upstream **cho phép redeploy**, cần chọn số phút dương hoặc `0` theo mức chấp nhận stale data và lượng request. Với **Docker tag có thể di chuyển**, việc giữ bản cache mãi mãi không phù hợp nếu người dùng phải luôn nhận nội dung mới theo cùng tag; ngược lại, image tham chiếu bằng digest thường phù hợp tư duy bất biến.
+For **immutable Maven releases**, Sonatype documentation recommends `-1` to avoid checking already-cached content. For an upstream that **allows redeployments**, choose a positive number of minutes or `0` based on stale-data tolerance and request volume. For **mutable Docker tags**, keeping cached copies forever is unsuitable if users must always receive new content under the same tag; conversely, images referenced by digest naturally fit the immutable model.
 
-Nguồn: [How should I configure Proxy Repository Cache setting?](https://support.sonatype.com/hc/en-us/articles/115010182627-How-should-I-configure-Proxy-Repository-Cache-setting), [Configurable Repository Fields](https://help.sonatype.com/en/configurable-repository-fields.html).
+Sources: [How should I configure Proxy Repository Cache setting?](https://support.sonatype.com/hc/en-us/articles/115010182627-How-should-I-configure-Proxy-Repository-Cache-setting), [Configurable Repository Fields](https://help.sonatype.com/en/configurable-repository-fields.html).
 
 ## 4. Maximum Metadata Age
 
-**Maximum metadata age** xác định khoảng thời gian, tính bằng **phút**, mà Nexus có thể sử dụng **metadata đã cache** trước khi hỏi upstream để cập nhật phiên bản/thông tin package, khi có request liên quan.
+**Maximum metadata age** defines the duration, in **minutes**, that Nexus may use **cached metadata** before querying the upstream for updated version/package information when a relevant request arrives.
 
-Metadata thường quyết định client **biết được version mới nào tồn tại**, trong khi component là dữ liệu phải tải cho version đó. Vì vậy có thể gặp trường hợp:
+Metadata usually determines which **new versions clients can see**, whereas components are the payload downloaded for those versions. Thus you may see cases where:
 
-- Nexus có khả năng tải JAR mới khi biết URL, nhưng danh sách version trong `maven-metadata.xml` còn cũ.
-- npm client chưa nhìn thấy dist-tag hoặc version mới vì metadata cache chưa được làm mới.
-- Docker client chưa nhận ra manifest/tag mới theo cơ chế cache của proxy.
+- Nexus can download a new JAR if given its direct URL, yet the version list in `maven-metadata.xml` is still old.
+- An npm client does not yet see a new dist-tag or version because the metadata cache has not refreshed.
+- A Docker client has not picked up a new manifest/tag under the proxy's caching rules.
 
-### Giá trị đặc biệt
+### Special Values
 
-| Giá trị | Ý nghĩa | Rủi ro/đánh đổi |
+| Value | Meaning | Risks / Trade-offs |
 |---|---|---|
-| `-1` | **Không tự kiểm tra metadata mới từ upstream** | Có thể không phát hiện version mới, nên hiếm khi phù hợp kho được cập nhật |
-| `0` | Yêu cầu kiểm tra metadata theo mỗi request thích hợp | Độ mới cao nhưng tốn round-trip và dễ vượt hạn mức remote |
-| `5`, `15` hoặc `60` | Cho phép metadata cũ trong khoảng phút tương ứng | Cân bằng độ mới với hiệu năng |
-| `1440` | 24 giờ, cấu hình mặc định phổ biến | Ít request hơn nhưng có thể chậm thấy version mới tới khoảng một ngày |
+| `-1` | **Do not automatically check upstream for new metadata** | May never discover new versions, so rarely appropriate for updated repositories |
+| `0` | Check metadata on every eligible request | High freshness, but costly round-trips and easy to hit remote rate limits |
+| `5`, `15`, or `60` | Allow metadata to stay cached for the specified minutes | Balances freshness against performance |
+| `1440` | 24 hours, common default configuration | Fewer requests, but discovering new versions can lag by up to roughly a day |
 
-**Khác biệt quan trọng:**
+**Key distinction:**
 
-> Component age chủ yếu trả lời: **“Nội dung của version đã cache có thay đổi không?”**
+> Component age primarily answers: **“Has the content of an already-cached version changed?”**
 >
-> Metadata age trả lời: **“Có thông tin version/package mới hoặc thay đổi metadata nào trên upstream không?”**
+> Metadata age answers: **“Are there new version/package entries or metadata changes on the upstream?”**
 
-Tài liệu Nexus nêu một ngoại lệ cần nhớ: **đối với component metadata, Nexus tôn trọng giá trị lớn hơn giữa Maximum component age và Maximum metadata age trước khi kiểm tra lại**. Vì vậy không nên suy đoán đặt metadata age = `0` luôn khiến **mọi URL metadata** được làm mới ở mỗi lượt đọc nếu component age vẫn cao. Hãy xem đường dẫn và format cụ thể, thử hành vi trên hệ thống đang dùng.
+Nexus documentation notes an important exception to remember: **for component metadata, Nexus honors the greater of Maximum component age and Maximum metadata age before rechecking**. Therefore, do not assume setting metadata age = `0` always refreshes **every metadata URL** on every read if component age remains high. Inspect the specific path and format, and test behavior on your running instance.
 
-Ví dụ:
+Examples:
 
-| Component age | Metadata age | Nhận xét |
+| Component Age | Metadata Age | Remarks |
 |---|---|---|
-| `-1` | `1440` | Phù hợp proxy release bất biến: không revalidate JAR cũ, vẫn định kỳ hỏi version mới |
-| `-1` | `0` | Không revalidate component đã cache, nhưng kiểm tra metadata phiên bản mới rất thường xuyên |
-| `1440` | `0` | Có thể chưa thấy component metadata cập nhật như mong đợi do quy tắc **lấy tuổi lớn hơn** |
-| `60` | `60` | Hạn chế cửa sổ stale khoảng một giờ ở các nhánh cache liên quan |
-| `0` | `0` | Tối đa độ mới bằng kiểm tra thường xuyên, nhưng nhiều request và tăng độ trễ |
+| `-1` | `1440` | Good for immutable release proxies: never revalidate old JARs, periodically check for new versions |
+| `-1` | `0` | Do not revalidate cached components, but check new-version metadata very frequently |
+| `1440` | `0` | Component metadata may not update as expected due to the **greater-age** rule |
+| `60` | `60` | Bounds the stale window to roughly one hour across related cache paths |
+| `0` | `0` | Maximizes freshness via frequent checks, but increases requests and latency |
 
-Đây là mô hình để **lựa chọn và thử nghiệm**, không phải hàm tính thời gian thực một cách tuyệt đối: giá trị `-1` là sentinel (vô hiệu hóa component recheck), không phải một số tuổi âm dùng trực tiếp như phép toán thông thường.
+This is a model for **selection and testing**, not a strict real-time arithmetic formula: `-1` is a sentinel value (disabling component rechecks), not a negative age used directly in ordinary subtraction.
 
-### Ví dụ: phiên bản mới đã phát hành nhưng CI chưa thấy
+### Example: New Version Published, Yet CI Does Not See It
 
-Giả sử Maven proxy có metadata age = **1440 phút**:
+Suppose a Maven proxy has metadata age = **1440 minutes**:
 
 ```text
-Thứ Hai 08:00  Nexus fetch danh sách version từ upstream: 1.0, 1.1.
-Thứ Hai 09:30  Upstream publish version 1.2.
-Thứ Hai 10:00  CI yêu cầu metadata qua Nexus.
-                  Nexus có thể trả metadata còn hợp lệ (chưa có 1.2).
-Thứ Ba 08:05  CI yêu cầu lại metadata qua Nexus.
-                  Metadata đã quá tuổi → Nexus có thể revalidate.
-                  Nếu upstream truy cập được, version 1.2 sẽ xuất hiện.
+Monday 08:00   Nexus fetches version list from upstream: 1.0, 1.1.
+Monday 09:30   Upstream publishes version 1.2.
+Monday 10:00   CI requests metadata via Nexus.
+                  Nexus may return valid cached metadata (without 1.2).
+Tuesday 08:05  CI requests metadata via Nexus again.
+                  Metadata age has expired → Nexus can revalidate.
+                  If upstream is reachable, version 1.2 appears.
 ```
 
-Không nên kết luận “repository hỏng” chỉ vì version mới chưa hiển thị trong một **cửa sổ metadata cache hợp lệ**. Nếu yêu cầu phát hành nội bộ đòi hỏi thấy ngay, hãy chọn TTL thấp hơn cho proxy nội bộ, hoặc **Invalidate Cache** trên đúng proxy khi cần xử lý một lần. Đồng thời kiểm tra **negative cache** nếu trước đó đã yêu cầu version 1.2 và nhận 404.
+Do not conclude “the repository is broken” just because a new version does not appear within a **valid metadata cache window**. If internal release requirements demand immediate visibility, choose a lower TTL for the internal proxy, or use **Invalidate Cache** on that exact proxy for one-off handling. Also check the **negative cache** if version 1.2 was previously requested and returned 404.
 
-Nguồn: [Configurable Repository Fields](https://help.sonatype.com/en/configurable-repository-fields.html), [Repository Types](https://help.sonatype.com/en/repository-types.html).
+Sources: [Configurable Repository Fields](https://help.sonatype.com/en/configurable-repository-fields.html), [Repository Types](https://help.sonatype.com/en/repository-types.html).
 
-## 5. Negative Cache: Not Found Cache Enabled và TTL
+## 5. Negative Cache: Not Found Cache Enabled and TTL
 
-Cache không chỉ giữ artifact **tồn tại**. Khi upstream trả **404 Not Found** cho một đường dẫn hoặc component, Nexus có thể lưu một *negative cache entry*: kết luận “không tìm thấy tại thời điểm kiểm tra” và không hỏi lại remote cho các request tương ứng trong thời hạn cấu hình.
+The cache does not only hold artifacts that **exist**. When an upstream returns **404 Not Found** for a path or component, Nexus can store a *negative cache entry*: recording “not found at the time of check” and avoiding re-querying the remote for matching requests during the configured window.
 
-Các thiết lập thường có trong proxy repository:
+Settings commonly found in a proxy repository:
 
-- **Not Found Cache Enabled**: có bật lưu kết quả không tìm thấy hay không.
-- **Not Found Cache TTL**: số phút giữ kết quả 404; **1440 phút (24 giờ)** là mặc định thường gặp.
+- **Not Found Cache Enabled**: whether to cache not-found results.
+- **Not Found Cache TTL**: minutes to retain a 404 result; **1440 minutes (24 hours)** is a common default.
 
-### Ví dụ thực tế
+### Practical Example
 
 ```text
-10:00  CI yêu cầu com.acme:lib:2.0.0 (chưa tồn tại upstream).
-       Upstream trả 404; Nexus lưu negative cache.
+10:00  CI requests com.acme:lib:2.0.0 (not yet on upstream).
+       Upstream returns 404; Nexus stores negative cache entry.
 
-10:05  Team release publish com.acme:lib:2.0.0 lên upstream.
+10:05  Release team publishes com.acme:lib:2.0.0 to upstream.
 
-10:10  CI thử lại chính path cũ.
-       Nexus có thể tiếp tục trả 404 theo negative cache.
+10:10  CI retries the exact same path.
+       Nexus may continue returning 404 from negative cache.
 
-10:15  Operator Invalidate Cache đúng proxy.
-       Negative cache bị xóa.
+10:15  Operator runs Invalidate Cache on that specific proxy.
+       Negative cache is cleared.
 
-10:16  CI thử lại và Nexus có thể truy vấn upstream,
-       lấy artifact nếu metadata/URL, quyền và upstream đều đúng.
+10:16  CI retries and Nexus can query upstream,
+       retrieving the artifact if metadata/URL, permissions, and upstream are valid.
 ```
 
-Nếu negative TTL = 1440 và không chủ động invalidate, kết quả không tìm thấy có thể tồn tại tới khi TTL hết, **mặc dù artifact đã có trên upstream**.
+If negative TTL = 1440 and no manual invalidation is run, the not-found result can persist until the TTL expires, **even though the artifact already exists on the upstream**.
 
-### Không nhầm với component/metadata age
+### Do Not Confuse with Component/Metadata Age
 
-| Loại cache | Thứ đã biết | Khi nào kiểm tra lại? |
+| Cache Type | What Is Known | When Is It Rechecked? |
 |---|---|---|
-| Component | Nội dung **đã có** trong proxy | Theo component age; `-1` có thể không kiểm tra lại bản redeploy |
-| Metadata | Thông tin phiên bản/index **đã có** | Theo metadata age và quy tắc format liên quan |
-| Negative | Đường dẫn/component **trước đó không tìm thấy** | Theo Not Found Cache TTL hoặc khi invalidate |
+| Component | Content that **already exists** in the proxy | Per component age; `-1` may skip checking redeployments |
+| Metadata | Version/index info that **already exists** | Per metadata age and relevant format rules |
+| Negative | Path/component **previously not found** | Per Not Found Cache TTL or upon invalidation |
 
-**Một điểm quan trọng:** negative cache được thiết kế để giảm số request lặp lại đối với những thứ không tồn tại, giúp tránh rate limiting. Đừng tắt negative cache toàn bộ proxy chỉ để xử lý một version mới phát hành; hãy thử invalidate đúng repository hoặc chọn TTL nhỏ hơn khi upstream nội bộ thực sự cập nhật thường xuyên.
+**Important point:** negative caching is designed to reduce repeated requests for nonexistent items, helping prevent rate limiting. Do not disable negative caching across an entire proxy just to work around one newly published version; instead, invalidate the specific repository or choose a lower TTL when an internal upstream genuinely updates frequently.
 
-Không giả định mọi lỗi 401, 403, timeout hoặc 5xx đều được lưu như 404. Những lỗi này cần điều tra authentication, proxy networking hoặc trạng thái remote. Nếu Nexus đang **Blocked** hoặc **Auto-blocked**, khả năng lấy nội dung mới từ upstream cũng bị ảnh hưởng dù TTL đã hết.
+Do not assume 401, 403, timeouts, or 5xx errors are cached the same way as 404. Those errors require investigating authentication, proxy networking, or remote health. If Nexus is **Blocked** or **Auto-blocked**, fetching new content from upstream is also affected even after TTLs expire.
 
-Nguồn: [How should I configure Proxy Repository Cache setting?](https://support.sonatype.com/hc/en-us/articles/115010182627-How-should-I-configure-Proxy-Repository-Cache-setting), [Configurable Repository Fields](https://help.sonatype.com/en/configurable-repository-fields.html).
+Sources: [How should I configure Proxy Repository Cache setting?](https://support.sonatype.com/hc/en-us/articles/115010182627-How-should-I-configure-Proxy-Repository-Cache-setting), [Configurable Repository Fields](https://help.sonatype.com/en/configurable-repository-fields.html).
 
-## 6. So sánh trong một bảng tổng hợp
+## 6. Summary Comparison Table
 
-| Thuộc tính | Maximum Component Age | Maximum Metadata Age | Not Found Cache TTL |
+| Property | Maximum Component Age | Maximum Metadata Age | Not Found Cache TTL |
 |---|---|---|---|
-| Phạm vi | **Proxy repository** | **Proxy repository** | **Proxy repository** (khi negative cache bật) |
-| Lưu điều gì? | Component đã từng tải về | Metadata/index/version list đã tải | Kết luận remote trả 404 |
-| Đơn vị | Phút | Phút | Phút |
-| Mặc định thường gặp | `1440` | `1440` | `1440` |
-| `0` | Kiểm tra component đổi ở mỗi request thích hợp | Kiểm tra metadata thường xuyên | Cần đối chiếu UI/release; dùng disable/invalidate theo cách chính thức nếu cần bỏ negative cache |
-| `-1` | Không revalidate component đã cache | Không revalidate metadata để biết version mới | Không giả định cùng ngữ nghĩa với hai trường kia |
-| Khi quá tuổi | Revalidate khi có request liên quan | Hỏi lại upstream để cập nhật metadata khi có request liên quan | Cho phép hỏi lại đường dẫn từng 404 |
-| Không đồng nghĩa | Xóa component khỏi blob store | Xóa metadata khỏi storage | Xóa artifact thật |
-| Tác động nếu quá thấp | Nhiều request, latency, dễ gặp upstream rate limit | Tăng truy vấn upstream, tăng chi phí | Nhiều request 404 lặp lại |
-| Tác động nếu quá cao | Chậm thấy bản redeploy cùng version/tag | Chậm thấy version mới | Chậm thấy asset mới từng nhận 404 |
+| Scope | **Proxy repository** | **Proxy repository** | **Proxy repository** (when negative cache is enabled) |
+| What does it cache? | Previously downloaded components | Downloaded metadata/indexes/version lists | Conclusion that remote returned 404 |
+| Unit | Minutes | Minutes | Minutes |
+| Common default | `1440` | `1440` | `1440` |
+| `0` | Check component changes on each eligible request | Check metadata frequently | Check UI/release behavior; use official disable/invalidate if negative caching must be bypassed |
+| `-1` | Do not revalidate cached components | Do not revalidate metadata for new versions | Do not assume identical semantics to the other two fields |
+| Upon expiration | Revalidates when a relevant request arrives | Re-queries upstream to update metadata on relevant request | Allows re-querying previously 404 paths |
+| Does NOT mean | Deleting components from the blob store | Deleting metadata from storage | Deleting actual artifacts |
+| Impact if too low | More requests, latency, higher risk of upstream rate limits | Increased upstream queries, higher cost | Repeated 404 queries |
+| Impact if too high | Delayed detection of redeployed same version/tag | Delayed visibility of new versions | Delayed visibility of newly added assets that previously 404'd |
 
-### Quy tắc vận hành
+### Operational Rules
 
-1. **Không dùng cache age làm cleanup policy.** Các trường này quản lý độ mới của dữ liệu proxy, không đặt lịch thu hồi dung lượng.
-2. **Không chỉnh cùng lúc cả ba TTL mà không đo baseline.** Khi thay đồng thời, khó xác định nguyên nhân nếu rate limit hoặc độ trễ tăng.
-3. **Không dùng `0` cho mọi repository theo mặc định.** Hiệu năng của Nexus phụ thuộc mạnh vào việc giảm request tới upstream.
-4. **Không dùng `-1` cho metadata thường xuyên xuất hiện phiên bản mới**, trừ khi đó là nhu cầu cố ý và có cơ chế refresh khác.
-5. **Luôn kiểm tra cache ở client và group.** Ngay cả khi Nexus đã refresh, Maven/Gradle/npm/Docker client hoặc group metadata có thể tạo thêm độ trễ quan sát.
+1. **Do not use cache age as a cleanup policy.** These fields govern proxy data freshness, not storage reclamation scheduling.
+2. **Do not change all three TTLs at once without measuring a baseline.** Changing them simultaneously makes it hard to pinpoint the cause if rate limits or latency increase.
+3. **Do not default all repositories to `0`.** Nexus performance depends heavily on reducing upstream requests.
+4. **Do not use `-1` for metadata where new versions appear frequently**, unless intentional and backed by another refresh mechanism.
+5. **Always check client and group caches.** Even after Nexus refreshes, Maven/Gradle/npm/Docker clients or group metadata can introduce observed delays.
 
-## 7. Tác động lên Maven, npm và Docker
+## 7. Impact on Maven, npm, and Docker
 
-### 7.1. Maven và Gradle: release so với snapshot
+### 7.1. Maven and Gradle: Releases vs. Snapshots
 
-Với Maven release bất biến (ví dụ `com.acme:orders-sdk:3.2.0`), việc lấy lại cùng JAR chỉ để kiểm tra upstream có ghi đè hay không thường lãng phí. Trong khi đó Maven metadata cho biết **version mới 3.3.0** đã xuất hiện hay chưa.
+For immutable Maven releases (e.g., `com.acme:orders-sdk:3.2.0`), re-fetching the same JAR just to check if upstream overwrote it is usually wasteful. Meanwhile, Maven metadata indicates whether a **new version 3.3.0** has appeared.
 
-Một mẫu cấu hình thường phù hợp cho **Maven Central hoặc upstream release bất biến**:
+A configuration pattern typically suitable for **Maven Central or immutable release upstreams**:
 
 ```text
 Maximum Component Age = -1
 Maximum Metadata Age  = 1440
-Not Found Cache TTL   = 1440 (nếu phù hợp)
+Not Found Cache TTL   = 1440 (if appropriate)
 ```
 
-Điều này **không** đồng nghĩa release mới chỉ được xuất hiện đúng mỗi 24 giờ: TTL quyết định tính hợp lệ của dữ liệu cache đã có; nếu một đường dẫn chưa từng được cache và không bị negative cache, request có thể vẫn lấy mới.
+This does **not** mean new releases only appear every 24 hours: TTL governs the validity of *already-cached* data; if a path has never been cached and is not negatively cached, a request can still fetch it fresh.
 
-Với **Maven snapshot** trên upstream nội bộ thay đổi thường xuyên, metadata age có thể ngắn hơn, chẳng hạn 5–15 phút hoặc `0` trong môi trường nhanh và đủ năng lực. Snapshot có metadata dạng `maven-metadata.xml` ánh xạ version logic `1.0-SNAPSHOT` sang timestamp/build number. Nếu metadata cũ, client có thể tiếp tục sử dụng bản cũ dù bản mới đã được publish.
+For **Maven snapshots** on a frequently updated internal upstream, metadata age can be shorter—such as 5–15 minutes, or `0` in fast, high-capacity environments. Snapshots use `maven-metadata.xml` to map the logical version `1.0-SNAPSHOT` to a timestamp/build number. If metadata is stale, clients may keep using an older build even though a newer one was published.
 
-Nhưng cần tách **hai lớp cache**:
+However, separate **the two cache layers**:
 
-- **Nexus proxy** quyết định revalidate upstream theo cache age.
-- **Maven client** có update policy / local repository cache; `mvn -U` giúp kiểm tra lại snapshot và release đang thiếu theo cơ chế Maven, nhưng không bắt Nexus bỏ qua TTL proxy.
-- **Gradle client** có cache changing modules; Gradle thường cache các changing dependencies tối đa 24 giờ theo mặc định; `--refresh-dependencies` giúp yêu cầu kiểm tra lại nhưng không ép upstream bỏ qua policy của Nexus.
+- **Nexus proxy** decides upstream revalidation based on cache age.
+- **Maven client** has its own update policy / local repository cache; `mvn -U` forces checking snapshots and missing releases on the Maven side, but does not force Nexus to ignore proxy TTLs.
+- **Gradle client** caches changing modules; Gradle typically caches changing dependencies for up to 24 hours by default; `--refresh-dependencies` requests re-checking, but does not force the upstream to bypass Nexus policies.
 
-Ví dụ khi cần xác minh sau khi điều chỉnh Nexus:
+Examples for verification after tuning Nexus:
 
 ```bash
-# Maven: kiểm tra lại snapshot/metadata phía client.
+# Maven: force recheck of snapshots/metadata on the client side.
 mvn -U -B dependency:resolve
 
-# Gradle: yêu cầu làm mới dependency metadata phía client.
+# Gradle: request refresh of dependency metadata on the client side.
 ./gradlew --refresh-dependencies dependencies \
   --configuration runtimeClasspath
 ```
 
-Không dùng các lệnh này để chữa lỗi sai URL, thiếu quyền đọc, kho proxy bị Blocked hoặc Nexus negative cache chưa hết hạn. Nếu bạn quản lý client build, đừng bắt tất cả pipeline chạy `-U` hoặc `--refresh-dependencies` vô điều kiện; chúng có thể làm giảm hiệu năng và tăng request.
+Do not use these commands to fix wrong URLs, missing read permissions, a Blocked proxy repo, or an unexpired Nexus negative cache. If you manage client builds, avoid forcing every pipeline to run `-U` or `--refresh-dependencies` unconditionally; doing so degrades performance and increases request load.
 
-Nguồn: [Gradle Dependency Caching](https://docs.gradle.org/current/userguide/dependency_caching.html), [Maven Settings Reference](https://maven.apache.org/settings.html).
+Sources: [Gradle Dependency Caching](https://docs.gradle.org/current/userguide/dependency_caching.html), [Maven Settings Reference](https://maven.apache.org/settings.html).
 
-### 7.2. npm: package metadata và tarball
+### 7.2. npm: Package Metadata and Tarballs
 
-Trong npm, cần phân biệt:
+In npm, distinguish between:
 
-- Metadata của một package có thể chứa version list và `dist-tags`, như `latest`.
-- Nội dung tarball của một version cụ thể có thể được lưu cache như component.
+- A package's metadata, containing its version list and `dist-tags` such as `latest`.
+- The tarball content of a specific version, cached as a component.
 
-Ví dụ `@acme/ui-kit@2.3.0` đã tồn tại trong tarball cache, nhưng upstream publish `2.4.0` và chuyển `latest` sang `2.4.0`. Nếu metadata age còn hợp lệ, một client hỏi `npm view @acme/ui-kit version` qua Nexus có thể chưa thấy `2.4.0`. Hạ **metadata age** giúp thấy thông tin version mới nhanh hơn; giảm component age trên mọi tarball là một thay đổi khác, thường không cần nếu version là bất biến.
+For example, `@acme/ui-kit@2.3.0` is already in the tarball cache, and upstream publishes `2.4.0` and moves `latest` to `2.4.0`. If metadata age is still valid, a client running `npm view @acme/ui-kit version` via Nexus may not yet see `2.4.0`. Lowering **metadata age** helps surface new version info faster; reducing component age across all tarballs is a separate change and usually unnecessary if versions are immutable.
 
-Để thử đường đọc qua repository proxy/group:
+To test the read path through the proxy/group repository:
 
 ```bash
 npm view @acme/ui-kit version \
@@ -284,13 +284,13 @@ npm view @acme/ui-kit dist-tags \
   --registry=https://nexus.example.com/repository/npm-group/
 ```
 
-Các lệnh chỉ là minh họa: package `@acme/ui-kit` có thể không tồn tại; lệnh yêu cầu endpoint, quyền và package thực tế. npm client cũng có cơ chế cache riêng, vì vậy khi kết quả không đổi cần phân biệt client/cache CDN, metadata cache ở Nexus và upstream.
+These commands are illustrative: `@acme/ui-kit` may not exist; real endpoints, permissions, and packages are required. The npm client also has its own cache, so when results do not update, distinguish client/CDN caches, Nexus metadata cache, and upstream.
 
-**Đừng đổi remote URL của một npm proxy repository đã chạy lâu chỉ để “reset cache”.** Sonatype cảnh báo thay remote URL sau khi tạo có thể dẫn tới 404 khó chẩn đoán; nếu thực sự cần đổi upstream, lập kế hoạch tạo proxy mới và chỉnh group/client theo quy trình phù hợp.
+**Do not change the remote URL of a long-running npm proxy repository just to “reset cache.”** Sonatype warns that changing the remote URL after creation can cause hard-to-diagnose 404s; if you truly must switch upstreams, plan to create a new proxy and update groups/clients through proper change control.
 
-### 7.3. Docker: tag có thể đổi, digest bất biến
+### 7.3. Docker: Mutable Tags, Immutable Digests
 
-Với Docker, một **tag** (ví dụ `myteam/api:latest`) có thể trỏ sang manifest mới; một **digest** xác định nội dung cụ thể. Nếu dự án dùng tag động và cần thấy image mới nhanh, cần lựa chọn thời hạn phù hợp cho các request manifest/metadata của Docker proxy.
+With Docker, a **tag** (e.g., `myteam/api:latest`) can move to a new manifest, whereas a **digest** identifies specific content. If a project uses mutable tags and must see new images quickly, choose suitable expiration values for Docker proxy manifest/metadata requests.
 
 ```text
 Upstream Docker Registry
@@ -298,115 +298,115 @@ Upstream Docker Registry
     app:latest   -> sha256:BBB (10:00)
 
 Nexus Docker proxy
-    cache của tag/manifest có thể còn trả AAA
-    cho tới lúc có request cần revalidate.
+    tag/manifest cache may still return AAA
+    until a request triggers revalidation.
 ```
 
-Nếu đặt metadata age quá thấp, Nexus có thể gửi nhiều GET tới Docker Hub và bị **HTTP 429 rate limit**, đặc biệt khi nhiều CI runner đồng loạt pull image. Sonatype có hướng dẫn dùng metadata age khoảng `1440` và component age `-1` trong trường hợp cần giảm request tới Docker Hub; cấu hình này phù hợp hơn khi **ưu tiên giới hạn traffic** và sử dụng image/tag ít thay đổi, không phải khi kỳ vọng mọi tag động cập nhật ngay.
+If metadata age is set too low, Nexus may send excessive GET requests to Docker Hub and hit **HTTP 429 rate limits**, especially when many CI runners pull images simultaneously. Sonatype provides guidance on using a metadata age around `1440` and component age `-1` when reducing Docker Hub requests is necessary; this configuration fits scenarios that **prioritize traffic reduction** and rely on infrequently changing images/tags, not when every mutable tag must update immediately.
 
-Với môi trường production, ưu tiên **pin image bằng digest** để tránh triển khai sai bản do tag thay đổi. Độ mới của tag và khả năng nhận digest mới cần được thử trên chính Docker proxy và client sử dụng.
+For production environments, prefer **pinning images by digest** to avoid deploying the wrong build when a tag changes. Tag freshness and digest pickup should be tested on the actual Docker proxy and client you use.
 
-**Không coi Docker như Maven URL thông thường:** Docker client nói chuyện với Registry API `/v2/` qua hostname/port hoặc path routing được Nexus hỗ trợ, không thể suy từ URL Raw/Maven rồi ghép tên image tùy ý.
+**Do not treat Docker like a normal Maven URL:** the Docker client talks to the Registry `/v2/` API over a Nexus-supported hostname/port or path routing, not by arbitrarily appending image names to a Raw/Maven URL.
 
-Nguồn: [DockerHub and Quay.io returning 429 due to rate limits](https://support.sonatype.com/hc/en-us/articles/32093607704723-DockerHub-and-Quay-io-returning-429-due-to-rate-limits), [Handling request rate limiting from Docker Hub](https://support.sonatype.com/hc/en-us/articles/33993902899731-Handling-request-rate-limiting-from-Docker-Hub).
+Sources: [DockerHub and Quay.io returning 429 due to rate limits](https://support.sonatype.com/hc/en-us/articles/32093607704723-DockerHub-and-Quay-io-returning-429-due-to-rate-limits), [Handling request rate limiting from Docker Hub](https://support.sonatype.com/hc/en-us/articles/33993902899731-Handling-request-rate-limiting-from-Docker-Hub).
 
-## 8. Cấu hình và kiểm tra cache trên giao diện Nexus
+## 8. Configuring and Inspecting Cache in the Nexus UI
 
-### 8.1. Thay TTL trong proxy repository
+### 8.1. Changing TTLs in a Proxy Repository
 
-Quy trình tổng quát trên Nexus Repository 3:
+General procedure in Nexus Repository 3:
 
-1. Truy cập khu vực quản trị **Settings / Repositories** hoặc **Administration → Repositories**, tùy giao diện Classic UI / Nexus One UI và phiên bản.
-2. Mở **proxy repository** thực sự truy cập upstream cần kiểm tra, ví dụ `maven-central`. Không sửa `maven-public` group rồi mong TTL của member proxy tự thay đổi.
-3. Xem phần **Storage / Cache** (tên mục tùy UI). Tìm **Maximum component age**, **Maximum metadata age**, **Not found cache enabled** và **Not found cache TTL**.
-4. Ghi lại giá trị trước thay đổi, remote URL, repository format, trạng thái **Online**, **Blocked / Auto Blocking** nếu có, và danh sách group chứa repository.
-5. Chọn giá trị phù hợp, lưu và kiểm tra rằng cấu hình thực tế phản ánh thay đổi.
-6. Đo hành vi client và upstream sau thay đổi; không chỉ kiểm tra một ảnh chụp UI.
+1. Open the administration area **Settings / Repositories** or **Administration → Repositories**, depending on Classic UI / Nexus One UI and version.
+2. Open the **proxy repository** that actually connects to the upstream in question, e.g., `maven-central`. Do not edit the `maven-public` group expecting member proxy TTLs to change automatically.
+3. Inspect the **Storage / Cache** section (section name varies by UI). Locate **Maximum component age**, **Maximum metadata age**, **Not found cache enabled**, and **Not found cache TTL**.
+4. Record the prior values, remote URL, repository format, **Online** state, **Blocked / Auto Blocking** status if any, and list of groups containing the repository.
+5. Select appropriate values, save, and verify the active configuration reflects the change.
+6. Measure client and upstream behavior afterward; do not rely solely on a UI screenshot.
 
-**Cách chọn nơi sửa:**
+**Choosing where to make changes:**
 
-- Nếu chỉ Maven Central thiếu version mới: chỉnh **Maven proxy** tương ứng.
-- Nếu chỉ npm upstream bị stale metadata: chỉnh **npm proxy** tương ứng.
-- Nếu nhiều proxy đồng loạt lỗi kết nối: ngoài TTL, kiểm tra **HTTP outbound proxy toàn instance**, DNS, TLS, authentication và upstream.
-- Nếu lỗi chỉ xuất hiện khi đi qua một **group repository**, kiểm tra group member order, quyền, metadata tổng hợp và cache của các member; không mặc định nguyên nhân ở một proxy.
+- If only Maven Central is missing a new version: edit the corresponding **Maven proxy**.
+- If only an npm upstream has stale metadata: edit the corresponding **npm proxy**.
+- If multiple proxies fail connections simultaneously: beyond TTLs, check **instance-wide HTTP outbound proxy**, DNS, TLS, authentication, and upstream health.
+- If errors only occur through a **group repository**, check group member order, permissions, aggregated metadata, and member caches; do not assume a single proxy is at fault.
 
-### 8.2. Invalidate Cache: hết hạn hiệu lực, không xóa artifact
+### 8.2. Invalidate Cache: Expires Freshness, Does Not Delete Artifacts
 
-Nexus cung cấp action **Invalidate Cache** cho repository. Theo Sonatype, thao tác này:
+Nexus provides an **Invalidate Cache** action for repositories. According to Sonatype, this action:
 
-- Làm **hết hiệu lực** các giá trị tuổi cache của component và metadata, để request thích hợp **kiểm tra lại remote**.
-- Xóa **not-found cache entries** được lưu cho repository liên quan.
-- **Không xóa binary component đã tải**, và không có nghĩa Nexus tải lại mọi file ngay sau khi bấm nút.
-- Với **group repository**, tác động tới các member liên quan và cache metadata tổng hợp của group; do đó bán kính thay đổi rộng hơn invalidate một proxy đơn lẻ.
+- **Expires** the cache age values for components and metadata so eligible subsequent requests **recheck the remote**.
+- Clears stored **not-found cache entries** for the targeted repository.
+- **Does not delete downloaded binary components**, and does not cause Nexus to immediately re-download every file upon clicking the button.
+- On a **group repository**, affects relevant members and the group's aggregated metadata cache; hence its blast radius is broader than invalidating a single proxy.
 
 ```mermaid
 flowchart TD
-    A["Version mới chưa hiện qua Nexus"] --> B{"Upstream thật sự đã có version?"}
-    B -->|"Chưa / chưa xác minh"| U["Xác minh upstream, URL và quyền"]
-    B -->|"Có"| C{"Từng có 404 cho version/path?"}
-    C -->|"Có"| N["Kiểm tra negative cache TTL;<br/>invalidate đúng proxy nếu cần"]
-    C -->|"Không / chưa rõ"| M["Kiểm tra metadata age,<br/>component age và trạng thái proxy"]
-    N --> E["Thử lại qua Nexus"]
+    A["New version not yet visible via Nexus"] --> B{"Does upstream actually have the version?"}
+    B -->|"No / unverified"| U["Verify upstream, URL, and permissions"]
+    B -->|"Yes"| C{"Was there a prior 404 for this version/path?"}
+    C -->|"Yes"| N["Check negative cache TTL;<br/>invalidate specific proxy if needed"]
+    C -->|"No / unknown"| M["Check metadata age,<br/>component age, and proxy status"]
+    N --> E["Retry via Nexus"]
     M --> E
-    E --> F{"Kết quả cập nhật?"}
-    F -->|"Có"| OK["Kiểm tra client cache và ghi nhận"]
-    F -->|"Không"| G["Kiểm tra group, mạng,<br/>auth, blocked, cache phía client"]
+    E --> F{"Result updated?"}
+    F -->|"Yes"| OK["Check client cache and document"]
+    F -->|"No"| G["Check group, network,<br/>auth, blocked state, client cache"]
 ```
 
-**Đánh đổi vận hành:** Invalidate Cache có thể khiến những lượt truy cập tiếp theo phải kiểm tra lại upstream, tạo tăng đột biến request và độ trễ. Với Docker Hub hoặc registry công cộng có rate limit, tránh invalidate group lớn hoặc nhiều proxy đồng thời chỉ vì một package. Ưu tiên **đúng proxy bị ảnh hưởng**, ngoài giờ build cao điểm nếu có tác động lớn.
+**Operational trade-off:** Invalidate Cache forces subsequent accesses to recheck the upstream, causing spikes in requests and latency. With Docker Hub or rate-limited public registries, avoid invalidating large groups or multiple proxies simultaneously over a single package. Prefer targeting **only the affected proxy**, outside peak build hours if the impact is significant.
 
-### 8.3. Khi nào không nên Invalidate Cache?
+### 8.3. When Should You Not Invalidate Cache?
 
-| Tình huống | Invalidate có phù hợp không? | Vì sao |
+| Scenario | Is Invalidate Appropriate? | Why |
 |---|---|---|
-| Upstream vừa publish version mới, proxy còn metadata cũ | **Có thể phù hợp** sau khi xác minh upstream | Ép cache age hết hiệu lực cho lần yêu cầu tiếp theo |
-| Request phiên bản mới nhận 404 do negative cache | **Có thể phù hợp** | Xóa bản ghi not-found đã lưu |
-| Artifact JAR cũ cần thu hồi dung lượng blob store | **Không** | Cần cleanup policy/tác vụ và compaction theo quy trình |
-| CI sai credential, nhận 401/403 | **Không** | TTL không cấp thêm quyền |
-| Host upstream không truy cập được, proxy auto-blocked | **Không giải quyết gốc rễ** | Phải xử lý connectivity, TLS, remote health |
-| Docker Hub đang trả 429 do rate limit | **Thường không nên** | Có thể làm tăng request và kéo dài sự cố |
-| Client tải từ Maven local cache mà không hỏi Nexus | **Không đủ** | Phải kiểm tra client cache/update policy |
+| Upstream just published a new version, proxy still holds old metadata | **May be appropriate** after verifying upstream | Expires cache age for the next request |
+| Request for new version gets 404 due to negative cache | **May be appropriate** | Clears stored not-found record |
+| Old JAR artifacts need to be removed to reclaim blob store space | **No** | Requires cleanup policy/tasks and compaction per procedure |
+| CI uses wrong credentials and gets 401/403 | **No** | TTLs do not grant permissions |
+| Upstream host unreachable, proxy auto-blocked | **Does not solve root cause** | Must fix connectivity, TLS, or remote health |
+| Docker Hub returning 429 due to rate limits | **Usually no** | Can increase requests and prolong the outage |
+| Client reads from local Maven cache without querying Nexus | **Insufficient** | Must check client cache/update policy |
 
-Nguồn: [Repository Actions](https://help.sonatype.com/en/repository-actions.html), [How should I configure Proxy Repository Cache setting?](https://support.sonatype.com/hc/en-us/articles/115010182627-How-should-I-configure-Proxy-Repository-Cache-setting).
+Sources: [Repository Actions](https://help.sonatype.com/en/repository-actions.html), [How should I configure Proxy Repository Cache setting?](https://support.sonatype.com/hc/en-us/articles/115010182627-How-should-I-configure-Proxy-Repository-Cache-setting).
 
-## 9. Một bài thực hành đo ảnh hưởng của TTL
+## 9. A Hands-On Lab Measuring TTL Impact
 
-### 9.1. Điều kiện của lab
+### 9.1. Lab Prerequisites
 
-Thử trên **một proxy repository kiểm thử**, không tự ý chỉnh proxy production đang phục vụ toàn doanh nghiệp. Cần:
+Test on a **test proxy repository**; never modify a production proxy serving the whole enterprise arbitrarily. You need:
 
-- Nexus Repository 3 và proxy repository tới một upstream mà bạn được phép dùng để tạo version mới, ví dụ hosted Maven nội bộ hoặc test registry.
-- Quyền xem/chỉnh cache của proxy và xem log/metrics cần thiết.
-- Một component có version có thể kiểm soát, ví dụ `vn.example.lab:cache-demo:1.0.0` và một version mới `1.1.0`.
-- Máy thử nghiệm có `curl`; Maven hoặc Gradle nếu muốn xác minh resolution.
-- Một **baseline** gồm giá trị TTL, thời gian request, số request tới upstream (nếu có telemetry) và HTTP status trước thay đổi.
+- Nexus Repository 3 and a proxy repository pointing to an upstream where you are allowed to publish new versions, such as an internal hosted Maven repo or test registry.
+- Permissions to view/edit proxy cache settings and view necessary logs/metrics.
+- A component with controllable versions, e.g., `vn.example.lab:cache-demo:1.0.0` and a new version `1.1.0`.
+- A test host with `curl`; Maven or Gradle if you want to verify resolution.
+- A **baseline** capturing TTL values, request times, upstream request counts (if telemetry is available), and HTTP status codes prior to changes.
 
-**Không dùng Maven Central hoặc Docker Hub làm upstream để thực hành publish version mới.** Các hệ thống công cộng có chính sách riêng và không thuộc quyền quản trị của bạn. Với production, chỉ đo các artifact được phép truy cập và không thử request vô hạn để tạo tải.
+**Do not use Maven Central or Docker Hub as an upstream to practice publishing new versions.** Public systems have their own policies and are not under your administrative control. On production, only measure authorized artifacts and avoid sending unbounded load requests.
 
-### 9.2. Thiết kế thí nghiệm
+### 9.2. Experiment Design
 
-Giả sử **`cache-demo:1.0.0`** đã có trong proxy cache và bạn điều khiển một upstream riêng:
+Assume **`cache-demo:1.0.0`** is already in the proxy cache and you control a private upstream:
 
-| Giai đoạn | Component age | Metadata age | Not Found TTL | Thao tác dự kiến |
+| Phase | Component Age | Metadata Age | Not Found TTL | Expected Action |
 |---|---|---|---|---|
-| A: baseline | `-1` | `1440` | `1440` | Tải component cũ, quan sát cache hit và version list |
-| B: version mới | `-1` | `1440` | `1440` | Publish `1.1.0` lên upstream, quan sát client trước khi TTL hết |
-| C: metadata refresh | `-1` | `0` | `1440` | Kiểm tra lại version list theo request; ghi số upstream requests |
-| D: negative cache | `-1` | `0` | `1440` | Yêu cầu version chưa tồn tại, sau đó publish version đó và quan sát 404 |
-| E: invalidate | Giữ nguyên | Giữ nguyên | Giữ nguyên | Invalidate đúng proxy, thử request 404 cũ và metadata |
-| F: restore | Giá trị ban đầu | Giá trị ban đầu | Giá trị ban đầu | Đưa cấu hình về baseline và lưu kết quả |
+| A: baseline | `-1` | `1440` | `1440` | Download old component, observe cache hit and version list |
+| B: new version | `-1` | `1440` | `1440` | Publish `1.1.0` to upstream, observe client before TTL expires |
+| C: metadata refresh | `-1` | `0` | `1440` | Re-check version list per request; record upstream request count |
+| D: negative cache | `-1` | `0` | `1440` | Request a nonexistent version, then publish it and observe 404 |
+| E: invalidate | Keep unchanged | Keep unchanged | Keep unchanged | Invalidate the specific proxy, retry the old 404 request and metadata |
+| F: restore | Original values | Original values | Original values | Restore baseline settings and save results |
 
-**Lưu ý về phép thử C:** metadata age `0` không bảo đảm mọi asset metadata làm mới ngay trong mọi format, do tương tác với component age đã mô tả. Thử đúng request liên quan và điều chỉnh giả thuyết theo dữ liệu thực. Không coi bảng này là dự báo HTTP request tuyệt đối.
+**Note on Test C:** metadata age `0` does not guarantee every metadata asset refreshes immediately in every format, due to the component age interaction described earlier. Run the relevant request and refine your hypothesis using observed data. Do not treat this table as an exact HTTP request-count forecast.
 
-### 9.3. Quan sát trực tiếp một Maven metadata URL
+### 9.3. Directly Observing a Maven Metadata URL
 
-Giả sử remote của proxy đã được cấu hình và Nexus cho đọc URL:
+Assume the proxy's remote is configured and Nexus allows reading the URL:
 
 ```text
 https://nexus.example.com/repository/maven-lab-proxy/vn/example/lab/cache-demo/maven-metadata.xml
 ```
 
-Tạo các biến thử nghiệm trên Bash:
+Create test variables in Bash:
 
 ```bash
 export NEXUS_BASE='https://nexus.example.com'
@@ -415,8 +415,8 @@ export METADATA_PATH='vn/example/lab/cache-demo/maven-metadata.xml'
 
 METADATA_URL="${NEXUS_BASE%/}/repository/${REPO_NAME}/${METADATA_PATH}"
 
-# Với anonymous read, bỏ --user.
-# Với private repository, NEXUS_USER và NEXUS_TOKEN phải được cấp từ secret.
+# For anonymous read, omit --user.
+# For a private repository, NEXUS_USER and NEXUS_TOKEN must be supplied from a secret store.
 curl --fail --silent --show-error \
   --user "$NEXUS_USER:$NEXUS_TOKEN" \
   --output /tmp/maven-metadata-from-nexus.xml \
@@ -424,10 +424,10 @@ curl --fail --silent --show-error \
   "$METADATA_URL"
 ```
 
-Mở tệp XML vừa lấy và kiểm tra danh sách version hiện có:
+Open the downloaded XML file and inspect the available version list:
 
 ```xml
-<!-- Đoạn minh họa bên trong maven-metadata.xml, không phải file hoàn chỉnh -->
+<!-- Illustrative snippet inside maven-metadata.xml, not a complete file -->
 <versioning>
   <versions>
     <version>1.0.0</version>
@@ -436,203 +436,203 @@ Mở tệp XML vừa lấy và kiểm tra danh sách version hiện có:
 </versioning>
 ```
 
-**Cách dùng kết quả:**
+**How to interpret results:**
 
-1. Lần đầu GET có thể khiến Nexus fetch từ upstream và trả lại metadata.
-2. Lần thứ hai trong khoảng TTL có thể dùng cache; **thời gian phản hồi ngắn hơn không tự chứng minh cache hit**, vì network, JVM, CDN hoặc upstream khác nhau.
-3. Sau khi upstream publish version mới, thử lại và ghi thời gian/vị trí version xuất hiện.
-4. Sau Invalidate Cache, thử lại cùng URL và so XML; nếu vẫn cũ, xem cache khác hoặc nguyên nhân upstream.
-5. Muốn chứng minh Nexus đã liên hệ upstream, dùng **outbound request log/metrics** hoặc log của upstream do bạn quản lý (đảm bảo không lưu credential vào báo cáo). Không chỉ dựa vào HTTP status client.
+1. The first GET may cause Nexus to fetch from upstream and return metadata.
+2. A second GET within the TTL may use the cache; **a shorter response time alone does not prove a cache hit**, because network, JVM, CDN, or upstream latency vary.
+3. After upstream publishes a new version, retry and record the time/state when the version appears.
+4. After Invalidate Cache, retry the same URL and compare the XML; if still stale, check other caches or upstream causes.
+5. To prove Nexus contacted the upstream, inspect **outbound request logs/metrics** or logs on the upstream you control (ensuring no credentials are saved in reports). Do not rely only on the client HTTP status code.
 
-Không dùng lệnh trên với metadata path không tồn tại, vì nó sẽ tạo negative cache và làm thay đổi kết quả thí nghiệm. Phải có upstream và artifact phù hợp trước khi thử.
+Do not run the command above against a nonexistent metadata path, as it will create a negative cache entry and skew the experiment. Ensure the upstream and target artifact exist appropriately before testing.
 
-### 9.4. Thí nghiệm với negative cache
+### 9.4. Experimenting with Negative Cache
 
-1. Chọn tọa độ chưa tồn tại thật ở upstream, ví dụ `cache-demo:1.2.0`.
-2. Gửi một request từ client qua Nexus, xác nhận upstream trả 404 (nếu có log).
-3. Publish `1.2.0` lên upstream, **không đổi repository URL**.
-4. Gửi lại request chính xác và ghi HTTP status: nếu còn 404, xác minh Not Found Cache TTL và cache metadata.
-5. Bấm **Invalidate Cache** trên proxy kiểm thử; lặp lại request. Nếu Nexus lấy được nội dung mới, ghi nhận thay đổi.
-6. Khôi phục TTL ban đầu và dọn những artifact thử nghiệm bằng cơ chế cleanup được hỗ trợ, không xóa trực tiếp blob files.
+1. Pick coordinates that truly do not exist on upstream, e.g., `cache-demo:1.2.0`.
+2. Send a request from a client through Nexus and confirm upstream returned 404 (if logs are available).
+3. Publish `1.2.0` to the upstream **without changing the repository URL**.
+4. Resend the exact same request and record the HTTP status: if still 404, verify Not Found Cache TTL and metadata cache.
+5. Click **Invalidate Cache** on the test proxy and repeat the request. If Nexus retrieves the new content, record the transition.
+6. Restore original TTLs and clean up test artifacts using supported cleanup mechanisms—do not delete blob files directly.
 
-Không nên cố tạo 404 ở hàng loạt package có thật trong giờ cao điểm, vì thí nghiệm đó có thể tăng request và gây nhiễu cho phép đo.
+Avoid deliberately generating 404s across large sets of real packages during peak hours, as such testing can increase request traffic and add noise to measurements.
 
-## 10. Chọn TTL theo mục tiêu kinh doanh và mức tải
+## 10. Choosing TTLs Based on Business Goals and Load
 
-Không có một bộ giá trị đúng cho tất cả proxy. Hãy xác định **SLO độ mới** (cần nhận version mới trong bao lâu), **tính bất biến của upstream**, **độ trễ mạng** và **giới hạn truy vấn**.
+There is no single set of values right for every proxy. Determine your **freshness SLO** (how soon new versions must appear), **upstream immutability**, **network latency**, and **query limits**.
 
-| Tình huống | Component age | Metadata age | Negative TTL | Lý do |
+| Scenario | Component Age | Metadata Age | Negative TTL | Rationale |
 |---|---:|---:|---:|---|
-| Maven release bất biến qua Internet | `-1` | `1440` | `1440` | Tối ưu lưu lượng; chấp nhận chậm thấy version mới theo metadata |
-| Maven release nội bộ, có bản mới vài lần/giờ | `-1` | `5`–`15` hoặc `0` | `5`–`15` tùy tần suất | Nội dung version không đổi, metadata cần cập nhật nhanh |
-| Proxy tới snapshot nội bộ thay đổi thường xuyên | Thử `5`–`60` | Thử `5`–`15` | Thử `5`–`15` | Cần thử thực tế metadata timestamp và client cache |
-| npm packages bất biến nhưng dist-tags cập nhật | `-1` hoặc TTL dài | Thử `15`–`60` | Theo thời gian xuất bản | Tarball không đổi nhưng thông tin version/tag có thể đổi |
-| Docker Hub ở môi trường nhiều CI runner | `-1` cho cached content bất biến | Khoảng `1440` theo hướng dẫn chống rate limit | Cân nhắc `1440` | Giảm request; ưu tiên dùng image digest |
-| Lab cần thấy version mới tức thì | `0` nếu có redeploy, hoặc `-1` nếu immutable | `0` | TTL ngắn hoặc invalidate | Có thể tăng traffic, không bê nguyên vào production |
+| Immutable Maven releases over the Internet | `-1` | `1440` | `1440` | Optimizes traffic; accepts up to metadata delay for new versions |
+| Internal Maven releases, new builds several times/hour | `-1` | `5`–`15` or `0` | `5`–`15` depending on frequency | Version content does not change, metadata needs fast updates |
+| Proxy to frequently updated internal snapshots | Try `5`–`60` | Try `5`–`15` | Try `5`–`15` | Must test timestamped metadata and client cache in practice |
+| Immutable npm packages with updating dist-tags | `-1` or long TTL | Try `15`–`60` | Match publish cadence | Tarballs never change, but version/tag info can change |
+| Docker Hub with many CI runners | `-1` for immutable cached content | ~`1440` per rate-limit guidance | Consider `1440` | Reduces requests; prefer pinning image digests |
+| Lab needing instant visibility of new versions | `0` if redeployed, or `-1` if immutable | `0` | Short TTL or invalidate | Increases traffic; do not copy blindly into production |
 
-Các giá trị trong bảng là **ví dụ khởi điểm**, không phải mặc định của tất cả repository hoặc cấu hình Sonatype bắt buộc. Đặc biệt Docker tag động, npm metadata và NuGet query cache có thể có cách phân loại/chỉ số TTL bổ sung theo format. Hãy đối chiếu tài liệu và logs của release đang dùng, kiểm thử với workload thật trước khi áp dụng.
+Values in this table are **starting examples**, not universal defaults or mandatory Sonatype configurations. In particular, mutable Docker tags, npm metadata, and NuGet query caches may have additional format-specific cache categories/TTLs. Consult documentation and logs for your running release and test with realistic workloads before applying.
 
-### Đánh đổi độ mới và chi phí
+### Freshness vs. Cost Trade-Off
 
-Giả sử 100 runner yêu cầu cùng metadata mỗi phút:
+Suppose 100 runners request the same metadata every minute:
 
 ```text
-Nếu mỗi request buộc phải revalidate (TTL = 0):
-  Có thể tạo nhiều upstream requests/round-trips.
+If every request must revalidate (TTL = 0):
+  Can generate many upstream requests/round-trips.
 
-Nếu metadata age = 60 phút:
-  Nexus có thể phục vụ nhiều request từ cache còn hợp lệ.
+If metadata age = 60 minutes:
+  Nexus can serve many requests from valid cache.
 
-Nếu upstream rate limit nghiêm ngặt:
-  TTL quá ngắn làm tăng nguy cơ HTTP 429.
+If upstream enforces strict rate limits:
+  Too short a TTL raises the risk of HTTP 429.
 
-Nếu dự án cần phát hành nội bộ tức thì:
-  TTL quá dài làm chậm khả năng thấy version mới.
+If projects need instant internal releases:
+  Too long a TTL delays visibility of new versions.
 ```
 
-Số lượng request thực tế còn tùy tính năng revalidation, concurrent request coalescing, cache theo URL/format, client và remote. Đây chỉ là ví dụ **định tính**, không phải công thức “100 runner = đúng 100 request upstream”.
+Actual request counts also depend on revalidation capabilities, concurrent request coalescing, per-URL/format caching, clients, and remotes. This is a **qualitative** example, not a literal formula saying “100 runners = exactly 100 upstream requests.”
 
-### Một quy trình quyết định ngắn
+### A Short Decision Flow
 
 ```mermaid
 flowchart TD
-    A["Chọn chính sách cache proxy"] --> B{"Component đã có<br/>có thể bị ghi đè?"}
-    B -->|"Không"| C["Component age = -1"]
-    B -->|"Có"| D["Component age dương phù hợp<br/>hoặc 0 khi cần kiểm tra liên tục"]
-    C --> E{"Cần thấy version mới<br/>trong bao lâu?"}
+    A["Choose proxy cache policy"] --> B{"Can existing components<br/>be overwritten?"}
+    B -->|"No"| C["Component age = -1"]
+    B -->|"Yes"| D["Positive component age<br/>or 0 if continuous checks needed"]
+    C --> E{"How soon must new versions<br/>be visible?"}
     D --> E
-    E -->|"Ngay / vài phút"| F["Metadata age ngắn hoặc 0<br/>và đo request"]
-    E -->|"Độ trễ 1 ngày chấp nhận"| G["Metadata age khoảng 1440"]
-    F --> H{"Có nguy cơ negative cache 404?"}
+    E -->|"Immediately / minutes"| F["Short metadata age or 0<br/>and measure requests"]
+    E -->|"1-day delay acceptable"| G["Metadata age around 1440"]
+    F --> H{"Risk of 404 negative cache?"}
     G --> H
-    H -->|"Có"| I["Đặt Not Found TTL theo tốc độ publish<br/>hoặc invalidate đúng proxy khi cần"]
-    H -->|"Ít"| J["Giữ negative cache để bảo vệ upstream"]
-    I --> K["Đo workload, log, rate limit;<br/>khôi phục nếu bất lợi"]
+    H -->|"Yes"| I["Set Not Found TTL to publish cadence<br/>or invalidate specific proxy when needed"]
+    H -->|"Low"| J["Keep negative cache to protect upstream"]
+    I --> K["Measure workload, logs, rate limits;<br/>roll back if harmful"]
     J --> K
 ```
 
-Nếu chưa có dữ liệu về upstream, **giữ cấu hình mặc định, đo hành vi trước** rồi mới chọn TTL. Chỉnh cache theo một sự cố cá biệt mà không quan sát có thể làm tăng chi phí vận hành đáng kể.
+If you lack data about an upstream, **keep defaults and measure behavior first** before tuning TTLs. Adjusting caches reactively after an isolated incident without observation can significantly increase operational cost.
 
-## 11. Checklist xử lý sự cố theo triệu chứng
+## 11. Symptom-Based Troubleshooting Checklist
 
-| Triệu chứng | Giả thuyết cần kiểm tra | Hành động phù hợp |
+| Symptom | Hypothesis to Check | Appropriate Action |
 |---|---|---|
-| Version mới chưa xuất hiện trong Maven metadata | Metadata age còn hiệu lực, group metadata hoặc upstream chưa publish | Xác minh upstream, metadata cache, group; invalidate đúng proxy nếu cần |
-| Component cũ dù upstream đã ghi đè cùng version | Component age `-1` hoặc TTL dài | Xác minh chính sách immutable; nếu redeploy được cho phép, điều chỉnh TTL có kiểm soát |
-| Tiếp tục nhận 404 sau khi artifact được publish | Negative cache TTL hoặc URL/permission sai | Kiểm tra path và upstream thật; invalidate đúng proxy khi đã xác minh |
-| Build Maven dùng snapshot cũ | Maven local cache, proxy metadata, group, snapshot metadata | Thử `mvn -U`, kiểm tra Nexus Browse và cache proxy |
-| Gradle không thấy snapshot mới | Changing dependency cache ở Gradle + proxy metadata | `--refresh-dependencies` để thử client; xem metadata trên Nexus |
-| npm `latest` chưa đổi | npm packument/dist-tag metadata còn cache | Xem npm proxy metadata age và registry URL/client cache |
-| Docker `latest` vẫn cũ | Tag/manifest caching ở Docker proxy hoặc client | Kiểm tra digest, metadata/component age; dùng digest để pin |
-| Docker Hub trả `429 Too Many Requests` | Metadata age quá ngắn, quá nhiều revalidation, không xác thực upstream | Tăng TTL hợp lý, dùng upstream credentials, kiểm tra request rate |
-| Proxy `Blocked` hoặc auto-blocked | Remote không truy cập được hoặc health check thất bại | Xử lý mạng/TLS/remote; cached data vẫn có thể được phục vụ |
-| GET trả 401/403 | Credential/privilege sai | Xử lý authentication/authorization, không đổi TTL |
-| Invalidate xong dung lượng blob store không giảm | Invalidate không xóa content | Dùng cleanup/compaction theo runbook storage |
-| Chỉ gặp lỗi qua group | Member order, group metadata, upstream member | Kiểm tra từng member proxy, hosted và group cache |
-| Hết TTL nhưng metadata vẫn cũ | Client chưa hỏi Nexus, remote trả dữ liệu cũ, format rule hoặc cache khác | Đo request tới Nexus/upstream, xem CDN và policy đặc thù |
+| New version missing from Maven metadata | Metadata age still valid, group metadata, or not yet published upstream | Verify upstream, metadata cache, group; invalidate specific proxy if needed |
+| Old component served even though upstream overwrote same version | Component age `-1` or long TTL | Verify immutability policy; if redeploy is allowed, adjust TTL under change control |
+| Continues returning 404 after artifact is published | Negative cache TTL or wrong URL/permissions | Verify path and real upstream; invalidate specific proxy once verified |
+| Maven build uses old snapshot | Maven local cache, proxy metadata, group, snapshot metadata | Try `mvn -U`, inspect Nexus Browse and proxy cache |
+| Gradle does not see new snapshot | Gradle changing-dependency cache + proxy metadata | `--refresh-dependencies` to test client; check metadata in Nexus |
+| npm `latest` has not changed | npm packument/dist-tag metadata still cached | Check npm proxy metadata age, registry URL, and client cache |
+| Docker `latest` stays old | Tag/manifest caching in Docker proxy or client | Check digest, metadata/component age; pin using digest |
+| Docker Hub returns `429 Too Many Requests` | Metadata age too short, excessive revalidation, unauthenticated upstream | Increase TTL reasonably, use upstream credentials, inspect request rate |
+| Proxy `Blocked` or auto-blocked | Remote unreachable or health check failed | Fix network/TLS/remote; cached data may still be served |
+| GET returns 401/403 | Wrong credentials/privileges | Fix authentication/authorization, do not change TTLs |
+| Blob store usage did not drop after invalidate | Invalidate does not delete content | Use cleanup/compaction per storage runbook |
+| Error only happens through a group | Member order, group metadata, member upstream | Check each proxy member, hosted repo, and group cache |
+| TTL expired yet metadata still stale | Client did not query Nexus, remote returned stale data, format rule, or another cache | Measure requests to Nexus/upstream, check CDNs and format policies |
 
-### Quy trình phân tầng để tránh chẩn đoán sai
+### Layered Investigation Process to Avoid Misdiagnosis
 
-1. **Client:** URL thực sự gọi vào đâu? Có dùng cache local hoặc lockfile cố định version không? Maven/Gradle/npm/Docker đang yêu cầu **version/digest nào**?
-2. **Group:** Có chứa proxy phù hợp không? Hosted được ưu tiên trước proxy? Metadata group có thể chưa được làm mới?
-3. **Proxy:** Kiểm tra cấu hình component age, metadata age, negative cache, online/blocked, remote URL và quyền đọc.
-4. **Upstream:** Package/version có thật, metadata cập nhật chưa, có trả `404`/`429`/`5xx` hoặc yêu cầu credential không?
-5. **Network:** DNS, TLS, corporate HTTP proxy, timeout và các lớp CDN/reverse proxy có tạo cache riêng không?
-6. **Bằng chứng:** So kết quả qua client, Nexus proxy và upstream (nếu được phép), đối chiếu request timestamp và outbound request log trước khi quyết định invalidate.
+1. **Client:** Which URL is actually called? Is a local cache or lockfile pinning the version? Which **version/digest** is Maven/Gradle/npm/Docker requesting?
+2. **Group:** Does it contain the right proxy? Is a hosted repo ordered ahead of the proxy? Could group metadata be unrefreshed?
+3. **Proxy:** Check component age, metadata age, negative cache, online/blocked status, remote URL, and read permissions.
+4. **Upstream:** Does the package/version exist, is metadata updated, is it returning `404`/`429`/`5xx`, or does it require credentials?
+5. **Network:** Check DNS, TLS, corporate HTTP proxy, timeouts, and whether CDN/reverse-proxy layers have their own caches.
+6. **Evidence:** Compare results across client, Nexus proxy, and upstream (if permitted), correlating request timestamps and outbound request logs before deciding to invalidate.
 
-Một lỗi “thấy package cũ” **không tự chứng minh** Maximum metadata age phải giảm. Có thể nguyên nhân là đang dùng khóa version trong lockfile, remote vừa publish nhầm registry, Maven client chưa cập nhật metadata, hoặc Docker tag cố tình giữ nguyên digest.
+Seeing a “stale package” **does not automatically prove** Maximum metadata age must be reduced. The cause could be a version locked in a lockfile, the remote publishing to the wrong registry, the Maven client not updating metadata, or a Docker tag intentionally pointing to the same digest.
 
-## 12. Những nhầm lẫn cần tránh
+## 12. Common Misconceptions to Avoid
 
-| Nhận định sai | Cách hiểu đúng |
+| Misconception | Accurate Understanding |
 |---|---|
-| “Component age = -1 sẽ không tải version mới.” | Nó chủ yếu ngăn kiểm tra **component đã cache** có bị redeploy; metadata vẫn có thể cập nhật và version chưa lưu vẫn được tải. |
-| “Metadata age = 0 thì chắc chắn mọi metadata cập nhật mỗi lần.” | Nexus có quy tắc metadata theo format và tương tác với component age; cần kiểm chứng URL cụ thể. |
-| “Hết TTL là file bị xóa khỏi blob store.” | TTL chỉ tác động điều kiện revalidate, không phải cleanup. |
-| “Invalidate Cache xóa mọi JAR/image nên nguy hiểm cho dữ liệu.” | Invalidate chỉ làm cache age hết hiệu lực và xóa not-found cache, không xóa binary đã lưu. |
-| “Invalidate group chỉ ảnh hưởng màn hình group.” | Có thể làm mới cache của member proxy và metadata group; bán kính ảnh hưởng rộng. |
-| “404 sau khi publish tức là Nexus không có quyền đọc.” | Có thể là negative cache, URL sai, metadata cũ; phải kiểm tra HTTP và quyền riêng. |
-| “Muốn thấy bản mới chỉ cần chạy `mvn -U`.” | `-U` tác động Maven client; Nexus proxy và upstream vẫn có cache policy riêng. |
-| “Cache càng ngắn thì càng tốt.” | TTL ngắn có thể tăng latency, băng thông, upstream throttling/429. |
-| “Docker tag và image digest là một.” | Tag có thể trỏ tới manifest khác; digest định danh nội dung cụ thể. |
-| “Đổi TTL trên group sẽ đổi TTL trên proxy member.” | Các trường cache age thuộc từng proxy repository, không phải lựa chọn thay thế của group. |
+| “Component age = -1 stops downloading new versions.” | It mainly skips checking whether **already-cached components** were redeployed; metadata can still update and uncached versions still download. |
+| “Metadata age = 0 guarantees every metadata updates every time.” | Nexus has format-specific metadata rules and interacts with component age; verify against the exact URL. |
+| “TTL expiration deletes files from the blob store.” | TTL only governs revalidation eligibility, not cleanup. |
+| “Invalidate Cache deletes all JARs/images, risking data loss.” | Invalidate only expires cache age and clears not-found cache; it does not delete stored binaries. |
+| “Invalidating a group only affects the group screen.” | It can refresh member proxy caches and group metadata; its blast radius is broad. |
+| “404 after publishing means Nexus lacks read permissions.” | It may be negative cache, wrong URL, or stale metadata; check HTTP codes and permissions separately. |
+| “To see a new build, just run `mvn -U`.” | `-U` affects the Maven client; Nexus proxy and upstream still follow their own cache policies. |
+| “Shorter cache is always better.” | Short TTLs can increase latency, bandwidth usage, and upstream throttling/429 errors. |
+| “Docker tag and image digest are the same thing.” | A tag can be reassigned to different manifests; a digest identifies specific content. |
+| “Changing a TTL on a group changes TTLs on member proxies.” | Cache age fields belong to each individual proxy repository, not as a group-level override. |
 
-## 13. Bài tập củng cố
+## 13. Reinforcement Exercises
 
-### Tình huống A — Maven release bất biến
+### Scenario A — Immutable Maven Releases
 
-Một Maven proxy tới repository công cộng phục vụ 500 CI jobs/ngày. Mỗi release không được redeploy, nhưng upstream phát hành version mới vài lần một ngày. Bạn muốn giảm request kiểm tra JAR cũ mà vẫn cập nhật metadata ít nhất mỗi ngày.
+A Maven proxy to a public repository serves 500 CI jobs/day. Releases are never redeployed, while upstream publishes new versions several times a day. You want to minimize rechecks of old JARs while still updating metadata at least daily.
 
-**Hướng trả lời:** Cân nhắc component age = `-1`, metadata age = `1440`; giữ negative cache hợp lý. Thử verify version list và so lượng request trước/sau.
+**Suggested approach:** Consider component age = `-1`, metadata age = `1440`; keep a reasonable negative cache. Verify the version list and compare request counts before and after.
 
-### Tình huống B — Internal snapshot phải thấy trong 5 phút
+### Scenario B — Internal Snapshots Must Appear Within 5 Minutes
 
-Một hosted Maven nội bộ phía upstream thường xuyên publish snapshot. Nexus proxy trên mạng nội bộ đang để metadata age = `1440`, CI downstream muốn lấy snapshot mới trong vòng 5 phút.
+An internal upstream hosted Maven repo frequently publishes snapshots. The internal Nexus proxy currently has metadata age = `1440`, and downstream CI wants new snapshots within 5 minutes.
 
-**Hướng trả lời:** Kiểm tra metadata cache ở Nexus, Maven/Gradle client update policy và negative cache. Đo thử metadata age = `5` hoặc nhỏ hơn tùy hiệu năng; kết quả cần được kiểm chứng trên đúng format và task.
+**Suggested approach:** Check Nexus metadata cache, Maven/Gradle client update policies, and negative cache. Test metadata age = `5` or lower depending on performance; verify results for the specific format and tasks.
 
-### Tình huống C — Gửi request 404 rồi mới publish
+### Scenario C — Request Triggered 404 Before Publishing
 
-Lúc 09:00 proxy đã cache 404 cho version `2.0.0` với Not Found TTL = `1440`. Lúc 09:05 upstream publish version này; 09:10 CI vẫn lỗi 404.
+At 09:00 a proxy cached a 404 for version `2.0.0` with Not Found TTL = `1440`. At 09:05 upstream published this version; at 09:10 CI still gets 404.
 
-**Hướng trả lời:** Có thể do **negative cache**. Xác minh upstream thật sự có version và endpoint đúng, sau đó invalidate đúng proxy hoặc chờ TTL; không cần xóa toàn bộ blob store.
+**Suggested approach:** Likely **negative cache**. Verify upstream actually has the version and endpoint is correct, then invalidate the specific proxy or wait out the TTL; do not wipe the entire blob store.
 
-### Tình huống D — Docker Hub bắt đầu trả 429
+### Scenario D — Docker Hub Starts Returning 429
 
-Một nhóm chạy hàng trăm Docker build mỗi ngày, Docker proxy metadata age đang để `0` và đội vận hành liên tục invalidate group vì image tag trễ cập nhật.
+A team runs hundreds of Docker builds daily; the Docker proxy metadata age is set to `0` and operations repeatedly invalidates the group because image tags update slowly.
 
-**Hướng trả lời:** Giảm revalidation quá mức; tăng metadata TTL phù hợp, dùng credentials hợp lệ cho upstream, pin image bằng digest và chỉ invalidate có mục đích. Đo số request/outbound errors thay vì tiếp tục hạ TTL.
+**Suggested approach:** Reduce excessive revalidation; raise metadata TTL appropriately, configure valid upstream credentials, pin images by digest, and only invalidate purposefully. Measure outbound request rates/errors instead of lowering TTLs further.
 
-### Tình huống E — Cache hết hạn nhưng file không biến mất
+### Scenario E — Cache Expired, Yet Files Did Not Disappear
 
-Quản trị viên đặt component age từ 1440 thành 5 phút, sau một giờ dung lượng blob store không giảm.
+An administrator changed component age from 1440 to 5 minutes, and an hour later blob store disk usage has not dropped.
 
-**Hướng trả lời:** Đúng theo thiết kế; component age không phải chính sách xóa/compact. Muốn giải phóng dung lượng phải dùng cleanup policies và tác vụ storage phù hợp.
+**Suggested approach:** Working as designed; component age is not a deletion/compaction policy. To reclaim space, use cleanup policies and appropriate storage tasks.
 
-### Tình huống F — Snapshot đúng trên proxy nhưng sai trên client
+### Scenario F — Snapshot Is Correct on Proxy, Wrong on Client
 
-Qua Nexus Browse và HTTP GET đã thấy metadata mới, nhưng Gradle consumer vẫn build với bản snapshot cũ.
+Nexus Browse and HTTP GET show the new metadata, yet the Gradle consumer still builds with an older snapshot.
 
-**Hướng trả lời:** Kiểm tra Gradle changing dependency cache, dependency locking và configuration resolution; dùng `--refresh-dependencies` cho kiểm thử, không vội thay TTL của Nexus.
+**Suggested approach:** Inspect Gradle's changing-dependency cache, dependency locking, and resolution configuration; use `--refresh-dependencies` for testing rather than rushing to change Nexus TTLs.
 
-## 14. Checklist áp dụng thực tế
+## 14. Practical Application Checklist
 
-### Trước thay đổi
+### Before Making Changes
 
-- [ ] Xác định repository **proxy** chính xác và các group đang sử dụng nó.
-- [ ] Ghi lại remote URL, repository format, trạng thái Blocked/Online và cấu hình cache hiện tại.
-- [ ] Xác minh upstream có component/version/metadata thật; không suy từ kết quả client cũ.
-- [ ] Xác định mục tiêu độ mới: metadata mới sau 5 phút, 1 giờ hay 24 giờ.
-- [ ] Xác định immutable/redeploy policy và độ nhạy rate limit của upstream.
-- [ ] Kiểm tra cache phía client và nguy cơ negative cache 404.
+- [ ] Identify the exact **proxy** repository and the groups using it.
+- [ ] Record the remote URL, repository format, Blocked/Online status, and current cache configuration.
+- [ ] Verify upstream genuinely has the component/version/metadata; do not infer from old client output.
+- [ ] Define the freshness target: new metadata within 5 minutes, 1 hour, or 24 hours.
+- [ ] Confirm upstream immutability/redeploy policy and rate-limit sensitivity.
+- [ ] Check client-side caches and the risk of 404 negative cache entries.
 
-### Khi thay đổi
+### During Changes
 
-- [ ] Sửa từng TTL có mục đích, ghi lại trước/sau.
-- [ ] Tránh dùng `0`/vô hiệu hóa negative cache toàn hệ thống chỉ vì sự cố nhỏ.
-- [ ] Nếu cần invalidate, chọn **đúng proxy**, cân nhắc ảnh hưởng group.
-- [ ] Theo dõi HTTP status, độ trễ, request outbound, lỗi 429 và số build thất bại.
+- [ ] Adjust one TTL intentionally at a time, recording before/after values.
+- [ ] Avoid setting `0` or disabling negative cache system-wide over a minor incident.
+- [ ] If invalidation is needed, target the **exact proxy** and weigh group impact.
+- [ ] Monitor HTTP status codes, latency, outbound requests, 429 errors, and build failures.
 
-### Sau thay đổi
+### After Changes
 
-- [ ] Thử resolve/version metadata và tải artifact qua Nexus proxy/group.
-- [ ] Xác minh component cũ vẫn đọc được; component mới lấy đúng từ remote.
-- [ ] Kiểm tra hiệu quả đối với Maven/Gradle/npm/Docker client tương ứng.
-- [ ] Đo request upstream, response time và rate limit trước/sau.
-- [ ] Khôi phục cấu hình nếu độ trễ hoặc tải upstream tăng không chấp nhận được.
-- [ ] Lưu số đo và quyết định TTL vào runbook của đội vận hành.
+- [ ] Test metadata resolution and artifact downloads through the Nexus proxy/group.
+- [ ] Verify existing components remain readable and new components are retrieved properly from remote.
+- [ ] Verify end-to-end behavior on the relevant Maven/Gradle/npm/Docker client.
+- [ ] Compare upstream request counts, response times, and rate-limit behavior before/after.
+- [ ] Roll back settings if latency or upstream load rises unacceptably.
+- [ ] Save measurements and TTL decisions in the operations runbook.
 
-### Ghi nhớ cuối bài
+### Key Takeaways
 
-**Maximum Component Age** quyết định khi nào cần kiểm tra lại **nội dung đã cache**; **Maximum Metadata Age** quyết định khi nào làm mới **thông tin package/version**; **Negative Cache TTL** xác định thời gian giữ kết luận **không tìm thấy**. Trong Nexus Repository, cache-age expiration và **Invalidate Cache** không phải cơ chế xóa artifact. Hãy chọn TTL theo tính bất biến, nhu cầu độ mới, quy mô CI và hạn mức upstream; điều tra lần lượt client → group → proxy → upstream trước khi can thiệp.
+**Maximum Component Age** controls when to recheck **already-cached content**; **Maximum Metadata Age** controls when to refresh **package/version listings**; **Negative Cache TTL** defines how long to keep **not-found** results. In Nexus Repository, cache-age expiration and **Invalidate Cache** are not artifact deletion mechanisms. Choose TTLs based on immutability, freshness needs, CI scale, and upstream quotas; investigate sequentially client → group → proxy → upstream before intervening.
 
-### Tài liệu tham khảo
+### References
 
-1. [Sonatype – Configurable Repository Fields](https://help.sonatype.com/en/configurable-repository-fields.html): trường Maximum component age, Maximum metadata age, Negative Cache và HTTP settings.
-2. [Sonatype Support – How should I configure Proxy Repository Cache setting?](https://support.sonatype.com/hc/en-us/articles/115010182627-How-should-I-configure-Proxy-Repository-Cache-setting): ý nghĩa TTL, giá trị `-1`/`0` và ví dụ theo tính bất biến.
-3. [Sonatype – Repository Types](https://help.sonatype.com/en/repository-types.html): cơ chế proxy cache và vai trò hosted/group.
-4. [Sonatype – Repository Actions](https://help.sonatype.com/en/repository-actions.html): Invalidate Cache, nhóm thành viên và tác động lên binary cache.
-5. [Sonatype – Repository Management](https://help.sonatype.com/en/repository-management.html): quản lý repository và member order.
-6. [Sonatype Support – Handling request rate limiting from Docker Hub](https://support.sonatype.com/hc/en-us/articles/33993902899731-Handling-request-rate-limiting-from-Docker-Hub): cân nhắc TTL khi Docker upstream trả 429.
-7. [Gradle – Dependency Caching](https://docs.gradle.org/current/userguide/dependency_caching.html): cache client và changing dependencies.
-8. [Apache Maven – Settings Reference](https://maven.apache.org/settings.html): update policy và cấu hình client Maven.
+1. [Sonatype – Configurable Repository Fields](https://help.sonatype.com/en/configurable-repository-fields.html): Maximum component age, Maximum metadata age, Negative Cache, and HTTP settings.
+2. [Sonatype Support – How should I configure Proxy Repository Cache setting?](https://support.sonatype.com/hc/en-us/articles/115010182627-How-should-I-configure-Proxy-Repository-Cache-setting): TTL semantics, `-1`/`0` values, and examples by immutability.
+3. [Sonatype – Repository Types](https://help.sonatype.com/en/repository-types.html): proxy caching mechanics and hosted/group roles.
+4. [Sonatype – Repository Actions](https://help.sonatype.com/en/repository-actions.html): Invalidate Cache, group members, and impact on binary cache.
+5. [Sonatype – Repository Management](https://help.sonatype.com/en/repository-management.html): repository management and member order.
+6. [Sonatype Support – Handling request rate limiting from Docker Hub](https://support.sonatype.com/hc/en-us/articles/33993902899731-Handling-request-rate-limiting-from-Docker-Hub): TTL considerations when Docker upstreams return 429.
+7. [Gradle – Dependency Caching](https://docs.gradle.org/current/userguide/dependency_caching.html): client caching and changing dependencies.
+8. [Apache Maven – Settings Reference](https://maven.apache.org/settings.html): update policies and Maven client configuration.

@@ -1,29 +1,29 @@
-# doWork hoặc doReturningWork để làm việc với JDBC khi cần
+# Using doWork or doReturningWork to Work with JDBC When Needed
 
-Hibernate ORM giúp ứng dụng thao tác trên database qua entity, HQL/JPQL, Criteria API, native query và persistence context. Tuy nhiên, có những tác vụ cần sử dụng **JDBC trực tiếp**: gọi một hàm hoặc stored procedure đặc thù của database, làm việc với `PreparedStatement` hoặc `ResultSet` ở mức thấp, tận dụng một tính năng driver, thao tác với bảng tạm, hoặc thực hiện một đoạn SQL mà API truy vấn của ORM không biểu đạt thuận tiện.
+Hibernate ORM lets applications interact with the database via entities, HQL/JPQL, the Criteria API, native queries, and the persistence context. However, some tasks require **direct JDBC**: calling a database-specific function or stored procedure, working with `PreparedStatement` or `ResultSet` at a low level, leveraging a driver feature, manipulating temporary tables, or running SQL that ORM query APIs cannot express conveniently.
 
-Trong những trường hợp đó, Hibernate cung cấp hai phương thức trên `Session`:
+For those situations, Hibernate provides two methods on `Session`:
 
 ~~~java
 session.doWork(connection -> {
-    // Thực hiện JDBC, không trả kết quả cho caller.
+    // Perform JDBC work without returning a value to the caller.
 });
 
 Result result = session.doReturningWork(connection -> {
-    // Thực hiện JDBC và trả một giá trị Java.
+    // Perform JDBC work and return a Java value.
     return someResult;
 });
 ~~~
 
-**Ý tưởng cốt lõi:** Hibernate đưa cho callback **JDBC Connection đang do Session quản lý**. Ta có thể thực hiện JDBC trên connection này trong cùng ngữ cảnh transaction mà Session tham gia, thay vì tự mở một connection không liên quan qua `DriverManager` hoặc một `DataSource` khác.
+**Core idea:** Hibernate hands the callback **the JDBC `Connection` currently managed by the Session**. You can execute JDBC on this connection within the same transaction context the Session participates in, rather than opening an unrelated connection via `DriverManager` or a separate `DataSource`.
 
-Nhưng quyền sở hữu tài nguyên **không chuyển sang callback**. Code của ứng dụng được phép đóng những `PreparedStatement` và `ResultSet` tự tạo, **không được tự đóng Connection, commit/rollback hoặc thay đổi auto-commit tùy tiện**. Và vì Hibernate không biết toàn bộ SQL được chạy trực tiếp bằng JDBC, ứng dụng phải suy nghĩ rõ ràng về **flush, entity state, first-level cache và second-level cache**.
+However, resource ownership **does not transfer to the callback**. Application code may close `PreparedStatement` and `ResultSet` instances it creates itself, **must never close the `Connection`, commit/roll back, or arbitrarily change auto-commit**. And because Hibernate does not inspect all SQL run directly via JDBC, the application must explicitly manage **flushing, entity state, first-level cache, and second-level cache**.
 
-Bài học này thuộc chương **SQL gốc** trong module *Data Persistence Relational Access ORM Hibernate*. Ví dụ sử dụng Java, Jakarta Persistence và Hibernate Session API. SQL có một số phần minh họa theo PostgreSQL và sẽ được đánh dấu rõ khi không portable.
+This lesson belongs to the **Native SQL** chapter in the *Data Persistence Relational Access ORM Hibernate* module. Examples use Java, Jakarta Persistence, and the Hibernate Session API. Certain SQL snippets illustrate PostgreSQL syntax and are marked explicitly where non-portable.
 
-## 1. JDBC nằm ở đâu trong kiến trúc Hibernate?
+## 1. Where Does JDBC Sit in Hibernate's Architecture?
 
-Một luồng làm việc thường có các tầng:
+A typical workflow spans these layers:
 
 ~~~text
 Service / Application code
@@ -51,27 +51,27 @@ java.sql.Connection
 Relational Database
 ~~~
 
-Hibernate dùng JDBC để giao tiếp với database. `doWork` và `doReturningWork` cho ứng dụng mượn **connection phía dưới Session** thông qua một callback.
+Hibernate uses JDBC to communicate with the database. `doWork` and `doReturningWork` lend the application **the connection underneath the Session** via a callback.
 
 ~~~java
 session.doWork(connection -> {
-    // connection đến từ Hibernate Session đang được sử dụng.
+    // connection comes from the active Hibernate Session.
 });
 ~~~
 
-Nếu Session đang tham gia một transaction, JDBC work trên connection này được thực hiện trong **cùng ngữ cảnh transaction** tương ứng. Đây là khác biệt quan trọng so với việc tự mở connection mới:
+If the Session participates in a transaction, JDBC work on this connection executes within that **same transaction context**. This differs critically from opening a new connection yourself:
 
 ~~~java
 try (Connection other = dataSource.getConnection()) {
-    // Connection khác có thể thuộc transaction khác.
+    // A separate connection may belong to a different transaction.
 }
 ~~~
 
-Không được mặc định connection tự mở từ DataSource sẽ tự động cùng transaction và cùng persistence context với Hibernate Session. Trong ứng dụng container/framework, cách enlist connection có thể phụ thuộc transaction manager; `doWork` giúp sử dụng chính connection do Hibernate quản lý.
+Never assume a connection manually acquired from a `DataSource` automatically shares the same transaction and persistence context as the Hibernate Session. In container/framework applications, connection enlistment depends on the transaction manager; `doWork` ensures you use the exact connection managed by Hibernate.
 
-## 2. Hai API và giá trị trả về
+## 2. The Two APIs and Return Values
 
-Hibernate định nghĩa hai callback contract:
+Hibernate defines two callback contracts:
 
 ~~~java
 package org.hibernate.jdbc;
@@ -87,9 +87,9 @@ public interface ReturningWork<T> {
 }
 ~~~
 
-Đây là **chữ ký giản lược mang tính minh họa**; cách khai báo annotation hoặc chi tiết thư viện có thể thay đổi theo phiên bản, nhưng điểm chính là `Work` không trả giá trị, còn `ReturningWork<T>` trả một giá trị `T`.
+These are **simplified illustrative signatures**; exact annotations or library details may vary by version, but the key point is `Work` returns nothing while `ReturningWork<T>` returns a value of type `T`.
 
-Từ phía Session:
+On `Session`:
 
 ~~~java
 void doWork(Work work);
@@ -97,27 +97,27 @@ void doWork(Work work);
 <T> T doReturningWork(ReturningWork<T> work);
 ~~~
 
-Một exception JDBC xảy ra trong callback có thể được Hibernate chuyển thành ngoại lệ Hibernate, thường là `HibernateException`/ngoại lệ JDBC được bọc phù hợp với provider.
+A JDBC exception thrown inside the callback may be translated by Hibernate into a Hibernate exception, typically `HibernateException` or an appropriate wrapped JDBC exception per the provider.
 
-### Bảng so sánh nhanh
+### Quick Comparison Table
 
-| Thuộc tính | `doWork` | `doReturningWork` |
+| Aspect | `doWork` | `doReturningWork` |
 | --- | --- | --- |
 | API | `Session.doWork(Work)` | `Session.doReturningWork(ReturningWork<T>)` |
-| Kiểu callback | `Work` | `ReturningWork<T>` |
-| Kết quả ở caller | `void` | `T` |
-| Có truy cập JDBC Connection? | Có | Có |
-| Có tự bắt đầu transaction? | Không nên dựa vào | Không nên dựa vào |
-| Có tự refresh entity sau SQL? | Không | Không |
-| Có tự đóng statement/result set? | Không; ứng dụng đóng tài nguyên mình tạo | Không; ứng dụng đóng tài nguyên mình tạo |
-| Có được đóng Connection? | Không | Không |
-| Trường hợp tiêu biểu | Gọi procedure, cập nhật JDBC, batch | Đếm hàng, lấy ID, đọc metadata, trả DTO |
+| Callback type | `Work` | `ReturningWork<T>` |
+| Result to caller | `void` | `T` |
+| Accesses JDBC Connection? | Yes | Yes |
+| Starts a transaction automatically? | Do not rely on it | Do not rely on it |
+| Auto-refreshes entities after SQL? | No | No |
+| Auto-closes statements/result sets? | No; app closes resources it creates | No; app closes resources it creates |
+| Allowed to close Connection? | No | No |
+| Typical use cases | Calling procedures, JDBC updates, batching | Counting rows, fetching IDs, reading metadata, returning DTOs |
 
-### Quy tắc quyết định
+### Decision Rule
 
-**Nếu tác vụ chỉ cần hiệu ứng phụ, dùng `doWork`. Nếu tác vụ cần trả một giá trị, dùng `doReturningWork`.**
+**If the task only needs side effects, use `doWork`. If the task must return a value, use `doReturningWork`.**
 
-Không nên dùng `doWork` và gán kết quả vào biến bên ngoài chỉ để vượt qua việc callback không trả kết quả:
+Do not use `doWork` and write results into an outer mutable holder just to work around `void`:
 
 ~~~java
 AtomicReference<Long> holder = new AtomicReference<>();
@@ -129,15 +129,15 @@ session.doWork(connection -> {
 Long result = holder.get();
 ~~~
 
-Mẫu trên làm code phức tạp không cần thiết. Dùng:
+That pattern adds needless complexity. Use:
 
 ~~~java
 Long result = session.doReturningWork(connection -> 42L);
 ~~~
 
-## 3. Mô hình dữ liệu minh họa
+## 3. Illustrative Data Model
 
-Giả sử ứng dụng quản lý sản phẩm và lịch sử điều chỉnh tồn kho:
+Suppose an application manages products and inventory adjustment history:
 
 ~~~sql
 CREATE TABLE products (
@@ -157,7 +157,7 @@ CREATE TABLE inventory_events (
 );
 ~~~
 
-Entity tối giản:
+Minimal entity:
 
 ~~~java
 package com.example.inventory.domain;
@@ -199,18 +199,18 @@ public class Product {
 
     public void changeStockQuantity(int value) {
         if (value < 0) {
-            throw new IllegalArgumentException("Tồn kho không được âm");
+            throw new IllegalArgumentException("Stock cannot be negative");
         }
         this.stockQuantity = value;
     }
 }
 ~~~
 
-Mục đích ví dụ là quan sát sự khác nhau giữa **ORM quản lý một Product entity** và **JDBC làm việc trực tiếp trên bảng products/inventory_events**. Không dùng code này như một triển khai tồn kho production đầy đủ nếu chưa xử lý concurrency, phân quyền và idempotency.
+The goal of this example is observing the difference between **ORM managing a `Product` entity** and **JDBC operating directly on `products`/`inventory_events`**. Do not use this code as a complete production inventory implementation without concurrency, authorization, and idempotency handling.
 
-## 4. Ví dụ 1 — `doWork` với `PreparedStatement`
+## 4. Example 1 — `doWork` with `PreparedStatement`
 
-Giả sử nghiệp vụ ghi một sự kiện kiểm kê, nhưng `inventory_events` không có entity mapping trong ứng dụng vì dữ liệu được ghi qua một API JDBC chuyên biệt.
+Suppose a business flow records an audit event, and `inventory_events` has no entity mapping because it is written through a dedicated JDBC path.
 
 ~~~java
 session.doWork(connection -> {
@@ -233,26 +233,26 @@ session.doWork(connection -> {
 });
 ~~~
 
-Điều gì xảy ra?
+What happens?
 
-1. Hibernate đưa JDBC Connection đang được Session quản lý vào callback.
-2. Code tạo `PreparedStatement` từ chính Connection đó.
-3. Code bind tham số và gọi `executeUpdate()`.
-4. `try-with-resources` đóng `PreparedStatement`.
-5. Callback kết thúc, **Connection vẫn do Hibernate quản lý**.
+1. Hibernate passes the Session-managed JDBC `Connection` to the callback.
+2. Code creates a `PreparedStatement` from that `Connection`.
+3. Code binds parameters and calls `executeUpdate()`.
+4. `try-with-resources` closes the `PreparedStatement`.
+5. Callback exits; **the `Connection` remains managed by Hibernate**.
 
-Không được thêm:
+Never add:
 
 ~~~java
 connection.commit();
 connection.close();
 ~~~
 
-vào callback. Hai thao tác này có thể phá vỡ transaction/session lifecycle do Hibernate hoặc framework đang quản lý.
+inside the callback. Both calls can break the transaction/session lifecycle managed by Hibernate or the framework.
 
-### Tại sao dùng PreparedStatement?
+### Why Use `PreparedStatement`?
 
-Bind parameter giúp truyền giá trị theo kiểu và tránh ghép trực tiếp dữ liệu không tin cậy vào SQL:
+Parameter binding passes values with types and avoids splicing untrusted data directly into SQL:
 
 ~~~java
 statement.setLong(1, productId);
@@ -260,18 +260,18 @@ statement.setInt(2, adjustment);
 statement.setString(3, reason);
 ~~~
 
-Không viết:
+Never write:
 
 ~~~java
 String sql = "INSERT INTO inventory_events(description) VALUES ('"
     + reason + "')";
 ~~~
 
-vì dễ gây SQL injection, lỗi quoting và sai kiểu dữ liệu. `PreparedStatement` không làm an toàn các tên bảng, tên cột hoặc từ khóa ghép động: những thành phần đó cần whitelist/thiết kế SQL cố định.
+because it risks SQL injection, quoting bugs, and type errors. `PreparedStatement` does not make dynamic table names, column names, or keywords safe: those parts require whitelisting or fixed SQL design.
 
-## 5. Ví dụ 2 — `doReturningWork` trả về một giá trị
+## 5. Example 2 — `doReturningWork` Returning a Value
 
-Giả sử muốn biết có bao nhiêu sự kiện tồn kho của một sản phẩm:
+Suppose we want to count how many inventory events belong to a product:
 
 ~~~java
 Long totalEvents = session.doReturningWork(connection -> {
@@ -296,31 +296,31 @@ Long totalEvents = session.doReturningWork(connection -> {
 });
 ~~~
 
-Điểm quan trọng:
+Key points:
 
-- Callback trả trực tiếp `Long`.
-- `ResultSet` và `PreparedStatement` được đóng **trước khi callback kết thúc**.
-- `Connection` không bị đóng bởi code trong callback.
-- Caller nhận một giá trị Java độc lập với các JDBC resource đã đóng.
+- Callback returns `Long` directly.
+- `ResultSet` and `PreparedStatement` are closed **before the callback returns**.
+- `Connection` is not closed by code inside the callback.
+- Caller receives a Java value independent of the closed JDBC resources.
 
-`COUNT(*)` thường trả một hàng, nên nhánh `!rs.next()` là bảo vệ lập trình, không phải kịch bản mong đợi với SQL trên.
+`COUNT(*)` normally returns one row, so the `!rs.next()` branch is defensive coding rather than an expected outcome for that SQL.
 
-### Lúc nào nên chọn ReturningWork?
+### When to Choose `ReturningWork`?
 
-Dùng khi cần:
+Use it when you need:
 
-- Số hàng ảnh hưởng bởi một SQL update.
-- Giá trị trả về từ một function/procedure.
-- Một aggregate như COUNT hoặc SUM.
-- JDBC metadata/feature flag.
-- Danh sách DTO được materialize hoàn toàn trong callback.
-- Một giá trị ID được sinh bởi database.
+- Affected row count from a SQL update.
+- Return value from a function or procedure.
+- An aggregate like `COUNT` or `SUM`.
+- JDBC metadata or capability flags.
+- A list of DTOs completely materialized inside the callback.
+- A database-generated ID value.
 
-Không cần thiết nếu công việc chỉ là `executeUpdate()` mà caller không quan tâm row count.
+It is unnecessary if you only run `executeUpdate()` and the caller ignores the row count.
 
-## 6. Ví dụ 3 — Trả số hàng được UPDATE
+## 6. Example 3 — Returning the Updated Row Count
 
-Số hàng ảnh hưởng là một tín hiệu quan trọng trong nghiệp vụ, chẳng hạn reserve tồn kho:
+The affected row count is a vital business signal, for example when reserving inventory:
 
 ~~~java
 int updatedRows = session.doReturningWork(connection -> {
@@ -344,18 +344,18 @@ int updatedRows = session.doReturningWork(connection -> {
 
 if (updatedRows != 1) {
     throw new IllegalStateException(
-        "Sản phẩm không tồn tại hoặc không đủ tồn kho"
+        "Product does not exist or insufficient stock"
     );
 }
 ~~~
 
-Khi update có điều kiện, việc kiểm tra `updatedRows == 1` giúp xác định thao tác có được chấp nhận hay không. Nó còn giảm nguy cơ lỗi đọc-kiểm tra-ghi khi nhiều transaction cùng thao tác.
+With a conditional update, checking `updatedRows == 1` determines whether the operation was accepted. It also reduces read-check-write races across concurrent transactions.
 
-Nhưng ví dụ này có hệ quả ORM lớn: nếu `Product(id=productId)` đã được nạp trong persistence context, field `stockQuantity` trên managed entity có thể **vẫn là giá trị cũ** sau JDBC UPDATE. Phải có chiến lược đồng bộ thích hợp, trình bày ở phần sau.
+However, this example has a major ORM implication: if `Product(id=productId)` was already loaded in the persistence context, `stockQuantity` on that managed entity may **still hold the stale value** after the JDBC UPDATE. A synchronization strategy is needed, covered later in this lesson.
 
-## 7. Ví dụ 4 — Trả danh sách DTO, không trả ResultSet
+## 7. Example 4 — Returning a List of DTOs, Not a `ResultSet`
 
-Ta có thể đọc nhiều hàng rồi trả một danh sách giá trị đã được tạo hoàn toàn trong callback.
+You can read multiple rows and return a list of value objects fully materialized inside the callback.
 
 DTO:
 
@@ -405,11 +405,11 @@ List<InventoryEventRow> events =
     });
 ~~~
 
-Ứng dụng trả `List<InventoryEventRow>`, không phụ thuộc vào ResultSet đã đóng.
+The application returns `List<InventoryEventRow>`, decoupled from the closed `ResultSet`.
 
-### Một anti-pattern: trả ResultSet ra ngoài
+### Anti-Pattern: Returning `ResultSet` Outside
 
-Không làm:
+Never do:
 
 ~~~java
 ResultSet rs = session.doReturningWork(connection -> {
@@ -420,21 +420,21 @@ ResultSet rs = session.doReturningWork(connection -> {
 });
 ~~~
 
-Tại sao sai về lifecycle?
+Why is this a lifecycle bug?
 
-- `ResultSet` phụ thuộc vào `PreparedStatement` và connection còn mở.
-- Callback kết thúc, Hibernate có thể đổi thời điểm giữ/release connection theo configuration.
-- Statement không được đóng đúng chỗ.
-- Nếu session/transaction kết thúc, ResultSet có thể không còn hợp lệ.
-- Resource leak có thể gây cạn cursor và connection pool.
+- `ResultSet` depends on an open `PreparedStatement` and connection.
+- Once the callback exits, Hibernate may release/reassign the connection depending on configuration.
+- The statement is never closed in the right scope.
+- Once the session/transaction ends, the `ResultSet` becomes invalid.
+- Resource leaks can exhaust cursors and the connection pool.
 
-Quy tắc: **đọc hết dữ liệu cần thiết trong callback rồi trả một giá trị/danh sách DTO độc lập**. Với dữ liệu khổng lồ cần streaming, phải thiết kế một luồng xử lý đồng bộ trong callback, không trả JDBC resources cho tầng khác tự xử lý sau.
+Rule: **consume all needed data inside the callback and return an independent value or DTO list**. For huge datasets requiring streaming, design synchronous processing inside the callback rather than handing live JDBC resources to upper layers.
 
-## 8. Transaction boundary phải được xác định bên ngoài callback
+## 8. Transaction Boundaries Must Be Defined Outside the Callback
 
-`doWork` và `doReturningWork` **không phải API để tự mở/commit transaction**.
+`doWork` and `doReturningWork` are **not APIs for starting/committing transactions themselves**.
 
-Trong ứng dụng Hibernate native, một mẫu rõ ràng là:
+In native Hibernate applications, a clear pattern is:
 
 ~~~java
 try (Session session = sessionFactory.openSession()) {
@@ -466,26 +466,26 @@ try (Session session = sessionFactory.openSession()) {
 }
 ~~~
 
-Trong mô hình này:
+In this model:
 
 ~~~text
 Session.beginTransaction()
            |
-           +── Session.doWork
-           |      +── JDBC PreparedStatement
+           +-- Session.doWork
+           |      +-- JDBC PreparedStatement
            |
-           +── các thao tác ORM khác nếu cần
+           +-- other ORM operations if needed
            |
-           +── commit hoặc rollback
+           +-- commit or rollback
 ~~~
 
-Nếu câu JDBC INSERT thành công nhưng sau đó một bước bắt buộc khác thất bại, transaction có thể rollback toàn bộ các thay đổi chưa commit thuộc ngữ cảnh này.
+If the JDBC INSERT succeeds and a subsequent mandatory step fails, the transaction can roll back all uncommitted changes in this context.
 
-Một transaction hợp lệ còn phụ thuộc cấu hình Hibernate, connection provider và transaction coordinator. Không dựa vào mặc định auto-commit của JDBC để thay transaction boundary do Hibernate quản lý.
+A valid transaction also depends on Hibernate configuration, connection provider, and transaction coordinator. Never rely on JDBC's default auto-commit in place of Hibernate-managed transaction boundaries.
 
-## 9. Trộn ORM và JDBC trong cùng transaction
+## 9. Mixing ORM and JDBC in the Same Transaction
 
-Tình huống thường gặp: ứng dụng cập nhật Product bằng ORM và ghi audit bằng JDBC trong cùng nghiệp vụ.
+Common scenario: the application updates `Product` via ORM and writes an audit row via JDBC in the same business operation.
 
 ~~~java
 try (Session session = sessionFactory.openSession()) {
@@ -522,15 +522,15 @@ try (Session session = sessionFactory.openSession()) {
 }
 ~~~
 
-Cả ORM và JDBC đều tham gia transaction do Session quản lý. Nhưng Hibernate có thể **chưa flush thay đổi trên Product** trước khi callback JDBC chạy.
+Both ORM and JDBC participate in the Session-managed transaction. However, Hibernate may **not yet have flushed changes to `Product`** before the JDBC callback executes.
 
-Nếu câu JDBC chỉ insert audit row có FK tới Product đã tồn tại thì thường không cần flush riêng. Nếu câu JDBC cần đọc hoặc phụ thuộc vào **giá trị Product vừa sửa**, phải nghĩ tới thứ tự flush.
+If the JDBC statement only inserts an audit row referencing an existing `Product` FK, an explicit flush is usually unnecessary. If the JDBC statement reads or depends on **the newly modified `Product` values**, consider flush ordering.
 
-## 10. Flush trước JDBC khi cần đọc thay đổi ORM còn pending
+## 10. Flush Before JDBC When Reading Pending ORM Changes
 
-Hibernate theo dõi managed entities trong persistence context và thường phát SQL khi flush. Lệnh `product.changeStockQuantity(...)` chỉ thay đổi object Java; SQL UPDATE có thể chưa được gửi.
+Hibernate tracks managed entities in the persistence context and normally emits SQL on flush. Calling `product.changeStockQuantity(...)` mutates only the Java object; SQL UPDATE may not have been sent yet.
 
-Ví dụ dễ gặp lỗi kỳ vọng:
+Example that easily surprises expectations:
 
 ~~~java
 Product product = session.find(Product.class, productId);
@@ -552,9 +552,9 @@ Integer databaseValue = session.doReturningWork(connection -> {
 });
 ~~~
 
-Nếu Session chưa flush update, câu JDBC SELECT có thể vẫn đọc **giá trị cũ trong database**. Lý do: JDBC trực tiếp không tự kích hoạt cơ chế query auto-flush của Hibernate như một HQL/JPQL query do Hibernate phân tích.
+If the Session has not flushed the update, the JDBC SELECT can still read the **old value in the database**. Reason: direct JDBC does not trigger Hibernate's query auto-flush mechanism the way a Hibernate-parsed HQL/JPQL query does.
 
-Khi JDBC cần thấy thay đổi ORM đang chờ:
+When JDBC needs to see pending ORM changes:
 
 ~~~java
 Product product = session.find(Product.class, productId);
@@ -574,7 +574,7 @@ Integer databaseValue =
             try (ResultSet rs = statement.executeQuery()) {
                 if (!rs.next()) {
                     throw new IllegalStateException(
-                        "Product không tồn tại"
+                        "Product does not exist"
                     );
                 }
                 return rs.getInt(1);
@@ -583,22 +583,22 @@ Integer databaseValue =
     });
 ~~~
 
-**`flush()` khác `commit()`.** Flush đồng bộ SQL còn pending trong transaction hiện tại, nhưng các thay đổi đó vẫn có thể rollback.
+**`flush()` is not `commit()`.** Flushing synchronizes pending SQL within the current transaction, yet those changes can still roll back.
 
-### Vì sao không tự động flush ở mọi doWork?
+### Why Not Auto-Flush on Every `doWork`?
 
-Hibernate không phân tích nội dung tất cả JDBC statements được tạo trong callback để xác định bảng nào liên quan tới persistence context. Do đó không nên mặc định mỗi `doWork` làm Session auto-flush trước khi đưa connection.
+Hibernate does not parse the contents of arbitrary JDBC statements inside callbacks to determine which tables touch the persistence context. Therefore, do not assume every `doWork` automatically flushes the Session before handing over the connection.
 
-Chỉ flush tường minh ở điểm cần bảo đảm thứ tự giữa ORM pending changes và JDBC work. Không gọi flush vô điều kiện sau mỗi setter vì sẽ tăng round trip và hạn chế JDBC batching.
+Flush explicitly only where ordering between pending ORM changes and JDBC work is required. Avoid calling flush unconditionally after every setter, as that increases round trips and hinders JDBC batching.
 
-## 11. Sau JDBC UPDATE: managed entity có thể giữ state cũ
+## 11. After JDBC UPDATE: Managed Entities Can Retain Stale State
 
-Đây là cảnh báo quan trọng nhất khi trộn JDBC trực tiếp với ORM.
+This is the most critical warning when mixing direct JDBC with ORM.
 
 ~~~java
 Product product = session.find(Product.class, productId);
 
-// Entity đang managed, stockQuantity = 20.
+// Entity is managed, stockQuantity = 20.
 
 session.doWork(connection -> {
     try (PreparedStatement statement =
@@ -613,16 +613,16 @@ session.doWork(connection -> {
     }
 });
 
-// product.getStockQuantity() vẫn có thể trả 20.
+// product.getStockQuantity() may still return 20.
 ~~~
 
-Hibernate **không tự cập nhật các field Java đã managed** khi JDBC UPDATE thay đổi hàng tương ứng. Persistence context có thể còn snapshot và giá trị cũ.
+Hibernate **does not automatically update managed Java fields** when a JDBC UPDATE changes the underlying row. The persistence context still holds the old snapshot and field values.
 
-Tệ hơn, nếu sau đó entity bị dirty do thay đổi một field khác, Hibernate có thể tạo một SQL UPDATE ghi lại một số cột từ trạng thái cũ, tùy static/dynamic update mapping, và vô tình ghi đè thay đổi JDBC.
+Worse, if the entity later becomes dirty from changing another field, Hibernate can issue a SQL UPDATE writing columns from stale state—depending on static/dynamic update mapping—and accidentally overwrite the JDBC change.
 
-### Chiến lược A — Refresh entity sau JDBC
+### Strategy A — Refresh the Entity After JDBC
 
-Nếu cần tiếp tục sử dụng entity trong transaction:
+If the entity must still be used inside the transaction:
 
 ~~~java
 session.doWork(connection -> {
@@ -641,17 +641,17 @@ session.doWork(connection -> {
 session.refresh(product);
 ~~~
 
-`refresh` nạp lại giá trị từ database vào managed entity và cập nhật trạng thái theo provider.
+`refresh` reloads values from the database into the managed entity and updates state per the provider.
 
-**Chú ý:** refresh có thể ghi đè những thay đổi Java chưa flush trên entity. Nếu có pending changes quan trọng, cần xác định thứ tự: flush chúng trước JDBC, hoặc chọn luồng khác.
+**Note:** `refresh` can overwrite unflushed Java edits on that entity. If there are important pending changes, define the order: flush them before JDBC, or pick another flow.
 
-### Chiến lược B — Clear rồi load lại
+### Strategy B — Clear and Reload
 
 ~~~java
-session.flush(); // Nếu có pending ORM changes cần giữ.
+session.flush(); // If pending ORM changes must be preserved.
 
 session.doWork(connection -> {
-    // Thay đổi dữ liệu trực tiếp.
+    // Modify data directly.
 });
 
 session.clear();
@@ -660,19 +660,19 @@ Product reloaded =
     session.find(Product.class, productId);
 ~~~
 
-`clear()` detach **tất cả managed entities** trong Session. Thao tác này có tác động rộng; dùng khi muốn bỏ toàn bộ managed state hiện tại hoặc xử lý batch có chủ đích.
+`clear()` detaches **all managed entities** in the Session. Its scope is broad; use it when discarding all current managed state or processing controlled batches.
 
-Nếu chỉ một entity bị ảnh hưởng, `refresh(product)` hoặc `detach(product)` rồi load lại có thể có phạm vi nhỏ hơn, nhưng cách nào đúng còn phụ thuộc pending changes và cache.
+If only one entity was affected, `refresh(product)` or `detach(product)` plus reload has narrower scope, though the right choice still depends on pending changes and caching.
 
-### Chiến lược C — Tránh cập nhật cùng hàng bằng cả ORM và JDBC
+### Strategy C — Avoid Updating the Same Row via Both ORM and JDBC
 
-Nếu workflow có thể thiết kế để một nhóm dữ liệu chỉ được quản lý bởi một đường ghi, hãy tránh việc một entity managed và một JDBC UPDATE tự thay nhau sửa cùng hàng. Điều này giảm rủi ro dirty checking ghi đè ngoài ý muốn.
+If a workflow can be designed so one piece of data is mutated by a single write path, avoid alternating between managed entities and direct JDBC UPDATEs on the same row. This eliminates accidental dirty-checking overwrites.
 
-## 12. JDBC bypass và second-level cache
+## 12. JDBC Bypasses and Second-Level Cache
 
-Persistence context là first-level cache của Session, nhưng Hibernate còn có thể bật **second-level cache** hoặc query cache.
+The persistence context is the Session's first-level cache, while Hibernate may also enable **second-level cache** or query cache.
 
-Một SQL trực tiếp:
+Direct SQL:
 
 ~~~java
 session.doWork(connection -> {
@@ -688,9 +688,9 @@ session.doWork(connection -> {
 });
 ~~~
 
-không nhất thiết khiến Hibernate biết chính xác entity/collection/cache region nào đã bị thay đổi. Nếu Product được cache ở second-level cache, context khác có thể đọc giá trị cũ cho đến khi cache được làm mới hoặc vô hiệu hóa theo chiến lược thích hợp.
+does not necessarily tell Hibernate which entity/collection/cache regions changed. If `Product` is cached in the second-level cache, other contexts can read stale values until the cache is refreshed or invalidated via an appropriate strategy.
 
-Hibernate có các API cache eviction:
+Hibernate provides cache eviction APIs:
 
 ~~~java
 sessionFactory.getCache().evictEntityData(
@@ -699,43 +699,43 @@ sessionFactory.getCache().evictEntityData(
 );
 ~~~
 
-Đoạn trên chỉ minh họa một thao tác evict entity cache entry. Các cache region khác, collection cache hoặc query cache có thể cần xử lý riêng. API và chiến lược chính xác tùy mapping/version/provider.
+This illustrates evicting a single entity cache entry. Other cache regions, collection caches, or query caches may require separate handling. Exact APIs and strategies depend on mapping/version/provider.
 
-**Refresh entity trong một Session không đồng nghĩa mọi cache ở mọi node đã được làm sạch.** Với bulk JDBC write hoặc hệ thống phân tán, cần thiết kế cache invalidation gắn với đường ghi dữ liệu và nhất quán transaction.
+**Refreshing an entity in one Session does not clear caches across all nodes.** For bulk JDBC writes or distributed systems, design cache invalidation aligned with write paths and transaction consistency.
 
-## 13. JDBC không tự áp dụng mọi cơ chế entity lifecycle
+## 13. JDBC Does Not Automatically Apply All Entity Lifecycle Mechanisms
 
-Một JDBC statement:
+A JDBC statement:
 
 ~~~sql
 UPDATE products SET stock_quantity = stock_quantity - 1 WHERE id = ?;
 ~~~
 
-không đi qua entity dirty checking bình thường của Hibernate. Những thứ có thể bị bypass gồm:
+bypasses Hibernate's normal entity dirty checking. Mechanisms that may be bypassed include:
 
-- Entity callback như `@PreUpdate` hoặc `@PostUpdate`.
-- Hibernate event listeners/interceptors áp dụng cho entity update.
-- Tự động cập nhật `@Version` theo cơ chế ORM thông thường.
-- Entity-level validation được tích hợp trong lifecycle ORM.
-- Soft-delete mapping và filter mà ứng dụng thường dựa vào.
-- Tenant/row-level điều kiện mà ORM tự chèn vào query.
-- Audit framework phụ thuộc entity lifecycle.
-- Synchronization của cache và managed entities.
+- Entity callbacks such as `@PreUpdate` or `@PostUpdate`.
+- Hibernate event listeners/interceptors for entity updates.
+- Automatic `@Version` increments per standard ORM rules.
+- Entity-level validation integrated with the ORM lifecycle.
+- Soft-delete mappings and filters that applications normally rely on.
+- Tenant/row-level predicates injected automatically by the ORM.
+- Audit frameworks tied to the entity lifecycle.
+- Cache and managed-entity synchronization.
 
-Điều này **không có nghĩa JDBC bỏ qua database constraints/triggers**. Unique, FK, CHECK, trigger, row-level security và transaction isolation ở database vẫn có hiệu lực.
+This **does not mean JDBC bypasses database constraints/triggers**. Unique constraints, FKs, CHECKs, triggers, row-level security, and transaction isolation in the database remain enforced.
 
-### Tại sao `@Version` đặc biệt quan trọng?
+### Why Is `@Version` Especially Important?
 
-Nếu Product có:
+If `Product` has:
 
 ~~~java
 @Version
 private Long version;
 ~~~
 
-Hibernate thường phát SQL UPDATE có điều kiện version cho optimistic locking. Một JDBC UPDATE thủ công không tự tăng version hoặc kiểm tra version nếu SQL không làm điều đó.
+Hibernate normally generates SQL UPDATEs with a version predicate for optimistic locking. A manual JDBC UPDATE does not automatically check or increment version unless written into the SQL.
 
-Nếu nghiệp vụ cần optimistic locking, phải thiết kế rõ:
+If the business requires optimistic locking, design it explicitly:
 
 ~~~sql
 UPDATE products
@@ -745,28 +745,28 @@ WHERE id = ?
   AND version = ?;
 ~~~
 
-Sau đó kiểm tra số hàng bị ảnh hưởng. Nhưng vẫn cần refresh/evict/chiến lược quản lý entity state; chỉ thêm điều kiện version không tự đồng bộ persistence context.
+Then inspect the affected row count. You still need refresh/evict/entity-state handling; adding a version predicate alone does not synchronize the persistence context.
 
-Không áp dụng JDBC write vào entity có soft delete/multitenancy/audit quan trọng mà không biết chính xác các invariant cần được bảo vệ.
+Never apply direct JDBC writes to entities with critical soft-delete, multi-tenancy, or auditing rules without knowing every invariant that must be preserved.
 
-## 14. Connection thuộc Session, callback chỉ mượn
+## 14. The Connection Belongs to the Session; the Callback Only Borrows It
 
-Từ góc nhìn tài nguyên, callback được đưa một reference đến `java.sql.Connection`.
+From a resource perspective, the callback receives a reference to `java.sql.Connection`.
 
-**Ứng dụng nên đóng:**
+**The application should close:**
 
-- `PreparedStatement` hoặc `Statement` được tạo trong callback.
-- `CallableStatement` được tạo trong callback.
-- `ResultSet` được tạo trong callback.
-- Các resource driver-specific do callback sở hữu, nếu quy tắc thư viện yêu cầu.
+- `PreparedStatement` or `Statement` created inside the callback.
+- `CallableStatement` created inside the callback.
+- `ResultSet` created inside the callback.
+- Driver-specific resources owned by the callback, per library rules.
 
-**Ứng dụng không nên tự đóng hoặc điều phối:**
+**The application should not close or control:**
 
-- `Connection` do Session cung cấp.
-- Transaction đang được Hibernate/Spring/JTA quản lý.
-- Session bên ngoài callback, trừ khi chính method outer đang sở hữu nó và lifecycle đã kết thúc đúng cách.
+- The `Connection` supplied by the Session.
+- The transaction managed by Hibernate/Spring/JTA.
+- The Session outside the callback, unless the outer caller owns it and its lifecycle is ending properly.
 
-Sai:
+Wrong:
 
 ~~~java
 session.doWork(connection -> {
@@ -777,30 +777,30 @@ session.doWork(connection -> {
 });
 ~~~
 
-Đúng:
+Right:
 
 ~~~java
 session.doWork(connection -> {
     try (PreparedStatement statement =
              connection.prepareStatement(sql)) {
-        // Bind và execute.
+        // Bind and execute.
     }
 });
 ~~~
 
-### Vì sao không thay `autoCommit`?
+### Why Never Change `autoCommit`?
 
-Khi Hibernate và transaction coordinator đã quản lý connection, tự gọi `setAutoCommit(true)` hoặc `commit()` có thể xác nhận các SQL pending ngoài ý định. Từ JDBC, chuyển auto-commit mode khi có transaction đang hoạt động có thể gây commit.
+When Hibernate and the transaction coordinator manage the connection, calling `setAutoCommit(true)` or `commit()` can commit pending SQL unintentionally. Under JDBC, switching auto-commit mode during an active transaction can force a commit.
 
-Điều này phá vỡ kỳ vọng rằng service transaction có thể rollback toàn bộ thay đổi. Muốn commit/rollback, sử dụng transaction API **bên ngoài callback**.
+This breaks the expectation that the service transaction can roll back all changes together. To commit or roll back, use transaction APIs **outside the callback**.
 
-## 15. `doReturningWork` không cho phép tài nguyên sống lâu hơn callback
+## 15. `doReturningWork` Does Not Allow Resources to Outlive the Callback
 
-Một nguyên tắc thiết kế mạnh:
+A strict design rule:
 
-> Trả **giá trị dữ liệu đã tách khỏi JDBC**, không trả một cursor/statement/connection còn sống.
+> Return **data values detached from JDBC**, never a live cursor, statement, or connection.
 
-Phù hợp:
+Appropriate:
 
 ~~~java
 String name = session.doReturningWork(connection -> {
@@ -818,7 +818,7 @@ String name = session.doReturningWork(connection -> {
 });
 ~~~
 
-Không phù hợp:
+Inappropriate:
 
 ~~~java
 Connection borrowed = session.doReturningWork(
@@ -826,13 +826,13 @@ Connection borrowed = session.doReturningWork(
 );
 ~~~
 
-Không nên giữ lại Connection do Session quản lý để dùng sau khi callback kết thúc. Tùy connection release mode, transaction lifecycle và session scope, reference đó có thể không còn hợp lệ hoặc bị pool tái sử dụng.
+Never retain a Session-managed `Connection` for use after the callback finishes. Depending on connection release mode, transaction lifecycle, and session scope, that reference can become invalid or be recycled by the pool.
 
-Tương tự, trả `InputStream`/`Blob` gắn với ResultSet còn mở có thể gặp vấn đề khi đóng JDBC resources. Nếu cần đọc nội dung LOB, hãy đọc/materialize trong scope hợp lệ hoặc thiết kế streaming callback với phạm vi transaction rõ ràng.
+Similarly, returning an `InputStream`/`Blob` tied to an open `ResultSet` causes failures when JDBC resources close. When reading LOB contents, read/materialize them within a valid scope or design a streaming callback with explicit transaction boundaries.
 
-## 16. Dùng `CallableStatement` với stored procedure
+## 16. Using `CallableStatement` with Stored Procedures
 
-Một trong những lý do chính để dùng JDBC trực tiếp là procedure có cú pháp hoặc parameter handling đặc thù.
+One main reason to drop down to direct JDBC is procedures with special syntax or parameter handling.
 
 ~~~java
 session.doWork(connection -> {
@@ -845,7 +845,7 @@ session.doWork(connection -> {
 });
 ~~~
 
-Cú pháp `{ call ... }` là JDBC escape syntax; procedure và tham số thực tế phụ thuộc database. Nếu procedure có OUT parameter:
+`{ call ... }` is JDBC escape syntax; actual procedure and parameter handling depend on the database. If the procedure has an `OUT` parameter:
 
 ~~~java
 Integer resultCode =
@@ -865,11 +865,11 @@ Integer resultCode =
     });
 ~~~
 
-Đây là ví dụ khái niệm. Một số database xử lý function, procedure, OUT parameter hoặc REF_CURSOR khác nhau; cần sử dụng JDBC driver và cú pháp tương thích.
+This is a conceptual example. Databases handle functions, procedures, `OUT` parameters, and `REF_CURSOR` differently; use a compatible JDBC driver and syntax.
 
-### Khi nào dùng StoredProcedureQuery thay vì doWork?
+### When to Use `StoredProcedureQuery` Instead of `doWork`?
 
-Nếu procedure có thể gọi dễ dàng bằng chuẩn JPA:
+If the procedure can be invoked cleanly with standard JPA:
 
 ~~~java
 StoredProcedureQuery query =
@@ -885,11 +885,11 @@ query.setParameter("product_id", productId);
 query.execute();
 ~~~
 
-thì `StoredProcedureQuery` có thể giúp giảm phụ thuộc JDBC driver. Còn `doWork` hữu ích khi cần điều khiển trực tiếp `CallableStatement`, cursor hoặc tính năng driver đặc thù mà ORM abstraction không hỗ trợ thuận tiện.
+`StoredProcedureQuery` can reduce JDBC driver coupling. `doWork` is useful when direct control over `CallableStatement`, cursors, or driver-specific capabilities is needed that the ORM abstraction does not handle conveniently.
 
-## 17. Dùng JDBC batch trong callback
+## 17. Using JDBC Batching Inside a Callback
 
-Khi cần gửi nhiều lệnh tương tự tới database:
+When sending many similar commands to the database:
 
 ~~~java
 session.doWork(connection -> {
@@ -910,27 +910,27 @@ session.doWork(connection -> {
         }
 
         int[] counts = statement.executeBatch();
-        // Xử lý counts nếu nghiệp vụ cần xác nhận từng phần tử.
+        // Inspect counts if business logic needs per-item verification.
     }
 });
 ~~~
 
-`InventoryChange` được hiểu là một DTO/record của ứng dụng, chứa `productId`, `delta` và `reason`. Đoạn này không tự kiểm tra số lượng batch hoặc retry.
+`InventoryChange` represents an application DTO/record holding `productId`, `delta`, and `reason`. This snippet does not add batch sizing or retries itself.
 
-### Lưu ý batch
+### Batch Notes
 
-- JDBC driver và database quyết định cách tối ưu batch.
-- `executeBatch()` có thể ném `BatchUpdateException` và cung cấp update counts của các statement đã xử lý.
-- Không được mặc định tất cả statement thành công nếu có lỗi giữa batch.
-- Nếu nghiệp vụ cần atomicity, đặt callback trong transaction chung và rollback khi batch thất bại.
-- Hibernate ORM batching có API/cơ chế riêng; JDBC batch thủ công không đồng nghĩa được quản lý bởi action queue của ORM.
-- Nếu batch cập nhật các bảng được mapping thành entity, cần xử lý persistence context/cache như với bất kỳ direct JDBC write nào.
+- The JDBC driver and database determine how batching is optimized.
+- `executeBatch()` can throw `BatchUpdateException` carrying update counts for processed statements.
+- Never assume all statements succeeded if a mid-batch error occurred.
+- If atomicity is required, keep the callback in a shared transaction and roll back on batch failure.
+- Hibernate ORM batching has its own APIs/mechanisms; manual JDBC batching is not managed by the ORM action queue.
+- If the batch updates entity-mapped tables, manage the persistence context and caches as with any direct JDBC write.
 
-Với số lượng rất lớn, cân nhắc chia batch và transaction theo invariant nghiệp vụ. Đừng chia một nghiệp vụ phải atomic thành nhiều transaction chỉ để giảm kích thước batch.
+For huge volumes, chunk batches and transactions according to business invariants. Never split an operation requiring atomicity into separate transactions solely to shrink batch size.
 
-## 18. Lấy generated key bằng JDBC
+## 18. Retrieving Generated Keys via JDBC
 
-Nếu cần ID mới do database sinh, JDBC cung cấp `Statement.RETURN_GENERATED_KEYS`:
+To obtain database-generated IDs, JDBC offers `Statement.RETURN_GENERATED_KEYS`:
 
 ~~~java
 Long eventId =
@@ -955,7 +955,7 @@ Long eventId =
             int affected = statement.executeUpdate();
             if (affected != 1) {
                 throw new SQLException(
-                    "Không tạo được inventory event"
+                    "Failed to create inventory event"
                 );
             }
 
@@ -964,7 +964,7 @@ Long eventId =
 
                 if (!keys.next()) {
                     throw new SQLException(
-                        "Driver không trả generated key"
+                        "Driver did not return generated key"
                     );
                 }
 
@@ -974,13 +974,13 @@ Long eventId =
     });
 ~~~
 
-Đây là API JDBC phổ biến, nhưng mức hỗ trợ cách lấy generated key phụ thuộc driver và DDL. Với PostgreSQL, có thể dùng `INSERT ... RETURNING id` theo cú pháp native SQL đặc thù. Không mặc định mọi database hỗ trợ cả hai cách y hệt nhau.
+This is a standard JDBC API, though generated-key support varies by driver and DDL. On PostgreSQL, `INSERT ... RETURNING id` can be used with PostgreSQL-specific native SQL syntax. Never assume every database supports both approaches identically.
 
-Nếu entity đã có mapping và ID generator chuẩn ORM, `persist` thường đơn giản hơn. Chỉ dùng JDBC khi có lý do cụ thể.
+If an entity already has a standard ORM mapping and ID generator, `persist` is usually simpler. Drop to JDBC only when there is a specific reason.
 
-## 19. JDBC metadata và tính năng driver-specific
+## 19. JDBC Metadata and Driver-Specific Features
 
-`doReturningWork` hữu ích khi cần truy cập `DatabaseMetaData` hoặc một thông tin kỹ thuật mà HQL không cung cấp:
+`doReturningWork` is useful for inspecting `DatabaseMetaData` or technical capabilities unavailable through HQL:
 
 ~~~java
 String databaseProduct =
@@ -989,7 +989,7 @@ String databaseProduct =
     );
 ~~~
 
-Hoặc:
+Or:
 
 ~~~java
 int maxColumns =
@@ -999,25 +999,25 @@ int maxColumns =
     );
 ~~~
 
-Không nên gọi metadata cho mỗi request để đưa ra quyết định schema cố định; thông tin này thường phù hợp ở bước bootstrap/diagnostics hoặc cấu hình.
+Avoid querying metadata on every request to make static schema decisions; such checks typically belong at bootstrap, diagnostics, or configuration time.
 
-### Driver-specific API
+### Driver-Specific APIs
 
-Một số JDBC driver hỗ trợ `Connection.unwrap(VendorConnection.class)` hoặc những method riêng. Nếu thật sự cần, callback có thể truy cập connection do Session quản lý và thực hiện unwrap theo hợp đồng JDBC.
+Some JDBC drivers support `Connection.unwrap(VendorConnection.class)` or proprietary methods. When genuinely needed, a callback can access the Session's connection and unwrap per the JDBC contract.
 
-Nhưng khi chọn cách này:
+Keep in mind when doing so:
 
-- Code phụ thuộc driver cụ thể.
-- Phải xác nhận proxy connection của pool hỗ trợ unwrap.
-- Không giữ vendor connection lâu hơn callback/session.
-- Không thay transaction/session lifecycle.
-- Có thể cần xử lý tài nguyên hoặc feature hỗ trợ không đồng nhất giữa môi trường.
+- Code becomes tied to a specific driver.
+- Verify the connection pool proxy supports unwrapping.
+- Never retain the vendor connection past the callback/session.
+- Never alter the transaction/session lifecycle.
+- Resource handling and feature support may vary across environments.
 
-Ưu tiên SQL/JPA/Hibernate API portable khi nó đã đủ khả năng.
+Prefer portable SQL/JPA/Hibernate APIs whenever they are sufficient.
 
-## 20. Bảng tạm và phạm vi connection
+## 20. Temporary Tables and Connection Scope
 
-Bảng tạm (temporary table) thường có ngữ nghĩa theo connection/session database, nhưng chi tiết phụ thuộc DB.
+Temporary tables typically follow database connection/session semantics, though exact details depend on the DB.
 
 ~~~java
 session.doWork(connection -> {
@@ -1031,21 +1031,21 @@ session.doWork(connection -> {
 });
 ~~~
 
-Ví dụ trên có thể không chạy nguyên trạng trên mọi dialect. Trong một số database, temporary table tồn tại theo database session/connection và có thể bị xóa khi transaction commit hoặc kết nối kết thúc, tùy tùy chọn DDL.
+The snippet above may not run verbatim on every dialect. In some databases, temporary tables live for the database session/connection or are dropped on transaction commit or connection close depending on DDL options.
 
-Lợi ích của `doWork` là callback dùng connection mà Hibernate Session đang sử dụng, nên các SQL sau đó trong ngữ cảnh phù hợp có thể truy cập bảng tạm theo quy tắc DB. Nhưng cần thận trọng:
+The benefit of `doWork` is that the callback uses the connection Hibernate Session holds, so subsequent SQL in the right scope can access the temporary table per DB rules. Still, be cautious:
 
-- Connection acquisition/release mode của Hibernate có thể thay đổi thời gian giữ connection.
-- Pool có thể tái sử dụng physical connection cho request khác.
-- Nếu temp table còn tồn tại sau transaction, cần dọn đúng.
-- Một statement khác không chắc dùng cùng physical connection nếu session/transaction lifecycle thay đổi.
-- DDL transactional behavior khác nhau giữa các database.
+- Hibernate's connection acquisition/release mode can change how long a connection is held.
+- Pools can reuse physical connections across requests.
+- If a temp table persists past a transaction, clean it up properly.
+- Separate statements are not guaranteed to reuse the same physical connection if session/transaction lifecycle changes.
+- Transactional DDL behavior differs across databases.
 
-Không dùng bảng tạm mà không hiểu rõ transaction và connection scope của database đang chạy.
+Never use temporary tables without understanding the transaction and connection scoping of your database.
 
-## 21. EntityManager và Session: lấy API Hibernate từ JPA
+## 21. `EntityManager` and `Session`: Obtaining Hibernate's API from JPA
 
-Trong ứng dụng dùng JPA, có thể unwrap `EntityManager` để lấy Hibernate Session:
+In JPA applications, unwrap `EntityManager` to obtain the Hibernate `Session`:
 
 ~~~java
 import jakarta.persistence.EntityManager;
@@ -1069,11 +1069,11 @@ session.doWork(connection -> {
 });
 ~~~
 
-Cách này **phụ thuộc Hibernate** là JPA provider. Với provider khác, `unwrap(Session.class)` không portable và có thể thất bại.
+This approach **depends on Hibernate** as the JPA provider. With other providers, `unwrap(Session.class)` is non-portable and can fail.
 
-Một tính năng mới của **Jakarta Persistence 3.2** là API làm việc trực tiếp với JDBC connection qua `EntityManager.runWithConnection(...)` và `callWithConnection(...)` khi provider hỗ trợ. API này có mục tiêu tương tự `doWork` và `doReturningWork` nhưng thuộc Jakarta Persistence 3.2.
+A newer feature in **Jakarta Persistence 3.2** is working directly with JDBC connections via `EntityManager.runWithConnection(...)` and `callWithConnection(...)` when supported by the provider. Those APIs share the same purpose as `doWork` and `doReturningWork` while belonging to Jakarta Persistence 3.2.
 
-Ví dụ về mặt ý tưởng trên stack Jakarta Persistence 3.2:
+Conceptual example on a Jakarta Persistence 3.2 stack:
 
 ~~~java
 entityManager.runWithConnection(connection -> {
@@ -1092,11 +1092,11 @@ entityManager.runWithConnection(connection -> {
 });
 ~~~
 
-Với Jakarta Persistence 3.1 trở xuống, không mặc định API trên tồn tại. Khi mục tiêu cụ thể là Hibernate, `unwrap(Session.class)` và `doWork` là con đường phổ biến.
+On Jakarta Persistence 3.1 and earlier, do not assume those APIs exist. When explicitly targeting Hibernate, `unwrap(Session.class)` and `doWork` are the standard path.
 
-## 22. Spring `@Transactional` và doWork
+## 22. Spring `@Transactional` and `doWork`
 
-Trong Spring Data JPA, transaction thường do Spring quản lý. Mẫu service:
+In Spring Data JPA, transactions are typically Spring-managed. Service pattern:
 
 ~~~java
 @Service
@@ -1135,22 +1135,22 @@ public class InventoryService {
 }
 ~~~
 
-Đoạn ví dụ giả định Hibernate là JPA provider, transaction manager đã cấu hình đúng và các import Spring/JPA/JDBC được thêm phù hợp.
+This snippet assumes Hibernate is the JPA provider, the transaction manager is configured properly, and Spring/JPA/JDBC imports are present.
 
-Cần lưu ý:
+Keep in mind:
 
-- `@Transactional` bao trùm entry point service, không đặt trong lambda JDBC.
-- Không gọi `session.beginTransaction()` bên trong một Spring transaction đã active.
-- Không tự `connection.commit()` hoặc `rollback()`.
-- Nếu callback báo lỗi và exception thoát khỏi service, Spring xử lý rollback theo rollback rules.
-- Nếu exception bị catch và nuốt, transaction có thể commit những thay đổi trước đó, tùy trạng thái rollback-only.
-- Self-invocation của một method annotated `@Transactional` trong cấu hình Spring proxy thường không kích hoạt interceptor mới.
+- `@Transactional` wraps the service entry point, not inside the JDBC lambda.
+- Never call `session.beginTransaction()` inside an active Spring transaction.
+- Never call `connection.commit()` or `rollback()`.
+- If the callback fails and the exception exits the service, Spring rolls back per rollback rules.
+- If an exception is caught and swallowed, the transaction may commit prior changes depending on rollback-only state.
+- Self-invocation of a `@Transactional` method under Spring proxy mode typically does not trigger a new interceptor.
 
-Nếu ứng dụng dùng `DataSourceTransactionManager` và Hibernate/JPA theo một chiến lược transaction không tương thích, cần sửa cấu hình transaction manager thay vì cố ghép Connection thủ công.
+If an application uses `DataSourceTransactionManager` and Hibernate/JPA with incompatible transaction strategies, fix the transaction manager configuration rather than bridging connections manually.
 
-## 23. SQLException đi đâu?
+## 23. Where Does `SQLException` Go?
 
-Trong callback JDBC:
+Inside a JDBC callback:
 
 ~~~java
 session.doWork(connection -> {
@@ -1161,36 +1161,36 @@ session.doWork(connection -> {
 });
 ~~~
 
-`PreparedStatement.executeUpdate()` có thể ném `SQLException`. Interface `Work.execute` cho phép khai báo exception này. Hibernate có thể bắt và chuyển exception sang `HibernateException`/`JDBCException` phù hợp.
+`PreparedStatement.executeUpdate()` can throw `SQLException`. `Work.execute` declares this exception. Hibernate may catch and translate it into an appropriate `HibernateException`/`JDBCException`.
 
-Do đó caller không nên mặc định chỉ cần catch một `SQLException` trực tiếp:
+Consequently, callers should not assume catching raw `SQLException` directly works:
 
 ~~~java
 try {
     session.doWork(connection -> {
-        // JDBC work có thể ném SQLException.
+        // JDBC work may throw SQLException.
     });
 } catch (RuntimeException ex) {
-    // Xử lý lỗi theo transaction boundary.
+    // Handle error at the transaction boundary.
     throw ex;
 }
 ~~~
 
-**Không nuốt exception của JDBC work rồi tiếp tục commit** nếu thao tác thất bại làm nghiệp vụ không còn hợp lệ.
+**Never swallow an exception from JDBC work and proceed to commit** if the failure leaves business state inconsistent.
 
-Một số lỗi SQL còn có thể khiến database transaction rơi vào trạng thái cần rollback (ví dụ PostgreSQL sau một câu SQL lỗi trong transaction, trừ cơ chế savepoint phù hợp). Sau lỗi persistence nghiêm trọng, hãy rollback, kết thúc/discard Session theo quy tắc Hibernate và tạo transaction mới nếu cần tiếp tục.
+Some SQL errors can also put the database transaction into an aborted state requiring rollback (e.g., PostgreSQL after a failed SQL statement in a transaction without an appropriate savepoint). After a serious persistence failure, roll back, close/discard the Session per Hibernate rules, and start a fresh transaction if retrying.
 
-### Không mất nguyên nhân gốc
+### Preserve the Root Cause
 
-Khi Hibernate wrap `SQLException`, chain của exception có thể chứa SQLState, vendor error code và câu SQL. Khi logging, cần giữ nguyên exception chain để hỗ trợ chẩn đoán.
+When Hibernate wraps `SQLException`, the exception chain can include `SQLState`, vendor error codes, and the SQL string. Preserve the full exception chain when logging diagnostics.
 
-Không ghi toàn bộ SQL bind values vào log nếu chúng chứa dữ liệu cá nhân, bí mật hoặc thông tin nhạy cảm.
+Never write full SQL bind values to logs if they contain personal data, secrets, or sensitive business fields.
 
-## 24. Khi nào dùng `createNativeQuery` thay vì doWork?
+## 24. When to Use `createNativeQuery` Instead of `doWork`?
 
-Nếu nhu cầu chỉ là chạy một câu SQL gốc và lấy kết quả, JPA/Hibernate **đã có native query**.
+If you just need to run raw SQL and map results, JPA/Hibernate **already provides native queries**.
 
-Ví dụ:
+Example:
 
 ~~~java
 List<Object[]> rows = entityManager.createNativeQuery(
@@ -1204,7 +1204,7 @@ List<Object[]> rows = entityManager.createNativeQuery(
 .getResultList();
 ~~~
 
-Hoặc update:
+Or update:
 
 ~~~java
 int updated = entityManager.createNativeQuery(
@@ -1219,52 +1219,52 @@ int updated = entityManager.createNativeQuery(
 .executeUpdate();
 ~~~
 
-Native query có thể tiện hơn doWork vì:
+Native queries can be more convenient than `doWork` because:
 
-- Có API bind parameter trực tiếp.
-- Có thể dùng result mapping entity/scalar/DTO tùy provider.
-- Không phải tự đóng JDBC Statement và ResultSet.
-- Provider có thể có cơ chế flush/query synchronization phù hợp, đặc biệt khi biết affected tables.
+- They offer direct named/positional parameter binding APIs.
+- They support entity/scalar/DTO result mapping per provider.
+- You do not manually close JDBC `Statement` and `ResultSet` objects.
+- The provider may support flush/query synchronization, especially when affected tables are known.
 
-Nhưng **native query không tự đồng bộ mọi managed entity bị SQL UPDATE trực tiếp thay đổi**, và không nên nhầm nó với entity dirty checking hoặc lifecycle callbacks. Vẫn phải quản lý context/cache khi thực hiện bulk/native mutation.
+However, **native queries do not automatically update managed entities altered by direct SQL UPDATEs**, and must not be confused with dirty checking or entity lifecycle callbacks. You still must manage the context/cache on bulk/native mutations.
 
-### Bảng chọn API
+### API Selection Table
 
-| Nhiệm vụ | API thường ưu tiên |
-| --- | --- |
-| CRUD một entity đã mapping | `EntityManager`/`Session` và entity lifecycle |
-| Truy vấn entity với điều kiện | JPQL/HQL/Criteria |
-| SQL đặc thù nhưng không cần JDBC API mức thấp | `createNativeQuery` |
-| Stored procedure chuẩn | `StoredProcedureQuery` nếu đủ khả năng |
-| Callback cần `PreparedStatement`/`ResultSet` trực tiếp | `doWork`/`doReturningWork` |
-| Cần scalar/DTO trả từ JDBC | `doReturningWork` |
-| JDBC metadata/driver-specific API | `doReturningWork` hoặc `doWork` |
-| Batch JDBC tùy biến | `doWork` |
-| Read-only streaming khối lượng lớn | Cân nhắc callback JDBC trong transaction, paging hoặc API streaming phù hợp |
-| Bulk update/delete entity mapping | Đánh giá JPQL bulk DML, native query hoặc JDBC và cache effects |
+| Task | Usually Preferred API |
+|---|---|
+| CRUD on a mapped entity | `EntityManager`/`Session` and entity lifecycle |
+| Querying entities with conditions | JPQL/HQL/Criteria |
+| Specialized SQL without needing low-level JDBC APIs | `createNativeQuery` |
+| Standard stored procedures | `StoredProcedureQuery` when sufficient |
+| Callbacks needing `PreparedStatement`/`ResultSet` directly | `doWork`/`doReturningWork` |
+| Returning scalars/DTOs from JDBC | `doReturningWork` |
+| JDBC metadata or driver-specific APIs | `doReturningWork` or `doWork` |
+| Custom JDBC batching | `doWork` |
+| Large read-only streaming | Consider JDBC callback in transaction, paging, or suitable streaming API |
+| Bulk update/delete on mapped entities | Evaluate JPQL bulk DML, native queries, or JDBC + cache effects |
 
-Nguyên tắc: **dùng abstraction cao nhất giải quyết đủ yêu cầu mà không che giấu hành vi quan trọng**. Không dùng doWork chỉ vì muốn viết SQL gốc nếu native query đã đáp ứng thuận tiện.
+Principle: **use the highest abstraction that meets the requirement without hiding critical behavior**. Do not use `doWork` merely to write raw SQL when `createNativeQuery` handles it cleanly.
 
-## 25. doWork khác `session.getJdbcCoordinator()` thế nào?
+## 25. How Does `doWork` Differ from `session.getJdbcCoordinator()`?
 
-Hibernate có những SPI nội bộ để quản lý JDBC connection và statements. Application code có thể nhìn thấy các class nội bộ như JDBC coordinator, logical connection hoặc connection access.
+Hibernate has internal SPIs managing JDBC connections and statements. Application code might spot internal classes like the JDBC coordinator, logical connection, or connection access internals.
 
-Không nên dựa vào SPI đó cho thao tác JDBC thường ngày. `Session.doWork` và `doReturningWork` là API công khai với callback được quản lý rõ ràng.
+Do not rely on internal SPIs for everyday JDBC work. `Session.doWork` and `doReturningWork` are public APIs with clearly managed callback scopes.
 
-Ưu điểm:
+Benefits:
 
-- Đỡ phụ thuộc cấu trúc nội bộ của Hibernate.
-- Không cần tự tìm connection từ private SPI.
-- Phù hợp với connection acquisition/release strategy do Hibernate quản lý.
-- Giúp giữ rõ scope của JDBC resources.
+- Less coupling to Hibernate internals.
+- No manual extraction of connections from private SPIs.
+- Works seamlessly with Hibernate-managed connection acquisition/release strategies.
+- Keeps JDBC resource scopes clear.
 
-Nếu không có lý do framework integration đặc biệt, đừng lấy Connection qua internal service registry hoặc hack reflection để thao tác JDBC.
+Without a specific framework-integration reason, never pull `Connection`s out of internal service registries or via reflection hacks to run JDBC.
 
-## 26. Transaction isolation và locking vẫn áp dụng
+## 26. Transaction Isolation and Locking Still Apply
 
-JDBC work sử dụng connection đang tham gia transaction, nên hành vi isolation/locking của database vẫn quan trọng.
+JDBC work uses the connection participating in the transaction, so database isolation and locking behavior still govern execution.
 
-Ví dụ:
+Example:
 
 ~~~java
 Long count = session.doReturningWork(connection -> {
@@ -1280,9 +1280,9 @@ Long count = session.doReturningWork(connection -> {
 });
 ~~~
 
-Kết quả có thể phụ thuộc transaction isolation và các thay đổi concurrent.
+Results depend on transaction isolation and concurrent modifications.
 
-Nếu dùng `SELECT ... FOR UPDATE`:
+With `SELECT ... FOR UPDATE`:
 
 ~~~java
 session.doWork(connection -> {
@@ -1296,7 +1296,7 @@ session.doWork(connection -> {
         try (ResultSet rs = statement.executeQuery()) {
             if (!rs.next()) {
                 throw new SQLException(
-                    "Không tìm thấy sản phẩm"
+                    "Product not found"
                 );
             }
         }
@@ -1304,117 +1304,117 @@ session.doWork(connection -> {
 });
 ~~~
 
-Lock thường gắn với transaction, không gắn với sự tồn tại của lambda callback. Khi callback kết thúc, transaction bên ngoài vẫn có thể đang hoạt động và lock được giữ đến thời điểm database giải phóng theo quy tắc isolation.
+Locks normally bind to the transaction, not the lifetime of the lambda callback. After the callback returns, the outer transaction stays active and holds locks until released by the database under its isolation rules.
 
-Tuy nhiên, không tự đổi isolation bằng `connection.setTransactionIsolation(...)` giữa transaction do Hibernate quản lý. Đặt isolation ở transaction configuration/API phù hợp.
+However, never change isolation via `connection.setTransactionIsolation(...)` mid-transaction when Hibernate manages the connection. Configure isolation at the transaction boundary API.
 
-## 27. Multi-tenancy và bảo mật dữ liệu
+## 27. Multi-Tenancy and Data Security
 
-Trong hệ thống nhiều tenant, Hibernate có thể tự thêm điều kiện/filter vào HQL, dùng schema theo tenant hoặc chọn connection theo tenant.
+In multi-tenant systems, Hibernate may automatically inject tenant conditions/filters into HQL, route per-tenant schemas, or select per-tenant connections.
 
-JDBC viết trực tiếp:
+Direct JDBC:
 
 ~~~sql
 SELECT * FROM products WHERE id = ?;
 ~~~
 
-không tự áp dụng mọi quy tắc tenant filter của Hibernate. Nếu bảng có `tenant_id` và ứng dụng dựa vào Hibernate filter để tránh đọc chéo tenant, một câu JDBC thiếu điều kiện tenant có thể **trả dữ liệu không đúng quyền**.
+does not automatically apply Hibernate tenant filters. If the table uses `tenant_id` and the application relies on Hibernate filters to prevent cross-tenant reads, a JDBC statement omitting the tenant predicate can **return unauthorized data**.
 
-Điều cần kiểm tra:
+Checks to perform:
 
-- Tenant đang được xác định bằng schema, database, row filter hay kết hợp?
-- Connection do Session cung cấp có trỏ đúng schema/tenant không?
-- JDBC SQL có phải tự thêm `tenant_id = ?` và bind tenant ID không?
-- Database row-level security có được bật và kiểm thử không?
-- Có bypass soft-delete/active flag/authorization check không?
+- Is tenancy isolated by schema, database, row filter, or a hybrid?
+- Does the Session-provided connection point to the right schema/tenant?
+- Must the JDBC SQL explicitly include `tenant_id = ?` and bind the tenant ID?
+- Is database row-level security enabled and tested?
+- Does it bypass soft-delete flags, active flags, or authorization checks?
 
-**doWork là quyền truy cập mức thấp.** Nó không tự động giữ toàn bộ invariant mà ORM/service layer thường áp dụng. Không dùng truy vấn trực tiếp bỏ qua quyền chỉ vì connection đã có transaction.
+**`doWork` is low-level access.** It does not automatically enforce invariants handled by the ORM or service layer. Never let direct queries bypass permissions simply because the connection is already inside a transaction.
 
-## 28. Logging và quan sát SQL trực tiếp
+## 28. Logging and Observing Direct SQL
 
-Trong Hibernate, SQL được sinh qua ORM thường có thể xuất hiện ở logger `org.hibernate.SQL`. Còn JDBC statement do ứng dụng tự tạo trong callback **không nhất thiết đi qua đường logging SQL của Hibernate** như query Hibernate.
+In Hibernate, ORM-generated SQL typically appears under logger `org.hibernate.SQL`. By contrast, JDBC statements created manually inside callbacks **do not necessarily pass through Hibernate's SQL logger** like Hibernate queries.
 
-Ví dụ:
+For example:
 
 ~~~properties
 logging.level.org.hibernate.SQL=DEBUG
 logging.level.org.hibernate.orm.jdbc.bind=TRACE
 ~~~
 
-có thể hữu ích để xem SQL ORM, nhưng không nên mặc định nó ghi lại toàn bộ JDBC statement thủ công.
+can reveal ORM SQL, yet do not assume it logs every manual JDBC statement.
 
-Muốn quan sát JDBC trực tiếp, có thể dùng:
+To observe direct JDBC, use:
 
-- Structured logging có kiểm soát ở service/repository.
-- DataSource proxy/observability instrumentation được cấu hình đúng.
-- Database query logs hoặc tracing phù hợp.
-- SQL execution plan bằng EXPLAIN cho truy vấn cụ thể.
-- Metrics về số round trip, thời gian, số hàng và pool usage.
+- Controlled structured logging in repositories/services.
+- Properly configured DataSource proxies or observability instrumentation.
+- Database query logs or tracing.
+- `EXPLAIN` execution plans for specific queries.
+- Metrics covering round trips, duration, row counts, and pool usage.
 
-Không bật ghi log bind parameter nhạy cảm trên production nếu chưa có chính sách bảo vệ.
+Never enable sensitive bind-parameter logging in production without protective masking/policies.
 
-## 29. Đừng dùng JDBC callback cho công việc kéo dài không kiểm soát
+## 29. Never Use JDBC Callbacks for Unbounded Long-Running Work
 
-Callback thực thi trong ngữ cảnh Session/transaction đang hoạt động. Nếu code thực hiện hàng triệu thao tác, gọi API ngoài hoặc chờ người dùng trong callback, nó có thể giữ connection lâu và làm cạn connection pool.
+Callbacks run inside an active Session/transaction. Running millions of operations, calling external HTTP APIs, or waiting on user input inside a callback holds the connection open and can exhaust the connection pool.
 
-Ví dụ không phù hợp:
+Inappropriate example:
 
 ~~~java
 session.doWork(connection -> {
-    // Tránh chờ HTTP request dài hoặc user input ở đây.
+    // Avoid waiting on slow HTTP calls or user input here.
     externalService.callRemoteApi();
 
-    // Sau đó mới dùng JDBC.
+    // And only then using JDBC.
 });
 ~~~
 
-Thay vào đó:
+Instead:
 
-- Chuẩn bị dữ liệu thuần Java trước transaction nếu không cần DB.
-- Mở transaction gần thời điểm cần đọc/ghi SQL.
-- Thực hiện JDBC ngắn gọn, dọn resource đúng scope.
-- Commit/rollback nhanh.
-- Với xử lý lớn, dùng batch/streaming có kiểm soát và phân chia công việc theo invariant.
-- Với thao tác ngoài DB cần tính nhất quán, cân nhắc outbox và thiết kế retry/idempotency.
+- Prepare pure Java data before opening the transaction when no DB access is needed.
+- Open transactions close to actual SQL reads/writes.
+- Keep JDBC work concise and close resources promptly.
+- Commit/roll back quickly.
+- For bulk work, use controlled batching/streaming aligned with invariants.
+- For external side effects needing consistency, consider outbox patterns and idempotent retries.
 
-`doWork` không phải công cụ xử lý bất đồng bộ hoặc worker thread. Callback thông thường thực thi đồng bộ trong lời gọi hiện tại; không giữ Connection rồi đưa sang thread khác.
+`doWork` is not an async or background-worker tool. Callbacks run synchronously in the current call; never hold onto a `Connection` and hand it to another thread.
 
-## 30. Phân biệt doWork với external JDBC Connection
+## 30. `doWork` vs. External JDBC `Connection`
 
-Hai cách sau có semantics khác nhau.
+These two approaches have different semantics.
 
-**Cách A — Mượn connection đang do Hibernate quản lý:**
+**Approach A — Borrow Hibernate's managed connection:**
 
 ~~~java
 session.doWork(connection -> {
-    // JDBC work tham gia ngữ cảnh Session/transaction hiện tại.
+    // JDBC work joins the current Session/transaction context.
 });
 ~~~
 
-**Cách B — Tự lấy một connection mới:**
+**Approach B — Acquire a fresh connection yourself:**
 
 ~~~java
 try (Connection connection =
          dataSource.getConnection()) {
 
-    // Có thể là connection/transaction riêng.
+    // May be a separate connection/transaction.
 }
 ~~~
 
-Trong Spring/JTA, một DataSource có thể trả connection được enlist vào transaction tùy cấu hình, nhưng **không được suy luận mặc định** rằng nó là cùng physical connection và cùng ORM context. Nếu cần chia sẻ chính connection mà Session đang sử dụng, `doWork` là API được thiết kế cho mục đích này.
+Under Spring/JTA, a `DataSource` can return a connection enlisted in the transaction depending on configuration, yet **you cannot assume by default** it shares the same physical connection or ORM context. When you need the exact connection the Session uses, `doWork` is the API built for that purpose.
 
-Điều quan trọng là tránh:
+Crucially, avoid:
 
-- Một transaction ORM ghi Product.
-- Một connection JDBC khác ghi inventory_events rồi commit riêng.
-- Transaction ORM rollback do lỗi.
-- Audit record trên connection JDBC khác vẫn tồn tại.
+- An ORM transaction writing `Product`.
+- A separate JDBC connection writing `inventory_events` and committing independently.
+- The ORM transaction rolling back due to failure.
+- The audit record on the separate JDBC connection remaining committed.
 
-Đây là lỗi atomicity do hai connection/transaction không được điều phối như một đơn vị.
+That is an atomicity bug caused by two uncoordinated connections/transactions.
 
-## 31. Tích hợp Hibernate API với unit of work
+## 31. Integrating Hibernate APIs with a Unit of Work
 
-Một service kết hợp hai đường ghi có thể tổ chức theo thứ tự rõ:
+A service combining both write paths can organize them cleanly:
 
 ~~~java
 public void updateStockWithAudit(
@@ -1428,13 +1428,13 @@ public void updateStockWithAudit(
 
     if (product == null) {
         throw new IllegalArgumentException(
-            "Sản phẩm không tồn tại"
+            "Product does not exist"
         );
     }
 
     product.changeStockQuantity(newQuantity);
 
-    // Nếu JDBC procedure cần đọc stock mới:
+    // If a JDBC procedure needs to read the new stock:
     session.flush();
 
     session.doWork(connection -> {
@@ -1456,7 +1456,7 @@ public void updateStockWithAudit(
 }
 ~~~
 
-Phương thức này **không tự mở hoặc đóng transaction**, vì nó được thiết kế để chạy dưới một transaction boundary của caller.
+This method **does not open or close a transaction itself**, because it is designed to run under the caller's transaction boundary.
 
 Caller:
 
@@ -1483,155 +1483,155 @@ try (Session session = sessionFactory.openSession()) {
 }
 ~~~
 
-Điểm thiết kế:
+Design points:
 
-- Một tầng chịu trách nhiệm transaction.
-- Một method xử lý nghiệp vụ.
-- JDBC work mượn connection của Session.
-- ORM changes được flush trước khi JDBC phải đọc dữ liệu mới.
-- Không có JDBC update cùng hàng Product trong ví dụ audit, nên tránh xung đột managed state.
-- Kết thúc transaction rõ ràng khi thành công hoặc thất bại.
+- One layer owns the transaction.
+- One method implements the business logic.
+- JDBC work borrows the Session's connection.
+- ORM changes flush before JDBC needs to read fresh data.
+- There is no JDBC update on the same `Product` row in the audit example, avoiding managed-state conflicts.
+- The transaction ends explicitly on success or failure.
 
-## 32. Các lỗi thường gặp và cách khắc phục
+## 32. Common Errors and Resolutions
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Likely Cause | Resolution |
 | --- | --- | --- |
-| `session.doWork` không nhận lambda | Session/API version/import không đúng | Dùng `org.hibernate.Session` và interface đúng version |
-| SQL chạy nhưng transaction khác không thấy dữ liệu | Chưa commit hoặc isolation ngăn đọc | Kiểm tra transaction boundary |
-| Callback JDBC đọc giá trị cũ của entity vừa sửa | ORM chưa flush pending changes | `session.flush()` trước JDBC read khi cần |
-| Managed entity giữ giá trị cũ sau JDBC UPDATE | JDBC bypass persistence context | `refresh`/`clear`/reload có chủ đích |
-| JDBC UPDATE bị ghi đè ở flush sau | ORM giữ snapshot/state cũ và phát update | Tránh mix cùng hàng, refresh/flush đúng thứ tự |
-| `@PreUpdate` không chạy | JDBC UPDATE bypass entity lifecycle | Dùng ORM hoặc thực thi logic cần thiết riêng |
-| `@Version` không tăng sau JDBC UPDATE | SQL thủ công không theo quy tắc ORM | Thiết kế version check/increment rõ ràng |
-| Second-level cache còn dữ liệu cũ | JDBC không invalidation theo entity mapping | Evict cache region/entry đúng thời điểm |
-| Connection pool báo cạn | Callback không đóng Statement/ResultSet hoặc giữ connection lâu | try-with-resources, giảm transaction duration |
-| Connection bị đóng giữa transaction | Callback tự `connection.close()` | Không đóng borrowed Connection |
-| Transaction commit sớm | Callback tự `commit()`/`setAutoCommit(true)` | Để transaction coordinator quản lý |
-| JDBC trả ResultSet ra ngoài rồi lỗi | ResultSet sống lâu hơn callback/connection scope | Materialize DTO bên trong callback |
-| Native SQL bị SQL injection | Ghép input trực tiếp vào SQL string | `PreparedStatement` và whitelist identifier |
-| SQL không được Hibernate SQL logger ghi lại | JDBC đi ngoài query engine của Hibernate | Logging/proxy/database tracing phù hợp |
-| Dữ liệu tenant khác bị đọc | Bỏ qua tenant filter hoặc row constraints | Rà soát tenant/authorization trong SQL |
-| SQLException bị mất khi wrap | Không giữ exception cause | Giữ chain và SQLState khi chẩn đoán |
-| Bulk JDBC write làm query cache stale | Direct JDBC bypass ORM cache synchronization | Chính sách cache invalidation thích hợp |
+| `session.doWork` rejects lambda | Wrong Session/API version or import | Use `org.hibernate.Session` and matching version interface |
+| SQL runs, but another tx does not see data | Uncommitted or isolation prevents reading | Check transaction boundaries |
+| JDBC callback reads stale value of edited entity | ORM has not flushed pending changes | `session.flush()` before JDBC read when needed |
+| Managed entity keeps old value after JDBC UPDATE | JDBC bypassed persistence context | Intentional `refresh`/`clear`/reload |
+| JDBC UPDATE overwritten on later flush | ORM holds stale snapshot/state and emits update | Avoid dual writes on same row; proper flush/refresh order |
+| `@PreUpdate` does not run | JDBC UPDATE bypassed entity lifecycle | Use ORM or execute required logic explicitly |
+| `@Version` does not increment after JDBC UPDATE | Manual SQL skipped ORM rules | Design explicit version check/increment |
+| Second-level cache holds stale data | JDBC bypassed entity-mapping invalidation | Evict affected cache regions/entries at the right time |
+| Connection pool exhausted | Callback leaked Statement/ResultSet or held connection too long | try-with-resources, shorten transaction duration |
+| Connection closed mid-transaction | Callback called `connection.close()` | Never close borrowed Connection |
+| Transaction committed prematurely | Callback called `commit()`/`setAutoCommit(true)` | Let transaction coordinator manage boundaries |
+| JDBC returns `ResultSet` outside and fails | `ResultSet` outlived callback/connection scope | Materialize DTOs inside callback |
+| Native SQL suffers SQL injection | Direct concatenation of user input into SQL | `PreparedStatement` and whitelisted identifiers |
+| SQL missing from Hibernate SQL logger | Direct JDBC bypasses Hibernate query engine | Appropriate logging/proxy/DB tracing |
+| Cross-tenant data leaked | Missing tenant filter or row constraint | Enforce tenant/authorization in SQL |
+| Root `SQLException` lost when wrapped | Exception cause discarded | Preserve chain and `SQLState` in diagnostics |
+| Bulk JDBC write leaves query cache stale | Direct JDBC bypassed ORM cache synchronization | Apply appropriate cache invalidation policy |
 
-## 33. Quy trình chọn giữa ORM, native query và JDBC work
+## 33. Workflow for Choosing Between ORM, Native Queries, and JDBC Work
 
 ~~~mermaid
 flowchart TD
-    A["Nhu cầu truy cập database"] --> B{"Entity/HQL/Criteria làm được không?"}
-    B -- "Có" --> C["Ưu tiên ORM / JPQL / HQL"]
-    B -- "Không" --> D{"Chỉ cần SQL gốc và bind/result mapping?"}
-    D -- "Có" --> E["Native query / StoredProcedureQuery"]
-    D -- "Không" --> F{"Cần JDBC API mức thấp?"}
-    F -- "Không" --> E
-    F -- "Có" --> G{"Cần trả giá trị về caller?"}
-    G -- "Có" --> H["Session.doReturningWork"]
-    G -- "Không" --> I["Session.doWork"]
-    H --> J["Borrow Connection; đóng Statement/ResultSet"]
+    A["Database access need"] --> B{"Can Entity/HQL/Criteria handle it?"}
+    B -- "Yes" --> C["Prefer ORM / JPQL / HQL"]
+    B -- "No" --> D{"Only need raw SQL with bind/result mapping?"}
+    D -- "Yes" --> E["Native query / StoredProcedureQuery"]
+    D -- "No" --> F{"Need low-level JDBC APIs?"}
+    F -- "No" --> E
+    F -- "Yes" --> G{"Need to return a value to caller?"}
+    G -- "Yes" --> H["Session.doReturningWork"]
+    G -- "No" --> I["Session.doWork"]
+    H --> J["Borrow Connection; close Statement/ResultSet"]
     I --> J
-    J --> K["Transaction boundary ở ngoài callback"]
-    K --> L["Xử lý flush, stale state, cache, tenant/security"]
+    J --> K["Transaction boundary outside callback"]
+    K --> L["Handle flush, stale state, cache, tenant/security"]
     E --> L
-    C --> M["Kiểm tra SQL, transaction và hiệu năng"]
+    C --> M["Verify SQL, transactions, and performance"]
     L --> M
 ~~~
 
-Sơ đồ giúp tránh hai cực đoan: cố viết mọi thứ bằng ORM dù tính năng JDBC rõ ràng hơn, hoặc chuyển mọi thao tác sang JDBC trực tiếp rồi đánh mất lợi ích quản lý entity của Hibernate.
+This diagram helps avoid both extremes: forcing everything through ORM even when JDBC is clearer, or moving everything to raw JDBC and losing Hibernate's entity-management benefits.
 
-## 34. Bài tập tình huống
+## 34. Scenario Exercises
 
-**Bài 1 — Ghi audit bằng JDBC.** Service chỉ muốn INSERT một hàng inventory event và không cần giá trị trả về. Chọn API nào?
+**Exercise 1 — Writing an audit row via JDBC.** A service only needs to INSERT one inventory event row and needs no return value. Which API?
 
-**Đáp án:** `Session.doWork` với `PreparedStatement`, trong transaction do Session/framework quản lý.
+**Answer:** `Session.doWork` with `PreparedStatement`, inside a Session/framework-managed transaction.
 
-**Bài 2 — Trả số hàng cập nhật.** Service cần biết một conditional UPDATE có ảnh hưởng đúng một hàng không. Chọn API nào?
+**Exercise 2 — Returning updated row count.** A service must verify a conditional UPDATE affected exactly one row. Which API?
 
-**Đáp án:** `doReturningWork` vì callback có thể trả `executeUpdate()` row count.
+**Answer:** `doReturningWork`, because the callback can return the `executeUpdate()` row count.
 
-**Bài 3 — Trả ResultSet.** Có thể trả `ResultSet` ra khỏi callback để Controller xử lý không?
+**Exercise 3 — Returning a `ResultSet`.** Can you return a `ResultSet` out of the callback for the controller to read?
 
-**Đáp án:** Không nên. ResultSet phụ thuộc Statement/Connection và resource scope. Đọc dữ liệu rồi trả DTO/List trong callback.
+**Answer:** No. `ResultSet` depends on `Statement`/`Connection` and resource scopes. Read the rows and return a DTO/List inside the callback.
 
-**Bài 4 — Entity vừa được sửa bằng ORM.** JDBC SELECT chạy ngay sau setter nhưng đọc giá trị cũ. Vì sao?
+**Exercise 4 — Entity just modified via ORM.** A JDBC SELECT runs right after a setter yet reads the old value. Why?
 
-**Đáp án:** Hibernate chưa flush pending entity update. Nếu JDBC cần giá trị DB mới, flush trước callback trong transaction phù hợp.
+**Answer:** Hibernate has not flushed the pending entity update. If JDBC needs the new DB value, flush before the callback in the active transaction.
 
-**Bài 5 — JDBC UPDATE một Product đang managed.** Vì sao `product.getStockQuantity()` vẫn cũ?
+**Exercise 5 — JDBC UPDATE on a managed `Product`.** Why is `product.getStockQuantity()` still stale?
 
-**Đáp án:** JDBC bypass persistence context. Cần refresh/reload hoặc tránh trộn hai đường ghi cùng hàng.
+**Answer:** JDBC bypasses the persistence context. Refresh/reload or avoid dual writes on the same row.
 
-**Bài 6 — Đóng Connection trong callback.** Có hợp lệ vì đã dùng xong JDBC không?
+**Exercise 6 — Closing Connection inside callback.** Is it valid because the JDBC work is finished?
 
-**Đáp án:** Không. Connection thuộc Hibernate Session/transaction coordinator; callback chỉ mượn. Chỉ đóng resources do callback tạo.
+**Answer:** No. The Connection belongs to Hibernate Session/transaction coordinator; the callback only borrows it. Close only resources created by the callback.
 
-**Bài 7 — Gọi `connection.commit()` trong doWork.** Có nên tự commit SQL vừa chạy không?
+**Exercise 7 — Calling `connection.commit()` inside `doWork`.** Should you commit the SQL you just ran?
 
-**Đáp án:** Không. Điều đó có thể commit cả những thao tác khác trong cùng transaction và phá vỡ rollback của service.
+**Answer:** No. That can commit other operations in the same transaction and break service rollback semantics.
 
-**Bài 8 — SQL trực tiếp có kích hoạt `@PreUpdate` không?**
+**Exercise 8 — Does direct SQL fire `@PreUpdate`?**
 
-**Đáp án:** Không theo entity lifecycle bình thường. JDBC mutation không đi qua dirty checking/callback của entity.
+**Answer:** Not via the normal entity lifecycle. JDBC mutations bypass entity dirty checking and callbacks.
 
-**Bài 9 — Product có `@Version`.** Một JDBC UPDATE chỉ đổi stock mà không kiểm tra/increment version có rủi ro gì?
+**Exercise 9 — `Product` has `@Version`.** What is the risk of a JDBC UPDATE changing stock without checking/incrementing version?
 
-**Đáp án:** Nó bỏ qua optimistic locking của ORM, làm tăng nguy cơ lost update hoặc state không nhất quán. Cần SQL có version semantics phù hợp hoặc dùng ORM.
+**Answer:** It bypasses ORM optimistic locking, increasing lost-update or inconsistent-state risks. Write explicit version semantics in SQL or use the ORM.
 
-**Bài 10 — Dùng Spring `@Transactional`.** Có cần gọi `session.beginTransaction()` nữa không?
+**Exercise 10 — Using Spring `@Transactional`.** Should you also call `session.beginTransaction()`?
 
-**Đáp án:** Không. Khi transaction được Spring quản lý, không tự mở transaction Hibernate/JDBC riêng trong callback.
+**Answer:** No. When Spring manages the transaction, never start a separate Hibernate/JDBC transaction inside the callback.
 
-**Bài 11 — Stored procedure với OUT parameter.** Chọn `doWork` hay `doReturningWork`?
+**Exercise 11 — Stored procedure with an `OUT` parameter.** Choose `doWork` or `doReturningWork`?
 
-**Đáp án:** Nếu caller cần OUT value, `doReturningWork` cùng `CallableStatement` phù hợp. Nếu JPA `StoredProcedureQuery` đủ nhu cầu, có thể ưu tiên API đó.
+**Answer:** If the caller needs the `OUT` value, `doReturningWork` with `CallableStatement` fits. If JPA `StoredProcedureQuery` satisfies the contract, prefer that API.
 
-**Bài 12 — JDBC chỉ đọc metadata.** Dùng API nào?
+**Exercise 12 — Reading JDBC metadata only.** Which API?
 
-**Đáp án:** `doReturningWork` để trả giá trị như database product name hoặc metadata khác.
+**Answer:** `doReturningWork` to return values such as the database product name or other metadata.
 
-**Bài 13 — Direct JDBC thay đổi nhiều entity đã cache.** Chỉ refresh một entity có bảo đảm cache toàn hệ thống đúng không?
+**Exercise 13 — Direct JDBC modifies many cached entities.** Does refreshing one entity guarantee system-wide cache accuracy?
 
-**Đáp án:** Không. Cần chiến lược eviction/invalidation cho second-level cache, query cache, những entity liên quan và transaction khác.
+**Answer:** No. You need an eviction/invalidation strategy for second-level caches, query caches, related entities, and other transactions.
 
-**Bài 14 — Native query đã chạy được SQL.** Có nhất thiết đổi sang doWork không?
+**Exercise 14 — Native query already runs the SQL.** Must you rewrite it with `doWork`?
 
-**Đáp án:** Không. Nếu chỉ cần SQL + parameter/result mapping, `createNativeQuery` thường đơn giản hơn. doWork dành cho trường hợp thực sự cần JDBC API mức thấp.
+**Answer:** No. If you only need SQL plus parameter/result mapping, `createNativeQuery` is usually simpler. `doWork` is for cases genuinely needing low-level JDBC APIs.
 
-## 35. Checklist trước khi dùng JDBC callback
+## 35. Pre-Usage Checklist for JDBC Callbacks
 
-- Có thật sự cần JDBC API thấp hơn `createNativeQuery` hoặc `StoredProcedureQuery` không?
-- Session có đang tham gia transaction phù hợp không?
-- Callback có trả giá trị cho caller không? Chọn `doWork` hay `doReturningWork`.
-- Có dùng `PreparedStatement` và bind parameter an toàn không?
-- Có đóng mọi Statement/ResultSet trong callback không?
-- Có tránh đóng Connection hoặc gọi commit/rollback/setAutoCommit không?
-- Có ORM pending changes cần flush trước JDBC không?
-- JDBC có sửa hàng mà entity managed đang giữ không?
-- Có cần refresh/clear/reload và xử lý second-level cache không?
-- SQL direct có bypass `@Version`, soft delete, tenant filter, callback hoặc authorization không?
-- Transaction có quá dài hoặc giữ connection cho I/O bên ngoài không?
-- Có lỗi SQLException nào cần rollback và discard Session không?
-- Có cần integration test với database/dialect thật để xác nhận hành vi không?
+- Do we genuinely need a lower-level JDBC API than `createNativeQuery` or `StoredProcedureQuery`?
+- Is the Session participating in an appropriate transaction?
+- Does the callback return a value to the caller? Choose `doWork` or `doReturningWork`.
+- Are `PreparedStatement` and safe parameter binding used?
+- Are all `Statement`/`ResultSet` objects closed inside the callback?
+- Have we avoided closing `Connection` or calling `commit`/`rollback`/`setAutoCommit`?
+- Are there pending ORM changes needing `flush` before JDBC runs?
+- Does JDBC modify rows currently held by managed entities?
+- Are `refresh`/`clear`/reload and second-level cache handling addressed?
+- Does direct SQL bypass `@Version`, soft delete, tenant filters, callbacks, or authorization?
+- Does the transaction run too long or hold a connection during external I/O?
+- Are `SQLException`s handled to roll back and discard the Session properly?
+- Are integration tests against the real database/dialect in place to verify behavior?
 
-## 36. Tổng kết
+## 36. Summary
 
-**`Session.doWork` và `Session.doReturningWork` là cánh cửa chính thức của Hibernate để thực hiện JDBC trên Connection do Session quản lý.** Chúng không biến JDBC thành entity operation và không tự giải quyết toàn bộ lifecycle/caching của ORM.
+**`Session.doWork` and `Session.doReturningWork` are Hibernate's official entry points for executing JDBC on the Connection managed by a Session.** They do not turn JDBC into entity operations and do not automatically handle ORM lifecycle or caching concerns.
 
-Những điều quan trọng nhất:
+Key takeaways:
 
-1. **`doWork` dùng khi không cần kết quả**, còn **`doReturningWork` dùng khi cần giá trị trả về**.
-2. **Connection được mượn từ Session**, nên JDBC work tham gia ngữ cảnh connection/transaction mà Session đang sử dụng.
-3. **Không đóng Connection hoặc tự commit/rollback** bên trong callback.
-4. **Đóng PreparedStatement, CallableStatement và ResultSet** do callback tạo bằng try-with-resources.
-5. **JDBC không tự flush ORM changes**. Flush trước callback khi SQL cần đọc dữ liệu ORM vừa sửa.
-6. **JDBC direct writes không tự cập nhật persistence context**. Cần refresh/clear/reload và cache invalidation theo yêu cầu.
-7. **SQL gốc bypass entity lifecycle**, bao gồm nhiều callback, validation, versioning và filter ORM.
-8. **`createNativeQuery` thường đủ cho SQL gốc thông thường**; doWork chỉ cần khi muốn thao tác JDBC cấp thấp.
-9. **Trong Spring/JPA, lấy Hibernate Session qua `unwrap(Session.class)`** và dùng transaction của framework; trên Jakarta Persistence 3.2 còn có API chuẩn cho JDBC connection callback nếu provider hỗ trợ.
-10. **Tính đúng đắn và an toàn dữ liệu quan trọng hơn việc né abstraction**: transaction, authorization, multitenancy, cache và concurrency phải được thiết kế rõ.
+1. **Use `doWork` when no return value is needed**, and **`doReturningWork` when returning a value**.
+2. **The `Connection` is borrowed from the Session**, so JDBC work participates in the Session's active connection/transaction context.
+3. **Never close the `Connection` or call `commit`/`rollback`** inside the callback.
+4. **Close `PreparedStatement`, `CallableStatement`, and `ResultSet`** created by the callback with try-with-resources.
+5. **JDBC does not auto-flush ORM changes**. Flush before the callback when SQL must read recent ORM edits.
+6. **Direct JDBC writes do not auto-update the persistence context**. Apply `refresh`/`clear`/reload and cache invalidation as required.
+7. **Raw SQL bypasses the entity lifecycle**, including callbacks, validation, versioning, and ORM filters.
+8. **`createNativeQuery` suffices for ordinary native SQL**; `doWork` is only needed when low-level JDBC access is required.
+9. **In Spring/JPA, obtain the Hibernate `Session` via `unwrap(Session.class)`** and use framework transactions; on Jakarta Persistence 3.2, standard JDBC connection callbacks also exist when supported by the provider.
+10. **Data correctness and safety outweigh dodging abstractions**: transactions, authorization, multi-tenancy, caching, and concurrency must all be explicitly designed.
 
-Khi thật sự cần JDBC, hãy giữ callback nhỏ, transaction rõ ràng và ranh giới tài nguyên chặt chẽ. Cách tiếp cận này cho phép tận dụng khả năng mức thấp của JDBC mà vẫn sử dụng Hibernate để quản lý phần lớn entity và nghiệp vụ.
+When JDBC is truly required, keep callbacks small, transaction boundaries clear, and resource ownership strict. This approach lets you harness low-level JDBC capabilities while continuing to rely on Hibernate to manage the majority of entities and business logic.
 
-## Tài liệu tham khảo
+## References
 
 - [Hibernate ORM 7.2 — SharedSessionContract: doWork / doReturningWork](https://docs.hibernate.org/orm/7.2/javadocs/org/hibernate/SharedSessionContract.html)
 - [Hibernate ORM — A Short Guide: Interacting directly with JDBC](https://docs.hibernate.org/stable/orm/introduction/html_single/)

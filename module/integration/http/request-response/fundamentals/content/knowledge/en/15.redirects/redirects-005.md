@@ -1,8 +1,8 @@
-# 303 See Other và mô hình gửi biểu mẫu rồi đọc kết quả
+# 303 See Other and the Submit-Form-Then-Read-Result Pattern
 
-Bạn điền một biểu mẫu mua hàng, nhấn **Đặt hàng** và nhận được trang biên nhận. Sau đó bạn nhấn **Refresh**. Tại sao trang biên nhận có thể tải lại mà trình duyệt không cần gửi lại biểu mẫu tạo đơn hàng?
+You fill out an order form, click **Place Order**, and receive a receipt page. Then you hit **Refresh**. Why can the receipt page reload without the browser needing to resubmit the order-creation form?
 
-Một cách thiết kế phổ biến là **Post/Redirect/Get (PRG)**, trong đó server dùng phản hồi **303 See Other** để đưa client từ thao tác ghi dữ liệu sang một request đọc kết quả:
+A common design pattern is **Post/Redirect/Get (PRG)**, in which the server uses a **303 See Other** response to transition the client from a write operation to a read-result request:
 
 ~~~text
 1. POST https://shop.example.com/checkout
@@ -12,36 +12,36 @@ Một cách thiết kế phổ biến là **Post/Redirect/Get (PRG)**, trong đ�
 2. HTTP/1.1 303 See Other
    Location: /orders/123/receipt
                   |
-        (Client quyết định theo redirect)
+        (Client decides to follow redirect)
                   |
                   v
 3. GET https://shop.example.com/orders/123/receipt
                   |
                   v
 4. HTTP/1.1 200 OK
-   Trang hoặc dữ liệu biên nhận
+   Receipt page or data
 ~~~
 
-**Điểm quan trọng:** 303 không yêu cầu client gửi lại POST đến một đường dẫn khác. Nó chỉ đến **một tài nguyên khác để truy xuất representation của kết quả**. Khi client theo redirect bằng HTTP, request truy xuất mới có thể dùng **GET hoặc HEAD** tùy tình huống, thay vì phát lại body của thao tác ghi trước đó.
+**Key point:** 303 does not ask the client to resend the POST to another path. It points to **another resource to retrieve a representation of the result**. When a client follows the redirect over HTTP, the new retrieval request can use **GET or HEAD** depending on the situation, instead of replaying the previous write operation's body.
 
-Bài học thuộc chương **Chuyển hướng** trong module **INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS**. Nội dung gắn với hành trình HTTP request-response qua **URL, method, status code, header, body, phiên bản giao thức và kết nối**, đồng thời thực hành phân tích redirect, cache và các lỗi truyền tải để giao tiếp client-server đúng ngữ nghĩa.
+This lesson belongs to the **Redirects** chapter of the **INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS** module. The content connects to the HTTP request-response journey through **URLs, methods, status codes, headers, bodies, protocol versions, and connections**, while practicing analysis of redirects, caching, and transport errors for semantically sound client-server communication.
 
-**Sau bài này, bạn có thể:**
+**After this lesson, you will be able to:**
 
-- Đọc đúng status **303 See Other**, hiểu vai trò của trường **Location** và xác định request tiếp theo.
-- Mô tả đầy đủ quy trình **GET biểu mẫu → POST xử lý → 303 → GET kết quả**.
-- Hiểu vì sao PRG hạn chế tình huống **Refresh gửi lại POST**, nhưng **không tự chống mọi lần gửi biểu mẫu trùng**.
-- Chọn 303 thay vì **200, 201, 202, 301, 302, 307 hoặc 308** khi ngữ nghĩa yêu cầu khác nhau.
-- Phân biệt **thành công nghiệp vụ**, **redirect response**, **GET kết quả**, **persistence** và **idempotency**.
-- Thiết kế hợp lý URL, Location, session, cookie, thông báo một lần, xác thực và cache.
-- Kiểm thử bằng **HTTP messages, curl, Java HttpClient, Spring MVC và browser fetch()**.
-- Chẩn đoán redirect loop, 404 sau PRG, sai method, mất session, lỗi CORS và các rủi ro bảo mật.
+- Read status **303 See Other** accurately, understand the role of the **Location** field, and determine the next request.
+- Describe the complete flow **GET form → POST processing → 303 → GET result**.
+- Understand why PRG mitigates the **"Refresh resends POST"** situation, yet **does not by itself prevent all duplicate form submissions**.
+- Choose 303 instead of **200, 201, 202, 301, 302, 307, or 308** when semantic requirements differ.
+- Distinguish **business success**, **redirect response**, **GET result**, **persistence**, and **idempotency**.
+- Properly design URLs, Location, sessions, cookies, one-time notices, authentication, and caching.
+- Test using **HTTP messages, curl, Java HttpClient, Spring MVC, and browser fetch()**.
+- Diagnose redirect loops, 404 after PRG, wrong methods, lost sessions, CORS errors, and security risks.
 
-## 1. Điều 303 thực sự nói với client
+## 1. What 303 Actually Tells the Client
 
-**303 See Other** là một mã trạng thái HTTP thuộc nhóm **3xx Redirection**. Nó cho biết server đang hướng user agent đến **một tài nguyên khác** để có thể nhận được **một phản hồi gián tiếp** cho request ban đầu.
+**303 See Other** is an HTTP status code in the **3xx Redirection** class. It indicates the server is directing the user agent to **another resource** so it can obtain an **indirect response** to the original request.
 
-Ví dụ một request tạo đơn:
+Example order-creation request:
 
 ~~~http
 POST /checkout HTTP/1.1
@@ -51,7 +51,7 @@ Content-Type: application/x-www-form-urlencoded
 item=BOOK-42&qty=1
 ~~~
 
-Sau khi xử lý thao tác, server trả:
+After processing the operation, the server returns:
 
 ~~~http
 HTTP/1.1 303 See Other
@@ -60,7 +60,7 @@ Cache-Control: no-store
 Content-Length: 0
 ~~~
 
-Khi theo redirect, một browser thông thường sẽ yêu cầu:
+When following the redirect, a typical browser will request:
 
 ~~~http
 GET /orders/123/receipt HTTP/1.1
@@ -68,88 +68,88 @@ Host: shop.example.com
 Accept: text/html
 ~~~
 
-Và server có thể trả:
+And the server can return:
 
 ~~~http
 HTTP/1.1 200 OK
 Content-Type: text/html; charset=utf-8
 Cache-Control: private, no-store
 
-<h1>Đơn hàng #123</h1>
-<p>Đã tiếp nhận yêu cầu đặt hàng.</p>
+<h1>Order #123</h1>
+<p>Order request received.</p>
 ~~~
 
-**Đây là hai lượt trao đổi HTTP khác nhau**, không phải một response 303 có body chính là trang biên nhận cuối. 303 có thể có phần nội dung ngắn giải thích/đặt link, nhưng kết quả được client đọc bằng request mới tới URI đích.
+**These are two separate HTTP exchanges**, not a single 303 response whose main body is the final receipt page. 303 may contain a short body explaining/linking, yet the client reads the result via a new request to the target URI.
 
-### Tách bạch các trách nhiệm
+### Separating responsibilities
 
-| Bước | Thành phần chịu trách nhiệm | Vai trò |
+| Step | Responsible component | Role |
 |---|---|---|
-| Gửi biểu mẫu | Browser hoặc HTTP client | Gửi **POST** với dữ liệu cần xử lý |
-| Xử lý POST | Backend | Validate, authorize và thực thi hoặc ghi nhận thao tác |
-| Trả 303 | Backend | Chỉ URI có thể truy xuất bằng **Location** |
-| Resolve Location | Client | Tính target URI của request tiếp theo |
-| Theo redirect | Client, nếu policy cho phép | Tạo request retrieval mới, thường là **GET** |
-| Trả kết quả | Server ở URI đích | Cung cấp representation của biên nhận/trạng thái |
-| Refresh trang kết quả | Browser | Thường lặp lại **GET**, không phải POST ban đầu |
+| Submit form | Browser or HTTP client | Sends **POST** with data to process |
+| Process POST | Backend | Validates, authorizes, and executes or records the operation |
+| Return 303 | Backend | Specifies the retrievable URI via **Location** |
+| Resolve Location | Client | Computes target URI for the next request |
+| Follow redirect | Client, if policy permits | Makes a new retrieval request, usually **GET** |
+| Return result | Server at target URI | Provides the representation of the receipt/status |
+| Refresh result page | Browser | Usually repeats **GET**, not the initial POST |
 
-**Không phải mọi client buộc tự động theo redirect.** Một backend client đặt chế độ không theo redirect có thể dừng và hiển thị response 303 cùng Location cho code ứng dụng xử lý.
+**Not every client is required to follow redirects automatically.** A backend client set not to follow redirects may stop and hand the 303 response and Location to application code for handling.
 
-## 2. Mô hình Post/Redirect/Get (PRG)
+## 2. The Post/Redirect/Get (PRG) Pattern
 
-Mục đích chính của PRG là **tách thao tác thay đổi trạng thái** (thường là POST) khỏi **trang kết quả người dùng đọc hoặc tải lại** (GET).
+The primary purpose of PRG is to **separate the state-changing operation** (usually POST) from the **result page the user reads or reloads** (GET).
 
 ~~~text
 Browser                  Application              Storage
    |                           |                     |
    | GET /checkout             |                     |
    |-------------------------->|                     |
-   | 200 OK (biểu mẫu HTML)    |                     |
+   | 200 OK (HTML form)        |                     |
    |<--------------------------|                     |
    |                           |                     |
    | POST /checkout            |                     |
    | Form body                 |                     |
    |-------------------------->| Validate/authorize  |
-   |                           |---- ghi nhận đơn --->|
-   |                           |<--- ID=123 ----------|
+   |                           |---- record order -->|
+   |                           |<--- ID=123 ---------|
    | 303 Location:             |                     |
    | /orders/123/receipt       |                     |
    |<--------------------------|                     |
    |                           |                     |
    | GET /orders/123/receipt   |                     |
-   |-------------------------->|---- đọc đơn -------->|
-   |                           |<--- dữ liệu ---------|
-   | 200 OK (biên nhận)        |                     |
+   |-------------------------->|---- read order ---->|
+   |                           |<--- data -----------|
+   | 200 OK (receipt)          |                     |
    |<--------------------------|                     |
    |                           |                     |
    | Refresh: GET receipt      |                     |
    |-------------------------->|                     |
 ~~~
 
-### 2.1. Bước A — GET biểu mẫu
+### 2.1. Step A — GET the form
 
 ~~~http
 GET /checkout HTTP/1.1
 Host: shop.example.com
 ~~~
 
-Server gửi HTML:
+Server sends HTML:
 
 ~~~html
 <form method="post" action="/checkout">
-  <label for="item">Mã sản phẩm</label>
+  <label for="item">Product Code</label>
   <input id="item" name="item" value="BOOK-42" required>
 
-  <label for="qty">Số lượng</label>
+  <label for="qty">Quantity</label>
   <input id="qty" name="qty" type="number" min="1" value="1" required>
 
-  <button type="submit">Đặt hàng</button>
+  <button type="submit">Place Order</button>
 </form>
 ~~~
 
-Khi trình duyệt gửi biểu mẫu HTML này, body thông thường được encode dưới dạng **application/x-www-form-urlencoded** (nếu không chỉ định enctype khác).
+When the browser submits this HTML form, the body is normally encoded as **application/x-www-form-urlencoded** (unless another enctype is specified).
 
-### 2.2. Bước B — POST và xử lý nghiệp vụ
+### 2.2. Step B — POST and business processing
 
 ~~~http
 POST /checkout HTTP/1.1
@@ -159,11 +159,11 @@ Content-Type: application/x-www-form-urlencoded
 item=BOOK-42&qty=1
 ~~~
 
-Backend cần kiểm tra dữ liệu và quyền truy cập. Nếu thao tác thành công, nó phải tạo/ghi nhận **một định danh kết quả** hoặc URI cho phép truy xuất kết quả bằng GET.
+The backend needs to validate the data and check authorization. If the operation succeeds, it must create/record **a result identifier** or a URI allowing the result to be retrieved via GET.
 
-Không được dựa vào giả định rằng việc nhận được POST tự bảo đảm giao dịch đã commit. Thứ tự xử lý, transaction, persistence và các lỗi phải được thiết kế rõ ràng.
+Do not rely on an assumption that receiving the POST guarantees the transaction already committed. Processing order, transactions, persistence, and error handling must be explicitly designed.
 
-### 2.3. Bước C — Trả 303 thay vì trả thẳng trang từ POST
+### 2.3. Step C — Return 303 instead of returning the page directly from POST
 
 ~~~http
 HTTP/1.1 303 See Other
@@ -171,46 +171,46 @@ Location: /orders/123/receipt
 Content-Length: 0
 ~~~
 
-**Location** nói “hãy xem tài nguyên này”, chứ không nói “hãy gửi nguyên POST lần nữa”. Với browser điều hướng trang bình thường, response này thường dẫn đến request GET mới.
+**Location** says "see this resource", not "resend the same POST again". For normal browser page navigation, this response typically leads to a new GET request.
 
-### 2.4. Bước D — GET representation của kết quả
+### 2.4. Step D — GET the representation of the result
 
 ~~~http
 GET /orders/123/receipt HTTP/1.1
 Host: shop.example.com
 ~~~
 
-Server đọc đơn có ID 123 rồi trả **200 OK**, hoặc trả status thích hợp khác nếu yêu cầu không hợp lệ, chưa được cấp quyền, resource chưa sẵn sàng hoặc có lỗi.
+The server reads the order with ID 123 and returns **200 OK**, or another appropriate status if the request is invalid, unauthorized, the resource is not ready yet, or an error occurred.
 
-**303 không bảo đảm đích trả 200**. Nó chỉ định một URI khác, không thay thế việc triển khai route đích và phân quyền truy cập.
+**303 does not guarantee the target returns 200**. It specifies another URI and does not replace implementing the target route and access control.
 
-### 2.5. Bước E — Refresh trang kết quả
+### 2.5. Step E — Refreshing the result page
 
-Khi user đang đứng ở URL **/orders/123/receipt**, thao tác Refresh thường lặp lại **GET /orders/123/receipt**.
+When the user is on the URL **/orders/123/receipt**, hitting Refresh usually repeats **GET /orders/123/receipt**.
 
-GET được thiết kế là **safe method**: đọc tài nguyên không được mang ý nghĩa yêu cầu thực hiện một hành động gây thay đổi trạng thái do client chủ ý. Vì vậy tải lại trang biên nhận không nên tạo một đơn hàng mới.
+GET is designed as a **safe method**: reading a resource must not carry the meaning of requesting a client-initiated state-changing action. Therefore, reloading the receipt page should not create a new order.
 
-**Quan trọng:** Nếu handler GET lại tạo đơn, gửi thanh toán hoặc gây side effect có ý nghĩa nghiệp vụ, thì PRG không còn đạt mục tiêu. Lỗi nằm ở thiết kế endpoint GET, không phải bản thân status 303.
+**Important:** If the GET handler creates orders, charges payments, or triggers significant business side effects, PRG no longer achieves its goal. The bug is in the GET endpoint design, not in status 303 itself.
 
-## 3. PRG giải quyết điều gì và không giải quyết điều gì?
+## 3. What PRG Solves and What It Does Not Solve
 
-### 3.1. Giảm tình huống “Confirm Form Resubmission”
+### 3.1. Mitigating "Confirm Form Resubmission"
 
-Nếu server xử lý POST rồi trả **200 OK** với trang kết quả ngay trong response POST:
+If the server processes POST and returns **200 OK** with the result page directly in the POST response:
 
 ~~~text
 POST /checkout
   |
-  | 200 OK (HTML biên nhận)
+  | 200 OK (receipt HTML)
   v
-Trang hiển thị gắn với response POST
+Displayed page bound to POST response
   |
-  | User nhấn Refresh
+  | User clicks Refresh
   v
-Browser có thể cảnh báo cần gửi lại biểu mẫu
+Browser may warn about needing to resubmit the form
 ~~~
 
-Nhiều browser cảnh báo khi cần phát lại POST, vì POST có thể gây side effect. PRG thay bằng:
+Many browsers warn before replaying a POST, because POST can cause side effects. PRG replaces that with:
 
 ~~~text
 POST /checkout
@@ -224,62 +224,62 @@ GET /orders/123/receipt
 Refresh -> GET receipt
 ~~~
 
-Đây là cải thiện rõ ràng đối với trải nghiệm người dùng và luồng navigation.
+This is a clear improvement for user experience and navigation flow.
 
-### 3.2. PRG không tự chống double-click gửi POST
+### 3.2. PRG does not automatically prevent double-click POSTs
 
-User có thể nhấp nút **Đặt hàng** hai lần rất nhanh, tạo hai request POST trước khi browser nhận 303 đầu tiên.
+A user can click the **Place Order** button twice very quickly, firing two POST requests before the browser receives the first 303.
 
 ~~~text
-POST /checkout (request A) -> tạo đơn #123
-POST /checkout (request B) -> có thể tạo đơn #124
+POST /checkout (request A) -> creates order #123
+POST /checkout (request B) -> may create order #124
 ~~~
 
-**303 không loại bỏ request B**. Server cần một giải pháp chống thao tác trùng phù hợp như idempotency key, unique constraint, trạng thái giao dịch, deduplication hoặc thiết kế khóa nghiệp vụ.
+**303 does not eliminate request B**. The server needs an appropriate duplicate-prevention solution such as idempotency keys, unique constraints, transaction states, deduplication, or business-key design.
 
-### 3.3. PRG không tự chống retry sau timeout
+### 3.3. PRG does not automatically prevent retries after timeouts
 
-Client có thể không nhận được response từ POST dù server đã xử lý và commit. Một retry POST sau timeout có thể tạo thêm đơn nếu backend không có idempotency.
+A client might fail to receive the POST response even though the server processed and committed it. A POST retry after timeout can create an extra order if the backend lacks idempotency.
 
-Vì vậy, **PRG và idempotency bổ sung cho nhau**, không thay thế nhau:
+Therefore, **PRG and idempotency complement each other**, rather than replacing each other:
 
-| Vấn đề | PRG có giúp không? | Biện pháp bổ sung |
+| Issue | Does PRG help? | Complementary measure |
 |---|---|---|
-| Refresh trang kết quả gửi lại POST | Có, trong luồng điều hướng thông thường | Thiết kế GET đọc an toàn |
-| User double-click trước response | Không bảo đảm | Khóa tương tác phía client và dedup ở server |
-| Client retry POST sau timeout | Không bảo đảm | Idempotency key/giao dịch |
-| Người dùng quay lại trang form và Submit lại | Không bảo đảm | Quy tắc nghiệp vụ, token chống submit trùng |
-| POST đã tạo dữ liệu nhưng GET chưa đọc được | Không | Đồng bộ persistence/read model hoặc trạng thái chờ |
-| Tấn công CSRF vào POST | Không | CSRF protection và các kiểm soát xác thực |
+| Refreshing result page resends POST | Yes, in normal navigation flows | Design GET as a safe read |
+| User double-clicks before response | Not guaranteed | Client-side interaction lock and server-side deduplication |
+| Client retries POST after timeout | Not guaranteed | Idempotency key / transaction control |
+| User navigates back to form and submits again | Not guaranteed | Business rules, duplicate-submission prevention tokens |
+| POST created data but GET cannot read it yet | No | Sync persistence/read model or pending status state |
+| CSRF attack on POST | No | CSRF protection and authentication controls |
 
-### 3.4. Lịch sử browser và nút Back
+### 3.4. Browser history and the Back button
 
-PRG giúp URL hiện tại sau submit là URL của request GET. Nhưng không bảo đảm mọi thao tác **Back**, browser history, cache form hoặc khôi phục tab đều có cùng hành vi trên mọi browser. Nếu user quay lại biểu mẫu và gửi lần nữa, vẫn có thể là một POST mới.
+PRG makes the current URL after submission the URL of the GET request. However, it does not guarantee that every **Back** action, browser history entry, form cache, or tab restoration behaves identically across all browsers. If the user goes back to the form and submits again, it can still be a new POST.
 
-### 3.5. Không hứa hẹn “exactly once” chỉ nhờ HTTP status
+### 3.5. Do not promise "exactly once" from an HTTP status alone
 
-HTTP redirect là cơ chế điều hướng, **không phải giao thức giao dịch phân tán**. Để bảo đảm một hành động chỉ được xử lý một lần về mặt nghiệp vụ, backend phải thực thi các invariant của dữ liệu và xử lý concurrency/retry rõ ràng.
+HTTP redirects are a navigation mechanism, **not a distributed transaction protocol**. To guarantee an action is processed only once in business terms, the backend must enforce data invariants and handle concurrency/retries explicitly.
 
-## 4. Ngữ nghĩa HTTP của 303 với các method
+## 4. HTTP Semantics of 303 Across Methods
 
-303 được định nghĩa để client có thể nhận một phản hồi gián tiếp bằng cách truy xuất tài nguyên khác. Đối với request HTTP, user agent theo redirect có thể thực hiện **GET hoặc HEAD** tới URI đích tùy ngữ cảnh.
+303 is defined so the client can obtain an indirect response by retrieving another resource. For an HTTP request, a user agent following the redirect may perform **GET or HEAD** to the target URI depending on context.
 
 ### 4.1. POST → 303 → GET
 
-Đây là use case thường thấy nhất:
+This is the most common use case:
 
 ~~~text
 POST /payments
   -> 303 Location: /payments/abc/status
 GET /payments/abc/status
-  -> 200 OK / 202 Accepted / status khác tùy thiết kế
+  -> 200 OK / 202 Accepted / other status per design
 ~~~
 
-Ví dụ thứ hai có thể là một tài nguyên trạng thái, không nhất thiết là biên nhận đã hoàn thành. **Điều 303 chỉ bảo đảm ngữ nghĩa redirect**, không bảo đảm trạng thái thanh toán đã thành công.
+The second example may be a status resource, not necessarily a completed receipt. **303 only guarantees redirect semantics**, not that the payment succeeded.
 
 ### 4.2. HEAD → 303 → HEAD
 
-Với client dùng HEAD để yêu cầu metadata, retrieval request được dùng sau 303 có thể là **HEAD**. Đừng mô tả 303 bằng quy tắc tuyệt đối “mọi trường hợp luôn GET”.
+For a client using HEAD to request metadata, the retrieval request used after 303 can be **HEAD**. Do not describe 303 with an absolute rule "every case is always GET".
 
 ~~~http
 HEAD /documents/latest HTTP/1.1
@@ -293,27 +293,27 @@ HTTP/1.1 303 See Other
 Location: /documents/v5
 ~~~
 
-Client có thể truy xuất metadata của resource được chỉ bằng Location mà không phải tải body như một GET thông thường.
+The client can retrieve metadata for the resource pointed to by Location without downloading the body like a regular GET.
 
-### 4.3. PUT, PATCH, DELETE cũng có thể nhận 303
+### 4.3. PUT, PATCH, and DELETE can also receive 303
 
-Không chỉ POST mới có thể nhận 303. Chẳng hạn client DELETE một tài nguyên rồi được hướng đến trang danh sách hoặc trạng thái thao tác:
+It is not only POST that can receive 303. For instance, a client DELETEs a resource and is directed to a list page or operation status:
 
 ~~~http
 DELETE /tasks/42 HTTP/1.1
 Host: api.example.com
 ~~~
 
-Server có thể trả:
+The server can return:
 
 ~~~http
 HTTP/1.1 303 See Other
 Location: /tasks
 ~~~
 
-Client có thể thực hiện một retrieval request để xem danh sách mới. Tuy nhiên, nếu server muốn **giữ nguyên DELETE** và gửi nó đến URI đích khác, **303 không phù hợp**.
+The client can perform a retrieval request to view the updated list. However, if the server wants to **preserve DELETE** and send it to another target URI, **303 is unsuitable**.
 
-### 4.4. Body gốc không được phát lại như POST khi đã theo 303 bằng GET
+### 4.4. Original body is not replayed like POST once 303 is followed with GET
 
 ~~~text
 Request 1: POST /checkout
@@ -323,27 +323,27 @@ Request 1: POST /checkout
 Response 1: 303 Location: /orders/123/receipt
 
 Request 2: GET /orders/123/receipt
-           Không phát lại form body của Request 1
+           Does not replay form body of Request 1
 ~~~
 
-Nếu client đang xử lý redirect theo mô hình retrieval, các field **Content-Length**, **Content-Type** hay headers khác mô tả body gốc không thể được copy nguyên sang một GET không có body. Những request headers như Authorization/Cookie cũng cần được chọn lại theo origin và chính sách.
+When the client handles the redirect under the retrieval model, fields like **Content-Length**, **Content-Type**, or other headers describing the original body cannot be copied verbatim onto a bodyless GET. Request headers such as Authorization/Cookie must also be re-evaluated by origin and policy.
 
-## 5. So sánh 303 với 200, 201, 202, 301, 302, 307 và 308
+## 5. Comparing 303 with 200, 201, 202, 301, 302, 307, and 308
 
-Chọn **303** khi server muốn đưa client tới **resource khác để đọc kết quả**. Đừng dùng 303 chỉ vì quen cách trình duyệt tự điều hướng sau POST.
+Choose **303** when the server wants to direct the client to **another resource to read the result**. Do not use 303 simply out of habit with how browsers navigate after POST.
 
-| Status | Thông điệp chính | Khi dùng sau POST | Có mặc định là PRG không? |
+| Status | Primary message | When used after POST | Default PRG? |
 |---|---|---|---|
-| **200 OK** | Response trực tiếp cho request | Trả dữ liệu kết quả ngay trong response POST | Không |
-| **201 Created** | Tạo tài nguyên thành công | Có thể gửi Location chỉ resource chính vừa tạo | Không; 201 không phải redirect |
-| **202 Accepted** | Đã chấp nhận xử lý, chưa chắc hoàn tất | Trả trạng thái/địa chỉ giám sát theo contract | Không |
-| **301 Moved Permanently** | URI nguồn chuyển lâu dài | User agent có thể đổi POST → GET | Không nên dựa vào đó cho PRG |
-| **302 Found** | Vị trí tạm thời | User agent có thể đổi POST → GET | Có thể tạo flow tương tự ở một số client, nhưng kém rõ ý định |
-| **303 See Other** | Xem resource khác để nhận phản hồi gián tiếp | Retrieval tại Location, thường GET | **Phù hợp nhất để diễn đạt PRG** |
-| **307 Temporary Redirect** | Chuyển hướng tạm thời, giữ method | Giữ POST khi theo | Không phải PRG |
-| **308 Permanent Redirect** | Chuyển hướng lâu dài, giữ method | Giữ POST khi theo | Không phải PRG |
+| **200 OK** | Direct response to request | Returns result data directly in POST response | No |
+| **201 Created** | Resource created successfully | May send Location pointing to primary created resource | No; 201 is not a redirect |
+| **202 Accepted** | Accepted for processing, not necessarily complete | Returns status/monitoring address per contract | No |
+| **301 Moved Permanently** | Source URI moved permanently | User agent may convert POST → GET | Should not rely on this for PRG |
+| **302 Found** | Temporary location | User agent may convert POST → GET | Can create similar flow in some clients, less clear intent |
+| **303 See Other** | See another resource for indirect response | Retrieval at Location, usually GET | **Best fit to express PRG** |
+| **307 Temporary Redirect** | Temporary redirect, preserves method | Keeps POST when followed | Not PRG |
+| **308 Permanent Redirect** | Permanent redirect, preserves method | Keeps POST when followed | Not PRG |
 
-### 5.1. 200 OK ngay sau POST
+### 5.1. 200 OK directly after POST
 
 ~~~http
 POST /checkout HTTP/1.1
@@ -357,12 +357,12 @@ item=BOOK-42&qty=1
 HTTP/1.1 200 OK
 Content-Type: text/html; charset=utf-8
 
-<h1>Đơn hàng 123</h1>
+<h1>Order 123</h1>
 ~~~
 
-Đây là một phản hồi hợp lệ nếu hợp đồng nghiệp vụ cho phép. Nhưng browser đang ở response của POST, nên Refresh có thể dẫn đến cảnh báo gửi lại biểu mẫu. Nếu cần một URL biên nhận có thể bookmark/Refresh bằng GET, cân nhắc PRG.
+This is a valid response if the business contract permits it. However, the browser sits on the POST response, so Refresh can trigger a form resubmission warning. If you need a receipt URL that can be bookmarked/refreshed via GET, consider PRG.
 
-### 5.2. 201 Created: tạo resource, không tự điều hướng
+### 5.2. 201 Created: creates a resource, does not auto-navigate
 
 ~~~http
 HTTP/1.1 201 Created
@@ -372,15 +372,15 @@ Content-Type: application/json
 {"id":123,"status":"created"}
 ~~~
 
-201 báo rằng request tạo tài nguyên đã thành công và Location có thể nhận diện **tài nguyên chính vừa tạo**. HTTP client **không tự động GET** Location chỉ vì header có mặt.
+201 reports that the resource-creation request succeeded and Location can identify the **primary newly created resource**. HTTP clients **do not automatically GET** Location merely because the header is present.
 
-Trong một REST API, trả **201 + Location + representation** thường rất hợp lý: client có thể đọc kết quả ngay mà không phải gửi request thứ hai.
+In a REST API, returning **201 + Location + representation** is often very reasonable: the client can read the result immediately without making a second request.
 
-**303 + Location** lại là một chỉ dẫn xem resource khác để lấy phản hồi gián tiếp. Hai loại response này không thể thay thế chỉ bằng cách đổi status mà không xem contract.
+**303 + Location**, by contrast, is a directive to view another resource to obtain an indirect response. These two response types cannot be swapped merely by changing the status without considering the contract.
 
-### 5.3. 202 Accepted: tác vụ bất đồng bộ
+### 5.3. 202 Accepted: asynchronous tasks
 
-Một thao tác tạo báo cáo cần chạy lâu:
+A long-running report-generation operation:
 
 ~~~http
 POST /reports HTTP/1.1
@@ -390,7 +390,7 @@ Content-Type: application/json
 {"period":"2026-10"}
 ~~~
 
-Server có thể trả:
+The server can return:
 
 ~~~http
 HTTP/1.1 202 Accepted
@@ -399,35 +399,35 @@ Content-Type: application/json
 {"jobId":"job-42","statusUrl":"/jobs/job-42"}
 ~~~
 
-**202** nói rằng request đã được chấp nhận xử lý, nhưng chưa được hoàn tất tại thời điểm response. Không được diễn giải thành công tác vụ cuối chỉ từ 202.
+**202** states that the request was accepted for processing, not yet completed at response time. Do not interpret final task completion from 202 alone.
 
-Server cũng có thể thiết kế flow hiển thị trạng thái với 303 trỏ đến **/jobs/job-42**, nhưng 303 **không tự có nghĩa tác vụ đã chạy xong**. Hợp đồng API phải chỉ rõ representation/status của URI đích.
+A server could also design a status-display flow with 303 pointing to **/jobs/job-42**, yet 303 **does not automatically mean the task has finished running**. The API contract must specify the representation/status of the target URI.
 
-### 5.4. 301/302: ngoại lệ lịch sử POST → GET
+### 5.4. 301/302: historical POST → GET exception
 
 ~~~http
 HTTP/1.1 302 Found
 Location: /orders/123/receipt
 ~~~
 
-Nhiều browser sẽ GET URI đích sau một POST, giống bề ngoài của PRG. Tuy nhiên, HTTP cho phép user agent **chọn** chuyển POST sang GET với 301/302 để tương thích lịch sử, **không phải bảo đảm áp dụng cho mọi client**.
+Many browsers will GET the target URI after a POST, resembling PRG on the surface. However, HTTP lets user agents **choose** to switch POST to GET with 301/302 for historical compatibility—**it is not a guarantee across all clients**.
 
-Khi server thực sự muốn **xem kết quả** sau POST, **303 diễn đạt ý định rõ ràng hơn 302**. Nếu server muốn chuyển endpoint POST tới URI mới và tiếp tục POST, cần xem **307/308**.
+When the server genuinely wants the client to **view the result** after POST, **303 expresses intent more clearly than 302**. If the server wants to move the POST endpoint to a new URI and continue POSTing, look at **307/308**.
 
-### 5.5. 307/308: giữ nguyên method thay vì đọc kết quả
+### 5.5. 307/308: preserving method rather than reading a result
 
 ~~~http
 HTTP/1.1 307 Temporary Redirect
 Location: /uploads/next-node
 ~~~
 
-Nếu request trước là POST, client theo 307 phải giữ POST. Với **308 Permanent Redirect**, cũng giữ POST nhưng thông báo quan hệ URI lâu dài.
+If the previous request was POST, a client following 307 must keep POST. With **308 Permanent Redirect**, it also keeps POST while announcing a permanent URI relationship.
 
-Nếu đích là trang biên nhận chỉ hỗ trợ GET, dùng 307/308 sau POST có thể tạo **POST đến trang biên nhận**, dẫn đến 404/405 hoặc xử lý ngoài ý định.
+If the target is a receipt page supporting only GET, using 307/308 after POST can cause a **POST to the receipt page**, leading to 404/405 or unintended handling.
 
-Ngược lại, nếu cần di chuyển endpoint upload POST sang URI khác, dùng 303 sẽ **không** chuyển tiếp upload body.
+Conversely, if you need to move a POST upload endpoint to another URI, using 303 will **not** forward the upload body.
 
-### 5.6. 304 Not Modified không phải chuyển hướng
+### 5.6. 304 Not Modified is not a redirect
 
 ~~~http
 GET /orders/123/receipt HTTP/1.1
@@ -440,34 +440,34 @@ HTTP/1.1 304 Not Modified
 ETag: "receipt-v1"
 ~~~
 
-304 phục vụ **conditional requests/cache validation**. Nó không yêu cầu client đi tới Location như 303. Đừng xử lý mọi status thuộc nhóm 3xx bằng cùng một hàm “GET Location”.
+304 serves **conditional requests/cache validation**. It does not ask the client to go to Location like 303. Do not handle every 3xx status with the same "GET Location" function.
 
-### 5.7. 303 có phải permanent hay temporary?
+### 5.7. Is 303 permanent or temporary?
 
-**303 không mang ý nghĩa rằng URI nguồn được thay thế vĩnh viễn hoặc tạm thời** theo cách 301/308 và 302/307 mô tả. Nó nói rằng **câu trả lời gián tiếp có thể lấy tại một resource khác**. Đừng gọi 303 là “mã thay URL canonical”.
+**303 does not carry the meaning that the source URI is replaced permanently or temporarily** in the way 301/308 and 302/307 describe. It says **an indirect answer can be obtained at another resource**. Do not call 303 a "canonical URL replacement code".
 
-## 6. Location trong 303: URI reference, không nhất thiết là URL tuyệt đối
+## 6. Location in 303: A URI Reference, Not Necessarily an Absolute URL
 
-Khi xử lý một phản hồi 303, client đọc trường **Location**. Giá trị này là một **URI reference**, có thể tuyệt đối hoặc tương đối. Nó được resolve dựa trên **target URI của request đã tạo ra response**.
+When handling a 303 response, the client reads the **Location** field. This value is a **URI reference**, which can be absolute or relative. It is resolved against the **target URI of the request that generated the response**.
 
-Giả sử POST được gửi tới:
+Suppose POST is sent to:
 
 ~~~text
 https://shop.example.com/orders/new?channel=web
 ~~~
 
-| Location | Đích URI sau resolution | Ghi chú |
+| Location | Target URI after resolution | Notes |
 |---|---|---|
-| **/orders/123/receipt** | https://shop.example.com/orders/123/receipt | Path từ gốc origin |
-| **123/receipt** | https://shop.example.com/orders/123/receipt | Path tương đối theo thư mục base |
-| **../123** | https://shop.example.com/123 | Đi lên một cấp path logic |
-| **?view=receipt** | https://shop.example.com/orders/new?view=receipt | Giữ path, thay query |
-| **//receipts.example.net/123** | https://receipts.example.net/123 | Kế thừa scheme, đổi authority |
-| **https://example.net/result/123** | https://example.net/result/123 | URI tuyệt đối |
+| **/orders/123/receipt** | https://shop.example.com/orders/123/receipt | Path from origin root |
+| **123/receipt** | https://shop.example.com/orders/123/receipt | Path relative to base directory |
+| **../123** | https://shop.example.com/123 | Up one logical path level |
+| **?view=receipt** | https://shop.example.com/orders/new?view=receipt | Keeps path, replaces query |
+| **//receipts.example.net/123** | https://receipts.example.net/123 | Inherits scheme, changes authority |
+| **https://example.net/result/123** | https://example.net/result/123 | Absolute URI |
 
-**Bẫy quan trọng:** Với base **/orders/new**, relative **../123** đi đến **/123**, không phải **/orders/123**. Không nối chuỗi URI bằng tay; hãy dùng thư viện URI/URL và tính theo quy tắc URI resolution.
+**Important trap:** With base **/orders/new**, relative **../123** goes to **/123**, not **/orders/123**. Never concatenate URI strings by hand; use a URI/URL library and compute per URI resolution rules.
 
-### 6.1. Dấu slash cuối base thay đổi kết quả
+### 6.1. Trailing slash on the base changes the result
 
 ~~~text
 Base A: https://example.com/checkout
@@ -479,9 +479,9 @@ Location: result
 Resolved: https://example.com/checkout/result
 ~~~
 
-Vì vậy, relative Location như **result** chỉ đúng nếu URI base và quy ước slash cuối đã được xác định. Nếu muốn route kết quả không phụ thuộc thư mục hiện tại, reference **/orders/123/receipt** thường dễ dự đoán hơn.
+Therefore, a relative Location like **result** is only right if the base URI and trailing-slash convention are fixed. If you want to route the result independently of the current directory, a reference like **/orders/123/receipt** is usually more predictable.
 
-### 6.2. Query-only Location thay query cũ
+### 6.2. Query-only Location replaces old query
 
 ~~~text
 Base:     https://example.com/checkout?coupon=ABC
@@ -489,40 +489,40 @@ Location: ?step=receipt
 Resolved: https://example.com/checkout?step=receipt
 ~~~
 
-Query **coupon=ABC** không tự được giữ lại. URI resolution hoạt động trên query component, không merge các tham số form hoặc key/value theo business logic.
+Query **coupon=ABC** is not preserved automatically. URI resolution operates on the query component, rather than merging form or key/value parameters by business logic.
 
-### 6.3. Fragment inheritance của redirect 3xx
+### 6.3. Fragment inheritance in 3xx redirects
 
-Người dùng mở URL có fragment:
+The user opens a URL with a fragment:
 
 ~~~text
 https://example.com/checkout#payment
 ~~~
 
-Server nhận HTTP request **không có fragment**. Nếu response redirect:
+The server receives the HTTP request **without the fragment**. If the redirect response is:
 
 ~~~http
 HTTP/1.1 303 See Other
 Location: /orders/123/receipt
 ~~~
 
-thì theo HTTP Semantics, khi Location **không chứa fragment**, user agent xử lý redirect như thể đã **kế thừa fragment từ URI reference ban đầu**, nếu có:
+then under HTTP Semantics, when Location **contains no fragment**, the user agent handles the redirect as if it **inherited the fragment from the initial URI reference**, if any:
 
 ~~~text
 https://example.com/orders/123/receipt#payment
 ~~~
 
-Nếu muốn chỉ rõ fragment đích:
+If you want to specify a target fragment explicitly:
 
 ~~~http
 Location: /orders/123/receipt#summary
 ~~~
 
-thì **#summary** thay fragment cũ. **Location: /orders/123/receipt#** có fragment rỗng tường minh nên không kế thừa fragment trước đó.
+then **#summary** replaces the old fragment. **Location: /orders/123/receipt#** has an explicit empty fragment and thus does not inherit the previous fragment.
 
-Fragment không tự được gửi trong HTTP request target, nhưng script ở trang kết quả có thể đọc fragment. Tránh đưa dữ liệu bí mật vào fragment với giả định nó không thể được tiếp xúc qua redirect.
+Fragments are not automatically sent in the HTTP request target, yet scripts on the result page can read the fragment. Avoid putting secrets into a fragment assuming it cannot be exposed across a redirect.
 
-### 6.4. Không đọc Location theo địa chỉ upstream của reverse proxy
+### 6.4. Do not resolve Location against a reverse proxy's upstream address
 
 ~~~text
 Client POST:   https://shop.example.com/v1/checkout
@@ -531,21 +531,21 @@ Backend 303:   Location: /orders/123/receipt
 Client GET:    https://shop.example.com/orders/123/receipt
 ~~~
 
-Client resolve Location theo **URL public của request POST**, không theo **http://checkout-service:8080/checkout**.
+The client resolves Location against the **public URL of the POST request**, not against **http://checkout-service:8080/checkout**.
 
-Nếu gateway chỉ công bố API dưới **/v1/**, Location này có thể sai vì thiếu prefix. Backend hoặc proxy phải tạo URI hợp lệ theo public contract, ví dụ **/v1/orders/123/receipt** hoặc URL public đầy đủ.
+If the gateway only exposes the API under **/v1/**, this Location may be wrong because it lacks the prefix. The backend or proxy must generate a URI valid under the public contract, such as **/v1/orders/123/receipt** or a full public URL.
 
-### 6.5. Status 303 không tự sửa URL sai
+### 6.5. Status 303 does not fix a broken URL
 
-Khi Location trỏ đến resource không tồn tại, GET tiếp theo có thể trả **404 Not Found**. Khi Location trỏ tới origin khác, client có thể gặp DNS/TLS/CORS hoặc auth errors. Vì vậy phải kiểm thử **toàn bộ chuỗi request-response**, không chỉ xác nhận server đã trả 303.
+When Location points to a nonexistent resource, the subsequent GET can return **404 Not Found**. When Location points to a different origin, the client may hit DNS/TLS/CORS or auth errors. Always test the **entire request-response chain**, not merely confirm the server returned 303.
 
-## 7. Xử lý validation và lỗi trong quy trình PRG
+## 7. Handling Validation and Errors in a PRG Workflow
 
-Không phải POST nào cũng cần chuyển hướng. **303 phù hợp khi server có một tài nguyên khác thực sự đáng để client đọc sau thao tác**.
+Not every POST needs a redirect. **303 is suitable when the server actually has another resource worth having the client read after the operation**.
 
-### 7.1. Dữ liệu không hợp lệ
+### 7.1. Invalid data
 
-Form gửi quantity âm:
+Form submits a negative quantity:
 
 ~~~http
 POST /checkout HTTP/1.1
@@ -555,102 +555,102 @@ Content-Type: application/x-www-form-urlencoded
 item=BOOK-42&qty=-3
 ~~~
 
-Server có thể trả trực tiếp một response lỗi như **400 Bad Request** hoặc **422 Unprocessable Content** theo contract, cùng thông báo và biểu mẫu cần sửa:
+The server can return an error response directly such as **400 Bad Request** or **422 Unprocessable Content** per contract, along with the message and form to correct:
 
 ~~~http
 HTTP/1.1 422 Unprocessable Content
 Content-Type: text/html; charset=utf-8
 
-<p>Số lượng phải lớn hơn 0.</p>
+<p>Quantity must be greater than 0.</p>
 ~~~
 
-Hoặc server có thể dùng mô hình redirect về form theo một contract riêng, lưu lỗi/giá trị nhập trong session và hiển thị ở GET. Nhưng **không nên dùng 303 để che giấu lỗi**: người dùng và các API clients cần biết thao tác có thực sự thành công hay không.
+Or the server can use a redirect-back-to-form pattern under a separate contract, storing errors/input values in the session and rendering them on GET. However, **do not use 303 to mask errors**: users and API clients need to know whether the operation actually succeeded.
 
-### 7.2. Chỉ trỏ tới biên nhận khi trạng thái dữ liệu phù hợp
+### 7.2. Point to the receipt only when data state warrants it
 
-Một quy trình thường hợp lý:
+A generally sound flow:
 
 ~~~text
 POST /checkout
    |
-   +-- Lỗi input -> 400/422 với thông báo hữu ích
+   +-- Input error -> 400/422 with helpful message
    |
-   +-- Chưa xác thực -> 401/403 hoặc luồng login phù hợp
+   +-- Unauthenticated -> 401/403 or appropriate login flow
    |
-   +-- Lỗi hệ thống -> 5xx theo ngữ nghĩa tương ứng
+   +-- System error -> 5xx with corresponding semantics
    |
-   +-- Đã ghi nhận thành công -> 303 tới URI kết quả
+   +-- Recorded successfully -> 303 to result URI
 ~~~
 
-Mã trạng thái lỗi cụ thể phụ thuộc web/API contract. **Không mặc nhiên trả 303 cho mọi POST**.
+Exact error status codes depend on the web/API contract. **Do not return 303 blindly for every POST**.
 
-### 7.3. Transaction và tính nhất quán dữ liệu
+### 7.3. Transactions and data consistency
 
-Giả sử backend tạo đơn **#123** nhưng ghi dữ liệu chưa commit, trong khi client đã nhận 303 và GET ngay:
+Suppose the backend creates order **#123** but the write has not committed yet when the client receives 303 and immediately GETs:
 
 ~~~text
 POST /checkout
   -> 303 /orders/123/receipt
 GET /orders/123/receipt
-  -> 404 (read model chưa có dữ liệu)
+  -> 404 (read model does not have data yet)
 ~~~
 
-Đây là vấn đề **thời điểm công bố kết quả**, không phải lỗi cú pháp 303. Có thể khắc phục bằng cách:
+This is an issue of **when the result is published**, not a syntax error in 303. You can mitigate it by:
 
-- Chỉ phát 303 sau khi thao tác ghi đã được xác nhận ở mức contract.
-- Đảm bảo GET đọc được dữ liệu đã commit, nếu hệ thống yêu cầu tính nhất quán ngay.
-- Với tác vụ bất đồng bộ, trả một **status resource** có trạng thái pending thay vì giả định kết quả cuối đã sẵn sàng.
-- Định nghĩa rõ khi nào trả 200/202/404/503 hoặc hướng dẫn polling cho trạng thái chưa hoàn tất.
+- Emitting 303 only after the write operation is confirmed at the contract level.
+- Ensuring GET can read committed data, if the system requires immediate consistency.
+- For asynchronous jobs, returning a **status resource** with a pending state instead of assuming the final result is ready.
+- Defining clearly when to return 200/202/404/503 or polling instructions for incomplete states.
 
-### 7.4. Cần một URI kết quả ổn định
+### 7.4. Need a stable result URI
 
-Nếu backend vừa trả 303 đến một URI dùng được một lần rồi xóa ngay, user Refresh/Bookmark có thể thất bại. Hãy thiết kế URI kết quả có vòng đời phù hợp: cho phép truy cập có quyền trong khoảng thời gian cần thiết, hoặc có response/status rõ ràng khi hết hạn.
+If the backend returns 303 to a one-time URI that is immediately deleted, user Refresh/Bookmark can fail. Design the result URI with an appropriate lifecycle: allowing authorized access for the needed duration, or returning a clear status/response when expired.
 
-**Không bắt buộc biên nhận phải public**: URI ổn định vẫn có thể yêu cầu authentication/authorization cho đúng tài khoản.
+**The receipt does not have to be public**: a stable URI can still require authentication/authorization for the right account.
 
-## 8. Session, cookie và thông báo một lần sau PRG
+## 8. Sessions, Cookies, and One-Time Notices After PRG
 
-Trong ứng dụng web truyền thống, sau POST thành công ta thường muốn hiển thị một thông báo như **“Đơn hàng đã được tạo”** trên trang GET. Thông báo đó không nhất thiết được lưu lâu dài trong dữ liệu đơn hàng.
+In traditional web applications, after a successful POST we often want to display a notice like **"Order created"** on the GET page. That notice does not necessarily need to be stored long-term in the order data.
 
-### 8.1. Flash attributes và vòng đời một lần
+### 8.1. Flash attributes and one-time lifecycle
 
-Một kỹ thuật thường dùng là **flash message/flash attribute**:
+A common technique is **flash messages / flash attributes**:
 
 ~~~text
 POST /checkout
    |
-   | Lưu thông báo "Đặt hàng thành công" trong trạng thái tạm
-   | (thường gắn với session hoặc cơ chế flash)
+   | Save notice "Order placed successfully" in temporary state
+   | (typically tied to session or flash mechanism)
    |
    | 303 Location: /orders/123/receipt
    v
 GET /orders/123/receipt
    |
-   | Đọc thông báo flash rồi hiển thị một lần
+   | Read flash notice and display once
    v
-Trang biên nhận
+Receipt page
 ~~~
 
-Flash attribute thường chỉ dành cho **một lượt điều hướng kế tiếp**, khác với dữ liệu nguồn sự thật như bản ghi đơn hàng. Nếu user Refresh lần nữa và flash message đã bị tiêu thụ, thông báo có thể biến mất trong khi biên nhận vẫn hiển thị bình thường.
+A flash attribute is usually meant for only **the very next navigation**, unlike source-of-truth data such as the order record. If the user clicks Refresh again and the flash message has been consumed, the notice can vanish while the receipt continues displaying normally.
 
-### 8.2. Không chỉ dựa vào flash để lưu kết quả nghiệp vụ
+### 8.2. Do not rely solely on flash to store business results
 
-Sai tư duy:
+Wrong mindset:
 
 ~~~text
 POST /checkout
-  -> không lưu đơn hàng
-  -> đặt toàn bộ order vào flash
+  -> do not persist order
+  -> put the whole order into flash
   -> 303 /receipt
 ~~~
 
-Nếu flash hết hạn, session mất, request GET bị retry hoặc người dùng mở URL trong tab khác, biên nhận có thể không còn dữ liệu.
+If flash expires, the session is lost, the GET request is retried, or the user opens the URL in another tab, the receipt may lose all its data.
 
-**Dữ liệu nghiệp vụ cần có nguồn lưu phù hợp**; flash chỉ giữ một thông báo hoặc trạng thái UI tạm thời. Với dữ liệu nhạy cảm, cần áp chính sách session và không đưa object/token quan trọng vào nơi không được bảo vệ.
+**Business data needs proper persistence**; flash should only hold a notification or temporary UI state. For sensitive data, apply session policies and do not place sensitive objects/tokens in unprotected storage.
 
-### 8.3. Cookie qua response 303
+### 8.3. Cookies via a 303 response
 
-Một response 303 cũng có thể gửi **Set-Cookie**:
+A 303 response can also send **Set-Cookie**:
 
 ~~~http
 HTTP/1.1 303 See Other
@@ -660,47 +660,47 @@ Cache-Control: no-store
 Content-Length: 0
 ~~~
 
-Browser xử lý cookie theo các quy tắc Domain, Path, Secure, HttpOnly, SameSite và chính sách riêng. Nếu cookie được chấp nhận, request GET tiếp theo có thể gửi nó lại khi URI đích phù hợp phạm vi cookie.
+Browsers process cookies according to Domain, Path, Secure, HttpOnly, SameSite, and their own policies. If accepted, the subsequent GET request can send the cookie back when the target URI matches the cookie scope.
 
-**Không có bảo đảm mọi cookie sẽ được gửi**: redirect khác host, path, site hoặc scheme có thể làm thay đổi phạm vi cookie.
+**There is no guarantee every cookie will be sent**: redirects changing host, path, site, or scheme can alter cookie scope.
 
-### 8.4. 303 sau login và xác thực
+### 8.4. 303 after login and authentication
 
-Một luồng login bằng form có thể:
+A form-based login flow might look like:
 
 ~~~text
 POST /login
-  -> kiểm tra thông tin đăng nhập
-  -> tạo session an toàn
+  -> validate credentials
+  -> create secure session
   -> 303 Location: /dashboard
 GET /dashboard
-  -> đọc trang cần xác thực
+  -> load page requiring authentication
 ~~~
 
-Đây cũng là một dạng PRG. Nhưng status 303 **không thực hiện xác thực**: backend vẫn phải validate credentials, tạo session đúng chuẩn, phòng session fixation và bảo vệ endpoint GET.
+This is also a form of PRG. Yet status 303 **does not perform authentication**: the backend must still validate credentials, create the session securely, prevent session fixation, and protect the GET endpoint.
 
-### 8.5. Authorization và kiểm tra quyền ở GET đích
+### 8.5. Authorization and permission checks at the target GET
 
-Đừng cho rằng một URL **/orders/123/receipt** là an toàn chỉ vì nó chỉ xuất hiện trong Location sau POST. User có thể gõ URL trực tiếp hoặc đoán một ID khác.
+Do not assume a URL like **/orders/123/receipt** is secure just because it only appeared in Location after POST. Users can type the URL directly or guess another ID.
 
-GET phải xác thực và kiểm tra người gọi có quyền đọc đơn **#123**. Không coi sự tồn tại của Location là bằng chứng người dùng được phép đọc mọi order IDs.
+GET must authenticate and verify that the caller is authorized to read order **#123**. Never treat the existence of Location as proof the user is allowed to read all order IDs.
 
-## 9. Cache và PRG: 303, 200 GET và dữ liệu cá nhân
+## 9. Caching and PRG: 303, 200 GET, and Personal Data
 
-Trong PRG, có ít nhất hai response:
+In PRG, there are at least two responses:
 
 ~~~text
-Response A: 303 See Other cho POST /checkout
-Response B: 200 OK cho GET /orders/123/receipt
+Response A: 303 See Other for POST /checkout
+Response B: 200 OK for GET /orders/123/receipt
 ~~~
 
-**Mỗi response có ngữ nghĩa cache riêng**. Không được nhầm **303** với response chứa biên nhận hoặc giả định client chỉ cache một kết quả duy nhất.
+**Each response has its own caching semantics**. Do not confuse **303** with the receipt-bearing response or assume the client caches only a single combined result.
 
-### 9.1. 303 có thể được cache nếu có explicit freshness
+### 9.1. 303 can be cached if explicit freshness is present
 
-Theo HTTP Semantics, một response **303** có thể cache khi có **thông tin freshness rõ ràng** và đáp ứng các điều kiện caching khác.
+Per HTTP Semantics, a **303** response can be cached when it carries **explicit freshness information** and meets other caching conditions.
 
-Ví dụ minh họa một redirect không gắn dữ liệu riêng tư:
+Illustrative example of a redirect not tied to private data:
 
 ~~~http
 HTTP/1.1 303 See Other
@@ -708,9 +708,9 @@ Location: /public/info
 Cache-Control: public, max-age=60
 ~~~
 
-Không đúng khi nói **“303 thì chắc chắn không cache được”**. Tuy nhiên, với một POST tạo đơn cá nhân, thường nên áp chính sách hạn chế lưu response hoặc không cần chủ động cache response 303.
+It is incorrect to say **"303 is definitely uncacheable"**. However, for a personal order-creation POST, it is usually right to apply a restrictive storage policy or avoid actively caching the 303 response.
 
-### 9.2. Vì sao có thể dùng no-store cho response POST?
+### 9.2. Why use no-store for the POST response?
 
 ~~~http
 HTTP/1.1 303 See Other
@@ -719,11 +719,11 @@ Cache-Control: no-store
 Content-Length: 0
 ~~~
 
-Chỉ thị **no-store** yêu cầu cache không lưu response theo ngữ nghĩa HTTP. Trong các tình huống chứa hoặc liên hệ tới dữ liệu cá nhân, đây có thể là chính sách phù hợp.
+The **no-store** directive tells caches not to store the response per HTTP semantics. In situations involving or linking to personal data, this can be an appropriate policy.
 
-Nhưng **no-store không phải biện pháp chống double-submit**, và không thay thế authorization/transaction handling.
+Still, **no-store is not a double-submit prevention measure**, and does not replace authorization/transaction handling.
 
-### 9.3. Response GET chứa biên nhận cần chính sách riêng
+### 9.3. The GET receipt response needs its own policy
 
 ~~~http
 HTTP/1.1 200 OK
@@ -733,11 +733,11 @@ Cache-Control: private, no-store
 {"orderId":123,"status":"created"}
 ~~~
 
-Response GET có thể chứa thông tin nhạy cảm (địa chỉ giao hàng, giá trị đơn, thông tin cá nhân). Cần chọn **Cache-Control** theo contract và mức độ bảo mật, đồng thời kiểm tra authorization. Không tự đặt **public, max-age** cho mọi GET chỉ vì GET là retrieval method.
+The GET response may contain sensitive info (shipping address, order total, personal details). Choose **Cache-Control** per contract and privacy level while checking authorization. Do not set **public, max-age** on every GET just because GET is a retrieval method.
 
-### 9.4. Vary và content negotiation
+### 9.4. Vary and content negotiation
 
-Trang biên nhận có thể trả HTML hoặc JSON tùy **Accept**:
+The receipt page may return HTML or JSON depending on **Accept**:
 
 ~~~http
 GET /orders/123/receipt HTTP/1.1
@@ -745,7 +745,7 @@ Host: shop.example.com
 Accept: application/json
 ~~~
 
-Server có thể trả:
+The server can return:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -756,102 +756,102 @@ Cache-Control: private, no-store
 {"orderId":123}
 ~~~
 
-Nếu representation phụ thuộc header request và response được cache, cần thiết kế lựa chọn biến thể đúng, bao gồm **Vary** khi thích hợp. PRG không loại bỏ các nguyên tắc content negotiation của HTTP.
+If the representation depends on request headers and the response is cached, variant selection must be designed properly, including **Vary** where appropriate. PRG does not remove HTTP's content negotiation principles.
 
-### 9.5. Không chuyển dữ liệu POST vào query chỉ để GET hiển thị được
+### 9.5. Do not move POST data into the query just so GET can display it
 
-Sai cách:
+Wrong approach:
 
 ~~~http
 HTTP/1.1 303 See Other
 Location: /receipt?cardNumber=...&address=...
 ~~~
 
-URL có thể xuất hiện trong history, log, telemetry, Referrer theo policy, hoặc được copy/chia sẻ. **Percent-encoding không mã hóa bảo mật dữ liệu**.
+URLs can appear in history, logs, telemetry, Referer per policy, or be copied/shared. **Percent-encoding does not encrypt or protect data**.
 
-Nên lưu dữ liệu cần thiết trong hệ thống có kiểm soát và dùng một **resource identifier** hoặc một token được thiết kế phù hợp về thời hạn/phân quyền, thay vì nhét thông tin nhạy cảm vào Location.
+Store needed data in a controlled system and use a **resource identifier** or a token designed properly with expiration and authorization, instead of stuffing sensitive information into Location.
 
-### 9.6. Query và cache của status URL
+### 9.6. Queries and caching of status URLs
 
-Một GET status có query:
+A status GET with queries:
 
 ~~~text
 /jobs/job-42?view=summary
 /jobs/job-42?view=details
 ~~~
 
-có thể có representation khác nhau. Cache key/proxy configuration không nên gộp các target URI không tương đương và không được làm lộ dữ liệu của tài khoản khác.
+can have different representations. Cache keys/proxy configs should not collapse non-equivalent target URIs and must never leak another account's data.
 
-## 10. Bảo mật của POST → 303 → GET
+## 10. Security of POST → 303 → GET
 
-### 10.1. CSRF phải được bảo vệ tại POST
+### 10.1. CSRF must be protected at the POST endpoint
 
-Một form dùng session cookie có thể bị tấn công **Cross-Site Request Forgery** nếu endpoint POST tin rằng cookie chứng minh người dùng chủ ý thực hiện thao tác.
+A form using session cookies can suffer **Cross-Site Request Forgery** if the POST endpoint assumes the cookie proves the user intentionally performed the action.
 
-Các biện pháp tùy nền tảng:
+Platform-appropriate mitigations:
 
-- CSRF token trên form và xác thực server-side.
-- Cookie SameSite thích hợp, nhưng không xem SameSite là giải pháp duy nhất.
-- Kiểm tra quyền và nguồn request theo chính sách.
-- Bảo vệ giao dịch quan trọng bằng xác nhận/idempotency theo contract.
+- CSRF tokens on forms with server-side validation.
+- Appropriate SameSite cookies, though do not treat SameSite as the sole solution.
+- Checking permissions and request origin per policy.
+- Protecting critical transactions with confirmation/idempotency per contract.
 
-**303 sau POST không ngăn CSRF**: khi server trả 303 thì request POST đã tới server.
+**303 after POST does not stop CSRF**: by the time the server returns 303, the POST request has already reached the server.
 
-### 10.2. Open redirect qua tham số next
+### 10.2. Open redirect via the next parameter
 
-Một endpoint:
+An endpoint:
 
 ~~~text
 POST /login?next=//untrusted.example.net/welcome
 ~~~
 
-có thể nhận giá trị **next** không tin cậy. Nếu sau login server trả:
+may receive an untrusted **next** value. If after login the server returns:
 
 ~~~http
 HTTP/1.1 303 See Other
 Location: //untrusted.example.net/welcome
 ~~~
 
-thì với base HTTPS, client resolve tới host **untrusted.example.net**. Đây là **network-path reference** có authority khác, không phải đường dẫn nội bộ.
+then with an HTTPS base, the client resolves to host **untrusted.example.net**. This is a **network-path reference** with a different authority, not an internal path.
 
-Chống open redirect bằng cách parse/resolve URI, kiểm tra scheme/host/effective port, dùng allowlist hoặc chỉ cho phép relative path nội bộ đã xác minh. Đừng dùng phép kiểm tra chuỗi như **contains("shop.example.com")**.
+Prevent open redirects by parsing/resolving the URI, validating scheme/host/effective port, using an allowlist, or allowing only verified internal relative paths. Do not use substring checks like **contains("shop.example.com")**.
 
-### 10.3. 303 tới origin khác có thể đổi credential scope
+### 10.3. 303 to a different origin can change credential scope
 
 ~~~text
 POST https://shop.example.com/checkout
 303 Location: https://receipts.example.net/orders/123
 ~~~
 
-Đích khác origin; client có thể phải mở DNS/TLS connection khác. Cookie của host cũ không tự được gửi đến host mới, và Authorization token không nên được copy vô điều kiện. GET mới phải tuân theo chính sách xác thực của đích.
+The target has a different origin; the client may have to open a new DNS/TLS connection. Cookies from the old host are not automatically sent to the new host, and Authorization tokens should not be copied unconditionally. The new GET must obey the target's authentication policy.
 
-Trong ứng dụng browser, **CORS** và Fetch redirect policy còn ảnh hưởng việc JavaScript đọc response; đó là chuyện khác với bản thân status 303.
+In browser apps, **CORS** and Fetch redirect policies also affect whether JavaScript can read the response; that is separate from status 303 itself.
 
-### 10.4. Không chuyển từ HTTPS sang HTTP
+### 10.4. Do not downgrade from HTTPS to HTTP
 
 ~~~http
 HTTP/1.1 303 See Other
 Location: http://shop.example.com/orders/123/receipt
 ~~~
 
-Nếu user bắt đầu bằng HTTPS, Location trên có thể tạo redirect **downgrade** sang HTTP. Browser/client có thể từ chối, nâng cấp theo chính sách hoặc đi tới kết nối ít an toàn hơn.
+If the user started on HTTPS, this Location can cause a **downgrade** redirect to HTTP. Browsers/clients may reject it, upgrade it per policy, or fall back to a less secure connection.
 
-Khi xây PRG trên website dùng HTTPS, **Location nên sử dụng URI public bảo mật phù hợp**; một relative Location đúng path thường giúp giữ scheme/authority của request public.
+When implementing PRG on an HTTPS site, **Location should use an appropriate secure public URI**; a path-correct relative Location normally preserves the public request's scheme/authority.
 
-### 10.5. SSRF nếu HTTP client backend tự theo redirect
+### 10.5. SSRF if a backend HTTP client follows redirects automatically
 
-Một server-to-server HTTP client tự truy cập URL từ người dùng có thể gặp:
+A server-to-server HTTP client accessing a user-supplied URL may encounter:
 
 ~~~text
 POST/GET https://public.example.net/action
   -> 303 Location: http://internal.example.local/admin
 ~~~
 
-Nếu tự follow mà không kiểm tra mỗi hop, client có thể gửi **GET vào mạng nội bộ** ngoài quyền truy cập được thiết kế (**SSRF**). Phải validate URI đích và địa chỉ kết nối thực tế theo chính sách, giới hạn redirects/timeouts và không tự chuyển credentials.
+If auto-following without validating every hop, the client can send **GET into internal networks** outside its intended access scope (**SSRF**). Validate the target URI and actual connection IP per policy, cap redirects/timeouts, and do not forward credentials automatically.
 
-### 10.6. Đừng thực hiện tác vụ có side effect ở GET kết quả
+### 10.6. Never perform side-effecting work in the result GET
 
-Một handler GET kiểu:
+A GET handler like:
 
 ~~~text
 GET /orders/123/receipt
@@ -860,29 +860,29 @@ GET /orders/123/receipt
   -> send a second order
 ~~~
 
-vi phạm kỳ vọng về safe retrieval và làm Refresh/bot/link preview gây tác động ngoài dự kiến. GET có thể ghi log hoặc cache, nhưng không nên được dùng để yêu cầu một thao tác gây thay đổi trạng thái nghiệp vụ như thanh toán.
+violates expectations of safe retrieval and causes Refresh, bots, or link previews to trigger unintended side effects. GET may log or cache, but should not be used to request business-state modifications like payments.
 
-### 10.7. Kiểm tra ownership, không dựa vào ID khó đoán
+### 10.7. Check ownership; do not rely on hard-to-guess IDs
 
-Một URL biên nhận có UUID dài không thay thế authorization. Hệ thống phải kiểm tra người dùng có quyền đọc tài nguyên trước khi trả representation, kể cả khi URL chỉ được cung cấp trong một response 303 sau thao tác hợp lệ.
+A receipt URL with a long UUID does not replace authorization. The system must verify the user has permission to read the resource before returning a representation, even when the URL was only handed out in a 303 response after a valid action.
 
-## 11. Browser form navigation khác JavaScript fetch()
+## 11. Browser Form Navigation Differs from JavaScript fetch()
 
-Một điểm dễ nhầm: **browser điều hướng tài liệu HTML bằng form** và **JavaScript gọi fetch()** đều có thể theo 303, nhưng không nhất thiết tạo cùng trải nghiệm người dùng.
+An easy point of confusion: **a browser navigating HTML documents via forms** and **JavaScript calling fetch()** can both follow 303, yet they do not necessarily produce the same user experience.
 
-### 11.1. Form HTML truyền thống
+### 11.1. Traditional HTML form
 
 ~~~html
 <form action="/checkout" method="post">
   <input name="item" value="BOOK-42">
   <input name="qty" type="number" min="1" value="1">
-  <button type="submit">Đặt hàng</button>
+  <button type="submit">Place Order</button>
 </form>
 ~~~
 
-Nếu POST nhận 303 Location tới **/orders/123/receipt**, browser trong luồng điều hướng form thông thường sẽ chuyển sang trang GET ở URL đích. Thanh địa chỉ hiển thị URI kết quả và Refresh tiếp theo gắn với GET.
+If POST receives a 303 Location to **/orders/123/receipt**, the browser in a normal form-navigation flow switches to a GET page at the target URL. The address bar displays the result URI, and a subsequent Refresh applies to that GET.
 
-### 11.2. Fetch tự theo 303 nhưng không tự điều hướng thanh địa chỉ
+### 11.2. Fetch follows 303 automatically, yet does not navigate the address bar
 
 ~~~javascript
 const response = await fetch("/checkout", {
@@ -900,23 +900,23 @@ console.log(response.url);
 console.log(response.redirected);
 ~~~
 
-Với **redirect: "follow"**, Fetch có thể tự gửi GET tới Location sau 303 và trả cho code một response cuối cùng (nếu policy/CORS cho phép).
+With **redirect: "follow"**, Fetch can automatically send GET to Location after 303 and return the final response to code (if policy/CORS permits).
 
-**Nhưng fetch không tự thay đổi trang đang hiển thị hoặc thanh địa chỉ browser** chỉ vì network request đã follow 303. Trong SPA, code cần tự quyết định cập nhật giao diện hoặc điều hướng. Đây là lý do **API trả 303** không tự tạo đầy đủ trải nghiệm PRG cho mọi frontend JavaScript.
+**However, fetch does not automatically change the displayed page or the browser address bar** just because the network request followed 303. In an SPA, code must explicitly update the UI or navigate. This is why **an API returning 303** does not automatically give the complete PRG experience for every JavaScript frontend.
 
-### 11.3. Tự điều hướng sau khi fetch: cần một contract thích hợp
+### 11.3. Navigating manually after fetch: needs an appropriate contract
 
-Nếu frontend thực sự muốn đổi trang, có thể thiết kế:
+If the frontend genuinely wants to change pages, you can design:
 
-- Gửi form theo navigation truyền thống để browser tự xử lý PRG.
-- Hoặc API trả **201 Created + Location** hoặc JSON chứa một URI đáng tin cậy; frontend kiểm tra kết quả rồi chủ động điều hướng.
-- Hoặc dùng **fetch + redirect: "follow"**, sau đó chọn điều hướng theo **response.url** khi phù hợp với contract và security policy.
+- Submitting the form via traditional navigation so the browser handles PRG automatically.
+- Or having the API return **201 Created + Location** or JSON containing a trusted URI; the frontend checks the result and navigates intentionally.
+- Or using **fetch + redirect: "follow"**, then choosing to navigate to **response.url** when consistent with contract and security policy.
 
-Ví dụ minh họa sau khi fetch hoàn tất:
+Illustrative snippet after fetch completes:
 
 ~~~javascript
 if (response.ok) {
-  // Chỉ điều hướng nếu URL đã được xác nhận là đích tin cậy.
+  // Navigate only if the URL has been verified as a trusted target.
   const target = new URL(response.url);
   if (target.origin === window.location.origin) {
     window.location.assign(target.href);
@@ -924,9 +924,9 @@ if (response.ok) {
 }
 ~~~
 
-Đoạn này minh họa **SPA tự điều hướng**, không phải một quy tắc bắt buộc của PRG. Trong một frontend thật cần xét CORS, URL allowlist, response status, tránh tải lại không cần thiết và chính sách authentication.
+This snippet illustrates **SPA-driven navigation**, not a mandatory PRG rule. A real frontend must account for CORS, URL allowlists, response status, avoiding unnecessary reloads, and authentication policies.
 
-### 11.4. Fetch manual không bảo đảm đọc được Location
+### 11.4. Fetch manual does not guarantee reading Location
 
 ~~~javascript
 const response = await fetch("/checkout", {
@@ -936,11 +936,11 @@ const response = await fetch("/checkout", {
 });
 ~~~
 
-Trong browser, manual redirect thường có thể được trả về cho JavaScript dưới dạng **opaque redirect response** (**opaqueredirect**); code **không được giả định sẽ đọc được header Location**.
+In browsers, a manual redirect is typically returned to JavaScript as an **opaque redirect response** (**opaqueredirect**); code **must not assume it can read the Location header**.
 
-Điều này khác với nhiều backend HTTP clients, vốn cho phép tắt auto-follow và đọc raw 303/Location trực tiếp.
+This differs from many backend HTTP clients, which let you disable auto-follow and read raw 303/Location directly.
 
-### 11.5. Redirect mode "error" dùng khi không muốn tự theo
+### 11.5. Redirect mode "error" when automatic following is unwanted
 
 ~~~javascript
 await fetch("/checkout", {
@@ -950,32 +950,32 @@ await fetch("/checkout", {
 });
 ~~~
 
-Nếu có redirect, Fetch có thể từ chối request theo policy thay vì trả một response đã follow. Điều này hữu ích khi ứng dụng không cho phép gửi request tới đích ngoài dự kiến.
+If a redirect occurs, Fetch can reject the request per policy instead of returning a followed response. This is useful when the application disallows sending requests to unexpected targets.
 
-### 11.6. CORS và preflight là các request riêng
+### 11.6. CORS and preflight are separate requests
 
-Trong SPA, POST với JSON tới một API khác origin có thể kích hoạt **OPTIONS preflight**. Nếu sau đó có 303 dẫn đến GET, log có thể xuất hiện:
+In an SPA, a JSON POST to a cross-origin API can trigger an **OPTIONS preflight**. If 303 subsequently leads to GET, logs might show:
 
 ~~~text
-OPTIONS /checkout   (preflight, nếu cần)
-POST    /checkout   (request nghiệp vụ)
+OPTIONS /checkout   (preflight, if needed)
+POST    /checkout   (business request)
 303     Location: /receipt
-GET     /receipt    (theo redirect, nếu policy cho phép)
+GET     /receipt    (following redirect, if policy permits)
 ~~~
 
-**Không nhầm OPTIONS là method được chuyển từ POST bởi 303**. Preflight phục vụ kiểm tra quyền cross-origin của browser, không phải lượt GET đọc kết quả trong PRG.
+**Do not mistake OPTIONS for a method converted from POST by 303**. The preflight checks cross-origin browser permissions, not the result-reading GET step of PRG.
 
-## 12. Spring Boot / Spring MVC: dựng một ví dụ PRG hoàn chỉnh
+## 12. Spring Boot / Spring MVC: Building a Complete PRG Example
 
-Ví dụ sau dùng **Spring Boot 3 / Spring MVC** với Java 17 trở lên, xây một demo:
+The following example uses **Spring Boot 3 / Spring MVC** with Java 17 or later to build a demo:
 
-1. **POST /checkout** nhận dữ liệu form và lưu đơn hàng vào bộ nhớ.
-2. Khi dữ liệu hợp lệ, trả **303 See Other** với Location trỏ tới URI biên nhận.
-3. **GET /orders/{id}/receipt** đọc bản ghi và trả representation JSON.
+1. **POST /checkout** receives form data and stores the order in memory.
+2. When data is valid, returns **303 See Other** with Location pointing to the receipt URI.
+3. **GET /orders/{id}/receipt** reads the record and returns a JSON representation.
 
-Đây là ví dụ học tập về HTTP, **không phải hệ thống đặt hàng production**: dữ liệu mất khi restart, không có database transaction, CSRF, đăng nhập, kiểm tra quyền, xử lý thanh toán hay idempotency.
+This is a learning example about HTTP, **not a production ordering system**: data is lost on restart, and there are no database transactions, CSRF, login, permission checks, payment processing, or idempotency.
 
-### 12.1. Controller Java tự chứa
+### 12.1. Self-contained Java controller
 
 ~~~java
 import java.net.URI;
@@ -1042,33 +1042,33 @@ public class CheckoutPrgDemoController {
 }
 ~~~
 
-Trong ví dụ:
+In the example:
 
-- **@RequestParam** lấy dữ liệu form **item**, **qty**.
-- **AtomicLong** sinh ID mô phỏng.
-- **ConcurrentHashMap** lưu bản ghi tạm cho GET đọc.
-- **HttpStatus.SEE_OTHER** tạo status **303**.
-- **ResponseEntity.location(...)** đặt trường Location.
-- **GET** chỉ đọc bản ghi, không tạo đơn mới.
-- **CacheControl.noStore()** minh họa chính sách không lưu response vào cache.
+- **@RequestParam** binds form fields **item** and **qty**.
+- **AtomicLong** generates simulated IDs.
+- **ConcurrentHashMap** stores temporary records for GET reads.
+- **HttpStatus.SEE_OTHER** produces status **303**.
+- **ResponseEntity.location(...)** sets the Location field.
+- **GET** only reads the record and does not create new orders.
+- **CacheControl.noStore()** illustrates a policy against caching responses.
 
-Nếu ứng dụng có đường dẫn public prefix ở gateway, **/orders/{id}/receipt** cần được xét lại theo public contract. Nếu lưu đơn hàng nhạy cảm, GET phải có authorization và server-side data protection thực sự.
+If the application has a public gateway prefix, **/orders/{id}/receipt** must be adjusted per the public contract. If storing sensitive orders, GET must enforce real authorization and server-side data protection.
 
-### 12.2. Chọn 303 tường minh, không mặc định mọi "redirect:" trong MVC đều là 303
+### 12.2. Choose 303 explicitly; do not assume every "redirect:" in MVC is 303
 
-Spring MVC hỗ trợ trả view name dạng:
+Spring MVC supports returning a view name like:
 
 ~~~java
 return "redirect:/orders/123/receipt";
 ~~~
 
-Nhưng **đừng mặc định cách trả view name này sẽ phát ra HTTP 303** trong mọi phiên bản/cấu hình. Nhiều cấu hình redirect view thông thường sử dụng **302 Found** theo mặc định.
+However, **do not assume returning this view name emits HTTP 303** across all versions/configurations. Many default redirect view configurations emit **302 Found** by default.
 
-Nếu contract yêu cầu rõ **303 See Other**, hãy đặt status tường minh bằng **ResponseEntity.status(HttpStatus.SEE_OTHER)** hoặc một redirect view có status được cấu hình đúng.
+If the contract explicitly requires **303 See Other**, set the status explicitly with **ResponseEntity.status(HttpStatus.SEE_OTHER)** or a redirect view whose status is configured appropriately.
 
-### 12.3. HTML template thay vì JSON
+### 12.3. HTML template instead of JSON
 
-Trong một website phục vụ con người, GET biên nhận thường trả HTML thay vì JSON. Một controller dùng template engine có thể:
+In a human-facing website, the receipt GET typically returns HTML instead of JSON. A controller using a template engine might look like:
 
 ~~~java
 @GetMapping("/orders/{id}/receipt")
@@ -1076,48 +1076,48 @@ public String receiptPage(
     @PathVariable long id,
     org.springframework.ui.Model model
 ) {
-    // Giả sử service đã đọc và kiểm tra quyền của order.
+    // Assume the service read the order and checked permissions.
     model.addAttribute("orderId", id);
     return "receipt";
 }
 ~~~
 
-Ví dụ này chỉ minh họa sự khác nhau giữa **GET tạo HTML view** và **GET trả JSON**. Không khai báo cả handler HTML và JSON cùng path/method mà thiếu cơ chế phân biệt representation phù hợp; một ứng dụng thực tế cần cấu hình route hoặc content negotiation rõ ràng.
+This snippet only illustrates the difference between **GET returning an HTML view** and **GET returning JSON**. Do not declare both HTML and JSON handlers on the same path/method without proper representation disambiguation; a real app needs explicit routes or content negotiation.
 
-### 12.4. Flash attributes trong Spring MVC
+### 12.4. Flash attributes in Spring MVC
 
-Spring MVC có **RedirectAttributes.addFlashAttribute(...)** cho các luồng redirect view nhằm truyền thông báo tạm sang request tiếp theo. Ví dụ ý tưởng:
+Spring MVC provides **RedirectAttributes.addFlashAttribute(...)** for redirect-view flows to pass temporary notices to the next request. Conceptual example:
 
 ~~~java
 redirectAttributes.addFlashAttribute(
-    "notice", "Đặt hàng thành công"
+    "notice", "Order placed successfully"
 );
 ~~~
 
-Nếu muốn dùng đồng thời **flash attributes** và **status 303 tường minh**, cần cấu hình redirect view/status theo cơ chế Spring MVC đang sử dụng và kiểm tra thực tế flash được lưu/tiêu thụ đúng lúc.
+If you want to use both **flash attributes** and an **explicit 303 status**, configure the redirect view/status per Spring MVC's mechanism and verify in practice that flash is stored and consumed at the right time.
 
-**Không giả định** việc chỉ thêm một RedirectAttributes vào phương thức trả ResponseEntity 303 sẽ tự hoạt động giống phương thức trả view name **redirect:**; chi tiết phụ thuộc cơ chế quản lý flash map trong controller/view pipeline.
+**Do not assume** merely adding a RedirectAttributes parameter to a method returning ResponseEntity 303 behaves automatically like a method returning a **redirect:** view name; details depend on flash-map management in the controller/view pipeline.
 
-### 12.5. PRG khi validation thất bại
+### 12.5. PRG when validation fails
 
-Trong demo, input sai trả 400. Với website phục vụ form HTML, có thể trả lại view cùng thông báo validation ở chính response POST, hoặc lưu thông tin hiển thị tạm để redirect về GET form.
+In the demo, invalid input returns 400. On a website serving HTML forms, you can re-render the view with validation messages right in the POST response, or save temporary display state to redirect back to the GET form.
 
-Điều cần đảm bảo:
+Things to ensure:
 
-- Không tạo đơn hàng khi input không hợp lệ.
-- Không đổi POST lỗi thành thông báo thành công chỉ vì muốn thống nhất 303.
-- Người dùng có thông tin để sửa form và gửi lại có chủ đích.
-- HTTP status/HTML form behavior phù hợp với client và framework.
+- Do not create an order when input is invalid.
+- Do not turn a failed POST into a success notice just to standardize on 303.
+- Users receive the details needed to fix the form and resubmit intentionally.
+- HTTP status and HTML form behavior fit the client and framework.
 
-### 12.6. Cần kiểm tra transaction trước khi trả 303
+### 12.6. Check transactions before returning 303
 
-Trong ứng dụng dùng database, việc sinh ID đơn hàng không nhất thiết đồng nghĩa dữ liệu đã được commit để GET kế tiếp đọc được. Kiểm tra transaction boundary, read replica consistency hoặc dùng một URI status/pending phù hợp trong các hệ thống bất đồng bộ.
+In database-backed apps, generating an order ID does not necessarily mean the data is committed and readable by the subsequent GET. Check transaction boundaries, read-replica consistency, or use an appropriate status/pending URI in asynchronous systems.
 
-## 13. Dùng curl để quan sát POST → 303 → GET
+## 13. Using curl to Observe POST → 303 → GET
 
-Giả sử controller Spring phía trên đang chạy trên **http://localhost:8080**.
+Suppose the Spring controller above is running on **http://localhost:8080**.
 
-### 13.1. Gửi POST và chỉ xem response đầu
+### 13.1. Send POST and inspect only the first response
 
 ~~~bash
 curl -i \
@@ -1126,9 +1126,9 @@ curl -i \
   'http://localhost:8080/checkout'
 ~~~
 
-**--data-urlencode** gửi dữ liệu form và có thể encode các ký tự cần thiết. Không cần thêm **-X POST** chỉ để tạo POST; tùy chọn dữ liệu đã yêu cầu hành vi POST tương ứng.
+**--data-urlencode** sends form data and encodes needed characters. You do not need **-X POST** just to issue a POST; the data flag already implies POST behavior.
 
-Nếu input hợp lệ và demo được khởi động, phản hồi có dạng:
+If input is valid and the demo is running, the response looks like:
 
 ~~~http
 HTTP/1.1 303 See Other
@@ -1136,11 +1136,11 @@ Location: /orders/123/receipt
 Cache-Control: no-store
 ~~~
 
-ID **123** là ID dự kiến của request hợp lệ đầu tiên khi demo còn nguyên trạng; kết quả thực tế phụ thuộc request đã chạy trước đó.
+ID **123** is the expected ID for the first valid request on a fresh demo instance; actual results depend on prior requests.
 
-**Lưu ý:** Theo mặc định curl không bắt buộc tự theo mọi redirect; câu lệnh này phù hợp để quan sát **response 303 đầu tiên**.
+**Note:** By default curl does not automatically follow every redirect; this command is suited for inspecting the **first 303 response**.
 
-### 13.2. Bật tự theo Location và xem method ở từng hop
+### 13.2. Enable automatic Location following and watch the method at each hop
 
 ~~~bash
 curl -L -i -v --max-redirs 5 \
@@ -1149,7 +1149,7 @@ curl -L -i -v --max-redirs 5 \
   'http://localhost:8080/checkout'
 ~~~
 
-Một trace minh họa:
+Illustrative trace:
 
 ~~~text
 > POST /checkout HTTP/1.1
@@ -1168,17 +1168,17 @@ Một trace minh họa:
 {"id":123,"item":"BOOK-42","qty":1}
 ~~~
 
-Trace này là **kết quả hướng dẫn dự kiến**, không phải log của lệnh đã được chạy. Điều cần nhìn là **POST ở hop đầu** và **GET ở hop tiếp theo**, cùng Location tương đối được resolve đúng.
+This trace is an **expected instructional outcome**, not a log of an executed command. Notice **POST on the first hop** and **GET on the next hop**, along with the properly resolved relative Location.
 
-### 13.3. Thử GET biên nhận riêng
+### 13.3. Test GET receipt separately
 
 ~~~bash
 curl -i 'http://localhost:8080/orders/123/receipt'
 ~~~
 
-GET này chỉ đọc bản ghi trong demo, không tạo một đơn hàng mới. Với hệ thống có xác thực, cần dùng credentials phù hợp; đừng công bố demo trả đơn hàng của mọi ID như một API production.
+This GET only reads the record in the demo and does not create a new order. In authenticated systems, supply proper credentials; never expose a demo that returns orders for any ID as a production API.
 
-### 13.4. Thử gửi form lỗi
+### 13.4. Test submitting an invalid form
 
 ~~~bash
 curl -i \
@@ -1187,17 +1187,17 @@ curl -i \
   'http://localhost:8080/checkout'
 ~~~
 
-Demo trả **400 Bad Request**, không tạo order và không trả 303. Điều này minh họa **PRG thường chỉ áp dụng khi có resource kết quả hợp lệ để đọc**, không nên luôn redirect bất kể kết quả validation.
+The demo returns **400 Bad Request**, creates no order, and returns no 303. This illustrates that **PRG usually applies only when there is a valid result resource to read**, rather than always redirecting regardless of validation outcome.
 
-### 13.5. Vì sao -I không phải phép thử tương đương?
+### 13.5. Why is -I not an equivalent test?
 
 ~~~bash
 curl -I 'http://localhost:8080/checkout'
 ~~~
 
-**-I** thường gửi **HEAD**, trong khi endpoint demo chỉ nhận POST. Nó có thể trả 405 hoặc kết quả khác và **không kiểm thử POST/303/GET**.
+**-I** usually sends **HEAD**, while the demo endpoint only accepts POST. It may return 405 or another result and **does not test POST/303/GET**.
 
-### 13.6. Không lạm dụng -X POST khi dùng -L
+### 13.6. Do not overuse -X POST when using -L
 
 ~~~bash
 curl -L -v -X POST \
@@ -1205,32 +1205,32 @@ curl -L -v -X POST \
   'http://localhost:8080/checkout'
 ~~~
 
-**-X** ép custom method trong curl và có thể tạo trace gây nhầm khi kết hợp chuyển hướng. Khi kiểm tra 303, hãy dùng tùy chọn form-data phù hợp **không cần -X**, quan sát request line thực tế ở từng hop.
+**-X** forces a custom method in curl and can produce misleading traces when combined with redirects. When testing 303, use appropriate form-data flags **without -X**, and inspect the actual request line at each hop.
 
-### 13.7. Giới hạn số redirect
+### 13.7. Limit redirect count
 
 ~~~bash
 curl -L -v --max-redirs 3 \
   'http://localhost:8080/checkout'
 ~~~
 
-Với GET tới endpoint chỉ nhận POST, kết quả có thể không phải redirect; lệnh chủ yếu minh họa cú pháp giới hạn số hop. Một redirect chain thực tế có thể vòng lặp, nên client cần giới hạn redirects/timeouts thay vì theo vô hạn.
+With GET to a POST-only endpoint, the result may not be a redirect; the command primarily illustrates the hop-limit syntax. Real redirect chains can loop, so clients need hop/timeout limits rather than following infinitely.
 
 ### 13.8. PowerShell
 
-Trong Windows PowerShell, có thể gọi **curl.exe** để đảm bảo sử dụng đúng curl CLI:
+In Windows PowerShell, call **curl.exe** to ensure you invoke the real curl CLI:
 
 ~~~powershell
 curl.exe -L -v --data-urlencode 'item=BOOK-42' --data-urlencode 'qty=1' 'http://localhost:8080/checkout'
 ~~~
 
-Các đoạn dùng dấu **\** xuống dòng ở trên dành cho shell kiểu Bash. Không dán nguyên cú pháp đó vào mọi loại terminal mà không điều chỉnh.
+The snippets above using **\** for line continuation are for Bash-style shells. Do not paste that syntax verbatim into every terminal without adjustment.
 
-## 14. Java HttpClient: đọc response 303 và chính sách follow
+## 14. Java HttpClient: Reading 303 Responses and Follow Policies
 
-**java.net.http.HttpClient** có thể được cấu hình không theo redirect hoặc theo redirect. Hai chế độ giúp thấy rõ **server trả 303** khác với **client gửi request GET tới Location**.
+**java.net.http.HttpClient** can be configured either not to follow redirects or to follow them. The two modes clarify the difference between **the server returning 303** and **the client sending a GET request to Location**.
 
-### 14.1. Tắt tự theo redirect
+### 14.1. Disable automatic redirect following
 
 ~~~java
 import java.net.URI;
@@ -1274,9 +1274,9 @@ public class Inspect303Demo {
 }
 ~~~
 
-Nếu demo server trả 303, code sẽ in **status 303** và URI sau resolution, **không tự gửi GET mới**. Lệnh chạy cần localhost server thực sự hoạt động; bài học không giả định đã chạy Java code này.
+If the demo server returns 303, the code prints **status 303** and the resolved URI, **without automatically sending a new GET**. Running requires an actually running localhost server; this lesson does not assume the Java code has been executed.
 
-### 14.2. Cho HttpClient theo redirect
+### 14.2. Let HttpClient follow redirects
 
 ~~~java
 import java.net.URI;
@@ -1320,17 +1320,17 @@ public class Follow303Demo {
 }
 ~~~
 
-Trong Java HttpClient:
+In Java HttpClient:
 
-| Redirect policy | Công dụng |
+| Redirect policy | Purpose |
 |---|---|
-| **NEVER** | Không tự theo Location |
-| **NORMAL** | Theo redirect theo chính sách Java; không tự theo **HTTPS → HTTP** |
-| **ALWAYS** | Chính sách rộng hơn, không có nghĩa bỏ mọi kiểm tra bảo mật |
+| **NEVER** | Do not follow Location automatically |
+| **NORMAL** | Follow redirects per Java policy; do not follow **HTTPS → HTTP** automatically |
+| **ALWAYS** | Broader policy; does not mean skipping all security checks |
 
-Với demo 303 được theo thành công, **response.uri()** có thể là URI GET kết quả và **previousResponse()** cho biết response 303 trước đó. Việc method được server đích nhận là gì nên được xác minh bằng log hoặc handler test, không suy từ chỉ một status cuối.
+In a successfully followed 303 demo, **response.uri()** can be the result GET URI and **previousResponse()** reports the prior 303 response. Which method the target server received should be verified via logs or handler tests rather than inferred from a final status alone.
 
-### 14.3. Tại sao URI.resolve() không quyết định GET?
+### 14.3. Why doesn't URI.resolve() decide GET?
 
 ~~~java
 URI original = URI.create(
@@ -1342,28 +1342,28 @@ URI receipt = original.resolve(
 );
 ~~~
 
-Kết quả là **https://shop.example.com/orders/123/receipt**, nhưng phép **resolve() chỉ tính URI**. **Status 303 và redirect policy** mới quyết định client có tạo request retrieval tiếp theo hay không.
+The result is **https://shop.example.com/orders/123/receipt**, yet **resolve() only computes the URI**. **Status 303 and the redirect policy** determine whether the client makes a subsequent retrieval request.
 
-### 14.4. Manual redirect trong backend cần kiểm tra mỗi hop
+### 14.4. Manual redirects in a backend must inspect every hop
 
-Nếu ứng dụng tự gửi request đến Location sau 303, cần:
+If the application itself sends requests to Location after 303, it must:
 
-1. Kiểm tra response là **303** và Location tồn tại/hợp lệ.
-2. Resolve theo URI của request vừa nhận response.
-3. Chọn retrieval method phù hợp; không phát lại POST body của request trước.
-4. Kiểm tra scheme, hostname, port, origin và credentials theo chính sách.
-5. Giới hạn số redirects, timeout và khả năng redirect loop.
-6. Nếu fetch URL không tin cậy, phòng SSRF trên **từng đích kết nối**, không chỉ URL đầu.
+1. Verify the response is **303** and Location is present/valid.
+2. Resolve against the URI of the request that just received the response.
+3. Choose an appropriate retrieval method; do not replay the previous request's POST body.
+4. Check scheme, hostname, port, origin, and credentials per policy.
+5. Limit redirect count, timeouts, and potential redirect loops.
+6. If fetching untrusted URLs, guard against SSRF on **every connection target**, not just the initial URL.
 
-### 14.5. Khác biệt với HTTP client backend trả 201
+### 14.5. Difference when a backend HTTP client sees 201
 
-Nếu API trả **201 Created**, ngay cả khi có Location, một redirect engine đúng không tự coi đây là response 303 rồi GET. Client có thể đọc representation 201 hoặc chủ động gửi GET sau một quyết định riêng theo API contract.
+If an API returns **201 Created**, even with Location, a proper redirect engine does not treat it as a 303 response and auto-GET it. The client can read the 201 representation or intentionally issue GET via a separate decision per API contract.
 
-## 15. Phân tích lỗi theo từng hop trong PRG
+## 15. Hop-by-Hop Error Analysis in PRG
 
-Một flow PRG thực tế có thể thất bại dù backend đã gửi status **303** đúng cú pháp.
+A real-world PRG flow can fail even when the backend sent a syntactically valid **303** status.
 
-### 15.1. Case study: POST thành công, nhưng GET biên nhận trả 404
+### 15.1. Case study: POST succeeds, but GET receipt returns 404
 
 ~~~text
 POST /checkout
@@ -1372,38 +1372,38 @@ GET /orders/123/receipt
   -> 404 Not Found
 ~~~
 
-Những nguyên nhân đáng kiểm tra:
+Causes worth checking:
 
-- Order **#123** thực sự chưa được lưu/commit hoặc dữ liệu chưa sẵn sàng trên read replica.
-- Path trong Location sai hoặc public prefix đã bị gateway bỏ.
-- ID trong Location không khớp order được ghi nhận.
-- Server trả 404 có chủ ý khi tài nguyên không tồn tại hoặc không được phép công bố.
-- Request GET đến một host/instance có trạng thái không đồng bộ.
+- Order **#123** was not actually saved/committed, or data is not yet available on a read replica.
+- The path in Location is wrong, or a public prefix was stripped by the gateway.
+- The ID in Location does not match the recorded order.
+- The server intentionally returns 404 when the resource does not exist or is not allowed to be disclosed.
+- The GET request hit an instance/host with out-of-sync state.
 
-**303 không đảm bảo target GET trả 200**, nhưng nếu hệ thống đã hứa URI biên nhận sẽ đọc được ngay thì đây là lỗi contract cần xử lý.
+**303 does not guarantee the target GET returns 200**, yet if the system promised the receipt URI would be immediately readable, this is a contract bug to fix.
 
-### 15.2. Case study: Refresh vẫn tạo đơn trùng
+### 15.2. Case study: Refresh still creates duplicate orders
 
-Traces:
+Trace:
 
 ~~~text
-POST /checkout -> tạo đơn #123 -> 303
+POST /checkout -> creates order #123 -> 303
 GET /orders/123/receipt -> 200
-Refresh -> GET /orders/123/receipt -> tạo đơn #124 (!)
+Refresh -> GET /orders/123/receipt -> creates order #124 (!)
 ~~~
 
-Lỗi ở **GET endpoint có side effect**. GET kết quả phải là thao tác retrieval, không tự tạo một đơn mới. Nếu có hành động “xác nhận giao dịch” riêng, nên dùng method và giao thức phù hợp thay vì gắn vào GET.
+The bug is a **GET endpoint with side effects**. The result GET must be a retrieval operation, not create a new order. If there is a separate "confirm transaction" action, use an appropriate method and protocol instead of attaching it to GET.
 
-### 15.3. Case study: user double-click và có hai đơn
+### 15.3. Case study: user double-clicks and gets two orders
 
 ~~~text
-POST /checkout (A) -> tạo #123 -> 303 /orders/123/receipt
-POST /checkout (B) -> tạo #124 -> 303 /orders/124/receipt
+POST /checkout (A) -> creates #123 -> 303 /orders/123/receipt
+POST /checkout (B) -> creates #124 -> 303 /orders/124/receipt
 ~~~
 
-PRG không giúp vì cả A và B đều đã tới server trước khi user đọc trang kết quả. Giải pháp phải nằm ở cơ chế chống gửi trùng **server-side** và contract nghiệp vụ. Tắt nút submit trên browser chỉ là cải thiện UX, không phải bảo đảm chống concurrency hoặc retry.
+PRG does not help because both A and B reached the server before the user read the result page. The fix must live in **server-side deduplication** and the business contract. Disabling the submit button in the browser only improves UX and does not guarantee protection against concurrency or retries.
 
-### 15.4. Case study: người dùng mất trạng thái đăng nhập sau 303
+### 15.4. Case study: user loses login state after 303
 
 ~~~text
 POST https://shop.example.com/login
@@ -1412,15 +1412,15 @@ GET https://account.example.net/dashboard
   -> 401 Unauthorized
 ~~~
 
-Kiểm tra cookie Domain/Path/Secure/SameSite, authentication state và session trên origin đích. Một cookie host-only của **shop.example.com** không tự được gửi tới **account.example.net**.
+Inspect cookie Domain/Path/Secure/SameSite, authentication state, and sessions on the target origin. A host-only cookie from **shop.example.com** is not automatically sent to **account.example.net**.
 
-### 15.5. Case study: fetch theo 303 thành công nhưng trang không đổi
+### 15.5. Case study: fetch follows 303 successfully but page does not change
 
-JavaScript dùng **fetch()** nhận response 200 cuối sau redirect, nhưng URL trên thanh địa chỉ vẫn **/checkout**.
+JavaScript using **fetch()** receives a final 200 response after the redirect, yet the URL in the address bar remains **/checkout**.
 
-**Đây không nhất thiết là bug HTTP.** Fetch là một network API: nó không tự điều hướng tài liệu chỉ vì response 303. Nếu app muốn mở trang biên nhận, phải thực hiện điều hướng được kiểm soát hoặc dùng form navigation.
+**This is not necessarily an HTTP bug.** Fetch is a network API: it does not navigate the document merely because of a 303 response. If the app wants to open the receipt page, it must perform controlled navigation or use form navigation.
 
-### 15.6. Case study: 303 Location từ backend nội bộ
+### 15.6. Case study: 303 Location from an internal backend
 
 ~~~text
 Browser: POST https://shop.example.com/v1/checkout
@@ -1428,9 +1428,9 @@ Proxy:   POST http://checkout-service:8080/checkout
 Backend: 303 Location: http://checkout-service:8080/receipt/123
 ~~~
 
-Browser ngoài Internet có thể không phân giải được **checkout-service**. Cần tạo Location theo **public URL contract**; nếu dùng forwarded metadata, chỉ tin proxy được quản lý và kiểm tra path rewrite/prefix.
+An Internet browser may not be able to resolve **checkout-service**. Construct Location per the **public URL contract**; if using forwarded metadata, trust only managed proxies and check path rewrites/prefixes.
 
-### 15.7. Case study: loop giữa login và receipt
+### 15.7. Case study: loop between login and receipt
 
 ~~~text
 POST /checkout
@@ -1443,249 +1443,249 @@ GET /orders/123/receipt
   -> ...
 ~~~
 
-Lỗi không chỉ nằm ở 303 đầu. Có thể session hết hạn, login middleware không đồng bộ, cookie bị giới hạn hoặc state của trang đích sai. Phải ghi **từng status + Location + method + URL** đến khi tìm được vòng lặp.
+The bug is not only in the initial 303. The session may have expired, login middleware may be out of sync, cookies may be scoped out, or target page state may be wrong. Record **every status + Location + method + URL** until you isolate the cycle.
 
-### 15.8. Case study: 200 của POST bị hiểu là 303
+### 15.8. Case study: 200 from POST mistaken for 303
 
-Backend trả **200 OK** cùng body có URL biên nhận, nhưng frontend coi đó là redirect tự động và đợi browser tự chuyển. Không có cơ chế HTTP tự đi đến URL trong JSON chỉ vì nó xuất hiện. Nếu cần PRG, trả **303 + Location**, hoặc thiết kế frontend dùng API contract để chủ động điều hướng.
+The backend returns **200 OK** with a body containing a receipt URL, yet the frontend treats it as an automatic redirect and waits for the browser to navigate. There is no HTTP mechanism that automatically navigates to a URL inside JSON just because it appears there. If you want PRG, return **303 + Location**, or design the frontend to navigate explicitly per API contract.
 
-### 15.9. Bảng triệu chứng và cách kiểm tra
+### 15.9. Symptom and evidence table
 
-| Triệu chứng | Nguyên nhân có thể | Bằng chứng nên thu |
+| Symptom | Possible cause | Evidence to gather |
 |---|---|---|
-| Refresh cảnh báo submit form | POST trả HTML 200, chưa đi sang GET | Network/history sau submit |
-| POST được gửi hai lần | Double-click, retry, network timeout | Request IDs, idempotency keys, transaction log |
-| GET receipt trả 404 | URI sai, dữ liệu chưa commit, thiếu prefix | Location, route, log persistence |
-| GET receipt trả 403 | User không có quyền đọc | Authenticated principal và quyền trên resource |
-| Login thành công nhưng dashboard 401 | Cookie/session không đúng origin/Path | Set-Cookie, Cookie ở GET, host/scheme |
-| SPA không tự đổi URL | fetch theo redirect trong nền | response.url, navigation code |
-| Browser báo CORS | Preflight/redirect cross-origin bị policy chặn | Origin, OPTIONS, CORS headers |
-| Loop liên tục | Login middleware, slash, HTTPS/proxy scheme | Tất cả hop và Location |
-| Receipt bị cache nhầm tài khoản | Cache-Control/cache key/quyền chưa đúng | CDN/browser cache, Vary, auth |
-| HTTP client dừng ở 303 | Tắt auto-follow hoặc không cho redirect | Client Redirect.NEVER/manual policy |
-| Redirect sang HTTP | Location tạo scheme sai | URL public, forwarded proto, TLS termination |
-| 405 sau redirect | Client/route dùng method không tương thích | Method thực tại target |
-| Response 303 không có Location | Không có URI reference đích | Raw response headers |
-| 202 bị hiểu là đã hoàn thành | Asynchronous job chưa xong | Job status contract |
+| Refresh warns about form resubmission | POST returned HTML 200, never switched to GET | Network/history after submission |
+| POST sent twice | Double-click, retry, network timeout | Request IDs, idempotency keys, transaction log |
+| GET receipt returns 404 | Wrong URI, uncommitted data, missing prefix | Location, route, persistence logs |
+| GET receipt returns 403 | User lacks permission to read | Authenticated principal and resource permissions |
+| Login succeeds yet dashboard is 401 | Cookie/session wrong origin/Path | Set-Cookie, Cookie on GET, host/scheme |
+| SPA URL does not update | fetch followed redirect in background | response.url, navigation code |
+| Browser reports CORS | Cross-origin preflight/redirect blocked by policy | Origin, OPTIONS, CORS headers |
+| Continuous loop | Login middleware, slash, HTTPS/proxy scheme | All hops and Locations |
+| Receipt cached for wrong account | Misconfigured Cache-Control/cache key/auth | CDN/browser cache, Vary, auth |
+| HTTP client stops at 303 | Auto-follow disabled or redirects disallowed | Client Redirect.NEVER/manual policy |
+| Redirects to HTTP | Location built with wrong scheme | Public URL, forwarded proto, TLS termination |
+| 405 after redirect | Client/route used incompatible method | Actual method at target |
+| 303 response has no Location | No target URI reference | Raw response headers |
+| 202 treated as finished | Asynchronous job still running | Job status contract |
 
-### 15.10. Trình tự điều tra khuyến nghị
+### 15.10. Recommended investigation order
 
-1. Ghi **method, target URI, Content-Type, body shape** của request POST đầu (không ghi dữ liệu nhạy cảm).
-2. Kiểm tra server **đã xử lý thành công hay thất bại** trước khi trả 303.
-3. Đọc **status 303 và raw Location** từ response đầu.
-4. Resolve Location theo **target URI public của request POST**.
-5. Xác định client có theo redirect không; nếu có, xem **method GET/HEAD và headers thực** của request kế tiếp.
-6. Kiểm tra **status, representation, auth, cache** của response ở đích.
-7. Nếu có nhiều 3xx, lặp lại với **base URI của mỗi hop**, không dùng URL đầu mãi.
-8. Xác minh Refresh hoặc quay lại form có làm phát sinh POST mới, và kiểm tra idempotency nếu nghiệp vụ cần.
+1. Record **method, target URI, Content-Type, and body shape** of the initial POST request (without logging sensitive data).
+2. Verify whether the server **succeeded or failed** before returning 303.
+3. Read **status 303 and raw Location** from the first response.
+4. Resolve Location against the **public target URI of the POST request**.
+5. Determine whether the client follows redirects; if so, check the **actual GET/HEAD method and headers** of the next request.
+6. Check **status, representation, auth, and cache** of the target response.
+7. If there are multiple 3xx responses, repeat with **each hop's base URI**, rather than reusing the first URL.
+8. Verify whether Refresh or going back to the form spawns a new POST, and check idempotency if business logic requires it.
 
-## 16. Checklist thiết kế 303/PRG trong ứng dụng thực tế
+## 16. Design Checklist for 303/PRG in Real Applications
 
-| Câu hỏi | Cần có câu trả lời |
+| Question | Answer needed |
 |---|---|
-| POST thực hiện thay đổi gì? | Tạo/cập nhật/đặt lệnh được định nghĩa rõ |
-| Khi nào trả 303? | Sau thời điểm xử lý/ghi nhận phù hợp với contract |
-| Có resource để GET không? | URI biên nhận, tài nguyên trạng thái hoặc kết quả |
-| GET có safe không? | Không thực hiện lại thao tác ghi dữ liệu |
-| Ai được GET kết quả? | Authentication + authorization đúng tài nguyên |
-| Location có đúng public URL không? | Scheme/host/port/path/prefix/query đúng |
-| GET kết quả có thể bị stale không? | Chiến lược consistency/pending state |
-| Form invalid được xử lý thế nào? | 400/422 hoặc view/form flow thích hợp |
-| POST trùng được phòng thế nào? | Idempotency, transaction, uniqueness phù hợp |
-| Session/flash có cần không? | Chỉ dùng cho thông báo UI tạm, không phải nguồn dữ liệu chính |
-| Cache của 303 và GET ra sao? | Cache-Control theo dữ liệu và mức độ riêng tư |
-| Browser form hay SPA? | Điều hướng tài liệu vs fetch response được phân biệt |
-| Có cross-origin redirect không? | CORS, cookies, TLS, credentials được kiểm tra |
-| Có giới hạn redirect không? | Giới hạn hops, timeout, tránh loop |
-| Các client cần hỗ trợ là gì? | Browser, Java HttpClient, curl, mobile SDK, bên tích hợp |
+| What change does POST perform? | Clearly defined create/update/order placement |
+| When should 303 be returned? | After the appropriate processing/recording point per contract |
+| Is there a resource to GET? | Receipt URI, status resource, or result |
+| Is GET safe? | Does not re-execute write operations |
+| Who may GET the result? | Proper resource-level authentication + authorization |
+| Is Location a valid public URL? | Correct scheme/host/port/path/prefix/query |
+| Can the result GET be stale? | Consistency/pending-state strategy |
+| How are invalid forms handled? | 400/422 or appropriate view/form flow |
+| How are duplicate POSTs prevented? | Proper idempotency, transactions, uniqueness |
+| Are sessions/flash needed? | Only for temporary UI notices, not primary data storage |
+| How are 303 and GET cached? | Cache-Control matched to data and privacy level |
+| Browser form or SPA? | Distinguish document navigation vs. fetch response |
+| Are there cross-origin redirects? | CORS, cookies, TLS, credentials verified |
+| Are redirects bounded? | Hop cap, timeouts, loop avoidance |
+| Which clients must be supported? | Browser, Java HttpClient, curl, mobile SDK, integrators |
 
-**Một lựa chọn thường phù hợp:** Với web form dùng điều hướng trình duyệt, POST thành công trả **303** đến một GET biên nhận có phân quyền; với API thuần có thể trả **201 Created + Location + body** để tiết kiệm một request, nếu contract mong muốn như vậy. Không có yêu cầu phải áp PRG cho mọi API.
+**A generally suitable choice:** For web forms using browser navigation, a successful POST returns **303** to an authorized receipt GET; for pure APIs, returning **201 Created + Location + body** saves a round trip if the contract desires it. There is no requirement to apply PRG to every API.
 
-## 17. Bài tập thực hành có đáp án
+## 17. Practice Exercises with Answers
 
-Các bài tập dựa trên ngữ nghĩa HTTP và luồng PRG. Những URL dưới **example.com/example.net** là dữ liệu minh họa; nếu đề không nói khác, giả sử client có thể theo redirect và không bị policy chặn.
+Exercises are based on HTTP semantics and PRG flows. URLs under **example.com/example.net** are illustrative; unless stated otherwise, assume the client can follow redirects and is not blocked by policy.
 
-### Bài 1 — Nhận diện 303
+### Exercise 1 — Recognizing 303
 
-Server nhận POST **/checkout** rồi trả **303 Location: /orders/123/receipt**. Response 303 đã chứa trang biên nhận cuối cùng chưa?
+A server receives POST **/checkout** and returns **303 Location: /orders/123/receipt**. Does the 303 response already contain the final receipt page?
 
-**Đáp án:** **Chưa chắc.** 303 là response hướng client đến resource khác để lấy phản hồi gián tiếp. Client có thể tạo GET hoặc HEAD tới Location; response tiếp theo mới cung cấp representation của resource đích.
+**Answer:** **Not necessarily.** 303 directs the client to another resource to obtain an indirect response. The client can issue GET or HEAD to Location; the subsequent response provides the target resource's representation.
 
-### Bài 2 — Vì sao gọi là Post/Redirect/Get?
+### Exercise 2 — Why is it called Post/Redirect/Get?
 
-Hãy nêu ba bước chính của PRG.
+State the three main steps of PRG.
 
-**Đáp án:** **POST** xử lý biểu mẫu → server trả **303 redirect** đến một URI khác → client gửi **GET** để đọc kết quả. Một bước GET ban đầu để tải form có thể diễn ra trước ba bước này.
+**Answer:** **POST** processes the form → server returns **303 redirect** to another URI → client sends **GET** to read the result. An initial GET step to load the form may occur before these three steps.
 
-### Bài 3 — Refresh sau PRG
+### Exercise 3 — Refresh after PRG
 
-Người dùng đã tới **/orders/123/receipt** qua 303 và GET. Khi Refresh, browser thường lặp lại method nào?
+The user arrived at **/orders/123/receipt** via 303 and GET. On Refresh, which method does the browser usually repeat?
 
-**Đáp án:** **GET**, vì trang hiện tại gắn với response của GET biên nhận. Đó là lợi ích của PRG so với việc trả trực tiếp HTML bằng response POST.
+**Answer:** **GET**, because the current page corresponds to the receipt GET's response. That is the advantage of PRG over returning HTML directly in the POST response.
 
-### Bài 4 — PRG có chống double-click?
+### Exercise 4 — Does PRG prevent double-clicks?
 
-Người dùng nhấn Submit hai lần trước khi nhận 303, backend nhận hai POST. PRG có bảo đảm chỉ tạo một đơn không?
+A user clicks Submit twice before receiving 303, and the backend receives two POSTs. Does PRG guarantee only one order is created?
 
-**Đáp án:** **Không.** Cần cơ chế idempotency/deduplication ở backend, kiểm soát transaction và có thể thêm bảo vệ UX như disable nút Submit.
+**Answer:** **No.** Backend idempotency/deduplication, transaction controls, and optionally UX protections like disabling the Submit button are needed.
 
-### Bài 5 — So sánh 303 và 201
+### Exercise 5 — Comparing 303 and 201
 
-API tạo order thành công. Một response **201 Created + Location** khác **303 See Other + Location** thế nào?
+An order-creation API succeeds. How does a **201 Created + Location** response differ from **303 See Other + Location**?
 
-**Đáp án:** **201** thông báo đã tạo tài nguyên, có thể mang representation trực tiếp và **không tự yêu cầu follow**. **303** hướng client đến một resource khác để truy xuất phản hồi gián tiếp.
+**Answer:** **201** announces a resource was created, can carry the representation directly, and **does not automatically ask to follow**. **303** directs the client to another resource to retrieve an indirect response.
 
-### Bài 6 — Khi nào dùng 202?
+### Exercise 6 — When to use 202?
 
-POST yêu cầu tạo một báo cáo chạy nền mất vài phút. Có thể khẳng định **303** luôn thay được **202 Accepted** không?
+A POST requests generating a background report taking several minutes. Can we say **303** always replaces **202 Accepted**?
 
-**Đáp án:** **Không.** 202 mô tả request đã được chấp nhận nhưng chưa hoàn tất; 303 chỉ hướng tới resource khác để xem. Một API có thể dùng 202 kèm job status trong body hoặc thiết kế luồng 303 tới trang trạng thái, nhưng phải công bố rõ contract.
+**Answer:** **No.** 202 states the request was accepted but is not yet finished; 303 points to another resource to view. An API might use 202 with job status in the body or design a 303 flow to a status page, but must publish the contract clearly.
 
-### Bài 7 — 302 sau POST
+### Exercise 7 — 302 after POST
 
-Một browser nhận **302 Location: /receipt** sau POST rồi gửi GET. Có phải 302 bắt buộc mọi HTTP client thực hiện GET không?
+A browser receives **302 Location: /receipt** after POST and sends GET. Does 302 force every HTTP client to perform GET?
 
-**Đáp án:** **Không.** 301/302 cho phép user agent chuyển POST thành GET theo tương thích lịch sử, không phải bảo đảm chung. **303** nói rõ ý định xem resource khác.
+**Answer:** **No.** 301/302 allow user agents to convert POST to GET for historical compatibility, not as a universal guarantee. **303** explicitly states the intent to view another resource.
 
-### Bài 8 — 307 sau POST
+### Exercise 8 — 307 after POST
 
-POST **/checkout** được trả **307 Location: /receipt**; endpoint **/receipt** chỉ hỗ trợ GET. Vấn đề là gì?
+POST **/checkout** gets **307 Location: /receipt**; endpoint **/receipt** only supports GET. What is the problem?
 
-**Đáp án:** Nếu theo 307, client **giữ POST**, có thể gây **405 Method Not Allowed** hoặc xử lý sai ở đích. Với mục đích xem biên nhận bằng GET, dùng **303** phù hợp hơn.
+**Answer:** If following 307, the client **keeps POST**, which can cause **405 Method Not Allowed** or wrong handling at the target. For viewing a receipt with GET, **303** is more appropriate.
 
-### Bài 9 — 308 không phải PRG
+### Exercise 9 — 308 is not PRG
 
-Server muốn di chuyển URI của một POST sang endpoint khác và tiếp tục gửi POST. Dùng 303 hay 308 nếu URI mới là thay thế lâu dài?
+The server wants to move a POST's URI to another endpoint and continue sending POST. Should 303 or 308 be used if the new URI is a permanent replacement?
 
-**Đáp án:** **308 Permanent Redirect** thể hiện chuyển URI lâu dài và giữ method khi theo. **303** dùng cho retrieval kết quả, không chuyển tiếp POST body.
+**Answer:** **308 Permanent Redirect** expresses a permanent URI move and preserves the method when followed. **303** is for retrieving a result, not forwarding a POST body.
 
-### Bài 10 — 303 có luôn là GET?
+### Exercise 10 — Is 303 always GET?
 
-Một client HEAD nhận **303 Location: /meta**. Có chính xác khi nói mọi 303 đều buộc một GET tiếp theo không?
+A HEAD client receives **303 Location: /meta**. Is it accurate to say every 303 forces a follow-up GET?
 
-**Đáp án:** **Không.** Với HTTP, retrieval request sau 303 có thể là **GET hoặc HEAD** phù hợp ngữ cảnh; client còn có thể không tự theo redirect.
+**Answer:** **No.** In HTTP, the retrieval request after 303 can be **GET or HEAD** depending on context; clients may also choose not to follow redirects automatically.
 
-### Bài 11 — Body khi POST → GET
+### Exercise 11 — Body when POST → GET
 
-POST có body **item=BOOK-42&qty=1** rồi client theo 303 bằng GET. Có nên gắn lại form body vào GET không?
+A POST has body **item=BOOK-42&qty=1** and the client follows 303 with GET. Should the form body be reattached to GET?
 
-**Đáp án:** **Không.** Request GET mới không phát lại body của POST trước đó theo mô hình PRG. Các content-specific headers cũng phải được xây theo request mới.
+**Answer:** **No.** The new GET request does not replay the prior POST's body in the PRG pattern. Content-specific headers must also be built for the new request.
 
-### Bài 12 — GET kết quả có được tạo order không?
+### Exercise 12 — May the result GET create an order?
 
-GET **/orders/123/receipt** đọc biên nhận và đồng thời tạo thêm một order mới. Thiết kế đó có phù hợp PRG không?
+GET **/orders/123/receipt** reads the receipt and simultaneously creates another new order. Does that design fit PRG?
 
-**Đáp án:** **Không.** GET cần là retrieval method an toàn theo ngữ nghĩa HTTP. Nếu Refresh GET gây thao tác ghi nghiệp vụ mới, PRG không ngăn được duplicate side effect.
+**Answer:** **No.** GET must be a safe retrieval method under HTTP semantics. If refreshing GET triggers a new business write operation, PRG fails to prevent duplicate side effects.
 
-### Bài 13 — Validation thất bại
+### Exercise 13 — Validation failure
 
-Người dùng nhập **qty=-2**. Có nên tạo order và trả 303 tới biên nhận thành công chỉ để mọi POST đều redirect không?
+The user enters **qty=-2**. Should an order be created and 303 returned to a success receipt just so every POST redirects?
 
-**Đáp án:** **Không.** Server phải validate và trả lỗi/thông tin sửa biểu mẫu theo contract, ví dụ 400/422 hoặc luồng redirect form có trạng thái lỗi phù hợp. Không được báo thành công giả.
+**Answer:** **No.** The server must validate and return an error or form-correction info per contract, e.g., 400/422 or a form-redirect flow with proper error state. Never report false success.
 
-### Bài 14 — URI từ root
+### Exercise 14 — URI from root
 
-Client POST **https://shop.example.com/checkout**, nhận **Location: /orders/123/receipt**. URL đích là gì?
+Client POSTs **https://shop.example.com/checkout**, receiving **Location: /orders/123/receipt**. What is the target URL?
 
-**Đáp án:** **https://shop.example.com/orders/123/receipt**. Reference bắt đầu bằng **/** nên dùng scheme và authority của request public rồi thay path từ gốc.
+**Answer:** **https://shop.example.com/orders/123/receipt**. A reference starting with **/** uses the public request's scheme and authority and replaces the path from root.
 
-### Bài 15 — URI tương đối
+### Exercise 15 — Relative URI
 
-Client POST **https://shop.example.com/orders/new**, nhận **Location: 123/receipt**. URL đích?
+Client POSTs **https://shop.example.com/orders/new**, receiving **Location: 123/receipt**. Target URL?
 
-**Đáp án:** **https://shop.example.com/orders/123/receipt**. Relative path thay segment cuối **new** theo base directory **/orders/**.
+**Answer:** **https://shop.example.com/orders/123/receipt**. The relative path replaces the final segment **new** relative to base directory **/orders/**.
 
-### Bài 16 — Dấu slash cuối
+### Exercise 16 — Trailing slash
 
-Với **Location: result**, tính URI nếu base là **https://shop.example.com/checkout** và nếu base là **https://shop.example.com/checkout/**.
+With **Location: result**, compute the URI if the base is **https://shop.example.com/checkout** and if the base is **https://shop.example.com/checkout/**.
 
-**Đáp án:** Lần lượt là **https://shop.example.com/result** và **https://shop.example.com/checkout/result**. Dấu slash cuối thay đổi base directory.
+**Answer:** **https://shop.example.com/result** and **https://shop.example.com/checkout/result**, respectively. The trailing slash changes the base directory.
 
-### Bài 17 — Query-only Location
+### Exercise 17 — Query-only Location
 
-Base là **https://shop.example.com/checkout?coupon=ABC**, Location là **?step=receipt**. URI sau resolution?
+Base is **https://shop.example.com/checkout?coupon=ABC**, Location is **?step=receipt**. Resolved URI?
 
-**Đáp án:** **https://shop.example.com/checkout?step=receipt**. Query mới thay query cũ, không tự giữ **coupon=ABC**.
+**Answer:** **https://shop.example.com/checkout?step=receipt**. The new query replaces the old query without automatically keeping **coupon=ABC**.
 
-### Bài 18 — Fragment inheritance
+### Exercise 18 — Fragment inheritance
 
-Người dùng mở **https://shop.example.com/checkout#pay**, server trả 303 **Location: /receipt/123**. URL sau redirect ở client có thể là gì?
+The user opens **https://shop.example.com/checkout#pay**, and the server returns 303 **Location: /receipt/123**. What can the post-redirect URL be on the client?
 
-**Đáp án:** **https://shop.example.com/receipt/123#pay**, theo quy tắc kế thừa fragment khi Location của 3xx không chứa fragment. Fragment không được tự gửi trong HTTP request target.
+**Answer:** **https://shop.example.com/receipt/123#pay**, per fragment inheritance rules when a 3xx Location contains no fragment. Fragments are not automatically sent in the HTTP request target.
 
-### Bài 19 — Fragment rỗng
+### Exercise 19 — Empty fragment
 
-303 trả **Location: /receipt/123#**. Client có kế thừa fragment **#pay** từ URL trước không?
+303 returns **Location: /receipt/123#**. Does the client inherit fragment **#pay** from the prior URL?
 
-**Đáp án:** **Không.** Location có fragment rỗng tường minh; quy tắc kế thừa áp dụng khi fragment không có mặt.
+**Answer:** **No.** Location has an explicit empty fragment; the inheritance rule applies when no fragment is present.
 
-### Bài 20 — Chuyển origin bằng //
+### Exercise 20 — Switching origin with //
 
-303 trả **Location: //receipts.example.net/123** cho một request HTTPS. URI đích và ranh giới nào thay đổi?
+303 returns **Location: //receipts.example.net/123** for an HTTPS request. What is the target URI and what boundary changes?
 
-**Đáp án:** Đích là **https://receipts.example.net/123**. Host/origin có thể thay đổi, vì vậy phải xét TLS, cookies, credentials và redirect policy.
+**Answer:** Target is **https://receipts.example.net/123**. Host/origin can change, so TLS, cookies, credentials, and redirect policy must be evaluated.
 
-### Bài 21 — URI upstream không phải base
+### Exercise 21 — Upstream URI is not the base
 
-Client POST **https://shop.example.com/v1/checkout**, gateway POST tới **http://checkout-service:8080/checkout**, backend trả **Location: /receipt/123**. Client resolve thành URI nào?
+Client POSTs **https://shop.example.com/v1/checkout**, gateway POSTs to **http://checkout-service:8080/checkout**, backend returns **Location: /receipt/123**. What URI does the client resolve to?
 
-**Đáp án:** **https://shop.example.com/receipt/123**, không phải hostname nội bộ. URI có thể thiếu public prefix **/v1** nếu gateway chỉ công bố route dưới prefix đó.
+**Answer:** **https://shop.example.com/receipt/123**, not the internal hostname. The URI may lack the public prefix **/v1** if the gateway only exposes routes under that prefix.
 
-### Bài 22 — Flash attribute
+### Exercise 22 — Flash attributes
 
-Sau POST, ứng dụng muốn hiển thị thông báo “Đặt hàng thành công” ở GET tiếp theo. Có thể dùng flash attribute làm nơi lưu duy nhất toàn bộ order không?
+After POST, the app wants to show "Order placed successfully" on the next GET. Can flash attributes serve as the sole storage for the entire order?
 
-**Đáp án:** **Không nên.** Flash chỉ phù hợp thông báo UI tạm; order phải có nguồn lưu dữ liệu phù hợp để GET/Refresh/Bookmark vẫn đọc được khi cần.
+**Answer:** **Should not.** Flash is suitable only for temporary UI notices; the order must have proper data storage so GET/Refresh/Bookmark can still read it when needed.
 
-### Bài 23 — Cookie và origin
+### Exercise 23 — Cookies and origin
 
-POST login ở **shop.example.com** trả 303 tới **account.example.net**, sau đó GET báo chưa đăng nhập. Có thể do đâu?
+Login POST on **shop.example.com** returns 303 to **account.example.net**, and then GET reports not logged in. What could be the cause?
 
-**Đáp án:** Cookie/session có thể được ràng buộc với host cũ, hoặc Path/Secure/SameSite không phù hợp. Cần kiểm tra **Set-Cookie** của response và **Cookie** của GET, cùng cách chia sẻ trạng thái đăng nhập giữa các origin.
+**Answer:** The cookie/session may be bound to the old host, or Path/Secure/SameSite may not match. Inspect **Set-Cookie** on the response and **Cookie** on the GET, plus how login state is shared across origins.
 
-### Bài 24 — Cache 303
+### Exercise 24 — Caching 303
 
-Có đúng rằng response 303 **không bao giờ** có thể được cache?
+Is it true that a 303 response can **never** be cached?
 
-**Đáp án:** **Không.** 303 có thể cache khi có explicit freshness information và đáp ứng điều kiện cache. Với PRG chứa dữ liệu riêng tư, cần cache policy thích hợp, thường thận trọng hơn.
+**Answer:** **No.** 303 can be cached when explicit freshness information is present and cache conditions are met. For PRG involving private data, choose an appropriate, typically more cautious cache policy.
 
-### Bài 25 — GET biên nhận có dữ liệu cá nhân
+### Exercise 25 — Result GET with personal data
 
-GET **/orders/123/receipt** trả thông tin giao hàng. Có nên mặc định **Cache-Control: public, max-age=86400** không?
+GET **/orders/123/receipt** returns shipping details. Should **Cache-Control: public, max-age=86400** be set by default?
 
-**Đáp án:** **Không.** Cần authorization và chính sách cache phù hợp mức độ riêng tư, chẳng hạn **private/no-store** khi contract yêu cầu. GET safe không đồng nghĩa dữ liệu được public cache.
+**Answer:** **No.** Authorization and a cache policy matching the privacy level—such as **private/no-store** when required by contract—are needed. Safe GET does not mean data may be publicly cached.
 
-### Bài 26 — CSRF
+### Exercise 26 — CSRF
 
-Website dùng session cookie và POST **/checkout**. Chỉ cần trả 303 sau POST là đã chống CSRF chưa?
+A website uses session cookies and POST **/checkout**. Is returning 303 after POST enough to prevent CSRF?
 
-**Đáp án:** **Chưa.** CSRF có thể xảy ra ngay tại POST trước response 303. Cần CSRF protection và các kiểm soát xác thực/ủy quyền phù hợp.
+**Answer:** **Not yet.** CSRF can occur right at the POST before the 303 response. CSRF protection and proper authentication/authorization controls are required.
 
-### Bài 27 — Fetch theo redirect nhưng URL trang không đổi
+### Exercise 27 — Fetch follows redirect yet page URL does not change
 
-Một SPA dùng **fetch("/checkout", {method:"POST"})**, server trả 303 và fetch nhận JSON của GET biên nhận. Vì sao thanh địa chỉ vẫn là **/checkout**?
+An SPA uses **fetch("/checkout", {method:"POST"})**, the server returns 303, and fetch receives the receipt GET's JSON. Why does the address bar stay **/checkout**?
 
-**Đáp án:** **fetch là network request**, không tự điều hướng document. Frontend phải chủ động cập nhật UI hoặc điều hướng, hoặc dùng form navigation truyền thống.
+**Answer:** **fetch is a network request**, not automatic document navigation. The frontend must actively update the UI or navigate, or use traditional form navigation.
 
-### Bài 28 — Fetch manual và Location
+### Exercise 28 — Fetch manual and Location
 
-Trong browser, dùng **redirect: "manual"** rồi gọi **response.headers.get("Location")** có chắc chắn đọc được Location không?
+In a browser, using **redirect: "manual"** and calling **response.headers.get("Location")**—is it guaranteed to read Location?
 
-**Đáp án:** **Không.** Manual redirect trong browser có thể tạo **opaqueredirect**, không cung cấp Location cho JavaScript như một backend HTTP client đọc raw response.
+**Answer:** **No.** Manual redirects in browsers can yield **opaqueredirect**, not exposing Location to JavaScript like a backend HTTP client reading a raw response.
 
-### Bài 29 — Java HttpClient Redirect.NEVER
+### Exercise 29 — Java HttpClient Redirect.NEVER
 
-Java HttpClient cấu hình **Redirect.NEVER** nhận 303 Location. Nó có tự tạo GET không?
+Java HttpClient configured with **Redirect.NEVER** receives 303 Location. Does it automatically issue GET?
 
-**Đáp án:** **Không.** Nó trả response 303 cho ứng dụng; code có thể đọc Location, kiểm tra chính sách rồi quyết định có gửi request khác hay không.
+**Answer:** **No.** It returns the 303 response to the application; code can read Location, check policy, and decide whether to issue another request.
 
-### Bài 30 — Thiết kế luồng hoàn chỉnh
+### Exercise 30 — Designing a complete flow
 
-Bạn cần một form đặt hàng; người dùng Refresh trang biên nhận không được tạo thêm order, nhưng cũng phải chống double-click và retry POST. Đề xuất kiến trúc tối thiểu.
+You need an order form; refreshing the receipt page must not create an extra order, while also guarding against double-clicks and POST retries. Propose a minimal architecture.
 
-**Đáp án:** Backend validate/authorize POST, dùng **idempotency hoặc cơ chế chống trùng phù hợp**, ghi nhận order và trả **303 Location** tới URI GET biên nhận sau khi trạng thái dữ liệu phù hợp. GET chỉ đọc, kiểm tra quyền, trả representation và cache policy thích hợp. Browser theo 303 bằng GET, nên Refresh GET không tạo đơn; các POST gửi trùng vẫn được backend phát hiện/xử lý theo contract.
+**Answer:** Backend validates/authorizes POST, uses **idempotency or suitable deduplication**, records the order, and returns **303 Location** to the receipt GET URI once data state is consistent. GET only reads, checks permissions, and returns the representation with an appropriate cache policy. The browser follows 303 with GET, so refreshing GET creates no orders; duplicate POSTs are still detected/handled by the backend per contract.
 
-## 18. Tổng kết
+## 18. Summary
 
 ~~~text
                GET /checkout
@@ -1703,56 +1703,50 @@ Bạn cần một form đặt hàng; người dùng Refresh trang biên nhận k
                     |
       +-------------+---------------+
       |                             |
-   Input lỗi                    Xử lý hợp lệ
+   Invalid input               Valid processing
       |                             |
- 400/422 hoặc view         Lưu/ghi nhận kết quả
- phù hợp                         |
-                                  v
+ 400/422 or suitable        Save/record result
+   form view                        |
+                                    v
                         303 See Other
                         Location: /orders/123/receipt
                                   |
-                         Client có theo không?
+                         Does client follow?
                             /          \
-                          Có           Không
+                          Yes           No
                           |              |
-                 GET/HEAD kết quả    Ứng dụng xử lý 303
+                 GET/HEAD result    App handles 303
                           |
                           v
                     200/4xx/5xx...
-                    theo trạng thái
+                    per state
                           |
-                    Refresh thường
-                     lặp lại GET
+                    Refresh usually
+                     repeats GET
 ~~~
 
-**Năm điểm cần ghi nhớ:**
+**Five takeaways:**
 
-1. **303 See Other là chỉ dẫn truy xuất tài nguyên khác**, thông thường bằng GET sau POST; nó không phải lệnh gửi lại POST body.
-2. **PRG tách request ghi khỏi trang GET kết quả**, giúp Refresh trong luồng browser navigation thông thường không lặp lại POST ban đầu.
-3. **PRG không tự chống double-click, retry hoặc side effect ở GET**. Cần validation, transaction, idempotency, safe GET và authorization rõ ràng.
-4. **Location phải đúng URL public và được resolve theo request target URI**, đồng thời phải xét cookie, session, cache, HTTPS, origin, CORS và forwarded headers.
-5. **Browser form navigation khác fetch trong SPA.** Fetch có thể theo 303 ở tầng mạng nhưng không tự đổi thanh địa chỉ/trang đang hiển thị.
+1. **303 See Other is a directive to retrieve another resource**, normally via GET after POST; it is not an instruction to resend the POST body.
+2. **PRG separates the write request from the result GET page**, so refreshing during normal browser navigation does not repeat the initial POST.
+3. **PRG does not by itself prevent double-clicks, retries, or side effects in GET**. Explicit validation, transactions, idempotency, safe GET, and authorization are required.
+4. **Location must match the public URL and resolve against the request target URI**, while accounting for cookies, sessions, caching, HTTPS, origins, CORS, and forwarded headers.
+5. **Browser form navigation differs from fetch in SPAs.** Fetch can follow 303 at the network layer without updating the browser address bar or displayed page.
 
-Lựa chọn status nên theo ngữ nghĩa mục tiêu: **201** khi API muốn thông báo resource đã tạo, **202** khi xử lý chưa hoàn tất, **303** khi client nên xem resource khác để nhận phản hồi gián tiếp, **307/308** khi cần giữ method và chuyển request tới URI khác. Khi gỡ lỗi, hãy nhìn **POST → 303 → GET** thành một chuỗi HTTP messages và kiểm tra từng hop.
+Choose statuses by target semantics: **201** when an API announces a resource was created, **202** when processing is not yet complete, **303** when the client should view another resource for an indirect response, and **307/308** when preserving the method while forwarding a request to another URI. When debugging, view **POST → 303 → GET** as a sequence of HTTP messages and inspect every hop.
 
-### Tài liệu tham khảo
+### References
 
-- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110): ngữ nghĩa **303 See Other** (mục 15.4.4), trường **Location**, GET/HEAD/POST và các status liên quan.
-- [RFC 9111 — HTTP Caching](https://www.rfc-editor.org/rfc/rfc9111): Cache-Control, freshness, Vary và điều kiện tái sử dụng response.
-- [RFC 3986 — URI Generic Syntax](https://www.rfc-editor.org/rfc/rfc3986): URI references, relative resolution và fragment.
-- [RFC 9112 — HTTP/1.1](https://www.rfc-editor.org/rfc/rfc9112): request line, status line và HTTP message framing.
-- [RFC 9113 — HTTP/2](https://www.rfc-editor.org/rfc/rfc9113): pseudo-headers và cùng ngữ nghĩa HTTP giữa các phiên bản.
-- [WHATWG Fetch Standard](https://fetch.spec.whatwg.org/): browser fetch, redirect policies, method/body và CORS.
-- [MDN — Redirections in HTTP](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Redirections): redirect codes và các trường hợp sử dụng.
-- [MDN — Fetch API](https://developer.mozilla.org/en-US/docs/Web/API/Fetch_API): khác biệt giữa network fetch và browser navigation.
+- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110): semantics of **303 See Other** (Section 15.4.4), **Location** field, GET/HEAD/POST, and related statuses.
+- [RFC 9111 — HTTP Caching](https://www.rfc-editor.org/rfc/rfc9111): Cache-Control, freshness, Vary, and response reuse conditions.
+- [RFC 3986 — URI Generic Syntax](https://www.rfc-editor.org/rfc/rfc3986): URI references, relative resolution, and fragments.
+- [RFC 9112 — HTTP/1.1](https://www.rfc-editor.org/rfc/rfc9112): request line, status line, and HTTP message framing.
+- [RFC 9113 — HTTP/2](https://www.rfc-editor.org/rfc/rfc9113): pseudo-headers and consistent HTTP semantics across versions.
+- [WHATWG Fetch Standard](https://fetch.spec.whatwg.org/): browser fetch, redirect policies, method/body, and CORS.
+- [MDN — Redirections in HTTP](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Redirections): redirect codes and use cases.
+- [MDN — Fetch API](https://developer.mozilla.org/en-US/docs/Web/API/Fetch_API): differences between network fetch and browser navigation.
 - [Java SE 21 — java.net.http.HttpClient](https://docs.oracle.com/en/java/javase/21/docs/api/java.net.http/java/net/http/HttpClient.html): redirect configuration.
-- [Java SE 21 — java.net.URI](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/net/URI.html): URI.resolve và các thành phần URI.
-- [Spring Framework — ResponseEntity](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/http/ResponseEntity.html): trả status và Location trong Spring MVC.
-- [Spring Framework — RedirectAttributes](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/web/servlet/mvc/support/RedirectAttributes.html): flash attributes trong redirect view flow.
+- [Java SE 21 — java.net.URI](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/net/URI.html): URI.resolve and URI components.
+- [Spring Framework — ResponseEntity](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/http/ResponseEntity.html): returning status and Location in Spring MVC.
+- [Spring Framework — RedirectAttributes](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/web/servlet/mvc/support/RedirectAttributes.html): flash attributes in redirect view flows.
 - [curl manual](https://curl.se/docs/manpage.html): **-L**, **-v**, **--max-redirs**, **--data-urlencode**.
-
-
-
-
-
-

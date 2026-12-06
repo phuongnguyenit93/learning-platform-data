@@ -1,122 +1,122 @@
-# Chọn lấy secret khi khởi tạo hay theo nhu cầu sử dụng
+# Choosing Between Startup and On-Demand Secret Retrieval
 
-## 1. Bài toán tích hợp ứng dụng với Spring Vault
+## 1. The Application Integration Problem with Spring Vault
 
-Khi dùng **Spring Vault**, ứng dụng Java truy cập HashiCorp Vault qua `VaultTemplate` (giao diện `VaultOperations`), xác thực bằng danh tính workload và chỉ được đọc các đường dẫn mà Vault policy cho phép. Vault có thể cung cấp secret tĩnh từ KV, credential động có lease (ví dụ tài khoản database), hoặc thực hiện các phép toán Transit và PKI. Một quyết định kiến trúc tác động trực tiếp đến khả năng khởi động, độ trễ và vòng đời bí mật là:
+When using **Spring Vault**, a Java application accesses HashiCorp Vault through `VaultTemplate` (the `VaultOperations` interface), authenticates with a workload identity, and may only read paths permitted by Vault policies. Vault can provide static secrets from KV, leased dynamic credentials (such as database accounts), or perform Transit and PKI operations. One architectural decision directly affects startup behavior, latency, and secret lifecycles:
 
-> **Ứng dụng lấy secret ngay lúc khởi tạo (eager/startup) hay chỉ gọi Vault khi tính năng thực sự cần dùng (lazy/on-demand)?**
+> **Should the application fetch secrets immediately at initialization (eager/startup) or call Vault only when a feature actually needs them (lazy/on-demand)?**
 
-Giả sử dịch vụ `orders-api` cần:
+Suppose the `orders-api` service needs:
 
-- Khóa API của dịch vụ thanh toán nằm tại **KV v2** `secret/data/orders/payment`, hầu như mọi request thanh toán đều dùng.
-- Một khóa tích hợp báo cáo đối tác chỉ dùng khi chạy job đêm; không cần để phục vụ các API khác.
-- Tài khoản database động từ `database/creds/orders` với thời gian sống hữu hạn và có thể bị thu hồi.
-- Một khóa Transit để mã hóa giá trị khi lưu: ứng dụng chỉ cần **gọi Vault Transit**, không cần tự kéo private key ra khỏi Vault.
+- A payment service API key stored in **KV v2** at `secret/data/orders/payment`, used by nearly every payment request.
+- A partner reporting integration key used only by an overnight job; not needed to serve other APIs.
+- Dynamic database credentials from `database/creds/orders` with a finite lifetime and possible revocation.
+- A Transit key for encrypting values on write: the application simply **calls Vault Transit**, rather than pulling the raw private key out of Vault.
 
-Một chiến lược “lấy hết khi startup” có thể khiến toàn bộ `orders-api` không khởi động chỉ vì cấu hình của job đêm đang thiếu. Một chiến lược “đọc Vault cho mọi HTTP request” lại có thể tạo độ trễ, tăng tải Vault và khiến sự cố mạng Vault lan rộng. Chọn đúng thời điểm đọc phải dựa trên **mức độ thiết yếu, tần suất sử dụng, vòng đời và chính sách lỗi** của từng secret.
+An "eagerly load everything at startup" strategy could prevent the entire `orders-api` from starting just because the overnight job's configuration is missing. Conversely, a "read Vault on every HTTP request" strategy can add latency, increase Vault load, and widen the blast radius of transient Vault network issues. Choosing the right retrieval timing must be based on each secret's **criticality, usage frequency, lifecycle, and failure policy**.
 
-### Kết quả học tập
+### Learning Outcomes
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt **startup/eager**, **on-demand/lazy**, **cache có TTL** và **hybrid**.
-2. Quyết định phương thức lấy secret bằng ma trận nghiệp vụ, latency, rotation và failure handling.
-3. Viết mã Spring Vault đọc KV v2 theo cả hai kiểu, kiểm tra dữ liệu thiếu/sai dạng và che giấu secret khỏi log.
-4. Giải thích vì sao **KV tĩnh**, **dynamic credentials có lease**, **Transit** và **PKI** không thể dùng chung một quy tắc cache.
-5. Thiết kế readiness, timeout/retry, phân quyền, giám sát và kiểm thử tích hợp cho phương thức đã chọn.
+1. Distinguish **startup/eager**, **on-demand/lazy**, **TTL-cached**, and **hybrid** approaches.
+2. Decide on a retrieval strategy using a matrix of business impact, latency, rotation, and failure handling.
+3. Write Spring Vault code that reads KV v2 under both styles, validates missing/malformed data, and keeps secrets out of logs.
+4. Explain why **static KV**, **leased dynamic credentials**, **Transit**, and **PKI** cannot share a single caching rule.
+5. Design readiness, timeouts/retries, authorization, observability, and integration tests for your chosen strategy.
 
-## 2. Bốn chiến lược truy cập secret
+## 2. Four Secret Access Strategies
 
 ~~~mermaid
 flowchart TD
-    A[Ứng dụng cần giá trị bí mật] --> B{Thiết yếu để phục vụ traffic?}
-    B -->|Có| C{Có lease hoặc phải xoay vòng khi chạy?}
-    C -->|Có| D[Tải ban đầu + quản lý lease/rotation trong runtime]
-    C -->|Không| E[Tải lúc khởi tạo + chính sách refresh theo loại secret]
-    B -->|Không| F{Tần suất sử dụng cao?}
-    F -->|Thấp| G[Đọc khi cần, trả lỗi theo từng tính năng]
-    F -->|Cao| H[Đọc khi cần + cache TTL có giới hạn]
+    A[Application needs a secret value] --> B{Essential to serve traffic?}
+    B -->|Yes| C{Has a lease or rotates at runtime?}
+    C -->|Yes| D[Initial load + runtime lease/rotation management]
+    C -->|No| E[Load at startup + refresh policy per secret type]
+    B -->|No| F{High usage frequency?}
+    F -->|Low| G[Read on demand, fail per feature]
+    F -->|High| H[Read on demand + bounded TTL cache]
 ~~~
 
-Bốn cách thường gặp:
+Four common approaches:
 
-| Chiến lược | Thời điểm gọi Vault | Ưu điểm | Chi phí/rủi ro |
+| Strategy | When Vault is called | Advantages | Cost / risks |
 | --- | --- | --- | --- |
-| **Startup (eager)** | Khi bootstrap, khởi tạo bean hoặc chạy startup hook | Phát hiện thiếu secret sớm; request đầu tiên không chờ Vault | Có thể chặn khởi động; dữ liệu dễ cũ nếu không refresh |
-| **On-demand (lazy)** | Khi endpoint/job cần secret | Không phụ thuộc secret ít dùng lúc startup; ít lưu giữ bí mật không cần thiết | Request đầu tiên chịu latency Vault; lỗi Vault xuất hiện trên luồng nghiệp vụ |
-| **On-demand + cache TTL** | Lần đầu hoặc sau khi cache hết hạn | Hạn chế số lần đọc và latency; phù hợp KV hay dùng | Có cửa sổ dữ liệu cũ; invalidation và đồng thời phức tạp |
-| **Hybrid/lifecycle-managed** | Tải secret thiết yếu lúc startup; tải secret tùy chọn khi cần; quản lý lease/rotation chủ động | Cân bằng readiness và tính linh hoạt | Cần quy định rõ vòng đời từng loại secret |
+| **Startup (eager)** | During bootstrap, bean creation, or startup hook | Detects missing secrets early; first request doesn't wait on Vault | Can block startup; data goes stale without refresh |
+| **On-demand (lazy)** | When an endpoint/job needs the secret | Avoids startup dependency on rarely used secrets; minimizes unnecessary secret retention | First request incurs Vault latency; Vault failures surface on business paths |
+| **On-demand + TTL cache** | First use or after cache expiration | Limits read volume and latency; suits frequently used KV | Introduces stale-data window; invalidation and concurrency add complexity |
+| **Hybrid / lifecycle-managed** | Load essential secrets at startup; load optional secrets on demand; manage leases/rotation actively | Balances readiness and flexibility | Requires explicit lifecycle rules per secret type |
 
-**Không có một lựa chọn đúng cho mọi dữ liệu.** Một ứng dụng thường dùng nhiều chiến lược cùng lúc. Điều quan trọng là lập hợp đồng cho từng secret: **ai được đọc, khi nào đọc, dùng được bao lâu, khi nào làm mới và phải làm gì nếu đọc thất bại**.
+**No single choice fits all data.** An application often combines multiple strategies at once. What matters is establishing a contract per secret: **who may read it, when it is read, how long it may be used, when it refreshes, and what happens if reading fails**.
 
-### 2.1. Tải khi khởi tạo: phù hợp điều gì?
+### 2.1. Loading at Startup: What Fits Best?
 
-Dùng startup khi thiếu secret có nghĩa là ứng dụng không thể thực hiện **chức năng chính** hoặc không thể thiết lập thành phần thiết yếu, ví dụ certificate/mTLS identity bắt buộc trước khi nhận kết nối, cấu hình mã hóa bắt buộc để khởi tạo pipeline hoặc credential dùng để mở kết nối quan trọng.
+Use startup loading when a missing secret means the application cannot perform its **core function** or initialize an essential component—such as a required mTLS identity certificate before accepting connections, mandatory encryption config for initializing a pipeline, or credentials for opening a critical connection.
 
-Các đặc trưng:
+Characteristics:
 
-- **Fail fast**: thiếu secret, bị `403` hoặc schema sai thì báo lỗi và chưa nhận traffic.
-- **Ít request đường nóng**: request đầu tiên không phải chờ round-trip Vault.
-- **Định nghĩa rõ readiness**: ứng dụng sẵn sàng khi secret bắt buộc đã tải, kiểm tra và cài vào thành phần dùng nó.
-- **Rủi ro cũ hóa**: nếu secret đổi trong Vault, giá trị đã nạp không tự thay. Muốn giữ hiệu lực cần refresh/rotation và cập nhật đúng consumer.
+- **Fail fast**: if the secret is missing, returns `403`, or has an invalid schema, fail before accepting traffic.
+- **No hot-path overhead**: the first request does not wait on a Vault round-trip.
+- **Clear readiness**: the application is ready once required secrets are loaded, validated, and installed into their consumers.
+- **Staleness risk**: if a secret changes in Vault, the loaded value does not update automatically. Staying current requires refresh/rotation and updating the actual consumer.
 
-Một startup hook chạy sau khi web server bắt đầu bind cổng **không luôn đồng nghĩa** cổng chưa nhận kết nối. Với Spring Boot, nên dựa thêm vào **readiness** (thường chỉ chuyển sang accepting traffic sau khi startup runners hoàn thành) hoặc thiết kế lifecycle chặn traffic cho đến khi bí mật được cài đặt. Không đánh đồng `ApplicationRunner` với “không bao giờ có socket mở”.
+A startup hook running after the web server starts binding its port **does not always mean** the port isn't receiving connections yet. In Spring Boot, combine it with **readiness** (which normally transitions to accepting traffic only after startup runners finish) or lifecycle guards that block traffic until secrets are installed. Never equate `ApplicationRunner` with "no sockets are open yet."
 
-### 2.2. Lấy khi cần: phù hợp điều gì?
+### 2.2. Fetching On Demand: What Fits Best?
 
-Dùng on-demand khi secret thuộc tính năng tùy chọn, tenant ít truy cập hoặc job theo lịch; điều kiện sử dụng chỉ xuất hiện sau khi ứng dụng đã phục vụ những chức năng khác.
+Use on-demand retrieval when a secret belongs to an optional feature, a low-traffic tenant, or a scheduled job whose execution condition arises only after the application is already serving other features.
 
-Ví dụ:
+Examples:
 
-- Job xuất báo cáo đọc token đối tác khi bắt đầu chạy, thay vì lúc deploy.
-- Endpoint quản trị hiếm khi dùng chỉ truy cập credential chuyên dụng sau khi đã kiểm tra quyền.
-- Chức năng riêng của một tenant chỉ tải cấu hình tenant đó sau khi được xác thực và định tuyến hợp lệ.
+- A report-export job reads a partner token when the job begins running, rather than at deployment time.
+- A rarely used admin endpoint accesses dedicated credentials only after checking authorization.
+- A tenant-specific feature loads that tenant's configuration only after authentication and valid routing.
 
-On-demand làm **giảm phụ thuộc startup**, nhưng không làm biến mất phụ thuộc Vault: lỗi chuyển sang lúc thực thi. Cần timeout, retry có giới hạn, kết quả lỗi có ý nghĩa, và chính sách cache nếu có nhiều lời gọi đồng thời.
+On-demand **reduces startup coupling**, but does not eliminate Vault dependency: failures move to execution time. It requires timeouts, bounded retries, meaningful error responses, and a caching policy if concurrent calls occur.
 
-## 3. Ma trận quyết định theo đặc điểm secret
+## 3. Decision Matrix by Secret Characteristics
 
-| Dữ liệu/tác vụ | Chiến lược gợi ý | Điều cần tránh |
+| Data / operation | Recommended strategy | What to avoid |
 | --- | --- | --- |
-| KV v2 tĩnh, bắt buộc ở gần như mọi request | Startup + refresh có kiểm soát, hoặc lazy + cache ngắn | Đọc Vault mỗi request; giữ cache vô hạn dù có rotation |
-| KV tĩnh, ít dùng | On-demand; có thể cache ngắn nếu được phép | Chặn startup khi job tùy chọn thiếu cấu hình |
-| KV theo tenant, số tenant lớn | On-demand + cache giới hạn theo tenant/TTL nếu cần | Prefetch mọi tenant, để cache không giới hạn |
-| Dynamic database credential có lease | Cấp lúc cần mở kết nối hoặc startup nếu DB thiết yếu; **quản lý lease/rotation** | Dùng TTL cache KV cho credential có lease |
-| Certificate PKI hoặc private key dùng làm TLS identity | Cấp/nạp trước khi TLS nhận traffic; thay certificate trước `notAfter` | Chỉ cấp một lần rồi bỏ qua hạn chứng thư |
-| Transit encrypt/decrypt | Gọi Vault theo thao tác nghiệp vụ, cân nhắc thiết kế batch và tải | Cố lấy key Transit về application heap để tự mã hóa |
-| Secret dùng cho một job ngắn | Lấy ngay trước job, giải phóng sau khi dùng | Lưu lâu từ startup dù không cần |
-| Giá trị có yêu cầu thu hồi gần thời gian thực | Chính sách refresh/invalidation chặt hoặc cơ chế server kiểm tra mỗi lần | Cache nhiều giờ bất kể yêu cầu revocation |
+| Static KV v2, required on almost every request | Startup + controlled refresh, or lazy + short cache | Calling Vault on every request; caching forever despite rotation |
+| Static KV, rarely used | On-demand; optional short cache if allowed | Blocking startup when an optional job lacks config |
+| Per-tenant KV, many tenants | On-demand + bounded cache per tenant/TTL if needed | Prefetching every tenant; allowing unbounded cache growth |
+| Dynamic database credentials with lease | Acquire when opening connections or at startup if DB is essential; **manage lease/rotation** | Using a KV TTL cache for leased credentials |
+| PKI certificate or private key for TLS identity | Issue/load before accepting TLS traffic; replace before `notAfter` | Issuing once and ignoring certificate expiration |
+| Transit encrypt/decrypt | Call Vault per business operation; plan batching and load | Trying to extract Transit keys onto the application heap to encrypt locally |
+| Secret for a single short job | Fetch right before the job; discard afterward | Holding from startup unnecessarily |
+| Values requiring near-real-time revocation | Strict refresh/invalidation policy or per-use server check | Multi-hour caching regardless of revocation needs |
 
-**Câu hỏi để tự quyết định:**
+**Questions to guide the decision:**
 
-1. Nếu bí mật không đọc được trong **lúc startup**, ứng dụng nên không khởi động hay vẫn phục vụ được phần còn lại?
-2. Bí mật có **đổi khi ứng dụng đang chạy** không; cần phản ánh thay đổi sau bao lâu?
-3. Đó là **KV versioned** hay **dynamic secret có lease**? Thời gian sống do ai điều khiển?
-4. Tần suất đọc và thời gian round-trip Vault có chấp nhận được trên đường xử lý request?
-5. Nếu Vault mất kết nối, có được dùng giá trị cũ không, và tối đa bao lâu?
-6. Có cần cách ly bí mật giữa tenant/workload hoặc giới hạn số secret tồn tại trong bộ nhớ?
+1. If the secret cannot be read **at startup**, should the application refuse to start or keep serving remaining features?
+2. Does the secret **rotate while the application is running**, and how quickly must changes take effect?
+3. Is it **versioned KV** or a **leased dynamic secret**? Who controls its lifetime?
+4. Are the read rate and Vault round-trip latency acceptable on the request critical path?
+5. If Vault becomes unreachable, is using a stale value permitted, and for how long at most?
+6. Must secrets be isolated per tenant/workload or capped in memory?
 
-Không đưa ra quyết định chỉ bằng việc ứng dụng chạy trên Spring Boot hay microservices. Chính sách thời điểm đọc phải bám **hợp đồng nghiệp vụ và vòng đời** của từng secret.
+Do not decide based solely on "we use Spring Boot" or "microservices." Retrieval timing policy must follow each secret's **business contract and lifecycle**.
 
-## 4. Giả định chung cho ví dụ Java
+## 4. Common Assumptions for the Java Examples
 
-Các ví dụ dùng **Java 17+, Spring Vault và Vault KV v2** được mount tại `secret/`, nơi lưu dữ liệu thử:
+The examples use **Java 17+, Spring Vault, and Vault KV v2** mounted at `secret/`, holding test data:
 
 ~~~bash
-# Chỉ thực hành trên Vault dev/test với dữ liệu mẫu không nhạy cảm.
+# Practice only on dev/test Vault with non-sensitive sample data.
 vault kv put -mount=secret orders/payment apiKey="demo-placeholder-not-real"
 vault kv get -mount=secret orders/payment
 ~~~
 
-Cùng đường dẫn có hai cách biểu diễn:
+The same path has two representations:
 
-| Cách truy cập | Path |
+| Access method | Path |
 | --- | --- |
-| Vault CLI KV aware | `vault kv get -mount=secret orders/payment` |
+| Vault CLI (KV-aware) | `vault kv get -mount=secret orders/payment` |
 | Vault HTTP API / `VaultOperations.read(...)` | `secret/data/orders/payment` |
-| Vault ACL cho đọc KV v2 | `path "secret/data/orders/payment"` với capability `read` |
+| Vault ACL for KV v2 reads | `path "secret/data/orders/payment"` with capability `read` |
 
-Một JSON response KV v2 có dạng:
+A KV v2 JSON response looks like:
 
 ~~~json
 {
@@ -134,11 +134,11 @@ Một JSON response KV v2 có dạng:
 }
 ~~~
 
-Trường `data.data` là giá trị nghiệp vụ; `data.metadata.version` biểu thị phiên bản KV v2, **không phải lease TTL**. Với `VaultOperations.read("secret/data/orders/payment")`, `VaultResponse.getData()` thường ánh xạ object JSON `data` **ở lớp ngoài**, nên giá trị thật nằm trong map `response.getData().get("data")`. Nếu dùng API `opsForVersionedKeyValue(...)` của Spring Vault thì hình thức kết quả khác, vì thư viện trừu tượng hóa lớp bao KV v2.
+The `data.data` field holds the business values; `data.metadata.version` indicates the KV v2 version, **not a lease TTL**. With `VaultOperations.read("secret/data/orders/payment")`, `VaultResponse.getData()` typically maps the **outer** `data` JSON object, so actual secret entries reside inside `response.getData().get("data")`. Using Spring Vault's `opsForVersionedKeyValue(...)` yields a different shape because the library abstracts away the KV v2 wrapper.
 
-Không tự ghép đường dẫn Vault từ chuỗi tenant do request gửi lên. Nếu cần path theo tenant, xác thực tenant, kiểm tra quyền sở hữu và ràng buộc path/mount trước khi gọi Vault; dùng token/policy chỉ cấp quyền đúng phạm vi.
+Never assemble Vault paths directly from request-supplied tenant strings. When tenant-scoped paths are needed, authenticate the tenant, verify ownership, and constrain paths/mounts via allowlists before calling Vault, paired with narrowly scoped tokens/policies.
 
-### 4.1. Policy đọc tối thiểu
+### 4.1. Minimal Read Policy
 
 ~~~hcl
 path "secret/data/orders/payment" {
@@ -146,11 +146,11 @@ path "secret/data/orders/payment" {
 }
 ~~~
 
-Token workload cần quyền `read` trên path **thực của KV v2**. Chỉ cấp `list` nếu ứng dụng thực sự cần liệt kê; tránh `secret/*` hoặc quyền ghi/cập nhật khi dịch vụ chỉ đọc. Đường dẫn `secret/metadata/...` có mục đích khác với `secret/data/...`, không phải permission “tự có” cùng quyền đọc.
+The workload token requires `read` on the **actual KV v2 path**. Grant `list` only if the application truly needs to enumerate keys; avoid `secret/*` or write/update capabilities for read-only services. `secret/metadata/...` serves a different purpose from `secret/data/...` and is not automatically implied by read permission.
 
-## 5. Xây dựng một lớp đọc secret có kiểm tra chặt
+## 5. Building a Strictly Validated Secret Reader
 
-Lớp đọc chung sau giúp tách logic Vault và parse schema khỏi lựa chọn **khi nào** gọi. Điều đó cho phép dùng **chính cùng một reader** cho startup hoặc on-demand và tránh trùng code.
+The shared reader below separates Vault access and schema parsing from the choice of **when** to call it. That lets you reuse the **exact same reader** for startup or on-demand flows without duplicating code.
 
 ~~~java
 import java.util.Map;
@@ -169,7 +169,7 @@ public final class PaymentSecretReader {
     }
 
     public PaymentSecret readFresh() {
-        // Spring Vault tự gửi token phù hợp qua session/auth cấu hình.
+        // Spring Vault automatically attaches the configured session/auth token.
         VaultResponse response = vault.read(PATH);
 
         if (response == null || response.getData() == null) {
@@ -203,8 +203,8 @@ public final class PaymentSecretReader {
         return new PaymentSecret(apiKey, kvVersion);
     }
 
-    // Giá trị bí mật vẫn tồn tại trong heap của JVM.
-    // Đừng để IDE/log framework tự tạo toString chứa raw secret.
+    // The secret value still resides on the JVM heap.
+    // Do not let IDEs/log frameworks auto-generate a toString containing raw secrets.
     public record PaymentSecret(String apiKey, long kvVersion) {
         @Override
         public String toString() {
@@ -215,19 +215,19 @@ public final class PaymentSecretReader {
 }
 ~~~
 
-**Điểm cần hiểu:**
+**Key points to understand:**
 
-- `VaultOperations.read(...)` trả `null` nếu không tìm thấy path và có thể ném exception khi lỗi mạng/TLS, không có quyền, token hết hạn hoặc Vault tạm không sẵn sàng. **Không** đổi tất cả các lỗi này thành `null` hay key mặc định.
-- Parser fail khi `data.data.apiKey` thiếu hoặc sai kiểu; dùng cache giá trị cũ phải là quyết định vận hành có chính sách riêng.
-- KV `version` giúp quan sát việc đã nhận bản nào; tránh log `apiKey`, raw response hay map chứa secret.
-- `PaymentSecret` chứa `String` do nhiều API ứng dụng yêu cầu; Java không bảo đảm xóa bản sao chuỗi khỏi heap. Chỉ lưu reference khi cần và không trả object cho serializer/API ngoài.
-- Đây là **KV v2**. Nếu mount ở KV v1, JSON và path khác. Tránh áp dụng parser này nguyên xi cho Transit, database credentials hoặc PKI.
+- `VaultOperations.read(...)` returns `null` when the path is not found and can throw exceptions on network/TLS failures, unauthorized access, expired tokens, or Vault unavailability. **Never** convert all of these into `null` or a default key.
+- The parser fails when `data.data.apiKey` is missing or has the wrong type; falling back to a cached stale value must be an explicit operational policy decision.
+- KV `version` helps observe which revision was loaded; never log `apiKey`, raw responses, or secret maps.
+- `PaymentSecret` holds a `String` because many application APIs require one; Java cannot guarantee zeroing string copies from the heap. Hold references only as needed and never pass the object to external serializers/APIs.
+- This targets **KV v2**. A KV v1 mount has a different JSON structure and path. Do not reuse this parser verbatim for Transit, database credentials, or PKI.
 
-Nếu Spring Vault version đang dùng hỗ trợ, bạn có thể chọn `opsForVersionedKeyValue("secret")` cho KV v2 để làm việc với giá trị và metadata qua API chuyên biệt. Bài sử dụng `VaultOperations.read(...)` vì giúp thấy rõ cấu trúc HTTP và thống nhất với ví dụ tiếp theo.
+If your Spring Vault version supports it, you can choose `opsForVersionedKeyValue("secret")` for KV v2 to work with values and metadata via a dedicated API. This lesson uses `VaultOperations.read(...)` so the HTTP structure is explicit and consistent with the examples that follow.
 
-## 6. Phương án A: tải secret lúc khởi tạo
+## 6. Option A: Loading Secrets at Startup
 
-Với secret thiết yếu, ta muốn **đọc, kiểm tra, lắp vào consumer** trước khi ứng dụng nhận traffic. Ví dụ đơn giản dùng `ApplicationRunner` và một holder để giữ snapshot:
+For essential secrets, we want to **read, validate, and install them into consumers** before the application accepts traffic. A simple example uses `ApplicationRunner` and a holder retaining the snapshot:
 
 ~~~java
 import java.util.Objects;
@@ -279,40 +279,40 @@ public class PaymentSecretStartupConfiguration {
         return args -> {
             PaymentSecretReader.PaymentSecret secret = reader.readFresh();
             holder.install(secret);
-            // Không ghi secret.apiKey() vào log.
+            // Never log secret.apiKey().
         };
     }
 }
 ~~~
 
-Nếu Vault trả 403, thiếu path hoặc payload không hợp lệ, exception làm startup runner thất bại; quá trình khởi động không kết thúc bình thường. Đây là hành vi **fail fast có chủ ý** khi không thể vận hành dịch vụ thanh toán.
+If Vault returns 403, the path is missing, or the payload is invalid, the exception fails the startup runner and aborts normal startup. This is **intentional fail-fast behavior** when the payment service cannot operate safely.
 
-Trong Spring Boot, nên kết hợp readiness state với việc holder đã được cài. Thông thường hệ thống điều phối chỉ gửi traffic khi readiness xác nhận application startup đã hoàn thành; không dựa duy nhất vào cổng TCP đang lắng nghe. Nếu có nhiều runner, cần kiểm tra thứ tự dependency hoặc dùng lifecycle phù hợp để consumer không truy cập holder trước khi `install`.
+In Spring Boot, pair readiness state with whether the holder has been populated. Orchestrators normally route traffic only after readiness confirms application startup completed; do not rely solely on an open TCP port. If multiple runners exist, verify dependency ordering or use appropriate lifecycle hooks so consumers never access the holder before `install`.
 
-### 6.1. Startup snapshot không tự cập nhật
+### 6.1. Startup Snapshots Do Not Auto-Update
 
-Giả sử secret KV chuyển từ version 4 sang version 5 sau khi ứng dụng chạy. `holder.current()` vẫn chứa snapshot cũ cho đến khi **một cơ chế refresh** gọi `reader.readFresh()` và `holder.install(newSecret)`.
+Suppose the KV secret advances from version 4 to version 5 while the application is running. `holder.current()` still holds the old snapshot until **a refresh mechanism** invokes `reader.readFresh()` and `holder.install(newSecret)`.
 
-Một quy trình refresh an toàn cho KV:
+A safe refresh workflow for KV:
 
-1. Đọc bản mới trong một luồng quản lý riêng, có timeout/retry giới hạn.
-2. Kiểm tra cấu trúc, giá trị, quyền và tính tương thích với consumer.
-3. Thử cài đặt/kiểm tra kết nối nếu consumer yêu cầu (ví dụ client HTTP dùng API key mới).
-4. Chỉ **đổi atomically** reference sau khi giá trị mới được xác nhận hoạt động.
-5. Ngừng sử dụng identity/client cũ, không log hoặc xuất giá trị.
-6. Theo dõi version đã áp dụng, thời gian refresh và lỗi gần nhất.
+1. Read the new version on a dedicated managed thread with bounded timeouts/retries.
+2. Validate structure, values, permissions, and compatibility with the consumer.
+3. Test installation/connectivity if the consumer requires it (e.g., an HTTP client using the new API key).
+4. **Atomically swap** the reference only after the new value is confirmed working.
+5. Retire the old identity/client without logging or exporting values.
+6. Track applied version, last refresh timestamp, and latest error.
 
-Nếu secret đã bị **thu hồi** tại phía nhà cung cấp, việc còn lưu snapshot cũ không giúp nó tiếp tục hoạt động. Tách rõ *giá trị trong bộ nhớ* và *giá trị được hệ thống đích chấp nhận*.
+If a secret has been **revoked** at the provider, keeping an old snapshot in memory will not keep it working. Distinguish *values in memory* from *values accepted by the target system*.
 
-### 6.2. Lấy secret qua PropertySource tại startup
+### 6.2. Loading Secrets via PropertySource at Startup
 
-Khi các secret là **cấu hình ứng dụng**, có thể dùng cách tích hợp khác:
+When secrets serve as **application configuration**, another integration style applies:
 
-- **Spring Vault `@VaultPropertySource`**: tải key-value vào `Environment`/`PropertySource` theo khai báo; cơ chế lấy lại phụ thuộc cấu hình và cách dùng.
-- **Spring Cloud Vault**: thường dùng Spring Boot Config Data, ví dụ `spring.config.import: "vault://"` sau khi đã cài starter và cấu hình xác thực.
+- **Spring Vault `@VaultPropertySource`**: loads key-value pairs into `Environment`/`PropertySource` declaratively; refresh behavior depends on configuration and usage.
+- **Spring Cloud Vault**: commonly uses Spring Boot Config Data, such as `spring.config.import: "vault://"` after adding the starter and configuring auth.
 
 ~~~yaml
-# Ví dụ cấu hình Spring Cloud Vault (yêu cầu dependency tương ứng).
+# Illustrative Spring Cloud Vault config (requires matching dependencies).
 spring:
   config:
     import: "vault://"
@@ -324,13 +324,13 @@ spring:
         role: orders-api
 ~~~
 
-Đây là **ví dụ định hướng**, cần cấu hình Kubernetes service account, mount/auth path, CA TLS và context KV theo hệ thống. `spring.config.import` thuộc **Spring Cloud Vault**, không phải method của `VaultTemplate`. Việc bind một property vào `@Value` hoặc singleton `@ConfigurationProperties` **không bảo đảm bean tự rebind** mỗi khi giá trị trong Vault thay đổi. Muốn đáp ứng rotation, cần cơ chế refresh/rebind và tái cấu hình consumer phù hợp, kể cả connection pool.
+This is a **directional example**; configure the Kubernetes service account, auth mount/path, TLS CA, and KV context for your environment. `spring.config.import` belongs to **Spring Cloud Vault**, not a method on `VaultTemplate`. Binding a property to `@Value` or a singleton `@ConfigurationProperties` bean **does not guarantee the bean rebinds automatically** whenever Vault changes. Supporting rotation requires explicit refresh/rebind mechanics and consumer reconfiguration, including connection pools.
 
-Các phương án PropertySource rất tiện cho bí mật cấu hình và phụ thuộc khởi tạo; với dữ liệu theo request/tenant hoặc luồng nghiệp vụ, một service gọi `VaultOperations` trực tiếp thường dễ kiểm soát thời điểm hơn.
+PropertySource approaches work nicely for configuration secrets and startup dependencies; for per-request, per-tenant, or workflow-driven secrets, a service calling `VaultOperations` directly gives tighter timing control.
 
-## 7. Phương án B: đọc theo nhu cầu sử dụng
+## 7. Option B: Reading On Demand
 
-Thay vì chạy `reader.readFresh()` khi ứng dụng khởi động, chỉ gọi nó trong chức năng thực sự cần secret:
+Instead of running `reader.readFresh()` at startup, call it only inside the feature that actually needs the secret:
 
 ~~~java
 public final class PaymentService {
@@ -345,7 +345,7 @@ public final class PaymentService {
     }
 
     public PaymentResult charge(PaymentCommand command) {
-        // Chỉ đọc khi có yêu cầu thanh toán đã được xác thực/ủy quyền.
+        // Read only when an authenticated/authorized payment request arrives.
         PaymentSecretReader.PaymentSecret secret = reader.readFresh();
 
         return paymentClient.charge(
@@ -353,7 +353,7 @@ public final class PaymentService {
                 command);
     }
 
-    // Các interface minh họa của chính ứng dụng, không thuộc Spring Vault.
+    // Application-owned illustrative interfaces, not part of Spring Vault.
     public interface RemotePaymentClient {
         PaymentResult charge(String apiKey, PaymentCommand command);
     }
@@ -362,19 +362,19 @@ public final class PaymentService {
 }
 ~~~
 
-**Giả định:** controller/API đã kiểm tra quyền của người gọi và validate input trước khi vào hàm `charge`. Việc call Vault **không** thay thế authorization ở ứng dụng. Code trả về giá trị placeholder nghiệp vụ và tách client thanh toán để thấy ranh giới; không dùng key vào URL, query string hoặc exception message.
+**Assumption:** the controller/API already checked caller authorization and validated inputs before entering `charge`. Calling Vault **does not** replace application-level authorization. The code uses placeholder business types and isolates the payment client to keep boundaries clear; never place keys into URLs, query strings, or exception messages.
 
-Ưu điểm: nếu không có request thanh toán, ứng dụng không cần đọc KV payment. Nhược điểm: **mỗi request charge là một lượt đọc Vault**. Nếu có nhiều pod và lưu lượng cao, tổng số call có thể rất lớn; timeout Vault sẽ nằm trực tiếp trên critical path.
+Advantage: if no payment requests arrive, the application never reads the payment KV secret. Drawback: **every charge request performs a Vault read**. Across many pods and high traffic, total calls can grow large, putting Vault latency and timeouts directly on the critical path.
 
-### 7.1. Phải tính tải trên toàn cụm
+### 7.1. Account for Cluster-Wide Load
 
-Nếu một pod xử lý 20 payment requests/giây và có 50 pod, cách đọc mỗi lần có thể tạo **1.000 KV reads/giây** vào Vault cho đúng một secret. Cần so với SLO, quota, khả năng Vault HA, số lượng connection và overhead TLS/auth.
+If one pod handles 20 payment requests/second across 50 pods, per-request reads generate **1,000 KV reads/second** to Vault for a single secret. Compare that against SLOs, quotas, Vault HA capacity, connection limits, and TLS/auth overhead.
 
-Tăng tài nguyên Vault không phải giải pháp duy nhất: với **KV tĩnh dùng chung và được phép cache**, cache giới hạn thời gian thường giảm đáng kể số call. Với **operation phải diễn ra trong Vault** như Transit encrypt/decrypt, không thể thay thế call bằng cache kết quả theo cách tương tự.
+Scaling Vault isn't the only option: for **shared static KV secrets permitted to be cached**, time-bounded caching significantly lowers call volume. For **operations that must execute inside Vault**, such as Transit encrypt/decrypt, you cannot replace the call by caching results in the same way.
 
-## 8. Phương án C: on-demand kết hợp cache TTL cho KV tĩnh
+## 8. Option C: On-Demand with a TTL Cache for Static KV
 
-Ví dụ dưới đây chỉ cache **một giá trị KV v2 tĩnh** trong 30 giây kể từ lúc đọc thành công, dùng đồng bộ hóa để các request đồng thời không cùng truy cập Vault khi cache hết hạn:
+The example below caches **a single static KV v2 value** for 30 seconds after a successful read, using synchronization so concurrent threads do not stampede Vault upon expiration:
 
 ~~~java
 import java.time.Clock;
@@ -405,18 +405,18 @@ public final class CachedPaymentSecretProvider {
         }
 
         synchronized (this) {
-            // Double-check để tránh nhiều luồng cùng reload.
+            // Double-check to prevent multiple threads from reloading concurrently.
             now = clock.instant();
             snapshot = cached;
             if (snapshot != null && now.isBefore(snapshot.expiresAt())) {
                 return snapshot.secret();
             }
 
-            // Khi đọc lỗi, KHÔNG kéo dài TTL hay tự dùng giá trị quá hạn.
+            // On read failure, NEVER extend TTL or silently serve an expired entry.
             PaymentSecretReader.PaymentSecret refreshed = reader.readFresh();
 
-            // Tính expiry sau khi đọc hoàn thành để không kéo dài
-            // cache dựa trên request bắt đầu trước đó.
+            // Compute expiry after read completes so slow calls do not stretch
+            // cache lifetime based on an earlier timestamp.
             cached = new CacheEntry(
                     refreshed, clock.instant().plus(MAX_AGE));
 
@@ -434,43 +434,43 @@ public final class CachedPaymentSecretProvider {
 }
 ~~~
 
-Với thiết kế này:
+With this design:
 
-- Request đầu tiên đọc Vault; request tiếp theo trước `expiresAt` dùng snapshot có sẵn.
-- Hết hạn cache tạo tối đa **một lượt reload tại một thời điểm trong một JVM**. Nhiều pod vẫn có cache và lượt reload riêng.
-- Nếu Vault lỗi khi cache đã hết hạn, hàm **ném lỗi** thay vì âm thầm trả snapshot quá hạn.
-- `invalidate()` cho phép một sự kiện vận hành có kiểm soát yêu cầu đọc lại ở lần truy cập sau; bản thân KV v2 **không phát sự kiện push** tới cache này.
-- `MAX_AGE` là **chính sách stale-data của ứng dụng**, không phải TTL/lease của KV và không bảo đảm giá trị còn được phía đối tác chấp nhận.
+- The first request reads Vault; subsequent requests before `expiresAt` reuse the cached snapshot.
+- Cache expiration triggers at most **one reload at a time per JVM**. Multiple pods still maintain separate caches and reload independently.
+- If Vault fails when the cache has expired, the method **throws an exception** instead of silently serving an expired snapshot.
+- `invalidate()` lets a controlled operational event trigger a reload on the next access; KV v2 itself **does not push invalidation events** to this cache.
+- `MAX_AGE` is an **application stale-data policy**, not a KV TTL/lease, and does not guarantee the partner still accepts the value.
 
-### 8.1. Khi nào được dùng dữ liệu cũ nếu Vault tạm lỗi?
+### 8.1. When Can Stale Data Be Used If Vault Briefly Fails?
 
-Một số hệ thống chọn **stale-if-error** để duy trì khả năng phục vụ khi Vault mất kết nối. Quyết định phải có ranh giới cụ thể:
+Some systems adopt **stale-if-error** to preserve availability during brief Vault outages. That choice requires strict boundaries:
 
-| Loại secret | Có thể cân nhắc stale-if-error? | Điều kiện |
+| Secret type | Consider stale-if-error? | Conditions |
 | --- | --- | --- |
-| KV cấu hình tĩnh ít nhạy cảm với rotation | Có, nếu chấp nhận được | Tuổi tối đa rõ ràng, quan sát lỗi và không dùng quá thời hạn được phê duyệt |
-| Khóa API của hệ thống đối tác có thể rotate/revoke | Rất thận trọng | Khóa cũ có thể bị đối tác từ chối; cần xử lý kết quả xác thực thất bại |
-| Dynamic database credential | **Không dùng cache TTL thuần túy** | Lease có thể hết hạn/revoked; phải renew/rotate đúng vòng đời |
-| Access token dùng gọi API ngoài có expiry | Chỉ trong thời hạn thực của token | Không kéo dài “hạn dùng” bằng TTL cache |
-| Private key/TLS certificate | Không vượt `notAfter`/policy | Phải cấp lại và nạp identity mới trước hết hạn |
+| Static config KV insensitive to rotation | Yes, if acceptable | Explicit maximum age, error alerting, never exceed approved window |
+| Partner API keys subject to rotation/revocation | Use extreme caution | Old key may be rejected by partner; handle upstream auth failures |
+| Dynamic database credentials | **Never use a pure KV TTL cache** | Leases expire/revoke; must renew/rotate per lease lifecycle |
+| External API access tokens with expiry | Only within actual token lifetime | Never extend token lifetime via cache TTL |
+| Private keys / TLS certificates | Never past `notAfter` / policy | Reissue and install new identity before expiration |
 
-**Fail closed** thường phù hợp với secret bắt buộc, dữ liệu mã hóa hoặc các trường hợp revocation cần có hiệu lực nhanh. Nếu cho phép stale-if-error, giới hạn bằng một chính sách được duyệt trước (ví dụ `maxStaleAge` riêng), không tự thêm một lần gia hạn vô hạn mỗi khi kết nối Vault lỗi.
+**Fail closed** is usually right for mandatory secrets, cryptographic material, or cases where revocation must take effect rapidly. If stale-if-error is permitted, cap it with a pre-approved policy (e.g., a separate `maxStaleAge`) rather than endlessly extending the cache whenever Vault fails.
 
-### 8.2. Cache theo tenant: tránh tăng vô hạn
+### 8.2. Per-Tenant Caching: Avoid Unbounded Growth
 
-Nếu ứng dụng có một secret cho mỗi tenant, key cache phải chứa tenant ID **đã xác thực**, path phải do ứng dụng xây dựng theo allowlist, và có:
+If an application holds one secret per tenant, the cache key must include an **authenticated** tenant ID, paths must be constructed from an allowlist, and the cache needs:
 
-- Giới hạn tổng số entry và memory budget.
-- TTL, evict/expire và kiểm soát reload đồng thời theo key.
-- Quy tắc invalidate khi tenant bị đình chỉ/chuyển quyền.
-- Metric tổng hợp, tránh đưa tenant ID nhạy cảm vào nhãn metric nhiều cardinality.
-- Phân quyền Vault theo tenant hoặc path tương ứng nếu cần cô lập mạnh hơn.
+- A cap on total entries and memory budget.
+- TTL, eviction/expiration, and per-key reload concurrency control.
+- Invalidation rules when a tenant is suspended or transferred.
+- Aggregated metrics, avoiding high-cardinality or sensitive tenant IDs in metric labels.
+- Per-tenant Vault policies or paths if stronger isolation is required.
 
-Không dùng một singleton cache duy nhất cho nhiều tenant nếu có nguy cơ trả secret tenant A khi xử lý tenant B.
+Never share a single unkeyed cache across tenants if any bug could serve tenant A's secret while processing tenant B.
 
-## 9. Secret động có lease phải quản lý vòng đời riêng
+## 9. Leased Dynamic Secrets Require Their Own Lifecycle
 
-**Dynamic secret** như `database/creds/orders` khác KV:
+**Dynamic secrets** like `database/creds/orders` differ from KV:
 
 ~~~json
 {
@@ -484,149 +484,149 @@ Không dùng một singleton cache duy nhất cho nhiều tenant nếu có nguy 
 }
 ~~~
 
-Đây là cấu trúc minh họa. Khi Vault cấp credential động, response đi cùng lease metadata; TTL gắn với **tính hợp lệ của credential** chứ không chỉ chính sách refresh trong cache. Sau khi lease hết hạn hoặc bị revoke, credential có thể không còn sử dụng được ở database.
+This structure is illustrative. When Vault issues dynamic credentials, the response includes lease metadata; the TTL governs **credential validity**, not just a cache refresh preference. Once a lease expires or is revoked, the database may reject the credentials immediately.
 
-Vì vậy:
+Therefore:
 
-1. **Khi nào cấp?** Nếu database thiết yếu, cấp trước khi nhận traffic và khởi tạo connection pool. Nếu job hiếm dùng, có thể cấp lúc job bắt đầu.
-2. **Trong lúc sử dụng:** theo dõi `lease_id`, `lease_duration`, `renewable`; renew khi được phép, hoặc cấp credential mới khi hết hạn/không thể renew.
-3. **Khi rotate:** cập nhật connection pool/client **một cách phối hợp**. Chỉ thay một String password không tự thay các kết nối đã thiết lập.
-4. **Khi ngừng dùng:** release tài nguyên, xét revoke lease theo policy; token/session gốc và lease secret là hai vòng đời độc lập.
+1. **When to issue?** If the database is essential, acquire before accepting traffic and initializing the connection pool. For a rare job, issue when the job starts.
+2. **While in use:** track `lease_id`, `lease_duration`, and `renewable`; renew when permitted, or issue new credentials on expiry/non-renewal.
+3. **On rotation:** update the connection pool/client **in a coordinated way**. Replacing a `String` password alone does not update already-open connections.
+4. **When done:** release resources and consider revoking the lease per policy; the root auth token/session and the secret lease are two independent lifecycles.
 
-Spring Vault có **`SecretLeaseContainer`**, hỗ trợ request, renew và rotate secret có lease với `RequestedSecret` và các lease event. Đây là điểm tích hợp thích hợp khi cần vòng đời dynamic credentials, thay vì bắt chước bằng một `CachedPaymentSecretProvider` có TTL bất kỳ. Nếu dùng `@VaultPropertySource`/Spring Cloud Vault với dynamic secrets, cần kiểm tra cơ chế lease và cách consumer nhận rotation trong phiên bản đang triển khai. <u>Lease tự gia hạn không có nghĩa pool kết nối tự sử dụng credential mới.</u>
+Spring Vault provides **`SecretLeaseContainer`**, which requests, renews, and rotates leased secrets via `RequestedSecret` and lease events. Use this integration point when dynamic credential lifecycles are needed rather than imitating it with an arbitrary TTL in `CachedPaymentSecretProvider`. If using `@VaultPropertySource`/Spring Cloud Vault for dynamic secrets, verify lease behavior and how consumers receive rotations in your target version. <u>Lease renewal does not automatically mean a connection pool has switched to new credentials.</u>
 
-### 9.1. Token TTL cũng không phải cache TTL
+### 9.1. Token TTL Is Not Cache TTL Either
 
-Spring Vault client phải xác thực theo workload và quản lý Vault session token, có thể cần renew hoặc re-login khi token hết hạn. Một secret KV còn trong cache **không chứng minh** token Vault còn hiệu lực để thực hiện lần đọc kế tiếp. Ngược lại, token được renew thành công không kéo dài `lease_duration` của credential động nếu không renew lease tương ứng.
+The Spring Vault client authenticates as a workload and manages its Vault session token, which may require renewal or re-login upon expiration. A still-cached KV secret **does not prove** the Vault token remains valid for the next read. Conversely, successfully renewing the Vault token does not extend a dynamic credential's `lease_duration` unless that lease is renewed separately.
 
-| Đồng hồ | Đối tượng | Cách xử lý |
+| Clock | Governs | How to handle |
 | --- | --- | --- |
-| **Token TTL** | Quyền gọi Vault API | SessionManager/authentication/re-login theo workload |
-| **Dynamic secret lease TTL** | Hiệu lực credential được Vault cấp | Renew/rotate/revoke và thay consumer |
-| **KV cache TTL** | Độ cũ chấp nhận được của giá trị trong ứng dụng | Re-read, invalidate, xử lý lỗi |
-| **PKI certificate `notAfter`** | Hạn hiệu lực danh tính X.509 | Issue/sign cert mới, thay TLS identity |
-| **Transit key version** | Phiên bản khóa mã hóa do Vault quản lý | Vault tự xử lý các phép toán; thiết kế rotate/rewrap theo chính sách |
+| **Token TTL** | Permission to call Vault APIs | `SessionManager` / authentication / workload re-login |
+| **Dynamic secret lease TTL** | Validity of Vault-issued credentials | Renew/rotate/revoke and update consumer |
+| **KV cache TTL** | Acceptable staleness inside the app | Re-read, invalidate, handle errors |
+| **PKI certificate `notAfter`** | X.509 identity validity | Reissue/sign new cert, swap TLS identity |
+| **Transit key version** | Encryption key version managed by Vault | Vault executes operations; plan rotate/rewrap per policy |
 
-Không sử dụng TTL cache để thay thế vòng đời token hoặc secret lease.
+Never use a cache TTL as a substitute for token or secret lease lifecycles.
 
-## 10. Hybrid: áp dụng cho một dịch vụ thực tế
+## 10. Hybrid: Applying This to a Real Service
 
-Một phương án thực tiễn của `orders-api`:
+A practical layout for `orders-api`:
 
 ~~~text
-                   Khởi động orders-api
-                            |
-                 Workload auth tới Vault
-                            |
-               +------------+-------------+
-               |                          |
-        Secret bắt buộc?             Tính năng tùy chọn
-               |                          |
-    KV payment / TLS identity      Secret của job báo cáo
-               |                          |
-      Kiểm tra, cài vào runtime     Chưa đọc khi startup
-               |                          |
-            READY                      Khi job chạy
-               |                          |
-       Refresh/rotate có hạn           Đọc một lần
-               |                          |
-       Consumer được cập nhật          Xử lý, giải phóng
-               |
-        API thanh toán phục vụ
+                   Start orders-api
+                           |
+                 Workload auth to Vault
+                           |
+              +------------+-------------+
+              |                          |
+      Mandatory secrets?          Optional features
+              |                          |
+   KV payment / TLS identity      Reporting job secret
+              |                          |
+    Validate, install at runtime   Skipped at startup
+              |                          |
+            READY                   When job runs
+              |                          |
+     Bounded refresh/rotate          Read once
+              |                          |
+      Consumer updated            Process, discard
+              |
+       Payment API serves
 ~~~
 
-Một bảng quyết định cụ thể:
+Concrete decision table:
 
-| Phần ứng dụng | Thời điểm đọc | Điều kiện sẵn sàng | Làm mới |
+| Application part | Retrieval timing | Readiness condition | Refresh |
 | --- | --- | --- | --- |
-| Payment adapter cần KV API key | Startup nếu không thể thanh toán thiếu key; hoặc lazy + cache nếu endpoint tùy chọn | Key tồn tại, có định dạng hợp lệ, client dùng được | Poll/version check hoặc reload có kiểm soát |
-| Báo cáo đêm | On-demand lúc job bắt đầu | Không chặn readiness API chính | Lấy mới mỗi lần job hoặc cache ngắn |
-| Database pool thiết yếu | Startup để tạo pool | Có credential còn lease, connection test đạt | SecretLeaseContainer/renew/rotate + thay pool |
-| TLS mTLS server | Trước khi chấp nhận TLS traffic | Key + cert + chain hợp lệ, chưa hết hạn | Reissue + hot reload theo server hỗ trợ |
-| Transit encryption | Theo request nghiệp vụ cần mã hóa | Vault Transit endpoint phục vụ và token có quyền | Vault quản lý key version; ứng dụng không cache key gốc |
+| Payment adapter needing KV API key | Startup if payments cannot operate without key; or lazy + cache if optional endpoint | Key exists, valid format, usable by client | Controlled poll/version check or reload |
+| Overnight reporting job | On-demand when job starts | Does not block main API readiness | Fresh read per job or short cache |
+| Essential database pool | Startup to build pool | Valid leased credentials, connection test passes | `SecretLeaseContainer`/renew/rotate + pool update |
+| TLS mTLS server | Before accepting TLS traffic | Valid, unexpired key + cert + chain | Reissue + hot reload if server supports |
+| Transit encryption | Per business request needing encryption | Vault Transit reachable and token authorized | Vault manages key versions; app never caches raw key |
 
-**Quy tắc phụ thuộc:** Nếu một tính năng phụ bắt buộc trong một số deployment nhưng tùy chọn ở deployment khác, nên cấu hình rõ `required=true/false` theo profile/feature flag; không ngẫu nhiên fail startup tùy dữ liệu vào thời điểm đó.
+**Dependency rule:** if a secondary feature is required in some deployments and optional in others, express it explicitly via `required=true/false` in profile/feature config rather than failing startup unpredictably based on runtime state.
 
-## 11. Kiểm soát lỗi, latency và khả năng chịu sự cố
+## 11. Controlling Errors, Latency, and Resilience
 
-### 11.1. Ba loại lỗi cần tách biệt
+### 11.1. Three Distinct Failure Categories
 
-| Lỗi | Ví dụ | Cách xử lý phù hợp |
+| Failure | Examples | Appropriate handling |
 | --- | --- | --- |
-| **Cấu hình hoặc phân quyền** | 403, sai mount, thiếu path, schema sai | Fail fast với thành phần thiết yếu; báo đường dẫn/mã lỗi đã che secret; không retry vô hạn |
-| **Tạm thời** | Timeout, Vault không reachable, node sealed/HA chuyển leader | Timeout, retry có giới hạn và jitter/backoff; ứng dụng thể hiện degraded/unknown phù hợp |
-| **Bí mật không còn hợp lệ** | Lease expired/revoked, API key đối tác bị vô hiệu, cert hết hạn | Reissue/rotate và cập nhật consumer; không dùng lại credential cũ vô hạn |
+| **Config or authorization** | 403, wrong mount, missing path, invalid schema | Fail fast for essential components; report redacted path/error code; never retry endlessly |
+| **Transient** | Timeouts, Vault unreachable, sealed node / HA leader election | Timeouts, bounded retries with jitter/backoff; report degraded/unknown appropriately |
+| **Secret no longer valid** | Expired/revoked lease, partner API key disabled, expired cert | Reissue/rotate and update consumer; do not keep reusing old credentials indefinitely |
 
-Với startup, retry bounded có thể giúp vượt qua Vault failover ngắn nhưng **không nên giấu lỗi mãi mãi**; kết quả cuối phải thể hiện readiness hoặc deployment thất bại đúng mức. Với on-demand, exception cần được chuyển thành lỗi nghiệp vụ có chủ đích, không để response vô tình chứa đường dẫn nhạy cảm, token, username/password hoặc raw Vault response.
+At startup, bounded retries can ride out brief Vault failovers, but **never hide errors forever**; the final outcome must accurately reflect readiness or deployment failure. For on-demand paths, translate exceptions into intentional business errors without leaking paths, tokens, usernames/passwords, or raw Vault responses.
 
-### 11.2. Ngăn sự cố lan rộng
+### 11.2. Preventing Cascading Failures
 
-- Đặt **connect timeout**, **read timeout** và circuit breaker ở đường truy cập Vault phù hợp với SLO.
-- Giới hạn đồng thời, tránh nhiều request cùng reload cache (cache stampede).
-- Nếu retry, chỉ retry những thao tác có thể lặp lại an toàn. Một số endpoint **phát hành dữ liệu mới** như `pki/issue` hay `database/creds/role` có thể tạo nhiều secret khác nhau nếu response bị mất.
-- Tách dependency giữa API cốt lõi và job hiếm dùng, tránh job tùy chọn làm chết toàn bộ process.
-- Theo dõi thời gian tải secret trong startup và trong đường request; điều chỉnh cache TTL dựa trên nhu cầu rotation và lưu lượng thực tế.
-- Khi Vault tạm down, **không restart liveness** toàn bộ workload liên tục. Tách liveness của tiến trình với readiness theo khả năng phục vụ.
+- Configure **connect timeouts**, **read timeouts**, and circuit breakers on Vault calls aligned with SLOs.
+- Limit concurrency to avoid cache stampedes when reloading expired entries.
+- Retry only safely idempotent reads/operations. Endpoints that **issue new state**—such as `pki/issue` or `database/creds/role`—can mint duplicate credentials if a response is lost.
+- Isolate dependencies between core APIs and infrequent jobs so an optional job cannot bring down the whole process.
+- Monitor secret-fetch duration at startup and on request paths; tune cache TTLs from actual rotation needs and traffic.
+- When Vault is briefly down, **do not fail liveness** and restart every workload continuously. Separate process liveness from dependency readiness.
 
-### 11.3. Readiness khác liveness
+### 11.3. Readiness vs. Liveness
 
-**Liveness** trả lời ứng dụng còn hoạt động bình thường hay cần được restart; thông thường không nên gọi Vault theo từng probe liveness. **Readiness** trả lời ứng dụng có thể nhận traffic **ngay lúc này** với các dependency thiết yếu hay không.
+**Liveness** answers whether the process is healthy or needs restarting; normally it should not call Vault on every liveness probe. **Readiness** answers whether the instance can serve traffic **right now** given its critical dependencies.
 
-Ví dụ: Payment adapter đã nạp một key KV hợp lệ, provider vẫn chấp nhận key, nhưng Vault đang mất kết nối trong vài giây. Liveness nên còn tốt. Readiness phụ thuộc chính sách: có thể tiếp tục phục vụ từ snapshot hợp lệ trong giới hạn cho phép; nếu cần cấp lại credential trước mỗi giao dịch thì readiness có thể chuyển sang không sẵn sàng. Phải diễn đạt quy tắc này bằng trạng thái *khả năng phục vụ thực tế*, tránh lấy một HTTP `200` từ `/sys/health` làm bằng chứng mọi secret đọc được.
+Example: the payment adapter loaded a valid KV key, the upstream provider still accepts it, and Vault loses connectivity for a few seconds. Liveness should remain healthy. Readiness depends on policy: the instance may keep serving from a valid snapshot within allowed bounds, whereas if fresh credentials are required before every transaction, readiness should flip to not ready. Base readiness on *actual serviceability*, not merely an HTTP `200` from `/sys/health` as proof that every secret is readable.
 
-## 12. Bảo mật khi đọc và cache secret
+## 12. Security When Reading and Caching Secrets
 
-Cả startup và on-demand đều phải tuân thủ nguyên tắc chung:
+Both startup and on-demand flows must follow common rules:
 
-1. Dùng **workload authentication** (Kubernetes auth/AppRole hoặc cơ chế phù hợp), kết nối HTTPS và CA tin cậy; không hardcode root token.
-2. Giới hạn Vault policy theo đúng secret engine, path và hành động; chỉ cấp quyền đọc khi cần.
-3. Xác thực người dùng/tenant **trước khi** chọn path. Không cho client gửi path tùy ý để biến ứng dụng thành proxy đọc secrets.
-4. Không in raw `VaultResponse`, `apiKey`, database password, private key, JWT hoặc token vào log/tracing/metrics.
-5. Hạn chế copy bí mật và vòng đời trong memory; dùng secret manager chuyên trách khi cần. Với `String` trên JVM, không thể đảm bảo xóa sạch byte cũ.
-6. Cache chỉ những dữ liệu cần, giới hạn dung lượng/TTL, không để secret vào cache phân tán không được bảo vệ.
-7. Các exception và HTTP response chỉ lộ mã lỗi/chủng loại; không đưa giá trị từ Vault vào message trả cho client.
-8. Khi rotate, cần đổi consumer theo trình tự an toàn và xử lý tài nguyên cũ; không giả định thay biến trong singleton sẽ thay kết nối đã mở.
-9. Khi thu hồi bí mật, chính sách stale-data phải phù hợp mức độ rủi ro. Với credential revoked không thể đảm bảo vẫn dùng được từ cache.
-10. Đánh giá ranh giới multi-tenant: một Vault token dùng chung có quyền đọc tất cả path tạo rủi ro lan rộng nếu application authorization bị lỗi.
+1. Use **workload authentication** (Kubernetes auth / AppRole or equivalent), HTTPS, and trusted CAs; never hard-code root tokens.
+2. Scope Vault policies to exact engines, paths, and capabilities; grant `read` only where needed.
+3. Authenticate users/tenants **before** selecting paths. Never let clients pass arbitrary paths that turn the app into a secret-reading proxy.
+4. Never print raw `VaultResponse`, `apiKey`, database passwords, private keys, JWTs, or tokens into logs, traces, or metrics.
+5. Minimize secret copies and lifetime in memory; use dedicated secret managers where appropriate. With JVM `String`, old bytes cannot be reliably wiped.
+6. Cache only necessary fields with bounded capacity and TTL; never place secrets in unprotected distributed caches.
+7. Exceptions and HTTP responses expose only error codes/categories; never include Vault values in client messages.
+8. On rotation, update consumers safely and retire old resources; never assume changing a field on a singleton updates already-open connections.
+9. On secret revocation, match stale-data policy to risk. Revoked credentials will fail upstream regardless of cache status.
+10. Review multi-tenant boundaries: a single shared Vault token with access to all paths creates wide blast radius if application authorization fails.
 
-## 13. Quan sát hệ thống mà không lộ bí mật
+## 13. Observability Without Leaking Secrets
 
-Các chỉ số nên có:
+Recommended signals:
 
-| Metric/Signal | Diễn giải | Không nên ghi |
+| Metric / Signal | Meaning | Never record |
 | --- | --- | --- |
-| `vault_secret_fetch_duration` | Latency đọc theo loại secret/stage (startup, on-demand, refresh) | Giá trị bí mật và dữ liệu input chưa lọc |
-| `vault_secret_fetch_errors_total` | Lỗi theo nguyên nhân: auth, not found, timeout, malformed, sealed | Raw response hoặc session token |
-| `vault_secret_cache_hit_ratio` | Cache có làm giảm call và độ trễ? | Khóa cache chứa PII/secret |
-| `vault_secret_cache_age_seconds` | Độ tuổi snapshot để kiểm soát stale | Giá trị snapshot |
-| `vault_lease_remaining_seconds` | Thời gian còn lại của dynamic credential lease | Username/password động |
-| `vault_secret_applied_version` | KV v2 version đã lắp vào consumer | Secret hoặc nội dung payload |
-| `vault_secret_refresh_failures_total` | Có lỗi thay secret khi đang chạy? | Body response thất bại |
+| `vault_secret_fetch_duration` | Fetch latency by secret category/stage (startup, on-demand, refresh) | Secret values or unfiltered inputs |
+| `vault_secret_fetch_errors_total` | Errors by cause: auth, not found, timeout, malformed, sealed | Raw responses or session tokens |
+| `vault_secret_cache_hit_ratio` | Whether caching reduces calls and latency | Cache keys containing PII/secrets |
+| `vault_secret_cache_age_seconds` | Snapshot age to monitor staleness | Snapshot values |
+| `vault_lease_remaining_seconds` | Remaining time on dynamic credential leases | Dynamic usernames/passwords |
+| `vault_secret_applied_version` | KV v2 version currently installed in consumer | Secret or payload contents |
+| `vault_secret_refresh_failures_total` | Whether runtime rotation refreshes are failing | Failed response bodies |
 
-Thường chỉ nên gắn label `service`, `secret_category`, `result`, `deployment` đã được allowlist. Path cụ thể có thể tiết lộ tenant hoặc mô hình nội bộ, nên tránh phát tán qua các dashboard công khai. Dựa trên trace/span đã làm sạch để đo thời gian request đến Vault và giai đoạn chờ cache lock.
+Usually attach only allowlisted labels such as `service`, `secret_category`, `result`, and `deployment`. Exact paths can leak tenant IDs or internal layouts, so keep them off public dashboards. Use sanitized traces/spans to measure Vault request time and cache-lock wait time.
 
-## 14. Thực hành kiểm thử tích hợp
+## 14. Integration Testing Practices
 
-Dùng Vault dev/test tách biệt và secret giả. Chuẩn bị KV v2 tại mount `secret/`, workload policy đọc path đã chọn và một `VaultOperations` cấu hình TLS/auth phù hợp. Các bài test không cần khóa/credential production.
+Use an isolated dev/test Vault with dummy secrets. Provision KV v2 at `secret/`, a workload policy reading the target path, and `VaultOperations` configured with matching TLS/auth. Tests never need production keys or credentials.
 
-### 14.1. Các tình huống phải kiểm tra
+### 14.1. Scenarios to Verify
 
-| Tình huống | Startup strategy | On-demand/cache strategy |
+| Scenario | Startup strategy | On-demand / cache strategy |
 | --- | --- | --- |
-| Secret KV tồn tại, đúng schema | Startup thành công; holder có snapshot | Lần đầu đọc thành công, cache cập nhật |
-| Secret bị thiếu hoặc không có quyền `read` | Startup không hoàn tất hoặc readiness không đạt | Chỉ tính năng gọi secret báo lỗi có chủ đích |
-| Cấu trúc KV v2 khác dự kiến | Parser fail, không đưa dữ liệu rỗng vào consumer | Fail request đó, không ghi cache lỗi |
-| Secret cập nhật version 4 → 5 | Không đổi nếu chưa refresh; sau refresh nhận version 5 | Đến TTL/invalidate thì lấy version 5 |
-| Nhiều request đồng thời sau cache expiry | Không áp dụng cache lazy | Một lần reload mỗi JVM nếu dùng synchronized như ví dụ |
-| Vault timeout vài giây | Startup retry bounded hoặc fail rõ | Request phụ thuộc secret fail; không kéo dài stale vô hạn |
-| Workload token hết hạn | Read/refresh mới có thể lỗi | Cache vẫn còn nhưng fetch tiếp cần auth hợp lệ |
-| Dynamic credential hết lease | Renewal/rotation phải xử lý | Không thể chỉ lấy dữ liệu từ KV TTL cache |
-| Startup với secret tùy chọn bị thiếu | Không chặn core readiness nếu đã thiết kế optional | Tính năng tùy chọn nhận lỗi khi được gọi |
-| Mô phỏng rotation | Cài snapshot mới và consumer đổi phù hợp | TTL/invalidation và consumer phản ứng đúng |
+| KV secret exists, valid schema | Startup succeeds; holder holds snapshot | First read succeeds, cache populated |
+| Secret missing or lacks `read` permission | Startup fails or readiness stays false | Only the secret-using feature fails cleanly |
+| KV v2 structure differs from expected | Parser fails; never installs empty data | Request fails; error is not cached |
+| Secret updated from version 4 → 5 | Unchanged until refresh; receives v5 after refresh | Picks up v5 after TTL/invalidation |
+| Concurrent requests after cache expiry | Not applicable without lazy cache | At most one reload per JVM if synchronized as shown |
+| Vault times out for a few seconds | Bounded startup retry or clear failure | Secret-dependent request fails; stale entry not extended forever |
+| Workload token expires | New reads/refreshes may fail | Cached reads still work, next fetch requires valid auth |
+| Dynamic credential lease expires | Renewal/rotation must handle it | Cannot rely on a plain KV TTL cache |
+| Startup with optional secret missing | Does not block core readiness if designed optional | Optional feature fails when invoked |
+| Simulated rotation | Installs new snapshot and consumer updates | TTL/invalidation and consumer respond properly |
 
-### 14.2. Unit test quyết định cache không cần Vault thật
+### 14.2. Unit Testing Cache Decisions Without a Real Vault
 
-Có thể đưa `Clock` giả vào `CachedPaymentSecretProvider` rồi cố định các thời điểm thay vì `Thread.sleep` để kiểm tra TTL; stub `PaymentSecretReader` theo luồng kiểm thử. Vì ví dụ cung cấp concrete class, nếu muốn mock dễ hơn có thể trích interface nhỏ:
+Inject a fake `Clock` into `CachedPaymentSecretProvider` and advance instants deterministically instead of `Thread.sleep` to test TTL; stub `PaymentSecretReader` per test scenario. Since the example uses a concrete class, if easier mocking is desired you can extract a small interface:
 
 ~~~java
 @FunctionalInterface
@@ -635,40 +635,40 @@ public interface SecretLoader<T> {
 }
 ~~~
 
-Sau đó cache nhận `SecretLoader<PaymentSecret>` hoặc `Supplier<PaymentSecret>` để test được:
-- Trong TTL, cùng giá trị được trả về và `load()` chỉ được gọi một lần.
-- Đúng tại/qua deadline, `load()` được gọi lại.
-- Khi reload ném lỗi, giá trị quá hạn **không** được trả về trong policy mặc định.
-- Nhiều luồng tới cùng lúc không nhân số lần refresh tại một JVM.
+Then let the cache accept `SecretLoader<PaymentSecret>` or `Supplier<PaymentSecret>` so you can verify:
+- Within TTL, the same value is returned and `load()` is invoked once.
+- At/past the deadline, `load()` is invoked again.
+- When reload throws, an expired value is **not** returned under the default policy.
+- Concurrent threads do not multiply refresh calls inside a single JVM.
 
-### 14.3. Integration test cần chứng minh điều gì?
+### 14.3. What Integration Tests Must Prove
 
-Một integration test dùng Vault thật xác minh Spring Vault map chính xác `secret/data/...`, token có ACL đúng, khả năng đọc version mới, timeout/auth errors và quy tắc không log secret. Với dynamic credentials, cần thêm hệ cơ sở dữ liệu test để kiểm tra lease renew/rotate thực sự và cách connection pool chuyển đổi. Test chỉ so sánh String trong cache không đủ chứng minh đã quản lý đúng lease.
+An integration test against a real Vault verifies that Spring Vault maps `secret/data/...` accurately, the token has the right ACL, new versions are read properly, timeout/auth errors behave as designed, and logging rules redact secrets. For dynamic credentials, add a test database to verify actual lease renewal/rotation and connection pool switching. Comparing cached strings alone does not prove proper lease management.
 
-Không sinh credential động trong vòng lặp test không giới hạn, không để secret trong JUnit assertion message, và không dùng token root của môi trường dùng chung.
+Never generate dynamic credentials in an unbounded test loop, never put secrets into JUnit assertion messages, and never use a shared environment's root token.
 
-## 15. Checklist lựa chọn kiến trúc
+## 15. Architecture Decision Checklist
 
-- [ ] Mỗi secret có phân loại: cần ở startup, chỉ dùng khi có request, hay bắt buộc có lifecycle manager.
-- [ ] Đã xác định chính sách nếu Vault không reachable: fail fast, degraded, hoặc stale-if-error có giới hạn.
-- [ ] KV v2 được đọc đúng `secret/data/...` và parse `data.data`, theo dõi version khi cần.
-- [ ] Nếu dùng bootstrap properties, biết rõ Spring Vault PropertySource và Spring Cloud Vault Config Data khác lời gọi `VaultTemplate.read`.
-- [ ] Secret startup có tiêu chí readiness rõ và cơ chế refresh nếu có rotation.
-- [ ] Secret on-demand có timeout, giới hạn đồng thời, xử lý exception và SLO phù hợp.
-- [ ] Cache KV có TTL/size/invalidation, không nhầm với token TTL hoặc dynamic secret lease.
-- [ ] Dynamic credentials dùng renew/rotate theo lease và cập nhật connection pool, không giữ password quá hạn.
-- [ ] PKI certificate được cấp/lắp trước lúc dùng TLS và thay trước `notAfter`.
-- [ ] Transit vẫn thực hiện phép toán trong Vault, không xuất khóa gốc vào JVM.
-- [ ] Workload auth và Vault ACL có quyền tối thiểu, path/tenant được validate.
-- [ ] Secret không xuất hiện trong log, trace, metrics, exception hoặc HTTP response.
-- [ ] Đã kiểm tra tình huống cập nhật secret, Vault down, token hết hạn, lease revoke, nhiều request đồng thời và startup fail.
+- [ ] Every secret is classified: required at startup, used only on demand, or requiring a lifecycle manager.
+- [ ] Failure policy when Vault is unreachable is defined: fail fast, degraded, or bounded stale-if-error.
+- [ ] KV v2 reads `secret/data/...` properly, parses `data.data`, and tracks versions when needed.
+- [ ] If bootstrap properties are used, the team understands how Spring Vault `PropertySource` and Spring Cloud Vault Config Data differ from `VaultTemplate.read`.
+- [ ] Startup secrets have explicit readiness criteria and a refresh mechanism if rotated.
+- [ ] On-demand secrets have timeouts, concurrency limits, exception handling, and matching SLOs.
+- [ ] KV caches have TTL/size/invalidation policies and are never confused with token TTLs or dynamic secret leases.
+- [ ] Dynamic credentials renew/rotate by lease and update connection pools rather than holding stale passwords.
+- [ ] PKI certificates are issued/installed prior to TLS traffic and replaced before `notAfter`.
+- [ ] Transit operations remain inside Vault without exporting raw keys to the JVM.
+- [ ] Workload auth and Vault ACLs enforce least privilege, and paths/tenants are validated.
+- [ ] Secrets never appear in logs, traces, metrics, exceptions, or HTTP responses.
+- [ ] Secret updates, Vault downtime, token expiration, lease revocation, concurrent requests, and startup failures have all been tested.
 
-## Tài liệu tham khảo
+## References
 
-- Spring Vault, [VaultOperations API](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/core/VaultOperations.html) — `read` và các `opsFor...`.
-- Spring Vault, [VaultTemplate API](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/core/VaultTemplate.html) — triển khai client đồng bộ và callback.
-- Spring Vault, [Credential Rotation](https://docs.spring.io/spring-vault/reference/vault/credential-rotation.html) và [SecretLeaseContainer](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/core/lease/SecretLeaseContainer.html) — vòng đời lease, renew và rotation.
-- Spring Vault, [Property Sources](https://docs.spring.io/spring-vault/reference/vault/propertysource.html) — `@VaultPropertySource` và cấu hình secret tại context startup.
+- Spring Vault, [VaultOperations API](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/core/VaultOperations.html) — `read` and `opsFor...` methods.
+- Spring Vault, [VaultTemplate API](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/core/VaultTemplate.html) — synchronous client implementation and callbacks.
+- Spring Vault, [Credential Rotation](https://docs.spring.io/spring-vault/reference/vault/credential-rotation.html) and [SecretLeaseContainer](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/core/lease/SecretLeaseContainer.html) — lease lifecycles, renewal, and rotation.
+- Spring Vault, [Property Sources](https://docs.spring.io/spring-vault/reference/vault/propertysource.html) — `@VaultPropertySource` and secret configuration at context startup.
 - Spring Cloud Vault, [Quick Start](https://docs.spring.io/spring-cloud-vault/reference/quickstart.html) — Config Data `spring.config.import`.
-- HashiCorp Vault, [KV secrets engine](https://developer.hashicorp.com/vault/docs/secrets/kv) và [KV v2 API](https://developer.hashicorp.com/vault/api-docs/secret/kv/kv-v2) — path, version và lớp bao response.
-- HashiCorp Vault, [Database secrets engine](https://developer.hashicorp.com/vault/docs/secrets/databases) và [Lease, Renew, Revoke](https://developer.hashicorp.com/vault/docs/concepts/lease) — credential động và vòng đời lease.
+- HashiCorp Vault, [KV secrets engine](https://developer.hashicorp.com/vault/docs/secrets/kv) and [KV v2 API](https://developer.hashicorp.com/vault/api-docs/secret/kv/kv-v2) — paths, versions, and response envelopes.
+- HashiCorp Vault, [Database secrets engine](https://developer.hashicorp.com/vault/docs/secrets/databases) and [Lease, Renew, Revoke](https://developer.hashicorp.com/vault/docs/concepts/lease) — dynamic credentials and lease lifecycles.

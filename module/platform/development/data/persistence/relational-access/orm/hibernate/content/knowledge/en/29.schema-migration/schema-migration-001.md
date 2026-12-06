@@ -1,51 +1,51 @@
-# Sinh, xác thực hoặc cập nhật lược đồ từ metadata trong Hibernate
+# Generating, Validating, or Updating Schemas from Metadata in Hibernate
 
-Hibernate không chỉ chuyển đổi entity thành những câu lệnh `SELECT`, `INSERT`, `UPDATE` hay `DELETE`. Nó còn có một nhóm công cụ **schema management** dùng metadata ánh xạ entity để **sinh lệnh DDL**, **kiểm tra lược đồ đang có**, hoặc **thử điều chỉnh cấu trúc database**.
+Hibernate does not only translate entities into `SELECT`, `INSERT`, `UPDATE`, or `DELETE` statements. It also provides a set of **schema management** tools that use entity mapping metadata to **generate DDL statements**, **validate an existing schema**, or **attempt to adjust the database structure**.
 
-Ví dụ, khi một entity khai báo `@Table(name = "purchase_orders")`, `@Id`, `@Column(nullable = false)` và `@ManyToOne`, Hibernate có thể suy ra rằng database cần một bảng, cột khóa chính, cột không được null và một khóa ngoại. Nếu database chưa có các thành phần ấy, schema tooling có thể tạo chúng. Nếu database đã có, chế độ validation có thể phát hiện một số sự sai lệch giữa metadata và schema thật.
+For example, when an entity declares `@Table(name = "purchase_orders")`, `@Id`, `@Column(nullable = false)`, and `@ManyToOne`, Hibernate can infer that the database needs a table, a primary key column, a non-null column, and a foreign key. If the database does not yet have those components, schema tooling can create them. If the database already exists, validation mode can detect certain mismatches between the metadata and the actual schema.
 
-Điều dễ nhầm nhất là xem ba việc sau như một:
+The easiest mistake to make is treating the following three tasks as the same:
 
-1. **Generate/create:** tạo DDL hoặc thực thi DDL để có schema theo mapping.
-2. **Validate:** đọc metadata database và đối chiếu với mapping, **không sửa schema**.
-3. **Update:** cố điều chỉnh schema hiện có theo mapping, nhưng **không phải một hệ thống database migration đầy đủ**.
+1. **Generate/create:** generate DDL or execute DDL to produce the schema according to the mapping.
+2. **Validate:** read database metadata and compare it against the mapping, **without modifying the schema**.
+3. **Update:** attempt to adjust the existing schema to match the mapping, though **it is not a full database migration system**.
 
-Bài học thuộc chương **Lược đồ và chuyển đổi** của module *Data Persistence Relational Access ORM Hibernate*. Nội dung trình bày trong ngữ cảnh Hibernate ORM 6.x, Jakarta Persistence và Spring Boot. Những câu SQL sinh ra chỉ là minh họa: kiểu cột, khóa, sequence, quoting và cách ALTER TABLE cụ thể phụ thuộc Hibernate version, database `Dialect` và JDBC driver.
+This lesson belongs to the **Schema and Migration** chapter of the *Data Persistence Relational Access ORM Hibernate* module. The content is presented in the context of Hibernate ORM 6.x, Jakarta Persistence, and Spring Boot. The generated SQL statements shown are illustrative only: exact column types, keys, sequences, quoting, and `ALTER TABLE` behavior depend on the Hibernate version, database `Dialect`, and JDBC driver.
 
-## 1. Schema được suy ra từ đâu?
+## 1. Where Is the Schema Inferred From?
 
-Hibernate xây một mô hình metadata từ các nguồn ánh xạ mà ứng dụng cung cấp, chẳng hạn:
+Hibernate builds a metadata model from the mapping sources provided by the application, such as:
 
-- Annotation Jakarta Persistence: `@Entity`, `@Table`, `@Id`, `@Column`, `@ManyToOne`, `@JoinColumn`, `@Embeddable`, v.v.
-- Annotation đặc thù của Hibernate khi dự án sử dụng.
-- File mapping XML nếu persistence unit có cấu hình.
-- Naming strategy, type mapping, custom converters, identifier generators và những thiết lập ORM liên quan.
-- Thông tin `Dialect` và các khả năng DDL của DBMS.
+- Jakarta Persistence annotations: `@Entity`, `@Table`, `@Id`, `@Column`, `@ManyToOne`, `@JoinColumn`, `@Embeddable`, etc.
+- Hibernate-specific annotations when used by the project.
+- XML mapping files if the persistence unit configures them.
+- Naming strategy, type mapping, custom converters, identifier generators, and related ORM settings.
+- `Dialect` information and the DDL capabilities of the DBMS.
 
-Sơ đồ khái niệm:
+Conceptual diagram:
 
 ~~~mermaid
 flowchart TD
-    A["Java entities và annotations"] --> M["Hibernate mapping metadata"]
+    A["Java entities and annotations"] --> M["Hibernate mapping metadata"]
     B["XML mappings / custom types"] --> M
-    C["Naming strategy và Dialect"] --> M
+    C["Naming strategy and Dialect"] --> M
     M --> D{"Schema-management action"}
-    D -->|create / create-only| E["Sinh và thực thi CREATE DDL"]
-    D -->|validate| F["Đọc database metadata để đối chiếu"]
-    D -->|update| G["Thử tạo hoặc điều chỉnh objects còn thiếu"]
-    D -->|drop / create-drop| H["DROP DDL theo action"]
-    M --> S["Xuất DDL thành script nếu cấu hình"]
+    D -->|create / create-only| E["Generate and execute CREATE DDL"]
+    D -->|validate| F["Read database metadata for comparison"]
+    D -->|update| G["Attempt to create or adjust missing objects"]
+    D -->|drop / create-drop| H["DROP DDL according to action"]
+    M --> S["Export DDL to script if configured"]
     E --> DB[("Database schema")]
     F --> DB
     G --> DB
     H --> DB
 ~~~
 
-**Metadata ORM không phải database migration history.** Nó mô tả schema mà phiên bản hiện tại của entity mapping mong đợi; nó không biết tại sao schema cũ khác, dữ liệu nào phải được chuyển đổi khi đổi kiểu, hay thay đổi nào đã được áp dụng ở từng môi trường.
+**ORM metadata is not database migration history.** It describes the schema expected by the current version of the entity mapping; it does not know why an older schema differs, what data must be transformed when changing types, or which changes have already been applied in each environment.
 
-## 2. Mô hình ví dụ: khách hàng và đơn hàng
+## 2. Example Model: Customer and PurchaseOrder
 
-Giả sử ứng dụng có hai entity `Customer` và `PurchaseOrder`.
+Suppose the application has two entities: `Customer` and `PurchaseOrder`.
 
 ### 2.1. Customer
 
@@ -150,24 +150,24 @@ public enum OrderStatus {
 }
 ~~~
 
-Mỗi `public` class/enum thuộc file Java riêng. Những ví dụ không trình bày đầy đủ constructors và domain methods vì bài học tập trung vào schema metadata.
+Each `public` class/enum belongs in its own Java file. The examples omit full constructors and domain methods because the lesson focuses on schema metadata.
 
-### 2.4. Hibernate có thể suy ra điều gì?
+### 2.4. What Can Hibernate Infer?
 
-| Mapping | Thông tin schema được suy ra |
+| Mapping | Inferred Schema Information |
 | --- | --- |
-| `@Table(name="customers")` | Bảng `customers` |
-| `@Id` và `IDENTITY` | Cột PK với cơ chế sinh ID phù hợp DBMS |
-| `@Column(nullable=false)` | Mong muốn ràng buộc NOT NULL |
-| `length=150` | Độ dài chuỗi theo JDBC/SQL type mapping |
-| `precision=14, scale=2` | Độ chính xác/thang đo của cột số |
-| `@UniqueConstraint` | Ràng buộc UNIQUE theo cột đã chọn |
-| `@Index` | Metadata đề nghị tạo index |
-| `@ManyToOne`/`@JoinColumn` | Cột FK `customer_id` và constraint nếu mapping cho phép |
-| `@Version` | Cột version cho optimistic locking |
-| `@Enumerated(EnumType.STRING)` | Giá trị enum được lưu theo mapping chuỗi |
+| `@Table(name="customers")` | `customers` table |
+| `@Id` and `IDENTITY` | PK column with DBMS-appropriate ID generation mechanism |
+| `@Column(nullable=false)` | Intended `NOT NULL` constraint |
+| `length=150` | String length according to JDBC/SQL type mapping |
+| `precision=14, scale=2` | Precision/scale of numeric column |
+| `@UniqueConstraint` | `UNIQUE` constraint on selected columns |
+| `@Index` | Metadata suggesting index creation |
+| `@ManyToOne`/`@JoinColumn` | FK column `customer_id` and constraint if mapping allows |
+| `@Version` | Version column for optimistic locking |
+| `@Enumerated(EnumType.STRING)` | Enum values stored using string mapping |
 
-SQL PostgreSQL minh họa (không phải output nguyên văn bắt buộc của Hibernate):
+Illustrative PostgreSQL SQL (not necessarily verbatim Hibernate output):
 
 ~~~sql
 create table customers (
@@ -194,272 +194,272 @@ create index idx_orders_customer
     on purchase_orders(customer_id);
 ~~~
 
-Ví dụ chỉ minh họa hình dạng DDL. Với Hibernate 6 và PostgreSQL, enum mapping có thể tạo column type/constraint khác tùy version và Dialect; `Instant` cũng có thể được render thành SQL temporal type khác. Muốn biết DDL thật, hãy sinh script bằng đúng Hibernate version/DBMS của ứng dụng.
+The example only illustrates the DDL shape. With Hibernate 6 and PostgreSQL, enum mapping may generate a different column type/constraint depending on the version and Dialect; `Instant` may also be rendered as a different SQL temporal type. To know the exact DDL, generate the script using the application's exact Hibernate version and DBMS.
 
-**Lưu ý:** `@ManyToOne(fetch = LAZY)` chỉ nói về thời điểm tải association khi đọc entity; nó không có nghĩa database được phép thiếu FK. Lazy fetching và database schema là hai vấn đề khác nhau.
+**Note:** `@ManyToOne(fetch = LAZY)` only specifies when the association is loaded when reading an entity; it does not mean the database is allowed to omit the FK. Lazy fetching and database schema are two separate concerns.
 
-## 3. Hibernate điều khiển schema bằng cách nào?
+## 3. How Does Hibernate Control the Schema?
 
-Một setting thường gặp là:
+A common setting is:
 
 ~~~properties
 hibernate.hbm2ddl.auto=validate
 ~~~
 
-Trong Spring Boot:
+In Spring Boot:
 
 ~~~properties
 spring.jpa.hibernate.ddl-auto=validate
 ~~~
 
-Về ý nghĩa, Spring Boot property `spring.jpa.hibernate.ddl-auto` là cách cấu hình Hibernate schema action theo tích hợp Spring Boot. Không nên cấu hình nhiều nguồn với giá trị mâu thuẫn rồi dựa vào thứ tự override ngầm.
+Conceptually, the Spring Boot property `spring.jpa.hibernate.ddl-auto` is how the Hibernate schema action is configured via Spring Boot integration. You should not configure multiple sources with conflicting values and rely on implicit override order.
 
-### 3.1. Bảng các action của Hibernate
+### 3.1. Table of Hibernate Actions
 
-| Giá trị `hibernate.hbm2ddl.auto` | Ý nghĩa chính | Rủi ro |
+| `hibernate.hbm2ddl.auto` Value | Primary Meaning | Risk |
 | --- | --- | --- |
-| `none` | Không thực hiện tác vụ schema tự động theo setting này | Schema phải do công cụ khác chuẩn bị |
-| `validate` | Đối chiếu mapping với schema hiện có, không tạo/sửa | Startup có thể thất bại khi schema lệch |
-| `update` | Thử điều chỉnh schema hiện có để gần mapping hơn | Không xử lý đầy đủ migration; có thể tạo DDL ngoài ý muốn |
-| `create-only` | Thực thi tạo schema objects, không chủ động drop trước theo action này | Có thể lỗi khi objects đã tồn tại |
-| `create` | Drop rồi tạo lại schema objects do Hibernate quản lý | **Mất dữ liệu** ở các objects được drop |
-| `create-drop` | Drop/tạo lúc khởi động, cố drop lúc đóng SessionFactory | **Mất dữ liệu** và cleanup không chắc khi crash |
-| `drop` | Thực thi drop schema objects do Hibernate quản lý | **Mất dữ liệu** |
+| `none` | Perform no automatic schema tasks via this setting | Schema must be prepared by another tool |
+| `validate` | Compare mapping with existing schema without creating/modifying | Startup may fail when schema diverges |
+| `update` | Attempt to adjust existing schema closer to mapping | Does not handle full migrations; may generate unintended DDL |
+| `create-only` | Execute creation of schema objects without proactively dropping first per this action | May fail if objects already exist |
+| `create` | Drop and recreate schema objects managed by Hibernate | **Data loss** on dropped objects |
+| `create-drop` | Drop/create on startup, attempt to drop when SessionFactory closes | **Data loss** and cleanup not guaranteed on crash |
+| `drop` | Execute dropping of schema objects managed by Hibernate | **Data loss** |
 
-Bảng mô tả các action của Hibernate ORM 6.x. Giá trị hỗ trợ chính xác cần kiểm tra tài liệu phiên bản đang dùng. Đặc biệt, **Hibernate `create` không có nghĩa “chỉ tạo những thứ còn thiếu”**: action này có thể drop schema trước khi tạo lại.
+The table describes actions in Hibernate ORM 6.x. Check the documentation for the exact version in use for supported values. In particular, **Hibernate `create` does not mean "create only what is missing"**: this action can drop the schema before recreating it.
 
-### 3.2. Không nhầm với Jakarta Persistence schema-generation action
+### 3.2. Do Not Confuse with Jakarta Persistence Schema-Generation Actions
 
-Jakarta Persistence định nghĩa property riêng như:
+Jakarta Persistence defines its own properties such as:
 
 ~~~properties
 jakarta.persistence.schema-generation.database.action=none
 ~~~
 
-Các giá trị tiêu chuẩn cho `database.action` gồm `none`, `create`, `drop` và `drop-and-create`. Chúng là **nhóm hành động chuẩn JPA**, không phải chuỗi value đồng nhất 1:1 với `hibernate.hbm2ddl.auto`.
+Standard values for `database.action` include `none`, `create`, `drop`, and `drop-and-create`. They are **standard JPA action names**, not a 1:1 identical value set with `hibernate.hbm2ddl.auto`.
 
-Ví dụ, trong JPA action `create` mang ý nghĩa tạo schema; trong Hibernate legacy setting `hibernate.hbm2ddl.auto=create` thường có hành vi drop-then-create. **Đừng trộn hai tên property chỉ dựa trên việc hai giá trị cùng viết là “create”.**
+For example, in JPA the `create` action means creating the schema; in the legacy Hibernate setting `hibernate.hbm2ddl.auto=create`, the behavior is typically drop-then-create. **Do not mix up the two property names just because both have a value spelled `"create"`.**
 
-Nếu dùng cả JPA-standard và Hibernate-specific schema settings, provider có thể áp dụng precedence theo đặc tả/implementation. Tốt nhất là dùng **một cơ chế cấu hình chính rõ ràng**, kiểm tra startup logs và DDL thực tế.
+If both JPA-standard and Hibernate-specific schema settings are used, the provider may apply precedence according to the specification or implementation. It is best to use **one clear primary configuration mechanism**, checking startup logs and actual DDL.
 
-## 4. Chế độ `none`: để công cụ khác sở hữu schema
+## 4. `none` Mode: Let Another Tool Own the Schema
 
-Ví dụ:
+Example:
 
 ~~~properties
 spring.jpa.hibernate.ddl-auto=none
 ~~~
 
-Hibernate không tự thực hiện schema create/update/validate qua action này. Ứng dụng kỳ vọng bảng, index, constraint và sequences đã tồn tại hoặc được chuẩn bị bằng cơ chế khác.
+Hibernate does not automatically perform schema create/update/validate through this action. The application expects tables, indexes, constraints, and sequences to already exist or be prepared by another mechanism.
 
-Cách này phù hợp khi:
+This approach is suitable when:
 
-- Schema được quản lý bởi Flyway/Liquibase hoặc database team.
-- Ứng dụng không có quyền DDL trong môi trường production.
-- Dự án muốn tự điều khiển migration riêng, không dùng ORM startup tooling.
-- Các khác biệt schema được kiểm tra bởi pipeline/health checks khác.
+- The schema is managed by Flyway/Liquibase or a database team.
+- The application does not have DDL privileges in the production environment.
+- The project wants to control migrations separately rather than using ORM startup tooling.
+- Schema differences are checked by other pipeline/health checks.
 
-**Hệ quả:** `none` không xác nhận schema đúng. Nếu bảng/cột thiếu, lỗi có thể xuất hiện khi chạy query thay vì khi khởi động. Vì vậy một lựa chọn thường có lợi cho ứng dụng dùng migration là `validate` thay cho `none`, nếu cơ chế validation hỗ trợ tốt mapping/DBMS và không tạo false failures không mong muốn.
+**Consequence:** `none` does not verify that the schema is correct. If a table or column is missing, errors may appear when running queries instead of at startup. Therefore, a commonly beneficial option for applications using migrations is `validate` instead of `none`, provided validation supports the mapping/DBMS well and does not produce unwanted false failures.
 
-## 5. Chế độ `create-only`: sinh bảng mà không drop trước
+## 5. `create-only` Mode: Generate Tables Without Dropping First
 
 ~~~properties
 hibernate.hbm2ddl.auto=create-only
 ~~~
 
-Hibernate cố thực thi CREATE DDL cho các schema objects được metadata mô tả, mà không chủ động chạy chuỗi DROP như action `create`.
+Hibernate attempts to execute CREATE DDL for the schema objects described by metadata, without proactively running a DROP sequence as the `create` action does.
 
-Điều này không đồng nghĩa cơ chế “nếu thiếu thì tạo, nếu đã có thì giữ nguyên” hoàn chỉnh:
+This is not equivalent to a complete "create if missing, keep if already present" mechanism:
 
-- Nếu bảng `customers` đã tồn tại, `CREATE TABLE customers` có thể thất bại.
-- Nếu constraints/indexes tồn tại với tên khác, có thể phát sinh conflict.
-- Khả năng dùng `IF NOT EXISTS` hoặc xử lý lỗi có thể phụ thuộc Dialect/settings.
-- Cấu trúc schema cũ không được đối chiếu đầy đủ chỉ vì CREATE được yêu cầu.
+- If the `customers` table already exists, `CREATE TABLE customers` may fail.
+- If constraints/indexes exist with different names, conflicts may arise.
+- Whether `IF NOT EXISTS` is used or how errors are handled may depend on Dialect/settings.
+- The existing schema structure is not thoroughly reconciled just because CREATE is requested.
 
-Dùng cho môi trường trống, bootstrap lần đầu hoặc thử sinh DDL có kiểm soát. Không dùng như công cụ migration idempotent cho hệ thống đang hoạt động.
+Use it for empty environments, initial bootstrapping, or controlled DDL generation trials. Do not use it as an idempotent migration tool for a running system.
 
-## 6. Chế độ `create`: tạo lại schema từ đầu
+## 6. `create` Mode: Recreate the Schema from Scratch
 
 ~~~properties
 spring.jpa.hibernate.ddl-auto=create
 ~~~
 
-Với Hibernate action này, database schema objects thuộc phạm vi quản lý có thể bị **drop rồi create lại** khi SessionFactory khởi động.
+With this Hibernate action, managed database schema objects may be **dropped and recreated** when the SessionFactory starts.
 
-Một chuỗi thao tác khái quát:
+A general sequence of operations:
 
 ~~~text
-Ứng dụng khởi động
+Application starts
     ↓
-Đọc mapping metadata
+Read mapping metadata
     ↓
-DROP các tables/sequences/constraints thuộc mapping (theo khả năng tool)
+DROP mapped tables/sequences/constraints (per tool capability)
     ↓
 CREATE tables, indexes, FKs...
     ↓
-Ứng dụng bắt đầu dùng schema mới
+Application starts using the new schema
 ~~~
 
-### 6.1. Mục đích phù hợp
+### 6.1. Appropriate Purposes
 
-- Ví dụ học ORM.
-- Test đơn giản trên database dùng riêng.
-- Môi trường phát triển có dữ liệu **có thể xóa toàn bộ**.
-- Tạo baseline schema trong database tạm.
+- Learning ORM examples.
+- Simple tests against a dedicated database.
+- Development environments with data that **can be completely discarded**.
+- Creating a baseline schema in a temporary database.
 
-### 6.2. Điều nguy hiểm nhất
+### 6.2. The Greatest Danger
 
-Nếu trỏ nhầm datasource vào database dùng chung hoặc production, `create` có thể xóa dữ liệu ở những tables Hibernate drop. Một biến môi trường hoặc profile sai đủ gây sự cố nghiêm trọng.
+If a datasource is accidentally pointed to a shared or production database, `create` can wipe data in the tables Hibernate drops. A single wrong environment variable or profile is enough to cause a severe incident.
 
-Không chỉ cần kiểm tra file config. Hãy thiết kế phân quyền DB:
+Checking config files alone is not enough. Design DB privileges properly:
 
-- Ứng dụng production không cần `DROP TABLE`/`CREATE TABLE` nên không được cấp quyền DDL.
-- Migration account có quyền DDL riêng và được vận hành qua pipeline kiểm soát.
-- Test/development dùng database/schema cô lập.
-- Cấu hình profiles được review và có safeguard ở startup/deployment.
+- Production applications do not need `DROP TABLE`/`CREATE TABLE`, so they should not be granted DDL privileges.
+- A migration account has separate DDL privileges and operates through a controlled pipeline.
+- Test/development uses isolated databases/schemas.
+- Profile configurations are reviewed and have safeguards at startup/deployment.
 
-**Không áp dụng `create` vào database cần giữ dữ liệu.**
+**Never apply `create` to a database whose data must be preserved.**
 
-## 7. Chế độ `create-drop`: thường dùng cho test ngắn
+## 7. `create-drop` Mode: Commonly Used for Short-Lived Tests
 
 ~~~properties
 spring.jpa.hibernate.ddl-auto=create-drop
 ~~~
 
-Hibernate tạo schema khi khởi động và cố drop các schema objects khi đóng SessionFactory/EntityManagerFactory đúng vòng đời.
+Hibernate creates the schema at startup and attempts to drop the schema objects when the SessionFactory/EntityManagerFactory closes cleanly according to its lifecycle.
 
-Điều này hữu ích cho integration tests chạy database riêng:
+This is useful for integration tests running against a dedicated database:
 
 ~~~text
 Test application context starts
-    → tạo schema mới
+    → create fresh schema
 
-Các test đọc/ghi rows
-    → chạy nghiệp vụ
+Tests read/write rows
+    → run business logic
 
-Test context closes bình thường
-    → cố drop schema
+Test context closes normally
+    → attempt to drop schema
 ~~~
 
-Nhưng cần hiểu giới hạn:
+However, you must understand its limitations:
 
-- **Không bảo đảm cleanup khi tiến trình crash hoặc bị kill**.
-- Khi có nhiều application instances trỏ cùng schema, các instances có thể phá schema của nhau.
-- Test data bị xóa theo vòng đời schema.
-- Restart ứng dụng có thể làm mất toàn bộ rows đã tạo trong phiên trước.
-- Nếu test dùng database chia sẻ, action này vẫn có thể rất nguy hiểm.
+- **Cleanup is not guaranteed if the process crashes or is killed**.
+- When multiple application instances point to the same schema, instances can destroy each other's schemas.
+- Test data is wiped with the schema lifecycle.
+- Restarting the application can lose all rows created in the previous session.
+- If tests use a shared database, this action can still be very dangerous.
 
-Trong một số framework test, application context được cache giữa nhiều tests, nên thời điểm `create-drop` thực sự drop là khi factory/context đóng, **không nhất thiết sau từng test method**.
+In some test frameworks, the application context is cached across multiple tests, so `create-drop` actually drops when the factory/context closes, **not necessarily after every test method**.
 
-## 8. Chế độ `validate`: so sánh mapping với schema hiện có
+## 8. `validate` Mode: Compare Mapping Against Existing Schema
 
 ~~~properties
 spring.jpa.hibernate.ddl-auto=validate
 ~~~
 
-Hibernate khởi tạo metadata ORM, truy vấn metadata database qua JDBC và kiểm tra các phần mapping mà schema validator hỗ trợ.
+Hibernate initializes ORM metadata, queries database metadata via JDBC, and checks the mapping parts supported by the schema validator.
 
-Nếu entity `PurchaseOrder` yêu cầu bảng `purchase_orders` nhưng bảng không tồn tại, startup có thể thất bại với lỗi đại loại:
+If the `PurchaseOrder` entity requires the `purchase_orders` table but the table does not exist, startup may fail with an error such as:
 
 ~~~text
 Schema-validation: missing table [purchase_orders]
 ~~~
 
-Nếu bảng có nhưng cột `total_amount` thiếu:
+If the table exists but the `total_amount` column is missing:
 
 ~~~text
 Schema-validation: missing column [total_amount]
 ~~~
 
-Nếu kiểu SQL của cột không tương thích với mapping:
+If the column's SQL type is incompatible with the mapping:
 
 ~~~text
 Schema-validation: wrong column type encountered ...
 ~~~
 
-Đây là minh họa nhóm lỗi, không phải cam kết thông báo chính xác ở mọi phiên bản.
+These illustrate error categories, not guaranteed exact message text across all versions.
 
-### 8.1. Validate KHÔNG cập nhật schema
+### 8.1. Validate Does NOT Update the Schema
 
-`validate` chỉ đối chiếu. Nó không thêm cột, thay datatype, tạo index hoặc sửa constraint.
+`validate` only compares. It does not add columns, change datatypes, create indexes, or fix constraints.
 
-Ví dụ mapping mới thêm:
+For example, if the mapping adds:
 
 ~~~java
 @Column(name = "customer_note", length = 500)
 private String customerNote;
 ~~~
 
-nhưng database chưa có cột, `validate` có thể báo schema thiếu cột. Ứng dụng phải dùng migration hoặc một thao tác DDL khác để thêm cột rồi mới xác thực lại.
+but the database does not yet have the column, `validate` may report a missing column in the schema. The application must use a migration or another DDL operation to add the column before re-validating.
 
-### 8.2. Những gì validator thường kiểm tra
+### 8.2. What the Validator Typically Checks
 
-Tùy Hibernate version/Dialect/JDBC metadata, schema validation thường tập trung vào các thành phần như:
+Depending on the Hibernate version, Dialect, and JDBC metadata, schema validation typically focuses on items such as:
 
-- Bảng hoặc view tương ứng mapping có tồn tại không.
-- Những columns được yêu cầu có tồn tại không.
-- JDBC/SQL column types có tương thích theo tiêu chí validator không.
-- Một số schema objects bổ sung, chẳng hạn sequences và các đặc tính liên quan identifier generators, nếu validator/version hỗ trợ.
+- Whether the table or view corresponding to the mapping exists.
+- Whether the required columns exist.
+- Whether JDBC/SQL column types are compatible according to the validator's criteria.
+- Some additional schema objects, such as sequences and properties related to identifier generators, if supported by the validator/version.
 
-Không nên khẳng định mọi property của mọi schema object đều được kiểm tra giống nhau.
+Do not assume every property of every schema object is checked identically.
 
-### 8.3. Những gì validate không bảo đảm
+### 8.3. What Validate Does Not Guarantee
 
-Schema validation **không phải schema diff/migration auditor toàn diện**. Nó không đảm bảo phát hiện đầy đủ:
+Schema validation **is not a comprehensive schema diff/migration auditor**. It does not guarantee detection of:
 
-- Mọi khác biệt nullability, default expression hoặc column comment.
-- Toàn bộ FK/UNIQUE/CHECK/index definitions và index ordering.
-- Thay đổi collation, character set, partitioning hoặc tablespace.
-- Mọi khác biệt precision/scale, enum constraints hoặc type aliases giữa các Dialects.
-- Trigger, stored procedure, policy, grant/role, row-level security.
-- Dữ liệu vi phạm logic nghiệp vụ hoặc quan hệ dữ liệu bị hỏng.
-- Migration nào đã chạy, checksum nào được áp dụng.
-- Index có đang được optimizer sử dụng hay không.
-- Schema có đáp ứng yêu cầu hiệu năng/locking khi traffic tăng không.
+- Every difference in nullability, default expressions, or column comments.
+- All FK/UNIQUE/CHECK/index definitions and index ordering.
+- Changes in collation, character set, partitioning, or tablespace.
+- All differences in precision/scale, enum constraints, or type aliases across Dialects.
+- Triggers, stored procedures, policies, grants/roles, or row-level security.
+- Data violating business logic or corrupted data relationships.
+- Which migrations have run or which checksums were applied.
+- Whether an index is actually being used by the optimizer.
+- Whether the schema meets performance/locking requirements as traffic grows.
 
-Do đó “Hibernate validate thành công” chỉ nói rằng **những phần nó biết kiểm tra** khớp đủ để khởi động theo validator hiện tại. Nó không thay thế integration tests, constraints và quy trình quản lý schema.
+Therefore, "Hibernate validate succeeded" only means that **the parts it knows how to check** match well enough to start up under the current validator. It does not replace integration tests, constraints, and schema management processes.
 
-### 8.4. Trường hợp validator báo khác dù schema dùng được
+### 8.4. When the Validator Reports a Mismatch Even Though the Schema Works
 
-DBMS và JDBC drivers có thể biểu diễn datatype dưới nhiều tên hoặc type codes khác nhau. Ví dụ `VARCHAR`/`TEXT`, temporal types, enum native types, JSON types hoặc numeric aliases. Nếu validation báo mismatch, cần đối chiếu:
+DBMSs and JDBC drivers may represent datatypes under different names or type codes—for example `VARCHAR`/`TEXT`, temporal types, native enum types, JSON types, or numeric aliases. If validation reports a mismatch, compare:
 
-1. Java attribute và annotation mapping.
+1. Java attribute and mapping annotations.
 2. Hibernate `JdbcType`/`Dialect`.
-3. DB column type thật.
-4. JDBC `DatabaseMetaData` trả về type nào.
+3. Actual DB column type.
+4. Which type JDBC `DatabaseMetaData` returns.
 5. Hibernate/driver versions.
 
-Không nên tắt validate vĩnh viễn chỉ để giấu một mismatch thực sự. Nhưng cũng không ép DB migration sai để chiều lòng một validator không nhận ra các kiểu tương đương; cần giải quyết mapping/version hoặc chọn cơ chế kiểm tra phù hợp.
+Do not disable validation permanently just to hide a real mismatch. Equally, do not force an incorrect DB migration just to appease a validator that fails to recognize equivalent types; resolve the mapping/version issue or choose an appropriate verification mechanism.
 
-## 9. Chế độ `update`: tiện cho thử nghiệm nhưng không phải migration framework
+## 9. `update` Mode: Convenient for Prototyping, Not a Migration Framework
 
 ~~~properties
 spring.jpa.hibernate.ddl-auto=update
 ~~~
 
-Hibernate so sánh metadata với database hiện có và cố áp DDL để những objects cần thiết xuất hiện. Ví dụ entity mới có thể dẫn đến tạo bảng; field mới có thể dẫn đến `ALTER TABLE ... ADD COLUMN` theo khả năng dialect.
+Hibernate compares metadata with the existing database and attempts to apply DDL so the required objects appear. For instance, a new entity may lead to table creation; a new field may lead to `ALTER TABLE ... ADD COLUMN` depending on dialect capabilities.
 
-Mô phỏng đơn giản:
+Simple illustration:
 
 ~~~text
-Mapping cũ:
+Old mapping:
   Product(id, name)
 
-Schema cũ:
+Old schema:
   products(id, name)
 
-Mapping mới:
+New mapping:
   Product(id, name, sku)
 
-Update có thể cố thực thi:
+Update may attempt to execute:
   ALTER TABLE products ADD COLUMN sku ...
 ~~~
 
-Tuy nhiên `update` không biết sự tiến hóa nghiệp vụ của schema. Nếu developer **đổi tên field** từ `name` thành `displayName`, Hibernate có thể xem đây là cột cũ dư và cột mới thiếu, không tự suy ra thao tác `RENAME COLUMN`. Kết quả có thể là thêm cột mới, bỏ lại dữ liệu trong cột cũ.
+However, `update` does not understand the business evolution of the schema. If a developer **renames a field** from `name` to `displayName`, Hibernate may see this as an extra old column and a missing new column, without automatically inferring a `RENAME COLUMN` operation. The result may be adding a new column while leaving data behind in the old column.
 
-### 9.1. Ví dụ đổi tên gây lỗi logic
+### 9.1. Example of a Rename Causing a Logic Bug
 
-Ban đầu:
+Initially:
 
 ~~~java
 @Column(name = "phone_number")
@@ -472,74 +472,74 @@ Schema:
 customers(phone_number varchar(30))
 ~~~
 
-Sau refactor:
+After refactoring:
 
 ~~~java
 @Column(name = "contact_number")
 private String contactNumber;
 ~~~
 
-Nếu dùng `update`, tool có thể tạo `contact_number` nhưng **không di chuyển dữ liệu** từ `phone_number`. Ứng dụng đọc field mới sẽ thấy null hoặc default không đúng nghiệp vụ.
+If `update` is used, the tool may create `contact_number` but **will not migrate data** from `phone_number`. The application reading the new field will see null or a business-incorrect default.
 
-Migration đúng khi cần đổi tên có thể là:
+A proper migration when renaming is needed might be:
 
 ~~~sql
 alter table customers
     rename column phone_number to contact_number;
 ~~~
 
-Cú pháp chính xác phụ thuộc DBMS. Migration này phải được version hóa và kiểm thử để bảo đảm bảo toàn dữ liệu.
+The exact syntax depends on the DBMS. This migration must be versioned and tested to ensure data preservation.
 
-### 9.2. Những thay đổi update không xử lý đáng tin cậy
+### 9.2. Changes `update` Cannot Handle Reliably
 
-| Thay đổi | Vì sao không nên giao toàn bộ cho `update` |
+| Change | Why It Should Not Be Entrusted Entirely to `update` |
 | --- | --- |
-| Rename column/table | Metadata mới không nói cột nào là tên cũ |
-| Drop cột không dùng | Tool không nên tự xóa dữ liệu do mapping bỏ field |
-| Đổi type từ string sang integer | Cần kiểm tra và chuyển đổi dữ liệu |
-| Thêm NOT NULL vào cột đã có null | Cần backfill dữ liệu và kiểm soát lock |
-| Chia/gộp bảng | Cần copy dữ liệu, mapping mới và kế hoạch chuyển đổi |
-| Thay đổi khóa chính/foreign key | Có thể ảnh hưởng toàn bộ quan hệ dữ liệu |
-| Đổi enum lưu STRING sang ORDINAL | Giá trị DB cần chuyển đổi có ý nghĩa |
-| Sửa constraint UNIQUE | Cần dọn dữ liệu trùng trước |
-| Chỉnh index lớn ở production | Cần cân nhắc lock, online/concurrent index, window triển khai |
-| Thay đổi partitioning | Liên quan di chuyển rows và vận hành DB |
-| Thay đổi timezone/temporal semantics | Không thể suy ra ý định nghiệp vụ từ kiểu Java |
+| Rename column/table | New metadata does not state which column had the old name |
+| Drop unused column | Tool should not automatically delete data just because mapping dropped a field |
+| Change type from string to integer | Requires data validation and conversion |
+| Add `NOT NULL` to a column that already has nulls | Requires data backfill and lock control |
+| Split/merge tables | Requires copying data, new mappings, and a transition plan |
+| Change primary key/foreign key | Can impact all data relationships |
+| Change enum stored as `STRING` to `ORDINAL` | DB values need meaningful conversion |
+| Modify `UNIQUE` constraint | Must clean up duplicate data first |
+| Adjust large index in production | Must consider locks, online/concurrent index, and deployment window |
+| Change partitioning | Involves moving rows and DB operations |
+| Change timezone/temporal semantics | Business intent cannot be inferred from Java types |
 
-`update` có thể làm một số `ALTER` trong những tình huống cụ thể, nhưng phạm vi/độ an toàn tùy DBMS và Hibernate version. Không lấy việc nó thêm một cột thành công trong local dev làm bằng chứng nó quản lý an toàn mọi thay đổi schema production.
+`update` can perform certain `ALTER` statements in specific scenarios, but its scope and safety depend on the DBMS and Hibernate version. Do not treat adding a column successfully in local dev as proof that it safely manages all production schema changes.
 
-### 9.3. DDL có thể không transactional
+### 9.3. DDL May Not Be Transactional
 
-Nhiều DBMS có quy tắc transaction khác nhau với DDL. Có DBMS hỗ trợ transactional DDL cho nhiều câu lệnh; có DBMS implicit commit hoặc hạn chế rollback đối với một số thao tác.
+Many DBMSs have different transaction rules for DDL. Some DBMSs support transactional DDL for many statements; others perform implicit commits or restrict rollback for certain operations.
 
-Nếu `update` chạy một loạt DDL rồi lỗi ở giữa, schema có thể ở trạng thái **thay đổi một phần**. Không giả định rollback Java transaction sẽ khôi phục toàn bộ schema.
+If `update` runs a series of DDL statements and fails midway, the schema can end up in a **partially modified** state. Do not assume a Java transaction rollback will restore the entire schema.
 
-### 9.4. Update có thể làm startup phụ thuộc quyền DDL
+### 9.4. `update` Can Make Startup Depend on DDL Privileges
 
-Nếu Hibernate dùng `update` ở startup, database user của ứng dụng phải được cấp các quyền DDL cần thiết. Điều này mở rộng quyền của runtime application vượt nhu cầu thông thường. Trong production, thường muốn **application account chỉ có quyền DML cần thiết**, còn DDL do migration pipeline/role riêng xử lý.
+If Hibernate uses `update` at startup, the application's database user must be granted the necessary DDL privileges. This expands the runtime application's privileges beyond normal operational needs. In production, you generally want the **application account to have only the required DML privileges**, while DDL is handled by a separate migration pipeline/role.
 
-## 10. Khi nào dùng action nào?
+## 10. When to Use Which Action?
 
-| Môi trường/tình huống | Action thường phù hợp | Lý do |
+| Environment/Scenario | Typically Suitable Action | Reason |
 | --- | --- | --- |
-| Demo học Hibernate trên DB tạm | `create` hoặc `create-drop` | Tạo schema nhanh, dữ liệu có thể bỏ |
-| Test tự động với DB cô lập | `create-drop` hoặc migration + `validate` | Chạy lặp lại trong môi trường kiểm soát |
-| Dev prototype còn thay mapping liên tục | `update` có thể thuận tiện trong giai đoạn ngắn | Không cần viết migration cho dữ liệu có thể bỏ |
-| Dev nhóm với DB có dữ liệu muốn giữ | Migration + `validate` | Mọi người có cùng lịch sử schema |
-| Staging trước release | Migration + `validate` | Diễn tập chính xác đường triển khai |
-| Production | Migration versioned + `validate` hoặc `none` | Tránh Hibernate tự thay schema lúc startup |
-| DBA quản lý schema riêng | `validate` nếu tương thích | ORM chỉ kiểm tra yêu cầu tối thiểu |
-| Xuất DDL để review, chưa áp vào DB | JPA scripts action hoặc Hibernate schema tooling | Không sửa DB trực tiếp |
+| Learning Hibernate demo on a temporary DB | `create` or `create-drop` | Fast schema creation; data is disposable |
+| Automated tests with an isolated DB | `create-drop` or migration + `validate` | Repeatable runs in a controlled environment |
+| Dev prototype with constantly changing mappings | `update` can be convenient for a short phase | No need to write migrations for disposable data |
+| Team dev with a DB containing data to keep | Migration + `validate` | Everyone shares the same schema history |
+| Staging before release | Migration + `validate` | Rehearses the exact deployment path |
+| Production | Versioned migration + `validate` or `none` | Prevents Hibernate from altering schema at startup |
+| DBA manages schema separately | `validate` if compatible | ORM only checks minimum requirements |
+| Export DDL for review without applying to DB | JPA scripts action or Hibernate schema tooling | Does not modify the DB directly |
 
-Đây là hướng dẫn lựa chọn, không phải quy tắc tuyệt đối. Các tổ chức có quy trình riêng, nhưng **không nên bật hành động phá schema hoặc auto-update trong production chỉ để giảm thao tác quản lý migration**.
+This is a selection guideline, not an absolute rule. Organizations have their own workflows, but **destructive actions or auto-update should not be enabled in production merely to reduce migration management effort**.
 
-## 11. Jakarta Persistence schema generation
+## 11. Jakarta Persistence Schema Generation
 
-Jakarta Persistence cung cấp nhóm properties để cấu hình schema generation. Nhóm này tách việc **tác động tới database** khỏi việc **ghi ra script**.
+Jakarta Persistence provides a group of properties for configuring schema generation. This group separates **acting on the database** from **writing to scripts**.
 
-### 11.1. Database action
+### 11.1. Database Action
 
-Ví dụ trong `persistence.xml`:
+Example in `persistence.xml`:
 
 ~~~xml
 <persistence xmlns="https://jakarta.ee/xml/ns/persistence"
@@ -554,18 +554,18 @@ Ví dụ trong `persistence.xml`:
 </persistence>
 ~~~
 
-Property `database.action` có thể chỉ định hoạt động trên DB theo chuẩn JPA:
+The `database.action` property can specify database actions according to the JPA standard:
 
-- `none`: không tác động schema.
-- `create`: tạo database objects từ nguồn đã cấu hình.
-- `drop`: drop những objects theo action.
-- `drop-and-create`: drop trước rồi tạo mới.
+- `none`: do not modify the schema.
+- `create`: create database objects from the configured source.
+- `drop`: drop objects according to the action.
+- `drop-and-create`: drop first, then create anew.
 
-Cách JPA action `create` khác Hibernate setting `hibernate.hbm2ddl.auto=create` là lý do cần đọc đúng **tên đầy đủ của property** khi xem config.
+The difference between the JPA `create` action and the Hibernate setting `hibernate.hbm2ddl.auto=create` is why you must read the **full property name** when inspecting configurations.
 
-### 11.2. Tách script generation khỏi database action
+### 11.2. Separating Script Generation from Database Action
 
-Bạn có thể muốn xem trước DDL mà **không chạy trên database**:
+You may want to preview DDL **without running it against the database**:
 
 ~~~xml
 <persistence xmlns="https://jakarta.ee/xml/ns/persistence"
@@ -600,127 +600,127 @@ Bạn có thể muốn xem trước DDL mà **không chạy trên database**:
 </persistence>
 ~~~
 
-Ý tưởng:
+The idea:
 
-- `database.action=none`: không áp DDL trực tiếp lên database theo nhóm standard properties này.
-- `scripts.action=drop-and-create`: tạo script cho thao tác drop và create.
-- `create-target`/`drop-target`: đích ghi script.
-- `create-source=metadata`/`drop-source=metadata`: lấy DDL từ mapping metadata.
+- `database.action=none`: do not apply DDL directly to the database via this standard property group.
+- `scripts.action=drop-and-create`: generate scripts for drop and create operations.
+- `create-target`/`drop-target`: destinations for writing scripts.
+- `create-source=metadata`/`drop-source=metadata`: derive DDL from mapping metadata.
 
-Đường dẫn target phải được cấp quyền ghi, thư mục cha tồn tại theo cấu hình build/runtime, và provider thực sự chạy schema generation. Ví dụ output path chỉ là minh họa; không giả định mọi môi trường sử dụng cùng working directory.
+The target paths must have write permissions, parent directories must exist per build/runtime configuration, and the provider must actually execute schema generation. Example output paths are illustrative; do not assume all environments use the same working directory.
 
-### 11.3. Các nguồn tạo schema
+### 11.3. Schema Creation Sources
 
-Jakarta Persistence schema-generation properties hỗ trợ chọn nguồn, ví dụ:
+Jakarta Persistence schema-generation properties support selecting sources, for example:
 
-- `metadata`: từ ORM mapping metadata.
-- `script`: từ DDL script được chỉ định.
-- `metadata-then-script`: thực hiện metadata trước rồi script.
-- `script-then-metadata`: thực hiện script trước rồi metadata.
+- `metadata`: from ORM mapping metadata.
+- `script`: from the specified DDL script.
+- `metadata-then-script`: execute metadata first, then script.
+- `script-then-metadata`: execute script first, then metadata.
 
-Khi dùng script source, cấu hình các properties tương ứng như:
+When using a script source, configure the corresponding properties such as:
 
 ~~~properties
 jakarta.persistence.schema-generation.create-source=script
 jakarta.persistence.schema-generation.create-script-source=META-INF/create-schema.sql
 ~~~
 
-Khi drop từ script, dùng `drop-source` và `drop-script-source` phù hợp. Các đường dẫn/URL phải được provider giải quyết được; hãy kiểm tra khả năng đọc tài nguyên theo cách đóng gói JAR/classpath và version JPA tương ứng.
+When dropping from a script, use `drop-source` and `drop-script-source` accordingly. Paths/URLs must be resolvable by the provider; verify resource readability based on JAR/classpath packaging and the corresponding JPA version.
 
-Việc sinh DDL thành file là một **đầu ra kỹ thuật**, không tự biến file ấy thành migration idempotent, có rollback hoặc được kiểm thử dữ liệu production.
+Generating DDL into a file is a **technical output**; it does not automatically make that file an idempotent migration with rollback capability or production data testing.
 
-### 11.4. SQL load scripts và dữ liệu seed
+### 11.4. SQL Load Scripts and Seed Data
 
-Schema generation có thể đi kèm nạp SQL seed. Jakarta Persistence có property `jakarta.persistence.sql-load-script-source`; Hibernate cũng có các cơ chế như `import.sql` hoặc import-files theo cấu hình/provider.
+Schema generation can be paired with SQL seed loading. Jakarta Persistence has the `jakarta.persistence.sql-load-script-source` property; Hibernate also has mechanisms like `import.sql` or import-files depending on configuration/provider.
 
-Phân biệt rõ:
+Distinguish clearly:
 
-- **DDL:** tạo/đổi bảng, index, constraints.
-- **Seed DML:** INSERT dữ liệu tham chiếu/test.
-- **Migration:** biến đổi cả schema và dữ liệu từ phiên bản cũ sang phiên bản mới.
+- **DDL:** create/alter tables, indexes, constraints.
+- **Seed DML:** `INSERT` reference/test data.
+- **Migration:** transform both schema and data from an old version to a new version.
 
-Không để test seed script chạy tự động trong production chỉ vì nó nằm trên classpath. Tránh INSERT trùng khi startup nhiều lần và xác định rõ script chỉ được thực thi ở action nào.
+Do not let a test seed script run automatically in production just because it is on the classpath. Avoid duplicate `INSERT`s across repeated startups and explicitly define which action triggers script execution.
 
-## 12. Spring Boot và cấu hình profile
+## 12. Spring Boot and Profile Configuration
 
-Trong Spring Boot, một cấu hình phát triển có thể là:
+In Spring Boot, a development configuration might be:
 
 ~~~properties
 # application-dev.properties
 spring.jpa.hibernate.ddl-auto=update
 ~~~
 
-Một cấu hình integration test dùng DB tạm có thể là:
+An integration test configuration using a temporary DB might be:
 
 ~~~properties
 # application-test.properties
 spring.jpa.hibernate.ddl-auto=create-drop
 ~~~
 
-Một cấu hình production có migration versioned có thể là:
+A production configuration with versioned migrations might be:
 
 ~~~properties
 # application-prod.properties
 spring.jpa.hibernate.ddl-auto=validate
 ~~~
 
-Đây là ví dụ profiles. Không copy nguyên mẫu khi không biết Spring Boot version, datasource và Flyway/Liquibase integration đang chạy. Một số mặc định của Spring Boot khác nhau giữa embedded database và database bên ngoài; **nên đặt giá trị tường minh** để tránh dựa vào default khó nhận biết.
+These are example profiles. Do not copy them verbatim without knowing the Spring Boot version, datasource, and Flyway/Liquibase integration in use. Some Spring Boot defaults differ between embedded databases and external databases; **set explicit values** to avoid relying on hard-to-spot defaults.
 
-### 12.1. Chọn một nguồn cấu hình
+### 12.1. Choose One Configuration Source
 
-Có thể gặp cả hai:
+You may encounter both:
 
 ~~~properties
 spring.jpa.hibernate.ddl-auto=validate
 spring.jpa.properties.hibernate.hbm2ddl.auto=update
 ~~~
 
-Đây là cấu hình mâu thuẫn về ý định. Thay vì đoán property nào thắng, xóa một nguồn, giữ một setting rõ ràng và xác nhận action thực tế qua startup logs. Trong dự án dùng JPA standard database action, cũng cần tránh set thêm Hibernate action khác mà không có chủ đích.
+This is a configuration with conflicting intent. Rather than guessing which property wins, remove one source, keep one clear setting, and confirm the actual action via startup logs. In projects using JPA standard database actions, also avoid setting another Hibernate action unintentionally.
 
-### 12.2. Không nhầm schema action với SQL logging
+### 12.2. Do Not Confuse Schema Action with SQL Logging
 
 ~~~properties
 spring.jpa.show-sql=true
 spring.jpa.hibernate.ddl-auto=validate
 ~~~
 
-`show-sql` kiểm soát việc hiển thị SQL trong một cách logging, không phải lệnh tạo bảng. Ngược lại, `ddl-auto=update` không có nghĩa ứng dụng tự bật logging. Nếu cần quan sát, cấu hình logger/Hibernate statistics riêng.
+`show-sql` controls SQL display as a form of logging, not table creation commands. Conversely, `ddl-auto=update` does not mean the application automatically enables logging. If visibility is needed, configure loggers/Hibernate statistics separately.
 
-### 12.3. Flyway/Liquibase chạy trước khi validate
+### 12.3. Flyway/Liquibase Runs Before Validate
 
-Trong ứng dụng Spring Boot quản lý migration, thông thường startup sequence có thể được thiết kế theo hướng:
+In a Spring Boot application managing migrations, the startup sequence is typically designed along these lines:
 
 ~~~text
-Khởi động datasource
+Initialize datasource
     ↓
-Flyway/Liquibase áp các migrations còn thiếu
+Flyway/Liquibase applies missing migrations
     ↓
 EntityManagerFactory / Hibernate metadata bootstrap
     ↓
-Hibernate validate schema đã được cập nhật
+Hibernate validates the updated schema
     ↓
-Ứng dụng bắt đầu phục vụ traffic
+Application starts serving traffic
 ~~~
 
-Thứ tự thực tế phụ thuộc autoconfiguration và dependency graph của dự án. Nếu Hibernate validate chạy **trước** khi migration hoàn thành, startup có thể báo thiếu cột dù migration chuẩn bị tạo nó. Cần thiết lập dependency/order rõ thay vì tắt validation để che vấn đề khởi động.
+The actual order depends on autoconfiguration and the project's dependency graph. If Hibernate validation runs **before** migrations complete, startup may report a missing column even though the migration is about to create it. Establish clear dependencies/ordering rather than disabling validation to mask startup issues.
 
-## 13. Ví dụ tiến hóa schema đúng cách
+## 13. Example of Proper Schema Evolution
 
-Giả sử phiên bản V1 có entity Customer với cột email:
+Suppose version V1 has a Customer entity with an email column:
 
 ~~~java
 @Column(name = "email", nullable = false)
 private String email;
 ~~~
 
-Phiên bản V2 bổ sung số điện thoại đã chuẩn hóa:
+Version V2 adds a normalized phone number:
 
 ~~~java
 @Column(name = "normalized_phone", length = 30)
 private String normalizedPhone;
 ~~~
 
-Một migration versioned:
+A versioned migration:
 
 ~~~sql
 -- V2__add_normalized_phone.sql
@@ -728,68 +728,68 @@ alter table customers
     add column normalized_phone varchar(30);
 ~~~
 
-Sau đó Hibernate `validate` giúp phát hiện liệu môi trường đã có cột cần thiết hay chưa.
+Afterward, Hibernate `validate` helps detect whether an environment already has the required column.
 
-### 13.1. Thay đổi cần backfill
+### 13.1. Changes Requiring Backfill
 
-Giả sử sau một thời gian muốn cột `normalized_phone` là NOT NULL. Nếu dữ liệu cũ có hàng chưa có giá trị, không thể chỉ đổi:
+Suppose after some time you want the `normalized_phone` column to be `NOT NULL`. If legacy data has rows without a value, you cannot simply change:
 
 ~~~java
 @Column(name = "normalized_phone", nullable = false)
 private String normalizedPhone;
 ~~~
 
-rồi hy vọng Hibernate `update` tự chọn số điện thoại phù hợp cho mọi customer.
+and hope Hibernate `update` automatically picks an appropriate phone number for every customer.
 
-Một quy trình **expand → backfill → enforce**:
+An **expand → backfill → enforce** workflow:
 
-1. **Expand:** thêm cột nullable.
-2. **Deploy code tương thích:** code mới ghi cột normalized phone khi có dữ liệu.
-3. **Backfill:** chuyển đổi/cập nhật dữ liệu cũ theo quy tắc nghiệp vụ.
-4. **Validate data:** kiểm tra số hàng vẫn có null/giá trị không hợp lệ.
-5. **Enforce:** migration thêm NOT NULL khi dữ liệu đã sạch.
-6. **Update mapping:** đặt nullable=false và chạy validation/integration tests.
+1. **Expand:** add a nullable column.
+2. **Deploy compatible code:** new code writes the normalized phone column when data is available.
+3. **Backfill:** convert/update old data according to business rules.
+4. **Validate data:** check the count of rows still having null/invalid values.
+5. **Enforce:** migration adds `NOT NULL` once the data is clean.
+6. **Update mapping:** set `nullable=false` and run validation/integration tests.
 
-Ví dụ SQL minh họa:
+Illustrative SQL example:
 
 ~~~sql
--- Bước kiểm tra:
+-- Verification step:
 select count(*)
 from customers
 where normalized_phone is null;
 
--- Chỉ thực hiện khi dữ liệu đã sạch:
+-- Execute only when data is clean:
 alter table customers
     alter column normalized_phone set not null;
 ~~~
 
-Cú pháp ALTER khác nhau giữa DBMS. Không dùng một câu SQL trong ví dụ như migration universal.
+`ALTER` syntax differs across DBMSs. Do not treat a single example SQL statement as a universal migration.
 
-### 13.2. Rename không phải add new column
+### 13.2. Rename Is Not Add New Column
 
-Nếu đổi `normalized_phone` thành `phone_e164`, cần một migration `RENAME COLUMN` hoặc kế hoạch tương thích nhiều phiên bản, không chờ `update` suy đoán:
+If renaming `normalized_phone` to `phone_e164`, a `RENAME COLUMN` migration or a multi-version compatibility plan is needed rather than waiting for `update` to guess:
 
 ~~~sql
--- SQL minh họa:
+-- Illustrative SQL:
 alter table customers
     rename column normalized_phone to phone_e164;
 ~~~
 
-Trong hệ thống triển khai rolling deployment, phiên bản cũ và mới có thể cùng chạy một thời gian. Một rename trực tiếp đôi khi phá ứng dụng cũ; khi đó cần expand/migrate/contract hoặc dual-read/dual-write có kiểm soát.
+In systems using rolling deployment, old and new versions may run concurrently for some time. A direct rename can sometimes break the old application; in that case, controlled expand/migrate/contract or dual-read/dual-write is required.
 
-**Schema migration là bài toán về dữ liệu và triển khai phiên bản**, còn Hibernate metadata chỉ mô tả trạng thái mapping đích.
+**Schema migration is a data and version-deployment problem**, whereas Hibernate metadata only describes the target mapping state.
 
-## 14. Flyway và Liquibase khác schema generation thế nào?
+## 14. How Do Flyway and Liquibase Differ from Schema Generation?
 
-### 14.1. Hibernate schema tooling
+### 14.1. Hibernate Schema Tooling
 
-Hibernate biết các entity mappings hiện tại và có thể sinh/validate/update schema ở mức ORM. Nó phù hợp tạo DB ban đầu, học tập, thử nghiệm và kiểm tra khớp cơ bản.
+Hibernate knows the current entity mappings and can generate/validate/update the schema at the ORM level. It is suitable for initial DB creation, learning, prototyping, and basic matching checks.
 
-Nó **không cung cấp một lịch sử migration nghiệp vụ đầy đủ** với lý do thay đổi, checksum, thứ tự version, backfill và quy trình review/rollback có kiểm soát như các migration tools.
+It **does not provide a complete business migration history** with change rationale, checksums, version ordering, backfills, and controlled review/rollback workflows like migration tools do.
 
 ### 14.2. Flyway
 
-Flyway quản lý các migration scripts được version hóa, ví dụ:
+Flyway manages versioned migration scripts, for example:
 
 ~~~text
 db/migration/
@@ -799,33 +799,33 @@ db/migration/
   V4__create_orders_index.sql
 ~~~
 
-Flyway theo dõi các migration đã áp dụng và metadata/checksum theo cơ chế của công cụ. Nó giúp các môi trường tiến hóa từ phiên bản schema trước sang sau theo một lịch sử rõ ràng.
+Flyway tracks applied migrations and metadata/checksums according to the tool's mechanism. It helps environments evolve from an earlier schema version to a later one with a clear history.
 
 ### 14.3. Liquibase
 
-Liquibase dùng changelog/changesets (XML, YAML, JSON hoặc SQL theo khả năng công cụ), với cơ chế tracking và các khả năng quản lý thay đổi schema. Nó cũng phục vụ mục tiêu **versioned database change management** chứ không chỉ suy ra schema từ entity.
+Liquibase uses changelogs/changesets (XML, YAML, JSON, or SQL per tool capabilities), with tracking mechanisms and schema change management features. It also serves **versioned database change management** rather than merely inferring a schema from entities.
 
-### 14.4. Bảng đối chiếu
+### 14.4. Comparison Table
 
-| Tiêu chí | Hibernate schema tooling | Flyway/Liquibase |
+| Criterion | Hibernate Schema Tooling | Flyway/Liquibase |
 | --- | --- | --- |
-| Đầu vào chính | ORM metadata hiện tại | Migration scripts/changesets |
-| Tạo schema test nhanh | Phù hợp | Cũng được, cần migration baseline |
-| Kiểm tra mapping với DB | `validate` kiểm tra một phần | Không tự thay thế ORM mapping validation |
-| Giữ lịch sử từng thay đổi | Không phải mục tiêu chính | Có |
-| Rename có chủ đích | Không thể suy luận đáng tin cậy | Viết rõ migration |
-| Backfill dữ liệu | Không suy ra từ metadata | Có thể viết DML/transformation |
-| Review/approval/rollback plan | Ngoài phạm vi schema action | Hỗ trợ theo quy trình migration |
-| Production startup tự động tạo/sửa bảng | Không nên dùng trực tiếp nếu cần kiểm soát | Áp migration theo pipeline phù hợp |
-| DB-specific index/partitioning | Có giới hạn theo metadata/Dialect | Có thể mô tả SQL/changelog phù hợp DBMS |
+| Primary input | Current ORM metadata | Migration scripts/changesets |
+| Quick test schema creation | Suitable | Also possible; requires baseline migration |
+| Checking mapping against DB | `validate` checks a subset | Does not replace ORM mapping validation |
+| Keeping history of each change | Not the primary goal | Yes |
+| Intentional renames | Cannot infer reliably | Write explicit migration |
+| Data backfill | Cannot be inferred from metadata | Can write DML/transformations |
+| Review/approval/rollback plan | Outside schema action scope | Supported via migration workflow |
+| Production startup auto-create/alter tables | Should not be used directly when control is needed | Apply migrations via appropriate pipeline |
+| DB-specific index/partitioning | Limited by metadata/Dialect | Can express DBMS-appropriate SQL/changelogs |
 
-Một cách phối hợp thường hiệu quả:
+An often effective combination:
 
-**Migration tool chịu trách nhiệm thay đổi schema; Hibernate `validate` chịu trách nhiệm kiểm tra mapping có thể hoạt động trên schema đã triển khai.**
+**The migration tool is responsible for changing the schema; Hibernate `validate` is responsible for checking whether mappings can work against the deployed schema.**
 
-## 15. Cơ chế naming strategy ảnh hưởng DDL
+## 15. How Naming Strategy Affects DDL
 
-Một entity:
+An entity:
 
 ~~~java
 @Entity
@@ -835,9 +835,9 @@ public class PurchaseOrder {
 }
 ~~~
 
-có thể được ánh xạ theo naming strategy thành bảng/cột với tên vật lý khác `PurchaseOrder`/`customerReference`, ví dụ `purchase_order` và `customer_reference`. Cách chuyển đổi tùy `ImplicitNamingStrategy`, `PhysicalNamingStrategy` và framework integration.
+may be mapped according to a naming strategy into a table/column with physical names different from `PurchaseOrder`/`customerReference`, such as `purchase_order` and `customer_reference`. The transformation depends on `ImplicitNamingStrategy`, `PhysicalNamingStrategy`, and framework integration.
 
-### 15.1. Đặt tên tường minh khi cần ổn định
+### 15.1. Use Explicit Naming When Stability Is Needed
 
 ~~~java
 @Entity
@@ -849,27 +849,27 @@ public class PurchaseOrder {
 }
 ~~~
 
-Tên tường minh thường giúp đối chiếu migration SQL, nhưng physical naming strategy vẫn có thể được áp vào identifier theo quy tắc của provider. Kiểm tra SQL generated thật trên stack đang chạy.
+Explicit names generally make it easier to match migration SQL, though the physical naming strategy may still be applied to identifiers according to provider rules. Inspect the actual generated SQL on the running stack.
 
-### 15.2. Thay naming strategy cũng có thể là schema change lớn
+### 15.2. Changing Naming Strategy Can Also Be a Major Schema Change
 
-Nếu thay convention từ camelCase sang snake_case, Hibernate có thể nghĩ hàng loạt bảng/cột cũ không còn khớp. `update` không tự xác định mọi rename một cách đáng tin cậy. Vì vậy thay naming strategy trong một hệ thống có dữ liệu cần migration plan riêng.
+If changing convention from camelCase to snake_case, Hibernate may think a whole set of old tables/columns no longer match. `update` does not reliably determine every rename. Therefore, changing the naming strategy in a system with data requires a dedicated migration plan.
 
-### 15.3. Schema và catalog
+### 15.3. Schema and Catalog
 
-Các annotation như `@Table(schema = "sales")` hoặc settings `hibernate.default_schema` ảnh hưởng nơi Hibernate tìm/tạo objects. Nếu app validate ở schema `public` nhưng Flyway chạy trong `sales`, lỗi thiếu bảng có thể chỉ là cấu hình search path/schema không đồng nhất.
+Annotations like `@Table(schema = "sales")` or settings like `hibernate.default_schema` affect where Hibernate looks for/creates objects. If the app validates in the `public` schema while Flyway runs in `sales`, a missing-table error may simply be an inconsistent search path/schema configuration.
 
-Xác định rõ:
+Clarify explicitly:
 
-- Database/catalog nào được dùng.
-- Schema nào có tables.
-- User hiện tại nhìn thấy những schema nào.
-- Quoting/case folding của identifier.
-- Migration tool và Hibernate có cùng default schema không.
+- Which database/catalog is used.
+- Which schema holds the tables.
+- Which schemas the current user can see.
+- Identifier quoting/case folding.
+- Whether the migration tool and Hibernate share the same default schema.
 
-## 16. Dialect quyết định nhiều chi tiết DDL
+## 16. Dialect Determines Many DDL Details
 
-Cùng một mapping:
+The same mapping:
 
 ~~~java
 @Id
@@ -877,14 +877,14 @@ Cùng một mapping:
 private Long id;
 ~~~
 
-có thể cho SQL khác nhau theo database:
+can produce different SQL depending on the database:
 
-- PostgreSQL có các cú pháp identity.
-- MySQL có `AUTO_INCREMENT`.
-- SQL Server có `IDENTITY`.
-- Oracle và một số DBMS có cách hỗ trợ identity/sequence riêng.
+- PostgreSQL has identity syntax forms.
+- MySQL has `AUTO_INCREMENT`.
+- SQL Server has `IDENTITY`.
+- Oracle and some DBMSs have their own ways of supporting identity/sequence.
 
-Với `GenerationType.SEQUENCE`:
+With `GenerationType.SEQUENCE`:
 
 ~~~java
 @Id
@@ -900,53 +900,53 @@ Với `GenerationType.SEQUENCE`:
 private Long id;
 ~~~
 
-Hibernate có thể cần sequence hoặc đối tượng sinh ID tương ứng. Nhưng không phải DBMS nào cũng có cùng sequence capabilities, và `allocationSize` ảnh hưởng cơ chế cấp phát ID trong ORM.
+Hibernate may require a sequence or corresponding ID-generating object. However, not every DBMS has the same sequence capabilities, and `allocationSize` affects ID allocation in the ORM.
 
-### 16.1. Không dùng một Dialect để sinh script rồi mặc định chạy trên DB khác
+### 16.1. Do Not Generate a Script with One Dialect and Assume It Runs on Another DB
 
-Một DDL script được sinh cho H2 có thể khác PostgreSQL ở:
+A DDL script generated for H2 may differ from PostgreSQL in:
 
 - Data types.
 - Sequence/identity syntax.
 - Identifier quoting.
 - Enum/JSON support.
 - Index/constraint syntax.
-- Temporal types và timezone support.
+- Temporal types and timezone support.
 - DDL transaction behavior.
 
-Nếu production dùng PostgreSQL, hãy sinh và thử script trên PostgreSQL version tương thích. H2 in-memory phù hợp test một số logic nhưng không bảo đảm phản ánh hoàn toàn production DDL.
+If production uses PostgreSQL, generate and test the script on a compatible PostgreSQL version. In-memory H2 is suitable for testing some logic but does not guarantee full reflection of production DDL.
 
-### 16.2. Database version và JDBC driver cũng quan trọng
+### 16.2. Database Version and JDBC Driver Also Matter
 
-Ngay cả trong cùng một DBMS, các phiên bản khác nhau có thể hỗ trợ những loại index, generated columns hoặc DDL features khác nhau. Hibernate chọn SQL theo Dialect/database capabilities; cần kiểm tra driver, metadata và database version thực tế.
+Even within the same DBMS, different versions may support different index types, generated columns, or DDL features. Hibernate selects SQL based on Dialect/database capabilities; verify the actual driver, metadata, and database version.
 
-## 17. Các annotation không đồng nghĩa constraint theo cách trực giác
+## 17. Annotations Do Not Intuitively Equal Database Constraints
 
-### 17.1. Bean Validation khác database validation
+### 17.1. Bean Validation Differs from Database Validation
 
 ~~~java
 @NotNull
 private String customerCode;
 ~~~
 
-`@NotNull` từ Bean Validation (ví dụ Jakarta Validation) diễn đạt một constraint trong validation layer. Hibernate/Bean Validation integration có thể tham gia tác động schema generation tùy cấu hình/provider, nhưng **không nên dựa vào nó như thay thế cho DB NOT NULL** trong migration.
+`@NotNull` from Bean Validation (e.g., Jakarta Validation) expresses a constraint in the validation layer. Hibernate/Bean Validation integration can participate in affecting schema generation depending on configuration/provider, but **it should not be relied upon as a substitute for DB `NOT NULL`** in migrations.
 
-Để thể hiện ý định column mapping:
+To express column mapping intent:
 
 ~~~java
 @Column(name = "customer_code", nullable = false)
 private String customerCode;
 ~~~
 
-Và production migration vẫn phải tạo constraint trong DB thực tế. Cần phân biệt:
+And production migrations must still create the constraint in the actual DB. Distinguish:
 
-- `@NotNull`: kiểm tra giá trị object theo Bean Validation.
-- `nullable=false`: thông tin mapping có thể dùng để sinh DDL.
-- `NOT NULL` tại database: constraint thực sự được DB enforcement.
+- `@NotNull`: validates object values via Bean Validation.
+- `nullable=false`: mapping metadata usable for DDL generation.
+- `NOT NULL` in the database: actual constraint enforced by the DB.
 
-Không loại nào tự động thay thế mọi chức năng của hai loại còn lại.
+None of these automatically replaces all functions of the other two.
 
-### 17.2. Unique và index
+### 17.2. Unique and Index
 
 ~~~java
 @Table(
@@ -961,16 +961,16 @@ Không loại nào tự động thay thế mọi chức năng của hai loại c
 )
 ~~~
 
-Metadata này giúp schema generation tạo UNIQUE/index phù hợp. Nhưng ở production:
+This metadata helps schema generation create appropriate `UNIQUE`/index objects. In production, however:
 
-- Unique constraint thực tế phải được tạo bằng migration/DB.
-- Dữ liệu cũ có duplicate cần được xử lý trước khi thêm UNIQUE.
-- Index creation có thể giữ locks hoặc tốn tài nguyên lớn.
-- Validator không nhất thiết xác minh chi tiết mọi index definition.
+- The actual unique constraint must be created via migration/DB.
+- Existing duplicate data must be handled before adding `UNIQUE`.
+- Index creation can hold locks or consume significant resources.
+- The validator does not necessarily verify details of every index definition.
 
-**Đừng coi annotation là ràng buộc DB đã tồn tại** nếu schema được tạo bằng migration ngoài Hibernate.
+**Do not treat an annotation as an already-existing DB constraint** if the schema is created by migrations outside Hibernate.
 
-### 17.3. Foreign keys và cascade
+### 17.3. Foreign Keys and Cascade
 
 ~~~java
 @ManyToOne(fetch = FetchType.LAZY)
@@ -981,167 +981,167 @@ Metadata này giúp schema generation tạo UNIQUE/index phù hợp. Nhưng ở 
 private Customer customer;
 ~~~
 
-Hibernate có thể sinh FK theo metadata. Nhưng cascading entity operations (`CascadeType.PERSIST`, `REMOVE`) và database `ON DELETE CASCADE` là những cơ chế khác nhau. Không suy từ một annotation cascade của JPA rằng DDL tự có cùng hành vi FK cascade.
+Hibernate can generate the FK from metadata. However, cascading entity operations (`CascadeType.PERSIST`, `REMOVE`) and database `ON DELETE CASCADE` are different mechanisms. Do not infer from a JPA cascade annotation that the DDL automatically has the same FK cascade behavior.
 
-## 18. Lược đồ có thể khác dù entity code không đổi
+## 18. Schemas Can Differ Even When Entity Code Is Unchanged
 
-Ví dụ những yếu tố làm schema khác giữa hai môi trường:
+Examples of factors that make schemas differ between two environments:
 
-- Hibernate version hoặc Dialect khác nhau.
-- Spring Boot naming strategies khác.
-- Database version khác.
-- JDBC driver metadata khác.
-- Database default schema/search path khác.
-- Quoted identifiers và case-sensitive names.
-- Thiết lập custom `AttributeConverter`/`JdbcType`/enum khác.
-- DDL chạy dưới role có quyền khác.
-- Một môi trường có Flyway migration bổ sung.
-- Một môi trường đã từng chạy `update` nhiều lần nên còn các cột cũ dư.
+- Different Hibernate version or Dialect.
+- Different Spring Boot naming strategies.
+- Different database version.
+- Different JDBC driver metadata.
+- Different database default schema/search path.
+- Quoted identifiers and case-sensitive names.
+- Different custom `AttributeConverter`/`JdbcType`/enum settings.
+- DDL executed under a role with different privileges.
+- One environment having an extra Flyway migration.
+- One environment having run `update` multiple times and retaining leftover old columns.
 
-Điều này giải thích vì sao **generate schema local thành công** không tự chứng minh production schema đúng. Cần chung migration history, dependency versions và validation/integration tests tương thích.
+This explains why **generating a schema locally successfully** does not prove the production schema is correct. Shared migration history, aligned dependency versions, and compatible validation/integration tests are required.
 
-## 19. Khởi động production an toàn
+## 19. Safe Production Startup
 
-Một kiến trúc triển khai thường dùng:
+A commonly used deployment architecture:
 
 ~~~mermaid
 flowchart TD
-    A["Build application và migration artifact"] --> B["Review SQL/changelog"]
-    B --> C["Backup / rollback plan / DBA approval khi cần"]
+    A["Build application and migration artifact"] --> B["Review SQL/changelog"]
+    B --> C["Backup / rollback plan / DBA approval if needed"]
     C --> D["Apply versioned migrations"]
-    D --> E["Kiểm tra migration history + data invariants"]
-    E --> F["Khởi động ứng dụng: Hibernate validate"]
+    D --> E["Verify migration history + data invariants"]
+    E --> F["Start application: Hibernate validate"]
     F --> G{"Validation pass?"}
-    G -->|Có| H["Bắt đầu phục vụ traffic"]
-    G -->|Không| I["Dừng rollout, điều tra schema/mapping"]
+    G -->|Yes| H["Start serving traffic"]
+    G -->|No| I["Halt rollout, investigate schema/mapping"]
 ~~~
 
-Ý nghĩa chính:
+Key takeaways:
 
-- Schema changes phải được xác định **trước** khi ứng dụng dùng chúng.
-- Runtime application không cần quyền drop bảng.
-- Hibernate validation phát hiện sớm một số lỗi phối hợp giữa Java mapping và schema.
-- Pipeline có cơ chế fail nếu migration lỗi, chưa đạt điều kiện dữ liệu hoặc validate không đạt.
+- Schema changes must be established **before** the application uses them.
+- The runtime application does not need table-drop privileges.
+- Hibernate validation detects early some coordination errors between Java mapping and schema.
+- The pipeline has failure mechanisms if migrations fail, data conditions are not met, or validation fails.
 
-### 19.1. Fail fast tốt hơn sửa schema âm thầm
+### 19.1. Failing Fast Is Better Than Silently Altering the Schema
 
-Nếu schema thiếu cột `row_version` mà entity yêu cầu, `validate` có thể khiến ứng dụng không khởi động. Đây thường là tín hiệu tốt ở staging/production: phát hiện deployment chưa áp migration thay vì để request đầu tiên gây lỗi đọc/ghi hoặc để Hibernate tự thêm cột bất ngờ.
+If the schema is missing the `row_version` column required by an entity, `validate` can prevent the application from starting. This is generally a good signal in staging/production: catching a deployment missing a migration rather than letting the first request fail reads/writes or letting Hibernate unexpectedly add a column.
 
-### 19.2. Migrations có thể cần chạy ngoài ứng dụng
+### 19.2. Migrations May Need to Run Outside the Application
 
-Trong hệ thống nhiều replicas, không nên để mỗi instance tự chạy các lệnh ALTER đồng thời một cách không kiểm soát. Migration tool có cơ chế tracking/locking phù hợp nhưng quy trình orchestrator vẫn phải bảo đảm thứ tự và quyền thực thi. Có thể chạy một job migration duy nhất trước rollout, tùy kiến trúc.
+In multi-replica systems, every instance should not run concurrent `ALTER` commands in an uncontrolled manner. Migration tools have tracking/locking mechanisms, yet the orchestrator workflow must still ensure ordering and execution privileges. A single migration job may be run prior to rollout, depending on the architecture.
 
-### 19.3. Quyền database
+### 19.3. Database Privileges
 
-Một phân quyền mẫu:
+A sample privilege split:
 
-| Tài khoản | Quyền chính |
+| Account | Primary Privileges |
 | --- | --- |
-| Application runtime | SELECT/INSERT/UPDATE/DELETE và quyền thực sự cần |
-| Migration role | CREATE/ALTER/DROP/INDEX theo schema được duyệt |
-| Read-only analytics | SELECT giới hạn |
-| DBA/operator | Quyền vận hành đặc thù theo quy trình |
+| Application runtime | `SELECT`/`INSERT`/`UPDATE`/`DELETE` and strictly required privileges |
+| Migration role | `CREATE`/`ALTER`/`DROP`/`INDEX` on approved schemas |
+| Read-only analytics | Restricted `SELECT` |
+| DBA/operator | Specialized operational privileges per process |
 
-Quyền cụ thể phụ thuộc DBMS. Đây là nguyên tắc **least privilege**, không phải mẫu GRANT SQL hoàn chỉnh.
+Specific privileges depend on the DBMS. This illustrates the **least privilege** principle, not a complete SQL `GRANT` template.
 
-## 20. Kiểm thử migration và schema validation
+## 20. Testing Migrations and Schema Validation
 
-Một quy trình integration test đáng tin cậy thường là:
+A reliable integration testing workflow typically includes:
 
-1. Khởi tạo database trống tương thích DBMS production.
-2. Chạy toàn bộ migrations từ đầu.
-3. Khởi động Hibernate với `ddl-auto=validate`.
-4. Thử các entity reads/writes quan trọng.
-5. Kiểm tra FK, UNIQUE, NOT NULL, versioning và type conversions.
-6. Thử đường nâng cấp từ bản schema cũ sang mới.
-7. Nếu có dữ liệu legacy, chạy backfill và xác nhận không mất/đổi nghĩa dữ liệu.
-8. Kiểm tra cleanup và cô lập database test.
+1. Provision an empty database compatible with the production DBMS.
+2. Run all migrations from scratch.
+3. Start Hibernate with `ddl-auto=validate`.
+4. Exercise key entity reads/writes.
+5. Verify FK, `UNIQUE`, `NOT NULL`, versioning, and type conversions.
+6. Test the upgrade path from an older schema version to the new one.
+7. If legacy data exists, run backfill and confirm no data loss or semantic drift.
+8. Verify cleanup and test database isolation.
 
-### 20.1. Vì sao không chỉ test với create-drop?
+### 20.1. Why Not Test Only with `create-drop`?
 
-Nếu test dùng `create-drop`, Hibernate tạo schema trực tiếp từ entity hiện tại. Test có thể pass dù **migration production bị thiếu một cột**, vì test không dùng migration scripts.
+If tests use `create-drop`, Hibernate generates the schema directly from current entities. Tests can pass even when **the production migration is missing a column**, because tests do not exercise the migration scripts.
 
-Muốn chứng minh migration đúng, test nên dùng chính migration pipeline để tạo schema rồi Hibernate validate. Có thể có cả hai loại tests:
+To prove migrations are correct, tests should use the migration pipeline itself to create the schema and then run Hibernate `validate`. Both kinds of tests can coexist:
 
-- Unit/simple integration tests nhanh dùng schema tự sinh.
-- Migration compatibility tests dùng DBMS thật hoặc container DB tương thích và chạy migrations.
+- Fast unit/simple integration tests using an auto-generated schema.
+- Migration compatibility tests using a real DBMS or compatible DB container running migrations.
 
-Hai loại test phục vụ hai mục tiêu khác nhau, không nên lẫn lộn.
+The two test types serve different purposes and should not be conflated.
 
-### 20.2. Testcontainers hoặc database tạm
+### 20.2. Testcontainers or Temporary Databases
 
-Với PostgreSQL production, một database PostgreSQL chạy bằng Testcontainers có thể giúp kiểm tra syntax/DDL behavior sát thực tế hơn H2. Không phải mọi vấn đề performance/locking của production đều tái hiện được với dữ liệu ít, nhưng DDL compatibility sẽ có cơ sở đáng tin cậy hơn.
+With PostgreSQL in production, a PostgreSQL database run via Testcontainers can verify syntax and DDL behavior much closer to reality than H2. Not all production performance/locking issues can be reproduced with small datasets, but DDL compatibility will have a much more reliable basis.
 
-### 20.3. Tập tình huống cần test
+### 20.3. Scenarios to Test
 
-- Migration từ V1 → V2 không làm mất rows.
-- Đổi cột có backfill đúng dữ liệu.
-- Thêm NOT NULL sau khi dữ liệu sạch.
-- UNIQUE constraint thật sự chặn duplicate.
-- FK thật sự chặn orphan references nếu domain yêu cầu.
-- Version column và optimistic locking hoạt động.
-- Enum/JSON/temporal mapping tương thích.
-- Schema name/naming strategy khớp migration.
-- Validate startup fail khi thiếu bảng/cột quan trọng.
-- Một ứng dụng phiên bản cũ có còn chạy được trong rolling deploy không, nếu yêu cầu tương thích.
+- Migration from V1 → V2 does not lose rows.
+- Column change properly backfills data.
+- Adding `NOT NULL` after data is clean.
+- `UNIQUE` constraint actually rejects duplicates.
+- FK actually rejects orphan references if required by the domain.
+- Version column and optimistic locking work.
+- Enum/JSON/temporal mappings are compatible.
+- Schema name/naming strategy matches migrations.
+- Startup validation fails when an essential table/column is missing.
+- An older application version still runs during a rolling deploy, if compatibility is required.
 
-## 21. Theo dõi schema-tooling SQL
+## 21. Monitoring Schema-Tooling SQL
 
-Khi khởi động, Hibernate có thể log các DDL statements hoặc lỗi DDL tùy logging configuration.
+At startup, Hibernate can log DDL statements or DDL errors depending on logging configuration.
 
-Trong Hibernate 6, logger `org.hibernate.SQL` thường hiển thị SQL được phát ở mức DEBUG khi logging framework cấu hình. Một số thông tin schema tooling còn đi qua log categories riêng của Hibernate tool subsystem theo version.
+In Hibernate 6, the `org.hibernate.SQL` logger typically shows generated SQL at `DEBUG` level when the logging framework is configured. Some schema tooling information also goes through Hibernate tool subsystem log categories depending on version.
 
-Ví dụ Spring Boot logger:
+Example Spring Boot logger:
 
 ~~~properties
 logging.level.org.hibernate.SQL=DEBUG
 ~~~
 
-Đừng dùng logging như biện pháp duy nhất để phát hiện việc schema bị sửa. Với production, quan sát migration logs/history, database audit DDL nếu phù hợp và deployment configuration; hạn chế quyền DDL của application là safeguard mạnh hơn.
+Do not rely on logging as the sole way to detect schema modifications. In production, inspect migration logs/history, database DDL auditing if appropriate, and deployment configuration; restricting the application's DDL privileges is a stronger safeguard.
 
-### 21.1. Khi validate thất bại, cần xem gì?
+### 21.1. When Validation Fails, What to Inspect?
 
-Nếu nhận lỗi “missing table” hoặc “wrong column type”, kiểm tra lần lượt:
+If you encounter `"missing table"` or `"wrong column type"`, inspect in order:
 
-1. Entity mapping hiện tại và các annotation liên quan.
-2. Tên bảng/cột thực tế sau naming strategy.
-3. Default schema/catalog và search path của database user.
+1. Current entity mapping and related annotations.
+2. Actual table/column names after naming strategy.
+3. Default schema/catalog and database user search path.
 4. Flyway/Liquibase migration history.
-5. Database user có quyền xem object metadata không.
-6. DDL thật ở schema mục tiêu.
-7. Dialect, driver và phiên bản Hibernate.
-8. Mapping `@Enumerated`, `@JdbcTypeCode`, converter hoặc custom type.
-9. Cách DBMS báo JDBC type metadata.
-10. Migrations có chạy trước Hibernate startup không.
+5. Whether the database user has privileges to view object metadata.
+6. Actual DDL in the target schema.
+7. Dialect, driver, and Hibernate version.
+8. `@Enumerated`, `@JdbcTypeCode`, converter, or custom type mappings.
+9. How the DBMS reports JDBC type metadata.
+10. Whether migrations ran before Hibernate startup.
 
-Đừng chữa lỗi bằng cách đổi ngay `validate` thành `update` trên production; như vậy có thể tạo schema drift mới thay vì giải quyết nguyên nhân.
+Do not fix the error by immediately changing `validate` to `update` in production; doing so can introduce new schema drift instead of resolving the root cause.
 
-## 22. Lỗi thường gặp
+## 22. Common Errors
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| Mỗi lần startup đều mất dữ liệu | Đang dùng `create` hoặc `create-drop` | Chuyển sang migration + validate/none với DB có dữ liệu |
-| Validation báo thiếu bảng dù DB có | Sai schema/catalog/search path hoặc tên vật lý | Kiểm tra naming và connection target |
-| Validation báo thiếu cột sau deploy | Migration chưa áp hoặc mapping chưa đồng bộ | Chạy migration đúng version rồi validate |
-| Update tạo cột mới sau khi rename Java field | Tool không biết đây là rename | Viết migration rename/backfill |
-| Update không xóa cột cũ | Không phải migration destructive đầy đủ | Viết migration drop có kiểm soát |
-| Enum cột mismatch sau nâng version | Hibernate/Dialect enum type mapping khác | Đối chiếu mapping, DB type, migration |
-| Test pass nhưng production lỗi schema | Test dùng create-drop thay vì migrations | Test migration + validate trên DBMS mục tiêu |
-| DDL permission denied | Runtime user không có CREATE/ALTER | Dùng migration role riêng, không mở quyền bừa bãi |
-| UNIQUE annotation có nhưng DB vẫn chứa duplicate | Constraint chưa được tạo/kiểm tra | Kiểm tra actual DB DDL và migration |
-| Thêm NOT NULL thất bại | Dữ liệu cũ có null | Expand/backfill/enforce |
-| Hibernate tạo bảng vào schema sai | Default schema/naming khác migration | Đồng bộ schema config và metadata |
-| Nhiều replicas đụng nhau khi startup | Mỗi instance cùng auto-create/update | Tách migration thành một bước rollout |
-| Generated DDL chạy trên H2 nhưng không chạy trên PostgreSQL | Dialect/data types khác | Sinh và test trên DBMS đích |
-| Startup fail vì JDBC metadata inaccessible | DB role, network hoặc driver | Kiểm tra datasource/privileges |
-| Migrate đã chạy nhưng validation vẫn fail | Mapping lệch migration hoặc validator/type metadata issue | Kiểm tra từng khác biệt, không bỏ qua mù quáng |
-| Hibernate `none` nhưng request đầu tiên lỗi SQL | Không có startup schema validation | Dùng migration tests hoặc `validate` khi phù hợp |
+| Data lost on every startup | Using `create` or `create-drop` | Switch to migration + `validate`/`none` for DBs with data |
+| Validation reports missing table even though DB has it | Wrong schema/catalog/search path or physical name | Check naming and connection target |
+| Validation reports missing column after deploy | Migration not applied or mapping out of sync | Run the right migration version, then validate |
+| `update` creates a new column after renaming Java field | Tool does not know it is a rename | Write rename/backfill migration |
+| `update` does not drop old column | Not a full destructive migration tool | Write controlled drop migration |
+| Enum column mismatch after version upgrade | Hibernate/Dialect enum type mapping changed | Compare mapping, DB type, and migration |
+| Tests pass but production fails on schema | Tests use `create-drop` instead of migrations | Test migration + `validate` on target DBMS |
+| DDL permission denied | Runtime user lacks `CREATE`/`ALTER` | Use separate migration role; do not open permissions carelessly |
+| `UNIQUE` annotation present but DB still has duplicates | Constraint not created/checked | Check actual DB DDL and migrations |
+| Adding `NOT NULL` fails | Legacy data contains null | Expand/backfill/enforce |
+| Hibernate creates tables in wrong schema | Default schema/naming differs from migration | Align schema config and metadata |
+| Multiple replicas collide on startup | Each instance runs auto-create/update | Separate migration into a single rollout step |
+| Generated DDL runs on H2 but fails on PostgreSQL | Different Dialect/data types | Generate and test on target DBMS |
+| Startup fails due to inaccessible JDBC metadata | DB role, network, or driver | Check datasource/privileges |
+| Migration ran but validation still fails | Mapping diverges from migration or validator/type metadata issue | Check each difference; do not ignore blindly |
+| Hibernate `none` but first request fails with SQL error | No startup schema validation | Use migration tests or `validate` where appropriate |
 
-## 23. Ví dụ một quy trình hoàn chỉnh
+## 23. Example of a Complete Workflow
 
-Giả sử dự án muốn triển khai phiên bản mới thêm cột `shipping_reference` vào `purchase_orders`.
+Suppose a project wants to deploy a new version adding the `shipping_reference` column to `purchase_orders`.
 
-### 23.1. Thay đổi mapping
+### 23.1. Update Mapping
 
 ~~~java
 @Column(
@@ -1151,7 +1151,7 @@ Giả sử dự án muốn triển khai phiên bản mới thêm cột `shipping
 private String shippingReference;
 ~~~
 
-### 23.2. Tạo migration versioned
+### 23.2. Create Versioned Migration
 
 ~~~sql
 -- V5__add_shipping_reference.sql
@@ -1159,36 +1159,36 @@ alter table purchase_orders
     add column shipping_reference varchar(100);
 ~~~
 
-### 23.3. CI kiểm chứng trên database tạm
+### 23.3. CI Verification on a Temporary Database
 
 ~~~text
-1. Tạo database test cô lập.
-2. Chạy V1...V5 theo Flyway/Liquibase.
-3. Khởi động Hibernate với ddl-auto=validate.
-4. Chạy integration tests đọc/ghi PurchaseOrder.
-5. Kiểm tra những constraint/data invariants liên quan.
+1. Create isolated test database.
+2. Run V1...V5 via Flyway/Liquibase.
+3. Start Hibernate with ddl-auto=validate.
+4. Run integration tests reading/writing PurchaseOrder.
+5. Verify related constraints/data invariants.
 ~~~
 
 ### 23.4. Staging
 
-Áp migrations lên staging copy hoặc dữ liệu tương tự production, kiểm tra tác động ALTER, khóa, backfill/rollout compatibility nếu cần. Khởi động ứng dụng với `validate`, không với `update`.
+Apply migrations to a staging copy or production-like data, check `ALTER` impact, locks, and backfill/rollout compatibility if needed. Start the application with `validate`, not `update`.
 
 ### 23.5. Production
 
-1. Backup/rollback/feature toggle plan nếu thay đổi rủi ro.
-2. Migration job áp schema mới.
-3. Xác nhận history/điều kiện dữ liệu.
-4. Khởi động phiên bản app mới với `validate`.
-5. Theo dõi startup, error rate và DB metrics.
-6. Chỉ sau khi tương thích phiên bản cũ đã được xử lý mới contract/drop các cột cũ.
+1. Backup/rollback/feature toggle plan if the change carries risk.
+2. Migration job applies the new schema.
+3. Confirm history/data conditions.
+4. Start the new app version with `validate`.
+5. Monitor startup, error rate, and DB metrics.
+6. Only after old-version compatibility has been handled, contract/drop old columns.
 
-Quy trình có nhiều bước hơn `ddl-auto=update`, nhưng cho phép biết **chính xác đã thay đổi cái gì, ở đâu, theo phiên bản nào**.
+The workflow has more steps than `ddl-auto=update`, but it lets you know **exactly what changed, where, and at which version**.
 
-## 24. Phân biệt tạo cấu trúc với xác thực dữ liệu
+## 24. Distinguishing Structure Creation from Data Validation
 
-Schema metadata không tự chứng minh dữ liệu nghiệp vụ đúng.
+Schema metadata does not prove that business data is valid.
 
-Ví dụ database đã có:
+For example, the database already has:
 
 ~~~sql
 purchase_orders(
@@ -1201,56 +1201,56 @@ purchase_orders(
 )
 ~~~
 
-Hibernate `validate` có thể báo thành công nếu những checks nó thực hiện đều đạt. Nhưng vẫn có thể tồn tại:
+Hibernate `validate` may report success if the checks it runs pass. Yet the following may still exist:
 
-- `total_amount` âm trong khi domain cấm.
-- `status` có giá trị không còn hợp lệ với enum.
-- `customer_id` chứa reference hỏng nếu FK không được enforce.
-- Dữ liệu duplicate email nếu UNIQUE constraint chưa thực thi.
-- Timestamp bị sai timezone do import legacy.
-- Version values bị cập nhật ngoài ORM không đúng quy tắc.
+- Negative `total_amount` when the domain forbids it.
+- `status` holding a value no longer valid for the enum.
+- `customer_id` containing a broken reference if FK is not enforced.
+- Duplicate email data if `UNIQUE` constraint is not enforced.
+- Timestamps with wrong timezone due to legacy import.
+- Version values updated outside ORM without following rules.
 
-Cần thêm:
+You also need:
 
-- DB constraints được quản lý bằng migrations.
-- Data validation và backfill scripts.
-- Integration tests cho entity conversion.
-- Business invariants trong domain/service.
-- Monitoring/auditing cho data-quality khi phù hợp.
+- DB constraints managed by migrations.
+- Data validation and backfill scripts.
+- Integration tests for entity conversion.
+- Business invariants in domain/service layers.
+- Monitoring/auditing for data quality where appropriate.
 
-**Schema validate là công cụ kiểm tra cấu trúc tương thích, không phải một hệ thống kiểm toán chất lượng dữ liệu.**
+**Schema validate is a structural compatibility check tool, not a data quality auditing system.**
 
-## 25. Những câu hỏi cần tự trả lời trước khi dùng schema auto-action
+## 25. Questions to Answer Before Using Schema Auto-Actions
 
-1. Database có dữ liệu cần giữ không?
-2. Có ai khác hoặc instance khác đang dùng cùng schema không?
-3. Runtime DB user có quyền DROP/ALTER không? Có cần không?
-4. Hibernate version và Dialect có giống môi trường triển khai không?
-5. Mapping mới có rename, data conversion hay backfill không?
-6. Migrations có cần hỗ trợ rolling/zero-downtime deployment không?
-7. Validation hiện tại kiểm tra những gì và còn khoảng trống nào?
-8. Entity có `@SequenceGenerator`, inheritance, secondary tables, JSON/enum hay custom type không?
-9. Có DDL-specific logic ngoài metadata như trigger, partial index, grants hoặc partitioning không?
-10. Có integration tests chạy migrations thật không?
-11. Có history/checksum/version của schema không?
-12. Có thể phục hồi nếu một DDL thất bại giữa chừng không?
+1. Does the database contain data that must be kept?
+2. Is anyone else or any other instance using the same schema?
+3. Does the runtime DB user have `DROP`/`ALTER` privileges? Should it?
+4. Do the Hibernate version and Dialect match the deployment environment?
+5. Does the new mapping involve renames, data conversions, or backfills?
+6. Do migrations need to support rolling/zero-downtime deployment?
+7. What does current validation check and what gaps remain?
+8. Does the entity have `@SequenceGenerator`, inheritance, secondary tables, JSON/enum, or custom types?
+9. Is there DDL-specific logic outside metadata such as triggers, partial indexes, grants, or partitioning?
+10. Are there integration tests running real migrations?
+11. Is there schema history/checksum/version tracking?
+12. Can you recover if a DDL statement fails midway?
 
-Nếu câu trả lời cho nhiều câu chưa rõ, **đừng dùng `update` hoặc `create` trên database có giá trị**. Hãy xác định quyền sở hữu schema và quy trình migration trước.
+If the answers to several questions are unclear, **do not use `update` or `create` on a valuable database**. Establish schema ownership and migration processes first.
 
-## 26. Bài tập thực hành
+## 26. Practice Exercises
 
-### Bài 1 — Chọn action
+### Exercise 1 — Choose the Action
 
-Với các trường hợp sau, chọn action phù hợp và giải thích:
+For the following scenarios, choose the appropriate action and explain why:
 
-- Một ví dụ Hibernate đang học trên H2 in-memory, không cần giữ dữ liệu.
-- Một ứng dụng production có Flyway và dữ liệu khách hàng thật.
-- Một staging environment cần kiểm tra mapping trước rollout.
-- Một prototype cá nhân có database disposable nhưng entity thay đổi thường xuyên.
+- A Hibernate learning example on in-memory H2, no need to keep data.
+- A production application with Flyway and real customer data.
+- A staging environment needing mapping checks before rollout.
+- A personal prototype with a disposable database whose entities change frequently.
 
-### Bài 2 — Đọc mapping thành DDL
+### Exercise 2 — Read Mapping into DDL
 
-Cho entity:
+Given the entity:
 
 ~~~java
 @Entity
@@ -1267,42 +1267,42 @@ public class Invoice {
 }
 ~~~
 
-Hãy phác thảo bảng, PK và các cột mà metadata cho phép suy ra. Giải thích vì sao SQL type cụ thể của `version` có thể cần xác nhận theo Dialect.
+Sketch the table, PK, and columns that metadata allows inferring. Explain why the exact SQL type of `version` may need confirmation against the Dialect.
 
-### Bài 3 — Rename và backfill
+### Exercise 3 — Rename and Backfill
 
-Một bảng có cột `phone` với 50.000 rows. Entity đổi mapping thành `phone_e164`. Vì sao `update` không đủ để bảo đảm dữ liệu đúng? Hãy thiết kế migration an toàn.
+A table has a `phone` column with 50,000 rows. The entity changes its mapping to `phone_e164`. Why is `update` insufficient to ensure data correctness? Design a safe migration.
 
-### Bài 4 — Validate không phải toàn bộ schema audit
+### Exercise 4 — Validate Is Not a Full Schema Audit
 
-Liệt kê ba thứ mà schema validator có thể không kiểm tra đầy đủ và giải thích cần công cụ khác để xác nhận chúng như thế nào.
+List three things the schema validator may not check thoroughly and explain what other tools are needed to verify them.
 
-### Bài 5 — Test migration thật
+### Exercise 5 — Test Real Migrations
 
-Vì sao integration test dùng `create-drop` có thể pass dù migration SQL thiếu cột? Hãy thiết kế một test dùng Flyway/Liquibase rồi Hibernate `validate`.
+Why can an integration test using `create-drop` pass even when the migration SQL is missing a column? Design a test using Flyway/Liquibase followed by Hibernate `validate`.
 
-### Bài 6 — Tách sinh script và tác động database
+### Exercise 6 — Separate Script Generation from Database Impact
 
-Sử dụng Jakarta Persistence properties để sinh create/drop scripts nhưng không chạy DDL lên DB. Giải thích vai trò của `database.action` và `scripts.action`.
+Use Jakarta Persistence properties to generate create/drop scripts without executing DDL on the DB. Explain the roles of `database.action` and `scripts.action`.
 
-### Bài 7 — Multi-instance production
+### Exercise 7 — Multi-Instance Production
 
-Một hệ thống có 10 replicas cùng kết nối database chung và mỗi replica bật `ddl-auto=update`. Nêu các rủi ro và đề xuất pipeline thay thế.
+A system has 10 replicas connecting to a shared database and each replica enables `ddl-auto=update`. Identify the risks and propose an alternative pipeline.
 
-### Bài 8 — @Column và Bean Validation
+### Exercise 8 — `@Column` and Bean Validation
 
-Giải thích khác biệt giữa `@NotNull`, `@Column(nullable=false)` và constraint `NOT NULL` đã được tạo thật tại database.
+Explain the difference between `@NotNull`, `@Column(nullable=false)`, and an actual `NOT NULL` constraint created in the database.
 
-**Gợi ý:** (1) create-drop cho DB disposable, validate cho production/staging sau migration, update chỉ cân nhắc prototype; (2) id PK, invoice_code varchar(50) not null, version mapped; (3) rename/backfill/data checks thay vì add cột rỗng; (4) index/constraints/grants/data checks; (5) test bằng migrations thực; (6) database.action=none, scripts.action=drop-and-create; (7) một migration job với version tracking; (8) object validation, ORM mapping metadata và DB enforcement là ba tầng khác nhau.
+**Hints:** (1) `create-drop` for disposable DBs, `validate` for production/staging after migration, `update` only considered for prototypes; (2) `id` PK, `invoice_code varchar(50) not null`, `version` mapped; (3) rename/backfill/data checks instead of adding an empty column; (4) indexes/constraints/grants/data checks; (5) test using real migrations; (6) `database.action=none`, `scripts.action=drop-and-create`; (7) one migration job with version tracking; (8) object validation, ORM mapping metadata, and DB enforcement are three separate layers.
 
-## 27. Tài liệu tham khảo
+## 27. References
 
-- [Hibernate ORM 6.6 User Guide — Schema Generation](https://docs.hibernate.org/orm/6.6/userguide/html_single/Hibernate_User_Guide.html#schema-generation): schema-management actions và mapping metadata.
-- [Hibernate ORM 6.6 User Guide](https://docs.hibernate.org/orm/6.6/userguide/html_single/Hibernate_User_Guide.html): `@Table`, `@Column`, identifier generators, associations, type mapping và Dialect.
-- [Hibernate ORM Documentation](https://hibernate.org/orm/documentation/): các tài liệu migration và cấu hình phù hợp phiên bản Hibernate đang chạy.
-- [Jakarta Persistence Specification](https://jakarta.ee/specifications/persistence/): schema-generation properties, metadata và DDL generation semantics.
-- [Spring Boot Reference — Working with SQL Databases](https://docs.spring.io/spring-boot/reference/data/sql.html): JPA/Hibernate schema initialization và phối hợp database migration.
-- [Flyway Documentation](https://documentation.red-gate.com/fd): versioned migrations và schema history.
-- [Liquibase Documentation](https://docs.liquibase.com/): changelogs, changesets và triển khai thay đổi database.
+- [Hibernate ORM 6.6 User Guide — Schema Generation](https://docs.hibernate.org/orm/6.6/userguide/html_single/Hibernate_User_Guide.html#schema-generation): schema-management actions and mapping metadata.
+- [Hibernate ORM 6.6 User Guide](https://docs.hibernate.org/orm/6.6/userguide/html_single/Hibernate_User_Guide.html): `@Table`, `@Column`, identifier generators, associations, type mapping, and Dialect.
+- [Hibernate ORM Documentation](https://hibernate.org/orm/documentation/): migration guides and configurations matching the running Hibernate version.
+- [Jakarta Persistence Specification](https://jakarta.ee/specifications/persistence/): schema-generation properties, metadata, and DDL generation semantics.
+- [Spring Boot Reference — Working with SQL Databases](https://docs.spring.io/spring-boot/reference/data/sql.html): JPA/Hibernate schema initialization and database migration coordination.
+- [Flyway Documentation](https://documentation.red-gate.com/fd): versioned migrations and schema history.
+- [Liquibase Documentation](https://docs.liquibase.com/): changelogs, changesets, and database change deployment.
 
-**Kết luận:** Hibernate có thể dùng metadata để **sinh**, **xác thực** hoặc **thử cập nhật** schema, nhưng ba công việc có phạm vi và rủi ro rất khác. `create`/`create-drop` phù hợp database disposable và có thể làm mất dữ liệu; `validate` hữu ích để phát hiện một số mismatch mà không sửa DB; `update` tiện khi thử nghiệm nhưng không suy ra được rename, data backfill hay kế hoạch migration an toàn. Với schema cần giữ dữ liệu, hãy quản lý thay đổi bằng migrations có phiên bản và dùng Hibernate validation như một lớp kiểm tra bổ sung. Không để sự thuận tiện của ORM schema tooling thay thế trách nhiệm bảo vệ dữ liệu thật.
+**Conclusion:** Hibernate can use metadata to **generate**, **validate**, or **attempt to update** a schema, but the three tasks have very different scopes and risks. `create`/`create-drop` suit disposable databases and can cause data loss; `validate` is useful for detecting certain mismatches without modifying the DB; `update` is convenient for prototyping but cannot infer renames, data backfills, or safe migration plans. For schemas whose data must be preserved, manage changes through versioned migrations and use Hibernate validation as an additional check layer. Never let the convenience of ORM schema tooling replace the responsibility of protecting real data.

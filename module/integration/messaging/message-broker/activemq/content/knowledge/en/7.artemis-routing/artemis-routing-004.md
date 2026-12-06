@@ -1,17 +1,17 @@
-# Ánh xạ JMS Queue, Topic và subscription sang address và queue
+# Mapping JMS Queues, Topics, and subscriptions to addresses and queues
 
-> **Chương:** Định tuyến Artemis  
-> **Trọng tâm:** Apache ActiveMQ Artemis, Java JMS/Jakarta Messaging, `ANYCAST`, `MULTICAST`, subscription queue, cấu hình `broker.xml` và kiểm thử đường đi của message.  
-> **Mục tiêu:** Từ một hợp đồng JMS, xác định chính xác **address nào nhận message**, **queue nào lưu message** và **consumer nào có quyền nhận**, kể cả khi subscriber tạm ngừng hoạt động.
+> **Chapter:** Artemis Routing  
+> **Focus:** Apache ActiveMQ Artemis, Java JMS/Jakarta Messaging, `ANYCAST`, `MULTICAST`, subscription queues, `broker.xml` configuration, and testing message paths.  
+> **Goal:** From a JMS contract, determine accurately **which address receives the message**, **which queue stores the message**, and **which consumer is permitted to receive it**, even when subscribers are temporarily offline.
 
-## 1. Vấn đề thực tế: một topic, nhiều nhóm nhận, nhiều instance
+## 1. Real-world problem: one topic, multiple receiving groups, multiple instances
 
-Ứng dụng bán hàng gửi hai loại message:
+An e-commerce application sends two kinds of messages:
 
-- **Lệnh xử lý:** `orders.process` phải được một worker nhận; ba worker có thể cạnh tranh trên cùng một queue.
-- **Sự kiện phát rộng:** `orders.events` được phát đến Billing, Analytics và Notification. Mỗi dịch vụ cần bản sao của riêng mình; hai instance Billing phải cùng xử lý **một backlog chung**, thay vì cả hai đều xử lý mỗi event.
+- **Processing commands:** `orders.process` must be received by one worker; three workers can compete on the same queue.
+- **Broadcast events:** `orders.events` is broadcast to Billing, Analytics, and Notification. Each service needs its own copy; two Billing instances must share **one common backlog**, rather than both processing every event.
 
-Trong JMS, ta thường gọi hai đích này là **Queue** và **Topic**. Trên Artemis, cách triển khai bên trong không chỉ có “queue hoặc topic”, mà gồm **address**, **routing type** và **queue được bind với address**.
+In JMS, we typically call these two destinations **Queue** and **Topic**. Inside Artemis, the internal implementation is not just "queue or topic", but consists of **address**, **routing type**, and **queues bound to the address**.
 
 ```mermaid
 flowchart LR
@@ -30,43 +30,43 @@ flowchart LR
     L --> L1["Analytics"]
 ```
 
-Ở nhánh queue, message được lưu vào **một queue**, các worker cạnh tranh xử lý. Ở nhánh topic, broker route **một bản sao phù hợp cho mỗi subscription queue**. Một hoặc nhiều consumer đọc **cùng** subscription queue có thể cạnh tranh xử lý backlog của nhóm đó, tùy API và chế độ subscription.
+On the queue branch, messages are stored in **one queue** and workers compete to process them. On the topic branch, the broker routes **one matching copy to each subscription queue**. One or more consumers reading **the same** subscription queue can compete to process that group's backlog, depending on API and subscription mode.
 
-**Quy tắc nền tảng của bài:** Trong Artemis, **address nhận và định tuyến**, còn **queue lưu message đang chờ hoặc đang được giao**. `JMS Topic` ánh xạ tới *multicast address*, còn **mỗi subscription** được triển khai qua một queue gắn với address đó.
+**Foundational rule of this lesson:** In Artemis, **the address receives and routes**, while **the queue stores messages waiting or in delivery**. A `JMS Topic` maps to a *multicast address*, and **each subscription** is implemented via a queue attached to that address.
 
-## 2. Bốn khái niệm cần phân biệt ngay
+## 2. Four concepts to distinguish immediately
 
-| Khái niệm | Trả lời câu hỏi | Ví dụ | Sai lầm cần tránh |
+| Concept | Answers the question | Example | Pitfall to avoid |
 |---|---|---|---|
-| **JMS Queue** | Ứng dụng Java gửi/nhận theo kiểu point-to-point thế nào? | `session.createQueue("orders.process")` | Xem JMS Queue chỉ là tên address mà quên queue phía broker |
-| **JMS Topic** | Publisher phát sự kiện cho các subscription thế nào? | `session.createTopic("orders.events")` | Nghĩ topic tự giữ lịch sử khi chưa có subscription |
-| **Artemis address** | Message được gửi vào đâu và định tuyến theo kiểu nào? | `orders.events`, `MULTICAST` | Tưởng mỗi address chỉ có đúng một queue |
-| **Artemis queue** | Bản message nào đang chờ consumer/ack? | Queue của Billing gắn với `orders.events` | Nghĩ mọi queue đều là JMS Queue mà application dùng `createQueue` |
+| **JMS Queue** | How does the Java app send/receive point-to-point? | `session.createQueue("orders.process")` | Treating JMS Queue as only an address name and forgetting the broker-side queue |
+| **JMS Topic** | How does the publisher broadcast events to subscriptions? | `session.createTopic("orders.events")` | Thinking a topic retains history when no subscription exists |
+| **Artemis address** | Where are messages sent and with which routing type? | `orders.events`, `MULTICAST` | Assuming each address has exactly one queue |
+| **Artemis queue** | Which message copy is waiting for consumer/ack? | Billing's queue bound to `orders.events` | Thinking every queue is a JMS Queue accessed via `createQueue` |
 
-Hai kiểu routing chính:
+Two primary routing types:
 
-- **`ANYCAST`:** message được route tới **một queue phù hợp** của address; những consumer cùng queue cạnh tranh nhận message. Khi address có nhiều anycast queues, Artemis chọn một queue thích hợp theo cơ chế routing của broker; **không** phát một bản cho từng anycast queue.
-- **`MULTICAST`:** message được route tới **tất cả các multicast queues phù hợp** gắn với address. Mỗi queue có backlog, acknowledgment, redelivery và trạng thái consumer riêng.
+- **`ANYCAST`:** messages are routed to **one matching queue** of the address; consumers on the same queue compete for messages. When an address has multiple anycast queues, Artemis selects one suitable queue per broker routing; it does **not** send a copy to each anycast queue.
+- **`MULTICAST`:** messages are routed to **all matching multicast queues** bound to the address. Each queue has its own backlog, acknowledgment, redelivery, and consumer state.
 
-Từ đó, một queue `billing.orders` nằm dưới multicast address `orders.events` vẫn là **queue thực của broker**, dù ứng dụng xem nó là “subscription của Topic”. Ngược lại, `orders.process` là cả tên address lẫn tên queue trong quy ước JMS Queue phổ biến; việc hai tên bằng nhau **không** có nghĩa address và queue là cùng một thực thể.
+Consequently, a queue `billing.orders` under multicast address `orders.events` is still a **real broker queue**, even though the application treats it as a "Topic subscription". Conversely, `orders.process` serves as both address name and queue name in the common JMS Queue convention; identical names do **not** mean the address and queue are the same entity.
 
-### 2.1. Định tuyến và giao nhận là hai pha khác nhau
+### 2.1. Routing and delivery are two distinct phases
 
 ```text
-Pha 1 — routing:
+Phase 1 — routing:
   producer -> address -> anycast/multicast -> queue(s)
 
-Pha 2 — delivery:
-  queue -> consumer -> xử lý -> acknowledgment/commit
+Phase 2 — delivery:
+  queue -> consumer -> process -> acknowledgment/commit
 ```
 
-Với Billing lỗi nghiệp vụ và rollback, message tại subscription queue của Billing có thể được giao lại; message **ở queue của Analytics** không bị rollback theo Billing. Đây là tính độc lập quan trọng của mô hình fan-out.
+When Billing hits a business error and rolls back, the message in Billing's subscription queue can be redelivered; the message **in Analytics's queue** is not rolled back alongside Billing. This is a crucial independence property of the fan-out model.
 
-### 2.2. Đừng dùng một tên cho hai hợp đồng khác nhau
+### 2.2. Do not use one name for two different contracts
 
-Artemis cho phép address có cả `ANYCAST` và `MULTICAST`. Tuy nhiên, nếu ứng dụng dùng lẫn JMS Queue, JMS Topic hoặc nhiều protocol trên **cùng một tên**, khả năng route sai kỳ vọng sẽ tăng, nhất là khi client không đặt routing type tường minh.
+Artemis allows an address to have both `ANYCAST` and `MULTICAST`. However, mixing JMS Queue, JMS Topic, or multiple protocols on **the same name** increases the chance of unexpected routing, especially when clients do not set routing type explicitly.
 
-Quy ước dễ vận hành:
+An operationally clean convention:
 
 ```text
 orders.commands       -> JMS Queue / ANYCAST
@@ -75,18 +75,18 @@ payments.commands     -> JMS Queue / ANYCAST
 payments.events       -> JMS Topic / MULTICAST
 ```
 
-Nếu thực sự cần một address hỗn hợp, phải xác định routing type của từng producer/protocol và viết kiểm thử rõ ràng; không dựa vào tên để suy đoán.
+If you genuinely need a mixed address, determine the routing type of every producer/protocol and write explicit tests; never guess from names alone.
 
-## 3. Ánh xạ JMS Queue: address ANYCAST và queue xử lý công việc
+## 3. Mapping JMS Queue: ANYCAST address and work queue
 
-Giả sử:
+Suppose:
 
 ```java
 Queue queue = session.createQueue("orders.process");
 MessageProducer producer = session.createProducer(queue);
 ```
 
-Trong mô hình phổ biến, Artemis ánh xạ JMS Queue `orders.process` thành:
+In the common pattern, Artemis maps JMS Queue `orders.process` to:
 
 ```text
 JMS Queue "orders.process"
@@ -99,14 +99,14 @@ queue:   orders.process      (bound to the address)
            |
       +----+----+
       |         |
-   Worker A  Worker B          cạnh tranh lấy message
+   Worker A  Worker B          competing to pull messages
 ```
 
-Khi bật auto-create phù hợp, broker có thể tạo address ANYCAST và queue tương ứng theo nhu cầu. Trong production, có thể cấu hình tĩnh rõ ràng để tránh tên sai.
+When auto-create is enabled appropriately, the broker can create the ANYCAST address and corresponding queue on demand. In production, static explicit configuration helps avoid typos.
 
-### 3.1. Cấu hình tĩnh trong `broker.xml`
+### 3.1. Static configuration in `broker.xml`
 
-Đặt đoạn sau **trong phần `<addresses>`** của cấu hình Artemis:
+Place the following **inside the `<addresses>` section** of the Artemis configuration:
 
 ```xml
 <addresses>
@@ -118,18 +118,18 @@ Khi bật auto-create phù hợp, broker có thể tạo address ANYCAST và que
 </addresses>
 ```
 
-**Đọc cấu hình theo từng tầng:**
+**Reading the configuration layer by layer:**
 
-1. `<address name="orders.process">` là nơi message gửi tới.
-2. `<anycast>` cho biết routing kiểu cạnh tranh.
-3. `<queue name="orders.process">` là nơi lưu message chờ consumer.
-4. `durable="true"` nói về **độ bền của queue definition**, không tự làm mọi message thành persistent. Producer vẫn cần `DeliveryMode.PERSISTENT` cùng cấu hình lưu trữ/transaction phù hợp.
+1. `<address name="orders.process">` is where messages are sent.
+2. `<anycast>` specifies competing-style routing.
+3. `<queue name="orders.process">` stores messages waiting for consumers.
+4. `durable="true"` refers to **durability of the queue definition**; it does not make every message persistent by itself. Producers still need `DeliveryMode.PERSISTENT` along with proper storage/transaction settings.
 
-**Mô hình này khác “một bản sao cho mỗi worker”.** Khi Worker A và Worker B đều đọc queue `orders.process`, mỗi message đang chờ được giao cho một consumer tại một thời điểm; sau lỗi/rollback có thể redeliver. Không hứa exactly-once ở mức side effect database: consumer phải idempotent.
+**This differs from "one copy per worker".** When Worker A and Worker B both read `orders.process`, each pending message is delivered to one consumer at a time; after errors/rollbacks it can be redelivered. It does not promise exactly-once database side effects: consumers must be idempotent.
 
-### 3.2. Khi queue name khác address name
+### 3.2. When queue name differs from address name
 
-Trong Core API/management, Artemis cho phép:
+In the Core API/management, Artemis permits:
 
 ```xml
 <address name="orders.process">
@@ -139,38 +139,38 @@ Trong Core API/management, Artemis cho phép:
 </address>
 ```
 
-Đây là một address có queue được bind với tên riêng. Nhưng Java JMS:
+This is an address with a separately named bound queue. However, Java JMS:
 
 ```java
 Queue q = session.createQueue("orders.process");
 ```
 
-không nên được giả định sẽ tự tìm và đọc `orders.workers` theo mọi phiên bản/cấu hình. Trong hợp đồng JMS Queue thông thường, dùng queue cùng tên address; khi cần truy cập một queue cụ thể với tên khác, cân nhắc **Fully Qualified Queue Name (FQQN)** hoặc API/core config đúng trường hợp, rồi kiểm thử thực tế.
+should not be assumed to automatically find and read `orders.workers` across all versions/configs. Under standard JMS Queue contracts, use a queue name matching the address; when needing to access a specific differently named queue, consider **Fully Qualified Queue Name (FQQN)** or appropriate API/core config, and test in practice.
 
-## 4. Ánh xạ JMS Topic: MULTICAST address và queue của từng subscription
+## 4. Mapping JMS Topic: MULTICAST address and per-subscription queues
 
-Với JMS:
+With JMS:
 
 ```java
 Topic topic = session.createTopic("orders.events");
 MessageProducer publisher = session.createProducer(topic);
 ```
 
-Artemis định tuyến tới **multicast address** `orders.events`. Broker không cần một queue toàn cục tên `orders.events` để “giữ tất cả event”; thay vào đó, **subscription mới là thực thể có queue**.
+Artemis routes to **multicast address** `orders.events`. The broker does not need a single global queue named `orders.events` to "hold all events"; instead, **each subscription is the entity that owns a queue**.
 
-### 4.1. Đăng ký subscription sẽ tạo queue phía broker
+### 4.1. Registering a subscription creates a broker-side queue
 
-Xét ba subscriber:
+Consider three subscribers:
 
-| Subscriber | Subscription cần nhận | Queue lưu backlog | Trạng thái cần quản lý |
+| Subscriber | Messages subscription needs | Queue holding backlog | State to manage |
 |---|---|---|---|
-| Billing | Mọi event hợp đồng Billing | Queue cho subscription Billing, gắn `orders.events` | Pending, delivering, retry/DLQ, durable identity |
-| Analytics | Mọi event hoặc selector riêng | Queue cho subscription Analytics | Pending, selector, throughput, backlog |
-| Notification | Chỉ `eventType='OrderCreated'` | Queue cho subscription Notification | Filter/selector, expiration, retry |
+| Billing | All Billing contract events | Queue for Billing subscription, bound to `orders.events` | Pending, delivering, retry/DLQ, durable identity |
+| Analytics | All events or custom selector | Queue for Analytics subscription | Pending, selector, throughput, backlog |
+| Notification | Only `eventType='OrderCreated'` | Queue for Notification subscription | Filter/selector, expiration, retry |
 
-Mỗi queue nhận message theo routing và bộ lọc phù hợp. Một publisher gửi event có thể làm **message count tăng ở nhiều queue**. Đây là fan-out theo **subscription**, không phải broker phát message một lần rồi chờ ba service cùng xác nhận trên một queue chung.
+Each queue receives messages per routing and matching filters. One publisher sending an event can increase **message count on multiple queues**. This is fan-out by **subscription**, rather than the broker delivering a message once and waiting for three services to acknowledge on one shared queue.
 
-Ví dụ cấu hình chỉ tạo address topic:
+Example configuring only the topic address:
 
 ```xml
 <addresses>
@@ -180,13 +180,13 @@ Ví dụ cấu hình chỉ tạo address topic:
 </addresses>
 ```
 
-Broker có address multicast, **nhưng chưa có queue subscription nếu chưa có subscriber hoặc queue được cấu hình trước**.
+The broker has a multicast address, **but no subscription queues yet unless subscribers create them or queues are preconfigured**.
 
-Khi publisher phát event lúc chưa có subscription phù hợp, message **thông thường không được lưu để người đăng ký sau đọc lại**. Muốn giữ event cho một dịch vụ trong lúc offline, dịch vụ phải tạo durable subscription trước khi offline (hoặc có một queue multicast đã được provision). Artemis là message broker, không mặc nhiên cung cấp khả năng replay toàn bộ lịch sử như một commit log.
+When a publisher emits an event before any matching subscription exists, the message **is normally not retained for later subscribers to read**. To retain events for a service while offline, the service must create a durable subscription before going offline (or have a pre-provisioned multicast queue). Artemis is a message broker and does not natively provide full history replay like a commit log.
 
-### 4.2. Tự tạo queue multicast để có luồng riêng
+### 4.2. Creating static multicast queues for dedicated streams
 
-Nếu cần một queue tồn tại từ lúc broker start, có thể cấu hình tường minh:
+If a queue must exist from broker startup, declare it explicitly:
 
 ```xml
 <addresses>
@@ -199,38 +199,38 @@ Nếu cần một queue tồn tại từ lúc broker start, có thể cấu hìn
 </addresses>
 ```
 
-Các queue `billing.orders.events` và `analytics.orders.events` đều nhận **một bản sao của message** phù hợp khi producer gửi tới address `orders.events` với routing `MULTICAST`.
+Both `billing.orders.events` and `analytics.orders.events` receive **one copy of matching messages** when a producer sends to address `orders.events` with `MULTICAST` routing.
 
-**Nhưng:** hai queue này là **multicast queues được quản trị đặt tên**, chưa tự động đồng nhất với subscription được tạo bằng JMS `createDurableSubscriber(topic, subscriptionName)`. JMS provider dùng quy ước identity và tên queue riêng cho durable subscription. Nếu tạo đồng thời queue tĩnh `billing.orders.events` rồi lại dùng `createDurableSubscriber`, có thể sinh **hai queue khác nhau** và hai bản sao event ngoài ý muốn.
+**However:** these two queues are **admin-named multicast queues**, not automatically identical to subscriptions created via JMS `createDurableSubscriber(topic, subscriptionName)`. The JMS provider uses its own identity convention and queue naming for durable subscriptions. Creating a static queue `billing.orders.events` while also calling `createDurableSubscriber` can produce **two separate queues** and unintended duplicate event copies.
 
-Vì vậy phải chọn rõ một trong hai đường:
+Therefore, pick one path clearly:
 
-- **JMS subscription lifecycle:** tạo durable/shared durable subscription bằng JMS API; dùng JMS identity để quản lý.
-- **Broker-managed multicast queue:** tạo queue trong broker rồi cho một queue consumer truy cập đúng queue đó, ví dụ dùng FQQN; quản lý backlog/ownership bằng broker config.
+- **JMS subscription lifecycle:** create durable/shared durable subscriptions via the JMS API; manage via JMS identity.
+- **Broker-managed multicast queue:** create queues in the broker and have queue consumers access those exact queues, e.g. via FQQN; manage backlog/ownership via broker config.
 
-Không trộn hai cách nếu chưa đối chiếu queue thực sự xuất hiện trên broker.
+Do not mix the two approaches without verifying the actual queues created on the broker.
 
-## 5. Bản đồ subscription: non-durable, durable và shared
+## 5. Subscription map: non-durable, durable, and shared
 
-Một JMS Topic có thể có nhiều kiểu subscription. Các kiểu này chủ yếu khác ở **lifecycle queue** và **số consumer chia sẻ một subscription**.
+A JMS Topic supports multiple subscription types. They differ primarily in **queue lifecycle** and **how many consumers share one subscription**.
 
-| Hợp đồng | API điển hình | Queue phía Artemis | Khi subscriber offline | Nhiều instance cùng subscription? |
+| Contract | Typical API | Queue on Artemis | When subscriber is offline | Multiple instances sharing one subscription? |
 |---|---|---|---|---|
-| Non-durable | `session.createConsumer(topic)` | Queue subscription tạm, non-durable | Subscription/queue thường được dọn khi đóng; không giữ các event gửi sau khi đóng cho subscriber đó | Mỗi `createConsumer` thường là subscription riêng |
-| Durable không shared | `session.createDurableSubscriber(topic, "orders-v1")` | Queue bền vững theo identity subscriber | Backlog phù hợp có thể tiếp tục được giữ | Không mở đồng thời nhiều consumer cho cùng non-shared durable subscription |
-| Shared non-durable (JMS 2.0) | `session.createSharedConsumer(topic, "orders-v1")` | Một queue subscription non-durable dùng chung | Không có bảo đảm tồn tại khi không còn consumer như durable | Có, consumer chia nhau message |
-| Shared durable (JMS 2.0) | `session.createSharedDurableConsumer(topic, "orders-v1")` | Một durable subscription queue dùng chung | Tiếp tục giữ các message phù hợp theo semantics bền vững | Có, các consumer của cùng shared durable subscription chia tải |
+| Non-durable | `session.createConsumer(topic)` | Temporary non-durable subscription queue | Subscription/queue normally cleaned up on close; does not retain events sent after closing for that subscriber | Each `createConsumer` is normally a separate subscription |
+| Non-shared durable | `session.createDurableSubscriber(topic, "orders-v1")` | Durable queue keyed by subscriber identity | Matching backlog can continue to be retained | Cannot open multiple concurrent consumers on the same non-shared durable subscription |
+| Shared non-durable (JMS 2.0) | `session.createSharedConsumer(topic, "orders-v1")` | One shared non-durable subscription queue | No persistence guarantee once consumers leave as with durable | Yes, consumers share messages |
+| Shared durable (JMS 2.0) | `session.createSharedDurableConsumer(topic, "orders-v1")` | One shared durable subscription queue | Continues retaining matching messages per durable semantics | Yes, consumers in the same shared durable subscription share load |
 
-**Cần phân biệt hai nghĩa của “shared”:**
+**Distinguish two meanings of "shared":**
 
-- **Giữa các subscription khác nhau:** multicast **sao chép** event, mỗi nhóm nhận một bản.
-- **Giữa các consumer trong cùng một shared subscription:** cùng một queue, các instance **cạnh tranh** tiêu thụ, không nhận mỗi instance một bản.
+- **Across different subscriptions:** multicast **replicates** events; each group receives a copy.
+- **Across consumers within one shared subscription:** on one queue, instances **compete** to consume, rather than each instance getting a copy.
 
-Tính năng shared subscription yêu cầu JMS 2.0 hoặc API Jakarta Messaging tương ứng và client/provider hỗ trợ; không tự áp API này cho client JMS 1.1.
+Shared subscriptions require JMS 2.0 or the corresponding Jakarta Messaging API and client/provider support; do not attempt to use these APIs on a JMS 1.1 client.
 
 ### 5.1. Durable subscription identity
 
-Với cách tạo truyền thống bằng JMS:
+With traditional JMS creation:
 
 ```java
 connection.setClientID("billing-service");
@@ -239,28 +239,28 @@ MessageConsumer sub =
         session.createDurableSubscriber(topic, "billing-orders-v1");
 ```
 
-Subscription được định danh bởi hợp đồng JMS, bao gồm `clientID` và **subscription name** theo loại subscription. Artemis ánh xạ identity đó tới một durable queue của broker. **Tên queue thực tế** là chi tiết provider/version, nên xem trong management console/JMX trước khi viết automation hoặc mapping migration.
+The subscription is identified by the JMS contract, consisting of `clientID` and **subscription name** per subscription kind. Artemis maps that identity to a durable broker queue. The **actual queue name** is a provider/version detail, so inspect it in the management console/JMX before writing automation or migration mappings.
 
-- Dùng `clientID` **ổn định** khi reconnect để lấy lại cùng backlog durable.
-- Không tạo `clientID` ngẫu nhiên mỗi lần deploy nếu mục tiêu là tiếp tục cùng subscription.
-- Không cấp cùng `clientID` cho nhiều connection đang hoạt động theo kiểu non-shared; sẽ gặp lỗi identity hoặc không đạt mục đích scale.
-- Thay tên subscription, `clientID` hoặc selector/noLocal có thể tạo identity khác hoặc cần unsubscribe/recreate; phải có kế hoạch xử lý backlog cũ.
-- Durable subscription **không** đọc được message được phát *trước lần subscription đầu tiên được tạo*, trừ khi hệ thống có cơ chế lưu/chuyển riêng.
+- Use a **stable** `clientID` across reconnects to resume the same durable backlog.
+- Do not generate a random `clientID` on each deployment if the goal is continuing the same subscription.
+- Do not assign the same `clientID` to multiple concurrently active non-shared connections; it causes identity errors or fails to scale as intended.
+- Changing subscription name, `clientID`, or selector/noLocal can create a different identity or require unsubscribe/recreate; plan how to handle old backlogs.
+- Durable subscriptions **cannot** read messages published *before the subscription was first created*, unless the system provides a separate storage/replay mechanism.
 
-### 5.2. Trường hợp hai Billing instances
+### 5.2. The case of two Billing instances
 
-**Sai kỳ vọng:** Mỗi instance Billing tự tạo durable subscription tên `orders-v1` với `clientID` = hostname riêng; hệ thống tưởng có một nhóm Billing. Thực tế đó là **hai identity**, có thể tạo hai queues và xử lý **hai bản sao của mỗi event**.
+**Wrong expectation:** Each Billing instance creates a durable subscription named `orders-v1` with `clientID` = its own hostname; the team assumes there is one Billing group. In reality those are **two identities**, potentially creating two queues and processing **two copies of every event**.
 
-Để hai instances cùng xử lý một backlog:
+To make two instances share one backlog:
 
-1. Dùng **shared durable subscription** phù hợp API JMS 2.0/Jakarta, hoặc
-2. Provision **một multicast queue** rồi dùng các consumer queue/FQQN cùng queue đó, nếu kiến trúc cho phép.
+1. Use a **shared durable subscription** via JMS 2.0/Jakarta APIs, or
+2. Provision **one multicast queue** and point queue/FQQN consumers at that same queue, if architecture allows.
 
-Ngược lại, nếu thực sự muốn mỗi instance nhận mọi event, hãy dùng **subscription riêng** và chấp nhận fan-out cũng như chi phí lưu trữ tăng.
+Conversely, if you genuinely want every instance to receive every event, use **separate subscriptions** and accept the fan-out and increased storage cost.
 
-### 5.3. Đặt tên và filter theo hợp đồng
+### 5.3. Naming and filtering by contract
 
-Với topic `orders.events`, đặt tên subscription theo **dịch vụ và version hợp đồng**:
+For topic `orders.events`, name subscriptions after the **service and contract version**:
 
 ```text
 clientID:          billing-service
@@ -269,16 +269,16 @@ topic:            orders.events
 selector:         eventType IN ('OrderCreated', 'OrderCancelled')
 ```
 
-Khi schema/selector đổi lớn, cần quyết định backlog cũ xử lý thế nào. Không đổi `clientID` hay `subscriptionName` tùy tiện rồi để durable queue cũ tồn đọng mãi.
+When schema/selectors change substantially, decide how to handle old backlogs. Do not arbitrarily change `clientID` or `subscriptionName` and leave orphaned durable queues accumulating indefinitely.
 
-## 6. Sơ đồ chi tiết: một publish và ba kết quả độc lập
+## 6. Detailed sequence: one publish and three independent outcomes
 
-Giả sử subscription đã tồn tại trước khi publish:
+Suppose subscriptions already exist before publishing:
 
-- Billing dùng durable subscription, selector `eventType='OrderCreated'`.
-- Analytics dùng durable subscription, không selector.
-- Notification dùng non-durable consumer đang kết nối.
-- Event có `eventType='OrderCreated'`.
+- Billing uses a durable subscription with selector `eventType='OrderCreated'`.
+- Analytics uses a durable subscription with no selector.
+- Notification uses an actively connected non-durable consumer.
+- Event has `eventType='OrderCreated'`.
 
 ```mermaid
 sequenceDiagram
@@ -292,34 +292,34 @@ sequenceDiagram
     participant NC as Notification consumer
 
     P->>A: JMS Topic send(OrderCreated)
-    A->>B: Copy nếu match selector
+    A->>B: Copy if selector matches
     A->>L: Copy
-    A->>N: Copy (nếu subscriber đang hoạt động)
+    A->>N: Copy (if subscriber active)
     B->>BC: Deliver
     L->>LC: Deliver
     N->>NC: Deliver
     BC-->>B: rollback / redelivery
     LC-->>L: commit / ack
     NC-->>N: commit / ack
-    Note over B,L: Billing retry không rollback Analytics
+    Note over B,L: Billing retry does not roll back Analytics
 ```
 
-Nếu `Notification` offline trước lúc publish và subscription **non-durable đã đóng**, queue tạm của nó không còn giữ event để đọc lại. Nếu Billing offline nhưng durable queue vẫn tồn tại, broker tiếp tục lưu các message được route tới queue của Billing theo delivery/persistence semantics.
+If `Notification` goes offline before publish and its **non-durable subscription closed**, its temporary queue no longer retains the event for replay. If Billing is offline while its durable queue still exists, the broker continues storing messages routed to Billing's queue per delivery/persistence semantics.
 
-**Lưu ý độ bền:** “durable subscription” là độ bền **của subscription/queue**, còn mức tồn tại sau broker crash của một message phụ thuộc cả `DeliveryMode.PERSISTENT`, transaction, store/journal và cấu hình đồng bộ ghi.
+**Durability note:** "durable subscription" refers to durability **of the subscription/queue**, whereas a message's survival across a broker crash also depends on `DeliveryMode.PERSISTENT`, transactions, store/journal, and sync-write configuration.
 
-## 7. Cấu hình `broker.xml` theo hợp đồng JMS
+## 7. `broker.xml` configuration aligned with JMS contracts
 
-Ví dụ một bộ đích gồm:
+Example destination set:
 
-- `orders.process`: JMS Queue ANYCAST, khai báo queue tĩnh.
-- `orders.events`: JMS Topic MULTICAST, khai báo address; subscription queues được client tạo khi đăng ký.
-- `DLQ`: queue nhận message lỗi theo chính sách vận hành.
+- `orders.process`: ANYCAST JMS Queue, statically declared queue.
+- `orders.events`: MULTICAST JMS Topic, declared address; subscription queues are created by clients when registering.
+- `DLQ`: queue receiving failed messages per operational policy.
 
-### 7.1. Khai báo address và routing
+### 7.1. Declaring addresses and routing
 
 ```xml
-<!-- Đặt trong phần <addresses> của broker.xml Artemis -->
+<!-- Place inside the <addresses> section of Artemis broker.xml -->
 <addresses>
   <address name="orders.process">
     <anycast>
@@ -339,24 +339,24 @@ Ví dụ một bộ đích gồm:
 </addresses>
 ```
 
-Ở cấu hình này, **queue xử lý lệnh tồn tại từ startup**, nhưng **queue của từng JMS topic subscription chưa chắc tồn tại** nếu chưa có subscriber tạo nó.
+In this configuration, **the command queue exists from startup**, whereas **individual JMS topic subscription queues may not exist yet** until subscribers create them.
 
-### 7.2. Auto-create: tắt ở Queue cố định, giữ quyền tạo subscription cho Topic
+### 7.2. Auto-create: disable on fixed Queues, allow subscription creation on Topics
 
-Trong Artemis, `auto-create-addresses` và `auto-create-queues` thuộc **address settings**. Không nên vô hiệu hóa tất cả auto-create rồi kỳ vọng JMS client vẫn tự đăng ký durable subscription, bởi mỗi subscription cần một queue.
+In Artemis, `auto-create-addresses` and `auto-create-queues` belong to **address settings**. Do not disable all auto-create and expect JMS clients to still register durable subscriptions dynamically, because each subscription needs a queue.
 
-Một chiến lược minh họa:
+An illustrative strategy:
 
 ```xml
-<!-- Đặt trong phần <address-settings> của broker.xml -->
+<!-- Place inside the <address-settings> section of broker.xml -->
 <address-settings>
-  <!-- Queue cố định: không chấp nhận typo làm mọc address/queue mới -->
+  <!-- Fixed queue: do not allow typos to spawn new addresses/queues -->
   <address-setting match="orders.process">
     <auto-create-addresses>false</auto-create-addresses>
     <auto-create-queues>false</auto-create-queues>
   </address-setting>
 
-  <!-- Topic đã provision address; cho phép tạo subscription queue -->
+  <!-- Pre-provisioned topic address; allow creating subscription queues -->
   <address-setting match="orders.events">
     <auto-create-addresses>false</auto-create-addresses>
     <auto-create-queues>true</auto-create-queues>
@@ -367,20 +367,20 @@ Một chiến lược minh họa:
 </address-settings>
 ```
 
-**Không sao chép cấu hình này như whitelist bảo mật hoàn chỉnh.** Chỉ có hai matcher cụ thể; `orders.proces` (typo) **không khớp** `orders.process`, nên có thể rơi vào `address-setting match="#"` hoặc policy mặc định và vẫn được auto-create. Để chặn tên ngoài danh mục, kết hợp **authorization, các matchers bao phủ namespace và test với tài khoản ứng dụng**.
+**Do not copy this config as a complete security whitelist.** It only has two specific matchers; `orders.proces` (a typo) **does not match** `orders.process`, so it could fall back to `address-setting match="#"` or default policy and still be auto-created. To block unlisted names, combine **authorization, namespace-covering matchers, and testing with application accounts**.
 
-Cũng cần nhớ:
+Also remember:
 
-- `auto-create-addresses=false` yêu cầu address tồn tại trước khi client dùng.
-- `auto-create-queues=false` yêu cầu queue đã được provision; điều này phù hợp queue cố định nhưng có thể ngăn JMS Topic tạo subscription queue mới.
-- `auto-delete-queues`, `auto-delete-addresses` và các điều kiện cleanup cần được thiết kế riêng theo loại queue; đừng bật cleanup chung rồi xóa mất durable backlog.
-- Tên `orders.events` có thể được cấu hình với MULTICAST, nhưng một JMS client/provider không hỗ trợ routing type phù hợp vẫn có thể bị lỗi hoặc gửi sai loại đích.
+- `auto-create-addresses=false` requires the address to exist before clients use it.
+- `auto-create-queues=false` requires the queue to be pre-provisioned; this suits fixed queues but can prevent JMS Topics from creating new subscription queues.
+- `auto-delete-queues`, `auto-delete-addresses`, and cleanup conditions must be designed specifically per queue type; never enable generic cleanup that deletes durable backlogs.
+- `orders.events` may be configured as MULTICAST, yet a JMS client/provider lacking matching routing type support can still fail or send to the wrong destination type.
 
-### 7.3. Security cho việc tạo queue subscription
+### 7.3. Security for subscription queue creation
 
-Cấp quyền gửi topic và quyền tạo queue subscription là **hai quyết định độc lập**. Một publisher không cần được quyền tạo durable subscription, còn service đọc topic có thể cần quyền tạo durable/non-durable queue.
+Granting topic send permission and subscription queue creation permission are **two independent decisions**. A publisher does not need permission to create durable subscriptions, while services reading the topic may need permission to create durable/non-durable queues.
 
-Đây là đoạn chính sách **minh họa** đặt trong `<security-settings>`; cần ghép với authentication, roles, TLS và quyền quản trị thực tế:
+Below is an **illustrative** policy snippet placed in `<security-settings>`; pair it with real authentication, roles, TLS, and admin permissions:
 
 ```xml
 <security-settings>
@@ -399,11 +399,11 @@ Cấp quyền gửi topic và quyền tạo queue subscription là **hai quyết
 </security-settings>
 ```
 
-Các role ở trên chỉ mang tính ví dụ. Broker có thể cần quyền khác cho queue ứng dụng, management, temporary queues hoặc các destination hệ thống. **Kiểm thử cả trường hợp được phép lẫn bị từ chối**, đặc biệt khi consumer lần đầu tạo durable subscription rồi reconnect sau khi queue đã tồn tại.
+The roles above are merely examples. The broker may need other permissions for application queues, management, temporary queues, or system destinations. **Test both allowed and denied cases**, especially both initial durable subscription creation and reconnecting after the queue already exists.
 
-### 7.4. Cấu hình queue multicast tĩnh với selector ở queue
+### 7.4. Configuring static multicast queues with queue-level filters
 
-Nếu không dùng subscription do JMS tạo mà muốn một queue riêng được broker quản trị:
+If you prefer a broker-managed queue rather than JMS-created subscriptions:
 
 ```xml
 <addresses>
@@ -418,31 +418,31 @@ Nếu không dùng subscription do JMS tạo mà muốn một queue riêng đư�
 </addresses>
 ```
 
-Khi gửi topic `orders.events`:
+When sending to topic `orders.events`:
 
-- `billing.orders.created` chỉ nhận message có property `eventType` thỏa selector.
-- `analytics.orders.all` nhận message theo tất cả các event phù hợp với routing.
-- Queue filter áp dụng **trước khi message được thêm vào queue**. Message không match không nằm trong backlog của queue đó; không thể “đổi selector sau rồi đọc lại” những event chưa từng được enqueued.
+- `billing.orders.created` only receives messages with an `eventType` property matching the filter.
+- `analytics.orders.all` receives all events matching the routing.
+- Queue filters apply **before messages are added to the queue**. Non-matching messages are never placed in that queue's backlog; you cannot "change the selector later and reread" events that were never enqueued.
 
-Không thêm hai cấu hình `<address name="orders.events">` cùng lúc: các ví dụ `7.1` và `7.4` là **hai phương án cấu hình thay thế**.
+Do not include both `<address name="orders.events">` configurations at once: examples `7.1` and `7.4` are **two alternative configuration options**.
 
-## 8. FQQN: truy cập queue cụ thể dưới một address
+## 8. FQQN: accessing a specific queue under an address
 
-Artemis hỗ trợ **Fully Qualified Queue Name (FQQN)** với cú pháp:
+Artemis supports **Fully Qualified Queue Name (FQQN)** with the syntax:
 
 ```text
 address::queue
 ```
 
-Ví dụ một queue đã được cấu hình trong `<multicast>`:
+Example for a queue configured under `<multicast>`:
 
 ```text
 orders.events::billing.orders.created
 ```
 
-Ý nghĩa là: “truy cập queue `billing.orders.created` được bind với address `orders.events`”. Điều này hữu ích khi address có nhiều queues cùng routing type hoặc khi consumer cần **một queue xác định**.
+This means: "access queue `billing.orders.created` bound to address `orders.events`". It is useful when an address has multiple queues of the same routing type or when a consumer needs **one specific queue**.
 
-Một JMS Queue consumer dùng Artemis client có thể tham chiếu FQQN:
+A JMS Queue consumer using the Artemis client can reference an FQQN:
 
 ```java
 Queue billingQueue =
@@ -450,36 +450,36 @@ Queue billingQueue =
 MessageConsumer consumer = session.createConsumer(billingQueue);
 ```
 
-Khi publisher phát JMS Topic `orders.events` với routing MULTICAST, queue `billing.orders.created` nhận bản sao đã match filter; consumer đọc đúng queue đó.
+When a publisher sends to JMS Topic `orders.events` with MULTICAST routing, queue `billing.orders.created` receives the filter-matching copy; the consumer reads that exact queue.
 
-**Phân biệt FQQN với JMS Topic subscription:**
+**Distinguishing FQQN from JMS Topic subscriptions:**
 
-| Cách truy cập | Ai quản lý identity? | Đường dữ liệu |
+| Access method | Who manages identity? | Data path |
 |---|---|---|
-| `createDurableSubscriber(topic, name)` | JMS provider quản lý durable subscription theo identity | Topic → subscription queue của provider |
-| `createSharedDurableConsumer(topic, name)` | JMS 2.0 shared subscription | Topic → một queue chung của shared subscription |
-| `createConsumer(createQueue("address::queue"))` | Ứng dụng/broker quản lý queue được chỉ định | Address → queue định danh rõ bằng FQQN |
+| `createDurableSubscriber(topic, name)` | JMS provider manages durable subscription by identity | Topic → provider's subscription queue |
+| `createSharedDurableConsumer(topic, name)` | JMS 2.0 shared subscription | Topic → one shared subscription queue |
+| `createConsumer(createQueue("address::queue"))` | Application/broker manages the named queue | Address → explicitly named queue via FQQN |
 
-Đường FQQN **không tự tạo ra cùng durable subscription identity** như `createDurableSubscriber` và không phải cú pháp JMS tiêu chuẩn có thể đem nguyên sang mọi vendor. Dùng khi đã chấp nhận phụ thuộc Artemis và đã kiểm chứng tên queue, routing và quyền consume.
+The FQQN path **does not create the same durable subscription identity** as `createDurableSubscriber` and is not standard JMS syntax portable across all vendors. Use it when Artemis coupling is acceptable and queue names, routing, and consume permissions have been verified.
 
-**Cảnh báo:** không xây tên FQQN từ đầu vào người dùng mà chưa kiểm tra; nếu ứng dụng có quyền rộng, điều này có thể cho phép truy cập queue ngoài phạm vi dự kiến.
+**Warning:** do not construct FQQN strings from unvalidated user input; if the application holds broad permissions, this could allow accessing queues outside the intended scope.
 
-## 9. Java JMS: kiểm thử đúng tuyến queue và topic
+## 9. Java JMS: testing queue and topic routes properly
 
-Ví dụ sử dụng `javax.jms` với client Artemis tương thích JMS 2.0; nếu dự án dùng `jakarta.jms` thì cần artifact và import Jakarta tương ứng. Trong các đoạn này, `ConnectionFactory` là:
+Examples use `javax.jms` with a JMS 2.0–compatible Artemis client; if your project uses `jakarta.jms`, use the corresponding Jakarta artifact and imports. In these snippets, `ConnectionFactory` is:
 
 ```java
 import javax.jms.ConnectionFactory;
 import org.apache.activemq.artemis.jms.client.ActiveMQConnectionFactory;
 
-// Broker Artemis với Core acceptor tại cổng minh họa.
+// Artemis broker with Core acceptor at illustrative port.
 ConnectionFactory factory =
     new ActiveMQConnectionFactory("tcp://127.0.0.1:61616");
 ```
 
-Trong Maven, chọn `artemis-jms-client` (namespace `javax.jms`) hoặc client Jakarta tương ứng theo **đúng phiên bản Artemis**. Không sao chép dependency từ ứng dụng Classic khi đã chuyển sang Artemis Core client. Các mẫu sau bỏ qua framework pooling và credential để tập trung vào routing; production phải quản lý TLS, authentication và connection lifecycle.
+In Maven, select `artemis-jms-client` (`javax.jms` namespace) or the corresponding Jakarta client matching **your exact Artemis version**. Do not copy dependencies from a Classic application after switching to the Artemis Core client. These samples omit pooling frameworks and credentials to focus on routing; production must manage TLS, authentication, and connection lifecycles.
 
-### 9.1. Gửi lệnh qua JMS Queue hoặc publish qua JMS Topic
+### 9.1. Sending commands via JMS Queue or publishing via JMS Topic
 
 ```java
 import javax.jms.Connection;
@@ -533,11 +533,11 @@ public final class RoutingProducer {
 }
 ```
 
-Đoạn ví dụ ghép chuỗi JSON cho dễ đọc; ứng dụng thật nên dùng serializer và validate input. Khi `asTopic=false`, message tới `orders.process` theo JMS Queue/ANYCAST. Khi `asTopic=true`, message tới `orders.events` theo JMS Topic/MULTICAST.
+The example builds a JSON string for readability; real applications should use a serializer and validate input. When `asTopic=false`, messages go to `orders.process` via JMS Queue/ANYCAST. When `asTopic=true`, messages go to `orders.events` via JMS Topic/MULTICAST.
 
-**Điểm quan trọng:** `session.createQueue(...)` và `session.createTopic(...)` biểu diễn **hai loại JMS destination khác nhau**. Đừng cố gửi topic bằng cách tạo JMS Queue cùng tên rồi trông đợi Artemis tự fan-out.
+**Key point:** `session.createQueue(...)` and `session.createTopic(...)` represent **two different JMS destination types**. Do not try to send to a topic by creating a JMS Queue with the same name and expecting Artemis to fan out automatically.
 
-### 9.2. Consumer queue: hai worker trên cùng một queue
+### 9.2. Queue consumer: two workers on the same queue
 
 ```java
 import javax.jms.Connection;
@@ -572,7 +572,7 @@ public final class WorkQueueConsumer {
                         }
                         String eventId = message.getStringProperty("eventId");
 
-                        // Production: xử lý idempotent theo eventId trong DB.
+                        // Production: idempotent processing by eventId in DB.
                         System.out.println(eventId + " received by worker");
                         session.commit();
                     } catch (JMSException | RuntimeException error) {
@@ -592,9 +592,9 @@ public final class WorkQueueConsumer {
 }
 ```
 
-Chạy hai instance `WorkQueueConsumer` cùng queue. Tổng số xử lý thành công cho mỗi `eventId` phải đúng một lần ở tầng nghiệp vụ, nhưng **delivery có thể lặp** khi rollback/crash. Dựa vào idempotency khi quyết định side effect.
+Run two `WorkQueueConsumer` instances on the same queue. Successful processing count per `eventId` must be once at the business layer, but **delivery can repeat** on rollback/crash. Rely on idempotency when applying side effects.
 
-### 9.3. Tạo durable topic subscription trước khi publish
+### 9.3. Creating a durable topic subscription before publishing
 
 ```java
 import javax.jms.Connection;
@@ -610,7 +610,7 @@ public final class BillingSubscriber {
             throws JMSException {
         Connection connection = factory.createConnection();
         try {
-            // Cố định identity để có thể reconnect cùng backlog.
+            // Fixed identity so it can reconnect to the same backlog.
             connection.setClientID("billing-service");
 
             Session session = connection.createSession(
@@ -630,7 +630,7 @@ public final class BillingSubscriber {
                         System.out.println("Billing received: " +
                                 message.getStringProperty("eventId"));
 
-                        // Production: commit logic DB idempotent trước JMS commit.
+                        // Production: commit idempotent DB logic before JMS commit.
                         session.commit();
                     } catch (JMSException | RuntimeException error) {
                         session.rollback();
@@ -649,36 +649,36 @@ public final class BillingSubscriber {
 }
 ```
 
-Để chứng minh queue durable tồn tại trong lúc subscriber offline:
+To prove the durable queue persists while the subscriber is offline:
 
-1. Chạy `BillingSubscriber` một lần để tạo durable subscription, sau đó đóng connection.
-2. Dùng `RoutingProducer.send(factory, true, "ORD-42")` phát event khi Billing offline.
-3. Mở lại `BillingSubscriber` với **cùng** `clientID` và subscription name, quan sát message.
-4. Kiểm tra Artemis management console: queue subscription gắn với `orders.events` có backlog khi client offline.
+1. Run `BillingSubscriber` once to create the durable subscription, then close the connection.
+2. Use `RoutingProducer.send(factory, true, "ORD-42")` to publish an event while Billing is offline.
+3. Reopen `BillingSubscriber` with the **same** `clientID` and subscription name, and observe the message.
+4. Check the Artemis management console: the subscription queue bound to `orders.events` holds backlog while the client is offline.
 
-Nếu lần đầu đăng ký subscription diễn ra **sau** bước publish, không mong chờ event cũ được phát lại tự động.
+If initial subscription registration happens **after** the publish step, do not expect old events to be replayed automatically.
 
-### 9.4. Chia tải nhiều Billing instances qua shared durable subscription
+### 9.4. Load sharing across multiple Billing instances via shared durable subscription
 
-Với JMS 2.0:
+With JMS 2.0:
 
 ```java
 Topic topic = session.createTopic("orders.events");
 
-// API JMS 2.0: các consumer cùng shared subscription chia một backlog.
-// Dùng identity nhất quán theo contract của provider.
+// JMS 2.0 API: consumers sharing a subscription split one backlog.
+// Use a consistent identity per provider contract.
 MessageConsumer shared =
         session.createSharedDurableConsumer(
                 topic, "billing-orders-shared-v1");
 ```
 
-Trên hai process, dùng **cùng subscription identity có chủ ý**, kiểm tra các consumer thực sự cùng đọc **một queue**, không phát sinh hai queue. Phân biệt `createDurableSubscriber` truyền thống (không shared) với `createSharedDurableConsumer`. Với Jakarta Messaging, dùng API/namespace tương ứng.
+Across two processes, intentionally use **the same subscription identity**, and verify both consumers read **one queue** without creating two queues. Distinguish traditional `createDurableSubscriber` (unshared) from `createSharedDurableConsumer`. With Jakarta Messaging, use the corresponding API/namespace.
 
-Một số framework tự quản lý `clientID`, tên subscription hoặc chọn loại shared/durable qua cấu hình. Hãy xem **đầu ra broker** (queue bindings, durable flag, consumers) thay vì suy luận từ tên bean Spring hay annotation.
+Some frameworks automatically manage `clientID`, subscription names, or shared/durable flags via configuration. Inspect **broker outputs** (queue bindings, durable flag, consumers) rather than guessing from Spring bean names or annotations.
 
-## 10. Selector, filter và routing ảnh hưởng thế nào đến backlog?
+## 10. How do selectors, filters, and routing affect backlog?
 
-Trong JMS, có thể lọc message theo properties:
+In JMS, messages can be filtered by properties:
 
 ```java
 Topic events = session.createTopic("orders.events");
@@ -691,41 +691,41 @@ MessageConsumer billing = session.createDurableSubscriber(
 );
 ```
 
-Với Artemis, durable subscription dùng một queue tương ứng; broker có thể gắn/filter và chỉ lưu những message phù hợp với selector. **Queue filter** và **consumer selector** không phải lúc nào cũng tương đương về vị trí áp dụng, nên cần thử:
+With Artemis, a durable subscription uses a corresponding queue; the broker can attach a filter and only store messages matching the selector. **Queue filters** and **consumer selectors** are not always equivalent in where they apply, so verify:
 
-- Queue filter: message không match **không được đưa vào queue đó**.
-- Consumer selector trên một queue dùng chung: message không match có thể vẫn tồn tại trong queue để consumer khác phù hợp xử lý; tùy cách provider triển khai selector.
-- JMS Topic subscription selector: được gắn với hợp đồng subscription, giới hạn những event subscriber muốn nhận; thay selector của durable subscription đang có cần quản lý lifecycle và backlog.
+- Queue filter: non-matching messages **are not placed into that queue**.
+- Consumer selector on a shared queue: non-matching messages may remain in the queue for other matching consumers to process, depending on how the provider implements selectors.
+- JMS Topic subscription selector: tied to the subscription contract, restricting which events the subscriber wants; changing the selector of an existing durable subscription requires lifecycle and backlog management.
 
-**Ví dụ:** Billing chỉ xử lý `eventType='OrderCreated'`, Analytics xử lý mọi event. Phát 100 `OrderCreated` và 100 `OrderCancelled` thì kết quả kỳ vọng:
+**Example:** Billing processes only `eventType='OrderCreated'`, Analytics processes all events. Publish 100 `OrderCreated` and 100 `OrderCancelled` events, and expected routed counts are:
 
-| Queue/subscription | Nhận bản sao được route |
+| Queue/subscription | Routed copies received |
 |---|---:|
-| Billing selector chỉ `OrderCreated` | 100 |
-| Analytics không selector | 200 |
-| Queue `orders.process` | 0 từ các lần **publish topic** |
+| Billing selector `OrderCreated` only | 100 |
+| Analytics no selector | 200 |
+| Queue `orders.process` | 0 from **topic publishes** |
 
-Đó là số message **được route** theo cấu hình/filter giả định, không phải số business transaction đã xử lý thành công. Nếu đã ack hết thì queue pending có thể bằng 0.
+Those are **routed** message counts per the assumed config/filters, not counts of successfully processed business transactions. Once all are ACKed, pending queue counts can drop to 0.
 
-### 10.1. Routing và ordering
+### 10.1. Routing and ordering
 
-- Trong **một queue**, xử lý song song, redelivery, priority, selector, consumer window và failover có thể làm kết quả hoàn tất **không theo đúng thứ tự business event**.
-- Hai subscription queues có tốc độ và thứ tự hoàn tất khác nhau; không có atomic commit chung giữa Billing và Analytics chỉ vì publisher gửi một event.
-- Nếu nghiệp vụ cần thứ tự theo `orderId`, cân nhắc `JMSXGroupID`/message grouping phù hợp và kiểm thử group rebalance khi consumer failover.
+- Within **one queue**, parallel processing, redelivery, priority, selectors, consumer window, and failover can make completion order **differ from business event order**.
+- Two subscription queues have different speeds and completion orders; there is no shared atomic commit between Billing and Analytics just because the publisher sent one event.
+- If business logic requires ordering by `orderId`, consider `JMSXGroupID`/message grouping and test group rebalancing during consumer failover.
 
-Đừng biến `MULTICAST` thành lời hứa “mọi dịch vụ sẽ xử lý event đồng thời, theo cùng thứ tự và chỉ một lần”.
+Do not turn `MULTICAST` into a promise that "every service will process events simultaneously, in the same order, and exactly once".
 
-## 11. Acknowledgment, transaction, retry và DLQ nằm ở queue subscription
+## 11. Acknowledgment, transactions, retries, and DLQ live on the subscription queue
 
-Đối với message gửi vào `orders.events`:
+For a message sent to `orders.events`:
 
-1. Artemis định tuyến bản sao tới các multicast queues phù hợp.
-2. Consumer từng queue nhận và xử lý riêng.
-3. `session.commit()` hoặc acknowledgment được broker ghi nhận **theo việc delivery của queue đó**.
-4. Nếu một consumer rollback, chỉ bản sao đang xử lý ở queue của subscriber đó được redeliver theo policy.
-5. Khi vượt số lần giao lại, message có thể bị gửi đến dead-letter address/queue được cấu hình cho nguồn phù hợp.
+1. Artemis routes copies to matching multicast queues.
+2. Each queue's consumer receives and processes independently.
+3. `session.commit()` or acknowledgment is recorded by the broker **for that queue's delivery**.
+4. If one consumer rolls back, only the copy being processed in that subscriber's queue is redelivered per policy.
+5. Upon exceeding max delivery attempts, the message may be sent to the dead-letter address/queue configured for that source.
 
-Ví dụ phần `<address-settings>` đã nêu:
+Previously mentioned `<address-settings>` example:
 
 ```xml
 <address-setting match="orders.events">
@@ -735,162 +735,162 @@ Ví dụ phần `<address-settings>` đã nêu:
 </address-setting>
 ```
 
-Đoạn này không thể tự chạy độc lập; cần có DLQ address/queue, routing, security và storage phù hợp. Tùy cấu hình Artemis, DLQ/expiry có thể phân loại thêm theo queue gốc. Hãy giữ các thông tin nguồn để điều tra và redrive có kiểm soát.
+This snippet cannot run standalone; it requires proper DLQ address/queue, routing, security, and storage. Depending on Artemis configuration, DLQ/expiry may be further organized by original queue. Preserve origin metadata for investigation and controlled redrive.
 
-**Một ví dụ:** Billing liên tục lỗi, event tại queue Billing đi DLQ; Analytics đã xử lý và commit bình thường. Khi redrive Billing, cần chống trùng theo `eventId` vì event có thể đã được Billing xử lý một phần (ví dụ DB commit thành công nhưng JMS commit thất bại).
+**An example:** Billing fails repeatedly, so the event on Billing's queue goes to DLQ; Analytics already processed and committed normally. When redriving Billing, deduplicate by `eventId` because Billing may have partially processed the event (e.g., DB commit succeeded while JMS commit failed).
 
-## 12. Vận hành: phải xem address và queue cùng lúc
+## 12. Operations: inspect both address and queue together
 
-Console/management/JMX của Artemis thường có hai lớp quan sát:
+Artemis's console/management/JMX typically exposes two observation layers:
 
-- **Address:** tên, routing types, tổng quan routing, policy áp dụng.
-- **Queue:** address đang bind, routing type (`ANYCAST`/`MULTICAST`), durable, filter, message count, delivering count, consumer count, số message ack/added, scheduled/expiry, DLQ.
+- **Address:** name, routing types, routing overview, applied policies.
+- **Queue:** bound address, routing type (`ANYCAST`/`MULTICAST`), durable flag, filter, message count, delivering count, consumer count, acked/added counts, scheduled/expiry, DLQ.
 
-### 12.1. Checklist điều tra khi publish topic “thành công” nhưng subscriber không nhận
+### 12.1. Investigation checklist when topic publish "succeeds" yet subscriber receives nothing
 
-1. Producer đang tạo **JMS Topic** `orders.events` hay nhầm `JMS Queue` cùng tên?
-2. Address `orders.events` có `MULTICAST` không?
-3. Queue subscription cho Billing đã tồn tại **trước khi event được publish** chưa?
-4. Queue subscription đang bind đúng address và có routing type `MULTICAST` không?
-5. Selector trên subscription/queue có loại message khỏi queue không?
-6. Durable identity (`clientID`, subscription name, shared flag) có bị thay khi deploy không?
-7. Consumer đang đọc đúng queue hay đang tạo thêm queue mới?
-8. Message đang pending, delivering, scheduled, expired hay đã đi DLQ?
-9. Broker có tạo queue mới bị chặn bởi `auto-create-queues` hoặc security role?
-10. Producer gửi qua protocol nào, có chỉ rõ routing type phù hợp không?
+1. Is the producer creating a **JMS Topic** `orders.events`, or mistakenly a `JMS Queue` with the same name?
+2. Does address `orders.events` have `MULTICAST`?
+3. Did Billing's subscription queue already exist **before the event was published**?
+4. Is the subscription queue bound to the right address with routing type `MULTICAST`?
+5. Did a selector on the subscription/queue filter the message out of the queue?
+6. Did durable identity (`clientID`, subscription name, shared flag) change across deployments?
+7. Is the consumer reading the right queue or creating a new queue?
+8. Is the message pending, delivering, scheduled, expired, or moved to DLQ?
+9. Was broker queue creation blocked by `auto-create-queues` or security roles?
+10. Over which protocol did the producer send, and did it specify the proper routing type?
 
-Ví dụ nếu queue của Billing có `messageCount=100` và `consumerCount=0` thì vấn đề có thể là Billing offline hoặc sai identity. Nếu queue **không tồn tại**, phải điều tra bước đăng ký subscription/permission, chưa kết luận message bị thất lạc.
+For example, if Billing's queue shows `messageCount=100` and `consumerCount=0`, the issue may be Billing offline or wrong identity. If the queue **does not exist**, investigate subscription registration/permissions before concluding messages were lost.
 
-### 12.2. Chi phí storage khi fan-out
+### 12.2. Storage cost during fan-out
 
-Một event 20 KiB gửi tới 10 multicast subscription queues có thể tạo nhiều queue references/bản giao nhận độc lập. Broker có thể tối ưu lưu trữ body chung, nhưng **không được giả định tài nguyên và chi phí fan-out bằng đúng một queue**. Backlog/durable subscription tăng thì metadata, paging, dispatch, storage và thời gian dọn dẹp cũng tăng.
+A 20 KiB event sent to 10 multicast subscription queues can create multiple independent queue references/deliveries. The broker may optimize shared body storage, yet **never assume fan-out resources and costs equal those of a single queue**. As backlog and durable subscriptions grow, metadata, paging, dispatch, storage, and cleanup time also grow.
 
-Trong sizing, cần đo số subscription thực tế, tỷ lệ offline, P95/P99 payload, retry, durable backlog và giới hạn lưu trữ; tránh nhân cứng dung lượng payload mà bỏ qua broker storage optimization hoặc overhead.
+When sizing, measure actual subscription counts, offline rates, P95/P99 payloads, retries, durable backlogs, and storage limits; avoid blindly multiplying payload size while ignoring broker storage optimizations or overhead.
 
-### 12.3. Dọn durable subscription không sử dụng
+### 12.3. Cleaning up unused durable subscriptions
 
-Khi xóa một consumer service hoặc đổi subscription name, durable queue cũ có thể tiếp tục tích lũy message. Cần:
+When removing a consumer service or renaming a subscription, the old durable queue can continue accumulating messages. You need to:
 
-- Xác định identity JMS và queue được bind thật.
-- Kiểm kê pending/in-flight/DLQ và lịch sử nghiệp vụ.
-- Có quyết định drain/export/retire.
-- Dùng `Session.unsubscribe("subscriptionName")` theo đúng identity và quy tắc JMS/provider, thường khi subscription không đang active, hoặc thao tác quản trị được kiểm soát.
-- Xác nhận queue không bị client cũ tạo lại.
+- Identify the JMS identity and actual bound queue.
+- Inventory pending/in-flight/DLQ messages and business history.
+- Decide to drain, export, or retire.
+- Call `Session.unsubscribe("subscriptionName")` with the matching identity per JMS/provider rules, typically when the subscription is inactive, or use controlled admin operations.
+- Confirm old clients do not recreate the queue.
 
-Không xóa trực tiếp queue durable chỉ vì `ConsumerCount=0`. Với durable subscription, **consumer offline là trạng thái có chủ đích**.
+Do not blindly delete a durable queue just because `ConsumerCount=0`. With durable subscriptions, **an offline consumer is an intentional state**.
 
-## 13. Bài tập thực hành: chứng minh từng phép ánh xạ
+## 13. Hands-on exercises: proving each mapping
 
-### Bài A — JMS Queue anycast và competing consumers
+### Exercise A — Anycast JMS Queue and competing consumers
 
-**Chuẩn bị:** khai báo `orders.process` tĩnh như phần 7.1, tạo hai worker dùng `WorkQueueConsumer`.
+**Setup:** statically declare `orders.process` per Section 7.1, start two workers using `WorkQueueConsumer`.
 
-1. Gửi 20 lệnh vào JMS Queue `orders.process` với `eventId` khác nhau.
-2. Cho hai worker cùng đọc queue đến khi xử lý hết.
-3. Trên console, xác nhận có đúng một anycast queue, số consumer là 2 khi đang hoạt động.
-4. So sánh số lần nhận, ack, duplicate theo `eventId` ở tầng app.
+1. Send 20 commands to JMS Queue `orders.process` with distinct `eventId` values.
+2. Let both workers consume until the queue is drained.
+3. In the console, verify there is exactly one anycast queue and consumer count is 2 while active.
+4. Compare receive counts, acks, and duplicates by `eventId` at the app layer.
 
-**Đạt:** không có fan-out một message cho từng worker; tổng số **business effects** bằng 20. Nếu có redelivery, vẫn không tạo hai side effects.
+**Pass criteria:** no fan-out of one message to every worker; total **business effects** equal 20. Even if redeliveries occur, no duplicate side effects are created.
 
-### Bài B — JMS Topic fan-out tới hai durable subscriptions
+### Exercise B — JMS Topic fan-out to two durable subscriptions
 
-1. Tạo hai durable subscriptions **khác identity**: Billing và Analytics.
-2. Đóng cả hai consumer, giữ broker chạy.
-3. Publish 10 `OrderCreated` messages tới JMS Topic `orders.events`.
-4. Quan sát hai queues ở dưới multicast address, mỗi queue có backlog phù hợp.
-5. Bật lại hai subscriber và xác nhận mỗi nhóm xử lý 10 event.
+1. Create two durable subscriptions with **different identities**: Billing and Analytics.
+2. Close both consumers while keeping the broker running.
+3. Publish 10 `OrderCreated` messages to JMS Topic `orders.events`.
+4. Observe two queues under the multicast address, each holding the expected backlog.
+5. Restart both subscribers and verify each group processes 10 events.
 
-**Đạt:** broker lưu hai backlog độc lập theo subscription; không có một shared queue chung cho cả Billing và Analytics.
+**Pass criteria:** the broker retains two independent backlogs per subscription; Billing and Analytics do not share a single queue.
 
-### Bài C — Shared durable subscription: hai instances, một queue
+### Exercise C — Shared durable subscription: two instances, one queue
 
-1. Tạo hai consumers `createSharedDurableConsumer` với cùng subscription name/identity.
-2. Publish 50 event vào `orders.events`.
-3. Kiểm tra có **một queue shared subscription** với 2 consumers, không có hai queues Billing.
-4. Đối chiếu 50 `eventId` unique trong DB sau commit.
+1. Create two consumers via `createSharedDurableConsumer` using the same subscription name/identity.
+2. Publish 50 events to `orders.events`.
+3. Verify there is **one shared subscription queue** with 2 consumers, not two Billing queues.
+4. Reconcile 50 unique `eventId` entries in the DB after commit.
 
-**Đạt:** mỗi event có một kết quả nghiệp vụ cho nhóm Billing, không phải 50 kết quả trên từng instance. Tỷ lệ phân phối giữa hai instance không cần 50/50.
+**Pass criteria:** each event has one business result for the Billing group, not 50 results per instance. Distribution between the two instances need not be 50/50.
 
-### Bài D — Không có subscription khi publish
+### Exercise D — No subscription at publish time
 
-1. Dùng một topic test mới, chưa có durable subscription và không có multicast queue tĩnh.
+1. Use a new test topic with no durable subscriptions and no static multicast queues.
 2. Publish 10 persistent messages.
-3. **Sau đó** mới tạo durable subscriber.
-4. Ghi lại số message nhận, rồi publish thêm 10 event khi subscriber đang hoặc đã đăng ký.
-5. Reconnect và so sánh.
+3. **Afterwards**, create a durable subscriber.
+4. Record received message count, then publish 10 more events while the subscriber is active or registered.
+5. Reconnect and compare.
 
-**Đạt:** giải thích vì sao durable subscription không replay event phát trước lúc nó được tạo; bền vững và lịch sử message là hai tính chất khác nhau.
+**Pass criteria:** explain why a durable subscription does not replay events published before it was created; durability and message history are two different properties.
 
-### Bài E — FQQN và manual multicast queue
+### Exercise E — FQQN and manual multicast queue
 
-1. Provision queue `billing.orders.created` dưới `orders.events` như phần 7.4.
-2. Publish 4 `OrderCreated` và 4 `OrderCancelled`.
-3. Dùng `session.createQueue("orders.events::billing.orders.created")` và `createConsumer`.
-4. Xác minh queue chỉ giữ 4 event match filter.
-5. So sánh với một JMS durable subscriber được tạo riêng để phát hiện hai queue độc lập.
+1. Provision queue `billing.orders.created` under `orders.events` per Section 7.4.
+2. Publish 4 `OrderCreated` and 4 `OrderCancelled` events.
+3. Use `session.createQueue("orders.events::billing.orders.created")` and `createConsumer`.
+4. Verify the queue holds only the 4 filter-matching events.
+5. Compare against a separately created JMS durable subscriber to observe two independent queues.
 
-**Đạt:** phân biệt broker-managed queue với subscription do JMS provider tạo.
+**Pass criteria:** distinguish a broker-managed queue from a subscription created by the JMS provider.
 
-### Bài F — Permission, rollback và DLQ
+### Exercise F — Permissions, rollback, and DLQ
 
-1. Tạo consumer topic với tài khoản chỉ có quyền `consume` mà không có `createDurableQueue`.
-2. Thử lần đầu đăng ký durable subscription trên topic, ghi nhận lỗi tạo queue nếu chính sách chặn.
-3. Cấp quyền phù hợp, đăng ký lại và xác nhận queue xuất hiện.
-4. Cố tình rollback cùng một message ở Billing tới ngưỡng redelivery.
-5. Quan sát queue Billing/DLQ và kiểm tra Analytics vẫn xử lý được message tương ứng.
+1. Create a topic consumer using an account with only `consume` permission and without `createDurableQueue`.
+2. Attempt first-time registration of a durable subscription on the topic; observe queue-creation denial if policy blocks it.
+3. Grant the needed permission, re-register, and confirm the queue appears.
+4. Intentionally roll back the same message in Billing until reaching the redelivery threshold.
+5. Inspect Billing's queue/DLQ and verify Analytics still processes the corresponding message normally.
 
-**Đạt:** phép thử phân biệt **quyền đăng ký queue**, **quyền consume**, **routing** và **retry**; rollback một subscription không rollback subscription khác.
+**Pass criteria:** the test distinguishes **queue registration permission**, **consume permission**, **routing**, and **retries**; rolling back one subscription does not roll back the other.
 
-### Bảng ghi nhận bằng chứng
+### Evidence log table
 
-| Case | Address | Routing | Queue thực | Durable | Consumers | Messages routed/acked | PASS/FAIL |
+| Case | Address | Routing | Actual queue | Durable | Consumers | Messages routed/acked | PASS/FAIL |
 |---|---|---|---|---|---|---|---|
-| Queue lệnh | `orders.process` | ANYCAST | `orders.process` | Có | 2 | Theo 20 lệnh | |
-| Topic Billing | `orders.events` | MULTICAST | Tên queue theo identity Billing | Có | 0→1 | Theo 10 events | |
-| Topic Analytics | `orders.events` | MULTICAST | Tên queue theo identity Analytics | Có | 0→1 | Theo 10 events | |
-| Shared Billing | `orders.events` | MULTICAST | Một shared subscription queue | Có | 2 | Theo 50 events | |
-| Manual filtered queue | `orders.events` | MULTICAST | `billing.orders.created` | Có | 1 | 4/8 events | |
+| Command queue | `orders.process` | ANYCAST | `orders.process` | Yes | 2 | Per 20 commands | |
+| Billing topic | `orders.events` | MULTICAST | Queue named per Billing identity | Yes | 0→1 | Per 10 events | |
+| Analytics topic | `orders.events` | MULTICAST | Queue named per Analytics identity | Yes | 0→1 | Per 10 events | |
+| Shared Billing | `orders.events` | MULTICAST | One shared subscription queue | Yes | 2 | Per 50 events | |
+| Manual filtered queue | `orders.events` | MULTICAST | `billing.orders.created` | Yes | 1 | 4/8 events | |
 
-**Nhớ phân biệt:** số **được route**, số **đã nhận**, số **ack/commit** và số **business effects** không nhất thiết bằng nhau tại mọi thời điểm.
+**Remember to distinguish:** **routed**, **received**, **acked/committed**, and **business effect** counts are not necessarily equal at every moment.
 
-## 14. Các lỗi thường gặp và cách chẩn đoán
+## 14. Common errors and how to diagnose them
 
-| Triệu chứng | Sai khái niệm hoặc cấu hình | Phép kiểm tra trực tiếp |
+| Symptom | Conceptual or config mistake | Direct check |
 |---|---|---|
-| Gửi topic thành công nhưng subscriber mới không thấy event cũ | Topic được tạo sau publish hoặc durable subscription chưa tồn tại | Xem thời điểm queue subscription được tạo |
-| Hai instance Billing mỗi instance nhận cùng một event | Hai durable identities độc lập | So sánh `clientID`, name, queue count, shared flag |
-| Hai nhóm Billing/Analytics đang giành message của nhau | Cùng đọc **một queue** thay vì có hai subscription queues | Xem address bindings và tên queue thực |
-| Queue consumer nhận sai hoặc không nhận | JMS Queue name khác queue name, hoặc nhầm FQQN | Kiểm tra `address::queue`, routing type và matching |
-| Topic phát event nhưng queue commands lại tăng | Producer gửi JMS Queue cùng tên/mapping sai | Log loại JMS Destination và routing type ở message |
-| Không tạo được durable subscription | `auto-create-queues=false`, thiếu quyền `createDurableQueue` | Đọc exception và kiểm tra settings/security |
-| Consumer cũ reconnect thành subscription mới | Thay `clientID`/subscription name | So sánh queue bindings và tồn đọng durable queues |
-| Billing bị retry nhưng Analytics đã xong | Mỗi subscription queue có ack độc lập | Xem delivering/redelivery/DLQ theo queue |
-| Selector mới không thấy event cũ | Event không match filter nên chưa từng được enqueue | Kiểm tra filter/selector tại thời điểm publish |
-| FQQN tạo thêm queue ngoài dự kiến | Sai queue name/auto-create config | So sánh inventory trước/sau connect, disable auto-create phù hợp |
-| Có nhiều queue trùng công dụng sau migration | Tạo manual queue và JMS durable subscription riêng | Chốt một cơ chế quản lý subscription, đối soát backlog |
+| Topic send succeeds yet new subscriber does not see old events | Topic/durable subscription created after publish | Check creation timestamp of the subscription queue |
+| Two Billing instances each receive the same event | Two independent durable identities | Compare `clientID`, name, queue count, shared flag |
+| Billing and Analytics steal messages from each other | Reading **one queue** instead of two subscription queues | Inspect address bindings and actual queue names |
+| Queue consumer receives wrong messages or none | JMS Queue name differs from queue name, or wrong FQQN | Check `address::queue`, routing type, and matching |
+| Topic publishes events yet command queue grows | Producer sent via JMS Queue of same name / wrong mapping | Log JMS Destination class and message routing type |
+| Cannot create durable subscription | `auto-create-queues=false`, missing `createDurableQueue` permission | Read exception and inspect settings/security |
+| Old consumer reconnects as a new subscription | Changed `clientID`/subscription name | Compare queue bindings and orphaned durable queues |
+| Billing retries while Analytics already finished | Each subscription queue has independent acks | Inspect delivering/redelivery/DLQ per queue |
+| Updated selector does not see old events | Event didn't match prior filter so was never enqueued | Check filter/selector at publish time |
+| FQQN creates unexpected extra queue | Wrong queue name / auto-create config | Diff inventory before/after connect, disable auto-create appropriately |
+| Duplicate-purpose queues after migration | Both manual queue and JMS durable subscription created | Standardize on one subscription management approach, reconcile backlogs |
 
-## 15. Checklist trước khi triển khai
+## 15. Pre-deployment checklist
 
-- [ ] Hợp đồng mỗi destination nói rõ **JMS Queue hay JMS Topic**.
-- [ ] Với JMS Queue, xác định **ANYCAST address** và **queue bind** dùng chung cho các worker.
-- [ ] Với JMS Topic, xác định **MULTICAST address** và nhóm subscription có queue riêng.
-- [ ] Với durable subscription, `clientID`/subscription name (và shared flag) ổn định qua deploy.
-- [ ] Nhiều instances của cùng nhóm được thiết kế dùng **shared subscription hoặc cùng một queue**, không tự sinh identity cho mỗi pod.
-- [ ] Chọn dứt khoát **JMS-managed durable subscription** hay **broker-managed multicast queue + FQQN** khi cần quản lý queue tĩnh.
-- [ ] Auto-create address/queue, auto-delete và ACL phù hợp với lifecycle subscription.
-- [ ] Topic selector/queue filter được thử với message properties thật.
-- [ ] Broker management xác nhận đúng số queues, routing type, durable flag và backlog.
-- [ ] Có chính sách acknowledgment, redelivery, DLQ, TTL/expiry và consumer idempotency cho mỗi luồng.
-- [ ] Test sự cố consumer offline, broker restart, selector change, failover và scaling.
-- [ ] Không nhầm “publish đã thành công” với “mọi dịch vụ đã xử lý xong”.
+- [ ] Every destination contract explicitly states **JMS Queue or JMS Topic**.
+- [ ] For JMS Queues, **ANYCAST address** and shared worker **bound queue** are defined.
+- [ ] For JMS Topics, **MULTICAST address** and subscriber groups with separate queues are defined.
+- [ ] For durable subscriptions, `clientID`/subscription name (and shared flag) remain stable across deployments.
+- [ ] Multiple instances of the same group are designed to use **shared subscriptions or one common queue**, not auto-generating identities per pod.
+- [ ] Explicitly chose either **JMS-managed durable subscriptions** or **broker-managed multicast queues + FQQN** for static queue management.
+- [ ] Auto-create address/queue, auto-delete, and ACLs match subscription lifecycles.
+- [ ] Topic selectors/queue filters tested with real message properties.
+- [ ] Broker management confirms expected queue count, routing type, durable flag, and backlogs.
+- [ ] Acknowledgment, redelivery, DLQ, TTL/expiry, and consumer idempotency policies exist per stream.
+- [ ] Tested offline consumers, broker restarts, selector changes, failover, and scaling.
+- [ ] Did not equate "publish succeeded" with "all services finished processing".
 
-## 16. Nguồn tham khảo chính thức
+## 16. Official references
 
-1. [Apache ActiveMQ Artemis — Address Model](https://artemis.apache.org/components/artemis/documentation/latest/address-model.html): address, queue và routing type.
-2. [Apache ActiveMQ Artemis — Fully Qualified Queue Names](https://artemis.apache.org/components/artemis/documentation/latest/address-model.html#fully-qualified-queue-names): cách chỉ định `address::queue`.
-3. [Apache ActiveMQ Artemis — Using JMS](https://artemis.apache.org/components/artemis/documentation/latest/using-jms.html): JMS destinations, connection, topic subscriptions.
-4. [Apache ActiveMQ Artemis — Configuring Routing](https://artemis.apache.org/components/artemis/documentation/latest/configuring-addresses.html): khai báo `<addresses>`, ANYCAST/MULTICAST và auto-create.
-5. [Apache ActiveMQ Artemis — Security](https://artemis.apache.org/components/artemis/documentation/latest/security.html): permissions `send`, `consume`, `createDurableQueue`.
-6. [Apache ActiveMQ Artemis — Undelivered Messages](https://artemis.apache.org/components/artemis/documentation/latest/undelivered-messages.html): redelivery, dead-letter address và xử lý lỗi.
+1. [Apache ActiveMQ Artemis — Address Model](https://artemis.apache.org/components/artemis/documentation/latest/address-model.html): addresses, queues, and routing types.
+2. [Apache ActiveMQ Artemis — Fully Qualified Queue Names](https://artemis.apache.org/components/artemis/documentation/latest/address-model.html#fully-qualified-queue-names): specifying `address::queue`.
+3. [Apache ActiveMQ Artemis — Using JMS](https://artemis.apache.org/components/artemis/documentation/latest/using-jms.html): JMS destinations, connections, topic subscriptions.
+4. [Apache ActiveMQ Artemis — Configuring Routing](https://artemis.apache.org/components/artemis/documentation/latest/configuring-addresses.html): declaring `<addresses>`, ANYCAST/MULTICAST, and auto-create.
+5. [Apache ActiveMQ Artemis — Security](https://artemis.apache.org/components/artemis/documentation/latest/security.html): `send`, `consume`, `createDurableQueue` permissions.
+6. [Apache ActiveMQ Artemis — Undelivered Messages](https://artemis.apache.org/components/artemis/documentation/latest/undelivered-messages.html): redelivery, dead-letter address, and error handling.
 
-> **Ghi nhớ:** Với Artemis, **JMS Queue → ANYCAST address + queue tiêu thụ**, còn **JMS Topic → MULTICAST address → các queue subscription**. Muốn biết message thực sự đi đâu, luôn kiểm tra **routing type, queue binding, subscription identity và filter**, rồi mới điều tra acknowledgment, DLQ hoặc persistence. Cú pháp/API và auto-create mặc định cần được đối chiếu trên đúng phiên bản Artemis/JMS client đang triển khai.
+> **Key takeaway:** In Artemis, **JMS Queue → ANYCAST address + consumer queue**, while **JMS Topic → MULTICAST address → subscription queues**. To know where messages actually go, always inspect **routing type, queue bindings, subscription identity, and filters** before investigating acknowledgment, DLQ, or persistence. Exact syntax/API and auto-create defaults must be verified on the exact Artemis/JMS client version deployed.

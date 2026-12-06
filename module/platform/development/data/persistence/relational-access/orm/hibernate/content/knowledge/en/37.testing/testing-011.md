@@ -1,10 +1,10 @@
-# Kiểm thử cache, filter và phân lập dữ liệu nhiều tổ chức
+# Testing Caching, Filters, and Multi-Tenant Data Isolation
 
-Một ứng dụng SaaS có thể lưu dữ liệu của nhiều tổ chức trong cùng một hệ thống. Người dùng thuộc tổ chức A chỉ được thấy đơn hàng, khách hàng và báo cáo của A; người dùng thuộc tổ chức B chỉ được thấy dữ liệu của B. Các truy vấn Hibernate có thể đã thêm điều kiện tenant đúng, nhưng một lỗi vẫn có thể xuất hiện khi bật **first-level cache, second-level cache, query cache, filters hoặc khi đổi tenant context giữa các request**.
+A SaaS application can store data for multiple organizations within a single system. Users belonging to organization A must see only A's orders, customers, and reports; users belonging to organization B must see only B's data. Hibernate queries may already include the right tenant predicate, yet a bug can still surface when **first-level cache, second-level cache, query cache, filters, or tenant-context switches between requests** are active.
 
-Ví dụ: request của A load `Customer(id=42)` vào cache. Sau đó request của B tìm `Customer(id=42)`. Nếu cache key hoặc cách áp dụng filter không chứa đúng tenant context, ứng dụng có thể trả dữ liệu A cho B. Đây là lỗi cách ly dữ liệu nghiêm trọng, dù câu JPQL thông thường có `where tenant_id = :tenantId`.
+For example, request A loads `Customer(id=42)` into cache. Later, request B looks up `Customer(id=42)`. If cache keys or filter application omit the right tenant context, the app can serve A's data to B. This is a severe data-isolation breach even though standard JPQL has `where tenant_id = :tenantId`.
 
-Bài này tập trung vào cách **kiểm thử cache, filter và tenant isolation xuyên suốt các đường truy cập ORM**: query list, load theo ID, associations, collection, query cache, L2 cache, native SQL, transaction, pooled connections và async execution.
+This lesson focuses on **testing caching, filters, and tenant isolation across all ORM access paths**: list queries, load-by-ID, associations, collections, query cache, L2 cache, native SQL, transactions, pooled connections, and async execution.
 
 ~~~text
 Request A                         Request B
@@ -23,30 +23,30 @@ L1-A / L2 / Query cache           L1-B / L2 / Query cache
        tenant_id / schema / database / RLS
 ~~~
 
-**Nguyên tắc cốt lõi:** Tenant là một phần của security context và transaction boundary. Mỗi Session/EntityManager phải hoạt động với đúng tenant; cache keys, query parameters, connection routing và database constraints phải giữ được cùng ranh giới đó. Một test chỉ kiểm tra query list của tenant A chưa chứng minh tenant B không thể đọc cùng ID qua `find()`, association hoặc cache.
+**Core principle:** Tenant is part of the security context and transaction boundary. Every Session/EntityManager must operate under a single valid tenant; cache keys, query parameters, connection routing, and database constraints must preserve that same boundary. A test checking only tenant A's list query does not prove tenant B cannot read the same ID via `find()`, associations, or caches.
 
-> **Phạm vi:** Java 17+, Hibernate ORM 6.x, Jakarta Persistence, Spring/Spring Data JPA, JDBC, Micrometer và PostgreSQL là bối cảnh minh họa. `@TenantId`, `@FilterDef`, cache provider, multi-tenant connection provider và một số filter-loading options phụ thuộc Hibernate version. Cần kiểm tra đúng Hibernate minor version và DBMS của dự án; các ví dụ không phải cấu hình bảo mật hoàn chỉnh dùng trực tiếp cho production.
+> **Scope:** Java 17+, Hibernate ORM 6.x, Jakarta Persistence, Spring/Spring Data JPA, JDBC, Micrometer, and PostgreSQL form the illustrative context. `@TenantId`, `@FilterDef`, cache providers, multi-tenant connection providers, and certain filter-loading options depend on the Hibernate version. Verify against your project's exact Hibernate minor version and DBMS; examples are not turnkey production security configurations.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt first-level cache, second-level cache và query cache.
-2. Hiểu cache key, Session identity và tenant identifier ảnh hưởng thế nào tới isolation.
-3. Kiểm thử Hibernate `@Filter` với tham số tenant, kể cả load-by-ID và association paths.
-4. Phân biệt discriminator-based, schema-based và database-based multi-tenancy.
-5. Sử dụng `@TenantId` khi phiên bản Hibernate hỗ trợ và kiểm tra tenant identifier được áp dụng đúng.
-6. Phát hiện rủi ro khi filter parameter không nằm trong cache key hoặc khi Session được tái sử dụng sai.
-7. Kiểm thử cache hits/misses, eviction và stale data sau update.
-8. Kiểm tra query cache khi cùng một HQL được chạy dưới nhiều tenants.
-9. Kiểm thử native SQL, bulk DML, JDBC và các đường truy cập có thể bypass ORM filters.
-10. Kiểm soát tenant context qua thread pool, async tasks và message consumers.
-11. Thiết kế Testcontainers/integration tests để xác minh isolation bằng database gần production.
-12. Xây dựng negative tests chứng minh một tenant không thể đọc, sửa hoặc liên kết dữ liệu của tenant khác.
+1. Distinguish first-level cache, second-level cache, and query cache.
+2. Understand how cache keys, Session identity, and tenant identifiers affect isolation.
+3. Test Hibernate `@Filter` with tenant parameters, including load-by-ID and association paths.
+4. Distinguish discriminator-based, schema-based, and database-based multi-tenancy.
+5. Use `@TenantId` when supported by the Hibernate version and confirm the tenant identifier applies properly.
+6. Detect risks when filter parameters are missing from cache keys or Sessions are reused wrongly.
+7. Test cache hits/misses, eviction, and stale data after updates.
+8. Test the query cache when the same HQL runs across multiple tenants.
+9. Test native SQL, bulk DML, JDBC, and paths that can bypass ORM filters.
+10. Control tenant contexts across thread pools, async tasks, and message consumers.
+11. Design Testcontainers/integration tests verifying isolation with a production-like database.
+12. Build negative tests proving one tenant cannot read, modify, or link another tenant's data.
 
-## 2. Vì sao cần test cả cache và tenant cùng lúc?
+## 2. Why Test Caches and Tenancy Together?
 
-Một test đơn giản:
+A simple test:
 
 ~~~java
 List<Order> orders = entityManager.createQuery(
@@ -57,35 +57,35 @@ List<Order> orders = entityManager.createQuery(
 .getResultList();
 ~~~
 
-có thể pass vì query đã lọc đúng. Nhưng ứng dụng còn các đường khác:
+can pass because the query filtered properly. Yet the application has other paths:
 
 - `entityManager.find(Order.class, id)`.
-- `getReference()` rồi initialize proxy.
-- Load `Customer.orders`.
-- `Order.customer` qua LAZY/EAGER.
-- Query có cache.
-- Entity đã nằm trong first-level cache.
-- Native SQL do repository tự viết.
-- Bulk update/delete.
-- Một request khác chạy trên pooled connection vừa dùng tenant khác.
+- `getReference()` followed by proxy initialization.
+- Loading `Customer.orders`.
+- `Order.customer` via LAZY/EAGER.
+- Cached queries.
+- Entities already in the first-level cache.
+- Custom native SQL in repositories.
+- Bulk updates/deletes.
+- Another request running on a pooled connection just used by another tenant.
 
-Mỗi đường truy cập có semantics khác. **Tenant isolation phải được xác minh trên toàn bộ graph truy cập dữ liệu**, không chỉ trên một repository method.
+Each access path has distinct semantics. **Tenant isolation must be verified across the entire data-access graph**, not only one repository method.
 
-## 3. Ba lớp cache cần phân biệt
+## 3. Three Cache Layers to Distinguish
 
-| Lớp | Phạm vi | Nội dung thường giữ | Rủi ro cần test |
+| Layer | Scope | Usually holds | Risks to test |
 |---|---|---|---|
-| First-level cache (L1) | Một Session/EntityManager | Managed entity instances và collections | Session dùng sai tenant hoặc context giữ object cũ |
-| Second-level cache (L2) | Nhiều Sessions trong SessionFactory | Entity/collection state theo cache region | Cache key, tenant key, invalidation |
-| Query cache | Nhiều Sessions theo cấu hình | Query result/identifiers và metadata liên quan | Query parameters/filter/tenant dimension, stale result |
+| First-level cache (L1) | One Session/EntityManager | Managed entity instances and collections | Session used by wrong tenant or context retaining stale objects |
+| Second-level cache (L2) | Across Sessions in `SessionFactory` | Entity/collection state by cache region | Cache keys, tenant keys, invalidation |
+| Query cache | Across Sessions per config | Query results/identifiers and related metadata | Query parameters/filter/tenant dimension, stale results |
 
-L1 cache luôn gắn với persistence context; nó không phải cache dùng chung toàn ứng dụng. L2/query cache là tùy chọn và cần cache provider phù hợp.
+L1 cache is always tied to the persistence context; it is not an application-wide shared cache. L2/query caches are optional and require a suitable cache provider.
 
-Không được gọi cả ba là “Hibernate cache” rồi giả định chúng có cùng key hoặc cùng lifecycle.
+Never lump all three together as "Hibernate cache" and assume they share the same keys or lifecycles.
 
-## 4. First-level cache và identity map
+## 4. First-Level Cache and Identity Map
 
-Trong một Session, Hibernate giữ một managed instance cho một entity identity. Ví dụ:
+Within one Session, Hibernate keeps one managed instance per entity identity. Example:
 
 ~~~java
 Order first = session.find(Order.class, 100L);
@@ -94,22 +94,22 @@ Order second = session.find(Order.class, 100L);
 assertSame(first, second);
 ~~~
 
-Thông thường lần thứ hai có thể trả object đã quản lý mà không chạy SQL mới.
+Normally the second call returns the managed object without issuing new SQL.
 
-Lợi ích:
+Benefits:
 
-- Identity nhất quán trong một unit of work.
+- Consistent identity within a unit of work.
 - Dirty checking.
-- Giảm SELECT lặp trong cùng context.
-- Theo dõi associations và collections.
+- Fewer duplicate SELECTs in the same context.
+- Tracking associations and collections.
 
-Rủi ro cho tenant isolation xuất hiện khi ứng dụng **tự thay đổi tenant filter/context trong cùng Session**, hoặc dùng Session/EntityManager vượt quá request/tenant boundary. Một Session không nên được tái sử dụng cho hai tenants.
+Tenant-isolation risks arise when the application **mutates tenant filters/context within the same Session**, or reuses a Session/EntityManager past the request/tenant boundary. One Session should never be reused across two tenants.
 
-## 5. Một Session phải có tenant context ổn định
+## 5. A Session Must Have a Stable Tenant Context
 
-Một Session/EntityManager đại diện cho một persistence context. Với multi-tenancy, tenant identifier được chọn khi Session được mở hoặc được resolve bởi integration tương ứng.
+A Session/EntityManager represents one persistence context. With multi-tenancy, the tenant identifier is chosen when the Session opens or resolved by the corresponding integration.
 
-Không làm:
+Do not do this:
 
 ~~~java
 Session session = sessionFactory.openSession();
@@ -123,16 +123,16 @@ session.disableFilter("tenantFilter");
 session.enableFilter("tenantFilter")
     .setParameter("tenantId", "tenant-B");
 
-// Tiếp tục dùng cùng Session để load tenant B.
+// Keep using the same Session to load tenant B.
 ~~~
 
-Ngay cả khi query mới có predicate B, L1 cache và các managed references đã có từ tenant A vẫn tồn tại. Thay filter parameter không biến các objects cũ thành tenant B objects.
+Even though the new query carries predicate B, the L1 cache and managed references from tenant A remain alive. Switching filter parameters does not transform old objects into tenant B objects.
 
-**Tạo Session/EntityManager riêng cho mỗi tenant unit of work**, đóng/clear đúng lifecycle, và không chia sẻ managed entities giữa requests.
+**Create a dedicated Session/EntityManager per tenant unit of work**, close/clear per lifecycle, and never share managed entities across requests.
 
-## 6. Test chứng minh L1 cache không bị trộn tenant
+## 6. Testing That L1 Cache Does Not Mix Tenants
 
-Nếu dùng manual filter, tạo hai Sessions riêng:
+When using manual filters, create two separate Sessions:
 
 ~~~java
 try (Session sessionA = sessionFactory.openSession()) {
@@ -148,17 +148,17 @@ try (Session sessionB = sessionFactory.openSession()) {
         .setParameter("tenantId", "tenant-B");
 
     Order orderB = sessionB.find(Order.class, orderId);
-    // Xác nhận không nhận được row của tenant-A.
+    // Confirm tenant-A's row is not returned.
 }
 ~~~
 
-Đoạn này chỉ minh họa lifecycle. Hành vi filter đối với load-by-key phụ thuộc mapping và Hibernate version; không giả định `find()` tự động áp dụng filter trong mọi cấu hình.
+This snippet illustrates lifecycle only. Filter behavior for load-by-key depends on mapping and Hibernate version; never assume `find()` applies filters automatically in all setups.
 
-Một test tốt cần chạy cả hai chiều A→B và B→A, đóng Session giữa các lần, và kiểm tra query SQL/exception/result rõ ràng.
+Good tests run both directions A→B and B→A, closing Sessions between runs, and checking query SQL/exceptions/results explicitly.
 
-## 7. Second-level cache là cache xuyên Session
+## 7. Second-Level Cache Is a Cross-Session Cache
 
-Một entity có thể bật L2 cache:
+An entity can enable L2 caching:
 
 ~~~java
 @Entity
@@ -176,13 +176,13 @@ public class Product {
 }
 ~~~
 
-Cấu hình provider/cache region phải được thiết lập riêng. Annotation JPA `@Cacheable` và annotation Hibernate `@Cache` không tự tạo cache provider nếu project chưa cấu hình.
+Cache providers/regions must be configured separately. JPA `@Cacheable` and Hibernate `@Cache` do not supply a cache provider if the project has not configured one.
 
-L2 cache có thể phục vụ một Session mới mà không cần SELECT database. Đây là nơi cần xác nhận tenant identity trong cache key và cách mapping/filter được áp dụng.
+L2 cache can serve a fresh Session without issuing a database SELECT. This is where tenant identity in cache keys and filter/mapping application must be confirmed.
 
-## 8. Query cache không phải bản sao của entity cache
+## 8. Query Cache Is Not a Copy of Entity Cache
 
-Query cache được bật khi cấu hình Hibernate và query được đánh dấu cacheable:
+Query cache activates when configured in Hibernate and queries are marked cacheable:
 
 ~~~java
 List<Product> products = session.createSelectionQuery(
@@ -194,47 +194,47 @@ List<Product> products = session.createSelectionQuery(
 .getResultList();
 ~~~
 
-Query cache thường giữ kết quả query (thường là identifiers cho entity queries) cùng metadata/space invalidation. Entity state có thể được lấy từ L2 cache hoặc database tùy cấu hình.
+Query cache typically stores query results (often identifiers for entity queries) alongside invalidation timestamps/query spaces. Entity state may be resolved from L2 cache or the database depending on configuration.
 
-Các điểm phải test:
+Points to test:
 
-- Cùng query với tenant A và tenant B.
-- Cùng parameter nhưng filter values khác.
-- Query cache hit sau lần chạy đầu.
-- Data update làm query result invalidated đúng không.
-- Cache region có chứa kết quả nhạy cảm không.
-- Query cache và L2 cache cùng bật có behavior thế nào.
+- Same query with tenant A and tenant B.
+- Same parameters with different filter values.
+- Query cache hit after the first run.
+- Data updates invalidate query results properly.
+- Cache regions do not store sensitive results unsafely.
+- How query cache and L2 cache behave when both are enabled.
 
-Không giả định query cache key chỉ có HQL text. Hibernate có thể xét parameters, enabled filters và tenant context theo implementation/version; **phải kiểm chứng bằng integration test trên version đang chạy**.
+Do not assume query cache keys contain only HQL text. Hibernate may incorporate parameters, enabled filters, and tenant context depending on implementation/version; **verify with integration tests on your running version**.
 
-## 9. Cache key và tenant identifier
+## 9. Cache Keys and Tenant Identifiers
 
-Với Hibernate multi-tenancy thực sự, tenant identifier là một phần của cache identity/key trong cơ chế multi-tenant của Hibernate. Điều này giúp cùng một entity ID ở hai tenants không bị coi là cùng cache entry khi tenant context được thiết lập đúng.
+With true Hibernate multi-tenancy, the tenant identifier forms part of cache identity/keys within Hibernate's multi-tenant machinery. This prevents identical entity IDs across two tenants from colliding as one cache entry when tenant context is set properly.
 
-Tuy nhiên, đừng mở rộng kết luận đó cho mọi ứng dụng chỉ có cột `tenant_id` và tự viết `@Filter`.
+However, do not extrapolate that guarantee to applications that merely have a `tenant_id` column and a custom `@Filter`.
 
-Hai thiết kế khác nhau:
+Two distinct designs:
 
-1. **Hibernate multi-tenancy:** Tenant identifier là một phần của Session/tenant-aware loading và cache key.
-2. **Manual filter:** Entity được lọc bằng filter parameter, nhưng cache key của entity có thể chỉ dựa trên entity identity/tenant setup mà mapping thực sự cung cấp.
+1. **Hibernate multi-tenancy:** Tenant identifier participates in Session/tenant-aware loading and cache keys.
+2. **Manual filter:** Entities are filtered by filter parameter, yet entity cache keys may depend strictly on whatever entity identity/tenant setup the mapping provides.
 
-Nếu dùng manual filter, cần bảo đảm primary key/identity và cache strategy không cho phép cùng key được diễn giải khác nhau theo filter parameter. Nếu không chứng minh được, tắt L2 cache cho dữ liệu tenant-scoped hoặc dùng tenant-aware multi-tenancy/key design.
+With manual filters, ensure primary key/identity and cache strategy cannot interpret the same key differently under varying filter parameters. If unproven, disable L2 cache on tenant-scoped data or use tenant-aware multi-tenancy/key design.
 
-## 10. Kiểm thử L2 cache hit/miss đúng cách
+## 10. Testing L2 Cache Hits/Misses Properly
 
-Để xác nhận cache thực sự được sử dụng:
+To prove caching actually operates:
 
-1. Bật L2 cache và một provider phù hợp.
-2. Bật Hibernate statistics trong test.
-3. Commit entity fixture.
-4. Clear/đóng Session đầu.
-5. Load entity trong Session mới để warm cache.
-6. Đóng Session.
-7. Load lại trong Session thứ hai.
-8. Đọc hit/miss counts và SQL logs.
-9. Lặp lại với tenant khác.
+1. Enable L2 cache and a matching provider.
+2. Enable Hibernate statistics in tests.
+3. Commit entity fixtures.
+4. Clear/close the initial Session.
+5. Load the entity in a new Session to warm the cache.
+6. Close the Session.
+7. Load again in a second Session.
+8. Inspect hit/miss counts and SQL logs.
+9. Repeat with another tenant.
 
-Ví dụ statistics:
+Statistics example:
 
 ~~~java
 Statistics statistics =
@@ -242,10 +242,10 @@ Statistics statistics =
 
 statistics.clear();
 
-// Lần load đầu.
+// First load.
 loadInNewSession(id);
 
-// Lần load tiếp theo.
+// Subsequent load.
 loadInAnotherSession(id);
 
 long hits = statistics.getSecondLevelCacheHitCount();
@@ -253,20 +253,20 @@ long misses = statistics.getSecondLevelCacheMissCount();
 long puts = statistics.getSecondLevelCachePutCount();
 ~~~
 
-Statistics là cấp SessionFactory và test chạy song song có thể làm nhiễu. Dùng fixture/workload cô lập; không clear global statistics trong production request.
+Statistics are `SessionFactory`-scoped and parallel tests can pollute them. Use isolated fixtures/workloads; never clear global statistics during production requests.
 
-## 11. Cache test phải tách L1 khỏi L2
+## 11. Cache Tests Must Separate L1 from L2
 
-Nếu load cùng entity hai lần trong cùng Session:
+If loading the same entity twice in one Session:
 
 ~~~java
 session.find(Product.class, id);
 session.find(Product.class, id);
 ~~~
 
-lần thứ hai có thể chỉ hit L1. Điều này **không chứng minh L2 cache hoạt động**.
+the second call hits L1. This **does not prove L2 cache works**.
 
-Để test L2:
+To test L2:
 
 ~~~text
 Session 1: load Product -> close
@@ -274,11 +274,11 @@ Session 2: load Product -> inspect L2 hit
 Session 3: load Product -> inspect L2 hit
 ~~~
 
-Cần đảm bảo entity không bị evict giữa các lần, transaction đã commit, và cache provider không vô hiệu hóa entry vì concurrency strategy/locking.
+Ensure the entity is not evicted between calls, the transaction committed, and the cache provider did not invalidate entries due to concurrency strategy/locking.
 
-## 12. Kiểm thử entity cache khi có filter parameter
+## 12. Testing Entity Caches with Filter Parameters
 
-Một filter thủ công:
+A manual filter:
 
 ~~~java
 @FilterDef(
@@ -299,15 +299,15 @@ public class Customer {
 }
 ~~~
 
-Có thể lọc query theo tenant. Nhưng nếu entity cache lookup theo ID không đưa filter parameter vào cache key, entity đã cached có thể tạo đường bypass hoặc visibility behavior không như query SQL.
+filters queries by tenant. Yet if entity cache lookup by ID omits the filter parameter from cache keys, cached entities can create bypasses or visibility differing from SQL queries.
 
-**Đừng bật L2 cache cho manual-filter tenant entities chỉ vì list query pass.** Hãy test `find`, `getReference`, associations, L2 warm-up từ tenant A rồi load dưới tenant B. Nếu không có bảo đảm version/provider rõ ràng, disable L2 cache cho entity đó hoặc dùng Hibernate tenant-aware identity.
+**Never enable L2 cache on manual-filter tenant entities just because list queries pass.** Test `find`, `getReference`, associations, and warming L2 as tenant A then loading as tenant B. Without clear version/provider guarantees, disable L2 cache for that entity or use Hibernate tenant-aware identity.
 
-## 13. Filter khi load-by-key và applyToLoadByKey
+## 13. Filters on Load-by-Key and applyToLoadByKey
 
-Hibernate có các phiên bản hỗ trợ tùy chọn `applyToLoadByKey` trong filter definition để áp dụng filter cho những load theo identifier/to-one paths tương ứng.
+Some Hibernate versions support `applyToLoadByKey` on filter definitions to apply filters to identifier/to-one loads accordingly.
 
-Ví dụ theo API version có hỗ trợ:
+Example for versions supporting this API:
 
 ~~~java
 @FilterDef(
@@ -317,19 +317,19 @@ Ví dụ theo API version có hỗ trợ:
 )
 ~~~
 
-Điểm quan trọng:
+Key points:
 
-- Kiểm tra Javadoc đúng Hibernate minor version; không copy thuộc tính nếu version đang dùng không hỗ trợ.
-- `find()`/`getReference()` và to-one association loading cần test riêng.
-- L2 cache có thể làm thay đổi đường load; không kết luận chỉ từ SQL filter behavior.
-- Filter không thay thế authorization/database enforcement.
-- Không dùng cùng Session để thay tenant parameter sau khi đã load objects.
+- Check Javadocs for your exact Hibernate minor version; do not copy attributes unsupported by your version.
+- Test `find()`/`getReference()` and to-one association loading separately.
+- L2 cache can alter loading paths; do not judge solely by SQL filter behavior.
+- Filters do not replace authorization/database enforcement.
+- Never change filter tenant parameters within a Session that already loaded objects.
 
-Nếu hệ thống cần isolation mạnh, discriminator multi-tenancy/DB-level controls thường rõ ràng hơn việc tự bật một filter trong từng repository.
+For strong isolation, discriminator multi-tenancy/DB-level controls are usually clearer than manually enabling a filter in every repository.
 
-## 14. @TenantId cho discriminator-based multi-tenancy
+## 14. @TenantId for Discriminator-Based Multi-Tenancy
 
-Hibernate hỗ trợ discriminator-style tenant mapping bằng `@TenantId` ở các phiên bản phù hợp:
+Hibernate supports discriminator-style tenant mapping via `@TenantId` in compatible versions:
 
 ~~~java
 @Entity
@@ -347,22 +347,22 @@ public class Customer {
 }
 ~~~
 
-Hibernate lấy tenant identifier từ Session/tenant resolver và áp dụng vào các SQL ORM tương ứng. Tenant column được quản lý bởi Hibernate theo mapping/version; không nên để API request tự tùy tiện gán tenant ID.
+Hibernate obtains the tenant identifier from the Session/tenant resolver and applies it to corresponding ORM SQL. The tenant column is managed by Hibernate per mapping/version; API requests should not arbitrarily assign tenant IDs.
 
-Cần xác nhận:
+Verify:
 
-- Tenant identifier được resolve đúng cho Session.
-- INSERT gắn tenant hiện tại.
-- SELECT/UPDATE/DELETE có predicate phù hợp.
-- Cache keys tách tenants.
-- Associations không thể tham chiếu nhầm tenant.
-- Native SQL và bulk operations có policy riêng.
+- Tenant identifier resolves accurately for the Session.
+- INSERT binds the current tenant.
+- SELECT/UPDATE/DELETE include matching predicates.
+- Cache keys separate tenants.
+- Associations cannot reference the wrong tenant.
+- Native SQL and bulk operations enforce dedicated policies.
 
-`@TenantId` là Hibernate-specific, không phải Jakarta Persistence annotation.
+`@TenantId` is Hibernate-specific, not a Jakarta Persistence annotation.
 
-## 15. Tenant resolver trong ứng dụng Spring
+## 15. Tenant Resolvers in Spring Applications
 
-Với Hibernate multi-tenancy, `CurrentTenantIdentifierResolver` có thể lấy tenant identifier từ context ứng dụng:
+With Hibernate multi-tenancy, `CurrentTenantIdentifierResolver` pulls the tenant identifier from application context:
 
 ~~~java
 public class RequestTenantResolver
@@ -380,40 +380,40 @@ public class RequestTenantResolver
 }
 ~~~
 
-Đây là skeleton; generic signatures và wiring cần khớp Hibernate version. `TenantContext` là abstraction do ứng dụng quản lý.
+This is a skeleton; generic signatures and wiring must match your Hibernate version. `TenantContext` is an application-managed abstraction.
 
-Resolver không tự xác thực người dùng. Trước khi đặt tenant context, application phải xác thực actor có quyền truy cập tenant đó. Không tin trực tiếp header `X-Tenant-Id` do client gửi mà không authorization.
+Resolvers do not authenticate users. Before setting tenant context, the application must authorize that the actor belongs to that tenant. Never trust a raw client-sent `X-Tenant-Id` header without authorization.
 
-## 16. Mở Session với tenant identifier tường minh
+## 16. Opening Sessions with an Explicit Tenant Identifier
 
-Hibernate SessionBuilder có thể nhận tenant identifier:
+Hibernate's `SessionBuilder` accepts a tenant identifier:
 
 ~~~java
 try (Session session = sessionFactory
         .withOptions()
         .tenantIdentifier("tenant-A")
         .openSession()) {
-    // Chỉ xử lý unit of work của tenant-A.
+    // Handle only tenant-A unit of work.
 }
 ~~~
 
-Cách này hữu ích trong integration tests, background jobs và tooling cần chỉ định tenant rõ.
+This is handy in integration tests, background jobs, and tooling specifying tenants explicitly.
 
-Không dùng chung Session sau khi đã gán tenant. Đóng Session khi hoàn thành unit of work; tenant identifier không phải một setting đổi qua lại an toàn trong một persistence context.
+Never reuse a Session once a tenant is bound. Close the Session when the unit of work finishes; tenant identifiers cannot be safely toggled back and forth inside one persistence context.
 
-## 17. Ba chiến lược multi-tenancy
+## 17. Three Multi-Tenancy Strategies
 
-| Chiến lược | Cách lưu | Thành phần cần test |
+| Strategy | Storage layout | Components to test |
 |---|---|---|
-| Database per tenant | Mỗi tenant có database riêng | Connection routing, credentials, pool, migrations |
-| Schema per tenant | Mỗi tenant có schema riêng | Schema selection, connection/session reset, SQL qualification |
-| Discriminator column | Chung tables, có `tenant_id` | Tenant predicate, cache key, composite constraints |
+| Database per tenant | Each tenant has its own database | Connection routing, credentials, pools, migrations |
+| Schema per tenant | Each tenant has its own schema | Schema selection, connection/session reset, SQL qualification |
+| Discriminator column | Shared tables with `tenant_id` | Tenant predicates, cache keys, composite constraints |
 
-Database/schema separation có thể tạo ranh giới vật lý mạnh hơn, nhưng connection routing sai vẫn có thể đưa request tới nhầm DB/schema. Discriminator dễ chia sẻ hạ tầng hơn nhưng mọi đường truy cập phải áp dụng tenant constraint đúng.
+Database/schema separation creates stronger physical boundaries, yet faulty connection routing can still send requests to the wrong DB/schema. Discriminators share infrastructure more easily, yet every access path must apply tenant constraints properly.
 
-## 18. Test discriminator isolation
+## 18. Testing Discriminator Isolation
 
-Fixture có thể có:
+A fixture may have:
 
 ~~~sql
 CREATE TABLE customer (
@@ -424,7 +424,7 @@ CREATE TABLE customer (
 );
 ~~~
 
-Dữ liệu:
+Data:
 
 ~~~sql
 INSERT INTO customer(tenant_id, id, name)
@@ -433,21 +433,21 @@ VALUES
     ('tenant-B', 1, 'Bob B');
 ~~~
 
-Hai tenants có cùng local ID nhưng dữ liệu khác nhau. Test mở hai Sessions với tenant identifier riêng, rồi load ID 1.
+Two tenants share the same local ID yet hold distinct data. Tests open two Sessions with distinct tenant identifiers and load ID 1.
 
-Kết quả kỳ vọng:
+Expected outcomes:
 
-- Tenant A thấy Alice A.
-- Tenant B thấy Bob B.
-- Không Session nào nhận object của tenant kia.
-- L2 cache không trộn hai entries.
-- Query cache không trả kết quả của tenant khác.
+- Tenant A sees Alice A.
+- Tenant B sees Bob B.
+- Neither Session receives the other tenant's object.
+- L2 cache does not mix the two entries.
+- Query cache does not return the other tenant's results.
 
-Schema PK composite là ví dụ DB-level constraint; entity mapping/identifier strategy phải phù hợp Hibernate multi-tenancy setup đang dùng. Không copy DDL này nếu entity `@Id`/tenant mapping của dự án chưa hỗ trợ semantics tương ứng.
+Composite PK schemas illustrate a DB-level constraint; entity mappings/identifier strategies must match the project's Hibernate multi-tenancy setup. Do not copy this DDL if your project's entity `@Id`/tenant mapping lacks support for those semantics.
 
-## 19. Test insert tenant ID
+## 19. Testing Tenant ID Insertion
 
-Với `@TenantId`, kiểm tra insert:
+With `@TenantId`, verify inserts:
 
 ~~~java
 try (Session session = openTenantSession("tenant-A")) {
@@ -461,35 +461,35 @@ try (Session session = openTenantSession("tenant-A")) {
 }
 ~~~
 
-Sau đó query raw DB hoặc dùng session tenant A/B để xác nhận `tenant_id` được ghi đúng.
+Then query the raw DB or use tenant A/B sessions to confirm `tenant_id` was written properly.
 
-Không cho client gửi một `tenantId` tùy ý rồi bind vào entity. Nếu field tenant được Hibernate quản lý, application nên lấy tenant từ authenticated context và để ORM gán theo contract của phiên bản.
+Never let clients submit arbitrary `tenantId` values bound directly onto entities. When Hibernate manages the tenant field, the application derives the tenant from the authenticated context and lets the ORM assign it per version contract.
 
-## 20. Test update/delete không vượt tenant boundary
+## 20. Testing Updates/Deletes Do Not Cross Tenant Boundaries
 
-Một negative test cần thử cả read và write:
+A negative test must cover both reads and writes:
 
-- Tenant A load row A rồi update.
-- Tenant B cố load cùng local ID.
-- Tenant B cố update/delete ID của A.
-- Kiểm tra DB row A không thay đổi bởi request B.
-- Kiểm tra affected row count và transaction outcome.
-- Kiểm tra bulk DML có predicate tenant hay không.
+- Tenant A loads row A and updates it.
+- Tenant B attempts to load the same local ID.
+- Tenant B attempts to update/delete A's ID.
+- Confirm DB row A is unchanged by B's request.
+- Check affected row count and transaction outcome.
+- Check whether bulk DML includes tenant predicates.
 
-Không chỉ assert query trả empty. Một đường UPDATE không tenant predicate có thể sửa dữ liệu dù SELECT đã lọc đúng.
+Do not only assert that queries return empty. An UPDATE path lacking a tenant predicate can corrupt data even when SELECTs filter properly.
 
-Với database discriminator, primary key/unique constraints nên bao gồm tenant khi ID chỉ unique trong tenant. Foreign keys cần bảo đảm association không thể trỏ cross-tenant.
+With database discriminators, primary keys/unique constraints should include the tenant whenever IDs are only tenant-unique. Foreign keys must guarantee associations cannot point cross-tenant.
 
-## 21. Composite unique constraints và foreign keys
+## 21. Composite Unique Constraints and Foreign Keys
 
-Nếu business key chỉ unique trong một tổ chức:
+If a business key is unique only within one organization:
 
 ~~~sql
 CREATE UNIQUE INDEX uq_customer_tenant_email
 ON customer(tenant_id, lower(email));
 ~~~
 
-Nếu Order tham chiếu Customer trong cùng tenant, một DB design có thể dùng composite FK:
+If Order references Customer in the same tenant, a DB design can use a composite FK:
 
 ~~~sql
 ALTER TABLE customer
@@ -502,15 +502,15 @@ ALTER TABLE orders
     REFERENCES customer(tenant_id, id);
 ~~~
 
-Như vậy DB có thể ngăn một Order tenant A tham chiếu Customer tenant B, kể cả application mapping có bug.
+This lets the DB block a tenant A Order from referencing a tenant B Customer even if application mappings have a bug.
 
-ORM association mapping cho composite foreign key cần được thiết kế phù hợp; nếu mapping chỉ dùng `customer_id`, DB composite constraint có thể cần thêm column mapping và migration. Đây là lớp defense-in-depth rất hữu ích.
+ORM association mappings for composite foreign keys must be modeled accurately; if mappings use only `customer_id`, DB composite constraints may require extra column mappings and migrations. This is a valuable defense-in-depth layer.
 
-## 22. Test association và collection isolation
+## 22. Testing Association and Collection Isolation
 
-Một entity có thể được lọc đúng khi query root nhưng lộ dữ liệu qua association nếu FK/tenant mapping sai.
+An entity may be properly filtered at the root query yet leak data via associations if FK/tenant mappings are wrong.
 
-Test các đường:
+Test these paths:
 
 ~~~java
 Order order = session.find(Order.class, orderId);
@@ -519,20 +519,20 @@ Customer customer = order.getCustomer();
 List<OrderLine> lines = order.getLines();
 ~~~
 
-Với tenant A, xác nhận:
+For tenant A, confirm:
 
-- Customer thuộc A.
-- Lines thuộc A.
-- Các child rows có `tenant_id` phù hợp.
-- Không có foreign key tới tenant B.
-- Lazy initialization vẫn dùng cùng tenant context.
-- Fetch join/entity graph cho kết quả tương đương.
+- Customer belongs to A.
+- Lines belong to A.
+- Child rows carry matching `tenant_id`.
+- No foreign key points to tenant B.
+- Lazy initialization still runs under the same tenant context.
+- Fetch joins/entity graphs yield equivalent results.
 
-Thêm test cho `ManyToMany`, join tables và collection tables: tenant column cần nằm trong association key/constraint nếu quan hệ được partition theo tenant.
+Add tests for `ManyToMany`, join tables, and collection tables: tenant columns must be part of association keys/constraints if relationships are tenant-partitioned.
 
-## 23. Query cache qua hai tenants
+## 23. Query Cache Across Two Tenants
 
-Chọn một HQL query cacheable:
+Choose a cacheable HQL query:
 
 ~~~java
 List<Customer> findActiveCustomers(Session session) {
@@ -545,49 +545,49 @@ List<Customer> findActiveCustomers(Session session) {
 }
 ~~~
 
-Chạy:
+Run:
 
-1. Session tenant A, gọi query lần đầu.
-2. Session tenant B, gọi cùng query, cùng HQL/parameters.
-3. Session tenant A lần nữa.
-4. Kiểm tra kết quả theo tenant.
-5. Kiểm tra query-cache hits/misses.
-6. Lặp sau khi cập nhật dữ liệu của tenant A.
+1. Tenant A session calls the query initially.
+2. Tenant B session calls the exact same query, HQL, and parameters.
+3. Tenant A session calls it again.
+4. Check results per tenant.
+5. Check query-cache hits/misses.
+6. Repeat after updating tenant A's data.
 
-Hibernate có tenant context và query/cache-key logic riêng trong multi-tenancy; vẫn phải test đúng phiên bản, cache provider và query plan. Đừng suy luận rằng cùng HQL chắc chắn cùng cache entry, hoặc khác tenant chắc chắn tự tách đúng trong mọi cấu hình custom.
+Hibernate has specific tenant-context and query/cache-key logic in multi-tenancy; still test against your exact version, cache provider, and query plan. Never guess from HQL text alone whether entries collide or separate cleanly in custom configurations.
 
-## 24. Query parameters và enabled filters trong cache
+## 24. Query Parameters and Enabled Filters in Cache
 
-Query có thể phụ thuộc:
+Queries can depend on:
 
 - HQL/SQL string.
 - Query parameters.
 - Pagination/sort options.
-- Enabled filter names và parameter values.
+- Enabled filter names and parameter values.
 - Tenant identifier.
 - Query spaces/data invalidation.
 - Cache region/provider behavior.
 
-Với manual filters, kiểm tra rằng tenant parameter khác nhau không nhận cached result của nhau. Nếu không chứng minh được behavior, không cache query tenant-scoped cho đến khi có strategy an toàn.
+With manual filters, prove differing tenant parameters never receive each other's cached results. Without verified behavior, do not cache tenant-scoped queries until a safe strategy is in place.
 
-Khi test, không dùng một Session đã warm query cache và L1 cache rồi kết luận query cache key đúng. Mỗi lần chạy nên dùng Session mới, nhưng vẫn cùng SessionFactory/cache provider.
+When testing, never reuse one Session that already warmed the query cache and L1 cache and conclude query cache keys work. Use a fresh Session each run while sharing the `SessionFactory`/cache provider.
 
-## 25. Entity L2 cache và manual filter
+## 25. Entity L2 Cache and Manual Filters
 
-Giả sử `Customer` có global numeric ID và manual filter `tenant_id=:tenantId`. Nếu entity cache key không chứa filter parameter, việc cache một entity theo ID có thể không biểu diễn tenant scope của filter.
+Suppose `Customer` has a global numeric ID and a manual filter `tenant_id=:tenantId`. If entity cache keys omit filter parameters, caching entities by ID may not reflect the filter's tenant scope.
 
-Thiết kế an toàn cần một trong các điều kiện:
+Safe designs require one of:
 
-- Dùng Hibernate multi-tenancy để tenant identifier được đưa vào cache identity.
-- Entity identifier thực sự chứa tenant discriminator theo mapping/DB identity.
-- Không cache entity tenant-scoped bằng L2 nếu không thể chứng minh key isolation.
-- Tách cache region/provider/key strategy theo tenant khi kiến trúc hỗ trợ và đã được kiểm thử.
+- Using Hibernate multi-tenancy so tenant identifiers enter cache identity.
+- Embedding the tenant discriminator in the entity identifier per mapping/DB identity.
+- Disabling L2 cache on tenant-scoped entities until key isolation is proven.
+- Partitioning cache regions/providers/keys per tenant when supported and tested by the architecture.
 
-Không dùng một kết quả query list để kết luận `find(Customer.class,id)` an toàn khi L2 cache bật.
+Never rely on a list-query test to conclude `find(Customer.class, id)` is safe with L2 cache enabled.
 
-## 26. Cache collection associations
+## 26. Caching Collection Associations
 
-Hibernate có thể cache collection state riêng nếu collection được đánh dấu cacheable và provider hỗ trợ.
+Hibernate can cache collection state separately when marked cacheable and supported by the provider.
 
 ~~~java
 @OneToMany(mappedBy = "customer")
@@ -598,20 +598,20 @@ Hibernate có thể cache collection state riêng nếu collection được đá
 private Set<Order> orders;
 ~~~
 
-Nếu collection được partition theo tenant, kiểm tra:
+If collections are tenant-partitioned, verify:
 
-- Owner entity identity có tenant dimension không.
-- Collection cache key có giữ tenant identity không.
-- Association rows có tenant column/constraint phù hợp.
-- Collection invalidation khi thêm/xóa child.
-- Native/bulk DML có làm collection cache stale không.
-- Request B không nhận collection đã warm bởi A.
+- Does owner entity identity include a tenant dimension?
+- Does the collection cache key retain tenant identity?
+- Do association rows include matching tenant columns/constraints?
+- Does collection invalidation trigger when adding/removing children?
+- Does native/bulk DML leave the collection cache stale?
+- Can request B receive a collection warmed by A?
 
-Nếu không chắc, disable collection cache cho tenant-sensitive associations cho tới khi có test chứng minh an toàn.
+When uncertain, disable collection caching on tenant-sensitive associations until tests prove safety.
 
-## 27. Evict cache đúng phạm vi trong test
+## 27. Evicting Cache at the Right Scope in Tests
 
-Hibernate Cache API có thể evict entity/collection/query regions theo nhiều cấp. Ví dụ:
+Hibernate's Cache API can evict entity/collection/query regions at multiple granularities. Example:
 
 ~~~java
 SessionFactory sessionFactory = ...;
@@ -626,34 +626,34 @@ sessionFactory.getCache()
     .evictQueryRegions();
 ~~~
 
-Tên collection role là `entityName.collectionName` và cần khớp mapping thực tế. API có overload theo entity ID/region tùy version.
+Collection role names follow `entityName.collectionName` and must match actual mappings. Overloads by entity ID/region vary by version.
 
-Dùng eviction để cô lập test hoặc xử lý cache invalidation có chủ đích; **không gọi evict-all sau mỗi request** để né lỗi isolation. Eviction có thể che một cache-key bug thay vì sửa nguyên nhân.
+Use eviction to isolate tests or handle deliberate cache invalidation; **never call evict-all after every request** to dodge isolation bugs. Eviction can mask a cache-key bug rather than fixing its root cause.
 
-## 28. Cache invalidation sau update
+## 28. Cache Invalidation After Updates
 
-Test chu trình:
+Test cycle:
 
-1. Tenant A load Customer vào L2.
-2. Transaction mới cập nhật Customer.
+1. Tenant A loads Customer into L2.
+2. A new transaction updates Customer.
 3. Commit.
-4. Session thứ ba load lại.
-5. Kiểm tra giá trị mới.
-6. Tenant B load cùng key/local ID.
-7. Kiểm tra không nhận dữ liệu A.
+4. A third Session reloads.
+5. Verify the new value.
+6. Tenant B loads the same key/local ID.
+7. Confirm B never receives A's data.
 
-Concurrency strategy ảnh hưởng semantics:
+Concurrency strategies govern consistency semantics:
 
-- `READ_ONLY`: phù hợp dữ liệu bất biến/không update.
-- `READ_WRITE`: phối hợp cache locking/soft locks theo provider.
-- `NONSTRICT_READ_WRITE`: chấp nhận cửa sổ stale data.
-- `TRANSACTIONAL`: phụ thuộc cache provider/transaction integration.
+- `READ_ONLY`: fits immutable/non-updated data.
+- `READ_WRITE`: coordinates cache locking/soft locks per provider.
+- `NONSTRICT_READ_WRITE`: permits a stale-data window.
+- `TRANSACTIONAL`: depends on cache provider/transaction integration.
 
-Chọn strategy theo consistency requirement và provider thực tế. Đừng dùng cache mode như biện pháp authorization.
+Select strategies based on consistency requirements and real providers. Never treat cache modes as authorization mechanisms.
 
-## 29. Native SQL có thể bypass filter/tenant restriction
+## 29. Native SQL Can Bypass Filters/Tenant Restrictions
 
-Ví dụ:
+Example:
 
 ~~~java
 entityManager.createNativeQuery(
@@ -663,20 +663,20 @@ entityManager.createNativeQuery(
 .getResultList();
 ~~~
 
-Native SQL do ứng dụng viết không được giả định sẽ tự nhận mọi entity-level `@Filter` hoặc discriminator predicate như HQL do Hibernate sinh.
+Application-written native SQL must not be assumed to inherit entity-level `@Filter`s or discriminator predicates like Hibernate-generated HQL.
 
-Nếu dùng native SQL:
+When using native SQL:
 
-- Thêm tenant predicate tường minh khi cần.
-- Bind tenant ID từ authenticated server-side context.
-- Không lấy tenant ID từ input chưa được xác thực.
-- Kiểm tra SQL views/RLS/database permissions.
-- Test cả read và mutation.
-- Xem native query có map entity/cache state không.
+- Add explicit tenant predicates where required.
+- Bind tenant IDs from trusted server-side authenticated context.
+- Never accept tenant IDs from unverified client inputs.
+- Check SQL views/RLS/database permissions.
+- Test both reads and mutations.
+- Inspect whether native queries affect entity/cache states.
 
-Một native query chỉ thiếu `tenant_id` có thể trở thành đường rò dữ liệu dù tất cả JPQL repositories đều đúng.
+A single native query missing `tenant_id` can leak data even when every JPQL repository is sound.
 
-## 30. Bulk HQL/JPQL DML và tenant isolation
+## 30. Bulk HQL/JPQL DML and Tenant Isolation
 
 Bulk mutation:
 
@@ -692,13 +692,13 @@ int changed = entityManager.createQuery(
 .executeUpdate();
 ~~~
 
-Với multi-tenancy discriminator, Hibernate có thể bổ sung tenant restriction trong một số ORM-generated mutation paths theo mapping/version. Nhưng không tự giả định mọi HQL/native/bulk query được bảo vệ giống entity dirty checking.
+With discriminator multi-tenancy, Hibernate may inject tenant restrictions into certain ORM-generated mutation paths per mapping/version. Still, never assume every HQL/native/bulk query is guarded identically to entity dirty checking.
 
-Test SQL generated và row counts. Nếu business command chỉ được tác động tenant hiện tại, predicate/tenant strategy phải được xác nhận ở DB. Bulk DML cũng bypass per-entity callbacks/dirty checking và có thể làm L1/L2/query cache stale.
+Check generated SQL and row counts. When a command must affect only the current tenant, verify predicates/tenant policies against the DB. Bulk DML also bypasses per-entity callbacks/dirty checking and can leave L1/L2/query caches stale.
 
-## 31. Schema-per-tenant isolation
+## 31. Schema-Per-Tenant Isolation
 
-Với schema-per-tenant:
+With schema-per-tenant:
 
 ~~~text
 tenant_A.customer
@@ -708,39 +708,39 @@ tenant_B.customer
 tenant_B.orders
 ~~~
 
-Tenant routing có thể được thực hiện qua `MultiTenantConnectionProvider` hoặc integration tương ứng. Khi lấy connection từ pool, hệ thống phải chọn schema đúng.
+Tenant routing may use `MultiTenantConnectionProvider` or matching integrations. When borrowing a connection from the pool, the system must select the exact schema.
 
-Test cần kiểm tra:
+Tests must verify:
 
-- Session A lấy connection/schema A.
-- Session B lấy connection/schema B.
-- Một connection được trả pool rồi tái sử dụng không giữ schema trước đó.
-- `search_path`/schema state được reset khi release connection.
-- Transaction rollback không để session setting rò sang borrower tiếp theo.
-- Migration được chạy trên mọi tenant schema.
-- Native SQL không hard-code schema khác.
+- Session A obtains connection/schema A.
+- Session B obtains connection/schema B.
+- A connection returned to the pool and reused does not keep the previous schema.
+- `search_path`/schema state resets on connection release.
+- Transaction rollbacks do not leak session settings to the next borrower.
+- Migrations run across all tenant schemas.
+- Native SQL never hard-codes another schema.
 
-Schema separation không tự an toàn nếu connection pool session state bị rò hoặc routing resolver trả tenant sai.
+Schema separation is unsafe if pooled connection session state leaks or routing resolvers return the wrong tenant.
 
-## 32. Database-per-tenant isolation
+## 32. Database-Per-Tenant Isolation
 
-Với database-per-tenant:
+With database-per-tenant:
 
-- Tenant resolver chọn database/connection provider.
-- Credentials/connection pools có thể riêng hoặc được quản lý theo strategy.
-- Migrations phải đồng bộ.
-- Failover/rotation/connection limits cần được quản lý.
-- Background job phải mở Session bằng tenant identifier đúng.
+- Tenant resolver maps to database/connection provider.
+- Credentials/connection pools may be separate or managed per strategy.
+- Migrations must stay synchronized.
+- Failover/rotation/connection limits must be managed.
+- Background jobs must open Sessions with the right tenant identifier.
 
-Test một tenant không thể query nhầm DB của tenant khác. Dùng dữ liệu marker khác nhau trong từng database và assert cả connection metadata/schema/database identity khi phù hợp.
+Test that one tenant cannot accidentally query another tenant's DB. Put distinct marker values in each database and assert actual connection metadata/schema/database identity where suitable.
 
-Không chỉ kiểm tra resolver trả chuỗi tenant đúng; phải xác minh **connection thực tế** trỏ tới database đúng.
+Do not only test that the resolver returns the right tenant string; verify the **actual connection** points to the right database.
 
-## 33. Pooled connection và session state leakage
+## 33. Pooled Connections and Session State Leakage
 
-Database session có thể giữ state như:
+Database sessions can hold state such as:
 
-- Current schema/search_path.
+- Current schema/`search_path`.
 - Role.
 - Session variables.
 - Timezone.
@@ -748,22 +748,22 @@ Database session có thể giữ state như:
 - Temporary tables.
 - Isolation/session settings.
 
-Nếu connection được trả pool mà không reset state, request tiếp theo có thể kế thừa tenant A settings trong request B.
+If a connection returns to the pool without resetting state, the next request can inherit tenant A's settings inside request B.
 
-Một integration test nên:
+An integration test should:
 
-1. Mượn connection dưới tenant A.
-2. Đặt schema/tenant session state theo cách ứng dụng dùng.
-3. Trả connection.
-4. Mượn lại connection (cố tình pool size nhỏ để dễ reuse).
-5. Xác nhận tenant B nhận state đúng và không còn A.
-6. Lặp cả khi exception/rollback xảy ra.
+1. Borrow a connection under tenant A.
+2. Set schema/tenant session state the way the application does.
+3. Return the connection.
+4. Borrow a connection again (deliberately keep pool size small to encourage reuse).
+5. Confirm tenant B gets clean state with zero remnants of A.
+6. Repeat when exceptions/rollbacks occur.
 
-Ưu tiên transaction-local settings nếu DB hỗ trợ và đảm bảo cleanup ở mọi paths. Không dùng `SET` session-level mà thiếu reset.
+Prefer transaction-local settings where supported by the DB and guarantee cleanup across all paths. Never use session-level `SET` without guaranteed resets.
 
-## 34. Row-level security là lớp DB riêng
+## 34. Row-Level Security Is a Separate DB Layer
 
-PostgreSQL Row-Level Security có thể enforce tenant predicate ở database:
+PostgreSQL Row-Level Security can enforce tenant predicates inside the database:
 
 ~~~sql
 ALTER TABLE orders ENABLE ROW LEVEL SECURITY;
@@ -774,23 +774,23 @@ USING (tenant_id = current_setting('app.tenant_id')::text)
 WITH CHECK (tenant_id = current_setting('app.tenant_id')::text);
 ~~~
 
-Đây là ví dụ minh họa; cần xử lý `missing_ok`, role bypass, connection/session variables, migration owner privileges và transaction context.
+This is an illustrative snippet; real setups must handle `missing_ok`, role bypass, connection/session variables, migration owner privileges, and transaction context.
 
 Test:
 
-- Role ứng dụng có RLS thực sự được áp dụng không.
-- Tenant A không SELECT/UPDATE/INSERT row B.
-- Không dùng superuser/BYPASSRLS trong application tests.
-- Tenant context được đặt trước query và reset đúng.
-- Connection pool không mang session variable của request trước.
-- Native SQL cũng chịu policy.
-- Error/rollback paths không bỏ quên cleanup.
+- Does RLS actually apply to the application runtime role?
+- Can tenant A SELECT/UPDATE/INSERT tenant B rows?
+- Never use superuser/`BYPASSRLS` in application tests.
+- Is tenant context set before queries and reset cleanly?
+- Does the connection pool retain session variables from prior requests?
+- Does native SQL also obey policies?
+- Do error/rollback paths still execute cleanup?
 
-RLS là defense-in-depth hữu ích; Hibernate filter không thay thế nó.
+RLS provides valuable defense-in-depth; Hibernate filters do not replace it.
 
-## 35. Tenant context và thread-local
+## 35. Tenant Context and Thread-Local
 
-Nhiều ứng dụng dùng context holder:
+Many apps use a context holder:
 
 ~~~java
 public final class TenantContext {
@@ -816,7 +816,7 @@ public final class TenantContext {
 }
 ~~~
 
-HTTP filter/interceptor có thể set context sau authentication và clear trong `finally`.
+HTTP filters/interceptors can set context after authentication and clear it in `finally`:
 
 ~~~java
 try {
@@ -827,34 +827,34 @@ try {
 }
 ~~~
 
-Không lấy tenant context từ header thô mà chưa authorize. Dùng `remove()` để tránh thread pool reuse làm rò tenant ID sang request kế tiếp.
+Never populate tenant context from raw un-authorized headers. Use `remove()` so thread-pool reuse cannot leak tenant IDs to subsequent requests.
 
-## 36. Async executor không tự mang tenant context
+## 36. Async Executors Do Not Automatically Carry Tenant Context
 
 ~~~java
 TenantContext.set("tenant-A");
 
 executor.execute(() -> {
-    // Không giả định TenantContext ở đây là tenant-A.
+    // Do not assume TenantContext here is tenant-A.
 });
 ~~~
 
-Thread pool có threads riêng và có thể giữ context từ task trước nếu cleanup sai.
+Thread pools have independent threads and can retain stale context from previous tasks if cleanup fails.
 
-Cách an toàn:
+Safe practices:
 
-- Truyền tenant ID tường minh vào command/task đã được authorize.
-- Dùng context propagation mechanism phù hợp Spring/Micrometer.
-- Set context ở đầu task và clear trong `finally`.
-- Không truyền EntityManager/Session sang thread khác.
-- Mở transaction và Session mới trong worker.
+- Pass the authorized tenant ID explicitly into the command/task.
+- Use a context propagation mechanism suited to Spring/Micrometer.
+- Set context at task start and clear inside `finally`.
+- Never pass an EntityManager/Session to another thread.
+- Open a fresh transaction and Session inside the worker.
 - Test exception/rejection/cancellation paths.
 
-Trace context propagation và tenant context propagation là hai việc riêng; một cái được truyền đúng không chứng minh cái kia đúng.
+Trace context propagation and tenant context propagation are separate concerns; one working does not prove the other works.
 
-## 37. Message consumer và scheduled jobs
+## 37. Message Consumers and Scheduled Jobs
 
-Một message có thể chứa tenant identifier để định tuyến, nhưng consumer vẫn phải xác minh nguồn và hợp đồng message.
+A message may carry a routing tenant identifier, yet the consumer must still verify its origin and message contract.
 
 ~~~java
 public void handle(OrderEvent event) {
@@ -869,47 +869,47 @@ public void handle(OrderEvent event) {
 }
 ~~~
 
-`resolveAuthorizedTenant` là logic ứng dụng cần triển khai. Không tin payload tenantId nếu producer/transport không được xác thực.
+`resolveAuthorizedTenant` is application logic you must implement. Never trust payload `tenantId` if producers/transports are unauthenticated.
 
-Với scheduled jobs, chạy loop theo tenants:
+For scheduled jobs, iterate over tenants cleanly:
 
-- Mở Session/transaction riêng từng tenant/chunk.
-- Không giữ một Session xuyên tenants.
-- Ghi checkpoint kèm tenant ID.
-- Retry chỉ trong tenant scope tương ứng.
-- Metrics/logs ghi tenant pseudonymous hoặc low-cardinality category, tránh cardinality explosion.
+- Open a separate Session/transaction per tenant/chunk.
+- Never reuse one Session across tenants.
+- Record checkpoints with the tenant ID.
+- Scope retries strictly to the corresponding tenant.
+- Log/emit metrics with pseudonymous or low-cardinality tenant categories to avoid cardinality explosions.
 
-## 38. Test tenant isolation qua HTTP boundary
+## 38. Testing Tenant Isolation Across HTTP Boundaries
 
-Integration test nên gọi API với credentials/token của từng tenant, không chỉ gọi repository trực tiếp.
+Integration tests should invoke APIs with each tenant's credentials/tokens, not only call repositories directly.
 
-Ví dụ:
+Example:
 
 ~~~text
 GET /api/customers/1
 Authorization: Bearer token-A
--> customer của tenant A
+-> tenant A's customer
 
 GET /api/customers/1
 Authorization: Bearer token-B
--> customer của tenant B hoặc 404/403 theo API contract
+-> tenant B's customer or 404/403 per API contract
 ~~~
 
-Test các trường hợp:
+Test scenarios:
 
-- Tenant A đọc resource A: thành công.
-- Tenant B đọc resource A: bị từ chối/không tìm thấy theo policy.
-- Tenant B sửa resource A: không thay đổi DB.
-- Tenant A không thể gán association tới resource B.
-- Missing/invalid tenant context: fail closed.
-- Request lỗi vẫn clear context trước request kế tiếp.
-- Cache warm bởi A không làm B thấy dữ liệu A.
+- Tenant A reads resource A: succeeds.
+- Tenant B reads resource A: denied/not found per policy.
+- Tenant B modifies resource A: DB unchanged.
+- Tenant A cannot link an association to resource B.
+- Missing/invalid tenant context: fails closed.
+- Failed requests still clear context before the next request.
+- Cache warmed by A never exposes A's data to B.
 
-404 hay 403 là quyết định API/security policy; điều quan trọng là không lộ data và không tạo side effect.
+Whether to return 404 or 403 is an API/security policy choice; what matters is zero data leakage and zero side effects.
 
-## 39. Test query cache bằng hai tenant và cùng parameters
+## 39. Testing Query Cache with Two Tenants and Identical Parameters
 
-Một kịch bản tối thiểu:
+Minimal scenario:
 
 ~~~java
 @Test
@@ -922,40 +922,40 @@ void queryCacheDoesNotMixTenants() {
 }
 ~~~
 
-`runCachedQuery` phải mở Session/EntityManager tenant-specific, enable cacheable query và đóng context sau mỗi lần.
+`runCachedQuery` must open a tenant-specific Session/EntityManager, run a cacheable query, and close the context each time.
 
-Để test tốt hơn:
+To test more thoroughly:
 
-1. Warm cache bằng A.
-2. Chạy B lần đầu.
-3. Chạy A lần nữa.
-4. Chạy B lần nữa.
-5. Kiểm tra identifiers, names và query-cache hit/miss counts.
-6. Lặp với cùng local ID ở hai tenants.
-7. Lặp sau update/eviction.
+1. Warm cache with A.
+2. Run B for the first time.
+3. Run A again.
+4. Run B again.
+5. Verify identifiers, names, and query-cache hit/miss counts.
+6. Repeat with matching local IDs across both tenants.
+7. Repeat after updates/eviction.
 
-Không chỉ assert size; hai tenants có thể cùng số rows nhưng dữ liệu bị tráo.
+Do not only assert sizes; both tenants might return equal row counts while data is swapped.
 
-## 40. Test L2 cache qua tenant switch
+## 40. Testing L2 Cache Across Tenant Switches
 
-Kịch bản:
+Scenario:
 
 ~~~text
 1. Session tenant-A: load entity ID 1, warm L2.
 2. Close Session A.
 3. Session tenant-B: load entity ID 1.
-4. Assert B nhận đúng row B hoặc not-found theo schema.
-5. Inspect L2 hit/miss and SQL logs.
+4. Assert B receives B's row or not-found per schema.
+5. Inspect L2 hits/misses and SQL logs.
 6. Reverse order: warm B, then load A.
 ~~~
 
-Đây là test quan trọng nếu ID chỉ unique trong tenant hoặc manual filter được dùng.
+This test is critical if IDs are only tenant-unique or manual filters are used.
 
-Nếu dùng Hibernate `@TenantId`/native multi-tenancy, xác minh tenant identifier thực sự đi vào cache identity. Nếu dùng filter tự viết, đừng mặc định L2 cache hiểu filter parameter; cân nhắc disable L2 hoặc thiết kế key/identifier tenant-aware.
+With Hibernate `@TenantId`/native multi-tenancy, confirm tenant identifiers actually enter cache identity. With custom filters, never assume L2 cache understands filter parameters; consider disabling L2 or designing tenant-aware keys/identifiers.
 
-## 41. Test L1 cache và filter parameter thay đổi
+## 41. Testing L1 Cache and Filter Parameter Changes
 
-Với manual filter, tạo test negative để minh họa tại sao không được đổi tenant trong cùng Session:
+With manual filters, write a negative test illustrating why you must never switch tenants inside the same Session:
 
 ~~~java
 try (Session session = sessionFactory.openSession()) {
@@ -964,18 +964,18 @@ try (Session session = sessionFactory.openSession()) {
 
     Customer a = loadCustomer(session, idA);
 
-    // Không đổi sang tenant-B và tiếp tục dùng Session này.
-    // Đây là cách dùng sai cần bị loại khỏi production design.
+    // Do not switch to tenant-B and reuse this Session.
+    // This misuse must be banned from production design.
 }
 ~~~
 
-Test đúng nên mở Session B riêng. Nếu muốn kiểm tra guard của ứng dụng, có thể thêm assertion rằng tenant context không thể đổi trong khi persistence context còn active.
+Proper tests open a separate Session B. To test application guards, assert that tenant context cannot switch while a persistence context remains active.
 
-Không viết test mong Hibernate tự detach hoặc lọc lại mọi object L1 khi filter parameter đổi; đó không phải contract an toàn.
+Do not write tests expecting Hibernate to auto-detach or re-filter L1 objects when filter parameters change; that is not a safe contract.
 
-## 42. Test filter trên association và load-by-key
+## 42. Testing Filters on Associations and Load-by-Key
 
-Tạo graph:
+Build a graph:
 
 ~~~text
 Tenant A Customer 1
@@ -987,22 +987,22 @@ Tenant B Customer 1
           └── Lines ...
 ~~~
 
-Với từng tenant Session, test:
+For each tenant Session, test:
 
-- Query root entity.
+- Root entity query.
 - `find()` by ID.
-- `getReference()` + initialize.
-- Load to-one Customer.
-- Load one-to-many Orders/Lines.
-- Fetch join.
-- EntityGraph.
-- Collection cache nếu bật.
+- `getReference()` + initialization.
+- Loading to-one Customer.
+- Loading one-to-many Orders/Lines.
+- Fetch joins.
+- EntityGraphs.
+- Collection caches if enabled.
 
-Đặc biệt với `@FilterDef(applyToLoadByKey=true)` nếu version hỗ trợ, kiểm tra option có hiệu lực đúng cho direct fetch paths. Test không nên dựa vào một association duy nhất để kết luận toàn bộ graph an toàn.
+Specifically with `@FilterDef(applyToLoadByKey=true)` if supported by your version, confirm the option takes effect on direct fetch paths. Tests must not inspect one association alone and assume the whole graph is safe.
 
-## 43. Test native SQL và JDBC bypass
+## 43. Testing Native SQL and JDBC Bypasses
 
-Viết negative/control test:
+Write a negative/control test:
 
 ~~~java
 List<?> unsafe = entityManager.createNativeQuery(
@@ -1010,9 +1010,9 @@ List<?> unsafe = entityManager.createNativeQuery(
 ).getResultList();
 ~~~
 
-Câu SQL này cố tình không có tenant predicate. Nếu database RLS không bật, nó có thể trả rows nhiều tenants. Đây là cách chứng minh ORM filter không phải DB security boundary.
+This SQL deliberately omits a tenant predicate. Unless DB RLS is active, it returns rows across multiple tenants. This proves ORM filters are not a DB security boundary.
 
-Sau đó test query có bind predicate:
+Then test a query binding the predicate:
 
 ~~~java
 List<?> safe = entityManager.createNativeQuery(
@@ -1026,11 +1026,11 @@ List<?> safe = entityManager.createNativeQuery(
 .getResultList();
 ~~~
 
-Trong production, ưu tiên database RLS/permissions khi cần enforce mọi SQL paths. Đừng lặp tenant ID từ request body; lấy từ trusted authenticated context.
+In production, prefer database RLS/permissions when every SQL path must be enforced. Never copy tenant IDs from request bodies; pull from trusted authenticated context.
 
-## 44. Test bulk mutation và affected row count
+## 44. Testing Bulk Mutations and Affected Row Counts
 
-Một bulk UPDATE không có tenant predicate có thể ảnh hưởng nhiều tổ chức:
+A bulk UPDATE lacking a tenant predicate can mutate multiple organizations:
 
 ~~~sql
 UPDATE orders
@@ -1038,49 +1038,49 @@ SET status = 'ARCHIVED'
 WHERE created_at < :cutoff;
 ~~~
 
-Test cần kiểm tra:
+Tests must check:
 
-- Tenant A chỉ update A.
-- Tenant B không bị thay đổi.
-- Row count bằng số records đúng tenant.
-- Lỗi/rollback không để partial unintended writes.
-- L1/L2/query cache được clear/evict khi bulk DML bypass ORM state.
-- SQL generated có tenant condition theo strategy/version.
+- Tenant A updates only A.
+- Tenant B remains untouched.
+- Row count equals matching records for that tenant.
+- Errors/rollbacks leave no partial unintended writes.
+- L1/L2/query caches are cleared/evicted when bulk DML bypasses ORM state.
+- Generated SQL contains tenant conditions per strategy/version.
 
-Đối với native DML, thêm tenant predicate rõ và DB policy. Đối với ORM-generated HQL, xác nhận SQL thực tế của Hibernate version đang dùng.
+For native DML, add explicit tenant predicates and DB policies. For ORM-generated HQL, inspect actual SQL generated by your Hibernate version.
 
-## 45. Test cache invalidation sau native/bulk DML
+## 45. Testing Cache Invalidation After Native/Bulk DML
 
-Native SQL và bulk DML có thể bypass managed entity lifecycle. Nếu cache được bật:
+Native SQL and bulk DML can bypass managed entity lifecycles. When caches are enabled:
 
 1. Warm L2 entity cache.
 2. Warm query cache.
-3. Update row bằng native SQL hoặc bulk HQL.
-4. Mở Session mới.
-5. Kiểm tra entity state.
-6. Kiểm tra query results.
-7. Thử evict entity/collection/query region theo policy.
-8. Lặp ở tenant khác.
+3. Update row via native SQL or bulk HQL.
+4. Open a fresh Session.
+5. Check entity state.
+6. Check query results.
+7. Evict entity/collection/query regions per policy.
+8. Repeat under the other tenant.
 
-Không dùng eviction toàn cục như một cách che giấu invalidation bug. Xác định cache region nào bị ảnh hưởng và cơ chế invalidate phù hợp. Hibernate có thể biết một số query spaces của HQL nhưng không nhất thiết biết external SQL chạy từ một connection khác.
+Do not use global eviction as a band-aid hiding invalidation bugs. Identify which cache regions are impacted and choose targeted invalidation. Hibernate may track HQL query spaces, yet does not automatically know about external SQL running over another connection.
 
-## 46. Cache invalidation và transaction commit
+## 46. Cache Invalidation and Transaction Commit
 
-Không coi cache update/eviction hoàn tất trước khi transaction commit. Cache concurrency strategy/provider có transaction coordination riêng.
+Do not treat cache updates/evictions as finalized before transaction commit. Cache concurrency strategies/providers have their own transaction coordination.
 
 Test:
 
-- Transaction A update nhưng chưa commit.
-- Transaction B đọc.
-- Transaction A commit/rollback.
-- Session C đọc lại.
-- Quan sát L2 state và DB state theo isolation/cache strategy.
+- Transaction A updates without committing.
+- Transaction B reads.
+- Transaction A commits/rolls back.
+- Session C re-reads.
+- Observe L2 state and DB state per isolation/cache strategy.
 
-Nếu dùng `READ_WRITE`, `NONSTRICT_READ_WRITE` hay `TRANSACTIONAL`, expected consistency khác nhau. Đừng viết test yêu cầu linearizable reads từ một strategy được cấu hình chỉ eventual/non-strict.
+Expectations differ across `READ_WRITE`, `NONSTRICT_READ_WRITE`, and `TRANSACTIONAL`. Never write tests demanding linearizable reads from a strategy configured as eventual/non-strict.
 
-## 47. Test schema-per-tenant connection routing
+## 47. Testing Schema-Per-Tenant Connection Routing
 
-Với schema A/B, tạo cùng table name nhưng data marker khác nhau:
+With schemas A/B, create identical table names holding distinct marker data:
 
 ~~~sql
 CREATE SCHEMA tenant_a;
@@ -1093,49 +1093,49 @@ INSERT INTO tenant_a.marker VALUES ('A');
 INSERT INTO tenant_b.marker VALUES ('B');
 ~~~
 
-Qua connection provider/session của tenant A/B, query marker và assert đúng kết quả.
+Through the connection provider/Session for tenant A/B, query the marker and assert exact results.
 
-Sau đó test reuse cùng pooled connection nếu có thể:
+Then test reusing the same pooled connection when possible:
 
-- A query.
+- A queries.
 - Release connection.
-- B query.
-- A query lại.
-- Force exception/rollback giữa các lần.
-- Kiểm tra schema/session state sau release.
+- B queries.
+- A queries again.
+- Force exceptions/rollbacks between runs.
+- Inspect schema/session state after release.
 
-Chỉ test resolver string là chưa đủ; cần test connection thật và schema thật.
+Testing only the resolver string is insufficient; test real connections and real schemas.
 
-## 48. Test database-per-tenant routing
+## 48. Testing Database-Per-Tenant Routing
 
-Dùng hai DB/container hoặc hai database trong cùng PostgreSQL container:
+Use two DBs/containers or two databases inside one PostgreSQL container:
 
-- Tenant A database có marker `A`.
-- Tenant B database có marker `B`.
-- Tenant resolver map đúng tenant → datasource/provider.
-- Mở Session từng tenant.
-- Xác nhận connection metadata/marker.
-- Thử tenant không tồn tại: fail closed.
-- Thử provider error: không fallback sang default tenant một cách im lặng.
+- Tenant A database holds marker `A`.
+- Tenant B database holds marker `B`.
+- Tenant resolver maps tenant → datasource/provider accurately.
+- Open Sessions per tenant.
+- Check connection metadata/markers.
+- Test non-existent tenant: fails closed.
+- Test provider failure: never silently falls back to a default tenant.
 
-Không cấu hình default tenant tùy tiện trong production; fallback có thể biến lỗi missing context thành truy cập nhầm tổ chức.
+Do not configure an arbitrary default tenant in production; fallbacks can turn missing-context bugs into cross-organization breaches.
 
-## 49. Test connection pool state reset
+## 49. Testing Connection Pool State Reset
 
-Nếu dùng PostgreSQL `search_path` hoặc RLS session variables:
+When using PostgreSQL `search_path` or RLS session variables:
 
-- Xác định state được đặt bằng `SET`, `SET LOCAL` hay connection init SQL.
-- Xác nhận state có reset khi connection được trả pool.
-- Test cả exception và transaction rollback.
-- Cố tình cấu hình pool nhỏ để reuse connection.
-- Chạy song song hai tenant và kiểm tra không cross-talk.
-- Không để test chỉ chạy tuần tự nếu production concurrency là yếu tố chính.
+- Determine whether state uses `SET`, `SET LOCAL`, or connection init SQL.
+- Verify state resets when connections return to the pool.
+- Test both exceptions and transaction rollbacks.
+- Deliberately use a small pool to force connection reuse.
+- Run two tenants concurrently and confirm zero cross-talk.
+- Do not test only sequentially when production concurrency is a major factor.
 
-Một lỗi session-state leak có thể hiếm khi xuất hiện ở unit test nhưng gây data leak dưới tải thật.
+A session-state leak may rarely show up in unit tests yet cause data leaks under real load.
 
-## 50. Test concurrency giữa tenants
+## 50. Testing Concurrency Across Tenants
 
-Dùng barrier/latch để tạo interleaving:
+Use barriers/latches to interleave execution:
 
 ~~~text
 Thread A: set tenant-A -> open Session A -> wait
@@ -1147,18 +1147,18 @@ Thread A: finish -> clear context
 
 Assertions:
 
-- Mỗi thread giữ tenant context riêng.
-- Session được mở dưới đúng tenant.
-- Không dùng shared EntityManager/Session.
-- Không rò ThreadLocal sau khi task hoàn tất.
-- Request B không đọc marker của A.
-- Exception/cancellation không bỏ qua cleanup.
+- Each thread keeps its own tenant context.
+- Sessions open under the exact intended tenant.
+- No shared EntityManager/Session.
+- No leaked ThreadLocal after task completion.
+- Request B never reads A's marker.
+- Exceptions/cancellations never skip cleanup.
 
-Test phải kiểm soát executor và cleanup; không dùng `Thread.sleep()` để hy vọng tạo race condition ổn định.
+Tests must control executors and cleanup; never use `Thread.sleep()` hoping to hit a race condition reliably.
 
-## 51. Test missing tenant context phải fail closed
+## 51. Testing That Missing Tenant Context Fails Closed
 
-Nếu `TenantContext` không có tenant:
+If `TenantContext` lacks a tenant:
 
 ~~~java
 assertThrows(
@@ -1167,19 +1167,19 @@ assertThrows(
 );
 ~~~
 
-Không tự chọn tenant mặc định trong ứng dụng multi-tenant nhạy cảm trừ khi đó là explicit system tenant có policy riêng.
+Never pick a default tenant automatically in sensitive multi-tenant apps unless it is an explicit system tenant governed by its own policy.
 
 Test:
 
-- Request không có tenant claim.
-- Token không có quyền tenant.
-- Tenant ID không tồn tại.
-- Background task thiếu context.
-- Consumer nhận event không hợp lệ.
-- Resolver ném exception.
-- Không có connection/session nào được route sang tenant mặc định ngoài ý muốn.
+- Request without a tenant claim.
+- Token lacking tenant permission.
+- Non-existent tenant ID.
+- Background task missing context.
+- Consumer receiving an invalid event.
+- Resolver throwing an exception.
+- No connection/session routes to a default tenant unintentionally.
 
-## 52. Test tenant context không bị rò sau exception
+## 52. Testing That Tenant Context Does Not Leak After Exceptions
 
 ~~~java
 try {
@@ -1190,30 +1190,30 @@ try {
 }
 ~~~
 
-Test giả lập `service.process()` ném exception, sau đó dùng cùng executor thread cho task B và xác nhận context B được set từ đầu, không còn A.
+Write a test forcing `service.process()` to throw an exception, then reuse the same executor thread for task B and verify context B initializes cleanly without leftovers from A.
 
-Có thể dùng executor đơn luồng để ép reuse cùng worker thread trong test. Đây là cách phát hiện ThreadLocal leak tốt hơn test tạo thread mới mỗi lần.
+Use a single-threaded executor to force worker-thread reuse in tests. This detects ThreadLocal leaks far better than tests spawning a fresh thread each time.
 
-## 53. Test với Testcontainers và production-like database
+## 53. Testing with Testcontainers and a Production-Like Database
 
-H2 có thể phù hợp test JPA cơ bản, nhưng không đủ đại diện cho mọi multi-tenancy/cache semantics:
+H2 can cover basic JPA tests, yet inadequately represents multi-tenancy/cache semantics:
 
-- Schema switching và `search_path`.
+- Schema switching and `search_path`.
 - RLS policies.
-- Native SQL/dialect.
+- Native SQL/dialects.
 - Composite FKs/partial indexes.
 - Session variables.
 - Timestamp/locking behavior.
 - JDBC connection pool state.
 - Database-specific cache/query invalidation interactions.
 
-Dùng Testcontainers với cùng DB engine/version gần production. Nếu production dùng PostgreSQL, test schema, RLS, native SQL và pool trên PostgreSQL thay vì chỉ H2.
+Use Testcontainers with a DB engine/version matching production. If production uses PostgreSQL, test schemas, RLS, native SQL, and pools on PostgreSQL rather than H2 alone.
 
-Cache provider cũng phải giống hoặc gần production; test bằng provider in-memory đơn giản không chứng minh cluster/distributed cache behavior.
+Cache providers should also match or closely mirror production; testing with simple in-memory providers does not prove clustered/distributed cache behavior.
 
-## 54. Ví dụ cấu trúc integration test Spring
+## 54. Example Spring Integration Test Structure
 
-Một test có thể dùng `@SpringBootTest` hoặc `@DataJpaTest` với Testcontainers:
+Tests can use `@SpringBootTest` or `@DataJpaTest` with Testcontainers:
 
 ~~~java
 @Testcontainers
@@ -1229,13 +1229,13 @@ class TenantIsolationIntegrationTest {
 }
 ~~~
 
-Spring Boot/Testcontainers wiring có thể dùng `@DynamicPropertySource` hoặc `@ServiceConnection` tùy version. Đảm bảo test chạy migrations thật và Hibernate schema validation đúng.
+Spring Boot/Testcontainers wiring can use `@DynamicPropertySource` or `@ServiceConnection` depending on version. Ensure tests execute real migrations and accurate Hibernate schema validation.
 
-Nếu test transaction tự rollback cuối method, điều đó có thể che commit/cache behavior. Với L2/query cache, hãy tạo transaction fixture commit rõ ràng, sau đó mở Session mới cho assertions.
+If test transactions auto-roll back at method end, commit/cache behavior can be masked. For L2/query cache tests, commit fixtures explicitly in a setup transaction, then open fresh Sessions for assertions.
 
-## 55. Test L2 cache bằng statistics
+## 55. Testing L2 Cache with Statistics
 
-Hibernate Statistics có thể giúp quan sát:
+Hibernate Statistics helps observe cache behavior:
 
 ~~~java
 Statistics stats = sessionFactory.getStatistics();
@@ -1250,27 +1250,27 @@ long queryHits = stats.getQueryCacheHitCount();
 long queryMisses = stats.getQueryCacheMissCount();
 ~~~
 
-Các methods/metrics và statistics APIs có thể khác giữa Hibernate versions. Bật statistics trong test profile; chúng có overhead và là SessionFactory-wide counters.
+Exact methods/metrics and statistics APIs vary across Hibernate versions. Enable statistics in test profiles; they carry overhead and are `SessionFactory`-wide counters.
 
-Kết hợp statistics với SQL logs và result assertions. Một cache hit không chứng minh đúng tenant; phải kiểm tra nội dung trả về.
+Combine statistics with SQL logs and result assertions. A cache hit does not prove the right tenant; always inspect returned payloads.
 
-## 56. Test invalidation theo từng cache region
+## 56. Testing Invalidation Per Cache Region
 
-Khi cập nhật Customer:
+When updating Customer:
 
 - Entity region `customers`.
 - Collection region `customer-orders`.
 - Query region `active-customers`.
-- Natural ID cache nếu có.
-- Cache region khác chứa dependent data.
+- Natural ID cache if present.
+- Other cache regions holding dependent data.
 
-Kiểm tra update qua ORM và update qua native SQL riêng. Một bulk/native path có thể cần explicit eviction; không assume Hibernate biết external writer đã thay đổi rows.
+Test ORM updates and native SQL updates separately. Bulk/native paths may require explicit eviction; never assume Hibernate knows when external writers modified rows.
 
-Tránh dùng một `evictAllRegions()` trong mọi test setup nếu bài test cần xác nhận cache hit hoặc invalidation. Chỉ evict đúng region ở fixture boundary khi có chủ đích.
+Avoid calling `evictAllRegions()` in every test setup when tests verify cache hits or invalidation. Evict specific regions intentionally only at fixture boundaries.
 
-## 57. Natural ID cache cũng cần tenant-aware tests
+## 57. Natural ID Cache Also Needs Tenant-Aware Tests
 
-Nếu entity dùng `@NaturalId`:
+If an entity uses `@NaturalId`:
 
 ~~~java
 @NaturalId
@@ -1278,19 +1278,19 @@ Nếu entity dùng `@NaturalId`:
 private String externalCode;
 ~~~
 
-và `external_code` chỉ unique trong từng tenant, schema constraint nên là:
+and `external_code` is unique only per tenant, the schema constraint should be:
 
 ~~~sql
 UNIQUE (tenant_id, external_code)
 ~~~
 
-Test `byNaturalId()` dưới tenant A/B với cùng external code, warm natural-ID cache từ A rồi load B.
+Test `byNaturalId()` under tenants A and B with the same external code, warming the natural-ID cache from A before loading B.
 
-Không khai báo một business key là globally unique nếu domain chỉ bảo đảm uniqueness per tenant. Cache và natural-ID lookup phải phù hợp identity model thật.
+Do not declare a business key globally unique if the domain guarantees uniqueness only per tenant. Cache and natural-ID lookups must match the real identity model.
 
-## 58. Cache region naming và operational isolation
+## 58. Cache Region Naming and Operational Isolation
 
-Có thể đặt region names rõ:
+Regions can be named explicitly:
 
 ~~~java
 @Cache(
@@ -1299,202 +1299,202 @@ Có thể đặt region names rõ:
 )
 ~~~
 
-Region name tự nó không tách tenants. Nếu tất cả tenants dùng cùng region, cache key/provider phải có tenant dimension phù hợp.
+Region names alone do not isolate tenants. If all tenants share one region, cache keys/providers must include an appropriate tenant dimension.
 
-Nếu chọn region riêng theo tenant, phải đánh giá số lượng regions, memory, eviction, cluster invalidation và lifecycle khi tenant mới/xóa. Không tạo region tùy ý theo request nếu cache provider không được thiết kế cho cardinality đó.
+If choosing separate regions per tenant, evaluate region counts, memory, eviction, cluster invalidation, and lifecycle when tenants are added/removed. Never create regions arbitrarily per request if the cache provider is not designed for that cardinality.
 
-## 59. Negative tests là bằng chứng quan trọng
+## 59. Negative Tests Are Crucial Evidence
 
-Bên cạnh happy path, tạo tests cố tình truy cập chéo:
+Alongside happy paths, write tests attempting cross-tenant access:
 
-| Thao tác | Tenant A | Tenant B thử truy cập A |
+| Operation | Tenant A | Tenant B attempting to access A |
 |---|---|---|
-| Query list | Chỉ thấy A | Không thấy A |
-| Find by ID | Load A | Not found/denied theo contract |
-| To-one association | Target A | Không resolve target A |
-| Collection | Children A | Không thấy children A |
-| Query cache | Kết quả A | Không nhận kết quả A |
-| L2 cache | Entity A | Không nhận state A |
-| Native SQL | Có tenant predicate/RLS | Không bypass policy |
-| Bulk update | Chỉ sửa A | Không sửa A |
-| Insert FK | Liên kết A→A | Không thể liên kết A→B |
-| Async task | Context A | Không rò context sang B |
+| Query list | Sees only A | Does not see A |
+| Find by ID | Loads A | Not found/denied per contract |
+| To-one association | Target A | Cannot resolve target A |
+| Collection | A's children | Does not see A's children |
+| Query cache | A's results | Never receives A's results |
+| L2 cache | Entity A | Never receives A's state |
+| Native SQL | Has tenant predicate/RLS | Cannot bypass policy |
+| Bulk update | Modifies only A | Does not modify A |
+| Insert FK | Links A→A | Cannot link A→B |
+| Async task | Context A | Does not leak context to B |
 
-Đừng chỉ assert exception. Hãy kiểm tra DB state sau test để chắc chắn thao tác thất bại không tạo side effects.
+Do not assert only the exception. Inspect DB state afterward to prove failed operations caused zero side effects.
 
-## 60. Đo và quan sát cache/filter behavior
+## 60. Measuring and Observing Cache/Filter Behavior
 
-Các tín hiệu hữu ích:
+Useful signals:
 
 - Hibernate L2 cache hits/misses/puts.
 - Query cache hits/misses/puts.
 - Entity/collection load counts.
-- SQL query counts và durations.
-- Connection pool active/pending/acquire.
+- SQL query counts and durations.
+- Connection pool active/pending/acquire metrics.
 - Tenant routing/connection schema metadata.
-- Filter enabled state ở boundary nếu có instrumentation.
-- Error counts theo tenant category (low cardinality).
+- Filter enabled state at boundaries if instrumented.
+- Error counts by low-cardinality tenant category.
 - Cross-tenant authorization denials.
 
-Không đưa tenant ID không giới hạn vào metric labels. Dùng structured logs/traces có access controls và pseudonymous tenant key nếu cần điều tra.
+Never put unbounded tenant IDs into metric labels. Use structured logs/traces with access controls and pseudonymous tenant keys for investigation.
 
-## 61. SQL logging để xác nhận tenant predicate
+## 61. SQL Logging to Confirm Tenant Predicates
 
-Trong test:
+In tests:
 
 ~~~properties
 logging.level.org.hibernate.SQL=DEBUG
 logging.level.org.hibernate.orm.jdbc.bind=TRACE
 ~~~
 
-Kiểm tra:
+Inspect:
 
-- SELECT có `tenant_id` predicate không.
-- INSERT có tenant_id đúng không.
-- UPDATE/DELETE có tenant restriction không.
-- Lazy association load có tenant condition không.
-- Schema/database routing có trỏ đúng không.
-- Native SQL có tự thiếu tenant condition không.
+- Does SELECT include the `tenant_id` predicate?
+- Does INSERT write the right `tenant_id`?
+- Do UPDATE/DELETE include tenant restrictions?
+- Do lazy association loads include tenant conditions?
+- Does schema/database routing point to the right target?
+- Does native SQL omit tenant conditions?
 
-Bind logs có thể lộ dữ liệu nhạy cảm; chỉ dùng dữ liệu giả hoặc redaction trong test/staging. SQL log không phải cơ chế bảo vệ và không thay negative tests.
+Bind logs can expose sensitive data; use synthetic data or redaction in test/staging. SQL logs are not a security control and do not replace negative tests.
 
-## 62. Lỗi thường gặp
+## 62. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Chỉ test query list | Bỏ sót find/association/cache | Test toàn bộ load paths |
-| Đổi filter tenant trong cùng Session | L1 vẫn giữ objects cũ | Session mới mỗi tenant |
-| Nghĩ filter parameter luôn nằm trong entity cache key | Có thể cache cross-scope | Tenant-aware identity hoặc tắt L2 |
-| Chỉ warm cache một tenant | Không phát hiện A/B collision | Test warm A rồi B và đảo chiều |
-| Dùng H2 cho schema/RLS tests | Không tái hiện DB semantics | Testcontainers DB production-like |
-| Native SQL không tenant predicate | Lộ dữ liệu | RLS/explicit trusted predicate |
-| Bulk update không scope tenant | Sửa nhiều tổ chức | Test affected rows và DB policy |
-| ThreadLocal không clear | Tenant context leak | try/finally + reuse-thread test |
-| Async dùng Session của caller | Session không thread-safe | Session/transaction mới |
-| Pooled connection giữ search_path cũ | Query tenant sai schema | Reset/transaction-local state |
-| Cache eviction toàn cục để né lỗi | Che invalidation bug | Test đúng region/key lifecycle |
-| Chỉ assert result count | Có thể trả nhầm tenant rows cùng số lượng | Assert tenant marker/business values |
-| Missing tenant fallback default | Truy cập nhầm tổ chức | Fail closed |
-| FK chỉ theo customer_id | Association cross-tenant | Composite FK tenant_id + id |
-| Tin trace/tenant header từ client | Spoof tenant | Resolve từ authenticated principal |
+| Testing only list queries | Misses find/associations/caches | Test all load paths |
+| Switching tenant filters in one Session | L1 retains old objects | Dedicated Session per tenant |
+| Assuming filter params always enter cache keys | Cross-scope cache hits possible | Tenant-aware identity or disable L2 |
+| Warming cache for one tenant only | Misses A/B collisions | Test warm A then B and reverse |
+| Using H2 for schema/RLS tests | Fails to reproduce DB semantics | Production-like DB Testcontainers |
+| Native SQL omitting tenant predicate | Data leak | RLS/explicit trusted predicates |
+| Bulk updates unscoped by tenant | Mutates multiple organizations | Test affected rows and DB policies |
+| Uncleared ThreadLocal | Tenant context leak | `try`/`finally` + thread-reuse test |
+| Async task using caller's Session | Session is not thread-safe | Fresh Session/transaction |
+| Pooled connection keeping old `search_path` | Queries wrong tenant schema | Reset/transaction-local state |
+| Global cache eviction hiding bugs | Masks invalidation flaws | Test exact region/key lifecycles |
+| Asserting only result counts | Can return wrong tenant's rows of same count | Assert tenant markers/business values |
+| Falling back to default tenant on missing context | Wrong-organization access | Fail closed |
+| FK on `customer_id` alone | Cross-tenant associations | Composite FK `tenant_id` + `id` |
+| Trusting client trace/tenant headers | Tenant spoofing | Resolve from authenticated principal |
 
-## 63. Runbook điều tra nghi ngờ rò dữ liệu qua cache
+## 63. Runbook for Investigating Suspected Cache Data Leaks
 
-1. Ghi nhận request, tenant context, resource ID và thời điểm.
-2. Xác định tenant từ authenticated principal, không chỉ từ header/log.
-3. Kiểm tra Session/EntityManager được mở với tenant nào.
-4. Xác định dữ liệu đến từ L1, L2, query cache hay SQL.
-5. Lấy SQL/bind values đã redact và kiểm tra tenant predicate.
-6. Tạm evict đúng cache region trong môi trường kiểm soát để xác định cache có liên quan không; không xem đây là fix.
-7. Chạy lại A→B và B→A bằng Sessions mới.
-8. Kiểm tra direct find, proxy, to-one, collections và native/bulk paths.
-9. Kiểm tra connection routing/schema/session state.
-10. Kiểm tra DB constraints/RLS và raw rows.
-11. Thêm regression test tái hiện đường truy cập gây lỗi.
-12. Nếu có khả năng data exposure thật, thực hiện incident/security response theo quy trình của tổ chức.
+1. Record request, tenant context, resource ID, and timestamp.
+2. Identify tenant from authenticated principal, not merely headers/logs.
+3. Check which tenant opened the Session/EntityManager.
+4. Determine whether the data came from L1, L2, query cache, or SQL.
+5. Capture redacted SQL/bind values and inspect tenant predicates.
+6. Temporarily evict the targeted cache region in a controlled environment to confirm cache involvement; never treat eviction as the permanent fix.
+7. Replay A→B and B→A in fresh Sessions.
+8. Inspect direct find, proxies, to-ones, collections, and native/bulk paths.
+9. Inspect connection routing/schemas/session state.
+10. Inspect DB constraints/RLS and raw rows.
+11. Add a regression test reproducing the leaky path.
+12. If real data exposure is possible, follow your organization's incident/security response process.
 
-## 64. Checklist trước khi bật cache trong multi-tenant system
+## 64. Checklist Before Enabling Caching in a Multi-Tenant System
 
 **Tenant context**
 
-- [ ] Tenant được xác thực từ identity/authorization context?
-- [ ] Mỗi Session có một tenant cố định?
-- [ ] Missing tenant fail closed?
-- [ ] ThreadLocal được clear trong finally?
-- [ ] Async/consumer/scheduled jobs mở Session riêng?
-- [ ] Connection/schema state được reset?
+- [ ] Is tenant authenticated from identity/authorization context?
+- [ ] Does each Session hold one immutable tenant?
+- [ ] Does missing tenant fail closed?
+- [ ] Is `ThreadLocal` cleared in `finally`?
+- [ ] Do async/consumer/scheduled jobs open dedicated Sessions?
+- [ ] Is connection/schema state reset?
 
-**ORM filters và multi-tenancy**
+**ORM filters and multi-tenancy**
 
-- [ ] Đã chọn rõ `@TenantId`, filter hay schema/database strategy?
-- [ ] Load-by-ID/to-one behavior đã test?
-- [ ] `applyToLoadByKey` được kiểm tra theo đúng Hibernate version nếu dùng?
-- [ ] Native SQL và bulk DML có tenant policy?
-- [ ] Association/collection/join tables có tenant integrity?
-- [ ] Composite unique/FK constraints phù hợp?
+- [ ] Was `@TenantId`, filter, or schema/database strategy explicitly chosen?
+- [ ] Is load-by-ID/to-one behavior tested?
+- [ ] Is `applyToLoadByKey` verified against the exact Hibernate version if used?
+- [ ] Do native SQL and bulk DML enforce tenant policies?
+- [ ] Do associations/collections/join tables maintain tenant integrity?
+- [ ] Are composite unique/FK constraints in place?
 
 **Cache**
 
-- [ ] L1 không chia sẻ giữa tenants?
-- [ ] L2 entity key có tenant dimension nếu cần?
-- [ ] Manual filter + L2 cache được chứng minh an toàn hoặc cache bị tắt?
-- [ ] Query cache tách tenant/filter parameters?
-- [ ] Collection/natural ID cache đã test?
-- [ ] Update/native DML invalidation rõ?
-- [ ] Cache provider/config giống production đủ mức cần thiết?
+- [ ] Is L1 never shared across tenants?
+- [ ] Do L2 entity keys include a tenant dimension if needed?
+- [ ] Is manual filter + L2 cache proven safe or is cache disabled?
+- [ ] Does query cache separate tenant/filter parameters?
+- [ ] Are collection/natural-ID caches tested?
+- [ ] Is update/native DML invalidation explicit?
+- [ ] Does the test cache provider/config match production closely enough?
 
-**Kiểm thử**
+**Testing**
 
-- [ ] A→B và B→A warm-cache tests?
-- [ ] Same local ID ở hai tenants?
-- [ ] Query list, find, proxy, association và collection?
-- [ ] Native SQL và bulk update/delete?
+- [ ] Are A→B and B→A warm-cache tests present?
+- [ ] Same local ID across two tenants?
+- [ ] List queries, find, proxies, associations, and collections?
+- [ ] Native SQL and bulk updates/deletes?
 - [ ] Concurrent requests/pooled connection reuse?
-- [ ] RLS/connection routing trên DB thật nếu dùng?
-- [ ] DB state assertions sau unauthorized write?
+- [ ] RLS/connection routing on a real DB if used?
+- [ ] DB state assertions after unauthorized writes?
 
-## 65. Bài tập thực hành
+## 65. Hands-On Exercises
 
-1. Tạo hai tenants có cùng local customer ID nhưng tên khác; kiểm tra query và find bằng Sessions riêng.
-2. Bật L2 cache cho Customer; warm tenant A rồi load tenant B, kiểm tra entity cache hit/miss và dữ liệu.
-3. Tạo manual `@Filter` theo tenantId; test load-by-ID với `applyToLoadByKey` nếu version hỗ trợ.
-4. Bật query cache cho cùng HQL, chạy lần lượt A/B/A/B với cùng parameters và assert exact tenant values.
-5. Cache một collection Customer.orders; thử load collection của tenant khác.
-6. Tạo native SQL thiếu tenant predicate và chứng minh ORM filter không tự rewrite query text.
-7. Viết bulk update rồi kiểm tra row count/DB state của cả hai tenants.
-8. Tạo composite FK tenant_id/customer_id và thử insert cross-tenant association.
-9. Cấu hình schema-per-tenant; test pooled connection reuse và reset search_path.
-10. Dùng Testcontainers PostgreSQL để test RLS dưới application role không phải superuser.
-11. Dùng executor đơn luồng, cố tình ném exception trong tenant A task, sau đó chạy tenant B task để phát hiện ThreadLocal leak.
-12. Chạy hai tenants đồng thời bằng latches; xác nhận không có Session/tenant context sharing.
-13. Test cache invalidation sau ORM update và native SQL update.
-14. Thêm negative API test: token B đọc/sửa resource A phải không thành công và DB không thay đổi.
-15. Mô phỏng cache region riêng theo tenant và đánh giá memory/cardinality trade-offs.
+1. Create two tenants sharing the same local customer ID with different names; test queries and `find` in separate Sessions.
+2. Enable L2 cache on Customer; warm tenant A then load tenant B, inspecting cache hits/misses and returned data.
+3. Build a manual `@Filter` on `tenantId`; test load-by-ID with `applyToLoadByKey` if supported by your version.
+4. Enable query cache for the same HQL, run A/B/A/B sequentially with identical parameters, and assert exact tenant values.
+5. Cache a `Customer.orders` collection; attempt loading the other tenant's collection.
+6. Write native SQL omitting the tenant predicate and prove ORM filters do not automatically rewrite native query text.
+7. Write a bulk update and verify row counts/DB state across both tenants.
+8. Create a composite FK `tenant_id`/`customer_id` and attempt inserting a cross-tenant association.
+9. Configure schema-per-tenant; test pooled connection reuse and `search_path` resets.
+10. Use PostgreSQL Testcontainers to test RLS under a non-superuser application role.
+11. Use a single-threaded executor, force an exception in tenant A's task, then run tenant B's task to detect `ThreadLocal` leaks.
+12. Run two tenants concurrently with latches; confirm zero Session/tenant context sharing.
+13. Test cache invalidation after ORM updates and native SQL updates.
+14. Add a negative API test: token B reading/modifying A's resource must fail with zero DB changes.
+15. Prototype separate cache regions per tenant and evaluate memory/cardinality trade-offs.
 
-## 66. Sơ đồ quyết định
+## 66. Decision Flow Diagram
 
 ~~~mermaid
 flowchart TD
-    A["Ứng dụng nhiều tổ chức cần bật cache"] --> B{"Tenant isolation được thực hiện ở đâu?"}
+    A["Multi-tenant app needs caching enabled"] --> B{"Where is tenant isolation enforced?"}
     B -- "Hibernate discriminator" --> C["@TenantId / tenant-aware Session"]
     B -- "Manual tenant filter" --> D["@Filter + trusted tenant parameter"]
-    B -- "Schema/database" --> E["Connection routing + reset state"]
-    C --> F{"L2/query cache bật?"}
+    B -- "Schema/database" --> E["Connection routing + state reset"]
+    C --> F{"L2/query cache enabled?"}
     D --> F
     E --> F
-    F -- "Không" --> G["Test L1, SQL, tenant boundaries"]
-    F -- "Có" --> H["Test tenant-aware cache keys"]
+    F -- "No" --> G["Test L1, SQL, tenant boundaries"]
+    F -- "Yes" --> H["Test tenant-aware cache keys"]
     H --> I["Warm A -> load B -> warm B -> load A"]
     G --> J["Test find, associations, native, bulk"]
     I --> J
     J --> K["Test concurrency, pool reuse, RLS/constraints"]
-    K --> L["Chỉ bật production khi negative tests pass"]
+    K --> L["Enable in production only when negative tests pass"]
 ~~~
 
-## 67. Tài liệu đối chiếu chính thức
+## 67. Official References
 
-- [Hibernate ORM User Guide](https://docs.hibernate.org/orm/current/userguide/html_single/Hibernate_User_Guide.html) — second-level cache, query cache, filters, multi-tenancy và tenant identifier.
-- [Hibernate ORM Javadocs](https://docs.hibernate.org/orm/6.6/javadocs/) — `@TenantId`, `@FilterDef`, `@Filter`, cache annotations và SessionBuilder APIs theo version.
-- [Hibernate ORM Introduction](https://docs.hibernate.org/orm/current/introduction/html_single/) — persistence context, Session lifecycle và multi-tenancy concepts.
-- [Jakarta Persistence Specification](https://jakarta.ee/specifications/persistence/) — EntityManager, persistence context, caching hints và mapping contracts.
-- [Testcontainers Documentation](https://java.testcontainers.org/) — database containers cho integration testing.
-- [PostgreSQL Row Security Policies](https://www.postgresql.org/docs/current/ddl-rowsecurity.html) — RLS policies, USING/WITH CHECK và role behavior.
-- [PostgreSQL Connection Settings](https://www.postgresql.org/docs/current/runtime-config-client.html) — session settings/timezone và connection behavior.
+- [Hibernate ORM User Guide](https://docs.hibernate.org/orm/current/userguide/html_single/Hibernate_User_Guide.html) — second-level cache, query cache, filters, multi-tenancy, and tenant identifiers.
+- [Hibernate ORM Javadocs](https://docs.hibernate.org/orm/6.6/javadocs/) — `@TenantId`, `@FilterDef`, `@Filter`, cache annotations, and `SessionBuilder` APIs per version.
+- [Hibernate ORM Introduction](https://docs.hibernate.org/orm/current/introduction/html_single/) — persistence context, Session lifecycle, and multi-tenancy concepts.
+- [Jakarta Persistence Specification](https://jakarta.ee/specifications/persistence/) — `EntityManager`, persistence context, caching hints, and mapping contracts.
+- [Testcontainers Documentation](https://java.testcontainers.org/) — database containers for integration testing.
+- [PostgreSQL Row Security Policies](https://www.postgresql.org/docs/current/ddl-rowsecurity.html) — RLS policies, `USING`/`WITH CHECK`, and role behavior.
+- [PostgreSQL Connection Settings](https://www.postgresql.org/docs/current/runtime-config-client.html) — session settings/timezones and connection behavior.
 
-Các trang `current` có thể mô tả Hibernate mới hơn ứng dụng. Kiểm tra Javadocs của đúng minor version, đặc biệt với `@TenantId`, `applyToLoadByKey`, cache provider và tenant connection APIs.
+Pages labeled `current` may describe newer Hibernate releases than your application. Check the Javadocs for your exact minor version, especially for `@TenantId`, `applyToLoadByKey`, cache providers, and tenant connection APIs.
 
-## 68. Tổng kết
+## 68. Summary
 
-**Kiểm thử cache, filter và tenant isolation phải xác minh dữ liệu không thể vượt qua ranh giới tổ chức trên mọi đường truy cập.**
+**Testing caching, filters, and tenant isolation must prove data cannot cross organization boundaries along any access path.**
 
-- **L1 cache** gắn với một Session; không đổi tenant context hoặc chia sẻ Session giữa tenants.
-- **L2 cache** xuyên Sessions; chỉ bật cho tenant data khi cache identity/key thực sự giữ tenant dimension hoặc có chiến lược an toàn đã được chứng minh.
-- **Query cache** cần được test với cùng query/parameters nhưng tenant và filter values khác nhau.
-- **Manual `@Filter`** có thể lọc ORM queries nhưng load-by-ID, associations và cache cần test riêng; không dùng filter làm security boundary.
-- **`@TenantId` và Hibernate multi-tenancy** giúp tenant identifier tham gia ORM identity/loading/cache semantics theo version; vẫn cần kiểm soát native SQL và connection routing.
-- **Schema/database-per-tenant** phải test pooled connection reuse, schema reset và routing thật.
-- **Database constraints/RLS** có thể cung cấp lớp bảo vệ vượt ngoài ORM; test dưới đúng application role.
-- **Async/message jobs** cần tenant context được truyền có chủ đích và Session/transaction mới.
-- **Negative tests** A→B, B→A, same ID, cache warm-up, native/bulk writes và concurrency là bằng chứng quan trọng nhất.
+- **L1 cache** is tied to one Session; never change tenant context or share Sessions across tenants.
+- **L2 cache** spans Sessions; enable for tenant data only when cache identities/keys carry a tenant dimension or a proven safe strategy exists.
+- **Query cache** must be tested with identical queries/parameters across distinct tenants and filter values.
+- **Manual `@Filter`** filters ORM queries, yet load-by-ID, associations, and caches require separate tests; never use filters as a security boundary.
+- **`@TenantId` and Hibernate multi-tenancy** integrate tenant identifiers into ORM identity/loading/cache semantics per version; still control native SQL and connection routing.
+- **Schema/database-per-tenant** must test pooled connection reuse, schema resets, and real routing.
+- **Database constraints/RLS** provide protection beyond the ORM; test under the real application role.
+- **Async/message jobs** need deliberate tenant context propagation and fresh Sessions/transactions.
+- **Negative tests**—A→B, B→A, identical IDs, warm caches, native/bulk writes, and concurrency—provide the strongest evidence.
 
-Hãy kiểm tra theo thứ tự **tenant authentication → Session boundary → SQL/filter → cache key/hit → association/native paths → database constraints → pooled connection/async context**. Chỉ một query list trả đúng dữ liệu không chứng minh toàn bộ ứng dụng được phân lập an toàn.
+Verify in order: **tenant authentication → Session boundary → SQL/filters → cache keys/hits → association/native paths → database constraints → pooled connection/async contexts**. One list query returning the right rows never proves the entire application is safely isolated.

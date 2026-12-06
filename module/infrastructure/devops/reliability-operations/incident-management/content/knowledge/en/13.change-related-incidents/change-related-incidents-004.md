@@ -1,137 +1,137 @@
-# Kiểm tra tính tương thích của dữ liệu và schema trước rollback
+# Verifying Data and Schema Compatibility Before Rollback
 
-Lúc 10:12, một bản phát hành mới của dịch vụ đặt hàng gây lỗi trên 20% giao dịch. Bản ứng dụng cũ còn sẵn trong registry và pipeline rollback chỉ mất vài phút. Nhưng trước khi nhấn nút, kỹ sư dữ liệu đặt câu hỏi: **“Từ khi phát hành bản mới, cơ sở dữ liệu đã được sửa schema và đã ghi các bản ghi theo định dạng mới. Bản cũ còn đọc và ghi đúng không?”**
+At 10:12, a new release of the ordering service causes errors on 20% of transactions. The previous application version is available in the registry and the rollback pipeline takes only a few minutes. Yet before pressing the button, the data engineer asks: **“Since the new version shipped, the database schema was modified and records were written in the new format. Can the old version still read and write accurately?”**
 
-Đây là khác biệt giữa **quay về phiên bản phần mềm cũ** và **khôi phục dịch vụ an toàn**. Một rollback có thể làm các Pod chuyển sang màu xanh, nhưng khiến đơn hàng bị mất trạng thái, hàng đợi không được xử lý, giao dịch bị ghi trùng hoặc dữ liệu mới bị đọc sai mà không sinh lỗi HTTP. Trong những hệ thống có thông tin tiền, số dư, đơn hàng, hồ sơ khách hàng hoặc nghĩa vụ tuân thủ, rủi ro này có thể nghiêm trọng hơn chính lỗi ban đầu.
+This is the difference between **reverting to an old software version** and **safely restoring service**. A rollback may turn Pods green while causing orders to lose state, queues to stall, transactions to double-write, or new data to be misread without raising HTTP errors. In systems holding money, balances, orders, customer records, or compliance obligations, this risk can be worse than the original bug.
 
-Trong chương **Ứng phó thay đổi** của module **DEVOPS_INCIDENT_MANAGEMENT**, bài học này tập trung vào năng lực xác nhận **tương thích schema, dữ liệu bền vững và hợp đồng giữa các thành phần trước khi rollback**. Đây là một phần thiết yếu của quản lý sự cố từ phát hiện, phân cấp mức ảnh hưởng, tổ chức Incident Command, điều tra, giảm thiểu và xác nhận khôi phục, tới truyền thông khẩn, postmortem không đổ lỗi, cải tiến runbook và diễn tập ứng phó.
+In the **Change Response** chapter of the **DEVOPS_INCIDENT_MANAGEMENT** module, this lesson focuses on verifying **schema, durable data, and cross-component contract compatibility prior to rollback**. It is an essential part of incident management from detection, impact classification, Incident Command organization, investigation, mitigation, and recovery verification, through emergency communications, blameless postmortems, runbook improvements, and response drills.
 
-> **Nguyên tắc quan trọng:** Rollback ứng dụng chỉ nên thực hiện khi phiên bản được chọn có thể **đọc, diễn giải và ghi tiếp dữ liệu hiện tại một cách đúng đắn**, và những tác dụng phụ đã xảy ra được hiểu hoặc có kế hoạch xử lý an toàn. Có script “down migration” không tự chứng minh điều đó.
+> **Key principle:** An application rollback should be executed only when the target version can **accurately read, interpret, and continue writing current data**, and already-occurred side effects are understood or safely handled. Having a “down migration” script does not prove that.
 
-Các ví dụ về SQL, YAML, sơ đồ và thời điểm dưới đây là **tình huống học tập**, không phải dữ liệu production hay lệnh được phép thực thi trên hệ thống thực. Truy vấn ví dụ chủ yếu là chỉ đọc; thao tác thay đổi dữ liệu, schema, queue hoặc routing phải dùng runbook đã kiểm chứng và quyền theo chính sách.
+The SQL, YAML, diagram, and timestamp examples below are **learning scenarios**, not production data or commands authorized to run on live systems. Example queries are primarily read-only; modifying data, schemas, queues, or routing must use validated runbooks and policy-approved authority.
 
-## 1. Kết quả học tập
+## 1. Learning Outcomes
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích sự khác biệt giữa **rollback mã ứng dụng, rollback cấu hình, rollback database schema, phục hồi dữ liệu từ backup và khôi phục toàn bộ nghiệp vụ**.
-2. Xác định chiều tương thích đọc/ghi giữa **phiên bản cũ, phiên bản mới và dữ liệu đã phát sinh**; nhận diện tình huống mixed-version.
-3. Đọc migration history, effective schema, format dữ liệu và version của message để xây **compatibility matrix** dựa trên trạng thái thực.
-4. Nhận diện thay đổi có thể cản rollback: drop/rename cột, thay kiểu, enum mới, NOT NULL, default khác, khóa/unique, thay cách mã hóa, event schema, dữ liệu được chuyển đổi mất thông tin.
-5. Đánh giá tiến độ backfill, index build, dual-write, replication, queue và các tác dụng phụ chưa hoàn tất.
-6. Thiết kế kiểm tra **chỉ đọc**, thử nghiệm compatibility và các tiêu chí an toàn trước thao tác rollback.
-7. Đưa quyết định rollback, fix-forward, feature flag, degraded/read-only mode hoặc phương án xử lý dữ liệu vào vòng Incident Command, với điều kiện dừng và người chịu trách nhiệm.
-8. Xác minh khôi phục bằng **độ đúng dữ liệu và hành trình người dùng**, không chỉ bằng việc ứng dụng đã khởi động.
-9. Viết runbook, decision log, postmortem và bài diễn tập giúp kiểm tra tương thích nhanh hơn trong incident tiếp theo.
+1. Explain the difference between **application code rollback, configuration rollback, database schema rollback, backup data recovery, and full business restoration**.
+2. Determine read/write compatibility directions across **old version, new version, and already-written data**; recognize mixed-version states.
+3. Read migration history, effective schema, data formats, and message versions to build a **compatibility matrix** grounded in actual state.
+4. Spot changes that can block rollback: dropped/renamed columns, type changes, new enums, NOT NULL, altered defaults, keys/uniques, encoding changes, event schemas, and lossy data transformations.
+5. Assess backfill progress, index builds, dual-writes, replication, queues, and unfinished side effects.
+6. Design **read-only checks**, compatibility tests, and pre-rollback safety criteria.
+7. Integrate rollback, fix-forward, feature flags, degraded/read-only modes, or data-handling options into Incident Command with stop conditions and owners.
+8. Verify recovery via **data accuracy and user journeys**, not just whether the application started.
+9. Write runbooks, decision logs, postmortems, and drills to verify compatibility faster in future incidents.
 
-## 2. Vì sao “deploy lại bản cũ” chưa đủ?
+## 2. Why “Redeploying the Old Version” Is Not Enough
 
-Một hệ thống dịch vụ luôn tồn tại ít nhất ba lớp trạng thái:
+A service system always maintains at least three layers of state:
 
-| Lớp | Ví dụ | Rollback ứng dụng có đưa lớp đó về trạng thái cũ không? |
+| Layer | Examples | Does App Rollback Return That Layer to the Old State? |
 |---|---|---|
-| **Mã và cấu hình thực thi** | Binary v3, container image, feature flag, config | Có thể, nếu rollback/revert thực sự có hiệu lực ở mọi instance liên quan |
-| **Schema và hợp đồng dữ liệu** | Bảng SQL, collection, enum, protobuf/JSON payload, index, API contract | Thường **không**; migration, event format hoặc hợp đồng khác có vòng đời riêng |
-| **Dữ liệu và tác dụng phụ bền vững** | Giao dịch đã thanh toán, row đã sửa, event đã publish, email đã gửi, queue đã ack | **Không** tự đảo ngược; cần reconciliation, compensation hoặc phục hồi theo quy trình |
+| **Executable code and config** | Binary v3, container image, feature flag, config | Potentially, if rollback/revert takes effect across all relevant instances |
+| **Schema and data contracts** | SQL tables, collections, enums, protobuf/JSON payloads, indexes, API contracts | Usually **no**; migrations, event formats, and contracts follow separate lifecycles |
+| **Durable data and side effects** | Paid transactions, modified rows, published events, sent emails, acked queues | **Does not** auto-reverse; needs reconciliation, compensation, or procedural recovery |
 
-Một ứng dụng v2 có thể đã ghi trạng thái mới vào database. Nếu sau đó triển khai lại v1, v1 có thể:
+An application v2 may already have written new states to the database. If v1 is then redeployed, v1 may:
 
-- **Không khởi động:** query tham chiếu cột đã bị drop.
-- **Không đọc được:** enum mới không được parser cũ hỗ trợ.
-- **Đọc được nhưng hiểu sai:** giá trị mới bị map thành trạng thái mặc định.
-- **Không ghi được:** constraint mới yêu cầu trường v1 không cung cấp.
-- **Ghi được nhưng phá bất biến:** v1 tiếp tục tạo record theo quy tắc cũ, khiến dữ liệu mâu thuẫn với nghiệp vụ mới.
-- **Lỗi trễ:** worker v1 chỉ gặp message mới sau khi queue được xử lý.
-- **Đúng ở API nhưng sai ở nghiệp vụ:** HTTP 200 nhưng số dư, đơn hàng hoặc lịch sử ghi sai.
+- **Fail to start:** queries reference dropped columns.
+- **Fail to read:** old parser rejects a new enum.
+- **Read but misinterpret:** new values get mapped to a default state.
+- **Fail to write:** new constraints require fields v1 omits.
+- **Write while breaking invariants:** v1 creates records under old rules that conflict with new business state.
+- **Fail belatedly:** worker v1 only hits new messages as the queue drains.
+- **Succeed at the API yet corrupt business logic:** HTTP 200 while balances, orders, or history are recorded wrong.
 
-Điểm cần trả lời không chỉ là **“mã cũ chạy được không?”**, mà là **“mã cũ có phục vụ và bảo vệ dữ liệu hiện đang tồn tại đúng không?”**.
+The question to answer is not merely **“Does the old code run?”**, but **“Does the old code properly serve and protect the data that currently exists?”**.
 
-### 2.1. Rollback mã khác rollback schema và phục hồi dữ liệu
+### 2.1. Code Rollback Differs from Schema Rollback and Data Recovery
 
-| Hoạt động | Thay đổi gì? | Kiểm tra an toàn quan trọng |
+| Activity | What Changes? | Critical Safety Check |
 |---|---|---|
-| **Redeploy artifact cũ** | Logic đọc/ghi, dependency, API behavior | Tương thích dữ liệu/schema/client và side effects |
-| **Revert cấu hình** | Giá trị timeout, policy, flag, routing | Effective revision, TTL, ngữ nghĩa stateful và tác dụng phụ |
-| **Down migration** | Cấu trúc database hoặc dữ liệu theo script ngược | Có mất thông tin, khóa, downtime, dữ liệu mới không tương thích? |
-| **Restore backup / PITR** | Đưa dữ liệu về một mốc thời gian/phục hồi khác | RPO thực, giao dịch bị mất, event/outbox và hệ thống ngoài có đồng bộ? |
-| **Reconcile/compensate** | Xử lý tác dụng phụ đã xảy ra, đưa nghiệp vụ về trạng thái chấp nhận được | Nguồn dữ liệu có thẩm quyền, idempotency, audit và quyền thao tác |
-| **Fix-forward** | Phát hành code/config/schema mới để sửa mà giữ state hiện tại | Review, test, canary, đường dừng và kiểm chứng dữ liệu |
+| **Redeploy old artifact** | Read/write logic, dependencies, API behavior | Data/schema/client compatibility and side effects |
+| **Revert config** | Timeout, policy, flag, routing values | Effective revision, TTL, stateful semantics, and side effects |
+| **Down migration** | Database structure or data via reverse script | Data loss, locks, downtime, incompatible new data? |
+| **Restore backup / PITR** | Rolls data back to another recovery point/time | Actual RPO, lost transactions, event/outbox/external system sync? |
+| **Reconcile/compensate** | Resolves past side effects, brings business state to acceptable condition | Authoritative data source, idempotency, audit, and permissions |
+| **Fix-forward** | Ships new code/config/schema to repair while keeping current state | Review, tests, canary, stop path, and data verification |
 
-Đừng dùng từ “rollback” chung chung trên incident bridge. Hãy nêu chính xác **rollback cái gì, về revision nào và dữ liệu nào không tự quay lại**.
+Never use “rollback” vaguely on the incident bridge. State precisely **what is rolling back, to which revision, and which data will not auto-revert**.
 
-## 3. Ba chiều tương thích phải kiểm tra
+## 3. Three Compatibility Dimensions to Verify
 
-Tương thích không chỉ là “database có cùng tên bảng”. Cần tách:
+Compatibility is more than “the database has the same table names.” Separate:
 
-1. **Tương thích schema (structural compatibility):** bảng/cột/field, type, index, constraint, quyền, API truy vấn còn phù hợp để code chạy?
-2. **Tương thích giá trị và ngữ nghĩa (data/semantic compatibility):** code cũ có hiểu các giá trị, trạng thái, đơn vị, kiểu mã hóa, ý nghĩa default và thứ tự chuyển trạng thái mới?
-3. **Tương thích đọc–ghi trong thời gian chuyển tiếp (read/write compatibility):** bản cũ có đọc được dữ liệu bản mới tạo, bản cũ có ghi dữ liệu mà bản mới/các consumer khác xử lý đúng, và hai phiên bản có thể cùng tồn tại không?
+1. **Structural/schema compatibility:** do tables/columns/fields, types, indexes, constraints, permissions, and query APIs still allow the code to operate?
+2. **Data/semantic compatibility:** does old code understand the new values, states, units, encodings, default meanings, and state-transition orders?
+3. **Transition read/write compatibility:** can old code read new data, write data that new/other consumers handle properly, and coexist with the new version?
 
-### 3.1. Ma trận reader–writer
+### 3.1. Reader–Writer Matrix
 
-Giả sử phiên bản A là bản trước, B là bản mới; schema S1 là trước migration, S2 là sau migration.
+Assume version A is prior, B is new; schema S1 is pre-migration, S2 is post-migration.
 
-| Reader/Writer đang chạy | Dữ liệu do A tạo (định dạng cũ) | Dữ liệu do B tạo (định dạng mới) |
+| Active Reader/Writer | Data Created by A (Old Format) | Data Created by B (New Format) |
 |---|---|---|
-| **A đọc** | Thường đã được kiểm chứng trước release, vẫn phải kiểm tra S2 | **Điểm chặn rollback hay gặp**: enum/type/meaning mới |
-| **B đọc** | Phải hỗ trợ trong giai đoạn chuyển tiếp | Cần bảo đảm theo contract mới |
-| **A ghi** | Có thể vi phạm constraint của S2 hoặc tạo record thiếu trường mới | Có thể làm hỏng quy tắc chuyển trạng thái do B thiết lập |
-| **B ghi** | Có thể tương thích nếu dual-write/expand | Phải bảo đảm đúng tính chất nghiệp vụ |
+| **A reads** | Usually pre-release verified, still check under S2 | **Common rollback blocker:** new enums/types/meanings |
+| **B reads** | Must be supported during transition | Must obey new contract |
+| **A writes** | May violate S2 constraints or omit new fields | May corrupt state-transition rules set by B |
+| **B writes** | Compatible if dual-write/expanded | Must satisfy business invariants |
 
-Ma trận là **khung câu hỏi**, không suy ra mọi ô đều hợp lệ. Trạng thái thực có thể là A + S2, B + S2, mixed A/B + S2, hoặc B đang ở giữa backfill. Phải thử tổ hợp **sẽ thực sự tồn tại nếu rollback**.
+The matrix is a **question framework**; do not assume every cell is valid. Actual runtime may be A + S2, B + S2, mixed A/B + S2, or B mid-backfill. Test the exact combinations **that will exist if you roll back**.
 
-### 3.2. Backward và forward compatibility — cần nói rõ hướng
+### 3.2. Backward and Forward Compatibility — State the Direction
 
-Trong lĩnh vực schema/event, thuật ngữ “backward compatible” và “forward compatible” đôi khi được dùng khác nhau theo góc nhìn reader hay writer. Tránh dùng hai nhãn này một mình mà không chỉ định:
+In schema/event engineering, “backward compatible” and “forward compatible” are sometimes used oppositely depending on reader vs. writer perspective. Avoid using either label alone without specifying:
 
-- **New-reader/old-data:** B đọc dữ liệu A đã viết.
-- **Old-reader/new-data:** A đọc dữ liệu B đã viết.
-- **Old-writer/new-schema:** A ghi vào S2 mà không vi phạm constraint/bất biến.
-- **New-writer/old-reader:** B tạo payload mà consumer A còn chạy xử lý được.
+- **New-reader/old-data:** B reads data written by A.
+- **Old-reader/new-data:** A reads data written by B.
+- **Old-writer/new-schema:** A writes to S2 without breaking constraints/invariants.
+- **New-writer/old-reader:** B produces payloads still-running consumer A can process.
 
-Đối với rollback về A sau khi B đã ghi dữ liệu, **old-reader/new-data** và **old-writer/new-schema** đặc biệt quan trọng. Một bài test chỉ chứng minh B đọc được dữ liệu A **không đủ** cho rollback A.
+For rolling back to A after B wrote data, **old-reader/new-data** and **old-writer/new-schema** are critical. A test proving only that B reads A’s data **is insufficient** for rolling back to A.
 
-### 3.3. Mixed-version là trạng thái bình thường trong rollout
+### 3.3. Mixed-Version Is Normal During Rollouts
 
-Rolling release có thể có A và B phục vụ đồng thời. Nếu một worker A xử lý message B và một API B ghi database S2, những đường tương thích khác nhau cùng hoạt động. Bài test “A chạy trên S1” và “B chạy trên S2” không kiểm tra được trạng thái **A/B cùng chạy trên S2 với dữ liệu A/B cùng tồn tại**.
+Rolling releases can run A and B simultaneously. When worker A processes B’s messages and API B writes to schema S2, multiple compatibility paths run at once. Testing “A on S1” and “B on S2” fails to test **A/B coexisting on S2 with mixed A/B data**.
 
-Vì thế, mọi kế hoạch rollback nên có một **ma trận version skew**: trong cửa sổ chuyển tiếp, thành phần nào chạy phiên bản nào, đọc/ghi kho dữ liệu nào và trạng thái nào bắt buộc phải hỗ trợ.
+Therefore, every rollback plan should include a **version-skew matrix**: during transition, which components run which versions, read/write which stores, and which states must be supported.
 
-## 4. Phạm vi schema rộng hơn database SQL
+## 4. Schema Scope Extends Beyond SQL Databases
 
-Một hệ thống hiện đại có nhiều hợp đồng dữ liệu:
+Modern systems carry multiple data contracts:
 
-| Tầng | “Schema/contract” ở đây là gì? | Rủi ro sau rollback |
+| Layer | What Is the “Schema/Contract” Here? | Post-Rollback Risk |
 |---|---|---|
-| **Relational database** | Table, column, type, constraint, key, index, view, trigger, stored procedure | Query lỗi, default sai, constraint chặn ghi |
-| **Document/NoSQL database** | Field JSON, trạng thái, type thực, index, validation, partition key | Bản cũ hiểu sai field mới hoặc không truy vấn được tài liệu |
-| **Message bus/queue** | Avro/Protobuf/JSON schema, event version, headers, ordering | Consumer cũ không parse được payload hoặc xử lý trùng |
-| **API/client** | Request/response contract, enum, optionality, version negotiation | Client mới gọi API bản cũ hoặc gửi giá trị không hỗ trợ |
-| **Cache/session** | Serialization format, key convention, TTL, version tag | Cache cũ/mới đọc sai; session không hợp lệ |
-| **Search/index** | Index mapping, tokenization, document version | API đúng nhưng tìm kiếm trả thiếu/sai kết quả |
-| **Object storage/data lake** | File layout, parquet schema, partitioning, encoding | Batch reader cũ bỏ cột, lỗi type hoặc đọc nhầm phân vùng |
-| **Analytics/ETL** | Data contract, job checkpoint, downstream report schema | Số liệu đối soát sai, batch không tái chạy được |
-| **External systems** | Business transaction status, payment/webhook contract, idempotency key | Side effect đã phát sinh không thể “undo” bằng redeploy |
+| **Relational database** | Tables, columns, types, constraints, keys, indexes, views, triggers, stored procedures | Broken queries, wrong defaults, constraints block writes |
+| **Document/NoSQL database** | JSON fields, states, actual types, indexes, validation, partition keys | Old version misinterprets new fields or misses queries |
+| **Message bus/queue** | Avro/Protobuf/JSON schemas, event versions, headers, ordering | Old consumers fail parsing or double-process |
+| **API/client** | Request/response contracts, enums, optionality, version negotiation | New clients call old APIs or send unsupported values |
+| **Cache/session** | Serialization format, key conventions, TTL, version tags | Old/new cache reads break; sessions invalidate |
+| **Search/index** | Index mappings, tokenization, document versions | API works while search returns incomplete/wrong results |
+| **Object storage/data lake** | File layout, Parquet schema, partitioning, encoding | Old batch readers drop columns, fail types, or misread partitions |
+| **Analytics/ETL** | Data contracts, job checkpoints, downstream report schemas | Reconciliation mismatches, batches cannot rerun |
+| **External systems** | Business transaction states, payment/webhook contracts, idempotency keys | External side effects cannot be “undone” via redeploy |
 
-Đừng chỉ hỏi DBA “schema đã rollback chưa?”. **Service owner, producer/consumer owner, payment operations, platform và support** có thể nắm những hợp đồng khác ảnh hưởng hành trình người dùng.
+Do not ask only the DBA “did the schema roll back?”. **Service owners, producer/consumer owners, payment operations, platform, and support** own other contracts shaping user journeys.
 
-## 5. Ghi lại dòng thời gian dữ liệu trước khi chọn rollback
+## 5. Recording the Data Timeline Before Choosing Rollback
 
-Một lỗi đánh giá phổ biến là lấy thời điểm release làm mốc rollback mà không biết migration/data change đã bắt đầu và kết thúc khi nào.
+A common error is using release time as the rollback point without knowing when migrations or data changes started and finished.
 
-| Mốc | Câu hỏi cần chứng minh |
+| Milestone | Question to Prove |
 |---|---|
-| **Migration authored/reviewed** | Script và giả định tương thích đã được review? |
-| **Migration applied/start** | DDL/DML nào bắt đầu, transaction/checkpoint nào đã chạy? |
-| **Schema effective** | Schema nào thực sự hiển thị cho các kết nối/replica? |
-| **Application version exposure** | Những request và worker nào đã chạy B? |
-| **First new-data write** | Từ khi nào đã có bản ghi B tạo mà A có thể không hiểu? |
-| **Backfill progress** | Bao nhiêu dòng/partition đã chuyển, cách đánh dấu checkpoint? |
-| **Constraint enforcement** | NOT NULL/unique/foreign key đã thực sự bật? |
-| **Impact start/detected** | Người dùng bắt đầu chịu tác động và được phát hiện khi nào? |
-| **Decision checkpoint** | Dữ kiện tại thời điểm cân nhắc rollback đang đầy đủ mức nào? |
+| **Migration authored/reviewed** | Were scripts and compatibility assumptions reviewed? |
+| **Migration applied/start** | Which DDL/DML started; which transactions/checkpoints ran? |
+| **Schema effective** | Which schema is actually visible across connections/replicas? |
+| **Application version exposure** | Which requests and workers ran B? |
+| **First new-data write** | Since when do records exist from B that A might not understand? |
+| **Backfill progress** | How many rows/partitions converted; how are checkpoints marked? |
+| **Constraint enforcement** | Are NOT NULL/unique/foreign keys actively enforced? |
+| **Impact start/detected** | When did user impact start and get detected? |
+| **Decision checkpoint** | How complete are facts at the moment rollback is considered? |
 
-### 5.1. Timeline giả định
+### 5.1. Hypothetical Timeline
 
 ~~~text
 09:00  Expand schema: add new nullable field, keep old field
@@ -145,135 +145,135 @@ Một lỗi đánh giá phổ biến là lấy thời điểm release làm mốc
 09:31  Pause B promotion; activate approved safe mitigation
 ~~~
 
-Ở 09:26, “chỉ mới canary” **không chứng minh không có dữ liệu mới**. Một giao dịch được B ghi từ 09:12 có thể tồn tại lâu dài sau khi canary bị dừng.
+At 09:26, “still only in canary” **does not prove no new data exists**. A transaction written by B at 09:12 persists long after the canary stops.
 
-### 5.2. Phân biệt event time và ingest time
+### 5.2. Distinguishing Event Time and Ingest Time
 
-Một migration log được ingest lúc 09:25 có thể đại diện thao tác xảy ra từ 09:11. Đồng hồ giữa database, queue, CI/CD và service có thể lệch. Khi đưa ra kết luận, ghi timestamp có timezone, nguồn và mức chắc chắn; không suy nguyên nhân chỉ từ thứ tự trên một dashboard.
+A migration log ingested at 09:25 may represent an action from 09:11. Clocks across databases, queues, CI/CD, and services can skew. When stating conclusions, record timestamps with timezones, sources, and confidence; do not infer causality purely from ordering on one dashboard.
 
-## 6. Các thay đổi schema nguy hiểm cho rollback
+## 6. Schema Changes Dangerous to Rollback
 
-### 6.1. Drop hoặc rename cột/bảng
+### 6.1. Dropping or Renaming Columns/Tables
 
-Nếu A truy vấn trường old_status còn S2 đã đổi thành lifecycle_state rồi drop old_status, A có thể lỗi ngay. Nguy hiểm hơn: nếu có view tương thích nhưng dữ liệu không còn cùng ý nghĩa, A có thể trả kết quả sai dù câu SQL vẫn chạy.
+If A queries `old_status` while S2 renamed it to `lifecycle_state` and dropped `old_status`, A may fail immediately. Worse: if a compatibility view exists yet data semantics diverged, A may return wrong results while SQL still succeeds.
 
-**Kiểm tra:** có cột/view tương thích, dữ liệu backfill đủ, code path A có đọc/ghi cả trường cũ và mới, các trigger bảo đảm gì?
+**Check:** compatibility columns/views, sufficient backfill, whether A’s paths read/write both old and new fields, and what triggers guarantee.
 
-### 6.2. NOT NULL và default
+### 6.2. NOT NULL and Defaults
 
-Giả sử S2 thêm cột currency NOT NULL nhưng A không cung cấp currency khi insert. Nếu không có default phù hợp, write từ A bị từ chối. Nếu có default USD, A có thể ghi “thành công” nhưng **sai tiền tệ** với khách hàng VND. Khả năng insert không lỗi chỉ là **tương thích cấu trúc**, chưa chứng minh nghiệp vụ đúng.
+Suppose S2 adds a NOT NULL `currency` column while A omits `currency` on insert. Without a suitable default, writes from A get rejected. With a default of USD, A may insert “successfully” yet record the **wrong currency** for VND customers. Error-free inserts prove only **structural compatibility**, not business correctness.
 
-**Kiểm tra:** cột bắt buộc, default, trigger, business rule và các luồng insert/update từ A.
+**Check:** required columns, defaults, triggers, business rules, and all insert/update paths from A.
 
-### 6.3. Enum hoặc state machine mới
+### 6.3. New Enums or State Machines
 
-B tạo trạng thái PAYMENT_PENDING_REVIEW; A chỉ biết PAID/FAILED. Có ba rủi ro:
+B writes state `PAYMENT_PENDING_REVIEW`; A only knows `PAID`/`FAILED`. Three risks emerge:
 
-- Parser A từ chối enum, tạo lỗi.
-- Parser A map thành FAILED, **đánh giá sai giao dịch**.
-- A ghi đè giá trị mới bằng state cũ, khiến mất dấu đối soát.
+- Parser A rejects the enum, causing failures.
+- Parser A maps it to `FAILED`, **misclassifying transactions**.
+- A overwrites the new value with an old state, erasing reconciliation history.
 
-**Kiểm tra:** nơi định nghĩa enum (SQL, code, JSON, Protobuf), dữ liệu đã ghi mang state mới, phép chuyển trạng thái, fallback hợp lệ và hành vi khi gặp unknown value.
+**Check:** where enums live (SQL, code, JSON, Protobuf), written records carrying new states, allowed transitions, valid fallbacks, and unknown-value handling.
 
-### 6.4. Thay đổi type, precision và đơn vị
+### 6.4. Type, Precision, and Unit Changes
 
-| Thay đổi | Khả năng lỗi |
+| Change | Potential Failure |
 |---|---|
-| DECIMAL(12,2) sang DECIMAL(18,4) | A làm tròn tiền sai hoặc overflow khi cast |
-| String amount sang integer minor units | Đọc 12345 như 12.345 hay 123,45 tùy đơn vị |
-| UTC timestamp sang local time string | Sai timezone, hạn hoặc thứ tự sự kiện |
-| BIGINT ID sang UUID | Parser, key, index và liên kết thất bại |
-| Nullable thành required | Đọc bản ghi cũ thiếu trường hoặc ghi A thiếu giá trị |
-| JSON object sang mảng có version | A parse sai hoặc bỏ chi tiết |
-| Giá trị plain sang encrypted/tokenized | A không có khóa/quyền hoặc dùng cách giải mã cũ |
+| `DECIMAL(12,2)` to `DECIMAL(18,4)` | A rounds money wrongly or overflows on cast |
+| String amount to integer minor units | Reads 12345 as 12,345 or 123.45 depending on unit |
+| UTC timestamp to local time string | Wrong timezone, expiry, or event ordering |
+| `BIGINT` ID to `UUID` | Parsers, keys, indexes, and joins fail |
+| Nullable to required | Reading older rows missing field or A writing without value |
+| JSON object to versioned array | A misparses or drops details |
+| Plain values to encrypted/tokenized | A lacks keys/permissions or uses old decryption |
 
-**Kiểm tra:** type thực, range dữ liệu mới, converter, làm tròn/đơn vị, timezone, Unicode và tính đúng nghiệp vụ. Thử với **giá trị biên**, không chỉ một record mẫu thuận lợi.
+**Check:** actual types, new value ranges, converters, rounding/units, timezones, Unicode, and business correctness. Test **boundary values**, not just one friendly sample record.
 
-### 6.5. Khóa, index và ràng buộc uniqueness
+### 6.5. Keys, Indexes, and Uniqueness Constraints
 
-Một migration tạo unique constraint mới có thể làm các yêu cầu ghi của A bị từ chối; thay khóa định danh hoặc partition key có thể khiến A tìm sai record. Index có thể không thay ngữ nghĩa dữ liệu nhưng việc build index đang chạy có thể chiếm I/O/lock, tạo tác động trong rollback.
+A migration adding a new unique constraint can reject writes from A; altering identifier or partition keys can make A look up wrong records. Indexes may not alter data semantics, yet an active index build can consume I/O and locks, causing rollback impact.
 
-**Kiểm tra:** unique/foreign key/check constraints, key generation, partitioning, index state, query plan và tình trạng khóa nếu ảnh hưởng tính sẵn sàng.
+**Check:** unique/foreign-key/check constraints, key generation, partitioning, index state, query plans, and lock status if availability is impacted.
 
-### 6.6. Trigger, stored procedure, computed field và policy
+### 6.6. Triggers, Stored Procedures, Computed Fields, and Policies
 
-Schema nhìn qua có vẻ giống trước, nhưng trigger mới có thể ghi thêm lịch sử giao dịch hoặc thay default; row-level security có thể thay quyền đọc; stored procedure mới có signature khác. Code A chạy lại vẫn gặp hành vi S2 mới.
+The schema may look identical, yet a new trigger may log extra history or alter defaults; row-level security may alter read scope; a stored procedure may change signatures. Reverted code A still hits S2’s new behavior.
 
-**Kiểm tra:** behavior của database object và quyền hiệu lực, không chỉ danh sách tên cột.
+**Check:** database object behavior and effective permissions, not just column lists.
 
-## 7. Dữ liệu đã ghi quan trọng hơn việc có script down migration
+## 7. Written Data Matters More Than Having a Down Migration Script
 
-Một down migration có thể khôi phục hình dạng schema nhưng **không tái tạo thông tin đã mất hoặc đảo ngược external side effects**.
+A down migration can restore schema shape without **recreating lost information or reversing external side effects**.
 
-### 7.1. Các ví dụ chuyển đổi mất thông tin
+### 7.1. Lossy Transformation Examples
 
-- Gộp first_name và last_name thành display_name, rồi drop hai cột gốc: không chắc tách chính xác lại được.
-- Chuyển timestamp có offset thành ngày, làm mất giờ và timezone.
-- Rút DECIMAL chính xác thành FLOAT, mất một phần độ chính xác.
-- Map nhiều state khác nhau thành một state chung, không có đường suy ngược.
-- Loại bỏ trường “chưa cần” nhưng consumer cũ vẫn dựa vào đó.
-- Chuyển mã đối tượng và xóa bảng mapping, mất liên kết tới hệ thống khác.
+- Merging `first_name` and `last_name` into `display_name`, then dropping both original columns: cannot reliably split back.
+- Converting an offset timestamp into a date, discarding time and timezone.
+- Narrowing exact `DECIMAL` to `FLOAT`, losing precision.
+- Mapping multiple distinct states into one shared state with no reverse mapping.
+- Dropping a “no longer needed” field that an older consumer still relies on.
+- Re-keying object IDs and deleting the mapping table, breaking links to external systems.
 
-Nếu không có thông tin gốc/bản sao và thủ tục kiểm chứng, chạy “down” có thể **gây mất dữ liệu lớn hơn lỗi phần mềm**.
+Without original data/copies and verification procedures, running “down” can **cause greater data loss than the software bug**.
 
-### 7.2. “Down migration chạy thành công” chưa chứng minh nghiệp vụ đúng
+### 7.2. “Down Migration Ran Cleanly” Does Not Prove Business Correctness
 
-Một script có thể hoàn tất không lỗi nhưng:
+A script can complete without errors while:
 
-1. Một số giá trị mới bị cắt hoặc thay bằng default.
-2. Đối soát với provider không khớp.
-3. Dữ liệu bị đưa về trạng thái trước khiến event đã phát ra ngoài không còn tương ứng.
-4. Backfill đảo chiều chỉ xử lý một phần partition.
-5. Phiên bản A khởi động được nhưng các request hiếm mới đi qua đường lỗi.
+1. New values were truncated or replaced by defaults.
+2. Provider reconciliation fails to match.
+3. Reverted data states no longer match already-emitted external events.
+4. Reverse backfill processed only part of the partitions.
+5. Version A starts up yet rare requests hit failing paths.
 
-Phải xác định **invariants và kiểm chứng hậu điều kiện** trước khi nhận xét script an toàn.
+Define **invariants and post-condition checks** before calling a script safe.
 
-## 8. Expand–migrate–contract để giữ đường rollback
+## 8. Expand–Migrate–Contract to Preserve a Rollback Path
 
-Một mô hình phát triển schema có kiểm soát là **expand → migrate → switch → contract**. Không phải mọi thay đổi đều áp dụng được nguyên xi, nhưng mục tiêu là **không buộc application và dữ liệu cùng đổi theo một bước không thể đảo ngược**.
+A controlled schema-evolution model is **expand → migrate → switch → contract**. Not every change fits verbatim, yet the objective is **avoiding locking application and data into a single irreversible step**.
 
 ~~~mermaid
 flowchart TD
-    A["S1 + App A ổn định"] --> B["EXPAND: thêm cấu trúc tương thích"]
-    B --> C["App A và B có thể cùng chạy trên S2 mở rộng"]
-    C --> D["MIGRATE: backfill/dual-write có kiểm chứng"]
-    D --> E["SWITCH: chuyển hành vi bằng flag và guardrail"]
-    E --> F{"Hết phụ thuộc vào A? Dữ liệu đã đối soát?"}
-    F -- "Chưa" --> D
-    F -- "Có" --> G["CONTRACT: bỏ cấu trúc cũ qua change riêng"]
-    B -. "Đường rollback A còn khả thi nếu được test" .-> C
+    A["S1 + App A stable"] --> B["EXPAND: add compatible structures"]
+    B --> C["App A and B can coexist on expanded S2"]
+    C --> D["MIGRATE: verified backfill/dual-write"]
+    D --> E["SWITCH: shift behavior via flag and guardrails"]
+    E --> F{"Zero dependency on A? Data reconciled?"}
+    F -- "Not yet" --> D
+    F -- "Yes" --> G["CONTRACT: remove old structures in separate change"]
+    B -. "Rollback path to A viable if tested" .-> C
 ~~~
 
-### 8.1. Ví dụ đổi trường trạng thái đơn hàng
+### 8.1. Example: Changing an Order Status Field
 
-**Trạng thái ban đầu:** A đọc orders.status.
+**Initial state:** A reads `orders.status`.
 
-**Expand:** thêm orders.lifecycle_state cho B; giữ status còn được cập nhật đúng cho A nếu business semantics cho phép.
+**Expand:** add `orders.lifecycle_state` for B; keep `status` accurately updated for A if business semantics permit.
 
-**Migrate:** backfill lifecycle_state từ dữ liệu cũ; kiểm tra số lượng và mapping; nếu cần dual-write, chỉ có **một nguồn sự thật rõ** và quy tắc giải quyết xung đột.
+**Migrate:** backfill `lifecycle_state` from legacy data; verify counts and mappings; if dual-writing, establish **one clear source of truth** and conflict-resolution rules.
 
-**Switch:** B bắt đầu đọc lifecycle_state; canary với SLI và phép đối soát. Nếu rollback A, status vẫn phải đủ đúng để A tiếp tục.
+**Switch:** B starts reading `lifecycle_state`; canary with SLIs and reconciliation checks. If rolling back to A, `status` must remain accurate enough for A to proceed.
 
-**Contract:** khi A không còn được sử dụng và dữ liệu đã được kiểm chứng, mới loại bỏ trường cũ ở một thay đổi tách biệt.
+**Contract:** only after A is no longer used and data is verified, remove the old field in a separate change.
 
-### 8.2. Cảnh báo về dual-write
+### 8.2. Warning on Dual-Write
 
-Dual-write không miễn phí. Hai thao tác ghi có thể thành công một phần, thứ tự khác nhau hoặc gây vòng lặp đồng bộ. Nếu không có transaction bao trùm hoặc cơ chế outbox/reconciliation, data drift có thể xuất hiện. Cần định nghĩa:
+Dual-writes are not free. Two writes can partially succeed, land out of order, or trigger sync loops. Without enclosing transactions or outbox/reconciliation patterns, data drift occurs. Define:
 
-- Trường nào là **source of truth** ở từng pha.
-- Khi một trong hai write thất bại phải làm gì.
-- Cách phát hiện mismatch, backfill lại và xử lý thứ tự.
-- Khi nào ngừng dual-write và đã chứng minh consumer cũ không còn dùng dữ liệu cũ chưa.
+- Which field is **source of truth** in each phase.
+- What happens when one write fails.
+- How to detect mismatches, re-backfill, and handle ordering.
+- When to stop dual-writing and prove old consumers no longer read legacy fields.
 
-Không tuyên bố “có dual-write nên rollback chắc chắn an toàn” khi chưa kiểm chứng trạng thái đồng bộ thực.
+Never claim “we have dual-write so rollback is definitely safe” before verifying actual synchronization status.
 
-### 8.3. Compatibility window cần được nêu rõ
+### 8.3. Compatibility Window Must Be Explicitly Stated
 
-Một hệ thống có thể bảo đảm A/B tương thích trong 24 giờ sau rollout hoặc tới khi migration contract hoàn tất. Đây là **chính sách thiết kế và thử nghiệm của hệ thống**, không phải khoảng thời gian chuẩn áp dụng mọi nơi. Trong incident, kiểm tra cửa sổ thực còn mở hay đã hết.
+A system might guarantee A/B compatibility for 24 hours post-rollout or until the contract migration runs. This is a **system design and test policy**, not a universal timeframe applicable everywhere. During an incident, check whether the actual window is still open or closed.
 
-## 9. Dữ liệu trộn và phiên bản đang cùng tồn tại
+## 9. Mixed Data and Coexisting Versions
 
-Khi rollback diễn ra trong rolling deployment, không phải tất cả instance chuyển phiên bản cùng lúc. Có thể xuất hiện:
+During a rolling rollback, not every instance switches versions at once. You may see:
 
 ~~~text
 Ingress
@@ -284,126 +284,127 @@ Ingress
                                   +--> cache/session objects from A and B
 ~~~
 
-Các luồng cần thử gồm:
+Flows that must be tested include:
 
-- A đọc record do B ghi.
-- B đọc record do A vừa ghi sau rollback bắt đầu.
-- A và B cùng cập nhật một đối tượng theo version/concurrency policy.
-- Consumer A nhận event của B.
-- Consumer B nhận event của A.
-- Client mới gọi server A.
-- Session/cache do B tạo được server A tiếp tục.
+- A reads records written by B.
+- B reads records freshly written by A after rollback starts.
+- A and B concurrently update the same entity under version/concurrency policy.
+- Consumer A receives events from B.
+- Consumer B receives events from A.
+- New client calls server A.
+- Sessions/caches created by B are resumed by server A.
 
-Nếu chỉ test **A trên dữ liệu cũ trong staging**, những đường lỗi trên vẫn chưa được bảo đảm.
+Testing only **A on legacy data in staging** leaves those failure paths uncovered.
 
-### 9.1. Kế hoạch “không có ghi trùng”
+### 9.1. Planning for “No Duplicate Writes”
 
-Đối với một bản ghi có state machine, cả A và B có thể cạnh tranh cập nhật. Cần kiểm tra optimistic locking, transaction isolation, compare-and-set, event ordering hoặc cơ chế nhất quán khác được thiết kế. Có thể cần giảm phạm vi viết, tạm khóa một nhánh, drain worker hoặc đưa dịch vụ về chế độ chỉ đọc để bảo vệ dữ liệu trước rollback.
+For stateful records, both A and B can race on updates. Check optimistic locking, transaction isolation, compare-and-set, event ordering, or designed consistency mechanisms. You may need to narrow write paths, lock a branch temporarily, drain workers, or enter read-only mode to protect data before rolling back.
 
-### 9.2. Không tự suy mẫu số 100% healthy
+### 9.2. Never Assume a 100% Healthy Denominator
 
-Sau khi chuyển traffic khỏi B, số lỗi ở B có thể về 0 vì **không còn request**. Phải xem tổng traffic, success SLI của người dùng, tỷ lệ lỗi ở ingress/client và giao dịch thực hiện đúng; không coi mất mẫu đo là phục hồi.
+After shifting traffic off B, B’s error count can drop to 0 because **it receives no requests**. Inspect total traffic, user success SLIs, ingress/client error rates, and accurately executed transactions; never mistake missing samples for recovery.
 
-## 10. Phương pháp kiểm tra trước rollback: năm cổng an toàn
+## 10. Pre-Rollback Verification Method: Five Safety Gates
 
-Đặt các câu hỏi theo thứ tự để giảm thời gian mất cho những việc không thay đổi quyết định.
+Ask questions in order so time is not wasted on checks that will not change the decision.
 
-### Cổng 1 — Xác định chính xác trạng thái hiện tại và mục tiêu
+### Gate 1 — Identify Exact Current and Target State
 
-- Artifact nào đang chạy (digest/version), tại vùng/tenant nào?
-- Revision schema **đã áp dụng thật**, không chỉ “migration đã merge”?
-- Dữ liệu nào đã được B ghi hoặc chuyển đổi?
-- Thực tế còn bao nhiêu instance A/B và worker/job nào đang chạy?
-- Muốn rollback về artifact A, config cũ hay đồng thời đổi dữ liệu?
+- Which artifact is running (digest/version), in which regions/tenants?
+- Which schema revision **actually applied**, not just “migration merged”?
+- What data has B written or transformed?
+- How many A/B instances and workers/jobs are actually running?
+- Do you intend to roll back artifact A, old config, or data as well?
 
-### Cổng 2 — Tính tương thích cấu trúc và ngữ nghĩa
+### Gate 2 — Structural and Semantic Compatibility
 
-- A có query/field/type/constraint hợp lệ với S2?
-- A hiểu những enum và trạng thái do B ghi?
-- A ghi được vào S2 mà không vi phạm integrity?
-- Dữ liệu có format mới/đơn vị mới/khóa mới?
-- Các hợp đồng API/event/cache còn tương thích?
+- Are A’s queries/fields/types/constraints valid against S2?
+- Does A understand enums and states written by B?
+- Can A write to S2 without violating integrity?
+- Does data use new formats, units, or keys?
+- Are API/event/cache contracts still compatible?
 
-### Cổng 3 — Đánh giá side effects và tiến trình đang diễn ra
+### Gate 3 — Evaluate Side Effects and In-Flight Work
 
-- Migration/backfill đã tới checkpoint nào; có thể dừng an toàn?
-- Có giao dịch, queue message, outbox, webhook hoặc external payment trạng thái chưa rõ?
-- Có nguy cơ replay/duplicate write sau khi A chạy lại?
-- Những nguồn ghi nào có thể hoạt động đồng thời khi rollback?
+- What checkpoint has migration/backfill reached; can it stop safely?
+- Are there unknown-state transactions, queue messages, outboxes, webhooks, or external payments?
+- Is there replay/duplicate-write risk once A resumes?
+- Which write sources can operate concurrently during rollback?
 
-### Cổng 4 — Quyền và phương án phục hồi khi thao tác sai
+### Gate 4 — Authority and Fallback When Actions Fail
 
-- Người thực hiện có quyền; Data Owner/security authority cần xác nhận gì?
-- Có test compatibility và canary chạy với data representative?
-- Nếu rollback thất bại, có đường dừng/roll-forward/degrade không?
-- Backup/restore point, replication và audit có đáng tin trong tình huống này?
+- Does the operator hold authority; what must Data Owner/security authority confirm?
+- Are there compatibility tests and representative-data canaries?
+- If rollback fails, is there a stop/roll-forward/degrade path?
+- Are backups/restore points, replication, and audits trustworthy here?
 
-### Cổng 5 — Phép kiểm chứng sau thay đổi
+### Gate 5 — Post-Change Verification
 
-- SLI, synthetic check, traffic và journey nào phải đạt?
-- Invariants về tiền, trạng thái đơn, số lượng record hoặc đối soát nào phải đúng?
-- Queue/DLQ, cache, backlog, replication và TTL cần quan sát bao lâu?
-- Khi nào có thể nói mitigated, restored; những việc gì phải bàn giao?
+- Which SLIs, synthetic checks, traffic, and journeys must pass?
+- Which invariants on money, order state, row counts, or reconciliation must hold?
+- How long must queues/DLQs, caches, backlogs, replication, and TTLs be observed?
+- When can we say mitigated or restored; what must be handed off?
 
-> **Safety gate:** Nếu chưa có bằng chứng rằng rollback đáp ứng một điều kiện bắt buộc về tính đúng dữ liệu, không nên vượt qua bằng suy đoán. Chọn mitigation an toàn khác hoặc gọi người có thẩm quyền, song song kiểm tra khả năng rollback.
+> **Safety gate:** If there is no evidence proving rollback meets a mandatory data-correctness requirement, do not bypass it with guesswork. Choose another safe mitigation or engage authorized owners while verifying rollback feasibility in parallel.
 
-## 11. Dùng bảng compatibility matrix làm đầu ra điều tra
+## 11. Using a Compatibility Matrix as Investigation Output
 
-| Thành phần/trạng thái | Hiện tại sau vB | Nếu chạy lại vA | Bằng chứng cần có | Kết luận sơ bộ |
+| Component/State | Current After vB | If Re-Running vA | Required Evidence | Preliminary Verdict |
 |---|---|---|---|---|
-| Bảng orders | S2 thêm lifecycle_state, giữ status | A vẫn dùng status | Schema inspect và test insert/read A | Có thể tương thích nếu status được duy trì đúng |
-| Bảng payments | Enum PENDING_REVIEW mới | A chỉ biết PAID/FAILED | Query data + parser/state-machine test A | **Chưa đạt** |
-| Migration M17 | Backfill 65%, đang chạy | A có thể thấy dữ liệu hỗn hợp | Checkpoint, invariant và test A đọc từng pha | **Chưa đạt** |
-| Event stream | Payload v2 đã publish | Consumer A chỉ biết v1 | Registry contract test, sample event thực | **Chưa đạt** |
-| Cache session | B ghi object version 2 | A đọc version 1 | Read compatibility/eviction plan | Cần kiểm chứng |
-| Provider ledger | Có giao dịch client timeout | A có thể retry | Idempotency + reconciliation | Cần owner |
-| Read-only endpoint | Output format không đổi | A đọc S2 | Synthetic/contract test | Có cơ sở đạt |
+| `orders` table | S2 added `lifecycle_state`, kept `status` | A still uses `status` | Schema inspect and A insert/read tests | Likely compatible if `status` stays accurate |
+| `payments` table | New enum `PENDING_REVIEW` | A knows only `PAID`/`FAILED` | Data query + A parser/state-machine test | **Failed** |
+| Migration M17 | Backfill 65%, active | A may see mixed data | Checkpoint, invariants, and A read tests per phase | **Failed** |
+| Event stream | Payload v2 published | Consumer A knows v1 only | Registry contract test, real sample events | **Failed** |
+| Session cache | B writes version-2 objects | A reads version 1 | Read compatibility/eviction plan | Needs verification |
+| Provider ledger | Has client-timeout transactions | A may retry | Idempotency + reconciliation | Needs owner |
+| Read-only endpoint | Output format unchanged | A reads S2 | Synthetic/contract test | Grounded pass |
 
-Bảng không phải công cụ chấm điểm cộng/trừ. **Một ô không đạt về tính đúng dữ liệu có thể chặn rollback**, dù sáu ô khác đạt. Phải ghi rõ quyền quyết định và phương án thay thế; không dùng “đại đa số xanh” để đánh đổi dữ liệu nghiêm trọng.
-## 12. Kiểm tra migration history và trạng thái thực tế
+The matrix is not a pros-and-cons scorecard. **One failing cell on data correctness can block rollback**, even if six other cells pass. State decision authority and alternatives clearly; never use “mostly green” to gamble with critical data.
 
-**Migration history không đồng nghĩa trạng thái schema đã phù hợp với rollback.** Nhiều framework có bảng theo dõi migration, nhưng các công việc ngoài framework, thao tác console, job backfill hoặc thay đổi do controller có thể không hiện đầy đủ.
+## 12. Inspecting Migration History and Actual State
 
-### 12.1. Những thông tin cần thu
+**Migration history does not prove schema state is ready for rollback.** Many frameworks maintain migration tables, yet out-of-framework jobs, console edits, backfill jobs, or controller changes may not appear completely.
 
-| Hạng mục | Câu hỏi | Nguồn có thể dùng |
+### 12.1. Information to Gather
+
+| Item | Question | Potential Source |
 |---|---|---|
-| **Migration version** | Bản migration nào đã được ghi nhận applied? | Migration tracking table/tool, deployment record |
-| **Effective schema** | Cột, type, index, constraint và procedure nào thực sự tồn tại? | Read-only metadata, catalog view |
-| **In-flight DDL** | Có index build, alter table, lock hay bước đang chờ? | Database operation/lock metrics, audit |
-| **Backfill progress** | Đã xử lý tới partition/checkpoint nào? | Job progress, checkpoint table, metrics |
-| **Version skew** | A/B đang phục vụ cùng dữ liệu không? | Runtime version labels, service discovery |
-| **Data shape** | Đã có record dùng field/enum/encoding mới? | Aggregate data profiling, mẫu được phép |
-| **External side effects** | Giao dịch đã gửi provider, event đã publish? | Outbox, transaction ledger, audit |
-| **Replication** | Replica nào đã nhận DDL/DML, lag ra sao? | Replication health/status theo DB |
-| **Backup/recovery** | Có điểm phục hồi kiểm chứng không, khôi phục sẽ mất những thay đổi nào? | Backup catalog, restore drill, RPO assessment |
+| **Migration version** | Which migration is recorded as applied? | Migration tracking table/tool, deployment record |
+| **Effective schema** | Which columns, types, indexes, constraints, and procedures actually exist? | Read-only metadata, catalog views |
+| **In-flight DDL** | Are index builds, alter tables, locks, or queued steps running? | Database operation/lock metrics, audit |
+| **Backfill progress** | Up to which partition/checkpoint has it processed? | Job progress, checkpoint table, metrics |
+| **Version skew** | Are A/B serving the same data? | Runtime version labels, service discovery |
+| **Data shape** | Do records with new fields/enums/encodings exist? | Aggregate data profiling, authorized samples |
+| **External side effects** | Transactions sent to provider, events published? | Outbox, transaction ledger, audit |
+| **Replication** | Which replicas received DDL/DML; what is lag? | DB replication health/status |
+| **Backup/recovery** | Are verified restore points available; what changes would restore lose? | Backup catalog, restore drills, RPO assessment |
 
-Ghi **thời gian, nguồn, môi trường và người kiểm tra** cho từng dữ kiện quan trọng. Nếu số đo đến trễ hoặc không có quyền truy cập, ghi rõ thay vì điền “OK” từ giả định.
+Record **time, source, environment, and verifier** for each key fact. If metrics lag or access is restricted, record that explicitly instead of filling in “OK” by assumption.
 
-### 12.2. Phân biệt migration đang chạy với migration đã hoàn tất
+### 12.2. Distinguishing Active Migration from Completed Migration
 
-Một thao tác backfill có thể đã ghi hàng triệu record rồi mới dừng vì lỗi. Việc bảng theo dõi migration chưa đánh dấu “completed” **không có nghĩa chưa có thay đổi dữ liệu**.
+A backfill may have written millions of rows before failing with an error. The migration tracking table not marking “completed” **does not mean zero data changed**.
 
-Cần biết:
-- Đơn vị xử lý (record, batch, partition, shard).
-- Checkpoint bền vững nào đã được commit.
-- Có cách phân biệt record đã chuyển và chưa chuyển không.
-- Có phải thao tác idempotent để tiếp tục an toàn không.
-- Có điều kiện khóa/đồng thời khi rollback application không.
-- Nếu tạm dừng, consumer/API nào vẫn đọc hoặc ghi dữ liệu đang chuyển?
+Determine:
+- Unit of work (record, batch, partition, shard).
+- Durable checkpoints committed.
+- Whether converted vs. unconverted records are distinguishable.
+- Whether the operation is idempotent to resume safely.
+- Locking/concurrency risks during application rollback.
+- If paused, which consumers/APIs still read or write migrating data?
 
-Một lựa chọn an toàn có thể là **giữ A/B ở trạng thái tương thích, cho job đạt checkpoint nhất quán, rồi mới chọn đường giảm thiểu**. Không tự kill migration chỉ để “freeze tất cả”.
+A safe option may be **keeping A/B compatible, letting the job reach a consistent checkpoint, and then choosing mitigation**. Never kill migrations arbitrarily just to “freeze everything.”
 
-## 13. Kiểm tra chỉ đọc: dữ liệu nào thật sự hữu ích?
+## 13. Read-Only Checks: Which Data Is Actually Useful?
 
-Mục tiêu của preflight trong incident là **thu thông tin đủ để quyết định**, không phải chạy quét toàn database gây thêm tải.
+The goal of preflight during an incident is **gathering enough facts to decide**, not running full-table scans that add load.
 
-### 13.1. Ví dụ catalog PostgreSQL — chỉ đọc
+### 13.1. PostgreSQL Catalog Example — Read-Only
 
-Các truy vấn dưới đây **minh họa cho PostgreSQL** và giả định schema public; đối chiếu phiên bản, quyền, tên bảng và chính sách trước khi dùng. Không phải mọi database cung cấp catalog tương tự.
+The queries below **illustrate PostgreSQL** assuming the `public` schema; verify version, permissions, table names, and policies before use. Not all databases offer identical catalogs.
 
 ~~~sql
--- Các cột và kiểu hiện đang tồn tại trong bảng payments.
+-- Columns and types currently existing in the payments table.
 SELECT
     column_name,
     data_type,
@@ -416,10 +417,10 @@ WHERE table_schema = 'public'
 ORDER BY ordinal_position;
 ~~~
 
-Kết quả có thể cho biết một cột bị drop/rename, type khác hoặc NOT NULL. Nhưng **không chứng minh các giá trị trong cột phù hợp với parser và business rules của A**.
+Results show if a column was dropped/renamed, changed type, or became NOT NULL. Yet they **do not prove values inside the column satisfy A’s parsers and business rules**.
 
 ~~~sql
--- Các constraint thuộc bảng payments.
+-- Constraints belonging to the payments table.
 SELECT
     conname,
     contype,
@@ -429,15 +430,15 @@ WHERE conrelid = 'public.payments'::regclass
 ORDER BY conname;
 ~~~
 
-Kiểm tra thêm index, trigger, view, stored procedure hoặc row-level security nếu code A phụ thuộc. Không dùng catalog query để thay thế phép thử hành vi nghiệp vụ.
+Also check indexes, triggers, views, stored procedures, or row-level security if code A depends on them. Never use catalog queries to replace business-behavior testing.
 
-### 13.2. Kiểm tra giá trị enum mới mà không xem dữ liệu cá nhân
+### 13.2. Checking New Enum Values Without Reading Personal Data
 
-Nếu có bảng payments và cột state, một truy vấn tổng hợp theo state có thể cho biết đã có dữ liệu mới. Trong production lưu lượng cao, dạng GROUP BY có thể đắt; ưu tiên metric/aggregate có sẵn, replica thích hợp hoặc phép lấy mẫu được DB owner chấp thuận.
+If `payments` has a `state` column, an aggregate query by state can reveal new data. In high-traffic production, `GROUP BY` scans can be expensive; prefer existing metrics/aggregates, appropriate replicas, or DB-owner-approved sampling.
 
 ~~~sql
--- Ví dụ logic trên môi trường thử hoặc tập dữ liệu giới hạn.
--- Trong production phải đánh giá chi phí query và quyền trước.
+-- Logic example for test environment or bounded dataset.
+-- In production, evaluate query cost and permissions first.
 SELECT state, COUNT(*) AS record_count
 FROM payments
 WHERE created_at >= TIMESTAMPTZ '2026-12-01 09:00:00+07'
@@ -446,52 +447,52 @@ GROUP BY state
 ORDER BY state;
 ~~~
 
-Nếu tìm thấy state chưa có trong A, đó là một **dấu hiệu chặn rollback cần xử lý**, không phải lý do tự cập nhật state về FAILED. Phải xác định nghĩa nghiệp vụ của trạng thái mới và phương án hỗ trợ.
+Finding a state absent from A is a **rollback blocker to handle**, not a reason to manually overwrite states to `FAILED`. Determine the business meaning of the new state and how to support it.
 
-### 13.3. Tránh tác động thêm khi tra cứu
+### 13.3. Avoiding Extra Impact During Lookups
 
-- Ưu tiên dashboard, metrics và metadata có sẵn trước truy vấn quét bảng lớn.
-- Không chạy DDL/DML trong giai đoạn “kiểm tra chỉ đọc”.
-- Không copy customer ID, token, số thẻ, thông tin nhận dạng hoặc nội dung tài chính ra kênh incident chung.
-- Xem tác động của COUNT, JOIN, ORDER BY trên bảng rất lớn; cần DB owner đánh giá read replica, statement timeout hoặc sampling thích hợp.
-- Khi query trả về ít hoặc không dữ liệu, kiểm tra quyền, bộ lọc, replication lag và tính đầy đủ telemetry trước khi kết luận.
-- Lưu ý chức năng database và SQL dialect khác nhau; không sao chép trực tiếp các lệnh minh họa sang MySQL, SQL Server, Oracle hoặc hệ thống NoSQL.
+- Prefer existing dashboards, metrics, and metadata before querying large tables.
+- Never run DDL/DML during “read-only checks.”
+- Never copy customer IDs, tokens, card numbers, identifiers, or financial payloads into shared incident channels.
+- Watch the cost of `COUNT`, `JOIN`, and `ORDER BY` on huge tables; have the DB owner evaluate read replicas, statement timeouts, or safe sampling.
+- When a query returns few or zero rows, verify permissions, filters, replication lag, and telemetry completeness before concluding.
+- Note database features and SQL dialect differences; do not copy illustrative commands directly to MySQL, SQL Server, Oracle, or NoSQL systems.
 
-### 13.4. Điều tra diff giữa schema S1 và S2
+### 13.4. Investigating the Diff Between Schemas S1 and S2
 
-So sánh phải dựa trên **schema phiên bản A đã chạy ổn định** với **schema thực đang có**, không so nhánh Git hiện tại với artifact chưa chắc được deploy. Những thứ cần đưa vào diff:
+Compare **the schema stable version A ran against** with the **actual live schema**, not the current Git branch against an artifact of uncertain deploy state. Include in the diff:
 
-1. Object được thêm/đổi/xóa.
-2. Data types và enum definitions.
-3. Column nullability/default và check/unique/foreign-key constraints.
-4. Trigger, view, stored procedure, database permission và policy.
-5. Migration DML đã thay đổi record.
-6. Thông tin hạ tầng, collation và cách đánh chỉ mục nếu ảnh hưởng hành vi.
-7. Phụ thuộc ngoài SQL: queue/event/cache/API.
+1. Added/altered/dropped objects.
+2. Data types and enum definitions.
+3. Column nullability/defaults and check/unique/foreign-key constraints.
+4. Triggers, views, stored procedures, database permissions, and policies.
+5. DML migrations that mutated records.
+6. Infra details, collations, and indexing if affecting behavior.
+7. Non-SQL contracts: queues/events/caches/APIs.
 
-Đừng chỉ nhìn “migration có DOWN tương ứng”. Cần kiểm tra **số liệu dữ liệu đã được tạo sau migration** và nghĩa của giá trị mới.
+Do not look solely at “migration has a corresponding DOWN.” Check **data volume created post-migration** and the meaning of new values.
 
-## 14. Compatibility test: thử đúng trạng thái sẽ tồn tại sau rollback
+## 14. Compatibility Testing: Testing the Exact Post-Rollback State
 
-Thử nghiệm có giá trị khi mô phỏng ít nhất ba thứ: **phiên bản ứng dụng A**, **schema S2** và **dữ liệu đại diện đã được B ghi**.
+Testing has value when simulating at least three elements: **application version A**, **schema S2**, and **representative data written by B**.
 
-### 14.1. Bộ kiểm thử tối thiểu
+### 14.1. Minimum Test Suite
 
-| Test | Đầu vào | Điều phải chứng minh |
+| Test | Input | What Must Be Proven |
 |---|---|---|
-| **Old reader – old data** | A + S2, record lịch sử | A vẫn đọc đúng record cũ |
-| **Old reader – new data** | A + S2, record B vừa tạo | A hiểu đầy đủ giá trị và trạng thái mới |
-| **Old writer – new schema** | A + S2, yêu cầu ghi hợp lệ | A ghi đúng, không bị constraint mới chặn |
-| **Mixed writers** | A và B cùng cập nhật đối tượng | Không lost update, trùng trạng thái hoặc vi phạm invariant |
-| **Consumer compatibility** | Consumer A đọc event B | Parse đúng, xử lý idempotent, không thất lạc |
-| **Client/server contract** | Client mới gọi API A | Endpoint, request/response và auth vẫn hợp lệ |
-| **Cache/session** | Cache hoặc session B tạo, A đọc | Không ghi sai hoặc tạo vòng lỗi |
-| **Failure/retry** | Request timeout rồi backend hoàn thành trễ | Không tạo side effect trùng và có reconciliation |
-| **Boundary values** | Enum lạ, NULL, maximum length, timezone, số lớn | Không lỗi im lặng hoặc thay giá trị sai |
+| **Old reader – old data** | A + S2, historical records | A still reads old records properly |
+| **Old reader – new data** | A + S2, records just written by B | A fully understands new values and states |
+| **Old writer – new schema** | A + S2, valid write request | A writes accurately without constraint rejections |
+| **Mixed writers** | A and B updating entities concurrently | No lost updates, duplicate states, or invariant breaches |
+| **Consumer compatibility** | Consumer A reading event B | Parses cleanly, idempotent handling, zero loss |
+| **Client/server contract** | New client calling API A | Endpoints, request/response, and auth remain valid |
+| **Cache/session** | Cache or session written by B, read by A | No bad writes or error loops |
+| **Failure/retry** | Request times out then backend completes late | No duplicate side effects and reconciliation works |
+| **Boundary values** | Unknown enum, NULL, max length, timezone, large numbers | No silent bugs or corrupted values |
 
-Không cần lập một môi trường giống hệt production với toàn bộ dữ liệu nhạy cảm; có thể sử dụng **dữ liệu tổng hợp/synthetic đã che dữ liệu nhạy cảm**, đủ đại diện cho định dạng và trạng thái rủi ro. Tuy nhiên, phải nhận diện các yếu tố production mà môi trường test không mô phỏng được.
+You do not need an exact production clone with sensitive customer records; use **sanitized/synthetic data** representing risky formats and states. Still, identify production factors the test environment cannot simulate.
 
-### 14.2. Một kịch bản test dạng Given–When–Then
+### 14.2. Given–When–Then Test Scenario
 
 ~~~text
 Given:
@@ -509,330 +510,331 @@ Then:
   or rollback must be rejected as incompatible.
 ~~~
 
-Kịch bản có thể được kiểm thử trong môi trường cô lập bằng record giả định. Nếu A không có nhánh xử lý trạng thái mới, **test phải fail và chặn rollback**, không gộp trạng thái thành một giá trị gần đúng để “đạt test”.
+This scenario can run in an isolated environment with mock records. If A lacks handling for the new state, **the test must fail and block rollback**, never coercing the state to an approximate value to “pass the test.”
 
-### 14.3. Hợp đồng tương thích phải kiểm tra cả chiều ghi
+### 14.3. Compatibility Contracts Must Test Writes Too
 
-Một số team chỉ test A có đọc được S2. Nhưng sau rollback, A tiếp tục ghi record; B, hệ thống báo cáo hoặc các consumer khác còn chạy có thể phụ thuộc trường mới. Cần test **A viết vào S2 → B/consumer mới đọc đúng**, hoặc có cơ chế bổ sung dữ liệu tương thích mà không làm sai nghiệp vụ.
+Some teams test only whether A can read S2. Yet post-rollback, A continues writing records; B, reporting systems, or other running consumers may depend on new fields. Test **A writes to S2 → B/new consumers read accurately**, or ensure compatible data enrichment without breaking business logic.
 
-### 14.4. Phân biệt test pass và mức tin cậy thực tế
+### 14.4. Distinguishing Test Pass from Real Confidence
 
-Một test pass trên 100 mẫu vẫn không chứng minh mọi giá trị production hợp lệ. Hãy nói rõ:
-- Những loại dữ liệu, state và cohort đã được thử.
-- Ràng buộc/edge cases chưa bao phủ.
-- Có khác biệt tải, khóa, phiên bản hay replication?
-- Thời gian kết quả test còn hiệu lực khi dữ liệu đang tiếp tục thay đổi?
-- Cần canary và quan sát sau rollback thế nào?
+Passing on 100 samples does not prove every production value is valid. Explicitly state:
+- Which data types, states, and cohorts were tested.
+- Uncovered constraints or edge cases.
+- Any differences in load, locking, versions, or replication.
+- How long test results stay valid as live data keeps changing.
+- What canarying and post-rollback observation are required.
 
-**Compatibility test không thay thế giám sát hậu triển khai**; nó giúp giảm rủi ro trước khi tiếp xúc người dùng.
+**Compatibility tests do not replace post-deploy monitoring**; they reduce risk before touching users.
 
-## 15. Event schema và queue: dữ liệu không chỉ nằm trong database
+## 15. Event Schemas and Queues: Data Lives Outside the Database Too
 
-Một rollback thường có tác động chậm tại hệ thống bất đồng bộ. Producer B đã gửi các message v2 vào queue, nhưng consumer A chỉ hiểu v1. Khi rollback consumer, message còn tồn có thể:
+Rollback often produces delayed effects in asynchronous systems. Producer B sent v2 messages to the queue, while consumer A only understands v1. When rolling back the consumer, remaining messages can:
 
-- Không parse được và được retry vô hạn.
-- Rơi vào DLQ, khiến luồng nghiệp vụ không hoàn tất.
-- Bị ack sai dù không xử lý được.
-- Bị xử lý bằng default không phù hợp, gây dữ liệu sai.
-- Được phát lại rồi tạo side effect trùng.
-- Bị xử lý sai thứ tự chuyển trạng thái.
+- Fail parsing and retry endlessly.
+- Land in the DLQ, leaving business flows incomplete.
+- Be wrongly acked despite failing processing.
+- Be processed with inappropriate defaults, corrupting data.
+- Be replayed and cause duplicate side effects.
+- Be processed out of state-transition order.
 
-### 15.1. Ma trận producer–consumer
+### 15.1. Producer–Consumer Matrix
 
-| Producer tạo message | Consumer A cũ | Consumer B mới |
+| Producer Creating Message | Old Consumer A | New Consumer B |
 |---|---|---|
-| **A (event v1)** | Trước đây thường hợp lệ, cần xác nhận trong S2 | B phải hỗ trợ message tồn |
-| **B (event v2)** | **Cần contract test trước rollback consumer** | Cần bảo đảm behavior theo v2 |
+| **A (event v1)** | Previously valid; verify under S2 | B must support lingering messages |
+| **B (event v2)** | **Needs contract test before rolling back consumer** | Must guarantee behavior per v2 |
 
-Đối với Avro/Protobuf, chiến lược compatibility phụ thuộc schema registry, quy tắc evolution, field numbers, required/default và producer/consumer thực tế. Thêm field mới có thể tương thích trong một số kiểu reader, nhưng **đổi ngữ nghĩa state hoặc side effect vẫn có thể phá tính đúng nghiệp vụ**, dù message parse được.
+For Avro/Protobuf, compatibility strategies depend on schema registries, evolution rules, field numbers, required/defaults, and real producers/consumers. Adding a field may be wire-compatible for some readers, yet **changing state semantics or side effects can still break business correctness** even when messages parse.
 
-### 15.2. Kiểm tra backlog trước và sau
+### 15.2. Checking Backlogs Before and After
 
-- Queue age và consumer lag ở thời điểm quyết định.
-- Tỷ lệ message theo schema version.
-- Số message in-flight, retry, DLQ, visibility timeout.
-- Có idempotency key/correlation ID để chống xử lý trùng?
-- Có thể drain tới checkpoint trước khi rollback consumer không?
-- Sau rollback, có thể xử lý lại message B và message A đúng không?
+- Queue age and consumer lag at decision time.
+- Message breakdown by schema version.
+- In-flight, retrying, DLQ counts, and visibility timeouts.
+- Availability of idempotency keys / correlation IDs against duplicate processing.
+- Feasibility of draining to a checkpoint before rolling back consumers.
+- Post-rollback ability to process both B and A messages accurately.
 
-**Không purge queue hoặc DLQ để làm chỉ số “sạch”.** Việc đó có thể mất dữ liệu nghiệp vụ, phá bằng chứng hoặc làm mất khả năng đối soát.
+**Never purge queues or DLQs to make metrics look “clean.”** That risks losing business data, destroying evidence, and breaking reconciliation.
 
-### 15.3. Outbox/inbox và giao dịch phân tán
+### 15.3. Outbox/Inbox and Distributed Transactions
 
-Nếu ứng dụng ghi database và publish event, rollback có thể gây lệch trạng thái nếu transaction và publish không đồng bộ. Các pattern như **transactional outbox**, inbox deduplication và reconciliation có thể cải thiện tính nhất quán, nhưng phải được thiết kế và kiểm chứng đúng; không phải công nghệ tự bảo đảm exactly-once side effects cho mọi hệ thống.
+If an app writes to a database and publishes events, rollback can cause state skew when transactions and publishing are unsynchronized. Patterns like **transactional outbox**, inbox deduplication, and reconciliation improve consistency, yet must be properly designed and verified; no technology guarantees exactly-once side effects automatically for every system.
 
-Đội cần tìm **nguồn sự thật và trạng thái cuối cùng đã xác nhận** trước khi replay dữ liệu.
+Find the **source of truth and last confirmed state** before replaying data.
 
-## 16. Cache, session, search index và dữ liệu dẫn xuất
+## 16. Caches, Sessions, Search Indexes, and Derived Data
 
-Không ít lỗi rollback chỉ xuất hiện khi đọc dữ liệu không nằm trong database chính.
+Many rollback bugs surface only when reading data outside the primary database.
 
-| Thành phần | Tình huống | Cách kiểm tra/giảm rủi ro |
+| Component | Scenario | Risk-Check / Mitigation |
 |---|---|---|
-| **Cache object** | B ghi object có trường mới, A deserialize lỗi | Versioned cache key, compatible decoder, TTL/invalidation có kiểm soát |
-| **Session** | B đổi format token/session, A mất khả năng xác thực | Client/session compatibility, phạm vi logout, rollback plan |
-| **Search index** | B đổi mapping hoặc tokenizer, A query index cũ | Index alias, compatibility query, reindex không làm mất kết quả |
-| **Read model** | Event B xây projection mới, A query projection cũ | Versioning, lag, khả năng rebuild và so sánh record |
-| **CDN/edge cache** | Endpoint cũ nhưng cache trả payload mới | Cache headers, purge scope, traffic confirmation |
-| **Object store** | B xuất file Parquet schema mới, batch A không đọc | File-level schema, partition version, reader test |
-| **Analytics report** | A ghi giá trị default khác gây sai báo cáo | Contract và reconciliation giữa nguồn giao dịch và báo cáo |
+| **Cache object** | B writes objects with new fields; A deserializes and fails | Versioned cache keys, compatible decoders, controlled TTL/invalidation |
+| **Session** | B alters token/session format; A fails authentication | Client/session compatibility, logout scope, rollback plan |
+| **Search index** | B changes mapping or tokenizer; A queries old index | Index aliases, compatible queries, zero-loss reindexing |
+| **Read model** | Event B builds new projection; A queries old projection | Versioning, lag, rebuild and record-comparison capability |
+| **CDN/edge cache** | Old endpoint yet cache serves new payloads | Cache headers, purge scope, traffic confirmation |
+| **Object store** | B outputs new Parquet schema; batch A fails to read | File-level schema, partition versioning, reader tests |
+| **Analytics report** | A writes different defaults causing bad reports | Contract and reconciliation between transaction source and reports |
 
-### 16.1. Cache invalidation cũng có blast radius
+### 16.1. Cache Invalidation Has a Blast Radius Too
 
-Xóa toàn bộ cache có thể làm database bị dồn tải, tăng lỗi mới. Thay vì “purge all”, cân nhắc **versioned key, selective invalidation, giới hạn tốc độ warm-up** hoặc phát hành reader tương thích. Mọi thao tác phải được kiểm tra khả năng chịu tải và hành trình thực.
+Clearing the entire cache can slam the database with traffic and trigger new errors. Instead of “purge all,” consider **versioned keys, selective invalidation, warm-up rate limiting**, or shipping a compatible reader. Verify load capacity and actual journeys for every action.
 
-### 16.2. Các state không nhìn thấy trong smoke test
+### 16.2. States Invisible in Smoke Tests
 
-Smoke test sau rollback có thể sử dụng tài khoản mới, chưa có session vB hoặc object cache mới. Cần thêm kiểm tra **người dùng có session đang mở, giao dịch dang dở, tài khoản cũ và tenant có dữ liệu mới**, trong phạm vi quyền và bảo mật cho phép.
+Post-rollback smoke tests often use fresh accounts lacking vB sessions or new cache entries. Also test **users with active sessions, in-flight transactions, older accounts, and tenants holding new data**, within permission and security boundaries.
 
-## 17. Tính đúng giao dịch, idempotency và nghĩa vụ nghiệp vụ
+## 17. Transaction Correctness, Idempotency, and Business Obligations
 
-Giả sử client nhận timeout khi gọi payment provider, nhưng provider đã ghi thành công. Nếu rollback code về phiên bản A có nhánh retry khác, A có thể thử lại thanh toán và tạo tác dụng phụ trùng.
+Suppose a client times out calling the payment provider, while the provider recorded success. Rolling back code to version A with different retry logic could make A retry payment and cause duplicate side effects.
 
-### 17.1. Phân biệt trạng thái HTTP với trạng thái nghiệp vụ
+### 17.1. Distinguishing HTTP Status from Business State
 
-| Tín hiệu | Có thể kết luận? | Không thể kết luận |
+| Signal | What Can Be Concluded? | What Cannot Be Concluded |
 |---|---|---|
-| Client timeout | Client không nhận được kết quả trong thời gian định nghĩa | Provider chắc chắn chưa xử lý |
-| Backend trả HTTP 200 | Đường HTTP trả về thành công theo mã giao thức | Giao dịch được hạch toán đúng ở mọi hệ thống |
-| Message được ack | Consumer đã xác nhận message theo protocol | Side effect đã hoàn tất và không trùng |
-| SLI checkout phục hồi | Các giao dịch mới đạt tiêu chí quan sát | Mọi giao dịch cũ trong incident đã được đối soát |
-| Rollback CI/CD succeeded | Pipeline đạt trạng thái triển khai mong muốn | Dữ liệu không có sai lệch hoặc mất thông tin |
+| Client timeout | Client did not receive a result within its defined window | Provider definitely did not process |
+| Backend returns HTTP 200 | HTTP path returned protocol success | Transaction was accounted accurately across all systems |
+| Message acked | Consumer acknowledged message per protocol | Side effect completed without duplicates |
+| Checkout SLI recovers | New transactions meet observation criteria | All prior incident transactions are reconciled |
+| CI/CD rollback succeeded | Pipeline reached desired deploy state | Data has no skew or information loss |
 
-### 17.2. Các invariant nghiệp vụ
+### 17.2. Business Invariants
 
-Ví dụ có thể đặt invariant:
-- Mỗi **business order ID** không được thu tiền nhiều hơn số tiền được phép.
-- Cặp **transaction ID + provider reference** phải đối soát được tới trạng thái cuối.
-- Tổng tiền tính bằng decimal/minor units đúng quy ước, không làm tròn sai.
-- Không chuyển từ PAID về FAILED chỉ vì một API đọc chậm.
-- Không phát cùng một lệnh shipment hai lần cho một sự kiện nghiệp vụ.
-- Bản ghi pending/unknown phải được giữ và có owner để đối soát, không tự xóa.
+Example invariants include:
+- Each **business order ID** must never be charged more than authorized.
+- Every **transaction ID + provider reference** pair reconciles to a final state.
+- Monetary totals use proper decimal/minor-unit rules without rounding errors.
+- Never transition from `PAID` back to `FAILED` simply because a read API was slow.
+- Never issue the same shipment command twice for one business event.
+- Pending/unknown records must be retained with an owner for reconciliation, never auto-deleted.
 
-Đây là ví dụ; quy tắc thật phải do domain owner xác nhận. **Tính đúng thường quan trọng hơn việc làm đẹp tỷ lệ lỗi**.
+These are examples; real rules belong to domain owners. **Correctness usually matters more than prettifying error rates**.
 
-### 17.3. Cơ chế đối soát an toàn
+### 17.3. Safe Reconciliation Mechanism
 
-Một quy trình đối soát thường cần:
-1. Định danh sự kiện nghiệp vụ và trạng thái nội bộ.
-2. Truy vấn nguồn trạng thái có thẩm quyền theo quyền và chính sách.
-3. Xử lý khác biệt theo quy tắc đã thử; phân loại ca không tự động xử lý.
-4. Ghi audit mọi lần sửa hoặc bồi hoàn.
-5. Không replay mù những giao dịch unknown.
-6. Thông báo support/khách hàng theo kết quả xác minh.
+A reconciliation process generally requires:
+1. Identifying the business event and internal state.
+2. Querying the authoritative state source per authority and policy.
+3. Resolving discrepancies by tested rules; classifying cases needing manual handling.
+4. Auditing every adjustment or refund.
+5. Never blindly replaying unknown transactions.
+6. Updating support/customers per verified outcomes.
 
-Các bước thay đổi dữ liệu thật cần runbook chuyên biệt; bài học này không đề xuất sửa trực tiếp record production.
+Live data repairs need dedicated runbooks; this lesson does not advocate editing production records directly.
 
-## 18. Backup, PITR, replication, RPO và lựa chọn phục hồi
+## 18. Backups, PITR, Replication, RPO, and Recovery Choices
 
-Khi rollback code không an toàn, người trực đôi khi đề xuất **restore dữ liệu về trước migration**. Đây là quyết định lớn hơn nhiều và không thể coi như “undo”.
+When code rollback is unsafe, responders sometimes propose **restoring data to before the migration**. This is a much heavier decision and cannot be treated as an “undo.”
 
-### 18.1. Những câu hỏi bắt buộc trước khi phục hồi dữ liệu
+### 18.1. Mandatory Questions Before Restoring Data
 
-- Backup hoặc point-in-time recovery (PITR) có tồn tại và **đã kiểm tra khả năng khôi phục**?
-- Điểm phục hồi cụ thể ở đâu so với những giao dịch hợp lệ sau đó?
-- **RPO thực** là bao nhiêu dữ liệu có thể mất; có chấp nhận được theo nghĩa vụ?
-- **RTO thực** bao lâu; restore có giúp giảm tác động hơn các phương án khác không?
-- Có replication lag hoặc vùng phụ chưa nhận đủ dữ liệu?
-- Nếu khôi phục database về quá khứ, queue/outbox/provider và hệ thống ngoài còn chứa event tương ứng với tương lai?
-- Có thể reconcile/replay các giao dịch hợp lệ **không trùng** không?
-- Đã xác định nguồn ghi duy nhất, chống **split-brain** và điều kiện mở ghi trở lại?
+- Do backups or point-in-time recovery (PITR) exist, and has **restorability been tested**?
+- Where is the exact recovery point relative to valid transactions recorded afterward?
+- What is the **actual RPO** (how much data could be lost), and is it acceptable under obligations?
+- What is the **actual RTO**, and does restore reduce impact better than alternatives?
+- Is there replication lag or a secondary region missing data?
+- If the database rewinds to the past, do queues/outboxes/providers/external systems still hold events from the future?
+- Can valid transactions be reconciled/replayed **without duplication**?
+- Have a single write source, **split-brain** prevention, and write-reopening conditions been established?
 
-Không dùng restore để chữa một thay đổi schema cục bộ nếu điều đó làm mất các giao dịch quan trọng mà không có biện pháp bù đắp được chấp thuận.
+Never use restore to fix a localized schema change if it wipes out critical transactions without approved compensation.
 
-### 18.2. Backup schema khác backup dữ liệu
+### 18.2. Schema Backup Differs from Data Backup
 
-Lưu migration file hoặc schema dump không bảo đảm dữ liệu quay về an toàn. Nếu script chuyển đổi mất thông tin hoặc bản ghi mới đã được phát sang provider, phục hồi schema đơn thuần không giúp tái tạo trạng thái nghiệp vụ.
+Saving migration files or schema dumps does not guarantee safe data return. If conversion scripts lost data or new records reached providers, restoring schema alone cannot rebuild business state.
 
-Một bản backup đầy đủ cũng có thể **đúng tại thời điểm backup nhưng không đủ mới** với giao dịch sau đó. Cần Data Owner, business owner và những thẩm quyền liên quan đánh giá rủi ro thay vì suy luận từ sự tồn tại của file backup.
+Even a full backup can be **consistent at backup time yet stale** relative to subsequent transactions. Data Owners, business owners, and relevant authorities must assess risk rather than inferring safety from a backup file’s existence.
 
-### 18.3. Không trộn nhầm RTO với ETA
+### 18.3. Never Confuse RTO with ETA
 
-RTO là **mục tiêu kế hoạch khôi phục**, không phải ETA bảo đảm incident sẽ kết thúc. Khi chưa có kiểm chứng, communications lead nên công bố trạng thái và mốc cập nhật tiếp, không hứa “sẽ xong trước RTO” chỉ vì tài liệu ghi mục tiêu ấy.
+RTO is a **recovery planning target**, not a guaranteed incident-end ETA. Without verification, the communications lead should share status and the next update time rather than promising “it will finish within RTO” just because documentation lists that goal.
 
-## 19. Cây quyết định khi rollback bị chặn bởi tương thích
+## 19. Decision Tree When Rollback Is Blocked by Compatibility
 
 ~~~mermaid
 flowchart TD
-    A["Incident: đề xuất rollback ứng dụng A"] --> B["Xác định schema S2, dữ liệu B đã ghi và in-flight work"]
-    B --> C{"A đọc/ghi đúng S2 + dữ liệu hiện tại?"}
-    C -- "Đã kiểm chứng" --> D["Kiểm tra event/API/cache, side effects, quyền và canary"]
-    C -- "Không hoặc chưa biết điều bắt buộc" --> E["Chặn rollback hiện tại; bảo vệ người dùng và dữ liệu"]
-    D --> F{"Các cổng an toàn còn lại đạt?"}
-    F -- "Có" --> G["Rollback có kiểm soát với expected signal và stop condition"]
-    F -- "Không" --> E
-    E --> H{"Có mitigation ít rủi ro hơn?"}
-    H -- "Có" --> I["Pause promotion, flag-off, read-only/degrade hoặc cô lập traffic"]
-    H -- "Chưa" --> J["Gọi Data Owner/SME; hạn chế side effects và thu evidence thiết yếu"]
-    I --> K["Đánh giá fix-forward/adapter/compatibility bridge"]
+    A["Incident: App A rollback proposed"] --> B["Identify schema S2, B-written data, and in-flight work"]
+    B --> C{"Does A read/write S2 + current data accurately?"}
+    C -- "Verified" --> D["Check event/API/cache, side effects, authority, and canary"]
+    C -- "No or critical unknown" --> E["Block current rollback; protect users and data"]
+    D --> F{"Do remaining safety gates pass?"}
+    F -- "Yes" --> G["Controlled rollback with expected signals and stop conditions"]
+    F -- "No" --> E
+    E --> H{"Is there a lower-risk mitigation?"}
+    H -- "Yes" --> I["Pause promotion, flag-off, read-only/degrade, or isolate traffic"]
+    H -- "Not yet" --> J["Engage Data Owner/SME; curb side effects and gather key evidence"]
+    I --> K["Evaluate fix-forward/adapter/compatibility bridge"]
     J --> K
-    K --> L["Test, canary, giám sát dữ liệu và SLI"]
-    G --> M["Xác minh người dùng, data integrity, backlog và ổn định"]
+    K --> L["Test, canary, monitor data and SLIs"]
+    G --> M["Verify users, data integrity, backlog, and stability"]
     L --> M
-    M --> N{"Đạt restored scope?"}
-    N -- "Không" --> E
-    N -- "Có" --> O["Ghi phạm vi restored và owner đối soát tồn đọng"]
+    M --> N{"Restored scope met?"}
+    N -- "No" --> E
+    N -- "Yes" --> O["Log restored scope and backlog reconciliation owner"]
 ~~~
 
-Cây quyết định cho thấy **không có lựa chọn bắt buộc giữa “rollback bằng mọi giá” và “đợi hotfix hoàn hảo”**. Có thể giới hạn ảnh hưởng trước, giữ dữ liệu, rồi phát hành một compatibility bridge hoặc fix-forward qua canary.
+The decision tree shows **there is no forced choice between “roll back at any cost” and “wait for a perfect hotfix.”** You can bound impact first, preserve data, and then ship a compatibility bridge or fix-forward via canary.
 
-### 19.1. Các phương án khi rollback không đạt safety gate
+### 19.1. Options When Rollback Fails the Safety Gate
 
-| Phương án | Khi nào hữu ích | Rủi ro cần kiểm |
+| Option | When Useful | Risks to Check |
 |---|---|---|
-| **Pause promotion** | Bản lỗi chưa phủ toàn bộ | Người dùng đã nhận bản vẫn có thể lỗi |
-| **Flag-off** | Một nhánh có thể cô lập mà không phá state | Side effects đã xảy ra, cache/TTL, targeting |
-| **Read-only/degraded mode** | Nguy cơ ghi sai lớn hơn chi phí tạm dừng một luồng | Ảnh hưởng chức năng và backlog, hướng dẫn người dùng |
-| **Compatibility adapter** | Có thể hỗ trợ format cũ/mới mà không mất nghĩa | Độ tin cậy bản vá, test state machine và side effects |
-| **Fix-forward** | Bản mới giữ schema cần thiết, lỗi logic sửa được | Review/test/rollout và khả năng tạo regression |
-| **Controlled data migration/repair** | Có thủ tục chuyển dữ liệu an toàn, bảo toàn thông tin | Audit, reversibility, tính đúng, thời gian, thẩm quyền |
-| **Traffic shift** | Một thành phần/vùng có khả năng phục vụ đúng và đủ capacity | Replication, session, routing, source of truth |
-| **Restore/PITR** | Mất/hỏng dữ liệu lớn, phương án khác không đáp ứng | RPO, reconciliation, mất dữ liệu hợp lệ, split-brain |
+| **Pause promotion** | Faulty version has not reached 100% | Already-exposed users may still fail |
+| **Flag-off** | A branch can be isolated without breaking state | Past side effects, cache/TTL, targeting |
+| **Read-only/degraded mode** | Bad-write risk outweighs halting a flow | Feature loss and backlog; user guidance |
+| **Compatibility adapter** | Supports old/new formats without losing meaning | Patch confidence, state-machine and side-effect tests |
+| **Fix-forward** | New version preserves needed schema; logic bug fixable | Review/test/rollout and regression potential |
+| **Controlled data migration/repair** | Safe data-conversion procedure preserving info | Audit, reversibility, correctness, duration, authority |
+| **Traffic shift** | Another component/region can serve accurately with capacity | Replication, sessions, routing, source of truth |
+| **Restore/PITR** | Major data loss/corruption where alternatives fail | RPO, reconciliation, lost valid data, split-brain |
 
-**Không tự sửa dữ liệu để ép rollback “đủ điều kiện”.** Những phương án chuyển đổi dữ liệu phải được thiết kế/test và có thẩm quyền.
+**Never hack data just to force rollback to “qualify.”** Data transformations must be engineered, tested, and authorized.
 
-## 20. Case study chính: trạng thái thanh toán mới chặn rollback
+## 20. Primary Case Study: New Payment State Blocks Rollback
 
-**Bối cảnh giả định:** Nền tảng bán hàng triển khai checkout B; phiên bản A chỉ biết trạng thái thanh toán PAID/FAILED. B bổ sung PENDING_REVIEW để ghi nhận giao dịch provider đang xử lý. Database schema S2 chấp nhận trạng thái mới và B bắt đầu ghi. B có bug timeout gây lỗi giao dịch trong một số tình huống tải.
+**Hypothetical context:** an e-commerce platform deploys checkout B; version A only understands `PAID`/`FAILED`. B adds `PENDING_REVIEW` to record provider-processing transactions. Database schema S2 accepts the new state and B starts writing it. B contains a timeout bug causing transaction failures under certain load conditions.
 
-### 20.1. Timeline minh họa
+### 20.1. Illustrative Timeline
 
-| Giờ (UTC+7) | Sự kiện và bằng chứng | Quyết định |
+| Time (UTC+7) | Events and Evidence | Decision |
 |---|---|---|
-| **09:00** | Expand schema S2 được xác nhận applied | Chưa thể kết luận A tương thích |
-| **09:04** | Checkout B bắt đầu canary 10% | Theo dõi version và cohort |
-| **09:08** | B tạo payment record đầu tiên PENDING_REVIEW | Dữ liệu B mới đã tồn tại |
-| **09:12** | Checkout SLI canary giảm, timeout tăng | Xác minh impact và SEV theo chính sách |
-| **09:15** | On-call mở incident, IC phân technical/data roles | Tạm dừng mở rộng và ghi timeline |
-| **09:17** | Release owner đề xuất rollback A | Bắt đầu compatibility gate |
-| **09:20** | Reader test xác nhận A từ chối PENDING_REVIEW | **Rollback chưa an toàn** |
-| **09:23** | Data Owner xác định có 47 giao dịch pending/unknown | Cấm replay mù, mở công việc đối soát |
-| **09:26** | Feature flag tắt retry rủi ro theo runbook đã kiểm chứng | Mitigation tạm, vẫn theo dõi cohort |
-| **09:31** | Lỗi mới giảm; còn một số giao dịch không hoàn tất | Chưa restored |
-| **09:41** | SME đưa compatibility fix B.1 và test state machine/idempotency | Fix-forward qua review/canary |
-| **09:49** | B.1 canary chạy thử với data S2 và payload PENDING_REVIEW | Bắt đầu xác minh người dùng |
-| **10:02** | Các nhóm giao dịch mới đạt tiêu chí ổn định | IC xác nhận restored cho luồng mới |
-| **10:15** | 47 giao dịch cũ có owner và kế hoạch đối soát | Hậu quả vẫn đang follow-up |
-| **Sau đó** | Postmortem và kiểm thử rollback A với dữ liệu B | Cải tiến lâu dài |
+| **09:00** | Expand schema S2 confirmed applied | Cannot yet conclude A is compatible |
+| **09:04** | Checkout B starts 10% canary | Monitor version and cohort |
+| **09:08** | B writes first `PENDING_REVIEW` payment record | New B data now exists |
+| **09:12** | Checkout canary SLI drops, timeouts rise | Confirm impact and SEV per policy |
+| **09:15** | On-call opens incident; IC assigns technical/data roles | Pause expansion and log timeline |
+| **09:17** | Release owner proposes rolling back to A | Begin compatibility gate |
+| **09:20** | Reader test confirms A rejects `PENDING_REVIEW` | **Rollback unsafe** |
+| **09:23** | Data Owner finds 47 pending/unknown transactions | Ban blind replay; open reconciliation task |
+| **09:26** | Feature flag disables risky retry per verified runbook | Interim mitigation; keep watching cohort |
+| **09:31** | New errors drop; some transactions still fail to complete | Not yet restored |
+| **09:41** | SME supplies compatibility fix B.1 and tests state machine/idempotency | Fix-forward via review/canary |
+| **09:49** | B.1 canary runs against S2 data and `PENDING_REVIEW` payloads | Begin user verification |
+| **10:02** | New transaction cohorts pass stability criteria | IC confirms restored for new flows |
+| **10:15** | 47 older transactions have owner and reconciliation plan | Aftermath still in follow-up |
+| **Afterward** | Postmortem and rollback testing of A against B data | Long-term improvement |
 
-Mọi thời điểm, con số và phiên bản chỉ phục vụ học tập. Không có khẳng định rằng đây là sự cố thật.
+All timestamps, numbers, and versions serve learning only. No claim is made that this is a real incident.
 
-### 20.2. Phân tích quyết định ở 09:17
+### 20.2. Analyzing the 09:17 Decision
 
-**Bằng chứng ủng hộ rollback:** A từng chạy tốt, artifact sẵn có, deploy nhanh.
+**Evidence favoring rollback:** A ran fine previously, artifact exists, deploy is fast.
 
-**Bằng chứng thiếu:** A có hiểu PENDING_REVIEW không? A có thể ghi trạng thái đúng vào S2 không? Các consumer khác có phụ thuộc state mới không? Một số giao dịch đã được provider hoàn tất nhưng client timeout chưa?
+**Missing evidence:** Does A understand `PENDING_REVIEW`? Can A write valid states to S2? Do other consumers depend on the new state? Were some transactions finished by the provider despite client timeouts?
 
-**Rủi ro nếu rollback mù:** A có thể gán unknown thành FAILED và tự thử thanh toán lại, khiến người dùng bị thu trùng, hoặc không ghi nhận kết quả provider.
+**Risk of blind rollback:** A could treat unknown as `FAILED` and auto-retry payment, double-charging users or failing to record provider outcomes.
 
-**Kết luận:** tạm chặn rollback tới khi test/đánh giá data compatibility đủ điều kiện. Không vì A từng chạy thành công mà bỏ qua dữ liệu mới.
+**Conclusion:** block rollback until data compatibility tests/assessments qualify. Never ignore new data just because A worked previously.
 
-### 20.3. Phân tích quyết định ở 09:26
+### 20.3. Analyzing the 09:26 Decision
 
-Dừng retry qua flag được chọn vì **giới hạn tác hại mới** và không cần đổi schema, nhưng vẫn phải kiểm tra:
-- Flag có tác dụng phụ gì khi tắt.
-- Cache/TTL khiến phạm vi nào chưa nhận thay đổi.
-- Transaction states pending được giữ và đối soát.
-- SLI và số giao dịch mới có cải thiện không.
-- Có làm backlog tăng quá mức hoặc gây chậm khác không.
+Stopping retries via flag was chosen because it **limits new harm** without schema changes, yet you must still check:
+- Side effects when turning off the flag.
+- Which scopes lack the change due to cache/TTL.
+- That pending transaction states stay preserved and reconciled.
+- Whether SLIs and new transaction counts improve.
+- Whether backlogs grow excessively or cause other slowdowns.
 
-Một mitigation hợp lý không cần biết toàn bộ root cause, nhưng phải có **bằng chứng an toàn và kết quả dự kiến**.
+Valid mitigation does not require knowing complete root cause, yet it requires **safety evidence and expected outcomes**.
 
-### 20.4. Vì sao phục hồi luồng mới chưa có nghĩa mọi dữ liệu đều phục hồi?
+### 20.4. Why Recovering New Flows Does Not Mean All Data Recovered
 
-Sau B.1, giao dịch mới có thể đạt SLI, nhưng 47 giao dịch trước đó vẫn cần đối soát với provider và hỗ trợ khách hàng. IC có thể công bố **dịch vụ mới restored theo phạm vi được xác minh** và giao Data Owner/Payment Operations chịu trách nhiệm hậu quả cũ. Không nói “toàn bộ giao dịch đã xử lý xong” khi chưa có bằng chứng.
+Post-B.1, new transactions may pass SLIs, yet the 47 earlier transactions still need provider reconciliation and customer support. The IC can declare **new service restored within verified scope** while assigning Data Owner/Payment Operations to the older aftermath. Never say “all transactions handled” without evidence.
 
-## 21. Tình huống đối chiếu: schema expand tương thích, rollback được phép
+## 21. Contrasting Scenario: Compatible Expand Schema Permits Rollback
 
-Giả sử release B chỉ **thêm** cột optional promo_source vào bảng orders. Cột cũ vẫn giữ nguyên; không có new enum, không đổi constraint, không có job dữ liệu, và test xác nhận:
+Suppose release B only **adds** an optional `promo_source` column to `orders`. Old columns remain intact; no new enums, no constraint shifts, no data jobs, and tests confirm:
 
-- A đọc đúng mọi bản ghi B vừa tạo.
-- A ghi record mới vào S2 mà không làm sai bất biến.
-- Client và queue payload không đổi theo đường ảnh hưởng.
-- Cache/session không có format mới.
-- Data Owner xác nhận không có side effect chưa rõ cần ngăn trước rollback.
-- Artifact A và runbook rollback đã được diễn tập.
+- A accurately reads every record B just created.
+- A writes new records to S2 without breaking invariants.
+- Client and queue payloads remain unchanged on affected paths.
+- Caches/sessions hold no new format.
+- Data Owner confirms zero unclear side effects needing containment pre-rollback.
+- Artifact A and the rollback runbook are drilled.
 
-Nếu B bị lỗi logic tính toán nhưng A trước đó xử lý đúng, rollback có thể là **phương án giảm thiểu nhanh và an toàn hơn** phát hành hotfix chưa test. Sau rollback vẫn cần đo runtime, SLI, traffic, dữ liệu và các luồng hiếm. **Một cột nullable mới không tự đảm bảo an toàn** nếu ngữ nghĩa nghiệp vụ có thay đổi ở nơi khác; kết luận trên phụ thuộc những điều kiện đã nêu.
+If B has a calculation bug while A handled it accurately before, rollback may be a **faster and safer mitigation** than shipping an untested hotfix. Post-rollback, still measure runtime, SLIs, traffic, data, and rare flows. **A single nullable column does not automatically guarantee safety** if business semantics changed elsewhere; the conclusion above rests on all stated conditions.
 
-### 21.1. Điều kiện làm thay đổi kết luận
+### 21.1. Conditions That Change the Conclusion
 
-Nếu sau đó phát hiện cột optional đã trở thành nguồn quyết định tính khuyến mãi và A bỏ qua nó, có thể xuất hiện lỗi nghiệp vụ. Khi có bằng chứng mới, phải cập nhật compatibility matrix và phương án. **Quyết định tốt là quyết định được kiểm chứng và sửa theo dữ kiện**, không phải luôn kiên định với lựa chọn ban đầu.
+If you later discover the optional column became a source for deciding promotion eligibility and A ignores it, business errors may occur. When new evidence arrives, update the compatibility matrix and course of action. **A good decision is one verified and updated against facts**, not stubborn adherence to the initial choice.
 
-## 22. SLI/SLO, data invariants và bằng chứng xác minh khôi phục
+## 22. SLIs/SLOs, Data Invariants, and Recovery Verification Evidence
 
-Sau rollback hoặc fix-forward, phải kiểm tra cả **chất lượng phục vụ hiện tại** lẫn **độ đúng của dữ liệu**.
+After rollback or fix-forward, check both **current service quality** and **data accuracy**.
 
-| Lớp xác minh | Bằng chứng | Điều nó không thay thế |
+| Verification Layer | Evidence | What It Does Not Replace |
 |---|---|---|
-| **Runtime** | Image digest/version, config revision, schema thực, migration state | Không chứng minh nghiệp vụ đúng |
-| **Traffic** | Request volume, ingress/client telemetry theo vùng, cohort | Không kết luận chỉ từ tỷ lệ lỗi của backend |
-| **SLI hành trình** | Good/bad giao dịch hợp lệ, latency, success SLI | Không bao phủ tất cả dữ liệu lịch sử |
-| **Business invariants** | Không trùng thanh toán, state transitions hợp lệ, totals khớp | Không tự xác minh các phụ thuộc khác |
-| **Asynchronous** | Queue lag, DLQ, outbox, retries, pending | Không chứng minh API khách hàng hoạt động |
-| **Data quality** | Mismatch count, null/default bất thường, backfill checkpoint | Không thay thế audit nguồn ngoài |
-| **User-facing** | Synthetic end-to-end, support tickets, các nhóm người dùng đặc biệt | Không chỉ dựa vào một tài khoản thử |
-| **Stability window** | Thời gian quan sát qua TTL, batch, cache, retry | Không có một số phút phổ quát |
-| **Outstanding issues** | Owner đối soát và hạn xử lý rõ | Không được tuyên bố mọi hậu quả đã xong |
+| **Runtime** | Image digest/version, config revision, actual schema, migration state | Does not prove business logic works |
+| **Traffic** | Request volume, ingress/client telemetry by region, cohort | Cannot conclude from backend error rate alone |
+| **Journey SLI** | Valid good/bad transactions, latency, success SLI | Does not cover all historical data |
+| **Business invariants** | Zero duplicate charges, valid state transitions, matching totals | Does not auto-verify other dependencies |
+| **Asynchronous** | Queue lag, DLQ, outbox, retries, pending | Does not prove customer APIs work |
+| **Data quality** | Mismatch counts, unusual nulls/defaults, backfill checkpoints | Does not replace external source audits |
+| **User-facing** | Synthetic end-to-end, support tickets, special user groups | Not based on a single test account |
+| **Stability window** | Observation across TTL, batch, cache, retry | No universal minute count |
+| **Outstanding issues** | Clear reconciliation owner and deadline | Cannot claim all aftermath resolved |
 
-### 22.1. Lưu ý về SLO rolling
+### 22.1. Note on Rolling SLOs
 
-Nếu dịch vụ đã phục hồi hiện tại nhưng SLO 30 ngày còn thấp do sự cố trước đó, không nên tự kết luận incident hiện vẫn đang hoạt động. Ngược lại, SLO 30 ngày còn đạt không chứng minh một tenant hiện tại không bị ảnh hưởng. **Đánh giá trạng thái restored phải theo tín hiệu hiện tại, đúng phân đoạn và điều kiện dữ liệu**.
+If the service has recovered now while the 30-day SLO remains low from an earlier outage, do not assume the current incident is still active. Conversely, a passing 30-day SLO does not prove a specific tenant is unaffected right now. **Assess restored status using current signals, exact segments, and data conditions**.
 
-### 22.2. Các tiêu chí kiểm tra dữ liệu cụ thể
+### 22.2. Concrete Data Verification Criteria
 
-Có thể dùng những phép đo đã được định nghĩa và được quyền:
-- Số giao dịch ở trạng thái unknown chưa có owner.
-- Tỷ lệ record bị lỗi parse do enum mới.
-- Số lần phát hiện chuyển trạng thái bất hợp lệ.
-- Số payment provider reference không khớp internal ledger.
-- Số event trong DLQ theo schema version.
-- Tình trạng backfill hoàn tất ở những partition đã chọn.
-- Độ lệch read/write hoặc dual-write mismatch theo điều kiện đã duyệt.
+Use defined, authorized metrics such as:
+- Count of unknown-state transactions lacking an owner.
+- Rate of record parsing errors from new enums.
+- Count of detected invalid state transitions.
+- Count of payment provider references mismatching internal ledgers.
+- Event counts in DLQ by schema version.
+- Backfill completion status across selected partitions.
+- Read/write or dual-write mismatch rates under approved checks.
 
-Không công bố kết quả “0 mismatch” nếu phép kiểm tra chỉ khảo sát một phần dữ liệu; phải nêu **phạm vi, mẫu và độ tin cậy**.
-## 23. Incident Command và phân vai kiểm chứng dữ liệu
+Never announce “0 mismatches” if checks only inspected a subset of data; state **scope, sample, and confidence**.
 
-Khi rollback cần đánh giá schema/data, một mình release engineer không thể đại diện cho tất cả rủi ro. Cần phân vai theo chuyên môn và thẩm quyền, nhưng tránh tạo vòng phê duyệt quá dài khiến người dùng tiếp tục chịu hại.
+## 23. Incident Command and Role Split for Data Verification
 
-| Vai trò | Trách nhiệm |
+When rollback needs schema/data evaluation, a release engineer alone cannot represent every risk. Split roles by expertise and authority, while avoiding endless approval loops that prolong user harm.
+
+| Role | Responsibility |
 |---|---|
-| **Incident Commander (IC)** | Tập trung vào tác động người dùng, phân SEV, điều phối quyết định, mốc đánh giá lại và trạng thái chung |
-| **Technical/Operations Lead** | Tổng hợp giả thuyết, so sánh rollback/fix-forward/mitigation, giữ một kế hoạch thao tác, expected signals và stop conditions |
-| **Release Owner** | Xác minh artifact A/B, rollout exposure, pipeline, migration liên quan, thời gian hiệu lực và rollback mechanism |
-| **Data Owner/DBA** | Đánh giá schema thực, dữ liệu B đã ghi, constraint, migration checkpoint, idempotency, backup và replication |
-| **Domain SME** | Giải thích state machine, hợp đồng nghiệp vụ, nghĩa của enum/field, external side effects |
-| **Queue/Platform Owner** | Kiểm tra event schema, consumer version, queue/DLQ, cache, IAM, GitOps/IaC và observed state |
-| **Change/Security Authority** | Phê duyệt theo chính sách khi có thao tác khẩn, dữ liệu nhạy cảm hoặc rủi ro an ninh |
-| **Communications Lead** | Truyền thông tác động và điều đã xác minh, tránh ETA không chắc chắn, đưa hướng dẫn an toàn |
-| **Support/Business Liaison** | Bằng chứng từ khách hàng, giao dịch pending, mức ảnh hưởng nghiệp vụ và việc theo dõi sau incident |
-| **Scribe** | Ghi timeline, fact/hypothesis/unknown, compatibility verdict, người chịu trách nhiệm và quyết định sau kiểm chứng |
+| **Incident Commander (IC)** | Focuses on user impact, SEV tier, coordinating decisions, reassessment milestones, and overall status |
+| **Technical/Operations Lead** | Synthesizes hypotheses, compares rollback/fix-forward/mitigation, maintains one action plan, expected signals, and stop conditions |
+| **Release Owner** | Verifies artifacts A/B, rollout exposure, pipelines, related migrations, effective times, and rollback mechanism |
+| **Data Owner/DBA** | Evaluates actual schema, B-written data, constraints, migration checkpoints, idempotency, backups, and replication |
+| **Domain SME** | Explains state machines, business contracts, enum/field meanings, and external side effects |
+| **Queue/Platform Owner** | Checks event schemas, consumer versions, queues/DLQs, caches, IAM, GitOps/IaC, and observed state |
+| **Change/Security Authority** | Approves per policy for emergency, sensitive-data, or security-risk operations |
+| **Communications Lead** | Shares verified impact and actions; avoids uncertain ETAs; provides safety guidance |
+| **Support/Business Liaison** | Customer evidence, pending transactions, business impact level, and post-incident tracking |
+| **Scribe** | Logs timeline, facts/hypotheses/unknowns, compatibility verdict, owners, and post-check decisions |
 
-Một đội nhỏ có thể kiêm nhiệm, nhưng phải rõ **ai được phép chạy migration/rollback, ai xác nhận độ đúng dữ liệu, ai công bố restored**. IC không tự có quyền thay đổi hoặc xóa dữ liệu chỉ vì incident SEV1.
+A small team may double up on roles, yet **who may run migrations/rollbacks, who certifies data accuracy, and who declares restored must be clear**. The IC does not inherently have authority to alter or delete data simply because an incident is SEV1.
 
-### 23.1. Nhịp quyết định ngắn, không biến bridge thành cuộc họp vô tận
+### 23.1. Short Decision Cadence Without Endless Bridge Meetings
 
-IC có thể yêu cầu các bên trả lời ngắn:
+The IC can ask parties for brief answers:
 
-1. **Impact:** người dùng và dữ liệu đang ra sao, có tiếp tục lan không?
-2. **Rollback candidate:** artifact cũ nào, runtime/schema hiện tại là gì?
-3. **Blockers:** tương thích đọc/ghi, state mới, queue, provider hay migration còn thiếu gì?
-4. **Evidence path:** phép kiểm tra nào có thể trả lời blocker trong thời gian ngắn?
-5. **Interim mitigation:** có thể giảm tác hại bằng flag-off, pause promotion, read-only hoặc cô lập traffic không?
-6. **Decision:** ai làm gì, theo thẩm quyền nào, expected signal và stop condition?
-7. **Next checkpoint:** khi nào đánh giá lại nếu kết quả không đạt hoặc bằng chứng đổi?
+1. **Impact:** how are users and data faring; is impact spreading?
+2. **Rollback candidate:** which old artifact, what current runtime/schema?
+3. **Blockers:** what is missing across read/write compatibility, new states, queues, providers, or migrations?
+4. **Evidence path:** which quick check resolves the blocker?
+5. **Interim mitigation:** can flag-off, pause promotion, read-only, or traffic isolation cut harm?
+6. **Decision:** who does what, under whose authority, with what expected signal and stop condition?
+7. **Next checkpoint:** when to reassess if outcomes miss or evidence changes?
 
-Câu hỏi “có rollback không?” cần câu trả lời **theo trạng thái**: *được phép*, *bị chặn vì đã chứng minh không tương thích*, *chưa đủ bằng chứng cho điều kiện bắt buộc*, hoặc *không còn là phương án hiệu quả nhất*. Tránh câu “chắc là được” không có nguồn.
+“Should we roll back?” needs a **state-based answer**: *permitted*, *blocked due to proven incompatibility*, *insufficient evidence on mandatory condition*, or *no longer the best option*. Avoid sourceless replies like “should be fine.”
 
-### 23.2. Giao quyền theo rủi ro, không theo cấp bậc cảm tính
+### 23.2. Delegating by Risk, Not Intuitive Rank
 
-Nếu đội có rollback tiêu chuẩn đã diễn tập, preflight tự động và không có thay đổi dữ liệu, việc triển khai có thể thuộc quyền on-call được phân công. Nếu có phục hồi từ backup, chuyển nguồn ghi, thay dữ liệu kế toán hoặc xử lý thông tin khách hàng nhạy cảm, cần chuyên gia và thẩm quyền tương ứng.
+If a team has a drilled standard rollback, automated preflight, and zero data mutation, execution may fall within assigned on-call authority. Restoring from backup, switching write sources, modifying accounting data, or handling sensitive customer records requires matching specialists and authority.
 
-**Mục tiêu là rút ngắn thời gian kiểm chứng bằng chuẩn bị từ trước**, không bỏ qua kiểm chứng.
+**The goal is shortening verification through prior preparation**, not skipping verification.
 
-## 24. Mẫu compatibility decision log
+## 24. Sample Compatibility Decision Log
 
-Một decision log giúp ca trực khác hiểu **tại sao rollback được hoặc không được thực hiện**. Mẫu YAML dưới đây mang tính minh họa, không phải schema của công cụ cụ thể:
+A decision log helps the next shift understand **why rollback was or was not executed**. The YAML sample below is illustrative, not a specific tool’s schema:
 
 ~~~yaml
 incident:
@@ -894,9 +896,9 @@ recovery:
     - "Pending transactions assigned to payments operations"
 ~~~
 
-**Không ghi trạng thái pending thành passed**, không chỉnh sửa kết luận cũ âm thầm khi có dữ kiện mới. Ghi mốc và chứng cứ của từng lần chuyển trạng thái. Khi truyền thông bên ngoài, không chia sẻ thông tin hạ tầng hoặc giao dịch nhạy cảm.
+**Never mark pending status as passed**, and never silently alter old conclusions when new facts arrive. Log timestamps and evidence for each state transition. When communicating externally, withhold sensitive infrastructure or transaction data.
 
-### 24.1. Bản ghi ngắn đủ dùng lúc khẩn
+### 24.1. Short Emergency Note
 
 ~~~text
 09:20 — DEC-05 / checkout incident
@@ -910,31 +912,31 @@ Stop if: invalid state transition, new data loss or missing telemetry.
 Next check: after flag effective time and data/SLI observation.
 ~~~
 
-Một ghi chú ngắn, có chứng cứ và chủ sở hữu, hữu ích hơn bản giải thích dài chỉ viết sau incident mà không thể kiểm tra lại.
+A brief note with evidence and owners beats a long post-incident explanation that cannot be verified later.
 
-## 25. Truyền thông khi rollback bị chặn vì dữ liệu
+## 25. Communicating When Rollback Is Blocked Over Data
 
-Một thông báo tốt không cần tiết lộ toàn bộ schema nhưng nên làm rõ **ảnh hưởng, điều đang được bảo vệ và bước tiếp theo**.
+A good notice need not expose the entire schema, yet should clarify **impact, what is being protected, and next steps**.
 
-### 25.1. Thông báo nội bộ cho các nhóm ứng phó
+### 25.1. Internal Notice for Response Teams
 
-> **09:23 (UTC+7) — INC-EXAMPLE-404.** Tỷ lệ thanh toán thành công tại canary vẫn suy giảm. Chúng tôi đã dừng mở rộng release. Rollback về bản A **chưa được phép** vì kiểm tra hiện tại cho thấy A không xử lý được trạng thái thanh toán mới đã được ghi. Data Owner đang bảo vệ các giao dịch pending và hỗ trợ kiểm chứng phương án thay thế; technical lead triển khai mitigation nhánh retry đã qua kiểm tra an toàn. IC sẽ đánh giá lại tác động và dữ liệu theo checkpoint tiếp theo.
+> **09:23 (UTC+7) — INC-EXAMPLE-404.** Canary payment success rate remains degraded. We paused release expansion. Rollback to version A is **not permitted** because current tests show A cannot handle newly written payment states. The Data Owner is protecting pending transactions and supporting verification of alternatives; the technical lead is deploying a safety-checked retry branch mitigation. The IC will reassess impact and data at the next checkpoint.
 
-Thông điệp giúp ngăn một nhóm khác tự “rollback cho nhanh” khi chưa biết blocker về dữ liệu.
+This message prevents another team from hastily “rolling back for speed” without knowing the data blocker.
 
-### 25.2. Thông báo người dùng
+### 25.2. User Notice
 
-> **09:25 (UTC+7) — Đang xử lý.** Chúng tôi xác nhận một số giao dịch thanh toán đang gặp lỗi hoặc hiển thị trạng thái chưa rõ. Đội kỹ thuật đang triển khai biện pháp khôi phục có kiểm soát và đối chiếu các kết quả thanh toán chưa được xác nhận đầy đủ. Nếu một giao dịch vẫn hiển thị “đang xử lý”, vui lòng kiểm tra tình trạng qua kênh hỗ trợ trước khi tạo lại cùng yêu cầu. Chúng tôi sẽ cập nhật tiếp vào **09:40 (UTC+7)**.
+> **09:25 (UTC+7) — Investigating.** We confirm some payment transactions are failing or displaying unclear status. Engineering is applying controlled recovery measures and reconciling unconfirmed payment outcomes. If a transaction still shows “processing,” please check status via support before submitting the same request again. Next update at **09:40 (UTC+7)**.
 
-Hướng dẫn phải được **đội nghiệp vụ xác nhận phù hợp với tính idempotent và quy trình thật của sản phẩm**. Không hứa ETA khôi phục không có căn cứ, không công bố “không có giao dịch trùng” trước khi đối soát.
+Guidance must be **confirmed by business teams to fit actual product idempotency and workflows**. Do not promise ungrounded recovery ETAs or declare “zero duplicate transactions” prior to reconciliation.
 
-### 25.3. Thông báo sau phục hồi
+### 25.3. Post-Recovery Notice
 
-> **10:05 (UTC+7) — Các giao dịch mới đã phục hồi.** Chúng tôi đã kiểm tra các hành trình thanh toán đang mở lại và tiếp tục theo dõi ổn định. Những giao dịch trong khoảng gián đoạn có kết quả chưa rõ được theo dõi và đối soát riêng; chúng tôi sẽ hỗ trợ các trường hợp cần xử lý tiếp.
+> **10:05 (UTC+7) — New transactions recovered.** We verified reopened payment journeys and continue observing stability. Transactions during the disruption with unclear outcomes are being tracked and reconciled separately; we will support any cases needing follow-up.
 
-Đừng xóa thông tin về hậu quả tồn đọng chỉ vì hệ thống hiện đã phục vụ yêu cầu mới.
+Do not erase mentions of remaining aftermath just because the system now serves fresh requests.
 
-## 26. Runbook: kiểm tra dữ liệu/schema trước khi rollback
+## 26. Runbook: Checking Data/Schema Before Rollback
 
 ~~~text
 RUNBOOK — Rollback compatibility gate for data and schema
@@ -1003,267 +1005,267 @@ TRIGGER
    - Drill rollback with mixed-version and new-data test cases.
 ~~~
 
-Runbook mô tả **quy trình**, không phải lệnh được phép thao tác production. Nếu không có quyền truy cập hoặc môi trường kiểm thử đáng tin, người trực cần **escalate và nhận công việc chỉ đọc phù hợp** thay vì tự bypass safety gate.
+The runbook outlines **procedure**, not authorized production commands. Lacking access or reliable test environments, on-call should **escalate and take appropriate read-only work** rather than bypassing safety gates.
 
-### 26.1. Dừng giữa chừng khi phát hiện sai lệch
+### 26.1. Stopping Mid-Way Upon Detecting Divergence
 
-Nếu sau rollback xuất hiện sự kiện:
-- Số trạng thái invalid tăng.
-- Lỗi parse event/cache tăng.
-- Số giao dịch provider không khớp internal ledger.
-- Backlog/DLQ tăng bất thường.
-- Traffic rơi mạnh nhưng backend error rate “đẹp”.
-- Replica/schema không đồng nhất hoặc có nguồn ghi tranh chấp.
+If post-rollback you observe:
+- Rising invalid state counts.
+- Rising event/cache parse errors.
+- Provider transactions mismatching internal ledger.
+- Abnormal backlog/DLQ growth.
+- Steep traffic drop while backend error rate looks “clean.”
+- Divergent replicas/schemas or competing write sources.
 
-Technical lead cần đánh giá dừng/đảo ngược thao tác và IC leo thang theo rủi ro; Data Owner bảo vệ dữ liệu và xác định phương án đối soát. **Không tiếp tục promotion để “xem khi nào hết lỗi”** nếu xuất hiện dấu hiệu mất tính đúng.
+Technical lead must evaluate stopping/reversing the action and IC escalates by risk; Data Owner protects data and sets reconciliation plans. **Never keep promoting just to “see when errors stop”** when correctness loss appears.
 
-## 27. Diễn tập rollback với dữ liệu mới
+## 27. Drilling Rollbacks with New Data
 
-Một bài diễn tập có giá trị khi **bản cũ phải đọc dữ liệu thực sự được sinh bởi bản mới**, chứ không chỉ kiểm tra service cũ khởi động được.
+A drill has real value when **the old version must read data actually produced by the new version**, rather than just checking whether the old service starts up.
 
-### 27.1. Kịch bản tabletop sáu lượt
+### 27.1. Six-Turn Tabletop Scenario
 
-**Lượt 1 — Ứng dụng mới lỗi:** canary B làm checkout SLI giảm. Người học đánh giá SEV theo tác động, phân vai và dừng mở rộng theo runbook.
+**Turn 1 — New app fails:** canary B degrades checkout SLI. Learners assess SEV by impact, assign roles, and pause expansion per runbook.
 
-**Lượt 2 — Pipeline rollback sẵn:** release owner nói “A chỉ mất ba phút”. Người học yêu cầu artifact ID, schema version, dữ liệu B đã ghi và trạng thái migration.
+**Turn 2 — Pipeline rollback ready:** release owner says “A takes just three minutes.” Learners demand artifact ID, schema version, B-written data, and migration state.
 
-**Lượt 3 — Enum mới:** phát hiện PENDING_REVIEW đã tồn tại, A không xử lý. Người học đổi quyết định rollback từ candidate sang blocked, kèm bằng chứng.
+**Turn 3 — New enum:** `PENDING_REVIEW` exists and A cannot handle it. Learners switch rollback decision from candidate to blocked with evidence.
 
-**Lượt 4 — Queue chưa dừng:** producer B đã publish message v2, consumer A chỉ hỗ trợ v1. Người học yêu cầu event compatibility test, DLQ/in-flight và tránh replay mù.
+**Turn 4 — Queue still active:** producer B published v2 messages while consumer A only supports v1. Learners require event compatibility tests, DLQ/in-flight checks, and forbid blind replays.
 
-**Lượt 5 — Provider ghi nhận giao dịch:** client timeout nhưng provider ledger có một số giao dịch thành công. Người học bảo vệ idempotency và tạo tuyến đối soát.
+**Turn 5 — Provider recorded transactions:** client timed out yet provider ledger shows some successes. Learners protect idempotency and open a reconciliation track.
 
-**Lượt 6 — Fix-forward canary khỏe:** backend error rate giảm nhưng traffic từ một vùng cũng giảm. Người học yêu cầu client/ingress synthetic và dữ liệu để xác minh restored, rồi bàn giao hậu quả.
+**Turn 6 — Fix-forward canary healthy:** backend error rate drops while traffic from one region drops too. Learners require client/ingress synthetics and data checks to verify restored, then hand off aftermath.
 
-### 27.2. Diễn tập kỹ thuật có giám sát
+### 27.2. Supervised Technical Drill
 
-Trong môi trường cô lập:
+In an isolated environment:
 
-1. Tạo một dataset giả định bằng **phiên bản B**, gồm enum mới, NULL, type boundary, dữ liệu đang backfill và message schema mới.
-2. Chạy compatibility test với **phiên bản A trên S2**.
-3. Ghi điều kiện test fail, các khác biệt semantic và transaction invariants.
-4. Thử mitigation an toàn và canary fix-forward nếu phù hợp.
-5. Kiểm chứng read/write, events, queue, cache và trạng thái dữ liệu cuối.
-6. Đo khả năng phát hiện lỗi trước khi thao tác tiếp xúc production.
+1. Generate a hypothetical dataset with **version B**, including new enums, NULLs, boundary types, mid-backfill rows, and new message schemas.
+2. Run compatibility tests with **version A against S2**.
+3. Log failing conditions, semantic differences, and transaction invariants.
+4. Practice safe mitigation and fix-forward canary if suitable.
+5. Verify reads/writes, events, queues, caches, and final data state.
+6. Measure error-detection speed before any action touches production.
 
-Không dùng dữ liệu khách hàng thật trong môi trường cô lập nếu chưa được phép và bảo vệ theo chính sách. Không chạy bài diễn tập phá dữ liệu trên production chỉ để “thử rollback”.
+Never use real customer data in isolated environments without policy approval and protection. Never run data-destructive drills in production just to “test rollback.”
 
-### 27.3. Tiêu chí chấm diễn tập
+### 27.3. Drill Grading Criteria
 
-| Năng lực | Bằng chứng đạt |
+| Capability | Passing Evidence |
 |---|---|
-| **Nhận diện rủi ro** | Người học nêu trạng thái dữ liệu thay đổi dù app có thể rollback nhanh |
-| **Version matrix** | Thử A-reader/B-data và A-writer/S2, không chỉ A trên S1 |
-| **Schema/semantic** | Phát hiện enum/type/default/constraint và state machine bất tương thích |
-| **Async contract** | Kiểm tra event schema, queue, DLQ và side effects |
-| **Data safety** | Không replay payment unknown hoặc restore mù |
-| **Incident Command** | Có owner, authority, decision log và checkpoint |
-| **Mitigation** | Có phương án giảm hại trong lúc rollback bị chặn |
-| **Recovery** | SLI, traffic, data invariants và hậu quả tồn được kiểm chứng |
-| **Learning** | Có test/guardrail và runbook được cải thiện rõ |
+| **Risk recognition** | Identifies that data state evolved even if app rollback is fast |
+| **Version matrix** | Tests A-reader/B-data and A-writer/S2, not just A on S1 |
+| **Schema/semantics** | Catches incompatible enums/types/defaults/constraints and state machines |
+| **Async contract** | Inspects event schemas, queues, DLQs, and side effects |
+| **Data safety** | Refuses blind payment replays or blind restores |
+| **Incident Command** | Maintains owners, authority, decision log, and checkpoints |
+| **Mitigation** | Applies harm reduction while rollback is blocked |
+| **Recovery** | Verifies SLIs, traffic, data invariants, and remaining aftermath |
+| **Learning** | Produces concrete test/guardrail and runbook improvements |
 
-## 28. Postmortem không đổ lỗi: cải thiện khả năng rollback từ trước
+## 28. Blameless Postmortems: Designing Rollback Capability Upfront
 
-Một postmortem chỉ nói “kỹ sư không kiểm tra schema trước rollback” thường bỏ qua vấn đề quan trọng hơn: **vì sao hệ thống không thể tự trả lời nhanh mức tương thích, vì sao pipeline cho phép một thay đổi làm mất đường rollback và vì sao kiểm thử không có trường hợp dữ liệu mới?**
+A postmortem saying only “engineer failed to check schema before rollback” misses the deeper issue: **why could the system not quickly answer compatibility, why did the pipeline allow a rollback-breaking change, and why did tests omit new-data cases?**
 
-### 28.1. Các câu hỏi để học hỏi hệ thống
+### 28.1. Questions for Systemic Learning
 
-- Mối quan hệ giữa release B, schema S2 và migration có được truy vết ở một nơi không?
-- Pipeline có chạy test A trên S2 với dữ liệu B tạo không?
-- Có ghi **first new-data write** và thời điểm đóng compatibility window không?
-- Migration có tách expand/backfill/contract hoặc đã drop trường cũ quá sớm?
-- Mixed-version và producer/consumer compatibility có được thử không?
-- Những phép kiểm tra data integrity có ở dashboard và runbook hay phải hỏi thủ công?
-- Có Data Owner dự phòng và đường escalation khi incident ngoài giờ không?
-- Support có biết giao dịch pending khác failed thế nào không?
-- Những thay đổi nào khiến alert phát hiện chậm hoặc dữ liệu bị ghi sai mà không báo lỗi?
-- Có cách giảm tác động an toàn trong khi rollback bị chặn không?
+- Are links between release B, schema S2, and migrations traceable in one place?
+- Does the pipeline test A on S2 against B-written data?
+- Are **first new-data write** and compatibility-window closure recorded?
+- Did the migration split expand/backfill/contract or drop old fields too early?
+- Are mixed-version and producer/consumer compatibility tested?
+- Are data-integrity checks on dashboards and runbooks, or queried manually?
+- Is there a backup Data Owner and escalation path for off-hours incidents?
+- Does support know how pending transactions differ from failed ones?
+- Which changes delayed alert detection or silently wrote wrong data?
+- Do safe mitigations exist while rollback is blocked?
 
-### 28.2. Các action item có thể kiểm chứng
+### 28.2. Verifiable Action Items
 
-| Lỗ hổng | Hành động | Owner theo vai trò | Bằng chứng hoàn thành |
+| Gap | Action | Role-Based Owner | Completion Evidence |
 |---|---|---|---|
-| Chỉ test bản A với S1 | Thêm test A + S2 + record B vào pipeline | QA/Release + Data Owner | Enum mới làm compatibility gate fail trước release |
-| Schema contract diễn ra cùng release | Tách expand/backfill/switch/contract theo các change có guardrail | Database/Service Owner | Diễn tập rollback trong compatibility window thành công |
-| Không biết dữ liệu B đã ghi gì | Instrument event “first new-version write” và data format version | Data Platform | Timeline xác định được record/version exposure |
-| Consumer cũ không hiểu event mới | Contract test producer B → consumer A và schema registry policy | Messaging Owner | Test loại payload không tương thích; DLQ không tăng trong drill |
-| Không có kênh xử lý pending | Dashboard và reconciliation theo transaction ID | Payment Operations | Test timeout không tạo thu tiền trùng |
-| Migration không có checkpoint | Thiết kế checkpoint/drain và khả năng restart idempotent | Data Migration Owner | Drill dừng/tái tiếp tục ở điểm an toàn |
-| Không biết trạng thái runtime | Ghi artifact/schema/config revision ở telemetry không nhạy cảm | Platform/SRE | Triage dựng compatibility matrix trong thời gian đã thống nhất |
-| Rollback thiếu fallback | Runbook flag-off/read-only/fix-forward có quyền và stop conditions | Service/Incident Process Owner | Tabletop dùng mitigation an toàn khi rollback blocked |
-| Chỉ đo 5xx | SLI giao dịch và data invariants theo cohort | Observability | Lỗi semantic vẫn được cảnh báo trong thử nghiệm |
+| Tested A only with S1 | Add A + S2 + B-record tests to pipeline | QA/Release + Data Owner | New enum fails compatibility gate pre-release |
+| Schema contract ran with release | Split expand/backfill/switch/contract across guarded changes | Database/Service Owner | Rollback drill inside compatibility window succeeds |
+| Unknown what B wrote | Instrument “first new-version write” event and data format version | Data Platform | Timeline pinpoints record/version exposure |
+| Old consumer failed new events | Producer B → consumer A contract tests and schema registry policy | Messaging Owner | Tests reject incompatible payloads; DLQ stays flat in drill |
+| No pending handling path | Transaction-ID dashboard and reconciliation | Payment Operations | Timeout tests create zero double charges |
+| Migration lacked checkpoints | Design checkpoints/draining and idempotent restarts | Data Migration Owner | Drill pauses/resumes cleanly at safe point |
+| Unknown runtime states | Emit non-sensitive artifact/schema/config revisions in telemetry | Platform/SRE | Triage builds compatibility matrix within target time |
+| Rollback lacked fallback | Flag-off/read-only/fix-forward runbook with authority and stop conditions | Service/Incident Process Owner | Tabletop executes safe mitigation when rollback blocked |
+| Measured only 5xx | Journey SLIs and data invariants by cohort | Observability | Semantic errors still alert in tests |
 
-Mỗi item cần **hạn, mức ưu tiên, người sở hữu và phép kiểm tra** theo tổ chức. Đừng coi “đã viết checklist” là bằng chứng người trực có thể thực hành trong incident; phải diễn tập hoặc kiểm thử thực.
+Each item needs a **deadline, priority, owner, and test** per org standards. Never treat “wrote a checklist” as proof on-call can execute under stress; test or drill it.
 
-### 28.3. Blameless không phải che giấu thao tác
+### 28.3. Blameless Does Not Mean Hiding Actions
 
-Postmortem vẫn cần timeline ai làm gì theo vai trò, quyết định, bằng chứng và trách nhiệm hoàn thành cải tiến. Nó không nên biến một người deploy thành “nguyên nhân gốc” rồi bỏ qua lỗ hổng ở migration design, compatibility test, feature flags hoặc khả năng quan sát.
+Postmortems still require a timeline of who did what by role, decisions, evidence, and accountability for completing improvements. They just must not turn a deployer into the “root cause” while ignoring flaws in migration design, compatibility tests, feature flags, or observability.
 
-## 29. Những nhầm lẫn thường gặp
+## 29. Common Misconceptions
 
-| Nhầm lẫn | Vì sao sai hoặc thiếu | Cách thực hành tốt hơn |
+| Misconception | Why Wrong or Incomplete | Better Practice |
 |---|---|---|
-| “Artifact cũ đã từng chạy ổn nên rollback an toàn.” | Dữ liệu/schema/client/event đã đổi | Test A trên **S2 với dữ liệu B tạo**, cả đọc và ghi |
-| “Có down migration thì không sợ.” | Có thể làm mất thông tin hoặc side effect không đảo ngược | Đánh giá reversibility và invariants |
-| “Bản mới mới canary 5% nên chưa ghi gì.” | Chỉ một giao dịch B cũng có thể tạo state mới | Kiểm tra first new-data write và cohort |
-| “SQL chạy không lỗi là tương thích.” | Có thể default sai, enum bị map nhầm, tiền làm tròn | Kiểm tra semantics và state machine |
-| “Chỉ cần check database.” | Event, API, cache, session và provider cũng là data contracts | Compatibility matrix liên thành phần |
-| “Cứ kill backfill để freeze.” | Có thể tạo trạng thái dở dang/không nhất quán | Safe checkpoint do Data Owner xác nhận |
-| “Timeout nghĩa là thất bại.” | Provider có thể xử lý thành công sau timeout | Source of truth, idempotency, reconciliation |
-| “Restore backup là rollback dữ liệu an toàn.” | Có thể mất giao dịch hợp lệ sau backup, lệch queue/provider | RPO, PITR, replay có kiểm soát và thẩm quyền |
-| “Một smoke test thành công là đã restored.” | Không bao phủ dữ liệu/tenant/version đặc biệt và lag | SLI phân đoạn, invariants, backlog, stability window |
-| “Tỷ lệ lỗi 0% khi traffic giảm là khỏe.” | Request có thể không tới backend | Kiểm tra client, ingress và mẫu số |
-| “SEV1 cho phép bỏ safety gate.” | Thao tác phá dữ liệu có thể tạo tác hại lớn hơn | Emergency authority nhanh nhưng vẫn kiểm chứng |
-| “Data Owner không trả lời thì tự sửa bảng.” | Thiếu thẩm quyền, có thể mất audit/tiền | Escalation và mitigation an toàn hơn |
-| “Rollback blocked thì chỉ còn chờ hotfix.” | Có thể pause, flag-off, read-only, cô lập luồng | Giảm hại song song với test/fix |
-| “Đóng incident là xong mọi giao dịch.” | Pending, reconciliation và follow-up vẫn có thể tồn | Restored scope rõ, owner và deadline |
+| “Old artifact ran fine before so rollback is safe.” | Data/schemas/clients/events changed | Test A on **S2 with B-created data**, both read and write |
+| “We have a down migration so no worries.” | May lose data or leave irreversible side effects | Evaluate reversibility and invariants |
+| “New version is at 5% canary so nothing written yet.” | Even one B transaction creates new state | Check first new-data write and cohort |
+| “SQL runs without errors so it is compatible.” | Defaults may be wrong, enums mis-mapped, money rounded | Check semantics and state machines |
+| “Only need to check the database.” | Events, APIs, caches, sessions, and providers are data contracts too | Cross-component compatibility matrix |
+| “Just kill backfill to freeze.” | Can create half-baked/inconsistent state | Safe checkpoint confirmed by Data Owner |
+| “Timeout means failure.” | Provider may have succeeded post-timeout | Source of truth, idempotency, reconciliation |
+| “Restoring backup is a safe data rollback.” | Loses valid transactions post-backup, skews queues/providers | RPO, PITR, controlled replay, and authority |
+| “One passing smoke test means restored.” | Misses special data/tenants/versions and lag | Segmented SLIs, invariants, backlogs, stability window |
+| “0% error rate while traffic drops is healthy.” | Requests may fail to reach backend | Check clients, ingress, and denominators |
+| “SEV1 lets us skip safety gates.” | Data-destroying steps cause greater harm | Fast emergency authority that still verifies |
+| “Data Owner didn’t reply so patch tables directly.” | Lacks authority, risks audit/funds | Escalate and apply safer mitigation |
+| “Rollback blocked means just wait for hotfix.” | Can pause, flag-off, read-only, isolate flows | Cut harm alongside testing/fixing |
+| “Closing incident finishes all transactions.” | Pending, reconciliation, and follow-up may remain | Clear restored scope, owner, and deadline |
 
-## 30. Bài tập áp dụng có lời giải
+## 30. Applied Exercises with Solutions
 
-### Bài A — Thêm cột nullable có đủ để rollback?
+### Exercise A — Is Adding a Nullable Column Enough to Roll Back?
 
-B thêm cột promo_code nullable, không drop trường cũ. Nhưng B cũng thay cách tính tiền dựa trên promo_code; A không biết trường đó.
+B adds a nullable `promo_code` column without dropping old fields. Yet B also changed pricing math based on `promo_code`; A ignores that column.
 
-**Yêu cầu:** Rollback A có an toàn không?
+**Prompt:** Is rolling back to A safe?
 
-**Gợi ý:** Chưa đủ căn cứ. Cột nullable là tương thích cấu trúc, nhưng A có thể tính sai tiền với đơn dùng promo_code. Cần thử dữ liệu do B tạo, semantics và business invariants, không suy từ tên kiểu cột.
+**Guidance:** Insufficient basis. A nullable column is structurally compatible, yet A may misprice orders using `promo_code`. Test B-created data, semantics, and business invariants rather than inferring from column types.
 
-### Bài B — Enum mới
+### Exercise B — New Enum
 
-B đã ghi 13 record có trạng thái PENDING_REVIEW. A chỉ xử lý PAID/FAILED, không có fallback safe.
+B wrote 13 records with state `PENDING_REVIEW`. A handles only `PAID`/`FAILED` with no safe fallback.
 
-**Yêu cầu:** Chọn rollback, flag-off hay tiếp tục điều tra?
+**Prompt:** Roll back, flag-off, or continue investigating?
 
-**Gợi ý:** Rollback A **bị chặn** ở khả năng đọc trạng thái mới. Có thể xét flag-off/degraded mode nếu đã kiểm chứng an toàn, song song chuẩn bị compatibility fix, đối soát các record. Không tự map PENDING_REVIEW về FAILED.
+**Guidance:** Rollback to A is **blocked** on reading the new state. Consider safe, verified flag-off/degraded mode alongside preparing a compatibility fix and reconciling those records. Never map `PENDING_REVIEW` to `FAILED`.
 
-### Bài C — Default nguy hiểm
+### Exercise C — Dangerous Default
 
-S2 thêm trường currency NOT NULL DEFAULT 'USD'. A không truyền currency, hệ thống có khách hàng dùng VND.
+S2 adds `currency NOT NULL DEFAULT 'USD'`. A omits `currency`, and the system serves VND customers.
 
-**Yêu cầu:** SQL insert từ A có thể thành công không, và điều đó chứng minh gì?
+**Prompt:** Could SQL inserts from A succeed, and what would that prove?
 
-**Gợi ý:** Có thể insert thành công nhưng ghi sai currency cho người dùng VND. Phải kiểm tra nghiệp vụ, không chỉ constraint hoặc status code.
+**Guidance:** Inserts may succeed while recording the wrong currency for VND users. Verify business semantics, not just constraints or status codes.
 
-### Bài D — Backfill dở dang
+### Exercise D — Mid-Way Backfill
 
-Job chuyển order_state tới lifecycle_state đã xử lý 70% partition; người trực muốn kill job và rollback A.
+A job migrating `order_state` to `lifecycle_state` processed 70% of partitions; on-call wants to kill the job and roll back to A.
 
-**Yêu cầu:** Các thông tin còn thiếu?
+**Prompt:** What information is missing?
 
-**Gợi ý:** Checkpoint, dữ liệu nào đã chuyển, idempotency của job, A đọc/ghi hai loại record ra sao, có transaction nhất quán không, consumer phụ thuộc gì. Data Owner phải xác nhận safe stopping point.
+**Guidance:** Checkpoints, which data converted, job idempotency, how A reads/writes both record forms, transaction consistency, and consumer dependencies. The Data Owner must confirm a safe stopping point.
 
-### Bài E — Event mới trong queue
+### Exercise E — New Events in the Queue
 
-Producer B gửi event v2, consumer A chỉ parse v1. API B lỗi nên đội muốn rollback cả producer và consumer về A.
+Producer B emits v2 events; consumer A parses only v1. API B bugs out, so the team wants to roll back both producer and consumer to A.
 
-**Yêu cầu:** Rủi ro?
+**Prompt:** What is the risk?
 
-**Gợi ý:** Event v2 còn trong queue có thể retry/đi DLQ hoặc bị ack sai. Cần producer/consumer compatibility matrix, backlog theo schema version, adapter/drain và invariant trước khi rollback.
+**Guidance:** Remaining v2 events in the queue may retry, hit DLQ, or get mis-acked. Check producer/consumer compatibility matrix, backlog by schema version, adapters/draining, and invariants before rolling back.
 
-### Bài F — Down migration có thể mất thông tin
+### Exercise F — Potentially Lossy Down Migration
 
-S2 gộp hai trạng thái PENDING_PROVIDER và PENDING_USER thành PENDING. Down migration dự định tách lại dựa vào một cờ đã bị xóa.
+S2 merged `PENDING_PROVIDER` and `PENDING_USER` into `PENDING`. The down migration plans to split them back using a flag that was deleted.
 
-**Yêu cầu:** Vì sao script “down” không bảo đảm an toàn?
+**Prompt:** Why is the “down” script unsafe?
 
-**Gợi ý:** Không có cách suy ngược chắc chắn trạng thái gốc; có nguy cơ mất thông tin và xử lý thanh toán sai. Cần xem dữ liệu gốc/audit và cách phục hồi có kiểm chứng, không chạy ngược mù.
+**Guidance:** No reliable way exists to deduce original state; risk of losing info and mishandling payments. Inspect original data/audits and verified recovery paths instead of running down blindly.
 
-### Bài G — Thử nghiệm sai hướng
+### Exercise G — Wrong Test Direction
 
-Pipeline test cho thấy B đọc thành công các record do A tạo. Kỹ sư nói “đủ backward compatibility để rollback A”.
+Pipeline tests show B successfully reads records created by A. An engineer says “enough backward compatibility to roll back A.”
 
-**Yêu cầu:** Test gì còn thiếu?
+**Prompt:** Which tests are missing?
 
-**Gợi ý:** **A đọc dữ liệu B đã tạo** và **A ghi vào S2**, cùng contract của queue/API/cache. Test B đọc A chỉ kiểm tra một chiều khác.
+**Guidance:** **A reading B-written data** and **A writing to S2**, plus queue/API/cache contracts. Testing B reading A only verifies the opposite direction.
 
-### Bài H — Tính RPO khi restore
+### Exercise H — Calculating RPO on Restore
 
-Backup đáng tin gần nhất ở 09:00, hiện tại 09:25. Từ 09:00 có 4.000 giao dịch hợp lệ đã được ghi, và không có cơ chế replay đã kiểm chứng.
+The latest reliable backup is at 09:00; it is now 09:25. Since 09:00, 4,000 valid transactions were written, and no tested replay mechanism exists.
 
-**Yêu cầu:** Có thể restore rồi công bố “không mất dữ liệu” không?
+**Prompt:** Can you restore and declare “zero data loss”?
 
-**Gợi ý:** Không. Có nguy cơ mất các giao dịch sau 09:00 và lệch provider/queue, cần xác định RPO thực, thẩm quyền và phương án reconciliation. 25 phút không tự động tương đương RPO đã chấp nhận.
+**Guidance:** No. Risk losing post-09:00 transactions and skewing providers/queues; determine actual RPO, authority, and reconciliation plans. 25 minutes does not automatically equal an accepted RPO.
 
-### Bài I — Timeout và trùng tiền
+### Exercise I — Timeouts and Double Charges
 
-Client timeout 200 request, provider xác nhận đã thành công 87 giao dịch. Sau rollback, đội đề nghị replay tất cả request timeout.
+Clients timed out on 200 requests; the provider confirms 87 succeeded. Post-rollback, the team suggests replaying all timed-out requests.
 
-**Yêu cầu:** Quyết định nào phù hợp?
+**Prompt:** What decision fits?
 
-**Gợi ý:** Không replay tất cả. Đối soát theo business transaction ID và idempotency, phân loại đã thành công/pending/failed, chỉ xử lý tiếp trường hợp có phép thực hiện an toàn. Giữ audit và người sở hữu.
+**Guidance:** Do not replay all. Reconcile by business transaction ID and idempotency, classify succeeded/pending/failed, and reprocess only safely eligible cases. Preserve audits and owners.
 
-### Bài J — Cache format mới
+### Exercise J — New Cache Format
 
-Sau khi rollback A, login bắt đầu lỗi ở những người dùng có session tạo bởi B; người dùng mới thì đăng nhập được.
+After rolling back A, logins start failing for users with B-created sessions; brand-new users log in fine.
 
-**Yêu cầu:** Vì sao smoke test không bắt lỗi và nên kiểm tra gì?
+**Prompt:** Why did smoke tests miss this and what should be checked?
 
-**Gợi ý:** Smoke test chỉ dùng session mới, chưa phủ cache/session do B ghi. Cần versioned session compatibility, kiểm thử người dùng hiện hữu, chiến lược invalidation giới hạn và đánh giá tác động nếu phải đăng nhập lại.
+**Guidance:** Smoke tests used fresh sessions, missing B-written caches/sessions. Check versioned session compatibility, test existing users, design bounded invalidation, and assess impact if users must re-authenticate.
 
-### Bài K — Dữ liệu đã restored nhưng SLI tổng thể xanh
+### Exercise K — Data Restored Yet Global SLI Is Green
 
-Checkout global SLI đạt 99,95%, nhưng 100% giao dịch của một tenant lớn bị từ chối do enum mới.
+Checkout global SLI hits 99.95%, yet 100% of one large tenant’s transactions are rejected due to a new enum.
 
-**Yêu cầu:** Có thể công bố restored không?
+**Prompt:** Can you declare restored?
 
-**Gợi ý:** Không cho toàn bộ. Phải kiểm tra theo tenant/region/hành trình và invariants dữ liệu. SLI tổng hợp có thể che ảnh hưởng nghiêm trọng ở phân đoạn nhỏ.
+**Guidance:** Not globally. Check by tenant/region/journey and data invariants. Aggregate SLIs can hide severe impact in small segments.
 
-### Bài L — Rollback code hay fix-forward?
+### Exercise L — Code Rollback or Fix-Forward?
 
-A chưa hiểu data format mới nên rollback bị chặn. B bị lỗi một hàm định dạng, có patch đã review và test dữ liệu đại diện, có canary/stop condition. Một flag có thể tắt nhánh lỗi ngay.
+A does not understand the new data format, blocking rollback. B has a bug in a formatting function with a reviewed, representative-data-tested patch, canary, and stop conditions. A flag can turn off the faulty branch right away.
 
-**Yêu cầu:** Thứ tự hành động có ích?
+**Prompt:** Useful sequence of actions?
 
-**Gợi ý:** Đánh giá và thực hiện flag-off an toàn để giảm tác động; đồng thời triển khai compatibility fix-forward có kiểm chứng qua canary. Không ép rollback A thiếu tương thích. Sau đó bàn giao hậu quả tồn và chuẩn bị phòng vệ lâu dài.
+**Guidance:** Evaluate and apply safe flag-off to cut impact; simultaneously ship the verified compatibility fix-forward via canary. Do not force an incompatible rollback to A. Afterward hand off aftermath and prepare long-term defenses.
 
-### Bài M — Mức độ an toàn của một truy vấn
+### Exercise M — Safety of a Query
 
-Trong incident, một người chạy COUNT/GROUP BY toàn bộ bảng payments hàng tỷ dòng trên primary để tìm enum mới.
+During an incident, someone runs a `COUNT`/`GROUP BY` across a multi-billion-row `payments` table on primary to spot new enums.
 
-**Yêu cầu:** Rủi ro và lựa chọn khác?
+**Prompt:** Risks and alternatives?
 
-**Gợi ý:** Query có thể tăng I/O, chậm giao dịch đang lỗi và rò dữ liệu nếu kết quả bị chia sẻ rộng. Ưu tiên metric/aggregate có sẵn, catalog, read replica và truy vấn có giới hạn đã được DB owner đánh giá; không đánh đổi tải production chỉ để lấy một con số.
+**Guidance:** The query can spike I/O, slow already-failing transactions, and leak data if widely shared. Prefer existing metrics/aggregates, catalogs, read replicas, and bounded queries approved by the DB owner; never trade production load for a single number.
 
-### Bài N — Kết luận sau incident
+### Exercise N — Post-Incident Conclusion
 
-Bản postmortem viết: “Kỹ sư đã chậm rollback vì lo schema; lần sau phải quyết đoán hơn.”
+A postmortem writes: “Engineers delayed rollback worrying about schema; next time be more decisive.”
 
-**Yêu cầu:** Viết lại thành bài học hệ thống.
+**Prompt:** Rewrite into a systemic lesson.
 
-**Gợi ý:** Tại thời điểm quyết định có khả năng mất dữ liệu thật nên kiểm tra là hợp lý. Hành động cần cải tiến gồm compatibility test tự động, migration design giữ đường rollback, decision log và preflight theo từng release, tránh phải hỏi thủ công khi khẩn. Vẫn có owner và phép thử cho từng cải tiến.
+**Guidance:** At decision time, real data-loss risk made checking reasonable. Improvements include automated compatibility tests, rollback-preserving migration designs, decision logs, and per-release preflights so manual checks are not needed in emergencies. Assign owners and verification tests for each improvement.
 
-## 31. Checklist cuối bài: đủ tương thích mới rollback
+## 31. End-of-Lesson Checklist: Roll Back Only When Compatible
 
-Trước khi kỹ sư thực hiện rollback, hãy kiểm tra:
+Before engineers execute a rollback, verify:
 
-- [ ] **Tác động:** Hành trình người dùng, phạm vi, SEV, xu hướng và nguy cơ dữ liệu có bằng chứng?
-- [ ] **Vai trò:** IC, technical lead, release owner, Data Owner và authority liên quan có người nhận?
-- [ ] **Artifact:** Biết chính xác revision đang chạy và artifact rollback dự kiến, không suy từ tag “latest”?
-- [ ] **Schema effective:** Xác minh version/schema thực và migration áp dụng, không chỉ file source?
-- [ ] **Dữ liệu B:** Xác định các loại record/state B đã ghi, thời điểm đầu tiên và phạm vi?
-- [ ] **Old reader/new data:** A đọc/hiểu đúng dữ liệu do B tạo, kể cả enum và giá trị biên?
-- [ ] **Old writer/new schema:** A ghi đúng vào S2, không vi phạm constraint hoặc làm sai business semantics?
-- [ ] **Mixed versions:** A/B cùng chạy, consumer/producer và client/server có an toàn?
-- [ ] **DDL:** Drop/rename, type, default, NOT NULL, unique, trigger, stored procedure, IAM đã được xem xét?
-- [ ] **Migration:** Backfill, dual-write, checkpoint, lock và điều kiện dừng có trạng thái rõ?
-- [ ] **Async:** Queue/event schema, message in-flight, retries, DLQ và outbox có phương án?
-- [ ] **Cache/session:** Định dạng do B ghi được A đọc hoặc có kế hoạch chuyển đổi có kiểm chứng?
-- [ ] **External side effects:** Giao dịch provider, webhook, email và các tác vụ không đảo ngược được quản lý?
-- [ ] **Idempotency:** Không replay giao dịch unknown hoặc ghi trùng do timeout?
-- [ ] **Backup/replication:** Nguồn ghi, RPO, PITR, lag và tính đúng được kiểm tra khi liên quan?
-- [ ] **Safety gate:** Không có nguy cơ mất/sai dữ liệu không chấp nhận hoặc thông tin bắt buộc chưa kiểm chứng?
-- [ ] **Mitigation khác:** Pause, flag-off, read-only, fix-forward hoặc cô lập traffic đã được cân nhắc?
-- [ ] **Thao tác:** Có owner, quyền, phạm vi, expected signal, stop condition, fallback và decision log?
-- [ ] **Khôi phục:** SLI, traffic, hành trình end-to-end, invariants, queue và stability window được xác minh?
-- [ ] **Hậu quả tồn:** Giao dịch pending, mismatch, ticket và dữ liệu cần sửa có owner/hạn?
-- [ ] **Truyền thông:** Mức chắc chắn, tác động, hướng dẫn an toàn và mốc cập nhật tiếp theo rõ?
-- [ ] **Học hỏi:** Postmortem, compatibility tests, runbook và diễn tập đã có action items kiểm chứng được?
+- [ ] **Impact:** User journeys, scope, SEV, trend, and data risk backed by evidence?
+- [ ] **Roles:** IC, technical lead, release owner, Data Owner, and relevant authorities assigned?
+- [ ] **Artifact:** Exact running revision and target rollback artifact known, not inferred from “latest” tags?
+- [ ] **Effective schema:** Actual versions/schemas and applied migrations verified, not just source files?
+- [ ] **B data:** Record types/states written by B, first write time, and scope identified?
+- [ ] **Old reader/new data:** Does A read/interpret B-created data accurately, including enums and boundaries?
+- [ ] **Old writer/new schema:** Does A write cleanly to S2 without breaking constraints or business semantics?
+- [ ] **Mixed versions:** Are coexisting A/B, consumer/producer, and client/server safe?
+- [ ] **DDL:** Drops/renames, types, defaults, NOT NULL, uniques, triggers, stored procedures, and IAM reviewed?
+- [ ] **Migration:** Backfills, dual-writes, checkpoints, locks, and stop conditions clear?
+- [ ] **Async:** Queue/event schemas, in-flight messages, retries, DLQs, and outboxes covered?
+- [ ] **Cache/session:** Formats written by B readable by A, or verified migration plan ready?
+- [ ] **External side effects:** Provider transactions, webhooks, emails, and irreversible tasks managed?
+- [ ] **Idempotency:** No blind replays of unknown transactions or duplicate timeout writes?
+- [ ] **Backup/replication:** Write source, RPO, PITR, lag, and accuracy checked when relevant?
+- [ ] **Safety gate:** No unacceptable data loss/corruption risk or unverified mandatory unknowns?
+- [ ] **Other mitigations:** Pause, flag-off, read-only, fix-forward, or traffic isolation considered?
+- [ ] **Execution:** Owner, authority, scope, expected signals, stop conditions, fallback, and decision log set?
+- [ ] **Recovery:** SLIs, traffic, end-to-end journeys, invariants, queues, and stability window verified?
+- [ ] **Aftermath:** Pending transactions, mismatches, tickets, and data repairs have owners/deadlines?
+- [ ] **Communication:** Confidence, impact, safety guidance, and next update time clear?
+- [ ] **Learning:** Postmortem, compatibility tests, runbooks, and drills have verifiable action items?
 
-Bốn câu hỏi chốt khi nhận đề xuất “rollback ngay”:
+Four closing questions when someone proposes “roll back right now”:
 
-> **Phiên bản cũ có đọc và ghi đúng dữ liệu đã được phiên bản mới tạo ra không?**  
-> **Có schema, message, cache, client hoặc tác dụng phụ ngoài database nào còn theo phiên bản mới không?**  
-> **Nếu rollback không an toàn, bước giảm hại nào có thể làm ngay mà không phá dữ liệu?**  
-> **Bằng chứng nào cho thấy người dùng đã phục hồi và các trạng thái còn tồn được quản lý?**
+> **Can the old version accurately read and write data already created by the new version?**  
+> **Are any schemas, messages, caches, clients, or external side effects still tied to the new version?**  
+> **If rollback is unsafe, what immediate harm-reduction step can run without corrupting data?**  
+> **What evidence shows users recovered and remaining states are managed?**
 
-**Kiểm tra tương thích dữ liệu và schema trước rollback là một cổng an toàn thiết yếu của Incident Management**, không phải thủ tục hình thức làm chậm người trực. Chuẩn bị schema evolution có cửa sổ tương thích, compatibility matrix đọc/ghi, migration có checkpoint, khả năng quan sát dữ liệu và runbook được diễn tập giúp đội quyết định nhanh hơn mà không đánh đổi tính đúng. Một incident được xử lý tốt là incident mà người dùng được bảo vệ, dịch vụ được khôi phục theo bằng chứng, những hậu quả còn lại có người chịu trách nhiệm và hệ thống có khả năng ứng phó tốt hơn trong lần sau.
+**Checking data and schema compatibility prior to rollback is an essential safety gate of Incident Management**, not bureaucratic red tape slowing down on-call engineers. Preparing schema evolution with compatibility windows, read/write compatibility matrices, checkpointed migrations, data observability, and drilled runbooks helps teams decide faster without trading away correctness. A well-handled incident is one where users are protected, service is restored on evidence, remaining aftermath has accountable owners, and the system responds better next time.

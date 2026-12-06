@@ -1,156 +1,156 @@
-# Quản lý sự cố là gì và vai trò trong vận hành dịch vụ tin cậy
+# What Is Incident Management and Its Role in Reliable Service Operations
 
-Một dịch vụ có thể được thiết kế tốt, kiểm thử kỹ và giám sát liên tục nhưng vẫn gặp lỗi khi vận hành: một thay đổi cấu hình làm tăng tỷ lệ yêu cầu thất bại, cơ sở dữ liệu quá tải, kết nối tới nhà cung cấp bên ngoài chập chờn, hoặc hàng đợi xử lý bị ùn tắc. Điều quyết định chất lượng vận hành không chỉ là **có xảy ra lỗi hay không**, mà còn là **đội ngũ phát hiện, phối hợp, hạn chế ảnh hưởng, khôi phục và học hỏi sau lỗi như thế nào**.
+A service can be well-designed, thoroughly tested, and continuously monitored, yet still fail in production: a configuration change increases the request failure rate, a database becomes overloaded, connectivity to an external provider becomes intermittent, or a processing queue backs up. What determines operational quality is not only **whether failures occur**, but also **how the team detects, coordinates, limits impact, recovers, and learns afterward**.
 
-**Quản lý sự cố (incident management)** là quy trình có tổ chức để ứng phó với một gián đoạn hoặc suy giảm chất lượng dịch vụ ngoài dự kiến. Quy trình này kết hợp tín hiệu quan sát hệ thống, đánh giá tác động đến người dùng, phân cấp mức độ nghiêm trọng, điều phối người xử lý, truyền thông, khôi phục và rút kinh nghiệm. Đây là một năng lực cốt lõi của vận hành dịch vụ tin cậy (reliable service operations), không chỉ là công việc sửa lỗi của một kỹ sư trực ca.
+**Incident management** is an organized process for responding to an unexpected service disruption or quality degradation. It combines system observability signals, user impact assessment, severity classification, responder coordination, communication, recovery, and post-incident learning. It is a core capability of reliable service operations, not merely the debugging work of a single on-call engineer.
 
-## 1. Kết quả học tập
+## 1. Learning Outcomes
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt sự kiện, cảnh báo, sự cố và vấn đề kỹ thuật tiềm ẩn; biết khi nào cần khai báo một incident.
-2. Giải thích tác động của sự cố đối với độ tin cậy dịch vụ, người dùng và các mục tiêu SLI/SLO.
-3. Đánh giá mức độ ảnh hưởng, phân cấp SEV và kích hoạt cơ chế Incident Command phù hợp.
-4. Mô tả vòng đời ứng phó: phát hiện, phân loại, huy động, giảm thiểu, điều tra, xác minh khôi phục và đóng sự cố.
-5. Nhận diện yêu cầu truyền thông, postmortem không đổ lỗi, runbook và diễn tập nhằm cải thiện năng lực ứng phó.
+1. Distinguish between events, alerts, incidents, and underlying technical problems; know when to declare an incident.
+2. Explain the impact of incidents on service reliability, users, and SLI/SLO targets.
+3. Assess impact levels, assign SEV classifications, and activate an appropriate Incident Command structure.
+4. Describe the response lifecycle: detection, triage, mobilization, mitigation, investigation, recovery validation, and incident closure.
+5. Identify requirements for communication, blameless postmortems, runbooks, and drills to improve response capability.
 
-## 2. Thế nào được coi là một sự cố?
+## 2. What Counts as an Incident?
 
-Trong vận hành dịch vụ, một **incident** là tình huống ngoài dự kiến đang làm dịch vụ ngừng hoạt động, suy giảm mức phục vụ, hoặc tạo ra nguy cơ đáng kể đối với hoạt động bình thường và cần phản ứng có điều phối. Nguyên nhân gốc chưa cần được xác nhận để khai báo incident: đội ngũ có thể biết rằng người dùng thanh toán thất bại trước khi biết đó là lỗi kết nối, cấu hình hay ứng dụng.
+In service operations, an **incident** is an unexpected situation that causes a service outage, degrades service levels, or creates a significant risk to normal operations and requires a coordinated response. The root cause does not need to be confirmed to declare an incident: a team may know that users are failing to complete payments before knowing whether it is a network, configuration, or application bug.
 
-Một số tình huống điển hình:
+Some typical situations:
 
-- Nhiều người dùng không thể đăng nhập hoặc hoàn tất thanh toán.
-- Tỷ lệ lỗi HTTP 5xx tăng đột biến; thời gian phản hồi vượt ngưỡng chấp nhận.
-- Tác vụ xử lý đơn hàng bị tồn đọng khiến dữ liệu hiển thị chậm đáng kể.
-- Hệ thống lưu trữ có dấu hiệu mất tính toàn vẹn dữ liệu và cần khoanh vùng khẩn cấp.
-- Một phụ thuộc bên ngoài ngừng đáp ứng làm chức năng quan trọng của sản phẩm không sử dụng được.
+- Many users cannot log in or complete checkout/payment.
+- HTTP 5xx error rates spike; response times exceed acceptable thresholds.
+- Order processing jobs back up, causing data to display with significant delay.
+- Storage systems show signs of data integrity loss and require urgent containment.
+- An external dependency stops responding, rendering a critical product feature unusable.
 
-Không phải mọi tín hiệu bất thường đều là một incident. Cần phân biệt:
+Not every anomalous signal is an incident. We need to distinguish:
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 |---|---|---|
-| **Event (sự kiện)** | Một thay đổi hoặc quan sát trong hệ thống, có thể hoàn toàn bình thường | Một pod được khởi tạo khi tự động mở rộng |
-| **Alert (cảnh báo)** | Tín hiệu vượt điều kiện theo dõi, cần kiểm tra | Tỷ lệ lỗi 5xx vượt ngưỡng trong 5 phút |
-| **Incident (sự cố)** | Gián đoạn/suy giảm hoặc rủi ro đáng kể cần phản ứng vận hành | Người dùng không thể thanh toán trên diện rộng |
-| **Problem (vấn đề nền)** | Nguyên nhân hoặc nhóm nguyên nhân cần phân tích và sửa lâu dài | Cấu hình timeout không phù hợp khi lưu lượng tăng |
-| **Change (thay đổi)** | Một can thiệp được thực hiện với hệ thống; có thể là tác nhân khởi phát hoặc biện pháp khắc phục | Triển khai phiên bản mới, rollback cấu hình |
+| **Event** | A change or observation in the system, which may be completely normal | A pod is created during autoscaling |
+| **Alert** | A signal crossing a monitoring condition that requires inspection | 5xx error rate exceeds threshold for 5 minutes |
+| **Incident** | Disruption, degradation, or significant risk requiring operational response | Users are unable to pay on a broad scale |
+| **Problem** | Underlying cause or group of causes requiring analysis and long-term remediation | Inappropriate timeout configuration under increased traffic |
+| **Change** | An intervention performed on the system; may be a trigger or a remediation | Deploying a new version, rolling back configuration |
 
-Một cảnh báo có thể là báo động giả; ngược lại, người dùng có thể báo lỗi trước khi hệ thống giám sát phát cảnh báo. Vì vậy, **mức ảnh hưởng thực tế và nguy cơ đối với dịch vụ** quan trọng hơn việc có alert hay không. Khi chưa chắc chắn nhưng hậu quả tiềm tàng lớn, nên khai báo sớm và điều chỉnh cấp độ sau khi có thêm dữ kiện.
+An alert can be a false positive; conversely, users may report errors before the monitoring system fires an alert. Therefore, **actual impact and risk to the service** matter more than whether an alert fired. When uncertain but potential consequences are large, declare early and adjust the severity level once more facts are available.
 
-## 3. Vì sao quản lý sự cố quyết định độ tin cậy dịch vụ?
+## 3. Why Does Incident Management Determine Service Reliability?
 
-Độ tin cậy là khả năng cung cấp đúng chức năng, trong thời gian và chất lượng người dùng kỳ vọng. Sự cố làm tiêu hao thời gian dịch vụ hoạt động kém, giảm niềm tin người dùng, có thể gây thất thoát giao dịch và làm gián đoạn công việc của các nhóm khác.
+Reliability is the ability to deliver the right functionality within the timeframe and quality users expect. Incidents consume time when the service performs poorly, erode user trust, can cause lost transactions, and disrupt the work of other teams.
 
-Trong Site Reliability Engineering (SRE), đội ngũ thường đo chất lượng dịch vụ qua:
+In Site Reliability Engineering (SRE), teams typically measure service quality via:
 
-- **SLI (Service Level Indicator)**: chỉ số thực đo, chẳng hạn tỷ lệ yêu cầu thành công, độ trễ truy vấn hoặc độ tươi của dữ liệu.
-- **SLO (Service Level Objective)**: mục tiêu chất lượng của SLI trong một cửa sổ thời gian; ví dụ ít nhất 99,9% yêu cầu thanh toán hợp lệ thành công trong 30 ngày.
-- **Error budget**: phần sai lệch so với mục tiêu được chấp nhận theo SLO; với SLO tỷ lệ thành công 99,9%, ngân sách lỗi tương ứng là 0,1% tổng yêu cầu thuộc phạm vi đo trong kỳ.
+- **SLI (Service Level Indicator)**: an actual measured metric, such as successful request ratio, query latency, or data freshness.
+- **SLO (Service Level Objective)**: the quality target for an SLI over a time window; for example, at least 99.9% of valid payment requests succeed over 30 days.
+- **Error budget**: the allowable deviation from the SLO target; for a 99.9% success-rate SLO, the corresponding error budget is 0.1% of total eligible requests measured during the period.
 
-SLO cho biết chất lượng kỹ thuật đang đi xa mục tiêu đến đâu, nhưng **không thay thế việc đánh giá tác động kinh doanh**. Một lỗi chỉ ảnh hưởng 0,5% lưu lượng tổng thể có thể vẫn rất nghiêm trọng nếu toàn bộ giao dịch giá trị cao đều thất bại. Tương tự, dịch vụ có chỉ số tổng hợp tốt nhưng một nhóm người dùng tại một khu vực không truy cập được vẫn có thể cần mở incident.
+SLOs show how far technical quality is drifting from targets, but **do not replace business impact assessment**. A bug affecting only 0.5% of total traffic can still be critical if all high-value transactions fail. Similarly, a service with good aggregate metrics where users in one region cannot access it may still warrant opening an incident.
 
-Quản lý sự cố tốt giúp đạt đồng thời bốn mục tiêu:
+Good incident management achieves four goals simultaneously:
 
-1. **Giảm tác hại ngay lúc xảy ra:** ưu tiên hạn chế số người bị ảnh hưởng và thời gian gián đoạn.
-2. **Ra quyết định rõ ràng dưới áp lực:** chỉ định người điều phối, thống nhất ưu tiên và hạn chế can thiệp chồng chéo.
-3. **Duy trì thông tin đáng tin cậy:** người dùng, hỗ trợ khách hàng và các bên liên quan biết tình hình đã xác minh, việc đang làm và thời điểm cập nhật kế tiếp.
-4. **Nâng độ tin cậy về lâu dài:** biến bằng chứng của sự cố thành cải tiến giám sát, kiến trúc, quy trình và runbook.
+1. **Reduce immediate harm:** prioritize limiting the number of affected users and disruption duration.
+2. **Make clear decisions under pressure:** designate a coordinator, align on priorities, and prevent conflicting interventions.
+3. **Maintain trustworthy information:** users, customer support, and stakeholders know the verified situation, current actions, and next update time.
+4. **Improve long-term reliability:** turn incident evidence into improvements in monitoring, architecture, processes, and runbooks.
 
-## 4. Phát hiện, đánh giá ảnh hưởng và phân cấp mức độ nghiêm trọng
+## 4. Detection, Impact Assessment, and Severity Classification
 
-### 4.1. Phát hiện từ nhiều nguồn
+### 4.1. Detection from Multiple Sources
 
-Tín hiệu đầu vào có thể đến từ cảnh báo SLI, log, trace, dashboard, kiểm tra tổng hợp (synthetic checks), thông báo của nhà cung cấp, nhân viên hỗ trợ hoặc phản ánh của khách hàng. Người trực cần nhanh chóng trả lời:
+Incoming signals can come from SLI alerts, logs, traces, dashboards, synthetic checks, provider notifications, support staff, or customer reports. Responders must quickly answer:
 
-- **Cái gì đang lỗi?** Chức năng, dịch vụ, luồng người dùng hoặc dữ liệu nào?
-- **Ai bị ảnh hưởng?** Bao nhiêu người dùng, khu vực, khách hàng, nhóm giao dịch?
-- **Từ khi nào?** Thời điểm bắt đầu biết được; phân biệt thời điểm xảy ra và thời điểm phát hiện.
-- **Mức độ nặng ra sao?** Không sử dụng được, có giải pháp tạm, xử lý chậm, hay có nguy cơ mất dữ liệu?
-- **Có đang lan rộng không?** Tỷ lệ lỗi, lưu lượng, backlog và phụ thuộc tăng hay giảm?
-- **Điều gì vừa thay đổi?** Deployment, cấu hình, khóa/chứng chỉ, hạ tầng, lưu lượng hoặc nhà cung cấp.
+- **What is failing?** Which feature, service, user flow, or data?
+- **Who is affected?** How many users, regions, customers, or transaction segments?
+- **Since when?** When it became known; distinguish between impact start time and detection time.
+- **How severe is it?** Completely unusable, workaround available, slow processing, or risk of data loss?
+- **Is it spreading?** Are error rates, traffic, backlog, and dependencies increasing or decreasing?
+- **What just changed?** Deployments, configurations, keys/certificates, infrastructure, traffic, or providers.
 
-Nên gắn đánh giá với **hành trình người dùng** thay vì chỉ một máy chủ hay một biểu đồ. CPU cao chưa chắc làm người dùng bị ảnh hưởng; CPU bình thường cũng không loại trừ lỗi nghiệp vụ.
+Assessment should be tied to **user journeys** rather than a single host or chart. High CPU does not necessarily affect users; normal CPU does not rule out business logic failures.
 
-### 4.2. Ví dụ về phân cấp SEV
+### 4.2. Example SEV Classification
 
-Mỗi tổ chức cần định nghĩa cấp độ bằng tiêu chí đo được và đầu mối hành động riêng. Bảng sau chỉ là **mẫu tham khảo**, không phải chuẩn bắt buộc:
+Each organization must define severity levels using measurable criteria and specific action owners. The following table is a **reference example**, not a mandatory standard:
 
-| Cấp | Đặc trưng tác động | Cách phản ứng phù hợp |
+| Level | Impact Characteristics | Appropriate Response |
 |---|---|---|
-| **SEV1 – Nghiêm trọng** | Chức năng cốt lõi gián đoạn trên diện rộng; nguy cơ lớn về dữ liệu hoặc ảnh hưởng kinh doanh | Khai báo ngay, kích hoạt Incident Commander, huy động nhóm liên quan, cập nhật liên tục |
-| **SEV2 – Cao** | Dịch vụ suy giảm đáng kể, ảnh hưởng một nhóm người dùng hoặc chức năng quan trọng; có thể có phương án tạm | Chỉ định người phụ trách, mở kênh phối hợp, giới hạn thời gian leo thang |
-| **SEV3 – Trung bình/thấp** | Ảnh hưởng hẹp, chức năng phụ hoặc có đường vòng chấp nhận được | Theo dõi và xử lý theo on-call/ticket; nâng cấp SEV nếu lan rộng |
+| **SEV1 – Critical** | Core functionality disrupted broadly; major data risk or business impact | Declare immediately, activate Incident Commander, mobilize relevant teams, update continuously |
+| **SEV2 – High** | Service significantly degraded, affecting a user group or important feature; workaround may exist | Assign an owner, open coordination channel, set escalation time limit |
+| **SEV3 – Medium/Low** | Narrow impact, secondary feature, or acceptable workaround exists | Monitor and handle via on-call/ticket; upgrade SEV if spreading |
 
-Đánh giá SEV nên kết hợp **quy mô ảnh hưởng, mức suy giảm, tính cấp thiết của chức năng, thời lượng, khả năng lan rộng, nguy cơ dữ liệu và nghĩa vụ với khách hàng**. Không nên suy ra SEV chỉ từ một ngưỡng CPU hay số lượng lỗi. Nếu thông tin còn thiếu, nêu rõ giả định và xem xét lại cấp độ trong suốt quá trình ứng phó.
+SEV evaluation should combine **impact scale, degree of degradation, feature criticality, duration, spread potential, data risk, and customer obligations**. Never infer SEV solely from a CPU threshold or raw error count. If information is missing, state assumptions explicitly and review the severity level throughout the response.
 
-Việc *escalate* (leo thang) có thể là nâng cấp SEV, gọi người có chuyên môn, hoặc bổ sung quyền quyết định. Tổ chức nên định nghĩa trước điều kiện leo thang, người dự phòng và cách liên hệ khi người trực không phản hồi.
+*Escalating* can mean raising SEV, paging subject matter experts, or adding decision-making authority. Organizations should predefine escalation conditions, backup responders, and contact paths when the primary on-call does not respond.
 
-## 5. Vòng đời quản lý một incident
+## 5. Incident Management Lifecycle
 
 ~~~mermaid
 flowchart TD
-    A["Cảnh báo hoặc phản ánh của người dùng"] --> B["Xác minh tín hiệu và đánh giá tác động"]
-    B --> C{"Cần khai báo incident?"}
-    C -- "Chưa" --> D["Theo dõi, xử lý ticket và đánh giá lại"]
-    C -- "Có" --> E["Gán SEV, phân vai, lập kênh điều phối"]
-    E --> F["Giảm thiểu tác động và điều tra song song"]
-    F --> G["Kiểm tra dịch vụ, SLI và hành trình người dùng"]
-    G --> H{"Đã phục hồi ổn định?"}
-    H -- "Chưa" --> F
-    H -- "Rồi" --> I["Xác nhận khôi phục, thông báo, đóng incident"]
-    I --> J["Postmortem, action items và cải tiến runbook"]
+    A["Alert or user report"] --> B["Verify signal and assess impact"]
+    B --> C{"Declare incident?"}
+    C -- "Not yet" --> D["Monitor, handle ticket, and re-evaluate"]
+    C -- "Yes" --> E["Assign SEV, assign roles, open coordination channel"]
+    E --> F["Mitigate impact and investigate in parallel"]
+    F --> G["Check service, SLIs, and user journeys"]
+    G --> H{"Stably recovered?"}
+    H -- "No" --> F
+    H -- "Yes" --> I["Confirm recovery, notify, close incident"]
+    I --> J["Postmortem, action items, and runbook updates"]
 ~~~
 
-| Giai đoạn | Hoạt động chính | Đầu ra cần có |
+| Phase | Key Activities | Required Outputs |
 |---|---|---|
-| **1. Detect & triage** | Nhận tín hiệu, xác minh, ước lượng người dùng bị ảnh hưởng | Phạm vi ban đầu, thời gian, mức tin cậy và quyết định có mở incident |
-| **2. Declare & mobilize** | Cấp mã incident, chọn SEV, chỉ định vai trò, mở kênh chung | Người chịu trách nhiệm, kênh phối hợp, nhật ký quyết định |
-| **3. Mitigate & investigate** | Giảm ảnh hưởng bằng biện pháp an toàn; thu thập bằng chứng, thử giả thuyết | Diễn biến tác động và phương án khôi phục được kiểm soát |
-| **4. Recover & validate** | Khôi phục luồng người dùng, đo lại SLI, kiểm tra dữ liệu và backlog | Bằng chứng đủ để xác nhận dịch vụ ổn định |
-| **5. Close & learn** | Công bố trạng thái, tổng kết timeline, postmortem, giao cải tiến | Báo cáo có dữ kiện, việc phòng ngừa có chủ sở hữu và tiêu chí kiểm chứng |
+| **1. Detect & triage** | Receive signal, verify, estimate affected users | Initial scope, timestamps, confidence level, and decision to open incident |
+| **2. Declare & mobilize** | Assign incident ID, select SEV, assign roles, open shared channel | Accountable owner, coordination channel, decision log |
+| **3. Mitigate & investigate** | Reduce impact via safe measures; collect evidence, test hypotheses | Impact trajectory and controlled recovery plan |
+| **4. Recover & validate** | Restore user flows, re-measure SLIs, check data and backlog | Sufficient evidence to confirm service stability |
+| **5. Close & learn** | Publish status, compile timeline, postmortem, assign improvements | Fact-based report, preventative tasks with owners and verification criteria |
 
-Đây là **vòng lặp**, không phải chuỗi tuyến tính tuyệt đối. Trong khi điều tra, đội ngũ có thể quay lại đánh giá SEV; sau rollback, nếu lỗi tái diễn thì tiếp tục giai đoạn giảm thiểu và khôi phục.
+This is an **iterative loop**, not a strictly linear sequence. During investigation, the team may revisit SEV classification; after a rollback, if errors recur, mitigation and recovery continue.
 
-### Trong những phút đầu cần ưu tiên gì?
+### What to Prioritize in the First Few Minutes?
 
-Người trực không cần đợi tìm ra nguyên nhân gốc. Họ cần đánh giá tác động, mở incident nếu đủ tiêu chí, gán vai trò, lưu lại thời điểm, bắt đầu kiểm tra thay đổi gần nhất và cân nhắc các biện pháp giảm thiểu có thể đảo ngược. Khi sự cố có nguy cơ gây mất hoặc sai lệch dữ liệu, ưu tiên bảo toàn dữ liệu và yêu cầu đúng người phê duyệt các thao tác mang tính phá hủy.
+Responders do not need to wait until the root cause is found. They must assess impact, open an incident if criteria are met, assign roles, record timestamps, begin checking recent changes, and consider reversible mitigation measures. When an incident carries risk of data loss or corruption, prioritize data preservation and require proper authorization for destructive operations.
 
-## 6. Incident Command: phối hợp để hành động nhất quán
+## 6. Incident Command: Coordinating for Consistent Action
 
-Trong sự cố lớn, nhiều kỹ sư cùng sửa hệ thống mà không có người điều phối có thể tạo ra thay đổi đối kháng, thiếu bản ghi và khiến việc xác minh kết quả khó hơn. **Incident Command** là cơ chế phân vai và trao quyền điều phối rõ ràng cho một đầu mối.
+In a major incident, multiple engineers modifying the system without a coordinator can create conflicting changes, lack of records, and difficulty verifying outcomes. **Incident Command** is a mechanism for role assignment and delegating clear coordination authority to a single focal point.
 
-| Vai trò | Trách nhiệm chính |
+| Role | Key Responsibilities |
 |---|---|
-| **Incident Commander (IC)** | Nắm bức tranh tổng thể, xác định ưu tiên, phân công nhiệm vụ, điều chỉnh SEV, quyết định nhịp cập nhật và điều phối leo thang |
-| **Operations/Technical Lead** | Dẫn dắt chẩn đoán kỹ thuật, đề xuất giảm thiểu, phối hợp người thực hiện, báo cáo bằng chứng và rủi ro cho IC |
-| **Communications Lead** | Soạn và gửi cập nhật nội bộ/ngoài hệ thống theo nguồn sự thật chung; xác định người nhận và giờ cập nhật |
-| **Scribe/Timeline Keeper** | Ghi mốc thời gian, quyết định, thay đổi đã thực hiện, quan sát trước/sau và câu hỏi chưa được giải đáp |
-| **Subject Matter Expert (SME)** | Cung cấp chuyên môn về thành phần liên quan, thực hiện tác vụ được phân công và báo lại kết quả |
+| **Incident Commander (IC)** | Maintain overall picture, set priorities, assign tasks, adjust SEV, set update cadence, and coordinate escalation |
+| **Operations/Technical Lead** | Lead technical diagnosis, propose mitigations, coordinate executors, report evidence and risks to IC |
+| **Communications Lead** | Draft and send internal/external updates from a single source of truth; define audience and update times |
+| **Scribe/Timeline Keeper** | Record timestamps, decisions, changes executed, before/after observations, and open questions |
+| **Subject Matter Expert (SME)** | Provide expertise on relevant components, execute assigned tasks, and report results |
 
-Một đội nhỏ có thể kiêm nhiệm nhiều vai, nhưng cần **nói rõ ai đang giữ vai trò nào**; khi tải công việc tăng phải tách vai. IC không nhất thiết là người viết mã giỏi nhất hay người thao tác hệ thống. Trách nhiệm cốt lõi của IC là giữ nhóm tập trung vào mục tiêu chung: giảm ảnh hưởng và xác nhận hồi phục.
+A small team may combine multiple roles, but must **explicitly state who holds each role**; split roles as workload grows. The IC does not have to be the best coder or hands-on operator. The IC's core responsibility is keeping the team focused on the shared objective: reducing impact and validating recovery.
 
-Một kênh phối hợp hiệu quả thường có mã sự cố, cấp SEV, thời điểm mở, trạng thái hiện tại, link dashboard/log liên quan, người giữ vai trò, phương án đang triển khai, quyết định, mốc cập nhật tiếp theo. Các giả thuyết phải được gắn nhãn là **giả thuyết** cho đến khi bằng chứng xác nhận; không coi một câu đoán trên chat là nguyên nhân gốc.
+An effective coordination channel typically includes the incident ID, SEV level, open time, current status, relevant dashboard/log links, role holders, active mitigation plan, decisions, and next update time. Hypotheses must be labeled as **hypotheses** until confirmed by evidence; do not treat a guess in chat as root cause.
 
-Khi cần đổi ca, bàn giao tối thiểu gồm phạm vi ảnh hưởng còn tồn tại, dữ liệu đo hiện tại, thao tác đã thử và kết quả, rủi ro đang theo dõi, người liên lạc, quyết định chờ xử lý và bước tiếp theo. Bàn giao không nên chỉ là gửi một đường dẫn cuộc trò chuyện dài.
+When shift handoff is needed, a minimal handoff includes remaining impact scope, current metrics, actions tried and their outcomes, monitored risks, contacts, pending decisions, and next steps. A handoff should not merely be dropping a link to a long chat thread.
 
-## 7. Điều tra và giảm thiểu: hai mục tiêu chạy song song
+## 7. Investigation and Mitigation: Two Parallel Goals
 
-**Mitigation (giảm thiểu)** nhằm rút ngắn hoặc giảm mức độ ảnh hưởng hiện tại. **Root-cause analysis (phân tích nguyên nhân gốc)** nhằm giải thích vì sao sự cố xảy ra và điều kiện nào cho phép nó lan rộng. Hai công việc liên quan nhưng không cần hoàn thành cùng lúc.
+**Mitigation** aims to shorten or reduce current impact. **Root-cause analysis** aims to explain why the incident occurred and what conditions allowed it to spread. The two activities are related but do not need to finish at the same time.
 
-Ví dụ, ngay khi phát hiện phiên bản mới làm tỷ lệ thanh toán lỗi tăng cao, **rollback về bản ổn định** có thể là lựa chọn tốt dù chưa xác định chính xác dòng mã gây lỗi. Việc sửa triệt để, thêm kiểm thử và điều chỉnh quy trình phát hành có thể diễn ra sau khi dịch vụ đã ổn định.
+For example, as soon as a new release is found to drive up payment failures, **rolling back to a stable version** may be the right choice even before pinpointing the exact faulty line of code. Implementing a permanent fix, adding tests, and adjusting the release process can happen after the service stabilizes.
 
-Các biện pháp giảm thiểu phổ biến gồm:
+Common mitigation measures include:
 
-- Rollback một deployment/cấu hình vừa thay đổi, có kiểm tra khả năng tương thích dữ liệu.
-- Tắt một tính năng bằng feature flag để giữ luồng chính hoạt động.
-- Giảm tải, giới hạn tốc độ, chuyển hướng lưu lượng hoặc cô lập vùng lỗi.
-- Chuyển sang đường dự phòng/failover sau khi cân nhắc tính nhất quán dữ liệu và khả năng chịu tải.
-- Tạm dừng tác vụ nền gây quá tải, đồng thời theo dõi khối lượng công việc tồn đọng.
+- Rolling back a recently changed deployment/configuration, with data compatibility checks.
+- Disabling a feature via a feature flag to keep the main flow working.
+- Shedding load, rate limiting, rerouting traffic, or isolating the faulty zone.
+- Failing over to a backup path after evaluating data consistency and capacity.
+- Pausing overloaded background jobs while monitoring accumulating backlog.
 
-Không phải thao tác nào cũng an toàn trong mọi hệ thống. Failover có thể tạo dữ liệu ghi hai nơi, rollback có thể gặp schema không tương thích, còn xóa hàng đợi có thể làm mất giao dịch. Trước thay đổi quan trọng, nhóm xử lý cần biết **mục tiêu, rủi ro, phương án đảo ngược, người quyết định và tín hiệu để dừng**. Sau thao tác, luôn quan sát hệ thống trước khi kết luận thành công.
+Not every operation is safe in every system. Failover can cause split-brain writes, rollback can hit incompatible schemas, and purging queues can lose transactions. Before major changes, responders must know **the goal, risks, reversal plan, decision-maker, and stop signals**. Afterward, always observe the system before concluding success.
 
-Một ví dụ PromQL để quan sát tỷ lệ phản hồi 5xx trong 5 phút ở dịch vụ checkout:
+An example PromQL query to observe the 5-minute 5xx response ratio on the checkout service:
 
 ~~~promql
 sum(rate(http_requests_total{service="checkout",status=~"5.."}[5m]))
@@ -158,155 +158,155 @@ sum(rate(http_requests_total{service="checkout",status=~"5.."}[5m]))
 sum(rate(http_requests_total{service="checkout"}[5m]))
 ~~~
 
-Đây là truy vấn minh họa; tên metric, nhãn, định nghĩa yêu cầu hợp lệ và cách xử lý trường hợp không có lưu lượng cần được điều chỉnh theo hệ thống thực. **Một tỷ lệ lỗi 5xx thấp chưa chứng minh luồng thanh toán hoạt động đúng:** vẫn phải kiểm tra lỗi nghiệp vụ, timeout ở phía client, dữ liệu bị trễ hoặc tác vụ chưa xử lý.
+This is an illustrative query; metric names, labels, definitions of eligible requests, and handling of zero-traffic cases must be tailored to the actual system. **A low 5xx error rate does not prove the payment flow is working properly:** you must still check business errors, client-side timeouts, delayed data, or unprocessed jobs.
 
-### Xác nhận khôi phục bằng bằng chứng
+### Validating Recovery with Evidence
 
-Trạng thái *recovered* cần dựa trên tiêu chí đã định nghĩa, không chỉ việc dashboard tạm chuyển sang màu xanh:
+The *recovered* status must be based on predefined criteria, not just a dashboard temporarily turning green:
 
-1. Chỉ số phản ánh trải nghiệm người dùng trở về mức kỳ vọng trong một khoảng quan sát phù hợp.
-2. Các luồng quan trọng hoạt động qua kiểm tra đầu cuối hoặc giao dịch mẫu an toàn.
-3. Lượng công việc tồn đọng được xử lý, hoặc có kế hoạch xử lý an toàn với tiến độ đo được.
-4. Không còn dấu hiệu lỗi lan rộng, tái phát hoặc mất tính toàn vẹn dữ liệu chưa được đánh giá.
-5. Người điều phối xác nhận và thông báo rõ thời điểm khôi phục, phạm vi còn hạn chế nếu có.
+1. Metrics reflecting user experience return to expected levels over an appropriate observation window.
+2. Critical flows pass end-to-end checks or safe test transactions.
+3. Accumulated backlog is cleared, or has a safe remediation plan with measurable progress.
+4. No signs of spreading errors, recurrence, or unevaluated data integrity loss remain.
+5. The coordinator confirms and clearly communicates the recovery time and any remaining limited scope.
 
-Phải phân biệt **dịch vụ nhận yêu cầu mới trở lại** với **toàn bộ hậu quả đã được giải quyết**. Ví dụ, cổng đặt hàng hoạt động nhưng 2.000 đơn trong backlog chưa được đồng bộ thì còn công việc phục hồi cần theo dõi.
+Distinguish between **the service accepting new requests again** and **all consequences being resolved**. For example, if the order portal is working again but 2,000 backlogged orders have not been synced, recovery work remains to be tracked.
 
-## 8. Truyền thông trong tình huống khẩn cấp
+## 8. Communication During Emergencies
 
-Khi một dịch vụ quan trọng gặp sự cố, thông tin cũng là một phần của phản ứng vận hành. Một bản cập nhật đúng lúc giúp nhân viên hỗ trợ trả lời nhất quán, các nhóm kinh doanh điều chỉnh công việc, và khách hàng tránh phải tự suy đoán.
+When a critical service has an incident, information is also part of the operational response. Timely updates help support staff answer consistently, business teams adjust operations, and customers avoid guessing.
 
-Phân biệt ba nhóm thông tin:
+Distinguish three communication audiences:
 
-| Đối tượng | Cần biết | Kênh ví dụ |
+| Audience | What They Need to Know | Example Channels |
 |---|---|---|
-| **Nhóm ứng phó** | Bằng chứng, giả thuyết, quyết định, người thực hiện và kết quả | Kênh incident, cầu thoại, nhật ký thao tác |
-| **Bên liên quan nội bộ** | Chức năng/khách hàng bị ảnh hưởng, cấp độ, tiến độ, hỗ trợ cần huy động | Kênh điều hành, hệ thống quản lý incident |
-| **Khách hàng/người dùng** | Biểu hiện có thể gặp, chức năng bị ảnh hưởng, trạng thái xử lý, mốc cập nhật kế tiếp | Status page, thông báo sản phẩm, đội hỗ trợ |
+| **Response team** | Evidence, hypotheses, decisions, executors, and outcomes | Incident channel, voice bridge, action log |
+| **Internal stakeholders** | Affected features/customers, severity, progress, required mobilization | Operations channel, incident management system |
+| **Customers/users** | Observable symptoms, affected features, handling status, next update time | Status page, in-product notice, support team |
 
-Thông điệp hữu ích nên trả lời: **điều đã xác nhận**, **mức ảnh hưởng**, **đội ngũ đang làm gì**, **cách xử lý tạm nếu có**, **khi nào sẽ cập nhật tiếp**. Chỉ cam kết thời điểm khôi phục khi có bằng chứng đủ chắc; còn không hãy công bố thời điểm **cập nhật tiếp theo**, chẳng hạn sau 15 phút theo quy ước của tổ chức.
+A useful message should answer: **what is confirmed**, **impact level**, **what the team is doing**, **workaround if any**, and **when the next update will be**. Only promise a recovery ETA when backed by solid evidence; otherwise publish the **next update time**, such as 15 minutes later per organizational convention.
 
-Ví dụ thông báo khi chưa biết nguyên nhân:
+Example update when root cause is unknown:
 
-> **09:18 (UTC+7) — Đang điều tra.** Một số khách hàng hiện gặp lỗi khi hoàn tất thanh toán. Chúng tôi đã xác nhận tỷ lệ yêu cầu thất bại tăng từ khoảng 09:07 và đang triển khai biện pháp giảm ảnh hưởng. Chưa có kết luận về nguyên nhân. Chúng tôi sẽ cập nhật tình hình vào **09:33 (UTC+7)** hoặc sớm hơn nếu có thay đổi đáng kể.
+> **09:18 (UTC+7) — Investigating.** Some customers are currently experiencing errors when completing checkout. We have confirmed an elevated failure rate starting around 09:07 and are implementing mitigation measures. We have not yet determined the root cause. We will provide another update at **09:33 (UTC+7)** or earlier if there is a significant change.
 
-Ví dụ thông báo sau khi khôi phục:
+Example update after recovery:
 
-> **09:46 (UTC+7) — Đã khôi phục.** Luồng thanh toán đã trở lại mức hoạt động bình thường và được xác nhận qua giám sát cùng kiểm tra giao dịch. Khoảng ảnh hưởng được ghi nhận từ 09:07 đến 09:38. Chúng tôi tiếp tục theo dõi và rà soát các giao dịch phát sinh trong thời gian này. Báo cáo sau sự cố sẽ được chuẩn bị sau khi đối chiếu đầy đủ dữ liệu.
+> **09:46 (UTC+7) — Recovered.** The payment flow has returned to normal operation and has been verified via monitoring and test transactions. The impact window was recorded from 09:07 to 09:38. We continue to monitor and review transactions that occurred during this period. A post-incident report will be prepared after full data reconciliation.
 
-Không gửi dữ liệu nhạy cảm, log chứa thông tin cá nhân, token hoặc giả thuyết chưa kiểm chứng ra kênh công khai. Sự minh bạch nằm ở việc nói đúng những gì đã biết và chưa biết, không phải công bố mọi chi tiết kỹ thuật.
+Do not post sensitive data, logs containing personal information, tokens, or unverified hypotheses in public channels. Transparency means stating accurately what is known and unknown, not publishing every technical detail.
 
-## 9. Tình huống minh họa: gián đoạn luồng thanh toán
+## 9. Illustrative Scenario: Payment Flow Disruption
 
-Giả sử dịch vụ **checkout** dùng API backend để xác nhận đơn hàng. Một thay đổi cấu hình hạ timeout xuống quá thấp khiến nhiều yêu cầu vượt ngưỡng và bị từ chối. Tình huống sau hoàn toàn là **ví dụ giả định để học quy trình**, không phải hồ sơ của một sự cố có thật.
+Suppose the **checkout** service calls a backend API to confirm orders. A configuration change lowers the timeout too far, causing many requests to exceed the threshold and fail. The following scenario is purely a **hypothetical example for learning the process**, not a record of a real incident.
 
-| Thời điểm (UTC+7) | Quan sát / hành động |
+| Time (UTC+7) | Observation / Action |
 |---|---|
-| **09:00** | Triển khai cấu hình timeout mới cho checkout |
-| **09:07** | Tỷ lệ thanh toán thất bại bắt đầu tăng; trải nghiệm người dùng suy giảm |
-| **09:10** | Alert tăng lỗi phát ra; nhân sự on-call xác nhận bằng dashboard và giao dịch mẫu |
-| **09:13** | Mở incident SEV1 vì luồng cốt lõi bị ảnh hưởng rộng; chỉ định IC, kỹ thuật, truyền thông và người ghi timeline |
-| **09:18** | Gửi thông báo ảnh hưởng đã xác nhận; điều tra thay đổi gần nhất và độ trễ backend |
-| **09:25** | Quyết định rollback cấu hình timeout sau khi kiểm tra rủi ro; ghi lại người thực hiện và thời điểm thao tác |
-| **09:30** | Tỷ lệ lỗi giảm rõ rệt; nhóm tiếp tục kiểm tra giao dịch đầu cuối, backlog và dữ liệu đơn hàng |
-| **09:38** | Các tiêu chí khôi phục đạt mức đã thống nhất; IC xác nhận kết thúc ảnh hưởng chính |
-| **09:46** | Cập nhật trạng thái đã khôi phục và mở đầu việc rà soát hậu quả còn tồn đọng |
+| **09:00** | Deploy new timeout configuration for checkout |
+| **09:07** | Payment failure rate begins rising; user experience degrades |
+| **09:10** | High error rate alert fires; on-call verifies via dashboard and test transactions |
+| **09:13** | Declare SEV1 incident as core flow is broadly affected; assign IC, tech lead, comms, and scribe |
+| **09:18** | Send confirmed impact notification; investigate recent changes and backend latency |
+| **09:25** | Decide to roll back timeout configuration after risk check; record executor and timestamp |
+| **09:30** | Error rate drops sharply; team continues checking end-to-end transactions, backlog, and order data |
+| **09:38** | Recovery criteria meet agreed thresholds; IC confirms end of primary impact |
+| **09:46** | Update status to recovered and initiate review of remaining consequences |
 
-Trong tình huống này, nhóm đã làm đúng khi **xác nhận ảnh hưởng trước, khôi phục bằng rollback trước, xác minh sau**. Tuy vậy, việc tỷ lệ lỗi giảm sau rollback mới là bằng chứng mạnh về liên quan thời gian, chưa tự nó trả lời hết mọi câu hỏi: cấu hình được duyệt thế nào, vì sao thử nghiệm không phát hiện ngưỡng timeout, tại sao cảnh báo đến sau người dùng bắt đầu gặp lỗi, và có bao nhiêu giao dịch cần đối soát?
+In this scenario, the team did the right thing by **confirming impact first, recovering via rollback first, and verifying afterward**. However, the error rate dropping after rollback is only strong temporal correlation—it does not by itself answer every question: how was the config approved, why didn't testing catch the timeout threshold, why did alerts fire after users started seeing errors, and how many transactions need reconciliation?
 
-Những câu hỏi này chuyển sang giai đoạn postmortem. Nếu có nghi ngờ mất hoặc trùng đơn hàng, việc kiểm tra dữ liệu và xử lý giao dịch tồn đọng vẫn phải được theo dõi với trách nhiệm rõ ràng ngay cả khi SEV1 đã đóng.
+These questions move to the postmortem phase. If lost or duplicate orders are suspected, data verification and backlog processing must still be tracked with clear ownership even after the SEV1 is closed.
 
-## 10. Postmortem không đổ lỗi: học từ hệ thống và điều kiện vận hành
+## 10. Blameless Postmortems: Learning from Systems and Operating Conditions
 
-**Postmortem** là hoạt động phân tích sau sự cố để xây dựng hiểu biết chung, khắc phục lỗ hổng và giảm khả năng tái diễn hoặc giảm mức ảnh hưởng khi tái diễn. **Blameless** không có nghĩa là không có trách nhiệm; nó có nghĩa là tìm hiểu quyết định của con người trong điều kiện thông tin, công cụ, áp lực và ràng buộc tại thời điểm đó, thay vì quy trách nhiệm đơn giản cho một cá nhân.
+A **postmortem** is a post-incident analysis to build shared understanding, fix gaps, and reduce the likelihood or impact of recurrence. **Blameless** does not mean without accountability; it means examining human decisions given the information, tools, pressures, and constraints at the time, rather than simply blaming an individual.
 
-Một postmortem có chất lượng thường gồm:
+A quality postmortem typically includes:
 
-1. **Tóm tắt:** sự cố xảy ra ở đâu, ảnh hưởng đến ai, khung thời gian và mức độ.
-2. **Tác động đo được:** số yêu cầu thất bại, thời lượng, nhóm khách hàng, backlog, hậu quả dữ liệu; ghi rõ ước lượng và nguồn đo.
-3. **Timeline có dấu thời gian:** thay đổi, alert, quyết định, hành động, quan sát và thông báo.
-4. **Phân tích nguyên nhân và điều kiện góp phần:** tác nhân kích hoạt, điểm yếu hệ thống, độ trễ phát hiện, khoảng trống trong quy trình.
-5. **Điều hiệu quả / điều chưa hiệu quả:** cách phản ứng, phối hợp, công cụ, truyền thông.
-6. **Action items:** hành động cụ thể, người chịu trách nhiệm, hạn hoàn thành, tiêu chí xác minh kết quả.
+1. **Summary:** where the incident occurred, who was affected, timeframe, and severity.
+2. **Measurable impact:** failed request count, duration, customer segments, backlog, data consequences; clearly state estimates and measurement sources.
+3. **Timestamped timeline:** changes, alerts, decisions, actions, observations, and notifications.
+4. **Root cause and contributing conditions analysis:** triggers, system weaknesses, detection delays, process gaps.
+5. **What went well / what did not:** response, coordination, tooling, communication.
+6. **Action items:** specific actions, owners, due dates, verification criteria.
 
-Với tình huống checkout, cách diễn đạt mang tính học hỏi là:
+For the checkout scenario, a learning-oriented phrasing is:
 
-> Cấu hình timeout mới ngắn hơn độ trễ thường gặp của backend ở tải thực tế. Quy trình phát hành chưa có bài kiểm tra tỷ lệ timeout ở mức tải đại diện và chưa có chặn tự động khi lỗi tăng. Nhóm đã rollback nhanh sau khi đối chiếu mốc deployment với tỷ lệ lỗi; cần bổ sung canary và điều kiện dừng phát hành.
+> The new timeout configuration was shorter than typical backend latency under production load. The release pipeline lacked timeout-rate testing under representative load and lacked automatic rollout halts on error spikes. The team rolled back quickly after correlating deployment timestamps with error rates; canary checks and release stop conditions should be added.
 
-Không nên chỉ viết: *“Kỹ sư A chỉnh sai timeout nên gây sự cố.”* Câu này bỏ qua điều kiện hệ thống cho phép lỗi đi vào production và không chỉ ra cơ chế phòng ngừa có thể kiểm chứng.
+Do not simply write: *"Engineer A misconfigured the timeout and caused the incident."* That sentence ignores the systemic conditions that allowed the error into production and identifies no verifiable prevention mechanism.
 
-Ví dụ về action items có thể kiểm chứng:
+Examples of verifiable action items:
 
-| Hành động | Chủ sở hữu theo vai trò | Dấu hiệu hoàn thành |
+| Action | Role Owner | Completion Signal |
 |---|---|---|
-| Thêm canary và tự dừng rollout khi tỷ lệ checkout thất bại tăng | Nhóm phát hành | Thử nghiệm có chủ đích làm lỗi canary và hệ thống chặn trước mở rộng |
-| Bổ sung kiểm thử timeout với phân phối độ trễ backend thực tế | Nhóm checkout | Test thất bại khi ngưỡng timeout thấp hơn giá trị cần thiết trong kịch bản tải |
-| Cập nhật runbook rollback và kiểm tra đối soát đơn hàng | On-call/đội vận hành | Thực hiện thành công trong buổi diễn tập có ghi thời gian và bằng chứng |
+| Add canary and auto-halt rollout when checkout failure rate increases | Release team | Intentional fault test fails canary and system halts before expansion |
+| Add timeout tests against realistic backend latency distribution | Checkout team | Test fails when timeout threshold is below required value under load scenario |
+| Update rollback runbook and order reconciliation checks | On-call/operations team | Successfully executed during a timed drill with evidence |
 
-Các việc nên được ưu tiên theo mức giảm rủi ro, chi phí và khả năng kiểm chứng. Một postmortem chỉ có danh sách việc không chủ sở hữu hoặc việc mơ hồ như “cẩn thận hơn” sẽ khó tạo ra thay đổi thực tế.
+Tasks should be prioritized by risk reduction, cost, and verifiability. A postmortem with unowned tasks or vague items like "be more careful" rarely produces real change.
 
-## 11. Runbook và diễn tập: chuẩn bị trước khi chuông báo vang lên
+## 11. Runbooks and Drills: Preparing Before the Alarm Rings
 
-**Runbook** là hướng dẫn thao tác cho một nhóm tình huống vận hành đã biết. Runbook hữu ích phải đủ cụ thể để người trực không phải ghi nhớ lệnh hoặc tìm người từng xử lý, đồng thời vẫn yêu cầu đánh giá tình huống trước các bước rủi ro.
+A **runbook** is an operational guide for a known class of operational situations. A useful runbook must be specific enough that responders do not have to memorize commands or hunt down past solvers, while still requiring situational judgment before risky steps.
 
-Một runbook xử lý lỗi checkout có thể dùng cấu trúc:
+A runbook for checkout failures might use this structure:
 
 ~~~text
-Runbook: Checkout - tỷ lệ thanh toán thất bại tăng
-Phạm vi: dịch vụ checkout, phụ thuộc backend và hàng đợi đơn hàng
-Kích hoạt: cảnh báo tỷ lệ thất bại / phản ánh của người dùng
-Người phụ trách: on-call checkout; escalation tới IC và backend
+Runbook: Checkout - elevated payment failure rate
+Scope: checkout service, backend dependencies, and order queue
+Trigger: failure rate alert / user reports
+Owner: checkout on-call; escalation to IC and backend
 
-1. Xác minh ảnh hưởng: dashboard, luồng giao dịch mẫu, phạm vi người dùng
-2. Lưu mốc thời gian và kiểm tra deployment/cấu hình gần đây
-3. Đối chiếu 5xx, timeout, độ trễ backend, backlog
-4. Chọn biện pháp giảm thiểu sau khi đánh giá rủi ro
-5. Ghi người thao tác, thay đổi đã thực hiện và phương án đảo ngược
-6. Xác minh lại luồng thanh toán, chỉ số và tính nhất quán đơn hàng
-7. Gửi cập nhật; xác định việc còn lại và chủ sở hữu
+1. Verify impact: dashboard, test transaction flow, affected user scope
+2. Record timestamps and check recent deployments/configurations
+3. Correlate 5xx, timeouts, backend latency, backlog
+4. Select mitigation measure after risk assessment
+5. Record executor, changes made, and reversal plan
+6. Re-verify payment flow, metrics, and order consistency
+7. Send update; identify remaining work and owners
 
-Điểm dừng: phát hiện nguy cơ mất/trùng dữ liệu -> leo thang người phụ trách dữ liệu
-Liên kết: dashboard, logs/traces, quy trình rollback, danh sách trực ca
-Cập nhật lần cuối / người kiểm chứng: ...
+Stop point: data loss/duplication risk detected -> escalate to data owner
+Links: dashboards, logs/traces, rollback procedure, on-call roster
+Last updated / verified by: ...
 ~~~
 
-Runbook cần được kiểm tra định kỳ vì dashboard, lệnh triển khai và quyền truy cập thay đổi theo thời gian. Một tài liệu lâu không sử dụng có thể làm chậm phản ứng hơn là hỗ trợ.
+Runbooks must be reviewed periodically because dashboards, deployment commands, and access permissions change over time. An unmaintained document can slow response more than it helps.
 
-**Diễn tập ứng phó (incident drill / tabletop exercise)** giúp kiểm tra cả con người lẫn quy trình. Chẳng hạn, người điều phối đưa ra kịch bản “tỷ lệ thanh toán thất bại tăng 20%, dashboard backend chưa có dấu hiệu rõ ràng”. Người tham gia phải khai báo SEV, phân vai, yêu cầu thêm dữ liệu, chọn biện pháp giảm thiểu, gửi thông báo và nêu bằng chứng để xác nhận khôi phục. Buổi diễn tập nên ghi nhận những điểm nghẽn như không tìm được người dự phòng, runbook thiếu đường dẫn, quyền rollback chưa sẵn sàng hoặc hai nhóm hiểu khác nhau về tiêu chí SEV1.
+**Incident drills / tabletop exercises** test both people and processes. For example, a facilitator presents a scenario: "Payment failure rate increases by 20%, backend dashboard shows no obvious anomalies." Participants must declare SEV, assign roles, request additional data, choose mitigations, send communications, and specify evidence to confirm recovery. Drills should record bottlenecks such as unreachable backups, missing runbook links, unready rollback permissions, or teams interpreting SEV1 criteria differently.
 
-Một cuộc diễn tập thành công không đòi hỏi mọi câu trả lời đều đúng ngay. Thành công được đo bằng **lỗ hổng vận hành được phát hiện và được sửa** trước khi có sự cố thật.
+A successful drill does not require every answer to be right immediately. Success is measured by **operational gaps discovered and fixed** before a real incident occurs.
 
-## 12. Đo hiệu quả của quy trình ứng phó
+## 12. Measuring Response Process Effectiveness
 
-Ngoài SLI/SLO của chính dịch vụ, đội ngũ có thể theo dõi:
+Beyond the service's own SLIs/SLOs, teams can track:
 
-| Chỉ số | Cách hiểu | Lưu ý khi dùng |
+| Metric | Interpretation | Usage Caveats |
 |---|---|---|
-| **Time to detect (TTD)** | Từ lúc ảnh hưởng bắt đầu đến lúc có tín hiệu được phát hiện | Định nghĩa rõ nguồn xác định thời điểm bắt đầu |
-| **Time to acknowledge (TTA)** | Từ lúc cảnh báo/incident được đưa ra đến lúc có người nhận xử lý | Không đồng nghĩa đã tìm ra nguyên nhân |
-| **Time to mitigate** | Từ lúc ảnh hưởng bắt đầu đến lúc mức ảnh hưởng được giảm đáng kể | Cần nêu rõ thế nào là “giảm đáng kể” |
-| **Time to restore/recover** | Từ lúc ảnh hưởng bắt đầu đến lúc tiêu chí khôi phục được xác minh | Từ viết tắt MTTR dễ bị hiểu khác nhau; luôn ghi định nghĩa |
-| **Độ đúng của cảnh báo** | Tỷ lệ tín hiệu thực sự dẫn đến hành động hữu ích; tỷ lệ báo giả hoặc cảnh báo lặp | Giảm nhiễu nhưng không bỏ sót sự cố do người dùng báo |
-| **Chất lượng follow-up** | Tỷ lệ action items đã kiểm chứng, runbook còn dùng được, kết quả diễn tập | Đo tác dụng thực, không chỉ số tài liệu tạo ra |
+| **Time to detect (TTD)** | From impact start to signal detection | Clearly define source used to determine start time |
+| **Time to acknowledge (TTA)** | From alert/incident page to responder acknowledgment | Does not mean cause has been found |
+| **Time to mitigate** | From impact start until impact is significantly reduced | Clearly define what "significantly reduced" means |
+| **Time to restore/recover** | From impact start until recovery criteria are verified | The acronym MTTR is easily misunderstood; always state definition |
+| **Alert accuracy** | Ratio of signals leading to useful action; false positive or duplicate rates | Reduce noise without missing user-reported incidents |
+| **Follow-up quality** | Ratio of verified action items, usable runbooks, drill outcomes | Measure real effect, not just document count |
 
-Không nên dùng số lượng incident thấp như thành tích đơn lẻ: việc khuyến khích không khai báo sự cố có thể làm số báo cáo giảm dù độ tin cậy thực tế không cải thiện. Cũng không so sánh thời gian xử lý giữa các đội nếu định nghĩa và mức độ nghiêm trọng khác nhau. Mục đích của đo lường là **tìm điểm cần cải tiến**.
+Do not use low incident counts as an isolated KPI: discouraging incident declarations can lower reported counts without improving actual reliability. Nor should response times be compared across teams with different definitions and severities. Measurement exists to **find areas for improvement**.
 
-## 13. Những sai lầm thường gặp
+## 13. Common Pitfalls
 
-| Sai lầm | Hệ quả | Thói quen thay thế |
+| Pitfall | Consequence | Replacement Habit |
 |---|---|---|
-| Đợi xác định root cause mới mở incident | Chậm huy động và truyền thông | Khai báo dựa trên tác động đã biết, cập nhật thông tin dần |
-| Mọi người cùng thay đổi production không có IC | Thao tác xung đột, khó biết thay đổi nào hiệu quả | Phân vai, lưu quyết định và chỉ định người thực hiện |
-| Đánh giá SEV chỉ qua một dashboard | Bỏ sót nhóm khách hàng hoặc luồng nghiệp vụ | Kết hợp SLI, giao dịch mẫu, hỗ trợ khách hàng và ảnh hưởng kinh doanh |
-| Khẳng định đã hồi phục ngay sau rollback | Có thể bỏ qua backlog, dữ liệu sai hoặc lỗi tái phát | Xác minh theo tiêu chí định trước và quan sát đủ lâu |
-| Hứa giờ sửa xong khi chưa có bằng chứng | Mất niềm tin khi dự kiến thay đổi | Công bố giờ cập nhật tiếp theo và mức độ chắc chắn |
-| Postmortem quy lỗi cho cá nhân | Mất dữ kiện, vấn đề hệ thống không được xử lý | Phân tích điều kiện góp phần, giao hành động có thể kiểm chứng |
-| Runbook không được thực hành | Hướng dẫn có thể sai khi cần dùng | Diễn tập, đo khó khăn và cập nhật tài liệu |
+| Waiting to identify root cause before opening an incident | Delayed mobilization and communication | Declare based on known impact, update information incrementally |
+| Everyone changing production without an IC | Conflicting actions, hard to tell which change worked | Assign roles, record decisions, designate single executor |
+| Assessing SEV from a single dashboard | Missing affected customer segments or business flows | Combine SLIs, test transactions, customer support, and business impact |
+| Claiming recovery immediately after rollback | May miss backlog, bad data, or recurring errors | Verify against predefined criteria and observe long enough |
+| Promising a fix ETA without evidence | Lost trust when projections shift | Publish next update time and confidence level |
+| Blaming individuals in postmortems | Loss of facts, systemic issues go unaddressed | Analyze contributing conditions, assign verifiable actions |
+| Unpracticed runbooks | Instructions may be wrong when needed | Run drills, measure friction, update documentation |
 
-## 14. Một mô hình thực hành có thể áp dụng
+## 14. A Practical Mental Model
 
-Khi nhận tín hiệu về một dịch vụ quan trọng, hãy hình dung chuỗi câu hỏi:
+When receiving a signal about a critical service, picture this sequence of questions:
 
-**“Người dùng đang bị ảnh hưởng thế nào?” → “Cần cấp SEV và ai đang điều phối?” → “Cách nào giảm ảnh hưởng an toàn nhất?” → “Bằng chứng nào cho thấy đã phục hồi?” → “Cần thay đổi gì để sự cố tương tự ít xảy ra hoặc ít gây hại hơn?”**
+**"How are users being affected?" → "What SEV level is needed and who is coordinating?" → "What is the safest way to reduce impact?" → "What evidence proves recovery?" → "What needs to change so similar incidents happen less often or cause less harm?"**
 
-Một đội vận hành tin cậy không được đánh giá chỉ bằng việc sửa lỗi nhanh trong một lần. Năng lực bền vững nằm ở **quy trình phản ứng lặp lại được**, có người chịu trách nhiệm, có thông tin chính xác, có bằng chứng khôi phục, và có cơ chế học hỏi để mỗi sự cố làm hệ thống cùng đội ngũ mạnh hơn.
+A reliable operations team is not judged solely on fixing a single bug quickly. Sustainable capability lies in a **repeatable response process**, with clear ownership, accurate information, verified recovery evidence, and a learning loop so every incident leaves both the system and the team stronger.

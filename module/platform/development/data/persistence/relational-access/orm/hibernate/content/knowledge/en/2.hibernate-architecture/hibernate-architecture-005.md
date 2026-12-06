@@ -1,70 +1,70 @@
-# Từ thao tác đối tượng đến hàng đợi hành động và SQL gửi qua JDBC trong Hibernate
+# From Object Operations to the ActionQueue and SQL Sent via JDBC in Hibernate
 
-Khi ứng dụng gọi `entityManager.persist(entity)`, sửa thuộc tính của một entity, hoặc gọi `entityManager.remove(entity)`, Hibernate không đơn giản chuyển từng dòng Java thành một câu SQL ngay lập tức. Nó quản lý **trạng thái đối tượng trong persistence context**, xác định những thay đổi cần đồng bộ, xếp các thao tác ghi vào **hàng đợi hành động (ActionQueue)**, sắp xếp chúng theo quy tắc nội bộ, tạo SQL phù hợp với cơ sở dữ liệu và thực thi thông qua **JDBC**. Quá trình đồng bộ đó được gọi là **flush**.
+When an application calls `entityManager.persist(entity)`, modifies a property of an entity, or calls `entityManager.remove(entity)`, Hibernate does not simply turn each Java line into an immediate SQL statement. It manages **object state inside the persistence context**, identifies changes that need synchronization, queues write operations in an **ActionQueue**, orders them according to internal rules, generates SQL tailored to the database, and executes it through **JDBC**. That synchronization process is called **flush**.
 
-Hiểu được đường đi này giúp giải thích các hiện tượng tưởng như bất thường: đã gọi `persist()` nhưng chưa thấy `INSERT`; chỉ sửa một đối tượng mà Hibernate phát sinh `UPDATE`; `DELETE` được gọi trước `INSERT` nhưng SQL lại chạy sau; query bất ngờ kích hoạt ghi dữ liệu; hoặc một ràng buộc duy nhất bị vi phạm dù code Java đã “xóa trước, thêm sau”.
+Understanding this path explains seemingly surprising behaviors: calling `persist()` without seeing `INSERT` yet; modifying just one object and having Hibernate emit `UPDATE`; calling `DELETE` before `INSERT` yet seeing SQL run afterward; a query unexpectedly triggering data writes; or a unique constraint failing even though Java code “deleted first, inserted later.”
 
-> **Phạm vi:** Các ví dụ dùng API Jakarta Persistence (`jakarta.persistence`) và cách vận hành phổ biến của Hibernate ORM 6.x. Hibernate 5 dùng tên gói `javax.persistence` và một số chi tiết log/nội bộ khác. Thứ tự các nhóm hành động và khả năng tối ưu hóa có thể thay đổi theo phiên bản, mapping và cấu hình; không nên coi thứ tự một số câu SQL cụ thể là hợp đồng công khai của ORM.
+> **Scope:** Examples use the Jakarta Persistence API (`jakarta.persistence`) and common behavior in Hibernate ORM 6.x. Hibernate 5 uses the `javax.persistence` package name and differs in some logging/internal details. The ordering of action groups and optimization capabilities may change by version, mapping, and configuration; specific SQL statement ordering should not be treated as a public ORM contract.
 
-## 1. Bức tranh tổng thể: từ Java đến cơ sở dữ liệu
+## 1. The Big Picture: From Java to the Database
 
 ~~~mermaid
 flowchart TD
-    A["Ứng dụng: persist, find, sửa field, remove"] --> B["EntityManager / Hibernate Session"]
-    B --> C["Persistence context: entity được quản lý, identity map, snapshot"]
-    C --> D["Flush: kiểm tra thay đổi, cascade, đồng bộ collection"]
+    A["Application: persist, find, edit field, remove"] --> B["EntityManager / Hibernate Session"]
+    B --> C["Persistence context: managed entities, identity map, snapshots"]
+    C --> D["Flush: dirty checking, cascades, collection synchronization"]
     D --> E["ActionQueue: INSERT, UPDATE, DELETE, collection actions"]
-    E --> F["Sắp xếp thao tác và tạo SQL theo mapping / Dialect"]
-    F --> G["JDBC: PreparedStatement, bind tham số, execute/batch"]
-    G --> H["Database: constraint, lock, transaction log, dữ liệu"]
-    H --> I["Kết quả / exception / số hàng bị ảnh hưởng"]
+    E --> F["Order actions and generate SQL via mapping / Dialect"]
+    F --> G["JDBC: PreparedStatement, parameter binding, execute/batch"]
+    G --> H["Database: constraints, locks, transaction log, data"]
+    H --> I["Result / exception / affected row count"]
     I --> B
-    B --> J["Commit hoặc rollback transaction"]
+    B --> J["Commit or rollback transaction"]
 ~~~
 
-Cần phân biệt ba thời điểm:
+Three points in time should be distinguished:
 
-1. **Đối tượng thay đổi trong bộ nhớ:** sau `item.setQuantity(12)`, đối tượng Java đã có giá trị mới.
-2. **Flush thực thi SQL:** Hibernate gửi thao tác ghi xuống database qua JDBC. Dữ liệu có thể đã được ghi *trong transaction đang mở*, nhưng chưa được commit.
-3. **Commit transaction:** database xác nhận giao dịch. Nếu transaction rollback, các thay đổi đã flush cũng bị hủy.
+1. **Object changes in memory:** after `item.setQuantity(12)`, the Java object already holds the new value.
+2. **Flush executes SQL:** Hibernate sends write operations down to the database via JDBC. Data may already be written *within the open transaction*, but it is not yet committed.
+3. **Transaction commit:** the database confirms the transaction. If the transaction rolls back, flushed changes are also discarded.
 
-`flush()` không đồng nghĩa với `commit()`; `commit()` trong cách dùng transaction thông thường sẽ kích hoạt flush các thay đổi còn chờ trước khi xác nhận giao dịch. Lệnh SQL đọc, truy xuất identifier, thao tác bulk và một số cách sinh khóa có thể đi qua JDBC ở thời điểm khác với luồng ghi thông thường.
+`flush()` is not synonymous with `commit()`; in normal transaction usage, `commit()` triggers a flush of pending changes before confirming the transaction. Read SQL statements, identifier retrieval, bulk operations, and some key-generation strategies may cross JDBC at different points from the regular write flow.
 
-### Những thành phần tham gia
+### Participating Components
 
-| Thành phần | Trách nhiệm chính |
+| Component | Primary responsibility |
 |---|---|
-| `EntityManager` / `Session` | API làm việc với entity, truy vấn và vòng đời persistence context; `Session` là API gốc của Hibernate, `EntityManager` là API chuẩn JPA. |
-| Persistence context (first-level cache) | Bảo đảm một entity identity tương ứng với một đối tượng managed trong cùng context, lưu trạng thái theo dõi thay đổi và các collection liên quan. |
-| Dirty checking | Xác định entity/thuộc tính nào thay đổi so với trạng thái Hibernate đang theo dõi. |
-| Flush processing | Phối hợp kiểm tra thay đổi, cascade và chuẩn bị các hành động đồng bộ. |
-| `ActionQueue` | Chứa/điều phối các hành động ghi entity và collection, thực thi chúng theo thứ tự Hibernate quy định. Đây là cấu trúc nội bộ, không phải API ứng dụng nên phụ thuộc phiên bản. |
-| Mapping metadata và SQL mutation machinery | Biết entity ứng với bảng/cột nào, khóa, association, version, cách sinh giá trị và SQL cần phát sinh. |
-| `Dialect` | Điều chỉnh cú pháp và khả năng SQL theo hệ quản trị database, chẳng hạn PostgreSQL, MySQL hay Oracle. |
-| JDBC | Chuẩn bị `PreparedStatement`, gán bind parameters, gọi `executeUpdate()` hoặc JDBC batch, nhận kết quả/lỗi từ driver. |
-| Database | Thực thi SQL, kiểm tra constraint, kiểm soát transaction và quyết định thành công/thất bại. |
+| `EntityManager` / `Session` | API for working with entities, queries, and persistence context lifecycle; `Session` is Hibernate's native API, `EntityManager` is the standard JPA API. |
+| Persistence context (first-level cache) | Guarantees that one entity identity corresponds to one managed object in the same context, and stores change-tracking state and related collections. |
+| Dirty checking | Determines which entities/properties changed compared to the state Hibernate is tracking. |
+| Flush processing | Coordinates change detection, cascades, and preparing synchronization actions. |
+| `ActionQueue` | Holds/coordinates entity and collection write actions, executing them in Hibernate-defined order. This is an internal structure, not an application API, so it depends on version. |
+| Mapping metadata and SQL mutation machinery | Knows which table/columns an entity maps to, keys, associations, version, value generation, and SQL to emit. |
+| `Dialect` | Adapts SQL syntax and capabilities to the database engine, such as PostgreSQL, MySQL, or Oracle. |
+| JDBC | Prepares `PreparedStatement`, sets bind parameters, calls `executeUpdate()` or JDBC batching, and receives results/errors from the driver. |
+| Database | Executes SQL, enforces constraints, manages transactions, and determines success/failure. |
 
-## 2. Persistence context: nơi đối tượng trở thành trạng thái được theo dõi
+## 2. Persistence Context: Where Objects Enter Tracked State
 
-Hibernate không thể tạo đúng SQL nếu không biết đối tượng nào là mới, đối tượng nào đang được quản lý và thay đổi nào đã xảy ra. Vì vậy phải hiểu **vòng đời entity**:
+Hibernate cannot generate the right SQL unless it knows which objects are new, which objects are managed, and which changes occurred. Hence you must understand the **entity lifecycle**:
 
-| Trạng thái | Ý nghĩa | Hệ quả khi flush |
+| State | Meaning | Effect at flush |
 |---|---|---|
-| **Transient / new** | Đối tượng Java chưa nằm trong persistence context, chưa được đăng ký để lưu. | Tự thay đổi field không tạo SQL. |
-| **Managed / persistent** | Entity gắn với persistence context, Hibernate theo dõi identity và thay đổi. | Thay đổi phù hợp có thể dẫn tới `INSERT`/`UPDATE`/`DELETE` tương ứng. |
-| **Detached** | Entity từng managed nhưng đã tách khỏi context. | Chỉ sửa detached object không làm context hiện tại tự cập nhật DB. |
-| **Removed** | Entity managed đã được đánh dấu xóa. | Hibernate chuẩn bị hành động `DELETE`, thường thực thi khi flush. |
+| **Transient / new** | Java object not in a persistence context, not registered for persistence. | Changing fields alone generates no SQL. |
+| **Managed / persistent** | Entity attached to a persistence context; Hibernate tracks identity and changes. | Eligible changes can lead to corresponding `INSERT`/`UPDATE`/`DELETE`. |
+| **Detached** | Entity previously managed but separated from the context. | Modifying only a detached object does not make the current context automatically update the DB. |
+| **Removed** | Managed entity marked for deletion. | Hibernate prepares a `DELETE` action, normally executed on flush. |
 
 ~~~java
 InventoryItem item = new InventoryItem("KB-01", 10); // transient
 entityManager.persist(item);                         // managed
-item.increase(5);                                    // đổi state managed
-entityManager.flush();                               // đồng bộ thành SQL
+item.increase(5);                                    // mutate managed state
+entityManager.flush();                               // synchronize to SQL
 entityManager.detach(item);                          // detached
-item.increase(1);                                    // không tự được đồng bộ nữa
+item.increase(1);                                    // no longer automatically synchronized
 ~~~
 
-Một persistence context có **identity map**: trong cùng context, hai lần tìm cùng entity type và primary key thường trả lại cùng *instance* Java:
+A persistence context has an **identity map**: within the same context, two lookups for the same entity type and primary key typically return the same Java *instance*:
 
 ~~~java
 InventoryItem a = entityManager.find(InventoryItem.class, 42L);
@@ -72,13 +72,13 @@ InventoryItem b = entityManager.find(InventoryItem.class, 42L);
 assert a == b;
 ~~~
 
-Điều này cũng lý giải vì sao query có thể lấy entity từ context mà không chạy thêm `SELECT`, và vì sao một object managed thay đổi trong bộ nhớ có thể hiển thị giá trị mới trước khi phát sinh `UPDATE`. First-level cache gắn với persistence context; nó khác second-level cache (nếu bật), vốn chia sẻ dữ liệu giữa nhiều session theo chính sách cache.
+This also explains why a query can return an entity from the context without running an extra `SELECT`, and why a managed object modified in memory can show the new value before emitting `UPDATE`. The first-level cache is bound to the persistence context; it differs from the second-level cache (if enabled), which shares data across multiple sessions according to cache policies.
 
-Thông thường Hibernate lưu một **snapshot** của trạng thái entity khi tải từ database hoặc sau khi đồng bộ, rồi so sánh với trạng thái hiện tại khi dirty checking. Khi sử dụng **bytecode enhancement** hỗ trợ theo dõi thay đổi, Hibernate có thể nhận biết field đã bị sửa mà không nhất thiết so sánh mọi thuộc tính theo cùng cách. Khác biệt triển khai này không thay đổi nguyên tắc: Java object thay đổi chưa đồng nghĩa SQL được gửi ngay.
+Typically Hibernate stores a **snapshot** of entity state when loading from the database or after synchronization, then compares it with current state during dirty checking. When using **bytecode enhancement** with change tracking, Hibernate can recognize modified fields without necessarily comparing all attributes the same way. This implementation difference does not alter the principle: a Java object changing does not mean SQL is sent immediately.
 
-## 3. Ví dụ xuyên suốt: `persist()`, sửa object, flush, rồi commit
+## 3. End-to-End Example: `persist()`, Modify Object, Flush, Then Commit
 
-Xét entity đơn giản sau:
+Consider this simple entity:
 
 ~~~java
 import jakarta.persistence.*;
@@ -107,7 +107,7 @@ public class InventoryItem {
     @Version
     private long version;
 
-    protected InventoryItem() {} // JPA cần constructor không tham số
+    protected InventoryItem() {} // JPA requires a no-arg constructor
 
     public InventoryItem(String sku, int quantity) {
         this.sku = sku;
@@ -124,106 +124,106 @@ public class InventoryItem {
 }
 ~~~
 
-Với transaction `RESOURCE_LOCAL`, ứng dụng làm:
+With a `RESOURCE_LOCAL` transaction, the application runs:
 
 ~~~java
 EntityTransaction tx = entityManager.getTransaction();
 tx.begin();
 
 InventoryItem item = new InventoryItem("KB-01", 10);
-entityManager.persist(item);   // (A) đưa entity vào context
-item.increase(5);              // (B) số lượng thành 15
-entityManager.flush();         // (C) đồng bộ lần 1
-item.increase(2);              // (D) số lượng thành 17
+entityManager.persist(item);   // (A) put entity into context
+item.increase(5);              // (B) quantity becomes 15
+entityManager.flush();         // (C) first synchronization
+item.increase(2);              // (D) quantity becomes 17
 
-tx.commit();                   // (E) flush còn chờ, rồi commit
+tx.commit();                   // (E) flush pending work, then commit
 ~~~
 
-Giả sử dùng PostgreSQL, bảng và sequence đã tồn tại, và không có trigger/default đặc biệt. Một **diễn tiến SQL minh họa** có thể là:
+Assume PostgreSQL, the table and sequence already exist, and there are no special triggers/defaults. An **illustrative SQL progression** could be:
 
 ~~~sql
--- (A) Hibernate cần identifier từ sequence:
+-- (A) Hibernate needs the identifier from the sequence:
 select nextval('inventory_item_seq');
 
--- (C) Lần flush đầu: trạng thái cuối của entity lúc này là quantity = 15
+-- (C) First flush: the entity's final state at this point is quantity = 15
 insert into inventory_item (quantity, sku, version, id)
 values (?, ?, ?, ?);
--- bind: 15, 'KB-01', 0, <id vừa cấp>
+-- bind: 15, 'KB-01', 0, <allocated id>
 
--- (E) Commit đòi hỏi đồng bộ phần mới thay đổi sau lần flush trước:
+-- (E) Commit requires synchronizing changes made after the previous flush:
 update inventory_item
 set quantity = ?, sku = ?, version = ?
 where id = ? and version = ?;
--- bind ví dụ: 17, 'KB-01', 1, <id>, 0
+-- example bind: 17, 'KB-01', 1, <id>, 0
 ~~~
 
-Danh sách cột và vị trí bind thực tế do mapping, cấu hình và phiên bản quyết định. Với mapping thường, `UPDATE` có thể bao gồm nhiều cột có thể cập nhật dù chỉ `quantity` đổi; `@DynamicUpdate` là một lựa chọn để Hibernate sinh SQL dựa trên các cột dirty, nhưng cần cân nhắc tác động lên việc tái sử dụng statement và batching.
+The exact column list and bind positions are determined by mapping, configuration, and version. With normal mappings, `UPDATE` can include multiple updatable columns even when only `quantity` changed; `@DynamicUpdate` is an option for Hibernate to generate SQL based on dirty columns, though its impact on statement reuse and batching should be considered.
 
-| Thời điểm | Trạng thái trong Java | Trạng thái đồng bộ |
+| Point in time | State in Java | Synchronization state |
 |---|---|---|
-| Mới `new` | `quantity = 10` | Chưa có hành động persistence. |
-| Sau `persist()` | Managed, `quantity = 10` | Có thể đã lấy ID bằng SQL sequence; thường chưa `INSERT` bảng entity. |
-| Sau `increase(5)` | Managed, `quantity = 15` | Chưa cần `UPDATE`: bản ghi vẫn chưa được chèn. |
-| Sau `flush()` | Managed, `quantity = 15` | `INSERT` thành công trong transaction, snapshot được đồng bộ. |
-| Sau `increase(2)` | Managed, `quantity = 17` | Entity lại dirty, chưa bắt buộc có SQL ngay. |
-| Sau `commit()` | Giá trị mới đã được đồng bộ | `UPDATE` gửi qua JDBC trước commit; DB commit nếu không có lỗi. |
+| Newly `new`ed | `quantity = 10` | No persistence action yet. |
+| After `persist()` | Managed, `quantity = 10` | May have fetched ID via sequence SQL; normally no `INSERT` into entity table yet. |
+| After `increase(5)` | Managed, `quantity = 15` | No `UPDATE` needed: row has not been inserted yet. |
+| After `flush()` | Managed, `quantity = 15` | `INSERT` succeeded in transaction; snapshot synchronized. |
+| After `increase(2)` | Managed, `quantity = 17` | Entity is dirty again; SQL not necessarily emitted immediately. |
+| After `commit()` | New value synchronized | `UPDATE` sent over JDBC before commit; DB commits if no errors occur. |
 
-Lưu ý: ngay cả khi đã có ID sau `persist()`, điều đó **không chứng minh hàng đã tồn tại trong bảng**. Sequence có thể cấp khóa trước khi chèn. Ngược lại, với `GenerationType.IDENTITY`, Hibernate thường phải thực thi `INSERT` sớm hơn để database tạo ID; đây là ngoại lệ đáng nhớ đối với mô hình “ghi dồn đến flush”.
+Note: even when an ID is already populated after `persist()`, that **does not prove the row exists in the table**. A sequence can allocate keys before insertion. Conversely, with `GenerationType.IDENTITY`, Hibernate typically has to execute `INSERT` earlier so the database generates the ID; this is a notable exception to the “defer writes until flush” model.
 
-Trong ứng dụng Spring hoặc môi trường JTA, transaction thường được quản lý bằng `@Transactional`/container. Khi đó không tự gọi `entityManager.getTransaction()` như ví dụ `RESOURCE_LOCAL`; ý nghĩa của managed state và flush về cơ bản vẫn tương tự.
+In Spring applications or JTA environments, transactions are usually managed via `@Transactional`/container. In that case you do not manually call `entityManager.getTransaction()` as in the `RESOURCE_LOCAL` example; the meaning of managed state and flush remains essentially the same.
 
-## 4. Từ lời gọi API đến hành động đang chờ
+## 4. From API Calls to Pending Actions
 
-Không phải mọi lời gọi API đều tương ứng với một câu SQL hay một hành động có sẵn ngay lập tức:
+Not every API call maps to a single SQL statement or an immediately queued action:
 
-| Thao tác ứng dụng | Hibernate xử lý | SQL thường xảy ra khi nào? |
+| Application operation | How Hibernate handles it | When does SQL typically occur? |
 |---|---|---|
-| `persist(newEntity)` | Đăng ký entity mới, áp dụng cascade persist, quyết định identifier, chuẩn bị chèn. | Thường lúc flush; có ngoại lệ lấy ID hoặc insert sớm do generator/mapping. |
-| `find(Entity.class, id)` | Kiểm tra persistence context, cần thì đọc database, đưa kết quả vào context. | `SELECT` có thể chạy ngay nếu chưa có sẵn trong context/cache. |
-| Gọi setter trên managed entity | Đổi trạng thái Java; dirty checking ghi nhận chênh lệch vào lúc thích hợp. | `UPDATE` thường được chuẩn bị khi flush. |
-| `remove(managedEntity)` | Đánh dấu entity removed, xử lý cascade remove. | `DELETE` thường lúc flush; một số side effect/cascade có thể truy vấn thêm dữ liệu. |
-| Thay đổi persistent collection | Hibernate theo dõi collection/association và chủ sở hữu quan hệ. | Có thể phát sinh SQL của bảng con/bảng nối ở flush. |
-| `merge(detachedEntity)` | Tìm/tạo managed instance và **sao chép trạng thái** từ detached object vào nó, có thể cascade merge. | Có thể `SELECT` trước; `INSERT`/`UPDATE` tùy trạng thái và dirty check khi flush. |
-| `refresh(entity)` | Đọc lại trạng thái từ DB và cập nhật instance managed. | Thường phát sinh `SELECT`; thay đổi chưa flush trên entity đó có thể bị ghi đè. |
-| JPQL/HQL bulk `update`/`delete` | Chạy lệnh bulk trực tiếp thay vì sửa lần lượt các managed entity. | SQL bulk chạy ở `executeUpdate()`; có thể đòi hỏi flush trước và không tự cập nhật mọi object đang managed. |
+| `persist(newEntity)` | Registers new entity, applies cascade persist, resolves identifier, prepares insert. | Usually at flush; exceptions exist for ID retrieval or early insert due to generator/mapping. |
+| `find(Entity.class, id)` | Checks persistence context, reads database if needed, puts result into context. | `SELECT` may run immediately if not already in context/cache. |
+| Calling setter on managed entity | Changes Java state; dirty checking records differences at the appropriate time. | `UPDATE` is typically prepared at flush. |
+| `remove(managedEntity)` | Marks entity removed, processes cascade remove. | `DELETE` usually at flush; certain side effects/cascades may query additional data. |
+| Mutating persistent collection | Hibernate tracks collection/association and relationship owner. | May emit SQL for child table/join table at flush. |
+| `merge(detachedEntity)` | Finds/creates managed instance and **copies state** from detached object into it; may cascade merge. | May `SELECT` first; `INSERT`/`UPDATE` depending on state and dirty check at flush. |
+| `refresh(entity)` | Reloads state from DB and updates the managed instance. | Usually emits `SELECT`; unflushed changes on that entity may be overwritten. |
+| JPQL/HQL bulk `update`/`delete` | Executes bulk command directly instead of mutating managed entities one by one. | Bulk SQL runs at `executeUpdate()`; may require prior flush and does not automatically update all managed objects. |
 
-Một vài hệ quả:
+A few consequences:
 
-- **Không cần gọi `save()` sau mỗi setter.** Với entity đang managed, Hibernate dựa trên dirty checking để tạo `UPDATE`. `save()` là API Hibernate có lịch sử riêng; `persist()`/`merge()` là các thao tác chuẩn JPA với ý nghĩa khác nhau.
-- **`merge()` không biến chính detached object thành managed.** Biến trả về từ `merge()` mới là instance cần tiếp tục thao tác nếu muốn thay đổi được theo dõi.
-- **Object không managed thì không được tự động ghi.** Một DTO hay entity detached có thể thay đổi vô hạn lần mà Hibernate không tạo `UPDATE` tương ứng nếu không có thao tác kết nối trạng thái thích hợp.
-- **Cascade là chính sách truyền thao tác vòng đời**, không phải bảo đảm mọi SQL được thực thi ngay sau lời gọi Java. Các constraint của database và phía sở hữu relationship vẫn là yếu tố quyết định tính đúng đắn.
+- **No need to call `save()` after every setter.** For a managed entity, Hibernate relies on dirty checking to generate `UPDATE`. `save()` is a Hibernate API with its own history; `persist()`/`merge()` are standard JPA operations with distinct semantics.
+- **`merge()` does not make the detached object itself managed.** The instance returned by `merge()` is the one to continue operating on if changes should be tracked.
+- **Unmanaged objects are not automatically saved.** A DTO or detached entity can be modified endlessly without Hibernate generating a matching `UPDATE` unless an appropriate state-attaching operation is performed.
+- **Cascade is a lifecycle propagation policy**, not a guarantee that every SQL statement runs immediately after the Java call. Database constraints and the owning side of relationships remain decisive for correctness.
 
-## 5. Flush: điểm chuyển từ trạng thái object sang SQL
+## 5. Flush: The Transition Point from Object State to SQL
 
-Có thể hình dung một lần flush theo các bước logic:
+You can picture a flush in logical steps:
 
-1. Hibernate xem xét persistence context và trạng thái các entity/collection đang được quản lý.
-2. Nó thực hiện các xử lý cần thiết như cascade, dirty checking, kiểm tra version và xác định insert/update/delete hoặc thay đổi collection.
-3. Nó đưa/hoàn thiện các thao tác ghi thành những hành động có thể thực thi trong `ActionQueue`.
-4. Nó xử lý thứ tự hành động và những điều kiện phụ thuộc (khóa ngoại, collection, orphan removal, identifier, v.v.).
-5. Nó tạo hoặc tái sử dụng SQL phù hợp mapping và dialect; đưa tham số vào JDBC statement/batch.
-6. JDBC gửi SQL đến DB; kết quả và lỗi được phản hồi về Hibernate. Hibernate cập nhật bookkeeping/snapshot khi flush thành công.
+1. Hibernate inspects the persistence context and the state of managed entities/collections.
+2. It performs necessary work such as cascades, dirty checking, version checks, and determining inserts/updates/deletes or collection changes.
+3. It enqueues/finalizes write operations as executable actions in `ActionQueue`.
+4. It resolves action ordering and dependency conditions (foreign keys, collections, orphan removal, identifiers, etc.).
+5. It generates or reuses SQL matching mappings and dialect; binds parameters to JDBC statements/batches.
+6. JDBC sends SQL to the DB; results and errors return to Hibernate. Hibernate updates bookkeeping/snapshots upon successful flush.
 
-Đây là **mô hình khái niệm**, không phải lịch gọi hàm nội bộ cố định: ví dụ hành động insert có thể được tạo từ lúc `persist()`; update thường được phát hiện ở flush; collection có cơ chế theo dõi riêng; một số SQL có thể đã chạy trước flush.
+This is a **conceptual model**, not a fixed internal call sequence: for example, an insert action can be created at `persist()` time; updates are typically detected at flush; collections have their own tracking; and some SQL may already have executed before flush.
 
-### Khi nào flush diễn ra?
+### When Does Flush Happen?
 
-- **Gọi tường minh** `entityManager.flush()` / `session.flush()`.
-- **Trước commit** trong trường hợp transaction managed bình thường có thay đổi phải đồng bộ.
-- **Trước một số truy vấn** khi chế độ flush yêu cầu bảo đảm tính nhất quán giữa trạng thái pending và kết quả query. Với Hibernate `AUTO`, JPQL/HQL query liên quan các bảng có thay đổi đang chờ thường kích hoạt flush; native SQL có quy tắc riêng tùy dùng `EntityManager` hay `Session` và cách khai báo vùng đồng bộ.
-- **Khi framework chủ động yêu cầu** như phương thức repository có tùy chọn flush; đây chỉ là cách gọi flush qua tầng API.
+- **Explicit call** to `entityManager.flush()` / `session.flush()`.
+- **Before commit** in normal managed transactions with changes to synchronize.
+- **Before certain queries** when the flush mode requires consistency between pending state and query results. With Hibernate `AUTO`, JPQL/HQL queries involving tables with pending changes usually trigger flush; native SQL has specific rules depending on whether `EntityManager` or `Session` is used and how synchronization spaces are declared.
+- **When a framework explicitly requests it**, such as repository methods with a flush option; this is simply calling flush through an API layer.
 
-Các chế độ thường gặp:
+Common flush modes:
 
-| Flush mode | Ý nghĩa thực tế |
+| Flush mode | Practical meaning |
 |---|---|
-| `AUTO` (thông thường) | Hibernate quyết định flush khi cần, gồm trước commit và trước một số query có thể bị ảnh hưởng bởi thay đổi chưa đồng bộ. |
-| `COMMIT` | Chủ yếu dồn flush đến commit; mức độ query nhìn thấy thay đổi chưa flush có thể phụ thuộc provider và ngữ cảnh. |
-| `ALWAYS` (Hibernate) | Flush trước mỗi truy vấn được thực hiện qua session theo cách Hibernate định nghĩa; dễ làm tăng chi phí. |
-| `MANUAL` (Hibernate) | Ứng dụng phải chủ động flush ở thời điểm thích hợp; không nên dùng tùy tiện trong transaction ghi. |
+| `AUTO` (typical) | Hibernate decides when to flush as needed, including before commit and before certain queries that could be affected by unsynchronized changes. |
+| `COMMIT` | Mainly defers flush until commit; how well queries see unflushed changes can depend on provider and context. |
+| `ALWAYS` (Hibernate) | Flushes before every query executed through the session as defined by Hibernate; can easily increase overhead. |
+| `MANUAL` (Hibernate) | Application must explicitly flush at appropriate points; do not use casually in write transactions. |
 
-Trong JPA chuẩn có `FlushModeType.AUTO` và `FlushModeType.COMMIT`; `ALWAYS` và `MANUAL` là chế độ riêng của Hibernate. Đừng suy luận rằng mọi `SELECT` đều flush hoặc mọi `SELECT` đều bỏ qua flush.
+Standard JPA defines `FlushModeType.AUTO` and `FlushModeType.COMMIT`; `ALWAYS` and `MANUAL` are Hibernate-specific modes. Do not assume every `SELECT` always flushes or every `SELECT` always skips flushing.
 
 ~~~java
 tx.begin();
@@ -231,7 +231,7 @@ tx.begin();
 InventoryItem item = entityManager.find(InventoryItem.class, 42L);
 item.increase(3);
 
-// Trong AUTO mode, truy vấn cùng bảng có thể khiến UPDATE được flush trước SELECT.
+// In AUTO mode, querying the same table can cause UPDATE to flush before SELECT.
 List<InventoryItem> rows = entityManager.createQuery(
     "select i from InventoryItem i where i.quantity > :min",
     InventoryItem.class
@@ -240,36 +240,36 @@ List<InventoryItem> rows = entityManager.createQuery(
 tx.commit();
 ~~~
 
-Trường hợp query kích hoạt flush không có nghĩa Hibernate “commit giữa chừng”. Transaction vẫn mở cho đến khi commit hoặc rollback.
+A query triggering flush does not mean Hibernate “commits early.” The transaction remains open until commit or rollback.
 
-### Flush không bắt buộc tạo SQL
+### Flush Does Not Necessarily Generate SQL
 
-Nếu không có thao tác ghi đang chờ, dirty checking kết luận không có thay đổi, hoặc entity chỉ được đọc, một lần flush có thể **không phát sinh DML**. Đọc một property, gọi setter với cùng giá trị (tùy cơ chế dirty tracking và so sánh), hoặc gọi `flush()` liên tiếp không đủ để khẳng định luôn có `UPDATE` mới.
+If no write operations are pending, dirty checking finds no changes, or entities were only read, a flush may **produce no DML**. Reading a property, calling a setter with the same value (depending on dirty-tracking and comparison mechanisms), or calling `flush()` repeatedly does not guarantee a new `UPDATE`.
 
-Ngược lại, annotation và mapping có thể buộc Hibernate làm nhiều việc hơn một lệnh đơn: entity thuộc inheritance mapping nhiều bảng; secondary table; association có join table; cascades; orphan removal; hoặc ID cần lấy sớm.
+Conversely, annotations and mappings can force Hibernate to do more work than a single statement: entities in multi-table inheritance mappings; secondary tables; associations with join tables; cascades; orphan removal; or IDs needing early retrieval.
 
-## 6. ActionQueue: hàng đợi điều phối thao tác ghi
+## 6. ActionQueue: The Queue Coordinating Write Operations
 
-`ActionQueue` là một cấu trúc nội bộ của Hibernate để quản lý các thao tác sẽ thực thi khi flush. Nó không nên được hiểu là một danh sách FIFO đơn giản “gọi hàm Java trước thì SQL trước”. Các loại action có thể nằm trong những nhóm/hàng đợi riêng và được thực thi theo quy tắc ưu tiên.
+`ActionQueue` is an internal Hibernate structure that manages operations to be executed on flush. It should not be thought of as a simple FIFO list where “earlier Java call means earlier SQL.” Different action types can live in separate groups/queues and execute according to priority rules.
 
-Trong Hibernate ORM 6.x, tài liệu về **flush operation order** trình bày thứ tự nhóm hành động điển hình như sau (tên lớp nội bộ minh họa):
+In Hibernate ORM 6.x, documentation on **flush operation order** presents the typical action group order as follows (illustrative internal class names):
 
-| Thứ tự nhóm | Loại action |
+| Group order | Action type |
 |---:|---|
-| 1 | `OrphanRemovalAction`: xóa orphan theo quy tắc mapping. |
-| 2 | `EntityInsertAction` / `EntityIdentityInsertAction`: chèn entity. |
-| 3 | `EntityUpdateAction`: cập nhật entity. |
-| 4 | `QueuedOperationCollectionAction`: thao tác collection được queue. |
-| 5 | `CollectionRemoveAction`: loại bỏ association/collection tương ứng. |
-| 6 | `CollectionUpdateAction`: cập nhật collection. |
-| 7 | `CollectionRecreateAction`: tái tạo collection. |
-| 8 | `EntityDeleteAction`: xóa entity. |
+| 1 | `OrphanRemovalAction`: removes orphans according to mapping rules. |
+| 2 | `EntityInsertAction` / `EntityIdentityInsertAction`: inserts entities. |
+| 3 | `EntityUpdateAction`: updates entities. |
+| 4 | `QueuedOperationCollectionAction`: queued collection operations. |
+| 5 | `CollectionRemoveAction`: removes corresponding associations/collections. |
+| 6 | `CollectionUpdateAction`: updates collections. |
+| 7 | `CollectionRecreateAction`: recreates collections. |
+| 8 | `EntityDeleteAction`: deletes entities. |
 
-Các tên trên phục vụ giải thích kiến trúc; không nên phụ thuộc vào chúng trong business code hoặc viết test buộc SQL phải theo đúng một thứ tự chi tiết. Giữa các entity cùng nhóm, Hibernate có thể sắp xếp lại khi bật ordering để phục vụ batch và xử lý quan hệ.
+These names serve architectural explanation; do not depend on them in business code or write tests forcing SQL into one rigid detailed order. Within the same entity group, Hibernate can reorder actions when ordering is enabled to support batching and relationship handling.
 
-### Ví dụ: “xóa trước, thêm sau” trong Java vẫn có thể chèn trước
+### Example: “Delete First, Insert Later” in Java Can Still Insert First
 
-Giả sử bảng có khóa duy nhất trên `sku`:
+Assume the table has a unique constraint on `sku`:
 
 ~~~java
 tx.begin();
@@ -279,29 +279,29 @@ entityManager.persist(new InventoryItem("SKU-CU", 5));
 tx.commit();
 ~~~
 
-Nếu `oldItem.sku` là `"SKU-CU"`, trong cùng flush Hibernate có thể chạy `INSERT` mới **trước** `DELETE` entity cũ. Unique constraint sẽ từ chối `INSERT`, dù thứ tự code gọi `remove()` trước `persist()`.
+If `oldItem.sku` is `"SKU-CU"`, within the same flush Hibernate can execute the new `INSERT` **before** the `DELETE` of the old entity. The unique constraint will reject the `INSERT`, even though the code called `remove()` before `persist()`.
 
-Nếu thực sự cần xóa rồi tái sử dụng giá trị unique ngay trong cùng transaction, có thể đặt **ranh giới flush chủ động**:
+If you genuinely need to delete and reuse a unique value within the same transaction, you can place an **explicit flush boundary**:
 
 ~~~java
 tx.begin();
 InventoryItem oldItem = entityManager.find(InventoryItem.class, oldId);
 entityManager.remove(oldItem);
-entityManager.flush(); // ép DELETE được gửi trước
+entityManager.flush(); // force DELETE to be sent first
 
 entityManager.persist(new InventoryItem("SKU-CU", 5));
-tx.commit();           // INSERT ở lần flush sau
+tx.commit();           // INSERT in the subsequent flush
 ~~~
 
-Cách này chỉ giải quyết thứ tự gửi SQL trong transaction hiện tại, không thay thế thiết kế uniqueness/concurrency đúng đắn. Ràng buộc FK, cascade và database constraint có thể khiến cách sửa phù hợp khác đi. Trong các hệ quản trị hỗ trợ deferrable constraints, chính sách kiểm tra constraint cũng có thể ảnh hưởng hành vi.
+This only resolves SQL send order within the current transaction; it does not replace proper uniqueness/concurrency design. Foreign key constraints, cascades, and database constraints may require a different fix. In DBMSs supporting deferrable constraints, constraint-checking policies can also affect behavior.
 
-### Thứ tự action phục vụ điều gì?
+### What Does Action Ordering Serve?
 
-Trước hết, nó bảo đảm các nhóm thao tác ORM/collection được xử lý nhất quán. Khi tối ưu batching, Hibernate còn có thể nhóm các câu SQL tương tự để giảm số lần giao tiếp JDBC. Tuy vậy, quy tắc sắp xếp action **không có nghĩa Hibernate có thể giải mọi vòng phụ thuộc khóa ngoại**: mapping phải xác định đúng chủ sở hữu quan hệ; nhiều schema yêu cầu insert/update bổ sung, cấu hình nullable phù hợp hoặc thay đổi cách ghi.
+First, it ensures ORM/collection operation groups are processed consistently. When optimizing batching, Hibernate can also group similar SQL statements to reduce JDBC round trips. Still, action ordering rules **do not mean Hibernate can solve every foreign-key cycle**: mappings must correctly identify the relationship owner; some schemas require extra inserts/updates, appropriate nullable configuration, or changes to how writes are structured.
 
-## 7. Quan hệ entity: cascade, khóa ngoại và hành động collection
+## 7. Entity Relationships: Cascades, Foreign Keys, and Collection Actions
 
-Giả sử bảng `purchase_order` có các dòng `purchase_order_line`; mỗi dòng chứa `order_id` tham chiếu đến đơn hàng.
+Suppose the `purchase_order` table has `purchase_order_line` rows; each row holds `order_id` referencing the order.
 
 ~~~java
 @Entity
@@ -318,7 +318,7 @@ class PurchaseOrder {
 
     void addLine(OrderLine line) {
         lines.add(line);
-        line.order = this; // cập nhật owning side
+        line.order = this; // update owning side
     }
 
     void removeLine(OrderLine line) {
@@ -336,7 +336,7 @@ class OrderLine {
 
     @ManyToOne(fetch = FetchType.LAZY, optional = false)
     @JoinColumn(name = "order_id", nullable = false)
-    PurchaseOrder order; // owning side quyết định FK order_id
+    PurchaseOrder order; // owning side determines FK order_id
 
     String sku;
 }
@@ -348,25 +348,25 @@ OrderLine line = new OrderLine();
 line.sku = "BOOK-01";
 order.addLine(line);
 
-entityManager.persist(order); // cascade PERSIST tới line
+entityManager.persist(order); // cascades PERSIST to line
 entityManager.flush();
 ~~~
 
-Một kết quả thường thấy là Hibernate chèn hàng của `purchase_order` trước rồi chèn hàng của `purchase_order_line` với `order_id` hợp lệ. Việc gán `line.order = this` có ý nghĩa quan trọng: `@ManyToOne` là **owning side** của foreign key. Chỉ thêm phần tử vào `order.lines` mà không thiết lập owning side có thể khiến FK thiếu/sai, dù danh sách trong Java nhìn có vẻ đúng.
+A typical outcome is that Hibernate inserts the `purchase_order` row first and then inserts the `purchase_order_line` row with a valid `order_id`. Setting `line.order = this` is crucial: `@ManyToOne` is the **owning side** of the foreign key. Adding an element only to `order.lines` without setting the owning side can leave the FK missing or wrong, even if the Java list looks correct.
 
-Khi một dòng đang managed bị loại khỏi collection và `orphanRemoval = true`, Hibernate có thể lập lịch xóa dòng con tại flush. Cơ chế này khác với chỉ xóa phần tử khỏi một Java `ArrayList` không do Hibernate quản lý. Với quan hệ nhiều-nhiều hoặc collection dùng join table, SQL có thể tác động lên bảng nối thay vì trực tiếp update cột FK của entity đích.
+When a managed line is removed from the collection and `orphanRemoval = true`, Hibernate can schedule deletion of the child row at flush. This differs from merely removing an element from a Java `ArrayList` not managed by Hibernate. With many-to-many relationships or collections using a join table, SQL may act on the join table rather than directly updating an FK column on the target entity.
 
-**Đừng trộn lẫn ba khái niệm:**
+**Do not mix up three concepts:**
 
-- `CascadeType.PERSIST` / `REMOVE`: lan truyền thao tác vòng đời sang entity liên quan.
-- `orphanRemoval = true`: xóa entity con khi bị loại khỏi quan hệ cha–con theo mapping tương ứng.
-- `ON DELETE CASCADE` trong database: DB xóa bản ghi phụ thuộc khi nhận `DELETE`; Hibernate có thể dùng hoặc không biết hết các thay đổi do DB thực hiện, tùy mapping.
+- `CascadeType.PERSIST` / `REMOVE`: propagates lifecycle operations to related entities.
+- `orphanRemoval = true`: deletes a child entity when removed from the parent–child relationship according to the mapping.
+- `ON DELETE CASCADE` in the database: the DB deletes dependent rows upon receiving `DELETE`; Hibernate may use or remain unaware of DB-performed changes depending on the mapping.
 
-Hibernate quyết định SQL dựa trên **owning side, cascade, collection state, khóa ngoại và cấu hình mapping**, không chỉ dựa trên hình dạng object graph.
+Hibernate decides SQL based on **owning side, cascades, collection state, foreign keys, and mapping configuration**, not solely on the shape of the Java object graph.
 
-## 8. SQL được tạo và gửi qua JDBC như thế nào?
+## 8. How Is SQL Generated and Sent Through JDBC?
 
-Với một `EntityUpdateAction`, Hibernate cần thông tin mapping như tên bảng, cột được ghi, identifier, version và giá trị field. Từ đó nó chuẩn bị SQL có placeholders:
+For an `EntityUpdateAction`, Hibernate needs mapping metadata such as table name, columns to write, identifier, version, and field values. From there it prepares parameterized SQL with placeholders:
 
 ~~~sql
 update inventory_item
@@ -374,10 +374,10 @@ set quantity = ?, version = ?
 where id = ? and version = ?
 ~~~
 
-Sau đó Hibernate truyền tham số qua JDBC thay vì ghép trực tiếp giá trị vào chuỗi SQL:
+Hibernate then passes parameters via JDBC rather than concatenating values directly into the SQL string:
 
 ~~~java
-// Mã minh họa ý tưởng JDBC, không phải mã nguồn nội bộ của Hibernate:
+// Conceptual JDBC illustration, not Hibernate internal source code:
 PreparedStatement ps = connection.prepareStatement(
     "update inventory_item set quantity = ?, version = ? " +
     "where id = ? and version = ?"
@@ -389,7 +389,7 @@ ps.setLong(4, 0L);
 int affected = ps.executeUpdate();
 ~~~
 
-Đường đi có thể khái quát:
+The flow can be summarized as:
 
 ~~~mermaid
 sequenceDiagram
@@ -399,50 +399,50 @@ sequenceDiagram
     participant JDBC as JDBC driver
     participant DB as Database
 
-    App->>PC: persist(entity), sửa field
-    Note over PC: Giữ managed state, theo dõi dirty
+    App->>PC: persist(entity), modify fields
+    Note over PC: Hold managed state, track dirty changes
     App->>PC: flush() / commit()
-    PC->>AQ: Chuẩn bị insert/update/delete actions
+    PC->>AQ: Prepare insert/update/delete actions
     AQ->>JDBC: Prepare SQL + bind parameters
     JDBC->>DB: executeUpdate() / executeBatch()
-    DB-->>JDBC: affected rows / lỗi constraint
-    JDBC-->>AQ: Kết quả
-    AQ-->>PC: Hoàn tất flush hoặc ném exception
-    App->>DB: commit/rollback qua transaction coordinator
+    DB-->>JDBC: affected rows / constraint error
+    JDBC-->>AQ: Result
+    AQ-->>PC: Complete flush or throw exception
+    App->>DB: commit/rollback via transaction coordinator
 ~~~
 
-Trong ứng dụng thực tế, transaction coordinator, SQL mutation executors, JDBC batching, connection management và driver có thêm các lớp trung gian. Sơ đồ cố ý giữ các ranh giới quan trọng.
+In a real application, the transaction coordinator, SQL mutation executors, JDBC batching, connection management, and driver add intermediate layers. The diagram intentionally preserves the essential boundaries.
 
-### Vai trò của Dialect và prepared statement
+### Role of Dialect and Prepared Statements
 
-Hibernate dùng dialect để biết cú pháp và khả năng riêng của DB: cách lấy sequence value, phân trang, xử lý khóa, returning/generation, kiểu dữ liệu, một số câu lệnh DML. Do đó cùng entity có thể tạo SQL khác nhau trên PostgreSQL và một hệ quản trị khác.
+Hibernate uses the dialect to know DBMS-specific syntax and capabilities: fetching sequence values, pagination, key handling, returning/generation clauses, data types, and certain DML statements. Thus the same entity can produce different SQL on PostgreSQL versus another DBMS.
 
-Prepared statement giúp tách **câu lệnh SQL** khỏi **giá trị bind**, hỗ trợ driver xử lý kiểu dữ liệu, giảm rủi ro SQL injection đối với tham số được bind đúng cách và cho phép JDBC statement/batch reuse theo khả năng driver. Điều này không có nghĩa mọi SQL là giống hệt giữa mọi database, hay Hibernate tự tối ưu mọi truy vấn.
+Prepared statements separate the **SQL statement** from **bind values**, help the driver handle data types, reduce SQL injection risk for properly bound parameters, and enable JDBC statement/batch reuse depending on driver capabilities. That does not mean all SQL is identical across all databases, nor that Hibernate automatically optimizes every query.
 
-### `@Version` và số hàng cập nhật
+### `@Version` and Updated Row Count
 
-Trong ví dụ `InventoryItem` có `@Version`, Hibernate thường đưa version cũ vào điều kiện `WHERE` của `UPDATE` và tăng version khi ghi thành công. Nếu một transaction khác đã cập nhật/xóa hàng, lệnh có thể ảnh hưởng **0 hàng**; Hibernate phát hiện xung đột optimistic locking và ném exception thích hợp (ví dụ `OptimisticLockException` / stale state exception tùy API).
+In the `InventoryItem` example with `@Version`, Hibernate typically puts the old version in the `WHERE` clause of `UPDATE` and increments version on write. If another transaction has already updated or deleted the row, the statement may affect **0 rows**; Hibernate detects the optimistic locking conflict and throws an appropriate exception (such as `OptimisticLockException` / stale state exception depending on API).
 
-Ứng dụng phải xử lý exception bằng rollback/đóng session tương ứng, rồi quyết định retry transaction mới nếu nghiệp vụ cho phép. Sau lỗi SQL/flush, không nên giả định persistence context hiện tại vẫn ở trạng thái sạch để tiếp tục công việc như không có gì xảy ra.
+The application must handle the exception by rolling back/closing the session appropriately, then deciding whether to retry in a new transaction if business rules allow. After an SQL/flush error, do not assume the current persistence context remains clean to continue work as if nothing happened.
 
-## 9. SQL chạy lúc nào còn phụ thuộc cách sinh khóa chính
+## 9. When SQL Runs Also Depends on Primary Key Generation
 
-`@GeneratedValue` không chỉ quyết định giá trị ID; nó ảnh hưởng khả năng trì hoãn `INSERT` và gom batch.
+`@GeneratedValue` does more than decide ID values; it affects the ability to defer `INSERT` and batch statements.
 
-| Chiến lược | Cách nhận ID thường gặp | Tác động lên thời điểm DML |
+| Strategy | Common way to obtain ID | Impact on DML timing |
 |---|---|---|
-| `SEQUENCE` | Lấy giá trị từ database sequence; có thể dùng optimizer/pooled allocation. | Có thể lấy ID trước, giữ `INSERT` đến flush và tận dụng batch. |
-| `IDENTITY` | DB sinh ID khi insert. | Thường phải insert sớm để nhận ID, khó gom JDBC batch cho insert entity đó; có ngoại lệ theo phiên bản và ngữ cảnh. |
-| `TABLE` | Dùng bảng riêng cấp phát identifier. | Có thêm thao tác DB để cấp ID; chi phí/khóa tùy triển khai. |
-| `UUID` hoặc ID tự cấp | Có thể tạo ở phía ứng dụng/provider. | Thường không phải chờ insert để biết ID, nhưng vẫn phụ thuộc mapping. |
+| `SEQUENCE` | Retrieves values from a database sequence; may use optimizer/pooled allocation. | Can fetch ID upfront, defer `INSERT` until flush, and leverage batching. |
+| `IDENTITY` | DB generates ID upon insert. | Usually must insert early to retrieve ID, hindering JDBC batching for that entity's inserts; exceptions depend on version and context. |
+| `TABLE` | Uses a separate table to allocate identifiers. | Extra DB operations to allocate IDs; cost/locking depends on implementation. |
+| `UUID` or application-assigned ID | Can be generated on the application/provider side. | Normally does not wait on insert to know the ID, though still depends on mapping. |
 
-Với `SEQUENCE`, việc nhìn thấy `select nextval(...)` sau `persist()` **không phải là lệnh insert entity**. Còn với `IDENTITY`, log có thể cho thấy insert xảy ra ngay để Hibernate có khóa chính phục vụ các thao tác tiếp theo.
+With `SEQUENCE`, seeing `select nextval(...)` after `persist()` **is not the entity insert statement**. With `IDENTITY`, logs can show the insert happening immediately so Hibernate has the primary key for subsequent operations.
 
-Một ứng dụng cần insert hàng loạt nên kiểm tra chiến lược ID cùng với JDBC batching; chỉ cấu hình `hibernate.jdbc.batch_size` không bảo đảm mọi `INSERT` đều thành batch.
+An application needing bulk inserts should inspect its ID strategy alongside JDBC batching; setting `hibernate.jdbc.batch_size` alone does not guarantee every `INSERT` will be batched.
 
-## 10. JDBC batching và sắp xếp các hành động
+## 10. JDBC Batching and Ordering Actions
 
-Nếu nhiều thao tác dùng SQL shape giống nhau, Hibernate có thể gom thành JDBC batch, giảm số lượt trao đổi với database:
+When multiple operations share the same SQL shape, Hibernate can group them into a JDBC batch, reducing database round trips:
 
 ~~~java
 tx.begin();
@@ -452,7 +452,7 @@ for (int i = 0; i < 100; i++) {
 tx.commit();
 ~~~
 
-Ví dụ cấu hình Hibernate:
+Example Hibernate configuration:
 
 ~~~properties
 hibernate.jdbc.batch_size=30
@@ -461,14 +461,14 @@ hibernate.order_updates=true
 hibernate.generate_statistics=true
 ~~~
 
-- `hibernate.jdbc.batch_size`: giới hạn quy mô batch JDBC mà Hibernate gom; 30 chỉ là giá trị minh họa, phải đo theo workload/driver.
-- `hibernate.order_inserts`: cho phép sắp xếp inserts để tăng cơ hội cùng SQL được gom lại; thứ tự SQL giữa các entity có thể khác thứ tự `persist()`.
-- `hibernate.order_updates`: cho phép sắp xếp updates, thường giúp batch hiệu quả hơn và trong một số workload giảm deadlock, nhưng không bảo đảm hết deadlock.
-- `hibernate.generate_statistics`: cung cấp Hibernate statistics để quan sát khi kiểm tra hiệu năng; không nên bật vô điều kiện ở hệ thống nhạy cảm overhead.
+- `hibernate.jdbc.batch_size`: caps the JDBC batch size Hibernate groups together; 30 is only an illustrative value and should be measured against workload/driver.
+- `hibernate.order_inserts`: allows ordering inserts to increase the chance that matching SQL statements are grouped; SQL order across entities may differ from `persist()` order.
+- `hibernate.order_updates`: allows ordering updates, often improving batch effectiveness and reducing deadlocks in some workloads, though not guaranteeing zero deadlocks.
+- `hibernate.generate_statistics`: provides Hibernate statistics to observe during performance testing; should not be enabled unconditionally in overhead-sensitive systems.
 
-Batch có thể bị chia khi SQL khác nhau (khác bảng, cột, mapping/dynamic SQL), driver không hỗ trợ thích hợp, flush xen kẽ, hoặc identifier generation yêu cầu insert sớm. `@DynamicUpdate` có thể giảm số cột ghi nhưng tạo nhiều dạng SQL khác nhau, làm khó batching; phải cân nhắc theo tải thực tế.
+Batches can be split when SQL differs (different tables, columns, mappings/dynamic SQL), when the driver lacks proper support, when flushes interleave, or when identifier generation requires early inserts. `@DynamicUpdate` can reduce written columns yet produce many distinct SQL shapes, making batching harder; weigh it against real workloads.
 
-Với một vòng lặp hàng nghìn entity, persistence context cũng tích lũy object/snapshot. Chiến thuật xử lý theo lô có thể là:
+For loops over thousands of entities, the persistence context also accumulates objects/snapshots. A batch-processing strategy can look like:
 
 ~~~java
 tx.begin();
@@ -482,21 +482,21 @@ for (int i = 0; i < 10_000; i++) {
 tx.commit();
 ~~~
 
-`flush()` đẩy thao tác chờ xuống database; `clear()` tách các managed entity để giải phóng tài nguyên theo dõi. Chỉ dùng cặp này khi những object vừa bị tách không còn cần làm việc như managed ở phần còn lại của transaction. **Gọi `clear()` trước khi flush có thể làm mất những thay đổi chưa đồng bộ.** Trong mã thực tế cần xử lý transaction rollback và lựa chọn batch size dựa trên measurement.
+`flush()` pushes pending operations to the database; `clear()` detaches managed entities to release tracking resources. Use this pair only when the detached objects no longer need to behave as managed for the rest of the transaction. **Calling `clear()` before flush can lose unsynchronized changes.** Real code must handle transaction rollback and choose batch sizes based on measurement.
 
-## 11. SQL log: nhìn thấy câu lệnh chưa đủ để hiểu toàn bộ pipeline
+## 11. SQL Logs: Seeing Statements Is Not Enough to Understand the Whole Pipeline
 
-Muốn xác nhận thời điểm Hibernate gửi SQL, cần quan sát cả SQL, bind parameters và transaction boundary. Ví dụ logging với Hibernate 6:
+To confirm when Hibernate sends SQL, inspect SQL, bind parameters, and transaction boundaries together. Logging example for Hibernate 6:
 
 ~~~properties
-# Ví dụ cấu hình logger (cú pháp prefix phụ thuộc logging framework).
+# Example logger configuration (prefix syntax depends on logging framework).
 logging.level.org.hibernate.SQL=DEBUG
 logging.level.org.hibernate.orm.jdbc.bind=TRACE
 ~~~
 
-Trong Spring Boot, các dòng ví dụ trên có thể đặt trong `application.properties`. Với Hibernate 5, tên logger bind parameter có thể khác (ví dụ logger của `BasicBinder`). Có thể dùng `hibernate.show_sql=true` để thử nhanh, nhưng structured logging thường phù hợp hơn để đối chiếu request, thread và transaction.
+In Spring Boot, those example lines can go into `application.properties`. In Hibernate 5, the bind parameter logger name may differ (such as `BasicBinder`'s logger). `hibernate.show_sql=true` can be used for quick experiments, though structured logging is usually better for correlating requests, threads, and transactions.
 
-Ví dụ log có thể hiện:
+Sample log output might show:
 
 ~~~text
 DEBUG org.hibernate.SQL : select nextval('inventory_item_seq')
@@ -505,70 +505,70 @@ TRACE org.hibernate.orm.jdbc.bind : binding parameter (1:INTEGER) <- [15]
 TRACE org.hibernate.orm.jdbc.bind : binding parameter (2:VARCHAR) <- [KB-01]
 ~~~
 
-Tên logger, nội dung bind và SQL thực tế phụ thuộc phiên bản/driver/mapping. Log SQL có thể chứa dữ liệu nhạy cảm qua bind values: chỉ bật trace ở môi trường và thời điểm phù hợp với chính sách dữ liệu của hệ thống.
+Logger names, bind output, and actual SQL depend on version/driver/mapping. SQL logs can expose sensitive data through bind values: enable tracing only in environments and timeframes compliant with your system's data policy.
 
-**Cách đọc log đúng:**
+**How to read logs properly:**
 
-1. Xác định transaction và persistence context nào đang hoạt động.
-2. Đánh dấu vị trí `persist()`, setter, query, `flush()`, commit.
-3. Phân biệt `SELECT` để load entity / lấy sequence với `INSERT`, `UPDATE`, `DELETE`.
-4. Kiểm tra bind values và điều kiện `WHERE`, đặc biệt ID, version, FK.
-5. Đối chiếu batch execution và exception; số dòng SQL in ra không luôn tương ứng một-một với số lần round trip JDBC.
+1. Identify which transaction and persistence context are active.
+2. Mark the locations of `persist()`, setters, queries, `flush()`, and commit.
+3. Distinguish `SELECT` for loading entities / fetching sequences from `INSERT`, `UPDATE`, and `DELETE`.
+4. Check bind values and `WHERE` clauses, especially ID, version, and FKs.
+5. Correlate batch execution and exceptions; the number of printed SQL lines does not always correspond one-to-one with JDBC round trips.
 
-Khi cần quan sát chương trình sâu hơn, có thể dùng `StatementInspector` để xem SQL trước khi gửi, `Statistics` của Hibernate để kiểm tra số entity insert/update/delete, flush và statement, cùng metrics của connection pool/DB. Không nên suy ra thời điểm commit chỉ từ một dòng log `INSERT`.
+For deeper programmatic observation, you can use `StatementInspector` to inspect SQL before it is sent, Hibernate `Statistics` to inspect entity insert/update/delete counts, flushes, and statements, along with connection pool/DB metrics. Do not infer commit timing from an `INSERT` log line alone.
 
-## 12. Các tình huống dễ nhầm và cách phân tích
+## 12. Easily Confused Situations and How to Analyze Them
 
-### 12.1. “`persist()` thành công nhưng database chưa có hàng”
+### 12.1. “`persist()` succeeded yet the row is not in the database”
 
-Kiểm tra entity còn nằm trong persistence context không, transaction đã flush/commit chưa, generator ID có cấp giá trị sớm không, và công cụ kiểm tra DB đang xem từ **transaction khác** hay không. Với isolation thông thường, một transaction khác chưa chắc nhìn thấy dữ liệu chưa commit. Đừng lấy việc đã có `id` làm bằng chứng hàng đã được commit.
+Check whether the entity is still inside the persistence context, whether the transaction has flushed/committed, whether the ID generator allocated a value early, and whether the DB inspection tool is reading from **another transaction**. Under normal isolation, another transaction will not necessarily see uncommitted data. Never treat having an `id` as proof that the row is committed.
 
-### 12.2. “Tôi không gọi `update()` nhưng lại có `UPDATE`”
+### 12.2. “I didn't call `update()`, yet there is an `UPDATE`”
 
-Managed entity bị sửa sẽ được dirty checking phát hiện. Kiểm tra setter, mapper, callback entity, collection mutation, quá trình cascade và thời điểm flush. Với `@Version`, Hibernate còn quản lý phiên bản để phát hiện concurrent updates. JPA không yêu cầu ứng dụng gọi `update()` cho managed entity.
+Modified managed entities are detected by dirty checking. Inspect setters, mappers, entity callbacks, collection mutations, cascades, and flush points. With `@Version`, Hibernate also manages version numbers to detect concurrent updates. JPA does not require the application to call `update()` on a managed entity.
 
-### 12.3. “Gọi `flush()` xong thì dữ liệu đã an toàn chưa?”
+### 12.3. “After calling `flush()`, is the data safe?”
 
-Chưa. Flush chỉ đồng bộ thao tác SQL trong transaction; transaction vẫn có thể rollback. Ngay cả `INSERT` đã thành công, lỗi ở câu SQL tiếp theo có thể buộc rollback toàn bộ giao dịch.
+Not yet. Flush only synchronizes SQL operations within the transaction; the transaction can still roll back. Even after a successful `INSERT`, an error in a later SQL statement can force the entire transaction to roll back.
 
-### 12.4. “Tôi sửa entity rồi chạy query, sao query làm SQL update?”
+### 12.4. “I modified an entity and ran a query; why did the query trigger an SQL update?”
 
-Với `AUTO` flush mode, Hibernate có thể flush trước query để tránh query đọc kết quả không nhất quán với những thay đổi pending. Kiểm tra query space, loại query (JPQL/HQL hay native), API `EntityManager`/`Session`, flush mode, và synchronization settings.
+In `AUTO` flush mode, Hibernate may flush before a query to prevent the query from reading results inconsistent with pending changes. Check query spaces, query type (JPQL/HQL vs. native), `EntityManager`/`Session` API, flush mode, and synchronization settings.
 
-### 12.5. “Xóa trước rồi thêm cùng khóa unique mà vẫn lỗi”
+### 12.5. “Deleted first then inserted with the same unique key, yet it still failed”
 
-ActionQueue thường xử lý nhóm insert trước nhóm entity delete. Nếu cần ranh giới xóa trước, dùng flush có chủ đích sau delete hoặc thiết kế lại thao tác nghiệp vụ để tránh tranh chấp unique; không dựa vào thứ tự gọi method Java.
+`ActionQueue` typically processes the insert group before the entity delete group. If a delete-first boundary is required, use an intentional flush after delete or redesign the business operation to avoid unique key contention; do not rely on Java method call order.
 
-### 12.6. “Tôi thay danh sách con nhưng DB không cập nhật FK”
+### 12.6. “I changed the child list, yet the DB did not update the FK”
 
-Kiểm tra entity/collection có đang managed không, ai là owning side, có đặt quan hệ hai chiều nhất quán không, và loại cascade/orphan removal có đúng không. Với `@OneToMany(mappedBy = "...")`, phía `@ManyToOne` thường sở hữu FK.
+Check whether the entity/collection is managed, which side is the owning side, whether both sides of a bidirectional relationship are updated consistently, and whether cascade/orphan removal settings are right. With `@OneToMany(mappedBy = "...")`, the `@ManyToOne` side usually owns the FK.
 
-### 12.7. “Tôi chạy JPQL bulk update nhưng entity đang load vẫn có giá trị cũ”
+### 12.7. “I ran a JPQL bulk update, yet already-loaded entities still hold old values”
 
-Bulk JPQL/HQL `UPDATE`/`DELETE` không đi qua dirty checking của từng managed entity như setter và có thể khiến trạng thái context **không còn khớp DB**. Cần chủ động xử lý flush trước bulk theo chiến lược transaction, rồi `clear()`/`refresh()` hoặc chuyển transaction khi thích hợp. Đừng giả định sửa SQL bulk sẽ tự cập nhật mọi object đã load.
+Bulk JPQL/HQL `UPDATE`/`DELETE` does not pass through individual managed-entity dirty checking like setters and can leave context state **out of sync with the DB**. Proactively handle flushing before bulk operations per your transaction strategy, then `clear()`/`refresh()` or use a separate transaction when appropriate. Do not assume bulk SQL automatically updates all loaded objects.
 
-### 12.8. “Sau lỗi constraint, có thể sửa entity và flush lại?”
+### 12.8. “After a constraint error, can I fix the entity and flush again?”
 
-Không nên tái sử dụng session/persistence context của transaction đã lỗi như thể mọi action/snapshot còn nhất quán. Cách an toàn là rollback transaction, kết thúc context hỏng và thực hiện lại nghiệp vụ trong transaction/context mới nếu cần.
+Do not reuse the session/persistence context of a failed transaction as though all actions and snapshots remain consistent. The safe approach is to roll back the transaction, discard the broken context, and retry the operation in a fresh transaction/context if needed.
 
-## 13. Phân biệt các ranh giới dễ bị lẫn
+## 13. Distinguishing Easily Confused Boundaries
 
-| Hai khái niệm | Khác biệt cốt lõi |
+| Two concepts | Core difference |
 |---|---|
-| `persist()` và `flush()` | Đưa entity mới vào trạng thái được quản lý so với đồng bộ các thao tác ghi với DB. |
-| `flush()` và `commit()` | Thực thi SQL trong transaction so với xác nhận transaction. |
-| First-level cache và database | Đối tượng managed trong RAM có thể có giá trị chưa được lưu hoặc chưa commit. |
-| Dirty checking và `UPDATE` | Dirty checking là phát hiện thay đổi; `UPDATE` là thao tác SQL có thể phát sinh sau đó. |
-| `ActionQueue` và JDBC batch | ActionQueue điều phối nghiệp vụ ghi; batch là cơ chế JDBC gom các statement tương tự để giảm số lần thực thi/giao tiếp. |
-| Cascade và action order | Cascade quyết định thao tác lan truyền đến object liên quan; action order quyết định nhóm SQL được thực thi khi flush. |
-| JPQL bulk DML và managed entity mutation | Bulk DML thao tác trực tiếp theo câu query; managed mutation dựa vào persistence context và dirty checking. |
-| SQL log và transaction thành công | Log SQL cho biết câu lệnh được chuẩn bị/thực thi; commit còn có thể thất bại hoặc transaction bị rollback. |
+| `persist()` vs. `flush()` | Puts a new entity into managed state vs. synchronizes pending write operations with the DB. |
+| `flush()` vs. `commit()` | Executes SQL within a transaction vs. confirms the transaction. |
+| First-level cache vs. database | Managed objects in RAM can hold unsaved or uncommitted values. |
+| Dirty checking vs. `UPDATE` | Dirty checking detects changes; `UPDATE` is the SQL operation that may be emitted afterward. |
+| `ActionQueue` vs. JDBC batch | ActionQueue coordinates write operations; batching is the JDBC mechanism grouping similar statements to cut execution/round-trip count. |
+| Cascade vs. action order | Cascade decides which lifecycle operations propagate to related objects; action order decides the order SQL groups run at flush. |
+| JPQL bulk DML vs. managed entity mutation | Bulk DML operates directly via the query; managed mutation relies on the persistence context and dirty checking. |
+| SQL log vs. committed transaction | SQL logs show statements prepared/executed; commit can still fail or the transaction may roll back. |
 
-## 14. Thực hành tự kiểm chứng pipeline
+## 14. Hands-On Verification of the Pipeline
 
-Hãy sử dụng một database kiểm thử và bật log SQL + bind values, rồi lần lượt thực hiện:
+Use a test database with SQL + bind value logging enabled, then run through:
 
-**Thí nghiệm A — thay đổi trước flush**
+**Experiment A — multiple edits before flush**
 
 ~~~java
 tx.begin();
@@ -580,9 +580,9 @@ entityManager.flush();
 tx.commit();
 ~~~
 
-Dự đoán: với `SEQUENCE` thường có thao tác lấy ID và **một `INSERT`** ghi `quantity = 3`; không nhất thiết có hai `UPDATE` chỉ vì gọi `increase()` hai lần.
+Prediction: with `SEQUENCE`, there is usually an ID fetch and **one `INSERT`** writing `quantity = 3`; there are not necessarily two `UPDATE`s just because `increase()` was called twice.
 
-**Thí nghiệm B — thay đổi sau flush**
+**Experiment B — editing after flush**
 
 ~~~java
 tx.begin();
@@ -593,35 +593,35 @@ item.increase(2);
 tx.commit();           // UPDATE quantity = 3
 ~~~
 
-Dự đoán: thường có `INSERT` ở flush đầu và `UPDATE` ở flush khi commit.
+Prediction: usually an `INSERT` at the first flush and an `UPDATE` at the commit flush.
 
-**Thí nghiệm C — flush rồi rollback**
+**Experiment C — flush then rollback**
 
 ~~~java
 tx.begin();
 entityManager.persist(new InventoryItem("EX-C", 7));
-entityManager.flush(); // INSERT có thể đã chạy
-tx.rollback();         // hủy thay đổi của transaction
+entityManager.flush(); // INSERT may already have run
+tx.rollback();         // discard transaction changes
 ~~~
 
-Dự đoán: log có thể hiện `INSERT` đã gửi, nhưng khi đọc lại trong transaction mới, hàng `EX-C` không tồn tại. Giá trị đã cấp bởi sequence có thể không được hoàn lại sau rollback; chuyện đó khác với tính nguyên tử của insert.
+Prediction: logs may show `INSERT` was sent, yet when queried in a new transaction, row `EX-C` does not exist. Values allocated by a sequence may not be reverted after rollback; that is distinct from the atomicity of the insert.
 
-**Thí nghiệm D — tác động của unique constraint**
+**Experiment D — impact of a unique constraint**
 
-Tạo một hàng với `sku = "EX-D"`, rồi trong transaction mới `remove()` hàng ấy và `persist()` một hàng mới cũng có `sku = "EX-D"`. Quan sát thứ tự SQL và lỗi unique (nếu có). Lặp lại với `flush()` giữa hai thao tác để hiểu vì sao ranh giới flush thay đổi thứ tự SQL được gửi.
+Create a row with `sku = "EX-D"`, then in a new transaction `remove()` that row and `persist()` a new row also having `sku = "EX-D"`. Observe SQL ordering and unique errors (if any). Repeat with `flush()` between the two calls to see why a flush boundary changes SQL send order.
 
-Các dự đoán cần được kiểm chứng với phiên bản Hibernate, database, flush mode, mapping và cấu hình thực tế của dự án. Mục tiêu là phân biệt **thời điểm đổi object**, **thời điểm tạo/thực thi action**, và **thời điểm transaction được commit**.
+Predictions should be verified against your project's actual Hibernate version, database, flush mode, mappings, and configuration. The goal is to separate **when objects change**, **when actions are created/executed**, and **when the transaction commits**.
 
-## 15. Cách suy luận khi gặp một SQL “bất ngờ”
+## 15. How to Reason When Encountering “Unexpected” SQL
 
-Khi phân tích bất kỳ `INSERT`, `UPDATE` hoặc `DELETE` nào do Hibernate phát ra, hãy lần theo chuỗi câu hỏi:
+When analyzing any `INSERT`, `UPDATE`, or `DELETE` emitted by Hibernate, walk through this checklist:
 
-1. **Entity ở trạng thái nào?** Transient, managed, detached hay removed? Persistence context nào quản lý nó?
-2. **Thao tác nào đã làm thay đổi trạng thái?** `persist()`, setter, merge, remove, cascade hay collection change?
-3. **Điều gì kích hoạt flush?** Explicit flush, commit, query, hay framework?
-4. **Hành động thuộc nhóm nào trong ActionQueue?** Insert, update, delete hay collection/orphan action? Có bị sắp xếp lại không?
-5. **Mapping tạo SQL nào?** Bảng/cột, owning side FK, identifier strategy, version và dialect?
-6. **JDBC thực thi ra sao?** Statement thường hay batch, bind values nào, affected rows bao nhiêu?
-7. **Transaction kết thúc thế nào?** Commit, rollback, constraint violation hay optimistic-lock conflict?
+1. **What state is the entity in?** Transient, managed, detached, or removed? Which persistence context manages it?
+2. **Which operation changed its state?** `persist()`, setter, merge, remove, cascade, or collection change?
+3. **What triggered flush?** Explicit flush, commit, query, or framework?
+4. **Which ActionQueue group does the action belong to?** Insert, update, delete, or collection/orphan action? Was it reordered?
+5. **What SQL does mapping produce?** Table/columns, owning-side FK, identifier strategy, version, and dialect?
+6. **How did JDBC execute it?** Single statement or batch, which bind values, how many affected rows?
+7. **How did the transaction end?** Commit, rollback, constraint violation, or optimistic-lock conflict?
 
-Chuỗi suy luận này giải thích phần lớn hành vi ghi dữ liệu của Hibernate: **Java object biểu diễn trạng thái mong muốn, persistence context theo dõi trạng thái đó, flush chuyển thành các hành động có thứ tự, JDBC gửi SQL, còn database và transaction quyết định kết quả cuối cùng.**
+This chain of reasoning explains most of Hibernate's write behavior: **Java objects represent desired state, the persistence context tracks that state, flush converts it into ordered actions, JDBC sends SQL, and the database and transaction determine the final outcome.**

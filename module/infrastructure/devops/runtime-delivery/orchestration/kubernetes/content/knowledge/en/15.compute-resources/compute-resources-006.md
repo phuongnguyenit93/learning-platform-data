@@ -1,77 +1,77 @@
-# Tài nguyên ephemeral-storage và ảnh hưởng của log hoặc tệp ghi cục bộ
+# Ephemeral Storage Resources and the Impact of Logs or Local Files
 
-## 1. Vì sao Pod có thể bị evict dù CPU và RAM vẫn bình thường?
+## 1. Why Can a Pod Be Evicted Even When CPU and RAM Are Normal?
 
-Một Deployment xử lý HTTP có CPU sử dụng thấp, bộ nhớ ổn định và không có lỗi liveness probe. Tuy nhiên, vào giờ cao điểm, một số Pod bị kết thúc với thông báo `Evicted`; trên node xuất hiện `DiskPressure`. Kiểm tra kỹ hơn cho thấy ứng dụng ghi log rất nhiều vào stdout và lưu tệp tạm trong `/tmp`. Những dữ liệu này không nằm trong PVC mà đang chiếm **bộ nhớ lưu trữ cục bộ tạm thời của node**.
+An HTTP Deployment shows low CPU utilization, stable memory, and zero liveness probe failures. Yet during peak traffic, several Pods terminate with `Evicted`, and the node reports `DiskPressure`. Closer inspection reveals the app writes verbose logs to stdout and stores temporary files in `/tmp`. That data is not on a PVC—it is consuming **the node's local ephemeral storage**.
 
-Trong Kubernetes, tài nguyên **`ephemeral-storage`** giúp khai báo nhu cầu và giới hạn đối với phần lưu trữ tạm thời trên node mà kubelet theo dõi. Nó liên quan đến các lớp dữ liệu như writable layer của container, log container và `emptyDir` trên đĩa. Không hiểu cơ chế này dễ gây ra các lỗi vận hành:
+In Kubernetes, the **`ephemeral-storage`** resource lets you declare demand and limits for node-local temporary storage tracked by kubelet. It spans layers such as container writable layers, container logs, and disk-backed `emptyDir` volumes. Misunderstanding this mechanism causes operational issues:
 
-- Scheduler đặt quá nhiều Pod lên một node vì workload không khai báo nhu cầu đĩa tạm.
-- Pod ghi file lớn vào writable layer hoặc `emptyDir` khiến node hết không gian.
-- Log stdout/stderr chiếm nhiều đĩa do lượng ghi cao hoặc cấu hình rotation/thu thập không phù hợp.
-- Pod bị evict, controller tạo Pod mới và dữ liệu tạm trong Pod cũ mất.
-- Một node có thể `DiskPressure` dù **không Pod nào vượt giới hạn riêng**, do image cache, log hệ thống hoặc tổng nhu cầu của nhiều workload.
+- The scheduler packs too many Pods onto a node because workloads declare no temporary disk demand.
+- A Pod writes large files into its writable layer or `emptyDir`, exhausting node space.
+- Stdout/stderr logs consume excessive disk due to high write rates or inadequate rotation/collection settings.
+- Pods are evicted, controllers spin up replacement Pods, and temporary data inside the old Pods vanishes.
+- A node enters `DiskPressure` even though **no single Pod exceeded its own limit**, due to image caches, system logs, or combined consumption across workloads.
 
-Bài thuộc chương **Tài nguyên tính toán** của module **DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES**. Nội dung hỗ trợ việc triển khai, cập nhật, giám sát và khắc phục sự cố Pod, Deployment, Service, scheduling và lưu trữ theo nguyên tắc trạng thái mong muốn, có giới hạn tài nguyên và vận hành an toàn.
+This lesson belongs to the **Compute Resources** chapter of module **DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES**. It supports deploying, updating, monitoring, and troubleshooting Pods, Deployments, Services, scheduling, and storage using desired state, bounded resources, and safe operations.
 
-### Mục tiêu
+### Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt local ephemeral storage với RAM, image layers, PVC, `emptyDir` trên RAM và các loại volume khác.
-2. Khai báo đúng `resources.requests.ephemeral-storage` và `resources.limits.ephemeral-storage`; hiểu đơn vị `Mi`/`Gi` và cách scheduler/kubelet sử dụng chúng.
-3. Phân tích tác động của file trong writable layer, file ở `emptyDir` và log stdout/stderr tới mức tiêu thụ đĩa.
-4. Giải thích eviction khi vượt giới hạn cục bộ và eviction do node `DiskPressure`; không nhầm với `OOMKilled`.
-5. Dùng `kubectl` và nguồn metrics thích hợp để chẩn đoán, biết giới hạn của `kubectl top`.
-6. Thực hành ghi một lượng dữ liệu nhỏ, hữu hạn, kiểm tra Pod và quan sát dữ liệu tạm mất khi Pod được tạo lại.
-7. Đề xuất chính sách request/limit, giám sát, log rotation, lưu trữ lâu dài và runbook ứng phó sự cố.
+1. Distinguish local ephemeral storage from RAM, image layers, PVCs, memory-backed `emptyDir`, and other volume types.
+2. Properly declare `resources.requests.ephemeral-storage` and `resources.limits.ephemeral-storage`; understand `Mi`/`Gi` units and how the scheduler/kubelet use them.
+3. Analyze the impact of files in the writable layer, `emptyDir` files, and stdout/stderr logs on disk consumption.
+4. Explain eviction from exceeding Pod local limits vs. eviction from node `DiskPressure`, without confusing either with `OOMKilled`.
+5. Use `kubectl` and appropriate metrics sources to diagnose issues, recognizing the limitations of `kubectl top`.
+6. Practice writing a small, bounded dataset, inspecting the Pod, and verifying that temporary data disappears when the Pod is recreated.
+7. Recommend request/limit policies, monitoring, log rotation, durable storage, and incident runbooks.
 
-> **An toàn lab:** Không cố tình làm đầy đĩa node, không tạo vòng lặp ghi vô hạn và không can thiệp `/var/lib/kubelet` hay `/var/log` của node. Bài lab chỉ ghi khoảng 8 MiB dữ liệu thử nghiệm trong một namespace dành riêng và không chủ động gây eviction.
+> **Lab safety:** Never intentionally fill a node's disk, never create infinite write loops, and never modify `/var/lib/kubelet` or `/var/log` on the node. This lab writes only about 8 MiB of test data inside a dedicated namespace and never intentionally triggers eviction.
 
-## 2. Local ephemeral storage gồm những gì?
+## 2. What Does Local Ephemeral Storage Include?
 
-**Ephemeral** có nghĩa dữ liệu tạm gắn với vòng đời thực thi, không hàm ý tất cả dữ liệu đó nằm trong cùng một loại filesystem hay được giới hạn theo cùng cơ chế.
+**Ephemeral** means temporary data tied to an execution lifecycle; it does not imply all such data lives in the same filesystem or is bounded by one mechanism.
 
-Các thành phần chính mà Kubernetes tính đến khi quản lý **local ephemeral storage của Pod**:
+Key components Kubernetes accounts for under **Pod local ephemeral storage**:
 
-| Nơi sử dụng | Ví dụ | Đặc điểm vòng đời |
+| Location | Example | Lifecycle behavior |
 | --- | --- | --- |
-| **Writable layer của container** | File ứng dụng tạo tại `/tmp/report.tmp` hoặc `/var/cache/app` khi không mount volume khác | Gắn với **container instance**; có thể mất khi container được tạo lại |
-| **Log container** | Dữ liệu ứng dụng ghi ra stdout/stderr, được container runtime/kubelet lưu thành file log trên node | Nằm trên storage của node; phụ thuộc rotation và retention của kubelet/runtime |
-| **`emptyDir` trên đĩa** | `/scratch`, file trung gian của batch, cache ngắn hạn dùng chung nhiều container | Gắn với **Pod**; thường còn qua container restart nhưng mất khi Pod bị xóa/evict |
-| **Tài nguyên hệ thống khác trên node** | Image cache, log của node, container runtime data | Có thể gây áp lực filesystem; không phải tất cả đều được tính vào **giới hạn riêng** của mỗi Pod |
+| **Container writable layer** | Files created at `/tmp/report.tmp` or `/var/cache/app` without another volume mounted | Tied to the **container instance**; may be lost when the container is recreated |
+| **Container logs** | Data written to stdout/stderr, saved by the container runtime/kubelet as log files on the node | Resides on node storage; governed by kubelet/runtime rotation and retention |
+| **Disk-backed `emptyDir`** | `/scratch`, intermediate batch files, short-lived cache shared across containers | Tied to the **Pod**; usually survives container restarts but is lost when the Pod is deleted/evicted |
+| **Other node system storage** | Image cache, node logs, container runtime data | Can create filesystem pressure; not all of it is billed to **individual Pod limits** |
 
-### 2.1. Sơ đồ đường ghi dữ liệu
+### 2.1. Data Write Path Diagram
 
 ```mermaid
 flowchart TB
-    App["Tiến trình trong container"] -->|"Ghi /tmp không mount volume"| RW["Container writable layer"]
-    App -->|"Ghi stdout/stderr"| CRI["Container runtime log files"]
-    App -->|"Ghi /scratch đã mount"| ED["emptyDir trên đĩa"]
-    App -->|"Ghi /memory đã mount tmpfs"| MEM["emptyDir medium: Memory"]
-    App -->|"Ghi /data đã mount PVC"| PVC["PersistentVolume / backend lưu trữ"]
-    RW --> DISK["Node local disk và kubelet accounting"]
+    App["Process inside container"] -->|"Writes /tmp with no volume mount"| RW["Container writable layer"]
+    App -->|"Writes stdout/stderr"| CRI["Container runtime log files"]
+    App -->|"Writes mounted /scratch"| ED["Disk-backed emptyDir"]
+    App -->|"Writes mounted tmpfs /memory"| MEM["emptyDir medium: Memory"]
+    App -->|"Writes mounted PVC /data"| PVC["PersistentVolume / storage backend"]
+    RW --> DISK["Node local disk and kubelet accounting"]
     CRI --> DISK
     ED --> DISK
-    MEM --> RAM["Memory accounting của container/Pod"]
-    PVC --> STORAGE["Quy tắc của PV/CSI và backend"]
+    MEM --> RAM["Container/Pod memory accounting"]
+    PVC --> STORAGE["PV/CSI and backend rules"]
 ```
 
-**Điểm cần nhớ:** Không thể kết luận một đường dẫn được tính vào `ephemeral-storage` chỉ từ tên `/tmp`, `/var/log` hay `/data`. Phải biết nơi đó là **container writable layer** hay một **volume được mount**, và volume thuộc loại gì.
+**Key point:** You cannot tell whether a path counts toward `ephemeral-storage` purely from names like `/tmp`, `/var/log`, or `/data`. You must know whether that path sits on the **container writable layer** or a **mounted volume**, and what type of volume it is.
 
-### 2.2. Những loại không nên gộp nhầm
+### 2.2. Storage Types Not to Conflate
 
-- **`emptyDir.medium: Memory`** dùng tmpfs, thường được tính vào **memory usage** và có thể dẫn tới vấn đề giới hạn RAM/OOM. Nó **không** phải lựa chọn để tránh cả disk lẫn RAM quota.
-- **PVC/PV** do storage backend quản lý có vòng đời và quota riêng; kích thước PVC không được coi là `requests.ephemeral-storage` của Pod.
-- **Image layers** được node tải và cache có thể tiêu thụ filesystem của runtime; nhưng dung lượng các lớp image dùng chung không được suy trực tiếp thành writable-layer usage trong giới hạn Pod.
-- **`hostPath`** hoặc một volume bên ngoài có thể tiêu thụ đĩa node nhưng không được áp dụng đầy đủ kế toán/giới hạn local ephemeral storage giống `emptyDir`. Tránh dùng `hostPath` làm đường vòng để vượt giới hạn.
-- **Generic ephemeral volume** được cấp qua cơ chế PVC/CSI khác với local `ephemeral-storage` của writable layer/log/`emptyDir`. Tên có chữ “ephemeral” **không đồng nghĩa** tài nguyên `resources.ephemeral-storage`.
+- **`emptyDir.medium: Memory`** uses tmpfs, which normally counts toward **memory usage** and can cause RAM limit/OOM issues. It is **not** a loophole to dodge both disk and RAM quotas.
+- **PVCs/PVs** are managed by storage backends with their own lifecycle and quotas; PVC capacity is not treated as the Pod's `requests.ephemeral-storage`.
+- **Image layers** pulled and cached by the node consume runtime filesystem space, yet shared image layer size is not directly billed as writable-layer usage inside a Pod's limit.
+- **`hostPath`** or external volumes can consume node disk without full local ephemeral storage accounting/limits like `emptyDir`. Avoid using `hostPath` to bypass limits.
+- **Generic ephemeral volumes** are provisioned via PVC/CSI mechanics and differ from local `ephemeral-storage` for writable layers/logs/`emptyDir`. Having "ephemeral" in the name **does not make it the `resources.ephemeral-storage` resource**.
 
-Vì vậy, khi thiết kế workload, cần phân loại rõ **cache/tệp trung gian**, **log**, **dữ liệu nghiệp vụ cần tồn tại** và **dữ liệu mật** trước khi chọn nơi lưu trữ.
+When designing workloads, separate **caches/scratch files**, **logs**, **business data requiring durability**, and **sensitive data** before choosing where each lives.
 
-## 3. Requests và limits của `ephemeral-storage`
+## 3. `ephemeral-storage` Requests and Limits
 
-Kubernetes hỗ trợ khai báo ephemeral storage ở mức container tương tự cú pháp CPU/RAM:
+Kubernetes supports container-level ephemeral storage declarations with syntax similar to CPU and RAM:
 
 ```yaml
 resources:
@@ -85,138 +85,138 @@ resources:
     ephemeral-storage: "500Mi"
 ```
 
-**`requests.ephemeral-storage`** và **`limits.ephemeral-storage`** không có cùng ý nghĩa.
+**`requests.ephemeral-storage`** and **`limits.ephemeral-storage`** do not mean the same thing.
 
-### 3.1. `requests` giúp scheduler dự trù dung lượng
+### 3.1. `requests` Help the Scheduler Budget Capacity
 
-Scheduler sử dụng yêu cầu tài nguyên trong Pod khi xét khả năng đặt Pod lên node, dựa trên tài nguyên có thể phân bổ (**allocatable**) và các request đã được đặt.
+The scheduler uses Pod resource requests when evaluating node placement against node **allocatable** capacity and already-committed requests.
 
-Ví dụ một node có **20 GiB allocatable ephemeral-storage** theo Kubernetes, các Pod hiện tại đã có tổng request 17 GiB. Một Pod mới request 4 GiB có thể không đủ điều kiện schedule lên node đó, dù phép đo `df` tại một thời điểm còn nhiều dung lượng trống.
+For example, if a node advertises **20 GiB allocatable ephemeral-storage** in Kubernetes and existing Pods already request 17 GiB, a new Pod requesting 4 GiB may fail to schedule there even if `df` currently shows plenty of free disk.
 
-Cần phân biệt:
+Keep clear:
 
-- Request là **lượng tài nguyên dành cho tính toán placement**, không phải phân vùng đĩa riêng được kubelet đặt trước trên filesystem.
-- Pod có thể **sử dụng thực tế ít hơn hoặc nhiều hơn request** trong khi chạy.
-- Có thể có Pod `Pending` vì tổng request vượt allocatable trong khi mức dùng thực tế hiện thấp.
-- Pod không đặt request hoặc đặt quá thấp có thể khiến scheduler **đánh giá thiếu nhu cầu**; khi workload thật ghi log/file, node dễ chịu áp lực.
+- A request is **for placement math**, not a dedicated disk partition pre-carved by kubelet on the filesystem.
+- A Pod may **actually use less or more than its request** while running.
+- A Pod can sit `Pending` because total requests exceed allocatable while live disk usage is low.
+- Omitting requests or setting them too low makes the scheduler **underestimate demand**; when workloads actively write logs/files, nodes face pressure.
 
-Với Pod nhiều container, effective request do scheduler tính có xét app containers, init containers và những quy tắc lập lịch riêng; **không dùng phép cộng đơn giản** cho mọi Pod chứa init/native sidecar. Trong lab một container ở phần sau, request của Pod bằng request container đó.
+For multi-container Pods, the scheduler's effective request accounts for app containers, init containers, and specific scheduling rules; **do not use simple addition** for every Pod containing init containers or native sidecars. In the single-container lab below, the Pod request equals that container's request.
 
-### 3.2. `limits` hỗ trợ kubelet phát hiện vượt mức sử dụng
+### 3.2. `limits` Help Kubelet Detect Excessive Usage
 
-Limit đặt mức sử dụng local ephemeral storage mà kubelet giám sát cho container/Pod. Tùy cách cấu hình và đo đạc:
+The limit sets the local ephemeral storage consumption threshold monitored by kubelet for the container/Pod. Depending on configuration and tracking:
 
-- Kubelet có thể phát hiện **writable layer cộng log** của một container vượt `limits.ephemeral-storage` đã khai báo.
-- Kubelet có thể xét **tổng mức dùng của các container và `emptyDir` trên đĩa** so với giới hạn hiệu lực ở cấp Pod được tổng hợp từ các giới hạn container.
-- Kubelet có thể đánh dấu **Pod để eviction** khi phát hiện vi phạm. Việc này không giống CPU throttling hay cgroup memory limit.
+- Kubelet can detect when a single container's **writable layer plus logs** exceeds its declared `limits.ephemeral-storage`.
+- Kubelet can evaluate **combined usage across containers and disk-backed `emptyDir` volumes** against the effective Pod-level limit aggregated from container limits.
+- Kubelet can mark **the Pod for eviction** upon detecting a breach. This behaves differently from CPU throttling or cgroup memory limits.
 
-**Không xem ephemeral-storage limit như “hard filesystem quota” luôn chặn chính xác byte thứ N.** Kubelet đo theo chu kỳ hoặc cơ chế kế toán được hỗ trợ. Một ứng dụng có thể vượt ngưỡng trong khoảng thời gian ngắn trước khi kubelet xử lý, hoặc filesystem/node có thể hết chỗ trước khi phép đo cập nhật.
+**Do not treat an ephemeral-storage limit as a synchronous "hard filesystem quota" blocking write byte N immediately.** Kubelet measures periodically or via supported accounting mechanisms. An application can briefly overshoot the limit before kubelet acts, or the filesystem/node can fill up before metrics refresh.
 
-### 3.3. Trường hợp container không có requests/limits
+### 3.3. When Containers Omit Requests/Limits
 
-Nếu ứng dụng không khai báo ephemeral storage:
+If an app declares no ephemeral storage:
 
-- Scheduler không có thông tin đầy đủ về lượng đĩa tạm mà workload cần.
-- Một container có thể ghi dữ liệu cho đến khi bị ràng buộc bởi filesystem/quota khác hoặc node pressure.
-- Pod vẫn có thể bị **node-pressure eviction** ngay cả khi không khai báo `limits.ephemeral-storage`.
-- Namespace có `ResourceQuota`/`LimitRange` có thể chặn admission hoặc cấp giá trị mặc định tùy chính sách.
+- The scheduler lacks visibility into how much temporary disk the workload requires.
+- A container can keep writing until constrained by another filesystem/quota or node pressure.
+- The Pod can still face **node-pressure eviction** even without `limits.ephemeral-storage`.
+- Namespaces with `ResourceQuota`/`LimitRange` may reject admission or supply default values per policy.
 
-**Tốt nhất:** Chọn request theo mức dùng thực tế thường gặp hoặc phân vị phù hợp, cộng headroom cho log/batch, và limit theo dung lượng mất kiểm soát chấp nhận được. Không đặt `limit=request` chỉ để “cho đẹp” nếu ứng dụng có đỉnh ghi lớn chính đáng.
+**Best practice:** Pick requests from typical measured usage or a suitable percentile plus headroom for logs/batches, and set limits at an acceptable cap for runaway writes. Do not set `limit=request` just to look tidy if the app has legitimate write bursts.
 
-### 3.4. Đơn vị phải ghi chính xác
+### 3.4. Units Must Be Written Accurately
 
-Kubernetes quantity hỗ trợ đơn vị thập phân và nhị phân:
+Kubernetes quantities support decimal and binary units:
 
-| Giá trị | Diễn giải | Ghi chú |
+| Value | Interpretation | Note |
 | --- | --- | --- |
-| `100Mi` | 100 mebibytes = 100 × 2²⁰ bytes | Phù hợp khi định dung lượng theo MiB |
-| `1Gi` | 1 gibibyte = 2³⁰ bytes | Khác `1G` |
-| `1G` | 1 gigabyte = 10⁹ bytes | Đơn vị thập phân |
-| `500M` | 500 × 10⁶ bytes | Khoảng 476,8 MiB |
-| `400m` | **0,4 byte** theo quy tắc milli-quantity | **Sai sót rất nguy hiểm** nếu muốn viết 400 MiB |
+| `100Mi` | 100 mebibytes = 100 × 2²⁰ bytes | Appropriate for MiB sizing |
+| `1Gi` | 1 gibibyte = 2³⁰ bytes | Differs from `1G` |
+| `1G` | 1 gigabyte = 10⁹ bytes | Decimal unit |
+| `500M` | 500 × 10⁶ bytes | Roughly 476.8 MiB |
+| `400m` | **0.4 bytes** per milli-quantity rules | **Very dangerous mistake** if intending 400 MiB |
 
-**Không dùng `m` để biểu thị “mega”.** Trong resource quantity, `m` nghĩa là **milli**; chỉ nên dùng `Mi`/`Gi` hoặc `M`/`G` với chủ đích rõ. Cú pháp có thể hợp lệ nhưng mang giá trị cực nhỏ, khiến các kết quả admission/eviction khó hiểu.
+**Never use `m` to denote "mega."** In resource quantities, `m` means **milli**; deliberately use `Mi`/`Gi` or `M`/`G`. The syntax parses cleanly yet represents a minuscule fraction of a byte, producing baffling admission or eviction behavior.
 
-### 3.5. Ví dụ tính nguồn lực
+### 3.5. Capacity Calculation Example
 
-Một Deployment có 4 replica. Mỗi Pod gồm một app container request 200Mi và limit 600Mi local ephemeral-storage; không có init container hoặc sidecar.
+A Deployment runs 4 replicas. Each Pod has one app container requesting 200Mi and limiting 600Mi of local ephemeral-storage, with no init containers or sidecars.
 
 ```text
-Tổng request dự kiến = 4 × 200Mi = 800Mi
-Tổng mức limit danh nghĩa = 4 × 600Mi = 2400Mi
+Total expected request = 4 × 200Mi = 800Mi
+Nominal sum of limits  = 4 × 600Mi = 2400Mi
 ```
 
-Đây là **dung lượng tạm dự kiến dành cho bốn Pod**, không tính image layers, hệ điều hành, log hệ thống và tài nguyên cluster-shared. Khi HPA tăng từ 4 lên 8 replica, tổng request sẽ tăng theo; cần đo cả disk capacity của node pool chứ không chỉ CPU/RAM.
+This is **expected temporary space for the four Pods**, excluding image layers, OS, system logs, and cluster-shared resources. When HPA scales from 4 to 8 replicas, total requests scale too; size node pool disk capacity alongside CPU and RAM.
 
-## 4. Ảnh hưởng của log và tệp ghi cục bộ
+## 4. Impact of Logs and Local File Writes
 
-### 4.1. Stdout/stderr không phải luồng dữ liệu “không chiếm đĩa”
+### 4.1. Stdout/Stderr Are Not "Disk-Free" Streams
 
-Khi ứng dụng viết:
+When an application runs:
 
 ```sh
 echo "request completed"
 echo "request failed" >&2
 ```
 
-Container runtime thường lưu stdout/stderr của container dưới dạng log file theo giao thức runtime trên node; kubelet dùng chúng để cung cấp `kubectl logs`. Vì vậy **log stdout/stderr vẫn chiếm local disk**, không chỉ lưu trong RAM hay lập tức biến mất sau khi hiển thị trên terminal.
+The container runtime typically saves container stdout/stderr as log files on the node per runtime protocol; kubelet reads them to serve `kubectl logs`. Hence **stdout/stderr logs consume local disk**, rather than living only in RAM or vanishing once printed.
 
-Ví dụ một Pod tạo log trung bình 1 MiB/phút:
+For example, a Pod averaging 1 MiB/minute of logs:
 
 ```text
-1 MiB/phút × 60 phút = 60 MiB/giờ
-60 MiB/giờ × 24 giờ = 1440 MiB/ngày (≈ 1,41 GiB/ngày)
+1 MiB/min × 60 min = 60 MiB/hour
+60 MiB/hour × 24 hours = 1440 MiB/day (≈ 1.41 GiB/day)
 ```
 
-Nếu không có cơ chế giới hạn log trên node, nhiều Pod cùng phát log có thể làm cạn disk rất nhanh. Trên Kubernetes thực tế, kubelet/container runtime thường có **cơ chế log rotation** và thời gian lưu tùy cấu hình. Phép tính trên là **lượng dữ liệu log được phát sinh**, không khẳng định tất cả 1,41 GiB sẽ luôn nằm đồng thời trên node.
+Without node log limits, multiple chatty Pods can fill disk quickly. On real Kubernetes clusters, kubelet/container runtime typically enforce **log rotation** and retention limits per configuration. The calculation above represents **generated log volume**, not a claim that all 1.41 GiB stay on disk simultaneously.
 
-### 4.2. Ghi file vào writable layer cũng chiếm dung lượng
+### 4.2. Writing to the Container Writable Layer Also Consumes Space
 
-Đoạn ứng dụng:
+Consider:
 
 ```sh
 echo "temporary result" > /tmp/result.txt
 ```
 
-Nếu `/tmp` không được mount bằng volume khác, file nằm trong writable layer của container. Khi container instance được tạo lại sau crash/restart, đừng kỳ vọng file này còn tồn tại. Với ứng dụng có cache không kiểm soát, file có thể liên tục tích lũy và làm tăng local ephemeral-storage usage.
+If `/tmp` is not backed by another volume mount, the file sits in the container's writable layer. When the container instance is recreated after a crash/restart, do not expect that file to survive. With unbounded caches, files accumulate and inflate local ephemeral-storage usage.
 
-Các thư mục dễ có ghi tạm:
+Directories commonly receiving temporary writes:
 
-- `/tmp`, `/var/tmp` của runtime/app.
-- `/var/cache/app`, thư mục decompression, build/temp artifacts.
-- Thư mục làm việc mà chương trình ghi file kết quả trung gian.
-- File log **do ứng dụng tự mở và ghi vào filesystem** thay vì stdout/stderr.
+- Runtime/app `/tmp` and `/var/tmp`.
+- `/var/cache/app`, decompression dirs, build/temp artifacts.
+- Working directories holding intermediate output files.
+- Log files **opened and written directly by the app to the filesystem** instead of stdout/stderr.
 
-**`kubectl logs` chỉ đọc log stdout/stderr do runtime quản lý.** Nếu app ghi `/var/log/app.log` trong writable layer, không mặc định `kubectl logs` sẽ hiển thị file đó. Cần thiết kế thu thập file log hoặc chuyển sang stdout theo chiến lược quan sát được hỗ trợ.
+**`kubectl logs` reads only runtime-managed stdout/stderr logs.** If an app writes `/var/log/app.log` in the writable layer, `kubectl logs` will not automatically display it. Configure file log collection or route logs to stdout per your supported observability strategy.
 
-### 4.3. Log rotation không thay thế log collection
+### 4.3. Log Rotation Does Not Replace Log Collection
 
-Các thiết lập kubelet như `containerLogMaxSize` và `containerLogMaxFiles` điều khiển giới hạn/rotation log container tùy môi trường. Chúng có thể hạn chế số byte log còn được giữ tại node nhưng:
+Kubelet settings like `containerLogMaxSize` and `containerLogMaxFiles` control container log caps and rotation depending on the environment. They bound local bytes retained on the node, yet:
 
-- `kubectl logs` không phải kho lưu trữ log vô hạn và thường chỉ truy cập log hiện có theo cơ chế runtime/kubelet.
-- Log cũ bị rotate/xóa có thể không còn để điều tra.
-- Pod bị xóa hoặc evict có thể mất đường truy cập log cục bộ.
-- Một container ghi log quá nhanh có thể gây áp lực I/O ngay cả khi log được rotation.
-- Muốn bảo đảm retention/audit theo nghiệp vụ phải gửi log tới hệ thống tập trung có chính sách lưu trữ và bảo mật riêng.
+- `kubectl logs` is not an infinite log archive and generally accesses only currently retained runtime/kubelet logs.
+- Rotated/deleted old logs are gone when you need them to investigate.
+- Deleting or evicting a Pod can cut off local log access.
+- A container logging rapidly can still cause disk I/O pressure even with rotation enabled.
+- Business retention/auditing requirements demand shipping logs to a centralized system with dedicated storage and security policies.
 
-**Khuyến nghị:** Log có cấu trúc, giới hạn độ dài và mức log theo môi trường, tránh dump payload lớn/nhạy cảm; triển khai collector với buffer, rate limit và giám sát lỗi thu thập. Không dùng log debug vô hạn làm cơ chế lưu dữ liệu nghiệp vụ.
+**Recommendation:** Use structured logging, cap message lengths and log levels per environment, avoid dumping huge/sensitive payloads, and run collectors with buffering, rate limiting, and drop monitoring. Never use unbounded debug logs as business data storage.
 
-### 4.4. File bị xóa nhưng vẫn mở
+### 4.4. Deleted Files Still Held Open
 
-Trong một số filesystem và chế độ đo của kubelet, ứng dụng có thể xóa tên file nhưng tiến trình vẫn giữ **file descriptor đang mở**, nên dung lượng thực tế chưa được hệ điều hành giải phóng. Một cơ chế quét thư mục có thể không tính chính xác trường hợp file đã unlink nhưng vẫn đang mở.
+On certain filesystems and kubelet measurement modes, an application may unlink a filename while keeping an **open file descriptor**, so the OS does not yet reclaim the blocks. Directory-scanning accounting may miss unlinked-but-open space differently from filesystem block usage.
 
-Nếu node hết đĩa mà không tìm thấy file lớn tương ứng, cần nghĩ đến:
+If a node runs out of disk without obvious huge files, investigate:
 
-- File log hoặc tệp tạm đã xóa nhưng tiến trình vẫn ghi.
-- Runtime/container layer, image cache hoặc snapshot.
-- File ở filesystem khác với nơi công cụ giám sát đang đo.
-- Inode pressure, không chỉ số byte còn trống.
+- Deleted log or temp files still held open by a running process.
+- Runtime/container layers, image caches, or snapshots.
+- Files residing on a different filesystem than what your monitoring tool checks.
+- Inode exhaustion, not just free byte counts.
 
-Không dùng thao tác xóa tay file bên dưới đường dẫn nội bộ container runtime trên node như phương pháp xử lý mặc định; có thể làm hỏng trạng thái runtime/logging.
+Never manually delete files inside internal container runtime directories on the node as a routine fix; doing so can corrupt runtime/logging state.
 
-## 5. `emptyDir`: dữ liệu tồn tại theo Pod, không theo container
+## 5. `emptyDir`: Tied to Pod Lifetime, Not Container Lifetime
 
-`emptyDir` được tạo khi Pod được gán node và Pod được thiết lập, rồi tồn tại trong vòng đời Pod đó. Các container trong **cùng Pod** có thể mount chung volume để trao đổi dữ liệu tạm.
+An `emptyDir` is created when a Pod is assigned to a node and initialized, and exists for that Pod's lifetime. Containers in the **same Pod** can mount the shared volume to exchange temporary data.
 
 ```yaml
 volumes:
@@ -231,29 +231,29 @@ containers:
         mountPath: /scratch
 ```
 
-Đây là một đoạn trích Pod spec. Nếu không cấu hình `medium`, `emptyDir` sử dụng storage cục bộ của node tùy thiết lập kubelet/runtime.
+This is a Pod spec snippet. Without `medium` specified, `emptyDir` uses node-local storage per kubelet/runtime configuration.
 
-### 5.1. Phân biệt các trường hợp vòng đời
+### 5.1. Lifecycle Comparison Across Events
 
-| Sự kiện | Writable layer của container | `emptyDir` trên đĩa | PVC |
+| Event | Container writable layer | Disk-backed `emptyDir` | PVC |
 | --- | --- | --- | --- |
-| Container restart **trong cùng Pod** | Có thể mất nội dung của instance trước | **Thường được giữ** vì Pod chưa bị thay | Có thể vẫn mount; phụ thuộc backend |
-| Pod bị xóa và tạo Pod mới | Mất writable layer cũ | **Mất volume cũ** của Pod | Tùy cách khai báo/retention/attach |
-| Node bị mất hoặc Pod bị evict | Không bảo đảm còn | Không bền vững để khôi phục | Tùy backend/CSI, có thể tồn tại và mount lại |
-| Scale Deployment lên thêm replica | Mỗi Pod mới có writable layer riêng | Mỗi Pod có `emptyDir` riêng | Cần thiết kế volume/claim riêng |
+| Container restart **within the same Pod** | May lose contents from prior instance | **Typically preserved** because Pod was not replaced | Remains mountable; depends on backend |
+| Pod deleted and a new Pod created | Old writable layer lost | **Old Pod's volume lost** | Depends on declaration/retention/attachability |
+| Node lost or Pod evicted | Not guaranteed to survive | Not durable for recovery | Depending on backend/CSI, may persist and reattach |
+| Deployment scaled up with more replicas | Each new Pod gets its own writable layer | Each Pod gets its own `emptyDir` | Requires appropriate volume/claim design |
 
-Nhầm lẫn phổ biến là “container đã restart mà file trong `emptyDir` vẫn còn, vậy `emptyDir` là lưu trữ bền vững”. Không đúng: điểm duy trì là **Pod object/vòng đời Pod**, không phải khả năng phục hồi sau Pod replacement hoặc hỏng node.
+A common misconception is "the container restarted and files in `emptyDir` survived, so `emptyDir` is persistent storage." False: persistence follows the **Pod object/lifecycle**, not survival across Pod replacement or node failure.
 
-### 5.2. `sizeLimit` và `ephemeral-storage.limit` không thay thế nhau
+### 5.2. `sizeLimit` and `ephemeral-storage.limit` Do Not Replace Each Other
 
-- `emptyDir.sizeLimit` đặt mức dung lượng mong muốn cho **một volume `emptyDir` cụ thể**.
-- `resources.limits.ephemeral-storage` liên quan tới tổng local ephemeral storage do container/Pod sử dụng theo kubelet accounting, bao gồm writable layer, log và những `emptyDir` trên disk thích hợp.
-- Nếu có nhiều `emptyDir` và log lớn, chỉ giới hạn từng volume không đủ để bảo đảm Pod không vượt mức dùng tổng.
-- Cơ chế kiểm tra `emptyDir` trên đĩa cũng không phải lúc nào là quota chặn ghi tức thì; kubelet có thể **evict Pod sau khi quan sát mức dùng vượt**.
+- `emptyDir.sizeLimit` sets the desired cap for **one specific `emptyDir` volume**.
+- `resources.limits.ephemeral-storage` applies to total local ephemeral storage consumed by the container/Pod per kubelet accounting, covering writable layers, logs, and eligible disk-backed `emptyDir` volumes.
+- With multiple `emptyDir` volumes and heavy logs, capping individual volumes does not guarantee total Pod usage stays in bounds.
+- Enforcement on disk-backed `emptyDir` is also not always an instant write-blocking quota; kubelet may **evict the Pod after observing the threshold breach**.
 
-**Ví dụ:** App có `emptyDir.sizeLimit=300Mi`, nhưng ghi 250Mi vào `/scratch`, 200Mi vào writable layer và tạo 150Mi log. Tổng sử dụng liên quan Pod có thể khoảng **600Mi**. Một limit 500Mi ở container/Pod có thể dẫn đến eviction khi kubelet phát hiện mức vượt, dù `/scratch` chưa vượt 300Mi.
+**Example:** An app has `emptyDir.sizeLimit=300Mi`, writes 250Mi to `/scratch`, 200Mi to its writable layer, and generates 150Mi of logs. Total Pod-related usage reaches roughly **600Mi**. A 500Mi container/Pod limit can trigger eviction when kubelet detects the overage, even though `/scratch` never exceeded 300Mi.
 
-### 5.3. `medium: Memory` chuyển áp lực từ disk sang RAM
+### 5.3. `medium: Memory` Shifts Pressure From Disk to RAM
 
 ```yaml
 volumes:
@@ -263,31 +263,31 @@ volumes:
       sizeLimit: "128Mi"
 ```
 
-Volume này dùng tmpfs: nhanh cho dữ liệu nhỏ nhưng phải tính **memory usage** vào capacity của container/Pod. Ghi vượt budget memory có thể dẫn đến OOM/kill hoặc lỗi không đủ bộ nhớ, không giải quyết vấn đề bằng cách “biến đĩa thành RAM miễn phí”.
+This volume uses tmpfs: fast for small scratch files, yet it counts against container/Pod **memory usage**. Exceeding memory budgets can trigger OOM/kills or out-of-memory failures—it does not solve storage issues by "turning disk into free RAM."
 
-**Không chọn tmpfs chỉ để tránh `DiskPressure`** nếu chương trình tạo file lớn hoặc node thiếu RAM. Nếu dữ liệu cần sống sau Pod replacement, dùng PVC/object storage/cơ sở dữ liệu phù hợp thay vì `emptyDir` trên disk hoặc memory.
+**Do not choose tmpfs merely to dodge `DiskPressure`** if the program writes large files or nodes lack RAM. If data must outlive Pod replacement, use PVCs, object storage, or databases instead of disk- or memory-backed `emptyDir`.
 
-### 5.4. PVC và dữ liệu thực sự cần giữ
+### 5.4. PVCs and Data That Must Persist
 
-Với các dữ liệu như kết quả batch đã commit, upload người dùng hoặc state phải phục hồi, cần thiết kế lưu trữ có vòng đời độc lập với Pod. PVC có thể là một lựa chọn, nhưng còn phải kiểm tra:
+For committed batch outputs, user uploads, or recoverable state, design storage whose lifecycle is independent of the Pod. A PVC can be an option, while checking:
 
-- Access mode và khả năng nhiều Pod cùng truy cập.
-- StorageClass, topology, zone và CSI driver.
-- Retention/reclaim policy, snapshot, backup và disaster recovery.
-- Quyền ghi, ownership và đặc tính nhất quán của filesystem.
-- Mức ảnh hưởng nếu node/zone hỏng hoặc Pod bị controller thay thế.
+- Access modes and whether multiple Pods must access it concurrently.
+- StorageClass, topology, availability zones, and CSI driver capabilities.
+- Retention/reclaim policies, snapshots, backups, and disaster recovery.
+- Write permissions, ownership, and filesystem consistency semantics.
+- Impact if a node/zone fails or the controller replaces the Pod.
 
-**PVC không tự bảo đảm backup** và không phù hợp với mọi mô hình chia sẻ file. Đừng chuyển log debug ngắn hạn sang PVC chỉ vì muốn chúng không bị xóa, nếu hệ thống thu thập log tập trung phù hợp hơn.
+**A PVC does not automatically guarantee backups** and does not fit every file-sharing pattern. Never dump short-lived debug logs onto a PVC just to prevent deletion when centralized log aggregation is the proper solution.
 
-## 6. Vượt giới hạn Pod khác với DiskPressure của node
+## 6. Exceeding Pod Limits Differs From Node `DiskPressure`
 
-Kubernetes có **ít nhất hai nguyên nhân vận hành** liên quan local ephemeral storage cần phân biệt:
+Kubernetes distinguishes **at least two operational causes** around local ephemeral storage:
 
-### 6.1. Eviction vì một Pod vượt mức sử dụng cho phép
+### 6.1. Eviction Because One Pod Exceeded Its Allowed Usage
 
-Ví dụ Pod có limit áp dụng `ephemeral-storage: 100Mi`. Nếu writable layer, log và `emptyDir` trên đĩa tạo mức dùng vượt giới hạn kubelet đang theo dõi, kubelet có thể đánh dấu Pod để eviction.
+Suppose a Pod has an enforced limit of `ephemeral-storage: 100Mi`. If its writable layer, logs, and disk-backed `emptyDir` exceed the limit tracked by kubelet, kubelet can mark the Pod for eviction.
 
-Quan sát có thể thấy:
+You may observe:
 
 ```text
 Pod phase: Failed
@@ -295,54 +295,54 @@ Reason: Evicted
 Message: Pod ephemeral local storage usage exceeds the total limit ...
 ```
 
-Thông điệp cụ thể phụ thuộc phiên bản Kubernetes và điều kiện; không xem đây là chuỗi tuyệt đối phải xuất hiện nguyên văn.
+Exact message wording depends on Kubernetes version and conditions; do not treat this string as fixed verbatim text.
 
-**Điểm quan trọng:** Có thể xảy ra eviction của Pod do limit **mà node chưa có DiskPressure**. Nguyên nhân không phải CPU/memory và không giải quyết bằng cách tăng liveness timeout.
+**Key takeaway:** A Pod can be evicted for exceeding its limit **even when the node has no `DiskPressure`**. The cause is not CPU/memory and cannot be cured by increasing liveness timeouts.
 
-### 6.2. Eviction vì node có `DiskPressure`
+### 6.2. Eviction Because the Node Has `DiskPressure`
 
-Kubelet theo dõi các tín hiệu filesystem như dung lượng trống và inode còn lại của các filesystem phục vụ node/runtime, ví dụ `nodefs`, `imagefs` hoặc `containerfs` tùy phiên bản và bố trí filesystem được hỗ trợ.
+Kubelet monitors filesystem signals such as available space and free inodes on node/runtime filesystems—such as `nodefs`, `imagefs`, or `containerfs` depending on version and filesystem layout.
 
-Khi một tín hiệu qua ngưỡng eviction, kubelet có thể:
+When a signal crosses an eviction threshold, kubelet may:
 
-1. Tìm cách thu hồi dung lượng có thể thu hồi, như image không sử dụng hoặc dữ liệu container phù hợp.
-2. Nếu vẫn cần, chọn Pod để eviction nhằm giải phóng tài nguyên.
-3. Ghi Node condition/Events và Pod status; scheduler có thể tránh đặt Pod mới lên node bị taint/pressure theo cơ chế cluster.
+1. Attempt to reclaim reclaimable space, such as unused images or eligible dead containers.
+2. If still needed, select Pods for eviction to free storage.
+3. Record Node conditions/Events and Pod status; the scheduler can avoid placing new Pods onto pressured/tainted nodes per cluster mechanics.
 
-Một Pod có thể bị evict khi **nó chưa vượt giới hạn riêng** nhưng node bị áp lực vì tổng mức dùng của nhiều Pod, image cache, log node hoặc tài nguyên hệ thống khác.
+A Pod can be evicted even when **it has not exceeded its own limit**, if the node is pressured by combined usage across Pods, image caches, node logs, or other system files.
 
-### 6.3. So sánh hai nhóm sự cố
+### 6.3. Comparing the Two Failure Modes
 
-| Khía cạnh | Vượt ephemeral-storage limit của Pod | Node `DiskPressure` |
+| Dimension | Pod ephemeral-storage limit exceeded | Node `DiskPressure` |
 | --- | --- | --- |
-| Phạm vi | Một Pod/container/`emptyDir` vượt mức được theo dõi | Toàn filesystem của node thiếu bytes/inodes |
-| Pod nào bị ảnh hưởng | Pod có usage vượt limit có thể bị evict | Kubelet chọn Pod theo thuật toán eviction và các chỉ số pressure |
-| Node condition | Có thể vẫn `DiskPressure=False` | Có thể `DiskPressure=True` |
-| Vai trò requests | Không phải điều kiện duy nhất để xét vượt limit | Có liên quan tới thứ tự eviction trong một số trường hợp, cùng Priority và mức dùng |
-| Quy trình khắc phục | Giảm log/temp, sửa limit hợp lý, lưu tệp ở nơi đúng | Xử lý nguyên nhân đầy filesystem; image/log/temp của nhiều workload |
-| Thêm CPU limit | Không xử lý trực tiếp | Không xử lý trực tiếp |
-| Thêm node | Có thể giúp capacity để scheduler chọn node khác | Có thể giảm áp lực nếu phân bố lại Pod nhưng không thay việc xử lý rò rỉ |
+| Scope | One Pod/container/`emptyDir` exceeds tracked threshold | Whole node filesystem runs low on bytes or inodes |
+| Which Pod is affected | The Pod exceeding its limit can be evicted | Kubelet picks Pods via eviction ranking and pressure metrics |
+| Node condition | May remain `DiskPressure=False` | May show `DiskPressure=True` |
+| Role of requests | Not the sole criterion for limit breach | Factors into eviction ranking in certain cases alongside Priority and usage |
+| Remediation | Trim logs/temp files, size limits accurately, move data to proper storage | Address root filesystem consumer: images/logs/temp across workloads |
+| Adding CPU limit | Does not address directly | Does not address directly |
+| Adding nodes | Gives scheduler alternate placement capacity | Relieves pressure if Pods spread, though does not fix leaks |
 
-**Đừng nhầm với QoS Class.** Kubernetes QoS `Guaranteed`/`Burstable`/`BestEffort` chủ yếu được xác định theo CPU/memory requests/limits. Không thể kết luận một Pod “Guaranteed cho disk” chỉ vì đặt `ephemeral-storage limit=request`.
+**Do not confuse with QoS Class.** Kubernetes QoS `Guaranteed`/`Burstable`/`BestEffort` is determined primarily by CPU/memory requests/limits. You cannot make a Pod "disk Guaranteed" simply by setting `ephemeral-storage limit=request`.
 
-### 6.4. Node pressure và giới hạn đo đạc
+### 6.4. Node Pressure and Accounting Limitations
 
-Kubelet hỗ trợ các cách đo local ephemeral storage tùy hệ thống, chẳng hạn quét thư mục hoặc cơ chế project quota trên filesystem được hỗ trợ. Việc kế toán phụ thuộc bố trí filesystem thực tế và cấu hình kubelet/runtime. Không phải mọi custom mount layout đều được đo/gắn quota giống nhau.
+Kubelet supports local ephemeral storage tracking via mechanisms such as directory scanning or project quotas on supported filesystems. Accounting depends on the actual filesystem layout and kubelet/runtime configuration. Not every custom mount layout is tracked or quota-enforced identically.
 
-Điều này tạo hai rủi ro:
+This creates two risks:
 
-- Node thiếu đĩa thực tế dù chỉ số Pod-level ephemeral usage có vẻ thấp.
-- Một số file đã xóa nhưng vẫn mở hoặc dữ liệu runtime ở vị trí khác có thể không được phản ánh như người dùng suy đoán từ `du`.
+- A node runs out of physical disk while Pod-level ephemeral usage metrics still look modest.
+- Unlinked-but-open files or runtime data elsewhere may not match what a user expects from `du`.
 
-Khi nghi ngờ mất cân đối giữa metrics và `DiskPressure`, cần điều tra **cả node filesystem, container runtime, image cache và đường đi dữ liệu** theo runbook của đội nền tảng, thay vì dựa duy nhất vào con số request/limit trên Pod.
+Whenever metrics appear misaligned with `DiskPressure`, investigate **node filesystems, container runtime storage, image caches, and data paths** using the platform team's runbook rather than trusting Pod request/limit numbers alone.
 
-## 7. Manifest lab: viết một lượng dữ liệu tạm có giới hạn
+## 7. Lab Manifest: Write a Bounded Amount of Temporary Data
 
-Lab dùng một Pod tên `ephemeral-demo` trong namespace `ephemeral-lab`. Container BusyBox tạo file 8 MiB trong `emptyDir`, một file nhỏ trong writable layer và một số dòng log rồi ngủ. Không có vòng lặp ghi liên tục.
+This lab creates a Pod named `ephemeral-demo` in namespace `ephemeral-lab`. The BusyBox container writes an 8 MiB file in `emptyDir`, a tiny file in the writable layer, and a few log lines, then sleeps. There is no continuous write loop.
 
-**Chuẩn bị:** Có cluster thử nghiệm phù hợp, quyền tạo Namespace/Pod, image `busybox:1.36` có thể pull. Các lệnh giả định context `kind-lab-k8s`: thay bằng context của **cluster lab được phép**, không chạy trên production.
+**Prerequisites:** A suitable test cluster, permissions to create Namespaces/Pods, and ability to pull `busybox:1.36`. Commands assume context `kind-lab-k8s`: substitute your **authorized lab cluster context**, and never run on production.
 
-### 7.1. Xác minh context và quyền trước khi tạo
+### 7.1. Verify Context and Permissions Before Creating
 
 ```bash
 kubectl config get-contexts
@@ -352,16 +352,16 @@ kubectl --context=kind-lab-k8s auth can-i create namespaces
 kubectl --context=kind-lab-k8s auth can-i create pods --namespace=default
 ```
 
-Lệnh `auth can-i ... --namespace=default` ở đây chỉ kiểm tra quyền tạo Pod trong namespace `default`, **không chứng minh** bạn có quyền tạo trong `ephemeral-lab`. Sau khi tạo namespace lab, kiểm tra quyền ở chính namespace đó. Nếu không có quyền, nhờ đội nền tảng cấp quyền phù hợp thay vì dùng tài khoản cluster-admin cho thí nghiệm.
+`auth can-i ... --namespace=default` checks Pod creation permissions only in `default`; it **does not prove** you have rights in `ephemeral-lab`. After creating the lab namespace, check permissions inside that namespace itself. If denied, ask the platform team for scoped access rather than using `cluster-admin` for experiments.
 
 ```bash
 kubectl --context=kind-lab-k8s create namespace ephemeral-lab
 kubectl --context=kind-lab-k8s -n ephemeral-lab auth can-i create pods
 ```
 
-Nếu `ephemeral-lab` đã tồn tại, dừng ở bước tạo và kiểm tra chủ sở hữu/tài nguyên; không ghi đè workload người khác.
+If `ephemeral-lab` already exists, stop before creating and check ownership/resources; do not overwrite other people's workloads.
 
-### 7.2. Lưu manifest `ephemeral-demo.yaml`
+### 7.2. Save Manifest `ephemeral-demo.yaml`
 
 ```yaml
 apiVersion: v1
@@ -409,19 +409,19 @@ spec:
           ephemeral-storage: "128Mi"
 ```
 
-**Phân tích manifest:**
+**Manifest breakdown:**
 
-- `dd` ghi chính xác **8192 khối × 1024 byte = 8.388.608 byte = 8 MiB** vào `/scratch/payload.bin`, dưới mức `emptyDir.sizeLimit: 32Mi`.
-- `/scratch` nằm trên disk-backed `emptyDir` của Pod.
-- `/tmp/layer-note.txt` nằm trong writable layer **nếu** image/runtime không mount volume khác tại `/tmp`.
-- Các dòng `echo` ra stdout được ghi vào log container của runtime.
-- Resource request 64Mi và limit 128Mi được dùng để minh họa cơ chế resource scheduling/eviction, **không phải bảo đảm đặt riêng một phân vùng đĩa 128Mi cho container**.
-- Vòng `while true; sleep 30` chỉ giữ Pod chạy để quan sát, **không tiếp tục ghi thêm file hoặc log**.
-- Vì không có controller quản lý, xóa Pod này sẽ **không tự tạo lại**. Muốn thử vòng đời Pod mới phải áp dụng lại manifest thủ công.
+- `dd` writes exactly **8192 blocks × 1024 bytes = 8,388,608 bytes = 8 MiB** to `/scratch/payload.bin`, well below `emptyDir.sizeLimit: 32Mi`.
+- `/scratch` sits on the Pod's disk-backed `emptyDir`.
+- `/tmp/layer-note.txt` lives in the writable layer **provided** the image/runtime does not mount another volume at `/tmp`.
+- `echo` lines to stdout are recorded in the runtime's container logs.
+- Resource request 64Mi and limit 128Mi demonstrate scheduling/eviction semantics, **not a guarantee reserving a dedicated 128Mi disk partition for the container**.
+- The `while true; sleep 30` loop merely keeps the Pod running for observation **without writing more files or logs**.
+- Because no controller owns this Pod, deleting it will **not automatically recreate it**. To test a fresh Pod lifecycle, re-apply the manifest manually.
 
-Để thực hành trên cluster có hạn mức thấp, bạn có thể giảm file xuống 1 MiB bằng `count=1024` trước khi chạy. Không tăng lên hàng GiB hoặc dùng `/dev/zero` ghi vô hạn để thử eviction.
+To practice on tightly constrained clusters, you can lower the file to 1 MiB using `count=1024` before running. Never increase it to GiB sizes or write from `/dev/zero` unboundedly to provoke eviction.
 
-### 7.3. Kiểm tra rồi áp dụng
+### 7.3. Validate Then Apply
 
 ```bash
 kubectl --context=kind-lab-k8s apply --dry-run=server -f ephemeral-demo.yaml
@@ -432,15 +432,15 @@ kubectl --context=kind-lab-k8s -n ephemeral-lab \
   get pod ephemeral-demo -o wide
 ```
 
-`--dry-run=server` kiểm tra API/admission, nhưng **không thực thi container và không ghi 8 MiB dữ liệu**. Nếu admission từ chối `requests`/`limits` do `ResourceQuota`/`LimitRange`, hãy đọc thông báo và phối hợp với owner của cluster; đừng gỡ mọi giới hạn để vượt chính sách.
+`--dry-run=server` checks API/admission, **without running the container or writing the 8 MiB file**. If admission rejects `requests`/`limits` due to `ResourceQuota`/`LimitRange`, inspect the message and coordinate with the cluster owner; do not strip limits to bypass policy.
 
-Khi container chưa thể khởi động, đọc `kubectl describe pod` để phân biệt `ErrImagePull`, `Pending` do scheduler và lỗi mount. Không kết luận lỗi disk khi chưa có container chạy.
+If the container fails to start, inspect `kubectl describe pod` to separate `ErrImagePull`, scheduler `Pending`, and mount errors. Never conclude a disk error before any container runs.
 
-## 8. Quan sát file, log và metadata tài nguyên
+## 8. Observing Files, Logs, and Resource Metadata
 
-### 8.1. Đọc đúng dữ liệu từ Pod
+### 8.1. Inspect Actual Data Inside the Pod
 
-Sau khi Pod Ready:
+Once the Pod is Ready:
 
 ```bash
 kubectl --context=kind-lab-k8s -n ephemeral-lab \
@@ -453,11 +453,11 @@ kubectl --context=kind-lab-k8s -n ephemeral-lab \
   logs pod/ephemeral-demo -c writer --tail=20
 ```
 
-Kỳ vọng thấy file payload 8 MiB, file nhỏ trong writable layer và một số dòng `bounded log line`. `du` cho biết mức dùng được nhìn thấy **bên trong filesystem mount**, không phải phép đo đầy đủ kubelet dùng để tính usage của mọi thành phần Pod.
+Expect an 8 MiB payload file, a small file in the writable layer, and five `bounded log line` entries. `du` shows usage visible **inside the mounted filesystem**, not the full accounting kubelet uses across every Pod component.
 
-Nếu ứng dụng ghi file log vào `/tmp/app.log` thay vì stdout, `kubectl logs` không tự hiển thị file đó. Có thể đọc file qua `kubectl exec` khi được phép, nhưng production nên có pipeline logging phù hợp và hạn chế truy cập dữ liệu nhạy cảm.
+If an application logs to `/tmp/app.log` instead of stdout, `kubectl logs` will not automatically show that file. You can inspect it via `kubectl exec` when authorized, though production should run a proper logging pipeline and restrict access to sensitive data.
 
-### 8.2. Đọc resources khai báo và trạng thái Pod
+### 8.2. Inspect Declared Resources and Pod Status
 
 ```bash
 kubectl --context=kind-lab-k8s -n ephemeral-lab \
@@ -468,17 +468,17 @@ kubectl --context=kind-lab-k8s -n ephemeral-lab \
   get events --sort-by=.metadata.creationTimestamp
 ```
 
-Tìm:
+Look for:
 
 - `spec.containers[].resources.requests.ephemeral-storage`.
 - `spec.containers[].resources.limits.ephemeral-storage`.
-- `spec.volumes[].emptyDir.sizeLimit` và `medium`.
+- `spec.volumes[].emptyDir.sizeLimit` and `medium`.
 - `status.phase`, `status.reason`, `status.message`.
-- Pod Events liên quan `FailedScheduling`, `Evicted`, volume mount hoặc image pull.
+- Pod Events related to `FailedScheduling`, `Evicted`, volume mounts, or image pulls.
 
-Với Pod một container, `resources` của container đã là nơi chính để hiểu request/limit. Với Deployment hoặc StatefulSet, phải đọc **`spec.template.spec.containers[]`** trên controller và Pod thực tế sau rollout, không sửa tay Pod được quản lý rồi hy vọng controller giữ thay đổi đó.
+For a single-container Pod, the container's `resources` block tells the main story. For Deployments or StatefulSets, inspect **`spec.template.spec.containers[]`** on the controller and live Pods after rollout rather than hand-patching managed Pods expecting changes to persist.
 
-### 8.3. Xem node đang chạy Pod và trạng thái dung lượng
+### 8.3. Inspect the Hosting Node and Capacity Status
 
 ```bash
 kubectl --context=kind-lab-k8s -n ephemeral-lab \
@@ -486,43 +486,43 @@ kubectl --context=kind-lab-k8s -n ephemeral-lab \
 kubectl --context=kind-lab-k8s get nodes
 ```
 
-Lấy **tên node thực tế** từ cột `NODE`, rồi dùng:
+Take the **actual node name** from the `NODE` column, then run:
 
 ```bash
 kubectl --context=kind-lab-k8s describe node NODE_NAME
 ```
 
-Thay `NODE_NAME` bằng tên node được trả về. Trong `describe node`, quan sát `Capacity`, `Allocatable` của `ephemeral-storage`, `Allocated resources`, Node conditions như `DiskPressure` và Events.
+Replace `NODE_NAME` with the returned node name. In `describe node`, inspect `Capacity`, `Allocatable` for `ephemeral-storage`, `Allocated resources`, Node conditions such as `DiskPressure`, and Events.
 
-**Không nhầm:** `Allocatable` và tổng requests cho thấy capacity scheduling; chúng không phải phép đo đầy đủ dung lượng disk đang sử dụng thực tế. Muốn xem usage cụ thể, cần nguồn metrics về filesystem, kubelet/runtime hoặc hệ thống monitoring được đội nền tảng cho phép.
+**Do not confuse:** `Allocatable` and summed requests reflect scheduling capacity; they are not a complete measure of actual live disk usage. To view real usage, use filesystem/kubelet/runtime metrics or platform-approved monitoring.
 
-### 8.4. Vì sao `kubectl top` chưa đủ?
+### 8.4. Why `kubectl top` Is Not Enough
 
-`kubectl top pod` và `kubectl top node` thường trình bày **CPU và memory** từ Metrics API; **không phải lệnh chuẩn để xem local ephemeral-storage usage của từng Pod**.
+`kubectl top pod` and `kubectl top node` normally display **CPU and memory** from the Metrics API; **they are not the standard commands for viewing per-Pod local ephemeral-storage usage**.
 
 ```bash
 kubectl --context=kind-lab-k8s -n ephemeral-lab top pod ephemeral-demo
 ```
 
-Nếu Metrics Server chưa cài, lệnh có thể báo thiếu metrics. Dù lệnh thành công, CPU/memory thấp **không chứng minh** Pod không ghi log/tệp tạm quá nhiều.
+If Metrics Server is absent, the command reports missing metrics. Even when it succeeds, low CPU/memory **does not prove** the Pod is not flooding disk with logs or temp files.
 
-Các nguồn có thể sử dụng nếu tổ chức triển khai:
+Potential observability sources when deployed by your organization:
 
-- Kubelet Summary API hoặc các metrics cAdvisor/kubelet phù hợp cho writable layers/logs/volumes.
-- Node exporter/agent để đo filesystem available bytes, inode pressure và xu hướng tăng disk usage.
-- Metrics của logging collector về lưu lượng log, drop và backlog.
-- Kubernetes Events, Pod reason và Node conditions.
-- Dashboard tập trung theo node, namespace, Pod UID, container và ứng dụng.
+- Kubelet Summary API or appropriate cAdvisor/kubelet metrics for writable layers/logs/volumes.
+- Node exporter/agents measuring filesystem available bytes, inode pressure, and disk growth trends.
+- Logging collector metrics for log throughput, drops, and backlogs.
+- Kubernetes Events, Pod reasons, and Node conditions.
+- Centralized dashboards indexed by node, namespace, Pod UID, container, and application.
 
-Tính sẵn có và ý nghĩa chính xác của metric có thể khác theo Kubernetes/runtime/version. Một số API node yêu cầu quyền cao: **không tăng RBAC để đọc `/stats/summary` chỉ cho mục tiêu lab đơn giản**.
+Metric availability and exact semantics vary by Kubernetes/runtime/version. Some node APIs require elevated privileges: **do not escalate RBAC just to read `/stats/summary` for a basic lab**.
 
-## 9. Kiểm chứng dữ liệu tạm mất khi Pod được tạo lại
+## 9. Verifying That Temporary Data Is Lost When a Pod Is Recreated
 
-Thí nghiệm này không gây eviction; chỉ xóa **Pod lab do bạn sở hữu** rồi áp dụng lại cùng manifest.
+This experiment does not trigger eviction; you simply delete **your own lab Pod** and re-apply the same manifest.
 
-### 9.1. Tạo hai marker chỉ tồn tại trong vòng đời hiện tại
+### 9.1. Create Two Markers Existing Only in the Current Lifecycle
 
-Trên Pod `ephemeral-demo` đang chạy:
+On the running `ephemeral-demo` Pod:
 
 ```bash
 kubectl --context=kind-lab-k8s -n ephemeral-lab \
@@ -537,16 +537,16 @@ kubectl --context=kind-lab-k8s -n ephemeral-lab \
   exec pod/ephemeral-demo -c writer -- cat /tmp/manual-marker
 ```
 
-Hai marker **không được entrypoint tự tạo lại**. Ghi UID của Pod:
+Neither marker is **recreated by the entrypoint**. Record the Pod UID:
 
 ```bash
 kubectl --context=kind-lab-k8s -n ephemeral-lab \
   get pod ephemeral-demo -o jsonpath='{.metadata.uid}{"\n"}'
 ```
 
-### 9.2. Xóa Pod thử nghiệm rồi tạo mới
+### 9.2. Delete the Test Pod and Recreate It
 
-Chỉ sau khi kiểm tra context và Pod đúng tên:
+Only after verifying context and exact Pod name:
 
 ```bash
 kubectl --context=kind-lab-k8s -n ephemeral-lab delete pod ephemeral-demo
@@ -557,9 +557,9 @@ kubectl --context=kind-lab-k8s -n ephemeral-lab \
   get pod ephemeral-demo -o jsonpath='{.metadata.uid}{"\n"}'
 ```
 
-Kết quả mong đợi: Pod mới có **UID khác**. Vì `emptyDir` chỉ tồn tại theo Pod cũ và writable layer của container cũ không được giữ, **cả hai marker** phải không còn.
+Expected outcome: the new Pod has a **different UID**. Because `emptyDir` belonged solely to the old Pod and the old container writable layer was discarded, **both markers** must be gone.
 
-Kiểm tra bằng lệnh đọc trạng thái file mà không vô tình tạo lại chúng:
+Verify file absence without accidentally creating them:
 
 ```bash
 kubectl --context=kind-lab-k8s -n ephemeral-lab \
@@ -567,28 +567,28 @@ kubectl --context=kind-lab-k8s -n ephemeral-lab \
   sh -c 'test ! -e /scratch/manual-marker && test ! -e /tmp/manual-marker'
 ```
 
-Exit code `0` nghĩa là hai marker không tồn tại, đúng với thiết kế bài lab. Nếu lệnh thất bại, đọc output `ls` và volume mounts để tìm nguyên nhân; đừng kết luận từ tên Pod vì **tên được dùng lại nhưng UID đã đổi**.
+Exit code `0` confirms both markers are absent, matching the lab design. If it fails, inspect `ls` and volume mounts to find out why; never rely on the Pod name because **the name was reused while the UID changed**.
 
-`/scratch/payload.bin` **sẽ xuất hiện lại** vì entrypoint của container mới chủ động chạy `dd` tạo dữ liệu mới. Đây không phải bằng chứng volume cũ được giữ. Marker thủ công mới là kiểm tra hợp lệ về sự mất dữ liệu.
+`/scratch/payload.bin` **will reappear** because the new container's entrypoint deliberately runs `dd` to write fresh data. That does not mean the old volume persisted. The manual markers are the valid persistence check.
 
-### 9.3. Dữ liệu qua container restart khác Pod replacement
+### 9.3. Data Across Container Restarts vs. Pod Replacement
 
-Nếu kubelet restart **chỉ container** trong cùng Pod (ví dụ do tiến trình crash và `restartPolicy: Always`), `emptyDir` thường tiếp tục tồn tại, còn writable layer của instance cũ không bảo đảm còn. Nhưng bài lab này chủ động kiểm chứng **Pod replacement**, không tạo crash loop để mô phỏng restart container.
+If kubelet restarts **only the container** inside the same Pod (e.g., due to a process crash with `restartPolicy: Always`), `emptyDir` normally survives while the old container writable layer is not guaranteed to remain. However, this lab explicitly verifies **Pod replacement** rather than creating a crash loop to simulate container restarts.
 
-Trong production, chọn nơi lưu trữ từ yêu cầu của dữ liệu:
+In production, pick storage from data durability requirements:
 
-- Tệp tạm có thể tạo lại: writable layer hoặc disk-backed `emptyDir` với budget phù hợp.
-- Dữ liệu tạm dùng chung nhiều container cùng Pod: `emptyDir`.
-- Dữ liệu phải tồn tại sau Pod replacement: PVC/object storage/dịch vụ dữ liệu.
-- Log phục vụ điều tra lâu dài: logging pipeline tập trung theo retention và access policy.
+- Reconstructible temporary files: writable layer or disk-backed `emptyDir` with an appropriate budget.
+- Scratch data shared across containers in one Pod: `emptyDir`.
+- Data required to survive Pod replacement: PVC/object storage/data service.
+- Logs needed for long-term investigation: centralized logging pipeline with retention and access policies.
 
-## 10. Giới hạn bằng ResourceQuota và LimitRange
+## 10. Enforcing Bounds With ResourceQuota and LimitRange
 
-Trong môi trường nhiều đội chia sẻ cluster, không chỉ cấu hình một Pod. Namespace có thể dùng **ResourceQuota** để giới hạn tổng requests/limits và **LimitRange** để đặt giá trị mặc định hoặc giới hạn hợp lệ cho từng container.
+In multi-team clusters, you do not configure just one Pod. A namespace can use **ResourceQuota** to cap aggregate requests/limits and **LimitRange** to enforce defaults or valid min/max bounds per container.
 
-Các manifest dưới đây là **minh họa chính sách**; không tự áp dụng vào namespace dùng chung vì có thể khiến Pod khác bị chặn.
+The manifests below are **policy illustrations**; do not apply them directly to a shared namespace, as they can block other Pods.
 
-### 10.1. ResourceQuota cho tổng ngân sách ephemeral-storage
+### 10.1. ResourceQuota for Total Ephemeral Storage Budget
 
 ```yaml
 apiVersion: v1
@@ -602,11 +602,11 @@ spec:
     limits.ephemeral-storage: "4Gi"
 ```
 
-Cấu hình này yêu cầu tổng requests và limits ephemeral storage của các resource được quota tính trong namespace không vượt ngân sách được đặt. Khi namespace có quota liên quan và Pod không có requests/limits cần thiết, admission có thể từ chối tạo Pod nếu thiếu default phù hợp.
+This configuration requires total ephemeral storage requests and limits of quota-tracked resources in the namespace to stay within budget. When a namespace enforces this quota and a new Pod omits required requests/limits, admission can reject Pod creation unless appropriate defaults exist.
 
-`ResourceQuota` là **chính sách phân bổ qua Kubernetes API**, không biến thành hệ thống giám sát byte dùng đĩa thực tế thay cho kubelet và node monitoring.
+`ResourceQuota` is an **allocation policy enforced at the Kubernetes API**, not a live disk-byte monitor replacing kubelet and node monitoring.
 
-### 10.2. LimitRange để cung cấp mặc định
+### 10.2. LimitRange to Supply Defaults
 
 ```yaml
 apiVersion: v1
@@ -627,18 +627,18 @@ spec:
         ephemeral-storage: "1Gi"
 ```
 
-Các trường:
+Fields:
 
-- `defaultRequest`: request mặc định cho container nếu không khai báo.
-- `default`: limit mặc định cho container.
-- `min`/`max`: ngưỡng cấu hình cho phép theo loại resource/đối tượng.
-- Kubelet vẫn phải giám sát và xử lý mức dùng thực tế; LimitRange không phải bộ xóa file/log tự động.
+- `defaultRequest`: default container request when omitted.
+- `default`: default container limit.
+- `min`/`max`: permitted bounds for the resource/object type.
+- Kubelet still monitors and enforces actual consumption; LimitRange is not an automatic file/log deleter.
 
-**Quy tắc vận hành:** Trước khi triển khai ResourceQuota/LimitRange cho production, thử admission trên namespace test, kiểm tra tương thích của init containers, batch jobs, sidecars và tải có tính burst. Không đặt `max` quá thấp khiến một ứng dụng hợp lệ bị eviction sau mỗi lượt xử lý.
+**Operational rule:** Before rolling out ResourceQuota/LimitRange to production, test admission in a test namespace and verify compatibility with init containers, batch jobs, sidecars, and bursty workloads. Do not set `max` so low that legitimate apps get evicted on every job run.
 
-### 10.3. Kiểm tra policy và hiệu lực
+### 10.3. Inspecting Active Policies
 
-Nếu môi trường thực sự đã cài các chính sách tương ứng:
+If policies are actually installed in your environment:
 
 ```bash
 kubectl --context=kind-lab-k8s -n ephemeral-lab get resourcequotas
@@ -647,26 +647,26 @@ kubectl --context=kind-lab-k8s -n ephemeral-lab describe resourcequota scratch-b
 kubectl --context=kind-lab-k8s -n ephemeral-lab describe limitrange ephemeral-defaults
 ```
 
-Hai lệnh `describe` cuối **chỉ có kết quả khi object đó tồn tại**; bài lab chính không yêu cầu tạo policy, nên `NotFound` ở đây không phải lỗi lab. Trong dự án thực, quản lý chính sách này cùng manifest/đội nền tảng và công cụ GitOps được chọn.
+The last two `describe` commands **only return data if those objects exist**; the core lab does not require creating policies, so `NotFound` here is not a lab error. In real projects, manage these policies alongside manifests with the platform team and your chosen GitOps tooling.
 
-## 11. Chẩn đoán sự cố liên quan đĩa tạm
+## 11. Troubleshooting Temporary-Disk Incidents
 
-### 11.1. Từ Pod Evicted đến nguyên nhân
+### 11.1. From Evicted Pod to Root Cause
 
-Khi thấy một Pod mới bị thay bởi ReplicaSet, đừng chỉ đọc Pod mới đang `Running`. Tìm Pod cũ (`UID` khác), Events/log và Node conditions trong khoảng thời gian xảy ra sự cố.
+When a ReplicaSet spins up a new Pod to replace an old one, do not inspect only the new `Running` Pod. Locate the old Pod (different `UID`), Events/logs, and Node conditions from the incident window.
 
-Quy trình gợi ý:
+Recommended sequence:
 
-1. **Xác nhận cluster/namespace/Pod UID** và controller sở hữu: ReplicaSet, Job, StatefulSet hoặc Pod trần.
-2. **Đọc `status.reason`/`message`** của Pod `Failed/Evicted` nếu object cũ còn tồn tại.
-3. **Đọc Events** cho Pod và node liên quan; phân biệt vượt giới hạn Pod với `DiskPressure` của node.
-4. **Đọc requests/limits** trên Pod template/Pod thực tế; kiểm tra `emptyDir.sizeLimit` và `medium`.
-5. **Đo nguồn tăng dung lượng:** stdout log, file trong writable layer, `emptyDir`, image cache, log hệ thống, inode.
-6. **Xem trend:** tốc độ sinh log/tệp tạm, thời gian chạy, scale-up/rollout và tác động trên các Pod đồng vị trí.
-7. **Sửa ở nguồn khai báo hoặc ứng dụng**, triển khai có kiểm chứng, theo dõi trạng thái mới.
-8. **Bảo vệ dữ liệu quan trọng**: nếu dữ liệu cần tồn tại sau eviction, thiết kế lại storage/commit chứ không chỉ tăng giới hạn.
+1. **Confirm cluster/namespace/Pod UID** and owning controller: ReplicaSet, Job, StatefulSet, or standalone Pod.
+2. **Inspect `status.reason`/`message`** on the `Failed/Evicted` Pod if the old object still exists.
+3. **Read Events** for both Pod and hosting node; separate Pod limit breaches from node `DiskPressure`.
+4. **Check requests/limits** on the Pod template/live Pod; inspect `emptyDir.sizeLimit` and `medium`.
+5. **Measure sources of disk growth:** stdout logs, writable-layer files, `emptyDir`, image caches, system logs, inodes.
+6. **Check trends:** log/temp generation rate, runtime duration, scale-ups/rollouts, and impact on co-located Pods.
+7. **Fix in manifest source or application code**, deploy with verification, and monitor the new state.
+8. **Protect critical data:** if data must survive eviction, redesign storage/commit workflows rather than merely raising limits.
 
-Một câu lệnh đọc an toàn với namespace lab:
+Safe read-only commands in the lab namespace:
 
 ```bash
 kubectl --context=kind-lab-k8s -n ephemeral-lab \
@@ -677,88 +677,88 @@ kubectl --context=kind-lab-k8s -n ephemeral-lab \
   get events --sort-by=.metadata.creationTimestamp
 ```
 
-Nếu Pod đã bị xóa, `describe pod` sẽ báo `NotFound`; cần dữ liệu metrics/log/event lưu bên ngoài vòng đời Pod để điều tra lịch sử. Không tạo lại Pod rồi coi trạng thái hiện tại là bằng chứng nguyên nhân sự cố trước đó.
+If the Pod was already deleted, `describe pod` returns `NotFound`; you need metrics/logs/events retained outside the Pod's lifecycle for postmortem analysis. Never recreate a Pod and treat its fresh state as proof of what caused the earlier incident.
 
-### 11.2. Bảng triệu chứng thường gặp
+### 11.2. Common Symptom Table
 
-| Triệu chứng | Nguyên nhân đáng kiểm tra | Hướng xử lý |
+| Symptom | Likely causes to inspect | Remediation |
 | --- | --- | --- |
-| Pod `Evicted` với thông báo vượt local ephemeral storage | Writable layer/log/`emptyDir` vượt mức Pod/container | Tìm nguồn tăng; xóa cache trong ứng dụng hoặc chuyển dữ liệu đúng nơi; điều chỉnh limit trên cơ sở đo |
-| Node `DiskPressure=True` | Nodefs/imagefs/containerfs thiếu bytes hoặc inode | Đọc node metrics/events, kiểm tra image cache, Pod logs, runtime và áp lực tổng thể |
-| Pod `Pending` với `Insufficient ephemeral-storage` | Requests đã đặt vượt allocatable của node phù hợp | Đánh giá request, capacity node pool, taints/affinity và scheduling |
-| `kubectl top` CPU/RAM bình thường nhưng Pod vẫn evict | Disk pressure/ephemeral limit không phải CPU/RAM | Đọc `describe pod/node`, Events và disk usage metrics |
-| Log tăng mạnh sau bật debug | Stdout/stderr tạo nhiều bytes lưu tại node | Hạ mức log, sampling, giới hạn payload, kiểm tra collector và rotation |
-| File tạm lớn xuất hiện trong `/tmp` | App ghi vào writable layer, không có cleanup | Giới hạn cache, đổi sang `emptyDir` có sizeLimit hoặc external storage |
-| `emptyDir` mất dữ liệu khi controller tạo Pod mới | Volume chỉ tồn tại trong vòng đời Pod cũ | Dùng PVC/object store nếu dữ liệu cần tồn tại qua replacement |
-| Container restart mà file trong `emptyDir` còn | Cùng Pod UID, volume vẫn được giữ | Đúng thiết kế; không nhầm với persistence của PVC |
-| `emptyDir.medium: Memory` làm tăng RAM và có thể OOM | tmpfs tính vào memory budget | Giảm file, giảm concurrency hoặc chọn disk-backed volume nếu phù hợp |
-| Dung lượng filesystem giảm nhưng không thấy file lớn | File bị unlink còn mở, image cache, inode hoặc accounting khác | Kiểm tra node/runtime qua đội nền tảng, không xóa tay runtime files |
-| Pod bị evict dù chưa vượt limit riêng | DiskPressure do tổng sử dụng node | Phân tích node-wide filesystem, requests, Priority và workload khác |
-| Pod mới `ImagePullBackOff` khi node gần đầy | Runtime không đủ chỗ hoặc lỗi registry riêng biệt | Đọc Events để xác định lỗi imagefs/disk hay auth/network |
-| `kubectl logs --previous` không có dữ liệu | Log cũ đã bị rotate/xóa hoặc Pod instance cũ không tồn tại | Dùng log tập trung và retention phù hợp |
-| Batch báo Complete nhưng kết quả mất sau eviction | Output chỉ ghi vào local scratch, chưa commit external | Bổ sung bước commit idempotent tới storage bền vững |
+| Pod `Evicted` mentioning local ephemeral storage limit exceeded | Writable layer/logs/`emptyDir` exceeded Pod/container cap | Find growth source; prune caches in app or move data to right storage; tune limit from measurements |
+| Node `DiskPressure=True` | `nodefs`/`imagefs`/`containerfs` low on bytes or inodes | Inspect node metrics/events, image caches, Pod logs, runtime, and aggregate pressure |
+| Pod `Pending` with `Insufficient ephemeral-storage` | Declared requests exceed eligible node allocatable | Evaluate requests, node pool capacity, taints/affinity, and scheduling |
+| `kubectl top` CPU/RAM normal yet Pod still evicted | Disk pressure or ephemeral limit, not CPU/RAM | Inspect `describe pod/node`, Events, and disk usage metrics |
+| Logs surge after enabling debug mode | Stdout/stderr generating heavy bytes on node | Lower log level, sample, truncate payloads, check collector and rotation |
+| Large temp files appear in `/tmp` | App writing into writable layer without cleanup | Bound caches, switch to `emptyDir` with sizeLimit or external storage |
+| `emptyDir` loses data when controller creates a new Pod | Volume lived only for the old Pod's lifecycle | Use PVC/object storage if data must survive Pod replacement |
+| Files in `emptyDir` survive container restart | Same Pod UID; volume preserved | Expected behavior; do not confuse with PVC durability |
+| `emptyDir.medium: Memory` spikes RAM and causes OOM | tmpfs counts against memory budget | Shrink files, reduce concurrency, or use disk-backed volume |
+| Filesystem shrinks yet no huge files visible | Unlinked files still open, image cache, inodes, or accounting gap | Investigate node/runtime with platform team; do not hand-delete runtime files |
+| Pod evicted even below its own limit | Node-wide `DiskPressure` from combined usage | Analyze node-wide filesystem, requests, Priority, and neighbor workloads |
+| New Pods hit `ImagePullBackOff` when node is nearly full | Runtime lacks space or separate registry error | Read Events to separate imagefs/disk shortage from auth/network failures |
+| `kubectl logs --previous` returns no data | Old logs rotated/deleted or old Pod instance gone | Use centralized logging with proper retention |
+| Batch reports Complete yet output missing after eviction | Output written only to local scratch, never committed externally | Add idempotent commit step to durable storage |
 
-### 11.3. `Evicted` khác `OOMKilled` và `CrashLoopBackOff`
+### 11.3. `Evicted` Differs From `OOMKilled` and `CrashLoopBackOff`
 
-| Trạng thái | Tầng xử lý | Đặc điểm |
+| Status | Handling layer | Characteristics |
 | --- | --- | --- |
-| `OOMKilled` | Container instance bị kết thúc do vấn đề bộ nhớ | Có thể tăng `restartCount` trong **cùng Pod**, tùy restart policy |
-| `Evicted` | Pod bị kết thúc bởi kubelet theo chính sách eviction | Pod cũ không được hồi sinh cùng UID; controller có thể tạo Pod khác |
-| `CrashLoopBackOff` | Container đang ở trạng thái chờ retry với backoff | Là triệu chứng container crash lặp, không phải Pod phase và không riêng về disk |
-| `DiskPressure` | Node condition cho áp lực filesystem | Có thể dẫn đến eviction Pod; không phải trạng thái của từng container |
+| `OOMKilled` | Container instance terminated due to memory exhaustion | May increment `restartCount` within the **same Pod**, depending on restartPolicy |
+| `Evicted` | Pod terminated by kubelet per eviction policy | Old Pod is never revived with the same UID; controller may create a new Pod |
+| `CrashLoopBackOff` | Container waiting for retry with backoff | Symptom of repeated container crashes, not a Pod phase and not disk-specific |
+| `DiskPressure` | Node condition signaling filesystem pressure | Can trigger Pod evictions; not an individual container state |
 
-Tăng memory limit không trực tiếp sửa `DiskPressure`; tăng ephemeral-storage limit không trực tiếp sửa `OOMKilled`. Cần đọc đúng `reason`, Events, container `lastState` và node conditions trước khi chọn biện pháp.
+Raising memory limits does not directly resolve `DiskPressure`; raising ephemeral-storage limits does not directly fix `OOMKilled`. Read `reason`, Events, container `lastState`, and node conditions accurately before picking a remediation.
 
-## 12. Quy trình giảm rủi ro cho ứng dụng production
+## 12. Process to Reduce Risk for Production Applications
 
-### 12.1. Đặt budget dựa trên dữ liệu đo
+### 12.1. Budget Based on Measured Data
 
-Một kế hoạch capacity nên xác định riêng:
+A capacity plan should separately bound:
 
-- **Dung lượng file tạm tối đa** trong một lần xử lý/batch.
-- **Dung lượng log giữ trên node** theo mức log, tốc độ phát sinh và chính sách rotation.
-- **Thời gian giữ cache** và chiến lược cleanup khi vượt watermark.
-- **Số Pod chạy đồng thời** và tác động của HPA/scale-up/rolling update.
-- **Node filesystem capacity** và dự trữ cho hệ điều hành, image cache, kube-system, container runtime.
-- **RPO/RTO** cho dữ liệu quan trọng: nếu không được mất thì không lưu độc quyền trong local ephemeral-storage.
+- **Max temp file size** per processing run/batch.
+- **On-node log volume** given log verbosity, generation rate, and rotation policy.
+- **Cache retention** and cleanup strategy above watermarks.
+- **Concurrent Pod count** and effects of HPA/scale-up/rolling updates.
+- **Node filesystem capacity** plus reserves for OS, image caches, kube-system, and container runtime.
+- **RPO/RTO** for critical data: if data cannot be lost, never store it exclusively in local ephemeral storage.
 
-Ví dụ ứng dụng dùng trung bình 40Mi scratch, đỉnh 110Mi, log/overhead có thể thêm 20Mi, có thể thử request khoảng 80Mi và limit 160Mi sau khi xác minh headroom, phân bố tải và đặc tính cluster. **Đây chỉ là ví dụ tính toán**, không phải khuyến nghị mặc định cho mọi service; điều chỉnh dựa trên histogram usage/eviction thật.
+For example, an app averaging 40Mi scratch, peaking at 110Mi, plus 20Mi logs/overhead might test roughly 80Mi request and 160Mi limit after verifying headroom, load distribution, and cluster behavior. **This is purely an arithmetic example**, not a default recommendation for every service; tune from real usage/eviction histograms.
 
-### 12.2. Đưa giới hạn vào Pod template
+### 12.2. Put Bounds in the Pod Template
 
-Trong Deployment, đặt ephemeral storage resources trong:
+In a Deployment, place ephemeral storage resources under:
 
 ```text
 Deployment.spec.template.spec.containers[].resources.requests.ephemeral-storage
 Deployment.spec.template.spec.containers[].resources.limits.ephemeral-storage
 ```
 
-Khi sửa Pod template, Deployment controller tạo Pod mới theo chiến lược rollout. Kiểm tra `kubectl rollout status`, `readyReplicas`, Events, Node conditions và khả năng phục vụ qua Service. Không sửa trực tiếp Pod đang thuộc ReplicaSet rồi mong cấu hình tồn tại qua replacement.
+Updating the Pod template lets the Deployment controller create new Pods via rollout strategy. Verify `kubectl rollout status`, `readyReplicas`, Events, Node conditions, and Service health. Never manually patch Pods owned by a ReplicaSet expecting settings to survive replacement.
 
-Trong Job/CronJob, nhớ rằng `parallelism` và `concurrencyPolicy` ảnh hưởng số Pod viết file/log đồng thời. Cần dự trù storage peak theo số worker thực tế và xác nhận kết quả được commit trước khi Pod bị dọn TTL.
+In Jobs/CronJobs, remember `parallelism` and `concurrencyPolicy` govern how many Pods write files/logs simultaneously. Size storage peaks for real worker concurrency and ensure outputs commit before TTL cleanup removes the Pod.
 
-### 12.3. Kiểm soát logs theo vòng đời
+### 12.3. Control Logs Across Their Lifecycle
 
-- Dùng log level phù hợp, tránh log payload lớn hoặc secrets.
-- Cấu hình rotation/retention của node với đội nền tảng, không mặc định cluster lưu log vô hạn.
-- Thu gom log tới hệ thống tập trung có quy tắc backpressure, quota, masking và retention.
-- Cảnh báo theo **tốc độ tăng** log và filesystem usage, không chỉ đợi dung lượng còn 0.
-- Khi Pod bị evict, đảm bảo có dữ liệu Pod UID, node, container và thời điểm trong log/metrics để truy vết.
+- Use appropriate log levels and avoid logging huge payloads or secrets.
+- Coordinate node rotation/retention with the platform team; never assume infinite on-node log retention.
+- Ship logs to centralized storage with backpressure, quotas, masking, and retention policies.
+- Alert on log **growth rate** and filesystem usage rather than waiting until free space hits zero.
+- When Pods are evicted, ensure logs/metrics retain Pod UID, node, container, and timestamp for tracing.
 
-### 12.4. Sửa nguyên nhân thay vì chỉ tăng limit
+### 12.4. Fix Root Causes Instead of Just Raising Limits
 
-Tăng ephemeral-storage limit có thể **dời thời điểm eviction**, nhưng cũng cho phép một Pod chiếm nhiều đĩa hơn trước khi bị xử lý, đẩy rủi ro lên node khác. Nếu ứng dụng có memory leak vào tệp tạm hoặc log vô hạn, cần sửa:
+Raising an ephemeral-storage limit can **delay eviction**, yet also lets one Pod consume more disk before intervention, shifting risk to other workloads on the node. If an app leaks temp files or logs unboundedly, fix:
 
-1. Thời gian lưu/cleanup tệp tạm.
-2. Cách stream dữ liệu thay vì tải toàn bộ file vào scratch.
-3. Dung lượng từng shard/worker, độ song song và checkpoint.
-4. Cơ chế thu thập log, log rotation và sampling.
-5. Loại volume sử dụng theo yêu cầu tồn tại dữ liệu.
-6. Requests/limits và capacity node sau khi đã đo.
+1. Temp file TTLs and cleanup routines.
+2. Data streaming instead of buffering whole files in scratch.
+3. Per-shard/worker sizes, parallelism, and checkpointing.
+4. Log collection, log rotation, and sampling.
+5. Volume types matched to data durability needs.
+6. Requests/limits and node capacity based on measurements.
 
-### 12.5. RBAC và quyền vận hành
+### 12.5. RBAC and Operational Permissions
 
-Với người điều tra, thông thường cần `get/list/watch pods` và quyền đọc Events/Node phù hợp với phạm vi được duyệt. Ví dụ:
+Investigators typically need `get/list/watch pods` and scoped access to Events/Nodes as approved. Example:
 
 ```bash
 kubectl --context=kind-lab-k8s -n ephemeral-lab auth can-i get pods
@@ -766,11 +766,11 @@ kubectl --context=kind-lab-k8s -n ephemeral-lab auth can-i list events
 kubectl --context=kind-lab-k8s auth can-i get nodes
 ```
 
-Không cấp `cluster-admin` chỉ để xem vì sao Pod `Evicted`. Việc đọc log/exec cũng cần quyền riêng và có thể làm lộ thông tin cấu hình hay dữ liệu nội bộ; hạn chế theo nguyên tắc tối thiểu.
+Never grant `cluster-admin` merely to inspect why a Pod was `Evicted`. Reading logs or running `exec` also requires separate permissions and can expose config or internal data; apply least privilege.
 
-## 13. Dọn dẹp bài lab an toàn
+## 13. Cleaning Up the Lab Safely
 
-Trước khi dọn, kiểm tra namespace và đảm bảo chỉ có tài nguyên của bài thực hành:
+Before cleanup, inspect the namespace and confirm it holds only lab resources:
 
 ```bash
 kubectl config current-context
@@ -778,67 +778,67 @@ kubectl --context=kind-lab-k8s -n ephemeral-lab get pods
 kubectl --context=kind-lab-k8s get namespace ephemeral-lab
 ```
 
-Chỉ khi `ephemeral-lab` do bạn tạo cho bài học, không chứa tài nguyên khác và không cần giữ dữ liệu:
+Only if you created `ephemeral-lab` for this lesson, it contains no other resources, and no data needs to be kept:
 
 ```bash
 kubectl --context=kind-lab-k8s delete namespace ephemeral-lab
 ```
 
-**Xóa namespace sẽ xóa tất cả resource namespaced bên trong.** Nếu namespace đã được dùng chung, không xóa nó; thay vào đó xác minh rồi xóa đúng Pod demo theo quy trình. Không can thiệp xóa thủ công thư mục lưu container runtime ở node để “dọn” thêm.
+**Deleting a namespace removes every namespaced resource inside it.** If the namespace is shared, do not delete it; verify and delete only the demo Pod per workflow. Never manually delete container runtime directories on the node to "clean up" further.
 
-Tệp `ephemeral-demo.yaml` bạn lưu **trên máy local** không bị xóa khi xóa namespace. Nó không chứa credential và có thể giữ trong thư mục học tập để sử dụng lại.
+The `ephemeral-demo.yaml` file saved **on your local machine** is unaffected by deleting the namespace. It contains no credentials and can stay in your study folder for reuse.
 
-## 14. Bài tập tự đánh giá
+## 14. Self-Assessment Exercises
 
-### Bài 1 — Tính request theo số replica
+### Exercise 1 — Calculate Requests by Replica Count
 
-Một Deployment có 6 Pod, mỗi Pod request `ephemeral-storage: 150Mi` và limit `400Mi`. Tính tổng request và tổng limit danh nghĩa. Nếu HPA tăng lên 10 Pod thì những giá trị nào thay đổi? Điều gì vẫn chưa thể biết khi chỉ nhìn hai con số đó?
+A Deployment has 6 Pods, each requesting `ephemeral-storage: 150Mi` with a `400Mi` limit. Compute total requests and nominal total limits. If HPA scales to 10 Pods, which numbers change? What still cannot be known from those two numbers alone?
 
-### Bài 2 — Log stdout/stderr cũng làm đầy node
+### Exercise 2 — Stdout/Stderr Logs Also Fill Nodes
 
-Một worker ghi log 2 MiB/phút, có 12 Pod cùng chạy trong 3 giờ. Tính **lượng log sinh ra**; giải thích vì sao lượng log hiện đang lưu trên node có thể thấp hơn do rotation/collector. Tại sao chỉ tăng `memory.limit` không giải quyết vấn đề?
+A worker logs 2 MiB/minute, with 12 Pods running concurrently for 3 hours. Compute **total generated log volume**; explain why logs currently sitting on the node may be smaller due to rotation/collectors. Why does raising `memory.limit` not solve this issue?
 
-### Bài 3 — Mất file sau restart và replacement
+### Exercise 3 — File Loss After Restart vs. Replacement
 
-Pod có `/scratch` là disk-backed `emptyDir`, `/tmp` không mount volume và `/data` là PVC. Dự đoán điều gì xảy ra với file ở ba đường dẫn khi (a) container restart trong cùng Pod, (b) Pod bị ReplicaSet thay bằng Pod mới. Nêu điều kiện làm PVC vẫn còn nhưng Pod mới chưa mount được.
+A Pod has `/scratch` as a disk-backed `emptyDir`, `/tmp` with no volume mount, and `/data` as a PVC. Predict what happens to files in all three paths when (a) the container restarts within the same Pod, and (b) the ReplicaSet replaces the Pod with a new Pod. State conditions where the PVC still exists yet the new Pod cannot mount it yet.
 
-### Bài 4 — Eviction khi chưa vượt limit
+### Exercise 4 — Eviction Without Exceeding Limits
 
-Ba Pod đều dưới `limits.ephemeral-storage` nhưng node có `DiskPressure=True` và một Pod bị evict. Nêu các nguồn dung lượng khác có thể gây pressure; bạn cần đọc Pod Events/Node conditions và các metric nào?
+Three Pods are all below `limits.ephemeral-storage`, yet the node shows `DiskPressure=True` and one Pod is evicted. List other disk consumers that can cause pressure; which Pod Events/Node conditions and metrics should you inspect?
 
-### Bài 5 — `emptyDir.medium: Memory`
+### Exercise 5 — `emptyDir.medium: Memory`
 
-Một ứng dụng chuyển 400Mi tệp tạm từ disk-backed `emptyDir` sang `medium: Memory` để tránh eviction vì local storage. Vì sao quyết định này có thể tạo lỗi `OOMKilled`? Hãy đề xuất lựa chọn dựa trên capacity RAM, kích thước tệp và yêu cầu persistence.
+An application moves 400Mi of temporary files from a disk-backed `emptyDir` to `medium: Memory` to avoid local storage eviction. Why can this decision trigger `OOMKilled`? Propose an alternative based on RAM capacity, file size, and persistence requirements.
 
-### Bài 6 — Đơn vị dễ gây nhầm
+### Exercise 6 — Confusing Units
 
-So sánh `500Mi`, `500M` và `500m` trong trường `limits.ephemeral-storage`. Vì sao một manifest có số `500m` không diễn đạt “500 megabytes”? Làm sao ngăn lỗi này trong CI/review?
+Compare `500Mi`, `500M`, and `500m` in `limits.ephemeral-storage`. Why does a manifest with `500m` not express "500 megabytes"? How do you prevent this error in CI/reviews?
 
-### Bài 7 — Thiết kế batch và log
+### Exercise 7 — Batch and Log Design
 
-Một CronJob chạy 8 worker song song. Mỗi worker tải 200Mi input vào `/tmp`, tạo 300Mi output rồi upload, và ghi 50Mi log. Bạn đề xuất requests/limits, `emptyDir.sizeLimit`, cleanup/commit output và cơ chế giới hạn concurrency như thế nào để không mất kết quả khi Pod bị evict?
+A CronJob runs 8 parallel workers. Each worker downloads 200Mi input to `/tmp`, writes 300Mi output before uploading, and emits 50Mi of logs. What requests/limits, `emptyDir.sizeLimit`, cleanup/commit workflow, and concurrency limits would you recommend so outputs are not lost on Pod eviction?
 
-### Bài 8 — Chọn đường lưu kết quả
+### Exercise 8 — Choosing Storage Paths
 
-Một ứng dụng tạo file xử lý 2 GiB cần sống qua Pod replacement, đồng thời tạo cache 80Mi có thể tái tạo và log debug có giá trị điều tra 14 ngày. Chọn nơi lưu riêng cho ba nhóm dữ liệu; giải thích vì sao không dùng một `emptyDir` chung cho tất cả.
+An application generates a 2 GiB processing output that must survive Pod replacement, an 80Mi regenerable cache, and debug logs valuable for 14-day investigations. Choose separate storage for each of the three data classes and explain why one shared `emptyDir` fails.
 
-### Bài 9 — Runbook sự cố
+### Exercise 9 — Incident Runbook
 
-Viết runbook 8 bước khi một node báo `DiskPressure`: cách xác định Pod/Node UID, đọc Events, xem requests/limits, phân biệt logs/emptyDir/runtime image cache, bảo vệ dữ liệu, giảm tốc độ ghi, đưa thay đổi qua manifest và kiểm chứng không tái diễn.
+Draft an 8-step runbook for a node reporting `DiskPressure`: how to identify Pod/Node UIDs, read Events, inspect requests/limits, distinguish logs/`emptyDir`/runtime image caches, protect data, throttle write rates, roll out manifest fixes, and verify non-recurrence.
 
-## 15. Ghi nhớ trọng tâm
+## 15. Key Takeaways
 
-- **Local ephemeral storage** của Pod liên quan đến writable layer, log container và `emptyDir` trên đĩa; không nhầm với PVC hay tmpfs.
-- **Requests phục vụ scheduling**, **limits giúp kubelet xử lý usage quá ngưỡng**, nhưng không phải filesystem quota chính xác tức thời.
-- **Log stdout/stderr vẫn chiếm disk trên node.** Rotation giúp kiểm soát dung lượng local, còn logging tập trung mới phục vụ retention và điều tra lâu dài.
-- **`emptyDir` tồn tại theo Pod**, thường giữ dữ liệu qua container restart nhưng mất sau Pod replacement/eviction. `medium: Memory` tiêu thụ RAM.
-- **Pod vượt giới hạn riêng và node `DiskPressure` là hai cơ chế có thể độc lập.** Đọc Events/status/Node conditions để biết nguyên nhân.
-- **`kubectl top` thường chỉ có CPU/RAM**, không thay thế metrics filesystem/ephemeral storage.
-- **Đặt ngân sách theo workload thực tế:** đo scratch, log, burst, concurrent Pods, image/node overhead và cơ chế cleanup.
-- **Dữ liệu không được mất phải commit ra storage bền vững** trước khi kết thúc Pod; đừng chỉ tăng limit để né mọi lỗi.
-- **Vận hành an toàn:** lab chỉ ghi dữ liệu nhỏ, không cố tình lấp đầy node, không sửa/xóa đường dẫn runtime thủ công và kiểm tra context trước khi xóa tài nguyên.
+- **Local ephemeral storage** for a Pod covers the writable layer, container logs, and disk-backed `emptyDir`; do not confuse it with PVCs or tmpfs.
+- **Requests govern scheduling**, and **limits help kubelet act on overages**, though limits are not instant byte-exact filesystem quotas.
+- **Stdout/stderr logs still consume node disk.** Rotation bounds local space, while centralized logging handles retention and long-term debugging.
+- **`emptyDir` follows Pod lifetime**, generally surviving container restarts while vanishing on Pod replacement/eviction. `medium: Memory` consumes RAM.
+- **Exceeding a Pod's own limit and node `DiskPressure` are distinct mechanisms that can occur independently.** Inspect Events/status/Node conditions to diagnose root causes.
+- **`kubectl top` normally covers only CPU/RAM**, not filesystem/ephemeral storage metrics.
+- **Set budgets from actual workload measurements:** scratch space, logs, bursts, concurrent Pods, image/node overhead, and cleanup routines.
+- **Commit irreplaceable data to durable storage** before the Pod ends; never just raise limits to mask every issue.
+- **Safe operations:** labs write small bounded files, never intentionally fill nodes, never manually alter runtime directories, and always verify context before deleting resources.
 
-### Tài liệu tham khảo
+### References
 
 - [Kubernetes — Local Ephemeral Storage](https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/#local-ephemeral-storage)
 - [Kubernetes — Resource Management for Pods and Containers](https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/)

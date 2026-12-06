@@ -1,13 +1,13 @@
-# Xử lý tranh chấp tài nguyên bằng khóa bi quan có kiểm thử
+# Handling Resource Contention with Tested Pessimistic Locking
 
-> **Chủ đề:** Data Persistence Relational Access ORM JPA  
-> **Nhóm kiến thức:** Thực hành tổng hợp
+> **Topic:** Data Persistence Relational Access ORM JPA  
+> **Knowledge Group:** Integrated Practice
 
-Khi hai yêu cầu đồng thời cố đặt cùng sản phẩm cuối cùng, giữ cùng ghế, nhận cùng công việc từ hàng đợi hoặc chỉnh sửa cùng một bản ghi, kết quả không chỉ phụ thuộc đoạn Java kiểm tra điều kiện. Cả hai transactions có thể đọc cùng một trạng thái trước khi một transaction kịp ghi. Nếu không thiết kế đồng bộ hóa ở tầng database, hệ thống có nguy cơ **bán vượt tồn kho, nhận trùng một tài nguyên, mất cập nhật hoặc vi phạm bất biến nghiệp vụ**.
+When two concurrent requests attempt to reserve the last units of a product, claim the same seat, pick up the same queue job, or edit the same record, the outcome depends on more than a Java `if` check. Both transactions can read the exact same state before either writes. Without database-level synchronization, the system risks **overselling inventory, double-claiming a resource, lost updates, or violating business invariants**.
 
-**Khóa bi quan (pessimistic locking)** là một cách giải quyết: transaction xin khóa tài nguyên từ database **trước khi thực hiện thao tác dễ tranh chấp**, để các transaction khác muốn lấy khóa xung đột phải chờ, thất bại hoặc bỏ qua theo chính sách và khả năng database.
+**Pessimistic locking** is one solution: a transaction requests a database lock on the resource **before performing the contended operation**, causing competing transactions needing a conflicting lock to wait, fail, or skip depending on policy and database support.
 
-Trong JPA, cách biểu đạt quen thuộc là:
+In JPA, a familiar declaration is:
 
 ~~~java
 @Lock(LockModeType.PESSIMISTIC_WRITE)
@@ -22,7 +22,7 @@ Optional<StockItem> lockStock(
 );
 ~~~
 
-Sau đó application service phải dùng entity được khóa **trong một transaction còn hoạt động**:
+Then the application service must operate on that locked entity **inside an active transaction**:
 
 ~~~java
 @Transactional
@@ -41,43 +41,43 @@ public ReservationResult reserve(
 }
 ~~~
 
-Nhưng một annotation **chưa phải chứng minh đúng đắn**. Bài thực hành này xây dựng ví dụ hoàn chỉnh, mô phỏng hai giao dịch thật, giải thích ba chế độ khóa của JPA, kiểm thử sự chờ khóa và timeout trên PostgreSQL, xử lý rollback, deadlock, phân quyền theo tenant, retry, hiệu năng và cách lựa chọn giữa khóa bi quan, khóa lạc quan, atomic SQL.
+Yet an annotation **does not prove correctness on its own**. This lab builds a complete runnable example, simulates two real concurrent transactions, explains JPA's three lock modes, tests lock blocking and timeouts on PostgreSQL, addresses rollback, deadlocks, tenant isolation, retries, performance, and shows how to choose among pessimistic locking, optimistic locking, and atomic SQL.
 
-## 1. Mục tiêu của bài thực hành
+## 1. Lab Objectives
 
-Sau khi hoàn thành, bạn có thể:
+Upon completing this lab, you will be able to:
 
-1. Tái hiện race condition đọc–kiểm tra–ghi khi hai transactions tranh chấp một row.
-2. Giải thích tại sao Java synchronized hoặc kiểm tra trước khi lưu không đủ cho nhiều application instances.
-3. Dùng **LockModeType.PESSIMISTIC_WRITE** trong JPA/Spring Data Repository.
-4. Đặt **@Transactional** ở use-case service để giữ khóa qua toàn bộ đoạn kiểm tra và cập nhật.
-5. Phân biệt **PESSIMISTIC_READ**, **PESSIMISTIC_WRITE**, **PESSIMISTIC_FORCE_INCREMENT** và optimistic locking.
-6. Hiểu quan hệ giữa khóa cấp database, @Version, flush, commit và rollback.
-7. Viết integration test có **hai threads, hai transactions thực, CountDownLatch/Future** thay vì chỉ test tuần tự.
-8. Kiểm thử trường hợp yêu cầu thứ hai phải chờ hoặc bị timeout khi row đã bị khóa.
-9. Xử lý deadlock/lock timeout, retry bounded và idempotency mà không tái sử dụng transaction lỗi.
-10. Đánh giá phạm vi khóa, query plan, transaction duration và các phương án thay thế.
+1. Reproduce a read–check–write race condition when two transactions contend for one row.
+2. Explain why Java `synchronized` or pre-save checks fail across multiple application instances.
+3. Apply **`LockModeType.PESSIMISTIC_WRITE`** in JPA/Spring Data repositories.
+4. Place **`@Transactional`** on the use-case service to retain the lock across validation and updates.
+5. Distinguish **`PESSIMISTIC_READ`**, **`PESSIMISTIC_WRITE`**, **`PESSIMISTIC_FORCE_INCREMENT`**, and optimistic locking.
+6. Understand how database locks interact with `@Version`, flush, commit, and rollback.
+7. Write integration tests with **two threads, two physical transactions, and `CountDownLatch`/`Future`** rather than sequential-only checks.
+8. Test scenarios where a second request must wait or time out while the row is locked.
+9. Handle deadlocks and lock timeouts with bounded retries and idempotency without reusing faulted transactions.
+10. Evaluate lock scope, query plans, transaction duration, and alternative strategies.
 
-**Phạm vi minh họa:** Jakarta Persistence, Spring Data JPA, Spring Boot 3.x, JUnit 5 và PostgreSQL qua Testcontainers. Những SQL/hints liên quan **NOWAIT**, **SKIP LOCKED** hoặc **lock_timeout** được đánh dấu là hành vi phụ thuộc database/provider; không gọi chúng là guarantee di động của JPA.
+**Scope note:** Examples use Jakarta Persistence, Spring Data JPA, Spring Boot 3.x, JUnit 5, and PostgreSQL via Testcontainers. SQL/hints involving **NOWAIT**, **SKIP LOCKED**, or **lock_timeout** are explicitly marked as database/provider-specific behaviors rather than portable JPA guarantees.
 
-## 2. Bài toán xuyên suốt: bán sản phẩm còn ít hàng
+## 2. Running Example: Selling Low-Inventory Products
 
-Giả sử bảng quản lý tồn kho có row:
+Suppose an inventory table holds this row:
 
 | stock_id | tenant_id | sku | available | version |
 |---:|---|---|---:|---:|
 | 101 | tenant-a | KB-001 | 5 | 0 |
 
-Hai khách cùng lúc mỗi người muốn **4 sản phẩm**. Quy tắc nghiệp vụ:
+Two customers simultaneously each request **4 units**. Business rules:
 
-- Quantity phải dương.
-- Không được bán nhiều hơn số lượng còn lại.
-- Một giao dịch đặt thành công làm available giảm đúng quantity.
-- Nếu yêu cầu thất bại vì hết hàng, available không được thay đổi.
-- Một user ở tenant khác không được khóa hoặc sửa row này.
-- Nếu service tạo thêm Order/Outbox trong cùng use case, mọi writes phải cùng commit hoặc rollback.
+- Quantity must be positive.
+- Must never sell more than remaining available stock.
+- Each successful reservation decrements `available` by exactly `quantity`.
+- If a request fails due to insufficient stock, `available` must remain unchanged.
+- Users from another tenant must never lock or modify this row.
+- If the service creates an Order/Outbox record in the same use case, all writes must commit or roll back atomically.
 
-### 2.1. Interleaving sai khi không có concurrency control
+### 2.1. Bad Interleaving Without Concurrency Control
 
 ~~~text
 T1                                T2
@@ -89,38 +89,38 @@ available = 1                     available = 1
 UPDATE stock SET available=1      UPDATE stock SET available=1
 COMMIT                            COMMIT
 
-Hệ thống ghi hai đơn 4 + 4,
-nhưng tồn kho chỉ giảm từ 5 xuống 1.
+System recorded two orders (4 + 4),
+yet inventory dropped only from 5 to 1.
 ~~~
 
-Chi tiết kết quả thực tế phụ thuộc SQL, @Version và isolation level. Một JPA entity có @Version hoạt động đúng có thể khiến một transaction thất bại bằng optimistic locking, không tạo kết quả sai như trên. Sơ đồ mô tả **mối nguy nếu không có cơ chế chống tranh chấp phù hợp**, không khẳng định mọi JPA update nhất định bị lost update.
+Exact behavior depends on SQL, `@Version`, and isolation level. An entity properly guarded by `@Version` may abort one transaction via optimistic locking instead of producing this corrupt state. This diagram illustrates **the hazard when proper concurrency control is missing**, not a claim that every JPA update suffers lost updates unconditionally.
 
-### 2.2. Diễn tiến mong đợi với khóa bi quan
+### 2.2. Expected Timeline with Pessimistic Locking
 
 ~~~text
 T1                                T2
 --------------------------------  --------------------------------
 BEGIN                             BEGIN
 SELECT ... FOR UPDATE             SELECT ... FOR UPDATE
-Nhận row lock ✓                   Đợi row lock của T1
-Đọc available = 5
+Acquires row lock ✓               Waits for T1's row lock
+Reads available = 5
 reserve(4) → 1
 UPDATE available = 1
-COMMIT → giải phóng lock
-                                  Nhận lock, thấy available = 1
+COMMIT → releases lock
+                                  Acquires lock, sees available = 1
                                   1 >= 4 ✗
-                                  ROLLBACK/không ghi
-                                  Trả INSUFFICIENT_STOCK
+                                  ROLLBACK / writes nothing
+                                  Returns INSUFFICIENT_STOCK
 
-Chỉ một yêu cầu thành công.
-Available cuối = 1.
+Only one request succeeds.
+Final available = 1.
 ~~~
 
-Với PostgreSQL ở READ COMMITTED và một locking query phù hợp, transaction chờ row lock sẽ quan sát bản ghi được cập nhật sau khi transaction giữ khóa kết thúc. Cần kiểm chứng theo chính database, isolation và query strategy đang sử dụng; ở isolation cao hơn có thể xuất hiện serialization error thay vì đơn giản thấy giá trị mới.
+Under PostgreSQL `READ COMMITTED` with a proper locking query, the waiting transaction observes the updated row committed by the lock holder once the lock releases. Always verify under your target database, isolation level, and query strategy; stricter isolation levels may raise a serialization error rather than simply exposing the newly committed row.
 
-### 2.3. Vì sao một unit test tuần tự không đủ?
+### 2.3. Why Sequential Unit Tests Are Insufficient
 
-Một test:
+A test like:
 
 ~~~java
 service.reserve(101L, 4);
@@ -130,38 +130,38 @@ assertThrows(
 );
 ~~~
 
-chỉ xác nhận business validation sau lần ghi đầu tiên. Nó **không chứng minh** hai transactions đồng thời được tuần tự hóa bằng khóa; cơ chế khóa có thể bị gỡ bỏ mà test vẫn pass. Cần integration test thật sự giữ khóa ở một transaction và khiến transaction khác cạnh tranh.
+only verifies domain validation after the first write commits. It **proves nothing** about whether two concurrent transactions serialize via locking; someone could delete the locking annotation and this test would still pass. You need integration tests where one transaction genuinely holds the lock while another contends for it.
 
-## 3. Khóa bi quan là gì và không phải gì?
+## 3. What Pessimistic Locking Is (and Is Not)
 
-### 3.1. Khóa được database quản lý
+### 3.1. Locks Are Managed by the Database
 
-Khi transaction xin khóa row, hệ quản trị database điều phối quyền truy cập với transactions khác, kể cả chúng chạy ở:
-- Hai threads trong một JVM;
-- Hai process của cùng dịch vụ;
-- Hai application servers khác nhau;
-- Một background job và một HTTP request;
-- Những services khác cùng truy cập database.
+When a transaction requests a row lock, the database server coordinates access across competing transactions regardless of whether they originate from:
+- Two threads in one JVM;
+- Two processes of the same service;
+- Two separate application servers;
+- A background job and an HTTP request;
+- Completely different services sharing the database.
 
-Đây là khác biệt quan trọng với **Java synchronized/ReentrantLock**, vốn chỉ điều phối code trong phạm vi process/lock instance phù hợp.
+This stands in sharp contrast to **Java `synchronized`/`ReentrantLock`**, which serialize only threads within a single JVM/lock instance.
 
-### 3.2. Không phải khóa của object Java
+### 3.2. Not a Java Object Lock
 
-Hai EntityManagers có thể load hai ProductStock Java objects khác nhau đại diện cùng database row. Database row lock, không phải Java object identity, quyết định transaction nào có thể thực thi locking write.
+Two `EntityManager` instances can materialize two distinct `StockItem` Java objects pointing to the same database row. The database row lock—not Java object identity—decides which transaction may execute the locking write.
 
-### 3.3. Khóa thường có vòng đời gắn với transaction
+### 3.3. Lock Lifetime Tracks the Transaction
 
-Một row lock được lấy trong transaction thường được giữ cho đến khi transaction kết thúc (COMMIT/ROLLBACK), theo cơ chế DB và loại lock. **em.flush() không phải commit** và **em.clear() không phải unlock**.
+A row lock acquired inside a transaction is normally held until the transaction finishes (`COMMIT` or `ROLLBACK`), subject to database and lock-mode semantics. **`em.flush()` is not a commit**, and **`em.clear()` does not unlock**.
 
-### 3.4. SELECT thông thường có thể không bị chặn
+### 3.4. Ordinary SELECTs May Not Block
 
-Trong PostgreSQL MVCC với READ COMMITTED, một SELECT không yêu cầu locking read thường có thể đọc committed version cũ ngay cả khi một transaction khác giữ row-level FOR UPDATE lock. Không hiểu PESSIMISTIC_WRITE là “chặn tất cả lượt xem row”.
+Under PostgreSQL MVCC at `READ COMMITTED`, a plain non-locking `SELECT` normally reads the latest committed snapshot even while another transaction holds a row-level `FOR UPDATE` lock. Never think `PESSIMISTIC_WRITE` means "blocks every reader from viewing the row".
 
-Khóa nhằm điều phối **những operations xung đột** như UPDATE/DELETE hoặc locking reads tương ứng. Tập khóa xung đột chính xác tùy DB và lock mode.
+Locks coordinate **conflicting operations** such as `UPDATE`/`DELETE` or competing locking reads. The exact conflict matrix depends on the DBMS and lock mode.
 
-### 3.5. Khóa bi quan không tự thay quy tắc nghiệp vụ
+### 3.5. Pessimistic Locking Does Not Replace Business Rules
 
-Ngay cả sau khi lấy lock, service vẫn phải kiểm tra:
+Even after acquiring the lock, the service must still check:
 
 ~~~java
 if (available < quantity) {
@@ -169,21 +169,21 @@ if (available < quantity) {
 }
 ~~~
 
-Nếu bỏ kiểm tra và cứ trừ, hệ thống có thể bán vượt tồn kho một cách **tuần tự**, không cần race condition. Lock bảo vệ khoảng đọc–kiểm tra–ghi; nó không tạo business invariant thay bạn.
+Skipping that check and subtracting unconditionally would happily oversell inventory **sequentially**, with zero race condition required. Locks protect the read–check–write window; they do not enforce domain invariants for you.
 
-### 3.6. Không khóa dài xuyên network call
+### 3.6. Never Hold Locks Across Network Calls
 
-Một use case giữ row lock rồi chờ cổng thanh toán vài giây có thể làm mọi khách khác phải chờ row đó. Thường nên:
-1. Giữ transaction ngắn để tạo reservation trong database;
+A workflow that acquires a row lock and waits seconds on a payment gateway stalls every other buyer touching that row. Normally:
+1. Keep the database transaction short to record a reservation;
 2. Commit;
-3. Gọi payment bên ngoài;
-4. Xử lý kết quả qua workflow/outbox/compensation.
+3. Call the external payment API;
+4. Finalize or compensate via workflow/outbox.
 
-Khóa bi quan giải quyết tranh chấp tài nguyên trong **một DB transaction ngắn**, không thay thế saga hay workflow dài.
+Pessimistic locking solves contention within **a brief DB transaction**, never long-running distributed sagas.
 
-## 4. Các lock mode JPA liên quan
+## 4. Related JPA Lock Modes
 
-### 4.1. PESSIMISTIC_READ
+### 4.1. `PESSIMISTIC_READ`
 
 ~~~java
 entityManager.find(
@@ -193,11 +193,11 @@ entityManager.find(
 );
 ~~~
 
-Mục đích là xin một dạng shared/read lock phù hợp để chống những changes không tương thích trong lúc đọc. Tuy nhiên provider/DB có thể map chế độ này khác nhau, thậm chí dùng stronger lock khi dialect không hỗ trợ shared lock tương ứng.
+Intends to acquire a shared/read lock preventing incompatible modifications during a read. Providers and dialects map this differently, sometimes promoting to a stronger lock if the DB lacks matching shared lock semantics.
 
-**Không mặc định** nhiều PESSIMISTIC_READ requests luôn song song hoặc luôn block mọi writers giống nhau trên mọi DB.
+**Never assume** concurrent `PESSIMISTIC_READ` calls always run in parallel or block writers identically across every DBMS.
 
-### 4.2. PESSIMISTIC_WRITE
+### 4.2. `PESSIMISTIC_WRITE`
 
 ~~~java
 entityManager.find(
@@ -207,9 +207,9 @@ entityManager.find(
 );
 ~~~
 
-Dùng khi đọc state rồi sẽ thay đổi state mà cần chống concurrent writers. Trong PostgreSQL/Hibernate, thường tương ứng SQL locking kiểu **FOR UPDATE**, nhưng SQL thực tế còn phụ thuộc dialect, joins và provider version.
+Used when reading state that will be modified while guarding against concurrent writers. On PostgreSQL/Hibernate, this commonly maps to SQL **`FOR UPDATE`**, though generated SQL still depends on dialect, joins, and provider version.
 
-### 4.3. PESSIMISTIC_FORCE_INCREMENT
+### 4.3. `PESSIMISTIC_FORCE_INCREMENT`
 
 ~~~java
 entityManager.lock(
@@ -218,30 +218,30 @@ entityManager.lock(
 );
 ~~~
 
-Chế độ yêu cầu khóa bi quan kèm tăng version cho **versioned entity** theo JPA semantics. Có ích khi cần báo một state change mang tính logic cho optimistic participants dù không có field thường nào thay đổi; nhưng gây write/contend thêm. Nó không phải lựa chọn mặc định cho mọi stock reservation.
+Requests a pessimistic lock combined with incrementing a **versioned entity's** version per JPA semantics. Useful when signaling a logical aggregate change to optimistic readers even if no ordinary field changed, at the cost of extra writes and contention. It is not the default choice for standard stock reservations.
 
-### 4.4. Không nhầm với OPTIMISTIC/OPTIMISTIC_FORCE_INCREMENT
+### 4.4. Do Not Confuse with `OPTIMISTIC` / `OPTIMISTIC_FORCE_INCREMENT`
 
 ~~~java
 entityManager.lock(stock, LockModeType.OPTIMISTIC);
 ~~~
 
-Optimistic locking dùng version check, không phải row lock trước mọi thay đổi. OPTIMISTIC_FORCE_INCREMENT yêu cầu version increment theo optimistic semantics, không đồng nghĩa giữ PESSIMISTIC_WRITE lock.
+Optimistic locking checks versions rather than locking rows before modifying. `OPTIMISTIC_FORCE_INCREMENT` bumps versions under optimistic semantics—it does not acquire a `PESSIMISTIC_WRITE` row lock.
 
-### 4.5. Bảng so sánh
+### 4.5. Comparison Table
 
-| Lock mode | Ý định | Điểm cần chú ý |
+| Lock mode | Intent | Key Considerations |
 |---|---|---|
-| NONE | Không yêu cầu lock riêng | Isolation/normal writes vẫn có cơ chế của DB |
-| OPTIMISTIC | Kiểm tra version | Không lock row trước mọi thao tác |
-| OPTIMISTIC_FORCE_INCREMENT | Kiểm tra và tăng version | Có thể tạo thêm UPDATE |
-| PESSIMISTIC_READ | Lock để đọc nhất quán theo khả năng DB | Mapping shared lock phụ thuộc dialect |
-| PESSIMISTIC_WRITE | Lock để đọc–sửa cạnh tranh | Dễ tăng contention nếu tx dài |
-| PESSIMISTIC_FORCE_INCREMENT | Pessimistic lock và tăng version | Yêu cầu versioned entity, overhead |
+| `NONE` | No explicit lock requested | Normal DB isolation/write locks still apply |
+| `OPTIMISTIC` | Verify version | Does not lock row upfront |
+| `OPTIMISTIC_FORCE_INCREMENT` | Verify and bump version | May issue an extra UPDATE |
+| `PESSIMISTIC_READ` | Shared read consistency per DB capability | Shared lock mapping varies by dialect |
+| `PESSIMISTIC_WRITE` | Serialize contended read–modify cycles | Amplifies contention if transactions run long |
+| `PESSIMISTIC_FORCE_INCREMENT` | Pessimistic lock plus version bump | Requires versioned entity; extra write overhead |
 
-### 4.6. Dùng LockModeType ở đâu?
+### 4.6. Where Can `LockModeType` Be Applied?
 
-Các đường JPA phổ biến:
+Common JPA entry points:
 
 ~~~java
 em.find(StockItem.class, id, LockModeType.PESSIMISTIC_WRITE);
@@ -257,11 +257,11 @@ em.createQuery(
 .getSingleResult();
 ~~~
 
-Trong Spring Data JPA, dùng **@Lock** trên repository query method. Các đường này cùng biểu đạt ý định khóa, nhưng nên hiểu query shape/provider SQL và transaction boundary thực tế.
+In Spring Data JPA, annotate repository query methods with **`@Lock`**. All of these express locking intent, though you should verify query shape, generated SQL, and actual transaction boundaries.
 
-## 5. Các lớp code của bài thực hành
+## 5. Practice Code Layout
 
-Sơ đồ modules minh họa:
+Illustrative module layout:
 
 ~~~text
 src/main/java/com/example/locking/
@@ -286,11 +286,11 @@ src/test/resources/
   application-test.yml
 ~~~
 
-Các lớp test có thể gom trong một class trong project nhỏ, nhưng mỗi test cần ranh giới transaction rõ, tránh trạng thái test này rò sang test khác.
+Small projects can combine tests in one class, provided each test isolates its transaction boundaries cleanly so state never leaks across tests.
 
-Phần code dùng **Jakarta** namespace thay vì **javax.persistence**. Java records yêu cầu Java version hỗ trợ (ví dụ Java 17). Nếu ứng dụng dùng Spring Boot 2/JPA cũ, chuyển dependencies và imports theo stack tương ứng, không trộn namespaces.
+This code uses the **`jakarta`** namespace rather than legacy **`javax.persistence`**. Java records require a supporting JDK (such as Java 17). If targeting Spring Boot 2 / older JPA, align dependencies and imports to your stack without mixing namespaces.
 
-## 6. Khai báo StockItem và business invariant
+## 6. Defining `StockItem` and Domain Invariants
 
 ### 6.1. Entity
 
@@ -396,7 +396,7 @@ public class StockItem {
 }
 ~~~
 
-Một domain exception:
+Domain exception:
 
 ~~~java
 package com.example.locking.domain;
@@ -410,7 +410,7 @@ public class InsufficientStockException
 }
 ~~~
 
-Một exception khi không thấy row trong tenant scope:
+Exception when the row is absent within the tenant scope:
 
 ~~~java
 package com.example.locking.domain;
@@ -424,34 +424,34 @@ public class StockNotFoundException
 }
 ~~~
 
-### 6.2. Vì sao available là primitive int?
+### 6.2. Why Use Primitive `int` for `available`?
 
-Trong ví dụ, số hàng tồn là số nguyên không âm, DB column NOT NULL. Trong hệ thống thực tế cần cân nhắc:
-- Hàng có thể chia lẻ không? Sử dụng đơn vị/quy đổi hoặc BigDecimal theo domain.
-- Quantity tối đa có thể vượt int không?
-- Reservation/available/onHand có cần bảng riêng không?
-- Có điều chỉnh âm/tồn kho âm cho workflows đặc biệt không?
-- Có nhiều kho và nhiều stock rows cho một SKU không?
+In this example, unit inventory is a non-negative integer stored in a NOT NULL column. Real systems should evaluate:
+- Can quantities be fractional? Use unit conversions or `BigDecimal` per domain rules.
+- Could max quantity exceed `int`?
+- Should reserved/available/onHand live in separate columns or ledger tables?
+- Are negative adjustments allowed in special backorder workflows?
+- Are there multiple warehouses and multiple stock rows per SKU?
 
-Không đổi kiểu dữ liệu vì locking; locking bảo vệ invariant đã được mô hình hóa đúng.
+Never change domain types because of locking mechanics; locking protects the already properly modeled invariant.
 
-### 6.3. @Version bổ sung bảo vệ
+### 6.3. `@Version` Adds Defense in Depth
 
-Dù thực hành chủ yếu dùng PESSIMISTIC_WRITE, giữ @Version là hữu ích:
-- Bảo vệ đường ghi khác chỉ dùng optimistic locking;
-- Phát hiện stale state nếu ai đó ghi không tuân thủ khóa của use case;
-- Hỗ trợ kiểm thử concurrency theo các chiến lược khác;
-- Tăng độ rõ ràng về versioned entity.
+Even though this lab focuses on `PESSIMISTIC_WRITE`, retaining `@Version` helps:
+- Protect other write paths using optimistic locking;
+- Catch stale writes if another writer skips the use-case lock;
+- Support multi-strategy concurrency testing;
+- Keep the entity's versioning contract explicit.
 
-Tuy nhiên một **native SQL UPDATE** hoặc writer ngoài JPA không tự tăng version nếu không chủ động cập nhật; khi có nhiều đường ghi cần một versioning contract thống nhất.
+Note that **native SQL UPDATEs** or external writers bypassing JPA do not bump version unless coded explicitly; align all writers under one versioning contract.
 
-### 6.4. Domain rule vẫn được kiểm tra bên trong transaction
+### 6.4. Domain Rules Are Still Checked Inside the Transaction
 
-Khi row được khóa, service gọi reserve. Nếu quantity=4 nhưng available chỉ còn 1, method ném InsufficientStockException, transaction kết thúc thất bại và DB không bị trừ thêm.
+Once the row is locked, the service calls `reserve`. If `quantity=4` while `available=1`, `reserve` throws `InsufficientStockException`, the transaction rolls back, and zero inventory is deducted.
 
-## 7. DDL và transaction scope ở database
+## 7. DDL and Database Transaction Scope
 
-Một schema PostgreSQL minh họa:
+Illustrative PostgreSQL schema:
 
 ~~~sql
 CREATE SEQUENCE stock_items_seq
@@ -474,35 +474,35 @@ CREATE INDEX idx_stock_tenant_sku
     ON stock_items(tenant_id, sku);
 ~~~
 
-**Đây là DDL minh họa**, không nên chạy song song với Hibernate auto-ddl khi chưa đồng bộ effective sequence generator. Khi dùng @GeneratedValue(strategy=SEQUENCE) không khai báo generator tùy chỉnh, tên sequence và allocation strategy **phụ thuộc provider/config**. Trong production, định nghĩa @SequenceGenerator tường minh và migration khớp strategy; hoặc điều chỉnh DDL theo mapping thực. Bài test ở phần sau có thể dùng Hibernate create-drop để tránh phải tự viết sequence tên không chắc chắn.
+**This DDL is illustrative** and should not collide with Hibernate auto-DDL unless sequence generators align. Using `@GeneratedValue(strategy=SEQUENCE)` without naming a custom generator leaves the exact sequence name and allocation size **provider/config-dependent**. In production, declare `@SequenceGenerator` explicitly aligned with migrations, or align DDL to the mapping. Our Testcontainers setup below uses Hibernate `create-drop` to avoid mismatches on sequence naming.
 
-Trong thực tế:
-- Nếu query khóa theo primary key id, DB thường có index primary key sẵn;
-- Nếu khóa theo tenantId + sku, unique index hỗ trợ tìm đúng row;
-- Tránh query khóa không có index làm quét nhiều rows và tăng wait/congestion;
-- Thêm CHECK available >= 0 để database chặn trạng thái sai do mọi đường ghi, nhưng CHECK **không thay concurrency control**.
+In practice:
+- Locking by primary key `id` leverages the existing PK index;
+- Locking by `tenantId + sku` uses the unique index to pinpoint the exact row;
+- Avoid locking queries lacking indexes, as wide scans lock unrelated rows and inflate contention;
+- Add `CHECK (available >= 0)` so the DB rejects negative stock from any path—while remembering `CHECK` **does not replace concurrency control**.
 
-### 7.1. Vì sao database CHECK không thay khóa?
+### 7.1. Why Can't a Database CHECK Replace Locking?
 
-Với cả hai transactions đọc available=5 rồi ghi available=1, row cuối vẫn >=0, nên CHECK không phát hiện đã bán tổng cộng 8. Lock/@Version/atomic conditional update cần bảo vệ race đọc–kiểm tra–ghi.
+When two transactions both read `available=5` and write `available=1`, the final row value `1` satisfies `>= 0`, so the CHECK constraint misses that 8 units were sold in total. Locks, `@Version`, or atomic conditional updates are still essential to guard read–check–write races.
 
-### 7.2. Tenant scope không được bỏ qua
+### 7.2. Never Omit Tenant Scope
 
-Một query:
+A query like:
 
 ~~~sql
 SELECT * FROM stock_items WHERE id = 101 FOR UPDATE;
 ~~~
 
-có thể khóa row của tenant khác nếu ứng dụng dùng client-supplied ID tùy ý. Service phải áp authorization và query theo **id + tenantId**, hoặc có enforced row-level security policy đáng tin.
+locks another tenant's row if an attacker supplies arbitrary IDs. The service must authorize access and query by **both `id` and `tenantId`** (or rely on verified database row-level security).
 
-### 7.3. Transaction isolation
+### 7.3. Transaction Isolation
 
-Phần thực hành mặc định dựa trên PostgreSQL **READ COMMITTED** hoặc isolation đã kiểm soát để giải thích visibility sau lock wait. Không giả định một transaction ở REPEATABLE READ/SERIALIZABLE sẽ luôn xử lý theo đúng cùng timeline: serialization failure có thể xảy ra, cần rollback/retry phù hợp.
+This lab assumes PostgreSQL **`READ COMMITTED`** (or controlled isolation) when illustrating post-wait visibility. Never assume `REPEATABLE READ` or `SERIALIZABLE` follows the exact same timeline: serialization failures may abort waiting writers instead of letting them read freshly committed rows, requiring rollback/retry handling.
 
-## 8. Repository: khai báo @Lock đúng chỗ
+## 8. Repository: Placing `@Lock` Correctly
 
-### 8.1. Spring Data JPA repository
+### 8.1. Spring Data JPA Repository
 
 ~~~java
 package com.example.locking.repository;
@@ -544,20 +544,20 @@ public interface StockRepository
 }
 ~~~
 
-Trong controller/service:
-- **lockByIdAndTenant** dùng khi cần serializing read–modify–write.
-- **findByIdAndTenant** dùng để đọc bình thường; không cấp một khóa PESSIMISTIC_WRITE chỉ vì UI xem số hàng tồn.
-- Save kế thừa từ JpaRepository hỗ trợ persist; với entity managed sau locking query, **dirty checking** thường tự đồng bộ available khi flush/commit.
+Usage guidelines:
+- Use **`lockByIdAndTenant`** when serializing read–modify–write workflows.
+- Use **`findByIdAndTenant`** for plain reads; never take a `PESSIMISTIC_WRITE` lock just to display inventory on screen.
+- `save` comes from `JpaRepository` for initial persistence; for entities managed by a locking query, **dirty checking** syncs `available` automatically at flush/commit.
 
-### 8.2. @Lock không tự mở transaction bảo vệ toàn use case
+### 8.2. `@Lock` Does Not Create a Use-Case Transaction by Itself
 
-Nếu service gọi locking query **ngoài transaction phù hợp**, provider có thể ném TransactionRequiredException hoặc repository method có transaction rất ngắn kết thúc trước khi service sửa entity. Cả hai đều không đáp ứng yêu cầu.
+Calling a locking repository method **outside an active transaction** either throws `TransactionRequiredException` or opens a tiny repository-only transaction that releases the lock before the service even mutates the entity. Both break safety.
 
-**Đúng:** đặt @Transactional tại service điều phối, gọi locking repository method, kiểm tra invariant, sửa managed entity và kết thúc transaction sau tất cả các writes.
+**Right:** annotate the orchestrating service method with `@Transactional`, run the locking repository call, validate invariants, mutate the managed entity, and let the service transaction commit all writes.
 
-### 8.3. EntityManager.setLockMode
+### 8.3. `EntityManager.setLockMode`
 
-Một cách không dùng repository annotation:
+Without repository annotations:
 
 ~~~java
 StockItem stock = em.createQuery(
@@ -574,9 +574,9 @@ StockItem stock = em.createQuery(
 .getSingleResult();
 ~~~
 
-Ưu điểm: lock mode gắn trực tiếp với query được tạo. Cần bắt NoResultException theo contract và để transaction boundary ở application service/decorator.
+Advantage: lock mode attaches directly to the query. Handle `NoResultException` per contract and keep the transaction boundary at the application service layer.
 
-### 8.4. Lấy lock sau khi đã nạp entity
+### 8.4. Locking After Already Loading an Entity
 
 ~~~java
 StockItem stock = em.find(StockItem.class, stockId);
@@ -584,17 +584,17 @@ em.lock(stock, LockModeType.PESSIMISTIC_WRITE);
 stock.reserve(quantity);
 ~~~
 
-Điều này có thể hợp lệ với managed entity, nhưng nếu đã đọc state trước khi có lock, cần hiểu **dữ liệu lúc lock có còn đúng không** và provider refresh/version behavior. Với workflow nhạy cảm, **locking read từ đầu** dễ reasoning hơn; nếu lock sau, phải kiểm tra state dưới lock và không dựa vào snapshot cũ chưa được làm mới.
+Valid on a managed entity in certain flows, yet if you inspected fields before acquiring the lock, check whether **data remained valid up to lock acquisition** alongside provider refresh/version semantics. For sensitive workflows, **locking reads upfront** are far easier to reason about; if locking afterward, refresh and recheck state under the lock.
 
-### 8.5. Query locks qua joins
+### 8.5. Query Locks Across Joins
 
-Một JPQL query JOIN FETCH nhiều relations cùng PESSIMISTIC_WRITE có thể tạo SQL với scope khóa rộng hoặc provider follow-on locking; DB có thể không cho dùng locking clause với một số join/aggregation. Khi chỉ cần khóa StockItem, ưu tiên query đơn giản theo PK/unique key, tải graph khác có kiểm soát.
+A JPQL query combining `JOIN FETCH` across multiple associations with `PESSIMISTIC_WRITE` can lock overly broad tables or force provider follow-on locking; some DBMSs disallow `FOR UPDATE` on certain joins or aggregates altogether. Keep the locking query narrowly focused on PK/unique keys and load extra associations separately under control.
 
-### 8.6. Tên method không là bảo đảm
+### 8.6. Method Names Guarantee Nothing
 
-Một method tên findForUpdate không tự lấy khóa nếu thiếu @Lock/setLockMode/native FOR UPDATE. Kiểm tra SQL generated và **concurrent integration test** để tránh refactor làm mất behavior.
+Naming a method `findForUpdate` acquires zero locks without `@Lock`, `setLockMode`, or native `FOR UPDATE`. Verify generated SQL and enforce behavior with **concurrent integration tests** so refactoring never silently drops the lock.
 
-## 9. Application service: transaction bao trọn quyền, lock, kiểm tra và ghi
+## 9. Application Service: Transaction Wrapping Authorization, Locking, Validation, and Writes
 
 ### 9.1. Result DTO
 
@@ -607,7 +607,7 @@ public record ReservationResult(
 ) {}
 ~~~
 
-### 9.2. StockReservationService
+### 9.2. `StockReservationService`
 
 ~~~java
 package com.example.locking.application;
@@ -645,8 +645,8 @@ public class StockReservationService {
 
         stock.reserve(quantity);
 
-        // StockItem managed: JPA dirty checking sẽ
-        // UPDATE khi flush/commit.
+        // Managed StockItem: JPA dirty checking issues
+        // UPDATE on flush/commit.
         return new ReservationResult(
             stock.getId(),
             stock.getAvailable()
@@ -655,22 +655,22 @@ public class StockReservationService {
 }
 ~~~
 
-**authorizedTenant** trong ví dụ là một giá trị do tầng xác thực/ủy quyền tin cậy cung cấp. Trong HTTP production API, không để client tự tùy ý gửi tenantId rồi tin rằng nó được quyền sửa row; một TenantContext hoặc Principal-based access service nên sở hữu quyết định.
+**`authorizedTenant`** here comes from a trusted authentication/authorization layer. In HTTP production APIs, never blindly trust a client-supplied `tenantId`; resolve tenancy from a trusted `TenantContext` or authenticated principal.
 
-### 9.3. Vì sao @Transactional ở service, không chỉ repository?
+### 9.3. Why Put `@Transactional` on the Service Rather Than Only the Repository?
 
-Nếu transaction chỉ bao câu SELECT lock ở repository rồi kết thúc, lock có thể được giải phóng trước khi gọi stock.reserve. Toàn bộ khoảng:
-1. Lấy lock;
-2. Kiểm tra available;
-3. Trừ quantity;
-4. Persist các related writes nếu có;
+If only the repository `SELECT ... FOR UPDATE` sits inside a short transaction, the lock releases immediately before `stock.reserve` runs. The entire sequence:
+1. Acquire lock;
+2. Check available stock;
+3. Deduct quantity;
+4. Persist related writes if any;
 5. Commit;
 
-phải ở trong transaction theo business unit of work.
+must execute within one business unit of work.
 
-### 9.4. Nếu phải tạo đơn hàng hoặc outbox?
+### 9.4. What About Creating an Order or Outbox Record?
 
-Mở rộng phương thức:
+Extend the service method:
 
 ~~~java
 @Transactional
@@ -695,13 +695,13 @@ public OrderReceipt placeOrder(PlaceOrderCommand cmd) {
 }
 ~~~
 
-Các Order/Outbox classes là business skeleton, nhưng **điểm thiết kế** rất cụ thể: stock + order + outbox ở **cùng database transaction**. Nếu outbox INSERT lỗi, stock không được commit. Không gọi payment gateway/email ngay dưới row lock.
+While `Order` and `OutboxMessage` are domain skeletons, the **design principle** is concrete: stock deduction + order creation + outbox insertion share **one atomic database transaction**. If the outbox INSERT fails, stock rolls back cleanly. Never invoke external payment gateways or email APIs while holding the row lock.
 
-### 9.5. Lưu ý commit-time exception
+### 9.5. Mind Commit-Time Exceptions
 
-Phần body của một Spring @Transactional method có thể tạo ReservationResult trước khi transaction interceptor flush/commit. Caller gọi **qua Spring proxy** chỉ nhận success khi invocation transaction hoàn tất thành công; nếu commit lỗi, exception có thể phát sinh **sau khi method body đã return**. Error mapping và retry nên ở caller/interceptor sau transaction boundary.
+A Spring `@Transactional` method returns `ReservationResult` right before the transaction proxy flushes and commits. Callers invoking **through the Spring proxy** only observe success once commit finishes; commit failures surface **after the method body exits**. Place error mapping and retry handling outside the transactional boundary.
 
-### 9.6. Không nuốt lỗi rồi return success
+### 9.6. Never Swallow Exceptions and Return Success
 
 ~~~java
 @Transactional
@@ -720,41 +720,38 @@ public ReservationResult brokenReserve(...) {
 }
 ~~~
 
-Catch-and-ignore có thể trả success dù không có reservation. Nếu cần classify lỗi, propagate application exception hoặc kết thúc transaction rõ theo policy.
+Catch-and-ignore returns a fake success even though zero reservation happened. Propagate the appropriate exception or abort the transaction explicitly per policy.
 
-### 9.7. Không dùng em.clear để “giải phóng lock” sớm
+### 9.7. Never Use `em.clear` Hoping to "Release Locks" Early
 
-Nếu service gọi em.flush(); em.clear(); trước commit, row lock database vẫn có thể được giữ đến transaction end. Clear chỉ detach managed entities; lock lifetime không phụ thuộc việc Java object còn attached hay không.
+Calling `em.flush(); em.clear();` prior to commit leaves database row locks held until the transaction terminates. `clear` only detaches managed Java entities; database lock lifetime never depends on persistence context attachment.
 
+## 10. Setting Up the Integration Test Environment
 
-
-
-## 10. Chuẩn bị môi trường integration test
-
-Một H2 in-memory database có thể khác PostgreSQL về:
+An in-memory H2 database can differ significantly from PostgreSQL in:
 - SQL locking syntax;
 - Row-level lock conflicts;
-- MVCC visibility;
-- Transaction isolation;
-- Lock timeout/SQLState;
+- MVCC snapshot visibility;
+- Transaction isolation behavior;
+- Lock timeouts and SQLState codes;
 - Deadlock detection;
-- DDL và indexes.
+- DDL and index planning.
 
-Vì bài này tập trung **tranh chấp tài nguyên thực**, nên nên chạy kiểm thử concurrency trên **PostgreSQL thực qua Testcontainers**. Không chỉ dựa vào mocked repository hoặc H2.
+Because this lab focuses on **real resource contention**, run concurrency tests against **real PostgreSQL via Testcontainers** rather than relying solely on mocks or H2.
 
-### 10.1. Dependencies cần có
+### 10.1. Required Dependencies
 
-Với Maven/Gradle, project cần các nhóm dependency tương ứng:
+For Maven/Gradle, include:
 - Spring Boot Starter Data JPA;
-- Spring Boot Starter Validation nếu API nhận DTO có Bean Validation;
+- Spring Boot Starter Validation if APIs validate DTOs;
 - PostgreSQL JDBC driver;
 - Spring Boot Starter Test (JUnit Jupiter, Spring Test);
 - Testcontainers PostgreSQL module;
 - Testcontainers JUnit Jupiter integration.
 
-**Chú ý versions:** Dùng Spring Boot/Testcontainers versions tương thích và Docker/OCI runtime sẵn sàng để Testcontainers khởi chạy DB. Bài không khóa vào một version cụ thể; cấu hình dependency phải theo BOM/management của project thay vì ghép ngẫu nhiên versions.
+**Version note:** Use compatible Spring Boot and Testcontainers versions managed via your project's BOM/`dependencyManagement` rather than mixing arbitrary versions, and ensure a working Docker/OCI runtime is available.
 
-### 10.2. Testcontainers PostgreSQL fixture
+### 10.2. Testcontainers PostgreSQL Fixture
 
 ~~~java
 package com.example.locking;
@@ -826,11 +823,11 @@ class StockReservationIntegrationTest {
 }
 ~~~
 
-Đoạn này là **khung test class**; các test methods dưới đây đặt vào bên trong class tương ứng, cùng imports JUnit assert, java.util.concurrent và domain/repository classes.
+This is the **test skeleton**; add the test methods below inside this class alongside JUnit assertions, `java.util.concurrent.*`, and domain/repository imports.
 
-**Tuyệt đối không đặt @Transactional trên chính test method/test class** nếu muốn test boundary của service như một transaction thực. Nếu test framework mở outer transaction rồi rollback sau test, service @Transactional(REQUIRED) có thể chỉ join outer test transaction, làm kết quả commit/lock tests sai lệch.
+**Never place `@Transactional` on the test method or test class itself** when testing service transaction boundaries. If the test framework wraps the test in an outer rollback-only transaction, worker threads won't see uncommitted setup data or service transactions will be distorted.
 
-### 10.3. Vì sao fixture được ghi bằng TransactionTemplate?
+### 10.3. Why Seed Fixtures via `TransactionTemplate`?
 
 ~~~java
 stockId = tx.execute(status ->
@@ -840,30 +837,30 @@ stockId = tx.execute(status ->
 );
 ~~~
 
-Sau khi tx.execute return thành công, transaction fixture đã commit theo TransactionTemplate. Hai workers có thể nhìn thấy row này từ **hai transaction riêng**. Nếu tạo fixture trong uncommitted test transaction, workers có thể không thấy row hoặc bị block vì lock của setup.
+Once `tx.execute` returns, the fixture row is committed to PostgreSQL so both worker threads see it across **two independent transactions**. An uncommitted fixture would stay invisible or blocked behind the setup transaction's locks.
 
-### 10.4. Không giả định ddl-auto=create-drop là cấu hình production
+### 10.4. Don't Mistake `ddl-auto=create-drop` for a Production Setting
 
-Hibernate auto-DDL là tiện cho test minh họa. Production cần migrations có quản lý phiên bản; không deploy create-drop lên database thật. Với integration tests sát production hơn, dùng Flyway/Liquibase migrations và không tự override ddl-auto trong test.
+Hibernate auto-DDL is convenient for isolated demo tests. Production requires versioned schema migrations; never deploy `create-drop` to real databases. For production-fidelity integration tests, run Flyway/Liquibase migrations without overriding `ddl-auto`.
 
-### 10.5. Chạy tests trên một DB cô lập
+### 10.5. Run Tests Against an Isolated DB
 
-Các test có thể ghi khóa và chủ động timeout. Không chạy trên DB production, không dùng một row SKU cố định của ứng dụng thật; fixture riêng theo test giúp giảm giao thoa.
+Concurrency tests deliberately take locks and trigger timeouts. Never run against shared or production databases; isolate fixtures per test with unique keys.
 
-### 10.6. Các transaction cần connection riêng
+### 10.6. Concurrent Transactions Need Separate Connections
 
-Hai workers được chạy ở threads khác nhau. Với Spring JPA imperative transactions, mỗi thread tham gia transaction/context tương ứng qua transaction manager/proxy. Connection pool phải đủ connections để:
-- Worker giữ lock;
-- Worker tranh lock;
-- Main thread setup/readback khi cần.
+Worker threads run concurrently in independent transactions. Ensure the connection pool has enough connections for:
+- The lock holder;
+- The lock contender;
+- Main-thread setup and verification reads.
 
-Với pool size=1, test có thể đứng chờ connection pool thay vì thực sự tranh row-level lock; cần tránh kết luận sai.
+With `pool size = 1`, tests wait on connection acquisition rather than true row-level locking, yielding misleading results.
 
-## 11. Integration test thứ nhất: hai người cùng tranh tồn kho
+## 11. Integration Test 1: Two Contending Stock Reservations
 
-Mục tiêu: hai requests mỗi request cần 4 chiếc, available=5. Chỉ **một request** được thành công. Test này kiểm chứng kết quả nghiệp vụ khi chạy đồng thời, nhưng chưa tự chứng minh rằng đúng **PESSIMISTIC_WRITE** (một implementation @Version đúng cũng có thể cho cùng kết quả).
+Goal: two concurrent requests each request 4 units from `available = 5`. Only **one request** may succeed. This proves business correctness under concurrency (though a working `@Version` implementation would pass this test too—tests in Sections 12–13 directly verify blocking lock behavior).
 
-### 11.1. Test dùng ExecutorService và hai latches
+### 11.1. Test Using `ExecutorService` and Two Latches
 
 ~~~java
 @Test
@@ -925,30 +922,29 @@ void concurrentReservationsCannotOversell()
 }
 ~~~
 
-Cần imports java.util.Set, java.util.concurrent.*, JUnit assertions; Spring repositories/service đã inject ở test fixture.
+Import `java.util.Set`, `java.util.concurrent.*`, and JUnit assertions; repositories and services are autowired in the fixture class.
 
-### 11.2. Tại sao dùng ready và start?
+### 11.2. Why Use `ready` and `start` Latches?
 
-- ready đếm khi cả hai worker đã đi tới start gate;
-- start.countDown() cho phép chúng cùng cạnh tranh;
-- Không dùng Thread.sleep(50) để đoán scheduling;
-- Future.get với deadline tránh test treo vô hạn.
+- `ready` confirms both workers are parked right at the starting gate;
+- `start.countDown()` releases both simultaneously to maximize contention;
+- Eliminates flaky `Thread.sleep(50)` guesswork;
+- `Future.get` deadlines prevent tests from hanging forever.
 
-Ngay cả khi khởi động gần nhau, scheduler không bảo đảm SQL xảy ra cùng nanosecond. Test này xác nhận **outcome**, còn test giữ khóa và timeout ở mục sau cung cấp bằng chứng sát hơn về lock behavior.
+Even when launched together, OS thread scheduling does not guarantee both SQL queries hit PostgreSQL at the exact same nanosecond. This test verifies **final business outcomes**, while the lock-holder and timeout tests next probe locking mechanics directly.
 
-### 11.3. Tại sao assert kết quả là một success, một sold-out?
+### 11.3. Why Assert One `SUCCESS` and One `SOLD_OUT`?
 
-Nếu ProductStock.available ban đầu 5 và mỗi request reserve 4:
-- Giao dịch thành công thứ nhất giảm 5 → 1;
-- Giao dịch còn lại lấy lock sau và thấy 1;
-- reserve(4) ném InsufficientStockException;
-- Không tạo oversell.
+Starting from `available=5` with two requests of 4:
+- First transaction drops `5 → 1` and commits;
+- Second acquires the lock afterward, reads `1`, and `reserve(4)` throws `InsufficientStockException`;
+- Zero overselling occurs.
 
-Nếu một request fail bởi lock timeout thay vì sold-out, test này không pass; đó là behavior khác cần policy/test riêng.
+If one request failed from a lock timeout instead of sold-out, this assertion fails—requiring separate timeout policies/tests.
 
-### 11.4. Vì sao không catch mọi RuntimeException như SOLD_OUT?
+### 11.4. Why Never Catch Every `RuntimeException` as `SOLD_OUT`?
 
-Sai:
+Wrong:
 
 ~~~java
 catch (RuntimeException ex) {
@@ -956,21 +952,21 @@ catch (RuntimeException ex) {
 }
 ~~~
 
-Một DataAccessException, connection failure, deadlock hoặc optimistic conflict không phải “hết hàng”. Test sẽ che lỗi thật. Chỉ catch **domain error** InsufficientStockException; mọi lỗi kỹ thuật khác khiến Future.get ném ExecutionException và test fail.
+A `DataAccessException`, broken connection, deadlock, or optimistic conflict is not "out of stock"—catching everything hides real failures. Catch strictly the **domain error** `InsufficientStockException` so technical failures surface via `ExecutionException` and fail the test.
 
-### 11.5. Vì sao đọc lại sau futures hoàn thành?
+### 11.5. Why Read Back After Futures Complete?
 
-Cả hai proxy invocations đã kết thúc, tương ứng transactions đã commit/rollback hoặc lỗi. Readback qua TransactionTemplate tạo một read unit of work mới, không lấy object managed cũ đã cache giá trị available trước commit.
+Both Spring service invocations have committed/rolled back by the time `get()` returns. Reading back through `TransactionTemplate` starts a fresh transaction reading real committed DB state rather than stale cached objects.
 
-### 11.6. Phiên bản cần tránh: test @Transactional
+### 11.6. Anti-Pattern to Avoid: `@Transactional` on the Test
 
-Nếu test method bọc outer transaction, service calls ở worker threads không tự join nó; fixture chưa commit có thể không visible. @Transactional trên test còn có thể làm main-thread readback thấy state khác. Với concurrency test, **không bọc test bằng một outer rollback-only transaction**.
+An outer `@Transactional` on the test method keeps the seeded row uncommitted and invisible to worker threads, and distorts main-thread verification reads. Never wrap concurrency tests in an outer rollback-only transaction.
 
-## 12. Integration test thứ hai: giữ khóa rõ ràng giữa hai transactions
+## 12. Integration Test 2: Explicitly Holding a Lock Between Transactions
 
-Mục tiêu: kiểm chứng transaction A giữ PESSIMISTIC_WRITE lock, transaction B không thể hoàn tất locking reservation trước khi A kết thúc.
+Goal: verify that while transaction A holds `PESSIMISTIC_WRITE`, transaction B cannot complete its locking reservation until A commits and releases the lock.
 
-### 12.1. Helper để đợi latch có deadline
+### 12.1. Latch Wait Helper with Deadline
 
 ~~~java
 private static void awaitLatch(
@@ -992,9 +988,9 @@ private static void awaitLatch(
 }
 ~~~
 
-Khi chạy trong transaction callback, helper có thể ném RuntimeException để transaction rollback nếu gate không được nhả đúng hạn.
+Inside a transaction callback, throwing `RuntimeException` ensures the transaction rolls back if the gate never opens.
 
-### 12.2. Tách hai threads, hai physical transactions
+### 12.2. Coordinating Two Threads and Two Physical Transactions
 
 ~~~java
 @Test
@@ -1038,8 +1034,8 @@ void competingLockingReadWaitsForHolder()
             secondStarted.await(5, TimeUnit.SECONDS)
         );
 
-        // Trong khoảng holder đang giữ row lock,
-        // competitor không được hoàn tất reservation.
+        // While holder keeps the row lock,
+        // competitor must not finish its reservation.
         assertThrows(
             TimeoutException.class,
             () -> competitor.get(
@@ -1070,47 +1066,47 @@ void competingLockingReadWaitsForHolder()
 }
 ~~~
 
-### 12.3. Vì sao holder giữ khóa trong transaction callback?
+### 12.3. Why Keep the Holder Inside a Transaction Callback?
 
-TransactionTemplate mở transaction cho callback:
-- Repository locking query lấy row lock;
-- Signal locked sau khi query hoàn tất;
-- Chờ gate release trong khi transaction vẫn active;
-- reserve(1);
-- Callback kết thúc, TransactionTemplate commit và giải phóng row lock.
+`TransactionTemplate` holds one open transaction across the callback:
+- The locking repository query acquires the row lock;
+- `locked` signals once the lock is held;
+- The holder pauses on `release` while the transaction stays active;
+- `reserve(1)` runs;
+- Callback exit commits and releases the DB lock.
 
-Service ở worker B chạy trong transaction của nó, phải chờ row lock holder trước khi đọc–sửa.
+Worker B runs in its own transaction and must wait behind the holder before completing its read–modify–write.
 
-### 12.4. Giới hạn của assertTimeout ở test blocking
+### 12.4. Caveats on the `200ms` Timeout Assertion
 
-Điều kiện competitor không hoàn tất trong 200ms có thể bị ảnh hưởng bởi scheduler, startup hoặc connection pool. **Đây là test integration bổ sung**, không phải phép chứng minh tuyệt đối rằng B đã chạm chính xác SQL lock khi time window hết. Kiểm thử timeout PostgreSQL ở mục kế tiếp cho tín hiệu trực tiếp hơn về tranh chấp row lock.
+Observing that `competitor` didn't finish within 200ms can still be affected by thread startup or pool delays. Treat this as a **complementary check** rather than definitive proof that B blocked specifically on the SQL row lock. The PostgreSQL `lock_timeout` test next provides direct database-level proof of lock contention.
 
-Có thể tăng độ tin cậy bằng:
-- Một instrumentation hook ngay trước locking repository query;
-- JDBC proxy/DB wait event observation;
-- Bảo đảm connection pool đủ;
-- Có real PostgreSQL fixture;
-- Chạy nhiều iterations/metrics.
+Strengthen lock observability further with:
+- Instrumentation hooks right before the locking repository call;
+- JDBC proxies or DB wait-event queries;
+- Adequate pool sizing;
+- Real PostgreSQL fixtures;
+- Repeated stress iterations.
 
-Không xây test chỉ dựa vào Thread.sleep và thời điểm CPU scheduling.
+Never build synchronization solely out of `Thread.sleep`.
 
-### 12.5. Kiểm tra final remaining=3
+### 12.5. Verifying Final `remaining = 3`
 
-Available=5, holder reserve 1 → 4; competitor reserve 1 sau holder → 3. Nếu competitor làm việc trên stale snapshot không có concurrency guard, test có thể phát hiện giá trị cuối sai hoặc conflicts bất thường.
+Starting at 5: holder reserves 1 → 4; competitor runs after holder and reserves 1 → 3. If the competitor operated on a stale unguarded snapshot, wrong final totals or silent conflicts would surface.
 
-### 12.6. Test cần chống treo khi assertion thất bại
+### 12.6. Preventing Test Hangs When Assertions Fail
 
-finally luôn release.countDown, để holder không giữ DB lock vô hạn nếu assert trước đó lỗi. executor.shutdownNow được dùng sau attempt; khi môi trường test chậm hoặc lock timeout không đúng, futures deadlines giúp báo lỗi thay vì test treo mãi.
+Always trigger `release.countDown()` in `finally` so the holder releases its DB lock even if an earlier assertion fails, paired with `executor.shutdownNow()` and bounded `Future.get` deadlines.
 
-## 13. Integration test thứ ba: lock timeout thật trên PostgreSQL
+## 13. Integration Test 3: Real Lock Timeouts on PostgreSQL
 
-Một bài test quan trọng hơn kiểm tra “Future vẫn chưa hoàn tất” là yêu cầu database **thử lấy khóa nhưng phải báo timeout** khi row đang do transaction khác giữ.
+Even stronger than checking "Future hasn't completed yet" is instructing the database to **attempt lock acquisition and abort via timeout** when another transaction holds the row.
 
-### 13.1. PostgreSQL hỗ trợ lock_timeout
+### 13.1. PostgreSQL `lock_timeout`
 
-Trong PostgreSQL, setting **lock_timeout** giới hạn thời gian một statement chờ để lấy lock. Có thể đặt giá trị **LOCAL** trong transaction để tránh ảnh hưởng những transactions khác dùng chung connection pool.
+In PostgreSQL, `lock_timeout` caps how long a statement waits for a lock. Set it **`LOCAL`ly inside the transaction** so pooled connections never carry the setting into unrelated transactions.
 
-Ví dụ SQL:
+SQL example:
 
 ~~~sql
 BEGIN;
@@ -1125,20 +1121,20 @@ FOR UPDATE;
 COMMIT;
 ~~~
 
-Tham số true của set_config yêu cầu phạm vi local theo transaction. Nếu row đang bị một transaction khác khóa và thời gian chờ vượt 250ms, PostgreSQL thường phát lỗi lock unavailable/lock timeout; statement thất bại và transaction cần rollback.
+Passing `true` to `set_config` scopes it to the current transaction. If another transaction holds the row beyond 250ms, PostgreSQL throws a lock-unavailable / lock-timeout error; the statement aborts and the transaction must roll back.
 
-**Đây là PostgreSQL-specific behavior**, không phải JPA chuẩn. MySQL, SQL Server, Oracle có cú pháp timeout/locking và semantics riêng.
+**This is PostgreSQL-specific**, not standard JPA. MySQL, SQL Server, and Oracle use distinct lock timeout syntax and semantics.
 
-### 13.2. Test dùng EntityManager đã bind vào transaction hiện tại
+### 13.2. Test Using the Transaction-Bound `EntityManager`
 
-Thêm fixture vào class test:
+Inject into the test class:
 
 ~~~java
 @PersistenceContext
 EntityManager em;
 ~~~
 
-Test:
+Test method:
 
 ~~~java
 @Test
@@ -1183,8 +1179,8 @@ void lockAttemptTimesOutWhenRowIsHeld()
                     """
                 ).getSingleResult();
 
-                // Transaction B phải lấy khóa xung đột
-                // với transaction A đang giữ.
+                // Transaction B tries to lock the exact row
+                // currently held by Transaction A.
                 repository.lockByIdAndTenant(
                     stockId, "tenant-a"
                 ).orElseThrow();
@@ -1201,39 +1197,35 @@ void lockAttemptTimesOutWhenRowIsHeld()
 }
 ~~~
 
-Thêm imports:
-- jakarta.persistence.EntityManager;
-- jakarta.persistence.PersistenceContext;
-- java.util.concurrent.*;
-- JUnit assertions.
+Add imports for `jakarta.persistence.EntityManager`, `jakarta.persistence.PersistenceContext`, `java.util.concurrent.*`, and JUnit assertions.
 
-### 13.3. Vì sao tx.executeWithoutResult trong main thread?
+### 13.3. Why Run `tx.executeWithoutResult` on the Main Thread?
 
-Holder được chạy trong worker thread, đang giữ khóa transaction A. Main test thread mở một transaction B bằng TransactionTemplate, đặt PostgreSQL lock_timeout local trên **connection của transaction B**, rồi gọi locking repository query trong cùng transaction đó.
+The background worker holds transaction A's row lock. The main thread starts transaction B via `TransactionTemplate`, sets PostgreSQL's local `lock_timeout` on **transaction B's connection**, and invokes the locking query inside the same transaction.
 
-Khi timeout:
-- Statement của B thất bại;
-- JPA/Spring có thể bọc exception qua nhiều tầng;
-- TransactionTemplate rollback B;
-- Holder A chỉ giải phóng khóa sau releaseHolder;
-- finally không để A giữ khóa vô hạn.
+When timeout hits:
+- B's statement fails;
+- JPA/Spring wraps the driver exception;
+- `TransactionTemplate` rolls back B;
+- Holder A holds the lock until `releaseHolder` fires;
+- `finally` guarantees clean release.
 
-### 13.4. Tại sao chỉ assert RuntimeException ở ví dụ cơ bản?
+### 13.4. Why Assert `RuntimeException` in the Basic Example?
 
-Các wrappers khác nhau theo Hibernate/Spring versions:
-- JPA LockTimeoutException;
-- JPA PessimisticLockException;
-- org.springframework.dao.CannotAcquireLockException;
-- org.springframework.dao.PessimisticLockingFailureException;
-- Exception khác chứa JDBC driver cause.
+Exception wrappers vary across Hibernate and Spring versions:
+- JPA `LockTimeoutException`;
+- JPA `PessimisticLockException`;
+- `org.springframework.dao.CannotAcquireLockException`;
+- `org.springframework.dao.PessimisticLockingFailureException`;
+- Other wrappers carrying the JDBC driver cause.
 
-Nếu cần khẳng định chính xác **PostgreSQL SQLSTATE 55P03**, hãy unwrap cause chain đến SQLException hoặc instrument JDBC layer. Cần lưu ý một số lỗi PostgreSQL khác cũng dùng SQLSTATE lock-not-available category tùy statement; test nên kết hợp tình huống holder đang giữ lock và trace tương ứng.
+To assert **PostgreSQL `SQLSTATE 55P03`** explicitly, unwrap the cause chain to `SQLException` or instrument JDBC. Note that other PostgreSQL lock-not-available scenarios share SQLState codes depending on statement, so combine assertions with an active lock-holder fixture.
 
-**Không catch mọi RuntimeException như dấu hiệu đã đúng behavior** ở production. Đây là test rút gọn minh họa; một test mạnh hơn nên kiểm tra SQLState/error category cụ thể và đo lock wait theo DB.
+**Never accept arbitrary `RuntimeException`s in production code.** This snippet is condensed; stronger tests assert the specific SQLState/exception category and lock-wait state.
 
-### 13.5. Không dựa vào JPA timeout hint như một guarantee tuyệt đối
+### 13.5. Don't Rely on the JPA Lock Timeout Hint as an Absolute Guarantee
 
-JPA có standard hint **jakarta.persistence.lock.timeout**, thường biểu diễn timeout bằng milliseconds. Ví dụ:
+JPA defines the hint **`jakarta.persistence.lock.timeout`** in milliseconds:
 
 ~~~java
 Map<String, Object> hints = Map.of(
@@ -1248,50 +1240,50 @@ StockItem stock = em.find(
 );
 ~~~
 
-Nhưng hint support và cách provider/dialect chuyển thành SQL có thể khác nhau; một số hints có thể bị bỏ qua khi DB không hỗ trợ cơ chế tương ứng. **Không suy ra** cứ đặt 250 là mọi driver/DB bảo đảm chính xác 250ms.
+However, provider/dialect translation varies, and drivers or databases may ignore hints they do not natively support. **Never assume** setting `250` guarantees an exact 250ms timeout everywhere.
 
-Với PostgreSQL integration test cần timeout có thể dự đoán, đặt **SET LOCAL lock_timeout** trong transaction giúp ràng buộc vào backend cụ thể, đồng thời đánh dấu sự phụ thuộc rõ ràng.
+When PostgreSQL integration tests need deterministic lock timeouts, `SET LOCAL lock_timeout` binds directly to PostgreSQL behavior while documenting the backend dependency explicitly.
 
-### 13.6. Phân biệt các loại timeout
+### 13.6. Distinguishing Timeout Types
 
-| Timeout | Nơi phát sinh | Điều nó giới hạn |
+| Timeout | Where It Fires | What It Bounds |
 |---|---|---|
-| lock_timeout | PostgreSQL | Thời gian statement chờ lock |
-| statement_timeout | PostgreSQL | Tổng thời gian chạy statement |
-| query timeout hint | JPA/provider/driver | Thời gian thực thi query tùy hỗ trợ |
-| transaction timeout | Spring/JTA | Thời gian unit of work tùy manager |
-| connection acquisition timeout | Connection pool | Chờ lấy connection |
-| socket/network timeout | JDBC driver/network | Network operations |
+| `lock_timeout` | PostgreSQL | Time a statement waits to acquire a lock |
+| `statement_timeout` | PostgreSQL | Total execution duration of a statement |
+| Query timeout hint | JPA / provider / driver | Query runtime (support varies) |
+| Transaction timeout | Spring / JTA | Overall unit-of-work lifetime per manager |
+| Connection acquisition timeout | Connection pool | Waiting for a free pool connection |
+| Socket / network timeout | JDBC driver / network | Network I/O operations |
 
-Nếu pool chỉ có một connection, transaction B có thể chờ pool timeout thay vì chờ **row lock**, và test sẽ thất bại vì lý do khác. Một benchmark/test phải xác định nguồn timeout.
+With `pool size = 1`, B waits on the pool timeout rather than the **row lock** and fails for an entirely different reason. Always isolate which timeout fired.
 
-### 13.7. Có cần test transaction A vẫn commit sau khi B timeout?
+### 13.7. Should You Also Assert Transaction A Commits Cleanly After B Times Out?
 
-Có thể thêm:
-1. Holder A reserve(1);
-2. B timeout trong lúc A giữ lock;
+Yes—extend the scenario:
+1. Holder A calls `reserve(1)`;
+2. B times out while A holds the lock;
 3. Release A;
-4. Assert A commit thành công;
-5. Read available=4;
-6. Assert B không ghi gì.
+4. Assert A commits cleanly;
+5. Read `available = 4`;
+6. Assert B wrote nothing.
 
-Cần chắc chắn B rollback và không làm hỏng A; hai transactions độc lập không tự ảnh hưởng rollback state của nhau.
+This confirms B's rollback never corrupted A's independent transaction.
 
-## 14. LockTimeoutException và PessimisticLockException
+## 14. `LockTimeoutException` vs. `PessimisticLockException`
 
-### 14.1. JPA phân biệt phạm vi rollback do lỗi lock
+### 14.1. JPA Distinguishes Lock Rollback Scope
 
-Các exception JPA thường gặp:
-- **LockTimeoutException:** một tình huống không lấy được lock nhưng chỉ statement-level rollback theo contract mà provider báo;
-- **PessimisticLockException:** tình huống lock failure dẫn tới transaction-level rollback;
-- PersistenceException hoặc wrapper provider khác;
-- Spring DataAccessException đã được dịch từ provider/driver exception.
+Common JPA exceptions:
+- **`LockTimeoutException`:** lock acquisition failed with statement-level rollback per provider contract;
+- **`PessimisticLockException`:** lock failure triggering transaction-level rollback;
+- Generic `PersistenceException` or provider wrappers;
+- Spring `DataAccessException` subclasses translated from driver errors.
 
-Không suy rằng **mọi PostgreSQL lock_timeout** sẽ xuất hiện nguyên dạng LockTimeoutException; backend SQL statement failure có thể làm cả DB transaction aborted, tùy đường thực thi và provider.
+Never assume **every PostgreSQL `lock_timeout`** arrives unwrapped as `LockTimeoutException`; a failing backend statement frequently aborts the entire DB transaction depending on provider and execution path.
 
-### 14.2. Sau lock failure, an toàn nhất là kết thúc transaction
+### 14.2. Always Terminate the Transaction After Any Lock Failure
 
-Trong một use case Spring:
+In a Spring service:
 
 ~~~java
 @Transactional
@@ -1307,50 +1299,50 @@ public ReservationResult reserve(...) {
 }
 ~~~
 
-Nếu locking query ném exception:
-- Để exception propagate khỏi transactional entrypoint;
-- Rollback theo rule phù hợp;
-- Không tiếp tục ghi những entities khác trong transaction đang có lỗi;
-- Nếu retry, bắt đầu transaction và persistence context **mới**.
+If the locking query throws:
+- Let the exception propagate out of the `@Transactional` entrypoint;
+- Allow the transaction to roll back completely;
+- Never keep writing other entities inside the faulted transaction;
+- If retrying, start a **fresh transaction and persistence context**.
 
-### 14.3. Đừng trả “hết hàng” khi thực chất là lock timeout
+### 14.3. Never Report "Out of Stock" for a Lock Timeout
 
-“Hết hàng” nghĩa stock đã được đọc và domain xác nhận available không đủ. “Không lấy được khóa” nghĩa hệ thống **chưa quyết định** có đủ hàng hay không do contention/timeout.
+"Out of stock" means stock was read and verified insufficient. "Could not acquire lock" means the system **never checked inventory** due to contention/timeout.
 
-API có thể trả:
-- BUSINESS: INSUFFICIENT_STOCK khi kiểm tra domain fail;
-- RETRYABLE: STOCK_BUSY / LOCK_CONFLICT khi lock timeout;
-- TRANSIENT_TRANSACTION_FAILURE khi deadlock/serialization failure;
-- GENERIC_FAILURE khi không xác định.
+Distinguish error codes cleanly:
+- Business: `INSUFFICIENT_STOCK` on failed domain validation;
+- Retryable: `STOCK_BUSY` / `LOCK_CONFLICT` on lock timeout;
+- `TRANSIENT_TRANSACTION_FAILURE` on deadlocks or serialization failures;
+- `GENERIC_FAILURE` for unexpected errors.
 
-HTTP mapping tùy contract; đừng tiết lộ SQL/tenant/stack trace vào public response.
+Map appropriately to HTTP statuses without leaking SQL, internal tenant IDs, or stack traces.
 
-### 14.4. Không retry vô hạn
+### 14.4. Never Retry Indefinitely
 
-Một lock conflict có thể là transient, nhưng:
-- Retry đồng loạt tạo thundering herd;
-- Giữ connections lâu;
-- Tạo deadlock khác;
-- Gây starvation cho business requests;
-- Ngăn không cho phép hủy job.
+Lock contention is often transient, yet unlimited retries:
+- Trigger synchronized thundering herds;
+- Starve connection pools;
+- Provoke fresh deadlocks;
+- Starve legitimate traffic;
+- Block graceful cancellation.
 
-Dùng **bounded retry**, backoff có jitter và global deadline phù hợp. Mỗi retry phải chứa trọn **business unit of work** trên transaction mới, không chỉ retry một JDBC statement lẻ.
+Use **bounded retries**, jittered backoff, and an overall deadline—re-executing the entire **business unit of work** in a fresh transaction rather than retrying a lone JDBC statement.
 
-### 14.5. Những lỗi không nên retry như lock timeout
+### 14.5. Errors You Must Never Retry as Lock Timeouts
 
-- Quantity âm;
-- SKU không tồn tại;
-- Tenant không được phép;
-- Sản phẩm đã ngừng bán theo business rule;
-- UNIQUE key mismatch của idempotency;
-- FK/schema migration mismatch;
-- Serialization payload invalid.
+- Negative quantities;
+- Non-existent SKUs;
+- Unauthorized tenants;
+- Discontinued products;
+- Idempotency `UNIQUE` key mismatches;
+- FK/schema errors;
+- Malformed serialization payloads.
 
-Phân loại errors tránh biến request sai thành truy vấn chờ DB kéo dài.
+Classifying failures early prevents bad requests from hammering the database with futile retries.
 
-## 15. NOWAIT: không muốn xếp hàng chờ khóa
+## 15. `NOWAIT`: Failing Fast Instead of Queuing
 
-Một số nghiệp vụ yêu cầu phản hồi nhanh rằng “tài nguyên đang được xử lý” thay vì chờ hàng giây.
+Some workflows prefer telling the user immediately "item is currently busy" rather than blocking for seconds.
 
 PostgreSQL:
 
@@ -1362,27 +1354,27 @@ FROM stock_items
 WHERE id = :id
 FOR UPDATE NOWAIT;
 
--- Nếu row bị khóa xung đột,
--- câu SELECT trả lỗi ngay.
+-- If the row is already locked by another transaction,
+-- SELECT fails immediately.
 COMMIT;
 ~~~
 
-### 15.1. NOWAIT dùng khi nào?
+### 15.1. When to Use `NOWAIT`?
 
-- Người dùng chọn một tài nguyên hiếm và UI cần phản hồi nhanh;
-- Một control-plane operation có deadline ngắn;
-- Job xử lý task có thể retry sau;
-- Một thao tác mà chờ làm giảm trải nghiệm hoặc tốn pool connections.
+- A user picks a scarce item and the UI wants instant feedback;
+- Control-plane operations with tight deadlines;
+- Background workers that can defer and retry later;
+- Paths where blocking risks exhausting connection pools.
 
-### 15.2. NOWAIT không thay domain validation
+### 15.2. `NOWAIT` Does Not Replace Domain Validation
 
-Sau khi có lock, vẫn cần kiểm tra available/ownership/business status. Không phải chỉ vì NOWAIT thành công thì reservation chắc chắn hợp lệ.
+After acquiring the lock, still check available stock, tenant ownership, and item status. Acquiring `NOWAIT` does not mean inventory suffices.
 
-### 15.3. JPA portability
+### 15.3. JPA Portability
 
-Một số Hibernate versions/dialects chuyển lock timeout hint giá trị 0 thành NOWAIT, nhưng không phải guarantee chung cho mọi JPA provider và DB. Nếu hệ thống dựa vào NOWAIT, dùng API/provider dialect đã được test, hoặc native SQL được encapsulate trong repository adapter.
+Some Hibernate versions/dialects translate a lock timeout hint of `0` into `NOWAIT`, yet this is not universally guaranteed across all JPA providers and databases. When depending on `NOWAIT`, test your exact provider dialect or encapsulate native SQL cleanly in a repository adapter.
 
-### 15.4. Native SQL vẫn cần transaction
+### 15.4. Native SQL Still Requires a Transaction
 
 ~~~java
 em.createNativeQuery(
@@ -1397,15 +1389,15 @@ em.createNativeQuery(
 .getResultList();
 ~~~
 
-Một native SQL query khóa row bên trong active transaction; nếu nó chỉ tồn tại trong repository method rồi transaction commit trước khi domain update, bảo vệ vẫn không đủ.
+The row lock holds only for the active transaction; if a repository method commits immediately before the service mutates state, protection disappears.
 
-### 15.5. Behavior khi không tìm thấy row
+### 15.5. Missing Rows vs. Locked Rows
 
-Không tìm thấy row không giống NOWAIT conflict. Query trả empty result nếu không có row thỏa predicate; nếu row đang bị khóa, NOWAIT báo lỗi. Mapping HTTP/business statuses cần phân biệt hai trường hợp.
+An absent row is not a `NOWAIT` conflict. If no row matches the predicate, the query returns an empty list; if a matching row is locked, `NOWAIT` throws immediately. Distinguish both cleanly in business and HTTP mappings.
 
-## 16. SKIP LOCKED: chọn tài nguyên khác thay vì chờ
+## 16. `SKIP LOCKED`: Claiming Available Work Instead of Waiting
 
-Một use case khác: nhiều workers chọn các tasks chưa xử lý từ cùng bảng, không nhất thiết yêu cầu đúng một stock ID duy nhất.
+Another common pattern: multiple workers pull pending tasks from a table without caring which specific row they claim.
 
 PostgreSQL:
 
@@ -1418,30 +1410,30 @@ FOR UPDATE SKIP LOCKED
 LIMIT 20;
 ~~~
 
-Nếu một row đang bị transaction khác khóa, query có thể **bỏ qua row đó** và nhận rows khác đang sẵn sàng.
+Rows currently locked by competing transactions are **skipped** so workers immediately grab unlocked pending rows.
 
-### 16.1. SKIP LOCKED phù hợp với queue-like workloads
+### 16.1. `SKIP LOCKED` Fits Queue-Like Workloads
 
-- Nhiều workers claim pending tasks;
-- Có nhiều tasks thay thế được;
-- Không cần đợi đúng một row;
-- Work item được đánh dấu claimed/processing trong transaction;
-- Có lease/timeout/reclaim policy cho worker crash.
+- Multiple workers claiming pending tasks;
+- Tasks are interchangeable for processing;
+- No requirement to wait on one specific row;
+- Claimed items are marked `CLAIMED`/`PROCESSING` inside the same transaction;
+- Leases, timeouts, and reclaim policies recover from worker crashes.
 
-### 16.2. Không áp SKIP LOCKED bừa vào order cùng stock ID
+### 16.2. Never Use `SKIP LOCKED` to Fulfill Exact-SKU Orders
 
-Khách muốn mua StockItem#101. Nếu row đang bị khóa và query SKIP LOCKED trả empty, không được tự suy “hết hàng” hoặc chọn một stock row của tenant/SKU khác. Với exact resource, chờ/NOWAIT/atomic SQL thường diễn đạt business semantics tốt hơn.
+A customer buying `StockItem#101` cannot accept getting skipped with empty results reported as "out of stock" or silently swapped to another tenant/SKU. Use blocking locks, `NOWAIT`, or atomic SQL for specific inventory items.
 
-### 16.3. Fairness và starvation
+### 16.3. Fairness and Starvation
 
-SKIP LOCKED không cam kết thứ tự công bằng tuyệt đối. Một row liên tục bị khóa có thể bị skip nhiều lần; job worker cần:
-- Retry/backoff;
-- Stale lease recovery;
-- Monitoring pending age;
-- Work prioritization;
-- Dead-letter/quarantine policies.
+`SKIP LOCKED` makes zero fairness guarantees. A hot or repeatedly locked row can be skipped indefinitely; job runners need:
+- Backoff and retries;
+- Stale-lease recovery;
+- Pending-age monitoring;
+- Priority rules;
+- Dead-letter / quarantine queues.
 
-### 16.4. Native query cho queue claim
+### 16.4. Native Query for Queue Claiming
 
 ~~~java
 List<Number> ids = em.createNativeQuery(
@@ -1458,44 +1450,44 @@ List<Number> ids = em.createNativeQuery(
 .getResultList();
 ~~~
 
-Kết quả native query scalar ID có thể trả kiểu Number/BigInteger/Long tùy provider/driver; cần map cẩn thận. Trong cùng transaction, update job status thành CLAIMED rồi commit trước khi worker xử lý external work lâu dài.
+Scalar native query IDs may map to `Number`/`BigInteger`/`Long` depending on driver/provider; convert safely. Update claimed job rows to `CLAIMED` and commit before starting long-running worker processing.
 
-### 16.5. Lock không phải distributed lease
+### 16.5. Row Locks Are Not Distributed Leases
 
-Database row lock giải phóng khi transaction kết thúc. Nếu worker cần xử lý 10 phút ngoài transaction, không nên giữ row lock cả 10 phút. Thay bằng **claim record/leaseUntil/status** được commit nhanh; lease recovery và idempotent processing giải quyết worker crash.
+Database row locks vanish when the claiming transaction commits. Never hold DB row locks across 10-minute external tasks—commit a lightweight `CLAIMED` state with `lease_until`, and handle crashed workers via lease expiration and idempotent processing.
 
-### 16.6. JPA/Hibernate hints cho SKIP LOCKED
+### 16.6. JPA/Hibernate Hints for `SKIP LOCKED`
 
-Một số provider có constants hoặc lock timeout convention tương ứng SKIP LOCKED, nhưng đó là provider-specific; không coi một numeric hint như -2 là contract phổ quát của Jakarta Persistence. Cần inspect generated SQL và chạy integration tests trên target database.
+Some providers recognize special lock-timeout constants (such as `-2`) as `SKIP LOCKED`, yet those conventions are strictly provider-specific rather than portable Jakarta Persistence contracts. Inspect generated SQL and test against your target database.
 
-## 17. Deadlock: khi hai transactions khóa tài nguyên theo thứ tự khác nhau
+## 17. Deadlocks: Two Transactions Locking Resources in Opposite Order
 
-Khóa bi quan giảm một loại race, nhưng có thể gây **deadlock** nếu nhiều transactions cùng cần nhiều rows và lấy khóa theo thứ tự xung đột.
+Pessimistic locking prevents lost updates, yet introduces **deadlocks** when transactions acquire multiple row locks in conflicting orders.
 
-### 17.1. Sơ đồ deadlock hai rows
+### 17.1. Two-Row Deadlock Diagram
 
 ~~~text
 T1                                  T2
 ----------------------------------  ----------------------------------
 BEGIN                               BEGIN
 LOCK Stock#A ✓                      LOCK Stock#B ✓
-LOCK Stock#B → chờ T2              LOCK Stock#A → chờ T1
+LOCK Stock#B → waits for T2         LOCK Stock#A → waits for T1
 
 Wait-for graph:
 T1 ──waits for B held by──> T2
 T2 ──waits for A held by──> T1
 
-Database phát hiện deadlock và hủy một transaction.
+Database detects the cycle and aborts one victim transaction.
 ~~~
 
-Trong PostgreSQL, deadlock detection có thể xảy ra sau một khoảng delay; lỗi thường dẫn tới rollback transaction nạn nhân. Transaction còn lại có thể tiếp tục khi lock được giải phóng.
+PostgreSQL runs deadlock detection after a brief interval and rolls back one victim transaction so the other can proceed once locks release.
 
-### 17.2. Quy tắc quan trọng: khóa theo thứ tự ổn định
+### 17.2. Golden Rule: Always Lock in Deterministic Order
 
-Nếu một giao dịch cần cập nhật nhiều StockItems, hãy định nghĩa một thứ tự, ví dụ:
-- Sort theo primary key tăng dần;
-- Hoặc theo tenantId + stockId ổn định;
-- Mọi code paths cùng tuân thủ cùng thứ tự.
+When one transaction updates multiple `StockItem` rows, enforce a global lock order across all code paths:
+- Ascending primary key;
+- Or deterministic `tenantId + stockId`;
+- Followed consistently everywhere.
 
 ~~~java
 List<Long> orderedIds = stockIds.stream()
@@ -1512,11 +1504,11 @@ for (Long stockId : orderedIds) {
 }
 ~~~
 
-Phần reserveAccordingToRequest đại diện logic business map stockId→quantity. Lấy lock theo sorted IDs giảm nguy cơ deadlock do thứ tự trái chiều, nhưng **không bảo đảm loại bỏ mọi deadlock**: database còn locks trên indexes, foreign keys, other rows hoặc triggers.
+`reserveAccordingToRequest` maps each `stockId` to its requested quantity. Locking in ascending ID order prevents opposite-order lock cycles, though it **cannot eliminate every possible deadlock** (databases still take index, foreign-key, trigger, or multi-table locks).
 
-### 17.3. Một query IN và ORDER BY có đủ không?
+### 17.3. Is a Single `IN` Query with `ORDER BY` Enough?
 
-Một query:
+A query like:
 
 ~~~java
 @Lock(LockModeType.PESSIMISTIC_WRITE)
@@ -1531,36 +1523,36 @@ List<StockItem> lockAll(
 );
 ~~~
 
-có thể giúp cố định result order, nhưng **result ordering không luôn là bảo đảm tuyệt đối về thứ tự physical lock acquisition** trên mọi DB/query plan. Nếu correctness/deadlock policy phụ thuộc strict order, cần kiểm tra SQL execution behavior và có thể lock từng row theo thứ tự đã sort trong một transaction.
+orders the returned list, yet **result `ORDER BY` does not universally guarantee physical row-lock acquisition order** across every DBMS execution plan. When strict lock ordering is critical, inspect query plans or lock sorted IDs sequentially inside one transaction.
 
-### 17.4. Nếu deadlock vẫn xảy ra
+### 17.4. Handling Deadlocks When They Happen
 
-Không thể chỉ “thử lại câu SELECT” sau khi database đã abort transaction. Cần:
-1. Rollback transaction nạn nhân;
-2. Bỏ persistence context đã lỗi;
-3. Backoff với jitter;
-4. Mở transaction mới;
-5. Đọc state mới;
-6. Chạy lại toàn business operation nếu idempotent và deadline cho phép.
+You cannot merely "re-run the SELECT" inside a transaction aborted by the database:
+1. Roll back the victim transaction;
+2. Discard the faulted persistence context;
+3. Back off with jitter outside any transaction;
+4. Open a fresh transaction;
+5. Reload fresh state;
+6. Re-run the whole operation if idempotent and within deadline.
 
-### 17.5. PostgreSQL SQLSTATE
+### 17.5. PostgreSQL SQLState Codes
 
-Deadlock trong PostgreSQL thường có SQLSTATE **40P01**, khác với lock-not-available **55P03**. Serialization failure thường **40001**. Spring/provider có thể bọc errors; khi phân loại retry, unwrap SQLState một cách thận trọng ở infrastructure boundary.
+Deadlocks in PostgreSQL report SQLState **`40P01`**, distinct from lock-not-available **`55P03`** and serialization failure **`40001`**. Spring/providers wrap these errors; unwrap SQLState carefully at the infrastructure boundary when classifying retryable failures.
 
-Không gửi SQLState hoặc raw SQL lên public API nếu không cần.
+Never leak raw SQLState codes or SQL queries to public API responses.
 
-## 18. Thực hành mô phỏng deadlock có kiểm soát
+## 18. Practice: Controlled Deadlock Simulation
 
-Bài test deadlock cần:
-- Hai rows đã commit;
-- Hai workers, mỗi worker một transaction;
-- Worker A khóa A trước, B khóa B trước;
-- Một barrier bảo đảm cả hai đã giữ khóa đầu tiên;
-- Mỗi worker thử khóa row còn lại;
-- Database giải quyết deadlock bằng việc fail một transaction;
-- finally giải phóng threads/resources.
+A deadlock test requires:
+- Two committed rows;
+- Two workers, each owning a transaction;
+- Worker A locks row A first; Worker B locks row B first;
+- A barrier ensuring both hold their first locks simultaneously;
+- Both then attempt to lock the other row;
+- Database breaks the cycle by aborting one transaction;
+- `finally` cleans up threads and connections.
 
-### 18.1. Khung test
+### 18.1. Test Skeleton
 
 ~~~java
 @Test
@@ -1616,9 +1608,9 @@ void oppositeLockOrderCanDeadlock()
         String ra = fa.get(15, TimeUnit.SECONDS);
         String rb = fb.get(15, TimeUnit.SECONDS);
 
-        // Ít nhất một transaction thường sẽ nhận
-        // lỗi tranh chấp/deadlock khi cả hai đã giữ
-        // một row khác nhau và cùng yêu cầu row còn lại.
+        // At least one transaction typically fails with a
+        // contention/deadlock error once both hold one row
+        // and request the other.
         assertTrue(
             ra.startsWith("ERROR:")
                 || rb.startsWith("ERROR:")
@@ -1630,7 +1622,7 @@ void oppositeLockOrderCanDeadlock()
 }
 ~~~
 
-### 18.2. Helper attemptTwoLocks
+### 18.2. `attemptTwoLocks` Helper
 
 ~~~java
 private String attemptTwoLocks(
@@ -1662,33 +1654,33 @@ private String attemptTwoLocks(
 }
 ~~~
 
-**Giải thích:** Vì cả A và B đã giữ khóa row đầu tiên trước khi gate mở, mỗi transaction cố lấy row bị transaction còn lại giữ. Đây là một cách tái hiện vòng chờ, thay vì trông vào Thread.sleep.
+**Explanation:** Because both A and B hold their first row before opening `allowSecondLock`, each attempts to lock the row already held by its peer—reproducing the wait-for cycle deterministically without `Thread.sleep`.
 
-**Giới hạn:** Test trên môi trường/DB được cấu hình đúng vẫn có thể fail bởi lock timeout, query deadline hoặc scheduling hạ tầng. Với một deadlock-specific regression, phải unwrap và assert **SQLSTATE 40P01** của transaction nạn nhân; ở đây test minh họa cấu trúc đồng bộ để học. Không sử dụng test này như benchmark throughput hoặc chạy trên DB chung.
+**Limitations:** Even on properly configured databases, tests can still trip over lock timeouts, query deadlines, or CI timing. For strict deadlock regression testing, unwrap and assert **`SQLSTATE 40P01`** on the victim; this example focuses on the coordination pattern. Never use this as a throughput benchmark or run it against shared DBs.
 
-### 18.3. Vì sao không nuốt lỗi và commit tiếp?
+### 18.3. Why Avoid Swallowing Errors Inside the Callback?
 
-Helper trả error string **sau khi TransactionTemplate đã thoát và rollback** vì exception. Nó không catch exception bên trong transaction callback rồi tiếp tục ghi state không xác định.
+The helper catches the exception **outside `tx.executeWithoutResult`** only after `TransactionTemplate` has already exited and rolled back—never swallowing errors inside the callback to continue committing partial writes.
 
-### 18.4. Giảm deadlock bằng chính sách sort
+### 18.4. Preventing Deadlocks with Sort Policies
 
-Một biến thể:
-- A và B đều sort [stockA, stockB] theo ID;
-- Cả hai xin khóa thấp nhất trước;
-- Một worker chờ worker còn lại ngay từ khóa đầu;
-- Không thể tạo đúng vòng chờ hai khóa như ví dụ trái thứ tự.
+Variant:
+- Both A and B sort `[stockA, stockB]` by ID;
+- Both request the lower ID first;
+- One worker immediately blocks waiting on the other's first lock;
+- No circular wait cycle can form as in the opposite-order run.
 
-Cần integration test riêng cho algorithm sort nếu nó là contract quan trọng.
+Write dedicated regression tests for lock-sorting utilities if your invariants rely on them.
 
-### 18.5. Không dùng deadlock như cách phân phối tải
+### 18.5. Never Use Deadlock Detection as a Load-Balancing Mechanism
 
-Deadlock detection là cơ chế bảo vệ database, không phải queue scheduler. Nếu hệ thống thường xuyên deadlock, giảm contention, thứ tự locks, transaction durations hoặc redesign business state, thay vì chỉ tăng số retries.
+Deadlock detection is a safety net, not a scheduler. If deadlocks happen frequently, fix lock ordering, lower contention, shorten transactions, or adjust aggregate design instead of cranking retry counts up.
 
-## 19. Rollback khi đã khóa và sửa managed entity
+## 19. Rollback After Locking and Mutating a Managed Entity
 
-### 19.1. Flush không phải commit
+### 19.1. Flush Is Not Commit
 
-Trong transaction:
+Inside a transaction:
 
 ~~~java
 StockItem stock = repository
@@ -1702,9 +1694,9 @@ entityManager.flush();
 throw new IllegalStateException("simulate failure");
 ~~~
 
-Nếu exception khiến transaction rollback thành công, available ở database phải trở lại giá trị trước transaction dù SQL UPDATE đã được gửi tại flush.
+When the exception triggers rollback, database `available` reverts to its pre-transaction value even though SQL `UPDATE` ran during `flush()`.
 
-### 19.2. Test rollback sau flush
+### 19.2. Test Rollback After Flush
 
 ~~~java
 @Test
@@ -1745,40 +1737,40 @@ void rollbackAfterFlushRestoresStock() {
 }
 ~~~
 
-em là Spring-managed EntityManager proxy được inject với @PersistenceContext, bind vào transaction của TransactionTemplate. Test này phải dùng **transaction mới** để đọc sau rollback, không kiểm tra object managed cũ còn trong memory.
+`em` is the Spring-managed `EntityManager` proxy bound to `TransactionTemplate`'s transaction. Read back using a **fresh transaction** afterward rather than inspecting a stale in-memory managed entity.
 
-### 19.3. Khóa được giải phóng khi rollback
+### 19.3. Locks Release on Rollback
 
-Sau khi transaction A rollback, một transaction B có thể lấy row lock (nếu không có holder khác). Có thể thêm test gọi service.reserve trong transaction mới, xác nhận operation thành công.
+Once transaction A rolls back, transaction B can immediately acquire the row lock (absent other holders). Add a follow-up test calling `service.reserve` in a new transaction to prove recovery succeeds.
 
-### 19.4. Không catch rồi lặng lẽ return
+### 19.4. Never Catch and Return Silently
 
-Nếu business validation fail, throw InsufficientStockException để transaction rollback. Không catch rồi trả ReservationResult giả; kết quả “không đặt được hàng” khác với “đã đặt thành công”.
+When validation fails, throw `InsufficientStockException` so the transaction rolls back. Never catch and emit a fake `ReservationResult`.
 
-### 19.5. Lỗi ở bước thứ hai của use case
+### 19.5. Failure in Step Two of a Use Case
 
-Khi use case bao cả:
-- reserve stock;
-- persist order;
-- persist outbox;
+When a workflow spans:
+- reserving stock;
+- persisting an order;
+- persisting an outbox message;
 
-thử ép OutboxRepository.fail trước commit. Sau rollback, DB phải giữ stock như cũ và không có Order/Outbox mới. Đây là **integration test của transaction boundary**, không chỉ locking test.
+simulate `OutboxRepository` failing before commit. After rollback, DB inventory must match initial stock with zero orphan Orders or Outbox rows. This tests **transaction atomicity boundaries**, not locking alone.
 
-## 20. Kiểm thử isolation: hành vi ở READ COMMITTED và REPEATABLE READ
+## 20. Testing Isolation: `READ COMMITTED` vs. `REPEATABLE READ`
 
-### 20.1. PostgreSQL READ COMMITTED
+### 20.1. PostgreSQL `READ COMMITTED`
 
-Trong điều kiện phù hợp, transaction B chờ SELECT FOR UPDATE có thể đọc row version mới sau khi A commit. Test stock reservation 5→1 rồi B thấy 1 thể hiện behavior này.
+Under normal conditions, transaction B waiting on `SELECT FOR UPDATE` reads the freshly committed row state after A commits—illustrated by our `5 → 1` reservation test where B sees `1`.
 
-### 20.2. PostgreSQL REPEATABLE READ
+### 20.2. PostgreSQL `REPEATABLE READ`
 
-Khi snapshot của B đã được hình thành và row bị thay đổi bởi transaction A, B có thể gặp serialization failure khi cố khóa/update row thay vì tiếp tục với một row mới. Không viết unit test chung kỳ vọng mọi isolation level sẽ trả InsufficientStockException.
+Once B establishes an earlier snapshot and A modifies the row first, B hitting a locking write fails with a serialization conflict rather than proceeding on the newly committed row. Never write portable unit assumptions claiming every isolation level returns `InsufficientStockException`.
 
-### 20.3. SERIALIZABLE
+### 20.3. `SERIALIZABLE`
 
-Có thể tạo serialization failures ngay cả khi code dùng row locks. Hãy chuẩn bị retry toàn transaction đối với các failures được phân loại retryable và xét idempotency.
+Can raise serialization failures even when explicit row locks are used. Wrap retryable concurrency errors with full-transaction retries and idempotency keys.
 
-### 20.4. Spring isolation annotation
+### 20.4. Spring Isolation Annotations
 
 ~~~java
 @Transactional(isolation = Isolation.READ_COMMITTED)
@@ -1787,28 +1779,28 @@ public ReservationResult reserve(...) {
 }
 ~~~
 
-Nếu method REQUIRED tham gia outer transaction, isolation annotation của inner method **không tự thay đổi isolation của physical transaction đang tồn tại**. Test cần gọi bean proxy ngoài một transaction sẵn có, hoặc dùng transaction policy rõ.
+If an inner `REQUIRED` method joins an existing outer transaction, the inner method's isolation attribute **does not alter the physical isolation of the already running transaction**. Test through the proxy outside any ambient transaction or define strict propagation rules.
 
-### 20.5. Không giả định Isolation.DEFAULT
+### 20.5. Never Assume `Isolation.DEFAULT`
 
-Isolation.DEFAULT dùng cấu hình database/transaction manager. Không suy ra cùng một behavior trên PostgreSQL, Oracle, SQL Server, MySQL hoặc test database khác.
+`Isolation.DEFAULT` delegates to database/transaction-manager defaults. Never assume identical locking and visibility across PostgreSQL, Oracle, SQL Server, MySQL, or H2.
 
-### 20.6. Snapshot và multi-row invariants
+### 20.6. Snapshots and Multi-Row Invariants
 
-Nếu nghiệp vụ cần khóa nhiều rows để giữ invariant như “ít nhất một operator active”, chỉ khóa một row có thể chưa đủ. Thiết kế:
-- Lock set liên quan theo thứ tự;
-- Coordination row;
-- Serializable + retry;
-- Database constraints nếu có thể;
-- Atomic SQL hoặc aggregate design phù hợp.
+When an invariant spans multiple rows ("at least one operator remains active"), locking a single row is insufficient. Use:
+- Deterministic ordered multi-row locks;
+- A shared coordinator row;
+- `SERIALIZABLE` + retries;
+- Database constraints where expressible;
+- Atomic SQL or revised aggregate models.
 
-Khóa bi quan không thể bảo vệ một invariant nếu code **khóa sai tài nguyên**.
+Pessimistic locking protects nothing if code **locks the wrong resource**.
 
-## 21. Khóa theo resource key, không theo dòng tìm thấy đầu tiên
+## 21. Lock by Resource Key, Never "First Matching Row"
 
-### 21.1. Query thiếu key/tenant có thể khóa quá rộng
+### 21.1. Queries Lacking Key/Tenant Lock Too Broadly
 
-Sai:
+Wrong:
 
 ~~~java
 @Lock(LockModeType.PESSIMISTIC_WRITE)
@@ -1816,9 +1808,9 @@ Sai:
 List<StockItem> lockAllAvailable();
 ~~~
 
-Một request nhỏ có thể khóa nhiều stock rows, tăng contention lớn và giảm throughput. Nếu chỉ mua StockItem#101, khóa chính row đó.
+A tiny request locks huge numbers of inventory rows, crushing throughput. If buying `StockItem#101`, lock strictly that row.
 
-### 21.2. Query theo ID và tenant
+### 21.2. Querying by ID and Tenant
 
 ~~~java
 @Lock(LockModeType.PESSIMISTIC_WRITE)
@@ -1831,98 +1823,98 @@ Một request nhỏ có thể khóa nhiều stock rows, tăng contention lớn v
 Optional<StockItem> lockByIdAndTenant(...);
 ~~~
 
-Đây là phạm vi khóa dễ dự đoán hơn. Primary key lookup thường có index tốt; tenant predicate bảo vệ scope truy cập, nhưng **authorization phải đến từ trusted identity**, không chỉ client-supplied string.
+Lock scope stays predictable. Primary key lookups hit indexes directly; tenant predicates enforce isolation—provided **`tenant` comes from trusted authentication**, not raw user input.
 
-### 21.3. Khóa row không tồn tại?
+### 21.3. Can You Lock a Non-Existent Row?
 
-Nếu query không tìm thấy row, cơ sở dữ liệu thường không trả một row lock trên chính row chưa tồn tại. Với nghiệp vụ “tạo nếu chưa tồn tại” có race giữa hai transactions:
-- Hai bên đều query thấy missing;
-- Cả hai INSERT cùng unique key;
-- Database UNIQUE quyết định conflict.
+When a query matches zero rows, databases normally hold no row lock on a nonexistent record. Under concurrent "create if missing" flows:
+- Both transactions query and find nothing;
+- Both INSERT the same unique key;
+- The database `UNIQUE` constraint breaks the tie.
 
-Cần UNIQUE constraint/UPSERT hoặc khóa coordination key/row khác nếu cần. Đừng giả định PESSIMISTIC_WRITE trên empty result ngăn concurrent INSERT cho key đó trên mọi DB/isolation.
+Rely on `UNIQUE` constraints/UPSERTs or lock a parent coordinator row. Never assume `PESSIMISTIC_WRITE` on an empty query blocks concurrent INSERTs across all DBs and isolation modes.
 
-### 21.4. Phạm vi của SELECT FOR UPDATE qua joins
+### 21.4. Scope of `SELECT FOR UPDATE` Across Joins
 
-Một locking query có JOIN có thể khóa nhiều tables/rows hoặc có hạn chế SQL theo DB. PostgreSQL hỗ trợ forms như FOR UPDATE OF table_alias, nhưng JPA provider có cách phát SQL riêng. Cần xem generated SQL và DB lock observations nếu scope quan trọng.
+Locking queries with `JOIN`s can lock rows across multiple tables or hit DBMS restrictions. PostgreSQL supports `FOR UPDATE OF table_alias`, yet JPA providers generate dialect-specific SQL. Inspect generated SQL and DB locks whenever join scope matters.
 
-### 21.5. Indexes và execution plan
+### 21.5. Indexes and Execution Plans
 
-Lock theo một filter không có index có thể quét nhiều rows trước khi tìm target; I/O tăng, transaction kéo dài, nhiều locks/gaps có thể xảy ra tùy DB. Khi thao tác hot:
-- Index đúng lookup key;
+Locking queries scanning unindexed columns lock extra scanned rows/gaps depending on DBMS and delay transactions. For hot locking paths:
+- Index lookup keys properly;
 - Avoid broad scans;
-- Limit result set;
-- Dùng query timeout/lock timeout có policy;
-- Theo dõi DB wait events;
-- Test với row counts giống production.
+- Bound result sets;
+- Enforce lock/query timeout policies;
+- Monitor DB wait events;
+- Benchmark on production-scale row counts.
 
-## 22. So sánh khóa bi quan với khóa lạc quan
+## 22. Pessimistic Locking vs. Optimistic Locking
 
-Cùng một invariant tồn kho có thể được bảo vệ bằng nhiều chiến lược. Khóa bi quan không phải luôn nhanh nhất hoặc đơn giản nhất.
+The same inventory invariant can be protected in several ways. Pessimistic locking is not always fastest or simplest.
 
-### 22.1. Optimistic locking với @Version
+### 22.1. Optimistic Locking with `@Version`
 
-Luồng:
-1. T1 và T2 có thể đọc cùng available=5/version=7 mà chưa khóa.
-2. Mỗi bên tính reserve(4) → available=1.
-3. T1 UPDATE với version predicate thành công, version tăng.
-4. T2 UPDATE dựa trên version cũ ảnh hưởng 0 rows hoặc bị JPA provider phát hiện conflict.
-5. T2 rollback, có thể retry bằng cách reload state; lần sau thấy available=1 và bị từ chối nghiệp vụ.
+Flow:
+1. T1 and T2 both read `available=5`, `version=7` without locks.
+2. Both compute `reserve(4) → available=1`.
+3. T1 executes a versioned UPDATE, succeeds, and bumps version.
+4. T2's stale-version UPDATE hits 0 rows (or triggers an optimistic conflict in the provider).
+5. T2 rolls back and optionally retries by reloading state, seeing `available=1` and failing business validation.
 
-Ưu điểm:
-- Tránh blocking lock sớm trong tình huống xung đột thấp;
-- Phù hợp reads nhiều/writes ít;
-- Dễ bảo vệ stale changes nếu mọi JPA writers tuân @Version.
+Pros:
+- Zero upfront blocking under low contention;
+- Fits read-heavy, low-conflict workloads;
+- Guards stale edits cleanly across all `@Version`-aware JPA writers.
 
-Nhược điểm:
-- Conflict bị phát hiện **muộn** ở flush/commit;
-- Có thể phải retry cả unit of work;
-- Với hot row, tỉ lệ conflict/rollback cao;
-- External effects trước commit làm retry nguy hiểm;
-- Native writers phải phối hợp versioning.
+Cons:
+- Conflicts surface **late** at flush/commit;
+- Must roll back and retry the whole unit of work;
+- Heavy retry churn on ultra-hot rows;
+- Pre-commit external side effects make retries hazardous;
+- Native SQL writers must cooperate on versioning.
 
-### 22.2. Pessimistic locking
+### 22.2. Pessimistic Locking
 
-Luồng:
-1. T1 lấy row lock, đọc available=5;
-2. T2 xin lock và chờ/thất bại theo policy;
-3. T1 reserve(4), commit;
-4. T2 lấy lock sau commit, đọc available=1 và fail business check.
+Flow:
+1. T1 acquires the row lock and reads `available=5`;
+2. T2 requests the lock and blocks or fails per policy;
+3. T1 reserves 4 and commits;
+4. T2 acquires the lock post-commit, sees `available=1`, and fails validation.
 
-Ưu điểm:
-- Tránh việc hai transactions cùng tiến hành dựa trên stale writable row khi dùng locking read đúng;
-- Giảm vòng retry do optimistic conflicts trên hot rows;
-- Có thể kiểm soát chờ qua NOWAIT/timeout.
+Pros:
+- Prevents two writers from progressing simultaneously on stale mutable rows;
+- Eliminates optimistic retry loops on contended rows;
+- Wait behavior tunable via `NOWAIT` or timeouts.
 
-Nhược điểm:
-- Blocking và lock wait latency;
-- Deadlock khi khóa nhiều rows;
-- Dễ gây pool exhaustion nếu transactions dài;
-- Không thay domain validation;
-- Phụ thuộc DB/provider locking semantics;
-- Có thể giảm throughput dưới contention cao.
+Cons:
+- Lock waits and blocking latency;
+- Deadlock risks across multi-row operations;
+- Connection pool exhaustion if transactions linger;
+- Does not replace business checks;
+- Dependent on DB/provider locking semantics;
+- Can cap throughput under extreme hot-key contention.
 
-### 22.3. Bảng lựa chọn
+### 22.3. Decision Matrix
 
-| Tiêu chí | Optimistic @Version | Pessimistic lock |
+| Criterion | Optimistic `@Version` | Pessimistic Lock |
 |---|---|---|
-| Khi xung đột thấp | Thường phù hợp | Có thể thêm overhead |
-| Khi một row rất hot | Có thể nhiều retries | Có thể giúp serial hóa rõ |
-| Chờ trước khi sửa | Thường không | Có |
-| Phát hiện conflict | Flush/commit | Khi xin lock hoặc thao tác |
-| Deadlock do row lock sớm | Ít hơn ở read phase | Có thể tăng |
-| Cần retry | Khi stale write | Khi timeout/deadlock/serialization |
-| Transaction dài | Vẫn không tốt | Đặc biệt nguy hiểm |
-| Portable JPA concept | Có | Có, nhưng SQL/timeout phụ thuộc DB |
-| Native SQL writers | Cần increment version đúng | Cần tuân lock/concurrency policy |
-| Nhiều application instances | Hoạt động qua DB | Hoạt động qua DB |
-| User-facing latency | Conflict có thể xuất hiện cuối | Có thể chờ row lock |
+| Low contention | Usually ideal | Unnecessary lock overhead |
+| Single ultra-hot row | Excessive retry churn | Serializes cleanly |
+| Blocking before mutation | Normally no | Yes |
+| Conflict detection timing | Flush / commit | Lock acquisition / access |
+| Early read-phase deadlocks | Lower risk | Higher risk across multiple rows |
+| Retry triggers | Stale writes | Timeouts / deadlocks / serialization errors |
+| Long transactions | Still harmful | Especially dangerous |
+| Portable JPA concept | Yes | Yes (SQL/timeouts DB-dependent) |
+| Native SQL writers | Must bump version manually | Must align with locking protocol |
+| Multi-instance deployments | Works via DB | Works via DB |
+| User-facing latency | Late failure at save | Upfront blocking wait |
 
-Không chọn chiến lược chỉ theo tên. Đo conflict rate, throughput, p95/p99 latency, lock wait, retry count và DB resources trên workload thật.
+Never pick by buzzword alone. Measure conflict rates, throughput, p95/p99 latency, lock wait times, retries, and DB load on real workloads.
 
-## 23. Phương án thứ ba: atomic conditional UPDATE
+## 23. Third Option: Atomic Conditional `UPDATE`
 
-Với một invariant đơn giản như **available >= quantity**, không nhất thiết phải load managed entity rồi xin row lock trước khi trừ. Một SQL statement nguyên tử có thể vừa kiểm tra vừa cập nhật:
+For a straightforward invariant like **`available >= quantity`**, you do not always need to load a managed entity and hold a lock before deducting:
 
 ~~~sql
 UPDATE stock_items
@@ -1933,20 +1925,20 @@ WHERE id = :id
   AND available >= :quantity;
 ~~~
 
-Nếu affected row count = 1, reservation thành công. Nếu = 0, có thể do:
-- ID không tồn tại;
-- Sai tenant;
-- Hết hàng;
-- Row bị xóa/thay trạng thái;
-- Business predicate khác không thỏa.
+If affected rows = 1, reservation succeeded. If 0, causes include:
+- Missing ID;
+- Wrong tenant;
+- Insufficient stock;
+- Soft-deleted/inactive row;
+- Another failed predicate.
 
-Không tự gộp mọi trường hợp 0 thành INSUFFICIENT_STOCK nếu API cần phân biệt not-found/forbidden. Có thể query lại trong transaction hoặc trả một mã chung để tránh data enumeration, tùy security policy.
+Never automatically label every `0` result as `INSUFFICIENT_STOCK` if the API distinguishes not-found or forbidden—query inside the transaction or return a safe scoped response per security policy.
 
-### 23.1. Tại sao câu SQL này có thể tránh lost update?
+### 23.1. Why Does This Single Statement Prevent Lost Updates?
 
-Database thực hiện điều kiện **available >= quantity** và phép trừ trong một atomic UPDATE statement. Với PostgreSQL READ COMMITTED, khi hai updates xung đột cùng row, một statement có thể chờ rồi đánh giá điều kiện trên row version phù hợp sau khi bên kia commit. Kết quả là không trừ hai lần vượt lượng available nếu predicate/SQL được dùng nhất quán.
+The database evaluates **`available >= quantity`** and updates atomically inside one statement. Under PostgreSQL `READ COMMITTED`, a second concurrent UPDATE waits on the row lock and then evaluates its condition against the freshly committed row version—preventing double deductions as long as every writer uses compatible predicates.
 
-### 23.2. Native update trong JPA
+### 23.2. Executing the Native Update in JPA
 
 ~~~java
 int affected = em.createNativeQuery(
@@ -1965,26 +1957,26 @@ int affected = em.createNativeQuery(
 .executeUpdate();
 ~~~
 
-Đây là **PostgreSQL/JDBC SQL pattern**, không phải managed-entity dirty checking. Nó bypass per-entity callbacks và JPA @Version auto-handling; manual version increment nhằm phối hợp với versioned JPA writers. Query có thể làm persistence context **stale** nếu StockItem đã managed. Flush/clear/refresh và concurrency policy cần được thiết kế nếu trộn hai đường ghi.
+This is a **PostgreSQL/JDBC SQL pattern**, not JPA dirty checking. It bypasses entity callbacks and automatic `@Version` management (the manual `version + 1` keeps `@Version` writers compatible). If `StockItem` was already loaded in the same `EntityManager`, it becomes **stale**—design flush/clear/refresh or isolate contexts carefully.
 
-### 23.3. Khi nào atomic UPDATE tốt hơn?
+### 23.3. When Is Atomic `UPDATE` Better?
 
-- Business rule chỉ là một số lượng và predicate;
-- Không cần nạp entity graph hoặc callbacks;
-- Workload rất hot/high throughput;
-- Muốn giảm SELECT + UPDATE round trips;
-- Có thể biểu diễn invariant bằng SQL transactionally;
-- Event/Order writes vẫn được tổ chức trong **cùng transaction**.
+- The rule reduces to arithmetic plus predicates;
+- No entity graph loading or lifecycle callbacks are needed;
+- High-contention / ultra-hot throughput paths;
+- Cutting `SELECT` + `UPDATE` network round trips matters;
+- Invariants express cleanly in transactional SQL;
+- Order/Outbox inserts stay inside the **same transaction**.
 
-Không chọn atomic UPDATE nếu domain có nhiều bước phức tạp hoặc callbacks/cascades cần chạy theo managed-entity lifecycle mà bạn chưa thay thế an toàn.
+Avoid atomic updates when domain workflows span rich entity methods, callbacks, or cascades that you have not safely ported.
 
-### 23.4. Locking và atomic SQL không phải hai thế giới tách biệt
+### 23.4. Locking and Atomic SQL Are Not Mutually Exclusive Worlds
 
-Database vẫn dùng locking/concurrency control nội bộ cho UPDATE. Khác biệt là application không thực hiện một SELECT locking read trước rồi sửa object, mà giao phép kiểm tra/trừ cho **một statement**.
+The database still uses internal row locks during `UPDATE`. The difference is shifting the check-and-deduct into **one atomic statement** instead of a locking `SELECT` followed by Java logic and `UPDATE`.
 
-### 23.5. Test cùng contract cho hai implementations
+### 23.5. Test Both Implementations Against One Contract
 
-Có thể định nghĩa interface:
+Define a shared port:
 
 ~~~java
 public interface StockReservationPort {
@@ -1994,31 +1986,31 @@ public interface StockReservationPort {
 }
 ~~~
 
-Một adapter dùng JPA pessimistic locking, adapter khác dùng native conditional UPDATE. Dùng cùng scenario tests:
-- 5 available, hai requests mỗi bên 4;
-- Quantity âm;
-- Tenant khác;
-- Commit failure rollback;
-- High contention repeated runs.
+Back one adapter with JPA pessimistic locking and another with atomic conditional `UPDATE`. Run identical tests against both:
+- 5 available, two requests of 4 each;
+- Negative quantity;
+- Cross-tenant rejection;
+- Rollback on commit failure;
+- High-contention stress runs.
 
-Chỉ so benchmark sau khi cả hai implementations giữ **cùng business correctness contract**.
+Benchmark only after both pass the **exact same correctness contract**.
 
-## 24. Transaction boundary quyết định hiệu lực của khóa
+## 24. Transaction Boundaries Determine Whether Locks Actually Hold
 
-### 24.1. Lock được giữ khi transaction đang active
+### 24.1. Lock Remains Active Throughout the Transaction
 
 ~~~java
 @Transactional
 public void reserve(...) {
     StockItem item = repo.lockByIdAndTenant(...).orElseThrow();
     item.reserve(quantity);
-    // Transaction commit sau khi method qua proxy return.
+    // Transaction commits when proxy interceptor returns.
 }
 ~~~
 
-Trong Spring proxy-based setup, transaction bao locking query và managed update; khóa không nên bị giải phóng ở giữa.
+With Spring proxies, the transaction spans both the locking query and the managed dirty-checked update; the lock never drops mid-operation.
 
-### 24.2. Sai khi service không @Transactional
+### 24.2. Bug: Non-Transactional Service
 
 ~~~java
 public void reserve(...) {
@@ -2027,16 +2019,16 @@ public void reserve(...) {
 }
 ~~~
 
-Nếu repository method tự có transaction ngắn, khóa được giải phóng khi query method kết thúc. Entity có thể detached hoặc không được flush về DB như kỳ vọng. Nếu repository không tự tạo transaction, provider có thể báo TransactionRequiredException. Đừng suy khóa luôn tồn tại chỉ vì method tên lockByIdAndTenant.
+If the repository method starts its own short transaction, the lock drops immediately as the query returns, leaving the entity detached and losing protection or flushing nothing. Without a repository transaction, the provider throws `TransactionRequiredException`. Never assume locking works just because a method is named `lockByIdAndTenant`.
 
-### 24.3. @Transactional self-invocation
+### 24.3. `@Transactional` Self-Invocation
 
 ~~~java
 @Service
 class StockService {
 
     public void handle(...) {
-        this.reserve(...); // Gọi trực tiếp cùng object.
+        this.reserve(...); // Direct call on `this`.
     }
 
     @Transactional
@@ -2046,58 +2038,58 @@ class StockService {
 }
 ~~~
 
-Với Spring proxy transactions thông dụng, self-invocation không đi qua transaction interceptor. Cần method public entrypoint được gọi qua injected bean/proxy, bean khác hoặc TransactionTemplate.
+In standard Spring AOP proxies, `this.reserve(...)` bypasses the transaction proxy entirely. Route calls through injected beans/proxies or `TransactionTemplate`.
 
-### 24.4. Proxy commit sau method body
+### 24.4. Proxy Commits After Method Body Returns
 
-ReservationResult được tạo trong method body trước khi commit, nhưng caller qua Spring proxy nhận kết quả sau khi transaction interceptor xử lý thành công. Commit-time deadlock/optimistic/constraint errors có thể xuất hiện sau method body, vì vậy caller hoặc outer interceptor phải chịu trách nhiệm error translation.
+`ReservationResult` is constructed before commit while callers receive it only after the proxy finishes committing. Deadlocks, optimistic errors, or constraint failures at commit surface after the body returns—catch and retry at an outer layer.
 
-### 24.5. Flush/clear không giải phóng lock
+### 24.5. Flush and Clear Do Not Release Locks
 
 ~~~java
 em.flush();
 em.clear();
 ~~~
 
-Không đồng nghĩa COMMIT; row lock vẫn có thể giữ đến transaction end. Để giảm lock duration, rút ngắn transaction (không phải clear cho nhanh).
+Neither commits the transaction nor releases row locks. To reduce lock hold times, shorten the transaction—don't call `clear()`.
 
-### 24.6. REQUIRES_NEW không giải quyết mọi tranh chấp
+### 24.6. `REQUIRES_NEW` Can Self-Block
 
-Một outer transaction đang giữ lock rồi gọi inner REQUIRES_NEW cần cùng row có thể tự gây blocking/deadlock-like wait nếu outer transaction bị suspend nhưng chưa giải phóng lock. Không dùng REQUIRES_NEW tùy tiện để “lấy khóa mới” cho row đang bị outer giữ.
+If an outer transaction holds a lock and calls an inner `REQUIRES_NEW` method targeting the same row, suspending the outer transaction without releasing its lock deadlocks the inner transaction against itself.
 
-### 24.7. Các repository phải dùng cùng transaction manager
+### 24.7. Keep Repositories on One Transaction Manager
 
-Nếu lockStock dùng DataSource A, order writes dùng DataSource B với local transaction manager khác, một @Transactional ở service không tự cho atomicity cả hai. Cần hiểu resource ownership/JTA/XA hoặc dùng saga/outbox phù hợp.
+If `lockStock` hits DataSource A while Order writes hit DataSource B under separate local transaction managers, `@Transactional` gives zero cross-DB atomicity. Align resources, use JTA/XA, or use outbox/saga orchestration.
 
-### 24.8. Read-only transaction không phù hợp với reservation
+### 24.8. Never Use Read-Only Transactions for Reservations
 
 ~~~java
 @Transactional(readOnly = true)
 public void reserve(...) {
-    // update managed entity
+    // mutates managed entity
 }
 ~~~
 
-readOnly là hint/cấu hình provider/transaction manager, không được dùng cho write operation. Một số systems có thể không flush changes như kỳ vọng hoặc DB từ chối write; cần write transaction rõ.
+`readOnly` is for read paths; write operations under read-only configurations risk skipped flushes or DBMS rejections. Always use standard read-write transactions for reservations.
 
-## 25. Retry policy cho khóa bi quan
+## 25. Retry Policy for Pessimistic Locking
 
-### 25.1. Retry toàn đơn vị công việc
+### 25.1. Retry the Entire Unit of Work
 
-Khi lock timeout/deadlock:
-1. Cho transaction hiện tại rollback;
-2. Đóng/bỏ persistence context lỗi;
-3. Backoff ngoài transaction;
-4. Tạo transaction mới;
-5. Lấy khóa và đọc lại stock;
-6. Kiểm tra domain rule lần nữa;
-7. Ghi toàn bộ Order/Outbox liên quan và commit.
+On lock timeout or deadlock:
+1. Let the current transaction roll back;
+2. Discard the broken persistence context;
+3. Back off outside any transaction;
+4. Open a fresh transaction;
+5. Acquire the lock and reload fresh stock;
+6. Re-evaluate domain rules;
+7. Write Order/Outbox records and commit.
 
-**Không** retry chỉ đoạn stock.reserve() trên cùng object đã detached/stale sau failure.
+**Never** retry `stock.reserve()` in isolation on a stale detached entity after failure.
 
-### 25.2. Coordinator retry nằm ngoài transactional service
+### 25.2. Outer Retry Coordinator Outside the Transactional Service
 
-Một cấu trúc:
+Example structure:
 
 ~~~java
 @Service
@@ -2136,46 +2128,45 @@ public class ReservationRetryCoordinator {
 }
 ~~~
 
-**isRetryableConcurrencyFailure** và **backoffOutsideTransaction** là application/infrastructure utilities cần implement theo SQLState/provider exception types và deadlines. Quan trọng là **chỉ retry các lỗi thật sự retryable**, không catch mọi RuntimeException rồi retry.
+Implement `isRetryableConcurrencyFailure` and `backoffOutsideTransaction` per your SQLState/provider exceptions and deadlines. **Retry strictly transient concurrency failures**, never arbitrary `RuntimeException`s.
 
-Vì coordinator không @Transactional, mỗi invocation qua proxied StockReservationService.reserve có thể mở transaction mới. Nếu coordinator bị bọc trong outer transaction REQUIRED, semantics sẽ thay đổi; cần guardrail rõ.
+Because the coordinator is non-transactional, each invocation through the proxied service gets a fresh transaction. Watch that no outer `REQUIRED` caller accidentally wraps the coordinator in an ambient transaction and breaks retry semantics.
 
-### 25.3. Exponential backoff với jitter
+### 25.3. Exponential Backoff with Jitter
 
-Một policy minh họa:
-- Attempt 1: ngay;
-- Attempt 2: random trong khoảng 40–120ms;
-- Attempt 3: random trong khoảng 100–300ms;
-- Dừng khi tổng deadline vượt giới hạn.
+Example schedule:
+- Attempt 1: immediate;
+- Attempt 2: random 40–120ms;
+- Attempt 3: random 100–300ms;
+- Stop if overall deadline expires.
 
-Các con số chỉ là ví dụ, phải theo SLA và lock distribution. **Không sleep trong transaction**; giảm pool/lock pressure trước khi retry.
+Tune numbers to SLA and contention profiles. **Never sleep inside an open transaction** holding locks or connections.
 
-### 25.4. Không retry business failures
+### 25.4. Never Retry Business Failures
 
-Nếu transaction chờ xong rồi đọc available=1 < 4, đây là **hết hàng**, không phải timeout. Retry 10 lần không tạo thêm stock. Có thể thông báo khách hoặc chờ replenishment qua workflow riêng.
+When a transaction waits for a lock, reads `available=1 < 4`, and rejects, that is **sold out**—retrying 10 times will not conjure stock. Inform the user or trigger a replenishment flow.
 
-### 25.5. Idempotency khi tạo Order
+### 25.5. Idempotency When Creating Orders
 
-Nếu reservation service còn tạo Order và client retry do network timeout ở commit, có thể transaction đầu đã commit. Phải có:
-- Request ID/idempotency key;
-- UNIQUE(tenant_id, request_key);
-- Kiểm tra payload same intent;
-- Return prior committed result khi phù hợp;
-- Không tạo Order mới hoặc trừ stock lần nữa.
+When a network timeout strikes right at `COMMIT`, the client may retry an already-committed order. Guard with:
+- Request ID / idempotency key;
+- `UNIQUE(tenant_id, request_key)`;
+- Same-intent payload validation;
+- Returning the prior committed result when appropriate instead of deducting stock twice.
 
-Pessimistic lock bảo vệ stock row, **không thay idempotency** của toàn business command.
+Pessimistic row locks serialize concurrent access; they **never provide request idempotency** by themselves.
 
-### 25.6. Deadlock ở nhiều rows
+### 25.6. Multi-Row Deadlocks
 
-Nếu retry deadlock, cần khóa theo thứ tự ổn định, giảm transaction scope hoặc partition load. Nếu chỉ tăng retry count, database vẫn có cùng wait cycle và latency có thể xấu hơn.
+When deadlocks retry repeatedly, enforce consistent lock ordering, shrink transaction scope, or partition contention. Raising retry counts alone leaves the cycle intact and worsens tail latency.
 
-## 26. Khóa bi quan và multi-tenancy
+## 26. Pessimistic Locking and Multi-Tenancy
 
-### 26.1. Một row ID không tự có quyền truy cập
+### 26.1. Knowing an ID Never Grants Access
 
-Một client biết StockItem ID=101 của tenant-a không có nghĩa được đọc/sửa/khóa row đó. Service phải lấy tenant từ principal/trusted context, rồi query theo id + tenant.
+A client guessing `StockItem ID=101` belonging to `tenant-a` must never read, modify, or lock that row. Resolve tenant from the authenticated principal/context and scope queries by `id + tenant`.
 
-### 26.2. Test truy cập sai tenant
+### 26.2. Cross-Tenant Test
 
 ~~~java
 @Test
@@ -2198,47 +2189,43 @@ void cannotReserveStockFromAnotherTenant() {
 }
 ~~~
 
-Trong production, không để user truyền raw tenant string tự do. Test này chứng minh repository query scope đúng, nhưng còn cần HTTP/security integration tests cho principal-based tenant resolution.
+Never let HTTP callers pass unchecked tenant strings in production. Pair this repository scope test with HTTP security tests verifying principal-derived tenant resolution.
 
-### 26.3. Khóa nhầm tenant vẫn có thể gây DoS
+### 26.3. Locking Another Tenant's Row Is Also a DoS Vector
 
-Ngay cả nếu không sửa row, một endpoint cho caller bất kỳ xin PESSIMISTIC_WRITE lock trên arbitrary stock ID có thể làm tenant khác phải chờ. Authorization/query scoping phải xảy ra **trước hoặc trong locking query**, không khóa rồi mới kiểm tra permission.
+Even without modifying data, letting caller B acquire `PESSIMISTIC_WRITE` on arbitrary IDs stalls tenant A's legitimate buyers. Enforce tenant/authorization **before or inside the locking query**, never lock first and authorize afterward.
 
-### 26.4. Tenant-scoped uniqueness
+### 26.4. Tenant-Scoped Uniqueness
 
-Nếu stock được định danh bởi tenant+sku, dùng UNIQUE(tenant_id, sku). Không chỉ UNIQUE(sku) nếu cùng SKU có thể tồn tại độc lập theo tenant.
+Use `UNIQUE(tenant_id, sku)` when SKUs are tenant-scoped rather than a global `UNIQUE(sku)`.
 
-### 26.5. Cross-tenant relational constraints
+### 26.5. Cross-Tenant Foreign Keys
 
-Một foreign key chỉ theo stock_id có thể bảo đảm row tồn tại nhưng không tự ngăn Order của tenant-b tham chiếu StockItem tenant-a, nếu schema cho phép. Cân nhắc composite keys/FKs, row-level security và application checks phù hợp.
+A plain FK on `stock_id` validates existence without stopping tenant-b's Order from pointing to tenant-a's StockItem. Enforce composite FKs, RLS, and application checks as appropriate.
 
-## 27. Những lỗi thường gặp khi triển khai PESSIMISTIC_WRITE
+## 27. Frequent Mistakes When Implementing `PESSIMISTIC_WRITE`
 
-### 27.1. Khóa ở repository nhưng transaction kết thúc quá sớm
+### 27.1. Locking in Repository While Transaction Ends Too Early
 
-Một method Spring Data JPA @Lock có thể được gọi độc lập mà không có outer @Transactional. Tùy method/transaction config, lock có thể không lấy được hoặc chỉ tồn tại đến hết repository call. Nếu service sửa object **sau khi lock đã mất**, race vẫn tồn tại.
+Calling a Spring Data `@Lock` method without an outer `@Transactional` releases the lock before service edits run. **Fix:** annotate the orchestrating use-case service method `@Transactional` and test concurrently.
 
-**Giải pháp:** đặt @Transactional bao read–check–write ở application service; test bằng hai transactions đồng thời.
-
-### 27.2. Dùng Java synchronized làm khóa hệ thống phân tán
+### 27.2. Using Java `synchronized` as a Distributed Lock
 
 ~~~java
 public synchronized ReservationResult reserve(...) {
-    // JPA query và update
+    // JPA query and update
 }
 ~~~
 
-Nó chỉ tuần tự hóa những threads gọi qua **cùng Java object instance**. Khi deploy ba application pods, mỗi pod có lock riêng, không ngăn transactions giữa pods. Database lock hoặc atomic SQL mới có scope qua các process dùng chung DB.
+Protects only one JVM instance. Across three pods, each JVM holds its own monitor and races unchecked against the database. Only database locks or atomic SQL synchronize across processes.
 
-### 27.3. Lock một row nhưng sửa row khác
+### 27.3. Locking One Row While Mutating Another
 
-Nếu code khóa ProductCatalog row còn business invariant lại nằm ở StockItem row, transactions vẫn có thể cùng update StockItem mà không tranh lock ProductCatalog như dự tính.
+Locking a `ProductCatalog` row while deducting `StockItem` leaves `StockItem` unprotected unless all writers follow that convention. **Always lock the resource directly owning the invariant.**
 
-**Chọn lock target theo tài nguyên bất biến**, không chỉ một entity tiện lấy.
+### 27.4. Locking After Making the Business Decision
 
-### 27.4. Lấy lock sau khi quyết định nghiệp vụ
-
-Sai:
+Wrong:
 
 ~~~java
 StockItem stock = repository.findById(stockId).orElseThrow();
@@ -2248,89 +2235,69 @@ if (stock.getAvailable() >= quantity) {
 }
 ~~~
 
-Check available trước khi lock có thể dùng stale state. Tốt hơn là **locking read trước**, rồi kiểm tra trên state đã được bảo vệ. Nếu phải lock sau, cần refresh/recheck theo provider/DB semantics.
+Checking `available` before locking evaluates stale data. Always **execute the locking read first**, then validate under the lock.
 
-### 27.5. @Version không tự bảo vệ mọi native SQL writers
+### 27.5. `@Version` Does Not Protect Rogue Native SQL Writers
 
-Nếu một process ngoài JPA UPDATE stock_items SET available=... nhưng không tăng version, optimistic participants có thể không phát hiện mọi stale writes. Khóa bi quan đúng có thể điều phối DB writes tranh chấp, nhưng nếu external writer làm các operations khác không tôn trọng invariant, cần thống nhất data access strategy/DB constraints.
+External SQL processes ignoring version columns silently break optimistic assumptions. Align all writers under consistent locking, constraints, and versioning rules.
 
-### 27.6. Bắt lock timeout rồi tiếp tục trên transaction cũ
+### 27.6. Catching Lock Timeouts and Continuing Inside the Same Transaction
 
-Trong PostgreSQL, một statement error thường để transaction ở trạng thái aborted cho đến ROLLBACK. Không thể chỉ em.clear rồi tiếp tục repository.save như một transaction mới.
+In PostgreSQL, a failing statement puts the transaction in an aborted state until `ROLLBACK`. Calling `em.clear()` and keeping going fails immediately.
 
-### 27.7. Tăng transaction timeout mà không giảm contention
+### 27.7. Raising Transaction Timeouts Without Reducing Contention
 
-Nếu hot stock row luôn bị chờ, cho phép mỗi request chờ 60 giây có thể làm connection pool nghẽn nặng hơn. Cần xem:
-- Hot key distribution;
-- Transaction duration;
-- Connection pool capacity;
-- Lock wait percentile;
-- Retry rate;
-- Availability of atomic update/queueing;
-- Business acceptable response time.
+Letting requests wait 60 seconds behind a single hot row rapidly drains the connection pool. Inspect key skew, transaction length, pool capacity, wait percentiles, retry churn, and atomic SQL/queueing options.
 
-### 27.8. @Lock trên query trả quá nhiều rows
+### 27.8. Placing `@Lock` on Overly Broad Queries
 
-Một PESSIMISTIC_WRITE query không giới hạn WHERE hoặc JOIN rộng có thể khóa nhiều rows/tables hơn cần thiết, làm operations độc lập cũng phải chờ. Giảm scope và tối ưu indexes.
+Unbounded `WHERE` clauses or wide joins lock unrelated rows and stall unrelated workflows. Narrow lock queries and index predicates properly.
 
-### 27.9. Tin rằng SQL logs có FOR UPDATE là đủ
+### 27.9. Assuming Seeing `FOR UPDATE` in Logs Proves Everything Works
 
-Generated SQL có FOR UPDATE là dấu hiệu hữu ích, nhưng chưa chứng minh:
-- Câu SQL thực sự chạy trong active transaction;
-- Lock được giữ đủ lâu;
-- Tenant filter đúng;
-- Caller không bypass service;
-- Database đã được config như test;
-- Retry/rollback đúng.
+Logs alone never verify active transaction boundaries, lock lifetime, tenant scoping, bypass paths, or rollback/retry logic. Always back it up with concurrent tests asserting DB state.
 
-Cần concurrency tests và database-state assertions.
+### 27.10. Putting `@Transactional` on Concurrency Test Classes
 
-### 27.10. Test với @Transactional trên test class
+Hides uncommitted fixtures from worker threads and masks real service transaction boundaries. Manage test fixtures via `TransactionTemplate`.
 
-Nếu test class có outer transaction rollback sau test, fixture có thể chưa commit khi worker thread muốn đọc, hoặc service REQUIRED bị outer test transaction che boundaries. Bỏ outer test transaction và quản lý fixtures bằng TransactionTemplate.
+### 27.11. Testing Only Sequential Calls
 
-### 27.11. Chỉ test hai lời gọi tuần tự
+Sequential tests still pass even after someone accidentally deletes `@Lock`. Use latched overlapping worker threads.
 
-Sau call 1, call 2 thấy stock đã giảm. Dù không @Lock, test có thể vẫn pass. Phải tạo overlap có kiểm soát bằng latches/gates và chạy hai transactions thực.
+### 27.12. Relying on `Thread.sleep` for Synchronization
 
-### 27.12. Dùng Thread.sleep như đồng bộ hóa chính
+Racy and slow. Coordinate real milestones with `CountDownLatch`/`Barrier`, bounded deadlines, and DB timeout/wait checks.
 
-Thread.sleep(20) không bảo đảm một transaction đã lấy lock hay transaction kia đã bắt đầu query. Dùng CountDownLatch/Barrier để báo các **milestones thực**, và deadline chống treo. Với lock timeout, xác minh SQLState hoặc DB wait events.
+### 27.13. Sharing One `EntityManager` Across Threads
 
-### 27.13. Dùng chung EntityManager giữa hai threads
+`EntityManager` is never thread-safe. Let each thread open its own transaction/context (via Spring transaction proxies or separate EMs).
 
-JPA EntityManager không thread-safe. Nếu hai threads share cùng instance/raw persistence context, test không đại diện hai transactions độc lập và có thể gặp lỗi state không dự đoán. Spring @PersistenceContext shared proxy có thể resolve theo transaction của từng thread, nhưng không tự share underlying EntityManager.
+### 27.14. Testing Concurrency with `pool size = 1`
 
-### 27.14. Connection pool chỉ có một connection
+Needs at least two physical connections for holder + contender so tests measure row-lock blocking rather than connection pool starvation.
 
-Hai workers cần hai physical connections. Nếu pool max=1, worker B có thể chờ **connection acquisition** chứ không phải row lock. Thiết kế test connection capacity và đo đúng timeout category.
+### 27.15. Leaving Holder Latches Unreleased on Failure
 
-### 27.15. Transaction A chờ latch nhưng không được release
+Always signal `release.countDown()` in `finally`, bound `Future.get`, shut down executors, and keep fixtures clean.
 
-Nếu assertion fail trước release.countDown, holder giữ DB transaction/lock và test suite treo. Luôn:
-- release trong finally;
-- Future.get với deadline;
-- shutdown executor;
-- Rollback khi callback fail;
-- Không tái dùng test database state không được cleanup.
+### 27.16. Locking Across Tenant Boundaries
 
-### 27.16. Khóa nhầm row tenant khác
+Missing tenant checks turn lock queries into cross-tenant DoS vectors.
 
-Một method lockById(id) không kiểm tra tenant có thể biến endpoint thành phương tiện làm chậm tenant khác. Use-case query phải có ID + tenant scope và trusted authorization.
+### 27.17. Expecting Locking Empty Queries to Stop Duplicate Inserts
 
-### 27.17. Tạo thiếu row nhưng kỳ vọng khóa tránh duplicate INSERT
+Non-existent rows cannot reliably take portable row locks; use `UNIQUE` constraints/UPSERTs or parent coordinator locks.
 
-SELECT FOR UPDATE không tìm thấy row không phải một uniqueness gate di động. Dùng UNIQUE constraint/UPSERT hoặc coordination resource phù hợp.
+### 27.18. Using `SKIP LOCKED` for Exact SKU Orders
 
-### 27.18. Chọn SKIP LOCKED cho exact reservation
+Skipping locked rows returns empty instead of reserving the requested item.
 
-SKIP LOCKED có thể trả empty khi row đang bị xử lý, không đồng nghĩa stock không tồn tại hoặc hết hàng. Nếu cần mua đúng SKU, việc bỏ qua row là business contract khác.
+## 28. Observing Locks and Lock Waits in PostgreSQL
 
-## 28. Quan sát khóa và lock waits trên PostgreSQL
+### 28.1. `pg_stat_activity`
 
-### 28.1. pg_stat_activity
-
-Trong test/staging, có thể quan sát những sessions đang chờ:
+Inspect waiting sessions during staging/tests:
 
 ~~~sql
 SELECT
@@ -2344,11 +2311,11 @@ FROM pg_stat_activity
 WHERE datname = current_database();
 ~~~
 
-Khi một transaction chờ row lock, wait_event_type thường liên quan đến **Lock**, nhưng detail có thể là transactionid/tuple hoặc dạng khác tùy PostgreSQL version và tình huống. Không nhất thiết thấy một dòng tuple lock rõ ràng trong pg_locks cho mọi lock wait.
+Row lock waits show `wait_event_type = 'Lock'` (often `transactionid` or `tuple` depending on PostgreSQL version and scenario).
 
-### 28.2. pg_blocking_pids
+### 28.2. `pg_blocking_pids`
 
-Có thể xem session đang bị chặn bởi session nào:
+Identify which session blocks another:
 
 ~~~sql
 SELECT
@@ -2361,9 +2328,9 @@ FROM pg_stat_activity a
 WHERE a.wait_event_type = 'Lock';
 ~~~
 
-Khi test giữ khóa bằng latch, quan sát pg_blocking_pids có thể giúp xác nhận transaction B đang chờ transaction A, nhưng đây là một bước chẩn đoán database-specific, không cần chạy trong mọi unit test.
+Useful for diagnosing lock chains during latched holder tests (DB-specific diagnostic, not needed in every unit test).
 
-### 28.3. pg_locks
+### 28.3. `pg_locks`
 
 ~~~sql
 SELECT
@@ -2379,598 +2346,574 @@ WHERE database = (
 );
 ~~~
 
-Một row update/locking statement cũng có thể giữ **table-level lock modes** phục vụ thao tác; điều đó không có nghĩa nó đã khóa toàn bộ rows của table. Phân biệt row locks, relation locks, transactionid waits và conflict matrix.
+Updating rows also takes relation-level lock modes (e.g., `RowExclusiveLock`), which does not mean the whole table's rows are locked.
 
-### 28.4. Quyền truy cập monitoring
+### 28.4. Securing Monitoring Access
 
-Production monitoring views có thể chứa SQL text/identifiers, là dữ liệu nhạy cảm. Chỉ cấp quyền phù hợp, che parameters khi cần và không đưa toàn bộ SQL logs vào public API.
+Catalog views expose SQL text and identifiers; restrict access, scrub sensitive parameters, and never dump raw SQL diagnostics into public APIs.
 
-### 28.5. Các metrics nên thu thập
+### 28.5. Key Metrics to Track
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| Row-lock wait duration p50/p95/p99 | Độ trễ do contention |
-| Lock timeout count | Tài nguyên quá hot hoặc policy quá chặt |
-| Deadlock count | Lock ordering/transaction design |
-| Transaction duration | Thời gian giữ locks |
-| Connection acquire wait | Phân biệt pool contention |
-| Retry attempts | Nguy cơ retry storm |
-| Reservation success/fail | Business outcome |
-| Insufficient-stock count | Thật sự hết hàng |
-| SQL statements per reservation | N+1/queries không cần |
-| DB CPU/I/O/WAL | Database saturation |
-| Unknown commit outcome count | Cần reconciliation |
-| Pending queue job age | Starvation với SKIP LOCKED |
+| Row-lock wait duration p50/p95/p99 | Contention delay |
+| Lock timeout count | Overheated rows or tight timeout policy |
+| Deadlock count | Lock ordering or transaction scope issues |
+| Transaction duration | Lock hold window |
+| Connection acquire wait | Distinguishes pool saturation from DB locks |
+| Retry attempts | Retry storm risk |
+| Reservation success/fail | Domain outcomes |
+| Insufficient-stock count | Genuine inventory depletion |
+| SQL statements per reservation | N+1 or redundant round trips |
+| DB CPU / I/O / WAL | Server saturation |
+| Unknown commit outcome count | Needs reconciliation |
+| Pending queue job age | `SKIP LOCKED` starvation |
 
-Cần phân biệt **business sold-out** với **technical lock timeout** trong metrics để vận hành không đưa ra giải pháp sai.
+Always separate **business sold-out** from **technical lock timeouts** in dashboards so operators solve the right problem.
 
-### 28.6. Không log mỗi lần chờ khóa bằng PII
+### 28.6. Avoid High-Cardinality / Sensitive Labels in Metrics
 
-Một metric label theo stockId/SKU có thể tạo high cardinality hoặc lộ dữ liệu. Có thể thống kê theo endpoint, operation, tenant tier hoặc nhóm hot keys được bảo vệ, thay vì đưa mọi ID vào metric labels.
+Putting raw `stockId`/`SKU` into metric tags explodes cardinality and risks leaking data. Aggregate by endpoint, operation, or tenant tier.
 
-## 29. Đo hiệu năng và đánh đổi ở hot rows
+## 29. Measuring Performance and Hot-Row Trade-Offs
 
-### 29.1. Một row rất hot là nút cổ chai tự nhiên
+### 29.1. A Very Hot Row Is an Inherent Bottleneck
 
-Nếu hàng nghìn requests cùng update một stock row, thao tác cần tuần tự hóa một phần. PESSIMISTIC_WRITE khiến các requests xếp hàng; tăng CPU của application không tự làm row write song song.
+Thousands of requests hitting one stock row must serialize at the row level. Adding application pods will not parallelize single-row writes. Mitigations:
+- Shrink lock hold duration;
+- Switch to atomic conditional `UPDATE`;
+- Move non-critical reads outside the critical section;
+- Rate-limit concurrent calls per hot key;
+- Queue or token-bucket hot SKUs;
+- Partition inventory buckets where domain permits;
+- Use optimistic locking when conflict rates are low.
 
-Có thể:
-- Giảm thời gian giữ lock;
-- Dùng atomic conditional UPDATE;
-- Tách đọc không cần khóa khỏi critical section;
-- Hạn chế số requests cùng lúc cho một hot key;
-- Queue/reservation token theo business;
-- Partition inventory nếu mô hình cho phép;
-- Dùng optimistic strategy khi conflict rate thấp.
+### 29.2. Benchmarks Must Validate Correctness First
 
-### 29.2. Benchmark phải đo kết quả đúng
+A broken unguarded endpoint hits blazing throughput precisely because it **drops updates and oversells**. Only compare strategies after verifying invariants and post-run data reconciliation.
 
-Một implementation không khóa có thể đạt throughput cao vì **bỏ mất updates** hoặc bán vượt tồn kho. So sánh hợp lệ chỉ khi cả hai implementations đáp ứng invariant, có kiểm thử data reconciliation sau mỗi run.
+### 29.3. Benchmark Matrix
 
-### 29.3. Ma trận benchmark
-
-| Case | Lock strategy | Contention | Metrics |
+| Case | Lock Strategy | Contention | Metrics |
 |---|---|---|---|
-| A | No explicit lock + @Version | Thấp | Throughput, optimistic conflicts |
-| B | PESSIMISTIC_WRITE | Thấp | Lock overhead |
-| C | PESSIMISTIC_WRITE | Cao một hot key | Wait p95/p99, pool pressure |
-| D | Atomic conditional UPDATE | Cao một hot key | UPDATE affected count, throughput |
-| E | PESSIMISTIC_WRITE + NOWAIT policy | Cao | Fast-fail, retry rate |
-| F | SKIP LOCKED task queue | Nhiều jobs | Claim throughput, pending age |
+| A | No upfront lock + `@Version` | Low | Throughput, optimistic conflicts |
+| B | `PESSIMISTIC_WRITE` | Low | Baseline lock overhead |
+| C | `PESSIMISTIC_WRITE` | High (one hot key) | Wait p95/p99, pool saturation |
+| D | Atomic conditional `UPDATE` | High (one hot key) | Affected row counts, throughput |
+| E | `PESSIMISTIC_WRITE` + `NOWAIT` | High | Fast-fail rate, retry rate |
+| F | `SKIP LOCKED` task queue | Many jobs | Claim throughput, pending age |
 
-Những con số như “20% nhanh hơn” không thể khẳng định nếu chưa chạy trên workload/database/driver/SQL thực tế.
+Never claim "20% faster" without measuring on your real workload, DB, driver, and SQL.
 
-### 29.4. Tác động của network latency
+### 29.4. Impact of Network Latency
 
-Một transaction giữ lock 20ms nhưng có thêm remote call 500ms có thể giữ lock ~520ms. Khi 100 users tranh cùng row, latency tích lũy tăng mạnh. Tối ưu transaction scope thường có tác động lớn hơn thay lock hint.
+A transaction doing 20ms of DB work plus a 500ms remote API call holds row locks ~520ms, amplifying wait queues catastrophically under load. Trimming transaction scope usually beats tweaking lock hints.
 
-### 29.5. Pessimistic lock và batch operations
+### 29.5. Pessimistic Locking in Batch Jobs
 
-Một job sửa nhiều stock rows nên:
-1. Giới hạn batch size;
-2. Sort row IDs;
-3. Mở transaction;
-4. Lấy locks theo thứ tự;
-5. Áp rules;
+For jobs updating multiple stock rows:
+1. Cap batch size;
+2. Sort row IDs deterministically;
+3. Open transaction;
+4. Acquire locks in order;
+5. Apply domain rules;
 6. Flush/commit;
-7. Retry whole chunk khi deadlock;
-8. Ghi checkpoint sau commit.
+7. Retry entire chunk on deadlock;
+8. Persist checkpoint post-commit.
 
-Không giữ một transaction hàng giờ với hàng chục nghìn row locks chỉ vì muốn tránh conflicting jobs.
+Never lock tens of thousands of rows in a single hours-long transaction.
 
-### 29.6. Đổi isolation cũng có cost
+### 29.6. Every Isolation Choice Carries Costs
 
-SERIALIZABLE có thể tăng serialization failures và retry overhead. PESSIMISTIC_WRITE có thể tạo lock waits. Atomic UPDATE có thể đơn giản SQL nhưng làm application state stale. Mọi chiến lược đều có đánh đổi; chọn dựa trên **invariant + đo lường + operational resilience**.
+`SERIALIZABLE` increases serialization retries. `PESSIMISTIC_WRITE` introduces lock waits. Atomic `UPDATE` leaves persistence contexts stale. Pick based on **invariants + empirical measurement + operational resilience**.
 
-## 30. Kiểm thử hồi quy khi refactor Repository
+## 30. Regression Testing When Refactoring Repositories
 
-### 30.1. Thay @Query có thể làm mất lock
+### 30.1. Editing `@Query` Can Quietly Drop Locks
 
-Nếu method trước:
+If someone drops `@Lock(LockModeType.PESSIMISTIC_WRITE)` during refactoring, sequential tests stay green while concurrent lock-holder and timeout tests catch the regression immediately.
 
-~~~java
-@Lock(LockModeType.PESSIMISTIC_WRITE)
-@Query("select s from StockItem s where s.id = :id")
-Optional<StockItem> lockById(Long id);
-~~~
+### 30.2. Changing `@Transactional` Changes Physical Boundaries
 
-được refactor thành method thường không có @Lock, unit tests chỉ assert kết quả tuần tự có thể vẫn xanh.
+Removing `@Transactional` or adding `@Async` alters lock lifetime and context bounds. Integration tests must call through the real Spring proxy without mocking transaction managers.
 
-Concurrency test với holder lock và timeout/wait sẽ phát hiện regression nếu người sửa bỏ lock thật.
+### 30.3. Switching Databases or Versions
 
-### 30.2. Thay @Transactional có thể đổi physical boundary
+Re-test locking SQL, `NOWAIT`/`SKIP LOCKED`, timeouts, isolation behavior, deadlock SQLStates, and constraints whenever migrating DBMSs or major versions.
 
-Chuyển service.reserve từ @Transactional sang method không transaction hoặc thêm @Async khiến lock lifetime và persistence context thay đổi. Integration test phải gọi qua bean proxy thật, không mock transaction manager.
+### 30.4. Altering Tenant Predicates
 
-### 30.3. Thay datasources hoặc DB version
+Replacing `lockByIdAndTenant` with `findById` opens BOLA and cross-tenant lock DoS risks. Keep negative cross-tenant tests active in CI.
 
-Một query lock hoạt động trên PostgreSQL có thể có SQL khác trên MySQL/Oracle. Khi đổi dialect/provider version, cần test:
-- Lock SQL actual;
-- NOWAIT/SKIP LOCKED support;
-- Timeout behavior;
-- Isolation/serialization rules;
-- Deadlock classification;
-- DB constraint enforcement.
+### 30.5. Removing `@Version`
 
-### 30.4. Thay câu query lọc tenant
+Other optimistic writers lose protection even if the main endpoint holds pessimistic locks. Test secondary optimistic paths explicitly.
 
-Thay lockByIdAndTenant thành findById có thể gây BOLA và lock nhầm tài nguyên tenant khác. Negative test tenant-b gọi stockId của tenant-a nên tiếp tục chạy trong pipeline.
+### 30.6. Migrating from JPA Locks to Native SQL
 
-### 30.5. Thay @Version
+Verify tenant predicates, non-negative stock guards, affected-row handling, compatible version bumps, Order/Outbox rollback atomicity, and protection against stale managed entities.
 
-Nếu gỡ @Version, đường ghi optimistic khác có thể mất bảo vệ. Ngay cả khi pessimistic lock vẫn hoạt động tại endpoint chính, cần biết những writers khác đang phụ thuộc version. Test concurrent managed update của những writers đó riêng.
+### 30.7. Never Let Tests Swallow Failures
 
-### 30.6. Thay strategy từ JPA lock sang native SQL
+Tests mapping arbitrary `RuntimeException`s to `SOLD_OUT` stay green even on broken SQL syntax. Catch strictly `InsufficientStockException`.
 
-Nếu chuyển sang atomic UPDATE, integration tests phải xác nhận:
-- Tenant predicate đúng;
-- Available không âm;
-- Affected row count chính xác;
-- Version increment tương thích JPA writers;
-- Transaction rollback Order/Outbox;
-- Không có stale managed entity write đè state.
+## 31. Guided Practice Exercises
 
-### 30.7. Test không được tự che lỗi
+Base these exercises on `StockItem`, `StockRepository`, `StockReservationService`, and the PostgreSQL integration tests above. For each exercise, specify:
+- **Which transaction holds the lock, and until when?**
+- **Do both threads open genuinely distinct physical transactions?**
+- **How is committed database state verified?**
+- **How are business errors distinguished from DB contention errors?**
+- **What changes if targeting a DBMS other than PostgreSQL?**
 
-Một test catch mọi RuntimeException rồi return SOLD_OUT sẽ vẫn xanh khi SQL query hỏng. Chỉ catch expected domain exception; technical failure phải khiến test fail và có diagnostics.
+### Exercise 1. Reproduce an Unguarded Race
 
-## 31. Bài tập thực hành có hướng dẫn
+Build a service reading `StockItem` with a normal query and deducting stock without `@Lock`, `@Version`, or conditional `UPDATE`. Have two latched threads read `available=5` and reserve 4 simultaneously.
 
-Các bài sau dựa trên StockItem, StockRepository, StockReservationService và PostgreSQL integration test ở các mục trước. Với mỗi bài, ghi rõ:
-- **Transaction nào giữ khóa, đến khi nào?**
-- **Hai threads có thực sự mở hai physical transactions không?**
-- **Kết quả DB đã commit được kiểm tra bằng gì?**
-- **Lỗi business và lỗi tranh chấp database được phân biệt ra sao?**
-- **Nếu DB/provider khác PostgreSQL, phần nào phải thay đổi?**
+**Note:** Never deploy this unsafe code to production; run only in an isolated test DB to observe why concurrency control is required.
 
-### Bài 1. Tái hiện race không bảo vệ
+### Exercise 2. Guard with `PESSIMISTIC_WRITE`
 
-Tạo một service đọc StockItem bằng query thường và sửa available, không dùng @Lock/@Version hoặc conditional UPDATE. Cho hai threads cùng đọc available=5 và reserve 4. Mô tả cách phối hợp latches để kiểm tra nguy cơ lost update.
+Add `@Lock(LockModeType.PESSIMISTIC_WRITE)` on the repository method and wrap it in `@Transactional`. Re-run two concurrent requests of 4 on `stock=5` and verify exact outcomes and remaining stock.
 
-**Lưu ý:** Không triển khai endpoint không an toàn này ở production; dùng database test cô lập và chỉ so sánh để thấy vì sao concurrency control cần thiết.
+### Exercise 3. Negative Quantity Input
 
-### Bài 2. Bảo vệ bằng PESSIMISTIC_WRITE
+Call `service.reserve(..., -1)`. Should it throw domain validation or hit lock acquisition? Move input validation before acquiring DB locks.
 
-Thêm @Lock(LockModeType.PESSIMISTIC_WRITE) vào repository method và gọi trong @Transactional service. Chạy lại scenario hai requests quantity=4, stock=5. Xác định expected success/failure và remaining.
+### Exercise 4. Zero Quantity
 
-### Bài 3. Kiểm tra với một request quantity âm
+Call `reserve(..., 0)`. How does `StockItem`'s invariant respond? If an API intends zero as a no-op, define an explicit contract rather than quietly removing guards.
 
-Gọi service.reserve(..., -1). Exception nên là domain/input validation hay lock timeout? Có cần lấy khóa trước khi biết input invalid không? Di chuyển validation tới vị trí hợp lý.
+### Exercise 5. Java `synchronized` Across Multiple Pods
 
-### Bài 4. Khi quantity bằng zero
+Two pods each run a `synchronized` reservation method. Do they share one Java monitor? Explain why DB locks span pods cleanly.
 
-Gọi reserve(..., 0). Domain invariant của StockItem xử lý thế nào? Nếu API chấp nhận zero như no-op, cần thiết kế contract rõ; không chỉ bỏ guard để giảm exception.
+### Exercise 6. Comparing Lock Modes
 
-### Bài 5. Java synchronized và nhiều pods
+Contrast `PESSIMISTIC_READ`, `PESSIMISTIC_WRITE`, and `PESSIMISTIC_FORCE_INCREMENT` when reading and updating `StockItem` on PostgreSQL, distinguishing portable JPA semantics from dialect SQL.
 
-Hai application pods mỗi pod có một StockReservationService synchronized. Chúng có cùng Java monitor không? Vì sao database lock có scope phù hợp hơn?
+### Exercise 7. Same Row Across Two `EntityManager`s
 
-### Bài 6. Lock mode khác nhau
+Load `StockItem#101` in EM A and EM B. Are they distinct heap objects? Does `@Lock` coordinate by Java identity or DB row identity?
 
-So sánh PESSIMISTIC_READ, PESSIMISTIC_WRITE và PESSIMISTIC_FORCE_INCREMENT khi đọc và sửa StockItem. Trên PostgreSQL, SQL thực tế có thể khác thế nào? Đâu là yêu cầu JPA portable, đâu là dialect-specific?
+### Exercise 8. Missing Transaction
 
-### Bài 7. Cùng stock row ở hai EntityManagers
+Remove `@Transactional` from the service while keeping `@Lock` on the repository. Observe `TransactionRequiredException` or premature lock release.
 
-Tạo EntityManager A và B, mỗi bên load StockItem#101. Objects A/B có thể khác nhau trong Java heap không? Việc @Lock bảo vệ dựa trên Java object identity hay database row?
+### Exercise 9. Repository-Only Transaction
 
-### Bài 8. Không có transaction
+Place `@Transactional` only on `lockByIdAndTenant` while the service modifies the entity afterward. Does the lock hold through mutation?
 
-Bỏ @Transactional ở service nhưng giữ repository @Lock. Kết quả có thể là TransactionRequiredException hoặc khóa được nhả quá sớm như thế nào? Tại sao test phải xác định actual transaction boundary?
+### Exercise 10. Spring Proxy Self-Invocation
 
-### Bài 9. Transaction ở repository quá ngắn
+A public `handle()` method calls `this.reserve()`, where `reserve()` is `@Transactional`. Explain why AOP proxies skip interception and refactor via another bean or `TransactionTemplate`.
 
-Đặt @Transactional chỉ quanh repository.lockByIdAndTenant, còn service sửa entity sau repository call. Nếu repository đã commit/close context, bảo vệ còn tồn tại không?
+### Exercise 11. Uncommitted Test Fixtures
 
-### Bài 10. Spring proxy self-invocation
+Create `StockItem` inside a `@Transactional` test method without committing, then spawn two worker threads querying it. Why do workers miss the fixture? Fix with `TransactionTemplate`.
 
-Một method public handle() gọi this.reserve(), trong khi reserve() có @Transactional. Giải thích khi nào Spring proxy không intercept, và đề xuất tách bean/TransactionTemplate.
+### Exercise 12. Pool Size = 1
 
-### Bài 11. Test fixture chưa commit
+Run concurrent lock tests with max pool size 1. Explain why worker B blocks on connection acquisition instead of the row lock.
 
-Trong @Transactional test method, tạo StockItem nhưng không commit. Hai worker threads dùng transactions riêng cố đọc StockItem đó. Vì sao có thể không thấy fixture? Cách tạo fixture bằng TransactionTemplate?
+### Exercise 13. Latched Two-Request Contention Test
 
-### Bài 12. Test dùng connection pool max=1
+Write the `ready`/`start` latch test reserving 4 twice from `available=5` and assert outcomes plus final DB remaining=1.
 
-Một worker giữ row lock, worker khác cố query. Nó có thể đang chờ connection chứ không chờ row lock không? Thiết kế pool và instrumentation để phân biệt.
+### Exercise 14. Don't Swallow `RuntimeException` in Tests
 
-### Bài 13. Concurrency test hai requests
+Show how catching `RuntimeException` as `SOLD_OUT` masks SQL/connection outages; restrict catch strictly to `InsufficientStockException`.
 
-Viết test với ready/start CountDownLatch và hai Futures. Từ available=5, mỗi request reserve 4: expected outcomes và final database value là gì?
+### Exercise 15. Lock-Holder Blocking Test
 
-### Bài 14. Không catch mọi exception trong test
+Write the latched holder-lock test confirming the competitor waits until `release` opens. Include timeouts and `finally` cleanup.
 
-Nếu Future job catch RuntimeException và trả SOLD_OUT, một connection failure có thể bị che như thế nào? Chỉ catch expected InsufficientStockException.
+### Exercise 16. Scheduler Timing Limits
 
-### Bài 15. Lock holder test
+Why doesn't `Future.get(200ms)` timing out prove SQL actually hit the row lock? Pair with wait-event queries or `lock_timeout` tests.
 
-Một worker mở TransactionTemplate, lock StockItem, signal locked, đợi release latch. Worker thứ hai gọi service.reserve. Thiết kế timeout/finally để tránh test treo.
+### Exercise 17. PostgreSQL `lock_timeout`
 
-### Bài 16. Scheduler timing
+Apply `set_config('lock_timeout','250ms',true)` in transaction B while A holds the lock. Inspect exceptions and rollback state.
 
-Vì sao assert Future.get(200ms) timeout không chứng minh chắc chắn SQL đã tới database? Đề xuất DB wait-event observation hoặc lock_timeout test mạnh hơn.
+### Exercise 18. `LockTimeoutException` vs. `PessimisticLockException`
 
-### Bài 17. PostgreSQL lock_timeout
+Explain statement-level vs. transaction-level rollback in JPA and why driver/provider wrapping varies.
 
-Dùng SELECT set_config('lock_timeout','250ms',true) trong transaction B rồi xin PESSIMISTIC_WRITE lock khi A giữ row. Expected exception và rollback behavior là gì?
+### Exercise 19. Pool Timeouts
 
-### Bài 18. LockTimeoutException vs PessimisticLockException
+Differentiate Hikari/pool acquisition timeouts from PostgreSQL `lock_timeout` using logs and metrics.
 
-Giải thích khác biệt JPA statement-level vs transaction-level rollback. Vì sao một PostgreSQL lock_timeout không nhất thiết được wrap thành đúng một JPA exception type giữa các versions?
+### Exercise 20. `NOWAIT`
 
-### Bài 19. Timeout ở connection pool
+Write PostgreSQL `SELECT ... FOR UPDATE NOWAIT` for `StockItem`. When locked, does it return empty or fail? Distinguish from not-found.
 
-Pool acquisition timeout và PostgreSQL lock_timeout có thể có triệu chứng tương tự ở client nhưng nguyên nhân khác nhau. Nêu metrics/logs cần xem.
+### Exercise 21. `SKIP LOCKED`
 
-### Bài 20. NOWAIT
+Write a queue-claiming query taking 20 `PENDING` jobs with `FOR UPDATE SKIP LOCKED`. Explain why it fits job queues yet breaks exact-SKU inventory orders.
 
-Viết PostgreSQL SELECT ... FOR UPDATE NOWAIT cho một StockItem. Khi row đang bị khóa, query trả empty hay exception? Phân biệt với not-found.
+### Exercise 22. Worker Crash After Claiming Jobs
 
-### Bài 21. SKIP LOCKED
+If a claim transaction commits and the worker crashes 10 minutes later, does any DB row lock remain? Design `leaseUntil`, reclaim, and idempotency.
 
-Viết query claim 20 PENDING background_jobs bằng FOR UPDATE SKIP LOCKED. Vì sao phù hợp job queue nhưng không hợp mua chính xác StockItem#101?
+### Exercise 23. `SKIP LOCKED` Starvation
 
-### Bài 22. Worker crash khi claim jobs
+Prevent hot/locked jobs from starving indefinitely via pending-age metrics, backoff, and requeue policies.
 
-Nếu transaction claim commit rồi worker xử lý job 10 phút và crash, row lock có còn giữ không? Thiết kế leaseUntil/status/reclaim/idempotency.
+### Exercise 24. Two-Row Deadlock
 
-### Bài 23. Starvation với SKIP LOCKED
+Draw the wait-for graph for T1 locking A→B and T2 locking B→A. Describe DB victim selection and application retry scope.
 
-Một job thường xuyên bị skip vì liên tục bị khóa. Thiết kế monitoring pending age, fair retry và requeue policy.
+### Exercise 25. Ascending ID Lock Order
 
-### Bài 24. Deadlock hai stock rows
+Sort multiple SKUs by ID ascending before locking. Explain why this eliminates opposite-order cycles while still requiring awareness of FK/index locks.
 
-T1 lock A rồi B; T2 lock B rồi A. Vẽ wait-for graph. Database cần làm gì để thoát deadlock? Application retry ở scope nào?
+### Exercise 26. `ORDER BY` vs. Physical Lock Order
 
-### Bài 25. Khóa theo ID tăng dần
+Does `SELECT ... WHERE id IN :ids ORDER BY id` with `PESSIMISTIC_WRITE` universally guarantee physical row lock order across all DB query plans? How can you enforce strict ordering?
 
-Với yêu cầu reserve ba SKUs, sort IDs tăng dần trước locking. Vì sao giảm deadlock? Có loại bỏ mọi deadlock liên quan FK/index triggers không?
+### Exercise 27. PostgreSQL SQLState Classification
 
-### Bài 26. ORDER BY và physical lock order
+Distinguish `40P01`, `40001`, and `55P03`. Which are retryable under idempotent commands? Should "SKU not found" ever retry?
 
-Một JPQL SELECT ... WHERE id IN :ids ORDER BY id PESSIMISTIC_WRITE có bảo đảm physical lock acquisition order trên mọi DB/query plans không? Nếu chính sách bắt buộc thứ tự nghiêm ngặt, cần kiểm tra hoặc thiết kế gì?
+### Exercise 28. Rollback After Flush
 
-### Bài 27. PostgreSQL deadlock SQLSTATE
+Lock, reserve 2, `em.flush()`, then throw `RuntimeException`. Confirm a fresh transaction sees unchanged `available`.
 
-Phân biệt 40P01, 40001 và 55P03. Lỗi nào thường retryable nếu business command có idempotency? Có nên retry lỗi “SKU không tồn tại” không?
+### Exercise 29. Clear Does Not Unlock
 
-### Bài 28. Rollback sau flush
+Call `em.flush()` and `em.clear()` without committing. Explain why competing transaction B stays blocked until commit/rollback.
 
-Trong một transaction, lock row, reserve 2, em.flush rồi ném RuntimeException. Query trong transaction mới sẽ thấy available đã giảm không? Tại sao flush không phải commit?
+### Exercise 30. `READ COMMITTED` Post-Wait Visibility
 
-### Bài 29. Clear không unlock
+T1 reserves 4 and commits while T2 waits on `PESSIMISTIC_WRITE`. What `available` does T2 read on PostgreSQL `READ COMMITTED`, and how does `REPEATABLE READ` differ?
 
-Transaction A lock StockItem, em.flush, em.clear nhưng chưa commit. Transaction B có thể vẫn bị chặn không? Tại sao EntityManager detach khác DB lock release?
+### Exercise 31. Cross-Tenant Lock Abuse
 
-### Bài 30. READ COMMITTED sau lock wait
+Fix a `lockById(id)` missing tenant checks and write a negative test confirming `tenant-b` cannot lock or touch `tenant-a`'s stock.
 
-T1 reserve 4 và commit; T2 đã chờ PESSIMISTIC_WRITE lock. Sau khi được giải phóng, T2 thường thấy available bao nhiêu trên PostgreSQL READ COMMITTED? Nếu ở REPEATABLE READ có thể xuất hiện khác biệt gì?
+### Exercise 32. Locking Non-Existent Rows
 
-### Bài 31. Cross-tenant khóa nhầm
+Explain why locking empty results does not stop duplicate concurrent INSERTs and solve with `UNIQUE` constraints / UPSERTs.
 
-User tenant-b có id của StockItem tenant-a. Query chỉ theo id có thể gây rủi ro bảo mật và DoS thế nào? Sửa thành id+authorized tenant và viết negative test.
+### Exercise 33. Overly Broad Locking Queries
 
-### Bài 32. Khóa một row không tồn tại
+Show how `available > 0` with `@Lock` blocks unrelated operations and refine to indexed ID+tenant lookups.
 
-Hai transactions cùng query SELECT FOR UPDATE cho SKU mới chưa có row, rồi cùng INSERT. Khóa bi quan trên empty result có bảo đảm unique không? Database UNIQUE/UPSERT giải quyết ra sao?
+### Exercise 34. Late Locking
 
-### Bài 33. PESSIMISTIC_WRITE trên query quá rộng
+Fix code that checks `available` before acquiring the lock.
 
-Query lock tất cả rows có available>0, sau đó chỉ cập nhật một row. Nêu các tài nguyên không liên quan có thể bị chặn. Thiết kế index/query theo ID.
+### Exercise 35. Comparing with Optimistic Locking
 
-### Bài 34. Lấy khóa quá muộn
+Trace the two requests of 4 on `available=5` using `@Version` instead of `PESSIMISTIC_WRITE` and describe retry behavior.
 
-Service đọc available trước bằng query thường, sau đó mới lock. Nếu stock thay đổi giữa hai bước, business decision có thể sai thế nào? Sửa workflow.
+### Exercise 36. Atomic Conditional `UPDATE`
 
-### Bài 35. So với optimistic locking
+Write `UPDATE stock_items SET available = available - :qty WHERE ...` and distinguish `affected == 1` vs. `0`.
 
-Dùng @Version nhưng không xin PESSIMISTIC_WRITE. Trong scenario hai requests reserve 4 từ available=5, làm thế nào một transaction có thể nhận OptimisticLockException? Retry cần làm gì?
+### Exercise 37. Stale Persistence Context After Native Update
 
-### Bài 36. Atomic conditional UPDATE
+Explain why a managed `StockItem` keeps old `available`/`version` after native SQL updates and design flush/clear/refresh rules.
 
-Viết SQL UPDATE available = available - :qty WHERE available >= :qty AND tenant_id=:tenant AND id=:id. Vì sao affected row count=1 chứng minh update thành công? 0 rows có những nguyên nhân nào?
+### Exercise 38. `@Version` and `PESSIMISTIC_FORCE_INCREMENT`
 
-### Bài 37. Bulk/native update và JPA context stale
+When is forced increment appropriate, and why avoid it on normal reads?
 
-Nếu StockItem đã managed trong EntityManager, sau đó native SQL UPDATE trực tiếp thay available và version, managed object có tự đồng bộ không? Cần flush/refresh/clear policy nào?
+### Exercise 39. Remote APIs Under Locks
 
-### Bài 38. @Version và PESSIMISTIC_FORCE_INCREMENT
+Redesign a flow holding row locks during a 3-second payment call into short reservation + outbox/saga orchestration.
 
-Khi nào có thể cần tăng version dù không đổi business fields? Tại sao PESSIMISTIC_FORCE_INCREMENT không là default cho mọi reads?
+### Exercise 40. Bounded Retries
 
-### Bài 39. Remote API dưới row lock
+Explain why backoff sleeps must stay outside failed transactions in a `maxAttempts=3` retry loop.
 
-Một service khóa stock rồi gọi payment gateway mất 3 giây. Nêu lock wait, connection pool và khách hàng khác bị ảnh hưởng. Thiết kế reservation + outbox/saga thay thế.
+### Exercise 41. Never Retry Sold-Out
 
-### Bài 40. Retry bounded
+Explain why waiting B seeing `available=1 < 4` must return a domain error rather than retrying.
 
-Lock timeout xảy ra ở attempt 1. Chỉ retry transaction mới, maxAttempts=3, backoff có jitter. Vì sao không sleep trong transaction lỗi?
+### Exercise 42. Idempotency for Order Creation
 
-### Bài 41. Không retry sold-out
+Design `UNIQUE(tenant_id, request_key)` and payload validation when clients retry after post-commit network timeouts.
 
-Transaction B đợi T1 commit rồi thấy available=1 < quantity=4. Nó có nên retry như lock timeout không? Nêu business error phù hợp.
+### Exercise 43. Atomic Order + Outbox Writes
 
-### Bài 42. Idempotency khi đặt hàng
+Verify via test that an Outbox insert failure rolls back both Stock deduction and Order insertion.
 
-Network timeout xảy ra ngay sau COMMIT, client gửi lại cùng requestKey. PESSIMISTIC_WRITE có tự ngăn tạo Order thứ hai không? Thiết kế UNIQUE(tenant_id,request_key) và same-intent validation.
+### Exercise 44. Monitoring Lock Waits
 
-### Bài 43. Ghi Order/Outbox trong cùng transaction
+Write `pg_stat_activity`/`pg_blocking_pids` queries and explain why `transactionid` waits differ from tuple locks in `pg_locks`.
 
-Reserve stock thành công, nhưng Outbox INSERT fail. DB cần giữ trạng thái nào? Viết integration test kiểm tra stock, order và outbox sau rollback.
+### Exercise 45. Hot-Row Benchmark
 
-### Bài 44. Monitoring lock waits
+Design a 1,000-concurrent-request benchmark comparing `PESSIMISTIC_WRITE`, `@Version`, and atomic conditional `UPDATE` with final invariant reconciliation.
 
-Viết PostgreSQL query pg_stat_activity/pg_blocking_pids để tìm sessions bị chặn. Vì sao một transactionid wait không nhất thiết hiện như row lock tuple trong pg_locks?
+### Exercise 46. Repository Refactor Regressions
 
-### Bài 45. Benchmark hot row
+Identify which concurrent tests catch accidental removal of `@Lock` when sequential unit tests stay green.
 
-Thiết kế workload 1.000 concurrent reservation requests, so sánh PESSIMISTIC_WRITE, optimistic @Version và atomic UPDATE. Cần đo những metrics nào và kiểm tra invariant cuối cùng thế nào?
+### Exercise 47. Porting Away from PostgreSQL
 
-### Bài 46. Regressions khi đổi Repository
+List portable JPA constructs vs. DBMS-specific lock timeouts, `NOWAIT`/`SKIP LOCKED`, isolation semantics, and SQLState mapping when moving to MySQL/Oracle.
 
-Developer xóa @Lock nhưng test tuần tự vẫn xanh. Integration test nào có khả năng phát hiện? Vì sao SQL log và business outcome test cần bổ trợ nhau?
+### Exercise 48. Multi-Threaded Persistence Context Rules
 
-### Bài 47. Database khác PostgreSQL
+Explain why sharing raw `EntityManager` across threads breaks and how transaction-scoped Spring proxies isolate worker threads.
 
-Chuyển PostgreSQL sang MySQL/Oracle. Phần nào trong bài portable JPA, phần nào cần điều chỉnh SQL timeout, NOWAIT/SKIP LOCKED, isolation và exception classification?
+### Exercise 49. Upgrading Weak Assertions
 
-### Bài 48. Persistence context trong đa luồng
+Strengthen `assertThrows(RuntimeException.class)` lock-timeout tests by asserting PostgreSQL SQLState alongside confirmed lock holding.
 
-Hai threads dùng chung raw EntityManager. Tại sao không hợp lệ? Mô tả cách Spring transaction-scoped EntityManager proxy và mỗi worker transaction khác nhau.
+### Exercise 50. Complete Reservation Architecture Design
 
-### Bài 49. Không tin test chỉ assert exception type
-
-Một lock timeout test assertThrows(RuntimeException.class) có thể pass do query syntax sai. Nâng cấp bằng việc unwrap SQLException SQLState và xác nhận holder đã lấy khóa thực.
-
-### Bài 50. Thiết kế hệ thống reservation hoàn chỉnh
-
-Thiết kế workflow:
-1. Authenticated tenant và permission;
-2. Request DTO/validation;
+Design an end-to-end reservation workflow covering:
+1. Authenticated tenant and permissions;
+2. DTO/input validation;
 3. Idempotency key;
-4. StockRepository locking query theo ID+tenant;
-5. Transaction boundary ở PlaceOrder service;
-6. Domain check/reserve;
-7. Order/Outbox cùng commit;
-8. Lock timeout/NOWAIT policy;
-9. Retry bounded cho deadlock/serialization;
-10. Không retry sold-out;
-11. API error codes an toàn;
-12. Monitoring lock waits/deadlocks;
-13. Testcontainers PostgreSQL;
-14. Two-thread/latch concurrent tests;
+4. Scoped `StockRepository` locking query;
+5. Service `@Transactional` boundary;
+6. Domain checks and deduction;
+7. Atomic Order/Outbox commit;
+8. Lock timeout/`NOWAIT` policy;
+9. Bounded deadlock/serialization retries;
+10. No retries on sold-out;
+11. Safe API error codes;
+12. Lock-wait/deadlock metrics;
+13. Testcontainers PostgreSQL fixtures;
+14. Two-thread latched concurrency tests;
 15. Rollback/tenant/idempotency tests;
-16. So sánh với atomic UPDATE khi hot key quá tải.
+16. Comparison against atomic `UPDATE` under hot-key saturation.
 
-Giải thích **tại sao mỗi thao tác nằm trong hoặc ngoài transaction**, cách không để remote calls kéo dài row lock, và những điều kiện nào phải được chứng minh bằng integration tests trước khi triển khai production.
+Explain **why every step sits inside or outside the database transaction**, how remote calls stay free of row locks, and which guarantees integration tests must prove prior to production.
 
-## 32. Checklist triển khai khóa bi quan có kiểm thử
+## 32. Implementation Checklist for Tested Pessimistic Locking
 
-### 32.1. Mô hình dữ liệu và bất biến
+### 32.1. Data Model and Invariants
 
-1. **Đã xác định tài nguyên nào thực sự tranh chấp chưa?**
-2. **Invariant có được mô tả bằng một câu kiểm chứng được không?**
-3. **Có business rule kiểm tra available >= quantity không?**
-4. **Có cấm quantity <= 0 ở DTO/domain không?**
-5. **Có database CHECK available >= 0 nếu phù hợp không?**
-6. **Có UNIQUE cho tenant + SKU hoặc business key không?**
-7. **Có @Version khi còn optimistic writers không?**
-8. **Có đảm bảo native writers cập nhật version khi cần không?**
-9. **Có tránh dùng generated ID/sequence strategy lệch schema không?**
-10. **Có xác định row đang bị khóa là row đại diện invariant không?**
+1. **Have contended resources been explicitly identified?**
+2. **Is the invariant stated in a single testable sentence?**
+3. **Do domain rules verify `available >= quantity`?**
+4. **Are `quantity <= 0` values rejected at DTO and domain layers?**
+5. **Is a DB `CHECK (available >= 0)` configured where suitable?**
+6. **Are `UNIQUE(tenant_id, sku)` or business keys enforced?**
+7. **Is `@Version` kept when optimistic writers coexist?**
+8. **Do native SQL writers maintain `version` consistently?**
+9. **Do ID/sequence strategies match schema migrations cleanly?**
+10. **Does the locked row directly represent the protected invariant?**
 
-### 32.2. Repository và khóa
+### 32.2. Repositories and Locks
 
-11. **Repository locking method có @Lock(PESSIMISTIC_WRITE) hoặc tương đương không?**
-12. **Có query theo ID/unique key chính xác không?**
-13. **Có tenant predicate hoặc RLS đúng không?**
-14. **Có tránh locking query quét nhiều rows không cần thiết không?**
-15. **Có index phù hợp với locking query không?**
-16. **Có kiểm tra generated SQL FOR UPDATE/lock syntax trên target DB không?**
-17. **Có biết LockModeType.PESSIMISTIC_READ mapping phụ thuộc dialect không?**
-18. **Có tránh dùng PESSIMISTIC_FORCE_INCREMENT bừa bãi không?**
-19. **Có phân biệt query không có row với lock timeout không?**
-20. **Có tránh giả định khóa missing row ngăn INSERT trùng không?**
-21. **Có hiểu join/fetch locking scope có thể rộng không?**
-22. **Có chú ý provider follow-on locking khi query phức tạp không?**
+11. **Does the repository locking method declare `@Lock(PESSIMISTIC_WRITE)` or equivalent?**
+12. **Does the query target exact ID/unique keys?**
+13. **Are tenant predicates or RLS policies included?**
+14. **Are broad multi-row lock scans avoided?**
+15. **Do indexes back every locking lookup predicate?**
+16. **Has generated `FOR UPDATE` / lock SQL been inspected on the target DB?**
+17. **Is dialect-specific `PESSIMISTIC_READ` behavior understood?**
+18. **Is indiscriminate `PESSIMISTIC_FORCE_INCREMENT` avoided?**
+19. **Are empty results cleanly separated from lock timeouts?**
+20. **Is locking nonexistent rows never treated as duplicate-INSERT protection?**
+21. **Is lock scope across joins evaluated?**
+22. **Are provider follow-on lock behaviors checked on complex queries?**
 
-### 32.3. Transaction boundaries
+### 32.3. Transaction Boundaries
 
-23. **Locking read có nằm trong active transaction không?**
-24. **@Transactional ở service bao cả read–check–write không?**
-25. **Có gọi service qua Spring proxy thật không?**
-26. **Có tránh self-invocation/private method bypass không?**
-27. **Có tránh repository method commit trước khi sửa entity không?**
-28. **Có hiểu em.flush không phải COMMIT không?**
-29. **Có hiểu em.clear không giải phóng database lock không?**
-30. **Có tránh giữ row lock trong khi gọi HTTP/payment/email không?**
-31. **Có tránh @Transactional(readOnly=true) trên reservation không?**
-32. **Có dùng transaction manager/datasource đúng không?**
-33. **Có biết REQUIRES_NEW có thể phá atomicity của use case không?**
-34. **Có giữ Order/Stock/Outbox chung transaction nếu business đòi hỏi không?**
-35. **Có xử lý lỗi xuất hiện ở commit sau method body không?**
+23. **Do locking reads execute inside an active transaction?**
+24. **Does service `@Transactional` cover the entire read–check–write unit?**
+25. **Are transactional services invoked through real Spring proxies?**
+26. **Are self-invocation and private-method proxy bypasses avoided?**
+27. **Are early repository-only commits before mutation prevented?**
+28. **Is `em.flush()` distinguished from `COMMIT`?**
+29. **Is it clear `em.clear()` never releases DB row locks?**
+30. **Are HTTP/payment/email calls kept strictly outside row-locked transactions?**
+31. **Is `@Transactional(readOnly=true)` avoided on reservations?**
+32. **Do all repositories share the proper transaction manager and datasource?**
+33. **Is misuse of `REQUIRES_NEW` breaking atomicity or self-blocking avoided?**
+34. **Do Stock, Order, and Outbox share one transaction where required?**
+35. **Are commit-time errors handled outside the transactional method body?**
 
-### 32.4. Concurrency và deadlock
+### 32.4. Concurrency and Deadlocks
 
-36. **Đã biết isolation level thực tế của production DB chưa?**
-37. **Có test READ COMMITTED locking behavior không?**
-38. **Có hiểu REPEATABLE READ/SERIALIZABLE có thể phát sinh serialization failure không?**
-39. **Nếu khóa nhiều rows, có thứ tự ổn định không?**
-40. **Có giảm thời gian giữ locks để hạn chế deadlock không?**
-41. **Có phân biệt lock wait với connection pool wait không?**
-42. **Có timeout/deadline rõ cho hot resource không?**
-43. **Có bounded retry cho deadlock/serialization/lock-timeout khi phù hợp không?**
-44. **Có retry trên transaction/context mới không?**
-45. **Có đọc lại current state trước reapply business command không?**
-46. **Có tránh retry InsufficientStockException như transient SQL lỗi không?**
-47. **Có idempotency key cho Order hoặc reservation API khi cần không?**
-48. **Có handling cho commit outcome unknown không?**
+36. **Is production DB isolation level verified?**
+37. **Is `READ COMMITTED` locking behavior tested?**
+38. **Are serialization retries planned if using `REPEATABLE READ` / `SERIALIZABLE`?**
+39. **Are multi-row locks acquired in a deterministic order?**
+40. **Are lock hold times kept minimal to reduce deadlock exposure?**
+41. **Are DB lock waits distinguished from connection pool waits?**
+42. **Are explicit timeouts/deadlines defined for hot resources?**
+43. **Are bounded retries configured for deadlocks, serialization errors, and timeouts?**
+44. **Do retries execute in fresh transactions and persistence contexts?**
+45. **Do retries reload fresh state and recheck domain rules?**
+46. **Are `InsufficientStockException` errors excluded from transient SQL retries?**
+47. **Are idempotency keys enforced on Order/reservation endpoints?**
+48. **Is unknown commit-outcome recovery designed?**
 
-### 32.5. NOWAIT, SKIP LOCKED và locks đặc thù DB
+### 32.5. `NOWAIT`, `SKIP LOCKED`, and DB-Specific Locking
 
-49. **NOWAIT được dùng khi business muốn fast-fail thật không?**
-50. **Có phân biệt NOWAIT conflict với resource not found không?**
-51. **Có kiểm chứng PostgreSQL-specific lock_timeout qua Testcontainers không?**
-52. **Có tránh coi standard JPA lock.timeout hint là guarantee trên mọi DB không?**
-53. **Có dùng SKIP LOCKED chỉ khi tài nguyên thay thế được không?**
-54. **Với queue workers, có lease/claim/retry/reclaim policy không?**
-55. **Có monitoring starvation/pending age khi SKIP LOCKED không?**
-56. **Có tránh giữ DB row lock suốt thời gian xử lý external work dài không?**
-57. **Có document provider/dialect-specific SQL và conversion không?**
+49. **Is `NOWAIT` chosen intentionally where fast-fail UX is needed?**
+50. **Are `NOWAIT` conflicts separated from not-found responses?**
+51. **Are PostgreSQL `lock_timeout` behaviors verified via Testcontainers?**
+52. **Are portable JPA timeout hints not assumed to behave identically everywhere?**
+53. **Is `SKIP LOCKED` restricted strictly to interchangeable work items?**
+54. **Do queue consumers enforce claim/lease/reclaim policies?**
+55. **Is starvation/pending-age monitored for `SKIP LOCKED` queues?**
+56. **Are long worker tasks kept free of open DB row locks?**
+57. **Are provider/dialect SQL conventions explicitly documented?**
 
-### 32.6. Tests và tính ổn định của tests
+### 32.6. Tests and Test Reliability
 
-58. **Concurrency integration tests có dùng PostgreSQL/Testcontainers hoặc target DB không?**
-59. **Test fixtures có commit trước khi workers bắt đầu không?**
-60. **Có tránh @Transactional outer test làm che commit semantics không?**
-61. **Có hai physical transactions/connections cho tranh chấp không?**
-62. **Có tránh share raw EntityManager giữa threads không?**
-63. **Connection pool đủ cho holder và competitor không?**
-64. **Có CountDownLatch/Barrier thay vì chỉ Thread.sleep không?**
-65. **Có xác nhận holder đã lấy lock trước khi mở competitor không?**
-66. **Có Future.get với deadline để tránh treo không?**
-67. **Có release.countDown trong finally không?**
-68. **Có kiểm tra một success + một sold-out khi stock=5, qty=4 không?**
-69. **Có kiểm tra final remaining=1 sau hai requests không?**
-70. **Có test blocking lock và release holder không?**
-71. **Có test PostgreSQL lock_timeout với holder thực không?**
-72. **Có unwrap SQLState khi cần chứng minh lock error category không?**
-73. **Có tránh catch mọi RuntimeException và ghi là sold-out không?**
-74. **Có test rollback sau em.flush không để lại partial update không?**
-75. **Có test cross-tenant access không khóa/sửa stock khác tenant không?**
-76. **Có test row không tồn tại và UNIQUE race không?**
-77. **Có test multi-row deadlock hoặc lock order nếu workflow cần không?**
-78. **Có test JPA @Version với writers khác khi kết hợp pessimistic locking không?**
-79. **Có test Order/Outbox rollback cùng Stock khi lỗi không?**
-80. **Có test idempotent retries sau commit outcome unknown nếu API có orders không?**
+58. **Do concurrency tests run against real PostgreSQL/Testcontainers (or target DB)?**
+59. **Are test fixtures committed before worker threads start?**
+60. **Are outer rollback-only `@Transactional` annotations omitted from concurrency tests?**
+61. **Do tests verify real contention across two physical transactions and connections?**
+62. **Do worker threads avoid sharing a raw `EntityManager`?**
+63. **Does the test connection pool exceed concurrent workers?**
+64. **Are `CountDownLatch`/barriers used instead of fragile `Thread.sleep` guesses?**
+65. **Does the blocking test confirm holder acquired the lock before launching contender?**
+66. **Do `Future.get` calls enforce timeouts?**
+67. **Do `finally` blocks release holder latches reliably?**
+68. **Does `stock=5, qty=4 × 2` assert 1 success + 1 sold-out?**
+69. **Does the test verify committed `remaining = 1` afterward?**
+70. **Are blocking waits tested explicitly with a lock holder?**
+71. **Are PostgreSQL `lock_timeout` errors verified under real contention?**
+72. **Are `SQLException` SQLStates checked where exact lock classification matters?**
+73. **Do tests avoid catching generic `RuntimeException` as sold-out?**
+74. **Does rollback after `em.flush()` prove zero partial updates survive?**
+75. **Do negative cross-tenant tests prevent unauthorized locks and mutations?**
+76. **Are missing-row and `UNIQUE` insert races tested?**
+77. **Are multi-row lock orderings / deadlocks tested when applicable?**
+78. **Are optimistic `@Version` paths tested if mixed with pessimistic locks?**
+79. **Does Order/Outbox rollback testing verify full unit-of-work atomicity?**
+80. **Are idempotent retries tested across unknown commit outcomes?**
 
-### 32.7. Vận hành và hiệu năng
+### 32.7. Operations and Performance
 
-81. **Có metrics lock wait p95/p99 và lock timeout count không?**
-82. **Có DB deadlock/serialization failure tracking không?**
-83. **Có đo connection acquire wait và transaction duration không?**
-84. **Có phân biệt business sold-out vs technical conflict trong metrics không?**
-85. **Có giảm SQL N+1 trong critical section không?**
-86. **Có tránh log raw SQL/PII/high-cardinality IDs không?**
-87. **Có benchmark hot row workload thay vì chỉ single-thread throughput không?**
-88. **Có so với optimistic locking và atomic UPDATE khi phù hợp không?**
-89. **Có xác minh cùng business invariant trước khi so benchmark không?**
-90. **Có chính sách overload/backpressure thay vì retry storm không?**
-91. **Có circuit/timeout policy khi database lock waits vượt SLA không?**
-92. **Có migration/index monitoring khi traffic tăng không?**
-93. **Có phương án graceful shutdown cho job đang giữ transaction không?**
-94. **Có runbook phân biệt pool timeout, lock timeout và deadlock không?**
-95. **Có regression test bắt lỗi refactor bỏ @Lock hoặc @Transactional không?**
+81. **Are lock-wait p95/p99 and timeout counts monitored?**
+82. **Are deadlock and serialization failure metrics tracked?**
+83. **Are connection acquisition waits and transaction durations measured?**
+84. **Do metrics separate business sold-out from technical lock conflicts?**
+85. **Are N+1 queries eliminated inside critical locked sections?**
+86. **Are logs scrubbed of raw SQL PII and high-cardinality metric tags?**
+87. **Are hot-row benchmarks run under realistic concurrency rather than single-threaded?**
+88. **Are optimistic locking and atomic `UPDATE` compared where applicable?**
+89. **Do benchmarks enforce identical business invariants before comparing speed?**
+90. **Are backpressure/overload guards configured to stop retry storms?**
+91. **Do circuit breakers or timeouts handle DB lock-wait spikes?**
+92. **Are index/migration plans monitored as traffic grows?**
+93. **Do shutdown hooks drain in-flight locked transactions cleanly?**
+94. **Does the runbook distinguish pool timeouts, lock timeouts, and deadlocks?**
+95. **Do regression tests catch accidental removal of `@Lock` or `@Transactional`?**
 
-## 33. Bảng quyết định nhanh
+## 33. Quick Decision Reference
 
-| Bối cảnh | Giải pháp thường cân nhắc | Cảnh báo |
+| Scenario | Candidate Approach | Watch Out For |
 |---|---|---|
-| Ít update, nhiều read | Optimistic @Version | Retry stale writes |
-| Một stock row nóng | PESSIMISTIC_WRITE hoặc atomic UPDATE | Row bottleneck |
-| Client muốn fail nhanh khi đang bận | NOWAIT/lock timeout ngắn | Không nhầm busy với sold-out |
-| Queue có nhiều jobs thay thế được | FOR UPDATE SKIP LOCKED | Starvation/lease recovery |
-| Giữ một ghế duy nhất | Lock đúng seat/availability resource | Tenant/owner checks |
-| Cập nhật nhiều rows | Lock theo thứ tự ổn định | Deadlock vẫn có thể do FK/index |
-| Cùng một rule số học đơn giản | Atomic conditional UPDATE | JPA context stale/callbacks |
-| Cần domain methods/cascade | Managed entity + locking query | Transaction scope |
-| Chỉ cần xem số lượng hàng | Normal read hoặc projection | Không khóa write không cần thiết |
-| Cần snapshot nhiều reads | Isolation/read transaction phù hợp | DB semantics khác nhau |
-| Job xử lý phút/giờ | Lease/claim và workflow | Không giữ DB row lock xuyên external work |
-| Order+Stock+Outbox | Một DB transaction ở use case | External messages sau commit |
-| Multi-datasource transaction | JTA/XA hoặc saga | Local tx không tự atomic |
-| Concurrent test | Threads + separate transactions + latches | Không dùng shared EntityManager |
-| Lock timeout test | PostgreSQL Testcontainers + lock_timeout | SQLState/wrappers cần xác minh |
-| Deadlock test | Hai rows, ngược thứ tự và barrier | Cleanup/rollback bắt buộc |
-| Production diagnosis | pg_stat_activity, pg_blocking_pids | Quyền truy cập SQL text |
+| Rare writes, frequent reads | Optimistic `@Version` | Retry stale writes |
+| Single hot inventory row | `PESSIMISTIC_WRITE` or atomic `UPDATE` | Single-row bottleneck |
+| Client prefers fast-fail when busy | `NOWAIT` / short `lock_timeout` | Don't confuse busy with sold-out |
+| Interchangeable task queue | `FOR UPDATE SKIP LOCKED` | Starvation and lease recovery |
+| Booking one unique seat | Lock exact seat/availability row | Tenant and owner validation |
+| Multi-row updates | Deterministic sorted lock order | FK/index deadlocks still possible |
+| Simple arithmetic invariant | Atomic conditional `UPDATE` | Stale JPA context / skipped callbacks |
+| Rich domain methods / cascades | Managed entity + locking query | Keep transaction tight |
+| Display-only inventory count | Normal read or DTO projection | Never take write locks unnecessarily |
+| Multi-read consistent snapshot | Proper isolation / read transaction | DBMS snapshot semantics vary |
+| Minutes/hours-long worker job | Claim/lease status + workflow | Never hold DB row locks across external work |
+| Order + Stock + Outbox | Single use-case DB transaction | Dispatch external events post-commit |
+| Cross-datasource transaction | JTA/XA or saga | Local transactions lack cross-DB atomicity |
+| Concurrent tests | Threads + separate transactions + latches | Never share raw `EntityManager` |
+| Lock timeout tests | PostgreSQL Testcontainers + `lock_timeout` | Verify SQLState and wrappers |
+| Deadlock tests | Two rows, reverse order, barriers | Cleanup and rollback mandatory |
+| Production diagnostics | `pg_stat_activity`, `pg_blocking_pids` | Guard access to raw SQL text |
 
-## 34. Sơ đồ quyết định chọn concurrency control
+## 34. Concurrency Control Selection Flow
 
 ~~~text
-        Có thao tác có thể cùng sửa một tài nguyên?
+      Can concurrent operations mutate the same resource?
                          |
                    +-----+-----+
                    |           |
-                 Không        Có
+                  No          Yes
                    |           |
                    v           v
-           Query/read bình   Xác định invariant
-           thường hoặc       và DB resource
-           optimistic             |
-                                 v
-                   Có thể diễn đạt trong một
-                    atomic SQL UPDATE không?
+           Normal reads or   Identify invariant
+           optimistic         and DB resource
+                                   |
+                                   v
+                   Expressible in one atomic
+                      SQL UPDATE statement?
                            /         \
-                         Có          Không
-                          |             |
-                          v             v
-                   Cân nhắc atomic   Phải load
-                   conditional SQL   domain entity
-                          |             |
-                          |             v
-                          |      Conflict thường xuyên?
-                          |          /          \
-                          |        Ít           Nhiều
-                          |         |             |
-                          |         v             v
-                          |     Optimistic     PESSIMISTIC_WRITE
-                          |     @Version       + bounded wait
-                          |         |             |
-                          +---------+-------------+
-                                    |
-                                    v
-                      Use-case @Transactional
-                      (read-check-write cùng tx)
-                                    |
-                                    v
-                        Tenant + authorization
-                                    |
-                                    v
-                       Domain invariant + DB
-                       UNIQUE/CHECK/FK/Version
-                                    |
-                                    v
-                    Có remote call hoặc event ngoài DB?
+                         Yes          No
+                          |            |
+                          v            v
+                   Evaluate atomic   Load domain
+                   conditional SQL   entity
+                          |            |
+                          |            v
+                          |     Frequent conflicts?
+                          |         /          \
+                          |       Low          High
+                          |        |             |
+                          |        v             v
+                          |    Optimistic   PESSIMISTIC_WRITE
+                          |    @Version     + bounded wait
+                          |        |             |
+                          +--------+-------------+
+                                   |
+                                   v
+                     Use-case @Transactional
+                     (read-check-write together)
+                                   |
+                                   v
+                       Tenant + authorization
+                                   |
+                                   v
+                      Domain invariant + DB
+                      UNIQUE/CHECK/FK/Version
+                                   |
+                                   v
+                   External calls or non-DB events?
                           /                  \
-                        Có                 Không
+                        Yes                   No
                          |                    |
                          v                    v
-                    Outbox/saga            Commit
-                    sau commit
+                    Outbox / saga          Commit
+                    post-commit
                          |
                          v
                      Verify DB state
                          |
                          v
                     Concurrent integration
-                    test + timeout + rollback
+                    tests + timeout + rollback
                          |
                          v
-                    Observe metrics/lock waits
+                    Monitor metrics / lock waits
 ~~~
 
-## 35. Một câu trả lời mẫu khi code review
+## 35. Sample Code-Review Response
 
-Giả sử đồng nghiệp hỏi: **“Tại sao không chỉ dùng synchronized để trừ tồn kho?”**
+Suppose a teammate asks: **"Why not just put `synchronized` on the method deducting stock?"**
 
-Một cách trả lời có căn cứ:
+A well-grounded answer:
 
-1. Dịch vụ có thể chạy nhiều instances; synchronized chỉ bảo vệ Java monitor trong một instance.
-2. Tài nguyên tranh chấp là **database stock row**, nên concurrency control cần có hiệu lực giữa mọi writers.
-3. Một locking JPQL query dùng PESSIMISTIC_WRITE để xin row lock.
-4. Application service có @Transactional bao lấy lock–check–reserve–Order/Outbox.
-5. Domain method kiểm tra available trước khi trừ; database có CHECK để bảo vệ trạng thái không âm.
-6. Nếu lock timeout/deadlock, rollback và retry toàn transaction trong context mới theo policy; không gọi “hết hàng” khi chưa đọc state.
-7. Có integration test trên PostgreSQL: hai threads cùng reserve 4 từ stock=5, chỉ một thành công; test khác giữ lock để competitor timeout; test rollback sau flush và test tenant scope.
-8. Có metrics lock waits, connection pool và retry counts; khi contention cao cân nhắc atomic conditional UPDATE.
-9. Không giữ transaction mở trong lúc gọi payment gateway; sau commit dùng outbox/workflow.
+1. Services scale across multiple instances/pods; `synchronized` guards only one JVM's monitor.
+2. Contention happens at the **database stock row**, so concurrency control must govern every writer sharing that database.
+3. A JPQL locking query with `PESSIMISTIC_WRITE` acquires the row lock in PostgreSQL.
+4. `@Transactional` on the application service wraps the entire lock–check–reserve–Order/Outbox sequence.
+5. Domain methods enforce `available >= quantity`, backed by a DB `CHECK` constraint.
+6. Lock timeouts and deadlocks roll back cleanly and retry the full unit of work in a fresh transaction—never returning fake "sold out" errors without reading stock.
+7. PostgreSQL Testcontainers integration tests verify two threads reserving 4 from stock=5 allow only one winner, plus lock-holder timeout, post-flush rollback, and cross-tenant rejection tests.
+8. Monitoring tracks lock waits, pool saturation, and retry counts, ready to switch hot keys to atomic conditional `UPDATE` if contention climbs.
+9. Payment calls stay outside DB locks via post-commit outbox/saga orchestration.
 
-Câu trả lời này gắn **thiết kế, transaction scope, correctness test và operational behavior** với nhau, thay vì chỉ đưa ra một annotation.
+This ties **architecture, transaction boundaries, concurrency proof, and operational resilience** together rather than tossing around a bare annotation.
 
-## 36. Tổng kết
+## 36. Summary
 
-**Xử lý tranh chấp tài nguyên bằng khóa bi quan có kiểm thử** là kỹ năng kết hợp giữa JPA, database transaction, business invariants và integration testing. Bản thân @Lock là cách khai báo **ý định khóa**, nhưng correctness chỉ đến từ **việc chọn đúng row, lấy lock trước business decision, giữ khóa đến khi ghi xong, và kiểm thử bằng những transactions thực**.
+**Handling resource contention with tested pessimistic locking** blends JPA, database transactions, domain invariants, and real concurrent testing. `@Lock` declares **locking intent**, while true correctness comes from **locking the right row, locking before business decisions, holding the lock until writes commit, and proving behavior under real concurrent transactions**.
 
-### 36.1. Mẫu JPA cần nhớ
+### 36.1. Core JPA Pattern
 
 Repository:
 
@@ -3004,74 +2947,60 @@ public ReservationResult reserve(
 }
 ~~~
 
-**Lock thuộc database transaction**, không thuộc lifetime của một Java object. @Transactional phải bao cả locking read và managed update; commit/rollback mới xác định outcome cuối cùng.
+**Locks belong to the database transaction**, not a Java object's lifecycle. `@Transactional` must cover both the locking read and the managed update until commit or rollback settles the outcome.
 
-### 36.2. Mẫu test cần nhớ
+### 36.2. Core Testing Pattern
 
 ~~~text
-Setup committed StockItem available=5
+Seed & commit StockItem available=5
                   |
                   v
-Start worker A and worker B together
+Launch worker A and worker B together
                   |
                   v
-Both call real @Transactional service
+Both invoke the real @Transactional service
                   |
                   v
-One gets PESSIMISTIC_WRITE lock
+One acquires PESSIMISTIC_WRITE lock
                   |
                   v
-Reserve(4), COMMIT → available=1
+Reserves(4), COMMIT → available=1
                   |
                   v
-Other sees 1, fails InsufficientStock
+Peer sees 1, throws InsufficientStock
                   |
                   v
-Fresh transaction reads DB:
+Fresh transaction verifies DB:
   success count = 1
   remaining = 1
 
 Plus:
-  holder-lock test → second waits
+  holder-lock test → contender blocks
   lock_timeout test → DB confirms conflict
-  rollback test → no partial changes
-  tenant test → no unauthorized lock/write
+  rollback test → zero partial state
+  tenant test → zero cross-tenant locks/writes
 ~~~
 
-Không chỉ test tuần tự, không mock row lock và không dùng Thread.sleep làm cơ chế đồng bộ chính. Dùng PostgreSQL/Testcontainers hoặc DB tương đương target, latches, transactions tách biệt, future deadlines và DB-state readback.
+Never stop at sequential tests, mock row locks, or rely on `Thread.sleep` for coordination. Use PostgreSQL/Testcontainers (or your target DB), latches, isolated transactions, future deadlines, and fresh DB read-backs.
 
-### 36.3. Những điều khóa bi quan không tự giải quyết
+### 36.3. What Pessimistic Locking Does Not Solve Automatically
 
-- Không thay domain check available >= qty;
-- Không tự cấp quyền tenant;
-- Không khóa row chưa tồn tại một cách di động;
-- Không tránh mọi deadlock;
-- Không sửa business workflow cần nhiều databases;
-- Không rollback email/payment đã gửi;
-- Không ngăn requests trùng nếu thiếu idempotency;
-- Không bảo đảm NOWAIT/SKIP LOCKED portable giữa mọi DBs;
-- Không làm long transactions trở nên rẻ;
-- Không tự giải quyết mất cập nhật ở các đường native SQL/legacy writers không đồng bộ policy;
-- Không tạo kết quả chắc chắn khi connection đứt đúng lúc COMMIT.
+- Does not replace domain checks (`available >= qty`);
+- Does not enforce tenant permissions automatically;
+- Does not lock nonexistent rows portably;
+- Does not prevent all deadlocks;
+- Does not unify multi-database transactions;
+- Does not roll back already-sent emails or payments;
+- Does not stop duplicate requests lacking idempotency keys;
+- Does not guarantee portable `NOWAIT`/`SKIP LOCKED` across every DBMS;
+- Does not make long-running transactions cheap;
+- Does not fix legacy native SQL writers ignoring concurrency policies;
+- Does not eliminate unknown commit outcomes when networks drop right at `COMMIT`.
 
-### 36.4. Ba câu hỏi quyết định
+### 36.4. Three Decisive Check Questions
 
-1. **Đang khóa đúng tài nguyên của invariant chưa?** Ví dụ row StockItem theo id+tenant, không phải một entity liên quan ngẫu nhiên.
-2. **Khóa có tồn tại suốt read–check–write trong một transaction không?** Nếu repository tự kết thúc transaction trước use case, thiết kế vẫn sai.
-3. **Đã chứng minh bằng kiểm thử tranh chấp thật chưa?** Hai workers, hai transactions, database target, timeout/deadlock/rollback behavior và trạng thái DB sau commit.
+1. **Are you locking the exact resource owning the invariant?** E.g., `StockItem` by `id + tenant`, not an arbitrary parent entity.
+2. **Does the lock persist across the full read–check–write cycle inside one transaction?** If the repository commits early before the service mutates state, the design is broken.
+3. **Have real concurrent contention tests proven it?** Two workers, two transactions, target database, verified timeout/deadlock/rollback behavior, and post-commit DB read-backs.
 
-**Kết luận:** Hãy dùng PESSIMISTIC_WRITE khi cần tuần tự hóa những thay đổi tranh chấp trên một tài nguyên cụ thể, nhưng luôn đi cùng **transaction boundary đúng, domain invariant, tenant authorization, error/retry policy và integration tests thực sự cạnh tranh**. Khi lock wait trở thành nút cổ chai, so sánh với optimistic @Version hoặc atomic conditional SQL trên cùng tính đúng đắn, rồi chọn phương án dựa trên số liệu và khả năng vận hành của hệ thống.
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+**Conclusion:** Apply `PESSIMISTIC_WRITE` when contended updates on a specific record must serialize—always paired with **clean transaction boundaries, domain invariants, tenant authorization, failure/retry policies, and real concurrent integration tests**. When lock waits become the bottleneck, benchmark against optimistic `@Version` or atomic conditional SQL under the exact same correctness rules and choose based on measured telemetry and operational resilience.

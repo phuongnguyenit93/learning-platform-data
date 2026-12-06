@@ -1,8 +1,8 @@
-# Gọi hàm cơ sở dữ liệu qua FUNCTION và đánh giá tính khả chuyển trong JPQL
+# Calling Database Functions via FUNCTION and Evaluating Portability in JPQL
 
-Trong **Jakarta Persistence (JPA)**, JPQL (*Jakarta Persistence Query Language*) cho phép truy vấn theo **entity và thuộc tính Java**, thay vì viết trực tiếp tên bảng, cột và cú pháp SQL của một hệ quản trị cơ sở dữ liệu. Tuy nhiên, khi xây dựng ứng dụng thực tế, đôi khi ta cần một hàm mà bộ hàm JPQL chuẩn không trực tiếp biểu diễn: bỏ dấu tiếng Việt khi tìm kiếm, gom thời gian theo ngày, xử lý JSON, chuẩn hóa chuỗi theo quy tắc của database hoặc dùng một phép tính chuyên biệt.
+In **Jakarta Persistence (JPA)**, JPQL (*Jakarta Persistence Query Language*) lets you query in terms of **entities and Java attributes**, rather than writing table names, column names, and DBMS-specific SQL syntax directly. However, when building real-world applications, you sometimes need a function that the standard JPQL function set does not directly express: stripping Vietnamese diacritics for search, bucketing timestamps by day, processing JSON, normalizing strings using database rules, or executing a specialized calculation.
 
-JPQL có biểu thức **`FUNCTION`** để gọi những hàm do database hoặc provider hỗ trợ:
+JPQL provides the **`FUNCTION`** expression to invoke functions supported by the database or provider:
 
 ~~~jpql
 SELECT c
@@ -10,28 +10,28 @@ FROM Customer c
 WHERE FUNCTION('unaccent', c.fullName) = :normalizedName
 ~~~
 
-Đây là cơ chế mở rộng quan trọng, nhưng cần hiểu đúng: **cú pháp `FUNCTION` là một phần của JPQL; tên hàm, kiểu đối số, kiểu trả về và hành vi thực tế của hàm có thể không khả chuyển giữa các database**.
+This is an important extension mechanism, but it must be understood properly: **the `FUNCTION` syntax is part of JPQL; the function name, argument types, return type, and actual runtime behavior may not be portable across databases**.
 
-Bài học thuộc chương **JPQL nâng cao** của chủ đề **Data Persistence Relational Access ORM JPA**, tập trung vào bốn câu hỏi:
+This lesson belongs to the **Advanced JPQL** chapter of the **Data Persistence Relational Access ORM JPA** topic, focusing on four questions:
 
-1. Cách viết, truyền tham số và gọi **hàm SQL từ JPQL** bằng `FUNCTION('name', ...)`.
-2. Cách tạo biểu thức tương đương trong **Criteria API** với `CriteriaBuilder.function(...)`.
-3. Cách xác định những phần nào **portable** và những phần nào phụ thuộc **provider, dialect hoặc database**.
-4. Cách tổ chức code, thiết kế kiểm thử và tối ưu truy vấn để việc sử dụng hàm đặc thù không trở thành một phụ thuộc khó bảo trì.
+1. How to write, pass parameters to, and invoke **SQL functions from JPQL** using `FUNCTION('name', ...)`.
+2. How to build the equivalent expression in the **Criteria API** with `CriteriaBuilder.function(...)`.
+3. How to determine which parts are **portable** and which depend on the **provider, dialect, or database**.
+4. How to structure code, design tests, and optimize queries so that using specialized functions does not become a maintenance-heavy dependency.
 
-## 1. Phân biệt ba loại hàm trong truy vấn
+## 1. Distinguishing Three Types of Functions in Queries
 
-Trước khi sử dụng `FUNCTION`, cần phân biệt:
+Before using `FUNCTION`, distinguish between:
 
-| Nhóm | Ví dụ | Cách gọi | Mức độ khả chuyển |
+| Category | Examples | Invocation | Portability |
 | --- | --- | --- | --- |
-| Hàm/biểu thức chuẩn trong JPQL | `LOWER`, `UPPER`, `LENGTH`, `CONCAT`, `ABS`, `CURRENT_TIMESTAMP` | `LOWER(c.email)` | Cao hơn nếu tuân thủ đặc tả và mapping chuẩn |
-| Hàm database qua JPQL `FUNCTION` | PostgreSQL `unaccent`, `date_trunc`; MySQL `date_format` | `FUNCTION('date_trunc', 'day', o.createdAt)` | Phụ thuộc database, driver, provider và cấu hình |
-| Hàm SQL trong native query | CTE, hàm JSON/array, toán tử vendor-specific | `SELECT date_trunc('day', created_at) ...` | Phụ thuộc trực tiếp SQL dialect |
+| Standard JPQL functions/expressions | `LOWER`, `UPPER`, `LENGTH`, `CONCAT`, `ABS`, `CURRENT_TIMESTAMP` | `LOWER(c.email)` | Higher when following the spec and standard mappings |
+| Database functions via JPQL `FUNCTION` | PostgreSQL `unaccent`, `date_trunc`; MySQL `date_format` | `FUNCTION('date_trunc', 'day', o.createdAt)` | Depends on database, driver, provider, and configuration |
+| SQL functions in native queries | CTEs, JSON/array functions, vendor-specific operators | `SELECT date_trunc('day', created_at) ...` | Directly tied to the SQL dialect |
 
-**Quy tắc đầu tiên:** khi JPQL chuẩn đã cung cấp đúng ngữ nghĩa, nên ưu tiên hàm chuẩn hơn là viết cùng hàm qua `FUNCTION`.
+**First rule:** when standard JPQL already provides the right semantics, prefer the standard function rather than calling the same function via `FUNCTION`.
 
-Ví dụ tìm email không phân biệt chữ hoa/chữ thường theo cách đơn giản:
+For example, case-insensitive email lookup written simply:
 
 ~~~jpql
 SELECT c
@@ -39,7 +39,7 @@ FROM Customer c
 WHERE LOWER(c.email) = LOWER(:email)
 ~~~
 
-Đây là JPQL chuẩn. Không cần:
+This is standard JPQL. There is no need for:
 
 ~~~jpql
 SELECT c
@@ -47,89 +47,89 @@ FROM Customer c
 WHERE FUNCTION('lower', c.email) = FUNCTION('lower', :email)
 ~~~
 
-Cách thứ hai khiến truy vấn phụ thuộc vào khả năng xử lý `FUNCTION` và nhận diện kiểu hơn mức cần thiết, dù nhiều database có hàm SQL `lower`.
+The second form makes the query depend more than necessary on `FUNCTION` handling and type inference, even though many databases have a SQL `lower` function.
 
-### 1.1. “Portable” không có nghĩa cùng kết quả tuyệt đối trên mọi database
+### 1.1. "Portable" Does Not Mean Strictly Identical Results on Every Database
 
-Cú pháp JPQL chuẩn mang lại một lớp trừu tượng, nhưng kết quả vẫn có thể chịu ảnh hưởng:
+Standard JPQL syntax provides an abstraction layer, yet results can still be affected by:
 
-- Collation và cách so sánh chuỗi.
-- Độ chính xác số học, kiểu decimal/floating point.
-- Quy tắc làm tròn của database.
-- Time zone, precision và mapping ngày giờ.
-- Cách xử lý `NULL` hoặc khả năng tối ưu hóa truy vấn.
+- Collation and string comparison rules.
+- Numeric precision and decimal/floating-point types.
+- Database rounding rules.
+- Time zones, precision, and date/time mappings.
+- `NULL` handling or query optimization capabilities.
 
-Vì vậy tính khả chuyển cần đánh giá ở **cú pháp, kiểu dữ liệu, ngữ nghĩa và hiệu năng**, chứ không chỉ ở câu hỏi “có chạy được trên hai database hay không?”.
+Therefore, portability should be evaluated across **syntax, data types, semantics, and performance**, not merely by asking "does it run on two databases?".
 
-## 2. Cú pháp FUNCTION trong JPQL
+## 2. FUNCTION Syntax in JPQL
 
-Cú pháp tổng quát:
+General syntax:
 
 ~~~text
-FUNCTION('ten_ham_sql', bieu_thuc_1, bieu_thuc_2, ...)
+FUNCTION('sql_function_name', expression_1, expression_2, ...)
 ~~~
 
-Hình thức đơn giản nhất không có đối số:
+Simplest form without arguments:
 
 ~~~jpql
 SELECT FUNCTION('some_database_function')
 FROM Customer c
 ~~~
 
-Cách viết phổ biến hơn:
+More common form:
 
 ~~~jpql
 SELECT FUNCTION('unaccent', c.fullName)
 FROM Customer c
 ~~~
 
-Hoặc hàm có nhiều đối số:
+Or a function with multiple arguments:
 
 ~~~jpql
 SELECT FUNCTION('date_trunc', 'day', o.createdAt)
 FROM PurchaseOrder o
 ~~~
 
-Các thành phần:
+Components:
 
-- `FUNCTION` là từ khóa JPQL.
-- `'unaccent'` hoặc `'date_trunc'` là **tên hàm**, viết dưới dạng chuỗi literal trong cú pháp JPQL.
-- Các đối số sau tên hàm là biểu thức JPQL: field entity, parameter, literal hoặc biểu thức khác.
-- Provider dịch biểu thức này thành SQL phù hợp với cách nó hỗ trợ hàm được gọi.
-- Database phải **thực sự có hàm tương thích**, hoặc provider phải được cấu hình một cách hỗ trợ phù hợp.
+- `FUNCTION` is a JPQL keyword.
+- `'unaccent'` or `'date_trunc'` is the **function name**, written as a string literal in JPQL syntax.
+- The arguments following the function name are JPQL expressions: entity fields, parameters, literals, or other expressions.
+- The provider translates this expression into SQL matching how it supports the invoked function.
+- The database must **actually have a compatible function**, or the provider must be configured with appropriate support.
 
-### 2.1. Chuỗi tên hàm không phải tham số dữ liệu
+### 2.1. The Function Name String Is Not a Data Parameter
 
-Trong JPQL:
+In JPQL:
 
 ~~~jpql
 FUNCTION('unaccent', c.fullName)
 ~~~
 
-`'unaccent'` là tên hàm xác định ngay trong cấu trúc query. Không được giả định có thể thay nó bằng một parameter:
+`'unaccent'` is a function name fixed in the query structure. Do not assume it can be replaced by a parameter:
 
 ~~~jpql
--- Không phải cách portable để chọn tên hàm động:
+-- Not a portable way to choose a function name dynamically:
 FUNCTION(:functionName, c.fullName)
 ~~~
 
-Tham số `:functionName` trong JPQL là **giá trị**, không phải một thành phần cú pháp có thể được thay thành tên hàm SQL tùy ý.
+The `:functionName` parameter in JPQL is a **value**, not a syntactic token that can be substituted with an arbitrary SQL function name.
 
-Nếu ứng dụng hỗ trợ một số chiến lược tìm kiếm, hãy chọn giữa **các truy vấn được định nghĩa sẵn** hoặc xây query từ danh sách hàm được phép ở tầng ứng dụng. Không đưa một tên hàm do client tự gửi trực tiếp vào JPQL hoặc SQL.
+If the application supports multiple search strategies, choose among **predefined queries** or construct the query from an application-level allowlist of permitted functions. Never pass a client-supplied function name directly into JPQL or SQL.
 
-### 2.2. FUNCTION không phải stored procedure
+### 2.2. FUNCTION Is Not a Stored Procedure
 
-`FUNCTION('name', ...)` là cách sử dụng **biểu thức hàm trong câu truy vấn**. Nó không tương đương với lời gọi stored procedure độc lập.
+`FUNCTION('name', ...)` is a way to use a **function expression inside a query**. It is not equivalent to a standalone stored procedure call.
 
-JPA có `StoredProcedureQuery` khi muốn gọi stored procedure thông qua API riêng. Database cũng có thể có stored function trả giá trị, nhưng khả năng gọi nó trong câu SELECT và việc xử lý OUT parameter không giống stored procedure.
+JPA provides `StoredProcedureQuery` when you want to invoke a stored procedure through a dedicated API. A database may also have value-returning stored functions, but invoking one inside a `SELECT` and handling `OUT` parameters are not the same as calling a stored procedure.
 
-Đừng lạm dụng `FUNCTION` để gọi các routine có **side effect** (cập nhật bảng, gửi thông báo, thao tác trạng thái ngoài DB) từ SELECT thông thường. Việc SQL optimizer thực thi hàm bao nhiêu lần và ở thời điểm nào không phải hợp đồng nghiệp vụ phù hợp cho các tác dụng phụ.
+Do not abuse `FUNCTION` to invoke routines with **side effects** (updating tables, sending notifications, mutating external state) from ordinary `SELECT` statements. How many times and when the SQL optimizer executes the function is not an appropriate business contract for side effects.
 
-## 3. Mô hình ví dụ tự chứa
+## 3. Self-Contained Example Model
 
-Dùng Java 17+, namespace **`jakarta.persistence`**. Với các dự án JPA 2.x cũ, đổi sang namespace `javax.persistence` tương ứng với dependency phiên bản đó.
+Uses Java 17+ and the **`jakarta.persistence`** namespace. For legacy JPA 2.x projects, switch to the `javax.persistence` namespace matching that dependency version.
 
-### 3.1. Entity Customer
+### 3.1. Customer Entity
 
 ~~~java
 package com.example.shop.domain;
@@ -186,7 +186,7 @@ public class Customer {
 }
 ~~~
 
-### 3.2. Entity PurchaseOrder
+### 3.2. PurchaseOrder Entity
 
 ~~~java
 package com.example.shop.domain;
@@ -242,7 +242,7 @@ public class PurchaseOrder {
 }
 ~~~
 
-### 3.3. Schema minh họa
+### 3.3. Illustrative Schema
 
 ~~~sql
 CREATE TABLE customers (
@@ -265,33 +265,33 @@ CREATE INDEX idx_orders_created_at
     ON purchase_orders (created_at);
 ~~~
 
-Các câu `CREATE TABLE` chỉ minh họa mô hình quan hệ và giả định database hỗ trợ cú pháp tương ứng. Không phải JPA provider nào cũng dùng chính xác một DDL này; các ví dụ `FUNCTION` phía dưới nêu rõ database mục tiêu khi cần.
+These `CREATE TABLE` statements merely illustrate the relational model and assume the database supports the corresponding syntax. Not every JPA provider uses this exact DDL; the `FUNCTION` examples below specify the target database when needed.
 
-## 4. Ví dụ: gọi unaccent của PostgreSQL qua FUNCTION
+## 4. Example: Calling PostgreSQL's unaccent via FUNCTION
 
-Một ứng dụng cần tìm khách hàng theo tên, cho phép người dùng gõ `Nguyen` và tìm thấy `Nguyễn`. PostgreSQL có extension **`unaccent`** giúp loại bỏ dấu/biến thể accent trong những tình huống phù hợp.
+An application needs to search customers by name, allowing users to type `Nguyen` and match `Nguyễn`. PostgreSQL offers the **`unaccent`** extension to remove diacritics/accent variations in suitable scenarios.
 
-### 4.1. Điều kiện tiên quyết trên PostgreSQL
+### 4.1. Prerequisites on PostgreSQL
 
-Trên PostgreSQL có hỗ trợ extension và tài khoản được cấp quyền thích hợp:
+On PostgreSQL with extension support and an account granted appropriate privileges:
 
 ~~~sql
 CREATE EXTENSION IF NOT EXISTS unaccent;
 ~~~
 
-Hàm `unaccent` không nên được xem là hàm SQL/JPA chuẩn có mặt sẵn trong mọi database. Việc triển khai extension, schema, quyền truy cập và search path có thể khác nhau giữa môi trường.
+The `unaccent` function should not be treated as a standard SQL/JPA function available out of the box in every database. Extension installation, schemas, permissions, and `search_path` can differ across environments.
 
-Ví dụ minh họa trực tiếp trong PostgreSQL:
+Direct PostgreSQL illustration:
 
 ~~~sql
 SELECT unaccent('Nguyễn Văn A');
--- Một kết quả kỳ vọng với dictionary thông thường:
+-- Expected result with the standard dictionary:
 -- Nguyen Van A
 ~~~
 
-Kết quả phụ thuộc quy tắc chuyển đổi của extension/dictionary đang dùng. Không coi thao tác bỏ dấu là phép so sánh Unicode chuẩn tuyệt đối trong mọi ngôn ngữ.
+The output depends on the conversion rules of the active extension/dictionary. Do not treat accent removal as an absolute standard Unicode comparison across all languages.
 
-### 4.2. JPQL qua FUNCTION
+### 4.2. JPQL via FUNCTION
 
 ~~~java
 String jpql =
@@ -307,15 +307,15 @@ List<Customer> customers = em.createQuery(jpql, Customer.class)
     .getResultList();
 ~~~
 
-Trong truy vấn:
+In this query:
 
-1. `c.fullName` là attribute JPA của `Customer`.
-2. `FUNCTION('unaccent', c.fullName)` yêu cầu dùng hàm `unaccent` khi SQL được thực thi.
-3. `LOWER(...)` là hàm JPQL chuẩn, dùng để đưa kết quả về chữ thường.
-4. `LIKE :pattern` so khớp với một mẫu chuỗi.
-5. Tham số được binding thay vì ghép input trực tiếp vào JPQL.
+1. `c.fullName` is a JPA attribute of `Customer`.
+2. `FUNCTION('unaccent', c.fullName)` requests invoking `unaccent` when SQL executes.
+3. `LOWER(...)` is a standard JPQL function converting the result to lowercase.
+4. `LIKE :pattern` matches a string pattern.
+5. The parameter is bound rather than concatenating input directly into JPQL.
 
-SQL mục tiêu có thể có ý tưởng tương đương:
+The target SQL may look conceptually like:
 
 ~~~sql
 SELECT c.*
@@ -324,28 +324,28 @@ WHERE LOWER(unaccent(c.full_name)) LIKE ?
 ORDER BY c.id;
 ~~~
 
-**Đây chỉ là SQL minh họa.** Provider phải hỗ trợ cách diễn giải kiểu trả về của `unaccent` trong biểu thức `LOWER`. Một số phiên bản/provider cần đăng ký hàm với kiểu trả về `String` hoặc có hạn chế về kiểm tra kiểu truy vấn; không thể chỉ nhìn cú pháp JPQL rồi bảo đảm query chạy trên mọi môi trường.
+**This is only illustrative SQL.** The provider must support interpreting the return type of `unaccent` inside `LOWER`. Some versions/providers require registering the function with a `String` return type or enforce query type checking restrictions; you cannot look solely at JPQL syntax and guarantee the query runs in every environment.
 
-### 4.3. Vì sao không dùng LOWER là đủ?
+### 4.3. Why Isn't LOWER Alone Enough?
 
 ~~~jpql
 LOWER(c.fullName) LIKE :pattern
 ~~~
 
-giúp giảm khác biệt chữ hoa/chữ thường theo khả năng database, nhưng **không phải phép loại bỏ dấu tiếng Việt**. Chuỗi `Nguyễn` không trở thành `Nguyen` chỉ nhờ LOWER trong mọi collation.
+reduces case differences according to database capabilities, but **is not Vietnamese diacritic removal**. The string `Nguyễn` does not become `Nguyen` through `LOWER` alone in every collation.
 
-Bài toán bỏ dấu có thể được giải theo nhiều hướng:
+The accent-removal problem can be solved in several ways:
 
-- Hàm `unaccent` của PostgreSQL.
-- Một collation có đặc tính accent-insensitive được DB hỗ trợ.
-- Một cột tìm kiếm đã chuẩn hóa do ứng dụng duy trì.
-- Công cụ full-text search hoặc search engine chuyên dụng nếu cần search phong phú.
+- PostgreSQL's `unaccent` function.
+- A database-supported accent-insensitive collation.
+- An application-maintained normalized search column.
+- Full-text search tools or a dedicated search engine when rich search is needed.
 
-`FUNCTION` giúp gọi một lựa chọn database-specific; nó **không giải quyết tự động tất cả ngữ nghĩa tìm kiếm**.
+`FUNCTION` lets you call a database-specific option; it **does not automatically solve all search semantics**.
 
-## 5. Truyền tham số an toàn khi dùng FUNCTION
+## 5. Passing Parameters Safely When Using FUNCTION
 
-Hàm có thể nhận tham số dữ liệu:
+A function can accept data parameters:
 
 ~~~jpql
 SELECT c
@@ -354,36 +354,36 @@ WHERE FUNCTION('unaccent', c.fullName)
       = FUNCTION('unaccent', :inputName)
 ~~~
 
-Về nguyên tắc, `:inputName` là parameter dữ liệu được binding:
+In principle, `:inputName` is a bound data parameter:
 
 ~~~java
 query.setParameter("inputName", userInput);
 ~~~
 
-Điều này tốt hơn ghép input vào chuỗi JPQL:
+This is far better than concatenating input into the JPQL string:
 
 ~~~java
-// Không làm như sau:
+// Do not do this:
 String jpql =
     "SELECT c FROM Customer c " +
     "WHERE FUNCTION('unaccent', c.fullName) = '" +
     userInput + "'";
 ~~~
 
-Ghép chuỗi trực tiếp làm tăng nguy cơ lỗi escaping và JPQL injection.
+Direct string concatenation increases the risk of escaping bugs and JPQL injection.
 
-### 5.1. Parameter binding không vô hiệu hóa wildcard của LIKE
+### 5.1. Parameter Binding Does Not Neutralize LIKE Wildcards
 
-Giả sử code:
+Suppose the code does:
 
 ~~~java
 String pattern = "%" + userInput + "%";
 query.setParameter("pattern", pattern);
 ~~~
 
-Việc bind parameter giúp giữ **cấu trúc truy vấn** ổn định, nhưng ký tự `%` và `_` trong input vẫn có **ngữ nghĩa wildcard của LIKE**. Nếu nghiệp vụ muốn tìm **đúng chuỗi người dùng nhập**, cần escape các ký tự đặc biệt theo quy tắc LIKE.
+Parameter binding keeps the **query structure** stable, yet `%` and `_` characters inside `userInput` still retain **LIKE wildcard semantics**. If the business rule intends to match **the literal characters typed by the user**, you must escape special characters according to `LIKE` rules.
 
-Ví dụ dùng ký tự escape `!`:
+Example using `!` as the escape character:
 
 ~~~java
 public static String escapeLike(String value) {
@@ -411,19 +411,19 @@ String pattern =
 query.setParameter("pattern", pattern);
 ~~~
 
-Ví dụ này giải quyết **literal LIKE matching**, chưa tự giải quyết việc bỏ dấu; nếu áp dụng thêm `unaccent`, cần chuẩn hóa input theo cùng quy tắc được chọn và chú ý khả năng support của provider.
+This example handles **literal LIKE matching**, not diacritic removal by itself; if `unaccent` is also applied, normalize the input under the same chosen rules and verify provider support.
 
-### 5.2. Không nhận tên hàm trực tiếp từ request
+### 5.2. Never Accept Function Names Directly from Requests
 
-Một API kiểu:
+An API like:
 
 ~~~text
 GET /customers?dbFunction=some_name
 ~~~
 
-không nên trực tiếp biến `some_name` thành một literal hàm SQL được nối vào câu truy vấn. Tên hàm có ảnh hưởng tới **cấu trúc SQL** và khả năng gọi routine không mong muốn.
+must never turn `some_name` directly into a SQL function literal concatenated into a query. Function names affect **SQL structure** and allow invoking unintended routines.
 
-Tốt hơn, ứng dụng có một whitelist rõ:
+Instead, the application should maintain an explicit allowlist:
 
 ~~~java
 public enum SearchMode {
@@ -433,11 +433,11 @@ public enum SearchMode {
 }
 ~~~
 
-Dựa vào `SearchMode`, repository chọn một truy vấn chuẩn hoặc một truy vấn đặc thù đã định nghĩa sẵn. Không cho client đặt tên hàm tùy ý.
+Based on `SearchMode`, the repository picks either a standard query or a predefined specialized query. Never let clients specify arbitrary function names.
 
-## 6. FUNCTION trong SELECT: nhận kiểu kết quả như thế nào?
+## 6. FUNCTION in SELECT: How Is the Result Type Handled?
 
-`FUNCTION` có thể xuất hiện trong projection:
+`FUNCTION` can appear in a projection:
 
 ~~~jpql
 SELECT FUNCTION('unaccent', c.fullName)
@@ -445,7 +445,7 @@ FROM Customer c
 ORDER BY c.id
 ~~~
 
-Hoặc lấy cả ID và chuỗi chuẩn hóa:
+Or selecting both ID and normalized string:
 
 ~~~jpql
 SELECT c.id, FUNCTION('unaccent', c.fullName)
@@ -453,9 +453,9 @@ FROM Customer c
 ORDER BY c.id
 ~~~
 
-Trong JPQL, việc provider suy luận kiểu trả về cho **hàm không chuẩn** có thể phụ thuộc cơ chế đăng ký hàm, dialect và hỗ trợ biểu thức. Không nên mặc định tất cả provider sẽ biết rằng `unaccent` trả `String` nếu nó chưa được khai báo trong metadata của provider.
+In JPQL, how a provider infers the return type of a **non-standard function** can depend on function registration, dialect, and expression support. You should not assume every provider knows `unaccent` returns `String` if it has not been declared in provider metadata.
 
-Một cách truy xuất tương đối ít giả định về generic result type là lấy `Object[]`:
+A way to retrieve results with relatively few assumptions about generic result types is fetching `Object[]`:
 
 ~~~java
 List<Object[]> rows = em.createQuery(
@@ -478,11 +478,11 @@ for (Object[] row : rows) {
 }
 ~~~
 
-Ví dụ này vẫn giả định provider/DB cho phép thực thi `unaccent`. Cách chuyển `toString()` chỉ thích hợp khi ta **biết rõ ngữ nghĩa hàm trả dữ liệu dạng text**; không dùng tương tự cho hàm trả ngày giờ, số hoặc JSON binary mà không kiểm tra kiểu.
+This example still assumes the provider/DB permits executing `unaccent`. Calling `toString()` is only appropriate when you **know the function semantically returns textual data**; do not do the same for functions returning timestamps, numbers, or binary JSON without checking types.
 
-### 6.1. Typed query không ép database chuyển kiểu
+### 6.1. Typed Queries Do Not Force the Database to Cast Types
 
-Không nên suy luận:
+Do not assume:
 
 ~~~java
 em.createQuery(
@@ -492,18 +492,18 @@ em.createQuery(
 );
 ~~~
 
-sẽ ép hàm SQL bất kỳ trả đúng `LocalDateTime`. Class truyền vào `createQuery` diễn đạt kiểu kết quả mong muốn ở JPA, nhưng **không thay thế kiểu trả về thực của hàm SQL hoặc khả năng mapping của provider**.
+forces an arbitrary SQL function to return `LocalDateTime`. The class passed to `createQuery` declares the expected JPA result type, but **does not override the actual return type of the SQL function or the provider's mapping capability**.
 
-Với một số hàm chưa đăng ký, provider có thể không suy luận được kiểu để dùng trong `SELECT new ...`, `WHERE`, `GROUP BY` hoặc phép so sánh. Khi đó cần:
+For some unregistered functions, the provider may fail to infer a type for use in `SELECT new ...`, `WHERE`, `GROUP BY`, or comparisons. When that happens, you must:
 
-- Dùng hàm JPQL chuẩn nếu có.
-- Đăng ký function descriptor/return type theo provider khi hỗ trợ.
-- Dùng native SQL và mapping result rõ ràng.
-- Hoặc chọn một thiết kế query khác tránh hàm đặc thù.
+- Use a standard JPQL function if available.
+- Register a function descriptor/return type via provider APIs when supported.
+- Use native SQL with explicit result mapping.
+- Or choose another query design avoiding specialized functions.
 
-### 6.2. FUNCTION trong DTO constructor expression
+### 6.2. FUNCTION in a DTO Constructor Expression
 
-Ví dụ ý tưởng:
+Conceptual example:
 
 ~~~jpql
 SELECT new com.example.shop.dto.CustomerSearchRow(
@@ -513,7 +513,7 @@ SELECT new com.example.shop.dto.CustomerSearchRow(
 FROM Customer c
 ~~~
 
-Để chạy được, DTO cần constructor tương thích:
+To work, the DTO needs a compatible constructor:
 
 ~~~java
 package com.example.shop.dto;
@@ -525,13 +525,13 @@ public record CustomerSearchRow(
 }
 ~~~
 
-**Điểm cần kiểm tra:** provider có nhận diện kết quả `unaccent` là `String` và hỗ trợ truyền nó vào constructor hay không. Nếu không, việc compile/validate query có thể lỗi ngay từ startup hoặc lúc thực thi.
+**Check point:** whether the provider recognizes the `unaccent` result as `String` and supports passing it into the constructor. If not, query compilation/validation may fail at startup or execution time.
 
-Không nên dùng DTO constructor expression với một hàm tùy ý rồi khẳng định type checking của mọi JPA provider đều suy ra đúng chỉ từ record Java.
+Do not use a DTO constructor expression with an arbitrary function and claim every JPA provider will infer the right type solely from the Java record.
 
-## 7. FUNCTION trong WHERE: giữ kiểu so sánh nhất quán
+## 7. FUNCTION in WHERE: Keeping Comparison Types Consistent
 
-Đây là tình huống điển hình:
+A typical case:
 
 ~~~jpql
 SELECT c
@@ -540,16 +540,16 @@ WHERE FUNCTION('unaccent', c.fullName)
       = FUNCTION('unaccent', :name)
 ~~~
 
-Hai phía dùng cùng kiểu hàm có thể cho kết quả nhất quán hơn so với chuẩn hóa một phía, nhưng không tự bảo đảm tương đương về:
+Applying the same function on both sides can yield more consistent results than normalizing only one side, yet it does not automatically guarantee equivalence regarding:
 
 - Collation.
 - Unicode normalization.
-- Dấu câu và khoảng trắng.
-- Quy tắc chữ hoa/thường.
-- Mapping kiểu SQL.
+- Punctuation and whitespace.
+- Case-folding rules.
+- SQL type mapping.
 - `NULL`.
 
-Nếu cần tìm không phân biệt dấu **và** hoa/thường, có thể chuẩn hóa cả hai phía:
+If accent-insensitive **and** case-insensitive search is needed, both sides can be normalized:
 
 ~~~jpql
 SELECT c
@@ -558,19 +558,19 @@ WHERE LOWER(FUNCTION('unaccent', c.fullName))
       = LOWER(FUNCTION('unaccent', :name))
 ~~~
 
-Vẫn cần lưu ý tương thích kiểu/trình biên dịch JPQL. Nếu provider không hỗ trợ lồng hàm chưa đăng ký bên trong `LOWER`, có thể phải đăng ký return type của `unaccent`.
+Still watch out for type/JPQL-compiler compatibility. If the provider does not allow nesting an unregistered function inside `LOWER`, you may need to register `unaccent`'s return type.
 
-### 7.1. Chú ý NULL
+### 7.1. Watch Out for NULL
 
-Trong SQL, đa số hàm xử lý input `NULL` theo quy tắc riêng của hàm. Với những hàm strict kiểu thông thường, input null thường trả null. So sánh:
+In SQL, most functions handle `NULL` inputs according to their own rules. Strict functions typically return null on null inputs. Comparing:
 
 ~~~jpql
 FUNCTION('unaccent', c.fullName) = :name
 ~~~
 
-với `:name = null` **không tương đương** truy vấn `IS NULL` trong SQL logic ba giá trị.
+with `:name = null` **is not equivalent** to an `IS NULL` check under three-valued SQL logic.
 
-Nếu nghiệp vụ cần truy vấn giá trị null, dùng điều kiện rõ:
+If business logic requires querying null values, write an explicit predicate:
 
 ~~~jpql
 SELECT c
@@ -578,13 +578,13 @@ FROM Customer c
 WHERE c.fullName IS NULL
 ~~~
 
-Trong entity mẫu `fullName` được khai báo NOT NULL, ví dụ này chỉ minh họa cú pháp cho model có thuộc tính nullable.
+In the sample entity, `fullName` is declared `NOT NULL`, so this example only illustrates syntax for models with nullable attributes.
 
-**Không giả định mọi custom database function là null-propagating.** Một số hàm trả giá trị mặc định, một số báo lỗi và một số nhận nhiều đối số với logic null khác nhau. Kiểm tra semantics của hàm trên database mục tiêu.
+**Do not assume every custom database function is null-propagating.** Some return defaults, some raise errors, and some accept multiple arguments with distinct null rules. Check function semantics on the target database.
 
-## 8. FUNCTION trong ORDER BY
+## 8. FUNCTION in ORDER BY
 
-Đôi khi thứ tự sắp xếp không thể biểu diễn đúng chỉ bằng một thuộc tính Java, ví dụ muốn sắp xếp tên bỏ dấu:
+Sometimes the sort order cannot be expressed accurately with a plain Java attribute, such as sorting names without diacritics:
 
 ~~~jpql
 SELECT c
@@ -592,7 +592,7 @@ FROM Customer c
 ORDER BY FUNCTION('unaccent', c.fullName) ASC, c.id ASC
 ~~~
 
-Khi chạy trên PostgreSQL với hàm phù hợp, provider có thể tạo SQL:
+On PostgreSQL with the right function, the provider may emit SQL like:
 
 ~~~sql
 SELECT c.*
@@ -600,21 +600,21 @@ FROM customers c
 ORDER BY unaccent(c.full_name) ASC, c.id ASC;
 ~~~
 
-Các lưu ý quan trọng:
+Important notes:
 
-1. **Tên hàm phụ thuộc DB**: `unaccent` không sẵn có trong mọi hệ thống.
-2. **Collation vẫn ảnh hưởng thứ tự**: bỏ dấu không tự quy định mọi luật so sánh chuỗi.
-3. **Trùng giá trị sau chuẩn hóa**: nhiều tên có thể cùng chuỗi không dấu; thêm `c.id` giúp thứ tự ổn định hơn.
-4. **Hiệu năng sort**: database có thể phải tính hàm cho nhiều hàng và thực hiện sort.
-5. **Phân trang**: muốn kết quả trang ổn định cần thứ tự đủ phân biệt; offset pagination còn chịu ảnh hưởng khi dữ liệu thay đổi đồng thời.
+1. **DB-dependent function name**: `unaccent` is not available everywhere.
+2. **Collation still affects ordering**: removing accents does not by itself define all string comparison rules.
+3. **Ties after normalization**: multiple names may share the same unaccented string; adding `c.id` stabilizes the order.
+4. **Sort cost**: the database may have to evaluate the function over many rows before sorting.
+5. **Pagination**: stable paging requires a sufficiently deterministic order; offset pagination is also affected by concurrent modifications.
 
-Không nên ép database tính function cho hàng triệu record khi chỉ muốn vài kết quả mà chưa đánh giá query plan và chỉ mục.
+Avoid forcing the database to compute functions over millions of rows just to return a few results without evaluating the query plan and indexes.
 
-## 9. FUNCTION trong GROUP BY và thống kê theo ngày
+## 9. FUNCTION in GROUP BY and Daily Aggregation
 
-Một ví dụ nâng cao rất thường gặp là **gom đơn hàng theo ngày**.
+A very common advanced example is **grouping orders by day**.
 
-Giả sử `PurchaseOrder.createdAt` là `LocalDateTime`, ánh xạ vào cột `TIMESTAMP`. PostgreSQL có hàm `date_trunc`:
+Suppose `PurchaseOrder.createdAt` is `LocalDateTime`, mapped to a `TIMESTAMP` column. PostgreSQL provides `date_trunc`:
 
 ~~~sql
 SELECT date_trunc('day', created_at) AS day_bucket,
@@ -624,7 +624,7 @@ GROUP BY date_trunc('day', created_at)
 ORDER BY day_bucket;
 ~~~
 
-JPQL có thể biểu diễn ý tưởng:
+JPQL can express the idea:
 
 ~~~jpql
 SELECT FUNCTION('date_trunc', 'day', o.createdAt),
@@ -634,14 +634,14 @@ GROUP BY FUNCTION('date_trunc', 'day', o.createdAt)
 ORDER BY FUNCTION('date_trunc', 'day', o.createdAt)
 ~~~
 
-Đây là truy vấn mang tính **database-specific**. Nó chỉ chạy khi:
+This query is **database-specific**. It only works when:
 
-- Database cung cấp hàm `date_trunc` với signature thích hợp.
-- Provider hỗ trợ truyền hai đối số tới hàm.
-- Provider suy luận/xử lý được kiểu trả về khi dùng hàm trong `SELECT`, `GROUP BY` và `ORDER BY`.
-- Kiểu timestamp của field `createdAt` phù hợp với signature của hàm.
+- The database provides `date_trunc` with a matching signature.
+- The provider supports passing two arguments to the function.
+- The provider can infer/handle the return type when used in `SELECT`, `GROUP BY`, and `ORDER BY`.
+- The timestamp type of `createdAt` matches the function signature.
 
-Một ví dụ Java:
+Java example:
 
 ~~~java
 List<Object[]> dailyCounts = em.createQuery(
@@ -663,11 +663,11 @@ for (Object[] row : dailyCounts) {
 }
 ~~~
 
-Trong ví dụ, phần tử `bucket` có thể được map thành kiểu ngày giờ Java khác nhau tùy provider/driver và cách đăng ký hàm; vì vậy không ép cứng về `LocalDateTime` khi chưa xác định hợp đồng kiểu kết quả.
+In this example, `bucket` may map to different Java temporal types depending on provider, driver, and function registration; therefore, do not hard-cast to `LocalDateTime` without verifying the result type contract.
 
-### 9.1. MySQL không có cùng API date_trunc
+### 9.1. MySQL Does Not Share the Same date_trunc API
 
-MySQL có những hàm xử lý ngày giờ khác, chẳng hạn `DATE_FORMAT`:
+MySQL offers different date/time functions, such as `DATE_FORMAT`:
 
 ~~~sql
 SELECT DATE_FORMAT(created_at, '%Y-%m-%d') AS day_bucket,
@@ -677,40 +677,40 @@ GROUP BY DATE_FORMAT(created_at, '%Y-%m-%d')
 ORDER BY day_bucket;
 ~~~
 
-`DATE_FORMAT` thường trả chuỗi. Trong khi đó, `date_trunc` trên PostgreSQL trả kiểu timestamp phù hợp với overload được gọi.
+`DATE_FORMAT` usually returns a string. Meanwhile, PostgreSQL's `date_trunc` returns a timestamp type matching the invoked overload.
 
-Hai câu query có thể cùng thể hiện nhóm theo ngày, nhưng **không có cùng tên hàm, chữ ký hoặc kiểu kết quả**.
+Two queries may both express grouping by day, yet they **do not share the same function name, signature, or return type**.
 
-Không chỉ đổi:
+You cannot simply swap:
 
 ~~~jpql
 FUNCTION('date_trunc', ...)
 ~~~
 
-thành:
+with:
 
 ~~~jpql
 FUNCTION('date_format', ...)
 ~~~
 
-và mong mọi DTO, sorting và grouping tiếp tục có chính xác cùng semantics.
+and expect all DTOs, sorting, and grouping to keep identical semantics.
 
-### 9.2. Time zone và ranh giới ngày
+### 9.2. Time Zones and Day Boundaries
 
-Với cột `TIMESTAMP WITHOUT TIME ZONE`, giá trị được lưu không tự chứa time zone. Với `TIMESTAMP WITH TIME ZONE`, database có thể xử lý thời điểm và chuyển đổi theo session time zone hoặc cú pháp hàm cụ thể.
+With `TIMESTAMP WITHOUT TIME ZONE`, stored values carry no time zone of their own. With `TIMESTAMP WITH TIME ZONE`, the database may handle instants and convert according to session time zones or specific function syntax.
 
-Để nhóm “theo ngày của Việt Nam” từ các instant toàn cầu, phải xác định:
+To group "by Vietnam day" from global instants, determine:
 
-- Timestamp lưu dạng UTC instant hay giờ địa phương?
-- “Ngày” được tính theo time zone của ai?
-- Database session time zone được cấu hình ra sao?
-- Các transaction/báo cáo có cùng quy tắc dùng giờ không?
+- Are timestamps stored as UTC instants or local wall-clock time?
+- Whose time zone defines a "day"?
+- How is the database session time zone configured?
+- Do transactions and reports follow the same time-zone convention?
 
-**`FUNCTION` không tự giải quyết timezone.** Cùng một instant có thể thuộc hai ngày khác nhau ở hai time zone.
+**`FUNCTION` does not solve time zones by itself.** The same instant can fall on two different dates in two different time zones.
 
-## 10. Khi nào không cần FUNCTION để xử lý ngày?
+## 10. When Is FUNCTION Unnecessary for Date Handling?
 
-Giả sử yêu cầu chỉ là lấy những đơn hàng được tạo trong một ngày `LocalDate` đã biết. Một cách portable hơn thường là **tính khoảng thời gian ở Java rồi truy vấn range**:
+Suppose the requirement is simply retrieving orders created on a known `LocalDate`. A more portable approach is often **computing the time bounds in Java and running a range query**:
 
 ~~~java
 import java.time.LocalDate;
@@ -736,33 +736,33 @@ List<PurchaseOrder> orders = em.createQuery(
 .getResultList();
 ~~~
 
-Ưu điểm:
+Advantages:
 
-- Không gọi hàm database đặc thù.
-- Dùng so sánh `>=` và `<` của JPQL.
-- Có cơ hội sử dụng B-tree index trên cột `created_at` tốt hơn so với bọc cột trong function, tùy query plan.
-- Ranh giới nửa mở `[start, end)` tránh lỗi precision khi cố gán `23:59:59.999...`.
-- Dễ kiểm thử điều kiện đầu/cuối ngày.
+- Calls no database-specific functions.
+- Uses standard JPQL `>=` and `<` comparisons.
+- Stands a better chance of using a B-tree index on `created_at` compared to wrapping the column in a function, depending on the query plan.
+- Half-open interval `[start, end)` avoids precision pitfalls from trying to supply `23:59:59.999...`.
+- Easy to unit-test start/end-of-day boundaries.
 
-**Đây là ví dụ dành cho timestamp lưu theo cùng quy tắc local time như input.** Nếu dữ liệu lưu dạng instant UTC và nghiệp vụ chọn ngày theo một timezone, hãy chuyển **đầu ngày và đầu ngày kế tiếp** từ timezone nghiệp vụ thành instant tương ứng; không giả định mỗi ngày có đúng 24 giờ ở mọi múi giờ do DST.
+**This example assumes timestamps are stored under the same local time convention as the input.** If data is stored as UTC instants and business days follow a specific time zone, convert **the start of that day and the start of the next day** from the business time zone into the corresponding instants; do not assume every day is always 24 hours across all zones because of DST.
 
-### 10.1. So sánh hai thiết kế
+### 10.1. Comparing Two Designs
 
-| Yêu cầu | Giải pháp thường nên cân nhắc |
+| Requirement | Recommended Approach to Consider |
 | --- | --- |
-| Lấy bản ghi trong một ngày | Range query `createdAt >= start AND createdAt < end` |
-| Sắp theo thời gian tạo | `ORDER BY o.createdAt` chuẩn |
-| Lấy năm/tháng bằng logic Java khi đã có dữ liệu nhỏ | Xử lý ở Java nếu phù hợp |
-| Báo cáo tổng hợp hàng triệu bản ghi theo ngày ngay trong DB | `date_trunc`/hàm tương ứng, với chiến lược DB cụ thể |
-| Một API phải hoạt động trên nhiều DB | Ưu tiên JPQL chuẩn hoặc abstraction tách dialect |
-| Tìm kiếm dấu tiếng Việt trên PostgreSQL | `unaccent` hoặc search/index chuyên dụng, có kiểm thử |
-| Xử lý JSONB/array/spatial đặc thù | Native SQL hoặc `FUNCTION` khi provider hỗ trợ tốt |
+| Retrieve records within a single day | Range query `createdAt >= start AND createdAt < end` |
+| Sort by creation time | Standard `ORDER BY o.createdAt` |
+| Extract year/month in Java for small datasets | Handle in Java when appropriate |
+| Summarize millions of rows by day inside the DB | `date_trunc` or equivalent function, with DB-specific strategy |
+| API that must work across multiple DBs | Prefer standard JPQL or dialect-isolated abstractions |
+| Vietnamese accent-insensitive search on PostgreSQL | `unaccent` or dedicated search/index, with testing |
+| Specialized JSONB/array/spatial processing | Native SQL or `FUNCTION` when well supported by the provider |
 
-Không nên dùng `FUNCTION` chỉ vì bài toán “nghe có vẻ cần hàm”. Trước hết kiểm tra có cách diễn đạt bằng JPQL chuẩn và chỉ mục tốt hơn không.
+Do not reach for `FUNCTION` merely because a problem "sounds like it needs a function". First check whether standard JPQL and better indexing can solve it.
 
-## 11. Gọi hàm trong Criteria API
+## 11. Calling Functions in the Criteria API
 
-JPQL dạng chuỗi thích hợp cho câu query ổn định. Nếu điều kiện tìm kiếm được xây động, **Criteria API** có phương thức:
+String-based JPQL works well for static queries. When search filters are built dynamically, the **Criteria API** provides:
 
 ~~~java
 <T> Expression<T> function(
@@ -772,13 +772,13 @@ JPQL dạng chuỗi thích hợp cho câu query ổn định. Nếu điều ki�
 );
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- `name`: tên hàm SQL.
-- `type`: kiểu kết quả Java mà ứng dụng/Criteria model mong đợi.
-- `args`: các biểu thức Criteria truyền vào hàm.
+- `name`: SQL function name.
+- `type`: Java result type expected by the application/Criteria model.
+- `args`: Criteria expressions passed to the function.
 
-### 11.1. Ví dụ CriteriaBuilder.function với unaccent
+### 11.1. CriteriaBuilder.function Example with unaccent
 
 ~~~java
 import jakarta.persistence.EntityManager;
@@ -821,7 +821,7 @@ public List<Customer> searchByNormalizedName(
 }
 ~~~
 
-Câu Criteria biểu diễn ý tưởng tương tự:
+This Criteria query expresses the same idea as:
 
 ~~~jpql
 SELECT c
@@ -830,11 +830,11 @@ WHERE LOWER(FUNCTION('unaccent', c.fullName)) LIKE :pattern
 ORDER BY c.id
 ~~~
 
-Phương thức trên giả định ứng dụng đã truyền pattern hợp lệ, chẳng hạn `"%nguyen%"`. Nếu input từ user, tầng gọi cần thực hiện quy tắc escape/normalization tương ứng.
+The method assumes the caller passes a valid pattern such as `"%nguyen%"`. If the input comes from users, the calling layer must apply appropriate escaping/normalization rules.
 
-### 11.2. Class<T> là khai báo kiểu, không phải SQL CAST
+### 11.2. Class<T> Is a Type Declaration, Not a SQL CAST
 
-Trong:
+In:
 
 ~~~java
 cb.function(
@@ -844,21 +844,21 @@ cb.function(
 );
 ~~~
 
-`String.class` giúp Criteria API tạo một `Expression<String>`. Nó **không có nghĩa database được ép phải trả String** và không bảo đảm provider hỗ trợ function chưa đăng ký trong mọi vị trí của query.
+`String.class` lets the Criteria API construct an `Expression<String>`. It **does not mean the database is forced to return a String**, nor does it guarantee the provider supports an unregistered function in every query clause.
 
-Nếu function thực trả `timestamp` nhưng code khai báo `String.class`, bạn có thể gặp lỗi:
+If the function actually returns `timestamp` while code declares `String.class`, you may encounter:
 
 - SQL type mismatch.
-- Validation của provider.
-- JDBC mapping/conversion sai.
-- ClassCastException khi lấy kết quả.
-- Kết quả phụ thuộc dialect.
+- Provider validation errors.
+- Incorrect JDBC mapping/conversion.
+- `ClassCastException` when reading results.
+- Dialect-dependent behavior.
 
-Chọn kiểu Java phù hợp với signature đã được xác định trên DB/provider, và thiết kế kiểm thử tích hợp cho trường hợp đó.
+Choose a Java type matching the verified signature on the DB/provider, and write integration tests for that case.
 
-### 11.3. Nhiều đối số và literal
+### 11.3. Multiple Arguments and Literals
 
-Ví dụ cho PostgreSQL `date_trunc`:
+Example for PostgreSQL `date_trunc`:
 
 ~~~java
 CriteriaBuilder cb = em.getCriteriaBuilder();
@@ -880,11 +880,11 @@ cq.multiselect(bucket, cb.count(order))
 List<Object[]> rows = em.createQuery(cq).getResultList();
 ~~~
 
-Đây là **ví dụ phụ thuộc PostgreSQL và khả năng mapping temporal result của provider**. Khai báo `LocalDateTime.class` thể hiện kỳ vọng của application, không phải sự bảo đảm database/proxy luôn trả kiểu đó. Trong hệ thống thực tế có thể cần đăng ký hàm và điều chỉnh kiểu temporal tương ứng.
+This is an **example dependent on PostgreSQL and the provider's temporal result mapping**. Declaring `LocalDateTime.class` expresses the application's expectation, not a guarantee that the database/driver always returns that exact type. Production systems may need function registration and temporal type adjustments.
 
-## 12. Dùng FUNCTION trong NamedQuery
+## 12. Using FUNCTION in NamedQuery
 
-Nếu truy vấn sử dụng hàm cố định và được gọi ở nhiều nơi, có thể khai báo named query:
+If a query uses a fixed function and is called from multiple places, it can be declared as a named query:
 
 ~~~java
 @Entity
@@ -898,11 +898,11 @@ Nếu truy vấn sử dụng hàm cố định và được gọi ở nhiều n�
         "ORDER BY c.id"
 )
 public class Customer {
-    // Các field như ví dụ ở trên.
+    // Fields as shown earlier.
 }
 ~~~
 
-Gọi:
+Invocation:
 
 ~~~java
 List<Customer> results = em.createNamedQuery(
@@ -913,144 +913,144 @@ List<Customer> results = em.createNamedQuery(
     .getResultList();
 ~~~
 
-Cần chú ý:
+Keep in mind:
 
-- Tên named query là metadata của persistence unit.
-- Query chứa `FUNCTION('unaccent', ...)` vẫn **không portable** sang DB không có `unaccent`.
-- Một provider có thể validate named query khi khởi động; nếu không hiểu kiểu hàm, **application startup có thể thất bại** ngay cả khi chức năng tìm kiếm chưa được gọi.
-- Tùy khả năng hỗ trợ, cần đăng ký function hoặc tách named query theo môi trường.
+- Named query names belong to persistence unit metadata.
+- A query containing `FUNCTION('unaccent', ...)` remains **non-portable** to databases without `unaccent`.
+- A provider may validate named queries at startup; if it does not recognize the function type, **application startup can fail** even before the search feature is invoked.
+- Depending on provider support, you may need function registration or environment-specific named queries.
 
-Named query giúp quản lý cấu trúc query, **không tự biến hàm SQL đặc thù thành hàm đa database**.
+Named queries help organize query structure; **they do not magically turn DB-specific SQL functions into cross-database functions**.
 
-## 13. Tính khả chuyển gồm nhiều lớp
+## 13. Portability Involves Multiple Layers
 
-Khi đánh giá câu:
+When evaluating:
 
 ~~~jpql
 FUNCTION('date_trunc', 'day', o.createdAt)
 ~~~
 
-hãy xét các lớp sau.
+examine these layers.
 
-### 13.1. Lớp 1: cú pháp JPQL
+### 13.1. Layer 1: JPQL Syntax
 
-`FUNCTION('name', ...)` là cú pháp JPA chuẩn để gọi database function. Ở lớp này, ý tưởng có tính portable hơn việc chèn cú pháp SQL trực tiếp vào câu JPQL.
+`FUNCTION('name', ...)` is standard JPA syntax for calling database functions. At this layer, it is more portable in spirit than embedding raw SQL syntax directly inside JPQL.
 
-Nhưng cú pháp chuẩn chỉ cung cấp **cửa gọi hàm**, không định nghĩa mọi hàm có tên tùy ý.
+However, standard syntax only provides **the function invocation hook**; it does not standardize every arbitrary function name.
 
-### 13.2. Lớp 2: database có hàm hay không
+### 13.2. Layer 2: Does the Database Have the Function?
 
-PostgreSQL có `date_trunc`; MySQL phổ biến dùng các hàm ngày giờ khác, như `DATE_FORMAT`. Một database khác có thể có một hàm tên giống nhưng khác signature hoặc kiểu kết quả.
+PostgreSQL has `date_trunc`; MySQL commonly uses other date/time functions such as `DATE_FORMAT`. Another database might have a similarly named function with a different signature or return type.
 
-Câu JPQL hợp lệ vẫn có thể tạo SQL mà DB báo:
+Syntactically valid JPQL can still generate SQL that fails with:
 
 ~~~text
 function date_trunc(...) does not exist
 ~~~
 
-hoặc lỗi tương ứng của hệ quản trị.
+or the DBMS equivalent error.
 
-### 13.3. Lớp 3: provider biết hàm và kiểu trả về không
+### 13.3. Layer 3: Does the Provider Know the Function and Its Return Type?
 
-Hibernate, EclipseLink và các JPA provider khác có cơ chế diễn giải expression, suy luận kiểu và dịch SQL khác nhau.
+Hibernate, EclipseLink, and other JPA providers differ in expression interpretation, type inference, and SQL translation.
 
-Có trường hợp database đã có hàm nhưng provider vẫn báo lỗi ở bước parse/validation JPQL vì nó không biết kiểu trả về phù hợp để thực hiện phép so sánh, gọi hàm lồng nhau hoặc xây DTO projection.
+Sometimes the database has the function, yet the provider still errors during JPQL parsing/validation because it does not know the return type needed for comparisons, nested function calls, or DTO constructor projections.
 
-Có thể cần **function registration/descriptor** theo provider, chứ không chỉ tạo hàm trong database.
+Provider-specific **function registration/descriptors** may be needed, not just creating the function in the database.
 
-### 13.4. Lớp 4: kiểu JDBC và mapping Java
+### 13.4. Layer 4: JDBC Types and Java Mapping
 
-Database có thể trả:
+The database might return:
 
 - `text/varchar` → `String`.
 - `numeric/decimal` → `BigDecimal`.
-- `timestamp` → kiểu ngày giờ qua JDBC/provider.
-- `jsonb` → type/driver object hoặc giá trị được mapping riêng.
-- `uuid` → `UUID` hoặc đại diện khác tùy driver/provider.
-- Array/spatial → kiểu dữ liệu riêng.
+- `timestamp` → temporal type via JDBC/provider.
+- `jsonb` → driver/provider object or custom-mapped value.
+- `uuid` → `UUID` or another driver/provider representation.
+- Array/spatial → specialized data types.
 
-Không đủ khi chỉ biết tên hàm; phải biết **kiểu trả về** và cách JPA đọc nó.
+Knowing the function name alone is not enough; you must know **its return type** and how JPA reads it.
 
-### 13.5. Lớp 5: ngữ nghĩa và kết quả
+### 13.5. Layer 5: Semantics and Results
 
-Ngay cả khi cả hai DB có `lower` hoặc `round`, chúng có thể khác về collation, Unicode, precision và quy tắc làm tròn trong một số tình huống. Hàm tên giống không tự bảo đảm hoàn toàn giống nhau.
+Even when two databases both have `lower` or `round`, they can still differ in collation, Unicode, precision, and rounding rules in edge cases. Identically named functions do not guarantee identical behavior.
 
-### 13.6. Lớp 6: hiệu năng
+### 13.6. Layer 6: Performance
 
-Một database có thể dùng expression index hoặc computed column để tăng tốc; database khác không có tính năng tương tự, hoặc optimizer chọn plan khác.
+One database may speed up queries via expression indexes or computed columns; another lacks those features or chooses a different optimizer plan.
 
-Một câu query chạy đúng trên cả hai nơi vẫn có thể chênh lệch hiệu năng lớn.
+A query running properly on both databases can still exhibit major performance disparities.
 
-| Lớp khả chuyển | Câu hỏi |
+| Portability Layer | Question |
 | --- | --- |
-| Cú pháp JPQL | `FUNCTION`/Criteria expression có hợp lệ không? |
-| Database function | DB mục tiêu có tên hàm và số đối số phù hợp không? |
-| Provider | ORM nhận diện/dịch kiểu và cú pháp đúng không? |
-| JDBC/Java type | Kết quả map về type cần dùng được không? |
-| Semantics | Kết quả với NULL, Unicode, timezone, rounding có tương đương không? |
-| Performance | Index và query plan có phù hợp với workload không? |
-| Operations | Extension, permission và migration có được triển khai không? |
+| JPQL syntax | Is the `FUNCTION`/Criteria expression valid? |
+| Database function | Does the target DB have the matching name and arity? |
+| Provider | Does the ORM recognize/translate the type and syntax properly? |
+| JDBC/Java type | Can the result be mapped to the target Java type? |
+| Semantics | Are `NULL`, Unicode, time-zone, and rounding behaviors equivalent? |
+| Performance | Do indexes and query plans suit the workload? |
+| Operations | Are extensions, permissions, and migrations deployed? |
 
-## 14. Bảng so sánh một số hàm đặc thù
+## 14. Comparison Table of Specialized Functions
 
-Bảng dưới chỉ đưa ra **ví dụ định hướng**, không phải bản đồ thay thế cú pháp tự động. Đối với mỗi DB/version, phải xác định signature và kết quả thực tế.
+The table below gives **illustrative examples**, not an automatic syntax-replacement map. For every DB/version, verify the actual signature and output.
 
-| Mục đích | PostgreSQL (ví dụ) | MySQL (ví dụ) | Lựa chọn thường portable hơn |
+| Goal | PostgreSQL (Example) | MySQL (Example) | Often More Portable Option |
 | --- | --- | --- | --- |
-| Đổi thành chữ thường | `lower(text)` | `lower(str)` | JPQL `LOWER(...)` |
-| Ghép chuỗi | `concat(...)` | `concat(...)` | JPQL `CONCAT(...)` |
-| Bỏ dấu khi tìm kiếm | `unaccent(text)` với extension | Collation hoặc cách chuẩn hóa riêng | Cột search text được chuẩn hóa, hoặc engine tìm kiếm |
-| Gom timestamp theo ngày | `date_trunc('day', ts)` | `DATE_FORMAT(ts, '%Y-%m-%d')` hoặc biểu thức tương đương | Range query nếu chỉ lọc một ngày |
-| Phân tách/chuẩn hóa bằng regex | `regexp_replace(...)` | `REGEXP_REPLACE(...)` ở phiên bản hỗ trợ | Chuẩn hóa tại ứng dụng nếu đủ nhu cầu |
-| Xử lý dữ liệu JSON | `jsonb_extract_path_text(...)` và các toán tử JSONB | `JSON_EXTRACT(...)` | Mapping JSON có abstraction riêng, hoặc native SQL |
-| Sinh/biến đổi text chuyên biệt | Extension hoặc user-defined function | Hàm/plugin tương ứng | Tách chức năng theo DB adapter |
+| Convert to lowercase | `lower(text)` | `lower(str)` | JPQL `LOWER(...)` |
+| Concatenate strings | `concat(...)` | `concat(...)` | JPQL `CONCAT(...)` |
+| Accent-insensitive search | `unaccent(text)` via extension | Collation or custom normalization | Normalized search text column, or search engine |
+| Bucket timestamp by day | `date_trunc('day', ts)` | `DATE_FORMAT(ts, '%Y-%m-%d')` or equivalent | Range query when filtering a single day |
+| Split/normalize via regex | `regexp_replace(...)` | `REGEXP_REPLACE(...)` on supported versions | Normalize in application code if sufficient |
+| Process JSON data | `jsonb_extract_path_text(...)` and JSONB operators | `JSON_EXTRACT(...)` | Abstracted JSON mapping or native SQL |
+| Specialized text transform | Extension or user-defined function | Matching function/plugin | Isolate behind DB adapter |
 
-Ví dụ PostgreSQL:
+PostgreSQL example:
 
 ~~~jpql
 FUNCTION('date_trunc', 'month', o.createdAt)
 ~~~
 
-Ví dụ ý tưởng trên MySQL:
+Conceptual MySQL example:
 
 ~~~jpql
 FUNCTION('date_format', o.createdAt, '%Y-%m')
 ~~~
 
-Hai biểu thức **không tương đương về type**: cái đầu thường trả timestamp đã cắt, cái sau trả chuỗi. Nếu dùng chúng chung cho DTO nhận `LocalDateTime` thì phiên bản MySQL có thể không tương thích.
+These two expressions **do not have equivalent return types**: the first typically returns a truncated timestamp, whereas the second returns a string. Sharing a single DTO expecting `LocalDateTime` across both may fail on MySQL.
 
-## 15. Provider-specific registration: khi nào cần?
+## 15. Provider-Specific Registration: When Is It Needed?
 
-Có những tình huống provider không hiểu hàm chưa khai báo, dù database hiểu:
+Sometimes a provider fails to recognize an undeclared function even when the database knows it:
 
 ~~~jpql
 SELECT FUNCTION('unaccent', c.fullName)
 FROM Customer c
 ~~~
 
-Đối với một số JPA provider hoặc phiên bản, có thể:
+Depending on the JPA provider or version, it may:
 
-- Cho phép chuyển tiếp hàm ngay khi biết syntax.
-- Cần đăng ký tên hàm và kiểu kết quả để dùng trong expression phức tạp.
-- Cần đăng ký cách render đặc biệt nếu cú pháp SQL không phải `name(arg1, arg2, ...)`.
-- Chỉ hỗ trợ một số vị trí sử dụng `FUNCTION`, tùy khả năng type resolution.
+- Pass the function through as soon as the syntax is parsed.
+- Require registering the function name and return type for use in complex expressions.
+- Require custom rendering registration if SQL syntax is not `name(arg1, arg2, ...)`.
+- Support `FUNCTION` only in certain clauses depending on type-resolution capabilities.
 
-### 15.1. Vì sao register function không phải JPA portable API chung?
+### 15.1. Why Function Registration Is Not a Common Portable JPA API
 
-JPA chuẩn cung cấp cú pháp gọi hàm và Criteria API, **không đặt ra một API thống nhất cho mọi provider để đăng ký mọi SQL function với return type, argument validator và custom rendering template**.
+Standard JPA defines function call syntax and the Criteria API, **without prescribing a unified cross-provider API for registering every SQL function with return types, argument validators, and custom rendering templates**.
 
-Ví dụ, các phiên bản Hibernate hiện đại có cơ chế đăng ký function descriptor ở hạ tầng query engine/dialect, nhưng tên class và API callback có thể thay đổi giữa phiên bản Hibernate. EclipseLink có các extension khác.
+For example, modern Hibernate versions offer mechanisms to register function descriptors in the query engine/dialect layer, yet class names and callback APIs can change across Hibernate versions. EclipseLink has different extensions.
 
-Điều đó nghĩa là:
+This means:
 
-- Cấu hình function registry gắn chặt với **provider và phiên bản**.
-- Chuyển provider có thể phải viết lại phần đăng ký.
-- Đăng ký hàm không làm database bỗng có routine chưa được cài đặt.
-- Không nên xem các annotation/API extension như một phần của JPA chuẩn nếu chúng không thuộc `jakarta.persistence`.
+- Function registry configuration is tightly coupled to the **provider and version**.
+- Switching providers may require rewriting the registration code.
+- Registering a function in the ORM does not magically install an uninstalled routine in the database.
+- Provider extension annotations/APIs outside `jakarta.persistence` should not be viewed as standard JPA.
 
-### 15.2. Định hướng thiết kế adapter
+### 15.2. Adapter Design Direction
 
-Thay vì rải function name khắp nghiệp vụ:
+Instead of scattering function names throughout business logic:
 
 ~~~text
 Application service
@@ -1065,18 +1065,18 @@ CustomerSearchRepository (interface)
         +--- PortableCustomerSearchRepository
                     |
                     +-- LOWER(...)
-                        hoặc normalized search column
+                        or normalized search column
 ~~~
 
-Cách này làm rõ **ranh giới phụ thuộc DB**. Khi đổi database, ta có một lớp cần thay thế/kiểm thử thay vì tìm chuỗi `FUNCTION('unaccent'` ở mọi service.
+This makes the **database dependency boundary** explicit. When switching databases, there is one class to replace and test instead of grepping `FUNCTION('unaccent'` across all services.
 
-Nếu chỉ hỗ trợ một database duy nhất và đội ngũ chấp nhận phụ thuộc đó, việc dùng `FUNCTION` trực tiếp vẫn có thể hợp lý. Điểm quan trọng là **ghi nhận dependency như một quyết định thiết kế**, không coi nó là ngẫu nhiên portable.
+If your product supports only a single database and the team accepts that dependency, using `FUNCTION` directly can still be sensible. The key is **treating the dependency as an explicit design decision**, not assuming accidental portability.
 
-## 16. Một số hàm JPQL chuẩn nên biết trước khi chọn FUNCTION
+## 16. Standard JPQL Functions to Know Before Choosing FUNCTION
 
-### 16.1. Xử lý chuỗi
+### 16.1. String Processing
 
-JPQL thường hỗ trợ các hàm chuẩn:
+JPQL commonly supports standard functions:
 
 ~~~jpql
 LOWER(c.fullName)
@@ -1088,9 +1088,9 @@ CONCAT(c.fullName, ' - customer')
 LOCATE('a', c.fullName)
 ~~~
 
-Chúng sử dụng **thuộc tính entity** và tham số JPQL thông thường.
+They operate on **entity attributes** and normal JPQL parameters.
 
-Ví dụ:
+Example:
 
 ~~~java
 List<Customer> rows = em.createQuery(
@@ -1106,11 +1106,11 @@ List<Customer> rows = em.createQuery(
 .getResultList();
 ~~~
 
-Trước khi chuyển sang một SQL function đặc thù như `ltrim`, `rtrim` hay `char_length`, hãy xem biểu thức chuẩn `TRIM`/`LENGTH` đã giải quyết yêu cầu hay chưa.
+Before reaching for a specific SQL function like `ltrim`, `rtrim`, or `char_length`, check whether standard `TRIM`/`LENGTH` expressions already meet the requirement.
 
-### 16.2. Số học
+### 16.2. Arithmetic
 
-Một số hàm/biểu thức chuẩn:
+Some standard functions/expressions:
 
 ~~~jpql
 ABS(o.totalAmount)
@@ -1118,11 +1118,11 @@ SQRT(:someNumber)
 MOD(:someInteger, 3)
 ~~~
 
-Tập hàm JPQL chuẩn được mở rộng theo các phiên bản Jakarta Persistence. Khi dự án dùng phiên bản mới, có thể có thêm hàm toán học và ngày giờ chuẩn mà bản cũ chưa có. Vì vậy cần biết **đúng phiên bản Jakarta Persistence** trước khi khẳng định một function chỉ có thể gọi bằng `FUNCTION`.
+The standard JPQL function set expands across Jakarta Persistence versions. Newer versions include additional mathematical and temporal functions absent in older releases. Always check the **exact Jakarta Persistence version** before claiming a function can only be invoked via `FUNCTION`.
 
-### 16.3. Ngày giờ
+### 16.3. Date and Time
 
-JPQL có các biểu thức như:
+JPQL provides expressions such as:
 
 ~~~jpql
 CURRENT_DATE
@@ -1130,19 +1130,19 @@ CURRENT_TIME
 CURRENT_TIMESTAMP
 ~~~
 
-Chúng mang semantics ngày giờ theo đặc tả và database, nhưng không phải giải pháp cho mọi phép gom ngày/tháng, chuyển múi giờ hoặc trừ khoảng thời gian.
+They carry temporal semantics per the specification and database, though they are not a universal solution for date bucketing, time-zone conversion, or interval arithmetic.
 
-Nếu chỉ lọc từ một thời điểm đến trước thời điểm khác, so sánh tham số Java thường rõ hơn:
+When simply filtering between two timestamps, comparing Java parameters is usually clearer:
 
 ~~~jpql
 WHERE o.createdAt >= :fromTime AND o.createdAt < :toTime
 ~~~
 
-**Đừng thay thế phép so sánh đơn giản bằng hàm trên cột khi không cần thiết**, vì có thể làm mất cơ hội tận dụng index.
+**Do not needlessly replace simple comparisons with functions wrapping columns**, as that can prevent effective index usage.
 
-## 17. SARGability và hiệu năng khi bọc cột bằng hàm
+## 17. SARGability and Performance When Wrapping Columns in Functions
 
-Một truy vấn thông thường:
+A regular query:
 
 ~~~sql
 SELECT *
@@ -1150,9 +1150,9 @@ FROM customers
 WHERE email = 'user@example.com';
 ~~~
 
-có thể tận dụng B-tree index trên `email` nếu schema và query plan phù hợp.
+can leverage a B-tree index on `email` if the schema and query plan allow.
 
-Nhưng:
+However:
 
 ~~~sql
 SELECT *
@@ -1160,7 +1160,7 @@ FROM customers
 WHERE LOWER(email) = 'user@example.com';
 ~~~
 
-hoặc:
+or:
 
 ~~~sql
 SELECT *
@@ -1168,53 +1168,53 @@ FROM customers
 WHERE unaccent(full_name) = 'nguyen van a';
 ~~~
 
-có thể khiến database phải tính hàm trên nhiều bản ghi, và **index thông thường trên cột gốc không nhất thiết hữu ích** cho biểu thức đó.
+may force the database to compute the function across many rows, and **a plain index on the raw column is not necessarily helpful** for that expression.
 
-Các chiến lược cải thiện:
+Improvement strategies:
 
-1. **Expression/function-based index** nếu database hỗ trợ và hàm đáp ứng điều kiện chỉ mục.
-2. **Generated/computed column** chứa giá trị chuẩn hóa, kèm index.
-3. **Cột chuẩn hóa do ứng dụng cập nhật** theo quy tắc nhất quán, có index.
-4. **Full-text index/search extension** phù hợp cho tìm kiếm nhiều từ.
-5. **Truy vấn range** thay vì bọc cột thời gian bằng hàm khi chỉ lọc trong khoảng.
-6. **Đo EXPLAIN/ANALYZE** trên database thật thay vì suy luận từ cú pháp JPQL.
+1. **Expression/function-based indexes** if supported by the DB and permitted for the function.
+2. **Generated/computed columns** storing the normalized value, with an index.
+3. **Application-maintained normalized columns** updated consistently, with an index.
+4. **Full-text indexes/search extensions** suitable for multi-word search.
+5. **Range queries** instead of wrapping timestamp columns in functions when filtering an interval.
+6. **Measuring `EXPLAIN`/`ANALYZE`** on a real database rather than guessing from JPQL syntax.
 
-### 17.1. Chú ý expression index với unaccent của PostgreSQL
+### 17.1. Watch Out for Expression Indexes with PostgreSQL unaccent
 
-Không nên tự mặc định có thể tạo:
+Do not assume you can always run:
 
 ~~~sql
 CREATE INDEX ... ON customers (unaccent(full_name));
 ~~~
 
-bởi PostgreSQL có những yêu cầu về **tính bất biến (immutability)** đối với expression index, trong khi việc xử lý `unaccent` phụ thuộc dictionary/extension và có thể không đáp ứng yêu cầu này theo cách mặc định.
+because PostgreSQL enforces **immutability** requirements for expression indexes, and `unaccent` relies on external dictionaries/extensions that may not satisfy immutability out of the box.
 
-Nếu chọn index chuẩn hóa tên, cần nghiên cứu thiết kế **stored normalized value**, generated column hay wrapper function theo ràng buộc cụ thể của PostgreSQL, cùng chiến lược đồng bộ dictionary. Không tự gắn nhãn `IMMUTABLE` cho một hàm có semantics thay đổi chỉ để ép database cho tạo index, vì điều đó có thể khiến chỉ mục sai dữ liệu.
+If indexing normalized names, examine designs such as a **stored normalized value**, generated column, or wrapper function tailored to PostgreSQL constraints alongside a dictionary-sync plan. Never blindly mark a function whose semantics can change as `IMMUTABLE` just to force index creation, as that risks index corruption.
 
-### 17.2. Query plan thực tế quan trọng hơn việc viết “một câu JPQL đẹp”
+### 17.2. The Real Query Plan Matters More Than "Clean JPQL"
 
-Một câu JPQL ngắn:
+A concise JPQL snippet:
 
 ~~~jpql
 WHERE FUNCTION('unaccent', c.fullName) LIKE :pattern
 ~~~
 
-có thể chậm khi:
+can still become slow when:
 
-- Bảng chứa hàng triệu customer.
-- Pattern bắt đầu bằng `%`.
-- Không có index phù hợp.
-- Hàm được tính trên từng dòng.
-- Database phải sort thêm theo một expression khác.
-- Kết quả trả nhiều entity kèm các lazy association.
+- The table holds millions of customers.
+- The pattern starts with `%`.
+- No suitable index exists.
+- The function runs row by row.
+- The database must sort on yet another expression.
+- The query returns many entities with lazy associations.
 
-Nếu yêu cầu search quan trọng, cần mô hình chỉ mục và kiểm thử tải tương xứng. `FUNCTION` chỉ mở khả năng gọi hàm, **không phải cơ chế tối ưu SQL tự động**.
+If search performance matters, pair it with appropriate indexing and load testing. `FUNCTION` merely exposes function calls; **it is not an automatic SQL optimizer**.
 
-## 18. JSON, array và các kiểu dữ liệu chuyên biệt
+## 18. JSON, Arrays, and Specialized Data Types
 
-Nhiều database có hệ hàm JSON khác nhau. PostgreSQL có các hàm và toán tử JSONB, MySQL có nhóm JSON functions riêng. Khi gọi từ JPQL, cần xem xét cả mapping của trường JSON.
+Databases have distinct JSON function ecosystems. PostgreSQL offers JSONB functions and operators, while MySQL provides its own JSON functions. When calling them from JPQL, inspect how the JSON field is mapped as well.
 
-Ví dụ ý tưởng với PostgreSQL:
+Conceptual PostgreSQL example:
 
 ~~~jpql
 SELECT p
@@ -1226,69 +1226,69 @@ WHERE FUNCTION(
 ) = :color
 ~~~
 
-Đây là **ví dụ định hướng**, giả định `Product.attributesJson` được ánh xạ đúng vào kiểu JSONB của PostgreSQL bằng mapping/provider hỗ trợ. Nếu chỉ khai báo `String` với cột SQL là `jsonb` nhưng driver/provider gửi tham số dạng `varchar` không phù hợp, truy vấn có thể báo lỗi kiểu. Ngoài ra, provider phải nhận diện kiểu trả về của `jsonb_extract_path_text`.
+This is an **illustrative example**, assuming `Product.attributesJson` is properly mapped to PostgreSQL's `jsonb` type using provider-supported mapping. If mapped simply as `String` against a `jsonb` column and the driver/provider binds parameters as incompatible `varchar`, the query may raise a type error. Moreover, the provider must recognize `jsonb_extract_path_text`'s return type.
 
-Không đưa ví dụ này vào ứng dụng rồi kỳ vọng nó chạy được trên MySQL chỉ vì JPQL có từ khóa `FUNCTION`.
+Do not drop this into an application and expect it to run on MySQL just because JPQL includes the `FUNCTION` keyword.
 
-Khi thao tác nhiều với JSON/spatial/array:
+When working heavily with JSON/spatial/arrays:
 
-- Xem xét native SQL nếu biểu thức chứa toán tử DB đặc thù và cú pháp phức tạp.
-- Dùng cơ chế mapping JSON hoặc type system của provider khi rõ ràng.
-- Thiết kế repository adapter chịu trách nhiệm chuyển result.
-- Định nghĩa integration tests cho schema/mapping thật.
-- Đánh giá JSON index hoặc functional index phù hợp với DB mục tiêu.
+- Consider native SQL when expressions involve DB-specific operators and complex syntax.
+- Use clear provider JSON mappings or type systems.
+- Build repository adapters responsible for result translation.
+- Write integration tests against the actual schema and mapping.
+- Evaluate JSON indexes or functional indexes tailored to the target DB.
 
-## 19. Khi nào chọn FUNCTION, Criteria API hoặc native SQL?
+## 19. Choosing Between FUNCTION, Criteria API, or Native SQL
 
-| Nhu cầu | Hướng tiếp cận |
+| Requirement | Approach |
 | --- | --- |
-| Hàm chuẩn JPQL đủ diễn đạt | Dùng trực tiếp `LOWER`, `TRIM`, `ABS`... |
-| Chỉ cần một SQL function đơn giản trong truy vấn entity | `FUNCTION('name', ...)` |
-| Điều kiện lọc thay đổi động và có một hàm SQL cần dùng | `CriteriaBuilder.function(...)` |
-| SQL gồm CTE, window function, toán tử đặc thù, cú pháp không biểu diễn tốt bằng JPQL | Native SQL |
-| Cần gọi stored procedure | `StoredProcedureQuery` |
-| Cần tìm kiếm phức tạp/khối lượng lớn | Search abstraction, full-text hoặc search engine phù hợp |
-| Ứng dụng phải chạy trên nhiều database | Ưu tiên JPQL chuẩn hoặc tách implementation theo dialect |
-| Cần mapping function result khó đoán | Đăng ký type/function theo provider hoặc dùng native mapping rõ ràng |
+| Standard JPQL function is expressive enough | Use `LOWER`, `TRIM`, `ABS`, etc. directly |
+| Simple SQL function needed inside an entity query | `FUNCTION('name', ...)` |
+| Dynamic filters plus a needed SQL function | `CriteriaBuilder.function(...)` |
+| SQL uses CTEs, window functions, specialized operators, or non-JPQL syntax | Native SQL |
+| Calling stored procedures | `StoredProcedureQuery` |
+| Complex or high-volume text search | Search abstraction, full-text, or dedicated search engine |
+| Multi-database support required | Prefer standard JPQL or split implementations by dialect |
+| Unpredictable function return type mapping | Register type/function per provider or use explicit native mapping |
 
-Một sơ đồ lựa chọn:
+Decision flow:
 
 ~~~text
-                 Cần xử lý đặc biệt trong query
-                               |
-                               v
-                    JPQL chuẩn có đủ không?
+                  Special processing needed in query
+                                |
+                                v
+                    Is standard JPQL sufficient?
                          /            \
-                       Có              Không
-                        |                |
-                        v                v
-                   Dùng hàm        Database có hàm
-                   JPQL chuẩn      phù hợp không?
+                       Yes             No
+                        |               |
+                        v               v
+                   Use standard    Does the DB have a
+                   JPQL function   suitable function?
                                        /     \
-                                     Có      Không
+                                     Yes      No
                                       |        |
                                       v        v
-                           Provider hỗ trợ?  Thiết kế lại:
-                              /       \       Java/search/
-                            Có        Không   schema/function
+                           Provider supports?  Redesign:
+                              /       \        Java/search/
+                            Yes        No      schema/function
                              |          |
                              v          v
-                    FUNCTION hoặc    Provider registration
-                    CriteriaBuilder  hoặc native SQL
+                    FUNCTION or      Provider registration
+                    CriteriaBuilder  or native SQL
                              |
                              v
-                     Xác định type,
-                     semantics, index,
-                     kiểm thử đa môi trường
+                     Verify types,
+                     semantics, indexes,
+                     multi-env tests
 ~~~
 
-**Không dùng `FUNCTION` như biện pháp dự phòng đầu tiên cho tất cả những gì JPQL chưa quen thuộc.** Một cấu trúc portable có thể đơn giản hơn và dễ tối ưu hơn.
+**Do not treat `FUNCTION` as a first resort for anything unfamiliar in JPQL.** A portable construct is often simpler and easier to optimize.
 
-## 20. Tổ chức repository để hạn chế phụ thuộc database
+## 20. Structuring Repositories to Contain Database Dependencies
 
-Giả sử ứng dụng chủ yếu chạy PostgreSQL nhưng muốn không rải `unaccent` ra khắp service.
+Suppose an application primarily targets PostgreSQL without wanting `unaccent` scattered across services.
 
-Định nghĩa abstraction nghiệp vụ:
+Define a business abstraction:
 
 ~~~java
 package com.example.shop.repository;
@@ -1301,7 +1301,7 @@ public interface CustomerNameSearch {
 }
 ~~~
 
-Triển khai PostgreSQL:
+PostgreSQL implementation:
 
 ~~~java
 package com.example.shop.repository;
@@ -1351,9 +1351,9 @@ public final class PostgresCustomerNameSearch
 }
 ~~~
 
-**Giới hạn ví dụ:** hàm trên cột được bỏ dấu nhưng input mới chuyển chữ thường, **chưa áp dụng cùng cơ chế bỏ dấu cho input có dấu**. Nếu client nhập `Nguyễn` thay vì `Nguyen`, kết quả có thể khác kỳ vọng. Đối với chức năng accent-insensitive hoàn chỉnh, cần chuẩn hóa cả input theo cùng policy (ví dụ gọi `unaccent` trên parameter trong DB hoặc dùng cột/normalizer tương thích).
+**Example limitation:** the column function removes diacritics while the input is only lowercased, **without stripping diacritics from accented user input**. If the client enters `Nguyễn` instead of `Nguyen`, results may miss expectations. Full accent-insensitive search requires normalizing the input under the same policy (e.g., calling `unaccent` on the DB parameter or using a compatible column/normalizer).
 
-Một biến thể database-side đồng bộ hai phía:
+A database-side variant normalizing both sides:
 
 ~~~jpql
 SELECT c
@@ -1363,14 +1363,14 @@ WHERE LOWER(FUNCTION('unaccent', c.fullName))
 ORDER BY c.id
 ~~~
 
-Nếu provider xử lý kiểu của `unaccent` đúng, biến thể này dùng cùng quy tắc bỏ dấu cho field và parameter; vẫn cần lưu ý wildcard và collation.
+If the provider handles `unaccent`'s type properly, this variant applies the same accent-removal rule to both field and parameter; wildcards and collation still need attention.
 
-### 20.1. Triển khai portable hơn với cột chuẩn hóa
+### 20.1. More Portable Implementation via a Normalized Column
 
-Thay vì gọi hàm `unaccent` tại query time, có thể thêm một cột:
+Instead of invoking `unaccent` at query time, you can add a column:
 
 ~~~sql
--- Minh họa ý tưởng, DDL/migration chi tiết tùy DB:
+-- Conceptual illustration; exact DDL/migration varies by DB:
 ALTER TABLE customers
 ADD COLUMN normalized_full_name VARCHAR(160);
 
@@ -1378,7 +1378,7 @@ CREATE INDEX idx_customers_normalized_name
     ON customers (normalized_full_name);
 ~~~
 
-Ứng dụng cập nhật `normalized_full_name` khi tên thay đổi, theo một thuật toán normalization được định nghĩa rõ. JPQL:
+The application updates `normalized_full_name` whenever the name changes, following a well-defined normalization algorithm. JPQL:
 
 ~~~jpql
 SELECT c
@@ -1387,24 +1387,24 @@ WHERE c.normalizedFullName LIKE :pattern
 ORDER BY c.id
 ~~~
 
-Điểm được lợi:
+Benefits:
 
-- Query không phụ thuộc `FUNCTION('unaccent', ...)`.
-- Có thể dùng index thông thường nếu kiểu pattern và database optimizer phù hợp.
-- Dễ tạo API có ngữ nghĩa nhất quán giữa nhiều môi trường.
+- The query does not depend on `FUNCTION('unaccent', ...)`.
+- Regular indexes can be used if the pattern shape and optimizer allow.
+- Easier to offer consistent semantics across environments.
 
-Đánh đổi:
+Trade-offs:
 
-- Phải duy trì đồng bộ giữa tên gốc và tên chuẩn hóa.
-- Phải thống nhất Unicode normalization và case folding.
-- Phải migration dữ liệu hiện có.
-- `LIKE '%term%'` vẫn có thể không tận dụng B-tree index tốt; cần xem xét trigram/full-text index nếu search contains quan trọng.
+- Original and normalized names must remain synchronized.
+- Unicode normalization and case folding must stay consistent.
+- Existing data must be migrated.
+- `LIKE '%term%'` still may not use a standard B-tree index effectively; consider trigram/full-text indexes if contains-search is critical.
 
-Khi quyết định giữa hai cách, tính portable **không chỉ là di chuyển query** mà còn là dữ liệu phải giữ một **policy chuẩn hóa nhất quán**.
+When deciding between the two, portability is **not just moving queries**—it also means data maintains a **consistent normalization policy**.
 
-## 21. Thiết kế chiến lược đa database
+## 21. Multi-Database Strategy Design
 
-Giả sử sản phẩm phải hỗ trợ PostgreSQL và MySQL. Đừng để service viết:
+Suppose a product must support PostgreSQL and MySQL. Avoid writing in services:
 
 ~~~java
 if (databaseName.equals("PostgreSQL")) {
@@ -1414,7 +1414,7 @@ if (databaseName.equals("PostgreSQL")) {
 }
 ~~~
 
-ở nhiều nơi khác nhau. Tốt hơn có một contract rõ:
+scattered across multiple locations. Prefer a clean contract:
 
 ~~~text
 OrderStatistics
@@ -1423,13 +1423,13 @@ OrderStatistics
     |      date_trunc(...)
     |
     +-- MySqlOrderStatistics
-    |      date_format(...) hoặc biểu thức tương ứng
+    |      date_format(...) or equivalent expression
     |
     +-- PortableOrderStatistics
-           query theo khoảng/aggregation ở Java khi phù hợp
+           range query / Java aggregation when appropriate
 ~~~
 
-Mỗi implementation cần trả về **cùng một DTO hợp đồng**, ví dụ:
+Each implementation should return **the same DTO contract**, for example:
 
 ~~~java
 package com.example.shop.dto;
@@ -1443,72 +1443,72 @@ public record DailyOrderCount(
 }
 ~~~
 
-Nếu PostgreSQL query trả timestamp và MySQL query trả chuỗi, **đừng để DTO nhận các kiểu bất định rồi bắt caller tự đoán**. Repository adapter chịu trách nhiệm chuyển giá trị về `LocalDate` có semantics rõ, cùng quy tắc timezone.
+If PostgreSQL returns a timestamp and MySQL returns a string, **never expose ambiguous types in the DTO and force callers to guess**. The repository adapter is responsible for converting values into `LocalDate` with clear semantics and time-zone rules.
 
-### 21.1. Phân lớp portable vs provider-specific
+### 21.1. Layering Portable vs. Provider-Specific Code
 
-Có thể phân vùng code:
+Code can be partitioned as follows:
 
-| Phần | Có nên phụ thuộc function SQL? |
+| Layer | Should It Depend on SQL Functions? |
 | --- | --- |
-| Service nghiệp vụ | Hạn chế; gọi interface repository |
-| Repository interface | Không cần biết tên hàm DB |
-| Repository implementation cho PostgreSQL | Có thể biết `unaccent`, `date_trunc` |
-| Repository implementation cho MySQL | Có thể biết `DATE_FORMAT`, SQL riêng |
-| DTO/API contract | Cố gắng không để lộ `PGobject` hay kiểu JDBC vendor-specific |
-| Schema migration | Có thể phải dùng DDL/extension riêng theo DB |
-| Integration tests | Bắt buộc chạy với database mục tiêu khi hành vi quan trọng |
+| Business service | Minimize; call repository interfaces |
+| Repository interface | Should not know DB function names |
+| PostgreSQL repository implementation | May use `unaccent`, `date_trunc` |
+| MySQL repository implementation | May use `DATE_FORMAT`, dialect SQL |
+| DTO/API contract | Avoid leaking `PGobject` or vendor JDBC types |
+| Schema migrations | May require DB-specific DDL/extensions |
+| Integration tests | Must run against target databases when behavior is critical |
 
-Nếu dự án **chỉ hỗ trợ một database**, thiết kế có thể đơn giản hơn. Tuy nhiên vẫn nên cô lập phụ thuộc để nâng cấp database/provider trong tương lai không đòi hỏi tìm và sửa toàn bộ service.
+If a project **supports only one database**, the design can be simpler. Even then, isolating dependencies prevents future DB or provider upgrades from requiring edits across every service.
 
-## 22. Kiểm thử FUNCTION một cách thực tế
+## 22. Testing FUNCTION Realistically
 
-Với query chứa hàm database-specific, unit test mock repository không đủ để xác nhận tính đúng đắn. Cần **integration test** với DB và provider phù hợp.
+For queries containing database-specific functions, mocked repository unit tests are insufficient to verify correctness. You need **integration tests** against a suitable DB and provider.
 
-### 22.1. Các lớp kiểm thử
+### 22.1. Testing Layers
 
-1. **Unit test**: service có chọn đúng repository/search mode và chuyển tham số đúng không?
-2. **Query integration test**: provider có parse JPQL, suy luận type và render hàm không?
-3. **Database integration test**: database có function/extension, signature và permission đúng không?
-4. **Semantic test**: input Unicode/NULL/timezone/rounding có trả kết quả đúng không?
-5. **Performance test**: query plan và index có đáp ứng dữ liệu thực tế không?
-6. **Cross-database test** (nếu yêu cầu): cùng contract DTO đạt kết quả tương đương trên các DB được hỗ trợ không?
+1. **Unit tests**: Does the service select the right repository/search mode and pass parameters properly?
+2. **Query integration tests**: Does the provider parse JPQL, infer types, and render the function?
+3. **Database integration tests**: Does the DB have the right function/extension, signature, and permissions?
+4. **Semantic tests**: Do Unicode, `NULL`, time-zone, and rounding inputs produce the right outputs?
+5. **Performance tests**: Do query plans and indexes hold up under realistic data volumes?
+6. **Cross-database tests** (if required): Does the same DTO contract produce equivalent results across supported DBs?
 
-### 22.2. Ma trận kiểm thử mẫu
+### 22.2. Sample Test Matrix
 
-| Trường hợp | Dữ liệu | Điều cần xác nhận |
+| Scenario | Data | What to Verify |
 | --- | --- | --- |
-| Bỏ dấu | `Nguyễn`, tìm `nguyen` | Kết quả theo policy normalization |
-| Chữ hoa | `NgUyỄn`, tìm `NGUYEN` | Quy tắc case-insensitive |
-| Trùng sau chuẩn hóa | `Nguyễn` và `Nguyen` | Thứ tự phụ ổn định bằng ID |
-| NULL | Một thuộc tính nullable | Hàm và filter xử lý đúng `NULL` |
-| Chuỗi đặc biệt | `%`, `_`, dấu nháy, ký tự Unicode | Parameter binding và LIKE escaping |
-| Không có kết quả | Tên không tồn tại | Trả list rỗng, không lỗi |
-| Ngày ranh giới | Gần 00:00:00 | Không mất/nhân đôi record |
-| Timestamp khác timezone | Instant trước/sau mốc ngày địa phương | Nhóm đúng ngày nghiệp vụ |
-| Kiểu kết quả | `date_trunc`, `DATE_FORMAT` | Mapping DTO đúng kiểu đã cam kết |
-| Database không có extension | PostgreSQL chưa cài `unaccent` | Lỗi được phát hiện và hướng triển khai rõ |
-| Provider khác | Hibernate/EclipseLink nếu hỗ trợ | Parse và return type tương thích hoặc lỗi được ghi nhận |
-| Bảng lớn | Nhiều customer/order | Query plan, index, latency phù hợp |
+| Accent removal | `Nguyễn`, query `nguyen` | Matches normalization policy |
+| Case sensitivity | `NgUyỄn`, query `NGUYEN` | Case-insensitive behavior |
+| Post-normalization ties | `Nguyễn` and `Nguyen` | Deterministic tie-breaker via ID |
+| NULL | A nullable attribute | Function and filter handle `NULL` properly |
+| Special characters | `%`, `_`, quotes, Unicode | Parameter binding and LIKE escaping |
+| No matches | Non-existent name | Returns empty list without error |
+| Day boundary | Near 00:00:00 | No dropped or duplicated rows |
+| Cross-timezone timestamps | Instants around local midnight | Grouped under the right business day |
+| Result type | `date_trunc`, `DATE_FORMAT` | DTO maps to contracted Java type |
+| Missing DB extension | PostgreSQL without `unaccent` | Clear error detected and deployment documented |
+| Alternative provider | Hibernate/EclipseLink if supported | Compatible parsing and return type, or documented error |
+| Large tables | Many customers/orders | Acceptable query plan, indexes, and latency |
 
-### 22.3. Vì sao H2 unit/integration test chưa đủ?
+### 22.3. Why H2 Unit/Integration Tests Are Insufficient
 
-H2 thường được dùng cho kiểm thử nhẹ, có thể hỗ trợ một số hàm tương tự database production hoặc cung cấp compatibility modes. Nhưng **không phải bản sao chính xác của PostgreSQL/MySQL**, đặc biệt với extension, JSONB, collation, time zone và type resolution.
+H2 is often used for lightweight testing and may support some functions resembling production databases or offer compatibility modes. However, **it is not an exact replica of PostgreSQL or MySQL**, especially regarding extensions, JSONB, collations, time zones, and type resolution.
 
-Ví dụ: query dùng `date_trunc` chạy trên H2 không chứng minh `unaccent` của PostgreSQL đã được cấu hình, hay việc map `LocalDateTime` giống nhau trên hai driver.
+For instance, a query using `date_trunc` running on H2 does not prove PostgreSQL's `unaccent` is configured, nor that `LocalDateTime` maps identically across both drivers.
 
-Đối với phụ thuộc quan trọng, nên dùng PostgreSQL/MySQL thật trong môi trường test (ví dụ container integration test) cùng phiên bản sát production.
+For critical dependencies, use real PostgreSQL/MySQL instances in test environments (such as containerized integration tests) matching production versions closely.
 
-### 22.4. Ví dụ kiểm thử JPA về bỏ dấu
+### 22.4. JPA Test Example for Accent Removal
 
-Pseudocode tích hợp (giả định dữ liệu và PostgreSQL extension đã được thiết lập):
+Integration pseudocode (assuming data and PostgreSQL extension are configured):
 
 ~~~java
 @Test
 void findsNameWithoutAccents() {
     // Arrange:
     // persist Customer("Nguyễn Văn A", ...)
-    // commit để DB chứa dữ liệu.
+    // commit so data is visible in the DB.
 
     List<Customer> matches = em.createQuery(
         """
@@ -1528,141 +1528,141 @@ void findsNameWithoutAccents() {
 }
 ~~~
 
-Đoạn này là **minh họa JUnit 5 + AssertJ** (cần import/phụ thuộc tương ứng), không phải một bài test đã được chạy. Trên provider không hỗ trợ return-type inference của `unaccent`, cần đăng ký function hoặc dùng mapping/query khác trước khi chạy.
+This snippet illustrates **JUnit 5 + AssertJ** (requiring the corresponding imports and dependencies), not an executed test. On providers that do not infer `unaccent`'s return type, function registration or an alternative mapping/query is needed before running.
 
-## 23. Chẩn đoán lỗi thường gặp
+## 23. Diagnosing Common Errors
 
-### 23.1. Lỗi “function does not exist”
+### 23.1. "function does not exist" Error
 
-Ví dụ:
+Example:
 
 ~~~text
 ERROR: function unaccent(character varying) does not exist
 ~~~
 
-Nguyên nhân khả dĩ:
+Possible causes:
 
-- PostgreSQL chưa cài extension `unaccent`.
-- Hàm được cài ở schema không nằm trong `search_path` phù hợp.
-- Tên hàm/signature đối số khác.
-- Column mapping tạo kiểu SQL không tương thích.
-- Ứng dụng đang kết nối một database khác với dự kiến.
+- PostgreSQL lacks the `unaccent` extension.
+- The function is installed in a schema outside the active `search_path`.
+- Different function name or argument signature.
+- Column mapping produces an incompatible SQL type.
+- The application is connected to a different database than expected.
 
-Cách xử lý: kiểm tra schema/extension, signature hàm và môi trường thật. Không sửa bằng cách thêm `FUNCTION` nhiều lần hoặc đổi thứ tự `persist`.
+Resolution: check schema/extensions, function signature, and actual environment. Do not fix it by adding extra `FUNCTION` wrappers or reordering `persist`.
 
-### 23.2. Lỗi provider không suy luận được kiểu hàm
+### 23.2. Provider Fails to Infer Function Return Type
 
-Ví dụ lỗi query parse hoặc semantic validation khi dùng:
+Example query parse or semantic validation error when using:
 
 ~~~jpql
 LOWER(FUNCTION('unaccent', c.fullName))
 ~~~
 
-Nguyên nhân có thể là provider không nhận biết `unaccent` trả một kiểu chuỗi. Cân nhắc:
+A likely cause is that the provider does not recognize `unaccent` as returning a string type. Consider:
 
-- Register function với return type phù hợp theo API provider/version.
-- Dùng SQL native được mapping rõ.
-- Tránh lồng hàm ở JPQL nếu DB abstraction chưa hỗ trợ.
-- Đổi chiến lược search sang cột normalized value.
+- Registering the function with its proper return type using provider/version APIs.
+- Using explicitly mapped native SQL.
+- Avoiding nested functions in JPQL if the DB abstraction lacks support.
+- Switching search to a normalized-value column.
 
-### 23.3. ClassCastException hoặc DTO constructor mismatch
+### 23.3. ClassCastException or DTO Constructor Mismatch
 
-Ví dụ `FUNCTION('date_trunc', ...)` trả một kiểu không trùng với constructor DTO. Hãy xem:
+For instance, `FUNCTION('date_trunc', ...)` returns a type not matching the DTO constructor. Inspect:
 
-- SQL function return type thật.
-- JDBC type từ driver.
-- JPA provider xử lý result conversion thế nào.
-- Kiểu khai báo ở DTO/Criteria expression.
-- Khả năng cần result set mapping/casting/adapter.
+- The actual SQL function return type.
+- The JDBC type returned by the driver.
+- How the JPA provider converts results.
+- Types declared on the DTO/Criteria expression.
+- Whether a result-set mapping, explicit cast, or adapter is needed.
 
-Không sửa bằng ép kiểu Java tùy tiện nếu đối tượng thực tế khác.
+Never force arbitrary Java casts if the underlying runtime object differs.
 
-### 23.4. JPQL chạy nhưng kết quả sai dấu/case
+### 23.4. JPQL Runs Yet Returns Wrong Diacritic/Case Results
 
-Nguyên nhân có thể là:
+Possible causes:
 
-- Chỉ `LOWER` mà chưa bỏ dấu.
-- Bỏ dấu cột nhưng không bỏ dấu input.
-- Collation khác giữa test và production.
-- Unicode normalization không nhất quán.
-- Pattern `LIKE` chứa wildcard không được escape.
+- Using only `LOWER` without stripping accents.
+- Stripping accents from the column but not the input.
+- Different collations between test and production.
+- Inconsistent Unicode normalization.
+- `LIKE` pattern containing unescaped wildcards.
 
-Cần xác định policy tìm kiếm và kiểm thử với dữ liệu tiếng Việt thực tế.
+Define an explicit search policy and test with real Vietnamese text data.
 
-### 23.5. Query chậm khi dùng FUNCTION trên cột
+### 23.5. Slow Queries Using FUNCTION on Columns
 
-Nguyên nhân thường gặp:
+Common causes:
 
-- Index cột gốc không dùng hiệu quả với expression.
-- Pattern có wildcard đầu.
-- Hàm được tính cho quá nhiều dòng.
-- Sort theo expression không có kế hoạch index phù hợp.
+- Raw column index cannot be used effectively for the expression.
+- Leading-wildcard patterns.
+- Function evaluated across too many rows.
+- Sorting on an unindexed expression.
 
-Dùng `EXPLAIN` hoặc `EXPLAIN ANALYZE` trên DB mục tiêu, xem cardinality và index; không suy đoán từ log JPQL.
+Run `EXPLAIN` or `EXPLAIN ANALYZE` on the target DB and inspect cardinality and indexes; do not guess from JPQL logs.
 
-### 23.6. “Chạy trên PostgreSQL nhưng lỗi trên MySQL”
+### 23.6. "Works on PostgreSQL but Fails on MySQL"
 
-Đó có thể là **giới hạn đã biết của tính khả chuyển** chứ không phải bug của `EntityManager`. `FUNCTION` không ánh xạ tự động tên `date_trunc` sang `DATE_FORMAT` hay một biểu thức tương đương của database khác.
+That is likely a **known portability boundary**, not an `EntityManager` bug. `FUNCTION` does not automatically translate `date_trunc` into `DATE_FORMAT` or another database's equivalent expression.
 
-Nếu multi-DB là yêu cầu, phải có adapter hoặc query portable từ thiết kế ban đầu.
+If multi-DB support is required, design adapters or portable queries upfront.
 
-## 24. Những ngộ nhận cần tránh
+## 24. Misconceptions to Avoid
 
-| Nhận định | Thực tế |
+| Claim | Reality |
 | --- | --- |
-| “FUNCTION là JPQL chuẩn nên mọi hàm qua nó đều portable.” | Chỉ cú pháp gọi hàm là chuẩn; hàm thực phụ thuộc DB/provider. |
-| “Hàm tồn tại trên DB thì provider chắc chắn hiểu kiểu.” | Provider có thể cần registration/return-type metadata. |
-| “CriteriaBuilder.function với String.class ép DB trả String.” | `String.class` là kỳ vọng kiểu ở Criteria; không phải SQL CAST. |
-| “LOWER đủ để tìm tên tiếng Việt không dấu.” | LOWER xử lý case, không tự bỏ dấu. |
-| “Tên hàm có thể truyền qua setParameter.” | Parameter đại diện giá trị, không phải tên function/cú pháp SQL. |
-| “Dùng parameter là wildcard LIKE được xử lý tự động.” | Binding an toàn cho cú pháp, nhưng `%`/`_` vẫn là wildcard nếu không escape. |
-| “date_trunc của PostgreSQL và date_format của MySQL có cùng result type.” | Thường khác: timestamp vs string theo signature ví dụ. |
-| “Có @NamedQuery thì SQL function được kiểm tra và portable.” | Named query tập trung metadata, không tạo tính portable cho hàm SQL. |
-| “FUNCTION có thể thay mọi native SQL.” | Có cú pháp SQL/kiểu đặc thù khó hoặc không biểu diễn tốt bằng JPQL. |
-| “FUNCTION luôn nhanh vì DB tính toán.” | Function trên cột có thể cản trở index và tăng CPU. |
-| “Bọc cột bằng date_trunc để lọc một ngày luôn tốt hơn range.” | Range query thường rõ hơn và có cơ hội tận dụng index tốt hơn. |
-| “Có thể dùng H2 làm bằng chứng PostgreSQL extension hoạt động.” | H2 không thay thế kiểm thử trên DB production-compatible. |
-| “Đổi provider không ảnh hưởng FUNCTION.” | Type resolution, registration và rendering có thể khác. |
-| “Dùng FUNCTION trong SELECT new chắc chắn tự cast đúng DTO.” | Return type và constructor phải tương thích thực sự. |
-| “Một SQL function có side effect có thể gọi từ SELECT như service method.” | SQL execution/optimizer không cung cấp hợp đồng side effect phù hợp. |
+| "FUNCTION is standard JPQL, so every call is portable." | Only the invocation syntax is standard; the function itself depends on DB/provider. |
+| "If the function exists in DB, the provider knows its type." | The provider may need registration/return-type metadata. |
+| "CriteriaBuilder.function with String.class forces DB to return String." | `String.class` is Criteria's expected type; it is not a SQL CAST. |
+| "LOWER is enough to search Vietnamese names without accents." | `LOWER` folds case; it does not remove diacritics. |
+| "Function names can be passed via setParameter." | Parameters bind data values, not SQL function names or syntax. |
+| "Using parameters automatically neutralizes LIKE wildcards." | Binding protects query syntax, but `%`/`_` remain wildcards unless escaped. |
+| "PostgreSQL date_trunc and MySQL date_format share the same result type." | Usually different: timestamp vs. string in standard usage. |
+| "@NamedQuery guarantees SQL functions are checked and portable." | Named queries centralize metadata; they do not make SQL functions portable. |
+| "FUNCTION can replace all native SQL." | Vendor SQL syntax and specialized types may be impossible or awkward in JPQL. |
+| "FUNCTION is always fast because the DB runs it." | Functions on columns can defeat indexes and increase CPU load. |
+| "Wrapping columns in date_trunc to filter one day beats range queries." | Range queries are usually clearer and more index-friendly. |
+| "H2 tests prove a PostgreSQL extension works." | H2 cannot replace testing on a production-compatible DB. |
+| "Switching providers does not affect FUNCTION." | Type resolution, registration, and rendering may differ. |
+| "FUNCTION in SELECT new always casts cleanly into DTOs." | Return types and constructors must actually be compatible. |
+| "Side-effecting SQL functions can be called from SELECT like service methods." | SQL execution and optimizers provide no safe side-effect contract. |
 
-## 25. Bài tập thực hành có lời giải
+## 25. Hands-On Exercises with Solutions
 
-### Bài 1. Có cần FUNCTION để dùng LOWER?
+### Exercise 1. Do You Need FUNCTION for LOWER?
 
-Cho JPQL:
+Given JPQL:
 
 ~~~jpql
 SELECT c FROM Customer c WHERE LOWER(c.email) = LOWER(:email)
 ~~~
 
-**Hỏi:** Có nên chuyển sang `FUNCTION('lower', ...)` để query portable hơn?
+**Question:** Should this be changed to `FUNCTION('lower', ...)` for better portability?
 
-**Giải thích:** Không. `LOWER` đã là hàm JPQL chuẩn. Dùng dạng chuẩn thường rõ nghĩa và portable hơn. `FUNCTION` không tạo thêm lợi ích nếu không có yêu cầu SQL đặc thù.
+**Explanation:** No. `LOWER` is already a standard JPQL function. Using the standard form is clearer and more portable. `FUNCTION` adds no value when no vendor-specific SQL function is required.
 
-### Bài 2. Tìm tên có dấu
+### Exercise 2. Searching Accented Names
 
-Dữ liệu có `Nguyễn Văn A`. Người dùng nhập `Nguyen Van A`.
+The database contains `Nguyễn Văn A`. The user enters `Nguyen Van A`.
 
-**Hỏi:** `LOWER(c.fullName)` đã đủ chưa?
+**Question:** Is `LOWER(c.fullName)` sufficient?
 
-**Giải thích:** Chưa, vì lowercase không tự xóa dấu. Nếu ứng dụng dùng PostgreSQL và đã cài extension `unaccent`, có thể cân nhắc `FUNCTION('unaccent', ...)`, rồi kiểm tra case/collation và normalizing cả input.
+**Explanation:** No, because lowercasing does not strip diacritics. If the app uses PostgreSQL with `unaccent` installed, consider `FUNCTION('unaccent', ...)`, and verify case handling, collation, and input normalization.
 
-### Bài 3. Parameter cho tên hàm
+### Exercise 3. Parameterizing the Function Name
 
 ~~~jpql
 SELECT FUNCTION(:name, c.fullName) FROM Customer c
 ~~~
 
-**Hỏi:** Có portable không?
+**Question:** Is this portable?
 
-**Giải thích:** Không nên dùng. Tên hàm trong cú pháp `FUNCTION` là literal xác định trong query, còn `setParameter` dùng để truyền giá trị dữ liệu. Nếu cần chọn giữa một số hàm, dùng whitelist/query riêng.
+**Explanation:** It should not be used. The function name in `FUNCTION` syntax is a fixed literal in the query, whereas `setParameter` binds data values. If you must select among several functions, use an allowlist and dedicated queries.
 
-### Bài 4. FUNCTION trong Criteria API
+### Exercise 4. FUNCTION in Criteria API
 
-Viết biểu thức gọi `unaccent` với kết quả mong muốn là String.
+Write an expression calling `unaccent` expecting a `String` result.
 
-**Đáp án:**
+**Answer:**
 
 ~~~java
 Expression<String> normalized =
@@ -1673,23 +1673,23 @@ Expression<String> normalized =
     );
 ~~~
 
-Lưu ý: `String.class` không làm mọi provider tự biết hàm; cần DB/registration hỗ trợ.
+Note: `String.class` does not make every provider recognize the function automatically; DB and registration support may still be required.
 
-### Bài 5. Chuyển truy vấn date_trunc sang MySQL
+### Exercise 5. Porting a date_trunc Query to MySQL
 
 ~~~jpql
 FUNCTION('date_trunc', 'month', o.createdAt)
 ~~~
 
-**Hỏi:** Có chạy nguyên xi trên MySQL không?
+**Question:** Will this run unchanged on MySQL?
 
-**Giải thích:** Không nên kỳ vọng. MySQL thường dùng các hàm format/extract khác; cần thay query và xác định result type/semantics, hoặc thiết kế query portable hơn nếu mục tiêu chỉ là lọc một khoảng.
+**Explanation:** Do not expect it to. MySQL typically uses different formatting/extraction functions; you must adjust the query and verify result type/semantics, or design a more portable query if the goal is merely filtering a range.
 
-### Bài 6. Lọc một ngày mà không gọi hàm DB
+### Exercise 6. Filtering a Day Without Calling a DB Function
 
-Yêu cầu tìm đơn ngày 15/11/2026, field `createdAt` là `LocalDateTime` lưu cùng timezone nghiệp vụ.
+Requirement: find orders on November 15, 2026, where `createdAt` is a `LocalDateTime` stored in the business time zone.
 
-**Đáp án:**
+**Answer:**
 
 ~~~java
 LocalDate day = LocalDate.of(2026, 11, 15);
@@ -1703,55 +1703,55 @@ WHERE o.createdAt >= :from
   AND o.createdAt < :to
 ~~~
 
-Hướng này giảm phụ thuộc function DB và có thể tận dụng index `created_at` tốt hơn.
+This reduces DB-function dependency and can make better use of the `created_at` index.
 
-### Bài 7. Vì sao native query đôi khi cần thiết?
+### Exercise 7. Why Are Native Queries Sometimes Necessary?
 
-Query yêu cầu CTE phức tạp, toán tử JSONB đặc biệt và nhiều phép xử lý kết quả riêng của PostgreSQL.
+A query needs complex CTEs, special JSONB operators, and multiple PostgreSQL-specific result expressions.
 
-**Giải thích:** `FUNCTION` thích hợp khi đưa một hàm SQL vào biểu thức JPQL; nó không diễn đạt tùy ý toàn bộ ngôn ngữ SQL của vendor. Native SQL có thể rõ ràng và đầy đủ hơn, nhưng đánh đổi bằng phụ thuộc database và mapping kết quả.
+**Explanation:** `FUNCTION` fits well when embedding one SQL function inside a JPQL expression; it cannot express an entire vendor SQL dialect arbitrarily. Native SQL can be clearer and more complete, trading off database independence and requiring explicit result mapping.
 
-### Bài 8. Vì sao LEFT/RIGHT collation ảnh hưởng kết quả?
+### Exercise 8. Why Does Collation Affect Results?
 
-Một query dùng `FUNCTION('unaccent', name)` nhưng sort không giống giữa hai database.
+A query uses `FUNCTION('unaccent', name)`, yet sorting differs between two databases.
 
-**Giải thích:** Bỏ dấu chỉ là một phép biến đổi text. Collation, locale, quy tắc so sánh và Unicode vẫn có thể khác; cần định nghĩa chính xác yêu cầu nghiệp vụ và so sánh kết quả trên từng DB.
+**Explanation:** Stripping accents is only one text transformation. Collation, locale, comparison rules, and Unicode handling can still differ; clarify exact business rules and compare outputs on each DB.
 
-### Bài 9. DTO constructor bị lỗi khi dùng date_trunc
+### Exercise 9. DTO Constructor Fails When Using date_trunc
 
-Record nhận `LocalDate`, nhưng function trả timestamp.
+The record expects `LocalDate`, while the function returns a timestamp.
 
-**Giải thích:** Sai kiểu kết quả. Có thể map về timestamp rồi chuyển thành `LocalDate` ở repository adapter, đăng ký/conversion phù hợp hoặc viết query native với mapping rõ ràng. Không giả định provider tự chuyển mọi result type.
+**Explanation:** Result type mismatch. Map as a timestamp and convert to `LocalDate` in the repository adapter, configure appropriate registration/conversion, or use native SQL with explicit mapping. Do not assume the provider converts arbitrary result types automatically.
 
-### Bài 10. Hàm trong WHERE làm query chậm
+### Exercise 10. Function in WHERE Makes Query Slow
 
 ~~~jpql
 WHERE FUNCTION('unaccent', c.fullName) LIKE :pattern
 ~~~
 
-Bảng có hàng triệu khách hàng. Truy vấn chậm.
+The table has millions of customers and the query is slow.
 
-**Giải thích:** Hàm trên cột và pattern dạng `%term%` có thể làm index thường không hiệu quả. Cần xem query plan, cân nhắc indexed normalized column, trigram/full-text search hoặc kiến trúc search riêng.
+**Explanation:** A function applied to a column combined with a `%term%` pattern renders ordinary indexes ineffective. Inspect the query plan and consider an indexed normalized column, trigram/full-text search, or a dedicated search architecture.
 
-### Bài 11. Provider không nhận diện unaccent
+### Exercise 11. Provider Fails to Recognize unaccent
 
-PostgreSQL đã cài extension nhưng JPQL chứa:
+PostgreSQL has the extension installed, yet JPQL containing:
 
 ~~~jpql
 LOWER(FUNCTION('unaccent', c.fullName))
 ~~~
 
-bị báo lỗi kiểu.
+fails with a type error.
 
-**Giải thích:** Database hiểu hàm nhưng provider có thể không suy luận được kiểu trả về để đưa vào `LOWER`. Cần provider-specific registration, thay query/mapping hoặc thiết kế search khác.
+**Explanation:** The database knows the function, but the provider cannot infer its return type for `LOWER`. Use provider-specific registration, adjust the query/mapping, or switch search design.
 
-### Bài 12. GROUP BY theo ngày và time zone
+### Exercise 12. GROUP BY Day and Time Zones
 
-Ứng dụng lưu timestamp UTC; báo cáo yêu cầu ngày theo `Asia/Ho_Chi_Minh`.
+The application stores UTC timestamps; reports require days in `Asia/Ho_Chi_Minh`.
 
-**Giải thích:** Phải chuyển instant theo zone phù hợp trước khi xác định bucket ngày hoặc sử dụng biểu thức database timezone đúng. Chỉ gọi `date_trunc('day', timestamp)` mà không xét timezone có thể phân nhóm sai ở ranh giới ngày.
+**Explanation:** Convert instants to the target time zone before bucketing by day, or use proper database time-zone expressions. Calling `date_trunc('day', timestamp)` without accounting for time zone can misgroup rows near day boundaries.
 
-### Bài 13. Sử dụng NamedQuery có đảm bảo đa DB?
+### Exercise 13. Does NamedQuery Guarantee Multi-DB Support?
 
 ~~~java
 @NamedQuery(
@@ -1762,44 +1762,44 @@ bị báo lỗi kiểu.
 )
 ~~~
 
-**Giải thích:** Không. Named query chỉ giúp khai báo tập trung và tái sử dụng; phụ thuộc PostgreSQL/unaccent vẫn nguyên vẹn.
+**Explanation:** No. Named queries only centralize declaration and reuse; the PostgreSQL/`unaccent` dependency remains unchanged.
 
-### Bài 14. Kiểm thử trên H2
+### Exercise 14. Testing on H2
 
-Query `FUNCTION('date_trunc', ...)` hoạt động trên H2.
+A query using `FUNCTION('date_trunc', ...)` passes on H2.
 
-**Hỏi:** Đã đủ chứng minh tương thích với PostgreSQL/MySQL production chưa?
+**Question:** Does that prove compatibility with production PostgreSQL/MySQL?
 
-**Giải thích:** Chưa. Cần integration test trên database/proxy driver gần môi trường thật, xác nhận signature, mapping type, timezone, index và những extension liên quan.
+**Explanation:** Not yet. Run integration tests on databases/drivers close to production, verifying signatures, type mappings, time zones, indexes, and extensions.
 
-### Bài 15. Dùng hàm từ người dùng
+### Exercise 15. User-Supplied Function Names
 
-Một endpoint cho phép user nhập tên SQL function để áp dụng lên cột `email`.
+An endpoint lets users type a SQL function name to apply to the `email` column.
 
-**Giải thích:** Không nên ghép tên hàm tùy ý vào query. Chọn tập hàm đã được phép, giới hạn use case ở service, binding dữ liệu bằng parameter và kiểm soát quyền truy cập. Parameterization không phải cơ chế bảo vệ khi cấu trúc function name bị nối trực tiếp từ input.
+**Explanation:** Never interpolate arbitrary function names into queries. Restrict choices to an allowlisted set, enforce use-case constraints in the service layer, bind data via parameters, and enforce authorization. Parameterization does not protect a query if the function name structure itself is concatenated from user input.
 
-## 26. Checklist thiết kế trước khi dùng FUNCTION
+## 26. Design Checklist Before Using FUNCTION
 
-Khi quyết định đưa một custom database function vào JPQL, hãy tự hỏi:
+Before introducing a custom database function into JPQL, ask:
 
-1. **Có hàm JPQL chuẩn tương đương không?** Ưu tiên giải pháp chuẩn nếu đáp ứng đúng nghĩa.
-2. **Hàm SQL tồn tại trên DB nào và phiên bản nào?** Có extension/migration bắt buộc không?
-3. **Signature chính xác là gì?** Bao nhiêu đối số, nhận kiểu gì, có overload không?
-4. **Kiểu trả về là gì?** Provider có suy luận/mapping vào Java type đúng không?
-5. **NULL, locale, Unicode, timezone và precision** được xử lý ra sao?
-6. **Provider/dialect hiện tại có hỗ trợ không?** Có cần function registration riêng?
-7. **FUNCTION được đặt ở đâu?** SELECT, WHERE, ORDER BY, GROUP BY, HAVING?
-8. **Có giải pháp JPQL chuẩn/range query/column chuẩn hóa** dễ portable hơn không?
-9. **Truy vấn có tận dụng index không?** Có cần expression index hoặc cột chuẩn hóa?
-10. **Nếu chuyển database thì phần nào phải viết lại?** Nên có repository adapter không?
-11. **Có kiểm thử tích hợp trên DB thật không?** H2 có đủ cho function đang dùng không?
-12. **Có kiểm soát input không?** Không cho user đặt tên hàm tùy ý; binding dữ liệu.
-13. **Kết quả có đưa trực tiếp vào DTO không?** Đảm bảo constructor/return type đúng.
-14. **Hàm có side effect không?** Tránh dùng hàm mang side effect trong SELECT nghiệp vụ thông thường.
+1. **Is there a standard JPQL equivalent?** Prefer standard solutions when semantically sufficient.
+2. **Which databases and versions provide this SQL function?** Are extensions or migrations required?
+3. **What is the exact signature?** How many arguments, which types, and are there overloads?
+4. **What is the return type?** Can the provider infer and map it to the right Java type?
+5. **How are `NULL`, locale, Unicode, time zone, and precision handled?**
+6. **Does the current provider/dialect support it?** Is custom function registration needed?
+7. **Where is `FUNCTION` placed?** `SELECT`, `WHERE`, `ORDER BY`, `GROUP BY`, `HAVING`?
+8. **Is a more portable standard JPQL / range query / normalized column option available?**
+9. **Can the query use indexes?** Do we need expression indexes or normalized columns?
+10. **If switching databases, what must be rewritten?** Should we introduce a repository adapter?
+11. **Are there integration tests on a real DB?** Is H2 sufficient for the function in use?
+12. **Is input controlled?** Never allow user-chosen function names; always bind values.
+13. **Does the output feed directly into a DTO?** Verify constructor and return-type compatibility.
+14. **Does the function have side effects?** Avoid side-effecting functions in normal business `SELECT` queries.
 
-## 27. Kết luận
+## 27. Conclusion
 
-`FUNCTION` là một **cầu nối có chủ đích** từ JPQL sang khả năng của database:
+`FUNCTION` is a **deliberate bridge** from JPQL to database capabilities:
 
 ~~~text
 Entity / JPQL attribute
@@ -1817,14 +1817,14 @@ Database function
 JDBC type / Java result
 ~~~
 
-Để sử dụng đúng, cần nhớ:
+To use it properly, keep in mind:
 
-- **Cú pháp `FUNCTION` là chuẩn JPA, nhưng hàm được gọi không mặc nhiên portable.**
-- Với truy vấn động, `CriteriaBuilder.function(name, returnType, args...)` là API tương ứng; `returnType` không phải SQL CAST.
-- Hàm chuẩn JPQL nên được ưu tiên khi có thể diễn đạt yêu cầu.
-- Hàm đặc thù cần xác định rõ database, kiểu trả về, extension, provider registration và ngữ nghĩa.
-- Việc bọc cột bằng function có thể làm truy vấn khó tận dụng index; range query hoặc normalized column đôi khi phù hợp hơn.
-- Nếu ứng dụng hỗ trợ nhiều database, nên **cô lập hàm đặc thù trong repository adapter** và dùng DTO có hợp đồng kiểu dữ liệu thống nhất.
-- Integration test với database mục tiêu là cần thiết để xác nhận cả cú pháp, type mapping, semantics và hiệu năng.
+- **The `FUNCTION` syntax is standard JPA, but the invoked function is not inherently portable.**
+- For dynamic queries, `CriteriaBuilder.function(name, returnType, args...)` is the equivalent API; `returnType` is not a SQL CAST.
+- Standard JPQL functions should be preferred whenever they express the requirement cleanly.
+- Specialized functions require clear verification of database support, return types, extensions, provider registration, and semantics.
+- Wrapping columns in functions can hinder index usage; range queries or normalized columns are sometimes better fits.
+- If the application supports multiple databases, **isolate vendor-specific functions in repository adapters** and expose DTOs with consistent data-type contracts.
+- Integration tests against target databases are essential to validate syntax, type mapping, semantics, and performance.
 
-**Giá trị thực sự của `FUNCTION` không nằm ở việc biến JPQL thành SQL tùy ý, mà ở khả năng mở rộng JPQL khi một tính năng database thực sự cần thiết — đồng thời chủ động kiểm soát giới hạn tính khả chuyển do tính năng đó mang lại.**
+**The real value of `FUNCTION` lies not in turning JPQL into arbitrary SQL, but in extending JPQL when a database capability is genuinely needed — while actively managing the portability boundaries that come with it.**

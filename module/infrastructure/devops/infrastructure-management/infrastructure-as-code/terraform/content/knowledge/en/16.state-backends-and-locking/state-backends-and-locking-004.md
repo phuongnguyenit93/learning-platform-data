@@ -1,23 +1,23 @@
-# Khởi tạo lại backend và phân biệt -reconfigure với -migrate-state
+# Reinitializing a Backend and Distinguishing -reconfigure from -migrate-state
 
-Terraform backend xác định nơi lưu state và cách Terraform phối hợp truy cập state trong quá trình vận hành. Khi đổi cấu hình backend, chuyển từ local state sang remote state hoặc chuyển state giữa hai kho lưu trữ, cần khởi tạo lại thư mục làm việc bằng `terraform init`. Hai tùy chọn thường gặp là `-reconfigure` và `-migrate-state`, nhưng chúng giải quyết hai mục đích khác nhau.
+A Terraform backend determines where state is stored and how Terraform coordinates state access during operations. When changing backend configuration, moving from local state to remote state, or transferring state between two storage repositories, you must reinitialize the working directory with `terraform init`. Two common options are `-reconfigure` and `-migrate-state`, but they serve two different purposes.
 
-`-reconfigure` yêu cầu Terraform bỏ qua cấu hình backend đã lưu trong thư mục làm việc và sử dụng cấu hình backend hiện tại. Tùy chọn này không sao chép state. `-migrate-state` yêu cầu Terraform chuyển state hiện có từ backend cũ sang backend mới sau khi xác nhận. Chọn nhầm tùy chọn có thể khiến thư mục làm việc trỏ tới state rỗng hoặc state không đúng môi trường, dẫn tới plan đề xuất tạo lại tài nguyên đang tồn tại.
+`-reconfigure` instructs Terraform to ignore the backend configuration saved in the working directory and use the current backend configuration. This option does not copy state. `-migrate-state` instructs Terraform to move existing state from the old backend to the new backend after confirmation. Choosing the wrong option can point the working directory to an empty state or the wrong environment's state, leading a plan to propose recreating existing resources.
 
-Trong module **DEVOPS_INFRASTRUCTURE_MANAGEMENT_INFRASTRUCTURE_AS_CODE_TERRAFORM**, thao tác này liên quan trực tiếp đến state, backend, workspace, khóa và quy trình triển khai có kiểm soát. Bài thuộc chương **Backend và khóa state**, tập trung vào cách chọn đúng phương thức khởi tạo lại backend và xác minh state sau khi thay đổi.
+In the **DEVOPS_INFRASTRUCTURE_MANAGEMENT_INFRASTRUCTURE_AS_CODE_TERRAFORM** module, this operation directly relates to state, backends, workspaces, locking, and controlled deployment workflows. This lesson belongs to the **State Backends and Locking** chapter and focuses on choosing the right backend reinitialization method and verifying state after changes.
 
-## 1. Backend giữ vai trò gì trong Terraform?
+## 1. What Role Does a Backend Play in Terraform?
 
-State ghi nhận ánh xạ giữa địa chỉ resource trong cấu hình Terraform và đối tượng thực tế trên nền tảng đích, cùng các thuộc tính mà Terraform cần để lập kế hoạch thay đổi. Backend quyết định nơi state được lưu và một số thao tác quản lý state.
+State records the mapping between resource addresses in Terraform configuration and actual objects on the target platform, along with attributes Terraform needs to plan changes. The backend determines where state is stored and certain state management operations.
 
-Các kiểu lưu state thường gặp:
+Common state storage types:
 
-- **Local backend:** state được lưu trên máy hoặc workspace làm việc, thường trong file `terraform.tfstate`.
-- **Remote backend:** state được lưu ở dịch vụ từ xa như HCP Terraform, S3, Azure Blob Storage hoặc GCS, tùy backend và provider tương ứng.
+- **Local backend:** state is stored on the machine or working workspace, typically in the `terraform.tfstate` file.
+- **Remote backend:** state is stored in a remote service such as HCP Terraform, S3, Azure Blob Storage, or GCS, depending on the corresponding backend and provider.
 
-Backend có thể cung cấp state locking để ngăn nhiều tiến trình cùng ghi state tại một thời điểm. Khả năng khóa phụ thuộc loại backend và cấu hình của nó.
+A backend can provide state locking to prevent multiple processes from writing state at the same time. Locking capability depends on the backend type and its configuration.
 
-Một backend block được khai báo trong khối `terraform`:
+A backend block is declared within the `terraform` block:
 
 ```hcl
 terraform {
@@ -29,194 +29,194 @@ terraform {
 }
 ```
 
-Trong ví dụ, Terraform dùng S3 backend để lưu state tại bucket, key và region đã chỉ định. Backend phải được khởi tạo bằng `terraform init` trước khi Terraform có thể thực hiện các thao tác plan/apply theo cấu hình đó.
+In this example, Terraform uses the S3 backend to store state at the specified bucket, key, and region. The backend must be initialized with `terraform init` before Terraform can execute plan/apply operations under that configuration.
 
-Backend block có một số giới hạn:
+The backend block has several limitations:
 
-- Chỉ khai báo một backend cho mỗi root module.
-- Không dùng input variable, local value hoặc data source để tính giá trị trong backend block.
-- Có thể dùng cấu hình một phần trong backend block rồi truyền phần còn lại qua `-backend-config`.
-- Thông tin xác thực nên lấy từ cơ chế xác thực phù hợp của nền tảng, chẳng hạn environment variables, profile hoặc workload identity.
+- Only one backend may be declared per root module.
+- Input variables, local values, or data sources cannot be used to compute values in the backend block.
+- Partial configuration can be used in the backend block with the remainder passed via `-backend-config`.
+- Credentials should come from appropriate platform authentication mechanisms, such as environment variables, profiles, or workload identity.
 
-Không nên đặt access key, secret key hoặc token trực tiếp trong mã backend. Thông tin backend có thể được lưu trong metadata khởi tạo và plan artifact; đưa bí mật vào cấu hình có thể làm lộ chúng qua thư mục làm việc hoặc hệ thống lưu artifact.
+Do not place access keys, secret keys, or tokens directly inside backend code. Backend details may be stored in initialization metadata and plan artifacts; putting secrets into configuration risks exposing them via the working directory or artifact storage systems.
 
-## 2. Khi nào cần khởi tạo lại backend?
+## 2. When Do You Need to Reinitialize the Backend?
 
-Terraform lưu thông tin backend đã khởi tạo trong metadata của thư mục làm việc. Khi cấu hình backend trong mã thay đổi so với cấu hình đã lưu, lệnh `terraform init` có thể yêu cầu khởi tạo lại.
+Terraform stores initialized backend details in the working directory's metadata. When the backend configuration in code differs from the stored configuration, `terraform init` may require reinitialization.
 
-Các tình huống phổ biến:
+Common situations:
 
-- Chuyển từ local backend sang remote backend.
-- Chuyển state từ một bucket hoặc key sang vị trí khác.
-- Thay đổi loại backend, ví dụ từ S3 sang HCP Terraform.
-- Chuyển môi trường sang một backend hoặc state location khác.
-- Cập nhật thông tin backend đã lưu trong thư mục làm việc.
-- Thay đổi thông tin xác thực hoặc tham số kết nối trong khi vẫn cần trỏ tới cùng state logic.
+- Moving from a local backend to a remote backend.
+- Moving state from one bucket or key to another location.
+- Changing backend type, for example from S3 to HCP Terraform.
+- Switching an environment to a different backend or state location.
+- Updating backend details saved in the working directory.
+- Changing authentication details or connection parameters while still needing to point to the same logical state.
 
-Trước khi chạy init, cần xác định rõ mục tiêu:
+Before running init, clearly determine the objective:
 
-1. Chỉ muốn thư mục làm việc sử dụng lại cấu hình backend hiện tại, không chuyển state?
-2. Muốn sao chép state từ backend đang dùng sang backend đích?
+1. Do you only want the working directory to adopt the current backend configuration without moving state?
+2. Do you want to copy state from the currently used backend to the target backend?
 
-Câu trả lời quyết định dùng `-reconfigure` hay `-migrate-state`.
+The answer determines whether to use `-reconfigure` or `-migrate-state`.
 
-## 3. Phân biệt -reconfigure và -migrate-state
+## 3. Distinguishing -reconfigure and -migrate-state
 
-Hai tùy chọn này không thể dùng đồng thời trong cùng một lệnh `terraform init`.
+These two options cannot be used together in the same `terraform init` command.
 
-| Tiêu chí | `-reconfigure` | `-migrate-state` |
+| Criterion | `-reconfigure` | `-migrate-state` |
 |---|---|---|
-| Mục đích | Khởi tạo lại backend theo cấu hình hiện tại | Khởi tạo backend mới và chuyển state từ backend cũ |
-| Dùng cấu hình backend đã lưu trước đó | Bỏ qua cấu hình backend đã lưu | Dùng thông tin backend cũ làm nguồn để chuyển state |
-| Sao chép state | Không | Có, nếu phát hiện state cần chuyển và người vận hành xác nhận |
-| Phù hợp khi | Chỉ đổi cấu hình kết nối hoặc chủ đích trỏ sang state location đã tồn tại | Thực sự chuyển state sang backend hoặc vị trí lưu mới |
-| Tác động tới state nguồn | Không thực hiện migration; state nguồn vẫn ở vị trí cũ | State được sao chép sang đích theo quy trình migration |
-| Rủi ro chính | Có thể trỏ vào state đích rỗng hoặc sai nếu chọn nhầm backend | Có thể chuyển state sai đích hoặc ghi đè state đích nếu xác nhận không đúng |
+| Purpose | Reinitialize backend using the current configuration | Initialize the new backend and move state from the old backend |
+| Uses previously saved backend configuration | Ignores saved backend configuration | Uses old backend info as the source to migrate state |
+| Copies state | No | Yes, if state to move is detected and the operator confirms |
+| Appropriate when | Only changing connection config or intentionally pointing to an existing state location | Actually moving state to a new backend or storage location |
+| Impact on source state | Performs no migration; source state stays in its old location | State is copied to the target per the migration workflow |
+| Primary risk | May point to an empty or wrong target state if the wrong backend is chosen | May move state to the wrong target or overwrite target state if confirmed incorrectly |
 
-### 3.1. Hiểu đúng -reconfigure
+### 3.1. Understanding -reconfigure Properly
 
-`-reconfigure` yêu cầu Terraform bỏ qua backend configuration đã lưu trong thư mục làm việc và khởi tạo lại theo backend configuration hiện tại.
+`-reconfigure` instructs Terraform to ignore the backend configuration saved in the working directory and reinitialize using the current backend configuration.
 
-Cú pháp:
+Syntax:
 
 ```shell
 terraform init -reconfigure
 ```
 
-Có thể kết hợp với backend config file:
+Can be combined with a backend config file:
 
 ```shell
 terraform init -reconfigure -backend-config="production.backend.hcl"
 ```
 
-Tùy chọn này không chuyển state từ backend cũ sang backend mới. Terraform sẽ sử dụng backend theo cấu hình hiện tại sau khi khởi tạo. Nếu cấu hình mới trỏ đến một vị trí state khác, Terraform có thể đọc state đang có ở vị trí mới hoặc coi đó là một state chưa được khởi tạo.
+This option does not move state from the old backend to the new backend. After initialization, Terraform uses the backend defined by the current configuration. If the new configuration points to a different state location, Terraform may read existing state at that new location or treat it as an uninitialized state.
 
-Ví dụ:
+Example:
 
-- Backend cũ trỏ tới bucket `team-state-old`, key `app/prod.tfstate`.
-- Cấu hình mới trỏ tới bucket `team-state-new`, key `app/prod.tfstate`.
-- Chạy `terraform init -reconfigure`.
+- Old backend pointed to bucket `team-state-old`, key `app/prod.tfstate`.
+- New configuration points to bucket `team-state-new`, key `app/prod.tfstate`.
+- Run `terraform init -reconfigure`.
 
-Terraform không sao chép state từ bucket cũ sang bucket mới. Nếu bucket mới chưa có state, lệnh plan tiếp theo có thể xem các resource trong cấu hình là chưa được quản lý và đề xuất tạo chúng. Nếu apply kế hoạch đó, có thể phát sinh tài nguyên trùng lặp hoặc xung đột tên.
+Terraform does not copy state from the old bucket to the new bucket. If the new bucket has no state yet, the next plan command may treat the resources in configuration as unmanaged and propose creating them. Applying that plan could cause duplicate resources or naming collisions.
 
-Vì vậy, chỉ dùng `-reconfigure` khi đó là chủ đích, ví dụ cập nhật thông tin xác thực hoặc chuyển thư mục làm việc sang một state location đã được chuẩn bị và có state phù hợp. Nếu muốn chuyển state hiện tại sang vị trí mới, hãy dùng `-migrate-state`.
+Therefore, only use `-reconfigure` when intentional, such as updating authentication parameters or switching the working directory to a prepared state location that already holds the right state. If you want to move the current state to a new location, use `-migrate-state`.
 
-### 3.2. Hiểu đúng -migrate-state
+### 3.2. Understanding -migrate-state Properly
 
-`-migrate-state` yêu cầu Terraform chuyển state từ backend đã khởi tạo trước đó sang backend được khai báo hiện tại.
+`-migrate-state` instructs Terraform to move state from the previously initialized backend to the currently declared backend.
 
-Cú pháp:
+Syntax:
 
 ```shell
 terraform init -migrate-state
 ```
 
-Hoặc với backend config file:
+Or with a backend config file:
 
 ```shell
 terraform init -migrate-state -backend-config="production.backend.hcl"
 ```
 
-Khi phát hiện state cần chuyển, Terraform sẽ hiển thị thông tin và yêu cầu xác nhận trước khi thực hiện. Đọc kỹ nguồn, đích và các câu hỏi xác nhận. Không xác nhận nếu backend đích không đúng môi trường hoặc đã có state mà chưa xác định chủ sở hữu.
+When Terraform detects state to migrate, it displays details and prompts for confirmation before proceeding. Read the source, destination, and confirmation questions carefully. Do not confirm if the target backend is for the wrong environment or already holds state whose ownership is unknown.
 
-Mục tiêu của migration là giữ nguyên ánh xạ state trong khi thay đổi nơi lưu trữ. Việc chuyển state không có nghĩa là tạo lại tài nguyên trên cloud. Sau khi migration thành công, các địa chỉ resource cần tiếp tục trỏ tới cùng đối tượng từ xa.
+The goal of migration is to preserve state mappings while changing storage location. Moving state does not mean recreating resources in the cloud. After a successful migration, resource addresses should continue pointing to the same remote objects.
 
-Khi backend hỗ trợ nhiều workspace, cần kiểm tra kết quả migration của từng workspace mà nhóm đang sử dụng. Không giả định chỉ workspace hiện tại được chuyển hoặc mọi backend đều hỗ trợ workspace giống nhau.
+When the backend supports multiple workspaces, inspect migration results for every workspace the team uses. Do not assume only the current workspace is migrated or that every backend supports workspaces identically.
 
-## 4. Cây quyết định chọn tùy chọn
+## 4. Decision Tree for Selecting an Option
 
-Có thể chọn theo mục tiêu thực tế:
+You can choose based on the actual objective:
 
 ```mermaid
 flowchart TD
-    A["Cấu hình backend đã thay đổi"] --> B{"Có cần chuyển state hiện tại sang backend đích?"}
-    B -- "Có" --> C["Kiểm tra nguồn, đích và backup"]
+    A["Backend configuration changed"] --> B{"Need to move current state to target backend?"}
+    B -- "Yes" --> C["Verify source, target, and backup"]
     C --> D["terraform init -migrate-state"]
-    D --> E["Xác minh state và workspace ở đích"]
-    B -- "Không" --> F{"Chỉ muốn nạp lại backend config hiện tại?"}
-    F -- "Có" --> G["terraform init -reconfigure"]
-    G --> H["Xác minh backend đang trỏ đúng state"]
-    F -- "Không rõ" --> I["Dừng và xác định lại state ownership"]
+    D --> E["Verify state and workspaces at target"]
+    B -- "No" --> F{"Only want to reload current backend config?"}
+    F -- "Yes" --> G["terraform init -reconfigure"]
+    G --> H["Verify backend points to the right state"]
+    F -- "Unclear" --> I["Stop and determine state ownership"]
 ```
 
-Một số tình huống điển hình:
+Typical scenarios:
 
-| Tình huống | Lựa chọn thường phù hợp | Lý do |
+| Scenario | Typically Appropriate Choice | Reason |
 |---|---|---|
-| Cập nhật thông tin xác thực, vẫn trỏ tới cùng state location | `-reconfigure` | Cần nạp lại cấu hình backend, không chuyển state |
-| Chuyển state từ local sang S3 | `-migrate-state` | Cần sao chép state local lên remote backend |
-| Chuyển state từ bucket cũ sang bucket mới | `-migrate-state` | Cần chuyển state sang vị trí đích |
-| Chỉ đổi thư mục làm việc và muốn kết nối tới backend đã có đúng state | `-reconfigure` | Không cần sao chép state nếu đích đã là nguồn state được quản lý |
-| Chuyển từ remote backend về local state | `-migrate-state` | Cần chuyển state từ remote về local |
-| Chưa rõ backend đích có state hay không | Chưa chạy migration hoặc apply | Cần xác minh state ownership và backup trước |
+| Updating credentials while pointing to the same state location | `-reconfigure` | Needs to reload backend config, not move state |
+| Moving state from local to S3 | `-migrate-state` | Needs to copy local state to remote backend |
+| Moving state from an old bucket to a new bucket | `-migrate-state` | Needs to move state to target location |
+| Switching working directories and connecting to a backend that already has the right state | `-reconfigure` | No need to copy state if target is already the managed state source |
+| Moving from remote backend back to local state | `-migrate-state` | Needs to move state from remote back to local |
+| Unclear whether target backend already holds state | Do not run migration or apply yet | Must verify state ownership and back up first |
 
-Điểm quyết định không phải backend có thay đổi tên hay không, mà là có cần chuyển state hiện tại sang một nơi lưu mới hay không.
+The deciding factor is not whether the backend changed its name, but whether existing state needs to be moved to a new storage location.
 
-## 5. Chuẩn bị trước khi migrate state
+## 5. Preparing Before Migrating State
 
-Migration là thao tác ảnh hưởng tới nơi Terraform đọc và ghi state. Trước khi chạy, cần có một kế hoạch rõ ràng.
+Migration affects where Terraform reads and writes state. Before running it, have a clear plan.
 
-### 5.1. Xác định chính xác nguồn và đích
+### 5.1. Identify Exact Source and Target
 
-Ghi nhận các thông tin:
+Record the following details:
 
-- Backend hiện tại và state location đang dùng.
-- Backend đích, bucket/container, key/path và region nếu có.
-- Workspace hoặc các workspace đang tồn tại.
-- Danh tính môi trường: development, staging hay production.
-- Root module và commit đang được sử dụng.
-- Cơ chế xác thực và quyền đọc/ghi ở cả nguồn lẫn đích.
+- Current backend and state location in use.
+- Target backend, bucket/container, key/path, and region if applicable.
+- Current workspace or existing workspaces.
+- Environment identity: development, staging, or production.
+- Root module and commit currently in use.
+- Authentication mechanisms and read/write permissions at both source and target.
 
-Không dùng chung một backend key cho các môi trường độc lập nếu thiết kế state của nhóm yêu cầu tách biệt. Tránh cấu hình đích trỏ nhầm state của một dự án hoặc môi trường khác.
+Do not share a single backend key across independent environments if the team's state design requires separation. Avoid pointing the target configuration to the state of another project or environment by mistake.
 
-### 5.2. Tạm dừng các hoạt động Terraform đồng thời
+### 5.2. Pause Concurrent Terraform Activity
 
-Trước migration:
+Before migration:
 
-- Tạm dừng pipeline có thể chạy `plan`, `apply` hoặc thao tác state trên cùng backend.
-- Thông báo cho người vận hành đang làm việc với môi trường.
-- Kiểm tra không có thao tác Terraform đang chạy.
-- Giữ state locking nếu backend hỗ trợ.
-- Xác định cửa sổ thay đổi và người chịu trách nhiệm.
+- Pause pipelines that might run `plan`, `apply`, or state operations on the same backend.
+- Notify operators working with the environment.
+- Confirm no Terraform operations are currently running.
+- Keep state locking active if the backend supports it.
+- Define a change window and an accountable owner.
 
-State locking giúp ngăn cập nhật đồng thời trong thời gian thao tác cần khóa. Tuy nhiên, lock không thay thế việc điều phối pipeline và người dùng. Nếu backend không hỗ trợ locking, cần có cơ chế tuần tự hóa thao tác ở cấp quy trình.
+State locking helps prevent concurrent updates during lock-protected operations. However, locking does not replace pipeline and user coordination. If the backend does not support locking, operations must be serialized at the process level.
 
-Không tắt khóa bằng `-lock=false` chỉ để migration chạy nhanh hơn. Nếu không lấy được lock, hãy điều tra tiến trình đang giữ lock và xử lý theo quy trình của backend.
+Do not disable locking with `-lock=false` just to make migration faster. If a lock cannot be acquired, investigate the process holding the lock and handle it according to the backend's procedure.
 
-### 5.3. Sao lưu state trước migration
+### 5.3. Back Up State Before Migration
 
-State có thể chứa password, token, connection string hoặc các thuộc tính nhạy cảm khác. Hãy tạo bản sao lưu ở vị trí riêng tư, có mã hóa và giới hạn quyền truy cập.
+State can contain passwords, tokens, connection strings, or other sensitive attributes. Create a backup in a private, encrypted location with restricted access.
 
-Với backend hỗ trợ lệnh pull, có thể lưu bản sao state hiện tại:
+For backends supporting the pull command, you can save a copy of current state:
 
 ```shell
 terraform state pull > state-before-migration.json
 ```
 
-Trước khi dùng lệnh này, cần chắc chắn thư mục đang kết nối với backend nguồn và đúng workspace. Bản sao state phải được bảo vệ như dữ liệu nhạy cảm; không commit vào Git hoặc đưa vào artifact công khai.
+Before running this command, make sure the directory is connected to the source backend and the right workspace. The state copy must be protected as sensitive data; never commit it to Git or place it in public artifacts.
 
-Nếu backend đích đã có state, cũng cần xác định và sao lưu state đích trước khi quyết định tiếp tục. Không ghi đè state đích khi chưa biết nó thuộc hệ thống nào hoặc đang được ai quản lý.
+If the target backend already has state, also inspect and back up the target state before deciding to proceed. Do not overwrite target state without knowing which system it belongs to or who manages it.
 
-### 5.4. Kiểm tra cấu hình và phiên bản
+### 5.4. Check Configuration and Versions
 
-Trước khi init:
+Before running init:
 
-- Đọc backend block trong đúng root module.
-- Kiểm tra file backend config được chọn.
-- Kiểm tra quyền xác thực nguồn và đích.
-- Xác nhận phiên bản Terraform CLI được dự án hỗ trợ.
-- Giữ nguyên `.terraform.lock.hcl` nếu không có yêu cầu thay đổi provider.
-- Không xóa `.terraform` hoặc state chỉ để xử lý một lỗi init mà chưa hiểu nguyên nhân.
+- Read the backend block in the correct root module.
+- Check the selected backend config file.
+- Verify authentication permissions for source and target.
+- Confirm the project-supported Terraform CLI version.
+- Preserve `.terraform.lock.hcl` if there is no requirement to change providers.
+- Do not delete `.terraform` or state simply to bypass an init error without understanding its cause.
 
-`terraform init` cũng quản lý provider và module dependencies. Việc khởi tạo lại backend không đồng nghĩa phải nâng cấp provider. Không thêm `-upgrade` nếu mục tiêu chỉ là đổi backend.
+`terraform init` also manages provider and module dependencies. Reinitializing a backend does not mean you must upgrade providers. Do not add `-upgrade` if the goal is solely to change the backend.
 
-## 6. Ví dụ chuyển từ local backend sang S3
+## 6. Example: Migrating from Local Backend to S3
 
-Giả sử root module ban đầu dùng local backend mặc định và state được lưu trong thư mục làm việc. Nhóm muốn chuyển state sang S3 để chia sẻ state và dùng quy trình vận hành tập trung.
+Suppose a root module initially uses the default local backend and state is stored in the working directory. The team wants to move state to S3 to share state and adopt a centralized operational workflow.
 
-### 6.1. Khai báo S3 backend
+### 6.1. Declare the S3 Backend
 
-Trong một tệp Terraform, khai báo:
+In a Terraform file, declare:
 
 ```hcl
 terraform {
@@ -224,7 +224,7 @@ terraform {
 }
 ```
 
-Tạo file backend config, ví dụ `production.backend.hcl`:
+Create a backend config file, such as `production.backend.hcl`:
 
 ```hcl
 bucket = "company-terraform-state"
@@ -232,31 +232,31 @@ key    = "platform/production/terraform.tfstate"
 region = "ap-southeast-1"
 ```
 
-Thông tin xác thực AWS được cung cấp bằng profile, environment variables hoặc cơ chế role/workload identity phù hợp. Không đưa access key hoặc secret key vào file backend config.
+AWS credentials are supplied via profile, environment variables, or an appropriate role/workload identity mechanism. Do not put access keys or secret keys in the backend config file.
 
-### 6.2. Kiểm tra state nguồn và sao lưu
+### 6.2. Inspect Source State and Back Up
 
-Đảm bảo thư mục đang dùng đúng local state của môi trường production. Có thể lưu bản sao trước khi thay đổi:
+Ensure the directory is using the right local state for the production environment. Save a copy before making changes:
 
 ```shell
 terraform state pull > state-before-migration.json
 ```
 
-Bảo vệ file backup vì nó có thể chứa dữ liệu nhạy cảm. Kiểm tra S3 bucket, quyền truy cập, encryption, versioning và chính sách lưu trữ theo tiêu chuẩn tổ chức.
+Protect the backup file as it may contain sensitive data. Verify the S3 bucket, access permissions, encryption, versioning, and retention policies per organizational standards.
 
-### 6.3. Chuyển state
+### 6.3. Migrate State
 
-Sau khi xác nhận nguồn, đích, backup và quyền truy cập, chạy:
+After confirming source, target, backup, and access permissions, run:
 
 ```shell
 terraform init -migrate-state -backend-config="production.backend.hcl"
 ```
 
-Terraform sẽ khởi tạo S3 backend và hỏi xác nhận khi cần chuyển state. Đọc kỹ nội dung xác nhận trước khi tiếp tục. Nếu phát hiện backend đích có state không mong đợi, dừng lại và xác minh thay vì chọn ghi đè.
+Terraform initializes the S3 backend and prompts for confirmation when migrating state. Read the confirmation details carefully before proceeding. If an unexpected state is found in the target backend, stop and investigate instead of choosing to overwrite.
 
-### 6.4. Hậu kiểm
+### 6.4. Post-Verification
 
-Sau migration:
+After migration:
 
 ```shell
 terraform workspace list
@@ -265,22 +265,22 @@ terraform state pull
 terraform plan
 ```
 
-Xác minh:
+Verify:
 
-- Workspace cần dùng vẫn hiện diện và được chọn đúng.
-- Các resource address quan trọng vẫn có trong state.
-- State được đọc từ backend đích.
-- Plan không đề xuất tạo lại toàn bộ hạ tầng.
-- Không có thay đổi bất thường về resource, ID hoặc thuộc tính.
-- Pipeline và người vận hành đã được chuyển sang backend mới.
+- Expected workspaces are still present and properly selected.
+- Important resource addresses remain in state.
+- State is read from the target backend.
+- The plan does not propose recreating the entire infrastructure.
+- There are no abnormal changes to resources, IDs, or attributes.
+- Pipelines and operators have been switched to the new backend.
 
-Plan có thể phát hiện drift hoặc khác biệt cấu hình đã tồn tại trước migration. Hãy phân tích những thay đổi đó riêng; không apply chỉ để làm plan trở về rỗng nếu chưa hiểu nguồn gốc.
+The plan may reveal drift or configuration differences that existed prior to migration. Analyze those changes separately; do not apply just to make the plan empty without understanding their origin.
 
-## 7. Ví dụ đổi backend config nhưng không chuyển state
+## 7. Example: Changing Backend Config Without Migrating State
 
-Giả sử nhóm thay đổi cơ chế xác thực hoặc cập nhật cấu hình backend trong khi state location thực tế vẫn là cùng một nơi. Khi đó, mục tiêu là nạp lại cấu hình backend hiện tại, không sao chép state.
+Suppose the team changes authentication mechanisms or updates backend configuration while the actual state location remains the same place. Here, the goal is to reload the current backend configuration without copying state.
 
-Ví dụ:
+Example:
 
 ```hcl
 terraform {
@@ -288,7 +288,7 @@ terraform {
 }
 ```
 
-File backend config mới vẫn trỏ tới cùng bucket và key:
+The new backend config file still points to the same bucket and key:
 
 ```hcl
 bucket = "company-terraform-state"
@@ -296,55 +296,55 @@ key    = "platform/production/terraform.tfstate"
 region = "ap-southeast-1"
 ```
 
-Khởi tạo lại:
+Reinitialize:
 
 ```shell
 terraform init -reconfigure -backend-config="production.backend.hcl"
 ```
 
-Lệnh này bỏ qua cấu hình backend đã lưu và sử dụng cấu hình hiện tại. State vẫn được đọc từ location được khai báo trong file config. Không có thao tác sao chép state giữa hai vị trí.
+This command discards the saved backend configuration and uses the current configuration. State continues to be read from the location declared in the config file. No state copy takes place between two locations.
 
-Sau đó, xác nhận backend và state đang được sử dụng đúng. Nếu file config vô tình đổi bucket hoặc key sang một state location khác, `-reconfigure` vẫn không tự chuyển state cũ sang đích. Đây là lỗi cấu hình nguy hiểm cần phát hiện trước khi plan/apply.
+Afterward, confirm the right backend and state are being used. If the config file accidentally changed the bucket or key to a different state location, `-reconfigure` still will not transfer old state to the target. This is a dangerous configuration mistake that must be caught before plan/apply.
 
-## 8. Backend đích đã có state thì cần xử lý thế nào?
+## 8. How to Handle a Target Backend That Already Has State
 
-Một trong những tình huống rủi ro nhất là backend đích đã có state trước khi migration. Có thể đó là state của một môi trường khác, state cũ hoặc state được một nhóm khác quản lý.
+One of the riskiest scenarios is when the target backend already has state before migration. It could be state from another environment, stale state, or state managed by another team.
 
-Trước khi tiếp tục, cần:
+Before continuing, you must:
 
-1. Xác định state đích thuộc root module và môi trường nào.
-2. Kiểm tra workspace và resource address có trùng hoặc xung đột không.
-3. Sao lưu state nguồn và state đích.
-4. Xác định có được phép ghi đè hoặc thay thế state đích không.
-5. Làm rõ ai là chủ sở hữu state và ai phê duyệt thao tác.
-6. Chỉ tiếp tục theo lựa chọn migration mà Terraform hiển thị và quy trình tổ chức cho phép.
+1. Determine which root module and environment the target state belongs to.
+2. Check whether workspaces and resource addresses overlap or conflict.
+3. Back up both source state and target state.
+4. Determine whether overwriting or replacing the target state is permitted.
+5. Clarify who owns the state and who approves the operation.
+6. Only proceed according to the migration option Terraform displays and organizational procedures permit.
 
-Không xem việc init thành công là bằng chứng state đích đã đúng. Nếu backend đích chứa state khác, việc chuyển có thể tạo ra xung đột quản lý hoặc khiến một nhóm mất quyền kiểm soát tài nguyên.
+Do not treat a successful init as proof that the target state is right. If the target backend holds a different state, moving could create management conflicts or cause a team to lose control over resources.
 
-Không tự xóa state đích để làm migration dễ hơn. Nếu cần hợp nhất hoặc tái cấu trúc state, đó là một thay đổi quản lý state riêng cần kế hoạch và review chuyên biệt.
+Do not delete the target state manually just to make migration easier. If merging or restructuring state is required, that is a separate state management change requiring dedicated planning and review.
 
-## 9. Những gì không thay đổi và những gì cần kiểm tra lại
+## 9. What Stays Unchanged and What Must Be Rechecked
 
-Khởi tạo lại backend tập trung vào cách Terraform lưu và truy cập state. Nó không tự thay đổi resource trên cloud chỉ vì backend đã chuyển.
+Reinitializing a backend focuses on how Terraform stores and accesses state. It does not automatically change cloud resources merely because the backend moved.
 
-| Thành phần | Khi migration thành công |
+| Component | Upon Successful Migration |
 |---|---|
-| Resource trên nền tảng đích | Không tự bị tạo lại hoặc xóa chỉ vì nơi lưu state đổi |
-| Resource address trong state | Cần được giữ nguyên trong quá trình sao chép state |
-| State location | Chuyển sang backend đích theo thao tác migration |
-| Workspace | Cần kiểm tra các workspace và trạng thái tương ứng sau chuyển |
-| Provider version | Không tự nâng cấp chỉ vì backend thay đổi |
-| `.terraform.lock.hcl` | Vẫn quản lý lựa chọn provider; không nên xóa tùy tiện |
-| `.terraform` metadata | Được cập nhật theo cấu hình backend mới |
-| Backend credentials | Phải xác minh cơ chế xác thực và quyền truy cập mới |
+| Resources on target platform | Not automatically recreated or deleted just because state storage moved |
+| Resource addresses in state | Must be preserved during state copying |
+| State location | Moves to target backend per migration operation |
+| Workspaces | Workspaces and corresponding state must be verified after transfer |
+| Provider versions | Not automatically upgraded just because the backend changed |
+| `.terraform.lock.hcl` | Still manages provider selection; should not be deleted arbitrarily |
+| `.terraform` metadata | Updated to reflect new backend configuration |
+| Backend credentials | New authentication mechanism and permissions must be verified |
 
-Sau khi migration, các thao tác plan/apply tiếp theo cần dùng backend mới. Nếu một máy hoặc pipeline vẫn giữ cấu hình backend cũ, nó có thể tiếp tục truy cập state cũ hoặc bị yêu cầu khởi tạo lại. Hãy cập nhật cấu hình làm việc của tất cả pipeline và người vận hành liên quan.
+After migration, subsequent plan/apply operations must use the new backend. If a machine or pipeline still retains old backend configuration, it might continue accessing old state or prompt for reinitialization. Update the working configuration of all related pipelines and operators.
 
-## 10. Bảo vệ backend metadata và state
+## 10. Protecting Backend Metadata and State
 
-Terraform có thể lưu thông tin backend đã khởi tạo trong thư mục `.terraform`. Thư mục này là metadata và dữ liệu làm việc cục bộ, có thể chứa thông tin cấu hình backend. Không commit thư mục này vào Git.
+Terraform can store initialized backend information inside the `.terraform` directory. This directory holds local metadata and working data, and may contain backend configuration details. Do not commit this directory to Git.
 
-Ví dụ `.gitignore`:
+Example `.gitignore`:
 
 ```gitignore
 .terraform/
@@ -354,71 +354,71 @@ Ví dụ `.gitignore`:
 *.plan
 ```
 
-Tệp `.terraform.lock.hcl` thường nên được commit để cố định lựa chọn provider và checksum đã được xác nhận. Không nhầm nó với thư mục `.terraform`.
+The `.terraform.lock.hcl` file should generally be committed to pin verified provider selections and checksums. Do not confuse it with the `.terraform` directory.
 
-State và backup state cần được bảo vệ riêng:
+State and state backups must be protected separately:
 
-- Mã hóa khi lưu trữ và truyền tải theo khả năng backend.
-- Giới hạn quyền đọc/ghi state theo nguyên tắc tối thiểu.
-- Bật versioning hoặc cơ chế backup tương ứng khi backend hỗ trợ.
-- Dùng state locking nếu backend hỗ trợ.
-- Không đưa state, plan hoặc credential vào log công khai.
-- Theo dõi audit log và lịch sử truy cập backend.
-- Xác định quy trình phục hồi khi state bị hỏng hoặc bị ghi nhầm.
+- Encrypt at rest and in transit according to backend capabilities.
+- Restrict state read/write permissions following least privilege.
+- Enable versioning or an equivalent backup mechanism when supported by the backend.
+- Use state locking if supported by the backend.
+- Do not output state, plans, or credentials to public logs.
+- Monitor audit logs and backend access history.
+- Define recovery procedures for corrupted or miswritten state.
 
-Không xóa state nguồn ngay sau khi migration chỉ vì plan ở backend đích có vẻ ổn. Giữ bản backup theo chính sách retention và chỉ dọn dẹp nguồn theo quy trình có xác nhận quyền sở hữu.
+Do not delete source state immediately after migration merely because the plan on the target backend looks clean. Keep backups per retention policy and only clean up the source through a process with verified ownership.
 
-## 11. Lỗi thường gặp khi khởi tạo lại backend
+## 11. Common Errors When Reinitializing a Backend
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common Cause | Resolution |
 |---|---|---|
-| Terraform yêu cầu reinitialize backend | Backend config khác với metadata đã lưu | Xác định có cần chuyển state hay chỉ nạp lại config |
-| Plan đề xuất tạo lại toàn bộ resource sau `-reconfigure` | Backend đích không có state tương ứng | Dừng trước apply; xác minh state nguồn và dùng migration nếu cần |
-| Init báo không thể migrate state | Thiếu quyền đọc/ghi, backend không truy cập được hoặc cấu hình sai | Kiểm tra auth, network, backend config và quyền |
-| Backend đích đã có state | Đích đang được dùng hoặc có dữ liệu cũ | Xác minh owner, backup và phương án xử lý trước khi xác nhận |
-| Workspace không xuất hiện như dự kiến | Backend đích không hỗ trợ hoặc migration chưa chuyển đúng workspace | Kiểm tra khả năng workspace của backend và danh sách workspace |
-| Apply báo state lock | Có thao tác khác đang sử dụng state hoặc lock chưa được giải phóng | Điều phối các tiến trình, chờ lock hoặc xử lý theo quy trình backend |
-| Người khác vẫn dùng state cũ | Máy hoặc pipeline chưa init lại backend | Cập nhật backend config và xác minh state location trên từng môi trường làm việc |
-| Provider thay đổi ngoài dự kiến | Dùng `-upgrade` hoặc thay đổi lock file không chủ đích | Giữ provider lock và tách nâng cấp provider khỏi migration backend |
+| Terraform prompts to reinitialize backend | Backend config differs from saved metadata | Determine whether state needs to be moved or config simply reloaded |
+| Plan proposes recreating all resources after `-reconfigure` | Target backend lacks corresponding state | Stop before apply; verify source state and use migration if needed |
+| Init reports unable to migrate state | Missing read/write permissions, unreachable backend, or invalid config | Check auth, network, backend config, and permissions |
+| Target backend already has state | Target is in use or has old data | Verify owner, back up, and choose handling plan before confirming |
+| Workspaces do not appear as expected | Target backend lacks support or migration did not transfer workspaces properly | Check backend workspace support and workspace list |
+| Apply reports state lock | Another operation is using state or lock was not released | Coordinate processes, wait for lock, or handle per backend procedure |
+| Others still use old state | Machine or pipeline has not reinitialized backend | Update backend config and verify state location on each working environment |
+| Providers change unexpectedly | Used `-upgrade` or modified lock file unintentionally | Keep provider lock and separate provider upgrades from backend migration |
 
-Khi gặp lỗi, dừng trước bước apply. Kiểm tra backend thực tế, workspace, state location và resource address. Không xóa file state hoặc thư mục metadata hàng loạt để thử khởi tạo lại.
+When encountering an error, stop before the apply step. Inspect the actual backend, workspace, state location, and resource addresses. Do not delete state files or metadata directories wholesale just to retry initialization.
 
-## 12. Quy trình chuẩn khi chuyển backend
+## 12. Standard Workflow for Switching Backends
 
-Một quy trình migration có kiểm soát có thể thực hiện theo thứ tự:
+A controlled migration workflow can follow this order:
 
-1. **Xác định mục tiêu:** chỉ reconfigure hay thực sự migrate state.
-2. **Xác nhận nguồn và đích:** backend type, location, workspace, environment và owner.
-3. **Tạm dừng thao tác đồng thời:** dừng pipeline apply và các thao tác state khác.
-4. **Kiểm tra quyền:** xác nhận quyền đọc nguồn, ghi đích và state locking.
-5. **Sao lưu state:** lưu bản sao an toàn cho nguồn và, nếu có, đích.
-6. **Review cấu hình:** backend block, backend config file và cơ chế xác thực.
-7. **Chạy init đúng tùy chọn:** `-reconfigure` hoặc `-migrate-state`.
-8. **Đọc kết quả và xác nhận:** kiểm tra prompt, workspace và state location.
-9. **Hậu kiểm:** kiểm tra state list, state pull và plan; điều tra mọi thay đổi bất thường.
-10. **Cập nhật pipeline:** đảm bảo các môi trường làm việc khác dùng backend mới.
-11. **Giữ backup theo chính sách:** chỉ dọn dẹp nguồn hoặc artifact cũ khi đã xác nhận migration và quyền sở hữu.
+1. **Define the goal:** merely reconfigure or genuinely migrate state.
+2. **Confirm source and target:** backend type, location, workspace, environment, and owner.
+3. **Pause concurrent operations:** stop apply pipelines and other state operations.
+4. **Verify permissions:** confirm source read, target write, and state locking permissions.
+5. **Back up state:** save a secure copy of source state and, if present, target state.
+6. **Review configuration:** backend block, backend config file, and authentication mechanism.
+7. **Run init with the right option:** `-reconfigure` or `-migrate-state`.
+8. **Read output and confirm:** check prompts, workspace, and state location.
+9. **Post-verify:** check state list, state pull, and plan; investigate any unexpected changes.
+10. **Update pipelines:** ensure other working environments use the new backend.
+11. **Retain backups per policy:** only clean up source or old artifacts after confirming migration and ownership.
 
-Nếu chỉ cập nhật cấu hình kết nối mà không chuyển state, dùng `-reconfigure`. Nếu muốn chuyển state hiện có sang backend mới, dùng `-migrate-state`. Khi chưa xác định rõ nguồn và đích, chưa nên tiếp tục plan/apply.
+If only updating connection settings without moving state, use `-reconfigure`. If moving existing state to a new backend, use `-migrate-state`. Until source and target are clearly identified, do not proceed with plan/apply.
 
 ## Checklist
 
-- [ ] Đã đọc backend block và xác định backend hiện tại.
-- [ ] Đã xác định backend đích, state location và môi trường.
-- [ ] Đã phân biệt rõ mục tiêu reconfigure với migrate-state.
-- [ ] Không dùng đồng thời `-reconfigure` và `-migrate-state`.
-- [ ] Đã tạm dừng các pipeline và thao tác Terraform đồng thời.
-- [ ] Đã kiểm tra quyền truy cập backend nguồn và đích.
-- [ ] Đã sao lưu state nguồn và state đích nếu đích đã có dữ liệu.
-- [ ] Đã kiểm tra workspace và khả năng hỗ trợ workspace của backend.
-- [ ] Đã đọc kỹ các prompt xác nhận migration.
-- [ ] Không apply khi state đích chưa được xác minh.
-- [ ] Đã kiểm tra resource address bằng `terraform state list`.
-- [ ] Đã chạy plan hậu kiểm và điều tra mọi create/delete/replacement bất thường.
-- [ ] Đã bảo vệ `.terraform`, state, plan artifact và backup.
-- [ ] Đã cập nhật pipeline và môi trường làm việc sang backend mới.
+- [ ] Read the backend block and identified the current backend.
+- [ ] Identified target backend, state location, and environment.
+- [ ] Clearly distinguished reconfigure vs. migrate-state goals.
+- [ ] Did not combine `-reconfigure` and `-migrate-state`.
+- [ ] Paused concurrent pipelines and Terraform operations.
+- [ ] Verified source and target backend access permissions.
+- [ ] Backed up source state and target state if target already held data.
+- [ ] Checked workspaces and backend workspace support.
+- [ ] Carefully read migration confirmation prompts.
+- [ ] Did not apply while target state remained unverified.
+- [ ] Verified resource addresses with `terraform state list`.
+- [ ] Ran post-verification plan and investigated any unexpected create/delete/replacement actions.
+- [ ] Protected `.terraform`, state, plan artifacts, and backups.
+- [ ] Updated pipelines and working environments to the new backend.
 
-## Tài liệu tham khảo
+## References
 
 - [Terraform CLI: init](https://developer.hashicorp.com/terraform/cli/commands/init)
 - [Terraform Language: Backend Configuration](https://developer.hashicorp.com/terraform/language/backend)

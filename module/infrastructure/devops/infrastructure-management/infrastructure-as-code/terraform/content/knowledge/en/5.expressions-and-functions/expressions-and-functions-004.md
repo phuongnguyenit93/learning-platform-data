@@ -1,37 +1,37 @@
-# Sử dụng splat expression và hiểu hình dạng kết quả
+# Using Splat Expressions and Understanding Result Shapes
 
-## Mục tiêu
+## Objectives
 
-Splat expression là cú pháp rút gọn trong HCL để lấy cùng một thuộc tính hoặc phần tử lồng nhau từ nhiều phần tử của một collection. Thay vì viết một vòng lặp riêng cho từng thuộc tính, bạn có thể dùng toán tử [*] để chiếu dữ liệu từ list, tuple hoặc set thành một tuple kết quả.
+A splat expression is a shorthand syntax in HCL for retrieving the same attribute or nested element from multiple elements of a collection. Instead of writing a separate loop for each attribute, you can use the [*] operator to project data from a list, tuple, or set into a resulting tuple.
 
-Bài học thuộc module DEVOPS_INFRASTRUCTURE_MANAGEMENT_INFRASTRUCTURE_AS_CODE_TERRAFORM. Module hướng dẫn thực hành quản lý hạ tầng bằng Terraform và HCL, từ provider, resource, module đến quy trình plan/apply và đồ thị phụ thuộc; đồng thời giúp bạn hiểu cách bảo vệ state, dùng backend và khóa, phát hiện drift, kiểm thử thay đổi và tích hợp CI/CD để triển khai hạ tầng có kiểm soát. Trong module này, splat expression giúp đọc output từ nhiều resource, xử lý resource được tạo bằng count và chuẩn hóa dữ liệu đầu ra để module khác hoặc pipeline có thể sử dụng.
+This lesson belongs to the DEVOPS_INFRASTRUCTURE_MANAGEMENT_INFRASTRUCTURE_AS_CODE_TERRAFORM module. The module guides hands-on infrastructure management with Terraform and HCL, from providers, resources, and modules to the plan/apply workflow and dependency graph; it also helps you understand how to protect state, use backends and locking, detect drift, test changes, and integrate CI/CD for controlled infrastructure deployment. In this module, splat expressions help read outputs from multiple resources, handle resources created with count, and standardize output data so other modules or pipelines can consume it.
 
-Sau khi hoàn thành, bạn có thể:
+After completing this lesson, you will be able to:
 
-- Nhận biết cú pháp full splat expression và cách nó chiếu thuộc tính của từng phần tử.
-- Dự đoán hình dạng kết quả khi splat list, tuple, set, một object hoặc null.
-- Phân biệt splat expression hiện đại [*] với cú pháp attribute-only splat cũ .*.
-- Chọn for expression khi dữ liệu có dạng map hoặc cần tạo list/object với hình dạng rõ ràng.
-- Sử dụng splat để xuất thuộc tính từ resource hoặc module được tạo bằng count.
-- Kiểm tra biểu thức và kiểu kết quả bằng terraform console.
+- Recognize the full splat expression syntax and how it projects attributes from each element.
+- Predict the result shape when splatting a list, tuple, set, single object, or null.
+- Distinguish modern splat expressions [*] from the legacy attribute-only splat syntax .*.
+- Choose for expressions when data is a map or when you need to construct a list/object with an explicit shape.
+- Use splat to output attributes from resources or modules created with count.
+- Inspect expressions and result types using terraform console.
 
-## Splat expression giải quyết vấn đề gì?
+## What Problem Does a Splat Expression Solve?
 
-Giả sử một cấu hình có nhiều máy ảo và bạn cần lấy địa chỉ IP của tất cả máy. Nếu dùng for expression, bạn có thể viết:
+Suppose a configuration has multiple virtual machines and you need to retrieve the IP addresses of all machines. If you use a for expression, you can write:
 
 ~~~hcl
 [for instance in aws_instance.web : instance.private_ip]
 ~~~
 
-Với splat expression, cách viết ngắn hơn là:
+With a splat expression, the shorter form is:
 
 ~~~hcl
 aws_instance.web[*].private_ip
 ~~~
 
-Cả hai biểu thức đều duyệt từng phần tử của collection và lấy thuộc tính private_ip. Splat đặc biệt thuận tiện khi cần chiếu một thuộc tính đơn giản từ danh sách resource được tạo bằng count.
+Both expressions iterate over each element of the collection and retrieve the private_ip attribute. Splat is especially convenient when projecting a simple attribute from a list of resources created with count.
 
-Một splat expression hiện đại có dạng tổng quát:
+A modern splat expression has the general form:
 
 ~~~hcl
 collection[*].attribute
@@ -40,15 +40,15 @@ collection[*].map_key
 collection[*][index]
 ~~~
 
-Phần nằm sau [*] được áp dụng cho từng phần tử trong collection. Kết quả là một tuple chứa các giá trị được lấy ra theo thứ tự của collection đầu vào. Nếu collection có ba phần tử, kết quả thường có ba phần tử tương ứng.
+The part after [*] is applied to each element in the collection. The result is a tuple containing the extracted values in the order of the input collection. If the collection has three elements, the result usually has three corresponding elements.
 
-## Cấu hình ví dụ với list object
+## Example Configuration with a List of Objects
 
-Hãy xem một danh sách máy chủ được mô tả bằng input variable:
+Consider a list of servers described by an input variable:
 
 ~~~hcl
 variable "servers" {
-  description = "Danh sách máy chủ ứng dụng."
+  description = "List of application servers."
   type = list(object({
     name       = string
     private_ip = string
@@ -75,7 +75,7 @@ variable "servers" {
 }
 ~~~
 
-Có thể lấy tên và địa chỉ IP bằng locals:
+You can extract names and IP addresses using locals:
 
 ~~~hcl
 locals {
@@ -85,7 +85,7 @@ locals {
 }
 ~~~
 
-Các biểu thức lần lượt trả về:
+The expressions return respectively:
 
 ~~~hcl
 server_names = ["api-01", "api-02", "worker-01"]
@@ -93,35 +93,35 @@ private_ips  = ["10.0.1.10", "10.0.1.11", "10.0.2.20"]
 server_roles = ["api", "api", "worker"]
 ~~~
 
-Mỗi vị trí trong kết quả tương ứng với cùng vị trí trong collection đầu vào. Ví dụ, phần tử thứ hai của private_ips thuộc về phần tử thứ hai của servers, tức api-02. Splat không tự sắp xếp hoặc nhóm dữ liệu; nó giữ thứ tự của list hoặc tuple nguồn.
+Each position in the result corresponds to the same position in the input collection. For example, the second element of private_ips belongs to the second element of servers, namely api-02. Splat does not sort or group data; it preserves the order of the source list or tuple.
 
-Bạn cũng có thể lấy thuộc tính nằm sâu hơn trong object. Giả sử mỗi server có thêm một map tags, biểu thức var.servers[*].tags["owner"] sẽ lấy giá trị owner của từng server. Nếu có phần tử không chứa key owner, việc truy cập key có thể gây lỗi; hãy bảo đảm dữ liệu đầu vào đầy đủ hoặc dùng biểu thức kiểm tra phù hợp.
+You can also access deeper attributes inside objects. Suppose each server also has a tags map; the expression var.servers[*].tags["owner"] retrieves the owner value for each server. If any element does not contain the owner key, key access can cause an error; ensure input data is complete or use appropriate checking expressions.
 
-## Hình dạng kết quả theo kiểu đầu vào
+## Result Shape by Input Type
 
-Splat expression áp dụng trực tiếp cho list, tuple và set. Nó tạo ra một tuple gồm các kết quả được chiếu từ từng phần tử.
+A splat expression applies directly to lists, tuples, and sets. It produces a tuple consisting of the results projected from each element.
 
-| Giá trị đầu vào | Cách splat xử lý | Hình dạng kết quả |
+| Input Value | How Splat Processes It | Result Shape |
 |---|---|---|
-| List | Duyệt từng phần tử theo thứ tự list | Tuple, giữ thứ tự phần tử |
-| Tuple | Duyệt từng phần tử theo thứ tự tuple | Tuple |
-| Set | Duyệt các phần tử của set | Tuple; thứ tự không được bảo đảm |
-| Object đơn lẻ | Xem object như một phần tử duy nhất | Tuple có một phần tử |
-| null | Xem như không có phần tử | Tuple rỗng |
+| List | Iterates over each element in list order | Tuple, preserving element order |
+| Tuple | Iterates over each element in tuple order | Tuple |
+| Set | Iterates over set elements | Tuple; order is not guaranteed |
+| Single object | Treats the object as a single-element collection | Single-element tuple |
+| null | Treats it as having no elements | Empty tuple |
 
-Điểm cần nhớ là splat không giữ nguyên kiểu collection đầu vào. Kết quả của nó là tuple. Với list, tuple và set, mỗi phần tử đầu ra là kết quả của biểu thức được áp dụng lên phần tử tương ứng.
+A key point to remember is that splat does not preserve the input collection type. Its result is a tuple. For lists, tuples, and sets, each output element is the result of the expression applied to the corresponding element.
 
-Với set, không nên dựa vào vị trí của một phần tử trong kết quả vì set không bảo đảm thứ tự ổn định như list. Nếu cần thứ tự xác định, hãy chuyển dữ liệu thành dạng có thứ tự và sắp xếp theo một thuộc tính rõ ràng trước khi sử dụng.
+With a set, do not rely on the position of an element in the result because sets do not guarantee a stable order like lists. If deterministic ordering is needed, convert the data into an ordered form and sort by an explicit attribute before using it.
 
-## Splat với resource dùng count
+## Splat with Resources Using count
 
-Khi một resource có meta-argument count, Terraform tạo các instance resource được đánh chỉ số. Resource dạng count có thể được tham chiếu như một collection; splat expression là cách phổ biến để lấy một thuộc tính từ tất cả instance.
+When a resource has the count meta-argument, Terraform creates indexed resource instances. A count-based resource can be referenced as a collection; a splat expression is a common way to retrieve an attribute from all instances.
 
-Ví dụ sau minh họa cấu hình AWS EC2. Cần có provider AWS và các biến mạng phù hợp trong một dự án thực tế:
+The following example illustrates an AWS EC2 configuration. An AWS provider and appropriate network variables are needed in a real project:
 
 ~~~hcl
 variable "worker_count" {
-  description = "Số lượng máy worker."
+  description = "Number of worker instances."
   type        = number
   default     = 2
 }
@@ -134,29 +134,29 @@ resource "aws_instance" "worker" {
 }
 
 output "worker_ids" {
-  description = "ID của tất cả máy worker."
+  description = "IDs of all worker instances."
   value       = aws_instance.worker[*].id
 }
 
 output "worker_private_ips" {
-  description = "Địa chỉ IP riêng của tất cả máy worker."
+  description = "Private IP addresses of all worker instances."
   value       = aws_instance.worker[*].private_ip
 }
 ~~~
 
-Khi worker_count bằng 2, worker_ids có hai ID và worker_private_ips có hai địa chỉ IP. Khi worker_count bằng 0, resource collection rỗng và hai output tương ứng là tuple rỗng. Nếu số lượng tăng hoặc giảm, hình dạng kết quả thay đổi theo số instance thực tế.
+When worker_count is 2, worker_ids has two IDs and worker_private_ips has two IP addresses. When worker_count is 0, the resource collection is empty and both corresponding outputs are empty tuples. If the count increases or decreases, the result shape changes with the actual number of instances.
 
-Trong ví dụ minh họa, ami_id và subnet_id là các input cần khai báo trong cấu hình hoàn chỉnh. Đừng sao chép ví dụ vào môi trường thật nếu chưa xác định AMI, subnet, vùng triển khai, quyền IAM, giới hạn chi phí và các thuộc tính bảo mật cần thiết.
+In this illustrative example, ami_id and subnet_id are inputs that must be declared in a complete configuration. Do not copy the example into a real environment without defining the required AMI, subnet, deployment region, IAM permissions, cost limits, and security attributes.
 
-## Splat với object đơn lẻ và null
+## Splat with a Single Object and null
 
-Một hành vi hữu ích của splat là cách xử lý một giá trị không phải collection. Nếu biểu thức bên trái là một object đơn lẻ, Terraform xem nó như một collection có đúng một phần tử. Nếu giá trị là null, Terraform xem nó như collection rỗng.
+A useful behavior of splat is how it handles a non-collection value. If the expression on the left is a single object, Terraform treats it as a collection with exactly one element. If the value is null, Terraform treats it as an empty collection.
 
-Điều này hữu ích khi một đầu vào có thể là object tùy chọn:
+This is helpful when an input can be an optional object:
 
 ~~~hcl
 variable "primary_server" {
-  description = "Máy chủ chính tùy chọn."
+  description = "Optional primary server."
   type = object({
     id   = string
     name = string
@@ -169,9 +169,9 @@ output "primary_server_ids" {
 }
 ~~~
 
-Nếu primary_server là null, output là tuple rỗng. Nếu primary_server chứa một object, output là tuple có một ID. Nhờ vậy, một biểu thức có thể xử lý cả trường hợp không có object và có một object mà không cần viết điều kiện riêng chỉ để tạo collection.
+If primary_server is null, the output is an empty tuple. If primary_server contains an object, the output is a tuple with one ID. As a result, a single expression can handle both the case with no object and the case with one object without writing separate conditionals just to build a collection.
 
-Ví dụ giá trị đầu vào:
+Example input value:
 
 ~~~hcl
 primary_server = {
@@ -180,15 +180,15 @@ primary_server = {
 }
 ~~~
 
-Kết quả của biểu thức var.primary_server[*].id là tuple một phần tử chứa ID. Nếu không truyền giá trị và sử dụng default null, kết quả là tuple rỗng.
+The result of the expression var.primary_server[*].id is a single-element tuple containing the ID. If no value is passed and the default null is used, the result is an empty tuple.
 
-Cần phân biệt cách xử lý này với việc truy cập trực tiếp var.primary_server.id. Truy cập thuộc tính trực tiếp sẽ không hợp lệ khi giá trị là null; splat cho phép chuyển object tùy chọn thành collection có không hoặc một phần tử.
+Distinguish this handling from accessing var.primary_server.id directly. Direct attribute access is invalid when the value is null; splat converts an optional object into a collection with zero or one element.
 
-## Khi nào nên dùng for expression?
+## When Should You Use a for Expression?
 
-Splat chỉ áp dụng cho list, tuple và set. Nó không duyệt trực tiếp map hoặc object theo cặp key-value. Khi nguồn dữ liệu là map, hoặc khi bạn cần biến đổi giá trị phức tạp, hãy dùng for expression.
+Splat only applies to lists, tuples, and sets. It does not directly iterate over maps or objects by key-value pairs. When the data source is a map, or when you need complex value transformations, use a for expression.
 
-Ví dụ, một module nhận map máy chủ theo tên:
+For example, a module receives a map of servers by name:
 
 ~~~hcl
 variable "servers_by_name" {
@@ -210,17 +210,17 @@ locals {
 }
 ~~~
 
-Biểu thức đầu tiên tạo một tuple các ID. Biểu thức thứ hai tạo một object mới, trong đó key vẫn là tên server và value là địa chỉ IP. For expression cho phép bạn kiểm soát cả giá trị lẫn hình dạng đầu ra.
+The first expression produces a tuple of IDs. The second expression creates a new object where the keys remain the server names and the values are the IP addresses. A for expression gives you control over both values and output shape.
 
-Dùng splat khi mục tiêu chỉ là lấy cùng một thuộc tính từ từng phần tử của list, tuple hoặc set. Dùng for expression khi cần:
+Use splat when the goal is simply to extract the same attribute from each element of a list, tuple, or set. Use a for expression when you need to:
 
-- Duyệt map hoặc object theo key và value.
-- Lọc phần tử bằng điều kiện if.
-- Tạo object với key do bạn lựa chọn.
-- Tính toán nhiều thuộc tính hoặc kết hợp nhiều trường của mỗi phần tử.
-- Làm rõ kiểu đầu ra cần là tuple hay object.
+- Iterate over a map or object by key and value.
+- Filter elements with an if condition.
+- Construct an object with keys of your choice.
+- Compute multiple attributes or combine multiple fields from each element.
+- Explicitly define whether the output needs to be a tuple or an object.
 
-Ví dụ lọc chỉ các máy chủ API:
+Example filtering only API servers:
 
 ~~~hcl
 locals {
@@ -231,52 +231,52 @@ locals {
 }
 ~~~
 
-Splat tương ứng var.servers[*].name sẽ lấy tên của tất cả server, không lọc theo role. Đây là khác biệt quan trọng: splat là phép chiếu thuộc tính, còn for expression có thể kết hợp chiếu, biến đổi và lọc.
+The corresponding splat var.servers[*].name gets the names of all servers without filtering by role. This is an important difference: splat is an attribute projection, whereas a for expression can combine projection, transformation, and filtering.
 
-## Phân biệt full splat [*] và legacy splat .*
+## Distinguishing Full Splat [*] and Legacy Splat .*
 
-Terraform vẫn nhận cú pháp splat cũ dùng dấu .*:
+Terraform still accepts the legacy splat syntax using .*:
 
 ~~~hcl
 var.servers.*.name
 ~~~
 
-Với phép truy cập thuộc tính đơn giản như trên, kết quả tương đương với:
+For simple attribute access like the above, the result is equivalent to:
 
 ~~~hcl
 var.servers[*].name
 ~~~
 
-Tuy nhiên, hai cú pháp có khác biệt khi biểu thức tiếp tục truy cập thuộc tính lồng nhau hoặc index. Full splat áp dụng toàn bộ phần truy cập phía sau cho từng phần tử. Legacy attribute-only splat chỉ lặp ở bước thuộc tính ngay sau dấu .*; các phép truy cập tiếp theo được áp dụng lên kết quả collection đã tạo.
+However, the two syntaxes differ when the expression continues to access nested attributes or indices. Full splat applies the entire trailing access chain to each element. Legacy attribute-only splat only iterates on the attribute step immediately following .*; subsequent accesses are applied to the resulting collection already produced.
 
-Ví dụ, giả sử mỗi server có một list network_interfaces:
+For example, suppose each server has a network_interfaces list:
 
 ~~~hcl
 var.servers[*].network_interfaces[0].private_ip
 ~~~
 
-Full splat lấy network_interfaces[0].private_ip từ từng server. Đây thường là ý định mong muốn khi truy cập phần tử đầu tiên của danh sách giao diện mạng trên mỗi server.
+Full splat retrieves network_interfaces[0].private_ip from each server. This is usually the intended behavior when accessing the first element of the network interface list on each server.
 
-Với cú pháp cũ:
+With the legacy syntax:
 
 ~~~hcl
 var.servers.*.network_interfaces[0].private_ip
 ~~~
 
-Phần index [0] được áp dụng lên collection network_interfaces đã được chiếu từ các server, thay vì áp dụng độc lập cho từng server. Kết quả vì thế có thể khác với full splat.
+The [0] index is applied to the network_interfaces collection projected across the servers, rather than being applied independently to each server. The result can therefore differ from full splat.
 
-Trong cấu hình mới, hãy ưu tiên [*] vì cách diễn giải rõ ràng và nhất quán hơn. Khi gặp .* trong mã cũ, hãy đọc kỹ toàn bộ biểu thức phía sau trước khi thay thế tự động bằng [*]; kiểm tra xem các phép index và attribute lồng nhau có đang phụ thuộc vào ngữ nghĩa cũ hay không.
+In new configurations, prefer [*] because its interpretation is clearer and more consistent. When encountering .* in legacy code, read the entire trailing expression carefully before replacing it automatically with [*]; verify whether trailing indices and nested attributes rely on the legacy semantics.
 
-## Kiểm tra kết quả bằng terraform console
+## Checking Results with terraform console
 
-terraform console cho phép đánh giá biểu thức Terraform mà không cần apply resource. Với biến servers đã khai báo ở phần trước, chạy:
+terraform console lets you evaluate Terraform expressions without applying resources. With the servers variable declared earlier, run:
 
 ~~~shell
 terraform init
 terraform console
 ~~~
 
-Thử các biểu thức sau:
+Try the following expressions:
 
 ~~~text
 > var.servers[*].name
@@ -304,39 +304,39 @@ tuple([
 ])
 ~~~
 
-Kết quả console có thể trình bày tuple giống danh sách trong phần hiển thị, nhưng type(...) cho biết đây là tuple. Nếu thử với một object đơn lẻ, splat tạo tuple một phần tử; nếu thử với null, kết quả là tuple rỗng.
+The console may display a tuple like a list visually, but type(...) shows that it is a tuple. If tested on a single object, splat produces a single-element tuple; if tested on null, the result is an empty tuple.
 
-Bạn có thể so sánh splat với for expression:
+You can compare splat with a for expression:
 
 ~~~text
 > var.servers[*].name
 > [for server in var.servers : server.name]
 ~~~
 
-Hai biểu thức có cùng kết quả đối với phép chiếu đơn giản trên list này. For expression hữu ích hơn khi cần thêm điều kiện lọc hoặc thay đổi hình dạng kết quả.
+Both expressions produce the same result for this simple projection over a list. A for expression is more useful when you need to add filter conditions or change the result shape.
 
-## Lỗi thường gặp và cách xử lý
+## Common Errors and How to Handle Them
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common Cause | How to Handle |
 |---|---|---|
-| Splat không hoạt động với map | Splat chỉ hỗ trợ list, tuple và set | Dùng for expression để duyệt key và value của map |
-| Kết quả là tuple rỗng | Collection nguồn rỗng hoặc giá trị đầu vào là null | Kiểm tra count, input variable và giá trị thực tế |
-| Kết quả chỉ có một phần tử | Đầu vào là một object đơn lẻ | Kiểm tra kiểu đầu vào; splat chuyển object thành tuple một phần tử |
-| Thứ tự phần tử thay đổi | Nguồn là set, vốn không bảo đảm thứ tự | Không dựa vào index; sắp xếp dữ liệu nếu cần thứ tự xác định |
-| Kết quả khác dự kiến khi dùng .* | Legacy splat áp dụng index và attribute lồng nhau khác full splat | Phân tích từng bước truy cập; cân nhắc đổi sang [*] sau khi xác minh |
-| Lỗi khi truy cập thuộc tính | Một phần tử không có attribute hoặc key được yêu cầu | Kiểm tra schema object và dữ liệu; dùng for expression cùng logic điều kiện nếu cần xử lý thiếu trường |
+| Splat does not work on a map | Splat only supports lists, tuples, and sets | Use a for expression to iterate over map keys and values |
+| Result is an empty tuple | Source collection is empty or input value is null | Check count, input variables, and actual values |
+| Result has only one element | Input is a single object | Check input type; splat converts an object into a single-element tuple |
+| Element order changes | Source is a set, which does not guarantee order | Do not rely on index; sort data if deterministic order is needed |
+| Unexpected result when using .* | Legacy splat applies indices and nested attributes differently from full splat | Analyze each access step; consider switching to [*] after verification |
+| Error accessing attribute | An element lacks the requested attribute or key | Check object schema and data; use a for expression with conditional logic if missing fields must be handled |
 
-Khi đọc một biểu thức splat, hãy xác định kiểu của giá trị bên trái, phần tử nào được duyệt và toàn bộ phần truy cập nào được áp dụng cho mỗi phần tử. Sau đó xác định kiểu và số lượng phần tử của tuple kết quả. Cách đọc theo từng bước này giúp tìm lỗi dễ hơn khi biểu thức có nhiều cấp thuộc tính.
+When reading a splat expression, identify the type of the left-hand value, which elements are iterated over, and the full access chain applied to each element. Then determine the type and element count of the resulting tuple. Reading step by step makes it easier to find errors when expressions have multiple attribute levels.
 
-## Bài tự kiểm tra
+## Self-Check Exercises
 
-1. Biểu thức var.servers[*].private_ip trả về giá trị gì khi servers có ba object?
-2. Vì sao splat expression trả về tuple dù đầu vào là list?
-3. Điều gì xảy ra khi splat một object đơn lẻ hoặc null?
-4. Vì sao splat không phải lựa chọn phù hợp để duyệt map?
-5. Full splat [*] khác legacy splat .* như thế nào khi có index phía sau?
-6. Khi nào for expression phù hợp hơn splat expression?
+1. What does the expression var.servers[*].private_ip return when servers has three objects?
+2. Why does a splat expression return a tuple even when the input is a list?
+3. What happens when splatting a single object or null?
+4. Why is splat not the right choice for iterating over a map?
+5. How does full splat [*] differ from legacy splat .* when followed by an index?
+6. When is a for expression more suitable than a splat expression?
 
-Bạn hoàn thành bài khi có thể đọc một biểu thức splat và dự đoán số lượng, thứ tự cùng kiểu của các phần tử đầu ra; giải thích được hành vi với object đơn lẻ và null; và chọn đúng giữa splat với for expression.
+You have completed the lesson when you can read a splat expression and predict the count, order, and types of the output elements; explain the behavior with a single object and null; and choose correctly between splat and for expressions.
 
-Trong module Terraform, splat expression thường xuất hiện khi xuất output từ resource dùng count hoặc khi một module cần tổng hợp thuộc tính của nhiều resource. Hãy kiểm tra hình dạng dữ liệu trước khi truyền output sang module khác hoặc pipeline CI/CD, vì việc phân biệt tuple, list và map giúp tránh lỗi kiểu và giữ giao diện module rõ ràng.
+In Terraform modules, splat expressions often appear when exposing outputs from resources using count or when a module needs to aggregate attributes across multiple resources. Check the data shape before passing outputs to another module or a CI/CD pipeline, because distinguishing tuples, lists, and maps prevents type errors and keeps module interfaces clear.

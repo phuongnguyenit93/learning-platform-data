@@ -1,26 +1,26 @@
-# Tránh trả ResultSet hoặc luồng dữ liệu đã mất kết nối
+# Avoiding Returning Closed ResultSets or Disconnected Data Streams
 
-## Mục tiêu học tập
+## Learning objectives
 
-Trong ứng dụng Java sử dụng **JDBC**, tầng **DAO (Data Access Object)** hoặc **Repository** thường là nơi sở hữu việc truy cập cơ sở dữ liệu: lấy `Connection` từ `DataSource`, tạo `PreparedStatement`, đọc `ResultSet`, ánh xạ kết quả thành dữ liệu nghiệp vụ và đóng các tài nguyên. Một lỗi thiết kế rất dễ gặp là **trả thẳng `ResultSet`, `InputStream`, `Reader` hoặc một `Stream<T>` đọc lười từ JDBC** ra ngoài phương thức, trong khi `Connection` hoặc `Statement` tạo ra chúng đã bị đóng.
+In Java applications using **JDBC**, the **DAO (Data Access Object)** or **Repository** layer typically owns database access: acquiring a `Connection` from a `DataSource`, preparing a `PreparedStatement`, reading a `ResultSet`, mapping rows into business data, and closing resources. A very common design bug is **returning a raw `ResultSet`, `InputStream`, `Reader`, or lazy JDBC-backed `Stream<T>`** out of a method after the `Connection` or `Statement` that created it has already been closed.
 
-Lỗi không chỉ gây `SQLException` kiểu “ResultSet closed”. Nó còn có thể làm kết quả đọc dở dang, giữ connection pool quá lâu, đứt luồng tải tệp, rò rỉ cursor, kéo dài transaction hoặc khiến hành vi phụ thuộc driver: một triển khai đệm sẵn dữ liệu có thể tình cờ chạy, còn môi trường khác thất bại khi chuyển sang đọc streaming.
+The failure goes beyond a `"ResultSet closed"` `SQLException`. It can truncate reads mid-stream, pin connection pool handles for too long, break file downloads, leak cursors, stretch transactions, or produce driver-dependent behavior: an eager-buffering setup may appear to work by coincidence while another environment fails when switching to streaming fetches.
 
-Bài thuộc chương **DAO và Repository** hướng dẫn cách định nghĩa **hợp đồng sở hữu tài nguyên** để code gọi repository **không cần biết** chi tiết vòng đời `ResultSet`; đồng thời xử lý được các truy vấn JDBC lớn qua driver, `DataSource`, `PreparedStatement`, `ResultSet`, transaction và dữ liệu LOB.
+This lesson in the **DAO and Repository** chapter shows how to define **resource ownership contracts** so repository callers **need not manage** `ResultSet` lifecycles, while still handling large JDBC results across drivers, `DataSource`, `PreparedStatement`, `ResultSet`, transactions, and LOB data.
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-- Giải thích mối quan hệ vòng đời giữa `Connection`, `Statement`, `ResultSet` và stream của cột.
-- Nhận diện phản ví dụ trả đối tượng JDBC đã bị đóng hoặc vẫn phụ thuộc connection.
-- Trả về **DTO/record, `Optional<T>` hoặc danh sách dữ liệu đã ánh xạ** thay vì trả `ResultSet` trực tiếp.
-- Thiết kế API **callback** để xử lý dữ liệu nhiều hàng khi JDBC resources còn mở.
-- Sao chép `Blob`/`Clob` qua `InputStream`/`Reader` với thứ tự cleanup đúng, không trả locator đã hết hạn.
-- Tách dữ liệu lớn khỏi thời gian giữ connection bằng phân trang hoặc spool.
-- Xử lý lỗi, ngắt kết nối và kiểm thử vòng đời tài nguyên với connection pool.
+- Explain the lifecycle dependencies across `Connection`, `Statement`, `ResultSet`, and column streams.
+- Spot anti-patterns that return closed or connection-bound JDBC objects.
+- Return **DTOs/records, `Optional<T>`, or mapped lists** instead of raw `ResultSet` objects.
+- Design **callback** APIs to process multi-row datasets while JDBC resources stay open.
+- Copy `Blob`/`Clob` data via `InputStream`/`Reader` with proper cleanup ordering instead of returning expired locators.
+- Decouple large payloads from connection hold times using pagination or spooling.
+- Handle mid-read failures, cancellations, and resource lifecycle tests with a connection pool.
 
-## 1. Cấu trúc vòng đời trong JDBC
+## 1. Lifecycle hierarchy in JDBC
 
-Khi một repository thực hiện truy vấn:
+When a repository executes a query:
 
 ```java
 try (Connection connection = dataSource.getConnection();
@@ -31,86 +31,86 @@ try (Connection connection = dataSource.getConnection();
 
     try (ResultSet rs = ps.executeQuery()) {
         if (rs.next()) {
-            // Đọc và ánh xạ dữ liệu khi resources còn mở.
+            // Read and map data while resources remain open.
         }
     }
 }
 ```
 
-Có ba mức tài nguyên cơ bản:
+There are multiple resource tiers:
 
-| Tài nguyên | Tạo từ đâu? | Thường phụ thuộc vào | Kết thúc |
+| Resource | Created From | Usually Depends On | Ends With |
 | --- | --- | --- | --- |
-| `Connection` | `DataSource.getConnection()` | Pool, session và DBMS | `close()`, thường trả connection về pool |
-| `Statement` / `PreparedStatement` | `Connection` | Connection và trạng thái SQL | `close()` |
-| `ResultSet` | `executeQuery()` hoặc API statement khác | Statement, cursor và đôi khi transaction | `close()` |
-| `InputStream`/`Reader` từ `ResultSet` | `getBinaryStream()`/`getCharacterStream()` | ResultSet/driver/cursor | `close()` trước khi ResultSet đóng |
-| `Blob`/`Clob`/`NClob` | `getBlob()`/`getClob()` | Driver, session, locator và đôi khi transaction | `free()` sau khi đọc xong |
-| `Array`/`SQLXML` | Getter JDBC tương ứng | Driver và các tài nguyên đi kèm | `free()` khi hết dùng |
+| `Connection` | `DataSource.getConnection()` | Pool, session, and DBMS | `close()`, usually returning handle to pool |
+| `Statement` / `PreparedStatement` | `Connection` | Connection and SQL state | `close()` |
+| `ResultSet` | `executeQuery()` or other statement APIs | Statement, cursor, and sometimes transaction | `close()` |
+| `InputStream`/`Reader` from `ResultSet` | `getBinaryStream()`/`getCharacterStream()` | ResultSet/driver/cursor | `close()` before ResultSet closes |
+| `Blob`/`Clob`/`NClob` | `getBlob()`/`getClob()` | Driver, session, locator, and sometimes transaction | `free()` after reading finishes |
+| `Array`/`SQLXML` | Corresponding JDBC getters | Driver and associated resources | `free()` when done |
 
-**Tài nguyên tầng dưới không thể được giả định sống độc lập với tầng tạo ra nó.** Đóng một `Statement` thông thường cũng đóng `ResultSet` hiện hành của nó. Đóng `Connection` làm các statement/result set thuộc connection không còn hợp lệ để tiếp tục sử dụng theo hợp đồng JDBC. Một result set cũng có thể bị đóng khi statement được thực thi lại hoặc điều kiện đóng khác xảy ra.
+**Lower-level resources cannot be assumed to outlive their parent resources.** Closing a `Statement` normally closes its active `ResultSet`. Closing a `Connection` invalidates statements and result sets derived from it under the JDBC contract. A result set may also close when its statement is re-executed or under other closing conditions.
 
-Với connection pool, `connection.close()` trên **logical connection** thường trả quyền sở hữu connection về pool. Điều đó **không** giữ cursor cũ hợp lệ để caller tiếp tục đọc: pool có thể reset transaction và cho request khác mượn session vật lý.
+With a connection pool, calling `connection.close()` on a **logical connection** returns ownership to the pool. It **does not** keep an old cursor alive for the caller to keep reading: the pool can reset the transaction and hand the physical session to another request.
 
 ```mermaid
 flowchart TD
     A["DataSource / connection pool"] --> B["Connection"]
     B --> C["PreparedStatement"]
     C --> D["ResultSet"]
-    D --> E["InputStream / Reader của cột"]
+    D --> E["Column InputStream / Reader"]
     D --> F["Blob / Clob locator"]
-    F --> G["Stream của locator"]
-    G --> H["Đọc xong, đóng stream"]
+    F --> G["Locator stream"]
+    G --> H["Finish reading, close stream"]
     E --> H
-    H --> I["Giải phóng locator nếu có"]
-    I --> J["Đóng ResultSet"]
-    J --> K["Đóng Statement"]
-    K --> L["Commit / rollback theo ownership"]
-    L --> M["Đóng / trả Connection"]
+    H --> I["Free locator if present"]
+    I --> J["Close ResultSet"]
+    J --> K["Close Statement"]
+    K --> L["Commit / rollback per ownership"]
+    L --> M["Close / return Connection"]
 ```
 
-Đây là **thứ tự thận trọng minh họa**: nếu repository dùng transaction tường minh, thường cần hoàn tất việc đọc và đóng cursor trước khi kết thúc transaction; cuối cùng đóng connection. Với truy vấn ngắn ở chế độ auto-commit, transaction boundary có thể do DBMS/driver quản lý khác nhau.
+This illustrates a **conservative cleanup order**: when using an explicit transaction, finish reading and close cursors before ending the transaction, and close the connection last. For short auto-commit queries, transaction boundaries may be handled differently by the DBMS/driver.
 
-### 1.1. Vì sao lỗi có thể không tái hiện trên máy phát triển?
+### 1.1. Why might the bug not show up on a developer machine?
 
-JDBC driver có nhiều chiến lược lấy kết quả:
+JDBC drivers employ different fetch strategies:
 
-- **Đệm toàn bộ:** có thể tải phần lớn dữ liệu trước khi trả quyền điều khiển cho Java.
-- **Server-side cursor/fetch từng nhóm:** đọc thêm hàng đòi connection, cursor hoặc transaction còn hoạt động.
-- **Streaming LOB:** khi đọc nội dung lớn, driver có thể tiếp tục giao tiếp với database sau lúc gọi getter.
-- **Đối tượng proxy:** biến Java chỉ giữ tham chiếu tới trạng thái bên trong driver, không phải bản sao độc lập.
+- **Full client buffering:** may pull most or all rows before returning control to Java.
+- **Server-side cursors / chunked fetching:** reading subsequent rows requires an active connection, cursor, or transaction.
+- **LOB streaming:** reading large contents may trigger ongoing round trips after the getter returns.
+- **Proxy objects:** the Java variable holds a handle to internal driver state, not an independent copy.
 
-Nếu một đoạn code trả `ResultSet` mà “vẫn chạy” sau khi đóng connection trong một cấu hình cụ thể, **đó không phải hợp đồng di động**. Đừng dựa vào hiện tượng này để thiết kế API.
+If returning a `ResultSet` after closing the connection "happens to work" under one local setting, **that is not a portable contract**. Never build an API around that behavior.
 
-## 2. Phản ví dụ: trả ResultSet rồi đóng tài nguyên
+## 2. Anti-pattern: returning a ResultSet and closing resources
 
-Mẫu sau là lỗi phổ biến:
+A common broken pattern:
 
 ```java
-// SAI: phương thức trả ResultSet nhưng đóng cả statement/connection.
+// WRONG: method returns ResultSet while closing statement and connection.
 public ResultSet findAll() throws SQLException {
     try (Connection c = dataSource.getConnection();
          PreparedStatement ps = c.prepareStatement(
              "SELECT id, name FROM customers ORDER BY id")) {
         return ps.executeQuery();
-    } // c và ps bị đóng trước khi caller gọi rs.next().
+    } // c and ps close before caller ever calls rs.next().
 }
 ```
 
-Caller nhận đối tượng `ResultSet` nhưng không sở hữu những tài nguyên mà nó cần.
+The caller receives a `ResultSet` without owning the resources backing it.
 
 ```java
 try (ResultSet rs = repository.findAll()) {
-    while (rs.next()) { // Có thể ném SQLException: ResultSet closed.
+    while (rs.next()) { // May throw SQLException: ResultSet closed.
         System.out.println(rs.getString("name"));
     }
 }
 ```
 
-**Đảo lại và không đóng connection trong repository cũng không phải lời giải tốt:**
+**Skipping cleanup inside the repository is also not a good fix:**
 
 ```java
-// CŨNG SAI: không rõ ai chịu trách nhiệm đóng các tài nguyên.
+// ALSO WRONG: unclear who is responsible for closing resources.
 public ResultSet findAllUnsafe() throws SQLException {
     Connection c = dataSource.getConnection();
     PreparedStatement ps = c.prepareStatement(
@@ -119,19 +119,19 @@ public ResultSet findAllUnsafe() throws SQLException {
 }
 ```
 
-Đoạn thứ hai che mất cả `Connection` lẫn `PreparedStatement` khỏi caller. Caller chỉ biết đóng `ResultSet`, vì vậy connection có thể vẫn bị mượn khỏi pool. Nếu nhiều request gọi phương thức này, service dễ gặp **pool exhaustion**.
+This second version hides both `Connection` and `PreparedStatement` from the caller. The caller only knows to close `ResultSet`, so connections remain checked out of the pool. Under repeated requests, the service risks **pool exhaustion**.
 
-### 2.1. Quy tắc quyền sở hữu
+### 2.1. The ownership rule
 
-> **Ai tạo hoặc mượn tài nguyên thường phải biết ai sẽ đóng nó, đóng vào thời điểm nào và xử lý ra sao khi có exception.**
+> **Whoever creates or borrows a resource must know who closes it, when it closes, and how exceptions are handled.**
 
-Trong ứng dụng thông thường, cách đơn giản nhất là **repository mở và đóng JDBC resources, chỉ trả dữ liệu nghiệp vụ đã tách rời**. Nếu kiến trúc cố ý trả một resource sống, phải có hợp đồng ownership tường minh, một wrapper quản lý đầy đủ tài nguyên và cơ chế gọi `close()` bắt buộc; đây là lựa chọn nâng cao, cần tránh với API công khai không có vòng đời xác định.
+In standard applications, the cleanest approach is **having the repository open and close JDBC resources, returning only detached business data**. If an architecture deliberately returns a live resource, it requires an explicit ownership contract, a wrapper managing all underlying resources, and mandatory `close()` discipline—an advanced choice to avoid in general-purpose APIs without bounded lifecycles.
 
-## 3. Thiết kế ưu tiên: ánh xạ ResultSet thành DTO độc lập
+## 3. Preferred design: map ResultSet into independent DTOs
 
-Với truy vấn trả một hàng hoặc một số lượng hàng vừa phải, repository nên chuyển dữ liệu sang **record/DTO** trước khi đóng connection.
+For queries returning one row or a modest number of rows, the repository should convert rows into **records/DTOs** before closing the connection.
 
-Giả sử schema:
+Assume this schema:
 
 ```sql
 CREATE TABLE customers (
@@ -142,9 +142,9 @@ CREATE TABLE customers (
 );
 ```
 
-DDL chỉ mang tính minh họa; tên kiểu boolean và cú pháp tạo bảng có thể cần điều chỉnh cho DBMS cụ thể. Mã Java dưới đây dùng **Java 17+** để minh họa `record`.
+This DDL is illustrative; boolean types and table syntax may need adjustment for your DBMS. The Java code below uses **Java 17+** for `record`.
 
-### 3.1. Ví dụ hoàn chỉnh: Repository.findById
+### 3.1. Complete example: Repository.findById
 
 ```java
 import java.sql.Connection;
@@ -184,10 +184,10 @@ public final class CustomerRepository {
 
                 Customer customer = mapCustomer(rs);
 
-                // Khóa chính id đảm bảo một hàng theo schema.
+                // Primary key id guarantees one row per schema.
                 if (rs.next()) {
                     throw new SQLException(
-                        "Nhiều hàng cùng id, dữ liệu không hợp lệ"
+                        "Multiple rows for same id, invalid data"
                     );
                 }
                 return Optional.of(customer);
@@ -200,14 +200,14 @@ public final class CustomerRepository {
         return new Customer(
             rs.getLong("id"),
             rs.getString("display_name"),
-            rs.getString("email"), // Có thể là null nếu cột SQL NULL.
+            rs.getString("email"), // May be null if SQL column is NULL.
             rs.getBoolean("active")
         );
     }
 }
 ```
 
-`Customer` ở đây chỉ chứa `long`, `String` và `boolean`; không chứa `ResultSet`, `Blob`, `Array` hoặc đối tượng driver. Sau khi `findById()` trả về, caller có thể dùng DTO ngay cả khi connection đã được trả về pool.
+`Customer` here holds only `long`, `String`, and `boolean`; no `ResultSet`, `Blob`, `Array`, or driver objects. Once `findById()` returns, the caller can freely use the DTO even after the connection returns to the pool.
 
 ```java
 CustomerRepository repo = new CustomerRepository(dataSource);
@@ -216,35 +216,35 @@ CustomerRepository.Customer customer =
     repo.findById(101L).orElseThrow();
 
 System.out.println(customer.displayName());
-// Không cần giữ Connection/ResultSet đang mở.
+// No need to keep Connection/ResultSet open.
 ```
 
-Một `record` có thể vẫn chứa **tham chiếu tới đối tượng mutable** nếu field là `byte[]`, `List` hoặc đối tượng từ driver. Để trở thành DTO thực sự tách rời, phải bảo đảm tất cả trường đã được sao chép/chuyển đổi thích hợp. `record` **không tự động deep-copy**.
+A `record` can still hold **references to mutable objects** if a field is `byte[]`, `List`, or a driver object. To be genuinely detached, ensure every field is copied or converted properly; `record` **does not deep-copy automatically**.
 
-### 3.2. Quy tắc ánh xạ dữ liệu
+### 3.2. Data mapping guidelines
 
-| Kiểu ở database | Nên trả ra tầng service | Cần chú ý |
+| Database Type | Return to Service Layer | Watch Out For |
 | --- | --- | --- |
-| `VARCHAR`/`TEXT` nhỏ | `String` | SQL `NULL` thành Java `null`, theo contract |
-| `BIGINT` không null | `long` | Không nhầm khóa 0 với SQL NULL nếu schema cho phép null |
-| `BOOLEAN` không null | `boolean` | Với cột nullable, cần kiểm tra `wasNull()` hoặc kiểu wrapper |
-| `DECIMAL` | `BigDecimal` | Scale/precision, dữ liệu trả về không phụ thuộc cursor |
-| `DATE`/`TIMESTAMP` | `LocalDate`/`LocalDateTime`/`Instant` theo ngữ nghĩa | Vấn đề timezone và driver hỗ trợ `getObject(..., Class)` |
-| `BLOB` nhỏ | `byte[]` đã có giới hạn/kích thước hợp lệ | Không tải toàn bộ BLOB lớn vào heap |
-| `BLOB` lớn | Đích độc lập (tệp/kho đối tượng) hoặc API copy | Không giữ `Blob`/stream JDBC trong DTO |
-| SQL `ARRAY`/`STRUCT` | Java collection/value object độc lập | Không trả locator/kiểu driver khi chưa chuyển đổi/giải phóng |
+| Small `VARCHAR`/`TEXT` | `String` | SQL `NULL` becomes Java `null`, per contract |
+| Non-null `BIGINT` | `long` | Do not confuse key 0 with SQL NULL if schema allows nulls |
+| Non-null `BOOLEAN` | `boolean` | For nullable columns, check `wasNull()` or use wrapper types |
+| `DECIMAL` | `BigDecimal` | Scale/precision; returned value is cursor-independent |
+| `DATE`/`TIMESTAMP` | `LocalDate`/`LocalDateTime`/`Instant` by semantics | Timezones and driver support for `getObject(..., Class)` |
+| Small `BLOB` | Size-bounded `byte[]` | Do not load huge BLOBs into heap |
+| Large `BLOB` | Independent target (file/object store) or copy API | Never store `Blob`/JDBC stream in a DTO |
+| SQL `ARRAY`/`STRUCT` | Independent Java collection/value object | Never return driver locators/types without converting and freeing |
 
-Đặc biệt với `ResultSet.getObject()`, **giá trị trả về chưa chắc là DTO độc lập**: cột SQL `ARRAY` có thể trả `java.sql.Array` cần `free()`, còn `BLOB` có thể trả `Blob` phụ thuộc transaction. Không đưa trực tiếp `Object` chưa kiểm tra vào DTO rồi đóng connection.
+Especially with `ResultSet.getObject()`, **the returned object is not guaranteed to be a detached DTO**: a SQL `ARRAY` column may yield a `java.sql.Array` requiring `free()`, and a `BLOB` may yield a transaction-bound `Blob`. Never place an uninspected `Object` straight into a DTO and close the connection.
 
-## 4. Đọc nhiều hàng: List<T> có giới hạn
+## 4. Reading multiple rows: bounded `List<T>`
 
-Nếu kết quả nhỏ và được giới hạn rõ, có thể trả một danh sách DTO:
+When results are small and explicitly bounded, return a list of DTOs:
 
 ```java
 public List<CustomerRepository.Customer> findRecent(
         DataSource ds, int limit) throws SQLException {
     if (limit < 1 || limit > 500) {
-        throw new IllegalArgumentException("limit phải trong [1, 500]");
+        throw new IllegalArgumentException("limit must be in [1, 500]");
     }
 
     String sql = """
@@ -276,29 +276,29 @@ public List<CustomerRepository.Customer> findRecent(
 }
 ```
 
-Đây là ví dụ **bên trong lớp đã import `java.sql.*`, `java.util.List`, `java.util.ArrayList`, `javax.sql.DataSource`**. Truy vấn dùng `LIMIT`, là cú pháp của nhiều DBMS nhưng **không chung cho mọi hệ quản trị**; có thể cần `FETCH FIRST` hoặc cú pháp vendor tương ứng. Đoạn mã không mở connection sau khi trả về.
+This snippet lives **inside a class importing `java.sql.*`, `java.util.List`, `java.util.ArrayList`, and `javax.sql.DataSource`**. The query uses `LIMIT`, supported by many DBMSs though **not universal across all engines**; you may need `FETCH FIRST` or vendor syntax. No connection remains open upon return.
 
-`List.copyOf(result)` tạo một danh sách không thể sửa cấu trúc qua API thông thường; các `Customer` trong danh sách là record bất biến theo các kiểu field đang dùng. Hãy nhớ rằng một danh sách không thể sửa **không** đồng nghĩa deep immutability nếu các phần tử vẫn chứa đối tượng mutable.
+`List.copyOf(result)` produces a structurally unmodifiable list; `Customer` elements are immutable records given their field types. Remember an unmodifiable list **does not** mean deep immutability if elements contain mutable fields.
 
-**Không dùng cách này với hàng triệu hàng:** toàn bộ DTO được giữ trong heap đến khi method trả về. Một `List` tách rời tài nguyên JDBC vẫn có thể gây OOM nếu không giới hạn số bản ghi và kích thước trường. Khi dữ liệu lớn, hãy dùng callback trong scope hoặc phân trang.
+**Never use this pattern for millions of rows:** every DTO stays on the heap until the method returns. Even a detached `List` causes OOM if row counts and field sizes are unbounded. For large datasets, use in-scope callbacks or pagination.
 
-### 4.1. Hợp đồng của danh sách trả về
+### 4.1. Contract of the returned list
 
-Khi thiết kế API, nên ghi rõ:
+When designing the API, document clearly:
 
-- Danh sách có thể rỗng khi không có hàng.
-- Tất cả phần tử đều là dữ liệu đã ánh xạ, không cần connection.
-- Thứ tự chỉ được đảm bảo nếu SQL có `ORDER BY` xác định.
-- Giới hạn số hàng và tổng kích thước dữ liệu.
-- Giá trị `NULL` được biểu diễn như thế nào.
-- Dữ liệu đã đọc là một bản chụp theo ngữ nghĩa truy vấn/transaction, không tự cập nhật khi DBMS thay đổi.
+- The list may be empty when no rows match.
+- Every element is mapped data requiring no connection.
+- Ordering is guaranteed only when SQL specifies a deterministic `ORDER BY`.
+- Bounds on row counts and total data size.
+- How `NULL` values are represented.
+- Returned data is a point-in-time read per query/transaction semantics and does not auto-refresh when the DBMS changes.
 
-## 5. Trả Stream<T> từ một ResultSet đang đóng: lỗi tinh vi hơn
+## 5. Returning `Stream<T>` from a closing ResultSet: a subtler bug
 
-Java `Stream<T>` thường tính toán **lười (*lazy*)**. Repository có thể trông rất tự nhiên nếu chuyển `ResultSet` thành iterator rồi trả Stream:
+Java's `Stream<T>` is typically **lazy**. It can look natural for a repository to adapt a `ResultSet` into an iterator and return a `Stream`:
 
 ```java
-// Phản ví dụ minh họa: tạo stream lười phụ thuộc ResultSet.
+// Illustrative anti-pattern: lazy stream backed by ResultSet.
 public Stream<Customer> streamCustomersUnsafe() throws SQLException {
     try (Connection c = dataSource.getConnection();
          PreparedStatement ps = c.prepareStatement(
@@ -306,33 +306,33 @@ public Stream<Customer> streamCustomersUnsafe() throws SQLException {
          ResultSet rs = ps.executeQuery()) {
 
         return someLazyStreamOver(rs);
-        // Các resources bị đóng khi method trả về.
+        // Resources close as soon as method returns.
     }
 }
 ```
 
-`someLazyStreamOver(rs)` là hàm **giả định**, nhằm cho thấy lỗi vòng đời, không phải API JDBC có sẵn. Caller chỉ bắt đầu đọc hàng khi gọi terminal operation:
+`someLazyStreamOver(rs)` is a **hypothetical helper** showing the lifecycle flaw, not a built-in JDBC API. The caller only starts reading rows upon calling a terminal operation:
 
 ```java
 Stream<Customer> stream = repo.streamCustomersUnsafe();
-List<Customer> all = stream.toList(); // JDBC resources đã đóng.
+List<Customer> all = stream.toList(); // JDBC resources already closed.
 ```
 
-Ngược lại, nếu repository **không đóng** resources mà trả một Stream lười, caller phải đóng Stream để giải phóng tất cả connection/statement/result set. Nhưng:
+Conversely, if the repository **skips closing** resources and returns a lazy Stream, the caller must close the Stream to free connection/statement/result set. Yet:
 
-- Terminal operation như `toList()`, `forEach()` **không tự động gọi `Stream.close()`**.
-- Caller có thể bỏ dở stream, không gọi `close()` hoặc lưu stream vào cache.
-- `stream.parallel()` có thể làm truy cập đồng thời một `ResultSet` không được thiết kế thread-safe.
-- Nếu mapping bị lỗi giữa stream, cần bảo đảm cleanup vẫn xảy ra.
-- Transaction/cursor có thể bị giữ suốt thời gian stream không được tiêu thụ.
+- Terminal operations like `toList()` and `forEach()` **do not automatically call `Stream.close()`**.
+- Callers may short-circuit, forget `close()`, or cache the stream.
+- `stream.parallel()` can concurrently access a `ResultSet` that is not thread-safe.
+- Mid-stream mapping errors still require guaranteed cleanup.
+- Transactions and cursors stay held for as long as the stream remains unconsumed.
 
-**Tránh trả `Stream<T>` phụ thuộc trực tiếp JDBC làm giao diện repository mặc định.** Nếu muốn dùng Stream API, hãy trả stream từ dữ liệu **đã được materialize có giới hạn**, ví dụ `findRecent(100).stream()`; hoặc xây wrapper `AutoCloseable` có ownership rõ ràng và kiểm thử kỹ.
+**Avoid returning a live JDBC-backed `Stream<T>` as your default repository API.** If you want the Stream API, stream over **bounded materialized data** like `findRecent(100).stream()`, or build an `AutoCloseable` wrapper with explicit ownership and thorough tests.
 
-## 6. Thay thế cho Stream lười: callback chạy trong phạm vi tài nguyên
+## 6. Alternative to lazy Streams: callbacks executed inside resource scope
 
-Với kết quả lớn nhưng muốn xử lý từng hàng, Repository có thể nhận một **consumer callback** và gọi callback **ngay khi `ResultSet` còn mở**, thay vì trả `ResultSet` ra ngoài.
+For large datasets processed row by row, the Repository can accept a **consumer callback** and invoke it **while the `ResultSet` remains open**, instead of returning the `ResultSet`.
 
-### 6.1. Ví dụ hoàn chỉnh: duyệt từng DTO
+### 6.1. Complete example: iterating DTOs
 
 ```java
 import java.io.IOException;
@@ -374,7 +374,7 @@ public final class CustomerScanner {
                  ResultSet.TYPE_FORWARD_ONLY,
                  ResultSet.CONCUR_READ_ONLY)) {
             ps.setBoolean(1, true);
-            ps.setFetchSize(200); // Hint, không phải giới hạn heap cứng.
+            ps.setFetchSize(200); // Hint, not a hard heap limit.
 
             long count = 0;
             try (ResultSet rs = ps.executeQuery()) {
@@ -395,7 +395,7 @@ public final class CustomerScanner {
 }
 ```
 
-Cách gọi:
+Usage:
 
 ```java
 CustomerScanner scanner = new CustomerScanner(dataSource);
@@ -405,41 +405,41 @@ long scanned = scanner.scanActive(row -> {
 });
 ```
 
-Ưu điểm:
+Benefits:
 
-1. `ResultSet` không rời phạm vi sở hữu của repository.
-2. Callback chỉ nhận `CustomerRow` đã ánh xạ, không nhận driver resource.
-3. `try-with-resources` đóng `ResultSet`, `PreparedStatement` và `Connection` ngay khi quét xong **hoặc khi callback ném exception**.
-4. Callback khai báo có thể ném `IOException`/`SQLException`, nên repository không phải biến mọi lỗi thành `RuntimeException`.
-5. `setFetchSize(200)` có thể hỗ trợ tối ưu đọc từng nhóm nếu driver/cấu hình cho phép; vẫn cần đo thực tế.
+1. `ResultSet` never leaves the repository's ownership scope.
+2. Callback receives only a mapped `CustomerRow`, never driver resources.
+3. `try-with-resources` closes `ResultSet`, `PreparedStatement`, and `Connection` immediately when scanning completes **or if the callback throws**.
+4. The callback declares `IOException`/`SQLException`, avoiding wrapping every error into `RuntimeException`.
+5. `setFetchSize(200)` can enable chunked fetching when supported by driver/config; verify with real measurements.
 
-**Giới hạn quan trọng:** callback thực thi **trong lúc connection đang được mượn**. Nếu callback chậm (gọi HTTP, ghi object storage, chờ người dùng, nén nhiều giây), connection cũng bị giữ lâu tương ứng. Đừng dùng callback để giữ tham chiếu tới `ResultSet` hoặc mở công việc bất đồng bộ rồi trả về trước khi việc đó dùng xong các tài nguyên JDBC.
+**Important caveat:** the callback runs **while the connection is checked out**. If the callback is slow (HTTP calls, object-storage writes, waiting on users, multi-second compression), the connection stays held just as long. Never use the callback to capture `ResultSet` references or spawn async tasks that outlive the JDBC resources.
 
-### 6.2. Hợp đồng của callback
+### 6.2. Callback contract
 
-| Quy tắc | Ý nghĩa |
+| Rule | Meaning |
 | --- | --- |
-| Callback chạy **đồng bộ** với vòng lặp `rs.next()` | Repository kiểm soát vòng đời connection |
-| Callback nhận DTO độc lập | Không có getter JDBC dùng sau khi đóng ResultSet |
-| Callback ném exception thì scan dừng | Tài nguyên đóng bằng try-with-resources |
-| Callback không được giữ connection ra ngoài | Transaction và pool ownership không bị trôi qua tầng khác |
-| Không có thao tác tự động commit dữ liệu đích | Nếu callback gửi dữ liệu sang broker/file, cần kiểm tra mức độ hoàn tất |
-| Không chạy callback song song trên cùng ResultSet | Tránh sử dụng cursor đa luồng không an toàn |
+| Callback runs **synchronously** with `rs.next()` loop | Repository retains control over connection lifetime |
+| Callback receives detached DTOs | No JDBC getters called after ResultSet closes |
+| Exception from callback aborts scan | Resources close via `try-with-resources` |
+| Callback must not leak connection outward | Transaction and pool ownership stay cleanly bounded |
+| No automatic rollback/commit on external sinks | If callback pushes to a broker/file, handle completion status |
+| Never run callbacks in parallel over one ResultSet | Prevents unsafe multi-threaded cursor access |
 
-Callback có thể thu thập DTO vào một danh sách, nhưng khi đó **chính caller** phải bảo đảm số phần tử được giữ không vượt ngân sách bộ nhớ. Repository chỉ tránh rò rỉ JDBC resources, không tự động giải quyết mọi vấn đề backpressure.
+A callback can collect DTOs into a list, in which case **the caller** is responsible for ensuring total items stay within memory budgets. The repository prevents JDBC resource leaks, not unbounded caller buffering.
 
-## 7. ResultSet.getBinaryStream và getCharacterStream cũng phụ thuộc vòng đời
+## 7. `ResultSet.getBinaryStream` and `getCharacterStream` are lifecycle-bound too
 
-Với dữ liệu nhị phân hoặc ký tự lớn, `ResultSet` có các getter:
+For large binary or character columns, `ResultSet` provides:
 
 - `getBinaryStream(column)` → `InputStream`.
 - `getCharacterStream(column)` → `Reader`.
-- `getBlob(column)` / `getClob(column)` → đối tượng LOB, có thể là locator.
+- `getBlob(column)` / `getClob(column)` → LOB objects, potentially locators.
 
-Phản ví dụ:
+Anti-pattern:
 
 ```java
-// SAI: trả InputStream đã tách khỏi scope ResultSet/Connection.
+// WRONG: returns InputStream detached from ResultSet/Connection scope.
 public InputStream openDocumentUnsafe(long id) throws SQLException {
     try (Connection c = dataSource.getConnection();
          PreparedStatement ps = c.prepareStatement(
@@ -455,14 +455,14 @@ public InputStream openDocumentUnsafe(long id) throws SQLException {
 }
 ```
 
-Với stream này, caller chỉ bắt đầu `read()` sau khi `ResultSet` và `Connection` đã đóng. Nếu driver cần lấy byte tiếp từ DBMS, việc đọc sẽ thất bại. **Một `InputStream` không mặc nhiên là một bản sao độc lập** chỉ vì nó có API Java I/O.
+With this stream, the caller begins `read()` after `ResultSet` and `Connection` are closed. If the driver needs to fetch subsequent bytes from the DBMS, reading fails. **An `InputStream` is not automatically an independent copy** just because it uses standard Java I/O types.
 
-### 7.1. Thứ tự getter quan trọng
+### 7.1. Getter ordering matters
 
-Theo hợp đồng `ResultSet`, các stream lấy trực tiếp qua getter có thể bị **đóng ngầm khi gọi một getter khác trên cùng ResultSet** hoặc khi di chuyển con trỏ. Vì vậy:
+Per the `ResultSet` contract, streams obtained directly via getters may be **implicitly closed when another getter is invoked on the same ResultSet** or when the cursor moves. Therefore:
 
 ```java
-// Nên lấy metadata trước khi mở stream của cột LOB.
+// Read metadata before opening the LOB column stream.
 long documentId = rs.getLong("document_id");
 String filename = rs.getString("filename");
 
@@ -476,24 +476,24 @@ try (InputStream content = rs.getBinaryStream("content")) {
     }
 }
 
-// Chỉ rs.next() sau khi stream được tiêu thụ và đóng.
+// Call rs.next() only after the stream is consumed and closed.
 ```
 
-Đây là **đoạn trong scope đã có `ResultSet rs` và `OutputStream output`**. Không đóng output vì nó do caller cấp. Nếu `content IS NULL`, getter trả `null`; chính sách xử lý phải theo hợp đồng nghiệp vụ, không đồng nhất `NULL` với tệp rỗng.
+This snippet assumes **an active scope with `ResultSet rs` and `OutputStream output`**. Do not close `output` because the caller owns it. If `content IS NULL`, the getter returns `null`; handle it per business policy rather than equating `NULL` with an empty file.
 
-## 8. Ví dụ chuẩn: sao chép BLOB khi Connection còn mở
+## 8. Proper pattern: copy BLOBs while the Connection stays open
 
-Thay vì trả `InputStream` ra ngoài, Repository có thể có API:
+Instead of returning an `InputStream`, a Repository can expose:
 
 ```text
-copyDocumentTo(documentId, OutputStream output) -> số byte đã sao chép
+copyDocumentTo(documentId, OutputStream output) -> bytes copied
 ```
 
-Phương thức này **không trả stream JDBC**. Nó sở hữu connection và sao chép nội dung vào một đích do caller quản lý.
+This method **never returns a JDBC stream**. It owns the connection and streams content into a caller-managed destination.
 
-### 8.1. Code Java đầy đủ
+### 8.1. Complete Java code
 
-Giả sử bảng `documents(document_id BIGINT PRIMARY KEY, filename VARCHAR(...), content BLOB)`; kiểu `BLOB` cần được điều chỉnh theo DBMS. Ví dụ dưới đây dùng `Blob` và một wrapper `AutoCloseable` để gọi `free()` **sau khi stream đã đóng**.
+Assume table `documents(document_id BIGINT PRIMARY KEY, filename VARCHAR(...), content BLOB)`; adjust `BLOB` type per DBMS. The example uses `Blob` and an `AutoCloseable` lease wrapper so `free()` runs **after the stream closes**.
 
 ```java
 import java.io.IOException;
@@ -533,19 +533,19 @@ public final class DocumentRepository {
             try (ResultSet rs = ps.executeQuery()) {
                 if (!rs.next()) {
                     throw new SQLException(
-                        "Không tìm thấy documentId=" + documentId
+                        "Document not found documentId=" + documentId
                     );
                 }
 
                 Blob blob = rs.getBlob("content");
                 if (blob == null) {
                     throw new SQLException(
-                        "Nội dung tài liệu là SQL NULL"
+                        "Document content is SQL NULL"
                     );
                 }
 
-                // Tài nguyên được đóng ngược thứ tự khai báo:
-                // InputStream trước, BlobLease (free) sau.
+                // Resources close in reverse declaration order:
+                // InputStream first, BlobLease (free) second.
                 try (BlobLease lease = new BlobLease(blob);
                      InputStream source = blob.getBinaryStream()) {
 
@@ -578,15 +578,15 @@ public final class DocumentRepository {
 }
 ```
 
-Nếu `destination.write(...)` ném `IOException`, `try-with-resources` vẫn cố đóng stream, gọi `blob.free()`, đóng `ResultSet`, statement và connection. Nếu cleanup cũng lỗi, Java giữ lỗi chính và thêm lỗi cleanup vào `getSuppressed()`.
+If `destination.write(...)` throws `IOException`, `try-with-resources` still closes the stream, calls `blob.free()`, and closes `ResultSet`, statement, and connection. If cleanup also fails, Java preserves the primary exception and records cleanup errors in `getSuppressed()`.
 
-**Đừng gọi `destination.close()` trong repository** khi caller sở hữu output. Caller có thể muốn ghi thêm checksum/trailer hoặc thực hiện publish một tệp sau khi sao chép. Hợp đồng nên ghi rõ ai đóng output, ai xử lý dữ liệu dở dang.
+**Never call `destination.close()` inside the repository** when the caller owns the output. The caller might write a checksum/trailer or publish the file afterward. Document clearly who closes the output and who handles partial writes.
 
-**Lưu ý:** `Blob` có thể phụ thuộc transaction. Một số DBMS/driver yêu cầu transaction tường minh còn mở khi đọc locator. Ví dụ dùng auto-commit theo cấu hình connection; để chạy với DBMS có locator scoped theo transaction, bạn phải đặt giao dịch đọc phù hợp và chỉ `commit()/rollback()` **sau khi stream và locator đã giải phóng**, đồng thời giữ đúng ownership của tầng gọi.
+**Note:** `Blob` can depend on transactions. Some DBMSs/drivers require an explicit open transaction while reading locators. This example uses the connection's configured auto-commit; for DBMSs with transaction-scoped locators, wrap the read in an appropriate transaction and call `commit()/rollback()` **only after both stream and locator are released**, respecting caller ownership.
 
-### 8.2. CLOB và NClob
+### 8.2. CLOB and NClob
 
-Với `Clob`, ý tưởng tương tự:
+For `Clob`, the pattern is analogous:
 
 ```java
 java.sql.Clob clob = rs.getClob("text_content");
@@ -607,15 +607,15 @@ if (clob != null) {
 }
 ```
 
-Đoạn này giả định `rs` và `writer` đã tồn tại trong scope hợp lệ; `writer` do caller sở hữu. Với `NClob`, có thể dùng `rs.getNClob()` nếu driver/DBMS hỗ trợ và giải phóng tương tự.
+This assumes `rs` and `writer` exist in a valid scope; `writer` is caller-owned. For `NClob`, use `rs.getNClob()` when supported by driver/DBMS and free it similarly.
 
-**Không dùng `getBytes()` hoặc `getSubString()` để tải nguyên một LOB nhiều gigabyte** vào một mảng/chuỗi duy nhất. Đọc theo khối giúp giới hạn bộ đệm **của ứng dụng**, dù driver vẫn có thể tự buffer thêm tùy cách triển khai.
+**Never call `getBytes()` or `getSubString()` to load a multi-gigabyte LOB** into a single array or string. Chunked reading bounds **application** buffer memory, though drivers may still buffer internally depending on implementation.
 
-## 9. Nếu cần trả dữ liệu để dùng sau: spool ra tài nguyên độc lập
+## 9. If data must be returned for later use: spool to an independent resource
 
-Không phải lúc nào caller cũng có `OutputStream` sẵn. Ví dụ controller muốn trả một tệp lớn trong callback bất đồng bộ; nếu repository trả JDBC stream rồi đóng connection ngay, callback có thể đọc từ stream đã hết hạn.
+Callers do not always have an `OutputStream` ready upfront. For instance, a controller may stream a large file inside an async callback; if the repository returns a JDBC stream and immediately closes the connection, the callback will read from an expired stream.
 
-Một lựa chọn là **spool sang tệp tạm** khi connection còn mở:
+One option is **spooling to a temporary file** while the connection is open:
 
 ```java
 import java.io.IOException;
@@ -645,45 +645,45 @@ public Path exportToTemporaryFile(long documentId)
 }
 ```
 
-Đây là ví dụ trong một lớp có trường `DocumentRepository documentRepository` được khởi tạo từ trước. Sau khi phương thức trả `Path`, **tệp thuộc sở hữu của caller**; caller phải xóa khi dùng xong và không công bố một đường dẫn tạm có thể bị người khác truy cập không kiểm soát.
+This snippet lives inside a class holding an initialized `DocumentRepository documentRepository`. Once the method returns `Path`, **the caller owns the file**; the caller must delete it when done and never expose temporary paths to unauthorized access.
 
-Cách làm này:
+This approach:
 
-- Sao chép toàn bộ nội dung **trước khi** đóng connection.
-- Cho phép truyền tệp tới HTTP client sau đó **mà không giữ connection JDBC**.
-- Chuyển chi phí từ việc giữ DB session lâu sang dung lượng đĩa/tệp tạm.
-- Cần quota, cleanup khi crash, quyền truy cập filesystem, chống path traversal và kiểm soát dữ liệu nhạy cảm.
+- Copies full content **before** closing the connection.
+- Lets HTTP responses stream to clients afterward **without holding a JDBC connection**.
+- Trades long DB session hold times for temporary disk/storage space.
+- Requires quotas, crash cleanup, filesystem permissions, path-traversal protection, and sensitive-data controls.
 
-Nếu không muốn spool lên ổ đĩa, có thể dùng object storage trung gian với xác thực và lifecycle policy phù hợp. Không nên chọn `ByteArrayOutputStream` cho mọi tệp lớn: kết quả cuối là `byte[]` trong heap, có thể gây OOM.
+Instead of local disk, you can spool to intermediate object storage with proper auth and lifecycle policies. Avoid `ByteArrayOutputStream` for arbitrarily large files: it materializes a `byte[]` on the heap and risks OOM.
 
-### 9.1. Stream HTTP bất đồng bộ: ai sở hữu thời điểm đóng?
+### 9.1. Async HTTP streaming: who owns closing time?
 
-Sai lầm thường gặp là:
+A frequent mistake:
 
 ```java
-// Mô tả lỗi: request handler đã trả về thì connection đóng,
-// nhưng framework mới bắt đầu consume InputStream ở callback sau.
+// Bug illustration: request handler returns and closes connection,
+// while framework consumes InputStream in a later async callback.
 InputStream body = repository.openDocumentUnsafe(id);
 return frameworkStreamResponse(body);
 ```
 
-`frameworkStreamResponse` là **hàm giả định**, không phải API JDBC. Nếu framework dùng cơ chế lazy/async, callback có thể chạy ở thread khác hoặc sau khi method tạo response kết thúc.
+`frameworkStreamResponse` is a **hypothetical function**, not a JDBC API. If the framework uses lazy/async streaming, consumption can run on another thread or after the handler method exits.
 
-Lựa chọn an toàn hơn:
+Safer options:
 
-1. Mọi thao tác đọc JDBC diễn ra trong callback **sở hữu đầy đủ connection/statement/result set** và có cleanup khi client hủy; hoặc
-2. Sao chép dữ liệu sang tệp/kho độc lập trước, rồi framework chỉ stream từ nguồn độc lập đó.
+1. Perform all JDBC reading inside a callback that **fully owns connection/statement/result set** and handles client cancellation cleanup; or
+2. Copy data to an independent file/store first, then let the framework stream from that detached source.
 
-Cách (1) có thể giữ connection dài bằng thời gian client tải file. Cách (2) dùng thêm storage nhưng trả connection sớm hơn. Hãy đo tải đồng thời và chọn theo yêu cầu nghiệp vụ.
+Option (1) keeps the connection occupied for the client download duration. Option (2) uses extra storage but frees the connection sooner. Measure concurrent load and choose per business needs.
 
-## 10. Phân trang thay vì trả một ResultSet sống cho hàng triệu bản ghi
+## 10. Paginate instead of returning a live ResultSet for millions of rows
 
-Khi truy vấn trả rất nhiều hàng, callback trực tiếp vẫn có nhược điểm: connection bị giữ cho đến khi consumer xử lý hết. **Phân trang** cho phép repository trả một page DTO độc lập rồi đóng JDBC resources.
+When queries return huge row counts, direct callbacks still have a drawback: the connection stays held until the consumer processes every row. **Pagination** lets the repository return a detached page DTO and immediately close JDBC resources.
 
-Ví dụ SQL keyset theo khóa tăng ổn định:
+Keyset SQL example over a stable ascending key:
 
 ```sql
--- Cú pháp LIMIT của một số DBMS; cần điều chỉnh theo DBMS thật.
+-- LIMIT syntax for certain DBMSs; adjust per target DBMS.
 SELECT id, display_name, email, active
   FROM customers
  WHERE id > ?
@@ -691,7 +691,7 @@ SELECT id, display_name, email, active
  LIMIT ?;
 ```
 
-### 10.1. Ví dụ Java: repository trả page DTO
+### 10.1. Java example: repository returning a page DTO
 
 ```java
 public List<CustomerRepository.Customer> pageAfter(
@@ -700,7 +700,7 @@ public List<CustomerRepository.Customer> pageAfter(
 
     if (pageSize < 1 || pageSize > 500) {
         throw new IllegalArgumentException(
-            "pageSize phải trong [1, 500]"
+            "pageSize must be in [1, 500]"
         );
     }
 
@@ -736,9 +736,9 @@ public List<CustomerRepository.Customer> pageAfter(
 }
 ```
 
-Đoạn ví dụ nằm trong lớp có import `java.sql.*`, `java.util.List`, `java.util.ArrayList` và `javax.sql.DataSource`. Hàm trả một danh sách dữ liệu **đã tách rời**; caller dùng bao lâu tùy ý mà không giữ connection.
+This snippet assumes imports for `java.sql.*`, `java.util.List`, `java.util.ArrayList`, and `javax.sql.DataSource`. It returns a **detached** list; callers can process it as slowly as needed without holding any connection.
 
-Consumer thực hiện:
+Consumer loop:
 
 ```java
 long cursor = 0L;
@@ -750,27 +750,27 @@ while (true) {
         break;
     }
 
-    processPage(page); // Chậm cũng không giữ Connection.
+    processPage(page); // Slow processing holds no Connection.
     cursor = page.get(page.size() - 1).id();
 }
 ```
 
-`processPage` là hàm nghiệp vụ do ứng dụng định nghĩa. **Chỉ lấy trang tiếp theo khi consumer hoàn thành trang trước** là một dạng backpressure trực tiếp, không cần queue vô hạn.
+`processPage` is an application business method. **Fetching the next page only after the consumer finishes the prior page** provides natural backpressure without unbounded queues.
 
-Các điều kiện quan trọng:
+Important conditions:
 
-- `id` được giả định dương, duy nhất và không thay đổi. Nếu khóa sắp xếp gồm nhiều trường hoặc có giá trị `NULL`, cần thiết kế điều kiện keyset phù hợp.
-- SQL `ORDER BY` là bắt buộc để tiến trang ổn định.
-- Các trang truy vấn khác thời điểm **không mặc nhiên thuộc một snapshot nhất quán**; dữ liệu có thể bị thêm/sửa/xóa giữa các lần lấy trang.
-- `pageSize` giới hạn số hàng, **không giới hạn byte**; một cột LOB lớn cần chính sách riêng.
-- Nếu consumer chỉ enqueue page vào queue không giới hạn rồi trả về ngay, backpressure cuối-cuối bị mất.
-- Nếu phải đảm bảo xử lý đúng-một-lần sau crash, checkpoint phải gắn với **xác nhận hoàn tất ở đích**, không chỉ ID cuối đã đọc.
+- `id` is assumed positive, unique, and immutable. Multi-column or nullable sort keys require tailored keyset predicates.
+- SQL `ORDER BY` is mandatory for deterministic page progression.
+- Pages queried at different times **do not automatically form a single consistent snapshot**; concurrent inserts/updates/deletes can happen between pages.
+- `pageSize` bounds row count, **not byte size**; large LOB columns need separate limits.
+- If the consumer just enqueues pages into an unbounded queue and returns immediately, end-to-end backpressure disappears.
+- When crash-safe exactly-once processing is required, checkpoints must tie to **confirmed sink completion**, not merely the last read ID.
 
-## 11. Quyền sở hữu Connection khi service đang điều phối transaction
+## 11. Connection ownership when the service coordinates transactions
 
-Có hai mô hình hợp lý nhưng không được trộn tùy tiện.
+Two sound patterns exist—never mix them arbitrarily.
 
-### Mô hình A — Repository tự lấy và đóng Connection
+### Pattern A — Repository acquires and closes its own Connection
 
 ```text
 service -> repository.findById(id)
@@ -778,13 +778,13 @@ service -> repository.findById(id)
              -> SELECT + map DTO
              -> ResultSet.close()
              -> PreparedStatement.close()
-             -> Connection.close()  [trả pool]
+             -> Connection.close()  [return to pool]
 service <- Customer record
 ```
 
-Phù hợp với truy vấn độc lập hoặc một thao tác có transaction boundary do repository quản lý.
+Fits standalone queries or single operations whose transaction boundary lives inside the repository.
 
-### Mô hình B — Service sở hữu transaction, truyền Connection vào DAO
+### Pattern B — Service owns the transaction and passes Connection to the DAO
 
 ```java
 public CustomerRepository.Customer loadInTransaction(
@@ -801,7 +801,7 @@ public CustomerRepository.Customer loadInTransaction(
 
         try (ResultSet rs = ps.executeQuery()) {
             if (!rs.next()) {
-                throw new SQLException("Không tìm thấy customer");
+                throw new SQLException("Customer not found");
             }
             return new CustomerRepository.Customer(
                 rs.getLong("id"),
@@ -811,19 +811,19 @@ public CustomerRepository.Customer loadInTransaction(
             );
         }
     }
-    // KHÔNG đóng connection: caller sở hữu connection này.
+    // DO NOT close connection: caller owns this connection.
 }
 ```
 
-Trong mô hình B, DAO chỉ đóng các `PreparedStatement`/`ResultSet` do mình tạo. Service chịu trách nhiệm `commit()`, `rollback()` và `close()` của connection. Cách này hữu ích khi nhiều DAO phải tham gia **một local transaction**.
+In Pattern B, the DAO closes only the `PreparedStatement`/`ResultSet` it created. The Service handles `commit()`, `rollback()`, and `close()` on the connection. This works well when multiple DAOs participate in **one local transaction**.
 
-### 11.1. Khung transaction
+### 11.1. Transaction skeleton
 
 ```java
 try (Connection c = dataSource.getConnection()) {
     c.setAutoCommit(false);
     try {
-        // Các DAO sử dụng cùng Connection c.
+        // DAOs share the same Connection c.
         updateAccount(c, accountId);
         insertAudit(c, accountId);
     } catch (SQLException | RuntimeException failure) {
@@ -835,36 +835,36 @@ try (Connection c = dataSource.getConnection()) {
         throw failure;
     }
 
-    // Lỗi ngay tại commit có thể mang trạng thái chưa xác định.
+    // Errors right at commit may leave commit status unknown.
     c.commit();
 }
 ```
 
-Đây là khung minh họa, giả định `updateAccount` và `insertAudit` được định nghĩa bởi ứng dụng. Nếu DAO tự gọi `connection.close()` hoặc `commit()` khi service đang dùng nó, transaction boundary sẽ bị phá vỡ.
+This illustrative skeleton assumes `updateAccount` and `insertAudit` are application methods. If a DAO calls `connection.close()` or `commit()` while the service is using it, the transaction boundary breaks.
 
-**Dù service sở hữu connection, DAO vẫn không nên trả `ResultSet`** nếu caller sẽ tiếp tục sau khi service đóng transaction. Tầng nào chịu trách nhiệm trả resource phải có lifecycle rõ ràng; cách an toàn vẫn là ánh xạ dữ liệu khi scope còn hợp lệ.
+**Even when the service owns the connection, DAOs still shouldn't return `ResultSet`** if callers continue using it after the service closes the transaction. Resource cleanup must have an explicit lifecycle; mapping within scope remains safest.
 
-### 11.2. Không dùng Connection như giá trị session dài hạn
+### 11.2. Never treat Connection as long-lived session state
 
-Một số cách làm bất lợi:
+Harmful practices:
 
-- Đặt `Connection` vào field singleton repository rồi nhiều request dùng chung.
-- Lưu `Connection` trong HTTP session hoặc DTO để gọi lại sau khi người dùng bấm nút.
-- Giữ `ResultSet` trong cache hoặc gửi qua thread khác để tiêu thụ dần.
-- Dùng một `Connection` cho nhiều virtual thread đọc/ghi đồng thời mà không có contract thread safety.
+- Storing `Connection` in a singleton repository field shared across requests.
+- Saving `Connection` in an HTTP session or DTO to reuse after a user clicks a button.
+- Caching a `ResultSet` or passing it to another thread for gradual consumption.
+- Sharing one `Connection` across concurrent virtual threads without a thread-safety contract.
 
-Những cách đó khiến trạng thái transaction, cursor và ownership rối rắm, đồng thời có thể làm pool bị giữ tài nguyên. Một transaction local không tự lan sang connection khác chỉ vì chúng được dùng trong cùng service hoặc cùng request.
+These practices tangle transaction state, cursors, and ownership while tying up pool handles. A local transaction never spans automatically to another connection merely because they share a service or request.
 
-## 12. Khi nào cần một wrapper cursor có AutoCloseable?
+## 12. When do you need an `AutoCloseable` cursor wrapper?
 
-Có trường hợp đặc biệt buộc phải xử lý một cursor sống qua nhiều phương thức, ví dụ một thư viện nội bộ thiết kế **resource scope** giống `Iterator` có thể đóng. Khi đó có thể trả **một wrapper sở hữu đồng thời**:
+Special cases—like an internal library offering a closeable `Iterator`-style **resource scope**—genuinely require passing a live cursor across methods. Then you can return **a single wrapper jointly owning**:
 
 - `Connection`,
 - `PreparedStatement`,
 - `ResultSet`,
-- cùng phương thức `close()` đóng tất cả theo thứ tự.
+- and a `close()` method closing all of them in order.
 
-Hợp đồng sẽ phải bắt caller sử dụng:
+The contract forces callers to write:
 
 ```java
 try (CloseableCursor<Customer> cursor = repository.openCursor()) {
@@ -874,109 +874,109 @@ try (CloseableCursor<Customer> cursor = repository.openCursor()) {
 }
 ```
 
-`CloseableCursor` ở đây là **kiểu giả định do thư viện ứng dụng tự thiết kế**, không phải interface sẵn có của JDBC/JDK. Để xây nó đúng cần xử lý rất nhiều chi tiết:
+`CloseableCursor` is a **hypothetical application/library type**, not a standard JDBC/JDK interface. Implementing it safely requires handling many edge cases:
 
-1. Nếu tạo statement thành công nhưng `executeQuery()` thất bại, phải đóng statement/connection ngay.
-2. Nếu ánh xạ một hàng lỗi ở giữa, vẫn phải đóng mọi resources.
-3. Nếu caller bỏ dở, `close()` phải idempotent hoặc có quy tắc rõ.
-4. Nếu nhiều lời gọi `close()` cùng lỗi, phải giữ đầy đủ suppressed exceptions.
-5. Không cho truy cập từ nhiều thread nếu driver/cursor không hỗ trợ.
-6. Không cho caller dùng sau `close()`; cần trạng thái đã đóng.
-7. Nếu cursor sống trong transaction, scope phải kết thúc transaction đúng cách.
-8. Phải có timeout, cancellation và leak detection; không chờ GC để trả pool.
-9. Nếu caller dùng Stream facade, `Stream.onClose(...)` là **cơ chế tùy chọn**, không thay thế việc caller thật sự gọi `close()`.
+1. If preparing succeeds but `executeQuery()` throws, immediately close statement and connection.
+2. If mapping a row throws midway, still close every resource.
+3. If the caller exits early, `close()` must be idempotent with clear semantics.
+4. If multiple `close()` calls fail, preserve all suppressed exceptions.
+5. Disallow concurrent access across threads unless driver/cursor supports it.
+6. Prevent usage after `close()` with explicit closed state checks.
+7. If the cursor runs inside a transaction, the scope must terminate the transaction properly.
+8. Include timeouts, cancellation, and leak detection; never rely on GC to return handles to the pool.
+9. When exposing a Stream facade, `Stream.onClose(...)` is **optional cleanup**, never a replacement for callers calling `close()`.
 
-Vì vậy, **callback hoặc phân trang thường ít rủi ro hơn** so với xuất một cursor sống qua API. Wrapper là trường hợp có chủ đích và cần test vòng đời, không phải lời giải mặc định cho việc repository đóng connection quá sớm.
+Therefore, **callbacks or pagination carry far less risk** than exposing a live cursor via an API. A wrapper is a deliberate specialized tool needing thorough lifecycle tests, not a default fix for premature connection closing.
 
-## 13. Hiệu năng và áp lực ngược: tránh đổi một lỗi thành lỗi khác
+## 13. Performance and backpressure: avoid trading one bug for another
 
-Việc **không trả `ResultSet` sống** không có nghĩa phải nạp toàn bộ kết quả vào RAM. Hãy chọn chiến lược theo dung lượng và tốc độ consumer.
+**Not returning a live `ResultSet`** does not mean loading everything into RAM. Match the API to data volume and consumer speed:
 
-| Quy mô và yêu cầu | Hướng API | Phạm vi giữ Connection | Chi phí chính |
+| Scale & Requirement | API Choice | Connection Hold Scope | Main Cost |
 | --- | --- | --- | --- |
-| Một hàng | `Optional<DTO>` | Vài câu SQL và mapping | Nhỏ, đơn giản |
-| Vài trăm hàng | `List<DTO>` có giới hạn | Trong lúc truy vấn và materialize | RAM theo số DTO |
-| Rất nhiều hàng, consumer nhanh | Callback `forEachRow(consumer)` | Trong suốt vòng lặp | Giữ connection lâu |
-| Rất nhiều hàng, consumer chậm | `pageAfter(cursor, n)` | Mỗi trang một lần mượn | Nhất quán giữa trang, nhiều round-trip |
-| LOB lớn | `copyTo(OutputStream)` hoặc spool | Trong lúc copy | I/O và thời gian giữ connection |
-| HTTP streaming bất đồng bộ | Tệp/kho độc lập hoặc callback có owner | Tùy thiết kế | Cleanup và hủy khi client ngắt |
-| Cursor cần kiểm soát giao dịch | Wrapper tài nguyên `AutoCloseable` nội bộ | Caller quyết định, phải đóng tường minh | Complexity/leak risk cao |
+| Single row | `Optional<DTO>` | A few SQL calls and mapping | Small, simple |
+| Few hundred rows | Bounded `List<DTO>` | Query and materialization | RAM proportional to DTO count |
+| Many rows, fast consumer | Callback `forEachRow(consumer)` | Throughout the loop | Long connection hold |
+| Many rows, slow consumer | `pageAfter(cursor, n)` | One borrow per page | Cross-page consistency, more round trips |
+| Large LOB | `copyTo(OutputStream)` or spool | During copy | I/O and connection hold duration |
+| Async HTTP streaming | Detached file/store or owned callback | Design-dependent | Cleanup and client-abort handling |
+| Cursor needing transaction control | Internal `AutoCloseable` wrapper | Caller-controlled, explicit close | High complexity and leak risk |
 
-### 13.1. Fetch size không thay ownership
+### 13.1. Fetch size does not change ownership
 
-`ps.setFetchSize(200)` chỉ đưa **gợi ý** cho JDBC driver về số hàng lấy mỗi lần; nó không thay đổi thực tế là `ResultSet` cần connection còn hợp lệ. Một số driver đòi cấu hình cursor hoặc transaction tường minh để thực sự fetch theo nhóm. Không dùng `fetchSize` để biện minh cho việc trả result set đã đóng.
+`ps.setFetchSize(200)` only gives the JDBC driver a **hint** on how many rows to fetch per trip; it does not remove `ResultSet`'s need for an active connection. Some drivers also require specific cursor or transaction settings to actually fetch in batches. Never cite `fetchSize` to justify returning a closed result set.
 
-### 13.2. Consumer chậm làm tăng thời gian giữ connection
+### 13.2. Slow consumers extend connection hold times
 
-Nếu `scanActive()` gọi callback ghi HTTP và client nhận rất chậm, một connection của pool sẽ bị giữ cho đến khi callback hoàn tất. Với 20 request đồng thời và pool chỉ có 10 connection, các request khác có thể phải chờ pool dù SQL đơn lẻ nhanh.
+If `scanActive()` invokes a callback writing to HTTP and the client reads slowly, a pooled connection remains pinned until the callback completes. With 20 concurrent requests and a pool size of 10, other requests stall waiting for connections even when individual SQL queries are fast.
 
-Giải pháp tùy ngữ cảnh:
+Context-dependent mitigations:
 
-- Giới hạn số export đang chạy đồng thời.
-- Tách phần truy vấn thành các page DTO độc lập.
-- Spool ra tệp/kho dữ liệu trung gian trước khi trả HTTP response.
-- Đặt timeout/chính sách hủy, bảo đảm resources được đóng khi callback ném lỗi.
-- Theo dõi connection acquisition wait, hold time, active/idle và database cursor count.
+- Cap concurrent exports.
+- Split reads into independent DTO pages.
+- Spool to an intermediate file or store before serving the HTTP response.
+- Set timeouts/cancellation policies ensuring resources close if callbacks fail.
+- Monitor connection borrow wait times, hold times, active/idle counts, and DB cursor counts.
 
-**Không tạo queue không giới hạn** để “giải phóng” repository nhanh hơn: producer có thể đọc nhanh rồi dồn DTO vào RAM. Nếu dùng producer–consumer, queue phải có dung lượng/byte budget hữu hạn và cơ chế backpressure thực sự.
+**Never introduce an unbounded queue** to "free" the repository faster: the producer can outpace the consumer and pile DTOs into RAM. If using producer–consumer queues, bound capacity/bytes and enforce genuine backpressure.
 
-## 14. Lỗi và hủy: tài nguyên phải đóng ngay cả khi đọc chưa hết
+## 14. Errors and cancellation: resources must close even on partial reads
 
-Một vòng đọc có thể thất bại ở:
+A read loop can fail at:
 
 - `executeQuery()`,
-- `rs.next()` sau vài nghìn hàng,
-- getter đọc một cột,
-- `InputStream.read()` của LOB,
-- `OutputStream.write()` tới HTTP/tệp,
-- callback chuyển DTO sang hệ thống khác,
+- `rs.next()` after thousands of rows,
+- reading a column getter,
+- LOB `InputStream.read()`,
+- `OutputStream.write()` to HTTP/file,
+- callback forwarding DTOs to another system,
 - `Connection.commit()/rollback()`,
-- cleanup `ResultSet.close()`/`blob.free()`/`Connection.close()`.
+- cleanup (`ResultSet.close()`/`blob.free()`/`Connection.close()`).
 
-Dùng `try-with-resources` cho những đối tượng `AutoCloseable` giúp JVM đóng tài nguyên **kể cả khi đang thoát do exception**. Khi cả tác vụ chính và cleanup cùng lỗi, ngoại lệ cleanup thường nằm trong `getSuppressed()` của ngoại lệ chính; cần giữ thông tin này cho chẩn đoán được kiểm soát.
+Using `try-with-resources` on `AutoCloseable` objects ensures the JVM closes resources **even when unwinding from an exception**. When both main work and cleanup fail, cleanup exceptions attach to `getSuppressed()` on the primary exception; preserve these safely for controlled diagnostics.
 
-### 14.1. Khi một consumer dừng sớm
+### 14.1. When a consumer stops early
 
-Một callback có thể dừng bằng cách ném exception có chủ đích, nhưng đừng lạm dụng exception để điều khiển luồng bình thường nếu có thể định nghĩa một API có tín hiệu tiếp tục/dừng rõ ràng. Dù dừng thế nào, repository phải đóng cursor và connection.
+A callback can intentionally throw to abort early, though avoid using exceptions for normal control flow when an API returning a continue/stop signal works cleanly. Either way, the repository must close the cursor and connection.
 
-Nếu cần kiểm soát hủy rất lâu:
+For long-running cancellations:
 
-- Thêm deadline và kiểm tra hủy ở những điểm phù hợp.
-- Xem xét `Statement.setQueryTimeout(...)`, cancellation và network timeout của driver.
-- Không mặc định `Thread.interrupt()` làm JDBC dừng tức thời trong mọi driver.
-- Không tự báo “transaction đã rollback” chỉ vì request bị hủy; phải kết thúc transaction theo contract và kiểm tra lỗi rollback.
-- Nếu data sink đã nhận một phần dữ liệu, rollback database **không thể thu hồi** byte đã gửi.
+- Check deadlines and cancellation flags at safe points.
+- Consider `Statement.setQueryTimeout(...)`, statement cancel, and driver network timeouts.
+- Do not assume `Thread.interrupt()` halts JDBC immediately across every driver.
+- Never report "transaction rolled back" merely because a request was canceled; terminate the transaction per contract and check rollback errors.
+- If a data sink already received partial bytes, DB rollback **cannot recall** bytes already written externally.
 
-### 14.2. Lỗi ở commit khác lỗi ở bước truy vấn
+### 14.2. Commit errors differ from query errors
 
-Nếu service thực hiện DML trong transaction rồi `commit()` ném lỗi mạng, database có thể đã commit dù Java không nhận được xác nhận. Không tự động chạy lại nghiệp vụ bằng request ID mới. Đối soát theo khóa nghiệp vụ/idempotency và chỉ retry theo quy tắc đã định.
+If a service performs DML inside a transaction and `commit()` throws a network error, the database may have committed without Java receiving confirmation. Never automatically rerun the operation with a new request ID. Reconcile using business/idempotency keys and retry only under defined rules.
 
-Lỗi vòng đời resource không nên làm ứng dụng “nuốt” mọi `SQLException` rồi trả danh sách rỗng: danh sách rỗng có nghĩa **không có dữ liệu**, không phải **không thể đọc dữ liệu**.
+Resource-lifecycle failures must never cause the app to swallow `SQLException` and return an empty list: an empty list means **no data**, not **unable to read data**.
 
-## 15. Kiểm thử để bắt lỗi trả ResultSet/stream đã đóng
+## 15. Testing to catch closed-ResultSet/stream bugs
 
-Không nên chỉ kiểm tra repository hoạt động khi connection còn mở ở môi trường development. Cần tích hợp DBMS/driver thực tế hoặc test double theo dõi tài nguyên.
+Do not just verify that the repository works while connections happen to stay open locally. Test with real DBMSs/drivers or resource-tracking test doubles.
 
-### 15.1. Ma trận kiểm thử cơ bản
+### 15.1. Basic test matrix
 
-| Test | Thao tác | Kỳ vọng |
+| Test | Action | Expected Result |
 | --- | --- | --- |
-| `findById` có hàng | Query rồi sử dụng DTO **sau** khi method kết thúc | DTO đọc được độc lập |
-| `findById` không có hàng | Query ID không tồn tại | `Optional.empty()`, không phải lỗi giả |
-| `findRecent` | Gọi query và duyệt List sau khi connection đóng | Không còn dependency JDBC |
-| `scanActive` đầy đủ | Callback xử lý toàn bộ hàng | Tài nguyên được đóng đúng |
-| Callback ném `IOException` ở hàng thứ hai | Quét dừng giữa chừng | ResultSet/Statement/Connection vẫn đóng |
-| Getter ném `SQLException` | Lỗi khi đang map hàng | Exception được truyền, cleanup đầy đủ |
-| `copyDocumentTo` thành công | Copy BLOB lớn sang output | Byte/checksum đúng, stream/Blob được đóng |
-| `copyDocumentTo` gặp lỗi output | `OutputStream.write()` ném lỗi | Không rò connection/locator |
-| BLOB SQL NULL | `rs.getBlob()` trả `null` | Xử lý theo contract, không `NullPointerException` |
-| Client hủy HTTP response | Consumer dừng sớm | Không còn connection bị mượn lâu vô hạn |
-| Test pool nhỏ | Chạy đồng thời nhiều request | Không pool exhaustion do resources bị bỏ quên |
-| Transaction do service sở hữu | DAO chỉ đóng statement/result set | Service vẫn còn connection để commit/rollback |
+| `findById` hit | Query and read DTO **after** method exits | DTO usable independently |
+| `findById` miss | Query non-existent ID | `Optional.empty()`, no fake error |
+| `findRecent` | Query and iterate List after connection closes | Zero JDBC dependencies |
+| `scanActive` complete | Callback consumes every row | All resources closed cleanly |
+| Callback throws `IOException` on row 2 | Scan aborts midway | ResultSet/Statement/Connection still close |
+| Getter throws `SQLException` | Failure mid-row-mapping | Exception propagates, full cleanup runs |
+| `copyDocumentTo` succeeds | Copy large BLOB to output | Bytes/checksum match, stream/Blob freed |
+| `copyDocumentTo` output fails | `OutputStream.write()` throws | No leaked connections or locators |
+| SQL NULL BLOB | `rs.getBlob()` returns `null` | Handled per contract, no `NullPointerException` |
+| Client cancels HTTP response | Consumer stops early | No connection pinned indefinitely |
+| Small pool test | Concurrent requests | No pool exhaustion from leaked resources |
+| Service-owned transaction | DAO closes only statement/result set | Service retains connection to commit/roll back |
 
-### 15.2. Test JUnit: DTO độc lập sau scope repository
+### 15.2. JUnit test: DTO remains independent outside repository scope
 
-Một integration test đơn giản có thể được viết như sau, với fixture `customers(id=101, ...)` được tạo trước trong **database test**:
+A simple integration test with fixture `customers(id=101, ...)` pre-created in a **test database**:
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -996,95 +996,95 @@ final class CustomerRepositoryIT {
         assertEquals(101L, customer.id());
         assertNotNull(customer.displayName());
 
-        // Repo đã hoàn tất truy vấn và đóng JDBC resources.
-        // Các field vẫn đọc được từ DTO độc lập.
+        // Repo finished query and closed JDBC resources.
+        // Fields remain readable from the detached DTO.
         assertFalse(customer.displayName().isBlank());
     }
 }
 ```
 
-`TestDataSources.integration()` là **helper do dự án phải cung cấp**, không phải lớp JDBC/JUnit có sẵn. Trong test thật, nên tạo fixture có khóa riêng và cleanup phù hợp; không dựa vào dữ liệu production hoặc người dùng khác. Test này minh họa contract đầu ra nhưng chưa đủ để chứng minh không rò connection.
+`TestDataSources.integration()` is a **project-supplied helper**, not a built-in JDBC or JUnit class. Real tests should seed isolated keys and clean up properly without touching production or shared user data. While this test validates the output contract, it alone does not prove zero connection leaks.
 
-### 15.3. Kiểm tra leak và lỗi callback
+### 15.3. Checking leaks and callback failures
 
-Với một pool cung cấp metrics, test nên đo số connection đang active **trước và sau** nhiều lượt gọi. Cùng với đó, test double/proxy `DataSource` có thể ghi nhận:
+With a pool exposing metrics, measure active connections **before and after** repeated calls. Additionally, a proxy/spy `DataSource` can record:
 
-- `getConnection()` được gọi bao nhiêu lần;
-- `Connection.close()` có được gọi kể cả khi callback ném exception;
-- `ResultSet.close()`/`PreparedStatement.close()` có chạy;
-- không có getter nào được gọi **sau khi** tài nguyên đã đóng.
+- How many times `getConnection()` is called;
+- Whether `Connection.close()` runs even when callbacks throw;
+- Whether `ResultSet.close()`/`PreparedStatement.close()` run;
+- That zero getters are invoked **after** resources close.
 
-Trong một test tích hợp khác, cố ý cho callback ném `IOException` ở một hàng và kiểm tra pool không tích lũy connection active. **Chỉ số pool bằng 0 tại một thời điểm không tự chứng minh mọi resource đã được đóng đúng** nếu pool reset bất đồng bộ; nên kết hợp metrics, proxy theo dõi và phép thử tải có giới hạn.
+In another integration test, intentionally throw `IOException` from a callback midway through rows and verify the pool does not accumulate active connections. **An active count of 0 at a single instant does not prove every resource closed cleanly** if the pool resets asynchronously; combine metrics, tracking proxies, and bounded load tests.
 
-### 15.4. Cần test cùng driver và chế độ fetch thật
+### 15.4. Test with real drivers and real fetch modes
 
-Một driver đệm toàn bộ hàng có thể che giấu lỗi stream/lifecycle. Khi hệ thống dùng cursor hoặc streaming LOB trong production, test cần dùng cùng cấu hình driver, `autoCommit`/transaction, fetch size và kiểu cột thực tế. Đặc biệt thử:
+A driver buffering all rows can hide stream/lifecycle bugs. When production uses cursors or streaming LOBs, test with the exact driver settings, `autoCommit`/transaction mode, fetch size, and column types. Specifically test:
 
-- Kết quả rất lớn, vượt bộ đệm mặc định.
-- Stream LOB chưa đọc hết thì caller hủy.
-- Cột khác được đọc trước/sau khi mở stream.
-- Lỗi network hoặc timeout giữa quá trình đọc.
-- Tình huống connection bị trả về pool trong khi callback bên ngoài vẫn muốn dùng một stream.
+- Very large results exceeding default buffers.
+- Aborting midway through reading a LOB stream.
+- Reading other columns before/after opening a stream.
+- Network errors or timeouts mid-read.
+- Cases where a connection returns to the pool while an external callback still tries to use a stream.
 
-## 16. Những sai lầm thường gặp
+## 16. Common mistakes
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Trả `ResultSet` từ khối `try-with-resources` | Caller nhận result set đã đóng | Map DTO trong scope |
-| Bỏ `close()` để `ResultSet` còn sống | Rò cursor, statement, connection | Callback hoặc wrapper owner rõ ràng |
-| Trả `InputStream` từ `rs.getBinaryStream()` rồi đóng connection | Đọc thất bại giữa chừng | `copyTo(OutputStream)` hoặc spool |
-| Trả `Blob`/`Clob` như field DTO | Locator có thể hết hạn, không `free()` | Đọc và chuyển đổi trong scope |
-| Trả lazy `Stream<T>` mà quên `close()` | Giữ connection vô thời hạn | Callback, paging hoặc CloseableCursor có kỷ luật |
-| Gọi `stream.toList()` và nghĩ Stream auto-close | Terminal operation không đóng stream | Nếu dùng resource-backed Stream, caller phải `close()` |
-| Dùng `List` toàn bộ hàng triệu kết quả | Heap tăng rất lớn | Phân trang, callback, queue hữu hạn |
-| Gọi network API chậm trong callback `ResultSet` | Giữ connection và transaction quá lâu | Copy page DTO rồi đóng connection trước |
-| Tách cùng transaction thành các connection khác nhau | Không còn một local transaction | Service truyền cùng Connection xuống DAO |
-| Đóng Connection do service sở hữu ngay trong DAO | Transaction của caller bị gián đoạn | DAO chỉ đóng resources tự tạo |
-| Mở JDBC resources trong constructor singleton | Tồn tại qua request, không thread-safe | Mượn connection ngắn theo lần gọi |
-| Cho `ResultSet` đi qua virtual thread khác | Cursor ownership/cạnh tranh khó kiểm soát | DTO độc lập, không chia sẻ ResultSet |
-| Coi `setFetchSize` là giải pháp cho leak | Fetch hint không đổi lifecycle | Quản lý resource đúng, đo pool |
-| Nuốt lỗi rồi trả danh sách rỗng | Không phân biệt lỗi DB với không có dữ liệu | Truyền exception hoặc typed result |
-| Dựa vào GC để đóng JDBC resources | Thu hồi không đúng lúc, pool cạn | `try-with-resources` và `free()` |
-| Quên dọn spool file sau lỗi | Rò đĩa, lộ dữ liệu | `finally` cleanup, quota và retention |
+| Returning `ResultSet` from `try-with-resources` | Caller gets an already-closed result set | Map DTOs inside scope |
+| Omitting `close()` so `ResultSet` stays alive | Leaks cursors, statements, connections | Use callback or explicit owner wrapper |
+| Returning `InputStream` from `rs.getBinaryStream()` and closing connection | Mid-stream read failures | `copyTo(OutputStream)` or spool |
+| Putting `Blob`/`Clob` inside DTO fields | Locator expires, `free()` skipped | Read and convert inside scope |
+| Returning lazy `Stream<T>` and forgetting `close()` | Pins connections indefinitely | Callback, paging, or disciplined CloseableCursor |
+| Calling `stream.toList()` expecting Stream auto-close | Terminal operations do not close streams | Callers must `close()` resource-backed Streams |
+| Materializing millions of rows in a `List` | Huge heap spike | Paginate, use callbacks, or bounded queues |
+| Calling slow network APIs inside `ResultSet` callbacks | Holds connections and transactions too long | Materialize DTO page and close connection first |
+| Splitting one transaction across separate connections | Breaks local transaction atomicity | Service passes shared Connection into DAOs |
+| Closing service-owned Connection inside DAO | Aborts caller's transaction | DAO closes only resources it created |
+| Opening JDBC resources in singleton constructor | Persists across requests, not thread-safe | Borrow short-lived connections per call |
+| Passing `ResultSet` to another virtual thread | Cursor ownership/concurrency bugs | Detached DTOs; never share ResultSet |
+| Treating `setFetchSize` as a leak fix | Fetch hints do not alter lifecycles | Manage resources cleanly, measure pool |
+| Swallowing errors and returning empty lists | Masks DB failures as absent data | Propagate exceptions or typed outcomes |
+| Relying on GC to close JDBC resources | Unpredictable cleanup, pool exhaustion | Use `try-with-resources` and `free()` |
+| Forgetting to delete spool files on error | Disk leaks, data exposure | `finally` cleanup, quotas, and retention |
 
-## 17. Bài luyện tập
+## 17. Practice exercises
 
-**Bài 1 — ResultSet hết hạn.** Tại sao `return ps.executeQuery()` trong phương thức có `try (Connection c; PreparedStatement ps)` là lỗi, dù IDE không báo lỗi biên dịch?
+**Exercise 1 — Expired ResultSet.** Why is `return ps.executeQuery()` inside a method using `try (Connection c; PreparedStatement ps)` broken even though the compiler accepts it?
 
-*Đáp án:* Java cho phép trả object, nhưng trước khi caller dùng, `try-with-resources` đã đóng statement/connection và result set phụ thuộc chúng; runtime có thể báo đóng hoặc không truy cập được cursor.
+*Answer:* Java allows returning the reference, yet before the caller uses it, `try-with-resources` closes the statement and connection that back the result set; runtime calls fail as closed or lose cursor access.
 
-**Bài 2 — Không đóng để tránh lỗi.** Developer bỏ `try-with-resources` và trả thẳng ResultSet, không trả Connection/Statement. Vấn đề gì xuất hiện?
+**Exercise 2 — Skipping close to avoid errors.** A developer removes `try-with-resources` and returns `ResultSet` directly without returning Connection/Statement. What breaks?
 
-*Đáp án:* Caller không có ownership và cách đóng đầy đủ resource; connection có thể không được trả về pool, gây leak và timeout.
+*Answer:* The caller has no ownership handle or way to close the underlying resources; connections never return to the pool, causing leaks and timeouts.
 
-**Bài 3 — DTO hay locator?** Một `record Photo(long id, Blob data)` có chắc tách rời JDBC chỉ vì là `record` không?
+**Exercise 3 — DTO or locator?** Is `record Photo(long id, Blob data)` guaranteed to be JDBC-detached simply because it is a `record`?
 
-*Đáp án:* Không. Field `Blob` có thể là locator gắn với connection/transaction và cần `free()`. Nên copy dữ liệu theo scope hoặc dùng tham chiếu tới nguồn độc lập có quyền sở hữu rõ ràng.
+*Answer:* No. The `Blob` field can be a connection/transaction-bound locator needing `free()`. Copy data within scope or reference an independent store with clear ownership.
 
-**Bài 4 — Callback chậm.** Repository gọi consumer ngay trong vòng `while (rs.next())`; consumer phải gửi từng hàng tới API mất một giây. API có tránh rò ResultSet không, và còn vấn đề nào?
+**Exercise 4 — Slow callbacks.** A repository invokes a consumer inside `while (rs.next())`, and the consumer makes a 1-second API call per row. Does this leak `ResultSet`, and what problem remains?
 
-*Đáp án:* Có thể giữ đúng vòng đời khi callback và JDBC resources nằm trong scope, nhưng connection bị giữ rất lâu. Nên cân nhắc page DTO độc lập hoặc spool.
+*Answer:* Resource lifecycles stay valid while inside the scope, yet the connection stays pinned for the entire duration. Consider detached DTO pages or spooling.
 
-**Bài 5 — Stream<T>.** Nếu Repository trả một lazy Stream gắn với JDBC resources và caller gọi `stream.toList()`, connection có được đóng tự động không?
+**Exercise 5 — `Stream<T>`.** If a Repository returns a lazy Stream tied to JDBC resources and the caller runs `stream.toList()`, is the connection automatically closed?
 
-*Đáp án:* Không. Terminal operation không mặc định gọi `Stream.close()`; resource-backed stream cần ownership/try-with-resources rõ ràng.
+*Answer:* No. Terminal operations do not automatically invoke `Stream.close()`; resource-backed streams require explicit ownership and `try-with-resources`.
 
-**Bài 6 — ResultSet stream.** Bạn gọi `rs.getBinaryStream("content")` rồi gọi `rs.getString("filename")` trước khi đọc stream. Có nguy cơ gì?
+**Exercise 6 — ResultSet streams.** You call `rs.getBinaryStream("content")` and then `rs.getString("filename")` before reading the stream. What is the risk?
 
-*Đáp án:* Getter tiếp theo có thể đóng stream hiện tại; nên đọc metadata trước khi mở stream và tiêu thụ stream trước `rs.next()`.
+*Answer:* Calling another getter can implicitly close the active stream; read metadata before opening the stream and finish consuming the stream before `rs.next()`.
 
-**Bài 7 — Page DTO.** Tại sao phân trang keyset giúp khi consumer HTTP chậm, dù có nhiều lượt truy vấn hơn?
+**Exercise 7 — Page DTOs.** Why does keyset pagination help slow HTTP consumers despite executing more queries?
 
-*Đáp án:* Repository đóng connection sau mỗi page; consumer giữ DTO độc lập nên không chiếm connection trong lúc truyền. Đổi lại cần xử lý tính nhất quán giữa các trang và checkpoint.
+*Answer:* The repository closes the connection after each page; the consumer works over detached DTOs without pinning connections during transmission. The trade-off is handling cross-page consistency and checkpoints.
 
-**Bài 8 — Transaction ownership.** Service truyền connection đã `setAutoCommit(false)` vào DAO. DAO có nên tự `close()` hoặc `commit()` connection này không?
+**Exercise 8 — Transaction ownership.** A service passes a connection with `setAutoCommit(false)` into a DAO. Should the DAO call `close()` or `commit()` on it?
 
-*Đáp án:* Không, trừ khi contract giao ownership rõ cho DAO. Tầng service đang quản lý transaction phải quyết định commit/rollback/close; DAO đóng statement/result set do nó tạo.
+*Answer:* No, unless the contract explicitly transfers ownership to the DAO. The service managing the transaction decides commit/rollback/close; the DAO closes only statements/result sets it creates.
 
-**Bài 9 — Lỗi sao chép.** `DocumentRepository.copyDocumentTo(...)` gặp `IOException` khi output ghi được 70%. Rollback JDBC có xóa 70% dữ liệu đã ghi ra HTTP/tệp không?
+**Exercise 9 — Copy failure.** `DocumentRepository.copyDocumentTo(...)` hits an `IOException` after writing 70% of the output. Does JDBC rollback delete that 70% already sent to HTTP/disk?
 
-*Đáp án:* Không. Dữ liệu bên ngoài DB có thể dở dang; cần file tạm, trạng thái job, checksum hoặc protocol xử lý lỗi.
+*Answer:* No. External writes may be partial; use temp files, job states, checksums, or error-recovery protocols.
 
-## Kết luận
+## Conclusion
 
-**DAO/Repository nên trả dữ liệu nghiệp vụ đã tách rời, không trả `ResultSet` hoặc luồng JDBC đã mất connection.** `ResultSet`, `InputStream`/`Reader` từ cột và `Blob`/`Clob` locator có vòng đời gắn với statement, connection và đôi khi transaction; một biến Java còn tồn tại không có nghĩa tài nguyên database còn hợp lệ. Với truy vấn nhỏ, ánh xạ thành `record`/DTO hoặc `Optional<T>` trước khi đóng resources. Với kết quả lớn, dùng callback đồng bộ trong scope, **phân trang trả DTO độc lập** để tránh giữ connection khi consumer chậm, hoặc sao chép LOB sang `OutputStream`/tệp được caller sở hữu. Khi thật sự cần xuất cursor sống, phải có wrapper `AutoCloseable` cùng hợp đồng cleanup rõ ràng và kiểm thử nghiêm túc. Những ranh giới này vừa giữ cách viết JDBC tham số hóa dễ hiểu, vừa bảo vệ connection pool, transaction và tính đúng đắn của dữ liệu khi ứng dụng mở rộng.
+**DAOs/Repositories should return detached business data, never `ResultSet` instances or JDBC streams with dead connections.** `ResultSet`, column `InputStream`/`Reader`s, and `Blob`/`Clob` locators tie directly to statements, connections, and sometimes transactions; a live Java reference does not mean the database resource remains valid. For small queries, map into `record`/DTOs or `Optional<T>` before closing resources. For large datasets, use synchronous in-scope callbacks, **pagination returning detached DTOs** to avoid pinning connections on slow consumers, or copy LOBs into caller-owned `OutputStream`s or temp files. When a live cursor truly must cross boundaries, wrap it in an `AutoCloseable` with strict cleanup contracts and lifecycle tests. These boundaries keep parameterized JDBC clean while protecting connection pools, transactions, and data correctness as applications scale.

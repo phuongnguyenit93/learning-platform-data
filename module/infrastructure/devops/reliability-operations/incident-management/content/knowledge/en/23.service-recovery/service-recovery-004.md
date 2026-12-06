@@ -1,46 +1,46 @@
-# Kiểm tra tính đúng đắn, độ mới và khả năng truy cập dữ liệu
+# Verifying Data Correctness, Freshness, and Accessibility
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Giải thích vì sao **dịch vụ hoạt động lại** không đồng nghĩa dữ liệu **đúng**, **đủ mới** và **truy cập được bởi người dùng hợp lệ**; phân biệt ba nhóm thuộc tính này trong việc xác nhận phục hồi dịch vụ.
-- Chọn các **bất biến dữ liệu** (*invariants*), nguồn sự thật (*source of truth*), mốc đối soát và phép thử phù hợp cho dữ liệu đồng bộ, bất đồng bộ, cache, replica, read model, file và tích hợp bên ngoài.
-- Đo độ mới theo **phiên bản/sự kiện nguồn, replication hoặc CDC lag, watermark, TTL và độ trễ hiển thị**; phân biệt dữ liệu mới với dữ liệu đơn thuần được trả nhanh, đồng thời tránh lỗi do clock skew hoặc sự kiện không phát sinh.
-- Xác minh **khả năng truy cập** của các vai trò được phép, phân biệt false deny với expected deny, thử ranh giới tenant, chính sách bảo mật và đường tải dữ liệu end-to-end.
-- Xây dựng **recovery gates** theo hành trình, cohort, SLI, hạn nghiệp vụ, cửa sổ đủ thời gian quan sát, tính toàn vẹn, quyền truy cập và trạng thái giao dịch còn tồn.
-- Điều phối kiểm tra và phục hồi an toàn trong **Incident Command**, đưa ra thông báo đúng mức khi API đã khỏe nhưng dữ liệu còn thiếu/sai/cũ/khó truy cập, và chuyển bài học vào runbook, postmortem không đổ lỗi, diễn tập.
+- Explain why **service resumption** does not equate to data being **accurate**, **sufficiently fresh**, and **accessible to authorized users**; separate these three property groups when verifying service recovery.
+- Choose **data invariants**, sources of truth, reconciliation checkpoints, and appropriate tests across synchronous data, asynchronous pipelines, caches, replicas, read models, files, and external integrations.
+- Measure freshness via **source versions/events, replication or CDC lag, watermarks, TTLs, and visibility latency**; distinguish genuinely fresh data from data merely returned fast, while avoiding clock skew and idle-event traps.
+- Verify **accessibility** for authorized roles, separate false denies from expected denials, and test tenant boundaries, security policies, and end-to-end download paths.
+- Build **recovery gates** covering journeys, cohorts, SLIs, business deadlines, mature observation windows, integrity, permissions, and backlog status.
+- Coordinate safe verification and recovery in **Incident Command**, communicate accurately when APIs are healthy while data remains missing/wrong/stale/inaccessible, and feed lessons into runbooks, blameless postmortems, and drills.
 
-## 1. Vì sao dữ liệu là điều kiện phục hồi riêng?
+## 1. Why Is Data a Separate Recovery Condition?
 
-Sau khi một dịch vụ đơn hàng gặp sự cố và được khởi động lại, gateway trả HTTP `200 OK`, các pods ở trạng thái `Ready`, CPU đã giảm. Tuy vậy:
+After an order service suffers an outage and restarts, the gateway returns HTTP `200 OK`, pods show `Ready`, and CPU drops. Yet:
 
-- Khách vừa thanh toán thấy màn hình **“Chưa thanh toán”** vì bản đọc dữ liệu ở replica chậm cập nhật.
-- Một số đơn được ghi trạng thái **CONFIRMED** dù provider vẫn chưa xác nhận kết quả cuối; có nguy cơ sai lệch giữa hai hệ thống.
-- Người mua mở hóa đơn nhưng nhận `403 Forbidden` vì signer hoặc policy của object storage chưa được khôi phục đúng.
-- Một nhân viên hỗ trợ có thể xem nhầm tài liệu thuộc tenant khác nếu ranh giới phân quyền bị nới để “chữa lỗi 403”.
+- Customers who just paid see **"Unpaid"** because the read replica lags behind updates.
+- Some orders show **CONFIRMED** even though the provider has not confirmed the final outcome, risking divergence between two systems.
+- Buyers open invoices and receive `403 Forbidden` because the object storage signer or policy was not properly restored.
+- A support agent accidentally views another tenant's documents if permission boundaries were relaxed to "fix 403 errors."
 
-Bốn sự kiện này không phải cùng một loại lỗi. Chúng lần lượt liên quan đến **độ mới**, **tính đúng đắn/ngữ nghĩa**, **khả năng truy cập hợp lệ** và **kiểm soát truy cập trái quyền**. Tỷ lệ HTTP 2xx cao ở gateway không đủ đo bất kỳ kết quả nào trong số đó.
+These four events are not the same failure type. They relate respectively to **freshness**, **correctness/semantics**, **authorized accessibility**, and **unauthorized access prevention**. High HTTP 2xx rates at the gateway cannot measure any of them.
 
-Trong chương **Phục hồi dịch vụ** của **DEVOPS_INCIDENT_MANAGEMENT**, xác nhận khôi phục phải dựa trên tác động người dùng, tính toàn vẹn giao dịch, an toàn và sự ổn định. Mục đích của bài không phải chứng minh “mọi byte trong cơ sở dữ liệu đều chính xác tuyệt đối”, mà là xác định **những điều kiện dữ liệu trọng yếu cần được kiểm tra với bằng chứng đủ tin cậy** trước khi Incident Commander công bố trạng thái phục hồi.
+In the **Service Recovery** chapter of **DEVOPS_INCIDENT_MANAGEMENT**, recovery verification rests on user impact, transaction integrity, safety, and stability. This lesson is not about proving "every byte in the database is 100% spotless," but about defining **which critical data conditions require trustworthy evidence** before the Incident Commander declares recovery.
 
-> **Nguyên tắc:** “Có thể truy vấn được” không đồng nghĩa “dữ liệu đúng”; “dữ liệu đúng ở nguồn” không đồng nghĩa “người dùng đang nhìn thấy bản mới nhất”; và “một người tải được dữ liệu” không đồng nghĩa “mọi người đúng quyền đều tải được mà không lộ dữ liệu”.
+> **Principle:** "Queryable" does not mean "accurate"; "accurate at the source" does not mean "users see the latest revision"; and "one person can download data" does not mean "every authorized user can access it without leaks."
 
-### 1.1. Ba trục và ba câu hỏi
+### 1.1. Three Axes and Three Questions
 
-| Trục | Câu hỏi trọng tâm | Một ví dụ thất bại dù API trả 200 |
+| Axis | Core Question | Example Failure Despite HTTP 200 |
 | --- | --- | --- |
-| **Correctness – tính đúng đắn/toàn vẹn** | Giá trị, quan hệ, trạng thái và side effect có tuân theo hợp đồng nghiệp vụ không? | Payment đã thành công nhưng order ledger ghi sai hoặc một hoàn tiền bị ghi hai lần |
-| **Freshness – độ mới** | Thông tin được người dùng thấy có phản ánh thay đổi nguồn trong độ trễ được phép không? | Trang đơn hiển thị trạng thái của 7 phút trước dù DB nguồn đã cập nhật |
-| **Accessibility – khả năng truy cập hợp lệ/an toàn** | Người đủ quyền có đọc/dùng được dữ liệu đúng phạm vi, còn người sai quyền có bị chặn? | Seller hợp lệ gặp 403, hoặc seller B thấy hóa đơn shop A |
+| **Correctness – integrity / accuracy** | Do values, relations, states, and side effects obey the business contract? | Payment succeeded, yet order ledger misrecorded or one refund posted twice |
+| **Freshness** | Does user-visible information reflect source changes within allowed lag? | Order page shows state from 7 minutes ago despite source DB updates |
+| **Accessibility – valid / safe access** | Can authorized users read/use scoped data while unauthorized users stay blocked? | Valid seller hits 403, or seller B sees shop A's invoice |
 
-Ba trục **có quan hệ nhưng không thay thế nhau**. Read replica có thể chứa bản **đúng ở thời điểm cũ** nhưng không đạt SLA độ mới. Một tài liệu PDF hoàn toàn đúng vẫn vô dụng nếu người cần nó không tải được. Một API cho phép tải tài liệu nhanh nhưng trả tài liệu **sai tenant** là thất bại an toàn nghiêm trọng.
+The three axes are **related but non-interchangeable**. A read replica can serve **accurate historical snapshots** that still fail freshness SLAs. A 100% accurate PDF invoice is useless if its rightful owner cannot download it. A fast API returning files for the **wrong tenant** is a critical security failure.
 
-### 1.2. Không gộp “data recovery” vào “server up”
+### 1.2. Do Not Lump "Data Recovery" into "Server Up"
 
 ```mermaid
 flowchart LR
-    A[Người dùng và vai trò] --> G[Gateway / AuthN / AuthZ]
+    A[Users and roles] --> G[Gateway / AuthN / AuthZ]
     G --> API[Business API]
     API --> DB[(Canonical writer / ledger)]
     DB --> CDC[CDC / event stream]
@@ -55,358 +55,358 @@ flowchart LR
     DL --> A
 ```
 
-Trong ví dụ này, writer có thể phục hồi trước CDC, replica, search index, worker, object storage và chính sách tải file. **Đường đi kỹ thuật khác nhau phục vụ những hành trình khác nhau**; một health check ở writer không chứng minh mọi nút trên sơ đồ đã khôi phục.
+Here, the writer may recover before CDC, replicas, search indexes, workers, object storage, and download policies. **Different technical paths serve different journeys**; a healthy writer probe does not prove every node on the diagram recovered.
 
-## 2. Hiểu đúng “tính đúng đắn”: không chỉ so hai bảng bằng nhau
+## 2. Understanding "Correctness": Beyond Comparing Two Tables
 
-### 2.1. Tính đúng đắn bao gồm những gì?
+### 2.1. What Does Correctness Encompass?
 
-| Khía cạnh | Câu hỏi kiểm tra | Ví dụ |
+| Aspect | Verification Question | Example |
 | --- | --- | --- |
-| **Integrity** | Dữ liệu có mất, trùng, sai khóa, sai quan hệ hay vi phạm constraint không? | Một logical order tạo hai dòng settlement |
-| **Semantic correctness** | Trạng thái có phản ánh đúng luật nghiệp vụ và bằng chứng bên ngoài không? | Provider xác nhận từ chối nhưng order lại ghi PAID |
-| **State transition** | Các bước thay đổi có theo state machine hợp lệ không? | Đơn CANCELLED lại chuyển DISPATCHED không có căn cứ |
-| **Idempotency** | Cùng một logical operation có tạo side effect tối đa một lần theo hợp đồng không? | Retry sau timeout dẫn đến hai charges |
-| **Authorization/integrity** | Actor đúng quyền có sửa đúng resource, có audit phù hợp không? | Seller shop B sửa đơn shop A |
-| **Reconciliation** | Dữ liệu ở các hệ thống có được đối chiếu theo nguồn, thời điểm và khóa nghiệp vụ? | Payment provider ledger ↔ nội bộ ↔ order state |
-| **Provenance** | Có biết dữ liệu được tạo từ nguồn nào, revision/snapshot nào, lúc nào? | Invoice hiển thị tổng tiền của phiên bản đơn cũ |
+| **Integrity** | Are records missing, duplicated, key-mismatched, relation-broken, or violating constraints? | One logical order spawns two settlement rows |
+| **Semantic correctness** | Do states reflect business rules and external evidence? | Provider confirms decline, yet order shows PAID |
+| **State transitions** | Do state changes follow valid state machine transitions? | CANCELLED order moves to DISPATCHED without justification |
+| **Idempotency** | Does one logical operation produce side effects at most once per contract? | Retry after timeout creates two charges |
+| **Authorization / integrity** | Did the right authorized actor mutate the right resource with proper audit? | Seller from shop B edits shop A's order |
+| **Reconciliation** | Is data reconciled across systems by source, time, and business key? | Payment provider ledger ↔ internal ledger ↔ order state |
+| **Provenance** | Is it clear which source, revision/snapshot, and timestamp produced the data? | Invoice shows totals from an older order revision |
 
-Một operation **bị từ chối đúng quy tắc** có thể là kết quả nghiệp vụ **đúng**, không phải lỗi kỹ thuật. Ví dụ provider từ chối thanh toán do không đủ tiền, order phải có trạng thái cuối thích hợp; không được đổi thành “PAID” để tăng tỷ lệ thành công.
+An operation **properly rejected by business rules** can be a **valid** business outcome, not a technical error. If the provider declines payment for insufficient funds, the order must end in an appropriate declined state; never change it to "PAID" just to boost success metrics.
 
-### 2.2. Định nghĩa bất biến (*invariants*) trước khi đo
+### 2.2. Define Invariants Before Measuring
 
-Một số bất biến minh họa cho hệ thống đơn hàng:
+Illustrative invariants for an order system:
 
-1. Mỗi **logical payment intent** không tạo nhiều charge thành công trái hợp đồng idempotency.
-2. Trạng thái `PAID` phải có bằng chứng provider/ledger hợp lệ, không chỉ một HTTP response tạm thời.
-3. Tổng tiền và tiền tệ trên hóa đơn phải khớp snapshot giao dịch đã được chấp nhận và các quy tắc làm tròn.
-4. Một order thuộc đúng tenant/shop và chỉ principal đủ quyền mới được đọc/sửa.
-5. Khi một event có khóa duy nhất đã xử lý thành công, retry không được tạo state transition trùng không hợp lệ.
-6. Các kết quả **UNKNOWN** sau network timeout phải được đối soát, không tự ép thành `FAILED` hoặc `SUCCEEDED`.
+1. Each **logical payment intent** never produces multiple successful charges violating the idempotency contract.
+2. `PAID` status requires valid provider/ledger evidence, not merely a transient HTTP response.
+3. Invoice totals and currencies match the accepted transaction snapshot and rounding rules.
+4. Each order belongs to its proper tenant/shop and is readable/editable only by authorized principals.
+5. Once a uniquely keyed event completes, retries must not create invalid duplicate state transitions.
+6. **UNKNOWN** outcomes after network timeouts must be reconciled, never coerced to `FAILED` or `SUCCEEDED`.
 
-**Hợp đồng nghiệp vụ phải quyết định** bất biến nào thực sự đúng. Ví dụ “một order không bao giờ có hai payment intents” có thể sai với nghiệp vụ cho phép đổi phương thức thanh toán; phải khóa vào đúng **logical intent và side effect** chứ không đặt một quy tắc quá rộng.
+**The business contract determines** which invariants truly hold. "An order can never have two payment intents" could be false if users may switch payment methods; anchor rules to **logical intents and side effects** rather than overly broad assumptions.
 
-### 2.3. Chọn nguồn sự thật theo câu hỏi
+### 2.3. Choose the Source of Truth per Question
 
-“Source of truth” không phải lúc nào cũng là một bảng:
+"Source of truth" is not always a single table:
 
-- **Payment final outcome:** có thể cần xác nhận từ provider và ledger theo hợp đồng; cache ứng dụng không đủ.
-- **Order lifecycle:** canonical order state kết hợp event/audit xác định chuyển trạng thái.
-- **Invoice content:** bản tài liệu/snapshot ký phát hành và business transaction tương ứng.
-- **Search availability:** source catalog là nguồn cho sản phẩm, search index là bản dẫn xuất với ngưỡng chậm trễ.
-- **User access:** identity provider, policy được duyệt, resource ownership và audit, không chỉ `role` nằm trong một log.
+- **Payment final outcome:** may require provider confirmation and ledger per contract; application cache is insufficient.
+- **Order lifecycle:** canonical order state paired with transition events/audits.
+- **Invoice content:** signed issued document/snapshot and corresponding business transaction.
+- **Search availability:** source catalog is canonical for products; search index is derived with an allowed lag budget.
+- **User access:** identity provider, approved policies, resource ownership, and audits—not merely a `role` field in logs.
 
-Khi hai nguồn bất đồng, **không tự chọn nguồn có tỷ lệ thành công cao hơn**. Cần ghi source, revision, timestamp, tính nhất quán và quy tắc phân xử. Trong incident có thể dùng trạng thái `UNKNOWN` để bảo toàn an toàn cho tới khi đối soát xong.
+When two sources disagree, **never pick whichever reports a higher success rate**. Record source, revision, timestamp, consistency semantics, and tie-breaking rules. During incidents, keep `UNKNOWN` where appropriate until reconciled.
 
-### 2.4. Những dấu hiệu không chứng minh correctness
+### 2.4. Signals That Do Not Prove Correctness
 
-- API trả 200/202.
-- Một consumer đã ACK message.
-- Replica đã kết nối lại với primary.
-- CRC/checksum của file chỉ chứng minh bytes không đổi theo phép kiểm đó, **không chứng minh** file thuộc đúng người/đúng nghiệp vụ.
-- Hai dashboard cùng một pipeline báo giống nhau.
-- Không có duplicate lỗi trong logs đang mất dữ liệu.
-- Một sample nhỏ không phát hiện vi phạm invariant.
+- API returns 200/202.
+- A consumer ACKed the message.
+- Read replica reconnected to primary.
+- File CRC/checksums prove bytes did not corrupt in transit, **not** that the file belongs to the right user or business record.
+- Two dashboards fed by the same pipeline agree.
+- Zero duplicate errors appear in logs that are currently dropping records.
+- A tiny sample reveals no invariant violations.
 
-Ngược lại, một **bằng chứng sai lệch thực** trong charge, tenant isolation hay trạng thái cuối có thể đủ để giữ hard gate không đạt, dù success rate trung bình cao.
+Conversely, a single **confirmed discrepancy** in charges, tenant isolation, or final states can keep a hard gate failing even when average success rates look high.
 
-## 3. Hiểu đúng “độ mới”: dữ liệu được cập nhật đến mốc nào?
+## 3. Understanding "Freshness": How Up-to-Date Is User-Visible Data?
 
-### 3.1. Freshness không phải latency của một truy vấn
+### 3.1. Freshness Is Not Single-Query Latency
 
-Một query có thể trả 200 trong **40 ms** nhưng nội dung là bản snapshot **10 phút trước**. Cần phân biệt:
+A query can return 200 in **40 ms** while serving a snapshot from **10 minutes ago**. Distinguish:
 
-- **Response latency:** thời gian để trả câu trả lời cho request.
-- **Data age:** dữ liệu người dùng nhận được bắt nguồn từ revision/snapshot/sự kiện ở thời điểm nào.
-- **Replication/CDC lag:** nguồn đã commit tới đâu và consumer/read model áp dụng tới đâu.
-- **Visibility delay:** thời gian từ khi thay đổi nguồn thành công tới khi một actor hợp lệ có thể nhìn thấy thay đổi.
-- **Business staleness budget:** mức trễ tối đa sản phẩm cho phép (ví dụ tình trạng đơn tối đa 120 giây).
-- **Cache TTL:** thời hạn cache *có thể* giữ bản cũ; không đủ một mình bảo đảm giới hạn độ mới nếu invalidation, queue hoặc index lag thêm vào.
+- **Response latency:** time taken to answer a request.
+- **Data age:** timestamp/revision of the source event/snapshot represented in the response.
+- **Replication / CDC lag:** how far source commits lead what consumers/read models have applied.
+- **Visibility delay:** elapsed time from a successful source mutation until an authorized actor can see it.
+- **Business staleness budget:** maximum lag permitted by product expectations (e.g., order status within 120 seconds).
+- **Cache TTL:** upper bound a cache *may* hold stale data; alone, it does not bound freshness if invalidation, queues, or indexing add extra lag.
 
-Ví dụ khách thanh toán lúc 14:10 và trạng thái nguồn đã xác nhận lúc 14:11, nhưng trang order status lúc 14:16 vẫn hiển thị `PENDING`. Truy vấn 50 ms **không giúp đạt freshness gate**.
+For example, a customer pays at 14:10 and the source confirms at 14:11, yet at 14:16 the order page still shows `PENDING`. A 50 ms query **does not pass the freshness gate**.
 
-### 3.2. Consistency model ảnh hưởng cách xác minh
+### 3.2. Consistency Models Shape Verification
 
-| Tính chất/cam kết | Ý nghĩa cần kiểm tra | Ví dụ phục hồi |
+| Property / Commitment | What to Check | Recovery Example |
 | --- | --- | --- |
-| **Strong/linearizable read** (nếu được bảo đảm) | Read sau một write đã commit phải phản ánh một thứ tự nhất quán phù hợp | Đọc nguồn writer/đường strong-consistency có kết quả mới |
-| **Read-your-writes** | Cùng phiên/người dùng nhìn thấy thay đổi do mình tạo sau commit | Buyer vừa tạo đơn nhìn thấy đơn ngay dù replica chậm |
-| **Monotonic reads** | Một người dùng không thấy trạng thái lùi về revision cũ giữa các lần đọc | Trang order từ CONFIRMED không nhảy lại PENDING vì đổi replica |
-| **Eventual consistency** | Các bản sao có thể trễ nhưng cần hội tụ trong điều kiện và giới hạn sản phẩm quy định | Search index cập nhật sau source catalog |
-| **Snapshot/report freshness** | Báo cáo phản ánh dữ liệu tới mốc chốt xác định | Tài chính xem báo cáo “as of 14:00”, không bị trình bày như realtime |
+| **Strong / linearizable read** (if guaranteed) | Reads after committed writes reflect a consistent total order | Reading from writer / strong-consistency path shows new state |
+| **Read-your-writes** | Same session/user sees their own committed mutations immediately | Buyer who just placed an order sees it even if replicas lag |
+| **Monotonic reads** | User never sees state regress to an older revision across reads | Order page showing CONFIRMED does not revert to PENDING on another replica |
+| **Eventual consistency** | Replicas may lag, yet converge within product limits | Search index updates shortly after source catalog |
+| **Snapshot / report freshness** | Reports reflect data up to a clear cutoff timestamp | Finance sees "as of 14:00," not misrepresented as real-time |
 
-**Không mặc định tất cả hệ thống cam kết linearizability**. Với một sản phẩm chấp nhận cập nhật eventual, “dữ liệu đúng” có thể bao gồm bản cũ trong một độ trễ được phép; nhưng nếu vượt ngưỡng thì vẫn là suy giảm. Cần ghi rõ contract của từng hành trình.
+**Do not assume every system guarantees linearizability.** Where eventual consistency applies, "accurate data" includes older revisions within the allowed budget—yet exceeding that budget is still degradation. Document each journey's exact contract.
 
-### 3.3. Các loại timestamp phải được phân biệt
+### 3.3. Timestamp Types Must Be Distinguished
 
-| Timestamp | Nơi tạo | Dùng để trả lời | Rủi ro |
+| Timestamp | Where Generated | What It Answers | Risk |
 | --- | --- | --- | --- |
-| `event_time` | Khi sự kiện nghiệp vụ xảy ra hoặc được tạo | Thứ tự/ngữ nghĩa sự kiện | Clock skew, sự kiện đến muộn |
-| `source_commit_time` | Khi write được commit ở nguồn | Từ lúc nào thay đổi nguồn có hiệu lực | Đồng hồ nguồn và timezone |
-| `export_time` | Exporter/CDC phát thay đổi | Hệ thống truyền dữ liệu trễ ở đâu | Retry, buffering |
-| `ingest_time` | Pipeline/index nhận được record | Độ trễ ingest | Không phải T0 nghiệp vụ |
-| `applied_at` | Read model áp dụng event | Khi nào bản sao đã bắt kịp | Clock lệch với nguồn |
-| `observed_at` | User/synthetic đọc và kiểm tra | Tác động hiển thị tới người dùng | Cache/CDN/permission khác nhau |
+| `event_time` | When business event occurs/is created | Event order and semantics | Clock skew, late-arriving events |
+| `source_commit_time` | When write commits at source | When source change took effect | Source clock and timezone |
+| `export_time` | Exporter/CDC emits change | Where pipeline transmission delayed | Retries, buffering |
+| `ingest_time` | Pipeline/index receives record | Ingest delay | Not business T0 |
+| `applied_at` | Read model applies event | When replica caught up | Clock drift vs. source |
+| `observed_at` | User/synthetic reads and checks | User-visible impact | Cache/CDN/permission differences |
 
-Không trừ hai timestamp từ **hai máy chưa đồng bộ** rồi tuyên bố lag chính xác vài mili-giây. Khi có thể, dùng **commit offset/LSN, sequence number, source watermark và applied watermark cùng hệ thống thứ tự**; dùng timestamp chỉ khi semantics và đồng hồ đủ tin cậy.
+Never subtract two timestamps from **unsynchronized hosts** and claim millisecond-accurate lag. Where possible, use **commit offsets/LSNs, sequence numbers, source watermarks, and applied watermarks within the same ordering system**; use wall-clock timestamps only when semantics and clocks are trustworthy.
 
-### 3.4. Watermark hữu ích hơn một ảnh chụp “replica connected”
+### 3.4. Watermarks Beat a "Replica Connected" Snapshot
 
-Giả sử source event stream đã commit tới `sequence=12.500`, trong khi read model áp dụng đến `sequence=12.140`. Khoảng cách **360 events** cho biết nó chưa bắt kịp nhưng **không quy đổi trực tiếp ra giây** nếu tần suất sự kiện thay đổi. Muốn kiểm tra ngưỡng thời gian, cần biết mốc commit/snapshot tương ứng hoặc đo độ trễ hiển thị theo các events cụ thể.
+Suppose the source event stream committed up to `sequence=12,500`, while the read model applied up to `sequence=12,140`. A gap of **360 events** proves it has not caught up, though it **cannot convert directly to seconds** when event rates vary. Checking time thresholds requires matching commit/snapshot timestamps or measuring end-to-end visibility latency on concrete events.
 
 ```text
-Source high watermark:  sequence 12.500
-Applied watermark:      sequence 12.140
-Difference:              360 events
+Source high watermark:  sequence 12,500
+Applied watermark:      sequence 12,140
+Difference:                360 events
 
-Kết luận: read model CHƯA bắt kịp nguồn.
-KHÔNG kết luận: read model trễ đúng 360 giây.
+Conclusion: read model has NOT caught up to source.
+DO NOT conclude: read model is exactly 360 seconds behind.
 ```
 
-Nếu nguồn **không có event mới** trong 10 phút, `time() - last_applied_event_time` vẫn tăng, nhưng điều đó **không tự chứng minh replica bị lỗi**. Một heartbeat có watermark hoặc synthetic write/read an toàn (nếu được phép) giúp phân biệt “không có thay đổi” với “bản sao không hoạt động”.
+If the source emits **no new events** for 10 minutes, `time() - last_applied_event_time` rises, yet that **alone does not prove the replica is broken**. Watermarked heartbeats or authorized safe synthetic write/read checks separate "no changes" from "stalled replica."
 
-### 3.5. Cách xác minh độ mới theo người dùng
+### 3.5. Verifying User-Facing Freshness
 
-Chọn một thay đổi nguồn có **commit/revision đã biết** trong test tenant, rồi xem khi nào đường đọc mà người dùng thật dùng nhìn thấy revision đó. Đối với production, ưu tiên quan sát event đang có hoặc synthetic được duyệt, không tự ghi giao dịch thật.
+Select a source change with a **known commit/revision** in a test tenant and verify when the live user read path surfaces that revision. In production, prefer observing existing events or approved synthetics rather than writing fake customer orders.
 
-- Cùng actor ngay sau write → kiểm tra read-your-writes nếu contract yêu cầu.
-- Actor khác có quyền → kiểm tra visibility sau replication/CDC/cache.
-- Mobile app cũ và web → kiểm tra client cache, CDN, ETag và session behavior.
-- Search/report → kiểm tra index/snapshot watermark; không lấy `HTTP 200` làm dấu hiệu đủ mới.
-- Nếu có nhiều region/tenant → kiểm tra độ trễ ở **nhóm chịu tác động**, không trung bình toàn cầu.
+- Same actor right after write → verifies read-your-writes if contracted.
+- Different authorized actor → verifies visibility across replication/CDC/caches.
+- Legacy mobile app and web → checks client caches, CDN, ETag, and session behavior.
+- Search/reports → inspect index/snapshot watermarks; never treat `HTTP 200` as fresh.
+- Multi-region/multi-tenant → measure lag on **affected segments**, not global averages.
 
-**Một bản ghi không thay đổi** có thể nhìn vẫn “đúng”; để kiểm tra freshness phải dùng dữ liệu có mốc thay đổi phù hợp hoặc watermark đáng tin, không chỉ đọc các records bất động trong nhiều ngày.
+**Unchanged records** still look "correct"; testing freshness requires records with recent mutations or reliable watermarks, not static records untouched for days.
 
-## 4. Hiểu đúng “khả năng truy cập”: thành công đối với ai và ở lớp nào?
+## 4. Understanding "Accessibility": Success for Whom and at Which Layer?
 
-### 4.1. Accessibility gồm nhiều tầng
+### 4.1. Accessibility Spans Multiple Layers
 
-Một người dùng đủ quyền muốn tải hóa đơn cần đi qua:
+An authorized user downloading an invoice traverses:
 
 ```mermaid
 flowchart LR
-    U[Buyer được phép] --> L[Login / session / MFA]
+    U[Authorized buyer] --> L[Login / session / MFA]
     L --> A[API AuthZ + tenant/resource scope]
     A --> M[Metadata / invoice link]
     M --> S[Signer / KMS / object storage]
     S --> C[CDN / HTTPS download]
-    C --> V[PDF đúng và đọc được]
+    C --> V[Valid, readable PDF]
 ```
 
-Các thất bại có thể gồm:
+Failure modes include:
 
-- `401` do session/token không hợp lệ hoặc token cache chưa làm mới.
-- **False deny** `403` với actor/tài nguyên thực sự được phép.
-- Object storage signer dùng key cũ, URL hết hạn trước khi người dùng tải, KMS policy không giải mã được.
-- File tồn tại nhưng object ACL/tenant mapping sai.
-- URL truy cập được nhưng trả nhầm file hoặc file hỏng.
-- File chỉ truy cập được ở nội bộ VPC, không dùng được từ mạng/ứng dụng khách.
-- Backend 200 nhưng response latency/size vượt trải nghiệm chấp nhận.
-- **False allow**: principal không đủ quyền tải được tài liệu của người khác.
+- `401` from invalid sessions/tokens or unrefreshed token caches.
+- **False deny** `403` for a genuinely authorized actor/resource.
+- Object storage signer using stale keys, pre-signed URLs expiring before download, or KMS policies blocking decryption.
+- File exists, yet object ACL/tenant mapping is wrong.
+- URL is reachable, yet returns the wrong file or corrupted bytes.
+- File reachable only from inside the VPC, failing for external client networks/apps.
+- Backend returns 200 while response latency/size breaks acceptable UX.
+- **False allow:** unauthorized principal downloads someone else's document.
 
-Tách **availability** (đường có thể sử dụng) khỏi **authorization correctness** (người nào được phép). Không giải quyết false deny bằng việc nới policy vô hạn, sử dụng admin token cho mọi tài khoản hay bỏ qua tenant isolation.
+Separate **availability** (the path works) from **authorization correctness** (who is allowed). Never cure false denies by opening policies wide, giving admin tokens to regular accounts, or bypassing tenant isolation.
 
-### 4.2. Positive và negative tests phải đi cùng nhau
+### 4.2. Positive and Negative Tests Must Run Together
 
-| Tình huống | Kỳ vọng hợp lệ | Nếu không đạt |
+| Scenario | Valid Expectation | If Failed |
 | --- | --- | --- |
-| Buyer-A tải invoice của order A | Được phép, đúng nội dung, trong deadline | False deny/unavailable/wrong content |
-| Buyer-B tải invoice của order A | Từ chối, không lộ metadata/file | False allow/security incident |
-| Seller-ShopA xem đơn shop A theo quyền được cấp | Đúng dữ liệu và quyền | Lỗi truy cập hợp lệ |
-| Seller-ShopB xem/sửa đơn shop A | Từ chối theo policy | Vi phạm tenant isolation |
-| Finance read-only xem báo cáo org A | Đọc được, độ mới theo contract | Lỗi availability/freshness |
-| Finance read-only sửa settlement | Từ chối, không side effect | Vi phạm phân quyền |
-| Token cũ trước rollback / token mới sau rollback | Hành vi theo chính sách refresh/revocation | Lỗi cache/claim propagation |
+| Buyer-A downloads order A's invoice | Allowed, accurate content, within deadline | False deny / unavailable / wrong content |
+| Buyer-B downloads order A's invoice | Denied, zero metadata/file exposure | False allow / security incident |
+| Seller-ShopA views shop A orders per permissions | Accurate data and permissions | Valid access failure |
+| Seller-ShopB views/edits shop A orders | Denied per policy | Tenant isolation breach |
+| Finance read-only opens org A report | Readable, fresh per contract | Availability/freshness failure |
+| Finance read-only edits settlement | Denied, zero side effects | Authorization breach |
+| Pre-rollback old token / post-rollback new token | Follows refresh/revocation policy | Cache/claim propagation bug |
 
-Phép thử negative chỉ được thực hiện bằng **account, tenant và dữ liệu test được ủy quyền**. Không dò ID của khách hàng thật hoặc thử vượt quyền để “xác minh nhanh”. Nếu đã có dấu hiệu truy cập trái quyền thật, cần phối hợp quy trình xử lý bảo mật, bảo toàn chứng cứ và giới hạn ảnh hưởng.
+Negative checks must run solely against **authorized test accounts, test tenants, and test data**. Never enumerate real customer IDs or attempt privilege escalation to "verify quickly." If real unauthorized access is suspected, coordinate security response, preserve evidence, and contain impact.
 
-### 4.3. HTTP error cần đọc theo ngữ nghĩa
+### 4.3. Read HTTP Errors Semantically
 
-Một yêu cầu bị `403` vì người dùng không có quyền có thể là **hành vi hệ thống đúng**. Ngược lại, `200` trả dữ liệu sai tenant là lỗi nghiêm trọng. Vì vậy:
+A `403` rejecting an unauthorized user is **correct system behavior**. Conversely, a `200` returning another tenant's data is a severe failure. Therefore:
 
-- Với **positive accessibility SLI**, mẫu số gồm **những intents hợp lệ từ principal được phép**; false deny được tính là thất bại.
-- Với **negative security gate**, đo kiểm tra từ chối đúng và **không có mutation/đọc trái quyền** trong phạm vi audit và tests.
-- Không gộp hai mẫu số khác loại để có một “access success rate” làm đẹp dashboard.
-- Không loại request của người được phép bị từ chối khỏi mẫu số chỉ vì chúng không qua AuthZ handler.
+- For **positive accessibility SLI**, the denominator includes **valid intents from authorized principals**; false denies count as failures.
+- For **negative security gates**, verify proper denials and **zero unauthorized mutations/reads** within test and audit scope.
+- Never merge two incompatible denominators into one "access success rate" to polish dashboards.
+- Never drop denied requests from authorized users out of the denominator just because they failed before the handler.
 
-### 4.4. Tính đúng của quyền cũng phải ổn định qua rollback
+### 4.4. Permission Correctness Must Hold Across Rollbacks
 
-Rollback ứng dụng hoặc khôi phục database có thể kéo theo role mapping/session policy ở các phiên bản khác nhau. Cần xác nhận **policy version/effective time**, token issuance time, cache TTL và những đường đi qua worker hay pre-signed URL. Không mặc định việc sign-in mới thành công có nghĩa session cũ cũng khỏe.
+Application rollbacks or database restores can mismatch role mappings and session policies across versions. Confirm **policy version/effective time**, token issuance times, cache TTLs, and paths through workers or pre-signed URLs. Never assume fresh logins succeeding guarantees pre-existing sessions work.
 
-## 5. Chuyển ba trục thành recovery gates
+## 5. Turning Three Axes into Recovery Gates
 
-### 5.1. Định nghĩa hành trình, cohort và ngưỡng trước khi xem kết quả
+### 5.1. Define Journeys, Cohorts, and Thresholds Before Checking Results
 
-Một hợp đồng kiểm tra cần có:
+A verification contract requires:
 
-1. **User journey:** khách đang làm việc gì, trạng thái cuối kỳ vọng.
-2. **Principal và quyền:** ai được phép đọc/sửa, tenant nào, false allow/deny được xử lý ra sao.
-3. **Logical operation:** đơn vị đếm không nhân lên bởi HTTP retries hoặc event deliveries.
-4. **Canonical reference:** nguồn nào dùng xác minh correctness, version/offset nào.
-5. **Freshness contract:** mức trễ được phép, snapshot/replica/index nào và cách đo.
-6. **Accessibility contract:** actor đúng quyền có thực hiện được từ thiết bị/route thật không, deadline bao lâu.
-7. **Điều kiện an toàn:** không charge/refund trùng, sai tenant, mất audit hoặc phá state machine.
-8. **Cửa sổ và độ tin cậy:** số mẫu, cửa sổ trưởng thành, telemetry lag, phân nhóm và thời gian ổn định.
-9. **Tồn đọng:** pending/unknown/retry/DLQ, owner và điều kiện bàn giao nếu chính sách cho phép.
+1. **User journey:** what the user does and expected final state.
+2. **Principal and permissions:** who can read/write, which tenant, how false allows/denies are handled.
+3. **Logical operation:** counting unit unaffected by HTTP retries or event redeliveries.
+4. **Canonical reference:** authoritative source for correctness, version/offset.
+5. **Freshness contract:** allowed lag, target snapshot/replica/index, and measurement method.
+6. **Accessibility contract:** authorized actor completes action via real route/device within deadline.
+7. **Safety conditions:** no duplicate charges/refunds, cross-tenant leaks, audit loss, or broken state machines.
+8. **Windows and confidence:** sample size, maturity window, telemetry lag, segmentation, and stability duration.
+9. **Backlog:** pending/unknown/retry/DLQ, owners, and handoff rules if policy allows.
 
-**Ngưỡng ví dụ không phải tiêu chuẩn chung.** Business owner và IC chọn theo SLO, mức độ nghiêm trọng, dữ liệu/khả năng chịu lỗi của dịch vụ và ràng buộc an toàn, thay vì tự đặt 99% để “dễ pass”.
+**Illustrative thresholds are not universal standards.** Business owners and ICs set them from SLOs, severity, service fault tolerance, and safety rules—never picking 99% just to "pass easily."
 
-### 5.2. Mẫu recovery gate ba trục
+### 5.2. Three-Axis Recovery Gate Template
 
-| Gate | Đơn vị và kết quả | Ngưỡng minh họa | Điều kiện bổ sung |
+| Gate | Unit and Outcome | Illustrative Threshold | Additional Conditions |
 | --- | --- | --- | --- |
-| **Correctness/outcome** | Logical orders có trạng thái cuối được xác minh khớp nguồn nghiệp vụ trong 5 phút | ≥ 99% trên cohort đủ hạn | Không phát hiện side effect trùng/mất sai; unknown được đối soát |
-| **Freshness** | Authorized order-state reads phản ánh revision nguồn theo visibility budget | ≥ 99% không vượt 120 giây | Mẫu phải chứa những bản ghi **có thay đổi**, kiểm tra watermark |
-| **Accessibility** | Authorized invoice download intents trả **đúng tài liệu** trong 5 giây | ≥ 99% trên cohort có đủ mẫu | Không sai tenant, không lộ file cho người không đủ quyền |
-| **Stability** | Các gates qua những cửa sổ liên tiếp sau phục hồi | 2 cohort 10 phút, ví dụ | Mỗi outcome đã đủ thời hạn và ingest lag |
-| **Backlog/data integrity** | Tồn đọng/unknown, replay và audit an toàn | Theo policy | Không dùng DLQ làm “chỗ giấu” kết quả chưa xong |
-| **Telemetry confidence** | Nguồn đếm đầy đủ, đủ mới và có đối chứng | Theo runbook | Không đọc no-data thành zero success/failure |
+| **Correctness / outcome** | Logical orders with final state verified against business source within 5 min | ≥ 99% over mature cohorts | Zero duplicate/lost side effects; unknowns reconciled |
+| **Freshness** | Authorized order-state reads reflect source revision within 120s visibility budget | ≥ 99% within 120s | Sample must include **recently changed** records; watermarks checked |
+| **Accessibility** | Authorized invoice download intents return the **right document** within 5s | ≥ 99% on sufficient cohort | Zero cross-tenant access; zero unauthorized exposure |
+| **Stability** | Gates hold across consecutive post-recovery windows | e.g., 2 × 10-min cohorts | Every outcome matured and past ingest lag |
+| **Backlog / data integrity** | Backlog/unknowns, replays, and audits safe | Per policy | Do not use DLQ to "hide" unfinished work |
+| **Telemetry confidence** | Counting sources complete, fresh, and cross-checked | Per runbook | Never read no-data as zero success/failure |
 
-Nếu một trong các **hard safety gates** bị vi phạm, không công bố phục hồi đầy đủ dù cả ba tỷ lệ đều đạt. Một tỷ lệ trên nhiều hàng không được dùng để che một vi phạm tenant isolation hoặc duplicate charge.
+If any **hard safety gate** fails, never declare full recovery even if all three percentages pass. Multi-row averages cannot offset a tenant isolation breach or duplicate charge.
 
-### 5.3. Thành công kỹ thuật khác thành công người dùng
+### 5.3. Technical Success Differs from User Success
 
-Ví dụ `GET /invoice/{id}` có 99,9% HTTP 200 nhưng chỉ 75% tài liệu **đúng, không hỏng, đúng quyền và tải thành công trong 5 giây**. Gate accessibility phải dùng điều kiện **đúng tài liệu và quyền**, không phải chỉ HTTP 200.
+For example, `GET /invoice/{id}` may show 99.9% HTTP 200 while only 75% of documents are **accurate, uncorrupted, properly authorized, and downloadable within 5 seconds**. The accessibility gate must measure **accurate document + permission**, not HTTP 200 alone.
 
-Tương tự, một order API có thể ghi `CONFIRMED` ngay cả khi payment provider chưa chắc kết quả: tính đúng phải đối soát **bên ngoài + nội bộ**, không chỉ đếm status field trùng với nhãn mong muốn.
+Likewise, an order API might write `CONFIRMED` even before the payment provider confirms: correctness requires **external + internal** reconciliation, not just matching a status column string.
 
-### 5.4. Hai cửa sổ đủ hạn và các ngưỡng an toàn
+### 5.4. Two Mature Windows and Safety Guardrails
 
-Giả sử correctness deadline là 5 phút. Với cohort bắt đầu **14:55–15:05**, phải chờ ít nhất **15:10**, cộng thời gian ingest/audit được kiểm chứng, mới kết luận toàn bộ outcome đúng hạn. Trong lúc chờ, **guardrails bảo mật và duplicate side effects vẫn cần giám sát liên tục**; không đợi đủ cửa sổ mới phản ứng khi có dấu hiệu nguy hiểm.
+Suppose the correctness deadline is 5 minutes. For a cohort starting **14:55–15:05**, you must wait until at least **15:10**, plus verified ingest/audit lag, before finalizing all on-time outcomes. Meanwhile, **security and duplicate side-effect guardrails require continuous monitoring**—never wait for a window to finish before reacting to active danger.
 
-Không có số lượng cửa sổ hay thời lượng chung cho mọi dịch vụ. Một chức năng ít traffic hoặc có nghiệp vụ kéo dài nhiều giờ có thể cần synthetic, báo cáo chưa đủ dữ liệu hoặc một chính sách xác nhận khác đã được duyệt.
+No universal window count or length fits all services. Low-traffic features or multi-hour business flows may require synthetics, explicit insufficient-data reporting, or an alternative approved verification policy.
 
-## 6. Phép đo correctness và khoảng bất định
+## 6. Correctness Measurement and Uncertainty Bounds
 
-### 6.1. Không gọi mọi trạng thái chưa biết là sai
+### 6.1. Do Not Mark Unknown States as Failed
 
-Với 1.000 logical orders hợp lệ đã đủ 5 phút để đánh giá:
+Out of 1,000 eligible logical orders matured at 5 minutes:
 
-- 992 đơn đã đối soát và **đúng kết quả cuối trong hạn**.
-- 5 đơn đã xác định **không đạt** điều kiện đúng kết quả cuối trong hạn (trễ, failed theo contract hoặc mismatch đã xác minh).
-- 3 đơn **UNKNOWN** vì chưa có bằng chứng cuối để phân loại.
+- 992 reconciled and **accurate on time**.
+- 5 confirmed **not meeting** on-time correctness (late, contract-failed, or verified mismatch).
+- 3 **UNKNOWN** due to missing final evidence for classification.
 
-Nếu mẫu số được kiểm chứng đầy đủ, ba nhóm không trùng, tỷ lệ hợp lệ nằm trong khoảng:
+If the denominator is verified complete and the three sets are disjoint, the valid rate lies within:
 
 ```text
-Lower bound = 992 / 1000       = 99,2%
-Upper bound = (992 + 3) / 1000 = 99,5%
+Lower bound = 992 / 1000       = 99.2%
+Upper bound = (992 + 3) / 1000 = 99.5%
 
-Tỷ lệ đúng outcome trong hạn nằm trong [99,2%, 99,5%].
+True on-time outcome rate lies in [99.2%, 99.5%].
 ```
 
-Đây là **khoảng giới hạn logic**, **không phải khoảng tin cậy thống kê**. Nếu gate tối thiểu là 99%, lower bound đạt **gate tỷ lệ** nhưng ba UNKNOWN vẫn cần owner và quy trình đối soát. Nếu trong ba UNKNOWN có payment timeout sau commit, không được tự replay bằng idempotency key mới.
+This is a **logical bound interval**, **not a statistical confidence interval**. Against a 99% minimum gate, the lower bound passes the **rate gate**, yet the three UNKNOWNs still need owners and reconciliation. If any of those three UNKNOWNs suffered a timeout-after-commit, never replay blindly with a new idempotency key.
 
-### 6.2. Dữ liệu sai khác dữ liệu chưa đầy đủ
+### 6.2. Wrong Data Differs from Incomplete Data
 
-- **Mismatch đã xác minh:** provider ghi một trạng thái, canonical ledger ghi khác theo contract. Đây là correctness issue cần phân loại và xử lý.
-- **Pending hợp lệ:** operation đang tiến hành, chưa quá deadline. Không đếm vào tập đã đủ hạn, cũng không ghi failed sớm.
-- **Overdue pending:** đã quá deadline, chưa có final outcome. Theo SLI có thể là **not on-time** với độ tin cậy tương ứng, đồng thời trạng thái side effect có thể **UNKNOWN**.
-- **Unknown due to missing telemetry:** nguồn không đủ để xác định state; không thể suy thành “không có lỗi”.
-- **Known late:** đã có final outcome đúng nhưng muộn hơn deadline; không tính on-time, vẫn cần xem ảnh hưởng người dùng.
+- **Verified mismatch:** provider reports one state while canonical ledger records another under contract. This is a correctness issue to triage and resolve.
+- **Valid pending:** operation still in progress before its deadline. Exclude from mature set; do not mark failed prematurely.
+- **Overdue pending:** past deadline with no final outcome. Counts as **not on-time** under the SLI with noted confidence, while side-effect state may be **UNKNOWN**.
+- **Unknown due to missing telemetry:** insufficient source data to determine state; never infer "zero errors."
+- **Known late:** valid final outcome arrived after deadline; not on-time, still assess user impact.
 
-Một sự cố có thể vừa làm giảm correctness SLI theo hạn vừa để lại nguy cơ dữ liệu chưa được đối soát. Đừng nhập chung mọi vấn đề thành “DB corruption”; mô tả riêng kết quả, độ mới và thiếu bằng chứng.
+One incident can simultaneously lower on-time correctness SLIs and leave unreconciled data risks. Avoid lumping everything under "DB corruption"; separate outcomes, freshness, and missing evidence.
 
-### 6.3. Xác định mẫu số độc lập với lỗi
+### 6.3. Keep Denominators Independent of Failures
 
-Nếu chỉ lấy những rows đã thành công từ read model để làm mẫu số, các operations **mất event** không được đếm và tỷ lệ sẽ cao giả. Mẫu số nên đến từ nguồn ghi nhận logical intents đủ tin cậy, xét đúng cohort/time, có cơ chế đối soát với ingress/audit. Không đếm retries, duplicate webhook hoặc multiple events thành nhiều logical orders.
+Pulling the denominator solely from succeeded rows in a read model drops **lost-event** operations and inflates rates. Denominators must originate from a reliable logical intent recorder aligned by cohort/time and cross-checked against ingress/audits. Never count retries, duplicate webhooks, or multiple events as distinct logical orders.
 
-Khi nguồn intent cũng thiếu, khoảng ở trên **không còn hợp lệ**. Ghi rõ mức bất định mẫu số, tìm nguồn đối chứng và giữ gate ở trạng thái **UNVERIFIED** thay vì bịa một tỷ lệ chính xác.
+If the intent source itself lost data, the bounds above **no longer hold**. Document denominator uncertainty, seek corroborating sources, and keep the gate **UNVERIFIED** instead of fabricating precision.
 
-## 7. Quy trình phục hồi theo từng trục, không gây thêm rủi ro
+## 7. Axis-by-Axis Recovery Workflow Without Adding Risk
 
-### Bước 1. Xác định user impact và danh sách dữ liệu trọng yếu
+### Step 1. Identify User Impact and Critical Data List
 
-IC ghi hành trình, vùng, vai trò/tenant, thời điểm T0, mức severity theo chính sách; phân loại **dữ liệu sai**, **dữ liệu cũ**, **không truy cập được** và **truy cập sai quyền**. Một customer-facing symptom có thể liên quan nhiều trục cùng lúc.
+The IC records affected journeys, regions, roles/tenants, T0, and severity per policy; classify **wrong data**, **stale data**, **inaccessible data**, and **unauthorized access**. A single customer-facing symptom may span multiple axes.
 
-### Bước 2. Khoanh vùng source, derived data và đường truy cập
+### Step 2. Map Sources, Derived Data, and Access Paths
 
-Vẽ đường writer → binlog/WAL/CDC → consumer → read model/cache/index → API/CDN → actor. Đánh dấu payment/provider, audit và object storage. Xác định nguồn nào là canonical cho từng field, nơi nào chứa bản dẫn xuất và tính nhất quán được cam kết.
+Trace writer → binlog/WAL/CDC → consumer → read model/cache/index → API/CDN → actor. Mark payment/provider, audit, and object storage boundaries. Identify canonical sources per field, derived stores, and committed consistency models.
 
-### Bước 3. Kiểm tra chất lượng bằng chứng trước khi kết luận
+### Step 3. Audit Evidence Quality Before Concluding
 
-Xem:
+Inspect:
 
-- Tử số, mẫu số logical operations, phân nhóm và thời gian.
-- Event/commit/ingest/observed timestamps, clock skew và sampling.
-- Source high watermark, applied watermark, dead-letter/retry, ingest lag.
-- Business ledger, provider result, audit coverage và phép thử tenant.
-- Config/role/feature flag version đã thực sự có hiệu lực.
+- Logical operation numerators, denominators, cohorts, and timestamps.
+- Event/commit/ingest/observed timestamps, clock skew, and sampling.
+- Source high watermarks, applied watermarks, DLQs/retries, and ingest lag.
+- Business ledgers, provider results, audit coverage, and tenant tests.
+- Effective versions of configs, roles, and feature flags.
 
-Nếu logs/traces mất đúng lúc overload, không coi “không thấy mismatch” là bằng chứng không có mismatch. Các nguồn dùng chung collector có thể thất bại đồng thời.
+If logs/traces dropped during overload, "no mismatches observed" is not strong counter-evidence. Sources sharing a collector can fail together.
 
-### Bước 4. Đặt giả thuyết theo cơ chế và chọn phép kiểm tra an toàn
+### Step 4. Form Mechanism Hypotheses and Safe Checks
 
-Ví dụ:
+Examples:
 
-- **H1 – Writer sai dữ liệu:** nếu đúng, canonical state không khớp provider/audit; read model bắt kịp cũng sẽ đọc sai.
-- **H2 – CDC/replica trễ:** canonical state đúng nhưng applied watermark tụt, các reads vẫn thấy revision cũ.
-- **H3 – Quyền tải tài liệu sai:** object tồn đúng nhưng signer/ACL từ chối actor hợp lệ; negative test có thể còn chặn đúng.
-- **H4 – Chỉ telemetry sai:** nguồn nghiệp vụ và synthetic thực khỏe, nhưng pipeline metric/query không đủ coverage.
+- **H1 – Writer storing wrong data:** if true, canonical state mismatches provider/audit; even caught-up read models show bad data.
+- **H2 – CDC/replica lag:** canonical state is right while applied watermark trails, leaving reads stale.
+- **H3 – Broken document access permissions:** objects exist accurately while signer/ACL blocks valid actors; negative tests may still block properly.
+- **H4 – Telemetry-only failure:** business sources and live synthetics are healthy while metric pipelines/queries lack coverage.
 
-Các giả thuyết **có thể cùng đúng**. Tập trung phép kiểm tra đọc có giới hạn và bằng chứng phân biệt, không tăng load production để chứng minh suy đoán.
+Multiple hypotheses **may hold simultaneously**. Favor bounded read checks and discriminating evidence over adding production load just to test guesses.
 
-### Bước 5. Chọn biện pháp giảm thiểu và dữ liệu cần bảo vệ
+### Step 5. Choose Mitigations and Data Protections
 
-Có thể tạm hiển thị **“đang xác minh trạng thái thanh toán”** thay vì hiển thị `PAID` chưa chắc chắn; tắt một thao tác ghi rủi ro trong lúc đối soát; đọc từ nguồn đáng tin hơn trong phạm vi capacity cho phép; tạm hạn chế chức năng file nếu có rủi ro lộ chéo tenant.
+Options include temporarily displaying **"verifying payment status"** instead of unverified `PAID`; pausing risky writes during reconciliation; routing reads to fresher sources within capacity; or restricting file features if cross-tenant leaks threaten.
 
-**Không** tự ý tắt AuthZ, flush mọi cache, replay toàn bộ events, tăng worker vô hạn hoặc ghi đè canonical state chỉ để làm dashboard xanh. Mỗi can thiệp cần owner, phạm vi, lợi ích, tác dụng phụ, guardrails và rollback/compensation plan.
+**Never** disable AuthZ, flush all caches, replay all events, uncap workers, or overwrite canonical state merely to turn dashboards green. Every intervention needs an owner, scope, benefit, side effects, guardrails, and rollback/compensation plan.
 
-### Bước 6. Phục hồi pipeline theo thứ tự có căn cứ
+### Step 6. Restore the Pipeline in Grounded Order
 
-Tùy hệ thống, có thể:
+Depending on architecture:
 
-1. Xác minh writer/canonical ledger đã ổn định và **không mất committed writes** vượt cam kết.
-2. Kiểm tra event log/CDC checkpoint và điều kiện resume an toàn.
-3. Phục hồi read model/replica, xem watermark/lag, tránh reprocess gây side effect trùng.
-4. Kiểm tra cache invalidation/TTL và khả năng đọc revision mới.
-5. Sửa signer/ACL/KMS/policy đúng mức quyền, test authorized/unauthorized với fixtures.
-6. Đối soát payment/orders/invoices tồn với nguồn thật; xử lý unknown theo idempotency.
-7. Mở lại chức năng theo cohort/canary an toàn; theo dõi kết quả người dùng và tài nguyên.
+1. Verify the writer/canonical ledger is stable with **zero committed-write loss** beyond policy.
+2. Check event log / CDC checkpoints and safe resume criteria.
+3. Restore read models/replicas, watch watermarks/lag, and prevent reprocessing duplicate side effects.
+4. Verify cache invalidation/TTLs and visibility of new revisions.
+5. Fix signer/ACL/KMS/policies per least privilege; test positive/negative access with fixtures.
+6. Reconcile pending payments/orders/invoices against truth sources; handle unknowns via idempotency.
+7. Re-enable capabilities progressively by cohort/canary; monitor user outcomes and resources.
 
-Thứ tự thực tế có thể khác và cần tuân runbook. Không coi thao tác “rebuild index” hay “resume CDC” hoàn tất là bằng chứng người dùng đã thấy dữ liệu đúng.
+Actual order varies and must follow runbooks. Never treat "rebuild index" or "resume CDC" finishing as proof users see accurate data.
 
-### Bước 7. Kiểm tra ba gates theo cohort đã đủ hạn
+### Step 7. Evaluate All Three Gates Across Mature Cohorts
 
-Đo separately:
+Measure separately:
 
-- **Correctness:** các logical operations có final state phù hợp canonical/provider/ledger và invariants.
-- **Freshness:** những reads đủ điều kiện nhìn thấy revision/snapshot trong visibility budget.
-- **Accessibility:** actor đúng quyền truy cập được đúng resource trong deadline, actor sai quyền vẫn bị từ chối và không có side effect.
+- **Correctness:** logical operations have final states matching canonical/provider/ledger and invariants.
+- **Freshness:** eligible reads observe new revisions/snapshots within visibility budgets.
+- **Accessibility:** authorized actors access the right resources on time while unauthorized actors stay blocked with zero side effects.
 
-Kiểm tra cohort/vùng/client/tenant chịu ảnh hưởng trước, rồi các nhóm liên quan để tránh tạo **spillover**. Nếu một gate chưa đủ bằng chứng, không gán HEALTHY.
+Check affected cohorts/regions/clients/tenants first, then adjacent segments to catch **spillover**. Any gate lacking evidence cannot be marked HEALTHY.
 
-### Bước 8. Đối soát phần tồn và xác nhận năng lực ổn định
+### Step 8. Reconcile Backlog and Confirm Sustainable Capacity
 
-Theo dõi pending/unknown, retry/DLQ, các event đã commit nhưng chưa materialize, invoice chưa tải được, trạng thái tiền tệ cần đối soát. Đánh giá capacity khi traffic bình thường trở lại; source-lag giảm chưa đủ nếu pipeline có thể tiếp tục tụt ở peak.
+Track pending/unknowns, retries/DLQs, committed-but-unmaterialized events, undownloaded invoices, and financial states needing reconciliation. Assess capacity as normal load returns; clearing source lag at off-peak traffic is insufficient if pipelines fall behind again at peak.
 
-### Bước 9. Ghi quyết định, truyền thông và bàn giao
+### Step 9. Record Decisions, Communicate, and Hand Off
 
-IC tổng hợp bằng chứng, hard gates, trạng thái từng cohort, T_effective và T_recovered. Communications lead công bố **phần nào đã khôi phục, phần nào còn thiếu**, không đánh đồng “API online” và “dữ liệu đã đúng/đủ mới/an toàn”. Những trường hợp còn tồn phải có owner, thời hạn, kênh hỗ trợ và điều kiện tái mở.
+The IC consolidates evidence, hard gates, per-cohort states, `T_effective`, and `T_recovered`. The Communications lead states **what recovered versus what remains restricted**, never equating "API online" with "data accurate/fresh/safe." Remaining items require owners, deadlines, support paths, and reopen conditions.
 
 ```mermaid
 flowchart TD
-    A[User thấy sai/cũ/không truy cập được dữ liệu] --> B[IC phân loại impact, role, cohort]
-    B --> C[Map canonical source, replicas, CDC, cache, file và AuthZ]
-    C --> D[Kiểm tra evidence quality / clocks / watermarks]
-    D --> E[Giả thuyết & phép kiểm tra có phản chứng]
-    E --> F[Giảm thiểu an toàn, bảo toàn dữ liệu]
-    F --> G[Repair hoặc resume pipeline có kiểm soát]
-    G --> H[Đo correctness + freshness + authorized access]
-    H --> I{Có vi phạm safety/tenant/payment?}
-    I -- Có --> S[Dừng, cô lập, đối soát và kích hoạt quy trình phù hợp]
+    A[Users see wrong/stale/inaccessible data] --> B[IC classifies impact, roles, cohorts]
+    B --> C[Map canonical sources, replicas, CDC, cache, files, AuthZ]
+    C --> D[Check evidence quality / clocks / watermarks]
+    D --> E[Hypotheses & falsifiable checks]
+    E --> F[Safe mitigation, preserve data]
+    F --> G[Controlled pipeline repair or resume]
+    G --> H[Measure correctness + freshness + authorized access]
+    H --> I{Safety / tenant / payment violation?}
+    I -- Yes --> S[Stop, isolate, reconcile, escalate appropriately]
     S --> E
-    I -- Không --> J{Các gates đủ hạn và ổn định?}
-    J -- Chưa --> K[Ghi DEGRADED hoặc UNVERIFIED, tiếp tục xử lý]
+    I -- No --> J{Gates mature and stable?}
+    J -- Not yet --> K[Mark DEGRADED or UNVERIFIED, keep working]
     K --> D
-    J -- Đạt --> L[IC xác nhận phạm vi phục hồi, truyền thông, monitoring]
+    J -- Pass --> L[IC confirms recovery scope, communicates, monitors]
 ```
 
-## 8. Truy vấn minh họa: đo mà không làm sự cố nặng hơn
+## 8. Illustrative Queries: Measuring Without Worsening the Incident
 
-Các tên metrics/tables sau **đều là ví dụ giả định**. Hệ thống thực phải xác định metric type, labels, quyền truy cập, sampling, semantics và retention. Truy vấn production cần phạm vi và chi phí giới hạn; tránh full scan, truy vấn cross-tenant trái quyền và xuất PII.
+Metric/table names below are **hypothetical examples**. Real systems must verify metric types, labels, access controls, sampling, semantics, and retention. Production queries must bound scope and cost; avoid full scans, unauthorized cross-tenant queries, and PII output.
 
-### 8.1. HTTP 5xx là tín hiệu sớm, không phải tính đúng dữ liệu
+### 8.1. HTTP 5xx Is an Early Signal, Not Data Correctness
 
 ```promql
 sum by (region) (
@@ -423,12 +423,12 @@ clamp_min(
 )
 ```
 
-Một API 200 có thể trả state cũ hoặc sai. Nếu chuỗi 5xx **không tồn tại**, biểu thức có thể trả **no series**; không được tự chuyển thành zero khi chưa kiểm tra denominator, target health và observability coverage.
+A 200 API can still return stale or incorrect state. If the 5xx series **does not exist**, the expression may yield **no series**; never convert it to zero without verifying denominators, target health, and observability coverage.
 
-### 8.2. CDC và read model lag: nguồn, đích, heartbeat
+### 8.2. CDC and Read Model Lag: Source, Target, Heartbeat
 
 ```promql
-# Gauge lag do pipeline đã tính đúng theo watermark/commit source:
+# Pipeline-computed lag gauge using source commit/watermark:
 max by (region, projection) (
   read_model_visibility_lag_seconds{
     service="order-read-model"
@@ -437,18 +437,18 @@ max by (region, projection) (
 ```
 
 ```promql
-# Counter event bị từ chối/không apply thành công, tên giả định:
+# Counter of rejected/failed event applications, hypothetical name:
 sum by (region, projection) (
   rate(read_model_apply_failures_total[5m])
 )
 ```
 
-Một gauge `visibility_lag_seconds` phải có **định nghĩa chính xác** (mốc source nào và mốc applied nào). Nếu nó chỉ là `time() - last_seen_event_timestamp`, hệ thống ít event sẽ báo sai là trễ; nếu exporter bị chết, gauge có thể stale hoặc biến mất. Kết hợp source heartbeat/watermark, target health và phép thử visibility thực tế.
+Any `visibility_lag_seconds` gauge needs an **exact definition** (which source timestamp versus which applied timestamp). If it merely computes `time() - last_seen_event_timestamp`, low-traffic periods report false lag; if the exporter dies, the gauge goes stale or disappears. Combine source heartbeats/watermarks, target health, and live visibility checks.
 
-### 8.3. Authorized download success phải gắn đúng tài liệu
+### 8.3. Authorized Download Success Must Match the Right Document
 
 ```promql
-# Đếm các kết quả tải tài liệu đã kiểm tra đúng, không phải chỉ HTTP 200.
+# Counts verified accurate document downloads, not just HTTP 200.
 sum by (region, client_type) (
   increase(invoice_authorized_downloads_total{
     outcome="correct_document_within_deadline"
@@ -456,11 +456,11 @@ sum by (region, client_type) (
 )
 ```
 
-Không tự chia counter này cho một counter request từ **cohort khác** để suy SLI. Trường hợp signed URL 200 nhưng trả file sai tenant phải là **safety incident**, không phải thành công. Đo riêng mẫu số logical download intents được phép; xem expired link retries và số tác vụ chưa rõ.
+Never divide this counter by a request counter from a **different cohort** to infer an SLI. A signed URL returning 200 with another tenant's file is a **safety incident**, not success. Measure authorized logical download intents separately; inspect expired-link retries and unknowns.
 
-### 8.4. SQL minh họa đối soát trạng thái cuối
+### 8.4. Illustrative SQL for Reconciling Final States
 
-Giả sử bảng audit có một hàng mỗi **logical order**; kết quả `verified_final_within_deadline` đã được business reconciliation job kiểm tra dựa trên canonical ledger/provider contract, chứ **không phải cờ lấy từ read replica chưa đồng bộ**:
+Assume an audit table has one row per **logical order**; `verified_final_within_deadline` is validated by a business reconciliation job against canonical ledger/provider contracts—**not copied from an out-of-sync read replica**:
 
 ```sql
 -- PostgreSQL-like pseudocode; bound parameters only.
@@ -480,76 +480,78 @@ WHERE approved_scope = :scope_id
   AND started_at <= :as_of_utc - INTERVAL '5 minutes';
 ```
 
-Giả định bắt buộc: `verified_final_within_deadline=TRUE` và `reconciliation_outcome='UNKNOWN'` **không giao nhau**, một row = một logical order, nguồn audit đủ đầy và deadline thật đúng 5 phút theo contract. Nếu 1 operation đã hoàn tất nhưng muộn, nó thuộc **known not-on-time**, không phải UNKNOWN. Phải xác định **mẫu số được ghi nhận độc lập với kết quả**, nếu không các operations mất event sẽ biến mất khỏi phép đo.
+Mandatory assumptions: `verified_final_within_deadline=TRUE` and `reconciliation_outcome='UNKNOWN'` are **disjoint**, one row = one logical order, audit records are complete, and the true contract deadline is 5 minutes. Operations completed late belong to **known not-on-time**, not UNKNOWN. Denominators must be **captured independently of outcomes**, or lost-event operations vanish from measurement.
 
-### 8.5. Dùng revision/offset thay vì chỉ thời điểm đọc
+Using a fixed 2-minute ingest margin is only an **illustrative buffer**. Real systems need **high watermark / audit completeness** evidence rather than assuming fixed buffers cover every late record.
 
-Ví dụ pseudocode cho một phép đối chiếu bounded:
+### 8.5. Use Revisions/Offsets Rather Than Wall-Clock Read Times Alone
+
+Illustrative bounded comparison pseudocode:
 
 ```text
 expected_source_revision = order_event_log.latest_committed_revision(order_id)
 observed_read_revision   = order_read_model.revision_returned_to_actor(order_id)
 
-Nếu observed < expected:
-    read model chưa bắt kịp revision nguồn ở thời điểm kiểm tra.
+If observed < expected:
+    read model had not caught up to source revision at check time.
 
-Nếu observed == expected:
-    bản đọc đã thấy revision đó, nhưng vẫn phải kiểm tra
-    nội dung đúng, quyền truy cập và trạng thái nghiệp vụ cuối.
+If observed == expected:
+    read surfaced that revision, yet content accuracy, permissions,
+    and final business state still require verification.
 
-Nếu không có cách đối chiếu revision:
-    ghi là chưa đủ bằng chứng, dùng watermark/ledger/audit phù hợp.
+If revision comparison is unavailable:
+    mark insufficient evidence; use appropriate watermarks/ledgers/audits.
 ```
 
-Đây chỉ là mô hình giải thích, không phải lệnh chạy trên hệ thống thật. Chỉ thử trong phạm vi có quyền; nếu revision được tạo ở nhiều nguồn hoặc có conflict resolution, quy tắc so thứ tự phải theo contract thực tế.
+This is an explanatory model, not a production command. Test only within authorized scope; if revisions originate from multiple writers or undergo conflict resolution, comparison rules must match the actual contract.
 
-## 9. Phục hồi sau failover, replay và khôi phục từ bản sao lưu
+## 9. Recovery After Failover, Replay, and Backup Restores
 
-### 9.1. RTO/RPO không phải bằng chứng toàn bộ dữ liệu đã đúng
+### 9.1. RTO/RPO Do Not Prove All Data Is Accurate
 
-- **RTO – Recovery Time Objective:** mục tiêu thời gian khôi phục chức năng/khả năng phục vụ đã định nghĩa. Không phải một “đồng hồ” tự xác minh correctness.
-- **RPO – Recovery Point Objective:** mục tiêu mức dữ liệu có thể mất tính từ điểm khôi phục (theo quy định/thiết kế), thường biểu đạt theo thời gian. Không phải ngưỡng freshness mặc định của UI.
-- **Freshness SLI:** độ trễ từ thay đổi nguồn tới lúc người dùng thấy đúng revision trên một đường đọc cụ thể.
-- **Reconciliation completeness:** mức đối soát trạng thái cuối và side effects với nguồn thật.
+- **RTO – Recovery Time Objective:** target duration to restore defined functionality/serviceability. Not an automatic timer proving correctness.
+- **RPO – Recovery Point Objective:** acceptable data-loss bound from recovery point (per design/policy), typically expressed in time. Not a default UI freshness threshold.
+- **Freshness SLI:** latency from source change until users see the right revision on a specific read path.
+- **Reconciliation completeness:** extent to which final states and side effects match truth sources.
 
-Một hệ thống có RPO tối đa 5 phút không có nghĩa mọi read replica được phép trễ 5 phút trong vận hành bình thường. Cũng không có nghĩa backup phục hồi xong thì các writes sau checkpoint đã được đối soát; cần xác định những committed writes có tồn tại ở canonical store mới hoặc log có thể replay hay không.
+A 5-minute RPO does not mean read replicas may lag 5 minutes during normal operations. Nor does restoring a backup reconcile post-checkpoint writes; check whether committed writes exist in the new canonical store or replayable logs.
 
-### 9.2. Sau failover, cần kiểm tra điều gì?
+### 9.2. What to Check After Failover
 
-| Vùng kiểm tra | Câu hỏi | Bằng chứng |
+| Check Area | Question | Evidence |
 | --- | --- | --- |
-| **Writer election/fencing** | Có còn writer cũ nhận ghi hoặc split-brain không? | Cluster/fencing state và consistency controls |
-| **Commit durability** | Những commits đã ACK trước failover có còn không? | Transaction/commit logs và bounded reconciliation |
-| **CDC continuity** | Source offset/WAL/LSN và consumer checkpoint có khoảng trống hoặc duplicate không? | Stream offsets, producer/applied watermarks, DLQ |
-| **Read replicas** | Mỗi reader theo region đã bắt kịp và có revision đúng? | Replication lag và targeted read visibility |
-| **Caches/CDN** | Bản cũ có còn được phục vụ vượt TTL/contract không? | Cache version, purge/invalidation audit, client checks |
-| **Object storage** | File tồn, đúng tenant, checksum/metadata và signer hoạt động? | Verified download + content/ownership checks |
-| **Security** | AuthZ, session/keys/KMS và policy restore có giữ least privilege? | Positive/negative synthetic và audit |
-| **Payment/provider** | Các kết quả “timeout sau commit” đã được đối soát? | Provider contract, idempotency ledger |
-| **Observability** | Các nguồn đo có đủ coverage sau failover không? | Scrape/collector heartbeat, event counters, query freshness |
+| **Writer election / fencing** | Is any old writer still accepting writes or causing split-brain? | Cluster/fencing state and consistency controls |
+| **Commit durability** | Did pre-failover ACKed commits survive? | Transaction/commit logs and bounded reconciliation |
+| **CDC continuity** | Are there gaps or duplicates between source WAL/LSN and consumer checkpoints? | Stream offsets, producer/applied watermarks, DLQs |
+| **Read replicas** | Has each regional reader caught up with valid revisions? | Replication lag and targeted read visibility |
+| **Caches / CDN** | Are stale items served beyond TTL/contract? | Cache versions, purge/invalidation audits, client checks |
+| **Object storage** | Do files exist under right tenants, with valid checksums/metadata and working signers? | Verified downloads + content/ownership checks |
+| **Security** | Do restored AuthZ, sessions/keys/KMS, and policies preserve least privilege? | Positive/negative synthetics and audits |
+| **Payment / provider** | Have "timeout after commit" outcomes been reconciled? | Provider contracts, idempotency ledgers |
+| **Observability** | Do measurement sources have full post-failover coverage? | Scrape/collector heartbeats, event counters, query freshness |
 
-### 9.3. Vì sao replay hoặc rebuild có thể làm tình hình xấu hơn?
+### 9.3. Why Replay or Rebuild Can Make Matters Worse
 
-Nếu CDC consumer nhận lại một event, hệ thống **at-least-once delivery** có thể giao event lặp; handler cần idempotent hoặc guard theo event ID/operation ID. Nếu một event chứa side effect tài chính, không chạy lại bằng ID mới để “đảm bảo được xử lý”. Tương tự, rebuild search index có thể tạo tải lớn trên primary, làm DB lại quá tải ngay khi người dùng đang trở lại.
+If CDC consumers redeliver events, **at-least-once delivery** can re-deliver duplicates; handlers must be idempotent or guarded by event/operation IDs. For financial side effects, never replay using a new ID just to "ensure processing." Similarly, rebuilding a search index can hammer the primary DB just as user traffic returns.
 
-Trước khi replay, backfill hay rebuild:
+Before replaying, backfilling, or rebuilding:
 
-1. Biết rõ source checkpoint và khoảng cần xử lý.
-2. Phân biệt **dữ liệu thiếu** với **dữ liệu đã xử lý nhưng chưa hiển thị**.
-3. Xác định sự kiện có side effect, idempotency/duplicate behavior.
-4. Đánh giá dependency capacity, chọn bounded batch/rate limit.
-5. Có owner, người phê duyệt, audit, guardrails, điều kiện dừng.
-6. Đo applied watermark, business correctness/freshness, DLQ và tác động người dùng sau từng nấc.
+1. Know exact source checkpoints and target ranges.
+2. Separate **missing data** from **processed data not yet visible**.
+3. Identify events with side effects, idempotency, and duplicate behavior.
+4. Assess dependency capacity and set bounded batches/rate limits.
+5. Assign owners, approvers, audits, guardrails, and stop conditions.
+6. Monitor applied watermarks, business correctness/freshness, DLQs, and user impact step by step.
 
-Không dùng sự cố production đang diễn ra như môi trường thử nghiệm tùy tiện. Khi độ bất định cao, cô lập chức năng có nguy cơ làm sai dữ liệu và đối soát theo runbook thường an toàn hơn một replay diện rộng.
+Never treat an ongoing production outage as an ad-hoc testbed. Under high uncertainty, isolating risky features and reconciling per runbook is usually safer than broad replays.
 
-## 10. Case study giả định: API hồi phục nhưng trạng thái đơn cũ và hóa đơn không tải được
+## 10. Hypothetical Case Study: API Recovers While Legacy Order States Stay Stale and Invoices Fail to Download
 
-> **Toàn bộ tên hệ thống, mốc giờ, số liệu, thresholds và kết quả dưới đây là giả định đào tạo.** Chúng không đại diện cho SLO, mức severity hay chính sách chính thức của bất kỳ dịch vụ nào.
+> **All system names, timestamps, figures, thresholds, and outcomes below are hypothetical for training.** They do not represent official SLOs, severities, or policies of any real service.
 
-### 10.1. Kiến trúc và tiêu chí
+### 10.1. Architecture and Criteria
 
-Một nền tảng đơn hàng dùng:
+An order platform uses:
 
 ```mermaid
 flowchart LR
@@ -564,176 +566,176 @@ flowchart LR
     O --> B
 ```
 
-Có ba hành trình/gates minh họa:
+Three illustrative journeys/gates:
 
-| Trục | Hành trình và điều kiện đúng | Gate ví dụ |
+| Axis | Journey and Correctness Condition | Example Gate |
 | --- | --- | --- |
-| **Correctness** | Order mới có trạng thái cuối được đối soát nhất quán với payment ledger trong 5 phút | ≥ 99% logical orders đủ hạn trong 2 cửa sổ 10 phút |
-| **Freshness** | Authorized order-state read thấy dữ liệu trong visibility budget 120 giây so với thay đổi canonical | ≥ 99% eligible reads có mốc source đáng tin |
-| **Accessibility** | Buyer hợp lệ tải **đúng hóa đơn của mình** trong 5 giây | ≥ 99% authorized download intents |
-| **Safety** | Không ghi nhận mới duplicate charges, unauthorized invoice access; reconciliation đầy đủ | Hard gate theo quy định, không đánh đổi |
-| **Stability/coverage** | Đủ số mẫu theo vai trò/vùng và telemetry đáng tin | Hai cohort liên tiếp đã trưởng thành |
+| **Correctness** | New orders have final state reconciled consistently with payment ledger within 5 min | ≥ 99% mature logical orders over two 10-min windows |
+| **Freshness** | Authorized order-state reads see data within 120s visibility budget vs. canonical change | ≥ 99% eligible reads with trusted source timestamps |
+| **Accessibility** | Authorized buyer downloads **their own valid invoice** within 5s | ≥ 99% authorized download intents |
+| **Safety** | Zero new duplicate charges or unauthorized invoice access; complete reconciliation | Hard gate per policy, non-negotiable |
+| **Stability / coverage** | Sufficient samples by role/region and reliable telemetry | Two consecutive mature cohorts |
 
-Các mức trên **chỉ là minh họa**. Correctness không có nghĩa “mọi payment đều thành công”; một trạng thái từ chối hợp lệ được đối soát nhất quán cũng là kết quả **đúng**. Gate về sai lệch dữ liệu hoặc quyền truy cập có thể đòi hỏi điều kiện chặt hơn tỷ lệ SLI.
+These levels are **illustrative only**. Correctness does not mean "every payment succeeds"; a consistently reconciled valid decline is also **accurate**. Data mismatch or access gates may impose stricter rules than SLI ratios.
 
-### 10.2. Diễn biến và bằng chứng
+### 10.2. Events and Evidence
 
-**Bối cảnh giả định:** DB primary failover làm writer ngừng phục vụ ngắn, CDC consumer không resume đúng checkpoint; read model tiếp tục phục vụ bản cũ. Cùng lúc quá trình khôi phục hạ tầng làm signer/policy object storage thiếu quyền cho các **buyer hợp lệ**, khiến invoice bị false deny. Payment callbacks trong giai đoạn gián đoạn tạo một số outcome cần đối soát.
+**Hypothetical context:** A DB primary failover briefly interrupted the writer, and the CDC consumer failed to resume at the right checkpoint; the read model kept serving stale data. Simultaneously, infrastructure recovery left the object storage signer/policy missing permissions for **authorized buyers**, causing invoice false denies. Payment callbacks during the interruption left several outcomes needing reconciliation.
 
-| Giờ (giả định) | Diễn biến | Điều được phép kết luận |
+| Time (Hypothetical) | Event | Permissible Conclusion |
 | --- | --- | --- |
-| 13:40–13:50 | Canonical ledger, read model và invoice download đều gần baseline | Có nguồn so sánh |
-| 14:01 | DB primary failover bắt đầu | Sự kiện kích hoạt ứng viên |
-| 14:03 | Giao dịch mới bắt đầu timeout hoặc thiếu kết quả cuối | T0 tác động người dùng đầu tiên |
-| 14:06 | CDC consumer bị kẹt ở checkpoint cũ; read model hiển thị trạng thái trễ | Nhánh lỗi freshness |
-| 14:10 | Signer/policy lưu trữ sau khôi phục từ chối một số buyer hợp lệ | Nhánh lỗi accessibility; không được nới quyền mù quáng |
-| 14:12 | Writer và API hoạt động lại, health probes xanh | Technical recovery, **chưa có đủ ba gates** |
-| 14:18 | Support và business SLI xác nhận đơn cũ, invoice còn lỗi; IC điều phối | Đang khắc phục với hai nhánh điều tra |
-| 14:24 | CDC resume từ checkpoint đã kiểm chứng; đo source/applied watermark | Đã can thiệp, chưa coi là dữ liệu đã bắt kịp |
-| 14:29 | Sửa scoped signer/ACL với positive/negative tests ở test tenant | Đang phục hồi access an toàn |
-| 14:32 | Reconciliation xử lý các payment outcomes chưa rõ bằng ledger/provider | Đang phục hồi correctness |
-| 14:34 | Applied watermark tăng, backlog read model bắt đầu giảm | Đang phục hồi freshness |
-| 14:35–14:45 | Chức năng cải thiện nhưng chưa đạt toàn bộ ngưỡng | Partial recovery |
-| 14:45–14:55 | Cửa sổ Verify 1 cho ba trục | Chưa đủ hai cửa sổ và deadline |
-| 14:55–15:05 | Cửa sổ Verify 2 | Đợi đúng hạn 5 phút + ingest |
-| 15:12 | Cả hai cohort đủ hạn, audit/ACL/watermark đối chiếu, residual có kết quả | Đủ dữ kiện đề xuất khôi phục |
-| 15:15 | IC xác nhận recovered trong phạm vi và truyền thông | T_recovered giả định |
-| Sau 15:15 | Giám sát, bàn giao và postmortem không đổ lỗi | Không coi mọi cải tiến dài hạn đã xong |
+| 13:40–13:50 | Canonical ledger, read model, and invoice downloads near baseline | Comparison baseline |
+| 14:01 | DB primary failover begins | Candidate trigger event |
+| 14:03 | New transactions begin timing out or missing final outcomes | T0 earliest user impact |
+| 14:06 | CDC consumer stuck on old checkpoint; read model serves stale state | Freshness failure branch |
+| 14:10 | Post-failover storage signer/policy rejects some authorized buyers | Accessibility failure branch; never relax permissions blindly |
+| 14:12 | Writer and API back online, health probes green | Technical recovery, **missing all three gates** |
+| 14:18 | Support and business SLIs confirm stale orders and failing invoices; IC coordinates | Remediating with two investigation tracks |
+| 14:24 | CDC resumes from verified checkpoint; tracking source/applied watermarks | Intervention applied; data not yet caught up |
+| 14:29 | Scoped signer/ACL fixed with positive/negative tests in test tenant | Safely recovering access |
+| 14:32 | Reconciliation resolves unknown payment outcomes via ledger/provider | Recovering correctness |
+| 14:34 | Applied watermark climbing, read model lag dropping | Recovering freshness |
+| 14:35–14:45 | Capabilities improving, yet not all thresholds met | Partial recovery |
+| 14:45–14:55 | Verify 1 window across three axes | Not yet two windows and deadlines |
+| 14:55–15:05 | Verify 2 window | Must wait 5-min deadline + ingest |
+| 15:12 | Both cohorts mature; audits/ACLs/watermarks verified; residual items resolved | Sufficient evidence to propose recovery |
+| 15:15 | IC confirms recovered within scope and communicates | Hypothetical T_recovered |
+| After 15:15 | Monitoring, handoff, and blameless postmortem | Do not assume all long-term improvements are done |
 
-**T0 được ghi 14:03** theo user impact, không phải 14:01 khi failover bắt đầu hay 14:18 lúc IC tiếp nhận. Khi tính MTTR theo chính sách, phải phân biệt technical recovery 14:12 với business/data recovery 15:15.
+**T0 is logged at 14:03** on user impact, not 14:01 when failover started or 14:18 when the IC engaged. When computing MTTR per policy, separate technical recovery (14:12) from business/data recovery (15:15).
 
-### 10.3. Bảng cohort và phép tính được kiểm tra
+### 10.3. Cohort Table and Verified Calculations
 
-Mỗi cửa sổ là 10 phút, nhưng **mẫu số là ba tập logical intents khác nhau**:
+Each window is 10 minutes, though **denominators reflect three distinct sets of logical intents**:
 
-- Correctness: **1.000** logical orders bắt đầu trong cửa sổ, đã đủ 5 phút để đối soát kết quả cuối.
-- Freshness: **500** authorized order-state reads có mốc revision/sự kiện nguồn đủ tin cậy và đối chiếu được; dùng các nhóm có thay đổi gần đây, không chỉ records bất động.
-- Accessibility: **250** authorized invoice download intents, mỗi intent xét kết quả đúng file/tenant và thời hạn 5 giây; retries không bị đếm thành intents mới.
+- Correctness: **1,000** logical orders started in the window, aged 5 minutes to reconcile final states.
+- Freshness: **500** authorized order-state reads with reliable, comparable source event/revision timestamps; targeting recently updated entities rather than static records.
+- Accessibility: **250** authorized invoice download intents evaluated for right file/tenant within 5 seconds; retries do not create new intents.
 
-| Cohort/cửa sổ | Đúng outcome ≤ 5 phút (n=1.000) | Đủ mới ≤ 120 giây (n=500) | Tải đúng file ≤ 5 giây (n=250) |
+| Cohort / Window | Accurate Outcome ≤ 5 min (n=1,000) | Fresh ≤ 120s (n=500) | Right File ≤ 5s (n=250) |
 | --- | ---: | ---: | ---: |
-| Baseline 13:40–13:50 | 996/1.000 = **99,6%** | 498/500 = **99,6%** | 249/250 = **99,6%** |
-| Incident 14:10–14:20 | 810/1.000 = **81,0%** | 315/500 = **63,0%** | 155/250 = **62,0%** |
-| Partial 14:35–14:45 | 981/1.000 = **98,1%** | 455/500 = **91,0%** | 240/250 = **96,0%** |
-| Verify 1, 14:45–14:55 | 996/1.000 = **99,6%** | 497/500 = **99,4%** | 249/250 = **99,6%** |
-| Verify 2, 14:55–15:05 | 995/1.000 = **99,5%** | 496/500 = **99,2%** | 249/250 = **99,6%** |
+| Baseline 13:40–13:50 | 996/1,000 = **99.6%** | 498/500 = **99.6%** | 249/250 = **99.6%** |
+| Incident 14:10–14:20 | 810/1,000 = **81.0%** | 315/500 = **63.0%** | 155/250 = **62.0%** |
+| Partial 14:35–14:45 | 981/1,000 = **98.1%** | 455/500 = **91.0%** | 240/250 = **96.0%** |
+| Verify 1, 14:45–14:55 | 996/1,000 = **99.6%** | 497/500 = **99.4%** | 249/250 = **99.6%** |
+| Verify 2, 14:55–15:05 | 995/1,000 = **99.5%** | 496/500 = **99.2%** | 249/250 = **99.6%** |
 
-Đọc kết quả:
+Reading the results:
 
 ```text
 Partial:
-  Correctness  = 981 / 1000 = 98,1% < 99,0% (chưa đạt)
-  Freshness    = 455 / 500  = 91,0% < 99,0% (chưa đạt)
-  Accessibility= 240 / 250  = 96,0% < 99,0% (chưa đạt)
+  Correctness  = 981 / 1000 = 98.1% < 99.0% (fails)
+  Freshness    = 455 / 500  = 91.0% < 99.0% (fails)
+  Accessibility= 240 / 250  = 96.0% < 99.0% (fails)
 
 Verify 1:
-  Correctness 99,6% ; Freshness 99,4% ; Accessibility 99,6%
+  Correctness 99.6% ; Freshness 99.4% ; Accessibility 99.6%
 
 Verify 2:
-  Correctness 99,5% ; Freshness 99,2% ; Accessibility 99,6%
+  Correctness 99.5% ; Freshness 99.2% ; Accessibility 99.6%
 
-=> Cả ba gate TỶ LỆ đạt ở hai cửa sổ đã trưởng thành.
-=> Safety, dữ liệu đối soát, role/tenant coverage và stability
-   vẫn phải được kiểm tra riêng trước quyết định recovered.
+=> All three RATE gates pass across two mature windows.
+=> Safety, reconciled data, role/tenant coverage, and stability
+   must still be checked separately before declaring recovered.
 ```
 
-**Không suy từ bảng rằng 190 operations ở hàng incident đã bị ghi dữ liệu sai:** 810 là số operations đã xác minh đúng và trong hạn; phần còn lại có thể gồm known late, mismatch hoặc UNKNOWN, cần phân loại. Tỷ lệ correctness ở đây là **SLI kết quả được xác minh đúng hạn**, không phải tỷ lệ “bytes không bị hỏng”. Với invoice, 249/250 success cũng không cho phép bỏ qua bất kỳ bằng chứng truy cập trái tenant nào.
+**Do not infer from the table that 190 operations in the incident row had corrupted data:** 810 is operations verified accurate and on time; the rest could include known late, mismatches, or UNKNOWNs needing classification. Here correctness rate is the **on-time verified outcome SLI**, not "uncorrupted bytes." For invoices, 249/250 success still cannot excuse a single cross-tenant leak.
 
-### 10.4. Bằng chứng cơ chế cho từng trục
+### 10.4. Mechanism Evidence per Axis
 
 **Correctness:**
 
-- So business ledger của logical order với provider callback/status theo hợp đồng và audit tại nguồn, không lấy trạng thái cache làm canonical.
-- Trong ví dụ có **18 payment outcomes cũ** từ giai đoạn lỗi cần đối soát; đến 15:12, cả 18 có kết quả đã xác minh và không có thao tác thu tiền trùng mới trong phạm vi kiểm tra.
-- Những orders hoàn thành trễ vẫn được ghi rõ là late đối với SLI on-time, không chuyển chúng thành thành công đúng hạn.
+- Compare logical order business ledger against provider callbacks/status per contract and source audit—never use cache state as canonical.
+- In this example, **18 legacy payment outcomes** from the outage needed reconciliation; by 15:12, all 18 had verified outcomes and zero new duplicate charges appeared within checked scope.
+- Late-completing orders stay marked late in the on-time SLI rather than being reclassified as on-time.
 
 **Freshness:**
 
-- Source watermark đã tiến trong lúc applied watermark của read model đứng từ 14:06; sau 14:24 applied tiếp tục tăng và tới các cửa sổ Verify thì visibility tests đạt ngưỡng.
-- Đo cả mốc source revision và kết quả user-facing; chỉ thấy consumer “RUNNING” không đủ.
-- Kiểm tra client cache/CDN nếu app vẫn hiển thị bản cũ dù read model đã bắt kịp.
+- Source watermark advanced while the read model's applied watermark stalled from 14:06; after 14:24 applied watermark climbed and Verify windows passed visibility thresholds.
+- Measure both source revision stamps and user-facing outcomes; seeing the consumer "RUNNING" is not enough.
+- Inspect client caches/CDNs if apps still show old revisions after read models catch up.
 
 **Accessibility:**
 
-- Test buyer hợp lệ tải được đúng hóa đơn qua đường sử dụng thật; thử buyer từ tenant test khác **bị từ chối** và không nhận nội dung.
-- Sửa signer/ACL đúng phạm vi và ghi policy effective time. Không bật public-read để chữa 403.
-- Audit không phát hiện mới hành vi truy cập trái tenant trong phạm vi và cửa sổ được kiểm tra; điều này **không chứng minh tuyệt đối** không có lỗ hổng ngoài phạm vi.
+- Test authorized buyers downloading the right invoice along the real path; test a buyer from another test tenant getting **denied** without receiving content.
+- Fix signer/ACL within least-privilege scope and log policy effective time. Never enable public-read to clear 403s.
+- Audit detected no new cross-tenant access within checked scope and windows; this **does not absolutely prove** zero bugs outside scope.
 
-### 10.5. Ma trận ba trục theo thời gian
+### 10.5. Three-Axis Matrix Over Time
 
-| Trục/trạng thái | 14:12 API up | 14:52 partial (cohort 14:35–14:45) | 15:12 verified |
+| Axis / State | 14:12 API Up | 14:52 Partial (cohort 14:35–14:45) | 15:12 Verified |
 | --- | --- | --- | --- |
-| Canonical writer/API | UP | UP | UP |
-| Order correctness/outcome | UNVERIFIED/DEGRADED | 98,1%, chưa đạt | Đạt hai cohorts và audit |
-| Read-model freshness | STALE | 91,0%, chưa đạt | Đạt hai cohorts, watermark phù hợp |
-| Authorized invoice access | FALSE DENY | 96,0%, chưa đạt | Đạt hai cohorts và negative tests |
-| Unauthorized access | Chưa có đủ bằng chứng | Đang thử chính sách an toàn | Không ghi nhận false allow trong scope được duyệt |
-| Legacy payment unknown | Chưa đối soát | Đang xử lý | 18/18 đã đối soát, không còn UNKNOWN trong nhóm này |
-| Full data recovery | **Chưa** | **Chưa** | Có cơ sở để IC xét recovered |
+| Canonical writer / API | UP | UP | UP |
+| Order correctness / outcome | UNVERIFIED / DEGRADED | 98.1%, fails | Passed two cohorts and audit |
+| Read-model freshness | STALE | 91.0%, fails | Passed two cohorts, watermarks aligned |
+| Authorized invoice access | FALSE DENY | 96.0%, fails | Passed two cohorts and negative tests |
+| Unauthorized access | Insufficient evidence | Testing safety policy | Zero false allows observed in approved scope |
+| Legacy payment unknowns | Unreconciled | In progress | 18/18 reconciled, zero UNKNOWNs left in group |
+| Full data recovery | **No** | **No** | Grounds for IC to evaluate recovery |
 
-Hàng “14:52 partial” dùng số liệu **cửa sổ 14:35–14:45** sau khi logical orders cuối cửa sổ đủ hạn 5 phút (14:50) và nguồn audit có thêm độ trễ ingest giả định 2 phút. Vì vậy **14:52 là mốc đánh giá hậu kiểm cho cohort**, không phải ảnh chụp số liệu đã biết tại 14:40. Trong incident thật, phải ghi mốc quan sát **sau khi cửa sổ đủ hạn và ingest lag**, còn thông báo trước đó chỉ dùng tín hiệu và operations đã trưởng thành.
+The "14:52 partial" row evaluates the **14:35–14:45 window** after the last logical orders in that window aged 5 minutes (14:50) plus an assumed 2-minute audit ingest delay. Thus **14:52 is a retrospective cohort evaluation timestamp**, not numbers already visible at 14:40. In real incidents, record evaluation times **after cohort maturity plus ingest lag**, using only leading signals and already-mature operations for earlier updates.
 
-### 10.6. Thông báo theo mức xác minh
+### 10.6. Updates Matched to Verification Level
 
-**14:14 – API phục hồi kỹ thuật, dữ liệu chưa đủ xác minh:**
+**14:14 – API technically restored, data insufficiently verified:**
 
-> Các API đơn hàng đã tiếp nhận yêu cầu trở lại sau thay đổi hạ tầng. Tuy nhiên, một số trạng thái đơn có thể hiển thị chậm, việc tải hóa đơn đang bị từ chối với một số người dùng hợp lệ, và đội đang đối soát các kết quả thanh toán trong thời gian gián đoạn. Chúng tôi chưa xác nhận phục hồi dữ liệu hoàn toàn.
+> Order APIs are accepting requests again following infrastructure changes. However, some order statuses may display with delays, invoice downloads are failing for some authorized users, and the team is reconciling payment outcomes from the outage window. We have not confirmed full data recovery.
 
-**14:38 – Đang phục hồi:**
+**14:38 – Recovering:**
 
-> Hệ thống đồng bộ trạng thái đơn đã hoạt động trở lại và độ trễ dữ liệu đang giảm; chính sách tải hóa đơn đã được điều chỉnh theo phạm vi được phép. Một số giao dịch cũ vẫn cần đối soát và các chỉ số người dùng chưa đạt đủ cửa sổ xác minh. Đội tiếp tục giám sát quyền truy cập, độ mới và tính đúng dữ liệu.
+> Order state synchronization has resumed and data lag is decreasing; invoice download policies have been adjusted within authorized scope. Some older transactions still require reconciliation, and user metrics have not yet cleared full verification windows. The team continues monitoring access permissions, freshness, and data accuracy.
 
-**15:15 – Phục hồi theo chính sách của ca:**
+**15:15 – Recovered per case policy:**
 
-> Các hành trình đối soát trạng thái đơn, xem dữ liệu cập nhật và tải hóa đơn hợp lệ đã đáp ứng tiêu chí phục vụ trong các cửa sổ đã xác minh. Những giao dịch từng có kết quả chưa rõ đã được đối soát trong phạm vi ảnh hưởng, và các kiểm tra an toàn truy cập theo kế hoạch không phát hiện vấn đề mới. Incident Commander xác nhận phục hồi dịch vụ trong phạm vi đã công bố và tiếp tục giám sát tăng cường.
+> Order status reconciliation, fresh data display, and authorized invoice download journeys have met service criteria across verified windows. Previously unknown transactions within the affected scope have been reconciled, and planned access safety checks found no new issues. The Incident Commander confirms recovery within the declared scope and maintains enhanced monitoring.
 
-Không tiết lộ nội dung thanh toán, order IDs, tài liệu khách hàng, token hay cấu hình bảo mật nhạy cảm trong thông báo công khai.
+Never include payment details, order IDs, customer documents, tokens, or sensitive security configs in public updates.
 
-## 11. Những bẫy khó trong ba phép kiểm
+## 11. Subtle Traps Across the Three Checks
 
-### 11.1. Một bản ghi đúng về nội dung nhưng sai về thời điểm
+### 11.1. Record Accurate in Content Yet Wrong in Time
 
-Một trang xem trạng thái đơn có thể hiển thị một trạng thái **từng đúng tại T−10 phút**. Nếu sản phẩm cam kết trạng thái mới trong 2 phút, nó vi phạm freshness gate dù không có lỗi parse hay trùng tiền. Ghi rõ đó là **stale data**, không vội coi canonical database bị sai.
+An order status page might display a state that **was accurate at T−10 minutes**. If the product commits to freshness within 2 minutes, that breaches the freshness gate even without parse errors or double charges. Classify it clearly as **stale data** rather than blaming the canonical database.
 
-### 11.2. Dữ liệu cập nhật rất mới nhưng lại sai
+### 11.2. Very Fresh Data That Is Wrong
 
-Read model có thể bắt kịp source mỗi giây nhưng source đã ghi logic sai, ví dụ đóng tiền nhầm trạng thái hoặc áp dụng mapping tenant lỗi. Freshness tốt không chứng minh correctness; cần kiểm tra invariants và reconciliation với nguồn nghiệp vụ đáng tin.
+A read model can keep up with the source every second while the source writes broken logic—such as settling wrong amounts or applying faulty tenant mappings. Good freshness does not prove correctness; verify invariants and reconcile against trusted business sources.
 
-### 11.3. Dữ liệu đúng và mới nhưng người dùng không đọc được
+### 11.3. Accurate and Fresh Data That Users Cannot Read
 
-Một signed URL hết hạn trước khi người dùng tải file, KMS policy sai hoặc session cũ giữ role claim lỗi có thể tạo false deny. Cần đo **authorized user end-to-end access**, không chỉ database read success. Không sửa bằng cách làm tài liệu public.
+An expired signed URL, broken KMS policy, or stale session role claim can cause false denies. Measure **end-to-end authorized user access**, not just DB read success. Never make private documents public to work around errors.
 
-### 11.4. Dữ liệu dễ truy cập nhưng sai người
+### 11.4. Easy-to-Access Data Served to the Wrong Person
 
-Một response 200 đưa file đúng bytes cho **sai tenant** là vi phạm nghiêm trọng. Đây không phải thất bại nhỏ bị bù bằng 99,9% accessibility. Tách hard security gate khỏi tỷ lệ truy cập hợp lệ.
+A 200 response delivering accurate PDF bytes to the **wrong tenant** is a severe breach. It is not a minor drop offset by 99.9% accessibility. Keep hard security gates separate from authorized access rates.
 
-### 11.5. Replica tụt lag rồi lại tụt ở peak
+### 11.5. Replicas Catch Up Only to Fall Behind Again at Peak
 
-Sau khi consumer được phục hồi, applied watermark đuổi kịp lúc traffic thấp. Nếu throughput xử lý event nhỏ hơn tốc độ event mới khi peak, freshness lại xuống. Recovery phải xét **headroom và stability**, không chỉ điểm backlog về 0.
+Once consumers resume, applied watermarks catch up during low traffic. If event processing throughput is lower than peak arrival rates, freshness degrades again. Recovery must evaluate **headroom and stability**, not just the moment lag hits 0.
 
-### 11.6. Index rebuild làm mất tính đầy đủ tạm thời
+### 11.6. Index Rebuilds Cause Temporary Incompleteness
 
-Khi rebuild, một số tài liệu có thể chưa được index, làm tìm kiếm không trả kết quả dù source có. Query thành công với empty result không phải là kết quả người dùng đúng. Cần kiểm tra coverage và quyền truy cập, không coi 200 search là toàn bộ đã phục hồi.
+During rebuilds, newly updated products may lack index entries, returning empty search results despite existing in the source. A 200 search returning empty results is not a valid user outcome. Check coverage and permissions rather than treating search 200s as full recovery.
 
-### 11.7. Unknown outcome sau timeout
+### 11.7. Unknown Outcomes After Timeouts
 
-Một payment timeout có thể đã commit tại provider. Gửi lại với key mới có thể thu hai lần. Cho phép trạng thái UNKNOWN với owner và reconciliation an toàn tốt hơn việc “điền cho đủ 100% dữ liệu”.
+A payment timeout may have committed at the provider. Retrying with a new key risks charging twice. Keeping UNKNOWN with an owner and safe reconciliation beats "filling in 100% data."
 
-### 11.8. Độ mới giả do clock skew hoặc không có sự kiện
+### 11.8. False Freshness from Clock Skew or Idle Events
 
-Nếu source ghi event time sai, độ mới tính bằng timestamp có thể âm hoặc lớn bất thường. Nếu không có event mới, age của event cuối tăng mà replica vẫn khỏe. Dùng revision/offset, watermark, heartbeat và phép kiểm visibility có nguồn mốc rõ.
+If the source writes skewed event times, timestamp-based lag can appear negative or abnormally huge. When zero new events arrive, age since last event rises even while the replica is healthy. Use revisions/offsets, watermarks, heartbeats, and source-anchored visibility checks.
 
-### 11.9. Một nguồn đo mất đồng thời với dịch vụ
+### 11.9. Measurement Sources Failing Alongside the Service
 
-Khi collector bỏ logs do quá tải, “không thấy lỗi permission/mismatch” không có giá trị phản chứng mạnh. Kiểm tra dropped records, ingest lag, business ledger, provider audit và kiểm thử có phạm vi độc lập.
+When collectors drop logs under overload, "zero permission/mismatch errors found" carries weak disconfirming weight. Check dropped records, ingest lag, business ledgers, provider audits, and independent scoped checks.
 
-### 11.10. Tỷ lệ tổng che cohort nhỏ rủi ro cao
+### 11.10. Global Averages Hiding Small High-Risk Cohorts
 
-Nếu phần lớn traffic đọc catalog ở region B tốt còn người dùng thanh toán tại region A bị dữ liệu cũ, tỷ lệ data read chung có thể gần 100%. Chọn gates cho **nhóm thực bị ảnh hưởng**, không chỉ toàn dịch vụ.
+If heavy catalog reads in region B succeed while region A payers see stale data, overall data read rates may look near 100%. Scope gates to **actually impacted groups**, not only global totals.
 
-## 12. Mẫu runbook: hợp đồng xác minh dữ liệu sau incident
+## 12. Runbook Template: Post-Incident Data Verification Contract
 
-Mẫu YAML sau là **tài liệu đào tạo**, không phải cấu hình production:
+This YAML is **training material**, not a production configuration:
 
 ```yaml
 service: order-platform
@@ -787,213 +789,212 @@ decision:
   if_pass: "recovered in declared scope + enhanced monitoring"
 ```
 
-Những ngưỡng 99%, 120 giây, 5 giây và hai cửa sổ chỉ là ví dụ. Khi tạo runbook thật, phải điền **định nghĩa SLI, data owner, business owner, security owner, ngưỡng riêng của từng hành trình và phương án xử lý vi phạm hard gate**.
+Thresholds like 99%, 120 seconds, 5 seconds, and two windows are examples only. Real runbooks must name **SLI definitions, data owners, business owners, security owners, per-journey thresholds, and hard-gate breach protocols**.
 
-### 12.1. Mẫu bảng chứng cứ trước quyết định của IC
+### 12.1. Pre-Decision Evidence Table for the IC
 
-| Gate | Bằng chứng cần lưu | Trạng thái được ghi |
+| Gate | Evidence to Record | Status Logged |
 | --- | --- | --- |
-| Correctness | Logical cohort, reconcile audit, invariant results, unknown | PASS/FAIL/UNVERIFIED |
-| Freshness | Source/applied watermark, updated-entity visibility, TTL/cache | PASS/FAIL/UNVERIFIED |
-| Authorized access | Positive role/tenant test, real-user download success, client coverage | PASS/FAIL/UNVERIFIED |
-| Unauthorized access | Negative tests, audit, không side effect | PASS/FAIL/UNVERIFIED |
-| Pending & data integrity | Legacy operations, idempotency, DLQ, owner | PASS/FAIL/OWNED FOLLOW-UP theo policy |
-| Stability/telemetry | Các cửa sổ đủ hạn, headroom, collector/ingest health | PASS/FAIL/UNVERIFIED |
-| IC decision | T_effective, T_recovered, người duyệt, phạm vi và thông báo | APPROVED/NOT APPROVED |
+| Correctness | Logical cohorts, reconciliation audit, invariant checks, unknowns | PASS / FAIL / UNVERIFIED |
+| Freshness | Source/applied watermarks, updated-entity visibility, TTL/cache | PASS / FAIL / UNVERIFIED |
+| Authorized access | Positive role/tenant checks, real-user download success, client coverage | PASS / FAIL / UNVERIFIED |
+| Unauthorized access | Negative checks, audits, zero side effects | PASS / FAIL / UNVERIFIED |
+| Pending & data integrity | Legacy operations, idempotency, DLQs, owners | PASS / FAIL / OWNED FOLLOW-UP per policy |
+| Stability / telemetry | Mature windows, headroom, collector/ingest health | PASS / FAIL / UNVERIFIED |
+| IC decision | `T_effective`, `T_recovered`, approver, scope, communications | APPROVED / NOT APPROVED |
 
-**Không dùng “UNVERIFIED” thay cho “PASS”.** Khi thiếu bằng chứng và không có giải pháp kiểm chứng thay thế đáng tin, quyết định phục hồi đầy đủ cần chờ hoặc thu hẹp **phạm vi công bố** một cách minh bạch theo chính sách.
+**Never substitute "UNVERIFIED" for "PASS."** When evidence is missing without a trusted alternate check, full recovery decisions must wait or transparently narrow the **declared scope** per policy.
 
-## 13. Incident Command: trách nhiệm, quyết định và giao tiếp
+## 13. Incident Command: Roles, Decisions, and Communication
 
-| Vai trò | Trách nhiệm trong phục hồi dữ liệu |
+| Role | Responsibility in Data Recovery |
 | --- | --- |
-| **Incident Commander (IC)** | Chốt phạm vi/severity, cho phép thay đổi có guardrails, phân cấp mức chắc chắn, xác nhận gates và mốc recovered |
-| **Business/Data owner** | Định nghĩa bất biến, final outcome, ngưỡng freshness và cách đối soát |
-| **Database/Storage SME** | Kiểm tra writer, commit durability, replica/CDC offset, object integrity, recovery path |
-| **Payment/Integration SME** | Đối soát external outcomes, idempotency và callback/retry an toàn |
-| **Identity/Security SME** | Xác minh AuthN/AuthZ, tenant isolation, signer/KMS/ACL, negative tests và audit |
-| **SRE/Observability** | Business SLI, latency, lag/watermarks, dữ liệu thiếu, alerts và nhóm bị ảnh hưởng |
-| **Operations/Remediation lead** | Thực hiện resume/backfill/flag/ACL fix theo quyền hạn, guardrails và rollback |
-| **Communications lead** | Thông báo đúng trạng thái các hành trình, những hạn chế còn tồn và hướng dẫn khách |
-| **Scribe/Timeline owner** | Ghi T0, T_apply, T_effective, kết quả gates, residual và quyết định |
+| **Incident Commander (IC)** | Locks scope/severity, authorizes guarded changes, grades confidence, confirms gates and recovery milestone |
+| **Business / Data owner** | Defines invariants, final outcomes, freshness budgets, and reconciliation rules |
+| **Database / Storage SME** | Checks writer, commit durability, replica/CDC offsets, object integrity, recovery paths |
+| **Payment / Integration SME** | Reconciles external outcomes, idempotency, and safe callbacks/retries |
+| **Identity / Security SME** | Verifies AuthN/AuthZ, tenant isolation, signer/KMS/ACL, negative tests, and audits |
+| **SRE / Observability** | Tracks business SLIs, latency, lag/watermarks, missing data, alerts, and affected cohorts |
+| **Operations / Remediation lead** | Executes resume/backfill/flag/ACL fixes within authority, guardrails, and rollback |
+| **Communications lead** | Accurately communicates journey states, remaining restrictions, and user guidance |
+| **Scribe / Timeline owner** | Logs T0, `T_apply`, `T_effective`, gate outcomes, residual owners, and decisions |
 
-### 13.1. Tách bốn mốc cần báo cáo
+### 13.1. Separate Four Milestones in Reporting
 
-- **T0:** người dùng bắt đầu bị ảnh hưởng bởi dữ liệu sai/cũ/khó truy cập.
-- **T_technical_up:** API, writer hoặc hạ tầng bắt đầu hoạt động trở lại.
-- **T_data_verified:** tất cả chứng cứ correctness, freshness, access và an toàn cần thiết đã đủ.
-- **T_recovered/T_close:** IC xác nhận theo chính sách và bàn giao/đóng incident.
+- **T0:** users begin experiencing wrong, stale, or inaccessible data.
+- **T_technical_up:** API, writer, or infrastructure resumes serving.
+- **T_data_verified:** all required correctness, freshness, access, and safety evidence is complete.
+- **T_recovered / T_close:** IC confirms per policy and hands off/closes incident.
 
-Không dùng thời điểm “DB failover complete” làm T_recovered nếu read replica, invoice signer và pending payment chưa khôi phục. Nếu chỉ một hành trình đã phục hồi, ghi rõ **partial recovery**.
+Never use "DB failover complete" as `T_recovered` if read replicas, invoice signers, and pending payments remain unrecovered. If only one journey recovered, record **partial recovery**.
 
-### 13.2. Khi một trục đạt nhưng trục khác chưa
+### 13.2. When One Axis Passes While Another Fails
 
-| Tình trạng | Thông điệp trung thực |
+| Situation | Honest Message |
 | --- | --- |
-| Writer/API lên, CDC còn trễ | “Tiếp nhận đã khôi phục; một số dữ liệu hiển thị còn chậm.” |
-| Read model mới, ledger chưa đối soát | “Thông tin cập nhật đang được hiển thị, nhưng một số kết quả giao dịch còn đang xác minh.” |
-| Dữ liệu đúng/mới, invoice download false deny | “Trạng thái đơn đã khôi phục; tải tài liệu còn hạn chế với một nhóm người dùng.” |
-| SLI cao nhưng phát hiện cross-tenant access | “Đội đang xử lý rủi ro truy cập dữ liệu theo quy trình bảo mật; chưa xác nhận phục hồi an toàn.” |
-| Tất cả tỷ lệ đạt, còn unknown có owner | “Đã đạt các tiêu chí phục vụ trong phạm vi; các trường hợp còn cần đối soát được quản lý theo chính sách.” |
+| Writer/API up, CDC still lagging | "Order intake is restored; some order details display with delays." |
+| Read model fresh, ledger unreconciled | "Updated details are displaying, though some transaction outcomes remain under verification." |
+| Data accurate/fresh, invoice download false deny | "Order statuses are restored; document downloads remain restricted for a subset of users." |
+| High SLI, yet cross-tenant access found | "The team is addressing a data access risk under security protocols; safe recovery is not confirmed." |
+| All rates pass, owned unknowns remain | "Service criteria are met within scope; remaining items needing reconciliation are managed under policy." |
 
-Không công bố “không có dữ liệu nào bị mất” chỉ dựa trên việc không tìm thấy log lỗi; một kết luận loại trừ mất dữ liệu cần bằng chứng về commit durability, backfill/reconciliation và phạm vi kiểm tra.
+Never declare "no data was lost" solely from finding zero error logs; ruling out data loss requires evidence of commit durability, backfill/reconciliation, and inspection scope.
 
-## 14. Postmortem không đổ lỗi và cải tiến phòng ngừa
+## 14. Blameless Postmortems and Preventive Improvements
 
-Postmortem cần giải thích **vì sao API xanh trước khi dữ liệu đáng tin**, thay vì dừng ở “người trực quên kiểm tra replica”. Những câu hỏi hữu ích:
+Postmortems must explain **why APIs looked green before data was trustworthy**, rather than stopping at "on-call forgot to check the replica." Useful questions:
 
-1. Vì sao failover phục hồi writer nhưng CDC không tự resume an toàn từ checkpoint?
-2. Vì sao alert chỉ đo `up`/5xx chứ không có source/applied watermark và user-visible freshness?
-3. Vì sao chính sách object storage signer bị thay sai quyền khi hạ tầng được phục hồi?
-4. Vì sao business outcome và payment status thiếu nguồn đối soát đủ sớm?
-5. Có phải đội đồng nhất `200 OK` với kết quả dữ liệu đúng/mới?
-6. Vì sao chưa có owner/residual queue cho những outcomes chưa rõ sau timeout?
-7. Sự thiếu dữ liệu telemetry có làm kết luận phục hồi sớm hơn thực tế không?
-8. Có thể thay đổi runbook, permissions, synthetic và canary thế nào để lỗi tương tự bị phát hiện trước?
+1. Why did failover restore the writer without safely resuming CDC from its checkpoint?
+2. Why did alerts track only `up`/5xx instead of source/applied watermarks and user-visible freshness?
+3. Why did storage signer permissions drift during infrastructure recovery?
+4. Why did business outcomes and payment statuses lack timely reconciliation sources?
+5. Did tooling conflate `200 OK` with accurate/fresh data outcomes?
+6. Why did post-timeout unknown outcomes lack an owner and residual queue?
+7. Did telemetry drops cause recovery to be declared earlier than reality?
+8. How can runbooks, permissions, synthetics, and canaries catch similar defects earlier?
 
-### 14.1. Mẫu ghi hồi cứu phục hồi dữ liệu
+### 14.1. Data Recovery Postmortem Template
 
 ```text
 Incident / user journey / severity:
 Affected roles, tenants, regions, client versions:
 T0 / T_detect / T_technical_up / T_data_verified / T_recovered:
-Canonical sources, read models, CDC and relevant checkpoints:
+Canonical sources, read models, CDC, and relevant checkpoints:
 Invariants, payment/ledger reconciliation, unknown outcomes:
 Freshness contracts, source/applied watermarks, cache/TTL:
 Authorization/tenant tests, file access, signer/ACL versions:
-Business SLI numerator, denominator, maturity and sampling:
+Business SLI numerator, denominator, maturity, and sampling:
 Decisions, guardrails, T_apply / T_effective, rollback options:
-Residual operations / DLQ, owners, communication:
+Residual operations / DLQ, owners, communications:
 Uncertainty and alternative hypotheses:
-Action items, owners, validation and game day:
+Action items, owners, validation, and game days:
 ```
 
-### 14.2. Hành động cải tiến có cách kiểm chứng
+### 14.2. Verifiable Improvement Actions
 
-| Lỗ hổng | Hành động | Cách kiểm định |
+| Gap | Action | Validation Method |
 | --- | --- | --- |
-| Writer khỏe nhưng read model cũ | Alert CDC high/applied watermark, user-visible freshness SLI | Diễn tập dừng consumer nhưng API vẫn xanh |
-| Bỏ sót commits khi failover | Commit durability/reconciliation runbook, checkpoint verification | Failover simulation staging với đối soát event offsets |
-| Payment timeout sau commit | Provider/ledger idempotency và unknown handling | Test timeout-after-commit không gây charge trùng |
-| Signed URL/ACL sai sau rollback | Config contract test và positive/negative tenant tests | Test buyer hợp lệ tải được, buyer khác bị chặn |
-| Chỉ dùng 5xx làm recovery | Ba gates đúng/mới/truy cập vào incident dashboard | Game day API 200 nhưng read model stale |
-| Cache/CDN cũ | Revision-aware invalidation, TTL/staleness budget rõ | Cập nhật test record và đo visibility theo client |
-| Log/trace thiếu lúc overload | Collector/ingest coverage, business audit independent | Mất telemetry một phần, vẫn biết user impact |
-| Backfill gây DB overload | Bounded replay, rate limit, capacity guardrails và owner | Load test staging, đo retry/DLQ và đầu ra |
-| Không phân biệt các mốc phục hồi | Timeline có T_technical_up và T_data_verified | Review incident thực, đối chiếu thông điệp công khai |
+| Writer healthy while read model stale | Alert on CDC high/applied watermarks and user-visible freshness SLI | Drill stopping consumer while API remains green |
+| Missed commits on failover | Commit durability/reconciliation runbook and checkpoint verification | Staging failover simulation reconciling event offsets |
+| Payment timeout after commit | Provider/ledger idempotency and unknown handling | Timeout-after-commit test verifying zero duplicate charges |
+| Bad signed URL/ACL after rollback | Config contract tests + positive/negative tenant checks | Test valid buyer downloads while cross-tenant buyer is blocked |
+| Using 5xx alone for recovery | Add correctness/freshness/access gates to incident dashboards | Game day: API 200 while read model stale |
+| Stale cache/CDN | Revision-aware invalidation, explicit TTL/staleness budgets | Mutate test record and measure per-client visibility |
+| Logs/traces lost under overload | Collector/ingest coverage alerts + independent business audit | Partial telemetry loss drill still detects user impact |
+| Backfill overloads DB | Bounded replays, rate limits, capacity guardrails, owners | Staging load test measuring retries/DLQ and output |
+| Conflated recovery milestones | Timelines tracking `T_technical_up` and `T_data_verified` | Review real incidents against public communications |
 
-### 14.3. Game day “API xanh, dữ liệu chưa đúng”
+### 14.3. Game Day: "API Green, Data Not Yet Right"
 
-Một buổi diễn tập **chỉ trong sandbox/staging hoặc phạm vi được phê duyệt rõ**:
+A drill run **strictly in sandbox/staging or explicitly authorized scopes**:
 
-1. Cho gateway và DB writer trở lại trạng thái khỏe sau một failover giả lập.
-2. Dừng consumer CDC; read model tiếp tục trả 200 với revision cũ.
-3. Cho một test buyer mở invoice với signer ACL sai, tạo false deny; negative test cross-tenant vẫn phải bị chặn.
-4. Tạo vài logical payment operations có timeout-after-commit giả lập, không dùng tiền thật.
-5. Yêu cầu đội phân biệt correctness, freshness, access, đặt gates và nguồn kiểm chứng.
-6. Cho đội khôi phục CDC từ checkpoint được duyệt, theo dõi watermark, tránh replay side effect trùng.
-7. Sửa signer/ACL theo least privilege và kiểm tra quyền hai chiều với fixtures.
-8. Đối soát payment unknown trong test ledger, xác minh không duplicate.
-9. Chỉ tuyên bố phục hồi khi hai cửa sổ outcome đã trưởng thành, các security/data hard gates đạt.
-10. Viết status update và postmortem không đổ lỗi, chốt owner các action items.
+1. Restore gateway and DB writer after a simulated failover.
+2. Pause the CDC consumer so read models serve 200 with stale revisions.
+3. Have a test buyer open an invoice with broken signer ACLs, triggering a false deny while cross-tenant negative tests stay blocked.
+4. Create several mock logical payment operations with timeout-after-commit (no real funds).
+5. Require the team to separate correctness, freshness, and access, and define gates and verification sources.
+6. Have the team resume CDC from verified checkpoints, watch watermarks, and avoid duplicate side effects.
+7. Restore signer/ACL under least privilege and test bidirectional permissions with fixtures.
+8. Reconcile unknown payments in the test ledger, confirming zero duplicates.
+9. Declare recovery only after two mature outcome windows and all hard security/data gates pass.
+10. Draft status updates and a blameless postmortem with action owners.
 
-Không chủ động gây lỗi production, quét dữ liệu khách thật, bỏ AuthZ hoặc replay thanh toán ngoài quy trình được cấp quyền.
+Never inject production faults, scan real customer data, bypass AuthZ, or replay payments outside authorized procedures.
 
-## 15. Checklist trực on-call trước khi xác nhận phục hồi dữ liệu
+## 15. On-Call Checklist Before Confirming Data Recovery
 
-- [ ] Đã định nghĩa **hành trình và người dùng bị ảnh hưởng**, không chỉ HTTP/API health.
-- [ ] Đã phân biệt **correctness, freshness, accessibility** và trạng thái từng trục.
-- [ ] Có source of truth/ledger/contract rõ cho từng trường dữ liệu quan trọng.
-- [ ] Đã kiểm tra state machine, idempotency, duplication, loss, tenant ownership và audit.
-- [ ] Những payment/provider outcomes không rõ được giữ UNKNOWN và có đối soát an toàn.
-- [ ] Có baseline và nguồn độc lập để kiểm tra canonical vs derived data.
-- [ ] Tử số/mẫu số đo **logical operations** hoặc authorized read intents đúng định nghĩa.
-- [ ] Các cohort đủ deadline, source và ingest time được phân biệt, telemetry đủ tin cậy.
-- [ ] Đã dùng revision/commit offsets/watermarks hoặc phép test visibility phù hợp để đo độ mới.
-- [ ] Đã kiểm tra CDC/replica/cache/CDN/index không còn phục vụ bản vượt staleness budget.
-- [ ] Query nhanh/200 không được dùng thay cho freshness hoặc correctness.
-- [ ] Actor đúng quyền đọc/tải được đúng dữ liệu trong deadline và từ đường truy cập thật.
-- [ ] Actor không đủ quyền vẫn bị chặn; không có false allow hoặc sai tenant trong phạm vi kiểm chứng.
-- [ ] Không có thay đổi AuthZ/KMS/ACL nới quyền thiếu phê duyệt để chữa false deny.
-- [ ] Tồn đọng ready/in-flight/retry/DLQ và payment unknown có kết quả hoặc owner theo policy.
-- [ ] Các gates theo cohort/region/role đã đạt đủ stability windows và workload đại diện.
-- [ ] Đã xem cache TTL, session/token cũ, signer lifetime và khả năng rollback safe.
-- [ ] Có bằng chứng headroom cho replay/backfill và nguồn dữ liệu khi traffic tăng trở lại.
-- [ ] IC đã ghi T0, T_technical_up, T_data_verified, T_recovered và nguồn xác minh.
-- [ ] Communications lead mô tả đúng **phần đã khôi phục và giới hạn còn tồn**, không nói quá.
-- [ ] Những lỗ hổng được chuyển thành runbook, dashboard, test và postmortem không đổ lỗi.
+- [ ] Defined **affected journeys and users**, not just HTTP/API health.
+- [ ] Separated **correctness, freshness, and accessibility** and tracked each axis.
+- [ ] Identified clear sources of truth/ledgers/contracts per critical data field.
+- [ ] Verified state machines, idempotency, duplicates, loss, tenant ownership, and audits.
+- [ ] Kept unclear payment/provider outcomes UNKNOWN with safe reconciliation.
+- [ ] Established baselines and independent sources comparing canonical vs. derived data.
+- [ ] Numerators/denominators measure **logical operations** or authorized read intents as defined.
+- [ ] Cohorts are past deadlines, source vs. ingest times distinguished, telemetry trustworthy.
+- [ ] Used revisions/commit offsets/watermarks or live visibility checks to measure freshness.
+- [ ] Verified CDC/replicas/caches/CDN/indexes no longer serve data exceeding staleness budgets.
+- [ ] Fast queries / 200s are not substituted for freshness or correctness.
+- [ ] Authorized actors read/download the right data on time via real access paths.
+- [ ] Unauthorized actors stay blocked; zero false allows or tenant leaks in verified scope.
+- [ ] Zero unapproved AuthZ/KMS/ACL relaxations introduced to cure false denies.
+- [ ] Backlogs (ready/in-flight/retry/DLQ) and payment unknowns resolved or owned per policy.
+- [ ] Cohort/region/role gates passed across sufficient stability windows and representative load.
+- [ ] Evaluated cache TTLs, pre-existing sessions/tokens, signer lifetimes, and safe rollback.
+- [ ] Confirmed capacity headroom for replays/backfills and source stores as load returns.
+- [ ] IC recorded T0, `T_technical_up`, `T_data_verified`, `T_recovered`, and verification sources.
+- [ ] Communications lead accurately stated **recovered parts and remaining limits** without overclaiming.
+- [ ] Gaps converted into runbooks, dashboards, tests, and blameless postmortems.
 
-## 16. Bài tập tự kiểm tra và gợi ý
+## 16. Self-Check Exercises and Hints
 
-**Bài 1 – API đã lên.** DB writer và API `/health` đều xanh, nhưng app vẫn hiển thị trạng thái đơn 7 phút trước. Có thể nói data recovered không?
+**Exercise 1 – API is up.** DB writer and `/health` are green, yet the app shows order statuses from 7 minutes ago. Can data recovery be declared?
 
-**Gợi ý:** Chưa nếu visibility budget nhỏ hơn 7 phút. Kiểm tra read model, CDC high/applied watermark, cache và đường client. Tách technical up khỏi freshness gate.
+**Hint:** No, if the visibility budget is under 7 minutes. Inspect read models, CDC high/applied watermarks, caches, and client paths. Separate technical up from the freshness gate.
 
-**Bài 2 – Correct hay fresh?** Search index bắt kịp source mỗi giây, nhưng nguồn đã ghi sai tenant ID vào invoice. Gate nào không đạt?
+**Exercise 2 – Correct or fresh?** The search index keeps up with source every second, yet source wrote the wrong tenant ID onto invoices. Which gate fails?
 
-**Gợi ý:** Correctness và hard security/data integrity không đạt. Freshness tốt không chứng minh dữ liệu đúng hay được phân quyền chính xác.
+**Hint:** Correctness and hard security/data integrity fail. Good freshness does not prove data accuracy or proper access control.
 
-**Bài 3 – Fresh hay accessible?** Invoice PDF đúng và mới trong object storage, nhưng buyer hợp lệ nhận 403. Cần kiểm tra gì?
+**Exercise 3 – Fresh or accessible?** The invoice PDF is accurate and fresh in object storage, yet valid buyers receive 403. What needs checking?
 
-**Gợi ý:** Accessibility/false deny: signer, KMS/ACL, token/session, URL expiry, tenant-resource scope và đường tải thực. Không nới policy cho public access.
+**Hint:** Accessibility / false deny: signer, KMS/ACL, tokens/sessions, URL expiry, tenant-resource scope, and live download path. Never open policies to public access.
 
-**Bài 4 – Unauthorized access.** Buyer B tải được invoice của buyer A vì signed URL cho phép đọc chéo tenant. Nếu 99,9% yêu cầu tải đúng, có thể recovered không?
+**Exercise 4 – Unauthorized access.** Buyer B downloads Buyer A's invoice because signed URLs permit cross-tenant reads. If 99.9% of downloads work properly, can it be declared recovered?
 
-**Gợi ý:** Không. Đây là false allow, hard security gate không đạt. Cần xử lý an toàn theo chính sách và kiểm tra audit, không dùng tỷ lệ tốt để bù.
+**Hint:** No. This is a false allow failing the hard security gate. Contain safely per policy and audit rather than offsetting with high rates.
 
-**Bài 5 – Đếm event hay thời gian.** Source offset 12.500, applied 12.140. Read model chậm bao nhiêu?
+**Exercise 5 – Event count vs. time.** Source offset is 12,500; applied is 12,140. How far behind is the read model?
 
-**Gợi ý:** Kém source 360 events theo hệ thứ tự đó; chưa biết số **giây**. Cần event-time/watermark hợp lệ hoặc visibility test để quy đổi.
+**Hint:** Behind the source by 360 events in that sequence; **seconds** cannot be known yet. Use valid event-time/watermarks or visibility tests to convert.
 
-**Bài 6 – Không có event mới.** `time()-last_event_timestamp` bằng 600 giây khi hệ thống không có thay đổi trong 10 phút. Replica chắc chắn lỗi?
+**Exercise 6 – No new events.** `time()-last_event_timestamp` reads 600 seconds when the system had zero mutations for 10 minutes. Is the replica definitely broken?
 
-**Gợi ý:** Không. Có thể không có event mới. Dùng heartbeat, source high watermark, applied offset và synthetic visibility test được phép.
+**Hint:** No. There may simply be no new events. Use heartbeats, source high watermarks, applied offsets, and authorized synthetic visibility checks.
 
-**Bài 7 – Tính khoảng logic.** Có 1.000 logical orders, 992 verified-correct-on-time, 5 known not-on-time, 3 unknown. Xác định khoảng tỷ lệ.
+**Exercise 7 – Logical interval.** Out of 1,000 logical orders, 992 are verified-correct-on-time, 5 are known not-on-time, and 3 are unknown. Determine the rate bounds.
 
-**Gợi ý:** Lower = 99,2%; upper = 99,5%. Gate tỷ lệ 99,0% đạt bằng lower bound nhưng unknown vẫn cần đối soát và safety gate.
+**Hint:** Lower = 99.2%; upper = 99.5%. A 99.0% rate gate passes on the lower bound, yet unknowns still require reconciliation and safety gates.
 
-**Bài 8 – Đọc bảng ba trục.** Giai đoạn partial có correctness 981/1000, freshness 455/500 và accessibility 240/250. Với ngưỡng 99% cả ba, có thể recovered không?
+**Exercise 8 – Reading the three-axis table.** Partial phase shows correctness 981/1000, freshness 455/500, and accessibility 240/250. Against 99% thresholds on all three, can recovery be declared?
 
-**Gợi ý:** Không. Tương ứng 98,1%, 91,0%, 96,0%; tất cả thấp hơn 99%, chưa kể kiểm tra an toàn dữ liệu và cửa sổ ổn định.
+**Hint:** No. Rates are 98.1%, 91.0%, and 96.0%—all below 99%, aside from data safety and stability window checks.
 
-**Bài 9 – Hai cửa sổ đã đủ hạn.** Verify 1/2 cùng đạt ba tỷ lệ nhưng đến 15:05 mới kết thúc cửa sổ cuối, correctness deadline 5 phút và ingest lag khoảng 2 phút. Khi nào có thể chốt đầy đủ outcome?
+**Exercise 9 – Mature windows.** Verify 1 and 2 pass all three rates, with the final window ending at 15:05, a 5-minute correctness deadline, and ~2-minute ingest lag. When can full outcomes be finalized?
 
-**Gợi ý:** Khoảng 15:12 nếu độ trễ ingest và audit được xác minh theo giả định. Không tuyên bố recovered tại 15:05; vẫn theo dõi hard guardrails liên tục.
+**Hint:** Around 15:12 once ingest and audit lag are verified per assumptions. Never declare recovered at 15:05; keep continuous watch on hard guardrails.
 
-**Bài 10 – Timeout sau commit.** Provider đã có thể thu tiền, ứng dụng thấy timeout; người trực định retry bằng key mới để làm order thành công. Có an toàn không?
+**Exercise 10 – Timeout after commit.** The provider may have charged while the app timed out; on-call plans to retry with a new key to make the order succeed. Is this safe?
 
-**Gợi ý:** Không. Outcome chưa rõ cần kiểm tra provider/ledger và idempotency; key mới có thể tạo charge trùng. Không ép unknown thành success/fail.
+**Hint:** No. Unknown outcomes require checking provider/ledger and idempotency; a new key risks double-charging. Never coerce unknowns into success/fail.
 
-**Bài 11 – Rebuild index.** Một lệnh rebuild hoàn tất, query search 200 nhưng trả thiếu nhiều sản phẩm trong cohort mới. Kết luận?
+**Exercise 11 – Index rebuild.** A rebuild finishes and search queries return 200, yet many products in the new cohort are missing. Conclusion?
 
-**Gợi ý:** Chưa đạt completeness/correctness hoặc freshness tùy contract. Kiểm tra applied watermark, index coverage, product visibility và nguồn dữ liệu, không chỉ HTTP 200.
+**Hint:** Fails completeness/correctness or freshness per contract. Check applied watermarks, index coverage, product visibility, and source stores—not HTTP 200 alone.
 
-**Bài 12 – Queue ready = 0.** Sau backfill, ready queue trống nhưng DLQ có 200 events và 30 invoice statuses chưa xác minh. Có thể tuyên bố dữ liệu đủ đúng không?
+**Exercise 12 – Ready queue = 0.** After backfill, the ready queue is empty while DLQ has 200 events and 30 invoice statuses remain unverified. Can data be declared accurate?
 
-**Gợi ý:** Không chỉ từ queue ready. Phải phân loại DLQ, in-flight, reconciliation audit, logical statuses; không replay mù quáng.
+**Hint:** Not from ready queue alone. Triage DLQ, in-flight, reconciliation audits, and logical statuses; never blind-replay.
 
-**Bài 13 – RTO và RPO.** RTO là 30 phút, RPO là 5 phút. Có nghĩa UI được phép hiển thị dữ liệu chậm 5 phút trong vận hành bình thường không?
+**Exercise 13 – RTO and RPO.** RTO is 30 minutes and RPO is 5 minutes. Does that mean the UI may show 5-minute-old data in normal operation?
 
-**Gợi ý:** Không. RPO về mục tiêu mất dữ liệu tại recovery point, RTO về thời gian khôi phục theo định nghĩa; freshness phải có contract/SLI riêng.
+**Hint:** No. RPO bounds acceptable data loss at a recovery point, and RTO bounds recovery duration by definition; freshness needs its own contract/SLI.
 
-**Bài 14 – Quyền và tải file.** Signed URL trả 200 cho người mua hợp lệ, nhưng file thuộc order của khách khác. Kết quả accessibility thành công?
+**Exercise 14 – Permissions and downloads.** A signed URL returns 200 to an authorized buyer, yet delivers another customer's order file. Did accessibility succeed?
 
-**Gợi ý:** Không. Đúng bytes/tenant/resource là một phần điều kiện thành công; đây là lỗi correctness/authorization, có thể nghiêm trọng hơn false deny.
+**Hint:** No. Accurate bytes/tenant/resource is part of success; this is a correctness/authorization failure, potentially worse than a false deny.
 
-**Bài 15 – Không có dữ liệu.** Một dashboard báo 0 mismatches khi collector ngừng ingest 10 phút. Đây có phải phản chứng mạnh cho lỗi dữ liệu?
+**Exercise 15 – Missing data.** A dashboard reports 0 mismatches while the collector stopped ingesting for 10 minutes. Is this strong evidence against data errors?
 
-**Gợi ý:** Không. No-data khác zero; kiểm tra collector/heartbeat, sampling, audit/ledger nguồn độc lập, không công bố pass khi không có coverage.
+**Hint:** No. No-data is not zero; check collectors/heartbeats, sampling, and independent audit/ledger sources—never pass without coverage.
 
-**Bài 16 – Bản cập nhật trạng thái.** Viết lại “Dịch vụ đã hoàn toàn bình thường” khi API và writer khỏe nhưng read model chậm, invoice download còn 403 cho một số buyer.
+**Exercise 16 – Status update.** Rewrite "Service is completely back to normal" when API and writer are healthy while read model lags and invoice downloads return 403 for some buyers.
 
-**Gợi ý:** “API và nguồn ghi đơn hàng đã hoạt động trở lại. Tuy nhiên, một số trạng thái đơn hiển thị chậm và một nhóm người dùng chưa tải được hóa đơn. Đội đang khôi phục đồng bộ dữ liệu và chính sách truy cập, đối soát các giao dịch còn thiếu kết quả; chưa xác nhận phục hồi đầy đủ.”
+**Hint:** "Order APIs and canonical writes are back online. However, some order statuses display with delays and a subset of users cannot download invoices yet. The team is restoring data synchronization and access policies while reconciling transactions with missing outcomes; full recovery is not yet confirmed."
 
-**Bài 17 – Postmortem.** Trong ca API xanh nhưng replica cũ và signer sai, hãy đề xuất hai hành động đo được.
+**Exercise 17 – Postmortem.** Following an incident with green APIs, stale replicas, and broken signers, propose two measurable action items.
 
-**Gợi ý:** Đặt user-visible freshness SLI với source/applied watermark alert và test consumer restart/failover; bổ sung contract test signer/ACL với positive/negative tenant cases sau rollout/rollback, có owner và tiêu chí game day.
+**Hint:** Add a user-visible freshness SLI with source/applied watermark alerts and consumer restart/failover tests; add signer/ACL contract tests covering positive/negative tenant cases post-rollout/rollback, with owners and game day criteria.
 
 ---
 
-**Ghi nhớ:** **Kiểm tra tính đúng đắn, độ mới và khả năng truy cập dữ liệu** là ba phần riêng biệt của **phục hồi dịch vụ**. API hoạt động, writer nhận giao dịch và dashboard 5xx xanh vẫn có thể cùng tồn tại với **trạng thái sai, bản đọc cũ hoặc quyền truy cập lỗi/nguy hiểm**. Hãy kiểm tra bất biến và đối soát theo nguồn, đo visibility bằng revision/watermark, thử truy cập đúng/sai quyền bằng dữ liệu test được phép, đánh giá business SLIs theo cohort đủ hạn và giữ hard safety gates. Incident Commander chỉ xác nhận phục hồi trong **phạm vi được chứng minh**, bàn giao tồn đọng an toàn và dùng postmortem không đổ lỗi để cải tiến runbook, alert và diễn tập.
-
+**Key Takeaway:** **Verifying data correctness, freshness, and accessibility** addresses three distinct pillars of **service recovery**. Live APIs, functioning writers, and green 5xx dashboards can still coexist with **wrong states, stale reads, or broken/unsafe permissions**. Validate invariants and reconcile against truth sources, measure visibility via revisions/watermarks, test positive/negative access on authorized test fixtures, evaluate business SLIs on mature cohorts, and enforce hard safety gates. The Incident Commander confirms recovery strictly within **proven scope**, hands off backlogs safely, and uses blameless postmortems to strengthen runbooks, alerts, and drills.

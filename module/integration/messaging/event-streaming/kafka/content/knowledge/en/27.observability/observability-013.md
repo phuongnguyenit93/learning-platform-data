@@ -1,31 +1,31 @@
-# Dashboard cho sức khỏe cụm và một luồng nghiệp vụ cụ thể
+# Dashboards for Cluster Health and a Specific Business Flow
 
-Dashboard Kafka cần giúp hai nhóm người trả lời hai câu hỏi khác nhau nhưng liên quan chặt chẽ: cluster có đủ sức khỏe để lưu trữ và phục vụ dữ liệu không; và luồng nghiệp vụ có xử lý dữ liệu đúng, đủ, kịp thời không?
+Kafka dashboards must help two audiences answer two distinct yet closely related questions: is the cluster healthy enough to store and serve data, and is the business flow processing data accurately, completely, and on time?
 
-Broker có thể vẫn nhận Produce request trong khi consumer group tăng backlog. Consumer có thể đọc record nhanh nhưng xử lý database chậm. Kafka Streams có thể đang RUNNING nhưng một task bị lỗi hoặc record bị drop. Vì vậy, một dashboard chỉ có CPU, RAM và throughput chưa thể phản ánh sức khỏe của hệ thống event streaming.
+Brokers can continue accepting Produce requests while a consumer group builds a backlog. Consumers can read records quickly while database processing stalls. Kafka Streams can report `RUNNING` while a task fails or drops records. Thus, a dashboard showing only CPU, RAM, and throughput cannot reflect the health of an event streaming system.
 
-Bài học này thiết kế hai dashboard liên kết với nhau: dashboard sức khỏe Kafka cluster và dashboard cho một luồng nghiệp vụ cụ thể. Ví dụ xuyên suốt là luồng xử lý đơn hàng: API nhận đơn, Kafka lưu event, Kafka Streams làm giàu dữ liệu, billing service xử lý và database ghi nhận kết quả. Các metric, SLI/SLO, Prometheus query, alert và runbook được xây dựng quanh luồng đó.
+This lesson designs two linked dashboards: a Kafka cluster health dashboard and a dashboard for a specific business flow. The running example is an order-processing flow: an API accepts orders, Kafka stores events, Kafka Streams enriches data, a billing service processes payments, and a database records outcomes. Metrics, SLIs/SLOs, Prometheus queries, alerts, and runbooks are built around that flow.
 
-## 1. Mục tiêu và phạm vi quan sát
+## 1. Objectives and Observation Scope
 
-Một dashboard vận hành tốt cần thể hiện được:
+A good operational dashboard should expose:
 
-- **Availability:** broker, controller, connector, stream application và consumer có đang hoạt động không?
-- **Reliability:** partition có offline, replica có mất đồng bộ, request có lỗi, event có bị drop hoặc đưa vào DLQ không?
-- **Performance:** throughput, request latency, processing latency và end-to-end latency có nằm trong giới hạn không?
-- **Backlog:** producer đang tạo dữ liệu nhanh hơn consumer xử lý bao nhiêu; backlog đang tăng hay giảm?
-- **Capacity:** CPU, heap, GC, disk, network, partition và connection còn đủ tài nguyên không?
-- **Business outcome:** số đơn hàng được nhận, xử lý thành công, thất bại và hoàn tất có khớp với kỳ vọng nghiệp vụ không?
+- **Availability:** are brokers, controllers, connectors, stream applications, and consumers running?
+- **Reliability:** are any partitions offline, replicas out of sync, requests failing, or events dropped/sent to DLQ?
+- **Performance:** are throughput, request latency, processing latency, and end-to-end latency within bounds?
+- **Backlog:** how much faster are producers generating data than consumers processing it; is the backlog growing or shrinking?
+- **Capacity:** do CPU, heap, GC, disk, network, partitions, and connections have sufficient headroom?
+- **Business outcome:** do accepted, succeeded, failed, and completed orders match business expectations?
 
-Dashboard không thay thế log, trace, kiểm thử hoặc quy trình xử lý sự cố. Dashboard giúp phát hiện dấu hiệu và khoanh vùng; log và trace giúp tìm nguyên nhân ở một request/event cụ thể.
+Dashboards do not replace logs, traces, tests, or incident procedures. Dashboards detect symptoms and narrow scope; logs and traces pinpoint causes on individual requests/events.
 
-## 2. Mô hình quan sát hai tầng
+## 2. Two-Tier Observability Model
 
-Dashboard nên có một tầng cluster và một tầng business flow.
+Dashboards should have a cluster tier and a business-flow tier.
 
 ~~~mermaid
 flowchart TB
-    subgraph DATA["Luồng nghiệp vụ đơn hàng"]
+    subgraph DATA["Order business flow"]
         A["orders-api"] --> B["orders topic"]
         B --> C["order-enrichment Streams"]
         C --> D["enriched-orders topic"]
@@ -34,7 +34,7 @@ flowchart TB
         E --> G["payment-completed event"]
     end
 
-    subgraph SIGNALS["Nguồn tín hiệu"]
+    subgraph SIGNALS["Signal sources"]
         H["Kafka broker / KRaft JMX"]
         I["Producer / Consumer JMX"]
         J["Streams / Connect JMX"]
@@ -55,125 +55,125 @@ flowchart TB
     N --> R["Alertmanager"]
 ~~~
 
-**Dashboard sức khỏe cluster** trả lời broker, KRaft quorum, replication, storage, request handler và network có bình thường không.
+**The cluster health dashboard** answers whether brokers, KRaft quorum, replication, storage, request handlers, and network are operating normally.
 
-**Dashboard business flow** trả lời event đi qua từng stage có đầy đủ không, thời gian xử lý có đạt SLO không, backlog nằm ở đâu và stage nào đang tạo lỗi.
+**The business flow dashboard** answers whether events traverse each stage completely, whether processing meets SLOs, where backlogs reside, and which stage generates errors.
 
-Hai dashboard phải dùng chung các nhãn định danh ổn định như `cluster`, `environment`, `service`, `flow`, `topic`, `consumer_group` để người trực vận hành có thể chuyển từ panel business sang panel Kafka tương ứng.
+Both dashboards must share consistent identifying labels such as `cluster`, `environment`, `service`, `flow`, `topic`, and `consumer_group` so responders can pivot directly from business panels to corresponding Kafka panels.
 
-## 3. Metrics, logs và traces bổ sung cho nhau
+## 3. Metrics, Logs, and Traces Complement Each Other
 
 ### 3.1. Metrics
 
-Metrics là số liệu có thể tổng hợp theo thời gian:
+Metrics are time-aggregatable numbers:
 
-- Số record được gửi/nhận mỗi giây.
-- Consumer lag theo topic, partition và group.
-- Tỷ lệ request lỗi.
-- p95/p99 latency.
-- Số partition offline hoặc under-replicated.
-- Số đơn hàng hoàn tất và số đơn hàng thất bại.
+- Records sent/received per second.
+- Consumer lag by topic, partition, and group.
+- Request error ratios.
+- p95/p99 latencies.
+- Offline or under-replicated partition counts.
+- Completed and failed order counts.
 
-Metrics phù hợp với dashboard, alert và xu hướng dài hạn.
+Metrics fit dashboards, alerts, and long-term trends.
 
 ### 3.2. Logs
 
-Logs ghi sự kiện chi tiết của broker, connector, stream processor hoặc ứng dụng:
+Logs capture detailed events from brokers, connectors, stream processors, or applications:
 
-- Authentication/authorization failure.
-- Producer send failure.
-- Consumer rebalance.
-- Task hoặc connector chuyển sang FAILED.
-- Deserialization exception.
-- Database timeout.
-- Event bị đưa vào dead-letter topic.
+- Authentication/authorization failures.
+- Producer send failures.
+- Consumer rebalances.
+- Tasks or connectors transitioning to `FAILED`.
+- Deserialization exceptions.
+- Database timeouts.
+- Events routed to dead-letter topics.
 
-Log nên có timestamp, service, environment, trace ID, correlation ID và topic/partition/offset khi phù hợp. Không ghi payload nhạy cảm hoặc secret vào log.
+Logs should include timestamp, service, environment, trace ID, correlation ID, and topic/partition/offset where applicable. Never log sensitive payloads or secrets.
 
-### 3.3. Distributed traces
+### 3.3. Distributed Traces
 
-Trace liên kết một lần xử lý qua nhiều service. Ví dụ một order có thể đi qua:
+Traces link a single execution across multiple services. For instance, one order may traverse:
 
-1. HTTP request tại orders-api.
-2. Producer gửi event vào orders.
-3. Kafka Streams đọc và làm giàu event.
-4. Producer của Streams ghi enriched-orders.
-5. billing-service đọc event.
-6. Database commit payment.
-7. Service phát payment-completed.
+1. HTTP request at `orders-api`.
+2. Producer sending an event to `orders`.
+3. Kafka Streams reading and enriching the event.
+4. Streams producer writing `enriched-orders`.
+5. `billing-service` reading the event.
+6. Database committing payment.
+7. Service emitting `payment-completed`.
 
-Trace context nên được truyền qua Kafka record headers theo chuẩn W3C Trace Context hoặc cơ chế instrumentation tương thích. Trace giúp xác định stage nào làm tăng latency, trong khi metric cho biết vấn đề có xảy ra trên diện rộng hay không.
+Trace context should propagate via Kafka record headers following W3C Trace Context or compatible instrumentation. Traces identify which stage adds latency, while metrics tell you whether the problem is widespread.
 
-Không dùng trace ID hoặc order ID làm label metric vì số lượng giá trị gần như không giới hạn.
+Never use trace IDs or order IDs as metric labels because their cardinality is virtually unbounded.
 
-## 4. Xác định SLI và SLO trước khi thiết kế panel
+## 4. Define SLIs and SLOs Before Designing Panels
 
-Không nên bắt đầu bằng việc chọn một danh sách metric dài. Trước hết cần xác định điều gì tạo nên một luồng nghiệp vụ khỏe mạnh.
+Do not start by picking a long list of metrics. First define what constitutes a healthy business flow.
 
-### 4.1. SLI cho luồng đơn hàng
+### 4.1. SLIs for the Order Flow
 
-| SLI | Cách đo | Ý nghĩa |
+| SLI | Measurement | Meaning |
 |---|---|---|
-| Ingest success rate | Event được Kafka chấp nhận / event API đã xác nhận nhận | API và producer có đưa được event vào Kafka không? |
-| Processing success rate | Event được xử lý thành công / event đã đến stage xử lý | Logic Streams/service có hoàn thành không? |
-| End-to-end completion rate | Đơn hàng hoàn tất / đơn hàng đã được chấp nhận | Kết quả cuối cùng có đạt không? |
-| End-to-end latency | Thời gian từ event tạo đến business completion | Người dùng phải chờ bao lâu? |
-| Backlog age | Tuổi của event cũ nhất chưa hoàn tất | Dữ liệu đang bị chậm bao lâu? |
-| Duplicate rate | Event nghiệp vụ trùng / event đã xử lý | Idempotency có hoạt động không? |
-| Dead-letter rate | Event vào DLQ / event đã xử lý | Có bao nhiêu record không xử lý được tự động? |
+| Ingest success rate | Events accepted by Kafka / events acknowledged by API | Are API and producer getting events into Kafka? |
+| Processing success rate | Successfully processed events / events reaching processing stage | Are Streams/services completing logic? |
+| End-to-end completion rate | Completed orders / accepted orders | Are final outcomes being achieved? |
+| End-to-end latency | Time from event creation to business completion | How long must users wait? |
+| Backlog age | Age of the oldest incomplete event | How delayed is pending data? |
+| Duplicate rate | Duplicate business events / processed events | Is idempotency working? |
+| Dead-letter rate | Events sent to DLQ / processed events | How many records fail automatic handling? |
 
-Tỷ lệ hoàn tất cần xác định rõ mẫu số và cửa sổ thời gian. Nếu event vừa được nhận nhưng chưa đến hạn xử lý, không nên lập tức tính nó là lỗi. Với quy trình asynchronous, cần định nghĩa thời gian chờ hợp lệ và trạng thái cuối cùng của event.
+Completion rates require an unambiguous denominator and time window. Newly accepted events not yet due for processing should not immediately count as failures. Asynchronous flows need defined valid wait windows and terminal event states.
 
-### 4.2. Ví dụ SLO
+### 4.2. Example SLOs
 
-Ví dụ mục tiêu minh họa cho hệ thống orders:
+Illustrative targets for the orders system:
 
-- 99,9% đơn hàng được hoàn tất trong 5 giây.
-- 99,95% event được chấp nhận bởi Kafka trong giờ hoạt động.
-- Tỷ lệ event bị xử lý lỗi dưới 0,1% trong cửa sổ 30 phút.
-- Không có partition offline.
-- Không có partition nằm dưới min ISR kéo dài.
-- Consumer backlog không vượt ngưỡng tuổi event do nghiệp vụ quy định.
+- 99.9% of orders complete within 5 seconds.
+- 99.95% of events are accepted by Kafka during operating hours.
+- Processing failure rate stays below 0.1% over a 30-minute window.
+- Zero offline partitions.
+- Zero partitions staying below min ISR for prolonged periods.
+- Consumer backlog remains within business-defined event age thresholds.
 
-Các con số này không phải mặc định của Kafka. Đội sản phẩm và vận hành phải chọn ngưỡng theo traffic, yêu cầu người dùng, capacity và error budget thực tế.
+These numbers are not Kafka defaults. Product and operations teams must choose thresholds matching traffic, user expectations, capacity, and real error budgets.
 
-### 4.3. Error budget
+### 4.3. Error Budget
 
-Nếu SLO completion là 99,9%, error budget là 0,1% số event trong cửa sổ đánh giá. Khi error budget tiêu thụ nhanh, cần ưu tiên reliability work như xử lý lỗi, tăng capacity hoặc giảm thay đổi rủi ro thay vì chỉ tối ưu throughput.
+With a 99.9% completion SLO, the error budget is 0.1% of events in the evaluation window. When error budget burns quickly, prioritize reliability work—fixing bugs, scaling capacity, or halting risky changes—rather than chasing throughput alone.
 
-Một dashboard SLO nên hiển thị:
+An SLO dashboard should display:
 
-- SLO hiện tại.
-- Tỷ lệ lỗi trong cửa sổ ngắn và dài.
-- Error budget còn lại.
+- Current SLO attainment.
+- Error rates across short and long windows.
+- Remaining error budget.
 - Burn rate.
-- Số lượng event lỗi và tổng event trong cùng cửa sổ.
+- Error event counts and total events in the same window.
 
-## 5. Kiến trúc thu thập metrics
+## 5. Metrics Collection Architecture
 
-Kafka và Java clients expose metrics qua JMX. Prometheus có thể scrape metrics được JMX Exporter chuyển thành HTTP endpoint. Ứng dụng Spring Boot có thể expose Micrometer metrics. Node exporter cung cấp số liệu hệ điều hành.
+Kafka and Java clients expose metrics via JMX. Prometheus scrapes metrics exposed over HTTP by JMX Exporter. Spring Boot apps can expose Micrometer metrics. Node exporter provides OS metrics.
 
-### 5.1. Thành phần chính
+### 5.1. Core Components
 
-| Thành phần | Vai trò |
+| Component | Role |
 |---|---|
-| Kafka JMX | Expose broker, controller, producer, consumer, Connect và Streams metrics |
-| Prometheus JMX Exporter | Đọc JMX MBeans và expose Prometheus metrics |
-| Micrometer | Thu thập metric nghiệp vụ trong Spring Boot/Java |
-| Node exporter | CPU, RAM, filesystem, network và disk của host |
-| Consumer lag exporter | Tính group lag từ committed offsets và log-end offsets |
-| Prometheus | Scrape, lưu trữ và query time-series |
-| Grafana | Dashboard và khám phá metric |
-| Alertmanager | Group, route và gửi cảnh báo |
-| OpenTelemetry Collector | Thu nhận, xử lý và chuyển trace/log/metric theo kiến trúc observability |
+| Kafka JMX | Exposes broker, controller, producer, consumer, Connect, and Streams metrics |
+| Prometheus JMX Exporter | Reads JMX MBeans and serves Prometheus metrics |
+| Micrometer | Collects business metrics in Spring Boot/Java |
+| Node exporter | Host CPU, RAM, filesystems, network, and disk |
+| Consumer lag exporter | Calculates group lag from committed offsets and log-end offsets |
+| Prometheus | Scrapes, stores, and queries time series |
+| Grafana | Dashboards and metric exploration |
+| Alertmanager | Groups, routes, and delivers alerts |
+| OpenTelemetry Collector | Receives, processes, and forwards traces/logs/metrics per observability architecture |
 
-Kafka 4.4 expose broker và Java client metrics qua JMX. Remote JMX bị tắt mặc định; nếu bật remote JMX, phải bảo vệ authentication, network access và quyền quản trị. Không mở JMX port ra Internet hoặc mạng không tin cậy.
+Kafka 4.4 exposes broker and Java client metrics via JMX. Remote JMX is disabled by default; if enabled, protect it with authentication, network access controls, and admin authorization. Never expose JMX ports to the Internet or untrusted networks.
 
-### 5.2. Dùng JMX Exporter Java agent
+### 5.2. Using the JMX Exporter Java Agent
 
-Java agent chạy trong JVM của broker hoặc ứng dụng. Đây thường là cách triển khai đơn giản hơn remote JMX/RMI.
+The Java agent runs inside the broker or application JVM. This is generally simpler to deploy than remote JMX/RMI.
 
-Ví dụ khởi động một Java process với agent:
+Example launching a Java process with the agent:
 
 ~~~bash
 java \
@@ -181,13 +181,13 @@ java \
   -jar application.jar
 ~~~
 
-Agent mở endpoint metrics trên địa chỉ loopback port 9404. Nếu Prometheus ở host/container khác, cấu hình bind address và network policy phù hợp để Prometheus truy cập được, nhưng endpoint vẫn phải giới hạn trong mạng monitoring.
+The agent serves metrics on loopback port 9404. If Prometheus runs on another host/container, configure the bind address and network policies so Prometheus can reach it while restricting the endpoint to monitoring networks.
 
-Với Kafka broker, thêm agent vào JVM options của broker theo cơ chế startup của distribution hoặc container image đang sử dụng. Không nhầm JMX Exporter Java agent với biến `JMX_PORT`: agent scrape MBeans trong JVM và expose HTTP, còn remote JMX mở cổng JMX/RMI.
+For Kafka brokers, append the agent to broker JVM options using your distribution's or container image's startup mechanism. Do not confuse the JMX Exporter Java agent with `JMX_PORT`: the agent reads MBeans in-process and serves HTTP, whereas remote JMX opens a JMX/RMI port.
 
-### 5.3. Prometheus scrape configuration
+### 5.3. Prometheus Scrape Configuration
 
-Ví dụ cấu hình Prometheus:
+Example Prometheus configuration:
 
 ~~~yaml
 global:
@@ -235,15 +235,15 @@ scrape_configs:
           environment: production
 ~~~
 
-Đây là ví dụ cấu trúc scrape. Tên host, port, metrics path và nhãn cần điều chỉnh theo môi trường. Với Spring Boot, cần có Prometheus registry dependency và expose endpoint Actuator tương ứng.
+This is a structural example. Adjust hostnames, ports, metrics paths, and labels for your environment. Spring Boot requires the Prometheus registry dependency and enabling the Actuator endpoint.
 
-### 5.4. Chọn metric mapping cho JMX Exporter
+### 5.4. Choosing Metric Mappings for JMX Exporter
 
-JMX Exporter có thể ánh xạ MBean object name và attribute thành metric name/label. Nên định nghĩa rule rõ ràng cho các MBean cần dùng thay vì scrape mọi MBean rồi đưa toàn bộ vào dashboard.
+JMX Exporter maps MBean ObjectNames and attributes to metric names/labels. Define explicit rules for needed MBeans rather than scraping everything blindly into dashboards.
 
-Ví dụ metric chuẩn hóa có thể dùng:
+Illustrative standardized metric names:
 
-| Kafka MBean / Attribute | Metric chuẩn hóa gợi ý |
+| Kafka MBean / Attribute | Suggested Normalized Metric |
 |---|---|
 | ReplicaManager / UnderReplicatedPartitions | `kafka_server_under_replicated_partitions` |
 | ReplicaManager / UnderMinIsrPartitionCount | `kafka_server_under_min_isr_partition_count` |
@@ -253,56 +253,56 @@ Ví dụ metric chuẩn hóa có thể dùng:
 | BrokerTopicMetrics / BytesInPerSec | `kafka_server_bytes_in_per_second` |
 | BrokerTopicMetrics / BytesOutPerSec | `kafka_server_bytes_out_per_second` |
 
-Tên metric bên trên là quy ước chuẩn hóa minh họa cho exporter rule. Tên thực tế phụ thuộc mapping configuration; phải kiểm tra endpoint `/metrics` trước khi viết PromQL.
+The metric names above illustrate standardized exporter rule conventions. Actual names depend on mapping configurations; always verify `/metrics` output before writing PromQL.
 
-## 6. Dashboard sức khỏe Kafka cluster
+## 6. Kafka Cluster Health Dashboard
 
-Dashboard cluster nên có một hàng tổng quan dễ đọc, sau đó là các nhóm chi tiết theo availability, replication, request, capacity và KRaft.
+A cluster dashboard should start with a readable overview row, followed by detailed sections for availability, replication, requests, capacity, and KRaft.
 
-### 6.1. Hàng tổng quan
+### 6.1. Overview Row
 
-| Panel | Metric / nguồn dữ liệu | Trạng thái kỳ vọng |
+| Panel | Metric / Data Source | Expected State |
 |---|---|---|
-| Broker up | Prometheus `up` theo broker target | Tất cả broker mục tiêu đang scrape được |
-| Active broker count | KRaft controller metric | Bằng số broker dự kiến |
-| Active controller count | `ActiveControllerCount` | Tổng cluster đúng một controller active |
+| Broker up | Prometheus `up` per broker target | All target brokers scraping cleanly |
+| Active broker count | KRaft controller metric | Equals expected broker count |
+| Active controller count | `ActiveControllerCount` | Exactly one active controller cluster-wide |
 | Offline partitions | `OfflinePartitionsCount` | 0 |
-| Under-replicated partitions | `UnderReplicatedPartitions` | 0 khi cluster ổn định |
+| Under-replicated partitions | `UnderReplicatedPartitions` | 0 when cluster is steady |
 | Under-min-ISR partitions | `UnderMinIsrPartitionCount` | 0 |
-| Unclean leader elections | `UncleanLeaderElectionsPerSec` | 0 trong vận hành bình thường |
-| Disk free | Node exporter | Còn đủ headroom theo retention và tốc độ ghi |
+| Unclean leader elections | `UncleanLeaderElectionsPerSec` | 0 in normal operations |
+| Disk free | Node exporter | Sufficient headroom for retention and write rate |
 
-Các panel tổng quan nên có giá trị hiện tại, trend trong 1 giờ và link drill-down đến broker/topic/partition liên quan.
+Overview panels should show current values, 1-hour trends, and drill-down links to related brokers/topics/partitions.
 
-### 6.2. Availability và replication
+### 6.2. Availability and Replication
 
-Nhóm metric quan trọng:
+Key metric group:
 
-| Metric Kafka 4.4 | Ý nghĩa |
+| Kafka 4.4 Metric | Meaning |
 |---|---|
-| `UnderReplicatedPartitions` | Số partition có ISR nhỏ hơn số replica được cấu hình |
-| `UnderMinIsrPartitionCount` | Số partition có ISR thấp hơn `min.insync.replicas` |
-| `OfflineReplicaCount` | Số replica offline trên broker |
-| `OfflinePartitionsCount` | Số partition offline do controller quan sát |
-| `IsrShrinksPerSec` | Tốc độ ISR shrink |
-| `IsrExpandsPerSec` | Tốc độ ISR expansion |
-| `UncleanLeaderElectionsPerSec` | Leader election không bảo đảm chọn từ ISR |
-| `LeaderElectionRateAndTimeMs` | Tần suất và thời gian leader election |
-| `PartitionCount` | Số partition trên từng broker |
-| `LeaderCount` | Số leader replica trên từng broker |
+| `UnderReplicatedPartitions` | Partitions with ISR smaller than configured replica count |
+| `UnderMinIsrPartitionCount` | Partitions with ISR below `min.insync.replicas` |
+| `OfflineReplicaCount` | Offline replicas on the broker |
+| `OfflinePartitionsCount` | Offline partitions observed by the controller |
+| `IsrShrinksPerSec` | ISR shrink rate |
+| `IsrExpandsPerSec` | ISR expansion rate |
+| `UncleanLeaderElectionsPerSec` | Leader elections not restricted to the ISR |
+| `LeaderElectionRateAndTimeMs` | Leader election frequency and duration |
+| `PartitionCount` | Partitions hosted per broker |
+| `LeaderCount` | Leader replicas hosted per broker |
 
-URP có thể xuất hiện tạm thời trong lúc broker restart hoặc replica catch-up. Cần kết hợp thời gian kéo dài, ISR shrink, broker availability và business impact để chọn severity.
+URP can appear transiently during broker restarts or replica catch-ups. Combine persistence, ISR shrinks, broker availability, and business impact to gauge severity.
 
-`UnderMinIsrPartitionCount > 0` nghiêm trọng hơn URP thông thường vì producer dùng `acks=all` có thể không đáp ứng điều kiện ghi theo `min.insync.replicas`.
+`UnderMinIsrPartitionCount > 0` is more severe than ordinary URP because `acks=all` producers can no longer satisfy `min.insync.replicas`.
 
-Một số ReplicaManager metrics được expose theo từng broker. Hiển thị giá trị theo broker để tìm node có vấn đề; khi tổng hợp cấp cluster, chỉ dùng phép sum nếu exporter đã tạo series duy nhất theo partition. Nếu đang scrape gauge lặp lại trên nhiều broker, dùng max hoặc deduplicate theo topic/partition để tránh đếm một partition nhiều lần.
+Several `ReplicaManager` metrics are exposed per broker. Display per-broker values to spot troubled nodes; when aggregating cluster-wide, use `sum` only if the exporter emits unique series per partition. When scraping broker-local gauges that repeat across brokers, use `max` or deduplicate by topic/partition to avoid double-counting partitions.
 
-### 6.3. Request performance
+### 6.3. Request Performance
 
-Theo dõi request type Produce, FetchConsumer và FetchFollower:
+Monitor request types `Produce`, `FetchConsumer`, and `FetchFollower`:
 
 - Request rate.
-- Error rate theo request type và error code.
+- Error rate by request type and error code.
 - Request total time.
 - Request queue time.
 - Local processing time.
@@ -310,237 +310,237 @@ Theo dõi request type Produce, FetchConsumer và FetchFollower:
 - Response send time.
 - Request queue size.
 
-`TotalTimeMs` được chia thành các thành phần queue, local, remote và response send. Điều này giúp xác định bottleneck:
+`TotalTimeMs` breaks down into queue, local, remote, and response send phases. This helps pinpoint bottlenecks:
 
-- Queue time tăng: request đang chờ worker xử lý.
-- Local time tăng: broker xử lý request chậm, có thể do CPU, disk hoặc workload.
-- Remote time tăng ở Produce với `acks=all`: follower replica có thể chậm.
-- Response send time tăng: có thể có vấn đề network hoặc client đọc response chậm.
+- Rising queue time: requests waiting for worker threads.
+- Rising local time: slow broker local processing due to CPU, disk, or workload.
+- Rising remote time on `acks=all` Produce: slow follower replicas.
+- Rising response send time: network issues or slow-reading clients.
 
-### 6.4. Network và thread pool
+### 6.4. Network and Thread Pools
 
-Các metric quan trọng:
+Key metrics:
 
-- `NetworkProcessorAvgIdlePercent`: tỷ lệ network processor nhàn rỗi.
-- `RequestHandlerAvgIdlePercent`: tỷ lệ request handler nhàn rỗi.
-- `RequestQueueSize`: số request đang chờ xử lý.
-- Bytes in/out theo broker và topic.
+- `NetworkProcessorAvgIdlePercent`: network processor idle ratio.
+- `RequestHandlerAvgIdlePercent`: request handler idle ratio.
+- `RequestQueueSize`: queued requests waiting for processing.
+- Bytes in/out per broker and topic.
 - Replication bytes in/out.
 
-Kafka documentation đưa ra giá trị idle ratio lớn hơn khoảng 0,3 như một tham khảo tốt. Đây không phải ngưỡng cứng; phải đối chiếu với traffic, CPU và request latency của cluster.
+Kafka documentation cites idle ratios above roughly 0.3 as a healthy rule of thumb. This is not a hard threshold; evaluate alongside traffic, CPU, and request latency.
 
-Nếu idle ratio giảm kéo dài cùng request queue và latency tăng, broker có thể đang bão hòa.
+Sustained drops in idle ratios coupled with rising request queues and latency suggest broker saturation.
 
-### 6.5. Storage và host capacity
+### 6.5. Storage and Host Capacity
 
-Kafka JMX phản ánh log directory, partition và segment. Node exporter bổ sung số liệu hệ điều hành.
+Kafka JMX reflects log directories, partitions, and segments. Node exporter supplements OS metrics.
 
-| Nhóm | Metric |
+| Group | Metrics |
 |---|---|
 | Disk | Free bytes, utilization, read/write latency, IOPS |
-| CPU | CPU usage, load average, throttling trong container |
+| CPU | CPU usage, load average, container throttling |
 | Memory | Available memory, JVM heap, direct memory |
-| JVM | GC pause, allocation rate, thread count |
+| JVM | GC pauses, allocation rate, thread count |
 | Network | Receive/transmit bytes, errors, drops |
-| File descriptors | Open descriptors và giới hạn process |
+| File descriptors | Open descriptors and process limits |
 
-Kafka thường dùng page cache của hệ điều hành. Không kết luận broker thiếu RAM chỉ dựa vào JVM heap thấp hoặc process RSS cao; cần xem page cache, disk latency và GC cùng lúc.
+Kafka relies heavily on the OS page cache. Never conclude a broker lacks RAM solely from low JVM heap or high process RSS; inspect page cache, disk latency, and GC together.
 
-### 6.6. KRaft quorum và metadata log
+### 6.6. KRaft Quorum and Metadata Log
 
-Với Kafka chạy KRaft, dashboard cần có một hàng riêng cho quorum:
+For KRaft clusters, include a dedicated quorum row:
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| Current State | Trạng thái thành viên quorum: leader, follower, candidate... |
-| Current Leader | ID của quorum leader |
-| Current Epoch | Epoch hiện tại |
-| High Watermark | Vị trí đã commit trong metadata log |
-| Log End Offset | End offset của metadata log |
-| Commit Latency | Thời gian commit record |
-| Election Latency | Thời gian bầu leader |
-| Active Controller Count | Controller active trên node |
-| Fenced Broker Count | Broker bị fence |
-| Active Broker Count | Broker active theo controller |
-| OfflinePartitionsCount | Partition offline |
-| MetadataErrorCount | Lỗi xử lý metadata ở controller |
-| Metadata Load/Apply Error Count | Lỗi load hoặc apply metadata trên broker |
+| Current State | Quorum member role/state: leader, follower, candidate, etc. |
+| Current Leader | ID of the quorum leader |
+| Current Epoch | Current epoch |
+| High Watermark | Committed position in the metadata log |
+| Log End Offset | End offset of the metadata log |
+| Commit Latency | Record commit duration |
+| Election Latency | Leader election duration |
+| Active Controller Count | Active controller flag on node |
+| Fenced Broker Count | Fenced brokers |
+| Active Broker Count | Active brokers seen by controller |
+| OfflinePartitionsCount | Offline partitions |
+| MetadataErrorCount | Metadata processing errors on controller |
+| Metadata Load/Apply Error Count | Metadata load or apply errors on brokers |
 
-Một cluster KRaft ổn định cần quorum có leader, các member theo kịp metadata log và controller không liên tục bầu lại leader. Theo dõi cả commit/election latency và error count, không chỉ nhìn process controller còn sống.
+A stable KRaft cluster keeps a quorum leader, keeps members caught up on the metadata log, and avoids repeated leader elections. Track commit/election latencies and error counts rather than merely checking whether controller processes are alive.
 
-### 6.7. Group coordinator health
+### 6.7. Group Coordinator Health
 
-Kafka 4.4 có broker-side metrics cho group coordinator. Nhóm này hữu ích khi consumer group hoặc Streams group rebalance thường xuyên, join chậm hoặc coordinator bị quá tải:
+Kafka 4.4 provides broker-side metrics for the group coordinator. These help when consumer or Streams groups rebalance frequently, join slowly, or overload coordinators:
 
-- `consumer-group-count` theo state như Empty, Assigning, Reconciling, Stable và Dead.
-- `consumer-group-rebalance-rate` và `consumer-group-rebalance-count`.
-- `streams-group-count` theo state và `streams-group-rebalance-rate`.
-- `event-queue-size` và `event-queue-time-ms-p95/p99`.
+- `consumer-group-count` by state (`Empty`, `Assigning`, `Reconciling`, `Stable`, `Dead`).
+- `consumer-group-rebalance-rate` and `consumer-group-rebalance-count`.
+- `streams-group-count` by state and `streams-group-rebalance-rate`.
+- `event-queue-size` and `event-queue-time-ms-p95/p99`.
 - `event-processing-time-ms-p95/p99`.
-- `partition-load-time-max/avg` khi coordinator load offsets/group metadata.
-- `thread-idle-ratio-avg` của coordinator thread.
+- `partition-load-time-max/avg` when the coordinator loads offsets/group metadata.
+- `thread-idle-ratio-avg` of coordinator threads.
 
-Nếu rebalance tăng cùng event queue time hoặc partition load time, kiểm tra coordinator load, số lượng group, số partition của `__consumer_offsets` và broker đang host các offsets partitions. Khi đó nguyên nhân có thể nằm ở group coordination thay vì business processor.
+If rebalances climb alongside event queue time or partition load time, inspect coordinator load, group counts, `__consumer_offsets` partition counts, and the brokers hosting those offset partitions. The bottleneck may be group coordination rather than business processors.
 
-## 7. Dashboard Producer và Consumer
+## 7. Producer and Consumer Dashboards
 
-### 7.1. Producer metrics
+### 7.1. Producer Metrics
 
-| Metric | Câu hỏi vận hành |
+| Metric | Operational Question |
 |---|---|
-| `record-send-rate` | Producer đang gửi bao nhiêu record/giây? |
-| `record-error-rate` | Có bao nhiêu lần gửi lỗi? |
-| `record-retry-rate` | Có bao nhiêu lần retry? |
-| `request-latency-avg/max` | Request đến broker mất bao lâu? |
-| `record-queue-time-avg/max` | Batch chờ trong send buffer bao lâu? |
-| `buffer-available-bytes` | Producer còn bao nhiêu buffer? |
-| `bufferpool-wait-ratio` | Thread gửi có phải chờ buffer không? |
-| `produce-throttle-time-avg/max` | Broker đang throttle producer bao lâu? |
-| `requests-in-flight` | Có bao nhiêu request đang chờ response? |
+| `record-send-rate` | How many records/second is the producer sending? |
+| `record-error-rate` | How many sends are failing? |
+| `record-retry-rate` | How many retries are occurring? |
+| `request-latency-avg/max` | How long do broker requests take? |
+| `record-queue-time-avg/max` | How long do batches wait in the send buffer? |
+| `buffer-available-bytes` | How much producer buffer remains? |
+| `bufferpool-wait-ratio` | Are sending threads blocking for buffer space? |
+| `produce-throttle-time-avg/max` | How long are brokers throttling the producer? |
+| `requests-in-flight` | How many requests await responses? |
 
-Nếu retry tăng nhưng error cuối cùng vẫn thấp, producer có thể đang tự phục hồi trước một đợt broker/network instability. Nếu retry, request latency và buffer wait cùng tăng, throughput có thể sớm giảm.
+If retries rise while final errors remain low, the producer is likely recovering from transient broker/network instability. If retries, request latency, and buffer wait all rise together, throughput may soon drop.
 
-### 7.2. Consumer metrics
+### 7.2. Consumer Metrics
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| `records-consumed-rate` | Tốc độ đọc record |
-| `bytes-consumed-rate` | Tốc độ đọc byte |
-| `records-lag` | Lag theo partition dựa trên current position |
-| `records-lag-max` | Lag lớn nhất theo partition trong cửa sổ metric |
-| `commit-latency-avg/max` | Độ trễ commit offset |
-| `assigned-partitions` | Số partition đang được consumer sở hữu |
-| `rebalance-total` | Tổng số lần tham gia rebalance |
-| `failed-rebalance-total` | Tổng số rebalance thất bại |
-| `last-poll-seconds-ago` | Thời gian từ lần poll gần nhất |
-| `time-between-poll-max` | Khoảng cách lớn nhất giữa hai lần poll |
-| `fetch-throttle-time-avg/max` | Thời gian broker throttle fetch |
+| `records-consumed-rate` | Record read rate |
+| `bytes-consumed-rate` | Byte read rate |
+| `records-lag` | Per-partition lag based on current position |
+| `records-lag-max` | Max per-partition lag in metric window |
+| `commit-latency-avg/max` | Offset commit latency |
+| `assigned-partitions` | Partitions currently owned by the consumer |
+| `rebalance-total` | Total rebalances joined |
+| `failed-rebalance-total` | Total failed rebalances |
+| `last-poll-seconds-ago` | Time since last poll |
+| `time-between-poll-max` | Max interval between polls |
+| `fetch-throttle-time-avg/max` | Broker fetch throttling duration |
 
-Consumer lag và throughput phải được xem cùng nhau. Lag tăng trong khi consume rate bằng 0 có thể là consumer chết, mất assignment, bị block hoặc gặp lỗi processing. Lag cao nhưng consume rate cũng cao có thể là consumer đang xử lý backlog và dần bắt kịp.
+Consumer lag and throughput must be interpreted together. Rising lag with consume rate at 0 points to dead consumers, lost assignments, blocked threads, or processing failures. High lag paired with high consume rate can indicate a consumer actively draining a backlog.
 
-## 8. Consumer group lag: đo đúng backlog
+## 8. Consumer Group Lag: Measuring Backlog Properly
 
-### 8.1. Lag theo committed offset
+### 8.1. Lag by Committed Offset
 
-Một cách tính phổ biến cho mỗi partition:
+Common per-partition calculation:
 
 ~~~text
 consumer_group_lag = log_end_offset - committed_offset
 ~~~
 
-Ví dụ:
+Example:
 
 | Partition | Log end offset | Committed offset | Lag |
 |---|---:|---:|---:|
-| 0 | 12.000 | 11.700 | 300 |
-| 1 | 18.500 | 18.100 | 400 |
-| 2 | 9.200 | 9.150 | 50 |
+| 0 | 12,000 | 11,700 | 300 |
+| 1 | 18,500 | 18,100 | 400 |
+| 2 | 9,200 | 9,150 | 50 |
 
-Tổng lag của group là 750 record. Tuy nhiên, cần xem cả lag lớn nhất của một partition; một partition bị kẹt có thể bị che khuất bởi tổng lag toàn group.
+Total group lag is 750 records. Still, inspect max lag per single partition; one stalled partition can be hidden inside group totals.
 
-Nếu consumer group chưa từng commit offset, exporter có thể trả về -1 hoặc không có series. Không cộng giá trị -1 vào tổng lag. Cần hiển thị trạng thái chưa có committed offset riêng.
+If a consumer group has never committed offsets, exporters may return `-1` or omit the series. Never add `-1` into total lag. Display uncommitted state separately.
 
-Với topic transactional và consumer dùng `read_committed`, dữ liệu nhìn thấy còn phụ thuộc Last Stable Offset. Phải hiểu semantics của exporter khi đối chiếu LEO và committed offset.
+With transactional topics and `read_committed` consumers, visible data also depends on the Last Stable Offset. Understand your exporter's semantics when comparing LEO and committed offsets.
 
-### 8.2. Phân biệt current position và committed offset
+### 8.2. Distinguishing Current Position from Committed Offset
 
-Kafka consumer metric `records-lag-max` dựa trên current offset, không phải committed offset. Current position có thể tiến xa hơn committed offset nếu consumer đã fetch record nhưng chưa commit.
+The Kafka consumer metric `records-lag-max` uses current offset, not committed offset. Current position can advance past committed offset when consumers fetch records without committing yet.
 
-Vì vậy, cần thêm exporter hoặc công cụ đọc consumer group offsets để tính lag theo committed offset. Không lấy một metric client `records-lag-max` rồi gọi nó là toàn bộ group backlog.
+Therefore, use an exporter or tool reading consumer group offsets to compute committed-offset lag. Never treat client `records-lag-max` alone as total group backlog.
 
-### 8.3. Lag theo record chưa đủ
+### 8.3. Record-Count Lag Alone Is Insufficient
 
-Lag 10.000 record có thể tương ứng vài giây trong topic traffic cao, nhưng có thể tương ứng hàng giờ trong topic ít traffic.
+A lag of 10,000 records may equal seconds in a high-traffic topic yet hours in a quiet topic.
 
-Dashboard business cần thêm:
+Business dashboards also need:
 
-- Age của event cũ nhất chưa hoàn tất.
-- Thời gian backlog dự kiến được xử lý hết.
-- Tốc độ tạo event mới.
-- Tốc độ xử lý event.
-- Xu hướng lag trong 5, 15 và 60 phút.
+- Age of the oldest incomplete event.
+- Estimated time to drain the current backlog.
+- New event arrival rate.
+- Event processing rate.
+- Lag trends over 5, 15, and 60 minutes.
 
-Oldest event age không phải một metric group-lag mặc định. Có thể instrument gauge/histogram từ event timestamp và trạng thái hoàn tất trong ứng dụng, hoặc dùng exporter đọc timestamp của offset chưa xử lý theo từng partition. Cần xác định rõ timestamp nguồn và xử lý clock skew.
+Oldest event age is not a built-in group-lag metric. Instrument gauges/histograms from event timestamps and completion status inside the app, or use an exporter inspecting timestamps of unprocessed offsets per partition. Define timestamp sources clearly and handle clock skew.
 
-Nếu tốc độ xử lý lớn hơn tốc độ sản xuất, backlog có thể giảm. Nếu tốc độ xử lý thấp hơn tốc độ sản xuất trong thời gian dài, backlog sẽ tiếp tục tăng.
+When processing rate exceeds production rate, backlog shrinks. When processing rate stays below production rate, backlog keeps growing.
 
-### 8.4. Dashboard lag nên có ba cấp
+### 8.4. Three-Level Lag Dashboard
 
-1. **Group overview:** tổng lag, số member, số partition assigned, group state.
-2. **Topic overview:** lag tổng và lag max theo topic.
-3. **Partition detail:** committed offset, log end offset, lag, leader broker và consumer member đang sở hữu partition.
+1. **Group overview:** total lag, member count, assigned partition count, group state.
+2. **Topic overview:** total lag and max lag per topic.
+3. **Partition detail:** committed offset, log end offset, lag, leader broker, and owning consumer member.
 
-Tạo link drill-down từ business flow panel đến group/topic/partition tương ứng.
+Add drill-down links from business flow panels directly to the corresponding group/topic/partition view.
 
-## 9. Kafka Connect metrics
+## 9. Kafka Connect Metrics
 
-Với Kafka Connect, theo dõi cả connector và task.
+For Kafka Connect, monitor both connectors and tasks.
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| `status` | Task đang running, paused, failed hay restarting |
-| `running-ratio` | Tỷ lệ thời gian task ở trạng thái running |
-| `source-record-poll-rate` | Tốc độ source poll record |
-| `source-record-write-rate` | Tốc độ source ghi record vào Kafka |
-| `sink-record-read-rate` | Tốc độ sink đọc record từ Kafka |
-| `sink-record-send-rate` | Tốc độ sink gửi record tới hệ thống đích |
-| `sink-record-lag-max` | Lag tối đa của sink task |
-| `offset-commit-failure-percentage` | Tỷ lệ commit offset thất bại |
-| `total-record-errors` | Tổng số record processing errors |
-| `total-record-failures` | Tổng số record failures |
-| `total-records-skipped` | Tổng record bị skip |
-| `total-retries` | Tổng số retry |
-| `deadletterqueue-produce-failures` | Số lần ghi DLQ thất bại |
+| `status` | Whether task is running, paused, failed, or restarting |
+| `running-ratio` | Fraction of time task spends running |
+| `source-record-poll-rate` | Source poll rate |
+| `source-record-write-rate` | Source write rate to Kafka |
+| `sink-record-read-rate` | Sink read rate from Kafka |
+| `sink-record-send-rate` | Sink send rate to target system |
+| `sink-record-lag-max` | Max lag of sink task |
+| `offset-commit-failure-percentage` | Offset commit failure ratio |
+| `total-record-errors` | Total record processing errors |
+| `total-record-failures` | Total record failures |
+| `total-records-skipped` | Total skipped records |
+| `total-retries` | Total retries |
+| `deadletterqueue-produce-failures` | Failed DLQ writes |
 
-Dashboard Connect cần hiển thị connector status và từng task status. Connector có thể ở trạng thái RUNNING nhưng một task cụ thể FAILED; chỉ nhìn trạng thái connector tổng thể có thể bỏ sót lỗi.
+Connect dashboards must show both connector status and every task's status. A connector can report `RUNNING` while one specific task is `FAILED`; checking only aggregate connector status misses task failures.
 
-Nếu source poll rate cao nhưng source write rate thấp, kiểm tra transformation, serialization, producer hoặc broker. Nếu sink read rate cao nhưng sink send rate thấp, kiểm tra hệ thống đích, batch put latency và retry.
+If source poll rate is high while source write rate is low, check transformations, serialization, producer, or brokers. If sink read rate is high while sink send rate is low, check target systems, batch put latency, and retries.
 
-## 10. Kafka Streams metrics
+## 10. Kafka Streams Metrics
 
-Kafka Streams có hierarchy metrics gồm client, stream thread, task, processor node và state store.
+Kafka Streams organizes metrics in a hierarchy: client, stream thread, task, processor node, and state store.
 
-### 10.1. Client-level
+### 10.1. Client-Level
 
-- `state`: trạng thái KafkaStreams client.
-- `alive-stream-threads`: số stream thread còn sống.
-- `failed-stream-threads`: số stream thread lỗi kể từ lúc khởi động.
+- `state`: `KafkaStreams` client state.
+- `alive-stream-threads`: living stream threads.
+- `failed-stream-threads`: failed stream threads since startup.
 - `application-id`: logical application ID.
 
-### 10.2. Thread-level
+### 10.2. Thread-Level
 
-- `process-rate`: tốc độ record được xử lý.
-- `process-latency-avg/max`: thời gian xử lý.
-- `poll-rate`: tốc độ consumer poll.
-- `commit-rate`: tốc độ commit.
-- `task-created-rate` và `task-closed-rate`.
-- `blocked-time-ns-total`: thời gian thread bị block bởi broker.
+- `process-rate`: record processing rate.
+- `process-latency-avg/max`: processing duration.
+- `poll-rate`: consumer poll rate.
+- `commit-rate`: commit rate.
+- `task-created-rate` and `task-closed-rate`.
+- `blocked-time-ns-total`: time thread spent blocked on brokers.
 - Rebalance callback latency.
 
-### 10.3. Task và processor node
+### 10.3. Task and Processor Node
 
-- `process-rate` và `process-latency`.
+- `process-rate` and `process-latency`.
 - `record-lateness-avg/max`.
 - `dropped-records-rate/total`.
 - `active-buffer-count`.
-- `record-e2e-latency-avg/max` tại processor node hỗ trợ metric.
-- `records-consumed-total` và `records-produced-total`.
+- `record-e2e-latency-avg/max` on supported processor nodes.
+- `records-consumed-total` and `records-produced-total`.
 
-Metric record E2E của Streams dựa trên record timestamp so với thời điểm xử lý. Ở terminal node, thời gian hoàn tất có thể được ghi theo batch và là upper bound cho latency từng record trong batch. Nếu SLO yêu cầu đo đến lúc database commit hoặc business completion, hãy instrument metric nghiệp vụ ở ứng dụng như phần sau.
+Streams' record E2E metric compares record timestamps against processing time. At terminal nodes, completion timestamps may be recorded per batch, forming an upper bound for records in that batch. If SLOs require measuring up to database commit or business completion, instrument application-level business metrics as shown below.
 
-### 10.4. State store
+### 10.4. State Stores
 
-- get/put latency.
+- `get`/`put` latency.
 - iterator/range latency.
 - RocksDB metrics.
-- Store size, disk usage và cache.
-- State restore duration và restore rate.
+- Store size, disk usage, and caches.
+- State restore duration and restore rate.
 
-Kafka 4.4 có ba recording levels `info`, `debug` và `trace`. Dùng `info` làm mức cơ bản. Chỉ bật `debug`/`trace` cho những ứng dụng hoặc khoảng thời gian cần phân tích sâu vì số lượng metric có thể tăng mạnh theo thread, task, processor node và state store.
+Kafka 4.4 defines three recording levels: `info`, `debug`, and `trace`. Use `info` as the baseline. Enable `debug`/`trace` selectively for specific apps or windows during deep troubleshooting, as metric counts scale rapidly across threads, tasks, processor nodes, and state stores.
 
-## 11. Dashboard cho luồng nghiệp vụ đơn hàng
+## 11. Dashboard for the Order Business Flow
 
-Ví dụ flow:
+Example flow:
 
 ~~~mermaid
 flowchart LR
@@ -552,52 +552,52 @@ flowchart LR
     E -->|completed event| G["payment-completed"]
 ~~~
 
-Mỗi stage cần có tín hiệu vào, tín hiệu ra, lỗi và latency.
+Each stage needs input signals, output signals, errors, and latency.
 
-### 11.1. Hàng tổng quan nghiệp vụ
+### 11.1. Business Overview Row
 
 | Panel | Metric |
 |---|---|
-| Orders accepted | Tổng đơn hàng được API chấp nhận |
-| Orders published | Event đã được gửi vào Kafka |
-| Orders enriched | Event đã qua Kafka Streams |
-| Payments completed | Database đã ghi nhận thanh toán |
-| End-to-end p99 | p99 từ thời điểm nhận đơn đến completion |
-| Oldest unfinished event age | Tuổi event chưa hoàn tất lâu nhất |
-| Processing error rate | Tỷ lệ event xử lý lỗi |
-| DLQ rate | Tỷ lệ event đi vào dead-letter topic |
+| Orders accepted | Total orders accepted by API |
+| Orders published | Events sent to Kafka |
+| Orders enriched | Events processed by Kafka Streams |
+| Payments completed | Database recorded payment |
+| End-to-end p99 | p99 from order acceptance to completion |
+| Oldest unfinished event age | Age of longest-pending incomplete event |
+| Processing error rate | Failed event ratio |
+| DLQ rate | Ratio of events routed to dead-letter topic |
 
-Panel `Payments completed` phải đo trạng thái nghiệp vụ cuối cùng. Không dùng số record Produce thành công làm đại diện cho số đơn hàng hoàn tất.
+The `Payments completed` panel must measure the final business state. Never use successful Produce counts as a proxy for completed orders.
 
-### 11.2. Stage throughput
+### 11.2. Stage Throughput
 
-Theo dõi các đường:
+Plot together:
 
 - Orders API accepted/sec.
 - Producer send/sec.
 - Streams input processed/sec.
 - Streams output produced/sec.
 - Billing consumer processed/sec.
-- Payment DB commit/sec.
-- Payment-completed event/sec.
+- Payment DB commits/sec.
+- `payment-completed` events/sec.
 
-Nếu input 1.000 event/s nhưng output chỉ 800 event/s trong thời gian kéo dài, cần điều tra chênh lệch 200 event/s. Chênh lệch có thể do filter hợp lệ, retry, DLQ, lỗi hoặc backlog; dashboard cần hiển thị các nhóm này để tránh kết luận sai.
+If input runs at 1,000 events/s while output stays at 800 events/s persistently, investigate the 200 events/s gap. Gaps can reflect valid filtering, retries, DLQ routing, errors, or growing backlogs; dashboards should display those buckets explicitly to avoid misdiagnosis.
 
-### 11.3. End-to-end latency
+### 11.3. End-to-End Latency
 
-Đo từ thời điểm event được tạo/nhận đến thời điểm nghiệp vụ hoàn tất.
+Measure from event creation/acceptance to business completion:
 
 ~~~text
 e2e_latency = completed_at - event_created_at
 ~~~
 
-Theo dõi p50, p95 và p99. Average có thể che khuất một nhóm event bị chậm rất lâu.
+Track p50, p95, and p99. Averages hide slow event tails.
 
-Nếu timestamp được tạo ở nhiều máy, đồng hồ hệ thống cần đồng bộ. Clock skew có thể làm latency âm hoặc sai lệch. Với trace, có thể đo duration theo span; với business event, cần thống nhất timestamp semantics.
+When timestamps originate across different machines, keep system clocks synchronized. Clock skew can make calculated latencies negative or distorted. Use traces for span-level timing and standardize timestamp semantics for business events.
 
-### 11.4. Backlog age và time to drain
+### 11.4. Backlog Age and Time to Drain
 
-Backlog age cho biết event cũ nhất đã chờ bao lâu. Time to drain ước lượng thời gian cần để xử lý backlog hiện tại:
+Backlog age shows how long the oldest event has waited. Time to drain estimates how long clearing the current backlog will take:
 
 ~~~text
 net_processing_rate = consumer_processing_rate - producer_arrival_rate
@@ -605,28 +605,28 @@ net_processing_rate = consumer_processing_rate - producer_arrival_rate
 time_to_drain = backlog / net_processing_rate
 ~~~
 
-Công thức chỉ có ý nghĩa khi net processing rate dương. Nếu consumer xử lý không nhanh hơn tốc độ event mới đến, backlog không thể tự giảm. Khi net rate bằng hoặc âm, dashboard nên hiển thị “không thể drain ở throughput hiện tại”.
+This formula is valid only when `net_processing_rate` is positive. If consumers cannot outpace new arrivals, the backlog will not clear on its own. When net rate is zero or negative, dashboards should display "cannot drain at current throughput."
 
-### 11.5. Error, retry và DLQ
+### 11.5. Errors, Retries, and DLQ
 
-Tách riêng:
+Separate:
 
-- Validation errors ở API.
+- API validation errors.
 - Producer errors.
 - Deserialization errors.
 - Business processing failures.
 - Database errors.
 - Retry attempts.
 - DLQ records.
-- Event bị skip có chủ đích.
+- Intentionally skipped events.
 
-Retry tăng không nhất thiết là event cuối cùng thất bại. DLQ tăng có thể là dấu hiệu cần can thiệp nghiệp vụ. Nếu event bị skip, cần metric và audit record để biết event nào bị bỏ qua theo policy.
+Rising retries do not necessarily mean final failure. Rising DLQ counts indicate records needing business intervention. For intentionally skipped events, emit metrics and audit logs documenting which records were skipped per policy.
 
-## 12. Instrument metric nghiệp vụ trong Spring Boot
+## 12. Instrumenting Business Metrics in Spring Boot
 
-Kafka JMX không biết đơn hàng đã thanh toán thành công hay chưa. Ứng dụng cần tự phát hành metric phản ánh business outcome.
+Kafka JMX does not know whether an order's payment succeeded. Applications must emit their own business-outcome metrics.
 
-Ví dụ dùng Micrometer:
+Example using Micrometer:
 
 ~~~java
 import java.time.Duration;
@@ -722,36 +722,36 @@ public class OrderFlowMetrics {
 }
 ~~~
 
-Đây là ví dụ instrument metric; cần gọi các method ở đúng điểm nghiệp vụ:
+This snippet illustrates metric instrumentation; invoke each method at its exact business boundary:
 
-- `onAccepted()` sau khi API chấp nhận yêu cầu theo định nghĩa đã chọn.
-- `onPublished()` sau khi producer nhận xác nhận gửi thành công theo delivery semantics của ứng dụng.
-- `onEnriched()` sau khi stage enrichment hoàn tất và output được phát ra thành công.
-- `onCompleted()` sau khi transaction database commit thành công hoặc business completion được xác nhận.
-- `onFailed()` chỉ khi event thất bại cuối cùng và không còn retry theo policy. Không tăng counter này cho mọi lần thử lỗi tạm thời.
-- `onRetried()` mỗi lần retry thực sự được thực hiện.
-- `onDeadLettered()` khi record được ghi vào DLQ thành công.
+- `onAccepted()` after the API accepts the request per your contract definition.
+- `onPublished()` after the producer receives send confirmation per application delivery semantics.
+- `onEnriched()` after enrichment completes and output is emitted.
+- `onCompleted()` after the database transaction commits or business completion is confirmed.
+- `onFailed()` only on terminal failure with no further retries per policy—never increment on transient attempt failures.
+- `onRetried()` on each actual retry attempt.
+- `onDeadLettered()` once the record is successfully written to the DLQ.
 
-Nếu metric completion được tăng trước database commit, dashboard có thể báo thành công dù transaction rollback. Hãy đặt instrumentation ở đúng ranh giới nghiệp vụ.
+If completion is incremented before the database commits, dashboards may report success despite rolled-back transactions. Place instrumentation at exact business boundaries.
 
-Nếu cần theo dõi cả lỗi tạm thời, tạo thêm counter riêng như `business.events.attempt_failed`; giữ `business.events.failed` cho terminal failure để tỷ lệ thất bại nghiệp vụ không bị phóng đại bởi retry.
+To track transient failures separately, add a counter like `business.events.attempt_failed`, keeping `business.events.failed` strictly for terminal failures so retries do not inflate business failure ratios.
 
-Các metric ví dụ sẽ được export dưới dạng Prometheus counter và histogram theo naming convention của Micrometer. Tên chính xác cần xác nhận trên `/actuator/prometheus`.
+These example metrics export as Prometheus counters and histograms following Micrometer naming conventions. Confirm exact exported names on `/actuator/prometheus`.
 
-### 12.1. Không dùng ID nghiệp vụ làm metric label
+### 12.1. Never Use Business IDs as Metric Labels
 
-Không thêm các label sau:
+Never add labels such as:
 
 - `order_id`
 - `customer_id`
 - `payment_id`
 - `trace_id`
 - `request_id`
-- email hoặc username
+- email or username
 
-Mỗi giá trị mới có thể tạo một time series riêng, làm tăng cardinality và tải Prometheus. Đưa ID vào structured log hoặc trace attribute để điều tra một giao dịch cụ thể.
+Every unique value spawns a new time series, bloating Prometheus RAM, CPU, and disk usage. Keep IDs in structured logs or trace attributes for investigating individual transactions.
 
-Label phù hợp thường có số giá trị hữu hạn:
+Suitable labels have finite value sets:
 
 - `environment`
 - `service`
@@ -759,21 +759,21 @@ Label phù hợp thường có số giá trị hữu hạn:
 - `stage`
 - `topic`
 - `result`
-- `error_type` đã chuẩn hóa
+- normalized `error_type`
 
-## 13. PromQL cho dashboard
+## 13. PromQL for Dashboards
 
-Tên metric Kafka JMX phụ thuộc rule mapping của exporter. Các query cluster bên dưới dùng tên chuẩn hóa trong phần exporter configuration. Query business dùng metric contract của ví dụ Micrometer.
+Kafka JMX metric names depend on exporter mapping rules. Cluster queries below use the normalized names from the exporter configuration section. Business queries use the Micrometer example's metric contract.
 
-### 13.1. Target availability
+### 13.1. Target Availability
 
 ~~~promql
 up{job="kafka-brokers"}
 ~~~
 
-Panel theo broker để thấy target nào không scrape được. `up=0` có thể là process chết, endpoint exporter không truy cập được hoặc lỗi mạng monitoring; cần kiểm tra broker health riêng.
+Panel per broker showing which targets fail scrapes. `up=0` can reflect a dead process, unreachable exporter endpoint, or monitoring network issue; check broker health independently.
 
-### 13.2. Under-replicated partitions
+### 13.2. Under-Replicated Partitions
 
 ~~~promql
 max by (cluster) (
@@ -781,9 +781,9 @@ max by (cluster) (
 )
 ~~~
 
-Nếu metric được scrape trên từng broker, query này hiển thị giá trị lớn nhất ở một broker. Muốn có tổng partition duy nhất toàn cluster, cần metric đã deduplicate theo topic/partition.
+If scraped per broker, this query returns the highest per-broker value. To compute exact unique partitions cluster-wide, use a metric deduplicated by topic/partition.
 
-### 13.3. Under-min-ISR partitions
+### 13.3. Under-Min-ISR Partitions
 
 ~~~promql
 max by (cluster) (
@@ -791,9 +791,9 @@ max by (cluster) (
 )
 ~~~
 
-Query này giả định exporter đang expose gauge theo từng broker. Nếu exporter cung cấp series duy nhất theo partition, hãy tổng hợp theo partition thay vì lấy max.
+This query assumes the exporter emits per-broker gauges. If the exporter emits unique per-partition series, aggregate across partitions rather than taking `max`.
 
-### 13.4. Offline partitions
+### 13.4. Offline Partitions
 
 ~~~promql
 max by (cluster) (
@@ -801,7 +801,7 @@ max by (cluster) (
 )
 ~~~
 
-### 13.5. Orders accepted throughput
+### 13.5. Orders Accepted Throughput
 
 ~~~promql
 sum by (flow) (
@@ -809,9 +809,9 @@ sum by (flow) (
 )
 ~~~
 
-Đây là tốc độ API chấp nhận đơn hàng. Để đo producer send rate, dùng Kafka producer `record-send-rate` hoặc metric producer đã chuẩn hóa theo client/topic.
+This measures API order acceptance rate. To measure producer send rate, use Kafka producer `record-send-rate` or client/topic-normalized producer metrics.
 
-### 13.6. Business completion throughput
+### 13.6. Business Completion Throughput
 
 ~~~promql
 sum by (flow) (
@@ -819,7 +819,7 @@ sum by (flow) (
 )
 ~~~
 
-### 13.7. Processing failure ratio
+### 13.7. Processing Failure Ratio
 
 ~~~promql
 sum by (flow) (
@@ -835,9 +835,7 @@ clamp_min(
 )
 ~~~
 
-Đây là tỷ lệ terminal failure trên các event đã có kết quả cuối cùng trong cửa sổ đo. Nếu cần tỷ lệ trên event đã được chấp nhận, phải tính mẫu số theo event cohort và trạng thái hoàn tất trong cửa sổ phù hợp; không lấy accepted trong 5 phút chia failed trong 5 phút nếu event có thể mất nhiều phút mới hoàn tất.
-
-### 13.8. End-to-end p99
+### 13.8. End-to-End p99
 
 ~~~promql
 histogram_quantile(
@@ -848,9 +846,9 @@ histogram_quantile(
 )
 ~~~
 
-Histogram phải được bật ở ứng dụng. Nếu chỉ xuất client-side percentile mà không xuất histogram buckets, query `histogram_quantile` sẽ không hoạt động.
+Histograms must be enabled in the application. If only client-side percentiles are emitted without histogram buckets, `histogram_quantile` will not work.
 
-### 13.9. Consumer group lag
+### 13.9. Consumer Group Lag
 
 ~~~promql
 sum by (cluster, consumer_group, topic) (
@@ -858,9 +856,9 @@ sum by (cluster, consumer_group, topic) (
 )
 ~~~
 
-Metric `kafka_consumergroup_lag` là ví dụ từ group lag exporter, không phải metric built-in của Kafka broker. Xác nhận label và cách exporter tính offset trước khi sử dụng.
+`kafka_consumergroup_lag` is an example metric from a group lag exporter, not a built-in Kafka broker metric. Verify labels and offset calculation semantics before using it.
 
-### 13.10. Lag lớn nhất theo partition
+### 13.10. Max Lag per Partition
 
 ~~~promql
 max by (cluster, consumer_group, topic) (
@@ -868,24 +866,24 @@ max by (cluster, consumer_group, topic) (
 )
 ~~~
 
-Panel này giúp phát hiện một partition bị kẹt dù tổng lag toàn topic vẫn nhỏ.
+This panel catches a single stalled partition even when total topic lag remains small.
 
-## 14. Thiết kế layout Grafana
+## 14. Designing Grafana Layouts
 
 ### 14.1. Dashboard 1: Kafka Cluster Overview
 
-| Vị trí | Panel | Visualization |
+| Position | Panels | Visualization |
 |---|---|---|
-| Hàng 1 | Broker up, active controller, offline partitions, URP, under-min-ISR | Stat |
-| Hàng 2 | Produce/Fetch request rate và bytes in/out | Time series |
-| Hàng 3 | Request p95/p99, request queue, network/request-handler idle | Time series |
-| Hàng 4 | ISR shrink/expand, leader election, replica lag | Time series |
-| Hàng 5 | Partition/leader distribution theo broker | Bar chart |
-| Hàng 6 | Disk free, CPU, heap, GC pause, network | Time series |
-| Hàng 7 | KRaft quorum state, leader, commit/election latency | Stat + time series |
-| Hàng 8 | Offline log directories, retention, reassignment | Table + time series |
+| Row 1 | Broker up, active controller, offline partitions, URP, under-min-ISR | Stat |
+| Row 2 | Produce/Fetch request rates and bytes in/out | Time series |
+| Row 3 | Request p95/p99, request queue, network/request-handler idle | Time series |
+| Row 4 | ISR shrink/expand, leader elections, replica lag | Time series |
+| Row 5 | Partition/leader distribution across brokers | Bar chart |
+| Row 6 | Disk free, CPU, heap, GC pauses, network | Time series |
+| Row 7 | KRaft quorum state, leader, commit/election latency | Stat + time series |
+| Row 8 | Offline log directories, retention, reassignments | Table + time series |
 
-Biến dashboard cần có:
+Recommended dashboard variables:
 
 - `cluster`
 - `environment`
@@ -894,22 +892,22 @@ Biến dashboard cần có:
 - `request_type`
 - `time_range`
 
-Mặc định chọn toàn cluster; khi có sự cố, người trực chọn broker hoặc topic để drill-down.
+Default to the whole cluster; during incidents, responders filter down to a specific broker or topic.
 
 ### 14.2. Dashboard 2: Orders Business Flow
 
-| Vị trí | Panel | Visualization |
+| Position | Panels | Visualization |
 |---|---|---|
-| Hàng 1 | Accepted, completed, failure rate, DLQ, E2E p99 | Stat |
-| Hàng 2 | Throughput từng stage | Time series |
-| Hàng 3 | E2E latency p50/p95/p99 | Time series |
-| Hàng 4 | Consumer lag tổng và max theo topic/group | Time series |
-| Hàng 5 | Oldest event age và time to drain | Stat + time series |
-| Hàng 6 | Retry, processing error, DLQ theo stage | Time series |
-| Hàng 7 | Streams state/thread health và Connect task status | Table |
-| Hàng 8 | Trace exemplars và log links | Links / trace view |
+| Row 1 | Accepted, completed, failure rate, DLQ, E2E p99 | Stat |
+| Row 2 | Per-stage throughput | Time series |
+| Row 3 | E2E latency p50/p95/p99 | Time series |
+| Row 4 | Total and max consumer lag by topic/group | Time series |
+| Row 5 | Oldest event age and time to drain | Stat + time series |
+| Row 6 | Retries, processing errors, DLQ by stage | Time series |
+| Row 7 | Streams state/thread health and Connect task status | Table |
+| Row 8 | Trace exemplars and log links | Links / trace view |
 
-Biến dashboard cần có:
+Recommended dashboard variables:
 
 - `flow`
 - `environment`
@@ -919,54 +917,54 @@ Biến dashboard cần có:
 - `service`
 - `stage`
 
-Nên thêm link từ panel E2E latency đến trace backend và link từ panel lag đến consumer group detail.
+Include links from the E2E latency panel to the trace backend and from lag panels to consumer group detail views.
 
-### 14.3. Drill-down từ business sang cluster
+### 14.3. Drilling Down from Business to Cluster
 
-Ví dụ người trực thấy Orders E2E p99 tăng:
+For example, when an operator sees Orders E2E p99 rising:
 
-1. Mở panel throughput để xem stage nào bị giảm.
-2. Mở consumer lag để xác định topic/group bị backlog.
-3. Mở cluster dashboard với topic và broker liên quan.
-4. Kiểm tra request latency, ISR, disk, network và broker saturation.
-5. Mở trace của event chậm để xác định thời gian nằm ở Kafka, Streams hay database.
-6. Mở log theo trace ID hoặc topic/partition/offset để tìm lỗi cụ thể.
+1. Open the throughput panel to see which stage dropped.
+2. Open consumer lag to locate the backlogged topic/group.
+3. Open the cluster dashboard filtered to the relevant topic and brokers.
+4. Inspect request latency, ISR, disk, network, and broker saturation.
+5. Open traces of slow events to see whether time went into Kafka, Streams, or the database.
+6. Open logs by trace ID or topic/partition/offset to pinpoint specific errors.
 
-Dashboard tốt giúp giảm số bước cần thiết để chuyển từ triệu chứng đến nguyên nhân.
+Well-designed dashboards minimize the hops needed to move from symptom to root cause.
 
-## 15. Alerting: cảnh báo theo tác động
+## 15. Alerting: Alerting by Impact
 
-Không tạo alert cho mọi metric khác 0. Alert nên có severity, thời gian kéo dài, điều kiện và hướng xử lý.
+Do not alert on every non-zero metric. Alerts should specify severity, sustained duration, clear conditions, and next steps.
 
-### 15.1. Cluster alerts
+### 15.1. Cluster Alerts
 
-| Alert | Điều kiện tham khảo | Severity |
+| Alert | Reference Condition | Severity |
 |---|---|---|
-| BrokerDown | Broker target down kéo dài | Critical |
-| OfflinePartitions | Offline partition > 0 | Critical |
-| UnderMinISR | Partition dưới min ISR > 0 | Critical |
-| UnderReplicatedPartitions | URP > 0 kéo dài | Warning/Critical tùy phạm vi |
-| UncleanLeaderElection | Có unclean election | Critical |
-| ControllerElectionChurn | Controller election tăng bất thường | Critical |
-| DiskLow | Disk free thấp hơn ngưỡng an toàn | Warning/Critical |
-| BrokerRequestSaturation | Idle ratio thấp cùng queue/latency tăng | Warning |
-| KRaftQuorumDegraded | Không có quorum leader hoặc commit latency tăng mạnh | Critical |
+| BrokerDown | Broker target down persistently | Critical |
+| OfflinePartitions | Offline partitions > 0 | Critical |
+| UnderMinISR | Partitions below min ISR > 0 | Critical |
+| UnderReplicatedPartitions | URP > 0 persistently | Warning/Critical depending on scope |
+| UncleanLeaderElection | Any unclean election occurs | Critical |
+| ControllerElectionChurn | Controller elections spike abnormally | Critical |
+| DiskLow | Free disk below safety threshold | Warning/Critical |
+| BrokerRequestSaturation | Low idle ratio with rising queues/latency | Warning |
+| KRaftQuorumDegraded | No quorum leader or sharp commit latency increase | Critical |
 
-### 15.2. Business alerts
+### 15.2. Business Alerts
 
-| Alert | Điều kiện tham khảo | Severity |
+| Alert | Reference Condition | Severity |
 |---|---|---|
-| OrdersCompletionSLOBurn | Burn rate vượt ngưỡng | Critical |
-| OrdersE2ELatencyHigh | p99 vượt SLO liên tục | Warning/Critical |
-| ConsumerLagGrowing | Lag cao và tiếp tục tăng | Warning |
-| OldestEventTooOld | Event chưa hoàn tất vượt tuổi cho phép | Critical |
-| ProcessingErrorRateHigh | Error ratio vượt SLO | Warning/Critical |
-| DeadLetterRateHigh | DLQ tăng ngoài mức bình thường | Warning |
-| NoBusinessProgress | Có input nhưng completion không tăng | Critical |
-| ConnectTaskFailed | Task quan trọng chuyển FAILED | Warning/Critical |
-| StreamsThreadFailed | Stream thread failed hoặc app ERROR | Critical |
+| OrdersCompletionSLOBurn | Burn rate exceeds threshold | Critical |
+| OrdersE2ELatencyHigh | p99 breaches SLO continuously | Warning/Critical |
+| ConsumerLagGrowing | High lag continuing to climb | Warning |
+| OldestEventTooOld | Incomplete event exceeds allowed age | Critical |
+| ProcessingErrorRateHigh | Error ratio breaches SLO | Warning/Critical |
+| DeadLetterRateHigh | DLQ rises above normal level | Warning |
+| NoBusinessProgress | Input present while completion stalls | Critical |
+| ConnectTaskFailed | Critical task transitions to `FAILED` | Warning/Critical |
+| StreamsThreadFailed | Stream thread failed or app in `ERROR` | Critical |
 
-### 15.3. Prometheus alert rule ví dụ
+### 15.3. Example Prometheus Alert Rules
 
 ~~~yaml
 groups:
@@ -979,7 +977,7 @@ groups:
           severity: critical
         annotations:
           summary: "Kafka broker metrics target is unavailable"
-          description: "Kiểm tra broker process, exporter endpoint và network."
+          description: "Check broker process, exporter endpoint, and network."
 
       - alert: KafkaOfflinePartitions
         expr: kafka_controller_offline_partitions > 0
@@ -988,7 +986,7 @@ groups:
           severity: critical
         annotations:
           summary: "Kafka has offline partitions"
-          description: "Kiểm tra broker, leader election và replica availability."
+          description: "Check brokers, leader election, and replica availability."
 
       - alert: KafkaUnderMinISR
         expr: kafka_server_under_min_isr_partition_count > 0
@@ -997,7 +995,7 @@ groups:
           severity: critical
         annotations:
           summary: "Kafka partitions are below min ISR"
-          description: "Kiểm tra ISR, broker health và replication lag."
+          description: "Check ISR, broker health, and replication lag."
 
   - name: orders-business
     rules:
@@ -1014,120 +1012,120 @@ groups:
           severity: warning
         annotations:
           summary: "Orders end-to-end p99 latency exceeds example SLO"
-          description: "Điều tra stage có latency tăng và backlog tương ứng."
+          description: "Investigate stages with rising latency and matching backlog."
 ~~~
 
-Các metric name trong rule cluster phụ thuộc exporter mapping. Ngưỡng 5 giây là ví dụ theo SLO minh họa của bài; hãy thay bằng SLO thực tế.
+Cluster rule metric names depend on exporter mapping. The 5-second threshold illustrates the lesson's sample SLO; substitute your actual SLO.
 
-### 15.4. Alert cần có hành động
+### 15.4. Alerts Must Be Actionable
 
-Một alert hữu ích nên có:
+A useful alert provides:
 
-- Severity và owner.
-- Cluster, broker, topic, group hoặc service liên quan.
-- Giá trị hiện tại và ngưỡng.
-- Link dashboard.
-- Link runbook.
-- Hướng xử lý đầu tiên.
-- Điều kiện resolve.
+- Severity and owner.
+- Affected cluster, broker, topic, group, or service.
+- Current value and threshold.
+- Dashboard link.
+- Runbook link.
+- Initial triage steps.
+- Resolution criteria.
 
-Không page đội vận hành chỉ vì một spike ngắn. Dùng `for`, moving window và kết hợp nhiều tín hiệu để giảm false positive.
+Never page operations on brief spikes. Combine `for`, moving windows, and correlated signals to reduce false positives.
 
-## 16. Phân tích một số tình huống thường gặp
+## 16. Analyzing Common Scenarios
 
-### 16.1. Broker khỏe nhưng business completion giảm
+### 16.1. Healthy Brokers but Falling Business Completion
 
-Dấu hiệu:
+Symptoms:
 
-- Broker up bình thường.
-- Offline partitions bằng 0.
-- Producer throughput ổn định.
-- Consumer lag tăng.
-- Business completion rate giảm.
+- Brokers up normally.
+- Offline partitions = 0.
+- Producer throughput steady.
+- Consumer lag rising.
+- Business completion rate dropping.
 
-Điều tra:
+Investigation:
 
-1. Kiểm tra consumer group có member hay không.
-2. Kiểm tra assigned partitions.
-3. Kiểm tra `last-poll-seconds-ago`, poll interval và rebalance.
-4. Kiểm tra consumer processing latency.
-5. Kiểm tra database connection pool và query latency.
-6. Kiểm tra lỗi retry/DLQ.
+1. Check whether the consumer group has active members.
+2. Check assigned partitions.
+3. Check `last-poll-seconds-ago`, poll intervals, and rebalances.
+4. Check consumer processing latency.
+5. Check database connection pools and query latencies.
+6. Check retry/DLQ errors.
 
-Khả năng cao vấn đề nằm ở consumer hoặc downstream database, không phải broker.
+The root cause most likely sits in the consumer or downstream database rather than brokers.
 
-### 16.2. Under-replicated partitions tăng
+### 16.2. Rising Under-Replicated Partitions
 
-Dấu hiệu:
+Symptoms:
 
-- URP tăng.
-- ISR shrink tăng.
-- Replica lag tăng.
-- Replication bytes có thể giảm hoặc mất cân bằng.
-- Produce request latency tăng nếu dùng `acks=all`.
+- URP increasing.
+- ISR shrinks increasing.
+- Replica lag increasing.
+- Replication bytes dipping or imbalanced.
+- Produce request latency rising when using `acks=all`.
 
-Điều tra:
+Investigation:
 
-1. Xác định broker replica đang offline hoặc chậm.
-2. Kiểm tra disk latency và network.
-3. Kiểm tra broker CPU/GC.
-4. Kiểm tra reassignment hoặc maintenance đang diễn ra.
-5. Xác nhận ISR đã phục hồi.
+1. Identify offline or slow replica brokers.
+2. Check disk latency and network.
+3. Check broker CPU/GC.
+4. Check whether reassignments or maintenance are running.
+5. Confirm ISR recovery.
 
-Không tự động tăng replication factor hoặc thay `min.insync.replicas` để che sự cố.
+Never automatically adjust replication factor or `min.insync.replicas` to mask the issue.
 
-### 16.3. Consumer lag tăng nhưng consume rate vẫn cao
+### 16.3. Rising Consumer Lag Despite High Consume Rate
 
-Dấu hiệu:
+Symptoms:
 
-- Producer rate cao hơn consumer processing rate.
-- Consumer vẫn hoạt động.
-- Lag tăng liên tục.
-- E2E latency xấu đi.
+- Producer rate exceeds consumer processing rate.
+- Consumers remain active.
+- Lag climbs continuously.
+- E2E latency degrades.
 
-Điều tra:
+Investigation:
 
-1. Tính net processing rate.
-2. Xác định partition có traffic skew.
-3. Kiểm tra số partition và số consumer.
-4. Kiểm tra downstream processing latency.
-5. Đánh giá scale consumer hoặc tối ưu xử lý.
-6. Xác định backlog có thể drain trong SLO hay không.
+1. Compute net processing rate.
+2. Check partitions for traffic skew.
+3. Compare partition count vs. consumer count.
+4. Check downstream processing latency.
+5. Evaluate scaling consumers or optimizing processing.
+6. Determine whether the backlog can drain within SLO.
 
-Tăng số consumer chỉ có ích nếu có đủ partition và downstream có capacity.
+Adding consumers helps only if sufficient partitions and downstream capacity exist.
 
-### 16.4. Consumer lag thấp nhưng event age cao
+### 16.4. Low Consumer Lag Yet High Event Age
 
-Có thể group đang đọc được record mới trong một số partition nhưng một partition cũ bị kẹt; hoặc event ít traffic nên lag theo số record nhỏ nhưng tuổi event lớn.
+The group may be reading new records on most partitions while one older partition stalls; or traffic is sparse so record lag is small while event age grows large.
 
-Kiểm tra lag từng partition, timestamp event cũ nhất chưa hoàn tất và business completion state. Không chỉ dựa vào tổng lag.
+Inspect per-partition lag, timestamp of the oldest incomplete event, and business completion state rather than relying solely on total lag.
 
-### 16.5. Kafka Streams RUNNING nhưng output giảm
+### 16.5. Kafka Streams `RUNNING` Yet Output Drops
 
-Kiểm tra:
+Inspect:
 
-- `alive-stream-threads` và `failed-stream-threads`.
-- `process-rate` và `process-latency`.
+- `alive-stream-threads` and `failed-stream-threads`.
+- `process-rate` and `process-latency`.
 - `dropped-records-rate`.
 - `active-buffer-count`.
-- State store latency và disk.
-- Rebalance/task assignment.
-- Producer error/retry của Streams client.
+- State store latency and disk.
+- Rebalances/task assignments.
+- Streams client producer errors/retries.
 - Exception handler logs.
 
-Một process RUNNING không chứng minh mọi task đang xử lý đúng.
+A `RUNNING` process does not prove every task processes cleanly.
 
-### 16.6. Connect connector RUNNING nhưng dữ liệu sink bị chậm
+### 16.6. Connect Connector `RUNNING` Yet Sink Data Lags
 
-Kiểm tra task status, `sink-record-lag-max`, `sink-record-active-count`, `sink-record-read-rate`, `sink-record-send-rate`, put-batch latency, retries và DLQ. Connector RUNNING không có nghĩa mọi record đã được ghi thành công vào hệ thống đích.
+Inspect task statuses, `sink-record-lag-max`, `sink-record-active-count`, `sink-record-read-rate`, `sink-record-send-rate`, put-batch latency, retries, and DLQ. A `RUNNING` connector does not prove records are writing cleanly to the target system.
 
-## 17. Cardinality, retention và chi phí monitoring
+## 17. Cardinality, Retention, and Monitoring Cost
 
-Một hệ thống monitoring cũng có thể quá tải nếu thiết kế metric sai.
+Monitoring systems can also become overloaded if metrics are poorly designed.
 
-### 17.1. Giới hạn cardinality
+### 17.1. Bounding Cardinality
 
-Không dùng các giá trị thay đổi liên tục làm label:
+Never use continuously varying values as labels:
 
 - Order ID.
 - Customer ID.
@@ -1135,218 +1133,218 @@ Không dùng các giá trị thay đổi liên tục làm label:
 - Trace ID.
 - Request ID.
 - Email.
-- Raw exception message.
+- Raw exception messages.
 
-Các label này tạo ra số lượng time series lớn, tăng RAM, CPU và disk của Prometheus.
+Such labels explode time series counts, driving up Prometheus RAM, CPU, and disk usage.
 
-Dùng label có tập giá trị giới hạn như `service`, `flow`, `stage`, `topic`, `consumer_group`, `result` và `error_type` đã chuẩn hóa.
+Use bounded label sets like `service`, `flow`, `stage`, `topic`, `consumer_group`, `result`, and normalized `error_type`.
 
-### 17.2. Chọn recording level phù hợp
+### 17.2. Choosing Appropriate Recording Levels
 
-- Kafka broker: chỉ scrape MBean thực sự dùng cho dashboard/alert.
-- Kafka clients: thu thập producer/consumer metrics của workload quan trọng.
-- Kafka Streams: dùng `info` làm baseline; bật `debug`/`trace` khi cần chẩn đoán sâu.
-- Kafka Connect: giữ metric theo connector/task quan trọng, nhưng theo dõi số lượng task.
-- JVM/OS: chọn chu kỳ scrape phù hợp với nhu cầu và số lượng node.
+- Kafka brokers: scrape only MBeans actively used in dashboards/alerts.
+- Kafka clients: collect producer/consumer metrics for critical workloads.
+- Kafka Streams: use `info` as baseline; enable `debug`/`trace` selectively during deep diagnosis.
+- Kafka Connect: keep metrics on key connectors/tasks while watching total task counts.
+- JVM/OS: pick scrape intervals balancing visibility and node count.
 
 ### 17.3. Retention
 
-Chọn retention theo mục đích:
+Choose retention to match purpose:
 
-- 7–15 ngày cho debug ngắn hạn nếu cần chi phí thấp.
-- 30–90 ngày cho xu hướng vận hành phổ biến.
-- Lâu hơn cho SLO, capacity planning hoặc yêu cầu audit nếu nền tảng lưu trữ đáp ứng.
+- 7–15 days for short-term debugging at lower cost.
+- 30–90 days for standard operational trends.
+- Longer for SLOs, capacity planning, or audit requirements if storage permits.
 
-Đây là các khoảng tham khảo, không phải yêu cầu bắt buộc. Có thể dùng remote storage hoặc downsampling để giữ xu hướng dài hạn mà không lưu mọi chuỗi chi tiết ở độ phân giải cao.
+These ranges are guidelines, not mandatory rules. Use remote storage or downsampling to retain long-term trends without storing high-resolution series indefinitely.
 
-## 18. Runbook từ dashboard
+## 18. Dashboard-Driven Runbook
 
-Khi có alert, quy trình nên đi từ tác động đến nguyên nhân.
+When an alert fires, investigate from impact toward root cause.
 
-### Bước 1: Xác nhận business impact
+### Step 1: Confirm Business Impact
 
-- Completion rate có giảm không?
-- E2E p99 có vượt SLO không?
-- Có event quá tuổi chưa hoàn tất không?
-- Có DLQ hoặc duplicate tăng không?
+- Has completion rate dropped?
+- Is E2E p99 breaching SLO?
+- Are events aging past deadlines?
+- Are DLQ entries or duplicates rising?
 
-### Bước 2: Xác định stage bị nghẽn
+### Step 2: Identify the Bottlenecked Stage
 
-So sánh input/output throughput ở từng stage. Tìm điểm đầu tiên mà output thấp hơn input kéo dài.
+Compare input/output throughput at each stage. Find the first stage where output persistently lags input.
 
-### Bước 3: Kiểm tra consumer group
+### Step 3: Check Consumer Groups
 
 - Member count.
 - Assigned partitions.
-- Lag tổng và lag max.
+- Total and max lag.
 - Lag trend.
 - Oldest event age.
 - Rebalance count.
 - Commit latency.
 - Consumer processing rate.
 
-### Bước 4: Kiểm tra cluster
+### Step 4: Check the Cluster
 
-- Broker up.
+- Broker up status.
 - Offline partitions.
-- URP và under-min-ISR.
-- Leader election.
-- Request latency và queue size.
+- URP and under-min-ISR.
+- Leader elections.
+- Request latency and queue sizes.
 - KRaft quorum state.
-- Disk, CPU, network và GC.
+- Disk, CPU, network, and GC.
 
-### Bước 5: Kiểm tra ứng dụng
+### Step 5: Check Applications
 
-- Streams state/thread/task.
+- Streams state/threads/tasks.
 - Connect task status.
 - Producer retries/errors.
 - Processing errors.
-- Database latency và connection pool.
+- Database latency and connection pools.
 - External API errors.
 
-### Bước 6: Mở trace/log
+### Step 6: Open Traces/Logs
 
-Dùng trace ID hoặc correlation ID từ business flow để theo dõi event qua service. Dùng topic/partition/offset để đối chiếu record với Kafka logs và consumer logs.
+Use trace IDs or correlation IDs from the business flow to trace events across services. Use topic/partition/offset to match records against Kafka and consumer logs.
 
-### Bước 7: Khôi phục và xác nhận
+### Step 7: Recover and Verify
 
-Sau khi sửa, xác nhận:
+After remediation, confirm:
 
-- Alert đã resolve.
-- Lag đang giảm.
-- Oldest event age giảm.
-- Completion throughput phục hồi.
-- E2E p99 trở lại SLO.
-- Không có DLQ/duplicate bất thường.
-- Không còn broker/replica degraded.
+- Alerts resolved.
+- Lag shrinking.
+- Oldest event age dropping.
+- Completion throughput restored.
+- E2E p99 back within SLO.
+- No abnormal DLQ/duplicate activity.
+- No remaining degraded brokers/replicas.
 
-## 19. Lab: xây dựng hai dashboard cho luồng đơn hàng
+## 19. Lab: Building Two Dashboards for the Order Flow
 
-Mục tiêu: thu thập Kafka metrics và business metrics, sau đó tạo hai dashboard có thể drill-down từ business flow đến cluster.
+Goal: collect Kafka metrics and business metrics, then create two dashboards supporting drill-down from business flow to cluster.
 
-### Bước 1: Chuẩn bị Kafka cluster
+### Step 1: Prepare a Kafka Cluster
 
-Dùng cluster lab với ít nhất 3 broker nếu muốn thử replication và KRaft controller metrics. Tạo các topic:
+Use a lab cluster with at least 3 brokers to exercise replication and KRaft controller metrics. Create topics:
 
 - `orders`
 - `enriched-orders`
 - `payment-completed`
 - `orders-dlq`
 
-Dùng partition và replication factor phù hợp với cluster lab.
+Choose partition counts and replication factors suited to the lab cluster.
 
-### Bước 2: Bật JMX Exporter
+### Step 2: Enable JMX Exporter
 
-Cài JMX Exporter Java agent cho broker JVM. Tạo exporter YAML chỉ map các MBean cần thiết như ReplicaManager, KafkaController, BrokerTopicMetrics và RequestMetrics.
+Install the JMX Exporter Java agent on broker JVMs. Create an exporter YAML mapping only needed MBeans such as `ReplicaManager`, `KafkaController`, `BrokerTopicMetrics`, and `RequestMetrics`.
 
-Kiểm tra endpoint `/metrics` có metric đúng và không expose private data.
+Verify `/metrics` returns valid metrics without exposing private data.
 
-### Bước 3: Thu thập host metrics
+### Step 3: Collect Host Metrics
 
-Cài Node exporter trên broker host. Thu thập CPU, memory, disk free, disk latency và network.
+Install Node exporter on broker hosts. Collect CPU, memory, disk free, disk latency, and network.
 
-### Bước 4: Cấu hình Prometheus
+### Step 4: Configure Prometheus
 
-Tạo scrape jobs cho broker, Connect, business services và Node exporter. Xác nhận target đều `UP`.
+Configure scrape jobs for brokers, Connect, business services, and Node exporter. Verify all targets show `UP`.
 
-### Bước 5: Instrument business flow
+### Step 5: Instrument the Business Flow
 
-Thêm Micrometer counters và timers vào orders-api, order-streams và billing-service. Ghi nhận accepted, completed, failed, retry, DLQ và E2E latency.
+Add Micrometer counters and timers to `orders-api`, `order-streams`, and `billing-service`. Record accepted, completed, failed, retried, DLQ, and E2E latency.
 
-### Bước 6: Thu thập consumer group lag
+### Step 6: Collect Consumer Group Lag
 
-Cài hoặc cấu hình exporter đọc committed offsets và log-end offsets. Export metric theo cluster, consumer group, topic và partition.
+Install or configure an exporter reading committed offsets and log-end offsets. Export metrics by cluster, consumer group, topic, and partition.
 
-Đối chiếu metric exporter với kết quả `kafka-consumer-groups.sh --describe` trong lab.
+Cross-check exporter metrics against `kafka-consumer-groups.sh --describe` in the lab.
 
-### Bước 7: Tạo dashboard Cluster Overview
+### Step 7: Build the Cluster Overview Dashboard
 
-Thêm panel broker up, controller, offline partitions, URP, under-min-ISR, request latency, ISR, disk và KRaft quorum.
+Add panels for broker up, controller, offline partitions, URP, under-min-ISR, request latency, ISR, disk, and KRaft quorum.
 
-### Bước 8: Tạo dashboard Orders Flow
+### Step 8: Build the Orders Flow Dashboard
 
-Thêm accepted/completed throughput, E2E p99, error ratio, DLQ, consumer lag, oldest event age và time to drain.
+Add accepted/completed throughput, E2E p99, error ratio, DLQ, consumer lag, oldest event age, and time to drain.
 
-### Bước 9: Tạo alert
+### Step 9: Create Alerts
 
-Tạo alert cho broker down, offline partition, under-min-ISR, lag cao kéo dài, E2E latency vượt SLO và DLQ tăng.
+Create alerts for broker down, offline partitions, under-min-ISR, sustained high lag, E2E latency breaching SLO, and rising DLQ.
 
-### Bước 10: Tạo tình huống lỗi
+### Step 10: Inject Fault Scenarios
 
-Thử lần lượt:
+Test one by one:
 
-- Dừng một consumer.
-- Tăng thời gian xử lý trong billing-service.
-- Tạo database timeout.
-- Dừng một broker lab.
-- Tăng traffic producer vượt consumer capacity.
-- Gửi record lỗi serialization vào input topic.
+- Stop a consumer.
+- Slow down processing inside `billing-service`.
+- Trigger database timeouts.
+- Stop a lab broker.
+- Push producer traffic past consumer capacity.
+- Send a malformed-serialization record into the input topic.
 
-Quan sát panel nào phát hiện sớm nhất và panel nào giúp khoanh vùng nguyên nhân.
+Observe which panels detect issues earliest and which panels isolate root causes.
 
-### Bước 11: Drill-down
+### Step 11: Drill Down
 
-Từ alert business flow, chuyển sang topic/group, sau đó sang broker/partition và trace/log tương ứng.
+Pivot from the business flow alert to topic/group, then to broker/partition, and finally to matching traces/logs.
 
-### Bước 12: Ghi kết quả
+### Step 12: Record Results
 
-Ghi lại:
+Document:
 
-- Thời gian phát hiện.
-- Thời gian xác định stage lỗi.
-- Metric giúp tìm nguyên nhân.
-- Alert false positive.
-- Ngưỡng cần điều chỉnh.
-- SLI/SLO có phản ánh đúng business impact không.
+- Time to detect.
+- Time to isolate the failing stage.
+- Which metrics revealed the cause.
+- False-positive alerts.
+- Thresholds needing tuning.
+- Whether SLIs/SLOs accurately captured business impact.
 
-## 20. Những sai lầm thường gặp
+## 20. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Chỉ monitor CPU/RAM | Không biết Kafka hoặc business flow có đang xử lý đúng không | Thêm replication, request, lag và business metrics |
-| Chỉ nhìn broker up | Broker sống nhưng consumer có thể bị kẹt | Theo dõi group lag và completion |
-| Dùng `records-lag-max` làm group committed lag | Có thể đánh giá thiếu backlog chưa commit | Dùng exporter tính committed offset so với log end |
-| Chỉ xem tổng lag | Một partition bị kẹt có thể bị che khuất | Xem lag max và per-partition |
-| Chỉ xem message lag | Không biết event đã chờ bao lâu | Thêm oldest event age và E2E latency |
-| Dùng Produce success làm business completion | Event đã vào Kafka nhưng chưa hoàn tất nghiệp vụ | Instrument metric tại điểm business commit |
-| Chỉ dùng average latency | Che khuất tail latency | Dùng histogram và p95/p99 |
-| Chỉ xem connector RUNNING | Task có thể FAILED hoặc sink không ghi được | Theo dõi task status và sink metrics |
-| Chỉ xem Streams process RUNNING | Thread/task có thể lỗi hoặc drop record | Theo dõi failed threads, dropped records và task metrics |
-| Bật toàn bộ debug/trace metrics | Cardinality và chi phí monitoring tăng | Chọn recording level theo nhu cầu |
-| Dùng order ID làm label | Tạo hàng triệu time series | Đưa ID vào logs/traces |
-| Alert cho mọi spike | Nhiều false positive và alert fatigue | Dùng duration, SLO và nhiều tín hiệu |
-| Không kiểm tra scrape health | Dashboard có thể hiển thị dữ liệu cũ hoặc thiếu | Theo dõi Prometheus `up` và scrape errors |
-| Mở remote JMX không bảo vệ | Rủi ro lộ thông tin và quyền quản trị JVM | Giới hạn network và bật authentication |
+| Monitoring only CPU/RAM | Blind to whether Kafka or business flows work properly | Add replication, request, lag, and business metrics |
+| Checking only broker up | Brokers are alive while consumers stall | Track group lag and completion |
+| Using `records-lag-max` as group committed lag | Can understate uncommitted backlogs | Use an exporter comparing committed offsets against log end |
+| Viewing only total lag | One stalled partition stays hidden | Inspect max lag and per-partition lag |
+| Viewing only message lag | Unknown how long events waited | Add oldest event age and E2E latency |
+| Treating Produce success as business completion | Events entered Kafka without completing business logic | Instrument metrics at business commit points |
+| Using only average latency | Hides tail latency | Use histograms and p95/p99 |
+| Checking only connector `RUNNING` | Tasks can be `FAILED` or sink writes stalled | Track task statuses and sink metrics |
+| Checking only Streams `RUNNING` | Threads/tasks can fail or drop records | Track failed threads, dropped records, and task metrics |
+| Enabling all debug/trace metrics | Inflated cardinality and monitoring costs | Choose recording levels selectively |
+| Using order ID as a label | Spawns millions of time series | Put IDs into logs/traces |
+| Alerting on every spike | High false positives and alert fatigue | Use sustained durations, SLOs, and correlated signals |
+| Ignoring scrape health | Dashboards show stale or missing data | Monitor Prometheus `up` and scrape errors |
+| Exposing unsecured remote JMX | Exposes sensitive data and JVM control | Restrict networks and enforce authentication |
 
-## 21. Checklist production
+## 21. Production Checklist
 
-- [ ] Xác định cluster dashboard và business flow dashboard riêng.
-- [ ] Định nghĩa SLI/SLO cho business completion và E2E latency.
-- [ ] Thu thập Kafka broker/client metrics qua JMX.
-- [ ] Dùng JMX Exporter hoặc metrics reporter phù hợp.
-- [ ] Bảo vệ JMX/exporter endpoint trong network nội bộ.
-- [ ] Thu thập node/JVM metrics.
-- [ ] Thu thập KRaft quorum/controller metrics.
-- [ ] Theo dõi URP, under-min-ISR, offline partitions và unclean elections.
-- [ ] Theo dõi request rate/error/latency/queue.
-- [ ] Theo dõi disk free, disk latency, CPU, memory và GC.
-- [ ] Theo dõi producer retries/errors/buffer/throttle.
-- [ ] Theo dõi consumer rate, rebalance, commit latency và poll interval.
-- [ ] Có exporter tính consumer group lag theo committed offset.
-- [ ] Theo dõi lag max theo partition và oldest event age.
-- [ ] Theo dõi Kafka Connect connector/task status và DLQ.
-- [ ] Theo dõi Kafka Streams state/thread/task/drop/latency.
-- [ ] Instrument business accepted/completed/failed/retry/DLQ.
-- [ ] Đo E2E latency bằng histogram.
-- [ ] Truyền trace context qua Kafka headers.
-- [ ] Không dùng ID có cardinality cao làm metric label.
-- [ ] Có alert severity, owner, dashboard link và runbook.
-- [ ] Kiểm thử alert bằng các tình huống lỗi thật trong lab/staging.
-- [ ] Định kỳ rà soát retention, scrape interval và cardinality.
-- [ ] Kiểm tra Prometheus target health để phát hiện missing metrics.
-- [ ] Có dashboard drill-down từ business flow đến topic/group/broker/trace.
+- [ ] Separate cluster dashboard and business flow dashboard.
+- [ ] Define SLIs/SLOs for business completion and E2E latency.
+- [ ] Collect Kafka broker/client metrics via JMX.
+- [ ] Use JMX Exporter or an appropriate metrics reporter.
+- [ ] Restrict JMX/exporter endpoints to internal networks.
+- [ ] Collect node/JVM metrics.
+- [ ] Collect KRaft quorum/controller metrics.
+- [ ] Monitor URP, under-min-ISR, offline partitions, and unclean elections.
+- [ ] Monitor request rates/errors/latencies/queues.
+- [ ] Monitor disk free, disk latency, CPU, memory, and GC.
+- [ ] Monitor producer retries/errors/buffers/throttling.
+- [ ] Monitor consumer rates, rebalances, commit latencies, and poll intervals.
+- [ ] Deploy an exporter computing committed-offset consumer group lag.
+- [ ] Monitor max per-partition lag and oldest event age.
+- [ ] Monitor Kafka Connect connector/task status and DLQ.
+- [ ] Monitor Kafka Streams state/threads/tasks/drops/latency.
+- [ ] Instrument business accepted/completed/failed/retry/DLQ counts.
+- [ ] Measure E2E latency with histograms.
+- [ ] Propagate trace context via Kafka headers.
+- [ ] Keep high-cardinality IDs out of metric labels.
+- [ ] Attach alert severity, owner, dashboard link, and runbook.
+- [ ] Test alerts with realistic fault scenarios in lab/staging.
+- [ ] Periodically review retention, scrape intervals, and cardinality.
+- [ ] Monitor Prometheus target health to catch missing metrics.
+- [ ] Link dashboards for drill-down from business flows to topics/groups/brokers/traces.
 
-## 22. Tài liệu tham khảo
+## 22. References
 
 - [Apache Kafka 4.4 – Monitoring](https://kafka.apache.org/44/operations/monitoring/)
 - [Apache Kafka 4.4 – Broker Metrics](https://kafka.apache.org/44/operations/monitoring/#broker-metrics)
@@ -1359,4 +1357,4 @@ Ghi lại:
 - [Prometheus – Querying basics](https://prometheus.io/docs/prometheus/latest/querying/basics/)
 - [Grafana – Dashboards](https://grafana.com/docs/grafana/latest/dashboards/)
 
-Dashboard cluster cho biết Kafka có khỏe và đủ capacity không. Dashboard business flow cho biết event có đi đến kết quả cuối cùng đúng thời gian không. Khi kết hợp broker, KRaft, producer, consumer, Connect, Streams và metric nghiệp vụ, đội vận hành có thể phát hiện sự cố theo tác động thực tế, xác định stage bị nghẽn và drill-down đến broker, partition, task hoặc trace gây ra vấn đề.
+Cluster dashboards tell you whether Kafka is healthy and has capacity. Business flow dashboards tell you whether events reach final outcomes accurately and on time. Combining broker, KRaft, producer, consumer, Connect, Streams, and business metrics enables operations teams to spot incidents by real impact, pinpoint bottlenecked stages, and drill down to the offending broker, partition, task, or trace.

@@ -1,29 +1,29 @@
-# Phân biệt Argo CD, Argo Workflows, Argo Rollouts và Image Updater
+# Distinguishing Argo CD, Argo Workflows, Argo Rollouts, and Image Updater
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Sau bài này, bạn có thể giao đúng trách nhiệm cho từng công cụ trong một luồng phân phối Kubernetes; nhận diện các tài nguyên như `Application`, `Workflow`, `Rollout` và `ImageUpdater`; giải thích cách chúng phối hợp từ build image đến triển khai và đánh giá bản phát hành.
+After this lesson, you will be able to assign the right responsibilities to each tool in a Kubernetes delivery flow; recognize resources such as `Application`, `Workflow`, `Rollout`, and `ImageUpdater`; and explain how they collaborate from image building to deployment and release evaluation.
 
-Bài thuộc chương **Tổng quan** của module `DEVOPS_ARGO_CD`. Trọng tâm của module là Argo CD và GitOps; các công cụ còn lại được đặt cạnh Argo CD để làm rõ ranh giới công việc, tránh kỳ vọng sai khi thiết kế Application, tự động cập nhật image hoặc xử lý sự cố rollout.
+This lesson belongs to the **Overview** chapter of the `DEVOPS_ARGO_CD` module. The module focuses on Argo CD and GitOps; the remaining tools are placed alongside Argo CD to clarify responsibility boundaries and avoid misplaced expectations when designing Applications, automating image updates, or troubleshooting rollouts.
 
-## 1. Bốn công cụ trả lời bốn câu hỏi
+## 1. Four Tools Answering Four Questions
 
-| Công cụ | Câu hỏi chính | Trách nhiệm tiêu biểu |
+| Tool | Core question | Typical responsibilities |
 | --- | --- | --- |
-| **Argo CD** | Cluster đã khớp cấu hình triển khai mong muốn chưa? | Đọc nguồn cấu hình, render manifest, so sánh và sync |
-| **Argo Workflows** | Các bước công việc cần chạy theo thứ tự và phụ thuộc nào? | Điều phối tác vụ trên Kubernetes theo steps hoặc DAG |
-| **Argo Rollouts** | Chuyển từ phiên bản đang ổn định sang phiên bản mới theo chiến lược nào? | Canary, blue/green, pause, analysis và điều khiển tiến trình rollout |
-| **Argo CD Image Updater** | Image nào thỏa chính sách cập nhật và phải ghi lựa chọn đó vào đâu? | Theo dõi image và cập nhật đầu vào triển khai của Application |
+| **Argo CD** | Does the cluster match the desired deployment configuration? | Read config sources, render manifests, compare, and sync |
+| **Argo Workflows** | In what order and dependencies must job steps run? | Orchestrate Kubernetes tasks via steps or DAGs |
+| **Argo Rollouts** | By what strategy should traffic shift from stable to new version? | Canary, blue/green, pauses, analysis, and rollout progression control |
+| **Argo CD Image Updater** | Which image satisfies update policies and where should that choice be written? | Watch images and update Application deployment inputs |
 
-Bốn động từ dễ nhớ là **đối soát — thực thi — chuyển phiên bản — cập nhật tham chiếu image**. Chúng mô tả vai trò chủ đạo; một công cụ có thể gọi công cụ khác khi được cấu hình, nhưng điều đó không làm các vai trò tự động nhập thành một.
+Four easy-to-remember verbs are **reconcile — execute — shift versions — update image references**. They describe primary roles; one tool may invoke another when configured, but that does not merge their roles automatically.
 
-Ví dụ, đội phát triển muốn phát hành `catalog-api:1.4.2`. Các câu hỏi cần giải quyết gồm: ai chạy kiểm thử và build; ai ghi nhận image được chọn; ai đưa manifest tới cluster; ai quyết định mở dần traffic cho phiên bản mới. Có thể dùng các công cụ khác nhau cho từng bước và không bắt buộc phải cài đủ cả bốn.
+For instance, a development team wants to release `catalog-api:1.4.2`. Questions to settle include: who runs tests and builds; who records the chosen image; who delivers manifests to the cluster; and who decides how to gradually open traffic to the new version. Different tools can handle individual steps, and installing all four is not mandatory.
 
-## 2. Argo CD: quản lý trạng thái triển khai theo GitOps
+## 2. Argo CD: Managing Deployment State via GitOps
 
-Argo CD là công cụ continuous delivery theo khai báo cho Kubernetes. Một `Application` xác định nguồn cấu hình, revision, đích triển khai và chính sách. Argo CD so sánh manifest mong muốn với tài nguyên live, báo khác biệt và hỗ trợ đồng bộ thủ công hoặc tự động. [Tổng quan Argo CD](https://argo-cd.readthedocs.io/en/stable/).
+Argo CD is a declarative continuous delivery tool for Kubernetes. An `Application` specifies configuration source, revision, deployment target, and policy. Argo CD compares desired manifests against live resources, reports differences, and supports manual or automated sync. [Argo CD Overview](https://argo-cd.readthedocs.io/en/stable/).
 
-Ví dụ minh họa Application:
+Illustrative Application example:
 
 ```yaml
 apiVersion: argoproj.io/v1alpha1
@@ -43,41 +43,41 @@ spec:
   syncPolicy: {}
 ```
 
-Đây là cấu hình mẫu: repository cần thay bằng nguồn thật; Argo CD, CRD, quyền truy cập và namespace đích phải được chuẩn bị. Application này chưa bật automated sync.
+This is a sample configuration: replace the repository with a real source; Argo CD, CRDs, access permissions, and the target namespace must be prepared. This Application does not enable automated sync yet.
 
-Nếu thư mục nguồn sinh ra Deployment thì Argo CD quản lý Deployment đó. Nếu thư mục sinh ra `Rollout`, Argo CD có thể phân phối `Rollout`; controller Argo Rollouts sẽ xử lý chiến lược của nó. Application là đơn vị nối nguồn với đích, không phải tên gọi khác của Pod hay pipeline build.
+If the source directory produces a Deployment, Argo CD manages that Deployment. If it produces a `Rollout`, Argo CD can deliver the `Rollout`, and the Argo Rollouts controller handles its rollout strategy. Application is the unit linking source to target, not another name for a Pod or a build pipeline.
 
-Argo CD cần được biết cấu hình mong muốn. Source code mới hoặc image mới xuất hiện trong registry không tự có nghĩa Application phải đổi phiên bản. Ví dụ, Git vẫn yêu cầu image `1.4.1` thì một Application theo nguồn đó vẫn có thể `Synced` dù registry đã có `1.4.2`.
+Argo CD needs to be informed of the desired configuration. New source code or a new image appearing in a registry does not automatically mean the Application changes versions. For example, if Git still requests image `1.4.1`, an Application tracking that source can still be `Synced` even though `1.4.2` exists in the registry.
 
-Sync status cũng cần được đọc cùng health status: cấu hình khớp chưa chứng minh mọi hành vi nghiệp vụ đều đúng. [Các khái niệm sync và health](https://argo-cd.readthedocs.io/en/stable/core_concepts/).
+Sync status must also be read alongside health status: matching configuration does not prove all business behavior is working. [Sync and Health Concepts](https://argo-cd.readthedocs.io/en/stable/core_concepts/).
 
-## 3. Argo Workflows: chạy chuỗi công việc trên Kubernetes
+## 3. Argo Workflows: Running Job Sequences on Kubernetes
 
-Argo Workflows là workflow engine cho tác vụ chạy trên Kubernetes. Workflow có thể được mô tả bằng các bước tuần tự hoặc DAG, trong đó các node biểu diễn công việc và quan hệ phụ thuộc. Nó được dùng cho pipeline dữ liệu, xử lý song song, máy học và cả tác vụ CI. [Giới thiệu Argo Workflows](https://argo-workflows.readthedocs.io/en/latest/).
+Argo Workflows is a workflow engine for jobs running on Kubernetes. Workflows can be described as sequential steps or DAGs, where nodes represent tasks and dependencies. It is used for data pipelines, parallel processing, machine learning, and CI tasks. [Argo Workflows Introduction](https://argo-workflows.readthedocs.io/en/latest/).
 
-Ví dụ về đồ thị công việc của một pipeline CI:
+Example task graph for a CI pipeline:
 
 ```mermaid
 flowchart LR
-    C[Lấy mã nguồn] --> T[Chạy unit test]
-    C --> S[Kiểm tra mã và dependency]
+    C[Fetch source code] --> T[Run unit tests]
+    C --> S[Check code and dependencies]
     T --> B[Build image]
     S --> B
-    B --> P[Push image lên registry]
-    P --> U[Tạo thay đổi cấu hình triển khai]
+    B --> P[Push image to registry]
+    P --> U[Create deployment config change]
 ```
 
-Workflows điều phối ai chạy trước, ai có thể chạy song song và điều kiện để bước sau được chạy. Nội dung cụ thể của từng bước vẫn phải được định nghĩa: image công cụ, command, input/output, tài khoản, quyền và nơi lưu artifact nếu cần.
+Workflows orchestrates what runs first, what can run in parallel, and conditions for subsequent steps to proceed. Exact contents of each step must still be defined: tool image, command, inputs/outputs, service account, permissions, and artifact storage if needed.
 
-Những tên tài nguyên thường gặp:
+Common resource names:
 
-| Tài nguyên | Ý nghĩa |
+| Resource | Meaning |
 | --- | --- |
-| `Workflow` | Một lần thực thi workflow với trạng thái của lần chạy |
-| `WorkflowTemplate` | Định nghĩa có thể tái sử dụng |
-| `CronWorkflow` | Khai báo workflow cần chạy theo lịch |
+| `Workflow` | A single workflow execution with run status |
+| `WorkflowTemplate` | Reusable workflow definition |
+| `CronWorkflow` | Workflow declaration scheduled periodically |
 
-Có thể hình dung một lần chạy như sau:
+A run can be pictured as:
 
 ```text
 Workflow/catalog-ci-abc123
@@ -87,23 +87,23 @@ Workflow/catalog-ci-abc123
   └─ publish: Succeeded
 ```
 
-Đó là kết quả của một đợt thực thi. Nếu vài giờ sau ai đó sửa image Deployment trực tiếp trên cluster, workflow đã kết thúc không tự trở thành vòng đối soát GitOps để sửa drift.
+That represents the outcome of one execution run. If hours later someone edits the Deployment image directly on the cluster, a finished workflow does not become a GitOps reconciliation loop to fix drift.
 
-Workflows có thể chạy lệnh gọi API hoặc thao tác tài nguyên nếu bạn viết bước làm việc đó và cấp quyền. Trong thiết kế GitOps, một cách phối hợp là để workflow xuất bản image và tạo thay đổi Git; Argo CD đảm nhiệm việc đưa cấu hình đã chọn vào cluster. Nếu nhóm đã có hệ thống CI phù hợp, có thể giữ hệ thống đó và chỉ thêm Argo CD.
+Workflows can run API calls or manipulate resources if you write steps for that and grant permissions. In a GitOps design, one pattern is having the workflow publish the image and create a Git change while Argo CD handles delivering the chosen configuration to the cluster. If a team already has a capable CI system, it can keep that system and simply add Argo CD.
 
-## 4. Argo Rollouts: kiểm soát cách phiên bản mới đi vào phục vụ
+## 4. Argo Rollouts: Controlling How a New Version Enters Service
 
-Argo Rollouts là controller và tập CRD bổ sung khả năng progressive delivery như canary, blue/green, phân tích kết quả và điều khiển quá trình chuyển phiên bản. Nó quản lý ReplicaSet từ `Rollout`, với Pod template và chiến lược rollout được khai báo. Có thể tích hợp ingress hoặc service mesh để điều khiển traffic. [Giới thiệu Argo Rollouts](https://argo-rollouts.readthedocs.io/en/stable/).
+Argo Rollouts is a controller and CRD suite adding progressive delivery capabilities such as canary, blue/green, metric analysis, and traffic-shifting progression control. It manages ReplicaSets from a `Rollout` with a declared Pod template and rollout strategy. It can integrate with ingress controllers or service meshes for traffic control. [Argo Rollouts Introduction](https://argo-rollouts.readthedocs.io/en/stable/).
 
-Phân biệt hai việc:
+Distinguish two tasks:
 
-- Argo CD quyết định tài nguyên live có phù hợp với manifest được chọn hay chưa và thực hiện sync.
-- Argo Rollouts thực thi chiến lược chuyển phiên bản của workload sau khi `Rollout` được tạo hoặc cập nhật.
+- Argo CD decides whether live resources align with selected manifests and executes sync.
+- Argo Rollouts executes the workload version-transition strategy after the `Rollout` is created or updated.
 
-Một trích đoạn chiến lược canary có thể như sau:
+A canary strategy snippet might look like:
 
 ```yaml
-# Trích riêng spec.strategy của một Rollout
+# Excerpt of spec.strategy from a Rollout
 strategy:
   canary:
     steps:
@@ -115,176 +115,176 @@ strategy:
       - setWeight: 100
 ```
 
-Các bước mô tả ý định tăng dần trọng số, chờ một phút, sau đó dừng ở một điểm cần được tiếp tục theo quy trình. Đây là trích đoạn, chưa phải manifest Rollout đầy đủ.
+These steps express intent to gradually increase weight, wait one minute, and then pause at a point requiring manual continuation per workflow. This is an excerpt, not a complete Rollout manifest.
 
-Nếu không tích hợp traffic management, trọng số được xấp xỉ thông qua số replica của các phiên bản. Không nên diễn giải `setWeight: 20` thành bảo đảm chính xác 20% mọi request trong mọi cấu hình. Khả năng điều tiết cụ thể phụ thuộc cách định tuyến và số replica. [Chiến lược Canary](https://argo-rollouts.readthedocs.io/en/stable/features/canary/).
+Without traffic management integration, weights are approximated through replica counts across versions. Do not interpret `setWeight: 20` as a guarantee of exactly 20% of requests in every setup. Actual traffic splitting depends on routing configuration and replica counts. [Canary Strategy](https://argo-rollouts.readthedocs.io/en/stable/features/canary/).
 
-### Analysis đánh giá điều gì?
+### What Does Analysis Evaluate?
 
-`AnalysisTemplate` định nghĩa cách đo, tần suất và điều kiện đánh giá; `AnalysisRun` đại diện một lần phân tích. Rollouts có thể dùng kết quả để thúc đẩy hoặc dừng tiến trình theo cấu hình. [Cơ chế Analysis](https://argo-rollouts.readthedocs.io/en/stable/features/analysis/).
+`AnalysisTemplate` defines what to measure, frequency, and evaluation criteria; `AnalysisRun` represents a single analysis execution. Rollouts can use outcomes to promote or abort progression per configuration. [Analysis Mechanism](https://argo-rollouts.readthedocs.io/en/stable/features/analysis/).
 
-Ví dụ về ý định đánh giá, chưa phải cấu hình áp dụng trực tiếp:
-
-```text
-Sau khi mở traffic canary:
-  đo tỷ lệ lỗi của phiên bản mới
-  chờ đủ dữ liệu theo cửa sổ quan sát
-  so sánh với ngưỡng và số lần thất bại cho phép
-  tiếp tục, dừng hoặc abort theo kết quả và chính sách
-```
-
-Các ngưỡng phải gắn với ứng dụng thật. Chỉ thêm controller không tự tạo metrics đúng hay quyết định được bản phát hành nào an toàn.
-
-Argo Rollouts có thể hoạt động độc lập với Argo CD. Trong hệ thống nhiều cluster, controller Rollouts phải hiện diện tại những cluster chạy workload Rollout. [Phạm vi của Argo Rollouts](https://argo-rollouts.readthedocs.io/en/stable/best-practices/).
-
-## 5. Image Updater: tự động chọn và ghi nhận phiên bản image
-
-Argo CD Image Updater theo dõi các image được cấu hình và cập nhật đầu vào image của những ứng dụng do Argo CD quản lý. Nó chọn phiên bản theo chính sách; việc chọn image mới và việc thực sự sync vào cluster là các bước cần được phân biệt. [Tổng quan Image Updater](https://argocd-image-updater.readthedocs.io/en/stable/).
-
-Ví dụ về chính sách ở mức ý tưởng:
+Illustrative evaluation intent, not directly applicable configuration:
 
 ```text
-Ứng dụng được chọn: catalog-dev
-Image được theo dõi: registry.example.com/catalog-api
-Dòng phiên bản cho phép: bản vá trong 1.4.x
-Phương thức ghi nhận: Git write-back
-Đích ghi: nguồn cấu hình mà Application thực sự đọc
+After opening canary traffic:
+  measure error rate of the new version
+  wait for enough data over observation window
+  compare against threshold and allowed failure count
+  continue, pause, or abort based on result and policy
 ```
 
-Giả sử registry có `1.4.1`, `1.4.2` và `2.0.0`. Chính sách chỉ cho phép dòng `1.4.x` có thể chọn `1.4.2` thay vì `2.0.0`. “Mới nhất” có ý nghĩa theo chiến lược và ràng buộc đã chọn, không mặc định là tag có giá trị số lớn nhất hoặc image vừa push sau cùng.
+Thresholds must match real applications. Simply adding a controller does not generate accurate metrics or determine which release is safe.
 
-Các chiến lược có thể xét semantic version, thời điểm build, digest hoặc cách sắp xếp tag. Với tag thay đổi nội dung như `latest`, cần hiểu chiến lược theo digest thay vì giả định tag bất biến. [Update Strategies](https://argocd-image-updater.readthedocs.io/en/stable/basics/update-strategies/).
+Argo Rollouts can operate independently of Argo CD. In multi-cluster setups, the Rollouts controller must exist in whichever clusters run `Rollout` workloads. [Argo Rollouts Scope](https://argo-rollouts.readthedocs.io/en/stable/best-practices/).
 
-### Hai hướng write-back cần phân biệt
+## 5. Image Updater: Automatically Selecting and Recording Image Versions
 
-| Hướng ghi nhận | Nơi thay đổi được lưu | Hệ quả cần hiểu |
+Argo CD Image Updater monitors configured images and updates image inputs for applications managed by Argo CD. It selects versions per policy; selecting a new image and actually syncing to the cluster are distinct steps. [Image Updater Overview](https://argocd-image-updater.readthedocs.io/en/stable/).
+
+Conceptual policy example:
+
+```text
+Target application: catalog-dev
+Tracked image: registry.example.com/catalog-api
+Allowed version line: patches within 1.4.x
+Write-back method: Git write-back
+Write target: configuration source actually read by the Application
+```
+
+Suppose the registry holds `1.4.1`, `1.4.2`, and `2.0.0`. A policy allowing only `1.4.x` can pick `1.4.2` instead of `2.0.0`. "Latest" carries meaning according to the chosen strategy and constraints—not by default the highest numeric tag or most recently pushed image.
+
+Strategies can evaluate semantic versions, build timestamps, digests, or tag sorting. For mutable tags like `latest`, understand digest-based strategies instead of assuming immutable tags. [Update Strategies](https://argocd-image-updater.readthedocs.io/en/stable/basics/update-strategies/).
+
+### Two Write-Back Directions to Distinguish
+
+| Write-back direction | Where changes are stored | Consequences to understand |
 | --- | --- | --- |
-| `git` write-back | Commit vào repository cấu hình theo thiết lập | Có thay đổi được lưu trong Git để Argo CD đọc |
-| `argocd` write-back | Tham số nguồn của Application trong cluster | Không tự trở thành commit; có thể bị cấu hình khai báo khác ghi đè |
+| `git` write-back | Commits to the configuration repository per settings | Changes are persisted in Git for Argo CD to read |
+| `argocd` write-back | Application source parameters in the cluster | Does not become a Git commit; can be overwritten by other declarative configs |
 
-Với hướng `argocd`, việc xóa rồi tạo lại Application hoặc đồng bộ lại Application từ Git có thể làm mất các cập nhật không được lưu trong nguồn đó. Hướng `git` phù hợp với yêu cầu lưu lựa chọn image trong lịch sử cấu hình; cần xác định đúng repository, nhánh và đích ghi. [Các phương thức write-back](https://argocd-image-updater.readthedocs.io/en/stable/basics/update-methods/).
+With `argocd` write-back, deleting and recreating the Application or re-syncing it from Git can wipe out updates not stored in that source. `git` write-back fits requirements to keep image selections in configuration history; specify the exact repository, branch, and write target. [Write-Back Methods](https://argocd-image-updater.readthedocs.io/en/stable/basics/update-methods/).
 
-Tài liệu hiện hành dùng custom resource `ImageUpdater` để chọn Application và cấu hình cập nhật. Khi đọc ví dụ cũ dựa trên annotation, cần đối chiếu với phiên bản và schema đang triển khai. [Cấu hình Application cho Image Updater](https://argocd-image-updater.readthedocs.io/en/stable/configuration/applications/).
+Current documentation uses the `ImageUpdater` custom resource to target Applications and configure updates. When reading older annotation-based examples, cross-check against your deployed version and schema. [Configuring Applications for Image Updater](https://argocd-image-updater.readthedocs.io/en/stable/configuration/applications/).
 
-Image Updater không build hoặc kiểm thử image. Image được phát hiện trong registry cũng chưa mặc nhiên được phép lên production: nhóm cần xác định ràng buộc chọn phiên bản và điểm duyệt thay đổi.
+Image Updater does not build or test images. An image discovered in a registry is also not automatically cleared for production: teams must define version selection constraints and change approval points.
 
-## 6. So sánh theo đầu vào, đầu ra và vòng đời
+## 6. Comparing Inputs, Outputs, and Lifecycles
 
-| Tiêu chí | Argo CD | Argo Workflows | Argo Rollouts | Image Updater |
+| Criterion | Argo CD | Argo Workflows | Argo Rollouts | Image Updater |
 | --- | --- | --- | --- | --- |
-| Đầu vào chính | Nguồn manifest, revision, đích và policy | Định nghĩa công việc, tham số, artifact | Pod template, chiến lược rollout và tín hiệu phân tích | Application/image được chọn, registry, policy và write-back |
-| Đầu ra tiêu biểu | Tài nguyên được sync và trạng thái Application | Lần chạy, kết quả bước, artifact | Tiến trình chuyển phiên bản và trạng thái Rollout | Tham chiếu image hoặc tham số được cập nhật |
-| Tài nguyên nhận diện | `Application`, `ApplicationSet` | `Workflow`, `WorkflowTemplate`, `CronWorkflow` | `Rollout`, `AnalysisTemplate`, `AnalysisRun` | `ImageUpdater` theo tài liệu hiện hành |
-| Nhịp hoạt động | Đối soát trạng thái triển khai liên tục | Mỗi lần thực thi có tiến trình và kết quả | Đối soát workload, điều khiển đợt rollout | Kiểm tra image và ghi nhận cập nhật theo cấu hình |
-| Có tự build image không? | Cần công cụ build riêng | Có thể điều phối bước build do bạn định nghĩa | Cần công cụ build riêng | Cần image được xuất bản sẵn |
-| Có cần Argo CD không? | Chính nó là lớp CD | Có thể hoạt động độc lập | Có thể hoạt động độc lập | Thiết kế để cập nhật ứng dụng do Argo CD quản lý |
+| Primary inputs | Manifest source, revision, target, and policy | Task definitions, parameters, artifacts | Pod template, rollout strategy, analysis signals | Selected Applications/images, registry, policy, write-back |
+| Typical outputs | Synced resources and Application status | Run execution, step outcomes, artifacts | Version transition progress and Rollout status | Updated image references or parameters |
+| Identifying resources | `Application`, `ApplicationSet` | `Workflow`, `WorkflowTemplate`, `CronWorkflow` | `Rollout`, `AnalysisTemplate`, `AnalysisRun` | `ImageUpdater` per current documentation |
+| Operational cadence | Continuous deployment state reconciliation | Per-execution lifecycle and outcome | Workload reconciliation, rollout orchestration | Periodic image checks and configured write-backs |
+| Builds images itself? | Requires separate build tool | Can orchestrate user-defined build steps | Requires separate build tool | Requires pre-published images |
+| Requires Argo CD? | It is the CD layer itself | Can operate standalone | Can operate standalone | Designed to update Argo CD-managed apps |
 
-Cùng dùng YAML và cùng chạy trên Kubernetes không có nghĩa chúng dùng chung một controller hoặc chung mọi quyền. Khi cài đặt, cần phân biệt các API/CRD, service account và cấu hình của từng thành phần.
+Sharing YAML and running on Kubernetes does not mean they share one controller or identical permissions. During installation, separate each component's APIs/CRDs, service accounts, and configurations.
 
-## 7. Cách phối hợp trong một luồng phân phối
+## 7. Collaborating Within a Delivery Pipeline
 
-Có hai cách thường gặp để tạo thay đổi image trong Git:
+There are two common ways to generate image updates in Git:
 
-1. CI tạo thay đổi cấu hình ngay sau khi build và kiểm tra thành công.
-2. Image Updater theo dõi registry, chọn image hợp lệ rồi ghi thay đổi theo policy.
+1. CI creates the configuration change right after build and tests succeed.
+2. Image Updater monitors the registry, selects qualifying images, and writes changes per policy.
 
-Nhóm cần xác định rõ bên sở hữu mỗi field. Nếu CI và Image Updater cùng sửa cùng một giá trị theo hai chính sách khác nhau, kết quả có thể xung đột hoặc liên tục đổi qua lại.
+Teams must define who owns each field. If both CI and Image Updater modify the same value under different policies, results may conflict or flip back and forth.
 
 ```mermaid
 flowchart LR
-    SRC[Git mã nguồn] --> CI[CI: Workflows hoặc hệ thống khác]
-    CI --> REG[Registry có image mới]
-    CI -->|Phương án CI cập nhật| GIT[Git cấu hình triển khai]
+    SRC[Source Git] --> CI[CI: Workflows or another system]
+    CI --> REG[Registry with new image]
+    CI -->|CI update option| GIT[Deployment config Git]
     REG --> IU[Image Updater]
-    IU -->|Phương án Git write-back| GIT
+    IU -->|Git write-back option| GIT
     GIT --> CD[Argo CD Application]
-    CD --> RO[Tài nguyên Rollout trong cluster]
-    RO --> RC[Controller Argo Rollouts]
-    RC --> POD[ReplicaSet và Pod]
-    RC --> ROUTE[Điều khiển traffic khi có tích hợp]
-    METRIC[Metrics và hệ thống phân tích] --> RC
+    CD --> RO[Rollout resource in cluster]
+    RO --> RC[Argo Rollouts controller]
+    RC --> POD[ReplicaSet and Pods]
+    RC --> ROUTE[Traffic control when integrated]
+    METRIC[Metrics and analysis system] --> RC
 ```
 
-Hai mũi tên cập nhật Git biểu diễn lựa chọn thiết kế, không yêu cầu phải bật cả hai. Với workload dùng Deployment thông thường, phần sau Argo CD được xử lý bằng controller Deployment của Kubernetes; không cần thêm Rollouts chỉ để có GitOps.
+The two arrows updating Git represent design choices, not a requirement to enable both. For workloads using standard Deployments, everything after Argo CD is handled by Kubernetes's Deployment controller; Rollouts is unnecessary merely to practice GitOps.
 
-Nếu Image Updater ghi vào nhánh chưa được Application theo dõi, thay đổi chưa trở thành trạng thái đích của Application đó. Nếu Application dùng manual sync, commit image mới có thể tạo `OutOfSync` và chờ sync. Những điểm này cần được tính vào quy trình phát hành.
+If Image Updater writes to a branch not tracked by the Application, the change does not become that Application's target state. If the Application uses manual sync, a new image commit creates `OutOfSync` and waits for sync. Factor these into release processes.
 
-## 8. Ví dụ phát hành `catalog-api:1.4.2`
+## 8. Release Example: `catalog-api:1.4.2`
 
-Giả sử production đang chạy ổn định `1.4.1`, Application lấy cấu hình từ Git, còn workload được khai báo bằng `Rollout`.
+Suppose production stably runs `1.4.1`, the Application pulls config from Git, and the workload is declared as a `Rollout`.
 
-1. Nhà phát triển merge mã nguồn mới.
-2. Workflows hoặc CI hiện có chạy kiểm thử, build và xuất bản `1.4.2`.
-3. CI hoặc Image Updater tạo thay đổi lựa chọn image theo trách nhiệm đã thống nhất.
-4. Thay đổi cấu hình được duyệt theo quy trình của môi trường rồi đi vào revision Argo CD theo dõi.
-5. Argo CD render manifest, thấy Pod template của Rollout thay đổi và thực hiện sync theo policy.
-6. Argo Rollouts tạo ReplicaSet mới, đi qua các bước canary và sử dụng phân tích nếu được khai báo.
-7. Nhóm quan sát cả trạng thái Argo CD, Rollout và tín hiệu dịch vụ để quyết định kết quả phát hành.
+1. Developer merges new source code.
+2. Workflows or existing CI runs tests, builds, and publishes `1.4.2`.
+3. CI or Image Updater creates the image selection change per agreed ownership.
+4. Configuration change is approved per environment process and enters the revision tracked by Argo CD.
+5. Argo CD renders manifests, sees the Rollout's Pod template changed, and syncs per policy.
+6. Argo Rollouts creates a new ReplicaSet, walks through canary steps, and runs analysis if configured.
+7. The team monitors Argo CD state, Rollout state, and service signals to judge release outcome.
 
-Những mốc sau là các kết quả khác nhau:
+These milestones are distinct outcomes:
 
 ```text
-Workflow succeeded     → Các bước được định nghĩa của lần chạy đã thành công
-Image update recorded  → Lựa chọn image đã được ghi ở nơi cấu hình
-Application synced     → Tài nguyên được so sánh đã khớp trạng thái đích
-Rollout completed      → Tiến trình rollout đã hoàn tất theo chiến lược
-Dịch vụ đạt mục tiêu   → Các tín hiệu nghiệp vụ/vận hành đáp ứng yêu cầu
+Workflow succeeded     → Defined steps of the run succeeded
+Image update recorded  → Image selection recorded in config location
+Application synced     → Compared resources match target state
+Rollout completed      → Rollout progression finished per strategy
+Service meets targets  → Business/operational signals meet requirements
 ```
 
-Một mốc không chứng minh toàn bộ các mốc sau. Ví dụ, pipeline thành công không chứng minh rollout đã hoàn tất; Application `Synced` không có nghĩa canary đã được promote hoặc hệ thống không có lỗi nghiệp vụ.
+One milestone does not prove all subsequent milestones. For instance, a successful pipeline does not prove the rollout completed; an `Application` being `Synced` does not mean the canary was promoted or the system is free of business bugs.
 
-## 9. Rollback có nghĩa khác nhau ở từng tầng
+## 9. Rollback Means Different Things at Different Layers
 
-| Tình huống | Hành động cần suy nghĩ | Công cụ liên quan |
+| Situation | Action to consider | Related tools |
 | --- | --- | --- |
-| Pipeline build hoặc test thất bại | Điều tra bước lỗi, sửa hoặc chạy lại theo thiết kế | Workflows/CI |
-| Git đang chọn sai image | Hoàn tác hoặc cập nhật cấu hình được quản lý | Git và Argo CD |
-| Canary cho thấy tín hiệu xấu | Dừng/abort tiến trình và bảo vệ phiên bản ổn định theo policy | Rollouts |
-| Image Updater liên tục chọn lại bản lỗi | Điều chỉnh ràng buộc hoặc cơ chế chọn image | Image Updater và quy trình cấu hình |
+| Build or test pipeline failed | Investigate failed step, fix or rerun per design | Workflows/CI |
+| Git currently selects the wrong image | Revert or update managed configuration | Git and Argo CD |
+| Canary shows bad signals | Pause/abort progression and protect stable version per policy | Rollouts |
+| Image Updater keeps re-selecting faulty version | Adjust constraints or image selection rules | Image Updater and config workflow |
 
-Rollback cấu hình Git và abort một rollout không phải cùng thao tác. Rollouts không tự ghi lại lựa chọn image trong Git; nó điều khiển trạng thái rollout trong cluster. Cần cập nhật nguồn mong muốn theo quyết định khôi phục để hệ thống lưu đúng ý định phát hành. [FAQ về tích hợp Argo Rollouts và Argo CD](https://argo-rollouts.readthedocs.io/en/stable/FAQ/).
+Rolling back Git configuration and aborting a rollout are not the same operation. Rollouts does not rewrite image choices in Git; it controls rollout state inside the cluster. Update the desired source with the recovery decision so the system reflects true release intent. [FAQ on Argo Rollouts and Argo CD Integration](https://argo-rollouts.readthedocs.io/en/stable/FAQ/).
 
-Argo CD cũng có thao tác rollback theo lịch sử ứng dụng, với giới hạn khi automated sync đang bật. Khi dùng trong sự cố, phải phối hợp chính sách sync và nguồn cấu hình. [Automated Sync Policy](https://argo-cd.readthedocs.io/en/stable/user-guide/auto_sync/).
+Argo CD also has a rollback operation based on app history, with limitations when automated sync is enabled. When used in incidents, coordinate sync policy and configuration source. [Automated Sync Policy](https://argo-cd.readthedocs.io/en/stable/user-guide/auto_sync/).
 
-Khôi phục image hoặc traffic không tự đảo ngược dữ liệu đã ghi hay database migration. Nếu phiên bản cũ không tương thích với schema mới, vấn đề cần được giải quyết ở thiết kế ứng dụng và quy trình dữ liệu.
+Reverting an image or traffic does not automatically undo written data or database migrations. If the old version is incompatible with the new schema, resolve it through application design and data procedures.
 
-## 10. Chọn công cụ theo nhu cầu thực tế
+## 10. Choosing Tools Based on Real Needs
 
-| Nhu cầu | Điểm bắt đầu phù hợp |
+| Need | Suitable starting point |
 | --- | --- |
-| Review cấu hình trong Git, hiển thị drift và triển khai vào cluster | Argo CD |
-| Chạy nhiều tác vụ container có phụ thuộc hoặc xử lý song song | Argo Workflows |
-| Phát hành từng phần với pause và đánh giá tín hiệu trước khi mở rộng | Argo Rollouts |
-| Tự chọn image đủ điều kiện và cập nhật đầu vào Application | Image Updater |
-| Đã có CI ổn định, chỉ cần GitOps CD | Có thể thêm Argo CD và giữ CI hiện có |
-| Chỉ cần rolling update cơ bản của Deployment | Có thể dùng Argo CD cùng Deployment, rồi đánh giá nhu cầu Rollouts sau |
+| Review config in Git, surface drift, and deploy to clusters | Argo CD |
+| Run multiple container tasks with dependencies or parallelism | Argo Workflows |
+| Gradual release with pauses and signal evaluation before expanding | Argo Rollouts |
+| Automatically pick qualifying images and update Application inputs | Image Updater |
+| Already have stable CI, just need GitOps CD | Add Argo CD and keep existing CI |
+| Only need basic Deployment rolling updates | Use Argo CD with Deployment, evaluate Rollouts later |
 
-Bắt đầu từ trách nhiệm còn thiếu. Cài thêm công cụ đồng nghĩa thêm controller, quyền, cấu hình và tín hiệu cần vận hành. Một hệ thống nhỏ vẫn có thể dùng GitOps đầy đủ mà không cần một workflow engine hoặc progressive delivery cho mọi workload.
+Start with the missing responsibility. Installing extra tools adds controllers, permissions, configurations, and operational signals to maintain. A small system can practice full GitOps without needing a workflow engine or progressive delivery for every workload.
 
-## 11. Xác định tầng cần điều tra khi có sự cố
+## 11. Identifying Which Layer to Investigate During Issues
 
-| Triệu chứng | Câu hỏi nên đặt trước |
+| Symptom | Question to ask first |
 | --- | --- |
-| Không có image mới trong registry | Workflow/CI đã chạy và publish thành công chưa? |
-| Registry có image nhưng cấu hình vẫn cũ | CI hoặc Image Updater có trách nhiệm cập nhật không, image có qua bộ lọc không? |
-| Git đã đổi nhưng Application không có thay đổi mong muốn | Có đúng repository, revision, path và tham số không? |
-| Manifest đã đổi nhưng chưa được áp dụng | Sync policy, điều kiện cho phép sync và kết quả operation là gì? |
-| Application đã sync nhưng canary đứng ở một bước | Rollout có pause, analysis chưa đạt hoặc lỗi điều khiển nào không? |
-| Lệnh abort giữ traffic ổn định nhưng Git vẫn ghi image lỗi | Quyết định khôi phục đã được ghi vào nguồn quản lý chưa? |
+| No new image in registry | Did Workflow/CI run and publish successfully? |
+| Registry has image, yet config stays old | Is CI or Image Updater responsible for updating, and did the image pass filters? |
+| Git changed, yet Application has no desired diff | Are repository, revision, path, and parameters accurate? |
+| Manifest changed, yet not applied | What are sync policy, sync conditions, and operation results? |
+| Application synced, yet canary stalls at a step | Is Rollout paused, analysis failing, or experiencing controller errors? |
+| Abort keeps stable traffic, yet Git still lists bad image | Has the recovery decision been written to the managed source? |
 
-Ngoài trạng thái công cụ, cần kiểm tra sự kiện và logs Kubernetes. Pod không tải được image hoặc không sẵn sàng có thể làm rollout dừng, dù bản thân bước cập nhật Git đã thành công.
+Beyond tool statuses, inspect Kubernetes events and logs. Pods failing to pull images or pass readiness can stall a rollout even if the Git update succeeded.
 
-## 12. Bài tập phân vai
+## 12. Role-Assignment Exercise
 
-Với mỗi yêu cầu sau, hãy chọn thành phần chịu trách nhiệm chính:
+For each requirement below, pick the primary responsible component:
 
-1. Thực hiện ba bài kiểm thử song song rồi build nếu tất cả thành công.
-2. Phát hiện Deployment live có image khác manifest được chấp thuận.
-3. Chọn bản vá mới trong dòng `1.4.x` và lưu lựa chọn vào Git.
-4. Mở dần traffic cho phiên bản mới, dừng khi phân tích thất bại.
-5. Đưa manifest Rollout đã thay đổi từ Git vào cluster.
-6. Quyết định một phiên bản có được phép vào production sau review hay không.
+1. Run three test suites in parallel, then build if all succeed.
+2. Detect that a live Deployment has a different image from the approved manifest.
+3. Select a new patch in the `1.4.x` line and save the choice to Git.
+4. Gradually shift traffic to the new version, stopping if analysis fails.
+5. Deliver updated Rollout manifests from Git into the cluster.
+6. Decide whether a version is allowed into production after review.
 
-Gợi ý: Workflows xử lý đồ thị công việc; Argo CD phát hiện khác biệt và phân phối manifest; Image Updater thực hiện chọn và ghi nhận image; Rollouts điều khiển tiến trình phát hành. Quyền chấp thuận production thuộc quy trình và chính sách của nhóm, được thực thi qua các điểm kiểm soát thích hợp.
+Hints: Workflows handles task graphs; Argo CD detects differences and delivers manifests; Image Updater selects and records images; Rollouts controls release progression. Production approval belongs to team processes and policies enforced through appropriate control gates.
 
-Khi thiết kế một luồng triển khai, hãy ghi rõ **ai chạy công việc, ai chọn image, ai quản lý trạng thái khai báo và ai điều khiển chuyển phiên bản**. Sự phân vai này giúp dùng Argo CD đúng mục đích và phối hợp các công cụ còn lại khi nhu cầu xuất hiện.
+When designing a deployment flow, explicitly document **who runs jobs, who selects images, who manages declarative state, and who controls version transitions**. This division of labor ensures Argo CD is used for its intended purpose and integrates smoothly with the remaining tools when needs arise.

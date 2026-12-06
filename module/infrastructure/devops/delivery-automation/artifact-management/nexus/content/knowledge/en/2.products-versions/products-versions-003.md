@@ -1,141 +1,141 @@
-# Đối chiếu Community Edition, Pro và Pro+ theo nhu cầu
+# Comparing Community Edition, Pro, and Pro+ by Need
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Sau bài học này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích giá trị chung của Sonatype Nexus Repository trong chuỗi build/phát hành và phân biệt **Community Edition (CE)**, **Pro** và **Pro+**.
-- Đọc bảng tính năng theo đúng nhu cầu: sức chứa, tính sẵn sàng, xác thực, lưu trữ, sao lưu/khôi phục, chính sách tiếp nhận dependency và chi phí vận hành.
-- Dùng dữ liệu thực tế về component, request, yêu cầu SLA/RPO/RTO và rủi ro chuỗi cung ứng để đề xuất phiên bản phù hợp.
-- Lập kế hoạch thử nghiệm, nâng cấp và nghiệm thu khi đưa Nexus Repository vào CI/CD.
+- Explain the core value of Sonatype Nexus Repository in the build/release chain and distinguish **Community Edition (CE)**, **Pro**, and **Pro+**.
+- Read the feature matrix according to real requirements: capacity, availability, authentication, storage, backup/restore, dependency intake policies, and operational costs.
+- Use actual metrics on components, requests, SLA/RPO/RTO requirements, and supply chain risk to recommend the right edition.
+- Plan testing, upgrades, and acceptance criteria when adopting Nexus Repository in CI/CD.
 
-> **Mốc tham chiếu: 30/11/2026.** Sonatype giới thiệu **Pro+** từ dòng Nexus Repository **3.97.0** (10/2026). Hãng cũng đã có **Enterprise** từ dòng 3.98.0; bài này tập trung ba phiên bản CE, Pro, Pro+ theo đề bài. Tên gói, quyền sử dụng và tính năng có thể thay đổi theo phiên bản/phương thức triển khai; hãy đối chiếu tài liệu chính thức và hợp đồng trước khi mua hoặc nâng cấp.
+> **Reference date: November 30, 2026.** Sonatype introduced **Pro+** starting with the Nexus Repository **3.97.0** line (October 2026). The vendor has also introduced **Enterprise** starting with 3.98.0; this lesson focuses on the three editions CE, Pro, and Pro+ as scoped. Tier names, entitlements, and features can change by version/deployment model; verify official documentation and contracts before purchasing or upgrading.
 
-## 1. Tại sao cần phân biệt các phiên bản?
+## 1. Why Distinguish the Editions?
 
-Nexus Repository là điểm quản lý tập trung các gói và bản build mà nhóm phát triển dùng hằng ngày: thư viện Maven, npm, PyPI, NuGet, container image Docker/OCI, Helm chart và nhiều định dạng khác. Trong chuỗi delivery automation, nó giúp CI/CD lấy dependency qua một địa chỉ được kiểm soát, lưu artifact nội bộ và tái sử dụng các bản đã phát hành.
+Nexus Repository is the central hub for packages and builds that development teams rely on daily: Maven, npm, PyPI, NuGet libraries, Docker/OCI container images, Helm charts, and many other formats. In delivery automation pipelines, it enables CI/CD to resolve dependencies from a controlled endpoint, store internal artifacts, and reuse released versions.
 
-Ba khái niệm repository cần nắm trước khi so sánh phiên bản:
+Three repository concepts to understand before comparing editions:
 
-| Kiểu repository | Vai trò | Ví dụ sử dụng |
+| Repository Type | Role | Usage Examples |
 |---|---|---|
-| **Hosted** | Lưu nội dung do tổ chức publish | JAR phiên bản nội bộ, npm package riêng, image ứng dụng |
-| **Proxy** | Làm điểm truy cập/cache tới kho bên ngoài | Maven Central, npm registry, Docker Hub |
-| **Group** | Cung cấp một URL đọc chung, kết hợp nhiều hosted/proxy phù hợp định dạng | Maven group cho developer và CI, npm group cho toàn bộ dự án |
+| **Hosted** | Stores content published by the organization | Internal release JARs, private npm packages, application images |
+| **Proxy** | Serves as an access/cache point for external repositories | Maven Central, npm registry, Docker Hub |
+| **Group** | Provides a single read URL combining multiple format-compatible hosted/proxy repos | Maven group for developers and CI, npm group across all projects |
 
-**CE, Pro và Pro+ đều giải quyết bài toán artifact repository cốt lõi.** Bản quyền cao hơn thường được lựa chọn vì yêu cầu *vận hành ổn định, quản trị doanh nghiệp hoặc kiểm soát dependency ngay lúc đi vào tổ chức*, chứ không phải chỉ vì muốn dùng Maven/npm/Docker.
+**CE, Pro, and Pro+ all solve the core artifact repository problem.** Higher tiers are typically chosen for *operational stability, enterprise governance, or dependency control right at organizational ingress*—not simply to use Maven, npm, or Docker.
 
-Chẳng hạn, một nhóm năm người có thể triển khai CE, tạo Maven hosted/proxy/group, cấu hình Jenkins và phân quyền upload. Một tổ chức nhiều nhóm với yêu cầu downtime rất thấp, đăng nhập qua IdP doanh nghiệp và khôi phục sau sự cố sẽ xem xét Pro. Nếu quy trình còn buộc tự động chặn gói độc hại, gói có giấy phép không được phép hoặc dependency rủi ro trước khi build tiêu thụ, Pro+ là lựa chọn cần đánh giá.
+For example, a five-person team can deploy CE, set up Maven hosted/proxy/group repositories, configure Jenkins, and enforce upload permissions. A multi-team organization needing very low downtime, enterprise IdP login, and disaster recovery will evaluate Pro. If workflows must also automatically block malicious packages, unauthorized licenses, or risky dependencies before builds consume them, Pro+ is the option to evaluate.
 
-## 2. Bảng so sánh để ra quyết định
+## 2. Comparison Table for Decision Making
 
-Các mức dưới đây tổng hợp từ [Nexus Repository Editions and Feature Availability](https://help.sonatype.com/en/nexus-repository-tiers-and-feature-availability.html), [Nexus Repository Feature Matrix](https://help.sonatype.com/en/nexus-repository-feature-matrix.html) và [Community Edition Onboarding](https://help.sonatype.com/en/ce-onboarding.html) của Sonatype.
+The tiers below are summarized from Sonatype's [Nexus Repository Editions and Feature Availability](https://help.sonatype.com/en/nexus-repository-tiers-and-feature-availability.html), [Nexus Repository Feature Matrix](https://help.sonatype.com/en/nexus-repository-feature-matrix.html), and [Community Edition Onboarding](https://help.sonatype.com/en/ce-onboarding.html).
 
-| Tiêu chí | Community Edition | Pro | Pro+ |
+| Criterion | Community Edition | Pro | Pro+ |
 |---|---|---|---|
-| **Đối tượng phù hợp** | Cá nhân, nhóm nhỏ, repository chưa phải dịch vụ tối quan trọng | Nhiều nhóm, CI/CD production, cần khả năng phục hồi và hỗ trợ chính thức | Tổ chức cần cả năng lực Pro **và** kiểm soát rủi ro dependency khi tiếp nhận |
-| **Giấy phép/chi phí** | Miễn phí; tổ chức tự vận hành | Có phí, theo gói/hợp đồng và mức sử dụng | Có phí; bổ sung quyền Repository Firewall |
-| **Cách triển khai** | Self-hosted | Self-hosted; có dịch vụ cloud do Sonatype quản lý | Self-hosted; có dịch vụ cloud do Sonatype quản lý |
-| **Giới hạn CE công bố** | Tối đa **40.000 components** và **100.000 requests/ngày** | Không áp ngưỡng miễn phí CE; xem định mức thương mại trong hợp đồng | Tương tự Pro; xem định mức thương mại trong hợp đồng |
-| **Maven/npm/Docker và các định dạng phổ biến** | Có, tùy yêu cầu kỹ thuật của từng format | Có | Có |
-| **Hosted/proxy/group, REST API, quyền truy cập cơ bản** | Có | Có | Có |
-| **PostgreSQL ngoài, LDAP, backup/restore cơ bản** | Có | Có | Có |
-| **High Availability/cluster và lựa chọn triển khai resilient** | Không có theo danh mục tính năng CE | Có | Có |
-| **SSO doanh nghiệp qua SAML/OIDC** | Không có theo bảng edition | Có | Có |
-| **Replication phục vụ DR, khôi phục component bị xóa nhầm** | Không có tính năng nâng cao này | Có | Có |
-| **Component tagging, staging/build promotion** | Không có theo feature matrix | Có | Có |
-| **Tự động chặn/cách ly malware khi tải dependency** | Không có Repository Firewall tích hợp | Có thể kết hợp khi mua quyền Firewall riêng | **Bao gồm quyền Repository Firewall** |
-| **Policy gate theo CVSS, risk, tuổi gói; kiểm soát giấy phép** | Không tích hợp | Cần quyền Firewall bổ sung | Có qua Firewall, cần cấu hình chính sách |
-| **Kiểm soát dependency do AI agent/MCP sử dụng** | Không tích hợp | Cần giải pháp/quyền phù hợp | Có trong phạm vi Firewall và định dạng được hỗ trợ |
-| **Kênh hỗ trợ thương mại của hãng** | Chủ yếu tài liệu/cộng đồng | Có theo gói hợp đồng | Có theo gói hợp đồng |
+| **Best suited for** | Individuals, small teams, non-mission-critical repositories | Multi-team production CI/CD requiring resiliency and official support | Organizations needing both Pro capabilities **and** dependency risk control at intake |
+| **License/cost** | Free; self-operated by the organization | Paid, by commercial tier/contract and usage | Paid; adds Repository Firewall entitlement |
+| **Deployment** | Self-hosted | Self-hosted; Sonatype-managed cloud service available | Self-hosted; Sonatype-managed cloud service available |
+| **Published CE limits** | Up to **40,000 components** and **100,000 requests/day** | No CE free-tier cap; check commercial quotas in contract | Same as Pro; check commercial quotas in contract |
+| **Maven/npm/Docker and common formats** | Yes, subject to format technical requirements | Yes | Yes |
+| **Hosted/proxy/group, REST API, basic permissions** | Yes | Yes | Yes |
+| **External PostgreSQL, LDAP, basic backup/restore** | Yes | Yes | Yes |
+| **High Availability/clustering and resilient deployment options** | Not included in CE feature list | Yes | Yes |
+| **Enterprise SSO via SAML/OIDC** | Not included in edition table | Yes | Yes |
+| **Replication for DR, recovery of accidentally deleted components** | Advanced features not included | Yes | Yes |
+| **Component tagging, staging/build promotion** | Not included per feature matrix | Yes | Yes |
+| **Automated blocking/quarantine of malware on dependency download** | No built-in Repository Firewall | Can be combined by purchasing separate Firewall entitlement | **Includes Repository Firewall entitlement** |
+| **Policy gates by CVSS, risk, package age; license control** | Not built-in | Requires additional Firewall entitlement | Available via Firewall; requires policy configuration |
+| **Control of dependencies used by AI agents/MCP** | Not built-in | Requires appropriate solution/entitlement | Available within supported Firewall scope and formats |
+| **Vendor commercial support channels** | Primarily docs/community | Included per contract tier | Included per contract tier |
 
-**Hai lưu ý dễ nhầm:**
+**Two common misconceptions:**
 
-1. **Có format không đồng nghĩa có bảo vệ supply chain.** Ví dụ cả ba phiên bản có thể phục vụ npm; khả năng chặn một bản npm chứa malware trước khi tải về là một yêu cầu khác, cần Repository Firewall và cấu hình đúng.
-2. **Lưu trữ cloud cần kiểm tra riêng.** Bảng feature chi tiết của Sonatype đánh dấu **AWS S3 Blob Stores** có trong CE, nhưng trang so sánh edition gộp cloud blob storage (S3/Azure/GCS) vào nhóm Pro trở lên. Hai trang không hoàn toàn đồng nhất ở điểm này. Với yêu cầu bắt buộc dùng S3 trên CE, cần xác nhận theo phiên bản đang dùng và thử nghiệm thực tế trước khi coi đây là tiêu chí mua; Azure Blob và Google Blob được bảng feature chi tiết đặt ở Pro/Pro+.
+1. **Having format support does not mean having supply chain protection.** For example, all three editions can serve npm; blocking an npm release containing malware before it is downloaded is a separate capability requiring Repository Firewall and proper configuration.
+2. **Cloud storage needs separate verification.** Sonatype's detailed feature matrix marks **AWS S3 Blob Stores** as available in CE, whereas the edition comparison page groups cloud blob storage (S3/Azure/GCS) into Pro and above. The two pages are not completely consistent on this point. If S3 on CE is a hard requirement, verify it for your exact version and test in practice before treating it as a purchasing criterion; Azure Blob and Google Blob are placed in Pro/Pro+ in the detailed feature matrix.
 
-### Hiểu đúng ngưỡng 40.000/100.000 của CE
+### Understanding CE's 40,000 / 100,000 Thresholds Correctly
 
-Sonatype công bố CE hỗ trợ **40.000 components tổng cộng** và **100.000 requests mỗi ngày**. Khi vượt giới hạn, cơ chế bảo vệ có thể **tạm dừng việc thêm component mới** đến khi mức sử dụng trở lại dưới cả hai ngưỡng. Vì vậy đừng coi giới hạn này là con số chỉ để tham khảo rồi tiếp tục mở rộng production.
+Sonatype states that CE supports **40,000 total components** and **100,000 requests per day**. When either limit is exceeded, a safeguard may **pause adding new components** until usage drops back below both thresholds. Therefore, do not treat these limits as mere guidelines while continuing to scale production.
 
-- **Component** là đơn vị được quản lý trong kho. Số lượng phải đo ở Nexus, gồm cả tác động từ hoạt động proxy/cache và hosted; không chỉ đếm số dự án hay phiên bản ứng dụng tự phát hành.
-- **Request/ngày** là lưu lượng vào dịch vụ Nexus. Một lần chạy pipeline có thể gửi nhiều request; số job CI không trực tiếp bằng số request. Hãy dùng số đo trong **Usage Center**/màn hình quản trị thay vì lấy phép nhân làm kết quả cuối cùng.
-- Ngưỡng miễn phí CE là giới hạn sử dụng. Với Pro/Pro+, **định mức, tính tiền và điều kiện hỗ trợ vẫn có thể tồn tại theo hợp đồng**, dù không áp chính ngưỡng CE.
+- **Component** is the unit managed in repositories. Counts must be measured in Nexus, including both proxy/cache activity and hosted repositories—not merely by counting projects or self-published application versions.
+- **Requests/day** measures traffic hitting the Nexus service. A single pipeline run can send many requests; the number of CI jobs does not directly equal the number of requests. Use actual measurements from **Usage Center**/admin screens instead of relying on rough multiplication.
+- CE free-tier caps are usage limits. With Pro/Pro+, **quotas, billing, and support terms may still apply per contract**, even though CE's specific caps do not apply.
 
-Ví dụ sơ bộ: 80 pipeline/ngày × trung bình 150 request/pipeline = **12.000 request/ngày** từ CI; chưa tính người dùng và tác vụ khác. Nếu đo thực tế thấy 35.000 components và 85.000 requests/ngày với xu hướng tăng nhanh, CE đã gần vùng cần lập kế hoạch nâng cấp. Nếu có ngày cao điểm 130.000 requests, cần đánh giá Pro hoặc giảm tải có đo lường, chứ không chỉ nhìn số trung bình tháng.
+Rough example: 80 pipelines/day × an average of 150 requests/pipeline = **12,000 requests/day** from CI alone, excluding developers and other tasks. If actual measurements show 35,000 components and 85,000 requests/day with a rapid upward trend, CE is already nearing the zone where an upgrade plan is needed. If peak days hit 130,000 requests, evaluate Pro or perform measured load reduction rather than looking only at monthly averages.
 
-## 3. Đi sâu vào từng phiên bản
+## 3. Deep Dive into Each Edition
 
-### 3.1. Community Edition: nền tảng phù hợp để bắt đầu
+### 3.1. Community Edition: A Solid Starting Foundation
 
-**Chọn CE khi** khối lượng nhỏ, nhóm chấp nhận tự vận hành, không cần cluster HA, SSO SAML/OIDC hay chặn malware tự động tại cổng proxy.
+**Choose CE when** volumes are small, the team accepts self-operation, and HA clustering, SAML/OIDC SSO, or automated malware blocking at the proxy gateway are not required.
 
-Những việc một nhóm DevOps vẫn thực hiện được trên CE:
+Things a DevOps team can still accomplish on CE:
 
-- Tạo các repository Maven/npm/Docker theo nhu cầu; gom URL đọc qua group.
-- Dùng repository credential, role và privilege theo nguyên tắc quyền tối thiểu; cấu hình LDAP nếu cần.
-- Sử dụng API, cleanup policy, giám sát dung lượng và bảo trì định kỳ theo tính năng/phương thức triển khai cụ thể.
-- Dùng cơ sở dữ liệu PostgreSQL ngoài, thực hiện backup/restore và diễn tập khôi phục như một phần vận hành cơ bản.
-- Kết nối Jenkins, GitLab CI/CD, GitHub Actions hoặc các công cụ build bằng endpoint repository tương ứng.
+- Create Maven/npm/Docker repositories as needed; aggregate read URLs via groups.
+- Apply repository credentials, roles, and privileges following least privilege; configure LDAP if needed.
+- Use APIs, cleanup policies, capacity monitoring, and routine maintenance per specific feature/deployment capabilities.
+- Run an external PostgreSQL database, execute backups/restores, and perform recovery drills as baseline operations.
+- Integrate Jenkins, GitLab CI/CD, GitHub Actions, or build tools via the respective repository endpoints.
 
-**Điểm hạn chế chính:** CE không mang các cơ chế HA/cluster, SSO doanh nghiệp và điều phối DR nâng cao của Pro; không tích hợp chính sách Repository Firewall như Pro+. Dù triển khai CE trên Kubernetes hay sử dụng PostgreSQL ngoài, điều đó **không tự biến CE thành một deployment HA được Sonatype hỗ trợ**.
+**Key limitations:** CE lacks Pro's HA/clustering, enterprise SSO, and advanced DR orchestration; it does not include Repository Firewall policies like Pro+. Even running CE on Kubernetes or with external PostgreSQL **does not automatically make CE a Sonatype-supported HA deployment**.
 
-**Tình huống thích hợp:** nhóm làm sản phẩm thử nghiệm có 12.000 components, 20.000 requests/ngày, backup hằng ngày và chấp nhận một khoảng bảo trì định kỳ. CE có thể đáp ứng nếu test restore thành công và team có người chịu trách nhiệm vận hành.
+**Suitable scenario:** a pilot product team with 12,000 components, 20,000 requests/day, daily backups, and tolerance for scheduled maintenance windows. CE can fit if restore tests succeed and the team has designated operational ownership.
 
-### 3.2. Pro: ưu tiên độ tin cậy, quản trị và vận hành production
+### 3.2. Pro: Prioritizing Reliability, Governance, and Production Operations
 
-**Chọn Pro khi** repository là hạ tầng dùng chung, sự cố Nexus làm tắc build/deploy của nhiều đội, hoặc có yêu cầu vận hành cấp doanh nghiệp.
+**Choose Pro when** the repository is shared infrastructure, a Nexus outage stalls builds/deployments across multiple teams, or enterprise operational standards apply.
 
-Năng lực đáng cân nhắc so với CE:
+Notable capabilities compared to CE:
 
-- **HA/resiliency:** lựa chọn kiến trúc phục vụ tải, duy trì dịch vụ khi một thành phần gặp sự cố theo mô hình triển khai được hỗ trợ; vẫn cần thiết kế DB, storage, load balancer và quy trình upgrade phù hợp.
-- **Quản trị danh tính:** SAML/OIDC SSO giúp tích hợp IdP và vòng đời tài khoản doanh nghiệp, đồng thời tiếp tục kiểm soát quyền repository theo vai trò.
-- **Phục hồi:** tùy kiến trúc có replication/DR và khôi phục component bị xóa nhầm; không thay thế việc backup có kiểm chứng và tài liệu runbook.
-- **Quy trình phát hành:** component tagging, staging/build promotion và một số thao tác quản lý artifact nâng cao.
-- **Hỗ trợ:** làm việc với Sonatype theo thỏa thuận thương mại khi incident hoặc upgrade phức tạp.
+- **HA/resiliency:** architectural options to handle load and maintain service if a component fails under supported deployment topologies; still requires proper DB, storage, load balancer, and upgrade planning.
+- **Identity governance:** SAML/OIDC SSO integrates with corporate IdPs and account lifecycles while maintaining role-based repository permissions.
+- **Recovery:** depending on architecture, includes replication/DR and recovery of accidentally deleted components; does not replace tested backups and runbooks.
+- **Release workflows:** component tagging, staging/build promotion, and advanced artifact management operations.
+- **Support:** engage Sonatype under commercial SLAs for incidents or complex upgrades.
 
-**Pro không mặc nhiên chặn gói nguy hiểm tại điểm nhập.** Nếu nhu cầu duy nhất phát sinh thêm là Firewall, Pro có thể dùng với **quyền Repository Firewall mua riêng**; so sánh phương án này với Pro+ theo phạm vi tính năng, chi phí và cách vận hành thực tế.
+**Pro does not block dangerous packages at ingress by default.** If Firewall is the only added need, Pro can be paired with a **separately purchased Repository Firewall entitlement**; compare that option against Pro+ in terms of feature scope, cost, and real-world operations.
 
-**Tình huống thích hợp:** 30 nhóm ứng dụng dùng chung 120.000 components và 280.000 requests/ngày, yêu cầu SSO và RTO ngắn, pipeline triển khai nhiều lần/ngày. Pro phù hợp hơn CE ngay cả khi tổ chức chưa áp chính sách intake malware.
+**Suitable scenario:** 30 application teams sharing 120,000 components and 280,000 requests/day, requiring SSO, short RTO, and pipelines deploying multiple times per day. Pro is a better fit than CE even if the organization has not yet enforced malware intake policies.
 
-### 3.3. Pro+: thêm cổng kiểm soát dependency vào năng lực Pro
+### 3.3. Pro+: Adding a Dependency Control Gate to Pro Capabilities
 
-**Chọn Pro+ khi** tổ chức cần phân tích và ra quyết định **trước khi dependency bên ngoài được cung cấp cho developer, agent hoặc CI**. Pro+ kế thừa Pro và **bao gồm entitlement Repository Firewall**, cho phép cấu hình các chính sách như:
+**Choose Pro+ when** the organization needs to analyze and make policy decisions **before external dependencies are served to developers, agents, or CI**. Pro+ builds on Pro and **includes the Repository Firewall entitlement**, enabling policies such as:
 
-- Phát hiện và chặn/cách ly gói độc hại, kể cả một số mối đe dọa mới theo năng lực intelligence của Sonatype.
-- Chặn hoặc yêu cầu đánh giá với gói có lỗ hổng nghiêm trọng, mức rủi ro quá ngưỡng, tuổi phát hành quá mới, hoặc vi phạm quy tắc kiến trúc.
-- Kiểm soát nghĩa vụ giấy phép phần mềm trước khi dependency được đưa vào sử dụng.
-- Bảo vệ luồng lấy package, container và một số loại dependency AI/MCP **trong phạm vi định dạng và phiên bản Firewall được hỗ trợ**; theo dõi danh sách hỗ trợ thực tế.
-- Cấp ngoại lệ (waiver) có phê duyệt, ghi lý do và thời hạn để xử lý false positive hoặc yêu cầu nghiệp vụ chính đáng.
+- Detecting and blocking/quarantining malicious packages, including emerging threats covered by Sonatype intelligence.
+- Blocking or flagging packages with critical vulnerabilities, excessive risk scores, overly recent release ages, or architectural policy violations.
+- Enforcing software license obligations before dependencies enter active use.
+- Protecting package, container, and certain AI/MCP dependency streams **within supported Firewall formats and versions**; track the current compatibility matrix.
+- Granting approved waivers with documented justification and expiration dates to handle false positives or legitimate business needs.
 
-**Chi tiết triển khai dễ bỏ sót ở self-hosted:** Từ Nexus Repository **3.97.0**, thuê bao Pro+ bao gồm quyền Nexus Repository và Firewall; tuy nhiên **Repository Firewall chạy trong IQ Server**. Do đó phải **triển khai IQ Server phiên bản 208 trở lên riêng**, kết nối IQ Server với Nexus và cấu hình những repository cần bảo vệ. Nếu dùng license Pro+ trên Nexus self-hosted **cũ hơn 3.97.0**, hệ thống vẫn hoạt động như **Pro**, chưa có chức năng Pro+ như mong đợi. Với Nexus Cloud, Sonatype quản lý phần dịch vụ theo edition của tenant, nên kiểm tra các khác biệt vận hành cloud/self-hosted trước khi chốt kiến trúc.
+**Easy-to-miss self-hosted deployment detail:** Starting in Nexus Repository **3.97.0**, a Pro+ subscription includes Nexus Repository and Firewall entitlements; however, **Repository Firewall runs inside IQ Server**. Therefore, you must **deploy IQ Server version 208 or higher separately**, connect IQ Server to Nexus, and configure which repositories are protected. If you apply a Pro+ license on self-hosted Nexus **older than 3.97.0**, the system continues operating as **Pro** without the expected Pro+ capabilities. On Nexus Cloud, Sonatype manages service components per the tenant's edition, so verify cloud vs. self-hosted operational differences before finalizing architecture.
 
-**Pro+ không đồng nghĩa mọi gói đều an toàn hoặc mọi policy tự hoạt động sau khi nhập license.** Hiệu quả phụ thuộc vào kết nối, phạm vi repo được bảo vệ, chính sách, cập nhật intelligence, cách xử lý waiver và kiểm thử luồng blocked/quarantine. Kiểm thử ứng dụng, quản trị secret và quy trình cập nhật dependency vẫn cần duy trì.
+**Pro+ does not mean every package is safe or every policy works automatically upon applying a license.** Effectiveness depends on connectivity, protected repository scope, policy tuning, intelligence updates, waiver handling, and testing blocked/quarantined flows. Application testing, secret management, and dependency update processes must still be maintained.
 
-**Tình huống thích hợp:** tổ chức tài chính có số request chỉ ở mức trung bình nhưng quy định bắt buộc ngăn package độc hại và thư viện vi phạm giấy phép ngay khi nhập kho. Lúc này nhu cầu kiểm soát rủi ro có thể quan trọng hơn số lượng component, nên Pro+ đáng thử nghiệm dù tải chưa vượt ngưỡng CE.
+**Suitable scenario:** a financial organization with moderate request volume that is required by regulation to stop malicious packages and license-violating libraries at repository ingress. Here, risk control outweighs raw component counts, making Pro+ worth piloting even if load has not crossed CE caps.
 
-## 4. Luồng CI/CD và khác biệt thực tế
+## 4. CI/CD Flow and Practical Differences
 
-Các phiên bản dùng chung mô hình repository. Ví dụ kiến trúc đơn giản:
+All editions share the same core repository model. Simple architecture example:
 
 ~~~mermaid
 flowchart LR
     Dev["Developer / CI runner"] --> Group["Nexus: Maven/npm group"]
-    Group --> Hosted["Hosted: artifact nội bộ"]
-    Group --> Proxy["Proxy: dependency bên ngoài"]
-    Proxy --> Gate{"Policy intake<br/>(khi cấu hình Firewall)"}
-    Gate -->|Cho phép| Upstream["Registry upstream"]
-    Gate -->|Chặn hoặc cách ly| Review["Quarantine / người phụ trách xem xét"]
+    Group --> Hosted["Hosted: internal artifacts"]
+    Group --> Proxy["Proxy: external dependencies"]
+    Proxy --> Gate{"Intake policy<br/>(when Firewall configured)"}
+    Gate -->|Allow| Upstream["Upstream registry"]
+    Gate -->|Block or quarantine| Review["Quarantine / owner review"]
 ~~~
 
-*Sơ đồ khái niệm:* Với CE và Pro chưa có Firewall, proxy trao đổi trực tiếp với upstream (bỏ bước Gate). Với Pro+ có Firewall, việc đánh giá/chặn chỉ áp dụng tại các repository và loại nội dung được cấu hình bảo vệ. Vị trí đánh giá trong sơ đồ nhằm giải thích quyết định truy cập, không biểu diễn chi tiết thứ tự HTTP của sản phẩm.
+*Conceptual diagram:* With CE and Pro without Firewall, the proxy communicates directly with upstream (skipping the Gate step). With Pro+ and Firewall, evaluation/blocking applies only to repositories and content types configured for protection. The evaluation position in the diagram explains access decisions rather than exact internal HTTP sequencing.
 
-### Ví dụ sử dụng từ Maven và npm
+### Maven and npm Usage Examples
 
-Giả sử nhóm tạo group Maven tên **maven-public** và group npm tên **npm-all**. Cấu hình client về Nexus chủ yếu giống nhau giữa các edition.
+Suppose the team creates a Maven group named **maven-public** and an npm group named **npm-all**. Client configuration toward Nexus is largely identical across editions.
 
 ~~~xml
-<!-- Ví dụ trong ~/.m2/settings.xml: mirror cho quá trình resolve -->
+<!-- Example in ~/.m2/settings.xml: mirror for dependency resolution -->
 <settings>
   <mirrors>
     <mirror>
@@ -148,103 +148,103 @@ Giả sử nhóm tạo group Maven tên **maven-public** và group npm tên **np
 ~~~
 
 ~~~bash
-# npm: đọc package qua group
+# npm: read packages through the group
 npm config set registry https://nexus.example.org/repository/npm-all/
 npm ci
 ~~~
 
-Để **publish**, CI phải trỏ tới **hosted repository** thích hợp (hoặc một cách publish được hỗ trợ riêng), dùng account/token có quyền ghi đúng repository. Đừng dùng URL group để publish theo thói quen: việc deploy qua group là tính năng có điều kiện theo edition, và hướng dẫn chuẩn cho nhiều nhóm là tách rõ endpoint đọc/ghi. Với Docker/OCI, dùng registry endpoint/TLS connector được cấu hình tương ứng; không mặc định rằng URL Maven hay npm áp dụng cho Docker.
+To **publish**, CI must target the appropriate **hosted repository** (or a separately supported publish method) using an account/token with write permissions on that repository. Do not default to publishing to a group URL out of habit: deploying through a group is edition-conditional, and standard practice across teams is to separate read and write endpoints. For Docker/OCI, use the configured registry endpoint/TLS connector; do not assume Maven or npm URL patterns apply to Docker.
 
-**Tác động đến build:** Nếu Firewall chặn một dependency, job Maven/npm có thể nhận lỗi tải gói và thất bại. Đây là kết quả mong đợi của policy; cần hướng dẫn đội phát triển tra cứu nguyên nhân, đề xuất phiên bản thay thế hoặc xin waiver đúng thẩm quyền. Không chuyển job sang gọi registry public trực tiếp để "né" bước kiểm soát.
+**Impact on builds:** When Firewall blocks a dependency, the Maven/npm job may receive a package download error and fail. This is expected policy behavior; instruct developers on how to inspect the root cause, switch to a compliant version, or request an authorized waiver. Never reconfigure jobs to hit public registries directly to "bypass" the control.
 
-### Quy trình Pro+ cần thiết kế thêm
+### Additional Workflows to Design for Pro+
 
-1. Chỉ rõ proxy repository nào là đường tiếp nhận dependency bên ngoài và phạm vi nào buộc kiểm tra.
-2. Định nghĩa policy theo mức độ rủi ro, giấy phép, độ tuổi, nhóm dự án; có cơ chế thử nghiệm trước khi áp block.
-3. Kết nối IQ Server/Firewall và kiểm tra một dependency được cho phép, một dependency phải quarantine hoặc block.
-4. Cấu hình quy trình review, waiver, expiry và audit; chỉ đúng role mới được phê duyệt ngoại lệ.
-5. Đo tỷ lệ block hợp lệ, false positive, thời gian xử lý ngoại lệ và tác động lên build, điều chỉnh policy có ghi nhận.
+1. Specify which proxy repositories act as external dependency ingress points and which scope requires inspection.
+2. Define policies by risk severity, license, package age, and project group; establish a dry-run/staging period before enforcing blocks.
+3. Connect IQ Server/Firewall and verify both an allowed dependency and one that must be quarantined or blocked.
+4. Configure review, waiver, expiration, and audit workflows; ensure only authorized roles can approve exceptions.
+5. Measure legitimate block rates, false positives, exception turnaround times, and build impact, adjusting policies with documented change control.
 
-## 5. Chọn phiên bản từ nhu cầu thật
+## 5. Selecting an Edition from Real Requirements
 
-Không nên bắt đầu bằng câu hỏi "bao nhiêu developer thì phải mua Pro?". Hãy đo **bốn nhóm nhu cầu** rồi mới chọn edition.
+Do not start with "how many developers require buying Pro?". Measure **four requirement groups** first, then pick the edition.
 
-| Câu hỏi khảo sát | Dữ liệu/tiêu chí cần lấy | Ảnh hưởng tới lựa chọn |
+| Discovery Question | Data/Criteria to Collect | Impact on Selection |
 |---|---|---|
-| **Sức chứa và tăng trưởng?** | Component hiện tại, request đỉnh/ngày, dự báo 6–12 tháng, tần suất cache mới | Gần/vượt 40.000 hoặc 100.000 của CE: khảo sát Pro/Pro+ |
-| **Mức độ quan trọng của dịch vụ?** | Số pipeline phụ thuộc Nexus, SLO, RPO/RTO, lịch bảo trì, yêu cầu HA/DR | Cần HA/replication/khôi phục nâng cao: tối thiểu cân nhắc Pro |
-| **Quản trị và vận hành?** | IdP SAML/OIDC, mô hình phân quyền, audit, yêu cầu hỗ trợ hãng | Cần SSO hoặc năng lực doanh nghiệp: Pro trở lên |
-| **Rủi ro dependency?** | Quy định malware, CVSS, license, supply chain, block trước khi build, exception workflow | Cần Firewall ngay đầu vào: cân nhắc Pro+ hoặc Pro + Firewall riêng |
+| **Capacity and growth?** | Current components, peak requests/day, 6–12 month forecast, new cache frequency | Near/over CE's 40,000 or 100,000 caps: evaluate Pro/Pro+ |
+| **Service criticality?** | Number of pipelines relying on Nexus, SLO, RPO/RTO, maintenance windows, HA/DR needs | Need HA/replication/advanced recovery: consider at least Pro |
+| **Governance and operations?** | SAML/OIDC IdP, authorization model, auditing, vendor support requirements | Need SSO or enterprise capabilities: Pro or above |
+| **Dependency risk?** | Malware, CVSS, license, supply chain rules, pre-build blocking, exception workflow | Need Firewall right at ingress: consider Pro+ or Pro + standalone Firewall |
 
-### Cây quyết định nhanh
+### Quick Decision Tree
 
 ~~~text
-Có bắt buộc ngăn malware/rủi ro/license ngay khi dependency đi vào?
-  Có  -> Đánh giá Pro+ (hoặc Pro + Firewall mua riêng) và thử policy.
-  Không
-    Có yêu cầu HA, SSO doanh nghiệp, DR nâng cao hoặc vượt giới hạn CE?
-      Có  -> Đánh giá Pro.
-      Không -> Bắt đầu với CE; theo dõi usage, backup, restore và tăng trưởng.
+Is it mandatory to block malware/risks/licenses right as dependencies enter?
+  Yes -> Evaluate Pro+ (or Pro + standalone Firewall) and test policies.
+  No
+    Are HA, enterprise SSO, advanced DR, or exceeding CE limits required?
+      Yes -> Evaluate Pro.
+      No  -> Start with CE; monitor usage, backups, restores, and growth.
 ~~~
 
-Đây là **điểm khởi đầu**, chưa phải quyết định mua cuối cùng. Nếu phải triển khai nhiều vùng địa lý, dùng CDN hoặc điều phối phân phối trên quy mô toàn cầu, nên bổ sung đánh giá **Enterprise**, một edition đã được Sonatype giới thiệu ngoài phạm vi ba bản của bài này.
+This is a **starting point**, not a final purchasing decision. If you must deploy across multiple geographic regions, use a CDN, or coordinate distribution globally, also evaluate **Enterprise**, an edition Sonatype introduced beyond the three-edition scope of this lesson.
 
-### Ba tình huống ra quyết định
+### Three Decision Scenarios
 
-**Tình huống A — nhóm nhỏ vận hành tiết kiệm.** Một nhóm có khoảng 8.000 components, 15.000 request/ngày, chấp nhận bảo trì 1–2 giờ và xác thực nội bộ. **CE** là lựa chọn hợp lý. Điều kiện đi kèm: thiết lập role, HTTPS, job backup và kiểm thử khôi phục; đặt cảnh báo tăng trưởng để không bị chạm giới hạn đột ngột.
+**Scenario A — Small team operating lean.** A team has about 8,000 components, 15,000 requests/day, tolerates 1–2 hours of maintenance, and uses internal authentication. **CE** is a reasonable choice. Conditions: set up roles, HTTPS, backup jobs, and restore tests; add growth alerts so you do not hit limits unexpectedly.
 
-**Tình huống B — nền tảng CI/CD dùng chung.** Nhiều phòng ban có 85.000 components, khoảng 150.000 requests/ngày, cần IdP doanh nghiệp, lịch deploy liên tục và khôi phục trong thời gian ngắn. **Pro** là điểm xuất phát phù hợp: thiết kế HA/DB/storage theo tài liệu hỗ trợ, đo RPO/RTO thật bằng diễn tập, làm rõ gói support và mức tiêu thụ được ký kết.
+**Scenario B — Shared CI/CD platform.** Multiple departments share 85,000 components and ~150,000 requests/day, requiring corporate IdP, continuous deployment schedules, and short recovery times. **Pro** is the right baseline: design HA/DB/storage per supported documentation, measure real RPO/RTO through drills, and clarify contracted support tiers and consumption limits.
 
-**Tình huống C — cổng kiểm soát chuỗi cung ứng.** Một doanh nghiệp có 25.000 components, 50.000 requests/ngày nhưng bắt buộc chặn package độc hại, áp chính sách license/CVSS, phê duyệt ngoại lệ có audit. **Pro+** nên được đưa vào PoC ngay cả khi CE vẫn đáp ứng số lượng. Bài thử nghiệm phải chứng minh dependency bị chặn tại proxy, hiển thị lý do, có người chịu trách nhiệm xử lý và không tồn tại đường truy cập upstream vòng qua kiểm soát.
+**Scenario C — Supply chain control gateway.** An enterprise has 25,000 components and 50,000 requests/day, yet regulations mandate blocking malicious packages, enforcing license/CVSS policies, and auditing exception approvals. **Pro+** should enter a PoC even though CE could handle the raw counts. The PoC must prove that a dependency is blocked at the proxy, surfaces a clear reason, has an assigned owner to resolve it, and has no direct upstream bypass path.
 
-## 6. Chi phí sở hữu và tiêu chí nghiệm thu
+## 6. Total Cost of Ownership and Acceptance Criteria
 
-**Giá license chỉ là một phần của TCO (total cost of ownership).** Cần tính chi phí lưu trữ (gồm dữ liệu, backup và lưu lượng truy cập), database, mạng, TLS/IdP, máy chạy Nexus, nguồn lực on-call, hỗ trợ hãng, môi trường DR, và với Pro+ self-hosted là cả thành phần IQ Server/Firewall. Với Nexus Cloud, cách tính có thể dựa trên mức sử dụng/consumption; với self-hosted còn phụ thuộc gói thương mại. Giá niêm yết và định mức có thể đổi, vì vậy dùng báo giá/hợp đồng mới nhất thay cho một con số cố định trong thiết kế.
+**License price is only part of TCO (total cost of ownership).** Account for storage (data, backups, and network traffic), databases, networking, TLS/IdP, Nexus compute hosts, on-call effort, vendor support, DR environments, and—for self-hosted Pro+—the IQ Server/Firewall infrastructure. With Nexus Cloud, pricing may be consumption/usage-based; self-hosted also depends on commercial packaging. List prices and quotas can change, so use current quotes and contracts rather than hardcoded numbers in designs.
 
-Một mẫu yêu cầu nghiệm thu thực tế:
+A practical acceptance test template:
 
-| Hạng mục | Ví dụ tiêu chí có thể kiểm tra |
+| Area | Example Testable Criterion |
 |---|---|
-| Truy cập | Chỉ service account CI được upload vào hosted releases; developer chỉ có read |
-| Tính liên tục | Diễn tập một lỗi node/khôi phục và đo thời gian phục hồi so với RTO đã thống nhất |
-| Khôi phục dữ liệu | Restore thử từ backup trong môi trường tách biệt, kiểm tra tính toàn vẹn metadata và blob |
-| Lưu lượng | Test với mức request đỉnh dự báo, kiểm tra error rate/latency và dung lượng cache |
-| Bảo mật Pro+ | Dependency thử nghiệm bị policy chặn; sự kiện/waiver có người duyệt và nhật ký |
-| Chi phí | So sánh dự toán 12 tháng của CE tự vận hành, Pro và Pro+ theo nhu cầu thật |
+| Access | Only the CI service account can upload to hosted releases; developers have read-only access |
+| Continuity | Simulate a node failure/recovery and measure recovery time against the agreed RTO |
+| Data recovery | Perform a test restore from backup in an isolated environment; verify metadata and blob integrity |
+| Throughput | Load-test at forecasted peak requests; verify error rate/latency and cache disk usage |
+| Pro+ security | A test dependency is blocked by policy; events and waivers capture approvers and audit logs |
+| Cost | Compare 12-month TCO projections for self-operated CE, Pro, and Pro+ against actual demand |
 
-Đặc biệt, **HA không thay thế backup**: nếu admin xóa nhầm hoặc dữ liệu sai được nhân bản, các node có thể cùng chịu ảnh hưởng. Cần kết hợp phân quyền, backup nhất quán database/blob, bài diễn tập restore và tài liệu xử lý sự cố.
+In particular, **HA does not replace backups**: if an admin accidentally deletes data or corrupt data replicates, all nodes can be affected. Combine least-privilege permissions, consistent database/blob backups, restore drills, and incident runbooks.
 
-## 7. Lộ trình triển khai hoặc nâng cấp
+## 7. Implementation or Upgrade Roadmap
 
-1. **Đo baseline:** lấy số liệu từ Usage Center và giám sát thực tế; thống kê repository hosted/proxy/group, format, token/role, storage, job cleanup, traffic theo giờ/ngày và upstream quan trọng.
-2. **Chốt yêu cầu:** viết rõ SLO, RPO, RTO, mức tải đỉnh, nhu cầu SSO/HA/DR, yêu cầu pháp lý về dependency, dự báo growth và giới hạn ngân sách.
-3. **Làm PoC trên edition được đề xuất:** kiểm tra các endpoint Maven/npm/Docker, build và publish, restore, hiệu năng; với Pro+ phải thử block/quarantine/waiver bằng các mẫu an toàn và chính sách kiểm soát đã thỏa thuận.
-4. **Kiểm tra phiên bản và license:** xem đường nâng cấp được Sonatype hỗ trợ; riêng Pro+ self-hosted yêu cầu Nexus 3.97.0+ và IQ Server 208+ cho Firewall. Xác nhận tính tương thích plugin, database, runtime, blob store và nhu cầu downtime.
-5. **Chuyển đổi có kế hoạch:** tạo và xác minh backup trước khi nâng cấp, có rollback/runbook, đổi cấu hình CI theo từng nhóm, kiểm tra quyền và đường truy cập upstream.
-6. **Nghiệm thu rồi quan sát:** so sánh metrics trước/sau, kiểm tra một lần publish và một lần resolve cho từng format quan trọng, diễn tập sự cố, kiểm tra cảnh báo và đào tạo đội hỗ trợ.
+1. **Measure baseline:** pull numbers from Usage Center and real monitoring; inventory hosted/proxy/group repositories, formats, tokens/roles, storage, cleanup jobs, hourly/daily traffic, and critical upstreams.
+2. **Lock requirements:** document SLO, RPO, RTO, peak load, SSO/HA/DR needs, dependency compliance mandates, growth forecasts, and budget constraints.
+3. **Run a PoC on the candidate edition:** verify Maven/npm/Docker endpoints, builds and publishes, restores, and performance; for Pro+, test block/quarantine/waiver flows using safe test packages and agreed control policies.
+4. **Verify versions and licenses:** check Sonatype's supported upgrade paths; specifically, self-hosted Pro+ requires Nexus 3.97.0+ and IQ Server 208+ for Firewall. Confirm plugin, database, runtime, blob store compatibility, and downtime windows.
+5. **Execute a planned transition:** take and verify backups before upgrading, prepare rollback/runbooks, update CI configs in waves, and verify permissions and upstream paths.
+6. **Accept and monitor:** compare pre/post metrics, run one publish and one resolve smoke test per major format, rehearse incident procedures, verify alerts, and train support staff.
 
-### Những sai lầm thường gặp
+### Common Pitfalls
 
-- **Cho rằng CE không thể dùng nhiều định dạng hoặc không có phân quyền.** CE vẫn có hosted/proxy/group, nhiều định dạng, RBAC và API; cần phân biệt tính năng repository cơ bản với tính năng doanh nghiệp.
-- **Xem Pro là một hệ thống quét malware tích hợp sẵn.** Chức năng intake Firewall đòi hỏi quyền bổ sung hoặc Pro+, đồng thời phải cấu hình chính sách.
-- **Xem Pro+ là một cờ license duy nhất.** Với self-hosted còn cần đúng phiên bản Nexus, IQ Server và cấu hình tích hợp; policy không tự bảo vệ những repo nằm ngoài phạm vi.
-- **Chọn bằng request trung bình mà bỏ đỉnh tải và số component.** CE có **hai** giới hạn cần theo dõi; cache proxy cũng phải đưa vào bài toán tăng trưởng.
-- **Chỉ thử build thành công mà không thử khi lỗi.** Phải kiểm chứng restore, sự cố upstream, hết dung lượng, quyền sai, policy block và cách liên hệ hỗ trợ.
+- **Assuming CE cannot serve multiple formats or lacks permissions.** CE supports hosted/proxy/group, many formats, RBAC, and APIs; distinguish baseline repository features from enterprise features.
+- **Treating Pro as an out-of-the-box malware scanner.** Firewall intake requires an additional entitlement or Pro+, plus configured policies.
+- **Treating Pro+ as a single license flag.** Self-hosted also requires the right Nexus version, IQ Server, and integration setup; policies do not protect repositories left out of scope.
+- **Sizing by average requests while ignoring peaks and component counts.** CE has **two** thresholds to watch; proxy caches also count toward growth.
+- **Testing only happy-path builds without failure scenarios.** You must verify restores, upstream outages, full disks, permission denials, policy blocks, and vendor support escalation.
 
-## 8. Tự kiểm tra sau bài học
+## 8. Post-Lesson Self-Check
 
-1. Một nhóm có 10.000 components, 30.000 requests/ngày, không yêu cầu HA hay SSO. Bản nào đáng thử trước và cần giám sát những gì?
-2. Hai đội dùng chung Nexus nhưng công ty yêu cầu đăng nhập SAML và phục hồi nhanh khi mất một node. Vì sao CE không còn phù hợp dù số request vẫn thấp?
-3. Một doanh nghiệp dùng Pro muốn chặn package malware trước khi CI tải dependency. Có những phương án entitlement nào và PoC phải xác minh điều gì?
-4. Sau khi nhập license Pro+ vào Nexus self-hosted 3.96, admin không thấy Firewall hoạt động. Cần kiểm tra điều kiện phiên bản, IQ Server và cấu hình nào?
-5. Vì sao một chính sách quarantine đúng vẫn có thể không hiệu quả nếu developer còn truy cập trực tiếp registry công cộng?
+1. A team has 10,000 components, 30,000 requests/day, and no HA or SSO requirements. Which edition should they trial first, and what should they monitor?
+2. Two teams share Nexus, and the company requires SAML login plus fast recovery if one node fails. Why is CE no longer suitable even if request volume remains low?
+3. An enterprise on Pro wants to block malware packages before CI downloads dependencies. What entitlement options exist, and what must the PoC verify?
+4. After installing a Pro+ license on self-hosted Nexus 3.96, the admin does not see Firewall working. Which version, IQ Server, and configuration prerequisites must be checked?
+5. Why can an accurate quarantine policy still fail to protect builds if developers retain direct access to public registries?
 
-**Định hướng trả lời:** (1) CE, theo dõi cả hai ngưỡng và backup/restore; (2) yêu cầu HA/SSO dẫn tới Pro trở lên; (3) Pro + Firewall riêng hoặc Pro+, test block/waiver; (4) nâng lên phiên bản hỗ trợ 3.97.0+, triển khai IQ 208+ và tích hợp; (5) phải đóng đường vòng và thống nhất endpoint/policy trong toàn bộ luồng build.
+**Answer guidance:** (1) CE, tracking both limits plus backups/restores; (2) HA/SSO requirements drive Pro or higher; (3) Pro + standalone Firewall or Pro+, testing block/waiver flows; (4) upgrade to supported 3.97.0+, deploy IQ 208+, and configure integration; (5) bypass paths must be closed and endpoints/policies unified across the entire build flow.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-- [Sonatype — Nexus Repository Editions and Feature Availability](https://help.sonatype.com/en/nexus-repository-tiers-and-feature-availability.html): so sánh edition, giới hạn và điều kiện Pro+ self-hosted.
-- [Sonatype — Nexus Repository Feature Matrix](https://help.sonatype.com/en/nexus-repository-feature-matrix.html): tra cứu format và tính năng chi tiết theo edition.
-- [Sonatype — Community Edition Onboarding](https://help.sonatype.com/en/ce-onboarding.html): giới hạn 40.000 components/100.000 requests mỗi ngày, Usage Center và điều kiện onboarding.
-- [Sonatype — 2026 Self-Hosted Release Notes](https://help.sonatype.com/en/nexus-repository-2026-release-notes.html): phiên bản phát hành và các thay đổi của dòng 3.97/3.98.
-- [Sonatype — Nexus Repository Pricing](https://www.sonatype.com/products/pricing): tham khảo loại gói, cách tính và yêu cầu báo giá; giá thay đổi theo thời điểm, thị trường và hợp đồng.
+- [Sonatype — Nexus Repository Editions and Feature Availability](https://help.sonatype.com/en/nexus-repository-tiers-and-feature-availability.html): edition comparisons, limits, and self-hosted Pro+ prerequisites.
+- [Sonatype — Nexus Repository Feature Matrix](https://help.sonatype.com/en/nexus-repository-feature-matrix.html): detailed format and feature lookup by edition.
+- [Sonatype — Community Edition Onboarding](https://help.sonatype.com/en/ce-onboarding.html): 40,000 components / 100,000 requests per day caps, Usage Center, and onboarding conditions.
+- [Sonatype — 2026 Self-Hosted Release Notes](https://help.sonatype.com/en/nexus-repository-2026-release-notes.html): releases and changes in the 3.97/3.98 lines.
+- [Sonatype — Nexus Repository Pricing](https://www.sonatype.com/products/pricing): reference for packaging, metering, and quotes; pricing varies by date, region, and contract.

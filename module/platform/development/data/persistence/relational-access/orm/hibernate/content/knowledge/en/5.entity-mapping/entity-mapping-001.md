@@ -1,14 +1,14 @@
-# Điều kiện để một lớp Java trở thành thực thể được Hibernate quản lý
+# Requirements for a Java Class to Become a Hibernate-Managed Entity
 
-Trong Java, một lớp có thể biểu diễn bất kỳ khái niệm nào: đơn hàng, khách hàng, giá trị tiền, DTO trả về API hoặc lớp dịch vụ. Nhưng **không phải lớp nào cũng là thực thể (entity)** để Hibernate lưu, đọc và theo dõi trong cơ sở dữ liệu quan hệ.
+In Java, a class can represent any concept: an order, a customer, a monetary amount, an API response DTO, or a service class. However, **not every class is an entity** for Hibernate to store, read, and track in a relational database.
 
-Muốn một lớp trở thành thực thể JPA/Hibernate, cần đáp ứng **điều kiện về cấu trúc lớp**, có **định danh và metadata ánh xạ**, đồng thời được **đăng ký vào mô hình persistence**. Ngay cả khi lớp đã là entity hợp lệ, **mỗi đối tượng cụ thể chỉ được Hibernate theo dõi khi nó đang ở trạng thái managed trong một persistence context**.
+For a class to become a JPA/Hibernate entity, it must satisfy **class structure requirements**, have an **identifier and mapping metadata**, and be **registered in the persistence model**. Even when a class is already a valid entity, **each specific object is only tracked by Hibernate while it is in the managed state within a persistence context**.
 
-Bài học này dùng Jakarta Persistence (JPA) với Hibernate ORM. Ví dụ dùng namespace `jakarta.persistence.*` thường gặp trong Hibernate 6+ và các ứng dụng Spring Boot hiện đại. Ứng dụng cũ có thể dùng `javax.persistence.*`; cần chọn namespace phù hợp với phiên bản thực tế.
+This lesson uses Jakarta Persistence (JPA) with Hibernate ORM. The examples use the `jakarta.persistence.*` namespace commonly seen in Hibernate 6+ and modern Spring Boot applications. Older applications may use `javax.persistence.*`; choose the namespace matching your actual version.
 
-## 1. Phân biệt lớp Java, entity class và managed entity instance
+## 1. Distinguishing a Java Class, an Entity Class, and a Managed Entity Instance
 
-Xét một lớp bình thường:
+Consider a regular class:
 
 ~~~java
 public class Book {
@@ -21,9 +21,9 @@ public class Book {
 }
 ~~~
 
-Lớp trên mới mô tả một kiểu dữ liệu Java. Hibernate chưa có đủ thông tin để biết đây là entity, đâu là khóa chính, có cần ánh xạ sang bảng nào và phải khởi tạo đối tượng bằng cách nào.
+The class above only describes a Java data type. Hibernate does not yet have enough information to know that this is an entity, what the primary key is, which table it maps to, and how to instantiate the object.
 
-Khi bổ sung metadata:
+When adding metadata:
 
 ~~~java
 import jakarta.persistence.Entity;
@@ -46,38 +46,38 @@ public class Book {
 }
 ~~~
 
-`Book` trở thành một **ứng viên entity** hợp lệ về những đặc điểm cơ bản. Tuy nhiên, còn phải đưa lớp này vào **persistence unit** hoặc cơ chế bootstrap Hibernate tương ứng. Cuối cùng, một lệnh như `find()` hay `persist()` sẽ đưa **một instance** vào phạm vi quản lý của `EntityManager`/`Session`.
+`Book` becomes a valid **entity candidate** with respect to the basic characteristics. However, this class must also be included in a **persistence unit** or the corresponding Hibernate bootstrap mechanism. Finally, an operation such as `find()` or `persist()` places **an instance** under the management scope of an `EntityManager`/`Session`.
 
-| Khái niệm | Ví dụ | Ý nghĩa |
+| Concept | Example | Meaning |
 | --- | --- | --- |
-| Lớp Java thông thường | `class Book` | Chỉ có định nghĩa kiểu Java |
-| Entity class | `@Entity class Book` có `@Id`, constructor phù hợp | Mô tả kiểu đối tượng có định danh, có thể ánh xạ quan hệ |
-| Registered/mapped entity | `Book` xuất hiện trong metadata của factory | Hibernate biết cách quản lý và truy vấn lớp này |
-| Transient/new instance | `new Book(...)` | Đối tượng mới, chưa được persistence context quản lý |
-| Managed instance | Instance trả về từ `em.find()`, hoặc được `em.persist()` | Hibernate theo dõi thay đổi của đối tượng trong context hiện tại |
-| Detached instance | Entity từng managed nhưng context đã đóng hoặc bị tách | Vẫn là đối tượng thuộc entity class, nhưng không còn được theo dõi bởi context cũ |
+| Regular Java class | `class Book` | Only a Java type definition |
+| Entity class | `@Entity class Book` with `@Id`, suitable constructor | Describes an object type with identity that can be relationally mapped |
+| Registered/mapped entity | `Book` appears in the factory's metadata | Hibernate knows how to manage and query this class |
+| Transient/new instance | `new Book(...)` | New object, not yet managed by a persistence context |
+| Managed instance | Instance returned by `em.find()`, or passed to `em.persist()` | Hibernate tracks changes to the object within the current context |
+| Detached instance | Entity that was managed, but the context closed or it was detached | Still an object of the entity class, but no longer tracked by the old context |
 
-**“Là entity” nói về lớp và ánh xạ; “đang managed” nói về một đối tượng tại một thời điểm.** Hai ý này cần được tách rõ khi đọc lỗi Hibernate.
+**"Being an entity" refers to the class and its mapping; "being managed" refers to an object at a point in time.** These two ideas must be kept separate when reading Hibernate errors.
 
-## 2. Điều kiện cốt lõi của một entity theo Jakarta Persistence
+## 2. Core Requirements for an Entity According to Jakarta Persistence
 
-Với lối sử dụng JPA chuẩn, các yêu cầu thường gặp là:
+For standard JPA usage, the common requirements are:
 
-1. Lớp được khai báo là entity qua `@Entity` hoặc metadata XML tương đương.
-2. Có định danh: một khóa chính được ánh xạ bằng `@Id`, `@EmbeddedId` hoặc cơ chế khóa ghép phù hợp; định danh có thể được kế thừa từ lớp cha được ánh xạ.
-3. Có constructor **không tham số** với mức truy cập `public` hoặc `protected`.
-4. Là **top-level class** hoặc **static nested class**. Nó không phải non-static inner class.
-5. Lớp entity không được là `final`; các phương thức và trường instance bền vững (persistent) theo ràng buộc JPA cũng không được `final`.
-6. Entity phải phù hợp cơ chế truy cập thuộc tính (*field access* hoặc *property access*) mà metadata đang dùng.
-7. Lớp phải được provider nhận diện trong phạm vi persistence unit đang khởi tạo.
+1. The class is declared as an entity via `@Entity` or equivalent XML metadata.
+2. It has an identifier: a primary key mapped with `@Id`, `@EmbeddedId`, or an appropriate composite key mechanism; the identifier may be inherited from a mapped superclass.
+3. It has a **no-argument** constructor with `public` or `protected` visibility.
+4. It is a **top-level class** or a **static nested class**. It is not a non-static inner class.
+5. The entity class must not be `final`; persistent instance methods and fields according to JPA constraints must also not be `final`.
+6. The entity must align with the attribute access mechanism (*field access* or *property access*) used by the metadata.
+7. The class must be discovered/recognized by the provider within the scope of the persistence unit being initialized.
 
-Đó là các điều kiện **để mô hình ánh xạ có thể được quản lý**. Để chạy thực tế, ứng dụng còn cần dependency JPA/Hibernate, cấu hình nguồn dữ liệu, bảng/cột tương ứng hoặc cơ chế tạo schema, và transaction đúng cho thao tác ghi.
+Those are the requirements **for the mapping model to be manageable**. To run in practice, the application also needs the JPA/Hibernate dependencies, datasource configuration, matching tables/columns or schema generation mechanism, and proper transactions for write operations.
 
-Cần phân biệt chuẩn JPA với khả năng riêng của Hibernate: Hibernate có thể chấp nhận một số trường hợp không hoàn toàn di động, chẳng hạn constructor package-private hoặc một số lớp `final` ở các cấu hình nhất định. Nhưng những ngoại lệ ấy có thể hạn chế proxy/lazy loading và không nên là mẫu mặc định khi viết ứng dụng JPA.
+The JPA standard should be distinguished from Hibernate-specific capabilities: Hibernate may accept some cases that are not fully portable, such as a package-private constructor or certain `final` classes under specific configurations. However, those exceptions can limit proxying/lazy loading and should not be the default pattern when writing JPA applications.
 
-## 3. `@Entity`: khai báo lớp sẽ được ánh xạ
+## 3. `@Entity`: Declaring the Class to Be Mapped
 
-Cách rõ nhất để khai báo một entity qua annotation:
+The clearest way to declare an entity via annotations:
 
 ~~~java
 package com.example.library.domain;
@@ -88,15 +88,15 @@ import jakarta.persistence.Table;
 @Entity
 @Table(name = "books")
 public class Book {
-    // Phần @Id, constructor và thuộc tính sẽ bổ sung bên dưới.
+    // @Id, constructor, and attributes will be added below.
 }
 ~~~
 
-- `@Entity` cho provider biết lớp này đại diện cho kiểu thực thể có định danh.
-- `@Table(name = "books")` chọn bảng SQL. **`@Table` không bắt buộc**: nếu bỏ qua, provider dùng tên bảng mặc định, có thể chịu ảnh hưởng của chiến lược đặt tên.
-- Có thể đặt tên entity riêng qua `@Entity(name = "LibraryBook")`. Tên này dùng trong JPQL/HQL; tên bảng do `@Table` quyết định.
+- `@Entity` tells the provider that this class represents an entity type with identity.
+- `@Table(name = "books")` selects the SQL table. **`@Table` is optional**: if omitted, the provider uses the default table name, which may be affected by a naming strategy.
+- A custom entity name can be specified via `@Entity(name = "LibraryBook")`. This name is used in JPQL/HQL; the table name is determined by `@Table`.
 
-Ví dụ:
+Example:
 
 ~~~java
 @Entity(name = "LibraryBook")
@@ -106,7 +106,7 @@ public class Book {
 }
 ~~~
 
-Truy vấn JPQL sử dụng **tên entity**:
+A JPQL query uses the **entity name**:
 
 ~~~java
 List<Book> books = em.createQuery(
@@ -115,23 +115,23 @@ List<Book> books = em.createQuery(
 ).getResultList();
 ~~~
 
-Trong khi đó SQL trực tiếp truy cập **tên bảng**:
+Meanwhile, direct SQL accesses the **table name**:
 
 ~~~sql
 SELECT * FROM books;
 ~~~
 
-### Entity từ XML không nhất thiết phải ghi `@Entity`
+### An Entity Defined in XML Does Not Necessarily Require `@Entity`
 
-Chuẩn Jakarta Persistence cũng hỗ trợ metadata XML. Một lớp không gắn `@Entity` vẫn có thể trở thành entity nếu được khai báo chính xác trong mapping XML và mapping đó được provider nạp vào persistence unit.
+The Jakarta Persistence specification also supports XML metadata. A class without `@Entity` can still become an entity if it is properly declared in an XML mapping and that mapping is loaded into the persistence unit by the provider.
 
-Vì vậy, câu “mọi entity đều bắt buộc phải có dòng `@Entity` trong Java” không hoàn toàn đúng. **Điều bắt buộc là Hibernate phải nhận được metadata ánh xạ entity hợp lệ** từ một nguồn được hỗ trợ.
+Therefore, the statement "every entity must have `@Entity` in Java" is not strictly true. **What is required is that Hibernate receives valid entity mapping metadata** from a supported source.
 
-## 4. Mỗi entity cần định danh ổn định
+## 4. Every Entity Needs a Stable Identifier
 
-Hibernate phải phân biệt từng hàng dữ liệu và nhận ra khi nào hai lần truy vấn nhắc tới cùng một thực thể. Vì thế entity cần **identifier** tương ứng với khóa chính.
+Hibernate must distinguish individual rows of data and recognize when two queries refer to the same entity. Therefore, an entity needs an **identifier** corresponding to the primary key.
 
-Ví dụ dùng khóa thay thế kiểu `Long`:
+Example using a `Long` surrogate key:
 
 ~~~java
 @Id
@@ -139,11 +139,11 @@ Ví dụ dùng khóa thay thế kiểu `Long`:
 private Long id;
 ~~~
 
-- `@Id`: thuộc tính tham gia định danh chính.
-- `@GeneratedValue`: chỉ định cơ chế sinh khóa; đây là lựa chọn phổ biến, **không phải yêu cầu bắt buộc**. Ứng dụng cũng có thể tự cấp mã định danh.
-- `GenerationType.IDENTITY`: thường sử dụng cột có khả năng sinh giá trị identity tại database; có thể ảnh hưởng thời điểm Hibernate chạy `INSERT` để lấy ID.
+- `@Id`: the attribute participating in the primary identifier.
+- `@GeneratedValue`: specifies the key generation strategy; this is a common option, **not a mandatory requirement**. The application can also assign identifiers manually.
+- `GenerationType.IDENTITY`: typically uses an identity-generating column in the database; this can affect when Hibernate executes `INSERT` to obtain the ID.
 
-SQL minh họa tương ứng:
+Corresponding illustrative SQL:
 
 ~~~sql
 CREATE TABLE books (
@@ -152,21 +152,21 @@ CREATE TABLE books (
 );
 ~~~
 
-Một đối tượng `Book` có `id = 15` có thể được ánh xạ tới hàng `books.id = 15`. Nếu có hai `Book` mang cùng giá trị khóa, Hibernate phải tôn trọng quy tắc định danh khi chúng cùng xuất hiện trong một persistence context.
+A `Book` object with `id = 15` can be mapped to the row `books.id = 15`. If there are two `Book` objects with the same key value, Hibernate must respect the identity rule when they appear together in the same persistence context.
 
-### Các cách khai báo khóa
+### Ways to Declare Keys
 
-| Tình huống | Annotation | Khi sử dụng |
+| Scenario | Annotation | When to use |
 | --- | --- | --- |
-| Khóa đơn | `@Id` | Một thuộc tính duy nhất định danh entity |
-| Khóa sinh tự động | `@Id` + `@GeneratedValue` | Cơ sở dữ liệu hoặc provider tạo khóa |
-| Khóa ghép trong lớp ID | `@EmbeddedId` | Nhiều trường tạo một giá trị ID nhúng |
-| Khóa ghép với ID class | `@IdClass` và nhiều `@Id` | Ánh xạ khóa ghép theo lớp định danh riêng |
-| Khóa trong mapped superclass | `@Id` ở lớp cha `@MappedSuperclass` | Entity con kế thừa ánh xạ ID |
+| Single key | `@Id` | A single attribute uniquely identifies the entity |
+| Auto-generated key | `@Id` + `@GeneratedValue` | The database or provider generates the key |
+| Composite key in an ID class | `@EmbeddedId` | Multiple fields form an embedded ID value |
+| Composite key with an ID class | `@IdClass` and multiple `@Id` | Composite key mapped via a separate identifier class |
+| Key in a mapped superclass | `@Id` in `@MappedSuperclass` parent class | Subclass entities inherit the ID mapping |
 
-Không cần tự thêm `@Id` mới vào từng lớp con nếu khóa đã được kế thừa đúng từ mô hình cha.
+You do not need to manually add a new `@Id` to each subclass if the key is already properly inherited from the parent model.
 
-Ví dụ kế thừa ID:
+Example of ID inheritance:
 
 ~~~java
 import jakarta.persistence.GeneratedValue;
@@ -202,13 +202,13 @@ public class Category extends IdentifiedEntity {
 }
 ~~~
 
-`Category` là entity; `IdentifiedEntity` là **mapped superclass**, bản thân nó không trở thành entity độc lập để truy vấn như `Category`. Định danh của `Category` được cung cấp qua lớp cha.
+`Category` is an entity; `IdentifiedEntity` is a **mapped superclass** and does not itself become an independent entity that can be queried like `Category`. `Category`'s identifier is provided through the parent class.
 
-**Không nên nhầm `@Id` với `@Column(unique = true)`.** Một thuộc tính unique không tự thay thế vai trò định danh entity. ID của Hibernate và ràng buộc PK/FK thật ở database cần thống nhất với nhau.
+**Do not confuse `@Id` with `@Column(unique = true)`.** A unique attribute does not automatically replace the role of an entity identifier. Hibernate's ID and the actual PK/FK constraints in the database need to align with each other.
 
-## 5. Constructor không tham số để ORM khởi tạo đối tượng
+## 5. No-Argument Constructor for ORM Object Instantiation
 
-Hibernate cần khả năng tạo đối tượng khi đọc dữ liệu từ bảng hoặc thực hiện những thao tác nội bộ. Với entity JPA chuẩn, lớp phải có constructor **không tham số**, mức truy cập `public` hoặc `protected`.
+Hibernate needs the ability to instantiate objects when reading data from tables or performing internal operations. For a standard JPA entity, the class must have a **no-argument** constructor with `public` or `protected` visibility.
 
 ~~~java
 @Entity
@@ -219,7 +219,7 @@ public class Author {
     private String name;
 
     protected Author() {
-        // Constructor dành cho JPA/Hibernate.
+        // Constructor for JPA/Hibernate.
     }
 
     public Author(Long id, String name) {
@@ -229,9 +229,9 @@ public class Author {
 }
 ~~~
 
-Constructor không tham số **không bắt buộc phải public**: `protected` thường được ưu tiên để hạn chế mã nghiệp vụ tự khởi tạo entity không hợp lệ.
+The no-argument constructor **does not have to be public**: `protected` is often preferred to discourage business code from instantiating invalid entities directly.
 
-Java chỉ tự thêm constructor không tham số mặc định nếu lớp **không khai báo bất kỳ constructor nào**. Nếu bạn đã viết:
+Java only adds a default no-argument constructor automatically if the class **does not declare any constructor at all**. If you have written:
 
 ~~~java
 public Author(String name) {
@@ -239,28 +239,28 @@ public Author(String name) {
 }
 ~~~
 
-thì Java không tự tạo `Author()`. Cần khai báo tường minh constructor không tham số.
+then Java does not generate `Author()`. You must explicitly declare a no-argument constructor.
 
-### Trường hợp kế thừa
+### Inheritance Case
 
-Nếu entity kế thừa từ một lớp cha, chuỗi gọi constructor cũng phải hợp lệ theo quy tắc Java. Constructor không tham số của entity có thể gọi `super()`; lớp cha phải có constructor phù hợp để mã biên dịch.
+If an entity inherits from a superclass, the constructor call chain must also be valid according to Java rules. The entity's no-argument constructor may call `super()`; the superclass must have a suitable constructor for the code to compile.
 
-Trong Hibernate, một số cơ chế có thể tạo instance bằng kỹ thuật riêng, nhưng dựa vào đó làm entity không còn đáp ứng JPA chuẩn sẽ giảm tính di động và có thể gây lỗi khi thay provider hoặc cách tạo proxy.
+In Hibernate, certain mechanisms can instantiate objects using specialized techniques, but relying on them so that the entity no longer meets standard JPA requirements reduces portability and can cause errors when switching providers or proxy generation mechanisms.
 
-## 6. Tránh `final` đối với entity và thuộc tính persistent
+## 6. Avoiding `final` for Entities and Persistent Attributes
 
-JPA yêu cầu entity class không phải `final` và không dùng các persistent instance field hoặc method dạng `final`. Lý do kỹ thuật quan trọng là Hibernate thường có thể sử dụng **proxy subclass** và kỹ thuật bytecode để hỗ trợ nạp dữ liệu và quản lý trạng thái.
+JPA requires that an entity class not be `final` and not use `final` persistent instance fields or methods. An important technical reason is that Hibernate can often use **proxy subclasses** and bytecode techniques to support data loading and state management.
 
-Ví dụ nên tránh cho entity JPA:
+Example to avoid for JPA entities:
 
 ~~~java
 @Entity
 public final class Book {
-    // final class: không đáp ứng yêu cầu entity chuẩn JPA.
+    // final class: does not meet standard JPA entity requirements.
 }
 ~~~
 
-Với entity thông dụng, ưu tiên:
+For typical entities, prefer:
 
 ~~~java
 @Entity
@@ -275,20 +275,20 @@ public class Book {
 }
 ~~~
 
-Các lưu ý liên quan:
+Related notes:
 
-- Một số chiến lược proxy của Hibernate cần khả năng kế thừa entity và ghi đè phương thức phù hợp. `final` có thể khiến proxy không hoạt động và làm thay đổi cách lazy loading.
-- Bản thân một lớp `record` của Java là `final` và thiết kế theo cấu trúc bất biến; nó không phải lựa chọn thông thường cho JPA entity. `record` phù hợp hơn với DTO hoặc, trong một số phiên bản Hibernate, các kiểu value mapping được hỗ trợ riêng.
-- Lớp entity có thể là `abstract` nếu mô hình kế thừa yêu cầu. **Abstract** không đồng nghĩa với **final**.
-- Entity không nên là enum hoặc interface: JPA entity là lớp có thể được quản lý theo quy tắc của persistence provider.
+- Some Hibernate proxy strategies require the ability to subclass the entity and override appropriate methods. `final` can prevent proxies from working and alter lazy loading behavior.
+- A Java `record` class is itself `final` and designed with an immutable structure; it is not the typical choice for a JPA entity. A `record` is better suited for DTOs or, in some Hibernate versions, specifically supported value mappings.
+- An entity class can be `abstract` if the inheritance model requires it. **Abstract** is not synonymous with **final**.
+- An entity should not be an enum or an interface: a JPA entity is a class that can be managed according to the persistence provider's rules.
 
-Trong các dự án dùng Kotlin, data class mặc định thường là `final`; việc áp dụng entity cần quan tâm plugin mở lớp và constructor theo quy ước của Kotlin/JPA. Với Java, cách đơn giản nhất là viết entity dạng class thông thường.
+In projects using Kotlin, data classes are `final` by default; using entities requires paying attention to class-opening plugins and constructors according to Kotlin/JPA conventions. With Java, the simplest approach is to write entities as regular classes.
 
-## 7. Hibernate phải biết đọc và ghi các thuộc tính ra sao
+## 7. Hibernate Must Know How to Read and Write Attributes
 
-Entity có thể dùng hai chiến lược truy cập chính.
+An entity can use two main access strategies.
 
-### 7.1. Field access: annotation trên field
+### 7.1. Field Access: Annotations on Fields
 
 ~~~java
 @Entity
@@ -309,11 +309,11 @@ public class Book {
 }
 ~~~
 
-Trong field access, Hibernate đọc/ghi **trực tiếp vào field** theo metadata. Các field persistent có thể để `private`; getter và setter **không phải điều kiện bắt buộc** để Hibernate ánh xạ những field đó. Getter/setter vẫn hữu ích cho API nghiệp vụ của ứng dụng.
+With field access, Hibernate reads and writes **directly to fields** according to the metadata. Persistent fields can be `private`; getters and setters are **not a mandatory requirement** for Hibernate to map those fields. Getters and setters remain useful for the application's business API.
 
-Nếu không khai báo `@Access`, vị trí của `@Id` hoặc `@EmbeddedId` trên field thường xác định cách truy cập mặc định tương ứng trong phạm vi ánh xạ.
+If `@Access` is not declared, the placement of `@Id` or `@EmbeddedId` on a field typically determines the corresponding default access mode within the mapping scope.
 
-### 7.2. Property access: annotation trên getter
+### 7.2. Property Access: Annotations on Getters
 
 ~~~java
 import jakarta.persistence.Access;
@@ -352,19 +352,19 @@ public class Magazine {
 }
 ~~~
 
-Ở property access, Hibernate tương tác thông qua **getter/setter** của thuộc tính persistent. Các phương thức truy cập phải phù hợp quy ước JavaBeans và yêu cầu JPA. Không đặt annotation trên field trong khi đang thiết kế property access nếu chưa chủ động dùng `@Access` ở phạm vi thích hợp.
+With property access, Hibernate interacts through the **getter/setter** of the persistent property. Accessor methods must follow JavaBeans conventions and JPA requirements. Do not place annotations on fields when designing with property access unless `@Access` is explicitly used in the appropriate scope.
 
-| Tiêu chí | Field access | Property access |
+| Criterion | Field access | Property access |
 | --- | --- | --- |
-| Vị trí annotation ánh xạ | Field | Getter |
-| Cách provider đọc/ghi | Trực tiếp qua field | Qua getter/setter |
-| Có cần setter cho mọi field persistent? | Không | Cần phương thức cập nhật property phù hợp |
-| Có thể giữ domain API ít setter public? | Thuận tiện | Cũng có thể, nhưng phải bảo đảm property access hợp lệ |
-| Rủi ro thường gặp | Quên `@Transient` trên field phụ | Getter tính toán bị hiểu như persistent property |
+| Mapping annotation placement | Field | Getter |
+| How the provider reads/writes | Directly via field | Via getter/setter |
+| Need setters for all persistent fields? | No | Need suitable property update methods |
+| Can keep domain API with few public setters? | Convenient | Also possible, but must ensure valid property access |
+| Common pitfall | Forgetting `@Transient` on auxiliary fields | Computed getters being treated as persistent properties |
 
-Đừng dùng đồng thời annotation ở field và getter một cách ngẫu nhiên. Nếu muốn pha trộn, cần khai báo rõ `@Access` để loại bỏ tính mơ hồ.
+Do not mix annotations on fields and getters arbitrarily. If you want to mix them, declare `@Access` explicitly to eliminate ambiguity.
 
-### Những field không được lưu
+### Fields That Are Not Persisted
 
 ~~~java
 @Entity
@@ -372,25 +372,25 @@ public class Download {
     @Id
     private Long id;
 
-    private String fileName; // Persistent field theo field access.
+    private String fileName; // Persistent field under field access.
 
     @Transient
-    private String temporaryDownloadUrl; // Không lưu vào DB.
+    private String temporaryDownloadUrl; // Not saved to DB.
 
-    private transient int progressPercent; // Java transient; không persistent.
+    private transient int progressPercent; // Java transient; not persistent.
 
-    private static int activeCounter; // Static field; không persistent.
+    private static int activeCounter; // Static field; not persistent.
 
     protected Download() {
     }
 }
 ~~~
 
-Annotation `@Transient` đến từ `jakarta.persistence.Transient`, khác từ khóa `transient` của Java. Trong trường hợp field access thông dụng, cả hai có thể dùng để loại trừ thuộc tính khỏi persistent state; `static` cũng không phải dữ liệu của từng entity.
+The `@Transient` annotation comes from `jakarta.persistence.Transient`, which is different from Java's `transient` keyword. In common field access cases, both can be used to exclude an attribute from persistent state; `static` is also not per-entity instance data.
 
-## 8. Ví dụ entity hoàn chỉnh, phù hợp dùng trong thực tế
+## 8. A Complete, Production-Ready Entity Example
 
-Một entity `Book` đơn giản có thông tin sách, giá bán và mã khóa:
+A simple `Book` entity with book information, selling price, and key:
 
 ~~~java
 package com.example.library.domain;
@@ -421,7 +421,7 @@ public class Book {
     private BigDecimal price;
 
     protected Book() {
-        // JPA/Hibernate sử dụng khi tái tạo đối tượng.
+        // Used by JPA/Hibernate when reconstructing objects.
     }
 
     public Book(String title, BigDecimal price) {
@@ -444,7 +444,7 @@ public class Book {
     public void changeTitle(String newTitle) {
         String value = Objects.requireNonNull(newTitle).trim();
         if (value.isEmpty() || value.length() > 200) {
-            throw new IllegalArgumentException("Tiêu đề không hợp lệ");
+            throw new IllegalArgumentException("Invalid title");
         }
         this.title = value;
     }
@@ -452,24 +452,24 @@ public class Book {
     public void changePrice(BigDecimal newPrice) {
         BigDecimal value = Objects.requireNonNull(newPrice);
         if (value.signum() < 0) {
-            throw new IllegalArgumentException("Giá không được âm");
+            throw new IllegalArgumentException("Price must not be negative");
         }
         this.price = value;
     }
 }
 ~~~
 
-Lớp này thể hiện các đặc điểm chính:
+This class demonstrates the key characteristics:
 
-- Có `@Entity` và `@Table` xác định kiểu entity và bảng.
-- Có `@Id` và một cách sinh khóa.
-- Có constructor `protected Book()`.
-- Không là `final`; field persistent không khai báo `final`.
-- Dùng `@Access(AccessType.FIELD)` để Hibernate thao tác trên field riêng tư.
-- Có phương thức nghiệp vụ `changeTitle()` và `changePrice()` bảo vệ quy tắc ứng dụng.
-- Không yêu cầu setter public cho `id` hay mọi thuộc tính chỉ để thỏa mãn Hibernate.
+- Has `@Entity` and `@Table` defining the entity type and table.
+- Has `@Id` and a key generation strategy.
+- Has a `protected Book()` constructor.
+- Is not `final`; persistent fields are not declared `final`.
+- Uses `@Access(AccessType.FIELD)` so Hibernate operates on private fields.
+- Has domain methods `changeTitle()` and `changePrice()` protecting application rules.
+- Does not require public setters for `id` or every attribute just to satisfy Hibernate.
 
-Để minh họa schema PostgreSQL tương thích với ánh xạ:
+To illustrate a PostgreSQL schema compatible with the mapping:
 
 ~~~sql
 CREATE TABLE books (
@@ -479,15 +479,15 @@ CREATE TABLE books (
 );
 ~~~
 
-Ràng buộc database quan trọng vì nhiều đường ghi dữ liệu có thể bỏ qua kiểm tra Java. `@Column(nullable = false)` mô tả mapping và có thể ảnh hưởng DDL khi provider tạo schema, nhưng ràng buộc thực tế phải được triển khai trong database hoặc migration.
+Database constraints matter because many data write paths may bypass Java checks. `@Column(nullable = false)` describes the mapping and can affect DDL when the provider generates the schema, but actual constraints must be implemented in the database or migrations.
 
-## 9. Entity hợp lệ vẫn cần được đăng ký vào persistence unit
+## 9. A Valid Entity Still Needs to Be Registered in the Persistence Unit
 
-Một class có đầy đủ `@Entity`, `@Id` và constructor chưa chắc đã được factory đang chạy quản lý.
+A class with `@Entity`, `@Id`, and a constructor is not necessarily managed by the running factory yet.
 
-### 9.1. Với JPA thuần: khai báo trong `persistence.xml`
+### 9.1. With Plain JPA: Declaring in `persistence.xml`
 
-Ví dụ file `src/main/resources/META-INF/persistence.xml`:
+Example `src/main/resources/META-INF/persistence.xml`:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -518,22 +518,22 @@ Ví dụ file `src/main/resources/META-INF/persistence.xml`:
 </persistence>
 ~~~
 
-Đây là cấu hình minh họa: database `library`, tài khoản kết nối, driver và bảng `books` cần tồn tại; mật khẩu nên được truyền qua cơ chế cấu hình runtime thích hợp, không hardcode trong tài liệu hay repository.
+This is an illustrative configuration: the `library` database, connection account, driver, and `books` table must exist; passwords should be passed via an appropriate runtime configuration mechanism, not hardcoded in documentation or repositories.
 
-Phần `<class>` đăng ký tường minh `Book`. `<exclude-unlisted-classes>true</exclude-unlisted-classes>` ngăn các lớp chưa được liệt kê tham gia chỉ bởi cơ chế khám phá tự động trong phạm vi tương ứng.
+The `<class>` element explicitly registers `Book`. `<exclude-unlisted-classes>true</exclude-unlisted-classes>` prevents unlisted classes from participating solely through automatic discovery within the corresponding scope.
 
-Khởi tạo factory:
+Creating the factory:
 
 ~~~java
 EntityManagerFactory emf =
     Persistence.createEntityManagerFactory("libraryPU");
 ~~~
 
-Với Java SE, đường dẫn `META-INF/persistence.xml` phải nằm trên **runtime classpath**. Nếu không, provider không thể tìm persistence unit theo tên.
+In Java SE, the `META-INF/persistence.xml` path must be on the **runtime classpath**. Otherwise, the provider cannot locate the persistence unit by name.
 
-### 9.2. Với Spring Boot: cơ chế quét entity
+### 9.2. With Spring Boot: Entity Scanning
 
-Khi sử dụng Spring Boot với JPA auto-configuration, các entity nằm trong package của lớp ứng dụng chính và các package con thường được tìm thấy theo quy ước:
+When using Spring Boot with JPA auto-configuration, entities located in the main application class's package and its subpackages are typically discovered by convention:
 
 ~~~text
 com.example.library
@@ -542,7 +542,7 @@ com.example.library
     Book.java
 ~~~
 
-Nếu entity ở package nằm ngoài phạm vi mặc định, có thể chỉ rõ:
+If an entity resides in a package outside the default scope, it can be specified explicitly:
 
 ~~~java
 @SpringBootApplication
@@ -554,11 +554,11 @@ public class LibraryApplication {
 }
 ~~~
 
-Đây là đoạn minh họa, cần thêm import Spring Boot và `Book` tương ứng. `@EntityScan` xác định vùng tìm **entity**; nó không cùng nhiệm vụ với `@ComponentScan` (Spring bean) hoặc `@EnableJpaRepositories` (Spring Data repository).
+This is an illustrative snippet; the corresponding Spring Boot and `Book` imports must be added. `@EntityScan` defines the search scope for **entities**; it does not serve the same purpose as `@ComponentScan` (Spring beans) or `@EnableJpaRepositories` (Spring Data repositories).
 
-### 9.3. Với Hibernate native: `addAnnotatedClass`
+### 9.3. With Native Hibernate: `addAnnotatedClass`
 
-Nếu bootstrap bằng API riêng của Hibernate, cần đưa lớp vào `MetadataSources`:
+If bootstrapping with Hibernate's native API, the class must be added to `MetadataSources`:
 
 ~~~java
 MetadataSources sources = new MetadataSources(registry)
@@ -568,19 +568,19 @@ Metadata metadata = sources.buildMetadata();
 SessionFactory sessionFactory = metadata.buildSessionFactory();
 ~~~
 
-Ở đây `registry` là `StandardServiceRegistry` đã tạo và cấu hình trước. Phần dựng/đóng registry, factory và datasource phải được quản lý ở phạm vi ứng dụng.
+Here `registry` is a `StandardServiceRegistry` that has already been created and configured. Building and closing the registry, factory, and datasource must be managed at the application scope.
 
-Không nên nhầm:
+Do not confuse:
 
 ~~~java
 sources.addPackage("com.example.library.domain");
 ~~~
 
-với việc tự động đăng ký tất cả entity trong package. `MetadataSources.addPackage(...)` phục vụ metadata cấp package, chẳng hạn các annotation được khai báo trong `package-info.java`; nó **không thay thế** `addAnnotatedClass(Book.class)`.
+with automatically registering all entities in a package. `MetadataSources.addPackage(...)` serves package-level metadata, such as annotations declared in `package-info.java`; it **does not replace** `addAnnotatedClass(Book.class)`.
 
-### 9.4. Kiểm tra lớp đã được factory nhận diện chưa
+### 9.4. Checking Whether a Class Has Been Recognized by the Factory
 
-Dùng JPA Metamodel để xem những entity thực sự được đăng ký:
+Use the JPA Metamodel to inspect which entities are actually registered:
 
 ~~~java
 EntityManagerFactory emf =
@@ -595,40 +595,40 @@ try {
 }
 ~~~
 
-Nếu `Book` có trong metadata, danh sách sẽ chứa:
+If `Book` is in the metadata, the list will contain:
 
 ~~~text
 com.example.library.domain.Book
 ~~~
 
-Đây là kiểm tra **entity class đã nằm trong factory**, không nói rằng đang có bao nhiêu hàng sách trong database hay instance nào đang managed.
+This checks that **the entity class is present in the factory**; it does not indicate how many book rows exist in the database or which instances are currently managed.
 
-## 10. Khi nào một đối tượng cụ thể được Hibernate quản lý?
+## 10. When Is a Specific Object Managed by Hibernate?
 
-Sự khác biệt giữa **mapped entity class** và **managed instance** thể hiện rõ qua vòng đời JPA.
+The difference between a **mapped entity class** and a **managed instance** is clearly reflected through the JPA lifecycle.
 
 ~~~mermaid
 stateDiagram-v2
     [*] --> New: new Book(...)
     New --> Managed: persist(...)
     Managed --> Detached: detach / clear / close context
-    Detached --> Managed: merge(...) trả về bản managed
+    Detached --> Managed: merge(...) returns a managed instance
     Managed --> Removed: remove(...)
-    Removed --> [*]: flush/commit xóa thành công
+    Removed --> [*]: flush/commit deletes successfully
 ~~~
 
-Sơ đồ diễn tả luồng thông dụng; `merge()` trả về **instance managed** tương ứng, không biến đối tượng detached ban đầu thành managed theo kiểu thay đổi trực tiếp trạng thái của cùng một Java object.
+The diagram depicts the typical flow; `merge()` returns the corresponding **managed instance**, rather than mutating the original detached object into a managed one by changing the state of that exact same Java object directly.
 
-| Trạng thái | Mô tả | Hibernate theo dõi thay đổi? |
+| State | Description | Does Hibernate track changes? |
 | --- | --- | --- |
-| New/transient | Mới tạo bằng `new` | Không |
-| Managed/persistent | Đang thuộc `EntityManager` hoặc `Session` hiện hành | Có, trong phạm vi persistence context |
-| Detached | Từng managed nhưng đã bị tách | Không, cho tới khi hợp nhất/được xử lý trong context mới |
-| Removed | Đang managed và được đánh dấu xóa | Được xử lý theo thao tác xóa khi đồng bộ |
+| New/transient | Newly created with `new` | No |
+| Managed/persistent | Currently belongs to an active `EntityManager` or `Session` | Yes, within the scope of the persistence context |
+| Detached | Was managed, but has been detached | No, until merged/handled in a new context |
+| Removed | Managed and marked for deletion | Handled as a delete operation upon synchronization |
 
-### Từ `new` đến `persist` và `commit`
+### From `new` to `persist` and `commit`
 
-Giả sử ứng dụng đã khởi tạo `EntityManagerFactory emf` với unit `libraryPU`. Ví dụ đơn giản:
+Assume the application has initialized `EntityManagerFactory emf` with the `libraryPU` unit. Simple example:
 
 ~~~java
 import jakarta.persistence.EntityManager;
@@ -642,16 +642,16 @@ try {
     tx.begin();
 
     Book book = new Book(
-        "Hibernate cơ bản",
+        "Hibernate Fundamentals",
         new BigDecimal("250000.00")
     );
 
-    // Mới new: Hibernate chưa quản lý instance này.
+    // Newly constructed: Hibernate does not manage this instance yet.
     System.out.println(em.contains(book)); // false
 
     em.persist(book);
 
-    // Sau persist: instance thuộc persistence context.
+    // After persist: the instance belongs to the persistence context.
     System.out.println(em.contains(book)); // true
 
     tx.commit();
@@ -665,17 +665,17 @@ try {
 }
 ~~~
 
-Các thời điểm cần nhớ:
+Key moments to remember:
 
-1. `new Book(...)` chỉ tạo object trong JVM, không chèn hàng SQL.
-2. `em.persist(book)` làm đối tượng mới trở thành managed. Hibernate sẽ đưa thao tác chèn vào quy trình đồng bộ; với chiến lược IDENTITY có thể cần `INSERT` sớm để lấy ID.
-3. `flush` đồng bộ các thay đổi đang chờ tới database, nhưng chưa đồng nghĩa với commit.
-4. `tx.commit()` cam kết giao dịch thành công; nếu transaction rollback thì `INSERT` chưa commit cũng bị hủy.
-5. `em.close()` kết thúc persistence context; đối tượng Java còn được giữ ở biến bên ngoài sẽ không còn managed trong context vừa đóng.
+1. `new Book(...)` only creates an object in the JVM; it does not insert a SQL row.
+2. `em.persist(book)` makes the new object managed. Hibernate schedules the insert operation for synchronization; with the IDENTITY strategy, an early `INSERT` may be required to obtain the ID.
+3. `flush` synchronizes pending changes to the database, but is not synonymous with commit.
+4. `tx.commit()` commits the transaction; if the transaction rolls back, the uncommitted `INSERT` is also reverted.
+5. `em.close()` ends the persistence context; Java objects still held in external variables are no longer managed in the closed context.
 
-Trong ví dụ resource-local ở trên, Hibernate quản lý thao tác ghi trong transaction. Với Spring, thường đặt ranh giới transaction ở service bằng `@Transactional`, thay vì tự `begin()`/`commit()`.
+In the resource-local example above, Hibernate manages write operations within a transaction. With Spring, transaction boundaries are typically placed at the service layer using `@Transactional`, rather than calling `begin()`/`commit()` manually.
 
-### Nạp dữ liệu bằng `find`
+### Loading Data with `find`
 
 ~~~java
 EntityManager em = emf.createEntityManager();
@@ -691,46 +691,46 @@ try {
 }
 ~~~
 
-`find()` trả về entity managed nếu tồn tại và context đang mở; kết quả có thể lấy từ persistence context trước khi cần query SQL. Nếu không tồn tại, `find()` trả về `null`. Một lần đọc không tự động cam kết thao tác ghi.
+`find()` returns a managed entity if it exists and the context is open; the result may be retrieved from the persistence context before a SQL query is needed. If it does not exist, `find()` returns `null`. A read operation does not automatically commit write operations.
 
-Trong cùng một persistence context, Hibernate/JPA bảo toàn quy tắc định danh: cùng một hàng và kiểu entity thường tương ứng cùng một instance Java managed. Hai context khác nhau có thể tạo **hai object Java khác nhau** đại diện cùng hàng SQL.
+Within the same persistence context, Hibernate/JPA preserves the identity guarantee: the same row and entity type typically correspond to the same managed Java instance. Two different contexts may create **two different Java objects** representing the same SQL row.
 
-### Managed không đồng nghĩa dữ liệu đã commit
+### Managed Does Not Mean Data Is Committed
 
-Hibernate có thể theo dõi thay đổi trên managed entity theo cơ chế *dirty checking*:
+Hibernate can track changes on a managed entity via *dirty checking*:
 
 ~~~java
 Book book = em.find(Book.class, 15L);
 book.changePrice(new BigDecimal("275000.00"));
 ~~~
 
-Nếu thao tác nằm trong transaction phù hợp, Hibernate có thể phát hiện `price` đổi và phát sinh `UPDATE` khi flush. Không cần bắt buộc gọi `save()` sau từng setter của một entity đang managed. Nhưng nếu transaction rollback, dữ liệu database chưa được cam kết theo giá trị mới.
+If the operation occurs within an appropriate transaction, Hibernate can detect that `price` changed and emit an `UPDATE` on flush. Calling `save()` after every setter of a managed entity is not required. However, if the transaction rolls back, the database data is not committed with the new value.
 
-### Trường hợp detached và `merge`
+### Detached State and `merge`
 
-Sau khi `em.close()`, instance vừa đọc vẫn là một object Java hợp lệ; tuy nhiên thay đổi nó không tự đồng bộ với database.
+After `em.close()`, the previously loaded instance remains a valid Java object; however, modifying it will not automatically synchronize with the database.
 
 ~~~java
 Book managedCopy = em.merge(detachedBook);
-// managedCopy là instance được quản lý bởi em hiện tại.
-// detachedBook không đương nhiên trở thành instance managed.
+// managedCopy is the instance managed by the current em.
+// detachedBook does not automatically become a managed instance.
 ~~~
 
-Để `merge` có ý nghĩa ghi dữ liệu, cần context và transaction phù hợp. Không nên mặc định instance trả về từ `merge` là cùng tham chiếu Java với object ban đầu.
+For `merge` to meaningfully persist data, an appropriate context and transaction are required. Do not assume the instance returned by `merge` is the same Java reference as the original object.
 
-## 11. Entity, value object, DTO và class thường khác nhau
+## 11. Entities, Value Objects, DTOs, and Regular Classes Differ
 
-Chọn loại lớp phù hợp rất quan trọng vì **không phải mọi dữ liệu cần một entity có định danh riêng**.
+Choosing the right class kind is important because **not all data needs an entity with its own identity**.
 
-| Loại lớp | Có định danh riêng trong JPA? | Cách dùng phổ biến |
+| Class kind | Has its own JPA identity? | Common usage |
 | --- | --- | --- |
-| `@Entity` | Có | Bản ghi có vòng đời độc lập, được EntityManager quản lý |
-| `@Embeddable` | Không có định danh entity độc lập | Giá trị nhúng vào entity, ví dụ địa chỉ |
-| `@MappedSuperclass` | Không phải entity độc lập | Chia sẻ field/ID ánh xạ cho các lớp entity con |
-| DTO/record | Không | Truyền dữ liệu qua API, trả kết quả truy vấn, hiển thị |
-| Service/repository | Không | Xử lý nghiệp vụ hoặc truy cập dữ liệu, không tự lưu thành hàng |
+| `@Entity` | Yes | Records with an independent lifecycle, managed by EntityManager |
+| `@Embeddable` | No independent entity identity | Values embedded into an entity, e.g., an address |
+| `@MappedSuperclass` | Not an independent entity | Sharing mapped fields/IDs for entity subclasses |
+| DTO/record | No | Transferring data across APIs, returning query results, presentation |
+| Service/repository | No | Business processing or data access, not stored as a row itself |
 
-Ví dụ `Address` là kiểu giá trị nhúng:
+Example of `Address` as an embedded value type:
 
 ~~~java
 import jakarta.persistence.Embeddable;
@@ -750,7 +750,7 @@ public class Address {
 }
 ~~~
 
-Entity chứa địa chỉ:
+Entity containing the address:
 
 ~~~java
 @Entity
@@ -766,20 +766,20 @@ public class Customer {
 }
 ~~~
 
-`Address` không có khóa chính riêng; các trường của nó thường được lưu cùng hàng `Customer`. `@Embedded` lấy từ `jakarta.persistence.Embedded`.
+`Address` has no primary key of its own; its fields are typically stored in the same row as `Customer`. `@Embedded` comes from `jakarta.persistence.Embedded`.
 
-Ví dụ DTO:
+Example DTO:
 
 ~~~java
 public record BookResponse(Long id, String title) {
 }
 ~~~
 
-`BookResponse` thích hợp để trả kết quả qua API; không nên thêm `@Entity` chỉ vì nó chứa các trường giống bảng SQL. DTO có thể bất biến và không có constructor không tham số vì nó không tham gia vòng đời entity.
+`BookResponse` is appropriate for returning results over an API; do not add `@Entity` just because its fields resemble a SQL table. A DTO can be immutable and lack a no-argument constructor because it does not participate in the entity lifecycle.
 
-## 12. Các điểm cần chú ý với proxy và lazy loading
+## 12. Key Considerations with Proxies and Lazy Loading
 
-Hibernate có thể sử dụng proxy cho association nạp trễ. Ví dụ một hóa đơn có quan hệ:
+Hibernate can use proxies for lazily loaded associations. For example, an invoice with a relation:
 
 ~~~java
 @Entity
@@ -795,21 +795,21 @@ public class Invoice {
 }
 ~~~
 
-Khi truy cập `invoice.getCustomer()`, Hibernate có thể trả về một proxy thay vì nạp ngay toàn bộ dữ liệu của khách hàng. Việc proxy có thể hoạt động còn tùy kiểu class, phương thức, bytecode enhancement và cấu hình.
+When accessing `invoice.getCustomer()`, Hibernate may return a proxy instead of immediately loading all customer data. Whether proxying works also depends on the class type, methods, bytecode enhancement, and configuration.
 
-Hệ quả đối với thiết kế entity:
+Implications for entity design:
 
-- Tránh `final class` và `final` trên những phương thức Hibernate cần proxy.
-- Đảm bảo constructor không tham số phù hợp để provider tạo đối tượng.
-- Đừng đặt tác vụ phụ thuộc dịch vụ ngoài hoặc logic nặng trong constructor không tham số.
-- Tránh gọi phương thức truy cập lazy association tùy ý sau khi đóng session; khi dữ liệu cần nạp mà không còn context phù hợp, có thể gặp `LazyInitializationException`.
-- Đừng nhầm “object là proxy” với “object không phải entity”. Proxy là một kỹ thuật triển khai để đại diện entity trong lúc nạp dữ liệu.
+- Avoid `final class` and `final` on methods that Hibernate needs to proxy.
+- Ensure an appropriate no-argument constructor so the provider can instantiate the object.
+- Do not place tasks depending on external services or heavy logic in the no-argument constructor.
+- Avoid arbitrarily calling methods that access lazy associations after closing the session; when data needs to be loaded without an active context, a `LazyInitializationException` may occur.
+- Do not confuse "the object is a proxy" with "the object is not an entity." A proxy is an implementation technique to represent an entity while loading data.
 
-Không phải mọi association và mọi phương thức đều dùng proxy; bản thân `FetchType.LAZY` là chỉ dẫn cơ chế nạp, còn hành vi cụ thể cần xét theo cấu hình thực tế.
+Not every association or every method uses a proxy; `FetchType.LAZY` itself is a loading strategy hint, and exact behavior must be evaluated according to the actual configuration.
 
-## 13. Lỗi hay gặp khi định nghĩa entity
+## 13. Common Mistakes When Defining Entities
 
-### 13.1. Thiếu `@Id`
+### 13.1. Missing `@Id`
 
 ~~~java
 @Entity
@@ -822,16 +822,16 @@ public class Product {
 }
 ~~~
 
-Hibernate không biết thuộc tính nào là định danh chính. Cần khai báo khóa:
+Hibernate does not know which attribute is the primary identifier. A key must be declared:
 
 ~~~java
 @Id
 private String sku;
 ~~~
 
-Nếu `sku` là mã do nghiệp vụ cấp thì không cần `@GeneratedValue`; ứng dụng phải bảo đảm cấp ID hợp lệ, duy nhất và ổn định. Nếu SKU có thể thay đổi, cân nhắc dùng ID thay thế và đặt unique constraint cho SKU.
+If `sku` is a business-assigned code, `@GeneratedValue` is not needed; the application must ensure valid, unique, and stable IDs are assigned. If the SKU can change, consider using a surrogate ID and placing a unique constraint on the SKU.
 
-### 13.2. Chỉ có constructor có tham số
+### 13.2. Only Having a Parameterized Constructor
 
 ~~~java
 @Entity
@@ -845,42 +845,42 @@ public class Publisher {
 }
 ~~~
 
-Thiếu constructor không tham số hợp lệ. Thêm:
+A valid no-argument constructor is missing. Add:
 
 ~~~java
 protected Publisher() {
 }
 ~~~
 
-Nếu dùng Lombok `@AllArgsConstructor` hoặc `@Builder`, cần bảo đảm vẫn có constructor không tham số mức truy cập đúng với JPA (chẳng hạn cấu hình `@NoArgsConstructor(access = AccessLevel.PROTECTED)` khi phù hợp). Không nên dùng mọi annotation sinh mã tự động mà chưa hiểu cấu trúc class cuối cùng.
+If using Lombok `@AllArgsConstructor` or `@Builder`, ensure a no-argument constructor with JPA-compliant visibility is still present (such as configuring `@NoArgsConstructor(access = AccessLevel.PROTECTED)` where appropriate). Avoid using code-generation annotations without understanding the resulting class structure.
 
-### 13.3. Dùng `final` hoặc `record` làm entity
+### 13.3. Using `final` or `record` as an Entity
 
 ~~~java
 public record UserRecord(Long id, String email) {
 }
 ~~~
 
-`record` là kiểu dữ liệu hữu ích cho DTO, nhưng không đáp ứng trực tiếp yêu cầu entity class chuẩn JPA (tính `final` và constructor/writability). Hãy dùng class entity thông thường, còn record để mang dữ liệu đọc ra hoặc trả về API.
+`record` is a useful data type for DTOs, but it does not directly meet standard JPA entity class requirements (`final` nature and constructor/writability). Use a regular class for entities, and use records to carry read data or API responses.
 
-### 13.4. Import nhầm `javax.persistence` và `jakarta.persistence`
+### 13.4. Mixing Up `javax.persistence` and `jakarta.persistence` Imports
 
-Một dự án dùng API/provider hiện đại có thể không nhận diện annotation của namespace cũ nếu dependency trộn phiên bản. Đối với ứng dụng Hibernate 6+ theo Jakarta Persistence, hãy dùng:
+A project using modern APIs/providers may not recognize annotations from the old namespace if dependencies mix versions. For Hibernate 6+ applications following Jakarta Persistence, use:
 
 ~~~java
 import jakarta.persistence.Entity;
 import jakarta.persistence.Id;
 ~~~
 
-Đồng bộ phiên bản Hibernate, framework, JPA API và mapping XML; tránh sửa ngẫu nhiên một import trong khi cả project đang dùng bộ dependency khác.
+Keep Hibernate, framework, JPA API, and XML mapping versions aligned; avoid randomly changing one import while the rest of the project uses a different dependency set.
 
-### 13.5. Quên đăng ký entity với persistence unit
+### 13.5. Forgetting to Register the Entity with the Persistence Unit
 
-Nếu class có `@Entity` nhưng `persistence.xml` đặt `<exclude-unlisted-classes>true</exclude-unlisted-classes>` mà không liệt kê class, hoặc entity nằm ngoài phạm vi quét của Spring Boot, Hibernate có thể báo `Unknown entity` hoặc `Not a managed type`.
+If a class has `@Entity` but `persistence.xml` sets `<exclude-unlisted-classes>true</exclude-unlisted-classes>` without listing the class, or the entity is outside Spring Boot's scan scope, Hibernate may report `Unknown entity` or `Not a managed type`.
 
-Hướng xử lý: xác định ứng dụng đang bootstrap theo cách nào, rồi thêm class vào `<class>`, chỉnh `@EntityScan` hoặc gọi `addAnnotatedClass(...)` phù hợp.
+Resolution: determine how the application bootstraps, then add the class to `<class>`, adjust `@EntityScan`, or call `addAnnotatedClass(...)` accordingly.
 
-### 13.6. Trộn field access và property access
+### 13.6. Mixing Field Access and Property Access
 
 ~~~java
 @Entity
@@ -900,44 +900,44 @@ public class Example {
 }
 ~~~
 
-Đặt annotation cho getter giữa ánh xạ field access có thể dẫn tới metadata không như dự kiến. Nên thống nhất vị trí annotation hoặc dùng `@Access` tường minh khi cần trộn ở những thuộc tính đặc biệt.
+Placing an annotation on a getter within a field-access mapping can lead to unexpected metadata. Keep annotation placement consistent or use explicit `@Access` when mixing on specific attributes is needed.
 
-### 13.7. Hiểu sai `equals()`, `hashCode()` và định danh
+### 13.7. Misunderstanding `equals()`, `hashCode()`, and Identity
 
-Entity thường được so sánh bằng thông tin định danh, nhưng một ID được sinh có thể chỉ xuất hiện sau `persist`/`INSERT`. Nếu `hashCode()` thay đổi khi object đang nằm trong `HashSet` hoặc `HashMap`, cấu trúc tập hợp có thể hoạt động sai.
+Entities are often compared by identity information, yet a generated ID may only appear after `persist`/`INSERT`. If `hashCode()` changes while the object is inside a `HashSet` or `HashMap`, collection structures can behave incorrectly.
 
-Ngoài ra, Hibernate proxy và các trạng thái detached khiến việc so sánh entity tinh tế hơn so sánh DTO. Không nên mặc định `@Data` của Lombok là lựa chọn phù hợp cho mọi entity: nó có thể sinh `equals`/`hashCode` dựa trên nhiều thuộc tính và quan hệ, gây truy cập lazy association ngoài ý muốn hoặc vòng lặp trong quan hệ hai chiều.
+Additionally, Hibernate proxies and detached states make entity equality more subtle than DTO equality. Do not assume Lombok's `@Data` is a suitable choice for every entity: it can generate `equals`/`hashCode` based on multiple attributes and associations, triggering unintended lazy association fetches or cycles in bidirectional relationships.
 
-### 13.8. Có annotation nhưng schema thực tế chưa phù hợp
+### 13.8. Having Annotations Without a Matching Actual Schema
 
-`@Entity` và `@Column` không bảo đảm bảng/cột đã tồn tại. Nếu dùng `hibernate.hbm2ddl.auto=validate`, Hibernate kiểm tra schema và có thể báo lỗi khi khác mapping. Nếu tắt validate, lỗi có thể chỉ lộ ra khi chạy SQL.
+`@Entity` and `@Column` do not guarantee that tables/columns already exist. If using `hibernate.hbm2ddl.auto=validate`, Hibernate validates the schema and may throw an error if it differs from the mapping. If validation is disabled, errors may only surface when SQL executes.
 
-Trong hệ thống có dữ liệu cần giữ, nên kiểm soát schema bằng migration. Tránh dùng `create` hoặc `create-drop` trên database có dữ liệu quan trọng vì các chế độ ấy có thể tạo lại hoặc xóa cấu trúc bảng.
+In systems with data to preserve, manage the schema via migrations. Avoid using `create` or `create-drop` on databases containing important data, as those modes can recreate or drop table structures.
 
-## 14. Phân biệt ràng buộc kỹ thuật với khuyến nghị thiết kế
+## 14. Distinguishing Technical Constraints from Design Recommendations
 
-Một số quy tắc giúp entity dễ bảo trì nhưng **không phải điều kiện bắt buộc để Hibernate nhận diện entity**:
+Some practices make entities easier to maintain but **are not mandatory conditions for Hibernate to recognize an entity**:
 
-| Thực hành | Bắt buộc? | Giải thích |
+| Practice | Mandatory? | Explanation |
 | --- | --- | --- |
-| Có `@Entity` hoặc mapping XML tương đương | Có, để định nghĩa entity mapping | Cần nguồn metadata xác định kiểu entity |
-| Có khóa định danh `@Id`/`@EmbeddedId` hoặc kế thừa phù hợp | Có | Entity cần identifier |
-| Constructor không tham số `public`/`protected` theo JPA | Có | JPA provider cần khởi tạo entity |
-| Class không `final` theo JPA | Có | Liên quan khả năng quản lý/proxy theo chuẩn |
-| Có `@Table` | Không | Có thể dùng bảng theo tên mặc định |
-| Có `@Column` cho mọi field | Không | Các thuộc tính persistent thường được ánh xạ mặc định |
-| Có `@GeneratedValue` | Không | Có thể tự cấp identifier |
-| Có getter và setter public cho mọi field | Không, nếu field access | Hibernate có thể đọc/ghi qua field |
-| Mỗi entity nằm trong package `entity` | Không | Tên package là lựa chọn tổ chức mã |
-| Entity có constructor nghiệp vụ và phương thức đổi trạng thái có kiểm soát | Khuyến nghị | Giúp bảo vệ bất biến của domain |
-| Không gọi cơ sở dữ liệu từ constructor | Khuyến nghị | Constructor cần đơn giản, an toàn khi ORM khởi tạo |
-| Tách DTO khỏi entity dùng cho API | Khuyến nghị | Giảm phụ thuộc persistence, tránh lộ quan hệ/lazy loading |
+| Having `@Entity` or equivalent XML mapping | Yes, to define entity mapping | Needs a metadata source identifying the entity type |
+| Having an identifier `@Id`/`@EmbeddedId` or proper inheritance | Yes | An entity requires an identifier |
+| `public`/`protected` no-arg constructor per JPA | Yes | The JPA provider needs to instantiate the entity |
+| Non-`final` class per JPA | Yes | Related to management/proxying capabilities under the standard |
+| Having `@Table` | No | Default table naming can be used |
+| Having `@Column` on every field | No | Persistent attributes are typically mapped by default |
+| Having `@GeneratedValue` | No | Identifiers can be assigned manually |
+| Having public getters and setters for every field | No, if using field access | Hibernate can read/write via fields |
+| Every entity resides in an `entity` package | No | Package naming is a code organization choice |
+| Entity has business constructors and controlled state-mutation methods | Recommended | Helps protect domain invariants |
+| Not calling the database from constructors | Recommended | Constructors should remain simple and safe when ORM instantiates objects |
+| Separating DTOs from entities used for APIs | Recommended | Reduces persistence coupling, avoids exposing associations/lazy loading |
 
-Một điểm cần nhớ: **không có yêu cầu entity phải kế thừa một class Hibernate đặc biệt hoặc triển khai interface Hibernate nào**. Đây là ưu điểm quan trọng của mô hình POJO (*Plain Old Java Object*) với JPA.
+One key point to remember: **there is no requirement for an entity to extend a special Hibernate class or implement any Hibernate interface**. This is an important advantage of the POJO (*Plain Old Java Object*) model with JPA.
 
-## 15. Quan sát thực thể được quản lý bằng API chuẩn
+## 15. Observing Managed Entities Using Standard APIs
 
-Giả sử `Book` đã được đăng ký và `EntityManagerFactory` đã khởi tạo. Có thể quan sát cả **metadata cấp lớp** lẫn **trạng thái cấp đối tượng**:
+Assume `Book` has been registered and `EntityManagerFactory` has been initialized. Both **class-level metadata** and **object-level state** can be observed:
 
 ~~~java
 import jakarta.persistence.EntityManager;
@@ -952,7 +952,7 @@ public class EntityLifecycleDemo {
             Persistence.createEntityManagerFactory("libraryPU");
 
         try {
-            // Kiểm tra Book thuộc mô hình entity của factory.
+            // Check whether Book belongs to the factory's entity model.
             boolean registered = emf.getMetamodel()
                 .getEntities()
                 .stream()
@@ -964,7 +964,7 @@ public class EntityLifecycleDemo {
             EntityTransaction tx = em.getTransaction();
 
             Book book = new Book(
-                "Tìm hiểu JPA",
+                "Understanding JPA",
                 new BigDecimal("199000.00")
             );
 
@@ -992,7 +992,7 @@ public class EntityLifecycleDemo {
 }
 ~~~
 
-Trong đoạn trên, `Book` được hiểu là lớp đã khai báo ở mục trước và nằm trên classpath; cần import `com.example.library.domain.Book` nếu khác package. Ví dụ cần driver JDBC, cấu hình unit và schema tương ứng để chạy. Với một entity được đăng ký hợp lệ, ý nghĩa kết quả là:
+In the snippet above, `Book` refers to the class declared in the previous section on the classpath; import `com.example.library.domain.Book` if in a different package. The example requires a JDBC driver, persistence unit configuration, and corresponding schema to run. For a validly registered entity, the output means:
 
 ~~~text
 Registered: true
@@ -1000,60 +1000,60 @@ Before persist: false
 After persist: true
 ~~~
 
-Hai dòng `contains` phụ thuộc **chính instance đó và chính EntityManager đó**. `contains` không dùng để hỏi “bảng có dữ liệu hay không” hay “class đã đăng ký chưa”; vì thế mới cần thêm `getMetamodel()` khi quan sát cấu hình cấp lớp.
+The two `contains` lines depend on **that specific instance and that specific EntityManager**. `contains` is not used to ask "does the table have data" or "is the class registered"; that is why `getMetamodel()` is needed when inspecting class-level configuration.
 
-## 16. Câu hỏi tự luyện
+## 16. Self-Check Questions
 
-**Câu 1.** Lớp Java có `@Entity` và `@Id` nhưng không được đưa vào persistence unit. Có thể gọi `em.persist(new MyEntity())` và chắc chắn Hibernate nhận diện nó không?
+**Question 1.** A Java class has `@Entity` and `@Id` but is not included in the persistence unit. Can you call `em.persist(new MyEntity())` and be certain Hibernate will recognize it?
 
-**Trả lời:** Không. Annotation mô tả mapping, nhưng factory hiện tại phải nạp mapping của lớp đó. Cần đăng ký hoặc quét entity đúng phạm vi.
+**Answer:** No. Annotations describe the mapping, but the current factory must load that class's mapping. The entity must be registered or scanned within the proper scope.
 
-**Câu 2.** Một entity dùng field access, tất cả các field đều `private` và không có setter public. Nó có thể hợp lệ không?
+**Question 2.** An entity uses field access, all its fields are `private`, and it has no public setters. Can it be valid?
 
-**Trả lời:** Có. Hibernate có thể truy cập field theo cơ chế field access, miễn là lớp và metadata đáp ứng các yêu cầu khác. Setter public không bắt buộc cho mọi field.
+**Answer:** Yes. Hibernate can access fields via the field access mechanism, provided the class and metadata meet the other requirements. Public setters are not mandatory for every field.
 
-**Câu 3.** `@GeneratedValue` có phải điều kiện bắt buộc cho mọi entity không?
+**Question 3.** Is `@GeneratedValue` mandatory for every entity?
 
-**Trả lời:** Không. Entity phải có identifier, nhưng khóa có thể được ứng dụng tự cấp; `@GeneratedValue` là một chiến lược sinh khóa.
+**Answer:** No. An entity must have an identifier, but the key can be assigned by the application; `@GeneratedValue` is a key generation strategy.
 
-**Câu 4.** Sau `new Book(...)`, nếu object thuộc lớp `@Entity`, nó đã được theo dõi thay đổi chưa?
+**Question 4.** After `new Book(...)`, if the object belongs to an `@Entity` class, are its changes tracked yet?
 
-**Trả lời:** Chưa. Object mới ở trạng thái transient. Nó trở thành managed khi được đưa vào persistence context theo thao tác hợp lệ, chẳng hạn `persist()`.
+**Answer:** Not yet. The new object is in the transient state. It becomes managed when placed into a persistence context via a valid operation, such as `persist()`.
 
-**Câu 5.** Đóng `EntityManager` xong, instance `Book` trước đó còn là object Java và có dữ liệu không?
+**Question 5.** After closing the `EntityManager`, is the previous `Book` instance still a Java object holding data?
 
-**Trả lời:** Có. Nhưng nó không còn được persistence context đã đóng theo dõi, nên thay đổi sau đó không tự được ghi xuống database.
+**Answer:** Yes. However, it is no longer tracked by the closed persistence context, so subsequent changes are not automatically written to the database.
 
-**Câu 6.** Một lớp `@Embeddable` có thể dùng bên trong entity. Nó có trở thành entity độc lập chỉ vì có các cột được lưu không?
+**Question 6.** An `@Embeddable` class can be used inside an entity. Does it become an independent entity simply because its columns are persisted?
 
-**Trả lời:** Không. Nó là value type được nhúng; không có entity identity riêng chỉ bởi `@Embeddable`.
+**Answer:** No. It is an embedded value type; it does not have its own entity identity solely by being `@Embeddable`.
 
-**Câu 7.** Vì sao `@EntityScan` và `@ComponentScan` trong Spring Boot không thể thay thế nhau?
+**Question 7.** Why are `@EntityScan` and `@ComponentScan` in Spring Boot not interchangeable?
 
-**Trả lời:** Entity scan tìm lớp được JPA quản lý; component scan tìm Spring beans như service/controller/configuration. Hai cơ chế phục vụ hai mô hình quản lý khác nhau.
+**Answer:** Entity scan locates JPA-managed classes; component scan locates Spring beans such as services, controllers, and configurations. The two mechanisms serve two different management models.
 
-## 17. Sơ đồ tổng hợp: từ class đến managed object
+## 17. Summary Diagram: From Class to Managed Object
 
 ~~~mermaid
 flowchart TD
-    A["Lớp Java"] --> B{"Có entity mapping hợp lệ?"}
-    B -- "Không" --> X["Vẫn là lớp Java thông thường"]
-    B -- "Có" --> C{"Cấu trúc/ID/constructor đáp ứng JPA?"}
-    C -- "Không" --> Y["Sửa ánh xạ hoặc thiết kế lớp"]
-    C -- "Có" --> D{"Được factory đăng ký hoặc khám phá?"}
-    D -- "Không" --> Z["Lớp chưa thuộc mô hình persistence hiện tại"]
-    D -- "Có" --> E["Mapped entity class"]
+    A["Java class"] --> B{"Has valid entity mapping?"}
+    B -- "No" --> X["Remains a regular Java class"]
+    B -- "Yes" --> C{"Structure/ID/constructor satisfy JPA?"}
+    C -- "No" --> Y["Fix mapping or class design"]
+    C -- "Yes" --> D{"Registered or discovered by factory?"}
+    D -- "No" --> Z["Class not yet part of current persistence model"]
+    D -- "Yes" --> E["Mapped entity class"]
     E --> F["new Book(...)"]
     F --> G["Transient instance"]
     E --> H["find(...)"]
     H --> I["Managed instance"]
     G --> J["persist(...)"]
     J --> I
-    I --> K["flush và commit trong transaction"]
+    I --> K["flush and commit in transaction"]
     I --> L["detach / close persistence context"]
     L --> M["Detached instance"]
 ~~~
 
-**Ba tầng nhận diện cần nhớ:** (1) class có mapping entity hợp lệ; (2) mapping của class nằm trong `EntityManagerFactory`/`SessionFactory` đang dùng; (3) instance cụ thể đang thuộc `EntityManager`/`Session` nào. Khi debug Hibernate, xác định chính xác đang gặp vấn đề ở tầng nào sẽ giúp tìm nguyên nhân nhanh hơn.
+**Three levels of recognition to remember:** (1) the class has a valid entity mapping; (2) the class's mapping is loaded in the active `EntityManagerFactory`/`SessionFactory`; (3) a specific instance belongs to a particular `EntityManager`/`Session`. When debugging Hibernate, pinpointing which level the issue occurs at helps locate the root cause faster.
 
-Với nền tảng đó, bạn có thể chuyển một POJO thành entity đúng chuẩn, biết khi nào Hibernate có thể tạo và quản lý object, và tránh những lỗi thường thấy về khóa chính, constructor, proxy, package scanning và trạng thái persistence context.
+With this foundation, you can turn a POJO into a compliant entity, know when Hibernate can instantiate and manage objects, and avoid common pitfalls regarding primary keys, constructors, proxies, package scanning, and persistence context states.

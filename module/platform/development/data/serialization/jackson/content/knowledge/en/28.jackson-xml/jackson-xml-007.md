@@ -1,27 +1,27 @@
-# Xử lý văn bản và giới hạn của nội dung XML hỗn hợp
+# Handling Text and Limitations of Mixed XML Content
 
-XML có thể chứa nhiều loại nội dung bên trong một element: text, element con, comment, processing instruction và các node đặc biệt khác. Một trường hợp quan trọng là **mixed content** — nội dung mà text và element con xen kẽ theo đúng thứ tự. Ví dụ:
+XML can contain several kinds of content inside an element: text, child elements, comments, processing instructions, and other special nodes. One important case is **mixed content** — content where text and child elements interleave in a specific order. For example:
 
 ```xml
 <p>Jackson đọc <em>XML</em> và giữ phần văn bản còn lại.</p>
 ```
 
-Trong element `p`, có text `Jackson đọc `, element con `em`, rồi lại có text ` và giữ phần văn bản còn lại.`. Thứ tự xen kẽ này mang ý nghĩa nội dung. Nếu gom toàn bộ text vào một chuỗi và gom element con vào một danh sách riêng, ta sẽ mất vị trí của từng đoạn text so với element con.
+Inside the `p` element, there is the text `Jackson đọc `, the child element `em`, and then the text ` và giữ phần văn bản còn lại.`. This interleaved order carries content meaning. If you gather all text into one string and gather child elements into a separate list, you lose the position of each text segment relative to the child elements.
 
-Jackson XML (`jackson-dataformat-xml`) hỗ trợ ánh xạ XML sang POJO, attribute, element và text content. Annotation `@JacksonXmlText` hữu ích cho element có simple text content, chẳng hạn `<price currency="VND">125000</price>`. Tuy nhiên, mô hình databinding theo property của Jackson XML không phải mô hình tổng quát để bảo toàn mọi chuỗi node text/element xen kẽ trong mixed content. Khi thứ tự xen kẽ phải được giữ chính xác, nên dùng StAX hoặc DOM và biểu diễn nội dung thành danh sách node/segment có thứ tự.
+Jackson XML (`jackson-dataformat-xml`) supports mapping XML to POJOs, attributes, elements, and text content. The `@JacksonXmlText` annotation is useful for elements with simple text content, such as `<price currency="VND">125000</price>`. However, Jackson XML's property-based databinding model is not a general-purpose model for preserving arbitrary sequences of interleaved text/element nodes in mixed content. When interleaved order must be preserved accurately, use StAX or DOM and represent content as an ordered list of nodes/segments.
 
-## 1. XML có những loại nội dung nào?
+## 1. What Kinds of Content Can XML Have?
 
-Một XML element có thể chứa:
+An XML element can contain:
 
-- **Text node:** đoạn ký tự thông thường giữa các markup.
-- **Child element:** element lồng bên trong.
-- **Attribute:** metadata nằm trong start tag.
-- **CDATA section:** vùng ký tự được viết giữa `<![CDATA[` và `]]>`; về mặt nội dung, nó vẫn biểu diễn text.
-- **Comment:** ghi chú XML nằm giữa `<!--` và `-->`.
-- **Processing instruction:** chỉ thị dành cho ứng dụng xử lý XML.
+- **Text nodes:** ordinary character sequences between markup.
+- **Child elements:** nested elements inside.
+- **Attributes:** metadata placed inside the start tag.
+- **CDATA sections:** character regions written between `<![CDATA[` and `]]>`; content-wise, they still represent text.
+- **Comments:** XML notes between `<!--` and `-->`.
+- **Processing instructions:** directives intended for XML-processing applications.
 
-Ví dụ:
+Example:
 
 ```xml
 <article id="A-100">
@@ -32,15 +32,15 @@ Ví dụ:
 </article>
 ```
 
-Trong ví dụ này:
+In this example:
 
-- `id` là attribute của `article`.
-- `title`, `p`, `note` là child element.
-- `p` chứa text, child element `strong`, rồi text tiếp theo: đây là mixed content.
-- `note` chứa CDATA section.
-- Comment là node riêng, không phải text của `note`.
+- `id` is an attribute of `article`.
+- `title`, `p`, and `note` are child elements.
+- `p` contains text, a child element `strong`, and following text: this is mixed content.
+- `note` contains a CDATA section.
+- The comment is a separate node, not text of `note`.
 
-Không phải mọi XML document đều dùng mixed content. Nhiều XML nghiệp vụ có cấu trúc element-only:
+Not every XML document uses mixed content. Many business XML documents have an element-only structure:
 
 ```xml
 <order>
@@ -50,15 +50,15 @@ Không phải mọi XML document đều dùng mixed content. Nhiều XML nghiệ
 </order>
 ```
 
-Mỗi element chứa text đơn giản hoặc element con theo schema. Mô hình này phù hợp với POJO databinding hơn nhiều so với tài liệu trộn văn bản và markup.
+Each element holds simple text or child elements per schema. This model fits POJO databinding much better than documents mixing prose and markup.
 
-## 2. Phân biệt element-only, simple content và mixed content
+## 2. Distinguishing Element-Only, Simple Content, and Mixed Content
 
-Ba dạng nội dung thường gặp:
+Three common content forms:
 
-### 2.1. Element-only content
+### 2.1. Element-Only Content
 
-Element chứa các element con theo cấu trúc xác định:
+The element contains child elements in a defined structure:
 
 ```xml
 <person>
@@ -67,7 +67,7 @@ Element chứa các element con theo cấu trúc xác định:
 </person>
 ```
 
-Có thể ánh xạ thành POJO:
+This can be mapped to a POJO:
 
 ```java
 public class Person {
@@ -76,41 +76,41 @@ public class Person {
 }
 ```
 
-Jackson XML có thể ánh xạ `name` và `age` thành property Java. Khoảng trắng dùng để thụt lề thường không mang ý nghĩa nghiệp vụ của element-only model.
+Jackson XML can map `name` and `age` to Java properties. Whitespace used for indentation typically carries no business meaning in an element-only model.
 
-### 2.2. Simple text content
+### 2.2. Simple Text Content
 
-Element có một giá trị text đơn giản, có thể kèm attribute:
+The element has a single simple text value, optionally accompanied by attributes:
 
 ```xml
 <price currency="VND">125000.50</price>
 ```
 
-Nội dung chính của element là một giá trị text; `currency` là attribute. Đây là trường hợp phù hợp với `@JacksonXmlText`.
+The main content of the element is a single text value; `currency` is an attribute. This case fits `@JacksonXmlText`.
 
-### 2.3. Mixed content
+### 2.3. Mixed Content
 
-Element chứa text xen kẽ với child element:
+The element contains text interleaved with child elements:
 
 ```xml
 <p>Đọc <code>JsonParser</code> để xử lý <em>token</em>.</p>
 ```
 
-Nội dung có thứ tự:
+The content has an order:
 
 1. Text `Đọc `.
-2. Element `code` với text `JsonParser`.
+2. Element `code` with text `JsonParser`.
 3. Text ` để xử lý `.
-4. Element `em` với text `token`.
+4. Element `em` with text `token`.
 5. Text `.`.
 
-Để biểu diễn chính xác, mô hình Java phải giữ được danh sách các đoạn text và element con theo đúng thứ tự này. Một field `String text` cùng một field `List<Code>` riêng không thể biểu diễn vị trí xen kẽ một cách đầy đủ.
+To represent this accurately, the Java model must preserve the list of text segments and child elements in this exact order. A `String text` field paired with a separate `List<Code>` field cannot fully express the interleaved positions.
 
-## 3. Jackson XML và @JacksonXmlText
+## 3. Jackson XML and @JacksonXmlText
 
-Jackson XML cung cấp `@JacksonXmlText` để đánh dấu property đại diện cho text content trực tiếp của element. Annotation này thường được dùng cho simple content.
+Jackson XML provides `@JacksonXmlText` to mark the property representing an element's direct text content. This annotation is commonly used for simple content.
 
-Ví dụ model:
+Example model:
 
 ```java
 import com.fasterxml.jackson.dataformat.xml.annotation.JacksonXmlProperty;
@@ -145,7 +145,7 @@ public class Price {
 }
 ```
 
-Đọc XML:
+Reading XML:
 
 ```java
 import com.fasterxml.jackson.dataformat.xml.XmlMapper;
@@ -159,19 +159,19 @@ System.out.println(price.getCurrency()); // VND
 System.out.println(price.getAmount());   // 125000.50
 ```
 
-Ghi XML:
+Writing XML:
 
 ```java
 String output = xmlMapper.writeValueAsString(price);
 ```
 
-Jackson ghi `currency` thành attribute và `amount` thành text content bên trong element `price`. Đây là ánh xạ tự nhiên cho kiểu có một vùng text chính.
+Jackson writes `currency` as an attribute and `amount` as text content inside the `price` element. This is a natural mapping for types with one primary text region.
 
-`@JacksonXmlText` không biến POJO thành một danh sách tổng quát chứa mọi text node và child element theo thứ tự. Một class thường có một property text đại diện cho nội dung text của element. Khi text bị ngắt thành nhiều đoạn bởi child element, một chuỗi duy nhất không đủ để giữ vị trí của từng đoạn.
+`@JacksonXmlText` does not turn a POJO into a general ordered list holding every text node and child element. A class normally has a single text property representing the element's text content. When text is split into multiple fragments by child elements, a single string is insufficient to preserve each fragment's position.
 
-## 4. Vì sao mixed content khó ánh xạ thành POJO thông thường?
+## 4. Why Is Mixed Content Hard to Map to Regular POJOs?
 
-POJO databinding thường tổ chức dữ liệu theo property:
+POJO databinding typically organizes data by properties:
 
 ```java
 public class Paragraph {
@@ -180,27 +180,27 @@ public class Paragraph {
 }
 ```
 
-Nhưng XML mixed content là một chuỗi node có thứ tự:
+Yet XML mixed content is an ordered sequence of nodes:
 
 ```xml
 <p>Start <em>middle</em> end.</p>
 ```
 
-Nếu tách thành `text = "Start end."` và `emphasis = ["middle"]`, mô hình không biết phải chèn `emphasis` vào giữa hai phần text ở đâu. Nếu gộp text thành `"Start middle end."`, lại không biết đoạn nào thuộc element `em`.
+If split into `text = "Start end."` and `emphasis = ["middle"]`, the model does not know where to insert `emphasis` between the two text parts. If concatenated into `"Start middle end."`, it no longer knows which part belonged to the `em` element.
 
-Vấn đề không chỉ là tên property hoặc thứ tự field khi serialize. Nó là vấn đề mô hình dữ liệu: XML cho phép nhiều loại node xen kẽ trong một danh sách có thứ tự, còn một POJO với các field riêng biệt thường không lưu được chuỗi node đó.
+The issue is not merely property names or field ordering during serialization. It is a data-model mismatch: XML permits multiple node types interleaved in an ordered list, whereas a POJO with separate fields generally cannot store that node sequence.
 
-Jackson XML phù hợp với XML có cấu trúc dữ liệu kiểu object/collection và simple text property. Với mixed content cần round-trip đúng thứ tự, hãy dùng mô hình node/segment rõ ràng hoặc API XML cấp thấp.
+Jackson XML is well suited for XML with object/collection data structures and simple text properties. For mixed content requiring order-preserving round-trips, use an explicit node/segment model or a lower-level XML API.
 
-## 5. Ví dụ model POJO không giữ được vị trí text
+## 5. Example of a POJO Model That Loses Text Positions
 
-Xét XML:
+Consider the XML:
 
 ```xml
 <p>Xin chào <strong>Jackson</strong>, hôm nay ta học XML.</p>
 ```
 
-Một POJO có thể mô tả phần text và child element riêng:
+A POJO might describe the text part and child element separately:
 
 ```java
 public class Paragraph {
@@ -212,7 +212,7 @@ public class Paragraph {
 }
 ```
 
-Mô hình này không có cấu trúc biểu diễn ba đoạn theo đúng thứ tự:
+This model lacks a structure representing the three segments in exact order:
 
 ```text
 Text("Xin chào ")
@@ -220,20 +220,20 @@ Element("strong", Text("Jackson"))
 Text(", hôm nay ta học XML.")
 ```
 
-Một field text đơn không chứa được hai vị trí riêng biệt quanh `strong`. Một field `strong` riêng cũng không ghi lại vị trí của nó trong chuỗi nội dung. Vì vậy, không nên dựa vào một POJO như trên để bảo toàn mixed content khi đọc rồi ghi lại XML.
+A single text field cannot hold two separate positions around `strong`. A separate `strong` field also does not record its position within the content sequence. Therefore, do not rely on a POJO like the one above to preserve mixed content when reading and writing XML back.
 
-Nếu chỉ cần lấy một giá trị text đã được chuẩn hóa và không cần giữ vị trí markup, POJO có thể vẫn đáp ứng một phần yêu cầu. Nhưng nếu XML là nội dung biên tập, tài liệu, XHTML, SVG hoặc một định dạng mà markup nằm xen trong văn bản, thứ tự node thường là dữ liệu quan trọng.
+If you only need an aggregated text value and do not care about markup positions, a POJO may still meet part of the requirement. However, if the XML is editorial content, documentation, XHTML, SVG, or a format where markup sits inline in prose, node order is usually essential data.
 
-## 6. @JacksonXmlText vẫn hữu ích trong những trường hợp nào?
+## 6. When Is @JacksonXmlText Still Useful?
 
-Annotation này phù hợp khi:
+This annotation fits when:
 
-- Element có một giá trị text đơn giản.
-- Element có attribute mô tả giá trị text.
-- XML schema mô tả simple content, ví dụ mã, số đo, giá tiền hoặc tên có thuộc tính đơn vị.
-- Ứng dụng chỉ cần nội dung text tổng hợp và không cần giữ vị trí của child element.
+- The element has a single simple text value.
+- The element has attributes describing that text value.
+- The XML schema describes simple content, such as a code, measurement, price, or name with unit attributes.
+- The application only needs the combined text content and does not need to retain child element positions.
 
-Ví dụ:
+Example:
 
 ```xml
 <temperature unit="C">27.5</temperature>
@@ -250,19 +250,19 @@ public class Temperature {
 }
 ```
 
-Đây là một text value duy nhất cùng một attribute. Không có child element chen giữa các đoạn text.
+This is a single text value alongside an attribute. No child elements interrupt the text.
 
-## 7. Text, whitespace và ý nghĩa nội dung
+## 7. Text, Whitespace, and Content Meaning
 
-Trong XML, whitespace có thể mang ý nghĩa. Ví dụ:
+In XML, whitespace can carry meaning. Example:
 
 ```xml
 <p>Hello <em>world</em> again.</p>
 ```
 
-Khoảng trắng sau `Hello` và trước `again.` là một phần của văn bản. Nếu loại bỏ hoặc trim từng đoạn một cách tùy tiện, nội dung có thể biến thành `Helloworldagain.`.
+The space after `Hello` and before `again.` is part of the text. If you strip or trim each segment arbitrarily, the content can turn into `Helloworldagain.`.
 
-Ngược lại, trong XML element-only được thụt lề:
+Conversely, in indented element-only XML:
 
 ```xml
 <person>
@@ -271,50 +271,50 @@ Ngược lại, trong XML element-only được thụt lề:
 </person>
 ```
 
-Các đoạn whitespace giữa child element thường chỉ phục vụ định dạng. Ứng dụng có thể bỏ qua chúng nếu schema xác định element-only content và không có ý nghĩa văn bản.
+Whitespace segments between child elements usually serve only formatting purposes. The application can ignore them if the schema specifies element-only content and they carry no textual meaning.
 
-Không nên áp dụng một quy tắc trim chung cho mọi XML. Hãy dựa vào content model:
+Do not apply a blanket trimming rule to all XML. Base it on the content model:
 
-- Với simple text content, xác định whitespace có được chuẩn hóa theo hợp đồng hay không.
-- Với mixed content, giữ nguyên các đoạn whitespace nằm giữa text và element.
-- Với element-only content, whitespace định dạng có thể được bỏ qua nếu ứng dụng không cần bảo toàn lexical form.
+- For simple text content, decide whether whitespace is normalized per contract.
+- For mixed content, preserve whitespace segments situated between text and elements.
+- For element-only content, formatting whitespace can be ignored if the application does not need lexical preservation.
 
-## 8. CDATA là text, không phải một kiểu dữ liệu Java riêng
+## 8. CDATA Is Text, Not a Separate Java Data Type
 
-CDATA section cho phép viết ký tự mà không cần escape markup theo cách thông thường:
+A CDATA section lets you write characters without escaping markup in the usual way:
 
 ```xml
 <description><![CDATA[A < B && B > C]]></description>
 ```
 
-Về nội dung XML, CDATA vẫn biểu diễn character data. Sau khi parse, ứng dụng thường quan tâm đến chuỗi ký tự `A < B && B > C`, không nhất thiết quan tâm nó được viết bằng CDATA hay bằng entity escaping:
+In terms of XML content, CDATA still represents character data. After parsing, applications usually care about the character string `A < B && B > C`, not necessarily whether it was written using CDATA or entity escaping:
 
 ```xml
 <description>A &lt; B &amp;&amp; B &gt; C</description>
 ```
 
-Hai cách viết có thể biểu diễn nội dung text tương đương. Jackson XML ánh xạ nội dung text vào kiểu Java như `String`; việc đọc thành `String` không bảo toàn ranh giới CDATA hoặc cách escape ban đầu.
+Both notations can express equivalent text content. Jackson XML maps text content to Java types like `String`; reading into a `String` does not preserve CDATA boundaries or the original escaping style.
 
-Nếu yêu cầu chỉ là giữ giá trị text, điều này thường không phải vấn đề. Nếu cần giữ chính xác CDATA marker, entity spelling hoặc cách viết lexical ban đầu, POJO databinding không đủ; cần giữ raw XML hoặc dùng parser/serializer có chính sách bảo toàn lexical details phù hợp.
+If the requirement is solely keeping the text value, this is usually not a problem. If preserving exact CDATA markers, entity spelling, or original lexical form is required, POJO databinding is insufficient; keep raw XML or use a parser/serializer with an appropriate lexical-preservation policy.
 
-## 9. Dùng StAX khi cần giữ thứ tự node
+## 9. Using StAX When Node Order Must Be Preserved
 
-StAX (Streaming API for XML) cung cấp event/stream reader để xử lý XML theo thứ tự xuất hiện. Với `XMLStreamReader`, ứng dụng có thể phân biệt:
+StAX (Streaming API for XML) provides an event/stream reader to process XML in appearance order. With `XMLStreamReader`, an application can distinguish:
 
-- `START_ELEMENT` và `END_ELEMENT`.
-- `CHARACTERS` và `SPACE`.
-- `CDATA` nếu parser/provider phát event riêng.
-- Comment và processing instruction nếu cần xử lý.
+- `START_ELEMENT` and `END_ELEMENT`.
+- `CHARACTERS` and `SPACE`.
+- `CDATA` if the parser/provider emits separate events.
+- Comments and processing instructions if processing them is needed.
 
-Đây là cách phù hợp để đọc mixed content vì mỗi đoạn text và element được xử lý theo thứ tự. Không cần tạo toàn bộ DOM nếu chỉ muốn duyệt tuần tự.
+This is a suitable way to read mixed content because each text segment and element is processed in order. There is no need to build a full DOM if sequential traversal suffices.
 
-Ví dụ XML:
+Example XML:
 
 ```xml
 <p>Xin chào <strong>Jackson</strong>, hôm nay ta học XML.</p>
 ```
 
-Một mô hình Java có thể giữ các phần theo thứ tự:
+A Java model can keep the parts in order:
 
 ```java
 sealed interface ContentPart permits TextPart, StrongPart {
@@ -330,7 +330,7 @@ record Paragraph(List<ContentPart> content) {
 }
 ```
 
-Khi đọc, danh sách có thể là:
+When read, the list can be:
 
 ```java
 List<ContentPart> content = List.of(
@@ -340,11 +340,11 @@ List<ContentPart> content = List.of(
 );
 ```
 
-Khác với POJO có hai field `text` và `strong`, `List<ContentPart>` giữ đúng thứ tự xen kẽ. Ví dụ dùng sealed interface/record yêu cầu Java 17; có thể thay bằng interface và class thông thường trên phiên bản Java cũ hơn.
+Unlike a POJO with two fields `text` and `strong`, `List<ContentPart>` preserves the exact interleaved order. The example uses sealed interfaces/records requiring Java 17; on older Java versions, replace them with regular interfaces and classes.
 
-## 10. Đọc mixed content bằng XMLStreamReader
+## 10. Reading Mixed Content with XMLStreamReader
 
-Đoạn code sau minh họa một paragraph chỉ có text và element `strong` chứa text đơn giản:
+The following code illustrates a paragraph containing only text and `strong` elements with simple text:
 
 ```java
 import javax.xml.stream.XMLInputFactory;
@@ -368,7 +368,7 @@ while (reader.hasNext() && reader.getEventType() != XMLStreamConstants.START_ELE
 }
 
 if (!"p".equals(reader.getLocalName())) {
-    throw new IllegalArgumentException("Root element phải là p");
+    throw new IllegalArgumentException("Root element must be p");
 }
 
 while (reader.hasNext()) {
@@ -380,10 +380,10 @@ while (reader.hasNext()) {
         parts.add(new TextPart(reader.getText()));
     } else if (event == XMLStreamConstants.START_ELEMENT) {
         if (!"strong".equals(reader.getLocalName())) {
-            throw new IllegalArgumentException("Element con không được hỗ trợ");
+            throw new IllegalArgumentException("Unsupported child element");
         }
 
-        // getElementText() đọc text của strong và đặt reader ở END_ELEMENT.
+        // getElementText() reads strong's text and positions the reader at END_ELEMENT.
         String strongText = reader.getElementText();
         parts.add(new StrongPart(strongText));
     } else if (event == XMLStreamConstants.END_ELEMENT
@@ -395,21 +395,21 @@ while (reader.hasNext()) {
 reader.close();
 ```
 
-Ví dụ giả định `strong` chỉ chứa text, không có element con. `getElementText()` không phù hợp với một element chứa markup lồng nhau; nếu `strong` có con, cần duyệt đệ quy hoặc dùng stack để giữ cấu trúc node.
+The example assumes `strong` contains only text and no nested child elements. `getElementText()` is unsuitable for an element containing nested markup; if `strong` has children, traverse recursively or use a stack to maintain node structure.
 
-Trong code production, nên đóng reader bằng `try/finally` hoặc quản lý `XMLStreamReader` theo vòng đời của nguồn. XMLStreamReader không phải mọi implementation đều triển khai `AutoCloseable` theo cùng cách sử dụng của try-with-resources; có thể gọi `close()` rõ ràng trong `finally`.
+In production code, close the reader using `try/finally` or manage `XMLStreamReader` according to the source's lifecycle. Not every `XMLStreamReader` implementation implements `AutoCloseable` identically for try-with-resources; you can call `close()` explicitly in `finally`.
 
-### 10.1. Không tự ý loại bỏ text whitespace
+### 10.1. Do Not Arbitrarily Discard Whitespace Text
 
-Đoạn code trên thêm mọi event text vào danh sách, kể cả đoạn chỉ có whitespace. Đây là chủ ý để không phá nội dung mixed content. Nếu schema xác định whitespace-only event chỉ là định dạng, ứng dụng có thể bỏ qua sau khi kiểm tra content model; không nên gọi `trim()` trên mọi đoạn text.
+The code above adds every text event to the list, including whitespace-only segments. This is intentional to avoid breaking mixed content. If the schema specifies that whitespace-only events are formatting only, the application can skip them after checking the content model; do not call `trim()` on every text segment.
 
-### 10.2. Event text có thể bị chia nhỏ
+### 10.2. Text Events Can Be Split
 
-Parser có thể phát một đoạn văn bản thành nhiều event `CHARACTERS`. Điều này không nhất thiết có nghĩa nội dung XML có thêm node logic mới. Nếu ứng dụng chỉ cần chuỗi text liên tục, có thể gộp các event text liền kề; nhưng phải giữ ranh giới khi giữa chúng có element, comment hoặc event mà ứng dụng cần bảo toàn.
+Parsers may emit a single text run as multiple `CHARACTERS` events. This does not necessarily mean the XML content has extra logical nodes. If the application only needs contiguous text strings, adjacent text events can be merged; however, keep boundaries when elements, comments, or events that the application must preserve appear between them.
 
-## 11. Viết lại mixed content bằng XMLStreamWriter
+## 11. Writing Mixed Content Back with XMLStreamWriter
 
-Khi đã có danh sách segment theo thứ tự, `XMLStreamWriter` có thể ghi lại nội dung:
+Once you have an ordered list of segments, `XMLStreamWriter` can write the content back:
 
 ```java
 import javax.xml.stream.XMLOutputFactory;
@@ -439,15 +439,15 @@ writer.close();
 String result = output.toString();
 ```
 
-`writeCharacters()` tự escape ký tự cần thiết trong text content. Ví dụ ký tự `<` được ghi theo cách an toàn trong XML. Không nên tự nối chuỗi markup từ input vì dễ tạo XML sai hoặc tạo injection.
+`writeCharacters()` automatically escapes necessary characters in text content. For example, `<` is written safely in XML. Do not concatenate raw markup strings from input directly, as that easily creates malformed XML or markup injection.
 
-Ví dụ này bảo toàn thứ tự segment ở mức nội dung XML, nhưng không bảo toàn chính xác cách viết lexical ban đầu như khoảng trắng giữa attribute, dấu nháy đơn/kép, entity reference gốc hoặc CDATA delimiter. XML parser/writer thường chuẩn hóa cách biểu diễn trong khi vẫn giữ ý nghĩa dữ liệu.
+This example preserves segment order at the XML content level, yet does not preserve the exact original lexical spelling such as spaces between attributes, single/double quotes, original entity references, or CDATA delimiters. XML parsers/writers typically normalize representation while preserving data meaning.
 
-## 12. Dùng DOM khi cần truy cập node theo cây và giữ thứ tự con
+## 12. Using DOM When Tree Node Access and Child Ordering Are Needed
 
-DOM biểu diễn XML thành cây node. Một element có danh sách child node theo thứ tự, trong đó có thể xen kẽ text node, element node, comment và CDATA node.
+DOM represents XML as a node tree. An element has an ordered child-node list in which text nodes, element nodes, comments, and CDATA nodes can interleave.
 
-Ví dụ duyệt child node của `<p>`:
+Example traversing child nodes of `<p>`:
 
 ```java
 NodeList children = paragraphElement.getChildNodes();
@@ -458,63 +458,63 @@ for (int i = 0; i < children.getLength(); i++) {
     switch (child.getNodeType()) {
         case Node.TEXT_NODE -> {
             String text = child.getNodeValue();
-            // Thêm TextPart(text).
+            // Add TextPart(text).
         }
         case Node.CDATA_SECTION_NODE -> {
             String text = child.getNodeValue();
-            // Có thể giữ loại CDATA riêng nếu ứng dụng cần.
+            // Can retain CDATA type separately if application requires.
         }
         case Node.ELEMENT_NODE -> {
             Element element = (Element) child;
-            // Xử lý element con tại đúng vị trí trong danh sách.
+            // Process child element at its exact position in the list.
         }
         case Node.COMMENT_NODE -> {
-            // Giữ hoặc bỏ comment theo yêu cầu.
+            // Keep or discard comment per requirements.
         }
         default -> {
-            // Xử lý loại node khác nếu cần.
+            // Handle other node types if needed.
         }
     }
 }
 ```
 
-DOM thuận tiện khi cần duyệt nhiều lần, chỉnh sửa node hoặc truy cập theo XPath. Đổi lại, DOM thường giữ toàn bộ document trong bộ nhớ nên không phù hợp với XML rất lớn nếu ứng dụng chỉ cần xử lý tuần tự.
+DOM is convenient when multiple passes, node edits, or XPath queries are needed. On the other hand, DOM typically holds the entire document in memory, making it unsuitable for very large XML files if the application only needs sequential processing.
 
-Nếu cần bảo toàn thứ tự mixed content nhưng document vừa phải, DOM là lựa chọn trực quan. Nếu document lớn và xử lý tuần tự, StAX thường tiết kiệm bộ nhớ hơn.
+If mixed-content order must be preserved and documents are moderate in size, DOM is an intuitive choice. If documents are large and processed sequentially, StAX usually uses less memory.
 
-## 13. StAX và DOM không đồng nghĩa với bảo toàn từng byte XML
+## 13. StAX and DOM Are Not Synonymous with Byte-for-Byte XML Preservation
 
-Có hai yêu cầu khác nhau:
+There are two distinct requirements:
 
-- **Bảo toàn cấu trúc/nội dung theo XML:** giữ thứ tự text và element, giá trị attribute, namespace và các node cần thiết.
-- **Bảo toàn lexical form:** giữ đúng từng ký tự trong tài liệu gốc, bao gồm prefix namespace, cách dùng quote, entity spelling, CDATA marker, khoảng trắng và định dạng dòng.
+- **Structural/content preservation per XML model:** preserving text and element order, attribute values, namespaces, and necessary nodes.
+- **Lexical form preservation:** keeping every exact character of the original document, including namespace prefixes, quote style, entity spelling, CDATA markers, whitespace, and line formatting.
 
-StAX và DOM giúp bảo toàn cấu trúc/nội dung ở mức mô hình XML, nhưng không đảm bảo output giống hệt từng byte input. Parser có thể chuẩn hóa line ending, giải entity reference thành ký tự, gộp hoặc chia text event, và writer có thể chọn cách escape khác.
+StAX and DOM preserve structure/content at the XML model level, but do not guarantee output identical byte-for-byte to the input. Parsers may normalize line endings, resolve entity references to characters, merge or split text events, and writers may choose different escaping.
 
-Nếu cần lưu nguyên văn XML gốc để ký số, so sánh byte, lưu trữ chứng cứ hoặc chuyển tiếp không thay đổi, hãy giữ raw bytes/string gốc. Nếu cần sửa một phần nhưng giữ lexical details của phần còn lại, cần một công cụ có khả năng round-trip lexical preservation phù hợp; POJO databinding thông thường không đáp ứng yêu cầu đó.
+If you need to store the original XML verbatim for digital signatures, byte comparison, audit archiving, or unmodified forwarding, keep the original raw bytes/string. If you must edit part of a document while preserving lexical details of the rest, you need a tool capable of suitable lexical-preserving round-trips; normal POJO databinding does not meet that requirement.
 
-## 14. Namespace và thứ tự mixed content
+## 14. Namespaces and Mixed-Content Ordering
 
-XML namespace xác định tên mở rộng bằng namespace URI và local name. Prefix chỉ là bí danh trong tài liệu:
+XML namespaces identify expanded names via namespace URI and local name. A prefix is merely an alias inside the document:
 
 ```xml
 <x:p xmlns:x="urn:example">Hello <x:em>world</x:em>.</x:p>
 ```
 
-Khi đọc bằng StAX, nên kiểm tra namespace URI và local name thay vì chỉ so sánh prefix:
+When reading with StAX, check the namespace URI and local name instead of comparing prefixes:
 
 ```java
 String localName = reader.getLocalName();
 String namespaceUri = reader.getNamespaceURI();
 ```
 
-Hai tài liệu có thể dùng prefix khác nhau nhưng cùng namespace URI và local name. Nếu lưu event model, hãy giữ QName/namespace URI, prefix nếu cần tái tạo cách viết, và thứ tự node.
+Two documents can use different prefixes with the same namespace URI and local name. When storing an event model, preserve the QName/namespace URI, the prefix if recreating exact notation is needed, and node order.
 
-Với Jackson XML, có thể dùng `@JacksonXmlProperty(namespace = "...")` hoặc cấu hình namespace theo khả năng của module. Tuy nhiên, annotation namespace không giải quyết giới hạn của việc biểu diễn mixed content thành các property POJO riêng biệt.
+With Jackson XML, `@JacksonXmlProperty(namespace = "...")` or module namespace configuration can be used where supported. However, namespace annotations do not solve the limitation of representing mixed content as separate POJO properties.
 
-## 15. Attribute không phải là text node
+## 15. Attributes Are Not Text Nodes
 
-Attribute nằm trong start tag và được ánh xạ riêng với `@JacksonXmlProperty(isAttribute = true)`:
+Attributes reside in start tags and are mapped separately with `@JacksonXmlProperty(isAttribute = true)`:
 
 ```xml
 <measurement unit="kg">12.5</measurement>
@@ -530,13 +530,13 @@ public class Measurement {
 }
 ```
 
-Không nên gộp attribute vào chuỗi text hoặc coi attribute là một segment xen kẽ trong mixed content. XML quy định attribute thuộc element, còn thứ tự attribute không mang ý nghĩa như thứ tự child node.
+Do not merge attributes into text strings or treat attributes as interleaved segments within mixed content. XML specifies that attributes belong to an element, and attribute order carries no meaning like child node order.
 
-Nếu dùng StAX, đọc attribute tại `START_ELEMENT` qua `getAttributeCount()`, `getAttributeLocalName(i)`, `getAttributeNamespace(i)` và `getAttributeValue(i)`. Sau đó tiếp tục xử lý các text/element event theo thứ tự.
+When using StAX, read attributes at `START_ELEMENT` via `getAttributeCount()`, `getAttributeLocalName(i)`, `getAttributeNamespace(i)`, and `getAttributeValue(i)`. Then continue processing text/element events in order.
 
-## 16. Mapping collection element không giải quyết mixed content
+## 16. Mapping Collection Elements Does Not Solve Mixed Content
 
-Jackson XML hỗ trợ collection và wrapper element:
+Jackson XML supports collections and wrapper elements:
 
 ```xml
 <paragraph>
@@ -547,7 +547,7 @@ Jackson XML hỗ trợ collection và wrapper element:
 </paragraph>
 ```
 
-Có thể ánh xạ collection bằng `@JacksonXmlElementWrapper` và `@JacksonXmlProperty`:
+You can map the collection using `@JacksonXmlElementWrapper` and `@JacksonXmlProperty`:
 
 ```java
 public class Paragraph {
@@ -557,27 +557,27 @@ public class Paragraph {
 }
 ```
 
-Đây là danh sách element có thứ tự, không phải mixed content. Nếu schema được thiết kế lại để mọi phần văn bản đều nằm trong element `segment`, thứ tự có thể được biểu diễn bằng collection. Nhưng nếu phải đọc XML hiện có với text trực tiếp xen giữa element markup, không thể giả định Jackson sẽ tự biến chúng thành danh sách segment đồng nhất.
+This is an ordered list of elements, not mixed content. If the schema is redesigned so every piece of text sits inside a `segment` element, order can be represented via a collection. However, if you must read existing XML with direct text interleaved among markup elements, do not assume Jackson will automatically turn them into a uniform list of segments.
 
-Nếu kiểm soát được XML schema, một thiết kế element-only như `<segment type="text">...</segment>` và `<segment type="emphasis">...</segment>` có thể giúp databinding đơn giản hơn. Nếu không kiểm soát schema, dùng StAX/DOM để giữ cấu trúc gốc.
+If you control the XML schema, an element-only design such as `<segment type="text">...</segment>` and `<segment type="emphasis">...</segment>` can simplify databinding. If you do not control the schema, use StAX/DOM to preserve the original structure.
 
-## 17. Khi nào nên dùng custom deserializer?
+## 17. When Should You Use a Custom Deserializer?
 
-Custom deserializer có thể giúp khi cần biến một phần XML thành mô hình Java riêng. Tuy nhiên, khi dùng `XmlMapper`, custom deserializer vẫn làm việc thông qua token abstraction của Jackson XML. Nếu abstraction đó không biểu diễn đầy đủ ranh giới và thứ tự mixed content cần giữ, custom deserializer không thể tự khôi phục thông tin đã bị mất ở tầng parser/databinding.
+A custom deserializer can help when turning part of XML into a custom Java model. However, when using `XmlMapper`, a custom deserializer still works through Jackson XML's token abstraction. If that abstraction does not fully expose the boundaries and mixed-content order you need to keep, a custom deserializer cannot recover information already lost at the parser/databinding layer.
 
-Hãy cân nhắc:
+Consider:
 
-- Nếu chỉ cần đọc simple text, dùng `@JacksonXmlText`.
-- Nếu cần ánh xạ element/attribute thông thường, dùng POJO và annotation Jackson XML.
-- Nếu cần danh sách node mixed content theo thứ tự, dùng StAX hoặc DOM.
-- Nếu cần một domain model thống nhất, có thể đọc bằng StAX rồi chuyển event/node sang DTO/segment model.
-- Nếu bắt buộc tích hợp vào pipeline Jackson, hãy thử nghiệm token stream thực tế của phiên bản `jackson-dataformat-xml` đang dùng trước khi thiết kế custom deserializer.
+- If you only need simple text, use `@JacksonXmlText`.
+- If you need normal element/attribute mapping, use POJOs and Jackson XML annotations.
+- If you need an ordered list of mixed-content nodes, use StAX or DOM.
+- If you need a unified domain model, read with StAX and convert events/nodes into a DTO/segment model.
+- If integrating into a Jackson pipeline is mandatory, test the actual token stream emitted by the `jackson-dataformat-xml` version in use before designing a custom deserializer.
 
-Không nên viết custom deserializer dựa trên giả định rằng mọi text node xen kẽ sẽ luôn xuất hiện như các token riêng biệt theo cách mong muốn. Kiểm tra input thực tế và phiên bản module là bắt buộc.
+Do not write a custom deserializer assuming interleaved text nodes will always arrive as separate tokens in the desired manner. Inspecting real inputs and the module version is mandatory.
 
-## 18. Chọn mô hình Java cho mixed content
+## 18. Choosing a Java Model for Mixed Content
 
-Một mô hình tổng quát có thể dùng danh sách các node nội dung:
+A general model can use a list of content nodes:
 
 ```java
 sealed interface XmlContent permits XmlText, XmlElement {
@@ -595,20 +595,20 @@ record XmlElement(
 }
 ```
 
-Element cha giữ:
+The parent element holds:
 
 ```java
 record XmlParagraph(List<XmlContent> content) {
 }
 ```
 
-Với XML:
+With XML:
 
 ```xml
 <p>Hello <em>world</em> and <code>Jackson</code>.</p>
 ```
 
-Danh sách content có thể chứa:
+The content list can hold:
 
 ```text
 XmlText("Hello ")
@@ -618,46 +618,46 @@ XmlElement(localName="code", children=[XmlText("Jackson")])
 XmlText(".")
 ```
 
-Mô hình này có thể biểu diễn nested mixed content vì mỗi element cũng có danh sách child content. Nếu cần bảo toàn comment, processing instruction hoặc CDATA distinction, hãy thêm loại node tương ứng thay vì gộp tất cả thành `XmlText`.
+This model can represent nested mixed content because each element also has a list of child content. If comments, processing instructions, or CDATA distinctions must be preserved, add corresponding node types rather than collapsing everything into `XmlText`.
 
-Đây là mô hình ứng dụng, không phải kiểu POJO mà Jackson XML tự động ánh xạ đầy đủ mọi mixed content. Có thể dùng StAX/DOM để xây dựng và ghi lại mô hình này.
+This is an application model, not a POJO type that Jackson XML automatically maps with full mixed-content fidelity. You can use StAX/DOM to construct and serialize this model.
 
-## 19. Những thông tin có thể bị mất khi round-trip qua POJO
+## 19. Information That Can Be Lost During POJO Round-Trips
 
-Khi đọc XML thành POJO rồi ghi lại bằng `XmlMapper`, hãy xác định thông tin nào cần giữ:
+When reading XML into a POJO and writing it back with `XmlMapper`, identify which information must be preserved:
 
-| Thành phần | POJO databinding thông thường | Hướng xử lý nếu cần giữ |
+| Component | Normal POJO Databinding | Handling If Preservation Is Needed |
 | --- | --- | --- |
-| Attribute có mapping rõ ràng | Có thể giữ bằng property | `@JacksonXmlProperty(isAttribute = true)` |
-| Element con có mapping rõ ràng | Có thể giữ bằng property/collection | `@JacksonXmlProperty`, `@JacksonXmlElementWrapper` |
-| Simple text content | Có thể giữ bằng `@JacksonXmlText` | Dùng một property text |
-| Text xen kẽ child element | Không bảo toàn đầy đủ thứ tự bằng field tách riêng | StAX/DOM và ordered segment list |
-| Whitespace có ý nghĩa trong mixed content | Có thể bị chuẩn hóa/gộp nếu mô hình không giữ segment | Giữ text event và không trim tùy tiện |
-| CDATA delimiter | Thường chỉ giữ giá trị text, không giữ cách viết CDATA | Parser/event handling chuyên biệt nếu cần |
-| Comment/processing instruction | Không phải property POJO thông thường | DOM/StAX và mô hình node riêng |
-| Prefix namespace ban đầu | Không nhất thiết giữ nguyên | Lưu prefix nếu lexical form quan trọng |
-| Quote style và entity spelling | Không bảo toàn từng byte | Giữ raw XML nếu cần lexical fidelity |
+| Explicitly mapped attributes | Can be preserved via property | `@JacksonXmlProperty(isAttribute = true)` |
+| Explicitly mapped child elements | Can be preserved via property/collection | `@JacksonXmlProperty`, `@JacksonXmlElementWrapper` |
+| Simple text content | Can be preserved via `@JacksonXmlText` | Use a single text property |
+| Text interleaved with child elements | Cannot fully preserve order with separate fields | StAX/DOM and ordered segment list |
+| Meaningful whitespace in mixed content | May be normalized/merged if model omits segments | Retain text events and avoid arbitrary trimming |
+| CDATA delimiters | Usually preserves text value only, not CDATA notation | Specialized parser/event handling if needed |
+| Comments/processing instructions | Not ordinary POJO properties | DOM/StAX and dedicated node model |
+| Original namespace prefixes | Not guaranteed to remain unchanged | Store prefixes if lexical form matters |
+| Quote style and entity spelling | Not preserved byte-for-byte | Keep raw XML if lexical fidelity is required |
 
-Không phải mọi ứng dụng cần giữ tất cả thông tin. Ví dụ, một service chỉ đọc giá trị giá tiền không cần giữ comment hoặc cách viết CDATA. Nhưng một hệ thống quản lý tài liệu có thể cần giữ thứ tự markup và whitespace.
+Not every application needs to retain all information. For example, a service reading only a price value does not need to keep comments or CDATA syntax. Conversely, a document management system may need to keep markup order and whitespace intact.
 
-## 20. Kiểm thử mixed content
+## 20. Testing Mixed Content
 
-Khi dùng Jackson XML với nội dung text, hãy tạo test thể hiện rõ yêu cầu:
+When using Jackson XML with text content, create tests clearly demonstrating requirements:
 
-1. Element chỉ có text.
-2. Element có attribute và text.
-3. Element-only content với nhiều child.
-4. Text trước child element.
-5. Text giữa hai child element.
-6. Text sau child element.
-7. Text có whitespace ở đầu/cuối.
-8. CDATA và entity-escaped text.
-9. Child element lồng nhiều tầng.
-10. Namespace và prefix khác nhau.
+1. Element with text only.
+2. Element with attributes and text.
+3. Element-only content with multiple children.
+4. Text before a child element.
+5. Text between two child elements.
+6. Text after a child element.
+7. Text with leading/trailing whitespace.
+8. CDATA and entity-escaped text.
+9. Deeply nested child elements.
+10. Namespaces and differing prefixes.
 
-Nếu ứng dụng cần round-trip mixed content, test không chỉ so sánh giá trị text tổng hợp. Hãy so sánh thứ tự segment/node sau khi parse và sau khi serialize lại. Nếu yêu cầu là bảo toàn lexical form, so sánh byte/string gốc là một tiêu chí khác và cần công cụ phù hợp.
+If the application needs mixed-content round-trips, do not only compare concatenated text values. Compare segment/node order after parsing and after re-serializing. If lexical form preservation is required, comparing original bytes/strings is a separate criterion requiring appropriate tooling.
 
-Ví dụ test cho mô hình segment:
+Example test for a segment model:
 
 ```java
 assertEquals(5, paragraph.content().size());
@@ -667,13 +667,13 @@ assertEquals(new XmlText(" and "), paragraph.content().get(2));
 assertEquals(new XmlText("."), paragraph.content().get(4));
 ```
 
-Test này xác nhận thứ tự nội dung, điều mà một phép so sánh chuỗi text đã nối có thể bỏ sót.
+This test verifies content ordering, which concatenated string comparisons could miss.
 
-## 21. Bảo mật khi đọc XML không tin cậy
+## 21. Security When Reading Untrusted XML
 
-Khi dùng StAX hoặc DOM cho XML bên ngoài, cấu hình parser an toàn. XML có thể chứa DTD hoặc external entity reference; nếu parser cho phép truy cập tài nguyên bên ngoài, ứng dụng có thể gặp rủi ro XXE hoặc đọc tài nguyên nội bộ.
+When using StAX or DOM for external XML, configure parsers safely. XML can contain DTDs or external entity references; if the parser allows external resource access, the application risks XXE or unintended internal resource reads.
 
-Với StAX, có thể tắt DTD và external entity theo khả năng provider:
+With StAX, disable DTDs and external entities according to provider capabilities:
 
 ```java
 XMLInputFactory inputFactory = XMLInputFactory.newFactory();
@@ -684,37 +684,37 @@ inputFactory.setProperty(
 );
 ```
 
-Một số provider có thể không hỗ trợ property hoặc có hành vi khác nhau; hãy kiểm tra và test cấu hình thực tế. Nếu không thể đặt thuộc tính bảo mật, fail closed hoặc chọn provider đã được cấu hình an toàn. Không bật DTD/external entity chỉ để parse một tài liệu hoạt động.
+Some providers may not support a property or may behave differently; check and test the actual configuration. If security properties cannot be set, fail closed or choose a provider configured securely. Do not enable DTDs/external entities merely to get one document parsing.
 
-Ngoài XXE, vẫn cần giới hạn kích thước document, độ sâu, số node và thời gian parse. StAX tiết kiệm bộ nhớ hơn DOM khi streaming, nhưng không tự đặt giới hạn tài nguyên cho ứng dụng.
+Beyond XXE, still limit document size, nesting depth, node count, and parse duration. StAX saves memory over DOM while streaming, yet does not automatically enforce application resource limits.
 
-## 22. Chọn Jackson XML, StAX hay DOM?
+## 22. Choosing Jackson XML, StAX, or DOM?
 
-| Nhu cầu | Lựa chọn phù hợp |
+| Need | Suitable Choice |
 | --- | --- |
-| XML có schema object/collection rõ ràng | `XmlMapper` và POJO |
-| Element có attribute và một text value | `@JacksonXmlText` kết hợp `@JacksonXmlProperty(isAttribute = true)` |
-| XML có mixed content cần giữ thứ tự text/element | StAX hoặc DOM với ordered node model |
-| Document rất lớn, xử lý tuần tự | StAX |
-| Document vừa phải, cần truy cập/chỉnh sửa nhiều lần theo cây | DOM |
-| Chỉ cần giá trị text và không quan tâm vị trí markup | `XmlMapper`/`@JacksonXmlText` có thể đủ |
-| Cần bảo toàn từng byte/lexical spelling ban đầu | Giữ raw XML hoặc dùng giải pháp lexical-preserving chuyên biệt |
-| Muốn chuyển mixed content sang DTO nghiệp vụ | Đọc StAX/DOM rồi map sang domain model |
+| XML with clear object/collection schemas | `XmlMapper` and POJOs |
+| Element with attributes and one text value | `@JacksonXmlText` combined with `@JacksonXmlProperty(isAttribute = true)` |
+| XML with mixed content needing text/element order | StAX or DOM with ordered node model |
+| Very large document, sequential processing | StAX |
+| Moderate document, repeated tree access/editing | DOM |
+| Need only text value regardless of markup position | `XmlMapper`/`@JacksonXmlText` may suffice |
+| Need exact original byte/lexical spelling preserved | Keep raw XML or use dedicated lexical-preserving solution |
+| Want to map mixed content into business DTOs | Read via StAX/DOM then map to domain model |
 
-Jackson XML không phải lựa chọn sai cho mọi tài liệu có text. Giới hạn nằm ở việc biểu diễn text xen kẽ với element con bằng các property POJO tách rời. Hãy chọn công cụ dựa trên mức độ trung thực cần giữ của nội dung XML.
+Jackson XML is not the wrong choice for every document containing text. The limitation lies in representing text interleaved with child elements via separate POJO properties. Choose the tool based on the fidelity required for the XML content.
 
-## 23. Ghi nhớ
+## 23. Key Takeaways
 
-- XML element có thể chứa text, child element, attribute, CDATA, comment và processing instruction.
-- Simple text content như `<price currency="VND">125000</price>` phù hợp với `@JacksonXmlText`.
-- Mixed content là text và child element xen kẽ theo thứ tự, ví dụ `<p>Hello <em>world</em> again.</p>`.
-- Một field `String` cùng một field danh sách element không thể biểu diễn vị trí của nhiều đoạn text quanh các child element.
-- Jackson XML POJO databinding phù hợp với cấu trúc object/collection và simple text; không nên dựa vào nó để round-trip đầy đủ thứ tự mixed content.
-- Với mixed content, dùng StAX event stream hoặc DOM child-node list để giữ thứ tự; biểu diễn nội dung bằng danh sách segment/node có thứ tự.
-- Không trim hoặc bỏ whitespace tùy tiện trong mixed content vì khoảng trắng có thể là một phần của văn bản.
-- CDATA là cách viết character data; ánh xạ thành String thường giữ giá trị text chứ không giữ delimiter CDATA hoặc entity spelling.
-- StAX/DOM giữ cấu trúc node ở mức XML nhưng không bảo đảm bảo toàn từng byte lexical form.
-- Namespace nên được nhận diện bằng namespace URI và local name; prefix có thể thay đổi.
-- Khi đọc XML không tin cậy bằng StAX/DOM, tắt DTD/external entities theo khả năng provider và giới hạn tài nguyên.
+- An XML element can contain text, child elements, attributes, CDATA, comments, and processing instructions.
+- Simple text content like `<price currency="VND">125000</price>` fits `@JacksonXmlText` well.
+- Mixed content is text and child elements interleaved in order, e.g., `<p>Hello <em>world</em> again.</p>`.
+- One `String` field plus one element-list field cannot express the positions of multiple text segments around child elements.
+- Jackson XML POJO databinding fits object/collection structures and simple text; do not rely on it to round-trip full mixed-content ordering.
+- For mixed content, use a StAX event stream or DOM child-node list to preserve order; represent content as an ordered list of segments/nodes.
+- Do not trim or discard whitespace arbitrarily in mixed content because spaces can be part of the prose.
+- CDATA is a notation for character data; mapping to `String` typically retains the text value rather than CDATA delimiters or entity spelling.
+- StAX/DOM preserve node structure at the XML level, yet do not guarantee byte-for-byte lexical preservation.
+- Namespaces should be identified by namespace URI and local name; prefixes can vary.
+- When reading untrusted XML with StAX/DOM, disable DTDs/external entities per provider capability and enforce resource limits.
 
-Khi XML chứa văn bản xen kẽ markup, hãy quyết định trước liệu ứng dụng chỉ cần giá trị text hay cần giữ nguyên thứ tự từng đoạn text và element. `@JacksonXmlText` đáp ứng tốt simple content; với mixed content thực sự, StAX hoặc DOM cùng một mô hình segment có thứ tự sẽ giữ được cấu trúc mà POJO databinding thông thường không thể biểu diễn đầy đủ.
+When XML contains prose interleaved with markup, decide upfront whether the application needs only text values or must preserve the exact order of each text segment and element. `@JacksonXmlText` handles simple content well; for true mixed content, StAX or DOM with an ordered segment model preserves the structure that ordinary POJO databinding cannot fully express.

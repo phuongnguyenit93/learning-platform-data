@@ -1,102 +1,102 @@
-# So sánh các mô hình theo truy vấn, giao dịch và cấu trúc dữ liệu
+# Comparing Models by Queries, Transactions, and Data Structure
 
-## 1. Bài toán lựa chọn mô hình lưu trữ
+## 1. The Storage Model Selection Problem
 
-Khi xây dựng một ứng dụng Java, lập trình viên thường bắt đầu bằng các class như `Order`, `Customer`, `Cart` và `Payment` rồi tự hỏi nên dùng SQL, document database, key-value store hay một công nghệ khác. Tuy nhiên, **hình dạng của object không đủ để quyết định mô hình lưu trữ**.
+When building a Java application, developers often start with classes like `Order`, `Customer`, `Cart`, and `Payment` and ask whether to use SQL, a document database, a key–value store, or another technology. However, **object shape alone is not enough to choose a storage model**.
 
-Giả sử một hệ thống bán hàng phải đáp ứng những thao tác sau:
+Suppose an e-commerce system must handle the following operations:
 
-- Tạo đơn cùng các dòng hàng và giữ tồn kho một cách nguyên tử.
-- Tìm đơn theo mã; liệt kê đơn của một khách theo thời gian.
-- Hiển thị giỏ hàng và phiên đăng nhập có thời hạn ngắn.
-- Tìm sản phẩm theo từ khóa có lỗi chính tả và bộ lọc.
-- Đề xuất người dùng hoặc sản phẩm dựa trên nhiều bước quan hệ.
-- Lưu hàng triệu sự kiện đo lường theo thời gian.
-- Tổng hợp doanh thu theo ngày, danh mục và khu vực.
-- Lưu ảnh sản phẩm và hóa đơn PDF.
+- Create an order with line items and reserve inventory atomically.
+- Look up an order by ID; list a customer's orders over time.
+- Serve shopping carts and login sessions with short lifetimes.
+- Search products by typo-tolerant keywords and facets.
+- Recommend users or products based on multi-hop relationships.
+- Store millions of time-stamped telemetry measurements.
+- Aggregate revenue by day, category, and region.
+- Store product images and PDF invoices.
 
-Các thao tác này khác nhau về **kiểu truy vấn**, **yêu cầu giao dịch**, **quan hệ dữ liệu**, **độ mới**, **quy mô** và **vòng đời**. Một mô hình duy nhất có thể đáp ứng một số hoặc nhiều nhu cầu, nhưng hiếm khi tối ưu mọi tình huống với cùng chi phí.
+These operations differ in **query patterns**, **transaction requirements**, **data relationships**, **freshness**, **scale**, and **lifecycle**. A single model may satisfy several or many needs, yet rarely optimizes every scenario at the same cost.
 
-Mục tiêu của bài là **so sánh các mô hình lưu trữ theo ba trục chính** và áp dụng để thiết kế ranh giới persistence cho Java:
+This lesson **compares storage models along three primary axes** and applies them to designing Java persistence boundaries:
 
-1. **Truy vấn:** Dữ liệu được tìm theo khóa, lọc theo thuộc tính, join, duyệt quan hệ, lấy chuỗi thời gian, tìm kiếm toàn văn hay tổng hợp phân tích?
-2. **Giao dịch:** Cần thay đổi những dữ liệu nào cùng thành công/rollback? Có cần cập nhật nhiều bản ghi, nhiều partition hoặc nhiều hệ thống một cách nguyên tử không?
-3. **Cấu trúc dữ liệu:** Dữ liệu biểu diễn tốt nhất dưới dạng hàng/bảng, document, cặp khóa–giá trị, nhóm cột theo khóa phân vùng, đỉnh–cạnh, chuỗi điểm thời gian, cột phân tích hay blob?
+1. **Queries:** Is data looked up by key, filtered by attributes, joined, traversed across relationships, queried as time series, searched full-text, or analytically aggregated?
+2. **Transactions:** Which data must succeed or roll back together? Do updates need atomicity across multiple records, partitions, or systems?
+3. **Data structure:** Is the data best expressed as tables/rows, documents, key–value pairs, partitioned column groups, vertices/edges, time series, analytical columns, or blobs?
 
-Ngoài ba trục đó, vẫn phải tính đến **độ bền, isolation, concurrency, bảo mật, backup, schema evolution, hiệu năng và khả năng vận hành**. Đây là những yếu tố quyết định liệu lựa chọn kỹ thuật có đáp ứng yêu cầu nghiệp vụ trong môi trường thật hay không.
+Beyond those three axes, you must still evaluate **durability, isolation, concurrency, security, backups, schema evolution, performance, and operability**. Those factors determine whether a technical choice holds up in production.
 
-## 2. Phân biệt mô hình dữ liệu, hệ quản trị và cách tổ chức vật lý
+## 2. Distinguishing Data Model, DBMS, and Physical Layout
 
-**Mô hình lưu trữ** là cách khái niệm hóa và tổ chức dữ liệu để thao tác. **Hệ quản trị** là phần mềm hiện thực các khả năng truy vấn, ghi, bảo vệ và vận hành. **Thiết kế vật lý** là lựa chọn index, partition, replication, nén và cấu hình cụ thể.
+A **storage/data model** is how data is conceptualized and structured for operations. A **DBMS** is the software implementing query, write, protection, and operational features. **Physical design** covers indexes, partitioning, replication, compression, and concrete tuning.
 
-Ví dụ:
+For example:
 
-- PostgreSQL là một hệ quản trị quan hệ, đồng thời có `JSONB`, chỉ mục tìm kiếm văn bản và extension hỗ trợ dữ liệu thời gian.
-- Một hệ quản trị document có thể hỗ trợ transaction nhiều document; điều đó không biến mọi thao tác trên document thành một transaction mặc định.
-- Hệ tìm kiếm thường lưu dữ liệu theo chỉ mục đảo (*inverted index*) và có thể phục vụ truy vấn lọc, nhưng không tự thay thế nguồn ghi giao dịch của đơn hàng.
-- “Wide-column” theo kiểu Cassandra và “columnar analytics” theo kiểu kho OLAP đều liên quan đến cột, nhưng có **mục tiêu và mô hình truy cập khác nhau**.
+- PostgreSQL is a relational DBMS, yet also supports `JSONB`, full-text indexes, and time-series extensions.
+- A document DBMS may support multi-document transactions; that does not turn every operation across documents into a transaction by default.
+- Search engines typically store data in *inverted indexes* for filtering and ranking, without replacing the transactional source of truth for orders.
+- Cassandra-style "wide-column" and OLAP "columnar analytics" both mention columns, yet serve **different goals and access patterns**.
 
-Do đó, không có quy tắc “NoSQL = không có transaction” hoặc “SQL = không mở rộng được”. Khả năng thực tế luôn phụ thuộc **DBMS, phiên bản, topology, cấu hình và mẫu truy cập**.
+Thus, there is no rule that "NoSQL = no transactions" or "SQL = does not scale". Real capabilities always depend on the **specific DBMS, version, topology, configuration, and access pattern**.
 
-### 2.1. OLTP và OLAP
+### 2.1. OLTP vs. OLAP
 
-| Đặc điểm | OLTP — xử lý giao dịch | OLAP — phân tích |
+| Characteristic | OLTP — Transaction Processing | OLAP — Analytical Processing |
 |---|---|---|
-| Công việc chính | Nhiều thao tác nhỏ, đọc/ghi bản ghi cụ thể | Quét, lọc và tổng hợp khối lượng dữ liệu lớn |
-| Yêu cầu điển hình | Đơn hàng đúng, tồn kho không âm, commit nhanh | Báo cáo doanh thu nhiều chiều, so sánh xu hướng |
-| Truy vấn | Theo ID, index, join số lượng phù hợp | `GROUP BY`, tổng hợp, join dữ liệu lớn |
-| Cập nhật | Thường xuyên, cần concurrency control | Thường nạp theo batch/stream, cập nhật theo cơ chế riêng |
-| Cấu trúc thường gặp | Hàng và quan hệ, document aggregate | Columnar, bảng sự kiện/fact và dimension |
+| Primary workload | Many small operations reading/writing specific records | Scanning, filtering, and aggregating large datasets |
+| Typical requirements | Accurate orders, non-negative stock, fast commits | Multi-dimensional revenue reports, trend comparisons |
+| Queries | By ID, indexes, bounded joins | `GROUP BY`, aggregations, large-scale joins |
+| Updates | Frequent, requiring concurrency control | Typically batch/stream ingestion, specialized update mechanics |
+| Common structures | Rows and relations, document aggregates | Columnar layouts, fact and dimension tables |
 
-Một hệ thống có thể dùng SQL cho cả OLTP và OLAP. Tuy nhiên, việc chạy truy vấn phân tích dài trên cùng tài nguyên phục vụ giao dịch có thể gây cạnh tranh CPU, IO và bộ nhớ; cần đo tải và cân nhắc phân tách workload.
+A single system can use SQL for both OLTP and OLAP. However, running long analytical scans on the same resources serving live transactions can cause CPU, I/O, and memory contention; measure load and consider isolating workloads.
 
-## 3. Bảng so sánh các mô hình phổ biến
+## 3. Comparison Table of Common Models
 
-Các nhận xét dưới đây mô tả **đặc tính thường gặp**, không phải cam kết giống nhau của mọi sản phẩm trong một nhóm.
+The notes below describe **typical characteristics**, not uniform guarantees across every product in a category.
 
-| Mô hình | Truy vấn phù hợp | Cấu trúc đặc trưng | Phạm vi giao dịch thường thuận lợi | Điểm cần cảnh giác |
+| Model | Suitable Queries | Characteristic Structure | Favorable Transaction Scope | Watchouts |
 |---|---|---|---|---|
-| **Quan hệ (relational)** | Truy vấn theo khóa, lọc, join, tổng hợp, cập nhật có điều kiện | Bảng, hàng, cột, khóa, quan hệ | Nhiều hàng/bảng trong một database transaction | Schema, index và join cần thiết kế theo workload |
-| **Document** | Đọc/ghi cả aggregate, lọc theo thuộc tính lồng nhau | JSON/BSON-like document, collection | Thao tác trên một document thường thuận lợi; nhiều document tùy DBMS | Dữ liệu lặp, cập nhật chéo document, document quá lớn |
-| **Key–value** | `GET/SET` theo khóa, TTL, counter, lookup nhanh | Khóa → giá trị hoặc cấu trúc nhỏ | Thao tác trên khóa hoặc lệnh nguyên tử theo DBMS | Truy vấn tùy ý, quan hệ và tính bền cần đánh giá |
-| **Wide-column / partition-oriented** | Truy vấn đã biết trước theo partition key và thứ tự trong partition | Hàng phân vùng, clustering key, nhóm cột | Thường tối ưu các thao tác có ranh giới hẹp; batch/conditional phụ thuộc engine | Hot partition, truy vấn ngoài khóa, trade-off consistency |
-| **Graph** | Duyệt nhiều bước liên kết, tìm đường đi, quan hệ nhiều–nhiều | Đỉnh, cạnh, thuộc tính | Thay đổi đồ thị theo cơ chế transaction của engine | Truy vấn quét lớn, supernode, chi phí traversal |
-| **Time-series** | Theo thiết bị/nguồn và khoảng thời gian; rollup | Timestamp + tags + measurements | Ingestion/ghi chuỗi theo cơ chế của engine | Cardinality cao, dữ liệu đến trễ, retention |
-| **Search index** | Full-text, relevance, autocomplete, faceting | Chỉ mục đảo và tài liệu phục vụ tìm kiếm | Cập nhật chỉ mục có ngữ nghĩa riêng | Độ trễ đồng bộ và xung đột với nguồn giao dịch |
-| **Columnar / analytical** | Quét cột, tổng hợp và phân tích dữ liệu lớn | Dữ liệu theo cột, phân đoạn, bảng fact/dimension | Thường tối ưu nạp/phân tích; khả năng ghi giao dịch tùy engine | Không mặc nhiên phù hợp cập nhật đơn hàng tức thời |
-| **Object/blob storage** | Đọc/ghi tệp theo object key, truyền nội dung lớn | Bucket, object key, bytes, metadata | Thao tác một object theo API; không có ACID transaction chung với DB | Quyền truy cập, phiên bản, cleanup và nhất quán metadata |
+| **Relational** | Key lookups, filters, joins, aggregations, conditional updates | Tables, rows, columns, keys, relations | Multiple rows/tables in one DB transaction | Schemas, indexes, and joins must match workload |
+| **Document** | Reading/writing whole aggregates, filtering nested attributes | JSON/BSON-like documents, collections | Single-document ops are simple; multi-document depends on DBMS | Data duplication, cross-document updates, oversized documents |
+| **Key–value** | `GET/SET` by key, TTL, counters, fast lookups | Key → value or small structure | Single-key ops or engine-atomic commands | Arbitrary queries, relationships, and durability need scrutiny |
+| **Wide-column / partition-oriented** | Known queries by partition key and clustering order | Partitioned rows, clustering keys, column groups | Typically narrow-scope ops; batches/LWT depend on engine | Hot partitions, off-key queries, consistency trade-offs |
+| **Graph** | Multi-hop traversals, path finding, many-to-many links | Vertices, edges, properties | Graph mutations per engine transaction support | Full scans, supernodes, traversal cost |
+| **Time-series** | By device/source and time window; rollups | Timestamp + tags + measurements | Series ingestion per engine mechanics | High cardinality, late data, retention |
+| **Search index** | Full-text, relevance ranking, autocomplete, faceting | Inverted indexes and searchable docs | Index updates have distinct semantics | Sync lag and divergence from transactional source |
+| **Columnar / analytical** | Column scans, large-scale aggregations and analytics | Columnar blocks, partitions, fact/dimension tables | Optimized for ingest/analytics; transactional writes vary by engine | Not suited by default for instant order mutations |
+| **Object/blob storage** | Read/write files by object key, stream large content | Bucket, object key, bytes, metadata | Single-object API ops; no shared ACID tx with DB | Access control, versioning, cleanup, metadata consistency |
 
-**Cách đọc bảng:** “Thuận lợi” nghĩa là cấu trúc/mẫu truy cập khớp với mô hình; không có nghĩa tốc độ luôn nhanh hơn mô hình khác. Một relational database với index tốt có thể xử lý lookup khóa rất nhanh; một document DB với index và query phù hợp cũng có thể xử lý phép lọc phức tạp.
+**How to read this table:** "Suitable" means structure and access patterns align with the model—not that one engine is always faster than another. A well-indexed relational DB handles key lookups very fast; a well-indexed document DB can handle complex filters too.
 
-## 4. So sánh theo truy vấn: từ câu hỏi nghiệp vụ đến đường truy cập
+## 4. Comparing by Queries: From Business Questions to Access Paths
 
-Để chọn nơi lưu, hãy bắt đầu bằng **những câu truy vấn quan trọng nhất**, không chỉ dữ liệu đang trông như thế nào trong Java.
+To pick a store, start with **the most important queries**, not just how objects look in Java.
 
-| Câu hỏi | Đường truy cập mong muốn | Mô hình thường đáng xem xét |
+| Question | Desired Access Path | Models Worth Considering |
 |---|---|---|
-| Tìm đơn `ORD-123` | Khóa chính | Quan hệ, document, key–value |
-| Liệt kê 20 đơn gần nhất của khách | Lọc `customer_id` và sắp xếp `created_at` | Quan hệ với composite index; document có index; wide-column nếu mô hình hóa theo khách |
-| Tìm mọi đơn có SKU X trong 30 ngày | Join hoặc chỉ mục theo SKU/ngày | Quan hệ, mô hình đọc được materialize |
-| Lấy giỏ hàng đang dùng theo session | Lookup key, TTL | Key–value hoặc database có TTL thích hợp |
-| Tìm “tai nghe khong day” gần nghĩa với tên sản phẩm | Full-text/tokenization/relevance | Search engine hoặc tính năng full-text phù hợp |
-| Tìm bạn của bạn có quan hệ với chủ tài khoản | Traversal nhiều cạnh | Graph, hoặc SQL recursive query nếu kích thước/độ phức tạp phù hợp |
-| Lấy nhiệt độ thiết bị trong 24 giờ | Lọc `device_id` và time range, rollup | Time-series hoặc bảng có partition/index theo thời gian |
-| Tổng doanh thu theo ngày, ngành hàng và khu vực | Quét/tổng hợp nhiều hàng | Columnar analytics, warehouse hoặc relational khi quy mô cho phép |
-| Tải PDF hóa đơn | Lookup object key rồi stream bytes | Object storage; metadata trong database |
+| Find order `ORD-123` | Primary key | Relational, document, key–value |
+| List customer's 20 newest orders | Filter `customer_id`, sort `created_at` | Relational with composite index; indexed document; wide-column modeled by customer |
+| Find all orders with SKU X in 30 days | Join or SKU/date index | Relational, materialized read model |
+| Fetch active shopping cart by session | Key lookup, TTL | Key–value or DB with appropriate TTL |
+| Search "tai nghe khong day" matching product titles | Full-text/tokenization/relevance | Search engine or suitable full-text feature |
+| Find friends-of-friends linked to account owner | Multi-hop traversal | Graph, or SQL recursive query if scale/complexity fits |
+| Fetch device temperatures over 24 hours | Filter `device_id` + time range, rollup | Time-series or time-partitioned/indexed table |
+| Total revenue by day, category, and region | Scan/aggregate many rows | Columnar analytics, warehouse, or relational at modest scale |
+| Download invoice PDF | Look up object key then stream bytes | Object storage; metadata in database |
 
-### 4.1. Mẫu truy vấn phải ghi rõ hơn tên chức năng
+### 4.1. Specify Access Patterns Beyond Feature Names
 
-“Có trang đơn hàng” chưa đủ để thiết kế index. Hãy đặc tả:
+"We have an orders page" is too vague for index design. Specify:
 
-- Query filter theo những cột nào?
-- Có sắp xếp, phân trang, giới hạn số hàng hay join không?
-- Bao nhiêu bản ghi được đọc/ghi mỗi giây?
-- Dữ liệu tăng bao nhiêu mỗi ngày?
-- Có cần đọc sau ghi thấy ngay kết quả không?
-- Có kiểm tra quyền theo tenant/user không?
-- Độ trễ p95/p99 mong muốn và tần suất query là bao nhiêu?
+- Which columns do queries filter on?
+- Are sorting, pagination, row limits, or joins involved?
+- How many records are read/written per second?
+- How much does data grow per day?
+- Is read-after-write visibility required immediately?
+- Is tenant/user authorization enforced?
+- What are target p95/p99 latencies and query frequencies?
 
-Ví dụ truy vấn theo khách và thời gian:
+Example query by customer and time:
 
 ```sql
 SELECT id, status, created_at
@@ -106,26 +106,26 @@ ORDER BY created_at DESC, id DESC
 LIMIT 20;
 ```
 
-Một index có thể cân nhắc:
+An index to consider:
 
 ```sql
 CREATE INDEX ix_orders_customer_created
 ON orders (customer_id, created_at DESC, id DESC);
 ```
 
-Index phải dựa trên kế hoạch truy vấn và dữ liệu thực. Nếu chỉ hỏi “đơn hàng nên dùng NoSQL hay SQL”, ta đã bỏ qua điều quan trọng nhất: **các đường truy cập cần được hỗ trợ**.
+Indexes must match query plans and real data. Simply asking "should orders use NoSQL or SQL?" skips the core question: **which access paths must be supported?**
 
-### 4.2. Tránh dùng một đường truy cập để suy ra mọi nhu cầu
+### 4.2. Never Extrapolate One Access Path to All Needs
 
-Một data store tối ưu lấy một document theo `id` chưa chắc tốt khi phải lọc theo bảy thuộc tính bất kỳ, join đến bảng khác và group theo tháng. Ngược lại, hệ quan hệ có chỉ mục phù hợp chưa chắc tối ưu cho duyệt nhiều cấp quan hệ xã hội rất sâu.
+A store optimized to fetch a document by `id` may struggle when filtering across seven arbitrary fields, joining another table, and grouping by month. Conversely, an indexed relational DB may not be ideal for very deep social graph traversals.
 
-Khi cần hai loại query khác nhau trên cùng dữ liệu, có thể lưu **nguồn dữ liệu có thẩm quyền** ở một mô hình và xây dựng **read model/index dẫn xuất** ở mô hình khác. Cần quản lý độ trễ đồng bộ và cơ chế tái tạo; tránh biến mọi bản sao thành nhiều nguồn sự thật độc lập.
+When conflicting query styles hit the same data, keep the **authoritative source** in one model and build **derived read models/indexes** in another. Manage sync lag and rebuild paths rather than creating multiple independent sources of truth.
 
-## 5. Mô hình quan hệ: ưu tiên khi invariant trải qua nhiều bản ghi
+## 5. Relational Model: Preferred When Invariants Span Multiple Records
 
-Trong một hệ quản trị quan hệ, dữ liệu được biểu diễn bằng bảng, hàng và quan hệ qua khóa. SQL cung cấp truy vấn có điều kiện, join, aggregation, constraint và transaction theo khả năng DBMS.
+In an RDBMS, data lives in tables, rows, and key-linked relations. SQL provides conditional queries, joins, aggregations, constraints, and transactions per DBMS capabilities.
 
-### 5.1. Ví dụ đơn hàng và tồn kho
+### 5.1. Order and Inventory Example
 
 ```sql
 CREATE TABLE stock (
@@ -151,15 +151,15 @@ CREATE TABLE order_lines (
 );
 ```
 
-Các đặc tính nổi bật:
+Key characteristics:
 
-- `PRIMARY KEY` xác định bản ghi.
-- `FOREIGN KEY` giữ liên kết giữa đơn và dòng hàng.
-- `CHECK` bảo vệ số lượng và tồn kho không âm.
-- Transaction cho phép tạo đơn, thêm dòng và giữ tồn kho trong một đơn vị all-or-nothing khi dùng cùng nguồn giao dịch.
-- SQL cho phép join, lọc theo khách, tổng hợp doanh thu, v.v.
+- `PRIMARY KEY` identifies rows.
+- `FOREIGN KEY` maintains links between orders and lines.
+- `CHECK` guards positive quantities and non-negative inventory.
+- Transactions let creating an order, adding lines, and reserving stock execute all-or-nothing in a single transactional source.
+- SQL supports joins, customer filtering, revenue sums, and more.
 
-### 5.2. Một thao tác ghi có điều kiện
+### 5.2. A Conditional Write
 
 ```sql
 UPDATE stock
@@ -168,25 +168,25 @@ WHERE sku = :sku
   AND available >= :quantity;
 ```
 
-Chỉ tiếp tục khi câu lệnh tác động đúng **một hàng**. Với PostgreSQL, cơ chế đồng thời của `UPDATE` trên cùng hàng phối hợp các writer cạnh tranh; điều kiện sẽ được đánh giá phù hợp trước khi cập nhật theo isolation đang dùng.
+Proceed only when **one row** is affected. In PostgreSQL, row-level concurrency on `UPDATE` coordinates competing writers so the predicate is evaluated properly under the active isolation level.
 
-Phần cập nhật tồn kho, tạo đơn và thêm dòng hàng cần nằm trong **cùng transaction** nếu nghiệp vụ đòi hỏi tất cả phải cùng thành công. Việc dùng SQL riêng lẻ không tự làm các câu lệnh thuộc cùng transaction: JDBC phải quản lý `Connection` và `autoCommit`; framework phải có transaction manager đúng phạm vi.
+Updating stock, inserting the order, and inserting lines must share **the same transaction** when business logic demands all-or-nothing execution. Using SQL statements separately does not put them in one transaction: JDBC must manage `Connection` and `autoCommit`; frameworks need properly scoped transaction managers.
 
-### 5.3. Khi relational phù hợp
+### 5.3. When Relational Fits
 
-- Dữ liệu có nhiều quan hệ và truy vấn liên kết.
-- Có nhiều invariant liên quan đến nhiều hàng/bảng.
-- Yêu cầu kiểm soát đồng thời, khóa, constraint và transaction chặt.
-- Truy vấn có thể thay đổi theo nhu cầu nghiệp vụ, cần SQL linh hoạt.
-- Có nhiều báo cáo vận hành trên dữ liệu tương đối có cấu trúc.
+- Rich relationships and joined queries.
+- Invariants spanning multiple rows/tables.
+- Strict concurrency control, locking, constraints, and transactions.
+- Evolving ad hoc operational queries needing flexible SQL.
+- Structured operational reporting.
 
-**Điểm cần cân nhắc:** Khi dữ liệu cực lớn, quan hệ phức tạp hoặc phân tán nhiều vùng, replication, partition và transaction phân tán có chi phí. Không mặc định một database có thể đáp ứng mọi truy vấn/khối lượng; cần đo tải, tối ưu index, schema và có thể dùng read replica hoặc hệ phân tích riêng.
+**Trade-offs to weigh:** at extreme scale or multi-region distribution, replication, partitioning, and distributed transactions carry overhead. Do not assume one DB handles every query and volume; measure load, tune indexes/schemas, and add read replicas or separate analytical stores when warranted.
 
-## 6. Mô hình document: nhóm dữ liệu thường được đọc và ghi cùng nhau
+## 6. Document Model: Grouping Data Read and Written Together
 
-Document database tổ chức dữ liệu thành các document có thể lồng nhau, thường gần với JSON/BSON. Ý tưởng chính là xác định **ranh giới aggregate**: các field và collection nào thường được đọc, kiểm tra hoặc cập nhật cùng nhau?
+Document databases store potentially nested documents, often JSON/BSON-like. The central idea is defining **aggregate boundaries**: which fields and collections are typically read, validated, and updated together?
 
-Ví dụ biểu diễn một đơn hàng:
+Example order document:
 
 ```json
 {
@@ -201,69 +201,69 @@ Ví dụ biểu diễn một đơn hàng:
 }
 ```
 
-Nếu giao diện chủ yếu lấy **toàn bộ chi tiết một đơn** theo ID, biểu diễn document có thể giúp giảm số phép join ứng dụng cần thực hiện.
+When screens mostly fetch **an entire order's details** by ID, document layout eliminates application-level joins.
 
-Tuy nhiên, nếu tồn kho của `BOOK-01` nằm trong một document chung dùng cho mọi đơn, cập nhật đơn và cập nhật kho có thể phải phối hợp **nhiều document**. Việc một document được ghi nguyên tử không bảo đảm hai document được commit cùng nhau, trừ khi engine và transaction boundary được cấu hình hỗ trợ.
+However, if `BOOK-01` stock sits in a shared document across all orders, updating an order and updating stock touch **multiple documents**. Single-document atomicity does not commit two documents together unless multi-document transactions are supported and configured.
 
-### 6.1. Embedded hay referenced?
+### 6.1. Embedded or Referenced?
 
-| Cấu trúc | Nên cân nhắc khi | Rủi ro |
+| Structure | Consider When | Risks |
 |---|---|---|
-| **Embed** dòng hàng trong đơn | Dòng hàng thuộc riêng một đơn, được đọc cùng đơn, kích thước có giới hạn | Document tăng lớn; truy vấn theo SKU trên nhiều đơn cần index/chiến lược thích hợp |
-| **Reference** từ đơn đến khách | Khách tồn tại độc lập, được nhiều đơn tham chiếu | Lấy dữ liệu có thể cần query thêm, join do engine hỗ trợ hoặc do ứng dụng xử lý |
-| **Embed** địa chỉ giao hàng tại thời điểm đặt | Cần giữ snapshot lịch sử ngay cả khi khách đổi địa chỉ | Dữ liệu lặp; phải xác định quy tắc cập nhật và retention |
-| **Reference** sản phẩm đến catalog | Giá/tên hiện tại được quản lý tập trung | Lấy catalog hiện tại không được làm thay đổi giá đã chốt của đơn cũ |
+| **Embed** order lines in order | Lines belong strictly to one order, are read together, and have bounded count | Document growth; cross-order SKU queries need suitable indexes/strategies |
+| **Reference** customer from order | Customers exist independently and are referenced by many orders | Fetching requires extra queries, engine-supported lookups, or app joins |
+| **Embed** shipping address at order time | Need a historical snapshot even if customer moves | Duplicated data; must define update and retention rules |
+| **Reference** product catalog | Current price/name managed centrally | Reading current catalog must never alter historical order prices |
 
-**Denormalization** có thể tốt khi phục vụ read pattern, nhưng phải biết phần nào là snapshot lịch sử, phần nào cần đồng bộ từ nguồn có thẩm quyền.
+**Denormalization** serves read patterns well, provided you track which fields are historical snapshots and which sync from an authoritative source.
 
-### 6.2. Giao dịch trong document database
+### 6.2. Transactions in Document Databases
 
-Nhiều document DB hỗ trợ thao tác nguyên tử trên một document và một số có transaction xuyên nhiều document. Nhưng khả năng, giới hạn, isolation, chi phí và yêu cầu topology **khác nhau theo sản phẩm**. Không nên khẳng định “document database không hỗ trợ ACID”, cũng không nên giả định một lời gọi `save(document)` bao trùm những document khác.
+Many document DBs support atomic single-document operations and some provide multi-document transactions. Capabilities, limits, isolation, overhead, and topology rules **vary by product**. Never claim "document databases lack ACID", nor assume a `save(document)` call covers unrelated documents.
 
-Nếu invariant như “tổng hàng đã giữ không vượt tồn kho” phụ thuộc nhiều document, hãy kiểm tra engine có primitive cập nhật có điều kiện, transaction hoặc mô hình phân bổ quota phù hợp. Chỉ kiểm tra số lượng trong object Java rồi ghi hai document riêng biệt thường không đủ để chống race.
+When invariants like "total reserved <= available stock" span multiple documents, check whether the engine offers conditional updates, transactions, or quota allocation primitives. Checking quantities in Java objects and saving two separate documents does not stop races.
 
-## 7. Key–value: truy cập theo khóa và dữ liệu ngắn hạn
+## 7. Key–Value: Key-Based Access and Short-Lived Data
 
-Key–value store biểu diễn `key → value`. Value có thể là chuỗi, bytes hoặc một cấu trúc của engine như hash/list/set.
+Key–value stores map `key → value`. Values may be strings, bytes, or engine-native structures like hashes, lists, or sets.
 
-Ví dụ giỏ hàng tạm:
+Example temporary cart:
 
 ```text
 Key:   cart:user-42
 Value: {"items":[{"sku":"BOOK-01","quantity":2}]}
-TTL:   1800 giây
+TTL:   1800 seconds
 ```
 
-Với một hệ có lệnh tương tự Redis:
+In a Redis-like store:
 
 ```text
 SET cart:user-42 "{\"items\":[{\"sku\":\"BOOK-01\",\"quantity\":2}]}" EX 1800
 GET cart:user-42
 ```
 
-Các lệnh chỉ minh họa một cách lưu chuỗi JSON dưới một key. TTL là thời gian sống trong kho đó, không phải chính sách xóa dữ liệu trên toàn hệ thống.
+These commands illustrate storing JSON under a key. TTL defines retention inside that store, not a system-wide deletion policy.
 
-### 7.1. Điểm mạnh
+### 7.1. Strengths
 
-- Lookup nhanh khi biết chính xác khóa.
-- Hữu ích cho cache, session, rate limit, token ngắn hạn, trạng thái tạm.
-- Một số engine hỗ trợ thao tác tăng/giảm counter hoặc cập nhật cấu trúc bằng lệnh nguyên tử.
-- Có thể giảm tải database nguồn cho những dữ liệu đọc lặp lại.
+- Fast lookups when the exact key is known.
+- Ideal for caches, sessions, rate limits, short-lived tokens, and ephemeral state.
+- Some engines support atomic counter increments or data-structure mutations.
+- Offloads repetitive read traffic from primary databases.
 
-### 7.2. Giới hạn cần biết
+### 7.2. Known Limitations
 
-- Nếu chỉ có một key `cart:user-42`, truy vấn “mọi giỏ có sản phẩm X” thường không tự nhiên trừ khi thiết kế thêm index/cấu trúc hỗ trợ.
-- Tính bền sau restart phụ thuộc chế độ persistence/snapshot/log của sản phẩm và cấu hình.
-- Một thao tác nguyên tử trên **một key** không suy ra giao dịch nguyên tử trên **nhiều key hoặc hệ thống**.
-- Cache có thể bị evict, hết TTL hoặc chậm cập nhật; không nên dùng làm nguồn dữ liệu cuối cho tồn kho/số dư khi không có cơ chế bảo vệ invariant.
+- With only `cart:user-42`, queries like "all carts holding product X" are unnatural without extra indexes/structures.
+- Survival across restarts depends on persistence/snapshot/log configuration.
+- Atomicity on **one key** does not imply multi-key or cross-system transactions.
+- Caches can evict entries, expire TTLs, or go stale; never rely on them as the sole guardian of financial/stock invariants.
 
-Ví dụ, đọc `stock:BOOK-01 = 1` từ cache rồi gửi hai đơn đặt hàng có thể gây oversell nếu không có cập nhật có điều kiện tại nguồn dữ liệu có thẩm quyền.
+For instance, reading `stock:BOOK-01 = 1` from cache and letting two orders proceed causes overselling unless guarded by a conditional write at the authoritative source.
 
-## 8. Wide-column / partition-oriented: thiết kế bảng từ query và partition key
+## 8. Wide-Column / Partition-Oriented: Designing Tables from Queries and Partition Keys
 
-Các hệ wide-column theo kiểu Cassandra tổ chức dữ liệu sao cho **partition key** quyết định nhóm dữ liệu cần truy cập và **clustering key** hỗ trợ sắp xếp trong partition. Mô hình thường khuyến khích thiết kế bảng theo **đường truy vấn đã biết trước**.
+Cassandra-style wide-column systems organize data so the **partition key** determines the data group and **clustering keys** order rows inside each partition. The model encourages designing tables around **known query paths**.
 
-Ví dụ một ứng dụng cần đọc sự kiện gần đây của khách theo ngày. CQL minh họa:
+Suppose an app reads a customer's recent events for a day. Illustrative CQL:
 
 ```sql
 CREATE TABLE order_events_by_customer_day (
@@ -277,7 +277,7 @@ CREATE TABLE order_events_by_customer_day (
 ) WITH CLUSTERING ORDER BY (occurred_at DESC, event_id DESC);
 ```
 
-Truy vấn chính:
+Primary query:
 
 ```sql
 SELECT occurred_at, event_id, event_type, order_id
@@ -287,27 +287,27 @@ WHERE customer_id = :customer_id
 LIMIT 50;
 ```
 
-Cú pháp theo phong cách Cassandra/CQL, **không phải SQL PostgreSQL**. Điểm thiết kế là query biết trước cả `customer_id` và `event_day`, nhờ đó truy cập một partition được chọn thay vì quét dữ liệu toàn cụm.
+This syntax is Cassandra/CQL, **not PostgreSQL SQL**. Because the query supplies both `customer_id` and `event_day`, it hits a single targeted partition instead of scanning the cluster.
 
-### 8.1. Những câu hỏi phải trả lời
+### 8.1. Questions You Must Answer
 
-- Nếu một khách có hàng triệu sự kiện mỗi ngày, một partition có quá lớn hoặc quá nóng không?
-- Muốn query theo `order_id` thay vì khách/ngày thì cần bảng theo truy vấn khác hoặc đường truy cập bổ sung không?
-- Có cần join tùy ý hoặc transaction mạnh qua nhiều partition không?
-- Ngữ nghĩa ghi/đọc, điều kiện cập nhật, mức consistency và conflict resolution của DBMS được chọn ra sao?
-- Độ trễ replica và những bản ghi đến muộn ảnh hưởng timeline thế nào?
+- If one customer emits millions of events per day, will a partition grow too large or hot?
+- To query by `order_id` instead of customer/day, do you need another query table or access path?
+- Do you need arbitrary joins or strong cross-partition transactions?
+- What write/read semantics, conditional writes, consistency levels, and conflict-resolution rules apply?
+- How do replica lag and late-arriving records affect timelines?
 
-Mô hình này có thể phù hợp với khối lượng ghi lớn và truy vấn nhất quán theo khóa, nhưng **không tự thay thế cơ sở dữ liệu giao dịch** nơi một invariant tài chính phụ thuộc nhiều bản ghi. Một số engine cung cấp conditional mutation hoặc transaction với phạm vi/chi phí riêng; phải kiểm tra khả năng cụ thể.
+This model handles high write volume and key-scoped queries well, yet **does not replace transactional databases** where financial invariants span multiple records. Some engines provide conditional mutations or transactions with specific scope/latency trade-offs; inspect exact guarantees.
 
-### 8.2. Wide-column không đồng nghĩa columnar OLAP
+### 8.2. Wide-Column Is Not Columnar OLAP
 
-Một wide-column store theo partition key không có cùng mục tiêu với kho phân tích lưu **giá trị của từng cột** liền kề để quét và nén hiệu quả. Cả hai đều có chữ “column”, nhưng nên so sánh bằng workload: tìm 50 sự kiện của một khách khác với tính tổng từ hàng tỷ sự kiện.
+A partition-keyed wide-column store has different goals from analytical stores packing **values per column** contiguously for scanning and compression. Both share the word "column", yet differ by workload: fetching 50 events for one customer vs. summing across billions of events.
 
-## 9. Graph: biểu diễn và truy vấn quan hệ nhiều bước
+## 9. Graph: Representing and Querying Multi-Hop Relationships
 
-Graph model dùng **đỉnh (vertex/node)**, **cạnh (edge/relationship)** và thuộc tính. Nó phù hợp khi câu hỏi quan trọng là **những đối tượng liên quan nhau qua bao nhiêu bước**.
+The graph model uses **vertices (nodes)**, **edges (relationships)**, and properties. It fits when core questions ask **how objects connect across multiple hops**.
 
-Ví dụ một mạng xã hội:
+Social network example:
 
 ```text
 (User A)-[:FOLLOWS]->(User B)
@@ -315,7 +315,7 @@ Ví dụ một mạng xã hội:
 (User A)-[:LIKES]->(Product P)
 ```
 
-Một truy vấn Cypher minh họa gợi ý những người mà bạn của người dùng đang theo dõi:
+Illustrative Cypher query recommending users followed by friends:
 
 ```cypher
 MATCH (u:User {id: $userId})-[:FOLLOWS]->(friend:User)
@@ -327,27 +327,27 @@ ORDER BY mutualCount DESC
 LIMIT 20;
 ```
 
-Một hệ SQL cũng có thể biểu diễn quan hệ bằng bảng nối và truy vấn đệ quy. Graph thường trở nên đáng cân nhắc khi **traversal nhiều bước, cấu trúc quan hệ linh hoạt và kết quả đường đi** là lõi của sản phẩm.
+SQL can represent links with join tables and recursive queries too. Graphs become compelling when **multi-hop traversals, flexible link structures, and path results** sit at the product's core.
 
-### 9.1. Graph không làm biến mất bài toán nhất quán
+### 9.1. Graphs Do Not Eliminate Consistency Concerns
 
-- Mỗi lần tạo/xóa cạnh phải có quy tắc quyền và toàn vẹn.
-- Một số hệ graph cung cấp transaction ACID; những hệ khác có phạm vi và mức bảo đảm khác.
-- Truy vấn qua đỉnh nối với số lượng cạnh cực lớn (*supernode*) có thể gây hiệu năng kém.
-- Với phép tổng hợp doanh thu khổng lồ, mô hình columnar có thể phù hợp hơn traversal.
-- Nếu quan hệ graph được dựng từ đơn hàng trong database khác, phải có cơ chế đồng bộ, xử lý mất/đúp event và tái tạo graph khi cần.
+- Every edge creation/deletion needs authorization and integrity checks.
+- Some graph DBs offer ACID transactions; others provide different scopes and guarantees.
+- Traversing vertices with massive edge counts (*supernodes*) can degrade performance severely.
+- For massive revenue rollups, columnar models beat graph traversals.
+- If a graph is populated from orders in another DB, build sync pipelines handling dropped/duplicate events and full rebuilds.
 
-Chọn graph khi **quan hệ là đối tượng truy vấn chính**, không chỉ vì dữ liệu có foreign key.
+Choose graph databases when **relationships are the primary query target**, not merely because data contains foreign keys.
 
-## 10. Time-series: truy vấn theo thời gian với tốc độ ghi và retention lớn
+## 10. Time-Series: Time-Ordered Queries with High Ingest and Retention
 
-Dữ liệu thời gian thường gồm:
+Time-series data typically comprises:
 
-- **Timestamp**: thời điểm phát sinh hoặc quan sát.
-- **Tags/Dimensions**: nguồn, thiết bị, tenant, khu vực, loại đo.
-- **Measurements/Fields**: giá trị đo, chỉ số, trạng thái.
+- **Timestamp**: when an event occurred or was observed.
+- **Tags/Dimensions**: source, device, tenant, region, metric type.
+- **Measurements/Fields**: numeric values, metrics, status flags.
 
-Ví dụ:
+Example:
 
 ```text
 device_id = sensor-17
@@ -356,7 +356,7 @@ temperature_c = 23.8
 site = warehouse-a
 ```
 
-Một bảng SQL minh họa:
+Illustrative SQL table:
 
 ```sql
 CREATE TABLE sensor_readings (
@@ -377,47 +377,47 @@ GROUP BY hour_bucket
 ORDER BY hour_bucket;
 ```
 
-Đây là SQL PostgreSQL minh họa mô hình thời gian; các hệ time-series chuyên dụng hoặc extension có thể cung cấp chunk/time partition, nén, continuous aggregate và retention tự động.
+This PostgreSQL SQL illustrates the temporal model; specialized time-series engines or extensions add automatic time-chunking, compression, continuous aggregates, and retention policies.
 
-### 10.1. Các yêu cầu làm nên mô hình time-series
+### 10.1. Requirements That Shape Time-Series Models
 
-- Ghi thường xuyên và phần lớn theo thứ tự thời gian, nhưng có thể có dữ liệu **đến trễ**.
-- Truy vấn theo cửa sổ thời gian, thiết bị hoặc nguồn.
-- Tính tổng hợp theo phút/giờ/ngày; giữ dữ liệu thô ngắn hơn rollup.
-- Chính sách retention và downsampling rõ ràng.
-- Kiểm soát cardinality: tag chứa ID ngẫu nhiên của từng request có thể làm tăng số chuỗi và chi phí index đáng kể.
-- Idempotency cho điểm đo gửi lại; quy tắc khi hai lần đo có cùng khóa thời gian.
+- Frequent, mostly time-ordered writes, with occasional **late-arriving** data.
+- Queries scoped by time window and device/source.
+- Minute/hour/day rollups; keeping raw samples shorter than rollups.
+- Explicit retention and downsampling policies.
+- Cardinality control: putting random per-request IDs into tags explodes series counts and index bloat.
+- Idempotency for retried readings and collision rules for identical timestamps.
 
-Không phải mọi dữ liệu chứa `created_at` đều cần time-series database. Nếu chủ yếu đọc/ghi đơn hàng theo ID, một cột thời gian trên bảng quan hệ có thể là đủ.
+Not all data containing `created_at` needs a time-series database. If orders are mostly accessed by ID, a timestamp column on a relational table suffices.
 
-## 11. Search index: tìm nội dung theo từ khóa và mức độ liên quan
+## 11. Search Index: Keyword Lookup and Relevance Ranking
 
-Full-text search giải quyết một lớp câu hỏi khác với lookup chính xác:
+Full-text search solves a different class of questions from exact lookups:
 
-- Tách từ, chuẩn hóa chữ hoa/thường và dấu.
-- Tìm kiếm nhiều thuật ngữ, một phần từ, đôi khi lỗi chính tả.
-- Xếp hạng kết quả theo độ liên quan.
-- Filter, faceting và autocomplete.
+- Tokenization, case folding, and diacritic normalization.
+- Multi-term, prefix, and typo-tolerant matching.
+- Relevance-ranked results.
+- Filtering, faceting, and autocomplete.
 
-Một sản phẩm có tiêu đề “Tai nghe chống ồn không dây” có thể cần xuất hiện khi khách tìm “tai nghe bluetooth”; truy vấn `WHERE name = ?` không đáp ứng tốt yêu cầu này. Hệ search hoặc tính năng full-text của DBMS có thể phù hợp hơn.
+A product titled "Tai nghe chống ồn không dây" may need to appear when a shopper searches "tai nghe bluetooth"; `WHERE name = ?` handles this poorly. Search engines or DB full-text features fit much better.
 
-**Search index thường là bản sao phục vụ đọc**, không phải nguồn giao dịch có thẩm quyền cho tồn kho, thanh toán hoặc quyền truy cập.
+**Search indexes are typically derived read replicas**, not authoritative transactional sources for stock, payments, or permissions.
 
-### 11.1. Độ mới là một phần của hợp đồng
+### 11.1. Freshness Is Part of the Contract
 
-Giả sử primary DB commit giá mới, rồi worker gửi event cập nhật search. Trong một khoảng thời gian, tìm kiếm có thể còn hiện giá cũ. Để tránh thu tiền sai, API đặt hàng phải xác định giá/tồn kho ở nguồn có thẩm quyền tại thời điểm giao dịch, không dựa hoàn toàn vào thông tin đã index.
+Suppose the primary DB commits a price change, and a worker emits an index-update event. Briefly, search results show the old price. To prevent charging wrong prices, the checkout API must validate price and stock against the authoritative source at order time rather than trusting search hits blindly.
 
-Truy vấn tìm kiếm có thể trả về ID và bản tóm tắt, sau đó ứng dụng đọc lại dữ liệu quan trọng từ nguồn chính theo chính sách độ mới. Cần xác định rõ các ràng buộc quyền truy cập; chỉ lọc sau khi tìm có thể vừa tốn tài nguyên vừa có nguy cơ lộ metadata nếu triển khai sai.
+Search queries can return IDs and summaries, after which the app fetches authoritative fields per freshness rules. Enforce authorization carefully; filtering results only after retrieval wastes work and risks leaking metadata if misimplemented.
 
-### 11.2. Đồng bộ an toàn
+### 11.2. Safe Synchronization
 
-Sử dụng outbox/event hoặc change data capture (CDC) để cập nhật index. Worker phải xử lý event lặp và lệch thứ tự theo **version hoặc nguồn dữ liệu có thẩm quyền**. Có khả năng **reindex từ nguồn** khi index hỏng hoặc chuyển engine.
+Use outbox/events or change data capture (CDC) to update indexes. Workers must handle duplicate and out-of-order events using **versions or authoritative reads**, and support **full reindexing from source** if an index corrupts or engines change.
 
-Không dùng đường “ghi DB xong gọi search API” rồi giả định hai hệ thống commit nguyên tử. Nếu ứng dụng chết sau commit DB nhưng trước khi gọi search, cập nhật sẽ bị mất trừ khi có cơ chế bền vững để phát lại.
+Never write "update DB then call search API" assuming two systems commit atomically. Crashing between DB commit and search call drops the update unless a durable replay mechanism exists.
 
-## 12. Columnar analytics: tối ưu tổng hợp khối lượng dữ liệu lớn
+## 12. Columnar Analytics: Optimizing Large-Volume Aggregations
 
-Kho phân tích theo cột thường phù hợp với truy vấn chỉ đọc vài cột trên rất nhiều hàng, chẳng hạn:
+Columnar analytical stores excel when queries read a few columns across vast row counts, such as:
 
 ```sql
 SELECT date_trunc('day', created_at) AS order_day,
@@ -430,22 +430,22 @@ GROUP BY order_day, region
 ORDER BY order_day, region;
 ```
 
-Trong kho OLAP, dữ liệu có thể được nạp từ các sự kiện giao dịch và tổ chức thành bảng fact/dimension. Lưu theo cột giúp quét các trường cần thiết và nén dữ liệu có tính chất tương đồng, tùy engine và thiết kế cụ thể.
+In an OLAP warehouse, transactional events load into fact/dimension tables. Columnar layout scans only needed columns and compresses homogeneous data well, depending on engine and schema.
 
-Nhưng nguồn phân tích có thể **chậm cập nhật**, có quy tắc làm mới riêng và không nên là nơi quyết định đơn hàng mới có hợp lệ hay không.
+However, analytical stores may **lag updates**, follow batch refresh schedules, and should never decide whether a live customer order is valid.
 
-### 12.1. Chọn theo mô hình truy vấn
+### 12.1. Choosing by Query Profile
 
-- **OLTP:** “Đơn hàng `ORD-123` hiện đang ở trạng thái gì? Có thể trừ tồn kho thêm 2 không?”
-- **OLAP:** “Tỷ lệ đơn bị hủy theo vùng, tuần và nhóm sản phẩm trong 12 tháng qua là bao nhiêu?”
+- **OLTP:** "What is order `ORD-123`'s current status? Can we decrement stock by 2?"
+- **OLAP:** "What was the cancellation rate by region, week, and category over the past 12 months?"
 
-Hai câu hỏi khác nhau về dữ liệu cần quét và tính đúng đắn tức thì. Nếu workload phân tích bắt đầu gây nghẽn transaction, có thể chuyển phần tổng hợp sang kho columnar. Cần có đường nạp dữ liệu tin cậy, xử lý cập nhật/xóa và đo độ trễ dữ liệu.
+These questions differ in scan volume and real-time correctness needs. Once analytical scans hurt transactional latency, offload aggregations to a columnar store with reliable ingestion, mutation/delete handling, and documented data lag.
 
-## 13. Object storage: lưu nội dung lớn và metadata
+## 13. Object Storage: Large Content and Metadata
 
-Ảnh, video, PDF, bản xuất dữ liệu và archive thường phù hợp lưu dưới dạng object/blobs, truy xuất bằng key.
+Images, videos, PDFs, exports, and archives typically belong in object/blob storage accessed by key.
 
-Ví dụ:
+Example:
 
 ```text
 Object key: invoices/2026/04/ORD-123.pdf
@@ -454,7 +454,7 @@ Size: 182744 bytes
 Checksum: ...
 ```
 
-Database quan hệ có thể lưu metadata:
+A relational DB can store metadata:
 
 ```sql
 CREATE TABLE invoice_files (
@@ -467,50 +467,50 @@ CREATE TABLE invoice_files (
 );
 ```
 
-**Khó khăn chính:** Database và object storage thường không có một transaction ACID chung. Nếu upload file thành công nhưng insert metadata thất bại, sẽ có object mồ côi. Nếu insert metadata trước nhưng upload lỗi, database có thể trỏ đến file không tồn tại.
+**Core challenge:** databases and object stores lack a shared ACID transaction. Uploading the file and failing to insert metadata leaves an orphaned object. Inserting metadata first and failing upload leaves a broken pointer.
 
-Một quy trình phù hợp có thể:
+A clean workflow:
 
-1. Tạo yêu cầu và trạng thái `PENDING_UPLOAD` trong DB.
-2. Upload object với key/ID ổn định, ghi checksum và điều kiện truy cập.
-3. Xác minh file tồn tại và hợp lệ.
-4. Commit trạng thái `AVAILABLE` trong DB.
-5. Có job dọn object/metadata mồ côi và retry an toàn.
+1. Create a request and `PENDING_UPLOAD` row in the DB.
+2. Upload the object under a stable key/ID with checksums and access policies.
+3. Verify the object exists and is valid.
+4. Commit `AVAILABLE` status in the DB.
+5. Run cleanup jobs for orphaned objects/metadata and safe retries.
 
-Quy trình phải thiết kế theo API và độ nhất quán thực tế của object store. Đồng thời xem xét quyền tải, signed URL, mã hóa, retention, versioning và backup. Một object key được biết không đồng nghĩa người dùng có quyền truy cập nội dung đó.
+Design around the store's actual API and consistency model. Also cover download authz, signed URLs, encryption, retention, versioning, and backups. Knowing an object key does not grant permission to access it.
 
-## 14. So sánh cụ thể: một hệ thống, nhiều mẫu dữ liệu
+## 14. Concrete Comparison: One System, Multiple Data Shapes
 
-Có thể phân loại theo **nguồn dữ liệu có thẩm quyền (source of truth)** và **bản sao phục vụ truy vấn (derived read model)**:
+Divide responsibilities into **authoritative sources of truth** and **derived read models**:
 
-| Dữ liệu / chức năng | Mô hình được cân nhắc | Vai trò | Lý do |
+| Data / Feature | Candidate Model | Role | Rationale |
 |---|---|---|---|
-| Đơn hàng, dòng hàng, số lượng còn bán | Relational | Nguồn ghi có thẩm quyền | Constraint, transaction nhiều hàng/bảng, lookup và join |
-| Giỏ hàng tạm, session | Key–value có TTL | Trạng thái tạm/cache | Lookup theo khóa, hạn sống rõ |
-| Catalog có thuộc tính biến đổi theo loại sản phẩm | Document hoặc relational + JSONB | Nguồn catalog, tùy invariant | Aggregate linh hoạt và truy vấn thuộc tính |
-| Tìm kiếm catalog | Search index | Bản sao phục vụ đọc | Tokenization, ranking, faceting |
-| Quan hệ gợi ý sản phẩm theo mạng liên kết | Graph khi traversal là trọng tâm | Read model/chức năng quan hệ | Duyệt nhiều bước |
-| Số liệu thiết bị/log metric | Time-series | Nguồn hoặc kho phân tích theo thời gian | Ingestion, time range, rollup, retention |
-| Tổng hợp doanh thu dài hạn | Columnar analytics | Dữ liệu dẫn xuất | Quét và tổng hợp nhiều chiều |
-| Ảnh, PDF hóa đơn | Object storage + metadata DB | Nguồn file bền vững | Lưu và phân phối binary lớn |
+| Orders, order lines, sellable stock | Relational | Authoritative write source | Constraints, multi-row/table transactions, lookups, and joins |
+| Ephemeral carts, sessions | Key–value with TTL | Ephemeral state / cache | Key lookup, explicit expiration |
+| Product catalog with category-varying attributes | Document or relational + JSONB | Catalog source, invariant-dependent | Flexible aggregates and attribute queries |
+| Catalog search | Search index | Read replica | Tokenization, ranking, faceting |
+| Network-based product recommendations | Graph when traversal dominates | Read model / graph feature | Multi-hop traversal |
+| Device metrics / log measurements | Time-series | Temporal source or analytics | High ingest, time ranges, rollups, retention |
+| Long-term revenue rollups | Columnar analytics | Derived data | Multi-dimensional scans and aggregations |
+| Product images, PDF invoices | Object storage + metadata DB | Durable file source | Large binary storage and distribution |
 
-Đây là **một thiết kế tham khảo**, không phải kiến trúc bắt buộc. Một ứng dụng nhỏ có thể phục vụ catalog, full-text cơ bản và báo cáo bằng PostgreSQL ban đầu. Chỉ nên thêm engine khi **mẫu truy vấn, scale, SLA hoặc chi phí vận hành** chứng minh lợi ích vượt độ phức tạp đồng bộ và bảo trì.
+This is **one reference design**, not a mandatory blueprint. Small apps can serve catalogs, basic full-text search, and reporting from PostgreSQL initially. Add extra engines only when **query patterns, scale, SLAs, or operating costs** prove benefits outweigh sync and maintenance complexity.
 
-### 14.1. Vì sao không tạo hai nguồn có thẩm quyền cùng lúc?
+### 14.1. Why Not Have Two Simultaneous Sources of Truth?
 
-Nếu ứng dụng ghi `stock.available` độc lập vào PostgreSQL và một document store, hai hệ có thể khác nhau khi một ghi thành công, một ghi lỗi hoặc event đến lệch thứ tự. Nếu cả hai đều được phép quyết định bán hàng, invariant tồn kho có thể bị phá.
+Writing `stock.available` independently to PostgreSQL and a document store causes divergence if one succeeds, one fails, or events arrive out of order. Allowing both to approve sales breaks inventory invariants.
 
-Cần xác định:
+Specify clearly:
 
-- Nơi nào **được quyền quyết định và commit** một thay đổi.
-- Nơi nào chỉ **phản ánh** trạng thái để tối ưu đọc.
-- Mức chậm cập nhật được phép ở từng bản sao.
-- Cơ chế rebuild khi bản sao sai hoặc bị mất.
-- Cách chặn request khi nguồn có thẩm quyền không sẵn sàng.
+- Which store **owns decisions and commits** for each change.
+- Which stores merely **reflect** state to speed up reads.
+- Maximum tolerable sync lag per replica.
+- Rebuild steps when a replica drifts or is lost.
+- Whether to reject requests when the authoritative store is unavailable.
 
-## 15. Ranh giới giao dịch khi phối hợp nhiều mô hình
+## 15. Transaction Boundaries When Combining Models
 
-Một transaction trong PostgreSQL không tự bao trùm Redis, search engine, object storage hoặc broker. Nếu cập nhật đơn và phát sự kiện phải được ghi nhận cùng nhau, có thể dùng **transactional outbox**:
+A PostgreSQL transaction does not span Redis, a search engine, object storage, or a message broker. When updating an order and publishing an event must commit together, use a **transactional outbox**:
 
 ```sql
 BEGIN;
@@ -519,7 +519,7 @@ UPDATE orders
 SET status = 'CONFIRMED'
 WHERE id = :order_id AND status = 'NEW';
 
--- Bắt buộc kiểm tra số hàng cập nhật đúng 1.
+-- Must verify affected row count equals 1.
 INSERT INTO outbox_events
     (event_id, aggregate_id, event_type, payload)
 VALUES
@@ -528,14 +528,14 @@ VALUES
 COMMIT;
 ```
 
-Đoạn trên là phác thảo; giả định tồn tại bảng `outbox_events` và tham số hợp lệ. Trong code thật, nếu số hàng `UPDATE` khác 1, phải rollback hoặc trả kết quả idempotent phù hợp; nếu có thêm invariant liên quan đến tồn kho hoặc thanh toán, phải bảo vệ trong cùng transaction thích hợp.
+This sketch assumes `outbox_events` exists and parameters are valid. Real code rolls back or returns an idempotent result if `UPDATE` affects != 1, and guards stock/payment invariants within the same transaction when needed.
 
-Sau commit, một worker đọc outbox, gửi sự kiện và cập nhật search, cache hoặc analytics:
+After commit, a worker reads the outbox, publishes events, and updates search, caches, or analytics:
 
 ```mermaid
 flowchart LR
     C["Java service"]
-    subgraph T["Transaction của DB chính"]
+    subgraph T["Primary DB Transaction"]
         DB[("Orders + Stock")]
         OUT[("Outbox")]
         DB --> OUT
@@ -553,37 +553,37 @@ flowchart LR
     B --> OLAP
 ```
 
-Điều được bảo đảm là **thay đổi nghiệp vụ và ý định phát sự kiện** được commit cùng nhau. Việc cập nhật các hệ phụ thuộc diễn ra sau và có thể retry.
+The guarantee is that **business state mutation and event-publish intent** commit atomically together. Downstream updates happen asynchronously and can be retried.
 
-### 15.1. Các lỗi phải tính trước
+### 15.1. Failures to Plan For
 
-| Thời điểm lỗi | Hệ quả | Cách xử lý |
+| Failure Point | Consequence | Handling |
 |---|---|---|
-| Trước commit DB | Transaction có thể rollback | Không xác nhận thành công trước commit |
-| Sau commit DB, trước khi publisher đọc | Read model chưa cập nhật | Outbox còn để worker tiếp tục |
-| Sau khi broker nhận event nhưng trước khi worker ghi nhận đã gửi | Event có thể bị gửi lặp | Consumer idempotent bằng `event_id` hoặc version |
-| Event đến lệch thứ tự | Read model có thể ghi đè giá trị mới bằng cũ | Version/order key, xử lý theo nguồn hoặc rebuild |
-| Search/index hỏng | Không thể tìm hoặc hiện dữ liệu cũ | Reindex từ nguồn có thẩm quyền, theo dõi lag |
-| Cache hết TTL | Cache miss, tăng tải DB | Rate limit, TTL jitter/single-flight khi cần, theo dõi tải |
-| Commit DB timeout | Client không biết chắc đã commit chưa | Tra cứu/idempotency; không tự tạo lệnh mới |
+| Before DB commit | Transaction rolls back | Never acknowledge success prior to commit |
+| After DB commit, before publisher reads | Read model stale | Event remains in outbox for worker retry |
+| After broker receives event, before worker marks sent | Event published twice | Idempotent consumer keyed by `event_id` or version |
+| Out-of-order events | Read model overwrites newer state with older | Version/order checks, fetch from source, or rebuild |
+| Search/index corrupted | Search fails or shows stale data | Reindex from authoritative source; monitor lag |
+| Cache TTL expires | Cache miss, higher DB load | Rate limiting, TTL jitter/single-flight, load monitoring |
+| DB commit timeout | Client unsure if commit succeeded | Query/idempotency; never blindly issue a new command |
 
-Hệ phân tán không có đảm bảo “exactly once” xuyên mọi hệ chỉ nhờ một outbox. Phải thiết kế **at-least-once delivery** và xử lý lặp an toàn ở phía nhận, hoặc dùng cơ chế có bảo đảm tương đương khi sản phẩm thực sự hỗ trợ.
+Distributed systems do not achieve "exactly once" across all stores from an outbox alone. Design **at-least-once delivery** with idempotent consumers, or use equivalent guarantees only where a specific product truly provides them.
 
-### 15.2. Đánh đổi giữa consistency và availability khi phân vùng mạng
+### 15.2. Consistency vs. Availability Trade-Offs During Network Partitions
 
-Khi các nút của một hệ phân tán mất kết nối, hệ thống phải xác định liệu có tiếp tục chấp nhận thao tác hay từ chối để bảo vệ ngữ nghĩa nhất quán đã cam kết.
+When distributed nodes lose connectivity, the system must choose between continuing to serve operations or rejecting them to preserve promised consistency semantics.
 
-Trong định lý CAP, *consistency* nói đến **linearizability của hành vi đọc/ghi**, không đồng nhất với Consistency trong ACID. CAP không có nghĩa hệ thống luôn chọn cố định “hai trong ba” mọi lúc; trade-off thể hiện khi xảy ra **network partition**.
+In the CAP theorem, *consistency* refers to **linearizability of read/write behavior**, not ACID Consistency. CAP does not mean systems permanently pick "two out of three" in normal operation; trade-offs bite during a **network partition**.
 
-Ví dụ, ở dịch vụ giữ hàng, từ chối ghi khi không xác định được số tồn kho có thẩm quyền có thể đúng hơn cho phép hai vùng độc lập cùng bán món cuối. Một feed nội dung có thể chấp nhận đọc dữ liệu chậm cập nhật để tăng khả năng phục vụ.
+For instance, an inventory reservation service should reject writes when it cannot verify authoritative stock rather than letting two partitioned zones oversell the last item. A content feed might tolerate stale reads to remain available.
 
-Không suy ra khả năng consistency/availability của cả nhóm “SQL”, “NoSQL” hay “document” khi chưa biết topology, mức quorum và cấu hình của sản phẩm cụ thể.
+Never infer consistency/availability properties across broad labels like "SQL", "NoSQL", or "document" without knowing topology, quorum settings, and product configuration.
 
-## 16. Java: tổ chức persistence theo hợp đồng thay vì ép một API chung
+## 16. Java: Organizing Persistence by Contracts Rather Than One Generic API
 
-Nếu một ứng dụng dùng nhiều mô hình, repository nên diễn đạt **công việc và bảo đảm thật** của từng nguồn dữ liệu.
+When an app spans multiple models, repositories should express **the real work and guarantees** of each data store.
 
-Ví dụ giao diện đọc/ghi đơn có thẩm quyền:
+Authoritative order read/write contract:
 
 ```java
 import java.util.List;
@@ -597,12 +597,12 @@ interface OrderStore {
     Optional<OrderSummary> findById(UUID orderId);
     List<OrderSummary> listByCustomer(CustomerOrdersQuery query);
 
-    // Việc xác nhận đơn phải bảo vệ invariant trong transaction nguồn.
+    // Confirming an order must guard invariants in the source transaction.
     boolean confirmIfNew(UUID orderId, UUID commandId);
 }
 ```
 
-Giao diện tìm kiếm có hợp đồng khác:
+Search interface with a different contract:
 
 ```java
 record ProductHit(String productId, String title, double relevanceScore) {}
@@ -610,12 +610,12 @@ record ProductHit(String productId, String title, double relevanceScore) {}
 interface ProductSearch {
     List<ProductHit> search(String query, int limit);
 
-    // Index có thể chậm so với nguồn catalog.
-    // Không dùng relevanceScore làm quyết định nghiệp vụ.
+    // Index may lag behind catalog source.
+    // Never use relevanceScore for business decisions.
 }
 ```
 
-Một giao diện cache tạm:
+Ephemeral cache contract:
 
 ```java
 import java.time.Duration;
@@ -628,187 +628,187 @@ interface SessionCache {
 }
 ```
 
-Điểm quan trọng là **không giả định tất cả ba interface có cùng transaction, độ bền và độ mới**. Service xử lý đặt hàng phải dùng nguồn ghi đúng đắn; search/cache là những nơi tối ưu đọc theo hợp đồng riêng.
+Crucially, **never assume all three interfaces share identical transactions, durability, or freshness**. Order-placement services must use the authoritative store; search and cache optimize reads under their own contracts.
 
-### 16.1. Khi cần phân tách domain và lưu trữ
+### 16.1. When to Decouple Domain and Storage
 
-Java entity, DTO, document, key và hàng SQL không nhất thiết tương ứng một-một.
+Java entities, DTOs, documents, keys, and SQL rows do not have to map one-to-one.
 
-Một `Order` domain có thể được lưu ở hai bảng `orders` và `order_lines`, hiển thị bằng JSON DTO, được index dưới một document tìm kiếm và xuất thành nhiều hàng trong bảng OLAP. Mỗi biểu diễn phục vụ một mục đích. Các mapper và event cần được định nghĩa rõ để tránh vô tình lộ field nội bộ hoặc làm mất ý nghĩa tiền tệ/trạng thái.
+A domain `Order` might persist across `orders` and `order_lines`, render via a JSON DTO, index as a search document, and export as multiple OLAP rows. Each representation serves a distinct role. Define mappers and events explicitly to avoid leaking internal fields or corrupting monetary/status semantics.
 
-### 16.2. Cẩn thận với “generic CRUD repository”
+### 16.2. Beware the "Generic CRUD Repository"
 
-Một abstraction chỉ có `save(Object)` và `findById` có thể che đi những khác biệt quan trọng:
+An abstraction offering only `save(Object)` and `findById` hides vital differences:
 
-- `save` của một cache có thể chỉ ghi tạm và sắp hết TTL.
-- `save` của một ORM có thể chỉ flush vào transaction chưa commit.
-- `save` của object store có thể tải bytes lên nhưng metadata DB chưa được xác nhận.
-- `save` vào search index có thể chưa được phép tìm thấy ngay.
-- `save` vào document store có thể nguyên tử trong một document nhưng chưa bao gồm document khác.
+- Cache `save` writes temporarily with an expiring TTL.
+- ORM `save` may only flush inside an uncommitted transaction.
+- Object-store `save` might upload bytes while DB metadata remains unconfirmed.
+- Search-index `save` may not become searchable immediately.
+- Document-store `save` may be atomic for one document while leaving others untouched.
 
-Abstraction tốt phải cho caller biết **khi nào thao tác thành công** và **những bảo đảm nào đi kèm**. Với nghiệp vụ nhạy cảm, phương thức cụ thể như `reserveStockIfAvailable` có ý nghĩa hơn một lệnh `save(stock)` mơ hồ.
+Good abstractions tell callers **when an action succeeds** and **what guarantees accompany it**. For sensitive business operations, explicit methods like `reserveStockIfAvailable` beat a vague `save(stock)`.
 
-## 17. So sánh theo tiêu chí phi chức năng
+## 17. Comparing by Non-Functional Criteria
 
-Ngay cả khi hai mô hình đều trả lời được query, vẫn cần so sánh về vận hành.
+Even when two models answer the same queries, compare operational characteristics.
 
-| Tiêu chí | Câu hỏi cần kiểm chứng |
+| Criterion | Questions to Verify |
 |---|---|
-| **Đúng đắn và isolation** | Có constraint và transaction đúng phạm vi invariant? Lost update/write skew được xử lý thế nào? |
-| **Durability** | Commit xác nhận điều gì? WAL/snapshot/replication/quorum có cấu hình ra sao? |
-| **Độ trễ** | p95/p99 của các query quan trọng dưới tải và concurrency thật như thế nào? |
-| **Throughput** | Bao nhiêu yêu cầu thành công mỗi giây trước khi lock/CPU/IO/network bão hòa? |
-| **Scale dữ liệu** | Dữ liệu tăng theo tenant, key, event, timestamp hay quan hệ? Có hot partition/supernode không? |
-| **Sẵn sàng** | Khi mất một nút/vùng hoặc partition mạng, thao tác nào còn được phục vụ? |
-| **Mở rộng schema** | Thêm/đổi field, index, migration và khôi phục dữ liệu cũ thế nào? |
-| **Bảo mật** | Quyền theo tenant, row/document/object, mã hóa, audit và secrets được bảo vệ thế nào? |
-| **Backup/restore** | RPO/RTO đo được qua diễn tập? Restore có phải replay/migrate nhiều phiên bản không? |
-| **Chi phí vận hành** | Số engine, năng lực đội ngũ, giám sát, on-call, nâng cấp, license và dữ liệu sao chép? |
+| **Correctness & isolation** | Do constraints and transactions span the invariant scope? How are lost updates/write skew prevented? |
+| **Durability** | What does commit acknowledgement guarantee? How are WAL/snapshots/replication/quorums configured? |
+| **Latency** | What are p95/p99 latencies of core queries under real load and concurrency? |
+| **Throughput** | How many successful requests/sec before locks/CPU/IO/network saturate? |
+| **Data scaling** | Does data scale by tenant, key, event, timestamp, or links? Are hot partitions/supernodes possible? |
+| **Availability** | When a node/zone fails or networks partition, which operations stay available? |
+| **Schema evolution** | How are fields/indexes added or altered, migrated, and read across legacy records? |
+| **Security** | How are tenant/row/doc/object authz, encryption, audits, and secrets enforced? |
+| **Backup/restore** | Are RPO/RTO proven in drills? Does restore require multi-version replay/migration? |
+| **Operational cost** | Engine count, team expertise, monitoring, on-call burden, upgrades, licensing, and storage duplication? |
 
-“Càng nhiều công nghệ càng chuyên biệt” không phải lợi ích tự thân. Mỗi engine mới thêm đường failure, tài khoản/quyền, backup, monitoring, migration và một bài toán đồng bộ.
+"More specialized engines" is not a virtue by itself. Each new engine adds failure modes, credentials, backups, monitoring, migrations, and another synchronization pipeline.
 
-### 17.1. Cẩn thận khi đo benchmark
+### 17.1. Be Careful with Benchmarks
 
-Benchmark chỉ có giá trị khi so cùng **workload và mức bảo đảm**:
+Benchmarks only matter when comparing identical **workloads and guarantees**:
 
-- Cùng số lượng bản ghi, kích thước và phân phối key.
-- Cùng tỷ lệ đọc/ghi, độ chọn lọc, số join/traversal.
-- Cùng mức concurrency và độ trễ mạng.
-- Cùng yêu cầu consistency, durability và khả năng mất dữ liệu được chấp nhận.
-- Cùng xử lý cache warm/cold, indexing và compaction.
-- Báo cáo throughput **thành công** kèm p95/p99 và tỷ lệ lỗi.
+- Same record count, sizes, and key distribution.
+- Same read/write ratio, selectivity, and join/traversal depth.
+- Same concurrency and network latency.
+- Same consistency, durability, and acceptable data-loss bounds.
+- Same warm/cold cache, indexing, and compaction handling.
+- Report **successful** throughput alongside p95/p99 latency and error rates.
 
-So database dùng ghi bất đồng bộ với database phải chờ lưu bền/quorum nhưng chỉ xem latency sẽ dẫn đến kết luận sai.
+Comparing an asynchronous-write database against one waiting for durable WAL/quorum commits by latency alone produces misleading conclusions.
 
-## 18. Quy trình chọn mô hình trong một dự án Java
+## 18. Model Selection Workflow in a Java Project
 
-### Bước 1 — Liệt kê thực thể và dữ liệu có thẩm quyền
+### Step 1 — List Entities and Authoritative Data
 
-Với đơn hàng, xác định dữ liệu được quyết định ở đâu. Có thể là PostgreSQL cho trạng thái đơn, số tồn kho và thanh toán; catalog có thể ở cùng DB hoặc một nguồn riêng tùy quy tắc.
+For orders, decide where decisions happen—for instance, PostgreSQL for order state, stock, and payments; catalog might live in the same DB or a dedicated source depending on rules.
 
-### Bước 2 — Viết các truy vấn và tần suất quan trọng
+### Step 2 — Write Out Key Queries and Frequencies
 
-Không chỉ liệt kê entity. Viết 5–10 câu query thật, bộ lọc, sort, pagination, SLA và quy mô dữ liệu.
+Do not stop at entity lists. Write 5–10 concrete queries with filters, sorts, pagination, SLAs, and data sizes.
 
-### Bước 3 — Viết invariant và phạm vi transaction
+### Step 3 — State Invariants and Transaction Scopes
 
-Ví dụ:
+Examples:
 
-- Không tồn kho âm.
-- Mỗi yêu cầu `request_id` chỉ tác động một lần.
-- Đơn được xác nhận phải có các dòng hàng hợp lệ.
-- Ghi số tiền không được trùng hoặc lệch sổ sách.
+- No negative stock.
+- Each `request_id` takes effect at most once.
+- Confirmed orders must contain valid line items.
+- Monetary entries cannot duplicate or imbalance ledgers.
 
-Nếu invariant trải nhiều bảng, ưu tiên một nguồn transaction có thể bảo vệ nó theo cách rõ ràng. Nếu trải qua nhiều hệ độc lập, cần state machine, saga hoặc cơ chế phối hợp có đối soát.
+If an invariant spans tables, prefer a single transactional source that enforces it cleanly. If it spans independent systems, design state machines, sagas, or reconciled coordination.
 
-### Bước 4 — Chọn mô hình nguồn rồi mới chọn read model
+### Step 4 — Pick the Authoritative Model Before Read Models
 
-Bắt đầu bằng giải pháp có thể bảo vệ nghiệp vụ. Chỉ thêm search, cache, graph hoặc OLAP khi các query chứng minh cần thiết. Dữ liệu dẫn xuất phải có đường cập nhật và rebuild.
+Start with what protects business correctness. Add search, cache, graph, or OLAP only when concrete queries prove the need. Derived stores must have update and rebuild paths.
 
-### Bước 5 — Thiết kế key, schema và index theo query
+### Step 5 — Design Keys, Schemas, and Indexes Around Queries
 
-- Relational: khóa chính/ngoại, constraint, composite index, isolation.
-- Document: aggregate boundary, embedded/reference, index theo field.
-- Key–value: key naming, TTL, giới hạn kích thước và eviction.
-- Wide-column: partition/clustering key, độ lớn partition, query-first modeling.
-- Graph: loại cạnh, hướng, traversal depth, supernode.
-- Time-series: timestamp, tag cardinality, partition/rollup/retention.
-- Search: field mapping, analyzer, filter và reindex.
-- Columnar: fact/dimension, partition, cách nạp và độ mới dữ liệu.
+- Relational: primary/foreign keys, constraints, composite indexes, isolation.
+- Document: aggregate boundaries, embed vs. reference, field indexes.
+- Key–value: key naming, TTLs, size caps, eviction rules.
+- Wide-column: partition/clustering keys, partition bounds, query-first design.
+- Graph: edge types, direction, traversal depth, supernodes.
+- Time-series: timestamps, tag cardinality, partitions/rollups/retention.
+- Search: field mappings, analyzers, filters, reindexing.
+- Columnar: facts/dimensions, partitions, ingestion and freshness.
 
-### Bước 6 — Kiểm thử với lỗi và concurrency
+### Step 6 — Test Against Failures and Concurrency
 
-Mô phỏng rollback giữa các thao tác ghi, retry sau timeout commit, hai writer cùng sửa dữ liệu, event trùng, replica chậm, cache stale, search lag và restore backup.
+Simulate mid-write rollbacks, commit-timeout retries, concurrent writers, duplicate events, replica lag, stale caches, search lag, and backup restores.
 
-### Bước 7 — Đo tải và vận hành trước khi mở rộng
+### Step 7 — Measure Load and Operations Before Expanding
 
-Nếu relational database xử lý được mục tiêu latency, throughput, đúng đắn và vận hành đơn giản, đó có thể là lựa chọn phù hợp. Nếu benchmark chỉ ra điểm nghẽn từ full-text, analytics hoặc traversal, cân nhắc bổ sung mô hình chuyên dụng với phạm vi rõ.
+If a relational DB meets latency, throughput, correctness, and operational simplicity goals, it may be the right choice. When benchmarks expose bottlenecks in full-text search, analytics, or traversals, consider adding specialized models with clear boundaries.
 
-## 19. Tình huống thực hành
+## 19. Practice Scenarios
 
-### Bài tập A — Chọn nguồn dữ liệu cho đơn hàng
+### Exercise A — Choosing an Authoritative Order Store
 
-Một service phải:
+A service must:
 
-1. Tạo đơn với nhiều dòng hàng.
-2. Trừ tồn kho.
-3. Bảo đảm không oversell.
-4. Trả đơn vừa tạo ngay.
-5. Gửi sự kiện cho hệ thống email.
+1. Create an order with multiple line items.
+2. Decrement inventory.
+3. Prevent overselling.
+4. Return the created order immediately.
+5. Emit an event to an email service.
 
-Hãy chọn mô hình lưu trữ chính, xác định invariant và ranh giới transaction, sau đó đề xuất đường phát sự kiện không làm mất cập nhật khi service chết giữa chừng.
+Select the primary storage model, define invariants and transaction boundaries, and propose an event-emission path that avoids lost updates if the service crashes midway.
 
-### Bài tập B — Catalog có nhiều thuộc tính
+### Exercise B — Polymorphic Attribute Catalog
 
-Catalog gồm sách, quần áo và điện thoại. Mỗi loại có các thuộc tính riêng; cần tìm theo tên và lọc theo giá, thương hiệu, thông số kỹ thuật.
+A catalog holds books, apparel, and phones. Each category has distinct attributes; users search by name and filter by price, brand, and specs.
 
-Hãy so sánh:
+Compare:
 
-- Bảng quan hệ với các cột chung và bảng thuộc tính.
-- Cột `JSONB` hoặc document theo loại sản phẩm.
-- Search index để tìm kiếm từ khóa và faceting.
+- Relational tables with shared columns and attribute tables.
+- `JSONB` columns or documents per product type.
+- A search index for keyword queries and faceting.
 
-Nêu đường ghi có thẩm quyền, loại index cần thiết và cách tránh search hiện giá đã cũ khi đặt hàng.
+Specify the authoritative write path, needed indexes, and how to prevent stale search prices during checkout.
 
-### Bài tập C — Sự kiện theo thiết bị
+### Exercise C — Per-Device Events
 
-Một triệu thiết bị gửi nhiệt độ mỗi phút. Người dùng thường truy vấn đồ thị 24 giờ gần nhất của một thiết bị và trung bình theo giờ của cả khu vực.
+One million devices send temperature readings every minute. Users query a device's 24-hour chart and regional hourly averages.
 
-Chọn mô hình/partition key, chính sách retention và rollup; giải thích ảnh hưởng khi thiết bị gửi dữ liệu muộn hoặc gửi trùng. Kiểm tra tại sao tag `request_id` duy nhất cho mỗi điểm đo có thể gây cardinality lớn.
+Choose the model/partition key, retention, and rollup policies; explain the impact of late or duplicate readings. Analyze why tagging each reading with a unique `request_id` causes excessive cardinality.
 
-### Bài tập D — Truy vấn quan hệ nhiều bước
+### Exercise D — Multi-Hop Relationship Queries
 
-Một ứng dụng tuyển dụng muốn tìm ứng viên được giới thiệu thông qua nhiều cấp kết nối. Trình bày cách dùng SQL với bảng quan hệ và graph với các cạnh `KNOWS`/`REFERRED`. Khi nào graph có lợi và những trường hợp nào traversal trở nên đắt?
+A recruiting app finds candidates referred through multi-hop connections. Contrast relational join tables + SQL against a graph with `KNOWS`/`REFERRED` edges. When does a graph help, and when do traversals turn expensive?
 
-### Bài tập E — Tách reporting khỏi OLTP
+### Exercise E — Separating Reporting from OLTP
 
-Hệ thống xử lý nhiều giao dịch mỗi giây và báo cáo doanh thu cuối ngày quét hàng trăm triệu dòng. Truy vấn báo cáo làm tăng p99 của API giao dịch.
+A system handles high transactions/sec while end-of-day revenue reports scan hundreds of millions of rows, spiking API p99 latency.
 
-Đề xuất cách nạp dữ liệu sang kho phân tích, bảo đảm không mất sự kiện, xử lý cập nhật/hủy đơn, và công bố độ trễ dữ liệu trên dashboard.
+Propose a pipeline feeding an analytical store without losing events, handling order updates/cancellations, and surfacing data lag on dashboards.
 
-### Bài tập F — Recovery khi có nhiều mô hình
+### Exercise F — Multi-Model Recovery
 
-PostgreSQL được khôi phục từ backup, nhưng search index và Redis vẫn giữ dữ liệu trước sự cố. Hệ thống cần xác định trạng thái nào đúng?
+PostgreSQL is restored from backup while the search index and Redis still hold pre-crash data. How does the system determine true state?
 
-Hãy mô tả cách chọn nguồn có thẩm quyền, vô hiệu hóa/tái tạo cache, rebuild search, xử lý event đã phát và đối soát trạng thái theo mốc recovery. Nêu RPO/RTO và những thao tác nên tạm dừng trong lúc chưa chắc chắn.
+Describe choosing the authoritative source, invalidating/rebuilding caches, reindexing search, handling already-emitted events, and reconciling state to the recovery point. Specify RPO/RTO and operations to pause during uncertainty.
 
-### Gợi ý
+### Hint
 
-Với mỗi tình huống, trả lời theo thứ tự: **truy vấn chính → invariant → ranh giới transaction → cấu trúc/key/index → mô hình nguồn và bản sao → độ mới, retry, backup → benchmark và kiểm thử lỗi**. Không kết luận chỉ từ nhãn SQL/NoSQL.
+For each scenario, reason in order: **core queries → invariants → transaction boundaries → structures/keys/indexes → source and derived models → freshness, retries, backups → benchmarks and fault testing**. Never conclude from SQL/NoSQL labels alone.
 
-## 20. Những ngộ nhận phổ biến
+## 20. Common Misconceptions
 
-**“NoSQL không có transaction.”** Khả năng transaction khác nhau theo engine và phạm vi; một số document store có multi-document transactions, một số key–value store có lệnh hoặc cơ chế nguyên tử riêng.
+**"NoSQL has no transactions."** Transaction capabilities vary by engine and scope; some document stores support multi-document transactions, and some key–value stores offer atomic commands or scripts.
 
-**“SQL không thể lưu JSON hoặc dữ liệu linh hoạt.”** Một số relational DB có kiểu JSON, biểu thức truy vấn và index phù hợp. Cần chọn mô hình theo invariant và workload, không chỉ tên sản phẩm.
+**"SQL cannot store JSON or flexible data."** Several RDBMSs offer JSON types, query expressions, and indexes. Pick models by invariants and workload, not product stereotypes.
 
-**“Một document tương đương một object Java.”** Object graph, aggregate boundary và storage document là những khái niệm khác nhau; mapping phải có chủ đích.
+**"One document equals one Java object."** Object graphs, aggregate boundaries, and storage documents are distinct concepts; map deliberately.
 
-**“Graph luôn nhanh hơn SQL khi có quan hệ.”** SQL join/recursive query có thể đủ; graph phù hợp khi traversal là query chủ đạo và workload thực cho thấy lợi ích.
+**"Graphs are always faster than SQL for relationships."** SQL joins or recursive queries may suffice; graphs shine when traversals dominate and benchmarks confirm gains.
 
-**“Wide-column và columnar analytics là cùng một mô hình.”** Một bên thường tối ưu truy vấn theo partition key; bên kia tối ưu quét/tổng hợp cột trên khối lượng lớn.
+**"Wide-column and columnar analytics are the same model."** One optimizes partition-keyed lookups; the other optimizes columnar scans and aggregations at scale.
 
-**“Có replica là bảo đảm không mất dữ liệu.”** Replication bất đồng bộ có thể chưa nhận thay đổi đã được primary xác nhận; backup và khôi phục là bài toán riêng.
+**"Having replicas prevents data loss."** Asynchronous replication can lose primary-acknowledged writes; backups and restores remain essential.
 
-**“Cache nhanh nên là nguồn dữ liệu chính.”** Cache có eviction, TTL và độ mới riêng; không mặc định đáp ứng invariant tài chính/tồn kho.
+**"Caches are fast, so make them the primary store."** Caches involve eviction, TTLs, and staleness; they do not protect financial/stock invariants by default.
 
-**“Outbox giúp cập nhật mọi hệ thống đúng một lần.”** Outbox lưu bền ý định phát cùng giao dịch nguồn; publisher/consumer vẫn cần xử lý lặp và đối soát.
+**"An outbox updates every system exactly once."** An outbox persists publication intent atomically with the source transaction; publishers and consumers must still handle duplicates and reconcile.
 
-**“Chọn engine nhanh nhất theo benchmark tổng quát.”** Thay đổi mức durability/consistency, kiểu query hoặc kích thước dữ liệu làm thay đổi kết quả. Phải benchmark đúng workload, độ trễ đuôi và mức bảo đảm.
+**"Pick the fastest engine from a generic benchmark."** Altering durability/consistency, query patterns, or dataset sizes changes outcomes. Benchmark your real workload, tail latency, and guarantees.
 
-## 21. Checklist lựa chọn mô hình lưu trữ
+## 21. Storage Model Selection Checklist
 
-1. Đã mô tả **5–10 truy vấn quan trọng** cùng filter, sort, phân trang, tần suất và SLA chưa?
-2. Dữ liệu nào là **nguồn có thẩm quyền**, dữ liệu nào là cache, search index hoặc read model?
-3. Những invariant nào phải được giữ **sau mỗi commit**? Chúng trải qua bao nhiêu hàng, document, key và hệ thống?
-4. DBMS được chọn hỗ trợ transaction, constraint, isolation và retry **trong đúng phạm vi cần thiết** không?
-5. Key, index, partition, traversal và định dạng dữ liệu có khớp đường truy cập thật không?
-6. Có nguy cơ hot partition, supernode, document quá lớn, N+1 query hoặc index quá nhiều không?
-7. Có yêu cầu read-your-writes, độ trễ replica hoặc độ mới dữ liệu dẫn xuất rõ ràng không?
-8. Nếu dùng nhiều mô hình, có outbox/CDC, idempotency, version và đường rebuild nhất quán không?
-9. Schema, dữ liệu cũ, archive, backup và restore có thể tồn tại qua nhiều phiên bản ứng dụng không?
-10. Phân quyền theo tenant/user, mã hóa, audit, retention và xóa dữ liệu được thực thi tại đâu?
-11. Đã đo p95/p99, throughput thành công, chi phí IO/index và hiệu năng dưới concurrency thật chưa?
-12. Đội ngũ có năng lực vận hành, quan trắc, backup và xử lý sự cố cho từng engine bổ sung không?
+1. Have you documented **5–10 core queries** with filters, sorts, pagination, frequencies, and SLAs?
+2. Which data is the **authoritative source**, and which is a cache, search index, or read model?
+3. Which invariants must hold **after every commit**? How many rows, documents, keys, or systems do they span?
+4. Does the chosen DBMS support transactions, constraints, isolation, and retries **across the required scope**?
+5. Do keys, indexes, partitions, traversals, and formats align with real access paths?
+6. Are there risks of hot partitions, supernodes, oversized documents, N+1 queries, or excessive indexes?
+7. Are read-your-writes, replica lag, and derived-data freshness requirements explicit?
+8. If combining models, are outbox/CDC, idempotency, versioning, and consistent rebuilds in place?
+9. Can schemas, legacy records, archives, backups, and restores survive across multiple app versions?
+10. Where are tenant/user authorization, encryption, auditing, retention, and deletion enforced?
+11. Have you measured p95/p99 latency, successful throughput, I/O/index costs, and concurrency behavior?
+12. Can the team reliably operate, monitor, back up, and troubleshoot every added engine?
 
-**Nguyên tắc ghi nhớ:** Mô hình lưu trữ tốt là mô hình **phù hợp với những truy vấn cần chạy, bảo vệ được các thay đổi phải nguyên tử và thể hiện đúng cấu trúc cũng như vòng đời của dữ liệu**. Trong Java, hãy thiết kế ranh giới persistence từ invariant nghiệp vụ, chọn nguồn có thẩm quyền trước, rồi bổ sung các mô hình phục vụ đọc hoặc phân tích khi nhu cầu thực tế chứng minh sự cần thiết.
+**Key takeaway:** a good storage model is one that **fits the queries you must run, protects mutations that must be atomic, and accurately represents data structure and lifecycle**. In Java, build persistence boundaries from business invariants, choose the authoritative source first, and add specialized read or analytical models only when concrete needs justify them.

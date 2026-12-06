@@ -1,93 +1,93 @@
-# Từ chối SETUP, kiểm tra quyền kết nối và giải phóng tài nguyên
+# Rejecting SETUP, Checking Connection Permissions, and Releasing Resources
 
-Trước khi một client có thể gửi request-response, request-stream hoặc request-channel, hai phía phải hoàn tất giai đoạn thiết lập kết nối RSocket. Ở giai đoạn này, server cần kiểm tra thông tin khởi tạo, xác thực danh tính và quyết định có chấp nhận kết nối hay không. Nếu thiết lập không hợp lệ hoặc client không có quyền kết nối, server có thể từ chối `SETUP` và kết thúc kết nối ngay từ đầu.
+Before a client can send request-response, request-stream, or request-channel interactions, both sides must complete the RSocket connection setup phase. During this phase, the server needs to inspect initialization information, authenticate identity, and decide whether to accept the connection. If setup is invalid or the client lacks permission to connect, the server can reject `SETUP` and terminate the connection right from the start.
 
-Trong ứng dụng Java và Spring Boot, quyết định chấp nhận kết nối cần được gắn với vòng đời tài nguyên. Một kết nối bị từ chối không nên để lại subscription, timer, phiên cơ sở dữ liệu hoặc tác vụ nền. Một kết nối đã được chấp nhận cũng cần giải phóng tài nguyên khi peer đóng kết nối, khi có lỗi hoặc khi ứng dụng chủ động dừng phiên.
+In Java and Spring Boot applications, the decision to accept a connection should be tied to resource lifecycles. A rejected connection must not leave behind subscriptions, timers, database sessions, or background tasks. An accepted connection must also release its resources when the peer closes the connection, when an error occurs, or when the application actively stops the session.
 
-## 1. Giai đoạn SETUP và quyết định chấp nhận kết nối
+## 1. The SETUP Phase and the Connection Acceptance Decision
 
-`SETUP` là frame cấp kết nối được bên khởi tạo gửi khi bắt đầu một phiên RSocket. Frame có stream ID bằng `0`, chứa các tham số kết nối như phiên bản giao thức, keepalive, lifetime, data MIME type, metadata MIME type và có thể kèm setup payload.
+`SETUP` is a connection-level frame sent by the initiator when starting an RSocket session. The frame has stream ID equal to `0` and contains connection parameters such as protocol version, keepalive, lifetime, data MIME type, metadata MIME type, and optionally a setup payload.
 
-Server xử lý giai đoạn này trước khi nhận các tương tác ứng dụng trên những stream thông thường. Đây là thời điểm thích hợp để:
+The server processes this phase before receiving application interactions on regular streams. This is the right moment to:
 
-- Kiểm tra phiên bản giao thức và các tham số setup có được hỗ trợ hay không.
-- Kiểm tra data MIME type và metadata MIME type có phù hợp với hợp đồng kết nối hay không.
-- Đọc thông tin xác thực từ setup payload hoặc metadata theo quy ước đã thống nhất.
-- Xác thực danh tính và kiểm tra chính sách cho phép mở kết nối.
-- Tạo ngữ cảnh phiên và handler chỉ sau khi các bước kiểm tra cần thiết thành công.
+- Check whether the protocol version and setup parameters are supported.
+- Check whether data MIME type and metadata MIME type match the connection contract.
+- Read authentication credentials from the setup payload or metadata according to the agreed convention.
+- Authenticate identity and check the policy permitting opening a connection.
+- Create session context and handlers only after required checks succeed.
 
 ```mermaid
 flowchart TD
-    A[Nhận SETUP] --> B{Cấu trúc và tham số hợp lệ?}
-    B -- Không --> X[Trả lỗi setup và đóng kết nối]
-    B -- Có --> C[Đọc thông tin xác thực]
-    C --> D{Danh tính hợp lệ?}
-    D -- Không --> X
-    D -- Có --> E{Được phép mở kết nối?}
-    E -- Không --> X
-    E -- Có --> F[Tạo ngữ cảnh phiên và handler]
-    F --> G[Chấp nhận kết nối]
+    A[Receive SETUP] --> B{Structure and parameters valid?}
+    B -- No --> X[Return setup error and close connection]
+    B -- Yes --> C[Read authentication credentials]
+    C --> D{Identity valid?}
+    D -- No --> X
+    D -- Yes --> E{Allowed to open connection?}
+    E -- No --> X
+    E -- Yes --> F[Create session context and handler]
+    F --> G[Accept connection]
 ```
 
-Không phải mọi lỗi kết nối đều là lỗi từ chối `SETUP`. DNS, TCP handshake hoặc TLS handshake có thể thất bại trước khi RSocket nhận được frame `SETUP`. Khi đó, client chỉ quan sát lỗi kết nối hoặc lỗi TLS ở tầng transport. Từ chối `SETUP` là quyết định ở tầng giao thức RSocket sau khi kết nối transport đã được tạo.
+Not every connection error is a `SETUP` rejection. DNS, TCP handshake, or TLS handshake can fail before RSocket receives a `SETUP` frame. In those cases, the client only observes a connection error or TLS error at the transport layer. Rejecting `SETUP` is an RSocket protocol-layer decision made after the transport connection has been created.
 
-## 2. Các trường hợp từ chối SETUP
+## 2. SETUP Rejection Cases
 
-RSocket dùng frame `ERROR` với stream ID bằng `0` để báo lỗi cấp kết nối. Nếu responder từ chối thiết lập, kết nối không được đưa vào trạng thái sẵn sàng cho các tương tác ứng dụng. Một số mã lỗi setup thường gặp:
+RSocket uses an `ERROR` frame with stream ID equal to `0` to report connection-level errors. If the responder rejects setup, the connection is not transitioned to a ready state for application interactions. Some common setup error codes:
 
-| Mã lỗi | Khi sử dụng |
+| Error Code | When Used |
 | --- | --- |
-| `INVALID_SETUP` | Frame setup hoặc các trường bắt buộc không hợp lệ, sai định dạng hay vi phạm ràng buộc giao thức. |
-| `UNSUPPORTED_SETUP` | Bên nhận không hỗ trợ phiên bản giao thức, MIME type hoặc tính năng được yêu cầu. |
-| `REJECTED_SETUP` | Bên nhận chủ động từ chối thiết lập theo chính sách, ví dụ danh tính không được phép mở kết nối. |
-| `REJECTED_RESUME` | Một yêu cầu resume không được chấp nhận; đây là trường hợp khôi phục phiên, không phải từ chối setup thông thường. |
+| `INVALID_SETUP` | Setup frame or required fields are invalid, malformed, or violate protocol constraints. |
+| `UNSUPPORTED_SETUP` | The receiver does not support the requested protocol version, MIME type, or feature. |
+| `REJECTED_SETUP` | The receiver actively rejects setup by policy, e.g., identity is not allowed to open a connection. |
+| `REJECTED_RESUME` | A resume request is not accepted; this is a session-recovery case, not a regular setup rejection. |
 
-Phân loại lỗi đúng giúp client biết hướng xử lý. Lỗi cấu hình hoặc phiên bản thường cần điều chỉnh cấu hình client. Lỗi xác thực hoặc quyền truy cập cần làm mới thông tin xác thực hoặc yêu cầu cấp quyền. Lỗi mạng tạm thời có thể được thử kết nối lại theo chính sách retry có giới hạn.
+Classifying errors accurately helps the client know how to react. Configuration or version errors typically require adjusting client configuration. Authentication or access errors require refreshing credentials or requesting permissions. Transient network errors can be retried according to a bounded retry policy.
 
-Không nên dùng `REJECTED_SETUP` cho mọi lỗi. Nếu frame sai cấu trúc, dùng lỗi setup không hợp lệ; nếu phiên bản hoặc tính năng không được hỗ trợ, dùng lỗi unsupported tương ứng. Việc phân loại nhất quán giúp log, metric và hành vi retry có ý nghĩa.
+Do not use `REJECTED_SETUP` for every error. If a frame is malformed, use invalid setup; if a version or feature is unsupported, use the corresponding unsupported error. Consistent classification makes logs, metrics, and retry behavior meaningful.
 
-### Nội dung lỗi trả về cho client
+### Error Content Returned to the Client
 
-Server nên trả thông tin đủ để client phân loại lỗi nhưng không tiết lộ chi tiết nội bộ. Ví dụ, client có thể nhận thông báo chung như `Connection setup rejected`. Không nên đưa vào error data các thông tin như token đã nhận, chữ ký token sai ở vị trí nào, tên tài khoản tồn tại hay không, chính sách nội bộ hoặc chi tiết hệ thống xác thực.
+The server should return enough information for the client to classify the error without exposing internal details. For example, the client might receive a generic message like `Connection setup rejected`. Do not put into error data details such as the received token, where the token signature failed, whether an account name exists, internal policies, or authentication-system internals.
 
-Thông tin chi tiết hơn có thể được ghi trong log bảo mật ở phía server với mã tương quan, thời điểm, loại lỗi và danh tính đã được xác minh nếu có. Cần tránh ghi bí mật hoặc toàn bộ setup payload.
+More detailed information can be recorded in server-side security logs with correlation ID, timestamp, error type, and verified identity if available. Avoid logging secrets or entire setup payloads.
 
-## 3. Xác thực danh tính ở thời điểm thiết lập
+## 3. Authenticating Identity at Setup Time
 
-Xác thực (authentication) trả lời câu hỏi client đang kết nối là ai. Thông tin xác thực có thể đến từ TLS client certificate, token trong metadata hoặc một cơ chế xác thực đã được hai phía thống nhất.
+Authentication answers the question of who the connecting client is. Credentials can come from a TLS client certificate, a token in metadata, or an authentication mechanism agreed upon by both sides.
 
-Các cách triển khai thường gặp:
+Common implementation approaches:
 
-- **TLS/mTLS:** TLS bảo vệ dữ liệu trên đường truyền; với mutual TLS, server có thể xác minh chứng thư client và gắn kết nối với danh tính tương ứng.
-- **Bearer token:** client gửi token trong setup metadata hoặc setup payload. Server xác minh chữ ký, issuer, audience, thời hạn và các claim cần thiết.
-- **Thông tin xác thực theo hệ thống:** ứng dụng có thể dùng API key hoặc credential riêng, nhưng phải lưu trữ và so sánh an toàn, có cơ chế xoay vòng và thu hồi.
+- **TLS/mTLS:** TLS protects data in transit; with mutual TLS, the server can verify the client certificate and bind the connection to the corresponding identity.
+- **Bearer token:** the client sends a token in setup metadata or setup payload. The server verifies signature, issuer, audience, expiration, and required claims.
+- **System-specific credentials:** the application can use API keys or custom credentials, but must store and compare them safely with rotation and revocation mechanisms.
 
-MIME type của metadata chỉ mô tả định dạng byte. Nó không tự xác thực token và không làm cho metadata trở nên đáng tin cậy. Server phải xác minh credential bằng thành phần xác thực có thẩm quyền.
+The metadata MIME type only describes byte formatting. It does not validate tokens or make metadata trustworthy. The server must verify credentials using an authoritative authentication component.
 
-Không xem các trường như `userId`, `tenantId` hoặc `role` do client tự gửi là bằng chứng danh tính. Những giá trị đó có thể bị giả mạo. Server nên lấy danh tính và quyền từ credential đã xác minh hoặc nguồn dữ liệu tin cậy, sau đó chỉ dùng metadata client gửi làm dữ liệu tham chiếu nếu chính sách cho phép.
+Do not treat fields like `userId`, `tenantId`, or `role` self-sent by the client as proof of identity. Those values can be forged. The server should derive identity and permissions from verified credentials or a trusted data source, and only use client-sent metadata as reference data if policy permits.
 
-## 4. Kiểm tra quyền mở kết nối
+## 4. Checking Permission to Open a Connection
 
-Ủy quyền (authorization) trả lời câu hỏi danh tính đã xác thực có được phép thực hiện hành động hay không. Ở bước setup, server có thể kiểm tra quyền mở một phiên RSocket hoặc quyền sử dụng một nhóm chức năng ở cấp kết nối.
+Authorization answers whether an authenticated identity is allowed to perform an action. At the setup step, the server can check permission to open an RSocket session or permission to use a connection-level feature group.
 
-Ví dụ, một ứng dụng realtime có thể có các chính sách:
+For example, a realtime application might have these policies:
 
-| Danh tính hoặc loại client | Chính sách kết nối |
+| Identity or Client Type | Connection Policy |
 | --- | --- |
-| Thiết bị đã đăng ký | Được mở kết nối để gửi telemetry của chính thiết bị. |
-| Dashboard nội bộ | Được mở kết nối để đăng ký các stream giám sát đã được cấp quyền. |
-| Client hết hạn credential | Bị từ chối trước khi tạo session. |
-| Client bị thu hồi hoặc khóa | Bị từ chối dù token vẫn còn thời hạn nếu trạng thái thu hồi được kiểm tra. |
+| Registered device | Allowed to open a connection to send its own telemetry. |
+| Internal dashboard | Allowed to open a connection to subscribe to authorized monitoring streams. |
+| Client with expired credentials | Rejected before creating a session. |
+| Revoked or locked client | Rejected even if token has not expired when revocation status is checked. |
 
-Quyền mở kết nối không thay thế kiểm tra quyền cho từng request. Một kết nối có thể gửi nhiều route và nhiều loại thao tác. Ví dụ, một dashboard có quyền đọc dữ liệu thiết bị nhưng không có quyền gửi lệnh điều khiển. Server vẫn cần kiểm tra quyền ở handler hoặc tầng dịch vụ cho từng hành động.
+Permission to open a connection does not replace per-request permission checks. A single connection can send multiple routes and multiple operation types. For example, a dashboard may have permission to read device data but not to send control commands. The server still needs to enforce permissions in handlers or the service layer for each action.
 
-Với kết nối dài hạn, quyền có thể thay đổi sau khi setup đã được chấp nhận. Ứng dụng cần quy định cách xử lý khi token hết hạn, người dùng bị thu hồi quyền hoặc tenant bị vô hiệu hóa: kiểm tra lại theo từng request, đóng kết nối, hoặc yêu cầu client thiết lập phiên mới. Không nên giả định quyền đã kiểm tra một lần sẽ hợp lệ mãi mãi.
+For long-lived connections, permissions can change after setup has been accepted. Applications need to specify how to handle token expiration, revoked user permissions, or disabled tenants: re-check per request, close the connection, or require the client to establish a new session. Do not assume permissions checked once stay valid forever.
 
-## 5. Tách logic xác thực khỏi adapter RSocket
+## 5. Decoupling Authentication Logic from the RSocket Adapter
 
-Nên đặt quy tắc xác thực và quyền kết nối trong một service có thể kiểm thử độc lập. Adapter RSocket đọc setup payload/metadata, chuyển chúng thành một yêu cầu xác thực và ánh xạ kết quả sang quyết định accept hoặc reject.
+Place authentication and connection-permission rules in an independently testable service. The RSocket adapter reads the setup payload/metadata, translates them into an authentication request, and maps the result to an accept or reject decision.
 
-Ví dụ dưới đây mô tả phần logic nghiệp vụ; `SetupRequest`, `Principal`, `Authenticator` và `ConnectionAuthorizer` là kiểu của ứng dụng:
+The example below illustrates the business logic portion; `SetupRequest`, `Principal`, `Authenticator`, and `ConnectionAuthorizer` are application types:
 
 ```java
 Mono<Principal> authenticateAndAuthorize(SetupRequest request) {
@@ -106,63 +106,63 @@ Mono<Principal> authenticateAndAuthorize(SetupRequest request) {
 }
 ```
 
-Socket acceptor của RSocket gọi service này trong quá trình xử lý `ConnectionSetupPayload`. Nếu service trả về danh tính hợp lệ và được cấp quyền, acceptor mới tạo `RSocket` handler cho phiên. Nếu xác thực hoặc ủy quyền thất bại, adapter chuyển kết quả thành lỗi từ chối setup ở tầng giao thức, thường là `REJECTED_SETUP` đối với quyết định từ chối theo chính sách.
+The RSocket socket acceptor invokes this service while processing `ConnectionSetupPayload`. Only if the service returns a valid, authorized identity does the acceptor create the `RSocket` handler for the session. If authentication or authorization fails, the adapter translates the result into a protocol-level setup rejection error, typically `REJECTED_SETUP` for policy rejections.
 
-Không nên tạo handler hoặc subscription dài hạn trước khi hoàn tất kiểm tra. Cách này giảm nguy cơ một client chưa được phép vẫn tiêu thụ tài nguyên ứng dụng.
+Do not create handlers or long-lived subscriptions before finishing validation. This reduces the risk of an unauthorized client consuming application resources.
 
-## 6. Thực hiện kiểm tra an toàn và có giới hạn
+## 6. Performing Safe and Bounded Checks
 
-Setup là một điểm vào mạng có thể bị gọi bởi client không tin cậy. Ngoài xác thực và quyền truy cập, server cần giới hạn chi phí xử lý trước khi chấp nhận kết nối.
+Setup is a network entry point that can be called by untrusted clients. Beyond authentication and authorization, the server needs to bound processing costs before accepting a connection.
 
-Các kiểm tra nên cân nhắc:
+Checks to consider:
 
-- **Timeout:** giới hạn thời gian đọc credential, gọi dịch vụ xác thực và kiểm tra quyền. Một dịch vụ xác thực bị treo không nên giữ vô hạn tài nguyên kết nối.
-- **Kích thước payload:** giới hạn data và metadata trong setup để tránh cấp phát bộ nhớ quá lớn hoặc parser bị lạm dụng.
-- **Giới hạn kết nối:** giới hạn tổng số kết nối, số kết nối theo IP, danh tính hoặc tenant theo năng lực hệ thống.
-- **Rate limit:** hạn chế tốc độ setup thất bại từ một nguồn để giảm nguy cơ brute force hoặc DoS.
-- **Kiểm tra MIME type:** chỉ chấp nhận định dạng đã hỗ trợ; không cố giải mã dữ liệu tùy ý.
-- **TLS:** yêu cầu TLS khi thông tin xác thực hoặc dữ liệu đi qua mạng không đáng tin cậy; dùng mTLS nếu cần xác minh client ở tầng transport.
-- **Quan sát:** ghi metric cho setup thành công, bị từ chối, timeout và lỗi xác thực mà không ghi bí mật.
+- **Timeouts:** bound the time spent reading credentials, calling the authentication service, and checking permissions. A hung authentication service must not hold connection resources indefinitely.
+- **Payload size:** bound data and metadata sizes in setup to avoid excessive memory allocation or parser abuse.
+- **Connection limits:** cap total connections and connections per IP, identity, or tenant according to system capacity.
+- **Rate limits:** throttle failed setup rate from a source to mitigate brute force or DoS risk.
+- **MIME type validation:** accept only supported formats; do not attempt to decode arbitrary data.
+- **TLS:** require TLS when credentials or data traverse untrusted networks; use mTLS if transport-level client verification is needed.
+- **Observability:** record metrics for succeeded, rejected, timed-out, and auth-failed setups without logging secrets.
 
-Nếu xác thực cần gọi hệ thống bên ngoài, hãy đặt timeout và giới hạn concurrency cho các cuộc gọi đó. Không nên để một lượng lớn setup đồng thời tạo ra số lượng truy vấn xác thực không giới hạn.
+If authentication requires calling an external system, set timeouts and concurrency limits on those calls. Do not allow a surge of concurrent setups to generate unbounded authentication queries.
 
-## 7. Giải phóng tài nguyên khi SETUP bị từ chối
+## 7. Releasing Resources When SETUP Is Rejected
 
-Nếu setup bị từ chối, server không nên để lại tài nguyên đã cấp phát cho một phiên không được chấp nhận. Cách tốt nhất là trì hoãn việc cấp phát tài nguyên dài hạn cho đến sau khi xác thực và ủy quyền thành công.
+If setup is rejected, the server must not leave behind resources allocated for an unaccepted session. The best practice is to defer allocating long-lived resources until after authentication and authorization succeed.
 
-Trước khi chấp nhận, có thể chỉ cần đọc payload, kiểm tra MIME type, xác minh token và truy vấn chính sách. Tránh tạo các tài nguyên như:
+Before acceptance, you may only need to read the payload, check MIME types, verify tokens, and query policies. Avoid creating resources such as:
 
-- Subscription tới broker hoặc luồng dữ liệu thiết bị.
-- Timer, scheduler task hoặc tác vụ polling.
-- Session cơ sở dữ liệu hoặc transaction dài hạn.
-- Buffer lớn, hàng đợi riêng hoặc cache theo kết nối.
-- Đăng ký listener vào registry toàn cục.
+- Subscriptions to brokers or device data streams.
+- Timers, scheduler tasks, or polling jobs.
+- Long-lived database sessions or transactions.
+- Large buffers, dedicated queues, or per-connection caches.
+- Registering listeners in a global registry.
 
-Nếu quá trình xác thực đã mở một tài nguyên tạm thời, chẳng hạn client gọi dịch vụ identity hoặc lấy lease, phải đóng tài nguyên đó khi xác thực thất bại, timeout hoặc bị hủy. Các thao tác bất đồng bộ nên có nhánh cleanup cho cả lỗi và cancellation.
+If authentication opened a temporary resource, such as an identity-service client call or lease acquisition, that resource must be closed when authentication fails, times out, or is canceled. Asynchronous operations should have cleanup branches for both errors and cancellation.
 
-Một trình tự an toàn là:
+A safe sequence is:
 
-1. Đọc và kiểm tra setup payload/metadata trong giới hạn kích thước.
-2. Xác thực credential và lấy principal đã được xác minh.
-3. Kiểm tra chính sách mở kết nối.
-4. Nếu bị từ chối, phát lỗi setup phù hợp và kết thúc quá trình xử lý; giải phóng tài nguyên tạm đã tạo.
-5. Nếu được chấp nhận, tạo session context và các tài nguyên cần cho kết nối.
-6. Gắn cleanup với vòng đời kết nối để giải phóng khi kết nối đóng hoặc lỗi.
+1. Read and validate setup payload/metadata within size limits.
+2. Authenticate credentials and obtain a verified principal.
+3. Check the connection-opening policy.
+4. If rejected, emit the appropriate setup error and terminate processing; release any temporary resources created.
+5. If accepted, create the session context and resources needed for the connection.
+6. Bind cleanup to the connection lifecycle to release resources when the connection closes or errors.
 
-## 8. Giải phóng tài nguyên khi kết nối đã được chấp nhận
+## 8. Releasing Resources When a Connection Has Been Accepted
 
-Sau khi accept, một kết nối có thể tồn tại trong thời gian dài. Server có thể đã đăng ký các stream nguồn, listener, timer và tài nguyên theo từng principal. Các tài nguyên này phải được đóng khi kết nối kết thúc.
+After acceptance, a connection can live for a long time. The server may have registered source streams, listeners, timers, and per-principal resources. These resources must be closed when the connection ends.
 
-Các sự kiện kết thúc cần xử lý gồm:
+Termination events to handle include:
 
-- Client chủ động đóng hoặc dispose kết nối.
-- Peer đóng kết nối hoặc transport bị ngắt.
-- Keepalive/lifetime phát hiện peer không còn hoạt động.
-- Lỗi kết nối cấp transport hoặc lỗi giao thức nghiêm trọng.
-- Server chủ động đóng phiên do thu hồi quyền, bảo trì hoặc giới hạn tài nguyên.
-- Ứng dụng dừng và cần đóng các kết nối đang hoạt động.
+- Client actively closes or disposes of the connection.
+- Peer closes the connection or the transport drops.
+- Keepalive/lifetime detects the peer is no longer active.
+- Transport-level connection error or fatal protocol error.
+- Server actively closes the session due to permission revocation, maintenance, or resource limits.
+- Application shuts down and needs to close active connections.
 
-Một session context có thể quản lý danh sách tài nguyên đã cấp phát:
+A session context can manage a list of allocated resources:
 
 ```java
 final class ConnectionResources implements AutoCloseable {
@@ -178,7 +178,7 @@ final class ConnectionResources implements AutoCloseable {
             try {
                 resources.get(i).close();
             } catch (Exception error) {
-                // Ghi log lỗi cleanup; tiếp tục đóng các tài nguyên còn lại.
+                // Log cleanup error; continue closing remaining resources.
             }
         }
         resources.clear();
@@ -186,92 +186,92 @@ final class ConnectionResources implements AutoCloseable {
 }
 ```
 
-Đây là ví dụ đơn giản cho thấy một nơi tập trung quản lý cleanup. Trong ứng dụng reactive, tài nguyên bất đồng bộ nên có phương thức đóng trả về `Mono<Void>` và được phối hợp theo thứ tự phù hợp. Việc đóng nhiều tài nguyên cần có tính idempotent để một kết nối kết thúc qua nhiều tín hiệu cũng không gây lỗi hoặc giải phóng hai lần.
+This is a simple example showing a centralized place to manage cleanup. In reactive applications, asynchronous resources should have close methods returning `Mono<Void>` and be coordinated in proper order. Closing multiple resources should be idempotent so that a connection terminating via multiple signals does not cause errors or double-release.
 
-Với RSocket Java, có thể gắn logic giải phóng vào tín hiệu đóng của socket như `RSocket.onClose()`. Khi tín hiệu này kết thúc, session context đóng các subscription, listener và tài nguyên đã đăng ký. Nếu dùng Spring, có thể gắn cleanup với vòng đời connection/session mà adapter quản lý; chi tiết hook phụ thuộc phiên bản Spring và cách tạo RSocket handler.
+With RSocket Java, cleanup logic can be attached to the socket's close signal such as `RSocket.onClose()`. When this signal completes, the session context closes registered subscriptions, listeners, and resources. If using Spring, cleanup can be bound to the connection/session lifecycle managed by the adapter; hook details depend on the Spring version and how RSocket handlers are created.
 
-Không dùng `doFinally` trên `Mono` acceptor như thể đó là sự kiện kết thúc kết nối. `Mono` acceptor thường hoàn tất ngay sau khi trả về handler; thời điểm đó kết nối có thể vừa mới được chấp nhận. Cleanup tài nguyên của phiên phải gắn với vòng đời socket hoặc session thực tế.
+Do not use `doFinally` on the acceptor `Mono` as though it were the connection-end event. The acceptor `Mono` usually completes right after returning the handler; at that point the connection may have just been accepted. Session resource cleanup must be tied to the actual socket or session lifecycle.
 
-## 9. Cancellation, lỗi và cleanup trong Reactor
+## 9. Cancellation, Errors, and Cleanup in Reactor
 
-Reactor phân biệt các tín hiệu hoàn tất, lỗi và cancellation. Cleanup phải được thiết kế cho cả ba trường hợp:
+Reactor distinguishes completion, error, and cancellation signals. Cleanup must be designed for all three cases:
 
-| Kết quả | Ý nghĩa | Hành động |
+| Outcome | Meaning | Action |
 | --- | --- | --- |
-| Complete | Luồng kết thúc bình thường. | Đóng tài nguyên gắn với luồng hoặc phiên nếu không còn được dùng. |
-| Error | Luồng kết thúc do lỗi. | Ghi log có kiểm soát, đóng tài nguyên và chuyển lỗi phù hợp. |
-| Cancel | Subscriber không còn muốn nhận dữ liệu. | Hủy upstream, dừng tác vụ và giải phóng tài nguyên riêng của subscription. |
+| Complete | Flow ended normally. | Close resources tied to the flow or session if no longer needed. |
+| Error | Flow ended due to error. | Log cleanly, close resources, and propagate an appropriate error. |
+| Cancel | Subscriber no longer wants data. | Cancel upstream, stop tasks, and release subscription-specific resources. |
 
-Với một tài nguyên chỉ sống trong một pipeline, các operator như `using` hoặc `usingWhen` có thể quản lý việc acquire và cleanup khi complete, error hoặc cancel. Với tài nguyên sống theo cả kết nối, hãy đặt lifecycle bên ngoài pipeline của một request và gắn nó với sự kiện đóng socket.
+For a resource living only within a single pipeline, operators such as `using` or `usingWhen` can manage acquisition and cleanup on complete, error, or cancel. For resources living for the entire connection, place the lifecycle outside a single request pipeline and tie it to the socket close event.
 
-Ví dụ, khi một client hủy stream theo dõi thiết bị, server nên hủy subscription tới nguồn telemetry dành riêng cho stream đó. Nếu client đóng toàn bộ kết nối, tất cả stream và tài nguyên theo connection cần được dọn dẹp. Hai phạm vi cleanup này không giống nhau: hủy một stream không được vô tình giải phóng tài nguyên mà stream khác đang dùng chung.
+For example, when a client cancels a device-monitoring stream, the server should cancel the telemetry-source subscription dedicated to that stream. If the client closes the entire connection, all streams and connection-scoped resources must be cleaned up. These two cleanup scopes are not identical: canceling one stream must not accidentally release a resource shared by another stream.
 
-## 10. Quản lý vòng đời phiên trong Spring Boot
+## 10. Managing Session Lifecycle in Spring Boot
 
-Trong Spring Boot, `RSocketRequester` phía client đại diện cho một kết nối có thể được tái sử dụng cho nhiều request. Ứng dụng nên quản lý requester theo vòng đời phù hợp, thay vì tạo một kết nối mới cho từng thông điệp.
+In Spring Boot, a client-side `RSocketRequester` represents a connection that can be reused for many requests. Applications should manage the requester with an appropriate lifecycle rather than creating a new connection for every message.
 
-Phía server có thể tiếp nhận thông tin kết nối qua cơ chế connection mapping hoặc cấu hình `SocketAcceptor` ở tầng RSocket. Dù chọn cách nào, quy trình vẫn cần có các bước rõ ràng:
+The server side can receive connection info via connection mapping or configuring `SocketAcceptor` at the RSocket layer. Whichever approach is chosen, the flow still needs clear steps:
 
-- Đọc setup payload và metadata.
-- Xác thực principal bằng thành phần bảo mật của ứng dụng.
-- Kiểm tra quyền mở kết nối.
-- Tạo context cho handler sau khi được phép.
-- Theo dõi trạng thái đóng và giải phóng tài nguyên của phiên.
+- Read setup payload and metadata.
+- Authenticate the principal using the application's security component.
+- Check permission to open a connection.
+- Create handler context once permitted.
+- Monitor close state and release session resources.
 
-Nếu dùng `@ConnectMapping`, hãy xem đây là điểm xử lý thông tin kết nối ở thời điểm setup, không phải handler thay thế cho kiểm tra quyền trên từng route. Nếu dùng `SocketAcceptor`, có thể thực hiện cùng quy trình ở mức thấp hơn và ánh xạ lỗi sang loại setup rejection phù hợp.
+If using `@ConnectMapping`, treat it as the point for handling connection info at setup time, not a handler replacing per-route authorization checks. If using `SocketAcceptor`, the same process can run at a lower level and map errors to the appropriate setup rejection type.
 
-Phía client cũng phải xử lý trường hợp setup bị từ chối. Không nên retry liên tục với cùng credential sai hoặc cấu hình MIME type không tương thích. Phân loại lỗi trước khi quyết định retry:
+The client side must also handle setup rejection. Do not retry continuously with the same wrong credentials or incompatible MIME type configuration. Classify the error before deciding whether to retry:
 
-- Lỗi xác thực: yêu cầu credential mới hoặc kết thúc phiên đăng nhập.
-- Lỗi quyền truy cập: dừng retry và thông báo trạng thái không được phép.
-- Lỗi cấu hình hoặc phiên bản: sửa cấu hình client/server.
-- Lỗi mạng tạm thời: retry có backoff, jitter và giới hạn số lần.
+- Authentication error: acquire new credentials or end the login session.
+- Authorization error: stop retrying and report unauthorized status.
+- Configuration or version error: fix client/server configuration.
+- Transient network error: retry with backoff, jitter, and a maximum attempt limit.
 
-## 11. Kiểm thử từ chối SETUP và giải phóng tài nguyên
+## 11. Testing SETUP Rejection and Resource Release
 
-Kiểm thử setup cần xác minh cả kết quả giao thức lẫn tác động lên tài nguyên. Một test chỉ kiểm tra client nhận lỗi chưa đủ nếu server vẫn để lại subscription hoặc session.
+Setup tests must verify both protocol outcomes and resource effects. A test checking only that the client received an error is insufficient if the server still leaves a subscription or session behind.
 
-Các tình huống nên kiểm thử:
+Scenarios to test:
 
-- Setup payload thiếu credential hoặc có credential sai định dạng.
-- Token hết hạn, sai issuer/audience hoặc bị thu hồi.
-- Principal hợp lệ nhưng không có quyền mở kết nối.
-- Data MIME type, metadata MIME type hoặc protocol version không được hỗ trợ.
-- Dịch vụ xác thực timeout hoặc bị lỗi.
-- Client hủy kết nối trong khi xác thực đang diễn ra.
-- Từ chối setup không tạo handler, subscription hoặc timer dài hạn.
-- Tài nguyên tạm được giải phóng khi xác thực lỗi, timeout hoặc cancellation.
-- Kết nối được chấp nhận rồi đóng; tất cả tài nguyên theo connection được đóng đúng một lần.
-- Hủy một stream chỉ giải phóng tài nguyên riêng của stream, không ảnh hưởng stream khác.
-- Client không retry vô hạn với lỗi xác thực hoặc lỗi cấu hình không thể tự hết.
+- Setup payload missing credentials or containing malformed credentials.
+- Expired token, wrong issuer/audience, or revoked token.
+- Valid principal without permission to open a connection.
+- Unsupported data MIME type, metadata MIME type, or protocol version.
+- Authentication service times out or errors.
+- Client cancels connection while authentication is in progress.
+- Setup rejection creates no long-lived handler, subscription, or timer.
+- Temporary resources are released when authentication fails, times out, or is canceled.
+- Connection is accepted and then closed; all connection-scoped resources are closed exactly once.
+- Canceling one stream releases only that stream's resources without affecting other streams.
+- Client does not retry infinitely on authentication or non-self-healing configuration errors.
 
-Có thể dùng fake authenticator và fake resource registry để kiểm tra số lần acquire/release. Ví dụ, sau một setup bị từ chối, số tài nguyên đang hoạt động phải trở về mức ban đầu. Sau khi kết nối được chấp nhận rồi đóng, registry không còn tài nguyên gắn với connection ID đó.
+A fake authenticator and fake resource registry can be used to verify acquire/release counts. For example, after a rejected setup, active resource count must return to the baseline. After an accepted connection closes, the registry holds no remaining resources for that connection ID.
 
-Ở kiểm thử tích hợp, nên khởi chạy RSocket server và requester thật để xác minh server trả lỗi setup ở stream ID `0`, client không thể gửi tương tác trên kết nối đã bị từ chối và transport được đóng đúng cách.
+In integration tests, spin up a real RSocket server and requester to verify the server returns a setup error on stream ID `0`, the client cannot send interactions on the rejected connection, and the transport is closed properly.
 
-## 12. Những lỗi thiết kế thường gặp
+## 12. Common Design Mistakes
 
-**Chỉ kiểm tra quyền sau request đầu tiên.** Khi chính sách yêu cầu giới hạn cả quyền mở kết nối, cần từ chối ngay trong setup. Sau khi chấp nhận vẫn phải kiểm tra quyền cho từng hành động nghiệp vụ.
+**Checking permissions only after the first request.** When policy restricts connection opening as well, reject right during setup. After acceptance, still enforce permissions for each business action.
 
-**Tin vào user ID hoặc role do client gửi.** Metadata không chứng minh danh tính. Hãy xác thực credential và lấy quyền từ nguồn đáng tin cậy.
+**Trusting client-sent user ID or role.** Metadata does not prove identity. Authenticate credentials and derive permissions from a trusted source.
 
-**Tạo subscription trước khi xác thực.** Client chưa được phép có thể khiến server đăng ký nguồn dữ liệu hoặc giữ tài nguyên không cần thiết. Hãy xác thực và authorize trước khi tạo handler dài hạn.
+**Creating subscriptions before authentication.** Unauthorized clients could cause the server to subscribe to data sources or hold unnecessary resources. Authenticate and authorize before creating long-lived handlers.
 
-**Dùng sai loại lỗi setup.** Lỗi cấu trúc, tính năng không hỗ trợ và từ chối theo chính sách có ý nghĩa khác nhau. Phân loại đúng để client xử lý phù hợp.
+**Using the wrong setup error type.** Structural errors, unsupported features, and policy rejections have different meanings. Classify accurately so clients handle them properly.
 
-**Dọn dẹp ngay khi acceptor Mono hoàn tất.** Acceptor hoàn tất khi trả handler, không phải khi kết nối kết thúc. Gắn cleanup với lifecycle của socket/session.
+**Cleaning up right when the acceptor Mono completes.** The acceptor completes when returning the handler, not when the connection ends. Bind cleanup to the socket/session lifecycle.
 
-**Chỉ cleanup khi complete.** Một stream có thể kết thúc do error hoặc cancellation. Cần xử lý cả ba tín hiệu và làm cho thao tác đóng an toàn khi được gọi nhiều lần.
+**Cleaning up only on complete.** A stream can end due to error or cancellation. Handle all three signals and make closing safe when invoked multiple times.
 
-**Retry mọi lỗi như nhau.** Credential sai và MIME type không tương thích thường không tự khắc phục bằng retry. Chỉ retry lỗi tạm thời với backoff và giới hạn.
+**Retrying all errors identically.** Bad credentials and incompatible MIME types usually do not resolve via retries. Retry only transient errors with backoff and limits.
 
-## 13. Ghi nhớ
+## 13. Key Takeaways
 
-- `SETUP` là điểm kiểm tra ban đầu trước khi RSocket nhận các tương tác ứng dụng.
-- `ERROR` với stream ID `0` biểu diễn lỗi cấp kết nối; `INVALID_SETUP`, `UNSUPPORTED_SETUP` và `REJECTED_SETUP` có ý nghĩa khác nhau.
-- Authentication xác minh danh tính; authorization quyết định danh tính đó có được mở kết nối hay thực hiện hành động hay không.
-- Không tin `userId`, `tenantId` hoặc role do client tự gửi; hãy xác minh credential và lấy quyền từ nguồn tin cậy.
-- Chỉ tạo handler và tài nguyên dài hạn sau khi setup được chấp nhận.
-- Khi từ chối, timeout hoặc cancellation, phải giải phóng tài nguyên tạm; khi kết nối đóng, phải đóng toàn bộ tài nguyên theo connection.
-- Cleanup của phiên phải gắn với vòng đời socket/session, không gắn nhầm với thời điểm Mono acceptor hoàn tất.
-- Kiểm thử cần xác nhận mã lỗi setup, hành vi retry của client và số tài nguyên còn lại sau từng tình huống.
+- `SETUP` is the initial checkpoint before RSocket accepts application interactions.
+- `ERROR` with stream ID `0` represents a connection-level error; `INVALID_SETUP`, `UNSUPPORTED_SETUP`, and `REJECTED_SETUP` carry distinct meanings.
+- Authentication verifies identity; authorization decides whether that identity may open a connection or perform an action.
+- Do not trust client-sent `userId`, `tenantId`, or roles; verify credentials and obtain permissions from a trusted source.
+- Create handlers and long-lived resources only after setup is accepted.
+- On rejection, timeout, or cancellation, release temporary resources; when the connection closes, close all connection-scoped resources.
+- Session cleanup must be bound to the socket/session lifecycle, not mistakenly bound to when the acceptor Mono completes.
+- Tests should verify setup error codes, client retry behavior, and remaining resources after each scenario.

@@ -1,68 +1,68 @@
-# Phân biệt lease của secret động với TTL gợi ý của KV
+# Distinguishing a Dynamic Secret Lease from KV's Suggested TTL
 
-## 1. Vì sao cùng có TTL nhưng vòng đời rất khác nhau?
+## 1. Why Do Two Things Have a TTL Yet Completely Different Lifecycles?
 
-Trong chương **Vòng đời lease** của **Spring Vault**, một nhầm lẫn phổ biến là nhìn thấy `lease_duration` hoặc thời gian sống trong phản hồi **HashiCorp Vault** rồi kết luận mọi secret đều có thể `renew` và `revoke` như nhau. Thực tế, **secret động có lease thật** khác căn bản với **giá trị được lưu trong KV secrets engine**. Với KV, trường thời gian có thể chỉ là **gợi ý cho phía đọc**; nó không chứng minh Vault đã tạo một lease có thể thu hồi để tự xóa secret.
+In the **Lease Lifecycle** chapter of **Spring Vault**, a common mistake is seeing `lease_duration` or a lifetime in a **HashiCorp Vault** response and concluding that every secret can be `renew`ed and `revoke`d the same way. In reality, a **dynamic secret with a real lease** differs fundamentally from a **value stored in the KV secrets engine**. With KV, the duration field can merely be a **hint for readers**; it does not prove Vault created a revocable lease that automatically deletes the secret.
 
-Sự khác biệt này ảnh hưởng trực tiếp tới ứng dụng Java dùng `VaultTemplate` / `VaultOperations`, cơ chế `SecretLeaseContainer`, cache và quy trình rotation. Nó cũng quyết định ứng dụng có phải xử lý tài khoản được Vault tạo ra trong PostgreSQL, AWS hay chỉ làm mới một API key tĩnh đang được lưu trong KV.
+This difference directly affects Java applications using `VaultTemplate` / `VaultOperations`, `SecretLeaseContainer`, caching, and rotation workflows. It also determines whether the application has to manage an account Vault created in PostgreSQL or AWS, or simply refresh a static API key stored in KV.
 
-**Sau bài học, bạn có thể:**
+**After this lesson, you will be able to:**
 
-1. Đọc các trường `lease_id`, `lease_duration`, `renewable` và phân biệt lease hợp lệ với TTL mang tính gợi ý.
-2. Giải thích vòng đời secret động, tác động của renew, revoke, token bị thu hồi và lỗi tại hệ thống đích.
-3. Phân biệt KV v1/KV v2, phiên bản dữ liệu, thời điểm xóa bản KV v2 và TTL của cache phía Java.
-4. Chọn đúng cách dùng Spring Vault: quản lý lease cho dynamic secrets và chính sách refresh riêng cho KV.
-5. Thiết kế kiểm thử và vận hành không phụ thuộc vào giả định sai về TTL.
+1. Read `lease_id`, `lease_duration`, and `renewable`, and distinguish a valid lease from an advisory TTL hint.
+2. Explain the lifecycle of a dynamic secret, including the effects of renewal, revocation, token revocation, and target-system failures.
+3. Distinguish KV v1/KV v2, data versions, KV v2 version deletion timing, and Java-side cache TTL.
+4. Choose the right Spring Vault approach: lease management for dynamic secrets and a separate refresh policy for KV.
+5. Design testing and operations without relying on false assumptions about TTL.
 
-> **Nguyên tắc quan trọng:** Một trường `lease_duration` có giá trị dương không đủ để chứng minh secret có lease động. Hãy kiểm tra loại engine, `lease_id` thực tế, `renewable` và semantics của backend.
+> **Key principle:** A positive `lease_duration` field is not enough to prove a secret has a dynamic lease. Check the engine type, actual `lease_id`, `renewable`, and backend semantics.
 
-## 2. Định nghĩa: lease thật, TTL và gợi ý TTL
+## 2. Definitions: Real Lease, TTL, and TTL Hint
 
-### Lease của secret động là gì?
+### What Is a Dynamic Secret Lease?
 
-Một **lease** là mối quan hệ vòng đời do Vault quản lý đối với secret được cấp phát. Khi đọc credential động từ `database/creds/<role>`, Vault có thể tạo tài khoản/mật khẩu trên database rồi trả về:
+A **lease** is a lifecycle relationship managed by Vault for an issued secret. When reading dynamic credentials from `database/creds/<role>`, Vault can create a user/password in the database and return:
 
-- `lease_id`: định danh lease để Vault theo dõi, renew hoặc revoke.
-- `lease_duration`: thời gian sống của lease, thường tính bằng **giây**.
-- `renewable`: backend và policy có cho phép thử renew hay không.
-- `data`: nội dung secret như `username` và `password`; tuyệt đối không đưa vào log.
+- `lease_id`: lease identifier so Vault can track, renew, or revoke it.
+- `lease_duration`: lease lifetime, usually in **seconds**.
+- `renewable`: whether the backend and policy allow attempting a renewal.
+- `data`: secret contents such as `username` and `password`; never include them in logs.
 
-Khi lease hết hạn hoặc bị revoke, Vault yêu cầu backend xử lý thu hồi credential tương ứng. Việc hủy/vô hiệu hóa ở database hoặc cloud là thao tác thực tế ngoài Vault, có thể cần thời gian và có thể thất bại. Bản sao credential ở RAM, disk, pool hoặc client khác không tự biến mất.
+When a lease expires or is revoked, Vault instructs the backend to revoke the corresponding credential. Disabling/deleting it in a database or cloud is an external operation outside Vault, which can take time and can fail. Copies of the credential in RAM, on disk, in pools, or in other clients do not vanish automatically.
 
-### TTL gợi ý của KV là gì?
+### What Is KV's Suggested TTL?
 
-**KV** là kho lưu giá trị tĩnh/được version hóa do người hoặc workload ghi vào. Vault không tạo tài khoản từ KV, cũng không cấp dynamic lease mỗi lần bạn đọc một key. Với một số phản hồi KV, đặc biệt KV v1 tùy phiên bản/cấu hình, trường `lease_duration` có thể mang ý nghĩa *khuyến nghị thời gian client nên cache dữ liệu trước khi đọc lại*.
+**KV** is a store of static/versioned values written by humans or workloads. Vault does not create accounts from KV, nor does it issue a dynamic lease each time you read a key. For some KV responses—particularly KV v1 depending on version/configuration—the `lease_duration` field can mean *a recommended duration for which a client should cache the data before re-reading*.
 
-Ví dụ một secret KV có TTL gợi ý 3600 giây có nghĩa rằng **ứng dụng có thể chọn đọc lại sau một giờ**. Điều đó **không** tự động có nghĩa:
+For example, a KV secret with a suggested TTL of 3600 seconds means **the application can choose to re-read it after one hour**. It does **not** automatically mean:
 
-- Vault sẽ xóa key sau một giờ.
-- API key chứa trong KV sẽ hết hiệu lực ở hệ thống đối tác sau một giờ.
-- Có lease ID để gọi `sys/leases/renew` hoặc `sys/leases/revoke`.
-- Giá trị mới được đẩy tới JVM ngay khi người vận hành thay secret.
+- Vault will delete the key after one hour.
+- The API key inside KV will expire on the partner system after one hour.
+- There is a lease ID to call `sys/leases/renew` or `sys/leases/revoke`.
+- A new value will be pushed to the JVM as soon as an operator replaces the secret.
 
-Với **KV v2**, phản hồi đọc giá trị thường có `lease_id` rỗng, `lease_duration=0` và `renewable=false`. Metadata về **version** và thời gian xóa version là cơ chế riêng, không biến KV thành secret động có lease.
+With **KV v2**, read responses typically have an empty `lease_id`, `lease_duration=0`, and `renewable=false`. Metadata about **version** and version deletion time is a separate mechanism and does not turn KV into a leased dynamic secret.
 
-### Phân biệt bằng một bảng
+### Comparison Table
 
-| Tiêu chí | Secret động có lease | KV secret và TTL gợi ý |
+| Criterion | Dynamic Secret with Lease | KV Secret and Suggested TTL |
 |---|---|---|
-| Nguồn secret | Backend sinh credential theo yêu cầu, ví dụ Database/AWS secrets engine | Giá trị lưu sẵn trong KV v1/v2 |
-| Ví dụ đường dẫn | `database/creds/reporting-readonly` | `secret/data/payments/prod/gateway` (API KV v2) |
-| `lease_id` | Thường không rỗng; định danh lease thực | Thường rỗng; không có lease động để quản lý |
-| `lease_duration` | TTL của lease theo backend/policy | Có thể là hint ở KV v1; KV v2 thường trả 0 |
-| `renewable` | Có thể `true` hoặc `false` theo loại credential | Thường `false` |
-| Khi hết TTL | Vault xử lý hết hạn/revoke lease, có thể vô hiệu hóa credential bên ngoài | Giá trị KV vẫn tồn tại cho đến khi được cập nhật/xóa theo cơ chế KV |
-| Khi revoke lease | Có thể thu hồi credential theo backend | Không thể dùng lease revoke để "xóa KV key" nếu không có lease |
-| Thay đổi giá trị | Thường tạo credential/lease mới | Ghi lại KV key; KV v2 có version mới |
-| Cache phía Java | Phải gắn với lease và kế hoạch rotation | TTL cache do ứng dụng tự chọn; cần refresh/invalidate |
+| Secret source | Backend generates credentials on demand, e.g., Database/AWS secrets engine | Pre-stored value in KV v1/v2 |
+| Example path | `database/creds/reporting-readonly` | `secret/data/payments/prod/gateway` (KV v2 API) |
+| `lease_id` | Usually non-empty; identifies a real lease | Usually empty; no dynamic lease to manage |
+| `lease_duration` | Lease TTL per backend/policy | May be a hint in KV v1; KV v2 usually returns 0 |
+| `renewable` | May be `true` or `false` depending on credential type | Usually `false` |
+| When TTL expires | Vault handles lease expiry/revocation and may invalidate the external credential | KV value remains until updated/deleted via KV mechanisms |
+| When lease is revoked | Can revoke the credential via the backend | Cannot use lease revoke to "delete a KV key" if no lease exists |
+| Value changes | Usually generates a new credential/lease | Writes the KV key again; KV v2 creates a new version |
+| Java-side cache | Must tie into lease and rotation plans | Cache TTL chosen by the application; requires refresh/invalidation |
 
-**Lưu ý:** `renewable=false` cũng **không đồng nghĩa** "không có lease": nhiều dynamic secrets có lease thật nhưng không cho renew. Dấu hiệu đáng tin cậy là semantics của engine và lease ID, không chỉ một boolean.
+**Note:** `renewable=false` also does **not mean** "no lease": many dynamic secrets have real leases that simply cannot be renewed. Reliable indicators are engine semantics and lease ID, not a single boolean.
 
-## 3. Đọc phản hồi JSON đúng cách
+## 3. Reading JSON Responses Correctly
 
-### 3.1. Phản hồi dynamic database credentials
+### 3.1. Dynamic Database Credentials Response
 
-Một phản hồi minh họa của Vault khi đọc `database/creds/reporting-readonly`:
+An illustrative Vault response when reading `database/creds/reporting-readonly`:
 
 ```json
 {
@@ -77,11 +77,11 @@ Một phản hồi minh họa của Vault khi đọc `database/creds/reporting-r
 }
 ```
 
-Ở đây, Vault đã phát hành lease trong **30 phút**. Có thể dùng lease ID để thực hiện renew/revoke **nếu policy và backend cho phép**. Không được suy luận việc renew chắc chắn kéo dài đủ số giây yêu cầu: Vault có thể giới hạn theo role, mount, max TTL hoặc thời hạn của token.
+Here, Vault issued a lease for **30 minutes**. You can use the lease ID to renew/revoke **if policy and backend allow**. Do not infer that renewal is guaranteed to extend by the full requested seconds: Vault may cap it by role, mount, max TTL, or token lifetime.
 
-### 3.2. Phản hồi KV v1 có TTL gợi ý
+### 3.2. KV v1 Response with Suggested TTL
 
-Một phản hồi **minh họa về semantics** của KV v1:
+An **illustrative semantics example** of KV v1:
 
 ```json
 {
@@ -95,11 +95,11 @@ Một phản hồi **minh họa về semantics** của KV v1:
 }
 ```
 
-Ở trường hợp này `lease_duration=3600` là dữ liệu ứng dụng có thể tham khảo để quyết định **thời điểm đọc lại**, còn `lease_id=""` cho biết không có một dynamic lease ID được phát hành. Giá trị `3600` chỉ để minh họa; phản hồi thực tế phụ thuộc backend và cấu hình Vault. Ngay cả khi ứng dụng hoàn toàn bỏ qua hint, Vault cũng **không tự revoke partner API key** dựa vào trường đó.
+In this case `lease_duration=3600` is a value the application can reference when deciding **when to re-read**, while `lease_id=""` indicates no dynamic lease ID was issued. The value `3600` is illustrative only; actual responses depend on the backend and Vault configuration. Even if the application completely ignores the hint, Vault **does not automatically revoke the partner API key** based on that field.
 
-### 3.3. Phản hồi KV v2
+### 3.3. KV v2 Response
 
-KV v2 trả về dữ liệu và metadata trong cấu trúc lồng nhau của HTTP API, ví dụ:
+KV v2 returns data and metadata in a nested HTTP API structure, for example:
 
 ```json
 {
@@ -120,37 +120,37 @@ KV v2 trả về dữ liệu và metadata trong cấu trúc lồng nhau của HT
 }
 ```
 
-`version=5` là phiên bản của key tại KV v2, **không phải lease number**. `deletion_time` và `destroyed` phản ánh trạng thái *version*, không phải thời hạn token hoặc lease. Khi dùng Spring Vault với `opsForKeyValue("secret", KeyValueBackend.KV_2)`, thư viện xử lý lớp JSON KV v2 để trả dữ liệu theo API thuận tiện hơn; đừng bóc tay theo cấu trúc HTTP ở mọi use case.
+`version=5` is the version of the key in KV v2, **not a lease number**. `deletion_time` and `destroyed` reflect *version* state, not token or lease expiration. When using Spring Vault with `opsForKeyValue("secret", KeyValueBackend.KV_2)`, the library handles the KV v2 JSON layer to return data through a more convenient API; do not unwrap the HTTP structure manually for every use case.
 
-### 3.4. Quy tắc phân loại
+### 3.4. Classification Rule
 
 ```mermaid
 flowchart TD
-    A["Nhận phản hồi từ Vault"] --> B{"Engine nào?"}
-    B -->|"Database / AWS dynamic"| C["Kiểm tra lease_id, TTL và renewable"]
-    C --> D{"Có lease_id hợp lệ?"}
-    D -->|"Có"| E["Quản lý lease + credential rotation"]
-    D -->|"Không"| F["Kiểm tra cấu hình/loại endpoint<br/>không mặc định tự renew"]
-    B -->|"KV v1 / KV v2"| G["Không coi lease_duration<br/>là dynamic lease"]
-    G --> H["Thiết kế cache, refresh,<br/>KV version và rotation"]
+    A["Receive response from Vault"] --> B{"Which engine?"}
+    B -->|"Database / AWS dynamic"| C["Check lease_id, TTL, and renewable"]
+    C --> D{"Valid lease_id?"}
+    D -->|"Yes"| E["Manage lease + credential rotation"]
+    D -->|"No"| F["Check config/endpoint type<br/>do not auto-renew by default"]
+    B -->|"KV v1 / KV v2"| G["Do not treat lease_duration<br/>as a dynamic lease"]
+    G --> H["Design cache, refresh,<br/>KV versions, and rotation"]
 ```
 
-Đừng xây dựng một hàm tổng quát `if (lease_duration > 0) renewSecret()`. Hàm đó sẽ diễn giải sai KV v1 và còn bỏ sót dynamic credentials không renewable.
+Do not build a generic function `if (lease_duration > 0) renewSecret()`. That function will misinterpret KV v1 and miss non-renewable dynamic credentials.
 
-## 4. Timeline: hai secret cùng hiện "30 phút" nhưng kết quả khác nhau
+## 4. Timeline: Two Secrets Both Showing "30 Minutes" Yield Different Outcomes
 
-Giả sử một service Java đọc hai loại secret lúc 10:00:
+Suppose a Java service reads two secret types at 10:00:
 
-- Database engine tạo user `v-readonly` với **lease TTL 30 phút**.
-- KV v1 chứa API key đối tác và phản hồi **hint 30 phút**.
+- The Database engine creates user `v-readonly` with a **30-minute lease TTL**.
+- KV v1 holds a partner API key and returns a **30-minute hint**.
 
-| Mốc thời gian | Dynamic database credential | KV secret |
+| Timestamp | Dynamic Database Credential | KV Secret |
 |---|---|---|
-| 10:00 | Vault tạo user, lease L sống đến khoảng 10:30 nếu không renew/revoke | Vault trả giá trị key và hint 30 phút |
-| 10:15 | App có thể renew L nếu lease renewable và policy cho phép | Người vận hành có thể cập nhật KV; ứng dụng vẫn có thể đang dùng bản cache |
-| 10:30 | Nếu L hết hạn, Vault bắt đầu revoke user theo backend | KV key không tự biến mất do hint; app **nên** xác minh cache/đọc lại theo policy |
-| 10:35 | App cần credential khác nếu user đã bị revoke | App có thể đọc version mới, hoặc version cũ nếu chưa thay key |
-| Bất kỳ lúc nào | Operator revoke token sở hữu L, có thể kéo theo L dù chưa hết TTL | Revoke token chỉ ngăn request mới bằng token đó; dữ liệu đã ghi trong KV vẫn còn |
+| 10:00 | Vault creates user; lease L lives until ~10:30 unless renewed/revoked | Vault returns key value and a 30-minute hint |
+| 10:15 | App can renew L if lease is renewable and policy permits | Operator may update KV; app may still be using cached copy |
+| 10:30 | If L expires, Vault starts revoking the user via backend | KV key does not vanish due to hint; app **should** validate cache/re-read per policy |
+| 10:35 | App needs another credential if user was revoked | App may read new version, or old version if key wasn't changed |
+| Any time | Operator revokes token owning L, which may cascade-revoke L even before TTL ends | Revoking token only blocks new requests with that token; data in KV remains |
 
 ```mermaid
 sequenceDiagram
@@ -159,75 +159,75 @@ sequenceDiagram
     participant DB as PostgreSQL
     participant Partner as Partner API
     App->>Vault: GET database/creds/reporting-readonly
-    Vault->>DB: Tạo user tạm
+    Vault->>DB: Create temporary user
     Vault-->>App: username/password, lease_id=L, ttl=1800
     App->>Vault: GET secret/data/payments/prod/gateway
-    Vault-->>App: partner API key, không dynamic lease
-    Note over Vault: KV version có thể bị ghi mới
-    Note over DB: Hết lease hoặc bị revoke sớm
-    Vault->>DB: Revoke user (phụ thuộc backend)
-    App->>Partner: Gọi bằng KV key đã cache
-    Note over App: Cache chỉ đổi khi app refresh/invalidate
+    Vault-->>App: partner API key, no dynamic lease
+    Note over Vault: KV version may be overwritten
+    Note over DB: Lease expires or is revoked early
+    Vault->>DB: Revoke user (backend-dependent)
+    App->>Partner: Call using cached KV key
+    Note over App: Cache changes only when app refreshes/invalidates
 ```
 
-TTL hint không đồng nghĩa đối tác chấp nhận key trong đúng 30 phút; quyền sử dụng key do **bên phát hành key** quyết định. Nếu ứng dụng tiếp tục dùng key cũ sau khi đối tác đã revoke, request sẽ thất bại dù KV vẫn lưu giá trị ấy.
+A TTL hint does not guarantee the partner accepts the key for exactly 30 minutes; key validity is decided by the **key issuer**. If the application keeps using an old key after the partner has revoked it, requests will fail even though KV still stores that value.
 
-## 5. Vì sao dynamic lease có thể bị thu hồi trước TTL?
+## 5. Why Can a Dynamic Lease Be Revoked Before Its TTL?
 
-Một lease động phụ thuộc vào chính sách Vault, trạng thái token sở hữu, backend và điều kiện vận hành. Các tình huống phổ biến:
+A dynamic lease depends on Vault policies, the owning token's state, the backend, and operational conditions. Common scenarios include:
 
-1. **Token sở hữu bị thu hồi:** Với service token thông thường, Vault thu hồi các leases gắn với token; child token và leases của nó cũng có thể bị cascade revoke theo cây token.
-2. **Lease bị revoke trực tiếp:** Người vận hành có quyền gọi `vault lease revoke <lease-id>` hoặc API tương ứng mà không nhất thiết thu hồi token.
-3. **Token hết hạn hoặc bị giới hạn thời gian sống:** Có thể dẫn tới revocation chuỗi lease theo quan hệ sở hữu.
-4. **Secrets engine/role thay đổi:** Cấu hình và policy mới có thể ảnh hưởng lần renew tiếp theo, việc cấp credential mới hoặc quy trình thu hồi.
-5. **Backend có giới hạn riêng:** Database user có thể bị vô hiệu hóa tại hệ thống đích vì nguyên nhân ngoài Vault.
+1. **Owning token is revoked:** For standard service tokens, Vault revokes leases attached to the token; child tokens and their leases may also be cascade-revoked down the token tree.
+2. **Lease is directly revoked:** An operator with permission calls `vault lease revoke <lease-id>` or the corresponding API without necessarily revoking the token.
+3. **Token expires or hits its lifetime limit:** May trigger revocation of associated leases according to ownership relationships.
+4. **Secrets engine/role changes:** Updated configuration and policies can affect the next renewal, issuance of new credentials, or revocation workflows.
+5. **Backend-specific limits:** A database user can be disabled in the target system for reasons outside Vault.
 
-Không thể bảo đảm credential thực ở database biến mất **ngay tại thời điểm** Vault nhận lệnh revoke: plugin có thể gặp lỗi kết nối hoặc backend trì hoãn. Nếu Vault báo lease không thể revoke thành công, đội vận hành cần kiểm tra trạng thái hệ thống đích và xử lý theo runbook. Bản sao `username/password` trong JVM cũng không bị tự động xóa.
+There is no guarantee that the actual database credential disappears **at the exact instant** Vault receives a revoke command: the plugin may hit a connection error or the backend may lag. If Vault reports a lease failed to revoke cleanly, operations must inspect the target system's state and follow the runbook. Copies of `username/password` in the JVM are not automatically wiped either.
 
-Đối với token type **batch** hoặc orphan token, quan hệ với lease có khác biệt so với cây **service token** bình thường. Vì vậy khi xác định phạm vi cascade revocation phải kiểm tra token type, parent relation và lease thực sự, không chỉ đoán từ TTL.
+For **batch** tokens or orphan tokens, lease relationships differ from a normal **service token** tree. Therefore, when determining cascade revocation scope, inspect token type, parent relationships, and actual leases rather than guessing from TTL alone.
 
-## 6. KV có phiên bản và thời gian xóa, nhưng đó không phải lease
+## 6. KV Has Versions and Deletion Times, Not Leases
 
-KV v2 bổ sung cơ chế lịch sử phiên bản và các tùy chọn bảo vệ dữ liệu:
+KV v2 adds version history mechanisms and data protection options:
 
-| Cơ chế KV v2 | Chức năng | Có giống dynamic lease không? |
+| KV v2 Mechanism | Purpose | Is It Like a Dynamic Lease? |
 |---|---|---|
-| `version` | Đánh số mỗi lần ghi giá trị KV v2 | Không; version chỉ định bản dữ liệu đã lưu |
-| `created_time` | Thời điểm ghi phiên bản | Không; không phải thời điểm tạo credential động |
-| `max_versions` | Giới hạn số phiên bản giữ lại cho key | Không; quản lý lịch sử, không quản lý tài khoản bên ngoài |
-| `delete_version_after` | Quy định khoảng thời gian sau đó phiên bản có thể bị **soft-delete** theo chính sách KV v2 | Không; là chính sách xóa version, không phát hành lease ID |
-| `deletion_time` | Thời gian phiên bản bị đánh dấu xóa hoặc được lên lịch xóa | Không; không có renew lease |
-| `destroyed` | Phiên bản đã bị hủy dữ liệu vĩnh viễn hay chưa | Không; tách biệt với revoke token |
-| `cas_required` | Bắt buộc cơ chế check-and-set khi ghi để tránh overwrite sai version | Không; liên quan điều khiển đồng thời khi ghi |
+| `version` | Numbers each write of a KV v2 value | No; version identifies stored data revisions |
+| `created_time` | Timestamp when the version was written | No; not a dynamic credential issuance time |
+| `max_versions` | Limits the number of retained versions for a key | No; manages history, not external accounts |
+| `delete_version_after` | Specifies duration after which a version may be **soft-deleted** per KV v2 policy | No; a version deletion policy, does not issue a lease ID |
+| `deletion_time` | Timestamp when the version was marked or scheduled for deletion | No; no lease renewal |
+| `destroyed` | Whether the version's data has been permanently destroyed | No; separate from token revocation |
+| `cas_required` | Enforces check-and-set on writes to avoid overwriting the wrong version | No; relates to write concurrency control |
 
-### `delete_version_after` dễ gây hiểu lầm
+### `delete_version_after` Is Easily Misunderstood
 
-Giả sử KV v2 có `delete_version_after="24h"`: đây là chính sách liên quan đến thời điểm **soft-delete phiên bản** sau khi ghi, có giới hạn tùy mount/key configuration. Nó không có nghĩa:
+Suppose KV v2 is configured with `delete_version_after="24h"`: this is a policy governing when a **version is soft-deleted** after being written, subject to mount/key configuration limits. It does not mean:
 
-- API key do đối tác cấp tự hết hiệu lực sau 24 giờ.
-- Mỗi lần đọc được cấp một lease 24 giờ.
-- Ứng dụng được gọi `sys/leases/renew` để kéo dài thời gian lưu version.
-- Dữ liệu đã cache ở client bị Vault xóa khỏi JVM sau 24 giờ.
+- The partner-issued API key automatically expires after 24 hours.
+- Each read issues a 24-hour lease.
+- The application can call `sys/leases/renew` to extend version retention.
+- Cached data on the client is cleared from the JVM by Vault after 24 hours.
 
-Xóa mềm (*soft delete*) còn khác `destroy` vĩnh viễn theo semantics KV v2; thao tác undelete có điều kiện riêng. Khi lập quy trình rotation, phải biết version mới/đã soft-delete/đã destroy, nhưng không dùng các trạng thái đó như TTL của credential được cấp bởi engine khác.
+*Soft delete* also differs from permanent `destroy` under KV v2 semantics; undelete operations have specific conditions. When building a rotation workflow, you must understand new/soft-deleted/destroyed versions, but do not treat those states as the TTL of a credential issued by another engine.
 
-### KV không phải bộ quản lý trạng thái credential ở hệ thống ngoài
+### KV Does Not Manage Credential State on External Systems
 
-Nếu KV chứa API key do đối tác cấp, việc `vault kv put` giá trị mới chỉ thay **giá trị được lưu**. Key cũ vẫn có thể hoạt động ở đối tác cho đến khi tổ chức thực sự thu hồi key đó; key mới có thể chưa được đối tác kích hoạt. Quy trình rotation phải phối hợp với hệ thống đích:
+If KV holds a partner-issued API key, running `vault kv put` with a new value only replaces the **stored value**. The old key may still work at the partner until the organization actually revokes it; the new key might not yet be activated by the partner. Rotation workflows must coordinate with the target system:
 
-1. Phát hành credential mới tại đối tác hoặc hệ thống sở hữu.
-2. Ghi KV version mới bằng quy trình được cấp quyền.
-3. Refresh cache/instance Java để dùng credential mới.
-4. Kiểm tra dịch vụ downstream sử dụng credential mới thành công.
-5. Thu hồi credential cũ ở hệ thống đích sau cửa sổ chồng lấn phù hợp.
+1. Issue the new credential at the partner or owning system.
+2. Write the new KV version through an authorized workflow.
+3. Refresh Java caches/instances to use the new credential.
+4. Verify downstream services succeed using the new credential.
+5. Revoke the old credential on the target system after an appropriate overlap window.
 
-KV versioning cho phép lưu lại thay đổi và rollback theo policy, nhưng một phiên bản cũ có thể chứa credential đã bị thu hồi ở nơi khác. "Có thể đọc version cũ" không có nghĩa "credential còn hợp lệ".
+KV versioning lets you record changes and roll back per policy, but an older version may contain a credential already revoked elsewhere. "Readable old version" does not mean "still-valid credential."
 
-## 7. Chọn cơ chế Spring Vault theo từng loại secret
+## 7. Choosing the Spring Vault Mechanism by Secret Type
 
-### 7.1. Đọc KV v2 qua `VaultOperations`
+### 7.1. Reading KV v2 via `VaultOperations`
 
-Đối với một API key tĩnh, dùng `VaultKeyValueOperations` thay vì yêu cầu `SecretLeaseContainer` renew một lease không tồn tại:
+For a static API key, use `VaultKeyValueOperations` instead of asking `SecretLeaseContainer` to renew a nonexistent lease:
 
 ```java
 import java.util.Map;
@@ -255,23 +255,23 @@ public final class PartnerApiKeyProvider {
         if (data == null || !(data.get("apiKey") instanceof String)
                 || ((String) data.get("apiKey")).isBlank()) {
             throw new IllegalStateException(
-                "Thiếu API key của gateway trong KV");
+                "Missing gateway API key in KV");
         }
         return (String) data.get("apiKey");
     }
 }
 ```
 
-Ví dụ:
+Example details:
 
-- `"secret"` là tên mount **KV v2**. `"payments/prod/gateway"` là logical path, không chứa đoạn `data/`.
-- Trường `apiKey` là schema nội bộ của ứng dụng. Nếu key bị thiếu/sai kiểu, fail closed và báo lỗi cấu hình; không dùng giá trị giả.
-- Phương thức `load()` thực hiện đọc mới mỗi lần gọi. Nếu nghiệp vụ cần cache, phải bọc nó trong provider có TTL/refresh và đồng bộ truy cập rõ ràng.
-- Không ghi response hoặc secret plaintext trong log, tracing hay exception trả về client.
+- `"secret"` is the **KV v2** mount name. `"payments/prod/gateway"` is the logical path, without the `data/` segment.
+- The `apiKey` field is the application's internal schema. If the key is missing or has the wrong type, fail closed and report a configuration error; do not substitute a dummy value.
+- `load()` performs a fresh read on every call. If business requirements call for caching, wrap it in a provider with explicit TTL/refresh and thread-safe access.
+- Do not write responses or plaintext secrets into logs, tracing, or client-facing exceptions.
 
-### 7.2. Quản lý dynamic secrets với `SecretLeaseContainer`
+### 7.2. Managing Dynamic Secrets with `SecretLeaseContainer`
 
-Với dynamic database credentials, Spring Vault có `SecretLeaseContainer` hỗ trợ theo dõi lease và các thao tác renew/rotate. Ví dụ cấu hình ở nơi ứng dụng quản lý lifecycle:
+For dynamic database credentials, Spring Vault provides `SecretLeaseContainer` to track leases and handle renew/rotate operations. Example configuration where the application manages lifecycle:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -290,193 +290,193 @@ class DatabaseLeaseConfiguration {
         SecretLeaseContainer leases =
                 new SecretLeaseContainer(operations, scheduler);
 
-        // Credential động cần được làm mới theo vòng đời lease.
+        // Dynamic credentials must be refreshed according to the lease lifecycle.
         leases.requestRotatingSecret(
                 "database/creds/reporting-readonly");
 
-        // Ứng dụng cần thêm listener xử lý credential mới
-        // và thay datasource/pool trước khi phục vụ lưu lượng.
+        // The application needs listeners to handle new credentials
+        // and swap the datasource/pool before serving traffic.
         return leases;
     }
 }
 ```
 
-Mã trên minh họa cấu hình container quản lý lease. Trong ứng dụng thật, cần khai báo listener trước khi container được start/initialize, bảo đảm Spring quản lý lifecycle, tránh tạo hai container cho cùng một lease và gắn cơ chế thay **database connection pool** theo sự kiện cấp/rotation.
+The code above illustrates configuring the lease management container. In a real application, register listeners before the container starts/initializes, let Spring manage its lifecycle, avoid creating two containers for the same lease, and wire in a mechanism to swap the **database connection pool** on issuance/rotation events.
 
-Điểm cần phân biệt:
+Key distinctions:
 
-| API / thành phần | Dùng cho | Không nên dùng để |
+| API / Component | Use For | Do Not Use For |
 |---|---|---|
-| `VaultOperations.opsForKeyValue(..., KV_2)` | Đọc/ghi KV v2 với logical path và data schema | Gia hạn một dynamic lease không tồn tại |
-| `SecretLeaseContainer` | Theo dõi, renew hoặc rotate secret có lease thích hợp | Coi tất cả KV response có `lease_duration` là secret động |
-| `LifecycleAwareSessionManager` | Quản lý Vault authentication token, renew/re-login theo khả năng | Gia hạn tất cả leases hoặc tự thay DB pool |
-| `SessionLeaseContainer` (khi tích hợp hỗ trợ) | Phối hợp session lifecycle và secret lease lifecycle | Thay thế công việc chuyển client/pool sang credential mới |
-| Cache ứng dụng | Hạn chế lượt đọc KV, đặt ngưỡng độ cũ theo nghiệp vụ | Tự khẳng định credential còn hiệu lực ở hệ thống đích |
+| `VaultOperations.opsForKeyValue(..., KV_2)` | Reading/writing KV v2 with logical paths and data schemas | Renewing a nonexistent dynamic lease |
+| `SecretLeaseContainer` | Tracking, renewing, or rotating secrets with appropriate leases | Treating every KV response with `lease_duration` as a dynamic secret |
+| `LifecycleAwareSessionManager` | Managing Vault authentication tokens, renewing/re-logging in as allowed | Renewing all leases or replacing DB pools automatically |
+| `SessionLeaseContainer` (when supported by integration) | Coordinating session lifecycle and secret lease lifecycle | Replacing the work of switching clients/pools to new credentials |
+| Application cache | Reducing KV read frequency and bounding staleness per business needs | Asserting that a credential is still valid on the target system |
 
-**Chú ý:** Renew **Vault token** và renew **secret lease** là hai hành động khác nhau. Token hết hạn/revoke có thể ảnh hưởng secret lease động. Spring Vault tự đăng nhập lại chỉ cung cấp token mới; credential đã bị backend revoke cần được cấp mới và áp dụng lại cho consumer.
+**Attention:** Renewing a **Vault token** and renewing a **secret lease** are two distinct actions. Token expiration/revocation can impact dynamic secret leases. Spring Vault's automatic re-login only provides a new token; credentials already revoked by the backend must be newly issued and reapplied to consumers.
 
-### 7.3. Nếu `renewable=false` với secret động
+### 7.3. When `renewable=false` on a Dynamic Secret
 
-Dynamic secret vẫn có thể mang lease ID nhưng không được renew. Với loại này:
+A dynamic secret can still carry a lease ID while not being renewable. For this case:
 
-1. Xem thời gian còn lại của lease và chính sách max TTL.
-2. Xin credential mới **trước** thời điểm cũ hết hiệu lực, có biên an toàn.
-3. Chuyển connection pool/SDK client sang credential mới sau khi xác minh.
-4. Đóng/drain tài nguyên cũ; xử lý rollback nếu credential mới thất bại.
+1. Inspect the remaining lease duration and max TTL policy.
+2. Request a new credential **before** the old one expires, with a safety margin.
+3. Switch the connection pool/SDK client to the new credential after verification.
+4. Close/drain old resources; handle rollback if the new credential fails.
 
-Không dùng `renewable=false` như lý do lưu credential mãi mãi. Khi lease hết hạn, credential có thể bị revoke dù chưa từng được renew.
+Do not use `renewable=false` as an excuse to cache a credential forever. Once the lease expires, the credential can be revoked even though it was never renewed.
 
-## 8. Cache: TTL của ứng dụng là một quyết định riêng
+## 8. Caching: Application TTL Is an Independent Decision
 
-Một provider KV có thể chọn TTL cache 5 phút ngay cả khi phản hồi KV v1 có hint 30 phút. Đó là **chính sách độ cũ tối đa do nghiệp vụ chọn**. Khi thiết kế, nên tính từ:
+A KV provider may choose a 5-minute cache TTL even if a KV v1 response includes a 30-minute hint. That is a **business-chosen maximum staleness policy**. When designing it, factor in:
 
-- Tần suất rotation: key đối tác đổi mỗi ngày hay mỗi 10 phút?
-- Cửa sổ hiệu lực đồng thời của key cũ/mới: hệ thống ngoài có cho phép hai keys không?
-- Chi phí gọi Vault: độ trễ, rate limit, lỗi mạng, số replicas.
-- Yêu cầu bảo mật: nếu một key bị lộ và buộc revoke tức thời, liệu cache 30 phút có chấp nhận được?
-- Độ sẵn sàng: khi Vault tạm ngừng, dùng bản cache cũ trong thời gian nào còn an toàn?
+- Rotation frequency: does the partner key change daily or every 10 minutes?
+- Overlap window of old/new keys: does the external system allow two active keys?
+- Cost of calling Vault: latency, rate limits, network failures, replica count.
+- Security requirements: if a key leaks and must be revoked immediately, is a 30-minute cache acceptable?
+- Availability: during brief Vault outages, for how long is using a cached value still safe?
 
-Một quy tắc thô khi có cửa sổ rotation dài `W`, thời gian refresh tối đa `C` và biên an toàn `M` là **chọn `C < W - M`**. Đây là yêu cầu về thiết kế vận hành, không phải quan hệ TTL do Vault tự áp đặt.
+A rough rule of thumb when there is an overlap window `W`, maximum refresh interval `C`, and safety margin `M` is to **choose `C < W - M`**. This is an operational design requirement, not a TTL relationship enforced by Vault.
 
-### Hai thiết kế thường gặp
+### Two Common Designs
 
-| Thiết kế | Cách hoạt động | Chi phí/rủi ro |
+| Design | How It Works | Cost / Risk |
 |---|---|---|
-| **Đọc KV mỗi lần** | Mỗi use case yêu cầu Vault hiện tại | Latency và phụ thuộc Vault cho từng request; không cần cache invalidation |
-| **Cache có TTL và refresh** | Lưu giá trị trong bộ nhớ với hết hạn theo ứng dụng | Có độ cũ, cần xử lý refresh đồng thời và chính sách khi Vault lỗi |
+| **Read KV every time** | Each use case queries current Vault state | Per-request latency and Vault dependency; no cache invalidation needed |
+| **Cache with TTL and refresh** | Stores value in memory with application-defined expiration | Potential staleness; requires concurrent refresh handling and Vault-failure policy |
 
-Tránh **cache vô thời hạn** chỉ vì secret đến từ Vault. Vault KV không push giá trị mới đến mọi tiến trình Java, nên việc vận hành phải có quy trình làm mới/rollout. Ngược lại, một dynamic secret cache "30 phút" nhưng không quản lý lease vẫn có thể bị revoke ở phút thứ 5.
+Avoid **indefinite caching** simply because a secret came from Vault. Vault KV does not push new values to every Java process, so operations must have a refresh/rollout workflow. Conversely, a dynamic secret cached for "30 minutes" without lease management can still be revoked at minute 5.
 
-### Khi refresh KV thất bại
+### When KV Refresh Fails
 
-Không có câu trả lời mặc định cho mọi nghiệp vụ:
+There is no single default answer for every domain:
 
-1. Với credential dùng cho giao dịch tài chính, có thể phải chặn yêu cầu khi quá giới hạn độ cũ hoặc không xác minh được credential.
-2. Với chức năng không quan trọng, có thể tạm ngừng tính năng đó, ghi metric và thông báo vận hành.
-3. Chỉ áp dụng **stale-while-revalidate** nếu hệ thống đích vẫn chấp nhận credential cũ và tổ chức đã cho phép rõ ràng.
-4. Dùng backoff/jitter và gộp các request cùng refresh để tránh hàng trăm replicas đồng thời gây bão request lên Vault.
+1. For credentials used in financial transactions, you may need to block requests once staleness limits are exceeded or credentials cannot be verified.
+2. For non-critical functionality, you can temporarily disable that feature, emit metrics, and alert operations.
+3. Only apply **stale-while-revalidate** if the target system still accepts the old credential and the organization has explicitly approved it.
+4. Use backoff/jitter and coalesce concurrent refresh requests so hundreds of replicas do not create a thundering herd against Vault.
 
-Không biến `lease_duration` của KV thành SLA freshness mặc định khi chưa có phân tích nghiệp vụ. Trong KV v2, `lease_duration=0` cũng **không bắt buộc** bạn phải đọc lại trên mọi request; có thể cache theo chính sách được thiết kế.
+Do not turn KV's `lease_duration` into a default freshness SLA without business analysis. In KV v2, `lease_duration=0` also **does not force** you to re-read on every request; you can cache according to your designed policy.
 
-## 9. Policy: quyền nào phục vụ loại secret nào?
+## 9. Policies: Which Permissions Serve Which Secret Type?
 
-Một ứng dụng đọc KV v2 và một ứng dụng xin database credential cần quyền tương ứng với **đúng endpoint**.
+An application reading KV v2 and an application requesting database credentials need permissions for the **exact corresponding endpoints**.
 
 ```hcl
-# KV v2: cho phép đọc chính xác một key
+# KV v2: grants read access to one specific key
 path "secret/data/payments/prod/gateway" {
   capabilities = ["read"]
 }
 
-# Database secrets engine: cho phép lấy dynamic credential của đúng role
+# Database secrets engine: grants access to obtain dynamic credentials for one role
 path "database/creds/reporting-readonly" {
   capabilities = ["read"]
 }
 ```
 
-Đây là ví dụ policy dành cho workload có cả hai nhu cầu. Trong thiết kế production, nếu hai service không cần dùng chung cả KV lẫn Database, nên tách policies/roles để giảm blast radius.
+This is an example policy for a workload that needs both. In production design, if two services do not need to share both KV and Database access, separate policies/roles to reduce blast radius.
 
-Đường dẫn của KV **HTTP API/policy** có đoạn `data`, còn khi gọi `VaultOperations.opsForKeyValue("secret", KV_2).get("payments/prod/gateway")`, truyền logical path không có `data`. Dynamic database endpoint `database/creds/reporting-readonly` không có lớp `data` của KV v2.
+The KV **HTTP API/policy** path contains the `data` segment, whereas when calling `VaultOperations.opsForKeyValue("secret", KV_2).get("payments/prod/gateway")`, you pass the logical path without `data`. The dynamic database endpoint `database/creds/reporting-readonly` does not have KV v2's `data` layer.
 
-Các hành động renew/revoke lease chịu chính sách và quyền API Vault tương ứng. Đừng cấp quyền quản lý `sys/leases/*` toàn cục cho mọi workload chỉ để "refresh KV". KV refresh là yêu cầu **read** mới; không cần revoke hoặc renew một lease không tồn tại.
+Lease renew/revoke actions are governed by corresponding Vault API policies and permissions. Do not grant global `sys/leases/*` management permissions to every workload just to "refresh KV." Refreshing KV is a new **read** request; there is no nonexistent lease to renew or revoke.
 
-## 10. Thực hành trên Vault thử nghiệm
+## 10. Hands-On in a Test Vault
 
-Chỉ thực hiện các bước sau trong môi trường **sandbox** được cấp quyền, với secrets engine và database thử nghiệm đã cấu hình. Dùng dữ liệu giả, không in password/API key ra terminal hoặc CI logs.
+Perform the following steps only in an authorized **sandbox** environment with preconfigured secrets engines and a test database. Use dummy data and never print passwords/API keys to terminals or CI logs.
 
-### 10.1. Quan sát dynamic lease
+### 10.1. Observing a Dynamic Lease
 
-Trong CLI có `jq` và quyền đọc role `reporting-readonly`:
+With `jq` in the CLI and permission to read role `reporting-readonly`:
 
 ```bash
 vault read -format=json database/creds/reporting-readonly \
   | jq '{lease_id, lease_duration, renewable}'
 ```
 
-Dự kiến `lease_id` có giá trị, `lease_duration` khác 0 và `renewable` phản ánh cấu hình. Để kiểm chứng vòng đời, lưu lease ID vào biến trong terminal test riêng, tra cứu lease, thử renew nếu được phép và thực hiện revoke có kiểm soát. Không bật shell tracing trong shell xử lý credentials. Mọi thao tác revoke có thể tác động tới user thật trong database thử nghiệm.
+Expected: `lease_id` is populated, `lease_duration` is non-zero, and `renewable` reflects configuration. To verify the lifecycle, store the lease ID in a variable in a dedicated test terminal, look up the lease, attempt renewal if permitted, and perform controlled revocation. Do not enable shell tracing in shells handling credentials. Any revoke operation can affect real users in the test database.
 
-### 10.2. Quan sát KV v2
+### 10.2. Observing KV v2
 
 ```bash
 vault kv get -mount=secret -format=json payments/prod/gateway \
   | jq '{lease_id, lease_duration, renewable, version: .data.metadata.version}'
 ```
 
-Kỳ vọng KV v2 có `lease_id=""`, `lease_duration=0` và `renewable=false`; phiên bản được đọc từ metadata. CLI có thể hiển thị cấu trúc khác tùy version; nếu cần, kiểm tra output test đã được **lọc dữ liệu nhạy cảm**, không in nguyên response khi có `apiKey`.
+Expected: KV v2 shows `lease_id=""`, `lease_duration=0`, and `renewable=false`; version is read from metadata. CLI output formatting may vary by version; if needed, inspect test output that has **sensitive data filtered out**, and never print the raw response containing `apiKey`.
 
-Đọc KV nhiều lần không tạo ra dynamic lease mới. Thử cập nhật `apiKey` giả tại key thử nghiệm (bằng workload có quyền ghi), rồi đọc lại để quan sát `version` tăng. Key có version mới nhưng vẫn **không xuất hiện lease ID**.
+Reading KV repeatedly does not generate new dynamic leases. Try updating a dummy `apiKey` at the test key (with a write-authorized workload), then read again to observe `version` incrementing. The key gets a new version, yet **no lease ID appears**.
 
-### 10.3. Kiểm tra "TTL hint có làm dữ liệu biến mất không?"
+### 10.3. Testing "Does a TTL Hint Make Data Disappear?"
 
-Nếu môi trường test có KV v1 trả về `lease_duration > 0`, hãy:
+If your test environment has KV v1 returning `lease_duration > 0`:
 
-1. Đọc key test và ghi lại **chỉ** `lease_id`/`lease_duration`/`renewable`.
-2. Đợi qua mốc TTL hint (hoặc cấu hình khoảng thời gian ngắn riêng cho test nếu được phép).
-3. Đọc lại bằng Vault token còn quyền và còn hạn.
-4. Xác minh key vẫn tồn tại nếu không có thao tác cập nhật/xóa độc lập.
+1. Read the test key and record **only** `lease_id`/`lease_duration`/`renewable`.
+2. Wait past the TTL hint threshold (or configure a short test duration if permitted).
+3. Read again using a valid, authorized Vault token.
+4. Verify the key still exists if no independent update/delete occurred.
 
-Đây là kiểm thử ý nghĩa của TTL hint, **không** phải test revoke một lease: không có lease ID để revoke từ KV. Nếu token đọc đã hết hạn, cần đăng nhập lại trước khi kết luận trạng thái lưu trữ KV.
+This tests the meaning of the TTL hint—it is **not** a lease revocation test, as there is no lease ID from KV to revoke. If the reading token has expired, log in again before drawing conclusions about KV storage state.
 
-## 11. Kiểm thử Java: phân biệt hai hợp đồng
+## 11. Java Testing: Distinguishing the Two Contracts
 
-### 11.1. Unit test cho KV provider
+### 11.1. Unit Tests for a KV Provider
 
-Mock `VaultOperations` và `VaultKeyValueOperations` trong Java để kiểm tra:
+Mock `VaultOperations` and `VaultKeyValueOperations` in Java to verify:
 
-- `get(logicalPath)` trả giá trị đúng schema; provider map đúng field.
-- Response `null`, missing key, empty key hoặc field sai kiểu phải tạo lỗi cấu hình.
-- Code không gọi API `sys/leases/renew`/`revoke` chỉ vì đọc một KV secret.
-- Khi bọc bằng cache, TTL cache hết hạn dẫn tới read mới; refresh đồng thời được giới hạn.
-- Chỉ số truy cập/cache không ghi plaintext key.
+- `get(logicalPath)` returns values matching the schema; the provider maps the right field.
+- `null` responses, missing keys, empty keys, or mismatched field types throw configuration errors.
+- Code does not call `sys/leases/renew`/`revoke` APIs just because it read a KV secret.
+- When wrapped with a cache, cache TTL expiry triggers a new read; concurrent refreshes are bounded.
+- Access/cache metrics never record plaintext keys.
 
-### 11.2. Integration test cho dynamic lease
+### 11.2. Integration Tests for Dynamic Leases
 
-Sử dụng Vault sandbox và PostgreSQL thử nghiệm để kiểm tra:
+Use a Vault sandbox and a test PostgreSQL instance to verify:
 
-1. Đọc `database/creds/reporting-readonly` tạo lease ID thật; credential ban đầu kết nối thành công.
-2. Gia hạn lease nếu renewable, kiểm tra TTL thực tế được Vault trả về, không dùng thời lượng yêu cầu như kết quả mặc định.
-3. Revoke riêng lease, xác minh tài khoản tại PostgreSQL được backend xử lý; connection pool không tiếp tục dùng credentials cũ cho kết nối mới.
-4. Revoke Vault token sở hữu lease trước thời điểm hết TTL, kiểm chứng lease bị xử lý revoke (có thể có độ trễ hoặc lỗi plugin).
-5. Re-login và xin credential mới, chuyển pool sang credential mới; không "tái sử dụng" lease cũ.
-6. Cho database tạm không thể kết nối khi revoke, quan sát lỗi/irrevocable lease; xác minh cách cảnh báo và khắc phục.
+1. Reading `database/creds/reporting-readonly` generates a real lease ID; initial credentials connect successfully.
+2. Renewing the lease when renewable, verifying the actual TTL returned by Vault rather than assuming the requested duration.
+3. Revoking the specific lease, verifying the PostgreSQL account is processed by the backend; the connection pool does not keep using old credentials for new connections.
+4. Revoking the Vault token owning the lease before TTL expires, verifying the lease undergoes revocation (noting possible delay or plugin error).
+5. Re-logging in and requesting new credentials, switching the pool to the new credentials; never "reusing" the old lease.
+6. Making the database temporarily unreachable during revoke to observe errors/irrevocable leases; verifying alerting and remediation handling.
 
-**Không** viết test cho Vault KV theo cách "đợi `lease_duration` giây rồi assert dữ liệu đã bị xóa", bởi đó là giả định sai. Với KV v2, test version và `delete_version_after` phải là bài toán riêng về metadata và soft-delete.
+**Do not** write tests for Vault KV like "wait `lease_duration` seconds and assert the data was deleted," because that assumption is wrong. For KV v2, testing `version` and `delete_version_after` is a separate concern about metadata and soft-delete.
 
-## 12. Lỗi thiết kế thường gặp
+## 12. Common Design Mistakes
 
-| Lỗi | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Cho rằng `lease_duration > 0` nghĩa là có lease thật | Gọi renew/revoke sai cho KV v1 | Xác định engine + `lease_id`; KV dùng refresh |
-| Cho rằng `renewable=false` nghĩa là "tĩnh" | Bỏ qua lease không renewable của dynamic credentials | Dựa vào loại secret/lease ID; lên lịch cấp credential mới |
-| Đặt `lease_duration=0` của KV v2 bằng "không được cache" | Gây request quá tải tới Vault | Chọn cache TTL theo SLA và rotation |
-| Dùng cache TTL để quản lý DB dynamic credentials | Credential bị revoke trước cache TTL vẫn được dùng | Dùng lease-aware rotation và thay pool |
-| Dùng KV versioning để "revoke API key" tại đối tác | Key cũ có thể vẫn còn hiệu lực ngoài Vault | Thu hồi tại issuer/đối tác và cập nhật KV |
-| Coi `delete_version_after` là TTL của lease | Hiểu sai thời điểm soft-delete và quyền khôi phục version | Quản lý KV version lifecycle riêng |
-| Tự thêm `/data/` vào logical path của `opsForKeyValue(KV_2)` | 404 hoặc đọc sai path | Tách mount, logical path, Vault HTTP policy path |
-| Token được renew thì cho rằng lease cũng được renew | Credential có thể hết hạn/revoke trước kỳ vọng | Theo dõi token và lease độc lập |
-| Log toàn bộ `VaultResponse` để đọc TTL | Lộ secret plaintext trong logs | Log metadata đã lọc và metric hữu hạn |
-| Revoke Vault token rồi coi mọi DB session đã dừng ngay | Có thể tồn tại connection cũ hoặc backend revoke lỗi | Kiểm tra backend và thay/đóng pool theo runbook |
+| Assuming `lease_duration > 0` means a real lease | Wrongly calling renew/revoke for KV v1 | Check engine + `lease_id`; use refresh for KV |
+| Assuming `renewable=false` means "static" | Ignoring non-renewable leases on dynamic credentials | Check secret type/lease ID; schedule new credential issuance |
+| Treating KV v2's `lease_duration=0` as "never cache" | Overloading Vault with excessive requests | Choose cache TTL based on SLA and rotation |
+| Using cache TTL to manage DB dynamic credentials | Credentials revoked before cache TTL expires remain in use | Use lease-aware rotation and pool replacement |
+| Using KV versioning to "revoke an API key" at a partner | Old key may still remain valid outside Vault | Revoke at issuer/partner and update KV |
+| Treating `delete_version_after` as a lease TTL | Misunderstanding soft-delete timing and version recovery | Manage KV version lifecycle separately |
+| Manually adding `/data/` to `opsForKeyValue(KV_2)` logical path | 404 or reading the wrong path | Separate mount, logical path, and Vault HTTP policy path |
+| Assuming token renewal also renews secret leases | Credentials can expire/revoke earlier than expected | Track tokens and leases independently |
+| Logging the full `VaultResponse` to inspect TTL | Exposing plaintext secrets in logs | Log filtered metadata and bounded metrics |
+| Revoking Vault token and assuming all DB sessions stopped immediately | Stale connections or backend revoke failures may persist | Verify backend and replace/close pools per runbook |
 
-## 13. Bài tập tình huống
+## 13. Scenario Exercises
 
-**Tình huống A — KV v1 trả TTL dương.** Một Java service đọc API key từ KV v1, thấy `lease_duration=7200`, `renewable=false` và `lease_id=""`. Nhà phát triển viết cron gọi `sys/leases/renew` sau mỗi 90 phút. Hãy chỉ ra điều gì sai và đề xuất chiến lược cache/refresh khi đối tác cho phép key cũ và key mới cùng hợp lệ trong 15 phút.
+**Scenario A — KV v1 returns a positive TTL.** A Java service reads an API key from KV v1 and sees `lease_duration=7200`, `renewable=false`, and `lease_id=""`. A developer writes a cron job calling `sys/leases/renew` every 90 minutes. Point out what is wrong and propose a cache/refresh strategy when the partner allows old and new keys to overlap for 15 minutes.
 
-**Tình huống B — Dynamic DB credential bị thu hồi giữa TTL.** App lấy lease PostgreSQL có TTL 45 phút; sau 8 phút token sở hữu bị revoke. Cache Java vẫn cho phép dùng username/password 45 phút. Hãy mô tả quy trình phát hiện lỗi, re-login, lấy credential mới, thay connection pool, xử lý transaction và ghi metric.
+**Scenario B — Dynamic DB credential revoked mid-TTL.** An app obtains a PostgreSQL lease with a 45-minute TTL; after 8 minutes the owning token is revoked. The Java cache still allows using the username/password for 45 minutes. Describe the workflow for error detection, re-login, fetching new credentials, replacing the connection pool, handling transactions, and emitting metrics.
 
-**Tình huống C — KV v2 xóa version.** KV v2 được cấu hình `delete_version_after=24h` và một ứng dụng cache giá trị trong 1 giờ. Sau 24 giờ phiên bản cũ bị soft-delete nhưng một replica vẫn còn plaintext trong RAM. Hãy phân biệt: trạng thái version ở Vault, trạng thái credential tại hệ thống phát hành, hiệu lực cache trong replica và khả năng undelete/destroy theo policy.
+**Scenario C — KV v2 version deletion.** KV v2 is configured with `delete_version_after=24h` and an application caches the value for 1 hour. After 24 hours the old version is soft-deleted, yet one replica still holds the plaintext in RAM. Distinguish: version state in Vault, credential state at the issuing system, cache validity in the replica, and undelete/destroy permissions per policy.
 
-**Tình huống D — Lease không renewable.** Một secrets engine phát hành credential động với `lease_id` hợp lệ, `lease_duration=1200`, `renewable=false`. Hãy giải thích tại sao vẫn cần quản lý lease, cách xác định ngưỡng yêu cầu credential mới trước hết hạn, và vì sao không nên cố gọi renew vô hạn.
+**Scenario D — Non-renewable lease.** A secrets engine issues dynamic credentials with a valid `lease_id`, `lease_duration=1200`, and `renewable=false`. Explain why lease management is still required, how to determine the threshold to request a new credential before expiration, and why you should not repeatedly attempt renewal.
 
-Để đánh giá lời giải, kiểm tra bốn câu hỏi: **Vault có tạo lease ID thật không? TTL điều khiển tài nguyên nào? Ai có thể renew/revoke nó? Ứng dụng cần làm gì khi dữ liệu trong RAM không còn khớp với hệ thống nguồn?**
+To evaluate solutions, check four questions: **Did Vault create a real lease ID? Which resource does the TTL govern? Who can renew/revoke it? What must the application do when data in RAM no longer matches the source system?**
 
-## 14. Tài liệu tham khảo
+## 14. References
 
-- [HashiCorp Vault — Lease concepts](https://developer.hashicorp.com/vault/docs/concepts/lease): lease ID, TTL, renewal, revocation và đặc tính của KV.
-- [HashiCorp Vault — Tokens](https://developer.hashicorp.com/vault/docs/concepts/tokens): vòng đời token, cascade revocation, service/batch tokens.
-- [HashiCorp Vault — KV v1](https://developer.hashicorp.com/vault/docs/secrets/kv/kv-v1): KV static secrets và API.
+- [HashiCorp Vault — Lease concepts](https://developer.hashicorp.com/vault/docs/concepts/lease): lease ID, TTL, renewal, revocation, and KV characteristics.
+- [HashiCorp Vault — Tokens](https://developer.hashicorp.com/vault/docs/concepts/tokens): token lifecycle, cascade revocation, service/batch tokens.
+- [HashiCorp Vault — KV v1](https://developer.hashicorp.com/vault/docs/secrets/kv/kv-v1): KV static secrets and API.
 - [HashiCorp Vault — KV v2](https://developer.hashicorp.com/vault/docs/secrets/kv/kv-v2): versioning, metadata, soft-delete, destroy.
-- [HashiCorp Vault — Database secrets engine](https://developer.hashicorp.com/vault/docs/secrets/databases): dynamic credentials và cơ chế revocation.
-- [HashiCorp Vault — Lease CLI](https://developer.hashicorp.com/vault/docs/commands/lease): lookup/renew/revoke lease.
-- [Spring Vault — Credentials Rotation](https://docs.spring.io/spring-vault/reference/vault/credential-rotation.html): `SecretLeaseContainer`, vòng đời renewable/rotating secret.
-- [Spring Vault — SecretLeaseContainer Javadoc](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/core/lease/SecretLeaseContainer.html): API theo dõi lease và sự kiện.
-- [Spring Vault — Authentication and Token Lifecycle](https://docs.spring.io/spring-vault/reference/vault/authentication.html): `ClientAuthentication` và `LifecycleAwareSessionManager`.
+- [HashiCorp Vault — Database secrets engine](https://developer.hashicorp.com/vault/docs/secrets/databases): dynamic credentials and revocation mechanisms.
+- [HashiCorp Vault — Lease CLI](https://developer.hashicorp.com/vault/docs/commands/lease): lookup/renew/revoke leases.
+- [Spring Vault — Credentials Rotation](https://docs.spring.io/spring-vault/reference/vault/credential-rotation.html): `SecretLeaseContainer`, renewable/rotating secret lifecycles.
+- [Spring Vault — SecretLeaseContainer Javadoc](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/core/lease/SecretLeaseContainer.html): API for tracking leases and events.
+- [Spring Vault — Authentication and Token Lifecycle](https://docs.spring.io/spring-vault/reference/vault/authentication.html): `ClientAuthentication` and `LifecycleAwareSessionManager`.

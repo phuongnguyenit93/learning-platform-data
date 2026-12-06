@@ -1,12 +1,12 @@
-# Đọc tên trường và giá trị theo loại token
+# Reading Field Names and Values by Token Type
 
-Trong Jackson Core, đọc JSON theo luồng có nghĩa là parser lần lượt cung cấp các token theo thứ tự xuất hiện trong văn bản. Thay vì tạo ngay một cây JSON hoặc một DTO hoàn chỉnh, ứng dụng có thể kiểm tra từng token, đọc tên trường, lấy giá trị theo đúng kiểu và quyết định cách xử lý tiếp theo.
+In Jackson Core, streaming JSON reading means the parser sequentially supplies tokens in the order they appear in the text. Instead of immediately creating a JSON tree or a complete DTO, the application can inspect each token, read the field name, extract the value in the appropriate type, and decide how to proceed.
 
-Điểm cần nắm vững là **tên trường và giá trị của trường là hai token riêng biệt**. Trong một JSON object, Jackson phát ra token FIELD_NAME trước, sau đó mới phát ra token mô tả giá trị tương ứng như VALUE_STRING, VALUE_NUMBER_INT, VALUE_TRUE, START_OBJECT hoặc START_ARRAY. Cách đọc đúng phải dựa vào loại token hiện tại, không đoán kiểu chỉ từ tên trường hoặc gọi phương thức lấy giá trị tùy tiện.
+The key principle to master is that **a field name and the field's value are two separate tokens**. Inside a JSON object, Jackson emits the FIELD_NAME token first, and only then emits the token representing the corresponding value—such as VALUE_STRING, VALUE_NUMBER_INT, VALUE_TRUE, START_OBJECT, or START_ARRAY. Reading correctly must be driven by the current token type rather than guessing the type solely from the field name or calling value-retrieval methods arbitrarily.
 
-## 1. Token là gì?
+## 1. What Is a Token?
 
-Token là đơn vị nhỏ mà JsonParser trả về khi duyệt JSON. Ví dụ:
+A token is a small unit returned by JsonParser while traversing JSON. For example:
 
 ~~~json
 {
@@ -16,7 +16,7 @@ Token là đơn vị nhỏ mà JsonParser trả về khi duyệt JSON. Ví dụ:
 }
 ~~~
 
-Luồng token có thể hình dung như sau:
+The token stream can be visualized as:
 
 ~~~text
 START_OBJECT
@@ -29,22 +29,22 @@ START_OBJECT
 END_OBJECT
 ~~~
 
-Token cho biết parser đang ở vị trí nào trong cấu trúc JSON và giá trị hiện tại thuộc dạng nào. Với object, tên trường được phát ra trước giá trị. Với array, parser phát ra token bắt đầu mảng, từng token phần tử và token kết thúc mảng.
+Tokens indicate where the parser sits in the JSON structure and what form the current value takes. For an object, the field name is emitted before its value. For an array, the parser emits the array-start token, each element's tokens, and the array-end token.
 
-Ứng dụng thường dùng JsonToken để phân nhánh:
+Applications typically use JsonToken to branch:
 
-- Nếu token là FIELD_NAME, đọc tên trường hiện tại.
-- Nếu token là VALUE_STRING, đọc nội dung chuỗi.
-- Nếu token là VALUE_NUMBER_INT hoặc VALUE_NUMBER_FLOAT, đọc giá trị số.
-- Nếu token là VALUE_TRUE hoặc VALUE_FALSE, đọc boolean.
-- Nếu token là VALUE_NULL, xử lý null.
-- Nếu token là START_OBJECT hoặc START_ARRAY, xử lý cấu trúc lồng nhau.
+- If the token is FIELD_NAME, read the current field name.
+- If the token is VALUE_STRING, read the string content.
+- If the token is VALUE_NUMBER_INT or VALUE_NUMBER_FLOAT, read the numeric value.
+- If the token is VALUE_TRUE or VALUE_FALSE, read the boolean.
+- If the token is VALUE_NULL, handle null.
+- If the token is START_OBJECT or START_ARRAY, process the nested structure.
 
-## 2. JsonParser và JsonToken
+## 2. JsonParser and JsonToken
 
-JsonParser thuộc Jackson Core, chịu trách nhiệm đọc cú pháp JSON và phát ra token. JsonToken là enum mô tả loại token mà parser đang đứng tại.
+JsonParser belongs to Jackson Core and is responsible for parsing JSON syntax and emitting tokens. JsonToken is an enum describing the type of token the parser is currently standing on.
 
-Có thể tạo parser từ JsonFactory:
+A parser can be created from JsonFactory:
 
 ~~~java
 import com.fasterxml.jackson.core.JsonFactory;
@@ -61,40 +61,40 @@ try (JsonParser parser = factory.createParser(json)) {
 }
 ~~~
 
-Trong ứng dụng đã dùng ObjectMapper, có thể lấy JsonFactory từ mapper để dùng chung cấu hình nền tảng:
+In applications already using ObjectMapper, you can retrieve the JsonFactory from the mapper to share the underlying configuration:
 
 ~~~java
 JsonFactory factory = mapper.getFactory();
 try (JsonParser parser = factory.createParser(json)) {
-    // Đọc token
+    // Read tokens
 }
 ~~~
 
-Phương thức nextToken() tiến parser đến token kế tiếp và trả về loại token đó. Khi hết nội dung, phương thức trả về null. Phương thức currentToken() trả về token hiện tại mà không tiến parser.
+The nextToken() method advances the parser to the next token and returns that token type. At the end of input, it returns null. The currentToken() method returns the current token without advancing the parser.
 
-Một số token thường gặp:
+Common tokens:
 
-| JsonToken | Ý nghĩa |
+| JsonToken | Meaning |
 |---|---|
-| START_OBJECT | Bắt đầu JSON object, ký tự { |
-| END_OBJECT | Kết thúc JSON object, ký tự } |
-| START_ARRAY | Bắt đầu JSON array, ký tự [ |
-| END_ARRAY | Kết thúc JSON array, ký tự ] |
-| FIELD_NAME | Tên một trường trong object |
-| VALUE_STRING | Giá trị chuỗi |
-| VALUE_NUMBER_INT | Giá trị số nguyên trong JSON |
-| VALUE_NUMBER_FLOAT | Giá trị số có phần thập phân hoặc dạng số thực |
-| VALUE_TRUE | Giá trị boolean true |
-| VALUE_FALSE | Giá trị boolean false |
-| VALUE_NULL | Giá trị null |
-| VALUE_EMBEDDED_OBJECT | Giá trị object nhúng, thường gặp ở một số luồng hoặc định dạng mở rộng |
-| NOT_AVAILABLE | Chưa có token sẵn, chủ yếu liên quan parser non-blocking |
+| START_OBJECT | Start of a JSON object, `{` character |
+| END_OBJECT | End of a JSON object, `}` character |
+| START_ARRAY | Start of a JSON array, `[` character |
+| END_ARRAY | End of a JSON array, `]` character |
+| FIELD_NAME | Name of a field in an object |
+| VALUE_STRING | String value |
+| VALUE_NUMBER_INT | Integer value in JSON |
+| VALUE_NUMBER_FLOAT | Number value with a fractional part or floating-point notation |
+| VALUE_TRUE | Boolean value true |
+| VALUE_FALSE | Boolean value false |
+| VALUE_NULL | Null value |
+| VALUE_EMBEDDED_OBJECT | Embedded object value, commonly seen in certain streams or extended formats |
+| NOT_AVAILABLE | No token available yet, mainly relevant to non-blocking parsers |
 
-Với JSON văn bản thông thường, các token quan trọng nhất là START_OBJECT, END_OBJECT, START_ARRAY, END_ARRAY, FIELD_NAME và các VALUE_*.
+For standard textual JSON, the most important tokens are START_OBJECT, END_OBJECT, START_ARRAY, END_ARRAY, FIELD_NAME, and the VALUE_* tokens.
 
-## 3. Phân biệt FIELD_NAME và token giá trị
+## 3. Distinguishing FIELD_NAME and Value Tokens
 
-Đây là nguyên tắc cốt lõi khi đọc object:
+This is the core rule when reading an object:
 
 ~~~json
 {
@@ -102,12 +102,12 @@ Với JSON văn bản thông thường, các token quan trọng nhất là START
 }
 ~~~
 
-Parser không trả một token duy nhất chứa cả tên city và giá trị Hà Nội. Nó trả hai bước:
+The parser does not return a single token containing both the name city and the value Hà Nội. It returns two steps:
 
-1. FIELD_NAME với nội dung tên trường là city.
-2. VALUE_STRING với nội dung giá trị là Hà Nội.
+1. FIELD_NAME with the field name content city.
+2. VALUE_STRING with the value content Hà Nội.
 
-Vì vậy, mẫu đọc phổ biến là:
+Therefore, the common reading pattern is:
 
 ~~~java
 if (parser.nextToken() != JsonToken.START_OBJECT) {
@@ -118,19 +118,19 @@ while (parser.nextToken() == JsonToken.FIELD_NAME) {
     String fieldName = parser.currentName();
     JsonToken valueToken = parser.nextToken();
 
-    // Xử lý fieldName và valueToken
+    // Process fieldName and valueToken
 }
 ~~~
 
-Sau khi nextToken() trả về FIELD_NAME, currentName() trả tên trường. Lần gọi nextToken() tiếp theo di chuyển đến token giá trị. Khi đã đọc xong giá trị, vòng lặp tiếp tục gọi nextToken() để đến FIELD_NAME kế tiếp hoặc END_OBJECT.
+After nextToken() returns FIELD_NAME, currentName() returns the field name. The subsequent nextToken() call moves to the value token. Once the value has been read, the loop continues calling nextToken() to reach the next FIELD_NAME or END_OBJECT.
 
-Không nên gọi nextToken() hai lần liên tiếp mà quên xử lý token ở giữa. Nếu bỏ qua token FIELD_NAME, ứng dụng sẽ mất tên trường cần thiết để diễn giải giá trị.
+Do not call nextToken() twice in a row while forgetting to process the token in between. Skipping the FIELD_NAME token causes the application to lose the field name needed to interpret the value.
 
-## 4. Đọc tên trường bằng currentName()
+## 4. Reading Field Names with currentName()
 
-Khi parser đang ở token FIELD_NAME hoặc token giá trị thuộc một trường object, currentName() trả tên thuộc tính tương ứng trong ngữ cảnh object hiện tại.
+When the parser is on a FIELD_NAME token or a value token belonging to an object field, currentName() returns the corresponding property name in the current object context.
 
-Ví dụ:
+Example:
 
 ~~~java
 while (parser.nextToken() == JsonToken.FIELD_NAME) {
@@ -142,25 +142,25 @@ while (parser.nextToken() == JsonToken.FIELD_NAME) {
 }
 ~~~
 
-currentName() không tự tiến parser. Nó chỉ truy vấn tên trường gắn với vị trí hiện tại. Trong ngữ cảnh array, phần tử không có tên trường riêng; currentName() có thể phản ánh tên trường của object bao quanh array nếu có, vì vậy không nên dùng nó như tên của từng phần tử array.
+currentName() does not advance the parser. It only queries the field name associated with the current position. Inside an array context, elements do not have individual field names; currentName() may reflect the enclosing object's field name if any, so do not treat it as an individual array element's name.
 
-Trong các phiên bản Jackson cũ có thể thấy getCurrentName(). API currentName() là cách gọi hiện đại; hãy dùng API phù hợp với phiên bản Jackson của dự án.
+In older Jackson versions you may see getCurrentName(). The currentName() API is the modern call; use the API appropriate for your project's Jackson version.
 
-## 5. Đọc nội dung token bằng getText()
+## 5. Reading Token Content with getText()
 
-getText() trả về nội dung văn bản của token hiện tại. Kết quả phụ thuộc token:
+getText() returns the textual content of the current token. The result depends on the token:
 
-| Token hiện tại | Giá trị getText() thường trả |
+| Current Token | Value Typically Returned by getText() |
 |---|---|
-| FIELD_NAME | Tên trường |
-| VALUE_STRING | Nội dung chuỗi đã được parser giải mã escape |
-| VALUE_NUMBER_INT | Văn bản biểu diễn số nguyên |
-| VALUE_NUMBER_FLOAT | Văn bản biểu diễn số thực |
-| VALUE_TRUE | Chuỗi true |
-| VALUE_FALSE | Chuỗi false |
-| VALUE_NULL | Chuỗi null |
+| FIELD_NAME | Field name |
+| VALUE_STRING | String content with escapes already decoded by the parser |
+| VALUE_NUMBER_INT | Text representing the integer |
+| VALUE_NUMBER_FLOAT | Text representing the floating-point number |
+| VALUE_TRUE | The string true |
+| VALUE_FALSE | The string false |
+| VALUE_NULL | The string null |
 
-Ví dụ:
+Example:
 
 ~~~java
 String json = """
@@ -175,61 +175,61 @@ try (JsonParser parser = factory.createParser(json)) {
         JsonToken token = parser.currentToken();
 
         if (token == JsonToken.FIELD_NAME) {
-            System.out.println("Tên: " + parser.currentName());
+            System.out.println("Name: " + parser.currentName());
         } else if (token == JsonToken.VALUE_STRING
                 || token == JsonToken.VALUE_NUMBER_FLOAT) {
-            System.out.println("Nội dung: " + parser.getText());
+            System.out.println("Content: " + parser.getText());
         }
     }
 }
 ~~~
 
-getText() hữu ích khi cần xem dạng văn bản của token. Tuy nhiên, với số, nếu ứng dụng cần một kiểu số Java cụ thể hoặc cần giữ độ chính xác, nên dùng các phương thức lấy số tương ứng thay vì tự parse chuỗi.
+getText() is useful when inspecting the textual form of a token. However, for numbers, if the application needs a specific Java numeric type or must preserve precision, use the corresponding numeric accessor methods instead of parsing the string manually.
 
-Với VALUE_STRING, getText() trả nội dung sau khi JSON escape được giải mã. Ví dụ JSON chứa chuỗi có escape newline thì giá trị Java có ký tự xuống dòng ở giữa hai phần văn bản.
+For VALUE_STRING, getText() returns the content after JSON escapes have been decoded. For example, if JSON contains a string with an escaped newline, the Java string value contains an actual newline character between the two text segments.
 
-## 6. Đọc chuỗi theo loại token
+## 6. Reading Strings by Token Type
 
-Nếu trường được kỳ vọng là chuỗi, nên kiểm tra token trước khi gọi getText():
+If a field is expected to be a string, check the token before calling getText():
 
 ~~~java
 if (valueToken == JsonToken.VALUE_STRING) {
     String value = parser.getText();
 } else if (valueToken == JsonToken.VALUE_NULL) {
-    // Xử lý null
+    // Handle null
 } else {
     throw new IllegalArgumentException("Expected a JSON string");
 }
 ~~~
 
-Cách làm này giúp hợp đồng dữ liệu rõ ràng: chuỗi phải được gửi bằng JSON string. Nếu ứng dụng muốn chấp nhận cả số hoặc boolean rồi chuyển thành chuỗi, có thể dùng API coercion như getValueAsString(), nhưng cần quyết định đó là yêu cầu thực sự của hợp đồng.
+This makes the data contract clear: strings must be sent as JSON strings. If the application wants to accept numbers or booleans and convert them to strings, coercion APIs like getValueAsString() can be used, but confirm that this is truly required by the contract.
 
-Ví dụ:
+Example:
 
 ~~~java
 String textValue = parser.getValueAsString();
 ~~~
 
-getValueAsString() có thể chuyển một số scalar sang dạng chuỗi. Nó không tương đương với việc kiểm tra token VALUE_STRING. Nếu token là object hoặc array, phương thức này không biến toàn bộ cấu trúc thành JSON string.
+getValueAsString() can convert certain scalars into string form. It is not equivalent to checking for VALUE_STRING. If the token is an object or array, this method does not turn the entire structure into a JSON string.
 
-Một overload cho phép chỉ định giá trị mặc định:
+An overload allows specifying a default value:
 
 ~~~java
 String textValue = parser.getValueAsString("unknown");
 ~~~
 
-Nếu token không thể chuyển thành chuỗi theo quy tắc của parser, giá trị mặc định có thể được trả về. Khi cần phân biệt rõ null, token sai loại và trường bị thiếu, hãy kiểm tra JsonToken trực tiếp.
+If the token cannot be converted into a string under the parser's rules, the default value may be returned. When you need to clearly distinguish null, wrong token types, and missing fields, check JsonToken directly.
 
-## 7. Đọc số nguyên và số thực
+## 7. Reading Integers and Floating-Point Numbers
 
-JSON có hai nhóm token số chính:
+JSON has two main numeric token groups:
 
-- VALUE_NUMBER_INT: số nguyên trong văn bản JSON.
-- VALUE_NUMBER_FLOAT: số có phần thập phân hoặc biểu diễn dạng số thực.
+- VALUE_NUMBER_INT: integer numbers in JSON text.
+- VALUE_NUMBER_FLOAT: numbers with a fractional part or floating-point representation.
 
-Parser cung cấp các phương thức lấy số:
+The parser provides numeric accessor methods:
 
-| Phương thức | Kiểu Java |
+| Method | Java Type |
 |---|---|
 | getIntValue() | int |
 | getLongValue() | long |
@@ -237,10 +237,10 @@ Parser cung cấp các phương thức lấy số:
 | getFloatValue() | float |
 | getDoubleValue() | double |
 | getDecimalValue() | BigDecimal |
-| getNumberValue() | Number phù hợp với giá trị và parser |
-| getNumberType() | Loại số mà parser đang sử dụng |
+| getNumberValue() | Number suited to the value and parser |
+| getNumberType() | The numeric type used by the parser |
 
-Ví dụ:
+Example:
 
 ~~~java
 if (valueToken == JsonToken.VALUE_NUMBER_INT) {
@@ -252,13 +252,13 @@ if (valueToken == JsonToken.VALUE_NUMBER_INT) {
 }
 ~~~
 
-Nếu giá trị có thể vượt phạm vi int, dùng getLongValue() hoặc getBigIntegerValue() tùy hợp đồng. getIntValue() có thể phát sinh lỗi chuyển đổi nếu số nằm ngoài phạm vi int.
+If a value may exceed the int range, use getLongValue() or getBigIntegerValue() depending on the contract. getIntValue() can throw a conversion error if the number falls outside the int range.
 
-Đối với tiền hoặc số thập phân cần độ chính xác, getDecimalValue() thường phù hợp hơn getDoubleValue(). double dùng biểu diễn dấu phẩy động nhị phân nên không biểu diễn chính xác mọi số thập phân.
+For monetary amounts or decimals requiring exact precision, getDecimalValue() is generally more appropriate than getDoubleValue(). double uses binary floating-point representation and cannot represent every decimal fraction exactly.
 
-### Kiểm tra NumberType
+### Checking NumberType
 
-getNumberType() cho biết parser đang biểu diễn giá trị số bằng kiểu nào:
+getNumberType() indicates which numeric type the parser is currently using to represent the value:
 
 ~~~java
 if (valueToken == JsonToken.VALUE_NUMBER_INT
@@ -268,26 +268,26 @@ if (valueToken == JsonToken.VALUE_NUMBER_INT
 }
 ~~~
 
-Các loại có thể gặp gồm INT, LONG, BIG_INTEGER, FLOAT, DOUBLE và BIG_DECIMAL tùy parser và cấu hình. Không nên giả định mọi số JSON đều trở thành Integer hoặc Double.
+Possible types include INT, LONG, BIG_INTEGER, FLOAT, DOUBLE, and BIG_DECIMAL depending on the parser and configuration. Do not assume every JSON number becomes an Integer or Double.
 
-### Không dùng getValueAsInt khi cần kiểm tra nghiêm ngặt
+### Do Not Use getValueAsInt When Strict Checking Is Needed
 
-getValueAsInt() và các overload getValueAsLong() có thể thực hiện coercion từ một số dạng scalar. Ví dụ, chuỗi số có thể được chuyển thành số nguyên theo quy tắc của parser. Overload có giá trị mặc định có thể trả fallback nếu không chuyển được.
+getValueAsInt() and the getValueAsLong() overloads can perform coercion from certain scalar forms. For instance, a numeric string may be converted into an integer according to the parser's rules. Overloads with a default value can return a fallback if conversion fails.
 
 ~~~java
 int value = parser.getValueAsInt(-1);
 ~~~
 
-Đây là tiện ích cho dữ liệu linh hoạt, nhưng có thể che khuất khác biệt giữa trường bị thiếu, null và token sai loại. Nếu hợp đồng yêu cầu JSON number, hãy kiểm tra VALUE_NUMBER_INT trước khi gọi getIntValue().
+This is convenient for flexible data, but it can mask the difference between a missing field, null, and a wrong token type. If the contract requires a JSON number, check for VALUE_NUMBER_INT before calling getIntValue().
 
-## 8. Đọc Boolean và null
+## 8. Reading Booleans and Null
 
-Boolean trong JSON có hai token riêng:
+Booleans in JSON have two distinct tokens:
 
 - VALUE_TRUE
 - VALUE_FALSE
 
-Null là VALUE_NULL và không phải boolean false.
+Null is VALUE_NULL and is not boolean false.
 
 ~~~java
 switch (valueToken) {
@@ -298,7 +298,7 @@ switch (valueToken) {
         boolean enabled = false;
     }
     case VALUE_NULL -> {
-        // Không có giá trị
+        // No value
     }
     default -> throw new IllegalArgumentException(
         "Expected true, false or null"
@@ -306,7 +306,7 @@ switch (valueToken) {
 }
 ~~~
 
-getBooleanValue() lấy giá trị boolean của token boolean. Nếu cần phân biệt null với false, phải kiểm tra token trước:
+getBooleanValue() retrieves the boolean value of a boolean token. If you need to distinguish null from false, inspect the token first:
 
 ~~~java
 Boolean enabled;
@@ -322,11 +322,11 @@ if (valueToken == JsonToken.VALUE_TRUE) {
 }
 ~~~
 
-Không nên dùng getValueAsBoolean(false) nếu cần phân biệt token không hợp lệ với false. API có giá trị mặc định phù hợp khi muốn coercion có chủ đích, còn xử lý nghiêm ngặt nên dựa vào loại token.
+Do not use getValueAsBoolean(false) if you need to distinguish invalid tokens from false. Default-value APIs suit intentional coercion, whereas strict processing should rely on token types.
 
-## 9. Đọc một object và lấy giá trị theo tên trường
+## 9. Reading an Object and Retrieving Values by Field Name
 
-Ví dụ sau đọc một object có các trường name, age và active. Mỗi trường được kiểm tra loại token trước khi lấy giá trị:
+The following example reads an object containing name, age, and active fields. Each field's token type is checked before extracting the value:
 
 ~~~java
 String json = """
@@ -398,18 +398,18 @@ try (JsonParser parser = factory.createParser(json)) {
 }
 ~~~
 
-Mẫu này tách rõ bốn thao tác:
+This pattern cleanly separates four operations:
 
-1. Đọc FIELD_NAME.
-2. Lưu tên trường.
-3. Tiến đến token giá trị.
-4. Chọn phương thức đọc theo loại token và hợp đồng của trường.
+1. Read FIELD_NAME.
+2. Save the field name.
+3. Advance to the value token.
+4. Select the reading method based on token type and field contract.
 
-Ví dụ cũng cho thấy trường chưa xuất hiện trong JSON sẽ giữ giá trị khởi tạo ban đầu của biến Java. Nếu cần bắt buộc trường phải có mặt, ứng dụng phải theo dõi việc đã đọc trường đó hay chưa và kiểm tra sau vòng lặp.
+The example also shows that a field absent from JSON keeps the Java variable's initial value. If a field must be required, the application must track whether the field has been seen and validate it after the loop.
 
-## 10. Đọc object lồng nhau
+## 10. Reading Nested Objects
 
-Một giá trị của field có thể là object khác:
+A field's value can be another object:
 
 ~~~json
 {
@@ -421,7 +421,7 @@ Một giá trị của field có thể là object khác:
 }
 ~~~
 
-Sau khi parser đọc FIELD_NAME address, lần nextToken() kế tiếp trả START_OBJECT. Ứng dụng cần đi sâu vào object con và đọc các field của nó cho đến END_OBJECT tương ứng.
+After the parser reads FIELD_NAME address, the next nextToken() call returns START_OBJECT. The application needs to step into the child object and read its fields until the matching END_OBJECT.
 
 ~~~java
 if ("address".equals(fieldName)
@@ -452,15 +452,15 @@ if ("address".equals(fieldName)
 }
 ~~~
 
-Ở đây vòng lặp bên trong tiêu thụ toàn bộ object address và kết thúc khi parser ở END_OBJECT của object con. Vòng lặp bên ngoài sau đó tiếp tục từ token kế tiếp sau object con.
+Here, the inner loop consumes the entire address object and ends when the parser is at the child object's END_OBJECT. The outer loop then continues from the token following the child object.
 
-Khi cấu trúc lồng nhau sâu hoặc có nhiều loại object, nên tách thành các phương thức đọc riêng như readAddress(parser), readCustomer(parser) để giữ code dễ hiểu. Mỗi phương thức cần quy định rõ parser phải đang đứng ở START_OBJECT khi được gọi và sẽ kết thúc ở END_OBJECT tương ứng.
+When nesting is deep or there are multiple object types, extract separate reading methods such as readAddress(parser) and readCustomer(parser) to keep code readable. Each method must clearly specify that the parser is positioned at START_OBJECT when called and will end at the matching END_OBJECT.
 
-## 11. Đọc array và từng phần tử
+## 11. Reading Arrays and Individual Elements
 
-JSON array bắt đầu bằng START_ARRAY và kết thúc bằng END_ARRAY. Mỗi phần tử có thể là scalar, object hoặc một array khác.
+A JSON array begins with START_ARRAY and ends with END_ARRAY. Each element can be a scalar, an object, or another array.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -468,7 +468,7 @@ Ví dụ:
 }
 ~~~
 
-Sau khi đọc tên tags, parser đến START_ARRAY. Có thể đọc từng phần tử:
+After reading the field name tags, the parser reaches START_ARRAY. Each element can be read as follows:
 
 ~~~java
 if ("tags".equals(fieldName)
@@ -493,9 +493,9 @@ if ("tags".equals(fieldName)
 }
 ~~~
 
-Không có FIELD_NAME bên trong array trừ khi một phần tử của array là object. Parser chỉ trả token của từng phần tử theo thứ tự.
+There is no FIELD_NAME inside an array unless an element of the array is an object. The parser simply returns each element's tokens in order.
 
-Với array object:
+For an array of objects:
 
 ~~~json
 {
@@ -506,7 +506,7 @@ Với array object:
 }
 ~~~
 
-Luồng token rút gọn:
+Abbreviated token stream:
 
 ~~~text
 FIELD_NAME "items"
@@ -526,13 +526,13 @@ START_ARRAY
 END_ARRAY
 ~~~
 
-Mỗi START_OBJECT có thể được giao cho một phương thức đọc item. Phương thức đó đọc đến END_OBJECT tương ứng, sau đó vòng lặp array tiếp tục đến phần tử kế tiếp.
+Each START_OBJECT can be delegated to an item-reading method. That method reads up to the matching END_OBJECT, after which the array loop continues to the next element.
 
-## 12. skipChildren() để bỏ qua cấu trúc không cần thiết
+## 12. skipChildren() to Skip Unneeded Structures
 
-Khi parser đang ở START_OBJECT hoặc START_ARRAY, skipChildren() bỏ qua toàn bộ nội dung lồng nhau và dừng tại END_OBJECT hoặc END_ARRAY tương ứng.
+When the parser is at START_OBJECT or START_ARRAY, skipChildren() skips all nested content and stops at the matching END_OBJECT or END_ARRAY.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -547,7 +547,7 @@ Ví dụ:
 }
 ~~~
 
-Nếu ứng dụng không cần debug, có thể bỏ qua:
+If the application does not need debug, it can skip it:
 
 ~~~java
 if ("debug".equals(fieldName)) {
@@ -555,13 +555,13 @@ if ("debug".equals(fieldName)) {
 }
 ~~~
 
-Sau khi skipChildren() hoàn tất, parser đang ở token kết thúc cấu trúc con. Lần gọi nextToken() tiếp theo sẽ đi đến token tiếp theo trong object cha, ở ví dụ này là FIELD_NAME name.
+After skipChildren() completes, the parser is at the closing token of the child structure. The next nextToken() call moves to the next token in the parent object—in this example, FIELD_NAME name.
 
-skipChildren() hữu ích khi JSON có các nhánh lớn nhưng ứng dụng chỉ cần một số trường. Nó cũng giúp xử lý field chưa biết mà không cần tự duyệt từng cấp. Với token scalar, skipChildren() không bỏ thêm cấu trúc nào.
+skipChildren() is useful when JSON has large branches but the application only needs a few fields. It also helps handle unknown fields without manually traversing every level. On scalar tokens, skipChildren() skips no additional structure.
 
-## 13. Đọc field theo cách tối ưu bằng nextFieldName()
+## 13. Optimized Field Reading with nextFieldName()
 
-JsonParser cung cấp nextFieldName() để tiến đến field kế tiếp và lấy tên trường nếu token mới là FIELD_NAME. Phương thức trả về null nếu token tiếp theo không phải field name hoặc đã hết nội dung object.
+JsonParser provides nextFieldName() to advance to the next field and return the field name if the new token is FIELD_NAME. The method returns null if the next token is not a field name or the object's content has ended.
 
 ~~~java
 if (parser.nextToken() != JsonToken.START_OBJECT) {
@@ -581,35 +581,35 @@ while ((fieldName = parser.nextFieldName()) != null) {
 }
 ~~~
 
-nextFieldName() là cách viết gọn cho mẫu gọi nextToken() rồi kiểm tra FIELD_NAME. Một số parser có thể tối ưu việc so sánh tên trường, đặc biệt khi dùng overload nhận SerializableString.
+nextFieldName() is a concise shorthand for calling nextToken() and checking FIELD_NAME. Some parsers can optimize field-name comparison, especially when using the overload accepting SerializableString.
 
-Ví dụ:
+Example:
 
 ~~~java
 SerializedString expectedName = new SerializedString("name");
 
 if (parser.nextFieldName(expectedName)) {
     JsonToken valueToken = parser.nextToken();
-    // Đọc giá trị của field name
+    // Read the value of the name field
 }
 ~~~
 
-Overload nhận SerializableString hữu ích khi đọc một cấu trúc có tên trường đã biết trước và cần tối ưu. Với code thông thường, nextToken() và currentName() thường dễ đọc hơn.
+The overload taking SerializableString is useful when reading a structure with known field names that requires optimization. For typical code, nextToken() and currentName() are usually easier to read.
 
-Lưu ý: nextFieldName() trả null ở nhiều tình huống không phải field name. Nếu cần phân biệt END_OBJECT với EOF hoặc token khác, hãy kiểm tra currentToken() hoặc dùng vòng lặp nextToken() tường minh.
+Note: nextFieldName() returns null in multiple situations where the token is not a field name. If you need to distinguish END_OBJECT from EOF or another token, check currentToken() or use an explicit nextToken() loop.
 
-## 14. Các phương thức đọc nhanh nextTextValue(), nextIntValue() và nextBooleanValue()
+## 14. Fast-Read Methods: nextTextValue(), nextIntValue(), and nextBooleanValue()
 
-Jackson có một số phương thức kết hợp việc tiến parser và lấy giá trị nếu token kế tiếp đúng loại:
+Jackson provides several methods that combine advancing the parser and retrieving a value if the next token has the right type:
 
-| Phương thức | Hành vi |
+| Method | Behavior |
 |---|---|
-| nextTextValue() | Tiến token; trả nội dung nếu token mới là VALUE_STRING |
-| nextIntValue(defaultValue) | Tiến token; trả int nếu token mới phù hợp, nếu không trả default |
-| nextLongValue(defaultValue) | Tương tự cho long |
-| nextBooleanValue() | Tiến token; trả Boolean cho VALUE_TRUE/FALSE, nếu không có thể trả null |
+| nextTextValue() | Advances token; returns content if the new token is VALUE_STRING |
+| nextIntValue(defaultValue) | Advances token; returns int if the new token matches, otherwise returns default |
+| nextLongValue(defaultValue) | Same for long |
+| nextBooleanValue() | Advances token; returns Boolean for VALUE_TRUE/FALSE, otherwise may return null |
 
-Ví dụ:
+Example:
 
 ~~~java
 if (parser.nextToken() == JsonToken.FIELD_NAME
@@ -618,13 +618,13 @@ if (parser.nextToken() == JsonToken.FIELD_NAME
 }
 ~~~
 
-nextTextValue() đã gọi nextToken() để đi đến giá trị tiếp theo. Không gọi nextToken() thêm lần nữa trước khi xử lý giá trị, nếu không parser sẽ bỏ qua token đó.
+nextTextValue() already calls nextToken() to move to the next value. Do not call nextToken() a second time before processing the value, or the parser will skip that token.
 
-Các phương thức đọc nhanh có thể trả cùng một giá trị mặc định hoặc null cho nhiều tình huống: token sai loại, token null hoặc hết dữ liệu tùy phương thức. Nếu cần phân biệt chính xác các trường hợp, hãy dùng nextToken() và kiểm tra JsonToken trực tiếp.
+These fast-read methods can return the same default value or null across multiple cases: wrong token type, null token, or end of data depending on the method. If you need to distinguish those cases precisely, use nextToken() and inspect JsonToken directly.
 
-## 15. Đọc theo tên field và kiểm tra loại token
+## 15. Reading by Field Name and Validating Token Type
 
-Một lỗi thường gặp là chỉ kiểm tra tên trường rồi gọi phương thức lấy giá trị mà không xác nhận token. Ví dụ:
+A common mistake is checking only the field name and then calling a value getter without verifying the token. Example:
 
 ~~~java
 if ("age".equals(parser.currentName())) {
@@ -632,9 +632,9 @@ if ("age".equals(parser.currentName())) {
 }
 ~~~
 
-Đoạn này chỉ an toàn nếu parser chắc chắn đang ở token số. Nếu giá trị thực tế là string, null hoặc object, lời gọi có thể thất bại hoặc không đáp ứng hợp đồng.
+This snippet is safe only if the parser is guaranteed to be on a numeric token. If the actual value is a string, null, or an object, the call may fail or violate the contract.
 
-Nên kiểm tra cả tên và token:
+Check both the name and the token:
 
 ~~~java
 if (token == JsonToken.FIELD_NAME
@@ -645,33 +645,33 @@ if (token == JsonToken.FIELD_NAME
     if (valueToken == JsonToken.VALUE_NUMBER_INT) {
         int age = parser.getIntValue();
     } else if (valueToken == JsonToken.VALUE_NULL) {
-        // Chính sách null
+        // Null policy
     } else {
         throw new IllegalArgumentException("age must be an integer");
     }
 }
 ~~~
 
-Tên field xác định ý nghĩa nghiệp vụ; token xác định hình dạng dữ liệu thực tế. Cả hai cần được kiểm tra trước khi chuyển đổi.
+The field name identifies the business meaning; the token identifies the actual data shape. Both must be checked before conversion.
 
-## 16. Phân biệt getText(), getValueAsString() và getXxxValue()
+## 16. Distinguishing getText(), getValueAsString(), and getXxxValue()
 
-Các phương thức này phục vụ mục đích khác nhau:
+These methods serve different purposes:
 
-| Phương thức | Mục đích | Khi nên dùng |
+| Method | Purpose | When to Use |
 |---|---|---|
-| getText() | Lấy biểu diễn văn bản của token hiện tại | Đọc chuỗi, xem nội dung tên trường hoặc văn bản số |
-| getValueAsString() | Lấy giá trị scalar dưới dạng String, có thể coercion | Khi hợp đồng cho phép chuyển một số scalar thành chuỗi |
-| getIntValue() | Lấy giá trị số nguyên int | Khi token đã được xác nhận là số và phạm vi phù hợp |
-| getDecimalValue() | Lấy số dưới dạng BigDecimal | Khi cần độ chính xác thập phân |
-| getBooleanValue() | Lấy boolean từ token boolean | Khi đã xác nhận VALUE_TRUE/FALSE |
-| getEmbeddedObject() | Lấy object nhúng | Với parser/format có hỗ trợ embedded object |
+| getText() | Gets the textual representation of the current token | Reading strings, viewing field name content or numeric text |
+| getValueAsString() | Gets scalar value as a String, with possible coercion | When the contract allows converting certain scalars to strings |
+| getIntValue() | Gets integer value as int | When the token is confirmed numeric and within range |
+| getDecimalValue() | Gets number as BigDecimal | When decimal precision is required |
+| getBooleanValue() | Gets boolean from a boolean token | When VALUE_TRUE/FALSE is confirmed |
+| getEmbeddedObject() | Gets an embedded object | With parsers/formats supporting embedded objects |
 
-Không nên dùng getText() rồi tự parse mọi thứ nếu Jackson đã cung cấp phương thức typed accessor. Ngược lại, không nên dùng getValueAsXxx() để che giấu token sai loại khi hợp đồng cần nghiêm ngặt.
+Do not use getText() and manually parse everything when Jackson already provides typed accessors. Conversely, do not use getValueAsXxx() to mask wrong token types when a strict contract is required.
 
-## 17. Đọc giá trị theo switch trên JsonToken
+## 17. Reading Values Using a Switch on JsonToken
 
-Khi xử lý một trường có thể chứa nhiều kiểu scalar, switch trên token giúp code rõ ràng:
+When handling a field that can hold multiple scalar types, switching on the token makes the code clear:
 
 ~~~java
 Object readScalar(JsonParser parser) throws IOException {
@@ -691,13 +691,13 @@ Object readScalar(JsonParser parser) throws IOException {
 }
 ~~~
 
-Phương thức này giả định parser đang đứng ở token giá trị, không phải FIELD_NAME hoặc token bắt đầu object/array. Với JSON number, cách lấy Number hoặc BigDecimal phụ thuộc chính sách độ chính xác của ứng dụng.
+This method assumes the parser is positioned on a value token, not FIELD_NAME or an object/array start token. For JSON numbers, whether to fetch Number or BigDecimal depends on the application's precision policy.
 
-Nếu muốn hỗ trợ object và array, cần xử lý START_OBJECT và START_ARRAY bằng parser con hoặc một cơ chế tree/Databind; không thể lấy toàn bộ cấu trúc bằng getText().
+If you want to support objects and arrays, handle START_OBJECT and START_ARRAY with a child parser helper or a tree/Databind mechanism; you cannot retrieve an entire structure using getText().
 
-## 18. Đọc dữ liệu theo cấu trúc và bỏ qua field chưa biết
+## 18. Reading Data by Structure and Skipping Unknown Fields
 
-Khi đọc JSON streaming, ứng dụng có thể chọn chỉ xử lý những field cần thiết. Các field khác được bỏ qua:
+When streaming JSON, an application can choose to process only the fields it needs. Other fields are skipped:
 
 ~~~java
 while (parser.nextToken() == JsonToken.FIELD_NAME) {
@@ -724,13 +724,13 @@ while (parser.nextToken() == JsonToken.FIELD_NAME) {
 }
 ~~~
 
-skipChildren() giúp bỏ qua field chưa biết ngay cả khi giá trị của field là object hoặc array lồng nhau. Điều này hữu ích khi consumer cần tương thích với JSON có thêm trường mới.
+skipChildren() skips unknown fields even when their values are nested objects or arrays. This is useful when a consumer needs forward compatibility with JSON that adds new fields.
 
-Tuy nhiên, bỏ qua field chưa biết là quyết định về hợp đồng. Với dữ liệu cần kiểm tra nghiêm ngặt, ứng dụng có thể từ chối field lạ thay vì bỏ qua. Streaming API cho phép triển khai cả hai chính sách.
+However, skipping unknown fields is a contract decision. For data requiring strict validation, the application can reject unknown fields instead of skipping them. The Streaming API lets you implement either policy.
 
-## 19. Đọc token trong array ở root
+## 19. Reading Tokens in a Root Array
 
-JSON root không nhất thiết phải là object. Một tài liệu có thể bắt đầu trực tiếp bằng array:
+The JSON root does not have to be an object. A document can start directly with an array:
 
 ~~~json
 [
@@ -739,7 +739,7 @@ JSON root không nhất thiết phải là object. Một tài liệu có thể b
 ]
 ~~~
 
-Mẫu đọc:
+Reading pattern:
 
 ~~~java
 if (parser.nextToken() != JsonToken.START_ARRAY) {
@@ -760,11 +760,11 @@ while (parser.nextToken() != JsonToken.END_ARRAY) {
 }
 ~~~
 
-readUser(parser) cần đọc từ START_OBJECT đến END_OBJECT tương ứng. Khi trả về, parser phải đang ở END_OBJECT của user hiện tại để vòng lặp array có thể gọi nextToken() và đến phần tử kế tiếp.
+readUser(parser) must read from START_OBJECT to the matching END_OBJECT. Upon return, the parser must be standing at the current user's END_OBJECT so the array loop can call nextToken() and move to the next element.
 
-## 20. Đọc object lồng nhau bằng phương thức riêng
+## 20. Reading Nested Objects with Dedicated Methods
 
-Tách logic đọc object con thành hàm giúp quản lý vị trí parser rõ ràng:
+Extracting child-object reading logic into separate methods keeps parser positioning clear:
 
 ~~~java
 private User readUser(JsonParser parser) throws IOException {
@@ -814,13 +814,13 @@ private User readUser(JsonParser parser) throws IOException {
 }
 ~~~
 
-Hàm này chỉ đọc đúng một object. Nó không tự gọi nextToken() sau END_OBJECT trước khi trả về. Đây là hợp đồng vị trí parser quan trọng khi phối hợp các hàm đọc lồng nhau.
+This method reads only a single object. It does not call nextToken() after END_OBJECT before returning. That is an essential parser-position contract when composing nested reading functions.
 
-Trong một dự án thực tế, có thể tạo DTO immutable hoặc mutable tùy thiết kế. Điều cốt lõi ở đây là quy ước rõ ràng: hàm nhận parser tại START_OBJECT và trả về khi parser đứng tại END_OBJECT tương ứng.
+In a real project, you can create immutable or mutable DTOs depending on the design. The core point here is the explicit convention: the method receives the parser at START_OBJECT and returns when the parser is at the matching END_OBJECT.
 
-## 21. Đọc số và giữ độ chính xác
+## 21. Reading Numbers and Preserving Precision
 
-Token số có thể được lấy theo nhiều kiểu. Ví dụ JSON:
+Numeric tokens can be retrieved in multiple types. JSON example:
 
 ~~~json
 {
@@ -830,7 +830,7 @@ Token số có thể được lấy theo nhiều kiểu. Ví dụ JSON:
 }
 ~~~
 
-Có thể đọc:
+It can be read as:
 
 ~~~java
 if (valueToken == JsonToken.VALUE_NUMBER_INT) {
@@ -842,19 +842,19 @@ if (valueToken == JsonToken.VALUE_NUMBER_FLOAT) {
 }
 ~~~
 
-Nếu biết giới hạn dữ liệu, có thể chọn int hoặc long. Nếu cần giữ số nguyên rất lớn, dùng BigInteger. Với tiền hoặc decimal chính xác, dùng BigDecimal.
+If data bounds are known, you can choose int or long. If very large integers must be preserved, use BigInteger. For money or exact decimals, use BigDecimal.
 
-getText() có thể trả dạng văn bản số ban đầu, nhưng tự parse chuỗi sẽ khiến ứng dụng phải tự xử lý định dạng, overflow và lỗi số. Typed accessor của parser làm rõ kiểu đích và báo lỗi chuyển đổi phù hợp.
+getText() can return the original numeric text, but parsing strings manually forces the application to handle formatting, overflow, and numeric errors itself. The parser's typed accessors make the target type explicit and report appropriate conversion errors.
 
-## 22. Đọc giá trị null, field thiếu và field lặp
+## 22. Reading Null Values, Missing Fields, and Duplicate Fields
 
-Streaming parser cho phép phân biệt:
+A streaming parser lets you distinguish:
 
-- Field không xuất hiện: vòng lặp không gặp FIELD_NAME tương ứng.
-- Field có giá trị null: parser phát VALUE_NULL.
-- Field có giá trị rỗng: parser phát VALUE_STRING với nội dung chuỗi rỗng, hoặc START_ARRAY/END_ARRAY cho mảng rỗng.
+- Field absent: the loop never encounters the corresponding FIELD_NAME.
+- Field with null value: the parser emits VALUE_NULL.
+- Field with empty value: the parser emits VALUE_STRING with empty string content, or START_ARRAY/END_ARRAY for an empty array.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -864,9 +864,9 @@ Ví dụ:
 }
 ~~~
 
-name là null; tags là array rỗng; note là chuỗi rỗng. Chúng không tương đương nhau.
+name is null; tags is an empty array; note is an empty string. They are not equivalent.
 
-JSON cũng có thể chứa tên field lặp:
+JSON can also contain duplicate field names:
 
 ~~~json
 {
@@ -875,7 +875,7 @@ JSON cũng có thể chứa tên field lặp:
 }
 ~~~
 
-Parser streaming có thể phát ra cả hai lần xuất hiện theo thứ tự trong input. Ứng dụng cần quyết định chính sách: từ chối tên lặp, dùng giá trị đầu, dùng giá trị cuối hoặc xử lý từng lần xuất hiện. Nếu hợp đồng yêu cầu tên field duy nhất, cần kiểm tra bằng Set tên đã gặp.
+A streaming parser can emit both occurrences in input order. The application must decide the policy: reject duplicate names, use the first value, use the last value, or process each occurrence. If the contract requires unique field names, track seen names with a Set.
 
 ~~~java
 Set<String> seen = new HashSet<>();
@@ -889,15 +889,15 @@ while (parser.nextToken() == JsonToken.FIELD_NAME) {
     }
 
     JsonToken valueToken = parser.nextToken();
-    // Xử lý giá trị
+    // Process value
 }
 ~~~
 
-Không nên dựa vào Map trung gian để phát hiện field trùng vì Map thường chỉ giữ một value cho mỗi key và có thể làm mất thông tin lần xuất hiện trước.
+Do not rely on an intermediate Map to detect duplicate fields because a Map typically retains only one value per key and can lose information about earlier occurrences.
 
-## 23. Đọc token mà không giữ toàn bộ nội dung trong bộ nhớ
+## 23. Reading Tokens Without Holding Entire Contents in Memory
 
-Lợi ích chính của streaming là ứng dụng có thể xử lý dữ liệu khi parser đi qua từng token. Với array lớn, không cần tạo một List chứa toàn bộ phần tử:
+The main benefit of streaming is that the application can process data as the parser passes each token. For a large array, there is no need to create a List holding all elements:
 
 ~~~java
 try (JsonParser parser = factory.createParser(inputStream)) {
@@ -916,36 +916,36 @@ try (JsonParser parser = factory.createParser(inputStream)) {
 }
 ~~~
 
-Ở đây, từng User được tạo, xử lý rồi có thể giải phóng trước khi parser đọc phần tử tiếp theo. Bộ nhớ cần thiết phụ thuộc vào phần tử đang xử lý và trạng thái nghiệp vụ, thay vì toàn bộ array.
+Here, each User is created, processed, and can be reclaimed before the parser reads the next element. Required memory depends on the element currently being processed and business state, rather than the entire array.
 
-Nếu process(user) lưu tất cả phần tử vào một collection, lợi ích tiết kiệm bộ nhớ sẽ giảm. Streaming hiệu quả nhất khi có thể xử lý tuần tự, ghi ra đích hoặc tổng hợp kết quả tăng dần.
+If process(user) stores all elements in a collection, the memory savings diminish. Streaming is most effective when processing sequentially, writing to a sink, or aggregating results incrementally.
 
-## 24. Vị trí parser sau mỗi thao tác
+## 24. Parser Position After Each Operation
 
-Lỗi phổ biến trong streaming là không biết parser đang đứng ở token nào sau khi gọi một phương thức đọc.
+A common streaming bug is not knowing which token the parser is positioned on after calling a read method.
 
-| Thao tác | Vị trí parser sau thao tác |
+| Operation | Parser Position After Operation |
 |---|---|
-| nextToken() | Token kế tiếp |
-| currentToken() | Không di chuyển, chỉ trả token hiện tại |
-| currentName() | Không di chuyển, trả tên field trong ngữ cảnh hiện tại |
-| getText() | Không di chuyển, lấy nội dung token hiện tại |
-| getIntValue()/getDecimalValue() | Không di chuyển, chuyển giá trị token hiện tại |
-| skipChildren() khi ở START_OBJECT/START_ARRAY | Đứng tại END_OBJECT/END_ARRAY tương ứng |
-| nextFieldName() | Di chuyển đến token kế tiếp; trả tên nếu token đó là FIELD_NAME |
-| nextTextValue() | Di chuyển đến token kế tiếp; trả text nếu token đó là VALUE_STRING |
+| nextToken() | Next token |
+| currentToken() | Does not move; returns current token |
+| currentName() | Does not move; returns field name in current context |
+| getText() | Does not move; gets current token content |
+| getIntValue()/getDecimalValue() | Does not move; converts current token value |
+| skipChildren() when at START_OBJECT/START_ARRAY | Positioned at matching END_OBJECT/END_ARRAY |
+| nextFieldName() | Moves to next token; returns name if that token is FIELD_NAME |
+| nextTextValue() | Moves to next token; returns text if that token is VALUE_STRING |
 
-Khi viết helper method, hãy ghi rõ điều kiện đầu vào và vị trí đầu ra. Ví dụ, readAddress nhận parser đang ở START_OBJECT và trả về khi parser ở END_OBJECT. Nhờ đó, caller biết chính xác khi nào cần gọi nextToken() tiếp theo.
+When writing helper methods, document the entry condition and exit position clearly. For example, readAddress receives the parser at START_OBJECT and returns when the parser is at END_OBJECT. That way, the caller knows exactly when to call nextToken() next.
 
-## 25. Đọc văn bản lớn bằng getTextCharacters()
+## 25. Reading Large Text with getTextCharacters()
 
-Với một giá trị string rất lớn, getText() tạo hoặc trả về một String hoàn chỉnh. Nếu cần xử lý trực tiếp dữ liệu ký tự để giảm cấp phát, JsonParser cung cấp:
+For a very large string value, getText() creates or returns a complete String. If you need to process character data directly to reduce allocations, JsonParser provides:
 
-- getTextCharacters(): mảng ký tự chứa nội dung token hiện tại.
-- getTextOffset(): vị trí bắt đầu của nội dung trong mảng.
-- getTextLength(): độ dài nội dung hợp lệ.
+- getTextCharacters(): the character array containing the current token's content.
+- getTextOffset(): the starting offset of the content within the array.
+- getTextLength(): the length of valid content.
 
-Ví dụ:
+Example:
 
 ~~~java
 if (parser.currentToken() == JsonToken.VALUE_STRING) {
@@ -957,15 +957,15 @@ if (parser.currentToken() == JsonToken.VALUE_STRING) {
 }
 ~~~
 
-Không giả định nội dung luôn bắt đầu ở chỉ số 0 hoặc chiếm toàn bộ mảng. Chỉ đoạn từ offset với length mới thuộc token hiện tại.
+Do not assume the content always starts at index 0 or occupies the entire array. Only the slice starting at offset with length belongs to the current token.
 
-Mảng ký tự có thể được parser tái sử dụng khi tiến sang token tiếp theo. Không giữ tham chiếu đến buffer để dùng lâu dài sau khi parser di chuyển. Nếu cần lưu dữ liệu, hãy sao chép phần ký tự cần thiết hoặc xử lý ngay trong lúc buffer còn hợp lệ.
+The character array may be reused by the parser when advancing to the next token. Do not retain a reference to the buffer for long-term use after the parser moves. If you need to keep the data, copy the necessary characters or process them immediately while the buffer is still valid.
 
-Tối ưu này chỉ đáng dùng khi profiling cho thấy chuỗi lớn hoặc cấp phát String là điểm nghẽn. Với phần lớn trường dữ liệu thông thường, getText() dễ đọc và đủ hiệu quả.
+This optimization is worth using only when profiling shows large strings or String allocations are a bottleneck. For most regular data fields, getText() is readable and sufficiently efficient.
 
-## 26. Đọc tên field và giá trị với JsonLocation
+## 26. Reading Field Names and Values with JsonLocation
 
-Khi JSON sai cấu trúc hoặc có giá trị không hợp lệ, vị trí token giúp chẩn đoán lỗi:
+When JSON is structurally invalid or contains an invalid value, token locations help diagnose the error:
 
 ~~~java
 JsonLocation tokenLocation = parser.getTokenLocation();
@@ -975,9 +975,9 @@ System.out.println(tokenLocation.getLineNr());
 System.out.println(tokenLocation.getColumnNr());
 ~~~
 
-getTokenLocation() cho vị trí bắt đầu token hiện tại; getCurrentLocation() cho vị trí parser hiện tại trong input. Tùy nguồn đầu vào, JsonLocation có thể cung cấp byte offset hoặc character offset cùng thông tin dòng/cột.
+getTokenLocation() provides the start position of the current token; getCurrentLocation() provides the parser's current position in the input. Depending on the input source, JsonLocation can supply a byte offset or character offset along with line/column info.
 
-Ví dụ khi trường age không phải số:
+Example when the age field is not a number:
 
 ~~~java
 if (valueToken != JsonToken.VALUE_NUMBER_INT) {
@@ -991,13 +991,13 @@ if (valueToken != JsonToken.VALUE_NUMBER_INT) {
 }
 ~~~
 
-Thông tin vị trí hữu ích khi đọc file lớn hoặc nhận payload phức tạp. Với lỗi cú pháp JSON, Jackson thường ném JsonParseException có thông tin vị trí và parsing context.
+Location information is useful when reading large files or receiving complex payloads. For JSON syntax errors, Jackson typically throws JsonParseException containing location and parsing context.
 
-## 27. Kết hợp streaming parser với Databind
+## 27. Combining the Streaming Parser with Databind
 
-Không phải lúc nào cũng cần tự ánh xạ từng field. Có thể dùng JsonParser để tìm đúng vị trí hoặc xử lý cấu trúc lớn, sau đó giao một object con cho ObjectMapper đọc thành DTO.
+You do not always need to map every field manually. You can use JsonParser to find the right position or handle a large outer structure, then hand a child object to ObjectMapper to read into a DTO.
 
-Ví dụ:
+Example:
 
 ~~~java
 try (JsonParser parser = mapper.getFactory().createParser(json)) {
@@ -1020,22 +1020,22 @@ try (JsonParser parser = mapper.getFactory().createParser(json)) {
 }
 ~~~
 
-ObjectMapper đọc object hiện tại thành User và tiêu thụ nội dung object đó. Sau khi đọc xong, parser đứng ở token kết thúc object payload; vòng lặp bên ngoài tiếp tục từ token kế tiếp. Cần giữ nhất quán quy ước vị trí parser để không bỏ qua field sau payload.
+ObjectMapper reads the current object into a User and consumes that object's content. After reading completes, the parser stands at the closing token of the payload object; the outer loop continues from the next token. Maintain consistent parser-position conventions so fields after payload are not skipped.
 
-Cách kết hợp này phù hợp khi root chứa nhiều phần dữ liệu nhưng chỉ một số nhánh cần DTO. Parser streaming điều khiển luồng lớn; Databind xử lý chi tiết object con.
+This combination works well when the root contains multiple sections of data but only certain branches need DTOs. The streaming parser controls the high-level flow; Databind handles child object details.
 
-## 28. Kiểm tra token trước khi đọc giá trị
+## 28. Checking the Token Before Reading Values
 
-Một số phương thức tiện ích giúp xác định cấu trúc:
+Several utility methods help identify structure:
 
-- isExpectedStartObjectToken(): kiểm tra token hiện tại là START_OBJECT.
-- isExpectedStartArrayToken(): kiểm tra token hiện tại là START_ARRAY.
-- currentToken().isScalarValue(): kiểm tra token hiện tại là scalar.
-- currentToken().isNumeric(): kiểm tra token số.
-- currentToken().isStructStart(): kiểm tra token mở cấu trúc.
-- currentToken().isStructEnd(): kiểm tra token đóng cấu trúc.
+- isExpectedStartObjectToken(): checks whether the current token is START_OBJECT.
+- isExpectedStartArrayToken(): checks whether the current token is START_ARRAY.
+- currentToken().isScalarValue(): checks whether the current token is a scalar.
+- currentToken().isNumeric(): checks whether the token is numeric.
+- currentToken().isStructStart(): checks whether the token starts a structure.
+- currentToken().isStructEnd(): checks whether the token ends a structure.
 
-Ví dụ:
+Example:
 
 ~~~java
 JsonToken token = parser.currentToken();
@@ -1043,17 +1043,17 @@ JsonToken token = parser.currentToken();
 if (token != null && token.isScalarValue()) {
     String scalarText = parser.getText();
 } else if (token == JsonToken.START_OBJECT) {
-    // Đọc object con
+    // Read child object
 } else if (token == JsonToken.START_ARRAY) {
-    // Đọc array con
+    // Read child array
 }
 ~~~
 
-Các predicate trên giúp code tổng quát hơn, nhưng khi hợp đồng yêu cầu kiểu cụ thể như Integer hoặc Boolean, nên so sánh trực tiếp với VALUE_NUMBER_INT hoặc VALUE_TRUE/VALUE_FALSE.
+These predicates make code more general, but when the contract requires a specific type such as Integer or Boolean, compare directly against VALUE_NUMBER_INT or VALUE_TRUE/VALUE_FALSE.
 
-## 29. Đọc một tài liệu JSON hoàn chỉnh và kiểm tra phần dư
+## 29. Reading a Complete JSON Document and Checking Trailing Content
 
-Một JSON document chuẩn thường có một giá trị root. Sau khi xử lý xong root, có thể gọi nextToken() thêm một lần để xác nhận không còn token dư:
+A standard JSON document typically has a single root value. After finishing the root, you can call nextToken() one more time to confirm no trailing tokens remain:
 
 ~~~java
 try (JsonParser parser = factory.createParser(json)) {
@@ -1062,7 +1062,7 @@ try (JsonParser parser = factory.createParser(json)) {
         throw new IllegalArgumentException("Empty JSON input");
     }
 
-    // Đọc giá trị root theo loại token.
+    // Read the root value according to its token type.
     readRoot(parser, rootToken);
 
     if (parser.nextToken() != null) {
@@ -1071,26 +1071,26 @@ try (JsonParser parser = factory.createParser(json)) {
 }
 ~~~
 
-Điều này hữu ích khi ứng dụng tự viết vòng lặp streaming và muốn từ chối dữ liệu có thêm một giá trị JSON khác sau root. Nếu parser được dùng để đọc chuỗi nhiều JSON value liên tiếp theo một giao thức riêng, quy tắc sẽ khác và caller cần quản lý từng root.
+This is useful when an application writes its own streaming loop and wants to reject input containing an extra JSON value after the root. If the parser is used to read a sequence of consecutive JSON values under a custom protocol, the rules differ and the caller must manage each root.
 
-## 30. Những lỗi thường gặp khi đọc tên và giá trị
+## 30. Common Mistakes When Reading Names and Values
 
-| Lỗi | Nguyên nhân | Cách xử lý |
+| Mistake | Cause | How to Fix |
 |---|---|---|
-| Mất tên trường | Chỉ gọi nextToken() đến value rồi không lưu FIELD_NAME | Lưu currentName() trước khi tiến đến value |
-| Bỏ qua giá trị | Gọi nextToken() thêm lần nữa sau khi đã đến value | Theo dõi token hiện tại và chỉ tiến khi đã xử lý xong |
-| Gọi getIntValue() trên chuỗi | Không kiểm tra JsonToken | Xác nhận VALUE_NUMBER_INT trước |
-| Nhầm null với false hoặc 0 | Dùng API coercion có giá trị mặc định | Kiểm tra VALUE_NULL riêng |
-| Dừng nhầm object cha | Không quản lý END_OBJECT lồng nhau | Tách helper và xác định rõ token bắt đầu/kết thúc |
-| Bỏ qua field kế tiếp | skipChildren() đã đưa parser đến END của nhánh con | Lần nextToken() tiếp theo mới đến field kế tiếp |
-| Mất field lạ | Bỏ qua mọi token không nhận diện nhưng không thống nhất hợp đồng | Chọn rõ chính sách ignore hoặc reject |
-| Sai kiểu số hoặc overflow | Dùng accessor có phạm vi quá nhỏ | Chọn long, BigInteger hoặc BigDecimal phù hợp |
-| Ép scalar ngoài ý muốn | Dùng getValueAsXxx() mà không kiểm tra token | Dùng typed accessor sau khi xác nhận token |
-| Dùng buffer ký tự sau khi parser tiến | Parser tái sử dụng buffer | Xử lý ngay hoặc sao chép dữ liệu |
+| Losing field name | Calling nextToken() to reach value without saving FIELD_NAME | Save currentName() before advancing to value |
+| Skipping value | Calling nextToken() again after already reaching value | Track current token and advance only when done processing |
+| Calling getIntValue() on a string | Not inspecting JsonToken | Confirm VALUE_NUMBER_INT first |
+| Confusing null with false or 0 | Using coercion APIs with default values | Check VALUE_NULL separately |
+| Stopping parent object prematurely | Not managing nested END_OBJECT | Extract helpers and define clear start/end tokens |
+| Skipping next field | skipChildren() already moved parser to child END | The next nextToken() reaches the following field |
+| Losing unknown fields | Skipping unrecognized tokens without agreeing on contract | Choose an explicit ignore or reject policy |
+| Wrong numeric type or overflow | Using an accessor with too small a range | Choose long, BigInteger, or BigDecimal appropriately |
+| Unintended scalar coercion | Using getValueAsXxx() without checking token | Use typed accessors after confirming token |
+| Using character buffer after parser moves | Parser reuses buffer | Process immediately or copy the data |
 
-## 31. Ví dụ tổng hợp đọc tên trường và giá trị theo token
+## 31. Comprehensive Example: Reading Field Names and Values by Token
 
-Ví dụ sau đọc một đơn hàng có scalar, object lồng nhau và array. Nó chỉ giữ các trường cần thiết và bỏ qua field chưa biết:
+The following example reads an order containing scalars, a nested object, and an array. It keeps only the required fields and skips unknown fields:
 
 ~~~java
 import com.fasterxml.jackson.core.JsonFactory;
@@ -1203,7 +1203,7 @@ public class OrderStreamReader {
             if (token == JsonToken.START_OBJECT) {
                 items.add(readItem(parser));
             } else if (token == JsonToken.VALUE_NULL) {
-                // Chính sách ví dụ: bỏ qua phần tử null.
+                // Example policy: skip null elements.
             } else {
                 throw new IllegalArgumentException("Item must be an object");
             }
@@ -1273,7 +1273,7 @@ public class OrderStreamReader {
 }
 ~~~
 
-JSON đầu vào minh họa:
+Illustrative JSON input:
 
 ~~~json
 {
@@ -1300,41 +1300,41 @@ JSON đầu vào minh họa:
 }
 ~~~
 
-Ví dụ thể hiện các điểm chính:
+The example demonstrates the key points:
 
-1. FIELD_NAME được đọc riêng trước value token.
-2. Scalar được lấy bằng accessor phù hợp với loại token.
-3. Object customer được đọc trong một phương thức riêng.
-4. Array items được duyệt từng phần tử.
-5. Mỗi item object được đọc đến END_OBJECT tương ứng.
-6. Field trace chưa cần dùng được bỏ qua bằng skipChildren().
-7. Giá trị price dùng BigDecimal để giữ độ chính xác thập phân.
-8. Parser được đóng bằng try-with-resources.
+1. FIELD_NAME is read separately before the value token.
+2. Scalars are retrieved using accessors suited to the token type.
+3. The customer object is read in a dedicated method.
+4. The items array is iterated element by element.
+5. Each item object is read up to its matching END_OBJECT.
+6. The unneeded trace field is skipped with skipChildren().
+7. The price value uses BigDecimal to preserve decimal precision.
+8. The parser is closed with try-with-resources.
 
-## 32. Khi nào nên dùng streaming token thay vì DTO hoặc JsonNode?
+## 32. When to Use Streaming Tokens Instead of DTO or JsonNode?
 
-| Cách đọc | Phù hợp khi | Đặc điểm |
+| Reading Approach | Best Suited When | Characteristics |
 |---|---|---|
-| ObjectMapper sang DTO | Cấu trúc ổn định và cần object Java đầy đủ | Ít code thủ công, dễ dùng trong nghiệp vụ |
-| JsonNode tree model | Cần kiểm tra hoặc sửa cấu trúc linh hoạt | Giữ toàn bộ cây trong bộ nhớ |
-| JsonParser streaming | Dữ liệu lớn hoặc chỉ cần một phần thông tin | Xử lý từng token, kiểm soát chính xác luồng |
+| ObjectMapper into DTO | Structure is stable and full Java objects are needed | Minimal manual code, easy to use in business logic |
+| JsonNode tree model | Need flexible structural inspection or modification | Keeps the entire tree in memory |
+| JsonParser streaming | Data is large or only partial info is needed | Processes token by token, exact flow control |
 
-Streaming đòi hỏi quản lý vị trí parser và loại token cẩn thận hơn. Đổi lại, ứng dụng có thể bỏ qua nhánh không cần thiết, xử lý array lớn tuần tự và tránh tạo toàn bộ cây JSON.
+Streaming requires more careful management of parser position and token types. In return, the application can skip unneeded branches, process large arrays sequentially, and avoid building an entire JSON tree.
 
-Nếu chỉ cần ánh xạ một request API thông thường thành DTO, Databind thường ngắn gọn hơn. Nếu cần đọc log lớn, file JSON nhiều bản ghi hoặc payload có nhiều nhánh không cần thiết, streaming có thể phù hợp hơn.
+If you just need to map a typical API request into a DTO, Databind is usually much shorter. If you need to read large logs, multi-record JSON files, or payloads with many unnecessary branches, streaming may be a better fit.
 
-## 33. Nguyên tắc thực hành
+## 33. Practical Principles
 
-- Luôn phân biệt FIELD_NAME với token giá trị của field.
-- Lưu tên trường trước khi gọi nextToken() để đọc value.
-- Kiểm tra JsonToken trước khi gọi getIntValue(), getText() hoặc getBooleanValue() nếu hợp đồng yêu cầu kiểu nghiêm ngặt.
-- Dùng BigDecimal cho số thập phân cần độ chính xác.
-- Phân biệt VALUE_NULL, chuỗi rỗng và trường bị thiếu.
-- Với object/array lồng nhau, quản lý đúng START và END token tương ứng.
-- Dùng skipChildren() để bỏ qua nhánh không cần xử lý.
-- Chỉ dùng các phương thức coercion như getValueAsString() khi muốn chấp nhận chuyển đổi scalar.
-- Xác định rõ vị trí parser trước và sau mỗi helper method.
-- Dùng getTextCharacters() chỉ khi cần tối ưu và xử lý buffer trước khi parser tiến tiếp.
-- Kiểm tra token dư sau root nếu giao thức yêu cầu đúng một JSON document.
+- Always distinguish FIELD_NAME from the field's value token.
+- Save the field name before calling nextToken() to read the value.
+- Check JsonToken before calling getIntValue(), getText(), or getBooleanValue() when the contract requires strict types.
+- Use BigDecimal for decimals requiring precision.
+- Distinguish VALUE_NULL, empty strings, and missing fields.
+- For nested objects/arrays, manage matching START and END tokens properly.
+- Use skipChildren() to skip branches that do not need processing.
+- Use coercion methods like getValueAsString() only when scalar conversion is intentionally accepted.
+- Clearly define the parser's position before and after every helper method.
+- Use getTextCharacters() only when optimization is needed, and process the buffer before the parser advances.
+- Check for trailing tokens after the root if the protocol requires exactly one JSON document.
 
-Đọc tên trường và giá trị theo loại token là nền tảng của Jackson streaming. Khi hiểu thứ tự FIELD_NAME rồi đến token giá trị, ứng dụng có thể đọc scalar chính xác, đi sâu vào object và array, bỏ qua phần dữ liệu không cần thiết và xử lý JSON lớn mà không phải nạp toàn bộ cấu trúc vào bộ nhớ.
+Reading field names and values by token type is the foundation of Jackson streaming. Once you understand the sequence of FIELD_NAME followed by a value token, your application can read scalars accurately, descend into objects and arrays, skip unnecessary data, and process large JSON without loading the entire structure into memory.

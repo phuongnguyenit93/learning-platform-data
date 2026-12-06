@@ -1,114 +1,114 @@
-# Phối hợp migration, phê duyệt production và đường quay lui
+# Coordinating Migrations, Production Approvals, and Rollback Paths
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học thuộc chương **Tích hợp CI/CD** của **DEVOPS_BACKSTAGE**, bạn có thể:
+After completing this lesson in the **CI/CD Integration** chapter of **DEVOPS_BACKSTAGE**, you will be able to:
 
-1. Thiết kế release flow kết hợp database/schema migration, triển khai ứng dụng và kiểm tra sau deploy.
-2. Phân biệt migration tương thích ngược với migration phá vỡ tương thích, đồng thời áp dụng chiến lược expand-contract.
-3. Lập thứ tự thực thi migration cho nhiều service có quan hệ phụ thuộc.
-4. Thiết lập production approval gate với reviewer, owner, change record và bằng chứng kiểm thử.
-5. Tích hợp Backstage Software Catalog, Scaffolder và TechDocs để hiển thị trạng thái release và liên kết quy trình vận hành.
-6. Phân biệt vai trò của Backstage với CI/CD platform, migration tool và deployment controller.
-7. Triển khai canary, blue-green hoặc progressive delivery với health checks và điều kiện dừng rõ ràng.
-8. Xây dựng rollback plan cho application, traffic, feature flag và database.
-9. Nhận biết khi nào rollback database không an toàn và cần roll-forward.
-10. Kiểm thử pipeline, approval, migration và recovery trong staging trước khi dùng production.
+1. Design a release flow combining database/schema migrations, application deployments, and post-deploy checks.
+2. Distinguish backward-compatible migrations from breaking migrations, and apply the expand-contract strategy.
+3. Sequence migration execution across multiple interdependent services.
+4. Establish production approval gates with reviewers, owners, change records, and test evidence.
+5. Integrate Backstage Software Catalog, Scaffolder, and TechDocs to surface release status and link operational procedures.
+6. Distinguish the role of Backstage from CI/CD platforms, migration tools, and deployment controllers.
+7. Execute canary, blue-green, or progressive delivery with health checks and clear halt conditions.
+8. Build rollback plans covering application, traffic, feature flags, and databases.
+9. Recognize when database rollback is unsafe and rolling forward is required.
+10. Test pipelines, approvals, migrations, and recovery in staging before production use.
 
-## 1. Vì sao phải phối hợp migration, production approval và rollback?
+## 1. Why Coordinate Migrations, Production Approvals, and Rollbacks?
 
-Một lần phát hành thường thay đổi nhiều thành phần cùng lúc: application code, database schema, dữ liệu, API contract, cấu hình, feature flag và hạ tầng. Nếu các bước chạy sai thứ tự, service có thể ngừng hoạt động dù từng job riêng lẻ đều thành công.
+A single release often changes multiple components simultaneously: application code, database schemas, data, API contracts, configuration, feature flags, and infrastructure. If steps execute out of order, a service can suffer an outage even when every individual job succeeds.
 
-Ví dụ, phiên bản mới của payments-api yêu cầu cột payment_status trong database. Nếu pipeline triển khai application trước khi cột được tạo, request mới có thể lỗi. Nếu pipeline xóa cột status ngay trong cùng release, phiên bản application cũ có thể không còn hoạt động và việc rollback code trở nên nguy hiểm.
+For example, a new version of `payments-api` requires a `payment_status` column in the database. If the pipeline deploys the application before creating the column, new requests will fail. If the pipeline drops the old `status` column in the same release, the previous application version can no longer run and rolling back code becomes dangerous.
 
-Một release an toàn cần trả lời:
+A safe release must answer:
 
-- **Migration:** thay đổi schema hoặc dữ liệu nào cần chạy trước, trong hoặc sau khi deploy?
-- **Approval:** ai chịu trách nhiệm chấp thuận thay đổi production và dựa trên bằng chứng nào?
-- **Deployment:** phát hành cho bao nhiêu instance hoặc phần trăm traffic trước khi mở rộng?
-- **Rollback:** khi health check thất bại, có thể quay về phiên bản trước bằng cách nào?
-- **Data safety:** migration đã thay đổi dữ liệu theo cách không thể đảo ngược chưa?
-- **Coordination:** các service phụ thuộc có tương thích với phiên bản mới trong suốt quá trình rollout không?
+- **Migration:** which schema or data changes must run before, during, or after deployment?
+- **Approval:** who is accountable for approving production changes and based on what evidence?
+- **Deployment:** how many instances or what percentage of traffic receives the release before expanding?
+- **Rollback:** when health checks fail, how can we revert to the prior version?
+- **Data safety:** did the migration modify data in a non-reversible way?
+- **Coordination:** will dependent services remain compatible with the new version throughout the rollout?
 
-Với DEVOPS_BACKSTAGE, developer cần nhìn thấy service owner, release run, migration status, approval, deployment state và runbook từ một điểm truy cập thống nhất.
+With DEVOPS_BACKSTAGE, developers need visibility into service owners, release runs, migration status, approvals, deployment states, and runbooks from one unified entry point.
 
-## 2. Vai trò của Backstage trong release workflow
+## 2. Role of Backstage in the Release Workflow
 
-Backstage là developer portal. Software Catalog mô tả Component, owner, dependency và link tới công cụ vận hành. Scaffolder có thể khởi tạo quy trình hoặc yêu cầu pipeline thực hiện một công việc. Plugin CI/CD và deployment tích hợp giúp người dùng theo dõi build, release, deployment và các hệ thống liên quan.
+Backstage is a developer portal. The Software Catalog describes Components, owners, dependencies, and links to operational tools. Scaffolder can initiate workflows or request pipelines to perform tasks. Integrated CI/CD and deployment plugins let users track builds, releases, deployments, and related systems.
 
-Backstage không phải migration engine hoặc production deployment controller. Hệ thống chuyên trách vẫn thực thi lệnh migration, kiểm tra approval, chuyển traffic và rollback.
+Backstage is not a migration engine or a production deployment controller. Dedicated specialized systems still execute migration commands, enforce approvals, shift traffic, and perform rollbacks.
 
-| Thành phần | Trách nhiệm chính |
+| Component | Primary Responsibility |
 | --- | --- |
-| Backstage Software Catalog | Lưu ownership, dependency, metadata và link vận hành |
-| Backstage Scaffolder | Tạo repository, mở change request hoặc yêu cầu CI/CD workflow |
-| CI/CD platform | Chạy build, test, migration job, approval gate và release workflow |
-| Migration tool | Quản lý version schema, thứ tự migration, checksum và trạng thái migration |
-| Deployment controller | Triển khai canary/blue-green, theo dõi health và chuyển traffic |
-| Observability platform | Cung cấp metrics, logs, traces và alert cho quyết định rollout |
-| Incident/change process | Ghi nhận người phê duyệt, rủi ro, thời điểm và kết quả thay đổi |
+| Backstage Software Catalog | Stores ownership, dependencies, metadata, and operational links |
+| Backstage Scaffolder | Scaffolds repositories, opens change requests, or triggers CI/CD workflows |
+| CI/CD platform | Runs builds, tests, migration jobs, approval gates, and release workflows |
+| Migration tool | Manages schema versions, migration order, checksums, and migration state |
+| Deployment controller | Executes canary/blue-green rollouts, monitors health, and shifts traffic |
+| Observability platform | Provides metrics, logs, traces, and alerts for rollout decisions |
+| Incident/change process | Records approvers, risks, timestamps, and change outcomes |
 
-Một nguyên tắc quan trọng: Backstage hiển thị và kết nối quy trình; CI/CD platform và deployment platform thực thi policy. Không chỉ ẩn nút Deploy trên giao diện để bảo vệ production.
+A key principle: Backstage displays and connects processes; CI/CD and deployment platforms enforce policy. Never rely solely on hiding a Deploy button in the UI to protect production.
 
-### 2.1. Release flow tổng thể
+### 2.1. Overall Release Flow
 
 ~~~mermaid
 flowchart TD
     PR["Pull Request"] --> CI["Build, test, dependency checks"]
     CI --> STAGE["Deploy staging"]
-    STAGE --> VERIFY["Integration, migration và smoke tests"]
-    VERIFY --> READY{"Release evidence đạt?"}
-    READY -- "No" --> FIX["Sửa lỗi / tạo release mới"]
+    STAGE --> VERIFY["Integration, migration and smoke tests"]
+    VERIFY --> READY{"Release evidence passes?"}
+    READY -- "No" --> FIX["Fix issues / create new release"]
     READY -- "Yes" --> APPROVAL["Production approval"]
     APPROVAL --> EXPAND["Production expand migration"]
     EXPAND --> CANARY["Deploy canary / blue-green"]
-    CANARY --> HEALTH{"Metrics và health đạt?"}
+    CANARY --> HEALTH{"Metrics and health pass?"}
     HEALTH -- "No" --> STOP["Stop rollout"]
-    STOP --> ROLLBACK["Rollback app/traffic hoặc roll-forward"]
+    STOP --> ROLLBACK["Rollback app/traffic or roll-forward"]
     HEALTH -- "Yes" --> FULL["Complete rollout"]
-    FULL --> CONTRACT["Contract migration ở release sau"]
-    FULL --> CATALOG["Cập nhật release evidence trong Catalog"]
+    FULL --> CONTRACT["Contract migration in later release"]
+    FULL --> CATALOG["Update release evidence in Catalog"]
 ~~~
 
-Flow trên là mẫu tổng quát. Không phải mọi release đều cần migration hoặc manual approval. Hãy chọn các gate theo mức độ rủi ro và chính sách của tổ chức.
+The flow above is a general pattern. Not every release requires a migration or manual approval. Select gates according to risk level and organizational policy.
 
-## 3. Phân loại migration trước khi viết pipeline
+## 3. Classifying Migrations Before Writing Pipelines
 
-Migration là thay đổi có phiên bản đối với schema hoặc dữ liệu. Trước khi chọn thứ tự job, cần xác định migration thuộc loại nào.
+A migration is a versioned change to schema or data. Before deciding job ordering, identify which category the migration belongs to.
 
-| Loại migration | Ví dụ | Rủi ro chính |
+| Migration Type | Examples | Primary Risks |
 | --- | --- | --- |
-| Schema additive | Thêm nullable column, table hoặc index mới | Lock, dung lượng, index build và tương thích |
-| Schema destructive | Xóa column/table, đổi kiểu dữ liệu không tương thích | Phiên bản cũ không còn chạy được |
-| Data migration | Backfill dữ liệu, chuẩn hóa trạng thái | Thời gian chạy, dữ liệu sai hoặc cập nhật lặp |
-| Permission migration | Đổi role, grant hoặc ownership | Service mất quyền hoặc quyền bị mở rộng |
-| Infrastructure migration | Đổi database host, storage hoặc network | Downtime, consistency và cutover |
-| API/event contract migration | Đổi field hoặc message format | Producer/consumer không cùng phiên bản |
+| Schema additive | Adding nullable columns, new tables, or indexes | Locks, storage, index build duration, compatibility |
+| Schema destructive | Dropping columns/tables, incompatible type changes | Old versions can no longer run |
+| Data migration | Backfilling data, normalizing states | Runtime duration, corrupted data, duplicate updates |
+| Permission migration | Changing roles, grants, or ownership | Service loses access or permissions widen |
+| Infrastructure migration | Changing database host, storage, or network | Downtime, consistency, cutover risks |
+| API/event contract migration | Changing fields or message formats | Producers/consumers out of sync on versions |
 
-Không phải mọi thay đổi schema đều an toàn chỉ vì câu lệnh là ALTER TABLE ADD. Thêm column NOT NULL không có default, tạo index lớn hoặc đổi kiểu dữ liệu có thể khóa bảng hoặc làm migration kéo dài.
+Not every schema change is safe merely because the statement is `ALTER TABLE ADD`. Adding a `NOT NULL` column without a default, building large indexes, or altering column types can lock tables or cause prolonged migrations.
 
-### 3.1. Kiểm tra trước migration
+### 3.1. Pre-Migration Checks
 
-Trước khi chạy, cần xác định:
+Before running a migration, determine:
 
-- Database engine và phiên bản.
-- Kích thước bảng và tốc độ ghi.
-- Lock behavior của câu lệnh migration.
-- Có hỗ trợ online/concurrent index build không.
-- Migration có nằm trong transaction không.
-- Có thể chạy lại an toàn không.
-- Có cần backfill theo batch không.
-- Có thể pause/resume không.
-- Backup/restore và point-in-time recovery đã được kiểm tra chưa.
-- Application phiên bản cũ và mới có cùng chạy được trong giai đoạn chuyển tiếp không.
+- Database engine and version.
+- Table sizes and write throughput.
+- Lock behavior of the migration statement.
+- Whether online/concurrent index builds are supported.
+- Whether the migration runs inside a transaction.
+- Whether it can be re-run safely.
+- Whether batched backfills are needed.
+- Whether it can be paused/resumed.
+- Whether backup/restore and point-in-time recovery have been tested.
+- Whether old and new application versions can run concurrently during the transition.
 
-Đối với migration dài, tránh giữ transaction hoặc lock lớn trong suốt quá trình nếu database không hỗ trợ cách đó an toàn. Kiểm thử trên dữ liệu gần production và đo thời gian thực tế.
+For long-running migrations, avoid holding large transactions or locks throughout execution unless your database supports it safely. Test against production-like data and measure actual duration.
 
-## 4. Dùng expand-contract để giữ tương thích
+## 4. Using Expand-Contract to Maintain Compatibility
 
-Expand-contract là chiến lược thay đổi schema qua nhiều release để phiên bản cũ và mới cùng hoạt động trong giai đoạn chuyển tiếp.
+Expand-contract is a strategy for evolving schemas across multiple releases so old and new application versions operate concurrently during transition.
 
-Giả sử database có column status, và application muốn chuyển sang payment_status.
+Suppose the database has a `status` column and the application wants to transition to `payment_status`.
 
 ~~~mermaid
 flowchart LR
@@ -118,27 +118,27 @@ flowchart LR
     D --> E["Release 5<br/>Drop status"]
 ~~~
 
-### 4.1. Giai đoạn Expand
+### 4.1. Expand Phase
 
-Thêm cấu trúc mới mà không phá cấu trúc cũ:
+Add the new structure without breaking the old structure:
 
 ~~~sql
 ALTER TABLE payments
 ADD COLUMN payment_status VARCHAR(32);
 ~~~
 
-Ở giai đoạn này:
+During this phase:
 
-- Application cũ vẫn đọc/ghi status.
-- Application mới có thể bắt đầu ghi cả hai cột.
-- Chưa xóa hoặc đổi tên column cũ.
-- Migration cần có guard nếu pipeline có thể chạy lại.
+- Old applications continue reading/writing `status`.
+- New applications can begin writing to both columns.
+- Do not drop or rename the old column yet.
+- Migrations should be guarded if the pipeline can re-run.
 
-Đối với database lớn, kiểm tra cách thêm column có default ảnh hưởng tới table rewrite hay lock tùy engine/version.
+For large databases, check how adding columns with defaults affects table rewrites or locks depending on engine/version.
 
-### 4.2. Backfill dữ liệu
+### 4.2. Data Backfill
 
-Đồng bộ dữ liệu cũ sang column mới theo batch:
+Synchronize historical data into the new column in batches:
 
 ~~~sql
 UPDATE payments
@@ -146,81 +146,81 @@ SET payment_status = status
 WHERE payment_status IS NULL;
 ~~~
 
-Đây là ví dụ đơn giản. Với bảng lớn, không nên mặc định chạy một câu UPDATE duy nhất trong giờ cao điểm. Hãy chia batch theo primary key hoặc cursor, giới hạn tốc độ và theo dõi replication lag.
+This is a simplified example. On large tables, do not run a single massive `UPDATE` during peak traffic. Chunk batches by primary key or cursor, throttle throughput, and monitor replication lag.
 
-Backfill nên:
+Backfills should:
 
-- Có checkpoint để tiếp tục sau lỗi.
-- Có điều kiện chỉ cập nhật row chưa được chuyển.
-- Không ghi đè dữ liệu mới hơn.
-- Có metric về số row đã xử lý và còn lại.
-- Có thể chạy lại mà không tạo sai lệch.
-- Có kiểm tra số lượng và tính nhất quán sau khi hoàn tất.
+- Maintain checkpoints to resume after failures.
+- Filter to update only unmigrated rows.
+- Never overwrite newer data.
+- Emit metrics on processed and remaining rows.
+- Be re-runnable without introducing drift.
+- Run row-count and consistency checks upon completion.
 
-Nếu application vẫn ghi vào status trong lúc backfill, cần dual-write hoặc một chiến lược đồng bộ khác để không bỏ lỡ update mới.
+If the application is still writing to `status` during the backfill, use dual-writes or another synchronization strategy so new updates are not missed.
 
-### 4.3. Giai đoạn Switch Read
+### 4.3. Switch Read Phase
 
-Khi backfill và validation đạt, triển khai application đọc payment_status.
+Once backfills and validation pass, deploy the application reading `payment_status`.
 
-Trong thời gian chuyển tiếp:
+During transition:
 
-- Có thể vẫn dual-write cả hai field.
-- Theo dõi lỗi đọc và dữ liệu null.
-- Dùng feature flag để bật hành vi mới theo từng nhóm.
-- Giữ khả năng quay về code cũ khi schema vẫn tương thích.
+- Continue dual-writing both fields if appropriate.
+- Monitor read errors and unexpected nulls.
+- Use feature flags to enable the new behavior incrementally by cohort.
+- Preserve the ability to revert to old code while the schema stays compatible.
 
-### 4.4. Giai đoạn Contract
+### 4.4. Contract Phase
 
-Sau khi xác nhận mọi instance và consumer đã ngừng dùng column cũ, mới xóa:
+Only after confirming all instances and consumers have stopped using the old column should you drop it:
 
 ~~~sql
 ALTER TABLE payments
 DROP COLUMN status;
 ~~~
 
-Contract thường nên là một migration riêng ở release sau. Không gộp drop column vào cùng release đầu tiên thay đổi code đọc/ghi, vì rollback application cũ sẽ không còn tương thích.
+Contract should normally be a separate migration in a later release. Never bundle dropping a column into the first release that changes read/write code, because rolling back to the prior application will break compatibility.
 
-### 4.5. Compatibility matrix
+### 4.5. Compatibility Matrix
 
-| Application | Schema cũ | Schema sau Expand | Schema sau Contract |
+| Application | Old Schema | Post-Expand Schema | Post-Contract Schema |
 | --- | --- | --- | --- |
-| Phiên bản cũ | Hoạt động | Hoạt động nếu thay đổi additive | Có thể lỗi |
-| Phiên bản chuyển tiếp | Không nên deploy trước Expand | Hoạt động | Không còn tương thích nếu vẫn cần column cũ |
-| Phiên bản mới | Không nên giả định tương thích | Hoạt động | Hoạt động nếu không còn dùng column cũ |
+| Old version | Works | Works if change is additive | May fail |
+| Transitional version | Should not deploy before Expand | Works | Incompatible if still referencing old column |
+| New version | Should not assume compatibility | Works | Works once old column is unused |
 
-Lập ma trận này trước khi tạo pipeline. Mỗi release phải ghi rõ phiên bản application nào tương thích với schema hiện tại.
+Draft this matrix before building pipelines. Every release must explicitly state which application versions are compatible with the current schema.
 
-## 5. Migration nhiều service và dependency order
+## 5. Multi-Service Migrations and Dependency Order
 
-Một hệ thống có thể gồm payments-api, billing-worker và reporting-service cùng dùng dữ liệu hoặc event contract. Khi migration ảnh hưởng nhiều consumer, cần phối hợp theo dependency graph.
+A system may have `payments-api`, `billing-worker`, and `reporting-service` sharing data or event contracts. When migrations impact multiple consumers, coordinate along the dependency graph.
 
-Ví dụ đổi event từ payment.status sang payment.state:
+Example changing an event field from `payment.status` to `payment.state`:
 
-1. Consumer được cập nhật để đọc cả field cũ và mới.
-2. Producer bắt đầu phát cả hai field.
-3. Xác minh tất cả consumer đọc field mới thành công.
-4. Producer ngừng phát field cũ.
-5. Consumer ngừng hỗ trợ field cũ.
-6. Xóa compatibility code ở một release sau.
+1. Consumers are updated to read both old and new fields.
+2. Producer begins emitting both fields.
+3. Verify all consumers read the new field successfully.
+4. Producer stops emitting the old field.
+5. Consumers drop support for the old field.
+6. Remove compatibility code in a subsequent release.
 
-Không thay đổi producer trước khi consumer có khả năng đọc format mới. Với schema database dùng chung, xác định rõ service nào sở hữu schema và migration.
+Never alter a producer before consumers can handle the new format. For shared database schemas, clearly identify which service owns the schema and migrations.
 
-### 5.1. Một migration owner
+### 5.1. Single Migration Owner
 
-Mỗi schema nên có một owner có quyền quyết định:
+Each schema should have a single owner empowered to decide:
 
-- Migration version.
-- Thứ tự chạy.
+- Migration versioning.
+- Execution order.
 - Compatibility window.
 - Backfill strategy.
-- Validation và cutover.
+- Validation and cutover.
 - Contract timing.
-- Recovery plan.
+- Recovery plans.
 
-Tránh để nhiều service tự chạy cùng một migration script trên cùng database khi không có cơ chế coordination. Dùng một migration job có quyền riêng và ghi nhận migration version trong hệ thống migration tool.
+Avoid letting multiple services independently run migration scripts against the same database without coordination. Use a dedicated migration job with scoped permissions and record versions in a migration tool.
 
-### 5.2. Migration dependency graph
+### 5.2. Migration Dependency Graph
 
 ~~~mermaid
 flowchart TD
@@ -232,25 +232,25 @@ flowchart TD
     CONTRACT --> REPORT
 ~~~
 
-Khi thay đổi schema hoặc event contract, xác định thứ tự deploy theo graph và kiểm tra cả consumer không nằm trong cùng release train.
+When changing schemas or event contracts, determine deployment order from the graph and check consumers outside the same release train as well.
 
-### 5.3. Tránh migration chạy song song
+### 5.3. Preventing Concurrent Migrations
 
-Nếu hai pipeline chạy đồng thời trên cùng database, có thể xảy ra:
+If two pipelines run simultaneously against the same database, problems arise:
 
-- Cùng cố chạy migration version kế tiếp.
-- Một job giữ lock khiến job khác chờ.
-- Backfill và application ghi đè dữ liệu nhau.
-- Release cũ chạy migration sau release mới.
-- Migration history không phản ánh đúng trạng thái.
+- Both attempt to apply the next migration version.
+- One job holds a lock causing the other to stall.
+- Backfills and applications overwrite each other's data.
+- An older release executes migrations after a newer release.
+- Migration history no longer reflects actual state.
 
-Dùng migration tool có version table và locking phù hợp với database engine. Nếu pipeline cần một distributed lock riêng, dùng lock bền vững và có timeout/lease; không dựa vào một biến trong memory của runner.
+Use a migration tool with version tables and locking appropriate to the database engine. If the pipeline requires an external distributed lock, use durable locks with timeouts/leases rather than an in-memory runner variable.
 
-## 6. Migration job trong CI/CD
+## 6. Migration Jobs in CI/CD
 
-Migration nên là một job rõ ràng, có quyền truy cập database được giới hạn và log/audit đầy đủ.
+Migrations should be explicit jobs with restricted database privileges and complete logs/audits.
 
-Ví dụ command với Flyway:
+Example commands with Flyway:
 
 ~~~bash
 export FLYWAY_URL="$DATABASE_URL"
@@ -261,76 +261,76 @@ flyway validate
 flyway migrate
 ~~~
 
-Các biến môi trường là ví dụ; trong production hãy inject chúng từ secret manager hoặc workload identity. Không echo giá trị secret hoặc bật shell tracing có thể làm lộ credential. Kiểm tra cấu hình Flyway của phiên bản đang dùng để xác nhận tên biến môi trường và precedence.
+These environment variables are illustrative; in production, inject them from a secret manager or workload identity. Never echo secret values or enable shell tracing that could leak credentials. Check Flyway's configuration documentation for your exact version to confirm variable names and precedence.
 
-### 6.1. Tách quyền migration và quyền runtime
+### 6.1. Separating Migration and Runtime Permissions
 
-Application runtime thường không cần quyền ALTER/DROP schema. Nên dùng:
+Application runtimes typically do not need `ALTER`/`DROP` schema privileges. Separate identities:
 
-- Migration identity: quyền DDL/DML cần thiết cho migration.
-- Runtime identity: quyền đọc/ghi dữ liệu mà application cần.
-- Read-only verification identity: quyền kiểm tra schema hoặc dữ liệu sau migration.
+- Migration identity: DDL/DML privileges required for migrations.
+- Runtime identity: data read/write privileges needed by the application.
+- Read-only verification identity: privileges to inspect schemas or data post-migration.
 
-Không dùng cùng một database superuser cho CI, application và developer workstation.
+Never share a single database superuser across CI, applications, and developer workstations.
 
-### 6.2. Preflight và validation
+### 6.2. Preflight and Validation
 
-Trước khi chạy migration:
+Before running a migration:
 
-- Kiểm tra database target đúng environment.
-- Kiểm tra application version và release ID.
-- Kiểm tra migration version hiện tại.
-- Kiểm tra backup/PITR và khả năng restore.
-- Kiểm tra lock/replication lag và dung lượng.
-- Kiểm tra maintenance window nếu cần.
-- Kiểm tra migration có được phê duyệt.
-- Dừng nếu target hoặc schema version không đúng kỳ vọng.
+- Confirm the target database matches the intended environment.
+- Confirm the application version and release ID.
+- Check the current migration version.
+- Confirm backups/PITR and restore readiness.
+- Check locks/replication lag and disk capacity.
+- Check maintenance windows if required.
+- Confirm the migration is approved.
+- Abort if the target or schema version disagrees with expectations.
 
-Sau migration:
+After migrating:
 
-- Xác minh migration version.
-- Kiểm tra schema và constraint.
-- Chạy smoke query.
-- Kiểm tra số row, null, duplicate và invariant nghiệp vụ.
-- Kiểm tra application compatibility.
-- Ghi kết quả và timestamp vào release evidence.
+- Verify the migration version.
+- Verify schemas and constraints.
+- Run smoke queries.
+- Check row counts, nulls, duplicates, and business invariants.
+- Verify application compatibility.
+- Record results and timestamps in release evidence.
 
-### 6.3. Migration không nên chạy trong mọi replica lúc startup
+### 6.3. Migrations Should Not Run in Every Replica at Startup
 
-Nếu mỗi application replica tự chạy migration khi khởi động, rolling deployment có thể khiến nhiều instance cùng chạy DDL. Điều này tạo race condition và khiến application readiness phụ thuộc vào migration.
+If each application replica runs migrations on boot, a rolling deployment can cause multiple instances to execute DDL concurrently. This creates race conditions and couples application readiness to migration execution.
 
-Ưu tiên một migration job riêng trong pipeline hoặc deployment workflow. Nếu framework bắt buộc migration lúc startup, cần bảo đảm có locking và hành vi concurrency được tài liệu hóa, kiểm thử.
+Prefer a dedicated migration job in the pipeline or deployment workflow. If a framework mandates startup migrations, ensure locking and concurrency behavior are documented and tested.
 
-## 7. Phê duyệt production
+## 7. Production Approvals
 
-Production approval là gate có người chịu trách nhiệm chấp thuận thay đổi trước khi pipeline thực hiện bước nhạy cảm.
+A production approval is a gate where an accountable person approves a change before the pipeline performs sensitive steps.
 
-Approval không chỉ là nút bấm. Người phê duyệt cần biết:
+Approval is not just clicking a button. Approvers need to know:
 
-- Release nào sẽ được triển khai.
-- Source commit và image digest nào sẽ chạy.
-- Migration nào sẽ được áp dụng.
-- Database/service nào bị ảnh hưởng.
-- Test và scan nào đã pass.
-- Rollback hoặc roll-forward plan là gì.
-- Ai là owner và người on-call.
-- Thời gian triển khai và cách liên lạc khi có sự cố.
+- Which release is being deployed.
+- Which source commit and image digest will run.
+- Which migrations will be applied.
+- Which databases/services are impacted.
+- Which tests and scans passed.
+- What the rollback or roll-forward plan is.
+- Who the owner and on-call responder are.
+- Deployment timing and incident communication channels.
 
-### 7.1. Tách các loại approval
+### 7.1. Separating Approval Types
 
-| Gate | Người/phạm vi phê duyệt | Bằng chứng |
+| Gate | Approver / Scope | Evidence |
 | --- | --- | --- |
-| Code review | Code owner/maintainer | PR diff, test và security checks |
+| Code review | Code owner/maintainer | PR diff, tests, and security checks |
 | Migration review | Database owner/service owner | SQL, compatibility matrix, lock analysis, restore plan |
-| Production change | Release manager/on-call/approver | Change record, release evidence và rollout plan |
-| Security approval | Security/platform team khi policy yêu cầu | Scan, SBOM, exception và risk acceptance |
-| Emergency change | Incident commander hoặc người được ủy quyền | Incident ID, mitigation và post-incident review |
+| Production change | Release manager/on-call/approver | Change record, release evidence, and rollout plan |
+| Security approval | Security/platform team when policy requires | Scans, SBOM, exceptions, and risk acceptance |
+| Emergency change | Incident commander or delegate | Incident ID, mitigation, and post-incident review |
 
-Không yêu cầu mọi release phải qua tất cả gate nếu chính sách không cần. Migration destructive, thay đổi permission, data retention hoặc ảnh hưởng nhiều service thường cần review sâu hơn.
+Not every release needs to pass every gate if policy does not require it. Destructive migrations, permission changes, data retention changes, or multi-service impacts generally require deeper review.
 
-### 7.2. GitHub Environments làm approval gate
+### 7.2. GitHub Environments as Approval Gates
 
-GitHub Actions có thể gắn job với Environment:
+GitHub Actions can bind jobs to an Environment:
 
 ~~~yaml
 jobs:
@@ -343,28 +343,28 @@ jobs:
         run: ./scripts/release-production.sh
 ~~~
 
-Required reviewers, wait timer, deployment branch restrictions và environment secrets được cấu hình trong GitHub repository/environment settings theo khả năng plan và chính sách hiện tại. Chỉ khai báo environment: production trong YAML không tự tạo reviewer policy.
+Required reviewers, wait timers, deployment branch restrictions, and environment secrets are configured in GitHub repository/environment settings subject to plan capabilities and current policies. Merely specifying `environment: production` in YAML does not create reviewer policies.
 
-Job sẽ chờ các protection rules của environment trước khi bắt đầu. Sau khi được phê duyệt, job mới có thể truy cập environment secrets được bảo vệ.
+The job pauses for environment protection rules before starting. Only after approval can the job access protected environment secrets.
 
-Không để người phê duyệt tự approve thay đổi do chính họ tạo nếu separation of duties là yêu cầu của tổ chức. Kiểm tra reviewer eligibility và quyền admin bypass.
+Do not allow approvers to self-approve their own changes if separation of duties is an organizational requirement. Audit reviewer eligibility and admin bypass permissions.
 
-### 7.3. GitLab protected environments
+### 7.3. GitLab Protected Environments
 
-Trong GitLab, protected environments và deployment approvals có thể giới hạn ai được deploy và yêu cầu approval trước production deployment. Quy tắc chính xác phụ thuộc GitLab tier/version và cấu hình project/group.
+In GitLab, protected environments and deployment approvals restrict who can deploy and require approvals before production deployments. Exact rules depend on GitLab tier/version and project/group configuration.
 
-Hãy kiểm tra:
+Check:
 
-- Environment production đã được protect chưa.
-- Allowed to deploy có đúng nhóm không.
-- Required approvals có đúng số lượng không.
-- Approver có tách biệt với người triển khai không.
-- Approval có gắn với deployment job và audit event không.
-- Emergency bypass có được ghi nhận không.
+- Is the `production` environment protected?
+- Does "Allowed to deploy" match the right group?
+- Are required approval counts accurate?
+- Are approvers separated from deployers?
+- Are approvals tied to deployment jobs and audit events?
+- Are emergency bypasses logged?
 
-### 7.4. Approval evidence
+### 7.4. Approval Evidence
 
-Một approval record nên lưu:
+An approval record should store:
 
 ~~~yaml
 release:
@@ -385,13 +385,13 @@ release:
     rollbackRunbook: https://backstage.example.internal/docs/default/component/payments-api/rollback
 ~~~
 
-Đây là cấu trúc metadata minh họa. Không lưu secret hoặc token trong approval record. Giữ evidence bất biến hoặc có audit history để truy vết quyết định.
+This is an illustrative metadata structure. Never store secrets or tokens in approval records. Keep evidence immutable or audit-logged to trace decisions.
 
-## 8. Tích hợp approval và release status với Backstage
+## 8. Integrating Approvals and Release Status with Backstage
 
-### 8.1. Software Catalog làm điểm vào vận hành
+### 8.1. Software Catalog as the Operational Entry Point
 
-Component entity nên có owner và link tới pipeline, dashboard, migration guide và runbook:
+Component entities should declare owners and links to pipelines, dashboards, migration guides, and runbooks:
 
 ~~~yaml
 apiVersion: backstage.io/v1alpha1
@@ -417,209 +417,209 @@ spec:
     - resource:default/payments-db
 ~~~
 
-Catalog link giúp người dùng truy cập evidence. Không hardcode trạng thái production approved trong entity descriptor vì trạng thái đó sẽ stale sau lần deploy tiếp theo.
+Catalog links help users reach evidence. Never hardcode a "production approved" status inside entity descriptors because that state becomes stale on the next deployment.
 
-### 8.2. Hiển thị release evidence
+### 8.2. Displaying Release Evidence
 
-Một entity page có thể hiển thị:
+An entity page can display:
 
-- Current deployed version và image digest.
-- Release run gần nhất.
-- Migration version hiện tại.
+- Currently deployed version and image digest.
+- Latest release run.
+- Current migration version.
 - Production approval status.
-- Canary percentage và health status.
+- Canary percentage and health status.
 - Last successful deployment.
-- Link tới rollback runbook.
-- Open incidents và pending change.
+- Link to the rollback runbook.
+- Open incidents and pending changes.
 
-Mỗi trạng thái cần có timestamp và source. Nếu CI/CD API không phản hồi, hiển thị trạng thái unknown/stale thay vì tiếp tục hiển thị pass cũ như trạng thái hiện tại.
+Every status needs a timestamp and source. If the CI/CD API is unresponsive, display `unknown`/`stale` rather than continuing to show an old `pass` as current status.
 
-### 8.3. Dùng Scaffolder để yêu cầu release
+### 8.3. Using Scaffolder to Request Releases
 
-Scaffolder có thể:
+Scaffolder can:
 
-- Tạo release request hoặc Pull Request.
-- Kiểm tra metadata/owner trước khi yêu cầu deploy.
-- Gọi workflow dispatch hoặc release API đã được allowlist.
-- Trả link tới pipeline run.
-- Ghi release metadata vào Catalog hoặc hệ thống release record qua integration có kiểm soát.
+- Create release requests or Pull Requests.
+- Validate metadata/owners before requesting deployment.
+- Invoke allowlisted workflow dispatches or release APIs.
+- Return links to pipeline runs.
+- Record release metadata in the Catalog or a release record system via controlled integrations.
 
-Scaffolder không nên giữ database admin credential rồi tự chạy migration production trực tiếp. Hãy để CI/CD identity và approval policy kiểm soát lệnh production.
+Scaffolder should not hold database admin credentials to execute production migrations directly. Let CI/CD identities and approval policies govern production commands.
 
-### 8.4. Quyền truy cập và audit
+### 8.4. Access Control and Auditing
 
-- Chỉ nhóm được phép mới thấy hoặc kích hoạt production release action.
-- Backend kiểm tra permission; không chỉ ẩn nút trên frontend.
-- Service token chỉ có quyền dispatch workflow cần thiết.
-- Workflow tự kiểm tra branch, artifact digest và environment protection.
-- Mọi trigger, approval, cancel và rollback cần có audit record.
-- Không truyền secret qua template input hoặc task output.
+- Only authorized groups may view or trigger production release actions.
+- Backends must enforce permissions; never rely solely on hiding frontend buttons.
+- Service tokens should hold permissions limited to dispatching required workflows.
+- Workflows themselves must validate branches, artifact digests, and environment protections.
+- Every trigger, approval, cancellation, and rollback must generate an audit record.
+- Never pass secrets through template inputs or task outputs.
 
-## 9. Progressive delivery sau approval
+## 9. Progressive Delivery After Approval
 
-Sau khi approval và migration additive hoàn tất, có thể triển khai theo từng giai đoạn để giới hạn blast radius.
+Once approvals and additive migrations succeed, roll out progressively to limit blast radius.
 
-### 9.1. Rolling deployment
+### 9.1. Rolling Deployment
 
-Thay instance cũ bằng instance mới theo từng batch. Cần bảo đảm cả hai phiên bản cùng hoạt động được với schema và API contract trong thời gian rollout.
+Replace old instances with new instances in batches. Both versions must remain compatible with the schema and API contracts throughout the rollout.
 
-### 9.2. Blue-green deployment
+### 9.2. Blue-Green Deployment
 
-Duy trì hai environment:
+Maintain two environments:
 
-- Blue: phiên bản hiện đang phục vụ traffic.
-- Green: phiên bản mới được deploy và kiểm thử.
+- Blue: version currently serving live traffic.
+- Green: new version deployed and verified.
 
-Sau khi green đạt health checks, chuyển traffic sang green. Nếu có lỗi, chuyển traffic về blue nếu schema và dữ liệu vẫn tương thích.
+After Green passes health checks, shift traffic to Green. If errors occur, switch traffic back to Blue provided schemas and data remain compatible.
 
-### 9.3. Canary deployment
+### 9.3. Canary Deployment
 
-Bắt đầu với một phần traffic nhỏ:
+Start with a small slice of traffic:
 
 ~~~text
-5% traffic → 10 phút quan sát
-25% traffic → 10 phút quan sát
-50% traffic → 15 phút quan sát
-100% traffic → hoàn tất
+5% traffic → 10 minutes observation
+25% traffic → 10 minutes observation
+50% traffic → 15 minutes observation
+100% traffic → complete
 ~~~
 
-Các tỷ lệ và thời gian chỉ là ví dụ. Điều chỉnh theo traffic, service criticality, thời gian quan sát cần thiết và khả năng phát hiện lỗi.
+Percentages and durations are examples only. Tune them based on traffic volume, service criticality, required observation windows, and error detection speed.
 
-### 9.4. Điều kiện tiếp tục rollout
+### 9.4. Criteria to Proceed with Rollout
 
-Theo dõi:
+Monitor:
 
-- Error rate và HTTP 5xx.
+- Error rates and HTTP 5xx.
 - Latency p95/p99.
-- Saturation CPU/memory/thread pool.
-- Queue lag và retry rate.
-- Database connection/lock/replication lag.
-- Business metrics như payment success rate.
-- Dependency error và timeout.
-- Log/traces có lỗi mới.
+- CPU/memory/thread-pool saturation.
+- Queue lag and retry rates.
+- Database connections/locks/replication lag.
+- Business metrics such as payment success rate.
+- Dependency errors and timeouts.
+- New errors in logs/traces.
 
-Không chỉ dựa vào CPU hoặc HTTP 200. Một payment service có thể trả HTTP 200 nhưng tỷ lệ giao dịch thất bại tăng.
+Do not rely solely on CPU or HTTP 200s. A payment service can return HTTP 200 while transaction failure rates climb.
 
-### 9.5. Automated rollback
+### 9.5. Automated Rollback
 
-Deployment controller có thể tự dừng hoặc rollback khi metrics vượt ngưỡng. Cần định nghĩa:
+Deployment controllers can automatically halt or roll back when metrics breach thresholds. Define:
 
-- Metric nào là gate.
-- Ngưỡng và cửa sổ đánh giá.
-- Bao nhiêu lần vi phạm thì rollback.
-- Có bỏ qua alert đã biết không.
-- Ai được phép override.
-- Sau rollback có cần mở incident không.
+- Which metrics act as gates.
+- Thresholds and evaluation windows.
+- How many violations trigger rollback.
+- Whether known alerts are excluded.
+- Who may override.
+- Whether an incident must be opened post-rollback.
 
-Tránh đặt ngưỡng quá nhạy khiến release liên tục bị rollback do noise. Dùng baseline và alert đã được kiểm thử.
+Avoid setting thresholds overly sensitive such that noise causes constant rollbacks. Use tested baselines and alerts.
 
-## 10. Thiết kế đường quay lui
+## 10. Designing Rollback Paths
 
-Rollback không phải một hành động duy nhất. Cần phân biệt bốn lớp:
+Rollback is not a single action. Distinguish four layers:
 
-| Lớp | Ví dụ rollback | Giới hạn |
+| Layer | Rollback Example | Limitations |
 | --- | --- | --- |
-| Application | Deploy lại image digest trước | Phiên bản cũ phải tương thích schema hiện tại |
-| Traffic | Chuyển load balancer về blue hoặc stable revision | Phiên bản đích phải còn healthy |
-| Feature flag | Tắt tính năng mới | Không đảo ngược dữ liệu đã ghi |
-| Database/data | Restore backup, point-in-time recovery hoặc compensating migration | Có thể mất dữ liệu mới, downtime và cần phối hợp nhiều service |
+| Application | Redeploy previous image digest | Old version must be compatible with current schema |
+| Traffic | Shift load balancer back to blue or stable revision | Target version must still be healthy |
+| Feature flag | Disable new feature | Does not undo already-written data |
+| Database/data | Restore backup, point-in-time recovery, or compensating migration | Risk of losing recent data, downtime, and multi-service coordination |
 
-### 10.1. Rollback application
+### 10.1. Application Rollback
 
-Lưu image digest bất biến của release trước. Khi canary thất bại:
+Retain the immutable image digest of the previous release. When a canary fails:
 
-1. Dừng rollout.
-2. Giữ lại evidence và logs.
-3. Chuyển traffic về revision ổn định.
-4. Xác minh health và business metrics.
-5. Ghi nhận release đã rollback.
-6. Mở incident/change record nếu cần.
+1. Halt the rollout.
+2. Preserve evidence and logs.
+3. Shift traffic back to the stable revision.
+4. Verify health and business metrics.
+5. Record the release as rolled back.
+6. Open an incident/change record if needed.
 
-Không dùng lại tag mutable như latest để rollback. Lưu digest đã deploy thực tế.
+Never reuse mutable tags like `latest` to roll back. Store the exact deployed digests.
 
-### 10.2. Rollback traffic
+### 10.2. Traffic Rollback
 
-Với blue-green, có thể chuyển traffic về blue nếu blue vẫn tương thích với schema. Với canary, đưa tỷ lệ traffic của revision mới về 0 và xác minh stable revision.
+With blue-green, traffic can shift back to Blue if Blue remains schema-compatible. With canary, set the new revision's traffic share to 0 and verify the stable revision.
 
-Traffic rollback thường nhanh hơn database restore. Tuy nhiên, nó không sửa dữ liệu đã bị application mới ghi theo format mới.
+Traffic rollback is typically faster than database restoration. However, it does not repair data already written by the new application in a new format.
 
-### 10.3. Rollback feature flag
+### 10.3. Feature Flag Rollback
 
-Feature flag hữu ích để vô hiệu hóa behavior mới mà không cần rebuild/deploy. Nhưng flag chỉ đảo behavior, không tự phục hồi dữ liệu hoặc side effect đã tạo.
+Feature flags are effective for disabling new behavior without rebuilding/redeploying. However, flags only toggle behavior; they do not automatically revert data or external side effects already created.
 
-Flag cần:
+Flags need:
 
-- Owner.
-- Default value rõ.
-- Audit khi thay đổi.
-- Kill switch đã được test.
-- Ngày xóa flag sau khi rollout ổn định.
+- An owner.
+- A clear default value.
+- Audit logging on changes.
+- A tested kill switch.
+- A retirement date after rollout stabilizes.
 
-### 10.4. Database rollback có thể không an toàn
+### 10.4. Database Rollback Can Be Unsafe
 
-Sau khi application mới ghi dữ liệu vào column mới, xóa column đó hoặc restore database có thể làm mất dữ liệu. Migration destructive thường không có reverse script an toàn.
+Once a new application writes data into new columns, dropping those columns or restoring the database can cause data loss. Destructive migrations often lack safe reverse scripts.
 
-Trước production migration, xác định:
+Before production migrations, determine:
 
-- Có thể reverse schema không?
-- Có thể map dữ liệu mới về schema cũ không?
-- Dữ liệu mới đã được consumer khác sử dụng chưa?
-- Backup có restore được không?
-- Point-in-time recovery mất bao nhiêu thời gian?
-- Có cần maintenance mode hoặc write freeze không?
-- Roll-forward có an toàn hơn không?
+- Can the schema be reversed?
+- Can new data map back to the old schema?
+- Have other consumers already used the new data?
+- Can backups be restored reliably?
+- How long does point-in-time recovery take?
+- Is maintenance mode or a write freeze needed?
+- Is rolling forward safer?
 
-Đối với migration additive, thường nên rollback application và giữ schema mới. Schema mới vẫn tương thích với application cũ, nên không cần chạy reverse migration ngay.
+For additive migrations, it is usually best to roll back the application while keeping the new schema. Because the new schema remains compatible with the old application, running a reverse migration immediately is unnecessary.
 
-### 10.5. Roll-forward thay vì rollback
+### 10.5. Roll-Forward Instead of Rollback
 
-Khi dữ liệu đã thay đổi không thể đảo ngược, phương án an toàn có thể là:
+When data has changed irreversibly, safer options can include:
 
-- Giữ application mới nhưng tắt feature bằng flag.
-- Phát hành patch sửa lỗi.
-- Chạy compensating migration.
-- Sửa dữ liệu theo batch có audit.
-- Tạm dừng consumer để ngăn lỗi lan rộng.
-- Restore từ backup khi tổn thất dữ liệu có thể chấp nhận và đã có quyết định rõ.
+- Keeping the new application running while disabling the feature via flag.
+- Shipping a hotfix patch.
+- Running a compensating migration.
+- Repairing data in audited batches.
+- Pausing consumers to contain error propagation.
+- Restoring from backup when data loss is acceptable and explicitly authorized.
 
-Không tự động chạy down migration sau mọi lỗi deploy. Down migration có thể phá dữ liệu hoặc làm schema không còn tương thích với application đang chạy.
+Never automatically run down migrations after every deployment failure. Down migrations can destroy data or render schemas incompatible with running applications.
 
-## 11. Backup, restore và recovery rehearsal
+## 11. Backups, Restores, and Recovery Rehearsals
 
-Backup chỉ có giá trị khi restore được kiểm chứng.
+Backups are only valuable when restores are verified.
 
-Trước migration có rủi ro cao:
+Before high-risk migrations:
 
-- Xác minh backup gần nhất và retention.
-- Kiểm tra point-in-time recovery.
-- Thử restore trên environment riêng.
-- Ghi thời gian RTO/RPO thực tế.
-- Kiểm tra consistency sau restore.
-- Xác định ai được quyền khởi động restore.
-- Xác định ảnh hưởng của restore tới các service dùng chung database.
+- Verify the most recent backup and retention.
+- Verify point-in-time recovery.
+- Test restoring into an isolated environment.
+- Measure actual RTO/RPO times.
+- Check post-restore data consistency.
+- Identify who is authorized to initiate a restore.
+- Assess restore impact on other services sharing the database.
 
-Nếu database được dùng chung bởi nhiều service, restore toàn bộ có thể làm mất dữ liệu của service không liên quan. Cần xem xét database-level isolation, logical restore hoặc compensating recovery theo kiến trúc.
+If a database is shared across multiple services, a full restore can discard data belonging to unrelated services. Consider database-level isolation, logical restores, or compensating recovery per architecture.
 
-### 11.1. Recovery rehearsal
+### 11.1. Recovery Rehearsals
 
-Diễn tập định kỳ các kịch bản:
+Periodically rehearse scenarios:
 
-1. Migration bị lỗi giữa chừng.
-2. Migration chạy thành công nhưng app deploy thất bại.
-3. Canary có error rate cao.
-4. Schema mới không tương thích với consumer cũ.
-5. Backfill chạy quá lâu và gây replication lag.
-6. Rollback application thành công nhưng dữ liệu đã thay đổi.
-7. Database primary failover trong lúc migration.
-8. Approval bị từ chối hoặc hết maintenance window.
+1. Migration fails mid-execution.
+2. Migration succeeds but application deployment fails.
+3. Canary shows elevated error rates.
+4. New schema breaks compatibility with legacy consumers.
+5. Backfill runs too long and causes replication lag.
+6. Application rollback succeeds but data has already mutated.
+7. Primary database failover occurs during migration.
+8. Approval is rejected or maintenance window expires.
 
-Ghi lại thời gian phát hiện, thời gian dừng rollout, thời gian khôi phục và các bước runbook cần sửa.
+Record detection time, rollout-halt time, recovery duration, and runbook steps needing updates.
 
-## 12. Ví dụ GitHub Actions workflow
+## 12. Example GitHub Actions Workflow
 
-Workflow dưới đây minh họa thứ tự build → staging → production approval → expand migration → canary → health verification → full rollout.
+The workflow below illustrates the sequence: build → staging → production approval → expand migration → canary → health verification → full rollout.
 
-Required reviewers và environment protection phải được cấu hình trong GitHub repository settings. Các script migration/deploy/verify là script do repository cung cấp và cần được review riêng.
+Required reviewers and environment protections must be configured in GitHub repository settings. Migration/deploy/verification scripts are repository-provided and must be reviewed independently.
 
 ~~~yaml
 name: payments-api-release
@@ -710,36 +710,36 @@ jobs:
         run: ./scripts/record-release.sh production
 ~~~
 
-### 12.1. Các điểm cần điều chỉnh trước production
+### 12.1. Items to Adapt Before Production
 
-- Thay VERIFIED_FULL_COMMIT_SHA bằng SHA đầy đủ đã xác minh cho từng action.
-- Cấu hình staging/production Environment và required reviewers.
-- Xác minh build action trả digest và output được truyền chính xác.
-- Cấp quyền registry và deployment theo từng job/environment.
-- Dùng OIDC hoặc short-lived credential nếu nền tảng hỗ trợ.
-- Xác minh script migration kiểm tra target, version, lock và preflight.
-- Thêm timeout, retry policy và health metric threshold.
-- Đảm bảo workflow không chạy đồng thời hai migration trên cùng database.
-- Ghi release record sau khi rollout thực sự hoàn tất.
-- Thêm failure handler/runbook để dừng traffic hoặc roll-forward.
+- Replace `VERIFIED_FULL_COMMIT_SHA` with verified full commit SHAs for each action.
+- Configure `staging`/`production` Environments and required reviewers.
+- Confirm the build action returns a digest and the output propagates properly.
+- Scope registry and deployment permissions per job/environment.
+- Use OIDC or short-lived credentials if supported by your platform.
+- Confirm migration scripts check target, version, locks, and preflight rules.
+- Add timeouts, retry policies, and health metric thresholds.
+- Ensure workflows never run two migrations concurrently on the same database.
+- Write release records only after rollout genuinely completes.
+- Add failure handlers/runbooks to halt traffic or roll forward.
 
-Trong ví dụ, concurrency giới hạn các workflow production cùng group trong GitHub Actions. Nó không thay thế lock của migration tool hoặc database vì các pipeline khác có thể không dùng cùng concurrency group.
+In this example, `concurrency` serializes production workflows in the same group within GitHub Actions. It does not replace migration tool or database locks since other pipelines might not share the same concurrency group.
 
-### 12.2. Tách destructive migration
+### 12.2. Separating Destructive Migrations
 
-Không thêm contract vào cùng job trên. Sau khi phiên bản mới chạy ổn định và mọi consumer đã ngừng dùng schema cũ, tạo change riêng có review:
+Do not put the contract step inside the same job above. Once the new version runs stably and all consumers have stopped using the old schema, create a separate reviewed change:
 
 ~~~bash
 ./scripts/migrate.sh production contract
 ~~~
 
-Job này cần compatibility evidence và approval phù hợp. Có thể đợi một hoặc nhiều release cycle tùy mức độ rủi ro.
+This job requires compatibility evidence and appropriate approvals. It may wait one or more release cycles depending on risk.
 
-## 13. Liên kết quy trình vào Software Catalog và TechDocs
+## 13. Linking Workflows into Software Catalog and TechDocs
 
-### 13.1. Component metadata
+### 13.1. Component Metadata
 
-Một Component nên liên kết tới các tài nguyên vận hành:
+A Component should link to operational resources:
 
 ~~~yaml
 apiVersion: backstage.io/v1alpha1
@@ -767,28 +767,28 @@ spec:
     - resource:default/payments-db
 ~~~
 
-Catalog link giúp người dùng truy cập evidence. Không hardcode trạng thái production approved trong entity descriptor vì trạng thái đó sẽ stale sau lần deploy tiếp theo.
+Catalog links help users reach evidence. Never hardcode a "production approved" status inside entity descriptors because that state becomes stale on the next deployment.
 
-### 13.2. TechDocs runbook
+### 13.2. TechDocs Runbooks
 
-Mỗi service quan trọng nên có tài liệu:
+Every critical service should maintain documentation covering:
 
 - Release prerequisites.
-- Migration inventory và dependency.
+- Migration inventory and dependencies.
 - Compatibility matrix.
 - Preflight queries.
 - Approval owners.
 - Rollout strategy.
-- Health dashboard và alert.
-- Rollback application/traffic.
+- Health dashboards and alerts.
+- Application/traffic rollback.
 - Database recovery/roll-forward.
-- Contact và escalation.
+- Contacts and escalation paths.
 
-Tài liệu cần có owner và lịch review. Runbook không được chỉ tồn tại trong máy cá nhân hoặc một link không có quyền truy cập.
+Documentation needs an owner and a review cadence. Runbooks must never exist solely on personal machines or behind inaccessible links.
 
-### 13.3. Scaffolder release request
+### 13.3. Scaffolder Release Requests
 
-Template có thể tạo release request với các thông tin:
+Templates can create release requests containing:
 
 - Component entity reference.
 - Image digest.
@@ -797,210 +797,209 @@ Template có thể tạo release request với các thông tin:
 - Change ticket.
 - Test evidence.
 - Rollback runbook.
-- Người chịu trách nhiệm.
+- Accountable person.
 
-Backend action nên dispatch workflow đã được allowlist và trả về URL run. Production approval vẫn được thực hiện bởi CI/CD environment policy hoặc change system. Không để form của Scaffolder tự quyết định rằng người dùng đủ quyền deploy.
+Backend actions should dispatch allowlisted workflows and return the run URL. Production approval is still enforced by CI/CD environment policies or change management systems. Never let a Scaffolder form decide on its own that a user is authorized to deploy.
 
-## 14. Approval checklist cho người phê duyệt
+## 14. Approval Checklist for Approvers
 
-Trước khi approve production:
+Before approving production:
 
-| Nhóm | Câu hỏi |
+| Category | Questions |
 | --- | --- |
-| Ownership | Service owner, database owner và on-call đã xác nhận chưa? |
-| Artifact | Image digest có đúng artifact đã test và scan không? |
-| Tests | Unit, integration, migration và staging smoke tests đã pass chưa? |
-| Migration | Expand/contract strategy và compatibility matrix đã rõ chưa? |
-| Data | Backfill có checkpoint, validation và giới hạn tải không? |
-| Database | Backup/PITR, lock behavior và replication lag đã kiểm tra chưa? |
-| Rollout | Canary/blue-green strategy và metric thresholds đã định nghĩa chưa? |
-| Rollback | App/traffic rollback và roll-forward plan có thể thực hiện không? |
-| Security | Scan, SBOM, signature và provenance đạt policy chưa? |
-| Change | Maintenance window, change record và thông báo đã sẵn sàng chưa? |
-| Evidence | Runbook, dashboard, migration report và release notes có link không? |
+| Ownership | Have the service owner, database owner, and on-call confirmed? |
+| Artifact | Does the image digest match the tested and scanned artifact? |
+| Tests | Have unit, integration, migration, and staging smoke tests passed? |
+| Migration | Are the expand/contract strategy and compatibility matrix clear? |
+| Data | Does the backfill have checkpoints, validation, and rate limits? |
+| Database | Have backup/PITR, lock behavior, and replication lag been checked? |
+| Rollout | Are canary/blue-green strategies and metric thresholds defined? |
+| Rollback | Are app/traffic rollback and roll-forward plans executable? |
+| Security | Do scans, SBOMs, signatures, and provenance meet policy? |
+| Change | Are the maintenance window, change record, and notifications ready? |
+| Evidence | Are links present for runbooks, dashboards, migration reports, and release notes? |
 
-Approval cần được ghi nhận cùng danh tính approver và timestamp. Không dùng một comment trong chat không có audit trail làm bằng chứng duy nhất cho production approval.
+Approvals must be logged alongside approver identity and timestamp. Never treat an unaudited chat comment as sole evidence of production approval.
 
-## 15. Kiểm thử release workflow
+## 15. Testing Release Workflows
 
-Không nên chờ tới lần production release đầu tiên mới phát hiện pipeline sai thứ tự.
+Do not wait until the first production release to discover pipeline ordering bugs.
 
-### 15.1. Test migration
+### 15.1. Testing Migrations
 
-- Chạy migration trên database tạm hoặc snapshot staging.
-- Kiểm tra migration history và checksum.
-- Chạy lại pipeline để xác minh behavior khi migration đã tồn tại.
-- Mô phỏng migration thất bại giữa chừng.
-- Kiểm tra lock timeout và retry.
-- Xác minh application cũ vẫn hoạt động sau Expand.
-- Xác minh application mới hoạt động sau Backfill.
-- Xác minh Contract chỉ chạy khi điều kiện hoàn tất.
+- Run migrations on a disposable database or staging snapshot.
+- Inspect migration history and checksums.
+- Re-run the pipeline to verify behavior when migrations are already applied.
+- Simulate a mid-execution migration failure.
+- Test lock timeouts and retries.
+- Confirm the old application continues functioning after Expand.
+- Confirm the new application functions after Backfill.
+- Confirm Contract only runs when completion criteria are met.
 
-### 15.2. Test approval gate
+### 15.2. Testing Approval Gates
 
-- Người không có quyền không thể approve.
-- Required reviewer được áp dụng đúng.
-- Job không chạy trước approval.
-- Approval bị từ chối thì deployment không bắt đầu.
-- Approval hết hiệu lực hoặc workflow bị cancel được xử lý rõ.
-- Bypass có audit record.
-- Environment secrets chỉ được cấp sau gate.
+- Unauthorized users cannot approve.
+- Required reviewers are enforced accurately.
+- Jobs do not start prior to approval.
+- Rejected approvals prevent deployment from starting.
+- Expired approvals or cancelled workflows are handled cleanly.
+- Bypasses leave audit records.
+- Environment secrets are exposed only after the gate passes.
 
-### 15.3. Test rollback
+### 15.3. Testing Rollback
 
-- Canary health thất bại thì rollout dừng.
-- Traffic quay về stable revision.
-- Image digest cũ vẫn có thể deploy.
-- Feature flag kill switch hoạt động.
-- Schema vẫn tương thích với application cũ.
-- Nếu dữ liệu không thể đảo ngược, roll-forward runbook đã được diễn tập.
-- Incident và release record phản ánh đúng trạng thái.
+- Failing canary health halts the rollout.
+- Traffic shifts back to the stable revision.
+- Prior image digests remain deployable.
+- Feature flag kill switches work.
+- Schemas remain compatible with the previous application.
+- If data is irreversible, roll-forward runbooks have been rehearsed.
+- Incident and release records accurately reflect status.
 
-### 15.4. Test pipeline bằng môi trường an toàn
+### 15.4. Testing Pipelines in Safe Environments
 
-Dùng staging environment, database riêng và credential có phạm vi giới hạn. Không dùng production database để thử migration failure hoặc rollback script.
+Use staging environments, isolated databases, and scoped credentials. Never test migration failures or rollback scripts against a production database.
 
-Có thể dùng ephemeral database cho mỗi Pull Request nếu thời gian và chi phí cho phép. Với migration có ảnh hưởng tới dữ liệu lớn, cần thêm rehearsal trên snapshot có kích thước gần production.
+Ephemeral databases per Pull Request can be used if time and cost allow. For migrations impacting large datasets, also rehearse on a production-sized snapshot.
 
 ## 16. Troubleshooting
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| App mới lỗi ngay sau deploy | Migration chưa chạy hoặc chạy sai target | Kiểm tra migration job, database URL và schema version |
-| App cũ lỗi sau Expand | Migration additive nhưng constraint/default không tương thích | Kiểm tra compatibility matrix và sửa migration |
-| Migration chạy hai lần | Nhiều pipeline hoặc replica cùng thực thi | Dùng migration lock và một migration job duy nhất |
-| Migration treo | Lock contention, index build hoặc transaction dài | Kiểm tra database lock/replication lag và timeout |
-| Backfill làm database quá tải | Batch quá lớn hoặc không throttling | Giảm batch, thêm checkpoint và rate limit |
-| Approval đã được duyệt nhưng job không chạy | Environment rule khác hoặc runner/queue lỗi | Kiểm tra deployment protection và workflow status |
-| Người không đúng role approve được | Reviewer policy quá rộng hoặc admin bypass | Thu hẹp reviewer, audit bypass và kiểm tra branch protection |
-| Canary không có traffic | Service routing hoặc selector sai | Kiểm tra service/ingress và rollout controller |
-| Canary pass nhưng business metric giảm | Chỉ theo dõi infrastructure metrics | Bổ sung payment success rate và metric nghiệp vụ |
-| Rollback app thất bại | Schema đã bị contract hoặc data format mới | Giữ schema tương thích; dùng roll-forward nếu cần |
-| Restore backup ảnh hưởng service khác | Database dùng chung | Xác định blast radius và phương án logical/point-in-time recovery |
-| Image rollback không tái lập | Dùng tag mutable | Lưu và deploy image digest |
-| Catalog vẫn hiển thị release cũ | Trạng thái bị hardcode hoặc integration không refresh | Lấy status từ CI/CD API và hiển thị timestamp/stale |
-| Scaffolder trigger release không đúng service | Sai entity reference hoặc mapping repository | Validate owner/repository và allowlist workflow |
-| Contract migration chạy quá sớm | Chưa kiểm tra consumer/old instances | Hoãn contract, kiểm tra usage và compatibility evidence |
-| Không biết ai đã approve | Approval không có audit trail | Bật environment audit/deployment history và ghi approver |
+| New app fails immediately after deploy | Migration not run or ran against wrong target | Check migration job, database URL, and schema version |
+| Old app fails after Expand | Additive migration has incompatible constraints/defaults | Check compatibility matrix and fix migration |
+| Migration runs twice | Multiple pipelines or replicas executing concurrently | Enforce migration locks and a single migration job |
+| Migration hangs | Lock contention, index build, or long transaction | Check database locks/replication lag and timeouts |
+| Backfill overloads database | Batches too large or unthrottled | Shrink batches, add checkpoints, and rate-limit |
+| Approved but job does not start | Another environment rule or runner/queue issue | Check deployment protection rules and workflow status |
+| Wrong role able to approve | Reviewer policy too broad or admin bypass | Narrow reviewers, audit bypasses, and check branch protection |
+| Canary receives no traffic | Misconfigured service routing or selectors | Check service/ingress and rollout controller |
+| Canary passes but business metrics drop | Monitoring only infrastructure metrics | Add payment success rate and business metrics |
+| App rollback fails | Schema already contracted or new data format written | Keep schema compatible; use roll-forward if needed |
+| Backup restore affects other services | Shared database | Assess blast radius and logical/point-in-time recovery options |
+| Image rollback not reproducible | Using mutable tag | Record and deploy immutable image digests |
+| Catalog still displays old release | Hardcoded status or stale integration | Fetch status from CI/CD API and show timestamps/stale indicators |
+| Scaffolder triggers release for wrong service | Wrong entity reference or repository mapping | Validate owner/repository and allowlist workflows |
+| Contract migration runs too early | Consumers/old instances not checked | Defer contract, verify usage and compatibility evidence |
+| Unknown who approved | Approval lacks audit trail | Enable environment audit/deployment history and log approvers |
 
-## 17. Bài tập thực hành cho DEVOPS_BACKSTAGE
+## 17. Hands-On Exercise for DEVOPS_BACKSTAGE
 
-Platform Engineering chuẩn bị release payments-api có thay đổi database column status sang payment_status. Service có billing-worker và reporting-service cùng đọc dữ liệu.
+Platform Engineering is preparing a `payments-api` release changing the database column `status` to `payment_status`. Both `billing-worker` and `reporting-service` read this data.
 
-Hãy xây dựng quy trình staging:
+Build the staging workflow:
 
-1. Viết compatibility matrix cho application cũ, application chuyển tiếp và application mới.
-2. Tạo migration Expand để thêm payment_status.
-3. Cập nhật application dual-write hai column.
-4. Tạo backfill theo batch có checkpoint.
-5. Kiểm tra dữ liệu và metric sau backfill.
-6. Deploy phiên bản đọc payment_status ở staging.
-7. Xác minh billing-worker và reporting-service vẫn hoạt động.
-8. Tạo production approval checklist với service owner và database owner.
-9. Cấu hình GitHub Environment hoặc GitLab protected environment.
-10. Tạo migration job riêng với identity chỉ có quyền cần thiết.
-11. Deploy canary và theo dõi error rate, latency cùng payment success rate.
-12. Mô phỏng canary failure và dừng rollout.
-13. Rollback application/traffic trong khi giữ schema Expand.
-14. Nếu dữ liệu đã được ghi theo format mới, viết roll-forward plan.
-15. Cập nhật Catalog entity với pipeline, migration history, dashboard và rollback runbook.
-16. Tạo TechDocs runbook cho release và recovery.
-17. Chỉ tạo Contract migration sau khi xác minh không còn consumer dùng column cũ.
-18. Diễn tập backup/PITR hoặc compensating recovery trên staging.
+1. Write a compatibility matrix covering the old, transitional, and new applications.
+2. Create an Expand migration to add `payment_status`.
+3. Update the application to dual-write both columns.
+4. Build a batched backfill with checkpoints.
+5. Verify data and metrics after backfill.
+6. Deploy the version reading `payment_status` to staging.
+7. Verify `billing-worker` and `reporting-service` continue working.
+8. Create a production approval checklist with service owner and database owner.
+9. Configure a GitHub Environment or GitLab protected environment.
+10. Create a dedicated migration job with a least-privilege identity.
+11. Deploy a canary and monitor error rate, latency, and payment success rate.
+12. Simulate a canary failure and halt the rollout.
+13. Roll back the application/traffic while keeping the Expand schema.
+14. Write a roll-forward plan for cases where data has already been written in the new format.
+15. Update the Catalog entity with pipeline, migration history, dashboard, and rollback runbook links.
+16. Author a TechDocs runbook for releases and recovery.
+17. Create the Contract migration only after verifying no consumers use the old column.
+18. Rehearse backup/PITR or compensating recovery on staging.
 
-**Gợi ý đối chiếu:**
+**Reference Hints:**
 
-- Expand trước, deploy code tương thích, backfill, switch read rồi mới contract.
-- Production approval cần bằng chứng về artifact, migration, tests và rollback.
-- GitHub Environment YAML chỉ gắn job vào environment; required reviewers phải cấu hình trong repository settings.
-- Backstage liên kết và hiển thị release evidence; CI/CD và deployment controller thực thi gate.
-- Application rollback không đồng nghĩa database rollback.
-- Giữ schema additive khi rollback code về phiên bản cũ.
-- Dùng roll-forward khi migration đã thay đổi dữ liệu không thể đảo ngược.
-- Contract migration là một change riêng sau compatibility window.
+- Expand first, deploy compatible code, backfill, switch reads, then contract.
+- Production approval requires evidence covering artifacts, migrations, tests, and rollback.
+- GitHub Environment YAML only associates a job with an environment; required reviewers must be configured in repository settings.
+- Backstage links and surfaces release evidence; CI/CD and deployment controllers enforce gates.
+- Application rollback does not equate to database rollback.
+- Keep schemas additive when rolling code back to an earlier version.
+- Use roll-forward when migrations have mutated data irreversibly.
+- Contract migrations are separate changes executed after the compatibility window.
 
-## 18. Checklist production
+## 18. Production Checklist
 
-### Migration
+### Migrations
 
-- [ ] Có migration owner và schema owner.
-- [ ] Migration được phân loại additive/destructive/data/infrastructure.
-- [ ] Compatibility matrix được review.
-- [ ] Expand-contract được áp dụng khi cần.
-- [ ] Backfill có batch, checkpoint và validation.
-- [ ] Migration idempotent hoặc có version/lock rõ.
-- [ ] Không có nhiều pipeline chạy DDL đồng thời.
-- [ ] Lock, runtime, replication lag và database load đã được đo.
-- [ ] Backup/PITR và restore rehearsal đã được xác minh.
-- [ ] Contract migration được tách khỏi release chuyển đổi ban đầu.
+- [ ] Migration owner and schema owner are assigned.
+- [ ] Migrations are classified as additive/destructive/data/infrastructure.
+- [ ] Compatibility matrix has been reviewed.
+- [ ] Expand-contract is applied where needed.
+- [ ] Backfills have batching, checkpoints, and validation.
+- [ ] Migrations are idempotent or protected by explicit versions/locks.
+- [ ] Multiple pipelines cannot run DDL concurrently.
+- [ ] Locks, runtime, replication lag, and database load have been measured.
+- [ ] Backups/PITR and restore rehearsals are verified.
+- [ ] Contract migrations are separated from the initial transition release.
 
-### Production approval
+### Production Approvals
 
-- [ ] Có service owner, database owner và approver.
-- [ ] Approval gate được thực thi bởi CI/CD platform.
-- [ ] Required reviewer và separation of duties đã cấu hình.
-- [ ] Approval gắn với image digest và release ID cụ thể.
-- [ ] Test, scan, SBOM và provenance có bằng chứng.
-- [ ] Migration plan, maintenance window và change record rõ.
-- [ ] Rollback/roll-forward runbook đã review.
-- [ ] Manual bypass có audit trail.
+- [ ] Service owner, database owner, and approvers are identified.
+- [ ] Approval gates are enforced by the CI/CD platform.
+- [ ] Required reviewers and separation of duties are configured.
+- [ ] Approvals bind to a specific image digest and release ID.
+- [ ] Tests, scans, SBOMs, and provenance have evidence.
+- [ ] Migration plan, maintenance window, and change record are clear.
+- [ ] Rollback/roll-forward runbooks are reviewed.
+- [ ] Manual bypasses leave audit trails.
 
-### Deployment và recovery
+### Deployment and Recovery
 
-- [ ] Staging verification hoàn tất.
-- [ ] Canary/blue-green và health thresholds được định nghĩa.
-- [ ] Có business metrics ngoài infrastructure metrics.
-- [ ] Có điều kiện dừng rollout và người chịu trách nhiệm.
-- [ ] Image digest cũ có thể deploy lại.
-- [ ] Feature flag kill switch đã được kiểm tra.
-- [ ] Application rollback tương thích schema hiện tại.
-- [ ] Database rollback chỉ chạy khi an toàn.
-- [ ] Có roll-forward/compensating plan cho thay đổi không đảo ngược.
-- [ ] Recovery rehearsal và incident escalation được ghi lại.
+- [ ] Staging verification is complete.
+- [ ] Canary/blue-green and health thresholds are defined.
+- [ ] Business metrics are monitored alongside infrastructure metrics.
+- [ ] Halt conditions and accountable owners are assigned.
+- [ ] Prior image digests remain deployable.
+- [ ] Feature flag kill switches are tested.
+- [ ] Application rollback is compatible with the current schema.
+- [ ] Database rollback runs only when safe.
+- [ ] A roll-forward/compensating plan exists for irreversible changes.
+- [ ] Recovery rehearsals and incident escalations are documented.
 
-### Backstage integration
+### Backstage Integration
 
-- [ ] Catalog entity có owner và dependency chính xác.
-- [ ] Component có link tới pipeline, dashboard, migration và runbook.
-- [ ] Release status lấy từ hệ thống nguồn và có timestamp.
-- [ ] Trạng thái stale/unknown được thể hiện rõ.
-- [ ] Scaffolder chỉ trigger workflow được allowlist.
-- [ ] Backend permission kiểm soát hành động production.
-- [ ] Secret không nằm trong template input/output hoặc Catalog metadata.
-- [ ] Approval, deployment và rollback có audit evidence.
+- [ ] Catalog entities have accurate owners and dependencies.
+- [ ] Components link to pipelines, dashboards, migrations, and runbooks.
+- [ ] Release status is sourced from origin systems with timestamps.
+- [ ] Stale/unknown states are surfaced clearly.
+- [ ] Scaffolder only triggers allowlisted workflows.
+- [ ] Backend permissions govern production actions.
+- [ ] Secrets never appear in template inputs/outputs or Catalog metadata.
+- [ ] Approvals, deployments, and rollbacks have audit evidence.
 
-## 19. Ghi nhớ
+## 19. Key Takeaways
 
-- Release an toàn cần phối hợp migration, approval, rollout và recovery.
-- Backstage cung cấp ownership, portal và workflow entry point; CI/CD và deployment platform thực thi production policy.
-- Expand-contract giữ schema tương thích qua nhiều phiên bản application.
-- Backfill cần batch, checkpoint, validation và kiểm soát tải.
-- Migration destructive nên được tách thành change riêng sau compatibility window.
-- Migration job nên chạy riêng, có identity và database lock phù hợp.
-- Production approval cần gắn với release ID, image digest, evidence và approver.
-- GitHub/GitLab environment protection phải được cấu hình ở CI/CD platform.
-- Canary/blue-green giới hạn blast radius và cần health/business metrics.
-- Rollback application hoặc traffic không tự khôi phục database.
-- Với dữ liệu không thể đảo ngược, roll-forward có thể an toàn hơn down migration.
-- Backup chỉ đáng tin khi restore đã được diễn tập.
-- Catalog và TechDocs giúp gắn release evidence, owner và runbook với từng Component.
+- Safe releases coordinate migrations, approvals, rollouts, and recovery.
+- Backstage provides ownership, the portal, and workflow entry points; CI/CD and deployment platforms enforce production policy.
+- Expand-contract keeps schemas compatible across multiple application versions.
+- Backfills require batching, checkpoints, validation, and load control.
+- Destructive migrations should be isolated as separate changes after a compatibility window.
+- Migration jobs should run independently with scoped identities and appropriate database locks.
+- Production approvals must bind to release IDs, image digests, evidence, and approvers.
+- GitHub/GitLab environment protections must be configured in the CI/CD platform.
+- Canary/blue-green deployments limit blast radius and require health/business metrics.
+- Rolling back applications or traffic does not automatically restore databases.
+- For irreversible data changes, rolling forward may be safer than down migrations.
+- Backups are only trustworthy when restores have been rehearsed.
+- Catalog and TechDocs tie release evidence, owners, and runbooks to each Component.
 
-## Tài liệu tham khảo
+## References
 
-1. [Backstage — CI/CD Integrations](https://backstage.io/docs/integrations/cicd/) — tích hợp công cụ CI/CD và liên kết trạng thái build/deployment với developer portal.
-2. [Backstage — Software Catalog](https://backstage.io/docs/features/software-catalog/descriptor-format/) — Component metadata, owner, links và dependency.
-3. [Backstage — Software Templates](https://backstage.io/docs/features/software-templates/) — Scaffolder workflow và tích hợp automation.
-4. [Backstage — TechDocs](https://backstage.io/docs/features/techdocs/) — xây dựng và hiển thị tài liệu vận hành cho service.
-5. [GitHub — Managing Environments for Deployment](https://docs.github.com/en/actions/deployment/targeting-different-environments/managing-environments-for-deployment) — required reviewers, protection rules và environment secrets.
-6. [GitHub — Reviewing Deployments](https://docs.github.com/en/actions/managing-workflow-runs/reviewing-deployments) — phê duyệt hoặc từ chối deployment đang chờ.
-7. [GitHub — Concurrency](https://docs.github.com/en/actions/using-jobs/using-concurrency) — giới hạn workflow/job chạy đồng thời.
-8. [GitLab — Deployment Approvals](https://docs.gitlab.com/ci/environments/deployment_approvals/) — approval rules cho protected environments.
-9. [GitLab — Protected Environments](https://docs.gitlab.com/ci/environments/protected_environments/) — giới hạn quyền deploy vào environment.
-10. [Flyway — Versioned Migrations](https://documentation.red-gate.com/flyway/flyway-concepts/migrations/versioned-migrations) — quản lý migration theo version.
-11. [Liquibase — Changesets](https://docs.liquibase.com/concepts/basic/databasechangelog.html) — change log, changeset và lịch sử migration.
-12. [Martin Fowler — Parallel Change](https://martinfowler.com/bliki/ParallelChange.html) — kỹ thuật thay đổi schema/API qua giai đoạn tương thích.
-13. [Argo Rollouts — BlueGreen](https://argo-rollouts.readthedocs.io/en/stable/features/bluegreen/) — blue-green deployment và traffic switching.
-14. [Argo Rollouts — Canary](https://argo-rollouts.readthedocs.io/en/stable/features/canary/) — canary steps, analysis và promotion.
-15. [Google SRE — Release Engineering](https://sre.google/sre-book/release-engineering/) — release automation, reproducibility và kiểm soát phát hành.
-16. [Google SRE — Reliable Product Launches](https://sre.google/sre-book/reliable-product-launches/) — launch coordination, monitoring và rollback planning.
-
+1. [Backstage — CI/CD Integrations](https://backstage.io/docs/integrations/cicd/) — integrating CI/CD tools and linking build/deployment status to the developer portal.
+2. [Backstage — Software Catalog](https://backstage.io/docs/features/software-catalog/descriptor-format/) — Component metadata, owners, links, and dependencies.
+3. [Backstage — Software Templates](https://backstage.io/docs/features/software-templates/) — Scaffolder workflows and automation integrations.
+4. [Backstage — TechDocs](https://backstage.io/docs/features/techdocs/) — building and surfacing operational documentation for services.
+5. [GitHub — Managing Environments for Deployment](https://docs.github.com/en/actions/deployment/targeting-different-environments/managing-environments-for-deployment) — required reviewers, protection rules, and environment secrets.
+6. [GitHub — Reviewing Deployments](https://docs.github.com/en/actions/managing-workflow-runs/reviewing-deployments) — approving or rejecting pending deployments.
+7. [GitHub — Concurrency](https://docs.github.com/en/actions/using-jobs/using-concurrency) — limiting concurrent workflows/jobs.
+8. [GitLab — Deployment Approvals](https://docs.gitlab.com/ci/environments/deployment_approvals/) — approval rules for protected environments.
+9. [GitLab — Protected Environments](https://docs.gitlab.com/ci/environments/protected_environments/) — restricting deployment permissions to environments.
+10. [Flyway — Versioned Migrations](https://documentation.red-gate.com/flyway/flyway-concepts/migrations/versioned-migrations) — versioned migration management.
+11. [Liquibase — Changesets](https://docs.liquibase.com/concepts/basic/databasechangelog.html) — changelogs, changesets, and migration history.
+12. [Martin Fowler — Parallel Change](https://martinfowler.com/bliki/ParallelChange.html) — technique for changing schemas/APIs across compatibility phases.
+13. [Argo Rollouts — BlueGreen](https://argo-rollouts.readthedocs.io/en/stable/features/bluegreen/) — blue-green deployments and traffic switching.
+14. [Argo Rollouts — Canary](https://argo-rollouts.readthedocs.io/en/stable/features/canary/) — canary steps, analysis, and promotion.
+15. [Google SRE — Release Engineering](https://sre.google/sre-book/release-engineering/) — release automation, reproducibility, and release controls.
+16. [Google SRE — Reliable Product Launches](https://sre.google/sre-book/reliable-product-launches/) — launch coordination, monitoring, and rollback planning.

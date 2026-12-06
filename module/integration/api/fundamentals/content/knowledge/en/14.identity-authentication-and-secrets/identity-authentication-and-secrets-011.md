@@ -1,10 +1,10 @@
-# Cấp phát, lưu giữ, luân chuyển và thu hồi thông tin bí mật
+# Provisioning, Storing, Rotating, and Revoking Secrets
 
-## 1. Vì sao vòng đời secret là một phần của hợp đồng API?
+## 1. Why is the secret lifecycle part of an API contract?
 
-Trong mô-đun **INTEGRATION_API_FUNDAMENTALS**, API là **hợp đồng giao tiếp giữa các hệ thống**: từ request–response, HTTP, dữ liệu và lỗi đến bảo mật, độ tin cậy, hiệu năng và khả năng tương thích. Khi hai dịch vụ kết nối với nhau, chúng thường cần một **danh tính** và một cách **chứng minh danh tính**. Thông tin dùng để chứng minh ấy có thể là API key, mật khẩu, OAuth client secret, access token, private key hoặc credential ngắn hạn của workload.
+In the **INTEGRATION_API_FUNDAMENTALS** module, an API is a **communication contract between systems**: spanning request–response, HTTP, data, and errors through security, reliability, performance, and compatibility. When two services connect, they generally need an **identity** and a way to **prove that identity**. That proof may be an API key, password, OAuth client secret, access token, private key, or short-lived workload credential.
 
-Ví dụ một hệ thống đặt hàng gọi dịch vụ thanh toán:
+Suppose an order service calls a payment service:
 
 ~~~mermaid
 flowchart LR
@@ -15,53 +15,53 @@ flowchart LR
     P --> A["Authorization + Audit"]
 ~~~
 
-Nếu credential bị lộ, kẻ khác có thể giả mạo Order Service. Nếu credential hết hạn mà không được thay kịp, thanh toán có thể ngừng hoạt động. Nếu thay khóa một phía nhưng phía kia chưa nhận, hệ thống có thể trả hàng loạt lỗi 401. Nếu thu hồi credential cũ quá sớm, những worker chạy lâu có thể tiếp tục dùng khóa đã mất hiệu lực.
+If a credential leaks, attackers can impersonate Order Service. If a credential expires before replacement, payments can grind to a halt. If a key rotates on one side before the other updates, the system can flood with `401` errors. If an old credential is revoked too early, long-running workers may keep failing with invalidated keys.
 
-Vì thế, bảo mật không chỉ là thêm header `Authorization`. Hợp đồng tích hợp cần mô tả **toàn bộ vòng đời thông tin bí mật**:
+Security is therefore more than adding an `Authorization` header. Integration contracts must describe the **entire secret lifecycle**:
 
 ~~~text
-Cấp phát -> Phân phối -> Lưu giữ/sử dụng -> Giám sát
-                   |                |
-                   v                v
-               Luân chuyển -> Ngừng dùng khóa cũ
-                                   |
-                                   v
-                             Thu hồi / hủy
+Provision -> Distribute -> Store/Use -> Monitor
+                 |            |
+                 v            v
+              Rotate  -> Retire old key
+                              |
+                              v
+                        Revoke / destroy
 ~~~
 
-Mỗi bước phải có người hoặc hệ thống chịu trách nhiệm, điều kiện kiểm soát, cách kiểm chứng và phương án phục hồi. Một secret chỉ an toàn nếu **được tạo đúng, đi đến đúng nơi, dùng trong đúng phạm vi và có thể ngừng hiệu lực khi cần**.
+Every stage requires a clear owner, control conditions, verification steps, and recovery plan. A secret is only secure when **generated properly, delivered to the right place, used within exact bounds, and revocable on demand**.
 
-### Mục tiêu bài học
+### Lesson Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân biệt **identity, credential, secret, token, certificate và key material**.
-- Thiết kế quy trình **cấp phát** theo danh tính dịch vụ, quyền tối thiểu và thời hạn thích hợp.
-- Chọn cách **lưu giữ, truy xuất và phân phối** mà không đưa secret vào source code hay logs.
-- Thực hiện **rotation có giai đoạn chồng lấp** để hạn chế downtime.
-- Hiểu **expiration, deactivation, revocation** và giới hạn thực tế của việc thu hồi token.
-- Xây dựng **runbook ứng phó rò rỉ**, audit, metrics và bộ kiểm thử hợp đồng.
+- Distinguish **identity, credential, secret, token, certificate, and key material**.
+- Design **provisioning** workflows scoped by service identity, least privilege, and appropriate lifetimes.
+- Choose **storage, retrieval, and distribution** methods that keep secrets out of source code and logs.
+- Execute **zero-downtime rotation with overlap windows**.
+- Understand **expiration, deactivation, revocation**, and practical limits of token revocation.
+- Build **leak-response runbooks**, audits, metrics, and contract test suites.
 
-## 2. Phân biệt danh tính, thông tin bí mật và quyền truy cập
+## 2. Distinguishing identity, secrets, and access permissions
 
-Những khái niệm này liên quan nhưng không thể dùng thay nhau.
+These concepts are related yet not interchangeable.
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 | --- | --- | --- |
-| **Identity / principal** | Chủ thể mà hệ thống nhận diện | Service account `orders-production` |
-| **Credential** | Bằng chứng hoặc cơ chế để xác thực chủ thể | API key, client secret, private key, token |
-| **Secret** | Thông tin phải giữ kín để tránh bị lạm dụng | Giá trị API key, private key, refresh token |
-| **Public identifier** | Định danh có thể dùng để chọn tài khoản/khóa | Client ID, key ID, certificate serial |
-| **Authentication** | Xác minh ai đang gọi | Kiểm tra token, chữ ký, mTLS |
-| **Authorization** | Quyết định chủ thể được làm gì | Scope `payments:create` trên tenant A |
-| **Credential issuer** | Thành phần tạo/cấp/điều phối credential | Identity Provider, API key service, PKI |
-| **Resource server** | API nhận request và kiểm tra quyền | Payment API |
+| **Identity / principal** | Entity recognized by the system | Service account `orders-production` |
+| **Credential** | Proof or mechanism used to authenticate a principal | API key, client secret, private key, token |
+| **Secret** | Information that must stay confidential to prevent misuse | API key value, private key, refresh token |
+| **Public identifier** | Identifier used to select an account or key | Client ID, key ID, certificate serial |
+| **Authentication** | Verifying who is calling | Validating token, signature, mTLS |
+| **Authorization** | Deciding what a principal may do | Scope `payments:create` on tenant A |
+| **Credential issuer** | Component generating/issuing/coordinating credentials | Identity Provider, API key service, PKI |
+| **Resource server** | API receiving requests and checking permissions | Payment API |
 
-**Client ID không mặc nhiên là secret.** Trong OAuth, `client_id` thường được dùng để nhận diện ứng dụng, còn `client_secret` là thông tin xác thực của *confidential client*. Một chứng chỉ X.509 công khai không phải secret; **private key** tương ứng mới phải được bảo vệ.
+**Client ID is not automatically a secret.** In OAuth, `client_id` typically identifies the app, whereas `client_secret` authenticates a *confidential client*. A public X.509 certificate is not a secret; its matching **private key** is what needs protection.
 
-### 2.1. Secret không đồng nghĩa với quyền
+### 2.1. A secret does not equal permission
 
-Một API key hợp lệ có thể chỉ cấp quyền **đọc trạng thái thanh toán**, không được tạo hoàn tiền. Việc xác thực thành công **không** có nghĩa request được phép thực hiện mọi thao tác.
+A valid API key may grant permission only to **read payment status**, not issue refunds. Successful authentication **never** implies permission to execute every action.
 
 ~~~http
 GET /v1/payments/PAY-42 HTTP/1.1
@@ -69,7 +69,7 @@ Host: payments.example.com
 Authorization: Bearer <access-token-redacted>
 ~~~
 
-Nếu token chỉ có scope đọc, gọi:
+If the token only has read scope, calling:
 
 ~~~http
 POST /v1/refunds HTTP/1.1
@@ -80,70 +80,70 @@ Content-Type: application/json
 {"paymentId":"PAY-42","amountMinor":125000}
 ~~~
 
-cần bị từ chối nếu quyền hoàn tiền không được cấp, dù token **hoàn toàn hợp lệ về mặt xác thực**.
+must be rejected when refund permission wasn't granted, even though the token is **completely valid for authentication**.
 
-### 2.2. Mỗi môi trường phải có danh tính riêng
+### 2.2. Each environment must have a separate identity
 
-Không nên dùng một credential chung cho:
+Never share a single credential across:
 
-- Production và staging.
-- Dịch vụ đặt hàng và dịch vụ báo cáo.
-- Nhiều tenant độc lập.
-- Nhân viên quản trị và ứng dụng tự động.
+- Production and staging.
+- Ordering services and reporting services.
+- Multiple independent tenants.
+- Human administrators and automated apps.
 
-Tách danh tính và phạm vi giúp **thu hồi một credential mà không làm tê liệt toàn bộ hệ thống**, đồng thời biết được credential nào đã thực hiện hành động nào.
+Isolating identities and scopes lets you **revoke one credential without paralyzing the entire system**, while accurately attributing actions in audits.
 
-## 3. Những loại secret thường gặp trong tích hợp API
+## 3. Common secret types in API integrations
 
-| Loại | Đặc điểm | Lưu ý vòng đời |
+| Type | Characteristics | Lifecycle notes |
 | --- | --- | --- |
-| **API key tĩnh** | Chuỗi ngẫu nhiên dùng trực tiếp với một API | Cần ID, scope, thời hạn, rotation và revoke |
-| **OAuth client secret** | Credential của confidential client khi trao đổi với authorization server | Không đặt trong ứng dụng public; đổi credential theo cấu hình issuer |
-| **Access token** | Bằng chứng truy cập một resource, thường ngắn hạn | Kiểm tra audience, scope, expiry; có thể là opaque hoặc JWT |
-| **Refresh token** | Có thể dùng để lấy access token mới | Nhạy cảm, cần lưu giữ chặt, rotation/reuse detection nếu được hỗ trợ |
-| **Private key** | Vật liệu ký/chứng minh sở hữu khóa | Tốt nhất nằm trong KMS/HSM hoặc vùng lưu bảo vệ; cần rotation và key ID |
-| **mTLS client private key** | Chứng minh danh tính endpoint trong TLS hai chiều | Quản lý certificate, private key, expiry, trust và revoke |
-| **Database password** | Credential dịch vụ dùng truy cập dữ liệu | Không hardcode; quyền DB tối thiểu; đổi an toàn |
-| **Webhook signing secret** | Khóa để xác minh chữ ký webhook | Cần giai đoạn chấp nhận khóa cũ/mới và chống replay |
+| **Static API key** | Random string used directly against an API | Requires ID, scope, expiry, rotation, and revocation |
+| **OAuth client secret** | Credential for confidential clients talking to authorization servers | Keep out of public apps; rotate per issuer config |
+| **Access token** | Resource access proof, typically short-lived | Validate audience, scope, expiry; may be opaque or JWT |
+| **Refresh token** | Used to acquire new access tokens | Highly sensitive; strict storage, rotation/reuse detection if supported |
+| **Private key** | Key material for signing or proving possession | Best kept in KMS/HSM or protected stores; needs rotation and key IDs |
+| **mTLS client private key** | Proves endpoint identity in mutual TLS | Manage certificate, private key, expiry, trust, and revocation |
+| **Database password** | Service credential for accessing datastores | Never hardcode; least-privilege DB rights; safe rotation |
+| **Webhook signing secret** | Key for verifying webhook signatures | Requires old/new key overlap and anti-replay |
 
-Không phải loại nào cũng nên xử lý bằng một cơ chế rotation duy nhất. Ví dụ:
+Not all secret types share one rotation mechanism. For example:
 
-- **API key** thường được kiểm tra bằng tra cứu record của key.
-- **JWT** có thể được API xác thực chữ ký cục bộ và chưa cần gọi issuer cho mỗi request.
-- **mTLS** liên quan tới chứng chỉ, CA chain, trust policy và private key.
-- **Refresh token** thường có cơ chế rotation và phát hiện sử dụng lại riêng của authorization server.
+- **API keys** are usually verified by looking up the key record.
+- **JWTs** can have signatures verified locally without calling the issuer per request.
+- **mTLS** involves certificates, CA chains, trust policies, and private keys.
+- **Refresh tokens** rely on issuer-specific rotation and reuse detection.
 
-### 3.1. Ưu tiên credential ngắn hạn khi phù hợp
+### 3.1. Prefer short-lived credentials where appropriate
 
-Khi hạ tầng cho phép, service-to-service nên cân nhắc **workload identity** hoặc credential tạm thời được phát theo danh tính workload, thay vì một API key dài hạn chia sẻ giữa nhiều container.
+When infrastructure supports it, service-to-service integrations should consider **workload identities** or ephemeral credentials issued per workload identity, rather than long-lived API keys shared across containers.
 
-Lợi ích:
+Benefits:
 
-- Giảm thời gian credential bị đánh cắp còn sử dụng được.
-- Ít cần phát tán một chuỗi bí mật dài hạn.
-- Có thể gắn quyền vào identity và chính sách ở issuer.
-- Thuận lợi cho audit và rotation tự động.
+- Shrinks usable exposure time if a credential is stolen.
+- Avoids spreading long-lived static secrets.
+- Ties permissions directly to identity and issuer policy.
+- Enables automated auditing and rotation.
 
-Nhưng credential ngắn hạn **vẫn phải được bảo vệ**, và hệ thống phải xử lý sự cố issuer, đồng hồ, cache, refresh và khả năng phục hồi. Không nên xem thời gian sống ngắn là lý do bỏ qua phân quyền hoặc kiểm soát log.
+Even so, short-lived credentials **still require protection**, plus handling for issuer outages, clock drift, caching, refreshes, and resilience. Never treat short lifetimes as an excuse to skip authorization or log redaction.
 
-## 4. Cấp phát secret: tạo đúng chủ thể, đúng phạm vi, đúng thời hạn
+## 4. Provisioning secrets: right principal, right scope, right lifetime
 
-### 4.1. Quy trình cấp phát nên bắt đầu từ câu hỏi nghiệp vụ
+### 4.1. Provisioning should start with business questions
 
-Trước khi phát hành credential cho Order Service gọi Payment API:
+Before issuing a credential for Order Service to call Payment API:
 
-1. **Ai dùng?** `orders-production`, không phải “admin chung”.
-2. **Dùng ở đâu?** Production, một hệ thống hoặc một tenant được xác định.
-3. **Dùng để làm gì?** Tạo payment intent, đọc payment status; không tự động có quyền refund.
-4. **Dùng trong bao lâu?** Chọn TTL phù hợp với loại credential và khả năng tự động đổi.
-5. **Ai phê duyệt?** Chủ sở hữu hệ thống hoặc chính sách cấp phát tự động được ủy quyền.
-6. **Ai có thể xem/thay/thu hồi?** Tài khoản vận hành và service account được phép.
-7. **Khi bị lộ sẽ ảnh hưởng gì?** Blast radius theo scope, tenant và rate limit.
-8. **Đổi bằng cách nào?** Issuer và consumer có hỗ trợ hai credential cùng hiệu lực không?
+1. **Who uses it?** `orders-production`, not a generic "admin."
+2. **Where is it used?** Production, a specific system, or an explicit tenant.
+3. **What is it for?** Creating payment intents and reading payment status—not automatically refunds.
+4. **How long should it live?** Choose TTL matching credential type and automation support.
+5. **Who approves it?** System owner or authorized automated provisioning policy.
+6. **Who can view/rotate/revoke it?** Authorized operations accounts and service accounts.
+7. **What is the blast radius if leaked?** Bounded by scope, tenant, and rate limits.
+8. **How is it rotated?** Do issuer and consumer support two concurrently valid credentials?
 
-Những thông tin này nên trở thành **metadata của credential**, không nằm trong một tệp ghi chú thủ công rời rạc.
+These answers should become **credential metadata**, not scattered manual notes.
 
-### 4.2. Metadata nên được lưu
+### 4.2. Metadata to store
 
 ~~~json
 {
@@ -161,57 +161,57 @@ Những thông tin này nên trở thành **metadata của credential**, không 
 }
 ~~~
 
-Đây là **metadata minh họa** có thể được trả cho quản trị viên được ủy quyền, **không chứa giá trị secret**. Nếu hệ thống quản lý credential có thể xem secret lại bất kỳ lúc nào, rủi ro lộ qua UI, log hoặc tài khoản vận hành sẽ tăng. Với API key tĩnh, thường nên **chỉ hiển thị giá trị đầy đủ một lần khi tạo**, sau đó không thể truy xuất lại.
+This is **illustrative metadata** retrievable by authorized admins, **containing zero secret values**. If a credential management system lets operators view secrets again anytime, risk of exposure via UI, logs, or operator accounts increases. For static API keys, normally **display the full value only once at creation**, never retrievable afterward.
 
-### 4.3. Tạo giá trị bằng nguồn ngẫu nhiên mật mã
+### 4.3. Generate values using cryptographic randomness
 
-API key do server phát phải có **entropy đủ cao** và được tạo bằng **cryptographically secure random number generator (CSPRNG)**. Không dùng:
+Server-issued API keys must have **high entropy** generated via a **cryptographically secure random number generator (CSPRNG)**. Never use:
 
-- Timestamp cộng số tăng dần.
-- UUID tự chế với random không đảm bảo mật mã.
-- Tên user + ngày tạo + chuỗi cố định.
-- Giá trị lấy từ PRNG dùng cho mô phỏng/test không an toàn.
-- Chuỗi ngắn dễ brute force.
+- Timestamps plus incrementing counters.
+- Custom UUIDs backed by insecure randomness.
+- Username + creation date + constant string.
+- Values from non-cryptographic simulation/test PRNGs.
+- Short strings vulnerable to brute force.
 
-Ví dụ mô tả cấu trúc:
+Conceptual structure example:
 
 ~~~text
-API key (mô hình khái niệm):
-  prefix:    để nhận diện loại key, không phải bí mật
-  keyId:     định danh record key, không phải bí mật
-  secret:    phần ngẫu nhiên dài, chỉ hiển thị một lần
+API key (conceptual model):
+  prefix:    identifies key type, not a secret
+  keyId:     identifies key record, not a secret
+  secret:    long random portion, displayed once only
 
-Chỉ secret ngẫu nhiên có entropy cao mới là bằng chứng sở hữu.
+Only the high-entropy random secret serves as proof of possession.
 ~~~
 
-Độ dài ký tự hiển thị không đồng nhất với entropy: mã hóa Base64/hex chỉ **biểu diễn** các byte ngẫu nhiên, không tự làm nguồn ngẫu nhiên mạnh hơn.
+Displayed character length does not equal entropy: Base64 or hex encoding only **formats** random bytes without making a weak generator stronger.
 
-### 4.4. Cấp quyền tối thiểu ngay từ đầu
+### 4.4. Enforce least privilege from the start
 
-Không nên phát một khóa có quyền `*:*` cho thao tác chỉ cần tạo đơn. Quyền tối thiểu gồm:
+Never issue a `*:*` key for a service that only creates orders. Least privilege includes:
 
-- **Scope hành động**: `payments:create` khác `refunds:create`.
-- **Giới hạn tài nguyên/tenant**: chỉ được tác động tới dữ liệu thuộc phạm vi đã cấp.
-- **Môi trường**: khóa staging không dùng được ở production.
-- **Thời hạn**: không tồn tại vô hạn nếu nghiệp vụ không cần.
-- **Điều kiện bổ sung** nếu phù hợp: mTLS binding, nguồn gọi tin cậy, rate limit hoặc chính sách thiết bị.
+- **Action scopes**: `payments:create` distinct from `refunds:create`.
+- **Resource/tenant bounds**: restricted strictly to granted data scopes.
+- **Environment isolation**: staging keys rejected in production.
+- **Expiration**: never infinite unless genuinely unavoidable.
+- **Extra conditions** where warranted: mTLS binding, trusted origin, rate limits, or device policies.
 
-Giới hạn theo IP có thể là một **lớp phòng vệ bổ sung**, nhưng không thay thế xác thực và có thể gây vấn đề với NAT, proxy hoặc thay đổi địa chỉ của workload.
+IP restrictions can serve as a **defense-in-depth layer**, yet never replace authentication and can break behind NAT, proxies, or workload IP shifts.
 
-### 4.5. Không phát “một khóa cho cả công ty”
+### 4.5. Never issue "one key for the whole company"
 
-Một credential chia sẻ khiến:
+A shared credential causes:
 
-- Không xác định được service nào gây lỗi hoặc có dấu hiệu bị chiếm.
-- Không thể thu hồi chỉ một consumer.
-- Rotation đòi đồng bộ tất cả dịch vụ.
-- Scope phải mở rộng theo nhu cầu lớn nhất, làm tăng blast radius.
+- Inability to pinpoint which service caused errors or shows signs of compromise.
+- Inability to revoke a single consumer independently.
+- Rotation requiring synchronized updates across every service.
+- Scope creep to satisfy the broadest consumer, inflating blast radius.
 
-Tốt hơn là **identity riêng cho mỗi workload/tích hợp**, với inventory có thể truy vết owner và mục đích.
+Prefer a **dedicated identity per workload/integration** backed by an inventory tracking owner and purpose.
 
-## 5. Phân phối secret: làm sao credential đến đúng workload?
+## 5. Distributing secrets: how do credentials reach the right workload?
 
-Cấp phát không kết thúc khi issuer tạo xong key. Credential phải được đưa tới consumer bằng **kênh có xác thực và mã hóa**, không rơi vào nơi lưu trữ ngoài ý muốn.
+Provisioning does not end once the issuer creates a key. Credentials must reach consumers over **authenticated, encrypted channels** without landing in unintended stores.
 
 ~~~mermaid
 sequenceDiagram
@@ -219,58 +219,58 @@ sequenceDiagram
     participant M as Secret Manager
     participant W as Order Workload
     participant A as Payment API
-    I->>I: Tạo credential + scope + expiry
-    I->>M: Lưu secret an toàn theo phiên bản
-    W->>M: Xác thực workload identity
-    M-->>W: Trả secret theo quyền truy xuất
+    I->>I: Generate credential + scope + expiry
+    I->>M: Store versioned secret securely
+    W->>M: Authenticate workload identity
+    M-->>W: Return secret per access policy
     W->>A: HTTPS + credential
-    A->>A: Kiểm tra credential và authorization
-    A-->>W: Response theo hợp đồng
+    A->>A: Verify credential and authorization
+    A-->>W: Response per contract
 ~~~
 
-### 5.1. Những kênh cần tránh
+### 5.1. Channels to avoid
 
-- Gửi secret qua email, tin nhắn hoặc ticket không có cơ chế kiểm soát thích hợp.
-- Dán secret vào pull request hoặc bình luận code review.
-- Truyền secret trong query string như `?api_key=...` vì URL dễ xuất hiện trong logs, lịch sử, analytics và referrer.
-- Đưa secret vào đường dẫn URL, tên file, tên image hoặc metadata dễ lộ.
-- Truyền secret từ CI vào log của bước build.
+- Sending secrets via email, chat, or tickets without dedicated protection.
+- Pasting secrets into pull requests or code-review comments.
+- Passing secrets in query strings like `?api_key=...`, which leak into logs, history, analytics, and referrers.
+- Embedding secrets in URL paths, filenames, image names, or public metadata.
+- Printing CI secrets into build logs.
 
-### 5.2. Kênh được ưu tiên
+### 5.2. Preferred channels
 
-- Secret manager có **authentication bằng danh tính workload** và policy truy cập cụ thể.
-- Credential tạm thời do identity provider phát trực tiếp cho workload đã xác thực.
-- Hệ thống phân phối certificate/private key được quản lý, có cơ chế refresh an toàn.
-- Cơ chế inject secret vào container/runtime **không ghi vào image hoặc source control**.
+- Secret managers using **workload identity authentication** and granular access policies.
+- Ephemeral credentials issued directly by an identity provider to authenticated workloads.
+- Managed certificate/private-key distribution systems with safe refresh.
+- Runtime secret injection mechanisms **keeping secrets out of container images and source control**.
 
-Ngay cả khi dùng secret manager, **lớp cuối cùng đưa giá trị vào tiến trình** vẫn cần kiểm soát: environment variables, file mount, process arguments và heap memory đều có các rủi ro riêng.
+Even with a secret manager, **the final delivery into the process** needs controls: environment variables, mounted files, process arguments, and heap memory each carry distinct risks.
 
-## 6. Lưu giữ secret: không hardcode và không coi mã hóa là đủ
+## 6. Storing secrets: never hardcode and do not treat encryption alone as enough
 
-### 6.1. Secret manager và KMS giải quyết những bài toán khác nhau
+### 6.1. Secret managers and KMS solve different problems
 
-| Thành phần | Vai trò chính |
+| Component | Primary role |
 | --- | --- |
-| **Secret manager** | Lưu phiên bản secret, kiểm soát truy cập, audit, cấp phát và rotation workflow |
-| **KMS** | Quản lý key dùng cho mã hóa/giải mã hoặc ký, thực thi policy về việc sử dụng key |
-| **HSM** | Bảo vệ vật liệu khóa và thực hiện thao tác mật mã trong phần cứng chuyên dụng |
-| **Workload identity provider** | Cấp danh tính hoặc token ngắn hạn cho workload đã được xác minh |
-| **Certificate authority / PKI** | Phát hành và quản lý chứng chỉ, chuỗi tin cậy và đôi khi cơ chế thu hồi |
+| **Secret manager** | Stores secret versions, enforces access control, auditing, provisioning, and rotation workflows |
+| **KMS** | Manages encryption/decryption or signing keys and enforces key-usage policies |
+| **HSM** | Protects key material and executes cryptographic operations in dedicated hardware |
+| **Workload identity provider** | Issues identities or short-lived tokens to verified workloads |
+| **Certificate authority / PKI** | Issues and manages certificates, trust chains, and optionally revocation |
 
-Một secret manager có thể sử dụng KMS để mã hóa dữ liệu lưu trữ; nhưng **mã hóa at rest không thay thế authorization, audit, isolation và rotation**.
+A secret manager may use KMS to encrypt stored secrets, yet **encryption at rest does not replace authorization, auditing, isolation, or rotation**.
 
-### 6.2. Không đặt secret trong source code hoặc image
+### 6.2. Never embed secrets in source code or images
 
-Sai:
+Wrong:
 
 ~~~text
 config:
   payment_api_key: "REAL_SECRET_VALUE_HERE"
 ~~~
 
-Đây là **chuỗi ký hiệu để minh họa lỗi thiết kế**, không phải credential thật.
+This is an **illustrative placeholder showing a design flaw**, not a real credential.
 
-Cách tốt hơn là mã ứng dụng chỉ biết **tham chiếu định danh** đến secret:
+A better approach keeps only **logical references** in application config:
 
 ~~~yaml
 paymentApi:
@@ -278,40 +278,40 @@ paymentApi:
   credentialRef: "secret://production/orders/payment-api"
 ~~~
 
-`secret://...` là **quy ước giả định của bài học**, không phải URI scheme tiêu chuẩn. Runtime có quyền truy cập secret manager thông qua identity riêng; file config không chứa secret.
+`secret://...` is an **illustrative convention for this lesson**, not a standard URI scheme. The runtime authenticates to the secret manager using its own identity; config files contain zero secrets.
 
-### 6.3. Environment variable không tự động trở thành “an toàn”
+### 6.3. Environment variables are not automatically "secure"
 
-Đưa secret vào biến môi trường tốt hơn hardcode trong repository ở nhiều tình huống, nhưng **không phải nơi lưu trữ bí mật lý tưởng trong mọi hệ thống**:
+Passing secrets via environment variables improves on hardcoding in Git in many scenarios, yet **is not ideal secret storage in every environment**:
 
-- Có thể bị lộ qua debug dump, công cụ quản trị tiến trình, cấu hình deployment hoặc log in env.
-- Có thể tồn tại ở nhiều process con.
-- Một số runtime chỉ đọc giá trị lúc khởi động, khiến rotation cần restart.
-- Khi lộ deployment manifest hoặc hệ thống CI, secret vẫn có nguy cơ bị truy cập.
+- Secrets can leak in debug dumps, process inspection tools, deployment manifests, or env-printing logs.
+- Variables propagate to child processes.
+- Many runtimes read env vars only at startup, forcing restarts on rotation.
+- Exposing deployment configs or CI systems still exposes the secrets.
 
-Nếu phải dùng environment variables, cần hạn chế quyền đọc, không in env, không truyền qua command line và có quy trình cập nhật/khởi động lại có kiểm soát. Nếu runtime hỗ trợ, có thể dùng **file mount với quyền hạn chặt** hoặc SDK lấy secret bằng identity, kèm refresh an toàn.
+If environment variables are required, restrict read permissions, never dump `env`, never pass secrets via command-line flags, and maintain controlled rollout/restart workflows. Where supported, prefer **tightly permissioned file mounts** or identity-authenticated secret SDKs with safe refresh.
 
-### 6.4. Bộ nhớ tiến trình và log
+### 6.4. Process memory and logs
 
-Secret cuối cùng thường phải được sử dụng trong bộ nhớ để ký hoặc gửi request, trừ khi thao tác khóa nằm hoàn toàn trong KMS/HSM. Do đó:
+Eventually, secrets must enter memory to sign or send requests unless operations execute inside KMS/HSM. Therefore:
 
-- Không log request headers có chứa credential.
-- Không log toàn bộ configuration object hoặc exception kèm token.
-- Che/mask dữ liệu trong tracing, APM, debug và hệ thống hỗ trợ khách hàng.
-- Giới hạn quyền truy cập memory dump và thời gian lưu log.
-- Giảm thời gian giữ secret trong bộ nhớ nếu kiến trúc cho phép.
-- Không coi **xóa biến trong code** là bảo đảm các byte đã biến mất hoàn toàn khỏi bộ nhớ do runtime, garbage collector hoặc crash dump.
+- Never log request headers containing credentials.
+- Never log full configuration objects or exceptions carrying tokens.
+- Mask secrets in tracing, APM, debug tools, and customer support tooling.
+- Restrict memory dump access and log retention periods.
+- Minimize how long secrets stay in memory where architecture permits.
+- Never assume **clearing a variable in code** erases all bytes from runtime memory, garbage collectors, or crash dumps.
 
-**Redaction là yêu cầu xuyên suốt các tầng**, gồm gateway, reverse proxy, service, monitoring và support tooling.
+**Redaction is required across every layer**, including gateways, reverse proxies, services, monitoring, and support tools.
 
-## 7. Không lưu API key thô nếu server chỉ cần kiểm tra tính hợp lệ
+## 7. Do not store raw API keys if the server only needs to verify validity
 
-Với API key tĩnh có entropy cao và được issuer tạo ngẫu nhiên, resource server có thể **lưu giá trị dẫn xuất một chiều** để so sánh/tra cứu, thay vì lưu plaintext key.
+For high-entropy, server-generated static API keys, resource servers can **store one-way derived verifiers** for lookup/comparison rather than plaintext keys.
 
-Ví dụ mô hình:
+Conceptual model:
 
 ~~~text
-Khi cấp key:
+When issuing key:
   fullKey = prefix + keyId + highEntropySecret
   record = {
       keyId,
@@ -321,28 +321,28 @@ Khi cấp key:
       expiresAt,
       status
   }
-  trả fullKey đúng một lần cho caller được phép
+  return fullKey exactly once to the authorized caller
 
-Khi xác thực:
-  tìm record theo keyId
-  kiểm tra status / expiry / scope
-  tính verifier từ secret được gửi
-  so sánh an toàn với verifier đã lưu
+When authenticating:
+  look up record by keyId
+  check status / expiry / scope
+  compute verifier from presented secret
+  constant-time compare against stored verifier
 ~~~
 
-Đây là **pseudocode kiến trúc**; cách tạo, lưu key HMAC, định dạng key và xử lý thời gian so sánh phải do hệ thống bảo mật cụ thể triển khai đúng.
+This is **architectural pseudocode**; generating and protecting HMAC keys, key formatting, and constant-time comparison must follow concrete security implementation standards.
 
-Phân biệt:
+Distinguish:
 
-- **API key ngẫu nhiên entropy cao:** có thể lưu digest/HMAC để xác minh mà không giữ key thô.
-- **Mật khẩu do người dùng chọn:** thường có entropy thấp hơn và dễ đoán; cần **password hashing chuyên dụng có salt và cost** như Argon2id theo chính sách, không chỉ dùng SHA-256 không salt.
-- **Private key** dùng để ký/giải mã: hệ thống phải có khả năng **sử dụng key material hoặc gọi KMS/HSM**, nên không thể thay bằng hash để thực hiện ký.
+- **High-entropy random API keys:** can store digests/HMAC verifiers without keeping raw keys.
+- **User-chosen passwords:** have lower entropy and guessability; require **salted, cost-tuned password hashing** such as Argon2id per policy—never plain unsalted SHA-256.
+- **Private keys** for signing/decryption: systems must **use the key material or invoke KMS/HSM**, so they cannot be replaced with one-way hashes.
 
-Không áp dụng một mô hình lưu trữ cho mọi loại secret.
+Never apply one storage model uniformly across all secret types.
 
-## 8. Sử dụng secret trong HTTP request mà không làm lộ qua kênh phụ
+## 8. Using secrets in HTTP requests without side-channel leaks
 
-### 8.1. Bearer access token
+### 8.1. Bearer access tokens
 
 ~~~http
 POST /v1/payments HTTP/1.1
@@ -354,18 +354,18 @@ Idempotency-Key: payment-ORD-81-01
 {"orderId":"ORD-81","amountMinor":125000,"currency":"VND"}
 ~~~
 
-Trong ví dụ, dấu `<access-token-redacted>` là **placeholder**, không phải token có thể sử dụng. Khi sử dụng bearer token, **bất kỳ bên nào chiếm được token hợp lệ có thể thử dùng token** trong giới hạn quyền và thời gian sống, trừ khi có thêm cơ chế ràng buộc token với người sở hữu khóa/kênh.
+`<access-token-redacted>` is a **placeholder**, not a usable token. With bearer tokens, **anyone obtaining a valid token can try using it** within its granted scope and lifetime unless additional sender/channel binding applies.
 
-Vì vậy:
+Therefore:
 
-- Chỉ gửi qua **HTTPS/TLS được xác thực**.
-- Không đưa token vào query string, log hoặc thông báo lỗi.
-- Kiểm tra `audience`, issuer, scope, expiry và quyền trên resource.
-- Không gửi lại bearer token sang origin khác khi gặp redirect nếu không có chính sách tin cậy rõ ràng.
+- Transmit only over **verified HTTPS/TLS**.
+- Keep tokens out of query strings, logs, and error messages.
+- Verify `audience`, issuer, scope, expiry, and resource permissions.
+- Never resend bearer tokens to a different origin on redirect without explicit trust policies.
 
-### 8.2. API key trong header riêng
+### 8.2. API keys in custom headers
 
-Một API có thể công bố:
+An API may publish:
 
 ~~~http
 GET /v1/inventory/BOOK-42 HTTP/1.1
@@ -373,11 +373,11 @@ Host: inventory.example.com
 X-API-Key: <api-key-redacted>
 ~~~
 
-`X-API-Key` chỉ là ví dụ về **header do API tự định nghĩa**, không phải một chuẩn xác thực chung bắt buộc. Gateway và ứng dụng phải thống nhất nơi đọc credential, cách che log, phạm vi quyền và lỗi xác thực.
+`X-API-Key` is merely an example of an **API-defined custom header**, not a mandatory universal standard. Gateways and applications must align on header parsing, log redaction, permission scopes, and auth error behavior.
 
 ### 8.3. mTLS
 
-Với mutual TLS, client có thể chứng minh danh tính qua certificate/private key trong TLS handshake. Server cần kiểm tra **chuỗi tin cậy và danh tính được ủy quyền**, không chỉ việc “có chứng chỉ”:
+With mutual TLS, clients prove identity via certificates/private keys during the TLS handshake. Servers must check **trust chains and authorized identities**, not merely "any certificate is present":
 
 ~~~text
 Client workload
@@ -393,114 +393,114 @@ API ingress
 Resource API
 ~~~
 
-Nếu TLS kết thúc ở gateway, đường đi tiếp tới backend cần **ranh giới tin cậy và truyền danh tính** an toàn. Không tự tin một header định danh client do caller bên ngoài có thể tùy ý đặt.
+If TLS terminates at the gateway, the backend path requires secure **trust boundaries and identity propagation**. Never trust a client-supplied identity header originating from external callers.
 
-## 9. Đặt thời hạn sống và refresh: credential không nên tồn tại vô hạn
+## 9. Setting lifetimes and refresh: credentials must not live forever
 
-Một vòng đời có thể có các mốc:
+A lifecycle may have milestones:
 
 ~~~text
 issuedAt ---- active ---- rotateBy ---- expiresAt
                   |
-                  +---- revokedAt (có thể xảy ra trước expiry)
+                  +---- revokedAt (may occur before expiry)
 ~~~
 
-### 9.1. Expiration khác rotation
+### 9.1. Expiration differs from rotation
 
-- **Expiration:** credential bị từ chối khi vượt thời hạn hiệu lực đã công bố.
-- **Rotation:** thay credential đang dùng bằng credential mới, thường có quy trình chuyển đổi.
-- **Revocation:** chủ động vô hiệu hóa credential trước thời hạn hoặc khi không còn được phép dùng.
+- **Expiration:** credential is rejected once past its published validity timestamp.
+- **Rotation:** replacing an active credential with a new one, usually via a coordinated transition.
+- **Revocation:** actively invalidating a credential early or when access is no longer permitted.
 
-Một credential có thể **chưa hết hạn nhưng đã bị thu hồi**. Một credential có thể đã được rotation nhưng **vẫn còn hiệu lực trong giai đoạn chồng lấp**.
+A credential can be **unexpired yet revoked**. A credential can also be rotated while **still temporarily valid during an overlap window**.
 
-### 9.2. TTL là quyết định về rủi ro và khả năng vận hành
+### 9.2. TTL is a risk and operability decision
 
-TTL ngắn:
+Short TTLs:
 
-- Giảm thời gian credential bị lộ còn dùng được.
-- Tăng nhu cầu refresh và độ phụ thuộc vào issuer/secret service.
-- Có thể gây outage nếu client không tự lấy credential mới đúng cách.
+- Shrink how long a leaked credential stays usable.
+- Increase refresh frequency and dependency on issuers/secret services.
+- Can cause outages if clients fail to retrieve fresh credentials reliably.
 
-TTL dài:
+Long TTLs:
 
-- Dễ vận hành hơn nếu hạ tầng còn thủ công.
-- Tăng cửa sổ lạm dụng khi bị rò rỉ.
-- Yêu cầu kiểm soát rotation, inventory và thu hồi cẩn thận hơn.
+- Easier to operate in manual setups.
+- Widen the abuse window on leaks.
+- Demand stricter rotation, inventory, and revocation tracking.
 
-**Không tồn tại một TTL chung phù hợp cho mọi secret.** Hãy phân loại theo khả năng tự động cấp phát, độ nhạy quyền, rủi ro rò rỉ và đặc tính kết nối.
+**No single TTL fits every secret.** Classify by automation capability, privilege sensitivity, leak exposure, and connection characteristics.
 
-### 9.3. Kiểm tra thời gian và lệch đồng hồ
+### 9.3. Time checks and clock skew
 
-Token có trường thời gian như `exp` và `nbf` có thể bị ảnh hưởng bởi lệch đồng hồ. Resource server phải cấu hình đồng bộ thời gian và một khoảng leeway nhỏ nếu chính sách hỗ trợ; không mở leeway quá lớn làm suy giảm ý nghĩa expiry.
+Tokens with time claims like `exp` and `nbf` are sensitive to clock drift. Resource servers must sync clocks and configure small leeway if allowed by policy—never widening leeway so far that expiry loses meaning.
 
-Client nên chủ động refresh **trước khi token hết hạn**, có jitter để tránh hàng nghìn workload đồng loạt gọi issuer, và giới hạn số lần retry khi issuer quá tải.
+Clients should refresh proactively **before expiration**, add jitter so thousands of workloads do not stampede the issuer simultaneously, and cap retries when the issuer is overloaded.
 
-## 10. Luân chuyển secret: một thay đổi phối hợp giữa issuer và consumer
+## 10. Secret rotation: coordinated change across issuer and consumer
 
-**Rotation** là quy trình thay một credential bằng credential khác mà không cần giữ mã bí mật cũ vô thời hạn.
+**Rotation** replaces one credential with another so secrets do not persist indefinitely.
 
-Ví dụ Order Service dùng API key `K-old` để gọi Payment API; cần thay sang `K-new`.
+Suppose Order Service uses API key `K-old` to call Payment API and must switch to `K-new`.
 
-### 10.1. Rotation an toàn có giai đoạn chồng lấp
+### 10.1. Safe rotation with an overlap window
 
 ~~~mermaid
 sequenceDiagram
     participant O as Order Service
     participant M as Secret Manager
     participant P as Payment API
-    P->>P: Phát hành K-new, K-old vẫn hợp lệ
-    P->>M: Cập nhật phiên bản secret mới
-    M-->>O: Workload nhận K-new
-    O->>P: Request dùng K-new
-    P-->>O: 2xx và audit keyId mới
-    Note over O,P: Xác minh mọi replica/worker đã chuyển
-    P->>P: Vô hiệu hóa K-old
-    O->>P: Chỉ dùng K-new
+    P->>P: Issue K-new while K-old stays valid
+    P->>M: Publish new secret version
+    M-->>O: Workload fetches K-new
+    O->>P: Requests using K-new
+    P-->>O: 2xx and audit new keyId
+    Note over O,P: Verify all replicas/workers migrated
+    P->>P: Deactivate K-old
+    O->>P: Uses K-new exclusively
 ~~~
 
-Các bước:
+Steps:
 
-1. **Chuẩn bị:** biết owner, consumer, môi trường, scope, TTL và policy rollback.
-2. **Tạo khóa mới:** phát hành `K-new` với scope tương đương hoặc scope được thu hẹp có chủ đích.
-3. **Chồng lấp:** tạm thời chấp nhận cả `K-old` và `K-new` nếu mô hình credential cho phép.
-4. **Phân phối:** cập nhật secret manager hoặc cơ chế workload identity.
-5. **Chuyển consumer:** rolling restart/reload/refresh có kiểm soát; không cập nhật toàn bộ đồng thời nếu có rủi ro.
-6. **Xác minh:** theo dõi request dùng `keyId` mới trên mọi instance, job, worker và đường xử lý hiếm.
-7. **Thu hồi khóa cũ:** sau khi đạt điều kiện an toàn hoặc theo hạn chót bảo mật.
-8. **Đối soát:** kiểm tra 401/403, lỗi downstream, audit và trạng thái các client.
+1. **Prepare:** confirm owner, consumers, environment, scopes, TTL, and rollback policy.
+2. **Issue new key:** generate `K-new` with equivalent or intentionally narrowed scopes.
+3. **Overlap:** temporarily accept both `K-old` and `K-new` if the credential model permits.
+4. **Distribute:** update secret manager or workload identity mechanism.
+5. **Roll out consumers:** controlled rolling restart/reload/refresh; avoid risky all-at-once flips.
+6. **Verify:** monitor traffic using the new `keyId` across all instances, jobs, workers, and infrequent paths.
+7. **Revoke old key:** once safety checks pass or the security deadline arrives.
+8. **Reconcile:** inspect `401`/`403` rates, downstream errors, audits, and client health.
 
-**Điểm bắt buộc:** Thời gian chồng lấp **không nên kéo dài vô hạn** vì sẽ làm tăng số credential đang hoạt động. Cần lịch và điều kiện kết thúc rõ ràng.
+**Mandatory rule:** Overlap windows **must not stretch indefinitely**, as doing so increases active credentials. Enforce explicit schedules and cutoffs.
 
-### 10.2. Nếu provider chỉ cho một secret tại một thời điểm?
+### 10.2. What if the provider allows only one active secret at a time?
 
-Một số hệ thống legacy không cho hai key cùng hiệu lực. Khi đó **không thể giả định zero-downtime rotation** chỉ nhờ đổi config.
+Some legacy systems do not support two concurrent keys. In those cases, **zero-downtime rotation cannot be guaranteed** merely by updating configuration.
 
-Cần cân nhắc:
+Consider:
 
-- Dùng danh tính/service account mới song song rồi chuyển traffic.
-- Cơ chế proxy trung gian đã được bảo vệ.
-- Cửa sổ bảo trì có thông báo, nếu thực sự không có cách chồng lấp.
-- Cải tiến provider hoặc đổi loại authentication lâu dài.
+- Provisioning a parallel identity/service account and shifting traffic across.
+- Using a protected intermediary proxy.
+- Scheduling an announced maintenance window when overlap is genuinely impossible.
+- Upgrading the provider or migrating authentication mechanisms long term.
 
-Nếu không thể chuyển an toàn, phải **nói rõ downtime và phương án xử lý**, không ghi trong runbook rằng mọi rotation đều không gián đoạn.
+If a zero-downtime swap is impossible, **explicitly document expected downtime and recovery steps** rather than claiming every rotation is seamless.
 
-### 10.3. Thế nào là “đã chuyển xong”?
+### 10.3. What does "migration complete" actually mean?
 
-Không chỉ kiểm tra rằng deployment mới đã thành công. Còn phải xét:
+Do not check only whether the latest deployment succeeded. Also check:
 
-- Worker chạy lâu chưa restart.
-- Tác vụ queue giữ credential cũ trong cấu hình.
-- Cron job chỉ chạy một lần mỗi tuần.
-- Client ở vùng khác hoặc disaster recovery site.
-- Batch retry dùng snapshot cấu hình cũ.
-- Kết nối đang giữ token/certificate cũ.
-- Hệ thống backup/restore có thể khởi tạo lại credential cũ.
+- Long-running workers that haven't restarted.
+- Queued tasks holding old credentials in config snapshots.
+- Cron jobs running only once a week.
+- Clients in secondary regions or disaster recovery sites.
+- Batch retries replaying stale configurations.
+- Persistent connections holding older tokens or certificates.
+- Backup/restore workflows that might resurrect old credentials.
 
-Một điều kiện đủ thực hành có thể là: **không còn request hợp lệ dùng key cũ trong khoảng quan sát lớn hơn chu kỳ gọi tối đa đã biết**, kèm inventory consumer xác nhận. Điều này vẫn cần đánh giá riêng với job hiếm và hệ thống offline.
+A practical check is: **zero valid requests observed using the old key over an interval exceeding the longest known call cadence**, backed by a verified consumer inventory. Rare jobs and offline systems still require explicit verification.
 
-## 11. Rotation của secret manager và ứng dụng sử dụng cache
+## 11. Secret manager rotation and application caching
 
-Lưu secret phiên bản mới **không có nghĩa mọi process tự động cập nhật**. Trong runtime:
+Saving a new secret version **does not automatically update every running process**. At runtime:
 
 ~~~text
 Secret Manager:
@@ -515,37 +515,37 @@ Order Service instance B:
   cache -> K-old
 ~~~
 
-Instance B vẫn dùng khóa cũ cho đến khi reload, TTL cache hết hoặc được restart.
+Instance B keeps using the old key until it reloads, its cache TTL expires, or it restarts.
 
-### 11.1. Chiến lược refresh
+### 11.1. Refresh strategies
 
-| Cách làm | Ưu điểm | Rủi ro/điều kiện |
+| Approach | Pros | Risks / conditions |
 | --- | --- | --- |
-| Fetch secret mỗi request | Ít giữ cache stale | Tăng latency và phụ thuộc secret manager |
-| Cache theo TTL ngắn | Giảm call, có cơ chế tự cập nhật | Cần TTL hợp lý và xử lý refresh lỗi |
-| Watch/push update | Đổi gần thời gian thực | Cần xử lý mất event, reconnect và race |
-| Rolling restart | Đơn giản cho app load config lúc start | Cần capacity dự phòng, kiểm soát thứ tự rollout |
-| Workload token ngắn hạn | Rotation thường xuyên và tự động | Phụ thuộc issuer, token refresh và clock |
+| Fetch secret on every request | Minimal stale caching | Adds latency and secret-manager dependency |
+| Short-TTL cache | Cuts calls with automatic updates | Needs tuned TTL and refresh-error handling |
+| Watch / push updates | Near real-time rotation | Must handle dropped events, reconnects, and races |
+| Rolling restart | Simple for startup-loaded apps | Needs spare capacity and rollout ordering |
+| Short-lived workload tokens | Frequent, automated rotation | Depends on issuer, refresh logic, and clocks |
 
-Không chọn “fetch mỗi request” một cách máy móc: nếu secret manager tạm lỗi, API có thể bị ảnh hưởng toàn diện. Có thể cần cache an toàn, TTL hợp lý và cơ chế phục hồi; nhưng **không được cố sử dụng mã đã thu hồi** chỉ để tiếp tục phục vụ.
+Do not blindly pick "fetch on every request": a brief secret-manager hiccup can take down the API. Safe caching with bounded TTLs and graceful recovery helps, yet **never try to keep using revoked credentials** just to stay online.
 
-### 11.2. Tách quyền đọc và quyền quản lý secret
+### 11.2. Separate secret-read permissions from secret-management permissions
 
-Workload chỉ cần **đọc secret cụ thể**. Nó thường **không cần quyền tạo/xóa/sửa chính sách** của mọi secret. Pipeline rotation cần quyền khác, có audit và kiểm soát riêng.
+A workload only needs to **read its specific secret**. It generally **must not hold create/delete/policy-edit permissions** across secrets. Rotation pipelines require separate, audited, tightly controlled permissions.
 
-Nếu mọi process có quyền thay secret, một lỗi ứng dụng có thể làm hỏng credential của nhiều dịch vụ.
+If every process can mutate secrets, one application bug can wipe out credentials across multiple services.
 
-## 12. Rotation cặp khóa ký JWT và JWKS
+## 12. Rotating JWT signing key pairs and JWKS
 
-Khi issuer ký JWT bằng private key, resource server thường xác minh bằng public key được công bố qua **JWKS** hoặc cơ chế phân phối khóa tương đương.
+When an issuer signs JWTs with a private key, resource servers typically verify using public keys published via **JWKS** or an equivalent key-distribution mechanism.
 
-### 12.1. Hai loại khóa có vai trò khác nhau
+### 12.1. Two keys with distinct roles
 
-- **Private signing key:** bí mật, chỉ issuer được phép dùng để ký; nên bảo vệ bằng KMS/HSM khi phù hợp.
-- **Public verification key:** công khai có kiểm soát tính xác thực nguồn; resource server dùng để xác minh chữ ký.
-- **`kid` (key ID):** giúp chọn khóa xác minh phù hợp; **không phải bí mật** và không tự chứng minh token đáng tin.
+- **Private signing key:** secret used solely by the issuer to sign; protect with KMS/HSM where warranted.
+- **Public verification key:** published with source authenticity; used by resource servers to verify signatures.
+- **`kid` (key ID):** helps select the matching verification key; **not a secret** and does not prove token validity by itself.
 
-Ví dụ JWT header minh họa:
+Illustrative JWT header:
 
 ~~~json
 {
@@ -555,77 +555,77 @@ Ví dụ JWT header minh họa:
 }
 ~~~
 
-Client/validator không được tin thuật toán hoặc URL lấy khóa do header token tùy ý đưa ra. Validator phải có **allowlist thuật toán và issuer/trust source cố định**, tránh các sai cấu hình liên quan đến algorithm confusion hoặc key substitution.
+Clients and validators must never trust arbitrary algorithms or key-fetch URLs from token headers. Validators require **fixed algorithm allowlists and trusted issuer/key sources** to prevent algorithm-confusion and key-substitution flaws.
 
-### 12.2. Trình tự rotation tránh gãy xác minh token
+### 12.2. Rotation sequence avoiding verification outages
 
-1. Sinh key pair mới `B` và bảo vệ private key.
-2. **Công bố public key B** trong JWKS/trust source trong khi vẫn giữ public key A.
-3. Đợi validator lấy được khóa B, tính đến cache TTL và propagation.
-4. Chuyển issuer sang **ký token mới bằng private key B**.
-5. Tiếp tục công bố public key A đủ lâu để các **token hợp lệ đã ký bằng A** còn xác minh được.
-6. Khi các token A hết hiệu lực và cache đã được xử lý theo chính sách, gỡ A.
-7. Thu hồi/hủy private key A theo retention và incident policy.
-
-~~~text
-Thời đoạn 1:  Issuer ký A     JWKS công bố [A]
-Thời đoạn 2:  Issuer ký A     JWKS công bố [A, B]
-Thời đoạn 3:  Issuer ký B     JWKS công bố [A, B]
-Thời đoạn 4:  Issuer ký B     JWKS công bố [B]
-~~~
-
-**Không gỡ public key A ngay khi issuer bắt đầu ký B** nếu vẫn tồn tại access token A chưa hết hạn mà hệ thống có trách nhiệm chấp nhận.
-
-### 12.3. Rotation key khác với thu hồi từng JWT
-
-JWT được resource server xác minh **ngoại tuyến** có thể tiếp tục được chấp nhận cho tới `exp` nếu:
-
-- Chữ ký vẫn hợp lệ dưới public key còn tin cậy.
-- Resource server không tra cứu trạng thái thu hồi.
-- Chưa có chính sách đặc biệt buộc từ chối token.
-
-Thu hồi **một refresh token** hoặc client secret không tự động làm mọi access token đã phát hành mất hiệu lực ở resource server. Muốn revocation gần tức thời cần thiết kế bổ sung, ví dụ:
-
-- Access token rất ngắn hạn và không refresh sau revoke.
-- Introspection/reference token với kiểm tra trạng thái.
-- Denylist theo token ID hoặc session/credential version có TTL.
-- Key revoke với phạm vi rộng, chấp nhận ảnh hưởng tới mọi token ký bằng key đó.
-
-Mỗi cách có độ trễ, chi phí và blast radius khác nhau.
-
-## 13. Refresh token rotation và phát hiện dùng lại
-
-Trong OAuth, refresh token thường có quyền đổi lấy access token mới. Vì vậy nó nhạy cảm và có thể tồn tại lâu hơn access token.
-
-Một cơ chế **refresh token rotation** điển hình:
+1. Generate new key pair `B` and protect its private key.
+2. **Publish public key B** in JWKS/trust store while retaining public key A.
+3. Wait for validators to pick up key B, accounting for cache TTLs and propagation.
+4. Switch the issuer to **sign new tokens with private key B**.
+5. Keep publishing public key A long enough for **valid tokens signed by A** to verify until expiry.
+6. Once A-signed tokens expire and caches clear per policy, remove A.
+7. Retire/destroy private key A per retention and incident policies.
 
 ~~~text
-Client có RT-1
-  -> gửi RT-1 đến authorization server
-  <- nhận access token mới + RT-2
-
-RT-1 không còn hợp lệ theo cơ chế rotation.
-
-Nếu RT-1 bị sử dụng lại:
-  -> authorization server có thể phát hiện replay
-  -> kích hoạt chính sách từ chối/thu hồi token family/session
+Phase 1:  Issuer signs A     JWKS publishes [A]
+Phase 2:  Issuer signs A     JWKS publishes [A, B]
+Phase 3:  Issuer signs B     JWKS publishes [A, B]
+Phase 4:  Issuer signs B     JWKS publishes [B]
 ~~~
 
-Những điều cần lưu ý:
+**Never remove public key A the moment the issuer switches to signing with B** while valid unexpired tokens signed by A remain in flight.
 
-- Chính sách **reuse detection** và cách xử lý token family là **đặc tính của issuer**, không mặc định giống nhau.
-- Client phải **lưu RT-2 an toàn** trước khi bỏ RT-1, với ranh giới cập nhật phù hợp.
-- Hai request refresh đồng thời có thể gây race hoặc bị hiểu là reuse; client nên phối hợp refresh cho một session.
-- Mất response sau khi issuer đã rotate có thể khiến client giữ RT-1 không còn hợp lệ; cần có luồng **reauthentication** hoặc phục hồi do provider hỗ trợ.
-- Không log hoặc gửi refresh token vào API tài nguyên; nó thường chỉ dành cho authorization server.
+### 12.3. Key rotation differs from revoking individual JWTs
 
-Với **OAuth client credentials** dùng cho machine-to-machine, access token thường được lấy trực tiếp bằng cách xác thực client; flow này **thường không phát refresh token**. Không cần tự tạo cơ chế refresh token nếu giao thức/issuer không có.
+JWTs verified **offline** by resource servers continue to validate until `exp` as long as:
 
-## 14. Thu hồi secret: ngừng hiệu lực không giống xóa một bản ghi
+- Signatures verify under a still-trusted public key.
+- Resource servers do not check revocation state.
+- No overriding policy rejects the token.
 
-**Revocation** là thao tác chủ động chấm dứt việc chấp nhận credential theo chính sách, có thể trước `expiresAt`.
+Revoking **a refresh token** or client secret does not automatically invalidate already-issued access tokens at resource servers. Near-instant revocation requires extra design, such as:
 
-Ví dụ:
+- Very short-lived access tokens with refresh blocked post-revocation.
+- Introspection / reference tokens checking live state.
+- Denylists by token ID or TTL-bounded session/credential version checks.
+- Broad key revocation, accepting disruption to all tokens signed by that key.
+
+Each option trades latency, cost, and blast radius differently.
+
+## 13. Refresh token rotation and reuse detection
+
+In OAuth, refresh tokens typically mint new access tokens, making them sensitive and often longer-lived than access tokens.
+
+A typical **refresh token rotation** flow:
+
+~~~text
+Client holds RT-1
+  -> sends RT-1 to authorization server
+  <- receives new access token + RT-2
+
+RT-1 becomes invalid per rotation rules.
+
+If RT-1 is presented again:
+  -> authorization server can detect replay
+  -> triggers policy denying/revoking token family/session
+~~~
+
+Key considerations:
+
+- **Reuse detection** and token-family handling are **issuer behaviors**, not identical everywhere.
+- Clients must **durably save RT-2** before discarding RT-1, with safe update boundaries.
+- Two concurrent refresh calls can race and trigger false reuse alarms; coordinate refreshes per session.
+- A dropped network response after the issuer already rotated can leave the client stuck with stale RT-1; support clean **re-authentication** or provider recovery flows.
+- Never log refresh tokens or send them to resource APIs; they belong strictly to the authorization server.
+
+With **OAuth client credentials** for machine-to-machine flows, access tokens are obtained directly via client authentication; this flow **normally does not issue refresh tokens**. Never invent custom refresh tokens when the protocol/issuer omits them.
+
+## 14. Revoking secrets: invalidation is not deleting a record
+
+**Revocation** actively terminates acceptance of a credential per policy, potentially before `expiresAt`.
+
+Example:
 
 ~~~http
 POST /v1/credentials/cred-orders-prod-02/revocations HTTP/1.1
@@ -639,59 +639,59 @@ Content-Type: application/json
 }
 ~~~
 
-URI và schema trên chỉ là **ví dụ một operation nghiệp vụ**, không phải endpoint tiêu chuẩn của OAuth hoặc HTTP. Tổ chức có thể dùng giao diện admin, API revoke riêng hoặc cơ chế của issuer.
+This URI and schema are **an illustrative management operation**, not a standard OAuth or HTTP endpoint. Organizations may use admin UIs, custom revocation APIs, or issuer-native mechanisms.
 
-### 14.1. Những mức thu hồi có thể khác nhau
+### 14.1. Revocation impacts vary by layer
 
-| Thao tác | Hệ quả trực tiếp | Điều chưa chắc xảy ra |
+| Action | Immediate consequence | What may not happen automatically |
 | --- | --- | --- |
-| Vô hiệu hóa API key tại server tra cứu key | Request mới dùng key đó bị từ chối sau khi trạng thái revoke lan tới các verifier | Access token khác đã cấp từ key có thể vẫn còn hiệu lực |
-| Thu hồi OAuth client secret | Client không dùng secret đó để xác thực cho lần cấp token mới | Các access token JWT đã cấp vẫn có thể còn hợp lệ |
-| Thu hồi refresh token | Không thể đổi token mới bằng refresh token bị thu hồi sau khi trạng thái được áp dụng | Access token hiện tại có thể vẫn hoạt động |
-| Vô hiệu hóa user/service account | Có thể chặn xác thực/cấp token mới, tùy hệ thống | Token tự chứa được cache offline có thể chưa bị chặn ngay |
-| Loại bỏ khóa ký JWT khỏi trust source | Token ký bằng khóa đó không xác minh được sau khi cache cập nhật | Có thể làm gián đoạn nhiều client/token hợp lệ |
-| Thu hồi chứng chỉ client | Có thể ngăn xác thực qua mTLS nếu verifier kiểm tra trạng thái revoke/trust đúng | Kết nối đã thiết lập hoặc cache có thể có độ trễ tác dụng |
+| Disable API key in key-lookup store | New requests using that key fail once revocation propagates to verifiers | Access tokens already derived from it may stay valid |
+| Revoke OAuth client secret | Client cannot authenticate for future token grants | Existing JWT access tokens may remain valid |
+| Revoke refresh token | Cannot mint new access tokens with that refresh token once active | Current access token may keep working |
+| Disable user/service account | Blocks new authentication/token issuance depending on setup | Offline-cached self-contained tokens may not fail immediately |
+| Remove JWT signing key from trust source | Tokens signed by that key fail verification once caches refresh | May disrupt many legitimate clients/tokens |
+| Revoke client certificate | Blocks mTLS auth if verifiers enforce revocation/trust checks properly | Existing connections or caches may lag |
 
-**Thu hồi không đồng nghĩa xóa mọi dấu vết.** Bản ghi metadata, dấu audit, key ID và dữ liệu cần thiết để điều tra có thể được lưu theo chính sách. Secret material cần được bảo vệ và xóa/hủy theo thời hạn phù hợp.
+**Revoking never means erasing all records.** Metadata, audit trails, key IDs, and forensic logs are preserved per policy. Secret material itself should be protected and purged on schedule.
 
-### 14.2. Mục tiêu về độ trễ thu hồi
+### 14.2. Revocation latency targets
 
-Một hợp đồng bảo mật nên xác định:
+A security contract should specify:
 
-- Thời điểm credential được đánh dấu revoked ở issuer.
-- Độ trễ tối đa trước khi **mọi verifier nằm trong phạm vi cam kết** ngừng chấp nhận.
-- Cache key/token/introspection được làm mới ra sao.
-- API ứng xử thế nào nếu không liên lạc được nguồn kiểm tra revocation.
-- Cách xử lý kết nối dài hoặc phiên còn hoạt động.
+- When the credential is marked revoked at the issuer.
+- Maximum lag before **all verifiers in scope** reject it.
+- How key/token/introspection caches refresh or invalidate.
+- How APIs behave if revocation sources become unreachable.
+- How long-lived connections or active sessions are handled.
 
-Nếu hệ thống chỉ đồng bộ denylist mỗi 10 phút, không thể tuyên bố thu hồi tức thời. Con số phải dựa trên **kiến trúc và kiểm thử**, không suy ra từ việc database status đổi ngay.
+If denylists only sync every 10 minutes, do not claim instant revocation. Numbers must reflect **architecture and testing**, not the speed of a single database flag update.
 
-### 14.3. Khi nào revoke ngay, khi nào rotate có overlap?
+### 14.3. When to revoke immediately vs. rotate with overlap?
 
-| Bối cảnh | Ưu tiên |
+| Context | Priority |
 | --- | --- |
-| Rotation định kỳ, **không có dấu hiệu lộ** | Tạo mới, chuyển dần, xác minh, sau đó revoke khóa cũ |
-| Secret nghi bị lộ hoặc đã lộ | Cân nhắc **revoke/giới hạn ngay** để giảm thiệt hại, chấp nhận khả năng gián đoạn |
-| Credential cấp nhầm quyền quá rộng | Thu hẹp quyền hoặc thay bằng credential đúng scope; xử lý credential cũ theo mức rủi ro |
-| Service không còn hoạt động | Revoke credential, dọn quyền, giữ audit theo chính sách |
-| Người sở hữu rời dự án | Chuyển owner, xác minh service account và rotate/revoke credential liên quan |
+| Routine rotation, **no signs of leak** | Create new, migrate gradually, verify, then revoke old key |
+| Secret suspected or confirmed leaked | Consider **immediate revocation/restriction** to cut damage, accepting potential disruption |
+| Credential issued with overly broad permissions | Narrow permissions or replace with properly scoped credential; handle old one per risk |
+| Service decommissioned | Revoke credential, clean up permissions, retain audits per policy |
+| Owner leaves project | Reassign owner, audit service account, rotate/revoke relevant credentials |
 
-**Không kéo dài overlap chỉ để giữ uptime khi đã có dấu hiệu compromise nghiêm trọng.** Đây là quyết định cân bằng an toàn và sẵn sàng, cần escalation theo mức độ sự cố.
+**Never stretch overlap just to preserve uptime during confirmed severe compromise.** Balancing security and availability requires explicit escalation based on incident severity.
 
-## 15. Xử lý HTTP 401, 403 và lỗi khi credential thay đổi
+## 15. Handling HTTP 401, 403, and errors during credential changes
 
-Một consumer có thể gặp:
+Consumers may encounter:
 
-| Status | Ý nghĩa phổ biến | Cách xử lý |
+| Status | Common meaning | Handling |
 | --- | --- | --- |
-| **401 Unauthorized** | Credential thiếu, không hợp lệ hoặc cần authentication | Xác định token hết hạn/đã revoke; refresh đúng flow nếu được hỗ trợ |
-| **403 Forbidden** | Caller được nhận diện nhưng không được phép làm hành động này | Kiểm tra scope/role/resource/tenant; không tự đổi sang key quyền cao |
-| **400/422** | Request cấp/rotate/revoke sai cú pháp hoặc vi phạm ràng buộc | Sửa request; không retry mù |
-| **409 Conflict** | Operation không phù hợp trạng thái hiện tại, ví dụ rotation đang chạy | Đọc trạng thái credential/operation |
-| **429 Too Many Requests** | Vượt rate limit | Backoff, xét `Retry-After`, chống refresh storm |
-| **500/503/504** | Issuer/secret service/gateway có lỗi | Retry có giới hạn; tránh tạo nhiều credential ngoài ý muốn |
+| **401 Unauthorized** | Missing, invalid, or unauthenticated credential | Identify expired/revoked token; refresh via valid flow if supported |
+| **403 Forbidden** | Caller recognized, yet lacks permission for action | Check scope/role/resource/tenant; never escalate to higher-privilege keys |
+| **400/422** | Malformed issue/rotate/revoke request or constraint violation | Fix request; do not retry blindly |
+| **409 Conflict** | Operation incompatible with current state, e.g., rotation already running | Read credential/operation status |
+| **429 Too Many Requests** | Rate limit exceeded | Backoff, honor `Retry-After`, prevent refresh storms |
+| **500/503/504** | Issuer/secret service/gateway failure | Bounded retries; avoid issuing unintended duplicate credentials |
 
-### 15.1. Ví dụ phản hồi bearer token hết hạn
+### 15.1. Example expired bearer token response
 
 ~~~http
 HTTP/1.1 401 Unauthorized
@@ -705,173 +705,173 @@ Content-Type: application/problem+json
 }
 ~~~
 
-Đây là **ví dụ**, `type`/`title` trong body do API quy định. Không nên trả body chứa token đã gửi, giá trị secret đúng, private key hoặc thuật toán quản trị nội bộ.
+This is an **example**; body `type`/`title` are API-defined. Never return the submitted token, correct secret, private key, or internal admin logic in error bodies.
 
-Với OAuth bearer usage, các quy tắc của `WWW-Authenticate` và lỗi như `invalid_token`/`insufficient_scope` cần tuân theo giao thức đang dùng. **401 không tự chứng minh token hết hạn**: có thể thiếu token, sai audience, issuer, chữ ký hoặc đã bị thu hồi.
+For OAuth bearer usage, `WWW-Authenticate` syntax and error codes like `invalid_token`/`insufficient_scope` must follow the active protocol. **401 alone does not prove expiration**: the token could be missing, wrong audience, wrong issuer, bad signature, or revoked.
 
-### 15.2. Refresh token không phải phản ứng đúng cho mọi 401
+### 15.2. Refreshing a token is not the right reaction to every 401
 
-Một client có thể thử **lấy access token mới** khi gặp 401 do token hết hạn và flow cho phép. Nhưng:
+A client can try **fetching a new access token** after a 401 caused by expiration when allowed by flow. However:
 
-- Không retry vô hạn nếu token mới cũng bị từ chối.
-- Không refresh bằng credential đã revoke.
-- Không “nâng” scope hoặc dùng admin credential để vượt lỗi 403.
-- Phân biệt lỗi **authorization** của resource với lỗi **authentication**.
-- Với request gây tác dụng phụ, cần idempotency/trạng thái vì response thất lạc có thể xảy ra đồng thời với refresh.
+- Never retry endlessly if the fresh token is also rejected.
+- Never refresh using a revoked credential.
+- Never "upgrade" scopes or swap in admin credentials to bypass 403s.
+- Distinguish resource **authorization** errors from **authentication** errors.
+- For side-effecting writes, enforce idempotency/state checks because responses can be lost alongside refreshes.
 
-## 16. Inventory và trách nhiệm sở hữu credential
+## 16. Credential inventory and ownership
 
-Không thể luân chuyển/thu hồi an toàn một credential nếu không biết **ai đang dùng nó**.
+You cannot safely rotate or revoke a credential if you do not know **who is using it**.
 
-Một credential inventory nên lưu metadata không nhạy cảm:
+A credential inventory should record non-sensitive metadata:
 
-| Trường | Mục đích |
+| Field | Purpose |
 | --- | --- |
-| `credentialId` / `keyId` | Định danh để audit và revoke |
-| `ownerTeam`, `ownerService` | Biết ai chịu trách nhiệm |
-| `environment`, `tenantScope` | Hạn chế blast radius |
-| `issuer`, `authenticationMethod` | Biết phải rotate ở đâu |
-| `scopes` / `resourceConstraints` | Kiểm tra quyền tối thiểu |
-| `issuedAt`, `expiresAt` | Dự báo rotation |
-| `lastUsedAt` và nguồn quan sát | Phát hiện key ít dùng hoặc đã bỏ |
-| `consumerDeployments` | Xác định instance/job cần cập nhật |
-| `rotationPolicy` | Chu kỳ, người phê duyệt, điều kiện revoke |
-| `incidentContact` | Xử lý nhanh khi có nghi ngờ bị lộ |
+| `credentialId` / `keyId` | Identifier for auditing and revocation |
+| `ownerTeam`, `ownerService` | Identifies accountable owners |
+| `environment`, `tenantScope` | Limits blast radius |
+| `issuer`, `authenticationMethod` | Identifies where to rotate |
+| `scopes` / `resourceConstraints` | Reviews least privilege |
+| `issuedAt`, `expiresAt` | Forecasts rotations |
+| `lastUsedAt` and observation source | Spots idle or abandoned keys |
+| `consumerDeployments` | Pinpoints instances/jobs needing updates |
+| `rotationPolicy` | Cadence, approver, revocation rules |
+| `incidentContact` | Enables rapid leak response |
 
-`lastUsedAt` không nhất thiết chính xác tức thời nếu verifier gửi log không đồng bộ hoặc chỉ một số đường gọi được quan sát. Không nên thu hồi key dựa duy nhất vào “30 ngày không có log” nếu còn cron job chạy mỗi quý.
+`lastUsedAt` may lag if verifiers emit logs asynchronously or only partial paths are observed. Never revoke a key solely because of "30 days with no logs" if a quarterly cron job depends on it.
 
-### 16.1. Tách môi trường để giảm phạm vi sự cố
+### 16.1. Isolate environments to contain incident scope
 
-Nếu một credential production xuất hiện trong log của staging, đó là dấu hiệu **phân vùng môi trường sai**. Nên cấu hình để:
+If a production credential appears in staging logs, **environment isolation has failed**. Configure systems so:
 
-- Staging không thể đọc secret production.
-- Issuer kiểm tra environment/audience phù hợp.
-- Gateway không cho token staging truy cập production.
-- CI/CD service account chỉ có quyền tương ứng từng pipeline.
+- Staging cannot read production secrets.
+- Issuers enforce matching environments and audiences.
+- Gateways block staging tokens from accessing production.
+- CI/CD service accounts hold permissions scoped strictly per pipeline.
 
-Một secret manager chung vẫn có thể an toàn nếu namespace, identity và policy phân vùng rõ.
+A shared secret manager can still be safe if namespaces, identities, and policies strictly partition access.
 
-## 17. Runbook luân chuyển định kỳ không gián đoạn
+## 17. Runbook for zero-downtime routine rotation
 
-### 17.1. Tiền điều kiện
+### 17.1. Preconditions
 
-- Có owner và danh sách consumer.
-- Provider hỗ trợ ít nhất hai credential song song hoặc có phương án migration khả thi.
-- Credential mới có phạm vi quyền được kiểm tra.
-- Có cảnh báo về 401/403, lỗi tác vụ nghiệp vụ, key ID được dùng.
-- Có kế hoạch rollback phù hợp với chính sách bảo mật.
+- Confirmed owner and consumer list.
+- Provider supports at least two concurrent credentials or a viable migration plan.
+- New credential permissions verified.
+- Alerts active for `401`/`403`, business job errors, and active key IDs.
+- Rollback plan compliant with security policies.
 
-### 17.2. Các giai đoạn vận hành
+### 17.2. Operational phases
 
-| Giai đoạn | Hành động | Điều kiện chuyển bước |
+| Phase | Action | Gate to proceed |
 | --- | --- | --- |
-| **Prepare** | Kiểm tra usage và thời hạn; xác định consumer | Inventory đủ tin cậy |
-| **Issue** | Cấp K-new | Lưu an toàn, policy đúng, không log plaintext |
-| **Stage** | Phân phối K-new nhưng vẫn chấp nhận K-old | Các môi trường dùng đúng secret version |
-| **Canary** | Chuyển một số instance | Request thành công, quyền đúng, không tăng lỗi |
-| **Rollout** | Chuyển toàn bộ instance/job | Không còn nhóm consumer bị bỏ quên |
-| **Observe** | Theo dõi usage của K-old, health & security | Đạt cửa sổ xác nhận đã định |
-| **Revoke** | Tắt K-old | Không còn consumer hợp lệ phụ thuộc, hoặc có quyết định bảo mật ưu tiên |
-| **Verify** | Kiểm tra K-old bị từ chối, K-new hoạt động | Audit và alert bình thường |
+| **Prepare** | Check usage and expiry; identify consumers | Trustworthy inventory |
+| **Issue** | Mint `K-new` | Stored safely, right policy, zero plaintext logging |
+| **Stage** | Distribute `K-new` while still accepting `K-old` | Environments resolve expected secret version |
+| **Canary** | Switch a subset of instances | Requests succeed, right permissions, no error spike |
+| **Rollout** | Switch all remaining instances/jobs | No forgotten consumer groups |
+| **Observe** | Monitor `K-old` traffic, health & security | Defined verification window met |
+| **Revoke** | Disable `K-old` | Zero valid consumers remaining, or security deadline hit |
+| **Verify** | Confirm `K-old` rejected, `K-new` works | Normal audits and alerts |
 
-### 17.3. Rollback không phải luôn là bật lại khóa cũ
+### 17.3. Rollback does not always mean re-enabling the old key
 
-Nếu K-old **không bị compromise**, một số hệ thống có thể tạm quay lại key cũ trong giai đoạn overlap khi rollout K-new có lỗi, rồi sửa nguyên nhân.
+If `K-old` was **not compromised**, systems can temporarily fall back to the old key during the overlap window if `K-new` rollout breaks, then fix the root cause.
 
-Nếu K-old **đã bị lộ**, bật lại nó để khôi phục dịch vụ là quyết định nguy hiểm. Phương án phục hồi phải ưu tiên **cấp credential mới sạch**, khôi phục cấu hình consumer, cô lập phần bị ảnh hưởng và xác minh quyền.
+If `K-old` **was leaked**, re-enabling it to restore service is dangerous. Recovery must prioritize **issuing clean new credentials**, updating consumer configs, isolating compromised assets, and verifying permissions.
 
-### 17.4. Thời hạn chồng lấp và lịch trình
+### 17.4. Overlap windows and schedules
 
-Giả sử:
+Suppose:
 
 ~~~text
-Ngày 1: tạo K-new, các service chấp nhận 2 key
-Ngày 2: canary + triển khai các replica chính
-Ngày 3: chuyển worker, cron, region dự phòng
-Ngày 4: kiểm tra usage, gọi thử đường xử lý hiếm
-Ngày 5: revoke K-old và kiểm chứng
+Day 1: create K-new, services accept both keys
+Day 2: canary + roll out primary replicas
+Day 3: switch workers, crons, disaster-recovery region
+Day 4: audit usage, exercise rare execution paths
+Day 5: revoke K-old and verify rejection
 ~~~
 
-Đây là **lịch minh họa**, không phải lịch khuyến nghị chung. Hệ thống có TTL, tần suất cron, rủi ro lộ và SLA khác nhau; chọn cửa sổ overlap phải dựa trên dữ liệu thực.
+This is an **illustrative schedule**, not a universal recommendation. Systems vary in TTLs, cron cadences, leak risks, and SLAs; choose overlap windows from real telemetry.
 
-## 18. Runbook ứng phó khi nghi ngờ lộ secret
+## 18. Incident response runbook for suspected secret leaks
 
-Rò rỉ secret có thể xuất hiện trong repository, build logs, monitoring, crash dump, support ticket, image, bản backup hoặc máy nhân viên.
+Leaks can occur in repositories, build logs, monitoring, crash dumps, support tickets, images, backups, or employee laptops.
 
-### 18.1. Các bước chính
+### 18.1. Core steps
 
-1. **Xác nhận và phân loại:** loại secret nào, thuộc service/tenant nào, quyền và môi trường ra sao, khi nào xuất hiện?
-2. **Giới hạn thiệt hại:** revoke, disable, giảm scope hoặc cô lập môi trường theo mức độ khẩn cấp.
-3. **Cấp credential thay thế:** dùng kênh phân phối sạch, không tái sử dụng secret cũ.
-4. **Triển khai recovery:** cập nhật workload, loại bỏ config cũ, xử lý connection/session/token liên quan.
-5. **Đánh giá access token đã phát:** một client secret bị lộ có thể đã dùng để lấy access token; phải xác định phạm vi revoke theo kiến trúc.
-6. **Điều tra:** audit access, key usage, địa chỉ nguồn, thao tác bất thường, dữ liệu bị tác động và thời điểm.
-7. **Khắc phục nguồn lộ:** sửa pipeline, log redaction, chính sách IAM hoặc credential distribution.
-8. **Thông báo/escalation:** theo incident response, bảo mật và nghĩa vụ hợp đồng/pháp lý áp dụng.
-9. **Xác minh sau khắc phục:** secret cũ bị từ chối, secret mới hoạt động, không còn đường lộ tương tự.
+1. **Confirm and triage:** what type of secret, which service/tenant, what permissions and environment, and when did it appear?
+2. **Contain damage:** revoke, disable, narrow scopes, or isolate environments per urgency.
+3. **Issue replacements:** use clean distribution channels; never reuse old secret material.
+4. **Execute recovery:** update workloads, purge stale configs, handle active connections/sessions/tokens.
+5. **Assess minted access tokens:** a leaked client secret may already have minted access tokens; determine revocation scope per architecture.
+6. **Investigate:** audit access logs, key usage, source IPs, unusual operations, affected data, and timeline.
+7. **Eliminate root cause:** fix pipelines, log redaction, IAM policies, or credential distribution.
+8. **Notify/escalate:** follow incident response, security, and contractual/legal obligations.
+9. **Post-remediation check:** confirm old secrets fail, new secrets work, and no similar leak path remains.
 
-### 18.2. Chỉ xóa secret khỏi Git HEAD là chưa đủ
+### 18.2. Deleting a secret from Git HEAD is not enough
 
-Một secret từng commit có thể còn ở **Git history, fork, mirror, pull request, CI cache, artifact và máy người khác**. Ngay cả khi đã loại bỏ khỏi branch hiện tại, phải coi secret đã lộ và **rotate/revoke**. Dọn history có thể giảm khả năng tìm lại nhưng **không làm credential cũ trở nên bí mật trở lại**.
+A committed secret can persist in **Git history, forks, mirrors, pull requests, CI caches, build artifacts, and developer clones**. Even after removing it from the current branch, treat it as compromised and **rotate/revoke**. Rewriting history reduces discoverability yet **never makes an exposed credential secret again**.
 
-### 18.3. Giữ bằng chứng mà không phát tán bí mật
+### 18.3. Preserve evidence without spreading secrets
 
-Incident report nên dùng **key ID, dấu vết sử dụng và fingerprint an toàn**, không dán secret đầy đủ vào email/chat/ticket. Khi điều tra bắt buộc phải lưu bằng chứng nhạy cảm, cần kho lưu hạn chế quyền và thời hạn lưu theo chính sách.
+Incident reports should reference **key IDs, usage trails, and safe fingerprints**, never pasting full secrets into email, chat, or tickets. When forensics require retaining sensitive artifacts, use strictly access-controlled, retention-bounded vaults.
 
-### 18.4. Tác động của thu hồi tới độ tin cậy
+### 18.4. Reliability impact of revocation
 
-Revoke sớm có thể khiến consumer hợp lệ nhận 401. Cần chuẩn bị:
+Early revocation can cause legitimate consumers to hit `401`. Prepare for:
 
-- Cơ chế cập nhật credential mới được kiểm soát.
-- Chế độ giảm tải, queue tạm thời hoặc thông báo lỗi rõ nếu downstream không thể xác thực.
-- Cảnh báo khi tỷ lệ authentication failure tăng.
-- Khả năng đối soát các request nghiệp vụ đã timeout hoặc đang chờ.
+- Controlled rollout of replacement credentials.
+- Graceful degradation, temporary queueing, or clear errors if downstream auth fails.
+- Alerts on spikes in authentication failures.
+- Reconciliation for timed-out or in-flight business requests.
 
-**Bảo mật và tính sẵn sàng phải được điều phối cùng nhau**, nhưng khi secret có dấu hiệu bị chiếm dụng, không thể trì hoãn vô hạn việc thu hồi chỉ để duy trì traffic.
+**Security and availability must be coordinated**, yet once a secret shows signs of active abuse, never delay revocation indefinitely just to keep traffic flowing.
 
-## 19. Tác động của rotation/revocation lên request đang chạy
+## 19. Impact of rotation/revocation on in-flight requests
 
-Giả sử Order Service phát lệnh tạo payment ngay khi access token gần hết hạn:
+Suppose Order Service sends a create-payment command right as its access token nears expiration:
 
 ~~~mermaid
 sequenceDiagram
     participant O as Order Service
     participant P as Payment API
     participant I as Identity Provider
-    O->>P: POST create payment với token cũ
-    P->>P: Xác thực và có thể commit
-    P--xO: Response bị mất
-    O->>I: Yêu cầu token mới
-    I-->>O: Access token mới
-    Note over O: Không biết POST trước có commit không
-    O->>P: Tra cứu payment theo request/business ID
-    P-->>O: Trạng thái có thẩm quyền
+    O->>P: POST create payment with old token
+    P->>P: Authenticates and possibly commits
+    P--xO: Response lost
+    O->>I: Request fresh token
+    I-->>O: New access token
+    Note over O: Unsure if prior POST committed
+    O->>P: Query payment by request/business ID
+    P-->>O: Authoritative status
 ~~~
 
-Token mới giải quyết **khả năng xác thực cho request tiếp theo**, nhưng **không giải quyết tự động** tính bất định của request trước đã commit chưa.
+The new token restores **authentication for future requests**, yet **does not resolve ambiguity over whether the prior request already committed**.
 
-Nếu client gửi lại POST tạo payment với token mới mà không có idempotency, có thể tạo thanh toán trùng. Khi operation có tác dụng phụ:
+If the client retries creating the payment with a new token and no idempotency, it risks charging twice. For side-effecting operations:
 
-- Gắn **business request ID** hoặc `Idempotency-Key` nếu API hỗ trợ.
-- Tra cứu trạng thái khi response mất.
-- Retry có giới hạn, backoff/jitter và deadline.
-- Không gắn kết logic “token hết hạn” với kết luận “operation thất bại”.
-- Kiểm tra xử lý lại trên các phiên bản identity khác nhau.
+- Attach a **business request ID** or `Idempotency-Key` if supported by the API.
+- Query status when responses drop.
+- Enforce bounded retries with backoff/jitter and deadlines.
+- Never equate "token expired" with "operation failed."
+- Test retry behavior across identity transitions.
 
-### 19.1. Long-lived connections và streams
+### 19.1. Long-lived connections and streams
 
-Với WebSocket, gRPC stream hoặc connection dài:
+For WebSockets, gRPC streams, or persistent connections:
 
-- Xác thực có thể diễn ra ở **thời điểm thiết lập** hoặc mỗi message, tùy giao thức/hệ thống.
-- Rotation credential trong secret manager không tự đóng mọi connection cũ.
-- Thu hồi có thể cần cơ chế **disconnect/re-authenticate**, session expiry hoặc push policy update.
-- Không được tuyên bố “revoke tức thời chặn mọi session” nếu server chỉ kiểm tra token một lần khi kết nối.
+- Authentication may occur only at **connection setup** or per message depending on protocol/system.
+- Rotating a credential in the secret manager does not automatically close existing connections.
+- Revocation may require **disconnect/re-authenticate** mechanisms, session limits, or policy pushes.
+- Never claim "revocation instantly blocks all sessions" if servers only validate tokens once at connect time.
 
-## 20. Thiết kế hợp đồng quản trị credential
+## 20. Designing credential management API contracts
 
-Một API quản trị credential cần tránh trả plaintext secret trong các request đọc thông thường.
+Credential management APIs should avoid returning plaintext secrets on routine read requests.
 
-### 20.1. Tạo credential
+### 20.1. Creating credentials
 
 ~~~http
 POST /v1/service-credentials HTTP/1.1
@@ -888,7 +888,7 @@ Idempotency-Key: issue-orders-payments-01
 }
 ~~~
 
-Một response minh họa trong kênh bảo mật và được kiểm soát:
+Illustrative response over a secured, access-controlled channel:
 
 ~~~http
 HTTP/1.1 201 Created
@@ -904,9 +904,9 @@ Cache-Control: no-store
 }
 ~~~
 
-Trong ví dụ, `secret` chỉ là **placeholder**, không phải giá trị thật. Nếu thiết kế trả secret trong body tạo, phải hạn chế quyền gọi và truy cập response, không cache, không log, và chỉ cho xem đúng một lần. Các hệ thống bảo mật hơn có thể **tạo secret trực tiếp trong kho bảo mật hoặc trả tham chiếu**, không đưa material vào ứng dụng quản trị.
+Here, `secret` is a **placeholder**, not a real value. When returning secrets in creation responses, tightly restrict callers, forbid caching and logging, and display only once. Higher-security systems **write secrets directly to a secret vault or return references**, keeping raw secret material out of management API payloads.
 
-### 20.2. Đọc metadata
+### 20.2. Reading metadata
 
 ~~~http
 GET /v1/service-credentials/cred-02 HTTP/1.1
@@ -926,9 +926,9 @@ Cache-Control: no-store
 }
 ~~~
 
-**Không trả lại secret** trong GET. Nếu mất secret mà không thể lấy lại, consumer phải phát hành/rotate credential mới theo quy trình.
+**Never return secrets on GET.** If a secret is lost and unrecoverable, consumers must issue/rotate a new credential via workflow.
 
-### 20.3. Revoke là operation có quyền cao
+### 20.3. Revocation is a high-privilege operation
 
 ~~~http
 POST /v1/service-credentials/cred-02/revocations HTTP/1.1
@@ -945,29 +945,29 @@ Content-Type: application/json
 {"operationId":"OP-91","state":"running"}
 ~~~
 
-Ví dụ dùng **202** vì thu hồi còn phải phát tán trạng thái tới nhiều verifier. Nếu server hoàn tất thu hồi đồng bộ trong phạm vi cam kết, một response 200/204 có thể phù hợp. **Không trả 204 với lời ngầm hiểu “mọi hệ thống đã ngừng nhận token” khi propagation còn đang diễn ra**.
+This example uses **202** because revocation status must propagate across multiple verifiers. If the server completes revocation synchronously within committed bounds, `200`/`204` can fit. **Never return `204` implying "all systems stopped accepting the token" while propagation is still underway.**
 
-Với operation bất đồng bộ, status monitor phải công bố **pending, succeeded, failed**, tiến độ/độ trễ và cách xử lý nếu worker ngừng.
+For async operations, status endpoints must expose **pending, succeeded, failed**, progress/latency, and worker-failure recovery.
 
-### 20.4. Chống gọi trùng cấp phát và thu hồi
+### 20.4. Preventing duplicate issuance and revocation
 
-Request tạo credential do mạng mất response có thể đã thành công nhưng client không nhận được secret. Nếu retry tạo với một khóa idempotency mới, có thể sinh nhiều credential hoạt động không ai theo dõi.
+A dropped network response during credential creation may leave the client unaware that the secret was already created. Retrying with a new idempotency key creates orphaned active credentials nobody tracks.
 
-API cần cân nhắc:
+APIs must address:
 
-- `Idempotency-Key` và cách trả lại kết quả khi retry cùng yêu cầu.
-- Vì secret chỉ hiển thị một lần, cơ chế **replay response nhạy cảm** phải được thiết kế rõ hoặc trả metadata/operation và yêu cầu cấp mới có kiểm soát.
-- Credential phát hành nhưng không được consumer nhận có được tự hết hạn hoặc tự động revoke không?
-- Revoke lặp có trả trạng thái ổn định hay tạo nhiều tác vụ?
-- Ai được phép xem metadata và history của credential?
+- `Idempotency-Key` and safe result replay on identical retries.
+- Because secrets display once, **sensitive response replay** must be strictly bounded or return metadata/operations requiring controlled re-issuance.
+- Should credentials created but never retrieved auto-expire or auto-revoke?
+- Do repeated revoke calls return idempotent state rather than spawning duplicate jobs?
+- Who is authorized to view credential metadata and history?
 
-Không để việc hỗ trợ idempotency trở thành cơ chế **tiết lộ lại secret** cho caller không còn quyền.
+Never let idempotency replay become a loophole **re-exposing secrets** to callers who have since lost permissions.
 
-## 21. OpenAPI và mã lỗi giúp consumer triển khai chính xác
+## 21. OpenAPI and error codes for accurate consumer integration
 
-### 21.1. Định nghĩa security scheme
+### 21.1. Defining security schemes
 
-OpenAPI có thể mô tả các cách xác thực:
+OpenAPI can describe authentication schemes:
 
 ~~~yaml
 components:
@@ -1003,209 +1003,209 @@ paths:
           description: Insufficient authorization
 ~~~
 
-Đây là **đoạn ví dụ rút gọn**. Khi triển khai, cần ghi rõ endpoint nào thực sự dùng bearer, API key hay OAuth client credentials. `bearerFormat: JWT` là **gợi ý tài liệu**, không buộc token phải là JWT nếu hệ thống cấp opaque token. Các scope và mã lỗi phải khớp resource server thực tế.
+This is a **condensed snippet**. Real specs must clarify which endpoints accept bearer tokens, API keys, or OAuth client credentials. `bearerFormat: JWT` is a **documentation hint** and does not force JWT format if the system issues opaque tokens. Scopes and error codes must match the real resource server.
 
-### 21.2. Không đưa secret thật vào OpenAPI examples
+### 21.2. Never put real secrets in OpenAPI examples
 
-Ví dụ đúng hướng:
+Right direction:
 
 ~~~http
 Authorization: Bearer <token-redacted>
 ~~~
 
-Không đưa API key production hoặc private key vào `example`, Postman collection, test fixture hoặc file sinh tài liệu. Secret dùng cho tự động kiểm thử phải thuộc **môi trường test**, có TTL và lưu trong kho bí mật của CI.
+Never put production API keys or private keys in `example` fields, Postman collections, test fixtures, or doc generators. Automated test secrets must belong to **test environments**, carry short TTLs, and reside in CI secret vaults.
 
-### 21.3. Các lỗi quản lý credential cần mã ổn định
+### 21.3. Stable error codes for credential management
 
-| Mã ứng dụng minh họa | Ý nghĩa | Hành vi consumer |
+| Illustrative app code | Meaning | Consumer action |
 | --- | --- | --- |
-| `CREDENTIAL_EXPIRED` | Credential quá thời hạn | Lấy credential mới theo flow |
-| `CREDENTIAL_REVOKED` | Credential chủ động bị vô hiệu | Dừng dùng, kiểm tra incident/policy |
-| `INSUFFICIENT_SCOPE` | Không có quyền cho thao tác | Không retry với credential hiện tại |
-| `ROTATION_IN_PROGRESS` | Có tác vụ rotation chưa hoàn tất | Đọc trạng thái operation, tránh tạo trùng |
-| `SECRET_VERSION_STALE` | Workload còn dùng version cũ không còn chấp nhận | Reload/refresh theo policy |
-| `ISSUER_TEMPORARILY_UNAVAILABLE` | Không lấy token mới được | Backoff, cache trong giới hạn cho phép, không fail-open |
+| `CREDENTIAL_EXPIRED` | Credential passed expiration | Obtain new credential via flow |
+| `CREDENTIAL_REVOKED` | Credential actively invalidated | Stop using; check incident/policy |
+| `INSUFFICIENT_SCOPE` | Lacks permission for operation | Do not retry with current credential |
+| `ROTATION_IN_PROGRESS` | Rotation operation unfinished | Poll operation status; avoid duplicates |
+| `SECRET_VERSION_STALE` | Workload still using retired version | Reload/refresh per policy |
+| `ISSUER_TEMPORARILY_UNAVAILABLE` | Unable to fetch new token | Backoff, use permitted bounded cache, never fail open |
 
-Các mã này là **ví dụ custom application codes**, không phải danh sách chuẩn HTTP/OAuth. Đặc biệt, không phải resource API nào cũng nên tiết lộ sự khác biệt giữa “key tồn tại nhưng revoked” và “key không hợp lệ” cho caller bên ngoài; thông tin chi tiết có thể nằm trong audit nội bộ.
+These are **illustrative custom application codes**, not standard HTTP/OAuth enums. In particular, external resource APIs should often avoid distinguishing "revoked key" from "invalid key" to unauthenticated callers; retain fine details in internal audits.
 
-## 22. Kiểm thử vòng đời secret từ đầu đến cuối
+## 22. End-to-end testing of the secret lifecycle
 
-Một bài kiểm thử chỉ gọi API thành công với key mới là chưa đủ. Cần chứng minh cả **rotation, revoke, cache propagation, failure và recovery**.
+Tests verifying only that APIs succeed with a fresh key are inadequate. Verify **rotation, revocation, cache propagation, failures, and recovery**.
 
-| Kịch bản | Kết quả cần kiểm tra |
+| Scenario | Verification target |
 | --- | --- |
-| Cấp credential đúng service và scope | Chỉ identity đã được cấp có quyền cần thiết |
-| Cấp credential với quyền vượt mức cho phép | Bị từ chối theo chính sách |
-| API key có entropy và lưu trữ phù hợp | Không dùng key dự đoán được, không lưu plaintext ngoài nơi cần thiết |
-| GET metadata credential | Không trả secret thô |
-| Secret đi qua logs/traces/errors | Được redact, không xuất hiện trong access log hoặc exception |
-| Workload staging thử dùng secret production | Bị chặn bởi phân vùng identity/policy |
-| K-new được cấp khi K-old còn hiệu lực | Cả hai hoạt động nếu overlap được hỗ trợ và công bố |
-| Một số instance đã chuyển, số khác chưa | Health, key usage, lỗi auth được giám sát đúng |
-| Thu hồi K-old sau rollout | K-old bị từ chối trong thời hạn propagation đã cam kết |
-| Workload giữ cached secret cũ | Tự refresh hoặc báo lỗi theo policy, không dùng fallback trái phép |
-| JWT ký bằng key A khi issuer đã chuyển sang B | Token A còn hợp lệ trong overlap theo chính sách |
-| Xóa A khỏi JWKS quá sớm | Test phát hiện lỗi 401 bất thường, không đưa vào rollout |
-| Thu hồi client secret nhưng access token đã phát còn hạn | Kiểm thử đúng thực tế token revocation, không tuyên bố tức thời sai |
-| mTLS certificate hết hạn hoặc không đúng identity | Handshake/authz bị từ chối |
-| Revoke khi đang có gRPC stream dài | Stream bị ngắt hoặc re-auth theo contract, đo độ trễ tác dụng |
-| Issuer/secret manager tạm unavailable | Backoff/deadline đúng, không fail-open |
-| Hai worker refresh token đồng thời | Không gây token family reuse sai ngoài chính sách |
-| Response cấp credential bị mất | Không tạo credential không ai quản lý hoặc tiết lộ lại trái quyền |
-| Secret bị đưa vào commit/test artifact | Phát hiện rò rỉ, kích hoạt rotate/revoke và cleanup |
-| Token hết hạn giữa request nghiệp vụ | Không nhầm auth failure với kết quả commit của nghiệp vụ |
-| Quyền caller bị thu hồi | Không được dùng key ID hoặc credential metadata để vượt quyền |
+| Issue credential for right service and scope | Only granted identity receives intended permissions |
+| Request issuance exceeding allowed permissions | Rejected per policy |
+| API key entropy and storage | Unpredictable CSPRNG keys; no unnecessary plaintext storage |
+| GET credential metadata | Returns zero raw secrets |
+| Secrets traversing logs/traces/errors | Redacted across access logs and exceptions |
+| Staging workload tries production secret | Blocked by identity/policy partitioning |
+| `K-new` issued while `K-old` active | Both work when overlap is supported and published |
+| Partial rollout across instances | Health, key usage, and auth errors tracked cleanly |
+| Revoke `K-old` post-rollout | `K-old` rejected within committed propagation window |
+| Workload holds stale cached secret | Refreshes or errors per policy without unsafe fallback |
+| JWT signed by key A after issuer moved to B | Token A verifies during published overlap |
+| Key A dropped from JWKS prematurely | Tests catch abnormal 401 spike before production rollout |
+| Client secret revoked while access tokens remain unexpired | Verify real token revocation behavior without false instant claims |
+| Expired or wrong-identity mTLS cert | Handshake/authz rejected |
+| Revocation during long-lived gRPC stream | Stream drops or re-auths per contract; measure lag |
+| Issuer/secret manager temporarily unavailable | Proper backoff/deadlines; never fails open |
+| Two workers refresh token concurrently | Avoids spurious token-family reuse errors |
+| Lost response during credential creation | No untracked orphan keys or unauthorized secret replay |
+| Secret committed in code/test artifact | Scanner detects leak; triggers rotation/revocation and cleanup |
+| Token expires mid-business request | Auth failure never conflated with commit outcome |
+| Caller permissions revoked | Cannot abuse key ID or metadata to bypass authz |
 
-### 22.1. Kiểm thử canary rotation
+### 22.1. Canary rotation testing
 
-Một kịch bản thực hành:
+A practical exercise:
 
-1. Tạo `K-new` trong môi trường test.
-2. Bật overlap để verifier nhận `K-old` và `K-new`.
-3. Chuyển một instance sang `K-new`.
-4. Xác minh cả endpoint đọc và ghi hoạt động đúng scope.
-5. Chuyển mọi instance, worker định kỳ và vùng dự phòng.
-6. Theo dõi usage ID của `K-old`; thử gọi bằng K-old trong test.
-7. Revoke K-old.
-8. Xác nhận K-old bị từ chối, K-new thành công, logs không có secret.
-9. Khởi động lại workload từ backup/config cũ để chắc chắn không vô tình hồi sinh credential đã revoke.
+1. Issue `K-new` in a test environment.
+2. Enable overlap so verifiers accept `K-old` and `K-new`.
+3. Switch one instance to `K-new`.
+4. Confirm both read and write endpoints work within scope.
+5. Roll out to remaining instances, scheduled workers, and DR sites.
+6. Monitor `K-old` usage ID; run an explicit test call using `K-old`.
+7. Revoke `K-old`.
+8. Confirm `K-old` fails, `K-new` succeeds, and logs contain zero secrets.
+9. Restart workloads from older configs/backups to ensure revoked credentials cannot resurrect.
 
-### 22.2. Kiểm thử tình huống incident
+### 22.2. Incident simulation testing
 
-Trong **môi trường test**, cố ý mô phỏng việc một credential giả định xuất hiện trong log:
+In a **test environment**, deliberately simulate a hypothetical test credential appearing in logs:
 
-- Phát hiện bằng secret scanning/redaction check.
-- Ghi nhận incident ID và credential ID.
-- Thu hồi giả định theo policy.
-- Phát credential mới và triển khai.
-- Đo thời gian từ lúc revoke tới lúc request dùng credential cũ bị từ chối ở mọi verifier thuộc phạm vi kiểm thử.
-- Kiểm tra không có đường truy xuất lại plaintext credential từ API metadata.
+- Detect via secret scanning / redaction checks.
+- Record incident ID and credential ID.
+- Perform simulated revocation per policy.
+- Provision and deploy a replacement credential.
+- Measure elapsed time from revocation until requests with the old credential fail across all in-scope verifiers.
+- Confirm no API metadata path exposes plaintext credentials.
 
-Không đưa **secret thật** vào test logs để thử công cụ phát hiện.
+Never plant **real secrets** in test logs just to exercise scanners.
 
-## 23. Những sai lầm thường gặp
+## 23. Common mistakes
 
-| Sai lầm | Hệ quả | Cách cải thiện |
+| Mistake | Consequence | Improvement |
 | --- | --- | --- |
-| Một API key chung cho mọi service và tenant | Không tách quyền, khó revoke, blast radius lớn | Cấp identity/credential riêng |
-| Key tạo từ timestamp hoặc chuỗi dễ đoán | Có nguy cơ brute force | Dùng CSPRNG, entropy đủ |
-| Hardcode secret trong repository/image | Dễ rò qua Git, artifact, fork | Dùng secret manager và workload identity |
-| Đặt token trong URL query | Lộ qua logs, history, referrer | Dùng header theo hợp đồng |
-| Cho mọi workload quyền đọc mọi secret | Một service bị chiếm ảnh hưởng toàn hệ thống | Least privilege + namespace/policy |
-| Lưu API key plaintext dù chỉ cần xác minh | Tăng thiệt hại nếu DB rò rỉ | Lưu verifier một chiều với key ngẫu nhiên |
-| Dùng SHA-256 đơn giản cho mật khẩu người dùng | Dễ bị thử đoán offline | Password hashing chuyên dụng, salt/cost |
-| Nghĩ env var tự động an toàn | Có thể lộ ở logs/debug/deployment | Kiểm soát runtime, logs, quyền và refresh |
-| Rotation đổi key mới rồi revoke key cũ ngay | Worker cũ nhận 401 | Overlap có giới hạn, rollout và audit usage |
-| Overlap không có ngày kết thúc | Nhiều secret hoạt động không cần thiết | Deadline và điều kiện revoke |
-| Bật lại credential bị compromise khi lỗi rollout | Kéo dài khả năng bị lạm dụng | Cấp credential sạch, incident recovery |
-| Gỡ public key cũ khỏi JWKS khi token cũ còn sống | JWT hợp lệ bị từ chối | Công bố cả hai khóa qua cửa sổ cần thiết |
-| Nghĩ revoke refresh token làm access JWT mất hiệu lực ngay | Resource server còn chấp nhận token | Thiết kế access token TTL/revocation phù hợp |
-| Không kiểm tra `aud`/`iss` hoặc trust source của JWT | Có nguy cơ chấp nhận token sai đối tượng | Verify đầy đủ token và scope |
-| Mỗi 401 đều tự dùng admin key | Vượt nguyên tắc quyền tối thiểu | Phân biệt authn/authz, refresh đúng flow |
-| Không đo propagation khi revoke | Tuyên bố thu hồi tức thời sai thực tế | Định nghĩa và test revocation latency |
-| Credential rotation không xét cron/DR | Một số job ngừng sau nhiều ngày | Inventory consumer đầy đủ |
-| Mất response tạo key và retry không kiểm soát | Nhiều key “mồ côi” đang hiệu lực | Operation ID/idempotency và cleanup |
-| Không kiểm tra quyền ở endpoint quản trị key | Lộ hoặc revoke key của tenant khác | Object-level authorization và audit |
+| One shared API key across services and tenants | No isolation, hard revocation, huge blast radius | Issue dedicated identities/credentials |
+| Keys built from timestamps or guessable strings | Brute-force exposure | Use CSPRNG with sufficient entropy |
+| Hardcoding secrets in repos/images | Leaks via Git, artifacts, forks | Use secret managers and workload identities |
+| Passing tokens in URL queries | Leaks via logs, history, referrers | Use contracted headers |
+| Letting every workload read every secret | Compromise of one service exposes all | Least privilege + namespaces/policies |
+| Storing plaintext API keys just for verification | Amplifies DB leak impact | Store one-way verifiers for random keys |
+| Using plain SHA-256 for user passwords | Vulnerable to offline cracking | Use salted, cost-tuned password hashing |
+| Assuming env vars are automatically safe | Leaks via logs/debug/deployment configs | Control runtime, logs, ACLs, and refresh |
+| Revoking old key immediately after issuing new one | Active workers hit 401 | Bounded overlap, staged rollout, usage audits |
+| Overlap windows with no end date | Unnecessary proliferation of live secrets | Enforce deadlines and revocation gates |
+| Rolling back to a compromised credential | Extends active abuse | Issue clean replacement credentials; run incident recovery |
+| Dropping old public key from JWKS while old tokens live | Valid JWTs rejected | Publish both keys across overlap window |
+| Thinking revoking refresh token kills active JWTs immediately | Resource servers still accept unexpired JWTs | Design matching access token TTL/revocation |
+| Skipping `aud`/`iss` or trust source checks on JWTs | Accepts wrong-target tokens | Validate full token and scopes |
+| Falling back to admin key on 401 | Violates least privilege | Distinguish authn/authz; refresh via right flow |
+| Not measuring revocation propagation | False claims of instant revocation | Define and test revocation latency |
+| Ignoring cron/DR during rotation | Jobs break days later | Maintain complete consumer inventory |
+| Retrying lost key-creation calls blindly | Orphan active keys proliferate | Use operation IDs/idempotency and cleanup |
+| Missing authorization on key-management endpoints | Leaks or revokes other tenants' keys | Object-level authorization and audits |
 
-## 24. Bài tập tình huống
+## 24. Case-study exercises
 
-### Bài 1 — Danh tính dùng chung
+### Exercise 1 — Shared identity
 
-Ba dịch vụ `orders`, `reports` và `support` dùng cùng một API key có quyền `payments:*`. Vì sao điều này nguy hiểm và nên thay thế ra sao?
+Three services (`orders`, `reports`, `support`) share one API key with `payments:*` rights. Why is this risky and how should it be replaced?
 
-**Gợi ý:** Không phân biệt được hành động từng service, scope quá rộng và không revoke riêng được. Cấp identity/credential riêng theo môi trường và quyền tối thiểu, có owner/audit.
+**Hint:** Cannot distinguish service actions, over-privileged scopes, and impossible per-service revocation. Issue dedicated identities/credentials per environment with least privilege, owners, and audits.
 
-### Bài 2 — Mất credential khỏi repository
+### Exercise 2 — Secret removed from repository
 
-Một API key production từng được commit vào Git rồi đã được xóa khỏi nhánh hiện tại. Có thể tiếp tục dùng vì “không ai còn thấy file” không?
+A production API key was once committed to Git and later deleted from the current branch. Can you keep using it because "nobody sees the file anymore"?
 
-**Gợi ý:** Không. Key có thể nằm trong history, fork và cache. Coi như đã lộ, rotate/revoke, xử lý nguồn lộ và điều tra usage.
+**Hint:** No. Keys persist in Git history, forks, and caches. Treat as compromised, rotate/revoke, fix the leak source, and audit usage.
 
-### Bài 3 — Rotation không downtime
+### Exercise 3 — Zero-downtime rotation
 
-Server chỉ cho duy nhất một API key hiệu lực; client chạy ở 20 pod và 5 cron job. Có thể cam kết zero-downtime rotation chỉ bằng cách đổi secret manager current version không?
+A server permits only one active API key; clients run across 20 pods and 5 cron jobs. Can you guarantee zero-downtime rotation merely by updating the secret manager's current version?
 
-**Gợi ý:** Không. Pod/job có thể cache key cũ, provider không nhận đồng thời hai key. Cần kiến trúc danh tính song song, lịch bảo trì hoặc đổi loại xác thực.
+**Hint:** No. Pods/jobs cache keys and the provider cannot accept two simultaneously. Use parallel identities, maintenance windows, or migrate authentication schemes.
 
-### Bài 4 — JWKS và token cũ
+### Exercise 4 — JWKS and older tokens
 
-Issuer đã chuyển từ private key A sang B để ký JWT mới. Nếu lập tức xóa public key A khỏi JWKS, chuyện gì xảy ra?
+The issuer switches from private key A to B for signing new JWTs. What happens if you immediately remove public key A from JWKS?
 
-**Gợi ý:** Access token còn hạn ký bằng A có thể không xác minh được sau khi verifier refresh JWKS, dẫn tới 401. Giữ public key A trong cửa sổ chấp nhận phù hợp trừ khi chủ động revoke khẩn cấp.
+**Hint:** Unexpired tokens signed with A will fail verification once verifiers refresh JWKS, causing 401s. Retain public key A across an overlap window unless doing an emergency revocation.
 
-### Bài 5 — Thu hồi client secret
+### Exercise 5 — Revoking client secret
 
-Một confidential client bị revoke `client_secret`. Resource API dùng JWT self-contained xác minh offline và các token cũ còn 10 phút. Thu hồi secret có bảo đảm chặn ngay mọi request không?
+A confidential client's `client_secret` is revoked. Resource APIs verify self-contained JWTs offline and existing tokens have 10 minutes left. Does revoking the secret block all requests immediately?
 
-**Gợi ý:** Không. Token đã phát hành có thể tiếp tục được chấp nhận đến expiry nếu resource server không tra cứu revocation. Cần cơ chế vô hiệu token phù hợp hoặc chấp nhận cửa sổ còn hiệu lực đã công bố.
+**Hint:** No. Previously minted tokens stay accepted until expiry unless resource servers check revocation. Add revocation checks or document the remaining validity window.
 
-### Bài 6 — Phân biệt 401 và 403
+### Exercise 6 — Distinguishing 401 and 403
 
-Client đã có token hợp lệ với scope `payments:read`, nhưng gọi tạo refund. Nên lấy lại token cùng scope vô hạn lần hay sửa quyền?
+A client holds a valid token with scope `payments:read` yet calls create-refund. Should it keep refreshing the same-scoped token forever or fix permissions?
 
-**Gợi ý:** Không retry vô hạn. Đây là vấn đề authorization; xác định `refunds:create` có được cấp cho principal theo chính sách không. Không dùng credential mạnh hơn không được ủy quyền.
+**Hint:** Never retry endlessly. This is an authorization issue; verify whether `refunds:create` is permitted for the principal under policy. Never swap in an unauthorized higher-privilege credential.
 
-### Bài 7 — Secret manager tạm lỗi
+### Exercise 7 — Secret manager temporarily unreachable
 
-Ứng dụng đang hoạt động, secret manager không truy cập được trong vài phút. Có nên tự động bỏ kiểm tra token để duy trì uptime?
+An application is running when the secret manager becomes unreachable for a few minutes. Should it temporarily disable token checks to protect uptime?
 
-**Gợi ý:** Không fail-open. Có thể dùng cache credential còn hợp lệ theo policy, backoff, deadline, chế độ giảm tải; không chấp nhận token bất kỳ hoặc key đã bị revoke.
+**Hint:** Never fail open. Rely on policy-bounded valid credential caches, backoff, deadlines, and graceful degradation—never accept arbitrary tokens or revoked keys.
 
-### Bài 8 — Request payment và token hết hạn
+### Exercise 8 — Payment request and expired token
 
-Client gửi POST thanh toán, response mất. Client nhận token mới rồi gửi lại bằng một idempotency key khác. Rủi ro là gì?
+A client sends a payment POST and loses the response. It fetches a fresh token and retries with a new idempotency key. What is the risk?
 
-**Gợi ý:** Request đầu có thể đã commit; retry với ý định/khóa mới có thể tạo payment trùng. Cần tra cứu kết quả hoặc retry cùng idempotency contract.
+**Hint:** The first request may have committed; retrying under a new intent/key risks duplicate payment. Query status first or retry under the same idempotency contract.
 
-### Bài 9 — Refresh token rotation đồng thời
+### Exercise 9 — Concurrent refresh token rotation
 
-Hai thread của một client cùng dùng RT-1 để refresh. Thread đầu nhận RT-2, thread sau nhận lỗi reuse. Tại sao?
+Two threads in one client both send `RT-1` to refresh. Thread 1 gets `RT-2`; thread 2 gets a reuse error. Why?
 
-**Gợi ý:** Provider có thể vô hiệu RT-1 sau lần đầu; lần thứ hai bị xem là dùng lại token. Cần phối hợp refresh, lưu RT-2 bền vững và xử lý recovery theo issuer.
+**Hint:** The provider invalidated `RT-1` after thread 1; thread 2 looked like token replay. Coordinate refreshes, persist `RT-2` atomically, and follow issuer recovery rules.
 
-### Bài 10 — API GET trả secret
+### Exercise 10 — GET endpoint returning secrets
 
-API tạo credential chỉ hiển thị secret một lần, nhưng endpoint GET metadata lại trả cả `secret` cho quản trị viên. Có vấn đề gì?
+A credential-creation API displays the secret once, yet the GET metadata endpoint returns `secret` to admins. What is wrong?
 
-**Gợi ý:** Tăng đường rò qua UI/log/account. GET nên trả metadata, không phải secret thô; nếu mất key, cấp/rotate theo quy trình.
+**Hint:** Expands exposure through UIs, logs, and admin accounts. GET must return metadata only, never raw secrets; if lost, issue/rotate a new credential.
 
-### Bài 11 — mTLS đã đủ phân quyền?
+### Exercise 11 — Is mTLS enough for authorization?
 
-Một client trình bày certificate được CA tin cậy ký. Có thể cho phép client gọi mọi endpoint vì TLS handshake thành công không?
+A client presents a certificate signed by a trusted CA. May the API allow it to call every endpoint because the TLS handshake passed?
 
-**Gợi ý:** Không. Phải kiểm tra certificate identity, trust policy và authorization theo resource/operation/tenant.
+**Hint:** No. Verify certificate identity, trust policy, and authorization per resource, operation, and tenant.
 
-### Bài 12 — Thu hồi token trong kết nối dài
+### Exercise 12 — Revoking tokens on long-lived connections
 
-Một gRPC stream xác thực token duy nhất khi mở. Issuer revoke token sau đó, nhưng stream vẫn tồn tại hai giờ. Có phù hợp với lời hứa “thu hồi trong 30 giây” không?
+A gRPC stream checks the token once on open. The issuer revokes the token later, yet the stream stays open for two hours. Does this honor a "30-second revocation" promise?
 
-**Gợi ý:** Không nếu stream vẫn thực hiện thao tác trái phép. Cần cơ chế reauth/disconnect hoặc kiểm tra quyền định kỳ/thao tác phù hợp với SLA đã công bố.
+**Hint:** Not if the stream continues executing unauthorized operations. Add re-authentication/disconnect hooks or periodic/per-operation permission checks matching the published SLA.
 
-## 25. Checklist thiết kế vòng đời thông tin bí mật
+## 25. Secret lifecycle design checklist
 
-- [ ] Đã phân biệt **identity, credential, secret, authentication và authorization**; không coi client ID/public key là secret.
-- [ ] Mỗi service, tenant và môi trường có **phạm vi credential hợp lý**, owner rõ và quyền tối thiểu.
-- [ ] Issuer sử dụng **CSPRNG/nguồn khóa mật mã phù hợp**; không cấp key dễ đoán.
-- [ ] Secret được cấp qua kênh xác thực, mã hóa, có kiểm soát người được xem và không nằm trong source control.
-- [ ] Giá trị API key/secret tĩnh **không xuất hiện** trong logs, traces, exception, URL hay tài liệu API.
-- [ ] Secret manager/KMS/HSM/workload identity được chọn theo nhu cầu; không đánh đồng mã hóa với quản trị quyền.
-- [ ] API key ngẫu nhiên được lưu verifier an toàn khi có thể; mật khẩu người dùng dùng **password hashing chuyên dụng**.
-- [ ] Client sử dụng HTTPS/TLS, kiểm tra origin, issuer, audience, scope và object-level authorization.
-- [ ] Có **inventory credential** gồm key ID, owner, consumer, scope, environment, expiry và rotation policy.
-- [ ] Có lịch hết hạn và khả năng **refresh tự động** với retry/backoff/jitter, không tạo refresh storm.
-- [ ] Rotation có **overlap giới hạn** hoặc phương án bảo trì rõ nếu provider chỉ hỗ trợ một key.
-- [ ] Workload cache/reload/rolling restart đã được kiểm tra; cron, batch, DR và worker chạy lâu không bị bỏ quên.
-- [ ] Với JWT/JWKS, đã phân biệt **rotation khóa ký và revocation access token**; có giai đoạn giữ public key cũ cần thiết.
-- [ ] Với refresh token, có lưu trữ an toàn, cập nhật token mới và xử lý reuse/concurrency theo issuer.
-- [ ] Revocation có **độ trễ lan truyền được đo**, quy tắc cache và xử lý session/stream dài.
-- [ ] Có runbook **compromise**: giới hạn thiệt hại, revoke, reissue, điều tra, khắc phục nguồn lộ, xác minh.
-- [ ] Không dùng phương án rollback bằng credential bị lộ khi không còn an toàn.
-- [ ] API quản trị credential không trả secret trong GET metadata; thao tác cấp/revoke có quyền, audit và idempotency phù hợp.
-- [ ] Client phân biệt **401, 403, 429, lỗi issuer và lỗi nghiệp vụ**, không tự nâng quyền hoặc retry vô hạn.
-- [ ] Thao tác nghiệp vụ sau token refresh vẫn có **idempotency/đối soát** khi response trước bị mất.
-- [ ] Monitoring ghi nhận key ID/scope/operation và tình trạng rotation mà **không ghi secret thô**.
-- [ ] Có kiểm thử tích hợp cho issue → use → rotate → revoke → reject, cùng expiry, failover, cache, leak và quyền.
+- [ ] Distinguished **identity, credential, secret, authentication, and authorization**; never treat client IDs or public keys as secrets.
+- [ ] Every service, tenant, and environment uses **appropriately scoped credentials**, clear owners, and least privilege.
+- [ ] Issuers use **CSPRNG / proper cryptographic sources**; never predictable keys.
+- [ ] Secrets are provisioned over authenticated, encrypted channels with strict access control and zero source-control exposure.
+- [ ] Static API keys/secrets **never appear** in logs, traces, exceptions, URLs, or API docs.
+- [ ] Secret manager / KMS / HSM / workload identity chosen to fit needs; encryption not equated with access governance.
+- [ ] Random API keys store one-way verifiers where feasible; user passwords use **dedicated password hashing**.
+- [ ] Clients enforce HTTPS/TLS and check origin, issuer, audience, scope, and object-level authorization.
+- [ ] Maintain a **credential inventory** tracking key ID, owner, consumers, scopes, environment, expiry, and rotation policy.
+- [ ] Schedule expirations and **automated refreshes** with retry/backoff/jitter, avoiding refresh storms.
+- [ ] Rotations enforce **bounded overlap** or explicit maintenance plans if providers allow only one key.
+- [ ] Workload caching, reloads, and rolling restarts verified; crons, batches, DR, and long-running workers not overlooked.
+- [ ] For JWT/JWKS, separated **signing key rotation from access token revocation**, maintaining necessary public-key overlap.
+- [ ] For refresh tokens, implemented safe storage, atomic replacement, and reuse/concurrency handling per issuer.
+- [ ] Revocation defines **measured propagation latency**, cache rules, and long-lived connection handling.
+- [ ] Prepared a **compromise runbook**: containment, revocation, re-issuance, forensics, root-cause remediation, and verification.
+- [ ] Never roll back using an unsafe compromised credential.
+- [ ] Credential management APIs omit secrets on GET metadata; issuance/revocation enforce authorization, audits, and idempotency.
+- [ ] Clients separate **401, 403, 429, issuer failures, and business errors** without escalating privileges or looping indefinitely.
+- [ ] Business retries after token refresh preserve **idempotency / reconciliation** when prior responses drop.
+- [ ] Monitoring tracks key IDs, scopes, operations, and rotation health **without logging raw secrets**.
+- [ ] Integration tests cover issue → use → rotate → revoke → reject, alongside expiry, failover, caching, leaks, and permissions.
 
 ---
 
-**Ghi nhớ:** Thông tin bí mật dùng để xác thực API phải được quản lý xuyên suốt **cấp phát → phân phối → lưu giữ → sử dụng → luân chuyển → thu hồi**. Cấp credential cần gắn với **một danh tính rõ ràng, quyền tối thiểu và thời hạn hợp lý**; lưu secret qua cơ chế bảo vệ và truy xuất được kiểm soát; rotation phải tính đến **mọi consumer, cache và cửa sổ chồng lấp**; revocation phải có **phạm vi và độ trễ hiệu lực được hiểu đúng**. Quan trọng nhất, **đổi hoặc thu hồi secret không tự giải quyết kết quả bất định của các request nghiệp vụ đang chạy**: hợp đồng tích hợp vẫn cần idempotency, kiểm tra quyền, đối soát và giám sát để vừa an toàn vừa đáng tin cậy.
+**Key takeaway:** Secrets used for API authentication must be managed end to end across **provision → distribute → store → use → rotate → revoke**. Provisioning binds credentials to a **clear identity, least privilege, and bounded lifetime**; storage relies on protected vaults and controlled access; rotation accounts for **every consumer, cache, and overlap window**; and revocation specifies **exact scope and measured propagation delay**. Crucially, **rotating or revoking a secret does not resolve uncertain outcomes of in-flight business requests**: integration contracts still require idempotency, authorization checks, reconciliation, and observability to remain both secure and reliable.

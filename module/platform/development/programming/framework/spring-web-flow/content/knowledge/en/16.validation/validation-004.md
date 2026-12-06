@@ -1,38 +1,38 @@
-# Validation hints và nhóm kiểm tra theo từng bước trong Spring Web Flow
+# Validation Hints and Step-by-Step Validation Groups in Spring Web Flow
 
-Trong một form đăng ký gồm nhiều màn hình, người dùng nhập email ở bước một, địa chỉ nhận hàng ở bước hai và xác nhận điều khoản ở bước cuối. Nếu ngay từ bước một đã kiểm tra **tất cả** trường của bản đăng ký, hệ thống sẽ báo lỗi cho địa chỉ chưa được hỏi đến. Ngược lại, nếu mỗi bước chỉ kiểm tra thông tin của chính nó mà bỏ qua bước tổng kiểm tra cuối cùng, dữ liệu cũ hoặc bị sửa bất thường có thể lọt vào thao tác ghi.
+In a multi-screen registration form, the user enters an email on step one, a shipping address on step two, and accepts terms on the final step. If **all** registration fields are validated on step one, the system reports errors for an address that has not even been requested yet. Conversely, if each step only validates its own fields and skips a final full check, stale or tampered data can slip into the save operation.
 
-**Spring Web Flow (SWF)** hỗ trợ giải quyết tình huống này bằng **validation hints** kết hợp **Bean Validation groups**: khai báo tập quy tắc cần chạy ở từng `view-state` hoặc `transition`. Nhờ vậy, logic điều hướng bằng state/event/transition gắn với yêu cầu kiểm tra dữ liệu ở đúng thời điểm; bản nháp có thể giữ trong `flowScope`, binding từng phần theo màn hình, tích hợp Spring MVC để render lỗi và service kiểm tra lại ở bước ghi.
+**Spring Web Flow (SWF)** helps solve this with **validation hints** combined with **Bean Validation groups**: declaring which rule set runs at each `view-state` or `transition`. This ties state/event/transition navigation logic directly to validation at the right time; drafts can live in `flowScope`, bind partially per screen, integrate with Spring MVC to render errors, and be revalidated by the service at persistence time.
 
-Bài học thuộc chương **Kiểm tra dữ liệu**, tập trung vào cú pháp `validation-hints`, cách định nghĩa groups, sự khác nhau giữa hint theo view và transition, mối quan hệ với `bind`/`validate`, lỗi thường gặp, kiểm thử và ví dụ wizard hoàn chỉnh.
+This lesson belongs to the **Data Validation** chapter and focuses on `validation-hints` syntax, defining groups, differences between view-level and transition-level hints, relationships with `bind`/`validate`, common pitfalls, testing, and a complete wizard example.
 
-## 1. Vì sao phải chia nhóm validation?
+## 1. Why split validation into groups?
 
-Xét một wizard đăng ký nhận hàng:
+Consider a delivery registration wizard:
 
-1. `enterContact`: nhập họ tên và email.
-2. `enterAddress`: nhập địa chỉ giao hàng.
-3. `review`: xem lại, tick đồng ý điều khoản rồi xác nhận.
-4. `submit`: service kiểm tra quyền, tính hợp lệ và lưu đăng ký.
+1. `enterContact`: enter full name and email.
+2. `enterAddress`: enter shipping address.
+3. `review`: review details, check terms agreement, and confirm.
+4. `submit`: service checks permissions, validity, and persists the registration.
 
-Một object `RegistrationDraft` chứa tất cả trường. Nhưng ở bước một chỉ có hai trường được người dùng điền; kiểm tra địa chỉ và điều khoản ngay lúc đó sẽ dẫn đến lỗi **quá sớm**.
+One `RegistrationDraft` object holds all fields. On step one, however, only two fields have been filled by the user; checking the address and terms then would fail **too early**.
 
-| Bước | Những dữ liệu vừa nhập | Nhóm cần chạy | Kết quả mong muốn |
+| Step | Newly entered data | Group(s) to run | Expected outcome |
 |---|---|---|---|
-| `enterContact` → Next | `fullName`, `email` | `Contact` và quy tắc chung | Nếu tên/email sai, ở lại bước liên hệ |
-| `enterAddress` → Next | `shippingAddress` | `Address`, cộng kiểm tra lại `Contact` nếu muốn | Nếu thiếu địa chỉ, ở lại bước địa chỉ |
-| `review` → Confirm | `acceptedTerms` | `Contact`, `Address`, `Confirm` và quy tắc chung | Chặn xác nhận khi bất kỳ phần nào không đạt |
-| `enterAddress` → Back | Không nhất thiết nhập xong địa chỉ | Bỏ validation | Cho phép quay lại sửa email |
-| Bất kỳ view có nút Cancel | Không cần form hợp lệ | Bỏ binding/validation | Kết thúc flow không lưu |
+| `enterContact` → Next | `fullName`, `email` | `Contact` and general rules | If name/email is invalid, stay on the contact step |
+| `enterAddress` → Next | `shippingAddress` | `Address`, plus recheck `Contact` if desired | If address is missing, stay on the address step |
+| `review` → Confirm | `acceptedTerms` | `Contact`, `Address`, `Confirm`, and general rules | Block confirmation if any part fails |
+| `enterAddress` → Back | Address does not need to be complete | Skip validation | Allow returning to edit email |
+| Any view with Cancel button | Valid form not required | Skip binding/validation | End flow without saving |
 
-Có hai ý quan trọng:
+Two key ideas apply:
 
-- **Phân nhóm** quyết định những constraint nào sẽ được kiểm tra vào một thời điểm.
-- **Validation toàn bộ trước khi lưu** là tuyến phòng thủ bổ sung; nhóm theo bước không thay thế kiểm tra nghiệp vụ ở service.
+- **Grouping** decides which constraints run at a given moment.
+- **Full validation before saving** is an extra line of defense; per-step groups do not replace service-side business checks.
 
-## 2. Validation hints hoạt động ra sao?
+## 2. How do validation hints work?
 
-Trong Spring Web Flow hỗ trợ partial Bean Validation (từ dòng **2.4**), thuộc tính `validation-hints` được phép khai báo trên `view-state` hoặc `transition`:
+In Spring Web Flow versions supporting partial Bean Validation (since **2.4**), the `validation-hints` attribute can be declared on a `view-state` or `transition`:
 
 ~~~xml
 <view-state id="enterContact"
@@ -42,51 +42,51 @@ Trong Spring Web Flow hỗ trợ partial Bean Validation (từ dòng **2.4**), t
 </view-state>
 ~~~
 
-Khi người dùng phát event `next`, SWF binding input vào model `registration`, sau đó thực hiện model validation đã cấu hình với những hints tương ứng. Nếu validator tạo lỗi, thông thường flow không rời khỏi view hiện tại mà render lại màn hình có thông báo.
+When the user triggers the `next` event, SWF binds inputs into the `registration` model and then runs configured model validation with the corresponding hints. If the validator produces errors, the flow normally stays on the current view and re-renders the screen with messages.
 
-`validation-hints` là **một biểu thức**, không phải tên một Java annotation. Trong ví dụ:
+`validation-hints` is **an expression**, not the name of a Java annotation. In the example:
 
-- Chuỗi XML bên ngoài được bao bằng `"..."`.
-- Biểu thức bên trong `'default,Contact'` trả về một chuỗi hai hint phân cách bằng dấu phẩy.
-- `BeanValidationHintResolver` mặc định diễn giải các hint này thành **các Java class đại diện cho group**.
-- Hint `default` mang ý nghĩa đặc biệt là nhóm Bean Validation `Default`; `Contact` là group do ứng dụng tự tạo.
+- The outer XML attribute string is enclosed in `"..."`.
+- The inner expression `'default,Contact'` evaluates to a string of two comma-separated hints.
+- The default `BeanValidationHintResolver` resolves these hints into **Java classes representing groups**.
+- The hint `default` has a special meaning: Bean Validation's `Default` group; `Contact` is an application-defined group.
 
-### 2.1. ValidationHintResolver làm nhiệm vụ gì?
+### 2.1. What does ValidationHintResolver do?
 
-Quá trình có thể hình dung như sau:
+The flow works as follows:
 
 ~~~mermaid
 flowchart LR
-    A["Form POST + event next"] --> B["SWF bind dữ liệu vào model"]
-    B --> C["Đọc validation-hints tại transition hoặc view-state"]
+    A["Form POST + event next"] --> B["SWF binds data into model"]
+    B --> C["Read validation-hints on transition or view-state"]
     C --> D["ValidationHintResolver"]
-    D --> E["Bean Validation với các group đã phân giải"]
-    E --> F{"Có lỗi?"}
-    F -->|"Có"| G["Render lại view + messages"]
-    F -->|"Không"| H["Đi tiếp theo transition"]
+    D --> E["Bean Validation with resolved groups"]
+    E --> F{"Any errors?"}
+    F -->|"Yes"| G["Re-render view + messages"]
+    F -->|"No"| H["Proceed along transition"]
 ~~~
 
-`BeanValidationHintResolver` mặc định có thể tìm tên group tương ứng với **kiểu lồng trong model** (hoặc lớp cha), hoặc nhận tên class đầy đủ. Ví dụ model có nested interface `Contact`, `Address` thì có thể dùng các hint `'Contact'` và `'Address'`. Nếu tên group không phân giải được, có thể phát sinh lỗi thực thi flow; **đó không phải lỗi nhập liệu của người dùng**.
+The default `BeanValidationHintResolver` can locate group names matching **nested types inside the model** (or superclass), or accept fully qualified class names. For example, if the model has nested interfaces `Contact` and `Address`, you can use hints `'Contact'` and `'Address'`. If a group name cannot be resolved, a flow execution error may occur; **that is not a user input error**.
 
-| Hint | Ý nghĩa | Ghi chú |
+| Hint | Meaning | Notes |
 |---|---|---|
-| `'Contact'` | Nhóm class `RegistrationDraft.Contact` | Tên ngắn được resolver tìm trong model |
-| `'Address'` | Nhóm class `RegistrationDraft.Address` | Chạy constraint khai báo thuộc group này |
-| `'Confirm'` | Nhóm class `RegistrationDraft.Confirm` | Áp dụng ở bước chấp thuận cuối |
-| `'default'` | Bean Validation nhóm `Default` | Constraint không khai báo `groups` mặc định thuộc nhóm này |
-| `'default,Contact,Address,Confirm'` | Kiểm tra tập hợp bốn nhóm | Thường dùng trước khi thực hiện action quan trọng |
+| `'Contact'` | Group class `RegistrationDraft.Contact` | Short name resolved inside the model |
+| `'Address'` | Group class `RegistrationDraft.Address` | Runs constraints declared for this group |
+| `'Confirm'` | Group class `RegistrationDraft.Confirm` | Applied at the final acceptance step |
+| `'default'` | Bean Validation `Default` group | Constraints without `groups` belong here by default |
+| `'default,Contact,Address,Confirm'` | Validates all four groups | Commonly used before an important action |
 
-Nếu group được khai báo trong một class khác, có thể sử dụng tên class đầy đủ thay vì dựa vào nested-type resolution. Trong ứng dụng nâng cấp từ `javax.validation` sang `jakarta.validation`, phải chọn phiên bản Spring Web Flow, Spring Framework, Bean Validation provider và Servlet API tương thích; không trộn hai hệ annotation/bộ thư viện mà chưa kiểm tra.
+If a group is declared in another class, use its fully qualified class name instead of relying on nested-type resolution. In applications upgrading from `javax.validation` to `jakarta.validation`, choose compatible versions of Spring Web Flow, Spring Framework, the Bean Validation provider, and the Servlet API; never mix the two annotation/library ecosystems unchecked.
 
-### 2.2. Đừng nhầm hint với một event
+### 2.2. Do not confuse a hint with an event
 
-`next` là **event ID** để khớp `<transition on="next">`. `Contact` là **nhóm validation** mà SWF truyền cho validator. Hai giá trị phục vụ mục đích khác nhau.
+`next` is an **event ID** matching `<transition on="next">`. `Contact` is a **validation group** passed by SWF to the validator. They serve different purposes.
 
-Không có yêu cầu rằng event ID phải trùng tên group; một event `proceed` có thể kích hoạt các hint `'default,Contact,Address'`. Ngược lại, một view có thể có cả `next`, `back` và `cancel`, nhưng mỗi transition có chính sách binding/validation khác nhau.
+There is no requirement that event IDs match group names; a `proceed` event can trigger hints `'default,Contact,Address'`. Conversely, a view can have `next`, `back`, and `cancel`, each with a different binding/validation policy.
 
-## 3. Khai báo model với Bean Validation groups
+## 3. Declaring a model with Bean Validation groups
 
-Ví dụ dùng Bean Validation với các annotation chuẩn thuộc namespace `javax.validation.constraints` phù hợp với một cấu hình Spring Web Flow 2.x dựa trên Java EE. Các dự án tương thích Jakarta EE sử dụng `jakarta.validation.constraints` và thư viện SWF tương ứng.
+This example uses Bean Validation with standard annotations in `javax.validation.constraints`, matching a Java EE–based Spring Web Flow 2.x setup. Jakarta EE–compatible projects use `jakarta.validation.constraints` and the corresponding SWF libraries.
 
 ~~~java
 package com.example.registration;
@@ -100,7 +100,7 @@ import javax.validation.constraints.Size;
 public class RegistrationDraft implements Serializable {
     private static final long serialVersionUID = 1L;
 
-    // Marker interfaces cho các nhóm validation riêng.
+    // Marker interfaces for individual validation groups.
     public interface Contact {}
     public interface Address {}
     public interface Confirm {}
@@ -145,17 +145,17 @@ public class RegistrationDraft implements Serializable {
 }
 ~~~
 
-Đây là DTO minh họa có getter/setter để Spring Form binding có thể truy cập các thuộc tính. Constraint `@Pattern` của email chỉ là kiểm tra định dạng **đơn giản cho bài học**; trong hệ thống thực, email cần quy tắc phù hợp sản phẩm và có thể phải xác minh quyền sở hữu bằng luồng riêng.
+This is an illustrative DTO with getters/setters so Spring Form binding can access its properties. The `@Pattern` email constraint is a **simple format check for this lesson**; in a real system, email rules should match product requirements and may require ownership verification via a separate flow.
 
-**Điểm dễ bỏ sót:** `@Pattern` ở trên không khai báo `groups`, nên nó thuộc **`Default`**. Nếu bước `enterContact` chỉ dùng `validation-hints="'Contact'"`, constraint `@Pattern` đó sẽ không được chọn. Vì vậy ví dụ dùng `'default,Contact'` để chạy cả constraint mặc định lẫn constraint thuộc Contact.
+**Easy-to-miss detail:** `@Pattern` above does not declare `groups`, so it belongs to **`Default`**. If `enterContact` uses only `validation-hints="'Contact'"`, that `@Pattern` constraint will not run. That is why the example uses `'default,Contact'` to execute both default and Contact constraints.
 
-### 3.1. Group không tự kế thừa mọi constraint
+### 3.1. Groups do not automatically inherit all constraints
 
-Khi validate với group `Address`, thông thường các constraint chỉ thuộc `Contact` **không** tự chạy. Đây chính là mục đích của partial validation.
+When validating with the `Address` group, constraints belonging only to `Contact` normally do **not** run. That is the whole purpose of partial validation.
 
-Ví dụ:
+Example:
 
-| Trường | Constraint | Group |
+| Field | Constraint | Group |
 |---|---|---|
 | `fullName` | `@NotNull`, `@Size` | `Contact` |
 | `email` | `@NotNull`, `@Size` | `Contact` |
@@ -163,20 +163,20 @@ Ví dụ:
 | `shippingAddress` | `@NotNull`, `@Size` | `Address` |
 | `acceptedTerms` | `@AssertTrue` | `Confirm` |
 
-Nếu một constraint phải chạy ở nhiều nhóm, có thể khai báo `groups = {Contact.class, Address.class}` hoặc chọn nhiều group khi validation. Không cần gắn tất cả constraint vào tất cả group, vì như vậy sẽ tái tạo vấn đề kiểm tra quá sớm.
+If a constraint must run in multiple groups, declare `groups = {Contact.class, Address.class}` or select multiple groups during validation. Avoid putting every constraint into every group, as that recreates the too-early validation problem.
 
-### 3.2. Group và validation của toàn model
+### 3.2. Groups and full-model validation
 
-Kiểm tra theo nhóm cho phép tái sử dụng **cùng một model** `RegistrationDraft` trong nhiều state, với những phần hợp lệ tương ứng tại thời điểm đó. Khi đến bước ghi, service vẫn nên validate toàn bộ những phần bắt buộc và thực hiện các quy tắc phụ thuộc cơ sở dữ liệu, quyền của người dùng, trạng thái phiên hay giao dịch.
+Group-based checks let you reuse **the same `RegistrationDraft` model** across multiple states while validating only what applies at each point. Upon reaching the save step, the service should still validate all required parts and enforce database, user-permission, session-state, and transaction rules.
 
-Bean Validation groups không tự biến dữ liệu client thành đáng tin cậy; các field như `approved`, `price`, `ownerId` không nên được binding từ request chỉ vì chúng có annotation hợp lệ.
+Bean Validation groups do not automatically make client data trustworthy; fields like `approved`, `price`, or `ownerId` should not be bound from requests merely because they have valid annotations.
 
-## 4. Cấu hình Bean Validation cho Spring Web Flow
+## 4. Configuring Bean Validation for Spring Web Flow
 
-Để SWF áp dụng Bean Validation lên model, ứng dụng cần một validator phù hợp, ví dụ `LocalValidatorFactoryBean` trong cấu hình XML kiểu SWF 2.4/2.5:
+For SWF to apply Bean Validation to models, the application needs an appropriate validator, such as `LocalValidatorFactoryBean` in SWF 2.4/2.5–style XML configuration:
 
 ~~~xml
-<!-- Phần trích trong Spring application context có namespace webflow. -->
+<!-- Snippet inside a Spring application context with the webflow namespace. -->
 <bean id="validator"
       class="org.springframework.validation.beanvalidation.LocalValidatorFactoryBean" />
 
@@ -190,9 +190,9 @@ Bean Validation groups không tự biến dữ liệu client thành đáng tin c
 </webflow:flow-registry>
 ~~~
 
-Đây là **đoạn cấu hình rút gọn**, cần có namespace/XSD của `beans` và `webflow-config`, dependency Bean Validation provider, và cấu hình FlowExecutor/MVC thích hợp để chạy. Việc khai báo validator cho Spring MVC controller không tự bảo đảm mọi phiên bản SWF sẽ dùng cùng instance nếu flow-builder-services chưa được nối đúng.
+This is a **condensed configuration snippet**; a working setup requires `beans` and `webflow-config` namespaces/XSDs, a Bean Validation provider dependency, and appropriate FlowExecutor/MVC configuration. Declaring a validator for Spring MVC controllers does not guarantee every SWF version uses the same instance unless `flow-builder-services` is wired properly.
 
-Khi cần một quy ước phân giải hint khác, phiên bản hỗ trợ có thể cấu hình `validation-hint-resolver`:
+When a custom hint-resolution convention is needed, supported versions allow configuring `validation-hint-resolver`:
 
 ~~~xml
 <webflow:flow-builder-services
@@ -201,23 +201,23 @@ Khi cần một quy ước phân giải hint khác, phiên bản hỗ trợ có 
     validation-hint-resolver="myValidationHintResolver" />
 ~~~
 
-Đoạn trên là **cấu hình thay thế** bean `flowBuilderServices` trước đó, không khai báo trùng hai bean cùng ID. `myValidationHintResolver` phải là bean hiện thực hợp đồng `ValidationHintResolver`; ứng dụng thông thường không cần tùy biến nếu group được khai báo rõ và resolver mặc định nhận diện được.
+The snippet above is an **alternative configuration** replacing the previous `flowBuilderServices` bean, not a duplicate bean with the same ID. `myValidationHintResolver` must implement `ValidationHintResolver`; typical applications do not need customization when groups are clearly declared and recognized by the default resolver.
 
-## 5. Flow XML: validation theo từng màn hình và transition
+## 5. Flow XML: per-screen and per-transition validation
 
-Flow ví dụ có ba view và một action ghi đăng ký:
+The sample flow has three views and an action to save the registration:
 
 ~~~mermaid
 flowchart TD
-    A["enterContact: email, họ tên"] -->|"next + Contact/Default OK"| B["enterAddress: địa chỉ"]
-    A -->|"lỗi Contact"| A
+    A["enterContact: email, fullName"] -->|"next + Contact/Default OK"| B["enterAddress: address"]
+    A -->|"Contact error"| A
     A -->|"cancel"| X(["cancelled"])
-    B -->|"next + Contact/Address/Default OK"| C["review: điều khoản"]
-    B -->|"lỗi Address"| B
+    B -->|"next + Contact/Address/Default OK"| C["review: terms"]
+    B -->|"Address error"| B
     B -->|"back"| A
     B -->|"cancel"| X
-    C -->|"confirm + tất cả groups OK"| D["submit: service lưu"]
-    C -->|"lỗi Confirm"| C
+    C -->|"confirm + all groups OK"| D["submit: service saves"]
+    C -->|"Confirm error"| C
     C -->|"back"| B
     C -->|"cancel"| X
     D -->|"success"| E(["completed"])
@@ -225,7 +225,7 @@ flowchart TD
     D -->|"failure"| F["submitError"]
 ~~~
 
-XML minh họa đầy đủ phần flow:
+Full illustrative flow XML:
 
 ~~~xml
 <flow xmlns="http://www.springframework.org/schema/webflow"
@@ -237,7 +237,7 @@ XML minh họa đầy đủ phần flow:
     <var name="registration"
          class="com.example.registration.RegistrationDraft" />
 
-    <!-- Bước 1: kiểm tra Default + Contact. -->
+    <!-- Step 1: validate Default + Contact. -->
     <view-state id="enterContact"
                 view="registration/contact"
                 model="registration"
@@ -252,7 +252,7 @@ XML minh họa đầy đủ phần flow:
                     bind="false" validate="false" />
     </view-state>
 
-    <!-- Bước 2: mặc định kiểm tra Default + Address. -->
+    <!-- Step 2: default to validating Default + Address. -->
     <view-state id="enterAddress"
                 view="registration/address"
                 model="registration"
@@ -260,8 +260,8 @@ XML minh họa đầy đủ phần flow:
         <binder>
             <binding property="shippingAddress" />
         </binder>
-        <!-- Override hint tại transition khi sang review:
-             kiểm tra cả các bước đã đi qua. -->
+        <!-- Override hints on transition to review:
+             revalidate previous steps as well. -->
         <transition on="next" to="review"
                     validation-hints="'default,Contact,Address'"
                     bind="true" validate="true" />
@@ -271,7 +271,7 @@ XML minh họa đầy đủ phần flow:
                     bind="false" validate="false" />
     </view-state>
 
-    <!-- Bước cuối: binding đúng checkbox điều khoản. -->
+    <!-- Final step: bind only the terms checkbox. -->
     <view-state id="review"
                 view="registration/review"
                 model="registration"
@@ -288,7 +288,7 @@ XML minh họa đầy đủ phần flow:
                     bind="false" validate="false" />
     </view-state>
 
-    <!-- Service chịu trách nhiệm kiểm tra nghiệp vụ và persist. -->
+    <!-- Service is responsible for business checks and persistence. -->
     <action-state id="submit">
         <evaluate expression="registrationService.submit(flowScope.registration)" />
         <transition on="success" to="completed" />
@@ -306,31 +306,31 @@ XML minh họa đầy đủ phần flow:
 </flow>
 ~~~
 
-Các view, lớp DTO, Spring beans, validator và schema cần được cung cấp bởi ứng dụng thật. `registrationService.submit(...)` trong ví dụ giả định trả outcome được ánh xạ thành event `success`, `invalid` hoặc `failure`; exception do service ném **không tự** chuyển thành `failure`.
+The views, DTO classes, Spring beans, validators, and schemas must be provided by the real application. `registrationService.submit(...)` in this example assumes a return outcome mapped to `success`, `invalid`, or `failure`; exceptions thrown by the service **do not automatically** turn into `failure`.
 
-### 5.1. Hint ở view-state và hint ở transition: cái nào được ưu tiên?
+### 5.1. Hint on view-state vs. hint on transition: which takes precedence?
 
-Trong các phiên bản SWF hỗ trợ tính năng này, khi transition chỉ định `validation-hints` riêng, các hint đó được sử dụng cho transition đang xử lý; nếu không có hint tại transition, cơ chế validation sử dụng hint ở view-state tương ứng.
+In SWF versions supporting this feature, when a transition specifies its own `validation-hints`, those hints are used for that transition; if the transition has no hints, validation uses the hints on the corresponding `view-state`.
 
-Đó là lý do ở `enterAddress`:
+That is why in `enterAddress`:
 
-- View-state khai báo `'default,Address'`.
-- Transition `next` khai báo `'default,Contact,Address'` nhằm **kiểm tra lại** những trường liên hệ trước khi đến review.
-- Transition `back` dùng `validate="false"` nên không áp dụng validation để chặn đường quay lại.
+- The `view-state` declares `'default,Address'`.
+- The `next` transition declares `'default,Contact,Address'` to **revalidate** the contact fields before moving to review.
+- The `back` transition uses `validate="false"` so validation does not block going back.
 
-Tương tự, ở `review`, hint mặc định chỉ là `'default,Confirm'` nhưng transition `confirm` chủ động dùng đủ `'default,Contact,Address,Confirm'`.
+Similarly, in `review`, the default hint is only `'default,Confirm'`, whereas the `confirm` transition explicitly uses `'default,Contact,Address,Confirm'`.
 
-**Lưu ý:** override này không có nghĩa tự động **cộng dồn** group của transition vào group của view. Vì vậy phải ghi rõ tất cả group cần kiểm tra tại transition; thiếu `Contact` trong chuỗi ở bước cuối có thể làm bỏ sót constraint chỉ thuộc `Contact`.
+**Note:** overriding does **not** automatically **append** transition groups to view groups. Always list every group that must run on the transition; omitting `Contact` in the final step's string can skip constraints belonging only to `Contact`.
 
-### 5.2. Vì sao cần giới hạn binding theo view?
+### 5.2. Why restrict binding per view?
 
-`<binder>` chỉ cho phép cập nhật những thuộc tính tương ứng với view hiện tại. Màn hình review chỉ có thể binding `acceptedTerms` từ request; nó không được phép thay `email` hay `shippingAddress` trực tiếp trong lần POST xác nhận.
+`<binder>` restricts updates to the properties matching the current view. The review screen can only bind `acceptedTerms` from the request; it is not allowed to alter `email` or `shippingAddress` directly during the confirmation POST.
 
-Nếu không giới hạn binding, client có thể gửi các field đã “xem lại” với giá trị khác trong request `confirm` để lách bước xác nhận. Validation hints không thay thế **binding allowlist**, và cả hai cũng không thay thế kiểm tra quyền của service.
+Without restricting binding, a client could submit altered "already reviewed" fields in the `confirm` request to bypass review. Validation hints do not replace a **binding allowlist**, and neither replaces service-side authorization checks.
 
-### 5.3. Validation errors xuất hiện ở đâu?
+### 5.3. Where do validation errors appear?
 
-Nếu constraint của group được chọn phát hiện lỗi, SWF có thể thêm thông báo vào message/binding context và render lại view-state hiện tại. Trong JSP dùng Spring Form tags, có thể hiển thị lỗi:
+If a constraint in the selected group detects an error, SWF adds messages to the message/binding context and re-renders the current `view-state`. In JSP using Spring Form tags, errors can be displayed:
 
 ~~~jsp
 <%@ taglib prefix="form" uri="http://www.springframework.org/tags/form" %>
@@ -341,52 +341,52 @@ Nếu constraint của group được chọn phát hiện lỗi, SWF có thể t
     <form:label path="email">Email</form:label>
     <form:input path="email" />
     <form:errors path="email" cssClass="error" />
-    <button type="submit" name="_eventId_next">Tiếp tục</button>
-    <button type="submit" name="_eventId_cancel" formnovalidate>Hủy</button>
+    <button type="submit" name="_eventId_next">Continue</button>
+    <button type="submit" name="_eventId_cancel" formnovalidate>Cancel</button>
 </form:form>
 ~~~
 
-Đoạn form dành cho view `enterContact`; trang `enterAddress` và `review` phải render field tương ứng. `${flowExecutionUrl}` trong JSP thật là expression `flowExecutionUrl` do SWF cung cấp. Nên dùng execution URL thực tế và CSRF token hợp lệ theo cấu hình Spring Security của ứng dụng.
+This form snippet is for `enterContact`; `enterAddress` and `review` must render their own corresponding fields. `${flowExecutionUrl}` in a real JSP evaluates the `flowExecutionUrl` expression supplied by SWF. Use the actual execution URL and a valid CSRF token according to your Spring Security configuration.
 
-Trang `review` cũng cần hiển thị lỗi thuộc nhóm `Confirm`. Ví dụ JSP rút gọn:
+The `review` page must also render errors from the `Confirm` group. Condensed JSP example:
 
 ~~~jsp
 <%@ taglib prefix="form" uri="http://www.springframework.org/tags/form" %>
 <%@ taglib prefix="c" uri="http://java.sun.com/jsp/jstl/core" %>
 
-<h2>Xem lại đăng ký</h2>
-<p>Họ tên: <c:out value="${registration.fullName}" /></p>
+<h2>Review registration</h2>
+<p>Full name: <c:out value="${registration.fullName}" /></p>
 <p>Email: <c:out value="${registration.email}" /></p>
-<p>Địa chỉ: <c:out value="${registration.shippingAddress}" /></p>
+<p>Address: <c:out value="${registration.shippingAddress}" /></p>
 
 <form:form method="post"
            action="${flowExecutionUrl}"
            modelAttribute="registration">
-    <label for="acceptedTerms">Tôi đồng ý điều khoản</label>
+    <label for="acceptedTerms">I agree to the terms</label>
     <form:checkbox path="acceptedTerms" id="acceptedTerms" />
     <form:errors path="acceptedTerms" cssClass="error" />
 
-    <button type="submit" name="_eventId_confirm">Xác nhận</button>
-    <button type="submit" name="_eventId_back" formnovalidate>Quay lại</button>
-    <button type="submit" name="_eventId_cancel" formnovalidate>Hủy</button>
+    <button type="submit" name="_eventId_confirm">Confirm</button>
+    <button type="submit" name="_eventId_back" formnovalidate>Back</button>
+    <button type="submit" name="_eventId_cancel" formnovalidate>Cancel</button>
 </form:form>
 ~~~
 
-Các biểu thức EL trong ví dụ đọc đối tượng `registration` đã có ở flowScope; `<c:out>` giúp escape dữ liệu khi hiển thị. Binder của `review` chỉ cho phép cập nhật `acceptedTerms`, nên những field khác dù bị client tự thêm vào POST cũng không được phép thay đổi theo cơ chế binding đã khai báo. Với POST thật, nhớ CSRF token khi Spring Security yêu cầu.
+The EL expressions read the `registration` object already in `flowScope`; `<c:out>` escapes displayed output. The `review` binder only allows updating `acceptedTerms`, so even if a client injects other fields into the POST, they cannot be modified under the declared binding rules. For real POSTs, include a CSRF token when required by Spring Security.
 
-## 6. Tách biệt bind, validate và validation-hints
+## 6. Separating bind, validate, and validation-hints
 
-Ba cấu hình này có trách nhiệm khác nhau:
+These three settings have distinct responsibilities:
 
-| Thành phần | Trả lời câu hỏi | Ví dụ |
+| Attribute | Question answered | Example |
 |---|---|---|
-| `bind` | Có lấy dữ liệu request và cập nhật model không? | `bind="false"` cho Cancel |
-| `validate` | Có thực hiện model validation cho event này không? | `validate="false"` cho Back |
-| `validation-hints` | Nếu validation chạy, cần chọn nhóm/hint nào? | `validation-hints="'Address'"` |
+| `bind` | Should request data be extracted and applied to the model? | `bind="false"` for Cancel |
+| `validate` | Should model validation run for this event? | `validate="false"` for Back |
+| `validation-hints` | If validation runs, which groups/hints apply? | `validation-hints="'Address'"` |
 
-### 6.1. Back và Cancel phải hoạt động dù form chưa hợp lệ
+### 6.1. Back and Cancel must work even when the form is invalid
 
-Mẫu phù hợp:
+Recommended pattern:
 
 ~~~xml
 <transition on="back" to="enterContact"
@@ -395,13 +395,13 @@ Mẫu phù hợp:
             bind="false" validate="false" />
 ~~~
 
-`bind="false"` bỏ qua việc cập nhật model từ request đang gửi. `validate="false"` bỏ qua model validation cho event tương ứng. Không nên đánh đồng hai thuộc tính: nếu chỉ đặt `validate="false"` thì binding **vẫn có thể diễn ra**; dữ liệu đang nhập dở có thể đi vào draft trước khi người dùng quay lại.
+`bind="false"` skips updating the model from the submitted request. `validate="false"` skips model validation for that event. Do not equate the two attributes: setting only `validate="false"` allows binding **to still execute**; half-entered data could overwrite the draft before the user goes back.
 
-Trong một số giao diện, sản phẩm muốn **giữ dữ liệu tạm khi quay lại**; khi đó có thể để binding chạy nhưng tắt validation nếu điều đó phù hợp và được kiểm thử rõ ràng. Còn với Cancel, bỏ cả binding và validation là lựa chọn dễ hiểu.
+In some UIs, product requirements call for **saving partial data when going back**; in that case you can keep binding enabled while turning off validation if appropriate and well tested. For Cancel, disabling both binding and validation is the clearest choice.
 
-### 6.2. Chỉ đặt hints không đồng nghĩa bật validation
+### 6.2. Setting hints alone does not enable validation
 
-Nếu đã viết:
+If you write:
 
 ~~~xml
 <transition on="cancel" to="cancelled"
@@ -409,21 +409,21 @@ Nếu đã viết:
             validate="false" />
 ~~~
 
-thì việc ghi hints không làm SWF tự động bỏ qua `validate="false"`; transition hủy vẫn không nên chạy validation. Đừng cấu hình hints ở event không cần validation vì dễ làm người đọc nhầm ý đồ.
+specifying hints does not cause SWF to ignore `validate="false"`; a cancel transition still skips validation. Avoid placing hints on events that do not validate, as it misleads readers.
 
-### 6.3. Lỗi binding khác lỗi constraint
+### 6.3. Binding errors differ from constraint errors
 
-Ngay cả khi không chạy Bean Validation group `Address`, request vẫn có thể lỗi **type conversion** trong binding (ví dụ gửi chuỗi vào field kiểu số). Vì vậy:
+Even without running the `Address` Bean Validation group, a request can still fail **type conversion** during binding (for example, submitting text into a numeric field). Therefore:
 
-- Validation theo group xác định constraint nào được kiểm tra **sau binding**.
-- Binding/conversion có cơ chế báo lỗi riêng.
-- Để bỏ qua mọi field form chưa hợp lệ khi hủy, thường cần `bind="false"`, không chỉ `validate="false"`.
+- Group validation determines which constraints run **after binding**.
+- Binding/conversion has its own error-reporting mechanism.
+- To ignore all invalid form fields on cancel, you generally need `bind="false"`, not just `validate="false"`.
 
-## 7. Kết hợp validation theo nhóm với validator lập trình
+## 7. Combining group validation with programmatic validators
 
-Bean Validation annotations phù hợp cho các ràng buộc cấu trúc: bắt buộc nhập, độ dài, pattern, checkbox đồng ý. Các quy tắc liên quan nhiều field, dịch vụ ngoài hoặc chính sách nghiệp vụ thường cần validator Java hoặc service.
+Bean Validation annotations work well for structural constraints: required fields, lengths, patterns, agreement checkboxes. Rules involving multiple fields, external services, or business policies often require a Java validator or service.
 
-Trong SWF, một cách tổ chức là định nghĩa validator bean theo quy ước tên model, ví dụ model tên `registration` thì bean có thể là `registrationValidator`. Validator có phương thức theo tên state:
+In SWF, one organization pattern is defining a validator bean named after the model—for a model named `registration`, the bean can be `registrationValidator`. The validator has state-named methods:
 
 ~~~java
 import org.springframework.binding.message.MessageBuilder;
@@ -443,98 +443,98 @@ public class RegistrationValidator {
                 new MessageBuilder()
                     .error()
                     .source("shippingAddress")
-                    .defaultText("Địa chỉ cần ít nhất 10 ký tự có nghĩa.")
+                    .defaultText("Address must contain at least 10 meaningful characters.")
                     .build());
         }
     }
 }
 ~~~
 
-SWF có thể gọi phương thức `validateEnterAddress(...)` theo convention khi view-state `enterAddress` xử lý một event có validation. Đây là ví dụ bổ sung quy tắc **trim và độ dài có nghĩa**, khác với việc đếm ký tự đơn thuần bằng `@Size`. Bean cần được Spring component scan hoặc đăng ký tường minh.
+SWF can call `validateEnterAddress(...)` by convention when `view-state` `enterAddress` handles a validated event. This example adds a rule for **trimming and meaningful length**, unlike raw character counting with `@Size`. The bean must be picked up by Spring component scanning or registered explicitly.
 
-`ValidationContext` cung cấp `getMessageContext()` để thêm thông báo, cùng dữ liệu như event người dùng kích hoạt (`getUserEvent()`) và principal. **Không dùng API giả định `ValidationContext.getValidationHints()`**: trong các API SWF phổ biến, việc lấy/giải quyết hints thuộc cơ chế validation helper/resolver, còn `ValidationContext` cung cấp ngữ cảnh thông điệp và user event.
+`ValidationContext` provides `getMessageContext()` to add messages, along with details such as the triggering user event (`getUserEvent()`) and principal. **Do not use a hypothetical `ValidationContext.getValidationHints()` API**: in standard SWF APIs, resolving hints belongs to the validation helper/resolver mechanism, while `ValidationContext` provides the message context and user event.
 
-### 7.1. Nhóm annotation và validator theo convention có thể cùng chạy
+### 7.1. Annotation groups and convention validators can run together
 
-Nếu ứng dụng cấu hình cả Bean Validation và validator theo convention, chúng có thể được áp dụng đồng thời. Điều này hữu ích nhưng cần tránh kiểm tra trùng:
+If an application configures both Bean Validation and a convention-based validator, both can run together. This is useful, but avoid duplicate checks:
 
-| Loại kiểm tra | Gợi ý đặt ở đâu |
+| Check type | Recommended placement |
 |---|---|
-| Email đúng định dạng đơn giản | Bean Validation constraint, nhóm Default |
-| Tên và địa chỉ có độ dài hợp lệ | Bean Validation group Contact/Address |
-| Địa chỉ có nội dung sau khi trim | Validator riêng cho bước địa chỉ |
-| Mã ưu đãi còn hiệu lực | Service hoặc action có kiểm soát |
-| Người dùng có quyền tạo đăng ký | Service có thông tin principal tin cậy |
-| Trạng thái đơn chưa bị thay đổi | Service tại thời điểm ghi |
+| Simple email format | Bean Validation constraint, `Default` group |
+| Valid lengths for name and address | Bean Validation `Contact`/`Address` groups |
+| Address has content after trimming | Dedicated validator for the address step |
+| Promo code is still valid | Controlled service or action |
+| User is authorized to register | Service with trusted principal details |
+| Order/registration state unchanged | Service at write time |
 
-Nếu validator theo convention có phương thức mặc định `validate(...)`, SWF có thể gọi nó ngoài phương thức theo state. Vì vậy cần biết những phép kiểm tra nào thực sự chạy tại từng bước để tránh thêm thông báo lỗi lặp hoặc kiểm tra các field chưa được nhập.
+If a convention-based validator defines a default `validate(...)` method, SWF may invoke it in addition to state-specific methods. Know exactly which checks run at each step to avoid duplicate error messages or checking fields not yet entered.
 
-### 7.2. Thông báo lỗi theo field và lỗi toàn model
+### 7.2. Field errors vs. model-wide errors
 
-Thông báo từ Bean Validation hoặc custom validator nên chỉ rõ field để view hiển thị cạnh ô nhập phù hợp. Với lỗi không gắn với một property, có thể tạo thông báo lỗi chung. Trong mọi trường hợp, không đưa lỗi hạ tầng hoặc stack trace trực tiếp tới người dùng; hãy ghi log nguyên nhân cần thiết và hiển thị thông báo phục hồi phù hợp.
+Messages from Bean Validation or custom validators should specify the field so the view displays them beside the right input. For errors not tied to a single property, create a general error message. Never expose infrastructure errors or stack traces directly to users; log root causes as needed and show a recoverable message.
 
-## 8. Chiến lược cuối flow: revalidate trước khi ghi
+## 8. End-of-flow strategy: revalidate before saving
 
-Ngay cả khi các bước `enterContact` và `enterAddress` đều đã qua validation, đến `review` vẫn nên kiểm tra lại toàn bộ group cần thiết.
+Even after `enterContact` and `enterAddress` pass validation, `review` should still revalidate all required groups.
 
-Lý do:
+Reasons:
 
-- Dữ liệu có thể đã thay đổi do action, subflow hoặc thao tác quay lại.
-- Người dùng có thể gửi request khác thứ tự, dùng snapshot cũ hoặc cố ý sửa payload.
-- Các quy tắc liên quan DB/quyền truy cập thay đổi giữa lúc nhập và lúc xác nhận.
-- Constraint mới có thể được thêm vào một bước mà flow chưa bao phủ hết khi sửa cấu hình.
+- Data may have changed via actions, subflows, or backward navigation.
+- Users may submit requests out of order, replay old snapshots, or alter payloads.
+- Database/permission rules may change between entry and confirmation.
+- New constraints may have been added to a step not fully re-covered after config edits.
 
-Trong ví dụ, `transition on="confirm"` áp dụng `'default,Contact,Address,Confirm'`. Dù vậy, service `registrationService.submit(...)` vẫn phải kiểm tra những điều kiện có ý nghĩa đối với giao dịch thật: chủ sở hữu, quyền truy cập, email có bị trùng, giới hạn số lượng, trạng thái hệ thống và tính lặp an toàn.
+In the example, `transition on="confirm"` applies `'default,Contact,Address,Confirm'`. Even so, `registrationService.submit(...)` must still verify conditions meaningful to the real transaction: ownership, permissions, duplicate email, quantity limits, system state, and idempotency.
 
-**Không** dùng một Bean Validation group như `Confirm` để cấp quyền hoặc xác nhận rằng giá, tồn kho, chính sách đã được đảm bảo. Đây là những kiểm tra nghiệp vụ có thể phải thực hiện lại trong transaction.
+**Do not** use a Bean Validation group like `Confirm` to grant permissions or prove prices, inventory, or policies are guaranteed. Those are business checks that may need to re-run inside a transaction.
 
-## 9. Những lỗi thường gặp
+## 9. Common mistakes
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | How to fix |
 |---|---|---|
-| Bước liên hệ báo lỗi địa chỉ chưa nhập | Dùng toàn bộ constraint ở bước đầu | Chọn group Contact/Default phù hợp |
-| Email sai định dạng nhưng vẫn qua Contact | `@Pattern` ở Default, hint thiếu `default` | Thêm `'default,Contact'` hoặc phân nhóm lại |
-| Bước địa chỉ không chạy group Address | Typo trong `validation-hints` hoặc resolver không tìm được class | Kiểm tra tên nested class, biểu thức và config |
-| Khi Next chỉ kiểm tra Address nhưng quên Contact | Hint ở transition đã override hint view | Ghi đầy đủ group cần chạy ở transition |
-| Cancel bị chặn do form thiếu trường | Chỉ đặt hint, chưa bỏ binding/validation | Dùng `bind="false" validate="false"` |
-| Back ghi giá trị nhập dở vào draft | `validate="false"` nhưng binding vẫn chạy | Cân nhắc `bind="false"` |
-| Có lỗi conversion dù đã tắt nhóm validation | Binding vẫn đang diễn ra | Phân biệt bind và validate |
-| Nhóm Confirm không chạy khi bấm Confirm | Transition chọn sai hint hoặc không có model để validate | Kiểm tra view có model, binder và hint hợp lệ |
-| Hints gây exception khi thực thi flow | Class group không phân giải được | Dùng tên đầy đủ, cấu hình resolver nếu cần |
-| Lỗi hiển thị sai field | `MessageBuilder.source(...)` sai property | So khớp tên field trong model và view |
-| Một lỗi xuất hiện hai lần | Annotation và custom validator cùng kiểm tra | Phân chia trách nhiệm rõ ràng |
-| Gửi confirm với payload giả mạo | Không giới hạn binder/property | Chỉ bind field của view, service revalidate |
+| Contact step complains about missing address | Running all constraints on the first step | Select the appropriate `Contact`/`Default` groups |
+| Invalid email format passes Contact | `@Pattern` is in `Default`, hint lacks `default` | Use `'default,Contact'` or regroup |
+| Address step does not run `Address` group | Typo in `validation-hints` or resolver cannot find class | Check nested class name, expression, and config |
+| Next checks only Address and forgets Contact | Hint on transition overrode view hint | List all groups to run on the transition |
+| Cancel blocked by missing fields | Set hints without disabling binding/validation | Use `bind="false" validate="false"` |
+| Back saves partial input into draft | `validate="false"` while binding still runs | Consider `bind="false"` |
+| Conversion error occurs even with validation groups off | Binding is still running | Distinguish `bind` from `validate` |
+| Confirm group does not run on Confirm click | Transition chose wrong hint or no model to validate | Verify view has `model`, binder, and valid hints |
+| Hints throw exception at runtime | Group class cannot be resolved | Use fully qualified name, configure resolver if needed |
+| Error rendered on wrong field | Wrong `MessageBuilder.source(...)` property | Match field names in model and view |
+| Same error appears twice | Annotation and custom validator both check it | Separate responsibilities cleanly |
+| Confirm submitted with forged payload | Binder/properties not restricted | Bind only the view's fields; service revalidates |
 
-## 10. Kiểm thử bao phủ nhóm và từng transition
+## 10. Testing group and transition coverage
 
-Không chỉ test một lần submit hợp lệ. Cần tạo dữ liệu để quan sát rõ **nhóm nào chạy ở state nào**.
+Do not test only a single valid submission. Build test cases that clearly show **which group runs at which state**.
 
-| Ca kiểm thử | Dữ liệu / event | Kết quả mong đợi |
+| Test case | Data / event | Expected outcome |
 |---|---|---|
-| Contact hợp lệ, Address chưa nhập | `next` tại `enterContact` | Sang `enterAddress`; chưa báo lỗi Address |
-| Contact thiếu email | `next` tại `enterContact` | Ở lại Contact với lỗi thuộc Contact |
-| Email sai pattern | `next` tại `enterContact` | Ở lại Contact nhờ hint Default |
-| Address ngắn hơn 10 ký tự | `next` tại `enterAddress` | Ở lại Address |
-| Contact bị sửa thành invalid trước Next ở Address | `next` tại `enterAddress` | Bị chặn do transition chạy lại Contact |
-| Địa chỉ chưa hợp lệ, bấm Back | `back` tại `enterAddress` | Sang Contact, không cần Address hợp lệ |
-| Dữ liệu form sai, bấm Cancel | `cancel` tại view nhập | Flow kết thúc, không gọi submit service |
-| Review nhưng chưa tick điều khoản | `confirm` tại `review` | Ở lại Review, lỗi Confirm |
-| Review hợp lệ toàn bộ | `confirm` tại `review` | Đến action submit |
-| Submit service từ chối nghiệp vụ | Service trả `invalid` | Về view theo policy, không ghi |
-| Hints sai tên group | Cấu hình `'NoSuchGroup'` | Phát hiện lỗi cấu hình trong integration test |
-| Hai flow execution độc lập | Mở wizard ở hai tab với hai execution | Model/validation của hai flow không ghi đè nhau |
+| Valid Contact, empty Address | `next` at `enterContact` | Moves to `enterAddress`; no Address errors yet |
+| Contact missing email | `next` at `enterContact` | Stays at Contact with Contact error |
+| Email fails pattern | `next` at `enterContact` | Stays at Contact via `Default` hint |
+| Address shorter than 10 characters | `next` at `enterAddress` | Stays at Address |
+| Contact tampered invalid before Next at Address | `next` at `enterAddress` | Blocked because transition revalidates Contact |
+| Incomplete address, click Back | `back` at `enterAddress` | Goes to Contact without requiring valid Address |
+| Invalid form data, click Cancel | `cancel` at input view | Flow ends without calling submit service |
+| Review without checking terms | `confirm` at `review` | Stays at Review, Confirm error |
+| Fully valid Review | `confirm` at `review` | Proceeds to submit action |
+| Submit service rejects on business rule | Service returns `invalid` | Returns to view per policy, does not persist |
+| Hint names nonexistent group | Configured `'NoSuchGroup'` | Configuration error caught in integration test |
+| Two independent flow executions | Open wizard in two tabs with two executions | Models/validation do not overwrite each other |
 
-Các test nên kết hợp ba tầng:
+Tests should combine three layers:
 
-**Unit test Bean Validation:** dùng `Validator.validate(draft, Group.class)` để chứng minh constraint thuộc `Contact` không tự khiến `Address` bị kiểm tra; chạy đồng thời `Default.class` khi cần.
+**Bean Validation unit tests:** use `Validator.validate(draft, Group.class)` to prove `Contact` constraints do not trigger `Address` checks; run `Default.class` alongside when needed.
 
-**Flow test:** khởi động flow, gửi event `next`/`back`/`cancel`, quan sát state và `MessageContext`. Test riêng thuộc tính `validation-hints` ở transition, không chỉ thuộc tính ở view-state.
+**Flow tests:** start the flow, send `next`/`back`/`cancel` events, inspect state and `MessageContext`. Explicitly test `validation-hints` on transitions, not just on `view-state`.
 
-**MVC integration test:** dùng application context có đủ SWF + Spring MVC + validator; dùng execution URL thực và session giữa các POST, kiểm tra trang lỗi và hành vi trở lại bước cũ. `MockMvcBuilders.standaloneSetup(controller)` không tự tạo FlowExecutor.
+**MVC integration tests:** use an application context with full SWF + Spring MVC + validator; use real execution URLs and session cookies across POSTs, verifying error pages and back-navigation behavior. `MockMvcBuilders.standaloneSetup(controller)` does not create a `FlowExecutor`.
 
-### 10.1. Ví dụ unit test nhóm độc lập
+### 10.1. Standalone group unit test example
 
-Mã sau minh họa JUnit + `javax.validation.Validator`. Validator phải được khởi tạo bằng Bean Validation provider phù hợp:
+The code below illustrates JUnit + `javax.validation.Validator`. The validator must be initialized with an appropriate Bean Validation provider:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -552,7 +552,7 @@ class RegistrationDraftValidationTest {
         RegistrationDraft draft = new RegistrationDraft();
         draft.setFullName("Nguyen An");
         draft.setEmail("an@example.org");
-        // shippingAddress còn null, acceptedTerms mặc định false.
+        // shippingAddress is still null; acceptedTerms defaults to false.
 
         assertTrue(validator.validate(
             draft,
@@ -569,28 +569,28 @@ class RegistrationDraftValidationTest {
 }
 ~~~
 
-Khi triển khai thật, đóng `ValidatorFactory` phù hợp vòng đời tài nguyên của test và bổ sung assertions cụ thể theo từng constraint. Mục tiêu của ví dụ là minh họa **chọn group**, không khẳng định test độc lập này thay thế kiểm thử cú pháp XML hay flow runtime.
+In real projects, close `ValidatorFactory` according to the test resource lifecycle and add assertions for each constraint. The goal of this snippet is to illustrate **group selection**, not to claim a standalone unit test replaces XML syntax or flow runtime testing.
 
-## 11. Bài tập thực hành
+## 11. Practice exercise
 
-Thiết kế flow “đăng ký hội thảo” có ba màn hình: `participantDetails` (họ tên/email), `sessionSelection` (chọn phiên học), `reviewRegistration` (xem lại và đồng ý chính sách). Dữ liệu dùng chung trong `flowScope.registrationDraft`.
+Design a "conference registration" flow with three screens: `participantDetails` (full name/email), `sessionSelection` (choose sessions), and `reviewRegistration` (review and accept policies). Share data in `flowScope.registrationDraft`.
 
-Yêu cầu:
+Requirements:
 
-1. Tạo marker interfaces `Participant`, `Session` và `Consent`; khai báo Bean Validation constraints cho từng group.
-2. Cấu hình `LocalValidatorFactoryBean` trong `flowBuilderServices`.
-3. Ở view nhập người tham dự, dùng `validation-hints="'default,Participant'"`.
-4. Ở view chọn phiên, dùng group `Session`; transition Next kiểm tra lại `Participant` + `Session`.
-5. Ở view review, cho phép binding duy nhất checkbox đồng ý; transition Confirm kiểm tra lại tất cả groups.
-6. Back và Cancel bỏ validation; Cancel không cập nhật model đang nhập dở.
-7. Bổ sung custom validator theo state để phát hiện một điều kiện nhiều field và đưa lỗi qua `MessageContext`.
-8. Viết bảng test ít nhất 8 case, bao gồm nhóm kiểm tra chưa đến bước, tên hint sai, dữ liệu thiếu, Cancel, Confirm, và service từ chối ghi.
+1. Create marker interfaces `Participant`, `Session`, and `Consent`; declare Bean Validation constraints for each group.
+2. Configure `LocalValidatorFactoryBean` in `flowBuilderServices`.
+3. On the participant view, use `validation-hints="'default,Participant'"`.
+4. On the session view, use the `Session` group; the Next transition revalidates `Participant` + `Session`.
+5. On the review view, allow binding only the consent checkbox; the Confirm transition revalidates all groups.
+6. Back and Cancel skip validation; Cancel must not update the model with partially entered data.
+7. Add a state-specific custom validator to check a multi-field condition and report errors via `MessageContext`.
+8. Write a test table with at least 8 cases, covering premature group checks, misspelled hint names, missing data, Cancel, Confirm, and service rejection on save.
 
-**Tiêu chí hoàn thành:** người học giải thích được một constraint thuộc **nhóm nào**, vì sao nó được hoặc chưa được chạy ở **state/transition** cụ thể, khác nhau giữa `bind`, `validate` và `validation-hints`, cách lỗi đến được view, và vì sao service vẫn phải tái kiểm tra dữ liệu trước khi persist. Khi các nhóm được thiết kế đúng, wizard sẽ kiểm tra vừa đủ ở từng bước nhưng không bỏ sót điều kiện quan trọng khi xác nhận.
+**Completion criteria:** you can explain which **group** a constraint belongs to, why it does or does not run at a specific **state/transition**, the difference between `bind`, `validate`, and `validation-hints`, how errors reach the view, and why the service must still revalidate data before persisting. When groups are designed well, the wizard validates just enough at each step without missing critical checks at confirmation.
 
-## Tài liệu tham khảo
+## References
 
-- Spring Web Flow 2.5, *Rendering views* — phần **JSR-303 Bean Validation**, **Partial Validation**, **ValidationContext** và **Suppressing validation**: https://docs.spring.io/spring-webflow/docs/2.5.1.RELEASE/reference/html/views.html
-- Spring Web Flow API — `ValidationHintResolver` và `BeanValidationHintResolver`: https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/validation/ValidationHintResolver.html
+- Spring Web Flow 2.5, *Rendering views* — sections **JSR-303 Bean Validation**, **Partial Validation**, **ValidationContext**, and **Suppressing validation**: https://docs.spring.io/spring-webflow/docs/2.5.1.RELEASE/reference/html/views.html
+- Spring Web Flow API — `ValidationHintResolver` and `BeanValidationHintResolver`: https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/validation/ValidationHintResolver.html
 
-*Ghi chú tương thích:* Cú pháp và package API phụ thuộc phiên bản Spring Web Flow và Bean Validation. Ví dụ sử dụng phong cách SWF 2.4/2.5 với `javax.validation`; với các phiên bản mới hỗ trợ `jakarta.validation`, phải đối chiếu API và dependencies thực tế, không chỉ thay chuỗi import.
+*Compatibility note:* Syntax and API packages depend on Spring Web Flow and Bean Validation versions. Examples follow SWF 2.4/2.5 style with `javax.validation`; for newer versions supporting `jakarta.validation`, verify actual APIs and dependencies rather than only changing import strings.

@@ -1,31 +1,31 @@
-# Đánh giá khả năng chia sẻ volume và xung đột khi nhiều replica cùng ghi trong Docker Compose
+# Evaluating Volume Sharing and Multi-Replica Write Conflicts in Docker Compose
 
-Khi một service xử lý nhiều request, người vận hành có thể tăng số container bằng `docker compose up -d --scale web=3`. Thao tác đó tạo thêm **replica của cùng một service**, nhưng không tự biến dữ liệu trên filesystem thành một hệ thống lưu trữ phân tán. Nếu cả ba replica cùng gắn `shared-data:/data`, chúng có thể **nhìn cùng một nguồn dữ liệu** và đồng thời thay đổi cùng một file.
+When a service handles increased traffic, operators can increase its container count with `docker compose up -d --scale web=3`. That operation spawns additional **replicas of the same service**, but it does not automatically turn filesystem data into a distributed storage system. If all three replicas mount `shared-data:/data`, they can **see the same data source** and modify the same file concurrently.
 
-Điều này đôi khi đúng ý định: nhiều worker đọc một bộ dữ liệu chung hoặc một writer xuất tệp cho các reader. Nhưng nếu hai replica cùng thực hiện thao tác “đọc bộ đếm → cộng 1 → ghi lại”, kết quả có thể mất cập nhật. Nếu hai PostgreSQL server cùng mở **một PGDATA**, hậu quả nghiêm trọng hơn nhiều: database có thể từ chối khởi động hoặc dữ liệu bị đặt vào trạng thái nguy hiểm. **Volume dùng chung chỉ giải quyết nơi lưu dữ liệu, không cung cấp khóa, transaction hay tính nhất quán khi ghi đồng thời.**
+Sometimes this is intentional: multiple workers reading a shared dataset or one writer publishing files for readers. However, if two replicas simultaneously execute "read counter → add 1 → write back," updates can be lost. If two PostgreSQL servers open **the same PGDATA**, the consequences are far more severe: the database may refuse to start or be left in a dangerous state. **A shared volume only provides a place to store data; it does not provide locks, transactions, or consistency under concurrent writes.**
 
-Bài học thuộc chương **Quy mô và tài nguyên** của module **DEVOPS_DOCKER_COMPOSE**. Ta sẽ nhận diện khi nào các replica thực sự chia sẻ một volume, phân biệt named/anonymous/bind/external volumes, đánh giá rủi ro theo workload, thực hành tái hiện **lost update** bằng hai writer Python và minh họa cách **khóa file** tuần tự hóa thao tác trên một Docker Engine Linux. Từ đó, người học biết khi nào phải chuyển sang database transaction, hàng đợi, single-writer hoặc cơ chế lưu trữ được thiết kế cho multi-writer.
+This lesson belongs to the **Scaling and Resources** chapter of the **DEVOPS_DOCKER_COMPOSE** module. You will identify when replicas actually share a volume, distinguish named/anonymous/bind/external volumes, assess risks by workload, reproduce a **lost update** with two Python writers, and demonstrate how **file locking** serializes operations on a single Linux Docker Engine. From there, you will know when to switch to database transactions, queues, a single writer, or storage designed for multi-writer access.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích `--scale SERVICE=N` tạo nhiều container như thế nào và ảnh hưởng tới mount đã khai trong một service.
-2. Phân biệt **cùng tên logical volume** với **một nguồn dữ liệu vật lý**, nhất là khi đổi project, driver hoặc Docker host.
-3. Dự đoán trường hợp replica **cùng mount một named volume** và trường hợp **mỗi container có anonymous volume riêng**.
-4. Đánh giá các rủi ro **lost update**, ghi đè tệp, đọc dữ liệu dở dang, race condition, metadata/permission và filesystem locking.
-5. Biết rằng `read_only: true` bảo vệ một mount khỏi ghi từ container đó, nhưng không tạo snapshot hay cô lập các writer khác.
-6. Hiểu vì sao `external: true` hoặc volume driver bên ngoài **không mặc nhiên** có khả năng multi-host, multi-writer an toàn.
-7. Phân tích riêng các workload PostgreSQL, SQLite, Redis, RabbitMQ, file upload, cache, log và thư mục build.
-8. Chạy lab hai writer tranh chấp cùng `counter.txt`, quan sát mất cập nhật rồi so với `fcntl.flock`.
-9. Đề xuất kiến trúc an toàn hơn: **một owner ghi**, database transaction, optimistic locking, queue/worker, sharding hoặc storage có giao thức phối hợp.
-10. Kiểm tra mount/replica, giới hạn tài nguyên và dọn stack mà không xóa dữ liệu cần giữ.
+1. Explain how `--scale SERVICE=N` creates multiple containers and affects mounts declared on a service.
+2. Distinguish **the same logical volume name** from **a single physical data source**, especially when changing projects, drivers, or Docker hosts.
+3. Predict when replicas **mount the same named volume** versus when **each container gets a separate anonymous volume**.
+4. Evaluate risks of **lost updates**, file overwrites, partial reads, race conditions, metadata/permission conflicts, and filesystem locking issues.
+5. Understand that `read_only: true` prevents writes from that container's mount, but does not create a snapshot or isolate other writers.
+6. Understand why `external: true` or an external volume driver **does not automatically** guarantee multi-host, safe multi-writer capability.
+7. Analyze specific workloads: PostgreSQL, SQLite, Redis, RabbitMQ, file uploads, caches, logs, and build directories.
+8. Run a lab with two writers contending on `counter.txt`, observe a lost update, and compare with `fcntl.flock`.
+9. Propose safer architectures: **single write owner**, database transactions, optimistic locking, queues/workers, sharding, or coordinated storage protocols.
+10. Inspect mounts/replicas, resource limits, and clean up a stack without deleting data that should be preserved.
 
-**Chuẩn bị:** Docker Engine hoặc Docker Desktop chạy Linux containers, Docker Compose plugin v2 và quyền truy cập daemon. Lab dùng `python:3.12-alpine`, không cần build Dockerfile, không cần cổng host và không có credential. Cần tải image lần đầu. Nội dung lab chỉ dành cho **volume dữ liệu giả có thể xóa**, không áp dụng trực tiếp cho dữ liệu production.
+**Prerequisites:** Docker Engine or Docker Desktop running Linux containers, Docker Compose plugin v2, and daemon access. The lab uses `python:3.12-alpine`, needs no Dockerfile build, needs no host ports, and uses no credentials. Initial image pull is required. Lab content uses **disposable dummy data volumes only** and does not apply directly to production data.
 
-## 2. “Scale” trong Compose thay đổi những gì?
+## 2. What does "Scale" in Compose change?
 
-Ví dụ:
+Example:
 
 ```yaml
 services:
@@ -34,18 +34,18 @@ services:
     command: ["python", "-c", "import time; time.sleep(3600)"]
 ```
 
-Khởi động hai replica:
+Start two replicas:
 
 ```bash
 docker compose up -d --scale worker=2 worker
 docker compose ps
 ```
 
-Compose quản lý **hai container thuộc cùng service `worker`**, sử dụng cùng cấu hình image, command, environment, networks và khai báo mounts. Các container có PID, filesystem layer, network endpoint/IP và vòng đời **riêng**.
+Compose manages **two containers belonging to the same `worker` service**, sharing the same image, command, environment, networks, and mount declarations. Each container has its own PID, filesystem writable layer, network endpoint/IP, and lifecycle.
 
-Tuy nhiên, **mount source trong service là cấu hình được lặp lại**. Nếu `worker.volumes` trỏ tới cùng một named volume, hai container dùng cùng nguồn volume. Nếu cấu hình dùng anonymous volume không chỉ định source, mỗi container có thể nhận một volume riêng.
+However, **the mount source in the service is repeated verbatim**. If `worker.volumes` points to a named volume, both containers use that same volume source. If the config uses an anonymous volume without specifying a source, each container can receive its own separate volume.
 
-### 2.1. Sơ đồ: scale service không tự chia dữ liệu
+### 2.1. Diagram: scaling a service does not partition data
 
 ```mermaid
 flowchart TB
@@ -53,31 +53,31 @@ flowchart TB
     C --> W2["writer replica 2"]
     W1 -->|"RW: /data"| V[("Named volume: project_shared-data")]
     W2 -->|"RW: /data"| V
-    V --> F["counter.txt chung"]
+    V --> F["shared counter.txt"]
 ```
 
-Hai mũi tên đến volume là **hai mount**, không phải hai bản sao dữ liệu. Việc nhiều container có thể mount một volume trên cùng Docker Engine **không có nghĩa** phần mềm được phép ghi đồng thời vào cùng một file một cách an toàn.
+The two arrows to the volume represent **two mounts**, not two copies of the data. The fact that multiple containers can mount one volume on the same Docker Engine **does not mean** software can safely write concurrently to the same file.
 
-### 2.2. Những giới hạn thường gặp khi scale
+### 2.2. Common constraints when scaling
 
-| Cấu hình | Vấn đề khi tăng replica | Hướng xử lý |
+| Configuration | Problem when adding replicas | How to handle |
 | --- | --- | --- |
-| `container_name: fixed-name` | Compose không thể scale service vượt một container với tên cố định | Bỏ `container_name`; dùng service name/label/Compose CLI |
-| `ports: ["8080:8000"]` | Mỗi replica cố bind cùng **host port 8080** | Không publish trên service worker; dùng proxy hoặc host port động có kiểm soát |
-| `volumes: ["shared:/data"]` | Các replica cùng truy cập một named volume | Đánh giá quyền ghi, workload và đồng bộ hóa |
-| `volumes: ["/data"]` | Anonymous volume có thể khác nhau ở từng container | Không dựa vào nó để chia sẻ dữ liệu giữa replica |
-| `environment` giống nhau | Mọi replica có thể cùng key/role/định danh ứng dụng | Tách instance identity và quyền khi thực sự cần |
-| `depends_on` | Hỗ trợ startup dependency, **không** điều phối thứ tự ghi của các replica | Dùng khóa/transaction/queue tại tầng dữ liệu |
-| `restart` | Quản lý tiến trình container, không giải quyết ghi đồng thời | Sửa data ownership và error handling |
-| CPU/RAM/đĩa | N replica làm tổng tải trên Engine tăng | Giới hạn tài nguyên, theo dõi I/O và capacity |
+| `container_name: fixed-name` | Compose cannot scale a service beyond one container with a fixed name | Remove `container_name`; use service name/labels/Compose CLI |
+| `ports: ["8080:8000"]` | Every replica tries to bind the same **host port 8080** | Do not publish on worker services; use a proxy or controlled dynamic host ports |
+| `volumes: ["shared:/data"]` | Replicas access the same named volume concurrently | Evaluate write permissions, workload, and synchronization |
+| `volumes: ["/data"]` | Anonymous volumes can differ per container | Do not rely on them to share data across replicas |
+| Identical `environment` | All replicas share the same app keys/roles/identifiers | Separate instance identities and permissions when truly needed |
+| `depends_on` | Coordinates startup dependency, **not** write ordering across replicas | Use locks/transactions/queues at the data tier |
+| `restart` | Manages container process lifecycle; does not resolve concurrent writes | Fix data ownership and error handling |
+| CPU/RAM/disk | N replicas increase total load on the Engine | Constrain resources and monitor I/O and capacity |
 
-**Không nên dùng `container_name` để tạo “tên dễ nhớ” nếu bạn cần scale.** Docker service DNS trên network và lệnh `docker compose ps -q SERVICE` thường đủ để tìm container.
+**Do not use `container_name` just for a "memorable name" if you need to scale.** Docker service DNS on the network and `docker compose ps -q SERVICE` are usually enough to locate containers.
 
-## 3. Phân biệt các loại mount khi có nhiều replica
+## 3. Distinguishing mount types with multiple replicas
 
-Trong Compose, hình thức khai báo mount quyết định **nguồn dữ liệu nào** được mỗi container nhìn thấy.
+In Compose, how a mount is declared determines **which data source** each container sees.
 
-### 3.1. Named volume: cùng một source logic trong project
+### 3.1. Named volume: the same logical source within the project
 
 ```yaml
 services:
@@ -91,17 +91,17 @@ volumes:
   shared-data:
 ```
 
-Nếu project name là `volume-scale-demo`, Compose thường tạo một volume thật với tên dạng `volume-scale-demo_shared-data`. Khi `writer` scale lên 3 trên **cùng Docker Engine**, cả ba mount nguồn này vào `/data`.
+If the project name is `volume-scale-demo`, Compose typically creates a real volume named like `volume-scale-demo_shared-data`. When `writer` scales to 3 on **the same Docker Engine**, all three mount that same source at `/data`.
 
-- **Có thể chia sẻ file** giữa container vì cùng nguồn.
-- **Không có tự động phân quyền chỉ một writer**.
-- **Không có transaction cho file tùy ý**.
-- Named volume tồn tại độc lập với container; `docker compose down` thông thường **không xóa** volume đó.
-- Nếu đổi project name, Compose thường tạo **volume có tên khác**, không mặc nhiên chia sẻ dữ liệu cũ.
+- **Can share files** across containers because it is the same source.
+- **No automatic single-writer enforcement**.
+- **No transactions for arbitrary files**.
+- Named volumes exist independently of containers; normal `docker compose down` **does not delete** them.
+- Changing the project name typically causes Compose to create **a differently named volume**, without sharing the old data automatically.
 
-Top-level `volumes.shared-data` mô tả tài nguyên logic; `services.writer.volumes` mô tả việc mount vào container. Không nhầm hai vị trí YAML có tên `volumes`.
+Top-level `volumes.shared-data` defines the logical resource; `services.writer.volumes` defines mounting it into the container. Do not confuse the two YAML sections named `volumes`.
 
-### 3.2. Anonymous volume: mỗi container có nguồn riêng
+### 3.2. Anonymous volume: each container gets its own source
 
 ```yaml
 services:
@@ -112,15 +112,15 @@ services:
       - /data
 ```
 
-Ở cú pháp trên không có `source` phía trái; Docker tạo một **anonymous volume** cho mount `/data`. Khi scale, các container thường có anonymous volume **riêng biệt**, không phải một kho chia sẻ chung.
+Here there is no `source` on the left; Docker creates an **anonymous volume** for the `/data` mount. When scaled, containers usually receive **separate** anonymous volumes rather than a shared store.
 
-Cần phân biệt:
+Distinguish clearly:
 
-- Anonymous volume **không phải ephemeral RAM**. Nó vẫn lưu trên nơi lưu trữ volume của Docker và có vòng đời riêng.
-- Khi recreate, Docker/Compose có thể giữ anonymous volume cũ trong một số trường hợp, hoặc tạo mới nếu bạn dùng cơ chế renew; nhưng sau `down` rồi `up` không có tên ổn định để tự tham chiếu lại như named volume.
-- Anonymous volume không phù hợp để làm **kho dữ liệu chung** giữa nhiều replica; cũng không nên dựa vào nó cho dữ liệu cần truy xuất lâu dài.
+- An anonymous volume is **not ephemeral RAM**. It still persists in Docker's volume storage with its own lifecycle.
+- On recreate, Docker/Compose may preserve old anonymous volumes in some cases or create new ones if renewed; after `down` then `up`, there is no stable name to automatically reattach like a named volume.
+- Anonymous volumes are unsuitable as a **shared store** across multiple replicas, and should not be relied upon for data needing long-term retrieval.
 
-### 3.3. Bind mount: cùng host path có nghĩa có thể cùng sửa file host
+### 3.3. Bind mount: same host path means concurrent edits on host files
 
 ```yaml
 services:
@@ -131,18 +131,18 @@ services:
       - ./output:/data
 ```
 
-Mỗi replica trên cùng Docker host/Compose project sẽ mount **cùng thư mục `./output` trên host** vào `/data`, nên có khả năng cùng ghi các file đó. Bind mount không cung cấp lock hoặc transaction tự động.
+Each replica on the same Docker host/Compose project mounts **the same `./output` host directory** at `/data`, so all can write to the same files. Bind mounts provide no automatic locks or transactions.
 
-Tác động phụ thường gặp:
+Common side effects:
 
-- Container có thể thay đổi/xóa tệp source code hoặc artifact trên host nếu mount RW.
-- UID/GID, quyền Windows/macOS/Linux và Docker Desktop file sharing có thể làm hành vi khác nhau.
-- Hai CI job dùng chung bind path vẫn có thể xung đột **dù project name khác nhau**.
-- Một bind mount sai nguồn có thể che nội dung vốn có trong thư mục tương ứng của image.
+- Containers can modify or delete source code or artifacts on the host if mounted RW.
+- UID/GID, Windows/macOS/Linux permissions, and Docker Desktop file sharing can alter behavior.
+- Two CI jobs sharing a bind path can still collide **even with different project names**.
+- A misconfigured bind mount source can mask the contents originally baked into that directory in the image.
 
-Với dữ liệu chỉ cần đọc, nên khai rõ `read_only: true`. Với thư mục output cần ghi, cân nhắc **đường dẫn riêng theo job/replica** và bước tổng hợp kết quả sau khi kết thúc.
+For read-only data, explicitly declare `read_only: true`. For writable output directories, consider **separate paths per job/replica** plus an aggregation step afterward.
 
-### 3.4. External volume: chính sách vòng đời khác, không phải “multi-writer”
+### 3.4. External volume: different lifecycle policy, not "multi-writer"
 
 ```yaml
 services:
@@ -158,39 +158,39 @@ volumes:
     name: company-test-assets
 ```
 
-Compose **không tự tạo** volume external nếu nó chưa tồn tại và không xóa nó khi `down -v`. Nhưng `external: true` chỉ nói về **nguồn tài nguyên đã tồn tại và vòng đời quản lý**, không cam kết rằng:
+Compose **does not create** an external volume if missing and does not remove it on `down -v`. However, `external: true` only governs **existing resource reference and lifecycle management**; it does not promise that:
 
-- Volume có thể mount trên nhiều Docker host.
-- Mọi writer đều thấy dữ liệu với cùng latency/độ nhất quán.
-- File locks có hiệu lực xuyên host.
-- Database có thể mở cùng data directory từ nhiều instance.
+- The volume can be mounted across multiple Docker hosts.
+- Every writer sees data with the same latency/consistency.
+- File locks work across hosts.
+- A database can open the same data directory from multiple instances.
 
-Những điều đó phụ thuộc **storage backend/driver, filesystem, giao thức, quyền và phần mềm sử dụng**. Không đánh đồng `external` với tính năng “ReadWriteMany” hay khả năng file locking phân tán.
+Those properties depend on **the storage backend/driver, filesystem, protocol, permissions, and software used**. Do not equate `external` with "ReadWriteMany" or distributed file locking.
 
-### 3.5. Bảng so sánh theo mục đích scale
+### 3.5. Comparison table for scaling purposes
 
-| Kiểu | Nguồn giữa replica trên một Engine | Cấp quyền RW có an toàn khi ghi cùng file? | Vòng đời/đánh đổi |
+| Type | Source across replicas on one Engine | Is RW safe for same-file writes? | Lifecycle/trade-offs |
 | --- | --- | --- | --- |
-| Named volume cùng source | **Chung** | **Không mặc định** | Định danh ổn định theo project; dữ liệu còn sau `down` |
-| Anonymous volume `- /data` | **Thường riêng theo container** | Không chia sẻ trực tiếp nên không phải bài toán same-file, nhưng khó tổng hợp | Khó tái gắn ổn định sau `down/up` |
-| Bind `./output:/data` | **Chung host path** | **Không mặc định** | Thấy file trên host; dễ xung đột CI và permission |
-| External volume cùng tên | **Cùng resource được tham chiếu** nếu driver hỗ trợ mount | **Không mặc định** | Có thể chia sẻ giữa project; vòng đời ngoài Compose |
-| Tmpfs | **Riêng từng container** | Không dùng làm shared storage | Dữ liệu trong RAM, mất khi container dừng |
-| Data qua API/database/queue | Chia sẻ **dịch vụ** thay vì filesystem | Theo giao thức/transaction của hệ thống | Có điểm quản lý dữ liệu rõ, phù hợp hơn cho nhiều writer |
+| Named volume with same source | **Shared** | **Not by default** | Stable identifier per project; data persists across `down` |
+| Anonymous volume `- /data` | **Typically per container** | Not directly shared so not a same-file issue, yet hard to aggregate | Hard to reattach consistently across `down/up` |
+| Bind `./output:/data` | **Shared host path** | **Not by default** | Visible on host; prone to CI conflicts and permission issues |
+| External volume with same name | **Same referenced resource** if driver supports mount | **Not by default** | Shareable across projects; lifecycle outside Compose |
+| Tmpfs | **Per container** | Not used as shared storage | In-RAM data, lost when container stops |
+| Data via API/database/queue | Shares a **service** instead of a filesystem | Per system protocol/transactions | Clear data management boundary; better suited for multiple writers |
 
-**Ghi nhớ:** câu hỏi đầu tiên là **“cùng một volume nào?”**, câu thứ hai là **“cùng đường dẫn/file nào?”**, câu thứ ba là **“ai bảo đảm tính đúng đắn khi ghi đồng thời?”**. Trả lời được cả ba mới đánh giá được rủi ro.
+**Remember:** the first question is **"which exact volume?"**, the second is **"which exact path/file?"**, and the third is **"what guarantees correctness under concurrent writes?"**. Only after answering all three can you assess the risk.
 
-## 4. Ba dạng xung đột thường xảy ra khi nhiều writer cùng mount
+## 4. Three conflict patterns common with multiple writers on one mount
 
-### 4.1. Lost update: đọc – sửa – ghi không nguyên tử
+### 4.1. Lost update: non-atomic read-modify-write
 
-Giả sử tệp `/data/counter.txt` chứa:
+Suppose `/data/counter.txt` contains:
 
 ```text
 0
 ```
 
-Hai replica chạy cùng một đoạn logic:
+Two replicas run the same logic:
 
 ```text
 Replica A: READ 0
@@ -199,7 +199,7 @@ Replica A: WRITE 1
 Replica B: WRITE 1
 ```
 
-Giá trị cuối là `1`, dù đã có **hai lần tăng**. Một lượt cập nhật đã bị mất vì thao tác **đọc rồi ghi lại** không được bảo vệ như một transaction.
+The final value is `1`, even though **two increments** occurred. One update was lost because the **read-then-write** sequence was not protected as a transaction.
 
 ```mermaid
 sequenceDiagram
@@ -210,65 +210,65 @@ sequenceDiagram
     B->>F: Read 0
     A->>F: Write 1
     B->>F: Write 1
-    Note over F: Kết quả 1; đúng ra phải 2
+    Note over F: Result 1; should be 2
 ```
 
-Ngay cả khi **mỗi lần ghi riêng lẻ** được filesystem thực hiện nguyên tử ở một giới hạn nhất định, **toàn bộ chu trình READ → MODIFY → WRITE** vẫn có thể bị interleave và làm mất cập nhật.
+Even if **each individual write** is atomic at the filesystem level up to some boundary, the **entire READ → MODIFY → WRITE cycle** can still interleave and drop updates.
 
-### 4.2. Ghi đè, truncate và đọc trạng thái dở dang
+### 4.2. Overwrites, truncation, and partial reads
 
-Giả sử hai container cùng xuất báo cáo:
+Suppose two containers export a report to the same path:
 
 ```text
 /data/report.json
 ```
 
-Writer A mở file để ghi JSON phiên bản A; writer B cũng mở file với chế độ truncate/ghi đè. Reader có thể bắt gặp file rỗng, file mới chỉ ghi một phần, hoặc một phiên bản không đúng kỳ vọng.
+Writer A opens the file to write JSON version A; writer B also opens it in truncate/overwrite mode. Readers may observe an empty file, a partially written file, or an unexpected version.
 
-**Mẫu cải thiện cho xuất một file hoàn chỉnh:** ghi ra tệp tạm **cùng filesystem**, flush dữ liệu theo yêu cầu và rename thay thế tên đích. Trên filesystem có ngữ nghĩa POSIX phù hợp, rename trong cùng filesystem giúp reader thấy tên cũ hoặc tên mới thay vì một chuỗi byte đang ghi dở. Nhưng:
+**Improved pattern for publishing a complete file:** write to a temporary file **on the same filesystem**, flush as required, and rename over the target filename. On a filesystem with suitable POSIX semantics, same-filesystem rename lets readers see either the old or new file rather than half-written bytes. However:
 
-- Rename **không** làm cho hai writer đồng thời trở thành một transaction duy nhất.
-- Nếu hai writer cùng replace tên đích, thường vẫn có tình huống “last writer wins”.
-- Durability khi mất điện còn liên quan `fsync` file và directory.
-- Backend NFS/object-store gateway/Windows/bind mount có thể có những ngữ nghĩa khác nhau.
+- Rename **does not** turn two concurrent writers into a single transaction.
+- If two writers both replace the target name, "last writer wins" still happens.
+- Power-loss durability also involves `fsync` on both the file and directory.
+- NFS/object-store gateways/Windows/bind mounts may exhibit differing semantics.
 
-Vì vậy rename chỉ giải quyết **một phần** vấn đề publish artifact, không phải một cơ chế multi-writer tổng quát.
+Thus rename solves only **part** of artifact publishing, not general multi-writer coordination.
 
-### 4.3. Tranh chấp metadata, quyền và lock
+### 4.3. Metadata, permission, and lock contention
 
-Các writer có thể:
+Writers can:
 
-- Tạo file/trùng tên cùng lúc.
-- Đổi owner/permission khiến replica khác không đọc được.
-- Xóa file mà worker khác đang mở.
-- Mở cùng SQLite database có file WAL/SHM trên storage không hỗ trợ locking như ứng dụng yêu cầu.
-- Dùng chung thư mục database đang được quản lý bởi **một server** và làm hỏng giả định độc quyền của server đó.
+- Create files/collide on names simultaneously.
+- Change ownership/permissions so another replica cannot read.
+- Delete a file while another worker still has it open.
+- Open the same SQLite database with WAL/SHM files on storage lacking the locking semantics the app expects.
+- Share a database directory managed by **one server**, breaking that server's exclusivity assumption.
 
-Một named volume được mount RW không tự cung cấp **distributed mutex** hoặc thứ tự ghi toàn cục. Dù filesystem có cơ chế khóa, **các tiến trình phải phối hợp sử dụng khóa đúng cách**.
+An RW-mounted named volume does not automatically provide a **distributed mutex** or global write ordering. Even when the filesystem supports locking, **processes must cooperate to use locks properly**.
 
-## 5. Đánh giá theo workload: điều gì được phép chia sẻ?
+## 5. Evaluation by workload: what can be shared?
 
-| Workload | Có nên share một volume giữa nhiều replica? | Khuyến nghị |
+| Workload | Should replicas share one volume? | Recommendation |
 | --- | --- | --- |
-| **Static assets** chỉ đọc | Có thể, nếu backend hỗ trợ và dữ liệu được xuất bản nhất quán | Mount `read_only: true`; ưu tiên image/immutable assets khi phù hợp |
-| **File upload cùng thư mục** | Có thể nhưng dễ trùng tên, partial file và tranh chấp metadata | Định danh duy nhất, service upload một owner, object storage hoặc quy trình atomic publish |
-| **Nhiều worker ghi mỗi file riêng** | Thường khả thi nếu file paths tách biệt hoàn toàn | Gắn namespace theo job/replica; không ghi manifest/index chung không khóa |
-| **Nhiều worker tăng một counter trong text file** | **Không an toàn** theo cách read-modify-write thường gặp | Database atomic UPDATE hoặc khóa hợp tác đúng backend |
-| **Log nhiều replica vào một file** | Dễ trộn dòng, rotation và permission | Ghi stdout/stderr; để Docker log driver/collector xử lý |
-| **SQLite cùng một DB file** | Cần hiểu locking/WAL và giới hạn filesystem; rủi ro tăng khi nhiều writer | Tải ghi cao hoặc multi-host → dùng DB server tập trung |
-| **PostgreSQL nhiều server cùng PGDATA** | **Không được làm** | Một PostgreSQL server sở hữu data directory; client khác kết nối qua TCP |
-| **Redis nhiều process cùng data directory** | **Không nên** để tạo “cluster” | Dùng giao thức Redis replication/Sentinel/Cluster với data dir riêng |
-| **RabbitMQ nhiều node cùng Mnesia/data directory** | **Không** coi share directory là clustering | Mỗi node có data directory/node identity riêng; dùng cơ chế cluster chính thức |
-| **Cache có thể tái tạo** | Thường không cần share filesystem | Redis service/memory cache riêng hoặc cache phân tán qua giao thức |
-| **Build artifacts trong CI song song** | Có thể nhưng phải tránh ghi đè/cùng output path | Per-job output directory, artifact store và bước merge sau khi hoàn thành |
+| Read-only **static assets** | Possible if backend supports it and publishing is consistent | Mount `read_only: true`; prefer immutable image assets when appropriate |
+| **File uploads in the same directory** | Possible, but prone to name collisions, partial files, and metadata contention | Unique IDs, single-owner upload service, object storage, or atomic publish workflow |
+| **Multiple workers writing separate files** | Usually viable if file paths are strictly disjoint | Namespace by job/replica; never write to a shared manifest/index without locking |
+| **Multiple workers incrementing a counter in a text file** | **Unsafe** with naive read-modify-write | Database atomic `UPDATE` or cooperative locking on a supporting backend |
+| **Multiple replicas logging to one file** | Risks interleaved lines, rotation, and permission issues | Log to stdout/stderr; let Docker log drivers/collectors handle it |
+| **SQLite sharing one DB file** | Requires understanding locking/WAL and filesystem limits; risk grows with multiple writers | High write load or multi-host → use a centralized DB server |
+| **Multiple PostgreSQL servers sharing PGDATA** | **Never do this** | One PostgreSQL server owns the data directory; clients connect over TCP |
+| **Multiple Redis processes sharing a data directory** | **Should not** be used to build a "cluster" | Use Redis replication/Sentinel/Cluster protocols with separate data dirs |
+| **Multiple RabbitMQ nodes sharing Mnesia/data directory** | **Do not** treat directory sharing as clustering | Each node has its own data dir/node identity; use official clustering mechanisms |
+| **Reconstructible cache** | Usually no need to share a filesystem | Dedicated Redis service/in-memory cache or protocol-based distributed cache |
+| **Build artifacts in parallel CI** | Possible, but avoid overwriting/sharing output paths | Per-job output directories, artifact store, and a post-completion merge step |
 
-**Kết luận:** với những hệ thống có **engine quản lý dữ liệu** như PostgreSQL, Redis hoặc RabbitMQ, hãy **chia sẻ kết nối đến service** chứ không chia sẻ trực tiếp **data directory** giữa nhiều server instance. Scale client/worker thường dễ hơn scale database bằng cách mount chung file.
+**Conclusion:** for systems with a **data management engine** such as PostgreSQL, Redis, or RabbitMQ, **share network connections to the service** rather than directly sharing a **data directory** across multiple server instances. Scaling clients/workers is much easier than scaling a database by co-mounting files.
 
-## 6. Trường hợp đặc biệt: volume của PostgreSQL, SQLite và broker
+## 6. Special cases: PostgreSQL, SQLite, and broker volumes
 
-### 6.1. PostgreSQL: cùng database qua network, không cùng PGDATA qua nhiều server
+### 6.1. PostgreSQL: share the database over the network, never PGDATA across servers
 
-**Mẫu sai nghiêm trọng:**
+**Severe anti-pattern:**
 
 ```yaml
 services:
@@ -285,49 +285,49 @@ volumes:
   pgdata:
 ```
 
-Nếu cố:
+If you attempt:
 
 ```bash
-# KHÔNG THỰC HIỆN TRÊN DỮ LIỆU THẬT:
+# DO NOT RUN ON REAL DATA:
 docker compose up -d --scale db=2
 ```
 
-thì **hai PostgreSQL server sẽ được cấu hình để dùng cùng một data directory**. PostgreSQL yêu cầu bảo đảm độc quyền/nhất quán của cluster; hệ thống có thể từ chối khởi động instance thứ hai hoặc gặp rủi ro rất nghiêm trọng nếu giả định này bị phá vỡ. Không dùng scale Compose như một cơ chế HA PostgreSQL.
+then **two PostgreSQL servers are configured to use the same data directory**. PostgreSQL requires exclusive ownership/cluster consistency; the second instance may refuse to start or create severe data corruption risks if that assumption is violated. Never treat Compose scaling as PostgreSQL HA.
 
-**Cách tư duy đúng:**
+**Proper mental model:**
 
 ```text
 api-1 ─┐
-api-2 ─┼── TCP db:5432 ── [một PostgreSQL server] ── [pgdata]
+api-2 ─┼── TCP db:5432 ── [one PostgreSQL server] ── [pgdata]
 api-3 ─┘
 ```
 
-Các API replica chia sẻ **dịch vụ DB qua mạng**, còn DB server duy nhất chịu trách nhiệm lock/transaction và ghi file. Muốn PostgreSQL replication/HA phải thiết kế node, storage, WAL, failover và các thành phần điều phối đúng với tài liệu PostgreSQL; **mỗi instance có data directory riêng**.
+API replicas share the **DB service over the network**, while the single DB server manages locks, transactions, and disk writes. PostgreSQL replication/HA requires designing nodes, storage, WAL, failover, and orchestration per PostgreSQL docs; **each instance has its own data directory**.
 
-### 6.2. SQLite: nhiều kết nối có thể có writer lock, nhưng không phải vô điều kiện
+### 6.2. SQLite: multiple connections can lock for writes, but not unconditionally
 
-SQLite thường hỗ trợ nhiều reader và điều phối writer trên filesystem có **locking semantics tương thích**. Tuy nhiên:
+SQLite generally supports multiple readers and coordinates writers on filesystems with **compatible locking semantics**. However:
 
-- SQLite cho phép mức song song của writer khác PostgreSQL, và có thể trả `database is locked` nếu không đặt busy timeout/transaction đúng.
-- WAL mode có những yêu cầu đối với shared memory và filesystem; **không mặc định WAL hoạt động an toàn qua network filesystem/multi-host**.
-- Bind mount Docker Desktop, NFS hoặc volume plugin có thể cho hành vi khác filesystem cục bộ.
-- Không dùng một file SQLite giữa nhiều replica chỉ vì mount được; phải đọc tài liệu SQLite và **thử concurrency thật trên storage backend cuối cùng**.
+- SQLite offers different writer concurrency than PostgreSQL and can return `database is locked` without proper busy timeouts/transactions.
+- WAL mode has requirements around shared memory and filesystems; **do not assume WAL works safely across network filesystems/multi-host setups**.
+- Docker Desktop bind mounts, NFS, or volume plugins may behave differently from local filesystems.
+- Do not share an SQLite file across multiple replicas just because it mounts; read SQLite documentation and **test real concurrency on the final storage backend**.
 
-Nếu bạn cần nhiều API/worker ghi thường xuyên hoặc nhiều host cùng truy cập, một DB server tập trung thường hợp lý hơn so với cố chia một file SQLite qua volume.
+If multiple APIs/workers write frequently or span multiple hosts, a centralized DB server is usually more appropriate than sharing an SQLite file via a volume.
 
-### 6.3. Redis và RabbitMQ: dùng giao thức cluster/replication đúng sản phẩm
+### 6.3. Redis and RabbitMQ: use product-native cluster/replication protocols
 
-Redis cache có thể được triển khai bằng service riêng và API replicas kết nối tới `cache:6379`. Không scale Redis rồi gắn mọi container vào cùng một `redis-data:/data` để “chia sẻ cache”. Dữ liệu, snapshot/AOF, node identity và clustering phải được thiết kế theo cơ chế Redis.
+A Redis cache can be deployed as its own service with API replicas connecting to `cache:6379`. Do not scale Redis and attach every container to the same `redis-data:/data` to "share cache." Data, snapshots/AOF, node identities, and clustering must follow Redis mechanisms.
 
-RabbitMQ worker replicas có thể **cùng tiêu thụ từ một queue** (theo giao thức AMQP và cơ chế ack), nhưng **RabbitMQ server replicas không được tạo thành cluster bằng cách mount cùng directory**. Mỗi node broker cần identity và storage riêng, sau đó mới dùng chức năng clustering/quorum queue/replication phù hợp.
+RabbitMQ worker replicas can **consume from the same queue** (using AMQP and acknowledgments), whereas **RabbitMQ server replicas must not be clustered by mounting the same directory**. Each broker node needs its own identity and storage before using clustering/quorum queues/replication properly.
 
-**Phân biệt:** scale **worker consumers** để tăng công suất xử lý khác hoàn toàn scale **database/broker servers** để tăng khả năng phục vụ và độ sẵn sàng.
+**Distinguish clearly:** scaling **worker consumers** for throughput is completely different from scaling **database/broker servers** for capacity and availability.
 
-## 7. Scale cần xét tài nguyên và xung đột cổng
+## 7. Scaling also requires checking resources and port conflicts
 
-Một bài toán volume dễ bị che bởi lỗi khác khiến container không start được.
+A volume issue can easily be masked by another error preventing containers from starting.
 
-### 7.1. container_name làm không thể scale
+### 7.1. container_name prevents scaling
 
 ```yaml
 services:
@@ -337,9 +337,9 @@ services:
     command: ["sh", "-c", "sleep 3600"]
 ```
 
-Khi muốn scale lên 2, Compose không thể tạo hai container cùng tên cố định. **Bỏ `container_name`** để Compose tự quản lý tên và label theo project/service/replica.
+When scaling to 2, Compose cannot create two containers with the same fixed name. **Remove `container_name`** so Compose manages names and labels per project/service/replica.
 
-### 7.2. Host port cố định không nhân bản cùng IP
+### 7.2. Fixed host ports cannot be duplicated on the same IP
 
 ```yaml
 services:
@@ -349,13 +349,13 @@ services:
       - "127.0.0.1:8080:80"
 ```
 
-Nếu scale `api=2` trên **cùng host**, hai container cố bind host port 8080 và có thể xung đột. Điều này độc lập với volume.
+If you scale `api=2` on **the same host**, both containers try to bind host port 8080 and collide. This is independent of volumes.
 
-**Giải pháp:** đặt reverse proxy/load balancer ở service riêng có published port; replicas backend giao tiếp qua Docker network mà không publish host port cố định. Nếu cần nhiều host ports, phải cấp chúng khác nhau hoặc dùng cơ chế publish động theo thiết kế và tra cứu giá trị thực.
+**Solution:** place a reverse proxy/load balancer in its own service with the published port; backend replicas communicate over the Docker network without fixed host ports. If multiple host ports are needed, assign distinct ones or use controlled dynamic publishing and query the actual bindings.
 
-### 7.3. Tải và giới hạn tài nguyên tăng theo replica
+### 7.3. Load and resource limits multiply by replica
 
-Ví dụ các worker chủ động đặt giới hạn:
+For example, workers with explicit limits:
 
 ```yaml
 services:
@@ -366,30 +366,30 @@ services:
     cpus: 0.50
 ```
 
-Nếu tạo ba container, về mặt cấu hình bạn có **ba giới hạn 256 MiB** và hạn mức CPU theo mỗi container, chứ không phải một ngân sách chung 256 MiB cho toàn service. Bộ nhớ thực tế, overhead và I/O phụ thuộc tải; tổng mức cho phép có thể vượt khả năng host.
+If three containers are created, in configuration you have **three 256 MiB limits** and per-container CPU caps, not a single shared 256 MiB budget for the entire service. Actual memory, overhead, and I/O depend on workload; the combined caps may exceed host capacity.
 
-Ngoài CPU/RAM, nhiều writer cùng truy cập một volume có thể:
+Beyond CPU/RAM, multiple writers hitting one volume can:
 
-- Tranh chấp IOPS/throughput.
-- Làm latency `fsync` tăng.
-- Gây timeouts/healthcheck flapping.
-- Tăng thời gian hold lock và queue depth.
-- Làm hết dung lượng/ inode trên filesystem.
+- Contend for IOPS/throughput.
+- Increase `fsync` latency.
+- Trigger timeouts/healthcheck flapping.
+- Lengthen lock hold times and queue depth.
+- Exhaust filesystem space or inodes.
 
-Với cấu hình Compose dùng `deploy.resources` hoặc thông số giới hạn khác, cần xác minh hỗ trợ của phiên bản Engine/Compose và **giá trị thực qua Docker inspect/stats**; không suy luận mọi môi trường đều thi hành resource reservations/limits như nhau.
+When using `deploy.resources` or other resource limits, verify Engine/Compose version support and **actual values via `docker inspect`/`stats`**; do not assume every environment enforces reservations/limits identically.
 
-## 8. Lab: tái hiện lost update giữa hai replica cùng named volume
+## 8. Lab: reproduce a lost update between two replicas sharing a named volume
 
-Lab được cố ý thiết kế **deterministic hơn** bằng một hàng rào (*barrier*): mỗi writer **đọc giá trị trước**, ghi marker “đã đọc”, rồi đợi có đủ **hai marker** mới cùng ghi kết quả. Vì vậy chúng thực sự sử dụng **cùng giá trị cũ** để cập nhật. Ta so sánh hai cách:
+The lab is intentionally made **more deterministic** using a barrier: each writer **reads the value first**, writes a "ready" marker, and waits until **both markers** exist before writing its result. That guarantees both actually compute from **the same stale value**. We compare two modes:
 
-1. **unsafe:** đọc trước rồi ghi mà không bảo vệ thao tác read-modify-write → dự kiến mất một lượt tăng.
-2. **locked:** sử dụng `fcntl.flock` giữ một lock file trên cùng named volume trong toàn bộ lúc đọc/sửa/ghi → tuần tự hóa hai lượt tăng trên **Docker Engine Linux + local volume**.
+1. **unsafe:** read then write without protecting the read-modify-write → expected to lose one increment.
+2. **locked:** use `fcntl.flock` to hold a lock file on the same named volume across the entire read/modify/write → serializes the two increments on **Linux Docker Engine + local volume**.
 
-**Đây là lab minh họa, không phải thư viện khóa phân tán production.** `flock` là advisory lock, phụ thuộc các writer hợp tác và filesystem hỗ trợ semantics phù hợp.
+**This is an educational lab, not a production distributed locking library.** `flock` is an advisory lock relying on cooperating writers and a filesystem with suitable semantics.
 
-### 8.1. Cấu trúc tệp thực hành
+### 8.1. Practice file layout
 
-Tạo thư mục:
+Create the directory:
 
 ```text
 volume-replica-lab/
@@ -397,9 +397,9 @@ volume-replica-lab/
 └── lab.py
 ```
 
-Chỉ hai file. Volume được Docker Compose tạo tự động, **không** tạo thư mục dữ liệu thật trên host. Đứng trong `volume-replica-lab` khi thực hiện các lệnh tiếp theo.
+Only two files. The volume is created automatically by Docker Compose; **do not** create a real data directory on the host. Run subsequent commands from inside `volume-replica-lab`.
 
-### 8.2. File lab.py — khởi tạo, ghi tranh chấp, ghi có lock, đọc
+### 8.2. File lab.py — init, contending write, locked write, read
 
 ```python
 import fcntl
@@ -417,7 +417,7 @@ LOCK = DATA / "counter.lock"
 def init():
     DATA.mkdir(exist_ok=True)
     BARRIER.mkdir(exist_ok=True)
-    # Chỉ xóa marker thử nghiệm, KHÔNG xóa toàn bộ volume.
+    # Remove test markers only; DO NOT wipe the entire volume.
     for marker in BARRIER.glob("ready-*"):
         marker.unlink()
     COUNTER.write_text("0\n", encoding="utf-8")
@@ -430,7 +430,7 @@ def read():
 
 
 def unsafe():
-    # Đọc trước barrier để cả hai replica giữ một snapshot cũ.
+    # Read before the barrier so both replicas keep a stale snapshot.
     before = int(COUNTER.read_text(encoding="utf-8").strip())
     replica = socket.gethostname()
     BARRIER.mkdir(exist_ok=True)
@@ -447,7 +447,7 @@ def unsafe():
             )
         time.sleep(0.1)
 
-    # Không có lock; cả hai sẽ ghi cùng before + 1.
+    # No lock; both will write the same before + 1.
     time.sleep(0.3)
     COUNTER.write_text(f"{before + 1}\n", encoding="utf-8")
     print(f"{replica}: wrote {before + 1}", flush=True)
@@ -455,8 +455,8 @@ def unsafe():
 
 def locked():
     replica = socket.gethostname()
-    # LOCK tồn tại trong chính shared named volume.
-    # Không xóa/recreate LOCK trong khi các writer đang giữ khóa.
+    # LOCK lives inside the same shared named volume.
+    # Do not delete/recreate LOCK while writers hold the lock.
     with LOCK.open("a+") as lock_file:
         fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX)
         try:
@@ -489,18 +489,18 @@ if __name__ == "__main__":
     actions[action]()
 ```
 
-**Giải thích thiết kế:**
+**Design explanation:**
 
-- `COUNTER` và `LOCK` nằm trong `/data`, cùng shared named volume của tất cả service trong lab.
-- `unsafe` đọc `counter.txt` **trước khi báo ready**, nên khi có đủ hai marker, cả hai đã giữ một giá trị `before`.
-- `BARRIER` không phải một distributed lock; nó chỉ phối hợp thời điểm để **tạo điều kiện xảy ra lost update**.
-- `locked` giữ exclusive `flock` trong suốt **READ → MODIFY → WRITE**. Hai tiến trình hợp tác sẽ lần lượt tăng bộ đếm.
-- `init` có chủ đích đặt lại bộ đếm về 0 và xóa marker cũ. **Không chạy `init` cùng lúc writer còn hoạt động.**
-- Các câu lệnh chạy trong Linux container nên `fcntl` có sẵn trong Python standard library; trên Windows containers cần cơ chế khác.
+- `COUNTER` and `LOCK` live under `/data`, the same shared named volume across all services in the lab.
+- `unsafe` reads `counter.txt` **before signaling ready**, so once both markers appear, both hold the same `before` value.
+- `BARRIER` is not a distributed lock; it only aligns timing to **trigger the lost-update condition**.
+- `locked` holds an exclusive `flock` throughout **READ → MODIFY → WRITE**. Cooperating processes increment the counter sequentially.
+- `init` intentionally resets the counter to 0 and clears old markers. **Never run `init` while a writer is still active.**
+- Commands run inside a Linux container where `fcntl` is in Python's standard library; Windows containers require a different mechanism.
 
-Không nên sử dụng phương pháp `COUNTER.write_text` làm kho lưu trạng thái có độ bền cao: nó là phương tiện học về concurrency, không có transaction/durability giống database.
+Do not use `COUNTER.write_text` as durable state storage: it is a learning aid for concurrency, lacking database-grade transactions and durability.
 
-### 8.3. File compose.yaml đầy đủ
+### 8.3. Complete compose.yaml file
 
 ```yaml
 name: volume-replica-lab
@@ -542,19 +542,19 @@ volumes:
   counter-data:
 ```
 
-**Những điểm cần quan sát:**
+**Key points to observe:**
 
-1. Cả bốn service đều có **cùng source `counter-data` và target `/data`**, nên khi được tạo trên cùng Engine, chúng dùng một named volume.
-2. Tệp `lab.py` là **bind mount read-only**: mọi replica dùng cùng code nhưng không sửa code từ container.
-3. `&lab-common` và `*lab-common` là **YAML anchor/alias trong cùng file**, chỉ giảm lặp cấu hình, không nhân bản volume thành các bản sao độc lập.
-4. `writer` và `writer-locked` là **hai service khác nhau**, nhưng sẽ không chạy đồng thời trong hướng dẫn để kết quả rõ ràng.
-5. Không khai `container_name` và không publish `ports`, nên hai replica có thể được tạo mà không tranh nhau tên container/host port.
-6. Các service `init`, `reader`, `writer-locked` gắn profile để không vô tình chạy khi `up` toàn project theo mặc định.
-7. `docker compose run --rm init` hoặc `reader` gọi đích danh service dù nó thuộc profile `tools`; `writer-locked` được bật bằng `--profile safe` khi cần.
+1. All four services share **the same `counter-data` source and `/data` target**, so on the same Engine they mount one named volume.
+2. `lab.py` is a **read-only bind mount**: all replicas run the same code without modifying it from inside containers.
+3. `&lab-common` and `*lab-common` are a **YAML anchor/alias within the same file**, reducing repetition only—they do not clone the volume into separate copies.
+4. `writer` and `writer-locked` are **two separate services**, and will not be run simultaneously in the walkthrough so results remain clear.
+5. No `container_name` or published `ports` are declared, so two replicas can be created without container-name or host-port collisions.
+6. `init`, `reader`, and `writer-locked` use profiles so they do not run accidentally on a default project `up`.
+7. `docker compose run --rm init` or `reader` invokes a service directly despite its `tools` profile; `writer-locked` is enabled via `--profile safe` when needed.
 
-### 8.4. Kiểm tra cấu hình và khởi tạo dữ liệu
+### 8.4. Validate configuration and initialize data
 
-Trong thư mục lab:
+Inside the lab directory:
 
 ```bash
 docker compose version
@@ -564,20 +564,20 @@ docker compose run --rm init
 docker compose run --rm reader
 ```
 
-Kết quả mong đợi:
+Expected output:
 
 ```text
 initialized: counter=0
 counter=0
 ```
 
-Nếu `./lab.py` không tồn tại, bind mount sẽ báo lỗi nhờ `create_host_path: false`; tạo file đúng vị trí thay vì để Compose âm thầm sinh một thư mục trống.
+If `./lab.py` does not exist, the bind mount will error thanks to `create_host_path: false`; create the file in the right spot instead of letting Compose silently create an empty directory.
 
-**Quan trọng:** Chỉ khởi tạo lại khi không còn writer đang chạy. Nếu chạy `init` cùng lúc với một writer, bạn đang thêm một writer thứ ba, khiến kết quả lab không còn có ý nghĩa.
+**Important:** Re-initialize only when no writer is still running. Running `init` concurrently with an active writer adds a third writer and invalidates the lab result.
 
-### 8.5. Scale writer không có lock lên hai replica
+### 8.5. Scale the unlocked writer to two replicas
 
-Chạy:
+Run:
 
 ```bash
 docker compose up -d --scale writer=2 writer
@@ -586,9 +586,9 @@ docker compose logs writer
 docker compose run --rm reader
 ```
 
-Các container `writer` là **job ngắn**, nên có thể xuất hiện `Exited (0)` trong `ps -a` khi hoàn thành. Nếu thấy `running`, đợi các tiến trình writer chạy xong rồi xem lại `ps -a` và `logs`. Không đọc kết quả cuối quá sớm.
+`writer` containers are **short-lived jobs**, so they may show `Exited (0)` in `ps -a` once finished. If they show `running`, wait for both writer processes to finish and then inspect `ps -a` and `logs` again. Do not read the final result too early.
 
-**Log ví dụ (hostname thực tế khác):**
+**Example logs (actual hostnames will differ):**
 
 ```text
 writer-1: read 0
@@ -597,25 +597,25 @@ writer-1: wrote 1
 writer-2: wrote 1
 ```
 
-Kết quả mong đợi từ reader, **sau khi cả hai writer đã thoát thành công**:
+Expected output from `reader`, **after both writers have exited cleanly**:
 
 ```text
 counter=1
 ```
 
-Tại sao không phải 2? Cả hai đều tính toán từ cùng giá trị ban đầu `0` rồi ghi `1`. Không có cơ chế serialization/transaction. **Đây là lost update**, không phải Docker “không lưu lần ghi thứ hai”.
+Why is it not 2? Both computed from the same initial value `0` and wrote `1`, with no serialization or transaction mechanism. **This is a lost update**, not Docker "failing to save the second write."
 
-Nếu reader báo `counter=1` nhưng chỉ có **một** writer chạy, đó **không đủ bằng chứng lost update**. Phải kiểm tra log của **hai replica**, trạng thái exit và các marker barrier. Nếu một replica timeout, hãy khởi tạo lại và chạy đúng `--scale writer=2`.
+If `reader` prints `counter=1` while only **one** writer ran, that is **insufficient evidence of a lost update**. Check logs of **both replicas**, exit statuses, and barrier markers. If one replica timed out, re-initialize and run `--scale writer=2` cleanly.
 
-### 8.6. Kiểm tra hai container có cùng mount source
+### 8.6. Verify both containers share the same mount source
 
-Lấy ID các container writer (kể cả đã exited):
+Retrieve writer container IDs (including exited ones):
 
 ```bash
 docker compose ps -aq writer
 ```
 
-Với từng ID thực tế, xem mount vào `/data`:
+For each actual ID, inspect the `/data` mount:
 
 ```bash
 docker inspect <WRITER_ID_1> \
@@ -625,20 +625,20 @@ docker inspect <WRITER_ID_2> \
   --format '{{range .Mounts}}{{if eq .Destination "/data"}}{{.Name}} {{.Source}}{{end}}{{end}}'
 ```
 
-Nếu cả hai cùng dựa vào một named volume, bạn sẽ thấy **cùng volume name/source** cho mount tại `/data`. Trong PowerShell, viết từng lệnh trên một dòng nếu không dùng cú pháp xuống dòng tương thích.
+If both use the same named volume, you will see **the same volume name/source** for the `/data` mount. In PowerShell, keep each command on one line if not using compatible line continuation.
 
-Không hard-code tên container như `volume-replica-lab-writer-1` vào script CI; Compose có thể thay quy tắc đặt tên. Dùng `docker compose ps -q`/Docker labels và ID thật.
+Do not hard-code container names like `volume-replica-lab-writer-1` in CI scripts; Compose naming rules can vary. Use `docker compose ps -q`/Docker labels and actual IDs.
 
-### 8.7. Reset dữ liệu test và chạy writer có lock
+### 8.7. Reset test data and run the locked writer
 
-Trước tiên đảm bảo các writer không còn chạy. Có thể kiểm tra và gỡ container writer đã hoàn tất:
+First ensure no writers are still running. You can inspect and remove finished `writer` containers:
 
 ```bash
 docker compose ps -a
 docker compose rm -f writer
 ```
 
-Lệnh `rm -f` dành cho **container service `writer` đã dừng** trong lab; không dùng trên job còn đang thực thi. Sau đó:
+`rm -f` here is for **stopped `writer` service containers** in the lab; never run it on active jobs. Then:
 
 ```bash
 docker compose run --rm init
@@ -648,7 +648,7 @@ docker compose --profile safe logs writer-locked
 docker compose run --rm reader
 ```
 
-**Kỳ vọng khi cả hai writer-locked đã hoàn tất thành công:**
+**Expected once both `writer-locked` containers finish cleanly:**
 
 ```text
 initialized: counter=0
@@ -659,48 +659,48 @@ writer-B: wrote 2
 counter=2
 ```
 
-Thứ tự tên replica có thể đảo. Điều quan trọng là **một writer phải lấy khóa, đọc, ghi và nhả khóa trước khi writer kia hoàn tất chu trình read-modify-write**. Giá trị cuối là `2` sau đúng hai lượt tăng.
+Replica order may swap. What matters is that **one writer acquires the lock, reads, writes, and releases the lock before the other completes its read-modify-write cycle**. The final value is `2` after two increments.
 
-Nếu còn một container `writer-locked` chạy hoặc thất bại, chờ/điều tra trước khi kết luận. Trên một local Docker named volume/Linux Engine, `fcntl.flock` thường làm ví dụ này có kết quả như mong đợi khi **mọi writer đều dùng cùng lock file**.
+If a `writer-locked` container is still running or failed, wait/investigate before drawing conclusions. On a local Docker named volume/Linux Engine, `fcntl.flock` normally produces this expected result when **all writers use the same lock file**.
 
-### 8.8. Vì sao flock không phải “giải pháp tổng quát”?
+### 8.8. Why is flock not a "universal solution"?
 
-Trong lab, hai Python process hợp tác dùng `flock` trên cùng local filesystem. Nhưng:
+In the lab, two cooperating Python processes use `flock` on the same local filesystem. However:
 
-- `flock` là **advisory**: một process bỏ qua lock vẫn có thể ghi vào file.
-- Một thư viện/database có thể dùng kiểu locking khác; khóa file do ta tạo không thay hợp đồng concurrency của phần mềm đó.
-- Một volume plugin, network filesystem hoặc nhiều Docker hosts có thể có cơ chế khóa khác/không bảo đảm đúng semantics.
-- Với distributed lock có lease, nếu client mất mạng hoặc bị pause, phải nghĩ về **fencing token** để ngăn writer cũ tiếp tục ghi; chỉ có “giữ khóa” đơn giản không đủ.
-- Lock toàn vùng dữ liệu có thể biến nhiều replica thành **một writer tại một thời điểm**, không cải thiện throughput ghi.
+- `flock` is **advisory**: a process that ignores the lock can still write to the file.
+- A library or database may use a different locking scheme; an external file lock you add does not replace that software's concurrency contract.
+- A volume plugin, network filesystem, or multi-Docker-host setup may behave differently or not guarantee the same semantics.
+- With lease-based distributed locks, if a client loses connectivity or pauses, you need **fencing tokens** to stop stale writers from writing; merely "holding a lock" is insufficient.
+- Coarse-grained data locking can serialize multiple replicas into **one writer at a time**, yielding no write-throughput scaling.
 
-**Hãy dùng khóa file chỉ khi có yêu cầu rõ, backend đáp ứng và tất cả writer đều hợp tác.** Với state nghiệp vụ, giao thức DB/queue thường là lựa chọn mạnh hơn.
+**Use file locks only when requirements are clear, the backend supports them, and all writers cooperate.** For business state, DB/queue protocols are usually stronger choices.
 
-### 8.9. Dọn lab mà không xóa dữ liệu ngoài ý muốn
+### 8.9. Clean up the lab without accidentally deleting data
 
-Để dừng/gỡ container và network nhưng **giữ named volume**:
+To stop/remove containers and networks while **keeping the named volume**:
 
 ```bash
 docker compose --profile tools --profile safe down
 ```
 
-Muốn kiểm tra volume vẫn tồn tại:
+To verify the volume still exists:
 
 ```bash
 docker volume ls
 ```
 
-Chỉ khi hoàn toàn chắc chắn đây là volume dữ liệu giả của **project lab** và không cần giữ:
+Only when completely certain this is a disposable **lab project** volume that no longer needs to be kept:
 
 ```bash
-# CẢNH BÁO: xóa dữ liệu named volume thuộc project lab.
+# WARNING: deletes named volume data belonging to the lab project.
 docker compose --profile tools --profile safe down -v
 ```
 
-`down -v` có thể xóa `counter-data` do Compose quản lý. Không đưa lệnh này vào cleanup của ứng dụng thật có database, upload hay kết quả test cần lưu.
+`down -v` can delete Compose-managed `counter-data`. Do not put this command into cleanup for real apps with databases, uploads, or test results you need to preserve.
 
-## 9. Read-only sharing: giảm quyền ghi, không tạo snapshot
+## 9. Read-only sharing: restricts writes, does not create a snapshot
 
-Nhiều replica chỉ cần đọc một bộ ảnh, model machine learning hoặc file cấu hình không nhạy cảm. Khi đó bạn có thể mount **cùng nguồn** dưới dạng read-only:
+Multiple replicas often only need to read an image set, ML model, or non-sensitive configuration files. You can mount **the same source** read-only:
 
 ```yaml
 services:
@@ -716,16 +716,16 @@ volumes:
   assets:
 ```
 
-Nếu scale `frontend` và tất cả replica chỉ đọc, bạn tránh được rủi ro **chính chúng ghi đè** vào shared source. Nhưng:
+If `frontend` scales and all replicas are read-only, you avoid the risk of **them overwriting** the shared source. However:
 
-- `read_only: true` áp dụng cho **mount ở container đó**. Một writer khác có mount RW vẫn có thể thay nội dung nguồn.
-- Reader không mặc nhiên có **snapshot nhất quán** nếu writer đang thay nhiều file.
-- Cần quy trình cập nhật nội dung: build immutable assets vào image, publish phiên bản thư mục mới rồi chuyển pointer, hoặc dùng manifest/versioning.
-- Không dùng shared volume để truyền secret tùy tiện; Compose secrets/configs có cơ chế cấp phát và phân quyền rõ hơn cho nhiều trường hợp.
+- `read_only: true` applies to **that container's mount**. Another writer with an RW mount can still mutate the source.
+- Readers do not automatically get a **consistent snapshot** if a writer is updating multiple files.
+- You need a release workflow: bake immutable assets into images, publish a new versioned directory and flip a pointer, or use manifests/versioning.
+- Do not use shared volumes arbitrarily for secrets; Compose secrets/configs provide clearer provisioning and permissions for most cases.
 
-**Phân biệt an toàn quyền ghi với nhất quán phiên bản:** “không thể ghi từ reader” chưa đủ bảo đảm reader nhìn một bộ file thuộc cùng một release.
+**Distinguish write restriction from version consistency:** "readers cannot write" does not guarantee readers see a set of files from a single coherent release.
 
-### 9.1. Mô hình một writer và nhiều reader
+### 9.1. Single-writer, multiple-reader model
 
 ```mermaid
 flowchart LR
@@ -735,15 +735,15 @@ flowchart LR
     V -->|"RO"| R3["web replica 3"]
 ```
 
-Đây có thể là mô hình hợp lý trên một Docker host nếu publisher đảm bảo **phát hành phiên bản nhất quán** và reader reload đúng lúc. Nếu cần chia sẻ giữa nhiều host, phải thiết kế storage/replication phù hợp; chỉ dùng tên `assets` trong Compose trên hai host **không tự tạo một shared volume xuyên host**.
+This can work well on a single Docker host if the publisher guarantees **consistent versioned releases** and readers reload at the right time. If sharing across multiple hosts is required, design appropriate storage/replication; merely reusing the name `assets` in Compose on two hosts **does not create a cross-host shared volume**.
 
-## 10. Cách thay thế chia sẻ filesystem bằng giao thức có transaction
+## 10. Replacing filesystem sharing with transactional protocols
 
-Khi dữ liệu là trạng thái nghiệp vụ, hãy đặt câu hỏi: **“Có cần mount chung thư mục để làm việc này không?”** Phần lớn trường hợp, câu trả lời là **không**.
+When the data is business state, ask: **"Do we actually need a shared directory mount for this?"** Most of the time, the answer is **no**.
 
-### 10.1. Dùng atomic update trong database
+### 10.1. Using atomic updates in a database
 
-Thay vì mỗi replica đọc file `counter.txt`, dùng PostgreSQL:
+Instead of every replica reading `counter.txt`, use PostgreSQL:
 
 ```sql
 BEGIN;
@@ -756,9 +756,9 @@ RETURNING value;
 COMMIT;
 ```
 
-Nếu hai transaction cùng cập nhật một row, PostgreSQL điều phối thông qua transaction và locking của database. Ứng dụng phải xử lý transaction error/retry theo loại lỗi và mức isolation phù hợp. Nhưng điều quan trọng là **các replica API không mở data directory của PostgreSQL**; chúng **gửi SQL tới một DB service**.
+If two transactions update the same row concurrently, PostgreSQL coordinates them via database transactions and locking. Applications must handle transaction errors/retries per error type and isolation level. Crucially, **API replicas do not open PostgreSQL's data directory**; they **send SQL to a DB service**.
 
-Khi cập nhật có điều kiện theo version, có thể dùng optimistic concurrency:
+For version-conditional updates, use optimistic concurrency:
 
 ```sql
 UPDATE documents
@@ -766,9 +766,9 @@ SET body = 'new-body', version = version + 1
 WHERE id = 42 AND version = 7;
 ```
 
-Ứng dụng kiểm tra **số row bị ảnh hưởng**; nếu bằng 0 thì dữ liệu đã đổi hoặc điều kiện không còn phù hợp, cần xử lý conflict/retry. Đây là cách rõ ràng hơn so với ghi đè file mà không biết một replica khác đã thay dữ liệu.
+The application checks **affected row count**; if 0, the row changed or the condition no longer holds, so handle the conflict/retry. This is far cleaner than overwriting a file unaware that another replica changed it.
 
-### 10.2. Dùng queue và worker pool
+### 10.2. Using queues and worker pools
 
 ```mermaid
 flowchart LR
@@ -781,18 +781,18 @@ flowchart LR
     W2 --> DB
 ```
 
-API replicas **không cùng sửa một file state**; chúng publish job. Worker pool nhận nhiệm vụ theo cơ chế broker, database quản lý transaction. Tuy vậy:
+API replicas **do not concurrently edit a state file**; they publish jobs. The worker pool consumes tasks per broker mechanics while the database handles transactions. Even so:
 
-- Hai worker vẫn có thể xử lý job cùng đối tượng nghiệp vụ, nên cần **idempotency, khóa ở tầng dữ liệu hoặc phân vùng theo key**.
-- Broker có thể redeliver message khi chưa ACK, vì thế phải thiết kế chịu được at-least-once.
-- Tăng số worker không tự bảo đảm thứ tự xử lý toàn cục.
-- Nếu workload thực sự cần một writer tại mọi thời điểm, dùng **single consumer** hoặc cơ chế phân vùng/leader election có bảo đảm phù hợp.
+- Two workers may still process jobs affecting the same business entity, requiring **idempotency, data-tier locks, or key-based partitioning**.
+- Brokers may redeliver unacknowledged messages, so design for at-least-once delivery.
+- Increasing worker count does not guarantee global processing order.
+- If a workload strictly requires one writer at a time, use a **single consumer** or appropriate partitioning/leader election guarantees.
 
-**Điểm chính:** queue là công cụ điều phối công việc, **không** là giấy phép cho nhiều process ghi cùng file database không kiểm soát.
+**Key point:** a queue is a work-coordination tool, **not** a license for multiple processes to write to the same database file without concurrency control.
 
-### 10.3. Chia dữ liệu theo replica/job để tránh cạnh tranh
+### 10.3. Partitioning data by replica/job to avoid contention
 
-Với artifact có thể tạo độc lập, bố trí mỗi replica ghi một tên đích duy nhất:
+For independently generated artifacts, have each replica write to a unique destination path:
 
 ```text
 /output/
@@ -801,88 +801,88 @@ Với artifact có thể tạo độc lập, bố trí mỗi replica ghi một t
   job-103/result.json
 ```
 
-Như vậy không có hai writer ghi cùng `result.json`. Một bước tổng hợp sau đó có thể tạo index/manifest từ các kết quả đã hoàn tất. Nếu manifest chung cũng bị ghi đồng thời, phải bảo vệ riêng bước tổng hợp.
+This ensures no two writers write to the same `result.json`. A downstream aggregation step can build an index/manifest from completed results. If a shared manifest is updated concurrently, protect that aggregation step separately.
 
-Dùng **job ID ổn định, không nhạy cảm** thay vì chỉ dựa vào thứ tự replica, vì scale up/down và recreate có thể thay instance identity.
+Use **stable, non-sensitive job IDs** rather than relying solely on replica indices, since scaling up/down and recreates change instance identities.
 
-### 10.4. Object storage hoặc database thay cho shared mount
+### 10.4. Object storage or databases instead of shared mounts
 
-Đối với file upload trên nhiều host, object storage với key duy nhất, versioning và điều kiện ghi có thể hợp lý hơn một thư mục NFS dùng chung. Nhưng cần kiểm tra **semantics thực tế** của dịch vụ được chọn: overwrite conditions, read-after-write consistency, multipart upload, ACL, giới hạn và xử lý lỗi.
+For uploads across multiple hosts, object storage with unique keys, versioning, and conditional writes is often better than a shared NFS directory. Still verify the **actual semantics** of your chosen service: overwrite preconditions, read-after-write consistency, multipart uploads, ACLs, limits, and error handling.
 
-Không chuyển dữ liệu từ volume sang object storage chỉ để “né lỗi” mà bỏ qua vấn đề định danh, transaction hay quyền truy cập. **Chọn giao thức có hợp đồng nhất quán phù hợp với nghiệp vụ**.
+Do not move data from a volume to object storage just to "dodge an error" while ignoring identity, transactions, or access controls. **Choose a protocol whose consistency contract fits the business logic.**
 
-## 11. Scale và filesystem đa host: chỗ dễ suy luận quá mức
+## 11. Scaling and multi-host filesystems: where people over-infer
 
-Docker Compose trong workflow thường gặp quản lý container trên **Docker Engine mà CLI đang nói chuyện**. Named volume dùng driver `local` có phạm vi lưu trữ gắn với Engine/host đó. Trên hai Engine khác nhau:
+In typical workflows, Docker Compose manages containers on **the Docker Engine the CLI talks to**. Named volumes using the `local` driver are scoped to that Engine/host. Across two different Engines:
 
 ```text
-Host A: project_data  -> /var/lib/docker/volumes/... trên Host A
-Host B: project_data  -> /var/lib/docker/volumes/... trên Host B
+Host A: project_data  -> /var/lib/docker/volumes/... on Host A
+Host B: project_data  -> /var/lib/docker/volumes/... on Host B
 ```
 
-Hai volume **cùng tên chữ** không nhất thiết dùng chung dữ liệu vật lý. Khi dùng plugin NFS, CIFS hoặc hệ thống storage phân tán, hai host **có thể** nhìn cùng backend, nhưng khả năng mount/ghi/khóa/durability phải được bảo đảm bởi sản phẩm storage và ứng dụng.
+Two volumes **with the same text name** do not automatically share physical data. With NFS, CIFS, or distributed storage plugins, two hosts **may** see the same backend, but mountability, writes, locking, and durability must be guaranteed by the storage product and application.
 
-### 11.1. Ba tầng bảo đảm cần tách
+### 11.1. Three layers of guarantees to separate
 
-| Câu hỏi | Ai chịu trách nhiệm? |
+| Question | Who is responsible? |
 | --- | --- |
-| Container có mount được nguồn dữ liệu không? | Docker Engine, volume driver, filesystem, credentials |
-| Các host/container có nhìn cùng byte dữ liệu không? | Storage topology, driver, coherence/cache semantics |
-| Nhiều tiến trình ghi đồng thời có cho kết quả đúng không? | Application concurrency model, transaction/locking và backend semantics |
+| Can the container mount the data source? | Docker Engine, volume driver, filesystem, credentials |
+| Do hosts/containers see the same bytes? | Storage topology, driver, coherence/cache semantics |
+| Do concurrent writers produce correct results? | Application concurrency model, transactions/locking, and backend semantics |
 
-Một câu trả lời “mount được” **không** trả lời hai câu sau.
+A "yes" to "can it mount?" **does not** answer the other two.
 
-**Đừng tự gán các access mode như `ReadWriteMany`/`ReadWriteOnce` cho Compose volume rồi cho rằng Compose sẽ kiểm tra chúng.** Những khái niệm quen thuộc ở một số orchestrator/storage API không tự động trở thành bảo đảm của `volumes:` trong Compose. Cần đọc tài liệu chính thức của driver/orchestrator đang dùng.
+**Do not mentally attach access modes like `ReadWriteMany`/`ReadWriteOnce` to Compose volumes and assume Compose enforces them.** Concepts from other orchestrators/storage APIs do not automatically become guarantees of `volumes:` in Compose. Read the official docs for your exact driver/orchestrator.
 
-### 11.2. Fencing quan trọng khi có leader cũ
+### 11.2. Fencing matters when a stale leader wakes up
 
-Giả sử hai service dùng distributed lock với thời hạn lease để đảm bảo chỉ một writer đang hoạt động. Writer A lấy lock, tạm dừng lâu; lease hết hạn và writer B lấy lock. Nếu writer A tỉnh lại và **vẫn ghi**, dữ liệu có thể hỏng dù “tại một thời điểm” chỉ có một lease hợp lệ.
+Suppose two services use a lease-based distributed lock so only one writer is active. Writer A acquires the lock and stalls; the lease expires and Writer B acquires the lock. If Writer A wakes up and **still writes**, data can be corrupted even though "at any instant" only one lease was valid.
 
-Hệ thống cần khả năng từ chối lệnh ghi của **writer cũ** bằng một dạng fencing token/epoch hoặc giao thức điều phối thích hợp. Đây là lý do không nên tự xây HA database bằng một lock file đơn giản trên shared NFS volume.
+Systems need the ability to reject writes from **stale writers** using fencing tokens/epochs or proper coordination protocols. That is why you should never build HA databases out of a simple lock file on a shared NFS volume.
 
-## 12. Kiểm thử concurrency có phương pháp
+## 12. Methodical concurrency testing
 
-Một test chỉ scale lên N rồi thấy container `running` **không chứng minh** dữ liệu đúng. Cần có tiêu chí kiểm tra nội dung sau khi tất cả worker hoàn thành.
+A test that scales to N and checks that containers are `running` **does not prove** data correctness. You must assert content invariants after all workers finish.
 
-### 12.1. Ma trận test đề xuất
+### 12.1. Recommended test matrix
 
-| Kịch bản | Cách tạo điều kiện | Điều kiểm tra |
+| Scenario | How to set up | What to verify |
 | --- | --- | --- |
-| 1 writer | `--scale writer=1`, bỏ barrier 2 writer hoặc dùng chế độ phù hợp | Baseline không có cạnh tranh |
-| 2 writer đọc chung giá trị cũ | Lab `unsafe` có barrier | Có thể mất cập nhật: cuối 1 thay vì 2 |
-| 2 writer có lock hợp tác | Lab `locked` | Cuối 2 nếu cả hai job thành công |
-| Một writer không dùng lock | Trộn writer có lock và writer bỏ lock (trong lab riêng) | Advisory locking không bảo vệ người không tuân thủ |
-| Reader đọc khi writer đang ghi | Writer ghi tệp lớn không atomic publish | Có thể thấy dữ liệu dở dang |
-| Recreate một replica | Giữ source volume, recreate container | Data source còn, cần tránh ghi trùng khi job retry |
-| Đổi project name | Dùng project mới với named volume thường | Data khác do volume theo project |
-| Host storage hết dung lượng | Môi trường thử nghiệm cô lập, có quota | Ứng dụng có báo lỗi ghi và giữ tính nhất quán không? |
-| Replica crash giữa thao tác | Kill tiến trình lab disposable có chủ đích | Recovery, retry, idempotency, lock release |
-| Chạy trên volume driver khác | Thử staging với backend thực | Locking, latency, rename, fsync, quota semantics |
+| 1 writer | `--scale writer=1`, skip 2-writer barrier or use single-writer mode | Contention-free baseline |
+| 2 writers reading stale value | `unsafe` lab with barrier | Lost update occurs: final 1 instead of 2 |
+| 2 writers with cooperative lock | `locked` lab | Final 2 if both jobs succeed |
+| 1 writer ignoring the lock | Mix locked and unlocked writers (in an isolated lab) | Advisory locking does not protect against non-cooperating writers |
+| Reader reading during write | Writer writes a large file without atomic publish | Partial/incomplete reads can occur |
+| Recreate one replica | Keep source volume, recreate container | Data persists; ensure retries do not duplicate writes |
+| Change project name | New project with regular named volume | Different data due to project-scoped volume |
+| Host storage out of space | Isolated test env with quota | App reports write errors and preserves consistency? |
+| Replica crash mid-operation | Intentionally kill disposable lab process | Recovery, retry, idempotency, lock release |
+| Run on different volume driver | Staging test on real backend | Locking, latency, rename, fsync, quota semantics |
 
-**An toàn test:** không thử crash, hết dung lượng, truncate hoặc xóa file trên volume production. Các bài thử phá dữ liệu phải dùng project/volume hoàn toàn disposable và có quyền sở hữu rõ ràng.
+**Test safety:** never test crashes, disk exhaustion, truncation, or file deletion on production volumes. Destructive tests must use strictly disposable projects/volumes with clear ownership.
 
-### 12.2. Theo dõi cả log lẫn kết quả
+### 12.2. Track both logs and outcomes
 
-Các tín hiệu cần thu:
+Signals to collect:
 
-- Mỗi replica **đã bắt đầu/đã hoàn thành/exit code gì**.
-- Bao nhiêu lần thao tác được yêu cầu, bao nhiêu lần thành công thật.
-- Giá trị cuối trong nguồn dữ liệu và invariant của nghiệp vụ.
-- Thời gian chờ lock, số lần retry và lỗi timeout.
-- I/O latency, memory/CPU pressure, log OOM và healthcheck failures.
+- Whether each replica **started/finished and its exit code**.
+- How many operations were requested versus how many actually succeeded.
+- Final values in the data store and business invariants.
+- Lock wait time, retry counts, and timeout errors.
+- I/O latency, memory/CPU pressure, OOM logs, and healthcheck failures.
 
-Với lab, `counter=1` chỉ có ý nghĩa sau khi thấy **cả hai writer exit 0**. Với hệ thống thật, một invariant như “số job completed bằng số job acked thành công” có thể còn cần phân tích các trường hợp duplicate/retry.
+In the lab, `counter=1` is meaningful only after verifying **both writers exited 0**. In real systems, an invariant like "completed jobs equal acked jobs" may also require accounting for duplicates/retries.
 
-### 12.3. CI song song cũng cần tách volume theo project
+### 12.3. Parallel CI also needs per-project volume isolation
 
-Nếu hai CI job độc lập cùng dùng:
+If two independent CI jobs both use:
 
 ```yaml
 volumes:
   test-data:
 ```
 
-và mỗi job có `docker compose -p ci-job-a`, `docker compose -p ci-job-b`, chúng thường có hai named volume khác nhau do Compose quản lý. Nhưng nếu đổi thành:
+and each runs `docker compose -p ci-job-a` and `docker compose -p ci-job-b`, they normally get two distinct Compose-managed named volumes. But if changed to:
 
 ```yaml
 volumes:
@@ -891,47 +891,47 @@ volumes:
     name: shared-test-data
 ```
 
-thì hai project có thể truy cập một volume ngoài cùng tên và làm hỏng tính độc lập của test. Tương tự, bind mount một thư mục host chung cũng phá tính tách biệt.
+both projects access the same named external volume and break test isolation. Likewise, bind-mounting a shared host directory breaks isolation.
 
-**Project name riêng chỉ là bước đầu.** Cần rà soát `external`, `name`, bind host path, published ports và image tags để xác nhận CI không xung đột.
+**Distinct project names are only the first step.** Audit `external`, `name`, bind host paths, published ports, and image tags to ensure CI jobs do not collide.
 
-## 13. Chẩn đoán khi scale replica và volume gây lỗi
+## 13. Diagnosing errors caused by scaling replicas and volumes
 
-| Triệu chứng | Nguyên nhân có thể | Cách điều tra / xử lý |
+| Symptom | Possible cause | Investigation / fix |
 | --- | --- | --- |
-| Compose từ chối scale lên 2 | Có `container_name` cố định | Bỏ tên container cố định; dùng service DNS/labels |
-| Replica thứ hai lỗi `port is already allocated` | Hai replica publish cùng host port | Bỏ port trên worker/backend, thêm proxy hoặc cổng động |
-| Hai writer cùng ghi nhưng counter thấp hơn số lượt | Lost update, thiếu transaction/lock | Reproduce với barrier; dùng DB atomic update hoặc lock phù hợp |
-| Tệp JSON đôi lúc rỗng hoặc hỏng | Concurrent truncate/partial write | Một writer hoặc atomic publish + versioning |
-| Replica B không thấy file của A | Anonymous volume riêng, sai project/host hoặc mount path | Inspect `.Mounts`, đối chiếu source/target |
-| Replica ở host khác không thấy dữ liệu | Named volume `local` nằm trên hai Engine khác nhau | Thiết kế shared backend/driver hoặc dùng data API |
-| Volume external được mount nhưng nhiều writer lỗi | Backend không hỗ trợ locking/consistency cần thiết | Kiểm tra tài liệu storage; không suy từ mount success |
-| PostgreSQL replica thứ hai không lên | Cùng PGDATA hoặc volume/port xung đột | **Không scale PostgreSQL trên cùng PGDATA** |
-| SQLite báo `database is locked` | Writer contention, timeout hoặc filesystem không phù hợp | Kiểm tra transaction/WAL/busy timeout, cân nhắc server DB |
-| Redis snapshot/AOF có hành vi lạ | Nhiều Redis instance ghi chung directory | Tách data dir, dùng Redis HA/cluster đúng thiết kế |
-| RabbitMQ node ID/data directory xung đột | Scale broker nhưng dùng chung volume | Dùng identity và storage riêng cho từng broker node |
-| Dùng `:ro` nhưng reader thấy dữ liệu đổi | Writer khác có mount RW | Read-only mount không cung cấp snapshot |
-| File lock hoạt động local nhưng lỗi trên NFS | Lock/coherence semantics khác | Đọc tài liệu driver, test trên backend thực, dùng distributed coordination |
-| Tăng replica nhưng throughput không tăng | Tranh chấp lock/disk/DB, CPU throttling | Đo IOPS, lock wait, resource saturation; sharding/single-writer |
-| Đổi project name khiến DB “trống” | Tạo volume mới theo project | Kiểm tra volume cũ; không xóa dữ liệu vội |
-| `down -v` xóa mất dữ liệu | Named volume thuộc project bị xóa | Backup/restore; không dùng `-v` để debug concurrency |
-| `docker compose restart` không đổi mount | Restart không áp dụng định nghĩa container mới | Dùng `docker compose up -d SERVICE` để recreate khi cần |
-| Kết quả CI lúc pass lúc fail | Race điều kiện chạy, external/shared host path, test thiếu barrier | Isolate project/volume và thiết kế stress test có invariant |
+| Compose refuses to scale to 2 | Fixed `container_name` present | Remove fixed container name; use service DNS/labels |
+| Second replica fails with `port is already allocated` | Two replicas publish the same host port | Remove ports on workers/backends; add proxy or dynamic ports |
+| Two writers write yet counter is below write count | Lost update, missing transactions/locks | Reproduce with barrier; use DB atomic updates or suitable locks |
+| JSON file occasionally empty or malformed | Concurrent truncate/partial write | Single writer or atomic publish + versioning |
+| Replica B cannot see Replica A's file | Separate anonymous volumes, wrong project/host, or mount path | Inspect `.Mounts`, compare source/target |
+| Replica on another host cannot see data | `local` named volume lives on two different Engines | Design shared backend/driver or use a data API |
+| External volume mounts yet multi-writer fails | Backend lacks required locking/consistency | Check storage docs; never infer safety from mount success |
+| Second PostgreSQL replica fails to start | Shared PGDATA or volume/port conflict | **Never scale PostgreSQL on the same PGDATA** |
+| SQLite reports `database is locked` | Writer contention, timeouts, or incompatible filesystem | Check transactions/WAL/busy timeout; consider a DB server |
+| Redis snapshots/AOF behave strangely | Multiple Redis instances writing the same directory | Separate data dirs; use proper Redis HA/clustering |
+| RabbitMQ node ID/data directory conflict | Scaling broker sharing one volume | Give each broker node its own identity and storage |
+| `:ro` set yet reader sees changing data | Another writer has an RW mount | Read-only mount does not provide a snapshot |
+| File lock works locally yet fails on NFS | Different lock/coherence semantics | Check driver docs, test on real backend, use distributed coordination |
+| Adding replicas doesn't increase throughput | Lock/disk/DB contention, CPU throttling | Measure IOPS, lock wait, resource saturation; shard/single-writer |
+| Changing project name leaves DB "empty" | New project-scoped volume created | Inspect old volume; do not delete data hastily |
+| `down -v` destroys data | Project named volumes deleted | Restore backups; never use `-v` to debug concurrency |
+| `docker compose restart` doesn't change mounts | Restart does not apply updated container specs | Use `docker compose up -d SERVICE` to recreate when needed |
+| Flaky CI results | Race conditions, external/shared host paths, tests lacking barriers | Isolate projects/volumes and write invariant-checked stress tests |
 
-### 13.1. Trình tự chẩn đoán an toàn
+### 13.1. Safe diagnostic sequence
 
-1. **Đúng project chưa?** Kiểm tra `docker compose -p NAME ps -a` và tên project thực tế.
-2. **Bao nhiêu replica thật?** Kiểm tra `docker compose ps -a SERVICE`, trạng thái và exit code, không chỉ cấu hình mong muốn.
-3. **Mount cùng nguồn nào?** Dùng Docker inspect vào `.Mounts`, phân biệt `Type`, `Name`, `Source`, `Destination` và `RW`.
-4. **Bên nào đang ghi?** Tìm tiến trình/application owner, file path, thao tác truncate/rename/delete.
-5. **Nguồn dữ liệu có được bảo vệ không?** Có transaction, advisory lock, lease hay optimistic versioning phù hợp?
-6. **Backend volume nào?** Driver local, bind, NFS, CIFS, plugin khác; các bảo đảm locking/rename/durability là gì?
-7. **Thao tác nào tái hiện lỗi?** Dùng dữ liệu giả và barrier/stress test riêng, không phá volume thật.
-8. **Thời gian và tài nguyên?** Xem latency, IOPS, CPU/mem, network, retry và healthcheck.
-9. **Sửa theo data model:** quyết định một writer, DB server, queue, sharding hoặc storage được hỗ trợ; không chỉ tăng retries.
-10. **Dọn có kiểm soát:** không chạy `docker system prune`/`volume prune` hoặc `down -v` cho dữ liệu chưa kiểm kê.
+1. **Right project?** Check `docker compose -p NAME ps -a` and the actual project name.
+2. **How many actual replicas?** Check `docker compose ps -a SERVICE`, states, and exit codes—not just desired config.
+3. **Same mount source?** Use `docker inspect` on `.Mounts`, checking `Type`, `Name`, `Source`, `Destination`, and `RW`.
+4. **Who is writing?** Identify owning processes/apps, file paths, and truncate/rename/delete operations.
+5. **Is the data source protected?** Are proper transactions, advisory locks, leases, or optimistic versioning in place?
+6. **Which volume backend?** Local driver, bind, NFS, CIFS, or plugin—what are its locking/rename/durability guarantees?
+7. **What reproduces the bug?** Use dummy data and isolated barrier/stress tests; never corrupt real volumes.
+8. **Timing and resources?** Inspect latency, IOPS, CPU/mem, network, retries, and healthchecks.
+9. **Fix at the data model:** choose single writer, DB server, queue, sharding, or supported storage rather than just bumping retries.
+10. **Clean up safely:** never run `docker system prune`/`volume prune` or `down -v` on uninventoried data.
 
-### 13.2. Các lệnh quan sát có ích
+### 13.2. Useful inspection commands
 
 ```bash
 docker compose config --quiet
@@ -942,125 +942,125 @@ docker volume ls
 docker stats --no-stream
 ```
 
-Để xem mount một container cụ thể:
+To inspect mounts on a specific container:
 
 ```bash
 docker inspect <CONTAINER_ID> \
   --format '{{range .Mounts}}{{println .Type .Name .Source .Destination .RW}}{{end}}'
 ```
 
-Không dán output Docker inspect/config đầy đủ vào kênh không kiểm soát khi stack có secrets. Metadata và environment có thể chứa dữ liệu nhạy cảm; chỉ chia sẻ phần mount/trạng thái đã được rà soát.
+Never paste full `docker inspect`/`config` output into uncontrolled channels when a stack uses secrets. Metadata and environment variables can contain sensitive data; share only reviewed mount/status fields.
 
-## 14. Checklist thiết kế trước khi scale service ghi dữ liệu
+## 14. Design checklist before scaling a data-writing service
 
-- [ ] Tôi biết service nào là **stateless**, service nào đang sở hữu dữ liệu bền vững.
-- [ ] Tôi đã xác định `--scale` tạo nhiều container nhưng **không** tự phân chia volume theo replica.
-- [ ] Mount nào cùng source/target và mount nào là anonymous riêng theo container?
-- [ ] Nếu dùng named volume, project name và storage driver có đúng như thiết kế không?
-- [ ] Nếu dùng external volume/bind, nhiều project/host có vô tình chia sẻ một nguồn không?
-- [ ] Tất cả writer có thể ghi **cùng file, manifest, index, DB directory** hay không?
-- [ ] Nếu cùng ghi, tôi có transaction/locking/atomic operation với semantics phù hợp không?
-- [ ] Nếu dùng `flock`, mọi writer có hợp tác và filesystem thật sự hỗ trợ không?
-- [ ] Nếu cần HA multi-host, tôi có cơ chế storage/replication/fencing đúng sản phẩm không?
-- [ ] Tôi **không** scale PostgreSQL trên cùng PGDATA hoặc broker Redis/RabbitMQ trên cùng data directory.
-- [ ] Các client API/worker sử dụng giao thức DB/queue qua service DNS thay vì mount data directory.
-- [ ] Service được scale không khai `container_name` cố định hay host port cố định gây collision.
-- [ ] Reader read-only có kế hoạch cập nhật snapshot/version của dữ liệu chung.
-- [ ] Dữ liệu log/artifact của replica có đường dẫn riêng hoặc cơ chế thu thập tập trung.
-- [ ] Có kiểm thử ít nhất hai writer với invariant rõ và xác nhận **cả hai hoàn thành**.
-- [ ] Đã kiểm tra IOPS, tài nguyên CPU/RAM, latency và giới hạn concurrency/replica.
-- [ ] Named volumes quan trọng được backup; không dùng `down -v` để sửa lỗi ghi đồng thời.
-- [ ] CI có project/volume riêng, không dùng cố ý chung bind path/external volume ngoài mong muốn.
-- [ ] Dữ liệu nhạy cảm không nằm trong logs/mount mở rộng hoặc user-supplied code không tin cậy.
+- [ ] I know which services are **stateless** and which own persistent data.
+- [ ] I understand `--scale` creates multiple containers but **does not** split volumes per replica.
+- [ ] Which mounts share a source/target and which are per-container anonymous volumes?
+- [ ] If using named volumes, are the project name and storage driver configured as designed?
+- [ ] If using external volumes/bind mounts, could multiple projects/hosts accidentally share one source?
+- [ ] Can multiple writers touch **the same file, manifest, index, or DB directory**?
+- [ ] If writing concurrently, do I have transactions/locking/atomic operations with suitable semantics?
+- [ ] If using `flock`, do all writers cooperate and does the underlying filesystem truly support it?
+- [ ] If multi-host HA is needed, do I have product-appropriate storage/replication/fencing?
+- [ ] I am **not** scaling PostgreSQL on the same PGDATA or Redis/RabbitMQ brokers on the same data directory.
+- [ ] API/worker clients talk over DB/queue protocols via service DNS instead of mounting data directories.
+- [ ] Scaled services do not declare fixed `container_name` or colliding fixed host ports.
+- [ ] Read-only readers have a plan for consistent snapshot/version updates of shared data.
+- [ ] Per-replica logs/artifacts use separate paths or centralized collection.
+- [ ] At least two writers were tested against clear invariants with **both verified to complete**.
+- [ ] IOPS, CPU/RAM resources, latency, and per-replica concurrency limits were checked.
+- [ ] Important named volumes are backed up; `down -v` is never used to fix concurrent-write bugs.
+- [ ] CI uses isolated projects/volumes with no unintended shared bind paths or external volumes.
+- [ ] Sensitive data does not leak into logs, broad mounts, or untrusted user-supplied code.
 
-## 15. Bài tập tự kiểm tra và đáp án
+## 15. Self-check exercises and answers
 
-**Câu 1.** Khi chạy `docker compose up -d --scale worker=3 worker` và service khai `volumes: ["shared:/data"]`, Compose có tạo ba named volume `shared` khác nhau theo replica không?
+**Q1.** When running `docker compose up -d --scale worker=3 worker` with `volumes: ["shared:/data"]`, does Compose create three separate `shared` named volumes per replica?
 
-**Đáp án:** Không. Trên cùng Compose project và Docker Engine, ba replica thường mount **cùng named volume logical source** `shared` vào `/data`. Volume không tự được nhân bản theo replica.
+**Answer:** No. Within the same Compose project and Docker Engine, all three replicas normally mount **the same logical named volume source** `shared` at `/data`. Volumes are not automatically cloned per replica.
 
-**Câu 2.** Nếu thay bằng `volumes: ["/data"]` thì có tác dụng gì?
+**Q2.** What happens if you change it to `volumes: ["/data"]` instead?
 
-**Đáp án:** Docker tạo anonymous volume cho mount `/data` của từng container, nên các replica thường có nguồn dữ liệu riêng. Nó không phù hợp cho dữ liệu chung và không có tên ổn định để tự gắn lại sau `down/up`.
+**Answer:** Docker creates an anonymous volume for each container's `/data` mount, so replicas usually get separate data sources. It is unsuitable for shared data and lacks a stable name to reattach automatically after `down/up`.
 
-**Câu 3.** Tại sao hai writer cùng `read 0` rồi `write 1` làm kết quả mất một lần tăng?
+**Q3.** Why do two writers both doing `read 0` then `write 1` lose an increment?
 
-**Đáp án:** Vì thao tác read-modify-write không nguyên tử và không được tuần tự hóa. Hai writer tính từ cùng snapshot cũ; kết quả cuối là 1 thay vì 2.
+**Answer:** Because read-modify-write is non-atomic and unserialized. Both writers compute from the same stale snapshot; the final result is 1 instead of 2.
 
-**Câu 4.** `read_only: true` cho ba web replica có bảo đảm các web replica đều nhìn một snapshot bất biến không?
+**Q4.** Does `read_only: true` on three web replicas guarantee they all see an immutable snapshot?
 
-**Đáp án:** Không. Nó chỉ cấm ghi từ mount của các reader. Một writer khác có quyền RW vẫn có thể thay nguồn dữ liệu; cần versioning/atomic publish/snapshot theo yêu cầu.
+**Answer:** No. It only forbids writes through those readers' mounts. Another writer with RW access can still modify the source; versioning/atomic publishing/snapshots are needed as required.
 
-**Câu 5.** External volume có tự cho phép chia sẻ giữa nhiều Docker hosts và nhiều writer không?
+**Q5.** Does an external volume automatically allow sharing across multiple Docker hosts and multiple writers?
 
-**Đáp án:** Không. `external: true` chỉ đổi chính sách cấp phát/vòng đời tài nguyên. Multi-host mount và concurrency phụ thuộc storage driver/backend cùng phần mềm.
+**Answer:** No. `external: true` only changes resource provisioning/lifecycle policy. Multi-host mounts and concurrency depend on the storage driver/backend and software.
 
-**Câu 6.** Vì sao không được scale PostgreSQL lên hai server có chung `pgdata:/var/lib/postgresql/data`?
+**Q6.** Why must you not scale PostgreSQL to two servers sharing `pgdata:/var/lib/postgresql/data`?
 
-**Đáp án:** PostgreSQL server cần quản lý độc quyền data directory theo cơ chế nhất quán của database. Hai server mở cùng PGDATA không phải replication/HA và có rủi ro từ chối khởi động hoặc hỏng dữ liệu.
+**Answer:** A PostgreSQL server requires exclusive management of its data directory for database consistency. Two servers opening the same PGDATA is not replication/HA and risks startup refusal or data corruption.
 
-**Câu 7.** Nên scale nhiều API server dùng chung PostgreSQL như thế nào?
+**Q7.** How should multiple API servers share PostgreSQL?
 
-**Đáp án:** Các API replica kết nối **qua network tới một DB service** và dùng SQL transaction/atomic updates; không mount PGDATA vào API.
+**Answer:** API replicas connect **over the network to a single DB service** and use SQL transactions/atomic updates; never mount PGDATA into APIs.
 
-**Câu 8.** Lệnh `docker compose up -d --scale api=2` thất bại dù API không ghi file. Có thể do nguyên nhân nào khác?
+**Q8.** `docker compose up -d --scale api=2` fails even though the API writes no files. What else could cause it?
 
-**Đáp án:** Có thể do `container_name` cố định hoặc `ports` cùng host published port trên hai replica, ngoài ra còn tài nguyên/health/startup.
+**Answer:** Fixed `container_name` or `ports` sharing the same host published port across both replicas, as well as resource/health/startup failures.
 
-**Câu 9.** Trong lab, `counter=1` có chứng minh lost update nếu chỉ một container writer chạy không?
+**Q9.** In the lab, does `counter=1` prove a lost update if only one writer container ran?
 
-**Đáp án:** Không. Phải xác minh cả hai replica chạy và exit 0, cùng đọc 0 và cùng ghi 1. Kết quả cuối đơn độc chưa đủ.
+**Answer:** No. You must confirm both replicas ran and exited 0, both read 0, and both wrote 1. The final value alone is insufficient.
 
-**Câu 10.** Vì sao trong lab `flock` giúp kết quả cuối là 2?
+**Q10.** Why does `flock` produce a final value of 2 in the lab?
 
-**Đáp án:** Hai writer đều hợp tác lấy **exclusive lock trên cùng một file lock trong shared volume** và giữ khóa qua cả READ/MODIFY/WRITE, nên thao tác không chồng lấn trên local filesystem hỗ trợ locking.
+**Answer:** Both writers cooperatively acquire an **exclusive lock on the same lock file inside the shared volume** and hold it across READ/MODIFY/WRITE, preventing overlapping updates on a local filesystem supporting locking.
 
-**Câu 11.** `flock` có làm PostgreSQL HA khi hai server cùng mount PGDATA không?
+**Q11.** Does `flock` make PostgreSQL HA when two servers share PGDATA?
 
-**Đáp án:** Không. Một khóa ngoài do ta thêm không thay giao thức locking, WAL, recovery và replication của PostgreSQL. Không dùng nó để hợp thức hóa chia sẻ PGDATA.
+**Answer:** No. An external lock you add does not replace PostgreSQL's internal locking, WAL, recovery, and replication protocols. Never use it to justify sharing PGDATA.
 
-**Câu 12.** Với RabbitMQ, scale worker consumers có đồng nghĩa phải scale broker cùng shared directory không?
+**Q12.** With RabbitMQ, does scaling worker consumers mean scaling brokers on a shared directory?
 
-**Đáp án:** Không. Nhiều worker kết nối tới queue qua AMQP; broker clustering/storage là một vấn đề độc lập và không nên xây bằng cách cho nhiều broker cùng ghi một data directory.
+**Answer:** No. Multiple workers connect to queues via AMQP; broker clustering/storage is separate and must not be built by having multiple brokers write to one data directory.
 
-**Câu 13.** Vì sao hai CI job có `-p` khác nhau vẫn có thể ghi đè artifact?
+**Q13.** Why can two CI jobs with different `-p` names still overwrite each other's artifacts?
 
-**Đáp án:** Nếu cả hai cùng bind mount một host path hoặc cùng external volume, chúng vẫn chia sẻ nguồn dữ liệu ngoài project. Project name không cô lập tài nguyên đó.
+**Answer:** If both bind-mount the same host path or use the same external volume, they still share a data source outside the project. Project names do not isolate those resources.
 
-**Câu 14.** Việc rename tệp tạm lên `report.json` có giải quyết tất cả xung đột hai writer không?
+**Q14.** Does renaming a temporary file onto `report.json` resolve all conflicts between two writers?
 
-**Đáp án:** Không. Nó có thể giúp người đọc tránh thấy tệp đang ghi dở trên filesystem phù hợp, nhưng hai writer vẫn có thể overwrite kết quả nhau; cần ownership/versioning/transaction/locking.
+**Answer:** No. It helps readers avoid seeing a half-written file on supporting filesystems, but two writers can still overwrite each other's output; ownership/versioning/transactions/locking are still needed.
 
-**Câu 15.** Với bộ đếm PostgreSQL, nên dùng `SELECT value` rồi `UPDATE value=<giá trị cũ + 1>` không khóa hay `UPDATE ... SET value=value+1`?
+**Q15.** For a PostgreSQL counter, should you do an unlocked `SELECT value` followed by `UPDATE value=<old + 1>`, or `UPDATE ... SET value=value+1`?
 
-**Đáp án:** Thao tác UPDATE trực tiếp trong transaction của DB giúp tránh lost update kiểu đọc ngoài transaction rồi ghi từ snapshot cũ. Cần xử lý lỗi giao dịch và retry đúng mức isolation.
+**Answer:** Updating directly inside a DB transaction avoids the lost update of reading outside a transaction and writing from a stale snapshot. Still handle transaction errors and retries under the chosen isolation level.
 
-**Câu 16.** Khi tăng từ 2 lên 10 replica mà mọi thao tác ghi đều chờ một file lock, throughput ghi có chắc tăng không?
+**Q16.** When scaling from 2 to 10 replicas while every write waits on one file lock, will write throughput necessarily increase?
 
-**Đáp án:** Không. Lock có thể trở thành bottleneck, còn 10 replica tăng CPU/memory/I/O overhead. Cần đo và cân nhắc sharding hoặc database/queue theo workload.
+**Answer:** No. The lock can become a bottleneck while 10 replicas increase CPU/memory/I/O overhead. Measure and consider sharding or a database/queue suited to the workload.
 
-**Câu 17.** Named volume driver local có tự đồng bộ dữ liệu qua hai Docker hosts vì cùng tên không?
+**Q17.** Does a `local`-driver named volume automatically sync data across two Docker hosts just because the name matches?
 
-**Đáp án:** Không. Tên giống nhau trên hai Engine không có nghĩa chung backend; phải có storage topology phù hợp hoặc chuyển qua service/data API.
+**Answer:** No. Identical names on two Engines do not mean a shared backend; you need a suitable storage topology or to go through a service/data API.
 
-**Câu 18.** Vì sao `docker compose down -v` là cách xử lý sai khi nghi race condition trong dữ liệu?
+**Q18.** Why is `docker compose down -v` the wrong fix when suspecting a data race condition?
 
-**Đáp án:** Lệnh này có thể xóa named volumes, gây mất dữ liệu mà chưa sửa logic concurrency. Cần điều tra mount và bảo vệ thao tác ghi, backup trước khi thay đổi.
+**Answer:** It can delete named volumes, causing data loss without fixing concurrency logic. Inspect mounts, protect writes, and back up before making changes.
 
-## 16. Tổng kết
+## 16. Summary
 
-- **Scale nhân container, không tự nhân hay phân hoạch named volume.** Nếu một service khai cùng source `shared:/data`, các replica trong một project/Engine có thể cùng nhìn và cùng ghi một filesystem.
-- **Named volume, bind mount và external volume** đều có thể là **nguồn dữ liệu chung**; anonymous volume thường riêng theo container. Chúng khác vòng đời và cách định danh, **không tự có transaction**.
-- **Nhiều mount RW không đồng nghĩa nhiều writer an toàn.** Lỗi lost update, truncate, thay metadata và xung đột lock vẫn do ứng dụng phải giải quyết.
-- **Read-only mount** hạn chế quyền ghi của một container, nhưng không tạo snapshot nhất quán nếu writer khác đang thay đổi nguồn.
-- **File lock chỉ có giá trị khi tất cả writer hợp tác và backend hỗ trợ.** Không tự suy `flock` local có thể làm khóa phân tán/multi-host.
-- **Không cho nhiều PostgreSQL/Redis/RabbitMQ servers ghi cùng data directory.** Scale client/worker qua giao thức dịch vụ; thiết kế database/broker HA đúng sản phẩm.
-- **Ưu tiên một owner ghi, database transaction, optimistic versioning hoặc queue** khi dữ liệu là state nghiệp vụ. Phân tách output theo job/replica khi chỉ cần artifact.
-- **Đánh giá cả cổng, container_name và tổng tải tài nguyên khi scale**, ngoài rủi ro volume.
-- **Kiểm thử phải đo invariant và xác minh mọi replica hoàn thành**, không chỉ thấy container running hoặc một giá trị cuối.
-- **Không dùng `down -v` để xử lý race condition.** Named volume chứa dữ liệu cần giữ phải có backup/restore và quyền sở hữu rõ ràng.
+- **Scaling multiplies containers, not named volumes.** If a service declares `shared:/data`, replicas within a project/Engine can view and write to the same filesystem.
+- **Named volumes, bind mounts, and external volumes** can all act as **shared data sources**; anonymous volumes are usually per-container. They differ in lifecycle and naming, and **none provide transactions automatically**.
+- **Multiple RW mounts do not mean safe multi-writer access.** Lost updates, truncations, metadata races, and lock conflicts remain the application's responsibility to solve.
+- **Read-only mounts** restrict writes from a given container, but do not provide a consistent snapshot if another writer modifies the source.
+- **File locks only work when all writers cooperate and the backend supports them.** Never assume local `flock` works as a distributed/multi-host lock.
+- **Never let multiple PostgreSQL/Redis/RabbitMQ servers write to the same data directory.** Scale clients/workers over service protocols; design database/broker HA properly per product.
+- **Prefer single write ownership, database transactions, optimistic versioning, or queues** for business state. Partition output paths by job/replica for artifacts.
+- **Check ports, `container_name`, and total resource load when scaling**, alongside volume risks.
+- **Tests must verify invariants and confirm all replicas completed**, not just check that containers are running or read a single final value.
+- **Never use `down -v` to resolve race conditions.** Named volumes holding valuable data need backups/restores and clear ownership.
 
-### Tài liệu chính thức để tham khảo
+### Official references
 
 - [Docker Docs — Volumes](https://docs.docker.com/engine/storage/volumes/)
 - [Docker Docs — Compose services: volumes](https://docs.docker.com/reference/compose-file/services/#volumes)
@@ -1075,4 +1075,4 @@ Không dán output Docker inspect/config đầy đủ vào kênh không kiểm s
 - [Redis — Documentation](https://redis.io/docs/latest/)
 - [RabbitMQ — Clustering](https://www.rabbitmq.com/docs/clustering)
 
-Khi đánh giá một kế hoạch scale, đừng chỉ hỏi **“có tạo được N replica không?”**. Hãy hỏi **“mỗi replica đọc/ghi ở đâu, dữ liệu nào là nguồn sự thật, ai sở hữu quyền cập nhật và cơ chế nào bảo đảm các cập nhật đồng thời không xung đột?”**. Docker Compose cung cấp công cụ tái tạo môi trường để thử những giả định đó; tính đúng đắn khi nhiều writer cùng ghi vẫn phải đến từ mô hình dữ liệu, filesystem/storage backend và giao thức ứng dụng được thiết kế phù hợp.
+When evaluating a scaling plan, do not ask only **"can we create N replicas?"**. Ask **"where does each replica read/write, what is the source of truth, who owns update rights, and what mechanism guarantees concurrent updates do not conflict?"**. Docker Compose provides a reproducible environment to test those assumptions; correctness under concurrent writes must still come from a well-designed data model, storage backend, and application protocol.

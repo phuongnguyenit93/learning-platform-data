@@ -1,20 +1,20 @@
-# sessionTransacted, JmsTransactionManager và giao dịch xử lý tại listener
+# sessionTransacted, JmsTransactionManager, and Listener Processing Transactions
 
-> **Chương:** Spring JMS  
-> **Phạm vi:** Spring Boot 3.x / Spring Framework 6.x, `jakarta.jms` và Apache ActiveMQ Classic hoặc Artemis. Trọng tâm là **ranh giới giao dịch tại `@JmsListener`**, sự khác nhau giữa `sessionTransacted=true` và `JmsTransactionManager`, và cách tránh nhầm JMS transaction với transaction của database nghiệp vụ.
+> **Chapter:** Spring JMS  
+> **Scope:** Spring Boot 3.x / Spring Framework 6.x, `jakarta.jms`, and Apache ActiveMQ Classic or Artemis. The focus is on **transaction boundaries at `@JmsListener`**, the difference between `sessionTransacted=true` and `JmsTransactionManager`, and avoiding confusion between JMS transactions and business database transactions.
 
-## 1. Tình huống: listener lỗi giữa xử lý, broker phải làm gì?
+## 1. Scenario: The Listener Fails Mid-Processing—What Should the Broker Do?
 
-Một worker nhận `GenerateInvoice` từ queue `billing.requests`:
+A worker receives `GenerateInvoice` from the `billing.requests` queue:
 
 ```text
-1. Broker giao E42 cho @JmsListener.
-2. Listener validate E42, chạy nghiệp vụ.
-3. Xử lý thành công -> xác nhận message.
-   Xử lý thất bại -> không xác nhận, broker có thể redeliver.
+1. Broker delivers E42 to @JmsListener.
+2. Listener validates E42 and executes business logic.
+3. Processing succeeds -> acknowledge the message.
+   Processing fails    -> do not acknowledge; broker may redeliver.
 ```
 
-Với Spring JMS, **ACK không nhất thiết xuất hiện trong code listener**. Container có thể dùng **JMS transacted Session** và tự gọi commit/rollback quanh callback. Đây chính là lý do cần biết ai sở hữu transaction và nó bao trùm những thao tác nào.
+In Spring JMS, **ACK does not necessarily appear in listener code**. The container can use a **JMS transacted Session** and call commit/rollback itself around the callback. That is why you need to know who owns the transaction and which operations it covers.
 
 ```mermaid
 sequenceDiagram
@@ -22,67 +22,67 @@ sequenceDiagram
     participant L as Spring listener container
     participant H as @JmsListener
     B->>L: Deliver E42
-    Note over L: Bắt đầu/duy trì JMS transaction
+    Note over L: Start/join JMS transaction
     L->>H: Invoke listener(E42)
-    alt Xử lý thành công
-        H-->>L: Return bình thường
-        L->>B: JMS commit (ACK trong transaction)
-    else Ném exception
+    alt Processing succeeds
+        H-->>L: Return normally
+        L->>B: JMS commit (ACK inside transaction)
+    else Throws exception
         H--xL: RuntimeException
         L->>B: JMS rollback
-        Note over B: Redelivery theo broker/client policy
+        Note over B: Redelivery per broker/client policy
     end
 ```
 
-Một nguyên tắc quan trọng:
+A core rule:
 
-> `sessionTransacted=true` hoặc `JmsTransactionManager` điều khiển **giao dịch JMS**. Chúng **không tự tạo giao dịch nguyên tử** với PostgreSQL, MySQL, REST API hoặc broker thứ hai.
+> `sessionTransacted=true` or `JmsTransactionManager` controls **the JMS transaction**. They **do not automatically create an atomic transaction** with PostgreSQL, MySQL, REST APIs, or a second broker.
 
-Bài này trình bày **hai cách cấu hình JMS transaction thay thế nhau**, không yêu cầu bật cả hai cách cho cùng listener:
+This lesson presents **two alternative JMS transaction setups**—do not enable both simultaneously for the same listener:
 
-- **Cách A — giao dịch cục bộ của listener container:** đặt `sessionTransacted=true` trên `DefaultJmsListenerContainerFactory`.
-- **Cách B — giao dịch JMS do Spring quản lý:** cung cấp `JmsTransactionManager`, gắn nó vào listener container và có thể sử dụng `@Transactional` cho thao tác JMS ngoài listener.
+- **Approach A — listener container local transaction:** set `sessionTransacted=true` on `DefaultJmsListenerContainerFactory`.
+- **Approach B — Spring-managed JMS transaction:** provide `JmsTransactionManager`, attach it to the listener container, and optionally use `@Transactional` for JMS operations outside listeners.
 
-## 2. Ba ranh giới cần tách bạch
+## 2. Three Boundaries to Separate Cleanly
 
-| Ranh giới | Ai khởi tạo/quản lý? | Commit/rollback tác động đến | Không bao gồm |
+| Boundary | Who Starts / Manages It? | Commit / Rollback Affects | Does Not Include |
 |---|---|---|---|
-| **Session transacted cục bộ** | JMS provider + Spring listener container với `sessionTransacted=true` | Message receive/ACK thuộc session; send cùng session nếu thực sự sử dụng nó | Transaction JDBC không cùng session và thao tác HTTP |
-| **Spring `JmsTransactionManager`** | `PlatformTransactionManager` bọc `ConnectionFactory` JMS | Một JMS `Session` được bind theo thread trong phạm vi transaction, thao tác JMS tham gia nếu dùng đúng factory | Database riêng, broker thứ hai; không phải XA |
-| **Spring DB transaction manager** | `DataSourceTransactionManager`, `JdbcTransactionManager` hoặc JPA manager | Thay đổi dữ liệu trên tài nguyên DB tham gia transaction | JMS ACK/send nếu không có transaction coordinator phù hợp |
+| **Local transacted Session** | JMS provider + Spring listener container with `sessionTransacted=true` | Receive/ACK on that session; sends on the same session only if actually using it | Separate JDBC transactions and HTTP calls |
+| **Spring `JmsTransactionManager`** | `PlatformTransactionManager` wrapping a JMS `ConnectionFactory` | One thread-bound JMS `Session` for the transaction scope; participating JMS calls using the matching factory | Separate databases, a second broker; not XA |
+| **Spring DB transaction manager** | `DataSourceTransactionManager`, `JdbcTransactionManager`, or JPA manager | Data changes on the DB resource participating in the transaction | JMS ACK/send unless coordinated by an appropriate transaction coordinator |
 
-Cụ thể, hai dòng dưới đây **không tương đương**:
+Specifically, these two lines are **not equivalent**:
 
 ```java
-factory.setSessionTransacted(true);       // Giao dịch JMS cục bộ của container.
-factory.setTransactionManager(jmsTxManager); // Giao dịch JMS qua Spring manager.
+factory.setSessionTransacted(true);          // Container's local JMS transaction.
+factory.setTransactionManager(jmsTxManager); // JMS transaction via Spring manager.
 ```
 
-Không dùng đồng thời cả hai để “an toàn gấp đôi”. Khi đã chọn cách dùng manager, để container lấy ranh giới từ transaction manager và kiểm tra semantics theo cấu hình hiện hành.
+Do not set both at once hoping to be "twice as safe." Once you choose the manager approach, let the container obtain its boundary from the transaction manager and verify semantics under the active configuration.
 
-### 2.1. `@Transactional` có tự biến listener thành JMS transaction không?
+### 2.1. Does `@Transactional` Automatically Turn a Listener Into a JMS Transaction?
 
-**Không thể kết luận chỉ từ annotation.** Spring `@Transactional` dựa trên **transaction manager được chọn**:
+**You cannot tell from the annotation alone.** Spring `@Transactional` depends on **which transaction manager is selected**:
 
-- Nếu ứng dụng có DB transaction manager là mặc định, `@Transactional` có thể chỉ mở **DB transaction**.
-- Nếu chỉ có `JmsTransactionManager`, `@Transactional` có thể quản lý **JMS transaction** khi lời gọi được proxy Spring chặn.
-- Nếu nhiều manager tồn tại, cần chỉ định `transactionManager` rõ ràng để tránh chọn sai hoặc không xác định.
+- If the app has a DB transaction manager as default, `@Transactional` may open only a **DB transaction**.
+- If only `JmsTransactionManager` exists, `@Transactional` can manage a **JMS transaction** when the call passes through a Spring proxy.
+- When multiple managers exist, specify `transactionManager` explicitly to avoid selecting the wrong or ambiguous one.
 
-Đừng thêm `@Transactional` không có qualifier vào listener rồi coi đó là xác nhận đã có JMS rollback. Với listener, **cấu hình của container factory** mới là nơi quan trọng nhất để biết ai commit/rollback delivery.
+Never put an unqualified `@Transactional` on a listener and assume that guarantees JMS rollback. On a listener, **the container factory configuration** is what primarily determines who commits/rolls back the delivery.
 
-### 2.2. Giao dịch cục bộ vẫn có thể redeliver
+### 2.2. Local Transactions Can Still Redeliver
 
-Nếu listener ném exception và container rollback JMS session, broker có thể phân phối lại cùng message. Lúc nhận lại, `JMSRedelivered` và `JMSXDeliveryCount` giúp quan sát nhưng giá trị chính xác phụ thuộc provider/version/policy.
+If the listener throws an exception and the container rolls back the JMS session, the broker may redeliver the same message. On redelivery, `JMSRedelivered` and `JMSXDeliveryCount` help observe what happened, though exact values depend on provider/version/policy.
 
-Không suy luận rằng “transacted” đồng nghĩa **exactly-once business processing**: nếu DB đã commit nhưng JMS chưa commit, xử lý trùng vẫn có thể xảy ra.
+Never infer that "transacted" equals **exactly-once business processing**: if the DB commits before JMS commits, duplicate processing can still happen.
 
-## 3. Chuẩn bị: Spring Boot 3.x, Artemis native broker
+## 3. Preparation: Spring Boot 3.x, Native Artemis Broker
 
-Ví dụ chính dùng Artemis. Với ActiveMQ Classic, thay starter và cấu hình endpoint cho Classic như cuối mục này; phần quản lý JMS transaction ở Spring giữ cùng ý tưởng.
+The primary examples use Artemis. For ActiveMQ Classic, swap the starter and Classic endpoint configuration as noted at the end of this section; Spring's JMS transaction management ideas remain the same.
 
-### 3.1. Maven dependency
+### 3.1. Maven Dependency
 
-Ứng dụng đã sử dụng Spring Boot parent/BOM:
+The application uses the Spring Boot parent/BOM:
 
 ```xml
 <dependencies>
@@ -93,9 +93,9 @@ Ví dụ chính dùng Artemis. Với ActiveMQ Classic, thay starter và cấu h�
 </dependencies>
 ```
 
-Spring Boot 3.x sử dụng `jakarta.jms.*`; không trộn artifact JMS client `javax.jms.*` cũ. Không khai báo version riêng cho starter nếu đang dùng dependency management của Spring Boot.
+Spring Boot 3.x uses `jakarta.jms.*`; never mix in legacy `javax.jms.*` JMS client artifacts. Do not specify a separate version for the starter when using Spring Boot dependency management.
 
-### 3.2. Cấu hình kết nối
+### 3.2. Connection Configuration
 
 ```yaml
 spring:
@@ -110,15 +110,15 @@ app:
     billing-queue: billing.requests
 ```
 
-Điều kiện chạy: broker thật đang nghe endpoint đúng giao thức, đã có queue `billing.requests` hoặc policy cho phép tạo, và user có quyền send/consume. `localhost` từ trong container Docker không mặc định trỏ tới broker ở container khác.
+Prerequisites: a real broker listening on the right protocol endpoint, `billing.requests` provisioned or allowed by auto-create policy, and user permissions to send/consume. Inside a Docker container, `localhost` does not automatically point to a broker in another container.
 
-Với ActiveMQ Classic qua OpenWire, dùng `spring-boot-starter-activemq` và `spring.activemq.broker-url` thay cho starter/properties Artemis. **Không** lấy URI native Artemis và giả định nó áp dụng cho Classic.
+For ActiveMQ Classic over OpenWire, use `spring-boot-starter-activemq` and `spring.activemq.broker-url` instead of the Artemis starter/properties. **Do not** take an Artemis native URI and assume it works for Classic.
 
-## 4. Cách A: `sessionTransacted=true` trên listener factory
+## 4. Approach A: `sessionTransacted=true` on the Listener Factory
 
-Chỉ cần một listener nhận message, xử lý tuần tự trong phạm vi JMS transaction rồi trả kết quả? **Local transacted Session** thường là lựa chọn rõ ràng và ít bean nhất.
+Need a listener to receive a message, process it sequentially inside a JMS transaction, and finish? A **local transacted Session** is usually the cleanest option with the fewest beans.
 
-### 4.1. Cấu hình listener container
+### 4.1. Configuring the Listener Container
 
 ```java
 import jakarta.jms.ConnectionFactory;
@@ -141,10 +141,10 @@ public class BillingLocalJmsConfig {
         DefaultJmsListenerContainerFactory factory =
                 new DefaultJmsListenerContainerFactory();
 
-        // Mang cấu hình mặc định của Boot vào factory này trước.
+        // Apply Spring Boot's default settings to this factory first.
         configurer.configure(factory, connectionFactory);
 
-        // Ranh giới receive/ACK do JMS Session transaction quyết định.
+        // Receive/ACK boundary governed by JMS Session transaction.
         factory.setSessionTransacted(true);
         factory.setPubSubDomain(false);  // Queue
         factory.setConcurrency("1-3");
@@ -153,17 +153,17 @@ public class BillingLocalJmsConfig {
 }
 ```
 
-**Ý nghĩa từng cấu hình:**
+**Meaning of each setting:**
 
-- `@EnableJms` bật hạ tầng xử lý `@JmsListener` (trong ứng dụng Boot có thể đã được kích hoạt theo cấu hình; khai báo tường minh giúp ví dụ dễ hiểu).
-- `configurer.configure(...)` giữ các mặc định Spring Boot; không tự động biến thành DB transaction.
-- `setSessionTransacted(true)` yêu cầu JMS Session của container dùng local transaction.
-- `setPubSubDomain(false)` chọn queue, không phải topic.
-- `setConcurrency("1-3")` cho phép nhiều listener sessions/consumers khi tải tăng; **mỗi session có ranh giới transaction riêng**, không có transaction chung cho 3 consumer.
+- `@EnableJms` enables `@JmsListener` infrastructure (in Boot apps it may already be enabled via auto-config; explicit declaration keeps the example clear).
+- `configurer.configure(...)` preserves Spring Boot defaults; it does not turn them into DB transactions.
+- `setSessionTransacted(true)` instructs the container's JMS Session to use local transactions.
+- `setPubSubDomain(false)` selects a queue rather than a topic.
+- `setConcurrency("1-3")` allows multiple listener sessions/consumers under load; **each session has its own transaction boundary**, not one shared transaction across 3 consumers.
 
-Nếu chỉ cần listener đơn giản, có thể dùng listener factory do Boot tự cấu hình theo phiên bản đang triển khai; việc tự tạo bean ở đây chủ yếu để **làm rõ và kiểm soát điều kiện transacted**.
+For simple listeners, you can rely on Boot's auto-configured listener factory for your release; declaring a dedicated bean here serves primarily to **clarify and enforce transacted semantics**.
 
-### 4.2. Listener ném exception để rollback
+### 4.2. Listener Throws an Exception to Trigger Rollback
 
 ```java
 import org.springframework.jms.annotation.JmsListener;
@@ -183,26 +183,26 @@ public class BillingCommandListener {
         containerFactory = "billingLocalListenerFactory"
     )
     public void onInvoiceRequest(String payload) {
-        // Hàm phải ném exception khi xử lý không thể thành công.
+        // Method must throw an exception if processing cannot succeed.
         billingService.process(payload);
     }
 }
 ```
 
-Trong mô hình này, Spring listener container quyết định:
+In this model, the Spring listener container decides:
 
-| Kết quả callback | Hành vi JMS thường thấy |
+| Callback Outcome | Typical JMS Behavior |
 |---|---|
-| Trả về bình thường | Container commit JMS transaction, message được xác nhận |
-| Ném exception | Container rollback JMS transaction; message có thể redeliver theo policy |
-| Listener tự catch lỗi rồi return như thành công | Container có thể **commit**, dù nghiệp vụ thật chưa xử lý xong |
-| Tiến trình crash trước JMS commit | Delivery có thể được broker giao lại khi phục hồi |
+| Returns normally | Container commits the JMS transaction; message is acknowledged |
+| Throws exception | Container rolls back the JMS transaction; message may redeliver per policy |
+| Listener catches error and returns as success | Container may **commit**, even though business work never finished |
+| Process crashes before JMS commit | Delivery may be redelivered by the broker during recovery |
 
-**Không cần** gọi `message.acknowledge()` trong listener transacted. Trong session có transaction, kết quả receive được điều khiển bằng **commit/rollback**, không phải `CLIENT_ACKNOWLEDGE`.
+**Never** call `message.acknowledge()` inside a transacted listener. In a transacted session, receive outcome is controlled by **commit/rollback**, not `CLIENT_ACKNOWLEDGE`.
 
-### 4.3. Vấn đề nghiêm trọng: nuốt lỗi
+### 4.3. Critical Bug: Swallowing Errors
 
-**Sai:**
+**Wrong:**
 
 ```java
 @JmsListener(
@@ -214,13 +214,13 @@ public void handle(String payload) {
         billingService.process(payload);
     } catch (Exception e) {
         log.error("Invoice failed: {}", payload, e);
-        // Sai: callback vẫn trả về bình thường.
-        // Container có thể COMMIT JMS message.
+        // Wrong: callback still returns normally.
+        // Container may COMMIT the JMS message.
     }
 }
 ```
 
-**Đúng về mặt rollback khi lỗi tạm thời:**
+**Correct for rollback on transient errors:**
 
 ```java
 @JmsListener(
@@ -232,24 +232,24 @@ public void handle(String payload) {
         billingService.process(payload);
     } catch (TransientDependencyException e) {
         log.warn("Temporary error; request redelivery", e);
-        throw e; // RuntimeException của ứng dụng.
+        throw e; // Application RuntimeException.
     }
 }
 ```
 
-`TransientDependencyException` và `billingService` là thành phần nghiệp vụ minh họa. Trong production, **lỗi vĩnh viễn** cần một chính sách quarantine/DLQ, không throw vô hạn cùng một message. Chỉ log error rồi return khi business operation thực sự đã thành công hoặc message đã được giải quyết theo một hợp đồng có kiểm chứng.
+`TransientDependencyException` and `billingService` are illustrative business types. In production, **permanent errors** require a quarantine/DLQ policy rather than throwing forever on the same message. Only log and return when the business operation truly succeeded or the message has been resolved under a verified contract.
 
-### 4.4. Khi nào cách A là đủ?
+### 4.4. When Is Approach A Enough?
 
-Nếu listener chỉ cần một **đường nhận JMS** và logic business có cơ chế idempotency riêng, `sessionTransacted=true` là một lựa chọn gọn. Nó **không tự kết hợp** mọi lệnh `JmsTemplate.convertAndSend(...)` từ một client helper khác vào cùng local session của container: helper có thể lấy session riêng. Muốn bảo đảm nhận và gửi **trên cùng một JMS local transaction**, hãy xem cách B.
+If the listener only needs a **JMS receive path** and business logic has its own idempotency mechanism, `sessionTransacted=true` is a clean choice. It **does not automatically enlist** `JmsTemplate.convertAndSend(...)` calls from another helper into the container's local session: that helper may acquire a separate session. To ensure receive and send happen **in the same local JMS transaction**, use Approach B.
 
-## 5. Cách B: `JmsTransactionManager` — transaction JMS do Spring quản lý
+## 5. Approach B: `JmsTransactionManager` — Spring-Managed JMS Transactions
 
-`org.springframework.jms.connection.JmsTransactionManager` là implementation của Spring `PlatformTransactionManager` cho **một JMS ConnectionFactory**. Nó có thể bind JMS `Connection`/`Session` theo thread để những thao tác Spring JMS trên **cùng factory** tham gia một JMS transaction.
+`org.springframework.jms.connection.JmsTransactionManager` is Spring's `PlatformTransactionManager` implementation for **a single JMS ConnectionFactory**. It binds a JMS `Connection`/`Session` to the thread so Spring JMS operations on **the same factory** participate in one JMS transaction.
 
-### 5.1. Cấu hình manager và listener container
+### 5.1. Configuring the Manager and Listener Container
 
-Đây là **lựa chọn thay thế** cho factory local ở mục 4; không cần khai báo cả hai listener factory cho cùng queue trong production.
+This is an **alternative** to the local factory in Section 4; do not declare both listener factories for the same queue in production.
 
 ```java
 import jakarta.jms.ConnectionFactory;
@@ -284,7 +284,7 @@ public class BillingSpringJmsTxConfig {
                 new DefaultJmsListenerContainerFactory();
         configurer.configure(factory, connectionFactory);
 
-        // Spring manager phụ trách mở/commit/rollback JMS transaction.
+        // Spring manager handles opening/committing/rolling back the JMS transaction.
         factory.setTransactionManager(transactionManager);
         factory.setPubSubDomain(false);
         factory.setConcurrency("1-3");
@@ -293,22 +293,22 @@ public class BillingSpringJmsTxConfig {
 }
 ```
 
-Ở đây, container khởi tạo transaction trước khi gọi listener và quyết định commit/rollback dựa trên kết quả callback. **Không cần thêm `@Transactional` lên method `@JmsListener` chỉ để có rollback**; transaction boundary đã được container tạo.
+Here, the container starts the transaction before invoking the listener and commits/rolls back based on the callback result. **There is no need to add `@Transactional` on the `@JmsListener` method just to get rollback**; the transaction boundary is already created by the container.
 
-### 5.2. Khi nào nên dùng manager?
+### 5.2. When Should You Use the Manager?
 
-- Cần một transaction JMS dùng chung giữa **receive** tại listener và **send** qua `JmsTemplate`, cùng ConnectionFactory.
-- Cần viết service gửi nhiều message và commit/rollback **cả nhóm JMS send** bằng Spring `@Transactional`.
-- Muốn áp dụng thống nhất transaction instrumentation, propagation, transaction manager selection trong ứng dụng Spring.
-- Cần tham gia transaction JMS từ các Spring APIs biết dùng thread-bound resource của `JmsTransactionManager`.
+- Need one shared JMS transaction across **receive** in a listener and **send** via `JmsTemplate` on the same ConnectionFactory.
+- Need a service that sends multiple messages and commits/rolls back **the whole group of JMS sends** via Spring `@Transactional`.
+- Want uniform transaction instrumentation, propagation, and transaction manager selection across a Spring application.
+- Need Spring APIs that recognize `JmsTransactionManager`'s thread-bound resources to join the JMS transaction.
 
-**Hạn chế:**
+**Limitations:**
 
-- `JmsTransactionManager` chỉ quản lý transaction cục bộ của **một JMS provider/ConnectionFactory**, **không phải JTA/XA**.
-- Đừng kỳ vọng message gửi qua factory khác (broker khác, wrapper khác không cùng resource key) tự tham gia transaction.
-- Đừng tin rằng một số lệnh JDBC tự động được commit/rollback theo JMS transaction vì cùng chạy trên một thread.
+- `JmsTransactionManager` manages local transactions for **one JMS provider/ConnectionFactory**, **not JTA/XA**.
+- Never expect messages sent via a different factory (another broker, or a different wrapper without the same resource key) to join the transaction.
+- Never assume JDBC statements automatically commit/roll back with the JMS transaction just because they execute on the same thread.
 
-### 5.3. Gửi hai message nguyên tử bằng `@Transactional` JMS
+### 5.3. Atomically Sending Two Messages with JMS `@Transactional`
 
 ```java
 import org.springframework.jms.core.JmsTemplate;
@@ -329,24 +329,24 @@ public class AuditBatchPublisher {
         jmsTemplate.convertAndSend("billing.audit", createdJson);
         jmsTemplate.convertAndSend("billing.audit", indexedJson);
 
-        // Nếu ném RuntimeException, cả hai JMS send trong
-        // transaction này sẽ bị rollback, nếu cùng factory.
+        // If a RuntimeException is thrown, both JMS sends in this
+        // transaction are rolled back, provided they share the same factory.
     }
 }
 ```
 
-Điều kiện để ví dụ có semantics mong muốn:
+Conditions required for the expected semantics:
 
-1. `@Transactional` được thực thi qua **Spring proxy/interceptor**. Tự gọi `this.publishBoth(...)` từ cùng object thường **không qua proxy**, nên không mở transaction mới như kỳ vọng.
-2. `JmsTemplate` sử dụng **chính ConnectionFactory phù hợp** với `billingJmsTransactionManager`. Với nhiều factory, inject/qualify chính xác.
-3. Cả hai `convertAndSend` thành công và callback kết thúc bình thường thì Spring mới commit JMS transaction. Nếu lỗi xảy ra giữa hai send, rollback áp dụng cho phần JMS trong transaction.
-4. Không nhầm kết quả commit JMS với việc consumer đã hoàn thành xử lý trên queue `billing.audit`.
+1. `@Transactional` must run through a **Spring proxy/interceptor**. Calling `this.publishBoth(...)` within the same object **bypasses the proxy**, failing to start a new transaction.
+2. `JmsTemplate` uses **the exact matching ConnectionFactory** of `billingJmsTransactionManager`. With multiple factories, inject/qualify carefully.
+3. Only when both `convertAndSend` calls succeed and the method returns normally does Spring commit the JMS transaction. If an error occurs between the two sends, rollback applies to the JMS work in the transaction.
+4. Do not confuse JMS commit completion with consumers finishing processing on `billing.audit`.
 
-Đây là ví dụ transaction của **producer JMS** được dùng để giải thích lợi ích của manager. Khi áp dụng vào listener nhận, container với `factory.setTransactionManager(...)` mới là ranh giới outer transaction.
+This illustrates a **JMS producer** transaction to show why the manager is useful. On the listener receive path, the container configured with `factory.setTransactionManager(...)` provides the outer transaction boundary.
 
-### 5.4. Receive rồi gửi sang queue khác cùng broker
+### 5.4. Receiving and Forwarding to Another Queue on the Same Broker
 
-Với listener factory dùng `billingJmsTransactionManager` và một `JmsTemplate` dùng cùng ConnectionFactory:
+With a listener factory using `billingJmsTransactionManager` and a `JmsTemplate` using the same ConnectionFactory:
 
 ```java
 import org.springframework.jms.annotation.JmsListener;
@@ -366,24 +366,24 @@ public class BillingRouter {
         containerFactory = "billingManagedListenerFactory"
     )
     public void onRequest(String json) {
-        // Không chạy CompletableFuture/new Thread ở đây.
+        // Do not spawn CompletableFuture / new Thread here.
         jmsTemplate.convertAndSend("billing.processed", json);
 
-        // Khi method return bình thường, container commit JMS
-        // transaction: receive và send có thể cùng transaction.
+        // On normal method return, the container commits the JMS
+        // transaction: receive and send can share the same transaction.
     }
 }
 ```
 
-**Phải kiểm chứng bằng integration test:** khi `JmsTemplate` dùng đúng transaction-bound resource và broker cùng JMS transaction hỗ trợ, việc consume `billing.requests` và gửi `billing.processed` là cùng một **local JMS transaction**. Nếu listener ném exception, cả consume và output send bị rollback trong transaction đó.
+**Verify with an integration test:** when `JmsTemplate` uses the transaction-bound resource and the broker supports the JMS transaction, consuming from `billing.requests` and sending to `billing.processed` participate in the same **local JMS transaction**. If the listener throws an exception, both the consume and the outbound send roll back in that transaction.
 
-Không tự mở async thread để gọi `JmsTemplate` rồi mặc định thread mới sẽ thừa hưởng JMS session đang bind — Spring thread-bound transaction **không tự chuyển sang thread khác**.
+Never launch an async thread to call `JmsTemplate` assuming the new thread inherits the bound JMS session—Spring thread-bound transactions **do not automatically propagate to other threads**.
 
-Nếu nguồn và đích nằm ở **hai broker khác nhau**, `JmsTransactionManager` của một factory không thể làm cho hai broker commit nguyên tử.
+If source and target live on **two different brokers**, a single-factory `JmsTransactionManager` cannot commit both brokers atomically.
 
-## 6. Dùng `@Transactional` cho database trong listener: cần hiểu hai commit
+## 6. Using `@Transactional` for the Database Inside a Listener: Understand the Two Commits
 
-Dịch vụ `BillingService` cập nhật database nghiệp vụ. Listener gọi service này rồi container commit JMS.
+`BillingService` updates the business database. The listener invokes this service, then the container commits JMS.
 
 ```mermaid
 sequenceDiagram
@@ -393,14 +393,14 @@ sequenceDiagram
     B->>L: Deliver E42
     L->>D: BEGIN DB transaction
     L->>D: INSERT inbox + UPDATE invoice
-    D-->>L: DB COMMIT thành công
+    D-->>L: DB COMMIT succeeds
     L->>B: JMS COMMIT / ACK
-    Note over L,B: Nếu crash ở giữa, E42 có thể redeliver
+    Note over L,B: If crash occurs in between, E42 may redeliver
 ```
 
-### 6.1. Cấu hình DB transaction tường minh
+### 6.1. Explicit DB Transaction Configuration
 
-Nếu project dùng JDBC, một manager riêng có thể được khai báo:
+If the project uses JDBC, a separate manager can be declared:
 
 ```java
 import javax.sql.DataSource;
@@ -421,9 +421,9 @@ public class BusinessDbTxConfig {
 }
 ```
 
-Đây là **manager DB riêng**, không phải `JmsTransactionManager`. Trong ứng dụng có Spring Boot auto-configured database transaction manager, có thể dùng bean đã có; ví dụ khai báo ở đây nhằm cho thấy tên và ranh giới khi đồng thời có **hai loại manager**.
+This is a **separate DB manager**, not `JmsTransactionManager`. In apps with Spring Boot's auto-configured database transaction manager, you can use the existing bean; declaring it explicitly here highlights the names and boundaries when **two types of managers** coexist.
 
-### 6.2. Service nghiệp vụ commit trước khi listener trở về
+### 6.2. Business Service Commits Before the Listener Returns
 
 ```java
 import org.springframework.stereotype.Service;
@@ -442,16 +442,16 @@ public class BillingService {
     public void process(String json) {
         InvoiceCommand command = InvoiceCommand.parseAndValidate(json);
 
-        // Phải có idempotency/inbox cùng transaction DB.
+        // Must enforce idempotency/inbox inside the same DB transaction.
         invoiceRepository.applyOnce(
             command.eventId(), command.invoiceId(), command.amountMinor());
     }
 }
 ```
 
-`InvoiceRepository`, `InvoiceCommand` và `applyOnce` là **API nghiệp vụ minh họa**, không phải các class có sẵn trong Spring JMS. `applyOnce` phải dùng transaction DB và unique key/inbox phù hợp, không chỉ `SELECT rồi UPDATE`.
+`InvoiceRepository`, `InvoiceCommand`, and `applyOnce` are **illustrative business APIs**, not built-in Spring JMS classes. `applyOnce` must run inside the DB transaction with an appropriate unique key/inbox, not a naive `SELECT then UPDATE`.
 
-Listener dùng **một** trong hai factory đã chọn:
+The listener uses **one** of the two chosen factories:
 
 ```java
 @JmsListener(
@@ -463,61 +463,61 @@ public void onRequest(String json) {
 }
 ```
 
-**Trình tự logic:**
+**Logical sequence:**
 
-1. Listener container bắt đầu JMS transaction.
-2. Spring gọi service qua proxy, bắt đầu DB transaction.
-3. Service cập nhật dữ liệu và **DB commit** lúc method service trả về thành công.
-4. Listener return bình thường.
-5. Container **JMS commit/ACK**.
+1. Listener container begins the JMS transaction.
+2. Spring calls the service via proxy, starting the DB transaction.
+3. Service updates data and **commits DB** when the service method returns successfully.
+4. Listener returns normally.
+5. Container performs **JMS commit/ACK**.
 
-Nếu DB transaction lỗi và exception lan ra listener, container sẽ rollback JMS. Nhưng nếu **DB đã commit** mà tiến trình chết trước JMS commit, broker có thể giao lại event. Do đó cần **idempotent DB effect**.
+If the DB transaction fails and the exception escapes the listener, the container rolls back JMS. However, if **DB commits** and the process crashes before JMS commits, the broker can redeliver the event. Hence an **idempotent DB effect** is required.
 
-### 6.3. Tại sao `@Transactional` không tự tạo distributed transaction?
+### 6.3. Why Doesn't `@Transactional` Automatically Create a Distributed Transaction?
 
-Hai operation:
+The two operations:
 
 ```text
 businessDbTransactionManager.commit() -> PostgreSQL
 billingJmsTransactionManager.commit()  -> Artemis/Classic
 ```
 
-là hai local transaction độc lập. Dù hai manager đều là Spring `PlatformTransactionManager` và cùng method chứa `@Transactional`, chúng không tự tạo một **XA two-phase commit**.
+are two independent local transactions. Even though both managers implement Spring's `PlatformTransactionManager` and `@Transactional` appears in the flow, they do not form an **XA two-phase commit**.
 
-Để muốn atomicity xuyên resource, cần kiến trúc JTA/XA tương thích và đánh giá chi phí/phức tạp; trong nhiều service bất đồng bộ, **inbox/outbox + idempotency** phù hợp hơn. Không viết “`@Transactional` bảo đảm exactly-once” trên một listener có DB và JMS.
+Cross-resource atomicity requires a compatible JTA/XA architecture along with its operational cost and recovery complexity; in many asynchronous services, **inbox/outbox + idempotency** is a better fit. Never write "`@Transactional` guarantees exactly-once" on a listener combining DB and JMS.
 
-### 6.4. Nếu cần ghi DB và gửi message mới?
+### 6.4. What If You Must Write to DB and Send a New Message?
 
-Một listener vừa ghi database vừa publish `billing.updated` cần đánh giá:
+A listener that both updates a database and publishes `billing.updated` must account for:
 
-- **DB commit rồi JMS send fail:** dữ liệu DB đã đổi nhưng message sự kiện chưa phát.
-- **JMS send thành công rồi DB rollback:** người nhận có thể thấy event không phản ánh dữ liệu đã commit.
-- **JMS send commit nhưng ACK message input chưa commit:** input bị redeliver và event output có thể gửi lần nữa.
+- **DB commits then JMS send fails:** DB state changed, yet the event message was never emitted.
+- **JMS send succeeds then DB rolls back:** receivers observe an event contradicting committed state.
+- **JMS send commits but input ACK fails to commit:** input redelivers and the output event may be sent again.
 
-Với yêu cầu nhất quán giữa **DB state và outbound event**, dùng **transactional outbox** trong cùng DB transaction, sau đó publisher riêng gửi và có idempotency. `JmsTransactionManager` không tự giải bài toán DB + JMS.
+When consistency between **DB state and outbound events** is required, write to a **transactional outbox** in the same DB transaction, then let a separate publisher send idempotently. `JmsTransactionManager` alone does not solve DB + JMS atomicity.
 
-## 7. Các nhầm lẫn cấu hình làm mất giao dịch
+## 7. Configuration Mistakes That Break Transactions
 
-| Biểu hiện | Cơ chế gây lỗi | Cách kiểm tra / sửa |
+| Symptom | Root Cause | Check / Fix |
 |---|---|---|
-| Listener có `@Transactional` nhưng message vẫn ACK dù DB lỗi | Annotation chọn **DB transaction manager**; container không có JMS transaction, hoặc exception bị catch | Bật JMS transaction tại listener factory; để exception propagate |
-| Config `sessionTransacted=true` nhưng callback catch lỗi rồi return | Container thấy callback thành công | Không nuốt lỗi; đưa lỗi vĩnh viễn vào quy trình quarantine có chủ đích |
-| Cấu hình `JmsTransactionManager` nhưng listener không dùng | Listener container factory không set manager hoặc chọn sai `containerFactory` | Kiểm tra `@JmsListener(containerFactory=...)` và bean wiring |
-| `@Transactional` không hoạt động khi tự gọi method | Spring proxy không chặn self-invocation | Gọi qua bean Spring khác hoặc cấu trúc lại service |
-| Transaction JMS bao trùm receive nhưng không bao trùm send | `JmsTemplate` dùng factory/session khác hoặc async thread | Dùng cùng factory, cùng thread-bound transaction; thử rollback output |
-| Nhiều transaction managers, annotation chọn sai | Không có qualifier hoặc bean `@Primary` gây hiểu nhầm | Dùng tên manager rõ ràng trong `@Transactional` |
-| Trộn `javax.jms` với `jakarta.jms` | Client không tương thích API của Boot 3.x | Chọn starter/driver đúng Jakarta API |
-| Có nhiều listener consumers, message xuất hiện “lệch thứ tự” | Mỗi container session/worker có transaction riêng | Không đồng nhất transaction với FIFO toàn cục |
-| Message đã được consumer xử lý nhưng vẫn bị redeliver | DB commit rồi JMS commit chưa hoàn tất | Thiết kế idempotent handler theo event ID |
-| Message liên tục được rollback | Lỗi vĩnh viễn không có quarantine hoặc policy retry | Cấu hình retry/DLQ phù hợp; phân loại exception |
+| Listener has `@Transactional` yet message still ACKs on DB failure | Annotation picks the **DB transaction manager**; container lacks JMS transaction, or exception is caught | Enable JMS transaction on listener factory; let exceptions propagate |
+| `sessionTransacted=true` set, yet callback catches error and returns | Container sees callback succeed | Never swallow errors; route permanent failures through explicit quarantine |
+| `JmsTransactionManager` configured, yet listener ignores it | Listener factory omits `setTransactionManager` or wrong `containerFactory` | Check `@JmsListener(containerFactory=...)` and bean wiring |
+| `@Transactional` ignored on self-call | Spring proxy does not intercept self-invocation | Call through another Spring bean or restructure service |
+| JMS transaction covers receive but not send | `JmsTemplate` uses another factory/session or async thread | Share factory and thread-bound transaction; test output rollback |
+| Multiple transaction managers, annotation picks wrong one | Missing qualifier or misleading `@Primary` bean | Name the manager explicitly in `@Transactional` |
+| Mixing `javax.jms` with `jakarta.jms` | Client incompatible with Boot 3.x API | Pick starter/driver matching Jakarta API |
+| Multiple listener consumers, messages appear "out of order" | Each container session/worker has its own transaction | Never equate transactions with global FIFO |
+| Message already processed by consumer yet redelivered | DB committed before JMS commit finished | Build idempotent handlers keyed by event ID |
+| Message rolls back continuously | Permanent error lacks quarantine or retry cap | Configure bounded retries/DLQ; classify exceptions |
 
-### 7.1. `setSessionTransacted` và acknowledge mode
+### 7.1. `setSessionTransacted` and Acknowledge Modes
 
-Khi JMS Session là transacted, `Session.commit()` hoặc `rollback()` quyết định outcome. `AUTO_ACKNOWLEDGE`, `CLIENT_ACKNOWLEDGE` và `DUPS_OK_ACKNOWLEDGE` là cơ chế dành cho **non-transacted sessions**; đừng dùng `factory.setSessionAcknowledgeMode(Session.CLIENT_ACKNOWLEDGE)` như cách bổ sung ACK cho một transacted listener.
+When a JMS Session is transacted, `Session.commit()` or `rollback()` determines the outcome. `AUTO_ACKNOWLEDGE`, `CLIENT_ACKNOWLEDGE`, and `DUPS_OK_ACKNOWLEDGE` belong to **non-transacted sessions**; never set `factory.setSessionAcknowledgeMode(Session.CLIENT_ACKNOWLEDGE)` as an extra ack mechanism on a transacted listener.
 
-### 7.2. `JmsTransactionManager` và `@Transactional` trên method listener
+### 7.2. `JmsTransactionManager` and `@Transactional` on the Listener Method
 
-Khi container được cấu hình `factory.setTransactionManager(billingJmsTransactionManager)`, container đã tạo transaction bao quanh invocation của listener. Việc thêm:
+When the container is configured with `factory.setTransactionManager(billingJmsTransactionManager)`, the container already opens a transaction around the listener invocation. Adding:
 
 ```java
 @Transactional(transactionManager = "billingJmsTransactionManager")
@@ -530,17 +530,17 @@ public void onRequest(String json) {
 }
 ```
 
-thường không cần thiết cho cùng ranh giới, và dễ khiến người đọc tưởng annotation là nguyên nhân chính tạo transaction. Nếu muốn triển khai service gọi ngoài listener (chẳng hạn `AuditBatchPublisher`), dùng annotation rõ ràng ở **service method được proxy** sẽ có ý nghĩa hơn.
+is usually redundant for the same boundary and misleads readers into thinking the annotation creates the container transaction. Reserve explicit annotations for **proxied service methods** called outside listeners (such as `AuditBatchPublisher`).
 
-### 7.3. `ErrorHandler` không phải công cụ commit/rollback
+### 7.3. `ErrorHandler` Is Not a Commit/Rollback Tool
 
-Spring listener container có thể nhận `ErrorHandler` để ghi log/giám sát lỗi. Nhưng đừng “nuốt” exception trong chính listener vì cho rằng handler riêng sẽ biết cần rollback. **Quyết định commit/rollback nằm ở transaction boundary của container** và việc callback hoàn thành thành công hay thất bại.
+A Spring listener container can accept an `ErrorHandler` to log or monitor failures. Never "swallow" exceptions inside the listener assuming a separate error handler will decide to roll back. **Commit/rollback decisions belong to the container's transaction boundary** and whether the callback succeeds or fails.
 
-## 8. Kiểm chứng thực nghiệm: rollback, redelivery, cùng transaction send/receive
+## 8. Experimental Verification: Rollback, Redelivery, and Shared Send/Receive Transactions
 
-Phải kiểm tra trên broker thật hoặc môi trường tích hợp tương đương. Đặt queue thử nghiệm riêng `billing.requests.test` và `billing.processed.test` để không đụng thông điệp thật.
+Verify against a real broker or equivalent integration environment. Use dedicated test queues `billing.requests.test` and `billing.processed.test` so real messages are untouched.
 
-### 8.1. Test A — listener local JMS transaction rollback
+### 8.1. Test A — Listener Local JMS Transaction Rollback
 
 Listener:
 
@@ -569,19 +569,19 @@ public class RetryOnceTestListener {
 }
 ```
 
-Gửi một message test:
+Send a test message:
 
 ```java
 jmsTemplate.convertAndSend("billing.requests.test", "retry-once");
 ```
 
-**Kỳ vọng:** lần đầu listener ném exception → JMS rollback; nếu broker/client policy cho phép redelivery, listener nhận lại và xử lý thành công ở lượt tiếp theo → JMS commit. `AtomicBoolean` chỉ để **test trong một instance**, không dùng làm thiết kế idempotency production; broker có thể chọn consumer khác khi concurrency lớn, nên test này cần **1 consumer instance**.
+**Expected:** on first delivery, the listener throws → JMS rollback; if broker/client policy permits redelivery, the listener receives it again and succeeds on the next attempt → JMS commit. `AtomicBoolean` is only for **single-instance testing**, not production idempotency; with high concurrency the broker could pick another consumer, so set **1 consumer instance** for this test.
 
-Khi test, đặt concurrency của test factory thành `1`, giới hạn số lần retry và ghi `eventId` để so sánh. Nếu đợi nhưng không thấy lượt tiếp theo, xem delay policy, listener lifecycle, connection error và DLQ; đừng suy luận transaction tự biến mất.
+During testing, set the test factory concurrency to `1`, cap retries, and log `eventId` for correlation. If the retry does not appear, inspect delay policy, listener lifecycle, connection errors, and DLQ rather than assuming the transaction vanished.
 
-### 8.2. Test B — send và receive cùng `JmsTransactionManager`
+### 8.2. Test B — Send and Receive Sharing `JmsTransactionManager`
 
-Với `billingManagedListenerFactory`:
+With `billingManagedListenerFactory`:
 
 ```java
 @JmsListener(
@@ -599,53 +599,53 @@ public void route(String payload) {
 }
 ```
 
-Bài thử quan sát:
+Test procedure:
 
-1. Gửi `ok` vào input: output `done:ok` được commit sau khi listener thành công.
-2. Gửi `rollback`: listener ném exception. Trước khi xử lý lại thành công, **không được thấy output `done:rollback` đã commit** nếu send thực sự tham gia cùng JMS transaction.
-3. Xác minh input được rollback/redeliver theo chính sách broker.
-4. Để không có retry storm trong thử nghiệm, dùng chính sách retry ngắn và DLQ/quarantine dành riêng cho message lỗi `rollback`.
+1. Send `ok` to input: output `done:ok` is committed after the listener succeeds.
+2. Send `rollback`: listener throws an exception. Before any successful retry, **you must not see a committed output `done:rollback`** if the send truly participates in the same JMS transaction.
+3. Verify the input was rolled back / redelivered according to broker policy.
+4. To avoid a retry storm during testing, use a short retry policy and dedicated DLQ/quarantine for `rollback` failures.
 
-Nếu output vẫn xuất hiện dù input transaction bị rollback, một khả năng quan trọng là `JmsTemplate` đang dùng **khác ConnectionFactory hoặc session**, khiến send chạy ngoài transaction input. Kiểm tra wiring, manager và khả năng provider thực thi transaction trước khi kết luận lỗi broker.
+If the output still appears despite the input transaction rolling back, a likely cause is `JmsTemplate` using a **different ConnectionFactory or session**, running the send outside the input transaction. Check wiring, manager, and provider transaction support before blaming the broker.
 
-### 8.3. Test C — DB commit rồi crash trước JMS commit
+### 8.3. Test C — DB Commits, Crash Before JMS Commit
 
-Thao tác cần thực hiện trên staging/test:
+Steps on staging/test:
 
 ```text
-1. Listener nhận E42.
-2. BillingService commit PostgreSQL (có unique inbox).
-3. Chủ động kill JVM trước khi container JMS commit.
-4. Khởi động lại listener.
-5. Broker có thể phát lại E42.
-6. BillingService phát hiện E42 đã commit, không áp dụng side effect lần 2.
-7. Listener hoàn thành bình thường, JMS transaction commit.
+1. Listener receives E42.
+2. BillingService commits PostgreSQL (with unique inbox).
+3. Deliberately kill the JVM before container JMS commit.
+4. Restart the listener.
+5. Broker may redeliver E42.
+6. BillingService sees E42 already committed and skips applying the side effect twice.
+7. Listener completes normally; JMS transaction commits.
 ```
 
-Kết quả cần đo **không chỉ** `JMSRedelivered` mà còn số dòng inbox, trạng thái business DB và số lần side effect được commit.
+Measure **not only** `JMSRedelivered`, but also inbox row counts, business DB state, and how many times side effects committed.
 
-### 8.4. Ma trận kiểm thử nhanh
+### 8.4. Quick Verification Matrix
 
-| Ca kiểm thử | Cấu hình | Tiêu chí PASS |
+| Test Case | Configuration | PASS Criterion |
 |---|---|---|
-| Listener success | Local `sessionTransacted=true` | Một lượt business thành công, JMS ACK sau callback |
-| Listener exception | Local transacted | Rollback và redelivery theo policy |
-| Listener catch + return | Local transacted | Nhìn thấy nguy cơ JMS commit sai để sửa code |
-| Managed JMS transaction | `JmsTransactionManager` ở container | Rollback receive và output send cùng session/factory |
-| Transactional publisher | `@Transactional("billingJmsTransactionManager")` | Hai JMS send cùng commit hoặc cùng rollback |
-| Different ConnectionFactory | Hai JMS factories | Không giả định cùng một local transaction |
-| DB failure | DB `@Transactional` service + transacted listener | DB rollback, JMS rollback nếu exception propagate |
-| Crash sau DB commit | DB inbox + transacted listener | Business effect không lặp dù message bị phát lại |
-| Poison message | Listener luôn lỗi | Retry có giới hạn, xử lý DLQ/quarantine theo broker |
-| Multiple workers | Concurrency `1-3` | Mỗi worker/session có transaction riêng; không giả định thứ tự toàn cục |
+| Listener success | Local `sessionTransacted=true` | One successful business execution, JMS ACK after callback |
+| Listener exception | Local transacted | Rollback and redelivery per policy |
+| Listener catch + return | Local transacted | Demonstrates wrong-commit hazard so code can be fixed |
+| Managed JMS transaction | `JmsTransactionManager` on container | Receive and output send roll back together on same session/factory |
+| Transactional publisher | `@Transactional("billingJmsTransactionManager")` | Both JMS sends commit together or roll back together |
+| Different ConnectionFactory | Two JMS factories | Never assumed to share one local transaction |
+| DB failure | DB `@Transactional` service + transacted listener | DB rolls back, JMS rolls back if exception propagates |
+| Crash after DB commit | DB inbox + transacted listener | Business effect is not duplicated even upon redelivery |
+| Poison message | Listener always fails | Bounded retries, routed to DLQ/quarantine per broker |
+| Multiple workers | Concurrency `1-3` | Each worker/session has its own transaction; no global ordering assumed |
 
-## 9. Những giới hạn vận hành cần công bố rõ
+## 9. Operational Limitations to Document Clearly
 
-### 9.1. Redelivery policy nằm ngoài `sessionTransacted`
+### 9.1. Redelivery Policy Lives Outside `sessionTransacted`
 
-`sessionTransacted=true` chỉ xác định **commit/rollback delivery** ở listener. Redelivery delay, maximum delivery attempts, DLQ và hành vi poison-message cần được cấu hình/kiểm thử tại broker và, với một số client như Classic, có thể có phần client-side policy.
+`sessionTransacted=true` only determines **delivery commit/rollback** on the listener. Redelivery delay, max delivery attempts, DLQ, and poison-message behavior must be configured/tested on the broker and, for some clients like Classic, potentially via client-side policy.
 
-Một XML minh họa tối thiểu cho Artemis `etc/broker.xml`:
+Minimal illustrative XML for Artemis `etc/broker.xml`:
 
 ```xml
 <address-settings>
@@ -657,53 +657,53 @@ Một XML minh họa tối thiểu cho Artemis `etc/broker.xml`:
 </address-settings>
 ```
 
-Đoạn này phải nằm trong `<address-settings>` hiện có. **DLQ cần queue/binding hoặc auto-create policy phù hợp**; XML trên không tự chứng minh mọi message lỗi chắc chắn vào đúng queue DLQ. Đừng chép cấu hình này sang `activemq.xml` của Classic.
+Place this inside the existing `<address-settings>`. **The DLQ needs an actual queue/binding or compatible auto-create policy**; this XML alone does not prove failed messages land safely in a DLQ queue. Never copy this snippet into Classic's `activemq.xml`.
 
-### 9.2. Local JMS transaction không thay thế idempotency
+### 9.2. Local JMS Transactions Do Not Replace Idempotency
 
-Trong những tình huống broker crash, network failure, producer retry hay hai hệ thống commit không đồng bộ, message vẫn có thể bị xử lý lại. Sử dụng `eventId` ổn định và một unique inbox/business constraint trong transaction database để kiểm soát side effect.
+During broker crashes, network drops, producer retries, or asynchronous dual commits, messages can still be redelivered. Use a stable `eventId` and a unique inbox/business constraint inside the DB transaction to guard side effects.
 
-### 9.3. Không giữ transaction quá lâu
+### 9.3. Do Not Hold Transactions Open Too Long
 
-Một listener chạy 5 phút và gọi REST nhiều lần trước khi return có thể giữ message in-flight cùng JMS transaction lâu, làm tăng lock/resource consumption và thời gian phục hồi. Khi cần xử lý dài, cân nhắc tách thành job/stage có state bền vững, timeout, idempotency và ACK có ý thức; không dùng transaction JMS như khóa tài nguyên vô hạn.
+A listener taking 5 minutes making repeated REST calls before returning holds the message in flight along with its JMS transaction, raising lock/resource usage and recovery time. For long-running work, split into persistent job/stage states with timeouts, idempotency, and deliberate ACKs; never use a JMS transaction as an unbounded resource lock.
 
-### 9.4. Một local transaction manager trên một broker không phải message bridge XA
+### 9.4. One Local Transaction Manager on One Broker Is Not an XA Bridge
 
-Nếu listener nhận trên broker A và gửi sang broker B, một `JmsTransactionManager` gắn vào A **không** đảm bảo commit cả A lẫn B. Cần kiến trúc outbox/inbox hoặc transaction coordinator hỗ trợ XA nếu yêu cầu thực sự đòi hỏi.
+If a listener receives from broker A and sends to broker B, a `JmsTransactionManager` attached to A **cannot** commit both A and B atomically. Use outbox/inbox or a real XA transaction coordinator if requirements strictly demand it.
 
-## 10. Checklist chẩn đoán nhanh
+## 10. Quick Diagnostic Checklist
 
-Khi operator báo “`@JmsListener` lỗi nhưng message không quay lại”, kiểm tra theo thứ tự:
+When operators report "`@JmsListener` fails yet messages never return," check in order:
 
-1. Listener thực sự dùng **containerFactory nào**? Có `sessionTransacted=true` hoặc `JmsTransactionManager` không?
-2. Exception có **thoát khỏi** method listener không, hay đã bị catch rồi return?
-3. Có `@Transactional` chọn nhầm DB manager rồi tưởng là JMS manager không?
-4. Với `JmsTransactionManager`, factory do manager và `JmsTemplate` sử dụng có giống nhau không?
-5. Có logic async/new thread khiến operation thoát khỏi thread-bound transaction không?
-6. Broker có redelivery delay, delivery limit, DLQ hoặc filter/selector đang tác động không?
-7. Đang nhìn đúng queue/subscription và đúng broker chưa?
-8. Có duplicate đã bị consumer idempotent bỏ qua (đúng) nhưng log làm tưởng không redeliver không?
-9. Thực tế message còn đang unacknowledged/in-flight, hoặc container đã stop vì connection/TLS/credential lỗi?
-10. Có kết quả JMS commit không xác định sau network failure; log và metric đã phân biệt được ACK của broker với side effect database chưa?
+1. Which **containerFactory** does the listener actually use? Does it set `sessionTransacted=true` or `JmsTransactionManager`?
+2. Does the exception **escape** the listener method, or was it caught and swallowed?
+3. Did `@Transactional` accidentally pick the DB manager instead of a JMS manager?
+4. With `JmsTransactionManager`, do the manager and `JmsTemplate` share the exact same factory?
+5. Did async/new-thread logic move the operation off the thread-bound transaction?
+6. Is a broker redelivery delay, delivery limit, DLQ, or filter/selector active?
+7. Are you inspecting the right queue/subscription and the right broker?
+8. Was a duplicate legitimately ignored by an idempotent consumer while logs looked like no redelivery occurred?
+9. Is the message actually still unacknowledged/in-flight, or did the container stop due to connection/TLS/credential errors?
+10. Was there an indeterminate JMS commit outcome after a network drop; do logs and metrics separate broker ACK from DB side effects?
 
-## 11. Bài tập vận dụng
+## 11. Applied Exercises
 
-1. Một `@JmsListener` chỉ có `@Transactional` nhưng application sở hữu `DataSourceTransactionManager` làm mặc định. Vì sao không thể kết luận JMS receive sẽ rollback khi service thất bại? Bạn sẽ sửa listener factory như thế nào?
-2. Listener đang `sessionTransacted=true`. Trong handler, developer catch `SQLException`, ghi log rồi return. Message có thể bị xác nhận sai như thế nào?
-3. So sánh hai đoạn cấu hình `factory.setSessionTransacted(true)` và `factory.setTransactionManager(new JmsTransactionManager(cf))` theo phạm vi transaction và khả năng tham gia của `JmsTemplate`.
-4. Listener dùng `billingManagedListenerFactory` nhận E42 và gửi `billing.processed`, sau đó throw exception. Những điều kiện nào phải đúng để output send bị rollback cùng input receive?
-5. Một service dùng PostgreSQL, commit DB xong rồi crash trước JMS ACK. `JmsTransactionManager` có bảo đảm không cộng điểm trùng không? Cần cơ chế bổ sung nào?
-6. Viết integration test trên Artemis với listener ném lỗi ở lượt đầu, thành công lượt sau; đo số lần nhận, `JMSRedelivered` và trạng thái queue.
-7. Khi hai transaction managers JMS và DB cùng tồn tại, bạn sẽ đặt tên và chỉ định `@Transactional(transactionManager=...)` như thế nào để việc lựa chọn không phụ thuộc bean mặc định?
-8. Nếu nhận ở Artemis broker A nhưng gửi audit sang Classic broker B, có thể dùng một `JmsTransactionManager` để atomic cả hai không? Nêu cách thiết kế an toàn hơn.
+1. A `@JmsListener` has only `@Transactional`, while the app has `DataSourceTransactionManager` as default. Why can't you assume the JMS receive will roll back when the service fails? How do you fix the listener factory?
+2. A listener uses `sessionTransacted=true`. Inside the handler, a developer catches `SQLException`, logs it, and returns. How can the message get wrongly acknowledged?
+3. Compare `factory.setSessionTransacted(true)` and `factory.setTransactionManager(new JmsTransactionManager(cf))` in transaction scope and `JmsTemplate` participation.
+4. A listener uses `billingManagedListenerFactory`, receives E42, sends to `billing.processed`, and then throws an exception. Which conditions must hold for the output send to roll back with the input receive?
+5. A service uses PostgreSQL, commits DB, and crashes before JMS ACK. Does `JmsTransactionManager` prevent double-crediting points? What additional mechanism is needed?
+6. Write an Artemis integration test where a listener fails on first delivery and succeeds on the second; measure delivery count, `JMSRedelivered`, and queue state.
+7. When both JMS and DB transaction managers exist, how should you name and specify `@Transactional(transactionManager=...)` so selection never relies on defaults?
+8. If receiving from Artemis broker A and sending audit messages to Classic broker B, can one `JmsTransactionManager` make both atomic? Outline a safer design.
 
-## 12. Tài liệu tham khảo
+## 12. References
 
 - [Spring Framework — JMS Integration](https://docs.spring.io/spring-framework/reference/integration/jms.html): `JmsTemplate`, listener containers, JMS transactions.
-- [Spring Framework — Annotation-driven JMS Listener Endpoints](https://docs.spring.io/spring-framework/reference/integration/jms/annotated.html): `@JmsListener` và listener container factory.
-- [Spring Framework — JMS Transaction Manager API](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/jms/connection/JmsTransactionManager.html): local JMS transaction và thread-bound session.
-- [Spring Framework — Transaction Management](https://docs.spring.io/spring-framework/reference/data-access/transaction.html): `@Transactional` và transaction manager selection.
-- [Spring Boot — JMS](https://docs.spring.io/spring-boot/reference/messaging/jms.html): starter, auto-configured factory, listener defaults và configurer.
-- [ActiveMQ Artemis — Message Redelivery and Undelivered Messages](https://artemis.apache.org/components/artemis/documentation/latest/undelivered-messages.html): retry, redelivery delay và DLQ.
+- [Spring Framework — Annotation-driven JMS Listener Endpoints](https://docs.spring.io/spring-framework/reference/integration/jms/annotated.html): `@JmsListener` and listener container factories.
+- [Spring Framework — JMS Transaction Manager API](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/jms/connection/JmsTransactionManager.html): local JMS transactions and thread-bound sessions.
+- [Spring Framework — Transaction Management](https://docs.spring.io/spring-framework/reference/data-access/transaction.html): `@Transactional` and transaction manager selection.
+- [Spring Boot — JMS](https://docs.spring.io/spring-boot/reference/messaging/jms.html): starters, auto-configured factories, listener defaults, and configurers.
+- [ActiveMQ Artemis — Message Redelivery and Undelivered Messages](https://artemis.apache.org/components/artemis/documentation/latest/undelivered-messages.html): retries, redelivery delay, and DLQ.
 
-**Ghi nhớ:** `sessionTransacted=true` cho phép Spring listener container **commit JMS khi callback thành công, rollback khi callback thất bại**. `JmsTransactionManager` đưa giao dịch JMS vào hạ tầng transaction của Spring, hữu ích khi cần cùng JMS session cho listener và `JmsTemplate` hoặc `@Transactional` trên service gửi. Cả hai **chỉ bao trùm tài nguyên JMS phù hợp**, không tự bảo đảm nguyên tử với database hay broker khác. Khi kết hợp JMS và DB, hãy **commit DB trước JMS ACK**, để exception lan ra listener khi thất bại và dùng **idempotency/inbox** để chịu được redelivery.
+**Takeaway:** `sessionTransacted=true` lets a Spring listener container **commit JMS on callback success and roll back on callback failure**. `JmsTransactionManager` brings JMS transactions into Spring's transaction infrastructure, useful when sharing one JMS session between listener and `JmsTemplate` or using `@Transactional` on publishing services. Both **cover only compatible JMS resources**, never making database or cross-broker operations atomic automatically. When combining JMS and a DB, **commit the DB before JMS ACK**, let exceptions propagate on failure, and enforce **idempotency/inbox** to handle redelivery safely.

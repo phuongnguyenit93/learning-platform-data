@@ -1,12 +1,12 @@
-# Kiểm tra kiểu nội dung, lược đồ và giới hạn kích thước trước xử lý
+# Validating Content Type, Schema, and Size Limits Before Processing
 
-Một endpoint HTTP có thể nhận được thông điệp có cú pháp vận chuyển hợp lệ nhưng **body lại không đúng định dạng**, **dữ liệu không đáp ứng hợp đồng** hoặc **quá lớn để xử lý an toàn**. Ví dụ client khai báo `application/json` nhưng gửi HTML, gửi JSON đúng cú pháp với `quantity=-100`, hoặc gửi body nén rất nhỏ nhưng sau giải nén chiếm hàng trăm megabyte. Nếu server chỉ phát hiện khi đã parse toàn bộ hoặc ghi dữ liệu vào cơ sở dữ liệu, hệ thống có thể tốn tài nguyên, phát sinh lỗi khó hiểu hoặc xử lý sai nghiệp vụ.
+An HTTP endpoint can receive a message with valid transport syntax whose **body is in the wrong format**, **data violates the contract**, or **payload is too large to process safely**. For instance, a client declares `application/json` yet sends HTML, sends syntactically valid JSON with `quantity=-100`, or sends a tiny compressed body that expands to hundreds of megabytes after decompression. If the server detects this only after parsing the whole payload or writing to the database, the system can waste resources, emit confusing errors, or process invalid business logic.
 
-Bài này thuộc chương **Nội dung và định dạng** của module **INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS**. Trong hành trình HTTP request–response qua URL, method, status code, header, body, phiên bản giao thức và kết nối, ta sẽ thiết kế cách **kiểm tra sớm**, theo đúng tầng: media type và content coding → độ dài/giới hạn byte → cú pháp nội dung → lược đồ (schema) → ràng buộc nghiệp vụ và quyền truy cập. Phần thực hành có ví dụ JSON Schema, Java, JavaScript và `curl`, cùng cách chọn mã lỗi HTTP phù hợp.
+This lesson belongs to the **Content and Formats** chapter of the **INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS** module. Along the HTTP request–response journey across URL, method, status code, headers, body, protocol version, and connection, we will design **fail-fast validation** in the proper layer order: media type and content coding → byte length/limits → content syntax → schema → business constraints and authorization. Hands-on sections include JSON Schema, Java, JavaScript, and `curl` examples, plus choosing the right HTTP error codes.
 
-## 1. Vì sao phải kiểm tra trước khi xử lý nghiệp vụ?
+## 1. Why Validate Before Business Processing?
 
-Giả sử API tạo đơn hàng yêu cầu:
+Suppose an order creation API expects:
 
 ```http
 POST /api/orders HTTP/1.1
@@ -17,99 +17,99 @@ Accept: application/json
 {"sku":"P-42","quantity":2}
 ```
 
-Bên nhận có thể gặp những tình huống khác nhau:
+The receiver can encounter varied situations:
 
-| Request nhận được | Vấn đề | Lớp phát hiện |
+| Received request | Issue | Detection layer |
 |---|---|---|
-| `Content-Type: text/html` với HTML | Sai media type đối với endpoint chỉ nhận JSON | Kiểm tra header |
-| `Content-Type: application/json` nhưng body `<p>Hi</p>` | Header và cú pháp thực tế không khớp | JSON parser |
-| JSON `{"sku":"P-42","quantity":"2"}` | `quantity` là string, không phải integer | Schema/kiểu dữ liệu |
-| JSON `{"sku":"P-42","quantity":-1}` | Số nguyên đúng kiểu nhưng không hợp lệ | Schema/validation |
-| JSON có `quantity=2` nhưng SKU không tồn tại | Dữ liệu có thể hợp schema nhưng sai nghiệp vụ | Business validation |
-| JSON dài hàng chục MB | Có thể vượt kích thước request cho phép | Giới hạn byte |
-| JSON chỉ vài KB nhưng lồng cực sâu | Tiêu tốn parser/stack | Giới hạn parser |
-| Body gzip nhỏ nhưng giải nén thành hàng GB | Khuếch đại tài nguyên | Giới hạn nội dung đã giải nén |
+| `Content-Type: text/html` with HTML | Wrong media type for a JSON-only endpoint | Header check |
+| `Content-Type: application/json` but body `<p>Hi</p>` | Header and actual syntax mismatch | JSON parser |
+| JSON `{"sku":"P-42","quantity":"2"}` | `quantity` is a string, not an integer | Schema/type check |
+| JSON `{"sku":"P-42","quantity":-1}` | Properly typed integer that is out of bounds | Schema/validation |
+| JSON with `quantity=2` but SKU does not exist | Schema-valid data failing business rules | Business validation |
+| JSON tens of MB long | May exceed allowed request size | Byte limit |
+| Tiny KB-sized JSON nested extremely deep | Exhausts parser/stack | Parser limits |
+| Small gzip body expanding to gigabytes | Resource amplification | Decompressed size limit |
 
-Không phải một bước kiểm tra duy nhất có thể giải quyết hết. **Phải kiểm soát tài nguyên trong lúc đọc và phân tích**, đồng thời từ chối dữ liệu sai kiểu, sai cấu trúc hoặc không được phép trước khi tạo tác dụng phụ.
+No single check solves everything. **Enforce resource bounds while reading and parsing**, and reject mistyped, malformed, or unauthorized data before triggering side effects.
 
-### Mô hình pipeline
+### Pipeline Model
 
 ```mermaid
 flowchart TD
-    A["HTTP request đến"] --> B["Route, method, auth và header limits"]
-    B --> C{"Content-Type và coding được hỗ trợ?"}
-    C -->|Không| D["415 hoặc lỗi tương ứng"]
-    C -->|Có| E["Chặn size đã khai báo; đếm byte khi stream"]
-    E --> F{"Vượt giới hạn?"}
-    F -->|Có| G["413 Content Too Large"]
-    F -->|Không| H["Giải content coding có giới hạn"]
-    H --> I["Parser đúng media type và giới hạn độ sâu"]
-    I --> J{"Cú pháp hợp lệ?"}
-    J -->|Không| K["400 Bad Request (theo hợp đồng)"]
-    J -->|Có| L["Schema + kiểu + độ dài + ràng buộc"]
-    L --> M{"Dữ liệu đáp ứng schema?"}
-    M -->|Không| N["400 hoặc 422 theo hợp đồng"]
-    M -->|Có| O["Authorization theo dữ liệu + nghiệp vụ"]
-    O --> P["Thực hiện và trả response"]
+    A["Incoming HTTP request"] --> B["Route, method, auth, and header limits"]
+    B --> C{"Supported Content-Type and coding?"}
+    C -->|No| D["415 or matching error"]
+    C -->|Yes| E["Reject declared size; count bytes while streaming"]
+    E --> F{"Exceeds limit?"}
+    F -->|Yes| G["413 Content Too Large"]
+    F -->|No| H["Bounded content decoding"]
+    H --> I["Media-type parser with depth limits"]
+    I --> J{"Valid syntax?"}
+    J -->|No| K["400 Bad Request (per contract)"]
+    J -->|Yes| L["Schema + types + lengths + constraints"]
+    L --> M{"Satisfies schema?"}
+    M -->|No| N["400 or 422 per contract"]
+    M -->|Yes| O["Data authorization + business rules"]
+    O --> P["Execute and return response"]
 ```
 
-Sơ đồ thể hiện **thứ tự logic**. Thực tế server/framework có thể kiểm tra một số điều kiện cùng lúc hoặc sớm hơn. Chẳng hạn xác thực trước khi nhận body lớn giúp tránh lãng phí, nhưng có hệ thống cần đọc một phần body để xác thực chữ ký. Quan trọng là phải có **giới hạn ở mỗi tầng** và chính sách rõ ràng cho trường hợp từ chối.
+The diagram shows **logical order**. In practice, servers/frameworks may check some conditions concurrently or earlier. For instance, authenticating before reading large bodies avoids waste, though some systems must read part of the body to verify a signature. What matters is having **limits at every layer** and clear rejection policies.
 
-## 2. Đọc `Content-Type` đúng trước khi chọn parser
+## 2. Read `Content-Type` Correctly Before Choosing a Parser
 
-`Content-Type` là header mô tả **media type của representation**. Ví dụ:
+`Content-Type` describes **the media type of the representation**. Example:
 
 ```http
 Content-Type: application/json
 ```
 
-Endpoint chỉ nhận JSON có thể kiểm tra type/subtype trước khi đưa byte vào JSON parser. Nếu một client gửi:
+A JSON-only endpoint can inspect `type/subtype` before passing bytes to a JSON parser. If a client sends:
 
 ```http
 Content-Type: application/xml
 ```
 
-trong khi endpoint không hỗ trợ XML, lựa chọn thông thường là trả **`415 Unsupported Media Type`**, thay vì thử parse XML bằng JSON parser hoặc tự đoán định dạng.
+while the endpoint does not support XML, the typical choice is returning **`415 Unsupported Media Type`**, instead of trying to parse XML with a JSON parser or guessing the format.
 
-### `Content-Type` của request khác `Accept`
+### Request `Content-Type` Differs from `Accept`
 
-| Header | Ai gửi? | Câu hỏi được trả lời |
+| Header | Who sends it? | Question answered |
 |---|---|---|
-| `Content-Type` request | Client | “Body tôi gửi là định dạng nào?” |
-| `Accept` request | Client | “Tôi mong response thuộc định dạng nào?” |
-| `Content-Type` response | Server | “Body tôi trả về thực tế là định dạng nào?” |
+| Request `Content-Type` | Client | “What format is the body I am sending?” |
+| Request `Accept` | Client | “What format do I want for the response?” |
+| Response `Content-Type` | Server | “What format is the body I am actually returning?” |
 
-Client có thể gửi JSON và muốn nhận HTML, hoặc gửi multipart và muốn nhận JSON. Vì vậy **đừng dùng `Accept` để quyết định cách parse request body**.
+A client can send JSON and request HTML, or send multipart and request JSON. Therefore, **never use `Accept` to decide how to parse the request body**.
 
-Nếu server không tạo được response phù hợp với `Accept` và quyết định từ chối theo content negotiation, mã thường gặp là **`406 Not Acceptable`**. Đây là vấn đề **định dạng response**, khác `415` của request.
+If the server cannot produce a response matching `Accept` and chooses to reject under content negotiation, the common code is **`406 Not Acceptable`**. That is a **response format** issue, distinct from `415` on the request.
 
-### Media type và tham số
+### Media Types and Parameters
 
 ```http
 Content-Type: text/plain; charset=utf-8
 ```
 
-Media type là `text/plain`; `charset=utf-8` là tham số. Tên type/subtype và tên tham số không phân biệt chữ hoa/thường. Parser cần tôn trọng cấu trúc tham số và quoted-string thay vì tìm dấu `;` hoặc `=` bằng một phép tách chuỗi tùy tiện trong mọi trường hợp.
+The media type is `text/plain`; `charset=utf-8` is a parameter. `type/subtype` and parameter names are case-insensitive. Parsers must respect parameter and quoted-string syntax instead of blindly splitting on `;` or `=` in every situation.
 
-Đối với JSON:
+For JSON:
 
 ```http
 Content-Type: application/json
 ```
 
-Định dạng JSON trao đổi giữa các hệ thống theo RFC 8259 dùng UTF-8; đăng ký media type `application/json` **không định nghĩa tham số `charset`**. Không cần đòi hỏi `charset=utf-8` như điều kiện bắt buộc của request JSON. Nếu môi trường có client cũ gửi thêm tham số, hãy có chính sách tương thích được công bố thay vì lặng lẽ suy luận.
+JSON exchanged across systems per RFC 8259 uses UTF-8; the `application/json` registration **does not define a `charset` parameter**. Do not require `charset=utf-8` as a mandatory condition for JSON requests. If legacy clients send extra parameters, establish a documented compatibility policy rather than silently guessing.
 
-Các media type có hậu tố `+json` như `application/problem+json` hoặc `application/vnd.example.order+json` sử dụng cú pháp JSON, nhưng **không nhất thiết có cùng schema và nghiệp vụ**. Chỉ chấp nhận những media type mà endpoint công bố; không tự chấp nhận mọi `*+json` chỉ vì parser JSON đọc được.
+Media types with a `+json` suffix such as `application/problem+json` or `application/vnd.example.order+json` use JSON syntax, yet **do not necessarily share the same schema or business semantics**. Accept only the media types published by the endpoint; do not blindly accept all `*+json` types just because a JSON parser can read them.
 
-### Khi thiếu hoặc mâu thuẫn `Content-Type`
+### When `Content-Type` Is Missing or Conflicting
 
-Nếu endpoint bắt buộc JSON và request mang body nhưng thiếu `Content-Type`, server không có cam kết định dạng từ client. Có thể **từ chối theo hợp đồng** thay vì đoán từ ký tự `{`; mã lỗi cụ thể phụ thuộc điều kiện và cách server triển khai.
+If an endpoint requires JSON and a request carries a body without `Content-Type`, the server has no format commitment from the client. It can **reject per contract** instead of guessing from a `{` character; the exact status code depends on conditions and server design.
 
-Nếu header chứa giá trị sai cú pháp, lặp mâu thuẫn hoặc media type không được phép, cần xử lý rõ ràng, tránh để các lớp proxy, web server và ứng dụng **hiểu khác nhau** về dữ liệu. Quy tắc parsing HTTP chuẩn thuộc tầng giao thức; đừng tự “sửa” header mơ hồ bằng suy đoán.
+If the header contains malformed syntax, conflicting duplicates, or a disallowed media type, handle it explicitly so proxies, web servers, and the application do not **interpret data differently**. Standard HTTP parsing belongs at the protocol layer; do not “patch” ambiguous headers in business code by guessing.
 
-## 3. Kiểm tra media type không đồng nghĩa với tin body
+## 3. Checking Media Type Does Not Mean Trusting the Body
 
-Giả sử request khai báo:
+Suppose a request declares:
 
 ```http
 Content-Type: application/json
@@ -117,29 +117,29 @@ Content-Type: application/json
 <html>Not JSON</html>
 ```
 
-Header là **lời khai báo** của bên gửi, không phải bằng chứng body hợp lệ. Server vẫn phải parse JSON và kiểm tra schema trước khi xử lý.
+The header is **the sender's declaration**, not proof of a valid body. The server must still parse JSON and validate the schema before processing.
 
-Tương tự một upload:
+Similarly, an upload:
 
 ```http
 Content-Type: image/png
 
-[byte không phải ảnh PNG]
+[non-PNG bytes]
 ```
 
-Server không thể kết luận đây là PNG an toàn chỉ dựa vào `Content-Type` hoặc tên file `avatar.png`. Phải kiểm tra định dạng thực bằng thư viện phù hợp khi nghiệp vụ yêu cầu, cùng giới hạn kích thước và loại file cho phép.
+The server cannot conclude it is a safe PNG purely from `Content-Type` or the filename `avatar.png`. Actual format verification using an appropriate library is needed when required by the domain, alongside size limits and allowed file types.
 
-**Phân biệt ba câu hỏi:**
+**Distinguish three questions:**
 
-1. Header có khai báo **media type được hỗ trợ** không?
-2. Byte thực tế có **đúng cú pháp/định dạng** của media type đó không?
-3. Nội dung đã parse có **đúng schema, quy tắc nghiệp vụ và quyền** không?
+1. Does the header declare a **supported media type**?
+2. Do the actual bytes match **the syntax/format** of that media type?
+3. Does the parsed content satisfy **the schema, business rules, and permissions**?
 
-Ba câu trả lời có thể khác nhau. Việc một file có chữ ký mở đầu (“magic bytes”) đúng cũng **chưa chứng minh toàn bộ file hợp lệ hoặc an toàn**; cần xác minh độ dài và cấu trúc theo định dạng thật.
+All three answers can differ. Even matching leading “magic bytes” **does not prove the entire file is valid or safe**; length and structure must be verified per the true format.
 
-## 4. Trước khi đọc body: `Content-Length` chỉ là một tín hiệu
+## 4. Before Reading the Body: `Content-Length` Is Only a Signal
 
-HTTP request có thể kèm:
+An HTTP request may include:
 
 ```http
 POST /api/orders HTTP/1.1
@@ -148,64 +148,64 @@ Content-Type: application/json
 Content-Length: 1048577
 ```
 
-Nếu API cho phép tối đa **1 MiB = 1.048.576 byte** JSON, một request khai báo `1.048.577` byte có thể bị từ chối **trước khi nạp toàn bộ body** với `413 Content Too Large`.
+If an API allows at most **1 MiB = 1,048,576 bytes** of JSON, a request declaring `1,048,577` bytes can be rejected **before buffering the entire body** with `413 Content Too Large`.
 
-Tuy nhiên:
+However:
 
-- `Content-Length`, khi hợp lệ và áp dụng, nêu **số byte của nội dung** theo ngữ nghĩa HTTP; không phải số ký tự Unicode và không phải số trường JSON.
-- Header có thể **vắng mặt**. HTTP/1.1 có cơ chế framing khác; HTTP/2 và HTTP/3 vận chuyển body qua frame.
-- Client có thể gửi dữ liệu theo streaming; server phải **đếm byte thực tế khi đọc**, không chỉ dựa trên giá trị đã khai báo.
-- Một `Content-Length` mâu thuẫn với framing hoặc header HTTP khác là **vấn đề giao thức và an toàn**; giao cho HTTP server/proxy chuẩn xử lý, không tự đoán số byte trong business code.
-- `Content-Length: 0` không tự có nghĩa JSON `null`. Nó cho biết body 0 byte, tức **không có JSON document** để parse.
+- `Content-Length`, when valid and applicable, reports **the content byte count** per HTTP semantics; not Unicode character count and not JSON field count.
+- The header may be **absent**. HTTP/1.1 has other framing mechanisms; HTTP/2 and HTTP/3 transport bodies via frames.
+- Clients can stream data; the server must **count actual bytes while reading**, not rely solely on the declared value.
+- A `Content-Length` conflicting with framing or other HTTP headers is a **protocol and security issue**; let standard HTTP servers/proxies handle it rather than guessing byte counts in business code.
+- `Content-Length: 0` does not mean JSON `null`. It reports a 0-byte body—meaning **there is no JSON document** to parse.
 
-Một số server sẽ kết thúc hoặc đóng kết nối khi từ chối body quá lớn. Client cần xử lý tình huống request chưa gửi hết body mà đã nhận lỗi hoặc bị ngắt kết nối.
+Some servers terminate or close the connection when rejecting an oversized body. Clients must handle cases where an error arrives or the connection drops before the entire body finishes sending.
 
-### `Content-Length` không thay thế giới hạn stream
+### `Content-Length` Does Not Replace Stream Limits
 
-Đừng chỉ viết:
+Do not write only:
 
 ```java
-// CHƯA ĐỦ: Content-Length có thể vắng mặt hoặc request còn data.
+// INSUFFICIENT: Content-Length may be absent or the request may stream more data.
 if (contentLength <= maxBytes) {
     processEverything();
 }
 ```
 
-Thay vào đó, **giới hạn số byte trong quá trình nhận**, kể cả khi không có `Content-Length` hoặc khi dùng framing không dựa vào độ dài đã khai báo. Đặt giới hạn ở tầng proxy/server và tại nơi ứng dụng tiêu thụ body để tránh một cấu hình bị bỏ sót.
+Instead, **enforce byte limits while reading**, even when `Content-Length` is missing or when using framing that does not rely on declared length. Configure limits at both proxy/server layers and where the application consumes the body so no gap leaves the backend exposed.
 
-## 5. Định nghĩa “kích thước tối đa” theo nhiều chiều
+## 5. Defining “Maximum Size” Across Multiple Dimensions
 
-Một con số như “max request = 10 MB” thường **chưa đủ**. Có thể cần ít nhất các hạn mức:
+A single number like “max request = 10 MB” is usually **not enough**. You may need at least these limits:
 
-| Loại giới hạn | Ví dụ chính sách cho endpoint minh họa | Mục đích |
+| Limit type | Sample endpoint policy | Purpose |
 |---|---|---|
-| Tổng byte body HTTP | 1 MiB cho request JSON | Chặn request quá lớn |
-| Byte sau giải nén | 2 MiB | Chặn nội dung nén khuếch đại |
-| Số JSON property | Không vượt một ngưỡng công bố | Tránh object khổng lồ |
-| Độ sâu JSON/XML | Tối đa 64 cấp lồng nhau | Giảm rủi ro parser/stack |
-| Độ dài string | SKU tối đa 64 ký tự theo schema | Bảo vệ hợp đồng dữ liệu |
-| Số phần tử array | Tối đa 100 dòng đơn hàng | Kiểm soát nghiệp vụ/CPU |
-| Số part multipart | Tối đa 10 part | Tránh quá tải parser multipart |
-| Kích thước mỗi file | Ví dụ tối đa 5 MiB | Quản lý lưu trữ và xử lý file |
-| Số và độ dài header | Theo cấu hình server/proxy | Giảm rủi ro header flooding |
-| Thời gian nhận body | Timeout theo loại endpoint | Chặn kết nối rất chậm |
-| Tổng tài nguyên đồng thời | Giới hạn session/connection/upload | Bảo vệ hệ thống khi có nhiều request |
+| Total HTTP body bytes | 1 MiB for JSON requests | Block oversized requests |
+| Decompressed bytes | 2 MiB | Block amplified compressed payloads |
+| JSON property count | Not exceeding a published threshold | Prevent massive objects |
+| JSON/XML nesting depth | Max 64 nested levels | Reduce parser/stack risk |
+| String length | SKU max 64 chars per schema | Protect data contract |
+| Array element count | Max 100 order lines | Control business/CPU cost |
+| Multipart part count | Max 10 parts | Prevent multipart parser overload |
+| Size per file | e.g., max 5 MiB | Manage storage and file processing |
+| Header count and length | Per server/proxy configuration | Reduce header flooding risk |
+| Body receive duration | Timeout per endpoint type | Stop very slow connections |
+| Total concurrent resources | Session/connection/upload limits | Protect system under high concurrency |
 
-Các ngưỡng là **ví dụ**, không phải giới hạn do HTTP bắt buộc. Endpoint nhận avatar và endpoint nhập dữ liệu lớn có thể cần ngân sách hoàn toàn khác nhau.
+These thresholds are **illustrative**, not HTTP-mandated limits. An avatar upload endpoint and a bulk import endpoint may require completely different budgets.
 
-### Byte, ký tự Unicode và phần tử dữ liệu là ba đơn vị khác nhau
+### Bytes, Unicode Characters, and Data Elements Are Three Different Units
 
-Ví dụ `"Cà phê"` có sáu Unicode code point, nhưng các ký tự dấu trong UTF-8 có thể dùng nhiều byte. JSON body còn chứa dấu nháy, tên property, ký tự escape và dấu phân cách.
+For example, `"Cà phê"` has six Unicode code points, yet accented characters in UTF-8 take multiple bytes. A JSON body also contains quotes, property names, escapes, and delimiters.
 
-- Giới hạn **byte** dùng để bảo vệ truyền tải và bộ nhớ.
-- Giới hạn **độ dài string** dùng cho hợp đồng, validation và lưu trữ.
-- Giới hạn **số phần tử/cấu trúc** dùng để bảo vệ CPU, stack và nghiệp vụ.
+- **Byte limits** protect transport and memory.
+- **String length limits** serve contracts, validation, and storage.
+- **Element/structure count limits** protect CPU, stack, and business logic.
 
-**Không thay giới hạn byte bằng `String.length()` của Java.** `String.length()` đếm UTF-16 code unit, không phải byte UTF-8 và cũng không luôn là số Unicode code point.
+**Do not replace byte limits with Java's `String.length()`.** `String.length()` counts UTF-16 code units, not UTF-8 bytes and not always Unicode code points.
 
-## 6. Body nén: giới hạn trước và sau `Content-Encoding`
+## 6. Compressed Bodies: Limit Before and After `Content-Encoding`
 
-Một request có thể khai báo:
+A request may declare:
 
 ```http
 POST /api/import HTTP/1.1
@@ -213,40 +213,40 @@ Host: api.example.test
 Content-Type: application/json
 Content-Encoding: gzip
 
-[byte gzip của JSON]
+[gzip bytes of JSON]
 ```
 
-Nếu endpoint hỗ trợ gzip request body, luồng xử lý là:
+If the endpoint supports gzip request bodies, the processing flow is:
 
 ```text
-Byte body đã được truyền và có thể content-encoded
-    ↓ HTTP framing và giới hạn byte đầu vào
-Byte gzip
-    ↓ Giải Content-Encoding: gzip (có giới hạn)
-Byte JSON UTF-8 chưa nén
-    ↓ JSON parser (giới hạn độ sâu/size)
-Giá trị JSON
-    ↓ Schema và business validation
-Dữ liệu được phép xử lý
+Transmitted and potentially content-encoded body bytes
+    ↓ HTTP framing and input byte limit
+Gzip bytes
+    ↓ Decode Content-Encoding: gzip (bounded)
+Uncompressed UTF-8 JSON bytes
+    ↓ JSON parser (depth/size limits)
+JSON value
+    ↓ Schema and business validation
+Permitted data to process
 ```
 
-**`Content-Encoding: gzip` không phải `Content-Type: application/gzip`.** Cái đầu nói representation đã được content-code; cái sau có thể nói body là một **tệp gzip** mà ứng dụng muốn lưu như định dạng dữ liệu.
+**`Content-Encoding: gzip` is not `Content-Type: application/gzip`.** The former indicates the representation was content-coded; the latter indicates the body is a **gzip file** that the application may wish to store as a data format.
 
-### Decompression bomb
+### Decompression Bombs
 
-Một payload nhỏ sau nén có thể giải ra dữ liệu rất lớn. Vì thế:
+A small compressed payload can decompress into massive data. Therefore:
 
-1. Giới hạn **byte request đã mã hóa/nén**.
-2. Giới hạn **byte giải nén đã tạo ra**.
-3. Giới hạn thời gian, CPU và tỷ lệ khuếch đại nếu cần.
-4. Ngừng giải nén ngay khi vượt giới hạn; không giải nén toàn bộ rồi mới kiểm tra.
-5. Nếu endpoint không hỗ trợ một content coding được gửi, xử lý lỗi không hỗ trợ ở tầng thích hợp; `415 Unsupported Media Type` cũng có thể áp dụng cho content coding của request không được hỗ trợ.
+1. Limit **encoded/compressed request bytes**.
+2. Limit **produced decompressed bytes**.
+3. Limit duration, CPU, and amplification ratio if needed.
+4. Stop decompressing immediately once the limit is exceeded; never decompress everything first and check afterward.
+5. If the endpoint does not support a sent content coding, return an unsupported error at the right layer; `415 Unsupported Media Type` can also apply to unsupported request content codings.
 
-Không nên bật giải nén tự động ở một tầng rồi **quên** cấu hình giới hạn trong tầng đó. Một backend kiểm tra byte chỉ sau khi proxy đã giải nén có thể vẫn gây áp lực tài nguyên cho proxy.
+Do not enable automatic decompression at a layer and then **forget** to configure limits in that layer. A backend checking bytes only after a proxy decompressed them can still allow resource exhaustion on the proxy.
 
-## 7. Chọn parser dựa trên media type thực tế
+## 7. Choose the Parser Based on the Actual Media Type
 
-Giả sử endpoint chỉ chấp nhận JSON:
+Suppose an endpoint accepts only JSON:
 
 ```http
 POST /api/orders HTTP/1.1
@@ -255,52 +255,52 @@ Content-Type: application/json
 {"sku":"P-42","quantity":2}
 ```
 
-Sau bước media type và size, parser JSON phải kiểm tra **cú pháp**. Một số dữ liệu không phải JSON hợp lệ:
+After media type and size checks, the JSON parser must verify **syntax**. Examples that are not valid JSON:
 
 ```javascript
-// Ví dụ KHÔNG phải JSON chuẩn:
-{sku: "P-42", quantity: 2} // Tên property không có nháy kép
-{"quantity": 2,}           // Dấu phẩy cuối
-{'quantity': 2}            // Nháy đơn
-{"quantity": 2 /* note */} // Chú thích
+// Examples that are NOT standard JSON:
+{sku: "P-42", quantity: 2} // Unquoted property names
+{"quantity": 2,}           // Trailing comma
+{'quantity': 2}            // Single quotes
+{"quantity": 2 /* note */} // Comments
 ```
 
-Không được gọi trực tiếp parser JSON lên body `text/html` chỉ vì request URI là `/api/orders`; với HTML hoặc XML phải dùng parser khác nếu endpoint hỗ trợ. Ngược lại, không dùng parser form cho body JSON chỉ vì nó chứa các ký tự `=` hoặc `&`.
+Do not invoke a JSON parser directly on a `text/html` body merely because the request URI is `/api/orders`; use the right parser for HTML or XML if the endpoint supports them. Conversely, do not feed a JSON body to a form parser simply because it contains `=` or `&`.
 
-### JSON đúng cú pháp chưa chắc đúng schema
+### Syntactically Valid JSON Is Not Necessarily Schema-Valid
 
 ```json
 {"sku":"P-42","quantity":"2"}
 ```
 
-Parser JSON đọc được. Nhưng `quantity` là **string**, còn hợp đồng có thể yêu cầu **integer**.
+The JSON parser reads it. Yet `quantity` is a **string**, whereas the contract may require an **integer**.
 
 ```json
 {"sku":"P-42","quantity":-3}
 ```
 
-Cũng đúng cú pháp. Tuy nhiên giá trị có thể vi phạm quy tắc số lượng dương.
+Syntactically valid as well. However, the value may violate a positive-quantity rule.
 
-Đây là ranh giới giữa **parse thành công** và **validation thành công**. Nếu mapper tự chuyển `"2"` thành số 2, hệ thống có thể đang dùng một chính sách ép kiểu mà contract chưa cho phép.
+This is the boundary between **successful parsing** and **successful validation**. If a mapper silently coerces `"2"` into the number 2, the system may be applying a coercion policy not authorized by the contract.
 
-### Một JSON document, không phải nhiều document nối nhau
+### One JSON Document, Not Multiple Concatenated Documents
 
-Nếu hợp đồng mong một body JSON đơn lẻ, cần từ chối nội dung kiểu:
+If the contract expects a single JSON body, reject input like:
 
 ```text
 {"sku":"P-42","quantity":2}
 {"sku":"P-43","quantity":3}
 ```
 
-Đây là hai JSON object ghép liên tiếp, **không phải một JSON document hợp lệ** theo kiểu request thông thường. Một parser stream có thể đọc object đầu và để sót object sau; hãy kiểm tra **trailing tokens** hoặc dùng cơ chế parse một document với kiểm tra hết dữ liệu.
+These are two consecutive JSON objects, **not a single valid JSON document** for typical request contracts. A streaming parser might read the first object and leave the second behind; check for **trailing tokens** or parse a single document verifying end-of-input.
 
-Nếu API thật sự dùng NDJSON hoặc JSON stream, phải khai báo media type/hợp đồng riêng và giới hạn **từng record lẫn tổng dữ liệu**.
+If an API genuinely uses NDJSON or JSON streams, declare a dedicated media type/contract and limit **both individual records and total data**.
 
-## 8. Lược đồ (schema) xác định hình dạng dữ liệu
+## 8. Schemas Define Data Shape
 
-Schema là mô tả có thể kiểm tra về **cấu trúc, kiểu và ràng buộc** của representation. Với JSON, một lựa chọn thông dụng là JSON Schema.
+A schema is a verifiable description of **structure, types, and constraints** of a representation. For JSON, a common choice is JSON Schema.
 
-Hợp đồng request tạo đơn mẫu:
+Sample order creation request contract:
 
 ```json
 {
@@ -327,72 +327,72 @@ Hợp đồng request tạo đơn mẫu:
 }
 ```
 
-Theo schema minh họa này:
+Under this illustrative schema:
 
-- `sku` và `quantity` là hai property bắt buộc.
-- `sku` phải là string không rỗng, tối đa 64 ký tự theo cách đếm của JSON Schema.
-- `quantity` phải là integer nằm trong đoạn từ 1 đến 100.
-- `note` là field tùy chọn; **nếu có** phải là string tối đa 500 ký tự. `null` không hợp lệ trừ khi schema nêu tường minh.
-- `additionalProperties: false` từ chối những property không được khai báo.
+- `sku` and `quantity` are required properties.
+- `sku` must be a non-empty string, up to 64 characters per JSON Schema's counting rules.
+- `quantity` must be an integer between 1 and 100 inclusive.
+- `note` is optional; **if present**, it must be a string of at most 500 characters. `null` is invalid unless explicitly allowed by the schema.
+- `additionalProperties: false` rejects undeclared properties.
 
-Hai request:
+Both requests:
 
 ```json
 {"sku":"P-42","quantity":2}
 ```
 
-và:
+and:
 
 ```json
 {"sku":"P-42","quantity":2,"note":""}
 ```
 
-đều phù hợp schema trên, vì `note` tùy chọn và string rỗng vẫn có `maxLength <= 500`. Nếu nghiệp vụ không chấp nhận ghi chú rỗng, cần thêm `minLength: 1` hoặc quy tắc validation khác.
+conform to the schema above, because `note` is optional and an empty string satisfies `maxLength <= 500`. If the domain rejects blank notes, add `minLength: 1` or another validation rule.
 
-### Schema không thay thế giới hạn byte
+### Schemas Do Not Replace Byte Limits
 
-`maxLength` ở JSON Schema đếm độ dài chuỗi theo định nghĩa schema (đơn vị Unicode), **không phải tổng byte body HTTP**. JSON đã escape ký tự còn có thể có kích thước truyền tải khác với chuỗi đã parse.
+`maxLength` in JSON Schema counts string length per schema definition (Unicode units), **not total HTTP body bytes**. Escaped characters in JSON can also make wire size differ from parsed string length.
 
-`maxItems` hoặc `maxProperties` có thể giúp giới hạn cấu trúc, nhưng không thay thế **streaming byte limit**, timeout và parser constraints. Đặt cả hai loại kiểm soát.
+`maxItems` or `maxProperties` help bound structure, yet they do not replace **streaming byte limits**, timeouts, and parser constraints. Enforce both types of controls.
 
-### Chính sách field lạ và tương thích API
+### Unknown-Field Policies and API Compatibility
 
-`additionalProperties: false` giúp hợp đồng strict nhưng có thể ảnh hưởng khả năng mở rộng: khi client mới gửi thêm field, server cũ sẽ từ chối. Khi thiết kế versioning, cần quyết định:
+`additionalProperties: false` keeps contracts strict but can affect extensibility: if newer clients send extra fields, older servers reject them. When designing versioning, decide:
 
-- Từ chối field lạ để phát hiện lỗi đánh máy và input bất ngờ?
-- Hay bỏ qua field lạ để tăng tương thích tiến/lùi?
+- Reject unknown fields to catch typos and unexpected inputs?
+- Or ignore unknown fields to improve forward/backward compatibility?
 
-Không có một lựa chọn bắt buộc cho mọi API. **Dù chấp nhận field lạ, không tự ánh xạ chúng thành quyền hoặc thuộc tính nhạy cảm**. Dùng DTO/allowlist field và kiểm soát mass assignment.
+There is no single mandatory choice for all APIs. **Even when accepting unknown fields, never bind them directly to privileges or sensitive attributes.** Use DTOs/field allowlists and guard against mass assignment.
 
-## 9. Từ schema tới validation nghiệp vụ và quyền
+## 9. From Schema to Business Validation and Authorization
 
-Schema ở mức cấu trúc có thể cho biết `quantity` là integer dương. Nhưng nó không tự biết SKU có trong kho hay người gọi có quyền đặt sản phẩm.
+A structural schema can confirm that `quantity` is a positive integer. Yet it does not know whether the SKU is in stock or whether the caller is allowed to order the product.
 
-Ví dụ request:
+Example request:
 
 ```json
 {"sku":"P-42","quantity":2}
 ```
 
-Những kiểm tra sau là khác tầng:
+The following checks belong to different layers:
 
-| Loại kiểm tra | Ví dụ | Kết quả khi sai |
+| Check type | Example | Outcome on failure |
 |---|---|---|
-| JSON syntax | Thiếu dấu `}` | Parser error |
-| Schema/type | `"quantity":"2"` | Sai kiểu |
-| Ràng buộc field | `"quantity":-2` | Ngoài miền giá trị |
-| Tham chiếu dữ liệu | SKU `P-42` không có trong catalog | Sai trạng thái dữ liệu/điều kiện ứng dụng |
-| Authorization | Người gọi không có quyền đặt cho tài khoản khác | Lỗi quyền |
-| Cạnh tranh dữ liệu | Hàng đã hết do request khác mua trước | Xung đột hoặc quy tắc nghiệp vụ |
-| Chống lặp | Client retry POST tạo đơn hai lần | Cần chính sách idempotency nếu yêu cầu |
+| JSON syntax | Missing `}` | Parser error |
+| Schema/type | `"quantity":"2"` | Type mismatch |
+| Field constraint | `"quantity":-2` | Out of range |
+| Data reference | SKU `P-42` absent from catalog | Invalid data state / app condition |
+| Authorization | Caller lacks permission to order for another account | Permission error |
+| Concurrency | Stock depleted by an earlier concurrent request | Conflict or business rule failure |
+| Duplicate prevention | Client retries an order-creation POST twice | Requires idempotency policy if needed |
 
-Đừng xác thực **chỉ trên client**; JavaScript chạy trong trình duyệt có thể bị bỏ qua hoặc chỉnh sửa. Server phải kiểm tra lại những ràng buộc ảnh hưởng dữ liệu, quyền và tài nguyên.
+Do not validate **only on the client**; JavaScript running in a browser can be bypassed or modified. The server must re-validate every constraint affecting data, permissions, and resources.
 
-Đồng thời, không coi việc deserialize DTO là authorization. JSON hợp lệ có `{"isAdmin":true}` vẫn phải bị chặn nếu field đó không thuộc request contract hoặc người gọi không có quyền thay đổi.
+Likewise, never treat DTO deserialization as authorization. Valid JSON containing `{"isAdmin":true}` must still be blocked if that field is outside the request contract or the caller lacks permission to change it.
 
-## 10. Null, missing, chuỗi rỗng và kiểu số trong schema
+## 10. Null, Missing, Empty Strings, and Numeric Types in Schemas
 
-Bốn payload khác nhau:
+Four different payloads:
 
 ```json
 {}
@@ -410,28 +410,28 @@ Bốn payload khác nhau:
 {"sku":"P-42","quantity":0}
 ```
 
-Với schema ở phần 8:
+Against the schema in section 8:
 
-- `{}` sai vì thiếu hai field bắt buộc.
-- `sku:null` sai vì `sku` phải là string.
-- `sku:""` sai vì `minLength: 1`.
-- `quantity:0` sai vì `minimum: 1`.
+- `{}` fails because two required fields are missing.
+- `sku:null` fails because `sku` must be a string.
+- `sku:""` fails because of `minLength: 1`.
+- `quantity:0` fails because of `minimum: 1`.
 
-**Property vắng mặt khác property chứa `null`**; `required` trong JSON Schema kiểm tra sự hiện diện, còn `type` và những ràng buộc khác kiểm tra giá trị. Nếu field có thể null, schema phải diễn đạt rõ, ví dụ `"type": ["string", "null"]` cho field phù hợp.
+**An absent property differs from a property set to `null`**; `required` in JSON Schema checks presence, whereas `type` and other keywords check the value. If a field may be null, the schema must state so explicitly, e.g. `"type": ["string", "null"]` where appropriate.
 
-### Số chính xác và datetime
+### Exact Numbers and Datetimes
 
-Đối với tiền, JSON Schema `"type":"number"` không đảm bảo mọi client dùng decimal chính xác; nên quy định đơn vị tiền, scale, giới hạn và kiểu biểu diễn (`integer minor units` hoặc `decimal string` nếu hợp đồng chọn).
+For money, JSON Schema `"type":"number"` does not guarantee all clients use exact decimals; specify currency units, scale, bounds, and representation (`integer minor units` or `decimal string` if chosen by the contract).
 
-Với timestamp `"2026-11-29T09:00:00Z"`, có thể dùng `"format":"date-time"` và một JSON Schema validator được cấu hình hỗ trợ **format assertion** phù hợp. Nhưng trong các vocabulary/schema version, `format` có thể chỉ là **annotation** nếu không bật assertion. Vẫn cần kiểm tra offset, timezone, miền thời gian và quy tắc nghiệp vụ ở tầng ứng dụng.
+For timestamps like `"2026-11-29T09:00:00Z"`, you can use `"format":"date-time"` with a JSON Schema validator configured for **format assertion**. Note that in certain vocabularies/schema drafts, `format` may be treated only as an **annotation** unless assertion is enabled. Application-layer checks for offset, time zone, valid ranges, and business rules remain necessary.
 
-### Trường chứa cấu trúc quá sâu
+### Deeply Nested Structures
 
-Một JSON document có thể đúng schema từng field nhưng gây quá tải trước cả khi schema validator hoàn tất. Chặn độ sâu parser, số phần tử, độ dài string và tổng body byte **trong khi parse**, không đợi sau khi tạo toàn bộ object.
+A JSON document can pass every per-field schema rule yet overload resources before schema validation finishes. Enforce parser depth, element count, string length, and total body bytes **while parsing**, without waiting until a complete object graph is constructed.
 
-## 11. Với XML, form và multipart: giới hạn phải theo định dạng
+## 11. For XML, Forms, and Multipart: Limits Must Match the Format
 
-Kiểm tra kiểu nội dung không có nghĩa tất cả body đều được đưa vào JSON parser. Mỗi media type cần bộ kiểm soát phù hợp.
+Validating content types does not mean pushing every body into a JSON parser. Each media type needs its own controls.
 
 ### XML
 
@@ -441,11 +441,11 @@ Content-Type: application/xml
 <order><sku>P-42</sku><quantity>2</quantity></order>
 ```
 
-XML parser phải kiểm tra **well-formedness**; schema XML như XSD có thể kiểm tra cấu trúc và kiểu. Với dữ liệu XML từ bên ngoài, cấu hình parser hạn chế/không cho phép external entities, DTD và tải tài nguyên không cần thiết để giảm rủi ro **XXE** và mở rộng entity gây tiêu tốn tài nguyên.
+The XML parser must verify **well-formedness**; an XML schema like XSD can validate structure and types. For external XML input, configure parsers to restrict/disable external entities, DTDs, and unnecessary resource fetching to mitigate **XXE** and entity-expansion attacks.
 
-Những giá trị `<quantity>2</quantity>` ở mức cú pháp XML là text; việc chuyển thành số nguyên phải theo schema/logic ứng dụng. Giới hạn kích thước, độ sâu và số node vẫn quan trọng.
+Values like `<quantity>2</quantity>` are text at the XML syntax level; converting them to integers follows schema/application logic. Size, depth, and node-count limits remain vital.
 
-### Form URL-encoded
+### Form URL-Encoded
 
 ```http
 Content-Type: application/x-www-form-urlencoded
@@ -453,11 +453,11 @@ Content-Type: application/x-www-form-urlencoded
 sku=P-42&quantity=2
 ```
 
-Parser form phải percent-decode và giải mã charset phù hợp, **giới hạn số cặp và độ dài tên/giá trị**. Sau parse, `quantity` ban đầu là chuỗi `"2"`; ứng dụng phải chuyển sang integer theo hợp đồng rồi validate.
+Form parsers must percent-decode and decode charsets appropriately while **limiting pair count and name/value lengths**. After parsing, `quantity` starts as the string `"2"`; the application converts it to an integer per contract and validates it.
 
-Tên trùng lặp `role=user&role=admin` có thể gây sai lệch nếu proxy, framework và business code chọn giá trị khác nhau. Hãy quy định khi nào nhiều giá trị hợp lệ; từ chối tên lặp bất thường với trường chỉ được gửi một lần.
+Duplicate names like `role=user&role=admin` can cause discrepancies if proxies, frameworks, and business code pick different occurrences. Specify when multiple values are valid; reject unexpected duplicates for single-valued fields.
 
-### Multipart upload
+### Multipart Upload
 
 ```http
 Content-Type: multipart/form-data; boundary=DemoB7
@@ -470,91 +470,91 @@ Content-Disposition: form-data; name="description"
 Content-Disposition: form-data; name="file"; filename="avatar.png"
 Content-Type: image/png
 
-[byte PNG gốc]
+[raw PNG bytes]
 --DemoB7--
 ```
 
-Đây là **minh họa cấu trúc**; multipart thực dùng CRLF và byte file thật thay cho placeholder.
+This is a **structural illustration**; real multipart uses CRLFs and actual file bytes instead of placeholders.
 
-Các giới hạn cần áp dụng gồm:
+Limits to enforce include:
 
-1. Tổng byte request multipart, bao gồm delimiter và header part.
-2. **Số part** tối đa.
-3. Kích thước và thời gian xử lý **mỗi part/file**.
-4. Độ dài tên part, `filename` và header trong part.
-5. Giới hạn bộ nhớ/file tạm và dung lượng lưu trên đĩa.
-6. Kiểm tra loại file/định dạng thực nếu nghiệp vụ yêu cầu.
-7. Bảo vệ tên file/path traversal; tạo tên lưu do server quản lý.
+1. Total multipart request bytes, including delimiters and part headers.
+2. Maximum **part count**.
+3. Size and processing time **per part/file**.
+4. Length limits on part names, `filename`, and part headers.
+5. In-memory/temp-file limits and disk storage quotas.
+6. Verification of actual file type/format when required by business rules.
+7. Filename/path-traversal protections; server-managed storage names.
 
-`multipart/form-data` cần tham số `boundary`; nếu thiếu hoặc không khớp body, parser sẽ thất bại. **Không tự chuyển toàn bộ multipart body sang UTF-8 String** để tách các file nhị phân.
+`multipart/form-data` requires the `boundary` parameter; if missing or mismatched with the body, the parser will fail. **Never convert the entire multipart body to a UTF-8 `String`** to split binary files.
 
-## 12. Chống tải lên file giả mạo và dữ liệu không an toàn
+## 12. Defending Against Spoofed Files and Unsafe Data
 
-Ví dụ client gửi:
+Suppose a client sends:
 
 ```http
 Content-Disposition: form-data; name="file"; filename="photo.png"
 Content-Type: image/png
 
-[byte của executable hoặc định dạng khác]
+[bytes of an executable or another format]
 ```
 
-Cả `filename` và part `Content-Type` đều do bên gửi khai báo. Để bảo vệ upload:
+Both `filename` and the part's `Content-Type` are sender-declared. To protect uploads:
 
-- Dùng **allowlist định dạng** phù hợp nghiệp vụ, không chỉ kiểm tra phần mở rộng tệp.
-- Kiểm tra **byte signature** và xác nhận cấu trúc bằng thư viện decode an toàn khi cần. Magic bytes chỉ là một chỉ dấu; không chứng minh file vô hại.
-- Giới hạn số byte, thời gian xử lý, pixel/dimension với ảnh, số trang với PDF hoặc tài nguyên tiêu tốn nhiều CPU/RAM theo loại file.
-- Không cho `filename` quyết định đường dẫn tuyệt đối hoặc thư mục cha; chuẩn hóa và tạo tên lưu riêng.
-- Không tự động thực thi file, macro hoặc script; xử lý tệp không tin cậy trong môi trường hạn chế theo chính sách.
-- Với dữ liệu từ người dùng phục vụ lại qua trình duyệt, cấu hình media type, `Content-Disposition`, `X-Content-Type-Options: nosniff` và các kiểm soát trình duyệt phù hợp.
-- Giới hạn tài nguyên **sau giải nén/giải mã file**: một file ảnh/ZIP nhỏ có thể đòi hỏi bộ nhớ hoặc không gian đĩa rất lớn khi xử lý.
+- Use a business-appropriate **format allowlist**, not just file-extension checks.
+- Inspect **byte signatures** and verify structure with a safe decoding library when needed. Magic bytes are only an indicator; they do not prove a file is harmless.
+- Limit byte sizes, processing times, image dimensions/pixels, PDF page counts, or CPU/RAM-heavy dimensions by file type.
+- Never allow `filename` to determine absolute paths or parent directories; sanitize and generate distinct storage names.
+- Never auto-execute files, macros, or scripts; process untrusted files in restricted environments per policy.
+- When serving user-uploaded content back to browsers, configure proper media types, `Content-Disposition`, `X-Content-Type-Options: nosniff`, and suitable browser controls.
+- Enforce resource limits **after decompression/decoding**: a small image or ZIP file can demand massive RAM or disk space during processing.
 
-Cần phân biệt **định dạng hợp lệ** với **an toàn để sử dụng**. Một file PNG hợp lệ vẫn có thể quá lớn để decode hoặc chứa metadata không phù hợp chính sách; một file PDF hợp lệ có thể mang nội dung không mong muốn.
+Distinguish **valid format** from **safe to use**. A valid PNG may still be too large to decode safely or contain policy-violating metadata; a valid PDF may still carry unwanted active content.
 
-## 13. Kiến trúc kiểm tra theo tầng: proxy, HTTP server, parser, ứng dụng
+## 13. Layered Validation Architecture: Proxy, HTTP Server, Parser, Application
 
-Một thiết kế thực tế có nhiều lớp:
+A practical design spans multiple layers:
 
 ```text
 Client
    │
    ▼
 Reverse proxy / API gateway
-   ├─ Giới hạn header/request size, timeout, rate
-   └─ Chính sách route/auth cơ bản
+   ├─ Header/request size limits, timeouts, rate limits
+   └─ Basic routing/auth policies
    │
    ▼
 HTTP server / framework
-   ├─ Parse request line/header/framing chuẩn
-   ├─ Nhận body stream, chặn upload quá lớn
-   ├─ Xử lý content coding nếu hỗ trợ
-   └─ Chọn parser từ Content-Type
+   ├─ Standard request-line/header/framing parsing
+   ├─ Stream body, reject oversized uploads
+   ├─ Handle content coding if supported
+   └─ Select parser from Content-Type
    │
    ▼
 Parser + schema validator
-   ├─ Kiểm tra cú pháp/media subtype
-   ├─ Giới hạn độ sâu, số phần tử, kích thước
-   └─ Kiểm tra field/type/required/range
+   ├─ Check syntax/media subtype
+   ├─ Limit depth, element count, size
+   └─ Check fields/types/required/ranges
    │
    ▼
-Ứng dụng
-   ├─ Authorization theo tài nguyên
-   ├─ Kiểm tra nghiệp vụ, tham chiếu, xung đột
-   └─ Ghi dữ liệu / thực hiện tác vụ
+Application
+   ├─ Resource-level authorization
+   ├─ Business, reference, and conflict checks
+   └─ Persist data / execute operation
    │
    ▼
-HTTP response status + Content-Type + body theo hợp đồng
+HTTP response status + Content-Type + body per contract
 ```
 
-Không nên dựa **duy nhất** vào một limit ở API gateway rồi để backend nhận body vô hạn: đường gọi nội bộ, cấu hình proxy bị đổi hoặc hành vi giải nén có thể khiến hạn mức mất hiệu lực.
+Do not rely **solely** on a single limit at the API gateway while leaving the backend accepting unbounded bodies: internal call paths, proxy config changes, or proxy decompression can bypass that safeguard.
 
-Ngược lại, chỉ kiểm tra trong controller sau khi framework đã bind toàn bộ body vào object cũng có thể là **quá muộn** đối với request lớn. Cần đặt hạn mức ở tầng thực sự tiêu thụ byte/allocate bộ nhớ.
+Conversely, checking only inside a controller after the framework already bound the entire body into an object can be **too late** for large requests. Place limits at the layer that actually consumes bytes and allocates memory.
 
-### Khi nào dừng nhận dữ liệu?
+### When to Stop Receiving Data?
 
-Nếu đã biết media type không được hỗ trợ hoặc `Content-Length` vượt giới hạn, server có thể từ chối sớm. Tuy nhiên, client có thể đã bắt đầu gửi body và trạng thái kết nối có thể phức tạp. Hãy để HTTP server/framework quản lý việc **đọc bỏ, đóng stream/kết nối hoặc hủy request** an toàn; đừng tự viết framing HTTP.
+If the media type is already known to be unsupported or `Content-Length` exceeds the limit, the server can reject early. However, the client may have already started sending the body and connection state can be subtle. Let the HTTP server/framework handle **draining, closing the stream/connection, or aborting the request** safely; do not hand-roll HTTP framing.
 
-`Expect: 100-continue` trong HTTP/1.1 có thể giúp client hỏi server trước khi gửi body lớn:
+`Expect: 100-continue` in HTTP/1.1 lets a client check with the server before sending a large body:
 
 ```http
 POST /api/import HTTP/1.1
@@ -564,31 +564,31 @@ Expect: 100-continue
 Content-Length: 10485760
 ```
 
-Server có thể đánh giá điều kiện và trả response cuối cùng `413` hoặc `415` thay vì `100 Continue`. Nhưng cơ chế này **không bảo đảm** client chưa gửi byte body; triển khai và thời điểm gửi có thể khác nhau. `100 Continue` cũng chỉ là phản hồi **tạm thời**, không phải xác nhận import thành công.
+The server can evaluate conditions and return a final `413` or `415` response instead of `100 Continue`. Yet this mechanism **does not guarantee** the client has not sent body bytes yet; implementations and timings vary. `100 Continue` is also merely an **interim** response, not confirmation that the import succeeded.
 
-## 14. Chọn status code đúng loại lỗi
+## 14. Choosing the Right Status Code for Each Error Type
 
-| Status | Ý nghĩa và hoàn cảnh thường gặp |
+| Status | Meaning and common scenarios |
 |---|---|
-| `400 Bad Request` | Request sai cú pháp hoặc không đọc được theo cách server yêu cầu, ví dụ JSON malformed |
-| `401 Unauthorized` | Request thiếu thông tin xác thực hợp lệ; tên mã là Unauthorized nhưng thực tế liên quan authentication |
-| `403 Forbidden` | Server hiểu request nhưng từ chối vì quyền/chính sách |
-| `406 Not Acceptable` | Không cung cấp được representation response thỏa các media range trong `Accept` và server chọn từ chối |
-| `409 Conflict` | Xung đột với trạng thái hiện tại của tài nguyên |
-| `411 Length Required` | Server yêu cầu Content-Length hợp lệ theo điều kiện của endpoint |
-| `413 Content Too Large` | Nội dung request vượt giới hạn server chấp nhận |
-| `414 URI Too Long` | URI/request target quá dài |
-| `415 Unsupported Media Type` | Media type hoặc content coding của request không được hỗ trợ |
-| `422 Unprocessable Content` | Media type/cú pháp hiểu được nhưng không thể xử lý chỉ dẫn chứa trong content |
-| `429 Too Many Requests` | Giới hạn số lượng/tốc độ request |
-| `431 Request Header Fields Too Large` | Header field quá lớn |
-| `500 Internal Server Error` | Lỗi server ngoài dự kiến; không nên là mặc định cho lỗi input dự kiến |
+| `400 Bad Request` | Malformed request syntax or unreadable per server expectations, e.g., malformed JSON |
+| `401 Unauthorized` | Request lacks valid authentication credentials; named Unauthorized yet relates to authentication |
+| `403 Forbidden` | Server understands the request but refuses due to permissions/policy |
+| `406 Not Acceptable` | Cannot produce a response representation matching `Accept` media ranges and server chooses to reject |
+| `409 Conflict` | Conflicts with the current state of the target resource |
+| `411 Length Required` | Server requires a valid Content-Length per endpoint conditions |
+| `413 Content Too Large` | Request content exceeds server-accepted limit |
+| `414 URI Too Long` | URI/request target is too long |
+| `415 Unsupported Media Type` | Request media type or content coding is unsupported |
+| `422 Unprocessable Content` | Media type and syntax are understood, yet contained instructions cannot be processed |
+| `429 Too Many Requests` | Request count/rate limit exceeded |
+| `431 Request Header Fields Too Large` | Header fields are too large |
+| `500 Internal Server Error` | Unexpected server failure; should not be the default for expected input errors |
 
-**Không có một bảng ánh xạ bắt buộc giữa mọi lỗi schema và `400`/`422` cho mọi API.** Ví dụ một API dùng `400` cho trường bắt buộc bị thiếu; API khác phân biệt cú pháp sai bằng `400` và ràng buộc dữ liệu sai bằng `422`. Quan trọng là công bố quy tắc và giữ nhất quán.
+**There is no single mandatory mapping between every schema error and `400`/`422` across all APIs.** For example, one API uses `400` for missing required fields; another distinguishes syntax errors (`400`) from data constraint errors (`422`). What matters is publishing the rules and staying consistent.
 
-Tên `413 Content Too Large` là cách gọi trong HTTP Semantics hiện đại; nhiều tài liệu cũ ghi `413 Payload Too Large`. Cùng số mã `413`.
+The name `413 Content Too Large` is modern HTTP Semantics terminology; many older docs say `413 Payload Too Large`. Both refer to code `413`.
 
-### Ví dụ response khi gửi sai media type
+### Example Response When Sending the Wrong Media Type
 
 Request:
 
@@ -600,7 +600,7 @@ Content-Type: text/plain
 sku=P-42&quantity=2
 ```
 
-Response có thể là:
+Response might be:
 
 ```http
 HTTP/1.1 415 Unsupported Media Type
@@ -614,9 +614,9 @@ Content-Type: application/problem+json
 }
 ```
 
-Đây là body lỗi theo Problem Details (RFC 9457), không phải đơn hàng được tạo. **Response error có thể có media type khác request.** Client phải đọc status và `Content-Type` response thực tế trước khi gọi parser.
+This is a Problem Details (RFC 9457) error body, not a created order. **Error responses can have a different media type from the request.** Clients must inspect the actual response status and `Content-Type` before invoking a parser.
 
-### Ví dụ response khi quá giới hạn
+### Example Response When Exceeding Size Limits
 
 ```http
 HTTP/1.1 413 Content Too Large
@@ -630,11 +630,11 @@ Content-Type: application/problem+json
 }
 ```
 
-Mức giới hạn trong ví dụ là chính sách riêng của endpoint. Nếu giới hạn tạm thời và có ngữ nghĩa phù hợp, server có thể dùng `Retry-After` theo HTTP semantics; không phải mọi `413` đều có thể giải quyết chỉ bằng việc gửi lại cùng body.
+The limit in this example is an endpoint-specific policy. If a limit is temporary and semantics fit, the server may include `Retry-After` per HTTP semantics; not every `413` can be resolved simply by resending the exact same body.
 
-## 15. Java: đọc `InputStream` với giới hạn byte
+## 15. Java: Reading an `InputStream` with a Byte Limit
 
-Để minh họa lớp bảo vệ size, ví dụ Java dưới đây đọc **tối đa 1 MiB** từ một `InputStream`. Nó có thể được dùng cho body JSON nhỏ sau khi HTTP server đã xử lý framing và — nếu có — content coding theo chính sách.
+To illustrate a size-guard layer, the Java code below reads **at most 1 MiB** from an `InputStream`. It can be used for small JSON bodies after the HTTP server has handled framing and—if applicable—content coding per policy.
 
 ```java
 import java.io.ByteArrayOutputStream;
@@ -671,20 +671,20 @@ public final class BoundedBodyReader {
 }
 ```
 
-Đoạn code có các tính chất:
+Properties of this code:
 
-- **Đếm byte khi đọc** thay vì chỉ tin `Content-Length`.
-- Dừng khi quá giới hạn, không tự nạp toàn bộ request vô hạn vào RAM.
-- Chỉ phù hợp với **JSON nhỏ**; ở những endpoint rất lớn, nên dùng parser streaming có giới hạn thay vì `ByteArrayOutputStream`.
-- Chưa tự động gửi HTTP status; tầng HTTP/controller phải bắt `BodyTooLargeException` và xử lý theo hợp đồng, thường là `413`.
-- Không quản lý việc hủy kết nối/đọc bỏ body còn lại; trách nhiệm này thuộc HTTP server/framework.
-- Nếu `InputStream` đã được framework **giải nén**, giới hạn này áp dụng cho **byte sau giải nén**; vẫn cần giới hạn byte truyền tải ở tầng trước.
+- **Counts bytes while reading** instead of trusting `Content-Length` alone.
+- Stops when the limit is exceeded, avoiding unbounded allocation in RAM.
+- Suitable only for **small JSON**; for very large endpoints, use a bounded streaming parser instead of `ByteArrayOutputStream`.
+- Does not emit HTTP statuses directly; the HTTP/controller layer must catch `BodyTooLargeException` and respond per contract, typically `413`.
+- Does not manage aborting the connection or draining remaining body bytes; that belongs to the HTTP server/framework.
+- If the `InputStream` was already **decompressed** by the framework, this limit applies to **decompressed bytes**; a wire-byte limit is still needed at an earlier layer.
 
-**Cẩn trọng về thứ tự:** không gọi `readAllBytes()` trên request body lớn rồi kiểm tra `length`. Khi đó dữ liệu đã có thể chiếm hết bộ nhớ trước khi bị từ chối.
+**Order matters:** do not call `readAllBytes()` on a large request body and check `length` afterward. By then, the data may have already exhausted memory before rejection.
 
-## 16. Java và Jackson: kiểm tra JSON syntax, kiểu và schema
+## 16. Java and Jackson: Validating JSON Syntax, Types, and Schema
 
-Java JDK không tự cung cấp JSON Schema validator. Ví dụ sau dùng **Jackson Databind** (thư viện ngoài JDK) để minh họa parse JSON và kiểm tra một vài ràng buộc cơ bản. Đây **không phải** một trình thực thi toàn bộ JSON Schema ở mục 8.
+The Java JDK does not include a built-in JSON Schema validator. The example below uses **Jackson Databind** (an external library) to illustrate parsing JSON and validating several basic constraints. This is **not** a full implementation of the JSON Schema from section 8.
 
 ```java
 import com.fasterxml.jackson.core.JsonParser;
@@ -737,50 +737,50 @@ public class OrderBodyValidator {
 }
 ```
 
-Những điểm cần đọc kỹ:
+Key points to read carefully:
 
-- Parser kiểm tra cú pháp JSON và code kiểm tra **một giá trị top-level duy nhất**, không bỏ qua dữ liệu thừa sau document.
-- `quantity.isIntegralNumber()` kiểm tra kiểu số nguyên trước khi chuyển sang Java `int`; tránh ép ngầm string `"2"` hoặc số quá lớn.
-- `sku.textValue().length()` trong Java đo UTF-16 code unit; ví dụ code ghi rõ điều đó. Nếu muốn tuân thủ **JSON Schema `maxLength`** theo số Unicode code point, phải dùng validator JSON Schema chuẩn hoặc cách đếm phù hợp.
-- Code chưa kiểm tra `additionalProperties: false`, chưa xử lý `note`, chưa áp dụng parser depth constraints, chưa xác thực quyền hoặc SKU trong cơ sở dữ liệu. Đây là **minh họa kiểm tra một phần**.
-- Với môi trường production, cấu hình parser/mapper và validator chuẩn phù hợp; áp dụng giới hạn **byte, độ sâu và tài nguyên** trước khi tạo toàn bộ `JsonNode`.
+- The parser checks JSON syntax, and the code enforces **a single top-level value**, rejecting trailing tokens after the document.
+- `quantity.isIntegralNumber()` verifies an integer type before converting to Java `int`, avoiding silent coercion of `"2"` or overflowing numbers.
+- `sku.textValue().length()` in Java measures UTF-16 code units, as explicitly noted in the message. To match **JSON Schema `maxLength`** in Unicode code points, use a standard JSON Schema validator or appropriate counting.
+- The code does not yet enforce `additionalProperties: false`, handle `note`, apply parser depth constraints, or verify permissions/SKU in a database. It is a **partial validation illustration**.
+- In production, configure the parser/mapper and a compliant validator appropriately; enforce **byte, depth, and resource** limits before materializing a full `JsonNode` tree.
 
-Ví dụ tích hợp tầng HTTP (mã giả):
+Pseudocode for HTTP-layer integration:
 
 ```text
 on POST /api/orders:
-  xác thực và kiểm tra Content-Type request
-  từ chối Content-Length vượt mức nếu khai báo đáng tin theo HTTP layer
-  boundedRead(bodyStream) hoặc streaming parser có giới hạn
-  parse đúng một JSON document
-  validate schema + giới hạn field
-  kiểm tra quyền, SKU, tồn kho
-  chỉ sau đó mới thực hiện giao dịch tạo đơn
-  trả status + Content-Type + JSON response đúng hợp đồng
+  authenticate and check request Content-Type
+  reject excessive Content-Length if reliably declared by HTTP layer
+  boundedRead(bodyStream) or bounded streaming parser
+  parse exactly one JSON document
+  validate schema + field bounds
+  check permissions, SKU, inventory
+  only then execute order-creation transaction
+  return status + Content-Type + JSON response per contract
 ```
 
-### Các trường hợp body phải xử lý riêng
+### Body Edge Cases That Require Explicit Handling
 
-- JSON body **0 byte** không phải JSON `null`; nếu endpoint cần một object, từ chối rõ ràng.
-- JSON `null` là một JSON value hợp lệ nhưng không đạt schema có `type: object`.
-- JSON `{}` hợp cú pháp nhưng thiếu `sku` và `quantity`.
-- JSON string `"{...}"` khác JSON object `{...}`.
+- A **0-byte** JSON body is not JSON `null`; if the endpoint requires an object, reject explicitly.
+- JSON `null` is a valid JSON value but fails a schema requiring `type: object`.
+- JSON `{}` is syntactically valid but lacks `sku` and `quantity`.
+- JSON string `"{...}"` differs from JSON object `{...}`.
 
-## 17. Kiểm tra tại client: hỗ trợ sớm nhưng không thay server
+## 17. Client-Side Validation: Early Feedback Without Replacing the Server
 
-Client JavaScript có thể validate trước khi gửi để báo lỗi giao diện nhanh:
+A JavaScript client can validate before sending to provide fast UI feedback:
 
 ```javascript
 function validateOrder(order) {
   if (typeof order.sku !== "string"
       || order.sku.trim().length === 0
       || order.sku.length > 64) {
-    throw new Error("SKU không hợp lệ");
+    throw new Error("Invalid SKU");
   }
   if (!Number.isInteger(order.quantity)
       || order.quantity < 1
       || order.quantity > 100) {
-    throw new Error("Số lượng phải từ 1 đến 100");
+    throw new Error("Quantity must be between 1 and 100");
   }
 }
 
@@ -805,17 +805,17 @@ async function submitOrder(order) {
 }
 ```
 
-Đây là validation **phía client** để cải thiện trải nghiệm, **không phải biện pháp bảo mật cuối cùng**. Client tùy ý có thể bỏ qua nó; server phải tự kiểm tra lại.
+This is **client-side** validation to improve UX, **not a final security boundary**. An arbitrary client can bypass it; the server must validate again.
 
-Ví dụ cũng giả định response thành công luôn có JSON body. Nếu API có thể trả `204 No Content`, cần xử lý status đó trước `response.json()`. Nếu server trả trang HTML lỗi hay `application/problem+json`, client phải đọc response lỗi theo **media type thực tế**.
+The example also assumes successful responses always have a JSON body. If the API can return `204 No Content`, handle that status before `response.json()`. If the server returns an HTML error page or `application/problem+json`, the client must read the error response according to **the actual media type**.
 
-Với form upload `FormData`, đừng tự đặt `Content-Type: multipart/form-data` thiếu boundary: hãy để trình duyệt tạo header/boundary phù hợp. Kiểm tra `file.size` ở client là hữu ích nhưng **không thay được giới hạn server**, và `file.type` cũng do client/metadata cung cấp nên không đủ để chứng minh nội dung hợp lệ.
+For `FormData` uploads, do not manually set `Content-Type: multipart/form-data` without a boundary: let the browser set the header/boundary automatically. Checking `file.size` on the client is helpful yet **never replaces server limits**, and `file.type` is likewise client/metadata-supplied and insufficient to prove valid content.
 
-## 18. Thực hành với `curl`: kiểm thử các trường hợp từ chối
+## 18. Practicing with `curl`: Testing Rejection Cases
 
-Các URL `api.example.test` là ví dụ minh họa, không phải endpoint thật. Khi thực hành, thay bằng server bạn kiểm soát và đối chiếu hợp đồng của endpoint.
+The `api.example.test` URLs are illustrative examples, not live endpoints. When practicing, substitute a server you control and compare against the endpoint contract.
 
-### A. Request JSON hợp lệ
+### A. Valid JSON Request
 
 ```bash
 curl -i 'https://api.example.test/api/orders' \
@@ -824,9 +824,9 @@ curl -i 'https://api.example.test/api/orders' \
   --data-binary '{"sku":"P-42","quantity":2}'
 ```
 
-Kỳ vọng khi endpoint chấp nhận: status thành công theo hợp đồng (ví dụ `201 Created`), response có media type phù hợp. Không thể tự khẳng định mọi server sẽ trả `201`.
+Expected when accepted: success status per contract (e.g., `201 Created`) and response with the matching media type. Do not assume every server returns `201`.
 
-### B. Gửi body có JSON nhưng khai báo sai media type
+### B. Sending a JSON Body with the Wrong Media Type
 
 ```bash
 curl -i 'https://api.example.test/api/orders' \
@@ -834,9 +834,9 @@ curl -i 'https://api.example.test/api/orders' \
   --data-binary '{"sku":"P-42","quantity":2}'
 ```
 
-Nếu endpoint chỉ nhận `application/json` và kiểm tra chặt, có thể trả `415`. Việc byte trông giống JSON không đổi ý nghĩa của header.
+If the endpoint accepts only `application/json` and checks strictly, it may return `415`. Looking like JSON in bytes does not change the header's meaning.
 
-### C. Media type đúng, cú pháp JSON sai
+### C. Right Media Type, Malformed JSON Syntax
 
 ```bash
 curl -i 'https://api.example.test/api/orders' \
@@ -844,9 +844,9 @@ curl -i 'https://api.example.test/api/orders' \
   --data-binary '{"sku":"P-42","quantity":2,}'
 ```
 
-Đây là JSON không hợp lệ vì dấu phẩy cuối. Một API có thể trả `400 Bad Request` và thông tin lỗi parse.
+This is invalid JSON due to the trailing comma. An API may return `400 Bad Request` with parse error details.
 
-### D. JSON đúng cú pháp, schema không đạt
+### D. Valid JSON Syntax, Schema Failure
 
 ```bash
 curl -i 'https://api.example.test/api/orders' \
@@ -854,9 +854,9 @@ curl -i 'https://api.example.test/api/orders' \
   --data-binary '{"sku":"P-42","quantity":"2"}'
 ```
 
-`quantity` là string thay vì integer; status có thể là `400` hoặc `422` tùy quy tắc của API.
+`quantity` is a string instead of an integer; the status may be `400` or `422` depending on the API's rules.
 
-### E. Body vắng mặt nhưng vẫn khai báo JSON
+### E. Absent Body While Declaring JSON
 
 ```bash
 curl -i 'https://api.example.test/api/orders' \
@@ -864,11 +864,11 @@ curl -i 'https://api.example.test/api/orders' \
   --data-binary ''
 ```
 
-Body không chứa một JSON document, kể cả khi header công bố JSON. Nếu endpoint yêu cầu object, xử lý như request thiếu nội dung hoặc sai định dạng theo hợp đồng.
+The body contains no JSON document, even though the header advertises JSON. If the endpoint requires an object, it handles it as a missing-content or malformed request per contract.
 
-### F. Thử giới hạn kích thước
+### F. Testing Size Limits
 
-Tạo một **file test** lớn hơn hạn mức của endpoint bằng công cụ phù hợp trên môi trường của bạn, rồi gửi:
+Generate a **test file** larger than the endpoint's limit using an appropriate tool in your environment, then send it:
 
 ```bash
 curl -i 'https://api.example.test/api/orders' \
@@ -876,97 +876,97 @@ curl -i 'https://api.example.test/api/orders' \
   --data-binary @oversized.json
 ```
 
-Kiểm tra response `413` và log server. Không nên dùng môi trường production hoặc gửi tải lớn lặp đi lặp lại; kiểm thử limit nên thực hiện có kiểm soát. `--data-binary` giữ byte tệp, không tự sửa cú pháp JSON.
+Inspect the `413` response and server logs. Never run limit tests against production or send repeated oversized loads; test limits in a controlled environment. `--data-binary` preserves file bytes without fixing JSON syntax.
 
-### G. Quan sát response
+### G. Observing Responses
 
-Trong trình duyệt, mở **Developer Tools → Network** và đọc:
+In a browser, open **Developer Tools → Network** and inspect:
 
-- Method, request URL, status code và các redirect;
-- `Content-Type` và `Content-Encoding` request;
-- Kích thước request/response và form/raw payload;
-- `Content-Type` response thực tế, không chỉ `Accept` gửi lên;
-- Nội dung lỗi, dấu hiệu body bị cắt và timeout.
+- Method, request URL, status code, and redirects;
+- Request `Content-Type` and `Content-Encoding`;
+- Request/response sizes and form/raw payloads;
+- Actual response `Content-Type`, not just the `Accept` sent;
+- Error payloads, truncation signs, and timeouts.
 
-Các công cụ có thể hiển thị body **đã giải nén hoặc đã decode**, nên không dùng duy nhất số ký tự trên màn hình để khẳng định số byte truyền tải.
+Tools may display **already-decompressed or decoded** bodies, so do not rely solely on displayed character counts to assert wire byte sizes.
 
-## 19. Các lỗi thiết kế và cách sửa
+## 19. Design Mistakes and Fixes
 
-| Sai lầm | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Tin rằng `Content-Type` đúng thì body đúng | Parse lỗi, nhầm dữ liệu | Kiểm tra cú pháp và schema |
-| Dùng `Accept` để parse request | Chọn sai parser | Dựa vào `Content-Type` request |
-| Chỉ kiểm tra `Content-Length` | Stream không khai báo/không được đo | Đếm byte khi nhận |
-| Chỉ giới hạn byte đã nén | Decompression bomb | Giới hạn cả byte giải nén |
-| Đọc toàn bộ body rồi mới so size | OOM, tốn RAM | Bounded stream/read/parser |
-| Chỉ kiểm tra string length | Array sâu, object nhiều property vẫn gây tải | Giới hạn cấu trúc và CPU/time |
-| Tự ép `"2"` thành integer không có contract | Che lỗi client và không nhất quán | Schema strict, quy tắc chuyển kiểu rõ |
-| Bỏ qua unknown field rồi bind vào entity | Mass assignment | Request DTO/allowlist |
-| Chỉ kiểm tra extension file | File giả mạo, nguy cơ xử lý | Xác minh định dạng và giới hạn decode |
-| Tự parse multipart bằng `String.split` | Mất byte file, sai boundary | Parser multipart streaming chuẩn |
-| Trả `500` cho mọi lỗi client | Không phân biệt lỗi để sửa | Ánh xạ status theo tầng lỗi |
-| Retry POST ngay sau timeout | Có thể tạo bản ghi trùng | Idempotency theo hợp đồng, xác minh trạng thái |
-| Tin rằng JSON Schema thay authorization | Lộ hoặc sửa dữ liệu trái phép | Kiểm tra quyền theo tài nguyên/người dùng |
-| Kiểm thử mỗi happy path | Lỗi boundary, null, 413, 415 không phát hiện | Test negative cases và limit |
+| Assuming valid `Content-Type` guarantees valid body | Parse errors, wrong data | Validate syntax and schema |
+| Using `Accept` to parse request bodies | Wrong parser chosen | Rely on request `Content-Type` |
+| Checking `Content-Length` only | Unannounced/unmeasured streams | Count bytes while reading |
+| Limiting only compressed bytes | Decompression bombs | Limit decompressed bytes too |
+| Buffering whole body before checking size | OOM, wasted RAM | Bounded stream/read/parser |
+| Checking only string length | Deep arrays/massive objects still overload | Limit structure and CPU/time |
+| Silently coercing `"2"` to integer without a contract | Masks client bugs, inconsistent behavior | Strict schema, explicit conversion rules |
+| Ignoring unknown fields while binding directly to entities | Mass assignment | Request DTOs/allowlists |
+| Checking only file extension | Spoofed files, processing risks | Verify actual format and decode limits |
+| Hand-parsing multipart with `String.split` | Corrupted file bytes, wrong boundaries | Standard streaming multipart parser |
+| Returning `500` for every client error | Prevents clients from diagnosing issues | Map status codes per error layer |
+| Retrying POST blindly after timeout | Duplicate records created | Contract-defined idempotency, verify state |
+| Treating JSON Schema as authorization | Unauthorized data reads/writes | Enforce per-resource/user permissions |
+| Testing only the happy path | Boundary, null, 413, 415 bugs missed | Test negative cases and limits |
 
-### Lưu ý với cache và redirect
+### Notes on Caching and Redirects
 
-Nếu client request `Accept: application/json` nhưng tự đi theo redirect tới trang login HTML, response cuối có thể là `text/html` với status `200`. Gọi JSON parser ngay sẽ thất bại; đó **không nhất thiết là lỗi lược đồ của endpoint ban đầu**. Khi chẩn đoán, xem chuỗi `3xx`/`Location`, status cuối và `Content-Type` thực tế.
+If a client requests `Accept: application/json` yet automatically follows a redirect to an HTML login page, the final response can be `text/html` with status `200`. Calling a JSON parser directly fails; that **is not necessarily a schema bug on the original endpoint**. When diagnosing, trace the `3xx`/`Location` chain, final status, and actual `Content-Type`.
 
-Cache cũng có thể trả representation khác biến thể mong muốn nếu `Vary: Accept` được cấu hình sai cho endpoint dùng content negotiation. Dù dữ liệu có từ cache hay từ server, client vẫn cần xác định media type trước khi deserialize.
+Caches can also return a representation from the wrong variant if `Vary: Accept` is misconfigured on an endpoint using content negotiation. Whether data arrives from a cache or the origin server, the client must inspect the media type before deserializing.
 
-## 20. Bài tập tự kiểm tra
+## 20. Self-Check Exercises
 
-**Câu 1.** Client gửi `Content-Type: application/json` nhưng body là `<h1>Hello</h1>`. Bước nào phát hiện lỗi?
+**Question 1.** A client sends `Content-Type: application/json` with body `<h1>Hello</h1>`. Which step catches the error?
 
-**Đáp án:** Kiểm tra media type có thể cho phép bước đầu qua vì header công bố JSON. **JSON parser** mới phát hiện body không phải cú pháp JSON. Server không được tin header như bằng chứng nội dung hợp lệ.
+**Answer:** The media-type check may pass initially because the header declares JSON. The **JSON parser** detects that the body is not valid JSON syntax. Servers must never trust headers as proof of valid content.
 
-**Câu 2.** Endpoint cho phép tối đa 1 MiB. Client không gửi `Content-Length`. Có nên bỏ qua kiểm tra size?
+**Question 2.** An endpoint allows at most 1 MiB. The client omits `Content-Length`. Should size checking be skipped?
 
-**Đáp án:** Không. Vẫn phải **đếm byte trong lúc nhận** và từ chối khi vượt hạn mức; HTTP framing có thể không dựa vào Content-Length đã khai báo.
+**Answer:** No. You must still **count bytes while receiving** and reject when the limit is exceeded; HTTP framing may not rely on a declared `Content-Length`.
 
-**Câu 3.** Một request gzip 100 KiB giải nén thành 200 MiB. Chỉ giới hạn raw body 1 MiB có đủ không?
+**Question 3.** A 100 KiB gzip request decompresses to 200 MiB. Is a 1 MiB raw-body limit enough?
 
-**Đáp án:** Không. Cần giới hạn byte sau giải nén và tài nguyên xử lý nén, nếu không có thể tạo decompression bomb.
+**Answer:** No. You must limit decompressed bytes and decompression resources; otherwise a decompression bomb can occur.
 
-**Câu 4.** JSON `{"sku":"P-42","quantity":"2"}` có parse được không? Có đạt schema yêu cầu integer không?
+**Question 4.** Can JSON `{"sku":"P-42","quantity":"2"}` be parsed? Does it pass a schema requiring an integer?
 
-**Đáp án:** Parse JSON được; **không đạt** schema yêu cầu integer vì `"2"` là string.
+**Answer:** It parses as JSON; it **fails** a schema requiring an integer because `"2"` is a string.
 
-**Câu 5.** `additionalProperties: false` trong JSON Schema giúp gì? Có nhược điểm gì?
+**Question 5.** What does `additionalProperties: false` in JSON Schema help with? What is its drawback?
 
-**Đáp án:** Giúp từ chối field ngoài schema, phát hiện input bất ngờ; nhưng có thể khiến server cũ từ chối field mới và cần quy tắc versioning rõ.
+**Answer:** It rejects fields outside the schema, catching unexpected input; however, it can cause older servers to reject newly added fields and requires a clear versioning policy.
 
-**Câu 6.** File mang tên `avatar.png` và part `Content-Type: image/png`. Đã đủ chứng minh file hợp lệ chưa?
+**Question 6.** A file is named `avatar.png` with part `Content-Type: image/png`. Is that sufficient proof the file is valid?
 
-**Đáp án:** Chưa. Tên và header do client cung cấp; kiểm tra byte/định dạng, giới hạn kích thước và xử lý an toàn theo nghiệp vụ.
+**Answer:** Not yet. Name and header are client-supplied; inspect bytes/format, enforce size limits, and handle safely per business needs.
 
-**Câu 7.** Request `multipart/form-data` có tổng body 6 MiB gồm file 5 MiB và các part khác. `Content-Length` có thể chỉ ghi 5 MiB không?
+**Question 7.** A `multipart/form-data` request has a 6 MiB total body containing a 5 MiB file and other parts. Can `Content-Length` say just 5 MiB?
 
-**Đáp án:** Không. `Content-Length`, nếu dùng để mô tả body, phải phản ánh **toàn bộ** byte multipart, gồm delimiter, header part, CRLF và dữ liệu.
+**Answer:** No. `Content-Length`, when describing the body, must reflect **all** multipart bytes, including delimiters, part headers, CRLFs, and data.
 
-**Câu 8.** `415` và `406` khác nhau thế nào?
+**Question 8.** How do `415` and `406` differ?
 
-**Đáp án:** `415` là server không hỗ trợ **media type/content coding của request**. `406` liên quan tới **response representation** không thỏa các ưu tiên được client đưa qua `Accept` khi server chọn từ chối.
+**Answer:** `415` means the server does not support the **request's media type/content coding**. `406` concerns a **response representation** that fails to satisfy the preferences sent in `Accept` when the server chooses to reject.
 
-**Câu 9.** Có thể xử lý mọi lỗi schema bằng `500 Internal Server Error` không?
+**Question 9.** Can all schema validation errors be handled with `500 Internal Server Error`?
 
-**Đáp án:** Không phù hợp. Input không hợp lệ dự kiến thường cần mã `4xx` theo hợp đồng, ví dụ `400` hoặc `422`; `500` dành cho lỗi server ngoài dự kiến.
+**Answer:** No, that is inappropriate. Expected invalid input typically calls for `4xx` codes per contract, such as `400` or `422`; `500` is for unexpected server failures.
 
-**Câu 10.** Vì sao cần kiểm tra quyền sau khi body đã đúng schema?
+**Question 10.** Why check authorization after the body passes schema validation?
 
-**Đáp án:** Vì cú pháp và kiểu dữ liệu hợp lệ **không chứng minh** người gọi có quyền tạo/sửa tài nguyên. Authorization và business rules là lớp kiểm tra độc lập.
+**Answer:** Because valid syntax and data types **do not prove** the caller is permitted to create or modify the resource. Authorization and business rules are independent checks.
 
-## Ghi nhớ
+## Key Takeaways
 
-- **Kiểm tra sớm theo tầng:** media type/content coding → giới hạn byte → parser → schema → nghiệp vụ và quyền. Header và schema **không thay thế nhau**.
-- **`Content-Type` của request** dùng để chọn parser; `Accept` là yêu cầu định dạng **response**. Kiểm tra response status và media type thực tế trước khi deserialize.
-- Giới hạn kích thước phải hoạt động **khi stream**, kể cả thiếu `Content-Length`. Với nội dung nén, giới hạn cả **byte trước và sau giải nén**.
-- JSON Schema kiểm tra field, kiểu, required, min/max và cấu trúc; vẫn cần validation domain, authorization và bảo vệ khỏi input quá sâu/quá lớn.
-- XML, form và multipart có rủi ro riêng: XXE, tên trùng, boundary sai, file giả mạo và file lớn. Dùng parser chuẩn cùng hạn mức phù hợp.
-- Chọn lỗi HTTP rõ ràng: thường gặp **`400` (cú pháp), `413` (quá lớn), `415` (media type/coding), `422` (không xử lý được), `406` (response negotiation)**, với quy tắc riêng được công bố trong API contract.
+- **Fail fast in layers:** media type/content coding → byte limits → parser → schema → business rules and authorization. Headers and schemas **do not replace each other**.
+- **Request `Content-Type`** selects the parser; `Accept` requests the **response** format. Check response status and actual media type before deserializing.
+- Size limits must operate **while streaming**, even without `Content-Length`. For compressed content, limit **both compressed and decompressed bytes**.
+- JSON Schema checks fields, types, required keys, min/max, and structure; domain validation, authorization, and guards against overly deep/large inputs remain essential.
+- XML, forms, and multipart have distinct risks: XXE, duplicate names, bad boundaries, spoofed files, and huge files. Use standard parsers with appropriate limits.
+- Choose clear HTTP errors: commonly **`400` (syntax), `413` (too large), `415` (media type/coding), `422` (unprocessable), `406` (response negotiation)**, with explicit rules published in the API contract.
 
-### Tài liệu tham khảo
+### References
 
 - [RFC 9110 — HTTP Semantics: Content-Type, Content-Length, status 413/415/422](https://www.rfc-editor.org/rfc/rfc9110.html)
 - [RFC 9112 — HTTP/1.1: Message Framing](https://www.rfc-editor.org/rfc/rfc9112.html)

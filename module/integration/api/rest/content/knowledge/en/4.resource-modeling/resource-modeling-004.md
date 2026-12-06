@@ -1,101 +1,101 @@
-# Định danh ổn định và vòng đời của tài nguyên
+# Stable Identifiers and Resource Lifecycle
 
-Trong một REST API, tài nguyên phải giữ được danh tính khi tên gọi, thuộc tính và trạng thái của nó thay đổi. Một sản phẩm có thể đổi tên, tạm ngừng bán, được lưu trữ rồi bị xóa; các thay đổi ấy không nhất thiết tạo ra sản phẩm mới. Thiết kế API cần làm rõ điều gì xác định tài nguyên, URI nào dùng để truy cập nó và những chuyển trạng thái nào được chấp nhận.
+In a REST API, a resource must retain its identity even as its name, attributes, and state change. A product may be renamed, temporarily suspended from sale, archived, and later deleted; such changes do not necessarily create a new product. API design must clarify what identifies a resource, which URI accesses it, and which state transitions are accepted.
 
-Bài học thuộc chương **Mô hình tài nguyên** của module **INTEGRATION_API_REST**. Nội dung kết nối cách thiết kế resource và URI với phương thức HTTP, mã trạng thái, hợp đồng dữ liệu, cache, idempotency, phân quyền và kiểm thử; ví dụ triển khai sử dụng Java và có thể áp dụng trong Spring hoặc công nghệ tương đương.
+This lesson belongs to the **Resource Modeling** chapter of the **INTEGRATION_API_REST** module. It connects resource and URI design with HTTP methods, status codes, data contracts, caching, idempotency, authorization, and testing; implementation examples use Java and apply to Spring or equivalent technologies.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt danh tính tài nguyên, khóa lưu trữ, khóa nghiệp vụ và URI.
-- Chọn định danh công khai không đổi theo các thuộc tính có thể sửa.
-- Mô hình hóa vòng đời bằng trạng thái, chuyển trạng thái và bất biến nghiệp vụ.
-- Thiết kế hành vi đọc, cập nhật, lưu trữ, xóa và khôi phục nhất quán.
-- Dùng điều kiện HTTP và transaction để xử lý cập nhật đồng thời.
-- Mô tả và kiểm thử các cam kết về định danh trong hợp đồng API.
+- Distinguish resource identity, storage keys, business keys, and URIs.
+- Choose public identifiers that remain immutable across editable attributes.
+- Model lifecycles using states, transitions, and business invariants.
+- Design consistent read, update, archive, delete, and restore behaviors.
+- Use HTTP preconditions and transactions to handle concurrent updates.
+- Document and test identity commitments in API contracts.
 
-## 2. Danh tính, định danh, URI và biểu diễn
+## 2. Identity, Identifier, URI, and Representation
 
-Giả sử hệ thống quản lý một sản phẩm tên “Bàn làm việc gỗ”. Người bán đổi tên thành “Bàn làm việc gỗ sồi”, thay ảnh và điều chỉnh giá. Về nghiệp vụ, đây vẫn là cùng một sản phẩm nếu hệ thống chỉ đang sửa thông tin của đối tượng đã có.
+Suppose a system manages a product named "Wooden Desk". The seller renames it to "Oak Wooden Desk", replaces photos, and adjusts the price. From a business standpoint, this is still the same product if the system is merely editing an existing item's information.
 
-Bốn khái niệm cần tách rõ:
+Four concepts must be separated clearly:
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 |---|---|---|
-| Danh tính tài nguyên | Sự liên tục của cùng một đối tượng trong hệ thống | Sản phẩm được tạo từ một yêu cầu đăng bán cụ thể |
-| Giá trị định danh | Giá trị dùng để phân biệt đối tượng trong một phạm vi | `8c13d94e-1a6f-4e0c-8bd0-a963b19d2f74` |
-| URI tài nguyên | Địa chỉ mà API công bố để tương tác với tài nguyên | `/products/8c13d94e-1a6f-4e0c-8bd0-a963b19d2f74` |
-| Biểu diễn tài nguyên | Dữ liệu mà API gửi về tại một thời điểm | JSON chứa `id`, `name`, `state` và `updatedAt` |
+| Resource identity | Continuity of the same object in the system | Product created from a specific listing request |
+| Identifier value | Value used to distinguish objects within a scope | `8c13d94e-1a6f-4e0c-8bd0-a963b19d2f74` |
+| Resource URI | Address published by the API to interact with the resource | `/products/8c13d94e-1a6f-4e0c-8bd0-a963b19d2f74` |
+| Resource representation | Data sent by the API at a given point in time | JSON containing `id`, `name`, `state`, and `updatedAt` |
 
-Một URI có thể trả về các biểu diễn khác nhau theo thời gian. Ngày hôm nay sản phẩm ở trạng thái `DRAFT`; ngày mai cùng URI ấy có thể trả về trạng thái `ACTIVE`. Thuộc tính thay đổi không làm danh tính thay đổi.
+One URI can return different representations over time. Today the product is in `DRAFT` state; tomorrow the same URI may return `ACTIVE`. Changing attributes does not change identity.
 
-Ngược lại, hai sản phẩm có cùng tên và giá vẫn có thể là hai tài nguyên khác nhau. Không nên dùng sự giống nhau của nội dung JSON để kết luận chúng có cùng danh tính.
+Conversely, two products with the same name and price can still be two distinct resources. Do not use similarity of JSON contents to conclude two resources share the same identity.
 
-### 2.1. Phạm vi của định danh
+### 2.1. Scope of an Identifier
 
-Cam kết duy nhất luôn cần một phạm vi cụ thể:
+Uniqueness guarantees always require a specific scope:
 
-- `productId` duy nhất toàn hệ thống: `/products/{productId}`.
-- Mã hàng chỉ duy nhất trong một cửa hàng: cặp `(storeId, sku)` mới phân biệt được hàng.
-- Số dòng chỉ duy nhất trong một đơn hàng: `/orders/{orderId}/lines/{lineId}`.
+- `productId` globally unique in the system: `/products/{productId}`.
+- Item code unique only within a store: the `(storeId, sku)` pair distinguishes items.
+- Line number unique only within an order: `/orders/{orderId}/lines/{lineId}`.
 
-Không suy ra khả năng truy cập chỉ từ việc một định danh là duy nhất. Với API nhiều tenant, hệ thống vẫn phải xác thực người gọi và kiểm tra quyền đối với tenant, tài nguyên, thao tác và trạng thái hiện tại.
+Do not infer access capability solely because an identifier is unique. In a multi-tenant API, the system must still authenticate callers and check permissions for the tenant, resource, operation, and current state.
 
-### 2.2. Danh tính không đồng nghĩa với lịch sử phiên bản
+### 2.2. Identity Is Not Version History
 
-Một sản phẩm có thể có nhiều bản sửa đổi mà vẫn giữ một `id`. Trường `version` hoặc ETag giúp phân biệt các phiên bản của biểu diễn; chúng không thay thế `id`.
+A product can go through many revisions while keeping a single `id`. A `version` field or ETag helps distinguish versions of representations; they do not replace `id`.
 
-Nếu nghiệp vụ cần truy cập lịch sử, có thể mô hình hóa thêm `/products/{id}/revisions/{revisionId}`. Khi đó bản sửa đổi là một tài nguyên riêng, còn `/products/{id}` tiếp tục đại diện cho sản phẩm hiện tại. Chỉ bổ sung tài nguyên lịch sử khi có nhu cầu rõ ràng; bảng lưu lịch sử trong cơ sở dữ liệu không tự động buộc API phải có endpoint lịch sử.
+If the business requires accessing history, `/products/{id}/revisions/{revisionId}` can be modeled additionally. In that case, a revision is a separate resource while `/products/{id}` continues to represent the current product. Only add history resources when there is a clear need; a database history table does not automatically force the API to expose history endpoints.
 
-## 3. Chọn định danh công khai ổn định
+## 3. Choosing Stable Public Identifiers
 
-Một định danh tốt cần đáp ứng những cam kết phù hợp với miền nghiệp vụ:
+A good identifier should satisfy commitments suited to the domain:
 
-1. **Duy nhất trong phạm vi đã công bố:** không gán một giá trị cho hai đối tượng cùng phạm vi.
-2. **Không đổi trong suốt danh tính đó:** đổi tên hoặc trạng thái không làm đổi `id`.
-3. **Không tái sử dụng cho đối tượng khác:** liên kết cũ không vô tình trỏ vào đối tượng mới.
-4. **Không phụ thuộc cách lưu trữ hiện tại:** chuyển bảng, chuyển shard hoặc di chuyển dữ liệu không buộc client đổi địa chỉ.
-5. **Được xử lý như giá trị opaque ở phía client:** client truyền và lưu nguyên giá trị, không tách cấu trúc để suy ra nghiệp vụ ngoài hợp đồng.
+1. **Unique within the published scope:** never assign one value to two objects in the same scope.
+2. **Immutable throughout that identity:** renaming or changing state does not change `id`.
+3. **Never reused for another object:** old links never accidentally point to a new object.
+4. **Independent of current storage layout:** moving tables, changing shards, or migrating data does not force clients to change addresses.
+5. **Treated as an opaque value on the client side:** clients store and pass the value as-is, without parsing structure to infer out-of-contract semantics.
 
-“Không đổi” là cam kết của hệ thống, không phải đặc tính tự có của một kiểu dữ liệu. Dùng UUID nhưng cấp UUID mới mỗi lần sửa vẫn làm hỏng danh tính. Dùng số nguyên tăng dần vẫn có thể tạo ra định danh ổn định nếu hệ thống giữ đúng cam kết.
+"Immutable" is a system commitment, not an inherent property of a data type. Using UUIDs while generating a new UUID on every edit still breaks identity. Using auto-incrementing integers can still produce stable identifiers if the system upholds the commitment.
 
-### 3.1. Khóa cơ sở dữ liệu và định danh API
+### 3.1. Database Keys and API Identifiers
 
-Ví dụ một bản ghi:
+Example record:
 
 ```text
-id nội bộ:       9182
+internal id:     9182
 public_id:       8c13d94e-1a6f-4e0c-8bd0-a963b19d2f74
 sku:             DESK-OAK-01
 slug:            ban-lam-viec-go-soi
 ```
 
-| Giá trị | Vai trò điển hình | Có thể thay đổi? |
+| Value | Typical role | Can it change? |
 |---|---|---|
-| `id` nội bộ | Tham chiếu, join và tối ưu lưu trữ | Tùy thiết kế và quy trình migration |
-| `public_id` | Định danh được API cam kết với client | Không đổi trong cùng danh tính |
-| `sku` | Mã nghiệp vụ phục vụ vận hành | Theo quy tắc nghiệp vụ; có hệ thống cho phép sửa |
-| `slug` | Chuỗi dễ đọc phục vụ điều hướng | Thường thay đổi khi đổi tên hoặc xử lý trùng tên |
+| internal `id` | References, joins, and storage optimization | Depends on design and migration procedures |
+| `public_id` | Identifier promised to clients by the API | Immutable within the same identity |
+| `sku` | Operational business code | Per business rules; some systems allow edits |
+| `slug` | Human-readable string for navigation | Often changes on rename or collision handling |
 
-Tách khóa nội bộ và `public_id` là một lựa chọn thiết kế, không phải yêu cầu bắt buộc cho mọi API. Nếu khóa nội bộ đã đáp ứng cam kết công khai, có thể dùng chung. Khi công bố bất kỳ khóa nào, việc đổi nó sau này sẽ trở thành vấn đề tương thích với client.
+Separating internal keys and `public_id` is a design choice, not a requirement for every API. If an internal key already meets public commitments, it can be shared. Once any key is published, changing it later becomes a client compatibility issue.
 
-Cơ sở dữ liệu cần ràng buộc duy nhất phù hợp cho định danh. Sinh UUID làm xác suất trùng rất nhỏ nhưng không thay thế ràng buộc dữ liệu. Định danh khó đoán cũng không thay thế kiểm tra quyền truy cập.
+The database needs appropriate uniqueness constraints for identifiers. Generating UUIDs makes collisions very unlikely, but does not replace data constraints. Unpredictable identifiers also do not replace access permission checks.
 
-### 3.2. Khóa tự nhiên cần được xem xét theo miền nghiệp vụ
+### 3.2. Natural Keys Must Be Evaluated Against the Domain
 
-Không nên kết luận mọi khóa nghiệp vụ đều xấu. Một mã được chuẩn hóa, bất biến và có phạm vi duy nhất rõ ràng có thể là định danh phù hợp. Trước khi chọn email, số điện thoại, mã nhân viên hoặc SKU làm khóa URI, cần xác định:
+Do not assume every business key is bad. A standardized, immutable code with a clear uniqueness scope can be a suitable identifier. Before picking email, phone number, employee code, or SKU as a URI key, verify:
 
-- Người dùng có được sửa giá trị đó không?
-- Giá trị có được cấp lại cho đối tượng khác không?
-- Giá trị có chứa thông tin riêng tư hoặc nhạy cảm khi xuất hiện trong URL, log và lịch sử duyệt web không?
-- Thay đổi tổ chức, chuẩn hóa hoặc sáp nhập có làm đổi ý nghĩa của giá trị không?
+- Are users allowed to edit that value?
+- Can the value be reassigned to another object?
+- Does the value contain private or sensitive information when appearing in URLs, logs, and browser history?
+- Can organizational changes, normalization, or mergers alter the meaning of the value?
 
-Nếu các câu trả lời làm cam kết ổn định trở nên khó duy trì, nên có một định danh công khai riêng. Email thường phù hợp làm thuộc tính tra cứu hơn là danh tính lâu dài của tài khoản.
+If the answers make stability commitments hard to maintain, use a separate public identifier. Email is usually better suited as a lookup attribute than as a long-term account identity.
 
-## 4. Giữ URI ổn định khi dữ liệu thay đổi
+## 4. Keeping URIs Stable When Data Changes
 
-Với cùng sản phẩm, API có thể trả về:
+For the same product, the API may return:
 
 ```http
 GET /products/8c13d94e-1a6f-4e0c-8bd0-a963b19d2f74
@@ -110,107 +110,107 @@ GET /products/8c13d94e-1a6f-4e0c-8bd0-a963b19d2f74
 }
 ```
 
-Đổi `name` hoặc `slug` không đổi URI định danh sản phẩm.
+Changing `name` or `slug` does not change the product's identifying URI.
 
-### 4.1. Slug, alias và URI chính thức
+### 4.1. Slugs, Aliases, and Canonical URIs
 
-Có thể cung cấp đường dẫn dễ đọc như `/catalog/ban-lam-viec-go-soi`, đồng thời duy trì URI chính thức `/products/{id}`. Khi slug đổi, hệ thống có thể giữ alias cũ và chuyển hướng sang địa chỉ mới theo chính sách công bố.
+You can provide readable paths such as `/catalog/ban-lam-viec-go-soi` while maintaining `/products/{id}` as the canonical URI. When a slug changes, the system can keep old aliases and redirect to the new address per published policy.
 
-Cần phân biệt:
+Distinguish clearly:
 
-- Định danh API có thể ổn định dù có nhiều đường dẫn điều hướng đến cùng tài nguyên.
-- Việc giữ alias là một cam kết bổ sung, cần quản lý va chạm và thời gian tồn tại.
-- Không nên cấp lại alias cũ cho sản phẩm khác khi còn các liên kết bên ngoài dựa vào ý nghĩa cũ.
+- API identity can remain stable even with multiple navigation paths leading to the same resource.
+- Maintaining aliases is an additional commitment requiring collision and lifetime management.
+- Do not reassign old aliases to other products while external links still rely on the old meaning.
 
-Chuyển hướng cần phù hợp với phương thức HTTP và khả năng theo chuyển hướng của client. Không mặc định rằng mọi client ghi dữ liệu đều tự xử lý chuyển hướng giống trình duyệt đọc trang.
+Redirects must suit HTTP methods and clients' redirect-following behavior. Do not assume all write clients follow redirects the same way browsers follow page reads.
 
-### 4.2. URI lồng nhau và quan hệ có thể thay đổi
+### 4.2. Nested URIs and Mutable Relationships
 
-URI `/stores/{storeId}/products/{productId}` diễn đạt sản phẩm trong ngữ cảnh một cửa hàng. Nếu sản phẩm có thể chuyển cửa hàng mà vẫn là cùng đối tượng, lấy đường dẫn này làm URI chính thức sẽ khiến URI thay đổi khi quan hệ thay đổi.
+The URI `/stores/{storeId}/products/{productId}` expresses a product in the context of a store. If a product can move between stores while remaining the same object, using this path as the canonical URI makes the URI change whenever the relationship changes.
 
-Một phương án phù hợp là:
+A suitable alternative is:
 
 ```text
-GET /products/{productId}                    # URI chính thức
-GET /stores/{storeId}/products               # Tập hợp theo cửa hàng
+GET /products/{productId}                    # Canonical URI
+GET /stores/{storeId}/products               # Store-scoped collection
 ```
 
-Biểu diễn sản phẩm chứa `storeId` hiện tại; thay đổi cửa hàng là thay đổi quan hệ. Ngược lại, nếu đối tượng chỉ có ý nghĩa trong cha và không thể chuyển cha, URI lồng nhau có thể phản ánh đúng danh tính.
+The product's representation includes the current `storeId`; changing stores is a relationship change. Conversely, if an object only makes sense inside a parent and cannot change parents, a nested URI can accurately reflect identity.
 
-Quyết định này phải xuất phát từ quy tắc miền nghiệp vụ. Không tạo cấu trúc URI chỉ vì bảng dữ liệu đang có khóa ngoại.
+This decision must stem from domain rules. Do not build URI structures merely because database tables have foreign keys.
 
-### 4.3. Khi nào cần tài nguyên mới?
+### 4.3. When Is a New Resource Needed?
 
-| Sự kiện | Cách nhìn danh tính thường phù hợp |
+| Event | Commonly appropriate view of identity |
 |---|---|
-| Đổi tên, giá hoặc ảnh sản phẩm | Giữ tài nguyên và định danh |
-| Tạm ngừng bán rồi mở bán lại | Giữ tài nguyên, chuyển trạng thái |
-| Nhân bản sản phẩm để đăng bán độc lập | Tạo tài nguyên với định danh mới |
-| Tạo mặt hàng thay thế và muốn giữ lịch sử mặt hàng cũ | Tạo tài nguyên mới, liên kết bằng quan hệ thay thế |
-| Chuyển dữ liệu sang hệ thống lưu trữ khác | Giữ định danh công khai nếu vẫn là cùng đối tượng |
+| Change product name, price, or image | Keep resource and identifier |
+| Temporarily suspend and reopen sales | Keep resource, transition state |
+| Clone a product to list independently | Create resource with new identifier |
+| Create a replacement item while keeping old item history | Create new resource, link via replacement relationship |
+| Migrate data to another storage system | Keep public identifier if still the same object |
 
-Nếu miền nghiệp vụ định nghĩa một trường hợp khác, API phải diễn đạt rõ. Không lấy thao tác “xóa một dòng rồi insert lại” trong triển khai làm lý do tự động đổi danh tính công khai.
+If the domain defines a different case, the API must express it clearly. Never use an implementation's "delete row then insert again" as a reason to automatically change public identity.
 
-## 5. Mô hình hóa vòng đời bằng trạng thái
+## 5. Modeling Lifecycles with States
 
-Vòng đời là tập trạng thái hợp lệ cùng quy tắc chuyển giữa chúng. Ví dụ dưới đây dùng sản phẩm với năm trạng thái:
+A lifecycle is the set of valid states and the transition rules between them. The example below uses a product with five states:
 
-| Trạng thái | Ý nghĩa trong ví dụ |
+| State | Meaning in the example |
 |---|---|
-| `DRAFT` | Đã được cấp định danh, đang hoàn thiện thông tin |
-| `ACTIVE` | Được phép xuất hiện trong danh mục đang bán |
-| `SUSPENDED` | Tạm ngừng bán, vẫn có thể sửa và mở lại |
-| `ARCHIVED` | Đã ngừng vận hành, được giữ để tham chiếu và chưa cho sửa nội dung |
-| `DELETED` | Đã xóa mềm khỏi API thông thường, còn thông tin để phục hồi hoặc dọn dẹp |
+| `DRAFT` | Assigned an identifier, details still being completed |
+| `ACTIVE` | Permitted to appear in the active sales catalog |
+| `SUSPENDED` | Temporarily paused from sale; can still be edited and reopened |
+| `ARCHIVED` | Retired from operations, kept for reference, content no longer editable |
+| `DELETED` | Soft-deleted from normal APIs; info retained for restoration or cleanup |
 
-Đây là mô hình nghiệp vụ minh họa. Không có quy tắc REST buộc mọi sản phẩm hay mọi tài nguyên phải dùng đúng những trạng thái này.
+This is an illustrative domain model. There is no REST rule forcing every product or resource to use these exact states.
 
 ```mermaid
 stateDiagram-v2
-    [*] --> DRAFT: tạo
-    DRAFT --> ACTIVE: công bố
-    DRAFT --> ARCHIVED: lưu trữ
-    ACTIVE --> SUSPENDED: tạm ngừng
-    SUSPENDED --> ACTIVE: mở lại
-    ACTIVE --> ARCHIVED: lưu trữ
-    SUSPENDED --> ARCHIVED: lưu trữ
-    ARCHIVED --> DELETED: xóa mềm
-    DELETED --> ARCHIVED: khôi phục
+    [*] --> DRAFT: create
+    DRAFT --> ACTIVE: publish
+    DRAFT --> ARCHIVED: archive
+    ACTIVE --> SUSPENDED: suspend
+    SUSPENDED --> ACTIVE: reopen
+    ACTIVE --> ARCHIVED: archive
+    SUSPENDED --> ARCHIVED: archive
+    ARCHIVED --> DELETED: soft delete
+    DELETED --> ARCHIVED: restore
 ```
 
-Xóa vật lý là bước dọn dẹp dữ liệu sau đó, không nhất thiết là một giá trị `state` còn đọc được qua API.
+Physical deletion is a subsequent data cleanup step, not necessarily a `state` value readable through the API.
 
-### 5.1. Mỗi chuyển trạng thái phải có điều kiện
+### 5.1. Every State Transition Must Have Conditions
 
-| Thao tác | Trạng thái nguồn | Điều kiện bổ sung | Trạng thái đích |
+| Operation | Source state | Additional conditions | Target state |
 |---|---|---|---|
-| Tạo sản phẩm | Chưa tồn tại | Dữ liệu tạo hợp lệ, người gọi có quyền | `DRAFT` |
-| Công bố hoặc mở lại | `DRAFT`, `SUSPENDED` | Đủ thông tin bắt buộc để bán | `ACTIVE` |
-| Tạm ngừng | `ACTIVE` | Người gọi có quyền vận hành | `SUSPENDED` |
-| Lưu trữ | `DRAFT`, `ACTIVE`, `SUSPENDED` | Thỏa điều kiện ngừng vận hành | `ARCHIVED` |
-| Xóa mềm | `ARCHIVED` | Thỏa điều kiện xóa và chính sách dữ liệu | `DELETED` |
-| Khôi phục | `DELETED` | Chưa xóa vật lý, còn trong thời hạn cho phép | `ARCHIVED` |
+| Create product | Does not exist | Valid creation data, authorized caller | `DRAFT` |
+| Publish or reopen | `DRAFT`, `SUSPENDED` | Required sales info complete | `ACTIVE` |
+| Suspend | `ACTIVE` | Caller has operational permission | `SUSPENDED` |
+| Archive | `DRAFT`, `ACTIVE`, `SUSPENDED` | Meets retirement conditions | `ARCHIVED` |
+| Soft delete | `ARCHIVED` | Meets deletion conditions and data policy | `DELETED` |
+| Restore | `DELETED` | Not physically purged, within allowed window | `ARCHIVED` |
 
-Khôi phục về `ARCHIVED` tránh tự động đưa một sản phẩm đã xóa trở lại danh mục bán. Nếu cần công bố lại sau lưu trữ, miền nghiệp vụ có thể bổ sung một chuyển trạng thái riêng với bước kiểm tra lại; mô hình ví dụ hiện tại chưa cung cấp chuyển đó.
+Restoring to `ARCHIVED` avoids automatically putting a deleted product back into the active sales catalog. If republishing after archiving is needed, the domain can add a dedicated transition with re-validation; the current example model does not provide that transition yet.
 
-### 5.2. Bất biến phải được kiểm tra ở nơi ghi dữ liệu
+### 5.2. Invariants Must Be Enforced Where Data Is Written
 
-Ví dụ bất biến:
+Example invariants:
 
-- `id` không đổi qua mọi chuyển trạng thái.
-- Tên không được rỗng.
-- Chỉ sản phẩm `ACTIVE` được đưa vào tập hợp đang bán.
-- Không sửa tên khi sản phẩm đã `ARCHIVED` hoặc `DELETED`.
-- `deletedAt` có giá trị khi và chỉ khi sản phẩm đang `DELETED` trong mô hình này.
-- Một chuyển trạng thái thành công phải ghi trạng thái và dấu thời gian nhất quán.
+- `id` never changes across any state transition.
+- Name cannot be blank.
+- Only `ACTIVE` products enter the active sales collection.
+- Names cannot be edited once a product is `ARCHIVED` or `DELETED`.
+- In this model, `deletedAt` has a value if and only if the product is `DELETED`.
+- A successful transition must persist state and timestamps consistently.
 
-Giao diện ẩn nút không đủ bảo vệ bất biến. Client khác vẫn có thể gọi API trực tiếp, và hai yêu cầu có thể chạy đồng thời. Service/domain và tầng lưu trữ phải phối hợp bảo đảm các điều kiện cần thiết.
+Hiding UI buttons is not enough to protect invariants. Other clients can call the API directly, and two requests can execute concurrently. The service/domain and storage layer must coordinate to guarantee necessary conditions.
 
-## 6. Ánh xạ vòng đời sang HTTP
+## 6. Mapping Lifecycles to HTTP
 
-Phương thức HTTP biểu đạt kiểu tương tác với tài nguyên. Trạng thái nghiệp vụ được biểu đạt trong dữ liệu và quy tắc miền; không dùng mã HTTP như `200` hay `404` làm giá trị vòng đời trong bảng sản phẩm.
+HTTP methods express the type of interaction with a resource. Business state is expressed in data and domain rules; do not use HTTP codes like `200` or `404` as lifecycle values inside the product table.
 
-### 6.1. Tạo tài nguyên và công bố danh tính
+### 6.1. Creating Resources and Publishing Identity
 
 ```http
 POST /products
@@ -232,97 +232,97 @@ Content-Type: application/json
 }
 ```
 
-Trong hợp đồng này, server cấp `id`; request tạo không cho client gán `id`, `version` hoặc các dấu thời gian do server quản lý. Response và `Location` phải nói về cùng một tài nguyên.
+In this contract, the server assigns `id`; create requests do not let clients set `id`, `version`, or server-managed timestamps. The response and `Location` must refer to the same resource.
 
-Nếu client timeout sau khi server tạo thành công, gửi lại `POST` có thể tạo đối tượng thứ hai. Có thể thiết kế cơ chế khóa idempotency ở mức ứng dụng: cùng khóa, cùng người gọi/phạm vi và cùng nội dung sẽ nhận lại kết quả của lần tạo đã ghi nhận trong thời hạn công bố. Dùng lại khóa với nội dung khác phải được xử lý theo quy tắc rõ ràng. Khóa retry này không phải `productId`, và chỉ thêm một header mà không có lưu trữ, kiểm soát đồng thời và quy tắc hết hạn thì chưa bảo đảm được hành vi đó.
+If a client times out after the server succeeds in creation, resending `POST` may create a second object. An application-level idempotency-key mechanism can be designed: the same key, same caller/scope, and same content receive the previously recorded creation result within a published retention window. Reusing the key with different content must follow explicit rules. This retry key is not `productId`, and merely adding a header without storage, concurrency control, and expiration rules will not guarantee that behavior.
 
-### 6.2. Cập nhật thuộc tính và chuyển trạng thái
+### 6.2. Updating Attributes and Transitioning States
 
-Hai cách biểu đạt phổ biến là cập nhật có kiểm soát hoặc tạo tài nguyên ghi nhận yêu cầu chuyển trạng thái:
+Two common approaches are controlled updates or creating a resource recording the transition request:
 
-| Cách | Ví dụ | Cách áp dụng |
+| Approach | Example | How it applies |
 |---|---|---|
-| Cập nhật một phần | `PATCH /products/{id}` với `{"state":"SUSPENDED"}` | Hợp đồng cho phép cập nhật `state`, nhưng vẫn kiểm tra chuyển trạng thái |
-| Tạo bản ghi chuyển trạng thái | `POST /products/{id}/transitions` với `{"targetState":"SUSPENDED"}` | Phù hợp khi cần lưu lý do, người yêu cầu, kết quả hoặc lịch sử như tài nguyên riêng |
+| Partial update | `PATCH /products/{id}` with `{"state":"SUSPENDED"}` | Contract allows updating `state`, while still validating transitions |
+| Create transition record | `POST /products/{id}/transitions` with `{"targetState":"SUSPENDED"}` | Suits cases needing reason, requester, result, or history as a separate resource |
 
-Phải công bố loại tài liệu PATCH và `Content-Type` được hỗ trợ. Một JSON body bất kỳ không tự động có ngữ nghĩa cập nhật chuẩn. Nếu dùng JSON Merge Patch, ví dụ trạng thái có thể dùng `Content-Type: application/merge-patch+json`; quy tắc cho `null` và thuộc tính được phép sửa cần được mô tả rõ.
+Publish the PATCH document type and supported `Content-Type`. An arbitrary JSON body does not automatically carry standard update semantics. If using JSON Merge Patch, the state example can use `Content-Type: application/merge-patch+json`; rules for `null` and editable attributes must be clearly documented.
 
-Không nhận một đối tượng rồi gán toàn bộ field vào entity. Các trường như `id`, `createdAt`, `deletedAt` và `version` phải được bảo vệ theo hợp đồng. Cho phép gửi `state` cũng không đồng nghĩa cho phép mọi bước nhảy giữa các trạng thái.
+Do not take an input object and bind every field directly onto an entity. Fields like `id`, `createdAt`, `deletedAt`, and `version` must be protected per the contract. Allowing `state` to be sent also does not mean allowing arbitrary jumps between states.
 
-Nếu tạo một tài nguyên transition mới và hoàn thành ngay, có thể trả `201 Created` với URI của transition. Nếu xử lý chưa hoàn tất, có thể trả `202 Accepted` và cung cấp cách theo dõi tiến độ. Chỉ trả mã chấp nhận chưa đủ để chứng minh trạng thái đích đã có hiệu lực.
+If creating a new transition resource completes immediately, `201 Created` with the transition URI can be returned. If processing is not yet complete, `202 Accepted` can be returned with a way to track progress. Simply returning an acceptance code does not prove the target state has taken effect.
 
-### 6.3. Các kết quả cần phân biệt
+### 6.3. Outcomes That Must Be Distinguished
 
-| Tình huống | Mã phản hồi có thể dùng trong hợp đồng ví dụ |
+| Scenario | Response code usable in the example contract |
 |---|---|
-| Đọc tài nguyên có thể truy cập | `200 OK` |
-| Tạo tài nguyên thành công | `201 Created` |
-| Cập nhật hoặc xóa đã hoàn tất và không trả body | `204 No Content` |
-| Yêu cầu xử lý đã nhận nhưng chưa hoàn tất | `202 Accepted` |
-| Dữ liệu request sai cấu trúc hoặc vi phạm kiểm tra đầu vào | `400 Bad Request` theo quy ước API này |
-| Chuyển trạng thái không hợp lệ với trạng thái hiện tại | `409 Conflict` |
-| `If-Match` không khớp với biểu diễn hiện tại | `412 Precondition Failed` |
-| Không tìm thấy tài nguyên trong phạm vi truy cập | `404 Not Found` |
-| Tài nguyên được xác định đã bị gỡ và API muốn công bố điều đó | `410 Gone` theo chính sách công khai |
+| Read accessible resource | `200 OK` |
+| Create resource successfully | `201 Created` |
+| Update or delete completed with no body returned | `204 No Content` |
+| Processing request accepted but not yet complete | `202 Accepted` |
+| Malformed request or input validation violation | `400 Bad Request` per this API's convention |
+| Transition invalid for current state | `409 Conflict` |
+| `If-Match` does not match current representation | `412 Precondition Failed` |
+| Resource not found in access scope | `404 Not Found` |
+| Resource confirmed removed and API chooses to disclose it | `410 Gone` per public policy |
 
-Một sản phẩm `SUSPENDED` vẫn tồn tại; API quản trị có thể trả `200` với trạng thái đó. Endpoint danh mục bán có thể không liệt kê nó. Cần phân biệt “không xuất hiện trong tập hợp này” với “không tồn tại trong toàn hệ thống”.
+A `SUSPENDED` product still exists; an admin API might return `200` with that state. A storefront catalog endpoint might omit it from listings. Distinguish "does not appear in this collection" from "does not exist anywhere in the system."
 
-Lỗi nghiệp vụ nên cung cấp mã máy đọc được, ví dụ `PRODUCT_STATE_CONFLICT`, cùng mô tả và trạng thái hiện tại khi người gọi có quyền xem. Không buộc client phân tích câu thông báo dành cho con người để xác định loại lỗi.
+Business errors should provide a machine-readable code, such as `PRODUCT_STATE_CONFLICT`, along with a description and current state when the caller has permission to view it. Do not force clients to parse human-facing messages to identify error types.
 
-## 7. Lưu trữ, xóa mềm, xóa vật lý và khôi phục
+## 7. Archiving, Soft Delete, Physical Delete, and Restoration
 
-Các thao tác này có hệ quả khác nhau đối với liên kết, dữ liệu và khả năng đọc:
+These operations have different consequences for links, data, and readability:
 
-| Thao tác | Dữ liệu phía server | Hành vi API cần xác định |
+| Operation | Server-side data | API behavior to define |
 |---|---|---|
-| Lưu trữ | Còn dữ liệu nghiệp vụ | Có đọc trực tiếp không, có nằm trong danh sách mặc định không |
-| Xóa mềm | Còn một phần hoặc toàn bộ dữ liệu, có dấu xóa | GET thông thường trả gì, ai được xem phần đã xóa, ai được khôi phục |
-| Xóa vật lý | Đã dọn dữ liệu theo chính sách | Có giữ dấu vết định danh tối thiểu không, còn khôi phục được không |
+| Archive | Business data retained | Can it be read directly? Does it appear in default lists? |
+| Soft delete | Partial or full data retained, deletion marker set | What does normal GET return? Who views deleted items? Who restores? |
+| Physical delete | Data purged per policy | Is a minimal ID trace retained? Can it still be restored? |
 
-`DELETE` không buộc server phải xóa ngay một dòng trong database. Nó yêu cầu hành vi xóa tài nguyên theo hợp đồng HTTP và API; cách dọn dữ liệu bên trong là quyết định triển khai. Trong ví dụ này, `DELETE /products/{id}` chỉ hợp lệ khi tài nguyên đã `ARCHIVED`, và hoàn tất bằng việc chuyển sang `DELETED`.
+`DELETE` does not force the server to immediately remove a database row. It requests deleting the resource according to the HTTP and API contract; how data is purged internally is an implementation decision. In this example, `DELETE /products/{id}` is only valid when the resource is already `ARCHIVED`, completing by transitioning to `DELETED`.
 
-### 7.1. Idempotency của DELETE không yêu cầu phản hồi giống nhau
+### 7.1. DELETE Idempotency Does Not Require Identical Responses
 
-Ví dụ một chính sách:
+Example policy:
 
 ```text
-DELETE /products/{id} lần đầu: 204, sản phẩm chuyển sang DELETED.
-DELETE /products/{id} lần nữa: 204, không có thay đổi nghiệp vụ thêm.
-GET /products/{id} sau xóa:    404 trong API thông thường.
+First DELETE /products/{id}:  204, product transitions to DELETED.
+Repeat DELETE /products/{id}: 204, no additional business changes.
+GET /products/{id} afterward: 404 in standard APIs.
 ```
 
-Một API khác có thể trả `404` cho lần DELETE lặp lại. Tính idempotent nói về tác động dự kiến lên tài nguyên khi lặp lại yêu cầu, không bắt buộc mọi lần có cùng mã trạng thái hoặc body.
+Another API might return `404` on repeated DELETEs. Idempotency refers to the intended effect on the resource when repeating a request, not requiring every call to return the exact same status code or body.
 
-Lần DELETE lặp lại không được kéo dài thời hạn giữ dữ liệu, sửa lại `deletedAt`, hoặc phát sinh thêm một khoản phí xóa chỉ vì client retry. Log kỹ thuật cho từng request vẫn có thể được ghi nhận.
+A repeated DELETE must not extend retention periods, overwrite `deletedAt`, or charge another deletion fee just because the client retried. Technical logging for each request may still occur.
 
-Nếu yêu cầu xóa có `If-Match`, lần retry sau khi phiên bản đã đổi có thể nhận `412` tùy thứ tự đánh giá điều kiện theo hợp đồng. Ví dụ `204` lặp lại ở trên giả định yêu cầu không có điều kiện phiên bản đang bị sai lệch.
+If the delete request includes `If-Match`, a retry after the version changed may receive `412` depending on the contract's precondition evaluation order. The repeated `204` example above assumes the request does not carry a mismatched version precondition.
 
-### 7.2. Tombstone và không tái sử dụng định danh
+### 7.2. Tombstones and Never Reusing Identifiers
 
-Tombstone là bản ghi tối thiểu cho biết một định danh đã từng tồn tại và đã bị xóa. Nó có thể giúp ngăn tái cấp ID, đồng bộ việc xóa hoặc lựa chọn phản hồi `410` khi chính sách cho phép.
+A tombstone is a minimal record indicating an identifier once existed and was deleted. It helps prevent ID re-issuance, synchronize deletions, or return `410` when policy permits.
 
-Không nhất thiết giữ toàn bộ dữ liệu sản phẩm để giữ ý nghĩa của định danh. Tuy nhiên, dữ liệu tombstone cũng cần phạm vi, thời hạn và quyền truy cập phù hợp. Không dùng lịch sử xóa làm lý do giữ vô hạn các thuộc tính không còn cần thiết.
+It is unnecessary to retain full product data just to preserve identifier meaning. Still, tombstone data needs appropriate scope, retention, and access control. Never use deletion history as an excuse to retain unneeded attributes indefinitely.
 
-Ngay cả khi không giữ tombstone ở database nghiệp vụ, cơ chế cấp định danh cũng phải tránh cấp lại ID của tài nguyên đã xóa cho một đối tượng khác. Với alias hay mã nghiệp vụ có thể tái cấp, cần tách rõ chúng khỏi định danh lâu dài và giải quyết cách client tra cứu lịch sử.
+Even without tombstones in the operational database, identifier issuance mechanisms must avoid reassigning deleted resource IDs to other objects. For aliases or business codes that can be reallocated, separate them clearly from long-term identifiers and define how clients query history.
 
-### 7.3. Khôi phục giữ danh tính cũ
+### 7.3. Restoration Preserves Old Identity
 
-Khôi phục trong thời hạn cho phép phải đưa trở lại đúng đối tượng với `id` cũ và quan hệ hợp lệ. Không thực hiện một request tạo mới rồi coi đó là khôi phục nếu các liên kết cũ cần tiếp tục đúng.
+Restoration within the allowed window must bring back the exact object with its old `id` and valid relationships. Do not run a new creation request and call it restoration if existing links must continue pointing accurately.
 
-Cần xử lý các điều kiện có thể đã thay đổi trong thời gian bị xóa: mã nghiệp vụ bị chiếm, cửa hàng không còn tồn tại, quan hệ liên quan đã bị xóa hoặc dữ liệu không còn đủ để phục hồi. Khi không đáp ứng điều kiện, API phải từ chối hoặc yêu cầu giải quyết xung đột theo hợp đồng; không khôi phục dở dang.
+Handle conditions that may have changed while deleted: business code taken, store no longer exists, related records deleted, or insufficient data left to restore. When conditions are not met, the API must reject or require conflict resolution per contract; never perform partial restoration.
 
-Sau xóa vật lý, khả năng phục hồi phụ thuộc chính sách lưu trữ và dữ liệu thực tế còn lại. Không cam kết khôi phục qua API chỉ vì hệ thống có bản sao lưu vận hành.
+After physical deletion, recoverability depends on storage policies and actually remaining data. Never promise API-level restoration merely because the system keeps operational backups.
 
-## 8. Ngăn cập nhật ghi đè khi vòng đời thay đổi đồng thời
+## 8. Preventing Overwrites When Lifecycle Changes Concurrently
 
-Giả sử hai người cùng đọc sản phẩm `ACTIVE` ở phiên bản 7. Người A lưu trữ sản phẩm, trong khi người B gửi dữ liệu sửa tên từ màn hình cũ. Nếu server ghi đè toàn bộ entity từ request B, sản phẩm có thể bị sửa sau khi đã lưu trữ, thậm chí bị đưa trở lại `ACTIVE` ngoài ý muốn.
+Suppose two people read an `ACTIVE` product at version 7. Person A archives the product, while Person B submits a rename from an older screen. If the server overwrites the entire entity from request B, the product could be edited after archiving, or even reverted to `ACTIVE` unintentionally.
 
-Có hai tầng cần phối hợp:
+Two layers must work together:
 
-1. **Điều kiện ở HTTP:** client gửi validator đã đọc, chẳng hạn ETag trong `If-Match`.
-2. **Kiểm soát đồng thời ở lưu trữ:** cập nhật có điều kiện, optimistic locking hoặc cơ chế khóa phù hợp để việc kiểm tra và ghi là nguyên tử.
+1. **HTTP preconditions:** the client sends the validator it read, such as an ETag in `If-Match`.
+2. **Storage concurrency control:** conditional updates, optimistic locking, or appropriate locking so check-and-write is atomic.
 
-Ví dụ:
+Example:
 
 ```http
 GET /products/8c13d94e-1a6f-4e0c-8bd0-a963b19d2f74
@@ -336,7 +336,7 @@ Content-Type: application/json
 {"id":"8c13d94e-1a6f-4e0c-8bd0-a963b19d2f74","name":"Bàn gỗ","state":"ACTIVE","version":7}
 ```
 
-Sau khi A cập nhật, biểu diễn đã chuyển sang phiên bản 8. B gửi:
+After A's update, the representation moves to version 8. B sends:
 
 ```http
 PATCH /products/8c13d94e-1a6f-4e0c-8bd0-a963b19d2f74
@@ -350,11 +350,11 @@ If-Match: "product-view-7"
 HTTP/1.1 412 Precondition Failed
 ```
 
-Client cần đọc lại và quyết định với dữ liệu mới. Không tự động bỏ `If-Match` rồi gửi lại vì làm như vậy sẽ bỏ chính điều kiện bảo vệ người dùng.
+The client should re-read and decide using fresh data. Do not automatically strip `If-Match` and resend, as doing so bypasses the very guard protecting users.
 
-### 8.1. Kiểm tra rồi ghi phải nằm trong cơ chế nguyên tử
+### 8.1. Check-Then-Write Must Be Atomic
 
-Mẫu cập nhật có điều kiện có thể có dạng:
+A conditional update pattern can take the form:
 
 ```sql
 UPDATE product
@@ -366,19 +366,19 @@ WHERE public_id = :product_id
   AND state IN ('DRAFT', 'ACTIVE', 'SUSPENDED');
 ```
 
-Nếu không cập nhật được dòng nào, service phải phân biệt nguyên nhân cần thiết theo quyền và hợp đồng: không có tài nguyên, phiên bản đã đổi hoặc trạng thái không cho phép. Không mặc định mọi trường hợp đều là `404`. Mẫu SQL chỉ minh họa điều kiện nguyên tử; thiết kế đầy đủ còn cần xử lý transaction, validation và các quan hệ liên quan.
+If zero rows are updated, the service must distinguish the cause per permissions and contract: resource missing, version changed, or state disallowed. Do not default all cases to `404`. The SQL sample only illustrates an atomic condition; a complete design also handles transactions, validation, and related records.
 
-Với JPA, có thể dùng optimistic locking qua `@Version` rồi ánh xạ thất bại phù hợp với điều kiện HTTP. Không chỉ đọc `version`, so sánh trong bộ nhớ và sau đó ghi không điều kiện. Đối với thao tác ảnh hưởng nhiều bản ghi, cần xét cả bất biến của toàn transaction.
+With JPA, optimistic locking via `@Version` can be used and failures mapped appropriately to HTTP preconditions. Do not merely read `version`, compare in memory, and then perform an unconditional write. For operations affecting multiple records, verify invariants across the entire transaction.
 
-### 8.2. ETag không mặc nhiên bằng số phiên bản của một dòng
+### 8.2. ETag Does Not Automatically Equal One Row's Version Number
 
-ETag đại diện cho biểu diễn được chọn. Có thể xây dựng ETag mạnh từ `version` nếu mọi thay đổi ảnh hưởng đến biểu diễn đó đều làm validator thay đổi và các biến thể được phân biệt đúng. Nếu JSON còn chứa dữ liệu từ bảng giá, danh mục hoặc phép tính khác, chỉ dùng phiên bản dòng `product` có thể là không đủ.
+An ETag represents the selected representation. A strong ETag can be derived from `version` if every change affecting that representation updates the validator and representation variants are distinguished properly. If the JSON also includes data from price lists, categories, or other calculations, using only the `product` row's version may be insufficient.
 
-`If-Match` cần phép so sánh mạnh; không dùng ETag yếu có tiền tố `W/` cho cơ chế bảo vệ cập nhật này. Client cần xem ETag là chuỗi opaque và gửi lại đúng giá trị server đã cung cấp.
+`If-Match` requires strong comparison; do not use weak ETags prefixed with `W/` for this update guard. Clients must treat ETags as opaque strings and send back the exact value provided by the server.
 
-## 9. Ví dụ Java: giữ định danh và bảo vệ chuyển trạng thái
+## 9. Java Example: Preserving Identity and Guarding State Transitions
 
-Lớp dưới đây tập trung vào danh tính và vòng đời. Các phương thức nhận thời điểm từ bên ngoài để application service có thể dùng một nguồn thời gian thống nhất.
+The class below focuses on identity and lifecycle. Methods accept timestamps externally so the application service can use a unified clock source.
 
 ```java
 import java.time.Instant;
@@ -484,73 +484,73 @@ public final class Product {
 }
 ```
 
-Những quyết định thể hiện trong ví dụ:
+Decisions reflected in the example:
 
-- `id` được cấp trong lần tạo đối tượng mới, là `final` và không có setter. Đường tái dựng đối tượng từ database phải nạp lại đúng ID đã lưu, không gọi constructor tạo mới để sinh ID khác.
-- Không có phương thức `setState` tùy ý. Mỗi thao tác bảo vệ trạng thái nguồn được phép.
-- Các lần lặp lại thao tác đặt về trạng thái đã đạt được có thể là no-op. Ví dụ xóa mềm lại không đổi `deletedAt` và không tăng `version`.
-- `restore` trong ví dụ chỉ cho đi từ `DELETED` về `ARCHIVED`. Nếu endpoint khôi phục cần retry an toàn qua một chu kỳ xóa mới, cần thêm quy tắc nhận diện yêu cầu hoặc thế hệ xóa; chỉ nhìn trạng thái hiện tại có thể chưa đủ.
-- Số `version` ở đây minh họa thay đổi của đối tượng trong bộ nhớ. Lớp này chưa tự bảo đảm an toàn đồng thời hoặc lưu bền dữ liệu.
+- `id` is issued when creating a new object, is `final`, and has no setter. Reconstructing the object from the database must reload the persisted ID rather than calling a creation constructor that generates a new one.
+- There is no arbitrary `setState` method. Each operation guards its permitted source states.
+- Repeating an operation toward an already-reached state can be a no-op. For example, soft-deleting again leaves `deletedAt` unchanged and does not increment `version`.
+- `restore` in the example only transitions from `DELETED` to `ARCHIVED`. If the restore endpoint requires safe retries across another deletion cycle, add request-identification rules or a deletion generation counter; inspecting only current state may not suffice.
+- The `version` number here illustrates in-memory object changes. This class alone does not guarantee concurrency safety or durable persistence.
 
-Trong ứng dụng Spring, application service thường tải đối tượng, kiểm tra quyền, kiểm tra dữ liệu và chính sách bổ sung, gọi phương thức domain rồi lưu trong transaction. Ví dụ đơn giản chỉ coi tên không rỗng là điều kiện dữ liệu để kích hoạt; một danh mục thực tế có thể còn yêu cầu giá, hình ảnh hoặc phê duyệt.
+In a Spring application, the application service typically loads the object, checks permissions, validates data and additional policies, calls domain methods, and saves within a transaction. The simple example treats only a non-blank name as the data condition for activation; a real catalog may also require price, images, or approval.
 
-Nếu entity thực tế dùng `@Version`, hãy để cơ chế ORM quản lý phiên bản của entity thay vì sao chép cả cách tự tăng phiên bản trong lớp minh họa này. Lỗi domain phải được ánh xạ chủ đích sang HTTP, chẳng hạn xung đột trạng thái sang `409`; không ánh xạ mọi `IllegalStateException` trong ứng dụng thành cùng một lỗi nghiệp vụ.
+If a real entity uses `@Version`, let the ORM manage the entity's version instead of duplicating the manual increment shown in this illustrative class. Domain errors must be intentionally mapped to HTTP—such as state conflicts to `409`—rather than mapping every `IllegalStateException` in the application to the same business error.
 
-## 10. Cache, danh sách và liên kết khi vòng đời thay đổi
+## 10. Caching, Listings, and Links When Lifecycle Changes
 
-Giữ URI ổn định giúp client tiếp tục tham chiếu đúng đối tượng nhưng không tự giải quyết dữ liệu cache cũ.
+Keeping URIs stable lets clients keep referencing the right object, but does not automatically resolve stale cached data.
 
-Ví dụ sản phẩm chuyển từ `ACTIVE` sang `SUSPENDED`:
+For example, when a product transitions from `ACTIVE` to `SUSPENDED`:
 
-- Cache chi tiết sản phẩm có thể còn biểu diễn cũ.
-- Cache danh sách `/products?state=ACTIVE` có thể còn chứa sản phẩm.
-- Cache trang tìm kiếm hoặc danh mục theo cửa hàng cũng có thể cần cập nhật.
+- The product detail cache may still hold the old representation.
+- The `/products?state=ACTIVE` list cache may still include the product.
+- Search or store-catalog caches may also need updates.
 
-API cần chính sách độ tươi, revalidation hoặc vô hiệu hóa phù hợp cho từng loại biểu diễn. Một yêu cầu ghi tới URI chi tiết không bảo đảm mọi cache chứa các tập hợp liên quan đều tự cập nhật đúng. Nếu hỗ trợ đọc có điều kiện, client có thể gửi `If-None-Match` để kiểm tra biểu diễn đã lưu; trường hợp phù hợp có thể nhận `304 Not Modified`.
+The API needs appropriate freshness, revalidation, or invalidation policies for each representation type. A write request to a detail URI does not guarantee all caches holding related collections automatically update properly. If conditional reads are supported, clients can send `If-None-Match` to validate cached representations; matching cases can receive `304 Not Modified`.
 
-Sau xóa hoặc khôi phục, cần xem xét cả cache của phản hồi không tìm thấy. Một `404` đã được cache vẫn có thể làm client chưa thấy tài nguyên vừa khôi phục cho tới khi hết hạn hoặc được xác thực lại theo chính sách cache.
+After deletion or restoration, consider caching of not-found responses as well. A cached `404` can prevent clients from seeing a newly restored resource until it expires or is revalidated per cache policy.
 
-Với API riêng tư, quy tắc cache còn phải xét phạm vi người dùng hoặc tenant. Không dùng chung biểu diễn hoặc validator một cách khiến dữ liệu dành cho người này bị phục vụ cho người khác.
+For private APIs, caching rules must also account for user or tenant scope. Never share representations or validators in a way that serves one user's data to another.
 
-Danh sách cũng cần hợp đồng rõ: mặc định trả những trạng thái nào, có bộ lọc trạng thái không và ai được liệt kê phần đã lưu trữ hay đã xóa. Thay đổi trạng thái giữa các lần phân trang có thể làm tập kết quả thay đổi; việc ID ổn định chỉ giúp nhận diện đối tượng, không bảo đảm một ảnh chụp nhất quán của toàn bộ danh sách.
+Listings also need a clear contract: which states are returned by default, whether a state filter exists, and who can list archived or deleted items. State changes between paginated requests can alter the result set; stable IDs only identify objects and do not guarantee a consistent snapshot of the entire list.
 
-## 11. Ghi rõ cam kết trong hợp đồng API
+## 11. Documenting Commitments in the API Contract
 
-OpenAPI hoặc tài liệu tương đương cần mô tả được các quyết định mà client phải dựa vào:
+OpenAPI or equivalent documentation must capture the decisions clients rely upon:
 
-| Nội dung | Ví dụ cam kết |
+| Item | Example commitment |
 |---|---|
-| Định danh | `id` do server cấp, không đổi và không tái sử dụng cho đối tượng khác |
-| URI | `Location` của lần tạo chỉ đến URI chính thức của sản phẩm |
-| Trường chỉ đọc | `id`, `version`, `createdAt`, `updatedAt`, `deletedAt` do server quản lý |
-| Trạng thái | Enum, ý nghĩa, chuyển trạng thái và điều kiện được phép |
-| Khả năng ghi | Thuộc tính nào sửa được ở từng trạng thái |
-| Đồng thời | Khi nào cần `If-Match`, dạng validator và hành vi khi điều kiện thất bại |
-| Xóa | Điều kiện DELETE, phản hồi khi lặp lại, hành vi GET sau xóa |
-| Khôi phục | Quyền, thời hạn, trạng thái đích và xung đột có thể gặp |
-| Danh sách | Các trạng thái xuất hiện mặc định và bộ lọc được hỗ trợ |
-| Retry | Cơ chế idempotency nếu có, phạm vi, thời hạn và xử lý nội dung khác |
+| Identity | `id` is server-assigned, immutable, and never reused for another object |
+| URI | `Location` on creation points to the product's canonical URI |
+| Read-only fields | `id`, `version`, `createdAt`, `updatedAt`, `deletedAt` are server-managed |
+| States | Enum, meanings, transitions, and permitted conditions |
+| Writability | Which attributes are editable in each state |
+| Concurrency | When `If-Match` is required, validator format, and failed-precondition behavior |
+| Deletion | DELETE preconditions, repeat-call responses, and post-delete GET behavior |
+| Restoration | Permissions, time window, target state, and possible conflicts |
+| Listings | Default included states and supported filters |
+| Retries | Idempotency mechanism if any, scope, retention, and mismatched-body handling |
 
-Đánh dấu `readOnly` trong schema là mô tả hợp đồng; server vẫn cần DTO, validation hoặc cơ chế xử lý input phù hợp để thực thi. Khai báo enum chỉ mô tả tập giá trị, chưa đủ mô tả các cạnh của máy trạng thái.
+Marking `readOnly` in a schema is contract documentation; the server still needs DTOs, validation, or input handling to enforce it. Declaring an enum only lists valid values and is insufficient to describe state machine edges.
 
-Thêm một giá trị enum mới cũng có thể ảnh hưởng client xử lý đóng tập trạng thái. Cần xem xét khả năng tương thích, cách client xử lý giá trị chưa biết và kế hoạch phát hành thay vì coi mọi thay đổi bổ sung đều tự động an toàn.
+Adding a new enum value can also affect clients generated against a closed enum. Compatibility, how clients handle unknown values, and release plans must be considered instead of assuming all additive changes are automatically safe.
 
-## 12. Những hành vi cần kiểm chứng khi triển khai
+## 12. Behaviors to Verify During Implementation
 
-Kiểm thử API nên kiểm tra các cam kết có thể quan sát từ ngoài hệ thống, thay vì chỉ kiểm tra bảng dữ liệu có đổi hay không.
+API tests should verify externally observable commitments rather than just checking whether database tables changed.
 
-| Tình huống | Kết quả cần quan sát |
+| Scenario | Observable outcome |
 |---|---|
-| Tạo rồi sửa tên | `id` và URI chính thức giữ nguyên |
-| Đổi slug hoặc chuyển cửa hàng | URI theo chính sách vẫn định vị đúng sản phẩm |
-| Nhân bản sản phẩm | Bản sao có định danh mới, bản gốc vẫn đọc đúng |
-| Gửi input cố đổi `id` | Server xử lý theo chính sách input và không đổi danh tính |
-| Yêu cầu chuyển trạng thái sai | Trả lỗi đã công bố; không ghi một phần dữ liệu |
-| Hai request cùng dùng phiên bản cũ | Chỉ thay đổi thỏa điều kiện mới được ghi; request xung đột không ghi đè |
-| Gọi DELETE lặp lại | Không phát sinh thêm tác động xóa hoặc đổi mốc giữ dữ liệu |
-| Khôi phục trong hạn | Đúng ID cũ, đúng trạng thái đích và đúng quan hệ |
-| Định danh của sản phẩm đã xóa | Không được cấp lại cho sản phẩm khác |
-| Người dùng khác tenant truy cập cùng ID | Quyền được kiểm tra ở cả đọc, ghi, xóa và khôi phục |
-| Chuyển trạng thái hoặc khôi phục khi có cache | Hành vi độ tươi và xác thực lại phù hợp hợp đồng |
+| Create then rename | `id` and canonical URI remain unchanged |
+| Change slug or move store | Policy-compliant URI still locates the right product |
+| Clone product | Copy gets a new identifier; original still reads accurately |
+| Send input attempting to change `id` | Server enforces input policy and preserves identity |
+| Request invalid state transition | Returns published error; no partial data written |
+| Two requests use the same old version | Only the request meeting preconditions commits; conflicting request does not overwrite |
+| Call DELETE repeatedly | Triggers no extra deletion side effects or retention timestamp changes |
+| Restore within window | Exact old ID, target state, and relationships preserved |
+| Identifier of deleted product | Never reissued to another product |
+| User from another tenant accesses same ID | Permissions enforced across read, write, delete, and restore |
+| State transition or restoration with caching | Freshness and revalidation behavior matches the contract |
 
-Danh tính là phần client cần tin cậy lâu dài; vòng đời giải thích những thay đổi được phép xảy ra với đối tượng mang danh tính đó. Khi hai phần này được mô tả rõ và thực thi nhất quán, client có thể lưu liên kết, retry, xử lý xung đột và theo dõi tài nguyên qua nhiều trạng thái mà không phải đoán ý nghĩa của từng lần phản hồi.
+Identity is what clients must trust long-term; lifecycle explains what changes are permitted on the object carrying that identity. When both are clearly specified and consistently enforced, clients can store links, retry, resolve conflicts, and track resources across states without guessing what each response means.

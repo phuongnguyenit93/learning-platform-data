@@ -1,143 +1,143 @@
-# Tổng hợp nhiều cấp và nhóm lồng nhau
+# Multi-Level Aggregation and Nested Grouping
 
-Một pipeline bán hàng có thể cần báo cáo doanh thu theo **vùng → thành phố → danh mục**, đồng thời phải có tổng theo thành phố, tổng theo vùng và tổng toàn hệ thống. Nếu chỉ dùng một lệnh `groupBy`, ta mới tạo được các nhóm; nếu cộng những dòng chi tiết và những dòng subtotal lẫn nhau, tổng báo cáo lại bị đếm nhiều lần. Trong streaming và xử lý phân tán, bài toán còn liên quan đến thứ tự gộp kết quả, số lượng trạng thái theo khóa, cửa sổ thời gian, bản ghi đến muộn và khả năng phục hồi sau lỗi.
+A sales pipeline may need to report revenue by **region → city → category**, while also providing city totals, region totals, and a system-wide grand total. Using a single `groupBy` call only creates the leaf groups; accidentally summing detail rows together with subtotal rows double-counts the total. In streaming and distributed processing, this problem also touches result merge order, per-key state counts, time windows, late records, and failure recovery.
 
-Bài học thuộc chương **Nhóm và tổng hợp** của module **DATA_PROCESSING**. Chúng ta sẽ thiết kế phép tổng hợp nhiều cấp có hợp đồng rõ ràng, dùng Java Collections và Stream API để triển khai, rồi liên hệ đến các bước chuẩn hóa, lọc, biến đổi, khử trùng lặp, join, xử lý batch/streaming/phân tán và kiểm chứng kết quả.
+This lesson belongs to the **Grouping and Aggregation** chapter of the **DATA_PROCESSING** module. We will design multi-level aggregation with clear contracts, implement it using Java Collections and the Stream API, and connect it to normalization, filtering, transformation, deduplication, joining, batch/streaming/distributed processing, and result verification.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **khóa nhóm**, **nhóm lá**, **nhóm cha**, **subtotal** và **grand total**.
-2. Thiết kế cấu trúc nhóm lồng nhau và phép tổng hợp theo nhiều cấp bằng Java Collections/Stream API.
-3. Phân biệt **nhóm theo nhiều trường** với **tạo nhiều cấp báo cáo** và các phép `ROLLUP`, `GROUPING SETS`, `CUBE`.
-4. Xác định phép đo nào có thể cộng gộp trực tiếp, phép đo nào phải lưu trạng thái trung gian hoặc xử lý riêng.
-5. Lựa chọn cách tổng hợp từng phần trong batch và hệ phân tán để hạn chế shuffle, hot key và dùng bộ nhớ hợp lý.
-6. Tổ chức state theo khóa/cửa sổ trong streaming, xử lý late event, retry và checkpoint.
-7. Kiểm chứng subtotal, tổng toàn cục, tính duy nhất của khóa nhóm và khả năng tái lập kết quả.
+1. Distinguish **grouping key**, **leaf group**, **parent group**, **subtotal**, and **grand total**.
+2. Design nested group structures and multi-level aggregation using Java Collections and the Stream API.
+3. Distinguish **multi-field grouping** from **multi-level reporting** and `ROLLUP`, `GROUPING SETS`, and `CUBE`.
+4. Determine which measures can be summed directly and which require intermediate state or special handling.
+5. Choose partial aggregation approaches in batch and distributed systems to curb shuffles, hot keys, and memory usage.
+6. Organize per-key/window state in streaming, handling late events, retries, and checkpoints.
+7. Verify subtotals, grand totals, grouping key uniqueness, and result reproducibility.
 
-## 2. Ví dụ xuyên suốt: vùng → thành phố → danh mục
+## 2. Running Example: Region → City → Category
 
-Giả sử hệ thống đã có **sáu sự kiện bán hàng hợp lệ**, mỗi sự kiện chỉ được tính một lần, với số tiền lưu bằng đơn vị nhỏ nhất (`amountCents`):
+Suppose the system has **six valid sales events**, each counted once, with amounts stored in the smallest unit (`amountCents`):
 
-| `orderId` | Vùng | Thành phố | Danh mục | `amountCents` |
+| `orderId` | Region | City | Category | `amountCents` |
 |---|---|---|---|---:|
-| O-01 | BAC | HA_NOI | PHONE | 1.000 |
-| O-02 | BAC | HA_NOI | LAPTOP | 3.000 |
+| O-01 | BAC | HA_NOI | PHONE | 1,000 |
+| O-02 | BAC | HA_NOI | LAPTOP | 3,000 |
 | O-03 | BAC | HAI_PHONG | PHONE | 500 |
-| O-04 | NAM | TP_HCM | PHONE | 2.000 |
-| O-05 | NAM | TP_HCM | LAPTOP | 4.000 |
-| O-06 | NAM | CAN_THO | PHONE | 1.500 |
-| **Tổng** | | | | **12.000** |
+| O-04 | NAM | TP_HCM | PHONE | 2,000 |
+| O-05 | NAM | TP_HCM | LAPTOP | 4,000 |
+| O-06 | NAM | CAN_THO | PHONE | 1,500 |
+| **Total** | | | | **12,000** |
 
-Nếu báo cáo chỉ cần một dòng cho từng bộ `(region, city, category)`, có **sáu nhóm lá**. Khi cần trình bày theo phân cấp, ta tính thêm các cấp:
-
-```text
-Tổng toàn hệ thống: 12.000 (6 đơn)
-├── BAC: 4.500 (3 đơn)
-│   ├── HA_NOI: 4.000 (2 đơn)
-│   │   ├── PHONE: 1.000 (1 đơn)
-│   │   └── LAPTOP: 3.000 (1 đơn)
-│   └── HAI_PHONG: 500 (1 đơn)
-│       └── PHONE: 500 (1 đơn)
-└── NAM: 7.500 (3 đơn)
-    ├── TP_HCM: 6.000 (2 đơn)
-    │   ├── PHONE: 2.000 (1 đơn)
-    │   └── LAPTOP: 4.000 (1 đơn)
-    └── CAN_THO: 1.500 (1 đơn)
-        └── PHONE: 1.500 (1 đơn)
-```
-
-Ở đây:
-
-- **Nhóm lá (leaf group)**: bộ khóa đầy đủ `(region, city, category)`.
-- **Subtotal cấp thành phố**: gộp mọi danh mục trong `(region, city)`.
-- **Subtotal cấp vùng**: gộp mọi thành phố trong `region`.
-- **Grand total**: gộp tất cả vùng trong phạm vi báo cáo.
-
-Điều kiện quan trọng là **mỗi dòng nguồn thuộc đúng một nhóm lá** theo hợp đồng dữ liệu. Một đơn hàng có thể được tách thành nhiều dòng chi tiết hợp lệ nếu mô hình dữ liệu là order line; khi đó phải xác định rõ phép đếm là **số dòng** hay **số đơn hàng phân biệt**. Hai kết quả này có thể khác nhau.
-
-## 3. Nhóm theo nhiều trường khác với tổng hợp nhiều cấp
-
-Xét ba biểu thức sau:
+If the report only needs one row per `(region, city, category)` tuple, there are **six leaf groups**. When presenting hierarchically, we compute the upper levels as well:
 
 ```text
-GROUP BY (region, city, category)  -> các nhóm lá đầy đủ ba chiều
-GROUP BY (region, city)            -> subtotal thành phố trong từng vùng
-GROUP BY region                    -> subtotal theo vùng
+System grand total: 12,000 (6 orders)
+├── BAC: 4,500 (3 orders)
+│   ├── HA_NOI: 4,000 (2 orders)
+│   │   ├── PHONE: 1,000 (1 order)
+│   │   └── LAPTOP: 3,000 (1 order)
+│   └── HAI_PHONG: 500 (1 order)
+│       └── PHONE: 500 (1 order)
+└── NAM: 7,500 (3 orders)
+    ├── TP_HCM: 6,000 (2 orders)
+    │   ├── PHONE: 2,000 (1 order)
+    │   └── LAPTOP: 4,000 (1 order)
+    └── CAN_THO: 1,500 (1 order)
+        └── PHONE: 1,500 (1 order)
 ```
 
-Mỗi biểu thức tạo một tập nhóm **khác nhau**. Nếu chỉ gọi `groupingBy(region, groupingBy(city, groupingBy(category)))`, Java tạo cấu trúc lồng nhau thể hiện nhóm lá; subtotal **chưa tự xuất hiện** dưới dạng giá trị được tính sẵn. Ta có thể đi qua cây nhóm để tính subtotal hoặc tạo nhiều phép tổng hợp theo các bộ khóa khác nhau.
+Here:
 
-### Cây phân cấp và các chiều báo cáo
+- **Leaf group:** the full key `(region, city, category)`.
+- **City-level subtotal:** combines all categories within `(region, city)`.
+- **Region-level subtotal:** combines all cities within `region`.
+- **Grand total:** combines all regions in the report scope.
 
-Trong ví dụ, thứ tự `region → city → category` được chọn để dễ trình bày báo cáo. Nhưng **category không nhất thiết là cấp con về ngữ nghĩa của city**: cùng một danh mục tồn tại ở nhiều thành phố. Đây là một **thứ tự phân nhóm để báo cáo**, không phải quan hệ cha–con giữa các khái niệm nghiệp vụ.
+A critical requirement is that **each source row belongs to exactly one leaf group** per the data contract. An order may be split into multiple valid detail lines if the data model is order-line grain; in that case, clarify whether the count measures **line count** or **distinct order count**. Those two numbers can differ.
 
-Đổi thứ tự cấp thành `category → region → city` sẽ tạo một cách trình bày khác. Nếu nghiệp vụ cần **tổng theo category trên toàn quốc**, phép tổng hợp `region → city → category` và các subtotal theo tiền tố của nó **không tự tạo** dòng tổng quốc gia riêng cho từng category; phải thêm bộ khóa nhóm `(category)`.
+## 3. Multi-Field Grouping vs. Multi-Level Aggregation
 
-### Cấu trúc lồng nhau và khóa phẳng
+Consider three expressions:
 
-Có hai cách biểu diễn:
+```text
+GROUP BY (region, city, category)  -> full three-dimensional leaf groups
+GROUP BY (region, city)            -> city subtotals within each region
+GROUP BY region                    -> region subtotals
+```
 
-| Kiểu biểu diễn | Ví dụ khóa | Phù hợp |
+Each expression generates a **different** set of groups. Calling `groupingBy(region, groupingBy(city, groupingBy(category)))` in Java builds a nested structure representing only the leaf groups; subtotals **do not automatically appear** as precomputed values. You must either walk the group tree to compute subtotals or run aggregations across multiple key sets.
+
+### Hierarchies and Reporting Dimensions
+
+In the example, `region → city → category` was chosen for convenient report presentation. However, **category is not semantically a child of city**: the same category exists across many cities. This is a **reporting grouping order**, not a parent–child relationship between business entities.
+
+Changing the level order to `category → region → city` produces a different presentation. If the business needs **nationwide totals by category**, `region → city → category` and its prefix subtotals **do not generate** nationwide per-category totals; you must add the `(category)` grouping set.
+
+### Nested Structures vs. Flat Keys
+
+There are two representations:
+
+| Representation | Key example | Best suited for |
 |---|---|---|
-| Cây `Map<region, Map<city, Map<category, Summary>>>` | `BAC → HA_NOI → PHONE` | Điều hướng phân cấp, hiển thị cây, tính subtotal theo nhánh |
-| `Map<GroupKey, Summary>` với `record GroupKey(region, city, category)` | `(BAC, HA_NOI, PHONE)` | Phân vùng, join, lưu state, ghi bảng kết quả phẳng |
+| Tree `Map<region, Map<city, Map<category, Summary>>>` | `BAC → HA_NOI → PHONE` | Hierarchical navigation, tree display, branch-wise subtotaling |
+| `Map<GroupKey, Summary>` with `record GroupKey(region, city, category)` | `(BAC, HA_NOI, PHONE)` | Partitioning, joining, state storage, writing flat output tables |
 
-Hai kiểu có thể chuyển đổi qua lại nếu giữ đủ trường khóa. Không nên tạo khóa ghép bằng cách nối chuỗi `region + "|" + city` nếu không có quy tắc escape rõ ràng; dùng `record` hoặc kiểu dữ liệu tổng hợp giúp tránh va chạm khóa.
+The two can be converted back and forth provided all key fields are preserved. Never build composite keys by string concatenation like `region + "|" + city` without strict escaping rules; using a `record` or structured type prevents key collisions.
 
-## 4. Định nghĩa chính xác phép tổng hợp
+## 4. Formally Defining the Aggregation
 
-Với tập bản ghi của một nhóm `G`, hai phép đo cơ bản:
-
-```text
-count(G) = số bản ghi đủ điều kiện thuộc G
-sum(G)   = tổng amountCents của các bản ghi thuộc G
-```
-
-Trong ví dụ:
+For the records belonging to a group `G`, two basic measures:
 
 ```text
-sum(BAC, HA_NOI, *) = 1.000 + 3.000 = 4.000
-sum(BAC, *, *)      = 4.000 + 500 = 4.500
-sum(*, *, *)        = 4.500 + 7.500 = 12.000
+count(G) = count of eligible records in G
+sum(G)   = sum of amountCents of records in G
 ```
 
-Dấu `*` trong biểu thức trên là **ký hiệu minh họa “mọi giá trị ở cấp đó”**, không phải một mã danh mục được đưa vào dữ liệu. Nếu dữ liệu thật có một giá trị chuỗi `"*"`, phải phân biệt nó với hàng subtotal bằng **trường level/grouping flag**, không dùng một ký tự thay thế mơ hồ.
+In the example:
 
-### Phép đo có thể gộp như thế nào?
+```text
+sum(BAC, HA_NOI, *) = 1,000 + 3,000 = 4,000
+sum(BAC, *, *)      = 4,000 + 500 = 4,500
+sum(*, *, *)        = 4,500 + 7,500 = 12,000
+```
 
-| Phép đo | Có thể gộp trực tiếp từ nhóm con? | Trạng thái cần lưu để gộp đúng |
+The `*` in the expressions above is **illustrative notation for “all values at this level”**, not a literal category code inserted into data. If real data contains the literal string `"*"`, distinguish it from subtotal rows using a **level/grouping flag field** rather than an ambiguous wildcard character.
+
+### How Can Measures Be Rolled Up?
+
+| Measure | Can roll up directly from child groups? | State needed to roll up accurately |
 |---|---|---|
-| `COUNT(*)` | Có | `count`; cộng các nhóm con |
-| `SUM(amount)` | Có | `sum`; cộng các nhóm con |
-| `MIN` / `MAX` | Có | `min` / `max`; chọn min/max của nhóm con |
-| `AVG(amount)` | **Không** bằng trung bình không trọng số của các AVG con | `sum` và `count` |
-| Tỷ lệ thành công | **Không** bằng trung bình không trọng số các tỷ lệ con | `successCount` và `totalCount` |
-| `COUNT(DISTINCT customerId)` | Không bằng tổng distinct của các nhóm con nếu khách hàng xuất hiện ở nhiều nhóm | Tập ID, thuật toán distinct phân tán hoặc sketch có thể hợp nhất |
-| Median, percentile chính xác | Không thể suy ra từ các median của nhóm con | Dữ liệu đủ để tính lại hoặc cấu trúc thống kê phù hợp |
-| Top-k sản phẩm | Không thể cộng các danh sách top-k như một con số | Thứ hạng/candidate và bộ đếm đủ để hợp nhất theo hợp đồng |
+| `COUNT(*)` | Yes | `count`; sum child counts |
+| `SUM(amount)` | Yes | `sum`; sum child sums |
+| `MIN` / `MAX` | Yes | `min` / `max`; take min/max of child groups |
+| `AVG(amount)` | **No** via unweighted mean of child AVGs | `sum` and `count` |
+| Success rate | **No** via unweighted mean of child rates | `successCount` and `totalCount` |
+| `COUNT(DISTINCT customerId)` | Not via sum of child distincts if a customer spans multiple groups | Key set, distributed distinct algorithm, or mergeable sketch |
+| Exact median, percentiles | Cannot be derived from child medians | Sufficient data for recomputation or suitable summary structure |
+| Top-k products | Cannot sum top-k lists as numbers | Candidates/ranks and counters mergeable per contract |
 
-Ví dụ ở vùng BAC, thành phố HA_NOI có trung bình `4.000/2 = 2.000` cent/đơn; HAI_PHONG có trung bình `500/1 = 500` cent/đơn. Trung bình hai số đó là `1.250`, **sai** nếu hỏi trung bình mỗi đơn hàng của cả vùng. Kết quả đúng là:
+For example, in region BAC, HA_NOI has an average of `4,000/2 = 2,000` cents/order; HAI_PHONG has `500/1 = 500` cents/order. Averaging those two gives `1,250`, which is **wrong** for the region-wide average per order. The right calculation is:
 
 ```text
 AVG(BAC) = (sum(HA_NOI) + sum(HAI_PHONG))
            / (count(HA_NOI) + count(HAI_PHONG))
-         = (4.000 + 500) / (2 + 1)
-         = 1.500 cent / đơn
+         = (4,000 + 500) / (2 + 1)
+         = 1,500 cents / order
 ```
 
-Tương tự, nếu khách hàng X mua ở HA_NOI và HAI_PHONG, cộng hai `COUNT(DISTINCT customerId)` sẽ đếm X hai lần. Những phép đo không cộng trực tiếp được phải có hợp đồng trạng thái trung gian riêng.
+Similarly, if customer X buys in both HA_NOI and HAI_PHONG, adding the two `COUNT(DISTINCT customerId)` values counts X twice. Non-additive measures require dedicated intermediate state contracts.
 
-## 5. Java 17: triển khai nhóm lồng nhau và subtotal
+## 5. Java 17: Implementing Nested Grouping and Subtotals
 
-Đoạn mã dưới đây:
+The snippet below:
 
-1. Tạo `record Order` bất biến cho sự kiện đã chuẩn hóa.
-2. Gom theo **vùng → thành phố → danh mục** bằng các `groupingBy` lồng nhau.
-3. Dùng `Summary(count, amountCents)` để gộp số lượng và số tiền; `Math.addExact` phát hiện tràn số.
-4. Đi qua cây nhóm lá để tính subtotal thành phố, vùng và grand total **mỗi cấp đúng một lần**.
-5. Dùng `TreeMap` để kết quả ví dụ có thứ tự khóa ổn định khi in.
+1. Defines an immutable `record Order` for normalized events.
+2. Groups by **region → city → category** using nested `groupingBy` collectors.
+3. Uses `Summary(count, amountCents)` to aggregate counts and amounts, with `Math.addExact` to catch overflow.
+4. Traverses the leaf group tree to compute city subtotals, region subtotals, and the grand total **counting each level exactly once**.
+5. Uses `TreeMap` so the example prints keys in deterministic order.
 
 ```java
 import java.util.List;
@@ -230,44 +230,44 @@ public class NestedGroupingDemo {
             grandTotal = grandTotal.plus(regionTotal);
         }
 
-        System.out.println("Chi tiết theo thành phố:");
+        System.out.println("Details by city:");
         System.out.println(byRegionAndCity);
-        System.out.println("Tổng theo vùng:");
+        System.out.println("Totals by region:");
         System.out.println(byRegion);
-        System.out.println("Tổng toàn cục:");
+        System.out.println("Grand total:");
         System.out.println(grandTotal);
     }
 }
 ```
 
-Kết quả chính:
+Key output:
 
 ```text
-Chi tiết theo thành phố:
+Details by city:
 {BAC={HAI_PHONG=Summary[count=1, amountCents=500],
       HA_NOI=Summary[count=2, amountCents=4000]},
  NAM={CAN_THO=Summary[count=1, amountCents=1500],
       TP_HCM=Summary[count=2, amountCents=6000]}}
 
-Tổng theo vùng:
+Totals by region:
 {BAC=Summary[count=3, amountCents=4500],
  NAM=Summary[count=3, amountCents=7500]}
 
-Tổng toàn cục:
+Grand total:
 Summary[count=6, amountCents=12000]
 ```
 
-Kết quả được trình bày lại trên nhiều dòng cho dễ đọc; `Map.toString()` thực tế có thể in trên một dòng. Bất biến rõ ràng là `4.500 + 7.500 = 12.000` và `3 + 3 = 6`.
+The output above is wrapped across lines for readability; `Map.toString()` prints on a single line. The invariants hold clearly: `4,500 + 7,500 = 12,000` and `3 + 3 = 6`.
 
-### Tại sao lưu cả `count` và `sum`?
+### Why Keep Both `count` and `sum`?
 
-`Summary` là **trạng thái tổng hợp có thể hợp nhất** (*mergeable accumulator*). Từ `(count, sum)` ta tính được trung bình khi `count > 0`. Khi gộp từ thành phố lên vùng, cộng hai thành phần là đủ. Nếu chỉ lưu `average` ở nhóm lá thì không thể gộp chính xác các nhóm có số lượng khác nhau.
+`Summary` is a **mergeable accumulator**. From `(count, sum)` you can compute the average when `count > 0`. Rolling up from city to region only requires adding the two components. Storing only `average` at leaf groups makes rolling up across unequal group sizes impossible.
 
-Trong chương trình demo, `TreeMap` có chi phí thao tác theo `O(log G)` với số nhóm `G` trong nhánh liên quan. Nếu chỉ cần tốc độ lookup và không quan tâm thứ tự khóa, `HashMap` thường thích hợp hơn. Tránh gom mọi bản ghi vào `List` theo nhóm nếu chỉ cần `count`/`sum`: thao tác `groupingBy(key, toList())` giữ cả phần tử đầu vào, làm bộ nhớ tăng theo `N` thay vì chủ yếu theo số nhóm.
+In the demo, `TreeMap` incurs `O(log G)` lookup/update cost for `G` groups in the relevant branch. If only lookup speed matters and key ordering is unnecessary, `HashMap` is usually preferable. Avoid collecting all records into a `List` per group when only `count`/`sum` are needed: `groupingBy(key, toList())` retains every input element, growing memory with `N` rather than primarily with group count.
 
-### Một khóa phẳng thay cho cấu trúc lồng nhau
+### Flat Keys Instead of Nested Maps
 
-Khi cần chuyển dữ liệu qua network hoặc lưu state theo khóa, có thể định nghĩa:
+When sending data over the network or storing keyed state, you can define:
 
 ```java
 record GroupKey(String region, String city, String category) {}
@@ -281,14 +281,14 @@ Map<GroupKey, Long> amounts = orders.stream().collect(
 );
 ```
 
-Đây là ví dụ dùng trong cùng lớp có kiểu `Order` ở trên. Cấu trúc phẳng tương đương cấp nhóm lá, **không tạo subtotal**. Trong chương trình thực tế, cần kiểm tra không có `null` ở các trường dùng làm khóa hoặc xác định chính sách cho giá trị thiếu trước khi gọi `groupingBy`; collector này không chấp nhận khóa phân nhóm `null`.
+This snippet lives in the same class scope with `Order` above. The flat structure matches the leaf-group level and **does not generate subtotals**. In production code, ensure key fields are non-null or apply missing-value policies before calling `groupingBy`, as this collector rejects `null` grouping keys.
 
-## 6. Một phép tổng hợp nhiều cấp khác: `ROLLUP` và `GROUPING SETS` trong SQL
+## 6. Alternative Multi-Level Aggregation: `ROLLUP` and `GROUPING SETS` in SQL
 
-Nhiều hệ quản trị hỗ trợ tạo các dòng subtotal trực tiếp:
+Many SQL databases natively generate subtotal rows:
 
 ```sql
--- Ví dụ theo cú pháp PostgreSQL.
+-- Example in PostgreSQL syntax.
 SELECT
     region,
     city,
@@ -307,22 +307,22 @@ ORDER BY
     GROUPING(category), category;
 ```
 
-`ROLLUP(region, city, category)` tạo bốn cấp nhóm theo **tiền tố khóa**:
+`ROLLUP(region, city, category)` produces four prefix-based grouping levels:
 
 ```text
-(region, city, category)  -- nhóm lá
-(region, city)            -- subtotal thành phố
-(region)                  -- subtotal vùng
+(region, city, category)  -- leaf group
+(region, city)            -- city subtotal
+(region)                  -- region subtotal
 ()                        -- grand total
 ```
 
-Ở những dòng subtotal, SQL thường hiển thị `NULL` cho cột được gộp. Tuy nhiên, `NULL` cũng có thể là **giá trị thật trong dữ liệu nguồn**. Vì vậy, dùng `GROUPING(column)` (hoặc cơ chế tương đương của hệ quản trị) để phân biệt “được tổng hợp lên cấp cao” với “dữ liệu thiếu”. Không dựa riêng vào giá trị `NULL` để nhận diện tổng phụ.
+In subtotal rows, SQL typically outputs `NULL` for aggregated columns. However, `NULL` can also be a **real value in source data**. Therefore, use `GROUPING(column)` (or engine-specific equivalents) to distinguish “rolled up to a higher level” from “missing source data”. Never rely solely on `NULL` checks to identify subtotals.
 
-**Cảnh báo khi tính tổng báo cáo:** đầu ra `ROLLUP` chứa **cả chi tiết lẫn subtotal**. Không thể tiếp tục `SUM(total_cents)` trên toàn bộ các dòng này để tính tổng toàn hệ thống, vì mỗi sự kiện được thể hiện ở nhiều cấp. Hãy chọn đúng cấp, ví dụ dòng grand total, hoặc chỉ gộp nhóm lá.
+**Warning when summing report outputs:** `ROLLUP` output contains **both detail rows and subtotals**. You cannot run `SUM(total_cents)` over all returned rows to get the system total, because each event appears at multiple levels. Filter to a single level, such as the grand total row or leaf rows only.
 
-### Tổng theo danh mục toàn quốc cần bộ khóa khác
+### Nationwide Category Totals Need Different Grouping Sets
 
-`ROLLUP(region, city, category)` **không** sinh dòng `(category)` tổng toàn quốc. Nếu cần tổng theo từng danh mục bất kể vùng và thành phố, hãy khai báo tập nhóm tường minh:
+`ROLLUP(region, city, category)` **does not** emit a nationwide `(category)` row. If you need totals per category across all regions and cities, declare the grouping sets explicitly:
 
 ```sql
 SELECT
@@ -345,188 +345,188 @@ GROUP BY GROUPING SETS (
 );
 ```
 
-Với dữ liệu minh họa, dòng `(category = PHONE)` toàn quốc có `5.000` cent từ bốn đơn; dòng `(category = LAPTOP)` có `7.000` cent từ hai đơn. Đây là **một cách nhìn khác trên cùng dữ liệu**, không phải hai khoản tiền mới cộng thêm.
+On the sample dataset, the nationwide `(category = PHONE)` row has `5,000` cents from four orders; `(category = LAPTOP)` has `7,000` cents from two orders. This is **an alternative slice of the exact same data**, not additional money.
 
-`CUBE` có thể sinh mọi tập con của các chiều nhóm, phù hợp một số báo cáo đa chiều nhưng làm số grouping set tăng nhanh khi số chiều lớn. Không dùng `CUBE` mặc định khi báo cáo chỉ cần vài cấp xác định; chi phí tính toán và lượng dòng kết quả có thể tăng đáng kể.
+`CUBE` generates every subset of the grouping dimensions, which suits some multidimensional analytics yet explodes the number of grouping sets as dimensions grow. Avoid `CUBE` by default when reports need only a few specific levels; compute cost and output row counts can increase dramatically.
 
-## 7. Tránh đếm hai lần và xác định đơn vị dữ liệu
+## 7. Avoiding Double Counting and Defining Data Grain
 
-Một lỗi khó phát hiện là **cộng lẫn nhóm lá với nhóm cha**. Ví dụ:
+A subtle bug is **adding leaf groups together with parent groups**. For example:
 
 ```text
-BAC / HA_NOI / PHONE = 1.000
-BAC / HA_NOI / LAPTOP = 3.000
-BAC / HA_NOI / ALL_CATEGORIES = 4.000
+BAC / HA_NOI / PHONE = 1,000
+BAC / HA_NOI / LAPTOP = 3,000
+BAC / HA_NOI / ALL_CATEGORIES = 4,000
 ```
 
-Nếu cộng ba giá trị, kết quả là `8.000` thay vì `4.000`. Dòng `ALL_CATEGORIES` là subtotal, không phải một giao dịch độc lập.
+Summing all three produces `8,000` instead of `4,000`. The `ALL_CATEGORIES` row is a subtotal, not an independent transaction.
 
-Nên ghi rõ trong schema kết quả:
+Include explicit fields in the output schema:
 
-- `groupingLevel` hoặc các cờ `GROUPING` để định danh cấp tổng hợp.
-- Các trường khóa tương ứng với từng cấp, giữ `null` cho dữ liệu thiếu theo hợp đồng.
-- `metricCount`, `sumAmountCents` và các trạng thái trung gian được phép gộp.
-- `windowStart`/`windowEnd` nếu dữ liệu được tổng hợp theo cửa sổ.
-- `aggregationVersion` hoặc phiên bản quy tắc khi cần đối soát.
+- `groupingLevel` or `GROUPING` flags to identify the aggregation level.
+- Key fields for each level, keeping `null` for missing source data per contract.
+- `metricCount`, `sumAmountCents`, and mergeable intermediate state.
+- `windowStart`/`windowEnd` if aggregated by time window.
+- `aggregationVersion` or rule version for reconciliation.
 
-Một cách đặt tên subtotal như `"ALL"` trong khóa dễ gây nhầm nếu dữ liệu nguồn cũng có danh mục thực sự tên "ALL". Cờ cấp nhóm tránh xung đột và thuận tiện cho downstream.
+Using a subtotal label like `"ALL"` inside a key column causes collisions if real source data happens to have a category named `"ALL"`. Level flags avoid ambiguity and are safer for downstream consumers.
 
-### Cẩn thận với join trước khi tổng hợp
+### Watch Out for Joins Before Aggregation
 
-Giả sử đơn hàng `O-01` khớp hai dòng danh mục tham chiếu do mapping bị trùng. Join một-nhiều có thể biến một đơn hàng thành hai dòng, khiến `COUNT` và `SUM` tăng gấp đôi ở nhóm lá; tất cả subtotal phía trên cũng sai. Kiểm tra **cardinality của join** và ràng buộc duy nhất của bảng tra cứu trước khi kết luận thuật toán gom nhóm có lỗi.
+Suppose order `O-01` matches two category reference rows due to duplicate mappings. A one-to-many join turns one order into two rows, doubling `COUNT` and `SUM` at the leaf level and poisoning every subtotal above it. Check **join cardinality** and lookup uniqueness constraints before blaming the grouping logic.
 
-Tương tự, khi nguồn gửi lại cùng `eventId`, pipeline phải áp dụng chính sách khử trùng lặp **trước bước tính số liệu** nếu nghiệp vụ yêu cầu mỗi sự kiện chỉ đóng góp một lần. Đếm `order line` theo danh mục cũng khác đếm `orderId` phân biệt; phải xác định đơn vị đo.
+Similarly, when a source replays the same `eventId`, the pipeline must deduplicate **before computing metrics** if the business requires each event to contribute once. Counting `order line`s by category also differs from counting distinct `orderId`s; define the measurement unit explicitly.
 
-## 8. Tổng hợp từng phần: cách gộp kết quả phân tán
+## 8. Partial Aggregation: Merging Distributed Results
 
-Với `COUNT` và `SUM`, phép gộp trạng thái có dạng:
+For `COUNT` and `SUM`, state merging takes the form:
 
 ```text
 Summary(count1, sum1) ⊕ Summary(count2, sum2)
   = Summary(count1 + count2, sum1 + sum2)
 ```
 
-Phép cộng này có tính kết hợp trên miền giá trị được biểu diễn an toàn; `Summary(0, 0)` là phần tử trung hòa. Nhờ đó, nhiều worker có thể tổng hợp **cục bộ** rồi gửi chỉ các trạng thái trung gian để hợp nhất:
+This addition is associative over safely representable ranges, with `Summary(0, 0)` as the identity element. Consequently, workers can aggregate **locally** and ship only intermediate states to be merged:
 
 ```mermaid
 flowchart LR
-    A[File / events] --> B[Chuẩn hóa, lọc và dedup]
-    B --> C[Worker A: partial nhóm lá]
-    B --> D[Worker B: partial nhóm lá]
-    B --> E[Worker C: partial nhóm lá]
-    C --> F[Merge theo khóa nhóm lá]
+    A[Files / events] --> B[Normalize, filter, and dedup]
+    B --> C[Worker A: leaf partial]
+    B --> D[Worker B: leaf partial]
+    B --> E[Worker C: leaf partial]
+    C --> F[Merge by leaf group key]
     D --> F
     E --> F
-    F --> G[Tổng thành phố]
-    G --> H[Tổng vùng]
+    F --> G[City totals]
+    G --> H[Region totals]
     H --> I[Grand total]
-    F --> J[Bảng chi tiết]
+    F --> J[Detail table]
     G --> J
     H --> J
     I --> J
 ```
 
-**Ví dụ:** hai worker giữ một phần doanh thu `BAC/HA_NOI/PHONE`. Worker A có `Summary(2, 1.500)`, Worker B có `Summary(3, 3.000)`; bộ hợp nhất trả `Summary(5, 4.500)`. Không cần gửi cả năm đơn hàng qua mạng nếu mục tiêu chỉ cần count/sum.
+**Example:** two workers hold subsets of `BAC/HA_NOI/PHONE` sales. Worker A has `Summary(2, 1,500)` and Worker B has `Summary(3, 3,000)`; the merger outputs `Summary(5, 4,500)`. There is no need to send all five orders over the network when only counts and sums are required.
 
-Điểm đáng chú ý: **merge nhóm lá trước rồi mới roll up** giúp kết quả dễ kiểm chứng. Nếu một worker gửi cả subtotal và nhóm lá, bộ tổng hợp phía sau phải nhận biết cấp nhóm để tránh cộng đôi. Khi cần tối ưu hơn, có thể tính các cấp trực tiếp trong một lần duyệt, nhưng cần định danh cấp nhóm và kiểm tra mỗi input đóng góp đúng một lần ở **mỗi cấp** được yêu cầu.
+Notably, **merging leaf groups first and rolling up afterward** keeps results easy to verify. If a worker emits both subtotals and leaf groups, the downstream merger must distinguish group levels to avoid double-adding. When optimizing further, you can compute multiple levels in one pass, provided every level is tagged and each input contributes once **per requested level**.
 
-### Chi phí và độ lệch khóa
+### Cost and Key Skew
 
-Gọi `N` là số bản ghi, `G` là số nhóm lá phân biệt.
+Let `N` be record count and `G` be distinct leaf groups.
 
-- Với hash aggregation, thời gian kỳ vọng cho việc cập nhật trạng thái thường gần `O(N)` và bộ nhớ gần `O(G)`, chưa kể overhead và state bổ sung.
-- Với cây nhóm `TreeMap`, phép truy cập/cập nhật theo khóa có chi phí logarithmic và kết quả theo thứ tự khóa, nhưng không tự tạo thứ tự theo tổng doanh thu.
-- Với `groupingBy(key, toList())`, mọi record được giữ lại trong danh sách nhóm, có thể đòi bộ nhớ theo `O(N)`.
-- Trong xử lý phân tán, shuffle mọi record theo khóa có thể đắt hơn truyền **partial aggregates**. Tuy nhiên, một khóa rất nóng hoặc một nhóm cha lớn vẫn có thể tạo điểm nghẽn ở bước merge hoặc xuất báo cáo.
+- With hash aggregation, expected state-update time is near `O(N)` and memory is near `O(G)`, excluding map overhead and auxiliary state.
+- With a `TreeMap` hierarchy, per-key access/update is logarithmic and output follows key order, though not revenue order.
+- With `groupingBy(key, toList())`, every record stays in group lists, potentially requiring `O(N)` memory.
+- In distributed systems, shuffling all records by key can cost far more than transmitting **partial aggregates**. Still, a very hot key or huge parent group can bottleneck the merge or reporting step.
 
-Nếu chỉ một vùng chứa phần lớn đơn hàng, worker phụ trách nhóm vùng đó có thể quá tải. Chia nhóm trung gian theo `(region, shard)`, tính partial sum/count rồi gộp theo `region` là hợp lệ cho phép cộng. Với `COUNT(DISTINCT)` hoặc phép tổng hợp cần thứ tự, cách chia và gộp phải được thiết kế riêng; không áp dụng công thức sum/count một cách máy móc.
+If one region accounts for most orders, the worker handling that region can overload. Splitting intermediate groups by `(region, shard)`, computing partial sums/counts, and merging by `region` is valid for additive metrics. For `COUNT(DISTINCT)` or order-sensitive aggregations, splitting and merging require specialized designs; never apply sum/count recipes mechanically.
 
-## 9. Streaming: nhóm nhiều cấp trên cửa sổ thời gian
+## 9. Streaming: Multi-Level Grouping Over Time Windows
 
-Batch có điểm kết thúc xác định; một luồng vô hạn **không có grand total cuối cùng** trừ khi định nghĩa thêm phạm vi. Thông thường, ta tổng hợp **theo cửa sổ** như 5 phút hoặc theo phiên, ví dụ khóa state:
+Batch jobs have a finite end; an unbounded stream **has no final grand total** unless a scope is defined. Typically, you aggregate **by window**, such as 5-minute or session windows, with state keys like:
 
 ```text
 (windowStart, region, city, category) -> Summary(count, sum)
 ```
 
-Khi muốn tạo subtotal, cần thêm khóa cấp:
+To produce subtotals, maintain level-specific keys:
 
 ```text
-(windowStart, region, city) -> subtotal thành phố
-(windowStart, region)       -> subtotal vùng
-(windowStart)               -> tổng của cửa sổ
+(windowStart, region, city) -> city subtotal
+(windowStart, region)       -> region subtotal
+(windowStart)               -> window total
 ```
 
-Nếu dùng một bảng state chứa nhiều cấp, nên định danh `groupingLevel` rõ ràng. Một sự kiện cập nhật nhóm lá và có thể cập nhật các subtotal trực tiếp, nhưng phải bảo đảm không để việc ghi lỗi giữa chừng làm cập nhật một số cấp mà bỏ sót các cấp khác.
+If one state table stores multiple levels, include an explicit `groupingLevel` field. An incoming event updates its leaf group and can update subtotals directly, provided partial failures cannot leave some levels updated while others are missed.
 
-### Event time, watermark và allowed lateness
+### Event Time, Watermarks, and Allowed Lateness
 
-Giả sử cửa sổ tumbling `[10:00, 10:05)` sử dụng **event time**. Sự kiện xảy ra lúc 10:04 nhưng được xử lý lúc 10:08 vẫn thuộc cửa sổ 10:00–10:05 theo hợp đồng event time, dù đến sau.
+Consider a tumbling window `[10:00, 10:05)` using **event time**. An event occurring at 10:04 but processed at 10:08 still belongs to the 10:00–10:05 window under the event-time contract, despite arriving late.
 
-Hệ streaming dùng watermark và chính sách allowed lateness để quyết định khi nào có thể chốt hoặc dọn state của cửa sổ. Một sự kiện đến muộn nhưng còn được chấp nhận có thể:
+Streaming engines use watermarks and allowed-lateness policies to decide when to finalize or clean up window state. An accepted late event can:
 
-1. Cập nhật nhóm lá liên quan.
-2. Cập nhật subtotal thành phố, vùng và toàn cửa sổ tương ứng.
-3. Phát **cập nhật/upsert/retraction** cho những kết quả tạm thời đã công bố, theo khả năng của sink.
+1. Update the affected leaf group.
+2. Update the corresponding city, region, and window subtotals.
+3. Emit **updates/upserts/retractions** for previously published provisional results, depending on sink capabilities.
 
-Không chỉ cập nhật nhóm lá mà quên subtotal đã phát. Nếu cửa sổ đã hết hạn, cần chính sách riêng cho bản ghi quá muộn: loại có ghi nhận, lưu để đối soát hoặc chạy sửa/bổ sung kết quả. Watermark là tín hiệu tiến độ; không phải cam kết tuyệt đối rằng không còn late event.
+Do not update only the leaf group while leaving published subtotals stale. Once a window expires, apply a clear policy for too-late records: drop with logging, store for reconciliation, or run corrective backfills. A watermark is a progress heuristic, not an absolute guarantee that no late events remain.
 
-### Giới hạn state và backpressure
+### State Bounds and Backpressure
 
-Số entry state phụ thuộc vào **số bộ khóa ở mọi cấp đang còn hoạt động** nhân với số cửa sổ còn mở. Một vùng có nhiều thành phố/danh mục, hoặc một khóa thiếu dữ liệu được gộp thành `UNKNOWN`, có thể làm state và tải rất lệch. Cần đo:
+State entry count depends on **active keys across all levels** multiplied by open windows. A region with numerous cities/categories, or a catch-all `UNKNOWN` key for missing data, can severely skew state and load. Monitor:
 
-- Số nhóm lá và subtotal ở mỗi cửa sổ; state size, số cửa sổ còn mở.
-- Throughput, consumer lag, thời gian chờ downstream, độ trễ checkpoint.
-- Tần suất cập nhật nhóm nóng, kích thước state của từng worker.
-- Số late event và số lần cập nhật/công bố lại kết quả.
+- Leaf and subtotal group counts per window; state size and open window count.
+- Throughput, consumer lag, downstream wait times, and checkpoint latency.
+- Hot-group update rates and per-worker state sizes.
+- Late event counts and result re-emission counts.
 
-Khi downstream chậm, áp dụng backpressure hoặc giới hạn bản ghi đang chờ. Không lưu vô hạn mọi record thô chỉ để tính các subtotal có thể gộp từ state nhỏ hơn. Với nghiệp vụ cần xuất lại lịch sử chính xác, phải cân nhắc state bền vững, thời gian lưu và chính sách đóng cửa sổ.
+When downstream slows down, apply backpressure or bound in-flight records. Do not retain all raw records indefinitely just to compute subtotals that merge cleanly from compact state. When business needs exact historical re-emission, weigh durable state, retention periods, and window closing policies.
 
-## 10. Kết hợp Java Stream API với pipeline nhiều công đoạn
+## 10. Combining Java Stream API with Multi-Stage Pipelines
 
-Trước khi gom nhóm, pipeline thường đi qua:
+Before grouping, pipelines typically pass through:
 
 ```text
-Nguồn dữ liệu
-  -> đọc / giải mã
-  -> chuẩn hóa region, city, category, amount
-  -> xác thực schema
-  -> lọc theo điều kiện nghiệp vụ
-  -> khử trùng lặp theo khóa sự kiện (nếu cần)
-  -> join dữ liệu tham chiếu đã kiểm chứng
-  -> nhóm lá và tổng hợp
-  -> tạo subtotal / các bộ khóa tổng hợp khác
-  -> xếp thứ tự kết quả và ghi báo cáo
+Data source
+  -> read / decode
+  -> normalize region, city, category, amount
+  -> validate schema
+  -> filter by business conditions
+  -> deduplicate by event key (if needed)
+  -> join verified reference data
+  -> leaf grouping and aggregation
+  -> generate subtotals / additional grouping sets
+  -> sort output and write report
 ```
 
-Thứ tự các công đoạn có thể thay đổi kết quả. Ví dụ:
+Stage order can alter results. For example:
 
-- **Chuẩn hóa trước `groupBy`:** `"Hà Nội"` và `" HA_NOI "` không tạo hai nhóm nếu đã có quy tắc canonical chung.
-- **Lọc trước tổng hợp:** nếu chỉ tính đơn đã thanh toán, không đưa đơn bị hủy vào state.
-- **Dedup trước tính count/sum:** ngăn bản gửi lại làm tăng doanh thu nhiều lần.
-- **Join đúng cardinality:** tránh nhân đôi record khi bảng mapping không duy nhất.
-- **Sắp xếp sau tổng hợp:** xếp vùng theo doanh thu giảm dần; `TreeMap` theo tên vùng không tương đương bảng xếp hạng doanh thu.
+- **Normalize before `groupBy`:** `"Hà Nội"` and `" HA_NOI "` do not split into two groups once canonicalized.
+- **Filter before aggregation:** when reporting paid orders only, keep cancelled orders out of state.
+- **Deduplicate before count/sum:** prevent redeliveries from inflating revenue.
+- **Join with verified cardinality:** prevent row multiplication from non-unique mapping tables.
+- **Sort after aggregation:** rank regions by revenue descending; `TreeMap` sorted by region code does not rank by revenue.
 
-### Lưu ý khi chạy song song bằng Stream API
+### Parallel Execution Notes with Stream API
 
-`Collectors.reducing` trong ví dụ dùng `Summary` bất biến nên việc hợp nhất không sửa chung một accumulator. Tuy nhiên, `parallelStream()` không đồng nghĩa với hệ thống stream processing phân tán có state, watermark, checkpoint và backpressure. Cần đánh giá lợi ích song song bằng số đo thực tế; nhiều nhóm nhỏ, thứ tự đầu vào, bộ nhớ collector và chi phí kết hợp map có thể làm lợi ích thấp.
+`Collectors.reducing` in the example uses an immutable `Summary`, avoiding shared-accumulator mutations. Even so, `parallelStream()` is not a distributed stream processor with state, watermarks, checkpoints, and backpressure. Benchmark parallel gains with real data; many small groups, encounter-order requirements, collector memory, and map-combining overhead can negate benefits.
 
-Không chia sẻ một `HashMap` mutable rồi gọi `forEach` song song để cập nhật `merge` mà không có đồng bộ đúng. Nếu muốn dùng concurrent collector, phải xem cả yêu cầu thứ tự, tính chất bộ gom và kiểu accumulator, không chỉ thay tên map bằng `ConcurrentHashMap`.
+Never share a mutable `HashMap` across a parallel `forEach` calling `merge` without proper synchronization. If using concurrent collectors, check ordering constraints, collector characteristics, and accumulator types rather than merely swapping in `ConcurrentHashMap`.
 
-## 11. Thiết kế kết quả cho API hoặc báo cáo
+## 11. Designing Outputs for APIs or Reports
 
-Một bảng dữ liệu phẳng thường dễ truyền qua API hoặc lưu ở kho phân tích hơn cây `Map` lồng nhau. Có thể biểu diễn:
+A flat table is often easier to transmit via APIs or store in analytical warehouses than nested `Map` trees. You can represent it as:
 
 | `level` | `region` | `city` | `category` | `count` | `amountCents` |
 |---|---|---|---|---:|---:|
-| LEAF | BAC | HA_NOI | PHONE | 1 | 1.000 |
-| LEAF | BAC | HA_NOI | LAPTOP | 1 | 3.000 |
-| CITY | BAC | HA_NOI | *(all)* | 2 | 4.000 |
-| REGION | BAC | *(all)* | *(all)* | 3 | 4.500 |
-| REGION | NAM | *(all)* | *(all)* | 3 | 7.500 |
-| GRAND | *(all)* | *(all)* | *(all)* | 6 | 12.000 |
+| LEAF | BAC | HA_NOI | PHONE | 1 | 1,000 |
+| LEAF | BAC | HA_NOI | LAPTOP | 1 | 3,000 |
+| CITY | BAC | HA_NOI | *(all)* | 2 | 4,000 |
+| REGION | BAC | *(all)* | *(all)* | 3 | 4,500 |
+| REGION | NAM | *(all)* | *(all)* | 3 | 7,500 |
+| GRAND | *(all)* | *(all)* | *(all)* | 6 | 12,000 |
 
-Trong bảng này, ký hiệu *(all)* chỉ dùng để minh họa cột đã được gộp; khi triển khai nên có `level` hoặc grouping flag, và phân biệt với giá trị `null`/`UNKNOWN` thật. Danh sách là **một phần trích ra của báo cáo**, không phải toàn bộ nhóm lá và subtotal.
+In this table, *(all)* is purely visual notation for aggregated columns; in implementation, rely on `level` or grouping flags, distinguishing them from real `null`/`UNKNOWN` values. The rows above are **an excerpt of the report**, not every leaf and subtotal.
 
-Một API có thể trả cả cây phân cấp và các trường subtotal ngay tại nút cha, nhưng cần tài liệu giải thích rằng subtotal cha **bao gồm** các nút con. Nếu màn hình cộng tất cả giá trị ở mọi cấp thì vẫn sẽ đếm nhiều lần; schema/contract phải giúp consumer tránh thao tác đó.
+An API can return a nested tree with subtotal fields on parent nodes, provided documentation clearly notes that parent subtotals **include** child nodes. If a UI sums values across all levels, it will still double-count; schemas and contracts should steer consumers away from that mistake.
 
-### Sắp thứ tự báo cáo
+### Report Ordering
 
-Nếu cần vùng có doanh thu cao nhất hiển thị trước, hãy sắp **các dòng cấp REGION theo amount giảm dần**, sau đó theo mã vùng để hòa điểm. Nếu cần sắp danh mục con theo doanh thu tại mỗi thành phố, hãy thực hiện ở **từng nhánh thành phố**. Thứ tự các khóa trong `TreeMap` chỉ là thứ tự theo tên khóa, không phải thứ hạng số tiền.
+If the highest-revenue region should appear first, sort **`REGION`-level rows by amount descending**, breaking ties by region code. To rank categories within each city, sort within **each city branch**. `TreeMap` key ordering orders by key string, not by monetary rank.
 
-## 12. Kiểm chứng tính đúng đắn
+## 12. Verifying Correctness
 
-### Bất biến trên dữ liệu ví dụ
+### Invariants on the Example Data
 
-Với sáu đơn hợp lệ và không trùng:
+For six valid, non-duplicate orders:
 
 ```text
-sumAmount(source) = 12.000
+sumAmount(source) = 12,000
 
-sum(leaf.amount) = 12.000
-sum(CITY subtotal.amount) = 12.000
-sum(REGION subtotal.amount) = 12.000
-GRAND.amount = 12.000
+sum(leaf.amount) = 12,000
+sum(CITY subtotal.amount) = 12,000
+sum(REGION subtotal.amount) = 12,000
+GRAND.amount = 12,000
 
 sum(leaf.count) = 6
 sum(CITY subtotal.count) = 6
@@ -534,73 +534,73 @@ sum(REGION subtotal.count) = 6
 GRAND.count = 6
 ```
 
-Những tổng này bằng nhau **khi xét riêng từng cấp** có phân hoạch hoàn chỉnh và không chồng lấn trên cùng tập đầu vào. Không cộng các tổng của **mọi cấp** với nhau. Nếu dữ liệu đã lọc/khử trùng hoặc bị nhân lên do join nhiều-nhiều, mẫu số và bất biến phải được điều chỉnh theo chính xác tập bản ghi được phép đóng góp.
+These totals match **when evaluated per level** forming a complete, non-overlapping partition of the same input set. Never sum totals **across levels**. When inputs are filtered, deduplicated, or multiplied by many-to-many joins, denominators and invariants must adjust to the exact contributing record set.
 
-### Một số kiểm tra triển khai
+### Implementation Test Cases
 
-| Ca kiểm thử | Điều mong đợi |
+| Test case | Expected behavior |
 |---|---|
-| Không có bản ghi hợp lệ | Grand total là zero nếu hợp đồng yêu cầu; danh sách nhóm lá rỗng |
-| Một bản ghi | Một leaf, các subtotal và grand total bằng đóng góp của bản ghi |
-| Nhiều bản ghi cùng ba khóa | Leaf gộp đúng count/sum; không tạo thêm leaf |
-| Một thành phố có nhiều danh mục | Subtotal thành phố bằng tổng các danh mục trong thành phố |
-| Một vùng có nhiều thành phố | Subtotal vùng bằng tổng subtotal các thành phố |
-| Cùng tên thành phố ở hai vùng | Phải phân biệt bằng bộ khóa `(region, city)` |
-| Mã vùng/thành phố/danh mục thiếu | Áp đúng chính sách invalid/UNKNOWN; không gộp nhầm |
-| Số tiền lớn gần `Long.MAX_VALUE` | `Math.addExact` phát hiện overflow, không tạo kết quả sai |
-| Một khách mua ở hai thành phố | `COUNT(DISTINCT customerId)` cấp vùng không bằng tổng distinct từng thành phố |
-| Join mapping bị trùng | Phát hiện số dòng tăng bất thường trước khi tổng hợp |
-| Partial aggregation của nhiều worker | Gộp về cùng bộ khóa cho kết quả tương đương xử lý một worker |
-| Late event được chấp nhận | Cập nhật leaf và **mọi subtotal liên quan**; kết quả sink nhất quán |
-| Restart sau lỗi/checkpoint | Không cộng đóng góp hai lần hoặc bỏ mất bản ghi |
+| No valid records | Grand total is zero if required by contract; empty leaf group list |
+| Single record | One leaf, subtotals, and grand total equal that record's contribution |
+| Multiple records with identical three keys | Leaf aggregates count/sum properly; no extra leaf created |
+| City with multiple categories | City subtotal equals sum of categories in that city |
+| Region with multiple cities | Region subtotal equals sum of city subtotals |
+| Same city name in two regions | Distinguished by `(region, city)` composite key |
+| Missing region/city/category code | Apply invalid/`UNKNOWN` policy cleanly; never merge by mistake |
+| Amounts near `Long.MAX_VALUE` | `Math.addExact` detects overflow instead of returning wrong sums |
+| Customer buying in two cities | Region-level `COUNT(DISTINCT customerId)` does not equal sum of city distincts |
+| Duplicate join mapping | Detect abnormal row growth prior to aggregation |
+| Partial aggregations from multiple workers | Merging by key matches single-worker output |
+| Accepted late event | Updates leaf and **all affected subtotals**; sink stays consistent |
+| Restart after failure/checkpoint | Does not double-add contributions or drop records |
 
-### Đối chiếu hai cách tính
+### Cross-Checking Two Computation Paths
 
-Một phương pháp kiểm chứng thực tế là tính grand total **trực tiếp từ nguồn đã qua lọc/khử trùng** và so sánh với grand total **gộp từ các nhóm lá**. Nếu lệch, kiểm tra:
+A practical verification technique computes the grand total **directly from the filtered/deduplicated source** and compares it against the grand total **rolled up from leaf groups**. On mismatch, check:
 
-1. Có bản ghi nào bị loại hoặc nhân đôi khi join?
-2. Các alias/khóa đã được chuẩn hóa nhất quán chưa?
-3. Có một cấp nhóm bị tính hai lần hoặc bỏ sót khi roll up không?
-4. Có dữ liệu thiếu, null, số âm hoàn tiền hay overflow không?
-5. Có worker/cửa sổ nào áp dụng phiên bản mapping khác, nhận late event hoặc phát lại chưa?
+1. Were any records dropped or duplicated during joins?
+2. Were all key aliases normalized consistently?
+3. Was any group level double-counted or skipped during rollup?
+4. Are there missing values, nulls, negative refunds, or overflows?
+5. Did any worker or window apply a different mapping version, receive late events, or replay data?
 
-Với phép trung bình, so sánh `totalSum / totalCount` với trung bình cấp cao đã tính từ accumulator, **không** so sánh với trung bình không trọng số các trung bình con.
+For averages, compare `totalSum / totalCount` against the higher-level average derived from accumulators—**never** against the unweighted mean of child averages.
 
-## 13. Những sai lầm thường gặp
+## 13. Common Mistakes
 
-1. **Cho rằng `groupingBy` lồng nhau tự tính subtotal.** Nó chỉ tạo cấu trúc nhóm; cần thêm bước tổng hợp cấp trên.
-2. **Cộng lẫn leaf với subtotal và grand total.** Một đơn bị tính nhiều lần.
-3. **Gộp trung bình bằng trung bình các trung bình.** Sai khi kích thước nhóm con khác nhau.
-4. **Cộng `COUNT(DISTINCT)` của nhóm con.** Trùng khách hàng giữa các nhóm làm số lượng bị đếm nhiều lần.
-5. **Dùng mã `"ALL"` hoặc `null` để nhận diện subtotal mà không có cờ cấp.** Có thể lẫn với giá trị thật.
-6. **Nhầm phân cấp trình bày với mọi chiều phân tích.** `ROLLUP(region, city, category)` không tạo tổng `category` toàn quốc.
-7. **Dùng `groupingBy(toList())` cho bài toán chỉ cần sum/count.** Lưu toàn bộ record không cần thiết.
-8. **Bỏ qua độ lệch khóa.** Một vùng hoặc danh mục nóng có thể làm nghẽn worker hoặc tăng state.
-9. **Cập nhật nhóm lá nhưng quên subtotal khi late event tới.** Báo cáo giữa các cấp mâu thuẫn.
-10. **Cập nhật state khi retry không gắn checkpoint/offset.** Đầu ra có thể bị cộng hai lần.
-11. **Cho rằng `TreeMap` sắp theo tổng doanh thu.** Nó sắp theo khóa, không sắp theo phép đo.
-12. **Không kiểm tra cardinality của join hoặc hợp đồng dedup.** Lỗi trước nhóm vẫn lan lên mọi cấp tổng hợp.
+1. **Assuming nested `groupingBy` automatically computes subtotals.** It only builds the group structure; upper-level aggregation is a separate step.
+2. **Summing leaf rows together with subtotals and grand totals.** Orders get counted multiple times.
+3. **Rolling up averages by averaging child averages.** Fails when child group sizes differ.
+4. **Summing child `COUNT(DISTINCT)` values.** Customers appearing in multiple groups get counted repeatedly.
+5. **Using `"ALL"` or `null` to mark subtotals without level flags.** Collides with real source values.
+6. **Confusing presentation hierarchy with all analytical dimensions.** `ROLLUP(region, city, category)` does not produce nationwide `category` totals.
+7. **Using `groupingBy(toList())` when only sums/counts are needed.** Unnecessarily buffers all records.
+8. **Ignoring key skew.** One hot region or category can bottleneck a worker or bloat state.
+9. **Updating leaves on late events while forgetting subtotals.** Levels contradict one another.
+10. **Updating state on retries without checkpoint/offset coordination.** Outputs get double-added.
+11. **Assuming `TreeMap` sorts by total revenue.** It sorts by key, not by metric value.
+12. **Skipping join cardinality checks or deduplication contracts.** Upstream bugs propagate up through every aggregation level.
 
-## 14. Câu hỏi và bài tập vận dụng
+## 14. Questions and Practice Exercises
 
-**Bài 1 — Tính subtotal.** Từ sáu đơn ở mục 2, hãy lập bảng `(region, city, category)`, subtotal theo `(region, city)`, theo `region` và grand total. Giải thích vì sao cộng mọi dòng của bảng vừa lập cho kết quả sai.
+**Exercise 1 — Computing subtotals.** From the six orders in Section 2, build the table for `(region, city, category)`, subtotals by `(region, city)`, by `region`, and grand total. Explain why summing every row of that combined table gives the wrong answer.
 
-**Bài 2 — Trung bình có trọng số.** Vùng BAC có thành phố HA_NOI (2 đơn, 4.000 cent) và HAI_PHONG (1 đơn, 500 cent). Hãy tính trung bình mỗi đơn của vùng theo hai cách và giải thích cách nào đúng.
+**Exercise 2 — Weighted average.** Region BAC has HA_NOI (2 orders, 4,000 cents) and HAI_PHONG (1 order, 500 cents). Compute the regional average per order in two ways and explain which is right.
 
-**Bài 3 — Distinct không cộng trực tiếp.** Khách X mua ở HA_NOI và HAI_PHONG, khách Y chỉ mua ở HA_NOI. Hãy tính distinct customer theo từng thành phố và theo vùng, rồi chỉ ra vì sao không thể cộng số distinct thành phố để ra số distinct vùng.
+**Exercise 3 — Non-additive distincts.** Customer X buys in HA_NOI and HAI_PHONG; customer Y buys only in HA_NOI. Compute distinct customers per city and per region, and explain why city distinct counts cannot be summed for the region.
 
-**Bài 4 — Chọn `GROUPING SETS`.** Báo cáo cần chi tiết theo `(region, city, category)`, tổng theo vùng và tổng theo category toàn quốc, nhưng không cần subtotal thành phố. Hãy viết tập khóa nhóm cần thiết. Tại sao chỉ dùng `ROLLUP(region, city, category)` chưa đủ?
+**Exercise 4 — Choosing `GROUPING SETS`.** A report needs detail by `(region, city, category)`, region totals, and nationwide category totals, without city subtotals. Write the required grouping sets. Why is `ROLLUP(region, city, category)` alone insufficient?
 
-**Bài 5 — Java.** Sửa ví dụ `NestedGroupingDemo` để tính thêm `MIN(amountCents)` và `MAX(amountCents)` cho mỗi nhóm, nhưng không giữ danh sách toàn bộ các đơn hàng. Mô tả accumulator và phép gộp cần thay đổi.
+**Exercise 5 — Java.** Modify `NestedGroupingDemo` to also compute `MIN(amountCents)` and `MAX(amountCents)` per group without storing the full list of orders. Describe the required accumulator and merge changes.
 
-**Bài 6 — Phân tán.** Hai worker mỗi bên xử lý một nửa dữ liệu rồi gửi partial `Summary` cho cùng khóa `(BAC, HA_NOI, PHONE)`. Hãy giải thích cách merge, bất biến cần kiểm tra và hành vi khi một partial được phát lại do retry.
+**Exercise 6 — Distributed.** Two workers each process half the data and emit partial `Summary` objects for `(BAC, HA_NOI, PHONE)`. Explain the merge, invariants to verify, and behavior if a partial is redelivered on retry.
 
-**Bài 7 — Streaming.** Một sự kiện thuộc cửa sổ 10:00–10:05 đến sau khi báo cáo tạm thời đã được phát. Hãy nêu các khóa state và các cấp kết quả cần cập nhật, cùng yêu cầu đối với sink để tránh hiển thị subtotal cũ.
+**Exercise 7 — Streaming.** An event for window 10:00–10:05 arrives after provisional results have been emitted. List the state keys and output levels requiring updates, plus sink requirements to prevent stale subtotals from showing.
 
-**Bài 8 — Chất lượng dữ liệu.** Một bảng mapping biến một danh mục nguồn thành hai dòng vì khóa tra cứu bị trùng. Hãy cho biết số dòng, tổng tiền ở leaf và subtotal có thể bị ảnh hưởng thế nào, rồi đề xuất kiểm tra trước khi chạy nhóm.
+**Exercise 8 — Data quality.** A mapping table turns one source category into two rows due to a duplicate lookup key. Describe how leaf row counts, leaf sums, and subtotals are impacted, and propose a pre-grouping check.
 
-## 15. Ghi nhớ
+## 15. Remember
 
-**Tổng hợp nhiều cấp** là việc tính cùng một phép đo trên **nhiều bộ khóa và nhiều phạm vi**. **Nhóm lồng nhau** là một cách tổ chức nhóm theo phân cấp để thao tác và trình bày dữ liệu. Hai khái niệm có liên quan nhưng không đồng nhất: tạo cây nhóm lá chưa phải tạo đầy đủ subtotal. Trong DATA_PROCESSING, hãy định nghĩa rõ đơn vị dữ liệu, khóa nhóm, cấp tổng hợp, phép gộp hợp lệ và hợp đồng thời gian; sau đó dùng `Map`/`groupingBy`, `ROLLUP` hoặc `GROUPING SETS` theo nhu cầu.
+**Multi-level aggregation** computes the same measures across **multiple key sets and scopes**. **Nested grouping** is one way to organize groups hierarchically for manipulation and presentation. The two are related yet distinct: building a tree of leaf groups does not automatically produce subtotals. In DATA_PROCESSING, explicitly define data grain, grouping keys, aggregation levels, valid merge operations, and time contracts; then apply `Map`/`groupingBy`, `ROLLUP`, or `GROUPING SETS` as needed.
 
-Đối với `SUM` và `COUNT`, các trạng thái trung gian gộp được giúp tính subtotal, tổng toàn cục và partial aggregate phân tán hiệu quả. Đối với `AVG`, distinct, median hay top-k, phải lưu đủ trạng thái để gộp đúng. Cuối cùng, kiểm chứng mỗi cấp **riêng biệt** với cùng tập đầu vào, theo dõi trạng thái/cửa sổ khi streaming và không để retry, join nhiều-nhiều hoặc nhóm nóng làm sai kết quả nghiệp vụ.
+For `SUM` and `COUNT`, mergeable intermediate states power subtotals, grand totals, and distributed partial aggregates efficiently. For `AVG`, distinct counts, medians, or top-k, retain sufficient state for accurate merging. Finally, verify each level **independently** against the same input set, monitor state/windows in streaming, and prevent retries, many-to-many joins, or hot keys from corrupting business results.

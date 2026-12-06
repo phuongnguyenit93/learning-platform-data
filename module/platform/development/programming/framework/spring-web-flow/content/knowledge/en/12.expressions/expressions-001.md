@@ -1,37 +1,37 @@
-# Biểu thức chuẩn và biểu thức template trong Spring Web Flow
+# Standard Expressions and Template Expressions in Spring Web Flow
 
-## 1. Vì sao một luồng web cần biểu thức?
+## 1. Why Does a Web Flow Need Expressions?
 
-Trong Spring Web Flow, một hành trình có thể đi qua nhiều trạng thái: nhập thông tin, kiểm tra dữ liệu, xem lại, xác nhận rồi chuyển sang trang kết quả. Để mô tả hành trình đó bằng cấu hình flow, chúng ta cần cách **đọc dữ liệu, gọi phương thức, kiểm tra điều kiện và tạo giá trị động** ngay tại các điểm chuyển trạng thái. Đó là vai trò của biểu thức.
+In Spring Web Flow, a user journey can pass through multiple states: entering information, validating data, reviewing, confirming, and then moving to a result page. To describe that journey in flow configuration, we need a way to **read data, invoke methods, check conditions, and generate dynamic values** right at state transition points. That is the role of expressions.
 
-Spring Web Flow dùng **Spring Expression Language (SpEL)** trong các cấu hình flow hiện đại. Hai cách sử dụng cần phân biệt là:
+Spring Web Flow uses **Spring Expression Language (SpEL)** in modern flow configurations. Two usage styles need to be distinguished:
 
-- **Biểu thức chuẩn (standard expression):** đánh giá toàn bộ chuỗi như một biểu thức và trả về giá trị của nó. Thích hợp để gọi service, đọc thuộc tính, tính toán và quyết định transition.
-- **Biểu thức template (template expression):** trộn đoạn văn bản cố định với một hoặc nhiều phần được đánh giá động. Thích hợp để tạo chuỗi hiển thị, đường dẫn hoặc URL tại những vị trí của cấu hình có hỗ trợ template.
+- **Standard expression:** evaluates the entire string as a single expression and returns its value. Suitable for calling services, reading properties, performing calculations, and deciding transitions.
+- **Template expression:** mixes static text with one or more dynamically evaluated parts. Suitable for building display strings, paths, or URLs at configuration locations that support templates.
 
-Ví dụ, sau khi người dùng xác nhận đơn hàng, flow cần gọi `orderService.placeOrder(...)` để lưu dữ liệu và có thể tạo URL `/orders/42` từ mã đơn hàng trả về. Lệnh gọi service là biểu thức chuẩn; việc ghép đường dẫn với mã đơn hàng là trường hợp điển hình của biểu thức template.
+For example, after the user confirms an order, the flow needs to call `orderService.placeOrder(...)` to save the data and can build the URL `/orders/42` from the returned order ID. The service call is a standard expression; combining the path with the order ID is a typical case of a template expression.
 
-## 2. Quy tắc nhận diện nhanh
+## 2. Quick Identification Rules
 
-| Tiêu chí | Biểu thức chuẩn | Biểu thức template |
+| Criterion | Standard Expression | Template Expression |
 | --- | --- | --- |
-| Ý nghĩa | Toàn bộ nội dung là một biểu thức SpEL | Chuỗi văn bản có chứa các đoạn SpEL |
-| Dạng thường gặp trong flow | `orderService.findById(flowScope.orderId)` | `/orders/#{flowScope.order.id}` |
-| Dấu bao biểu thức | Không cần `#{...}` tại vị trí nhận standard expression | Đặt phần động trong `#{...}` |
-| Kết quả | Có thể là đối tượng, số, Boolean, danh sách hoặc chuỗi | Thường là chuỗi đã ghép từ văn bản và giá trị động |
-| Tình huống | `<evaluate expression="..."/>`, `<if test="..."/>`, giá trị trong `<set>` | Giá trị chuỗi được tài liệu/API xác nhận là template, chẳng hạn đích redirect động |
+| Meaning | The entire content is a SpEL expression | A text string containing SpEL segments |
+| Common form in a flow | `orderService.findById(flowScope.orderId)` | `/orders/#{flowScope.order.id}` |
+| Expression delimiters | No `#{...}` needed in a location expecting a standard expression | Dynamic parts enclosed in `#{...}` |
+| Result | Can be an object, number, Boolean, list, or string | Usually a string combined from static text and dynamic values |
+| Use cases | `<evaluate expression="..."/>`, `<if test="..."/>`, value in `<set>` | String values confirmed by documentation/API to be templates, such as a dynamic redirect target |
 
-**Không nên mặc định rằng mọi thuộc tính XML đều hỗ trợ cả hai kiểu.** Spring Web Flow có những thuộc tính nhận biểu thức, những thuộc tính nhận chuỗi tên hoặc định danh và những vị trí cho phép template. Cú pháp `#{...}` chỉ được nội suy khi thành phần đang đọc thuộc tính đó thực sự xử lý nó như template.
+**Do not assume that every XML attribute supports both styles.** Spring Web Flow has attributes that accept expressions, attributes that accept plain names or identifiers, and locations that allow templates. The `#{...}` syntax is only interpolated when the component reading that attribute actually processes it as a template.
 
-### 2.1. Biểu thức chuẩn
+### 2.1. Standard Expressions
 
-Một biểu thức chuẩn có thể chỉ là đường dẫn đến thuộc tính:
+A standard expression can simply be a property path:
 
 ```text
 flowScope.orderId
 ```
 
-Hoặc là lời gọi phương thức và phép so sánh:
+Or a method call and comparison:
 
 ```text
 orderService.findById(flowScope.orderId)
@@ -39,7 +39,7 @@ flowScope.cart.total > 0
 flowScope.customer != null and flowScope.customer.email != null
 ```
 
-Chẳng hạn, thẻ `<evaluate>` có thể gọi bean Spring và lưu kết quả vào flow scope:
+For example, the `<evaluate>` element can invoke a Spring bean and store the result in flow scope:
 
 ```xml
 <evaluate
@@ -47,9 +47,9 @@ Chẳng hạn, thẻ `<evaluate>` có thể gọi bean Spring và lưu kết qu�
     result="flowScope.order" />
 ```
 
-Ở đây, `expression` là biểu thức **được thực thi**; `result` chỉ nơi nhận kết quả. Kết quả có thể là một đối tượng `Order` để dùng tiếp ở những state sau, chứ không nhất thiết là chuỗi.
+Here, `expression` is the expression **to execute**; `result` specifies where to store the result. The result can be an `Order` object to be used in later states, not necessarily a string.
 
-Biểu thức chuẩn còn được sử dụng để rẽ nhánh:
+Standard expressions are also used for branching:
 
 ```xml
 <decision-state id="checkCart">
@@ -59,29 +59,29 @@ Biểu thức chuẩn còn được sử dụng để rẽ nhánh:
 </decision-state>
 ```
 
-Giá trị của `test` cần diễn giải thành Boolean. Khi là `true`, Web Flow đi tới `enterDetails`; khi là `false`, nó đi tới `cartUnavailable`.
+The value of `test` must evaluate to a Boolean. When `true`, Web Flow transitions to `enterDetails`; when `false`, it transitions to `cartUnavailable`.
 
-### 2.2. Biểu thức template
+### 2.2. Template Expressions
 
-Trong ngữ cảnh template của SpEL, phần văn bản nằm ngoài `#{...}` được giữ nguyên; phần nằm trong cặp ký hiệu được đánh giá rồi đưa vào chuỗi kết quả:
-
-```text
-Đơn hàng #{flowScope.order.id} đã được tạo
-```
-
-Giả sử `flowScope.order.id = 42`, kết quả là:
+In a SpEL template context, text outside `#{...}` is preserved verbatim; the part inside the delimiters is evaluated and inserted into the resulting string:
 
 ```text
-Đơn hàng 42 đã được tạo
+Order #{flowScope.order.id} has been created
 ```
 
-Một template cũng có thể chứa nhiều đoạn động:
+Assuming `flowScope.order.id = 42`, the result is:
 
 ```text
-Đơn #{flowScope.order.id} - trạng thái #{flowScope.order.status}
+Order 42 has been created
 ```
 
-Khi cần một URL động cho kết quả kết thúc flow, một ví dụ thường gặp là:
+A template can also contain multiple dynamic segments:
+
+```text
+Order #{flowScope.order.id} - status #{flowScope.order.status}
+```
+
+When a dynamic URL is needed for the flow end result, a common example is:
 
 ```xml
 <end-state
@@ -89,24 +89,24 @@ Khi cần một URL động cho kết quả kết thúc flow, một ví dụ th�
     view="externalRedirect:contextRelative:/orders/#{flowScope.savedOrder.id}" />
 ```
 
-Với mã đơn hàng `42`, đích redirect được tạo là `/orders/42` **theo context path của ứng dụng**. Tiền tố `externalRedirect:contextRelative:` là quy ước redirect của Web Flow; `#{flowScope.savedOrder.id}` mới là phần template. Đặc điểm chính của template nằm ở việc tạo *một chuỗi* từ giá trị động.
+With order ID `42`, the generated redirect target is `/orders/42` **relative to the application's context path**. The `externalRedirect:contextRelative:` prefix is Web Flow's redirect convention; `#{flowScope.savedOrder.id}` is the template part. The defining characteristic of a template lies in producing *a single string* from dynamic values.
 
-Trong mã Java sử dụng trực tiếp SpEL, template cần `TemplateParserContext`; chỉ gọi `SpelExpressionParser.parseExpression(text)` theo chế độ thông thường sẽ không tự coi toàn bộ chuỗi hỗn hợp là template. Spring Web Flow xử lý parser context tại các vị trí cấu hình tương ứng.
+In Java code using SpEL directly, templates require a `TemplateParserContext`; merely calling `SpelExpressionParser.parseExpression(text)` in standard mode will not automatically treat the entire mixed string as a template. Spring Web Flow handles the parser context at the corresponding configuration locations.
 
-## 3. Ngữ cảnh đánh giá: dữ liệu đến từ đâu?
+## 3. Evaluation Context: Where Does Data Come From?
 
-SpEL không tự tạo ra dữ liệu. Biểu thức hoạt động trên **expression context** mà Spring Web Flow cung cấp: các bean có thể gọi, đối tượng của flow và những scope có vòng đời khác nhau.
+SpEL does not create data on its own. Expressions operate on the **expression context** provided by Spring Web Flow: callable beans, flow objects, and scopes with different lifecycles.
 
-| Tên thường dùng | Phạm vi và cách dùng |
+| Common Name | Scope and Usage |
 | --- | --- |
-| `flowScope` | Dữ liệu cần giữ suốt một flow execution, ví dụ `flowScope.orderId`, `flowScope.savedOrder`. |
-| `viewScope` | Dữ liệu của view-state hiện hành; thích hợp cho thông tin tạm phục vụ view. Khi rời view-state, dữ liệu này không được bảo đảm còn tồn tại. |
-| `requestScope` | Dữ liệu tạm của một lần xử lý request/event trong Web Flow. |
-| `flashScope` | Dữ liệu cần chuyển qua một bước kế tiếp ngắn hạn; không thích hợp lưu nghiệp vụ dài hạn. |
-| `conversationScope` | Dữ liệu ở cấp conversation, có thể rộng hơn một flow/subflow; dùng thận trọng vì vòng đời và bộ nhớ. |
-| `requestParameters` | Các tham số request đến từ bên ngoài; phải kiểm tra và chuyển kiểu trước khi sử dụng cho nghiệp vụ. |
+| `flowScope` | Data to retain across an entire flow execution, such as `flowScope.orderId`, `flowScope.savedOrder`. |
+| `viewScope` | Data for the current view-state; suitable for temporary information serving the view. Once leaving the view-state, this data is not guaranteed to remain. |
+| `requestScope` | Temporary data for a single request/event processing cycle in Web Flow. |
+| `flashScope` | Data to pass across one immediate next step; not suitable for long-term business storage. |
+| `conversationScope` | Conversation-level data, which can span broader than a single flow/subflow; use carefully due to lifecycle and memory considerations. |
+| `requestParameters` | Incoming external request parameters; must be validated and type-converted before using in business logic. |
 
-Ví dụ đọc giá trị từ request rồi dùng trong flow:
+Example of reading a value from the request and using it in the flow:
 
 ```xml
 <on-start>
@@ -114,22 +114,22 @@ Ví dụ đọc giá trị từ request rồi dùng trong flow:
 </on-start>
 ```
 
-Ở đây `requestParameters.q` được đánh giá như một biểu thức chuẩn. Tham số `q` có thể vắng mặt hoặc có nội dung ngoài dự kiến; luồng thực tế cần xử lý tình huống này. Đặc biệt, tham số từ HTTP thường bắt đầu dưới dạng chuỗi; hãy sử dụng binding, converter hoặc dịch vụ kiểm tra kiểu nếu nghiệp vụ cần số, ngày hay enum.
+Here `requestParameters.q` is evaluated as a standard expression. The `q` parameter may be absent or contain unexpected content; real-world flows need to handle this situation. In particular, HTTP parameters usually start out as strings; use binding, converters, or type-checking services if business logic requires numbers, dates, or enums.
 
-Một số tên trong flow có thể được truy cập trực tiếp nhờ ngữ cảnh phân giải biến, nhưng khi bài viết cần làm rõ **dữ liệu tồn tại bao lâu**, nên viết tường minh `flowScope.foo` hoặc `viewScope.foo`. Không nên suy luận rằng một giá trị ở `requestScope` sẽ còn đó sau nhiều lần bấm nút Back/Next.
+Some names in a flow can be accessed directly thanks to the variable resolution context, but when an article or flow needs to make **how long data lives** explicit, write `flowScope.foo` or `viewScope.foo` explicitly. Do not assume that a value in `requestScope` will still be present after multiple Back/Next button clicks.
 
-## 4. Ví dụ xuyên suốt: đặt hàng qua nhiều bước
+## 4. End-to-End Example: Multi-Step Order Checkout
 
-Giả sử ứng dụng có `CheckoutForm` (dữ liệu người mua nhập), `CheckoutService` (xử lý lưu đơn) và đối tượng `Order` trả về có thuộc tính `id`. Luồng có ba giai đoạn:
+Suppose the application has `CheckoutForm` (user-entered data), `CheckoutService` (handles saving the order), and the returned `Order` object has an `id` property. The flow has three stages:
 
 ```mermaid
 flowchart LR
-    A["enterDetails<br/>Nhập thông tin"] -->|next| B["review<br/>Xem lại"]
+    A["enterDetails<br/>Enter Details"] -->|next| B["review<br/>Review"]
     B -->|back| A
-    B -->|"confirm: gọi service"| C["completed<br/>Redirect tới đơn"]
+    B -->|"confirm: call service"| C["completed<br/>Redirect to Order"]
 ```
 
-Ví dụ flow XML minh họa:
+Illustrative XML flow example:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -139,7 +139,7 @@ Ví dụ flow XML minh họa:
         http://www.springframework.org/schema/webflow
         http://www.springframework.org/schema/webflow/spring-webflow.xsd">
 
-    <!-- Một đối tượng form sống trong flow execution. -->
+    <!-- A form object that lives throughout the flow execution. -->
     <var name="checkoutForm"
          class="com.example.checkout.CheckoutForm" />
 
@@ -159,132 +159,132 @@ Ví dụ flow XML minh họa:
         <transition on="back" to="enterDetails" />
 
         <transition on="confirm" to="completed">
-            <!-- Standard expression: trả về một Order. -->
+            <!-- Standard expression: returns an Order. -->
             <evaluate
                 expression="checkoutService.placeOrder(checkoutForm)"
                 result="flowScope.savedOrder" />
         </transition>
     </view-state>
 
-    <!-- Template: dùng id của Order để xây URL. -->
+    <!-- Template: uses the Order id to construct the URL. -->
     <end-state id="completed"
         view="externalRedirect:contextRelative:/orders/#{flowScope.savedOrder.id}" />
 
 </flow>
 ```
 
-Đây là đoạn flow tập trung vào **cách dùng biểu thức**, giả định `checkoutService` là bean Spring đã đăng ký và `CheckoutForm` có những thuộc tính phù hợp. Ứng dụng thực tế còn phải cấu hình flow registry, flow executor, Spring MVC handler adapter, các view và endpoint `/orders/{id}`.
+This flow snippet focuses on **how expressions are used**, assuming `checkoutService` is a registered Spring bean and `CheckoutForm` has the appropriate properties. A real application must also configure the flow registry, flow executor, Spring MVC handler adapter, views, and the `/orders/{id}` endpoint.
 
-Khi người dùng phát event `confirm`, Web Flow chạy action của transition. Biểu thức chuẩn `checkoutService.placeOrder(checkoutForm)` trả về một `Order` và `result="flowScope.savedOrder"` lưu đối tượng đó. Sau khi tới end-state, template đọc `flowScope.savedOrder.id` để tạo URL chuyển hướng. Nếu `savedOrder` chưa được thiết lập, biểu thức truy cập `.id` có thể lỗi; flow cần bảo đảm việc lưu thành công trước khi hoàn tất.
+When the user triggers the `confirm` event, Web Flow runs the transition's action. The standard expression `checkoutService.placeOrder(checkoutForm)` returns an `Order`, and `result="flowScope.savedOrder"` saves that object. Upon reaching the end-state, the template reads `flowScope.savedOrder.id` to build the redirect URL. If `savedOrder` has not been set, the expression accessing `.id` may fail; the flow must ensure saving succeeds before completing.
 
-**Điểm cần nắm:** phần nghiệp vụ là lệnh gọi phương thức, còn phần template là cách hiển thị hoặc điều hướng bằng dữ liệu đã có. Các expression không thay thế cho việc quản lý transaction, validation hay kiểm soát quyền truy cập của tầng service.
+**Key takeaway:** the business logic part is the method invocation, whereas the template part is how existing data is formatted for display or navigation. Expressions do not replace transaction management, validation, or access control in the service layer.
 
-## 5. Phân biệt kết quả đánh giá với cách hiển thị
+## 5. Distinguishing Evaluation Results from Display Formatting
 
-Một sai lầm phổ biến là dùng dấu `#{...}` ở nơi đang mong đợi biểu thức chuẩn:
+A common mistake is using `#{...}` delimiters where a standard expression is expected:
 
 ```xml
-<!-- Dễ sai: expression đã là vị trí dùng standard expression. -->
+<!-- Error-prone: expression is already a standard expression location. -->
 <evaluate expression="#{checkoutService.placeOrder(checkoutForm)}"
           result="flowScope.savedOrder" />
 ```
 
-Ở `<evaluate expression="...">`, nên viết trực tiếp:
+In `<evaluate expression="...">`, write it directly:
 
 ```xml
 <evaluate expression="checkoutService.placeOrder(checkoutForm)"
           result="flowScope.savedOrder" />
 ```
 
-Ngược lại, với một thuộc tính nhận template, nếu chỉ viết:
+Conversely, for an attribute that accepts a template, writing only:
 
 ```text
 /orders/flowScope.savedOrder.id
 ```
 
-thì phần `flowScope.savedOrder.id` chỉ là ký tự thông thường. Cần chèn đoạn động vào vị trí nội suy:
+causes `flowScope.savedOrder.id` to be treated as literal characters. You need to wrap the dynamic segment in interpolation delimiters:
 
 ```text
 /orders/#{flowScope.savedOrder.id}
 ```
 
-Không nên dùng `#{...}` như dấu bao tùy tiện cho mọi biểu thức xuất hiện trong ứng dụng Spring. Ví dụ, cú pháp annotation `@Value("#{...}")` của Spring Framework thuộc một cơ chế cấu hình khác với thuộc tính `expression` trong tài liệu flow XML.
+Do not use `#{...}` arbitrarily as a wrapper for every expression appearing in a Spring application. For instance, Spring Framework's `@Value("#{...}")` annotation syntax belongs to a different configuration mechanism than the `expression` attribute in a flow XML document.
 
-### 5.1. Chuỗi cố định trong standard expression
+### 5.1. Static Strings in Standard Expressions
 
-Vì biểu thức chuẩn được parser hiểu là mã biểu thức, **string literal** trong SpEL phải có dấu nháy đơn:
+Because a standard expression is parsed as expression code, a **string literal** in SpEL must be enclosed in single quotes:
 
 ```xml
 <set name="flowScope.channel" value="'website'" />
 ```
 
-Có thể ghép chuỗi ngay trong biểu thức chuẩn:
+You can concatenate strings directly inside a standard expression:
 
 ```xml
 <set name="flowScope.summary"
-     value="'Mã đơn: ' + flowScope.savedOrder.id" />
+     value="'Order ID: ' + flowScope.savedOrder.id" />
 ```
 
-Đoạn trên vẫn là **standard expression** dù kết quả cuối cùng là chuỗi. Việc trả về kiểu `String` không tự biến một biểu thức thành template: khác biệt nằm ở cách parser xử lý *toàn bộ nội dung* hay *các phần được chèn vào văn bản*.
+The snippet above is still a **standard expression** even though the final result is a string. Returning a `String` type does not automatically turn an expression into a template: the difference lies in whether the parser treats *the entire content* as code or *embedded segments inside plain text*.
 
-### 5.2. Ký tự đặc biệt trong XML
+### 5.2. Special Characters in XML
 
-Các dấu có ý nghĩa riêng với XML phải được escape đúng cách, không phụ thuộc biểu thức chuẩn hay template:
+Characters with special meaning in XML must be properly escaped, regardless of whether the expression is standard or template:
 
 ```xml
-<!-- & được viết thành &amp; trong XML. -->
+<!-- < is written as &lt; in XML. -->
 <if test="flowScope.amount > 0 and flowScope.amount &lt; 100000"
     then="regularPayment"
     else="manualReview" />
 ```
 
-Trong ví dụ này, `&lt;` được XML parser giải mã thành `<` trước khi biểu thức được đánh giá. Nếu cần dấu `&` trong URL đặt trực tiếp trong XML attribute, viết `&amp;`.
+In this example, `&lt;` is decoded by the XML parser into `<` before the expression is evaluated. If you need an `&` character in a URL placed directly inside an XML attribute, write `&amp;`.
 
-## 6. Binding, validation và vòng đời flow
+## 6. Binding, Validation, and Flow Lifecycle
 
-Biểu thức chỉ là một phần của cơ chế Spring Web Flow. Với flow nhiều bước, dữ liệu form và sự kiện có những trách nhiệm riêng:
+Expressions are only one part of the Spring Web Flow mechanism. In a multi-step flow, form data and events have distinct responsibilities:
 
-1. **Form binding:** lấy dữ liệu request và gán lên đối tượng `model` của view-state, chẳng hạn `checkoutForm.email`. `<binder>` có thể giới hạn những thuộc tính cho phép binding.
-2. **Validation:** xác minh dữ liệu đã binding bằng cơ chế validator phù hợp, và hiển thị lỗi cho người dùng khi cần. Một biểu thức Boolean đơn giản không thay được validation của toàn bộ form.
-3. **Transition/action:** sau khi sự kiện hợp lệ, action trong transition có thể sử dụng standard expression để gọi service.
-4. **Phạm vi lưu trữ:** kết quả cần sử dụng ở state khác phải nằm trong scope thích hợp; `flowScope` phù hợp cho dữ liệu của toàn hành trình.
-5. **Kết thúc/điều hướng:** template có thể tạo đích redirect từ kết quả của bước nghiệp vụ, nếu điểm khai báo redirect hỗ trợ template.
+1. **Form binding:** extracts request data and assigns it to the view-state's `model` object, such as `checkoutForm.email`. `<binder>` can restrict which properties are allowed to bind.
+2. **Validation:** verifies the bound data using an appropriate validator mechanism and displays errors to the user when needed. A simple Boolean expression cannot replace full-form validation.
+3. **Transition/action:** once the event is valid, actions on the transition can use standard expressions to call services.
+4. **Storage scope:** results needed in other states must reside in an appropriate scope; `flowScope` is suited for data spanning the entire journey.
+5. **Completion/navigation:** a template can construct a redirect target from the outcome of a business step, provided the redirect declaration point supports templates.
 
-Trong ví dụ đặt hàng, nên kiểm tra dữ liệu trước `confirm`, xử lý lỗi từ service và thiết kế thao tác lưu theo hướng tránh tạo đơn trùng nếu người dùng gửi lại request. Template URL **không** giải quyết được vấn đề transaction hoặc gửi lặp event.
+In the checkout example, data should be validated before `confirm`, service errors should be handled, and the save operation should be designed to avoid duplicate orders if the user resubmits the request. A URL template does **not** solve transaction handling or duplicate event submissions.
 
-Nếu có subflow, đừng mặc định rằng mọi giá trị trong flow scope của flow cha tự trở thành biến cục bộ của flow con. Hãy khai báo và truyền input/output của subflow rõ ràng. Điều này đặc biệt quan trọng khi biểu thức của flow con tham chiếu một tên như `orderId`.
+If subflows are involved, do not assume that every value in the parent flow's flow scope automatically becomes a local variable in the subflow. Declare and pass subflow input/output explicitly. This is especially important when a subflow expression references a name like `orderId`.
 
-## 7. Lỗi thường gặp và cách xử lý
+## 7. Common Errors and How to Handle Them
 
-| Hiện tượng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| Expression parsing error ở `<evaluate>` | Thêm `#{...}` vào nơi chỉ chấp nhận standard expression; viết sai cú pháp SpEL | Bỏ dấu template và kiểm tra từng đường dẫn thuộc tính/phương thức |
-| `#{flowScope.order.id}` xuất hiện nguyên văn | Thuộc tính đang dùng là chuỗi literal hoặc nơi đó không hỗ trợ template | Kiểm tra hợp đồng thuộc tính; tạo sẵn chuỗi bằng standard expression hoặc service nếu cần |
-| Lỗi truy cập thuộc tính trên `null` | Object chưa được tạo, kết quả service lỗi hoặc đã ra ngoài scope | Đảm bảo thứ tự action, kiểm tra `null`, chọn scope đúng |
-| Giá trị nhập từ URL không đúng kiểu | `requestParameters` được dùng trực tiếp làm `Long`/ngày/enum | Dùng binding, converter và validation; xử lý input không hợp lệ |
-| Chuyển hướng sai đường dẫn | Nhầm URL tuyệt đối và đường dẫn tương đối context; ký tự động chưa được encode | Kiểm tra quy tắc redirect, mã hóa thành phần URL, thử với context path khác `/` |
-| Lộ dữ liệu hoặc tạo open redirect | Ghép trực tiếp tham số người dùng vào URL chuyển hướng | Chỉ cho phép đích được kiểm soát; không lấy URL tùy ý từ request rồi redirect |
-| Flow hoạt động ở bước đầu nhưng sai khi quay lại | Đặt dữ liệu nhiều bước trong `requestScope` hoặc `viewScope` | Xác định vòng đời cần thiết; dùng `flowScope` hoặc input/output subflow |
+| Expression parsing error in `<evaluate>` | Adding `#{...}` where only a standard expression is accepted; invalid SpEL syntax | Remove template delimiters and verify each property/method path |
+| `#{flowScope.order.id}` appears literally | The attribute being used is a string literal or that location does not support templates | Check the attribute contract; build the string upfront using a standard expression or service if needed |
+| Property access error on `null` | Object not yet created, service call failed, or value already out of scope | Ensure action ordering, check for `null`, and choose the right scope |
+| Value entered from URL has wrong type | `requestParameters` used directly as `Long`/date/enum | Use binding, converters, and validation; handle invalid input |
+| Redirect goes to wrong path | Confusing absolute URLs and context-relative paths; dynamic characters not encoded | Check redirect rules, encode URL components, test with a non-`/` context path |
+| Data leak or open redirect vulnerability | Concatenating user parameters directly into redirect URL | Only allow controlled destinations; never take an arbitrary URL from the request and redirect to it |
+| Flow works on first step but fails when going back | Multi-step data placed in `requestScope` or `viewScope` | Determine the required lifecycle; use `flowScope` or subflow input/output |
 
-Chú ý bảo mật: các biểu thức cấu hình được viết bởi người phát triển ứng dụng, không phải đầu vào để người dùng tùy ý cung cấp. **Không lấy một chuỗi SpEL từ request rồi đưa vào parser để thực thi.** Đối với dữ liệu động trong URL, ưu tiên định danh có kiểu rõ ràng và mã hóa đúng phần path/query.
+Security note: configured expressions are written by application developers, not supplied arbitrarily by users. **Never take a SpEL string from a request and pass it into a parser for execution.** For dynamic data in URLs, prefer strongly typed identifiers and properly encode path/query segments.
 
-## 8. Cách kiểm thử có mục tiêu
+## 8. Targeted Testing Approaches
 
-Với một luồng đặt hàng có template redirect, nên kiểm tra ít nhất bốn tình huống:
+For an order flow with a template redirect, at least four scenarios should be tested:
 
-1. Bắt đầu flow, nhập dữ liệu hợp lệ, gửi `next`: trạng thái tiếp theo là `review`; form vẫn còn dữ liệu.
-2. Từ `review`, gửi `back`: quay lại `enterDetails` mà không mất dữ liệu cần giữ trong flow.
-3. Gửi `confirm` khi service trả về đơn có `id = 42`: service được gọi đúng một lần, `savedOrder` được lưu và redirect trỏ đến `/orders/42` theo context path.
-4. Cho service trả về lỗi hoặc để thiếu mã đơn: flow cần có chiến lược xử lý lỗi thay vì tạo redirect sai hay hiển thị stack trace cho người dùng.
+1. Start the flow, enter valid data, and send `next`: the next state is `review`; the form retains its data.
+2. From `review`, send `back`: returns to `enterDetails` without losing data that needs to persist in the flow.
+3. Send `confirm` when the service returns an order with `id = 42`: the service is invoked exactly once, `savedOrder` is stored, and the redirect points to `/orders/42` relative to the context path.
+4. Have the service return an error or omit the order ID: the flow must have an error-handling strategy rather than producing a broken redirect or exposing a stack trace to the user.
 
-Khi viết kiểm thử flow, có thể thay bean nghiệp vụ bằng mock/stub để quan sát số lần gọi và đối số. Nếu chưa rõ một thuộc tính có xử lý template hay không, hãy kiểm thử chính xác cấu hình đó với phiên bản Spring Web Flow của dự án, vì cơ chế phân tích biểu thức phụ thuộc vào **điểm sử dụng** và cấu hình của ứng dụng.
+When writing flow tests, business beans can be replaced with mocks/stubs to observe invocation counts and arguments. If it is unclear whether a given attribute processes templates, test that exact configuration against your project's Spring Web Flow version, because expression parsing behavior depends on the **point of use** and application configuration.
 
-## 9. Bài tập thực hành
+## 9. Practice Exercises
 
-**Bài 1 — Standard expression.** Cho `flowScope.cart.total = 250000`. Viết `<decision-state>` chọn `needsApproval` nếu tổng tiền lớn hơn `200000`, ngược lại chọn `checkout`.
+**Exercise 1 — Standard expression.** Given `flowScope.cart.total = 250000`. Write a `<decision-state>` that chooses `needsApproval` if the total exceeds `200000`, otherwise chooses `checkout`.
 
 <details>
-<summary>Gợi ý lời giải</summary>
+<summary>Suggested solution</summary>
 
 ```xml
 <decision-state id="checkTotal">
@@ -296,10 +296,10 @@ Khi viết kiểm thử flow, có thể thay bean nghiệp vụ bằng mock/stub
 
 </details>
 
-**Bài 2 — Template expression.** Sau khi `invoiceService.issue(checkoutForm)` trả về hóa đơn `invoice` có `code = INV-2026-007`, hãy tạo URL đến `/invoices/INV-2026-007`.
+**Exercise 2 — Template expression.** After `invoiceService.issue(checkoutForm)` returns an `invoice` with `code = INV-2026-007`, construct a URL to `/invoices/INV-2026-007`.
 
 <details>
-<summary>Gợi ý lời giải</summary>
+<summary>Suggested solution</summary>
 
 ```xml
 <evaluate expression="invoiceService.issue(checkoutForm)"
@@ -311,16 +311,16 @@ Khi viết kiểm thử flow, có thể thay bean nghiệp vụ bằng mock/stub
 
 </details>
 
-Với `code` sinh từ nghiệp vụ, cần xác nhận định dạng mã an toàn trong path (hoặc URL-encode nếu định dạng cho phép ký tự đặc biệt). Đồng thời cần bảo đảm action tạo hóa đơn chạy thành công trước khi tới `issued`.
+For a business-generated `code`, verify that the code format is path-safe (or URL-encode it if the format allows special characters). Also ensure the invoice creation action succeeds before transitioning to `issued`.
 
-**Bài 3 — Phân loại.** Xác định kiểu của ba nội dung: `flowScope.user.email`, `'Xin chào ' + flowScope.user.name`, `Xin chào #{flowScope.user.name}`.
+**Exercise 3 — Classification.** Identify the type of these three expressions: `flowScope.user.email`, `'Hello ' + flowScope.user.name`, `Hello #{flowScope.user.name}`.
 
-Đáp án lần lượt: **standard expression**; **standard expression trả về chuỗi**; **template expression** (khi được đặt trong một vị trí hỗ trợ template).
+Answers in order: **standard expression**; **standard expression returning a string**; **template expression** (when placed in a template-supported location).
 
-## 10. Ghi nhớ
+## 10. Key Takeaways
 
-- **Standard expression** đánh giá toàn bộ biểu thức để lấy giá trị hoặc thực hiện logic, thường viết trực tiếp trong `expression`, `test`, `value`.
-- **Template expression** dùng `#{...}` để đưa giá trị động vào chuỗi tĩnh, chẳng hạn một đích redirect được Web Flow hỗ trợ nội suy.
-- `flowScope`, `viewScope` và các scope khác quyết định giá trị còn tồn tại bao lâu; chúng không phải cú pháp template.
-- Khi gặp lỗi, hãy kiểm tra lần lượt **ngữ cảnh parser → dữ liệu/scope → kiểu dữ liệu → lifecycle của state/transition**.
-- Biểu thức giúp cấu hình hành trình nhiều bước rõ ràng hơn; xử lý nghiệp vụ, validation và kiểm soát bảo mật vẫn thuộc các thành phần tương ứng của ứng dụng Spring.
+- **Standard expressions** evaluate the entire expression to retrieve a value or execute logic, typically written directly in `expression`, `test`, and `value`.
+- **Template expressions** use `#{...}` to embed dynamic values into static text, such as a redirect target where Web Flow supports interpolation.
+- `flowScope`, `viewScope`, and other scopes determine how long a value lives; they are not template syntax.
+- When troubleshooting errors, check in order: **parser context → data/scope → data type → state/transition lifecycle**.
+- Expressions make multi-step journey configuration clearer; business processing, validation, and security enforcement remain the responsibility of the corresponding Spring application components.

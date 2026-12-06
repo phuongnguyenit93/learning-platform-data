@@ -1,42 +1,42 @@
-# Operation, input, output, fault và liên hệ với các phần tử XSD
+# Operation, input, output, fault, and Relationship with XSD Elements
 
-Một tệp WSDL chỉ có giá trị khi người đọc trả lời được các câu hỏi thực tế: **dịch vụ có những thao tác nào, thao tác nhận phần tử XML nào, trả phần tử XML nào, và lỗi được mô tả ra sao?** Trong hệ thống SOAP xây dựng bằng **Spring Web Services (Spring-WS)**, đây là bước cốt lõi để phát triển theo hướng **contract-first**: định nghĩa XSD/WSDL trước, từ đó ánh xạ JAXB, viết endpoint và SOAP client, kiểm thử thông điệp và công bố hợp đồng cho đối tác.
+A WSDL file is only valuable when readers can answer practical questions: **what operations does the service have, what XML element does an operation receive, what XML element does it return, and how are errors described?** In SOAP systems built with **Spring Web Services (Spring-WS)**, this is the core step of **contract-first** development: defining XSD/WSDL first, then mapping JAXB, writing endpoints and SOAP clients, testing messages, and publishing the contract to partners.
 
-Bài học tập trung vào **WSDL 1.1**, phiên bản phổ biến trong hệ sinh thái Spring-WS và nhiều tích hợp doanh nghiệp. Chúng ta sẽ theo dõi một hợp đồng mẫu từ khai báo **global element trong XSD** qua `wsdl:message`, `wsdl:portType`, `wsdl:binding`, `wsdl:service` đến SOAP Envelope trên đường truyền. Qua đó, bạn sẽ hiểu chính xác mối quan hệ giữa **operation, input, output, fault** và QName của từng phần tử nghiệp vụ, thay vì nhầm tên operation với tên phần tử XML.
+This lesson focuses on **WSDL 1.1**, the common version in the Spring-WS ecosystem and many enterprise integrations. We will trace a sample contract from **global element declarations in XSD** through `wsdl:message`, `wsdl:portType`, `wsdl:binding`, and `wsdl:service` down to the SOAP Envelope on the wire. Through this, you will clearly understand the relationship between **operation, input, output, fault** and the QName of each business element, instead of confusing operation names with XML element names.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích chức năng của `wsdl:types`, `wsdl:message`, `wsdl:portType`, `wsdl:binding` và `wsdl:service`.
-- Đọc một `wsdl:operation` để xác định mẫu trao đổi **request–response** hoặc **one-way**.
-- Truy ngược các tham chiếu `input`, `output`, `fault` về `wsdl:message`, `wsdl:part` và **global element** tương ứng trong XSD.
-- Phân biệt tên operation, message, part, XML element, XSD type, namespace URI và SOAPAction.
-- Giải thích khi nào SOAP Fault tương ứng với một `wsdl:fault`, và những lỗi nào nằm ngoài phạm vi WSDL fault nghiệp vụ.
-- Kiểm tra việc công bố WSDL/XSD để SOAP client, JAXB và endpoint Spring-WS sử dụng đúng một phiên bản contract.
-- Tự lập bảng truy vết operation → message → element → SOAP Body để kiểm thử tương thích.
+- Explain the functions of `wsdl:types`, `wsdl:message`, `wsdl:portType`, `wsdl:binding`, and `wsdl:service`.
+- Read a `wsdl:operation` to determine whether it follows a **request–response** or **one-way** exchange pattern.
+- Trace `input`, `output`, and `fault` references back to `wsdl:message`, `wsdl:part`, and the corresponding **global element** in XSD.
+- Distinguish operation names, messages, parts, XML elements, XSD types, namespace URIs, and SOAPAction.
+- Explain when a SOAP Fault corresponds to a `wsdl:fault`, and which errors fall outside the scope of business WSDL faults.
+- Verify WSDL/XSD publication so that SOAP clients, JAXB, and Spring-WS endpoints use the exact same contract version.
+- Build a traceability table of operation → message → element → SOAP Body for compatibility testing.
 
-## 2. Phân biệt giao diện dịch vụ với cấu trúc dữ liệu
+## 2. Distinguishing Service Interface from Data Structure
 
-**XSD (XML Schema)** mô tả dữ liệu XML: phần tử nào tồn tại, thuộc namespace nào, phần tử con theo thứ tự nào, kiểu dữ liệu và ràng buộc ra sao. **WSDL (Web Services Description Language)** mô tả giao diện trao đổi thông điệp: operation nào nhận thông điệp nào, trả thông điệp nào, có những fault nào, dùng SOAP binding nào và truy cập ở địa chỉ nào.
+**XSD (XML Schema)** describes XML data: which elements exist, which namespace they belong to, what order child elements follow, and what data types and constraints apply. **WSDL (Web Services Description Language)** describes the message-exchange interface: which operation receives which message, returns which message, has which faults, uses which SOAP binding, and is accessed at which address.
 
-Ví dụ hệ thống quản lý đơn hàng cung cấp hai thao tác:
+For example, an order management system provides two operations:
 
-1. `GetOrderStatus` nhận mã đơn hàng, trả trạng thái hoặc thông báo lỗi không tìm thấy đơn.
-2. `NotifyOrderStateChanged` nhận thông báo thay đổi trạng thái, không khai báo output nghiệp vụ.
+1. `GetOrderStatus` takes an order ID and returns the status or an order-not-found error message.
+2. `NotifyOrderStateChanged` receives a status change notification and declares no business output.
 
-XSD sẽ định nghĩa các phần tử:
+The XSD will define the elements:
 
 - `GetOrderStatusRequest`
 - `GetOrderStatusResponse`
 - `OrderNotFoundFault`
 - `NotifyOrderStateChangedRequest`
 
-WSDL sẽ nối những phần tử đó với các operation.
+The WSDL will connect those elements to operations.
 
 ```mermaid
 flowchart LR
-    A["Global element trong XSD"] --> B["wsdl:part (element=QName)"]
+    A["Global element in XSD"] --> B["wsdl:part (element=QName)"]
     B --> C["wsdl:message"]
     C --> D["wsdl:operation: input / output / fault"]
     D --> E["wsdl:portType"]
@@ -44,33 +44,33 @@ flowchart LR
     F --> G["wsdl:service / port / address"]
 ```
 
-Mũi tên biểu diễn đường truy vết hợp đồng, không phải thứ tự thực thi trên server. Ở runtime, client gửi SOAP message theo binding và endpoint phân tích SOAP Body theo QName; các tệp XSD/WSDL không tự thực thi nghiệp vụ.
+The arrows show the contract traceability path, not server execution order. At runtime, the client sends a SOAP message according to the binding and the endpoint inspects the SOAP Body by QName; XSD/WSDL files do not execute business logic by themselves.
 
-### Bảng thuật ngữ cần phân biệt
+### Terminology Table to Distinguish
 
-| Thành phần | Câu hỏi nó trả lời | Ví dụ |
+| Component | Question It Answers | Example |
 |---|---|---|
-| `wsdl:operation/@name` | Thao tác dịch vụ tên gì? | `GetOrderStatus` |
-| `wsdl:input/@message` | Input tham chiếu WSDL message nào? | `tns:GetOrderStatusInput` |
-| `wsdl:output/@message` | Output tham chiếu WSDL message nào? | `tns:GetOrderStatusOutput` |
-| `wsdl:fault/@message` | Fault được khai báo bởi WSDL message nào? | `tns:OrderNotFoundFaultMessage` |
-| `wsdl:part/@element` | Phần tử XSD toàn cục nào được truyền? | `ord:GetOrderStatusRequest` |
-| `xs:element/@name` | Local name của phần tử dữ liệu? | `GetOrderStatusRequest` |
-| `xs:complexType/@name` | Kiểu XSD được đặt tên? | `OrderStatusType` |
-| `soap:operation/@soapAction` | Giá trị SOAPAction ở binding SOAP 1.1? | `urn:order:GetOrderStatus` |
-| `soap:address/@location` | HTTP endpoint của dịch vụ? | `https://api.example.org/ws/orders` |
+| `wsdl:operation/@name` | What is the service operation named? | `GetOrderStatus` |
+| `wsdl:input/@message` | Which WSDL message does input reference? | `tns:GetOrderStatusInput` |
+| `wsdl:output/@message` | Which WSDL message does output reference? | `tns:GetOrderStatusOutput` |
+| `wsdl:fault/@message` | Which WSDL message declares the fault? | `tns:OrderNotFoundFaultMessage` |
+| `wsdl:part/@element` | Which global XSD element is transmitted? | `ord:GetOrderStatusRequest` |
+| `xs:element/@name` | Local name of the data element? | `GetOrderStatusRequest` |
+| `xs:complexType/@name` | Named XSD type? | `OrderStatusType` |
+| `soap:operation/@soapAction` | SOAPAction value in SOAP 1.1 binding? | `urn:order:GetOrderStatus` |
+| `soap:address/@location` | HTTP endpoint of the service? | `https://api.example.org/ws/orders` |
 
-Các tên này có thể gần giống nhau để dễ hiểu, nhưng **không phải một trường duy nhất** và không thể tự thay thế nhau.
+These names may look similar for readability, but they are **not a single field** and cannot be substituted for one another.
 
-## 3. XSD: nguồn định nghĩa các phần tử input, output và fault
+## 3. XSD: Source of Input, Output, and Fault Element Definitions
 
-Hãy xây dựng một schema tên `order-v1.xsd`. Namespace nghiệp vụ được giữ ổn định trong toàn bộ ví dụ:
+Let us build a schema named `order-v1.xsd`. The business namespace is kept consistent throughout the example:
 
 ```text
 https://example.org/contracts/order/v1
 ```
 
-XSD minh họa:
+Illustrative XSD:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -127,27 +127,27 @@ XSD minh họa:
 </xs:schema>
 ```
 
-Ở đây có **bốn global element** và một kiểu dữ liệu dùng lại là `OrderState`.
+Here there are **four global elements** and one reusable data type `OrderState`.
 
-Global element `GetOrderStatusRequest` có QName:
+Global element `GetOrderStatusRequest` has QName:
 
 ```text
 {https://example.org/contracts/order/v1}GetOrderStatusRequest
 ```
 
-Điểm cần lưu ý:
+Points to note:
 
-- `targetNamespace` quyết định namespace của các khai báo toàn cục trong schema.
-- `elementFormDefault="qualified"` yêu cầu các phần tử cục bộ trong payload, như `orderId` và `status`, xuất hiện ở cùng namespace nghiệp vụ trừ khi có khai báo khác.
-- `ord:OrderState` là **QName của một kiểu XSD**, còn `ord:GetOrderStatusResponse` là **QName của một phần tử XSD**; chúng phục vụ các vị trí tham chiếu khác nhau.
-- `xs:sequence` yêu cầu giữ đúng thứ tự phần tử; không được tự đảo `status` lên trước `orderId` chỉ vì mã Java có thứ tự field khác.
-- Chỉ riêng schema chưa định nghĩa operation, địa chỉ service, SOAPAction hay cách đóng gói SOAP Fault.
+- `targetNamespace` determines the namespace of global declarations in the schema.
+- `elementFormDefault="qualified"` requires local elements in the payload, such as `orderId` and `status`, to appear in the same business namespace unless declared otherwise.
+- `ord:OrderState` is the **QName of an XSD type**, whereas `ord:GetOrderStatusResponse` is the **QName of an XSD element**; they serve different reference positions.
+- `xs:sequence` requires maintaining exact element order; you must not reorder `status` before `orderId` just because Java code has fields in a different order.
+- The schema alone does not define operations, service addresses, SOAPAction, or how SOAP Faults are packaged.
 
-Trong hệ thống doanh nghiệp, nên dùng kiểu XSD cụ thể hơn cho mã đơn, mã sự kiện và ràng buộc độ dài. Ví dụ giữ schema gọn để người học tập trung vào mối liên hệ với WSDL.
+In enterprise systems, more specific XSD types should be used for order IDs, event IDs, and length constraints. The example keeps the schema concise so learners can focus on its relationship with WSDL.
 
-## 4. WSDL 1.1: các tầng cấu trúc và định danh
+## 4. WSDL 1.1: Structural Layers and Identifiers
 
-Một WSDL 1.1 thường gồm những phần chính:
+A WSDL 1.1 typically consists of these main sections:
 
 ```text
 wsdl:definitions
@@ -167,18 +167,18 @@ wsdl:definitions
         └── soap:address
 ```
 
-Trong đó:
+Where:
 
-- **`definitions`** là phần tử gốc của WSDL 1.1, chứa namespace và các khai báo.
-- **`types`** khai báo hoặc tham chiếu các schema mô tả payload.
-- **`message`** định nghĩa một thông điệp trừu tượng qua một hoặc nhiều `part`.
-- **`portType`** mô tả tập các operation độc lập với giao thức truyền tải (gần nghĩa “interface”; trong WSDL 2.0 thuật ngữ là `interface`, nhưng cấu trúc khác).
-- **`binding`** gắn `portType` với giao thức cụ thể: SOAP 1.1, phong cách document, body literal và các cấu hình theo operation.
-- **`service`** nhóm các port; mỗi port chỉ đến một binding và địa chỉ kết nối.
+- **`definitions`** is the root element of WSDL 1.1, containing namespaces and declarations.
+- **`types`** declares or references schemas describing payloads.
+- **`message`** defines an abstract message via one or more `part` elements.
+- **`portType`** describes a set of operations independent of transport protocol (similar to an "interface"; WSDL 2.0 calls it `interface`, though its structure differs).
+- **`binding`** attaches `portType` to a concrete protocol: SOAP 1.1, document style, literal body, and per-operation settings.
+- **`service`** groups ports; each port points to a binding and a connection address.
 
-### Namespace WSDL khác namespace XSD
+### WSDL Namespace Differs from XSD Namespace
 
-Ví dụ hợp đồng dùng hai URI:
+The example contract uses two URIs:
 
 ```text
 WSDL targetNamespace:
@@ -188,13 +188,13 @@ XSD targetNamespace:
 https://example.org/contracts/order/v1
 ```
 
-Ở đây, `tns:GetOrderStatusInput` là **QName của một WSDL message**, còn `ord:GetOrderStatusRequest` là **QName của phần tử XSD**. Hai QName dùng hai namespace riêng, hoàn toàn hợp lệ.
+Here, `tns:GetOrderStatusInput` is the **QName of a WSDL message**, while `ord:GetOrderStatusRequest` is the **QName of an XSD element**. The two QNames use two separate namespaces, which is completely valid.
 
-Prefix `tns` và `ord` chỉ là cách viết tắt. Tên thực của phần tử hay thành phần WSDL được xác định bởi namespace URI và local name. Đổi prefix không nhất thiết đổi contract; đổi namespace URI có thể làm mất tương thích.
+The prefixes `tns` and `ord` are just shorthand. The actual name of an element or WSDL component is determined by the namespace URI and local name. Changing a prefix does not necessarily change the contract; changing a namespace URI can break compatibility.
 
-## 5. Ví dụ WSDL 1.1 kết nối đầy đủ operation, input, output và fault
+## 5. WSDL 1.1 Example Connecting Operation, Input, Output, and Fault
 
-Dưới đây là một WSDL 1.1 minh họa có đủ cấu phần chính. Tệp được đặt tên `orders.wsdl`; tệp XSD `order-v1.xsd` ở cùng vị trí công bố để tham chiếu tương đối có thể được phân giải.
+Below is an illustrative WSDL 1.1 with all core components. The file is named `orders.wsdl`; the XSD file `order-v1.xsd` sits at the same published location so the relative reference can resolve.
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -288,13 +288,13 @@ Dưới đây là một WSDL 1.1 minh họa có đủ cấu phần chính. Tệp
 </wsdl:definitions>
 ```
 
-Đây là ví dụ **document/literal** và các message đều có một `part` tham chiếu **global element** của XSD. Về mặt kỹ thuật, dạng này không mặc nhiên thỏa quy ước *document/literal wrapped* của một số công cụ sinh mã, bởi phần tử input được đặt tên `GetOrderStatusRequest` thay vì trùng tên operation `GetOrderStatus`. Một binding document/literal có thể dùng dạng bare hoặc wrapped; cần tuân theo profile và quy ước mà các bên cùng thống nhất.
+This is a **document/literal** example and every message has a single `part` referencing an XSD **global element**. Technically, this form does not automatically satisfy the *document/literal wrapped* convention of some code generation tools, because the input element is named `GetOrderStatusRequest` rather than matching the operation name `GetOrderStatus`. A document/literal binding can use either bare or wrapped style; follow the profile and conventions agreed upon by all parties.
 
-Trong `wsdl:types`, `xs:import` cung cấp kết nối tới XSD nghiệp vụ. Giá trị `schemaLocation="order-v1.xsd"` là đường dẫn tham chiếu tương đối từ tài liệu WSDL được xuất bản; **không phải namespace URI**. Phải bảo đảm ứng dụng client tải được `orders.wsdl` và `order-v1.xsd` từ địa chỉ phù hợp. Nếu chỉ công bố WSDL nhưng XSD import trả 404, các công cụ sinh SOAP client vẫn có thể thất bại.
+In `wsdl:types`, `xs:import` provides the link to the business XSD. The value `schemaLocation="order-v1.xsd"` is a relative reference path from the published WSDL document; **not a namespace URI**. Ensure client applications can fetch both `orders.wsdl` and `order-v1.xsd` from the proper address. If only the WSDL is published while the imported XSD returns 404, SOAP client generation tools may still fail.
 
-## 6. Truy vết một operation qua các lớp hợp đồng
+## 6. Tracing an Operation Across Contract Layers
 
-Xét operation:
+Consider the operation:
 
 ```xml
 <wsdl:operation name="GetOrderStatus">
@@ -305,7 +305,7 @@ Xét operation:
 </wsdl:operation>
 ```
 
-**Bước 1 — Tìm message được tham chiếu.** `tns:GetOrderStatusInput` trỏ tới:
+**Step 1 — Locate the referenced message.** `tns:GetOrderStatusInput` points to:
 
 ```xml
 <wsdl:message name="GetOrderStatusInput">
@@ -314,13 +314,13 @@ Xét operation:
 </wsdl:message>
 ```
 
-**Bước 2 — Phân giải QName của part.** `ord:GetOrderStatusRequest` sử dụng URI `https://example.org/contracts/order/v1`, nên QName mở rộng là:
+**Step 2 — Resolve the QName of the part.** `ord:GetOrderStatusRequest` uses the URI `https://example.org/contracts/order/v1`, so the expanded QName is:
 
 ```text
 {https://example.org/contracts/order/v1}GetOrderStatusRequest
 ```
 
-**Bước 3 — Tìm global element trong XSD.** Từ schema có `targetNamespace` trùng URI trên, tìm:
+**Step 3 — Find the global element in XSD.** From the schema whose `targetNamespace` matches the URI above, locate:
 
 ```xml
 <xs:element name="GetOrderStatusRequest">
@@ -328,22 +328,22 @@ Xét operation:
 </xs:element>
 ```
 
-**Bước 4 — Làm tương tự với output và fault.** Truy `tns:GetOrderStatusOutput` → `ord:GetOrderStatusResponse`; truy `tns:OrderNotFoundFaultMessage` → `ord:OrderNotFoundFault`.
+**Step 4 — Repeat for output and fault.** Trace `tns:GetOrderStatusOutput` → `ord:GetOrderStatusResponse`; trace `tns:OrderNotFoundFaultMessage` → `ord:OrderNotFoundFault`.
 
-Kết quả là bảng có thể dùng làm nền cho kiểm thử tích hợp:
+The result is a table usable as a baseline for integration testing:
 
-| Vai trò | WSDL message QName | Global XSD element QName |
+| Role | WSDL message QName | Global XSD element QName |
 |---|---|---|
 | Input | `tns:GetOrderStatusInput` | `ord:GetOrderStatusRequest` |
 | Output | `tns:GetOrderStatusOutput` | `ord:GetOrderStatusResponse` |
 | Declared fault: `OrderNotFound` | `tns:OrderNotFoundFaultMessage` | `ord:OrderNotFoundFault` |
-| Input của one-way `NotifyOrderStateChanged` | `tns:NotifyOrderStateChangedInput` | `ord:NotifyOrderStateChangedRequest` |
+| Input of one-way `NotifyOrderStateChanged` | `tns:NotifyOrderStateChangedInput` | `ord:NotifyOrderStateChangedRequest` |
 
-Trong bảng trên, `tns` = `https://example.org/wsdl/order-service/v1` và `ord` = `https://example.org/contracts/order/v1`.
+In the table above, `tns` = `https://example.org/wsdl/order-service/v1` and `ord` = `https://example.org/contracts/order/v1`.
 
-### Tại sao tên operation không nhất thiết trùng tên payload?
+### Why Does Operation Name Not Necessarily Match Payload Name?
 
-Operation là khái niệm về một hành động trong interface. Tên phần tử XML nằm trong `wsdl:part/@element` và thuộc về XSD. Trong ví dụ:
+An operation is the concept of an action on an interface. The XML element name resides in `wsdl:part/@element` and belongs to the XSD. In the example:
 
 ```text
 Operation name:     GetOrderStatus
@@ -352,13 +352,13 @@ Input element QName:
   {https://example.org/contracts/order/v1}GetOrderStatusRequest
 ```
 
-Server Spring-WS có thể định tuyến theo **QName của phần tử trực tiếp trong SOAP Body**, ví dụ `@PayloadRoot(namespace=..., localPart="GetOrderStatusRequest")`. Không thể kết luận mapping đúng chỉ vì tên phương thức Java hoặc tên operation WSDL đều là `GetOrderStatus`.
+A Spring-WS server may route by the **QName of the direct child element in the SOAP Body**, for example `@PayloadRoot(namespace=..., localPart="GetOrderStatusRequest")`. You cannot conclude the mapping is correct simply because the Java method name and the WSDL operation name are both `GetOrderStatus`.
 
-**Tên `wsdl:message` cũng không xuất hiện tự động trong SOAP Body.** Nó là một định danh ở lớp mô tả hợp đồng, được nối với payload qua `wsdl:part`.
+**The `wsdl:message` name also does not automatically appear in the SOAP Body.** It is an identifier in the contract description layer, linked to the payload via `wsdl:part`.
 
-## 7. Input và output của request–response trên SOAP wire
+## 7. Request–Response Input and Output on the SOAP Wire
 
-Theo binding document/literal ở ví dụ, SOAP Body gửi đi chứa trực tiếp phần tử XSD của input. Ví dụ SOAP 1.1 request:
+Under the example's document/literal binding, the outgoing SOAP Body directly contains the input XSD element. Example SOAP 1.1 request:
 
 ```xml
 <soap:Envelope
@@ -373,7 +373,7 @@ Theo binding document/literal ở ví dụ, SOAP Body gửi đi chứa trực ti
 </soap:Envelope>
 ```
 
-Một lời gọi SOAP 1.1 qua HTTP có thể có:
+A SOAP 1.1 call over HTTP may look like:
 
 ```http
 POST /ws/orders HTTP/1.1
@@ -381,12 +381,12 @@ Host: api.example.org
 Content-Type: text/xml; charset=utf-8
 SOAPAction: "urn:order:GetOrderStatus"
 
-[SOAP 1.1 Envelope của GetOrderStatusRequest]
+[SOAP 1.1 Envelope of GetOrderStatusRequest]
 ```
 
-Giá trị `SOAPAction` được chỉ ra trong `soap:operation` của binding; nó **không phải** QName payload, tên operation cũng không tự động là giá trị SOAPAction. SOAPAction hữu ích cho middleware hoặc endpoint mapping nếu được cấu hình, nhưng không thay thế việc phân giải namespace của SOAP Body.
+The `SOAPAction` value is specified in the binding's `soap:operation`; it is **not** the payload QName, nor does the operation name automatically become the SOAPAction value. SOAPAction is useful for middleware or endpoint mapping when configured, but it does not replace namespace resolution of the SOAP Body.
 
-Phản hồi thành công:
+Successful response:
 
 ```xml
 <soap:Envelope
@@ -401,26 +401,26 @@ Phản hồi thành công:
 </soap:Envelope>
 ```
 
-Payload này khớp phần tử `ord:GetOrderStatusResponse` trong XSD; giá trị `SHIPPED` nằm trong enumeration `OrderState`.
+This payload matches the `ord:GetOrderStatusResponse` element in the XSD; the value `SHIPPED` belongs to the `OrderState` enumeration.
 
-Ở mức WSDL 1.1, operation có **cả `input` và `output`** là request–response. Việc ứng dụng xử lý nội bộ nhanh hay chậm, đồng bộ hay có bước nền, không thay đổi định nghĩa MEP. Một operation có output dạng `Accepted(jobId)` nhưng công việc chưa hoàn tất vẫn là request–response.
+At the WSDL 1.1 level, an operation with **both `input` and `output`** is request–response. Whether the application processes it internally quickly or slowly, synchronously or with background steps, does not change the MEP definition. An operation returning an output like `Accepted(jobId)` while work is still pending is still request–response.
 
-### Không nhầm HTTP response với SOAP output
+### Do Not Confuse HTTP Response with SOAP Output
 
-HTTP luôn có phản hồi ở mức transport của HTTP request, nhưng **SOAP output** là thông điệp nghiệp vụ được WSDL khai báo. HTTP status `200` không tự chứng minh payload đúng XSD. Muốn kiểm tra contract, phải kiểm tra SOAP Body, QName của phần tử output và nội dung dữ liệu theo XSD.
+HTTP always has a transport-level response to an HTTP request, whereas **SOAP output** is the business message declared by WSDL. HTTP status `200` does not by itself prove the payload conforms to the XSD. To verify the contract, inspect the SOAP Body, the output element QName, and the data content against the XSD.
 
-Tương tự, khi server trả HTTP `500`, phải phân tích xem đó là SOAP Fault, lỗi reverse proxy, lỗi TLS/transport hay response không đúng chuẩn. Không nên suy ra SOAP Fault chỉ từ HTTP status.
+Similarly, when the server returns HTTP `500`, determine whether it is a SOAP Fault, a reverse proxy error, a TLS/transport error, or a non-standard response. Do not assume a SOAP Fault solely from the HTTP status.
 
-## 8. Fault: lỗi được khai báo trong operation và hình dạng SOAP Fault
+## 8. Fault: Errors Declared in Operations and SOAP Fault Structure
 
-Trong WSDL 1.1, `wsdl:fault` là một thông điệp lỗi được đặt tên gắn với một operation. Đoạn ví dụ:
+In WSDL 1.1, `wsdl:fault` is a named error message attached to an operation. The excerpt:
 
 ```xml
 <wsdl:fault name="OrderNotFound"
             message="tns:OrderNotFoundFaultMessage"/>
 ```
 
-trỏ đến message:
+points to the message:
 
 ```xml
 <wsdl:message name="OrderNotFoundFaultMessage">
@@ -429,7 +429,7 @@ trỏ đến message:
 </wsdl:message>
 ```
 
-Binding SOAP có cùng tên fault:
+The SOAP binding has the same fault name:
 
 ```xml
 <wsdl:fault name="OrderNotFound">
@@ -437,7 +437,7 @@ Binding SOAP có cùng tên fault:
 </wsdl:fault>
 ```
 
-Chuỗi liên kết là:
+The chain of links is:
 
 ```text
 wsdl:operation / wsdl:fault name="OrderNotFound"
@@ -449,9 +449,9 @@ xs:element name="OrderNotFoundFault"
 soap:Fault / detail / ord:OrderNotFoundFault
 ```
 
-**Điểm dễ nhầm:** `OrderNotFoundFault` là global element để mô tả **nội dung chi tiết** của một lỗi được khai báo, chứ **không phải** phần tử root của SOAP Body khi xảy ra lỗi. Root trong Body của thông điệp lỗi SOAP 1.1 vẫn là `soap:Fault`.
+**Common pitfall:** `OrderNotFoundFault` is a global element describing the **detail content** of a declared error, **not** the root element of the SOAP Body when an error occurs. The Body root of a SOAP 1.1 error message remains `soap:Fault`.
 
-Ví dụ SOAP 1.1 Fault do dịch vụ chủ động tạo theo hợp đồng:
+Example SOAP 1.1 Fault intentionally generated by the service per contract:
 
 ```xml
 <soap:Envelope
@@ -473,25 +473,25 @@ Ví dụ SOAP 1.1 Fault do dịch vụ chủ động tạo theo hợp đồng:
 </soap:Envelope>
 ```
 
-Với binding SOAP 1.1 trên HTTP, thông điệp Fault thường được gửi cùng HTTP `500` theo quy tắc binding. `faultcode=soap:Client` biểu thị lỗi liên quan phía gửi theo phân loại SOAP 1.1; `soap:Server` biểu thị lỗi phía nhận. Trong SOAP 1.2, cấu trúc Fault chuyển sang `Code`, `Reason` và `Detail`, với các mã khái quát như `Sender` và `Receiver`. Không áp dụng nguyên định dạng Fault 1.1 cho binding SOAP 1.2.
+With SOAP 1.1 over HTTP binding, Fault messages are typically sent with HTTP `500` per binding rules. `faultcode=soap:Client` indicates a sender-related error in SOAP 1.1 classification; `soap:Server` indicates a receiver-side error. In SOAP 1.2, the Fault structure changes to `Code`, `Reason`, and `Detail`, with general codes such as `Sender` and `Receiver`. Do not apply the SOAP 1.1 Fault format verbatim to a SOAP 1.2 binding.
 
-### Fault khai báo trong WSDL và lỗi thực tế không đồng nhất tuyệt đối
+### WSDL-Declared Faults and Actual Runtime Errors Are Not Identical
 
-Có ba tầng phải xét riêng:
+Three separate layers must be considered:
 
-1. **Hợp đồng:** WSDL khai báo `OrderNotFound` và liên kết đến phần tử `ord:OrderNotFoundFault`.
-2. **Triển khai:** Spring-WS phải bắt ngoại lệ và tạo `soap:Fault` chứa đúng detail element nếu yêu cầu hợp đồng. Khai báo `wsdl:fault` không tự sinh runtime behavior.
-3. **Tình huống lỗi khác:** XML không well-formed, thiếu header WS-Security, sai certificate, timeout, endpoint không tìm thấy hoặc lỗi hệ thống có thể được xử lý theo chính sách riêng và không nhất thiết sử dụng `OrderNotFoundFault`.
+1. **Contract:** WSDL declares `OrderNotFound` and links it to element `ord:OrderNotFoundFault`.
+2. **Implementation:** Spring-WS must catch the exception and produce a `soap:Fault` containing the exact detail element if required by the contract. Declaring `wsdl:fault` does not automatically generate runtime behavior.
+3. **Other error scenarios:** Non-well-formed XML, missing WS-Security headers, invalid certificates, timeouts, endpoint not found, or system errors may be handled according to separate policies and do not necessarily use `OrderNotFoundFault`.
 
-Một số công cụ tạo client từ WSDL ánh xạ các **declared faults** thành exception kiểu riêng. Tuy vậy, contract vẫn cần nêu rõ trường hợp nào phát sinh fault và cấu trúc `detail`; phía client vẫn phải xử lý lỗi SOAP chung và transport error.
+Some WSDL-based client generators map **declared faults** into typed exceptions. Even so, the contract should clearly state when a fault is raised and the structure of `detail`; the client must still handle generic SOAP faults and transport errors.
 
-### Fault và kết quả nghiệp vụ bình thường
+### Faults vs. Normal Business Results
 
-Đơn hàng ở trạng thái `NEW` hoặc `SHIPPED` là dữ liệu nghiệp vụ bình thường, không nên biến thành Fault. Việc đơn hàng không tồn tại có thể được mô hình hóa bằng Fault `OrderNotFound` như ví dụ, hoặc bằng response có trạng thái `NOT_FOUND` nếu contract thiết kế theo hướng đó. Hai cách đều có thể tồn tại nhưng **phải thống nhất trong XSD/WSDL và tài liệu nghiệp vụ**, tránh một phía mong output bình thường còn phía khác gửi Fault.
+An order in `NEW` or `SHIPPED` state is normal business data and should not be turned into a Fault. A missing order can be modeled as an `OrderNotFound` Fault as in the example, or as a response with status `NOT_FOUND` if designed that way. Both approaches can exist, but **must be agreed upon in the XSD/WSDL and business docs**, avoiding one side expecting a normal output while the other sends a Fault.
 
-## 9. One-way operation: chỉ có input, không có output/fault nghiệp vụ được khai báo
+## 9. One-Way Operation: Input Only, No Declared Business Output/Fault
 
-Operation thứ hai:
+The second operation:
 
 ```xml
 <wsdl:operation name="NotifyOrderStateChanged">
@@ -499,7 +499,7 @@ Operation thứ hai:
 </wsdl:operation>
 ```
 
-khai báo một input và **không khai báo output**. Đây là mẫu one-way trong WSDL 1.1, phù hợp với thông báo sự kiện đơn hàng:
+declares an input and **declares no output**. This is the one-way pattern in WSDL 1.1, suited for order event notifications:
 
 ```xml
 <soap:Envelope
@@ -515,37 +515,37 @@ khai báo một input và **không khai báo output**. Đây là mẫu one-way t
 </soap:Envelope>
 ```
 
-One-way trên SOAP/HTTP vẫn có thể nhận một HTTP acknowledgement, chẳng hạn `202 Accepted`. Giá trị đó **không phải SOAP output nghiệp vụ**, và không bảo đảm sự kiện đã được xử lý hoàn tất. Nếu người gửi cần theo dõi kết quả, cần callback, operation tra cứu hoặc cơ chế tương quan khác được thiết kế riêng.
+One-way over SOAP/HTTP can still receive an HTTP acknowledgment, such as `202 Accepted`. That value is **not a business SOAP output**, and does not guarantee the event has finished processing. If the sender needs to track results, a separate callback, lookup operation, or correlation mechanism must be designed.
 
-Không tự thêm `wsdl:output` để “trả lỗi” rồi vẫn gọi operation là one-way: nếu cần phản hồi nghiệp vụ có cấu trúc trong cùng lời gọi, hãy thiết kế operation request–response. Lỗi transport hoặc lỗi xử lý SOAP có thể được báo qua binding/cơ chế xử lý riêng; hợp đồng one-way không biến những lỗi đó thành một `wsdl:fault` được khai báo giống request–response.
+Do not add a `wsdl:output` just to "return errors" while still calling the operation one-way: if structured business feedback is needed in the same call, design a request–response operation. Transport or SOAP processing errors may be reported via the binding or separate handling mechanisms; a one-way contract does not turn those errors into a declared `wsdl:fault` like request–response.
 
-### WSDL 1.1 còn những MEP nào?
+### What Other MEPs Does WSDL 1.1 Have?
 
-Ở mức mô tả `portType`, WSDL 1.1 còn có `solicit–response` và `notification`, nhưng request–response và one-way là hai mô hình thường gặp nhất khi xây dựng SOAP/HTTP client gọi server trong Spring-WS. Đọc kỹ vị trí `input` và `output` trước khi kết luận kiểu thao tác; không suy luận từ tên operation có chữ `Notify`, `Send` hay `Get`.
+At the `portType` description level, WSDL 1.1 also has `solicit–response` and `notification`, though request–response and one-way are the two most common patterns when building SOAP/HTTP clients calling servers in Spring-WS. Carefully inspect `input` and `output` positions before concluding the operation pattern; do not guess from operation names containing `Notify`, `Send`, or `Get`.
 
-## 10. `wsdl:part/@element` và `wsdl:part/@type`: vì sao khác nhau?
+## 10. `wsdl:part/@element` vs. `wsdl:part/@type`: Why Do They Differ?
 
-WSDL 1.1 cho phép part liên hệ dữ liệu thông qua khai báo **`element`** hoặc **`type`** tùy phong cách binding:
+WSDL 1.1 allows a part to link data through either an **`element`** or **`type`** declaration depending on the binding style:
 
 ```xml
-<!-- Part tham chiếu một global element -->
+<!-- Part referencing a global element -->
 <wsdl:part name="parameters"
            element="ord:GetOrderStatusRequest"/>
 
-<!-- Part tham chiếu một kiểu dữ liệu -->
+<!-- Part referencing a data type -->
 <wsdl:part name="status"
            type="ord:OrderState"/>
 ```
 
-Ở ví dụ thứ nhất, `element` trỏ đến một **element declaration** cụ thể, mang QName đã biết. Ví dụ thứ hai, `type` trỏ đến **XSD type definition**, không tự cung cấp tên root element để đặt vào SOAP Body.
+In the first example, `element` points to a specific **element declaration**, carrying a known QName. In the second example, `type` points to an **XSD type definition**, which does not by itself supply a root element name to place in the SOAP Body.
 
-Trong kiểu **document/literal** sử dụng các message wrapper rõ ràng, cách tham chiếu global element giúp xác định XML payload nhất quán và dễ kiểm tra bằng XSD. Không tùy tiện đổi từ `element` sang `type` chỉ để làm tên trường Java trông gọn hơn; nó có thể thay đổi cách công cụ dựng SOAP message hoặc không thỏa profile tương thích mà đối tác yêu cầu.
+In **document/literal** style with explicit wrapper messages, referencing a global element makes the XML payload unambiguous and easy to validate with XSD. Do not arbitrarily switch from `element` to `type` just to make Java field names look shorter; it can alter how tools construct SOAP messages or violate interoperability profiles required by partners.
 
-Có thể có nhiều part trong một message WSDL 1.1, nhưng khi xây dựng contract document/literal phù hợp với quy ước **WS-I Basic Profile**, cần đặc biệt lưu ý các ràng buộc về số part, element và nội dung body. Với ví dụ bài này, mỗi message dùng **một part tham chiếu một global element**, một hình thức đơn giản và dễ tương thích.
+A WSDL 1.1 message can have multiple parts, but when designing document/literal contracts aligned with **WS-I Basic Profile** conventions, pay close attention to constraints on part count, elements, and body content. In this lesson's example, each message uses **one part referencing one global element**, a simple and interoperable form.
 
-## 11. Từ WSDL đến Spring Web Services endpoint và JAXB
+## 11. From WSDL to Spring Web Services Endpoints and JAXB
 
-Trong Spring-WS, endpoint thường được ánh xạ dựa trên QName của phần tử payload trong SOAP Body bằng `@PayloadRoot`. Ví dụ triển khai operation `GetOrderStatus`:
+In Spring-WS, endpoints are commonly mapped based on the QName of the payload element in the SOAP Body using `@PayloadRoot`. Example implementation of `GetOrderStatus`:
 
 ```java
 import org.springframework.ws.server.endpoint.annotation.Endpoint;
@@ -581,38 +581,38 @@ public class OrderEndpoint {
 }
 ```
 
-Mã minh họa giả định `OrderService` là service nghiệp vụ của ứng dụng và các lớp `GetOrderStatusRequest`, `GetOrderStatusResponse`, `NotifyOrderStateChangedRequest` đã có mapping XML phù hợp. Trong thực tế, JAXB sinh từ XSD có thể tạo `JAXBElement<T>` và `ObjectFactory` thay vì đặt `@XmlRootElement` trên mọi lớp; khi đó chữ ký phương thức và cách marshalling cần điều chỉnh theo kiểu được sinh.
+The illustrative code assumes `OrderService` is the application's business service and the classes `GetOrderStatusRequest`, `GetOrderStatusResponse`, and `NotifyOrderStateChangedRequest` have appropriate XML mappings. In practice, JAXB generated from XSD may produce `JAXBElement<T>` and `ObjectFactory` instead of putting `@XmlRootElement` on every class; in that case, method signatures and marshalling must be adjusted to the generated types.
 
-Điều quan trọng khi đối chiếu hợp đồng:
+Key points when checking against the contract:
 
-- `@PayloadRoot(namespace=NS, localPart="GetOrderStatusRequest")` khớp **global element của input** trong XSD.
-- Phương thức trả về một response có QName **`GetOrderStatusResponse`**, thống nhất với `wsdl:output` thông qua `wsdl:part`.
-- Phương thức one-way trả `void` và không cần `@ResponsePayload` cho business output.
-- Ngoại lệ `OrderNotFound` cần được ánh xạ ra SOAP Fault chứa detail đúng `ord:OrderNotFoundFault` nếu đó là điều contract yêu cầu. Có thể sử dụng các exception resolver và tùy biến Fault detail của Spring-WS; chỉ ném một Java exception **không bảo đảm** detail trùng XSD.
-- SOAPAction được xử lý bởi binding và thông tin yêu cầu; nó không thay thế QName mapping.
+- `@PayloadRoot(namespace=NS, localPart="GetOrderStatusRequest")` matches the **input global element** in the XSD.
+- The method returns a response with QName **`GetOrderStatusResponse`**, consistent with `wsdl:output` via `wsdl:part`.
+- The one-way method returns `void` and does not require `@ResponsePayload` for business output.
+- The `OrderNotFound` exception must be mapped to a SOAP Fault containing a detail matching `ord:OrderNotFoundFault` if required by the contract. Spring-WS exception resolvers and Fault detail customizers can be used; simply throwing a Java exception **does not guarantee** the detail matches the XSD.
+- SOAPAction is handled by the binding and request metadata; it does not replace QName mapping.
 
-Trong môi trường chuyển đổi Jakarta, annotation JAXB có thể nằm dưới `jakarta.xml.bind.annotation` thay vì `javax.xml.bind.annotation`; cần thống nhất với phiên bản Spring, JAXB runtime và công cụ sinh mã. Riêng `javax.xml.namespace.QName` thuộc JDK vẫn giữ package đó.
+In Jakarta migration environments, JAXB annotations may live under `jakarta.xml.bind.annotation` instead of `javax.xml.bind.annotation`; align with your Spring version, JAXB runtime, and code generation tools. `javax.xml.namespace.QName` belongs to the JDK and remains in that package.
 
-### SOAP client lấy điều gì từ WSDL?
+### What Does a SOAP Client Extract from WSDL?
 
-Từ WSDL/XSD, công cụ sinh client hoặc lập trình viên có thể xác định:
+From WSDL/XSD, a client generation tool or developer can determine:
 
-1. Endpoint trong `soap:address`.
-2. Giao thức và phiên bản SOAP từ `wsdl:binding`.
-3. SOAPAction của từng operation (khi dùng SOAP 1.1 HTTP).
-4. QName, thứ tự và cấu trúc input/output từ `wsdl:message`, `wsdl:part`, XSD.
-5. Các declared faults và kiểu detail tương ứng.
+1. The endpoint in `soap:address`.
+2. The protocol and SOAP version from `wsdl:binding`.
+3. The SOAPAction of each operation (when using SOAP 1.1 HTTP).
+4. The QNames, element ordering, and structure of input/output from `wsdl:message`, `wsdl:part`, and XSD.
+5. Declared faults and their corresponding detail types.
 
-Với `WebServiceTemplate`, client có thể marshal payload JAXB bằng `marshalSendAndReceive` cho request–response hoặc dùng API gửi phù hợp one-way. Việc WSDL khai báo một operation không tự cấu hình toàn bộ `WebServiceTemplate`: endpoint URI, marshaller, security interceptor, transport timeout và SOAP version vẫn cần cấu hình tương ứng.
+With `WebServiceTemplate`, a client can marshal JAXB payloads using `marshalSendAndReceive` for request–response or use an appropriate send API for one-way. Having a WSDL declare an operation does not automatically configure the entire `WebServiceTemplate`: endpoint URI, marshaller, security interceptors, transport timeouts, and SOAP version still require proper configuration.
 
-## 12. Công bố WSDL và XSD trong Spring-WS
+## 12. Publishing WSDL and XSD in Spring-WS
 
-Một contract tốt phải được **công bố nhất quán** để phía client lấy đúng WSDL lẫn mọi XSD được import. Có hai hướng triển khai phổ biến:
+A good contract must be **consistently published** so clients retrieve both the WSDL and all imported XSDs accurately. Two common approaches exist:
 
-- **WSDL tĩnh:** tự quản lý tệp WSDL 1.1 trong mã nguồn, phù hợp khi cần kiểm soát chính xác operation, fault, binding và tên contract. Spring-WS cung cấp `SimpleWsdl11Definition` để expose tệp này.
-- **WSDL sinh từ XSD:** sử dụng `DefaultWsdl11Definition` với quy ước tên và cấu hình tương ứng. Cách này tiện cho những interface đơn giản nhưng cần kiểm tra kỹ WSDL được sinh, đặc biệt khi yêu cầu fault, naming hoặc binding phức tạp.
+- **Static WSDL:** Maintain the WSDL 1.1 file directly in source control, suitable when exact control over operations, faults, bindings, and contract names is needed. Spring-WS provides `SimpleWsdl11Definition` to expose this file.
+- **WSDL generated from XSD:** Use `DefaultWsdl11Definition` with naming conventions and corresponding configuration. This is convenient for simple interfaces, though the generated WSDL must be carefully inspected—especially when complex faults, naming, or bindings are required.
 
-Ví dụ Spring-WS sử dụng **WSDL tĩnh**:
+Spring-WS example using a **static WSDL**:
 
 ```java
 import org.springframework.context.ApplicationContext;
@@ -647,39 +647,39 @@ public class SoapConfiguration {
 }
 ```
 
-Đây là cấu hình minh họa theo API Spring-WS/Spring Boot tương ứng; cần kiểm tra phiên bản dependency của dự án trước khi áp dụng. Bean WSDL tên `orders` có thể được servlet công bố theo đường dẫn kiểu `/ws/orders.wsdl` nếu mapping servlet và ứng dụng phù hợp. Đường dẫn SOAP thực tế trong `soap:address` có thể là `/ws/orders`, tách biệt với URL tải WSDL.
+This is an illustrative configuration per the corresponding Spring-WS/Spring Boot API; check project dependency versions before applying. A WSDL bean named `orders` may be published by the servlet at a path like `/ws/orders.wsdl` when servlet and application mappings align. The actual SOAP path in `soap:address` might be `/ws/orders`, separate from the WSDL download URL.
 
-**Quan trọng:** `SimpleWsdl11Definition` công bố WSDL, nhưng không thể mặc nhiên kết luận mọi tệp XSD được tham chiếu qua `schemaLocation` đều đã được phục vụ ở đúng URL. Tệp `order-v1.xsd` trong ví dụ phải được publish thành tài nguyên truy cập được, được nhúng trực tiếp, hoặc được tham chiếu bằng một URL/cơ chế phân giải schema phù hợp mà cả hai bên sử dụng được.
+**Important:** `SimpleWsdl11Definition` publishes the WSDL, but you cannot assume every XSD file referenced via `schemaLocation` is already served at the right URL. The `order-v1.xsd` file in the example must be published as an accessible resource, embedded inline, or referenced by a URL/schema resolution mechanism usable by both sides.
 
-`setTransformWsdlLocations(true)` có thể điều chỉnh địa chỉ WSDL được công bố theo request trong các trường hợp được hỗ trợ, nhưng không thay thế cấu hình reverse proxy, TLS, địa chỉ service thực hoặc cơ chế xuất bản XSD. Đặc biệt, khi có ingress/proxy, phải kiểm tra WSDL tải từ **URL công khai thật** để bảo đảm `soap:address` không bị lộ địa chỉ nội bộ hoặc sai hostname.
+`setTransformWsdlLocations(true)` can adjust published WSDL addresses based on the incoming request in supported scenarios, but it does not replace reverse proxy configuration, TLS, actual service addresses, or XSD publication mechanisms. In particular, when behind an ingress/proxy, inspect the WSDL downloaded from the **real public URL** to ensure `soap:address` does not leak an internal address or wrong hostname.
 
-### Các bước kiểm tra khi publish
+### Verification Steps When Publishing
 
-1. Mở WSDL qua URL mà đối tác sẽ sử dụng.
-2. Đọc `targetNamespace`, `wsdl:service`, `wsdl:port` và `soap:address`.
-3. Kiểm tra tất cả `xs:import/@schemaLocation`, `xs:include/@schemaLocation` và `wsdl:import/@location` có thể được phân giải từ môi trường client.
-4. Xác nhận QName được import tồn tại trong schema tương ứng và không nhầm với type hay element.
-5. Thử công cụ sinh client/validator độc lập; gửi request đúng binding để xác nhận server thực sự triển khai contract.
-6. Kiểm tra chính sách truy cập WSDL/XSD: công bố cho đối tác đúng mức, không vô tình để lộ tài liệu nội bộ hoặc URL môi trường riêng.
+1. Open the WSDL via the URL that partners will use.
+2. Read `targetNamespace`, `wsdl:service`, `wsdl:port`, and `soap:address`.
+3. Verify all `xs:import/@schemaLocation`, `xs:include/@schemaLocation`, and `wsdl:import/@location` paths resolve from the client environment.
+4. Confirm imported QNames exist in their respective schemas without confusing types and elements.
+5. Test with an independent client generator/validator; send a request matching the binding to verify the server actually implements the contract.
+6. Check WSDL/XSD access policies: expose appropriately to partners without accidentally leaking internal documentation or private environment URLs.
 
-WSDL có thể công bố chính xác về mặt XML nhưng sai `soap:address`, hoặc có `schemaLocation` trỏ về ổ đĩa của developer. Đây là lỗi **triển khai contract**, không phải lỗi của XPath hay JAXB.
+A WSDL may be published cleanly as valid XML while having the wrong `soap:address`, or a `schemaLocation` pointing to a developer's local disk. That is a **contract deployment error**, not an XPath or JAXB bug.
 
-## 13. Bảng kiểm tra và lỗi tích hợp thường gặp
+## 13. Checklist and Common Integration Errors
 
-| Triệu chứng | Nguyên nhân thường gặp | Điều cần đối chiếu |
+| Symptom | Common Cause | What to Check |
 |---|---|---|
-| Client không sinh mã từ WSDL | XSD import không tải được hoặc QName part không có trong schema. | `wsdl:types`, `xs:import`, `schemaLocation`, `targetNamespace`. |
-| Client gửi đúng tên operation nhưng Spring-WS không tìm endpoint | QName phần tử đầu SOAP Body khác `@PayloadRoot`. | `wsdl:part/@element`, prefix→URI và local name thực tế. |
-| Client giải mã response thất bại | SOAP Body không chứa đúng element output hoặc sai thứ tự/kiểu. | `wsdl:output` → `wsdl:message` → XSD response element. |
-| Fault về nhưng không map được thành fault class | `detail` thiếu global element đã khai báo hoặc sai QName. | `wsdl:fault`, `soap:fault`, `wsdl:part`, `soap:Fault/detail`. |
-| WSDL và SOAP HTTP không cùng phiên bản | Binding SOAP 1.1 nhưng client tạo Envelope SOAP 1.2. | Namespace binding, Envelope và content type. |
-| SOAPAction đúng nhưng payload vẫn bị từ chối | SOAPAction khác QName và không tự bảo đảm cấu trúc XML. | `soap:operation` cùng `wsdl:part/@element`. |
-| WSDL chỉ có input, client vẫn chờ output nghiệp vụ | Operation là one-way nhưng client sử dụng mẫu request–response. | Sự tồn tại của `wsdl:output` tại `portType`. |
-| Endpoint hoạt động trong nội bộ nhưng client bên ngoài thất bại | `soap:address` hoặc URL XSD trỏ vào địa chỉ nội bộ. | WSDL thật được tải qua proxy, DNS, TLS và XSD imports. |
-| Sau thay đổi XSD, client cũ bắt đầu lỗi | Đổi namespace, QName, thứ tự, bắt buộc/không bắt buộc hoặc enumeration. | So sánh contract trước và sau cùng bộ test tương thích. |
-| Lỗi bảo mật không theo mẫu Fault nghiệp vụ | TLS, WS-Security hoặc policy chặn trước business endpoint. | Security configuration, SOAP header và quy định Fault cho từng lớp. |
+| Client fails to generate code from WSDL | Imported XSD cannot be fetched or part QName is missing from schema. | `wsdl:types`, `xs:import`, `schemaLocation`, `targetNamespace`. |
+| Client sends the right operation name but Spring-WS finds no endpoint | QName of the first element in SOAP Body differs from `@PayloadRoot`. | `wsdl:part/@element`, prefix→URI mapping, and actual local name. |
+| Client fails to unmarshal response | SOAP Body lacks the right output element or has wrong order/type. | `wsdl:output` → `wsdl:message` → XSD response element. |
+| Fault returned but cannot be mapped to fault class | `detail` lacks the declared global element or has wrong QName. | `wsdl:fault`, `soap:fault`, `wsdl:part`, `soap:Fault/detail`. |
+| WSDL and SOAP HTTP use mismatched versions | Binding is SOAP 1.1 while client builds a SOAP 1.2 Envelope. | Binding namespace, Envelope, and content type. |
+| SOAPAction is right but payload is still rejected | SOAPAction differs from QName and does not guarantee XML structure. | `soap:operation` together with `wsdl:part/@element`. |
+| WSDL has only input, client still waits for business output | Operation is one-way while client uses a request–response pattern. | Presence of `wsdl:output` in `portType`. |
+| Endpoint works internally but external clients fail | `soap:address` or XSD URL points to an internal address. | Actual WSDL fetched through proxy, DNS, TLS, and XSD imports. |
+| After XSD changes, older clients start failing | Changed namespace, QName, ordering, required/optional flags, or enumeration. | Diff contract before and after along with compatibility test suite. |
+| Security errors do not follow business Fault format | TLS, WS-Security, or policy blocks before reaching the business endpoint. | Security configuration, SOAP headers, and Fault rules per layer. |
 
-Một cách debug hữu hiệu là ghi lại **đầy đủ QName mở rộng** ở từng bước, thay vì chỉ so sánh chuỗi tên:
+An effective debugging practice is logging the **full expanded QName** at each step rather than just comparing plain name strings:
 
 ```text
 Operation: GetOrderStatus
@@ -699,38 +699,38 @@ Operation: GetOrderStatus
     {https://example.org/contracts/order/v1}OrderNotFoundFault
 ```
 
-Đó là dữ liệu có thể dùng khi so sánh WSDL, JAXB annotations, `@PayloadRoot`, log SOAP và test XML.
+This information is useful when comparing WSDL, JAXB annotations, `@PayloadRoot`, SOAP logs, and XML test cases.
 
-## 14. Kiểm thử tương thích dựa vào operation, input, output, fault
+## 14. Compatibility Testing Based on Operation, Input, Output, and Fault
 
-Với SOAP tích hợp doanh nghiệp, nên tạo **ma trận kiểm thử contract** từ WSDL và XSD:
+For enterprise SOAP integration, build a **contract test matrix** derived from WSDL and XSD:
 
-| ID | Tình huống | Kết quả kỳ vọng |
+| ID | Scenario | Expected Result |
 |---|---|---|
-| C01 | `GetOrderStatusRequest` có `orderId` hợp lệ, đơn tồn tại | SOAP output có QName `ord:GetOrderStatusResponse`; `status` thuộc enumeration. |
-| C02 | Request đổi prefix `ord` thành `x` nhưng giữ URI | Định tuyến và xử lý như cùng QName. |
-| C03 | Request đổi URI `.../v1` thành `.../v2` | Không được xử lý như input `v1`; lỗi theo endpoint/policy. |
-| C04 | Bỏ `orderId` hoặc thêm phần tử lạ | XSD payload từ chối nếu validation được bật; không có tác động nghiệp vụ không hợp lệ. |
-| C05 | Đơn hàng không tồn tại | Theo chính sách minh họa: SOAP Fault có `detail/ord:OrderNotFoundFault` và đủ code/message/orderId. |
-| C06 | Server tạo response có `status=CANCELLED` | Response không hợp lệ theo XSD ví dụ, vì enum chỉ có NEW/PAID/SHIPPED. |
-| C07 | `NotifyOrderStateChangedRequest` hợp lệ | Operation one-way tiếp nhận input; không đòi SOAP output nghiệp vụ. |
-| C08 | One-way bị timeout sau khi server đã nhận | Client không được tự kết luận chưa xử lý; dùng `eventId` chống lặp. |
-| C09 | Request SOAP 1.2 gửi tới binding SOAP 1.1 | Bị từ chối/nhận lỗi theo cấu hình; không được coi là giao tiếp hợp lệ. |
-| C10 | WSDL được public nhưng import XSD trả 404 | Test công bố contract thất bại dù ứng dụng có thể đang chạy. |
+| C01 | `GetOrderStatusRequest` with valid `orderId`, order exists | SOAP output has QName `ord:GetOrderStatusResponse`; `status` belongs to the enumeration. |
+| C02 | Request changes prefix `ord` to `x` while keeping the URI | Routed and processed as the same QName. |
+| C03 | Request changes URI `.../v1` to `.../v2` | Not processed as `v1` input; error per endpoint/policy. |
+| C04 | Missing `orderId` or extra unknown element | Rejected by XSD payload validation if enabled; no invalid business side effects. |
+| C05 | Order does not exist | Per the illustrative policy: SOAP Fault has `detail/ord:OrderNotFoundFault` with code/message/orderId. |
+| C06 | Server produces response with `status=CANCELLED` | Invalid response against the example XSD, since the enum only allows NEW/PAID/SHIPPED. |
+| C07 | Valid `NotifyOrderStateChangedRequest` | One-way operation accepts input; does not demand a business SOAP output. |
+| C08 | One-way times out after server received it | Client must not assume unprocessed; use `eventId` for deduplication. |
+| C09 | SOAP 1.2 request sent to SOAP 1.1 binding | Rejected/receives error per configuration; must not count as valid communication. |
+| C10 | WSDL is public while imported XSD returns 404 | Contract publication test fails even though the application may be running. |
 
-### Kiểm thử ở cấp Spring-WS
+### Testing at the Spring-WS Level
 
-- Dùng `MockWebServiceClient` để gửi payload vào endpoint và kiểm tra SOAP response/Fault; xác minh QName, dữ liệu, trường bắt buộc và việc service không bị gọi khi validation chặn request.
-- Dùng `MockWebServiceServer` để mô phỏng đối tác trong kiểm thử SOAP client, kiểm tra payload gửi đi, unmarshalling, SOAP Fault và xử lý lỗi kết nối.
-- Dùng XSD validator để kiểm tra request/response độc lập với server, nhưng nhớ kiểm tra **đúng phần tử payload**, không áp schema nghiệp vụ trực tiếp lên SOAP Envelope.
-- Bổ sung một kiểm thử HTTP thực tế tải WSDL từ URL public, phân giải import XSD, gửi SOAP qua TLS và nhận response/Fault. Mock test không thay thế kiểm thử publication, transport và chứng chỉ.
-- Kiểm tra security policy và interceptor: WS-Security signature, token, timestamp, truststore/keystore hoặc XML parser limits nếu tích hợp yêu cầu. XSD đúng không có nghĩa request đã được xác thực hoặc được phép thực hiện.
+- Use `MockWebServiceClient` to send payloads to endpoints and inspect SOAP responses/Faults; verify QNames, data, required fields, and that the service is not invoked when validation blocks a request.
+- Use `MockWebServiceServer` to simulate partners in SOAP client tests, verifying outgoing payloads, unmarshalling, SOAP Faults, and connection error handling.
+- Use an XSD validator to check requests/responses independently of the server, remembering to validate **the payload element itself**, not applying the business schema directly to the SOAP Envelope.
+- Add a real HTTP test that fetches the WSDL from the public URL, resolves XSD imports, sends SOAP over TLS, and receives the response/Fault. Mock tests do not replace testing publication, transport, and certificates.
+- Test security policies and interceptors: WS-Security signatures, tokens, timestamps, truststore/keystore, or XML parser limits if required by the integration. A valid XSD does not mean a request is authenticated or authorized.
 
-Khi assert lỗi, ưu tiên **mã lỗi ổn định và QName của Fault detail** hơn câu chữ cụ thể của parser. Thông điệp validator có thể thay đổi giữa JDK và XML parser; hợp đồng không nên dựa vào chuỗi kỹ thuật không được cam kết ổn định.
+When asserting errors, prefer **stable error codes and Fault detail QNames** over exact parser wording. Validator messages can vary between JDKs and XML parsers; contracts should not depend on technical strings not guaranteed to be stable.
 
-## 15. Bài thực hành đọc WSDL
+## 15. WSDL Reading Practice Exercise
 
-Cho trích đoạn sau (giả sử các message được định nghĩa trong cùng WSDL):
+Given the following excerpt (assuming messages are defined in the same WSDL):
 
 ```xml
 <wsdl:portType name="InventoryPortType"
@@ -748,7 +748,7 @@ Cho trích đoạn sau (giả sử các message được định nghĩa trong c�
 </wsdl:portType>
 ```
 
-Giả sử tiếp tục có ba message:
+Assume further there are three messages:
 
 ```xml
 <wsdl:message name="CheckStockInput"
@@ -770,24 +770,24 @@ Giả sử tiếp tục có ba message:
 </wsdl:message>
 ```
 
-Các đoạn trên chỉ minh họa `portType`/`message`, chưa tạo thành một WSDL đầy đủ. Hãy tự trả lời:
+These snippets only illustrate `portType`/`message` and do not form a complete WSDL. Answer for yourself:
 
-1. `CheckStock` là request–response hay one-way? `RecordStockEvent` thuộc MEP nào?
-2. Global element nào xuất hiện trực tiếp trong SOAP Body khi gọi `CheckStock` với document/literal one-part?
-3. QName mở rộng của phần tử input và output là gì?
-4. Khi `CheckStock` trả lỗi `UnknownSku` theo declared fault, root của SOAP Body là gì? Phần tử `inv:UnknownSkuFault` xuất hiện ở đâu?
-5. Nếu schema namespace của global element đổi thành `urn:example:inventory-data:v2` nhưng WSDL vẫn tham chiếu `inv:CheckStockRequest` với URI cũ, vì sao client có thể sinh mã hoặc gửi request sai?
+1. Is `CheckStock` request–response or one-way? Which MEP does `RecordStockEvent` belong to?
+2. Which global element appears directly inside the SOAP Body when calling `CheckStock` with document/literal one-part?
+3. What are the expanded QNames of the input and output elements?
+4. When `CheckStock` returns the `UnknownSku` error per the declared fault, what is the root of the SOAP Body? Where does the `inv:UnknownSkuFault` element appear?
+5. If the schema namespace of the global elements changes to `urn:example:inventory-data:v2` while the WSDL still references `inv:CheckStockRequest` with the old URI, why might clients generate code or send requests incorrectly?
 
-**Đáp án tham khảo:**
+**Reference Answers:**
 
-- (1) `CheckStock` có input và output nên là request–response; `RecordStockEvent` chỉ có input nên one-way.
-- (2) Global element là `inv:CheckStockRequest`, nếu binding document/literal sử dụng part `parameters` như ví dụ.
-- (3) `{urn:example:inventory-data}CheckStockRequest` và `{urn:example:inventory-data}CheckStockResponse`.
-- (4) Root của SOAP Body là `soap:Fault`; `inv:UnknownSkuFault` là phần tử detail khi dịch vụ tạo Fault theo contract.
-- (5) WSDL part tham chiếu QName namespace cũ. Nếu schema không còn khai báo phần tử với QName đó, tham chiếu hợp đồng không giải quyết được; client có thể lỗi khi parse/generate hoặc phát sinh payload không tương thích.
+- (1) `CheckStock` has both input and output, so it is request–response; `RecordStockEvent` has only input, so it is one-way.
+- (2) The global element is `inv:CheckStockRequest`, assuming the document/literal binding uses part `parameters` as in the example.
+- (3) `{urn:example:inventory-data}CheckStockRequest` and `{urn:example:inventory-data}CheckStockResponse`.
+- (4) The root of the SOAP Body is `soap:Fault`; `inv:UnknownSkuFault` is the detail element when the service generates a Fault per contract.
+- (5) The WSDL part references a QName in the old namespace. If the schema no longer declares an element with that QName, the contract reference cannot be resolved; clients may fail during parsing/generation or produce incompatible payloads.
 
-## 16. Tổng kết
+## 16. Summary
 
-Trong WSDL 1.1, một **operation** liên kết **input**, **output** và các **fault** thông qua những tham chiếu đến `wsdl:message`. Mỗi message có `wsdl:part`, thường trỏ đến **global element** trong XSD bằng QName. `portType` mô tả giao diện trừu tượng; `binding` xác định SOAP/transport và cách biểu diễn thông điệp; `service/port` cung cấp địa chỉ truy cập.
+In WSDL 1.1, an **operation** links **input**, **output**, and **faults** via references to `wsdl:message`. Each message has `wsdl:part` elements, typically pointing to a **global element** in XSD by QName. `portType` describes the abstract interface; `binding` specifies SOAP/transport and message representation; `service/port` provides the access address.
 
-Đối với **Spring Web Services contract-first**, hãy luôn truy vết theo chuỗi **operation → input/output/fault message → part → XSD element → SOAP Body/Fault detail**. Sau đó đối chiếu với JAXB, `@PayloadRoot`, SOAP client, interceptor, WS-Security và URL WSDL/XSD thực sự được công bố. Đọc đúng chuỗi liên kết này giúp phát hiện lỗi sai namespace, thiếu schema import, khai báo Fault không khớp thực tế và những khác biệt có thể phá vỡ tương thích khi tích hợp hệ thống doanh nghiệp.
+For **contract-first Spring Web Services**, always trace the chain **operation → input/output/fault message → part → XSD element → SOAP Body/Fault detail**. Then cross-check against JAXB, `@PayloadRoot`, SOAP clients, interceptors, WS-Security, and the actual published WSDL/XSD URLs. Reading this chain accurately helps catch namespace mismatches, missing schema imports, Fault declarations that diverge from runtime behavior, and subtle differences that can break compatibility in enterprise integrations.

@@ -1,39 +1,39 @@
-# Phân biệt URL, URI, endpoint và base URL
+# Distinguishing URL, URI, Endpoint, and Base URL
 
-## 1. Bốn khái niệm thường xuất hiện trong cùng một lời gọi API
+## 1. Four Concepts That Often Appear in the Same API Call
 
-Khi tích hợp hệ thống, chúng ta thường nghe những câu như “lấy URL của API”, “gọi endpoint tạo đơn”, “đổi base URL sang môi trường thử nghiệm” hoặc “ghi URI trong tài liệu”. Các cách nói này có liên quan nhưng **không chỉ cùng một khái niệm**. Phân biệt đúng giúp hai nhóm phát triển thống nhất đích truy cập, tài nguyên, thao tác, đường dẫn tương đối và cách triển khai nhiều môi trường.
+In system integration, we often hear phrases like "get the API URL", "call the create-order endpoint", "switch the base URL to the test environment", or "write the URI in the documentation". These phrases are related, but **they do not refer to the same concept**. Distinguishing them properly helps two engineering teams align on the access target, resource, operation, relative paths, and multi-environment deployment.
 
-Xét một hệ thống quản lý đơn hàng:
+Consider an order management system:
 
 ```text
-Base URL:       https://api.shop.example/v1
-Đường dẫn:      /orders/ORD-1042
-URL đầy đủ:     https://api.shop.example/v1/orders/ORD-1042
-Endpoint đọc:   GET    /orders/{orderId}
-Endpoint sửa:   PATCH  /orders/{orderId}
+Base URL:        https://api.shop.example/v1
+Path:            /orders/ORD-1042
+Full URL:        https://api.shop.example/v1/orders/ORD-1042
+Read endpoint:   GET    /orders/{orderId}
+Update endpoint: PATCH  /orders/{orderId}
 ```
 
-Hai endpoint đọc và sửa có thể cùng dùng **một URL tài nguyên**, nhưng khác **HTTP method** và hợp đồng xử lý. `https://api.shop.example/v1` là tiền tố dùng để xây dựng các URL endpoint trong ví dụ này. URL đầy đủ cũng là một URI theo cách phân loại thông dụng của RFC 3986.
+The read and update endpoints can share **the same resource URL**, yet have different **HTTP methods** and processing contracts. `https://api.shop.example/v1` is the prefix used to construct endpoint URLs in this example. The full URL is also a URI under the common classification of RFC 3986.
 
-| Thuật ngữ | Vai trò chính | Ví dụ | Câu hỏi giúp nhận diện |
+| Term | Primary Role | Example | Helpful Identifying Question |
 | --- | --- | --- | --- |
-| **URI** (*Uniform Resource Identifier*) | Định danh một tài nguyên theo cú pháp chuẩn. | `https://api.shop.example/v1/orders/ORD-1042`, `urn:isbn:9780131103627` | “Định danh tài nguyên này được biểu diễn như thế nào?” |
-| **URL** (*Uniform Resource Locator*) | URI biểu diễn vị trí/cách truy cập tài nguyên, thường qua một scheme như HTTPS. | `https://api.shop.example/v1/orders/ORD-1042` | “Dùng địa chỉ nào để truy cập?” |
-| **Endpoint** | Điểm giao tiếp/chức năng mà một dịch vụ công bố; trong tài liệu API HTTP thường xác định bằng **method + path** trong phạm vi một server. | `GET /orders/{orderId}` trên server `/v1` | “Client gọi thao tác nào theo hợp đồng API?” |
-| **Base URL** | Địa chỉ cơ sở/tiền tố chung để tạo URL cụ thể hoặc giải quyết URL tương đối. | `https://api.shop.example/v1` | “Các lời gọi API bắt đầu từ đâu?” |
+| **URI** (*Uniform Resource Identifier*) | Identifies a resource according to standard syntax. | `https://api.shop.example/v1/orders/ORD-1042`, `urn:isbn:9780131103627` | "How is this resource identifier represented?" |
+| **URL** (*Uniform Resource Locator*) | A URI that specifies the location/means to access a resource, typically via a scheme like HTTPS. | `https://api.shop.example/v1/orders/ORD-1042` | "Which address is used to access it?" |
+| **Endpoint** | A communication point/capability exposed by a service; in HTTP API docs, typically identified by **method + path** within a server's scope. | `GET /orders/{orderId}` on server `/v1` | "Which operation does the client invoke under the API contract?" |
+| **Base URL** | A base address/common prefix used to construct concrete URLs or resolve relative URLs. | `https://api.shop.example/v1` | "Where do API calls start from?" |
 
-**Lưu ý về cách dùng từ:** endpoint đôi khi được dùng để chỉ cả URL đầy đủ, ví dụ “payment webhook endpoint URL”. Trong tài liệu thiết kế API, nên ghi rõ **method, path, base URL và mô tả hành vi** để tránh tranh luận về một từ đơn lẻ.
+**Note on terminology:** "endpoint" is sometimes used to refer to a full URL, such as "payment webhook endpoint URL". In API design documentation, explicitly state **method, path, base URL, and behavior description** to avoid arguing over a single word.
 
-## 2. URI: khái niệm rộng nhất
+## 2. URI: The Broadest Concept
 
-Theo [RFC 3986](https://www.rfc-editor.org/rfc/rfc3986), URI là chuỗi ký tự dùng để định danh một tài nguyên. Cú pháp tổng quát là:
+According to [RFC 3986](https://www.rfc-editor.org/rfc/rfc3986), a URI is a sequence of characters used to identify a resource. The generic syntax is:
 
 ```text
 scheme ":" hier-part [ "?" query ] [ "#" fragment ]
 ```
 
-Một URI HTTP(S) điển hình có dạng:
+A typical HTTP(S) URI looks like:
 
 ```text
 https://api.shop.example:8443/v1/orders/ORD-1042?expand=items#details
@@ -41,15 +41,15 @@ https://api.shop.example:8443/v1/orders/ORD-1042?expand=items#details
 scheme           authority             path             query       fragment
 ```
 
-Các thành phần có vai trò khác nhau:
+The components have distinct roles:
 
-- **Scheme** (`https`): quy định cơ chế truy cập/diễn giải URI.
-- **Authority** (`api.shop.example:8443`): chứa host và cổng (nếu được chỉ định), giúp xác định đích mạng.
-- **Path** (`/v1/orders/ORD-1042`): đường dẫn theo quy ước của máy chủ, thường định danh tài nguyên hoặc nhóm tài nguyên.
-- **Query** (`expand=items`): truyền tham số bổ sung theo quy tắc mà dịch vụ công bố.
-- **Fragment** (`details`): tham chiếu một phần biểu diễn ở phía client; fragment **không được gửi trong HTTP request target**.
+- **Scheme** (`https`): specifies the access mechanism/interpretation of the URI.
+- **Authority** (`api.shop.example:8443`): contains the host and port (if specified), identifying the network target.
+- **Path** (`/v1/orders/ORD-1042`): path according to server conventions, usually identifying a resource or group of resources.
+- **Query** (`expand=items`): passes additional parameters according to rules published by the service.
+- **Fragment** (`details`): references a part of the representation on the client side; the fragment **is not sent in the HTTP request target**.
 
-Không phải URI nào cũng là URL truy cập web:
+Not every URI is a web-accessible URL:
 
 ```text
 urn:isbn:9780131103627
@@ -57,23 +57,23 @@ mailto:support@example.org
 https://api.shop.example/v1/orders
 ```
 
-`urn:` chủ yếu định danh theo không gian tên; `mailto:` có cách sử dụng khác HTTPS. Chúng vẫn nằm trong họ cú pháp URI. Một URI có thể định danh tài nguyên mà không chỉ trực tiếp một máy chủ HTTP có thể gửi request đến.
+`urn:` primarily identifies within a namespace; `mailto:` is used differently from HTTPS. They still belong to the URI syntax family. A URI can identify a resource without pointing directly to an HTTP server to which requests can be sent.
 
-Một điểm dễ lẫn: `/v1/orders/ORD-1042` là một **URI reference tương đối**, chưa phải URI tuyệt đối có scheme. Nó cần một URI cơ sở để giải quyết thành địa chỉ tuyệt đối. Những tài liệu chỉ ghi path thường ngầm dựa vào server hoặc base URL đã công bố.
+A common point of confusion: `/v1/orders/ORD-1042` is a **relative URI reference**, not an absolute URI with a scheme. It needs a base URI to resolve into an absolute address. Docs that list only paths implicitly rely on a published server or base URL.
 
-## 3. URL: địa chỉ để xác định nơi và cách truy cập
+## 3. URL: An Address Indicating Where and How to Access
 
-URL là thuật ngữ thường dùng cho địa chỉ tài nguyên có thể được truy cập bằng một cơ chế cụ thể, chẳng hạn HTTPS:
+URL is the term commonly used for a resource address that can be accessed by a specific mechanism, such as HTTPS:
 
 ```text
 https://api.shop.example/v1/orders/ORD-1042?expand=items
 ```
 
-Ở đây, scheme và authority cho biết client dùng HTTPS đến host nào, còn path và query chỉ ra tài nguyên cùng tham số yêu cầu. Trong cách mô tả thường dùng của RFC 3986, URL là một trường hợp của URI; **không phải mọi URI đều là URL HTTP**.
+Here, the scheme and authority tell the client to use HTTPS to reach a specific host, while the path and query indicate the resource and request parameters. In common RFC 3986 usage, a URL is a subset of URIs; **not every URI is an HTTP URL**.
 
-Trong ứng dụng web, các API `URL` và `URLSearchParams` tuân theo [WHATWG URL Standard](https://url.spec.whatwg.org/), có một số quy tắc phân tích và chuẩn hóa cụ thể cho trình duyệt. Vì thế, khi triển khai thực tế, nên giao việc phân tích URL cho **thư viện URL chuẩn** của môi trường chạy, thay vì tự tách chuỗi bằng dấu `:` hoặc `/`.
+In web applications, the `URL` and `URLSearchParams` APIs follow the [WHATWG URL Standard](https://url.spec.whatwg.org/), which defines browser-specific parsing and normalization rules. Therefore, in practice, delegate URL parsing to your runtime's **standard URL library**, rather than splitting strings manually on `:` or `/`.
 
-Ví dụ, các URL sau không nên coi là có cùng tác dụng khi chưa hiểu hợp đồng máy chủ:
+For instance, the following URLs should not be treated as having the same effect without understanding the server contract:
 
 ```text
 https://api.shop.example/v1/orders
@@ -82,25 +82,25 @@ https://api.shop.example/v1/Orders
 https://api.shop.example/v1/orders?status=paid
 ```
 
-Path có dấu gạch chéo cuối hoặc khác chữ hoa có thể được định tuyến khác nhau; query có thể thay đổi nội dung biểu diễn, kết quả lọc hoặc cache key. Ngược lại, URL có thể chứa fragment như `#overview` nhưng fragment không trở thành tham số xử lý ở backend.
+Paths with a trailing slash or different casing can be routed differently; queries can change representation content, filter results, or cache keys. Conversely, a URL may include a fragment such as `#overview`, but the fragment does not become a backend processing parameter.
 
-**URL chưa đủ để mô tả một lời gọi API hoàn chỉnh.** Client còn cần biết method, headers, request body, cơ chế xác thực, loại response và cách xử lý lỗi.
+**A URL alone is not enough to describe a complete API call.** The client also needs to know the method, headers, request body, authentication mechanism, response type, and error handling.
 
-## 4. Endpoint: thao tác hoặc điểm giao tiếp theo hợp đồng API
+## 4. Endpoint: An Operation or Communication Point in the API Contract
 
-Trong API HTTP, một cách mô tả endpoint hữu ích và chính xác trong tài liệu là **HTTP method + mẫu path**, được hiểu trong phạm vi một server hoặc base URL. Ví dụ:
+In HTTP APIs, a useful and accurate way to describe an endpoint in documentation is **HTTP method + path template**, understood within the scope of a server or base URL. For example:
 
-| Endpoint trong tài liệu | URL ví dụ | Ý nghĩa theo hợp đồng giả định |
+| Endpoint in Docs | Example URL | Meaning Under Assumed Contract |
 | --- | --- | --- |
-| `GET /orders` | `https://api.shop.example/v1/orders` | Liệt kê đơn hàng, có thể hỗ trợ lọc/phân trang. |
-| `POST /orders` | `https://api.shop.example/v1/orders` | Tạo đơn hàng. |
-| `GET /orders/{orderId}` | `https://api.shop.example/v1/orders/ORD-1042` | Đọc một đơn hàng. |
-| `PATCH /orders/{orderId}` | `https://api.shop.example/v1/orders/ORD-1042` | Cập nhật một phần đơn hàng. |
-| `DELETE /orders/{orderId}` | `https://api.shop.example/v1/orders/ORD-1042` | Yêu cầu xóa đơn hàng, nếu nghiệp vụ cho phép. |
+| `GET /orders` | `https://api.shop.example/v1/orders` | List orders, potentially supporting filtering/pagination. |
+| `POST /orders` | `https://api.shop.example/v1/orders` | Create an order. |
+| `GET /orders/{orderId}` | `https://api.shop.example/v1/orders/ORD-1042` | Read a single order. |
+| `PATCH /orders/{orderId}` | `https://api.shop.example/v1/orders/ORD-1042` | Partially update an order. |
+| `DELETE /orders/{orderId}` | `https://api.shop.example/v1/orders/ORD-1042` | Request deletion of an order, if business rules allow. |
 
-Cụm `{orderId}` là **path parameter trong mẫu tài liệu**, không phải chuỗi gửi nguyên văn khi gọi thật. Client thay nó bằng một giá trị đã được mã hóa phù hợp, ví dụ `ORD-1042`.
+The `{orderId}` segment is a **path parameter in a documentation template**, not a literal string sent during an actual call. The client replaces it with an appropriately encoded value, such as `ORD-1042`.
 
-Một ví dụ request và response của endpoint đọc:
+An example request and response for the read endpoint:
 
 ```http
 GET /v1/orders/ORD-1042?expand=items HTTP/1.1
@@ -123,42 +123,42 @@ Content-Type: application/json
 }
 ```
 
-Cùng path đó, nếu API hỗ trợ `PATCH`, request sẽ có method và có thể có body, header khác. Cùng URL không có nghĩa là cùng **hành vi**.
+On the same path, if the API supports `PATCH`, the request will have a different method and potentially a different body and headers. Same URL does not mean same **behavior**.
 
-Một endpoint có thể được mô tả đầy đủ hơn bằng:
+An endpoint can be described more completely by:
 
-1. Method, mẫu path và mục đích nghiệp vụ.
-2. Các path/query parameters, headers và yêu cầu xác thực.
-3. Schema request body, các trạng thái HTTP và schema response.
-4. Quy tắc lỗi, tính idempotent, giới hạn tốc độ, phân trang hoặc timeout khi liên quan.
+1. Method, path template, and business purpose.
+2. Path/query parameters, headers, and authentication requirements.
+3. Request body schema, HTTP statuses, and response schemas.
+4. Error rules, idempotency, rate limits, pagination, or timeouts when relevant.
 
-**Endpoint và tài nguyên** cũng không đồng nghĩa tuyệt đối: `/orders/ORD-1042` có thể định danh tài nguyên đơn hàng; `GET` và `PATCH` là những thao tác được phép thực hiện trên tài nguyên ấy. Một ứng dụng RPC dùng HTTP có thể có endpoint như `POST /payments/authorize`; cách thiết kế này cần mô tả rõ semantics của thao tác, không chỉ tên path.
+**Endpoint and resource** are also not strictly synonymous: `/orders/ORD-1042` may identify the order resource; `GET` and `PATCH` are the operations permitted on that resource. An RPC-style application over HTTP might have an endpoint like `POST /payments/authorize`; this design requires clearly documenting the semantics of the operation, not just the path name.
 
-## 5. Base URL: địa chỉ cơ sở để ghép hoặc giải quyết đường dẫn
+## 5. Base URL: The Base Address for Joining or Resolving Paths
 
-Base URL thường gom các phần lặp lại ở nhiều endpoint: **scheme + authority**, và đôi khi thêm một **path prefix** cho API, ví dụ `/v1`.
+The base URL usually groups the parts repeated across many endpoints: **scheme + authority**, and sometimes an API **path prefix**, such as `/v1`.
 
 ```text
 Production base URL:  https://api.shop.example/v1
 Sandbox base URL:     https://sandbox-api.shop.example/v1
 
-Endpoint:            GET /orders/{orderId}
-URL thực tế:         https://api.shop.example/v1/orders/ORD-1042
+Endpoint:             GET /orders/{orderId}
+Actual URL:           https://api.shop.example/v1/orders/ORD-1042
 ```
 
-Trong tài liệu API, cách ghi này có nghĩa **ghép base URL và mẫu path endpoint theo quy ước đã công bố**. Base URL giúp chuyển môi trường mà không phải định nghĩa lại mọi endpoint. Base URL cũng có thể khác theo khu vực (`https://eu-api...`), phiên bản (`/v2`) hoặc gateway.
+In API documentation, this notation means **joining the base URL and the endpoint path template according to the published convention**. The base URL enables switching environments without redefining every endpoint. A base URL can also vary by region (`https://eu-api...`), version (`/v2`), or gateway.
 
-Base URL không nhất thiết là một endpoint riêng có nghiệp vụ: gửi `GET https://api.shop.example/v1` có thể trả thông tin dịch vụ, chuyển hướng hoặc `404`, tùy server. Không nên suy luận rằng có base URL thì sẽ có một thao tác `GET /v1`.
+The base URL is not necessarily a standalone business endpoint: sending `GET https://api.shop.example/v1` might return service info, redirect, or return `404`, depending on the server. Do not infer that having a base URL implies a `GET /v1` operation exists.
 
-### 5.1. Ghép path theo hợp đồng khác với giải quyết URL tương đối
+### 5.1. Contract-Based Path Joining Differs from Relative URL Resolution
 
-Đây là lỗi quan trọng khi lập trình. Xét base URL:
+This is an important programming pitfall. Consider the base URL:
 
 ```text
 https://api.shop.example/v1
 ```
 
-Các biểu thức JavaScript sau **không** cho kết quả giống nhau:
+The following JavaScript expressions do **not** yield the same result:
 
 ```javascript
 new URL("orders", "https://api.shop.example/v1").href;
@@ -174,18 +174,18 @@ new URL("../orders", "https://api.shop.example/v1/").href;
 // https://api.shop.example/orders
 ```
 
-Giải thích:
+Explanation:
 
-- Base URL **không có `/` ở cuối** được xem là có segment cuối giống tên tài nguyên/tệp. URI tương đối `orders` **thay thế** `v1`.
-- Base URL **có `/` ở cuối** được xem là thư mục cơ sở. URI tương đối `orders` được nối sau `/v1/`.
-- URI reference bắt đầu bằng `/` trỏ đến **gốc path của host**, nên bỏ qua tiền tố `/v1/`.
-- `..` đưa đường dẫn lên một cấp, cũng khiến `/v1/` bị bỏ qua trong ví dụ này.
+- A base URL **without a trailing `/`** is treated as having a final segment like a resource/file name. The relative URI `orders` **replaces** `v1`.
+- A base URL **with a trailing `/`** is treated as a base directory. The relative URI `orders` is appended after `/v1/`.
+- A URI reference starting with `/` points to the **root path of the host**, so it drops the `/v1/` prefix.
+- `..` moves up one path level, also dropping `/v1/` in this example.
 
-Các tài liệu như OpenAPI thường diễn đạt đường dẫn endpoint theo **quy tắc ghép riêng của OpenAPI**, trong khi `new URL(relative, base)` làm việc theo thuật toán giải quyết URI/URL tương đối. Cần biết mình đang dùng cơ chế nào; đừng lẫn hai cơ chế rồi tự tin rằng `/v1` sẽ luôn được giữ.
+Specifications such as OpenAPI express endpoint paths using **OpenAPI's own concatenation rules**, whereas `new URL(relative, base)` follows the relative URI/URL resolution algorithm. Know which mechanism you are using; do not mix the two and assume `/v1` will always be preserved.
 
-### 5.2. Cách xây URL trong client đáng tin cậy hơn
+### 5.2. A More Reliable Way to Build URLs in Clients
 
-Khi ứng dụng chọn base URL có dấu `/` cuối và dùng các path tương đối không có `/` đầu, có thể tạo URL an toàn bằng đối tượng URL:
+When an application chooses a base URL with a trailing `/` and uses relative paths without a leading `/`, it can safely construct URLs using the URL object:
 
 ```javascript
 const baseUrl = "https://api.shop.example/v1/";
@@ -198,36 +198,36 @@ console.log(url.href);
 // https://api.shop.example/v1/orders/ORD-1042?expand=items
 ```
 
-Nếu ID đến từ nguồn bên ngoài, phải biết hợp đồng path chấp nhận ký tự nào. `encodeURIComponent` giúp mã hóa dữ liệu một segment, nhưng một số proxy/backend có chính sách riêng cho dấu `/` được mã hóa (`%2F`). Với ID có thể chứa ký tự phân cách, đôi khi nên chọn một mã định danh an toàn cho path hoặc thiết kế API sao cho không xảy ra nhập nhằng.
+If the ID comes from an external source, you must know which characters the path contract accepts. `encodeURIComponent` encodes data for a single segment, but some proxies/backends have special policies for encoded slashes (`%2F`). For IDs that might contain delimiter characters, it is sometimes better to choose a path-safe identifier or design the API so ambiguity cannot occur.
 
-Tránh ghép query bằng nối chuỗi vì `&`, `#`, `+`, khoảng trắng và ký tự Unicode có thể làm thay đổi cách phân tích. `URLSearchParams` sẽ mã hóa theo quy tắc form URL-encoded; ví dụ khoảng trắng có thể thành `+` và dấu `+` trong giá trị thành `%2B`.
+Avoid building queries via string concatenation because `&`, `#`, `+`, spaces, and Unicode characters can alter parsing. `URLSearchParams` encodes according to form URL-encoded rules; for example, spaces may become `+` and literal `+` signs in values become `%2B`.
 
-## 6. Đặt bốn khái niệm lên một bản đồ yêu cầu
+## 6. Putting the Four Concepts on One Request Map
 
 ```mermaid
 flowchart TB
-    B[Base URL: https://api.shop.example/v1] --> U[URL đầy đủ: https://api.shop.example/v1/orders/ORD-1042]
+    B[Base URL: https://api.shop.example/v1] --> U[Full URL: https://api.shop.example/v1/orders/ORD-1042]
     P[Path: /orders/ORD-1042] --> U
-    U --> I[URI: định danh tài nguyên theo cú pháp URI]
+    U --> I[URI: resource identifier in URI syntax]
     E1[Endpoint: GET /orders/{orderId}] --> U
     E2[Endpoint: PATCH /orders/{orderId}] --> U
-    E1 --> R1[Đọc đơn hàng]
-    E2 --> R2[Cập nhật đơn hàng]
+    E1 --> R1[Read order]
+    E2 --> R2[Update order]
 ```
 
-Sơ đồ minh họa **một URL tài nguyên được sử dụng bởi nhiều thao tác endpoint**. Các thao tác được định nghĩa trong hợp đồng API của cùng dịch vụ; không phải cứ biết URL là có thể tùy ý gọi mọi HTTP method.
+The diagram illustrates **one resource URL used by multiple endpoint operations**. Operations are defined in the API contract of the same service; knowing a URL does not mean you can arbitrarily call any HTTP method on it.
 
-Một điểm nữa: query được thêm vào URL khi gọi cụ thể, chẳng hạn:
+One more point: queries are added to the URL when making a specific call, such as:
 
 ```text
 GET https://api.shop.example/v1/orders?status=paid&page=2
 ```
 
-Đây vẫn là lời gọi endpoint `GET /orders` với query parameters. Việc các giá trị `status`, `page` có hợp lệ, mặc định ra sao, tác động đến kết quả và cache thế nào phải do **hợp đồng endpoint** định nghĩa. Fragment như `#page=2` không thay thế query vì fragment không được truyền đến server trong HTTP request target.
+This is still a call to the `GET /orders` endpoint with query parameters. Whether `status` and `page` values are valid, what their defaults are, and how they affect results and caching must be defined by the **endpoint contract**. A fragment like `#page=2` does not replace a query because fragments are not sent to the server in the HTTP request target.
 
-## 7. Cách tài liệu OpenAPI thể hiện server và endpoint
+## 7. How OpenAPI Documentation Represents Servers and Endpoints
 
-Ví dụ OpenAPI 3.1 tối giản (dữ liệu giả định):
+Minimal OpenAPI 3.1 example (illustrative data):
 
 ```yaml
 openapi: 3.1.0
@@ -242,7 +242,7 @@ servers:
 paths:
   /orders:
     get:
-      summary: Liệt kê đơn hàng
+      summary: List orders
       parameters:
         - name: status
           in: query
@@ -252,15 +252,15 @@ paths:
             enum: [paid, pending]
       responses:
         '200':
-          description: Danh sách đơn hàng
+          description: List of orders
     post:
-      summary: Tạo đơn hàng
+      summary: Create order
       responses:
         '201':
-          description: Đã tạo đơn hàng
+          description: Order created
   /orders/{orderId}:
     get:
-      summary: Đọc đơn hàng
+      summary: Read order
       parameters:
         - name: orderId
           in: path
@@ -269,83 +269,83 @@ paths:
             type: string
       responses:
         '200':
-          description: Chi tiết đơn hàng
+          description: Order details
         '404':
-          description: Không tìm thấy đơn hàng
+          description: Order not found
 ```
 
-Trong ví dụ trên:
+In the example above:
 
-- `servers[].url` mô tả **server URL**, thường được nhóm dùng như base URL.
-- `paths` định nghĩa mẫu path sau tiền tố server; `get`, `post` định nghĩa các **operation** HTTP riêng.
-- `parameters` quy định tham số nằm ở `path` hay `query`; tên và kiểu tham số là một phần của hợp đồng.
-- `responses` quy định những kết quả kỳ vọng, giúp client hiểu cách xử lý.
+- `servers[].url` describes the **server URL**, commonly used by teams as the base URL.
+- `paths` defines path templates following the server prefix; `get` and `post` define individual HTTP **operations**.
+- `parameters` specifies whether a parameter lives in `path` or `query`; parameter names and types are part of the contract.
+- `responses` specifies expected outcomes, helping the client understand how to handle them.
 
-Đối với `servers[].url = https://api.shop.example/v1`, path `/orders/{orderId}` có thể được hiểu qua quy tắc của OpenAPI là URL endpoint `https://api.shop.example/v1/orders/{orderId}` trước khi thay `orderId`. Hãy phân biệt việc diễn giải một tài liệu OpenAPI với chạy `new URL('/orders/...', base)` trong JavaScript; cách sau sẽ tạo URL từ gốc host và bỏ `/v1`.
+With `servers[].url = https://api.shop.example/v1`, the path `/orders/{orderId}` is resolved under OpenAPI rules to the endpoint URL `https://api.shop.example/v1/orders/{orderId}` before substituting `orderId`. Distinguish interpreting an OpenAPI specification from running `new URL('/orders/...', base)` in JavaScript; the latter resolves from the host root and drops `/v1`.
 
-Nếu công ty dùng API gateway để ánh xạ `/v1/orders` đến một dịch vụ nội bộ `/orders`, sự ánh xạ ấy thuộc **cấu hình định tuyến**. Đối tác bên ngoài vẫn cần nhìn thấy một base URL và các endpoint nhất quán theo hợp đồng đã công bố.
+If a company uses an API gateway to map `/v1/orders` to an internal service at `/orders`, that mapping belongs to **routing configuration**. External partners should still see a consistent base URL and endpoints matching the published contract.
 
-## 8. Các tình huống tích hợp điển hình
+## 8. Typical Integration Scenarios
 
-### 8.1. Đổi từ sandbox sang production
+### 8.1. Switching from Sandbox to Production
 
 ```text
 Sandbox:     https://sandbox-api.shop.example/v1/orders
 Production:  https://api.shop.example/v1/orders
 ```
 
-Hai URL có cùng path nhưng **khác authority** và có thể đi đến những tập dữ liệu, tài khoản, khóa xác thực hoặc chính sách mạng khác nhau. Nên cấu hình base URL theo môi trường, đồng thời dùng credential tương ứng. Đừng suy rằng chỉ đổi host là toàn bộ hành vi và dữ liệu hai môi trường giống nhau.
+The two URLs share the same path but have **different authorities** and may lead to different datasets, accounts, authentication keys, or network policies. Configure the base URL per environment alongside the corresponding credentials. Do not assume that changing only the host guarantees identical behavior and data across both environments.
 
-### 8.2. Chuyển phiên bản API
+### 8.2. API Versioning
 
 ```text
 https://api.shop.example/v1/orders
 https://api.shop.example/v2/orders
 ```
 
-Ở đây version nằm trong **path prefix** của base URL, không phải là một scheme mới. Đây là một cách phiên bản hóa, không phải yêu cầu bắt buộc của URI hoặc HTTP. Có API chọn header hoặc cách khác; điều quan trọng là tài liệu nêu rõ điều kiện tương thích và thời hạn hỗ trợ.
+Here, the version sits in the **path prefix** of the base URL, not as a new scheme. This is one approach to versioning, not a mandatory requirement of URIs or HTTP. Some APIs choose headers or other methods; what matters is that documentation clearly states compatibility conditions and support timelines.
 
-### 8.3. Webhook callback URL
+### 8.3. Webhook Callback URL
 
 ```text
 Callback URL: https://partner.example.org/webhooks/order-status
 ```
 
-Đối tác cung cấp URL nơi họ nhận sự kiện. Để mô tả **webhook endpoint** đầy đủ, hợp đồng cần thêm method thường dùng (ví dụ `POST`), schema payload, chữ ký xác minh, cách phản hồi, retry và yêu cầu idempotency. Bản thân callback URL chưa nói server sẽ xác thực sự kiện như thế nào.
+The partner provides the URL where they receive events. To describe a **webhook endpoint** completely, the contract also needs the method used (e.g., `POST`), payload schema, verification signature, response expectations, retry rules, and idempotency requirements. The callback URL alone does not specify how the server will authenticate events.
 
-### 8.4. Cùng host, nhiều API
+### 8.4. Same Host, Multiple APIs
 
 ```text
 https://api.example.org/catalog/v1/products
 https://api.example.org/billing/v1/invoices
 ```
 
-Hai API dùng chung host nhưng có thể có **base URL khác nhau**: `/catalog/v1` và `/billing/v1`. Chỉ biết domain `api.example.org` chưa đủ để sinh URL đúng. Nếu SDK tự điền sai prefix, yêu cầu có thể rơi vào tuyến khác hoặc trả `404`.
+Two APIs share the same host yet have **different base URLs**: `/catalog/v1` and `/billing/v1`. Knowing only the domain `api.example.org` is insufficient to construct the right URL. If an SDK prepends the wrong prefix, requests may hit a different route or return `404`.
 
-## 9. Lỗi nhầm lẫn phổ biến và cách phòng tránh
+## 9. Common Confusions and How to Prevent Them
 
-| Tình huống | Nguyên nhân | Cách phòng tránh |
+| Scenario | Cause | Prevention |
 | --- | --- | --- |
-| Gọi `new URL('/orders', 'https://api.example.org/v1/')` và bị mất `/v1` | Path bắt đầu `/` luôn tính từ gốc host khi giải quyết URL tương đối. | Dùng `'orders'` với base URL kết thúc `/`, hoặc tuân theo cơ chế ghép của SDK. |
-| Coi `GET /orders` và `POST /orders` là cùng một thao tác | Chỉ đối chiếu URL, bỏ qua HTTP method. | Mô tả mỗi operation rõ method, tham số, body, response. |
-| Đưa `#page=2` vào URL rồi mong backend phân trang | Fragment không đi vào HTTP request target. | Dùng `?page=2` hoặc cursor theo hợp đồng. |
-| Tự gắn access token vào `?token=...` | URL dễ đi vào history, access log, proxy log hoặc telemetry. | Dùng header xác thực thích hợp qua HTTPS; không để bí mật trong URL. |
-| Tự nối `base + path` tạo `//` hoặc thiếu `/` | Không quy định rõ tiền tố, dấu `/` đầu/cuối và quy tắc ghép. | Dùng URI resolver hoặc SDK thống nhất; có kiểm tra URL đầu ra. |
-| Cho phép server tải một URL bất kỳ do client nhập | URL ngoài có thể dẫn đến IP nội bộ, metadata service hoặc redirect không an toàn (SSRF). | Parse URL, giới hạn scheme/host/port và địa chỉ đích; kiểm tra redirect và DNS theo chính sách. |
-| Đổi `/v1` thành `/v2` mà không kiểm tra client | Version trong base URL có thể thay đổi endpoint và schema. | Quản lý tương thích, tài liệu di trú, test hợp đồng giữa các bên. |
+| Calling `new URL('/orders', 'https://api.example.org/v1/')` and losing `/v1` | Paths starting with `/` always resolve from the host root in relative URL resolution. | Use `'orders'` with a trailing-slash base URL, or follow the SDK's joining mechanism. |
+| Treating `GET /orders` and `POST /orders` as the same operation | Comparing only the URL and ignoring the HTTP method. | Document each operation clearly with method, parameters, body, and responses. |
+| Putting `#page=2` in the URL expecting backend pagination | Fragments are not sent in the HTTP request target. | Use `?page=2` or a cursor per the contract. |
+| Appending an access token as `?token=...` | URLs easily leak into browser history, access logs, proxy logs, or telemetry. | Use an appropriate authentication header over HTTPS; keep secrets out of URLs. |
+| Concatenating `base + path` creating `//` or missing `/` | Failing to specify prefixes, leading/trailing `/`, and joining rules clearly. | Use a consistent URI resolver or SDK; validate generated URLs. |
+| Allowing the server to fetch any arbitrary client-supplied URL | External URLs can target internal IPs, metadata services, or unsafe redirects (SSRF). | Parse URLs, restrict scheme/host/port and target addresses; validate redirects and DNS per policy. |
+| Changing `/v1` to `/v2` without checking clients | Changing the version in the base URL can alter endpoints and schemas. | Manage compatibility, migration guides, and contract tests between parties. |
 
-Những quy tắc này liên quan trực tiếp đến **bảo mật, độ tin cậy, hiệu năng và tương thích** của hệ thống tích hợp. Sai base URL có thể làm lộ yêu cầu sang môi trường khác; sai cách ghép path dẫn đến lỗi định tuyến; sai query ảnh hưởng kết quả lọc và cache; sai cách gọi endpoint có thể tạo hoặc thay đổi dữ liệu ngoài ý định.
+These rules directly relate to the **security, reliability, performance, and compatibility** of an integrated system. A wrong base URL can send requests to the wrong environment; wrong path joining causes routing errors; wrong queries affect filter results and caching; wrong endpoint invocation can create or modify data unintentionally.
 
-### 9.1. Phân tích URL an toàn thay vì đối chiếu chuỗi
+### 9.1. Safe URL Parsing Instead of String Prefix Matching
 
-Giả sử một server chỉ được phép gọi tài nguyên đối tác tại `partner.example.org`. Đoạn mã sau **không đủ an toàn**:
+Suppose a server is only allowed to fetch partner resources at `partner.example.org`. The following code is **not safe enough**:
 
 ```javascript
 const allowed = rawUrl.startsWith("https://partner.example.org");
-// Có thể chấp nhận https://partner.example.org.evil.example/path
+// Might accept https://partner.example.org.evil.example/path
 ```
 
-Cách tiếp cận đúng là parse URL và so sánh thành phần:
+The proper approach is to parse the URL and compare components:
 
 ```javascript
 const target = new URL(rawUrl);
@@ -354,59 +354,59 @@ const validOrigin = target.protocol === "https:" &&
   (target.port === "" || target.port === "443");
 
 if (!validOrigin) {
-  throw new Error("Không chấp nhận đích URL này");
+  throw new Error("URL target is not allowed");
 }
 ```
 
-Đây chỉ là **ví dụ kiểm tra origin**, chưa phải cơ chế phòng chống SSRF hoàn chỉnh. Khi máy chủ thực sự đi lấy URL do bên ngoài cung cấp, còn phải xử lý DNS, IP nội bộ, chuyển hướng và các chính sách mạng. URL cho biết địa chỉ; hệ thống vẫn phải kiểm tra đích đó có **được phép truy cập** hay không.
+This is only an **origin validation example**, not a complete SSRF defense mechanism. When a server actually fetches externally supplied URLs, it must also handle DNS resolution, internal IPs, redirects, and network policies. A URL indicates an address; the system must still check whether that destination is **permitted to be accessed**.
 
-## 10. Quy ước tài liệu API nên thống nhất ngay từ đầu
+## 10. API Documentation Conventions to Agree On Early
 
-Khi viết hợp đồng cho đối tác tích hợp, nên có đủ thông tin như sau:
+When writing a contract for integration partners, include complete information as follows:
 
-| Mục tài liệu | Ví dụ công bố |
+| Documentation Item | Published Example |
 | --- | --- |
-| Base URL production | `https://api.shop.example/v1` |
-| Base URL sandbox | `https://sandbox-api.shop.example/v1` |
+| Production Base URL | `https://api.shop.example/v1` |
+| Sandbox Base URL | `https://sandbox-api.shop.example/v1` |
 | Endpoint | `GET /orders/{orderId}` |
-| Path parameter | `orderId`: chuỗi, bắt buộc, ví dụ `ORD-1042` |
-| Query parameter | `expand`: tùy chọn, giá trị `items` |
-| Authentication | `Authorization: Bearer <token>` qua HTTPS |
-| Request/response | HTTP method, headers, schema JSON, HTTP status và mã lỗi nghiệp vụ |
-| Compatibility | Quy ước phiên bản, thay đổi có thể phá vỡ client, thời hạn hỗ trợ |
+| Path parameter | `orderId`: string, required, e.g., `ORD-1042` |
+| Query parameter | `expand`: optional, value `items` |
+| Authentication | `Authorization: Bearer <token>` over HTTPS |
+| Request/response | HTTP method, headers, JSON schema, HTTP statuses, and business error codes |
+| Compatibility | Versioning conventions, breaking-change rules, support windows |
 
-Ngoài thông tin kể trên, cần xác định **quy tắc tạo URL** trong SDK hoặc đoạn mã mẫu: base URL có dấu `/` cuối hay không, endpoint path có dấu `/` đầu hay không, việc encode path/query thực hiện ở lớp nào. Những chi tiết tưởng nhỏ này dễ gây lỗi khi có reverse proxy, load balancer, API gateway hoặc thư viện HTTP khác nhau.
+Beyond the items above, specify **URL construction rules** in SDKs or code samples: whether the base URL has a trailing `/`, whether endpoint paths have a leading `/`, and which layer handles path/query encoding. These seemingly minor details frequently cause bugs across different reverse proxies, load balancers, API gateways, and HTTP libraries.
 
-## 11. Bài tập vận dụng
+## 11. Practice Exercises
 
-**Bài 1.** Hệ thống cung cấp `https://api.shop.example/v1`, `GET /customers/{customerId}` và `POST /customers`. Hãy xác định base URL, hai endpoint, URL thực tế để đọc khách hàng `C-07`. Hai endpoint có nhất thiết dùng hai host khác nhau không?
+**Exercise 1.** A system provides `https://api.shop.example/v1`, `GET /customers/{customerId}`, and `POST /customers`. Identify the base URL, the two endpoints, and the actual URL to read customer `C-07`. Do the two endpoints necessarily have to use two different hosts?
 
-**Bài 2.** Một lập trình viên chạy đoạn mã sau và nhận URL thiếu `/v1`. Hãy giải thích và sửa:
+**Exercise 2.** A developer runs the following code and gets a URL missing `/v1`. Explain why and fix it:
 
 ```javascript
 new URL("/orders/ORD-1042", "https://api.shop.example/v1/").href;
 ```
 
-**Bài 3.** Nhận định nào đúng? “Khi gửi `GET https://api.shop.example/v1/orders?status=paid#section`, server nhận được fragment `section` và dùng nó để lọc dữ liệu.”
+**Exercise 3.** Is the following statement true? "When sending `GET https://api.shop.example/v1/orders?status=paid#section`, the server receives the `section` fragment and uses it to filter data."
 
-**Bài 4.** Vì sao chỉ công bố `https://api.shop.example/v1/orders` mà không ghi HTTP method, query, header xác thực và schema response thì chưa đủ làm hợp đồng API?
+**Exercise 4.** Why is publishing only `https://api.shop.example/v1/orders` without specifying the HTTP method, query parameters, authentication headers, and response schema insufficient as an API contract?
 
 <details>
-<summary>Đáp án tham khảo</summary>
+<summary>Reference Answers</summary>
 
-1. Base URL là `https://api.shop.example/v1`. Hai endpoint là `GET /customers/{customerId}` và `POST /customers`. URL đọc `C-07` là `https://api.shop.example/v1/customers/C-07`. Chúng có thể dùng cùng host và cùng base URL.
-2. `'/orders/ORD-1042'` là đường dẫn từ gốc host, vì thế bỏ `/v1/`. Với base URL kết thúc `/`, dùng `new URL('orders/ORD-1042', 'https://api.shop.example/v1/')` để giữ tiền tố `/v1/`.
-3. Sai. Fragment `section` không được gửi trong HTTP request target. Server nhận path `/v1/orders` và query `status=paid`.
-4. Một URL có thể phục vụ nhiều operation; thiếu method không biết thao tác nào được hỗ trợ; thiếu schema và quy tắc lỗi/xác thực thì client không thể gọi và xử lý response an toàn, ổn định.
+1. The base URL is `https://api.shop.example/v1`. The two endpoints are `GET /customers/{customerId}` and `POST /customers`. The URL to read `C-07` is `https://api.shop.example/v1/customers/C-07`. They can share the same host and the same base URL.
+2. `'/orders/ORD-1042'` is a host-root-relative path, so it discards `/v1/`. With a base URL ending in `/`, use `new URL('orders/ORD-1042', 'https://api.shop.example/v1/')` to preserve the `/v1/` prefix.
+3. False. The `section` fragment is not sent in the HTTP request target. The server receives the path `/v1/orders` and query `status=paid`.
+4. One URL can serve multiple operations; without a method, it is unclear which actions are supported; without schemas and error/auth rules, clients cannot call the API or handle responses safely and reliably.
 
 </details>
 
-## 12. Tham khảo và điểm cần nhớ
+## 12. References and Key Takeaways
 
-- [RFC 3986 — Uniform Resource Identifier (URI): Generic Syntax](https://www.rfc-editor.org/rfc/rfc3986): định nghĩa URI, thành phần và cơ chế giải quyết reference tương đối.
-- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110): ngữ nghĩa resource, phương thức HTTP, target URI và HTTPS.
-- [RFC 9112 — HTTP/1.1](https://www.rfc-editor.org/rfc/rfc9112): request line, request target và cú pháp thông điệp HTTP/1.1.
-- [WHATWG URL Standard](https://url.spec.whatwg.org/): thuật toán phân tích và chuẩn hóa URL, `URL` và `URLSearchParams`.
-- [OpenAPI Specification 3.1 — Server Object và Paths Object](https://spec.openapis.org/oas/v3.1.0.html): cách mô tả server, path và operation trong hợp đồng API.
+- [RFC 3986 — Uniform Resource Identifier (URI): Generic Syntax](https://www.rfc-editor.org/rfc/rfc3986): URI definition, components, and relative reference resolution.
+- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110): resource semantics, HTTP methods, target URI, and HTTPS.
+- [RFC 9112 — HTTP/1.1](https://www.rfc-editor.org/rfc/rfc9112): request line, request target, and HTTP/1.1 message syntax.
+- [WHATWG URL Standard](https://url.spec.whatwg.org/): URL parsing and normalization algorithms, `URL`, and `URLSearchParams`.
+- [OpenAPI Specification 3.1 — Server Object and Paths Object](https://spec.openapis.org/oas/v3.1.0.html): how servers, paths, and operations are described in an API contract.
 
-Khi đọc tài liệu hoặc debug một tích hợp, hãy xác định rõ: **URI/URL nào định danh và truy cập tài nguyên, base URL nào đang áp dụng, và endpoint nào được gọi theo method cùng hợp đồng cụ thể**. Trả lời đúng ba điều này là nền tảng để thiết kế và triển khai API giao tiếp giữa các hệ thống nhất quán.
+When reading documentation or debugging an integration, clearly identify: **which URI/URL identifies and accesses the resource, which base URL applies, and which endpoint is being called according to its specific method and contract**. Answering these three points accurately is the foundation for designing and implementing consistent inter-system API communication.

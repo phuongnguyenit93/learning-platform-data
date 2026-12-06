@@ -1,150 +1,150 @@
-# Kiểm tra hệ điều hành, kiến trúc CPU và khả năng chạy container
+# Checking Operating System, CPU Architecture, and Container Capability
 
-Trong chương **Chuẩn bị môi trường và thao tác với container engine**, module `DEVOPS_CONTAINERIZATION_FUNDAMENTALS` giúp người học hiểu cách container đóng gói và cô lập ứng dụng thông qua image, layers, runtime, namespaces và cgroups; đồng thời thực hành xây dựng, phân phối và chạy image, quản lý mạng, lưu trữ, tài nguyên, bảo mật và vòng đời triển khai. Trước khi cài đặt hoặc sử dụng container engine, cần xác định hệ điều hành, kiến trúc CPU và những khả năng mà môi trường thực thi cung cấp.
+In the **Preparing the Environment and Working with the Container Engine** chapter, the `DEVOPS_CONTAINERIZATION_FUNDAMENTALS` module helps learners understand how containers package and isolate applications through images, layers, runtime, namespaces, and cgroups; while practicing building, distributing, and running images, as well as managing networking, storage, resources, security, and deployment lifecycles. Before installing or using a container engine, you need to determine the operating system, CPU architecture, and capabilities provided by the execution environment.
 
-Việc kiểm tra này giúp trả lời ba câu hỏi: máy đang chạy kernel nào; image cần chạy có tương thích với kiến trúc CPU hay không; và hệ điều hành có cung cấp môi trường phù hợp để container runtime tạo filesystem, network, namespaces và giới hạn tài nguyên hay không. Một máy có thể chạy được một loại container nhưng không chạy trực tiếp được loại khác. Ví dụ, macOS có thể chạy Linux container thông qua một máy ảo Linux, còn Windows có thể chạy Linux container qua WSL 2 hoặc một máy ảo Linux; container Windows lại cần kernel Windows tương thích.
+This check answers three questions: which kernel the machine is running; whether the image to be run is compatible with the CPU architecture; and whether the operating system provides a suitable environment for the container runtime to create filesystems, networks, namespaces, and resource limits. A machine may be able to run one type of container while not directly running another. For example, macOS can run Linux containers through a Linux virtual machine, and Windows can run Linux containers via WSL 2 or a Linux virtual machine; Windows containers, on the other hand, require a compatible Windows kernel.
 
-## 1. Phân biệt hệ điều hành, kernel và môi trường container
+## 1. Distinguishing Operating System, Kernel, and Container Environment
 
-Hệ điều hành cung cấp giao diện và dịch vụ cho người dùng, ứng dụng và phần cứng. Kernel là thành phần lõi quản lý tiến trình, bộ nhớ, thiết bị, filesystem, mạng và lời gọi hệ thống. Container runtime dựa vào kernel để tạo môi trường thực thi có phạm vi nhìn thấy và quyền sử dụng tài nguyên được kiểm soát.
+The operating system provides interfaces and services for users, applications, and hardware. The kernel is the core component that manages processes, memory, devices, filesystems, networking, and system calls. The container runtime relies on the kernel to create an execution environment with controlled visibility scope and resource usage permissions.
 
-Đối với Linux container, tiến trình trong container sử dụng kernel Linux của môi trường máy chủ hoặc của máy ảo Linux đang cung cấp môi trường đó. Image có thể chứa thư viện và chương trình người dùng của một bản phân phối Linux khác, nhưng không mang theo một kernel riêng. Vì vậy, tên bản phân phối trong image không xác định kernel đang thực thi container.
+For Linux containers, processes inside the container use the Linux kernel of the host environment or of the Linux virtual machine providing that environment. An image may contain libraries and user-space programs from another Linux distribution, but it does not carry its own kernel. Therefore, the distribution name inside an image does not determine the kernel executing the container.
 
-Ví dụ, image dựa trên Alpine Linux có thể chạy trên một máy chủ Ubuntu nếu kiến trúc CPU và giao diện kernel tương thích. Tiến trình bên trong dùng các thư viện và filesystem từ image, nhưng kernel vẫn là kernel Linux của máy chủ. Tương tự, khi Docker Desktop chạy Linux container trên macOS, container dùng kernel Linux của máy ảo nền tảng, không dùng kernel XNU của macOS.
+For example, an Alpine Linux–based image can run on an Ubuntu host if the CPU architecture and kernel interfaces are compatible. Processes inside use libraries and the filesystem from the image, while the kernel remains the host's Linux kernel. Similarly, when Docker Desktop runs Linux containers on macOS, the containers use the Linux kernel of the underlying virtual machine, not the macOS XNU kernel.
 
-| Thành phần | Cần xác định điều gì? | Vì sao quan trọng? |
+| Component | What needs to be identified? | Why does it matter? |
 | --- | --- | --- |
-| Hệ điều hành máy chủ | Linux, Windows hay macOS; phiên bản và bản phân phối | Quyết định môi trường kernel và loại container có thể chạy |
-| Kernel | Họ kernel, phiên bản, cấu hình và các tính năng được bật | Quyết định khả năng cung cấp namespaces, cgroups, filesystem và network |
-| Kiến trúc CPU | x86-64/AMD64, ARM64/AArch64 hoặc kiến trúc khác | Image và binary phải có kiến trúc tương thích hoặc có lớp giả lập phù hợp |
-| Container engine/runtime | Docker Engine, containerd, Podman và runtime được cấu hình | Quyết định cách tạo, quản lý và khởi chạy container |
-| Lớp ảo hóa | Không cần, hoặc có WSL 2/Hyper-V/máy ảo Linux | Cần thiết khi hệ điều hành máy chủ không cung cấp trực tiếp kernel phù hợp |
+| Host operating system | Linux, Windows, or macOS; version and distribution | Determines the kernel environment and the types of containers that can run |
+| Kernel | Kernel family, version, configuration, and enabled features | Determines the ability to provide namespaces, cgroups, filesystems, and networking |
+| CPU architecture | x86-64/AMD64, ARM64/AArch64, or another architecture | Images and binaries must have a compatible architecture or an appropriate emulation layer |
+| Container engine/runtime | Docker Engine, containerd, Podman, and the configured runtime | Determines how containers are created, managed, and launched |
+| Virtualization layer | None required, or WSL 2/Hyper-V/Linux VM | Required when the host OS does not directly provide a compatible kernel |
 
-## 2. Kiểm tra hệ điều hành và kernel
+## 2. Checking the Operating System and Kernel
 
-Trên Linux, bắt đầu bằng việc đọc thông tin hệ điều hành và kernel:
+On Linux, start by reading the operating system and kernel information:
 
 ```bash
-# Họ kernel, phiên bản kernel và kiến trúc máy
+# Kernel family, kernel release, and machine architecture
 uname -srm
 
-# Thông tin bản phân phối Linux
+# Linux distribution information
 cat /etc/os-release
 
-# Phiên bản kernel đầy đủ
+# Full kernel version
 uname -r
 
-# Độ rộng word size của user space
+# User-space word size
 getconf LONG_BIT
 ```
 
-`uname -srm` thường trả về tên kernel, release và machine architecture. Ví dụ, `Linux 6.x ... x86_64` cho biết môi trường đang dùng kernel Linux và kiến trúc x86-64. `getconf LONG_BIT` thường trả về `64` trên user space 64-bit. Không nên dùng riêng tên bản phân phối để kết luận về khả năng chạy container; cần kiểm tra kernel và cấu hình thực tế.
+`uname -srm` typically returns the kernel name, release, and machine architecture. For example, `Linux 6.x ... x86_64` indicates the environment is using a Linux kernel and the x86-64 architecture. `getconf LONG_BIT` typically returns `64` on a 64-bit user space. You should not rely solely on the distribution name to conclude container capability; check the actual kernel and configuration.
 
-Trên Windows, có thể kiểm tra phiên bản hệ điều hành và thông tin máy bằng PowerShell:
+On Windows, you can check the operating system version and machine information using PowerShell:
 
 ```powershell
-# Phiên bản Windows và build
+# Windows version and build
 Get-ComputerInfo | Select-Object WindowsProductName, WindowsVersion, OsBuildNumber, OsArchitecture
 
-# Kiến trúc bộ xử lý và một số khả năng ảo hóa
+# Processor architecture and some virtualization capabilities
 Get-CimInstance Win32_Processor |
   Select-Object Name, AddressWidth, DataWidth, VirtualizationFirmwareEnabled, SecondLevelAddressTranslationExtensions
 
-# Thông tin WSL nếu đã cài
+# WSL information if installed
 wsl --status
 wsl --list --verbose
 ```
 
-`OsArchitecture` mô tả kiến trúc hệ điều hành Windows; `DataWidth` thể hiện độ rộng dữ liệu của CPU. `VirtualizationFirmwareEnabled` và `SecondLevelAddressTranslationExtensions` giúp kiểm tra một số điều kiện ảo hóa trên máy. Giá trị có thể không được firmware hoặc nền tảng báo cáo đầy đủ, vì vậy hãy đối chiếu thêm với thiết lập UEFI/BIOS và yêu cầu của hypervisor đang dùng.
+`OsArchitecture` describes the Windows operating system architecture; `DataWidth` indicates the CPU data width. `VirtualizationFirmwareEnabled` and `SecondLevelAddressTranslationExtensions` help verify some virtualization prerequisites on the machine. Values may not be fully reported by firmware or the platform, so cross-check with UEFI/BIOS settings and the requirements of the hypervisor in use.
 
-Trên macOS, dùng Terminal:
+On macOS, use Terminal:
 
 ```bash
-# Phiên bản macOS và kiến trúc phần cứng
+# macOS version and hardware architecture
 sw_vers
 uname -srm
 
-# Thông tin phần cứng và chip
+# Hardware and chip information
 system_profiler SPHardwareDataType
 ```
 
-macOS dùng kernel XNU. Docker Engine dành cho Linux không thể tạo Linux container trực tiếp trên kernel XNU; các giải pháp như Docker Desktop hoặc một môi trường Linux VM cung cấp kernel Linux để chạy Linux container. Khi kiểm tra container trên macOS, cần phân biệt thông tin máy Mac với thông tin máy ảo Linux đang chạy engine.
+macOS uses the XNU kernel. Docker Engine for Linux cannot create Linux containers directly on the XNU kernel; solutions like Docker Desktop or a Linux VM environment provide a Linux kernel to run Linux containers. When inspecting containers on macOS, distinguish between information about the Mac host and information about the Linux VM running the engine.
 
-## 3. Xác định kiến trúc CPU và khả năng tương thích image
+## 3. Identifying CPU Architecture and Image Compatibility
 
-Kiến trúc CPU quyết định tập lệnh mà binary có thể thực thi. Các kiến trúc phổ biến trong môi trường container gồm:
+The CPU architecture determines the instruction set that a binary can execute. Common architectures in container environments include:
 
-| Giá trị thường gặp | Tên kiến trúc phổ biến | Ví dụ nền tảng |
+| Common value | Common architecture name | Platform examples |
 | --- | --- | --- |
-| `x86_64` hoặc `amd64` | x86-64 | Intel/AMD 64-bit server và PC |
-| `aarch64` hoặc `arm64` | ARM 64-bit | Máy chủ ARM64, Apple Silicon và nhiều thiết bị ARM hiện đại |
-| `arm/v7` | ARM 32-bit, phiên bản ARMv7 | Một số thiết bị nhúng và thiết bị ARM cũ |
-| `ppc64le` | IBM POWER 64-bit little-endian | Một số máy chủ POWER |
-| `s390x` | IBM Z 64-bit | Máy chủ mainframe IBM Z |
+| `x86_64` or `amd64` | x86-64 | Intel/AMD 64-bit servers and PCs |
+| `aarch64` or `arm64` | ARM 64-bit | ARM64 servers, Apple Silicon, and many modern ARM devices |
+| `arm/v7` | ARM 32-bit, ARMv7 version | Some embedded devices and older ARM devices |
+| `ppc64le` | IBM POWER 64-bit little-endian | Some POWER servers |
+| `s390x` | IBM Z 64-bit | IBM Z mainframe servers |
 
-Tên hiển thị có thể khác nhau giữa kernel, công cụ build và metadata image. Ví dụ, Linux thường báo `x86_64`, trong khi Docker dùng tên nền tảng `amd64`; Linux có thể báo `aarch64`, còn Docker dùng `arm64`. Khi so sánh, cần quy đổi về cùng hệ quy chiếu.
+Displayed names may differ across the kernel, build tools, and image metadata. For example, Linux typically reports `x86_64`, whereas Docker uses the platform name `amd64`; Linux may report `aarch64`, while Docker uses `arm64`. When comparing them, normalize to the same reference system.
 
-Trên Linux, kiểm tra CPU bằng:
+On Linux, check the CPU with:
 
 ```bash
 uname -m
 lscpu
 
-# Một số thông tin CPU rút gọn
+# Brief CPU information
 grep -m1 -E '^(model name|Hardware|CPU architecture)' /proc/cpuinfo
 ```
 
-Trên Windows, trường `OsArchitecture` và `Win32_Processor` trong ví dụ trước giúp xác định kiến trúc. Trên macOS, `uname -m` thường trả về `arm64` trên Apple Silicon và `x86_64` trên máy Mac Intel. Nếu một tiến trình terminal chạy qua lớp tương thích, kiến trúc mà tiến trình nhìn thấy có thể khác kiến trúc phần cứng; hãy kiểm tra cả thông tin phần cứng và môi trường thực thi khi cần.
+On Windows, the `OsArchitecture` and `Win32_Processor` fields in the previous example help identify the architecture. On macOS, `uname -m` typically returns `arm64` on Apple Silicon and `x86_64` on Intel Macs. If a terminal process runs through a compatibility layer, the architecture seen by the process may differ from the hardware architecture; check both hardware information and the execution environment when needed.
 
-### Image đơn kiến trúc và image đa kiến trúc
+### Single-Architecture and Multi-Architecture Images
 
-Một image có thể chỉ chứa binary cho một kiến trúc hoặc được phát hành dưới dạng manifest list/image index chứa nhiều biến thể. Khi client pull image đa kiến trúc, engine thường chọn biến thể phù hợp với nền tảng của môi trường thực thi.
+An image may contain binaries for only a single architecture, or it may be published as a manifest list / image index containing multiple variants. When a client pulls a multi-architecture image, the engine typically selects the variant matching the platform of the execution environment.
 
-Ví dụ, một tag có thể cung cấp đồng thời `linux/amd64` và `linux/arm64`. Máy chủ AMD64 nhận biến thể AMD64; máy chủ ARM64 nhận biến thể ARM64. Điều này cho phép dùng chung tên image trong nhiều môi trường, miễn là nhà phát hành đã cung cấp biến thể tương ứng.
+For example, a single tag can provide both `linux/amd64` and `linux/arm64`. An AMD64 host receives the AMD64 variant; an ARM64 host receives the ARM64 variant. This allows sharing the same image name across multiple environments, provided the publisher has supplied the corresponding variants.
 
-Kiểm tra kiến trúc server mà Docker Engine báo cáo:
+Check the server architecture reported by Docker Engine:
 
 ```bash
 docker info --format '{{.OSType}} / {{.Architecture}}'
 docker version
 ```
 
-Kiểm tra metadata của một image đã tải:
+Check the metadata of a downloaded image:
 
 ```bash
 docker image inspect nginx:alpine \
   --format '{{.Os}}/{{.Architecture}}'
 ```
 
-Nếu cần xem các nền tảng mà image index cung cấp, có thể dùng Buildx:
+If you need to view the platforms provided by an image index, you can use Buildx:
 
 ```bash
 docker buildx imagetools inspect nginx:alpine
 ```
 
-Kết quả cần được đối chiếu với kiến trúc của Docker Engine server. Trong môi trường Desktop, kiến trúc host và kiến trúc VM engine có thể không giống nhau nếu có lớp giả lập hoặc cấu hình đặc biệt.
+The results should be compared against the Docker Engine server architecture. In Desktop environments, the host architecture and the VM engine architecture may differ if an emulation layer or special configuration is present.
 
-## 4. Hiểu khác biệt giữa kiến trúc host, engine và image
+## 4. Understanding Differences Between Host, Engine, and Image Architectures
 
-Khi làm việc qua Docker CLI, lệnh được gửi tới Docker daemon hoặc engine endpoint. CLI có thể chạy trên một kiến trúc, trong khi engine chạy trên một máy khác. Image lại có thể chứa biến thể cho một kiến trúc thứ ba. Vì thế, không nên mặc định kiến trúc của terminal hiện tại chính là kiến trúc thực thi container.
+When working via the Docker CLI, commands are sent to a Docker daemon or engine endpoint. The CLI may run on one architecture while the engine runs on another machine. Meanwhile, the image may contain a variant for a third architecture. Therefore, you should not assume the current terminal's architecture is the container execution architecture.
 
-Ví dụ:
+Example:
 
 ```text
-Máy phát triển Apple Silicon (arm64)
+Apple Silicon development machine (arm64)
           |
           | Docker CLI
           v
-Docker Engine trong Linux VM (arm64)
+Docker Engine in Linux VM (arm64)
           |
-          | Chọn image platform linux/arm64
+          | Selects image platform linux/arm64
           v
-Tiến trình container ARM64
+ARM64 container process
 ```
 
-Một ví dụ khác là máy phát triển x86-64 kết nối tới engine ARM64 từ xa. Trong trường hợp đó, lệnh `docker info` phản ánh kiến trúc server; image được chạy phải phù hợp với server, không phải nhất thiết phù hợp với máy đang gõ lệnh.
+Another example is an x86-64 development machine connecting to a remote ARM64 engine. In that case, `docker info` reflects the server architecture; the image being run must match the server, not necessarily the machine where the command is typed.
 
-Để biết CLI đang gửi yêu cầu đến engine nào, dùng:
+To see which engine the CLI is sending requests to, use:
 
 ```bash
 docker context ls
@@ -152,23 +152,23 @@ docker context show
 docker info
 ```
 
-Hãy kiểm tra đúng context trước khi kết luận môi trường không hỗ trợ image. Với một endpoint từ xa, quyền truy cập và kiến trúc của máy chủ từ xa mới là yếu tố quyết định việc thực thi container.
+Verify the right context before concluding that the environment does not support an image. For a remote endpoint, access permissions and the remote server's architecture are what determine container execution.
 
-## 5. Điều kiện kernel để chạy Linux container
+## 5. Kernel Requirements for Running Linux Containers
 
-Linux container dựa vào các tính năng của kernel. Những cơ chế quan trọng gồm:
+Linux containers rely on kernel features. Key mechanisms include:
 
-- **Namespaces:** tạo phạm vi nhìn thấy riêng cho PID, network, mount, UTS, IPC, user và cgroup namespaces.
-- **Cgroups:** theo dõi và giới hạn CPU, bộ nhớ, số tiến trình và I/O theo khả năng kernel.
-- **Filesystem và mount:** cung cấp root filesystem, bind mount, volume và các lớp image; overlay filesystem thường được dùng làm storage driver.
-- **Network:** hỗ trợ network namespace, virtual Ethernet, bridge, routing và packet filtering.
-- **Security:** hỗ trợ các cơ chế như seccomp, Linux capabilities, user namespaces, LSM (AppArmor/SELinux) và những chính sách liên quan.
+- **Namespaces:** create isolated visibility scopes for PID, network, mount, UTS, IPC, user, and cgroup namespaces.
+- **Cgroups:** track and limit CPU, memory, process count, and I/O according to kernel capabilities.
+- **Filesystem and mount:** provide the root filesystem, bind mounts, volumes, and image layers; overlay filesystem is commonly used as the storage driver.
+- **Network:** support network namespaces, virtual Ethernet, bridges, routing, and packet filtering.
+- **Security:** support mechanisms such as seccomp, Linux capabilities, user namespaces, LSMs (AppArmor/SELinux), and related policies.
 
-Trên phần lớn bản phân phối Linux hiện đại, các tính năng cốt lõi này thường có sẵn trong kernel hoặc được cấu hình bởi nhà phân phối. Tuy nhiên, kernel tùy biến, môi trường nhúng, container lồng nhau hoặc hệ thống bị giới hạn quyền có thể thiếu một tính năng cần thiết.
+On most modern Linux distributions, these core features are available in the kernel or configured by the distribution vendor. However, custom kernels, embedded environments, nested containers, or privilege-restricted systems may lack a required feature.
 
-### Kiểm tra cgroups
+### Checking cgroups
 
-Linux hiện đại có thể dùng cgroups v1 hoặc v2. Kiểm tra loại cgroup đang được mount:
+Modern Linux can use cgroups v1 or v2. Check which cgroup type is mounted:
 
 ```bash
 stat -fc %T /sys/fs/cgroup
@@ -176,89 +176,89 @@ cat /proc/cgroups
 findmnt -R /sys/fs/cgroup
 ```
 
-Nếu `stat` trả về `cgroup2fs`, hệ thống đang dùng unified hierarchy của cgroups v2 tại đường dẫn đó. Nếu thấy nhiều mount controller theo kiểu cũ, hệ thống có thể dùng cgroups v1 hoặc chế độ hybrid. `cat /proc/cgroups` cho biết các controller được kernel hỗ trợ và trạng thái hierarchy, nhưng không thay thế việc kiểm tra cấu hình runtime.
+If `stat` returns `cgroup2fs`, the system is using the unified hierarchy of cgroups v2 at that path. If you see multiple legacy controller mounts, the system may be using cgroups v1 or hybrid mode. `cat /proc/cgroups` shows which controllers are supported by the kernel and their hierarchy status, but it does not replace checking the runtime configuration.
 
-Docker và containerd phiên bản hiện đại hỗ trợ cgroups v2, nhưng cần kiểm tra phiên bản engine, systemd, kernel và cấu hình runtime trong bản phân phối cụ thể. Không nên giả định mọi controller đều được bật hoặc được delegate cho user khi chạy rootless.
+Modern versions of Docker and containerd support cgroups v2, but you should check the engine version, systemd, kernel, and runtime configuration in the specific distribution. Do not assume all controllers are enabled or delegated to users when running rootless.
 
-### Kiểm tra filesystem và kernel config
+### Checking Filesystem and Kernel Config
 
-OverlayFS là một lựa chọn phổ biến để ghép các lớp image. Kiểm tra kernel có nhận diện filesystem overlay hay không:
+OverlayFS is a common choice for merging image layers. Check whether the kernel recognizes the overlay filesystem:
 
 ```bash
 grep -w overlay /proc/filesystems
 ```
 
-Trên một số bản phân phối, cấu hình kernel có thể đọc tại `/boot/config-$(uname -r)` hoặc `/proc/config.gz` nếu được bật. Ví dụ:
+On some distributions, the kernel configuration can be read at `/boot/config-$(uname -r)` or `/proc/config.gz` if enabled. For example:
 
 ```bash
 grep -E 'CONFIG_(NAMESPACES|CGROUPS|OVERLAY_FS|SECCOMP|USER_NS)=' \
   "/boot/config-$(uname -r)" 2>/dev/null
 ```
 
-Không tìm thấy file cấu hình không có nghĩa kernel chắc chắn thiếu tính năng; một số bản phân phối không cài hoặc không công bố file này. Cần kiểm tra tài liệu kernel và cấu hình của nhà phân phối khi có nghi vấn.
+Not finding the configuration file does not mean the kernel definitely lacks the feature; some distributions do not install or expose this file. Consult the distribution's kernel documentation and configuration when in doubt.
 
-### Quyền và môi trường thực thi
+### Permissions and Execution Environment
 
-Ngay cả khi kernel hỗ trợ container, runtime vẫn cần quyền phù hợp để thiết lập namespace, mount và cgroups. Chạy rootful thường cần quyền quản trị trên máy chủ. Chạy rootless cần cấu hình user namespace và các thành phần hỗ trợ như subordinate UID/GID, cgroup delegation, mạng user-space và storage phù hợp.
+Even when the kernel supports containers, the runtime still needs appropriate permissions to set up namespaces, mounts, and cgroups. Rootful execution typically requires administrative privileges on the host. Rootless execution requires user namespace configuration and supporting components such as subordinate UIDs/GIDs, cgroup delegation, user-space networking, and suitable storage.
 
-Một container chạy bên trong một container khác (Docker-in-Docker hoặc container lồng nhau) còn phụ thuộc vào quyền được cấp cho lớp bên ngoài. Việc bật `privileged` có thể làm thay đổi đáng kể ranh giới bảo mật; chỉ sử dụng khi kiến trúc và chính sách của môi trường cho phép.
+Running a container inside another container (Docker-in-Docker or nested containers) also depends on the permissions granted to the outer layer. Enabling `privileged` can significantly alter security boundaries; use it only when the architecture and environment policy permit it.
 
-## 6. Phân biệt Linux container và Windows container
+## 6. Distinguishing Linux Containers and Windows Containers
 
-Container dùng chung kernel của môi trường thực thi. Vì vậy, Linux container cần kernel Linux; Windows container cần kernel Windows tương thích. Việc image chứa file hệ thống của một hệ điều hành không tự tạo ra kernel của hệ điều hành đó.
+Containers share the kernel of their execution environment. Therefore, Linux containers require a Linux kernel; Windows containers require a compatible Windows kernel. Having an image contain the filesystem of an operating system does not automatically create that operating system's kernel.
 
-| Môi trường máy chủ | Linux container | Windows container |
+| Host environment | Linux containers | Windows containers |
 | --- | --- | --- |
-| Linux | Chạy trực tiếp trên kernel Linux nếu engine và kernel đáp ứng yêu cầu | Không chạy trực tiếp như Windows container; cần một máy ảo Windows riêng nếu nền tảng hỗ trợ |
-| Windows | Chạy qua môi trường Linux như WSL 2 hoặc Linux VM | Có thể chạy bằng Windows container runtime với image và host tương thích |
-| macOS | Chạy qua Linux VM do Docker Desktop hoặc công cụ tương tự cung cấp | Không chạy trực tiếp trên kernel macOS; cần host Windows riêng hoặc môi trường Windows được hỗ trợ |
+| Linux | Run directly on the Linux kernel if the engine and kernel meet requirements | Do not run directly as Windows containers; require a separate Windows VM if supported by the platform |
+| Windows | Run via a Linux environment such as WSL 2 or a Linux VM | Can run using a Windows container runtime with compatible images and host |
+| macOS | Run via a Linux VM provided by Docker Desktop or a similar tool | Do not run directly on the macOS kernel; require a separate Windows host or supported Windows environment |
 
-### Windows containers: process isolation và Hyper-V isolation
+### Windows Containers: Process Isolation and Hyper-V Isolation
 
-Windows container có thể sử dụng process isolation, trong đó các container chia sẻ kernel Windows của host, hoặc Hyper-V isolation, trong đó mỗi container được đặt trong một môi trường kernel ảo hóa riêng. Lựa chọn phụ thuộc phiên bản Windows, edition, cấu hình host và yêu cầu tương thích image.
+Windows containers can use process isolation, in which containers share the host's Windows kernel, or Hyper-V isolation, in which each container is placed in a separate virtualized kernel environment. The choice depends on the Windows version, edition, host configuration, and image compatibility requirements.
 
-Windows container image thường có yêu cầu tương thích phiên bản host rõ ràng hơn Linux container. Cần đối chiếu phiên bản Windows Server/Windows client, build number, base image và chế độ isolation được hỗ trợ. Không nên kéo một Windows image bất kỳ rồi giả định nó chạy được trên mọi Windows host.
+Windows container images generally have stricter host-version compatibility requirements than Linux containers. You need to match the Windows Server / Windows client version, build number, base image, and supported isolation mode. Do not pull an arbitrary Windows image and assume it will run on every Windows host.
 
-### Linux containers trên Windows và macOS
+### Linux Containers on Windows and macOS
 
-Docker Desktop trên Windows có thể dùng WSL 2 hoặc Hyper-V tùy cấu hình và phiên bản. Trên macOS, Docker Desktop cung cấp một Linux VM để chạy Docker Engine. Những công cụ khác như Colima cũng có thể tạo môi trường Linux VM cho container.
+Docker Desktop on Windows can use WSL 2 or Hyper-V depending on configuration and version. On macOS, Docker Desktop provides a Linux VM to run Docker Engine. Other tools such as Colima can also create a Linux VM environment for containers.
 
-Trong các trường hợp này, lệnh Docker CLI được thực thi trên máy host nhưng daemon và kernel thực thi Linux container nằm trong VM. Do đó, `uname -a` trên terminal macOS hoặc PowerShell không nhất thiết mô tả kernel mà container đang sử dụng. Có thể kiểm tra server bằng `docker info`, hoặc kiểm tra kernel ngay trong container:
+In these cases, Docker CLI commands are executed on the host machine, but the daemon and the kernel executing Linux containers reside inside the VM. Consequently, `uname -a` in a macOS terminal or PowerShell does not necessarily describe the kernel the containers are using. You can inspect the server with `docker info`, or check the kernel directly inside a container:
 
 ```bash
 docker run --rm alpine:latest uname -a
 ```
 
-Lệnh trên chạy `uname` bên trong container. Kết quả thể hiện kernel mà tiến trình container nhìn thấy, thường là kernel Linux của host Linux hoặc Linux VM.
+This command runs `uname` inside the container. The output shows the kernel seen by the container process, which is typically the Linux kernel of the Linux host or Linux VM.
 
-## 7. Vai trò của ảo hóa phần cứng
+## 7. Role of Hardware Virtualization
 
-Container Linux chạy trực tiếp trên Linux host không bắt buộc phải có hypervisor hay bật VT-x/AMD-V chỉ để tạo namespaces và cgroups. Kernel Linux đã cung cấp cơ chế cô lập ở mức tiến trình.
+Linux containers running directly on a Linux host do not require a hypervisor or VT-x/AMD-V enabled merely to create namespaces and cgroups. The Linux kernel already provides process-level isolation mechanisms.
 
-Ảo hóa phần cứng trở nên cần thiết khi nền tảng phải chạy một máy ảo Linux để cung cấp kernel cho container, chẳng hạn Docker Desktop trên macOS hoặc backend WSL 2/Hyper-V trong nhiều cấu hình Windows. Khi đó, CPU và firmware cần hỗ trợ các tính năng ảo hóa mà hypervisor yêu cầu.
+Hardware virtualization becomes necessary when the platform must run a Linux virtual machine to provide a kernel for containers, such as Docker Desktop on macOS or the WSL 2 / Hyper-V backend in many Windows configurations. In those cases, the CPU and firmware must support the virtualization features required by the hypervisor.
 
-Trên Linux, có thể xem thông tin ảo hóa mà CPU công bố bằng:
+On Linux, you can view the virtualization capabilities advertised by the CPU with:
 
 ```bash
 lscpu | grep -i virtualization
 ```
 
-Trên Windows, kiểm tra `VirtualizationFirmwareEnabled` và `SecondLevelAddressTranslationExtensions` qua `Win32_Processor`, hoặc xem phần yêu cầu Hyper-V trong `systeminfo`. Nếu firmware tắt ảo hóa, cần bật tính năng tương ứng trong UEFI/BIOS theo hướng dẫn của nhà sản xuất. Một số môi trường cloud lồng nhau còn cần nhà cung cấp bật nested virtualization.
+On Windows, check `VirtualizationFirmwareEnabled` and `SecondLevelAddressTranslationExtensions` via `Win32_Processor`, or check the Hyper-V requirements section in `systeminfo`. If firmware virtualization is disabled, enable the corresponding feature in UEFI/BIOS following the manufacturer's instructions. Some nested cloud environments also require the provider to enable nested virtualization.
 
-Ảo hóa được bật không tự động bảo đảm Docker Desktop hoặc VM có thể chạy. Cần kiểm tra hypervisor, tính năng Windows, WSL 2, quyền quản trị, tài nguyên và chính sách bảo mật của máy.
+Having virtualization enabled does not automatically guarantee Docker Desktop or a VM can run. You must also check the hypervisor, Windows features, WSL 2, administrative privileges, resources, and machine security policies.
 
-## 8. Kiểm tra tài nguyên và điều kiện vận hành
+## 8. Checking Resources and Operating Conditions
 
-Khả năng khởi chạy container còn phụ thuộc tài nguyên có thể cấp cho engine. Trước khi build hoặc chạy workload, hãy kiểm tra:
+The ability to launch containers also depends on the resources available to the engine. Before building or running workloads, check:
 
-- **CPU:** số core/luồng, kiến trúc và mức tải hiện tại. Image phải có biến thể tương thích với CPU thực thi.
-- **RAM:** dung lượng vật lý và giới hạn mà VM hoặc engine được phép sử dụng. Docker Desktop có thể được cấu hình giới hạn bộ nhớ thấp hơn RAM vật lý của máy.
-- **Disk:** dung lượng còn trống cho image layers, build cache, writable layer, volumes và log. Hết dung lượng có thể làm pull, build hoặc chạy container thất bại.
-- **Network:** khả năng truy cập registry, DNS, proxy, route và cổng cần công bố. Chính sách mạng doanh nghiệp có thể chặn một số kết nối.
-- **Quyền:** quyền truy cập daemon socket, quyền quản trị, chính sách endpoint security và khả năng tạo VM nếu cần.
-- **Thời gian và đồng bộ:** đồng hồ hệ thống sai lệch có thể gây lỗi xác minh chứng thư hoặc xác thực tới registry.
+- **CPU:** number of cores/threads, architecture, and current load. The image must have a variant compatible with the executing CPU.
+- **RAM:** physical capacity and the limit allocated to the VM or engine. Docker Desktop may be configured with a memory limit lower than the machine's physical RAM.
+- **Disk:** available space for image layers, build cache, writable layers, volumes, and logs. Running out of space can cause pulls, builds, or container runs to fail.
+- **Network:** ability to reach registries, DNS, proxies, routes, and ports to be published. Corporate network policies may block certain connections.
+- **Permissions:** access to the daemon socket, administrative privileges, endpoint security policies, and the ability to create VMs if needed.
+- **Time and synchronization:** system clock skew can cause certificate verification errors or registry authentication failures.
 
-Trên Linux, có thể dùng:
+On Linux, you can use:
 
 ```bash
 nproc
@@ -266,17 +266,17 @@ free -h
 df -h
 ```
 
-Trên Windows, dùng Task Manager, Resource Monitor hoặc PowerShell để kiểm tra CPU, RAM và dung lượng volume. Với Docker Desktop, xem phần Resources để biết giới hạn CPU, memory, swap và disk image được cấp cho Linux VM. Thông số hiển thị trên máy host và thông số engine có thể khác nhau.
+On Windows, use Task Manager, Resource Monitor, or PowerShell to check CPU, RAM, and volume space. With Docker Desktop, inspect the Resources section to see the CPU, memory, swap, and disk image limits allocated to the Linux VM. Metrics shown on the host machine and engine metrics may differ.
 
-## 9. Quy trình preflight trước khi chạy container
+## 9. Preflight Procedure Before Running Containers
 
-Một quy trình kiểm tra ngắn giúp phát hiện sớm sai lệch giữa host, engine và image.
+A short checklist procedure helps detect mismatches between host, engine, and image early.
 
-### Bước 1: Xác định host
+### Step 1: Identify the Host
 
-Ghi nhận hệ điều hành, phiên bản, kernel và kiến trúc CPU. Với máy macOS hoặc Windows chạy Linux container, xác định thêm Linux VM/backend đang sử dụng.
+Record the operating system, version, kernel, and CPU architecture. On macOS or Windows machines running Linux containers, also identify the Linux VM/backend in use.
 
-### Bước 2: Xác định engine endpoint
+### Step 2: Identify the Engine Endpoint
 
 ```bash
 docker context ls
@@ -285,53 +285,53 @@ docker version
 docker info
 ```
 
-Xác nhận Docker CLI kết nối được tới đúng daemon, server đã sẵn sàng và thông tin `OSType`, `Architecture`, kernel version phản ánh môi trường thực thi dự kiến. Nếu dùng Podman hoặc containerd trực tiếp, kiểm tra trạng thái service và thông tin tương ứng của runtime đó.
+Verify that the Docker CLI connects to the right daemon, the server is ready, and `OSType`, `Architecture`, and kernel version reflect the expected execution environment. If using Podman or containerd directly, check the service status and corresponding information for that runtime.
 
-### Bước 3: Kiểm tra image platform
+### Step 3: Check the Image Platform
 
 ```bash
 docker buildx imagetools inspect nginx:alpine
 ```
 
-Đối chiếu danh sách platform với kiến trúc engine. Nếu image không có biến thể tương thích, chọn image khác, build image cho kiến trúc cần thiết hoặc cân nhắc giả lập nếu nền tảng hỗ trợ.
+Compare the platform list with the engine architecture. If the image does not have a compatible variant, choose another image, build the image for the required architecture, or consider emulation if the platform supports it.
 
-### Bước 4: Chạy một container thử nghiệm
+### Step 4: Run a Test Container
 
 ```bash
 docker run --rm hello-world
 ```
 
-Lệnh này xác nhận engine có thể tải image thử nghiệm và khởi chạy container đơn giản. Nó chưa kiểm tra đầy đủ mọi tính năng mạng, volume, GPU, cgroups hoặc chính sách bảo mật của ứng dụng thực tế.
+This command confirms that the engine can pull a test image and launch a simple container. It does not fully test all networking, volume, GPU, cgroups, or security policy features required by a real application.
 
-Có thể kiểm tra thêm thông tin kernel bên trong container:
+You can further inspect kernel details inside a container:
 
 ```bash
 docker run --rm alpine:latest sh -c 'uname -srm; cat /etc/os-release'
 ```
 
-So sánh thông tin kernel trong container với server engine và thông tin hệ điều hành của host. Trên môi trường dùng VM, kết quả kernel thường thuộc Linux VM.
+Compare the kernel information inside the container with the engine server and the host operating system information. In VM-based environments, the kernel output usually belongs to the Linux VM.
 
-### Bước 5: Kiểm tra yêu cầu của workload
+### Step 5: Verify Workload Requirements
 
-Thử mount volume, truy cập mạng, công bố cổng, giới hạn CPU/RAM và cơ chế bảo mật mà ứng dụng sẽ sử dụng. Một container `hello-world` chạy thành công chỉ chứng minh đường chạy cơ bản hoạt động; workload thật có thể cần thêm tính năng kernel hoặc quyền cụ thể.
+Test volume mounts, network access, port publishing, CPU/RAM limits, and security mechanisms that the application will use. A `hello-world` container running successfully only proves the basic execution path works; real workloads may require additional kernel features or specific permissions.
 
-## 10. Image khác kiến trúc và giả lập CPU
+## 10. Cross-Architecture Images and CPU Emulation
 
-Nếu image không cung cấp biến thể cho kiến trúc của engine, runtime có thể từ chối chạy với lỗi không tương thích nền tảng. Trong một số môi trường, có thể dùng giả lập user-mode như QEMU thông qua `binfmt_misc` để chạy binary của kiến trúc khác.
+If an image does not provide a variant for the engine's architecture, the runtime may refuse to run it with a platform incompatibility error. In some environments, user-mode emulation such as QEMU via `binfmt_misc` can be used to run binaries of another architecture.
 
-Ví dụ, máy chủ ARM64 có thể thử chạy image `linux/amd64` nếu engine và môi trường đã cấu hình hỗ trợ giả lập:
+For example, an ARM64 host can try running a `linux/amd64` image if the engine and environment are configured to support emulation:
 
 ```bash
 docker run --rm --platform linux/amd64 alpine:latest uname -m
 ```
 
-Tham số `--platform` yêu cầu engine chọn biến thể image cho nền tảng chỉ định. Nó không tự cài đặt QEMU hay bảo đảm giả lập đã được bật. Nếu thiếu handler tương ứng, lệnh có thể thất bại hoặc phát sinh lỗi thực thi.
+The `--platform` flag instructs the engine to select the image variant for the specified platform. It does not install QEMU itself or guarantee that emulation is enabled. If the corresponding handler is missing, the command may fail or encounter execution errors.
 
-Giả lập hữu ích cho phát triển và kiểm thử tương thích, nhưng có thể chậm hơn chạy native và không phù hợp với mọi workload. Một số chương trình phụ thuộc kernel feature, syscall, instruction đặc thù hoặc hiệu năng cao có thể hoạt động khác khi giả lập. Đối với triển khai production, nên ưu tiên image native hoặc kiểm thử kỹ môi trường giả lập.
+Emulation is useful for development and compatibility testing, but it can be slower than native execution and is not suitable for every workload. Some programs that depend on specific kernel features, syscalls, instructions, or high performance may behave differently under emulation. For production deployments, prefer native images or thoroughly test the emulated environment.
 
-### Build image đa kiến trúc
+### Building Multi-Architecture Images
 
-Docker Buildx có thể tạo image cho nhiều nền tảng, thường bằng cách build trên builder hỗ trợ cross-compilation hoặc QEMU. Ví dụ:
+Docker Buildx can build images for multiple platforms, typically by building on a builder that supports cross-compilation or QEMU. For example:
 
 ```bash
 docker buildx build \
@@ -340,36 +340,36 @@ docker buildx build \
   --push .
 ```
 
-Lệnh này minh họa việc build và push image index có nhiều biến thể. Registry và builder phải được cấu hình phù hợp; Dockerfile và dependency của ứng dụng cũng phải hỗ trợ các kiến trúc được chọn. Với ứng dụng biên dịch, cần dùng toolchain/cross-compiler đúng mục tiêu và tránh sao chép binary đã build cho host vào mọi image variant.
+This command demonstrates building and pushing an image index containing multiple variants. The registry and builder must be properly configured; the Dockerfile and application dependencies must also support the selected architectures. For compiled applications, use the proper target toolchain/cross-compiler and avoid copying a host-built binary into every image variant.
 
-## 11. Bảng quyết định nhanh
+## 11. Quick Decision Table
 
-| Tình huống | Đánh giá | Hướng xử lý |
+| Situation | Assessment | Recommended action |
 | --- | --- | --- |
-| Linux host 64-bit, kernel và engine hiện đại | Thường phù hợp để chạy Linux container native | Kiểm tra tính năng kernel, engine, quyền và platform image |
-| macOS Apple Silicon | Không có Linux kernel native cho container | Dùng Linux VM/backend tương thích; ưu tiên image `linux/arm64` |
-| Windows cần chạy Linux container | Cần Linux environment như WSL 2 hoặc Linux VM | Kiểm tra backend, virtualization và kiến trúc server engine |
-| Windows cần chạy Windows container | Cần Windows container runtime và image tương thích host | Kiểm tra Windows build, edition, base image và isolation mode |
-| Host ARM64 nhưng image chỉ có AMD64 | Không tương thích native | Tìm image ARM64, build đa kiến trúc hoặc thử giả lập có kiểm soát |
-| Engine từ xa có kiến trúc khác máy client | Kiến trúc client không quyết định kiến trúc container | Kiểm tra `docker info` và platform của server endpoint |
-| Container đơn giản chạy được nhưng ứng dụng lỗi | Môi trường có thể thiếu tính năng hoặc quyền riêng của workload | Kiểm tra mount, network, cgroups, capabilities, seccomp và log ứng dụng |
+| 64-bit Linux host, modern kernel and engine | Usually suitable for running native Linux containers | Check kernel features, engine, permissions, and image platform |
+| macOS Apple Silicon | No native Linux kernel for containers | Use a compatible Linux VM/backend; prefer `linux/arm64` images |
+| Windows needing to run Linux containers | Needs a Linux environment such as WSL 2 or a Linux VM | Check backend, virtualization, and engine server architecture |
+| Windows needing to run Windows containers | Needs a Windows container runtime and host-compatible image | Check Windows build, edition, base image, and isolation mode |
+| ARM64 host but image only has AMD64 | Not natively compatible | Find an ARM64 image, build multi-arch, or test controlled emulation |
+| Remote engine has a different architecture from client machine | Client architecture does not determine container architecture | Check `docker info` and the server endpoint's platform |
+| Simple container runs but application fails | Environment may lack workload-specific features or permissions | Check mounts, networking, cgroups, capabilities, seccomp, and app logs |
 
-## 12. Những ngộ nhận thường gặp
+## 12. Common Misconceptions
 
-**“Image Ubuntu thì container chạy kernel Ubuntu.”** Image cung cấp user space và filesystem. Tiến trình dùng kernel của host Linux hoặc Linux VM đang cung cấp môi trường thực thi.
+**"An Ubuntu image means the container runs an Ubuntu kernel."** The image provides user space and the filesystem. Processes use the kernel of the Linux host or Linux VM providing the execution environment.
 
-**“Máy Mac có CPU ARM64 nên có thể chạy mọi image ARM64.”** CPU tương thích là điều kiện cần. Engine vẫn cần một kernel và runtime phù hợp; image còn phải có đúng OS/architecture variant.
+**"A Mac has an ARM64 CPU so it can run any ARM64 image."** A compatible CPU is a necessary condition. The engine still needs a compatible kernel and runtime; the image must also have the matching OS/architecture variant.
 
-**“Docker CLI chạy trên máy nào thì container chạy theo kiến trúc máy đó.”** CLI có thể kết nối tới daemon từ xa. Kiến trúc của engine server mới quyết định môi trường thực thi.
+**"Whichever machine runs the Docker CLI determines the container's architecture."** The CLI can connect to a remote daemon. The engine server's architecture determines the execution environment.
 
-**“Chạy container luôn cần bật VT-x hoặc AMD-V.”** Linux container trên Linux host dùng cơ chế kernel và không cần hypervisor chỉ để cô lập tiến trình. Ảo hóa phần cứng cần thiết khi phải chạy Linux VM hoặc VM backend.
+**"Running containers always requires VT-x or AMD-V enabled."** Linux containers on a Linux host use kernel mechanisms and do not need a hypervisor solely for process isolation. Hardware virtualization is needed when running a Linux VM or VM backend.
 
-**“Chạy được hello-world nghĩa là mọi container đều chạy được.”** Lệnh thử nghiệm xác nhận luồng chạy cơ bản. Workload thực tế còn có thể yêu cầu kiến trúc, kernel feature, storage, network, quyền hoặc thiết bị đặc biệt.
+**"Running hello-world means every container will work."** The test command verifies the basic execution path. Real workloads may additionally require specific architectures, kernel features, storage, networking, permissions, or devices.
 
-**“Tham số `--platform` chuyển đổi binary sang kiến trúc khác.”** Tham số này chọn biến thể image. Việc thực thi binary khác kiến trúc cần image tương ứng hoặc cơ chế giả lập được cấu hình.
+**"The `--platform` flag converts binaries to another architecture."** This flag selects an image variant. Executing binaries of a different architecture requires a matching image or a configured emulation mechanism.
 
-## Kết luận
+## Conclusion
 
-Trước khi chạy container, hãy xác định hệ điều hành, kernel và kiến trúc CPU của đúng môi trường thực thi. Sau đó kiểm tra engine endpoint, platform image, các tính năng kernel, quyền và tài nguyên. Linux container cần môi trường kernel Linux; Windows container cần kernel Windows tương thích; trên macOS và nhiều cấu hình Windows, Linux container chạy bên trong Linux VM.
+Before running containers, identify the operating system, kernel, and CPU architecture of the actual execution environment. Then check the engine endpoint, image platform, kernel features, permissions, and resources. Linux containers require a Linux kernel environment; Windows containers require a compatible Windows kernel; on macOS and many Windows setups, Linux containers run inside a Linux VM.
 
-Phân biệt kiến trúc host, kiến trúc engine và kiến trúc image giúp tránh lỗi không tương thích, chọn đúng image đa kiến trúc và quyết định khi nào cần giả lập. Một quy trình preflight gồm kiểm tra host, kiểm tra daemon, đối chiếu platform và chạy container thử nghiệm tạo nền tảng đáng tin cậy cho các bước cài đặt và vận hành container engine tiếp theo.
+Distinguishing between host architecture, engine architecture, and image architecture helps prevent compatibility errors, choose appropriate multi-architecture images, and decide when emulation is needed. A preflight procedure—checking the host, inspecting the daemon, matching platforms, and running a test container—provides a reliable foundation for subsequent container engine setup and operation steps.

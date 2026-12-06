@@ -1,289 +1,289 @@
-# Ghi điều kiện dừng, điểm chuyển cấp và phương án hoàn nguyên
+# Documenting Stop Conditions, Escalation Points, and Reversal Plans
 
-Runbook và playbook chỉ hữu ích khi người trực biết khi nào tiếp tục, khi nào phải dừng, lúc nào cần gọi người có thẩm quyền và cách đưa hệ thống về trạng thái an toàn. Một lệnh có thể chạy thành công về mặt kỹ thuật nhưng làm tăng lỗi, mất dữ liệu hoặc mở rộng blast radius. Một thao tác hoàn nguyên có thể khôi phục binary nhưng không đảo được database migration hay giao dịch đã gửi tới nhà cung cấp bên ngoài. Vì vậy, runbook phải mô tả các decision gate có thể kiểm chứng, không chỉ liệt kê các bước thực hiện.
+Runbooks and playbooks are only useful when the on-call responder knows when to proceed, when to stop, when to call someone with authority, and how to return the system to a safe state. A command can succeed technically while increasing errors, losing data, or expanding the blast radius. A reversal operation can restore a binary without undoing a database migration or transactions already sent to an external provider. Therefore, runbooks must describe verifiable decision gates, not just list execution steps.
 
-Bài thuộc chương **Runbook và playbook** của module **DEVOPS_INCIDENT_MANAGEMENT**. Bài hướng dẫn ghi rõ điều kiện dừng, điểm chuyển cấp và phương án hoàn nguyên trong runbook/playbook ứng cứu. Nội dung bao gồm trigger và threshold; preconditions; stop/abort conditions; escalation matrix; quyền quyết định và dual control; rollback, restore và compensating action; checkpoints/validation; xử lý khi hoàn nguyên thất bại; an toàn lệnh; decision log; kiểm thử runbook và chỉ số đánh giá.
+This lesson belongs to the **Runbooks and playbooks** chapter of the **DEVOPS_INCIDENT_MANAGEMENT** module. It guides documenting stop conditions, escalation points, and reversal plans in response runbooks/playbooks. Topics include triggers and thresholds; preconditions; stop/abort conditions; escalation matrices; decision authority and dual control; rollback, restore, and compensating actions; checkpoints/validation; handling failed reversals; command safety; decision logs; runbook testing; and evaluation metrics.
 
-> **Nguyên tắc:** Mỗi hành động quan trọng phải có điều kiện bắt đầu, điều kiện tiếp tục, điều kiện dừng, người quyết định, cách xác minh và phương án nếu kết quả không như dự kiến. Khi không chắc trạng thái dữ liệu, quyền hạn hoặc phạm vi tác động, dừng ở checkpoint an toàn và chuyển cấp. Không tiếp tục chỉ vì runbook còn bước tiếp theo.
+> **Principle:** Every significant action must have start conditions, continuation conditions, stop conditions, a decision owner, a verification method, and a fallback if results deviate from expectations. When uncertain about data state, authority, or impact scope, stop at a safe checkpoint and escalate. Do not continue simply because the runbook has a next step.
 
-Các ngưỡng, thời gian, vai trò và ví dụ trong bài là minh họa đào tạo. Hãy dùng severity matrix, change policy, risk appetite, SLO, data recovery policy và quyền phê duyệt thực tế của tổ chức. Không sao chép ngưỡng mẫu thành production threshold khi chưa được owner phê duyệt và kiểm thử.
+Thresholds, durations, roles, and examples in this lesson are training illustrations. Use your organization's real severity matrix, change policy, risk appetite, SLOs, data recovery policy, and approval authorities. Do not copy example thresholds into production thresholds without owner approval and testing.
 
-## 1. Vì sao runbook cần stop conditions và decision gates?
+## 1. Why do runbooks need stop conditions and decision gates?
 
-Một checklist thuần túy thường giả định mọi bước đều thành công và môi trường luôn giống nhau. Trong incident thật, điều kiện có thể thay đổi giữa hai bước: dependency vừa phục hồi, queue đã phát sinh backlog mới, traffic chuyển vùng, schema đã thay đổi hoặc người trực phát hiện dữ liệu không nhất quán.
+A pure checklist often assumes every step succeeds and the environment never changes. In real incidents, conditions can change between two steps: a dependency just recovered, a queue built up new backlog, traffic shifted regions, a schema changed, or the responder discovered inconsistent data.
 
-Stop conditions bảo vệ hệ thống khỏi tiếp tục thao tác trong điều kiện không còn an toàn. Escalation points chuyển quyết định tới đúng người khi vượt quyền hạn, rủi ro hoặc chuyên môn của người trực. Reversal plan giúp giảm thiểu hậu quả khi thay đổi không đạt, nhưng phải tính tới side effect và tính đảo ngược thực tế.
+Stop conditions protect the system from continuing operations under conditions that are no longer safe. Escalation points transfer decisions to the right person when exceeding the responder's authority, risk tolerance, or expertise. Reversal plans mitigate consequences when a change fails, while accounting for side effects and actual reversibility.
 
-Một runbook trưởng thành trả lời:
+A mature runbook answers:
 
-- Điều kiện nào cho phép bắt đầu?
-- Bằng chứng nào phải kiểm tra trước khi hành động?
-- Điều kiện nào cho phép tiếp tục sang bước tiếp theo?
-- Điều kiện nào bắt buộc dừng hoặc abort?
-- Ai được quyền quyết định tiếp tục, dừng, rollback hoặc chấp nhận rủi ro?
-- Khi nào phải chuyển cấp và chuyển cho vai trò nào?
-- Hành động nào có thể đảo ngược, hành động nào cần compensation/restore?
-- Làm sao xác nhận kết quả và phát hiện side effect?
-- Nếu không thể hoàn nguyên, trạng thái an toàn tiếp theo là gì?
+- What conditions allow starting?
+- What evidence must be checked before acting?
+- What conditions allow proceeding to the next step?
+- What conditions require stopping or aborting?
+- Who has authority to decide to continue, stop, roll back, or accept risk?
+- When must it escalate and to which role?
+- Which actions are reversible, and which need compensation/restore?
+- How are results verified and side effects detected?
+- If reversal is impossible, what is the next safe state?
 
-## 2. Phân biệt stop, pause, abort, rollback và escalate
+## 2. Distinguishing stop, pause, abort, rollback, and escalate
 
-| Hành động | Ý nghĩa | Ví dụ |
+| Action | Meaning | Example |
 |---|---|---|
-| **Pause** | Tạm ngừng để thu thập bằng chứng hoặc chờ điều kiện | Dừng rollout ở canary |
-| **Stop** | Không thực hiện bước tiếp theo; giữ trạng thái hiện tại an toàn | Ngừng mở rộng traffic |
-| **Abort** | Hủy một quy trình đang chạy theo cách có kiểm soát | Hủy migration trước destructive phase |
-| **Rollback** | Đưa code/config/resource về trạng thái trước đó khi tương thích | Revert application release |
-| **Compensate** | Thực hiện hành động nghiệp vụ để sửa side effect không thể undo trực tiếp | Hoàn tiền hoặc điều chỉnh ledger |
-| **Restore** | Khôi phục dữ liệu/resource từ backup hoặc snapshot | Restore database theo recovery plan |
-| **Escalate** | Chuyển quyết định hoặc xử lý lên role/authority phù hợp | Gọi IC, service owner hoặc security lead |
+| **Pause** | Temporarily halt to collect evidence or wait for conditions | Pause rollout at canary |
+| **Stop** | Do not execute the next step; hold current state safely | Stop expanding traffic |
+| **Abort** | Cancel an in-progress process in a controlled way | Abort migration before destructive phase |
+| **Rollback** | Return code/config/resource to prior state when compatible | Revert application release |
+| **Compensate** | Execute a business action to fix side effects that cannot be directly undone | Issue refund or adjust ledger |
+| **Restore** | Recover data/resources from backup or snapshot | Restore database per recovery plan |
+| **Escalate** | Transfer decision or handling to appropriate role/authority | Call IC, service owner, or security lead |
 
-Stop không tự động có nghĩa rollback. Khi chưa hiểu trạng thái dữ liệu, dừng thao tác có thể an toàn hơn việc cố đưa hệ thống về trạng thái cũ. Escalate cũng không có nghĩa chuyển hết trách nhiệm; người đang thao tác vẫn phải giữ hệ thống ở trạng thái an toàn và ghi nhận context cho người nhận.
+Stop does not automatically mean rollback. When data state is not yet understood, halting operations can be safer than trying to force the system back to an old state. Escalate also does not mean dumping all responsibility; the active operator must still hold the system in a safe state and record context for the recipient.
 
-## 3. Mô hình decision gate cho một thao tác rủi ro
+## 3. Decision gate model for a risky operation
 
-Mỗi thao tác nên đi qua các cổng sau:
+Every operation should pass through these gates:
 
-1. **Intent gate:** mục tiêu và phạm vi của thao tác có rõ không?
-2. **Authority gate:** người thực hiện và người phê duyệt có đúng quyền không?
-3. **Precondition gate:** dependency, data state, backup, target và access đã sẵn sàng chưa?
-4. **Execution gate:** có thể giới hạn blast radius và dừng giữa chừng không?
-5. **Validation gate:** kết quả kỹ thuật, nghiệp vụ và dữ liệu có đạt không?
-6. **Exit gate:** tiếp tục, mở rộng, rollback, compensate hay giữ degraded mode?
-7. **Handoff gate:** owner, residual risk, expiry và next review đã được xác nhận chưa?
+1. **Intent gate:** are the goal and scope of the operation clear?
+2. **Authority gate:** do the executor and approver hold the right permissions?
+3. **Precondition gate:** are dependencies, data state, backups, targets, and access ready?
+4. **Execution gate:** can blast radius be bounded and execution stopped mid-way?
+5. **Validation gate:** do technical, business, and data results meet criteria?
+6. **Exit gate:** continue, expand, roll back, compensate, or hold degraded mode?
+7. **Handoff gate:** are owner, residual risk, expiry, and next review confirmed?
 
-Nếu một gate không đạt, runbook phải nói rõ hành động: pause, stop, escalate, chuyển phương án hoặc kết thúc an toàn. Không dùng một điều kiện mơ hồ như “nếu có vấn đề thì liên hệ quản lý”.
+If a gate fails, the runbook must clearly state the action: pause, stop, escalate, switch options, or terminate safely. Do not use a vague condition like “if there is a problem, contact management”.
 
-## 4. Viết preconditions trước khi thực hiện
+## 4. Writing preconditions before execution
 
-Preconditions là những điều kiện phải đúng trước khi chạy thao tác. Ví dụ:
+Preconditions are conditions that must be true before running an operation. Examples:
 
-- Incident ID, service, environment, region và change reference đã được xác minh;
-- Người thực hiện có role và quyền đúng scope;
-- Approval đã được ghi nhận khi policy yêu cầu;
-- Artifact/config target đúng checksum/version;
-- Backup/snapshot hoặc recovery point đủ mới và có thể đọc;
-- Schema/data compatibility đã được kiểm tra;
-- Target pool/region có capacity;
-- In-flight requests, workers và queue được xử lý;
-- Dashboard/alert đủ freshness để đánh giá;
-- Có owner theo dõi và kênh escalation;
-- Có stop condition và reversal/compensation path.
+- Incident ID, service, environment, region, and change reference verified;
+- Executor holds the role and permissions scoped correctly;
+- Approval recorded when required by policy;
+- Target artifact/config matches checksum/version;
+- Backup/snapshot or recovery point is sufficiently fresh and readable;
+- Schema/data compatibility checked;
+- Target pool/region has capacity;
+- In-flight requests, workers, and queues are handled;
+- Dashboards/alerts have sufficient freshness to evaluate;
+- Monitoring owner and escalation channel exist;
+- Stop conditions and reversal/compensation path exist.
 
-Một precondition cần cách xác minh. Ví dụ “backup exists” chưa đủ; phải kiểm tra timestamp, integrity, restore test và RPO/RTO phù hợp.
+A precondition needs a verification method. For instance, “backup exists” is insufficient; timestamp, integrity, restore test, and RPO/RTO fit must be checked.
 
-## 5. Viết điều kiện tiếp tục và checkpoint
+## 5. Writing continuation conditions and checkpoints
 
-Không chỉ mô tả điều kiện dừng. Runbook cũng phải định nghĩa khi nào được tiếp tục.
+Do not only describe stop conditions. Runbooks must also define when it is safe to continue.
 
-Checkpoint có thể yêu cầu:
+Checkpoints may require:
 
-- Health check và critical journey pass;
-- Error/latency/saturation trong ngưỡng đã duyệt;
-- Queue age/backlog không tăng ngoài giới hạn;
-- Data integrity/reconciliation không có mismatch mới;
-- Dependency và target capacity khỏe;
-- Không có security/privacy alert chưa xử lý;
-- Change state và runtime version khớp;
-- Người có thẩm quyền xác nhận nếu bước tiếp theo có risk cao.
+- Health checks and critical journeys pass;
+- Error/latency/saturation within approved thresholds;
+- Queue age/backlog not growing beyond limits;
+- Data integrity/reconciliation shows no new mismatches;
+- Dependencies and target capacity healthy;
+- No unresolved security/privacy alerts;
+- Change state and runtime version match;
+- Authorized owner confirms if the next step carries high risk.
 
-Mỗi checkpoint cần ghi thời điểm, metric/source, phạm vi và người xác nhận. Không chuyển bước chỉ vì một health endpoint trả 200.
+Each checkpoint must record timestamp, metric/source, scope, and verifier. Do not advance steps simply because one health endpoint returns 200.
 
-## 6. Thiết kế stop conditions có thể đo được
+## 6. Designing measurable stop conditions
 
-Một stop condition tốt mô tả bốn phần:
+A good stop condition describes four parts:
 
-1. **Signal:** metric, event hoặc observation nào được theo dõi;
-2. **Threshold/logic:** điều kiện cụ thể nào kích hoạt dừng;
-3. **Scope/window:** phạm vi và thời gian đánh giá;
-4. **Action/owner:** dừng gì, ai được gọi, trạng thái an toàn tiếp theo.
+1. **Signal:** which metric, event, or observation is tracked;
+2. **Threshold/logic:** what specific condition triggers stopping;
+3. **Scope/window:** evaluation scope and time window;
+4. **Action/owner:** what stops, who is called, and next safe state.
 
-Ví dụ minh họa:
+Illustrative examples:
 
-| Signal | Điều kiện dừng | Hành động |
+| Signal | Stop condition | Action |
 |---|---|---|
-| Error ratio | Vượt guardrail trong cửa sổ đã định | Pause rollout, giữ canary scope |
-| p99 latency | Vượt budget và tiếp tục tăng | Stop traffic expansion, kiểm tra dependency |
-| Data mismatch | Có mismatch mới sau migration | Stop writes/replay, gọi data owner |
-| Queue age | Backlog vượt capacity/age limit | Dừng producer hoặc load shed theo policy |
-| Payment outcome | Không xác định được giao dịch đã capture hay chưa | Stop retry, chuyển reconciliation |
-| Security signal | Phát hiện unauthorized access/exposure | Cô lập theo security playbook, preserve evidence |
-| Target capacity | Pool nhận traffic không đủ headroom | Không chuyển thêm traffic |
-| Telemetry freshness | Dashboard/collector stale | Không dùng số liệu đó để promote/recover |
+| Error ratio | Exceeds guardrail within defined window | Pause rollout, hold canary scope |
+| p99 latency | Exceeds budget and continues climbing | Stop traffic expansion, check dependency |
+| Data mismatch | New mismatch after migration | Stop writes/replay, call data owner |
+| Queue age | Backlog exceeds capacity/age limit | Stop producer or shed load per policy |
+| Payment outcome | Uncertain whether transaction captured | Stop retries, switch to reconciliation |
+| Security signal | Unauthorized access/exposure detected | Isolate per security playbook, preserve evidence |
+| Target capacity | Traffic-receiving pool lacks headroom | Do not shift more traffic |
+| Telemetry freshness | Dashboard/collector stale | Do not use that data to promote/recover |
 
-Threshold phải theo SLO/risk policy và được test. Nếu threshold không thể đo tự động, mô tả cách kiểm tra thủ công và người xác nhận.
+Thresholds must follow SLO/risk policies and be tested. If a threshold cannot be measured automatically, describe the manual check method and verifier.
 
-## 7. Điều kiện dừng khẩn cấp và stop-work authority
+## 7. Emergency stop conditions and stop-work authority
 
-Bất kỳ responder nào phát hiện nguy cơ rõ ràng về data loss, security exposure, unsafe command, wrong environment hoặc blast radius tăng cần có cách yêu cầu stop-work ngay. Runbook nên chỉ rõ:
+Any responder detecting clear risk of data loss, security exposure, unsafe commands, wrong environment, or growing blast radius must have a way to call an immediate stop-work. The runbook should specify:
 
-- Ai có quyền dừng một thao tác;
-- Cách phát tín hiệu stop trong bridge/channel;
-- Cách đưa job/rollout về trạng thái pause an toàn;
-- Ai chịu trách nhiệm giữ state và bảo toàn evidence;
-- Ai có thẩm quyền quyết định tiếp tục hoặc chuyển phương án;
-- Khi nào cần dual control hoặc specialist review.
+- Who has authority to stop an operation;
+- How to issue the stop signal in the bridge/channel;
+- How to move jobs/rollouts into a safe paused state;
+- Who is responsible for holding state and preserving evidence;
+- Who has authority to decide whether to resume or switch options;
+- When dual control or specialist review is required.
 
-Stop-work không phải là quyết định cuối cùng về incident. Nó là cơ chế ngăn tác động tiếp tục trong khi người có thẩm quyền đánh giá.
+Stop-work is not the final decision on the incident. It is a mechanism to halt continuing impact while an authorized person evaluates.
 
-## 8. Phân loại stop conditions theo failure domain
+## 8. Classifying stop conditions by failure domain
 
 ### 8.1. Application/release
 
-Dừng rollout nếu error rate, latency, crash, business rejection hoặc critical journey xấu hơn baseline theo guardrail; version không đồng nhất; canary không đại diện; hoặc telemetry thiếu.
+Stop rollout if error rate, latency, crashes, business rejections, or critical journeys worsen against baseline per guardrails; versions are inconsistent; canary is non-representative; or telemetry is missing.
 
 ### 8.2. Database/data
 
-Dừng migration, replay hoặc restore nếu checksum/mapping mismatch, replication lag vượt policy, transaction state không rõ, backup integrity fail hoặc schema không tương thích với consumer đang chạy.
+Stop migration, replay, or restore if checksum/mapping mismatches occur, replication lag exceeds policy, transaction states are unclear, backup integrity fails, or schema is incompatible with active consumers.
 
 ### 8.3. Infrastructure/network
 
-Dừng traffic shift nếu target thiếu capacity, routing convergence không đạt, health của zone/region không ổn định hoặc có dấu hiệu split-brain.
+Stop traffic shift if target lacks capacity, routing fails to converge, zone/region health is unstable, or signs of split-brain appear.
 
 ### 8.4. Security/privacy
 
-Dừng thao tác và chuyển cấp theo security playbook khi phát hiện credential compromise, access bất thường, data exposure, audit gap hoặc hành động có thể phá hủy evidence.
+Stop operations and escalate per security playbook upon detecting credential compromise, abnormal access, data exposure, audit gaps, or actions that could destroy evidence.
 
 ### 8.5. Operational safety
 
-Dừng nếu operator không xác định được target, command sẽ tác động rộng hơn scope, approval thiếu, runbook version sai hoặc không có người theo dõi hậu quả.
+Stop if the operator cannot identify the target, the command will affect a broader scope than intended, approval is missing, runbook version is wrong, or no one is monitoring the aftermath.
 
-## 9. Escalation points và ma trận chuyển cấp
+## 9. Escalation points and escalation matrix
 
-### 9.1. Chuyển cấp theo loại quyết định
+### 9.1. Escalating by decision type
 
-| Trigger | Vai trò cần gọi | Quyết định cần hỗ trợ |
+| Trigger | Role to call | Decision needing support |
 |---|---|---|
-| Severity/scope vượt ngưỡng | Incident Commander / duty manager | Severity, staffing, coordination |
-| Root cause/dependency ngoài phạm vi team | Service owner / technical lead | Architecture, dependency action |
-| Data integrity hoặc restore risk | Data owner / DBA / recovery lead | Stop writes, restore, reconciliation |
+| Severity/scope exceeds threshold | Incident Commander / duty manager | Severity, staffing, coordination |
+| Root cause/dependency outside team scope | Service owner / technical lead | Architecture, dependency action |
+| Data integrity or restore risk | Data owner / DBA / recovery lead | Stop writes, restore, reconciliation |
 | Security/privacy indicator | Security incident lead / privacy | Containment, evidence, notification |
-| Customer/business impact lớn | Business owner / communications | Workaround, customer messaging |
-| Change vượt quyền hoặc destructive | Change approver / platform owner | Approval, rollback, maintenance |
-| Risk acceptance vượt appetite | Risk authority / accountable executive | Chấp nhận, giảm thiểu hoặc từ chối risk |
-| Handoff không đạt | Service owner / operations manager | Ownership, staffing, readiness |
+| Major customer/business impact | Business owner / communications | Workaround, customer messaging |
+| Change exceeds authority or is destructive | Change approver / platform owner | Approval, rollback, maintenance |
+| Risk acceptance exceeds appetite | Risk authority / accountable executive | Accept, mitigate, or reject risk |
+| Handoff fails | Service owner / operations manager | Ownership, staffing, readiness |
 
-Tên role và escalation path phải lấy từ on-call/service catalog đã được xác minh. Không dùng tên cá nhân hard-code nếu rotation có thể thay đổi.
+Role names and escalation paths must come from a verified on-call/service catalog. Do not hard-code individual names if rotations change.
 
-### 9.2. Chuyển cấp theo thời gian
+### 9.2. Time-based escalation
 
-Ngoài trigger theo signal, có thể có time-based escalation khi:
+Alongside signal-based triggers, time-based escalation may apply when:
 
-- Không acknowledge trong thời hạn policy;
-- Không có owner cho action quan trọng;
-- Mitigation không đạt sau số lần thử đã định;
-- Incident không có tiến triển qua checkpoint;
-- Risk review hoặc expiry bị quá hạn;
-- Không có approval cho bước critical.
+- Not acknowledged within policy SLA;
+- No owner for a critical action;
+- Mitigation fails after a defined number of attempts;
+- Incident makes no progress across checkpoints;
+- Risk review or expiry is overdue;
+- No approval for a critical step.
 
-Không chờ hết timer nếu đã có trigger khẩn cấp. Timer là backstop, không phải lý do trì hoãn escalation.
+Do not wait for a timer to expire if an urgent trigger has already fired. Timers are backstops, not reasons to delay escalation.
 
-### 9.3. Nội dung escalation handoff
+### 9.3. Escalation handoff content
 
-Một escalation message nên có incident ID/severity/state; signal và threshold đã chạm; thời điểm/phạm vi; thao tác đang dừng; điều đã thử và kết quả; data/security concern; quyết định cần người nhận đưa ra; owner đang giữ state; next checkpoint.
+An escalation message should include incident ID/severity/state; signal and threshold crossed; timestamp/scope; halted operation; what was tried and outcomes; data/security concerns; decision needed from the recipient; owner currently holding state; and next checkpoint.
 
-## 10. Phân biệt escalation kỹ thuật và escalation quyền hạn
+## 10. Distinguishing technical escalation and authority escalation
 
-Có hai lý do khác nhau để chuyển cấp:
+There are two distinct reasons to escalate:
 
-- **Technical escalation:** cần chuyên môn, quyền truy cập hoặc hiểu biết về dependency/domain;
-- **Authority escalation:** quyết định vượt quyền của người trực, ví dụ chấp nhận risk, restore dữ liệu, thông báo khách hàng hoặc thay đổi production ngoài change window.
+- **Technical escalation:** needing domain expertise, access, or knowledge of a dependency/domain;
+- **Authority escalation:** decision exceeds the responder's authority, such as accepting risk, restoring data, notifying customers, or changing production outside a change window.
 
-Một người có chuyên môn cao không mặc nhiên có quyền chấp nhận business/security risk. Runbook phải nêu cả specialist và decision authority.
+Someone with deep technical expertise does not automatically hold authority to accept business/security risk. Runbooks must state both specialists and decision authorities.
 
-## 11. Approval, dual control và break-glass
+## 11. Approval, dual control, and break-glass
 
-### 11.1. Khi nào cần approval?
+### 11.1. When is approval required?
 
-Tổ chức thường yêu cầu approval cho thao tác có thể gây mất dữ liệu, ảnh hưởng nhiều tenant/region, thay đổi access/security, restore backup, chuyển write ownership, xóa/replay queue hoặc thay đổi routing diện rộng. Danh sách cụ thể phải theo policy.
+Organizations typically require approval for operations that could cause data loss, affect multiple tenants/regions, change access/security, restore backups, switch write ownership, purge/replay queues, or shift broad routing. The exact list must follow policy.
 
 ### 11.2. Dual control
 
-Với thao tác rủi ro cao, người thực hiện và người xác nhận nên tách biệt. Người thứ hai kiểm tra target, scope, command, preconditions và rollback plan trước khi execute. Không dùng dual control hình thức bằng cách chỉ thêm người vào chat mà không có read-back.
+For high-risk operations, the executor and verifier should be separated. The second person checks target, scope, command, preconditions, and rollback plan before execution. Do not practice superficial dual control by merely adding someone to a chat without a read-back.
 
 ### 11.3. Break-glass
 
-Nếu cần vượt quy trình thông thường để bảo vệ dịch vụ, dùng break-glass theo policy: identity riêng, lý do, scope, expiry, audit, notification và post-action review. Không chia sẻ tài khoản hoặc secret chung.
+If standard processes must be bypassed to protect the service, use break-glass per policy: individual identity, reason, scope, expiry, audit, notification, and post-action review. Do not share accounts or common secrets.
 
-## 12. Phương án hoàn nguyên: rollback, restore và compensation
+## 12. Reversal options: rollback, restore, and compensation
 
-| Phương án | Dùng khi | Giới hạn |
+| Option | Use when | Limitations |
 |---|---|---|
-| **Rollback** | Đưa code/config/routing về trạng thái trước | Có thể không đảo side effect hoặc data migration |
-| **Restore** | Khôi phục data/resource từ snapshot/backup | Có thể mất dữ liệu sau recovery point, cần reconcile |
-| **Compensating action** | Sửa hậu quả nghiệp vụ không thể undo | Cần idempotency, approval và audit |
-| **Forward fix** | Sửa lỗi trên version hiện tại | Cần test, rollout và rollback plan mới |
-| **Contain/degrade** | Giữ trạng thái an toàn trong khi chưa thể reverse | Chức năng có thể bị giới hạn |
+| **Rollback** | Returning code/config/routing to prior state | May not undo side effects or data migrations |
+| **Restore** | Recovering data/resources from snapshot/backup | May lose data after recovery point, requires reconciliation |
+| **Compensating action** | Fixing business outcomes that cannot be undone | Needs idempotency, approval, and audit |
+| **Forward fix** | Fixing the bug on the current version | Needs testing, rollout, and a new rollback plan |
+| **Contain/degrade** | Holding a safe state while reversal is not yet possible | Functionality may be limited |
 
-Runbook cần chỉ rõ phương án nào áp dụng cho loại thay đổi và data state cụ thể. Không ghi “rollback” chung chung cho database, payment và distributed workflow.
+Runbooks must specify which option applies to each specific change type and data state. Do not write generic “rollback” for databases, payments, and distributed workflows.
 
-## 13. Xác định rollback preconditions
+## 13. Defining rollback preconditions
 
-Trước khi hoàn nguyên, xác minh:
+Before reversing, verify:
 
-- Target version/config đúng và còn khả dụng;
-- Old/new schema tương thích;
-- State đã ghi có thể đọc bởi target;
-- In-flight request/job đã drain hoặc có thể resume an toàn;
-- External side effects đã được xác định;
-- Queue/replay không tạo duplicate;
-- Capacity và dependency đủ để nhận traffic;
-- Snapshot/backup đã kiểm tra nếu restore;
-- Approval và operator đúng quyền;
-- Validation và stop conditions sẵn sàng.
+- Target version/config is accurate and still available;
+- Old/new schemas are compatible;
+- Written state is readable by the target;
+- In-flight requests/jobs are drained or can resume safely;
+- External side effects have been identified;
+- Queues/replays will not create duplicates;
+- Capacity and dependencies suffice for traffic;
+- Snapshots/backups checked if restoring;
+- Approver and operator properly authorized;
+- Validation and stop conditions ready.
 
-Nếu precondition không đạt, dừng rollback và chuyển sang forward fix, isolation, compensation hoặc specialist review.
+If preconditions fail, halt rollback and switch to forward fix, isolation, compensation, or specialist review.
 
-## 14. Rollback không an toàn: cách xử lý thay thế
+## 14. Unsafe rollback: alternative handling
 
-Ví dụ các trường hợp không thể undo trực tiếp:
+Examples of cases that cannot be directly undone:
 
-- Database migration đã xóa hoặc chuyển đổi dữ liệu;
-- Payment provider đã nhận capture/refund;
-- Event đã phát ra consumer bên ngoài;
-- Email/SMS/notification đã gửi;
-- Credential đã bị lộ hoặc đã rotate;
-- Traffic đã ghi vào hai vùng có consistency khác nhau.
+- Database migration already deleted or transformed data;
+- Payment provider already received capture/refund;
+- Events already emitted to external consumers;
+- Emails/SMS/notifications already sent;
+- Credentials already exposed or rotated;
+- Traffic written to two regions with different consistency.
 
-Cách xử lý có thể là forward fix, reconciliation, compensating transaction, restore tới recovery point có kiểm soát, hoặc giữ degraded/read-only mode. Ghi rõ data gap, duplicate risk và người chấp nhận hậu quả.
+Handling options include forward fix, reconciliation, compensating transactions, controlled restore to a recovery point, or holding degraded/read-only mode. Clearly record data gaps, duplicate risks, and who accepts the consequences.
 
-## 15. Checkpoint và validation sau hoàn nguyên
+## 15. Checkpoints and validation after reversal
 
-Validation cần kiểm tra nhiều lớp:
+Validation must inspect multiple layers:
 
-1. **Technical:** process/instance/version/config đúng;
-2. **Service:** health, error, latency, saturation;
-3. **Journey:** user workflow quan trọng hoạt động;
+1. **Technical:** process/instance/version/config accurate;
+2. **Service:** health, errors, latency, saturation;
+3. **Journey:** critical user workflows function;
 4. **Data:** integrity, reconciliation, duplicate/missing records;
-5. **Dependency:** downstream/provider và queue ổn định;
-6. **Security:** access, audit và control không bị vô hiệu;
-7. **Operational:** alert, paging, runbook và ownership hoạt động.
+5. **Dependency:** downstream/providers and queues stable;
+6. **Security:** access, audit, and controls not disabled;
+7. **Operational:** alerts, paging, runbooks, and ownership active.
 
-Định nghĩa stability window theo policy. Một lần health check xanh không chứng minh hệ thống đã ổn định. Nếu validation fail, dừng mở rộng, giữ scope an toàn và chuyển cấp.
+Define stability windows per policy. One green health check does not prove system stability. If validation fails, stop expanding, hold safe scope, and escalate.
 
-## 16. Điều kiện dừng sau khi rollback
+## 16. Stop conditions after rollback
 
-Rollback cũng có thể thất bại. Dừng hoặc không tiếp tục mở traffic nếu:
+Rollback can also fail. Stop or do not reopen traffic if:
 
-- Error/latency xấu hơn;
-- Data mismatch xuất hiện;
-- Version/schema compatibility không đúng;
-- Queue replay tạo duplicate;
-- Target pool thiếu capacity;
-- Routing không hội tụ;
-- Security control bị mất;
-- Telemetry không đủ để xác minh;
-- Operator không thể xác định state hiện tại.
+- Errors/latency worsen;
+- Data mismatches appear;
+- Version/schema compatibility fails;
+- Queue replay creates duplicates;
+- Target pool lacks capacity;
+- Routing fails to converge;
+- Security controls are lost;
+- Telemetry is insufficient to verify;
+- Operators cannot determine current state.
 
-Runbook cần mô tả trạng thái an toàn kế tiếp: giữ traffic giới hạn, read-only, isolate dependency, pause workers, stop writes hoặc chuyển incident sang recovery specialist. Không thử rollback lặp đi lặp lại nếu mỗi lần có thể tạo thêm side effect.
+The runbook must describe the next safe state: hold limited traffic, read-only, isolate dependency, pause workers, stop writes, or hand the incident to recovery specialists. Do not retry rollback repeatedly if each attempt risks extra side effects.
 
-## 17. Thiết kế command step an toàn
+## 17. Designing safe command steps
 
-Mỗi command/action trong runbook nên có:
+Every command/action in a runbook should have:
 
-- Mục tiêu và tác động;
+- Objective and impact;
 - Environment/account/cluster/project;
-- Resource selector cụ thể;
+- Specific resource selector;
 - Read-only precheck;
 - Expected output;
 - Approval reference;
@@ -293,11 +293,11 @@ Mỗi command/action trong runbook nên có:
 - Undo/compensation path;
 - Audit record.
 
-Ưu tiên dry-run/plan/read-only query trước mutation. Dùng explicit target thay vì wildcard; tránh command phụ thuộc current context không được xác minh. Không đưa secret vào command history, output hoặc incident chat.
+Prefer dry-run/plan/read-only queries before mutation. Use explicit targets rather than wildcards; avoid commands relying on unverified current context. Do not put secrets in command history, output, or incident chat.
 
-### 17.1. Tách precheck và mutation
+### 17.1. Separating precheck and mutation
 
-Ví dụ trình tự khái niệm:
+Conceptual sequence example:
 
 ```text
 1. Read current deployment and target scope.
@@ -310,29 +310,29 @@ Ví dụ trình tự khái niệm:
 8. Promote, stop or reverse according to the decision gate.
 ```
 
-Đây là trình tự huấn luyện, không phải command production. Runbook thật cần command syntax và permission theo nền tảng cụ thể.
+This is a training sequence, not production commands. Real runbooks need platform-specific command syntax and permissions.
 
-## 18. Decision log và audit trail
+## 18. Decision logs and audit trails
 
-Mỗi decision gate quan trọng nên ghi:
+Every major decision gate should record:
 
-- Incident/change/runbook ID và version;
+- Incident/change/runbook ID and version;
 - Decision ID, timestamp/timezone;
-- Signal, threshold và evidence reference;
-- Scope và current state;
-- Options được xem xét;
-- Quyết định: continue, pause, stop, abort, rollback, compensate hoặc escalate;
+- Signal, threshold, and evidence reference;
+- Scope and current state;
+- Options considered;
+- Decision: continue, pause, stop, abort, rollback, compensate, or escalate;
 - Decision owner/approver;
 - Operator;
-- Expected outcome và stop condition;
+- Expected outcome and stop condition;
 - Validation result;
-- Residual risk và next checkpoint.
+- Residual risk and next checkpoint.
 
-Ghi cả quyết định không thực hiện rollback và lý do. Điều này giúp postmortem hiểu tại sao đội chọn forward fix hoặc containment.
+Record decisions *not* to roll back and their rationale. This helps postmortems understand why the team chose forward fix or containment.
 
-## 19. Ví dụ stop/escalation/rollback policy
+## 19. Example stop/escalation/rollback policy
 
-YAML minh họa:
+Illustrative YAML:
 
 ```yaml
 runbook_id: RB-DEPLOY-042
@@ -383,9 +383,9 @@ audit:
   record_actor_and_approver: true
 ```
 
-Các signal, route và action trong YAML là ví dụ. Cấu hình thật cần schema validation, severity mapping, owner, threshold, approval, timeout và test cases.
+Signals, routes, and actions in the YAML are examples. Real configs require schema validation, severity mapping, owners, thresholds, approvals, timeouts, and test cases.
 
-## 20. Mẫu decision record
+## 20. Decision record template
 
 ```markdown
 # Decision Record — INC-EXAMPLE-042
@@ -428,146 +428,146 @@ Các signal, route và action trong YAML là ví dụ. Cấu hình thật cần 
 - Handoff/escalation:
 ```
 
-## 21. Kiểm thử runbook và playbook
+## 21. Testing runbooks and playbooks
 
 ### 21.1. Tabletop
 
-Đọc tình huống và yêu cầu responder chỉ ra trigger, preconditions, stop condition, escalation route, authority và reversal plan. Đánh giá khả năng tìm thông tin, không chỉ nhớ tên bước.
+Read the scenario and ask responders to identify triggers, preconditions, stop conditions, escalation routes, authorities, and reversal plans. Evaluate their ability to locate information, not memorize step names.
 
 ### 21.2. Simulation
 
-Dùng sandbox hoặc staging để thử lệnh, expected output, timeout, partial success, rollback và validation. Kiểm tra command nhắm đúng environment và không tác động tài nguyên ngoài scope.
+Use sandbox or staging to test commands, expected outputs, timeouts, partial successes, rollbacks, and validation. Check that commands target the right environment and do not touch out-of-scope resources.
 
 ### 21.3. Game day/failure injection
 
-Thử dependency timeout, queue full, stale telemetry, schema incompatibility, capacity shortage, credential expiry, failed rollback và approval service unavailable. Ghi nhận responder có dừng đúng lúc và chuyển cấp đúng người không.
+Test dependency timeouts, full queues, stale telemetry, schema incompatibility, capacity shortages, credential expiry, failed rollbacks, and unavailable approval services. Observe whether responders stop on time and escalate to the right roles.
 
-### 21.4. Review sau thay đổi
+### 21.4. Review after changes
 
-Khi architecture, API, permission, threshold hoặc on-call rotation thay đổi, review runbook. Gắn owner, version, last tested date và next review. Runbook cũ có command sai nguy hiểm hơn không có command.
+When architecture, APIs, permissions, thresholds, or on-call rotations change, review the runbook. Attach owner, version, last tested date, and next review. An outdated runbook with wrong commands is more dangerous than having no commands.
 
-## 22. Chỉ số chất lượng stop conditions và escalation
+## 22. Quality metrics for stop conditions and escalation
 
-| Metric | Ý nghĩa | Cách dùng |
+| Metric | Meaning | How to use |
 |---|---|---|
-| **Stop-condition coverage** | Tỷ lệ thao tác rủi ro có stop conditions cụ thể | Phân theo change/runbook class |
-| **Precondition pass rate** | Tỷ lệ precheck đạt trước execute | Phân loại fail reason |
-| **Unsafe continuation findings** | Số lần tiếp tục dù guardrail không đạt | Review hệ thống và usability |
-| **Escalation latency** | Từ trigger tới khi đúng authority nhận việc | Theo role/incident severity |
-| **Rollback decision time** | Từ evidence tới quyết định | Tách decision và execution |
-| **Reversal success rate** | Tỷ lệ rollback/compensation đạt validation | Không chỉ command exit code |
-| **Runbook test coverage** | Tỷ lệ runbook được tabletop/simulation/game day | Theo risk |
-| **Stale runbook rate** | Runbook quá hạn review hoặc command mismatch | Theo owner/service |
-| **Decision audit completeness** | Tỷ lệ decision có actor, evidence, approver và outcome | Hỗ trợ postmortem |
-| **Repeat failure due to missing guardrail** | Incident tái diễn vì thiếu stop/escalation condition | Ưu tiên cải tiến |
+| **Stop-condition coverage** | Ratio of risky operations with specific stop conditions | Segment by change/runbook class |
+| **Precondition pass rate** | Ratio of prechecks passing before execute | Categorize failure reasons |
+| **Unsafe continuation findings** | Instances of continuing despite failed guardrails | Review system and usability |
+| **Escalation latency** | From trigger to right authority picking up | By role/incident severity |
+| **Rollback decision time** | From evidence to decision | Separate decision and execution |
+| **Reversal success rate** | Ratio of rollbacks/compensations passing validation | Not just command exit code |
+| **Runbook test coverage** | Ratio of runbooks tested via tabletop/simulation/game day | By risk |
+| **Stale runbook rate** | Runbooks past review date or with command mismatch | By owner/service |
+| **Decision audit completeness** | Ratio of decisions with actor, evidence, approver, and outcome | Supports postmortem |
+| **Repeat failure due to missing guardrail** | Incidents recurring due to missing stop/escalation condition | Prioritize improvements |
 
-Không tối ưu bằng cách tăng số lần rollback hoặc dừng thao tác. Mục tiêu là dừng đúng lúc, chuyển cấp đúng người và phục hồi an toàn.
+Do not optimize by increasing rollbacks or stops. The goal is stopping at the right time, escalating to the right person, and recovering safely.
 
-## 23. Tám tình huống luyện tập
+## 23. Eight practice scenarios
 
-### Tình huống A — Canary vượt error guardrail
+### Scenario A — Canary crosses error guardrail
 
-**Quan sát:** Error ratio tăng vượt threshold sau khi mở cohort tiếp theo.
+**Observation:** Error ratio exceeds threshold after opening the next cohort.
 
-**Xử lý:** Pause rollout, giữ cohort hiện tại, ghi signal/window/evidence, gọi rollout owner và IC theo policy. Chỉ rollback khi preconditions và compatibility đạt.
+**Handling:** Pause rollout, hold current cohort, record signal/window/evidence, call rollout owner and IC per policy. Roll back only when preconditions and compatibility pass.
 
-### Tình huống B — Migration phát hiện data mismatch
+### Scenario B — Migration detects data mismatch
 
-**Quan sát:** Checksum/reconciliation phát hiện record không khớp.
+**Observation:** Checksum/reconciliation detects mismatched records.
 
-**Xử lý:** Stop migration/write path theo runbook, preserve logs/snapshot, gọi data recovery lead. Không chạy reverse migration tự động.
+**Handling:** Stop migration/write path per runbook, preserve logs/snapshots, call data recovery lead. Do not run automatic reverse migration.
 
-### Tình huống C — Người trực không có quyền quyết định restore
+### Scenario C — On-call lacks authority to decide restore
 
-**Quan sát:** Backup cần restore nhưng thao tác vượt quyền operator.
+**Observation:** Backup needs restoring, but the operation exceeds operator authority.
 
-**Xử lý:** Giữ trạng thái an toàn, escalate tới data owner/authority, chuẩn bị recovery point và impact analysis; không mượn tài khoản.
+**Handling:** Hold safe state, escalate to data owner/authority, prepare recovery point and impact analysis; do not borrow accounts.
 
-### Tình huống D — Rollback application làm lỗi tăng
+### Scenario D — Application rollback increases errors
 
-**Quan sát:** Phiên bản cũ không tương thích schema mới.
+**Observation:** Old version is incompatible with the new schema.
 
-**Xử lý:** Stop rollback tiếp, cô lập traffic, xác minh state, chuyển forward fix/compatibility/compensation; cập nhật decision log.
+**Handling:** Stop further rollback, isolate traffic, verify state, switch to forward fix/compatibility/compensation; update decision log.
 
-### Tình huống E — Payment outcome uncertain
+### Scenario E — Payment outcome uncertain
 
-**Quan sát:** Provider timeout và retry có thể tạo capture trùng.
+**Observation:** Provider timeout and retries could create duplicate captures.
 
-**Xử lý:** Stop retry, giữ giao dịch uncertain, chạy reconciliation theo payment playbook và chuyển cấp data/business owner.
+**Handling:** Stop retries, hold transactions uncertain, run reconciliation per payment playbook, and escalate to data/business owner.
 
-### Tình huống F — Telemetry stale trong lúc promote
+### Scenario F — Telemetry stale during promotion
 
-**Quan sát:** Dashboard không ingest dữ liệu mới nhưng biểu đồ phẳng.
+**Observation:** Dashboard stops ingesting new data while charts appear flat.
 
-**Xử lý:** Pause promotion, khôi phục observability hoặc dùng nguồn độc lập đã xác minh; không coi graph phẳng là pass.
+**Handling:** Pause promotion, restore observability or use a verified independent source; do not treat flat graphs as pass.
 
-### Tình huống G — Security alert xuất hiện trong thao tác khẩn cấp
+### Scenario G — Security alert appears during emergency operation
 
-**Quan sát:** Credential dùng cho rollback có dấu hiệu bị lộ.
+**Observation:** Credential used for rollback shows signs of compromise.
 
-**Xử lý:** Stop thao tác dùng credential, kích hoạt security playbook, preserve evidence và dùng identity break-glass được phê duyệt nếu cần.
+**Handling:** Stop operations using the credential, activate security playbook, preserve evidence, and use approved break-glass identity if needed.
 
-### Tình huống H — Không có approver tại thời điểm hết change window
+### Scenario H — No approver at end of change window
 
-**Quan sát:** Operator muốn tiếp tục vì đã chuẩn bị xong nhưng approval chưa có.
+**Observation:** Operator wants to proceed because preparation is done, though approval is missing.
 
-**Xử lý:** Dừng tại approval gate, giữ hệ thống hiện tại, escalate theo authority path. Không suy diễn im lặng là đồng ý.
+**Handling:** Stop at approval gate, keep current system state, escalate per authority path. Do not interpret silence as approval.
 
-## 24. Diễn tập và postmortem
+## 24. Exercises and postmortem
 
-### 24.1. Sáu bài tabletop
+### 24.1. Six tabletop exercises
 
-**Bài tập A — Rollout guardrail.** Nhóm xác định ngưỡng, stop action, escalation và điều kiện resume.
+**Exercise A — Rollout guardrail.** Team defines thresholds, stop actions, escalation, and resume conditions.
 
-**Bài tập B — Data migration không reversible.** Nhóm phân biệt rollback, restore và compensation; chỉ ra preconditions và authority.
+**Exercise B — Irreversible data migration.** Team distinguishes rollback, restore, and compensation; identifies preconditions and authority.
 
-**Bài tập C — Dependency failure lan rộng.** Nhóm chọn isolation/degradation, stop condition và escalation owner.
+**Exercise C — Spreading dependency failure.** Team selects isolation/degradation, stop conditions, and escalation owners.
 
-**Bài tập D — Break-glass operation.** Nhóm kiểm tra identity, approval, audit, expiry và post-action review.
+**Exercise D — Break-glass operation.** Team checks identity, approval, audit, expiry, and post-action review.
 
-**Bài tập E — Rollback validation fail.** Nhóm quyết định giữ scope, forward fix hoặc chuyển recovery specialist mà không thử đi thử lại.
+**Exercise E — Failed rollback validation.** Team decides to hold scope, forward fix, or bring in recovery specialists without retrying repeatedly.
 
-**Bài tập F — Runbook stale.** Nhóm phát hiện command/target không còn đúng, dừng và mở quy trình cập nhật/approval.
+**Exercise F — Stale runbook.** Team detects inaccurate commands/targets, stops, and opens the update/approval process.
 
-### 24.2. Câu hỏi postmortem
+### 24.2. Postmortem questions
 
-- Runbook có preconditions và cách xác minh rõ?
-- Stop conditions có measurable signal, threshold, scope và action?
-- Người trực có stop-work authority?
-- Escalation path có role/on-call đúng và response time phù hợp?
-- Technical escalation và authority escalation có phân biệt?
-- Approval/dual control có thực chất?
-- Rollback có kiểm tra schema, data và external side effects?
-- Restore/compensation có RPO/RTO và audit?
-- Checkpoint có kiểm tra business/data/security cùng health?
-- Decision log có evidence, owner, approver và outcome?
-- Runbook đã được test với failure injection/game day?
-- Có action owner và deadline để sửa gap?
+- Did the runbook have clear preconditions and verification methods?
+- Did stop conditions have measurable signals, thresholds, scope, and actions?
+- Did on-call responders have stop-work authority?
+- Did escalation paths have accurate roles/on-call and suitable response times?
+- Were technical escalation and authority escalation distinguished?
+- Were approvals/dual control substantive?
+- Did rollback check schemas, data, and external side effects?
+- Did restore/compensation include RPO/RTO and audits?
+- Did checkpoints verify business/data/security alongside health?
+- Did the decision log include evidence, owner, approver, and outcome?
+- Had the runbook been tested with failure injection/game days?
+- Are there action owners and deadlines to fix gaps?
 
-Hành động cải tiến nên có owner, deadline và tiêu chí nghiệm thu: stop-condition catalog, escalation matrix, approval map, rollback compatibility tests, safe-command templates, decision record, runbook versioning và game day. Tập trung cải thiện hệ thống và guardrails, không quy lỗi cho cá nhân.
+Improvement actions should have owners, deadlines, and acceptance criteria: stop-condition catalog, escalation matrix, approval map, rollback compatibility tests, safe-command templates, decision records, runbook versioning, and game days. Focus on improving systems and guardrails, not blaming individuals.
 
-## 25. Checklist cho mỗi runbook/playbook
+## 25. Checklist for every runbook/playbook
 
-- [ ] Mục tiêu, scope, service, environment và owner rõ.
-- [ ] Runbook version, last tested date và source policy được ghi.
-- [ ] Preconditions có cách xác minh và expected result.
-- [ ] Trigger có signal, threshold, window và scope.
-- [ ] Continue conditions/checkpoints được định nghĩa.
-- [ ] Stop/pause/abort conditions có action và owner.
-- [ ] Stop-work authority và cách phát tín hiệu rõ.
-- [ ] Escalation matrix có trigger, role, route và decision needed.
-- [ ] Technical escalation tách khỏi authority/risk escalation.
-- [ ] Approval và dual control theo risk class.
-- [ ] Break-glass có identity, reason, scope, expiry và audit.
-- [ ] Rollback/restore/compensation/forward fix được phân biệt.
-- [ ] Reversal preconditions gồm schema, data, side effects và capacity.
-- [ ] Stop conditions sau reversal và alternate safe state rõ.
-- [ ] Command có explicit target, read-only precheck và expected output.
-- [ ] Validation kiểm tra technical, journey, data, dependency, security và operations.
-- [ ] Decision log ghi evidence, actor, approver và result.
-- [ ] Manual fallback và failure handling được mô tả.
-- [ ] Runbook đã tabletop/simulation/game day.
-- [ ] Threshold, owner, link và command được review khi hệ thống thay đổi.
-- [ ] Findings có owner, due date và verification.
+- [ ] Purpose, scope, service, environment, and owner are clear.
+- [ ] Runbook version, last tested date, and source policy are recorded.
+- [ ] Preconditions have verification methods and expected results.
+- [ ] Triggers include signal, threshold, window, and scope.
+- [ ] Continue conditions/checkpoints are defined.
+- [ ] Stop/pause/abort conditions have actions and owners.
+- [ ] Stop-work authority and signaling method are clear.
+- [ ] Escalation matrix includes trigger, role, route, and decision needed.
+- [ ] Technical escalation is separated from authority/risk escalation.
+- [ ] Approval and dual control match risk class.
+- [ ] Break-glass includes identity, reason, scope, expiry, and audit.
+- [ ] Rollback/restore/compensation/forward fix are distinguished.
+- [ ] Reversal preconditions cover schema, data, side effects, and capacity.
+- [ ] Post-reversal stop conditions and alternate safe states are clear.
+- [ ] Commands have explicit targets, read-only prechecks, and expected output.
+- [ ] Validation checks technical, journey, data, dependency, security, and operations.
+- [ ] Decision log records evidence, actor, approver, and result.
+- [ ] Manual fallback and failure handling are described.
+- [ ] Runbook has undergone tabletop/simulation/game day.
+- [ ] Thresholds, owners, links, and commands are reviewed when systems change.
+- [ ] Findings have owners, due dates, and verification.
 
-**Ghi nhớ:** Runbook tốt không chỉ nói phải làm gì; nó nói rõ khi nào được làm, khi nào phải dừng, ai có quyền quyết định và làm sao biết thao tác đã an toàn. Ghi stop conditions có thể đo, escalation points theo chuyên môn/quyền hạn, và reversal plan tính cả schema, dữ liệu lẫn side effect. Khi precondition hoặc evidence không đạt, giữ trạng thái an toàn, ghi decision và chuyển cấp thay vì tiếp tục theo quán tính.
+**Takeaway:** A good runbook does not just say what to do; it states when you may do it, when you must stop, who has authority to decide, and how to know the operation is safe. Write measurable stop conditions, escalation points by expertise/authority, and reversal plans accounting for schemas, data, and side effects. When preconditions or evidence fall short, hold a safe state, record the decision, and escalate instead of continuing out of inertia.

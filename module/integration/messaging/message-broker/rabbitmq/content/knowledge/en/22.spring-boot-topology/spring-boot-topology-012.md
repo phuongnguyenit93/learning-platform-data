@@ -1,86 +1,86 @@
-# Cấu hình có điều kiện và tránh tạo nhầm tài nguyên ở môi trường thật
+# Conditional Configuration and Avoiding Accidental Resource Creation in Real Environments
 
-## 1. Vấn đề: một ứng dụng có thể vô tình sửa topology RabbitMQ
+## 1. Problem: An Application Can Accidentally Alter RabbitMQ Topology
 
-Trong hệ thống nhắn tin bất đồng bộ, RabbitMQ broker lưu các **exchange**, **queue**, **binding**, virtual host và nhiều thuộc tính vận hành. Với Spring Boot và Spring AMQP, người phát triển thường khai báo những tài nguyên này dưới dạng `@Bean` rồi để `RabbitAdmin` tạo chúng tự động khi ứng dụng kết nối đến broker. Cách làm đó thuận tiện trong môi trường học tập, nhưng có thể gây sự cố khi cùng một ứng dụng được triển khai sang staging hoặc production.
+In an asynchronous messaging system, the RabbitMQ broker stores **exchanges**, **queues**, **bindings**, virtual hosts, and various operational settings. With Spring Boot and Spring AMQP, developers often declare these resources as `@Bean` definitions and let `RabbitAdmin` create them automatically when the application connects to the broker. That approach is convenient in learning environments, yet can cause incidents when the same application is deployed to staging or production.
 
-Ví dụ, một developer đặt `QueueBuilder.durable("orders.created.q")` trong cấu hình dùng chung. Khi service được khởi động bằng tài khoản có quyền `configure` ở vhost production, `RabbitAdmin` có thể cố khai báo queue đó. Nếu queue chưa tồn tại, một tài nguyên mới xuất hiện ngoài kế hoạch; nếu tên queue đã tồn tại nhưng thuộc tính không tương thích, broker có thể từ chối bằng lỗi `PRECONDITION_FAILED`. Tình huống nghiêm trọng hơn xảy ra khi mã thử nghiệm dùng tên chung, TTL/DLX khác chuẩn hoặc tự gửi message mẫu lúc khởi động.
+For instance, a developer places `QueueBuilder.durable("orders.created.q")` in shared configuration. When the service starts using an account that holds `configure` permission in a production vhost, `RabbitAdmin` can attempt to declare that queue. If the queue does not exist yet, an unplanned resource appears; if a queue with that name already exists with incompatible properties, the broker may reject it with `PRECONDITION_FAILED`. More serious incidents occur when test code uses generic names, non-standard TTL/DLX settings, or emits sample messages at startup.
 
-Bài này thuộc chương **Spring Boot và topology** trong module `INTEGRATION_MESSAGING_MESSAGE_BROKER_RABBITMQ`. Mục tiêu của module là triển khai RabbitMQ qua Java hoặc Spring AMQP, quản lý exchange/queue/binding/routing, publisher confirm, consumer acknowledgement, retry, dead-letter, quorum queue, giới hạn tải, bảo mật và vận hành cụm. Ở đây ta tập trung vào **điều kiện được phép khai báo tài nguyên**, một yêu cầu nền tảng trước khi đưa các phần còn lại lên môi trường thật.
+This lesson belongs to the **Spring Boot and topology** chapter in the `INTEGRATION_MESSAGING_MESSAGE_BROKER_RABBITMQ` module. The module covers implementing RabbitMQ via Java or Spring AMQP, managing exchanges/queues/bindings/routing, publisher confirms, consumer acknowledgements, retries, dead-lettering, quorum queues, load limiting, security, and cluster operations. Here we focus on **conditioning when resource declaration is allowed**—a foundational prerequisite before taking the rest into real environments.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt Spring bean mô tả topology với tài nguyên đã được khai báo trên broker.
-2. Dùng `@Profile` và `@ConditionalOnProperty` để chỉ tạo bean topology trong môi trường được cho phép.
-3. Dùng `spring.rabbitmq.dynamic=false` để tắt bean `AmqpAdmin` do Spring Boot tự cấu hình trong điều kiện thông thường.
-4. Thiết kế cấu hình **mặc định không khai báo** và chỉ bật chức năng đó có chủ đích ở local/test.
-5. Kiểm chứng bằng log, RabbitMQ Management UI và quyền tài khoản rằng ứng dụng production chỉ dùng các tài nguyên được cấp trước.
+1. Distinguish Spring beans describing topology from resources actually declared on the broker.
+2. Use `@Profile` and `@ConditionalOnProperty` so topology beans are created only in permitted environments.
+3. Use `spring.rabbitmq.dynamic=false` to disable the default `AmqpAdmin` bean auto-configured by Spring Boot under normal conditions.
+4. Design a **non-declaring-by-default** configuration and enable declaration intentionally only in local/test.
+5. Verify via logs, the RabbitMQ Management UI, and account permissions that production apps only use pre-provisioned resources.
 
-## 2. Hiểu đúng điểm có thể phát sinh side effect
+## 2. Pinpointing Where Side Effects Occur
 
-`Queue`, `TopicExchange`, `Binding` trong Spring AMQP là **đối tượng Java** dùng để mô tả topology. Tạo chúng thành bean không tự nó gửi lệnh AMQP tới RabbitMQ. `RabbitAdmin` là thành phần thực hiện khai báo `exchange.declare`, `queue.declare` và `queue.bind` qua một Spring `ConnectionFactory`, thường khi một connection mới được mở qua `CachingConnectionFactory` nếu cơ chế tự khai báo được bật.
+`Queue`, `TopicExchange`, and `Binding` in Spring AMQP are **Java objects** used to describe topology. Defining them as beans does not by itself send AMQP commands to RabbitMQ. `RabbitAdmin` is the component executing `exchange.declare`, `queue.declare`, and `queue.bind` through a Spring `ConnectionFactory`—typically when a new connection opens via `CachingConnectionFactory` if auto-declaration is enabled.
 
 ```mermaid
 flowchart TB
-    P[Spring Boot khởi động] --> B[Tạo bean Queue / Exchange / Binding]
-    B --> C{Có RabbitAdmin tự khai báo<br/>và connection được mở?}
-    C -->|Không| J[Chỉ tồn tại mô tả trong JVM]
-    C -->|Có| D[RabbitAdmin gửi lệnh declare]
+    P[Spring Boot starts] --> B[Create Queue / Exchange / Binding beans]
+    B --> C{Auto-declaring RabbitAdmin exists<br/>and connection opens?}
+    C -->|No| J[Exists only as descriptors in the JVM]
+    C -->|Yes| D[RabbitAdmin sends declare commands]
     D --> R[(RabbitMQ broker)]
-    R --> S{Tài nguyên và quyền hợp lệ?}
-    S -->|Có| O[Topology được tạo hoặc xác nhận tồn tại]
-    S -->|Không| E[ACCESS_REFUSED / PRECONDITION_FAILED / lỗi khác]
+    R --> S{Resources and permissions valid?}
+    S -->|Yes| O[Topology created or confirmed equivalent]
+    S -->|No| E[ACCESS_REFUSED / PRECONDITION_FAILED / other error]
 ```
 
-Các điểm cần phân biệt:
+Key distinctions:
 
-- **Spring Boot** quản lý cấu hình ứng dụng và có thể tự tạo `RabbitAdmin` theo điều kiện auto-configuration.
-- **Spring AMQP/Spring Rabbit** cung cấp `RabbitAdmin`, `RabbitTemplate`, `@RabbitListener`, abstraction `Declarable` và listener container.
-- **RabbitMQ Java Client** ở tầng dưới cùng gửi các lệnh AMQP qua connection/channel tới broker.
-- **RabbitMQ broker** mới là nơi xác thực quyền, tạo/so khớp tài nguyên và áp dụng queue policy.
+- **Spring Boot** manages application configuration and can auto-create `RabbitAdmin` under auto-configuration conditions.
+- **Spring AMQP/Spring Rabbit** supplies `RabbitAdmin`, `RabbitTemplate`, `@RabbitListener`, the `Declarable` abstraction, and listener containers.
+- **RabbitMQ Java Client** at the bottom layer sends AMQP commands over connections/channels to the broker.
+- **RabbitMQ broker** authenticates permissions, creates/matches resources, and applies queue policies.
 
-`RabbitAdmin` khai báo khi có kết nối không có nghĩa framework liên tục đối chiếu mọi tài nguyên và tự sửa sai khác. Một khai báo lại queue đang tồn tại chỉ thành công khi các thuộc tính được broker yêu cầu tương thích; việc đổi loại queue hay chuyển dữ liệu phải có quy trình migration riêng.
+`RabbitAdmin` declaring on connection open does not mean the framework continuously reconciles every resource and fixes drift automatically. Redeclaring an existing queue only succeeds when broker-required properties are equivalent; changing queue type or migrating data requires a dedicated migration process.
 
-## 3. Quy tắc thiết kế: mặc định không tạo tài nguyên
+## 3. Design Rule: Do Not Create Resources by Default
 
-Một chính sách dễ kiểm soát là **fail-closed**: nếu không chủ động bật tính năng, ứng dụng chỉ publish/consume qua topology được chuẩn bị từ trước.
+An easily audited policy is **fail-closed**: unless explicitly enabled, the application only publishes/consumes using pre-prepared topology.
 
-| Môi trường | Ví dụ Spring profile | Ai khai báo topology? | `app.messaging.topology.declare` | `spring.rabbitmq.dynamic` |
+| Environment | Example Spring profile | Who declares topology? | `app.messaging.topology.declare` | `spring.rabbitmq.dynamic` |
 | --- | --- | --- | --- | --- |
-| Local | `local` | Ứng dụng Spring AMQP để thực hành | `true` | `true` |
-| Test tích hợp | `test` | Ứng dụng trong broker/vhost cô lập | `true` | `true` |
-| Staging | `staging` | Pipeline/IaC hoặc bước triển khai được phê duyệt | `false` | `false` |
-| Production | `prod` | Pipeline/IaC hoặc bộ phận sở hữu topology | `false` | `false` |
-| Không xác định profile | Mặc định | Không tự khai báo | `false` | `false` |
+| Local | `local` | Spring AMQP app for hands-on development | `true` | `true` |
+| Integration test | `test` | Application inside an isolated broker/vhost | `true` | `true` |
+| Staging | `staging` | Pipeline/IaC or approved deployment step | `false` | `false` |
+| Production | `prod` | Pipeline/IaC or topology-owning team | `false` | `false` |
+| Unspecified profile | Default | Does not auto-declare | `false` | `false` |
 
-Đây là **một chính sách mẫu**; team có thể chủ động cho phép ứng dụng khai báo tài nguyên ở staging/production nếu trách nhiệm và quyền được xác định rõ. Điều quan trọng là không để sự lựa chọn đó xảy ra chỉ vì đã thêm starter hoặc quên một biến môi trường.
+This is a **sample policy**; a team may intentionally allow applications to declare resources in staging/production when ownership and permissions are clearly defined. What matters is ensuring that choice never happens accidentally just from adding a starter or omitting an environment variable.
 
-Nên áp dụng đồng thời ba lớp kiểm soát:
+Apply three layers of control simultaneously:
 
-1. **Điều kiện trong code:** chỉ đăng ký các bean topology phù hợp với profile/property được phép.
-2. **Điều kiện ở framework:** kiểm soát việc tạo `RabbitAdmin` và tính năng tự khai báo của listener container.
-3. **Điều kiện ở broker:** cấp quyền tối thiểu; tài khoản service không có quyền `configure` nếu service không sở hữu việc khai báo.
+1. **Code conditions:** register topology beans only for allowed profiles/properties.
+2. **Framework controls:** govern `RabbitAdmin` creation and listener container auto-declaration.
+3. **Broker controls:** grant least-privilege permissions; withhold `configure` permission from service accounts that do not own declarations.
 
-Hai lớp đầu tránh side effect do cấu hình ứng dụng; lớp thứ ba giới hạn hậu quả nếu một đoạn code hay một cấu hình khác vô tình thực hiện lệnh declare.
+The first two layers prevent configuration-driven side effects; the third bounds blast radius if other code or settings ever issue a declare command unexpectedly.
 
-## 4. Các công cụ cấu hình có điều kiện của Spring
+## 4. Spring's Conditional Configuration Tools
 
-### 4.1. `@Profile`: giới hạn bean theo môi trường
+### 4.1. `@Profile`: Limiting Beans by Environment
 
 ```java
 @Configuration
 @Profile({"local", "test"})
 class LocalTopologyConfiguration {
-    // Các @Bean Queue, Exchange, Binding chỉ được tạo
-    // khi ít nhất một trong hai profile local hoặc test đang active.
+    // Queue, Exchange, and Binding @Beans are registered only
+    // when at least one of local or test profiles is active.
 }
 ```
 
-`@Profile` được đánh giá khi Spring xây dựng ApplicationContext. Nếu profile không phù hợp, bean cấu hình và những `@Bean` bên trong không được đăng ký. Tên profile là quy ước của ứng dụng, không phải tên môi trường do RabbitMQ tự cung cấp.
+`@Profile` is evaluated while Spring builds the `ApplicationContext`. If the profile does not match, the configuration class and its `@Bean` definitions are not registered. Profile names are application conventions, not environment names supplied by RabbitMQ.
 
-Không nên chỉ dùng `@Profile("!prod")` làm rào chắn bảo vệ production: nếu quên bật `prod` hoặc đánh sai tên profile, điều kiện phủ định có thể trở thành `true`. Dùng **danh sách cho phép tường minh** (`local`, `test`) rõ hơn cho các tài nguyên demo.
+Avoid relying solely on `@Profile("!prod")` as a production safeguard: if someone forgets to activate `prod` or misspells the profile name, the negated condition evaluates to `true`. Use an **explicit allowlist** (`local`, `test`) for demo/dev resources.
 
-### 4.2. `@ConditionalOnProperty`: bật bằng một công tắc rõ ràng
+### 4.2. `@ConditionalOnProperty`: Enabling via an Explicit Switch
 
 ```java
 @Configuration
@@ -91,13 +91,13 @@ Không nên chỉ dùng `@Profile("!prod")` làm rào chắn bảo vệ producti
     matchIfMissing = false
 )
 class ConditionalTopologyConfiguration {
-    // Chỉ kích hoạt khi app.messaging.topology.declare=true.
+    // Activates only when app.messaging.topology.declare=true.
 }
 ```
 
-Điều kiện này không thỏa khi property thiếu hoặc có giá trị khác `true`. `matchIfMissing=false` được ghi tường minh để thể hiện chủ ý. Đặt property tự định nghĩa dưới namespace `app.*` giúp tách **quyết định ứng dụng có tạo bean topology hay không** khỏi cấu hình tích hợp RabbitMQ của Spring Boot.
+This condition evaluates to false when the property is missing or set to anything other than `true`. `matchIfMissing=false` is written explicitly to state the intent. Placing custom properties under `app.*` separates **whether the app creates topology beans** from Spring Boot's built-in RabbitMQ integration settings.
 
-### 4.3. `spring.rabbitmq.dynamic`: kiểm soát admin mặc định của Boot
+### 4.3. `spring.rabbitmq.dynamic`: Controlling Boot's Default Admin
 
 ```yaml
 spring:
@@ -105,11 +105,11 @@ spring:
     dynamic: false
 ```
 
-Trong cấu hình Spring Boot AMQP thông thường, property `spring.rabbitmq.dynamic` điều khiển việc Boot tự tạo `AmqpAdmin` nếu đủ điều kiện. Đặt `false` ngăn cơ chế tự tạo **admin mặc định** đó. Tuy nhiên, nó **không cấm** code khác tự tạo `RabbitAdmin`, gọi `AmqpAdmin.declareQueue(...)` hoặc sử dụng Java Client trực tiếp để declare.
+In standard Spring Boot AMQP configuration, `spring.rabbitmq.dynamic` controls whether Boot auto-creates `AmqpAdmin` when conditions are met. Setting `false` prevents creating that **default admin**. However, it **does not prohibit** other code from creating a `RabbitAdmin`, calling `AmqpAdmin.declareQueue(...)`, or calling the Java Client directly.
 
-Nếu muốn có admin nhưng chỉ cho phép khai báo thủ công, có thể tạo `RabbitAdmin` riêng và gọi `setAutoStartup(false)`, rồi chủ động gọi `initialize()` hoặc các phương thức `declare...()` trong một luồng cấp tài nguyên đã kiểm soát. Cũng phải kiểm tra listener container: một số cấu hình `autoDeclare` có thể yêu cầu admin khai báo lại khi thiếu queue.
+If you want an admin that only declares manually, define a custom `RabbitAdmin`, call `setAutoStartup(false)`, and invoke `initialize()` or `declare...()` explicitly inside a controlled provisioning path. Also review listener containers: certain `autoDeclare` settings can ask an admin to redeclare when a queue is missing.
 
-### 4.4. Không nhầm `shouldDeclare` với điều kiện tạo bean
+### 4.4. Do Not Confuse `shouldDeclare` with Conditional Bean Creation
 
 ```java
 @Bean
@@ -120,11 +120,11 @@ Queue externalQueue() {
 }
 ```
 
-Với `setShouldDeclare(false)`, bean vẫn tồn tại trong Spring Context nhưng sẽ bị bỏ qua khi `RabbitAdmin` quét declarable để khai báo tự động. `@ConditionalOnProperty`/`@Profile` có thể khiến **bean không tồn tại**; hai cơ chế này giải quyết hai nhu cầu khác nhau.
+With `setShouldDeclare(false)`, the bean still exists in the Spring Context, yet `RabbitAdmin` skips it during automatic declarable scanning. `@ConditionalOnProperty`/`@Profile` prevent **the bean from existing at all**; the two mechanisms serve different needs.
 
-## 5. Ví dụ hoàn chỉnh: khai báo topology chỉ ở `local` hoặc `test`
+## 5. Complete Example: Declaring Topology Only in `local` or `test`
 
-Ta xây dựng một Spring Boot service gửi sự kiện đơn hàng tới topic exchange `orders.events.x`, routing key `orders.created`, và một consumer đọc queue `orders.created.q`. Trong local/test, ứng dụng được phép tạo topology. Trong production, exchange/queue/binding phải được hạ tầng tạo trước; ứng dụng dùng đúng tên đó để publish/consume.
+We build a Spring Boot service sending order events to topic exchange `orders.events.x` with routing key `orders.created`, and a consumer reading queue `orders.created.q`. In `local`/`test`, the application is permitted to create the topology. In production, infrastructure must pre-create the exchange/queue/binding; the application uses those exact names to publish/consume.
 
 ```mermaid
 flowchart LR
@@ -135,9 +135,9 @@ flowchart LR
     ADMIN -. local/test: declare .-> Q
 ```
 
-### 5.1. Dependency
+### 5.1. Dependencies
 
-Trong dự án Maven đã sử dụng Spring Boot parent hoặc BOM để quản lý dependency, thêm:
+In a Maven project already using the Spring Boot parent or BOM for dependency management, add:
 
 ```xml
 <dependency>
@@ -146,7 +146,7 @@ Trong dự án Maven đã sử dụng Spring Boot parent hoặc BOM để quản
 </dependency>
 ```
 
-Hoặc với Gradle Kotlin DSL:
+Or in Gradle Kotlin DSL:
 
 ```kotlin
 dependencies {
@@ -154,11 +154,11 @@ dependencies {
 }
 ```
 
-Starter đưa Spring AMQP/Spring Rabbit cùng RabbitMQ Java Client vào classpath. Trong ví dụ này, không cần tự khởi tạo `com.rabbitmq.client.ConnectionFactory`: Spring Boot quản lý `CachingConnectionFactory` và `RabbitTemplate` bằng auto-configuration thông thường.
+The starter puts Spring AMQP/Spring Rabbit and the RabbitMQ Java Client onto the classpath. In this example, you do not need to instantiate `com.rabbitmq.client.ConnectionFactory` manually: Spring Boot manages `CachingConnectionFactory` and `RabbitTemplate` via normal auto-configuration.
 
-### 5.2. Cấu hình mặc định: tắt khai báo
+### 5.2. Default Configuration: Declaration Disabled
 
-Trong `src/main/resources/application.yml`:
+In `src/main/resources/application.yml`:
 
 ```yaml
 spring:
@@ -176,13 +176,13 @@ app:
       declare: false
 ```
 
-Cấu hình dùng biến môi trường cho thông tin broker, vhost và credentials để tránh vô tình kết nối sai broker hay ghi mật khẩu vào repository. Các biến không có giá trị mặc định phải được cung cấp khi chạy. Port `5672` chỉ là port AMQP không TLS phổ biến; khi broker yêu cầu TLS phải cấu hình TLS và listener tương ứng, thường ở port `5671`.
+The configuration uses environment variables for broker details, vhost, and credentials to avoid connecting to the wrong broker or committing passwords to the repository. Variables without default values must be supplied at runtime. Port `5672` is simply the common non-TLS AMQP port; when the broker requires TLS, configure TLS and the matching listener, typically on port `5671`.
 
-**Điểm quyết định:** `dynamic: false` và `declare: false` là giá trị trong file chung cho mọi môi trường. Không có môi trường nào tự khai báo topology chỉ vì kích hoạt ứng dụng lần đầu.
+**Key decision:** `dynamic: false` and `declare: false` sit in the shared baseline file for all environments. No environment auto-declares topology merely from launching the app for the first time.
 
-### 5.3. Bật hai công tắc riêng cho local
+### 5.3. Enabling Both Switches Specifically for Local
 
-Trong `src/main/resources/application-local.yml`:
+In `src/main/resources/application-local.yml`:
 
 ```yaml
 spring:
@@ -195,13 +195,13 @@ app:
       declare: true
 ```
 
-Đối với `application-test.yml` trong môi trường tích hợp độc lập, có thể dùng các giá trị tương tự, nhưng phải cấu hình broker/vhost **chỉ dành cho test**. Ví dụ này không sử dụng queue chung giữa môi trường thử nghiệm và production.
+For `application-test.yml` in an isolated integration test environment, you can use similar values, provided you configure a **test-only** broker/vhost. This setup avoids sharing queues between test and production environments.
 
-Khi chạy local, kích hoạt profile `local` qua cấu hình IDE, biến môi trường `SPRING_PROFILES_ACTIVE=local` hoặc tham số chương trình `--spring.profiles.active=local`. Đừng đặt `spring.profiles.active=local` cố định trong `application.yml` dùng chung cho production.
+When running locally, activate the `local` profile via your IDE run configuration, environment variable `SPRING_PROFILES_ACTIVE=local`, or program argument `--spring.profiles.active=local`. Never hardcode `spring.profiles.active=local` in the shared `application.yml` used for production.
 
-### 5.4. Bean topology chỉ có mặt khi cả hai điều kiện đều đúng
+### 5.4. Topology Beans Present Only When Both Conditions Hold
 
-Tạo `src/main/java/example/messaging/OrderTopologyConfiguration.java`:
+Create `src/main/java/example/messaging/OrderTopologyConfiguration.java`:
 
 ```java
 package example.messaging;
@@ -252,13 +252,13 @@ public class OrderTopologyConfiguration {
 }
 ```
 
-Spring kết hợp hai annotation điều kiện trên class theo **AND**: profile phải là `local` hoặc `test`, đồng thời property phải có giá trị `true`. Nếu chỉ một điều kiện thỏa mãn, các bean topology trong class vẫn không được tạo.
+Spring combines both class-level conditional annotations with **AND**: the active profile must be `local` or `test`, AND the property must equal `true`. If only one condition holds, the topology beans in this class are not registered.
 
-Lưu ý: đây là hai điều kiện của **Spring Context**, chưa phải một chính sách bảo mật tuyệt đối. Nếu môi trường production vô tình kích hoạt profile `local` và property `true`, các bean có thể được đăng ký. Do đó cần xác minh profile lúc triển khai, giới hạn quyền trên broker và kiểm tra việc tạo `RabbitAdmin`.
+Note: these are two **Spring Context** conditions, not an absolute security boundary. If a production deployment accidentally activates the `local` profile and sets the property to `true`, the beans will still register. Therefore verify profiles at deployment time, restrict permissions on the broker, and audit `RabbitAdmin` creation.
 
-### 5.5. Code publisher và consumer dùng chung ở mọi môi trường
+### 5.5. Publisher and Consumer Code Shared Across All Environments
 
-Tạo `src/main/java/example/messaging/OrderPublisher.java`:
+Create `src/main/java/example/messaging/OrderPublisher.java`:
 
 ```java
 package example.messaging;
@@ -284,7 +284,7 @@ public class OrderPublisher {
 }
 ```
 
-Tạo `src/main/java/example/messaging/OrderConsumer.java`:
+Create `src/main/java/example/messaging/OrderConsumer.java`:
 
 ```java
 package example.messaging;
@@ -298,12 +298,12 @@ public class OrderConsumer {
     @RabbitListener(queues = OrderTopologyConfiguration.QUEUE)
     public void handle(String orderId) {
         System.out.println("Received order: " + orderId);
-        // Xử lý nghiệp vụ; bổ sung idempotency và retry khi triển khai thật.
+        // Business logic; add idempotency and retries for real deployments.
     }
 }
 ```
 
-Và entry point `src/main/java/example/messaging/MessagingApplication.java`:
+And the entry point `src/main/java/example/messaging/MessagingApplication.java`:
 
 ```java
 package example.messaging;
@@ -319,27 +319,27 @@ public class MessagingApplication {
 }
 ```
 
-`@RabbitListener(queues = ...)` tham chiếu tên queue bằng hằng số, **không phụ thuộc việc `OrderTopologyConfiguration` có tạo bean hay không**. Vì thế cùng một publisher/consumer có thể chạy ở production với topology được cấp trước, còn local/test có thể tự khai báo. Với Spring Boot có starter AMQP, listener infrastructure được auto-configure trong cấu hình thông thường; tùy cách xây dựng dự án, có thể cần bật `@EnableRabbit` khi cấu hình không tự kích hoạt annotation processing.
+`@RabbitListener(queues = ...)` references the queue name via a constant, **independent of whether `OrderTopologyConfiguration` creates beans**. Thus, the exact same publisher/consumer runs in production against pre-provisioned topology while local/test can auto-declare. In Spring Boot with the AMQP starter, listener infrastructure is normally auto-configured; depending on project structure, you may need `@EnableRabbit` if annotation processing is not active automatically.
 
-Ví dụ chưa có endpoint gọi `publishCreated`: khi thử nghiệm, hãy gọi phương thức này từ một endpoint hoặc integration test trên broker đã cô lập. Tránh viết `ApplicationRunner` gửi đơn hàng thật ngay khi service khởi động, vì một lần deploy/restart sẽ vô tình phát thêm sự kiện.
+This example does not include an endpoint invoking `publishCreated`: during testing, call it from a dev endpoint or integration test on an isolated broker. Avoid writing an `ApplicationRunner` that emits a real order whenever the service starts, since any deploy/restart would inadvertently emit extra events.
 
-## 6. Những kênh khác có thể khai báo tài nguyên ngoài class đã chặn
+## 6. Other Channels That Can Declare Resources Outside the Blocked Class
 
-Chặn `OrderTopologyConfiguration` là cần thiết nhưng chưa đủ để đảm bảo **không có lệnh declare nào** trong toàn ứng dụng. Kiểm tra các nguồn khác sau:
+Gating `OrderTopologyConfiguration` is necessary yet insufficient to guarantee **zero declare commands** across the entire application. Audit these additional sources:
 
-| Nguồn | Vì sao có thể tạo tài nguyên? | Cách kiểm soát |
+| Source | Why can it create resources? | How to control |
 | --- | --- | --- |
-| `RabbitAdmin` do ứng dụng tự định nghĩa | `spring.rabbitmq.dynamic=false` chỉ kiểm soát admin mặc định do Boot tạo. | Rà soát bean `AmqpAdmin`, `RabbitAdmin`, `autoStartup`, phương thức `initialize()` và `declare...()`. |
-| `@RabbitListener` dùng `bindings = @QueueBinding(...)` | Annotation có thể khai báo topology trực tiếp qua infrastructure Spring. | Với production đã provision, ưu tiên `@RabbitListener(queues = "...")`; rà soát các annotation khai báo inline. |
-| Listener container có `autoDeclare` | Container có thể yêu cầu admin khai báo lại declarable khi phát hiện queue thiếu. | Kiểm tra cấu hình listener container và admin được cung cấp, đặc biệt nếu có admin thủ công. |
-| Code tự gọi `amqpAdmin.declareQueue(...)` | Đây là thao tác khai báo tường minh, độc lập với thời điểm Boot tạo admin. | Đặt sau một luồng provisioning được ủy quyền; không gọi từ business path production không được phép. |
-| Native `com.rabbitmq.client.Channel` | `channel.queueDeclare(...)` gửi lệnh trực tiếp qua Java Client. | Tìm các lời gọi declare và áp dụng cùng chính sách ownership/quyền. |
-| Library hoặc module tích hợp khác | Có thể tự tạo admin/declarable hoặc yêu cầu queue riêng. | Kiểm tra bean thực tế và release notes trước triển khai. |
+| Application-defined `RabbitAdmin` | `spring.rabbitmq.dynamic=false` only governs Boot's default admin. | Audit `AmqpAdmin`/`RabbitAdmin` beans, `autoStartup`, `initialize()`, and `declare...()` calls. |
+| `@RabbitListener` using `bindings = @QueueBinding(...)` | Annotation can declare topology directly via Spring listener infrastructure. | For pre-provisioned production, prefer `@RabbitListener(queues = "...")`; audit inline declarations. |
+| Listener container with `autoDeclare` | Container can ask an admin to redeclare declarables if a queue is missing. | Check listener container settings and supplied admin, especially with manual admins. |
+| Code calling `amqpAdmin.declareQueue(...)` directly | Explicit declaration call independent of Boot admin auto-creation. | Gate behind an authorized provisioning workflow; never invoke on unpermitted production business paths. |
+| Native `com.rabbitmq.client.Channel` | `channel.queueDeclare(...)` sends commands directly via the Java Client. | Search for declare calls and enforce the same ownership/permission rules. |
+| Other libraries or integration modules | May register their own admin/declarables or require private queues. | Inspect live beans and release notes before deployment. |
 
-Ví dụ annotation dưới đây có thể khiến topology được khai báo qua listener infrastructure nếu có admin tương ứng, dù bạn không viết `@Bean Queue` riêng:
+The annotation below can cause topology to be declared via listener infrastructure when a suitable admin is present, even without a separate `@Bean Queue`:
 
 ```java
-// Ví dụ dành cho môi trường được phép tự tạo topology.
+// Example for environments permitted to self-create topology.
 @RabbitListener(bindings = @QueueBinding(
     value = @Queue(value = "orders.created.q", durable = "true"),
     exchange = @Exchange(value = "orders.events.x", type = "topic"),
@@ -350,36 +350,36 @@ public void handle(String payload) {
 }
 ```
 
-Các annotation tương ứng thuộc `org.springframework.amqp.rabbit.annotation`. Đối với production, nơi hạ tầng sở hữu queue và binding, dùng `@RabbitListener(queues = "orders.created.q")` dễ nhận biết trách nhiệm hơn; đồng thời bảo đảm queue tồn tại trước khi listener bắt đầu.
+These annotations belong to `org.springframework.amqp.rabbit.annotation`. For production, where infrastructure owns queues and bindings, `@RabbitListener(queues = "orders.created.q")` makes responsibility clearer; ensure the queue exists before the listener starts.
 
-## 7. Quyền trên broker là lớp bảo vệ độc lập
+## 7. Broker Permissions Are an Independent Safeguard
 
-RabbitMQ phân quyền tài khoản theo virtual host và các nhóm `configure`, `write`, `read`. Khi service chỉ cần publish/consume, hãy cấp đúng quyền cần thiết cho exchange/queue dựa trên hoạt động thực tế và **không cấp quyền `configure` rộng rãi**. Tài khoản dùng để provision topology có thể khác tài khoản ứng dụng chạy thường xuyên.
+RabbitMQ enforces account permissions by virtual host across `configure`, `write`, and `read`. When a service only needs to publish/consume, grant permissions scoped to the exact exchanges/queues needed for its actual operations and **do not grant broad `configure` permissions**. The account used to provision topology can be separate from the runtime service account.
 
-| Vai trò | Việc cần làm | Quyền nên xem xét |
+| Role | Required work | Permissions to consider |
 | --- | --- | --- |
-| Pipeline/provisioner | Tạo exchange, queue, binding, áp dụng policy có kiểm soát. | Quyền khai báo/quản trị phù hợp, chỉ trong phạm vi được giao. |
-| Publisher service | Gửi tới exchange đã tồn tại. | Quyền `write` phù hợp trên exchange, không mặc định cần `configure`. |
-| Consumer service | Đọc từ queue đã tồn tại, ack/nack. | Quyền `read` phù hợp trên queue, không mặc định cần `configure`. |
-| Service sở hữu queue của chính mình | Có thể khai báo queue/binding theo quy ước. | Quyền `configure` có giới hạn tên tài nguyên và vhost. |
+| Pipeline / provisioner | Create exchanges, queues, bindings, apply controlled policies. | Appropriate declaration/admin permissions scoped strictly to assigned resources. |
+| Publisher service | Send to existing exchanges. | Appropriate `write` on exchanges; normally does not need `configure`. |
+| Consumer service | Read from existing queues, ack/nack. | Appropriate `read` on queues; normally does not need `configure`. |
+| Service owning its own queues | May declare queues/bindings by convention. | `configure` restricted to specific resource naming patterns and vhost. |
 
-Quyền chính xác còn phụ thuộc thao tác AMQP, binding, exchange và các policy cụ thể. Không suy ra rằng có quyền publish vào exchange thì tự động có quyền khai báo queue. Nếu tài khoản production không được phép declare nhưng code vẫn cố khai báo, bạn sẽ thấy `ACCESS_REFUSED`; đó là tín hiệu cần sửa cấu hình/ownership, không phải lý do để cấp quyền quản trị tràn lan.
+Exact permission checks also depend on the AMQP operation, bindings, exchanges, and policies. Do not assume permission to publish to an exchange implies permission to declare a queue. If a production account lacks declaration permission yet code still tries to declare, you will see `ACCESS_REFUSED`—treat that as a signal to fix configuration/ownership, not a reason to hand out blanket admin rights.
 
-**Tách vhost và tài khoản giữa local/test/staging/production.** Đặt tên `orders.created.q` giống nhau trong hai vhost khác nhau là có thể, nhưng không nên dùng cùng một vhost và cùng credential cho test và production. Kiểm tra chính xác `spring.rabbitmq.host`/`addresses`, port, vhost và TLS trước mỗi lần deploy. RabbitMQ Management UI (thường port `15672` nếu bật) phục vụ quan sát/quản trị HTTP, không phải cổng AMQP của Java Client.
+**Separate vhosts and accounts across local/test/staging/production.** Using the same `orders.created.q` name in two separate vhosts is fine, whereas sharing the same vhost and credentials between test and production is dangerous. Double-check `spring.rabbitmq.host`/`addresses`, port, vhost, and TLS before every deploy. The RabbitMQ Management UI (usually port `15672` if enabled) is for HTTP observability/admin, not the Java Client's AMQP port.
 
-## 8. Sai lầm hay gặp với điều kiện và topology
+## 8. Common Mistakes with Conditions and Topology
 
-### 8.1. Chỉ đặt `@Profile("!prod")`
+### 8.1. Relying Solely on `@Profile("!prod")`
 
-Nếu production không được gán profile `prod` (chẳng hạn do sai biến `SPRING_PROFILES_ACTIVE`), class sẽ hoạt động. Với tài nguyên demo, hãy ưu tiên `@Profile({"local", "test"})` và công tắc `app.messaging.topology.declare=true` chỉ được cấp trong môi trường cô lập. Có thể thêm kiểm tra triển khai đảm bảo production không kích hoạt các profile phục vụ thử nghiệm.
+If production fails to activate the `prod` profile (for example due to a misconfigured `SPRING_PROFILES_ACTIVE` variable), the class activates. For demo/dev resources, prefer `@Profile({"local", "test"})` paired with `app.messaging.topology.declare=true` supplied only in isolated environments. Add deployment checks confirming production never activates test profiles.
 
-### 8.2. Chỉ đặt `spring.rabbitmq.dynamic=false`
+### 8.2. Setting Only `spring.rabbitmq.dynamic=false`
 
-Property này điều khiển việc Boot tự tạo `AmqpAdmin` trong điều kiện thông thường; code tự tạo admin hoặc gọi `Channel.queueDeclare` vẫn có thể tác động tới broker. Hãy kết hợp với việc không đăng ký bean demo trên production và phân quyền đúng cho service.
+This property controls whether Boot creates the default `AmqpAdmin` under normal conditions; code that manually creates an admin or calls `Channel.queueDeclare` can still mutate the broker. Combine it with omitting demo beans in production and enforcing proper broker permissions.
 
-### 8.3. Hiểu sai rằng khai báo là nâng cấp schema
+### 8.3. Mistaking Declaration for Schema Migration
 
-Giả sử broker đã có classic queue `orders.created.q`. Một bản deploy mới đổi bean thành:
+Suppose the broker already has a classic queue `orders.created.q`. A new deploy changes the bean to:
 
 ```java
 QueueBuilder.durable("orders.created.q")
@@ -387,83 +387,83 @@ QueueBuilder.durable("orders.created.q")
         .build();
 ```
 
-RabbitMQ **không tự đổi classic queue sang quorum queue** chỉ vì nhận `queue.declare` cùng tên. Broker có thể từ chối `406 PRECONDITION_FAILED` do `x-queue-type` không tương thích và đóng channel khai báo. Để chuyển loại queue, cần một migration có kế hoạch: tạo queue mới, cập nhật binding/consumer, xử lý message cũ và nghiệm thu trước khi loại bỏ queue cũ.
+RabbitMQ **does not automatically convert a classic queue into a quorum queue** just because it receives a `queue.declare` with the same name. The broker can reject it with `406 PRECONDITION_FAILED` due to incompatible `x-queue-type` and close the declaring channel. Switching queue type requires a planned migration: create a new queue, update bindings/consumers, drain old messages, and verify before deleting the old queue.
 
-Tương tự, thay đổi `durable`, `autoDelete`, DLX, TTL hoặc queue arguments khác có thể cần thao tác thay đổi policy hoặc migration tùy thuộc thuộc tính/phiên bản RabbitMQ. Đừng dùng `RabbitAdmin.setIgnoreDeclarationExceptions(true)` để che giấu xung đột ngoài ý muốn.
+Similarly, changing `durable`, `autoDelete`, DLX, TTL, or other queue arguments may require policy changes or migration depending on the attribute and RabbitMQ version. Never use `RabbitAdmin.setIgnoreDeclarationExceptions(true)` to hide unintended conflicts.
 
-### 8.4. Coi `@ConditionalOnProperty` là khóa an toàn tuyệt đối
+### 8.4. Treating `@ConditionalOnProperty` as an Absolute Lock
 
-Nếu một operator hoặc deployment pipeline đặt nhầm `app.messaging.topology.declare=true` cùng profile cho phép, bean vẫn được tạo. Property có điều kiện giúp giảm sai sót cấu hình, nhưng vẫn cần quyền broker, CI/CD guardrail, hạ tầng riêng và quy trình review cho thay đổi topology.
+If an operator or deployment pipeline mistakenly sets `app.messaging.topology.declare=true` alongside an allowed profile, the beans will still be created. Conditional properties reduce configuration mistakes, yet you still need broker permissions, CI/CD guardrails, isolated infrastructure, and review workflows for topology changes.
 
-### 8.5. Tạo tên queue không gắn với vòng đời dữ liệu
+### 8.5. Creating Queue Names Unattached to a Data Lifecycle
 
-Một queue demo bền vững dùng tên chung có thể giữ dữ liệu sau khi ứng dụng ngừng chạy; nếu lại trỏ tới production, nó có thể tồn tại lâu dài mà không ai sở hữu. Tài nguyên thử nghiệm nên sử dụng vhost/broker cô lập, tên có quy ước rõ ràng và quy trình dọn dẹp **chỉ trong môi trường được cho phép**. Queue auto-delete/exclusive cũng không phải cơ chế thay thế việc quản lý tên và quyền.
+A durable demo queue with a generic name can retain messages after the app stops; if pointed at production, it can linger indefinitely with no clear owner. Test resources should use isolated vhosts/brokers, clear naming conventions, and cleanup procedures **only in authorized environments**. Auto-delete/exclusive flags are no substitute for proper naming and permission hygiene.
 
-## 9. Cách xác minh cấu hình trước khi triển khai
+## 9. How to Verify Configuration Before Deployment
 
-Đừng chỉ kiểm tra ứng dụng có khởi động được. Cần chứng minh **điều kiện khai báo hoạt động đúng ở từng môi trường** và trạng thái broker là điều mong đợi.
+Do not merely verify that the application starts. Prove that **declaration conditions work properly in each environment** and that broker state matches expectations.
 
-### Ma trận kiểm thử cấu hình
+### Configuration Test Matrix
 
-| Profile active | Property declare | Boot dynamic | Bean `OrderTopologyConfiguration`? | Kỳ vọng tự khai báo với ví dụ này |
+| Active profile | `declare` property | Boot `dynamic` | `OrderTopologyConfiguration` bean? | Expected auto-declaration in this example |
 | --- | --- | --- | --- | --- |
-| `local` | `true` | `true` | Có | Có khi connection được mở và admin hoạt động. |
-| `local` | `false` | `true` | Không | Không có bean topology ví dụ để admin khai báo. |
-| `prod` | `true` | `false` | Không | Không tự khai báo bởi cấu hình ví dụ; kiểm tra admin/code khác. |
-| `prod` | `false` | `false` | Không | Dùng topology đã được provision. |
-| Không active profile | `false` | `false` | Không | Không tự khai báo bởi cấu hình ví dụ. |
+| `local` | `true` | `true` | Present | Declares when connection opens and admin runs. |
+| `local` | `false` | `true` | Absent | No example topology beans for admin to declare. |
+| `prod` | `true` | `false` | Absent | Not auto-declared by example config; inspect other admins/code. |
+| `prod` | `false` | `false` | Absent | Uses pre-provisioned topology. |
+| No active profile | `false` | `false` | Absent | Not auto-declared by example config. |
 
-Lưu ý quan trọng: việc có bean và có `RabbitAdmin` cũng chưa đồng nghĩa tài nguyên xuất hiện ngay trong broker. Hoạt động declare thường được kích hoạt **khi connection đầu tiên được mở**. Để kiểm thử local một cách có chủ đích, có thể gọi `OrderPublisher.publishCreated(...)` bằng test/endpoint phát triển sau khi đã bật broker; không thêm thao tác publish mẫu vào mỗi lần khởi động production.
+Important note: having the beans and `RabbitAdmin` does not mean resources appear immediately on the broker. Declaration is normally triggered **when the first connection opens**. To test locally on purpose, invoke `OrderPublisher.publishCreated(...)` from a dev test/endpoint after starting the broker; never add sample publishing to every production startup.
 
-### Các bước thực hành theo môi trường
+### Environment-by-Environment Practice Steps
 
-1. **Local:** khởi động broker dành riêng cho dev, đặt `SPRING_PROFILES_ACTIVE=local` cùng biến môi trường kết nối; xác minh `dynamic=true`, `declare=true`, khởi chạy ứng dụng và kích hoạt publish thử. Kiểm tra exchange/queue/binding đúng vhost.
-2. **Local với công tắc tắt:** đặt `app.messaging.topology.declare=false`, dùng vhost thử nghiệm mới và khởi động lại. Xác minh các bean topology không xuất hiện trong context và không có tài nguyên mới do cấu hình này sinh ra. Consumer có thể báo lỗi queue thiếu; đó là kết quả phù hợp khi không provision topology.
-3. **Staging mô phỏng production:** provision exchange/queue/binding bằng pipeline hoặc công cụ quản trị trước; bật profile `staging`, giữ `dynamic=false`, `declare=false`; cho ứng dụng publish/consume và xác minh không có tài nguyên bất ngờ.
-4. **Kiểm tra quyền:** dùng tài khoản publish/consume không được cấp `configure` rộng. Nếu startup có lỗi declare, truy vết nguồn tạo admin hoặc lời gọi declare thay vì cấp thêm quyền ngay lập tức.
-5. **Kiểm thử sai khác:** trong một vhost test độc lập, cố ý khai báo tên queue với thuộc tính không tương thích rồi quan sát `PRECONDITION_FAILED`; dùng kết quả để kiểm tra quy trình thay đổi topology, tránh thử trên queue có dữ liệu thật.
-6. **Kiểm tra triển khai:** xem giá trị profile và property **sau khi hợp nhất các nguồn config** (file, biến môi trường, command line, config server...) để phát hiện override ngoài dự kiến.
+1. **Local:** start a dev-only broker, set `SPRING_PROFILES_ACTIVE=local` and connection env vars; verify `dynamic=true`, `declare=true`, start the app, and trigger a test publish. Verify the exchange/queue/binding in the right vhost.
+2. **Local with switch off:** set `app.messaging.topology.declare=false`, use a fresh test vhost, and restart. Confirm topology beans are absent from the context and no new resources are created by this config. The consumer may report the missing queue; that is the expected outcome without provisioning.
+3. **Production-like staging:** pre-provision the exchange/queue/binding via pipeline or admin tooling; enable the `staging` profile with `dynamic=false` and `declare=false`; run publish/consume and verify no unexpected resources appear.
+4. **Permission check:** use publish/consume accounts without broad `configure` permissions. If startup logs declaration errors, trace which admin or declare call issued them rather than immediately granting broader permissions.
+5. **Mismatch test:** in an isolated test vhost, intentionally declare a queue name with incompatible attributes and observe `PRECONDITION_FAILED`; use the test to validate your topology change process, avoiding queues with real data.
+6. **Deployment inspection:** inspect profile and property values **after merging all config sources** (files, environment variables, command line, config servers, etc.) to catch unexpected overrides.
 
-### Các dấu hiệu trong log và trên broker
+### Log and Broker Indicators
 
-| Dấu hiệu | Diễn giải cần kiểm tra | Hành động tiếp theo |
+| Indicator | Interpretation to check | Next action |
 | --- | --- | --- |
-| Có bean `Queue` nhưng chưa thấy queue trong Management UI | Chưa có connection hoặc không có admin khai báo. | Kiểm tra bean `AmqpAdmin`, vhost và thời điểm mở connection. |
-| Resource xuất hiện khi lần đầu publish | `RabbitAdmin` được kích hoạt trên connection đầu tiên. | Xác nhận profile/property/admin có đúng chủ đích. |
-| `ACCESS_REFUSED` khi declare | Ứng dụng cố quản lý tài nguyên ngoài quyền được cấp. | Xác định nơi phát sinh declare và ownership. |
-| `PRECONDITION_FAILED` khi declare | Thuộc tính của resource đã tồn tại không tương thích. | So sánh queue/exchange/arguments với topology thật và lập kế hoạch migration. |
-| Listener không tìm thấy queue | Topology chưa provision, nhầm vhost hoặc listener chạy trước bước cấp tài nguyên. | Đảm bảo resource tồn tại và phụ thuộc triển khai đúng thứ tự. |
-| Thấy queue không mong muốn trên production | Có thể còn admin thủ công, declarable khác, listener bindings hoặc job provisioning sai môi trường. | Kiểm tra log admin, audit của broker, config thực tế và tài khoản liên quan. |
+| `Queue` bean exists, yet queue not visible in Management UI | Connection not opened yet or no declaring admin active. | Inspect `AmqpAdmin` beans, vhost, and connection open timing. |
+| Resources appear upon first publish | `RabbitAdmin` triggered on the first connection. | Confirm profile/property/admin behavior matches intent. |
+| `ACCESS_REFUSED` on declare | App tried to manage resources beyond granted permissions. | Locate where declare originated and clarify ownership. |
+| `PRECONDITION_FAILED` on declare | Existing resource attributes are incompatible. | Compare queue/exchange/arguments against live topology and plan migration. |
+| Listener cannot find queue | Topology not provisioned, wrong vhost, or listener started before provisioning. | Ensure resources exist and enforce deployment ordering. |
+| Unexpected queue appears in production | Manual admin, another declarable, listener bindings, or wrong-environment job. | Audit admin logs, broker audit trail, effective config, and involved accounts. |
 
-## 10. Những điểm cần nhớ về an toàn message và vận hành
+## 10. Key Reminders on Message Safety and Operations
 
-Việc tắt tự khai báo **không** tự đảm bảo việc gửi nhận message hoạt động đúng. Trước khi service chạy production, cần provision topology nhất quán với publisher/consumer: exchange type, routing key, binding, queue type (classic/quorum), DLX, TTL, prefetch và các policy liên quan.
+Disabling auto-declaration **does not** by itself guarantee message delivery works correctly. Before running a service in production, provision topology consistent with publishers and consumers: exchange type, routing keys, bindings, queue type (classic/quorum), DLX, TTL, prefetch, and related policies.
 
-- **Publisher confirm** cho biết broker xác nhận publish theo cơ chế confirm; không chứng minh consumer đã xử lý thành công.
-- **Consumer acknowledgement** xác nhận delivery theo listener mode; không thay thế cơ chế idempotency khi message có thể bị giao lại.
-- **Retry/dead-letter** cần cấu hình có chủ đích ở ứng dụng và broker; không tự hoạt động đúng chỉ vì dùng `RabbitTemplate` và `@RabbitListener`.
-- **Quorum queue** cần được khai báo phù hợp với broker và không thể thay đổi kiểu queue đang tồn tại bằng redeclare đơn giản.
-- **Giới hạn tải** cần kết hợp prefetch, concurrency, giới hạn worker và quan sát `ready`/`unacked`; bật/tắt admin không phải công cụ kiểm soát tải.
-- **Bảo mật** cần quản lý secret, TLS và quyền user/vhost riêng cho từng môi trường.
+- **Publisher confirms** report broker acceptance per confirm semantics; they do not prove a consumer processed the message successfully.
+- **Consumer acknowledgements** confirm delivery per listener mode; they do not replace idempotency when messages can be redelivered.
+- **Retry/dead-lettering** must be deliberately configured in both the app and broker; they do not work automatically just by using `RabbitTemplate` and `@RabbitListener`.
+- **Quorum queues** must be declared compatibly with the broker and cannot replace an existing queue's type via a simple redeclare.
+- **Load limits** require combining prefetch, concurrency, worker bounds, and monitoring `ready`/`unacked`; toggling admin on/off is not a load-control tool.
+- **Security** requires per-environment secrets, TLS, and user/vhost permissions.
 
-Một kiến trúc production thông dụng là pipeline hạ tầng khai báo tài nguyên, service ứng dụng chỉ sử dụng exchange/queue được provision, và CI/CD kiểm tra contract giữa hai phía. Nếu tổ chức chủ động cho service tự sở hữu topology, hãy ghi rõ danh sách tài nguyên, quyền configure, cách migration và điều kiện deployment để tránh nhiều service cùng sửa một queue.
+A common production architecture has an infrastructure pipeline declare resources, application services consume/publish against pre-provisioned exchanges/queues, and CI/CD validate the contract between both sides. If an organization deliberately lets a service own its topology, document the resource list, `configure` permissions, migration path, and deployment conditions to prevent multiple services from mutating the same queue.
 
-## 11. Bài tập và câu hỏi tự đánh giá
+## 11. Exercises and Self-Assessment Questions
 
-**Bài tập 1 — Hai chế độ hoạt động.** Dùng ví dụ Java ở phần 5. Chạy một vhost `local` cho phép auto declare và một vhost `staging` được provision trước. Chứng minh rằng ứng dụng sử dụng cùng `RabbitTemplate` và `@RabbitListener` nhưng chỉ đăng ký bean `OrderTopologyConfiguration` khi có profile/property phù hợp.
+**Exercise 1 — Two operating modes.** Using the Java example in Section 5, run a `local` vhost permitting auto-declare and a pre-provisioned `staging` vhost. Demonstrate that the app uses the exact same `RabbitTemplate` and `@RabbitListener` while only registering `OrderTopologyConfiguration` beans under matching profile/property conditions.
 
-**Bài tập 2 — Phát hiện config nguy hiểm.** Giả lập trường hợp người triển khai quên active profile, hoặc chỉ đặt `spring.rabbitmq.dynamic=false` nhưng có bean `RabbitAdmin` tự định nghĩa. Nêu chính xác rào chắn nào còn hiệu lực và rào chắn nào bị bỏ qua.
+**Exercise 2 — Catching dangerous configs.** Simulate forgetting to activate the profile, or setting only `spring.rabbitmq.dynamic=false` while a custom `RabbitAdmin` bean is defined. Identify exactly which guardrails still hold and which are bypassed.
 
-**Bài tập 3 — Thiết kế ownership.** Một service phát sự kiện đơn hàng và ba service tiêu thụ cần queue riêng. Hãy phân định ai sở hữu exchange, queue/binding của từng consumer, tài khoản nào có quyền configure và cách kiểm thử topology contract trước production.
+**Exercise 3 — Ownership design.** One service emits order events and three consuming services each need their own queue. Assign ownership of the exchange, each consumer's queue/binding, which accounts receive `configure` permission, and how to validate the topology contract before production.
 
-**Câu hỏi ôn tập:**
+**Review questions:**
 
-1. Vì sao Spring bean `Queue` tồn tại chưa chứng minh broker có queue tương ứng?
-2. `@Profile({"local", "test"})` và `@ConditionalOnProperty` kết hợp theo điều kiện nào? Thiếu property có kích hoạt cấu hình ở ví dụ không?
-3. `spring.rabbitmq.dynamic=false` có chặn `channel.queueDeclare(...)` của Java Client không? Vì sao?
-4. `@RabbitListener(queues = "orders.created.q")` khác gì `@RabbitListener(bindings = @QueueBinding(...))` về ownership topology?
-5. Vì sao dùng `@Profile("!prod")` làm bảo vệ duy nhất có thể dẫn đến sai sót?
-6. Nếu thay classic queue bằng quorum queue nhưng giữ tên cũ, lỗi nào có thể xảy ra và cách xử lý đúng là gì?
-7. Nếu code cho phép khai báo nhưng tài khoản không có `configure` trên vhost, cần giải quyết vấn đề ở đâu?
+1. Why does the existence of a Spring `Queue` bean not prove the corresponding queue exists on the broker?
+2. How are `@Profile({"local", "test"})` and `@ConditionalOnProperty` combined? Does missing the property activate the example configuration?
+3. Does `spring.rabbitmq.dynamic=false` block Java Client `channel.queueDeclare(...)` calls? Why or why not?
+4. How do `@RabbitListener(queues = "orders.created.q")` and `@RabbitListener(bindings = @QueueBinding(...))` differ regarding topology ownership?
+5. Why can using `@Profile("!prod")` as the sole safeguard lead to mistakes?
+6. If you replace a classic queue with a quorum queue while keeping the old name, what error can occur and what is the proper fix?
+7. If code enables declaration yet the account lacks `configure` on the vhost, where should the issue be resolved?
 
-**Tiêu chí hoàn thành:** triển khai được cấu hình có điều kiện bằng profile và property, xác minh được `RabbitAdmin` chỉ khai báo tài nguyên ở môi trường cho phép, phân biệt được khai báo tự động với provisioning bên ngoài, và chứng minh được production dùng topology đã cấp trước theo quyền tối thiểu. Những nguyên tắc này giúp hệ thống Spring Boot và RabbitMQ mở rộng an toàn khi triển khai retry, dead-letter, quorum queue và các cơ chế nhắn tin đáng tin cậy.
+**Completion criteria:** implement conditional configuration with profiles and properties, verify `RabbitAdmin` declares resources only in permitted environments, distinguish automatic declaration from external provisioning, and demonstrate production running against pre-provisioned topology with least-privilege permissions. These principles enable safe scaling of Spring Boot and RabbitMQ as you introduce retries, dead-lettering, quorum queues, and reliable messaging patterns.

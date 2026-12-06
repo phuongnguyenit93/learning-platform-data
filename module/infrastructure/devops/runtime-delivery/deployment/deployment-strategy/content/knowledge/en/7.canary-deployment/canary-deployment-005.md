@@ -1,112 +1,112 @@
-# Chọn tỷ lệ ban đầu, thời gian quan sát và điều kiện tăng phạm vi
+# Choosing Initial Percentage, Observation Time, and Ramp-up Conditions
 
-> **Chương:** Triển khai Canary  
-> **Mô-đun:** `DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY`  
-> **Phạm vi:** lựa chọn tỷ trọng traffic Canary ban đầu, quy mô mẫu và cửa sổ quan sát; thiết kế điều kiện tăng phạm vi, giữ nguyên, dừng hoặc rollback dựa trên sức khỏe ứng dụng, SLO và chỉ số nghiệp vụ trên Kubernetes hoặc cloud.
+> **Chapter:** Canary Deployment  
+> **Module:** `DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY`  
+> **Scope:** choosing initial Canary traffic weight, sample size, and observation window; designing conditions to ramp up, hold, stop, or roll back based on application health, SLOs, and business metrics on Kubernetes or cloud.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Chọn tỷ lệ Canary khởi đầu theo mức độ rủi ro, lưu lượng, khả năng cô lập và năng lực xử lý của nhóm thử nghiệm.
-2. Phân biệt tỷ lệ request, tỷ lệ người dùng và tỷ lệ tài nguyên dành cho Canary.
-3. Tính số mẫu tối thiểu và thời gian quan sát cần thiết để phát hiện thay đổi về error rate hoặc latency.
-4. Thiết kế các cổng promotion dựa trên metric kỹ thuật, nghiệp vụ, độ tin cậy dữ liệu và điều kiện an toàn.
-5. Xác định khi nào nên tăng traffic, giữ nguyên để thu thập thêm dữ liệu, dừng rollout hoặc rollback.
-6. Áp dụng quy trình progressive delivery với Kubernetes Gateway/Ingress/service mesh hoặc cloud load balancer.
+1. Select an initial Canary ratio based on risk level, traffic volume, isolation capability, and treatment capacity.
+2. Distinguish request ratio, user ratio, and resource ratio allocated to Canary.
+3. Calculate minimum sample sizes and observation times needed to detect changes in error rate or latency.
+4. Design promotion gates based on technical metrics, business metrics, data reliability, and safety conditions.
+5. Determine when to increase traffic, hold to gather more data, halt rollout, or roll back.
+6. Apply progressive delivery workflows with Kubernetes Gateway/Ingress/service mesh or cloud load balancers.
 
-## 2. Canary là một chuỗi quyết định có kiểm soát
+## 2. Canary is a controlled chain of decisions
 
-**Canary deployment** đưa một phần nhỏ lưu lượng hoặc một nhóm người dùng tới phiên bản mới trong khi phiên bản ổn định vẫn phục vụ phần còn lại. Đội vận hành quan sát tác động của phiên bản mới dưới tải thật, sau đó quyết định có mở rộng phạm vi hay không.
+**Canary deployment** routes a small portion of traffic or a user group to a new version while the stable version continues serving the rest. The operations team observes the new version's impact under real load before deciding whether to expand its scope.
 
-Một chu trình điển hình:
+A typical cycle:
 
 ```text
-Chuẩn bị Stable và Canary
+Prepare Stable and Canary
           |
           v
-Kiểm tra health + smoke test
+Health checks + smoke tests
           |
           v
-Đặt tỷ lệ ban đầu (ví dụ 5%)
+Set initial ratio (e.g., 5%)
           |
           v
-Quan sát đủ mẫu và đủ thời gian
+Observe enough samples and time
           |
           v
-Đánh giá các promotion gates
+Evaluate promotion gates
       /       |        \
    PASS     INCONCLUSIVE  FAIL
     |           |          |
     v           v          v
- Tăng tỷ lệ   Giữ tỷ lệ   Dừng / rollback
-    |        hoặc thu mẫu      |
-    v                         v
- Quan sát tiếp             Điều tra / khắc phục
+ Ramp up      Hold ratio   Stop / rollback
+    |       or gather more     |
+    v                          v
+Observe again           Investigate / fix
     |
     v
  100% traffic
     |
     v
-Xác nhận ổn định và kết thúc
+Confirm stability and close
 ```
 
-Tỷ lệ ban đầu và thời gian quan sát không nên chọn theo thói quen hoặc một con số cố định cho mọi dịch vụ. Chúng phải phản ánh:
+Initial percentages and observation times should not be chosen by habit or a fixed number for every service. They must reflect:
 
-- Mức độ nghiêm trọng nếu phiên bản mới lỗi.
-- Số request và số người dùng thực sự có thể đưa vào thử nghiệm.
-- Khả năng phân biệt metric giữa Stable và Canary.
-- Mức tải Canary có thể chịu an toàn.
-- Tốc độ xuất hiện của lỗi và chu kỳ nghiệp vụ.
-- Khả năng quay về Stable và tính tương thích dữ liệu.
+- The severity if the new version fails.
+- The actual number of requests and users available for testing.
+- The ability to distinguish metrics between Stable and Canary.
+- The load Canary can safely sustain.
+- How quickly errors surface and the business cycle length.
+- Rollback capability and data compatibility.
 
-Canary không phải là “gửi 5% rồi chờ vài phút”. Đây là một quy trình ra quyết định có điều kiện, dữ liệu và người chịu trách nhiệm.
+Canary is not "send 5% and wait a few minutes." It is a decision-making process with explicit conditions, data, and accountable owners.
 
-## 3. Chọn tỷ lệ Canary ban đầu
+## 3. Choosing the initial Canary ratio
 
-### 3.1. Tỷ lệ traffic không phải tỷ lệ Pod
+### 3.1. Traffic ratio is not Pod ratio
 
-Nếu Gateway gửi 5% request đến Canary, điều đó không có nghĩa chỉ cần 5% số Pod so với Stable.
+If the Gateway sends 5% of requests to Canary, that does not mean you only need 5% of Stable's Pod count.
 
-Số Pod cần dựa trên QPS, độ nặng request, throughput an toàn, concurrency, latency và mức dự phòng. Ví dụ Stable có 20 Pod, mỗi Pod xử lý an toàn 100 request/giây; peak traffic là 2.000 request/giây. Canary weight 5% tương ứng khoảng 100 request/giây. Một Pod có thể đủ theo phép tính cơ sở, nhưng production thường cần nhiều hơn để chịu lỗi instance, phân tán zone, burst và request không đồng đều.
+Pod count must be based on QPS, request heaviness, safe throughput, concurrency, latency, and redundancy. For example, Stable has 20 Pods, each safely handling 100 requests/second; peak traffic is 2,000 requests/second. A 5% Canary weight corresponds to about 100 requests/second. One Pod might suffice by basic arithmetic, but production usually requires more to survive instance failure, zone distribution, bursts, and uneven requests.
 
-Cũng cần bảo đảm Stable còn đủ capacity nếu rollback khiến nó nhận lại 100% traffic. Nếu Stable chỉ đủ 95% tải, Canary không có đường thoát an toàn khi phải đưa traffic về.
+Also ensure Stable retains enough capacity if rollback sends 100% of traffic back to it. If Stable only holds 95% of load, Canary has no safe exit path when traffic must revert.
 
-### 3.2. Tỷ lệ request, user và cohort khác nhau
+### 3.2. Request, user, and cohort ratios differ
 
-- **Request-based weight:** router phân chia request theo tỷ trọng. Một user có thể gửi request đến cả Stable và Canary.
-- **User/cohort-based assignment:** một nhóm tài khoản hoặc người dùng được gán ổn định vào Canary; phù hợp khi cần trải nghiệm nhất quán qua nhiều request.
-- **Session-based routing:** giữ request của cùng phiên vào một backend, tránh mất trạng thái nhưng có thể làm tỷ lệ thực tế lệch so với weight.
-- **Header/cookie/region routing:** chỉ định nhóm thử nghiệm theo điều kiện cụ thể; cần bảo vệ header và tránh người dùng tự giả mạo cohort.
+- **Request-based weight:** the router splits requests by weight. A single user may hit both Stable and Canary.
+- **User/cohort-based assignment:** a group of accounts or users is stably assigned to Canary; suitable when a consistent experience across requests is needed.
+- **Session-based routing:** keeps requests of the same session on one backend, avoiding state loss, though actual shares may deviate from configured weights.
+- **Header/cookie/region routing:** targets a test group by specific criteria; headers must be protected against user spoofing.
 
-Nếu thử nghiệm ảnh hưởng đến dữ liệu hoặc hành vi xuyên suốt một phiên, gán theo user/tenant thường dễ phân tích hơn phân chia request ngẫu nhiên. Nếu mục tiêu chỉ là đánh giá khả năng chịu tải backend, request-based routing có thể phù hợp.
+If an experiment affects data or behavior across a session, assigning by user/tenant is usually easier to analyze than random request splitting. If the goal is simply evaluating backend load handling, request-based routing can work well.
 
-### 3.3. Các yếu tố quyết định tỷ lệ khởi đầu
+### 3.3. Factors determining the starting ratio
 
-| Yếu tố | Nên bắt đầu nhỏ khi | Có thể cân nhắc tỷ lệ cao hơn khi |
+| Factor | Start smaller when | Consider a higher ratio when |
 |---|---|---|
-| Mức độ ảnh hưởng | Có thể sai tiền, mất dữ liệu, ảnh hưởng bảo mật hoặc giao dịch | Thay đổi giao diện/logic ít rủi ro, dễ tắt và không có side effect |
-| Mức độ cô lập | Dùng chung DB, cache, queue hoặc dependency nhạy cảm | Có isolation tốt, dữ liệu thử nghiệm và side effect được giới hạn |
-| Lưu lượng | Traffic lớn, đủ mẫu ngay ở tỷ lệ thấp | Traffic nhỏ khiến tỷ lệ thấp không tạo đủ mẫu |
-| Độ tin cậy metric | Chưa phân biệt được version/cohort hoặc telemetry thiếu | Có dashboard, baseline và alert theo version |
-| Capacity | Canary mới chỉ có ít replica hoặc downstream gần giới hạn | Canary đã load test và có capacity dự phòng |
-| Khả năng rollback | Stable chưa được xác nhận chịu toàn tải hoặc schema chưa tương thích | Stable đủ tải, rollback đã diễn tập và dữ liệu tương thích |
+| Impact severity | Errors could miscalculate money, lose data, breach security, or break transactions | Low-risk UI/logic change, easily toggled off with no side effects |
+| Isolation level | Shared DB, cache, queue, or sensitive dependencies | Strong isolation; test data and side effects are bounded |
+| Traffic volume | High traffic yields sufficient samples even at low ratios | Low traffic prevents small ratios from generating enough samples |
+| Metric reliability | Versions/cohorts are not yet separated or telemetry is lacking | Version-segmented dashboards, baselines, and alerts exist |
+| Capacity | Canary starts with few replicas or downstream is near limits | Canary is load-tested and has spare headroom |
+| Rollback capability | Stable is unverified for full load or schema is incompatible | Stable handles full load, rollback is rehearsed, and data is compatible |
 
-### 3.4. Mốc tỷ lệ minh họa
+### 3.4. Illustrative percentage steps
 
-Một lịch tăng tỷ lệ thường gặp có thể là:
+A common ramp-up schedule might be:
 
 ```text
 1% -> 5% -> 10% -> 25% -> 50% -> 100%
 ```
 
-Một số hệ thống dùng 5% → 25% → 50% → 100%. Hệ thống có rủi ro cao có thể bắt đầu 1% hoặc thấp hơn; hệ thống có traffic thấp đôi khi cần tỷ lệ lớn hơn để thu đủ mẫu. Đây là các ví dụ, không phải chuẩn bắt buộc.
+Some systems use 5% → 25% → 50% → 100%. High-risk systems may start at 1% or lower; low-traffic systems sometimes need higher initial shares to gather enough samples. These are examples, not mandatory rules.
 
-Tỷ lệ đầu tiên cần đủ nhỏ để giới hạn phạm vi nếu lỗi xảy ra, nhưng đủ lớn để tạo dữ liệu có ý nghĩa trong cửa sổ quan sát. Nếu 1% tương đương 2 request mỗi giờ thì không thể kết luận ổn định sau 5 phút. Nếu 1% tương đương hàng nghìn request/giây thì 1% có thể đã là tải đáng kể.
+The first ratio must be small enough to bound impact if bugs happen, yet large enough to yield meaningful data within the observation window. If 1% equals 2 requests per hour, stability cannot be concluded after 5 minutes. If 1% equals thousands of requests per second, 1% is already substantial load.
 
-### 3.5. Tính tải dự kiến của Canary
+### 3.5. Calculating expected Canary load
 
-Công thức đơn giản:
+Simple formula:
 
 ```text
 QPS_canary = QPS_total × traffic_weight
@@ -114,225 +114,225 @@ QPS_canary = QPS_total × traffic_weight
 Pods_canary = ceil(QPS_canary / safe_QPS_per_pod)
 ```
 
-Trong đó `safe_QPS_per_pod` là throughput đã đo dưới giới hạn latency/error chấp nhận được, không phải throughput tối đa trước khi hệ thống quá tải.
+Where `safe_QPS_per_pod` is the measured throughput within acceptable latency/error limits, not maximum throughput before overload.
 
-Ví dụ:
+Example:
 
-- Peak traffic: 4.000 request/giây.
-- Tỷ lệ ban đầu: 2%.
-- Throughput an toàn mỗi Pod Canary: 80 request/giây.
+- Peak traffic: 4,000 requests/second.
+- Initial ratio: 2%.
+- Safe throughput per Canary Pod: 80 requests/second.
 
 ```text
-QPS_canary = 4.000 × 0,02 = 80 request/giây
-Pods_canary = ceil(80 / 80) = 1 Pod (lý thuyết)
+QPS_canary = 4,000 × 0.02 = 80 requests/second
+Pods_canary = ceil(80 / 80) = 1 Pod (theoretical)
 ```
 
-Một Pod duy nhất là điểm lỗi đơn. Nếu yêu cầu chịu lỗi một Pod và phân tán trên nhiều zone, có thể cần ít nhất hai hoặc ba Pod tùy kiến trúc. Phải đo lại tải thực, vì một số request có chi phí CPU/DB khác nhau và traffic có thể dồn vào một instance do sticky session.
+A single Pod is a single point of failure. If single-Pod fault tolerance and multi-zone distribution are required, at least two or three Pods may be needed depending on architecture. Re-measure actual load, as requests vary in CPU/DB cost and traffic may concentrate on one instance due to sticky sessions.
 
-## 4. Chọn thời gian quan sát
+## 4. Choosing observation time
 
-Thời gian quan sát là khoảng thời gian thu thập dữ liệu sau khi đặt tỷ lệ traffic, trước khi quyết định tăng hoặc giảm phạm vi. Cần đủ dài để:
+Observation time is the period spent collecting data after setting a traffic weight before deciding to expand or reduce scope. It must be long enough to:
 
-- Có số lượng request/mẫu đủ tin cậy.
-- Bao phủ độ trễ phát sinh từ dependency và job bất đồng bộ.
-- Quan sát được chu kỳ nghiệp vụ quan trọng.
-- Phát hiện lỗi chậm như memory leak, retry storm, queue backlog hoặc cache miss.
-- Tránh nhầm biến động tự nhiên theo giờ/ngày với tác động của phiên bản mới.
+- Collect a reliable number of requests/samples.
+- Cover latency incurred by dependencies and asynchronous jobs.
+- Observe critical business cycles.
+- Detect slow-burn bugs like memory leaks, retry storms, queue backlogs, or cache misses.
+- Avoid mistaking natural hourly/daily variations for effects of the new version.
 
-### 4.1. Không dùng một khoảng thời gian cho mọi loại tín hiệu
+### 4.1. Do not use one duration for all signal types
 
-| Tín hiệu | Thời gian quan sát gợi ý | Lý do |
+| Signal | Suggested observation window | Rationale |
 |---|---|---|
-| Startup/readiness/restart | Ngay sau deploy và trong vài phút đầu | Phát hiện lỗi khởi động hoặc crash loop |
-| HTTP 5xx/timeout | Sau khi có đủ request, thường vài phút với traffic lớn | Tỷ lệ lỗi cần mẫu đủ lớn |
-| Latency p95/p99 | Cần đủ request và phân bố tải đại diện | Percentile thiếu ổn định khi mẫu ít |
-| DB/queue/dependency | Theo độ trễ xử lý và chu kỳ retry | Lỗi có thể xuất hiện sau request ban đầu |
-| Memory leak/saturation | Vài chục phút hoặc lâu hơn tùy workload | Cần thời gian để xu hướng bộc lộ |
-| Conversion/thanh toán/đơn hàng | Theo số giao dịch và chu kỳ nghiệp vụ | Có thể ít mẫu hơn HTTP request |
-| Batch/cron/nightly job | Bao phủ ít nhất một chu kỳ có ý nghĩa | Canary cần được kiểm chứng ở loại tải này |
+| Startup/readiness/restarts | Immediately post-deploy and first few minutes | Catch startup bugs or crash loops |
+| HTTP 5xx/timeouts | After sufficient requests, often minutes at high traffic | Error rates need enough samples |
+| p95/p99 latency | Needs sufficient requests and representative load mix | Percentiles are unstable at low sample counts |
+| DB/queue/dependencies | Match processing lag and retry cycles | Bugs may surface after initial requests |
+| Memory leak/saturation | Tens of minutes or longer depending on workload | Trends need time to emerge |
+| Conversion/payments/orders | Match transaction count and business cycle | Fewer samples than raw HTTP requests |
+| Batch/cron/nightly jobs | Cover at least one meaningful run cycle | Canary must be verified on this load type |
 
-Các khoảng thời gian trên chỉ mang tính định hướng. Nếu workload có chu kỳ hàng giờ hoặc hàng ngày, cửa sổ 5 phút không thể chứng minh các job đó hoạt động đúng.
+These durations are guidelines only. If workloads have hourly or daily cycles, a 5-minute window cannot prove those jobs work properly.
 
-### 4.2. Số mẫu quan trọng hơn đồng hồ đơn thuần
+### 4.2. Sample count matters more than the wall clock
 
-Một tỷ lệ lỗi quan sát được trên 10 request không có độ tin cậy như tỷ lệ lỗi trên 100.000 request. Với tỷ lệ traffic thấp, có thể phải chờ lâu hơn để đạt số mẫu tối thiểu.
+An error rate observed over 10 requests does not carry the same confidence as one over 100,000 requests. At low traffic shares, you may need to wait longer to reach the minimum sample count.
 
-Ước lượng số request Canary:
+Estimating Canary request count:
 
 ```text
 N_canary = QPS_total × traffic_weight × observation_seconds
 ```
 
-Ví dụ peak traffic là 500 request/giây, Canary weight 2%, cửa sổ 10 phút:
+For example, peak traffic is 500 requests/second, Canary weight is 2%, 10-minute window:
 
 ```text
-N_canary = 500 × 0,02 × 600
-         = 6.000 request
+N_canary = 500 × 0.02 × 600
+         = 6,000 requests
 ```
 
-Nếu chỉ có 5 request/giây toàn hệ thống, cùng tỷ lệ 2% trong 10 phút chỉ tạo:
+If total system traffic is only 5 requests/second, the same 2% over 10 minutes yields only:
 
 ```text
-N_canary = 5 × 0,02 × 600 = 60 request
+N_canary = 5 × 0.02 × 600 = 60 requests
 ```
 
-60 request có thể quá ít để kết luận tỷ lệ lỗi thấp hoặc percentile latency đáng tin. Cần tăng thời gian, tăng tỷ lệ, dùng synthetic traffic có kiểm soát hoặc bổ sung kiểm thử riêng.
+60 requests may be far too few to conclude a low error rate or reliable latency percentiles. Increase duration, increase ratio, use controlled synthetic traffic, or add separate tests.
 
-### 4.3. Xác định cỡ mẫu cho tỷ lệ lỗi
+### 4.3. Determining sample size for error rates
 
-Nếu không quan sát thấy lỗi trong `n` request độc lập, quy tắc gần đúng “rule of three” cho biết cận trên 95% của tỷ lệ lỗi xấp xỉ:
+If zero errors are observed across `n` independent requests, the "rule of three" approximation estimates the 95% upper bound on the error rate as roughly:
 
 ```text
 Upper 95% bound ≈ 3 / n
 ```
 
-Ví dụ không có lỗi trong 300 request vẫn chỉ cho cận trên gần 1%; không chứng minh tỷ lệ lỗi bằng 0. Để cận trên gần 0,1%, cần khoảng 3.000 request không lỗi theo giả định độc lập. Traffic thực tế có thể tương quan theo user, session, tenant hoặc thời gian, nên phép tính này chỉ là trực giác thống kê, không thay thế thiết kế kiểm định.
+For example, zero errors in 300 requests still yields an upper bound near 1%; it does not prove a 0% error rate. For an upper bound near 0.1%, roughly 3,000 error-free requests are needed under independence assumptions. Real traffic can be correlated by user, session, tenant, or time, so this calculation is statistical intuition rather than a substitute for formal test design.
 
-Khi đánh giá một thay đổi nhỏ về error rate, cần so sánh Canary với Stable trong cùng thời gian và điều kiện tải. Tránh kết luận từ số lượng mẫu quá nhỏ hoặc từ hai nhóm có traffic mix khác nhau.
+When evaluating a small change in error rate, compare Canary against Stable during the same time and load conditions. Avoid concluding from tiny sample sizes or groups with differing traffic mixes.
 
-### 4.4. Cửa sổ quan sát phải bao phủ tải đại diện
+### 4.4. The observation window must cover representative load
 
-Nếu rollout diễn ra lúc 2 giờ sáng, traffic ít và chủ yếu là tác vụ đọc, không thể suy ra phiên bản mới an toàn khi peak traffic ban ngày có nhiều giao dịch ghi. Cân nhắc:
+If a rollout happens at 2 AM when traffic is low and mostly read-only, you cannot infer the new version is safe for daytime peak traffic with heavy writes. Consider:
 
-- Thời gian cao điểm và thấp điểm.
-- Loại request đọc/ghi, tenant/khu vực, thiết bị và client version.
-- Retry, timeout và queue processing.
-- Tác vụ định kỳ hoặc batch.
-- Các sự kiện nghiệp vụ có tần suất thấp nhưng hậu quả lớn.
+- Peak and off-peak hours.
+- Read/write request mix, tenants/regions, devices, and client versions.
+- Retries, timeouts, and queue processing.
+- Scheduled tasks or batches.
+- Low-frequency, high-consequence business events.
 
-Với thay đổi có rủi ro cao, có thể giữ Canary qua một chu kỳ cao điểm hoặc một batch job đại diện trước khi mở rộng.
+For high-risk changes, consider holding Canary across a peak period or representative batch job before expanding.
 
-## 5. Thiết kế điều kiện tăng phạm vi (promotion gates)
+## 5. Designing ramp-up conditions (promotion gates)
 
-Một **promotion gate** là tập điều kiện phải đạt trước khi tăng tỷ lệ traffic hoặc mở rộng cohort. Gate cần rõ ràng, đo được, có người chịu trách nhiệm và định nghĩa hành động khi dữ liệu không đủ.
+A **promotion gate** is a set of conditions that must pass before increasing traffic share or expanding cohorts. Gates must be explicit, measurable, have an accountable owner, and define actions when data is insufficient.
 
-### 5.1. Gate về sức khỏe triển khai
+### 5.1. Deployment health gates
 
-Điều kiện cơ bản:
+Baseline conditions:
 
-- Pod Canary Ready và Available theo thời gian yêu cầu.
-- Không có restart bất thường, OOM hoặc CrashLoop.
-- Service/Gateway/Ingress đã route đúng tới backend Canary.
-- Smoke test qua đường đi thật thành công.
-- Không có lỗi cấu hình, secret, permission hoặc dependency nghiêm trọng.
+- Canary Pods are Ready and Available for the required duration.
+- No abnormal restarts, OOMs, or CrashLoops.
+- Service/Gateway/Ingress routes properly to Canary backends.
+- Smoke tests succeed through the real traffic path.
+- No critical config, secret, permission, or dependency errors.
 
-### 5.2. Gate về SLO và metric kỹ thuật
+### 5.2. SLO and technical metric gates
 
-| Metric | Ví dụ điều kiện promotion | Điều kiện dừng |
+| Metric | Example promotion condition | Stop condition |
 |---|---|---|
-| Error rate | Canary không xấu hơn Stable quá ngưỡng cho phép | 5xx/timeout vượt ngưỡng tuyệt đối hoặc chênh lệch lớn |
-| Latency p95/p99 | Không vi phạm SLO và không có regression đáng kể | p95/p99 vượt ngưỡng trong cửa sổ đủ mẫu |
-| Saturation | CPU/memory/connection pool còn headroom | OOM, throttling hoặc pool gần cạn |
-| Restart | Không tăng bất thường so với Stable | Crash loop hoặc restart liên tục |
-| Dependency | Error/timeout downstream trong giới hạn | Retry storm, circuit breaker mở liên tục |
-| Queue | Backlog/consumer lag ổn định | Backlog tăng liên tục hoặc message bị poison |
+| Error rate | Canary no worse than Stable beyond allowed margin | 5xx/timeouts breach absolute limit or show large delta |
+| p95/p99 latency | Within SLO with no significant regression | p95/p99 exceeds threshold across sufficient-sample window |
+| Saturation | CPU/memory/connection pool retain headroom | OOM, throttling, or pool near exhaustion |
+| Restarts | No abnormal increase over Stable | Crash loops or repeated restarts |
+| Dependencies | Downstream errors/timeouts within bounds | Retry storms, circuit breakers tripping continuously |
+| Queues | Backlog/consumer lag stable | Continuously growing backlog or poison messages |
 
-Không nên chỉ dùng một metric tổng hợp. Ví dụ HTTP 200 vẫn có thể chứa kết quả tính tiền sai; latency bình thường vẫn có thể đi cùng dữ liệu bị ghi trùng.
+Do not rely on a single aggregate metric. For example, HTTP 200 can still return miscalculated prices; normal latency can coexist with duplicate database writes.
 
-### 5.3. Gate về nghiệp vụ
+### 5.3. Business gates
 
-Đặt các invariant cụ thể theo dịch vụ:
+Set service-specific invariants:
 
-- Tỷ lệ thanh toán thành công không giảm ngoài biên cho phép.
-- Không phát sinh đơn hàng trùng hoặc mất đơn.
-- Giá trị tính tiền/chiết khấu đúng theo quy tắc.
-- Tỷ lệ hoàn tất giao dịch không suy giảm đáng kể.
-- Không xuất hiện vi phạm quyền truy cập hoặc lộ dữ liệu.
+- Payment success rate does not drop beyond allowed tolerance.
+- Zero duplicate orders or lost orders.
+- Pricing/discount calculations follow business rules.
+- Transaction completion rate shows no meaningful degradation.
+- No access control violations or data leaks occur.
 
-Đối với chỉ số hiếm nhưng nghiêm trọng như sai số tiền, không dùng tỷ lệ phần trăm trung bình để bỏ qua một trường hợp đã xác nhận. Một lỗi nghiêm trọng có thể là điều kiện dừng ngay.
+For rare but severe indicators like incorrect monetary amounts, never use average percentages to overlook a confirmed occurrence. A single critical error can trigger an immediate stop.
 
-### 5.4. Gate về dữ liệu và tương thích
+### 5.4. Data and compatibility gates
 
-Trước khi tăng tỷ lệ, xác nhận:
+Before ramping up, verify:
 
-- v1/v2 cùng đọc và ghi schema hiện tại an toàn.
-- Message/event mới vẫn được consumer cũ xử lý hoặc đã có versioned contract.
-- Không có migration phá hủy dữ liệu trong cửa sổ rollback.
-- Cache serialization, idempotency key và session tương thích.
-- Có thể chuyển traffic về Stable mà không làm hỏng dữ liệu.
+- v1/v2 safely read and write the current schema concurrently.
+- New messages/events are still handled by old consumers or use versioned contracts.
+- No destructive migrations occur within the rollback window.
+- Cache serialization, idempotency keys, and sessions remain compatible.
+- Traffic can revert to Stable without corrupting data.
 
-Canary giới hạn traffic tới phiên bản mới, nhưng không tự cô lập tác động lên DB hoặc queue dùng chung. Nếu phát hiện side effect không tương thích, phải dừng ngay và đánh giá dữ liệu đã bị ảnh hưởng.
+Canary limits traffic to the new version, but it does not automatically isolate writes to shared DBs or queues. If incompatible side effects are detected, stop immediately and assess affected data.
 
-## 6. Ba kết quả của một cửa sổ quan sát
+## 6. Three outcomes of an observation window
 
-Không phải cửa sổ nào cũng dẫn tới tăng traffic hoặc rollback. Cần phân biệt ba trạng thái:
+Not every window leads to ramping traffic or rolling back. Distinguish three states:
 
 ```text
 PASS
-  Tất cả gate đạt, đủ mẫu và tải đại diện.
-  -> Có thể tăng tỷ lệ theo bước đã định.
+  All gates met, sufficient samples, representative load.
+  -> Proceed to increase ratio per planned step.
 
 INCONCLUSIVE
-  Không đủ mẫu, metric thiếu, traffic không đại diện,
-  hoặc tín hiệu chưa ổn định.
-  -> Giữ tỷ lệ, kéo dài cửa sổ hoặc bổ sung test.
+  Insufficient samples, missing metrics, unrepresentative traffic,
+  or unstable signals.
+  -> Hold current ratio, extend window, or supplement tests.
 
 FAIL
-  Vi phạm gate, lỗi nghiệp vụ nghiêm trọng,
-  hoặc có dấu hiệu tác động dữ liệu.
-  -> Dừng promotion, giảm Canary về 0 / rollback,
-     điều tra và xác minh phục hồi.
+  Gate breached, critical business error,
+  or signs of data impact.
+  -> Stop promotion, drop Canary to 0 / roll back,
+     investigate and verify recovery.
 ```
 
-**INCONCLUSIVE không phải PASS.** Nếu traffic quá thấp, dashboard không phân biệt version hoặc telemetry bị mất, không tăng tỷ lệ chỉ vì chưa thấy lỗi.
+**INCONCLUSIVE is not PASS.** If traffic is too low, dashboards do not distinguish versions, or telemetry is missing, never increase the ratio simply because no errors were seen.
 
-## 7. Lập lịch tăng tỷ lệ theo rủi ro
+## 7. Scheduling ramp-up steps by risk
 
-Một lịch mẫu:
+A sample schedule:
 
-| Bước | Canary weight | Mục đích | Điều kiện đi tiếp |
+| Step | Canary weight | Purpose | Condition to proceed |
 |---|---:|---|---|
-| 0 | 0% | Deploy và smoke test backend mới | Pod Ready, dependency và config đúng |
-| 1 | 1% | Tiếp xúc traffic thật ở phạm vi nhỏ | Đủ mẫu, không vi phạm gate nghiêm trọng |
-| 2 | 5% | Xác nhận dưới tải lớn hơn | Error/latency/business metric trong ngưỡng |
-| 3 | 10% | Mở rộng thêm nhóm request | Không có regression và Stable vẫn đủ capacity |
-| 4 | 25% | Kiểm tra hành vi ở tải đáng kể | Đủ chu kỳ nghiệp vụ đại diện |
-| 5 | 50% | Xác minh khi hai phiên bản cùng chịu tải lớn | Không có bất thường về saturation hoặc dependency |
-| 6 | 100% | Hoàn tất chuyển traffic | Final validation và theo dõi sau phát hành |
+| 0 | 0% | Deploy and smoke test new backend | Pods Ready, dependencies and config verified |
+| 1 | 1% | Expose real traffic at small scale | Sufficient samples, no critical gate breaches |
+| 2 | 5% | Validate under higher load | Error/latency/business metrics within thresholds |
+| 3 | 10% | Expand to broader request mix | No regressions and Stable retains enough capacity |
+| 4 | 25% | Test behavior under substantial load | Representative business cycles covered |
+| 5 | 50% | Verify both versions handling heavy load | No saturation or dependency anomalies |
+| 6 | 100% | Complete traffic cutover | Final validation and post-release monitoring |
 
-Đây chỉ là ví dụ. Không nhất thiết phải dùng đủ mọi mức; có thể bỏ một số bước nếu rủi ro thấp và metric đủ nhanh, hoặc thêm các mức nhỏ nếu thay đổi nhạy cảm.
+This is only an example. Not every tier is mandatory; steps may be skipped if risk is low and metrics respond quickly, or finer steps added for sensitive changes.
 
-### 7.1. Tăng theo tải, không chỉ theo phần trăm
+### 7.1. Ramp by load, not percentage alone
 
-Khi traffic thay đổi theo giờ, cùng một weight có thể tạo QPS rất khác nhau. 5% của 100 QPS chỉ là 5 QPS, nhưng 5% của 20.000 QPS là 1.000 QPS.
+As traffic fluctuates by hour, the same weight produces vastly different QPS. 5% of 100 QPS is only 5 QPS, while 5% of 20,000 QPS is 1,000 QPS.
 
-Vì vậy, có thể đặt cả hai giới hạn:
+Therefore, consider setting both limits:
 
-- Weight tối đa theo router.
-- QPS/concurrency tối đa mà Canary được phép nhận.
+- Maximum weight at the router.
+- Maximum QPS/concurrency Canary is permitted to handle.
 
-Nếu cần, dùng rate limit hoặc capacity autoscaling để tránh một bước promotion bất ngờ đưa Canary vượt khả năng chịu tải.
+If needed, use rate limiting or capacity autoscaling so a promotion step does not unexpectedly overwhelm Canary.
 
-### 7.2. Không tăng nếu Stable không đủ capacity rollback
+### 7.2. Do not ramp if Stable lacks rollback capacity
 
-Trước mỗi lần promotion, kiểm tra Stable có thể nhận lại phần traffic tăng thêm nếu Canary phải dừng. Ở mức 50/50, rollback về Stable có nghĩa Stable phải chịu 100% tải. Nếu Stable chỉ đủ phục vụ 60%, phương án rollback sẽ làm hệ thống quá tải.
+Before every promotion, verify Stable can reabsorb the added traffic if Canary must stop. At 50/50, rolling back to Stable means Stable must handle 100% of load. If Stable only has capacity for 60%, a rollback will overload the system.
 
-Cần giữ capacity Stable, autoscale policy và downstream headroom phù hợp trong suốt cửa sổ Canary.
+Maintain Stable capacity, autoscaling policies, and downstream headroom throughout the Canary window.
 
-## 8. Khi nào tăng, giữ, dừng hoặc rollback?
+## 8. When to ramp up, hold, stop, or roll back?
 
-| Quyết định | Điều kiện | Hành động |
+| Decision | Conditions | Action |
 |---|---|---|
-| **Tăng tỷ lệ** | Tất cả gate PASS, đủ mẫu, traffic đại diện, Stable đủ capacity | Tăng một bước đã định và bắt đầu cửa sổ mới |
-| **Giữ nguyên** | Chưa đủ mẫu, một metric dao động, chưa qua chu kỳ nghiệp vụ | Giữ weight, kéo dài quan sát, bổ sung synthetic test |
-| **Dừng promotion** | Có regression cần điều tra nhưng chưa cần chuyển traffic ngay | Pause rollout, thu thập log/trace/metric |
-| **Rollback traffic** | Canary vi phạm ngưỡng, Stable vẫn khỏe và dữ liệu tương thích | Đưa weight về 0, xác minh request mới về Stable |
-| **Incident response** | Lỗi dữ liệu, bảo mật hoặc side effect lan sang tài nguyên chung | Dừng thay đổi, khoanh vùng, xử lý dữ liệu/dependency và điều phối sự cố |
+| **Ramp up** | All gates PASS, enough samples, representative traffic, Stable has capacity | Advance one planned step and start a new window |
+| **Hold** | Insufficient samples, fluctuating metric, business cycle incomplete | Keep weight, extend observation, add synthetic tests |
+| **Stop promotion** | Regression needs investigation without immediate traffic cut | Pause rollout, collect logs/traces/metrics |
+| **Traffic rollback** | Canary breaches thresholds, Stable is healthy and data is compatible | Set weight to 0, confirm new requests return to Stable |
+| **Incident response** | Data corruption, security bug, or side effects spilling into shared resources | Halt changes, isolate, remediate data/dependencies, coordinate incident |
 
-Từ “rollback” cần nói rõ rollback ở lớp nào:
+Clarify what layer "rollback" refers to:
 
-- **Traffic rollback:** đưa request mới khỏi Canary về Stable.
-- **Application rollback:** đưa workload Canary về image trước.
-- **Feature rollback:** tắt feature flag.
-- **Data recovery:** sửa/restore/compensate dữ liệu đã bị tác động.
+- **Traffic rollback:** moving new requests off Canary back to Stable.
+- **Application rollback:** reverting Canary workloads to the previous image.
+- **Feature rollback:** disabling a feature flag.
+- **Data recovery:** fixing/restoring/compensating impacted data.
 
-Đổi weight về 0 không xóa request đã xử lý, không thu hồi message đã phát và không tự khôi phục dữ liệu. Với lỗi ghi dữ liệu, cần runbook riêng.
+Setting weight to 0 does not undo already-processed requests, recall emitted messages, or automatically restore data. Data-write bugs require dedicated runbooks.
 
-## 9. Ví dụ cấu hình Canary trên Kubernetes
+## 9. Canary configuration examples on Kubernetes
 
-### 9.1. Gateway API với trọng số 95/5
+### 9.1. Gateway API with 95/5 weights
 
-Giả sử đã có Gateway controller hỗ trợ Gateway API, Gateway `shop-gateway` và hai Service `checkout-stable`/`checkout-canary`. Mỗi Service chọn Pod tương ứng đã Ready.
+Assume a Gateway controller supporting Gateway API, a Gateway `shop-gateway`, and two Services `checkout-stable`/`checkout-canary`. Each Service targets Ready Pods of its respective version.
 
 ```yaml
 apiVersion: gateway.networking.k8s.io/v1
@@ -358,20 +358,20 @@ spec:
           weight: 5
 ```
 
-Trọng số là tương đối; 95/5 biểu thị phân phối dự kiến. Gateway controller có thể phân phối khác ở mẫu nhỏ, có sticky session hoặc kết nối dài. Cần kiểm tra trạng thái route và đo request thực tế theo backend.
+Weights are relative; 95/5 expresses expected distribution. Gateway controllers may distribute differently at small sample sizes, with sticky sessions, or over long-lived connections. Check route status and measure actual requests per backend.
 
-Có thể theo dõi cấu hình và endpoint:
+Inspect configuration and endpoints:
 
 ```bash
 kubectl get httproute checkout-route -o yaml
 kubectl get endpointslices -l kubernetes.io/service-name=checkout-canary
 ```
 
-Sau khi gate PASS, cập nhật trọng số theo bước. Khi gate FAIL, chuyển Canary về 0 và xác minh route đã có hiệu lực.
+After gates PASS, update weights step-by-step. When a gate FAILS, set Canary to 0 and verify the route has taken effect.
 
-### 9.2. ingress-nginx Canary annotation
+### 9.2. ingress-nginx Canary annotations
 
-Với ingress-nginx, một Ingress riêng có thể khai báo backend Canary và weight:
+With ingress-nginx, a separate Ingress can declare the Canary backend and weight:
 
 ```yaml
 apiVersion: networking.k8s.io/v1
@@ -396,11 +396,11 @@ spec:
                   number: 80
 ```
 
-Annotation này phụ thuộc ingress-nginx; không phải annotation chuẩn dùng cho mọi Ingress controller. Nếu dùng Gateway API, service mesh hoặc cloud load balancer, cấu hình traffic split sẽ khác.
+These annotations are specific to ingress-nginx, not standard across all Ingress controllers. If using Gateway API, a service mesh, or a cloud load balancer, traffic-splitting configuration will differ.
 
-### 9.3. Dùng Argo Rollouts để đặt các bước và phân tích
+### 9.3. Using Argo Rollouts for steps and analysis
 
-Argo Rollouts là controller progressive delivery có thể khai báo các bước setWeight, pause và AnalysisTemplate. Ví dụ rút gọn:
+Argo Rollouts is a progressive delivery controller that defines `setWeight`, `pause`, and `AnalysisTemplate` steps. Abbreviated example:
 
 ```yaml
 apiVersion: argoproj.io/v1alpha1
@@ -428,90 +428,90 @@ spec:
             duration: 15m
 ```
 
-Đây là ví dụ về các bước và thời gian pause, chưa phải cấu hình production hoàn chỉnh. Cần bổ sung traffic routing phù hợp, AnalysisTemplate/metric provider, ngưỡng success/failure, health checks và quy tắc abort. Pause theo thời gian chỉ chờ; nó không chứng minh metric đạt nếu không có analysis được cấu hình.
+This illustrates steps and pause durations, not a complete production manifest. Add appropriate traffic routing, `AnalysisTemplate`/metric providers, success/failure thresholds, health checks, and abort rules. Timed pauses merely wait; they do not prove metrics pass unless analysis is configured.
 
-## 10. Chọn cửa sổ quan sát theo loại dịch vụ
+## 10. Choosing observation windows by service type
 
-| Loại workload | Cách chọn cửa sổ | Metric cần ưu tiên |
+| Workload type | How to pick the window | Priority metrics |
 |---|---|---|
-| API có lưu lượng lớn, stateless | Đủ request và ít nhất một số khoảng peak đại diện | 5xx, timeout, p95/p99, CPU/memory |
-| API giao dịch/checkout | Đủ số giao dịch thực và chu kỳ xử lý hoàn tất | Payment success, order integrity, duplicate, error rate |
-| Worker bất đồng bộ | Đủ thời gian để queue nhận và xử lý backlog đại diện | Consumer lag, retry, DLQ, processing latency |
-| Batch/nightly job | Bao phủ một chu kỳ chạy hoặc chạy replay có kiểm soát | Job success, duration, data reconciliation |
-| Dịch vụ traffic thấp | Tăng thời gian hoặc dùng synthetic traffic | Số mẫu, error theo loại request, contract/business test |
-| Dịch vụ có memory leak | Quan sát đủ lâu để xu hướng sử dụng bộ nhớ thể hiện | Memory trend, restart, GC, saturation |
-| Dịch vụ theo mùa/peak | Quan sát hoặc kiểm thử ở tải đại diện | Throughput, queue, downstream, latency |
+| High-traffic stateless API | Sufficient requests and at least some representative peak periods | 5xx, timeouts, p95/p99, CPU/memory |
+| Transactional/checkout API | Sufficient real transactions and completed processing cycles | Payment success, order integrity, duplicates, error rate |
+| Async worker | Enough time for queues to receive and process representative backlogs | Consumer lag, retries, DLQ, processing latency |
+| Batch/nightly job | Cover one run cycle or controlled replay run | Job success, duration, data reconciliation |
+| Low-traffic service | Extend duration or use synthetic traffic | Sample counts, errors by request class, contract/business tests |
+| Service prone to memory leaks | Observe long enough for memory usage trends to appear | Memory trend, restarts, GC, saturation |
+| Seasonal/peak service | Observe or test at representative load | Throughput, queues, downstream, latency |
 
-Không bắt buộc chờ toàn bộ một ngày nếu có thể tạo tải thử đại diện trong staging hoặc synthetic traffic an toàn. Nhưng không dùng synthetic traffic để thay thế những tác động chỉ xuất hiện ở dữ liệu thật, quyền truy cập thật hoặc side effect thật.
+Waiting a full day is not mandatory if representative load can be generated in staging or via safe synthetic traffic. However, do not use synthetic traffic as a substitute for behaviors that only surface with real data, real permissions, or real side effects.
 
-## 11. Ví dụ ra quyết định với số liệu
+## 11. Decision-making examples with numbers
 
-Giả sử API checkout có Stable và Canary. Baseline trong cùng khung thời gian:
+Suppose a checkout API has Stable and Canary. Baseline in the same time frame:
 
-- Stable: 100.000 request trong 10 phút.
-- Error rate Stable: 0,20%.
-- p95 Stable: 180 ms.
-- SLO p95: 250 ms.
-- Canary weight ban đầu: 5%.
+- Stable: 100,000 requests in 10 minutes.
+- Stable error rate: 0.20%.
+- Stable p95: 180 ms.
+- p95 SLO: 250 ms.
+- Initial Canary weight: 5%.
 
-Sau 10 phút:
+After 10 minutes:
 
-- Canary có 5.000 request.
-- Error rate Canary: 0,24%.
-- p95 Canary: 190 ms.
-- Không có lỗi nghiệp vụ nghiêm trọng.
-- CPU/memory còn headroom, DB connection ổn định.
+- Canary has 5,000 requests.
+- Canary error rate: 0.24%.
+- Canary p95: 190 ms.
+- No critical business errors.
+- CPU/memory retain headroom, DB connections are stable.
 
-Có thể cân nhắc promotion nếu ngưỡng đã định trước cho phép chênh lệch error rate và latency này, số mẫu đủ, traffic mix tương đương và các gate khác PASS. Không nên kết luận chỉ dựa trên việc p95 thấp hơn SLO; cần so sánh regression với Stable.
+Promotion can be considered if predefined thresholds allow this error rate and latency delta, sample size is sufficient, traffic mix is comparable, and other gates PASS. Do not decide solely because p95 is below the SLO; evaluate regressions against Stable.
 
-Một cửa sổ khác:
+Another window:
 
-- Canary có 800 request.
-- Không thấy 5xx.
-- Chỉ số nghiệp vụ chưa có giao dịch hoàn tất.
-- Dashboard thiếu metric theo tenant.
+- Canary has 800 requests.
+- Zero 5xx observed.
+- Business metrics show no completed transactions yet.
+- Dashboard lacks tenant-segmented metrics.
 
-Kết quả là **INCONCLUSIVE**, không phải PASS. Giữ tỷ lệ hoặc bổ sung test, chờ đủ giao dịch và sửa telemetry.
+The outcome is **INCONCLUSIVE**, not PASS. Hold the ratio or add tests, wait for enough transactions, and fix telemetry.
 
-Một trường hợp nghiêm trọng:
+A critical case:
 
-- Canary chỉ nhận 1% request.
-- Phát hiện một giao dịch tính sai số tiền do bug dữ liệu.
+- Canary receives only 1% of requests.
+- One transaction is caught miscalculating payment amount due to a data bug.
 
-Dừng promotion ngay và kích hoạt incident response. Không chờ đủ 5.000 request vì một lỗi sai tiền đã xác nhận có thể là điều kiện dừng tuyệt đối.
+Halt promotion immediately and trigger incident response. Do not wait for 5,000 requests because a single confirmed monetary bug can be an absolute stop condition.
 
-### Ví dụ phân biệt signal và decision
+### Example distinguishing signals and decisions
 
-| Tín hiệu | Diễn giải | Quyết định |
+| Signal | Interpretation | Decision |
 |---|---|---|
-| Error rate tăng nhẹ nhưng mẫu ít | Chưa đủ dữ liệu | Giữ tỷ lệ và thu thêm mẫu |
-| p95 tăng nhưng traffic mix khác nhau | So sánh chưa công bằng | Phân tầng theo endpoint/tenant |
-| Không có 5xx nhưng payment success giảm | Lỗi nghiệp vụ | Dừng promotion, điều tra |
-| Pod Ready nhưng CPU throttling cao | Sức khỏe runtime không ổn định | Giữ/dừng, tăng capacity hoặc sửa resource |
-| Canary ổn định nhưng Stable không đủ sức gánh toàn tải | Rollback chưa an toàn | Không tăng tiếp cho tới khi có phương án capacity |
+| Slight error rate rise with tiny sample | Insufficient data | Hold ratio and collect more samples |
+| p95 rises but traffic mix differs | Unfair comparison | Stratify by endpoint/tenant |
+| Zero 5xx but payment success drops | Business logic bug | Stop promotion, investigate |
+| Pods Ready but high CPU throttling | Unstable runtime health | Hold/stop, add capacity or fix resources |
+| Canary stable but Stable lacks full-load capacity | Rollback unsafe | Do not ramp further until capacity plan is ready |
 
-## 12. Bài thực hành: thiết kế kế hoạch Canary cho checkout-api
+## 12. Practice: designing a Canary plan for checkout-api
 
-**Bối cảnh:** `checkout-api` xử lý 1.500 request/giây ở giờ cao điểm. Stable đang chạy 15 Pod. Load test cho thấy mỗi Pod xử lý an toàn 120 request/giây. v2 thay đổi logic khuyến mãi và một truy vấn database. Đội muốn bắt đầu Canary trong giờ thấp điểm, sau đó mở rộng trước peak tiếp theo.
+**Scenario:** `checkout-api` handles 1,500 requests/second at peak. Stable runs 15 Pods. Load tests show each Pod safely handles 120 requests/second. v2 modifies promotion logic and a database query. The team wants to start Canary during off-peak hours, then expand before the next peak.
 
-### Nhiệm vụ
+### Tasks
 
-1. Đề xuất tỷ lệ khởi đầu (1%, 2% hoặc 5%) và giải thích theo mức độ rủi ro, tải và khả năng cô lập.
-2. Tính QPS dự kiến của Canary ở mỗi tỷ lệ.
-3. Tính số Pod Canary tối thiểu theo 120 QPS/Pod; đề xuất số replica thực tế có xét zone và lỗi một Pod.
-4. Xác định Stable có đủ capacity nhận lại 100% traffic khi rollback không.
-5. Chọn metric kỹ thuật và nghiệp vụ; đặt ngưỡng promotion/abort.
-6. Tính số request Canary trong cửa sổ 5, 10 và 20 phút ở từng tỷ lệ.
-7. Chọn cửa sổ đủ mẫu và bao phủ thời gian hoàn tất giao dịch khuyến mãi.
-8. Xác định trường hợp INCONCLUSIVE và cách xử lý khi metric thiếu.
-9. Thiết kế lịch tăng tỷ lệ và tiêu chí chuyển 100%.
-10. Diễn tập traffic rollback, feature rollback và kiểm tra dữ liệu đã ghi.
+1. Propose an initial ratio (1%, 2%, or 5%) and justify by risk, load, and isolation capability.
+2. Calculate expected Canary QPS at each ratio.
+3. Calculate minimum Canary Pods at 120 QPS/Pod; recommend practical replica counts considering zones and single-Pod failure.
+4. Determine whether Stable has enough capacity to reabsorb 100% traffic upon rollback.
+5. Select technical and business metrics; set promotion/abort thresholds.
+6. Calculate Canary request counts over 5-, 10-, and 20-minute windows at each ratio.
+7. Choose a window with sufficient samples that covers promotion transaction completion.
+8. Define INCONCLUSIVE conditions and handling for missing metrics.
+9. Design a ramp-up schedule and criteria for moving to 100%.
+10. Rehearse traffic rollback, feature rollback, and inspection of written data.
 
-### Bảng tính gợi ý
+### Suggested calculation table
 
-Với tổng tải 1.500 QPS:
+At 1,500 total QPS:
 
-| Canary weight | QPS dự kiến | Pod tối thiểu theo 120 QPS/Pod |
+| Canary weight | Expected QPS | Min Pods at 120 QPS/Pod |
 |---:|---:|---:|
 | 1% | 15 | 1 |
 | 2% | 30 | 1 |
@@ -520,25 +520,25 @@ Với tổng tải 1.500 QPS:
 | 25% | 375 | 4 |
 | 50% | 750 | 7 |
 
-Đây là số Pod lý thuyết làm tròn lên, chưa có dự phòng. Nếu cần chịu lỗi một Pod, có thể phải tăng ít nhất một replica; nếu phân tán qua zone, capacity và topology spread còn ảnh hưởng số Pod.
+These are theoretical Pod counts rounded up without redundancy. If surviving a single Pod failure is required, add at least one replica; zone distribution, capacity, and topology spread also affect Pod count.
 
-Stable 15 Pod × 120 QPS/Pod = 1.800 QPS theo throughput an toàn giả định, tức có khoảng 20% headroom ở tải 1.500 QPS. Tuy nhiên cần xác minh bằng load test và tính thêm DB/downstream. Nếu stable thực tế không chịu được peak, phải tăng capacity trước khi mở rộng Canary.
+Stable's 15 Pods × 120 QPS/Pod = 1,800 QPS assumed safe throughput, providing roughly 20% headroom at 1,500 QPS. Still, verify via load testing and account for DB/downstream limits. If stable cannot actually survive peak alone, increase capacity before expanding Canary.
 
-### Số mẫu dự kiến
+### Expected sample counts
 
-Ở 1.500 QPS và giả định traffic ổn định:
+At 1,500 QPS assuming steady traffic:
 
-| Weight | 5 phút | 10 phút | 20 phút |
+| Weight | 5 minutes | 10 minutes | 20 minutes |
 |---:|---:|---:|---:|
-| 1% | 4.500 | 9.000 | 18.000 |
-| 2% | 9.000 | 18.000 | 36.000 |
-| 5% | 22.500 | 45.000 | 90.000 |
+| 1% | 4,500 | 9,000 | 18,000 |
+| 2% | 9,000 | 18,000 | 36,000 |
+| 5% | 22,500 | 45,000 | 90,000 |
 
-Các phép tính này là số request kỳ vọng, không bảo đảm số mẫu độc lập hoặc đại diện. Nếu traffic thực thấp hơn giờ cao điểm, session affinity hoặc request bị retry, cần dùng số liệu đo thực tế.
+These calculations are expected request counts, not guarantees of independent or representative samples. If actual traffic is lower than peak, or if session affinity or retries apply, use real measured figures.
 
-### Mẫu quyết định sau mỗi cửa sổ
+### Post-window decision template
 
-| Cửa sổ | Weight | Mẫu thực tế | Error rate | p95/p99 | Business metric | Kết luận |
+| Window | Weight | Actual samples | Error rate | p95/p99 | Business metric | Conclusion |
 |---|---:|---:|---:|---:|---|---|
 | 1 | 1% | | | | | PASS / INCONCLUSIVE / FAIL |
 | 2 | 2% | | | | | PASS / INCONCLUSIVE / FAIL |
@@ -548,57 +548,56 @@ Các phép tính này là số request kỳ vọng, không bảo đảm số m�
 | 6 | 50% | | | | | PASS / INCONCLUSIVE / FAIL |
 | 7 | 100% | | | | | PASS / INCONCLUSIVE / FAIL |
 
-### Câu hỏi tự kiểm tra
+### Self-check questions
 
-1. **Vì sao tỷ lệ 1% có thể quá lớn với dịch vụ traffic rất cao?**  
-   *Vì 1% của peak QPS lớn vẫn có thể tạo tải đáng kể cho Canary và dependency.*
+1. **Why can 1% be too large for a very high-traffic service?**  
+   *Because 1% of a large peak QPS can still impose substantial load on Canary and dependencies.*
 
-2. **Vì sao 10 phút không luôn là thời gian quan sát đủ?**  
-   *Vì có thể thiếu mẫu, chưa bao phủ chu kỳ nghiệp vụ hoặc lỗi chậm như memory leak/queue backlog.*
+2. **Why is 10 minutes not always a sufficient observation window?**  
+   *Because samples may be lacking, business cycles unaddressed, or slow bugs like memory leaks/queue backlogs unexposed.*
 
-3. **Không có lỗi trong 100 request có chứng minh an toàn không?**  
-   *Không. Mẫu nhỏ có cận trên tỷ lệ lỗi còn cao; cần đánh giá độ tin cậy và tính đại diện.*
+3. **Does zero errors in 100 requests prove safety?**  
+   *No. Small samples retain a high error-rate upper bound; evaluate confidence and representativeness.*
 
-4. **Khi metric chưa đủ dữ liệu thì nên tăng tỷ lệ hay giữ nguyên?**  
-   *Giữ nguyên hoặc bổ sung kiểm thử. INCONCLUSIVE không phải PASS.*
+4. **When metrics lack sufficient data, should we ramp up or hold?**  
+   *Hold or add tests. INCONCLUSIVE is not PASS.*
 
-5. **Canary 5% có bảo đảm chỉ 5% người dùng bị ảnh hưởng?**  
-   *Không nếu weight phân chia request; user có thể chạm cả hai phiên bản, và side effect dữ liệu chung có thể lan rộng.*
+5. **Does a 5% Canary guarantee only 5% of users are affected?**  
+   *No, if weights split requests; users can hit both versions, and shared data side effects can spread.*
 
-6. **Khi nào phải dừng ngay dù chưa hết cửa sổ quan sát?**  
-   *Khi phát hiện lỗi nghiêm trọng về dữ liệu, bảo mật, giao dịch hoặc điều kiện abort đã định trước.*
+6. **When must you stop immediately before the observation window finishes?**  
+   *When severe bugs involving data, security, transactions, or predefined abort conditions are detected.*
 
-## 13. Checklist promotion gate
+## 13. Promotion gate checklist
 
-**Trước khi mở Canary**
+**Before opening Canary**
 
-- [ ] Đã chọn request-based hay cohort-based routing.
-- [ ] Đã tính QPS và số Pod Canary theo throughput an toàn.
-- [ ] Stable đủ capacity để nhận lại 100% traffic.
-- [ ] Health check, smoke test và dependency đều đạt.
-- [ ] Metric phân biệt Stable/Canary và có baseline cùng khung thời gian.
-- [ ] API/schema/event tương thích; rollback dữ liệu đã được xem xét.
-- [ ] Đã định nghĩa tỷ lệ, cửa sổ quan sát, số mẫu và owner quyết định.
+- [ ] Selected request-based or cohort-based routing.
+- [ ] Calculated Canary QPS and Pod count based on safe throughput.
+- [ ] Stable has capacity to reabsorb 100% traffic.
+- [ ] Health checks, smoke tests, and dependencies pass.
+- [ ] Metrics distinguish Stable/Canary with a contemporaneous baseline.
+- [ ] API/schema/events are compatible; data rollback is addressed.
+- [ ] Defined percentages, observation windows, sample sizes, and decision owner.
 
-**Trước mỗi lần tăng tỷ lệ**
+**Before each percentage increase**
 
-- [ ] Pod Canary Ready/Available và không restart bất thường.
-- [ ] Đủ số request/giao dịch và tải đại diện.
-- [ ] Error rate, latency, saturation trong ngưỡng.
-- [ ] Metric nghiệp vụ không vi phạm invariant.
-- [ ] Queue, database và downstream ổn định.
-- [ ] Stable vẫn có thể gánh traffic khi rollback.
-- [ ] Kết quả cửa sổ là PASS, không phải INCONCLUSIVE.
+- [ ] Canary Pods Ready/Available with no abnormal restarts.
+- [ ] Sufficient request/transaction volume and representative load.
+- [ ] Error rate, latency, and saturation within thresholds.
+- [ ] Business metrics violate no invariants.
+- [ ] Queues, databases, and downstream services stable.
+- [ ] Stable can still carry load on rollback.
+- [ ] Window outcome is PASS, not INCONCLUSIVE.
 
-**Khi dừng hoặc rollback**
+**When stopping or rolling back**
 
-- [ ] Dừng promotion và lưu log/trace/metric.
-- [ ] Đưa traffic về Stable nếu dữ liệu cho phép.
-- [ ] Kiểm tra request mới đã rời Canary.
-- [ ] Đánh giá side effect, event và dữ liệu đã ghi.
-- [ ] Tắt feature flag nếu lỗi chỉ nằm ở hành vi được flag kiểm soát.
-- [ ] Chỉ rollback image khi phiên bản cũ tương thích.
-- [ ] Theo dõi metric và đối soát nghiệp vụ sau phục hồi.
+- [ ] Halted promotion and preserved logs/traces/metrics.
+- [ ] Reverted traffic to Stable if data permits.
+- [ ] Verified new requests have left Canary.
+- [ ] Assessed side effects, events, and written data.
+- [ ] Disabled feature flag if bug is isolated to flag-controlled behavior.
+- [ ] Rolled back image only if old version is compatible.
+- [ ] Monitored metrics and reconciled business state post-recovery.
 
-**Kết luận:** tỷ lệ Canary ban đầu phải đủ nhỏ để giới hạn rủi ro nhưng đủ lớn để tạo mẫu có ý nghĩa; thời gian quan sát phải bao phủ cả số mẫu lẫn chu kỳ nghiệp vụ; điều kiện tăng phạm vi phải kết hợp health, SLO, capacity, dữ liệu và chỉ số nghiệp vụ. Khi dữ liệu chưa đủ, giữ tỷ lệ và tiếp tục kiểm tra. Khi có lỗi nghiêm trọng, dừng promotion ngay. Chỉ mở rộng tới 100% khi các gate đạt và Stable vẫn có phương án rollback an toàn.
-
+**Conclusion:** initial Canary percentage must be small enough to bound risk yet large enough to yield meaningful samples; observation time must cover both sample counts and business cycles; ramp-up conditions must combine health, SLOs, capacity, data, and business metrics. When data is insufficient, hold the ratio and keep verifying. When severe bugs appear, stop promotion immediately. Only expand to 100% when gates pass and Stable still has a safe rollback path.

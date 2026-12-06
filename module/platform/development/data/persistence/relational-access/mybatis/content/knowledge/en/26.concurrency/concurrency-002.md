@@ -1,71 +1,71 @@
-# Tách an toàn luồng khỏi tính đúng đắn của giao dịch
+# Separating Thread Safety from Transaction Correctness
 
-Một thành phần truy cập dữ liệu có thể an toàn để nhiều luồng cùng gọi nhưng nghiệp vụ vẫn sai khi hai giao dịch cập nhật cùng dữ liệu. Ngược lại, một câu SQL có cơ chế chống xung đột đúng cũng không làm một `SqlSession` dùng chung giữa các luồng trở nên an toàn.
+A data access component can be thread-safe for concurrent calls while business logic still breaks when two transactions update the same data. Conversely, an SQL statement with proper conflict protection does not make a `SqlSession` shared across threads safe.
 
-Trong MyBatis, cần giải quyết riêng hai câu hỏi: các đối tượng Java được chia sẻ như thế nào và cơ sở dữ liệu bảo vệ điều kiện nghiệp vụ giữa các giao dịch ra sao. Chỉ thêm `@Transactional`, đổi collection sang kiểu concurrent hoặc dùng một mapper proxy dùng chung chưa đủ để trả lời cả hai.
+In MyBatis, two questions must be addressed separately: how Java objects are shared, and how the database protects business conditions across transactions. Simply adding `@Transactional`, switching a collection to a concurrent implementation, or using a shared mapper proxy is not enough to answer both.
 
-## 1. Hai phạm vi correctness khác nhau
+## 1. Two distinct scopes of correctness
 
-| Phạm vi | Câu hỏi | Ví dụ lỗi |
+| Scope | Question | Example failure |
 |---|---|---|
-| An toàn luồng của đối tượng Java | Nhiều luồng có làm hỏng hoặc trộn trạng thái của cùng đối tượng không? | Chia sẻ `DefaultSqlSession`, ghi đè trường tạm trong singleton service |
-| Tính đúng đắn giữa giao dịch | Các thao tác đồng thời có giữ được bất biến dữ liệu không? | Hai giao dịch cùng bán lượng hàng vượt khả dụng |
+| Thread safety of Java objects | Can multiple threads corrupt or mix the state of the same object? | Sharing `DefaultSqlSession`, overwriting temporary fields in a singleton service |
+| Correctness across transactions | Do concurrent operations preserve data invariants? | Two transactions jointly reserving more stock than is available |
 
-Có thể hình dung:
+You can visualize this as:
 
 ```text
-Nhiều thread
+Multiple threads
     |
     v
-Hạ tầng Java an toàn để gọi đồng thời
+Java infrastructure safe for concurrent calls
     |
     v
-Nhiều session/giao dịch độc lập
+Multiple independent sessions/transactions
     |
     v
-Cùng đọc và cập nhật một dữ liệu
+Reading and updating the same data concurrently
     |
     v
-Vẫn cần SQL, khóa, phiên bản và mức cô lập phù hợp
+Still requires appropriate SQL, locks, versions, and isolation levels
 ```
 
-An toàn ở tầng trên không tự làm các giao dịch ở tầng dưới chạy tuần tự theo nghiệp vụ.
+Safety at the upper layer does not automatically serialize transactions at the lower layer according to business logic.
 
-## 2. Những đối tượng MyBatis có thể chia sẻ ra sao?
+## 2. How can MyBatis objects be shared?
 
-| Thành phần | Cách sử dụng thông thường |
+| Component | Standard usage |
 |---|---|
-| `SqlSessionFactory` | Xây dựng ở giai đoạn khởi động rồi dùng lại để tạo session; không tùy tiện sửa cấu hình lúc nhiều luồng đang dùng |
-| `DefaultSqlSession`/session MyBatis thuần | Không dùng chung giữa nhiều luồng; giữ trong phạm vi công việc phù hợp |
-| Mapper lấy từ session MyBatis thuần | Gắn với session đó, không tách khỏi quy tắc vòng đời/an toàn luồng của session |
-| `SqlSessionTemplate` của MyBatis-Spring | Được thiết kế cho việc dùng chung, điều phối session theo ngữ cảnh Spring |
-| Mapper proxy qua tích hợp Spring | Có thể tiêm vào service dùng chung theo mô hình thông thường; session thực tế do hạ tầng điều phối |
-| Bean/DTO trả về | Không tự bất biến hoặc tự an toàn khi nhiều luồng cùng sửa |
+| `SqlSessionFactory` | Built at startup and reused to create sessions; do not arbitrarily alter configuration while multiple threads are using it |
+| `DefaultSqlSession`/plain MyBatis session | Do not share across multiple threads; keep within an appropriate unit-of-work scope |
+| Mapper obtained from a plain MyBatis session | Bound to that session; cannot be separated from the session's lifecycle/thread-safety rules |
+| MyBatis-Spring `SqlSessionTemplate` | Designed for sharing, coordinating sessions per Spring context |
+| Mapper proxy via Spring integration | Can be injected into shared services normally; actual sessions are coordinated by the infrastructure |
+| Returned Beans/DTOs | Not automatically immutable or safe for concurrent mutation by multiple threads |
 
-Điểm quan trọng là kiểu interface `SqlSession` không đủ nói lên mọi đặc tính. `DefaultSqlSession` và `SqlSessionTemplate` cùng liên quan tới API session nhưng có mô hình sử dụng khác nhau.
+Importantly, the `SqlSession` interface type alone does not convey all characteristics. `DefaultSqlSession` and `SqlSessionTemplate` share the session API but have different usage models.
 
-Không mở một session lúc khởi động, lấy mapper từ đó rồi đặt mapper vào một singleton cho tất cả request. Mapper đó vẫn gắn với session thuần đang bị chia sẻ.
+Do not open a session at startup, obtain a mapper from it, and place that mapper in a singleton for all requests. That mapper remains bound to the plain session being shared.
 
-## 3. Lỗi an toàn luồng ở Java
+## 3. Thread-safety bugs in Java
 
-### 3.1. Dùng chung session thuần
+### 3.1. Sharing a plain session
 
-Ví dụ sai về phạm vi sử dụng:
+Incorrect scope usage example:
 
 ```java
 SqlSession sharedSession = sqlSessionFactory.openSession();
 InventoryMapper sharedMapper = sharedSession.getMapper(InventoryMapper.class);
 
-// Nhiều tác vụ cùng dùng sharedMapper/sharedSession.
+// Multiple tasks use sharedMapper/sharedSession concurrently.
 ```
 
-Các lời gọi có thể cùng tác động lên executor, cache cục bộ, statement và giao dịch của một session. Không coi session như một bộ điều phối thread-safe chỉ vì nó kết nối tới một cơ sở dữ liệu có khóa.
+Concurrent calls can interfere with the single session's executor, local cache, statements, and transaction. Do not treat a session as a thread-safe coordinator merely because it connects to a database that has locks.
 
-Với MyBatis thuần, mỗi luồng/công việc cần session riêng và chịu trách nhiệm commit, rollback, close. Với Spring, tiêm mapper được quản lý qua `SqlSessionTemplate` để dùng hạ tầng đúng thay vì tự giữ session dùng chung.
+With plain MyBatis, each thread/task needs its own session and is responsible for commit, rollback, and close. With Spring, inject mappers managed via `SqlSessionTemplate` to use the right infrastructure instead of holding onto a shared session manually.
 
-### 3.2. Trường tạm trong singleton service
+### 3.2. Temporary fields in a singleton service
 
-Ngay cả khi mapper dùng template đúng, service vẫn có thể tạo race ở Java:
+Even when the mapper uses the template properly, a service can still introduce a race in Java:
 
 ```java
 @Service
@@ -74,26 +74,26 @@ public class UnsafeInventoryService {
 
     public void change(...) {
         nextAvailableQuantity = calculate(...);
-        // Luồng khác có thể ghi đè trường này.
+        // Another thread can overwrite this field.
         mapper.writeQuantity(..., nextAvailableQuantity);
     }
 }
 ```
 
-Đưa dữ liệu từng lần gọi vào biến cục bộ giúp loại một nguồn chia sẻ không cần thiết:
+Moving per-call data into a local variable removes an unnecessary source of sharing:
 
 ```java
 int nextAvailableQuantity = calculate(...);
 mapper.writeQuantity(..., nextAvailableQuantity);
 ```
 
-Tuy nhiên, thay đổi này chỉ sửa trạng thái Java. Nếu `calculate` dựa trên số lượng đọc từ cơ sở dữ liệu rồi ghi lại sau đó, vẫn có thể còn race giữa các giao dịch.
+However, this change only fixes Java state. If `calculate` relies on a quantity read from the database and written back afterward, a race across transactions can still remain.
 
-## 4. Service không có trạng thái vẫn có thể làm mất cập nhật
+## 4. A stateless service can still lose updates
 
-Giả sử lượng hàng ban đầu là 10. Hai giao dịch đều muốn giữ 6 sản phẩm.
+Suppose initial stock is 10. Two transactions both want to reserve 6 items.
 
-Luồng xử lý không an toàn:
+Unsafe processing flow:
 
 ```java
 int available = inventoryMapper.findAvailable(skuId);
@@ -105,7 +105,7 @@ inventoryMapper.writeQuantity(skuId, remaining);
 reservationMapper.insert(...);
 ```
 
-SQL ghi dùng một giá trị đã tính ở Java:
+The write SQL uses a value computed in Java:
 
 ```sql
 UPDATE inventory
@@ -113,44 +113,44 @@ SET available_quantity = #{remaining}
 WHERE sku_id = #{skuId};
 ```
 
-Dòng thời gian có thể là:
+The timeline can unfold as:
 
-| Bước | Giao dịch A | Giao dịch B |
+| Step | Transaction A | Transaction B |
 |---|---|---|
-| 1 | Đọc available = 10 | |
-| 2 | | Đọc available = 10 |
-| 3 | Tính remaining = 4 | Tính remaining = 4 |
-| 4 | Ghi 4 và bản ghi giữ 6, commit | |
-| 5 | | Ghi 4 và bản ghi giữ 6, commit |
+| 1 | Reads available = 10 | |
+| 2 | | Reads available = 10 |
+| 3 | Computes remaining = 4 | Computes remaining = 4 |
+| 4 | Writes 4 and reservation record for 6, commits | |
+| 5 | | Writes 4 and reservation record for 6, commits |
 
-Cuối cùng, hai bản ghi đã giữ tổng cộng 12, nhưng tồn khả dụng lại là 4. Hai lần `UPDATE` đều có thể tác động đúng một hàng.
+In the end, two records reserved a total of 12, yet available stock is 4. Both `UPDATE` statements may have affected exactly one row.
 
-Khóa ghi của cơ sở dữ liệu có thể tuần tự hóa thời điểm thực hiện hai lệnh cập nhật, nhưng lệnh thứ hai vẫn ghi một số 4 đã tính từ dữ liệu cũ. Việc phải chờ khóa không tự chạy lại toàn bộ logic Java.
+Database write locks may serialize when the two update statements execute, but the second statement still writes the number 4 computed from stale data. Waiting for a lock does not automatically rerun the entire Java logic.
 
-Đây là lỗi nghiệp vụ giữa giao dịch, dù mỗi luồng có session riêng và service không có trường mutable.
+This is a cross-transaction business bug, even though each thread has its own session and the service has no mutable fields.
 
-## 5. @Transactional giải quyết tính nguyên tử của nhóm thao tác
+## 5. @Transactional solves atomicity for a group of operations
 
-Đặt hai mapper trong cùng giao dịch giúp bảo đảm:
+Placing both mappers in the same transaction ensures:
 
 ```text
-Giảm tồn thành công + ghi giữ hàng thành công -> cùng commit
-Ghi giữ hàng thất bại                     -> rollback giảm tồn
+Stock reduction succeeds + reservation insert succeeds -> commit together
+Reservation insert fails                             -> roll back stock reduction
 ```
 
-Nhưng nó không mặc định biến mọi chuỗi `SELECT -> kiểm tra -> UPDATE` thành một thuật toán tuần tự. Mức cô lập và SQL vẫn quyết định những gì hai giao dịch có thể cùng quan sát hoặc thay đổi.
+But it does not by default turn every `SELECT -> check -> UPDATE` sequence into a serialized algorithm. Isolation level and SQL still determine what two transactions can concurrently observe or change.
 
-Có ba câu hỏi riêng:
+There are three distinct questions:
 
-1. Các bước của một nghiệp vụ có cùng commit/rollback không?
-2. Hai nghiệp vụ đồng thời có giữ được bất biến không?
-3. Các đối tượng Java có được dùng đúng phạm vi luồng không?
+1. Do the steps of a business operation commit/roll back together?
+2. Do two concurrent operations preserve invariants?
+3. Are Java objects used within their proper thread scope?
 
-Một annotation giao dịch chủ yếu khai báo ranh giới cho câu thứ nhất; nó cần phối hợp với các cơ chế khác để trả lời các câu còn lại.
+A transaction annotation primarily declares the boundary for the first question; it must work together with other mechanisms to answer the remaining ones.
 
-## 6. Cập nhật có điều kiện cho bất biến một hàng
+## 6. Conditional update for single-row invariants
 
-Với tồn kho, có thể đưa phép trừ và điều kiện đủ hàng vào cùng statement:
+For inventory, you can put both the subtraction and the sufficiency check into the same statement:
 
 ```sql
 UPDATE inventory
@@ -159,9 +159,9 @@ WHERE sku_id = #{skuId}
   AND available_quantity >= #{quantity};
 ```
 
-Khi statement tác động một hàng, điều kiện đã được thỏa theo cơ chế cập nhật/đồng thời của cơ sở dữ liệu. Giao dịch khác không dùng một số lượng đã đọc từ trước để ghi đè trực tiếp.
+When the statement affects one row, the condition was satisfied under the database's update/concurrency mechanism. Another transaction cannot directly overwrite it with a quantity read earlier.
 
-Schema minh họa:
+Illustrative schema:
 
 ```sql
 CREATE TABLE inventory (
@@ -207,7 +207,7 @@ public interface InventoryMapper {
 </mapper>
 ```
 
-`ReservationMapper.insert` cần một mapped statement chèn bản ghi giữ hàng với các tham số tương ứng.
+`ReservationMapper.insert` needs a mapped statement that inserts the reservation record with the corresponding parameters.
 
 Service:
 
@@ -227,7 +227,7 @@ public class InventoryReservationService {
     @Transactional
     public void reserve(String reservationId, long skuId, int quantity) {
         if (quantity <= 0) {
-            throw new IllegalArgumentException("Số lượng phải lớn hơn 0");
+            throw new IllegalArgumentException("Quantity must be greater than 0");
         }
 
         int affectedRows = inventoryMapper.decreaseIfEnough(skuId, quantity);
@@ -238,21 +238,21 @@ public class InventoryReservationService {
         int insertedRows = reservationMapper.insert(
                 reservationId, skuId, quantity);
         if (insertedRows != 1) {
-            throw new IllegalStateException("Không ghi được yêu cầu giữ hàng");
+            throw new IllegalStateException("Failed to record stock reservation");
         }
     }
 }
 ```
 
-`InsufficientStockException` trong ví dụ là runtime exception. Trường hợp 0 hàng có thể do SKU không tồn tại hoặc không đủ hàng; API có thể phân biệt thêm nếu nghiệp vụ cần, nhưng không được bỏ qua việc cập nhật thất bại.
+`InsufficientStockException` in the example is a runtime exception. The 0-row case can happen because the SKU does not exist or stock is insufficient; the API can distinguish these further if business rules require it, but it must never ignore a failed update.
 
-Ví dụ giả định mapper dùng executor thông thường như `SIMPLE`, cơ sở dữ liệu có giao dịch phù hợp và hai mapper cùng datasource/giao dịch. Với `BATCH`, phải xử lý kết quả và thời điểm flush riêng, không áp dụng máy móc việc kiểm tra số hàng tức thời.
+The example assumes the mapper uses a standard executor such as `SIMPLE`, the database has proper transactions, and both mappers share the same datasource/transaction. With `BATCH`, results and flush timing must be handled separately rather than mechanically checking immediate row counts.
 
-Điều kiện một hàng không tự bảo vệ mọi bất biến nhiều hàng, chẳng hạn một giới hạn tổng trên nhiều SKU. Phạm vi invariant phải khớp cơ chế được chọn.
+A single-row condition does not automatically protect multi-row invariants, such as an aggregate limit across multiple SKUs. The invariant's scope must match the chosen mechanism.
 
-## 7. Khóa lạc quan cho cập nhật dựa trên một phiên bản
+## 7. Optimistic locking for version-based updates
 
-Nếu nghiệp vụ cần đọc dữ liệu rồi tính thay đổi phức tạp, có thể dùng cột phiên bản:
+If business logic needs to read data and then compute complex changes, a version column can be used:
 
 ```sql
 UPDATE inventory
@@ -262,17 +262,17 @@ WHERE sku_id = #{skuId}
   AND version = #{expectedVersion};
 ```
 
-Nếu một giao dịch khác đã đổi phiên bản, lệnh tác động 0 hàng. Code phải xem đó là xung đột, không báo cập nhật thành công.
+If another transaction has already changed the version, the statement affects 0 rows. Code must treat that as a conflict rather than reporting a successful update.
 
-MyBatis không mặc định thêm điều kiện phiên bản vào mọi statement chỉ vì model có trường `version`. SQL, tham số phiên bản và cách xử lý số hàng phải được khai báo hoặc thực hiện bởi một thành phần tùy biến đã được kiểm chứng.
+MyBatis does not automatically append a version condition to every statement merely because the model has a `version` field. The SQL, version parameter, and row-count handling must be declared explicitly or implemented by a verified custom component.
 
-Khi retry, cần đọc lại trạng thái, kiểm tra lại điều kiện và tính lại thay đổi trong một lần thử phù hợp. Gửi lại nguyên giá trị tính từ phiên bản cũ không tự giải quyết xung đột.
+When retrying, you must re-read the state, re-check conditions, and recompute changes in an appropriate attempt. Resubmitting the exact same values computed from the old version does not resolve conflicts on its own.
 
-Khóa lạc quan có thể phù hợp khi xung đột không quá thường xuyên và nghiệp vụ chấp nhận từ chối hoặc thử lại. Nó không thay thế tính nguyên tử giữa cập nhật tồn và bản ghi giữ hàng nếu cả hai vẫn phải cùng commit.
+Optimistic locking can fit well when contention is infrequent and the business accepts rejection or retries. It does not replace atomicity between the stock update and the reservation record if both must commit together.
 
-## 8. Khóa bi quan khi cần khóa trước lúc quyết định
+## 8. Pessimistic locking when locking is needed before deciding
 
-Một lựa chọn khác là đọc có khóa trong cùng giao dịch:
+Another option is a locking read within the same transaction:
 
 ```sql
 SELECT available_quantity
@@ -281,136 +281,136 @@ WHERE sku_id = #{skuId}
 FOR UPDATE;
 ```
 
-Sau đó kiểm tra và ghi trong khi khóa vẫn được giữ theo cơ chế của hệ quản trị. Muốn cách này có ý nghĩa:
+Then check and write while the lock is held per the DBMS mechanism. For this approach to be meaningful:
 
-- Lần đọc khóa phải thật sự đi tới cơ sở dữ liệu.
-- Lệnh đọc và lệnh ghi phải nằm trong giao dịch phù hợp, dùng đúng datasource/session.
-- Khóa phải tồn tại tới lúc hoàn tất công việc cần bảo vệ.
-- Thứ tự lấy nhiều khóa cần nhất quán để hạn chế deadlock.
+- The locking read must actually hit the database.
+- Both the read and write statements must be in an appropriate transaction using the same datasource/session.
+- The lock must remain held until the protected work completes.
+- Acquisition order for multiple locks must be consistent to reduce deadlocks.
 
-Một kết quả lấy từ cache không có tác dụng tạo khóa cơ sở dữ liệu. Truy vấn khóa cần được cấu hình để không bị cache cấp hai thay thế; đồng thời phải đánh giá cache cục bộ và đường gọi để bảo đảm câu SQL khóa được thực hiện khi cần. `useCache=false` chỉ điều khiển cấp hai, không phải lệnh tắt mọi cache.
+A result served from a cache does not acquire a database lock. Locking queries must be configured so they are not replaced by second-level cache; you must also evaluate the local cache and call path to ensure the locking SQL executes when needed. `useCache=false` only controls the second-level cache and is not a command to disable all caches.
 
-Không giữ khóa trong khi chờ người dùng hoặc dịch vụ ngoài lâu. Khóa bi quan chuyển xung đột thành chờ đợi/khả năng deadlock và cần ngân sách thời gian phù hợp.
+Do not hold locks while waiting on users or slow external services. Pessimistic locking turns contention into waiting and deadlock risk, and requires an appropriate time budget.
 
-## 9. Ràng buộc cơ sở dữ liệu vẫn cần thiết
+## 9. Database constraints remain necessary
 
-Một race khác là:
+Another race condition is:
 
 ```text
-A: kiểm tra mã yêu cầu chưa tồn tại
-B: kiểm tra mã yêu cầu chưa tồn tại
-A: chèn mã
-B: chèn cùng mã
+A: checks that request ID does not exist yet
+B: checks that request ID does not exist yet
+A: inserts ID
+B: inserts the same ID
 ```
 
-Kiểm tra trước ở Java không thay thế một ràng buộc duy nhất ở cơ sở dữ liệu. Primary key hoặc unique constraint là nơi bảo vệ tính duy nhất trước các nguồn ghi đồng thời.
+A pre-check in Java does not replace a unique constraint in the database. Primary keys or unique constraints are what enforce uniqueness across concurrent writers.
 
-Tương tự, `CHECK`, foreign key và các ràng buộc phù hợp giúp bảo vệ miền dữ liệu. Tuy nhiên, một `CHECK available_quantity >= 0` không tự phát hiện ví dụ ghi đè 4 ở phần trước: số 4 vẫn không âm dù tổng giữ hàng đã sai.
+Similarly, `CHECK`, foreign keys, and appropriate constraints help protect data domains. However, a `CHECK (available_quantity >= 0)` constraint would not have caught the earlier overwrite-with-4 bug: 4 is still non-negative even though total reservations are wrong.
 
-Cần dùng ràng buộc làm lớp bảo vệ đúng loại, kết hợp SQL/giao dịch để bảo vệ quan hệ nghiệp vụ rộng hơn.
+Use constraints as the right kind of safeguard, combined with SQL and transactions to protect broader business relationships.
 
-## 10. synchronized và ConcurrentHashMap không thay khóa giao dịch
+## 10. synchronized and ConcurrentHashMap do not replace transaction locks
 
-`synchronized` có thể phối hợp các luồng cùng truy cập một đối tượng trong cùng JVM. Nó không bao phủ một instance ứng dụng khác hoặc một tác vụ ghi trực tiếp vào cơ sở dữ liệu.
+`synchronized` can coordinate threads accessing the same object within a single JVM. It does not cover another application instance or a task writing directly to the database.
 
-Nó cũng không tự gắn phạm vi khóa Java với thời điểm commit thật. Với proxy giao dịch, cần hiểu phần code nào chạy trước/sau khi khóa Java được giải phóng; chỉ thêm từ khóa vào một phương thức không mặc định khóa được giữ tới khi giao dịch đã kết thúc.
+It also does not bind a Java lock's scope to the actual commit time. With transaction proxies, you need to understand which code runs before or after the Java lock is released; merely adding the keyword to a method does not keep the lock held until the transaction finishes.
 
-`ConcurrentHashMap` bảo vệ các thao tác theo hợp đồng của map. Nó không làm chuỗi đọc database rồi cập nhật nhiều bảng trở thành nguyên tử.
+`ConcurrentHashMap` protects operations according to the map's contract. It does not make a sequence of database reads and multi-table updates atomic.
 
-Có thể dùng cơ chế đồng bộ Java cho trạng thái nội bộ của ứng dụng, nhưng bất biến của dữ liệu dùng chung qua nhiều tiến trình thường cần được bảo vệ ở nơi mọi nguồn ghi cùng tuân thủ.
+Java synchronization mechanisms can be used for internal application state, but invariants of data shared across processes generally must be protected where all writers are bound to comply.
 
-## 11. Giao dịch không tự đi sang luồng mới
+## 11. Transactions do not automatically carry over to new threads
 
-Trong mô hình JDBC thông thường của Spring, giao dịch hiện hành gắn với ngữ cảnh thực thi theo luồng. Tạo tác vụ bằng executor hoặc `CompletableFuture` không tự đưa tác vụ đó vào giao dịch của caller.
+In Spring's standard JDBC model, the current transaction is bound to the thread's execution context. Spawning tasks via an executor or `CompletableFuture` does not automatically enroll those tasks in the caller's transaction.
 
 ```text
 Thread A: @Transactional
     |
-    +-- gửi tác vụ sang Thread B
+    +-- dispatches task to Thread B
             |
-            +-- gọi mapper
+            +-- calls mapper
 
-Không được mặc định A và B cùng một giao dịch JDBC.
+Do not assume A and B share the same JDBC transaction.
 ```
 
-Nếu tác vụ cần giao dịch riêng, gọi một bean transactional từ chính luồng thực thi tác vụ. Khi đó nó có giao dịch của nó, không tự trở thành một phần commit/rollback chung với luồng đã gửi tác vụ.
+If a task needs its own transaction, call a transactional bean from the thread executing the task. It then gets its own transaction and does not automatically commit or roll back together with the submitting thread.
 
-Không truyền session hoặc mapper lấy từ session thuần sang task khác để cố chia sẻ giao dịch. Đó là dùng sai cả mô hình luồng lẫn tài nguyên.
+Do not pass a session or a mapper obtained from a plain session to another task to try to share a transaction. That misuses both the threading and resource models.
 
-`SqlSessionTemplate` giúp nhiều thread gọi hạ tầng đúng cách; nó không làm giao dịch của các thread trở thành một giao dịch duy nhất.
+`SqlSessionTemplate` allows multiple threads to call the infrastructure properly; it does not merge separate threads' transactions into a single transaction.
 
-## 12. Kết quả mutable và cache là một phạm vi chia sẻ khác
+## 12. Mutable results and caches are another sharing boundary
 
-Một bean nhận từ MyBatis có setter không tự an toàn nếu được đặt vào bộ nhớ dùng chung rồi nhiều luồng sửa. Cache hoặc danh sách concurrent chỉ bảo vệ một số thao tác lên cấu trúc chứa, không tự bảo vệ mọi trường của phần tử.
+A bean with setters returned by MyBatis is not automatically safe if placed into shared memory and modified by multiple threads. A concurrent cache or list only protects certain operations on the container structure, not every field of its elements.
 
-Trong cùng session, cache cục bộ có thể trả lại cùng đối tượng ở các lần truy vấn phù hợp. Với cấp hai `readOnly=true`, cách dùng cũng đòi hỏi đối tượng được xem như bất biến để tránh lan thay đổi tham chiếu.
+Within the same session, the local cache can return the same object instance for matching queries. With a second-level cache configured with `readOnly=true`, usage also requires treating the object as immutable to avoid propagating reference mutations.
 
-Dù cache thread-safe về cấu trúc, dữ liệu cache vẫn có thể cũ so với cơ sở dữ liệu. Tắt cache có thể loại một nguồn đọc cũ nhưng không tuần tự hóa hai giao dịch cùng chạy `SELECT -> UPDATE`.
+Even when a cache is structurally thread-safe, cached data can still be stale relative to the database. Disabling the cache can eliminate a source of stale reads, but it does not serialize two concurrent transactions running `SELECT -> UPDATE`.
 
-Khi dùng khóa lạc quan, một phiên bản cũ đọc từ cache phải dẫn tới cập nhật 0 hàng và được xử lý như xung đột, thay vì bỏ điều kiện phiên bản để cập nhật “cho qua”.
+When using optimistic locking, a stale version read from a cache must result in a 0-row update and be handled as a conflict rather than dropping the version condition to let the update "go through."
 
-## 13. Lỗi đồng thời và retry
+## 13. Concurrency errors and retries
 
-Deadlock, timeout chờ khóa hoặc lỗi serialization có thể là kết quả của việc nhiều giao dịch cạnh tranh. Hệ thống cần quy tắc xử lý phù hợp với loại lỗi và khả năng thử lại.
+Deadlocks, lock-wait timeouts, or serialization failures can result from competing transactions. The system needs handling rules appropriate to the error type and retryability.
 
-Một lần retry đúng thường cần:
+A proper retry usually requires:
 
-- Kết thúc giao dịch lỗi và bắt đầu lần thử với ngữ cảnh hợp lệ.
-- Đọc lại dữ liệu cần thiết.
-- Có giới hạn số lần và khoảng chờ phù hợp.
-- Giữ các tác động bên ngoài và yêu cầu lặp theo hợp đồng idempotency.
+- Ending the failed transaction and starting the next attempt with a valid context.
+- Re-reading the necessary data.
+- Enforcing an appropriate attempt limit and backoff policy.
+- Keeping external side effects and repeated requests compliant with an idempotency contract.
 
-Không retry vô hạn bên trong một giao dịch đã bị đánh dấu rollback-only. Cũng không tự động lặp toàn bộ nghiệp vụ nếu mỗi lần thử có thể gửi thêm email hoặc gọi một API có tác động chưa được chống lặp.
+Do not retry indefinitely inside a transaction already marked rollback-only. Also do not automatically replay an entire business flow if each attempt could send another email or call an API with unguarded side effects.
 
-## 14. Kiểm thử phải tạo nhiều giao dịch thật
+## 14. Tests must create real concurrent transactions
 
-Một bài kiểm thử tuần tự không phát hiện race. Một bài kiểm thử dùng nhiều thread nhưng cùng chia sẻ một session thuần lại đang kiểm tra cấu hình sai khác, không phải hành vi nhiều giao dịch hợp lệ.
+A sequential test does not detect races. A multi-threaded test that shares a single plain session is testing a different misconfiguration, not valid multi-transaction behavior.
 
-Với ví dụ tồn kho:
+For the inventory example:
 
-1. Chuẩn bị SKU có lượng khả dụng 10.
-2. Hai task gọi service giữ 6, mỗi task có giao dịch riêng.
-3. Dùng cơ chế đồng bộ trong test để tạo cạnh tranh có kiểm soát.
-4. Đợi cả hai task kết thúc, bao gồm commit/rollback.
-5. Đọc trạng thái bằng một ngữ cảnh độc lập.
+1. Prepare a SKU with an available quantity of 10.
+2. Have two tasks call the service to reserve 6, each with its own transaction.
+3. Use a test synchronization mechanism to create controlled contention.
+4. Wait for both tasks to finish, including commit/rollback.
+5. Read the state using an independent context.
 
-Với thuật toán cập nhật có điều kiện, kỳ vọng là một lần thành công và một lần bị từ chối/xử lý thất bại theo hợp đồng, tồn còn 4 và tổng lượng giữ thành công là 6.
+With the conditional update algorithm, the expectation is one success and one rejection/failure handled per contract, leaving 4 in stock and a total successful reserved quantity of 6.
 
-Không chỉ kiểm tra “không có exception” hoặc `available_quantity >= 0`. Cần kiểm tra bất biến giữa dữ liệu tồn và các bản ghi nghiệp vụ.
+Do not check only for "no exceptions" or `available_quantity >= 0`. You must verify the invariant between stock data and business records.
 
-### 14.1. Dùng barrier ở đúng vị trí
+### 14.1. Place barriers in the right spots
 
-Để tái hiện lỗi đọc-rồi-ghi, test có thể phối hợp để cả hai giao dịch đã đọc giá trị ban đầu trước khi cho ghi. Không nên dựa vào một `sleep` ngẫu nhiên.
+To reproduce a read-then-write bug, a test can coordinate both transactions to read the initial value before allowing writes. Do not rely on a random `sleep`.
 
-Với thuật toán khóa hoặc cập nhật nguyên tử, không đặt barrier buộc cả hai phải hoàn tất thao tác giữ cùng khóa rồi mới tiếp tục: task thứ hai có thể đang chờ khóa của task thứ nhất, tạo ra bế tắc do chính test.
+With locking or atomic update algorithms, do not place a barrier forcing both to complete the lock-holding operation before continuing: the second task may be waiting on the first task's lock, causing a deadlock created by the test itself.
 
-Giới hạn thời gian chờ và bảo đảm dọn executor/tài nguyên sau phép thử để test lỗi không treo vô hạn.
+Bound wait times and ensure executors/resources are cleaned up afterward so a failing test does not hang indefinitely.
 
-### 14.2. Chú ý giao dịch của Spring Test
+### 14.2. Mind Spring Test transactions
 
-Giao dịch test ở luồng chính không tự truyền sang các worker. Dữ liệu fixture chưa commit ở luồng chính có thể chưa được worker nhìn thấy.
+A test transaction on the main thread does not automatically propagate to workers. Uncommitted fixture data on the main thread may not be visible to workers.
 
-Hãy chuẩn bị dữ liệu và ranh giới giao dịch rõ ràng, gọi service qua proxy Spring ở mỗi worker, rồi đọc kiểm chứng sau khi các giao dịch worker đã hoàn tất. Không kết luận concurrency đúng chỉ vì một test chung luôn rollback ở cuối.
+Prepare data and transaction boundaries explicitly, invoke the service via the Spring proxy in each worker, and read to verify after worker transactions have completed. Do not conclude concurrency is correct just because an overarching test always rolls back at the end.
 
-## 15. Ma trận kiểm tra hai loại an toàn
+## 15. Verification matrix for both kinds of safety
 
-| Kiểm tra | Thuộc phạm vi nào? | Điều cần quan sát |
+| Check | Which scope does it belong to? | What to observe |
 |---|---|---|
-| Nhiều thread gọi mapper Spring | An toàn sử dụng hạ tầng | Không chia sẻ session thuần ngoài ý muốn |
-| Service không giữ dữ liệu request trong trường | An toàn Java | Không có giá trị bị trộn giữa lời gọi |
-| Hai giao dịch giảm cùng tồn | Bất biến database | Không vượt khả dụng và xử lý đúng số hàng |
-| Hai giao dịch cập nhật cùng version | Xung đột nghiệp vụ | Một bên nhận xung đột và xử lý rõ |
-| Ghi bước sau thất bại | Nguyên tử giao dịch | Bước ghi trước được rollback |
-| Hai instance ứng dụng | Phạm vi bảo vệ toàn hệ thống | Không dựa vào một khóa Java cục bộ |
-| Unique constraint bị cạnh tranh | Ràng buộc dữ liệu | Chỉ một giá trị duy nhất được lưu, lỗi được xử lý |
-| Retry sau lỗi đồng thời | Vòng đời và nghiệp vụ | Lần thử mới hợp lệ, không tạo tác động lặp ngoài mong muốn |
+| Multiple threads calling a Spring mapper | Infrastructure usage safety | No unintended sharing of plain sessions |
+| Service keeps no request data in fields | Java safety | No values mixed across calls |
+| Two transactions decrement the same stock | Database invariant | Does not exceed available stock and handles row counts properly |
+| Two transactions update the same version | Business conflict | One side receives a conflict and handles it explicitly |
+| Later write step fails | Transaction atomicity | Earlier write step is rolled back |
+| Two application instances | System-wide protection scope | Does not rely on a local Java lock |
+| Contention on unique constraint | Data constraint | Only one unique value is stored; errors are handled |
+| Retry after concurrency failure | Lifecycle and business logic | New attempt is valid without unintended duplicate side effects |
 
-Đo tải và hiệu năng cũng cần tách khỏi correctness. Một cơ chế có thể giữ đúng dữ liệu nhưng chờ khóa quá lâu; khi đó cần tối ưu truy vấn, thứ tự thao tác hoặc mức cạnh tranh, không bỏ điều kiện bảo vệ để làm số đo nhanh hơn.
+Load and performance measurements also need to be separated from correctness. A mechanism may preserve data integrity while waiting too long on locks; in that case, optimize queries, operation ordering, or contention granularity rather than removing safeguards to make benchmarks faster.
 
-## 16. Cách suy nghĩ khi thiết kế một thao tác đồng thời
+## 16. How to think when designing a concurrent operation
 
-Trước hết, viết rõ bất biến cần giữ, chẳng hạn “tổng lượng giữ thành công không vượt lượng có thể cấp”. Sau đó xác định mọi nguồn ghi, số hàng tham gia và ranh giới commit/rollback.
+First, state clearly the invariant to preserve, such as "total successfully reserved quantity never exceeds available supply." Then identify all write paths, involved rows, and commit/rollback boundaries.
 
-Ở tầng Java, giữ session và dữ liệu mutable đúng phạm vi; dùng template/mapper Spring theo hợp đồng. Ở tầng dữ liệu, chọn cập nhật có điều kiện, phiên bản, khóa và ràng buộc phù hợp, rồi kiểm thử bằng nhiều giao dịch thực sự.
+At the Java layer, keep sessions and mutable data within their proper scopes; use Spring templates/mappers according to their contract. At the data layer, choose appropriate conditional updates, versions, locks, and constraints, then verify using genuinely concurrent transactions.
 
-Hai tầng bổ sung cho nhau. Hạ tầng an toàn luồng giúp lời gọi không làm hỏng trạng thái Java; thiết kế SQL và giao dịch giúp các lời gọi hợp lệ cùng giữ được dữ liệu đúng khi chạy đồng thời.
+Both layers complement each other. Thread-safe infrastructure prevents calls from corrupting Java state; sound SQL and transaction design ensure valid calls preserve data correctness when executed concurrently.

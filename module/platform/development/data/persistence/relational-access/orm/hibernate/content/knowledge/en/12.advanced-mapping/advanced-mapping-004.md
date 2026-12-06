@@ -1,33 +1,33 @@
-# `@Immutable` cho thực thể hoặc tập hợp và giới hạn bảo đảm
+# `@Immutable` for Entities or Collections and Its Guarantee Limits
 
-Trong Hibernate ORM, `@Immutable` là một annotation riêng của Hibernate dùng để khai báo rằng một đối tượng được ánh xạ **không nên được cập nhật qua cơ chế quản lý trạng thái tương ứng**. Nó thường xuất hiện ở những entity biểu diễn dữ liệu tham chiếu, bản ghi lịch sử không chỉnh sửa, báo cáo đọc từ SQL view, hoặc collection có thành viên cố định sau khi khởi tạo.
+In Hibernate ORM, `@Immutable` is a Hibernate-specific annotation used to declare that a mapped object **should not be updated via the corresponding state-management mechanism**. It commonly appears on entities representing reference data, unmodifiable historical records, reports read from SQL views, or collections whose membership is fixed after initialization.
 
-Điểm quan trọng nhất là **`@Immutable` có hành vi khác nhau tùy vị trí đặt annotation**:
+The most important point is that **`@Immutable` behaves differently depending on where the annotation is placed**:
 
-- **Trên entity:** thay đổi thuộc tính của entity managed trong bộ nhớ thường **bị Hibernate bỏ qua khi đồng bộ**, không phát `UPDATE` và **không tự ném lỗi** chỉ vì sửa field đó.
-- **Trên collection:** nếu thêm hoặc gỡ phần tử khỏi collection persistent được đánh dấu immutable, Hibernate **phát hiện thay đổi và ném `HibernateException`**.
-- **Trên thuộc tính cơ bản:** Hibernate có thể bỏ qua thay đổi của riêng thuộc tính đó trong dirty checking.
-- **Trên kiểu/converter:** annotation có thể diễn đạt đặc tính bất biến của **giá trị Java**, phục vụ cơ chế sao chép và kiểm tra thay đổi, không đồng nghĩa mọi entity dùng kiểu đó đều read-only.
+- **On an entity:** modifying properties of a managed entity in memory is typically **ignored by Hibernate during synchronization**, emitting no `UPDATE` and **not throwing an exception automatically** just for setting the field.
+- **On a collection:** adding or removing elements from a persistent collection marked immutable causes Hibernate to **detect the mutation and throw `HibernateException`**.
+- **On a basic property:** Hibernate may ignore changes to that specific property during dirty checking.
+- **On a type/converter:** the annotation can describe immutability of a **Java value** for copying and change-detection mechanisms, which does not mean every entity using that type is read-only.
 
-`@Immutable` **không phải constraint của database, không làm đối tượng Java bất biến, không phải cơ chế phân quyền và không thay thế quy tắc nghiệp vụ**. Bài học giải thích cách dùng, những gì annotation bảo đảm và những lỗ hổng cần bảo vệ ở các tầng khác.
+`@Immutable` **is not a database constraint, does not make Java objects immutable, is not an authorization mechanism, and does not replace business rules**. This lesson explains how to use it, what the annotation guarantees, and the gaps that must be protected at other layers.
 
-## 1. Cần phân biệt nhiều nghĩa của “bất biến”
+## 1. Distinguish Multiple Meanings of "Immutable"
 
-Trong ứng dụng có Hibernate, từ *immutable* có thể nói tới bốn thứ khác nhau:
+In an application with Hibernate, the word *immutable* can refer to four different things:
 
-| Khái niệm | Câu hỏi đặt ra | Ví dụ |
+| Concept | Question Asked | Example |
 | --- | --- | --- |
-| **Java object immutable** | Code có thể đổi trạng thái object sau khi tạo không? | `String`, value object không setter, `record` trong nhiều tình huống |
-| **ORM immutable mapping** | Hibernate có theo dõi và ghi thay đổi vào database qua entity/collection mapping không? | `org.hibernate.annotations.Immutable` |
-| **Database read-only** | Một SQL `UPDATE`/`DELETE` có được database cho phép không? | View không thể update, quyền chỉ đọc, trigger chặn |
-| **Business immutable rule** | Nghiệp vụ có cho phép đổi/xóa dữ liệu ở một thời điểm không? | Hóa đơn đã phát hành không được chỉnh sửa |
+| **Immutable Java object** | Can code alter the object's state after creation? | `String`, value object without setters, `record` in many scenarios |
+| **ORM immutable mapping** | Does Hibernate track and write changes to the database via the entity/collection mapping? | `org.hibernate.annotations.Immutable` |
+| **Database read-only** | Does the database allow a SQL `UPDATE`/`DELETE`? | Non-updatable view, read-only privileges, blocking trigger |
+| **Business immutability rule** | Does business logic allow modifying/deleting data at a given point? | Issued invoices may not be edited |
 
-Một entity có thể khai báo `@Immutable` nhưng vẫn có public setter; setter vẫn gán giá trị vào object Java. Ngược lại, class Java không có setter chưa chắc dữ liệu ở database được bảo vệ khỏi SQL do công cụ khác gửi.
+An entity can declare `@Immutable` while still having public setters; setters still assign values on the Java object. Conversely, a Java class without setters does not guarantee database data is protected from SQL sent by other tools.
 
-### 1.1. Phạm vi tác động
+### 1.1. Scope of Effect
 
 ```text
-                          ỨNG DỤNG JAVA
+                          JAVA APPLICATION
                          ┌─────────────────────┐
                          │ Entity / Collection │
                          │ @Immutable          │
@@ -35,20 +35,20 @@ Một entity có thể khai báo `@Immutable` nhưng vẫn có public setter; se
                                     │
                      Hibernate Session / EntityManager
                      ├─ dirty checking
-                     ├─ flush và SQL scheduling
+                     ├─ flush & SQL scheduling
                      └─ collection synchronization
                                     │
-                       JDBC / SQL thực thi
+                       JDBC / Executed SQL
                                     │
                          DATABASE / TABLE
-                         ├─ quyền tài khoản
+                         ├─ account privileges
                          ├─ PK/FK/CHECK/trigger
                          └─ transaction / audit
 ```
 
-`@Immutable` chủ yếu tác động ở **tầng Hibernate mapping và persistence context**. Lệnh SQL trực tiếp hoặc một ứng dụng khác kết nối tới database có thể đi vòng qua tầng này.
+`@Immutable` primarily operates at the **Hibernate mapping and persistence context layer**. Direct SQL statements or another application connecting to the database can bypass this layer.
 
-## 2. Khai báo đúng annotation
+## 2. Proper Annotation Declaration
 
 Import:
 
@@ -56,9 +56,9 @@ Import:
 import org.hibernate.annotations.Immutable;
 ```
 
-Đây là **annotation đặc thù Hibernate**, không phải `jakarta.persistence.Immutable`. Các annotation `@Entity`, `@Id`, `@ElementCollection`, `@OneToMany` vẫn thuộc `jakarta.persistence.*` trong các phiên bản Jakarta Persistence hiện đại.
+This is a **Hibernate-specific annotation**, not `jakarta.persistence.Immutable`. Annotations like `@Entity`, `@Id`, `@ElementCollection`, and `@OneToMany` still belong to `jakarta.persistence.*` in modern Jakarta Persistence versions.
 
-Có thể đặt `@Immutable` trên:
+You can place `@Immutable` on:
 
 ```java
 // Entity
@@ -68,23 +68,23 @@ class LookupValue {
     // ...
 }
 
-// Collection của entity
+// Entity collection
 @ElementCollection
 @Immutable
 private Set<String> labels;
 
-// Thuộc tính đơn
+// Single attribute
 @Immutable
 private String sourceSystem;
 ```
 
-Trong tài liệu và Javadoc Hibernate, ý nghĩa của annotation thay đổi theo loại target. Không nên viết một helper/qui ước suy luận rằng **mọi nơi dùng `@Immutable` sẽ cùng ném lỗi khi bị sửa**.
+In Hibernate documentation and Javadocs, the annotation's meaning varies by target type. Do not write helpers or conventions assuming **every usage of `@Immutable` throws an exception on modification**.
 
-Đặc biệt, `@Immutable` ở entity và `@Immutable` ở collection có cơ chế báo lỗi **khác nhau**.
+In particular, `@Immutable` on an entity and `@Immutable` on a collection have **different error-reporting mechanisms**.
 
-## 3. `@Immutable` trên entity: thay đổi state bị bỏ qua
+## 3. `@Immutable` on an Entity: State Changes Are Ignored
 
-Ví dụ một entity lưu sự kiện lịch sử:
+Example of an entity storing historical events:
 
 ```java
 import jakarta.persistence.Column;
@@ -117,7 +117,7 @@ public class AuditEvent {
     private String message;
 
     protected AuditEvent() {
-        // Constructor cho Jakarta Persistence.
+        // Constructor for Jakarta Persistence.
     }
 
     public AuditEvent(String eventType, Instant occurredAt, String message) {
@@ -134,21 +134,21 @@ public class AuditEvent {
         return message;
     }
 
-    // Cố tình để một method thay đổi để thấy giới hạn của @Immutable.
+    // Intentionally exposes a mutating method to demonstrate @Immutable's limits.
     public void changeMessageInMemory(String newMessage) {
         this.message = Objects.requireNonNull(newMessage);
     }
 }
 ```
 
-Giả sử hàng sau đã tồn tại:
+Suppose the following row already exists:
 
 ```sql
 INSERT INTO audit_events(id, event_type, occurred_at, message)
 VALUES (10, 'LOGIN', CURRENT_TIMESTAMP, 'User logged in');
 ```
 
-Đọc và sửa trong transaction:
+Reading and modifying inside a transaction:
 
 ```java
 EntityManager em = emf.createEntityManager();
@@ -175,47 +175,47 @@ try {
 }
 ```
 
-Với entity `@Immutable`, Hibernate **không lập `UPDATE` chỉ vì thay đổi `message` ở managed instance**. Vì vậy:
+For an `@Immutable` entity, Hibernate **does not schedule an `UPDATE` just because `message` changed on the managed instance**. Therefore:
 
 ```text
-Trong object Java (cùng persistence context):
+In Java object (same persistence context):
     event.getMessage() == "Changed in memory"
 
-Trong hàng database sau transaction:
+In database row after transaction:
     message == "User logged in"
 ```
 
-Đây là **hành vi cần lưu ý**, không phải cách để bảo vệ ứng dụng khỏi code gọi setter. Entity đã bị biến đổi trong bộ nhớ dù dữ liệu database không đổi. Hibernate không tự khôi phục lại giá trị cũ ngay sau `flush()`.
+This is **behavior to be aware of**, not a mechanism to shield the application from code calling setters. The entity has mutated in memory even though database data did not change. Hibernate does not automatically restore the old value right after `flush()`.
 
-### 3.1. “Không throw” khác “cấm chỉnh sửa”
+### 3.1. "Does Not Throw" Is Different from "Forbids Editing"
 
-`@Immutable` trên entity có thể tạo ra một lỗi logic khó nhìn thấy:
+`@Immutable` on an entity can introduce a subtle logic bug:
 
 ```java
 AuditEvent event = em.find(AuditEvent.class, 10L);
 event.changeMessageInMemory("Approved");
 
-// Ứng dụng tưởng update thành công vì không có exception.
-// Các request khác vẫn đọc "User logged in" từ database.
+// Application thinks update succeeded because no exception was thrown.
+// Other requests still read "User logged in" from the database.
 ```
 
-Nếu nghiệp vụ cần **báo lỗi ngay khi cố sửa**, phải thiết kế domain API không cho sửa, hoặc đặt validation/authorization rõ ràng. `@Immutable` không thay thế việc kiểm soát thao tác trong service.
+If business logic needs to **fail immediately when an edit is attempted**, design the domain API without mutators, or put explicit validation/authorization in place. `@Immutable` does not replace operation checks in services.
 
-### 3.2. Vì sao Hibernate có thể tối ưu hiệu năng?
+### 3.2. Why Can Hibernate Optimize Performance?
 
-Đối với entity thông thường, persistence context giữ thông tin về trạng thái đã tải để so sánh với trạng thái hiện tại khi flush (**dirty checking**). Đối với entity immutable:
+For ordinary entities, the persistence context retains loaded state to compare against current state on flush (**dirty checking**). For immutable entities:
 
-- Hibernate không cần thực hiện dirty checking thuộc tính cơ bản như entity mutable.
-- Hibernate không cần giữ toàn bộ snapshot loaded-state cho cùng mục đích đó.
-- Với nhiều entity chỉ đọc được tải trong cùng persistence context, điều này có thể giảm bộ nhớ và chi phí flush.
+- Hibernate does not need to perform basic-property dirty checking as with mutable entities.
+- Hibernate does not need to keep the full loaded-state snapshot for that purpose.
+- With many read-only entities loaded in the same persistence context, this can reduce memory usage and flush overhead.
 
-Đây là tối ưu **có điều kiện**, phụ thuộc số entity và workload. Không thể suy ra rằng thêm `@Immutable` sẽ giảm một tỷ lệ thời gian cố định, tăng tốc SQL SELECT hay làm database không còn phải đọc dữ liệu.
+This is a **conditional** optimization depending on entity count and workload. You cannot assume adding `@Immutable` cuts execution time by a fixed percentage, speeds up SQL SELECTs, or stops the database from reading data.
 
-## 4. Persist mới và remove entity immutable
+## 4. Persisting New and Removing Immutable Entities
 
-`@Immutable` **không đồng nghĩa với chỉ cho phép `SELECT`**. Theo semantics ORM, entity immutable có thể được tạo mới và xóa qua lifecycle khi mapping, database và các quy tắc khác cho phép; điều bị vô hiệu hóa là cơ chế **UPDATE state của entity managed**.
+`@Immutable` **does not mean only `SELECT` is allowed**. Under ORM semantics, immutable entities can still be created and deleted through lifecycle operations when mapping, database, and other rules permit; what is disabled is **updating the state of a managed entity**.
 
-Ví dụ:
+For example:
 
 ```java
 AuditEvent event = new AuditEvent(
@@ -224,27 +224,27 @@ AuditEvent event = new AuditEvent(
     "Payment was received"
 );
 
-em.persist(event); // Có thể INSERT entity mới.
+em.persist(event); // Can INSERT a new entity.
 ```
 
-Nếu cần lịch sử audit **chỉ thêm, không được xóa**, `@Immutable` **chưa đủ**. Cần thiết kế phương thức repository/service, quyền truy cập DB, FK, retention policy và audit trail riêng. `EntityManager.remove(event)` không bị `@Immutable` biến thành thao tác không thể thực hiện trong mọi hoàn cảnh.
+If an audit history must be **append-only and non-deletable**, `@Immutable` **is not enough**. You must design repository/service methods, DB permissions, FKs, retention policies, and dedicated audit trails. `EntityManager.remove(event)` is not turned into an impossible operation by `@Immutable` under all circumstances.
 
-Phân biệt:
+Distinguish:
 
-| Thao tác | Entity `@Immutable` |
+| Operation | `@Immutable` Entity |
 | --- | --- |
-| `new` + `persist()` | Có thể INSERT nếu entity mới và DB cho phép |
-| `find()` / query | Đọc entity bình thường |
-| Gán lại field managed + `flush()` | Thay đổi state entity thường bị bỏ qua, không UPDATE |
-| `remove(managedEntity)` | Có thể DELETE theo lifecycle và constraints |
-| `refresh()` | Có thể tải lại trạng thái DB theo ngữ nghĩa API |
-| Native SQL từ ứng dụng khác | Annotation không ngăn được |
+| `new` + `persist()` | Can INSERT if the entity is new and DB permits |
+| `find()` / query | Reads entity normally |
+| Reassign managed field + `flush()` | Entity state changes are typically ignored, no UPDATE |
+| `remove(managedEntity)` | Can DELETE per lifecycle and constraints |
+| `refresh()` | Can reload DB state per API semantics |
+| Native SQL from another app | Annotation does not prevent it |
 
-Những ngoại lệ phát sinh do constraint/transaction/driver không phải bằng chứng `@Immutable` bảo vệ quyền truy cập.
+Exceptions raised by constraints, transactions, or drivers are not proof that `@Immutable` enforces access control.
 
-## 5. Entity immutable có được dùng public setter không?
+## 5. Should an Immutable Entity Have Public Setters?
 
-Hibernate không bắt buộc class phải không có setter khi entity được khai báo `@Immutable`. Tuy nhiên từ góc nhìn thiết kế domain, nếu state thật sự không được phép sửa, nên hạn chế API:
+Hibernate does not require a class to have no setters when declared `@Immutable`. However, from a domain design standpoint, if state truly must not be edited, restrict the API:
 
 ```java
 @Entity
@@ -273,23 +273,23 @@ public class CountryCode {
         return displayName;
     }
 
-    // Không có setter sửa code hoặc displayName.
+    // No setters to modify code or displayName.
 }
 ```
 
-Các object được Hibernate load vẫn là object Java; reflection, một framework khác hoặc method mới vô tình được thêm vẫn có thể thay state của object. Vì vậy **ngăn từ API** giúp người phát triển nhìn thấy ý định domain, còn **ngăn ở DB** bảo vệ dữ liệu trước các lối ghi ngoài ORM.
+Objects loaded by Hibernate are still Java objects; reflection, another framework, or an accidentally added method can still alter object state. Therefore, **restricting at the API** communicates domain intent to developers, while **restricting at the DB** protects data from non-ORM write paths.
 
-### 5.1. Có nên dùng `final`?
+### 5.1. Should You Use `final`?
 
-Không cần biến toàn bộ class/field thành `final` để dùng `@Immutable`. Theo quy tắc entity portable của Jakarta Persistence, lớp entity thông thường không nên là `final` và các persistent field không nên là `final`; Hibernate proxy/lazy loading cũng có những hạn chế với các class hoặc method `final`.
+You do not need to make the entire class or all fields `final` to use `@Immutable`. Under portable Jakarta Persistence entity rules, regular entity classes should not be `final` and persistent fields should not be `final`; Hibernate proxies/lazy loading also have restrictions around `final` classes or methods.
 
-Nếu muốn một **value object Java bất biến hoàn toàn**, có thể dùng kiểu giá trị riêng ở tầng domain và mapping qua `@Embeddable`, converter hoặc giải pháp được ORM hỗ trợ. Đừng nhầm `@Immutable` với cơ chế tạo `record`/immutable object theo ngôn ngữ Java.
+If you want a **strictly immutable Java value object**, use a dedicated value type at the domain layer and map it via `@Embeddable`, a converter, or an ORM-supported approach. Do not confuse `@Immutable` with Java language `record`/immutable object constructs.
 
-## 6. Entity immutable trong inheritance hierarchy
+## 6. Immutable Entities in an Inheritance Hierarchy
 
-Hibernate Javadoc quy định khi một entity thuộc **một hệ phân cấp kế thừa có mapping**, `@Immutable` phải đặt trên **root entity** của hệ đó và có hiệu lực cho các subtype.
+Hibernate Javadocs specify that when an entity belongs to **a mapped inheritance hierarchy**, `@Immutable` must be placed on the **root entity** of that hierarchy and applies to subtypes as well.
 
-Ví dụ:
+For example:
 
 ```java
 @Entity
@@ -306,15 +306,15 @@ public class HistoricalLogin extends HistoricalRecord {
 }
 ```
 
-Với thiết kế này, các entity trong hierarchy được xem immutable theo khai báo trên root. Nếu chỉ muốn một số thuộc tính của subtype không cập nhật, có thể xem xét `@Immutable` trên các thuộc tính tương ứng; **không tùy ý đặt `@Immutable` trên một subclass để hy vọng thay riêng mutability của subclass**.
+With this design, entities in the hierarchy are treated as immutable per the root declaration. If you only want certain attributes of a subtype not to be updated, consider `@Immutable` on those specific attributes; **do not arbitrarily put `@Immutable` on a subclass expecting to change mutability for that subclass alone**.
 
-Hệ thống hiện có cần xem inheritance mapping và chính sách update thực tế trước khi áp dụng annotation ở root, vì nó có thể vô hiệu hóa update của **tất cả subtype**.
+Existing systems must review the inheritance mapping and actual update policies before placing the annotation on the root, because it can disable updates for **all subtypes**.
 
-## 7. `@Immutable` trên collection: thêm/xóa phần tử gây lỗi
+## 7. `@Immutable` on a Collection: Adding/Removing Elements Throws an Error
 
-Đây là điểm khác biệt quan trọng nhất so với entity.
+This is the most important behavioral difference compared to entities.
 
-Ví dụ owner có một tập quyền được ấn định khi tạo:
+Example where an owner has a fixed set of permissions assigned upon creation:
 
 ```java
 import jakarta.persistence.CollectionTable;
@@ -371,7 +371,7 @@ public class PolicySnapshot {
 }
 ```
 
-Các quyền được đặt lúc tạo snapshot, sau đó collection không được thay đổi qua Hibernate. Quan hệ trong database:
+Permissions are set when the snapshot is created, after which the collection must not change via Hibernate. Database relation:
 
 ```sql
 CREATE TABLE policy_snapshots (
@@ -387,9 +387,9 @@ CREATE TABLE policy_snapshot_permissions (
 );
 ```
 
-Đây là DDL minh họa; tên constraint và cú pháp identity có thể khác theo database.
+This is illustrative DDL; constraint names and identity syntax can vary by database.
 
-### 7.1. Khởi tạo collection khi entity mới
+### 7.1. Initializing the Collection on a New Entity
 
 ```java
 PolicySnapshot snapshot = new PolicySnapshot(
@@ -397,44 +397,44 @@ PolicySnapshot snapshot = new PolicySnapshot(
     Set.of("READ", "EXPORT")
 );
 
-em.persist(snapshot); // Lưu owner và các phần tử ban đầu.
+em.persist(snapshot); // Saves owner and initial elements.
 ```
 
-Annotation `@Immutable` **không ngăn việc tạo nội dung ban đầu của một entity mới**. Dữ liệu có thể được insert khi snapshot được persist, sau đó Hibernate coi tập hợp đã persistent là bất biến.
+The `@Immutable` annotation **does not prevent creating initial contents for a new entity**. Data can be inserted when the snapshot is persisted, after which Hibernate treats the persistent collection as immutable.
 
-### 7.2. Sửa collection persistent
+### 7.2. Mutating a Persistent Collection
 
-Giả sử đã có snapshot ID 10:
+Suppose snapshot ID 10 already exists:
 
 ```java
 PolicySnapshot snapshot = em.find(PolicySnapshot.class, 10L);
 
-// Ví dụ này giả định ứng dụng có quyền truy cập mutable collection,
-// hoặc entity cung cấp method sửa bên trong:
+// This example assumes code has access to a mutable collection,
+// or the entity exposes an internal mutating method:
 snapshot.getMutablePermissionsForExample().add("ADMIN");
 
-em.flush(); // Hibernate có thể ném HibernateException
+em.flush(); // Hibernate may throw HibernateException
 ```
 
-`getMutablePermissionsForExample()` **không được cung cấp** trong class an toàn phía trên; đoạn này chỉ minh họa một thao tác nếu API cho phép sửa. Trong thiết kế domain thực, getter trả unmodifiable view và không có mutation method để chặn lỗi sớm.
+`getMutablePermissionsForExample()` **is not provided** in the safe class above; this snippet only illustrates an operation if the API allowed mutation. In real domain design, the getter returns an unmodifiable view and provides no mutating methods to block errors early.
 
-Nếu Hibernate phát hiện add/remove phần tử của collection persistent được đánh dấu `@Immutable`, một **`HibernateException`** có thể xuất hiện lúc flush/commit (hoặc tại thời điểm provider xử lý mutation). **Không nên dựa vào thời điểm exception cố định** chỉ từ `Set.add()`.
+If Hibernate detects an add/remove on a persistent collection marked `@Immutable`, a **`HibernateException`** can be thrown during flush/commit (or whenever the provider processes the mutation). **Do not rely on an exact fixed throwing point** immediately at `Set.add()`.
 
-### 7.3. Vì sao entity và collection có hành vi khác?
+### 7.3. Why Do Entities and Collections Behave Differently?
 
-| Đặt `@Immutable` ở đâu? | Ứng dụng gán/sửa state | Hành vi Hibernate |
+| Where `@Immutable` Is Placed | Application Sets/Modifies State | Hibernate Behavior |
 | --- | --- | --- |
-| `@Entity @Immutable` | `entity.setName("new")` | Thường **bỏ qua** thay đổi khi flush, không ném lỗi chỉ vì setter |
-| `@ElementCollection @Immutable` | `tags.add("new")` | Phát hiện đổi thành viên, **ném `HibernateException`** |
-| `@OneToMany @Immutable` | `children.remove(child)` | Thay đổi membership của collection bị coi không hợp lệ |
-| `@ManyToMany @Immutable` | `roles.add(role)` | Thay đổi membership bị coi không hợp lệ |
-| `@Basic @Immutable` | `entity.setSource("new")` | Bỏ qua update của riêng thuộc tính được đánh dấu |
+| `@Entity @Immutable` | `entity.setName("new")` | Typically **ignores** change on flush; does not throw just for calling setter |
+| `@ElementCollection @Immutable` | `tags.add("new")` | Detects membership change, **throws `HibernateException`** |
+| `@OneToMany @Immutable` | `children.remove(child)` | Changing collection membership is treated as invalid |
+| `@ManyToMany @Immutable` | `roles.add(role)` | Changing collection membership is treated as invalid |
+| `@Basic @Immutable` | `entity.setSource("new")` | Ignores updates to the marked attribute alone |
 
-Điểm cần nhớ: **không thể áp dụng cùng một kết luận “im lặng bỏ qua” cho collection**.
+Key takeaway: **you cannot apply the same "silently ignored" conclusion to collections**.
 
-## 8. `@Immutable` với `@ElementCollection`, `@OneToMany` và `@ManyToMany`
+## 8. `@Immutable` with `@ElementCollection`, `@OneToMany`, and `@ManyToMany`
 
-Hibernate cho phép đánh dấu **plural attribute** bất biến trong các kiểu collection mapping thông thường.
+Hibernate allows marking **plural attributes** immutable across common collection mapping types.
 
 ### 8.1. `@ElementCollection`
 
@@ -449,7 +449,7 @@ Hibernate cho phép đánh dấu **plural attribute** bất biến trong các ki
 private Set<String> labels = new HashSet<>();
 ```
 
-Mỗi phần tử là **value** như `String`, không có entity ID riêng. Sau khi collection persistent, thêm hoặc xóa một label sẽ bị Hibernate xử lý như thay đổi collection immutable.
+Each element is a **value** such as `String`, with no independent entity ID. Once the collection is persistent, adding or removing a label is treated by Hibernate as mutating an immutable collection.
 
 ### 8.2. `@OneToMany`
 
@@ -459,16 +459,16 @@ Mỗi phần tử là **value** như `String`, không có entity ID riêng. Sau 
 private List<CatalogItem> items = new ArrayList<>();
 ```
 
-Collection `items` có thành viên cố định theo mapping. Tuy nhiên, `CatalogItem` vẫn là **entity riêng**. Đánh dấu collection immutable **không tự biến mọi `CatalogItem` thành entity immutable**.
+The `items` collection has fixed membership per the mapping. However, `CatalogItem` is still a **separate entity**. Marking the collection immutable **does not automatically turn every `CatalogItem` into an immutable entity**.
 
-Ví dụ:
+For example:
 
 ```java
 CatalogItem item = entityManager.find(CatalogItem.class, itemId);
-item.rename("Tên mới");  // Có thể UPDATE CatalogItem nếu entity đó vẫn mutable.
+item.rename("New Name");  // Can still UPDATE CatalogItem if that entity is mutable.
 ```
 
-Điều bị hạn chế là **thay đổi quan hệ membership** qua collection. Nếu các entity con cũng phải read-only, cần chính sách immutable riêng trên lớp con hoặc ràng buộc nghiệp vụ/database.
+What is restricted is **changing membership** through the collection. If child entities must also be read-only, apply immutability policies on the child class or via business/database constraints.
 
 ### 8.3. `@ManyToMany`
 
@@ -483,20 +483,20 @@ item.rename("Tên mới");  // Có thể UPDATE CatalogItem nếu entity đó v�
 private Set<Topic> topics = new HashSet<>();
 ```
 
-Một `Topic` có thể được nhiều article tham chiếu; annotation ở `Article.topics` đánh dấu **association collection** của article bất biến. Nó không có nghĩa:
+A `Topic` can be referenced by many articles; the annotation on `Article.topics` marks that article's **association collection** immutable. It does not mean:
 
-- Bảng `topics` hoàn toàn bị khóa update.
-- Thuộc tính `Topic.name` không thể đổi.
-- Mọi association tới `Topic` trong toàn hệ thống đều immutable.
-- Mọi SQL vào join table đều bị database ngăn.
+- The `topics` table is completely locked against updates.
+- `Topic.name` cannot change.
+- Every association to `Topic` across the system is immutable.
+- All SQL on the join table is blocked by the database.
 
-Nếu cần danh sách topic bất biến cho một bản phát hành, hãy lưu quyền sở hữu, thời điểm publish và các ràng buộc cần thiết ở tầng domain/database.
+If a published version needs an immutable topic list, enforce ownership, publish timestamp, and required constraints at the domain/database layer.
 
-## 9. Entity immutable có làm collection bên trong tự immutable không?
+## 9. Does an Immutable Entity Automatically Make Its Collections Immutable?
 
-**Không nên suy luận như vậy.** Theo Hibernate, trạng thái scalar của entity và trạng thái association/collection là các cơ chế theo dõi riêng.
+**Do not assume that.** In Hibernate, scalar entity state and association/collection state are tracked by separate mechanisms.
 
-Ví dụ:
+For example:
 
 ```java
 @Entity
@@ -510,9 +510,9 @@ public class ProductCatalog {
 }
 ```
 
-`@Immutable` trên `ProductCatalog` nói rằng **state entity** không được update theo dirty checking bình thường. Nó không nhất thiết biến `items` thành collection được đánh dấu `@Immutable`, và cũng không ngăn mọi thay đổi trên entity `CatalogItem`.
+`@Immutable` on `ProductCatalog` states that **entity state** is not updated via normal dirty checking. It does not necessarily make `items` behave as an `@Immutable`-annotated collection, nor does it stop changes to `CatalogItem` entities.
 
-Nếu cả **membership** lẫn **state của các con** phải bất biến, cần thể hiện rõ:
+If both **membership** and **child state** must be immutable, state both explicitly:
 
 ```java
 @Entity
@@ -534,34 +534,34 @@ public class CatalogItem {
 
     private String title;
 
-    // Quan hệ owning side cần map phù hợp.
+    // Owning-side relationship must be mapped appropriately.
 }
 ```
 
-Đây là **ví dụ cấu trúc rút gọn**, không phải hai entity hoàn chỉnh. Đặc biệt với quan hệ hai chiều, phía owning `@ManyToOne` của con quyết định FK. Nếu cần bất biến thật sự ở mức database, phải bảo vệ cả **đường ghi thông qua phía con**; chỉ đánh dấu collection ở inverse side có thể không đủ.
+This is a **condensed structural example**, not two complete entities. Especially in bidirectional associations, the child's owning `@ManyToOne` side controls the FK. If true database-level immutability is needed, protect **write paths through the child side** too; annotating only the inverse-side collection may not suffice.
 
-## 10. Bất biến collection là bất biến membership hay toàn bộ object graph?
+## 10. Is Collection Immutability Membership Immutability or Full Object-Graph Immutability?
 
-Hãy tách các tình huống:
+Separate the scenarios:
 
 ```text
-@Immutable trên Set<Permission>
-    ├─ Set.add(permission)        → cố đổi membership
-    ├─ Set.remove(permission)     → cố đổi membership
-    └─ permission.setDescription  → cố đổi state của entity Permission
+@Immutable on Set<Permission>
+    ├─ Set.add(permission)        → attempts to change membership
+    ├─ Set.remove(permission)     → attempts to change membership
+    └─ permission.setDescription  → attempts to change Permission entity state
 ```
 
-Hai dòng đầu thay đổi **collection**. Dòng cuối chỉ đổi state của một entity phần tử. Nếu `Permission` là entity mutable, Hibernate có thể UPDATE nó bình thường. Ngược lại, `@Immutable` trên entity `Permission` không tự ngăn `Set.add/remove` ở một collection được map mutable.
+The first two lines modify the **collection**. The last line only changes the state of an element entity. If `Permission` is a mutable entity, Hibernate can still UPDATE it normally. Conversely, `@Immutable` on `Permission` does not prevent `Set.add/remove` on a mutably mapped collection.
 
-Tương tự đối với `@ElementCollection` của embeddable, sửa trực tiếp field bên trong phần tử có thể được provider xem như thay đổi nội dung collection hoặc state của value, tùy cách dirty checking và mapping. Để bảo đảm quy tắc “snapshot không thay đổi”, nên dùng **value objects không công khai setter**, tránh chỉnh sửa phần tử tại chỗ và bảo vệ ở database nếu dữ liệu thật sự cần chỉ đọc.
+Similarly, for an `@ElementCollection` of embeddables, mutating a field directly inside an element may be treated by the provider as changing collection contents or value state depending on dirty checking and mapping. To uphold a "snapshot does not change" rule, use **value objects without public setters**, avoid in-place element mutation, and enforce read-only protection in the database if truly required.
 
-Một quy tắc hữu ích:
+A useful rule of thumb:
 
-> Muốn khóa danh sách thành viên thì đánh dấu **collection**; muốn khóa state của từng entity thì đánh dấu **entity**; muốn mọi con đường ghi đều bị cấm thì cần thêm **ràng buộc/phân quyền ở database và chính sách nghiệp vụ**.
+> To lock the list of members, annotate the **collection**; to lock each entity's state, annotate the **entity**; to block all write paths, add **database constraints/permissions and business policies**.
 
-## 11. `@Immutable` không phải `Collections.unmodifiableSet`
+## 11. `@Immutable` Is Not `Collections.unmodifiableSet`
 
-Trong Java, getter có thể trả một view chỉ đọc:
+In Java, a getter can return a read-only view:
 
 ```java
 public Set<String> getPermissions() {
@@ -569,15 +569,15 @@ public Set<String> getPermissions() {
 }
 ```
 
-Khi code gọi:
+When code calls:
 
 ```java
 snapshot.getPermissions().add("ADMIN");
 ```
 
-Java sẽ ném `UnsupportedOperationException` **ngay tại lời gọi add**, vì view không cho sửa.
+Java throws `UnsupportedOperationException` **right at the add call**, because the view forbids modification.
 
-Với `@Immutable` của Hibernate:
+With Hibernate's `@Immutable`:
 
 ```java
 @ElementCollection
@@ -585,59 +585,59 @@ Với `@Immutable` của Hibernate:
 private Set<String> permissions = new HashSet<>();
 ```
 
-nếu ứng dụng có một method thực sự làm:
+if the application has a method that actually executes:
 
 ```java
 permissions.add("ADMIN");
 ```
 
-thì lỗi Hibernate có thể chỉ xuất hiện khi flush hoặc khi provider xử lý thay đổi persistent collection.
+the Hibernate error may only surface during flush or when the provider processes persistent collection changes.
 
-Hai cơ chế bổ sung cho nhau:
+The two mechanisms complement each other:
 
-| Cơ chế | Tầng thực thi | Khi nào có thể báo lỗi |
+| Mechanism | Enforcement Layer | When Can It Report an Error? |
 | --- | --- | --- |
-| `Collections.unmodifiableSet()` | Java API | Ngay khi gọi sửa qua view |
-| Không public setter/mutation method | Domain API | Chặn cách sửa thông thường từ bên ngoài |
-| `@Immutable` trên collection | Hibernate ORM | Khi Hibernate phát hiện membership bị sửa |
-| DB trigger/permission/constraint | Database | Khi SQL trái quy tắc được thực thi |
+| `Collections.unmodifiableSet()` | Java API | Immediately on mutation attempt through the view |
+| No public setters/mutators | Domain API | Blocks standard external mutation paths |
+| `@Immutable` on collection | Hibernate ORM | When Hibernate detects modified membership |
+| DB trigger/permission/constraint | Database | When violating SQL is executed |
 
-Không có cơ chế đơn lẻ nào đủ cho mọi yêu cầu bất biến.
+No single mechanism satisfies every immutability requirement alone.
 
-## 12. Khác biệt với `@Column(updatable = false)`
+## 12. Difference from `@Column(updatable = false)`
 
-Một thuộc tính entity có thể được map:
+An entity property can be mapped as:
 
 ```java
 @Column(name = "created_at", updatable = false, nullable = false)
 private Instant createdAt;
 ```
 
-`updatable = false` thuộc Jakarta Persistence, chỉ báo cho provider rằng **cột không được đưa vào SQL UPDATE do provider sinh**. Nó không bảo đảm:
+`updatable = false` belongs to Jakarta Persistence and only tells the provider that **the column must not be included in provider-generated SQL UPDATEs**. It does not guarantee:
 
-- Không được sửa field Java.
-- Một câu native SQL không thể update cột.
-- Database sẽ từ chối UPDATE.
-- Cả entity trở thành immutable.
+- The Java field cannot be modified.
+- A native SQL query cannot update the column.
+- The database will reject an UPDATE.
+- The entire entity becomes immutable.
 
-So sánh:
+Comparison:
 
-| Cấu hình | Phạm vi | Mục tiêu |
+| Configuration | Scope | Goal |
 | --- | --- | --- |
-| `@Immutable` trên entity | State của toàn entity | Hibernate bỏ qua cập nhật state theo dirty checking |
-| `@Immutable` trên collection | Thành viên của collection | Hibernate từ chối thay đổi membership |
-| `@Immutable` trên basic attribute | Thuộc tính cụ thể | Hibernate bỏ qua thay đổi thuộc tính đó |
-| `@Column(updatable=false)` | Một cột mapped | Loại cột khỏi SQL UPDATE sinh bởi JPA provider |
-| `@NaturalId(mutable=false)` | Natural ID của entity | Khai báo natural ID không thay đổi |
-| `@Version` | Cạnh tranh cập nhật | Phát hiện một số xung đột optimistic locking |
+| `@Immutable` on entity | State of the entire entity | Hibernate skips state updates via dirty checking |
+| `@Immutable` on collection | Collection membership | Hibernate rejects membership changes |
+| `@Immutable` on basic attribute | Specific property | Hibernate ignores updates to that property |
+| `@Column(updatable=false)` | One mapped column | Excludes column from SQL UPDATE generated by JPA provider |
+| `@NaturalId(mutable=false)` | Entity's natural ID | Declares the natural ID does not change |
+| `@Version` | Concurrent updates | Detects certain optimistic locking conflicts |
 
-Khi chỉ có `createdAt` cần giữ nguyên còn các field khác cần update, dùng `@Column(updatable=false)` hoặc API/domain rule thích hợp thường hợp lý hơn đánh dấu **toàn entity** immutable.
+When only `createdAt` must remain unchanged while other fields are updatable, using `@Column(updatable=false)` or an appropriate domain/API rule is usually more sensible than marking the **entire entity** immutable.
 
-### 12.1. `@NaturalId(mutable = false)` có thay `@Immutable` không?
+### 12.1. Does `@NaturalId(mutable = false)` Replace `@Immutable`?
 
-Không. `@NaturalId` biểu diễn khóa nghiệp vụ như `isbn` hoặc `code` và cho Hibernate cơ chế natural-id lookup/caching. `mutable=false` là cam kết rằng natural ID không đổi, chứ không có nghĩa toàn bộ entity không được update.
+No. `@NaturalId` represents a business key like `isbn` or `code` and gives Hibernate natural-id lookup/caching features. `mutable=false` asserts that the natural ID does not change, not that the whole entity cannot be updated.
 
-Ví dụ sách có ISBN không đổi nhưng giá hoặc tiêu đề có thể cập nhật:
+For example, a book has an unchanging ISBN while its price or title can be updated:
 
 ```java
 @NaturalId(mutable = false)
@@ -648,11 +648,11 @@ private String title;
 private BigDecimal price;
 ```
 
-Đặt `@Immutable` lên toàn bộ `Book` sẽ chặn cập nhật cả `title` và `price` qua dirty checking, trái với nhu cầu này.
+Putting `@Immutable` on the entire `Book` would block updates to `title` and `price` via dirty checking, contradicting this requirement.
 
-## 13. `Session` read-only và query read-only khác annotation
+## 13. Read-Only `Session` and Read-Only Queries vs. the Annotation
 
-Hibernate có các API đặt read-only cho **instance hoặc truy vấn trong một session cụ thể**, ví dụ:
+Hibernate provides APIs to mark **instances or queries read-only within a specific session**, for example:
 
 ```java
 org.hibernate.Session session = em.unwrap(org.hibernate.Session.class);
@@ -662,13 +662,13 @@ session.setDefaultReadOnly(true);
 AuditEvent event = session.find(AuditEvent.class, eventId);
 ```
 
-Hoặc:
+Or:
 
 ```java
 session.setReadOnly(event, true);
 ```
 
-Tùy phiên bản Hibernate, còn có:
+Depending on the Hibernate version, there is also:
 
 ```java
 session.createQuery(
@@ -680,18 +680,18 @@ session.createQuery(
     .getResultList();
 ```
 
-Khác nhau:
+Differences:
 
-- **`@Immutable` trên entity class:** quy tắc tĩnh của entity mapping; mọi session dùng mapping đó biết đây là entity immutable.
-- **`Session.setDefaultReadOnly(true)`:** thay mặc định cho các entity được load **sau khi** cấu hình cờ trong session; không biến class thành immutable toàn cục.
-- **`Session.setReadOnly(entity, true)`:** đánh dấu **instance cụ thể** trong session; có thể dùng khi cùng entity type vừa cần đọc vừa cần chỉnh ở các luồng khác nhau.
-- **`Query.setReadOnly(true)`:** yêu cầu các entity trả về được quản lý theo chế độ read-only trong scope query, theo API Hibernate.
+- **`@Immutable` on entity class:** static rule on the entity mapping; every session using that mapping knows the entity is immutable.
+- **`Session.setDefaultReadOnly(true)`:** changes the default for entities loaded **after** setting the flag in that session; does not make the class globally immutable.
+- **`Session.setReadOnly(entity, true)`:** marks a **specific instance** in the session; useful when the same entity type needs to be read in some flows and edited in others.
+- **`Query.setReadOnly(true)`:** requests that returned entities be managed in read-only mode within the query scope, per the Hibernate API.
 
-Đừng hiểu `setDefaultReadOnly(true)` như một “DB read-only transaction”: nó chủ yếu điều khiển cách Hibernate theo dõi state entity được load. Các thao tác khác như native SQL, collection mutation, explicit remove hoặc persist có semantics riêng.
+Do not confuse `setDefaultReadOnly(true)` with a "DB read-only transaction": it mainly controls how Hibernate tracks loaded entity state. Other operations like native SQL, collection mutation, explicit remove, or persist have their own semantics.
 
-### 13.1. Spring `@Transactional(readOnly = true)` có phải `@Immutable`?
+### 13.1. Is Spring `@Transactional(readOnly = true)` the Same as `@Immutable`?
 
-Không. Trong Spring, `@Transactional(readOnly = true)` là thuộc tính của **transaction**, có thể ảnh hưởng tới flush mode, read-only hints và tích hợp ORM tùy phiên bản/configuration.
+No. In Spring, `@Transactional(readOnly = true)` is a **transaction** attribute that can influence flush mode, read-only hints, and ORM integration depending on version and configuration.
 
 ```java
 @Transactional(readOnly = true)
@@ -700,7 +700,7 @@ public List<AuditEvent> listEvents() {
 }
 ```
 
-Điều này khác với:
+This differs from:
 
 ```java
 @Entity
@@ -710,15 +710,15 @@ public class AuditEvent {
 }
 ```
 
-Không nên giả định Spring chỉ cần `readOnly=true` là database chắc chắn chặn mọi DML. Việc transaction, connection, SQL driver và database thực sự có bảo vệ read-only hay không phụ thuộc transaction manager và hệ quản trị.
+Do not assume Spring `readOnly=true` alone causes the database to block all DML. Whether the transaction, connection, SQL driver, and database enforce read-only behavior depends on the transaction manager and DBMS.
 
-Nếu muốn **loại entity khỏi đường cập nhật thông thường trên mọi session Hibernate**, annotation mapping rõ ràng hơn một hint theo transaction. Nếu muốn **một giao dịch đọc dữ liệu hiệu quả**, read-only transaction/query có thể là tối ưu bổ sung nhưng không thay constraint domain/database.
+If you want to **exclude an entity from normal updates across all Hibernate sessions**, a mapping annotation is clearer than a transaction hint. If you want an **efficient read transaction**, a read-only transaction/query can be an extra optimization, not a substitute for domain/database constraints.
 
-## 14. Bulk HQL/JPQL UPDATE/DELETE: điểm thay đổi quan trọng từ Hibernate 7
+## 14. Bulk HQL/JPQL UPDATE/DELETE: Important Change Starting in Hibernate 7
 
-`@Immutable` trên entity được thiết kế chủ yếu cho dirty checking của **managed instances**. Bulk HQL/JPQL mutation là một con đường khác: statement được gửi tới database để ảnh hưởng hàng loạt record, **không đi qua set field trên từng entity đang managed**.
+`@Immutable` on entities was primarily designed for dirty checking of **managed instances**. Bulk HQL/JPQL mutations take a different path: statements are sent to the database affecting sets of rows directly, **without setting fields on individual managed entities**.
 
-Ví dụ:
+For example:
 
 ```java
 int count = em.createQuery(
@@ -731,25 +731,25 @@ int count = em.createQuery(
 .executeUpdate();
 ```
 
-**Hành vi phụ thuộc phiên bản Hibernate.** Đây là khác biệt có thể ảnh hưởng trực tiếp đến độ an toàn khi nâng cấp:
+**Behavior depends on Hibernate version.** This difference can directly affect upgrade safety:
 
-| Phiên bản Hibernate | Hành vi mặc định được tài liệu mô tả đối với bulk mutation trên immutable entity |
+| Hibernate Version | Documented Default Behavior for Bulk Mutations on Immutable Entities |
 | --- | --- |
-| **Hibernate 6.x đời trước 7.0** | Với nhiều phiên bản, cảnh báo khi query update ảnh hưởng immutable entity, nhưng bulk query vẫn có thể thực thi. Kiểm tra patch/setting thực tế. |
-| **Hibernate 7.0 trở lên** | Theo migration guide, mặc định **báo exception** đối với bulk update và delete queries nhắm vào immutable entity. |
-| **Hibernate 7 với cấu hình cho phép** | Có thể bật lại việc cho phép bulk mutation thông qua setting `hibernate.query.immutable_entity_update_query_handling_mode=allow`. |
+| **Hibernate 6.x prior to 7.0** | In many versions, logs a warning when an update query targets an immutable entity, but the bulk query may still execute. Check actual patch/settings. |
+| **Hibernate 7.0 and later** | Per the migration guide, **throws an exception by default** for bulk update and delete queries targeting immutable entities. |
+| **Hibernate 7 with opt-in setting** | Bulk mutations can be re-enabled via `hibernate.query.immutable_entity_update_query_handling_mode=allow`. |
 
-Hibernate 7.0 Migration Guide ghi rõ thay đổi default này. Nếu phải chấp nhận mutation có chủ đích cho một luồng quản trị, cấu hình minh họa:
+The Hibernate 7.0 Migration Guide explicitly notes this change in default. If an intentional administrative flow requires allowing the mutation, illustrative configuration is:
 
 ```properties
 hibernate.query.immutable_entity_update_query_handling_mode=allow
 ```
 
-Nhưng thiết lập này **nới lỏng hành vi bảo vệ mặc định**. Không nên dùng nó như cách sửa nhanh một query đang cố cập nhật dữ liệu “đáng lẽ bất biến”; cần đánh giá nghiệp vụ và đặt API quản trị riêng, với authorization/audit và schema phù hợp.
+However, this setting **relaxes the default safeguard**. Do not use it as a quick fix for a query trying to mutate data that "ought to be immutable"; evaluate business requirements and provide a dedicated admin API with proper authorization, audit, and schema.
 
-### 14.1. Native SQL vẫn có thể bỏ qua `@Immutable`
+### 14.1. Native SQL Still Bypasses `@Immutable`
 
-Ví dụ:
+For example:
 
 ```java
 em.createNativeQuery(
@@ -760,29 +760,29 @@ em.createNativeQuery(
 .executeUpdate();
 ```
 
-Câu SQL này không biến thành phép set property trên immutable entity. Nếu database account có quyền UPDATE và schema cho phép, **Hibernate annotation không phải hàng rào bảo mật chắc chắn trước native SQL**.
+This SQL does not go through setting properties on an immutable entity. If the database account has UPDATE privileges and the schema permits it, **a Hibernate annotation is not a security barrier against native SQL**.
 
-Tương tự, JDBC trực tiếp, migration tool, SQL console, procedure, trigger hay hệ thống ETL đều có thể thay dữ liệu theo quyền database.
+Similarly, plain JDBC, migration tools, SQL consoles, stored procedures, triggers, or ETL systems can modify data according to database privileges.
 
-### 14.2. Persistence context và cache có thể bị cũ
+### 14.2. Persistence Context and Cache Can Become Stale
 
-Một bulk SQL/JPQL mutation hoặc cập nhật từ ứng dụng khác có thể thay hàng database trong khi `EntityManager` vẫn giữ instance loaded cũ:
+A bulk SQL/JPQL mutation or external application update can modify database rows while `EntityManager` still holds old loaded instances:
 
 ```text
-Session A đã load AuditEvent(id=10, message="original")
-Session B hoặc native SQL đổi DB message thành "new"
-Session A vẫn có object AuditEvent message="original"
+Session A loaded AuditEvent(id=10, message="original")
+Session B or native SQL changes DB message to "new"
+Session A still holds AuditEvent with message="original"
 ```
 
-`@Immutable` không buộc Hibernate reload tất cả immutable entity sau mỗi external UPDATE. Nếu thay đổi dữ liệu ngoài Hibernate, cân nhắc `refresh()`, `clear()`, đóng session, và cơ chế invalidation second-level cache phù hợp.
+`@Immutable` does not force Hibernate to reload all immutable entities after every external UPDATE. If data changes outside Hibernate, consider `refresh()`, `clear()`, closing the session, and appropriate second-level cache invalidation.
 
-**Immutability và caching là hai vấn đề khác nhau**. Gắn `@Immutable` không đảm bảo dữ liệu bất biến ở nguồn và không tự làm cache luôn đồng bộ với sửa đổi ngoài ORM.
+**Immutability and caching are two separate concerns.** Adding `@Immutable` does not guarantee data is immutable at the source and does not keep caches synchronized with non-ORM modifications.
 
-## 15. `@Immutable` với `@Subselect` và SQL view
+## 15. `@Immutable` with `@Subselect` and SQL Views
 
-Hibernate thường dùng `@Immutable` với **entity ánh xạ từ truy vấn chỉ đọc** hoặc view tổng hợp.
+Hibernate frequently uses `@Immutable` on **entities mapped to read-only queries** or summary views.
 
-Ví dụ dashboard tổng chi tiêu theo khách hàng:
+Example customer total spending dashboard:
 
 ```java
 import jakarta.persistence.Column;
@@ -834,99 +834,99 @@ public class CustomerOrderSummary {
 }
 ```
 
-Giả định `orders` có các cột `customer_id`, `total_amount` và mỗi `customer_id` xuất hiện tối đa một hàng trong kết quả `GROUP BY`. `@Id` là cần thiết vì đây vẫn là **entity mapping** và mỗi hàng kết quả phải có định danh duy nhất. Với kết quả tổng hợp không có khóa duy nhất, phải thiết kế lại projection/ID trước khi dùng entity.
+Assuming `orders` has `customer_id` and `total_amount` columns and each `customer_id` appears at most once in the `GROUP BY` result. `@Id` is required because this is still an **entity mapping** and each result row must have a unique identifier. For aggregated results without a unique key, redesign the projection/ID before mapping an entity.
 
-Ý nghĩa:
+Meaning:
 
-- `@Subselect` cung cấp câu SELECT dùng làm nguồn mapping entity.
-- `@Immutable` nói entity tổng hợp không được UPDATE theo dirty checking bình thường.
-- `@Synchronize("orders")` giúp Hibernate biết những bảng liên quan để cân nhắc flush các thay đổi đang chờ trước khi truy vấn dạng subselect. Nó không biến kết quả thành live object luôn tự refresh.
+- `@Subselect` provides the SELECT query used as the entity mapping source.
+- `@Immutable` declares the aggregated entity is not updated via normal dirty checking.
+- `@Synchronize("orders")` helps Hibernate know the involved tables to consider flushing pending changes before subselect queries. It does not turn the result into a self-refreshing live object.
 
-Đây là **một pattern Hibernate-specific**, không phải mapping JPQL/Jakarta Persistence portable cho mọi provider.
+This is **a Hibernate-specific pattern**, not a portable JPQL/Jakarta Persistence mapping across all providers.
 
-### 15.1. Vì sao `@Immutable` chưa đủ cho view?
+### 15.1. Why Is `@Immutable` Not Enough for a View?
 
-Một SQL view có thể được DBMS cho phép update hay không tùy loại view và quy tắc database. `@Immutable` ngăn cập nhật tự động qua Hibernate entity state, **không tạo quyền `SELECT`-only trên view**.
+Whether a SQL view is updatable by the DBMS depends on the view type and database rules. `@Immutable` prevents automatic updates from Hibernate entity state; it **does not grant `SELECT`-only permissions on the view**.
 
-Nếu hệ thống bắt buộc chỉ đọc, hãy xét:
+If the system must enforce read-only access, consider:
 
-- Database role chỉ có `SELECT` trên bảng/view liên quan.
-- SQL view hoặc materialized view theo policy DBMS.
-- Trigger/constraint chặn đường ghi không hợp lệ nếu cần.
-- API và service không cung cấp mutation.
-- Test xác nhận write attempts bị chặn ở đúng tầng.
+- Database role with only `SELECT` privileges on the relevant tables/views.
+- SQL view or materialized view per DBMS policies.
+- Triggers/constraints blocking invalid write paths if necessary.
+- APIs and services exposing no mutations.
+- Tests verifying write attempts are blocked at the proper layer.
 
-### 15.2. Materialized view cần chiến lược refresh
+### 15.2. Materialized Views Need a Refresh Strategy
 
-Với materialized view, dữ liệu phản ánh snapshot ở một thời điểm và chỉ thay đổi khi database refresh. `@Immutable` trên entity Hibernate **không tự refresh materialized view** và không làm kết quả truy vấn luôn mới.
+With materialized views, data reflects a point-in-time snapshot and only updates when the database refreshes it. `@Immutable` on a Hibernate entity **does not refresh a materialized view** and does not keep query results up to date.
 
-Khi refresh từ DB, cần thiết kế invalidation first-level/second-level cache nếu ứng dụng đã load dữ liệu cũ.
+When refreshed in the DB, plan first-level/second-level cache invalidation if the application has already loaded stale data.
 
-## 16. Read-only entity và `@Version` / optimistic locking
+## 16. Read-Only Entities and `@Version` / Optimistic Locking
 
-Một entity mutable có thể dùng:
+A mutable entity can use:
 
 ```java
 @Version
 private long version;
 ```
 
-để Hibernate kiểm tra xung đột khi UPDATE/DELETE theo cơ chế optimistic locking.
+so Hibernate detects conflicts on UPDATE/DELETE using optimistic locking.
 
-Với entity `@Immutable`, Hibernate **không dự kiến gửi UPDATE do dirty checking**, vì thế không thể xem `@Version` là một cơ chế bảo đảm rằng “mọi thay đổi trên entity immutable sẽ bị phát hiện và rollback”. Thay đổi scalar trong object có thể bị bỏ qua mà không có UPDATE nào để kiểm tra version.
+For an `@Immutable` entity, Hibernate **does not expect to emit UPDATEs from dirty checking**, so `@Version` cannot be relied on as a guarantee that "any modification on an immutable entity will be detected and rolled back." Scalar changes on the object may simply be ignored with no UPDATE to check the version.
 
-Nếu nghiệp vụ cần **được phép sửa trong trạng thái DRAFT nhưng khóa sau khi PUBLISHED**, annotation `@Immutable` tĩnh trên class thường không phù hợp:
+If business logic requires **allowing edits in `DRAFT` state and locking after `PUBLISHED`**, a static class-level `@Immutable` annotation is usually unsuitable:
 
 ```text
-DRAFT      → được sửa nội dung, có @Version
-PUBLISHED  → cấm sửa nội dung, chỉ một số hành động nghiệp vụ được phép
+DRAFT      → editable content, with @Version
+PUBLISHED  → content edits forbidden, only certain business actions allowed
 ```
 
-Một số lựa chọn thiết kế:
+Design options:
 
-1. Dùng entity mutable và kiểm tra trạng thái trong service/domain, kết hợp optimistic locking, SQL constraint/trigger nếu cần bảo vệ mạnh.
-2. Tách entity **bản nháp mutable** và **bản phát hành snapshot immutable** có schema/vòng đời rõ ràng.
-3. Chọn mô hình versioned records/append-only nếu phải giữ lịch sử bất biến.
+1. Use a mutable entity and enforce state checks in the service/domain, combined with optimistic locking and SQL constraints/triggers if strong protection is required.
+2. Separate the **mutable draft entity** from the **immutable published snapshot entity** with distinct schemas/lifecycles.
+3. Choose a versioned-records/append-only model if immutable history must be preserved.
 
-`@Immutable` phù hợp hơn với loại entity **luôn** được xem là bất biến sau khi được persist/load theo mapping, không phải cờ trạng thái thay đổi tùy từng hàng nếu muốn Hibernate tự nhận biết và ném lỗi.
+`@Immutable` fits entity types that are **always** considered immutable once persisted/loaded per mapping, rather than per-row state flags where you expect Hibernate to detect mutations and throw errors.
 
-## 17. Giới hạn về bảo mật và toàn vẹn dữ liệu
+## 17. Security and Data Integrity Limitations
 
-`@Immutable` không đáp ứng một mình các yêu cầu như “không ai được chỉnh sửa bảng audit” hay “hóa đơn đã phát hành phải không thể xóa”. Những giới hạn thường gặp:
+`@Immutable` alone does not fulfill requirements like "no one may edit the audit table" or "issued invoices must be undeletable." Common limitations:
 
-### 17.1. Ghi ngoài Hibernate
+### 17.1. Writes Outside Hibernate
 
-SQL console, JDBC thuần, ETL, migration, scheduled job hoặc một service khác có thể UPDATE bảng nếu DB cho phép.
+SQL consoles, plain JDBC, ETL, migrations, scheduled jobs, or another service can UPDATE the table if DB permissions allow.
 
-### 17.2. Cùng database nhưng đường đi ORM khác
+### 17.2. Same Database, Different ORM Path
 
-Native SQL, stored procedure hoặc bulk HQL/JPQL với cấu hình/version cho phép có thể thay dữ liệu mà không thông qua dirty checking entity immutable.
+Native SQL, stored procedures, or bulk HQL/JPQL (depending on configuration/version) can alter data without passing through immutable-entity dirty checking.
 
-### 17.3. Xóa/insert vẫn có thể được phép
+### 17.3. Delete/Insert May Still Be Permitted
 
-`@Immutable` không đồng nghĩa cấm `DELETE` và `INSERT` ở mọi API. Nếu audit trail phải append-only, cần giải pháp ở service/database.
+`@Immutable` does not mean forbidding `DELETE` and `INSERT` in every API. If an audit trail must be append-only, enforce it at the service/database level.
 
-### 17.4. Đối tượng Java vẫn có thể thay đổi
+### 17.4. Java Objects Can Still Mutate
 
-Public setter, reflection hoặc mutable nested value cho phép object đổi trong bộ nhớ. Code tiếp tục dùng object đó có thể thấy trạng thái **khác database**.
+Public setters, reflection, or mutable nested values allow objects to change in memory. Code continuing to use that object may observe state **different from the database**.
 
-### 17.5. Collection bị chỉnh qua owning side khác
+### 17.5. Collections Modified Through Another Owning Side
 
-Với quan hệ hai chiều, annotation immutable trên collection inverse không nhất thiết tự bảo vệ mọi SQL cập nhật FK được phát sinh từ **entity con owning side**. Cần thiết kế mapping và quyền ghi trên các đường liên kết.
+In bidirectional associations, marking an inverse collection immutable does not automatically prevent SQL updating the FK generated from the **owning-side child entity**. Design mappings and write paths across both sides of the relationship.
 
-### 17.6. Cache có thể cũ sau external writes
+### 17.6. Caches Can Become Stale After External Writes
 
-Nếu database đổi mà Hibernate không biết, entity/collection trong persistence context và cache có thể tiếp tục trả snapshot cũ.
+If the database changes without Hibernate knowing, entities/collections in persistence contexts and caches can continue returning old snapshots.
 
-### 17.7. “Không đổi” có thể là quy tắc theo thời gian
+### 17.7. "Unchanging" May Be a Time-Bound Rule
 
-Khi phải đóng băng một hóa đơn sau thời điểm phát hành nhưng trước đó cần sửa, áp `@Immutable` vào cùng entity class có thể làm mất khả năng cập nhật ở giai đoạn draft.
+When an invoice must freeze after issuance but be editable beforehand, putting `@Immutable` on the same entity class removes update capability during the draft phase.
 
-Cần quyết định **bất biến ở lớp nào và tại thời điểm nào**.
+Decide **at which layer and from which point in time** immutability applies.
 
-## 18. Thiết kế append-only cho lịch sử
+## 18. Append-Only Design for History
 
-Giả sử nghiệp vụ cần ghi nhật ký hệ thống mà không được sửa hoặc xóa:
+Suppose business requirements call for recording system logs without modifying or deleting them:
 
 ```text
 events
@@ -936,51 +936,51 @@ events
   payload
 ```
 
-`@Immutable` hữu ích để Hibernate không tự UPDATE event đã load. Nhưng thiết kế append-only mạnh hơn cần:
+`@Immutable` is helpful so Hibernate does not accidentally UPDATE loaded events. However, a stronger append-only design requires:
 
-- API chỉ cho phép `appendEvent`, không công khai update/remove.
-- Transaction tách biệt với đối tượng nghiệp vụ theo yêu cầu.
-- Database role dành cho service chỉ có quyền phù hợp (có thể INSERT/SELECT, không UPDATE/DELETE).
-- Chính sách retention, audit truy cập, quản lý tài khoản quản trị và sao lưu.
-- Nếu cần chống sửa/xóa có tính chứng cứ, cân nhắc cơ chế log bất biến, chữ ký/hash chain hoặc lưu trữ WORM theo yêu cầu hệ thống.
+- APIs exposing only `appendEvent`, with no public update/remove operations.
+- Transactions isolated from business objects as required.
+- A dedicated database role for the service with appropriate permissions (potentially INSERT/SELECT, no UPDATE/DELETE).
+- Retention policies, access auditing, admin account governance, and backups.
+- If tamper-evident protection against edits/deletes is required, consider immutable log mechanisms, cryptographic signatures/hash chains, or WORM storage per system requirements.
 
-**Một bảng chỉ được đánh dấu `@Immutable` trong Java chưa trở thành kho lưu chứng cứ chống giả mạo.**
+**A table merely marked `@Immutable` in Java is not tamper-proof evidentiary storage.**
 
-### 18.1. Trường hợp có chính sách xóa dữ liệu
+### 18.1. When Data Deletion Policies Apply
 
-Một số hệ thống vẫn cần xóa dữ liệu vì retention hoặc nghĩa vụ pháp lý. Nếu áp cứng bất biến “vĩnh viễn” vào mọi tầng mà không có quy trình dữ liệu, có thể làm việc vận hành và tuân thủ khó khăn. Vì thế cần tách:
+Some systems must still delete data due to retention or legal obligations. Hardcoding "forever" immutability into every layer without data lifecycle workflows can hinder operations and compliance. Therefore, separate:
 
-- Chỉnh sửa nội dung nghiệp vụ: có thể bị cấm sau khi ghi.
-- Xóa theo chính sách retention: có thể được phép bởi quy trình được kiểm soát.
-- Truy cập/quản trị: yêu cầu role và audit riêng.
+- Modifying business contents: may be forbidden after write.
+- Deletion per retention policy: may be permitted through controlled procedures.
+- Admin/access operations: require separate roles and auditing.
 
-Annotation ORM không thể tự giải quyết cả ba.
+An ORM annotation cannot solve all three on its own.
 
-## 19. So sánh các công cụ trong một thiết kế
+## 19. Comparing Tools in a Design
 
-| Cơ chế | Scope | Ngăn update qua managed entity? | Ngăn direct SQL? | Có thể báo lỗi khi sửa? |
+| Mechanism | Scope | Prevents Managed-Entity Updates? | Prevents Direct SQL? | Can Error on Mutation? |
 | --- | --- | --- | --- | --- |
-| `@Immutable` trên entity | Type mapping | Có, bằng cách bỏ qua dirty check | Không | Thường không khi gán scalar |
-| `@Immutable` trên collection | Plural attribute | Ngăn đồng bộ thay đổi membership | Không | `HibernateException` khi Hibernate xử lý mutation |
-| `@Immutable` trên basic field | Một thuộc tính | Bỏ qua update của field đó | Không | Thường không khi gán |
-| `@Column(updatable=false)` | Một cột | Không đưa cột vào generated UPDATE | Không | Thường không |
-| Read-only session/query | Instance hoặc query scope | Có thể bỏ qua dirty check ở scope đã cấu hình | Không | Không phải cơ chế báo lỗi nghiệp vụ |
-| `Collections.unmodifiableSet` | API Java | Chỉ ngăn sửa qua view; không tự điều khiển SQL | Không | `UnsupportedOperationException` ngay qua view |
-| Không public mutation methods | Domain API | Giảm đường sửa từ code thông thường | Không | Tùy thiết kế |
-| `@Version` | Optimistic concurrency | Không cấm update, kiểm tra xung đột | Không | Có thể ném optimistic-lock exception |
-| Database role chỉ SELECT | DB principal | Chặn DML theo quyền DB | Có, với account bị giới hạn | DB báo lỗi quyền |
-| Trigger/constraint | Database | Tùy quy tắc | Có, kể cả SQL ngoài Hibernate | DB có thể từ chối |
-| Transaction read-only | Transaction/hạ tầng | Tùy provider | Tùy mức áp dụng database | Không thể giả định phổ quát |
+| `@Immutable` on entity | Type mapping | Yes, by skipping dirty checks | No | Usually no on scalar assignment |
+| `@Immutable` on collection | Plural attribute | Prevents syncing membership changes | No | `HibernateException` when Hibernate processes mutation |
+| `@Immutable` on basic field | Single attribute | Ignores updates to that field | No | Usually no on assignment |
+| `@Column(updatable=false)` | Single column | Omits column from generated UPDATE | No | Usually no |
+| Read-only session/query | Instance or query scope | Can skip dirty checks within configured scope | No | Not a business validation mechanism |
+| `Collections.unmodifiableSet` | Java API | Only prevents edits via view; does not control SQL | No | `UnsupportedOperationException` immediately via view |
+| No public mutation methods | Domain API | Reduces mutation paths in normal code | No | Depends on design |
+| `@Version` | Optimistic concurrency | Does not forbid updates; checks conflicts | No | Can throw optimistic-lock exception |
+| SELECT-only database role | DB principal | Blocks DML via DB permissions | Yes, for restricted accounts | DB throws permission error |
+| Trigger/constraint | Database | Per rule | Yes, including non-Hibernate SQL | DB can reject |
+| Read-only transaction | Transaction/infra | Provider-dependent | Depends on DB enforcement | Cannot assume universally |
 
-Bảng này nói về **cơ chế**, không xếp hạng một lựa chọn luôn tốt hơn. Thực tế thường cần phối hợp nhiều tầng.
+This table compares **mechanisms**, rather than ranking one option as universally best. In practice, multiple layers are often combined.
 
-## 20. Ví dụ kiểm chứng hành vi để hiểu đúng
+## 20. Verification Scenarios to Understand Behavior Accurately
 
-Phần này mô tả **kịch bản mong đợi** để người học có thể tự triển khai kiểm thử tích hợp với Hibernate và một database thật. Đây không phải kết quả test đã chạy cho bài viết.
+This section describes **expected scenarios** so learners can build their own integration tests with Hibernate and a real database. These are not pre-executed test results.
 
-### 20.1. Entity immutable: thay field nhưng không UPDATE
+### 20.1. Immutable Entity: Field Changed, No UPDATE
 
-Chuẩn bị `AuditEvent(id=10, message="original")`, sau đó:
+Prepare `AuditEvent(id=10, message="original")`, then:
 
 ```java
 AuditEvent event = em.find(AuditEvent.class, 10L);
@@ -988,40 +988,40 @@ event.changeMessageInMemory("modified");
 em.flush();
 ```
 
-Quan sát:
+Observations:
 
-1. `event.getMessage()` trong persistence context có thể là `"modified"`.
-2. Hibernate không dự kiến gửi `UPDATE audit_events SET message=...` từ dirty checking entity này.
-3. Trong một persistence context **mới** đọc lại từ database (đã ngắt cache/stale state phù hợp), `message` vẫn là `"original"` nếu không có đường ghi khác.
+1. `event.getMessage()` inside the persistence context may return `"modified"`.
+2. Hibernate does not expect to send `UPDATE audit_events SET message=...` from dirty checking this entity.
+3. In a **new** persistence context reading from the database (bypassing cache/stale state appropriately), `message` remains `"original"` assuming no other write path ran.
 
-Khi kiểm tra, nên tạo session mới hoặc `refresh` phù hợp để không vô tình đọc lại chính instance đã biến đổi trong first-level cache.
+When testing, create a new session or `refresh` appropriately so you do not accidentally read back the mutated instance from the first-level cache.
 
-### 20.2. Collection immutable: thay membership dẫn đến lỗi
+### 20.2. Immutable Collection: Changing Membership Causes an Error
 
-Giả sử một snapshot đã được persist, đang có `{"READ"}`:
+Suppose a snapshot has been persisted with `{"READ"}`:
 
 ```java
 PolicySnapshot snapshot = em.find(PolicySnapshot.class, 10L);
 
-// Giả định có một method nội bộ được dùng chỉ để minh họa:
+// Assuming an internal method used purely for illustration:
 snapshot.addPermissionForExperiment("ADMIN");
 em.flush();
 ```
 
-Nếu method thật sự thêm phần tử vào persistent collection `@Immutable`, Hibernate dự kiến phát hiện mutation và ném `HibernateException`.
+If the method actually adds an element to the `@Immutable` persistent collection, Hibernate is expected to detect the mutation and throw `HibernateException`.
 
-**Đừng kiểm tra chỉ bằng `snapshot.getPermissions().add(...)` trong class mẫu**, bởi getter trả `Collections.unmodifiableSet`: lúc đó Java ném `UnsupportedOperationException` **trước khi Hibernate có cơ hội xử lý**.
+**Do not test only via `snapshot.getPermissions().add(...)` in the sample class**, because the getter returns `Collections.unmodifiableSet`: Java throws `UnsupportedOperationException` **before Hibernate ever processes it**.
 
-### 20.3. Collection phần tử là entity mutable
+### 20.3. Collection Elements Are Mutable Entities
 
-Một `Catalog` có collection `@Immutable Set<CatalogItem>` nhưng `CatalogItem` không có `@Immutable`. Trong một transaction:
+A `Catalog` has an `@Immutable Set<CatalogItem>` collection, while `CatalogItem` does not have `@Immutable`. In a transaction:
 
 ```java
 CatalogItem item = em.find(CatalogItem.class, 100L);
 item.rename("New title");
 ```
 
-Nếu `CatalogItem` là entity mutable, thao tác có thể cập nhật hàng của chính nó. `@Immutable` trên collection không chặn mọi chỉnh sửa state của từng item.
+If `CatalogItem` is a mutable entity, the operation can update its own row. `@Immutable` on the collection does not block state edits on individual items.
 
 ### 20.4. Native SQL
 
@@ -1031,115 +1031,115 @@ em.createNativeQuery(
 ).executeUpdate();
 ```
 
-Với database account có quyền ghi, SQL có thể thay hàng dù entity class được đánh dấu immutable. Chỉ cơ chế DB/authorization phù hợp mới kiểm soát được đường này.
+With a database account having write privileges, SQL can alter the row even though the entity class is marked immutable. Only appropriate DB mechanisms/authorization control this path.
 
-### 20.5. Bulk HQL trên các phiên bản
+### 20.5. Bulk HQL Across Versions
 
-Chạy một bulk update nhắm vào entity immutable trên Hibernate 6.x và 7.x có thể cho kết quả khác: mặc định 6.x thường cảnh báo, còn Hibernate 7.0+ mặc định báo exception theo migration guide. Nếu dùng nhiều service khác version, đừng suy luận hành vi giống nhau chỉ dựa vào tên annotation.
+Running a bulk update targeting an immutable entity on Hibernate 6.x vs. 7.x can behave differently: 6.x defaults generally log a warning, whereas Hibernate 7.0+ throws an exception by default per the migration guide. If running multiple services on different versions, do not assume identical behavior based solely on the annotation name.
 
-## 21. Những hiểu lầm phổ biến
+## 21. Common Misconceptions
 
-### “Thêm `@Immutable` sẽ khiến setter tự throw”
+### "Adding `@Immutable` makes setters throw automatically"
 
-Không đúng với entity. Java vẫn có thể thay đổi field; Hibernate thường chỉ **không đồng bộ state của entity lên database**.
+False for entities. Java can still mutate fields; Hibernate simply **does not synchronize entity state to the database**.
 
-### “`@Immutable` trên collection chỉ im lặng bỏ qua add/remove”
+### "`@Immutable` on a collection silently ignores add/remove"
 
-Sai. Hibernate document rõ rằng **modifying an immutable collection** sẽ dẫn đến `HibernateException`.
+False. Hibernate explicitly documents that **modifying an immutable collection** leads to `HibernateException`.
 
-### “Entity `@Immutable` không bao giờ INSERT hoặc DELETE được”
+### "An `@Immutable` entity can never be INSERTed or DELETEd"
 
-Không đúng theo nghĩa chung. Annotation cấm/loại bỏ đường UPDATE state thông thường; các thao tác lifecycle khác có semantics riêng và có thể thực hiện nếu database cho phép.
+Not true in general. The annotation disables/skips standard state UPDATE paths; other lifecycle operations have their own semantics and may execute if the database allows.
 
-### “Đánh dấu parent entity immutable làm mọi child và association bất biến”
+### "Marking a parent entity immutable makes all children and associations immutable"
 
-Không thể suy luận như vậy. Collection membership, entity con và owning side của quan hệ là những phần quản lý khác nhau. Cần chỉ rõ scope và kiểm tra đường ghi.
+Cannot be assumed. Collection membership, child entities, and association owning sides are managed separately. Specify scope explicitly and verify write paths.
 
-### “Read-only transaction và `@Immutable` là một”
+### "Read-only transaction and `@Immutable` are the same thing"
 
-Không. Transaction hint/read-only session có scope theo giao dịch hoặc instance; `@Immutable` là mapping static ở Hibernate.
+No. Transaction hints/read-only sessions are transaction- or instance-scoped; `@Immutable` is a static Hibernate mapping.
 
-### “Dữ liệu trong SQL view đã bất biến vì entity có `@Immutable`”
+### "Data in a SQL view is immutable because the entity has `@Immutable`"
 
-Không. Chỉnh sửa qua ứng dụng khác hoặc SQL path khác vẫn phụ thuộc quyền và cơ chế view/database.
+No. Edits via other applications or SQL paths still depend on permissions and view/database mechanisms.
 
-### “`@Immutable` là giải pháp bảo mật cho audit log”
+### "`@Immutable` is a security solution for audit logs"
 
-Không. Đó là metadata ORM; cần quyền DB, API, auditing và lưu trữ phù hợp nếu phải chống thay đổi ngoài Hibernate.
+No. It is ORM metadata; DB privileges, APIs, auditing, and suitable storage are required to prevent edits outside Hibernate.
 
-### “Hibernate 6 và 7 luôn cho phép bulk UPDATE immutable entity theo cùng cách”
+### "Hibernate 6 and 7 always allow bulk UPDATE on immutable entities the same way"
 
-Không. Hibernate 7.0 thay đổi mặc định của bulk update/delete queries đối với immutable entities từ cho phép kèm warning sang exception, có setting cho phép trở lại khi thực sự cần.
+No. Hibernate 7.0 changed the default for bulk update/delete queries targeting immutable entities from allowing with a warning to throwing an exception, with a setting to re-enable if truly needed.
 
-## 22. Khi nào nên dùng `@Immutable`?
+## 22. When Should You Use `@Immutable`?
 
-| Tình huống | Gợi ý | Điều cần bổ sung |
+| Scenario | Suggestion | What to Add |
 | --- | --- | --- |
-| Bảng danh mục quốc gia/mã chuẩn hầu như chỉ đọc | `@Entity @Immutable` có thể phù hợp | Quy trình cập nhật danh mục ngoài ORM, cache invalidation |
-| SQL view/bảng tổng hợp chỉ đọc | `@Entity @Immutable` và mapping view/subselect phù hợp | ID duy nhất, quyền DB, refresh policy |
-| Bản phát hành đã snapshot các tag/quyền | `@Immutable` trên collection value | API không cho sửa, DB constraints nếu cần |
-| Set quan hệ chỉ cố định sau khi tạo | `@Immutable` trên collection `@OneToMany`/`@ManyToMany` | Xem owning side, entity phần tử, cascade |
-| Một cột `createdAt` không nên update | `@Column(updatable=false)` hoặc property `@Immutable` | Domain API và database nếu cần |
-| Entity có trạng thái DRAFT/PUBLISHED và chỉ PUBLISHED mới bị khóa | Không tự áp `@Immutable` toàn class một cách máy móc | Domain state machine, @Version, DB rule hoặc tách snapshot |
-| Audit log yêu cầu append-only | `@Immutable` có thể hỗ trợ ORM | Quyền DB, transaction, retention, audit |
-| Danh sách đơn hàng cần cập nhật thường xuyên | Không dùng collection immutable | Mapping mutable và validation |
-| Chỉ muốn tối ưu một report query | Read-only query/session có thể phù hợp | Đo memory và throughput, transaction scope |
+| Country/reference code tables that are mostly read-only | `@Entity @Immutable` may fit | Out-of-ORM reference update process, cache invalidation |
+| Read-only SQL views/summary tables | `@Entity @Immutable` and proper view/subselect mapping | Unique ID, DB permissions, refresh policy |
+| Published releases with snapshotted tags/permissions | `@Immutable` on value collection | Mutation-free API, DB constraints if needed |
+| Association set fixed after creation | `@Immutable` on `@OneToMany`/`@ManyToMany` collection | Check owning side, element entities, cascades |
+| A `createdAt` column that should not update | `@Column(updatable=false)` or property `@Immutable` | Domain API and database enforcement if needed |
+| Entity with DRAFT/PUBLISHED states where only PUBLISHED is locked | Do not mechanically apply class-wide `@Immutable` | Domain state machine, `@Version`, DB rules, or separate snapshot |
+| Audit log requiring append-only behavior | `@Immutable` can assist at the ORM layer | DB permissions, transactions, retention, auditing |
+| Order list needing frequent updates | Do not use immutable collections | Mutable mapping and validation |
+| Optimizing a single report query | Read-only query/session may fit | Measure memory and throughput, transaction scope |
 
-Một câu hỏi nên đặt trước khi dùng:
+A question to ask before using it:
 
-> “Tôi muốn Hibernate **bỏ qua thay đổi state**, **ném lỗi khi thay membership**, hay muốn database **từ chối mọi SQL ghi**?”
+> "Do I want Hibernate to **ignore state changes**, **throw on membership changes**, or do I want the database to **reject all write SQL**?"
 
-Ba mục tiêu khác nhau, không thể giải quyết tất cả bằng một annotation.
+These are three different goals and cannot all be solved with a single annotation.
 
-## 23. Bài tập tình huống
+## 23. Case Exercises
 
-**Bài 1.** Một `AuditEvent @Immutable` được load, sau đó `setMessage("changed")` và `flush()`. Có chắc Hibernate ném exception không?
+**Exercise 1.** An `@Immutable AuditEvent` is loaded, then `setMessage("changed")` and `flush()` are called. Will Hibernate definitely throw an exception?
 
-**Trả lời:** Không. Với entity `@Immutable`, thay đổi thuộc tính trong bộ nhớ thường bị **bỏ qua khi dirty checking**, không ném lỗi chỉ vì set field. Object Java có thể vẫn mang giá trị mới, database vẫn giữ giá trị cũ.
+**Answer:** No. For an `@Immutable` entity, in-memory property changes are usually **ignored during dirty checking**, not throwing an error just for calling the setter. The Java object may hold the new value while the database keeps the old value.
 
-**Bài 2.** Một `PolicySnapshot` có `@ElementCollection @Immutable Set<String> labels` đã lưu vào DB. Code thêm `"urgent"` rồi flush. Kết quả nào cần dự kiến?
+**Exercise 2.** A `PolicySnapshot` has `@ElementCollection @Immutable Set<String> labels` saved in the DB. Code adds `"urgent"` and flushes. What result should be expected?
 
-**Trả lời:** Hibernate có thể ném `HibernateException` vì membership của immutable collection bị sửa. Nếu getter Java trả unmodifiable view, exception có thể xảy ra **sớm hơn** dưới dạng `UnsupportedOperationException` trước Hibernate.
+**Answer:** Hibernate may throw `HibernateException` because membership of an immutable collection was modified. If the Java getter returns an unmodifiable view, an exception may occur **earlier** as `UnsupportedOperationException` before Hibernate runs.
 
-**Bài 3.** `Catalog.items` là `@OneToMany @Immutable`, nhưng `CatalogItem` vẫn mutable. `item.rename()` có bị chặn không?
+**Exercise 3.** `Catalog.items` is `@OneToMany @Immutable`, while `CatalogItem` remains mutable. Is `item.rename()` blocked?
 
-**Trả lời:** Không mặc nhiên. Annotation trên collection hạn chế thay **thành viên**; state của entity item phải được quản lý qua annotation/quy tắc riêng.
+**Answer:** Not automatically. The annotation on the collection restricts modifying **membership**; the state of item entities must be controlled via separate annotations/rules.
 
-**Bài 4.** Hệ thống dùng Hibernate 7.2, gọi bulk HQL `update AuditEvent ...` trên immutable entity và bị exception; bản Hibernate 6.x trước đó chỉ ghi warning. Có mâu thuẫn không?
+**Exercise 4.** A system on Hibernate 7.2 runs bulk HQL `update AuditEvent ...` on an immutable entity and gets an exception; an earlier Hibernate 6.x version only logged a warning. Is this a contradiction?
 
-**Trả lời:** Không. Hibernate 7.0 đã thay đổi mặc định cho bulk update/delete nhắm immutable entity. Có setting `hibernate.query.immutable_entity_update_query_handling_mode=allow` nếu thực sự cần nới lỏng, nhưng phải kiểm tra quy tắc nghiệp vụ.
+**Answer:** No. Hibernate 7.0 changed the default for bulk update/delete targeting immutable entities. The setting `hibernate.query.immutable_entity_update_query_handling_mode=allow` exists if relaxation is genuinely needed, but business rules must be reviewed.
 
-**Bài 5.** Database administrator dùng SQL trực tiếp cập nhật bảng `audit_events` đã map `@Immutable`. Annotation có chặn được không?
+**Exercise 5.** A database administrator runs direct SQL updating the `audit_events` table mapped as `@Immutable`. Does the annotation block it?
 
-**Trả lời:** Không. SQL chạy theo quyền của database account; `@Immutable` không phải trigger hay database permission.
+**Answer:** No. SQL executes under the database account's permissions; `@Immutable` is neither a trigger nor a database permission.
 
-**Bài 6.** Muốn cấm chỉnh sửa sau khi invoice chuyển từ DRAFT sang ISSUED. Nên đặt `@Immutable` lên class `Invoice` luôn không?
+**Exercise 6.** You want to forbid edits after an invoice moves from DRAFT to ISSUED. Should you put `@Immutable` on the `Invoice` class directly?
 
-**Trả lời:** Không nếu bản nháp vẫn cần cập nhật. Nên thiết kế điều kiện theo state, optimistic locking, transaction và constraint phù hợp, hoặc tách immutable snapshot đã phát hành.
+**Answer:** Not if drafts still need updates. Design state-based checks, optimistic locking, transactions, and constraints, or separate an immutable published snapshot.
 
-**Bài 7.** Một immutable entity được `persist()` lần đầu. Có thể INSERT không?
+**Exercise 7.** An immutable entity is passed to `persist()` for the first time. Can it be INSERTed?
 
-**Trả lời:** Có thể. Immutable ở đây liên quan đến update state của entity đã managed; nó không đồng nghĩa cấm tạo mới. Nếu muốn ngăn INSERT trong một luồng, cần quyền và API tương ứng.
+**Answer:** Yes, potentially. Immutability here concerns updating managed entity state; it does not mean forbidding new creation. If INSERT must be blocked in a flow, enforce corresponding permissions and APIs.
 
-**Bài 8.** Ứng dụng dùng `Collections.unmodifiableList()` trên getter. Vậy có cần `@Immutable` cho collection không?
+**Exercise 8.** An application uses `Collections.unmodifiableList()` on a getter. Is `@Immutable` still needed on the collection?
 
-**Trả lời:** Hai cơ chế bảo vệ ở hai tầng. Getter unmodifiable chặn thao tác qua view Java; code nội bộ hoặc ORM vẫn có thể sửa collection. Nếu mapping cần tuyên bố collection persistent không được đổi membership sau khi lưu, `@Immutable` bổ sung ý nghĩa ở Hibernate.
+**Answer:** The two protect at different layers. An unmodifiable getter blocks edits via the Java view; internal code or ORM logic could still alter the collection. If the mapping needs to declare that persistent collection membership must never change after saving, `@Immutable` adds that meaning in Hibernate.
 
-## 24. Tài liệu chính thức
+## 24. Official Documentation
 
-Khi áp dụng trong hệ thống thật, chọn **tài liệu đúng phiên bản Hibernate** mà ứng dụng đang chạy:
+When applying in real systems, consult **documentation matching the exact Hibernate version** your application runs:
 
-- [Hibernate ORM User Guide 7.2 — Mutability / `@Immutable`](https://docs.hibernate.org/orm/7.2/userguide/html_single/#mapping-mutability-immutable): phân biệt immutable entity, basic attribute và plural attribute; các tối ưu dirty checking.
-- [Hibernate ORM 7.0 Javadoc — `org.hibernate.annotations.Immutable`](https://docs.hibernate.org/orm/7.0/javadocs/org/hibernate/annotations/Immutable.html): phạm vi annotation, entity changes bị bỏ qua, exception khi sửa collection và inheritance.
-- [Hibernate ORM 7.0 Migration Guide](https://docs.hibernate.org/orm/7.0/migration-guide/): mục *Update queries affecting immutable entities*, thay đổi mặc định của bulk mutation trong Hibernate 7.
-- [Hibernate ORM User Guide — Persistence Context](https://docs.hibernate.org/orm/7.2/userguide/html_single/#pc): managed/detached, dirty checking, flush và entity state transitions.
-- [Hibernate ORM User Guide — `@Subselect`](https://docs.hibernate.org/orm/7.2/userguide/html_single/#mapping-entity-subselect): mapping entity từ truy vấn SQL và những lưu ý với table synchronization.
-- [Jakarta Persistence 3.2 Specification](https://jakarta.ee/specifications/persistence/3.2/jakarta-persistence-spec-3.2.html): hành vi nền của entity, lifecycle, collection mapping, transaction và JPQL.
+- [Hibernate ORM User Guide 7.2 — Mutability / `@Immutable`](https://docs.hibernate.org/orm/7.2/userguide/html_single/#mapping-mutability-immutable): distinguishes immutable entities, basic attributes, and plural attributes; dirty checking optimizations.
+- [Hibernate ORM 7.0 Javadoc — `org.hibernate.annotations.Immutable`](https://docs.hibernate.org/orm/7.0/javadocs/org/hibernate/annotations/Immutable.html): annotation targets, entity changes ignored, exceptions on modifying collections, and inheritance.
+- [Hibernate ORM 7.0 Migration Guide](https://docs.hibernate.org/orm/7.0/migration-guide/): section *Update queries affecting immutable entities*, default change for bulk mutations in Hibernate 7.
+- [Hibernate ORM User Guide — Persistence Context](https://docs.hibernate.org/orm/7.2/userguide/html_single/#pc): managed/detached, dirty checking, flush, and entity state transitions.
+- [Hibernate ORM User Guide — `@Subselect`](https://docs.hibernate.org/orm/7.2/userguide/html_single/#mapping-entity-subselect): mapping entities from SQL queries and table synchronization considerations.
+- [Jakarta Persistence 3.2 Specification](https://jakarta.ee/specifications/persistence/3.2/jakarta-persistence-spec-3.2.html): foundational entity behavior, lifecycle, collection mapping, transactions, and JPQL.
 
-`@Immutable` là **extension của Hibernate**; nếu có nhu cầu chuyển provider, cần đánh giá lại vì đây không phải một annotation portability standard của Jakarta Persistence.
+`@Immutable` is a **Hibernate extension**; if switching providers is a requirement, re-evaluate it because it is not a portable Jakarta Persistence standard annotation.
 
-## Kết luận
+## Conclusion
 
-**`@Immutable` không có một hành vi duy nhất trên mọi target.** Với entity, Hibernate thường bỏ qua thay đổi state khi đồng bộ và tiết kiệm một phần chi phí dirty checking; với persistent collection, thay đổi danh sách thành viên có thể gây `HibernateException`; với thuộc tính basic, thay đổi riêng field bị bỏ qua. Annotation giúp **diễn đạt ý định mapping** và tránh một số lệnh UPDATE ngoài mong muốn nhưng không tự làm object Java immutable hoặc cấm mọi lệnh ghi ở database.
+**`@Immutable` does not have a single uniform behavior across all targets.** On an entity, Hibernate typically ignores state changes during synchronization and saves some dirty-checking overhead; on a persistent collection, changing membership can raise `HibernateException`; on a basic attribute, changes to that field alone are ignored. The annotation helps **express mapping intent** and avoid unintended `UPDATE` statements, but it does not automatically make Java objects immutable or block all database writes.
 
-Để bảo đảm bất biến đúng nghĩa, cần xác định **dữ liệu nào bất biến, từ thời điểm nào, dưới những đường ghi nào**. Sau đó kết hợp mapping Hibernate với API domain, transaction, quyền database, constraint/trigger, concurrency và cache policy khi cần. Đặc biệt phải kiểm tra **phiên bản Hibernate** khi xử lý bulk HQL/JPQL mutation và **phạm vi quan hệ** khi dùng `@Immutable` trên collection.
+To guarantee true immutability, determine **which data is immutable, from what point, and under which write paths**. Then combine Hibernate mappings with domain APIs, transactions, database privileges, constraints/triggers, concurrency controls, and cache policies as needed. In particular, check your **Hibernate version** when handling bulk HQL/JPQL mutations and **relationship scope** when placing `@Immutable` on collections.

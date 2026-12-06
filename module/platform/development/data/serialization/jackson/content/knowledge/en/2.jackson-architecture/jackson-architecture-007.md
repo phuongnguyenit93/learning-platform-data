@@ -1,55 +1,55 @@
-# Phân biệt cấu hình đọc, cấu hình ghi và cấu hình ánh xạ
+# Distinguishing Read Configuration, Write Configuration, and Mapping Configuration
 
-Trong Jackson, đọc JSON, ghi JSON và ánh xạ giữa JSON với thuộc tính Java là ba nhóm trách nhiệm có liên quan nhưng không đồng nhất. Phân biệt được chúng giúp đặt mỗi tùy chọn đúng nơi, tránh cấu hình toàn cục quá rộng và dễ giải thích vì sao cùng một ObjectMapper có thể đọc dữ liệu theo một quy tắc nhưng ghi dữ liệu theo quy tắc khác.
+In Jackson, reading JSON, writing JSON, and mapping between JSON and Java properties are three related but non-identical groups of responsibilities. Distinguishing them helps you place each option in the right location, avoid overly broad global configuration, and easily explain why the same ObjectMapper can read data under one rule while writing data under another.
 
-Ví dụ, khi nhận JSON từ một API, ứng dụng có thể muốn bỏ qua trường lạ để tương thích với phiên bản API mới hơn. Khi gửi JSON đi, ứng dụng lại muốn định dạng dễ đọc hoặc bỏ các thuộc tính có giá trị null. Trong khi đó, quy tắc đổi tên fullName thành full_name cần được dùng nhất quán khi cả đọc lẫn ghi. Ba nhu cầu này thuộc ba nhóm cấu hình khác nhau.
+For example, when receiving JSON from an API, an application may want to ignore unknown fields for compatibility with newer API versions. When sending JSON out, the application may want human-readable formatting or to omit properties with null values. Meanwhile, a rule renaming fullName to full_name needs to be applied consistently for both reading and writing. These three needs belong to three different configuration groups.
 
-## 1. Nhìn tổng thể ba nhóm cấu hình
+## 1. Overview of the Three Configuration Groups
 
-| Nhóm | Chiều xử lý chính | Câu hỏi mà cấu hình trả lời | API thường gặp |
+| Group | Primary Processing Direction | Question the Configuration Answers | Common APIs |
 |---|---|---|---|
-| Cấu hình đọc (deserialization) | JSON → đối tượng Java | Jackson xử lý dữ liệu đầu vào và tạo đối tượng như thế nào? | DeserializationFeature, ObjectReader, DeserializationConfig |
-| Cấu hình ghi (serialization) | Đối tượng Java → JSON | Jackson biểu diễn đối tượng đầu ra thành JSON như thế nào? | SerializationFeature, ObjectWriter, SerializationConfig |
-| Cấu hình ánh xạ (mapping) | Quy tắc liên kết JSON và Java | Thuộc tính nào tương ứng với thuộc tính nào, được phát hiện và diễn giải ra sao? | MapperFeature, annotation, naming strategy, visibility, module |
+| Read configuration (deserialization) | JSON → Java object | How does Jackson process input data and instantiate objects? | DeserializationFeature, ObjectReader, DeserializationConfig |
+| Write configuration (serialization) | Java object → JSON | How does Jackson represent output objects as JSON? | SerializationFeature, ObjectWriter, SerializationConfig |
+| Mapping configuration (mapping) | Rules linking JSON and Java | Which property corresponds to which property, and how are they discovered and interpreted? | MapperFeature, annotations, naming strategy, visibility, modules |
 
-Có thể hình dung luồng xử lý như sau:
+The processing flow can be visualized as follows:
 
 ~~~text
-                         CẤU HÌNH ÁNH XẠ
-              tên thuộc tính, annotation, visibility,
-              kiểu dữ liệu, constructor, serializer...
+                         MAPPING CONFIGURATION
+              property names, annotations, visibility,
+              data types, constructors, serializers...
                               │
                               ▼
-JSON đầu vào ──► Parser ──► Deserializer ──► Đối tượng Java
+Input JSON ──► Parser ──► Deserializer ──► Java Object
                   ▲              ▲
                   │              │
-          Cấu hình cú pháp   Cấu hình đọc
-          đầu vào JSON      (DeserializationFeature)
+          JSON input         Read configuration
+          syntax config      (DeserializationFeature)
 
-Đối tượng Java ──► Serializer ──► Generator ──► JSON đầu ra
+Java Object ──► Serializer ──► Generator ──► Output JSON
                        ▲              ▲
                        │              │
-                 Cấu hình ghi   Cấu hình cú pháp
-                 (SerializationFeature) đầu ra JSON
+                 Write config    JSON output
+                 (SerializationFeature) syntax config
 ~~~
 
-Sơ đồ cho thấy cấu hình ánh xạ tham gia vào quá trình Jackson xác định cách liên kết dữ liệu với mô hình Java. Cấu hình đọc và ghi điều khiển hành vi của từng chiều xử lý. Parser và generator còn có các tùy chọn cấp thấp để kiểm soát cú pháp JSON.
+The diagram shows that mapping configuration participates in how Jackson determines how to link data with the Java model. Read and write configurations control the behavior of each processing direction. The parser and generator also have low-level options to control JSON syntax.
 
-## 2. Cấu hình đọc: JSON thành đối tượng Java
+## 2. Read Configuration: JSON to Java Objects
 
-Cấu hình đọc quyết định Jackson phản ứng thế nào khi chuyển JSON thành đối tượng Java. Nhóm tùy chọn thường dùng nằm trong DeserializationFeature.
+Read configuration determines how Jackson reacts when converting JSON into Java objects. Commonly used options reside in DeserializationFeature.
 
-Một số ví dụ:
+Some examples:
 
-| Tùy chọn | Tác dụng |
+| Option | Effect |
 |---|---|
-| FAIL_ON_UNKNOWN_PROPERTIES | Báo lỗi khi JSON có thuộc tính không tìm thấy trong lớp Java. |
-| FAIL_ON_NULL_FOR_PRIMITIVES | Báo lỗi khi JSON truyền null cho kiểu nguyên thủy như int hoặc boolean. |
-| ACCEPT_SINGLE_VALUE_AS_ARRAY | Cho phép một giá trị đơn được đọc thành mảng hoặc collection có một phần tử. |
-| UNWRAP_SINGLE_VALUE_ARRAYS | Cho phép đọc mảng một phần tử thành một giá trị đơn trong các trường hợp phù hợp. |
-| READ_ENUMS_USING_TO_STRING | Dùng toString() của enum khi chuyển giá trị JSON thành enum. |
+| FAIL_ON_UNKNOWN_PROPERTIES | Fails when JSON contains a property not found on the Java class. |
+| FAIL_ON_NULL_FOR_PRIMITIVES | Fails when JSON passes null for a primitive type such as int or boolean. |
+| ACCEPT_SINGLE_VALUE_AS_ARRAY | Allows a single value to be read as a single-element array or collection. |
+| UNWRAP_SINGLE_VALUE_ARRAYS | Allows reading a single-element array as a single value in supported cases. |
+| READ_ENUMS_USING_TO_STRING | Uses the enum's toString() when converting a JSON value into an enum. |
 
-Ví dụ, lớp Java có hai thuộc tính name và age, nhưng JSON nhận được có thêm trường source:
+For example, a Java class has two properties name and age, but the received JSON includes an extra source field:
 
 ~~~java
 public class Customer {
@@ -85,7 +85,7 @@ public class Customer {
 }
 ~~~
 
-Theo mặc định, FAIL_ON_UNKNOWN_PROPERTIES được bật. Vì Customer không có thuộc tính source, thao tác đọc có thể ném UnrecognizedPropertyException. Nếu ứng dụng muốn chấp nhận trường bổ sung từ API, có thể tắt tùy chọn này:
+By default, FAIL_ON_UNKNOWN_PROPERTIES is enabled. Because Customer has no source property, the read operation can throw UnrecognizedPropertyException. If the application wants to accept extra fields from the API, it can disable this option:
 
 ~~~java
 ObjectMapper mapper = new ObjectMapper();
@@ -94,11 +94,11 @@ mapper.disable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES);
 Customer customer = mapper.readValue(json, Customer.class);
 ~~~
 
-Đây là cấu hình đọc vì nó chỉ thay đổi cách Jackson xử lý dữ liệu đầu vào. Nó không quyết định JSON đầu ra có thụt lề hay không, cũng không đổi tên thuộc tính Java.
+This is read configuration because it only changes how Jackson handles input data. It does not decide whether output JSON is indented, nor does it rename Java properties.
 
-### Dùng ObjectReader cho một lần đọc cụ thể
+### Using ObjectReader for a Specific Read
 
-Nếu chỉ một luồng nhập dữ liệu cần bỏ qua thuộc tính lạ, còn các luồng khác phải nghiêm ngặt, không nên thay đổi cấu hình chung của mapper cho từng yêu cầu. Có thể tạo ObjectReader với cấu hình riêng:
+If only one data-ingestion flow needs to ignore unknown properties while other flows must remain strict, you should not mutate the mapper's shared configuration per request. You can create an ObjectReader with its own configuration:
 
 ~~~java
 ObjectMapper mapper = new ObjectMapper();
@@ -113,23 +113,23 @@ Customer strictCustomer = strictReader.readValue(json);
 Customer tolerantCustomer = tolerantReader.readValue(json);
 ~~~
 
-ObjectReader là đối tượng đọc bất biến. Cấu hình được gắn vào reader áp dụng cho những lần đọc qua reader đó, không làm thay đổi cấu hình gốc của ObjectMapper. Đây là cách phù hợp khi nhiều API hoặc nhiều nguồn dữ liệu có yêu cầu đầu vào khác nhau.
+ObjectReader is an immutable read object. Configuration attached to a reader applies to reads performed through that reader without altering the underlying ObjectMapper configuration. This is the right approach when multiple APIs or data sources have different input requirements.
 
-## 3. Cấu hình ghi: đối tượng Java thành JSON
+## 3. Write Configuration: Java Objects to JSON
 
-Cấu hình ghi quyết định cách Jackson chuyển đối tượng Java thành JSON. Nhóm tùy chọn thường dùng nằm trong SerializationFeature.
+Write configuration determines how Jackson converts Java objects into JSON. Commonly used options reside in SerializationFeature.
 
-Một số ví dụ:
+Some examples:
 
-| Tùy chọn | Tác dụng |
+| Option | Effect |
 |---|---|
-| INDENT_OUTPUT | Thêm khoảng trắng và xuống dòng để JSON dễ đọc. |
-| FAIL_ON_EMPTY_BEANS | Báo lỗi khi Jackson không tìm thấy thuộc tính có thể ghi trên một bean. |
-| WRAP_ROOT_VALUE | Bọc giá trị gốc trong một thuộc tính mang tên root khi cấu hình tên root phù hợp. |
-| WRITE_ENUMS_USING_TO_STRING | Dùng toString() của enum khi ghi enum thành JSON. |
-| WRITE_DATES_AS_TIMESTAMPS | Điều khiển việc ghi kiểu ngày giờ dưới dạng timestamp trong các trường hợp serializer tương ứng hỗ trợ. |
+| INDENT_OUTPUT | Adds whitespace and newlines so JSON is easier to read. |
+| FAIL_ON_EMPTY_BEANS | Fails when Jackson finds no writable properties on a bean. |
+| WRAP_ROOT_VALUE | Wraps the root value in a property bearing the root name when a suitable root name is configured. |
+| WRITE_ENUMS_USING_TO_STRING | Uses the enum's toString() when writing an enum to JSON. |
+| WRITE_DATES_AS_TIMESTAMPS | Controls writing date/time types as timestamps where supported by the corresponding serializer. |
 
-Ví dụ bật định dạng đẹp:
+Example enabling pretty formatting:
 
 ~~~java
 ObjectMapper mapper = new ObjectMapper();
@@ -138,9 +138,9 @@ mapper.enable(SerializationFeature.INDENT_OUTPUT);
 String json = mapper.writeValueAsString(customer);
 ~~~
 
-Kết quả có thể được trình bày thành nhiều dòng và có thụt lề. Nếu tắt INDENT_OUTPUT, Jackson vẫn ghi cùng dữ liệu nhưng dùng dạng JSON gọn hơn. Nội dung thuộc tính không tự thay đổi chỉ vì bật hoặc tắt thụt lề.
+The result can be formatted across multiple lines with indentation. If INDENT_OUTPUT is disabled, Jackson still writes the same data but uses a more compact JSON form. Property contents do not change simply because indentation is turned on or off.
 
-Một ví dụ khác là bỏ các thuộc tính null khi ghi:
+Another example is omitting null properties when writing:
 
 ~~~java
 import com.fasterxml.jackson.annotation.JsonInclude;
@@ -149,11 +149,11 @@ ObjectMapper mapper = new ObjectMapper();
 mapper.setSerializationInclusion(JsonInclude.Include.NON_NULL);
 ~~~
 
-Thiết lập này ảnh hưởng đến JSON đầu ra: thuộc tính có giá trị null được bỏ qua. Nó không có nghĩa Jackson sẽ bỏ qua trường null khi đọc JSON. Muốn kiểm soát hành vi lúc đọc, cần chọn tùy chọn đọc hoặc quy tắc ánh xạ phù hợp.
+This setting affects output JSON: properties with null values are omitted. It does not mean Jackson will ignore null fields when reading JSON. To control read-time behavior, choose the appropriate read options or mapping rules.
 
-### Dùng ObjectWriter cho một lần ghi cụ thể
+### Using ObjectWriter for a Specific Write
 
-Có thể tạo writer riêng cho từng định dạng đầu ra:
+You can create separate writers for each output format:
 
 ~~~java
 ObjectMapper mapper = new ObjectMapper();
@@ -168,34 +168,34 @@ String prettyJson = prettyWriter.writeValueAsString(customer);
 String compactJson = compactWriter.writeValueAsString(customer);
 ~~~
 
-ObjectWriter cũng bất biến và có thể tái sử dụng. Ví dụ, log nội bộ có thể dùng writer dễ đọc, trong khi phản hồi API dùng writer gọn. Cả hai vẫn dựa trên cùng mô hình Java và quy tắc ánh xạ của mapper.
+ObjectWriter is also immutable and reusable. For instance, internal logs can use a readable writer, while API responses use a compact writer. Both still rely on the same Java model and mapping rules of the mapper.
 
-## 4. Cấu hình ánh xạ: liên kết thuộc tính JSON với mô hình Java
+## 4. Mapping Configuration: Linking JSON Properties to the Java Model
 
-Cấu hình ánh xạ quyết định Jackson nhận diện thuộc tính Java như thế nào và liên kết chúng với tên, kiểu và cấu trúc dữ liệu trong JSON ra sao. Đây là lớp quy tắc nằm bên dưới cả quá trình đọc và ghi.
+Mapping configuration determines how Jackson recognizes Java properties and links them with names, types, and data structures in JSON. This is the rule layer underlying both reading and writing.
 
-Các nội dung thường thuộc nhóm này gồm:
+Topics typically belonging to this group include:
 
-- **Phát hiện thuộc tính:** Jackson có nhận diện field, getter, setter hoặc constructor hay không.
-- **Tên thuộc tính:** tên JSON tương ứng với tên thuộc tính Java, có dùng quy tắc đổi tên chung hay không.
-- **Annotation:** cách diễn giải @JsonProperty, @JsonAlias, @JsonIgnore, @JsonCreator, @JsonFormat và các annotation Jackson khác.
-- **Visibility:** field hoặc accessor nào được phép tham gia quá trình ánh xạ.
-- **Kiểu dữ liệu và bộ chuyển đổi:** serializer, deserializer, module hoặc quy tắc chuyển đổi tùy chỉnh.
-- **Mix-in:** bổ sung metadata Jackson cho một lớp mà không phải sửa mã nguồn của lớp đó.
+- **Property discovery:** whether Jackson recognizes fields, getters, setters, or constructors.
+- **Property naming:** the JSON name corresponding to a Java property name, and whether a global renaming rule is applied.
+- **Annotations:** how @JsonProperty, @JsonAlias, @JsonIgnore, @JsonCreator, @JsonFormat, and other Jackson annotations are interpreted.
+- **Visibility:** which fields or accessors are permitted to participate in mapping.
+- **Data types and converters:** custom serializers, deserializers, modules, or conversion rules.
+- **Mix-ins:** attaching Jackson metadata to a class without modifying that class's source code.
 
-MapperFeature chứa nhiều tùy chọn ảnh hưởng đến cách Jackson khám phá và diễn giải mô hình. Ví dụ:
+MapperFeature contains many options affecting how Jackson discovers and interprets models. For example:
 
-| Tùy chọn | Ý nghĩa |
+| Option | Meaning |
 |---|---|
-| USE_ANNOTATIONS | Cho phép Jackson sử dụng annotation để xác định quy tắc ánh xạ. |
-| AUTO_DETECT_FIELDS | Điều khiển việc tự động phát hiện field. |
-| AUTO_DETECT_GETTERS | Điều khiển việc tự động phát hiện getter. |
-| AUTO_DETECT_SETTERS | Điều khiển việc tự động phát hiện setter. |
-| ACCEPT_CASE_INSENSITIVE_PROPERTIES | Cho phép đối chiếu tên thuộc tính không phân biệt chữ hoa, chữ thường khi đọc thuộc tính. |
+| USE_ANNOTATIONS | Allows Jackson to use annotations to determine mapping rules. |
+| AUTO_DETECT_FIELDS | Controls automatic field discovery. |
+| AUTO_DETECT_GETTERS | Controls automatic getter discovery. |
+| AUTO_DETECT_SETTERS | Controls automatic setter discovery. |
+| ACCEPT_CASE_INSENSITIVE_PROPERTIES | Allows case-insensitive property name matching when reading properties. |
 
-### Ví dụ đổi tên thuộc tính
+### Property Renaming Example
 
-Java thường dùng camelCase, trong khi một API có thể dùng snake_case. Có thể khai báo naming strategy để Jackson áp dụng quy tắc tên chung:
+Java typically uses camelCase, whereas an API may use snake_case. A naming strategy can be declared so Jackson applies a global naming rule:
 
 ~~~java
 ObjectMapper mapper = JsonMapper.builder()
@@ -203,7 +203,7 @@ ObjectMapper mapper = JsonMapper.builder()
     .build();
 ~~~
 
-Với lớp:
+Given the class:
 
 ~~~java
 public class User {
@@ -219,7 +219,7 @@ public class User {
 }
 ~~~
 
-Jackson có thể ánh xạ thuộc tính fullName của Java với tên full_name trong JSON:
+Jackson can map the Java property fullName with the name full_name in JSON:
 
 ~~~json
 {
@@ -227,35 +227,35 @@ Jackson có thể ánh xạ thuộc tính fullName của Java với tên full_na
 }
 ~~~
 
-Quy tắc tên này có ý nghĩa ở cả hai chiều: khi đọc, Jackson tìm full_name để gán cho fullName; khi ghi, Jackson dùng full_name làm tên thuộc tính JSON. Vì vậy naming strategy là quy tắc ánh xạ, không đơn thuần là cấu hình đọc hoặc cấu hình ghi.
+This naming rule applies in both directions: when reading, Jackson looks for full_name to assign to fullName; when writing, Jackson uses full_name as the JSON property name. Therefore, a naming strategy is a mapping rule, not merely a read configuration or write configuration.
 
-### Dùng annotation để mô tả ánh xạ
+### Using Annotations to Describe Mapping
 
-Khi một thuộc tính cần tên cụ thể, có thể dùng @JsonProperty:
+When a property needs a specific name, @JsonProperty can be used:
 
 ~~~java
 public class Account {
     @JsonProperty("account_id")
     private Long id;
 
-    // getter và setter
+    // getters and setters
 }
 ~~~
 
-Annotation này khai báo tên JSON rõ ràng cho thuộc tính. Nó được Jackson sử dụng khi đọc và ghi, trừ khi cấu hình quyền truy cập hoặc annotation khác giới hạn một chiều.
+This annotation declares an explicit JSON name for the property. Jackson uses it when reading and writing, unless access settings or another annotation restrict one direction.
 
-Một số annotation có phạm vi riêng:
+Some annotations have their own scope:
 
-- @JsonAlias khai báo các tên thay thế được chấp nhận khi đọc. Khi ghi, Jackson vẫn dùng tên thuộc tính chính.
-- @JsonIgnore thường loại thuộc tính khỏi quá trình đọc và ghi theo quy tắc annotation.
-- @JsonProperty(access = JsonProperty.Access.WRITE_ONLY) cho phép nhận giá trị khi đọc nhưng không xuất thuộc tính đó khi ghi.
-- @JsonFormat mô tả định dạng cho một số kiểu dữ liệu, chẳng hạn ngày giờ hoặc enum; tác động cụ thể phụ thuộc vào serializer hoặc deserializer của kiểu đó.
+- @JsonAlias declares alternative names accepted during deserialization. When writing, Jackson still uses the primary property name.
+- @JsonIgnore typically excludes the property from both reading and writing according to annotation rules.
+- @JsonProperty(access = JsonProperty.Access.WRITE_ONLY) allows receiving a value when reading while omitting that property when writing.
+- @JsonFormat describes formatting for certain data types, such as dates/times or enums; the exact effect depends on that type's serializer or deserializer.
 
-Như vậy, annotation có thể tham gia cả hai chiều hoặc chỉ một chiều. Việc annotation được đặt trên lớp không tự động biến mọi hành vi của nó thành cấu hình ghi hay cấu hình đọc; cần xem ý nghĩa cụ thể của annotation.
+Thus, an annotation may participate in both directions or only one direction. Placing an annotation on a class does not automatically turn all of its behavior into write configuration or read configuration; examine the specific meaning of the annotation.
 
-### Module và serializer/deserializer tùy chỉnh
+### Modules and Custom Serializers/Deserializers
 
-Một module có thể đăng ký serializer, deserializer, hỗ trợ kiểu dữ liệu hoặc bổ sung quy tắc introspection. Ví dụ, JavaTimeModule bổ sung cách xử lý các kiểu ngày giờ của Java Time API:
+A module can register serializers, deserializers, datatype support, or additional introspection rules. For example, JavaTimeModule adds handling for Java Time API date/time types:
 
 ~~~java
 ObjectMapper mapper = JsonMapper.builder()
@@ -263,32 +263,32 @@ ObjectMapper mapper = JsonMapper.builder()
     .build();
 ~~~
 
-Nếu kiểu dữ liệu của ứng dụng có định dạng riêng, có thể đăng ký serializer và deserializer tùy chỉnh. Serializer được gọi ở chiều ghi; deserializer được gọi ở chiều đọc. Tuy nhiên, việc đăng ký chúng là một phần của cấu hình mapper và cơ chế ánh xạ kiểu dữ liệu, vì Jackson cần biết bộ chuyển đổi nào tương ứng với kiểu Java đó.
+If an application's data type has a custom format, custom serializers and deserializers can be registered. The serializer is invoked on the write side; the deserializer is invoked on the read side. However, registering them is part of mapper configuration and the type-mapping mechanism, because Jackson needs to know which converter corresponds to that Java type.
 
-## 5. Phân biệt cấu hình databind với cấu hình parser và generator
+## 5. Distinguishing Databind Configuration from Parser and Generator Configuration
 
-Ngoài ba nhóm trên, Jackson còn có cấu hình ở tầng xử lý cú pháp JSON:
+Beyond the three groups above, Jackson also has configuration at the JSON syntax processing layer:
 
-- Parser đọc luồng ký tự hoặc byte và tạo token. Các tùy chọn như JsonReadFeature.ALLOW_JAVA_COMMENTS hoặc JsonReadFeature.ALLOW_TRAILING_COMMA điều khiển cú pháp đầu vào được chấp nhận.
-- Generator tạo cú pháp JSON đầu ra. Các tùy chọn thuộc JsonWriteFeature điều khiển cách ghi token và định dạng ở tầng generator.
+- The parser reads character or byte streams and produces tokens. Options such as JsonReadFeature.ALLOW_JAVA_COMMENTS or JsonReadFeature.ALLOW_TRAILING_COMMA control what input syntax is accepted.
+- The generator creates output JSON syntax. Options in JsonWriteFeature control how tokens are written and formatted at the generator layer.
 
-Không nên nhầm JsonReadFeature với DeserializationFeature. Ví dụ, cho phép dấu phẩy cuối trong JSON là quyết định của parser; bỏ qua một thuộc tính JSON không tồn tại trong lớp Java là quyết định của quá trình databind.
+Do not confuse JsonReadFeature with DeserializationFeature. For example, allowing a trailing comma in JSON is a parser decision; ignoring a JSON property that does not exist on the Java class is a databind process decision.
 
-Tương tự, JsonWriteFeature không đồng nghĩa với SerializationFeature. Generator quyết định cách ghi cú pháp JSON; serializer quyết định cách biểu diễn đối tượng và thuộc tính Java thành các giá trị JSON.
+Similarly, JsonWriteFeature is not synonymous with SerializationFeature. The generator decides how JSON syntax is written; the serializer decides how Java objects and properties are represented as JSON values.
 
-Có thể phân biệt theo câu hỏi:
+They can be distinguished by the question asked:
 
-| Câu hỏi | Tầng cấu hình phù hợp |
+| Question | Appropriate Configuration Layer |
 |---|---|
-| JSON có được phép chứa comment hoặc dấu phẩy cuối không? | Parser, JsonReadFeature |
-| Trường JSON không có trong lớp Java có làm phát sinh lỗi không? | Đọc, DeserializationFeature |
-| fullName của Java tương ứng với full_name trong JSON không? | Ánh xạ, naming strategy hoặc annotation |
-| JSON đầu ra có thụt lề không? | Ghi, SerializationFeature.INDENT_OUTPUT |
-| Generator có ghi tên field theo quy tắc cú pháp nào không? | Generator, JsonWriteFeature |
+| Is JSON allowed to contain comments or trailing commas? | Parser, JsonReadFeature |
+| Should a JSON field missing from the Java class raise an error? | Read, DeserializationFeature |
+| Does Java's fullName correspond to full_name in JSON? | Mapping, naming strategy or annotation |
+| Should output JSON be indented? | Write, SerializationFeature.INDENT_OUTPUT |
+| Should the generator write field names using a specific syntax rule? | Generator, JsonWriteFeature |
 
-## 6. Kết hợp ba nhóm trong một ObjectMapper
+## 6. Combining the Three Groups in One ObjectMapper
 
-Trong ứng dụng, một ObjectMapper thường giữ cấu hình chung cho một miền dữ liệu hoặc một tích hợp. Có thể dùng builder để thiết lập các quy tắc trước khi sử dụng:
+In applications, an ObjectMapper often holds shared configuration for a data domain or an integration. A builder can be used to set up rules before use:
 
 ~~~java
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -300,31 +300,31 @@ import com.fasterxml.jackson.databind.json.JsonMapper;
 import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
 
 ObjectMapper mapper = JsonMapper.builder()
-    // Quy tắc ánh xạ
+    // Mapping rules
     .propertyNamingStrategy(PropertyNamingStrategies.SNAKE_CASE)
     .enable(MapperFeature.ACCEPT_CASE_INSENSITIVE_PROPERTIES)
 
-    // Quy tắc đọc
+    // Read rules
     .disable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES)
 
-    // Quy tắc ghi
+    // Write rules
     .enable(SerializationFeature.INDENT_OUTPUT)
 
-    // Hỗ trợ kiểu dữ liệu
+    // Data type support
     .addModule(new JavaTimeModule())
     .build();
 ~~~
 
-Trong ví dụ này:
+In this example:
 
-1. Naming strategy và MapperFeature điều khiển cách Jackson nhận diện tên thuộc tính.
-2. FAIL_ON_UNKNOWN_PROPERTIES điều khiển cách Jackson xử lý thuộc tính lạ khi đọc.
-3. INDENT_OUTPUT điều khiển cách Jackson trình bày JSON khi ghi.
-4. JavaTimeModule cung cấp hỗ trợ chuyển đổi cho các kiểu ngày giờ Java Time.
+1. The naming strategy and MapperFeature control how Jackson recognizes property names.
+2. FAIL_ON_UNKNOWN_PROPERTIES controls how Jackson handles unknown properties when reading.
+3. INDENT_OUTPUT controls how Jackson formats JSON when writing.
+4. JavaTimeModule provides conversion support for Java Time date/time types.
 
-Tên import và một số API builder có thể khác ở phiên bản Jackson cũ. Ví dụ trên dùng API của Jackson Databind 2.x hiện đại; JsonMapper.builder() có từ dòng 2.10 và PropertyNamingStrategies có trong các phiên bản mới hơn của dòng 2.x.
+Import names and some builder APIs may differ in older Jackson versions. The example above uses modern Jackson Databind 2.x APIs; JsonMapper.builder() has been available since 2.10 and PropertyNamingStrategies in newer 2.x releases.
 
-Sau khi tạo mapper, có thể tách các cấu hình theo từng thao tác:
+After creating the mapper, configurations can be separated per operation:
 
 ~~~java
 ObjectReader customerReader = mapper.readerFor(Customer.class)
@@ -337,43 +337,43 @@ Customer customer = customerReader.readValue(inputJson);
 String outputJson = customerApiWriter.writeValueAsString(customer);
 ~~~
 
-Mapper vẫn cung cấp naming strategy và module chung. Reader bổ sung yêu cầu đọc nghiêm ngặt cho thao tác đó; writer yêu cầu JSON gọn cho thao tác ghi đó.
+The mapper still provides the shared naming strategy and modules. The reader adds strict reading requirements for that operation; the writer requests compact JSON for that write operation.
 
-## 7. Chọn đúng nơi đặt cấu hình
+## 7. Choosing the Right Place for Configuration
 
-Khi cần thêm một tùy chọn, hãy xác định nó tác động đến phần nào của luồng:
+When you need to add an option, identify which part of the flow it affects:
 
-1. **Tác động đến dữ liệu JSON đầu vào sau khi parser đã tạo token?** Xem DeserializationFeature hoặc ObjectReader.
-2. **Tác động đến JSON được tạo từ đối tượng Java?** Xem SerializationFeature hoặc ObjectWriter.
-3. **Tác động đến cách tìm thuộc tính, tên thuộc tính, annotation, visibility hoặc bộ chuyển đổi kiểu?** Xem MapperFeature, annotation, naming strategy, module hoặc serializer/deserializer tùy chỉnh.
-4. **Tác động đến cú pháp JSON thô?** Xem cấu hình parser hoặc generator như JsonReadFeature và JsonWriteFeature.
+1. **Affects input JSON data after the parser has produced tokens?** Check DeserializationFeature or ObjectReader.
+2. **Affects JSON generated from Java objects?** Check SerializationFeature or ObjectWriter.
+3. **Affects how properties are discovered, property names, annotations, visibility, or type converters?** Check MapperFeature, annotations, naming strategies, modules, or custom serializers/deserializers.
+4. **Affects raw JSON syntax?** Check parser or generator configuration such as JsonReadFeature and JsonWriteFeature.
 
-Một số tình huống dễ nhầm:
+Some easily confused situations:
 
-| Yêu cầu | Nơi cấu hình nên xem |
+| Requirement | Where to Look for Configuration |
 |---|---|
-| Bỏ qua trường mới được API bổ sung khi nhận JSON | DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES |
-| Không cho phép null gán vào int khi đọc | DeserializationFeature.FAIL_ON_NULL_FOR_PRIMITIVES |
-| Trả JSON có xuống dòng và thụt lề | SerializationFeature.INDENT_OUTPUT |
-| Không xuất thuộc tính có giá trị null | JsonInclude hoặc cấu hình inclusion khi ghi |
-| Đổi tên thuộc tính Java theo snake_case | PropertyNamingStrategies.SNAKE_CASE |
-| Một thuộc tính chỉ được nhận vào, không được xuất ra | @JsonProperty(access = WRITE_ONLY) |
-| Chấp nhận comment trong văn bản JSON | JsonReadFeature ở tầng parser |
-| Định nghĩa cách đọc một kiểu dữ liệu nghiệp vụ đặc biệt | Custom deserializer hoặc module |
+| Ignore a new field added by an API when receiving JSON | DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES |
+| Disallow assigning null to an int when reading | DeserializationFeature.FAIL_ON_NULL_FOR_PRIMITIVES |
+| Return JSON with newlines and indentation | SerializationFeature.INDENT_OUTPUT |
+| Omit properties with null values | JsonInclude or inclusion configuration when writing |
+| Rename Java properties to snake_case | PropertyNamingStrategies.SNAKE_CASE |
+| Accept a property on input only, do not output it | @JsonProperty(access = WRITE_ONLY) |
+| Accept comments in JSON text | JsonReadFeature at the parser layer |
+| Define how to read a special business data type | Custom deserializer or module |
 
-Lưu ý rằng một annotation hoặc module có thể cung cấp quy tắc cho nhiều chiều. Cần phân loại theo hành vi cụ thể thay vì chỉ nhìn vị trí khai báo. Chẳng hạn, @JsonAlias là metadata ánh xạ tên nhưng chỉ có tác dụng khi đọc; còn naming strategy thường được dùng ở cả đọc và ghi.
+Note that an annotation or module can supply rules for multiple directions. Classify by concrete behavior rather than solely by declaration site. For instance, @JsonAlias is name-mapping metadata yet only takes effect when reading; whereas a naming strategy is usually used in both reading and writing.
 
-## 8. Phạm vi cấu hình và khả năng tái sử dụng
+## 8. Configuration Scope and Reusability
 
-Jackson cung cấp nhiều mức để tránh phải thay đổi cấu hình toàn cục:
+Jackson provides multiple levels to avoid mutating global configuration:
 
-- **Cấp mapper:** thiết lập mặc định dùng chung, thường tạo một lần bằng JsonMapper.builder() hoặc ObjectMapper rồi cấu hình trước khi sử dụng.
-- **Cấp thao tác:** tạo ObjectReader hoặc ObjectWriter để áp dụng quy tắc riêng cho một kiểu hoặc một luồng xử lý.
-- **Cấp lớp hoặc thuộc tính:** dùng annotation để mô tả quy tắc gắn với mô hình dữ liệu.
-- **Cấp parser/generator:** cấu hình JsonFactory khi cần thay đổi cú pháp JSON ở tầng luồng.
+- **Mapper level:** shared default settings, usually created once via JsonMapper.builder() or ObjectMapper and configured before use.
+- **Operation level:** create an ObjectReader or ObjectWriter to apply custom rules for a single type or processing flow.
+- **Class or property level:** use annotations to describe rules tied to the data model.
+- **Parser/generator level:** configure JsonFactory when JSON syntax needs to be adjusted at the stream layer.
 
-ObjectReader và ObjectWriter là các đối tượng bất biến, nhẹ và có thể tái sử dụng. Chúng phù hợp để chia sẻ các chính sách đọc/ghi khác nhau mà không phải liên tục bật tắt feature trên mapper dùng chung.
+ObjectReader and ObjectWriter are immutable, lightweight, and reusable objects. They are well suited for sharing different read/write policies without continuously toggling features on a shared mapper.
 
-ObjectMapper có thể được dùng an toàn giữa nhiều luồng khi toàn bộ cấu hình đã hoàn tất trước khi các luồng bắt đầu đọc hoặc ghi. Vì vậy, nên tạo và cấu hình mapper ở giai đoạn khởi tạo ứng dụng, sau đó tái sử dụng. Tránh thay đổi cấu hình của mapper dùng chung trong lúc xử lý request; hãy tạo reader hoặc writer riêng cho nhu cầu cụ thể.
+ObjectMapper can be used safely across multiple threads once all configuration is complete before threads begin reading or writing. Therefore, create and configure the mapper during application startup and reuse it. Avoid mutating a shared mapper's configuration while handling requests; create a dedicated reader or writer for specific needs.
 
-Một nguyên tắc thực hành hữu ích là đặt quy tắc ổn định của mô hình ở cấp mapper hoặc annotation, còn chính sách phụ thuộc từng API ở cấp ObjectReader và ObjectWriter. Cách tổ chức này làm rõ trách nhiệm, hạn chế tác động ngoài ý muốn và giúp kiểm soát đầu vào cũng như đầu ra độc lập.
+A useful practical rule is to place stable model rules at the mapper or annotation level, and API-dependent policies at the ObjectReader and ObjectWriter level. This organization clarifies responsibilities, limits unintended side effects, and allows independent control over inputs and outputs.

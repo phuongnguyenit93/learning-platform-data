@@ -1,25 +1,25 @@
-# Ước lượng tồn đọng từ tốc độ đến, tốc độ xử lý và thời gian gián đoạn trong RabbitMQ
+# Estimating Backlog from Arrival Rate, Processing Rate, and Outage Duration in RabbitMQ
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Trong hệ thống bất đồng bộ, publisher Java/Spring AMQP đưa sự kiện vào exchange; exchange định tuyến theo binding/routing key đến một hoặc nhiều queue; consumer xử lý và gửi acknowledgement. Nếu tốc độ message **đến queue** cao hơn tốc độ xử lý hoàn tất, backlog tăng. Khi consumer hoặc dịch vụ phụ thuộc ngừng hoạt động trong vài phút, lượng message chưa xử lý có thể tăng tới hàng triệu, kéo theo áp lực RAM, đĩa, quorum replicas và thời gian trễ nghiệp vụ.
+In an asynchronous messaging system, Java/Spring AMQP publishers send events to an exchange; the exchange routes them by binding/routing key to one or more queues; consumers process them and send acknowledgements. If the rate at which messages **arrive at a queue** exceeds the rate of completed processing, backlog grows. When consumers or a dependent service stop for several minutes, unprocessed messages can climb into the millions, bringing pressure on RAM, disk, quorum replicas, and business latency.
 
-Bài thuộc chương **Hiệu năng và dung lượng** của module RabbitMQ. Trọng tâm là biến ba biến số dễ quan sát — **tốc độ đến, tốc độ xử lý và thời gian gián đoạn** — thành dự báo dung lượng, thời gian phục hồi, cảnh báo sớm và phương án mở rộng.
+This lesson belongs to the **Performance and Capacity** chapter of the RabbitMQ module. The focus is turning three observable variables — **arrival rate, processing rate, and outage duration** — into forecasts for capacity, recovery time, early alerts, and scaling plans.
 
-Sau khi học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Xác định đúng phạm vi backlog trên **từng queue**, phân biệt message `ready`, `unacknowledged`, message đã ack và backlog đang nằm ngoài RabbitMQ.
-2. Sử dụng công thức cân bằng luồng để ước lượng backlog sau một khoảng consumer outage, khi tốc độ thay đổi theo thời gian hoặc khi một phần consumer vẫn hoạt động.
-3. Tính **thời gian xả backlog** và **công suất xử lý tối thiểu** để đáp ứng mục tiêu recovery time.
-4. Ước tính ảnh hưởng lên byte lưu trữ, replication của quorum queue, headroom RAM/đĩa, queue limits và dead-letter/retry.
-5. Đo đạc RabbitMQ thực tế bằng CLI, Management UI/API, Prometheus, RabbitMQ PerfTest cùng metric tại Java/Spring AMQP.
-6. Xây dựng runbook cho consumer outage, publisher surge, backlog tăng không ngừng và khôi phục sau khi có resource alarm.
+1. Properly scope backlog **per queue**, distinguishing `ready` messages, `unacknowledged` messages, acknowledged messages, and backlog residing outside RabbitMQ.
+2. Use flow-balance equations to estimate backlog after a consumer outage, when rates vary over time, or when only part of consumer capacity remains active.
+3. Calculate **backlog drain time** and **minimum processing capacity** needed to meet recovery time objectives.
+4. Estimate impacts on stored bytes, quorum queue replication, RAM/disk headroom, queue limits, and dead-letter/retry paths.
+5. Measure real RabbitMQ behavior using CLI, Management UI/API, Prometheus, RabbitMQ PerfTest, and Java/Spring AMQP metrics.
+6. Build runbooks for consumer outages, publisher surges, continuously growing backlogs, and recovery after resource alarms.
 
-> Các số liệu trong bài là **bài toán giả định** để học phương pháp. Chúng không phải cam kết throughput của RabbitMQ. Khi triển khai, phải đo với đúng loại queue, số replica, message size, persistence, publisher confirms, consumer acknowledgements, network, CPU, storage và độ trễ của hệ thống nghiệp vụ.
+> The figures in this lesson are **hypothetical problems** for learning the methodology. They are not RabbitMQ throughput guarantees. When deploying, always measure with the actual queue type, replica count, message size, persistence, publisher confirms, consumer acknowledgements, network, CPU, storage, and business system latency.
 
-## 1. Bản đồ luồng message và định nghĩa backlog
+## 1. Message Flow Map and Backlog Definition
 
-Ví dụ ứng dụng xử lý đơn hàng:
+Example order-processing application:
 
 ```text
 Java / Spring publisher
@@ -34,31 +34,31 @@ orders.created.q   ---> consumer 1 ----> DB/API ----> basic.ack
   - messages_ready ---> consumer 2 ----> DB/API ----> basic.ack
   - messages_unacked-> consumer 3 ----> DB/API ----> basic.ack
         |
-        +---- DLX / retry queue khi xử lý thất bại (nếu được cấu hình)
+        +---- DLX / retry queue on processing failure (if configured)
 ```
 
-RabbitMQ thường trình bày hai trạng thái chính của message trong một queue AMQP:
+RabbitMQ typically exposes two primary states for messages in an AMQP queue:
 
-| Metric | Ý nghĩa | Khi consumer ngừng |
+| Metric | Meaning | When Consumers Stop |
 | --- | --- | --- |
-| `messages_ready` | Message đang ở queue, **sẵn sàng được giao** | Tăng khi publisher tiếp tục gửi, consumer không lấy |
-| `messages_unacknowledged` | Message đã được giao cho consumer nhưng **chưa được broker ghi nhận ack** | Có thể giữ nguyên trước khi connection mất; sau khi connection/channel đóng, message chưa ack có thể được requeue |
-| `messages` | Thông thường bằng `messages_ready + messages_unacknowledged` theo số liệu queue | Phản ánh số message chưa được ack trong queue, không chỉ ready |
-| `message_bytes_ready` | Tổng byte của message body ở trạng thái ready (nếu metric có trên version đang chạy) | Hữu ích để ước lượng payload, **không** bao gồm mọi metadata/replication overhead |
+| `messages_ready` | Messages in the queue **ready to be delivered** | Increases when publishers keep sending and consumers do not pull |
+| `messages_unacknowledged` | Messages delivered to consumers but **not yet acknowledged to the broker** | May remain unchanged before connections drop; once connection/channel closes, unacked messages may be requeued |
+| `messages` | Typically equals `messages_ready + messages_unacknowledged` in queue metrics | Reflects unacknowledged messages in the queue, not just ready |
+| `message_bytes_ready` | Total body bytes of messages in ready state (if metric exists on the running version) | Useful for payload estimation, does **not** include all metadata/replication overhead |
 
-**Quan trọng:** `messages_ready` tăng không đồng nghĩa consumer hoàn toàn không xử lý. Ngược lại, `messages_ready = 0` cũng chưa chắc hết việc: consumer có thể đang giữ nhiều message `unacknowledged` do prefetch lớn.
+**Important:** Increasing `messages_ready` does not mean consumers have completely stopped processing. Conversely, `messages_ready = 0` does not guarantee zero remaining work: consumers may be holding many `unacknowledged` messages due to a large prefetch.
 
-Trong bài, ta định nghĩa:
+In this lesson, we define:
 
-- **Backlog logic `B(t)`**: số message thuộc một queue chưa được xử lý **thành công và ack**, xấp xỉ `messages_ready + messages_unacknowledged`.
-- **Queue depth (ready)**: riêng `messages_ready`; không thay thế cho backlog logic khi hệ thống có nhiều in-flight deliveries.
-- **External backlog**: sự kiện ở transactional outbox, producer buffer, upstream broker/Federation link hoặc API request queue **chưa được RabbitMQ nhận**. Nó **không** nằm trong metric queue backlog của broker.
+- **Logical backlog `B(t)`**: number of messages in a queue not yet **successfully processed and acked**, approximately `messages_ready + messages_unacknowledged`.
+- **Queue depth (ready)**: `messages_ready` alone; not a substitute for logical backlog when there are many in-flight deliveries.
+- **External backlog**: events sitting in a transactional outbox, producer buffer, upstream broker/Federation link, or API request queue **not yet received by RabbitMQ**. It is **not** included in the broker's queue backlog metrics.
 
-Trong quorum queues, các trạng thái bổ sung như delayed retries hoặc message giữ cho **at-least-once dead lettering** có thể ảnh hưởng queue length limits và chi phí lưu trữ. Vì vậy, số lượng message trên dashboard không thể thay thế việc đo **disk bytes thực tế**.
+In quorum queues, additional states such as delayed retries or messages retained for **at-least-once dead lettering** can affect queue length limits and storage cost. Therefore, message counts on a dashboard cannot replace measuring **actual disk bytes**.
 
-### 1.1. Một publisher event có thể tạo nhiều queue messages
+### 1.1. One Publisher Event Can Create Multiple Queue Messages
 
-Một exchange định tuyến tới ba queue:
+An exchange routes to three queues:
 
 ```text
                              +--> orders.billing.q
@@ -66,120 +66,120 @@ Publisher --> exchange ------+--> orders.analytics.q
                              +--> orders.notification.q
 ```
 
-Nếu publisher phát `1.000 event/s` và cả ba binding đều match, mỗi queue có thể nhận xấp xỉ `1.000 message/s`, nghĩa là **3.000 queue-message insertions/s** trên ba queue. **Không lấy tổng publish rate ở exchange làm ingress của một queue bất kỳ** nếu topology có fan-out, alternate exchange, unroutable message, TTL/DLX hoặc nhiều publisher.
+If the publisher emits `1,000 events/s` and all three bindings match, each queue can receive approximately `1,000 messages/s`, meaning **3,000 queue-message insertions/s** across the three queues. **Do not use total exchange publish rate as the ingress of any single queue** when the topology has fan-out, alternate exchanges, unroutable messages, TTL/DLX, or multiple publishers.
 
-Khi tính dung lượng và thời gian xả backlog, luôn lập bảng **riêng theo từng queue**, sau đó tổng hợp tài nguyên theo node/cluster.
+When calculating capacity and backlog drain time, always tabulate **per queue first**, then aggregate resources per node/cluster.
 
-## 2. Những biến số phải đo và đơn vị
+## 2. Variables to Measure and Units
 
-| Ký hiệu | Đơn vị | Định nghĩa |
+| Symbol | Unit | Definition |
 | --- | --- | --- |
-| `λ(t)` (lambda) | message/giây | **Tốc độ message thật sự được chấp nhận vào queue** đang xét, sau routing; với mô hình đơn giản coi như arrivals mới |
-| `μ(t)` (mu) | message/giây | **Tốc độ hoàn tất/ack message thành công**, không phải đơn thuần số lần deliver |
-| `C` | consumer hoặc worker | Số consumer/worker có thể xử lý **đồng thời** |
-| `r` | message/giây/worker | Tốc độ xử lý hữu ích thực nghiệm của mỗi worker |
-| `T` | giây | Thời gian gián đoạn hoặc thời gian của một giai đoạn tải |
-| `B_0` | message | Backlog tại lúc bắt đầu tính toán |
-| `B_max` | message | Mức backlog tối đa vận hành muốn cho phép |
-| `s_body` | byte/message | Kích thước payload trung bình/percentile; phải đo theo đúng workload |
-| `s_effective` | byte/message/replica | Chi phí lưu trữ hiệu dụng đã **đo**, bao gồm phần overhead phù hợp |
-| `R` | replica | Số replica của queue; với quorum queue cần biết replica placement |
-| `T_clear` | giây | Thời gian kể từ khi consumer phục hồi đến lúc backlog mục tiêu được xả |
-| `ρ` | không đơn vị | Mức tải tương đối `λ/μ` khi `μ > 0` và hệ thống đo ổn định |
+| `λ(t)` (lambda) | messages/second | **Rate of messages actually admitted into the queue** under consideration, post-routing; in simple models treated as new arrivals |
+| `μ(t)` (mu) | messages/second | **Rate of successful message completions/acks**, not merely delivery rate |
+| `C` | consumers or workers | Number of consumers/workers able to process **concurrently** |
+| `r` | messages/second/worker | Empirically measured useful processing rate per worker |
+| `T` | seconds | Outage duration or duration of a load phase |
+| `B_0` | messages | Backlog at the start of calculation |
+| `B_max` | messages | Maximum backlog operations is willing to allow |
+| `s_body` | bytes/message | Average/percentile payload size; must be measured for the actual workload |
+| `s_effective` | bytes/message/replica | **Measured** effective storage cost, including appropriate overhead |
+| `R` | replicas | Replica count of the queue; for quorum queues, replica placement must be known |
+| `T_clear` | seconds | Time from consumer recovery until target backlog is drained |
+| `ρ` | dimensionless | Relative load `λ/μ` when `μ > 0` and the measured system is stable |
 
-**Đơn vị phải thống nhất.** Nếu `λ` được đo bằng message/phút còn `T` nhập bằng giây, phép nhân phải đổi đơn vị. Không trộn `MB` (10^6 byte), `MiB` (2^20 byte), `GB` (10^9 byte) và `GiB` (2^30 byte).
+**Units must be consistent.** If `λ` is measured in messages/minute and `T` is entered in seconds, convert units before multiplying. Never mix `MB` (10^6 bytes), `MiB` (2^20 bytes), `GB` (10^9 bytes), and `GiB` (2^30 bytes).
 
-### 2.1. Phân biệt capacity với throughput thực đo
+### 2.1. Distinguish Capacity from Observed Throughput
 
-Một consumer có thể đọc 200 message/giây khi RabbitMQ có sẵn message, nhưng chỉ 60 message/giây nếu phải gọi API downstream đang chậm. Vì thế:
+A consumer might read 200 messages/second when RabbitMQ has messages ready, yet only 60 messages/second if it must call a slow downstream API. Therefore:
 
-- **`μ_nominal`**: năng lực lý thuyết, ví dụ số worker × số message/giây/worker trong điều kiện hoàn hảo.
-- **`μ_effective`**: tốc độ **ack thành công thực tế**, sau khi tính thời gian DB/API, CPU, network, retry, concurrency, queue leader bottleneck và các lỗi.
-- **`μ_recovery`**: tốc độ xử lý hiệu dụng được đo **khi queue có backlog lớn sau outage**, có thể khác tốc độ bình thường.
+- **`μ_nominal`**: theoretical capacity, e.g., worker count × messages/second/worker under ideal conditions.
+- **`μ_effective`**: **actual successful ack rate**, accounting for DB/API time, CPU, network, retries, concurrency, queue leader bottlenecks, and failures.
+- **`μ_recovery`**: effective processing rate measured **when the queue holds a large backlog after an outage**, which may differ from normal rates.
 
-Chỉ sử dụng `μ_effective` hoặc `μ_recovery` đã đo để cam kết thời gian xả backlog. `message delivery rate` có thể cao hơn `ack rate` vì message bị retry/redeliver liên tục.
+Only use measured `μ_effective` or `μ_recovery` to commit to backlog drain times. `message delivery rate` can exceed `ack rate` due to continuous retries/redeliveries.
 
-### 2.2. Đừng nhầm “publisher đã gửi” với “queue đã nhận”
+### 2.2. Do Not Confuse "Publisher Sent" with "Queue Received"
 
-Nếu broker có memory/disk resource alarm, RabbitMQ có thể chặn các publishing connections; lúc đó:
+If the broker has a memory/disk resource alarm, RabbitMQ can block publishing connections; at that point:
 
-- Ứng dụng vẫn **muốn** gửi `2.000 event/s` nhưng queue thực nhận ít hơn.
-- Phần chưa vào broker có thể nằm tại **producer outbox** hoặc hệ thống upstream.
-- Nếu chỉ nhìn queue ingress thấp, bạn dễ kết luận sai rằng nhu cầu đã giảm.
+- The application still **wants** to send `2,000 events/s` but the queue actually admits fewer.
+- Events not yet in the broker may sit in the **producer outbox** or upstream systems.
+- Looking only at low queue ingress can mislead you into concluding that demand dropped.
 
-Khi cần sizing toàn tuyến, đo **cả arrival bên ngoài**, **publisher confirm thành công**, **ingress từng queue** và **outbox pending**.
+For end-to-end sizing, measure **external arrivals**, **successful publisher confirms**, **per-queue ingress**, and **pending outbox**.
 
-## 3. Công thức cân bằng backlog căn bản
+## 3. Fundamental Backlog Balance Equation
 
-Nếu trong một khoảng đủ ngắn, arrival `λ` và ack throughput `μ` gần như không đổi, bỏ qua TTL, reject, DLX, redelivery net và các đường xóa khác:
+If over a short enough interval, arrival rate `λ` and ack throughput `μ` are nearly constant, ignoring TTL, rejects, DLX, net redeliveries, and other removal paths:
 
 ```text
 B(t + Δt) = max(0, B(t) + (λ - μ) × Δt)
 
-Trong đó:
-  B: message chưa ack của một queue
-  λ: message được nhập vào queue mỗi giây
-  μ: message được ack thành công mỗi giây
-  Δt: số giây
+Where:
+  B: unacked messages in a single queue
+  λ: messages enqueued into the queue per second
+  μ: messages successfully acked per second
+  Δt: number of seconds
 ```
 
-Dạng liên tục, có điều kiện:
+Continuous form, subject to conditions:
 
 ```text
 B(t) ≈ max(0, B0 + ∫0..t [λ(τ) - μ(τ)] dτ)
 ```
 
-Dấu `max(0, ...)` diễn tả queue không thể có backlog âm. Khi queue đã rỗng, tốc độ ack **thực tế** không thể lớn hơn số message sẵn sàng; dù worker còn năng lực, không có message để xử lý.
+The `max(0, ...)` expresses that a queue cannot have a negative backlog. Once the queue is empty, the **actual** ack rate cannot exceed available messages; even with spare worker capacity, there are no messages to process.
 
-Bảng suy luận:
+Inference table:
 
-| Quan hệ | Khi còn message | Kết luận |
+| Relationship | While Messages Remain | Conclusion |
 | --- | --- | --- |
-| `λ < μ` | Capacity xử lý vượt tốc độ đến | Backlog giảm dần, có khả năng bắt kịp |
-| `λ = μ` | Mỗi giây xử lý đúng số message mới vào | Backlog cũ **không giảm** |
-| `λ > μ` | Message vào nhanh hơn được ack | Backlog tăng, nguy cơ đầy queue/disk/alarm |
-| `μ = 0`, `λ > 0` | Consumer dừng nhưng broker còn nhận message | Backlog tăng gần `λ × thời gian` |
-| `λ ≈ 0`, `μ > 0` | Tạm dừng publisher, consumer còn chạy | Backlog giảm gần bằng ack throughput |
+| `λ < μ` | Processing capacity exceeds arrival rate | Backlog shrinks; system can catch up |
+| `λ = μ` | Each second processes exactly the newly arrived messages | Existing backlog **does not shrink** |
+| `λ > μ` | Messages arrive faster than they are acked | Backlog grows; risk of queue/disk/alarm limits |
+| `μ = 0`, `λ > 0` | Consumers stopped while broker still accepts messages | Backlog grows roughly `λ × duration` |
+| `λ ≈ 0`, `μ > 0` | Publishers paused, consumers still running | Backlog drops roughly at ack throughput |
 
-Giới hạn của mô hình: không tính TTL, `drop-head`, `reject-publish`, dead-letter, priority, in-flight requeue, tiêu thụ bằng nhiều route khác nhau hoặc sự chênh lệch giữa thời điểm ack đến và message thực sự hoàn tất business transaction. Khi những yếu tố đó đáng kể, phải đo chúng riêng hoặc mở rộng phương trình.
+Model limitations: excludes TTL, `drop-head`, `reject-publish`, dead-lettering, priority, in-flight requeues, consumption across multiple routes, or skew between when an ack arrives and when a message actually completes its business transaction. When those factors are significant, measure them separately or extend the equation.
 
-### 3.1. Ví dụ tăng backlog đều
+### 3.1. Example of Steady Backlog Growth
 
-Giả sử queue đã có `B0 = 50.000` message, hiện tại:
+Suppose a queue already has `B0 = 50,000` messages, and currently:
 
 ```text
-λ = 2.000 message/s
-μ = 1.600 message/s
-Δt = 600 giây (10 phút)
+λ = 2,000 messages/s
+μ = 1,600 messages/s
+Δt = 600 seconds (10 minutes)
 
-Net growth = 2.000 - 1.600 = 400 message/s
-B(600) = 50.000 + 400 × 600 = 290.000 message
+Net growth = 2,000 - 1,600 = 400 messages/s
+B(600) = 50,000 + 400 × 600 = 290,000 messages
 ```
 
-Trong 10 phút hệ thống đã thêm **240.000 message** vào backlog dù consumer vẫn ack đều. Nếu giữ nguyên, backlog tiếp tục tăng. Tăng chỉ số “số consumer đang kết nối” không giải quyết được khi `μ_effective` vẫn chỉ 1.600 message/giây.
+In 10 minutes the system added **240,000 messages** to the backlog even though consumers kept acking steadily. Left unchanged, the backlog keeps growing. Raising the "number of connected consumers" metric will not solve this if `μ_effective` stays at 1,600 messages/second.
 
-### 3.2. Dự đoán thời gian chạm queue capacity
+### 3.2. Predicting Time to Hit Queue Capacity
 
-Nếu backlog tăng đều với `λ > μ`:
+If backlog grows steadily with `λ > μ`:
 
 ```text
 T_to_Bmax = (Bmax - B0) / (λ - μ)
 ```
 
-Ví dụ: `Bmax = 500.000` message, `B0 = 100.000`, net growth `400 message/s`:
+Example: `Bmax = 500,000` messages, `B0 = 100,000`, net growth `400 messages/s`:
 
 ```text
-T_to_Bmax = (500.000 - 100.000) / 400
-          = 1.000 giây ≈ 16 phút 40 giây
+T_to_Bmax = (500,000 - 100,000) / 400
+          = 1,000 seconds ≈ 16 minutes 40 seconds
 ```
 
-Đây là **thời gian dự báo theo tốc độ không đổi**, không phải đảm bảo broker sẽ giữ đúng `500.000` message. Queue length limits, memory/disk alarm, publisher blocked, message TTL và các loại queue khác nhau có thể thay đổi kết quả trước khi tới con số này.
+This is a **constant-rate forecast time**, not a guarantee that the broker will hold exactly `500,000` messages. Queue length limits, memory/disk alarms, blocked publishers, message TTL, and queue-type differences can alter the outcome before that figure is reached.
 
-## 4. Ước lượng backlog sau gián đoạn consumer
+## 4. Estimating Backlog After a Consumer Outage
 
-### 4.1. Trường hợp consumer dừng hoàn toàn, broker còn hoạt động
+### 4.1. Complete Consumer Stop While Broker Remains Active
 
-Nếu mọi consumer của queue ngừng xử lý trong `T_outage` giây, publisher vẫn gửi bình thường và RabbitMQ **tiếp tục nhận/route/confirm** message:
+If all consumers of a queue stop processing for `T_outage` seconds while publishers continue sending normally and RabbitMQ **keeps receiving/routing/confirming** messages:
 
 ```text
 μ_outage = 0
@@ -187,185 +187,185 @@ Nếu mọi consumer của queue ngừng xử lý trong `T_outage` giây, publis
 B_after = B_before + λ_outage × T_outage
 ```
 
-**Ví dụ chuẩn xuyên suốt bài:**
+**Running example throughout this lesson:**
 
-- Arrival vào `orders.created.q`: `2.000 message/s`.
-- Trước sự cố, queue gần như rỗng: `B_before = 0`.
-- Database downstream không khả dụng trong `15 phút = 900 giây`.
-- Producer vẫn publish và broker vẫn chấp nhận message.
-
-```text
-Backlog tăng = 2.000 × 900
-             = 1.800.000 message
-```
-
-Tổng số message chưa ack tăng khoảng **1,8 triệu**. Một phần có thể ở `messages_unacknowledged` nếu consumer giữ delivery trước khi dừng, còn phần lớn mới đến nằm ở `messages_ready`. Khi connection của consumer bị mất, delivery chưa ack có thể được requeue; **không cộng số redelivery này thành message mới**.
-
-### 4.2. Consumer chỉ mất một phần năng lực
-
-Nếu vẫn còn worker hoạt động với `μ_outage = 500 message/s`:
+- Arrivals into `orders.created.q`: `2,000 messages/s`.
+- Before the incident, queue is nearly empty: `B_before = 0`.
+- Downstream database is unavailable for `15 minutes = 900 seconds`.
+- Producers continue publishing and the broker keeps accepting messages.
 
 ```text
-Net growth = 2.000 - 500 = 1.500 message/s
-B_after   = B_before + 1.500 × 900
-          = B_before + 1.350.000 message
+Backlog growth = 2,000 × 900
+               = 1,800,000 messages
 ```
 
-Vẫn cùng 15 phút nhưng backlog chỉ tăng `1,35 triệu`. Khi làm capacity plan, mô hình nên có **nhiều mức suy giảm**: 0%, 25%, 50% và 100% capacity xử lý còn lại.
+Unacknowledged messages increase by roughly **1.8 million**. Some may sit in `messages_unacknowledged` if consumers held deliveries before stopping, while most newly arrived messages sit in `messages_ready`. When consumer connections drop, unacked deliveries may be requeued; **do not add those redeliveries as new messages**.
 
-### 4.3. Phân biệt consumer outage với broker outage
+### 4.2. Consumers Lose Only Partial Capacity
 
-| Loại gián đoạn | Queue ở RabbitMQ còn nhận message? | Backlog chủ yếu tăng ở đâu? | Điều phải đo |
+If remaining workers still process at `μ_outage = 500 messages/s`:
+
+```text
+Net growth = 2,000 - 500 = 1,500 messages/s
+B_after   = B_before + 1,500 × 900
+          = B_before + 1,350,000 messages
+```
+
+Over the same 15 minutes, backlog grows by `1.35 million`. In a capacity plan, model **multiple degradation levels**: 0%, 25%, 50%, and 100% remaining processing capacity.
+
+### 4.3. Distinguishing Consumer Outage from Broker Outage
+
+| Outage Type | Does RabbitMQ Queue Keep Accepting Messages? | Where Does Backlog Mainly Grow? | What to Measure |
 | --- | --- | --- | --- |
-| **Consumer/DB down, broker khỏe** | Có thể **có** | RabbitMQ queue | `messages_ready + unacked`, rate ingress |
-| **Một consumer instance down, còn instances khác** | Có | RabbitMQ queue, tốc độ tăng nhỏ hơn | Ack rate sau suy giảm |
-| **Queue mất quorum** | Không tiếp tục commit an toàn trên queue đó | Producer outbox / upstream buffer; có thể pending publish chưa rõ kết quả | Confirm timeout/nack, external pending |
-| **RabbitMQ node/broker unreachable** | Có thể không | External buffer/outbox; không thể giả định broker đã lưu message | Publisher confirms, recovery logic |
-| **Publisher ngừng, consumer còn hoạt động** | Không có arrivals mới | Backlog RabbitMQ giảm | Ready/unacked, ack rate |
+| **Consumer/DB down, broker healthy** | Usually **yes** | RabbitMQ queue | `messages_ready + unacked`, ingress rate |
+| **One consumer instance down, others up** | Yes | RabbitMQ queue, slower growth | Post-degradation ack rate |
+| **Queue loses quorum** | Cannot safely commit on that queue | Producer outbox / upstream buffer; pending publishes ambiguous | Confirm timeouts/nacks, external pending |
+| **RabbitMQ node/broker unreachable** | Likely no | External buffer/outbox; cannot assume broker stored messages | Publisher confirms, recovery logic |
+| **Publisher stopped, consumer active** | No new arrivals | RabbitMQ backlog shrinks | Ready/unacked, ack rate |
 
-**Sai lầm nguy hiểm:** thấy DB dừng 15 phút thì tính `1,8 triệu message trong RabbitMQ` mà không kiểm tra broker có nhận được publisher confirms hay không. Nếu cả broker cũng down, dữ liệu chưa vào queue phải được giữ trong **outbox hoặc nguồn upstream khác**; nếu ứng dụng không có cơ chế lưu lại, event có thể **đã mất**, không phải chỉ “đang backlog”.
+**Dangerous mistake:** seeing a 15-minute DB outage and calculating `1.8 million messages in RabbitMQ` without checking whether the broker returned publisher confirms. If the broker was also down, data not yet in the queue must reside in an **outbox or other upstream source**; if the app has no persistence mechanism, events may be **lost**, not merely "backlogged".
 
-## 5. Tính thời gian xả backlog sau phục hồi
+## 5. Calculating Backlog Drain Time After Recovery
 
-Sau khi consumer quay lại, publisher thường **vẫn tiếp tục gửi**. Vì vậy phải trừ tốc độ đến mới khi tính mức backlog giảm ròng:
+Once consumers return, publishers usually **keep sending**. Therefore you must subtract the new arrival rate when computing net backlog reduction:
 
 ```text
 Net drain rate = μ_recovery - λ_after
 
-Nếu μ_recovery > λ_after:
+If μ_recovery > λ_after:
     T_clear ≈ B_after / (μ_recovery - λ_after)
 
-Nếu μ_recovery <= λ_after:
-    Backlog không thể tự xả bằng capacity hiện tại.
+If μ_recovery <= λ_after:
+    Backlog cannot self-drain with current capacity.
 ```
 
-Trong ví dụ `1.800.000 message` của phần 4:
+In the `1,800,000 messages` example from Section 4:
 
-- Publisher vẫn gửi `λ_after = 2.000 message/s`.
-- Hệ thống consumer phục hồi, ack được `μ_recovery = 3.000 message/s`.
+- Publishers continue sending `λ_after = 2,000 messages/s`.
+- Consumers recover and ack `μ_recovery = 3,000 messages/s`.
 
 ```text
-Net drain rate = 3.000 - 2.000 = 1.000 message/s
+Net drain rate = 3,000 - 2,000 = 1,000 messages/s
 
-T_clear = 1.800.000 / 1.000
-        = 1.800 giây = 30 phút
+T_clear = 1,800,000 / 1,000
+        = 1,800 seconds = 30 minutes
 ```
 
-**Thời gian consumer outage 15 phút có thể tạo thời gian xả backlog 30 phút**, ngay cả khi consumer sau khi phục hồi xử lý **nhanh hơn** arrival bình thường.
+**A 15-minute consumer outage can produce a 30-minute backlog drain time**, even when recovered consumers process **faster** than normal arrival rates.
 
-### 5.1. Muốn xả trong đúng thời hạn?
+### 5.1. Need to Drain Within a Fixed Deadline?
 
-Nếu có mục tiêu xả backlog trong `T_target` giây:
+If there is a target to drain the backlog within `T_target` seconds:
 
 ```text
 μ_required >= λ_after + B_after / T_target
 ```
 
-Vẫn ví dụ cũ, muốn xả toàn bộ trong **10 phút = 600 giây**:
+With the same example, to drain completely in **10 minutes = 600 seconds**:
 
 ```text
-μ_required >= 2.000 + 1.800.000 / 600
-            = 2.000 + 3.000
-            = 5.000 message/s
+μ_required >= 2,000 + 1,800,000 / 600
+            = 2,000 + 3,000
+            = 5,000 messages/s
 ```
 
-Tăng tốc worker từ 3.000 lên 3.500 message/s **không đạt** mục tiêu 10 phút:
+Speeding workers up from 3,000 to 3,500 messages/s **misses** the 10-minute target:
 
 ```text
-T_clear = 1.800.000 / (3.500 - 2.000)
-        = 1.200 giây = 20 phút
+T_clear = 1,800,000 / (3,500 - 2,000)
+        = 1,200 seconds = 20 minutes
 ```
 
-Không nên hứa SLA 10 phút nếu hệ thống thực tế mới đo được `3.500 ack/s` ở kịch bản có backlog/quorum/persistent messages.
+Do not promise a 10-minute SLA if the system only measures `3,500 ack/s` under backlog/quorum/persistent-message conditions.
 
-### 5.2. Độ dự phòng và utilization
+### 5.2. Headroom and Utilization
 
 ```text
 ρ = λ / μ_capacity
 ```
 
-Ở trạng thái bình thường, `ρ < 1` là điều kiện tối thiểu để queue có khả năng ổn định lâu dài (giả định arrival/service trung bình không thay đổi). Tuy nhiên:
+In normal operation, `ρ < 1` is the minimum condition for long-term queue stability (assuming constant average arrival/service rates). However:
 
-- `ρ = 0,99` dù nhỏ hơn 1 vẫn **gần như không có headroom**, dễ tích backlog khi traffic burst.
-- `ρ = 0,70` có thể để lại thêm năng lực hồi phục, nhưng không phải threshold chuẩn cho mọi dịch vụ.
-- `μ_capacity` cần được đo khi backlog đủ lớn; nếu queue đang rỗng, **ack rate thấp không có nghĩa năng lực xử lý thấp**.
+- `ρ = 0.99`, though less than 1, leaves **almost no headroom** and easily builds backlog on traffic bursts.
+- `ρ = 0.70` leaves additional recovery capacity, though it is not a universal threshold for every service.
+- `μ_capacity` must be measured with a sufficiently large backlog; if a queue is empty, **a low ack rate does not mean low processing capacity**.
 
-Chọn capacity target theo peak arrival windows, biến động độ trễ downstream, mức dự phòng cho node/consumer failure và mục tiêu xả backlog sau sự cố.
+Choose capacity targets based on peak arrival windows, downstream latency variance, node/consumer failure reserve, and post-incident backlog drain goals.
 
-## 6. Tốc độ thay đổi theo giờ: tính backlog theo từng giai đoạn
+## 6. Hourly Rate Variations: Piecewise Backlog Calculation
 
-Thực tế publisher không gửi đều cả ngày. Mạng chậm, database phụ thuộc quá tải, flash-sale hoặc batch import tạo những pha tải khác nhau.
+In practice, publishers do not send uniformly all day. Slow networks, overloaded dependent databases, flash sales, or batch imports create distinct load phases.
 
-Cách đơn giản là chia thành các đoạn thời gian mà `λ` và `μ` xấp xỉ cố định:
+A simple method is dividing time into intervals where `λ` and `μ` are roughly constant:
 
 ```text
 B_next = max(0, B_current + (λ_phase - μ_phase) × duration_seconds)
 ```
 
-Giả sử `B0 = 200.000` message:
+Suppose `B0 = 200,000` messages:
 
-| Giai đoạn | Thời gian | λ message/s | μ ack/s | ΔB | B cuối giai đoạn |
+| Phase | Duration | λ messages/s | μ ack/s | ΔB | B End of Phase |
 | --- | --- | ---: | ---: | ---: | ---: |
-| Trước sự cố | Bắt đầu | — | — | — | 200.000 |
-| DB down | 15 phút = 900 s | 2.000 | 0 | +1.800.000 | 2.000.000 |
-| DB phục hồi, traffic cao | 10 phút = 600 s | 2.500 | 3.000 | −300.000 | 1.700.000 |
-| Traffic hạ về 1.800/s | Đến khi hết backlog | 1.800 | 3.200 | −1.400/s | 0 sau ~1.214,3 s |
+| Before incident | Start | — | — | — | 200,000 |
+| DB down | 15 min = 900 s | 2,000 | 0 | +1,800,000 | 2,000,000 |
+| DB recovers, high traffic | 10 min = 600 s | 2,500 | 3,000 | −300,000 | 1,700,000 |
+| Traffic drops to 1,800/s | Until backlog clears | 1,800 | 3,200 | −1,400/s | 0 after ~1,214.3 s |
 
-Thời gian xả kể từ khi database quay lại:
+Drain time starting from database recovery:
 
 ```text
-Pha 1: 600 giây = 10 phút
-Pha 2: 1.700.000 / 1.400 ≈ 1.214,3 giây ≈ 20 phút 14 giây
+Phase 1: 600 seconds = 10 minutes
+Phase 2: 1,700,000 / 1,400 ≈ 1,214.3 seconds ≈ 20 minutes 14 seconds
 
-Tổng T_clear ≈ 30 phút 14 giây kể từ thời điểm phục hồi.
+Total T_clear ≈ 30 minutes 14 seconds from recovery time.
 ```
 
-**Điểm mấu chốt:** không thể lấy trung bình `λ` toàn ngày rồi hứa consumer bắt kịp peak. Cần đo **theo khung thời gian phù hợp**: 1 phút, 5 phút, 15 phút, mùa vụ và khoảng peak liên tiếp.
+**Key takeaway:** you cannot take a full-day average of `λ` and promise consumers will keep up with peaks. Measure **at appropriate windows**: 1 minute, 5 minutes, 15 minutes, seasonal windows, and consecutive peaks.
 
-### 6.1. Bảng tính tối thiểu
+### 6.1. Minimal Spreadsheet Model
 
-Có thể làm một bảng Excel/Google Sheets phục vụ capacity plan, mỗi hàng là một giai đoạn:
+You can build an Excel/Google Sheets table for capacity planning, with one row per phase:
 
-| Cột | Ý nghĩa | Công thức |
+| Column | Meaning | Formula |
 | --- | --- | --- |
-| A: Start time | Bắt đầu đoạn tải | Giá trị nhập |
-| B: Duration (s) | Số giây | Giá trị nhập |
-| C: λ | Queue ingress/s | Giá trị đo/dự báo |
-| D: μ | Successful ack/s | Giá trị đo/dự báo |
-| E: Δ backlog | Message thay đổi | `=(C2-D2)*B2` |
-| F: B end | Backlog cuối đoạn | `=MAX(0,F1+E2)` |
-| G: Payload GiB | Ước lượng body bytes đang tồn | `=F2*size_bytes/1024^3` |
+| A: Start time | Start of load segment | Input value |
+| B: Duration (s) | Number of seconds | Input value |
+| C: λ | Queue ingress/s | Measured/forecast value |
+| D: μ | Successful ack/s | Measured/forecast value |
+| E: Δ backlog | Change in messages | `=(C2-D2)*B2` |
+| F: B end | Backlog at end of segment | `=MAX(0,F1+E2)` |
+| G: Payload GiB | Estimated stored body bytes | `=F2*size_bytes/1024^3` |
 
-Thực tế nên có thêm cột về tỷ lệ retry, message expired/dead-lettered, queue routing fanout, disk byte multiplier và safety factor. **Không coi kết quả bảng tính là metric của broker**; kết quả cần đối chiếu test và monitoring.
+In practice, add columns for retry rate, expired/dead-lettered messages, queue routing fanout, disk byte multiplier, and safety factor. **Do not treat spreadsheet output as broker metrics**; cross-check against tests and monitoring.
 
-### 6.2. Chú ý thời điểm queue trở về 0
+### 6.2. Watch When the Queue Hits Zero
 
-Khi `B` giảm về 0 giữa một giai đoạn, công thức `max(0, ...)` giúp không âm. Phần năng lực `μ` còn dư sau thời điểm queue rỗng **không thể làm backlog âm**. Nếu cần tính SLA chính xác đến giây, xác định thời điểm xả xong trước khi sang giai đoạn tiếp theo.
+When `B` drops to 0 mid-phase, `max(0, ...)` prevents negative values. Any spare `μ` capacity after the queue empties **cannot make the backlog negative**. If second-level SLA precision is required, determine the exact drain completion time before moving to the next phase.
 
-## 7. Đổi số lượng message thành dung lượng lưu trữ
+## 7. Converting Message Counts to Storage Capacity
 
-Ước lượng số message mới là bước đầu; capacity plan cần **bytes**, nhất là với durable/quorum queues.
+Estimating message count is only step one; a capacity plan needs **bytes**, especially for durable/quorum queues.
 
-### 7.1. Body bytes là mức ước lượng sơ bộ
+### 7.1. Body Bytes Are a Preliminary Estimate
 
 ```text
 B_payload_bytes = B_messages × s_body_bytes
 ```
 
-Trong ví dụ consumer outage 15 phút: `1.800.000 message`, body trung bình `1 KiB = 1.024 bytes`:
+In the 15-minute consumer outage example: `1,800,000 messages`, average body `1 KiB = 1,024 bytes`:
 
 ```text
-Payload bytes = 1.800.000 × 1.024
-              = 1.843.200.000 bytes
-              ≈ 1,84 GB (thập phân)
-              ≈ 1,72 GiB (nhị phân)
+Payload bytes = 1,800,000 × 1,024
+              = 1,843,200,000 bytes
+              ≈ 1.84 GB (decimal)
+              ≈ 1.72 GiB (binary)
 ```
 
-Đây là **payload body logic**; chưa có AMQP properties/headers, message index, storage representation, filesystem metadata, quorum Raft logs/segments, compaction, stream retention hoặc phần dữ liệu đã ack nhưng chưa được giải phóng.
+This is **logical body payload** only; it excludes AMQP properties/headers, message index, storage representation, filesystem metadata, quorum Raft logs/segments, compaction, stream retention, or acked data not yet reclaimed.
 
-### 7.2. Dùng `s_effective` đo trên workload thật
+### 7.2. Use `s_effective` Measured on Real Workloads
 
-Để dự báo disk, dùng số liệu thực nghiệm:
+For disk forecasting, use empirical measurements:
 
 ```text
 estimated_disk_per_replica
@@ -378,114 +378,114 @@ planned_disk_capacity
   >= measured_peak_usage + operational_headroom + reserve_for_growth
 ```
 
-Ví dụ kiểm thử cho thấy một message payload 1.024 bytes tạo ra **khoảng 1.400 bytes lưu trữ hiệu dụng trên một replica** trong giai đoạn test, giả sử ba replica và không có workload khác:
+Suppose testing shows a 1,024-byte payload message generates **about 1,400 effective storage bytes per replica** during the test period, assuming three replicas and no other workload:
 
 ```text
-1.800.000 × 1.400 = 2.520.000.000 bytes / replica (ước lượng)
-Ba replica ≈ 7.560.000.000 bytes tổng trên ba node
+1,800,000 × 1,400 = 2,520,000,000 bytes / replica (estimate)
+Three replicas ≈ 7,560,000,000 bytes total across three nodes
 
-Nếu áp dụng hệ số dự phòng 1,5 riêng cho lượng tăng này:
-    7.560.000.000 × 1,5 = 11.340.000.000 bytes
+If applying a 1.5 reserve factor specifically for this growth:
+    7,560,000,000 × 1.5 = 11,340,000,000 bytes
 
-Đây là phép tính planning, KHÔNG phải disk quota node.
+This is a planning calculation, NOT a per-node disk quota.
 ```
 
-**Quan trọng:** `1.400 bytes/message` và hệ số `1,5` là **giả định minh họa**, không phải hằng số nội bộ của RabbitMQ. Phải đo bằng traffic, message size distribution, queue type, replica settings, disk filesystem và phiên bản thực tế. Nếu ba replica đặt ở ba node, không cấp `11,34 GB` vào **mỗi node** theo cách máy móc; hãy phân bổ đúng workload của từng node, rồi cộng dung lượng cho các queue/replica khác và reserve trên từng filesystem.
+**Important:** `1,400 bytes/message` and the `1.5` factor are **illustrative assumptions**, not internal RabbitMQ constants. Measure with your actual traffic, message size distribution, queue type, replica settings, disk filesystem, and version. If three replicas sit on three nodes, do not mechanically allocate `11.34 GB` to **each node**; allocate per each node's actual workload, then add space for other queues/replicas and per-filesystem reserves.
 
-### 7.3. Quorum queue, classic queue và stream
+### 7.3. Quorum Queue, Classic Queue, and Stream
 
-| Tài nguyên | Yếu tố ảnh hưởng disk | Cách ước lượng |
+| Resource | Factors Affecting Disk | Estimation Approach |
 | --- | --- | --- |
-| **Classic queue** | Message persistence, body/properties, queue store, queue index, requeue | Đo disk của node giữ queue, tính cả overhead và đỉnh RAM/disk |
-| **Quorum queue** | **Mỗi replica** có dữ liệu/log, WAL, segment files, compaction, xử lý ack/delayed retries | Đo từng replica/node; thêm headroom cho log/compaction và recovery |
-| **Stream** | Log segment theo retention, index, replication, thời gian/byte retention | Dùng ingest bytes/s × retention time × replicas, theo **semantics retention**, không lấy `messages_ready` như queue |
-| **DLQ/retry queue** | Message chuyển sang queue khác, có thể giữ lâu; at-least-once DLX có thể giữ bản nguồn cho đến khi đích confirm | Tính backlog/TTL/replicas của **từng queue**, tránh bỏ sót hoặc double count khi tính storage |
+| **Classic queue** | Message persistence, body/properties, queue store, queue index, requeue | Measure disk on the node holding the queue, including overhead and RAM/disk peaks |
+| **Quorum queue** | **Each replica** holds data/log, WAL, segment files, compaction, ack/delayed retry state | Measure per replica/node; add headroom for log/compaction and recovery |
+| **Stream** | Retention-based log segments, index, replication, time/byte retention | Use ingest bytes/s × retention time × replicas per **retention semantics**, not `messages_ready` |
+| **DLQ/retry queue** | Messages moved to other queues may sit long; at-least-once DLX may hold source copy until destination confirms | Compute backlog/TTL/replicas for **each queue**, avoiding omissions or double-counting |
 
-**Không giả định mọi message trong RabbitMQ đều nằm trong RAM.** Quorum queue và stream có cấu trúc lưu trữ disk-centric, nhưng RAM vẫn được dùng cho kết nối, queue state, in-flight delivery, buffers, WAL và Erlang runtime. Disk đầy vẫn nguy hiểm ngay cả khi `messages_ready` thấp.
+**Do not assume all messages in RabbitMQ sit in RAM.** Quorum queues and streams have disk-centric storage structures, yet RAM is still used for connections, queue state, in-flight deliveries, buffers, WAL, and the Erlang runtime. A full disk remains dangerous even when `messages_ready` is low.
 
-### 7.4. Độ lớn message không phân phối đều
+### 7.4. Non-Uniform Message Size Distributions
 
-Payload “trung bình 1 KiB” có thể che giấu một số message rất lớn. Nên đo:
+A "1 KiB average" payload can hide a few huge messages. Measure:
 
-- Trung bình, p50, p95, p99, max body size.
-- Tỷ lệ message có headers lớn, persistent messages, message được nén hay chưa.
-- Fan-out: một event tạo bao nhiêu bản ở các queue.
+- Mean, p50, p95, p99, max body size.
+- Proportion of messages with large headers, persistent messages, compressed vs. uncompressed messages.
+- Fan-out: how many queue copies an event produces.
 - Replication factor, retry loops, DLQ retention.
-- Disk byte growth trong **kịch bản burst** và thời gian compaction/reclaim.
+- Disk byte growth during **burst scenarios** and compaction/reclaim times.
 
-Đừng chỉ tăng disk dựa trên `N_messages × average_body`. Trong production, cần **forecast conservative** dựa trên percentiles, hiệu suất lưu trữ thực đo và reserve.
+Do not scale disk solely on `N_messages × average_body`. In production, use a **conservative forecast** based on percentiles, measured storage efficiency, and reserves.
 
-## 8. Tồn đọng và những giới hạn có thể khiến tính toán sai
+## 8. Backlog and Limits That Can Skew Calculations
 
-### 8.1. Queue length limit không phải cơ chế lưu trữ vô hạn
+### 8.1. Queue Length Limits Are Not Infinite Storage Mechanisms
 
-RabbitMQ hỗ trợ policy `max-length` (số message) và `max-length-bytes` (body bytes), nhưng:
+RabbitMQ supports policies `max-length` (message count) and `max-length-bytes` (body bytes), however:
 
-- Với **classic queue**, giới hạn độ dài thường tính các message **ready**, không tính unacked.
-- Với **quorum queue**, có thêm delayed retries và message giữ cho at-least-once dead-lettering khi xét queue length; unacked consumer messages không tính vào giới hạn này.
-- `max-length-bytes` đo **body bytes**, không đo toàn bộ overhead/replica disk footprint.
-- Khi đạt limit, chính sách overflow có thể **drop-head** hoặc **reject-publish**; các outcome cần được quyết định theo semantics chứ không coi queue limit là “bảo đảm lưu đủ backlog”.
+- For **classic queues**, length limits generally count **ready** messages, excluding unacked.
+- For **quorum queues**, delayed retries and messages kept for at-least-once dead-lettering also count toward queue length; unacked consumer messages do not count toward this limit.
+- `max-length-bytes` measures **body bytes**, not total overhead or replica disk footprint.
+- When the limit is reached, overflow behavior can be **drop-head** or **reject-publish**; outcomes must be chosen by semantics rather than treating a queue limit as a "guarantee to hold the full backlog".
 
-Ví dụ đặt policy giới hạn chỉ trong lab:
+Example of setting a limit policy in a lab only:
 
 ```bash
-# Ví dụ lab: tối đa 2.000.000 message cho một queue; 
-# reject-publish để producer biết nếu vượt capacity.
+# Lab example: maximum 2,000,000 messages for one queue;
+# reject-publish so producers know when capacity is exceeded.
 rabbitmqctl -p orders-prod set_policy \
   orders-capacity '^orders\.created\.q$' \
   '{"max-length":2000000,"overflow":"reject-publish"}' \
   --priority 10 --apply-to queues
 ```
 
-**Không triển khai số 2.000.000 trực tiếp vào production**: nếu hệ thống yêu cầu tồn đọng lớn hơn, publisher sẽ bị từ chối và cần ứng dụng xử lý nack/confirm/return, lưu sự kiện ở outbox hoặc backpressure. Giá trị này cũng có thể xung đột với những policy TTL/DLX khác; hãy kết hợp và kiểm tra policy hiệu lực.
+**Do not deploy `2,000,000` directly to production**: if the system needs a larger backlog, publishers will be rejected and the app must handle nacks/confirms/returns, persist events in an outbox, or apply backpressure. This value can also conflict with other TTL/DLX policies; combine and verify effective policies.
 
-### 8.2. TTL, dead-letter, retry và poison messages
+### 8.2. TTL, Dead-Letter, Retries, and Poison Messages
 
-Nếu message có TTL 30 phút và consumer ngừng 1 giờ, số message còn lại có thể **ít hơn** `λ × T` vì message đã hết hạn. Nhưng đó là **mất tính kịp thời hoặc bị chuyển sang DLQ**, không có nghĩa hệ thống đã xử lý thành công.
+If messages have a 30-minute TTL and consumers stop for 1 hour, remaining messages can be **fewer** than `λ × T` because messages expired. That represents **missed timeliness or movement to a DLQ**, not successful processing.
 
-Khi retry liên tục:
+During continuous retries:
 
-- Consumer có thể `nack/requeue` một message rất nhiều lần.
-- **Delivery rate cao** nhưng **successful ack rate thấp**; mô hình cần dùng ack thành công chứ không lấy delivery rate.
-- Một event có thể tồn tại trong retry queue, DLQ hoặc bị delayed; backlog nghiệp vụ toàn tuyến trải trên nhiều queue.
-- Quorum queue có delivery limit và có thể dead-letter/drop sau số lần giao nhất định theo policy; logic capacity cần định nghĩa **tác vụ nào đã được giải quyết nghiệp vụ**, không chỉ queue depth.
+- Consumers may `nack/requeue` a message many times.
+- **Delivery rate is high** while **successful ack rate is low**; models must use successful acks, not delivery rates.
+- An event can exist in retry queues, DLQs, or delayed states; end-to-end business backlog spans multiple queues.
+- Quorum queues have a delivery limit and can dead-letter/drop after a configured number of deliveries; capacity logic must define **what work is resolved in business terms**, not just queue depth.
 
-Cần dựng một **inventory luồng dữ liệu**: main queue → retry queue/delayed retry → DLQ → replay/manual repair, rồi xác định trạng thái nào được tính “đã hoàn tất”.
+Build a **data-flow inventory**: main queue → retry queue/delayed retry → DLQ → replay/manual repair, and define which state counts as "completed".
 
-### 8.3. Publisher blocked vì memory/disk alarm
+### 8.3. Blocked Publishers Due to Memory/Disk Alarms
 
-RabbitMQ có thể phát **memory/disk resource alarm** khiến các publisher connections trên cluster bị chặn. Lúc đó:
+RabbitMQ can trigger a **memory/disk resource alarm**, blocking publisher connections across the cluster. At that point:
 
 ```text
-Business events generated/s = 2.000
-RabbitMQ queue admitted/s   = 0..2.000 (có thể giảm mạnh)
-Consumer ack/s              = tùy tình trạng queue
+Business events generated/s = 2,000
+RabbitMQ queue admitted/s   = 0..2,000 (may drop sharply)
+Consumer ack/s              = depends on queue state
 
-Backlog bên ngoài RabbitMQ có thể tăng ngay cả khi queue depth đứng yên.
+Backlog outside RabbitMQ can grow even while queue depth stands still.
 ```
 
-Không “khắc phục” bằng cách giảm `disk_free_limit` xuống sát 0 hoặc đẩy memory watermark quá cao. Capacity plan phải để **disk headroom/RAM headroom** đủ cho tốc độ tăng backlog và hoạt động của broker/OS.
+Do not "fix" this by dropping `disk_free_limit` near 0 or pushing the memory watermark too high. Capacity plans must leave enough **disk/RAM headroom** for backlog growth rates and broker/OS operation.
 
-## 9. Cách đo `λ` và `μ` từ RabbitMQ và ứng dụng
+## 9. How to Measure `λ` and `μ` from RabbitMQ and Applications
 
-### 9.1. CLI và Management API
+### 9.1. CLI and Management API
 
-Dùng đúng vhost và queue, ví dụ:
+Target the exact vhost and queue, for example:
 
 ```bash
-# Lấy snapshot queue; chạy lại định kỳ để so sánh theo thời gian
+# Take queue snapshot; re-run periodically to compare over time
 rabbitmqctl -p orders-prod list_queues \
   name type state messages_ready messages_unacknowledged \
   message_bytes_ready consumers
 
-# Node resource alarms; liên quan publish throughput
+# Node resource alarms; related to publish throughput
 rabbitmq-diagnostics alarms
 rabbitmq-diagnostics status
 ```
 
-Nếu một trường không được hỗ trợ bởi bản RabbitMQ/loại queue hiện tại, kiểm tra danh sách trường được phép của CLI và thay bằng Management API tương ứng; không suy ra trường “0” khi lệnh thực tế báo unsupported.
+If a field is unsupported on your RabbitMQ version or queue type, check the CLI's supported fields list and use the corresponding Management API instead; never infer "0" when a command reports unsupported.
 
-Management API (cần `rabbitmq_management`):
+Management API (requires `rabbitmq_management`):
 
 ```http
 GET /api/queues/orders-prod/orders.created.q
@@ -493,7 +493,7 @@ GET /api/queues/orders-prod
 GET /api/nodes
 ```
 
-Các trường phổ biến:
+Common fields:
 
 ```json
 {
@@ -509,33 +509,33 @@ Các trường phổ biến:
 }
 ```
 
-JSON trên chỉ là **dữ liệu giả định** minh họa. Tên và sự tồn tại của các trường `message_stats` có thể khác theo phiên bản, trạng thái sampling và loại queue. Cần kiểm tra rate trên **queue** đã chọn, không lấy aggregate publish rate của exchange khi fanout. `ack_details.rate` cũng phải được đối chiếu với ack semantics thực và xử lý batch ack/redelivery.
+The JSON above is **hypothetical illustrative data**. Field names and presence under `message_stats` can vary by version, sampling state, and queue type. Inspect rates on the **selected queue**, not aggregate exchange publish rates when fanout exists. `ack_details.rate` must also be cross-checked against actual ack semantics, batch acks, and redeliveries.
 
-**Chỉ số rate snapshot** có thể đã được làm mượt theo sampling interval; đo theo nhiều cửa sổ 1 phút/5 phút và đối chiếu lịch sử. Khi `B` gần 0, ack rate thấp vì thiếu message, không thể suy ra `μ_capacity` từ snapshot.
+**Snapshot rate metrics** may be smoothed over a sampling interval; measure across multiple 1-minute/5-minute windows and check historical series. When `B` is near 0, ack rate is low for lack of messages; `μ_capacity` cannot be inferred from that snapshot.
 
-### 9.2. Prometheus: thu thập theo queue
+### 9.2. Prometheus: Per-Queue Collection
 
-Với plugin `rabbitmq_prometheus` trên mỗi node, RabbitMQ có endpoint `/metrics/detailed` và có thể chỉ định nhóm metric:
+With the `rabbitmq_prometheus` plugin on each node, RabbitMQ exposes `/metrics/detailed` and accepts metric family selection:
 
 ```text
 http://rmq-a.internal:15692/metrics/detailed?family=queue_coarse_metrics&family=queue_delivery_metrics
 ```
 
-Các metric RabbitMQ 4.x được ghi trong tài liệu:
+Documented RabbitMQ 4.x metrics:
 
-| Metric | Dùng để |
+| Metric | Used For |
 | --- | --- |
-| `rabbitmq_detailed_queue_messages_ready` | Số message ready |
-| `rabbitmq_detailed_queue_messages_unacked` | Số delivery chưa ack |
+| `rabbitmq_detailed_queue_messages_ready` | Ready message count |
+| `rabbitmq_detailed_queue_messages_unacked` | Unacked delivery count |
 | `rabbitmq_detailed_queue_messages` | Ready + unacked |
-| `rabbitmq_detailed_queue_messages_acked_total` | Counter message được ack ở queue; có thể dùng `rate` |
-| `rabbitmq_detailed_queue_messages_redelivered_total` | Counter deliveries đã redeliver |
-| `rabbitmq_detailed_queue_consumers` | Số consumer tại queue |
+| `rabbitmq_detailed_queue_messages_acked_total` | Counter of acked messages on the queue; usable with `rate` |
+| `rabbitmq_detailed_queue_messages_redelivered_total` | Counter of redelivered deliveries |
+| `rabbitmq_detailed_queue_consumers` | Consumer count on the queue |
 
-Ví dụ PromQL đo backlog và ack/s:
+PromQL examples for backlog and acks/s:
 
 ```promql
-# Ví dụ label queue="orders.created.q"; điều chỉnh theo output thực.
+# Example label queue="orders.created.q"; adjust to actual output.
 rabbitmq_detailed_queue_messages{
   queue="orders.created.q",
   vhost="orders-prod"
@@ -549,30 +549,30 @@ rate(
 )
 ```
 
-Cần kiểm tra **label labels và metric families** của exporter phiên bản đang chạy. Khi cùng queue được báo bởi nhiều node, tránh **cộng trùng** cùng một logical queue nếu exporter chia theo replica/leader; lựa chọn nguồn metric và aggregation phải đúng. Metric ack/s đo **mức đã ack quan sát** chứ không phải CPU capacity; muốn đo throughput tối đa cần chạy backlog load test.
+Verify **labels and metric families** on your running exporter version. When the same queue is reported across multiple nodes, avoid **double-counting** a logical queue if the exporter reports per replica/leader; choose metric sources and aggregation carefully. Ack/s measures **observed acks**, not CPU capacity; measuring peak throughput requires a backlogged load test.
 
-Metric `rabbitmq_detailed_queue_messages` **không mặc nhiên xuất hiện trên endpoint `/metrics` với cùng tên và cùng labels**: đây là metric từ nhóm **detailed**. Scrape từng node để không bỏ sót alarm/queue leader, nhưng cân đối cardinality khi cluster có rất nhiều queue.
+`rabbitmq_detailed_queue_messages` does **not automatically appear on `/metrics` with the same name and labels**: it belongs to the **detailed** endpoint. Scrape each node so alarms and queue leaders are not missed, while balancing cardinality in clusters with many queues.
 
-### 9.3. Đo thêm từ Java/Spring AMQP
+### 9.3. Additional Measurements from Java/Spring AMQP
 
-Các metric ứng dụng quan trọng:
+Important application metrics:
 
-| Metric | Vì sao cần |
+| Metric | Why It Is Needed |
 | --- | --- |
-| Sự kiện mới tạo/s | Nhu cầu business độc lập với broker |
-| Producer pending outbox | Message chưa được broker xác nhận |
-| Publisher confirms ack/nack/timeout | Phân biệt đã nhận trách nhiệm với tình trạng không rõ |
-| Consumer successfully committed/s | Gần nhất với **`μ` nghiệp vụ** |
-| Consumer delivery/s và redelivery/s | Phát hiện retry loop hoặc duplicate |
-| Consumer in-flight, prefetch và concurrency | Phân tích chưa ack, saturation |
-| DB/API latency p95/p99, error rate | Tìm nút cổ chai làm giảm `μ` |
-| Oldest event age / end-to-end lag | Đo trải nghiệm thực thay vì chỉ message count |
+| New business events/s | Business demand independent of the broker |
+| Producer pending outbox | Events not yet confirmed by the broker |
+| Publisher confirms ack/nack/timeout | Distinguish confirmed handoff from ambiguous outcomes |
+| Consumer successfully committed/s | Closest to **business `μ`** |
+| Consumer deliveries/s and redeliveries/s | Detect retry loops or duplicates |
+| Consumer in-flight, prefetch, and concurrency | Analyze unacked work and saturation |
+| DB/API latency p95/p99, error rate | Identify bottlenecks lowering `μ` |
+| Oldest event age / end-to-end lag | Measure real experience instead of message count alone |
 
-Đừng lấy `consumer.onMessage() được gọi 3.000 lần/s` làm `μ=3.000` nếu chỉ `2.000/s` được DB commit thành công, còn lại ném exception hoặc requeue.
+Do not treat `consumer.onMessage() invoked 3,000 times/s` as `μ=3,000` if only `2,000/s` commit to the DB successfully while the rest throw or requeue.
 
-## 10. Consumer capacity: vì sao tăng số worker không tăng tuyến tính?
+## 10. Consumer Capacity: Why Adding Workers Does Not Scale Linearly
 
-Ước lượng ban đầu:
+Initial estimate:
 
 ```text
 μ_ideal ≈ C × r_worker
@@ -585,27 +585,27 @@ Các metric ứng dụng quan trọng:
 )
 ```
 
-Ví dụ mỗi worker xử lý trung bình 125 ms/message nếu làm việc tuần tự:
+For example, if each worker averages 125 ms/message sequentially:
 
 ```text
-r_worker_ideal = 1 / 0,125 = 8 message/s
-C = 400 worker  => μ_ideal = 3.200 message/s
+r_worker_ideal = 1 / 0.125 = 8 messages/s
+C = 400 workers  => μ_ideal = 3,200 messages/s
 ```
 
-Nhưng nếu DB chỉ phục vụ tối đa `2.500 transaction/s`, `μ_effective` **không thể đạt 3.200/s** bằng cách tiếp tục tăng worker. Thậm chí throughput có thể giảm khi DB connection pool/scheduler bị quá tải. Giới hạn một queue hot path của RabbitMQ có thể trở thành nút cổ chai khi chỉ dùng một queue để xử lý khối lượng cực lớn.
+However, if the DB supports at most `2,500 transactions/s`, `μ_effective` **cannot reach 3,200/s** by adding more workers. Throughput may even drop as DB connection pools/schedulers saturate. A single RabbitMQ queue hot path can also become a bottleneck when routing extreme volumes through one queue.
 
-### 10.1. Prefetch: giới hạn in-flight, không phải công suất xử lý
+### 10.1. Prefetch: In-Flight Limit, Not Processing Capacity
 
-Với manual acknowledgement, prefetch giới hạn số delivery chưa ack trên consumer/channel theo semantics RabbitMQ. Prefetch:
+With manual acknowledgements, prefetch bounds unacked deliveries per consumer/channel according to RabbitMQ semantics. Prefetch:
 
-- Quá thấp có thể khiến consumer nhàn rỗi trong lúc đợi network/ack.
-- Quá cao có thể làm tăng unacked, bộ nhớ và cạnh tranh không công bằng giữa consumer.
-- **Không tự làm DB xử lý nhanh hơn**; tăng từ 100 lên 5.000 thường không biến `μ=2.000` thành `μ=10.000`.
-- Một số loại queue, ví dụ quorum queue, áp giới hạn hoặc hành vi đặc thù.
+- Too low can leave consumers idle waiting on network/ACKs.
+- Too high can raise unacked counts, memory use, and unfair distribution across consumers.
+- **Does not make the DB faster**; raising it from 100 to 5,000 will not turn `μ=2,000` into `μ=10,000`.
+- Some queue types, such as quorum queues, impose specific bounds or behaviors.
 
-Chọn prefetch dựa trên đo throughput, memory và latency. Tài liệu RabbitMQ nêu vùng khoảng 100–300 thường có hiệu quả cho nhiều workload nhưng đây **không phải giá trị bắt buộc**; với handler xử lý lâu, prefetch vài chục có thể phù hợp hơn.
+Choose prefetch by measuring throughput, memory, and latency. RabbitMQ docs note roughly 100–300 works well for many workloads, but this is **not mandatory**; for slow handlers, a prefetch of a few dozen may fit better.
 
-### 10.2. Spring AMQP: mẫu cấu hình có kiểm soát
+### 10.2. Spring AMQP: Controlled Configuration Example
 
 ```yaml
 spring:
@@ -623,9 +623,9 @@ spring:
         max-concurrency: 16
 ```
 
-Đây là ví dụ **môi trường lab**; production nên dùng TLS 5671 và xác minh broker certificate/hostname. `concurrency` và `max-concurrency` quyết định số concurrent consumers do container quản lý, còn throughput cuối cùng phải được đo. Mỗi replica/instance của ứng dụng làm tăng concurrency tổng; nếu có 4 pod × 8 consumers = **32 consumers**, nhưng **không** suy ra 32 lần throughput.
+This is a **lab example**; production should use TLS on 5671 and verify broker certificates/hostnames. `concurrency` and `max-concurrency` control container-managed concurrent consumers, while actual throughput must be measured. Each application replica/instance multiplies total concurrency; 4 pods × 8 consumers = **32 consumers**, but that does **not** imply 32× throughput.
 
-Ví dụ listener minh họa ghi nhận xử lý thành công trước khi ack:
+Illustrative listener recording successful processing before ack:
 
 ```java
 import com.rabbitmq.client.Channel;
@@ -646,13 +646,12 @@ public class OrdersConsumer {
         long deliveryTag = message.getMessageProperties().getDeliveryTag();
 
         try {
-            // Hàm giả định: đọc eventId từ JSON, idempotent DB commit.
-            // Chỉ khi transaction hoàn tất mới được ack.
+            // Hypothetical method: read eventId from JSON, idempotent DB commit.
+            // Ack only once the transaction has completed.
             ordersService.processOnceFromJson(message.getBody());
         } catch (Exception failure) {
-            // Ví dụ chỉ dùng nếu đã cấu hình DLX/retry queue và kiểm tra
-            // việc trả message về retry/DLQ; nếu không có DLX,
-            // requeue=false có thể khiến message bị loại bỏ!
+            // Example only valid if DLX/retry queue is configured and verified;
+            // without a DLX, requeue=false can drop the message!
             channel.basicNack(deliveryTag, false, false);
             return;
         }
@@ -662,78 +661,78 @@ public class OrdersConsumer {
 }
 ```
 
-Đoạn mã giả định `OrdersService` có phương thức idempotent; không phải triển khai đầy đủ retry/DLX. Trong thực tế cần phân loại lỗi transient/permanent, retry có delay và dead-letter policy; không `requeue=true` tức thì vô hạn gây bão redelivery. Delivery tag chỉ có hiệu lực trên **channel nhận message**, không giữ để ack trên channel mới sau reconnect.
+This assumes `OrdersService` provides an idempotent method; it is not a full retry/DLX implementation. In production, classify transient vs. permanent errors, use delayed retries and dead-letter policies, and never use infinite immediate `requeue=true` loops that cause redelivery storms. Delivery tags are valid only on the **channel that received the message**, not across channels after a reconnect.
 
-Khi tính `μ`, đo **successful business commits/s** và **ack/s**, không chỉ số listener thread đang sống.
+When measuring `μ`, measure **successful business commits/s** and **acks/s**, not live listener thread counts.
 
-### 10.3. Quá tải một queue và chiến lược phân mảnh
+### 10.3. Single-Queue Overload and Sharding Strategies
 
-Với luồng cần xử lý 50.000 message/s, một queue duy nhất có thể gây giới hạn CPU ở queue leader hoặc tạo tranh chấp nóng; nhiều consumers không nhất thiết vượt được nút cổ chai. Có thể:
+For flows needing 50,000 messages/s, a single queue can hit a queue leader CPU limit or hot contention; more consumers will not bypass that bottleneck. Options include:
 
-- Chia thành nhiều queue theo business key/tenant/hash routing.
-- Dùng consistent-hash exchange hoặc topic routing phù hợp.
-- Cân nhắc RabbitMQ Streams/partitioned streams cho workload log/replay/throughput rất cao.
-- Giữ thứ tự theo key nếu nghiệp vụ yêu cầu, không chỉ tăng partition để lấy tổng throughput.
+- Splitting into multiple queues by business key/tenant/hash routing.
+- Using a consistent-hash exchange or suitable topic routing.
+- Considering RabbitMQ Streams/partitioned streams for log/replay/very-high-throughput workloads.
+- Preserving per-key ordering if required by the business rather than partitioning blindly for aggregate throughput.
 
-Sau khi phân mảnh, tính `λ_i`, `μ_i`, `B_i` cho từng queue. **Một partition nóng** có thể tăng backlog trong khi tổng cluster utilization nhìn vẫn thấp.
+After sharding, compute `λ_i`, `μ_i`, and `B_i` per queue. **One hot partition** can accumulate backlog while overall cluster utilization looks low.
 
-## 11. Khi nào dùng Little's Law và message age?
+## 11. When to Use Little's Law and Message Age
 
-Trong queueing theory, **Little's Law** phát biểu cho hệ thống ổn định theo trung bình dài hạn:
+In queueing theory, **Little's Law** states for a system in long-term steady state:
 
 ```text
 L = λ_throughput × W
 
-L: số job trung bình ở hệ thống
-λ_throughput: throughput hoàn thành trung bình
-W: thời gian job ở hệ thống (giây)
+L: average number of jobs in the system
+λ_throughput: average completion throughput
+W: average time a job spends in the system (seconds)
 ```
 
-Nếu trung bình có `20.000` message đang chờ/xử lý, throughput ổn định `2.000 message/s`, có thể suy luận thời gian ở hệ thống trung bình `W ≈ 10 giây`, **nếu** điều kiện đo ổn định và xác định cùng phạm vi hệ thống.
+If on average `20,000` messages are waiting/processing at a stable `2,000 messages/s`, average time in system is `W ≈ 10 seconds`, **provided** conditions are stable and the system boundary is consistent.
 
-**Không áp dụng Little's Law một cách máy móc khi outage đang diễn ra:** `λ` thay đổi nhanh, `μ=0` hoặc backlog tăng vô hạn, hệ thống không còn ở steady state. Dùng phương trình cân bằng backlog theo thời gian và **đo age trực tiếp** để đánh giá SLO.
+**Do not mechanically apply Little's Law during an active outage:** `λ` shifts rapidly, `μ=0` or backlog grows unbounded, so the system is not in steady state. Use the time-stepped backlog balance equation and **measure message age directly** to assess SLOs.
 
-### 11.1. Oldest message age có thể nghiêm trọng hơn queue depth
+### 11.1. Oldest Message Age Can Matter More Than Queue Depth
 
-Một queue có 100.000 event nhưng xử lý 20.000/s có thể xả nhanh; queue có 10.000 event nhưng consumer xử lý 1/s có thể giữ event rất lâu.
+A queue with 100,000 events draining at 20,000/s clears quickly; a queue with 10,000 events processed at 1/s holds events for hours.
 
-Đối với mục tiêu nghiệp vụ “95% đơn hàng cập nhật trong 60 giây”, cần:
+For a business goal like "95% of orders updated within 60 seconds":
 
-- Đóng timestamp tạo event hoặc bắt đầu xử lý trong payload/properties.
-- Tại consumer đo `processing_completed_at - event_created_at`.
-- Theo dõi p50/p95/p99 **end-to-end lag** và tuổi của **message cũ nhất chưa xử lý** nếu có cơ chế xác định an toàn.
-- Phân biệt message bị delayed retry, TTL, DLX và message bị bỏ; consumer không nhận không có nghĩa task đã hoàn tất.
-- Định nghĩa hành động khi event đã quá hạn nghiệp vụ: xử lý bù, DLQ có kiểm soát hoặc reconciliation, thay vì cố xả message lỗi thời bằng mọi giá.
+- Embed event creation or processing-start timestamps in payload/properties.
+- At the consumer, measure `processing_completed_at - event_created_at`.
+- Track p50/p95/p99 **end-to-end lag** and age of the **oldest unprocessed message** when safely observable.
+- Distinguish delayed retries, TTL expiration, DLX movement, and dropped messages; fewer deliveries to consumers does not mean tasks completed.
+- Define actions for business-expired events: compensating processing, controlled DLQ, or reconciliation, rather than blindly draining stale messages.
 
-`T_clear` là thời gian **hết backlog**, chưa chắc là thời gian end-to-end lag mọi message đạt SLA. Khi thiết kế recovery nên có **hai mục tiêu**: xả được backlog và giữ độ trễ nghiệp vụ trong phạm vi chấp nhận được.
+`T_clear` is the time to **empty the backlog**, not necessarily the time when every message's end-to-end lag meets SLA. Design recovery with **two goals**: clearing the backlog and keeping business latency acceptable.
 
-## 12. Kiểm thử tải để biến dự báo thành capacity thực tế
+## 12. Load Testing to Turn Forecasts into Real Capacity
 
-### 12.1. Thiết kế phép thử có cùng semantics production
+### 12.1. Designing Tests with Production Semantics
 
-RabbitMQ PerfTest là công cụ benchmarking. Để kết quả có ý nghĩa, bài thử cần giống production ở các mặt:
+RabbitMQ PerfTest is a benchmarking tool. For meaningful results, tests must match production across:
 
-- Quorum hay classic queue; số replicas và queue placement; durability.
-- Kích thước body p50/p95/p99, headers/props, persistence.
-- Publisher confirms (và max outstanding confirms), `mandatory`/returns nếu dùng.
-- Manual consumer acknowledgements, prefetch, concurrency, batch ack nếu dùng.
-- TLS, network, CPU, memory watermark, disk/PVC, storage IOPS và log compaction.
-- Phần DB/API downstream nếu mục tiêu là **end-to-end processing rate**; PerfTest thuần RabbitMQ **không tự giả lập latency của DB**.
+- Quorum vs. classic queue; replica count and queue placement; durability.
+- Body size p50/p95/p99, headers/props, persistence.
+- Publisher confirms (and max outstanding confirms), `mandatory`/returns if used.
+- Manual consumer acknowledgements, prefetch, concurrency, batch acks if used.
+- TLS, network, CPU, memory watermark, disk/PVC, storage IOPS, and log compaction.
+- Downstream DB/API behavior when targeting **end-to-end processing rate**; standalone RabbitMQ PerfTest **does not simulate DB latency**.
 
-**Thử nghiệm publish không confirm hoặc auto-ack có thể cho throughput cao hơn hẳn hệ thống đơn hàng cần dữ liệu bền.** Không lấy kết quả tối đa đó làm `μ_recovery`.
+**Publishing without confirms or with auto-ack can produce far higher throughput than a durable order system.** Never use that peak figure as `μ_recovery`.
 
-### 12.2. Các bước đo
+### 12.2. Measurement Steps
 
-1. Chuẩn bị cluster staging độc lập, đủ disk dự phòng; tạo đúng queue type và replica layout.
-2. Chạy baseline publisher/consumer với λ gần traffic bình thường, đo stable queue depth, publish confirm, ack rate, disk/RAM.
-3. Tăng λ tới các bậc có kiểm soát, tìm ngưỡng `μ_effective` và độ trễ xử lý p95/p99 bắt đầu tăng.
-4. Giả lập consumer outage **không xóa queue và không làm đầy disk**; đo `B(t)` tăng, publisher vẫn nhận confirm.
-5. Khôi phục consumer, đo `μ_recovery`, `λ_after` và **thời gian thực** đến khi backlog đạt mục tiêu; đối chiếu với `B/(μ−λ)`.
-6. Đo disk per node trước/sau, sự thay đổi RAM/FD, compaction/reclaim, network/DB bottlenecks, redelivery/DLQ.
-7. Lặp lại cho peak bursts, một node/consumer bị mất, queue leader thay đổi, producer backpressure.
-8. Lưu test configuration, sample metrics và chênh lệch giữa dự báo/thực tế để hiệu chỉnh hệ số capacity.
+1. Prepare an isolated staging cluster with ample disk reserve; create the exact queue type and replica layout.
+2. Run baseline publisher/consumer with `λ` near normal traffic; measure stable queue depth, publish confirms, ack rate, disk/RAM.
+3. Step `λ` upward in controlled increments to find `μ_effective` and where p95/p99 processing latency starts climbing.
+4. Simulate consumer outage **without deleting queues or filling disks**; measure `B(t)` growth while publishers continue receiving confirms.
+5. Restore consumers; measure `μ_recovery`, `λ_after`, and **actual time** to hit backlog target; compare against `B/(μ−λ)`.
+6. Measure per-node disk before/after, RAM/FD shifts, compaction/reclaim, network/DB bottlenecks, and redeliveries/DLQ.
+7. Repeat for peak bursts, node/consumer failures, leader changes, and producer backpressure.
+8. Save test configurations, sample metrics, and forecast-vs.-actual gaps to calibrate capacity factors.
 
-Một lệnh minh họa chạy PerfTest **giới hạn tốc độ và thời gian** trong lab, theo tùy chọn được tài liệu chính thức xác nhận (`-x` publishers, `-y` consumers, `-u` queue, `--rate` publish/s và `-z` giây):
+Illustrative lab PerfTest command **bounded in rate and duration**, using options verified in official docs (`-x` publishers, `-y` consumers, `-u` queue, `--rate` publishes/s, `-z` seconds):
 
 ```bash
 java -jar perf-test.jar \
@@ -742,38 +741,38 @@ java -jar perf-test.jar \
   -f persistent -q 100 -c 100
 ```
 
-Chỉ chạy trong staging khi PerfTest kết nối tới đúng node/vhost bằng tùy chọn `--uri` hoặc cấu hình môi trường được phê duyệt; tránh để credentials trong command line hoặc history. Kiểm tra `--help` của phiên bản sử dụng. `-f persistent` bật persistence; `-q 100` là prefetch, `-c 100` là giới hạn publisher confirms đang outstanding. PerfTest không thay cho test với database thật.
+Run in staging only when PerfTest connects to the approved node/vhost via `--uri` or environment configuration; avoid putting credentials on command lines or in history. Check `--help` on your version. `-f persistent` enables persistence; `-q 100` is prefetch, and `-c 100` bounds outstanding publisher confirms. PerfTest does not replace testing with a real database.
 
-**Không chạy benchmark không giới hạn thời gian/tốc độ vào production**, đặc biệt khi cả disk và RAM đã gần watermark.
+**Never run unbounded duration/rate benchmarks against production**, especially when disk and RAM are already near watermarks.
 
-## 13. Monitoring và cảnh báo backlog/capacity
+## 13. Monitoring and Alerting for Backlog/Capacity
 
-Một dashboard RabbitMQ phục vụ capacity nên có ít nhất:
+A capacity-oriented RabbitMQ dashboard should include at least:
 
-| Nhóm | Chỉ số | Điều cảnh báo |
+| Group | Metrics | What Triggers Alerts |
 | --- | --- | --- |
-| Nhu cầu | Business events generated/s; outbox pending | Sự kiện chưa được broker nhận do publisher blocked/down |
-| Queue arrival | Queue ingress rate/s theo queue | λ tăng nhanh hơn baseline/peak |
-| Processing | Ack success rate/s; business commit rate/s | μ giảm, DB/API chậm hoặc consumer down |
-| Backlog | Ready, unacked, tổng message, message bytes | B vượt budget hoặc tăng liên tục |
-| Độ trễ | Oldest event age; end-to-end p95/p99 | Vi phạm SLO dù B còn nhỏ |
-| Nguồn lực | RAM/watermark, disk free/disk limit, CPU, FD, I/O latency | Resource alarm, cạn headroom |
-| Replication | Quorum queue leader/member online, recovery/compaction | Không đủ quorum hoặc sync chậm |
-| Kết nối/độ tin cậy | Publisher confirm nack/timeout, blocked state, consumer reconnect, redelivery/DLQ | Message chưa rõ kết quả, retry loop |
+| Demand | Business events generated/s; pending outbox | Events not reaching broker due to blocked/down publishers |
+| Queue arrival | Per-queue ingress rate/s | `λ` rising above baseline/peak |
+| Processing | Successful ack rate/s; business commit rate/s | `μ` dropping, slow DB/API, or consumers down |
+| Backlog | Ready, unacked, total messages, message bytes | `B` exceeding budget or rising continuously |
+| Latency | Oldest event age; end-to-end p95/p99 | SLO violation even when `B` looks small |
+| Resources | RAM/watermark, disk free/limit, CPU, FD, I/O latency | Resource alarms, headroom exhausted |
+| Replication | Quorum queue leader/online members, recovery/compaction | Loss of quorum or slow sync |
+| Connectivity/reliability | Publisher confirm nack/timeout, blocked state, consumer reconnects, redeliveries/DLQ | Ambiguous outcomes, retry loops |
 
-### 13.1. Một số ngưỡng cảnh báo từ mô hình
+### 13.1. Model-Based Alert Thresholds
 
-**Cảnh báo tăng backlog bền vững**:
+**Sustained backlog growth alert:**
 
 ```text
 backlog_growth_rate = λ_5min - μ_5min
 
-Nếu backlog_growth_rate > 0 kéo dài > N phút
-và B > ngưỡng kinh doanh:
-    Cảnh báo capacity hoặc dependency bottleneck
+If backlog_growth_rate > 0 persists > N minutes
+and B > business threshold:
+    Alert on capacity or dependency bottleneck
 ```
 
-**Cảnh báo không kịp xả backlog**:
+**Unable-to-drain-in-time alert:**
 
 ```text
 if μ_recovery <= λ_after:
@@ -782,24 +781,24 @@ else:
     predicted_clear_time = B / (μ_recovery - λ_after)
 
 if predicted_clear_time > recovery_SLO:
-    cảnh báo "recovery objective at risk"
+    alert "recovery objective at risk"
 ```
 
-**Cảnh báo gần limit**:
+**Approaching-limit alert:**
 
 ```text
 if λ > μ and Bmax > B:
     time_to_queue_budget = (Bmax - B) / (λ - μ)
 
 if time_to_queue_budget < response_lead_time:
-    phát cảnh báo trước khi queue / disk bắt đầu bị giới hạn
+    alert before queue / disk begins throttling
 ```
 
-Cần tránh alert nhiễu: chỉ tính trong cửa sổ dài phù hợp, ưu tiên metric đã quan sát, cộng logic kiểm tra `λ`/`μ` có đủ samples. Nếu consumer chỉ chạy theo lịch, không báo critical chỉ vì `μ=0` ngoài khung hoạt động dự kiến.
+Avoid noisy alerts: evaluate over sufficiently long windows, prefer observed metrics, and check that `λ`/`μ` have adequate samples. If consumers run on a schedule, do not fire critical alerts merely because `μ=0` outside active hours.
 
-### 13.2. Khi nào cần tính theo **bytes/second** thay vì messages/second?
+### 13.2. When to Calculate in **Bytes/Second** Instead of Messages/Second
 
-Nếu message size dao động mạnh, `messages/s` không dự báo chính xác disk/network I/O. Bổ sung:
+If message size varies widely, `messages/s` cannot accurately predict disk/network I/O. Add:
 
 ```text
 incoming_payload_bytes_per_second
@@ -807,152 +806,152 @@ incoming_payload_bytes_per_second
 
 net_disk_growth_bytes_per_second
     = measured_actual_disk_usage_growth_rate
-      (sau khi tính replica layout, overhead và compaction)
+      (after replica layout, overhead, and compaction)
 ```
 
-Dùng **byte metrics thực của broker/disk** để đánh giá headroom cho quorum queues/stream; đừng nhân payload trung bình với replication factor rồi cho đó là disk write rate cam kết.
+Use **actual broker/disk byte metrics** to evaluate headroom for quorum queues/streams; do not multiply average payload by replication factor and treat it as a guaranteed disk write rate.
 
-## 14. Runbook theo tình huống
+## 14. Scenario-Based Runbooks
 
-### 14.1. Consumer ngừng 15 phút, producer vẫn hoạt động
+### 14.1. Consumers Stopped for 15 Minutes While Producers Keep Running
 
-**Dấu hiệu:** `consumer count` giảm, `messages_ready` tăng, publisher confirms vẫn bình thường.
+**Symptoms:** `consumer count` drops, `messages_ready` rises, publisher confirms remain normal.
 
-**Các bước:**
+**Steps:**
 
-1. Xác nhận nguyên nhân dừng (DB/API, deploy, lỗi auth, consumer crash), tính `λ_actual` và `μ_actual`.
-2. Dự báo backlog bằng `B_after = B0 + λ × outage_seconds`; cập nhật mỗi 1–5 phút nếu tốc độ thay đổi.
-3. So sánh số message/disk tăng với **capacity safe budget** của RabbitMQ, đặc biệt quorum replicas.
-4. Kiểm tra nguồn lực RAM, disk free limit, quorum status và confirm latency; nếu gần alarm, điều tiết producer và mở rộng an toàn.
-5. Khi consumer trở lại, đo `μ_recovery`, dự báo `T_clear = B/(μ−λ)` và điều chỉnh concurrency **chỉ nếu DB và queue cho phép**.
-6. Theo dõi p95 lag/oldest age, DLQ/duplicates, xác định kết thúc incident khi cả throughput và SLO đã phục hồi.
+1. Confirm root cause (DB/API, deploy, auth error, consumer crash); compute `λ_actual` and `μ_actual`.
+2. Forecast backlog via `B_after = B0 + λ × outage_seconds`; update every 1–5 minutes if rates change.
+3. Compare message/disk growth against RabbitMQ's **safe capacity budget**, especially for quorum replicas.
+4. Check RAM, disk free limit, quorum status, and confirm latency; if approaching alarms, throttle producers and scale safely.
+5. Once consumers return, measure `μ_recovery`, forecast `T_clear = B/(μ−λ)`, and adjust concurrency **only if DB and queues permit**.
+6. Monitor p95 lag/oldest age, DLQ/duplicates; declare the incident closed only when both throughput and SLOs recover.
 
-### 14.2. Publisher surge khiến backlog tăng dù consumer đang chạy
+### 14.2. Publisher Surge Causes Backlog Growth Despite Running Consumers
 
-**Dấu hiệu:** consumer count ổn, ack rate cao nhưng publish rate cao hơn; `messages_ready` tăng liên tục.
+**Symptoms:** consumer count is steady, ack rate is high, yet publish rate is higher; `messages_ready` climbs continuously.
 
-**Các bước:**
+**Steps:**
 
-1. So sánh arrival theo khung 1–5 phút, peak × duration, percentiles message size.
-2. Tính `λ−μ`, dự báo thời gian đến capacity budget.
-3. Thử giảm burst tại publisher bằng rate limiting/outbox, hoặc tăng consumer capacity nếu DB còn headroom.
-4. Nếu một queue hot path, xem xét partition/sharding hoặc kiến trúc stream phù hợp.
-5. Kiểm tra policy queue length/overflow, TTL và DLX để không âm thầm đánh mất sự kiện.
-6. Đánh giá lại forecast sau thay đổi, không chỉ kiểm tra “consumer tăng lên”.
+1. Compare arrivals over 1–5 minute windows, peak × duration, and message size percentiles.
+2. Compute `λ−μ` and forecast time to capacity budget.
+3. Smooth publisher bursts via rate limiting/outbox, or scale consumer capacity if DB has headroom.
+4. If one queue hot path saturates, evaluate partitioning/sharding or an appropriate stream architecture.
+5. Check queue length/overflow policies, TTL, and DLX so events are not silently discarded.
+6. Re-evaluate the forecast after changes rather than checking only that "consumers increased".
 
-### 14.3. Broker blocked nhưng queue backlog không tăng
+### 14.3. Broker Blocked While Queue Backlog Does Not Grow
 
-**Dấu hiệu:** RabbitMQ memory/disk alarm, publisher confirm trễ/timeout, queue ingress sụt; application outbox pending tăng.
+**Symptoms:** RabbitMQ memory/disk alarm, delayed/timed-out publisher confirms, dropping queue ingress; rising application pending outbox.
 
-**Các bước:**
+**Steps:**
 
-1. Xác định node gây alarm, disk/RAM headroom và trạng thái quorum; xử lý nguồn pressure.
-2. Đo **external backlog** ở outbox/producer buffer, không chỉ `messages_ready` trong broker.
-3. Bảo đảm producer giữ event chưa confirm và retry idempotently, có backoff; không bỏ message khi confirm outcome chưa rõ.
-4. Sau khi alarm clear, **điều tiết replay** từ outbox để tránh một đợt peak mới lại làm broker alarm.
-5. Kết hợp λ live + λ replay khi tính `μ_required` và disk headroom sau phục hồi.
+1. Identify the alarming node, disk/RAM headroom, and quorum state; relieve the pressure source.
+2. Measure **external backlog** in outbox/producer buffers, not only `messages_ready` on the broker.
+3. Ensure producers retain unconfirmed events and retry idempotently with backoff; never discard events whose confirm outcome is unknown.
+4. Once the alarm clears, **throttle replay** from the outbox so a new spike does not immediately re-trigger broker alarms.
+5. Combine `λ_live + λ_replay` when calculating `μ_required` and post-recovery disk headroom.
 
-### 14.4. Retry storm: delivery rate cao nhưng completion rate thấp
+### 14.4. Retry Storm: High Delivery Rate, Low Completion Rate
 
-**Dấu hiệu:** queue delivery/redelivery rate lớn, DB commits thấp, unacked/ready xoay vòng, disk/quorum Raft log có áp lực.
+**Symptoms:** high queue delivery/redelivery rates, low DB commits, unacked/ready churning, pressure on disk/quorum Raft logs.
 
-**Các bước:**
+**Steps:**
 
-1. Đo `μ_success` độc lập với delivery rate.
-2. Phân loại lỗi transient/permanent; dùng delayed retry và DLQ với số lần thử có giới hạn.
-3. Cân nhắc tạm dừng nhóm message độc hại hoặc giảm tốc producer theo nghiệp vụ, không tạo vòng `basicNack(requeue=true)` liên tục.
-4. Kiểm tra idempotency key, duplicate business writes, TTL và retention của retry/DLQ.
-5. Tính backlog nghiệp vụ trên **tất cả queue trong pipeline** rồi xác định kế hoạch xử lý phần tồn.
+1. Measure `μ_success` independently of delivery rate.
+2. Classify transient vs. permanent errors; use delayed retries and DLQs with bounded attempts.
+3. Consider pausing toxic message classes or throttling producers per business rules; avoid continuous `basicNack(requeue=true)` loops.
+4. Verify idempotency keys, duplicate business writes, TTL, and retry/DLQ retention.
+5. Sum business backlog across **every queue in the pipeline** before planning remediation of the backlog.
 
-## 15. Bài tập và đáp án
+## 15. Exercises and Answers
 
-### Bài 1 — Consumer down 12 phút
+### Exercise 1 — 12-Minute Consumer Outage
 
-Một queue hiện không có backlog. Ingress `λ=750 message/s`. Tất cả consumer dừng đúng 12 phút, RabbitMQ vẫn nhận publish thành công. Ước lượng backlog mới.
+A queue currently has no backlog. Ingress `λ=750 messages/s`. All consumers stop for exactly 12 minutes while RabbitMQ continues accepting publishes. Estimate the new backlog.
 
 ```text
-12 phút = 720 s
-B = 750 × 720 = 540.000 message
+12 minutes = 720 s
+B = 750 × 720 = 540,000 messages
 ```
 
-**Đáp án:** `540.000` message, chưa tính retry/DLX và message đã expired.
+**Answer:** `540,000` messages, excluding retries/DLX and expired messages.
 
-### Bài 2 — Muốn xả trong 6 phút
+### Exercise 2 — Drain Within 6 Minutes
 
-Từ bài 1, sau khi consumer phục hồi, `λ=750 message/s`. Cần `μ` bao nhiêu để xả `540.000` message trong 6 phút?
+From Exercise 1, after consumers recover, `λ=750 messages/s`. What `μ` is needed to drain `540,000` messages in 6 minutes?
 
 ```text
 T_target = 360 s
-μ_required = 750 + 540.000 / 360
-           = 750 + 1.500
-           = 2.250 message/s
+μ_required = 750 + 540,000 / 360
+           = 750 + 1,500
+           = 2,250 messages/s
 ```
 
-**Đáp án:** ít nhất `2.250 successful ack/s` trong mô hình lý tưởng; cần thêm dự phòng cho biến động và lỗi.
+**Answer:** at least `2,250 successful ack/s` in the ideal model; add headroom for variance and errors.
 
-### Bài 3 — Tốc độ xử lý thấp hơn tốc độ đến
+### Exercise 3 — Processing Rate Lower Than Arrival Rate
 
-Producer gửi `1.200/s`, consumer thực xử lý `1.000/s`, queue ban đầu có `60.000` message. Sau 20 phút backlog bao nhiêu?
+Producers send `1,200/s`, consumers process `1,000/s`, and the queue starts with `60,000` messages. What is the backlog after 20 minutes?
 
 ```text
 Net growth = 200/s
-20 phút = 1.200 s
-B = 60.000 + 200 × 1.200 = 300.000 message
+20 minutes = 1,200 s
+B = 60,000 + 200 × 1,200 = 300,000 messages
 ```
 
-**Đáp án:** `300.000` message; backlog không tự xả nếu giữ nguyên tốc độ.
+**Answer:** `300,000` messages; backlog will not self-drain at these rates.
 
-### Bài 4 — Fan-out
+### Exercise 4 — Fan-out
 
-Một exchange nhận `3.000 event/s`, mỗi event được định tuyến tới hai queue độc lập. Consumer A ack `3.500/s`, consumer B ack `2.000/s`. Bên nào tăng backlog?
+An exchange receives `3,000 events/s`, each routed to two independent queues. Consumer A acks `3,500/s`, Consumer B acks `2,000/s`. Which queue accumulates backlog?
 
-> Queue A có capacity vượt ingress và có thể xả backlog cũ. Queue B tăng khoảng **1.000 message/s**, nếu mọi event đều đến cả hai queue. Toàn cluster có **6.000 queue-message ingress/s** dù exchange publish rate là 3.000/s.
+> Queue A has capacity exceeding ingress and can drain prior backlog. Queue B grows at roughly **1,000 messages/s**, assuming every event hits both queues. Cluster-wide queue ingress is **6,000 queue-message ingress/s** even though the exchange publish rate is 3,000/s.
 
-### Bài 5 — Dung lượng body và replicas
+### Exercise 5 — Body Capacity and Replicas
 
-Sau sự cố, quorum queue có `900.000` message chưa ack, payload trung bình `2 KiB`, ba replica. Payload bytes logic bằng bao nhiêu? Tổng payload replica tối thiểu là bao nhiêu?
+After an incident, a quorum queue has `900,000` unacked messages, average payload `2 KiB`, three replicas. What are the logical payload bytes? What is the minimum total replica payload?
 
 ```text
-Một bản: 900.000 × 2.048 = 1.843.200.000 bytes ≈ 1,72 GiB
-Ba bản: 3 × 1.843.200.000 = 5.529.600.000 bytes ≈ 5,15 GiB
+One copy: 900,000 × 2,048 = 1,843,200,000 bytes ≈ 1.72 GiB
+Three copies: 3 × 1,843,200,000 = 5,529,600,000 bytes ≈ 5.15 GiB
 ```
 
-**Đáp án:** ~`1,72 GiB` payload logic, ~`5,15 GiB` payload qua ba replica **chưa tính** WAL/index/headers/compaction/reserve.
+**Answer:** ~`1.72 GiB` logical payload, ~`5.15 GiB` payload across three replicas **excluding** WAL/index/headers/compaction/reserves.
 
-### Bài 6 — Queue ready thấp, có thể nói không backlog?
+### Exercise 6 — Low Queue Ready: Can We Say Zero Backlog?
 
-Queue báo `messages_ready=0` và `messages_unacknowledged=80.000`.
+A queue reports `messages_ready=0` and `messages_unacknowledged=80,000`.
 
-> Không. Có tới **80.000 delivery chưa được ack**. Nếu nhiều consumer đã mất connection, RabbitMQ có thể requeue các message này. Phải theo dõi xử lý nghiệp vụ/ack và redelivery.
+> No. There are **80,000 unacked deliveries**. If consumers lost connections, RabbitMQ can requeue those messages. Monitor business completion/acks and redeliveries.
 
-### Bài 7 — Broker mất quorum và publisher confirm timeout
+### Exercise 7 — Broker Quorum Loss and Publisher Confirm Timeouts
 
-Ứng dụng tạo `500 event/s` trong 5 phút khi quorum queue không ghi được. Bạn thấy `messages_ready` không tăng. Có thể báo “không có backlog” không?
+An application generates `500 events/s` for 5 minutes while a quorum queue cannot accept writes. You see `messages_ready` is flat. Can you report "no backlog"?
 
-> Không. Có thể có tối đa **150.000 event phát sinh** đang ở external outbox/producer buffer, hoặc event đã bị mất nếu ứng dụng không có cơ chế lưu. Phải kiểm tra publisher confirm và external pending trước khi xác định số lượng thật.
+> No. Up to **150,000 generated events** may sit in an external outbox/producer buffer, or events may have been lost if the app lacks persistence. Check publisher confirms and external pending counts before determining true counts.
 
-### Bài 8 — Little's Law
+### Exercise 8 — Little's Law
 
-Hệ thống ổn định với throughput `1.000 message/s`, có trung bình `5.000` message trong phạm vi đo. Thời gian trung bình W theo Little's Law?
+A stable system has throughput `1,000 messages/s` and an average of `5,000` messages within the measured boundary. What is the average time W per Little's Law?
 
 ```text
-W = L / λ = 5.000 / 1.000 = 5 s
+W = L / λ = 5,000 / 1,000 = 5 s
 ```
 
-**Đáp án:** khoảng `5 giây` **khi** các giả định ổn định và phạm vi đo nhất quán. Không áp dụng con số này trực tiếp vào giai đoạn outage/catch-up.
+**Answer:** approximately `5 seconds` **when** steady-state assumptions and consistent measurement boundaries hold. Do not apply this number directly to outage/catch-up phases.
 
-## Tài liệu tham khảo
+## References
 
-- [RabbitMQ — Queues](https://www.rabbitmq.com/docs/queues): queue ready/unacked, concurrency, queue bottlenecks, prefetch và metrics.
-- [RabbitMQ — Monitoring](https://www.rabbitmq.com/docs/monitoring): `messages`, `messages_ready`, `messages_unacknowledged`, rate từ HTTP API và các chỉ số node/queue.
-- [RabbitMQ — Monitoring with Prometheus and Grafana](https://www.rabbitmq.com/docs/prometheus): queue coarse/delivery metrics, `/metrics/detailed` và metric names.
-- [RabbitMQ — Queue Length Limit](https://www.rabbitmq.com/docs/maxlength): `max-length`, `max-length-bytes`, overflow và cách RabbitMQ tính queue limit.
-- [RabbitMQ — Quorum Queues](https://www.rabbitmq.com/docs/quorum-queues): replica, Raft/WAL, giới hạn và chi phí lưu trữ, dead-letter/delayed retry.
-- [RabbitMQ — Persistence Configuration](https://www.rabbitmq.com/docs/persistence-conf): đặc điểm lưu trữ classic/quorum/stream và ý nghĩa của disk throughput.
-- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): prefetch, successful acknowledgements, redelivery và publisher confirms.
-- [RabbitMQ — Consumer Prefetch](https://www.rabbitmq.com/docs/consumer-prefetch): giới hạn in-flight deliveries trên consumer.
-- [RabbitMQ — Resource Alarms](https://www.rabbitmq.com/docs/alarms): memory/disk alarm và ảnh hưởng đến tốc độ publish.
-- [RabbitMQ — RabbitMQ PerfTest](https://perftest.rabbitmq.com/): đo throughput, persistence, publisher confirms, consumer rate và message size.
-- [RabbitMQ — Publishers](https://www.rabbitmq.com/docs/publishers): publisher confirms, flow control và kết nối bị blocked.
+- [RabbitMQ — Queues](https://www.rabbitmq.com/docs/queues): queue ready/unacked, concurrency, queue bottlenecks, prefetch, and metrics.
+- [RabbitMQ — Monitoring](https://www.rabbitmq.com/docs/monitoring): `messages`, `messages_ready`, `messages_unacknowledged`, HTTP API rates, and node/queue metrics.
+- [RabbitMQ — Monitoring with Prometheus and Grafana](https://www.rabbitmq.com/docs/prometheus): queue coarse/delivery metrics, `/metrics/detailed`, and metric names.
+- [RabbitMQ — Queue Length Limit](https://www.rabbitmq.com/docs/maxlength): `max-length`, `max-length-bytes`, overflow, and how RabbitMQ counts queue limits.
+- [RabbitMQ — Quorum Queues](https://www.rabbitmq.com/docs/quorum-queues): replicas, Raft/WAL, storage limits and overhead, dead-letter/delayed retry.
+- [RabbitMQ — Persistence Configuration](https://www.rabbitmq.com/docs/persistence-conf): classic/quorum/stream storage characteristics and disk throughput significance.
+- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): prefetch, successful acknowledgements, redelivery, and publisher confirms.
+- [RabbitMQ — Consumer Prefetch](https://www.rabbitmq.com/docs/consumer-prefetch): limiting in-flight deliveries per consumer.
+- [RabbitMQ — Resource Alarms](https://www.rabbitmq.com/docs/alarms): memory/disk alarms and their impact on publish rates.
+- [RabbitMQ — RabbitMQ PerfTest](https://perftest.rabbitmq.com/): measuring throughput, persistence, publisher confirms, consumer rates, and message sizes.
+- [RabbitMQ — Publishers](https://www.rabbitmq.com/docs/publishers): publisher confirms, flow control, and blocked connections.
 
-**Ghi nhớ:** ước lượng backlog bắt đầu bằng phương trình **`B_next ≈ max(0, B_current + (λ−μ)×Δt)`**, nhưng chỉ đúng nếu `λ` và `μ` được đo **trên cùng queue và cùng phạm vi thời gian**. Khi consumer dừng, backlog tích lũy theo arrival đã được broker chấp nhận; khi phục hồi, backlog chỉ giảm theo **phần công suất dư `μ−λ`**. Muốn dự báo sát thực tế phải bổ sung **fan-out, backlog ngoài RabbitMQ, redelivery/DLX, queue type/replicas, disk/ram headroom và xác nhận nghiệp vụ thành công**, rồi đối chiếu số tính với đo tải.
+**Takeaway:** backlog estimation starts with **`B_next ≈ max(0, B_current + (λ−μ)×Δt)`**, but it only holds if `λ` and `μ` are measured **on the same queue and over the same time window**. When consumers stop, backlog accumulates at the broker-accepted arrival rate; on recovery, backlog drains only at **excess capacity `μ−λ`**. Realistic forecasting requires adding **fan-out, external backlog, redeliveries/DLX, queue type/replicas, disk/RAM headroom, and confirmed business completions**, then calibrating estimates against load tests.

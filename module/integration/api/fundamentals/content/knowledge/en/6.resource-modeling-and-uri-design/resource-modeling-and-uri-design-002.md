@@ -1,44 +1,44 @@
-# Phân biệt tài nguyên đơn, tập hợp và tài nguyên quan hệ
+# Distinguishing Individual, Collection, and Relationship Resources
 
-Khi thiết kế một API tích hợp, yêu cầu nghiệp vụ thường xuất hiện dưới dạng: “Xem một dự án”, “Liệt kê các dự án đang mở” hoặc “Gán một nhân viên vào dự án với vai trò người duyệt”. Ba yêu cầu này liên quan đến cùng miền dữ liệu nhưng không nhất thiết có cùng kiểu tài nguyên:
+When designing an integration API, business requirements often appear as: "View a project", "List open projects", or "Assign an employee to a project as a reviewer". These three requirements relate to the same data domain but do not necessarily share the same resource type:
 
-- **Tài nguyên đơn (individual resource):** một đối tượng cụ thể, có danh tính và trạng thái riêng.
-- **Tài nguyên tập hợp (collection resource):** một tập các đối tượng cùng loại hoặc cùng tiêu chí, có thể duyệt, lọc, phân trang và đôi khi thêm phần tử.
-- **Tài nguyên quan hệ (relationship/association resource):** một mối liên kết giữa các đối tượng được xem như **đối tượng nghiệp vụ có thể nhận diện và quản lý**, thường có thuộc tính, vòng đời hoặc quy tắc riêng.
+- **Individual resource:** a specific object with its own identity and state.
+- **Collection resource:** a set of objects of the same type or matching certain criteria, which can be browsed, filtered, paginated, and sometimes appended to.
+- **Relationship/association resource:** a link between objects treated as an **identifiable and manageable business object**, typically with its own attributes, lifecycle, or rules.
 
-Phân biệt đúng giúp thiết kế URI rõ nghĩa, chọn phương thức HTTP phù hợp, tránh tạo dữ liệu trùng khi tích hợp và kiểm soát quyền truy cập theo từng đối tượng. Tài nguyên ở đây là **khái niệm trong hợp đồng API**, không đồng nghĩa máy móc với một bảng hoặc bản ghi của cơ sở dữ liệu.
+Distinguishing them properly helps design clear URIs, choose appropriate HTTP methods, avoid duplicate data in integrations, and enforce object-level access control. A resource here is a **concept in the API contract**, not mechanically synonymous with a database table or record.
 
-## 1. Ba kiểu tài nguyên nhìn từ hợp đồng API
+## 1. Three resource types from the API contract perspective
 
-| Câu hỏi | Tài nguyên đơn | Tài nguyên tập hợp | Tài nguyên quan hệ |
+| Question | Individual resource | Collection resource | Relationship resource |
 | --- | --- | --- | --- |
-| Đại diện cho gì? | Một đối tượng xác định | Danh sách/tập các đối tượng | Một lần liên kết giữa ít nhất hai đối tượng |
-| Ví dụ | Dự án `prj_204` | Các dự án được phép xem | Việc người dùng `usr_17` tham gia dự án `prj_204` |
-| URI thường gặp | `/v1/projects/prj_204` | `/v1/projects` | `/v1/project-memberships/pm_83` |
-| Danh tính | ID dự án | Đường dẫn tập hợp và tham số truy vấn | ID của liên kết, hoặc khóa ghép ổn định |
-| Dữ liệu trọng tâm | Tên, trạng thái, ngày hạn của dự án | Phần tử, phân trang, bộ lọc | Dự án, người dùng, vai trò, thời điểm tham gia, trạng thái |
-| Thao tác điển hình | Đọc, cập nhật, xóa hoặc vô hiệu hóa | Liệt kê, lọc, tạo mới | Tạo/gỡ liên kết, đổi vai trò, tra cứu lịch sử |
+| What does it represent? | A specific object | A list/set of objects | An association between at least two objects |
+| Example | Project `prj_204` | Projects permitted to view | User `usr_17` participating in project `prj_204` |
+| Common URI | `/v1/projects/prj_204` | `/v1/projects` | `/v1/project-memberships/pm_83` |
+| Identity | Project ID | Collection path and query parameters | Link ID, or stable composite key |
+| Core data | Project name, status, due date | Items, pagination, filters | Project, user, role, join timestamp, status |
+| Typical operations | Read, update, delete, or deactivate | List, filter, create new | Create/remove link, change role, look up history |
 
-**Lưu ý về từ “đơn”:** Một phần tử được lấy từ tập hợp, chẳng hạn `GET /projects/prj_204`, là tài nguyên đơn. Một số API còn có **singleton**: một tài nguyên duy nhất trong một ngữ cảnh, chẳng hạn `GET /users/usr_17/preferences`. Singleton không cần ID bổ sung trong path vì cặp “người dùng + preferences” đã xác định duy nhất đối tượng. Không nên nhầm “tài nguyên đơn” với quy ước dùng danh từ số ít trong URL: `/projects/prj_204` vẫn là tài nguyên đơn dù `projects` được viết ở dạng số nhiều.
+**Note on the word "individual":** An item retrieved from a collection, such as `GET /projects/prj_204`, is an individual resource. Some APIs also have a **singleton**: a unique resource within a given context, such as `GET /users/usr_17/preferences`. A singleton does not need an additional ID in the path because the pair "user + preferences" uniquely identifies the object. Do not confuse "individual resource" with the convention of using singular nouns in URLs: `/projects/prj_204` is still an individual resource even though `projects` is written in plural form.
 
-### Một ví dụ thống nhất
+### A unified example
 
-Giả sử một nền tảng quản lý dự án cần tích hợp với hệ thống nhân sự và công cụ theo dõi công việc:
+Suppose a project management platform needs to integrate with an HR system and a task-tracking tool:
 
 ~~~mermaid
 flowchart LR
-    U["Người dùng<br/>usr_17"] --> M["Quan hệ tham gia<br/>pm_83"]
-    M --> P["Dự án<br/>prj_204"]
-    M --- A["Vai trò: reviewer<br/>Ngày tham gia<br/>Trạng thái: active"]
-    PS["Tập hợp dự án<br/>/projects"] --> P
-    MS["Tập hợp quan hệ<br/>/project-memberships"] --> M
+    U["User<br/>usr_17"] --> M["Membership relationship<br/>pm_83"]
+    M --> P["Project<br/>prj_204"]
+    M --- A["Role: reviewer<br/>Joined date<br/>Status: active"]
+    PS["Projects collection<br/>/projects"] --> P
+    MS["Memberships collection<br/>/project-memberships"] --> M
 ~~~
 
-Dự án tồn tại dù chưa có thành viên. Người dùng tồn tại dù không thuộc dự án nào. **Quan hệ tham gia** chỉ tồn tại khi người dùng được gán vào dự án; quan hệ này có thể đổi vai trò, tạm ngừng hoặc kết thúc mà không làm thay đổi danh tính của người dùng hay dự án.
+A project exists even before it has members. A user exists even without belonging to any project. A **membership relationship** exists only when a user is assigned to a project; this relationship can change roles, be suspended, or end without altering the identity of the user or the project.
 
-## 2. Tài nguyên đơn: một đối tượng có danh tính
+## 2. Individual resource: an object with identity
 
-Một tài nguyên đơn trả lời câu hỏi: **“Đây là đối tượng nào?”** Địa chỉ của nó nên tiếp tục xác định cùng đối tượng khi các thuộc tính thay đổi.
+An individual resource answers the question: **"Which object is this?"** Its address should continue to identify the same object as its attributes change.
 
 ~~~http
 GET /v1/projects/prj_204 HTTP/1.1
@@ -52,7 +52,7 @@ ETag: "project-7"
 
 {
   "id": "prj_204",
-  "name": "Tích hợp kho miền Nam",
+  "name": "Southern Warehouse Integration",
   "status": "active",
   "ownerUserId": "usr_17",
   "links": {
@@ -62,20 +62,20 @@ ETag: "project-7"
 }
 ~~~
 
-Trong phản hồi này:
+In this response:
 
-- `prj_204` định danh dự án; `name`, `status` và `ownerUserId` mô tả nó.
-- `links.self` cho biết URI chuẩn của dự án, hữu ích khi nhiều hệ thống cần lưu tham chiếu.
-- `ETag` là thông tin phiên bản biểu diễn có thể hỗ trợ cập nhật có điều kiện, không phải ID dự án.
-- Quan hệ đến người sở hữu được biểu diễn bằng `ownerUserId`. Điều đó **không tự động** buộc API phải tạo một tài nguyên quan hệ riêng cho việc sở hữu.
+- `prj_204` identifies the project; `name`, `status`, and `ownerUserId` describe it.
+- `links.self` gives the canonical URI of the project, useful when multiple systems need to store references.
+- `ETag` is representation version metadata that can support conditional updates, not the project ID.
+- The relationship to the owner is represented by `ownerUserId`. That **does not automatically** require the API to create a separate relationship resource for ownership.
 
-Các thao tác điển hình của tài nguyên đơn là `GET` để lấy biểu diễn, `PUT` để thay thế biểu diễn theo hợp đồng, `PATCH` để cập nhật một phần, và `DELETE` khi API cho phép xóa hoặc gỡ đối tượng. Không phải tài nguyên đơn nào cũng hỗ trợ tất cả các phương thức: một tài nguyên chỉ đọc hoặc có vòng đời được quản lý chặt có thể từ chối một số thao tác.
+Typical operations on an individual resource are `GET` to retrieve the representation, `PUT` to replace the representation per contract, `PATCH` for partial updates, and `DELETE` when the API allows deleting or removing the object. Not every individual resource supports all methods: a read-only resource or one with a strictly managed lifecycle may reject certain operations.
 
-Khi không tìm thấy hoặc không có quyền xem đối tượng, API trả mã lỗi theo chính sách đã công bố (ví dụ `404 Not Found` hoặc `403 Forbidden` tùy tình huống). Biết ID của dự án không có nghĩa được xem dự án đó.
+When an object is not found or the caller lacks permission to view it, the API returns an error code according to its published policy (for example `404 Not Found` or `403 Forbidden` depending on the situation). Knowing a project's ID does not mean being permitted to view that project.
 
-### Trường hợp singleton
+### The singleton case
 
-Ví dụ `/v1/users/usr_17/preferences` biểu diễn bộ tùy chọn duy nhất của người dùng `usr_17`:
+For example, `/v1/users/usr_17/preferences` represents the single preference set of user `usr_17`:
 
 ~~~http
 GET /v1/users/usr_17/preferences HTTP/1.1
@@ -89,11 +89,11 @@ Accept: application/json
 }
 ~~~
 
-Đây là **một** tài nguyên chứ không phải “danh sách preferences”; path cha đã xác định ngữ cảnh duy nhất. Chỉ nên thiết kế singleton khi quy tắc “mỗi cha đúng một đối tượng loại này” thực sự ổn định.
+This is **one** resource rather than a "list of preferences"; the parent path already establishes the unique context. Only design a singleton when the rule "each parent has exactly one object of this type" is genuinely stable.
 
-## 3. Tài nguyên tập hợp: danh sách có quy tắc truy vấn
+## 3. Collection resource: a list with query rules
 
-Tập hợp trả lời câu hỏi: **“Có những đối tượng nào phù hợp điều kiện?”** Ví dụ `GET /v1/projects` trả các dự án hiện có mà người gọi được phép truy cập; `GET /v1/projects?status=active` là cách nhìn được lọc của cùng tập đối tượng.
+A collection answers the question: **"Which objects match the criteria?"** For example, `GET /v1/projects` returns existing projects the caller is allowed to access; `GET /v1/projects?status=active` is a filtered view of the same set of objects.
 
 ~~~http
 GET /v1/projects?status=active&limit=2 HTTP/1.1
@@ -108,13 +108,13 @@ Content-Type: application/json
   "data": [
     {
       "id": "prj_204",
-      "name": "Tích hợp kho miền Nam",
+      "name": "Southern Warehouse Integration",
       "status": "active",
       "links": { "self": "/v1/projects/prj_204" }
     },
     {
       "id": "prj_205",
-      "name": "Đồng bộ vận đơn",
+      "name": "Shipment Synchronization",
       "status": "active",
       "links": { "self": "/v1/projects/prj_205" }
     }
@@ -126,26 +126,26 @@ Content-Type: application/json
 }
 ~~~
 
-Tài nguyên tập hợp cần hợp đồng rõ ràng về:
+A collection resource needs a clear contract regarding:
 
-1. **Phạm vi:** dữ liệu của toàn tổ chức, tenant, người dùng hiện tại hay một dự án cụ thể?
-2. **Bộ lọc và thứ tự:** giá trị nào hợp lệ với `status`, cách sắp xếp mặc định có ổn định không, có lọc theo thời gian không?
-3. **Phân trang:** `limit`, `cursor` hoặc `offset`; cách trả trang kế tiếp; giới hạn kích thước trang.
-4. **Quyền và hiệu năng:** mỗi phần tử trong danh sách phải thỏa quyền của người gọi; cần giới hạn truy vấn và tránh trả tập dữ liệu vô hạn.
-5. **Tính nhất quán khi dữ liệu đổi:** trong thời gian đi qua nhiều trang, một số phần tử có thể được tạo hoặc cập nhật; API cần quy định cách phân trang phù hợp, có thể dùng con trỏ hoặc cơ chế snapshot khi cần.
+1. **Scope:** data across the whole organization, tenant, current user, or a specific project?
+2. **Filters and ordering:** which values are valid for `status`, is the default sort order stable, is time-range filtering supported?
+3. **Pagination:** `limit`, `cursor`, or `offset`; how the next page is returned; page size limits.
+4. **Permissions and performance:** every item in the list must satisfy the caller's permissions; queries must be bounded to avoid returning unbounded datasets.
+5. **Consistency while data changes:** while traversing multiple pages, items may be created or updated; the API must specify an appropriate pagination approach, potentially using cursors or snapshots where needed.
 
-Ở ví dụ trên, `nextCursor` chỉ là một token minh họa: client dùng giá trị được máy chủ cấp khi gọi trang tiếp theo, không tự suy diễn cấu trúc token. **URI tập hợp không thay thế URI của phần tử.** Mỗi phần tử cần ID hoặc `links.self` để bên gọi mở trực tiếp, cập nhật hoặc lưu tham chiếu lâu dài.
+In the example above, `nextCursor` is merely an illustrative token: the client uses the server-issued value when requesting the next page without inferring the token's structure. **A collection URI does not replace item URIs.** Each item needs an ID or `links.self` so the caller can open it directly, update it, or store a long-term reference.
 
-### Tạo một phần tử qua tập hợp
+### Creating an item via a collection
 
-Thông thường, `POST` gửi tới URI tập hợp để yêu cầu máy chủ tạo một phần tử mới:
+Typically, `POST` is sent to the collection URI to request that the server create a new item:
 
 ~~~http
 POST /v1/projects HTTP/1.1
 Content-Type: application/json
 
 {
-  "name": "Chuẩn hóa dữ liệu đối tác"
+  "name": "Standardize Partner Data"
 }
 ~~~
 
@@ -156,20 +156,20 @@ Content-Type: application/json
 
 {
   "id": "prj_206",
-  "name": "Chuẩn hóa dữ liệu đối tác",
+  "name": "Standardize Partner Data",
   "status": "draft"
 }
 ~~~
 
-`201 Created` và `Location` cho bên gọi biết đối tượng mới nằm ở đâu. Tuy nhiên **không phải mọi tập hợp đều cho phép tạo**: `/reports` có thể chỉ đọc, hoặc một tập hợp được tính toán từ dữ liệu khác. Hành vi cho phép phải được ghi trong hợp đồng API.
+`201 Created` and `Location` tell the caller where the new object lives. However, **not every collection allows creation**: `/reports` may be read-only, or a collection may be computed from other data. Permitted behavior must be documented in the API contract.
 
-Khi tích hợp có retry, cần xác định rõ cách xử lý tạo trùng (ví dụ idempotency key hoặc mã yêu cầu duy nhất từ phía nguồn). Danh tính của **yêu cầu tạo** và danh tính của **phần tử sau khi tạo** là hai khái niệm khác nhau.
+When integrations perform retries, deduplication handling must be clearly specified (for example an idempotency key or a unique request ID from the source). The identity of the **creation request** and the identity of the **created item** are two distinct concepts.
 
-## 4. Tài nguyên quan hệ: khi một mối liên kết trở thành đối tượng
+## 4. Relationship resource: when an association becomes an object
 
-Quan hệ trong mô hình dữ liệu có thể chỉ là một thuộc tính tham chiếu, một danh sách ID, hoặc một đối tượng có vòng đời độc lập. Chỉ trường hợp cuối mới rõ ràng cần **tài nguyên quan hệ**.
+A relationship in a data model may be merely a reference attribute, a list of IDs, or an object with an independent lifecycle. Only the last case clearly requires a **relationship resource**.
 
-Với nghiệp vụ “người dùng tham gia dự án”, ban đầu có thể lưu `projectId` và `userId`. Nhưng nếu mỗi lần tham gia còn có `role`, `joinedAt`, `status`, thời gian hiệu lực và người phê duyệt, thì quan hệ đó mang ý nghĩa nghiệp vụ riêng.
+For the business case "user participates in a project", one might initially store `projectId` and `userId`. However, if each participation also has `role`, `joinedAt`, `status`, an effective period, and an approver, then the relationship carries its own business meaning.
 
 ~~~json
 {
@@ -187,9 +187,9 @@ Với nghiệp vụ “người dùng tham gia dự án”, ban đầu có thể
 }
 ~~~
 
-Ở đây **membership có danh tính riêng** là `pm_83`. Đổi vai trò từ `reviewer` sang `editor` không tạo người dùng hoặc dự án mới. Kết thúc membership cũng không xóa hai đối tượng ở hai đầu quan hệ.
+Here, **membership has its own identity** `pm_83`. Changing the role from `reviewer` to `editor` does not create a new user or project. Ending the membership also does not delete the two objects at either end of the relationship.
 
-### Thêm và quản lý quan hệ qua HTTP
+### Adding and managing relationships over HTTP
 
 ~~~http
 POST /v1/project-memberships HTTP/1.1
@@ -216,7 +216,7 @@ Content-Type: application/json
 }
 ~~~
 
-Cách này giúp các hệ thống tích hợp lấy lại và cập nhật trực tiếp membership bằng URI chuẩn:
+This approach lets integrating systems retrieve and update the membership directly using the canonical URI:
 
 ~~~http
 PATCH /v1/project-memberships/pm_83 HTTP/1.1
@@ -240,48 +240,48 @@ ETag: "membership-4"
 }
 ~~~
 
-`If-Match` ở đây là cơ chế cập nhật có điều kiện khi máy chủ hỗ trợ ETag, giúp tránh ghi đè thay đổi của hệ thống khác. Nếu phiên bản đã cũ, máy chủ có thể trả `412 Precondition Failed`. Mẫu phản hồi này minh họa một hợp đồng cụ thể; không phải API nào cũng dùng ETag hoặc JSON Merge Patch.
+`If-Match` here is a conditional update mechanism when the server supports ETags, preventing overwriting changes from another system. If the version is stale, the server can return `412 Precondition Failed`. This sample response illustrates one specific contract; not every API uses ETag or JSON Merge Patch.
 
-Khi thiết kế, phải quyết định quy tắc **duy nhất của quan hệ**:
+During design, the **uniqueness rules of the relationship** must be decided:
 
-- Nếu một người chỉ có tối đa **một membership đang hoạt động** trong một dự án, máy chủ cần kiểm tra cặp (`projectId`, `userId`) theo phạm vi và trạng thái thích hợp.
-- Nếu một người có thể tham gia nhiều đợt khác nhau, cặp ID này **không đủ phân biệt tất cả lịch sử**. Có thể dùng `membershipId` riêng cho từng đợt, hoặc quy tắc định danh có thời gian hiệu lực.
-- Khi phía tích hợp gửi lại yêu cầu tạo membership đã tồn tại, hợp đồng cần nêu rõ phản hồi. Có thể trả `409 Conflict` khi trùng quan hệ bị cấm hoặc hỗ trợ cơ chế idempotency được quy định; không mặc định `POST` là idempotent.
+- If a person can have at most **one active membership** in a project, the server must check the (`projectId`, `userId`) pair within the appropriate scope and status.
+- If a person can participate across multiple separate stints, this ID pair **is not enough to distinguish all history**. A separate `membershipId` per stint or an identifier rule with an effective period can be used.
+- When an integrating party resends a request to create an already-existing membership, the contract must specify the response. It can return `409 Conflict` when duplicate relationships are forbidden or support a defined idempotency mechanism; do not assume `POST` is idempotent.
 
-Khi gỡ quyền tham gia, `DELETE /v1/project-memberships/pm_83` có thể trả `204 No Content` nếu API cho phép xóa liên kết trực tiếp. Nếu cần lưu lịch sử phục vụ kiểm toán, mô hình chuyển `status` sang `inactive` cùng thời gian kết thúc có thể phù hợp hơn; quy tắc xóa mềm/cứng cần công bố để các hệ thống hiểu đúng.
+When revoking participation, `DELETE /v1/project-memberships/pm_83` can return `204 No Content` if the API allows direct link deletion. If history must be kept for auditing, transitioning `status` to `inactive` with an end timestamp may be more appropriate; soft/hard delete rules must be published so systems understand correctly.
 
-## 5. Quan hệ có nhất thiết cần tài nguyên riêng?
+## 5. Does a relationship always need its own resource?
 
-Không. Hãy phân biệt ba cách biểu diễn thường gặp:
+No. Distinguish three common representations:
 
-| Tình huống | Cách biểu diễn | Khi nào phù hợp |
+| Situation | Representation | When appropriate |
 | --- | --- | --- |
-| Dự án có một người sở hữu | `ownerUserId` trong project và/hoặc liên kết đến `/users/{id}` | Chỉ cần tham chiếu đơn giản, không có vòng đời quản lý việc sở hữu riêng |
-| Muốn xem các người dùng trong dự án | `GET /projects/{id}/members` | Đây là **tập hợp được chọn theo quan hệ**, không tự động là tài nguyên quan hệ |
-| Một lần tham gia có vai trò, lịch sử, trạng thái | `/project-memberships/{membershipId}` | Mỗi lần liên kết cần được quản lý như một đối tượng nghiệp vụ |
-| Đơn hàng chứa dòng hàng chỉ có nghĩa trong đơn | `/orders/{orderId}/items/{itemId}` | Tài nguyên con phụ thuộc ngữ cảnh cha; không nhất thiết là liên kết giữa hai thực thể độc lập |
+| Project has one owner | `ownerUserId` in project and/or link to `/users/{id}` | Only a simple reference is needed, with no separate ownership lifecycle |
+| Want to view users in a project | `GET /projects/{id}/members` | This is a **collection selected by relationship**, not automatically a relationship resource |
+| A participation has role, history, status | `/project-memberships/{membershipId}` | Each association needs to be managed as a business object |
+| Order contains line items meaningful only within the order | `/orders/{orderId}/items/{itemId}` | Child resource dependent on parent context; not necessarily an association between two independent entities |
 
-Sự khác nhau giữa `GET /projects/prj_204/members` và `GET /project-memberships?projectId=prj_204` rất quan trọng:
+The difference between `GET /projects/prj_204/members` and `GET /project-memberships?projectId=prj_204` is important:
 
-- **`/members`** có thể trả về danh sách **người dùng** là thành viên của dự án, trong đó mỗi phần tử có URI chuẩn `/users/{userId}`.
-- **`/project-memberships`** trả về các **lần tham gia** kèm `role`, `joinedAt` và `status`; mỗi phần tử có URI chuẩn `/project-memberships/{membershipId}`.
+- **`/members`** may return a list of **users** who are members of the project, where each item has the canonical URI `/users/{userId}`.
+- **`/project-memberships`** returns **participations** with `role`, `joinedAt`, and `status`; each item has the canonical URI `/project-memberships/{membershipId}`.
 
-Hai tập hợp có thể dựa trên dữ liệu liên quan nhau nhưng phần tử của chúng là **hai loại đối tượng khác nhau**. Nếu API trả danh sách người dùng qua `/members`, tài liệu cần nói rõ vai trò và thuộc tính membership (nếu có) được lấy ở đâu, tránh việc phía sử dụng tự hiểu dữ liệu người dùng là dữ liệu quan hệ.
+Both collections may be backed by related data, yet their items are **two different object types**. If the API returns a list of users via `/members`, the documentation must clarify where roles and membership attributes (if any) are obtained, avoiding consumers misinterpreting user data as relationship data.
 
-### Quan hệ một-một, một-nhiều và nhiều-nhiều
+### One-to-one, one-to-many, and many-to-many relationships
 
 ~~~mermaid
 flowchart TD
-    A["Một-một<br/>User → Preferences"] --> A1["Singleton dưới user<br/>/users/{id}/preferences"]
-    B["Một-nhiều<br/>Order → Order item"] --> B1["Tập con dưới order<br/>/orders/{id}/items"]
-    C["Nhiều-nhiều<br/>User ↔ Project"] --> C1["Quan hệ có vai trò/vòng đời<br/>/project-memberships/{id}"]
+    A["One-to-one<br/>User → Preferences"] --> A1["Singleton under user<br/>/users/{id}/preferences"]
+    B["One-to-many<br/>Order → Order item"] --> B1["Sub-collection under order<br/>/orders/{id}/items"]
+    C["Many-to-many<br/>User ↔ Project"] --> C1["Relationship with role/lifecycle<br/>/project-memberships/{id}"]
 ~~~
 
-Sơ đồ là **gợi ý**, không phải công thức chuyển tất cả khóa ngoại sang URI. Một-nhiều cũng có thể dùng tài nguyên cấp cao nhất nếu đối tượng con có danh tính và vòng đời độc lập. Một quan hệ nhiều-nhiều đơn giản chỉ để “đánh dấu thích” có thể được biểu diễn bằng một endpoint xác lập/xóa quan hệ, nếu hợp đồng không cần lưu đối tượng quan hệ riêng.
+The diagram is a **guide**, not a formula for turning every foreign key into a URI. A one-to-many relationship can also use a top-level resource if the child object has an independent identity and lifecycle. A simple many-to-many relationship merely for "liking/bookmarking" can be represented by an endpoint that sets/removes the association if the contract does not need to store a separate relationship object.
 
-## 6. Chọn đường dẫn chuẩn, đường dẫn thuận tiện và khóa quan hệ
+## 6. Choosing canonical paths, convenience paths, and relationship keys
 
-Một tài nguyên đôi khi xuất hiện qua nhiều tuyến duyệt. Ví dụ, một membership thuộc dự án `prj_204` và người dùng `usr_17`:
+A resource sometimes appears across multiple navigation paths. For example, a membership belonging to project `prj_204` and user `usr_17`:
 
 ~~~text
 /v1/project-memberships/pm_83
@@ -289,77 +289,77 @@ Một tài nguyên đôi khi xuất hiện qua nhiều tuyến duyệt. Ví dụ
 /v1/users/usr_17/memberships
 ~~~
 
-Ba URI trên không cùng chức năng: URI đầu định danh **một membership cụ thể**; hai URI sau có thể là **tập hợp membership được lọc theo một đầu quan hệ**. Nếu hệ thống hỗ trợ cả ba, mỗi membership được trả về trong danh sách nên công bố cùng một `links.self` chuẩn để client không phải tự quyết định danh tính.
+These three URIs do not serve the same function: the first identifies **a specific membership**; the latter two may be **collections of memberships filtered by one end of the relationship**. If the system supports all three, each membership returned in a list should publish the same canonical `links.self` so clients do not have to decide identity on their own.
 
-Có hai cách định danh quan hệ cần cân nhắc:
+There are two ways to identify a relationship to consider:
 
-**A. ID độc lập do máy chủ cấp**
+**A. Independent server-issued ID**
 
 ~~~text
 GET /v1/project-memberships/pm_83
 ~~~
 
-Thích hợp khi quan hệ có lịch sử, thay đổi đầu liên kết theo quy tắc nghiệp vụ, hoặc cần phân biệt nhiều đợt tham gia có cùng cặp project-user. Client chỉ cần lưu `membershipId`.
+Suitable when the relationship has history, changes endpoints according to business rules, or needs to distinguish multiple participation stints for the same project-user pair. The client only needs to store `membershipId`.
 
-**B. Khóa ghép từ hai đầu quan hệ**
+**B. Composite key from both ends of the relationship**
 
 ~~~text
 PUT /v1/projects/prj_204/members/usr_17
 ~~~
 
-Trong một hợp đồng khác, URI trên có thể đại diện cho trạng thái “người dùng `usr_17` hiện là thành viên của dự án `prj_204`”. Đây là lựa chọn thuận tiện nếu cặp (`projectId`, `userId`) **luôn duy nhất**, liên kết không có nhiều phiên bản đồng thời và API quy định rõ ý nghĩa của `PUT`, `DELETE`. Không thể dùng nó để nhận diện riêng hai đợt tham gia lịch sử của cùng một người.
+In a different contract, the URI above can represent the state "user `usr_17` is currently a member of project `prj_204`". This is a convenient option if the (`projectId`, `userId`) pair is **always unique**, the association does not have multiple concurrent versions, and the API clearly specifies the semantics of `PUT` and `DELETE`. It cannot be used to individually identify two historical participation stints of the same person.
 
-Nếu áp dụng cả cách A và B, phải định nghĩa rõ chúng trỏ đến cùng thực thể hay phục vụ hai mô hình khác nhau. Việc có hai URI cho cùng một đối tượng mà không công bố URI chuẩn có thể gây trùng đồng bộ, cache khó kiểm soát và tham chiếu không nhất quán.
+If both approach A and B are applied, it must be clearly defined whether they point to the same entity or serve two different models. Having two URIs for the same object without publishing a canonical URI can cause duplicate synchronization, hard-to-control caching, and inconsistent references.
 
-Một quy tắc thực hành: **độ sâu URI nên phản ánh phạm vi danh tính và vòng đời**, không sao chép toàn bộ quan hệ trong cơ sở dữ liệu. Đường dẫn quá sâu như `/organizations/{orgId}/departments/{deptId}/users/{userId}/projects/{projectId}/memberships/{membershipId}` dễ lỗi thời khi người dùng chuyển phòng ban; URI `/project-memberships/{membershipId}` cùng các trường liên kết sẽ bền hơn nếu membership có ID toàn cục.
+A practical rule: **URI depth should reflect identity scope and lifecycle**, not copy every relationship in the database. An overly deep path like `/organizations/{orgId}/departments/{deptId}/users/{userId}/projects/{projectId}/memberships/{membershipId}` easily becomes outdated when a user switches departments; `/project-memberships/{membershipId}` with linking fields is more durable if the membership has a global ID.
 
-## 7. Lỗi hợp đồng và các tình huống tích hợp cần xử lý
+## 7. Contract errors and integration scenarios to handle
 
-Thiết kế cả ba loại tài nguyên không dừng ở URI; client cần biết cách API xử lý thiếu dữ liệu, mất đồng bộ, phân quyền và thay đổi trạng thái.
+Designing all three resource types does not stop at URIs; clients need to know how the API handles missing data, desynchronization, authorization, and state changes.
 
-| Tình huống | Cách xử lý hợp đồng thường gặp |
+| Situation | Common contract handling |
 | --- | --- |
-| `GET` một tài nguyên không tồn tại | `404 Not Found`; có thể có mã lỗi JSON ổn định cho máy đọc |
-| `GET` một tập hợp không có phần tử | `200 OK` với `data: []` và metadata phân trang phù hợp; không mặc định `404` |
-| Tạo membership cho dự án/người dùng không hợp lệ | `404` hoặc mã lỗi xác thực tham chiếu theo chính sách công bố |
-| Tạo membership trùng quy tắc duy nhất | `409 Conflict` hoặc hành vi idempotent được định nghĩa rõ |
-| Vai trò không hợp lệ | `400 Bad Request` hoặc `422 Unprocessable Content` tùy quy ước hợp đồng |
-| Cập nhật khi ETag đã thay đổi | `412 Precondition Failed` nếu API hỗ trợ và yêu cầu `If-Match` |
-| Người gọi biết ID nhưng không có quyền | `403 Forbidden` hoặc `404 Not Found` theo chính sách chống lộ thông tin |
-| Xóa dự án vẫn có membership | Quy tắc rõ ràng về chặn xóa, gỡ liên kết, lưu lịch sử hoặc xử lý bất đồng bộ |
+| `GET` a non-existent resource | `404 Not Found`; may include a stable machine-readable JSON error code |
+| `GET` a collection with no items | `200 OK` with `data: []` and appropriate pagination metadata; do not default to `404` |
+| Creating a membership for an invalid project/user | `404` or reference validation error code per published policy |
+| Creating a membership violating uniqueness rules | `409 Conflict` or a clearly defined idempotent behavior |
+| Invalid role | `400 Bad Request` or `422 Unprocessable Content` depending on contract convention |
+| Updating when ETag has changed | `412 Precondition Failed` if the API supports and requires `If-Match` |
+| Caller knows ID but lacks permission | `403 Forbidden` or `404 Not Found` per anti-disclosure policy |
+| Deleting a project that still has memberships | Clear rule on blocking deletion, unlinking, preserving history, or asynchronous handling |
 
-Đặc biệt, trong hệ thống đa tenant, máy chủ phải kiểm tra quyền trên **cả hai đầu quan hệ và trên chính quan hệ**. Không thể cho phép người dùng tạo `project-membership` chỉ vì họ biết `projectId` và `userId`; phải xác minh dự án thuộc phạm vi được phép, người dùng hợp lệ và người gọi có quyền gán vai trò đó. Các mã ID khó đoán không thay thế phân quyền.
+In particular, in multi-tenant systems, the server must check permissions on **both ends of the relationship and on the relationship itself**. A user cannot be allowed to create a `project-membership` simply because they know `projectId` and `userId`; the server must verify the project is within the permitted scope, the user is valid, and the caller is authorized to assign that role. Hard-to-guess IDs do not replace authorization.
 
-Với tích hợp nhiều hệ thống, cần thêm các quy tắc về **quyền sở hữu dữ liệu** và **tính nhất quán**. Nếu HR là nguồn quản lý tình trạng nhân viên còn hệ thống dự án sở hữu vai trò dự án, API cần phân biệt ai được sửa từng thuộc tính. Khi một người rời công ty, hợp đồng phải xác định membership sẽ tự ngừng, chuyển trạng thái hay chờ đồng bộ sự kiện; không nên để phía sử dụng tự suy ra từ việc `GET /users/{id}` trả về `inactive`.
+With multi-system integration, rules on **data ownership** and **consistency** are also needed. If HR is the source managing employee status while the project system owns project roles, the API must distinguish who can edit each attribute. When someone leaves the company, the contract must determine whether memberships stop automatically, transition state, or wait for event synchronization; consumers should not be left to infer this from `GET /users/{id}` returning `inactive`.
 
-Khi mở rộng API, việc thêm trường tùy chọn vào membership hoặc thêm bộ lọc cho tập hợp thường dễ giữ tương thích hơn việc đổi ID, chuyển các URI đơn sang URI mới hay thay ý nghĩa của một danh sách từ “người dùng” thành “membership”. Các thay đổi phá vỡ hợp đồng cần chiến lược phiên bản, di chuyển client và giai đoạn hỗ trợ URI cũ.
+When evolving an API, adding optional fields to a membership or adding filters to a collection is usually easier to keep compatible than changing IDs, moving individual URIs to new URIs, or changing the meaning of a list from "users" to "memberships". Breaking changes require a versioning strategy, client migration, and a deprecation window for old URIs.
 
-## 8. Quy trình quyết định nhanh khi thiết kế API
+## 8. Quick decision workflow when designing APIs
 
-Khi gặp một yêu cầu mới, có thể đi theo trình tự:
+When encountering a new requirement, follow this sequence:
 
-1. **Đặt câu hỏi truy cập:** client muốn lấy **một đối tượng**, **một danh sách** hay **thao tác trên liên kết giữa các đối tượng**?
-2. **Kiểm tra danh tính:** đối tượng có ID riêng không; tập hợp gồm những loại phần tử nào; liên kết có cần ID hoặc khóa ghép không?
-3. **Kiểm tra vòng đời:** thay đổi vai trò, thời gian hiệu lực hoặc trạng thái quan hệ có độc lập với hai đối tượng đầu cuối không?
-4. **Chọn URI:** định nghĩa URI chuẩn cho từng đối tượng; chỉ tạo đường dẫn lồng khi ngữ cảnh cha thực sự cần thiết.
-5. **Chọn phương thức HTTP:** `GET` cho đọc; `POST` trên tập hợp cho tạo khi phù hợp; `PUT`/`PATCH`/`DELETE` theo hợp đồng thao tác có điều kiện.
-6. **Định nghĩa phản hồi và lỗi:** phần tử, danh sách rỗng, phân trang, trùng quan hệ, xung đột và quyền truy cập.
-7. **Kiểm tra với bên tích hợp:** liệu ERP, HR hoặc ứng dụng khác có thể lưu ID và truy xuất lại đúng đối tượng sau khi tên, trạng thái hoặc phòng ban đổi?
+1. **Ask the access question:** does the client want to retrieve **one object**, **a list**, or **act on an association between objects**?
+2. **Check identity:** does the object have its own ID; what type of elements does the collection contain; does the association need an ID or a composite key?
+3. **Check lifecycle:** are changes to role, effective period, or relationship status independent of the two endpoint objects?
+4. **Choose URIs:** define canonical URIs for each object; only create nested paths when parent context is genuinely required.
+5. **Choose HTTP methods:** `GET` for reading; `POST` on collections for creation where appropriate; `PUT`/`PATCH`/`DELETE` per conditional operation contract.
+6. **Define responses and errors:** individual item, empty list, pagination, duplicate relationships, conflicts, and access permissions.
+7. **Verify with integrators:** can ERP, HR, or other applications store the ID and retrieve the exact object after names, statuses, or departments change?
 
-### Ba tình huống tự luyện
+### Three practice scenarios
 
-**Tình huống A:** “Lấy danh sách dự án đang hoạt động của phòng ban K.” Nên trả tài nguyên nào?
+**Scenario A:** "Retrieve the list of active projects for department K." Which resource should be returned?
 
-Gợi ý: một **tập hợp được lọc**, ví dụ `GET /v1/projects?departmentId=dep_k&status=active`. Mỗi kết quả vẫn có ID/URI đơn của dự án. Phòng ban không nhất thiết phải được lồng vào URI chuẩn của từng dự án.
+Hint: a **filtered collection**, such as `GET /v1/projects?departmentId=dep_k&status=active`. Each result still has its individual project ID/URI. The department does not necessarily have to be nested into the canonical URI of each project.
 
-**Tình huống B:** “Một nhân viên được gán làm người kiểm thử trong dự án, tuần sau đổi thành người duyệt; cần biết ai gán và gán khi nào.” Nên biểu diễn như thế nào?
+**Scenario B:** "An employee is assigned as a tester in a project, and next week is changed to reviewer; we need to know who assigned them and when." How should this be represented?
 
-Gợi ý: dùng **tài nguyên quan hệ** `project-membership` hoặc `project-assignment` với ID, vai trò, mốc thời gian và thông tin người thực hiện nếu đây là dữ liệu nghiệp vụ cần tra cứu. Không tạo dự án hoặc nhân viên mới khi đổi vai trò.
+Hint: use a **relationship resource** `project-membership` or `project-assignment` with an ID, role, timestamps, and actor information if this is business data that needs to be queried. Do not create a new project or employee when changing roles.
 
-**Tình huống C:** “Một đơn hàng có ba dòng sản phẩm; dòng thứ hai chỉ được sửa trong ngữ cảnh đơn.” Có cần tạo `/order-item-links/{id}` không?
+**Scenario C:** "An order has three product line items; the second line can only be edited in the context of the order." Should `/order-item-links/{id}` be created?
 
-Gợi ý: thường **không**. Đây là tài nguyên con hoặc phần tử nhúng của đơn hàng, ví dụ `/orders/{orderId}/items/{itemId}`. Chỉ mô hình hóa một quan hệ độc lập nếu chính liên kết đó có danh tính và vòng đời mà hệ thống khác cần quản lý.
+Hint: usually **no**. This is a sub-resource or embedded element of the order, such as `/orders/{orderId}/items/{itemId}`. Only model an independent relationship if the link itself has an identity and lifecycle that other systems need to manage.
 
-## Ghi nhớ
+## Summary
 
-Tài nguyên đơn trả lời **“đối tượng cụ thể là gì?”**; tài nguyên tập hợp trả lời **“những đối tượng nào thuộc phạm vi truy vấn?”**; tài nguyên quan hệ trả lời **“mối liên kết nào giữa các đối tượng cần được quản lý như một đối tượng nghiệp vụ?”**. Khi phân biệt ba câu hỏi đó ngay từ phân tích nghiệp vụ, URI, biểu diễn dữ liệu, phương thức HTTP, mã lỗi và cơ chế bảo mật sẽ nhất quán hơn, giúp API thực hiện đúng vai trò hợp đồng giao tiếp ổn định giữa các hệ thống.
+An individual resource answers **"what is this specific object?"**; a collection resource answers **"which objects belong to the query scope?"**; a relationship resource answers **"which association between objects needs to be managed as a business object?"**. When these three questions are distinguished right from business analysis, URIs, data representations, HTTP methods, error codes, and security mechanisms become much more consistent, enabling the API to fulfill its role as a stable communication contract between systems.

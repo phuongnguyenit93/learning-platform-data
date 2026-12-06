@@ -1,94 +1,94 @@
-# Cấu hình nguồn inventory từ hạ tầng đám mây hoặc hệ thống tài sản
+# Configuring Inventory Sources from Cloud Infrastructure or Asset Systems
 
-Khi hệ thống có hàng trăm máy ảo và container, danh sách máy thường thay đổi liên tục: máy mới được tạo qua autoscaling, máy cũ bị xóa, địa chỉ IP thay đổi và các tài nguyên được chuyển giữa môi trường thử nghiệm với sản xuất. Nếu phải cập nhật thủ công tệp `hosts.ini` mỗi lần có thay đổi, inventory rất dễ không còn phản ánh hệ thống thực tế.
+When a system has hundreds of virtual machines and containers, the host list changes constantly: new machines are created through autoscaling, old ones are deleted, IP addresses change, and resources move between staging and production environments. If you have to manually update a `hosts.ini` file on every change, the inventory quickly stops reflecting reality.
 
-**Inventory động** (*dynamic inventory*) cho phép Ansible truy vấn một **nguồn dữ liệu bên ngoài**, chẳng hạn API của nhà cung cấp cloud hoặc hệ thống quản lý tài sản/CMDB, để tạo danh sách host, group và host variables ở thời điểm chạy. Nhờ đó, cùng một playbook có thể quản lý đúng tập máy đang tồn tại mà không cần chép lại địa chỉ từng máy vào Git.
+**Dynamic inventory** allows Ansible to query an **external data source**, such as a cloud provider API or an asset management/CMDB system, to generate hosts, groups, and host variables at runtime. This allows the same playbook to manage the exact set of existing machines without rewriting individual host addresses into Git.
 
-Bài thuộc chương **Inventory động** của module Ansible. Bạn sẽ cấu hình hai loại nguồn phổ biến — **AWS EC2** và **NetBox** (hệ thống quản lý tài sản mạng, hạ tầng) — đồng thời học cách giới hạn phạm vi truy vấn, xây group từ metadata, chọn địa chỉ kết nối, bảo vệ thông tin xác thực và kiểm tra inventory trước khi triển khai nhiều máy.
+This lesson belongs to the **Dynamic Inventory** chapter of the Ansible module. You will configure two common source types — **AWS EC2** and **NetBox** (a network and infrastructure asset management system) — while learning how to scope queries, build groups from metadata, choose connection addresses, protect credentials, and verify inventory before deploying to multiple machines.
 
-## 1. Inventory động hoạt động như thế nào?
+## 1. How Does Dynamic Inventory Work?
 
-Sơ đồ luồng đơn giản:
+Simplified flow diagram:
 
 ```text
                        Control node / CI runner
                   ┌──────────────────────────────┐
                   │ ansible-inventory / playbook │
                   └──────────────┬───────────────┘
-                                 │ đọc file cấu hình plugin
+                                 │ reads plugin config file
                                  ▼
                   ┌──────────────────────────────┐
                   │ Inventory plugin             │
-                  │ - xác thực và gọi API        │
-                  │ - lọc tài nguyên             │
-                  │ - tạo host / group / vars    │
+                  │ - authenticates & calls API  │
+                  │ - filters resources          │
+                  │ - creates host / group / vars│
                   └──────────────┬───────────────┘
-                                 │ API đọc dữ liệu
+                                 │ read-only API call
                  ┌───────────────┴────────────────┐
                  ▼                                ▼
           Cloud provider API              CMDB / Asset API
-          EC2, Azure, GCP, ...            NetBox, hệ thống nội bộ
+          EC2, Azure, GCP, ...            NetBox, internal systems
                  │                                │
                  └───────────────┬────────────────┘
                                  ▼
-                       Inventory tại runtime
+                       Runtime inventory
                     host + group + hostvars
                                  │
                                  ▼
-                        Chọn host pattern
+                        Select host pattern
                                  │
                                  ▼
-                   Kết nối SSH / WinRM / ...
-                   và thực thi task trong playbook
+                   Connect via SSH / WinRM / ...
+                   and execute playbook tasks
 ```
 
-Trong mô hình này, **API đọc thông tin tài nguyên** và **kết nối cấu hình máy đích** là hai hoạt động riêng. Ví dụ, bạn có thể được phép dùng AWS API để liệt kê EC2 nhưng không thể SSH vào các instance vì không có đường mạng, khóa SSH hoặc quyền truy cập phù hợp. Việc `ansible-inventory --graph` thành công chưa chứng minh được khả năng kết nối để chạy task.
+In this model, **calling the API to read resource information** and **connecting to configure target machines** are two separate operations. For example, you may be allowed to use the AWS API to list EC2 instances yet be unable to SSH into them due to missing network routing, SSH keys, or access permissions. A successful `ansible-inventory --graph` does not prove connectivity for running tasks.
 
-### So sánh inventory tĩnh và inventory động
+### Comparing Static and Dynamic Inventory
 
-| Tiêu chí | Inventory tĩnh | Inventory động |
+| Criterion | Static inventory | Dynamic inventory |
 | --- | --- | --- |
-| Nguồn host | File INI/YAML do nhóm duy trì | API cloud, CMDB hoặc một nguồn ngoài |
-| Cập nhật khi thêm/xóa máy | Thường phải chỉnh file | Phản ánh dữ liệu nguồn mỗi lần truy vấn hoặc theo cache |
-| Phụ thuộc ngoài | Có thể xem offline | Phụ thuộc API, quyền truy cập, kết nối và SDK |
-| Group | Khai báo trực tiếp | Có thể tạo tự động từ tag, role, site, region |
-| Độ tươi dữ liệu | Tùy quy trình cập nhật file | Tùy thời điểm truy vấn và thời gian cache |
-| Rủi ro chính | Danh sách cũ, sửa nhầm host | Query rộng, credential lỗi, API lỗi, metadata sai |
+| Host source | INI/YAML file maintained by the team | Cloud API, CMDB, or an external source |
+| Updates when adding/removing machines | Usually requires editing files | Reflects source data on each query or per cache |
+| External dependencies | Can be viewed offline | Depends on API, permissions, connectivity, and SDKs |
+| Groups | Declared directly | Can be generated automatically from tags, roles, sites, regions |
+| Data freshness | Depends on file update process | Depends on query timing and cache duration |
+| Main risks | Stale lists, editing the wrong host | Overly broad queries, broken credentials, API errors, bad metadata |
 
-Ansible hỗ trợ **inventory plugins** và **external inventory scripts**. Với công việc mới, nên ưu tiên plugin vì tích hợp tốt hơn với cơ chế cấu hình và collections của Ansible. Script vẫn có thể được dùng cho hệ thống cũ hoặc nguồn đặc thù, nhưng cần tự duy trì giao diện output và xử lý lỗi.
+Ansible supports **inventory plugins** and **external inventory scripts**. For new work, prefer plugins because they integrate better with Ansible's configuration system and collections. Scripts can still be used for legacy systems or specialized sources, but you must maintain the output interface and error handling yourself.
 
-## 2. Các thành phần của cấu hình inventory plugin
+## 2. Components of an Inventory Plugin Configuration
 
-Nguồn inventory động thường được mô tả bằng tệp YAML có trường `plugin` là tên plugin đầy đủ (*FQCN*). Các khái niệm phổ biến:
+A dynamic inventory source is typically described by a YAML file containing a `plugin` field with the plugin's full name (*FQCN*). Common concepts:
 
-| Thành phần | Vai trò | Ví dụ |
+| Component | Role | Example |
 | --- | --- | --- |
-| `plugin` | Chọn plugin đọc dữ liệu | `amazon.aws.aws_ec2`, `netbox.netbox.nb_inventory` |
-| Phạm vi truy vấn | Chỉ lấy tài nguyên được phép quản lý | Region và tag, site hoặc role |
-| Credentials | Cho phép plugin đọc API | IAM role/profile, API token được cấp qua môi trường |
-| `hostnames` | Chọn định danh host trong inventory | EC2 instance ID hoặc tag đã chuẩn hóa |
-| `compose` | Tạo thêm host variables từ thuộc tính API | `ansible_host` lấy từ private IP |
-| `keyed_groups` / `group_by` | Tự tạo group theo metadata | `role_web`, nhóm theo site |
-| `groups` | Tạo group theo điều kiện | Các host khớp biểu thức điều kiện |
-| Cache | Giảm số lần gọi API và độ trễ | TTL có giới hạn, backend cache phù hợp |
+| `plugin` | Selects the data-reading plugin | `amazon.aws.aws_ec2`, `netbox.netbox.nb_inventory` |
+| Query scope | Retrieves only resources authorized for management | Region and tags, site, or role |
+| Credentials | Allows the plugin to read the API | IAM role/profile, API token supplied via environment |
+| `hostnames` | Chooses the host identifier in inventory | EC2 instance ID or standardized tag |
+| `compose` | Computes additional host variables from API attributes | `ansible_host` taken from private IP |
+| `keyed_groups` / `group_by` | Automatically creates groups by metadata | `role_web`, grouping by site |
+| `groups` | Creates groups by conditional expressions | Hosts matching conditional logic |
+| Cache | Reduces API calls and latency | Bounded TTL, appropriate cache backend |
 
-Tên tùy chọn **không hoàn toàn giống nhau giữa các plugin**. Chẳng hạn, plugin EC2 hỗ trợ `keyed_groups` và `filters`, còn plugin NetBox có thêm `group_by` và `query_filters`. Vì thế, luôn tra chính tài liệu cho collection và phiên bản đang cài.
+Option names **are not identical across plugins**. For instance, the EC2 plugin supports `keyed_groups` and `filters`, while the NetBox plugin also has `group_by` and `query_filters`. Therefore, always consult the documentation for the installed collection and version.
 
-### Phân biệt tên host và địa chỉ kết nối
+### Distinguishing Host Name from Connection Address
 
-Ví dụ một EC2 có:
+Consider an EC2 instance with:
 
 - Instance ID: `i-0123456789abcdef0`.
 - Private IP: `10.20.3.15`.
 - Tag `Name`: `web-prod-01`.
 
-Bạn có thể dùng instance ID làm `inventory_hostname` để tránh trùng định danh, nhưng đặt `ansible_host = 10.20.3.15` để Ansible SSH vào private IP. Đổi tag `Name` khi đó không làm thay đổi tên inventory.
+You can use the instance ID as `inventory_hostname` to avoid identifier collisions while setting `ansible_host = 10.20.3.15` so Ansible SSHs to the private IP. Changing the `Name` tag then does not alter the inventory name.
 
-Ngược lại, chọn tag `Name` làm hostname có thể dễ đọc hơn, nhưng tag bị sửa hoặc không duy nhất sẽ tạo sự cố khó phát hiện. Trước khi triển khai, thống nhất **quy ước định danh ổn định** cho nguồn dữ liệu.
+Conversely, choosing the `Name` tag as the hostname can be more readable, but an edited or non-unique tag will cause hard-to-spot issues. Before deploying, establish a **stable naming convention** for your data source.
 
-## 3. Chuẩn bị môi trường điều khiển
+## 3. Preparing the Control Environment
 
-Dự án minh họa:
+Illustrative project layout:
 
 ```text
 ansible-project/
@@ -107,9 +107,9 @@ ansible-project/
     └── inspect.yml
 ```
 
-Các ví dụ AWS và NetBox ở đây là **hai nguồn minh họa riêng**. Tên thư mục `staging` và `prod` chỉ cho thấy cách tách phạm vi; bạn cần thay bằng các tài khoản, region, site và quyền truy cập thực sự của tổ chức.
+The AWS and NetBox examples here are **two separate illustrative sources**. The `staging` and `prod` directory names simply show how to separate scopes; replace them with your organization's actual accounts, regions, sites, and access controls.
 
-Inventory plugin có thể thuộc một collection **không được đóng gói trong `ansible-core`**. Khai báo phụ thuộc, ví dụ `collections/requirements.yml`:
+An inventory plugin may belong to a collection **not bundled in `ansible-core`**. Declare dependencies, for example in `collections/requirements.yml`:
 
 ```yaml
 ---
@@ -118,7 +118,7 @@ collections:
   - name: netbox.netbox
 ```
 
-Cài collection bằng công cụ của Ansible:
+Install collections using Ansible's tooling:
 
 ```bash
 ansible-galaxy collection install -r collections/requirements.yml
@@ -127,9 +127,9 @@ ansible-doc -t inventory amazon.aws.aws_ec2
 ansible-doc -t inventory netbox.netbox.nb_inventory
 ```
 
-Trong dự án có yêu cầu tái lập, nên **ghim hoặc kiểm soát dải phiên bản** collection và `ansible-core` phù hợp với bản Python/SDK trên control node. Khi triển khai thực tế, kiểm tra thêm thư viện Python mà từng plugin yêu cầu. Plugin EC2 dựa trên thư viện AWS SDK như `boto3` và `botocore`; cài collection không đồng nghĩa mọi phụ thuộc Python đã có.
+For reproducible projects, **pin or constrain versions** of collections and `ansible-core` to match the Python/SDK versions on the control node. In real deployments, also verify the Python libraries required by each plugin. The EC2 plugin relies on AWS SDK libraries such as `boto3` and `botocore`; installing the collection does not mean all Python dependencies are present.
 
-Ví dụ cấu hình dự án trong `ansible.cfg`:
+Example project configuration in `ansible.cfg`:
 
 ```ini
 [defaults]
@@ -138,27 +138,27 @@ host_key_checking = True
 forks = 10
 ```
 
-Giá trị trên khiến inventory AWS staging trở thành lựa chọn mặc định **chỉ khi Ansible thực sự nạp đúng file `ansible.cfg`**. Kiểm tra bằng `ansible --version`, rồi ưu tiên truyền `-i` rõ ràng khi thao tác trên production. Không đặt token hoặc khóa truy cập cloud vào `ansible.cfg` được commit lên Git.
+That setting makes the staging AWS inventory the default **only when Ansible actually loads that `ansible.cfg` file**. Verify with `ansible --version`, and prefer passing `-i` explicitly when working with production. Never put cloud access keys or tokens inside an `ansible.cfg` committed to Git.
 
-## 4. Ví dụ 1: Nguồn inventory từ Amazon EC2
+## 4. Example 1: Inventory Source from Amazon EC2
 
-Plugin **`amazon.aws.aws_ec2`** sử dụng AWS API để tìm EC2 instance theo region, trạng thái, tag và các tiêu chí lọc khác. Đây là một ví dụ điển hình vì số lượng máy và địa chỉ IP trong cloud có thể biến động.
+The **`amazon.aws.aws_ec2`** plugin uses the AWS API to find EC2 instances by region, state, tags, and other filter criteria. This is a classic example because cloud machine counts and IP addresses fluctuate.
 
-### 4.1. Cấp quyền chỉ đọc cho nguồn inventory
+### 4.1. Granting Read-Only Permissions for the Inventory Source
 
-Máy chạy Ansible hoặc runner CI cần một **AWS identity** có quyền đọc metadata các tài nguyên liên quan. Thường sử dụng IAM role (trên môi trường hỗ trợ), profile AWS hoặc credential ngắn hạn do hệ thống CI cung cấp. Một policy tối thiểu phải căn cứ vào API mà plugin, vùng và cấu hình thực sự sử dụng; thông thường cần quyền đọc thông tin EC2 như `DescribeInstances` và có thể thêm các API mô tả metadata khác.
+The machine running Ansible or the CI runner needs an **AWS identity** with permission to read metadata of the relevant resources. Typically this uses an IAM role (in supported environments), an AWS profile, or short-lived credentials supplied by the CI platform. A minimal policy must be based on the APIs actually used by the plugin, regions, and configuration; usually it requires EC2 read actions such as `DescribeInstances` and potentially other metadata describe APIs.
 
-Ưu tiên quyền đọc theo **nguyên tắc đặc quyền tối thiểu** và credential ngắn hạn. Không đưa `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` hoặc token phiên vào tệp inventory hay kho mã nguồn. Với máy cá nhân, có thể chọn profile đã cấu hình:
+Prefer read permissions following the **principle of least privilege** and short-lived credentials. Do not put `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, or session tokens into inventory files or source repositories. On a personal workstation, you can select a preconfigured profile:
 
 ```bash
 export AWS_PROFILE=ansible-staging
 ```
 
-Biến này chỉ định **profile có sẵn**; nó không tạo quyền truy cập. Trên CI, danh tính do nền tảng cấp, chẳng hạn role hoặc cơ chế federation được tổ chức thiết lập, thường tốt hơn việc lưu khóa dài hạn.
+This variable selects an **existing profile**; it does not grant permissions by itself. On CI, platform-issued identities—such as roles or federation mechanisms established by the organization—are generally better than storing long-lived keys.
 
-### 4.2. Tạo file nguồn có tên đúng quy tắc
+### 4.2. Creating a Properly Named Source File
 
-Đặt nội dung sau vào `inventories/staging/cloud.aws_ec2.yml`:
+Place the following content in `inventories/staging/cloud.aws_ec2.yml`:
 
 ```yaml
 ---
@@ -186,28 +186,28 @@ keyed_groups:
 strict: false
 ```
 
-**Tên file quan trọng:** plugin EC2 yêu cầu tệp YAML cấu hình inventory kết thúc bằng `aws_ec2.yml` hoặc `aws_ec2.yaml`, ví dụ `cloud.aws_ec2.yml`. Đặt tên tùy ý như `cloud.yml` có thể khiến plugin không nhận diện được nguồn ngay cả khi nội dung có `plugin: amazon.aws.aws_ec2`.
+**Filename matters:** the EC2 plugin requires the inventory YAML file to end with `aws_ec2.yml` or `aws_ec2.yaml`, such as `cloud.aws_ec2.yml`. Using an arbitrary name like `cloud.yml` can prevent the plugin from recognizing the source even if the contents include `plugin: amazon.aws.aws_ec2`.
 
-Giải thích cấu hình:
+Configuration breakdown:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| `plugin` | Chọn đúng inventory plugin EC2 |
-| `regions` | Giới hạn việc truy vấn trong region được chỉ định |
-| `filters.instance-state-name` | Chỉ chọn EC2 đang `running` |
-| `filters.'tag:Environment'` | Chỉ chọn instance có tag `Environment=staging` |
-| `hostnames: instance-id` | Dùng instance ID làm tên host trong inventory |
-| `compose.ansible_host` | Đưa `private_ip_address` vào biến kết nối SSH |
-| `keyed_groups` | Sinh group dựa trên tag `Environment`, `Role` |
-| `strict: false` | Cho phép bỏ qua một số biểu thức compose/group thiếu dữ liệu thay vì làm toàn bộ inventory lỗi |
+| `plugin` | Selects the EC2 inventory plugin |
+| `regions` | Restricts queries to the specified region |
+| `filters.instance-state-name` | Selects only `running` EC2 instances |
+| `filters.'tag:Environment'` | Selects only instances tagged `Environment=staging` |
+| `hostnames: instance-id` | Uses instance ID as the inventory host name |
+| `compose.ansible_host` | Assigns `private_ip_address` to the SSH connection variable |
+| `keyed_groups` | Generates groups based on `Environment` and `Role` tags |
+| `strict: false` | Allows skipping certain compose/group expressions with missing data instead of failing the entire inventory |
 
-Với EC2 mang tag `Environment=staging` và `Role=web`, plugin có thể sinh các group như `env_staging` và `role_web`. Đây là các group **suy ra từ metadata**, không phải các group bạn phải liệt kê thủ công. Host nào không có tag `Role` có thể không gia nhập group tương ứng.
+For an EC2 instance tagged `Environment=staging` and `Role=web`, the plugin can generate groups like `env_staging` and `role_web`. These are groups **derived from metadata**, not groups you have to list manually. Any host lacking a `Role` tag may not join the corresponding group.
 
-Ví dụ chọn **private IP** giả định control node có thể truy cập mạng nội bộ AWS qua VPC, VPN, bastion hoặc kiến trúc kết nối khác. Nếu control node không có đường mạng này, inventory vẫn có thể tạo thành công nhưng SSH sẽ thất bại. Không đổi bừa sang public IP để né lỗi mạng; hãy xác định mô hình kết nối an toàn của dự án.
+Choosing the **private IP** assumes the control node can reach the AWS internal network via VPC, VPN, bastion, or another connectivity architecture. If the control node lacks this network path, the inventory may still build successfully, but SSH will fail. Do not blindly switch to public IPs to work around network issues; follow your project's secure connectivity model.
 
-**Lưu ý theo phiên bản:** Tên biến metadata của plugin EC2 có thể thay đổi giữa các bản collection. Các ví dụ mới dùng `ec2_tags` cho dữ liệu tag; khi kế thừa cấu hình cũ dùng `tags`, cần kiểm tra tài liệu đúng phiên bản và output thực tế thay vì giả định cả hai luôn hiện diện.
+**Version note:** EC2 plugin metadata variable names can change across collection versions. Newer examples use `ec2_tags` for tag data; when inheriting older configurations using `tags`, check the documentation for your exact version and actual output rather than assuming both are always present.
 
-### 4.3. Kiểm tra kết quả mà chưa chạy playbook
+### 4.3. Inspecting Results Without Running a Playbook
 
 ```bash
 ansible-inventory -i inventories/staging/cloud.aws_ec2.yml --graph
@@ -215,9 +215,9 @@ ansible-inventory -i inventories/staging/cloud.aws_ec2.yml --list
 ansible-inventory -i inventories/staging/cloud.aws_ec2.yml --host i-0123456789abcdef0
 ```
 
-Dòng `--host` dùng ID minh họa; thay bằng host thật từ output `--graph`. Các lệnh trên gọi API để xây inventory nhưng **không thực thi task lên EC2**. Chúng giúp xác minh phạm vi trước khi dùng `ansible-playbook`.
+The `--host` line uses an illustrative ID; replace it with an actual host from the `--graph` output. These commands call the API to build the inventory without **executing tasks on EC2**. They help verify scope before running `ansible-playbook`.
 
-Một kết quả minh họa:
+Sample output:
 
 ```text
 @all:
@@ -229,29 +229,29 @@ Một kết quả minh họa:
   |  |--i-0123456789abcdef0
 ```
 
-Tên group và nội dung chính xác phụ thuộc dữ liệu API. Nếu `--graph` trả về inventory rỗng, **đừng suy luận ngay là hệ thống cloud không có máy**: có thể region sai, filter quá chặt, credential đọc sai tài khoản hoặc plugin không được nạp.
+Exact group names and contents depend on API data. If `--graph` returns an empty inventory, **do not immediately conclude the cloud has no instances**: the region may be wrong, filters too strict, credentials pointing to the wrong account, or the plugin not loaded.
 
-## 5. Ví dụ 2: Nguồn inventory từ NetBox hoặc hệ thống quản lý tài sản
+## 5. Example 2: Inventory Source from NetBox or an Asset Management System
 
-Không phải mọi hạ tầng đều chạy trên cloud. Trong datacenter, thiết bị mạng, máy chủ vật lý, máy ảo và thông tin site/tenant/role có thể được quản lý trong một **CMDB** hoặc một hệ thống *source of truth* như **NetBox**.
+Not every infrastructure runs in the cloud. In a datacenter, network gear, physical servers, VMs, and site/tenant/role information may be tracked in a **CMDB** or a *source of truth* system like **NetBox**.
 
-Plugin **`netbox.netbox.nb_inventory`** gọi API NetBox để sinh inventory. Khác với EC2, dữ liệu đầu vào là các thực thể được quản lý trong NetBox, và độ chính xác của inventory phụ thuộc chất lượng bản ghi asset, trạng thái thiết bị, IP chính và nhãn được điền vào hệ thống.
+The **`netbox.netbox.nb_inventory`** plugin queries the NetBox API to generate inventory. Unlike EC2, the inputs are entities managed in NetBox, and inventory accuracy depends on the quality of asset records, device states, primary IPs, and tags entered into the system.
 
-### 5.1. Chuẩn bị API và quyền truy cập
+### 5.1. Preparing the API and Access Permissions
 
-Trước khi cấu hình, cần xác nhận:
+Before configuring, confirm:
 
-- Có endpoint NetBox HTTPS hợp lệ, ví dụ `https://netbox.example.net`.
-- Control node/CI truy cập được API và xác thực được chứng chỉ TLS.
-- Có API token chỉ với quyền đọc các đối tượng cần truy vấn.
-- Thiết bị/VM có hostname, vai trò, site và primary IP thích hợp để tạo host có thể kết nối.
-- Đã cài collection `netbox.netbox` cùng các thư viện phụ thuộc được yêu cầu bởi phiên bản đang dùng.
+- A valid HTTPS NetBox endpoint exists, e.g., `https://netbox.example.net`.
+- The control node/CI can reach the API and verify its TLS certificate.
+- An API token exists with read-only permissions for the queried objects.
+- Devices/VMs have appropriate hostnames, roles, sites, and primary IPs to form reachable hosts.
+- The `netbox.netbox` collection and any Python dependencies required by your version are installed.
 
-Không lưu token trực tiếp vào file YAML. Plugin hỗ trợ nhận token qua biến môi trường `NETBOX_TOKEN`; hệ thống CI hoặc secret manager có thể cung cấp biến này vào tiến trình chạy Ansible.
+Do not store the token directly in the YAML file. The plugin supports reading the token from the `NETBOX_TOKEN` environment variable; a CI system or secret manager can inject this variable into the Ansible process.
 
-### 5.2. Tệp cấu hình minh họa
+### 5.2. Illustrative Configuration File
 
-Tạo `inventories/prod/netbox.yml`:
+Create `inventories/prod/netbox.yml`:
 
 ```yaml
 ---
@@ -273,67 +273,67 @@ group_by:
 config_context: false
 ```
 
-Trong ví dụ, NetBox phải có tag `ansible-managed` gắn vào các asset dự định cho Ansible quản lý. Giá trị URL là ví dụ, cần thay bằng endpoint thật. Tùy chọn `query_filters` giúp chọn các bản ghi mang tag đó; `device_query_filters` giúp tránh liệt kê thiết bị không có primary IP; `group_by` tạo group dựa trên site và role mà NetBox lưu.
+In this example, NetBox must have the `ansible-managed` tag applied to assets intended for Ansible management. The URL is a placeholder and must be replaced with your actual endpoint. `query_filters` selects records carrying that tag; `device_query_filters` avoids listing devices without a primary IP; `group_by` generates groups based on site and role stored in NetBox.
 
-Cần đặc biệt thận trọng với **ngữ nghĩa của bộ lọc NetBox**: các mục trong `query_filters` có thể được kết hợp theo logic **OR** (hợp kết quả) tùy cách plugin chuyển thành truy vấn. Vì vậy, đừng thêm nhiều mục rồi mặc nhiên cho rằng chúng tương ứng phép AND. Hãy kiểm tra danh sách host thực tế hoặc ghép điều kiện theo API NetBox đã kiểm chứng.
+Be especially careful with **NetBox filter semantics**: items inside `query_filters` can be combined with **OR** logic (union of results) depending on how the plugin translates them into API queries. Therefore, do not add multiple entries assuming they act as an AND. Verify the actual host list or combine conditions per verified NetBox API behavior.
 
-Tùy chọn `validate_certs: true` yêu cầu kiểm tra chứng chỉ HTTPS. Nếu chứng chỉ chưa được trust, hãy cài CA đáng tin hoặc cấu hình trust phù hợp; tránh giải quyết lỗi bằng cách tắt kiểm tra TLS trong môi trường thật.
+`validate_certs: true` enforces HTTPS certificate validation. If a certificate is untrusted, install the trusted CA or configure proper trust; avoid fixing errors by disabling TLS verification in production environments.
 
-Nếu NetBox chứa nhiều loại đối tượng (device và VM), hãy xem xét phạm vi của `query_filters`, `device_query_filters` và `vm_query_filters`; không nhất thiết một filter dành cho device sẽ áp dụng giống hệt cho VM. Khi dùng NetBox làm nguồn chuẩn, việc cập nhật dữ liệu tài sản là trách nhiệm của quy trình quản lý asset.
+If NetBox stores multiple object types (devices and VMs), examine the scope of `query_filters`, `device_query_filters`, and `vm_query_filters`; a filter intended for devices does not necessarily apply identically to VMs. When using NetBox as the source of truth, keeping asset records up to date is the responsibility of the asset management workflow.
 
-### 5.3. Kiểm tra host và group nhận được
+### 5.3. Inspecting Returned Hosts and Groups
 
 ```bash
 ansible-inventory -i inventories/prod/netbox.yml --graph
 ansible-inventory -i inventories/prod/netbox.yml --list
 ```
 
-Nếu một máy đã có trong NetBox nhưng không xuất hiện, lần lượt kiểm tra: có tag đúng chưa, primary IP có tồn tại chưa, máy có bị filter loại bỏ không, token có quyền đọc đối tượng đó không và phiên bản plugin hỗ trợ thuộc tính tương ứng không.
+If a machine exists in NetBox but does not appear, check sequentially: whether it has the right tag, whether a primary IP exists, whether a filter excluded it, whether the token has permission to read that object, and whether the plugin version supports the corresponding attribute.
 
-Với một host cụ thể:
+For a specific host:
 
 ```bash
 ansible-inventory -i inventories/prod/netbox.yml --host web01.example.net
 ```
 
-Thay `web01.example.net` bằng **tên được plugin thực sự trả về**. Đừng giả định tên trong NetBox luôn bằng địa chỉ DNS/`ansible_host`. Khi debug, xác minh đồng thời host identity, địa chỉ kết nối, group và các biến thu được.
+Replace `web01.example.net` with **the exact name returned by the plugin**. Do not assume the name in NetBox always equals the DNS address/`ansible_host`. When debugging, verify host identity, connection address, groups, and resulting variables together.
 
-## 6. Lọc tài nguyên, tạo group và khai thác metadata một cách có chủ đích
+## 6. Filtering Resources, Grouping, and Using Metadata Intentionally
 
-Cấu hình nguồn inventory tốt phải xác định rõ **máy nào được quản lý** và **quy ước để playbook chọn máy**.
+A sound inventory source configuration must clearly define **which machines are managed** and **the conventions playbooks use to select them**.
 
-### Lọc từ nguồn để giảm phạm vi và thời gian truy vấn
+### Filtering at the Source to Reduce Scope and Query Time
 
-Với cloud, thường lọc theo region, trạng thái và tag môi trường. Với CMDB, có thể lọc theo tag quản lý, site hoặc vai trò. Bộ lọc nên khớp với phạm vi mà nhóm vận hành được phép tác động; một nguồn quá rộng có thể vô tình đưa máy của đội khác hoặc production vào phạm vi.
+In the cloud, filtering typically uses region, state, and environment tags. In a CMDB, it can use management tags, sites, or roles. Filters should match the scope the operations team is authorized to touch; an overly broad source could accidentally pull another team's or production machines into scope.
 
-**Ví dụ nghiệp vụ:** chỉ máy được gắn `Environment=staging` và đang chạy mới thuộc inventory staging. Kể cả khi sau này có một tag mới `Role=web`, host vẫn nằm trong nguồn staging và được tự động phân vào group `role_web` nếu cấu hình `keyed_groups` phù hợp.
+**Operational example:** only instances tagged `Environment=staging` and currently running belong to the staging inventory. Even if a new `Role=web` tag is added later, the host remains inside the staging source and is automatically placed into the `role_web` group if `keyed_groups` is configured properly.
 
-### Tạo group theo metadata có quy tắc
+### Creating Groups from Metadata by Convention
 
-Nếu nhóm có playbook:
+If the team has a playbook:
 
 ```yaml
 ---
-- name: Đặt cấu hình ứng dụng web
+- name: Configure web application
   hosts: role_web
   gather_facts: false
   tasks:
-    - name: Hiển thị host sẽ được quản lý
+    - name: Display hosts to be managed
       ansible.builtin.debug:
-        msg: "Đang chọn {{ inventory_hostname }}"
+        msg: "Selecting {{ inventory_hostname }}"
 ```
 
-thì group `role_web` phải thực sự được inventory plugin tạo ra, và mọi máy web phải mang metadata tương ứng. Nếu tag bị viết lệch (ví dụ `Web` thay vì `web`), group sinh ra có thể khác hoặc thiếu host. Nên chuẩn hóa tag và kiểm chứng group bằng `--graph` trước khi chạy playbook.
+then the `role_web` group must actually be created by the inventory plugin, and every web host must carry the corresponding metadata. If a tag has inconsistent casing (e.g., `Web` instead of `web`), the generated group may differ or omit hosts. Standardize tags and verify groups with `--graph` before running playbooks.
 
-`gather_facts: false` trong bài minh họa giúp ví dụ `debug` không cần thu thập facts qua kết nối máy đích; những playbook thật vẫn cần cơ chế kết nối và quyền truy cập hợp lệ khi thực hiện task.
+`gather_facts: false` in the illustration allows the `debug` example to run without gathering facts over target connections; real playbooks still need valid connectivity and permissions when executing tasks.
 
-### Phân biệt metadata gốc với biến Ansible cần dùng
+### Separating Raw Metadata from Ansible Variables You Use
 
-Metadata do cloud hoặc CMDB trả về có thể chứa dữ liệu phức tạp. Thay vì để mọi playbook phụ thuộc cấu trúc API, bạn có thể dùng `compose` để tạo những biến ổn định như `ansible_host` hoặc một tên biến nghiệp vụ riêng. Khi biểu thức được tính trong quá trình xây inventory, một số biến magic runtime như `hostvars` hoặc `groups` chưa sẵn có, nên không dùng chúng như thể playbook đã bắt đầu chạy.
+Metadata returned by a cloud or CMDB can have complex structures. Rather than making every playbook depend on the API schema, you can use `compose` to produce stable variables like `ansible_host` or an internal business variable. Because expressions are evaluated while building inventory, some runtime magic variables such as `hostvars` or `groups` are not yet available, so do not reference them as if a playbook had already started running.
 
-## 7. Kết hợp nhiều nguồn inventory
+## 7. Combining Multiple Inventory Sources
 
-Một hệ thống có thể vừa có máy cloud vừa có máy on-premises. Ansible cho phép nạp **nhiều nguồn** trong cùng một invocation:
+An environment may contain both cloud and on-premises machines. Ansible lets you load **multiple sources** in a single invocation:
 
 ```bash
 ansible-inventory \
@@ -342,21 +342,21 @@ ansible-inventory \
   --graph
 ```
 
-Lệnh chỉ minh họa cơ chế kết hợp; **không nên trộn staging với production trong cùng lệnh triển khai thật** nếu chưa thiết kế chủ đích, vì playbook `hosts: all` có thể chọn cả hai nguồn. Khi kết hợp thực tế, nên dùng những nguồn có cùng phạm vi quản lý và giới hạn host rõ ràng.
+This command only illustrates the combination mechanism; **do not mix staging and production in the same real deployment command** unless intentionally designed, because a `hosts: all` playbook could target both sources. In practice, combine sources sharing the same management scope and enforce explicit host limits.
 
-Bạn cũng có thể dùng thư mục inventory chứa nhiều nguồn. Khi chọn cả thư mục bằng `-i`, Ansible có quy tắc phát hiện nguồn và bỏ qua một số đuôi tệp nhất định. Vì thế, **đừng giả định mọi file nằm trong thư mục đều được nạp**; hãy kiểm tra bằng `ansible-inventory --graph` và tài liệu về inventory directories.
+You can also use an inventory directory containing multiple sources. When passing a directory via `-i`, Ansible applies source discovery rules and ignores certain file extensions. Therefore, **do not assume every file in the directory is loaded**; check with `ansible-inventory --graph` and the inventory directories documentation.
 
-### Nhận diện và xử lý host trùng tên
+### Identifying and Handling Duplicate Host Names
 
-Nếu AWS dùng tên `web01` và CMDB cũng có `web01`, Ansible có thể gộp cùng một `inventory_hostname` từ nhiều nguồn, khiến các biến trộn lẫn và lựa chọn địa chỉ kết nối khó dự đoán. Hãy đặt quy tắc tên định danh duy nhất hoặc tách nguồn theo phạm vi. Với AWS, instance ID thường ít gây va chạm hơn tag tên hiển thị; với CMDB, có thể dùng hostname chuẩn hóa theo domain.
+If AWS has a host named `web01` and the CMDB also has `web01`, Ansible may merge the same `inventory_hostname` across sources, mixing variables and making the chosen connection address unpredictable. Establish unique identifier rules or keep sources separated by scope. In AWS, instance IDs collide far less often than display-name tags; in a CMDB, you can use domain-qualified hostnames.
 
-Khi nạp nhiều nguồn, các group cũng có thể trùng tên. Trước khi dùng `hosts: all` hoặc một group chung, cần kiểm tra chính xác tập host đã tổng hợp.
+When loading multiple sources, groups can also share names. Before using `hosts: all` or a shared group, verify the exact aggregated host set.
 
-## 8. Cache inventory và độ tươi dữ liệu
+## 8. Inventory Caching and Data Freshness
 
-Nếu mỗi lần đọc inventory đều gọi API lớn, quá trình chạy có thể chậm và tốn hạn mức truy vấn (*rate limit*). Nhiều inventory plugin hỗ trợ cache, nhưng cần cấu hình **cache plugin/backend phù hợp**. Chỉ viết `cache: true` chưa chắc tạo được cache bền vững giữa các lần chạy.
+If every inventory read triggers large API calls, runs can become slow and consume API rate limits. Many inventory plugins support caching, but require configuring an **appropriate cache plugin/backend**. Writing `cache: true` alone does not guarantee persistent caching across runs.
 
-Ví dụ cấu hình cache có thể được hỗ trợ bởi một inventory plugin:
+Example cache configuration supported by an inventory plugin:
 
 ```yaml
 cache: true
@@ -365,32 +365,32 @@ cache_connection: ./.ansible-cache/inventory
 cache_timeout: 300
 ```
 
-Đây là **đoạn cấu hình bổ sung minh họa**, đặt trong tệp nguồn plugin có hỗ trợ các khóa trên, không phải một inventory hoàn chỉnh. Đường dẫn cache phải tồn tại và có quyền ghi trên control node; tùy backend, đường dẫn có thể mang ý nghĩa khác. Hãy kiểm tra bằng `ansible-doc -t inventory <tên_plugin>` và tài liệu cache plugin tương ứng. Dữ liệu cache cần được bảo vệ vì có thể chứa metadata nội bộ.
+This is an **illustrative configuration snippet** placed inside a plugin source file that supports those keys, not a standalone inventory. The cache path must exist and be writable on the control node; depending on the backend, the path may have different semantics. Check `ansible-doc -t inventory <plugin_name>` and the cache plugin documentation. Cache data must be protected because it can contain internal metadata.
 
-| Ưu tiên | Thiết lập gợi ý | Đánh đổi |
+| Priority | Suggested setup | Trade-off |
 | --- | --- | --- |
-| Phát hiện thay đổi ngay | Cache tắt hoặc TTL rất ngắn | Nhiều lệnh API, dễ chịu ảnh hưởng rate limit |
-| CI chạy nhiều lần liên tiếp | Cache TTL vừa phải, backend chia sẻ phù hợp | Có thể nhìn thấy host vừa bị xóa hoặc chưa thấy host mới |
-| Môi trường nhiều tài khoản/vùng | Cache tách theo nguồn và phạm vi | Thêm vận hành và nguy cơ cấu hình sai đường dẫn |
-| Thay đổi production cần chính xác | Kiểm tra lại inventory ngay trước triển khai | Cần dành thời gian truy vấn và đối chiếu nguồn |
+| Immediate change detection | Cache disabled or very short TTL | More API calls, more exposed to rate limits |
+| Repeated consecutive CI runs | Moderate TTL, suitable shared backend | May still see recently deleted hosts or miss new ones |
+| Multi-account/multi-region environment | Separate cache per source and scope | Additional operational overhead and path misconfiguration risk |
+| Production changes requiring accuracy | Re-verify inventory immediately before deployment | Time spent querying and reconciling with the source |
 
-**Cache không có nghĩa là inventory luôn chính xác.** Nó lưu kết quả tại một thời điểm. Nếu autoscaling thay đổi số máy trong TTL, kết quả lúc chạy có thể khác hệ thống hiện tại; một API đang lỗi cũng có thể khiến việc làm mới không hoàn thành.
+**Caching does not mean the inventory is always accurate.** It stores results from a point in time. If autoscaling changes host counts within the TTL, runtime results may differ from current infrastructure; a failing API can also prevent cache refresh from completing.
 
-Inventory động cũng **không liên tục theo dõi host trong lúc playbook đang chạy** theo mặc định. Khi một lượt chạy đã xây inventory và bắt đầu thực thi, việc máy mới xuất hiện sau đó không tự bổ sung vào tập host của lượt chạy.
+Dynamic inventory also **does not continuously watch for new hosts while a playbook is running** by default. Once a run has built inventory and started executing, newly created machines are not automatically added to the current play's host set.
 
-## 9. Xác minh an toàn trước khi chạy playbook
+## 9. Safety Verification Before Running a Playbook
 
-Một quy trình kiểm tra theo mức rủi ro tăng dần:
+A verification workflow ordered by increasing risk:
 
-1. **Xác minh collection và plugin**: `ansible-galaxy collection list`, `ansible-doc -t inventory ...`; kiểm tra SDK và quyền API.
-2. **Xác minh cấu hình đang dùng**: `ansible --version`, `ansible-config dump --only-changed`, đường dẫn `-i` và biến môi trường.
-3. **Truy vấn inventory không thực thi task**: `ansible-inventory -i <source> --graph`.
-4. **Kiểm tra tập host và thuộc tính quan trọng**: `--list` và `--host <tên_host>`; tránh lưu output nhạy cảm trong log công khai.
-5. **Xem trước phạm vi playbook**: `ansible-playbook -i <source> playbooks/site.yml --list-hosts`.
-6. **Kiểm tra kết nối khi đã xác định đúng phạm vi**: dùng lệnh ad-hoc hoặc playbook thử trên một nhóm nhỏ trong môi trường được phép.
-7. **Xem trước thay đổi** bằng `--check --diff` với những module hỗ trợ; sau đó mới tiến hành chạy thật theo quy trình triển khai.
+1. **Verify collections and plugins:** `ansible-galaxy collection list`, `ansible-doc -t inventory ...`; verify SDKs and API permissions.
+2. **Verify active configuration:** `ansible --version`, `ansible-config dump --only-changed`, `-i` paths, and environment variables.
+3. **Query inventory without running tasks:** `ansible-inventory -i <source> --graph`.
+4. **Inspect host set and key attributes:** `--list` and `--host <host_name>`; avoid storing sensitive output in public logs.
+5. **Preview playbook scope:** `ansible-playbook -i <source> playbooks/site.yml --list-hosts`.
+6. **Test connectivity once scope is confirmed:** use an ad-hoc command or test playbook on a small group in an authorized environment.
+7. **Preview changes** with `--check --diff` for supported modules; only then proceed with the real run according to deployment procedures.
 
-Ví dụ chỉ **liệt kê host**, chưa có tác động trên máy đích:
+Example that only **lists hosts**, making no changes on target machines:
 
 ```bash
 ansible-inventory -i inventories/staging/cloud.aws_ec2.yml --graph
@@ -400,11 +400,11 @@ ansible-playbook \
   --list-hosts
 ```
 
-Nếu một lệnh hiển thị số host lớn bất thường, dừng ở bước kiểm tra nguồn: đọc lại filter, tài khoản cloud, region và group. Trước khi thao tác production, nên xác nhận bằng một tiêu chí độc lập (ví dụ tag chủ sở hữu hoặc danh sách asset đã được phê duyệt) nếu hệ thống có yêu cầu quản trị chặt.
+If a command shows an unusually large number of hosts, stop at the source verification step: re-read filters, cloud accounts, regions, and groups. Before touching production, confirm against an independent criterion (such as owner tag or an approved asset list) if strict governance applies.
 
-### Khi nào nên dùng `--limit`?
+### When Should You Use `--limit`?
 
-`--limit` thu hẹp host được chọn **sau khi inventory đã được xây**. Nó hữu ích để chạy thử hoặc triển khai theo đợt:
+`--limit` narrows the selected hosts **after the inventory has already been built**. It is useful for test runs or phased rollouts:
 
 ```bash
 ansible-playbook \
@@ -414,72 +414,72 @@ ansible-playbook \
   --check --diff
 ```
 
-`--limit` giúp giảm phạm vi tác động, nhưng **không thay thế bộ lọc của nguồn**. Nếu cấu hình inventory đang lấy dữ liệu từ nhiều tài khoản ngoài dự kiến, vẫn cần sửa scope truy vấn trước để tránh lộ metadata hoặc nhập nhầm host.
+`--limit` reduces blast radius, but **does not replace source-level filtering**. If the inventory configuration is querying unexpected accounts, fix the query scope first to prevent metadata leakage or accidental host inclusion.
 
-### Bảo mật thông tin inventory
+### Securing Inventory Information
 
-- Tạo IAM role hoặc API token có quyền đọc vừa đủ; cấp credential qua môi trường runtime, role identity hoặc secret manager.
-- Hạn chế in `ansible-inventory --list` ở pipeline có log công khai: metadata có thể tiết lộ IP, hostname, tag nội bộ hoặc thông tin nhạy cảm khác.
-- Giữ `validate_certs: true` khi gọi HTTPS tới CMDB; bảo vệ đường dẫn mạng từ control node đến nguồn API và máy đích.
-- Không đưa khóa bí mật vào inventory được lưu trong Git. **Ansible Vault** phù hợp để mã hóa dữ liệu bí mật lưu trong file, nhưng không thay thế cơ chế quản lý IAM/token và không tự che secret trong output.
-- Cố định phiên bản collection và đánh giá thay đổi cấu trúc hostvars khi nâng cấp. Dữ liệu inventory là đầu vào ảnh hưởng trực tiếp tập host được thao tác.
+- Create an IAM role or API token with sufficient read-only permissions; inject credentials via the runtime environment, role identity, or secret manager.
+- Avoid printing `ansible-inventory --list` in pipelines with public logs: metadata can expose IPs, hostnames, internal tags, or other sensitive details.
+- Keep `validate_certs: true` on HTTPS calls to CMDBs; protect network paths from the control node to both the API source and target machines.
+- Never put secret keys into inventory files stored in Git. **Ansible Vault** is suitable for encrypting secret data stored in files, but it does not replace IAM/token management and does not automatically redact secrets in output.
+- Pin collection versions and evaluate hostvars structure changes when upgrading. Inventory data directly determines which hosts are targeted.
 
-## 10. Lỗi thường gặp và hướng xử lý
+## 10. Common Errors and How to Handle Them
 
-| Triệu chứng | Nguyên nhân cần kiểm tra | Hướng xử lý |
+| Symptom | Cause to investigate | Resolution |
 | --- | --- | --- |
-| Không load được `amazon.aws.aws_ec2` | Collection/SDK thiếu hoặc phiên bản không tương thích | Xem `ansible-doc`, môi trường Python và danh sách collection |
-| File EC2 bị bỏ qua | Tên file không kết thúc bằng `aws_ec2.yml` hoặc `aws_ec2.yaml` | Đổi tên theo quy tắc plugin rồi chạy lại `--graph` |
-| API báo 401/403 | Token/IAM identity thiếu quyền, hết hạn hoặc sai tài khoản | Kiểm tra danh tính đang dùng và quyền **đọc** API cần thiết |
-| Inventory không có host | Region/scope sai, filter quá chặt, đối tượng không có tag | So sánh kết quả API và kiểm tra từng điều kiện lọc |
-| `--graph` đúng nhưng SSH lỗi | IP không định tuyến được, tài khoản/key sai, security group/firewall chặn | Kiểm tra `ansible_host`, mạng và quyền truy cập máy |
-| Host gia nhập sai group | Tag/role/site không nhất quán hoặc tên field đổi | Xem `--host`; chuẩn hóa metadata và phiên bản plugin |
-| Có host đã bị xóa | Cache còn dữ liệu hoặc API/CMDB chưa cập nhật | Đối chiếu TTL, làm mới nguồn và sửa source of truth |
-| Host từ cloud và CMDB bị gộp | Trùng `inventory_hostname` giữa nhiều nguồn | Thiết kế tên duy nhất và giảm phạm vi kết hợp |
-| NetBox báo lỗi TLS | CA chưa được trust hoặc endpoint sai | Xác minh chứng chỉ và cài CA hợp lệ, không tắt xác minh tùy tiện |
-| Triển khai chạm nhiều máy ngoài dự kiến | Bộ lọc nguồn quá rộng, `--limit` không đúng hoặc `hosts: all` | Kiểm tra `--graph`, `--list-hosts` và nguồn `-i` trước khi chạy |
-| Query inventory chậm | Quá nhiều region/đối tượng, gọi API lặp lại hoặc bị rate limit | Lọc sớm, giảm phạm vi, xem xét cache có TTL phù hợp |
+| Unable to load `amazon.aws.aws_ec2` | Missing collection/SDK or incompatible versions | Check `ansible-doc`, Python environment, and collection list |
+| EC2 file is ignored | Filename does not end with `aws_ec2.yml` or `aws_ec2.yaml` | Rename per plugin rules and re-run `--graph` |
+| API returns 401/403 | Token/IAM identity lacks permissions, expired, or wrong account | Verify active identity and required **read** API permissions |
+| Inventory has no hosts | Wrong region/scope, overly strict filters, objects lack tags | Compare against raw API results and check each filter condition |
+| `--graph` works but SSH fails | Unroutable IP, wrong account/key, blocked by security group/firewall | Check `ansible_host`, network, and machine access permissions |
+| Hosts join the wrong group | Inconsistent tags/roles/sites or renamed fields | Check `--host`; standardize metadata and plugin version |
+| Deleted hosts still appear | Stale cache data or API/CMDB not yet updated | Check TTL, refresh source, and fix the source of truth |
+| Cloud and CMDB hosts merged | Duplicate `inventory_hostname` across multiple sources | Design unique names and narrow combined scope |
+| NetBox reports TLS error | Untrusted CA or wrong endpoint | Verify certificates and install valid CA; do not disable verification arbitrarily |
+| Deployment touches unexpected hosts | Overly broad source filters, wrong `--limit`, or `hosts: all` | Check `--graph`, `--list-hosts`, and `-i` sources before running |
+| Slow inventory query | Too many regions/objects, repeated API calls, or rate limits | Filter early, reduce scope, consider caching with an appropriate TTL |
 
-Khi gặp lỗi, tách rõ **bốn lớp** để chẩn đoán: *phát hiện plugin và parse YAML → xác thực/call API → tạo host/group/vars → kết nối và chạy task*. Việc mở rộng quyền IAM không giúp sửa lỗi tên file; ngược lại, đổi cấu hình SSH không giải quyết được lỗi API 403.
+When troubleshooting, clearly separate **four layers**: *plugin discovery and YAML parsing → authentication/API calls → host/group/vars generation → target connection and task execution*. Expanding IAM permissions will not fix a wrong filename; conversely, changing SSH settings will not resolve an API 403 error.
 
-## 11. Thực hành và câu hỏi tự kiểm tra
+## 11. Practice and Self-Check Questions
 
-### Bài thực hành trên môi trường được phép
+### Lab Exercise in an Authorized Environment
 
-1. Chọn nguồn mà bạn có quyền đọc: một tài khoản AWS thử nghiệm hoặc NetBox sandbox. Xác nhận có một vài máy/asset gắn metadata rõ ràng.
-2. Cài collection phù hợp với phiên bản Ansible đang dùng. Kiểm tra plugin qua `ansible-doc -t inventory`.
-3. Tạo một tệp `*.aws_ec2.yml` hoặc `netbox.yml` trong dự án theo ví dụ, sửa region/tag/API endpoint theo thực tế. Cấp credential bằng phương thức an toàn, không ghi vào file.
-4. Chạy `ansible-inventory -i <tệp_nguồn> --graph`; ghi lại số host và group. Kiểm tra một host bằng `--host` để xác nhận địa chỉ kết nối.
-5. Thay đổi một tag hoặc thông tin role **trong môi trường thử nghiệm**, làm mới inventory và xem group có cập nhật không. Nếu bật cache, ghi nhận ảnh hưởng của TTL.
-6. Thêm một filter để thu hẹp tập asset; xác nhận inventory chỉ còn những host đúng phạm vi.
-7. Viết playbook `hosts: <group_tạo_động>` có task `debug`, xem danh sách host bằng `--list-hosts` trước khi cân nhắc chạy thật.
+1. Pick a source you have read access to: a test AWS account or a NetBox sandbox. Confirm a few machines/assets have clear metadata tags.
+2. Install the collection matching your Ansible version. Inspect the plugin via `ansible-doc -t inventory`.
+3. Create a `*.aws_ec2.yml` or `netbox.yml` file in your project following the examples, adjusting region/tags/API endpoint to match reality. Supply credentials securely without writing them into the file.
+4. Run `ansible-inventory -i <source_file> --graph`; record host and group counts. Inspect one host with `--host` to verify its connection address.
+5. Change a tag or role value **in the test environment**, refresh inventory, and see whether the group updates. If caching is enabled, note the effect of TTL.
+6. Add a filter to narrow the asset set; verify the inventory only retains hosts within scope.
+7. Write a playbook targeting `hosts: <dynamic_group>` with a `debug` task, and inspect the host list with `--list-hosts` before considering a real run.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-**1. Vì sao dynamic inventory phù hợp với môi trường autoscaling?**  
-Vì danh sách host được truy vấn từ nguồn cập nhật thay vì phải sửa thủ công file tĩnh mỗi lần tạo/xóa máy.
+**1. Why is dynamic inventory well suited for autoscaling environments?**  
+Because the host list is queried from an up-to-date source instead of manually editing static files whenever machines are created or deleted.
 
-**2. File cấu hình plugin EC2 cần đặt tên theo quy tắc nào?**  
-Phải kết thúc bằng `aws_ec2.yml` hoặc `aws_ec2.yaml`, chẳng hạn `cloud.aws_ec2.yml`.
+**2. What naming rule must an EC2 plugin configuration file follow?**  
+It must end in `aws_ec2.yml` or `aws_ec2.yaml`, such as `cloud.aws_ec2.yml`.
 
-**3. Vì sao nên tách `inventory_hostname` khỏi `ansible_host`?**  
-Tên inventory có thể là ID ổn định, còn `ansible_host` là IP/DNS thực tế để kết nối và có thể thay đổi theo mạng.
+**3. Why separate `inventory_hostname` from `ansible_host`?**  
+The inventory name can be a stable ID, while `ansible_host` is the actual IP/DNS used to connect, which may change with networking.
 
-**4. API NetBox trả asset nhưng Ansible không SSH được; có phải inventory sai không?**  
-Chưa chắc. Inventory có thể đọc đúng, nhưng mạng, xác thực hoặc cấu hình connection plugin chưa hợp lệ.
+**4. NetBox API returns assets, but Ansible cannot SSH; is the inventory necessarily wrong?**  
+Not necessarily. The inventory may be reading accurately while network routing, authentication, or connection plugin settings are invalid.
 
-**5. Chỉ có `cache: true` đã bảo đảm host luôn mới nhất chưa?**  
-Không. Cần backend phù hợp, hiểu TTL và biết rằng dữ liệu cache có thể cũ hơn API.
+**5. Does setting `cache: true` alone ensure hosts are always up to date?**  
+No. You need an appropriate backend, an understanding of TTL, and awareness that cached data can be older than the API.
 
-**6. `--limit role_web` có ngăn việc plugin truy vấn tài khoản cloud khác không?**  
-Không. `--limit` thu hẹp host để chạy, còn tài khoản/region/filter của inventory plugin quyết định phạm vi truy vấn API.
+**6. Does `--limit role_web` stop the plugin from querying other cloud accounts?**  
+No. `--limit` narrows execution hosts, whereas the inventory plugin's account/region/filters determine API query scope.
 
-**7. Nếu mất quyền truy cập API ở thời điểm chạy, điều gì xảy ra?**  
-Việc tạo hoặc làm mới inventory có thể thất bại hoặc trả về dữ liệu thiếu tùy plugin/cache. Cần xem lỗi, không được mặc nhiên coi kết quả rỗng là không có máy cần quản lý.
+**7. What happens if API access is lost at runtime?**  
+Inventory generation or refresh may fail or return incomplete data depending on the plugin/cache. You must inspect errors rather than assuming an empty result means no machines exist to manage.
 
-Kỹ năng cần nắm là **biến dữ liệu tài nguyên bên ngoài thành một tập host có phạm vi kiểm soát, group có ý nghĩa và biến kết nối đúng**, rồi kiểm tra kỹ tập host trước khi chạy playbook. Một nguồn inventory động tốt giúp Ansible theo kịp hạ tầng thay đổi, đồng thời giữ được khả năng tái lập, quản lý bí mật và vận hành nhiều máy nhất quán.
+The core skill is **turning external resource data into a scoped host set with meaningful groups and accurate connection variables**, then carefully verifying the host set before running playbooks. A well-configured dynamic inventory keeps Ansible synchronized with changing infrastructure while preserving reproducibility, secret management, and consistent multi-host operations.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
 - [Ansible — Working with dynamic inventory](https://docs.ansible.com/projects/ansible/latest/inventory_guide/intro_dynamic_inventory.html)
 - [Ansible — amazon.aws.aws_ec2 inventory plugin](https://docs.ansible.com/projects/ansible/latest/collections/amazon/aws/aws_ec2_inventory.html)

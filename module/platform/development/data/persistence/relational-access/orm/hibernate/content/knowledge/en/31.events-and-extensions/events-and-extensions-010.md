@@ -1,21 +1,21 @@
-# Phân biệt sự kiện nội bộ ORM với sự kiện nghiệp vụ cần công bố sau commit
+# Distinguishing Internal ORM Events from Business Events Published After Commit
 
-Trong Hibernate, từ **sự kiện** có thể chỉ những thứ rất khác nhau: một hàng vừa được `INSERT` trong lúc `flush`, một entity được nạp vào persistence context, một đơn hàng chuyển sang trạng thái **Đã thanh toán**, hoặc một thông điệp cần gửi sang hệ thống vận chuyển. Nếu gộp tất cả thành “event” và gửi message ngay trong một JPA callback, ứng dụng có thể gửi thông báo cho **một transaction sau đó bị rollback**, mất sự kiện khi process crash, hoặc tạo thông điệp trùng lặp khi retry.
+In Hibernate, the word **event** can refer to very different things: a row just `INSERT`ed during `flush`, an entity loaded into the persistence context, an order transitioning to **Paid**, or a message to send to a shipping system. If all of these are lumped together as "events" and messages are sent straight inside a JPA callback, an application can send notifications for **a transaction that subsequently rolls back**, lose events on process crashes, or produce duplicate messages on retries.
 
-Cần phân biệt ba lớp:
+Three layers must be distinguished:
 
-1. **Sự kiện nội bộ ORM (persistence/lifecycle event):** Phản ánh hoạt động kỹ thuật của Hibernate với entity và SQL như `@PrePersist`, `@PostUpdate`, `PreInsertEvent`, `PostInsertEvent`. Chúng gắn với *persistence lifecycle*, **không có nghĩa transaction đã commit**.
-2. **Sự kiện nghiệp vụ (domain event):** Phản ánh một sự thật trong ngôn ngữ nghiệp vụ, ví dụ `OrderPaid`, `SubscriptionCancelled`, `InventoryReserved`. Sự kiện được tạo khi quy tắc nghiệp vụ được thực thi; không phụ thuộc việc Hibernate chạy một `INSERT` hay `UPDATE` cụ thể.
-3. **Công bố sự kiện sau commit (post-commit notification/integration event):** Chỉ cho các hệ thống bên ngoài quan sát thay đổi khi transaction ghi dữ liệu đã commit thành công. Có thể dùng `@TransactionalEventListener(phase = AFTER_COMMIT)` cho thông báo *best-effort trong cùng process* hoặc **transactional outbox** khi cần truyền đáng tin cậy qua broker/webhook.
+1. **Internal ORM events (persistence/lifecycle events):** Reflect Hibernate's technical activity with entities and SQL, such as `@PrePersist`, `@PostUpdate`, `PreInsertEvent`, `PostInsertEvent`. They bind to the *persistence lifecycle*, **not meaning the transaction committed**.
+2. **Business events (domain events):** Reflect a fact in business language, such as `OrderPaid`, `SubscriptionCancelled`, `InventoryReserved`. Events are created when business rules execute; they do not depend on whether Hibernate runs a specific `INSERT` or `UPDATE`.
+3. **Post-commit event publishing (post-commit notification/integration events):** Allow external systems to observe changes only once the data-writing transaction commits successfully. You can use `@TransactionalEventListener(phase = AFTER_COMMIT)` for *best-effort in-process* notifications or a **transactional outbox** when reliable delivery via broker/webhook is required.
 
-Ví dụ ngắn:
+Brief example:
 
 ~~~java
 @Transactional
 public void payOrder(UUID orderId) {
     Order order = orders.findById(orderId).orElseThrow();
 
-    order.markPaid();  // Nghiệp vụ: đơn chuyển trạng thái PAID.
+    order.markPaid();  // Business logic: order transitions to PAID.
 
     publisher.publishEvent(new OrderPaid(
         order.getId(),
@@ -25,33 +25,33 @@ public void payOrder(UUID orderId) {
 }
 ~~~
 
-Lời gọi `publishEvent()` trên **Spring ApplicationEventPublisher** có thể diễn ra khi transaction còn mở. Nếu listener là `@EventListener`, nó có thể chạy *ngay*. Nếu listener dùng `@TransactionalEventListener(phase = AFTER_COMMIT)`, Spring sẽ đăng ký xử lý sau khi transaction commit. Nhưng **ngay cả AFTER_COMMIT cũng chưa phải hệ thống gửi message bền vững**, vì process có thể chết sau commit nhưng trước khi listener hoàn tất.
+The `publishEvent()` call on **Spring `ApplicationEventPublisher`** can occur while the transaction is still open. If the listener is `@EventListener`, it may run *immediately*. If the listener uses `@TransactionalEventListener(phase = AFTER_COMMIT)`, Spring schedules processing after the transaction commits. Yet **even `AFTER_COMMIT` is not a durable messaging system**, because the process can die after commit before the listener completes.
 
-> **Phạm vi:** Ví dụ sử dụng Java 17+, Jakarta Persistence, Hibernate ORM 6.x, Spring Framework 6.x và Spring Data JPA. Những API `org.hibernate.event.spi.*` là Hibernate-specific; các callback `jakarta.persistence.*` thuộc JPA. Đoạn code làm ví dụ nghiệp vụ tự chứa, tên package/import và cấu hình broker có thể được điều chỉnh theo ứng dụng. Hành vi retry, transaction synchronization, event multicaster và provider versions cần được kiểm chứng trên stack thực tế.
+> **Scope:** Examples use Java 17+, Jakarta Persistence, Hibernate ORM 6.x, Spring Framework 6.x, and Spring Data JPA. APIs in `org.hibernate.event.spi.*` are Hibernate-specific; `jakarta.persistence.*` callbacks belong to JPA. Code snippets illustrate self-contained business logic; package names/imports and broker configurations can be adapted per application. Retry behavior, transaction synchronization, event multicasters, and provider versions must be verified on your actual stack.
 
-## 1. Mục tiêu của bài
+## 1. Objectives of This Lesson
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vì sao `@PostPersist`/`@PostUpdate` **không tương đương** “database đã commit”.
-- Phân biệt Hibernate event listeners, JPA lifecycle callbacks, Spring application events và domain/integration events.
-- Chọn đúng nơi tạo domain event và đúng thời điểm gây side effect bên ngoài.
-- Hiểu Spring `@EventListener`, `@TransactionalEventListener` và các phase `BEFORE_COMMIT`, `AFTER_COMMIT`, `AFTER_ROLLBACK`, `AFTER_COMPLETION`.
-- Giải thích giới hạn của listener chạy sau commit, bao gồm mất sự kiện khi crash và lỗi phát sinh sau khi dữ liệu đã commit.
-- Thiết kế transactional outbox để ghi dữ liệu nghiệp vụ và sự kiện trong cùng transaction.
-- Xử lý retries, duplicate deliveries, ordering, idempotency, metrics và integration tests.
+- Explain why `@PostPersist`/`@PostUpdate` **are not equivalent** to "the database committed."
+- Distinguish Hibernate event listeners, JPA lifecycle callbacks, Spring application events, and domain/integration events.
+- Choose the right place to create domain events and the right timing for external side effects.
+- Understand Spring `@EventListener`, `@TransactionalEventListener`, and the `BEFORE_COMMIT`, `AFTER_COMMIT`, `AFTER_ROLLBACK`, and `AFTER_COMPLETION` phases.
+- Explain limits of post-commit listeners, including event loss on crash and errors occurring after data has committed.
+- Design a transactional outbox to write business data and events within the same transaction.
+- Handle retries, duplicate deliveries, ordering, idempotency, metrics, and integration tests.
 
-## 2. Đặt sự kiện vào đúng trục thời gian
+## 2. Placing Events on the Right Timeline
 
-Giả sử một transaction thanh toán đơn hàng:
+Suppose an order payment transaction:
 
 ~~~text
 BEGIN TRANSACTION
     |
     | Load Order
-    | Kiểm tra điều kiện thanh toán
-    | Thay đổi Order.status = PAID
-    | Tạo domain event OrderPaid
+    | Validate payment conditions
+    | Set Order.status = PAID
+    | Create domain event OrderPaid
     |
     | Hibernate flush
     |   -> SQL UPDATE orders ...
@@ -59,19 +59,19 @@ BEGIN TRANSACTION
     |
 COMMIT
     |
-    | Database commit thành công
+    | Database commit succeeds
     |
     | Post-commit listener / outbox dispatcher
     |   -> Email, Kafka, webhook, search indexing ...
 ~~~
 
-**Mốc quyết định là COMMIT**, không phải thời điểm field Java đổi, không phải lúc `save()`, không phải lúc SQL `UPDATE` đã được gửi, và cũng không phải lúc `flush()` xong.
+**The decisive milestone is COMMIT**, not when a Java field changes, not at `save()`, not when SQL `UPDATE` is sent, and not when `flush()` completes.
 
-Transaction có thể rollback ở bất cứ thời điểm nào trước khi commit thành công: kiểm tra ràng buộc thất bại, optimistic lock conflict, deadlock, exception của service, timeout hoặc business rule thất bại.
+A transaction can roll back at any point before commit succeeds: constraint violations, optimistic lock conflicts, deadlocks, service exceptions, timeouts, or failed business rules.
 
-## 3. Một nghiệp vụ, nhiều thay đổi persistence
+## 3. One Business Operation, Multiple Persistence Changes
 
-Một hành động `OrderPaid` có thể gây ra:
+One `OrderPaid` action can cause:
 
 - `UPDATE orders SET status='PAID'`.
 - `INSERT payments`.
@@ -79,43 +79,43 @@ Một hành động `OrderPaid` có thể gây ra:
 - `UPDATE coupons`.
 - `INSERT outbox_messages`.
 
-Đây là **nhiều thay đổi dữ liệu** nhưng có thể chỉ là **một sự kiện nghiệp vụ**: “Đơn hàng X đã được xác nhận thanh toán”.
+These are **multiple data changes** yet may represent **one business event**: "Order X has been confirmed paid."
 
-Ngược lại, một JPA `@PostUpdate` có thể xảy ra khi:
+Conversely, a JPA `@PostUpdate` can run when:
 
-- Nhân viên sửa ghi chú đơn hàng.
-- Job sửa `updated_at`.
-- Đồng bộ dữ liệu thay đổi một field kỹ thuật.
-- Nghiệp vụ thực sự chuyển sang `PAID`.
+- Staff edits an order note.
+- A job updates `updated_at`.
+- A data sync modifies a technical field.
+- Business logic actually transitions to `PAID`.
 
-Do đó, **không suy luận một domain event chỉ từ việc có ORM UPDATE** mà không biết transition và business invariant nào đã xảy ra.
+Therefore, **never infer a domain event merely from an ORM UPDATE** without knowing which transition and business invariants occurred.
 
-## 4. Ba loại sự kiện qua bảng so sánh
+## 4. Comparing the Three Event Types
 
-| Đặc điểm | ORM lifecycle event | Domain event | Integration event sau commit |
+| Feature | ORM Lifecycle Event | Domain Event | Post-Commit Integration Event |
 |---|---|---|---|
-| Ví dụ | `PostUpdateEvent`, `@PostPersist` | `OrderPaid`, `StockReserved` | `OrderPaidV1` gửi broker |
-| Ngôn ngữ | Entity/SQL/mapping | Ngôn ngữ nghiệp vụ | Hợp đồng giữa systems |
-| Tạo khi nào | Theo ORM lifecycle/flush | Khi aggregate thực hiện transition | Sau hoặc cùng lúc tạo bản ghi outbox trong transaction |
-| Có nghĩa commit thành công? | **Không** | Chưa chắc, nếu được tạo trong transaction đang mở | Chỉ nên công bố ra ngoài sau dữ liệu commit |
-| Có thể bị gọi do thay đổi kỹ thuật? | Có | Không nên | Theo domain event đã được chọn |
-| Phạm vi | Persistence provider | Domain/application | Giữa services/processes |
-| Độ bền mặc định | Không | Tùy nơi lưu | Phụ thuộc transport/outbox |
-| Retry/idempotency mặc định | Không đảm bảo | Không đảm bảo | Phải thiết kế rõ |
-| Coupling | Mapping và Hibernate SPI | Aggregate/business language | Event schema và consumer contract |
+| Examples | `PostUpdateEvent`, `@PostPersist` | `OrderPaid`, `StockReserved` | `OrderPaidV1` sent to broker |
+| Language | Entity/SQL/mapping | Business language | Contract between systems |
+| When created | Per ORM lifecycle/flush | When aggregate performs transition | After or alongside outbox row creation in transaction |
+| Means commit succeeded? | **No** | Not guaranteed, if created in an open transaction | Should only be published externally after data commits |
+| Can fire due to technical edits? | Yes | Should not | Follows selected domain event |
+| Scope | Persistence provider | Domain/application | Across services/processes |
+| Default durability | None | Depends on storage | Depends on transport/outbox |
+| Default retry/idempotency | Not guaranteed | Not guaranteed | Must be explicitly designed |
+| Coupling | Mapping and Hibernate SPI | Aggregate/business language | Event schema and consumer contract |
 
-**Domain event là điều đã xảy ra trong nghiệp vụ**; **integration event là cách truyền một sự thật đã commit tới bên ngoài**. Nhiều hệ thống dùng tên tương tự cho hai loại, nhưng ranh giới transaction và trách nhiệm delivery vẫn khác.
+**A domain event is what happened in the business**; **an integration event is how a committed fact is communicated externally**. Many systems use similar names for both, yet transaction boundaries and delivery responsibilities remain distinct.
 
-## 5. JPA lifecycle callbacks là gì?
+## 5. What Are JPA Lifecycle Callbacks?
 
-JPA hỗ trợ các callbacks như:
+JPA supports callbacks such as:
 
 - `@PrePersist`, `@PostPersist`.
 - `@PreUpdate`, `@PostUpdate`.
 - `@PreRemove`, `@PostRemove`.
 - `@PostLoad`.
 
-Ví dụ:
+Example:
 
 ~~~java
 @Entity
@@ -129,7 +129,7 @@ public class Order {
     @Enumerated(EnumType.STRING)
     private OrderStatus status;
 
-    // Các thuộc tính, constructor, accessors...
+    // Attributes, constructors, accessors...
 }
 ~~~
 
@@ -140,27 +140,27 @@ public class OrderAuditListener {
 
     @PreUpdate
     public void beforeUpdate(Order order) {
-        // Tác vụ nhẹ, đồng bộ với lifecycle persistence.
-        // Không gửi HTTP/Kafka ở đây.
+        // Lightweight work, synchronized with persistence lifecycle.
+        // Do not send HTTP/Kafka here.
     }
 
     @PostUpdate
     public void afterUpdate(Order order) {
-        // SQL UPDATE có thể vừa được thực thi,
-        // nhưng transaction chưa chắc đã COMMIT.
+        // SQL UPDATE may just have executed,
+        // yet transaction is not guaranteed COMMITTED.
     }
 }
 ~~~
 
-`@EntityListeners` là cơ chế chuẩn JPA, trong khi các hook cụ thể của Hibernate SPI thuộc phạm vi vendor-specific.
+`@EntityListeners` is a standard JPA mechanism, whereas specific Hibernate SPI hooks are vendor-specific.
 
-### Các callback nên làm gì?
+### What Should Callbacks Do?
 
-Chúng thường phù hợp hơn với các thao tác kỹ thuật **nhẹ, cục bộ, có thể lặp lại được**, ví dụ điền metadata trên entity khi mapping cho phép.
+They usually fit **lightweight, local, repeatable** technical tasks better, such as populating metadata on the entity when mapping allows.
 
-Không nên dùng JPA callback làm điểm gọi service bên ngoài hoặc thực thi query/EntityManager operations tùy ý: lifecycle callback có các hạn chế về persistence operations, phụ thuộc provider và thời điểm flush.
+Never use JPA callbacks as points for calling external services or executing arbitrary queries/`EntityManager` operations: lifecycle callbacks carry restrictions on persistence operations and depend on provider and flush timing.
 
-## 6. @PrePersist khác @PostPersist ra sao?
+## 6. How Does `@PrePersist` Differ from `@PostPersist`?
 
 ~~~java
 @PrePersist
@@ -169,78 +169,78 @@ void beforeInsert() {
 }
 ~~~
 
-`@PrePersist` được kích hoạt trong lifecycle persist/insert phù hợp; thường được dùng để chuẩn bị metadata trước khi dữ liệu được ghi.
+`@PrePersist` triggers in the appropriate persist/insert lifecycle; typically used to prepare metadata before data is written.
 
 ~~~java
 @PostPersist
 void afterInsert() {
-    // Đã qua giai đoạn insert theo lifecycle callback.
+    // Passed insert stage per lifecycle callback.
 }
 ~~~
 
-`@PostPersist` có thể chạy **sau INSERT execution** nhưng **trước transaction commit**. Thời điểm INSERT phụ thuộc identifier generation và flush schedule:
+`@PostPersist` can run **after INSERT execution** yet **before transaction commit**. INSERT timing depends on identifier generation and flush scheduling:
 
-- `IDENTITY` có thể khiến INSERT diễn ra sớm để lấy generated ID.
-- `SEQUENCE` có thể cấp ID trước và trì hoãn INSERT đến flush.
-- Thời điểm callback theo JPA provider không nhất thiết trùng thời điểm code gọi `save()`.
+- `IDENTITY` can cause INSERT to happen early to obtain the generated ID.
+- `SEQUENCE` can allocate IDs beforehand and defer INSERT to flush.
+- Callback timing per JPA provider does not necessarily match the moment code calls `save()`.
 
-Không dùng `@PostPersist` làm dấu mốc “dữ liệu chắc chắn durable và người khác có thể đọc được”.
+Never use `@PostPersist` as a milestone meaning "data is definitely durable and readable by everyone else."
 
-## 7. @PreUpdate và @PostUpdate không phải post-commit
+## 7. `@PreUpdate` and `@PostUpdate` Are Not Post-Commit
 
 ~~~java
 @PostUpdate
 void afterUpdate() {
-    notificationGateway.send(...); // Chống chỉ định cho side effect bên ngoài.
+    notificationGateway.send(...); // Contraindicated for external side effects.
 }
 ~~~
 
-Giả sử:
+Suppose:
 
 ~~~text
 Transaction A:
   UPDATE orders.status = PAID
-  @PostUpdate gửi email "Đã thanh toán"
-  Sau đó INSERT accounting_entry thất bại
+  @PostUpdate sends email "Paid"
+  Then INSERT accounting_entry fails
   ROLLBACK
 
-Kết quả:
-  Email đã gửi
-  Đơn hàng không được commit là PAID
-```
+Outcome:
+  Email was sent
+  Order is not committed as PAID
+~~~
 
-Đây là **external side effect trước commit**: transaction database có thể rollback, nhưng email/webhook/Kafka message thường không rollback cùng.
+This is a **pre-commit external side effect**: the database transaction can roll back, yet emails/webhooks/Kafka messages normally do not roll back with it.
 
-`@PostUpdate` thích hợp cho persistence-related interception, không phải mặc định điểm công bố sự kiện nghiệp vụ đáng tin cậy.
+`@PostUpdate` suits persistence-related interception, not as a default point for reliably publishing business events.
 
-## 8. @PostLoad có nghĩa gì?
+## 8. What Does `@PostLoad` Mean?
 
-`@PostLoad` xảy ra khi provider hoàn tất load entity theo lifecycle, không có nghĩa business event “Đơn hàng được xem” đã xảy ra.
+`@PostLoad` happens when the provider finishes loading an entity per lifecycle; it does not mean a business event "Order viewed" occurred.
 
-Một entity có thể được load vì:
+An entity may be loaded due to:
 
-- REST endpoint đọc.
-- Batch job kiểm tra dữ liệu.
+- A REST endpoint reading.
+- A batch job inspecting data.
 - Lazy association initialization.
 - Cache miss.
 - Dirty-check preconditions.
-- Service khác trong transaction.
+- Another service inside the transaction.
 
-Nếu dùng `@PostLoad` để tạo notification hoặc gửi Kafka, số lượng thông điệp có thể tăng ngoài ý muốn và không phản ánh domain action.
+If `@PostLoad` triggers notifications or sends to Kafka, message volume can explode unexpectedly without reflecting domain actions.
 
-**Đọc dữ liệu là sự kiện persistence; không tự đồng nghĩa một business command thành công.**
+**Reading data is a persistence event; it does not automatically equal a successful business command.**
 
-## 9. Hibernate event SPI chi tiết hơn JPA callbacks
+## 9. Hibernate Event SPI Is Finer-Grained Than JPA Callbacks
 
-Hibernate còn có hệ thống listener nội bộ, ví dụ:
+Hibernate also has an internal listener system, e.g.:
 
-- `PreInsertEventListener` và `PostInsertEventListener`.
-- `PreUpdateEventListener` và `PostUpdateEventListener`.
-- `PreDeleteEventListener` và `PostDeleteEventListener`.
+- `PreInsertEventListener` and `PostInsertEventListener`.
+- `PreUpdateEventListener` and `PostUpdateEventListener`.
+- `PreDeleteEventListener` and `PostDeleteEventListener`.
 - `PostLoadEventListener`.
-- Các event listeners cho flush, dirty check, collections và operations khác.
+- Event listeners for flush, dirty check, collections, and other operations.
 
-Ví dụ listener kỹ thuật:
+Technical listener example:
 
 ~~~java
 import org.hibernate.event.spi.PreInsertEvent;
@@ -251,35 +251,35 @@ public final class ProductPreInsertListener
 
     @Override
     public boolean onPreInsert(PreInsertEvent event) {
-        // Có thể kiểm tra metadata/entity state.
-        // return true trong API này có thể veto INSERT.
+        // Can inspect metadata/entity state.
+        // Returning true in this API can veto INSERT.
         return false;
     }
 }
 ~~~
 
-Listener SPI được đăng ký thông qua Hibernate event listener registry/Integrator tùy bootstrap. Nó hữu ích cho extension sâu, nhưng coupling với Hibernate version/mapping cao hơn JPA callbacks.
+SPI listeners are registered through Hibernate's event listener registry/`Integrator` depending on bootstrap. It helps with deep extensions, though coupling to Hibernate versions/mappings is higher than with JPA callbacks.
 
-**Dù tên là PostInsertEvent, event đó không tự chứng minh commit.**
+**Even though named `PostInsertEvent`, the event itself does not prove commit.**
 
-## 10. Không nhầm Hibernate post-commit listener với durable event bus
+## 10. Do Not Confuse Hibernate Post-Commit Listeners with a Durable Event Bus
 
-Hibernate có một số SPI listener hỗ trợ xử lý post-commit, ví dụ các interface thuộc nhóm `PostCommit...EventListener` trong những phiên bản hỗ trợ. Cơ chế này có thể callback khi transaction hoàn tất thay vì tại thời điểm SQL operation.
+Hibernate has SPI listeners supporting post-commit handling, such as interfaces in the `PostCommit...EventListener` group on supported versions. This mechanism can invoke callbacks when a transaction completes instead of at SQL execution time.
 
-Tuy vậy:
+Even so:
 
-- Đây là **Hibernate-specific**, không phải domain event contract portable.
-- Phụ thuộc session/transaction/event integration.
-- Không tự lưu một message bền vững.
-- Process crash sau commit vẫn có thể làm callback chưa chạy.
-- External broker có thể unavailable.
-- Không tự cung cấp idempotency, ordering, retry và observability.
+- It is **Hibernate-specific**, not a portable domain event contract.
+- Depends on session/transaction/event integration.
+- Does not store a durable message by itself.
+- A process crash after commit can still prevent the callback from running.
+- External brokers can be unavailable.
+- Provides no built-in idempotency, ordering, retry, or observability.
 
-Do đó, **Hibernate post-commit event hook không thay thế transactional outbox** khi dữ liệu nghiệp vụ và integration event phải đồng bộ đáng tin cậy.
+Therefore, **Hibernate post-commit event hooks do not replace a transactional outbox** when business data and integration events must stay reliably synchronized.
 
-## 11. Bulk HQL/SQL có thể bỏ qua entity callbacks
+## 11. Bulk HQL/SQL Can Bypass Entity Callbacks
 
-Một điểm quan trọng khi dùng lifecycle callbacks cho nghiệp vụ:
+An important point when relying on lifecycle callbacks for business logic:
 
 ~~~java
 entityManager.createQuery(
@@ -294,22 +294,22 @@ entityManager.createQuery(
 .executeUpdate();
 ~~~
 
-Đây là **bulk DML**, không phải lặp `order.markPaid()` trên từng managed entity. Bulk HQL/JPQL/SQL không phát các JPA entity lifecycle callbacks theo từng entity như đường ORM entity update thông thường.
+This is **bulk DML**, not iterating `order.markPaid()` over each managed entity. Bulk HQL/JPQL/SQL does not emit JPA entity lifecycle callbacks per entity like normal ORM entity updates.
 
-Các đường ghi khác cũng có thể không kích hoạt callback như mong đợi:
+Other write paths can also skip expected callbacks:
 
-- Native SQL/JDBC trực tiếp.
+- Native SQL/direct JDBC.
 - Database triggers.
-- Một số StatelessSession operations theo Hibernate lifecycle semantics.
-- External ETL process.
+- Certain `StatelessSession` operations per Hibernate lifecycle semantics.
+- External ETL processes.
 
-Vì vậy **không dùng ORM callback là nguồn duy nhất cho một sự kiện nghiệp vụ quan trọng**. Domain event cần được tạo ở application/domain command path hoặc được suy ra từ một nguồn thay đổi có transaction contract rõ.
+Thus **never rely on ORM callbacks as the sole source for a critical business event**. Domain events must be created on the application/domain command path or derived from a change source with a clear transaction contract.
 
-## 12. Domain event là ngôn ngữ nghiệp vụ
+## 12. Domain Events Speak Business Language
 
-Một domain event nên nói **điều gì vừa xảy ra**, không nói **Hibernate đã làm gì**.
+A domain event should state **what just happened**, not **what Hibernate did**.
 
-Tên có ý nghĩa:
+Meaningful names:
 
 - `OrderPaid`.
 - `InvoiceIssued`.
@@ -317,14 +317,14 @@ Tên có ý nghĩa:
 - `CustomerEmailChanged`.
 - `ShipmentHandedToCarrier`.
 
-Tên quá kỹ thuật:
+Overly technical names:
 
 - `OrderRowUpdated`.
 - `HibernatePostFlush`.
 - `EntityDirty`.
 - `TableRecordInserted`.
 
-Ví dụ:
+Example:
 
 ~~~java
 public record OrderPaid(
@@ -335,13 +335,13 @@ public record OrderPaid(
 ) {}
 ~~~
 
-Các trường không chỉ phục vụ log; chúng giúp consumer nhận biết aggregate nào thay đổi, lúc nào theo domain và sự kiện tương ứng version nào.
+These fields do more than log; they tell consumers which aggregate changed, when in domain time it occurred, and which version the event corresponds to.
 
-**Không dùng entity JPA managed làm event payload** nếu không thật sự cần: nó có thể mang LAZY proxies, object graph lớn, circular references và dữ liệu nhạy cảm không nằm trong hợp đồng sự kiện.
+**Do not use managed JPA entities as event payloads** unless genuinely necessary: they can carry `LAZY` proxies, huge object graphs, circular references, and sensitive data outside the event contract.
 
-## 13. Aggregate tạo domain event khi transition hợp lệ
+## 13. Aggregates Create Domain Events on Valid Transitions
 
-Ví dụ aggregate:
+Example aggregate:
 
 ~~~java
 @Entity
@@ -380,11 +380,11 @@ public class Order {
 }
 ~~~
 
-Trong mô hình này, `markPaid()` biểu diễn business transition. Service quyết định tạo `OrderPaid` **khi domain method hoàn tất**, chứ không đợi xem Hibernate phát UPDATE hay không.
+In this model, `markPaid()` represents the business transition. The service decides to create `OrderPaid` **when the domain method completes**, rather than waiting to see if Hibernate emits an UPDATE.
 
-Nếu version của aggregate dùng `@Version`, giá trị sau flush có thể khác giá trị đọc ngay sau khi mutate. Khi xây event payload theo business version, nên quyết định rõ lúc nào lấy version, hoặc dùng business event sequence riêng; không tự cho rằng `getVersion()` trước flush đã là version mới.
+If the aggregate's version uses `@Version`, the post-flush value can differ from the value read right after mutation. When building event payloads using business versions, clarify when to capture the version or use a separate business event sequence; never assume `getVersion()` before flush is already the new version.
 
-## 14. Domain event được tạo trong transaction không có nghĩa đã commit
+## 14. A Domain Event Created in a Transaction Does Not Mean Committed
 
 ~~~java
 @Transactional
@@ -403,13 +403,13 @@ public void markPaid(UUID id) {
 }
 ~~~
 
-Tại dòng `publishEvent(event)`, transaction thường **chưa commit**. `publishEvent()` là thao tác công bố vào **Spring application event mechanism**, không tự gửi message qua external broker và không tự đợi DB commit.
+At `publishEvent(event)`, the transaction has usually **not committed yet**. `publishEvent()` publishes into **Spring's application event mechanism**, without automatically sending a message to an external broker or waiting for DB commit.
 
-Nếu method sau đó throw exception, Spring transaction có thể rollback theo rollback rules nhưng event đã được phát vào application event infrastructure.
+If the method throws afterward, the Spring transaction can roll back per rollback rules, yet the event was already published into application event infrastructure.
 
-Vì vậy **loại listener** và **transaction boundary** quyết định tác động bên ngoài.
+Thus **listener type** and **transaction boundaries** govern external effects.
 
-## 15. @EventListener mặc định không đợi commit
+## 15. `@EventListener` Does Not Wait for Commit by Default
 
 ~~~java
 @Component
@@ -422,15 +422,15 @@ public class OrderNotificationListener {
 }
 ~~~
 
-Với event multicaster mặc định đồng bộ, `@EventListener` thường được gọi **ngay trong luồng `publishEvent()`**. Nếu transaction còn mở, email có thể gửi trước commit.
+With the default synchronous event multicaster, `@EventListener` usually runs **inline inside `publishEvent()`**. While the transaction is still open, the email can go out before commit.
 
-Spring có thể được cấu hình asynchronous event multicasting, và `@Async` thay đổi thời gian thực thi, nhưng **async không đồng nghĩa after-commit**: nó chỉ thay đổi thread/scheduling và còn tăng rủi ro transaction context bị mất.
+Spring can configure asynchronous event multicasting, and `@Async` changes execution timing, yet **async does not mean after-commit**: it only changes threads/scheduling and increases the risk of losing transaction context.
 
-Không dùng `@EventListener` thông thường để công bố irreversible external action mà nghiệp vụ yêu cầu database transaction phải commit thành công trước.
+Never use a plain `@EventListener` to trigger irreversible external actions requiring the database transaction to commit first.
 
-## 16. @TransactionalEventListener gắn xử lý với transaction phase
+## 16. `@TransactionalEventListener` Binds Processing to Transaction Phases
 
-Spring có:
+Spring provides:
 
 ~~~java
 @Component
@@ -445,30 +445,30 @@ public class OrderPaidListener {
 }
 ~~~
 
-Listener này được gọi khi transaction tương ứng **đã commit**, nếu event được published trong một transaction được Spring transaction synchronization quản lý.
+This listener runs once the corresponding transaction **has committed**, provided the event was published inside a transaction managed by Spring transaction synchronization.
 
-Lợi ích:
+Benefits:
 
-- Không gửi email trong trường hợp business transaction rollback.
-- Đơn giản cho side effect in-process, không yêu cầu broker.
-- Dễ tách business state change và notification action.
+- Does not send emails when the business transaction rolls back.
+- Simple for in-process side effects without requiring a broker.
+- Cleanly separates business state changes from notification actions.
 
-Nhưng đây vẫn là **best-effort**: listener nằm trong process ứng dụng, không có durable queue mặc định.
+Yet this remains **best-effort**: the listener lives inside the application process with no durable queue by default.
 
-## 17. Các phase của @TransactionalEventListener
+## 17. Phases of `@TransactionalEventListener`
 
-| Phase | Thời điểm | Điểm cần lưu ý |
+| Phase | Timing | Key Notes |
 |---|---|---|
-| `BEFORE_COMMIT` | Trước commit | Vẫn có thể rollback; không dùng cho side effect không thể hoàn tác. |
-| `AFTER_COMMIT` | Sau commit thành công | Phù hợp thông báo best-effort; không bảo đảm delivery khi crash. |
-| `AFTER_ROLLBACK` | Sau rollback | Hữu ích cho cleanup/log nghiệp vụ thất bại; không dùng để nói transaction đã commit. |
-| `AFTER_COMPLETION` | Sau hoàn tất commit hoặc rollback | Phải phân biệt outcome nếu logic cần biết kết quả. |
+| `BEFORE_COMMIT` | Before commit | Can still roll back; do not use for irreversible side effects. |
+| `AFTER_COMMIT` | After successful commit | Fits best-effort notifications; no delivery guarantee on crash. |
+| `AFTER_ROLLBACK` | After rollback | Useful for cleanup/logging failed business ops; never treat as committed. |
+| `AFTER_COMPLETION` | After commit or rollback completes | Must distinguish outcome if logic cares about result. |
 
-Trong Spring hiện đại, `AFTER_COMMIT`, `AFTER_ROLLBACK`, `AFTER_COMPLETION` được xử lý tương ứng với transaction completion callbacks. Khi listener chạy, một số transaction resources có thể **vẫn đang bound/accessible**, nhưng transaction đã hoàn thành và không có commit tiếp theo cho những thao tác mới vô tình tham gia resource cũ.
+In modern Spring, `AFTER_COMMIT`, `AFTER_ROLLBACK`, and `AFTER_COMPLETION` execute as transaction completion callbacks. While the listener runs, some transaction resources may **still be bound/accessible**, yet the transaction is already complete and no further commit occurs for new operations accidentally joining the old resource.
 
-**Không đồng nhất “listener chạy sau commit” với “mọi repository.save() trong listener sẽ được commit”.**
+**Do not equate "listener ran after commit" with "every `repository.save()` inside the listener will commit."**
 
-## 18. Ví dụ after-commit notification có giới hạn rõ
+## 18. Example After-Commit Notification with Clear Limits
 
 ~~~java
 @Service
@@ -518,26 +518,26 @@ public class ReceiptNotification {
 }
 ~~~
 
-`EmailClient` là interface dịch vụ minh họa. Hành vi mong đợi:
+`EmailClient` is an illustrative service interface. Expected behavior:
 
-- Transaction **commit**: listener có thể chạy và gửi email.
-- Transaction **rollback**: listener `AFTER_COMMIT` không được gọi.
-- Process **crash sau commit**: listener có thể không chạy; email bị thiếu.
-- Email gateway **timeout sau commit**: dữ liệu đơn đã commit; listener không thể rollback đơn hàng.
+- Transaction **commits**: listener can run and send email.
+- Transaction **rolls back**: `AFTER_COMMIT` listener is not invoked.
+- Process **crashes after commit**: listener may not run; email is missed.
+- Email gateway **times out after commit**: order data is already committed; listener cannot roll back the order.
 
-Đây là lựa chọn hợp lý nếu **mất một email có thể được khôi phục bằng job khác** hoặc quy trình không đòi delivery bền vững. Nếu email/thông điệp là thành phần bắt buộc của integration, cần outbox.
+This is a reasonable choice if **a missed email can be recovered by another job** or the flow does not require durable delivery. If the email/message is a mandatory integration requirement, use an outbox.
 
-## 19. Phát sự kiện ngoài transaction: mặc định có thể bị bỏ qua
+## 19. Publishing Outside a Transaction: Skipped by Default
 
-Một điểm dễ bị bỏ sót:
+An easily overlooked nuance:
 
 ~~~java
 events.publishEvent(new OrderPaid(...));
 ~~~
 
-Nếu tại thời điểm gọi không có transaction đang được Spring synchronization quản lý, `@TransactionalEventListener` **mặc định không chạy** cho event đó.
+If at call time there is no transaction managed by Spring synchronization, `@TransactionalEventListener` **does not run by default** for that event.
 
-Có thể cấu hình:
+You can configure:
 
 ~~~java
 @TransactionalEventListener(
@@ -549,58 +549,58 @@ public void handle(OrderPaid event) {
 }
 ~~~
 
-`fallbackExecution = true` cho phép listener chạy khi **không có transaction**, nhưng khi đó không có commit để chờ; không còn cùng một bảo đảm hậu commit như trong transaction.
+`fallbackExecution = true` lets the listener run when **no transaction exists**, though then there is no commit to wait for; it no longer holds the same post-commit guarantee as inside a transaction.
 
-Chỉ bật fallback khi không có transaction cũng là một trường hợp nghiệp vụ được chấp nhận. Không dùng nó để che giấu lỗi thiếu `@Transactional` trong service.
+Enable fallback only when executing without a transaction is an accepted business case. Never use it to hide a missing `@Transactional` on a service.
 
-## 20. Vì sao @Transactional không có hiệu lực như tưởng?
+## 20. Why Does `@Transactional` Fail to Take Effect as Expected?
 
-Các nguyên nhân thường gặp:
+Common causes:
 
-- Self-invocation (`this.method()` không đi qua Spring proxy trong chế độ proxy AOP thông thường).
-- Method được gọi từ object không do Spring quản lý.
-- Method chạy trên thread khác.
-- Transaction manager khác với manager mà repository/database dùng.
-- `Propagation.SUPPORTS` khi không có transaction.
-- Event được publish ngoài service boundary.
-- Exception không kích hoạt rollback theo rollback rules, dẫn tới transaction vẫn commit.
+- Self-invocation (`this.method()` bypasses the Spring proxy in standard AOP proxy mode).
+- Method called on an object not managed by Spring.
+- Method runs on another thread.
+- Different transaction manager from the one used by the repository/database.
+- `Propagation.SUPPORTS` when no transaction is active.
+- Event published outside the service boundary.
+- Exception does not trigger rollback per rollback rules, causing the transaction to commit anyway.
 
-Nếu một `AFTER_COMMIT` listener không được gọi, đừng vội kết luận Spring lỗi: kiểm tra **transaction thực tế**, proxy/interceptor và phase trước.
+If an `AFTER_COMMIT` listener is not firing, do not rush to blame Spring: inspect **actual transactions**, proxies/interceptors, and phases first.
 
-## 21. REQUIRED và REQUIRES_NEW tác động đến thời điểm commit
+## 21. `REQUIRED` and `REQUIRES_NEW` Affect Commit Timing
 
-Với `Propagation.REQUIRED` (mặc định), method con thường tham gia transaction đã có:
+With `Propagation.REQUIRED` (default), child methods normally join the existing transaction:
 
 ~~~java
 @Transactional
 public void checkout(UUID id) {
     paymentService.capturePayment(id);
-    // Transaction chung commit sau khi checkout() kết thúc.
+    // Shared transaction commits after checkout() finishes.
 }
 ~~~
 
-Nếu `capturePayment()` publish event trong transaction này, `AFTER_COMMIT` listener gắn với **transaction ngoài**, không phải mốc kết thúc method con.
+If `capturePayment()` publishes an event inside this transaction, the `AFTER_COMMIT` listener binds to the **outer transaction**, not the end of the child method.
 
-Với `REQUIRES_NEW`, Spring có thể mở transaction riêng và event gắn với commit của transaction mới khi đã được publish bên trong nó.
+With `REQUIRES_NEW`, Spring can open a separate transaction and events published inside it bind to the new transaction's commit.
 
-Điều này đặc biệt quan trọng nếu nghiệp vụ có nhiều aggregate transactions; không được tự giả định một event phát ra là transaction chính đã commit.
+This is especially important when business flows span multiple aggregate transactions; never assume an emitted event means the main transaction already committed.
 
-## 22. Nested/savepoint rollback là một góc cạnh cần kiểm tra
+## 22. Nested/Savepoint Rollback Is an Edge Case to Test
 
-Một `PROPAGATION_NESTED` transaction dùng savepoint có thể rollback tới savepoint trong khi **outer transaction vẫn tiếp tục và commit**. Transaction synchronizations gắn với outer transaction có behavior riêng theo Spring version.
+A `PROPAGATION_NESTED` transaction using savepoints can roll back to a savepoint while the **outer transaction continues and commits**. Transaction synchronizations bound to the outer transaction have Spring-version-specific behavior.
 
-Nếu event được phát trong logic của một nested scope sau đó rollback về savepoint, không nên mặc định `AFTER_COMMIT` listener sẽ tự biết sự kiện đó cần hủy trong mọi cấu hình.
+If an event is published inside a nested scope that later rolls back to a savepoint, do not assume an `AFTER_COMMIT` listener automatically knows to cancel that event across every configuration.
 
-Khi sử dụng nested/savepoints:
+When using nested/savepoints:
 
-- Kiểm thử commit/rollback của inner và outer.
-- Không lấy after-commit listener đơn thuần làm bằng chứng business operation nested còn hợp lệ.
-- Cân nhắc lưu domain/integration event trong **cùng transaction** với thay đổi thật bằng outbox; nếu savepoint rollback, outbox row trong scope đó cũng được rollback.
-- Phân biệt `NESTED` và `REQUIRES_NEW`: một cái thường dựa trên savepoint, cái kia có transaction độc lập.
+- Test commits/rollbacks of both inner and outer scopes.
+- Do not use an after-commit listener alone as proof that a nested business operation stayed valid.
+- Consider storing domain/integration events in **the same transaction** as the real change using an outbox; if the savepoint rolls back, the outbox row in that scope rolls back too.
+- Distinguish `NESTED` from `REQUIRES_NEW`: one typically uses savepoints, the other uses an independent transaction.
 
-## 23. Lỗi quan trọng: Ghi DB trong AFTER_COMMIT listener
+## 23. Critical Pitfall: Writing to the DB Inside an `AFTER_COMMIT` Listener
 
-Giả sử:
+Suppose:
 
 ~~~java
 @TransactionalEventListener(
@@ -613,9 +613,9 @@ public void handle(OrderPaid event) {
 }
 ~~~
 
-Có một bẫy: ở phase sau commit, transaction chính đã hoàn tất. Spring transaction resources có thể vẫn accessible; thao tác data access có thể trông như “tham gia” resource cũ nhưng **không còn commit tiếp theo** để bảo đảm write này được lưu.
+Here is a trap: in the after-commit phase, the primary transaction has finished. Spring transaction resources may still be accessible; data access operations may look like they "join" the old resource yet **no further commit occurs** to persist this write.
 
-Nếu cần ghi DB mới **sau commit**, hãy dùng **transaction độc lập**, ví dụ một service khác có propagation `REQUIRES_NEW`:
+If a new DB write is needed **after commit**, use an **independent transaction**, such as another service with `REQUIRES_NEW` propagation:
 
 ~~~java
 @Service
@@ -655,35 +655,35 @@ public class OrderPaidAuditListener {
 }
 ~~~
 
-`AuditWriter` là bean riêng để call đi qua Spring transaction proxy. Đây vẫn là **hai commits**: order transaction trước và audit transaction sau; audit có thể thất bại, nên không dùng nếu yêu cầu audit row phải atomic với Order update. Trong trường hợp đó, ghi audit/outbox row ngay **trong transaction nghiệp vụ**.
+`AuditWriter` is a separate bean so the call goes through the Spring transaction proxy. This is still **two commits**: the order transaction first and the audit transaction second; the audit can fail, so avoid this if the audit row must be atomic with the Order update. In that case, write the audit/outbox row directly **inside the business transaction**.
 
-## 24. Exception ở AFTER_COMMIT không rollback dữ liệu đã commit
+## 24. Exceptions in `AFTER_COMMIT` Do Not Roll Back Committed Data
 
-Nếu listener ném exception sau commit:
+If a listener throws an exception after commit:
 
 ~~~java
 @TransactionalEventListener(
     phase = TransactionPhase.AFTER_COMMIT
 )
 public void send(OrderPaid event) {
-    broker.publish(event); // Có thể timeout hoặc throw.
+    broker.publish(event); // May time out or throw.
 }
 ~~~
 
-Transaction database đã hoàn thành. Không có cơ chế magic “undo commit” vì callback thất bại.
+The database transaction is already finished. There is no magic "undo commit" because a callback failed.
 
-Tùy implementation và call path, exception có thể được log, propagate hoặc bị xử lý khác, nhưng **không đảo ngược commit vừa thành công**. Thậm chí API caller có thể thấy lỗi trong khi DB đã commit, dẫn tới retry gây duplicate payment/event.
+Depending on implementation and call path, the exception may be logged, propagated, or handled differently, yet **it cannot reverse the successful commit**. Worse, the API caller might see an error while the DB committed, prompting retries that cause duplicate payments/events.
 
-Giải pháp:
+Solutions:
 
-- Định nghĩa idempotency cho command.
-- Không dùng kết quả gửi notification làm điều kiện duy nhất để trả kết quả transaction chính.
-- Dùng durable outbox khi message phải được gửi lại sau lỗi.
-- Có observability, retry và dead-letter policy.
+- Define idempotency for commands.
+- Do not make notification send results the sole condition for returning the primary transaction outcome.
+- Use a durable outbox when messages must be re-sent after failures.
+- Have observability, retries, and dead-letter policies.
 
-## 25. @Async và AFTER_COMMIT không đồng nghĩa durable delivery
+## 25. `@Async` and `AFTER_COMMIT` Do Not Equal Durable Delivery
 
-Một listener có thể được kết hợp:
+A listener may combine:
 
 ~~~java
 @Async
@@ -695,20 +695,20 @@ public void process(OrderPaid event) {
 }
 ~~~
 
-Điều này có thể tách external call khỏi thread request sau khi transaction hoàn tất, nhưng:
+This separates external calls from the request thread after transaction completion, yet:
 
-- Scheduled async task vẫn nằm trong memory/process.
-- Process crash trước khi worker thực thi có thể mất event.
-- Thread pool có thể bị đầy/reject task.
-- Exceptions trong async methods có thể không tới caller.
-- Không có transaction context tự lan sang thread mới.
-- Ordering của tasks có thể thay đổi.
+- Scheduled async tasks still live in memory/process.
+- Process crash before the worker runs loses the event.
+- Thread pool can fill up and reject tasks.
+- Exceptions in async methods may never reach the caller.
+- No transaction context automatically propagates to the new thread.
+- Task ordering can change.
 
-**Async = cách thực thi, không phải độ bền.** Dùng queue/outbox khi cần reliability.
+**Async = execution model, not durability.** Use queues/outboxes when reliability is required.
 
-## 26. Spring Data @DomainEvents là cơ chế khác
+## 26. Spring Data `@DomainEvents` Is a Different Mechanism
 
-Spring Data cho phép aggregate công bố domain events từ repository operations, ví dụ:
+Spring Data lets aggregates publish domain events from repository operations, e.g.:
 
 ~~~java
 public class OrderAggregate {
@@ -716,7 +716,7 @@ public class OrderAggregate {
     private final List<Object> domainEvents = new ArrayList<>();
 
     public void markPaid() {
-        // Thực thi business rule, thay state.
+        // Execute business rules, mutate state.
         domainEvents.add(new OrderPaid(...));
     }
 
@@ -732,19 +732,19 @@ public class OrderAggregate {
 }
 ~~~
 
-Đây là ví dụ khái niệm về annotations `org.springframework.data.domain.DomainEvents` và `AfterDomainEventPublication`. Có thể dùng `AbstractAggregateRoot` hỗ trợ register/clear domain events.
+This is a conceptual example of `org.springframework.data.domain.DomainEvents` and `AfterDomainEventPublication`. `AbstractAggregateRoot` can be used to register/clear domain events.
 
-Quan trọng:
+Important:
 
-- Spring Data repository phát events khi những repository methods được interceptor hỗ trợ gọi, ví dụ `save()` hoặc `delete()` theo contracts.
-- **Không mặc định mọi Hibernate dirty checking/flush sẽ gọi repository save và tự phát `@DomainEvents`.**
-- Domain events có thể được publish **trước transaction commit**; listener type quyết định lúc xử lý.
-- `@AfterDomainEventPublication` xóa danh sách event in-memory theo cơ chế Spring Data, **không có nghĩa event đã tới external broker**.
-- Khi cần durable integration delivery, vẫn phải thiết kế outbox hoặc reliable mechanism khác.
+- Spring Data repositories emit events when supported intercepted repository methods are called, such as `save()` or `delete()` per contracts.
+- **Do not assume every Hibernate dirty check/flush calls repository `save` and automatically emits `@DomainEvents`.**
+- Domain events can be published **before transaction commit**; the listener type determines processing time.
+- `@AfterDomainEventPublication` clears the in-memory event list per Spring Data's mechanism; **it does not mean events reached an external broker**.
+- When durable integration delivery is needed, an outbox or another reliable mechanism must still be designed.
 
-## 27. Domain event được tạo ở đâu?
+## 27. Where Are Domain Events Created?
 
-Một thiết kế dễ hiểu thường là:
+A clear design typically follows:
 
 ~~~text
 API request
@@ -753,28 +753,28 @@ Application service @Transactional
    |
 Aggregate.validateAndChangeState()
    |
-Domain event OrderPaid được tạo
+Domain event OrderPaid created
    |
-Application service ghi dữ liệu + outbox
+Application service writes data + outbox
    |
 Commit
    |
-Dispatcher publish integration event
-```
+Dispatcher publishes integration event
+~~~
 
-Domain event được sinh ra tại **business transition** chứ không gắn với `@PostUpdate`. Có thể:
+Domain events are generated at **business transitions**, not tied to `@PostUpdate`. You can:
 
-1. Aggregate trả một domain event hoặc lưu danh sách pending events.
-2. Application service tạo event sau khi domain method thành công.
-3. Domain service tạo event khi nhiều aggregates phối hợp.
+1. Have the aggregate return a domain event or buffer a list of pending events.
+2. Have the application service create the event after the domain method succeeds.
+3. Have a domain service create the event when multiple aggregates coordinate.
 
-Chọn cơ chế phù hợp kiến trúc; tránh trùng lặp tạo event ở cả entity callback và service.
+Pick the mechanism fitting your architecture; avoid duplicating event creation across both entity callbacks and services.
 
-## 28. Trường hợp nào nên xử lý sự kiện trong cùng transaction?
+## 28. When Should Events Be Handled Within the Same Transaction?
 
-Không phải mọi domain reaction đều phải sau commit.
+Not every domain reaction belongs after commit.
 
-Ví dụ: Khi thanh toán thành công, nghiệp vụ phải ghi `accounting_entry` **atomic** với cập nhật Order. Khi đó các thay đổi cần nằm trong **cùng DB transaction**:
+For example: when payment succeeds, business rules require recording an `accounting_entry` **atomically** with the `Order` update. Then the changes belong in **the same DB transaction**:
 
 ~~~java
 @Transactional
@@ -786,21 +786,21 @@ public void confirmPayment(UUID orderId) {
         AccountingEntry.forPaidOrder(order)
     );
 
-    // Cả Order và accounting entry commit/rollback cùng nhau.
+    // Both Order and accounting entry commit/roll back together.
 }
 ~~~
 
-Có thể tổ chức bằng domain service hoặc local synchronous handler, nhưng phải minh bạch transaction boundary. Không đẩy một invariant bắt buộc sang `AFTER_COMMIT` listener rồi mong dữ liệu vẫn atomic.
+This can be structured via domain services or local synchronous handlers, yet the transaction boundary must stay transparent. Never push a mandatory invariant into an `AFTER_COMMIT` listener expecting data to stay atomic.
 
-Phân biệt:
+Distinguish:
 
-- **Side effect nội bộ cần atomic:** cùng transaction.
-- **Thông báo bên ngoài cần dữ liệu đã durable:** sau commit hoặc outbox.
-- **Audit bắt buộc:** thường là một DB row trong cùng transaction, không phải một callback sau commit may rủi.
+- **Internal side effects needing atomicity:** same transaction.
+- **External notifications needing durable data:** after commit or outbox.
+- **Mandatory audits:** usually a DB row in the same transaction, not a risky post-commit callback.
 
-## 29. Nguy cơ gửi message trước commit
+## 29. Risk of Sending Messages Before Commit
 
-Một anti-pattern:
+An anti-pattern:
 
 ~~~java
 @Transactional
@@ -814,7 +814,7 @@ public void markPaid(UUID id) {
         "ORDER_PAID"
     );
 
-    accountingEntries.save(...); // Có thể throw.
+    accountingEntries.save(...); // Might throw.
 }
 ~~~
 
@@ -823,19 +823,19 @@ Timeline:
 ~~~text
 T0: BEGIN
 T1: Order.status = PAID
-T2: Kafka nhận ORDER_PAID
-T3: INSERT accounting_entry thất bại
+T2: Kafka receives ORDER_PAID
+T3: INSERT accounting_entry fails
 T4: Database ROLLBACK
-T5: Consumer đã nhận event "Đã thanh toán"
-```
+T5: Consumer already processed "Paid" event
+~~~
 
-Broker và relational DB thường không chia sẻ một atomic transaction mặc định. Không thể dùng Java try/catch để rollback một message đã được consumer xử lý.
+Brokers and relational DBs do not share an atomic transaction by default. You cannot use Java try/catch to roll back a message a consumer already processed.
 
-Đây là **dual-write problem**: một business operation ghi hai hệ thống bền vững khác nhau.
+This is the **dual-write problem**: one business operation writing to two independent durable systems.
 
-## 30. AFTER_COMMIT loại một lỗi nhưng chưa loại crash window
+## 30. `AFTER_COMMIT` Eliminates One Bug Yet Keeps the Crash Window
 
-Nếu thay gửi broker trực tiếp bằng:
+If you replace direct broker sends with:
 
 ~~~java
 @TransactionalEventListener(
@@ -846,48 +846,48 @@ public void publish(OrderPaid event) {
 }
 ~~~
 
-thì trường hợp database **rollback** không còn gửi event qua listener này. Đây là cải thiện quan trọng.
+then database **rollbacks** no longer emit events through this listener. That is an important improvement.
 
-Nhưng vẫn có cửa sổ:
+Still, a window remains:
 
 ~~~text
-DB COMMIT thành công
+DB COMMIT succeeds
        |
-       | Process crash / container bị kill
+       | Process crashes / container killed
        | Broker unavailable
        | JVM out-of-memory
        |
-AFTER_COMMIT listener chưa gửi thành công
-```
+AFTER_COMMIT listener has not sent yet
+~~~
 
-Dữ liệu nghiệp vụ đã durable, nhưng không có bản ghi bền vững nào ghi nhớ rằng event cần gửi. Sau restart, app không biết phải retry event nào chỉ dựa trên bộ nhớ listener cũ.
+Business data is durable, yet no durable record remembers the event still needs sending. After restart, the app cannot know which events to retry from vanished listener memory.
 
-**Khi integration event bắt buộc phải được công bố**, dùng transactional outbox thay vì chỉ in-process after-commit listener.
+**When integration events must reliably be published**, use a transactional outbox rather than an in-process after-commit listener alone.
 
-## 31. Transactional outbox là gì?
+## 31. What Is a Transactional Outbox?
 
-**Transactional outbox** ghi **business state** và **bản ghi sự kiện cần công bố** vào **cùng một database transaction**.
+A **transactional outbox** writes **business state** and **the event record to publish** inside **the same database transaction**.
 
 ~~~mermaid
 flowchart TD
     A["Command: Mark Order Paid"] --> B["BEGIN TRANSACTION"]
     B --> C["UPDATE orders SET status=PAID"]
     C --> D["INSERT outbox_event OrderPaidV1"]
-    D --> E{"COMMIT thành công?"}
-    E -- "Không" --> F["Rollback cả order và outbox"]
-    E -- "Có" --> G["Order và outbox durable cùng nhau"]
+    D --> E{"COMMIT succeeds?"}
+    E -- "No" --> F["Roll back both order and outbox"]
+    E -- "Yes" --> G["Order and outbox durable together"]
     G --> H["Outbox dispatcher / CDC"]
     H --> I["Broker/Webhook"]
-    I --> J["Consumer xử lý idempotent"]
+    I --> J["Idempotent consumer processing"]
 ~~~
 
-Nếu transaction rollback, **cả Order update và outbox insert rollback**. Nếu transaction commit, outbox row tồn tại ngay cả khi application crash, cho phép một worker khác gửi lại sau restart.
+If the transaction rolls back, **both the Order update and outbox insert roll back**. If the transaction commits, the outbox row persists even if the application crashes, allowing another worker to deliver it after restart.
 
-Outbox giải quyết **atomicity giữa business write và ý định gửi event** bằng một DB transaction; nó không tự khiến publish tới broker là exactly-once.
+An outbox solves **atomicity between the business write and the intent to emit an event** via one DB transaction; it does not by itself make broker publishing exactly-once.
 
-## 32. Bảng outbox gợi ý
+## 32. Suggested Outbox Table
 
-Ví dụ PostgreSQL:
+PostgreSQL example:
 
 ~~~sql
 CREATE TABLE outbox_event (
@@ -912,22 +912,22 @@ CREATE INDEX ix_outbox_aggregate
     ON outbox_event (aggregate_type, aggregate_id, aggregate_version);
 ~~~
 
-Các trường có vai trò:
+Role of each column:
 
-| Cột | Mục đích |
+| Column | Purpose |
 |---|---|
-| `event_id` | Định danh duy nhất để deduplicate. |
-| `aggregate_type`, `aggregate_id` | Tìm nguồn và partition key. |
-| `aggregate_version` | Giúp xử lý thứ tự updates theo aggregate. |
-| `event_type`, `schema_version` | Contract rõ khi evolve message schema. |
-| `payload` | Snapshot dữ liệu tối thiểu mà consumer cần. |
-| `status` | `PENDING`, `IN_PROGRESS`, `PUBLISHED` hoặc trạng thái policy định nghĩa. |
-| `available_at`, `attempts` | Retry/backoff. |
-| `occurred_at`, `published_at` | Quan sát thời gian và độ trễ delivery. |
+| `event_id` | Unique identifier for deduplication. |
+| `aggregate_type`, `aggregate_id` | Source lookup and partition key. |
+| `aggregate_version` | Helps enforce per-aggregate update ordering. |
+| `event_type`, `schema_version` | Clear contract when evolving message schemas. |
+| `payload` | Minimal data snapshot needed by consumers. |
+| `status` | `PENDING`, `IN_PROGRESS`, `PUBLISHED`, or policy-defined statuses. |
+| `available_at`, `attempts` | Retry/backoff tracking. |
+| `occurred_at`, `published_at` | Observing timestamps and delivery lag. |
 
-Đây là **schema minh họa**, không phải schema chuẩn bắt buộc. Nếu dùng DBMS không có `JSONB`, chọn representation tương ứng.
+This is an **illustrative schema**, not a mandatory standard. If using a DBMS without `JSONB`, pick the corresponding representation.
 
-## 33. Outbox entity JPA
+## 33. JPA Outbox Entity
 
 ~~~java
 @Entity
@@ -968,17 +968,17 @@ public class OutboxEvent {
 
     protected OutboxEvent() {}
 
-    // Factory method/getters được lược bớt.
+    // Factory methods/getters omitted.
 }
 ~~~
 
-Ở ví dụ, `payload` là String để làm rõ ý tưởng. **Với PostgreSQL `JSONB`, mapping String mặc định có thể cần JDBC JSON type/cast hoặc mapping Hibernate `@JdbcTypeCode(SqlTypes.JSON)`**, tùy Hibernate version. Nếu không định cấu hình JSON mapping, có thể dùng cột `TEXT` và serialize JSON ở application. Không giả định String tự bind thành JSONB trong mọi dialect.
+In the example, `payload` is a `String` for clarity. **With PostgreSQL `JSONB`, default `String` mapping may require a JDBC JSON type/cast or Hibernate `@JdbcTypeCode(SqlTypes.JSON)`**, depending on Hibernate version. Without JSON mapping configured, you can use a `TEXT` column and serialize JSON in the application. Do not assume `String` binds directly to `JSONB` across every dialect.
 
-Nên tạo `event_id` trước khi lưu outbox và dùng cùng ID khi gửi broker để consumer dedupe.
+Generate `event_id` before saving the outbox row and reuse that same ID when sending to the broker so consumers can deduplicate.
 
-## 34. Ghi aggregate và outbox trong cùng @Transactional
+## 34. Writing Aggregate and Outbox in the Same `@Transactional`
 
-Ví dụ giữ logic tạo payload trong application service, sử dụng repository:
+Example keeping payload creation inside the application service using repositories:
 
 ~~~java
 @Service
@@ -1029,21 +1029,21 @@ public class OrderPaymentService {
             message.occurredAt()
         ));
 
-        // Transaction commit atomically:
+        // Transaction commits atomically:
         // Order dirty update + outbox INSERT.
     }
 }
 ~~~
 
-`OrderPaidV1`, `OutboxEvent.pending(...)`, các repositories và mappings là những phần cần định nghĩa trong ứng dụng; code trình bày ranh giới nghiệp vụ và transaction. `ObjectMapper`/`JsonProcessingException` đến từ Jackson nếu dự án dùng Jackson.
+`OrderPaidV1`, `OutboxEvent.pending(...)`, repositories, and mappings must be defined in the application; the code demonstrates business and transaction boundaries. `ObjectMapper`/`JsonProcessingException` come from Jackson if used.
 
-Điều quan trọng **không phải** gọi `orders.save(order)` bằng mọi giá: nếu `order` là managed entity, Hibernate dirty checking có thể lưu thay đổi khi flush. Điều quan trọng là **outbox insert và Order update dùng cùng transaction/DB resource và cùng commit boundary**.
+What matters **is not** calling `orders.save(order)` at all costs: when `order` is a managed entity, Hibernate dirty checking saves changes at flush. What matters is **that the outbox insert and `Order` update share the same transaction/DB resource and commit boundary**.
 
-Không gọi external broker trong transaction này; để dispatcher xử lý sau.
+Do not call the external broker inside this transaction; leave delivery to the dispatcher.
 
-## 35. Atomicity của outbox chứng minh được những gì?
+## 35. What Does Outbox Atomicity Prove?
 
-Giả sử cùng database transaction:
+Suppose the same database transaction:
 
 ~~~text
 BEGIN
@@ -1052,28 +1052,28 @@ BEGIN
 COMMIT
 ~~~
 
-Nếu COMMIT thất bại, cả hai thay đổi transactional đều không được công bố. Nếu COMMIT thành công, cả state và event intent cùng durable trong database.
+If COMMIT fails, neither transactional change is published. If COMMIT succeeds, both state and event intent are durable in the database.
 
-Lưu ý:
+Notes:
 
-- Nếu outbox được ghi vào **database khác** hoặc một `REQUIRES_NEW` transaction, atomicity đã mất.
-- Nếu code save outbox nhưng transaction sau đó rollback, outbox cũng phải rollback.
-- Nếu event payload serialization thất bại trước outbox insert, transaction thường rollback theo exception policy.
-- Nếu dùng routing datasource, phải đảm bảo aggregate và outbox dùng cùng writer transaction.
-- Nếu database có trigger/outbox side effects riêng, phải hiểu transaction semantics của chúng.
+- If the outbox is written to **another database** or a `REQUIRES_NEW` transaction, atomicity is lost.
+- If code saves the outbox row and the transaction rolls back afterward, the outbox row must also roll back.
+- If event payload serialization fails before outbox insert, the transaction normally rolls back per exception policy.
+- If using a routing datasource, ensure the aggregate and outbox share the same writer transaction.
+- If the database has separate trigger/outbox side effects, understand their transaction semantics.
 
-Outbox bảo đảm **không quên ý định gửi khi business write commit**, với điều kiện cùng transaction và dispatcher còn chạy được; nó không bảo đảm consumer sẽ xử lý đúng một lần.
+An outbox guarantees **not forgetting the intent to publish when the business write commits**, provided they share the transaction and the dispatcher keeps running; it does not guarantee consumers process exactly once.
 
-## 36. Dispatcher xử lý outbox như thế nào?
+## 36. How Does a Dispatcher Process the Outbox?
 
-Một worker định kỳ có thể:
+A periodic worker can:
 
-1. Lấy các rows `PENDING` đến hạn.
-2. **Claim** chúng để nhiều workers không cùng xử lý một lượt.
-3. Gửi message tới broker/webhook.
-4. Sau broker acknowledgement, đánh dấu `PUBLISHED`.
-5. Nếu thất bại, tăng `attempts`, đặt `available_at` theo backoff.
-6. Quá số lần retry, đưa vào dead-letter/quarantine và cảnh báo.
+1. Fetch due `PENDING` rows.
+2. **Claim** them so multiple workers do not process the same batch concurrently.
+3. Publish messages to the broker/webhook.
+4. Upon broker acknowledgement, mark `PUBLISHED`.
+5. On failure, increment `attempts` and set `available_at` per backoff.
+6. After exceeding retry limits, move to dead-letter/quarantine and alert.
 
 Pseudocode:
 
@@ -1093,11 +1093,11 @@ for (OutboxEvent event : outboxStore.claimNextBatch(100)) {
 }
 ~~~
 
-`claimNextBatch`, `markPublished`, `scheduleRetry` là interface minh họa của outbox service. **Không coi toàn bộ vòng lặp là một DB transaction dài giữ row locks trong lúc chờ network.** Trong production, claim/lease, send, acknowledge và retry nên có boundaries rõ.
+`claimNextBatch`, `markPublished`, `scheduleRetry` are illustrative outbox service interfaces. **Never wrap the entire loop in one long DB transaction holding row locks while waiting on the network.** In production, claim/lease, send, acknowledge, and retry should have distinct boundaries.
 
-## 37. Claim outbox an toàn khi có nhiều workers
+## 37. Claiming Outbox Rows Safely with Multiple Workers
 
-Một chiến lược PostgreSQL có thể dùng `FOR UPDATE SKIP LOCKED` để phân chia rows giữa workers:
+A PostgreSQL strategy can use `FOR UPDATE SKIP LOCKED` to partition rows across workers:
 
 ~~~sql
 SELECT event_id
@@ -1109,50 +1109,50 @@ FOR UPDATE SKIP LOCKED
 LIMIT 100;
 ~~~
 
-Query này cần chạy trong transaction phù hợp. Thiết kế cụ thể thường:
+This query must run inside an appropriate transaction. A typical design will:
 
-- Claim rows trong transaction ngắn.
-- Ghi `IN_PROGRESS`, `lease_owner`, `lease_until` hoặc token tương đương.
-- Commit claim.
-- Gửi broker ngoài transaction claim để không giữ locks lâu.
-- Acknowledge riêng với conditional update.
-- Reclaim rows khi lease hết hạn, để crash không làm event kẹt mãi.
+- Claim rows in a short transaction.
+- Write `IN_PROGRESS`, `lease_owner`, `lease_until`, or an equivalent token.
+- Commit the claim.
+- Send to the broker outside the claim transaction so locks are not held long.
+- Acknowledge separately with a conditional update.
+- Reclaim rows when leases expire, so crashes never leave events stuck forever.
 
-Nếu giữ transaction/row locks trong khi broker call chậm, worker có thể làm DB lock contention cao. Nếu không có lease/recovery, worker crash sau khi claim có thể khiến event không bao giờ được gửi lại.
+Holding transactions/row locks while a broker call stalls causes high DB lock contention. Without leases/recovery, a worker crashing after claiming can strand events forever.
 
-Các DBMS khác có cú pháp row locking khác; không copy PostgreSQL SQL sang mọi dialect.
+Other DBMSs have different row-locking syntax; do not copy PostgreSQL SQL blindly across dialects.
 
-## 38. Vì sao outbox thường là at-least-once?
+## 38. Why Is Outbox Usually At-Least-Once?
 
-Một crash window không thể tránh chỉ bằng outbox:
+One crash window cannot be eliminated by the outbox alone:
 
 ~~~text
-Worker gửi message tới broker
+Worker sends message to broker
   |
-  | Broker đã lưu message và ACK
+  | Broker persisted message and ACKed
   |
-Worker crash trước khi markPublished trong DB
+Worker crashes before markPublished in DB
   |
-Worker khác retry outbox row
+Another worker retries outbox row
   |
-Consumer nhận cùng event lần nữa
-```
+Consumer receives the same event again
+~~~
 
-Điều này dẫn đến **at-least-once delivery** trong thiết kế phổ biến: một event có thể được gửi nhiều lần.
+This leads to **at-least-once delivery** in typical designs: an event can be delivered more than once.
 
-**Giải pháp không phải tự tin rằng sẽ không bao giờ duplicate**, mà là:
+**The solution is not pretending duplicates will never happen**, but rather:
 
-- Mỗi event có stable unique `eventId`.
-- Producer retry giữ nguyên `eventId`.
-- Consumer xử lý idempotent/deduplicate.
-- Broker/consumer có retry và dead-letter policies.
-- Nếu nghiệp vụ yêu cầu exactly-once end-to-end, phải thiết kế transaction và deduplication cho cả effect đích, không chỉ source broker.
+- Every event carries a stable unique `eventId`.
+- Producer retries preserve the same `eventId`.
+- Consumers process idempotently/deduplicate.
+- Brokers/consumers define retry and dead-letter policies.
+- If business rules require end-to-end exactly-once, design transactions and deduplication at the destination effect too, not just the source broker.
 
-## 39. Consumer idempotency bằng inbox/deduplication
+## 39. Consumer Idempotency via Inbox/Deduplication
 
-Ví dụ một consumer cần tạo bản ghi fulfillment khi nhận `OrderPaidV1`.
+Suppose a consumer must create a fulfillment record when receiving `OrderPaidV1`.
 
-Bảng:
+Table:
 
 ~~~sql
 CREATE TABLE processed_message (
@@ -1163,47 +1163,47 @@ CREATE TABLE processed_message (
 );
 ~~~
 
-Trong **cùng transaction** xử lý business effect:
+Within **the same transaction** applying the business effect:
 
 ~~~text
 BEGIN
   INSERT processed_message(consumer_name, event_id, processed_at)
-  nếu đã tồn tại -> bỏ qua duplicate
-  nếu insert thành công -> tạo fulfillment record
+  if already exists -> skip duplicate
+  if insert succeeds -> create fulfillment record
 COMMIT
-```
+~~~
 
-Nếu hệ thống nhận message trùng, unique constraint trên `(consumer_name, event_id)` cho phép nhận biết đã xử lý.
+If the system receives a duplicate message, the unique constraint on `(consumer_name, event_id)` detects it was already processed.
 
-**Cần atomicity giữa inbox marker và business effect**, không chỉ kiểm tra `if (!exists)` trước rồi insert sau, vì hai consumers có thể race. Có thể dùng `INSERT ... ON CONFLICT DO NOTHING` (PostgreSQL) và dựa vào row count trong transaction, hoặc cơ chế tương đương.
+**Atomicity between the inbox marker and the business effect is mandatory**—never check `if (!exists)` first and insert later, because two consumers can race. Use `INSERT ... ON CONFLICT DO NOTHING` (PostgreSQL) and check row count inside the transaction, or an equivalent mechanism.
 
-Nếu consumer gửi external email/API ngoài DB, phải có chiến lược idempotency riêng với hệ thống đích.
+If the consumer sends external emails/APIs outside the DB, it needs a separate idempotency strategy with the target system.
 
-## 40. Thứ tự sự kiện theo aggregate
+## 40. Event Ordering per Aggregate
 
-Ví dụ Order#42 có các transitions:
+Suppose `Order#42` goes through transitions:
 
 ~~~text
 OrderCreated -> OrderPaid -> OrderShipped
-```
+~~~
 
-Nếu dispatcher có nhiều workers, event `OrderShipped` có thể đến consumer trước `OrderPaid` trừ khi có chiến lược ordering.
+If the dispatcher runs multiple workers, `OrderShipped` can arrive at a consumer before `OrderPaid` unless an ordering strategy exists.
 
-Các lựa chọn:
+Options:
 
-- Partition message broker theo `aggregateId`.
-- Gán `aggregateVersion` hoặc sequence tăng đơn điệu theo aggregate.
-- Sắp xếp/claim per aggregate khi dispatch.
-- Consumer kiểm tra expected version hoặc có buffer/retry khi out of order.
-- Thiết kế event consumers tolerate reorder khi domain cho phép.
+- Partition message broker topics by `aggregateId`.
+- Assign a monotonically increasing `aggregateVersion` or sequence per aggregate.
+- Sort/claim per aggregate during dispatch.
+- Have consumers check expected version or buffer/retry when out of order.
+- Design event consumers to tolerate reordering when domain rules allow.
 
-Database `occurred_at` không tự bảo đảm một total order hoàn hảo khi concurrent transactions hoặc clock drift. Nếu yêu cầu strict ordering per aggregate, dùng business sequence/version và kỹ thuật concurrency phù hợp.
+Database `occurred_at` does not guarantee a strict total order across concurrent transactions or clock drift. If strict per-aggregate ordering is required, use business sequences/versions and proper concurrency control.
 
-Đối với Hibernate `@Version`, phải cân nhắc thời điểm version increment/flush và các updates bypass ORM; không lấy timestamp làm thay thế version mà không có kiểm chứng.
+For Hibernate `@Version`, consider version increment/flush timing and ORM-bypassing updates; never substitute timestamps for version without verification.
 
-## 41. Thiết kế payload theo contract
+## 41. Designing Payloads by Contract
 
-Một integration event nên có tối thiểu:
+An integration event should contain at minimum:
 
 ~~~json
 {
@@ -1220,28 +1220,28 @@ Một integration event nên có tối thiểu:
 }
 ~~~
 
-JSON trên là ví dụ hợp đồng event, không phải JPA serialization tự động.
+This JSON illustrates an event contract, not automatic JPA serialization.
 
-Khuyến nghị:
+Recommendations:
 
-- Chọn tên nghiệp vụ có ngữ nghĩa rõ, không gắn chặt schema bảng.
-- Event ID ổn định cho retries.
-- Version schema và đặt chính sách tương thích backward/forward.
-- Chỉ gửi fields consumer cần; tránh PII/secrets.
-- Không serialize nguyên managed entity hoặc Hibernate lazy proxy.
-- Dùng timestamp/timezone thống nhất, ví dụ UTC.
-- Đặt correlation/causation IDs nếu nhiều workflow cần tracing.
-- Đảm bảo consumer biết semantics: sự kiện “đã được thanh toán” khác “đang yêu cầu thanh toán”.
+- Pick clear business names decoupled from table schemas.
+- Stable event IDs across retries.
+- Version schemas and establish backward/forward compatibility policies.
+- Include only fields consumers need; avoid PII/secrets.
+- Never serialize raw managed entities or Hibernate lazy proxies.
+- Standardize timestamps/timezones, e.g., UTC.
+- Include correlation/causation IDs when multi-step workflows need tracing.
+- Make semantics unmistakable to consumers: "paid" differs from "payment requested."
 
-## 42. Domain event và integration event có thể khác nhau
+## 42. Domain Events and Integration Events Can Differ
 
-Domain event nội bộ có thể mang dữ liệu và loại Java phục vụ aggregate/local handlers:
+An internal domain event can carry Java types suited to aggregates/local handlers:
 
 ~~~java
 record OrderPaid(UUID orderId, Money amount) {}
 ~~~
 
-Integration event phát ngoài service cần schema ổn định hơn:
+An integration event published outside the service needs a more stable schema:
 
 ~~~java
 record OrderPaidV1(
@@ -1253,56 +1253,56 @@ record OrderPaidV1(
 ) {}
 ~~~
 
-Không bắt consumer phụ thuộc class Java, entity mapping, ORM annotation hoặc Hibernate proxies. Việc ánh xạ domain event → integration event có thể diễn ra trong application service khi tạo outbox.
+Do not couple consumers to Java classes, entity mappings, ORM annotations, or Hibernate proxies. Translating domain events → integration events can happen in the application service when building the outbox row.
 
-Một domain event có thể sinh nhiều integration messages, hoặc nhiều internal events được gom thành một integration event theo API contract.
+One domain event may produce multiple integration messages, or multiple internal events may map into one integration event per API contract.
 
-## 43. Retry, backoff và poison messages
+## 43. Retries, Backoff, and Poison Messages
 
-Không gửi lại lỗi vô hạn với delay cố định và không có quan sát.
+Never retry failures indefinitely with a fixed delay and zero visibility.
 
-Một policy có thể gồm:
+A solid policy includes:
 
-- Retry các lỗi tạm thời như broker timeout, 503, rate limiting.
-- Exponential backoff với jitter.
-- Giới hạn attempts và dead-letter/quarantine.
-- Phân loại lỗi không thể tự sửa: schema invalid, unauthorized, bad payload.
-- Cảnh báo theo độ tuổi event chưa gửi, không chỉ số lần retry.
-- Manual replay sau khi sửa nguyên nhân.
+- Retrying transient errors like broker timeouts, 503s, and rate limiting.
+- Exponential backoff with jitter.
+- Max attempt limits and dead-letter/quarantine states.
+- Classifying non-recoverable errors: invalid schema, unauthorized, malformed payload.
+- Alerting on oldest unsent event age, not just retry counts.
+- Manual replay after fixing root causes.
 
-Ví dụ trạng thái:
+Example state flow:
 
 ~~~text
 PENDING -> IN_PROGRESS -> PUBLISHED
                |
                +-> PENDING (next available_at)
                |
-               +-> DEAD_LETTER (cần xử lý)
-```
+               +-> DEAD_LETTER (requires intervention)
+~~~
 
-Nếu worker crash ở `IN_PROGRESS`, lease expiry cho phép recovery; nếu broker đã nhận nhưng DB chưa đánh dấu, duplicate là bình thường và consumer phải idempotent.
+If a worker crashes in `IN_PROGRESS`, lease expiry enables recovery; if the broker accepted the message before the DB was marked, duplicates are normal and consumers must be idempotent.
 
-## 44. Outbox polling và CDC
+## 44. Outbox Polling vs. CDC
 
-Có hai cách đưa committed outbox rows tới broker:
+There are two ways to move committed outbox rows to a broker:
 
-**Polling publisher:** Application/worker query bảng outbox, claim rows, gửi broker, đánh dấu đã gửi. Dễ triển khai nhưng cần polling, concurrency, retry và cleanup.
+**Polling publisher:** An application/worker queries the outbox table, claims rows, publishes to the broker, and marks them sent. Easy to implement, yet requires polling, concurrency control, retries, and cleanup.
 
-**Change Data Capture (CDC):** Công cụ đọc transaction log (WAL/binlog/redo, theo DB) và chuyển outbox insert thành message. Ví dụ hệ sinh thái có thể dùng Debezium outbox event router khi đáp ứng môi trường.
+**Change Data Capture (CDC):** Tooling reads the transaction log (WAL/binlog/redo, depending on DB) and converts outbox inserts into messages. For instance, ecosystems can use the Debezium outbox event router when supported by the environment.
 
-CDC có lợi ích giảm polling/query overhead và bám sát transaction log, nhưng vẫn cần:
+CDC reduces polling/query overhead and follows the transaction log closely, yet still requires:
 
-- Quản lý connector/offset/replication lag.
-- Thiết kế event schema.
-- Xử lý duplicate và replay.
-- Monitoring, access control, retention.
-- Kiểm thử ordering và contract.
+- Managing connectors/offsets/replication lag.
+- Designing event schemas.
+- Handling duplicates and replays.
+- Monitoring, access control, and retention.
+- Testing ordering and contracts.
 
-**CDC không tự loại bỏ idempotency requirement.** Consumer vẫn cần thiết kế khi offset/replay dẫn tới duplicate deliveries.
+**CDC does not eliminate the idempotency requirement.** Consumers must still handle duplicates caused by offset resets or replays.
 
-## 45. Bảo đảm transaction boundary khi dùng outbox
+## 45. Preserving Transaction Boundaries When Using Outbox
 
-Một anti-pattern là:
+An anti-pattern:
 
 ~~~java
 @Transactional
@@ -1310,19 +1310,19 @@ public void markPaid(UUID id) {
     Order order = orders.findById(id).orElseThrow();
     order.markPaid();
 
-    outboxService.saveWithRequiresNew(...); // Transaction riêng!
+    outboxService.saveWithRequiresNew(...); // Separate transaction!
 }
 ~~~
 
-Nếu outbox insert commit trong transaction `REQUIRES_NEW` nhưng outer transaction sau đó rollback, outbox báo `OrderPaid` trong khi Order không chuyển trạng thái ở DB.
+If the outbox insert commits in `REQUIRES_NEW` and the outer transaction later rolls back, the outbox emits `OrderPaid` while the `Order` never changed state in the DB.
 
-Ngược lại, nếu Order commit trước nhưng outbox nằm trong transaction khác bị rollback, event sẽ mất.
+Conversely, if the `Order` commits first while the outbox runs in another transaction that rolls back, the event is lost.
 
-**Ràng buộc thiết kế:** Business changes và outbox message phải **cùng một database transaction atomic**, tránh `REQUIRES_NEW`/remote database nếu không có distributed transaction hoặc giao thức nhất quán khác.
+**Design constraint:** Business mutations and outbox messages must share **one atomic database transaction**, avoiding `REQUIRES_NEW`/remote databases unless using distributed transactions or another consistency protocol.
 
-## 46. Lỗi ORM callback publish message: minh họa đầy đủ
+## 46. ORM Callback Publishing Messages: Complete Illustration of the Mistake
 
-Sai:
+Wrong:
 
 ~~~java
 @Entity
@@ -1337,79 +1337,79 @@ class Order {
 }
 ~~~
 
-Có ít nhất năm vấn đề:
+At least five issues:
 
-1. `@PostUpdate` không đồng nghĩa transition `PENDING_PAYMENT -> PAID`.
-2. Callback có thể chạy trước COMMIT.
-3. Transaction có thể rollback sau callback.
-4. Callback có thể bị bypass bởi bulk SQL/native DML.
-5. Callback gọi network phá vỡ separation of concerns và gây timeout/reentrancy risks.
+1. `@PostUpdate` does not mean the `PENDING_PAYMENT -> PAID` transition occurred.
+2. The callback can run before COMMIT.
+3. The transaction can roll back after the callback.
+4. The callback can be bypassed by bulk SQL/native DML.
+5. Calling the network inside a callback violates separation of concerns and risks timeouts/reentrancy.
 
-Đúng hướng:
+Right direction:
 
 ~~~text
-Order.markPaid() thực thi business invariant
+Order.markPaid() enforces business invariants
     |
-Application service tạo OrderPaid
+Application service creates OrderPaid
     |
-Outbox row được INSERT cùng transaction
+Outbox row INSERTed in same transaction
     |
 DB COMMIT
     |
-Dispatcher gửi OrderPaidV1
+Dispatcher sends OrderPaidV1
     |
-Consumer idempotent
-```
+Idempotent consumer
+~~~
 
-Không nhất thiết tất cả hệ thống cần outbox; nhưng nếu message mang trách nhiệm kinh doanh xuyên service, hãy giải quyết delivery contract thay vì gắn mạng vào entity callback.
+Not every system needs an outbox; yet whenever a message carries cross-service business responsibility, solve the delivery contract explicitly instead of putting network calls inside entity callbacks.
 
-## 47. Khi nào có thể dùng @TransactionalEventListener(AFTER_COMMIT) trực tiếp?
+## 47. When Is Using `@TransactionalEventListener(AFTER_COMMIT)` Directly Acceptable?
 
-Phù hợp tương đối với:
+Relatively suitable for:
 
-- Invalidate cache **best-effort** có TTL/fallback.
-- Gửi một notification có thể tái tạo bằng scheduled reconciliation.
-- Trigger một workflow local mà chấp nhận mất callback khi process crash.
-- Ghi log/metrics không critical, có hệ thống observability độc lập.
-- Khởi động một tác vụ nội bộ có recovery path khác.
+- **Best-effort** cache invalidation backed by TTL/fallbacks.
+- Sending a notification reproducible via scheduled reconciliation.
+- Triggering a local workflow where losing the callback on process crash is tolerable.
+- Non-critical logging/metrics alongside independent observability.
+- Starting an internal task that has another recovery path.
 
-Cần outbox hoặc durable mechanism khi:
+Outbox or durable mechanisms are needed when:
 
-- Kafka message kích hoạt fulfillment/accounting quan trọng.
-- Sự kiện là duy nhất để service khác biết trạng thái mới.
-- Webhook phải retry cho tới khi được acknowledge.
-- Có yêu cầu audit/integration delivery có thể chứng minh.
-- Process restart không được làm mất thông báo.
+- Kafka messages drive critical fulfillment/accounting.
+- The event is the sole way another service learns of the state change.
+- Webhooks must retry until acknowledged.
+- Provable audit/integration delivery is required.
+- Process restarts must not drop notifications.
 
-Một tiêu chí thực tế: **Nếu app crash một giây sau DB commit, có cơ chế tìm và gửi lại sự kiện đó không?** Nếu câu trả lời là không, `AFTER_COMMIT` listener đơn thuần chưa đáp ứng yêu cầu durable delivery.
+A practical litmus test: **If the app crashes one second after DB commit, is there a way to find and resend that event?** If no, a plain `AFTER_COMMIT` listener does not meet durable delivery needs.
 
-## 48. Audit là persistence concern hay business event?
+## 48. Is Auditing a Persistence Concern or a Business Event?
 
-Có ít nhất ba loại audit:
+There are at least three types of auditing:
 
-1. **ORM change audit:** Entity nào thay đổi cột nào, lúc nào, do ai. Có thể dùng Hibernate Envers, listener kỹ thuật hoặc database CDC/triggers tùy yêu cầu.
-2. **Business audit:** “Đơn 42 được duyệt bởi quản lý M vì quy tắc R.” Đây là ý nghĩa nghiệp vụ, không chỉ field diff.
-3. **External compliance log:** Một hệ thống khác phải nhận/ghi lại sự kiện, có delivery/audit requirement riêng.
+1. **ORM change auditing:** Which entity changed which columns, when, and by whom. Can use Hibernate Envers, technical listeners, or database CDC/triggers depending on needs.
+2. **Business auditing:** "Order 42 was approved by manager M under rule R." This captures business meaning, not just field diffs.
+3. **External compliance logs:** Another system must receive/record the event with separate delivery/audit requirements.
 
-Envers và các cơ chế entity revision không tự tạo một integration event contract gửi broker sau commit. Domain event cũng không tự lưu field-level history.
+Envers and entity-revision tools do not automatically form a post-commit broker integration contract. Domain events also do not automatically record field-level history.
 
-Nếu audit phải atomic với business mutation, thường lưu audit row trong cùng transaction hoặc dùng outbox. Không đặt compliance audit bắt buộc vào after-commit callback volatile.
+If an audit must be atomic with the business mutation, typically store the audit row in the same transaction or use an outbox. Never place mandatory compliance audits inside volatile after-commit callbacks.
 
-## 49. Observability cho event pipeline
+## 49. Observability for the Event Pipeline
 
-Nên đo cả **trước và sau commit**:
+Measure both **before and after commit**:
 
-- Số domain commands chuyển state thành công.
-- Số outbox rows được commit.
-- Số events đang `PENDING`/`IN_PROGRESS`/`DEAD_LETTER`.
-- Event age/lag từ `occurred_at` đến `published_at`.
-- Broker publish attempts và acknowledgements.
+- Successful state-transitioning domain commands.
+- Committed outbox rows.
+- Events in `PENDING`/`IN_PROGRESS`/`DEAD_LETTER`.
+- Event age/lag from `occurred_at` to `published_at`.
+- Broker publish attempts and acknowledgements.
 - Retry counts, error classes, lease expirations.
-- Consumer processing failures và duplicate skips.
+- Consumer processing failures and duplicate skips.
 - Ordering/version mismatches.
-- Backlog growth sau deploy/outage.
+- Backlog growth after deployments/outages.
 
-Correlation IDs và `eventId` giúp trace:
+Correlation IDs and `eventId` enable tracing:
 
 ~~~text
 HTTP request / commandId
@@ -1417,13 +1417,13 @@ HTTP request / commandId
     -> outbox eventId
     -> broker messageId/key
     -> consumer processing log
-```
+~~~
 
-Đừng log payload chứa dữ liệu nhạy cảm nguyên vẹn; log IDs, event type và số liệu đủ để truy tìm.
+Never log full payloads containing sensitive data; log IDs, event types, and metrics sufficient for tracing.
 
-## 50. Thử nghiệm kỹ thuật các mốc lifecycle
+## 50. Technical Experiments on Lifecycle Milestones
 
-Một integration test hữu ích tạo transaction rồi ép flush:
+A useful integration test opens a transaction and forces a flush:
 
 ~~~java
 @Transactional
@@ -1433,204 +1433,204 @@ public void changeAndFlush(UUID id) {
 
     entityManager.flush();
 
-    // ORM @PostUpdate có thể đã chạy.
-    // Transaction vẫn có thể rollback sau đây.
+    // ORM @PostUpdate may already have run.
+    // Transaction can still roll back below.
     throw new IllegalStateException("Force rollback");
 }
 ~~~
 
-Kết quả mong đợi:
+Expected outcomes:
 
-- SQL UPDATE đã có thể được gửi tới DB tại flush.
-- JPA `@PostUpdate` có thể đã chạy.
-- Transaction rollback nên Order không commit trạng thái PAID.
-- Listener `@TransactionalEventListener(AFTER_COMMIT)` không chạy nếu event được phát trong transaction này và transaction rollback.
-- Listener `AFTER_ROLLBACK` có thể chạy nếu đã đăng ký.
+- SQL UPDATE may have been sent to the DB at flush.
+- JPA `@PostUpdate` may have run.
+- The transaction rolls back so `Order` does not commit as `PAID`.
+- `@TransactionalEventListener(AFTER_COMMIT)` does not run if the event was published in this rolling-back transaction.
+- An `AFTER_ROLLBACK` listener, if registered, can run.
 
-Đây là cách phân biệt **flush lifecycle** với **transaction commit**. Test cần dùng DB transaction thật và không nhầm kết quả rollback do Spring Test framework với rollback của scenario.
+This distinguishes **flush lifecycle** from **transaction commit**. Tests must use real DB transactions and not confuse Spring Test's automatic rollback with the scenario's own rollback.
 
-## 51. Test @TransactionalEventListener đúng transaction
+## 51. Testing `@TransactionalEventListener` with Real Transactions
 
-Một test gọi service:
+A test invoking the service:
 
 ~~~java
 @Test
 void afterCommitRunsOnlyWhenCommandCommits() {
     paymentService.markPaid(orderId);
 
-    // paymentService phải được gọi qua Spring proxy,
-    // transaction commit khi method trả về.
-    // Có thể kiểm tra spy/mock AFTER_COMMIT listener
-    // hoặc kiểm tra side effect có thể quan sát.
+    // paymentService must be invoked via Spring proxy,
+    // transaction commits when method returns.
+    // Can assert spy/mock AFTER_COMMIT listener
+    // or verify observable side effect.
 }
 ~~~
 
-Lưu ý: Với `@SpringBootTest` và `@Transactional` **trên test method**, Spring Test thường tạo outer transaction rồi rollback sau test. Trong trường hợp đó, service REQUIRED tham gia transaction test, không commit thật, nên `AFTER_COMMIT` listener **không chạy**.
+Note: With `@SpringBootTest` and `@Transactional` **on the test method**, Spring Test normally opens an outer transaction and rolls it back after the test. In that case, a `REQUIRED` service joins the test transaction and never actually commits, so `AFTER_COMMIT` listeners **do not run**.
 
-Có thể:
+You can:
 
-- Không đặt `@Transactional` trên test khi muốn quan sát service commit.
-- Dùng `TransactionTemplate`/test transaction control với commit tường minh.
-- Dùng `@Commit` hoặc cấu hình rollback phù hợp có chủ đích.
-- Kiểm tra callback bằng spy/latch theo cơ chế sync/async thực tế.
+- Omit `@Transactional` on tests when observing real service commits.
+- Use `TransactionTemplate`/test transaction controls with explicit commits.
+- Use `@Commit` or intentional rollback configs purposefully.
+- Verify callbacks using spies/latches matching actual sync/async dispatch.
 
-Không kết luận listener hỏng khi test luôn rollback.
+Do not conclude a listener is broken when the test always rolls back.
 
-## 52. Test crash window và outbox reliability
+## 52. Testing Crash Windows and Outbox Reliability
 
-Một integration test cho outbox cần chứng minh:
+An integration test suite for an outbox should prove:
 
-1. Command thành công → Order PAID và outbox row cùng xuất hiện.
-2. Command ném exception → cả Order update và outbox INSERT rollback.
-3. Dispatcher gặp broker timeout → outbox row chưa mất, được retry.
-4. Broker ACK rồi worker crash trước `markPublished` → event có thể gửi lại.
-5. Consumer nhận duplicate `eventId` → business effect chỉ được thực hiện một lần.
-6. Worker A và B cùng claim → không xử lý cùng lease một cách sai.
-7. Lease hết hạn → row được reclaim và publish.
-8. Event ordering per aggregate được kiểm soát theo contract.
-9. Dead-letter và replay có logging/authorization phù hợp.
+1. Command succeeds → `Order` `PAID` and outbox row appear together.
+2. Command throws → both `Order` update and outbox `INSERT` roll back.
+3. Dispatcher hits broker timeout → outbox row is not lost and retries.
+4. Broker ACKs and worker crashes before `markPublished` → event can be re-sent.
+5. Consumer receives duplicate `eventId` → business effect executes only once.
+6. Workers A and B claim concurrently → do not improperly process the same lease.
+7. Lease expires → row is reclaimed and published.
+8. Per-aggregate event ordering is enforced per contract.
+9. Dead-letter and replay have appropriate logging/authorization.
 
-Đây là các kịch bản quan trọng hơn việc chỉ unit-test `@TransactionalEventListener` có được gọi một lần trong trường hợp lý tưởng hay không.
+These scenarios matter far more than merely unit-testing that `@TransactionalEventListener` is called once in the happy path.
 
-## 53. Test sự kiện nội bộ Hibernate khác domain event
+## 53. Testing Internal Hibernate Events vs. Domain Events
 
-Một matrix để tránh nhầm:
+A matrix to prevent confusion:
 
-| Hành động | ORM callback? | Domain event? | External publish? |
+| Action | ORM Callback? | Domain Event? | External Publish? |
 |---|---|---|---|
-| `entityManager.persist(order)` và flush | Có thể có Pre/PostPersist | Không tự sinh `OrderPaid` | Không nên tự gửi |
-| Sửa `Order.description` rồi flush | Có thể PostUpdate | Không phải `OrderPaid` | Không nên gửi `OrderPaid` |
-| `order.markPaid()` trong business service | Chưa chắc callback đến khi flush | Có `OrderPaid` nếu transition hợp lệ | Chờ commit hoặc outbox |
-| Bulk HQL update trạng thái | Không có lifecycle per entity | Phải tạo riêng nếu contract yêu cầu | Thiết kế rõ |
-| Transaction rollback sau flush | ORM callback có thể đã chạy | Event object có thể đã tạo | Không gửi qua AFTER_COMMIT |
-| Transaction commit, process crash | ORM lifecycle đã xảy ra | Domain fact durable trong DB | Có thể mất nếu chỉ listener memory |
-| Outbox committed + dispatcher retry | Không cần ORM callback | Event intent được lưu | At-least-once; consumer dedupe |
+| `entityManager.persist(order)` and flush | Possible Pre/PostPersist | Does not auto-emit `OrderPaid` | Should not auto-send |
+| Edit `Order.description` then flush | Possible PostUpdate | Not `OrderPaid` | Should not send `OrderPaid` |
+| `order.markPaid()` in business service | Callback waits for flush | Emits `OrderPaid` if transition valid | Wait for commit or outbox |
+| Bulk HQL status update | No per-entity lifecycle | Must create explicitly if contract demands | Design explicitly |
+| Transaction rollback after flush | ORM callback may have run | Event object may have been created | Not sent via `AFTER_COMMIT` |
+| Transaction commit, process crash | ORM lifecycle happened | Domain fact durable in DB | Lost if in-memory listener only |
+| Committed outbox + dispatcher retry | No ORM callback needed | Event intent persisted | At-least-once; consumer dedupes |
 
-Các trường hợp này giúp team quyết định nơi đặt rule, thay vì dựa vào tên “post” của ORM callback.
+These cases help teams decide where rules belong, rather than guessing from the word "post" in ORM callbacks.
 
-## 54. Lỗi thường gặp
+## 54. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Gửi Kafka trong `@PostPersist` | Message có thể tới trước commit | Tạo domain event ở service, dùng after-commit hoặc outbox |
-| Xem `flush()` như `commit()` | Gửi thông báo cho dữ liệu rollback | Phân biệt SQL execution và transaction commit |
-| Dùng `@EventListener` mặc định cho irreversible side effect | Listener chạy ngay trong transaction | Dùng `@TransactionalEventListener(AFTER_COMMIT)` nếu best-effort |
-| Coi AFTER_COMMIT là durable queue | Mất event khi crash | Transactional outbox/CDC |
-| Ghi DB trong AFTER_COMMIT không tạo transaction mới | Write có thể không được commit như mong đợi | `REQUIRES_NEW` khi thật sự cần post-commit write |
-| Dùng REQUIRES_NEW cho outbox | Outbox và business state không atomic | Lưu outbox cùng transaction |
-| Quên listener không có transaction | Event bị bỏ qua mặc định | Đảm bảo transaction hoặc fallback có chủ đích |
-| Dùng `@Async` để “đảm bảo sau commit” | Scheduling không có commit contract | Kết hợp transaction phase; cần reliability thì outbox |
-| Tưởng `@DomainEvents` chạy ở mọi dirty flush | Bỏ sót events | Hiểu repository interceptor semantics |
-| Serialize managed JPA entity vào message | LAZY proxies, dữ liệu dư/thông tin nhạy cảm | DTO/versioned payload |
-| Không gắn eventId | Không xử lý duplicates được | Stable unique event ID |
-| Mark PUBLISHED trước broker ACK | Mất message nếu gửi thất bại | Ack rồi mark; chấp nhận duplicate và idempotency |
-| Không có lease recovery | Outbox stuck khi worker crash | Lease expiry/reclaim |
-| Phụ thuộc timestamp để order tuyệt đối | Consumer xử lý sai thứ tự | Aggregate version/key/ordering policy |
-| Dùng callback cho nghiệp vụ khi có bulk SQL | Event thiếu | Đặt business intent ở command path |
+| Sending Kafka in `@PostPersist` | Message can arrive before commit | Create domain event in service, use after-commit or outbox |
+| Treating `flush()` as `commit()` | Sends notifications for rolled-back data | Distinguish SQL execution from transaction commit |
+| Using default `@EventListener` for irreversible side effects | Listener runs mid-transaction | Use `@TransactionalEventListener(AFTER_COMMIT)` if best-effort |
+| Treating `AFTER_COMMIT` as a durable queue | Loses events on crash | Transactional outbox/CDC |
+| Writing DB inside `AFTER_COMMIT` without a new transaction | Write may not commit as expected | Explicit `REQUIRES_NEW` when post-commit write is truly needed |
+| Using `REQUIRES_NEW` for outbox | Outbox and business state are not atomic | Save outbox in same transaction |
+| Forgetting listener has no active transaction | Events silently skipped by default | Ensure transaction or intentional fallback |
+| Using `@Async` to "guarantee after commit" | Scheduling is not a commit contract | Combine with transaction phase; use outbox for reliability |
+| Expecting `@DomainEvents` on every dirty flush | Missed events | Understand repository interceptor semantics |
+| Serializing managed JPA entity into message | `LAZY` proxies, bloated/sensitive data | Versioned DTO payloads |
+| Omitting `eventId` | Cannot handle duplicates | Stable unique event ID |
+| Marking `PUBLISHED` before broker ACK | Loses messages on send failure | ACK then mark; accept duplicates with idempotency |
+| No lease recovery | Outbox stuck when worker crashes | Lease expiry/reclaim |
+| Relying on timestamps for strict ordering | Consumers process out of order | Aggregate version/key/ordering policy |
+| Relying on callbacks for business logic with bulk SQL | Missing events | Put business intent on command path |
 
-## 55. Lựa chọn giải pháp theo yêu cầu
+## 55. Choosing a Solution by Requirement
 
-| Yêu cầu | Lựa chọn nên cân nhắc |
+| Requirement | Option to Consider |
 |---|---|
-| Điền `createdAt`/metadata kỹ thuật | JPA callback hoặc Spring Data auditing theo mapping |
-| Hook rất sâu vào persistence engine | Hibernate EventListener SPI |
-| Biểu đạt “Order đã trả tiền” trong domain | Domain event tại aggregate/application layer |
-| Local handler không cần chờ commit, phải atomic với dữ liệu | Xử lý trong cùng transaction (cẩn trọng side effects) |
-| Sau commit cập nhật cache best-effort | `@TransactionalEventListener(AFTER_COMMIT)` |
-| Sau commit gửi email có thể tái tạo bằng reconciliation | AFTER_COMMIT + cơ chế recovery nếu cần |
-| Bắt buộc Kafka/Webhook nhận mọi sự kiện đã commit | Transactional outbox + dispatcher/CDC |
-| Consumer có thể nhận messages lặp | Idempotent consumer/inbox |
-| Cần strict per-aggregate ordering | Partition key + version/sequence + kiểm soát concurrency |
-| Compliance audit bắt buộc | Audit/outbox row cùng transaction hoặc DB mechanism phù hợp |
+| Populate `createdAt`/technical metadata | JPA callback or Spring Data auditing per mapping |
+| Hook deeply into persistence engine | Hibernate `EventListener` SPI |
+| Express "Order paid" in domain | Domain event at aggregate/application layer |
+| Local handler needing no commit wait, atomic with data | Handle in same transaction (watch side effects) |
+| Post-commit best-effort cache invalidation | `@TransactionalEventListener(AFTER_COMMIT)` |
+| Post-commit email recoverable via reconciliation | `AFTER_COMMIT` + recovery mechanism if needed |
+| Mandatory delivery of every committed event to Kafka/Webhook | Transactional outbox + dispatcher/CDC |
+| Consumers may receive duplicate messages | Idempotent consumer/inbox |
+| Strict per-aggregate ordering needed | Partition key + version/sequence + concurrency control |
+| Mandatory compliance audit | Audit/outbox row in same transaction or suitable DB mechanism |
 
-## 56. Checklist trước khi triển khai
+## 56. Pre-Deployment Checklist
 
-**Domain và lifecycle**
+**Domain and Lifecycle**
 
-- [ ] Event tên theo nghiệp vụ, không theo tên ORM SQL operation?
-- [ ] Event được tạo tại business transition hợp lệ?
-- [ ] Không dựa `@PostUpdate` như dấu commit?
-- [ ] Đường bulk/native/stateless mutations có được xem xét?
-- [ ] Nếu invariant phải atomic, xử lý cùng DB transaction?
-- [ ] Không serialize JPA entity/proxies ra broker?
+- [ ] Events named after business concepts, not ORM SQL operations?
+- [ ] Events created on valid business transitions?
+- [ ] Not relying on `@PostUpdate` as a commit marker?
+- [ ] Bulk/native/stateless mutation paths accounted for?
+- [ ] Invariants requiring atomicity handled in the same DB transaction?
+- [ ] Not serializing JPA entities/proxies to brokers?
 
-**Spring/transaction**
+**Spring/Transactions**
 
-- [ ] `@Transactional` thực sự được proxy intercept?
-- [ ] Event được publish trong transaction đúng?
-- [ ] Listener dùng đúng phase?
-- [ ] Không bật fallbackExecution ngoài ý muốn?
-- [ ] Ghi DB sau commit có transaction mới nếu cần?
-- [ ] Hiểu nested/savepoint và REQUIRES_NEW?
-- [ ] Exceptions ở listener không được coi là rollback business commit?
+- [ ] `@Transactional` actually intercepted by proxy?
+- [ ] Events published within the right transaction?
+- [ ] Listeners configured with the right phase?
+- [ ] `fallbackExecution` not enabled accidentally?
+- [ ] Post-commit DB writes open a new transaction when needed?
+- [ ] Nested/savepoint vs. `REQUIRES_NEW` understood?
+- [ ] Listener exceptions not assumed to roll back business commit?
 
-**Độ bền integration**
+**Integration Durability**
 
-- [ ] Nếu process crash sau commit, có event durable để retry?
-- [ ] Outbox cùng DB transaction với aggregate?
-- [ ] Worker claim/lease/recovery an toàn?
-- [ ] Broker ACK trước khi markPublished?
-- [ ] Có stable eventId và consumer idempotency?
-- [ ] Có ordering/version policy?
-- [ ] Có retry/backoff/dead-letter và metrics?
-- [ ] Có schema version/PII/correlation policy?
+- [ ] If process crashes after commit, does a durable event remain for retry?
+- [ ] Outbox shares DB transaction with aggregate?
+- [ ] Worker claim/lease/recovery safe?
+- [ ] Broker ACK precedes `markPublished`?
+- [ ] Stable `eventId` and consumer idempotency in place?
+- [ ] Ordering/version policy defined?
+- [ ] Retry/backoff/dead-letter and metrics implemented?
+- [ ] Schema versioning/PII/correlation policy defined?
 
 **Testing**
 
-- [ ] Test flush rồi rollback?
-- [ ] Test AFTER_COMMIT/AFTER_ROLLBACK?
-- [ ] Test không có transaction?
-- [ ] Test Spring Test outer rollback?
-- [ ] Test dispatcher crash/duplicate/retry?
-- [ ] Test multi-worker claim và tenant boundaries?
+- [ ] Tested flush followed by rollback?
+- [ ] Tested `AFTER_COMMIT`/`AFTER_ROLLBACK`?
+- [ ] Tested execution without a transaction?
+- [ ] Accounted for Spring Test outer rollback?
+- [ ] Tested dispatcher crashes/duplicates/retries?
+- [ ] Tested multi-worker claims and tenant boundaries?
 
-## 57. Bài tập thực hành
+## 57. Hands-On Exercises
 
-1. Viết một entity có `@PrePersist`, `@PostPersist`, `@PreUpdate` và log thứ tự callback khi gọi `persist`, `flush`, `commit`.
-2. Thêm `throw new RuntimeException()` sau `flush()`. Quan sát callback đã chạy nhưng DB transaction rollback.
-3. Tạo `Order.markPaid()` và record domain event `OrderPaid`; chỉ tạo khi transition hợp lệ.
-4. Viết listener `@EventListener` gửi mock notification, rồi thay bằng `@TransactionalEventListener(AFTER_COMMIT)`; so sánh rollback.
-5. Thử publish event không có transaction và quan sát hành vi mặc định/fallbackExecution.
-6. Thử gọi nested REQUIRED và REQUIRES_NEW để xem event gắn với transaction nào.
-7. Viết một listener `AFTER_COMMIT` ghi audit DB, rồi tách sang service `REQUIRES_NEW`; giải thích tại sao atomicity khác nhau.
-8. Thiết kế outbox schema cho `OrderPaidV1` với eventId, aggregateId, schemaVersion, payload và retry fields.
-9. Trong một service `@Transactional`, ghi Order PAID và outbox row; cố tình rollback để xác nhận cả hai cùng mất.
-10. Tạo dispatcher giả lập broker trả timeout sau khi đã nhận event. Cho worker retry và quan sát duplicate.
-11. Thêm consumer inbox với unique `(consumer_name,event_id)` để tránh ghi fulfillment hai lần.
-12. Dùng hai workers claim cùng batch outbox, thêm lease/timeout recovery và kiểm tra không kẹt sau crash.
-13. Mô tả cách handle event ordering `OrderPaid`/`OrderShipped` theo aggregateVersion.
-14. Viết integration test Spring không có `@Transactional` trên test method để quan sát một commit thật và callback AFTER_COMMIT.
-15. Xác định một trường hợp domain invariant phải ghi **trong cùng transaction** và một trường hợp external notification chỉ gửi sau commit.
+1. Write an entity with `@PrePersist`, `@PostPersist`, `@PreUpdate` and log callback order when calling `persist`, `flush`, `commit`.
+2. Add `throw new RuntimeException()` after `flush()`. Observe that callbacks ran yet the DB transaction rolls back.
+3. Implement `Order.markPaid()` and record domain event `OrderPaid`; create it only on valid transitions.
+4. Write an `@EventListener` sending a mock notification, then switch to `@TransactionalEventListener(AFTER_COMMIT)`; compare rollback behavior.
+5. Publish an event without an active transaction and observe default vs. `fallbackExecution` behavior.
+6. Test nested `REQUIRED` and `REQUIRES_NEW` calls to see which transaction an event binds to.
+7. Write an `AFTER_COMMIT` listener writing a DB audit, then extract it to a `REQUIRES_NEW` service; explain why atomicity differs.
+8. Design an outbox schema for `OrderPaidV1` with `eventId`, `aggregateId`, `schemaVersion`, `payload`, and retry fields.
+9. In a `@Transactional` service, write `Order` `PAID` and an outbox row; deliberately roll back to confirm both vanish.
+10. Build a dispatcher simulating a broker timeout after receiving the event. Let a worker retry and observe the duplicate.
+11. Add a consumer inbox with unique `(consumer_name, event_id)` to prevent creating fulfillment twice.
+12. Have two workers claim the same outbox batch, add lease/timeout recovery, and verify nothing stalls after a crash.
+13. Describe how to handle `OrderPaid`/`OrderShipped` event ordering via `aggregateVersion`.
+14. Write a Spring integration test without `@Transactional` on the test method to observe a real commit and `AFTER_COMMIT` callback.
+15. Identify one domain invariant that must be written **in the same transaction** and one external notification sent only after commit.
 
-## 58. Sơ đồ quyết định cuối bài
+## 58. Final Decision Flowchart
 
 ~~~mermaid
 flowchart TD
-    A["Có một thay đổi/sự kiện"] --> B{"Là hoạt động kỹ thuật ORM?"}
-    B -- "Có" --> C["JPA callback / Hibernate event SPI"]
-    C --> D["Không dùng callback làm dấu COMMIT"]
-    B -- "Không" --> E{"Là transition có ý nghĩa nghiệp vụ?"}
-    E -- "Có" --> F["Domain event tại aggregate/application service"]
-    E -- "Không" --> G["Đánh giá lại tên/phạm vi event"]
-    F --> H{"Phản ứng cần atomic với DB write?"}
-    H -- "Có" --> I["Thực hiện trong cùng transaction"]
-    H -- "Không" --> J{"Cần durable external delivery?"}
-    J -- "Không, best-effort" --> K["@TransactionalEventListener AFTER_COMMIT"]
-    J -- "Có" --> L["Outbox row cùng transaction"]
+    A["A change/event occurred"] --> B{"Technical ORM activity?"}
+    B -- "Yes" --> C["JPA callback / Hibernate event SPI"]
+    C --> D["Never use callbacks as COMMIT markers"]
+    B -- "No" --> E{"Meaningful business transition?"}
+    E -- "Yes" --> F["Domain event at aggregate/application service"]
+    E -- "No" --> G["Re-evaluate event name/scope"]
+    F --> H{"Reaction must be atomic with DB write?"}
+    H -- "Yes" --> I["Execute in same transaction"]
+    H -- "No" --> J{"Durable external delivery needed?"}
+    J -- "No, best-effort" --> K["@TransactionalEventListener AFTER_COMMIT"]
+    J -- "Yes" --> L["Outbox row in same transaction"]
     L --> M["Commit"]
-    M --> N["Dispatcher/CDC + retry"]
-    N --> O["Broker/consumer idempotent"]
+    M --> N["Dispatcher/CDC + retries"]
+    N --> O["Broker/idempotent consumer"]
 ~~~
 
-## 59. Tổng kết
+## 59. Summary
 
-**Sự kiện nội bộ ORM** như `@PostUpdate` và Hibernate `PostInsertEvent` thông báo cho ứng dụng rằng một bước **persistence lifecycle** đã diễn ra. Chúng không nói transaction chắc chắn đã commit, không diễn tả mặc định một **business transition**, và có thể không xuất hiện ở các đường bulk/native SQL.
+**Internal ORM events** like `@PostUpdate` and Hibernate `PostInsertEvent` inform the application that a **persistence lifecycle** step happened. They do not say the transaction definitely committed, do not inherently represent a **business transition**, and may not appear on bulk/native SQL paths.
 
-**Domain event** như `OrderPaid` được tạo bởi nghiệp vụ khi aggregate chuyển trạng thái hợp lệ. Nó có thể được tạo và lưu trong bộ nhớ trong lúc transaction còn mở; **chưa được coi là bằng chứng durable bên ngoài** cho đến khi business transaction commit thành công.
+**Domain events** like `OrderPaid` are created by business logic when an aggregate performs a valid state transition. They can be created and held in memory while a transaction is open; **they must not be treated as durable external facts** until the business transaction commits successfully.
 
-**Công bố sự kiện sau commit** có hai mức cần phân biệt:
+**Post-commit event publishing** has two levels to distinguish:
 
-- `@TransactionalEventListener(AFTER_COMMIT)` giúp chạy một **in-process best-effort callback** sau commit, tránh gửi cho transaction rollback; nhưng vẫn có crash window và không bảo đảm broker delivery.
-- **Transactional outbox** ghi business state và event intent **trong cùng commit**, sau đó dispatcher/CDC chuyển sự kiện đến broker; cần **at-least-once delivery, retry, idempotency và ordering** để triển khai đáng tin cậy.
+- `@TransactionalEventListener(AFTER_COMMIT)` executes an **in-process best-effort callback** after commit, avoiding sends on transaction rollbacks; yet a crash window remains and broker delivery is not guaranteed.
+- **Transactional outbox** records business state and event intent **in the same commit**, after which a dispatcher/CDC forwards events to a broker; **at-least-once delivery, retries, idempotency, and ordering** are required for reliable implementation.
 
-Quy tắc nhớ nhanh: **ORM event ≠ domain event; flush ≠ commit; AFTER_COMMIT ≠ durable delivery; outbox ≠ exactly-once consumer effect.** Chọn cơ chế đúng theo ranh giới giao dịch và mức độ đảm bảo mà nghiệp vụ yêu cầu.
+Quick rule of thumb: **ORM event != domain event; flush != commit; AFTER_COMMIT != durable delivery; outbox != exactly-once consumer effect.** Pick the right mechanism based on transaction boundaries and the guarantee level required by the business.

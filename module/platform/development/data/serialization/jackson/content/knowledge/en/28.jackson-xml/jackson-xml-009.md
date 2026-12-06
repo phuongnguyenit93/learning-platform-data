@@ -1,16 +1,16 @@
-# Cấu hình bộ phân tích XML để hạn chế tài nguyên và thực thể ngoài
+# Configuring the XML Parser to Restrict Resources and External Entities
 
-Jackson XML cho phép ánh xạ XML sang POJO thông qua XmlMapper. Nhưng XmlMapper không tự phân tích byte XML bằng một parser hoàn toàn riêng: nó dựa trên StAX, cụ thể là XMLInputFactory để tạo XMLStreamReader. Vì vậy, bảo vệ ứng dụng phải được đặt ở đúng tầng parser được XmlMapper sử dụng.
+Jackson XML lets you map XML to POJOs through XmlMapper. However, XmlMapper does not parse XML bytes with a completely standalone parser: it relies on StAX, specifically `XMLInputFactory` to create `XMLStreamReader`. Therefore, application protections must be placed at the exact parser layer used by XmlMapper.
 
-Một cấu hình Jackson chỉ kiểm soát kiểu Java và binding property không đủ để ngăn XML External Entity (XXE), DTD hoặc entity expansion. Cần cấu hình StAX để tắt DTD và external entity resolution, từ chối việc truy cập tài nguyên bên ngoài, đồng thời giới hạn kích thước và độ phức tạp của input. Nếu ứng dụng còn dùng SAX, DOM hoặc XSD validation ở nơi khác, các parser và factory đó cũng phải được bảo vệ riêng.
+A Jackson configuration that controls only Java types and property binding is not enough to prevent XML External Entity (XXE) attacks, DTDs, or entity expansion. You must configure StAX to disable DTDs and external entity resolution, reject external resource access, and limit input size and complexity. If the application also uses SAX, DOM, or XSD validation elsewhere, those parsers and factories must be hardened separately as well.
 
-Bài này tập trung vào cách cấu hình XMLInputFactory an toàn, gắn factory đó vào XmlFactory/XmlMapper, giới hạn tài nguyên, xử lý schema và kiểm thử rằng XML độc hại không thể đọc file hoặc gọi ra mạng.
+This lesson focuses on configuring a secure `XMLInputFactory`, wiring that factory into `XmlFactory`/`XmlMapper`, enforcing resource limits, handling schemas, and testing that malicious XML cannot read files or make network calls.
 
-## 1. Luồng xử lý XML của Jackson
+## 1. Jackson's XML Processing Flow
 
-Trong Jackson Databind, ObjectMapper nhận JSON thông qua JsonFactory. Với XML, XmlMapper sử dụng XmlFactory và parser XML dựa trên StAX.
+In Jackson Databind, `ObjectMapper` receives JSON through `JsonFactory`. For XML, `XmlMapper` uses `XmlFactory` and a StAX-based XML parser.
 
-Luồng đọc khái quát:
+High-level read flow:
 
 ~~~text
 HTTP body / file / InputStream
@@ -31,45 +31,45 @@ HTTP body / file / InputStream
  Jackson XML parser adapter
           |
           v
-   Databinding vào POJO
+   Databinding into POJO
 ~~~
 
-XMLInputFactory quyết định parser StAX được tạo ra với chính sách nào về DTD, entity, resolver và một số đặc điểm xử lý XML. Nếu mapper tự tạo parser bằng một XMLInputFactory không được cấu hình, những thiết lập bảo mật trên một SAXParserFactory hoặc DocumentBuilderFactory khác sẽ không bảo vệ đường đọc này.
+`XMLInputFactory` determines the policy with which the StAX parser is created regarding DTDs, entities, resolvers, and certain XML-processing traits. If the mapper creates parsers using an unconfigured `XMLInputFactory`, security settings applied on another `SAXParserFactory` or `DocumentBuilderFactory` will not protect this read path.
 
-Điểm quan trọng: **hãy cấu hình đúng XMLInputFactory được truyền vào XmlFactory**. Không nên chỉ tắt XXE ở một parser khác rồi cho rằng XmlMapper cũng được bảo vệ.
+Key point: **configure the exact XMLInputFactory passed into XmlFactory**. Do not just disable XXE on a different parser and assume XmlMapper is protected too.
 
-### 1.1. XMLMapper không phải là một XML parser security policy
+### 1.1. XmlMapper Is Not an XML Parser Security Policy
 
-XmlMapper chịu trách nhiệm mapping giữa XML token và Java object. Nó không tự thay thế chính sách bảo mật của parser bên dưới.
+`XmlMapper` handles mapping between XML tokens and Java objects. It does not automatically replace the underlying parser's security policy.
 
-Ví dụ, các annotation như XmlElement, JacksonXmlProperty, JsonProperty hoặc XmlRootElement chủ yếu mô tả cấu trúc dữ liệu. Chúng không phải cơ chế ngăn DTD hay chặn truy cập file.
+For example, annotations like `XmlElement`, `JacksonXmlProperty`, `JsonProperty`, or `XmlRootElement` primarily describe data structure. They are not mechanisms to forbid DTDs or block file access.
 
-Tương tự, DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES kiểm soát property mapping, không ngăn parser tải external entity. Bảo vệ parser và validate model là hai lớp khác nhau.
+Similarly, `DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES` controls property mapping, not whether the parser loads external entities. Parser protection and model validation are two separate layers.
 
-## 2. Những rủi ro XML cần hạn chế
+## 2. XML Risks That Must Be Restricted
 
-XML có một số tính năng hữu ích cho tài liệu và tích hợp legacy nhưng có thể bị lạm dụng khi input đến từ bên ngoài.
+XML has features useful for documents and legacy integrations that can be abused when input comes from external sources.
 
-| Rủi ro | Cách hoạt động | Tác động có thể có |
+| Risk | How It Works | Potential Impact |
 |---|---|---|
-| External General Entity | Entity trỏ tới file hoặc URL bên ngoài | Đọc file cục bộ, SSRF, rò rỉ dữ liệu |
-| External Parameter Entity | DTD tham chiếu tài nguyên bên ngoài trong quá trình khai báo | Tải tài nguyên ngoài, mở rộng bề mặt XXE |
-| External DTD | DOCTYPE tham chiếu DTD từ file hoặc URL | Truy cập tài nguyên ngoài, thay đổi cách parse |
-| Entity Expansion | Một entity mở rộng thành nhiều entity lồng nhau | Cạn CPU hoặc bộ nhớ |
-| Billion Laughs | Nhiều tầng entity tạo lượng văn bản tăng theo cấp số nhân | DoS qua expansion |
-| Deep Nesting | XML có độ sâu phần tử rất lớn | Tốn stack, CPU và bộ nhớ |
-| Oversized Text/Attributes | Một node hoặc attribute chứa lượng ký tự rất lớn | Tăng heap và thời gian xử lý |
-| Excessive Elements | Tài liệu có số phần tử hoặc attribute cực lớn | Tốn CPU, object allocation và bộ nhớ |
-| External Schema/Include | XSD import/include hoặc resolver tải schema ngoài | Truy cập mạng hoặc phụ thuộc tài nguyên ngoài |
-| XInclude | Một parser hỗ trợ XInclude chèn nội dung từ URI | Đọc tài nguyên ngoài nếu được bật |
+| External General Entity | Entity points to an external file or URL | Local file disclosure, SSRF, data exfiltration |
+| External Parameter Entity | DTD references external resources during declarations | External resource loading, expanded XXE surface |
+| External DTD | DOCTYPE references a DTD from a file or URL | External resource access, altered parsing |
+| Entity Expansion | One entity expands into multiple nested entities | CPU or memory exhaustion |
+| Billion Laughs | Multi-level entities generate exponentially growing text | DoS via expansion |
+| Deep Nesting | XML has very deep element nesting | Stack, CPU, and memory exhaustion |
+| Oversized Text/Attributes | A node or attribute holds huge character counts | Increased heap usage and processing time |
+| Excessive Elements | Document has an enormous number of elements or attributes | CPU, object allocation, and memory exhaustion |
+| External Schema/Include | XSD import/include or resolver fetches external schemas | Network access or external resource dependency |
+| XInclude | A parser supporting XInclude inserts content from a URI | External resource read if enabled |
 
-Không phải mọi StAX provider đều hỗ trợ mọi tính năng XML theo cùng cách. Ví dụ, XInclude thường xuất hiện ở pipeline SAX/DOM hơn là StAX thuần. Tuy nhiên, nếu ứng dụng có bước tiền xử lý XML bằng parser khác, cần kiểm tra cả pipeline đó.
+Not every StAX provider supports every XML feature the same way. For instance, XInclude appears more commonly in SAX/DOM pipelines than plain StAX. However, if the application has an XML preprocessing step using another parser, verify that pipeline too.
 
-## 3. XXE là gì?
+## 3. What Is XXE?
 
-XML External Entity xảy ra khi tài liệu khai báo một entity tham chiếu đến tài nguyên bên ngoài. Parser có thể thay entity bằng nội dung của tài nguyên đó trong lúc đọc XML.
+XML External Entity occurs when a document declares an entity referencing an external resource. The parser can substitute the entity with that resource's content while reading XML.
 
-Ví dụ một tài liệu độc hại:
+Example malicious document:
 
 ~~~xml
 <?xml version="1.0"?>
@@ -81,31 +81,31 @@ Ví dụ một tài liệu độc hại:
 </user>
 ~~~
 
-Nếu parser cho phép đọc external general entity, nội dung file có thể được chèn vào giá trị name. Nếu system identifier trỏ tới URL, parser có thể phát sinh request mạng từ máy chủ ứng dụng.
+If the parser allows reading external general entities, the file content can be injected into the `name` value. If the system identifier points to a URL, the parser may issue network requests from the application server.
 
-### 3.1. Local file disclosure
+### 3.1. Local File Disclosure
 
-Một entity có thể tham chiếu file cục bộ mà tiến trình server có quyền đọc. Khi parser thay entity bằng nội dung file, response hoặc log có thể vô tình tiết lộ dữ liệu đó.
+An entity can reference local files that the server process has permission to read. When the parser replaces the entity with file contents, responses or logs may inadvertently leak that data.
 
-Không nên giả định attacker chỉ đọc được file nằm trong thư mục ứng dụng. Tiến trình Java có thể có quyền đọc cấu hình, credential, file mount hoặc tài liệu khác trên máy.
+Do not assume an attacker can only read files inside the application directory. The Java process may have permissions to read configurations, credentials, mounted files, or other files on the host.
 
 ### 3.2. Server-Side Request Forgery
 
-Nếu external entity trỏ tới URL, parser có thể tạo request từ mạng của server. Điều này có thể làm lộ endpoint nội bộ hoặc kích hoạt truy cập tới dịch vụ mà client bên ngoài không thể kết nối trực tiếp.
+If an external entity points to a URL, the parser can generate requests from the server's network. This can expose internal endpoints or trigger access to services that external clients cannot connect to directly.
 
-Một request XML nhỏ có thể khiến server thực hiện hoạt động mạng ngoài dự kiến. Vì thế, chặn external entity resolution là một biện pháp giảm SSRF ở tầng parser.
+A small XML request can cause the server to perform unexpected network activity. Therefore, blocking external entity resolution is an SSRF mitigation at the parser layer.
 
-### 3.3. External parameter entity và DTD
+### 3.3. External Parameter Entities and DTDs
 
-Parameter entity được dùng bên trong DTD. Một DTD có thể tải thêm khai báo từ tài nguyên ngoài, rồi dùng các khai báo đó để tạo entity khác. Chỉ chặn một dạng external general entity mà vẫn cho phép DTD hoặc parameter entity có thể để lại đường tấn công.
+Parameter entities are used inside DTDs. A DTD can fetch additional declarations from external resources and then use those declarations to construct other entities. Blocking only one form of external general entity while leaving DTDs or parameter entities enabled can leave an attack path open.
 
-Nếu ứng dụng không cần DTD, chính sách đơn giản và an toàn hơn là tắt hỗ trợ DTD hoàn toàn.
+If the application does not need DTDs, the simpler and safer policy is to disable DTD support completely.
 
-## 4. Entity expansion và Billion Laughs
+## 4. Entity Expansion and Billion Laughs
 
-XML cho phép định nghĩa entity có thể tham chiếu các entity khác. Một tài liệu được thiết kế độc hại có thể tạo nhiều tầng mở rộng, khiến một lượng input rất nhỏ sinh ra lượng văn bản cực lớn.
+XML allows defining entities that reference other entities. A maliciously crafted document can create multiple expansion layers, causing a tiny input to produce an enormous volume of text.
 
-Ví dụ rút gọn về ý tưởng:
+Condensed illustration of the idea:
 
 ~~~xml
 <!DOCTYPE lolz [
@@ -116,18 +116,18 @@ Ví dụ rút gọn về ý tưởng:
 <root>&c;</root>
 ~~~
 
-Khi số tầng và số lần lặp tăng, lượng nội dung sau expansion có thể tăng rất nhanh. Đây là dạng tấn công thường được gọi là Billion Laughs.
+As depth and repetition counts grow, expanded content can grow rapidly. This attack is commonly called Billion Laughs.
 
-Tắt DTD sẽ ngăn parser xử lý các khai báo entity trong DOCTYPE theo chính sách thông thường. Nếu hệ thống buộc phải hỗ trợ một tập DTD nội bộ, cần một thiết kế riêng với catalog hoặc resolver chỉ cho phép tài nguyên được kiểm soát, kèm giới hạn expansion của parser. Không nên bật DTD không giới hạn để đáp ứng một tài liệu legacy.
+Disabling DTDs prevents the parser from processing entity declarations in DOCTYPE under normal policy. If the system is forced to support an internal set of DTDs, a dedicated design using a catalog or resolver permitting only controlled resources is required, along with parser expansion limits. Do not enable unrestricted DTDs just to accommodate a legacy document.
 
-## 5. Tắt DTD và external entities trên XMLInputFactory
+## 5. Disabling DTDs and External Entities on XMLInputFactory
 
-StAX định nghĩa hai property quan trọng:
+StAX defines two key properties:
 
-- XMLInputFactory.SUPPORT_DTD: bật/tắt hỗ trợ DTD.
-- XMLInputFactory.IS_SUPPORTING_EXTERNAL_ENTITIES: bật/tắt external entity resolution.
+- `XMLInputFactory.SUPPORT_DTD`: enables/disables DTD support.
+- `XMLInputFactory.IS_SUPPORTING_EXTERNAL_ENTITIES`: enables/disables external entity resolution.
 
-Đối với XML đến từ client hoặc nguồn không tin cậy, thường nên đặt cả hai thành false.
+For XML arriving from clients or untrusted sources, both should normally be set to `false`.
 
 ~~~java
 XMLInputFactory inputFactory = XMLInputFactory.newFactory();
@@ -139,27 +139,27 @@ inputFactory.setProperty(
 );
 ~~~
 
-Không nên chỉ tắt external entity mà vẫn để DTD hoạt động nếu ứng dụng không có nhu cầu DTD. Tắt DTD giúp loại bỏ cả một nhóm khai báo và expansion không cần thiết.
+Do not disable only external entities while leaving DTDs active if the application has no need for DTDs. Disabling DTDs eliminates an entire class of unnecessary declarations and expansions.
 
-### 5.1. Kiểm tra provider có hỗ trợ property
+### 5.1. Checking That the Provider Supports the Properties
 
-XMLInputFactory có thể được cung cấp bởi JDK hoặc thư viện StAX khác như Woodstox. Hành vi và tập property mở rộng có thể khác nhau.
+`XMLInputFactory` can be supplied by the JDK or another StAX library such as Woodstox. Behavior and extended property sets can vary.
 
-Có thể kiểm tra property trước khi cấu hình:
+Check property support before configuring:
 
 ~~~java
 if (!inputFactory.isPropertySupported(XMLInputFactory.SUPPORT_DTD)) {
-    throw new IllegalStateException("StAX provider không hỗ trợ tắt DTD");
+    throw new IllegalStateException("StAX provider does not support disabling DTD");
 }
 
 inputFactory.setProperty(XMLInputFactory.SUPPORT_DTD, false);
 ~~~
 
-Với hai property bảo mật cốt lõi, ứng dụng nên fail startup nếu provider không hỗ trợ hoặc không chấp nhận giá trị mong muốn. Không nên catch IllegalArgumentException rồi tiếp tục chạy như thể parser đã an toàn.
+For the two core security properties, the application should fail startup if the provider does not support them or does not accept the desired values. Do not catch `IllegalArgumentException` and keep running as though the parser were secure.
 
-### 5.2. Xác minh lại giá trị đã đặt
+### 5.2. Verifying Applied Values
 
-Có thể đọc lại property sau khi cấu hình:
+Read the properties back after configuration:
 
 ~~~java
 Object dtdValue = inputFactory.getProperty(XMLInputFactory.SUPPORT_DTD);
@@ -170,16 +170,16 @@ Object externalValue = inputFactory.getProperty(
 if (!Boolean.FALSE.equals(dtdValue)
         || !Boolean.FALSE.equals(externalValue)) {
     throw new IllegalStateException(
-            "Không thể xác nhận cấu hình XML parser an toàn"
+            "Unable to verify secure XML parser configuration"
     );
 }
 ~~~
 
-Đây là kiểm tra cấu hình của provider. Nó vẫn cần được bổ sung bằng test thực tế trên XmlMapper, vì điều quan trọng là mapper đang dùng đúng factory đã được cấu hình.
+This checks the provider's configuration. It still needs to be complemented by real tests on `XmlMapper`, because what matters is that the mapper uses the exact configured factory.
 
-## 6. Chặn truy cập external DTD bằng XMLConstants.ACCESS_EXTERNAL_DTD
+## 6. Blocking External DTD Access with XMLConstants.ACCESS_EXTERNAL_DTD
 
-Một số JAXP provider hỗ trợ property XMLConstants.ACCESS_EXTERNAL_DTD. Giá trị chuỗi rỗng có nghĩa không cho phép protocol nào được dùng để truy cập external DTD.
+Some JAXP providers support the `XMLConstants.ACCESS_EXTERNAL_DTD` property. An empty string value means no protocol is allowed to access external DTDs.
 
 ~~~java
 if (inputFactory.isPropertySupported(XMLConstants.ACCESS_EXTERNAL_DTD)) {
@@ -187,13 +187,13 @@ if (inputFactory.isPropertySupported(XMLConstants.ACCESS_EXTERNAL_DTD)) {
 }
 ~~~
 
-Property này là lớp phòng vệ bổ sung. Nó không thay thế SUPPORT_DTD=false và IS_SUPPORTING_EXTERNAL_ENTITIES=false. Khả năng hỗ trợ property trên StAX phụ thuộc provider; nếu không được hỗ trợ, không nên giả định việc đặt property trên một SchemaFactory hoặc DocumentBuilderFactory khác có tác dụng lên XmlMapper.
+This property is an additional defense layer. It does not replace `SUPPORT_DTD=false` and `IS_SUPPORTING_EXTERNAL_ENTITIES=false`. Support for the property in StAX depends on the provider; if unsupported, do not assume setting the property on another `SchemaFactory` or `DocumentBuilderFactory` affects `XmlMapper`.
 
-Với parser security, nên áp dụng nhiều biện pháp tương thích ở đúng parser boundary và kiểm thử hành vi thật thay vì chỉ dựa trên một property.
+For parser security, apply multiple compatible measures at the right parser boundary and test actual behavior rather than relying on a single property.
 
-## 7. Dùng XMLResolver để từ chối tài nguyên ngoài
+## 7. Using XMLResolver to Reject External Resources
 
-XMLInputFactory cho phép gắn XMLResolver. Có thể cấu hình resolver từ chối mọi yêu cầu resolve external resource:
+`XMLInputFactory` allows attaching an `XMLResolver`. You can configure a resolver that rejects all external resource resolution attempts:
 
 ~~~java
 inputFactory.setXMLResolver(
@@ -205,29 +205,29 @@ inputFactory.setXMLResolver(
 );
 ~~~
 
-Resolver là lớp phòng vệ bổ sung nếu parser thử phân giải tài nguyên. Kết hợp nó với việc tắt DTD và external entity giúp chính sách rõ ràng hơn.
+A resolver provides an extra layer of defense if the parser tries to resolve resources. Combining it with disabling DTDs and external entities makes the policy clearer.
 
-Không nên trả null với kỳ vọng mọi provider đều xử lý giống nhau. Một số parser có thể fallback sang cơ chế resolution mặc định. Nếu mục tiêu là cấm tài nguyên ngoài, ném XMLStreamException là hành vi fail-closed rõ ràng.
+Do not return `null` expecting all providers to handle it identically. Some parsers may fall back to default resolution mechanisms. If the goal is forbidding external resources, throwing `XMLStreamException` provides clear fail-closed behavior.
 
-### 7.1. Nếu cần một số tài nguyên nội bộ
+### 7.1. If Certain Internal Resources Are Required
 
-Có hệ thống legacy cần một DTD hoặc entity catalog đã được kiểm soát. Trong trường hợp đó, không nên cho phép resolver truy cập URL hoặc file tùy ý.
+Some legacy systems require a controlled DTD or entity catalog. In that case, do not allow the resolver to access arbitrary URLs or files.
 
-Một resolver giới hạn nên:
+A restricted resolver should:
 
-- Chỉ nhận public/system ID đã được allowlist.
-- Ánh xạ ID sang tài nguyên nội bộ đã đóng gói hoặc đường dẫn cố định.
-- Không fallback ra network khi không tìm thấy.
-- Từ chối mọi ID ngoài danh sách.
-- Có giới hạn kích thước và version cho tài nguyên được phục vụ.
+- Accept only allowlisted public/system IDs.
+- Map IDs to internally packaged resources or fixed paths.
+- Never fall back to the network when not found.
+- Reject every ID outside the allowlist.
+- Enforce size and version limits for served resources.
 
-Nếu không có yêu cầu tương thích bắt buộc, tắt DTD và từ chối mọi external resource vẫn là lựa chọn đơn giản hơn.
+If there is no mandatory compatibility requirement, disabling DTDs and rejecting all external resources remains the simpler choice.
 
-## 8. Tạo XmlFactory và XmlMapper bằng factory đã bảo vệ
+## 8. Creating XmlFactory and XmlMapper with the Hardened Factory
 
-Cấu hình StAX chỉ có tác dụng nếu XmlMapper sử dụng chính XMLInputFactory đó.
+StAX configuration only takes effect if `XmlMapper` uses that exact `XMLInputFactory`.
 
-Ví dụ hoàn chỉnh cho Jackson 2.x:
+Complete example for Jackson 2.x:
 
 ~~~java
 import com.fasterxml.jackson.dataformat.xml.XmlFactory;
@@ -301,32 +301,32 @@ public final class SecureXmlMapperFactory {
 }
 ~~~
 
-Ở đây:
+Here:
 
-1. Tạo XMLInputFactory theo provider đang có trong runtime.
-2. Tắt DTD và external entities.
-3. Nếu provider hỗ trợ, cấm external DTD protocol.
-4. Gắn resolver từ chối tài nguyên ngoài.
-5. Truyền factory đã cấu hình vào XmlFactory.
-6. Tạo XmlMapper dùng XmlFactory đó.
+1. Create `XMLInputFactory` using the provider available in the runtime.
+2. Disable DTDs and external entities.
+3. If supported by the provider, forbid external DTD protocols.
+4. Attach a resolver rejecting external resources.
+5. Pass the configured factory into `XmlFactory`.
+6. Create `XmlMapper` using that `XmlFactory`.
 
-Một số constructor/builder có thể khác giữa các phiên bản Jackson XML. Hãy dùng API tương ứng với dependency của dự án, nhưng giữ nguyên nguyên tắc: factory được cấu hình phải là factory thực sự được XmlFactory dùng.
+Some constructors/builders may vary across Jackson XML versions. Use the API matching the project's dependency, while keeping the core principle: the configured factory must be the factory actually used by `XmlFactory`.
 
-### 8.1. Không tạo một XmlMapper mặc định ở nơi khác
+### 8.1. Do Not Create a Default XmlMapper Elsewhere
 
-Nếu ứng dụng có một bean XmlMapper an toàn nhưng một module khác tự tạo new XmlMapper() để đọc file upload, đường đọc thứ hai có thể không dùng cấu hình bảo mật.
+If the application has a secure `XmlMapper` bean yet another module manually creates `new XmlMapper()` to read file uploads, that second read path may bypass the security configuration.
 
-Nên tập trung tạo mapper tại composition root hoặc một factory duy nhất. Dependency injection giúp các service dùng cùng chính sách đã được kiểm soát.
+Centralize mapper creation at the composition root or in a single factory. Dependency injection ensures services share the same controlled policy.
 
-### 8.2. Hoàn tất cấu hình trước khi chia sẻ mapper
+### 8.2. Complete Configuration Before Sharing the Mapper
 
-Jackson mapper có thể được tái sử dụng sau khi cấu hình hoàn tất. Không thay đổi factory properties hoặc đăng ký extension khi mapper đang được nhiều request dùng đồng thời.
+A Jackson mapper can be reused once configuration is finished. Do not mutate factory properties or register extensions while the mapper is shared concurrently across requests.
 
-XMLInputFactory và implementation provider có thể có đặc tính thread-safety riêng. Kiểm tra tài liệu của provider đang sử dụng; không sửa cấu hình sau khi bắt đầu parse. Nếu provider không đảm bảo sử dụng đồng thời an toàn, cần chọn cách tạo reader/factory theo mô hình được provider hỗ trợ và kiểm thử concurrency.
+`XMLInputFactory` and implementation providers may have their own thread-safety characteristics. Check the documentation of the provider in use; do not alter configuration after parsing begins. If a provider does not guarantee safe concurrent use, choose a reader/factory creation pattern supported by the provider and test concurrency.
 
-## 9. XMLMapper với DTO thông thường
+## 9. XmlMapper with Normal DTOs
 
-Ví dụ DTO:
+Example DTO:
 
 ~~~java
 public class UserXml {
@@ -363,7 +363,7 @@ XML:
 </user>
 ~~~
 
-Đọc bằng mapper đã bảo vệ:
+Read with the hardened mapper:
 
 ~~~java
 XmlMapper mapper = SecureXmlMapperFactory.create();
@@ -371,22 +371,22 @@ XmlMapper mapper = SecureXmlMapperFactory.create();
 UserXml user = mapper.readValue(xml, UserXml.class);
 ~~~
 
-Việc mapping vẫn hoạt động như bình thường đối với XML không dùng DTD hoặc external entities. Chính sách parser không làm thay đổi mục tiêu của databinding; nó giới hạn những tính năng XML có thể tải tài nguyên hoặc tiêu thụ tài nguyên bất thường.
+Mapping continues working normally for XML that does not use DTDs or external entities. The parser policy does not alter databinding goals; it restricts XML features that could load external resources or consume excessive resources.
 
-## 10. Giới hạn kích thước đầu vào trước khi parse
+## 10. Limiting Input Size Before Parsing
 
-Tắt XXE chưa đủ để bảo vệ khỏi XML quá lớn. Một tài liệu không chứa DTD vẫn có thể có hàng triệu phần tử hoặc một text node rất dài.
+Disabling XXE is not enough to protect against oversized XML. A document with no DTD can still contain millions of elements or a massive text node.
 
-Nên giới hạn byte đầu vào tại HTTP/file boundary trước khi đưa vào XmlMapper:
+Limit input bytes at the HTTP/file boundary before passing to `XmlMapper`:
 
-- Giới hạn Content-Length nếu có.
-- Giới hạn số byte thực tế đọc được vì Content-Length có thể vắng mặt hoặc không đáng tin.
-- Nếu request nén, giới hạn cả kích thước sau giải nén.
-- Dùng timeout cho việc đọc body.
-- Không đọc toàn bộ file không giới hạn vào byte[] hoặc String.
-- Áp dụng giới hạn riêng cho batch/record nếu một tài liệu chứa nhiều item.
+- Limit `Content-Length` if present.
+- Limit actual bytes read because `Content-Length` can be absent or untrustworthy.
+- If the request is compressed, limit the decompressed size as well.
+- Apply timeouts for reading the body.
+- Do not read an unbounded file entirely into `byte[]` or `String`.
+- Apply separate batch/record limits if one document holds many items.
 
-Ví dụ một InputStream có giới hạn byte:
+Example of a byte-limited `InputStream`:
 
 ~~~java
 public final class LimitedInputStream extends FilterInputStream {
@@ -427,7 +427,7 @@ public final class LimitedInputStream extends FilterInputStream {
 }
 ~~~
 
-Có thể dùng stream giới hạn này khi đọc:
+This bounded stream can be used when reading:
 
 ~~~java
 try (InputStream raw = request.getInputStream();
@@ -436,22 +436,22 @@ try (InputStream raw = request.getInputStream();
 }
 ~~~
 
-Đây là ví dụ minh họa. Trong ứng dụng web, giới hạn request body nên được thực thi sớm ở reverse proxy, server/container và framework; wrapper stream là lớp bổ sung để bảo vệ code đọc dữ liệu. Cần bảo đảm wrapper xử lý cả read(byte[]) và các overload khác nếu ứng dụng dùng mark/reset hoặc transferTo.
+This is an illustrative example. In web applications, request body limits should be enforced early at the reverse proxy, server/container, and framework; the wrapper stream acts as an extra layer protecting data-reading code. Ensure the wrapper also handles `read(byte[])` and other overloads if the application uses `mark`/`reset` or `transferTo`.
 
-## 11. Giới hạn độ sâu, số phần tử và kích thước token
+## 11. Limiting Depth, Element Count, and Token Sizes
 
-XML có thể gây tốn tài nguyên dù tổng byte không quá lớn. Một tài liệu có thể chứa:
+XML can exhaust resources even if total bytes are not huge. A document can contain:
 
-- Nhiều tầng element lồng nhau.
-- Rất nhiều sibling element.
-- Nhiều attribute trên một element.
-- Attribute hoặc text node cực dài.
-- Nhiều namespace declaration.
-- Các giá trị lặp khiến ứng dụng tạo số lượng object lớn.
+- Many levels of nested elements.
+- Huge numbers of sibling elements.
+- Many attributes on a single element.
+- Extremely long attributes or text nodes.
+- Many namespace declarations.
+- Repeated values causing the application to allocate massive numbers of objects.
 
-StAX chuẩn không cung cấp một bộ giới hạn portable cho tất cả các thuộc tính này. Các giới hạn chi tiết thường phụ thuộc provider.
+Standard StAX does not offer a portable set of limits for all of these properties. Fine-grained limits usually depend on the provider.
 
-Nếu dùng Woodstox, hãy xem các giới hạn input của đúng phiên bản, chẳng hạn các thuộc tính tương ứng với:
+If using Woodstox, check the input limits for your exact version, such as properties corresponding to:
 
 - Maximum element depth.
 - Maximum attributes per element.
@@ -460,56 +460,56 @@ Nếu dùng Woodstox, hãy xem các giới hạn input của đúng phiên bản
 - Maximum element count.
 - Maximum text length.
 
-Các property thường có tên thuộc namespace com.ctc.wstx, ví dụ com.ctc.wstx.maxElementDepth hoặc com.ctc.wstx.maxTextLength. Tên, kiểu giá trị, default và mức hỗ trợ có thể thay đổi theo phiên bản Woodstox. Dùng hằng số từ WstxInputProperties nếu dependency cung cấp, kiểm tra tài liệu và xác minh property được áp dụng.
+Properties typically reside under the `com.ctc.wstx` namespace, such as `com.ctc.wstx.maxElementDepth` or `com.ctc.wstx.maxTextLength`. Names, value types, defaults, and support vary by Woodstox version. Use constants from `WstxInputProperties` if provided by the dependency, check the documentation, and verify the property is applied.
 
-Không nên copy một danh sách property vào mọi XMLInputFactory rồi giả định chúng là chuẩn StAX. JDK StAX provider có thể không hiểu các property mở rộng của Woodstox.
+Do not copy a list of properties onto any `XMLInputFactory` assuming they are standard StAX. The JDK StAX provider may not understand Woodstox extension properties.
 
-### 11.1. Ví dụ cấu hình giới hạn provider-specific
+### 11.1. Example of Provider-Specific Limit Configuration
 
-Với Woodstox, ý tưởng cấu hình có thể như sau:
+With Woodstox, the configuration idea might look like:
 
 ~~~java
 XMLInputFactory inputFactory = XMLInputFactory.newFactory();
 
-// Các property mở rộng phụ thuộc Woodstox và version đang dùng.
+// Extension properties depend on Woodstox and the version in use.
 inputFactory.setProperty("com.ctc.wstx.maxElementDepth", 100);
 inputFactory.setProperty("com.ctc.wstx.maxAttributesPerElement", 100);
 inputFactory.setProperty("com.ctc.wstx.maxAttributeSize", 64_000);
 inputFactory.setProperty("com.ctc.wstx.maxTextLength", 1_000_000);
 ~~~
 
-Các con số trên chỉ là ví dụ để minh họa cách đặt giới hạn, không phải ngưỡng phù hợp cho mọi hệ thống. Chọn giá trị theo schema và kích thước payload hợp lệ thực tế. Nếu property không được provider hỗ trợ, ứng dụng cần phát hiện điều đó ở startup thay vì âm thầm bỏ qua.
+The numbers above are only examples to illustrate setting limits, not thresholds suitable for every system. Choose values based on the schema and actual valid payload sizes. If a property is unsupported by the provider, the application must detect that at startup rather than silently ignoring it.
 
-### 11.2. Giới hạn ở nhiều tầng
+### 11.2. Multi-Layer Limits
 
-Một cấu hình an toàn nên có nhiều lớp:
+A secure configuration should span multiple layers:
 
-| Tầng | Giới hạn |
+| Layer | Limits |
 |---|---|
 | Reverse proxy/API gateway | Request size, timeout, rate limit |
 | Web server/framework | Body size, read timeout, decompression limit |
-| InputStream wrapper | Byte count thực tế |
+| InputStream wrapper | Actual byte count |
 | StAX provider | Depth, element count, attribute/text size, entity limits |
-| Jackson binding | Kiểu đích, unknown property policy, collection handling |
-| Application | Số item tối đa, giới hạn nghiệp vụ, batch size |
-| Runtime | Heap, CPU quota, concurrency và request timeout |
+| Jackson binding | Target types, unknown-property policy, collection handling |
+| Application | Max item count, business limits, batch size |
+| Runtime | Heap, CPU quota, concurrency, and request timeout |
 
-Không có một property duy nhất thay thế tất cả các lớp này.
+No single property replaces all of these layers.
 
-## 12. Cấu hình Woodstox và lựa chọn StAX provider
+## 12. Configuring Woodstox and Choosing a StAX Provider
 
-Jackson XML có thể sử dụng StAX provider có sẵn trong JDK hoặc provider khác trên classpath. Woodstox thường được dùng trong các ứng dụng Jackson XML vì hiệu năng và khả năng cấu hình parser phong phú.
+Jackson XML can use the JDK's built-in StAX provider or another provider on the classpath. Woodstox is commonly used in Jackson XML applications for performance and rich parser configurability.
 
-Nếu chọn Woodstox:
+If choosing Woodstox:
 
-- Khai báo dependency tương thích với phiên bản Jackson XML.
-- Kiểm tra provider thực tế được XMLInputFactory.newFactory() chọn.
-- Đặt security properties trước khi tạo XmlFactory.
-- Đặt các giới hạn provider-specific theo tài liệu phiên bản đang dùng.
-- Test trên chính runtime production, không chỉ trên máy developer.
-- Không giả định JDK provider và Woodstox có cùng property mở rộng.
+- Declare a dependency compatible with the Jackson XML version.
+- Check the actual provider selected by `XMLInputFactory.newFactory()`.
+- Set security properties before creating `XmlFactory`.
+- Set provider-specific limits per the documentation of the version in use.
+- Test on the exact production runtime, not just on a developer machine.
+- Do not assume the JDK provider and Woodstox share the same extension properties.
 
-Có thể kiểm tra provider:
+You can check the provider:
 
 ~~~java
 XMLInputFactory inputFactory = XMLInputFactory.newFactory();
@@ -517,11 +517,11 @@ XMLInputFactory inputFactory = XMLInputFactory.newFactory();
 System.out.println(inputFactory.getClass().getName());
 ~~~
 
-Thông tin này hữu ích khi điều tra khác biệt giữa môi trường local, test và production. Không nên log toàn bộ cấu hình hoặc đường dẫn nội bộ nếu không cần thiết.
+This information is useful when investigating differences between local, test, and production environments. Avoid logging full configurations or internal paths unnecessarily.
 
-## 13. Dùng XMLResolver theo allowlist
+## 13. Using XMLResolver with an Allowlist
 
-Nếu ứng dụng cần load một số schema hoặc DTD nội bộ, có thể xây resolver chỉ phục vụ tài nguyên được kiểm soát. Ý tưởng:
+If the application must load certain internal schemas or DTDs, you can build a resolver serving only controlled resources. Concept:
 
 ~~~java
 inputFactory.setXMLResolver(
@@ -538,15 +538,15 @@ inputFactory.setXMLResolver(
 );
 ~~~
 
-Ví dụ này minh họa allowlist theo system ID. Cần kiểm tra null stream, đóng tài nguyên đúng vòng đời và không fallback tới resolver mặc định. Nếu có nhiều tài nguyên, dùng map allowlist bất biến thay vì điều kiện rải rác.
+This example illustrates an allowlist by system ID. Check for null streams, close resources properly per lifecycle, and never fall back to the default resolver. If there are many resources, use an immutable allowlist map instead of scattered conditionals.
 
-Không dùng prefix URL như https://trusted.example/ làm bằng chứng đủ an toàn nếu URL có thể redirect, DNS thay đổi hoặc server bị chiếm quyền. Tài nguyên đóng gói cục bộ thường dễ kiểm soát hơn. Nếu thật sự cần network resource, nên tải trước qua một cơ chế có kiểm soát, xác thực nội dung và cache theo version, thay vì để parser tự fetch trong lúc deserialize.
+Do not rely on URL prefixes like `https://trusted.example/` as sufficient security if the URL could redirect, DNS could change, or the server could be compromised. Locally packaged resources are easier to control. If network resources are truly necessary, pre-fetch them through a controlled mechanism, validate content, and cache by version rather than letting the parser fetch them during deserialization.
 
-## 14. XSD validation cũng cần chính sách bảo mật riêng
+## 14. XSD Validation Also Needs Its Own Security Policy
 
-Một số ứng dụng validate XML bằng XML Schema trước khi đưa vào XmlMapper. Schema validation là một parser/resource boundary khác. XSD có thể chứa import/include, và SchemaFactory có thể tải tài nguyên được tham chiếu.
+Some applications validate XML with XML Schema before passing it to `XmlMapper`. Schema validation is another parser/resource boundary. XSDs can contain imports/includes, and `SchemaFactory` can fetch referenced resources.
 
-Cấu hình SchemaFactory nên hạn chế external access:
+`SchemaFactory` configuration should restrict external access:
 
 ~~~java
 SchemaFactory schemaFactory = SchemaFactory.newInstance(
@@ -564,31 +564,31 @@ schemaFactory.setProperty(XMLConstants.ACCESS_EXTERNAL_SCHEMA, "");
 Schema schema = schemaFactory.newSchema(trustedSchemaSource);
 ~~~
 
-Ở đây:
+Here:
 
-- FEATURE_SECURE_PROCESSING yêu cầu parser/schema processor áp dụng các biện pháp xử lý an toàn mà implementation hỗ trợ.
-- ACCESS_EXTERNAL_DTD chặn truy cập DTD ngoài.
-- ACCESS_EXTERNAL_SCHEMA chặn truy cập schema ngoài qua các protocol không được cho phép.
+- `FEATURE_SECURE_PROCESSING` asks the parser/schema processor to apply safe processing measures supported by the implementation.
+- `ACCESS_EXTERNAL_DTD` blocks external DTD access.
+- `ACCESS_EXTERNAL_SCHEMA` blocks external schema access over disallowed protocols.
 
-Nếu schema cần import/include, cung cấp tài nguyên đã kiểm soát qua catalog hoặc resolver cụ thể. Không mở lại mọi protocol chỉ để làm cho schema load thành công.
+If a schema requires imports/includes, supply controlled resources through a specific catalog or resolver. Do not reopen all protocols just to make the schema load succeed.
 
-### 14.1. SchemaFactory không cấu hình XMLInputFactory
+### 14.1. SchemaFactory Does Not Configure XMLInputFactory
 
-Đặt ACCESS_EXTERNAL_SCHEMA trên SchemaFactory không tự động cấu hình StAX factory mà XmlMapper sử dụng. Ngược lại, tắt DTD trên XMLInputFactory không thay thế cấu hình SchemaFactory.
+Setting `ACCESS_EXTERNAL_SCHEMA` on `SchemaFactory` does not automatically configure the StAX factory used by `XmlMapper`. Conversely, disabling DTDs on `XMLInputFactory` does not replace `SchemaFactory` configuration.
 
-Mỗi component có trách nhiệm riêng. Nếu pipeline có SAXSource, DOMSource, Transformer hoặc Validator, cần cấu hình security cho đúng factory tương ứng.
+Each component has its own responsibility. If the pipeline includes `SAXSource`, `DOMSource`, `Transformer`, or `Validator`, configure security on each corresponding factory.
 
-### 14.2. XMLConstants.FEATURE_SECURE_PROCESSING không phải property StAX universal
+### 14.2. XMLConstants.FEATURE_SECURE_PROCESSING Is Not a Universal StAX Property
 
-FEATURE_SECURE_PROCESSING thường được dùng với các JAXP factory như SchemaFactory, SAXParserFactory, DocumentBuilderFactory hoặc TransformerFactory tùy implementation. Không nên giả định mọi XMLInputFactory đều hỗ trợ feature này.
+`FEATURE_SECURE_PROCESSING` is typically used with JAXP factories such as `SchemaFactory`, `SAXParserFactory`, `DocumentBuilderFactory`, or `TransformerFactory` depending on implementation. Do not assume every `XMLInputFactory` supports this feature.
 
-Với StAX, hãy dùng các property StAX chuẩn cho DTD và external entities, XMLResolver, cùng giới hạn provider-specific. Kiểm tra API và provider thực tế.
+With StAX, use standard StAX properties for DTDs and external entities, `XMLResolver`, plus provider-specific limits. Check the actual API and provider.
 
-## 15. Nếu ứng dụng dùng SAX hoặc DOM ở nơi khác
+## 15. If the Application Uses SAX or DOM Elsewhere
 
-Một ứng dụng có thể dùng XmlMapper cho một endpoint nhưng dùng DocumentBuilderFactory hoặc SAXParserFactory để tiền xử lý XML ở endpoint khác. Cấu hình an toàn phải được áp dụng ở từng đường đi.
+An application might use `XmlMapper` for one endpoint yet use `DocumentBuilderFactory` or `SAXParserFactory` to preprocess XML in another endpoint. Security settings must be applied along each path.
 
-Ví dụ cho DOM parser:
+Example for a DOM parser:
 
 ~~~java
 DocumentBuilderFactory factory = DocumentBuilderFactory.newInstance();
@@ -613,26 +613,26 @@ factory.setAttribute(XMLConstants.ACCESS_EXTERNAL_DTD, "");
 factory.setAttribute(XMLConstants.ACCESS_EXTERNAL_SCHEMA, "");
 ~~~
 
-Các feature URI và attribute có thể khác theo parser implementation. Nếu parser không hỗ trợ một feature bảo mật bắt buộc, fail startup hoặc chọn provider có hỗ trợ; không bỏ qua exception rồi tiếp tục parse XML không tin cậy.
+Feature URIs and attributes may vary by parser implementation. If a parser does not support a required security feature, fail startup or pick a supported provider; do not ignore the exception and proceed to parse untrusted XML.
 
-Đoạn code DOM này không cấu hình XmlMapper. Nó chỉ áp dụng nếu ứng dụng thực sự dùng DocumentBuilderFactory. Jackson XML cần cấu hình StAX như các phần trước.
+This DOM code does not configure `XmlMapper`. It applies only if the application actually uses `DocumentBuilderFactory`. Jackson XML requires StAX configuration as shown in earlier sections.
 
-## 16. XInclude và Transformer
+## 16. XInclude and Transformer
 
-XInclude là cơ chế có thể chèn nội dung từ tài nguyên khác vào XML khi parser hỗ trợ và được bật. StAX không có một property portable phổ biến tương đương mọi cấu hình XInclude của SAX/DOM. Nếu pipeline có parser hỗ trợ XInclude, tắt tính năng đó khi không cần.
+XInclude is a mechanism that can insert content from other resources into XML when supported and enabled by the parser. StAX has no universal portable property equivalent to all XInclude settings in SAX/DOM. If the pipeline uses a parser supporting XInclude, disable that feature when unneeded.
 
-Tương tự, TransformerFactory có thể xử lý external stylesheet hoặc document function trong XSLT tùy implementation. Nếu XML được transform trước khi đưa vào XmlMapper, cần cấu hình TransformerFactory riêng:
+Similarly, `TransformerFactory` can process external stylesheets or document functions in XSLT depending on implementation. If XML is transformed before entering `XmlMapper`, configure `TransformerFactory` separately:
 
-- Bật secure processing.
-- Hạn chế external DTD và stylesheet access.
-- Không cho stylesheet tự do truy cập network hoặc file.
-- Dùng resolver allowlist nếu có dependency bắt buộc.
+- Enable secure processing.
+- Restrict external DTD and stylesheet access.
+- Do not let stylesheets freely access network or files.
+- Use an allowlist resolver if mandatory dependencies exist.
 
-Không nên cho rằng cấu hình StAX sẽ bảo vệ một bước transform diễn ra trước đó.
+Do not assume StAX settings will protect an earlier transform step.
 
-## 17. Streaming và xử lý XML lớn
+## 17. Streaming and Processing Large XML
 
-Đọc XML bằng XmlMapper không nhất thiết phải giữ toàn bộ raw XML thành String trước khi parse. Có thể đọc từ InputStream để tránh tạo một bản sao chuỗi lớn:
+Reading XML with `XmlMapper` does not require holding the entire raw XML as a `String` before parsing. You can read from an `InputStream` to avoid creating a large string copy:
 
 ~~~java
 try (InputStream input = Files.newInputStream(path)) {
@@ -640,47 +640,47 @@ try (InputStream input = Files.newInputStream(path)) {
 }
 ~~~
 
-Với tài liệu lớn có nhiều record độc lập, cân nhắc thiết kế XML dạng stream hoặc xử lý từng phần tử bằng XMLStreamReader. Tuy nhiên, khi tự điều khiển StAX, ứng dụng phải quản lý trạng thái parser và giới hạn số phần tử.
+For large documents containing many independent records, consider streaming XML designs or processing element by element with `XMLStreamReader`. However, when driving StAX manually, the application must manage parser state and limit element counts.
 
-Không nên đọc toàn bộ XML vào String rồi mới parse nếu kích thước không được giới hạn:
+Do not read an entire XML file into a `String` before parsing if size is unbounded:
 
 ~~~java
 String xml = Files.readString(path);
 UserXml user = mapper.readValue(xml, UserXml.class);
 ~~~
 
-Cách này tạo allocation lớn và giữ raw document cùng object graph trong bộ nhớ. Nếu payload được nén, cần giới hạn kích thước sau giải nén vì một file nén nhỏ có thể bung thành lượng XML rất lớn.
+This creates large allocations and holds both the raw document and object graph in memory. If payloads are compressed, limit the decompressed size because a small compressed file can expand into massive XML.
 
-### 17.1. Một XML document có thể chứa quá nhiều object
+### 17.1. One XML Document Can Contain Too Many Objects
 
-Ngay cả khi mỗi phần tử nhỏ, một root có thể chứa hàng triệu record. Giới hạn byte không đủ để kiểm soát số object tạo ra. Hãy đặt giới hạn item count và batch size ở application layer, hoặc dùng streaming để xử lý từng record rồi giải phóng tham chiếu.
+Even when each element is small, a root can hold millions of records. Byte limits alone do not control how many objects get allocated. Enforce item count and batch size limits at the application layer, or use streaming to process records one by one and release references.
 
-### 17.2. Không để parser đọc vô hạn từ network
+### 17.2. Do Not Let the Parser Read Indefinitely from the Network
 
-Với stream network, cần timeout và giới hạn thời gian đọc. Một client có thể gửi dữ liệu rất chậm hoặc dừng giữa một tag, giữ thread và connection trong thời gian dài.
+For network streams, apply timeouts and read-duration limits. A client could send data very slowly or stall mid-tag, tying up threads and connections for a long time.
 
-Parser limits kiểm soát cấu trúc dữ liệu; timeout và concurrency limits kiểm soát tài nguyên vận hành. Hai nhóm này bổ sung cho nhau.
+Parser limits control data structure; timeouts and concurrency limits control operational resources. These two groups complement each other.
 
-## 18. Null, encoding và các quy tắc input khác
+## 18. Nulls, Encoding, and Other Input Rules
 
-Bảo mật parser không thay thế việc kiểm soát encoding và cấu trúc đầu vào.
+Parser security does not replace encoding and input-structure controls.
 
-- Ưu tiên XML UTF-8 nếu hợp đồng cho phép.
-- Kiểm tra encoding declaration và byte stream phù hợp.
-- Không tự bỏ qua lỗi decode.
-- Giới hạn độ dài text/attribute.
-- Xử lý namespace theo schema đã định nghĩa.
-- Xác định rõ root element mong đợi.
-- Bật strict mapping nếu field lạ phải bị từ chối.
-- Không để parser tự tải DTD/schema từ URI do input điều khiển.
+- Prefer UTF-8 XML if the contract permits.
+- Verify encoding declaration and byte stream alignment.
+- Do not silently ignore decode errors.
+- Limit text/attribute length.
+- Handle namespaces according to the defined schema.
+- Explicitly validate the expected root element.
+- Enable strict mapping if unknown fields must be rejected.
+- Do not let the parser automatically load DTDs/schemas from input-controlled URIs.
 
-Nếu API chỉ nhận một schema XML cụ thể, validate root name, namespace và version trước hoặc trong pipeline phù hợp. Một XML well-formed vẫn có thể sai schema hoặc vi phạm nghiệp vụ.
+If an API accepts only one specific XML schema, validate root name, namespace, and version before or inside the appropriate pipeline. Well-formed XML can still violate schemas or business rules.
 
-## 19. Kiểm thử XXE trên chính XmlMapper
+## 19. Testing XXE on XmlMapper Itself
 
-Không nên chỉ test rằng XMLInputFactory trả về false cho một property. Cần kiểm tra XmlMapper thực sự sử dụng factory đó và không tiết lộ dữ liệu ngoài.
+Do not only test that `XMLInputFactory` returns `false` for a property. Verify that `XmlMapper` actually uses that factory and does not disclose external data.
 
-Ví dụ test dùng file tạm chứa một marker bí mật:
+Example test using a temporary file containing a secret marker:
 
 ~~~java
 @Test
@@ -708,33 +708,33 @@ void shouldNotExpandExternalFileEntity() throws Exception {
 }
 ~~~
 
-Tùy StAX provider và cách nó phản ứng khi DTD bị tắt, parser có thể ném lỗi vì DOCTYPE hoặc entity không được khai báo. Mục tiêu bảo mật là marker trong file không bao giờ xuất hiện trong giá trị được deserialize. Nếu provider có hành vi khác, viết assertion phù hợp nhưng vẫn phải xác nhận không có truy cập file.
+Depending on the StAX provider and how it reacts when DTDs are disabled, the parser may throw an error on DOCTYPE or undeclared entities. The security goal is that the marker inside the file never appears in the deserialized value. If a provider behaves differently, write an appropriate assertion while still confirming no file access occurs.
 
-### 19.1. Kiểm thử SSRF bằng local server
+### 19.1. Testing SSRF with a Local Server
 
-Có thể khởi động một HTTP server cục bộ trên port ngẫu nhiên và tạo XML external entity trỏ tới server đó. Sau khi parse, xác nhận request counter vẫn bằng 0.
+You can start a local HTTP server on a random port and craft an XML external entity pointing to that server. After parsing, verify the request counter remains 0.
 
-Không cần gửi request ra Internet trong test. Local server đủ để xác minh parser không thực hiện external fetch. Test phải chạy với cùng provider và dependency như production.
+There is no need to send requests out to the Internet in tests. A local server suffices to prove the parser performs no external fetches. Tests must run with the same provider and dependencies as production.
 
-### 19.2. Kiểm thử DTD và entity expansion
+### 19.2. Testing DTDs and Entity Expansion
 
-Thêm test cho:
+Add tests for:
 
-- DOCTYPE có external general entity.
+- DOCTYPE with external general entity.
 - External parameter entity.
 - External DTD URL.
 - Internal entity expansion.
-- XML lồng quá sâu.
-- Text node vượt giới hạn.
-- Quá nhiều element hoặc attribute.
-- Input bị truncate giữa tag.
-- XML hợp lệ thông thường vẫn đọc được.
+- Excessively deep XML nesting.
+- Text node exceeding limit.
+- Too many elements or attributes.
+- Input truncated mid-tag.
+- Normal valid XML still reads properly.
 
-Các test giới hạn phụ thuộc provider. Hãy xác nhận parser từ chối đúng ngưỡng đã cấu hình, không chỉ kiểm tra property được set.
+Limit tests depend on the provider. Confirm the parser rejects inputs at the configured thresholds, not merely that properties were set.
 
-## 20. Kiểm thử cấu hình factory
+## 20. Testing Factory Configuration
 
-Có thể viết một test kiểm tra property cốt lõi:
+You can write a test checking core properties:
 
 ~~~java
 @Test
@@ -761,88 +761,88 @@ void shouldDisableDtdAndExternalEntities() {
 }
 ~~~
 
-Đây chỉ là test cấu hình factory. Test quan trọng hơn vẫn là parse payload tấn công qua XmlMapper đã được tạo từ factory đó.
+This tests only factory configuration. The more important test remains parsing attack payloads through the `XmlMapper` built from that factory.
 
-Nếu ứng dụng chọn Woodstox, thêm test cho các property mở rộng và kiểm tra class provider thực tế. Không để test local chạy bằng Woodstox nhưng production lại dùng provider JDK khác mà không có kiểm tra.
+If the application selects Woodstox, add tests for extended properties and verify the actual provider class. Do not let local tests run with Woodstox while production runs a different JDK provider unchecked.
 
-## 21. Xử lý lỗi khi parser từ chối XML
+## 21. Error Handling When the Parser Rejects XML
 
-Khi DTD hoặc external entity bị chặn, parser có thể ném XMLStreamException; Jackson XML thường bọc lỗi này trong exception thuộc Jackson Core/Databind tùy thời điểm phát sinh.
+When DTDs or external entities are blocked, the parser may throw `XMLStreamException`; Jackson XML typically wraps this error in a Jackson Core/Databind exception depending on when it occurs.
 
-Ở tầng API, nên:
+At the API layer, you should:
 
-- Trả thông báo XML không hợp lệ hoặc chứa cấu trúc không được hỗ trợ.
-- Không trả stack trace hoặc đường dẫn file nội bộ.
-- Không tiết lộ URL/system ID đầy đủ nếu nó chứa dữ liệu nhạy cảm.
-- Log exception type, correlation ID và vị trí parser nếu có.
-- Phân biệt lỗi input với lỗi cấu hình parser của server.
-- Không tự retry bằng một mapper yếu bảo mật hơn.
+- Return a message stating the XML is invalid or contains unsupported constructs.
+- Never return stack traces or internal file paths.
+- Never expose full URLs/system IDs if they contain sensitive data.
+- Log exception type, correlation ID, and parser location if available.
+- Distinguish input errors from server parser configuration errors.
+- Never automatically retry with a less secure mapper.
 
-Nếu một tài liệu hợp lệ theo schema nghiệp vụ nhưng bị từ chối vì DTD, cần xác định DTD có thực sự bắt buộc không. Nếu có, dùng catalog/resolver allowlist và giới hạn tài nguyên, không bật lại external access toàn cục.
+If a business-valid document is rejected because of a DTD, determine whether the DTD is truly mandatory. If so, use an allowlisted catalog/resolver and resource limits rather than re-enabling external access globally.
 
-## 22. Cấu hình an toàn theo từng ranh giới dữ liệu
+## 22. Secure Configuration by Data Boundary
 
-Một ứng dụng có thể có nhiều loại XML:
+An application can have multiple categories of XML:
 
-| Nguồn XML | Chính sách gợi ý |
+| XML Source | Recommended Policy |
 |---|---|
-| Upload từ người dùng | DTD và external entities tắt; giới hạn body, depth, text, element count |
-| Webhook từ đối tác | Tắt external resolution; allowlist schema/version; timeout và rate limit |
-| File batch nội bộ | Tắt DTD nếu không cần; giới hạn kích thước và số record |
-| Tài liệu legacy cần DTD | Resolver/catalog allowlist, tài nguyên local cố định, parser limits và kiểm thử riêng |
-| XML có XSD | SchemaFactory chặn external DTD/schema; schema import/include được quản lý |
-| XML qua SAX/DOM/Transformer | Cấu hình secure processing và external access trên từng factory riêng |
+| User uploads | DTDs and external entities off; limit body, depth, text, element count |
+| Partner webhooks | Disable external resolution; allowlist schema/version; timeouts and rate limits |
+| Internal batch files | Disable DTDs if unneeded; limit size and record count |
+| Legacy documents needing DTDs | Allowlist resolver/catalog, fixed local resources, parser limits, and separate tests |
+| XML with XSD | `SchemaFactory` blocks external DTD/schema; managed schema imports/includes |
+| XML via SAX/DOM/Transformer | Configure secure processing and external access on each separate factory |
 
-Không nên dùng một parser policy permissive chỉ vì một nguồn legacy cần DTD. Nếu có thể, tách pipeline hoặc mapper theo trust boundary và mục đích sử dụng.
+Do not use a permissive parser policy just because one legacy source needs DTDs. Where possible, separate pipelines or mappers by trust boundary and purpose.
 
-## 23. Các lỗi cấu hình thường gặp
+## 23. Common Configuration Mistakes
 
-**Tắt external entities trên SAXParserFactory nhưng XmlMapper vẫn dùng StAX mặc định.** Cấu hình phải áp dụng trên XMLInputFactory được truyền vào XmlFactory.
+**Disabling external entities on SAXParserFactory while XmlMapper still uses default StAX.** Configuration must apply to the `XMLInputFactory` passed into `XmlFactory`.
 
-**Chỉ tắt external entities nhưng vẫn bật DTD không cần thiết.** Tắt cả SUPPORT_DTD và IS_SUPPORTING_EXTERNAL_ENTITIES cho input không tin cậy.
+**Disabling external entities while leaving unnecessary DTDs enabled.** Disable both `SUPPORT_DTD` and `IS_SUPPORTING_EXTERNAL_ENTITIES` for untrusted input.
 
-**Bỏ qua IllegalArgumentException khi set security property.** Parser có thể vẫn chạy với cấu hình yếu. Với property bắt buộc, fail startup nếu provider không hỗ trợ.
+**Swallowing IllegalArgumentException when setting security properties.** The parser may continue running with a weak configuration. For required properties, fail startup if the provider lacks support.
 
-**Cho rằng ACCESS_EXTERNAL_DTD được hỗ trợ ở mọi StAX provider.** Đây là lớp phòng vệ bổ sung; kiểm tra isPropertySupported và dùng các property StAX chuẩn.
+**Assuming ACCESS_EXTERNAL_DTD is supported by all StAX providers.** It is an additional defense layer; check `isPropertySupported` and use standard StAX properties.
 
-**Cho rằng XMLResolver trả null luôn chặn resource.** Hành vi fallback phụ thuộc provider. Nếu cấm external access, resolver nên từ chối rõ ràng.
+**Assuming an XMLResolver returning null always blocks resources.** Fallback behavior depends on the provider. When forbidding external access, the resolver should reject explicitly.
 
-**Dùng FEATURE_SECURE_PROCESSING như một property chung cho mọi factory.** Cấu hình này thuộc các JAXP processor tương ứng; StAX cần property và resolver riêng.
+**Treating FEATURE_SECURE_PROCESSING as a universal property for all factories.** That setting belongs to the corresponding JAXP processors; StAX needs dedicated properties and resolvers.
 
-**Chỉ giới hạn request bytes.** Một XML nhỏ vẫn có thể rất sâu hoặc có nhiều entity/element. Cần giới hạn cấu trúc ở provider và application layer.
+**Limiting only request bytes.** A small XML document can still be very deep or contain many entities/elements. Enforce structural limits at the provider and application layers.
 
-**Cấu hình SchemaFactory nhưng quên XmlMapper.** Schema validation và StAX databinding là hai thành phần khác nhau.
+**Configuring SchemaFactory while forgetting XmlMapper.** Schema validation and StAX databinding are two separate components.
 
-**Kiểm thử factory nhưng không kiểm thử mapper.** Cần parse XXE fixture qua đúng XmlMapper được ứng dụng sử dụng.
+**Testing the factory without testing the mapper.** Parse XXE fixtures through the exact `XmlMapper` used by the application.
 
-**Dùng mapper mặc định ở một đường code khác.** Mọi endpoint đọc XML không tin cậy phải dùng factory đã bảo vệ.
+**Using a default mapper in another code path.** Every endpoint reading untrusted XML must use the hardened factory.
 
-**Bật DTD chỉ để hỗ trợ một file cũ.** Nếu cần, cô lập luồng đó và dùng allowlist resolver thay vì bật external access cho mọi input.
+**Enabling DTDs just to support one legacy file.** If necessary, isolate that flow and use an allowlist resolver rather than enabling external access for all inputs.
 
-## 24. Quy trình triển khai
+## 24. Implementation Workflow
 
-Khi đưa XML parsing vào một endpoint hoặc batch pipeline:
+When adding XML parsing to an endpoint or batch pipeline:
 
-1. Xác định parser thực tế: XmlMapper/StAX, SAX, DOM, XSD validator hay Transformer.
-2. Chọn StAX provider và kiểm tra provider production.
-3. Tắt SUPPORT_DTD và IS_SUPPORTING_EXTERNAL_ENTITIES trên XMLInputFactory.
-4. Cấu hình ACCESS_EXTERNAL_DTD nếu provider hỗ trợ.
-5. Gắn XMLResolver từ chối external resource hoặc chỉ phục vụ allowlist nội bộ.
-6. Truyền factory đã cấu hình vào XmlFactory rồi tạo XmlMapper.
-7. Giới hạn request bytes, decompressed bytes, timeout và concurrency.
-8. Đặt provider-specific limits cho depth, element count, attribute và text size.
-9. Nếu dùng XSD, cấu hình SchemaFactory riêng với external access bị chặn.
-10. Nếu dùng SAX/DOM/XSLT ở nơi khác, cấu hình từng factory tương ứng.
-11. Viết test XXE, SSRF, entity expansion, deep nesting và oversized input trên runtime production.
-12. Phân loại lỗi parser an toàn, không fallback sang parser ít bảo vệ hơn.
+1. Identify the actual parsers: `XmlMapper`/StAX, SAX, DOM, XSD validator, or Transformer.
+2. Choose the StAX provider and verify the production provider.
+3. Disable `SUPPORT_DTD` and `IS_SUPPORTING_EXTERNAL_ENTITIES` on `XMLInputFactory`.
+4. Configure `ACCESS_EXTERNAL_DTD` if supported by the provider.
+5. Attach an `XMLResolver` rejecting external resources or serving only an internal allowlist.
+6. Pass the configured factory to `XmlFactory` and create `XmlMapper`.
+7. Limit request bytes, decompressed bytes, timeouts, and concurrency.
+8. Set provider-specific limits for depth, element count, attribute size, and text size.
+9. If using XSD, configure `SchemaFactory` separately with external access blocked.
+10. If using SAX/DOM/XSLT elsewhere, configure each corresponding factory.
+11. Write tests for XXE, SSRF, entity expansion, deep nesting, and oversized inputs on the production runtime.
+12. Classify parser errors safely; never fall back to a less protective parser.
 
-## 25. Kết luận
+## 25. Conclusion
 
-Jackson XML dựa trên StAX để đọc XML, vì vậy việc hạn chế DTD và external entities phải được cấu hình trên XMLInputFactory mà XmlFactory sử dụng. Với input không tin cậy, tắt SUPPORT_DTD và IS_SUPPORTING_EXTERNAL_ENTITIES, bổ sung ACCESS_EXTERNAL_DTD nếu provider hỗ trợ, và đặt XMLResolver từ chối mọi external resource. Sau đó truyền factory đã cấu hình vào XmlFactory để tạo XmlMapper.
+Jackson XML relies on StAX to read XML, so restricting DTDs and external entities must be configured on the `XMLInputFactory` used by `XmlFactory`. For untrusted inputs, disable `SUPPORT_DTD` and `IS_SUPPORTING_EXTERNAL_ENTITIES`, add `ACCESS_EXTERNAL_DTD` if supported by the provider, and set an `XMLResolver` rejecting all external resources. Then pass the configured factory into `XmlFactory` to build `XmlMapper`.
 
-Bảo vệ XXE chỉ là một phần của XML security. XML vẫn có thể tiêu thụ quá nhiều tài nguyên qua tài liệu lớn, nesting sâu, số phần tử lớn hoặc text/attribute quá dài. Hãy kết hợp giới hạn body và decompression ở tầng transport, giới hạn parser theo StAX provider, streaming khi phù hợp và validation ở application layer. Nếu dùng XSD, SAX, DOM hoặc Transformer, cấu hình bảo mật riêng cho từng factory. Quan trọng nhất là kiểm thử payload XXE qua chính XmlMapper đang chạy trong production, để xác nhận parser thực sự không đọc file hoặc truy cập mạng ngoài.
+XXE protection is only one part of XML security. XML can still consume excessive resources via large documents, deep nesting, massive element counts, or oversized text/attributes. Combine transport-level body and decompression limits, StAX-provider parser limits, streaming where appropriate, and application-layer validation. If using XSD, SAX, DOM, or Transformer, configure security separately for each factory. Most importantly, test XXE payloads directly through the exact `XmlMapper` running in production to verify the parser truly neither reads files nor makes external network calls.
 
-## Tài liệu tham khảo
+## References
 
 - [Jackson Dataformat XML](https://github.com/FasterXML/jackson-dataformat-xml)
 - [Jackson Dataformat XML — XmlFactory API](https://javadoc.io/doc/com.fasterxml.jackson.dataformat/jackson-dataformat-xml/latest/com/fasterxml/jackson/dataformat/xml/XmlFactory.html)
@@ -852,4 +852,3 @@ Bảo vệ XXE chỉ là một phần của XML security. XML vẫn có thể ti
 - [Java XMLConstants API](https://docs.oracle.com/en/java/javase/17/docs/api/java.xml/javax/xml/XMLConstants.html)
 - [OWASP XML External Entity Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/XML_External_Entity_Prevention_Cheat_Sheet.html)
 - [Woodstox StAX implementation](https://github.com/FasterXML/woodstox)
-

@@ -1,138 +1,138 @@
-# Phân biệt giám sát, khả năng quan sát và cảnh báo
+# Distinguishing Monitoring, Observability, and Alerting
 
-Trong vận hành dịch vụ, ba khái niệm **giám sát (monitoring)**, **khả năng quan sát (observability)** và **cảnh báo (alerting)** thường xuất hiện cùng nhau. Chúng liên quan chặt chẽ nhưng giải quyết ba câu hỏi khác nhau:
+In service operations, the three concepts **monitoring**, **observability**, and **alerting** often appear together. They are closely related, yet they answer three different questions:
 
-- Giám sát cho biết những điều kiện đã biết của dịch vụ có đang nằm trong giới hạn mong đợi hay không.
-- Khả năng quan sát giúp điều tra trạng thái bên trong dịch vụ, kể cả khi sự cố chưa từng được dự đoán trước.
-- Cảnh báo đưa một tín hiệu đủ quan trọng đến đúng người hoặc đội chịu trách nhiệm để họ có thể hành động.
+- Monitoring tells you whether known conditions of a service are within expected bounds.
+- Observability helps you investigate the internal state of a service, even when an issue was never predicted beforehand.
+- Alerting delivers a sufficiently important signal to the right person or responsible team so they can take action.
 
-Trong chiến lược cảnh báo vận hành, cần phân biệt rõ ba vai trò này. Nếu coi mọi chỉ số bất thường là một cảnh báo, đội trực sẽ nhận quá nhiều thông báo. Nếu chỉ có cảnh báo mà thiếu dữ liệu quan sát và quy trình điều tra, người trực biết có vấn đề nhưng khó tìm nguyên nhân. Nếu chỉ có dashboard và log mà không có cơ chế cảnh báo, sự cố có thể kéo dài cho đến khi người dùng báo lỗi.
+In an operational alerting strategy, these three roles must be clearly separated. If every anomalous metric is treated as an alert, the on-call team will be flooded with notifications. If there are only alerts without observability data and an investigation workflow, responders know something is wrong but struggle to find the cause. If there are only dashboards and logs without an alerting mechanism, an incident can drag on until users report errors.
 
-Trong module **DEVOPS_ALERTING_STRATEGY**, mục tiêu là thiết kế cảnh báo có thể hành động dựa trên tín hiệu sức khỏe dịch vụ, SLO và mức độ ảnh hưởng tới người dùng; sau đó đặt ngưỡng, giảm nhiễu bằng grouping và inhibition, định tuyến tới đội trực, xây runbook và kiểm thử toàn bộ đường truyền cảnh báo.
+In the **DEVOPS_ALERTING_STRATEGY** module, the goal is to design actionable alerts based on service health signals, SLOs, and user impact; then set thresholds, reduce noise via grouping and inhibition, route to the on-call team, build runbooks, and test the entire alerting pipeline.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích monitoring, observability và alerting khác nhau ở mục tiêu và đầu ra.
-2. Mô tả cách metrics, logs và traces hỗ trợ giám sát và điều tra.
-3. Phân biệt tín hiệu cần theo dõi, cảnh báo cần người phản hồi ngay và thông tin chỉ cần xem trên dashboard.
-4. Liên hệ cảnh báo với SLI, SLO, mức độ ảnh hưởng tới người dùng và quy trình xử lý sự cố.
+1. Explain how monitoring, observability, and alerting differ in purpose and output.
+2. Describe how metrics, logs, and traces support monitoring and investigation.
+3. Distinguish between signals to track, alerts requiring immediate human response, and information that only belongs on a dashboard.
+4. Connect alerts to SLIs, SLOs, user impact, and incident response workflows.
 
-## 1. Giám sát: kiểm tra những điều kiện đã biết
+## 1. Monitoring: Checking Known Conditions
 
-**Giám sát** là hoạt động thu thập và đánh giá liên tục các tín hiệu của hệ thống để xác định dịch vụ có đang hoạt động theo kỳ vọng hay không. Người vận hành thường bắt đầu bằng những câu hỏi đã biết trước, chẳng hạn:
+**Monitoring** is the continuous collection and evaluation of system signals to determine whether a service is operating as expected. Operators usually start with known questions, such as:
 
-- Tỷ lệ yêu cầu thành công có giảm dưới mức bình thường không?
-- Độ trễ p95 hoặc p99 có vượt mục tiêu không?
-- Hàng đợi có tăng liên tục hay worker có ngừng xử lý không?
-- Dung lượng đĩa, bộ nhớ hoặc connection pool có tiến gần giới hạn không?
-- Health check hoặc synthetic check có thất bại không?
+- Has the successful request rate dropped below normal levels?
+- Have p95 or p99 latencies exceeded their targets?
+- Is the queue growing continuously or have workers stopped processing?
+- Are disk space, memory, or connection pools approaching their limits?
+- Are health checks or synthetic checks failing?
 
-Monitoring thường dựa trên các chỉ số (metrics), phép kiểm tra định kỳ, dashboard và những quy tắc đã được xác định. Một nhóm có thể theo dõi số request mỗi giây, tỷ lệ lỗi, độ trễ, mức sử dụng tài nguyên và trạng thái các dependency. Khi đã biết một điều kiện nào đó báo hiệu rủi ro, nhóm có thể đặt ngưỡng hoặc theo dõi xu hướng của nó.
+Monitoring typically relies on metrics, periodic checks, dashboards, and predefined rules. A team can track requests per second, error rates, latency, resource utilization, and dependency health. Once a condition is known to indicate risk, the team can set thresholds or track its trend.
 
-Ví dụ, dashboard cho thấy tỷ lệ lỗi HTTP 5xx tăng từ 0,1% lên 3% trong mười phút. Đây là tín hiệu giám sát cho thấy hành vi dịch vụ đã lệch khỏi mức mong đợi. Monitoring giúp phát hiện và định lượng sự lệch đó; bản thân nó chưa trả lời đầy đủ nguyên nhân nằm ở lần triển khai mới, cơ sở dữ liệu hay một dependency bên ngoài.
+For example, a dashboard shows the HTTP 5xx error rate rising from 0.1% to 3% over ten minutes. This is a monitoring signal showing service behavior has deviated from expected levels. Monitoring helps detect and quantify that deviation; by itself, it does not yet fully answer whether the root cause lies in a recent deployment, the database, or an external dependency.
 
-Không phải mọi metric đều cần một cảnh báo. CPU tăng trong một đợt xử lý batch có thể là hành vi bình thường. Một chỉ số hữu ích để phân tích xu hướng hoặc lập kế hoạch dung lượng vẫn có giá trị ngay cả khi không cần đánh thức người trực mỗi khi nó thay đổi.
+Not every metric needs an alert. CPU spiking during a batch processing run may be normal behavior. A metric useful for trend analysis or capacity planning still has value even if it does not need to wake up the on-call engineer whenever it changes.
 
-## 2. Khả năng quan sát: suy luận điều gì đang xảy ra bên trong
+## 2. Observability: Inferring What Is Happening Inside
 
-**Khả năng quan sát** mô tả mức độ một người có thể suy luận trạng thái nội bộ của hệ thống từ những dữ liệu mà hệ thống phát ra. Nó đặc biệt hữu ích khi câu hỏi chưa được dự đoán trước: một luồng nghiệp vụ cụ thể bị chậm ở đâu, lỗi chỉ xuất hiện tại một vùng triển khai hay chỉ ảnh hưởng đến một phiên bản mới?
+**Observability** describes how well one can infer the internal state of a system from the data it emits. It is especially useful when questions were not predicted in advance: where is a specific business flow slowing down, do errors only occur in one deployment region, or do they only affect a newly released version?
 
-Ba loại telemetry thường được dùng cùng nhau là:
+Three types of telemetry are commonly used together:
 
-| Loại dữ liệu | Cung cấp điều gì | Ví dụ câu hỏi điều tra |
+| Data type | What it provides | Example investigation questions |
 |---|---|---|
-| **Metrics** | Các phép đo được tổng hợp theo thời gian, có thể dùng để nhận biết xu hướng và tính SLI | Tỷ lệ lỗi bắt đầu tăng từ lúc nào? Vùng nào có độ trễ cao? |
-| **Logs** | Bản ghi sự kiện có ngữ cảnh tại một thời điểm | Request thất bại với lỗi nào? Cấu hình hoặc dependency nào được ghi nhận? |
-| **Traces** | Đường đi của một request qua nhiều service hoặc thành phần, gồm các span và thời lượng | Thời gian bị tiêu tốn ở API gateway, service thanh toán hay truy vấn cơ sở dữ liệu? |
+| **Metrics** | Measurements aggregated over time, usable for spotting trends and computing SLIs | When did the error rate start rising? Which region has high latency? |
+| **Logs** | Event records with context at a specific point in time | Which error caused the request to fail? Which config or dependency was recorded? |
+| **Traces** | The path of a request across multiple services or components, including spans and durations | Was time spent in the API gateway, the payment service, or a database query? |
 
-Ví dụ, metric cho thấy độ trễ checkout tăng. Log có thể chỉ ra nhiều request gặp timeout khi gọi dịch vụ thanh toán. Trace của một request chậm có thể cho thấy span gọi dịch vụ thanh toán chiếm phần lớn tổng thời gian. Kết hợp các dữ liệu này giúp thu hẹp phạm vi điều tra từ triệu chứng tổng thể đến thành phần có khả năng gây ra vấn đề.
+For example, metrics show checkout latency increasing. Logs may show many requests timing out when calling the payment service. The trace of a slow request may show the span calling the payment service accounts for most of the total duration. Combining these data sources narrows the investigation from an overall symptom down to the component likely causing the issue.
 
-Có metrics, logs và traces chưa tự động có nghĩa là hệ thống có khả năng quan sát tốt. Dữ liệu cần có chất lượng và ngữ cảnh phù hợp: timestamp nhất quán, tên service và môi trường rõ ràng, phiên bản triển khai, vùng hoặc dependency liên quan, cùng mã tương quan như trace ID để nối các sự kiện của cùng một request. Nhãn có độ phân biệt quá cao hoặc log thiếu cấu trúc cũng có thể khiến việc tìm kiếm tốn kém và khó tin cậy.
+Having metrics, logs, and traces does not automatically mean a system has good observability. Data needs proper quality and context: consistent timestamps, clear service and environment names, deployment version, relevant region or dependency, and correlation IDs like trace IDs to link events belonging to the same request. High-cardinality labels or unstructured logs can also make searching expensive and unreliable.
 
-Observability cũng không đồng nghĩa với việc tạo cảnh báo cho mọi bất thường. Một trace bất thường có thể chỉ phục vụ điều tra; một log lỗi đơn lẻ có thể không ảnh hưởng đến người dùng. Khả năng quan sát cung cấp bằng chứng để hiểu vấn đề, còn quyết định có cần đánh thức người trực hay không thuộc về chiến lược cảnh báo.
+Observability does not mean creating alerts for every anomaly either. An anomalous trace may only serve for investigation; a single error log may not impact users. Observability provides evidence to understand problems, whereas deciding whether to wake up the on-call team belongs to the alerting strategy.
 
-## 3. Cảnh báo: chuyển tín hiệu quan trọng thành hành động
+## 3. Alerting: Turning Important Signals into Action
 
-**Cảnh báo** là cơ chế đánh giá tín hiệu theo điều kiện đã định và thông báo cho người hoặc hệ thống chịu trách nhiệm khi cần phản hồi. Một cảnh báo vận hành tốt phải trả lời được ít nhất ba câu hỏi:
+**Alerting** is the mechanism that evaluates signals against defined conditions and notifies the responsible person or system when a response is required. A good operational alert must answer at least three questions:
 
-1. **Điều gì đang xảy ra?** Nêu triệu chứng, service, môi trường và phạm vi ảnh hưởng.
-2. **Vì sao cần hành động lúc này?** Cho biết mức độ khẩn cấp, ảnh hưởng tới người dùng hoặc tốc độ tiêu thụ error budget.
-3. **Ai cần làm gì tiếp theo?** Xác định đội nhận cảnh báo, hướng dẫn bước đầu và liên kết runbook có liên quan.
+1. **What is happening?** State the symptom, service, environment, and blast radius.
+2. **Why is action needed now?** Indicate the urgency, user impact, or error budget burn rate.
+3. **Who needs to do what next?** Identify the receiving team, initial triage steps, and relevant runbook link.
 
-Đầu ra của alerting không chỉ là một dòng đỏ trên dashboard. Nó là một luồng vận hành gồm đánh giá điều kiện, gắn nhãn, gom nhóm các cảnh báo liên quan, áp dụng inhibition khi một cảnh báo gốc đã giải thích các cảnh báo phụ, định tuyến tới đội trực và gửi thông báo qua kênh phù hợp. Sau khi nhận, người trực điều tra bằng dashboard, logs và traces, thực hiện runbook, rồi xác nhận dịch vụ phục hồi.
+The output of alerting is not just a red line on a dashboard. It is an operational flow comprising condition evaluation, labeling, grouping related alerts, applying inhibition when a root alert already explains subordinate alerts, routing to the on-call team, and delivering notifications through the appropriate channel. Upon receipt, the responder investigates using dashboards, logs, and traces, follows the runbook, and confirms service recovery.
 
-Nên phân biệt ba cách xử lý tín hiệu:
+Distinguish three ways of handling signals:
 
-- **Dashboard:** dành cho theo dõi, phân tích xu hướng và điều tra; không nhất thiết cần người phản hồi ngay.
-- **Ticket hoặc cảnh báo mức thấp:** dành cho rủi ro cần được xử lý nhưng chưa đòi hỏi đánh thức người trực, ví dụ dung lượng có xu hướng cạn trong vài ngày.
-- **Page hoặc cảnh báo khẩn:** dành cho tình huống cần người có trách nhiệm phản hồi nhanh, chẳng hạn giao dịch thất bại trên diện rộng hoặc SLO đang bị tiêu thụ error budget với tốc độ cao.
+- **Dashboard:** for tracking, trend analysis, and investigation; does not necessarily need an immediate responder.
+- **Ticket or low-severity alert:** for risks that need handling but do not require waking up on-call, such as capacity trending toward exhaustion in a few days.
+- **Page or urgent alert:** for situations requiring rapid response from an owner, such as widespread transaction failures or rapid error budget burn against an SLO.
 
-Ngưỡng cảnh báo cần xét đến thời gian duy trì, mức độ ảnh hưởng và hành động có thể thực hiện. Một giá trị CPU vượt 80% trong một phút có thể chưa đáng page nếu người dùng không bị ảnh hưởng và hệ thống vẫn còn khả năng phục vụ. Ngược lại, tỷ lệ checkout thất bại tăng nhanh có thể cần page ngay cả khi CPU và bộ nhớ vẫn bình thường.
+Alert thresholds must consider persistence, impact, and actionable steps. CPU exceeding 80% for one minute may not warrant a page if users are unaffected and the system still has serving capacity. Conversely, a rapid rise in checkout failures may need a page even if CPU and memory remain normal.
 
-## 4. Cách ba khái niệm phối hợp trong một quy trình
+## 4. How the Three Concepts Work Together in a Workflow
 
-Hãy xem xét một dịch vụ checkout có mục tiêu phục vụ giao dịch thành công trong thời gian cho phép.
+Consider a checkout service with a goal of completing transactions successfully within an allowed time.
 
-1. **Monitoring phát hiện triệu chứng:** metric cho thấy tỷ lệ checkout thành công giảm và độ trễ tăng so với mức kỳ vọng.
-2. **Alerting quyết định mức phản hồi:** các tín hiệu được đối chiếu với SLI/SLO và ngưỡng đã thống nhất. Nếu mức tiêu thụ error budget cho thấy người dùng đang chịu ảnh hưởng đáng kể, hệ thống gửi page tới đội sở hữu checkout.
-3. **Observability hỗ trợ tìm nguyên nhân:** người trực xem dashboard theo vùng và phiên bản, tìm log có trace ID tương ứng, rồi mở trace để xác định bước xử lý chậm hoặc thất bại.
-4. **Đội trực hành động:** người xử lý dùng runbook để kiểm tra dependency, so sánh với lần triển khai gần nhất, thực hiện biện pháp khôi phục được phê duyệt và theo dõi các SLI cho đến khi dịch vụ ổn định.
-5. **Cải thiện sau sự cố:** nhóm xem lại tín hiệu nào phát hiện vấn đề sớm, cảnh báo có đủ ngữ cảnh không, có thông báo trùng lặp không và runbook có giúp rút ngắn thời gian xử lý không.
+1. **Monitoring detects the symptom:** metrics show checkout success rate dropping and latency rising compared to expectations.
+2. **Alerting determines the response level:** signals are compared against SLIs/SLOs and agreed thresholds. If error budget burn indicates significant user impact, the system pages the checkout owning team.
+3. **Observability helps find the root cause:** the on-call engineer checks dashboards by region and version, finds logs with matching trace IDs, and opens traces to pinpoint the slow or failing step.
+4. **The on-call team acts:** the responder uses the runbook to inspect dependencies, compare against the latest deployment, execute an approved recovery step, and monitor SLIs until the service stabilizes.
+5. **Post-incident improvement:** the team reviews which signals detected the issue early, whether the alert had enough context, whether there were duplicate notifications, and whether the runbook helped shorten resolution time.
 
-Trong quy trình này, monitoring cung cấp tín hiệu, alerting xác định lúc cần phản hồi và observability giúp hiểu nguyên nhân. Chúng bổ trợ nhau xuyên suốt vòng đời sự cố.
+In this workflow, monitoring provides signals, alerting determines when a response is required, and observability helps uncover the cause. They complement each other throughout the incident lifecycle.
 
-## 5. Dùng SLI và SLO để chọn điều kiện cảnh báo
+## 5. Using SLIs and SLOs to Choose Alert Conditions
 
-Một chiến lược cảnh báo nên bắt đầu từ trải nghiệm người dùng và độ tin cậy mà dịch vụ cam kết, thay vì tạo một page cho từng metric hạ tầng.
+An alerting strategy should start from user experience and committed service reliability, rather than creating a page for every infrastructure metric.
 
-- **SLI (Service Level Indicator):** phép đo định lượng một khía cạnh dịch vụ mà người dùng quan tâm, chẳng hạn tỷ lệ request hợp lệ hoàn tất thành công trong vòng hai giây.
-- **SLO (Service Level Objective):** mục tiêu đặt cho SLI trong một khoảng thời gian, chẳng hạn 99,9% request checkout hợp lệ hoàn tất thành công trong cửa sổ 30 ngày.
-- **Error budget:** phần sai lệch được phép theo SLO. Với SLO 99,9%, ngân sách lỗi tương ứng là 0,1% trong cửa sổ đánh giá.
+- **SLI (Service Level Indicator):** a quantitative measurement of an aspect of the service that users care about, such as the proportion of valid requests completing successfully within two seconds.
+- **SLO (Service Level Objective):** a target set for an SLI over a time period, such as 99.9% of valid checkout requests succeeding over a 30-day window.
+- **Error budget:** the allowed deviation under the SLO. With a 99.9% SLO, the error budget is 0.1% over the evaluation window.
 
-Khi tỷ lệ lỗi tăng, chỉ nhìn một ngưỡng cố định có thể không cho biết mức độ khẩn cấp. **Burn rate** biểu thị tốc độ tiêu thụ error budget so với tốc độ cho phép theo SLO. Burn rate càng cao thì ngân sách càng bị tiêu thụ nhanh. Một chiến lược có thể dùng nhiều cửa sổ thời gian để tránh page vì một đột biến ngắn nhưng vẫn phát hiện sự cố nghiêm trọng đủ nhanh.
+When error rates rise, looking at a single static threshold alone may not convey urgency. **Burn rate** expresses how fast the error budget is being consumed relative to the allowed SLO rate. The higher the burn rate, the faster the budget is depleted. A strategy can use multiple time windows to avoid paging on a brief spike while still detecting severe incidents quickly enough.
 
-Ví dụ minh họa: nếu SLO checkout là 99,9%, nhóm có thể quy định cảnh báo khẩn khi burn rate vượt 14,4 lần trong cả cửa sổ 5 phút và 1 giờ. Đây là một lựa chọn cấu hình mẫu, không phải ngưỡng dùng chung cho mọi dịch vụ. Cần điều chỉnh theo SLO, lưu lượng, thời gian phản hồi mong muốn và mức độ ảnh hưởng thực tế. Cửa sổ ngắn giúp phản ứng nhanh; cửa sổ dài xác nhận vấn đề không chỉ là một dao động thoáng qua.
+Illustrative example: if the checkout SLO is 99.9%, a team might configure an urgent alert when burn rate exceeds 14.4x over both a 5-minute and a 1-hour window. This is a sample configuration choice, not a universal threshold for every service. It must be tuned to the SLO, traffic, desired response time, and actual impact. The short window enables fast reaction; the long window confirms the issue is not merely a transient fluctuation.
 
-Không phải mọi rủi ro đều biểu hiện ngay trong SLI. Các tín hiệu về saturation, hàng đợi, chứng chỉ sắp hết hạn hoặc dung lượng có thể giúp phát hiện nguy cơ trước khi người dùng thấy lỗi. Hãy chọn mức cảnh báo theo thời gian còn lại để xử lý và khả năng hành động của đội phụ trách. Nếu không cần phản hồi tức thời, ticket hoặc dashboard có thể phù hợp hơn page.
+Not all risks show up immediately in SLIs. Signals around saturation, queues, expiring certificates, or capacity can help detect danger before users see errors. Choose the alert level based on remaining time to act and the owning team's ability to intervene. If immediate response is not needed, a ticket or dashboard may be more appropriate than a page.
 
-## 6. Dấu hiệu của một chiến lược cảnh báo có thể hành động
+## 6. Signs of an Actionable Alerting Strategy
 
-Một cảnh báo nên có các đặc điểm sau:
+An alert should have the following characteristics:
 
-- **Gắn với triệu chứng hoặc rủi ro rõ ràng:** ưu tiên lỗi và độ trễ mà người dùng gặp phải, SLI/SLO và các dấu hiệu cho thấy dịch vụ sắp mất khả năng phục vụ.
-- **Có ngưỡng và cửa sổ hợp lý:** xét cả mức độ vượt ngưỡng lẫn thời gian duy trì; kiểm tra theo lưu lượng và hành vi bình thường của dịch vụ.
-- **Có chủ sở hữu:** nhãn service, environment, team và severity nhất quán để định tuyến tới đúng đội trực.
-- **Có ngữ cảnh để xử lý:** nội dung thông báo nêu triệu chứng, phạm vi, thời điểm, liên kết dashboard và runbook.
-- **Giảm thông báo trùng lặp:** grouping gom các sự kiện cùng nguyên nhân; inhibition tạm chặn cảnh báo phụ khi cảnh báo gốc đã mô tả sự cố. Cần bảo đảm cơ chế này không che mất một ảnh hưởng độc lập.
-- **Được kiểm thử từ đầu đến cuối:** xác nhận điều kiện kích hoạt, thời gian chờ, grouping, inhibition, định tuyến, kênh gửi, khả năng nhận thông báo và hướng dẫn trong runbook.
+- **Tied to clear symptoms or risks:** prioritize user-facing errors and latency, SLIs/SLOs, and signs that a service is about to lose capacity to serve.
+- **Reasonable thresholds and windows:** account for both breach magnitude and persistence; validate against traffic volume and normal service behavior.
+- **Clear ownership:** consistent `service`, `environment`, `team`, and `severity` labels to route to the right on-call team.
+- **Actionable context:** notification content states the symptom, scope, timestamp, dashboard link, and runbook link.
+- **Reduced duplicate notifications:** grouping combines events with the same cause; inhibition temporarily suppresses subordinate alerts when a root alert already describes the incident. Ensure this mechanism does not mask an independent impact.
+- **Tested end-to-end:** verify trigger conditions, wait times, grouping, inhibition, routing, delivery channels, notification receipt, and runbook instructions.
 
-Ví dụ, khi một vùng triển khai mất kết nối tới cơ sở dữ liệu, có thể xuất hiện đồng thời cảnh báo timeout, lỗi request và hàng đợi tăng. Grouping giúp người trực nhìn thấy chúng như một nhóm sự kiện liên quan. Nếu cảnh báo mất kết nối cơ sở dữ liệu đã chỉ ra nguyên nhân gốc, inhibition có thể giảm các cảnh báo phụ gây nhiễu. Tuy nhiên, nếu một vùng khác gặp sự cố độc lập, tín hiệu đó vẫn phải được giữ lại và định tuyến phù hợp.
+For example, when one deployment region loses database connectivity, timeout alerts, request error alerts, and queue growth alerts may fire simultaneously. Grouping lets the on-call engineer see them as one related cluster of events. If a database-connectivity-lost alert already identifies the root cause, inhibition can suppress noisy subordinate alerts. However, if another region experiences an independent incident, that signal must still be preserved and routed appropriately.
 
-## 7. Những nhầm lẫn thường gặp
+## 7. Common Misconceptions
 
-| Nhầm lẫn | Cách hiểu đúng |
+| Misconception | Correct understanding |
 |---|---|
-| Có dashboard nghĩa là đã có alerting | Dashboard hỗ trợ quan sát; cần quy tắc, người nhận và kênh thông báo để tạo luồng cảnh báo. |
-| Có nhiều logs nghĩa là observability tốt | Dữ liệu cần có cấu trúc, ngữ cảnh và khả năng liên kết để trả lời câu hỏi điều tra. |
-| Metric nào vượt ngưỡng cũng phải page | Chỉ page khi mức độ khẩn cấp và hành động cần thiết phù hợp; tín hiệu khác có thể ở dashboard hoặc ticket. |
-| Alerting sẽ tự tìm ra nguyên nhân | Cảnh báo phát hiện điều kiện cần chú ý; người xử lý dùng telemetry và runbook để điều tra. |
-| Giảm số cảnh báo bằng cách tắt các rule gây phiền | Cần sửa điều kiện, grouping, inhibition, nội dung hoặc định tuyến; không được vô tình bỏ qua tín hiệu ảnh hưởng độc lập tới người dùng. |
+| Having dashboards means you already have alerting | Dashboards support observation; rules, recipients, and notification channels are needed to build an alerting flow. |
+| Having lots of logs means good observability | Data needs structure, context, and correlation capabilities to answer investigation questions. |
+| Any metric crossing a threshold must page | Only page when urgency and required action warrant it; other signals belong on dashboards or tickets. |
+| Alerting will automatically find the root cause | Alerts detect conditions requiring attention; responders use telemetry and runbooks to investigate. |
+| Reduce alert volume by deleting annoying rules | Fix conditions, grouping, inhibition, content, or routing instead; never accidentally drop independent user-impacting signals. |
 
-## 8. Kiểm tra nhanh trước khi đưa cảnh báo vào vận hành
+## 8. Quick Check Before Operationalizing an Alert
 
-Với mỗi rule mới, hãy kiểm tra:
+For each new rule, check:
 
-1. Tín hiệu đại diện cho triệu chứng người dùng hay rủi ro vận hành nào?
-2. Điều kiện kích hoạt, cửa sổ đánh giá và mức độ nghiêm trọng đã được giải thích chưa?
-3. Khi rule kích hoạt, có người hoặc đội cụ thể chịu trách nhiệm không?
-4. Thông báo có đủ ngữ cảnh và runbook để bắt đầu xử lý không?
-5. Các cảnh báo liên quan được grouping hoặc inhibition thế nào, và có trường hợp nào bị che khuất không?
-6. Đã thử toàn bộ đường truyền từ lúc tạo tín hiệu đến lúc người trực nhận và thực hiện hành động chưa?
+1. Which user symptom or operational risk does this signal represent?
+2. Have the trigger condition, evaluation window, and severity been justified?
+3. When the rule fires, is a specific person or team accountable?
+4. Does the notification have enough context and a runbook to begin handling it?
+5. How are related alerts grouped or inhibited, and could any case be masked?
+6. Has the entire pipeline been tested from signal generation to on-call receipt and action?
 
-Nếu chưa xác định được ai cần làm gì khi cảnh báo xuất hiện, rule đó chưa sẵn sàng để page. Hãy bổ sung chủ sở hữu, ngữ cảnh và hướng dẫn xử lý, hoặc chọn cách theo dõi ít khẩn cấp hơn.
+If it is not yet clear who needs to do what when the alert appears, that rule is not ready to page. Add an owner, context, and remediation guidance, or choose a less urgent tracking method.
 
-## Kết luận
+## Conclusion
 
-Giám sát giúp nhận biết điều kiện đã biết đang lệch khỏi kỳ vọng. Khả năng quan sát cung cấp dữ liệu để suy luận trạng thái bên trong và tìm nguyên nhân. Cảnh báo chuyển những tín hiệu cần phản hồi thành thông báo có chủ sở hữu và hành động tiếp theo. Khi ba phần được thiết kế cùng SLI/SLO, mức độ ảnh hưởng tới người dùng, grouping, inhibition, định tuyến và runbook, đội vận hành có thể phát hiện sự cố kịp thời mà vẫn giữ được tín hiệu rõ ràng, hữu ích cho người trực.
+Monitoring detects when known conditions deviate from expectations. Observability provides data to infer internal state and find root causes. Alerting turns signals requiring a response into notifications with an owner and next action. When all three are designed alongside SLIs/SLOs, user impact, grouping, inhibition, routing, and runbooks, operations teams can detect incidents promptly while keeping signals clear and useful for on-call responders.

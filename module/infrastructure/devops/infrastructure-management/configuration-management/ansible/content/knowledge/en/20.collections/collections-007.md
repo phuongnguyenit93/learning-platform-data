@@ -1,25 +1,25 @@
-# Quản lý đường dẫn cài đặt và tránh xung đột phiên bản Ansible Collections
+# Managing Installation Paths and Avoiding Version Conflicts in Ansible Collections
 
-## 1. Vì sao quản lý đường dẫn và phiên bản là một phần của quản lý cấu hình?
+## 1. Why Are Path and Version Management Part of Configuration Management?
 
-Trong tự động hóa hạ tầng bằng Ansible, cùng một playbook có thể chạy trên máy cá nhân, máy điều khiển trong CI/CD hoặc một **Execution Environment** (EE) dùng bởi nền tảng automation. Nếu mỗi môi trường tải phiên bản collection khác nhau, các module, plugin, role và hành vi mặc định có thể thay đổi dù playbook không đổi. Một collection mới cũng có thể yêu cầu `ansible-core` mới hơn môi trường đang chạy.
+In infrastructure automation with Ansible, the same playbook may run on a personal workstation, a CI/CD control node, or an **Execution Environment** (EE) used by an automation platform. If each environment loads a different collection version, modules, plugins, roles, and default behaviors can change even when the playbook has not changed. A newer collection may also require a newer `ansible-core` than the running environment provides.
 
-Ví dụ, dự án A đã kiểm thử với `ansible.posix` phiên bản `2.1.0`, còn dự án B dùng một phiên bản khác. Khi cả hai dùng chung collection cài dưới tài khoản hệ thống, việc nâng cấp phục vụ B có thể khiến lần chạy tiếp theo của A dùng mã chưa được kiểm thử. Để vận hành nhiều máy nhất quán, nhóm cần xác định **collection được cài ở đâu, Ansible sẽ tìm ở đâu, chọn phiên bản nào và dùng đúng bản đó trong CI/production hay không**.
+For example, Project A is tested against `ansible.posix` version `2.1.0`, while Project B uses a different version. When both share collections installed under a system account, upgrading for Project B can cause Project A's next run to execute untested code. For consistent multi-host operations, a team must determine **where collections are installed, where Ansible searches for them, which version is chosen, and whether that exact version is used in CI and production**.
 
-Sau bài học này, bạn sẽ có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **đường dẫn cài collection** với **đường dẫn Ansible tìm collection**, và phân biệt chúng với `roles_path`.
-- Cấu hình `collections_path` / `ANSIBLE_COLLECTIONS_PATH`, cài collection cạnh playbook và xác minh thứ tự tìm kiếm.
-- Khai báo phiên bản collection trong `requirements.yml`, cài lại môi trường có thể tái tạo và nhận diện xung đột phiên bản.
-- Dùng FQCN, các lệnh kiểm tra và môi trường cô lập để giảm rủi ro khi vận hành nhiều máy.
+- Distinguish **collection install paths** from **Ansible collection search paths**, and distinguish both from `roles_path`.
+- Configure `collections_path` / `ANSIBLE_COLLECTIONS_PATH`, install collections alongside a playbook, and verify lookup order.
+- Declare collection versions in `requirements.yml`, rebuild reproducible environments, and identify version conflicts.
+- Use FQCNs, verification commands, and isolated environments to reduce risk in multi-host operations.
 
-> **Bối cảnh phiên bản:** Ví dụ dùng cú pháp `ansible-core` hiện đại, trong đó cấu hình khuyến nghị là `collections_path` (dạng số ít) và biến môi trường `ANSIBLE_COLLECTIONS_PATH`. Tên số nhiều `collections_paths` / `ANSIBLE_COLLECTIONS_PATHS` xuất hiện trong tài liệu cũ nhưng đã bị loại bỏ trên các bản mới. Kiểm tra `ansible --version` và `ansible-config` tại môi trường thực tế trước khi áp dụng.
+> **Version context:** Examples use modern `ansible-core` syntax, where the recommended setting is `collections_path` (singular) and the environment variable is `ANSIBLE_COLLECTIONS_PATH`. The plural forms `collections_paths` / `ANSIBLE_COLLECTIONS_PATHS` appear in older documentation but have been removed in newer releases. Check `ansible --version` and `ansible-config` in your actual environment before applying.
 
-## 2. Hiểu đúng cấu trúc và vị trí của một collection
+## 2. Understanding the Proper Structure and Location of a Collection
 
-Collection là đơn vị phân phối có tên theo mẫu **`namespace.collection`**, ví dụ `ansible.posix`. Bên trong có thể chứa `plugins/modules`, `plugins/lookup`, `roles`, `playbooks`, `meta` và nhiều loại nội dung khác.
+A collection is a distribution unit named in the format **`namespace.collection`**, such as `ansible.posix`. Inside, it can contain `plugins/modules`, `plugins/lookup`, `roles`, `playbooks`, `meta`, and other content types.
 
-Một collection tên `ansible.posix` được đặt theo cấu trúc:
+A collection named `ansible.posix` follows this layout:
 
 ```text
 <collection-root>/
@@ -33,56 +33,56 @@ Một collection tên `ansible.posix` được đặt theo cấu trúc:
                     └── sysctl.py
 ```
 
-`<collection-root>` là **đường dẫn gốc** khai báo cho trình cài và trình tìm kiếm, chẳng hạn `~/.ansible/collections` hoặc `./collections`. Ansible tiếp tục tìm xuống `ansible_collections/<namespace>/<collection>`. Khi cài bằng `ansible-galaxy collection install -p ./collections`, lệnh sẽ tự tạo phần `ansible_collections` bên trong `./collections` nếu cần. **Không đặt `collections_path` trỏ đến thẳng thư mục `ansible_collections/ansible/posix`.**
+`<collection-root>` is the **root path** configured for the installer and loader, such as `~/.ansible/collections` or `./collections`. Ansible looks down into `ansible_collections/<namespace>/<collection>`. When installing with `ansible-galaxy collection install -p ./collections`, the command creates the `ansible_collections` directory inside `./collections` if needed. **Do not point `collections_path` directly at `ansible_collections/ansible/posix`.**
 
-Ví dụ phân biệt các khái niệm:
+Examples distinguishing key concepts:
 
-| Khái niệm | Dùng cho | Ví dụ |
+| Concept | Used For | Example |
 |---|---|---|
-| Collection root | Nơi tìm các namespace và collection con | `./collections` |
-| Thư mục collection thực tế | Mã của một collection cụ thể | `./collections/ansible_collections/ansible/posix` |
-| FQCN (Fully Qualified Collection Name) của module | Xác định plugin trong playbook | `ansible.posix.sysctl` |
-| `roles_path` | Tìm những role kiểu độc lập, không phải đường dẫn collection root | `./roles` |
-| `collections:` trong play | Khai báo thứ tự tìm kiếm cho một số tên plugin/role dạng ngắn | `collections: [ansible.posix]` |
+| Collection root | Directory where namespaces and collections are searched | `./collections` |
+| Actual collection directory | Code of a specific collection | `./collections/ansible_collections/ansible/posix` |
+| Module FQCN (Fully Qualified Collection Name) | Identifying a plugin in a playbook | `ansible.posix.sysctl` |
+| `roles_path` | Finding standalone roles, not collection roots | `./roles` |
+| `collections:` in a play | Declaring search order for certain short plugin/role names | `collections: [ansible.posix]` |
 
-`collections:` trong playbook **không cài collection** và **không chọn phiên bản**. Nó chỉ ảnh hưởng việc phân giải những tên chưa viết đầy đủ. Với role nằm trong collection, có thể gọi bằng tên đầy đủ `namespace.collection.role_name`; với module, dùng `namespace.collection.module_name`.
+`collections:` in a playbook **does not install collections** and **does not select versions**. It only affects resolving unqualified short names. For roles inside a collection, you can call them by the full `namespace.collection.role_name`; for modules, use `namespace.collection.module_name`.
 
-## 3. Các nơi cài đặt thường gặp và thứ tự tìm kiếm
+## 3. Common Installation Locations and Search Order
 
-Ansible thường tìm collection tại các root mặc định tương tự:
+Ansible typically searches for collections in default roots such as:
 
 ```text
 ~/.ansible/collections
 /usr/share/ansible/collections
 ```
 
-Giá trị mặc định thực tế phụ thuộc phiên bản Ansible và cấu hình máy điều khiển. Collection được cài bằng `ansible-galaxy collection install` không kèm `-p` thường vào root mặc định đầu tiên, theo cấu hình `COLLECTIONS_PATHS` nội bộ của Ansible.
+Actual defaults depend on the Ansible version and control node configuration. Collections installed with `ansible-galaxy collection install` without `-p` normally go into the first default root, following Ansible's internal `COLLECTIONS_PATHS` setting.
 
-Trong thực tế có bốn chiến lược triển khai phổ biến:
+In practice, four deployment strategies are common:
 
-| Cách bố trí | Ưu điểm | Rủi ro / điều kiện |
+| Layout | Advantages | Risks / Conditions |
 |---|---|---|
-| `~/.ansible/collections` của người dùng | Thao tác nhanh, không cần quyền hệ thống | Nhiều project cùng tài khoản có thể dùng chung collection; khó tái tạo phiên bản |
-| `/usr/share/ansible/collections` của hệ thống | Tiện cho máy điều khiển dùng chung | Nâng cấp có thể ảnh hưởng nhiều project; cần quản lý quyền và lịch phát hành |
-| `./collections` cạnh playbook | Tách dự án, dễ kiểm thử và tái tạo | Phải cài đúng từ `requirements.yml`; cần đồng bộ với cấu hình tìm kiếm |
-| Execution Environment | Đóng gói Ansible, collections và thư viện phụ thuộc | Phải xây dựng, kiểm thử và ghim image/digest của môi trường |
+| User's `~/.ansible/collections` | Quick to use, requires no system privileges | Multiple projects under the same account can share collections; hard to reproduce versions |
+| System `/usr/share/ansible/collections` | Convenient on shared control nodes | Upgrades can affect multiple projects; requires permission and release governance |
+| `./collections` alongside the playbook | Isolates projects, easy to test and reproduce | Must install cleanly from `requirements.yml`; must align with search configuration |
+| Execution Environment | Packages Ansible, collections, and dependent libraries | Must build, test, and pin environment image/digest |
 
-### Thứ tự ưu tiên không giống bộ giải phụ thuộc phiên bản
+### Search Priority Is Not a Version Dependency Resolver
 
-Nếu cùng một FQCN của collection tồn tại ở **nhiều root**, kết quả nạp phụ thuộc vào đường dẫn Ansible sử dụng và thứ tự tìm kiếm. Ansible **không tự đọc yêu cầu phiên bản của dự án rồi chọn bản phù hợp ở thời điểm chạy playbook**. Với một vị trí cài, `ansible-galaxy` cũng không duy trì nhiều phiên bản của cùng một collection cạnh nhau như các package manager tạo nhiều virtual environment.
+If the same collection FQCN exists in **multiple roots**, which one gets loaded depends on Ansible's active paths and search order. Ansible **does not read a project's version requirement and pick a matching version at playbook runtime**. Within a single install root, `ansible-galaxy` also does not maintain multiple versions of the same collection side by side like package managers creating separate virtual environments.
 
-Ví dụ, hai thư mục sau đều chứa `ansible.posix`:
+For example, both directories below contain `ansible.posix`:
 
 ```text
 /opt/project-a/collections/ansible_collections/ansible/posix
 ~/.ansible/collections/ansible_collections/ansible/posix
 ```
 
-Nếu dự án A dự kiến dùng bản cục bộ nhưng Ansible được cấu hình tìm ở root dùng chung trước, playbook có thể sử dụng bản khác dự kiến. Chỉ nhìn vào việc `ansible-galaxy collection install` đã thành công **chưa đủ**: phải kiểm tra cả vị trí cài đặt và cấu hình lúc chạy.
+If Project A expects to use its local copy, but Ansible is configured to search the shared root first, the playbook may execute an unintended version. Seeing that `ansible-galaxy collection install` succeeded is **not enough**: verify both the install location and the runtime search configuration.
 
-## 4. Cấu hình `collections_path` để chỉ rõ đường dẫn
+## 4. Configuring `collections_path` to Specify Exact Paths
 
-Đặt tệp `ansible.cfg` trong thư mục dự án:
+Place an `ansible.cfg` file in the project directory:
 
 ```ini
 # ansible.cfg
@@ -90,27 +90,27 @@ Nếu dự án A dự kiến dùng bản cục bộ nhưng Ansible được cấ
 collections_path = ./collections
 ```
 
-Đối với các tùy chọn đường dẫn trong `ansible.cfg`, giá trị tương đối như `./collections` thường được tính theo vị trí của **tệp cấu hình đang được sử dụng**. Với ví dụ này, Ansible sẽ tìm dưới `./collections/ansible_collections/`. Đây là cách đơn giản để giảm phụ thuộc vào các bản collection cài sẵn trong tài khoản người chạy.
+For path options in `ansible.cfg`, relative values like `./collections` are generally resolved relative to the location of **the configuration file being used**. In this example, Ansible searches under `./collections/ansible_collections/`. This is a simple way to reduce reliance on collections pre-installed in the operator's user account.
 
-Bạn cũng có thể dùng biến môi trường:
+You can also use an environment variable:
 
 ```bash
-# Ví dụ trong shell Linux/macOS, chạy từ thư mục dự án
+# Example in a Linux/macOS shell, run from the project directory
 export ANSIBLE_COLLECTIONS_PATH="$PWD/collections"
 ansible-playbook -i inventory.ini deploy.yml --syntax-check
 ```
 
-Khi đưa ra **nhiều root**, sử dụng dấu `:` để phân tách các đường dẫn trên Linux/macOS; thứ tự là quan trọng:
+When specifying **multiple roots**, separate paths with `:` on Linux/macOS; order matters:
 
 ```bash
 export ANSIBLE_COLLECTIONS_PATH="$PWD/collections:$HOME/.ansible/collections"
 ```
 
-Thông thường, bạn nên dùng **một root riêng cho dự án** để phát hiện sớm collection còn thiếu, thay vì tự động rơi về một bản không được kiểm soát trong root chung. Nếu có chủ đích dùng nhiều root, hãy ghi lại lý do và thứ tự ưu tiên.
+Typically, you should use **a single project-specific root** so missing collections fail early rather than silently falling back to an uncontrolled version in a shared root. If you intentionally use multiple roots, document the reason and priority order.
 
-### Xác minh file cấu hình nào đang được dùng
+### Verifying Which Configuration File Is Active
 
-Ansible tìm `ansible.cfg` theo thứ tự phổ biến: `ANSIBLE_CONFIG` (nếu được đặt) → `ansible.cfg` trong thư mục làm việc → `~/.ansible.cfg` → `/etc/ansible/ansible.cfg`, rồi dùng **tệp đầu tiên tìm được**. Vì vậy, chạy lệnh từ thư mục khác, hoặc có biến `ANSIBLE_CONFIG` trong CI, có thể thay đổi đường dẫn tìm collection.
+Ansible searches for `ansible.cfg` in the standard order: `ANSIBLE_CONFIG` (if set) → `ansible.cfg` in the current working directory → `~/.ansible.cfg` → `/etc/ansible/ansible.cfg`, and uses **the first file found**. Running commands from a different directory, or having `ANSIBLE_CONFIG` set in CI, can therefore alter collection search paths.
 
 ```bash
 ansible --version
@@ -118,13 +118,13 @@ ansible-config dump --only-changed
 ansible-config dump | grep '^COLLECTIONS_PATHS'
 ```
 
-`ansible --version` cho biết tệp config đang nạp và phiên bản `ansible-core`. `ansible-config dump --only-changed` giúp thấy các thiết lập đã ghi đè; câu lệnh cuối xem trực tiếp thiết lập đường dẫn collection hiệu lực. Tên **key nội bộ** được hiển thị trong đầu ra `dump` có thể vẫn là `COLLECTIONS_PATHS`, trong khi **key phải viết trong `ansible.cfg`** là `collections_path`.
+`ansible --version` shows the active config file and `ansible-core` version. `ansible-config dump --only-changed` reveals overridden settings; the last command inspects the effective collection path setting directly. Note that the **internal key name** shown in `dump` output may still appear as `COLLECTIONS_PATHS`, whereas **the key written in `ansible.cfg`** is `collections_path`.
 
-> **Lưu ý cấu hình:** Biến môi trường có thể ghi đè thiết lập trong `ansible.cfg`. Nếu cấu hình dự án trông đúng mà collection bị nạp sai, trước hết hãy kiểm tra `ANSIBLE_CONFIG`, `ANSIBLE_COLLECTIONS_PATH`, thư mục đang đứng và kết quả `ansible-config dump`.
+> **Configuration note:** Environment variables can override settings in `ansible.cfg`. If project configuration looks right yet the wrong collection is loaded, check `ANSIBLE_CONFIG`, `ANSIBLE_COLLECTIONS_PATH`, your current directory, and `ansible-config dump` first.
 
-## 5. Cài collection cạnh playbook: ví dụ tái tạo được
+## 5. Installing Collections Alongside the Playbook: A Reproducible Example
 
-Giả sử nhóm có dự án quản lý cấu hình máy Linux:
+Suppose a team has a Linux configuration management project:
 
 ```text
 infra-web/
@@ -139,7 +139,7 @@ infra-web/
                 └── ...
 ```
 
-`requirements.yml` là hợp đồng đầu vào để toàn bộ nhóm dùng cùng phiên bản collection:
+`requirements.yml` is the input contract ensuring the entire team uses the same collection version:
 
 ```yaml
 # requirements.yml
@@ -149,46 +149,46 @@ collections:
     version: "==2.1.0"
 ```
 
-Phiên bản `2.1.0` là một bản phát hành có thật của `ansible.posix`, được chọn **làm ví dụ ghim phiên bản**; không mặc định đây là bản phù hợp cho mọi dự án. Khi triển khai thật, chọn bản đã được kiểm thử và kiểm tra điều kiện `requires_ansible` của collection với `ansible-core` đang sử dụng.
+Version `2.1.0` is an actual `ansible.posix` release chosen **as a version-pinning example**; do not assume it fits every project. In real deployments, select a tested version and check its `requires_ansible` constraint against your `ansible-core` version.
 
-Tệp `ansible.cfg` của dự án:
+Project `ansible.cfg`:
 
 ```ini
 [defaults]
 collections_path = ./collections
 ```
 
-Từ thư mục `infra-web/`, cài theo danh sách phụ thuộc:
+From inside `infra-web/`, install from the dependency manifest:
 
 ```bash
 ansible-galaxy collection install -r requirements.yml -p ./collections
 ```
 
-`-p` / `--collections-path` là **đích cài**, khác với thiết lập `collections_path` dùng lúc Ansible **tìm để chạy**. Hai giá trị cần nhất quán. Nếu `-p` trỏ đến nơi không có trong cấu hình tìm kiếm, Ansible có thể cảnh báo và không tìm được collection khi thực thi. Hãy tạo cấu trúc trên bằng lệnh cài đặt thay vì tự đặt file sai cấp thư mục.
+`-p` / `--collections-path` is the **install destination**, distinct from `collections_path` used when Ansible **searches at runtime**. The two values must match. If `-p` points somewhere absent from the search configuration, Ansible may warn and fail to find the collection during execution. Create this structure via the install command rather than manually placing files at the wrong directory depth.
 
-Kiểm tra:
+Verify:
 
 ```bash
-# Xem những phiên bản nằm trong root dự án
+# View versions present in the project root
 ansible-galaxy collection list -p ./collections
 
-# Xem help của module có tên đầy đủ trong collection
+# View help for a module by its full collection name
 ansible-doc -t module ansible.posix.sysctl
 ```
 
-Khi lệnh `ansible-doc` tìm được module trong cùng môi trường Ansible sẽ chạy playbook, đó là dấu hiệu đường dẫn tìm collection đang phù hợp. Tuy nhiên, lệnh này **không thay thế kiểm tra phiên bản** bằng `ansible-galaxy collection list` và kiểm tra nguồn cài; nếu có hai bản ở hai đường dẫn, cần xem danh sách theo từng root.
+When `ansible-doc` resolves the module in the same Ansible environment that runs playbooks, it indicates the collection search path is aligned. However, this command **does not replace version verification** via `ansible-galaxy collection list` and install source checks; if two versions exist in two paths, inspect lists per root.
 
-Ví dụ về cách sử dụng plugin với FQCN trong playbook (chỉ chạy trên máy Linux phù hợp và sau khi hiểu tác động của cấu hình sysctl):
+Example of using a plugin by FQCN in a playbook (run only on suitable Linux hosts after understanding the impact of sysctl settings):
 
 ```yaml
 # deploy.yml
 ---
-- name: Ví dụ dùng module trong collection đã ghim phiên bản
+- name: Example using a module from a pinned collection
   hosts: linux
   become: true
   gather_facts: false
   tasks:
-    - name: Cấu hình giới hạn hàng đợi kết nối
+    - name: Configure connection backlog limit
       ansible.posix.sysctl:
         name: net.core.somaxconn
         value: '1024'
@@ -197,56 +197,56 @@ Ví dụ về cách sử dụng plugin với FQCN trong playbook (chỉ chạy t
 ```
 
 ```bash
-# Kiểm tra cú pháp trước
+# Check syntax first
 ansible-playbook -i inventory.ini deploy.yml --syntax-check
 
-# Kiểm tra thay đổi dự kiến trên phạm vi máy được chọn
+# Preview expected changes on selected host scope
 ansible-playbook -i inventory.ini deploy.yml --check --diff --limit linux
 ```
 
-`ansible.posix.sysctl` là FQCN, nên không bị nhầm với module có cùng tên ngắn từ collection khác. Đặt `--limit` đủ hẹp trong môi trường thử nghiệm; kết quả `--check` phụ thuộc khả năng hỗ trợ check mode của module và không thay thế kiểm thử trên hệ thống thực.
+`ansible.posix.sysctl` is an FQCN, preventing confusion with identically named modules from other collections. Keep `--limit` narrow in test environments; `--check` results depend on each module's check mode support and do not replace testing on real systems.
 
-## 6. Quản lý phiên bản bằng `requirements.yml`
+## 6. Managing Versions with `requirements.yml`
 
-### Cú pháp phiên bản và tác động
+### Version Syntax and Impact
 
-Ansible Galaxy cho phép mô tả phiên bản chính xác hoặc khoảng phiên bản:
+Ansible Galaxy allows specifying exact versions or version ranges:
 
 ```yaml
 ---
 collections:
   - name: ansible.posix
-    version: "==2.1.0"      # Chọn đúng bản đã kiểm thử
-  # Ví dụ cú pháp tổng quát cho collection khác:
+    version: "==2.1.0"      # Select exact tested version
+  # General syntax example for another collection:
   # - name: example.namespace
   #   version: ">=1.2.0,<2.0.0"
 ```
 
-| Ràng buộc | Ý nghĩa | Phù hợp với |
+| Constraint | Meaning | Best Suited For |
 |---|---|---|
-| `==2.1.0` | Chỉ cài bản `2.1.0` | Tái tạo môi trường trong CI / production |
-| `>=1.2.0,<2.0.0` | Cài bản mới nhất thỏa phạm vi ở thời điểm cài | Thử nâng cấp trong dải phiên bản tương thích được chấp nhận |
-| Không khai báo `version` | Dùng phiên bản mới nhất thỏa bộ giải phụ thuộc | Thử nghiệm ngắn hạn, chưa yêu cầu tái tạo |
+| `==2.1.0` | Install only `2.1.0` | Reproducing environments in CI / production |
+| `>=1.2.0,<2.0.0` | Install latest matching version at install time | Testing upgrades within an accepted compatibility range |
+| `version` omitted | Use latest version satisfying dependency solver | Short-term testing without reproducibility requirements |
 
-Đối với quy trình triển khai nhiều máy cần kết quả nhất quán, **ghim phiên bản chính xác** trong `requirements.yml` và kiểm soát cả phiên bản `ansible-core`. Dùng khoảng phiên bản trong quá trình phát triển có thể giúp phát hiện bản mới, nhưng hai lần cài vào hai ngày khác nhau có thể chọn hai bản khác nhau. Khi đã kiểm thử và chấp nhận bản mới, cập nhật rõ ràng con số được ghim.
+For multi-host deployment workflows requiring consistent outcomes, **pin exact versions** in `requirements.yml` and also control the `ansible-core` version. Using version ranges during development helps discover new releases, but two installs on two different days can pick different versions. Once a new version is tested and accepted, explicitly update the pinned number.
 
-Lệnh cài trực tiếp tương đương:
+Equivalent direct install command:
 
 ```bash
 ansible-galaxy collection install 'ansible.posix:==2.1.0' -p ./collections
 ```
 
-Collection có thể có **dependencies** tới collection khác. Ghim một collection cấp cao không mặc nhiên ghim tất cả phiên bản phụ thuộc chuyển tiếp cho mọi lần dựng trong tương lai. Vì vậy, cần xem kết quả cài thực tế, kiểm tra giải quyết phụ thuộc và chuẩn hóa môi trường dùng để chạy. Khi có yêu cầu tái tạo nghiêm ngặt, hãy ghi nhận toàn bộ phiên bản đã giải quyết, bổ sung ràng buộc cần thiết và kiểm thử chúng cùng nhau.
+Collections can have **dependencies** on other collections. Pinning a top-level collection does not implicitly pin all transitive dependency versions for every future build. Therefore, inspect actual install outputs, review dependency resolution, and standardize the runtime environment. When strict reproducibility is required, record all resolved versions, add necessary constraints, and test them together.
 
-### Ghim một phiên bản không đồng nghĩa đã nâng cấp thành công
+### Pinning a Version Does Not Guarantee an Upgrade Succeeded
 
-Giả sử `./collections` đã có `ansible.posix` bản cũ. Chỉ sửa `requirements.yml` rồi chạy lại lệnh install **không nên được coi là bằng chứng** rằng bản trên đĩa đã được thay đúng. Hành vi giữ lại, bỏ qua hoặc thay thế một bản đã tồn tại phụ thuộc tùy chọn cài và trạng thái hiện tại. Cách dễ kiểm chứng nhất trong CI là dựng **thư mục đích sạch**, cài theo requirements và kiểm tra danh sách cài trước khi dùng.
+Suppose `./collections` already contains an older version of `ansible.posix`. Simply editing `requirements.yml` and re-running install **should not be taken as proof** that the on-disk version was replaced properly. Whether an existing version is kept, skipped, or replaced depends on install flags and current state. The most reliable check in CI is to build in a **clean target directory**, install from requirements, and inspect the installed list before running.
 
-Nếu cần cập nhật có chủ đích trên môi trường dùng lâu, tham khảo `ansible-galaxy collection install --help` cho các tùy chọn `--upgrade`, `--force` và xử lý dependencies. Tránh cập nhật âm thầm thư mục collection dùng chung giữa nhiều dự án.
+If you need an intentional update in a long-lived environment, consult `ansible-galaxy collection install --help` for `--upgrade`, `--force`, and dependency handling flags. Avoid silently updating a collection directory shared across multiple projects.
 
-## 7. Xung đột phiên bản: ba tình huống và cách giải quyết
+## 7. Version Conflicts: Three Scenarios and Resolutions
 
-### Tình huống A — Hai dự án cần hai phiên bản của cùng một collection
+### Scenario A — Two Projects Need Different Versions of the Same Collection
 
 ```text
 project-a/
@@ -256,151 +256,151 @@ project-a/
 
 project-b/
 ├── ansible.cfg            # collections_path = ./collections
-├── requirements.yml       # Phiên bản khác, được dự án B kiểm thử
+├── requirements.yml       # Different version, tested by project B
 └── collections/ansible_collections/ansible/posix/
 ```
 
-Đây là hai môi trường **tách biệt**: mỗi dự án cài collection riêng, dùng cấu hình riêng và chạy từ thư mục/cấu hình tương ứng. Nếu hai pipeline cùng chạy trên một máy điều khiển, cần bảo đảm từng pipeline mang đúng `ansible.cfg` và không thiết lập `ANSIBLE_COLLECTIONS_PATH` chung trỏ đến phiên bản của dự án khác.
+These are two **isolated** environments: each project installs its own collections, uses its own config, and runs from its own directory/configuration. If both pipelines run on the same control node, make sure each pipeline loads its own `ansible.cfg` and does not inherit a shared `ANSIBLE_COLLECTIONS_PATH` pointing to another project's version.
 
-Nếu cần độ cách ly cao hơn, mỗi dự án dùng một container/Execution Environment được ghim phiên bản. Đây là cách phù hợp khi hai dự án còn cần phiên bản `ansible-core` hoặc thư viện Python khác nhau.
+When stricter isolation is needed, give each project a version-pinned container/Execution Environment. This is ideal when the two projects also require different `ansible-core` or Python library versions.
 
-### Tình huống B — Hai collection phụ thuộc vào các phiên bản không tương thích
+### Scenario B — Two Collections Depend on Incompatible Versions
 
-Ví dụ giả định: collection X yêu cầu `shared.utils` thuộc nhánh `1.x`, còn collection Y chỉ hỗ trợ `shared.utils` từ nhánh `2.x`. Việc cài cả X và Y vào một root không thể bảo đảm thỏa hai ràng buộc nếu không tồn tại một phiên bản chung.
+Hypothetical example: collection X requires `shared.utils` in the `1.x` branch, while collection Y only supports `shared.utils` from `2.x`. Installing both X and Y into a single root cannot satisfy both constraints unless a common compatible version exists.
 
-Cách xử lý tuần tự:
+Step-by-step resolution:
 
-1. Xem thông báo lỗi bộ giải phụ thuộc và metadata dependencies của từng collection.
-2. Tìm cặp phiên bản X/Y có cùng miền phụ thuộc hợp lệ; kiểm tra release notes trước khi thay.
-3. Nếu không có miền chung, tách hai workflow sang các environment độc lập thay vì ép cài một phiên bản để che lỗi.
-4. Cài thử trong môi trường sạch, ghi nhận phiên bản cuối cùng và chạy lại playbook ở `--check` hoặc thử nghiệm tích hợp phù hợp.
+1. Inspect the dependency resolver's error message and each collection's dependency metadata.
+2. Look for a pair of X/Y versions sharing a valid dependency intersection; read release notes before changing versions.
+3. If no common intersection exists, separate the two workflows into independent environments rather than forcing one version to mask the conflict.
+4. Install into a clean environment, record final versions, and re-run playbooks with `--check` or suitable integration tests.
 
-Ép ghi đè một dependency có thể giúp quá trình cài kết thúc nhưng lại gây lỗi khi thực thi module, plugin hoặc role. Tính tái tạo yêu cầu kiểm soát **cả đồ thị phụ thuộc**, không chỉ phiên bản được ghi ở đầu requirements.
+Forcing a dependency override may let installation finish yet cause failures at module, plugin, or role runtime. Reproducibility requires controlling the **entire dependency graph**, not just the top-level versions in requirements.
 
-### Tình huống C — Module trùng tên ngắn giữa các collection
+### Scenario C — Short-Name Module Collision Between Collections
 
-Giả sử hai collection đều cung cấp plugin tên `manage_config`. Gọi plugin chỉ bằng `manage_config` làm kết quả phụ thuộc vào search path và `collections:` đang có hiệu lực. Hãy gọi trực tiếp bằng FQCN:
+Suppose two collections both provide a plugin named `manage_config`. Calling the plugin simply as `manage_config` makes the outcome depend on the active search path and `collections:` list. Call it directly by FQCN instead:
 
 ```yaml
-- name: Gọi plugin cụ thể, tránh nhập nhằng
+- name: Call specific plugin to avoid ambiguity
   example_namespace.example_collection.manage_config:
     path: /tmp/example.conf
 ```
 
-Đây là cú pháp **minh họa**, không phải plugin được bảo đảm tồn tại. Trong playbook thật, thay bằng tên FQCN và các tham số được xác nhận trong tài liệu của collection đã cài. Với các module tích hợp sẵn, dùng dạng rõ ràng như `ansible.builtin.copy` và `ansible.builtin.template`.
+This is **illustrative syntax**, not a plugin guaranteed to exist. In real playbooks, replace it with the exact FQCN and parameters confirmed in the installed collection's documentation. For built-in modules, use explicit forms such as `ansible.builtin.copy` and `ansible.builtin.template`.
 
-**Phân biệt hai loại xung đột:** FQCN giúp phân biệt **hai plugin thuộc hai namespace/collection khác nhau**. Nó **không tự chọn phiên bản** nếu có hai bản của **cùng một** `namespace.collection` ở hai root. Trường hợp sau phải giải quyết bằng cài đặt và cấu hình môi trường.
+**Distinguishing two conflict types:** FQCNs distinguish **two plugins from two different namespaces/collections**. They **do not select between two versions** of **the same** `namespace.collection` across two roots. That latter case must be resolved via installation layout and environment configuration.
 
-## 8. Bẫy của `collections:` và role trong playbook
+## 8. Pitfalls of `collections:` and Roles in Playbooks
 
-Một cách viết ngắn thường thấy:
+A commonly seen shorthand pattern:
 
 ```yaml
-- name: Ví dụ khai báo search path ngắn
+- name: Example short search path declaration
   hosts: linux
   collections:
     - ansible.posix
   tasks:
-    - name: Sử dụng sysctl với tên module ngắn
+    - name: Use sysctl with short module name
       sysctl:
         name: net.core.somaxconn
         value: '1024'
         state: present
 ```
 
-Cú pháp trên có thể phân giải `sysctl` theo danh sách collection, nhưng trong code dùng lâu dài nên ưu tiên **`ansible.posix.sysctl`** vì thấy rõ nguồn plugin ngay ở task. Quan trọng hơn, role được gọi bởi playbook **không tự kế thừa** danh sách `collections:` ở cấp play để phân giải plugin bên trong role. Role có thể thiết lập search order riêng trong `meta/main.yml` hoặc dùng FQCN cho task của mình.
+The syntax above can resolve `sysctl` from the collection list, but in long-lived code prefer **`ansible.posix.sysctl`** so the plugin source is explicit right on the task. More importantly, a role called by a playbook **does not automatically inherit** the play-level `collections:` list when resolving plugins inside the role. A role can set its own search order in `meta/main.yml` or use FQCNs in its own tasks.
 
-Do đó, có hai lớp cần quản lý riêng:
+Thus, there are two separate layers to manage:
 
-- **Lớp cài đặt:** `requirements.yml`, `ansible-galaxy collection install`, đường dẫn root và các phiên bản.
-- **Lớp tham chiếu:** FQCN trong playbook, role và Jinja2 plugins để chỉ rõ implementation muốn dùng.
+- **Installation layer:** `requirements.yml`, `ansible-galaxy collection install`, root paths, and versions.
+- **Reference layer:** FQCNs in playbooks, roles, and Jinja2 plugins to explicitly specify the intended implementation.
 
-Một lớp không thay thế lớp còn lại.
+Neither layer replaces the other.
 
-## 9. Quy trình khuyến nghị cho nhóm DevOps và CI/CD
+## 9. Recommended Workflow for DevOps Teams and CI/CD
 
-Một quy trình có thể áp dụng cho nhiều máy và nhiều thành viên:
+A workflow suitable for multiple hosts and team members:
 
 ```mermaid
 flowchart TD
-    A[Chọn ansible-core và collection tương thích] --> B[Ghim phiên bản trong requirements.yml]
-    B --> C[Tạo môi trường mới và collection root riêng]
-    C --> D[Cài bằng ansible-galaxy]
-    D --> E[Kiểm tra paths và phiên bản đã cài]
-    E --> F[Kiểm tra cú pháp và --check trên nhóm thử nghiệm]
-    F --> G[Phê duyệt và triển khai theo đợt]
-    G --> H[Ghi nhận phiên bản môi trường đã triển khai]
+    A[Select compatible ansible-core and collections] --> B[Pin versions in requirements.yml]
+    B --> C[Create fresh environment and isolated collection root]
+    C --> D[Install via ansible-galaxy]
+    D --> E[Verify paths and installed versions]
+    E --> F[Run syntax check and --check on test group]
+    F --> G[Approve and roll out in batches]
+    G --> H[Record deployed environment versions]
 ```
 
-Ví dụ các lệnh kiểm tra trong một job chạy từ thư mục project đã có inventory và có Ansible phù hợp:
+Example verification commands in a job running from a project directory with an inventory and Ansible available:
 
 ```bash
-# 1. Kiểm tra phiên bản engine và nơi nạp cấu hình
+# 1. Check engine version and config load location
 ansible --version
 ansible-config dump --only-changed
 
-# 2. Cài vào đường dẫn riêng của dự án (môi trường mới)
+# 2. Install into project-specific path (clean environment)
 ansible-galaxy collection install -r requirements.yml -p ./collections
 
-# 3. Kiểm tra phiên bản collection thực sự có trên đĩa
+# 3. Verify collection versions actually present on disk
 ansible-galaxy collection list -p ./collections
 
-# 4. Kiểm tra Ansible có phân giải được module cần dùng
+# 4. Verify Ansible resolves the required module
 ansible-doc -t module ansible.posix.sysctl
 
-# 5. Kiểm tra playbook trước khi triển khai
+# 5. Check playbook before deployment
 ansible-playbook -i inventory.ini deploy.yml --syntax-check
 ansible-playbook -i inventory.ini deploy.yml --check --diff --limit linux
 ```
 
-`--check` và `--diff` có thể cần bảo vệ thông tin bí mật: những task render tệp có mật khẩu, token hoặc dữ liệu nhạy cảm không nên để lộ qua output CI. Dùng Ansible Vault hoặc cơ chế secrets được phê duyệt, và đặt `no_log: true` cho task phù hợp; lưu ý `no_log` cũng làm giảm khả năng quan sát khi gỡ lỗi.
+`--check` and `--diff` may need secret protection: tasks rendering files with passwords, tokens, or sensitive data should not leak them in CI output. Use Ansible Vault or approved secrets mechanisms, and set `no_log: true` on appropriate tasks; note that `no_log` also reduces visibility when debugging.
 
-Trong pipeline nghiêm ngặt hơn, nên chuẩn hóa toàn bộ **Execution Environment**, gồm phiên bản `ansible-core`, collections, thư viện Python cần cho plugins và image digest. `requirements.yml` chỉ quản lý phần collection; nó **không ghim thay thế** phiên bản Ansible engine hay toàn bộ Python dependencies của controller. Các dependency chạy trên managed node cũng phải được chuẩn bị đúng nơi thực thi.
+In stricter pipelines, standardize the entire **Execution Environment**, including `ansible-core` version, collections, Python libraries needed by plugins, and image digest. `requirements.yml` only manages collections; it **does not replace pinning** the Ansible engine version or controller Python dependencies. Dependencies running on managed nodes must also be prepared in their actual execution locations.
 
-## 10. Chẩn đoán lỗi đường dẫn và phiên bản
+## 10. Diagnosing Path and Version Issues
 
-| Dấu hiệu | Khả năng thường gặp | Kiểm tra / hướng xử lý |
+| Symptom | Common Likelihood | Check / Resolution |
 |---|---|---|
-| `couldn't resolve module/action` | Collection chưa cài hoặc root cài không nằm trong search path | Kiểm tra `ansible-galaxy collection list -p`, `collections_path`, `ANSIBLE_COLLECTIONS_PATH`, FQCN và `ansible-doc` |
-| Cài thành công nhưng chạy vẫn nhận bản cũ | Có bản khác trên search path; môi trường dùng config khác; cài vào root không mong muốn | Xem `ansible --version`, `ansible-config dump`, liệt kê collection theo từng root; cô lập root |
-| Người A chạy được, CI thất bại | `requirements.yml`/root/version khác hoặc CI dùng `ansible-core` khác | Cài trong môi trường mới từ cùng dependencies và ghim engine phù hợp |
-| Install báo không thỏa dependency | Các ràng buộc version trong đồ thị phụ thuộc mâu thuẫn | Tìm tập phiên bản tương thích; nếu không có, tách environment |
-| Cảnh báo `requires_ansible` | Collection yêu cầu phiên bản `ansible-core` ngoài phạm vi được hỗ trợ | Xem metadata/release notes và chọn cặp phiên bản phù hợp, không bỏ qua cảnh báo |
-| Module có tên ngắn nhưng chạy sai plugin | Search order của `collections:` hoặc plugin trùng tên | Dùng FQCN của module; với plugin Jinja2 như lookup/filter càng cần ghi rõ FQCN |
-| `ansible.cfg` dường như bị bỏ qua | Đang chạy khác CWD, `ANSIBLE_CONFIG` ghi đè, hoặc CWD có quyền ghi không an toàn | Kiểm tra đường dẫn config qua `ansible --version` và các biến môi trường |
-| Cài bằng `-p` nhưng Ansible cảnh báo đường dẫn | Root đích cài không nằm trong paths được cấu hình | Đồng bộ `-p ./collections` với `[defaults] collections_path = ./collections` |
+| `couldn't resolve module/action` | Collection not installed or install root missing from search path | Check `ansible-galaxy collection list -p`, `collections_path`, `ANSIBLE_COLLECTIONS_PATH`, FQCN, and `ansible-doc` |
+| Install succeeded yet runtime loads old version | Another copy exists on search path; different config used; installed to unintended root | Check `ansible --version`, `ansible-config dump`, list collections per root; isolate root |
+| Works for person A, fails in CI | Different `requirements.yml`/root/version or CI uses a different `ansible-core` | Install in fresh environment from identical dependencies and pin engine properly |
+| Install reports unsatisfied dependency | Conflicting version constraints in dependency graph | Find compatible version set; if none exists, separate environments |
+| `requires_ansible` warning | Collection requires an `ansible-core` version outside supported range | Check metadata/release notes and pick compatible pair; do not ignore warning |
+| Short-named module runs wrong plugin | `collections:` search order or colliding plugin name | Use module FQCN; especially use explicit FQCNs for Jinja2 lookup/filter plugins |
+| `ansible.cfg` appears ignored | Running from another CWD, `ANSIBLE_CONFIG` override, or world-writable CWD | Check loaded config path via `ansible --version` and environment variables |
+| Installed with `-p` but Ansible warns about path | Install target root is not in configured search paths | Align `-p ./collections` with `[defaults] collections_path = ./collections` |
 
-### Checklist trước khi chấp nhận thay đổi phiên bản
+### Checklist Before Accepting a Version Change
 
-- [ ] Đã chọn phiên bản `ansible-core` phù hợp với `requires_ansible` của collection và các collection phụ thuộc.
-- [ ] `requirements.yml` ghi rõ các collection chính, nguồn tin cậy và phiên bản đã kiểm thử.
-- [ ] Việc cài đặt diễn ra trong root riêng hoặc Execution Environment có thể tái tạo.
-- [ ] `ansible-config dump` và `ansible-galaxy collection list` phản ánh đúng root và bản dự kiến.
-- [ ] Playbook/role tham chiếu module bằng FQCN để tránh xung đột tên.
-- [ ] Đã chạy syntax check, check mode/diff phù hợp, và thử nghiệm trên tập máy giới hạn.
-- [ ] Đã ghi nhận phiên bản môi trường để có thể quay lại bản trước khi rollout gặp sự cố.
+- [ ] Selected an `ansible-core` version matching `requires_ansible` of the collection and its dependent collections.
+- [ ] `requirements.yml` specifies main collections, trusted sources, and tested versions.
+- [ ] Installation occurs in an isolated root or reproducible Execution Environment.
+- [ ] `ansible-config dump` and `ansible-galaxy collection list` reflect the expected root and version.
+- [ ] Playbooks/roles reference modules via FQCN to avoid name collisions.
+- [ ] Ran syntax check, appropriate check mode/diff, and tested on a limited host subset.
+- [ ] Recorded environment versions to allow reverting to the previous version if rollout hits issues.
 
-## 11. Bài tập thực hành
+## 11. Practice Exercises
 
-**Bài 1 — Tạo project riêng cho collection**
+**Exercise 1 — Create an isolated collection project**
 
-Tạo một thư mục thử nghiệm có `ansible.cfg` với `collections_path = ./collections` và `requirements.yml` ghim `ansible.posix` `2.1.0`. Chạy `ansible-galaxy collection install -r requirements.yml -p ./collections`, sau đó tự xác minh cấu trúc `collections/ansible_collections/ansible/posix` và kết quả `ansible-galaxy collection list -p ./collections`.
+Create a test directory containing `ansible.cfg` with `collections_path = ./collections` and `requirements.yml` pinning `ansible.posix` `2.1.0`. Run `ansible-galaxy collection install -r requirements.yml -p ./collections`, then verify the `collections/ansible_collections/ansible/posix` structure and `ansible-galaxy collection list -p ./collections` output.
 
-**Bài 2 — Phát hiện nguồn nạp plugin**
+**Exercise 2 — Discover plugin load sources**
 
-Trong thư mục dự án, chạy `ansible --version`, `ansible-config dump --only-changed` và `ansible-doc -t module ansible.posix.sysctl`. Giải thích vai trò của ba lệnh: kiểm tra engine/config, đường dẫn cài hiệu lực và khả năng tìm thấy module. Thử sửa `ANSIBLE_COLLECTIONS_PATH` trỏ sang một root riêng **khác** trong shell thử nghiệm, rồi quan sát sự khác biệt. Sau khi thử, hoàn nguyên biến môi trường.
+Inside the project directory, run `ansible --version`, `ansible-config dump --only-changed`, and `ansible-doc -t module ansible.posix.sysctl`. Explain the purpose of all three commands: checking engine/config, effective install path, and module resolution. Try setting `ANSIBLE_COLLECTIONS_PATH` to a **different** isolated root in a test shell and observe the difference. Revert the environment variable afterward.
 
-**Bài 3 — Mô phỏng xung đột giữa hai dự án**
+**Exercise 3 — Simulate a conflict between two projects**
 
-Tạo `project-a` và `project-b`, mỗi dự án có một `ansible.cfg`, một `requirements.yml` và thư mục `collections/` riêng. Chọn hai phiên bản `ansible.posix` khác nhau nhưng phù hợp với `ansible-core` của máy thử nghiệm. Cài từng dự án, đối chiếu `ansible-galaxy collection list -p` và giải thích vì sao mỗi pipeline phải nạp đúng cấu hình của mình. Không cần chạy playbook có tác dụng thay đổi host để quan sát vấn đề phiên bản.
+Create `project-a` and `project-b`, each with its own `ansible.cfg`, `requirements.yml`, and `collections/` directory. Choose two different `ansible.posix` versions compatible with the test machine's `ansible-core`. Install each project, compare `ansible-galaxy collection list -p`, and explain why each pipeline must load its own configuration. You do not need to run host-modifying playbooks to observe the versioning behavior.
 
-**Câu hỏi tự kiểm tra:** `requirements.yml` ghi `ansible.posix == 2.1.0`, nhưng khi chạy playbook lại dùng bản khác. Hãy nêu ba nguyên nhân có thể xảy ra.
+**Self-check question:** `requirements.yml` specifies `ansible.posix == 2.1.0`, yet running the playbook uses a different version. Name three possible causes.
 
-*Gợi ý:* Bản mới chưa được cài thực sự vào root cần dùng; Ansible dùng root khác với root đã cài; hoặc cấu hình thực tế bị ghi đè bởi `ANSIBLE_CONFIG`/`ANSIBLE_COLLECTIONS_PATH`. Việc dùng FQCN sẽ không tự sửa được ba nguyên nhân này.
+*Hint:* The new version was not actually installed into the target root; Ansible is searching a different root than the one installed into; or effective configuration is overridden by `ANSIBLE_CONFIG`/`ANSIBLE_COLLECTIONS_PATH`. Using an FQCN alone will not fix these three causes.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-- [Ansible — Installing collections](https://docs.ansible.com/projects/ansible/latest/collections_guide/collections_installing.html): cách cài bằng Galaxy, `-p`, thư mục cạnh playbook, requirements và ràng buộc phiên bản.
-- [Ansible — Configuration settings](https://docs.ansible.com/projects/ansible/latest/reference_appendices/config.html): `collections_path`, `ANSIBLE_COLLECTIONS_PATH`, thứ tự cấu hình và `requires_ansible` mismatch.
-- [Ansible — Using collections in a playbook](https://docs.ansible.com/projects/ansible/latest/collections_guide/collections_using_playbooks.html): FQCN, `collections:` và phạm vi tìm kiếm trong role.
-- [Ansible — ansible.posix repository](https://github.com/ansible-collections/ansible.posix): các phiên bản, yêu cầu tương thích và ví dụ plugin của collection.
+- [Ansible — Installing collections](https://docs.ansible.com/projects/ansible/latest/collections_guide/collections_installing.html): installing with Galaxy, `-p`, directory next to playbook, requirements, and version constraints.
+- [Ansible — Configuration settings](https://docs.ansible.com/projects/ansible/latest/reference_appendices/config.html): `collections_path`, `ANSIBLE_COLLECTIONS_PATH`, configuration precedence, and `requires_ansible` mismatch.
+- [Ansible — Using collections in a playbook](https://docs.ansible.com/projects/ansible/latest/collections_guide/collections_using_playbooks.html): FQCN, `collections:`, and lookup scope inside roles.
+- [Ansible — ansible.posix repository](https://github.com/ansible-collections/ansible.posix): collection releases, compatibility requirements, and plugin examples.

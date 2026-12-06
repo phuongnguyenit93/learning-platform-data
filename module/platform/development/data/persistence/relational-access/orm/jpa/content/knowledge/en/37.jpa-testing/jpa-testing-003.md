@@ -1,27 +1,27 @@
-# Kiểm thử persist, find, merge, remove và vòng đời entity trong JPA
+# Testing persist, find, merge, remove, and the Entity Lifecycle in JPA
 
-Java Persistence API (JPA) không chỉ cung cấp các lệnh lưu, tìm, cập nhật và xóa dữ liệu. Nó duy trì một **persistence context**, theo dõi Java entity instances, quyết định khi nào phát SQL và phối hợp với database transaction. Vì thế, một bài kiểm thử chỉ gọi `persist()` rồi kiểm `id != null` có thể trông như đã chứng minh dữ liệu được lưu, trong khi transaction vẫn chưa commit và hoàn toàn có thể rollback. Tương tự, `find()` trong cùng persistence context có thể trả ngay instance đang được quản lý mà không đọc lại row từ database.
+The Java Persistence API (JPA) provides more than commands to save, find, update, and delete data. It maintains a **persistence context**, tracks Java entity instances, decides when to issue SQL, and coordinates with database transactions. Consequently, a test that merely calls `persist()` and checks `id != null` may look as if it proved data was saved, even though the transaction has not committed and could still roll back. Likewise, `find()` in the same persistence context may immediately return the already-managed instance without re-reading the row from the database.
 
-Bài học thuộc chương **Kiểm thử JPA**, hướng dẫn cách kiểm chứng đúng bốn thao tác cốt lõi:
+This lesson, part of the **JPA Testing** chapter, demonstrates how to properly verify the four core operations:
 
-- `EntityManager.persist(entity)`: tiếp nhận một entity mới vào persistence context.
-- `EntityManager.find(EntityClass, id)`: tra cứu entity theo primary key.
-- `EntityManager.merge(entity)`: sao chép state từ new/detached entity vào một **managed instance được trả về**.
-- `EntityManager.remove(entity)`: đánh dấu managed entity để xóa khi đồng bộ transaction.
+- `EntityManager.persist(entity)`: admits a new entity into the persistence context.
+- `EntityManager.find(EntityClass, id)`: looks up an entity by primary key.
+- `EntityManager.merge(entity)`: copies state from a new/detached entity into a **returned managed instance**.
+- `EntityManager.remove(entity)`: marks a managed entity for deletion upon transaction synchronization.
 
-Chúng ta cũng kiểm thử các trạng thái **new, managed, detached, removed**, flush/commit/rollback, dirty checking, lifecycle callbacks, `@Version`, cascade, `orphanRemoval`, lazy loading, database constraints và Spring Data JPA. Mục tiêu là phân biệt điều được **JPA contract** bảo đảm với hành vi triển khai riêng của Hibernate, EclipseLink hoặc database.
+We also test **new, managed, detached, and removed** states, flush/commit/rollback, dirty checking, lifecycle callbacks, `@Version`, cascade, `orphanRemoval`, lazy loading, database constraints, and Spring Data JPA. The goal is to distinguish guarantees made by the **JPA contract** from implementation-specific behavior of Hibernate, EclipseLink, or the database.
 
 ---
 
-## 1. Ba câu hỏi quyết định chất lượng một bài test JPA
+## 1. Three Questions That Determine the Quality of a JPA Test
 
-Trước khi viết assertion, hãy trả lời:
+Before writing an assertion, answer:
 
-1. Entity đang ở trạng thái **new, managed, detached hay removed**?
-2. Đang ở **cùng EntityManager/transaction** hay một persistence context và transaction mới?
-3. Assertion nhằm chứng minh **Java state**, **SQL đã được flush**, hay **database state đã commit**?
+1. Is the entity currently **new, managed, detached, or removed**?
+2. Are we in the **same EntityManager/transaction** or a fresh persistence context and transaction?
+3. Does the assertion aim to prove **Java state**, **flushed SQL**, or **committed database state**?
 
-Ví dụ:
+Example:
 
 ~~~java
 Document document = new Document("D-001", "Draft");
@@ -29,24 +29,24 @@ em.persist(document);
 assertNotNull(document.getId());
 ~~~
 
-Điều này không chứng minh transaction đã commit. ID có thể được provider hoặc database cấp trước commit. Một constraint failure hoặc lỗi ở một statement khác có thể làm toàn bộ transaction rollback sau đó.
+This does not prove the transaction committed. The ID may be assigned by the provider or database before commit. A constraint failure or error on a later statement can still roll back the entire transaction.
 
-Bảng phân biệt:
+Comparison table:
 
-| Cách kiểm tra | Điều chứng minh | Điều chưa chứng minh |
+| Verification method | What it proves | What it does NOT prove |
 |---|---|---|
-| `assertEquals` trên getter | Giá trị của Java object hiện tại | Database đã nhận UPDATE |
-| `em.contains(entity)` | Entity thuộc persistence context hiện tại | Row đã commit |
-| `em.flush()` trả bình thường | Provider đã đồng bộ những thao tác cần thiết trong transaction | Transaction đã commit |
-| `tx.commit()` trả bình thường | Transaction được manager/database xác nhận hoàn tất | External event cũng thành công |
-| `find()` trong cùng EM | Identity map hoặc database đã cho một managed entity | Fresh transaction nhìn thấy dữ liệu |
-| Fresh EM + transaction mới đọc lại | Kiểm chứng DB state sau transaction trước | Mọi replicas đã đồng bộ |
+| `assertEquals` on getter | Value of the current Java object | Database received an UPDATE |
+| `em.contains(entity)` | Entity belongs to current persistence context | Row has committed |
+| `em.flush()` returns normally | Provider synchronized pending operations within transaction | Transaction has committed |
+| `tx.commit()` returns normally | Transaction confirmed complete by manager/database | External events also succeeded |
+| `find()` in same EM | Identity map or database returned a managed entity | A fresh transaction sees the data |
+| Fresh EM + new transaction readback | Verifies DB state after prior transaction | All replicas are synchronized |
 
-Một bài kiểm thử tốt đặt assertion ở **đúng ranh giới**.
+A good test places assertions at the **exact right boundary**.
 
 ---
 
-## 2. Bốn trạng thái của entity
+## 2. The Four Entity States
 
 ~~~text
            new / transient
@@ -65,13 +65,13 @@ Một bài kiểm thử tốt đặt assertion ở **đúng ranh giới**.
            v         v
       managed COPY  DELETE
 
-close()/clear() cũng làm managed entity trở thành detached.
-find() thường đưa entity được load vào managed state.
+close()/clear() also transition managed entities to detached.
+find() normally loads an entity into the managed state.
 ~~~
 
-### 2.1. New/transient
+### 2.1. New/Transient
 
-Đối tượng mới được tạo bằng Java constructor, chưa được JPA provider quản lý.
+A newly instantiated object created via a Java constructor, not yet managed by the JPA provider.
 
 ~~~java
 Document doc = new Document("DOC-1", "Draft");
@@ -80,46 +80,46 @@ assertFalse(em.contains(doc));
 
 ### 2.2. Managed
 
-Sau khi `persist` thành công, đối tượng mới thường được quản lý trong persistence context. Mọi thay đổi persistent fields của managed entity sẽ được theo dõi cho dirty checking.
+After a successful `persist`, the new object is typically managed in the persistence context. Any changes to persistent fields of a managed entity are tracked for dirty checking.
 
 ### 2.3. Detached
 
-Khi `detach`, `clear` hoặc `close`, object rời persistence context. Các setters vẫn thay đổi Java state, nhưng không tự ghi database.
+After `detach`, `clear`, or `close`, the object leaves the persistence context. Setters still modify Java state, yet do not automatically write to the database.
 
 ### 2.4. Removed
 
-`remove` trên managed entity đưa nó vào trạng thái được đánh dấu xóa. SQL DELETE có thể được phát ở flush/commit; đến khi commit thành công mới xác nhận row bị xóa bền vững.
+Calling `remove` on a managed entity marks it for deletion. SQL DELETE may execute at flush/commit; durable deletion is only confirmed upon successful commit.
 
-### 2.5. Lưu ý về cascade
+### 2.5. Note on Cascade
 
-State transitions có thể cascade tới related entities nếu mapping sử dụng `CascadeType.PERSIST`, `MERGE`, `REMOVE`, `DETACH` hoặc `ALL`. Một test entity đơn không đủ kiểm chứng graph.
+State transitions can cascade to related entities if mappings specify `CascadeType.PERSIST`, `MERGE`, `REMOVE`, `DETACH`, or `ALL`. Testing a single entity alone does not verify the full graph.
 
 ---
 
-## 3. Test gì bằng mock, test gì bằng database thật?
+## 3. What to Test with Mocks vs. a Real Database?
 
-| Cấp độ | Dùng để kiểm | Không đủ để kiểm |
+| Level | Used to test | Insufficient for testing |
 |---|---|---|
-| Unit test với mock repository | Validation, error mapping, service orchestration | Actual entity mapping/SQL |
-| JPA integration test | persist/find/merge/remove, L1 context, callbacks, constraints | External API end-to-end |
-| Spring repository slice test | Repository methods, JPQL, Hibernate integration | Commit thật nếu mặc định test rollback |
-| Full integration test | HTTP, security, service transaction, database | Race timing nếu không điều khiển concurrency |
-| Concurrency/fault test | Optimistic locks, retry, DB transaction behavior | Mọi topology chưa thử |
+| Unit test with mock repository | Validation, error mapping, service orchestration | Actual entity mapping/SQL |
+| JPA integration test | persist/find/merge/remove, L1 context, callbacks, constraints | End-to-end external API |
+| Spring repository slice test | Repository methods, JPQL, Hibernate integration | Real commits if test rolls back by default |
+| Full integration test | HTTP, security, service transactions, database | Race timing without controlled concurrency |
+| Concurrency/fault test | Optimistic locks, retries, DB transaction behavior | Untested topologies |
 
-Mock:
+A mock:
 
 ~~~java
 when(repository.findById(42L))
     .thenReturn(Optional.empty());
 ~~~
 
-giúp test cách service phản ứng với empty result. Nó không thể chứng minh `@Version` hoặc foreign key hoạt động. Để kiểm những semantics này, cần chạy JPA provider và database.
+helps test how a service reacts to an empty result. It cannot prove `@Version` or foreign keys work. To verify those semantics, you need a running JPA provider and database.
 
-Nếu production sử dụng PostgreSQL, MySQL, Oracle hoặc SQL Server, test trên H2 chỉ có giá trị giới hạn: syntax, collation, isolation, constraints và generated IDs có thể khác.
+If production uses PostgreSQL, MySQL, Oracle, or SQL Server, testing on H2 has limited value: syntax, collation, isolation, constraints, and generated IDs may differ.
 
 ---
 
-## 4. Entity mẫu cho bài kiểm thử
+## 4. Sample Entity for Testing
 
 ~~~java
 package com.example.jpa.domain;
@@ -215,28 +215,28 @@ public class Document {
 }
 ~~~
 
-### 4.1. Vì sao có các field này?
+### 4.1. Why Are These Fields Included?
 
-- `id`: kiểm generated key và identity map.
-- `code`: business key UNIQUE, kiểm DB constraint.
-- `title`: persistent field để kiểm dirty checking/merge.
+- `id`: tests generated keys and the identity map.
+- `code`: UNIQUE business key, tests DB constraints.
+- `title`: persistent field to test dirty checking/merge.
 - `createdAt/updatedAt`: callback-controlled local state.
 - `version`: optimistic locking.
-- Ba counters `@Transient`: quan sát callbacks nhưng không ghi chúng vào database.
+- Three `@Transient` counters: observe callbacks without persisting them to the database.
 
-### 4.2. Database/provider
+### 4.2. Database/Provider
 
-`GenerationType.SEQUENCE` phù hợp database có sequence support. Nếu DB không hỗ trợ, điều chỉnh strategy theo persistence unit test. Đừng lấy khác biệt key generator làm bằng chứng một lifecycle operation thất bại.
+`GenerationType.SEQUENCE` fits databases supporting sequences. If the DB lacks sequence support, adjust the strategy in the test persistence unit. Do not treat key generator differences as a lifecycle operation failure.
 
-### 4.3. @Transient counter không persistent
+### 4.3. @Transient Counters Are Not Persistent
 
-Sau khi load từ transaction mới, counter bắt đầu từ giá trị Java mặc định và có thể được callback cập nhật. Không viết assertion rằng counter từ transaction trước phải được bảo toàn trong DB.
+After loading from a fresh transaction, counters start at Java defaults and may be updated by callbacks. Never assert that a counter from a previous transaction was preserved in the DB.
 
 ---
 
-## 5. RESOURCE_LOCAL test fixture
+## 5. RESOURCE_LOCAL Test Fixture
 
-Một JUnit 5 integration test có thể tạo `EntityManagerFactory` trong `@BeforeAll` rồi đóng ở `@AfterAll`. Mỗi test sử dụng EntityManager mới.
+A JUnit 5 integration test can create `EntityManagerFactory` in `@BeforeAll` and close it in `@AfterAll`. Each test uses a new EntityManager.
 
 ~~~java
 import jakarta.persistence.*;
@@ -270,19 +270,19 @@ class DocumentJpaTest {
 }
 ~~~
 
-File `META-INF/persistence.xml` của test phải định nghĩa đúng persistence unit, datasource, provider và schema setup. Khi dùng Spring/JTA, không áp mẫu `EntityTransaction` dưới đây cho EntityManager do container quản lý.
+The test's `META-INF/persistence.xml` must properly define the persistence unit, datasource, provider, and schema setup. When using Spring/JTA, do not apply the `EntityTransaction` pattern below to a container-managed EntityManager.
 
-### 5.1. Không chia sẻ EntityManager giữa test cases
+### 5.1. Do Not Share an EntityManager Across Test Cases
 
-EntityManager không thread-safe và có first-level cache. Share cùng một EM có thể che những lỗi mà test cần phát hiện và gây tương tác ngầm giữa tests.
+EntityManager is not thread-safe and holds a first-level cache. Sharing one EM can hide bugs tests need to catch and cause hidden cross-test interference.
 
-### 5.2. Dữ liệu fixture
+### 5.2. Fixture Data
 
-Dùng code ngẫu nhiên/cố định theo test đã cô lập, reset schema hoặc transaction cleanup phù hợp. Không để hai tests dùng trùng một UNIQUE key ngoài dự kiến.
+Use random or isolated per-test codes, reset the schema, or use appropriate transaction cleanup. Avoid letting two tests collide on the same UNIQUE key unexpectedly.
 
 ---
 
-## 6. Helper tạo transaction độc lập
+## 6. Helper for Creating Independent Transactions
 
 ~~~java
 import jakarta.persistence.*;
@@ -322,17 +322,17 @@ public final class JpaTx {
 }
 ~~~
 
-Mỗi lần gọi `JpaTx.execute` thông thường có một persistence context và một RESOURCE_LOCAL transaction riêng. Helper đóng EM sau khi commit.
+Each call to `JpaTx.execute` typically has its own persistence context and `RESOURCE_LOCAL` transaction. The helper closes the EM after committing.
 
-### 6.1. Vì sao return sau commit?
+### 6.1. Why Return After Commit?
 
-Callback `work` có thể trả ID nhưng commit thất bại. Helper chỉ trả kết quả bình thường sau khi `tx.commit()` đã hoàn tất mà không ném exception.
+The `work` callback might return an ID while commit fails. The helper returns normally only after `tx.commit()` completes without throwing an exception.
 
-### 6.2. Không dùng helper như một bằng chứng rollback sau mất kết nối
+### 6.2. Do Not Use the Helper as Proof of Rollback After Connection Loss
 
-Nếu DB đã commit nhưng ACK tới JDBC client bị mất, exception từ commit không đủ để kết luận rollback. Đây là tình huống cần operation identity/idempotency/reconciliation, khác bài test CRUD thông thường.
+If the DB committed yet the ACK to the JDBC client was lost, an exception on commit is not sufficient to conclude rollback occurred. That scenario requires operation identity / idempotency / reconciliation, unlike normal CRUD tests.
 
-### 6.3. Hàm fixture
+### 6.3. Fixture Function
 
 ~~~java
 static Long persistFixture() {
@@ -347,11 +347,11 @@ static Long persistFixture() {
 }
 ~~~
 
-Hàm này đặt trong test class, dùng helper đã khai báo và đảm bảo transaction commit trước khi trả ID. Nó không được gọi để tự ý tạo nhiều fixtures có cùng code.
+This function belongs inside the test class, uses the declared helper, and guarantees the transaction commits before returning the ID. Do not call it repeatedly expecting multiple fixtures to share the same code.
 
 ---
 
-## 7. Kiểm thử persist: new → managed
+## 7. Testing persist: new → managed
 
 ~~~java
 @Test
@@ -379,21 +379,21 @@ void persist_newEntity_becomesManaged() {
 }
 ~~~
 
-### 7.1. Assertions đang chứng minh điều gì?
+### 7.1. What Do the Assertions Prove?
 
-`contains` chứng minh managed state. Các fields `title/createdAt` thể hiện `@PrePersist` xử lý local state. `id` sau flush thể hiện entity đã được cấp key trong test setup.
+`contains` proves managed state. The `title`/`createdAt` fields demonstrate `@PrePersist` handling local state. `id` after flush shows the entity received a key in the test setup.
 
-### 7.2. Không khẳng định commit chỉ nhờ contains
+### 7.2. Do Not Assert Commit Solely from contains
 
-Khi gọi `contains` bên trong transaction, provider quản lý object nhưng transaction vẫn có thể rollback. Test này dùng helper commit, nhưng assertion trong lambda vẫn chỉ phản ánh thời điểm trước commit.
+When calling `contains` inside the transaction, the provider manages the object, yet the transaction could still roll back. This test uses a committing helper, though assertions inside the lambda still reflect only the pre-commit point.
 
-### 7.3. Không assert ID được cấp ngay ở mọi strategy
+### 7.3. Do Not Assert Immediate ID Assignment Across All Strategies
 
-Với `IDENTITY`, ID có thể cần database INSERT; với `SEQUENCE` hoặc assigned UUID, provider có thể biết trước. Viết test sau flush/commit để tránh phụ thuộc timing không cần thiết.
+With `IDENTITY`, the ID may require a database INSERT; with `SEQUENCE` or assigned UUIDs, the provider might know it sooner. Assert IDs after flush/commit to avoid unnecessary timing dependencies.
 
 ---
 
-## 8. Kiểm thử persist–commit–find trên context mới
+## 8. Testing persist–commit–find in a Fresh Context
 
 ~~~java
 @Test
@@ -422,23 +422,23 @@ void persist_afterCommit_isVisibleInFreshContext() {
 }
 ~~~
 
-Hai calls tạo hai contexts; entity của transaction đầu không thể được tìm lại chỉ vì còn nằm trong identity map của EM đầu.
+Two calls create two contexts; the entity from the first transaction cannot be retrieved merely because it stayed in the first EM's identity map.
 
-### 8.1. Vì sao cần context mới?
+### 8.1. Why Is a Fresh Context Needed?
 
-Nếu gọi `find` ngay sau `persist` trong cùng EM, JPA có thể trả chính instance vừa persist. Test như vậy không chứng minh row đã được database commit.
+Calling `find` right after `persist` in the same EM may return the exact instance just persisted. Such a test does not prove the row was committed to the database.
 
-### 8.2. Sau helper return
+### 8.2. After the Helper Returns
 
-`loaded` đã detached vì EM thứ hai đóng. Các basic fields đã nạp vẫn có thể được đọc; lazy associations chưa initialized có thể gặp lỗi khi sử dụng sau close.
+`loaded` is detached because the second EM closed. Already-loaded basic fields can still be read; uninitialized lazy associations may fail if accessed after close.
 
-### 8.3. “Đọc trên EM mới” chưa chắc là “đọc từ physical SQL”
+### 8.3. "Reading in a Fresh EM" Does Not Necessarily Mean "Reading via Physical SQL"
 
-Provider có thể sử dụng L2 cache. Nếu cần assert SQL SELECT count, bật instrumentation hoặc disable L2/query cache trong test. Đối với kiểm DB state quan trọng, cấu hình nguồn đọc authoritative và transaction boundary rõ.
+The provider may use an L2 cache. If asserting SQL SELECT counts, enable instrumentation or disable L2/query caches in the test. For critical DB state verification, configure an authoritative read source and clear transaction boundaries.
 
 ---
 
-## 9. Kiểm thử find: Có và không có row
+## 9. Testing find: Existing vs. Missing Row
 
 ~~~java
 @Test
@@ -469,19 +469,19 @@ void find_missingId_returnsNull() {
 }
 ~~~
 
-`EntityManager.find` có hợp đồng entity-or-null cho PK lookup. Nó không tự ném `NoResultException` vì không có record. `NoResultException` là tình huống điển hình của `Query.getSingleResult()`.
+`EntityManager.find` has an entity-or-null contract for PK lookup. It does not throw `NoResultException` when no record exists. `NoResultException` is typical of `Query.getSingleResult()`.
 
-### 9.1. Cẩn thận với ID không tồn tại
+### 9.1. Be Careful with Nonexistent IDs
 
-Trong database test dùng chung, một giá trị ID đoán trước có thể tình cờ tồn tại. Prefer disposable schema/database hoặc fixture strategy chứng minh ID không tồn tại.
+In a shared test database, a guessed ID value might exist by coincidence. Prefer a disposable schema/database or a fixture strategy that guarantees the ID does not exist.
 
-### 9.2. Không catch mọi exception rồi coi là not found
+### 9.2. Do Not Catch Every Exception and Treat It as Not Found
 
-Một lỗi connection/query/transaction không phải bằng chứng row thiếu. Assertion `assertNull` nên được thực hiện trên kết quả `find` thành công.
+A connection/query/transaction failure is not proof of a missing row. `assertNull` should run on a successful `find` result.
 
 ---
 
-## 10. Persistence context identity map: Hai lần find, một instance
+## 10. Persistence Context Identity Map: Two Finds, One Instance
 
 ~~~java
 @Test
@@ -505,21 +505,21 @@ void find_sameIdentityInOneContext_returnsSameInstance() {
 }
 ~~~
 
-### 10.1. assertSame khác assertEquals
+### 10.1. assertSame Differs from assertEquals
 
-`assertSame` kiểm hai biến cùng Java reference. `assertEquals` có thể chỉ dựa trên `equals` của entity, ví dụ so theo ID.
+`assertSame` checks whether two variables share the same Java reference. `assertEquals` might rely on the entity's `equals` method, such as comparing IDs.
 
-### 10.2. Tại sao một SELECT có thể không được phát lần hai?
+### 10.2. Why Might a Second SELECT Not Fire?
 
-First-level cache duy trì managed instance theo persistent identity. Khi `find` cùng ID trong cùng EM, provider có thể trả từ context, không phải query database lần nữa.
+The first-level cache maintains one managed instance per persistent identity. Calling `find` with the same ID in the same EM lets the provider return from context without re-querying the database.
 
-### 10.3. Không dùng test này để kiểm committed visibility
+### 10.3. Do Not Use This Test to Verify Committed Visibility
 
-Nó chứng minh identity map, không chứng minh một transaction khác nhìn thấy data.
+It proves identity map behavior, not that another transaction sees the data.
 
 ---
 
-## 11. Dirty checking: Managed entity tự được đồng bộ
+## 11. Dirty Checking: Managed Entities Synchronize Automatically
 
 ~~~java
 @Test
@@ -535,7 +535,7 @@ void managedMutation_isPersistedWithoutMerge() {
 
         assertTrue(em.contains(doc));
 
-        // Không gọi persist, merge hoặc repository.save.
+        // Do not call persist, merge, or repository.save.
         return null;
     });
 
@@ -547,19 +547,19 @@ void managedMutation_isPersistedWithoutMerge() {
 }
 ~~~
 
-Đây là một ví dụ quan trọng: khi entity đã managed trong transaction, JPA thường phát hiện persistent state đã thay đổi khi flush/commit.
+This is an important example: when an entity is managed in a transaction, JPA typically detects changed persistent state at flush/commit.
 
-### 11.1. Setter không phát SQL ngay lập tức
+### 11.1. Setters Do Not Emit SQL Immediately
 
-`doc.rename` thay Java state. SQL UPDATE được phát tại thời điểm provider đồng bộ persistence context, có thể trong flush hoặc commit.
+`doc.rename` modifies Java state. The SQL UPDATE is issued when the provider synchronizes the persistence context, which may happen at flush or commit.
 
-### 11.2. Đừng gọi merge với managed entity chỉ vì muốn save
+### 11.2. Do Not Call merge on a Managed Entity Just to "Save"
 
-Merge managed entity thường không cần thiết cho cập nhật basic state; dùng domain methods để thay state rồi để dirty checking thực hiện.
+Merging an already-managed entity is generally unnecessary for updating basic state; use domain methods to update state and let dirty checking handle synchronization.
 
 ---
 
-## 12. Flush và commit không đồng nghĩa
+## 12. Flush and Commit Are Not Synonymous
 
 ~~~java
 @Test
@@ -604,21 +604,21 @@ void flush_thenRollback_doesNotCommitRow() {
 }
 ~~~
 
-### 12.1. Điều gì được chứng minh?
+### 12.1. What Is Proven?
 
-Row không tồn tại sau rollback dù `flush()` và generated ID đã thành công.
+No row exists after rollback even though `flush()` and ID generation succeeded.
 
-### 12.2. Gaps của sequence là bình thường
+### 12.2. Sequence Gaps Are Normal
 
-ID đã cấp có thể bị bỏ qua sau rollback. Không assert IDs tăng liên tục hoặc gapless.
+Allocated IDs may be skipped after rollback. Never assert sequential or gapless IDs.
 
-### 12.3. Callback có thể chạy trước rollback
+### 12.3. Callbacks May Run Before Rollback
 
-`@PostPersist` không phải after-commit. Một callback đã chạy vẫn có thể tương ứng với DB transaction rollback.
+`@PostPersist` is not after-commit. A callback that ran can still correspond to a rolled-back DB transaction.
 
 ---
 
-## 13. Rollback do lỗi trong transaction
+## 13. Rollback Due to an In-Transaction Error
 
 ~~~java
 @Test
@@ -655,19 +655,19 @@ void exceptionBeforeCommit_discardsPersistedEntity() {
 }
 ~~~
 
-Đây là một transaction test, không chỉ exception test. Assertion quan trọng nằm ở **fresh transaction** sau rollback.
+This is a transaction test, not merely an exception test. The key assertion occurs in a **fresh transaction** after rollback.
 
-### 13.1. Phân biệt application exception và database error
+### 13.1. Distinguishing Application Exceptions from Database Errors
 
-Một runtime exception ném trước commit được helper rollback; database constraint failure cũng thường làm transaction fail, nhưng có thể phát sinh ở flush hoặc commit.
+A runtime exception thrown before commit is rolled back by the helper; a database constraint failure also typically causes the transaction to fail, though it may arise at flush or commit.
 
-### 13.2. Không giữ EM hỏng để kiểm kết quả
+### 13.2. Do Not Keep a Broken EM to Verify Results
 
-Sau persistence exception nghiêm trọng, transaction có thể đã bị đánh dấu rollback-only. Rollback/close rồi xác minh bằng EM mới.
+After a serious persistence exception, the transaction may already be marked rollback-only. Roll back/close and verify with a fresh EM.
 
 ---
 
-## 14. Kiểm thử detach: Entity không còn managed
+## 14. Testing detach: Entity Is No Longer Managed
 
 ~~~java
 @Test
@@ -689,7 +689,7 @@ void detach_mutationsAreNotAutomaticallyStored() {
 }
 ~~~
 
-Helper đóng EM sau transaction đầu, nên `detached` không còn managed.
+The helper closes the EM after the first transaction, so `detached` is no longer managed.
 
 ### 14.1. Explicit detach
 
@@ -701,17 +701,17 @@ em.detach(doc);
 assertFalse(em.contains(doc));
 ~~~
 
-### 14.2. close và clear
+### 14.2. close and clear
 
-`em.close()` detach mọi managed entities trong context đó. `em.clear()` cũng tách mọi managed instances; riêng `detach(entity)` xử lý một entity, với cascade DETACH nếu được mapping.
+`em.close()` detaches all managed entities in that context. `em.clear()` likewise evicts all managed instances; `detach(entity)` targets a single entity, cascading `DETACH` if mapped.
 
-### 14.3. Detached setter vẫn đổi Java state
+### 14.3. Detached Setters Still Mutate Java State
 
-Không mong getter tự revert khi entity detached. Database chỉ giữ old value cho tới khi một managed instance được cập nhật và commit.
+Do not expect getters to revert automatically when an entity is detached. The database retains the old value until a managed instance is updated and committed.
 
 ---
 
-## 15. Kiểm thử clear và identity
+## 15. Testing clear and Identity
 
 ~~~java
 @Test
@@ -739,17 +739,17 @@ void clear_nextFindReturnsDifferentManagedInstance() {
 }
 ~~~
 
-### 15.1. Clear trước flush có thể làm mất pending state
+### 15.1. Clearing Before Flush Can Discard Pending State
 
-Nếu sửa một managed Document, rồi `clear()` trước flush, những thay đổi chưa được đồng bộ có thể bị bỏ qua. Test muốn giữ thay đổi cần chủ động flush trước clear hoặc commit trước khi mở context mới.
+If you mutate a managed Document and call `clear()` before flushing, unsynchronized changes may be dropped. Tests intending to preserve changes must explicitly flush before clearing or commit before opening a fresh context.
 
-### 15.2. Không dùng clear để thay rollback
+### 15.2. Do Not Use clear Instead of Rollback
 
-Clear chỉ tác động persistence context, không tự hủy transaction hoặc hoàn tác SQL đã được flush.
+`clear` only affects the persistence context; it does not abort the transaction or undo flushed SQL.
 
 ---
 
-## 16. Kiểm thử merge: Detached → managed copy
+## 16. Testing merge: Detached → Managed Copy
 
 ~~~java
 @Test
@@ -787,25 +787,25 @@ void merge_detachedStateIsCopiedToManagedInstance() {
 }
 ~~~
 
-### 16.1. Điểm quan trọng nhất của merge
+### 16.1. The Most Important Point About merge
 
-`merge(detached)` **không attach detached argument**. Provider tạo/tìm managed instance và sao chép state sang đó, rồi trả managed instance cho caller.
+`merge(detached)` **does not attach the detached argument**. The provider creates or finds a managed instance, copies state into it, and returns the managed instance to the caller.
 
-### 16.2. Đừng sửa detached sau merge
+### 16.2. Do Not Edit Detached After Merge
 
 ~~~java
 Document managed = em.merge(detached);
-detached.rename("Changed after merge"); // Không tự đồng bộ.
-managed.rename("The managed change");   // Được theo dõi.
+detached.rename("Changed after merge"); // Not automatically synchronized.
+managed.rename("The managed change");   // Tracked.
 ~~~
 
-### 16.3. Kết quả còn tùy dirty state và version
+### 16.3. Result Also Depends on Dirty State and Version
 
-Nếu detached snapshot không thực sự thay đổi persistent state, không được mặc định sẽ có SQL UPDATE. Với version conflict, exception có thể xuất hiện tại merge, flush hoặc commit.
+If the detached snapshot did not actually alter persistent state, do not assume a SQL UPDATE will fire. With version conflicts, exceptions may arise at merge, flush, or commit.
 
 ---
 
-## 17. Merge khi context đã chứa managed entity
+## 17. Merge When Context Already Contains Managed Entity
 
 ~~~java
 @Test
@@ -835,17 +835,17 @@ void merge_usesAlreadyManagedInstanceForSameIdentity() {
 }
 ~~~
 
-### 17.1. Hai Java objects, một persistent identity
+### 17.1. Two Java Objects, One Persistent Identity
 
-Detached và managed objects có thể cùng ID, nhưng chỉ một trong hai là managed của context hiện tại.
+Detached and managed objects can share the same ID, yet only one is managed in the current context.
 
-### 17.2. Stale detached snapshot có thể gây mất dữ liệu
+### 17.2. Stale Detached Snapshots Can Cause Lost Data
 
-Nếu một managed instance đã có changes khác rồi bị merge state cũ từ detached object, application có nguy cơ ghi đè. `@Version` và command-specific patch logic giúp kiểm soát, không nên biến merge thành generic “save bất cứ DTO nào”.
+If a managed instance already holds newer changes and is merged with stale state from a detached object, the application risks overwriting data. `@Version` and command-specific patch logic help control this—do not turn `merge` into a generic "save any DTO" mechanism.
 
 ---
 
-## 18. Merge của new entity
+## 18. Merging a New Entity
 
 ~~~java
 @Test
@@ -880,19 +880,19 @@ void merge_newEntity_returnsManagedCopy() {
 }
 ~~~
 
-### 18.1. Tại sao persist thường rõ hơn?
+### 18.1. Why Is persist Usually Clearer?
 
-Với entity mới, `persist` quản lý chính instance đầu vào; `merge` áp copy semantics. Performance/SQL của merge có thể khác vì provider phải xác định entity state.
+For a new entity, `persist` manages the exact input instance; `merge` applies copy semantics. Performance/SQL of `merge` can differ because the provider has to determine entity state.
 
-### 18.2. Merge không phải portable upsert contract
+### 18.2. Merge Is Not a Portable Upsert Contract
 
-Đừng dựa vào merge để làm `INSERT ... ON CONFLICT DO UPDATE` atomic cho business keys. Nó có semantics entity state/identity, không tự giải quyết duplicate creates hoặc races.
+Do not rely on `merge` as an atomic `INSERT ... ON CONFLICT DO UPDATE` for business keys. It follows entity state/identity semantics and does not resolve duplicate creates or races on its own.
 
 ---
 
-## 19. Persist một detached entity là misuse
+## 19. Persisting a Detached Entity Is Misuse
 
-`persist` dành cho new entity. Gọi nó trên detached entity có thể ném `EntityExistsException` hoặc `PersistenceException` liên quan, ở lời gọi `persist`, `flush` hoặc `commit` tùy provider/tình huống.
+`persist` is intended for new entities. Calling it on a detached entity may throw `EntityExistsException` or a related `PersistenceException` at `persist`, `flush`, or `commit` depending on the provider and scenario.
 
 ~~~java
 @Test
@@ -915,15 +915,15 @@ void persist_detachedIsNotAnUpdateOperation() {
 }
 ~~~
 
-Bài test cố tình chấp nhận superclass rộng để minh họa exception có thể được wrapper; trong suite thực tế nên assert exception/cause cụ thể theo provider/DB đang dùng.
+The test intentionally catches a broad superclass to illustrate that exceptions may be wrapped; in a real suite, assert the exact exception/cause appropriate for the provider/DB in use.
 
-### 19.1. Đừng dùng persist để “save existing”
+### 19.1. Do Not Use persist to "Save Existing"
 
-Cách đơn giản nhất cho update là load managed entity trong transaction rồi mutate. Với detached graph, dùng merge và kiểm optimistic concurrency/relationship semantics.
+The simplest way to update is to load the managed entity within a transaction and mutate it. For detached graphs, use `merge` and verify optimistic concurrency and relationship semantics.
 
 ---
 
-## 20. Remove managed entity và kiểm row bị xóa
+## 20. Removing a Managed Entity and Verifying Row Deletion
 
 ~~~java
 @Test
@@ -955,21 +955,21 @@ void remove_managedEntity_deletesAfterCommit() {
 }
 ~~~
 
-### 20.1. Remove không nhất thiết DELETE ngay khi gọi
+### 20.1. Remove Does Not Necessarily DELETE Immediately
 
-Provider có thể trì hoãn statement tới flush/commit. Không coi method return là cam kết row đã mất bền vững.
+The provider may defer the statement until flush/commit. Do not treat the method returning as a guarantee the row is durably gone.
 
-### 20.2. PreRemove chỉ là callback
+### 20.2. PreRemove Is Only a Callback
 
-Một callback PreRemove có thể chạy trước transaction rollback. Không gửi external notification ở đó như thể xóa đã hoàn tất.
+A `PreRemove` callback may run before transaction rollback. Never dispatch external notifications there as though deletion were finalized.
 
-### 20.3. Nếu không tìm thấy
+### 20.3. When Not Found
 
-Nếu `em.find` trả null, hãy theo delete contract của service (not-found hoặc idempotent success). Không gọi `em.remove(null)` rồi kết luận đó là xử lý chuẩn.
+If `em.find` returns null, follow the service's delete contract (not-found error or idempotent success). Do not call `em.remove(null)` assuming standard handling.
 
 ---
 
-## 21. Remove detached entity không hợp lệ
+## 21. Removing a Detached Entity Is Invalid
 
 ~~~java
 @Test
@@ -991,7 +991,7 @@ void remove_detachedEntity_isRejected() {
 }
 ~~~
 
-### 21.1. Hướng thực hành
+### 21.1. Recommended Practice
 
 ~~~java
 Document managed = em.find(
@@ -1003,13 +1003,13 @@ if (managed != null) {
 }
 ~~~
 
-### 21.2. Tại sao không cứ merge rồi remove?
+### 21.2. Why Not Just Merge Then Remove?
 
-`em.remove(em.merge(detached))` có thể có tác dụng phụ do copy detached state và cascade MERGE trước khi remove. Nếu nghiệp vụ chỉ cần xóa theo ID, load/lock đúng row, kiểm authorization rồi remove thường rõ ràng hơn.
+`em.remove(em.merge(detached))` can trigger side effects from copying detached state and cascading `MERGE` right before removal. When business logic only requires deleting by ID, loading/locking the right row, checking authorization, and removing is usually clearer.
 
 ---
 
-## 22. Remove rồi rollback
+## 22. Remove Then Rollback
 
 ~~~java
 @Test
@@ -1048,29 +1048,29 @@ void remove_thenRollback_keepsDatabaseRow() {
 }
 ~~~
 
-### 22.1. Test tại fresh transaction
+### 22.1. Test in a Fresh Transaction
 
-Không kiểm instance removed sau rollback trong EM cũ để suy luận DB đã hoàn tác; object state trong memory có thể không tự trở lại như trước.
+Do not inspect the removed instance after rollback in the old EM to deduce DB state; in-memory object state may not automatically revert.
 
-### 22.2. PostRemove không phải after-commit
+### 22.2. PostRemove Is Not After-Commit
 
-Một provider có thể gọi PostRemove sau DELETE SQL nhưng trước khi transaction rollback vì lỗi khác. Nếu cần event chỉ cho committed deletion, dùng transactional outbox hoặc after-commit mechanism phù hợp.
+A provider may invoke `PostRemove` after DELETE SQL yet before the transaction rolls back due to another error. For events that must only fire on committed deletions, use a transactional outbox or proper after-commit mechanism.
 
 ---
 
-## 23. Lifecycle callbacks: Test theo sự kiện, không theo setter
+## 23. Lifecycle Callbacks: Test by Event, Not by Setter
 
-Các annotation thường gặp:
+Common annotations:
 
-| Callback | Sự kiện | Lưu ý test |
+| Callback | Event | Testing note |
 |---|---|---|
-| `@PrePersist` | Trước persist/INSERT lifecycle operation | IDENTITY ID có thể chưa cấp |
-| `@PostPersist` | Sau persist/INSERT lifecycle operation | Không có nghĩa commit |
-| `@PreUpdate` | Trước UPDATE lifecycle operation | Không chạy ngay ở setter |
-| `@PostUpdate` | Sau UPDATE lifecycle operation | Transaction vẫn có thể rollback |
-| `@PreRemove` | Trước remove/DELETE lifecycle operation | Có thể xảy ra trước flush |
-| `@PostRemove` | Sau remove/DELETE lifecycle operation | Không là after-commit |
-| `@PostLoad` | Sau load/refresh theo lifecycle | Không gọi lại cho mọi `find` trên L1 |
+| `@PrePersist` | Before persist/INSERT lifecycle operation | IDENTITY ID may not be assigned yet |
+| `@PostPersist` | After persist/INSERT lifecycle operation | Does not imply commit |
+| `@PreUpdate` | Before UPDATE lifecycle operation | Does not run immediately on setter |
+| `@PostUpdate` | After UPDATE lifecycle operation | Transaction can still roll back |
+| `@PreRemove` | Before remove/DELETE lifecycle operation | May happen before flush |
+| `@PostRemove` | After remove/DELETE lifecycle operation | Not after-commit |
+| `@PostLoad` | After load/refresh per lifecycle | Not re-invoked on every L1 `find` |
 
 ### 23.1. @PrePersist
 
@@ -1085,7 +1085,7 @@ assertEquals("Padded title", doc.getTitle());
 assertNotNull(doc.getCreatedAt());
 ~~~
 
-Sau commit, đọc lại để chắc normalized title/createdAt được lưu trong DB.
+After commit, read back to verify normalized title/createdAt persisted to the DB.
 
 ### 23.2. @PreUpdate
 
@@ -1098,7 +1098,7 @@ assertTrue(doc.getPreUpdateCalls() >= 1);
 assertNotNull(doc.getUpdatedAt());
 ~~~
 
-Không assert callback chạy chỉ vì gọi `rename()`; callback gắn với actual update lifecycle.
+Do not assert the callback ran merely from calling `rename()`; callbacks tie to the actual update lifecycle.
 
 ### 23.3. @PostLoad
 
@@ -1110,7 +1110,7 @@ Document same = em.find(Document.class, id);
 assertSame(doc, same);
 ~~~
 
-Một repeated find cùng context thường không thực hiện load mới, nên đừng mong `PostLoad` là “mỗi lần gọi find”.
+A repeated `find` in the same context typically performs no new load, so do not expect `PostLoad` on "every `find` call."
 
 ### 23.4. @PreRemove
 
@@ -1122,42 +1122,42 @@ em.flush();
 assertTrue(doc.getPreRemoveCalls() >= 1);
 ~~~
 
-### 23.5. Đừng test callbacks bằng external side effects
+### 23.5. Do Not Test Callbacks via External Side Effects
 
-Từ callbacks không nên gọi network, broker hoặc `EntityManager` query lồng nhau để chỉ đếm sự kiện. Sử dụng transient counters, listener spy cô lập hoặc test instrumentation phù hợp.
+Inside callbacks, avoid calling networks, message brokers, or nested `EntityManager` queries just to count events. Use transient counters, isolated listener spies, or appropriate test instrumentation.
 
 ---
 
-## 24. Thời điểm gọi lifecycle callback không phải commit time
+## 24. Lifecycle Callback Timing Is Not Commit Time
 
 ~~~text
 BEGIN
   persist(Document)
-  INSERT tại flush
+  INSERT at flush
   @PostPersist
-  INSERT entity khác -> violation
+  INSERT another entity -> violation
 ROLLBACK
 ~~~
 
-Dù `@PostPersist` chạy, Document không được commit. Đối với `@PostUpdate` và `@PostRemove` cũng không được coi là after-commit confirmation.
+Even though `@PostPersist` ran, `Document` was not committed. Likewise, `@PostUpdate` and `@PostRemove` must not be treated as after-commit confirmation.
 
-### 24.1. Test rollback sau callback
+### 24.1. Testing Rollback After Callback
 
-Tạo entity, flush để callbacks tương ứng có thể diễn ra, gây lỗi trước commit, rollback, rồi đọc lại từ context mới.
+Create an entity, flush so callbacks can execute, trigger an error before commit, roll back, and read back from a fresh context.
 
-### 24.2. Không dùng callback để tạo audit entity bằng em.persist
+### 24.2. Do Not Use Callbacks to Persist Audit Entities via em.persist
 
-Trong portable JPA lifecycle callback, tránh gọi EntityManager/query, truy cập entities khác và thay relationship graph. Cross-entity audit nên ở service hoặc auditing infrastructure có transaction contract rõ.
+In portable JPA lifecycle callbacks, avoid calling `EntityManager`/queries, accessing other entities, or mutating the relationship graph. Cross-entity auditing belongs in services or auditing infrastructure with explicit transaction contracts.
 
-### 24.3. @PreUpdate không phải field-change observer
+### 24.3. @PreUpdate Is Not a Field-Change Observer
 
-Một managed entity không dirty có thể không tạo UPDATE và không gọi PreUpdate. Không dùng callback này như “lastSeenAt được cập nhật mỗi lần GET”.
+A non-dirty managed entity may generate no UPDATE and never invoke `PreUpdate`. Do not use this callback as "lastSeenAt gets updated on every GET."
 
 ---
 
-## 25. Cascade PERSIST: Parent và children
+## 25. Cascade PERSIST: Parent and Children
 
-Một mô hình khác để test graph:
+Another model for testing graphs:
 
 ~~~java
 @Entity
@@ -1212,7 +1212,7 @@ public class ProjectTask {
 }
 ~~~
 
-### 25.1. Test persist graph
+### 25.1. Testing Graph Persist
 
 ~~~java
 Project project = new Project();
@@ -1227,21 +1227,21 @@ assertTrue(em.contains(project));
 assertTrue(em.contains(task));
 ~~~
 
-Sau commit, đọc lại Task/Project và xác minh FK đúng.
+After commit, read back Task/Project and verify the FK is right.
 
-### 25.2. Owning side quan trọng
+### 25.2. Owning Side Matters
 
-`ProjectTask.project` sở hữu FK. Chỉ thêm Task vào `project.tasks` mà không set `task.project` có thể khiến FK null/sai.
+`ProjectTask.project` owns the FK. Adding Task to `project.tasks` without setting `task.project` can result in null/incorrect FKs.
 
-### 25.3. Cascade type là một hợp đồng cụ thể
+### 25.3. Cascade Type Is an Explicit Contract
 
-`cascade = PERSIST` không đồng nghĩa `MERGE` và `REMOVE` cũng cascade. Test các operation được khai báo thực sự.
+`cascade = PERSIST` does not mean `MERGE` and `REMOVE` also cascade. Test the exact operations actually declared.
 
 ---
 
-## 26. Cascade MERGE và orphanRemoval
+## 26. Cascade MERGE and orphanRemoval
 
-Một mapping:
+A mapping:
 
 ~~~java
 @OneToMany(
@@ -1255,39 +1255,39 @@ Một mapping:
 private List<ProjectTask> tasks;
 ~~~
 
-### 26.1. Test cascade MERGE
+### 26.1. Testing Cascade MERGE
 
-1. Persist Project với một Task, commit.
-2. Load Project và initialize Tasks khi còn EM mở.
-3. Đóng EM để graph detached.
-4. Đổi persistent fields của parent và child.
-5. Merge parent trong EM mới.
-6. Kiểm returned managed graph.
-7. Commit và đọc DB state bằng EM khác.
+1. Persist Project with one Task, commit.
+2. Load Project and initialize Tasks while EM is open.
+3. Close EM so the graph detaches.
+4. Modify persistent fields on parent and child.
+5. Merge parent in a new EM.
+6. Verify the returned managed graph.
+7. Commit and verify DB state in another EM.
 
-Khi child được update thông qua cascade MERGE, phải có mapping `MERGE` phù hợp, không tự suy rằng mọi association cascade.
+When a child is updated via cascade MERGE, the mapping must include `MERGE`—do not assume all associations cascade automatically.
 
-### 26.2. Test orphanRemoval
+### 26.2. Testing orphanRemoval
 
-1. Persist Project có hai persistent Tasks, commit.
-2. Load Project và collection trong transaction khác.
-3. Gọi domain helper loại một task khỏi collection và xóa reference owning side.
+1. Persist Project with two persistent Tasks, commit.
+2. Load Project and its collection in another transaction.
+3. Call a domain helper to remove one task from the collection and clear the owning-side reference.
 4. Flush/commit.
-5. Fresh read: task bị loại không còn row; task còn lại vẫn có.
+5. Fresh read: the removed task's row is gone; the remaining task still exists.
 
-### 26.3. orphanRemoval khác CascadeType.REMOVE
+### 26.3. orphanRemoval Differs from CascadeType.REMOVE
 
-`orphanRemoval` xử lý một child bị tách khỏi quan hệ với parent. `CascadeType.REMOVE` áp khi remove parent. Không viết một test rồi coi đã bao phủ cả hai.
+`orphanRemoval` handles a child detached from its relationship with the parent. `CascadeType.REMOVE` applies when removing the parent. Do not write one test and assume both are covered.
 
-### 26.4. Trường hợp child còn new
+### 26.4. Case Where the Child Is Still New
 
-Đừng mặc định orphanRemoval phải phát DELETE cho một child chỉ vừa tạo, chưa persistent. JPA lifecycle và state của child ảnh hưởng semantics.
+Do not assume `orphanRemoval` must emit DELETE for a newly created, unpersisted child. JPA lifecycle and child state dictate semantics.
 
 ---
 
-## 27. Lazy loading và detached entity
+## 27. Lazy Loading and Detached Entities
 
-Giả sử:
+Suppose:
 
 ~~~java
 @OneToMany(
@@ -1297,23 +1297,23 @@ Giả sử:
 private List<ProjectTask> tasks;
 ~~~
 
-Nếu Project detached khi collection chưa initialized, truy cập sau khi EM đóng có thể gây lỗi lazy initialization tùy provider.
+If `Project` becomes detached while its collection is uninitialized, accessing it after EM closes may raise a lazy initialization error depending on the provider.
 
-### 27.1. Test ở đúng transaction scope
+### 27.1. Test Within the Proper Transaction Scope
 
-Test dữ liệu graph cần chủ động fetch collection bằng JOIN FETCH, EntityGraph hoặc DTO query trong transaction, rồi mới dùng ngoài transaction.
+Tests using graph data should actively fetch collections via `JOIN FETCH`, `EntityGraph`, or DTO queries inside the transaction before using them outside the transaction.
 
-### 27.2. Không assert Hibernate exception cho mọi provider
+### 27.2. Do Not Assert Hibernate Exceptions Across All Providers
 
-`LazyInitializationException` là Hibernate-specific, không phải exception portable do JPA quy định cho mọi tình huống detached lazy access.
+`LazyInitializationException` is Hibernate-specific, not a portable JPA-mandated exception for every detached lazy access scenario.
 
-### 27.3. Open Session in View không thay fetch design
+### 27.3. Open Session in View Does Not Replace Fetch Design
 
-Việc context mở dài tới view có thể che N+1 và query phát ở serialization. Integration tests cần xem fetch plan và SQL count nếu hiệu năng quan trọng.
+Keeping the context open through the view layer can hide N+1 queries and queries triggered during serialization. Integration tests should inspect fetch plans and SQL counts when performance matters.
 
 ---
 
-## 28. refresh, detach và clear
+## 28. refresh, detach, and clear
 
 ### 28.1. refresh
 
@@ -1327,7 +1327,7 @@ managed.rename("Not yet flushed");
 em.refresh(managed);
 ~~~
 
-`refresh` reload persistent state vào managed entity và có thể ghi đè pending in-memory changes. Không dùng refresh làm “đảm bảo commit”.
+`refresh` reloads persistent state into the managed entity and can overwrite pending in-memory changes. Do not treat `refresh` as "commit guarantee."
 
 ### 28.2. detach
 
@@ -1347,27 +1347,27 @@ assertFalse(em.contains(managed));
 em.clear();
 ~~~
 
-Tách mọi managed entities khỏi context. Một pending change chưa flush có thể bị bỏ qua.
+Detaches all managed entities from the context. Unflushed pending changes may be discarded.
 
-### 28.4. Tests nên tách từng method
+### 28.4. Tests Should Isolate Each Method
 
-Một test muốn chứng minh `refresh` overwrite state không nên trộn thêm `merge`/`remove` nếu không cần. Kiểm từng transition với data readback phù hợp.
+A test demonstrating that `refresh` overwrites state should not mix in `merge`/`remove` unnecessarily. Test each transition with appropriate data readback.
 
 ---
 
-## 29. Optimistic locking với @Version
+## 29. Optimistic Locking with @Version
 
-Một versioned entity ngăn lost update theo JPA optimistic locking semantics.
+A versioned entity prevents lost updates under JPA optimistic locking semantics.
 
 ~~~text
 EntityManager A: load Document id=10, version=0
 EntityManager B: load Document id=10, version=0
 
-A: rename, commit -> version tăng
-B: rename, commit -> stale update bị từ chối
+A: rename, commit -> version increments
+B: rename, commit -> stale update rejected
 ~~~
 
-### 29.1. Hai EntityManagers độc lập
+### 29.1. Two Independent EntityManagers
 
 ~~~java
 @Test
@@ -1420,47 +1420,47 @@ void version_rejectsStaleConcurrentUpdate() {
 }
 ~~~
 
-### 29.2. Exception type/timing
+### 29.2. Exception Type/Timing
 
-Tại commit, provider có thể ném `OptimisticLockException` hoặc wrapper. Suite thực tế nên assert đúng optimistic-lock cause theo stack chứ không chấp nhận bất kỳ lỗi không liên quan.
+At commit, the provider may throw `OptimisticLockException` or a wrapper. Real suites should assert the exact optimistic-lock cause for their stack rather than accepting any unrelated failure.
 
-### 29.3. Transaction isolation ảnh hưởng concurrency test
+### 29.3. Transaction Isolation Affects Concurrency Tests
 
-Một database có snapshot/isolation semantics khác có thể gây lỗi cạnh tranh sớm hơn hoặc connection waits. Test trên DB tương đương production và đặt timeouts.
+A database with different snapshot/isolation semantics may trigger contention errors earlier or cause connection waits. Test on a production-equivalent DB and set timeouts.
 
-### 29.4. Không share EM giữa threads
+### 29.4. Do Not Share an EM Across Threads
 
-Mỗi concurrent worker phải dùng EntityManager/transaction riêng; JPA EntityManager không thread-safe.
-
----
-
-## 30. Merge một detached snapshot đã stale
-
-Một request frontend đọc Document version 3. Giao dịch khác update thành version 4. Frontend gửi lại snapshot version 3 để merge.
-
-### 30.1. Test setup
-
-- Commit một entity có `@Version`.
-- Load entity A trong EM riêng rồi detach.
-- EM B sửa entity và commit.
-- Sửa detached A.
-- EM C merge A và flush/commit.
-- Assert version conflict theo stack.
-- Fresh read xác nhận kết quả B không bị ghi đè.
-
-### 30.2. Không dựa vào ID để kiểm concurrency
-
-Cùng primary key vẫn có thể mang snapshot cũ. Version là cơ chế để nhận biết stale state; ID chỉ xác định row.
-
-### 30.3. Merge DTO tùy tiện có thể gây lost update
-
-Với một DTO chứa null/defaults thay cho fields chưa gửi, merge có thể ghi đè state. Dùng command-specific methods trên managed entity và version/ETag checks rõ ràng.
+Each concurrent worker must use its own EntityManager/transaction; JPA `EntityManager` is not thread-safe.
 
 ---
 
-## 31. Kiểm thử constraints tại flush/commit
+## 30. Merging a Stale Detached Snapshot
 
-Entity có unique business key `code`. Hai entities dùng cùng code không thể cùng commit nếu database UNIQUE constraint tồn tại.
+A frontend request reads Document version 3. Another transaction updates it to version 4. The frontend submits the version 3 snapshot back for merging.
+
+### 30.1. Test Setup
+
+- Commit an entity with `@Version`.
+- Load entity A in a separate EM and detach it.
+- EM B modifies the entity and commits.
+- Modify detached A.
+- EM C merges A and flushes/commits.
+- Assert version conflict per your stack.
+- Fresh read confirms B's result was not overwritten.
+
+### 30.2. Do Not Rely on ID Alone to Check Concurrency
+
+The same primary key can still carry a stale snapshot. Version is the mechanism to detect stale state; ID merely identifies the row.
+
+### 30.3. Arbitrary DTO Merging Risks Lost Updates
+
+With a DTO containing nulls/defaults for omitted fields, merging can overwrite state. Use command-specific methods on managed entities along with explicit version/ETag checks.
+
+---
+
+## 31. Testing Constraints at Flush/Commit
+
+The entity has a unique business key `code`. Two entities sharing the same code cannot both commit if the database UNIQUE constraint exists.
 
 ~~~java
 @Test
@@ -1501,21 +1501,21 @@ void duplicateCode_failsAtFlushOrCommit() {
 }
 ~~~
 
-### 31.1. Exception có thể bọc nhiều lớp
+### 31.1. Exceptions May Have Multiple Wrapper Layers
 
-Hibernate `ConstraintViolationException`, JPA `PersistenceException`/`RollbackException` và Spring `DataIntegrityViolationException` khác nhau theo stack. Test nên kiểm cause/constraint semantics đúng môi trường.
+Hibernate `ConstraintViolationException`, JPA `PersistenceException`/`RollbackException`, and Spring `DataIntegrityViolationException` differ across stacks. Tests should inspect the cause/constraint semantics matching the environment.
 
-### 31.2. Không chỉ assertThrows
+### 31.2. Do Not Just assertThrows
 
-Fresh read đảm bảo first committed row còn, second failed transaction không tạo duplicate.
+A fresh read guarantees the first committed row remains and the second failed transaction created no duplicate.
 
-### 31.3. Foreign keys cũng phải được test
+### 31.3. Foreign Keys Must Also Be Tested
 
-Khi Task tham chiếu Project không tồn tại hoặc không set owning side, test cần xác minh database FK/NOT NULL constraints thay vì chỉ Java annotation.
+When a Task references a nonexistent Project or omits setting the owning side, tests should verify database FK/NOT NULL constraints rather than Java annotations alone.
 
 ---
 
-## 32. JPQL bulk DML không đi qua per-entity lifecycle như remove
+## 32. JPQL Bulk DML Bypasses Per-Entity Lifecycle Unlike remove
 
 ~~~java
 int affected = em.createQuery(
@@ -1530,13 +1530,13 @@ int affected = em.createQuery(
 .executeUpdate();
 ~~~
 
-### 32.1. @PreUpdate có thể không chạy cho mỗi row
+### 32.1. @PreUpdate May Not Fire Per Row
 
-Bulk JPQL bypass per-entity dirty checking/lifecycle callbacks. Không dùng `@PreUpdate` counter để test bulk update.
+Bulk JPQL bypasses per-entity dirty checking and lifecycle callbacks. Do not use a `@PreUpdate` counter to test bulk updates.
 
-### 32.2. Persistence context có thể stale
+### 32.2. The Persistence Context Can Become Stale
 
-Nếu đã load Document thành managed, sau bulk update Java object có thể giữ giá trị cũ.
+If `Document` was already loaded as managed, the Java object may retain old values after a bulk update.
 
 ~~~java
 Document managed = em.find(
@@ -1559,63 +1559,63 @@ Document fresh = em.find(
 assertEquals("Bulk", fresh.getTitle());
 ~~~
 
-### 32.3. Bulk DELETE khác remove
+### 32.3. Bulk DELETE Differs from remove
 
-`DELETE FROM Document d ...` không mặc định chạy `@PreRemove`/`@PostRemove` per entity hoặc cascade như `em.remove`.
+`DELETE FROM Document d ...` does not by default invoke `@PreRemove`/`@PostRemove` per entity or cascade like `em.remove`.
 
 ### 32.4. Bulk @Version
 
-Version field không tự được update theo cùng semantics managed entity UPDATE. Nếu business cần optimistic locking, thiết kế DML predicate/update rõ.
+Version fields are not automatically incremented under the same semantics as managed entity UPDATEs. If business rules require optimistic locking, design explicit DML predicates/updates.
 
 ---
 
-## 33. EntityManager.find và getReference
+## 33. EntityManager.find vs. getReference
 
-`find` trả entity hoặc null khi row không tồn tại theo PK.
+`find` returns the entity or null when no row matches the PK.
 
-`getReference` có thể tạo một reference/proxy mà chưa truy vấn DB ngay; dữ liệu không tồn tại có thể chỉ được phát hiện khi state được truy cập theo implementation semantics.
+`getReference` may return a reference/proxy without immediately querying the DB; a missing row may only be discovered when state is accessed per implementation semantics.
 
-### 33.1. Test getReference theo contract
+### 33.1. Testing getReference by Contract
 
-Không bắt buộc provider phát SELECT ngay tại `getReference`. Kiểm object usage ở transaction scope và exception semantics của stack.
+Do not require the provider to fire a SELECT immediately on `getReference`. Test object usage within transaction scope and stack exception semantics.
 
-### 33.2. Không dùng reference làm bằng chứng tồn tại
+### 33.2. Do Not Use a Reference as Proof of Existence
 
-Có Java reference không chứng minh row tồn tại hay caller được phép truy cập.
+Holding a Java reference does not prove the row exists or that the caller is authorized to access it.
 
-### 33.3. Authorization tách khỏi lifecycle
+### 33.3. Authorization Is Separate from Lifecycle
 
-`em.find(Document.class,id)` không tự kiểm tenant/owner. Các service-level tests phải kiểm scoped query và object authorization riêng.
+`em.find(Document.class, id)` does not enforce tenant/owner checks. Service-level tests must verify scoped queries and object authorization independently.
 
 ---
 
-## 34. FlushMode AUTO và COMMIT
+## 34. FlushMode AUTO and COMMIT
 
 ~~~java
 em.setFlushMode(FlushModeType.AUTO);
 ~~~
 
-Với `AUTO`, provider phải đảm bảo query consistency theo semantics JPA và có thể flush trước query nếu pending changes ảnh hưởng kết quả.
+With `AUTO`, the provider must preserve query consistency per JPA semantics and may flush before a query if pending changes affect results.
 
 ~~~java
 em.setFlushMode(FlushModeType.COMMIT);
 ~~~
 
-Với `COMMIT`, tác động của những pending updates lên queries trước commit không luôn được bảo đảm như AUTO.
+With `COMMIT`, the visibility of pending updates to queries prior to commit is not always guaranteed as with `AUTO`.
 
-### 34.1. Vì sao test có thể sai?
+### 34.1. Why Can Tests Misbehave?
 
-Một test sửa managed entity rồi dùng JPQL query ngay có thể thấy kết quả khác do flush mode/provider. Nó không nhất thiết là lỗi dirty checking.
+A test mutating a managed entity and immediately running a JPQL query may observe different results depending on flush mode and provider. That is not necessarily a dirty checking bug.
 
-### 34.2. Không trộn find và JPQL query
+### 34.2. Do Not Mix Up find and JPQL Queries
 
-`find` có thể trả managed object từ L1; JPQL query có thể yêu cầu SQL/flush. Khi muốn test DB state, dùng flush/commit/clear/new EM phù hợp.
+`find` can return managed objects from L1; JPQL queries may trigger SQL/flushes. When verifying DB state, use flush/commit/clear/fresh EM appropriately.
 
 ---
 
 ## 35. Spring Data JPA: @DataJpaTest
 
-Với Spring Boot, repository test có thể viết:
+With Spring Boot, a repository test can be written as:
 
 ~~~java
 @DataJpaTest
@@ -1651,25 +1651,25 @@ class DocumentRepositoryTest {
 }
 ~~~
 
-`DocumentRepository` là interface ví dụ extends `JpaRepository<Document, Long>`.
+`DocumentRepository` is an example interface extending `JpaRepository<Document, Long>`.
 
-### 35.1. Cảnh báo quan trọng về @DataJpaTest
+### 35.1. Important Warning About @DataJpaTest
 
-Theo Spring Boot defaults, `@DataJpaTest` thường chạy trong **test-managed transaction sẽ rollback** khi test kết thúc. `tem.flush()` không tự commit; `tem.clear()` cũng không tạo transaction mới.
+Under Spring Boot defaults, `@DataJpaTest` typically runs inside a **test-managed transaction that rolls back** when the test finishes. `tem.flush()` does not commit; `tem.clear()` does not start a new transaction.
 
-### 35.2. Điều gì được test?
+### 35.2. What Is Actually Tested?
 
-Mapping, repository save/find, flush và L1 behavior trong test transaction. Không mặc định đã kiểm data committed sau test.
+Mapping, repository save/find, flush, and L1 behavior inside the test transaction. It does not by default verify committed data after the test.
 
-### 35.3. Test DB thay thế
+### 35.3. Replaced Test DB
 
-`@DataJpaTest` có thể dùng embedded DB khi dependency/configuration cho phép. Với yêu cầu production-like, tắt replacement và cấu hình datasource/Testcontainers phù hợp.
+`@DataJpaTest` may substitute an embedded DB when dependencies/configuration permit. For production-like tests, disable replacement and configure a real datasource/Testcontainers.
 
 ---
 
-## 36. Kiểm committed state trong Spring bằng TransactionTemplate
+## 36. Verifying Committed State in Spring with TransactionTemplate
 
-Một cách rõ ràng là tắt test-managed transaction cho test cụ thể và chủ động tạo transactions:
+A clean approach is disabling the test-managed transaction for a specific test and managing transactions explicitly:
 
 ~~~java
 @DataJpaTest
@@ -1713,23 +1713,23 @@ class CommittedDocumentTest {
 }
 ~~~
 
-### 36.1. Hai tx.execute là hai transaction boundaries
+### 36.1. Two tx.execute Calls Are Two Transaction Boundaries
 
-Với test-level transaction bị suspend/disabled như trên, mỗi template call mở/commit một transaction theo Spring transaction manager.
+With the test-level transaction suspended/disabled above, each template call opens and commits a transaction under Spring's transaction manager.
 
 ### 36.2. Cleanup
 
-Test đã commit dữ liệu thật; không trông đợi framework rollback sau test. Dùng disposable DB/schema hoặc cleanup transaction.
+The test committed real data; do not expect the framework to roll back afterward. Use a disposable DB/schema or a cleanup transaction.
 
-### 36.3. Không gọi em.getTransaction với Spring-managed EntityManager
+### 36.3. Do Not Call em.getTransaction with a Spring-Managed EntityManager
 
-Spring transaction manager sở hữu transaction. Nếu cần kiểm ngoại lệ xảy ra tại commit, catch exception ở bên ngoài `TransactionTemplate.execute`.
+The Spring transaction manager owns the transaction. To catch exceptions occurring at commit, catch outside `TransactionTemplate.execute`.
 
 ---
 
-## 37. Spring TestTransaction để commit giữa test
+## 37. Spring TestTransaction to Commit Mid-Test
 
-Khi một Spring test đã chạy trong test-managed transaction:
+When a Spring test is already running inside a test-managed transaction:
 
 ~~~java
 @Test
@@ -1758,23 +1758,23 @@ void commitThenFindInNextTestTransaction() {
 }
 ~~~
 
-### 37.1. TestTransaction cần test framework hỗ trợ
+### 37.1. TestTransaction Requires Test Framework Support
 
-Cách này chỉ phù hợp với một test đã được Spring TestContext quản lý transaction, không dùng cho JPA RESOURCE_LOCAL thuần.
+This only works when the test is already managed by Spring TestContext transactions, not in pure JPA `RESOURCE_LOCAL`.
 
-### 37.2. Đã commit thì phải dọn data
+### 37.2. Committed Data Must Be Cleaned Up
 
-`flagForCommit` làm row tồn tại sau test transaction đầu. Bảo đảm test isolation bằng unique keys, test schema hoặc cleanup.
+`flagForCommit` persists the row past the first test transaction. Ensure test isolation via unique keys, test schemas, or cleanup.
 
-### 37.3. Không phải mọi test đều cần commit thật
+### 37.3. Not Every Test Needs a Real Commit
 
-Đối với tests mapping cơ bản, rollback mặc định có thể nhanh và đủ. Chỉ cần explicit commit khi mục tiêu là transaction durability/visibility.
+For basic mapping tests, default rollback can be fast and sufficient. Explicit commits are only needed when testing transaction durability or visibility.
 
 ---
 
-## 38. Testcontainers với database gần production
+## 38. Testcontainers with a Production-Like Database
 
-Một Spring Boot test có thể dùng PostgreSQL Testcontainers:
+A Spring Boot test can use PostgreSQL Testcontainers:
 
 ~~~java
 @Testcontainers
@@ -1808,76 +1808,76 @@ class DocumentPostgresTest {
 }
 ~~~
 
-Các imports/dependencies của Spring Boot, JUnit 5 và Testcontainers phải khớp project. Chọn image/tag theo DB target, không mặc định PostgreSQL 16 là phiên bản production của mọi ứng dụng.
+Spring Boot, JUnit 5, and Testcontainers imports/dependencies must match the project. Select the image/tag matching your target DB rather than assuming PostgreSQL 16 matches every production deployment.
 
-### 38.1. Vì sao đáng dùng?
+### 38.1. Why Is It Worth Using?
 
-- Test đúng DDL và unique/FK constraints.
-- Kiểm sequence/identity mapping đúng dialect.
-- Tái hiện optimistic locking và DB transaction semantics sát hơn H2.
-- Phát hiện native query/dialect issues.
+- Tests real DDL and unique/FK constraints.
+- Verifies sequence/identity mappings under the right dialect.
+- Reproduces optimistic locking and DB transaction semantics closer than H2.
+- Catches native query/dialect issues.
 
-### 38.2. Testcontainers không tự mô phỏng failover
+### 38.2. Testcontainers Does Not Simulate Failover
 
-Một container database đơn không cho thấy mọi lỗi replica lag, failover, network partition. Chúng cần môi trường/fault-injection tests riêng.
+A single database container will not expose replica lag, failover, or network partition bugs. Those require dedicated environment/fault-injection tests.
 
 ---
 
-## 39. SQL logging và xác minh hành vi JPA
+## 39. SQL Logging and Verifying JPA Behavior
 
-Nếu muốn kiểm SQL count hoặc N+1:
+To check SQL counts or N+1:
 
-- Hibernate SQL logs/statistics hoặc JDBC proxy.
+- Hibernate SQL logs/statistics or JDBC proxy.
 - Database query logs/tracing.
-- Query count assertions trong integration test có setup ổn định.
-- Cache được kiểm soát trong test (L1/L2/query cache).
-- Đo flush/commit, không chỉ thời gian `persist()`.
+- Query count assertions in integration tests with a stable setup.
+- Controlled cache state during tests (L1/L2/query cache).
+- Measure across flush/commit, not just `persist()`.
 
-### 39.1. Đừng assert mỗi persist luôn phát một INSERT ngay
+### 39.1. Do Not Assert Every persist Emits an Immediate INSERT
 
-JPA có write-behind; SQL timing phụ thuộc generator, flush mode, provider và transaction.
+JPA uses write-behind; SQL timing depends on generators, flush mode, provider, and transactions.
 
-### 39.2. Không hiểu SQL logging như API portable
+### 39.2. Do Not Treat SQL Logging as a Portable API
 
-Hibernate statistics là Hibernate-specific. Các providers khác dùng metrics khác. Một test chỉ cần xác nhận DB state không nên quá gắn với exact SQL statement ordering.
+Hibernate statistics are Hibernate-specific. Other providers expose different metrics. Tests solely verifying DB state should avoid brittle coupling to exact SQL statement ordering.
 
-### 39.3. Batch writes và generated IDs
+### 39.3. Batch Writes and Generated IDs
 
-`IDENTITY` có thể đòi INSERT sớm để nhận key, còn `SEQUENCE` thường cấp ID trước INSERT. Test generated ID timing không được áp kết luận từ một strategy sang strategy khác.
+`IDENTITY` may require early INSERTs to retrieve keys, whereas `SEQUENCE` typically allocates IDs before INSERT. Do not generalize generated ID timing conclusions from one strategy to another.
 
 ---
 
-## 40. Concurrency tests phải kiểm data cuối
+## 40. Concurrency Tests Must Check Final Data
 
-Khi hai transactions update cùng entity:
+When two transactions update the same entity:
 
-1. Cả hai đọc cùng version ban đầu.
-2. Transaction A thay đổi và commit.
-3. Transaction B cố commit stale state.
+1. Both read the same initial version.
+2. Transaction A updates and commits.
+3. Transaction B attempts to commit stale state.
 4. Assert optimistic locking conflict.
-5. Dùng transaction mới xác nhận DB state là kết quả A.
+5. Use a fresh transaction to verify DB state holds A's outcome.
 
-### 40.1. Tránh Thread.sleep để điều khiển race
+### 40.1. Avoid Thread.sleep to Orchestrate Races
 
-Dùng `CountDownLatch`, `CyclicBarrier` hoặc sequencing rõ để bảo đảm threads đến đúng điểm.
+Use `CountDownLatch`, `CyclicBarrier`, or explicit sequencing to ensure threads reach exact points.
 
-### 40.2. Transaction per thread
+### 40.2. Transaction per Thread
 
-Mỗi thread có EntityManager riêng. Không dùng cùng EM qua nhiều threads.
+Each thread has its own EntityManager. Never share one EM across threads.
 
-### 40.3. Timeouts và cleanup
+### 40.3. Timeouts and Cleanup
 
-Concurrency test có thể deadlock/wait lock; cần timeout, rollback failed transaction và dọn fixtures.
+Concurrency tests can deadlock or wait on locks; include timeouts, roll back failed transactions, and clean up fixtures.
 
-### 40.4. Concrete exception
+### 40.4. Concrete Exceptions
 
-Có thể là `OptimisticLockException` hoặc wrapper của Spring/Hibernate. Kiểm root cause/correctness, không coi mọi `RuntimeException` là pass.
+It may be `OptimisticLockException` or a Spring/Hibernate wrapper. Check root cause/correctness rather than treating any `RuntimeException` as a pass.
 
 ---
 
-## 41. Authorization, multi-tenancy và lifecycle
+## 41. Authorization, Multi-Tenancy, and Lifecycle
 
-Một service JPA có thể load Document theo PK và sửa nó:
+A JPA service can load a Document by PK and modify it:
 
 ~~~java
 Document doc = em.find(
@@ -1886,276 +1886,276 @@ Document doc = em.find(
 doc.rename(title);
 ~~~
 
-Điều này không tự bảo vệ object-level authorization. Nếu entity thuộc tenant/owner khác, thao tác vẫn có thể đúng về mặt JPA và sai về mặt bảo mật.
+This does not enforce object-level authorization. If the entity belongs to another tenant/owner, the operation may be valid in JPA yet wrong for security.
 
-### 41.1. Các tests bổ sung
+### 41.1. Additional Tests
 
-- User A không đọc Document của user B ngoài quyền.
-- Tenant T1 không mutate/delete entity T2.
-- `merge` không cho caller override tenantId/ownerId từ DTO.
-- Bulk UPDATE/DELETE giữ tenant/ACL predicates.
-- Cascade associations không liên kết entity của tenant khác.
+- User A cannot read User B's Document without permission.
+- Tenant T1 cannot mutate/delete Tenant T2's entity.
+- `merge` does not allow callers to override `tenantId`/`ownerId` from a DTO.
+- Bulk UPDATE/DELETE preserves tenant/ACL predicates.
+- Cascade associations do not link entities across tenants.
 
-### 41.2. Đừng nhầm @Version với phân quyền
+### 41.2. Do Not Confuse @Version with Authorization
 
-Version giúp concurrency control, không biết caller có quyền sửa row hay không.
+Version manages concurrency control; it knows nothing about whether a caller has permission to edit a row.
 
 ---
 
-## 42. Các lỗi test phổ biến
+## 42. Common Test Failures
 
-| Triệu chứng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Solution |
 |---|---|---|
-| Persist test pass nhưng row không có sau test | Test transaction rollback hoặc chỉ assert ID | Commit + fresh read khi cần |
-| Find trả same object sau setter | L1 identity map | Clear/new EM |
-| Merge test chỉ kiểm detached argument | Merge tạo/copy vào managed instance khác | Kiểm returned managed instance |
-| Detached setter không ghi DB | Object không managed | Managed mutation hoặc merge |
-| Remove detached thất bại | API yêu cầu managed | Find/lock rồi remove |
-| Remove trả bình thường nhưng row chưa mất | DELETE deferred | Flush/commit + fresh read |
-| @PreUpdate không chạy ngay khi setter | Lifecycle gắn với UPDATE | Flush dirty entity |
-| @PostPersist chạy rồi rollback | Callback trước commit | Test durability riêng |
-| @PostLoad không chạy lần find thứ hai | L1 đã có instance | Fresh context nếu test load |
-| @Transient counter không giữ qua transaction | Không persistent | Kỳ vọng đúng |
-| Hibernate lazy exception ngoài EM | Detached association chưa initialized | Fetch plan/DTO |
-| Cascade child không được INSERT | Thiếu cascade hoặc owning side | Mapping + domain helper |
-| Orphan child vẫn còn | Chưa persistent, mapping/helper sai | Test state/relationship |
-| Bulk update bỏ qua @PreUpdate | Bulk DML bypass lifecycle | Test riêng |
-| Duplicate code lỗi ở commit | Constraint kiểm muộn | Bao cả commit trong test |
-| @Version stale test không fail | Hai requests chưa thật sự dùng stale snapshots | Two EM + distinct versions |
-| H2 pass PostgreSQL fail | DB behavior khác | Testcontainers DB target |
-| Tests flake khi parallel | Shared fixture/EM/schema | Isolation và unique keys |
-| ID gaps làm assertion fail | Sequence caching/rollback | Không assert gapless IDs |
-| @DataJpaTest không test commit | Test framework rollback mặc định | TransactionTemplate/TestTransaction |
-| SQL count không ổn định | L2 cache/flush/dialect | Controlled instrumentation |
+| Persist test passes yet row is absent after test | Test transaction rolled back or only asserted ID | Commit + fresh read when needed |
+| Find returns same object after setter | L1 identity map | Clear / fresh EM |
+| Merge test only checks detached argument | Merge copies into a different managed instance | Inspect returned managed instance |
+| Detached setter does not write to DB | Object is unmanaged | Managed mutation or merge |
+| Remove detached fails | API requires managed entity | Find/lock then remove |
+| Remove returns normally yet row remains | DELETE deferred | Flush/commit + fresh read |
+| @PreUpdate does not run right at setter | Lifecycle ties to UPDATE | Flush dirty entity |
+| @PostPersist runs then rolls back | Callback runs before commit | Test durability separately |
+| @PostLoad does not run on second find | L1 already caches instance | Fresh context if testing load |
+| @Transient counter lost across transactions | Not persistent | Set right expectations |
+| Hibernate lazy exception outside EM | Uninitialized detached association | Fetch plan / DTO |
+| Cascade child not INSERTed | Missing cascade or owning side | Mapping + domain helper |
+| Orphan child remains | Still unpersisted, wrong mapping/helper | Test state/relationship |
+| Bulk update skips @PreUpdate | Bulk DML bypasses lifecycle | Test separately |
+| Duplicate code fails at commit | Constraint checked late | Include commit in test scope |
+| @Version stale test does not fail | Requests did not actually hold stale snapshots | Two EMs + distinct versions |
+| H2 passes, PostgreSQL fails | Different DB behavior | Testcontainers target DB |
+| Tests flake in parallel | Shared fixtures/EM/schema | Isolation and unique keys |
+| ID gaps break assertions | Sequence caching/rollback | Do not assert gapless IDs |
+| @DataJpaTest does not test commits | Framework rolls back by default | TransactionTemplate / TestTransaction |
+| Unstable SQL count | L2 cache/flush/dialect | Controlled instrumentation |
 
 ---
 
-## 43. Ma trận kiểm thử đề xuất
+## 43. Recommended Test Matrix
 
-| Operation | Input state | Hậu điều kiện | Assertion quan trọng |
+| Operation | Input state | Postcondition | Key assertion |
 |---|---|---|---|
 | persist | New | Managed | `contains == true` |
-| persist | New + commit | Row tồn tại | Fresh EM find |
-| persist | New + rollback | Không có committed row | Fresh count=0 |
+| persist | New + commit | Row exists | Fresh EM find |
+| persist | New + rollback | No committed row | Fresh count=0 |
 | persist | Detached | Misuse/exception | persist–flush–commit boundary |
 | find | Existing PK | Managed instance | non-null, contains |
-| find | Missing PK | Không tìm thấy | null |
-| find | Same PK trong 1 EM | Identity map | assertSame |
-| find | Sau clear | Instance managed khác | assertNotSame |
-| managed update | Managed | Dirty checking | Fresh title đổi |
-| detached update | Detached | Không auto-save | Fresh title cũ |
+| find | Missing PK | Not found | null |
+| find | Same PK in 1 EM | Identity map | assertSame |
+| find | After clear | Different managed instance | assertNotSame |
+| managed update | Managed | Dirty checking | Fresh title changed |
+| detached update | Detached | No auto-save | Fresh title unchanged |
 | merge | Detached | Managed copy | `contains(result)`, not input |
 | merge | New | Managed copy/INSERT | Fresh row |
 | merge | Stale version | Optimistic conflict | Cause + final DB state |
-| remove | Managed | DELETE sau commit | Fresh find=null |
-| remove | Detached | Không hợp lệ | IllegalArgumentException |
-| remove | Managed + rollback | Row còn | Fresh find non-null |
+| remove | Managed | DELETE after commit | Fresh find=null |
+| remove | Detached | Invalid | IllegalArgumentException |
+| remove | Managed + rollback | Row remains | Fresh find non-null |
 | callback | Persist | Local normalization | PrePersist + fresh read |
-| callback | Dirty UPDATE | updatedAt được điền | PreUpdate sau flush |
+| callback | Dirty UPDATE | updatedAt populated | PreUpdate after flush |
 | callback | Load | PostLoad local state | Fresh EM |
-| callback | Remove | PreRemove được gọi | Transient counter |
-| cascade | Parent new | Child persisted | Fresh FK read |
-| orphanRemoval | Child persistent | Child DELETE | Fresh find child=null |
-| bulk DML | Query update/delete | Không per-entity lifecycle | SQL count/state |
+| callback | Remove | PreRemove called | Transient counter |
+| cascade | New parent | Child persisted | Fresh FK read |
+| orphanRemoval | Persistent child | Child DELETE | Fresh find child=null |
+| bulk DML | Query update/delete | No per-entity lifecycle | SQL count/state |
 | @Version | Two contexts | Reject stale write | Failure + winner retained |
-| unique constraint | Duplicate key | Không commit duplicate | Count=1 |
-| @DataJpaTest | Default tx | Rollback test | Đừng suy commit từ flush |
+| unique constraint | Duplicate key | No duplicate committed | Count=1 |
+| @DataJpaTest | Default tx | Rollback test | Do not infer commit from flush |
 
 ---
 
-## 44. Bài tập thực hành
+## 44. Practice Exercises
 
-### Bài 1. New entity
+### Exercise 1. New Entity
 
-`new Document(...)` có là managed entity không?
+Is `new Document(...)` a managed entity?
 
-**Đáp án:** Chưa. Đó là transient/new entity, trừ khi đã được đưa vào persistence context theo JPA lifecycle.
+**Answer:** Not yet. It is a transient/new entity until introduced into a persistence context via the JPA lifecycle.
 
-### Bài 2. Persist
+### Exercise 2. Persist
 
-`em.persist(doc)` có tự commit không?
+Does `em.persist(doc)` commit automatically?
 
-**Đáp án:** Không. Nó thay persistence lifecycle state; transaction commit là việc khác.
+**Answer:** No. It changes persistence lifecycle state; transaction commit is separate.
 
-### Bài 3. ID
+### Exercise 3. ID
 
-ID khác null sau persist/flush có chứng minh row committed?
+Does a non-null ID after persist/flush prove the row committed?
 
-**Đáp án:** Không. Rollback vẫn có thể xảy ra.
+**Answer:** No. Rollback can still happen.
 
-### Bài 4. Find cùng EM
+### Exercise 4. Find in Same EM
 
-Hai lần `em.find(Document.class,id)` trong một context trả gì?
+What do two `em.find(Document.class, id)` calls in the same context return?
 
-**Đáp án:** Cùng managed instance cho persistent identity đó; có thể kiểm `assertSame`.
+**Answer:** The same managed instance for that persistent identity; verifiable with `assertSame`.
 
-### Bài 5. Find missing
+### Exercise 5. Find Missing
 
-**Đáp án:** `em.find` trả null; `NoResultException` là behavior của `getSingleResult` trên query không có result.
+**Answer:** `em.find` returns null; `NoResultException` is `getSingleResult` behavior on a query with no result.
 
-### Bài 6. Dirty checking
+### Exercise 6. Dirty Checking
 
-Managed entity đổi title và commit, có cần gọi merge không?
+A managed entity changes title and commits; do you need to call `merge`?
 
-**Đáp án:** Không. Provider theo dõi state và đồng bộ khi flush/commit.
+**Answer:** No. The provider tracks state and synchronizes at flush/commit.
 
-### Bài 7. Detached mutation
+### Exercise 7. Detached Mutation
 
-**Đáp án:** Java object đổi nhưng database không tự update.
+**Answer:** The Java object changes, yet the database does not auto-update.
 
-### Bài 8. Clear
+### Exercise 8. Clear
 
-**Đáp án:** Tách mọi managed instances; pending unflushed state có thể bị mất.
+**Answer:** Detaches all managed instances; pending unflushed state may be lost.
 
-### Bài 9. Merge detached
+### Exercise 9. Merge Detached
 
-**Đáp án:** Trả managed copy, không biến input thành managed.
+**Answer:** Returns a managed copy; does not turn the input into a managed instance.
 
-### Bài 10. Sửa input sau merge
+### Exercise 10. Mutating Input After Merge
 
-**Đáp án:** Không tự ảnh hưởng returned managed instance.
+**Answer:** Does not automatically affect the returned managed instance.
 
-### Bài 11. Merge new entity
+### Exercise 11. Merge New Entity
 
-**Đáp án:** Có thể tạo managed copy và INSERT; với new entity, persist thường dễ hiểu hơn.
+**Answer:** Can create a managed copy and INSERT; for new entities, `persist` is usually clearer.
 
-### Bài 12. Persist detached
+### Exercise 12. Persist Detached
 
-**Đáp án:** Không phải update API; có thể ném EntityExists/PersistenceException ở persist/flush/commit.
+**Answer:** Not an update API; may throw EntityExists/PersistenceException at persist/flush/commit.
 
-### Bài 13. Remove managed
+### Exercise 13. Remove Managed
 
-**Đáp án:** Đánh dấu xóa; cần commit + fresh read để xác nhận row mất.
+**Answer:** Marks for deletion; commit + fresh read needed to confirm row removal.
 
-### Bài 14. Remove detached
+### Exercise 14. Remove Detached
 
-**Đáp án:** Không hợp lệ; load managed rồi remove.
+**Answer:** Invalid; load managed first, then remove.
 
-### Bài 15. Remove rollback
+### Exercise 15. Remove Rollback
 
-**Đáp án:** Row còn sau rollback; kiểm bằng transaction mới.
+**Answer:** Row persists after rollback; verify via a new transaction.
 
-### Bài 16. @PrePersist
+### Exercise 16. @PrePersist
 
-**Đáp án:** Có thể normalize basic fields của chính entity; callback không phải commit confirmation.
+**Answer:** Can normalize basic fields of the entity itself; callbacks are not commit confirmation.
 
-### Bài 17. @PreUpdate
+### Exercise 17. @PreUpdate
 
-**Đáp án:** Gắn với update lifecycle, không chạy ngay tại setter.
+**Answer:** Tied to the update lifecycle, does not run immediately at setter.
 
-### Bài 18. @PostLoad
+### Exercise 18. @PostLoad
 
-**Đáp án:** Chạy khi entity được load/refresh theo semantics, không mặc định với mỗi repeated find từ L1.
+**Answer:** Fires when an entity is loaded/refreshed per semantics, not by default on repeated finds from L1.
 
-### Bài 19. @PostRemove
+### Exercise 19. @PostRemove
 
-**Đáp án:** Không chứng minh database transaction đã commit.
+**Answer:** Does not prove the database transaction committed.
 
-### Bài 20. Cascade PERSIST
+### Exercise 20. Cascade PERSIST
 
-**Đáp án:** Có thể persist children khi mapping có PERSIST và owning side được gán đúng.
+**Answer:** Persists children when mapping includes `PERSIST` and the owning side is set properly.
 
-### Bài 21. OrphanRemoval
+### Exercise 21. OrphanRemoval
 
-**Đáp án:** Với persistent child bị tách khỏi collection có orphanRemoval, provider có thể DELETE child theo lifecycle; không nhầm với cascade REMOVE khi xóa parent.
+**Answer:** When a persistent child is detached from a collection with `orphanRemoval`, the provider can DELETE the child per lifecycle; do not confuse with cascade `REMOVE` when deleting the parent.
 
-### Bài 22. Merge stale
+### Exercise 22. Merge Stale
 
-**Đáp án:** `@Version` cần phát hiện stale state theo provider/transaction semantics.
+**Answer:** `@Version` detects stale state according to provider/transaction semantics.
 
-### Bài 23. JPQL bulk update
+### Exercise 23. JPQL Bulk Update
 
-**Đáp án:** Không mặc định gọi `@PreUpdate` cho từng managed row, không tự đồng bộ L1 cache.
+**Answer:** Does not invoke `@PreUpdate` per managed row by default and does not auto-sync the L1 cache.
 
-### Bài 24. H2
+### Exercise 24. H2
 
-H2 pass nghĩa là PostgreSQL production chắc chắn pass?
+Does H2 passing mean production PostgreSQL is guaranteed to pass?
 
-**Đáp án:** Không. Test trên database dialect/engine đại diện production cho các semantics quan trọng.
+**Answer:** No. Test on a database dialect/engine representative of production for critical semantics.
 
-### Bài 25. @DataJpaTest
+### Exercise 25. @DataJpaTest
 
-Flush rồi clear trong test có nghĩa DB đã commit?
+Does flush followed by clear in a test mean the DB committed?
 
-**Đáp án:** Không; Spring Data slice test thường rollback test transaction cuối test.
+**Answer:** No; Spring Data slice tests typically roll back the test transaction at test completion.
 
-### Bài 26. Commit thật trong Spring
+### Exercise 26. Real Commit in Spring
 
-**Đáp án:** Dùng transaction boundaries riêng như TransactionTemplate/TestTransaction hoặc test không nằm trong test-managed rollback transaction.
+**Answer:** Use separate transaction boundaries like `TransactionTemplate`/`TestTransaction` or a test outside a test-managed rollback transaction.
 
-### Bài 27. Persistence exception
+### Exercise 27. Persistence Exceptions
 
-Nên tiếp tục dùng cùng EM sau một SQL constraint failure?
+Should you continue using the same EM after a SQL constraint failure?
 
-**Đáp án:** Không nên. Rollback/close rồi mở EM và transaction mới để xác minh.
+**Answer:** No. Roll back/close and open a new EM and transaction to verify.
 
-### Bài 28. Lazy loading
+### Exercise 28. Lazy Loading
 
-Detached Project chưa initialize Tasks có được đảm bảo load ngoài EM?
+Is a detached `Project` with uninitialized `Tasks` guaranteed to load outside the EM?
 
-**Đáp án:** Không. Cần fetch plan/DTO trong scope thích hợp.
+**Answer:** No. Use an appropriate fetch plan or DTO within scope.
 
-### Bài 29. Multi-tenant
+### Exercise 29. Multi-Tenant
 
-Có thể dùng `em.find` theo ID để tự bảo vệ tenant?
+Can `em.find` by ID protect tenant isolation on its own?
 
-**Đáp án:** Không. Cần scoped authorization query/database RLS có contract phù hợp.
+**Answer:** No. Use scoped authorization queries or database RLS with an explicit contract.
 
-### Bài 30. Đồng thời
+### Exercise 30. Concurrency
 
-Dùng cùng EntityManager giữa hai threads để test optimistic conflict có đúng không?
+Is sharing one `EntityManager` across two threads to test optimistic conflicts correct?
 
-**Đáp án:** Không. Dùng hai EM/transactions độc lập và barrier/sequence rõ.
+**Answer:** No. Use two independent EMs/transactions and explicit barriers/sequencing.
 
 ---
 
-## 45. Checklist khi hoàn thiện bộ kiểm thử
+## 45. Final Test Suite Checklist
 
-1. Test xác định rõ entity state trước và sau operation?
-2. Có phân biệt persist với commit?
-3. Có test generated ID nhưng không coi ID là commit proof?
-4. Có kiểm `em.contains` khi cần managed semantics?
-5. Có kiểm first-level cache identity bằng `assertSame`?
-6. Có đọc lại từ EM/transaction mới khi cần durable DB state?
-7. Có test find missing trả null?
-8. Có test managed dirty checking không cần merge?
-9. Có test detached mutation không auto-save?
-10. Có assert merge result là managed, input không attached?
-11. Có test merge khi managed instance đã tồn tại?
-12. Có test merge của new entity nếu code dùng?
-13. Có test stale merge/version conflict?
-14. Có test persist detached là misuse?
-15. Có test remove managed và detached riêng?
-16. Có test remove rồi rollback?
-17. Có test flush rồi rollback?
-18. Có test callbacks không đồng nghĩa after-commit?
-19. Có test @PrePersist/@PreUpdate/@PostLoad/@PreRemove?
-20. Có test cascade PERSIST/MERGE/REMOVE theo mapping thật?
-21. Có test owning side và FK integrity?
-22. Có test orphanRemoval với persistent child?
-23. Có test lazy access qua detached boundary?
-24. Có test bulk DML bypass callbacks/dirty checking?
-25. Có test SQL constraints tại flush/commit?
-26. Có dùng DB production-like khi quan trọng?
-27. Có kiểm Spring @DataJpaTest rollback mặc định?
-28. Có commit thật khi bài test yêu cầu?
-29. Có cleanup những fixtures đã commit?
-30. Có tránh share EntityManager giữa threads/tests?
-31. Có timeouts/barriers cho concurrency tests?
-32. Có kiểm final DB state sau optimistic conflicts?
-33. Có tránh khẳng định exact SQL ordering không được bảo đảm?
-34. Có phân biệt test authorization với JPA lifecycle mechanics?
-35. Có đặt tên tests thể hiện state–operation–expected result?
+1. Does the test clearly define entity state before and after the operation?
+2. Does it distinguish `persist` from `commit`?
+3. Does it test generated IDs without treating ID presence as commit proof?
+4. Does it check `em.contains` when verifying managed semantics?
+5. Does it verify first-level cache identity with `assertSame`?
+6. Does it reload in a fresh EM/transaction when verifying durable DB state?
+7. Does it test `find` returning null on missing records?
+8. Does it test managed dirty checking without `merge`?
+9. Does it test detached mutations do not auto-save?
+10. Does it assert the `merge` result is managed while input stays unattached?
+11. Does it test `merge` when a managed instance already exists?
+12. Does it test `merge` of a new entity if used in code?
+13. Does it test stale merge / version conflicts?
+14. Does it test persisting a detached entity as misuse?
+15. Does it test removing managed vs. detached entities separately?
+16. Does it test `remove` followed by rollback?
+17. Does it test `flush` followed by rollback?
+18. Does it test that callbacks do not equal after-commit?
+19. Does it test `@PrePersist`/`@PreUpdate`/`@PostLoad`/`@PreRemove`?
+20. Does it test cascade `PERSIST`/`MERGE`/`REMOVE` per actual mapping?
+21. Does it test the owning side and FK integrity?
+22. Does it test `orphanRemoval` with persistent children?
+23. Does it test lazy access across detached boundaries?
+24. Does it test bulk DML bypassing callbacks/dirty checking?
+25. Does it test SQL constraints at flush/commit?
+26. Does it use a production-like DB when relevant?
+27. Does it account for Spring `@DataJpaTest` default rollback?
+28. Does it commit genuinely when the test requires it?
+29. Does it clean up committed fixtures?
+30. Does it avoid sharing `EntityManager` across threads/tests?
+31. Does it use timeouts/barriers for concurrency tests?
+32. Does it verify final DB state after optimistic conflicts?
+33. Does it avoid asserting unguaranteed exact SQL ordering?
+34. Does it separate authorization testing from JPA lifecycle mechanics?
+35. Do test names reflect state–operation–expected result?
 
 ---
 
-## 46. Quy trình lựa chọn cách kiểm chứng
+## 46. Verification Selection Workflow
 
 ~~~text
-             Cần kiểm chứng một thao tác JPA
+             Need to verify a JPA operation
                            |
                            v
-                  Chứng minh điều gì?
+                   What must be proven?
              +-------------+-------------+
              |             |             |
              v             v             v
@@ -2173,7 +2173,7 @@ Dùng cùng EntityManager giữa hai threads để test optimistic conflict có 
                                           v
                              Race, @Version, DB-specific?
                                    /          \
-                                  Có          Không
+                                 Yes           No
                                   |             |
                                   v             v
                             Two contexts   Test complete
@@ -2181,32 +2181,32 @@ Dùng cùng EntityManager giữa hai threads để test optimistic conflict có 
                             + ordering
 ~~~
 
-### 46.1. Không ép tất cả vào một test
+### 46.1. Do Not Cram Everything into One Test
 
-Một test cho identity map, một test cho committed readback và một test cho rollback dễ chẩn đoán hơn một test dài làm mọi thứ.
+One test for the identity map, one for committed readback, and one for rollback are far easier to diagnose than one long test doing everything.
 
-### 46.2. Mục tiêu quyết định boundary
+### 46.2. The Goal Determines the Boundary
 
-`contains` nên assert trong context đang mở; persisted state nên assert sau commit bằng context mới; optimistic concurrency cần ít nhất hai snapshots độc lập.
+Assert `contains` inside an open context; assert persisted state after commit via a fresh context; optimistic concurrency requires at least two independent snapshots.
 
 ---
 
-## 47. Kết luận
+## 47. Conclusion
 
-1. **`persist`** xử lý new entity và làm nó managed; không thay commit.
-2. **`find`** tra PK và trả managed entity hoặc null; trong cùng context có identity map.
-3. **`merge`** copy state vào **managed result**; detached input vẫn detached.
-4. **`remove`** yêu cầu managed entity; DELETE có thể chờ flush/commit.
-5. **`flush` khác `commit`**: flush không chứng minh dữ liệu bền vững.
-6. **`detach`, `clear`, `close`** làm entities rời context; setters trên detached objects không auto-save.
-7. **Dirty checking** ghi persistent changes trên managed entities trong transaction, không cần merge lặp lại.
-8. **Lifecycle callbacks** phải được kiểm đúng thời điểm; PostPersist/PostUpdate/PostRemove không đồng nghĩa after-commit.
-9. **`@Version`** cần test hai persistence contexts và final DB state.
-10. **Cascades và orphanRemoval** phụ thuộc mapping, owning side, state của child và transaction.
-11. **Bulk JPQL UPDATE/DELETE** không giống per-entity managed lifecycle.
-12. **Constraints** có thể fail ở flush/commit; cần test cả boundary và đọc lại.
-13. **`@DataJpaTest` thường rollback cuối test**, nên clear/find trong cùng test không tự chứng minh commit.
-14. **Testcontainers/DB target** giúp kiểm actual SQL, constraints và locking khác biệt với in-memory databases.
-15. **Không lấy một unit mock làm bằng chứng persistence semantics**.
+1. **`persist`** handles new entities and makes them managed; it does not replace commit.
+2. **`find`** looks up by PK and returns a managed entity or null; within the same context, the identity map applies.
+3. **`merge`** copies state into a **managed result**; the detached input remains detached.
+4. **`remove`** requires a managed entity; DELETE may wait until flush/commit.
+5. **`flush` differs from `commit`**: flush does not prove durable persistence.
+6. **`detach`, `clear`, and `close`** remove entities from context; setters on detached objects do not auto-save.
+7. **Dirty checking** writes persistent changes on managed entities inside a transaction without repeated `merge` calls.
+8. **Lifecycle callbacks** must be tested at the right timing; `PostPersist`/`PostUpdate`/`PostRemove` do not imply after-commit.
+9. **`@Version`** requires testing two persistence contexts and the final DB state.
+10. **Cascades and `orphanRemoval`** depend on mappings, owning side, child state, and transactions.
+11. **Bulk JPQL UPDATE/DELETE** does not match the per-entity managed lifecycle.
+12. **Constraints** may fail at flush or commit; test both boundaries and read back.
+13. **`@DataJpaTest` normally rolls back at test completion**, so `clear`/`find` inside the same test does not prove commit.
+14. **Testcontainers / target DBs** test actual SQL, constraints, and locking that differ from in-memory databases.
+15. **Never treat a unit mock as proof of persistence semantics.**
 
-Một bộ test JPA đáng tin cậy trả lời được cả ba câu hỏi: **entity đã chuyển sang trạng thái nào; transaction đã thật sự hoàn tất chưa; và một persistence context độc lập thấy dữ liệu gì sau commit/rollback?** Khi ba điểm này được tách bạch, các lỗi khó như detached merge, delayed SQL, orphan removal, stale version, false-positive cache và test rollback ngầm sẽ dễ phát hiện hơn nhiều.
+A reliable JPA test suite answers all three questions: **which state did the entity transition to; did the transaction genuinely complete; and what data does an independent persistence context observe after commit/rollback?** When these three points are separated, subtle bugs involving detached merges, delayed SQL, orphan removal, stale versions, cache false positives, and implicit test rollbacks become far easier to catch.

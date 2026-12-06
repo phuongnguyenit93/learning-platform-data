@@ -1,14 +1,14 @@
-# So sánh default bridge với user-defined bridge
+# Comparing Default Bridge vs. User-Defined Bridge
 
-Docker bridge network kết nối các container trên cùng Docker host thông qua một mạng bridge ảo. Docker có hai cách sử dụng phổ biến: bridge mặc định do Docker tạo sẵn và bridge do người vận hành tự tạo. Cả hai đều cho phép container giao tiếp qua địa chỉ IP và có thể publish cổng ra host, nhưng khác nhau đáng kể về DNS, khả năng cấu hình, quản lý thành viên và mức độ cô lập. Với ứng dụng cần nhiều container giao tiếp ổn định theo tên dịch vụ, user-defined bridge thường là lựa chọn phù hợp hơn.
+Docker bridge networks connect containers on the same Docker host via a virtual bridge network. Docker offers two common ways to use them: the default bridge pre-created by Docker and user-defined bridges created by operators. Both allow containers to communicate via IP addresses and publish ports to the host, yet they differ significantly in DNS, configurability, membership management, and isolation. For applications requiring multiple containers to communicate reliably by service name, a user-defined bridge is usually the better choice.
 
-Trong module **DEVOPS_CONTAINERIZATION_FUNDAMENTALS**, người học tìm hiểu cách container đóng gói và cô lập ứng dụng thông qua image, layers, runtime, namespaces và cgroups, đồng thời thực hành xây dựng, phân phối và chạy image, quản lý mạng, lưu trữ, tài nguyên, bảo mật và vòng đời triển khai. Bài này đặt hai loại bridge cạnh nhau để giải thích cách Docker nối container vào mạng, cách name resolution hoạt động, cách cấu hình và kiểm tra kết nối, cũng như cách chọn network phù hợp cho môi trường phát triển và triển khai.
+In the **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** module, learners study how containers package and isolate applications via images, layers, runtimes, namespaces, and cgroups, while practicing building, distributing, and running images, and managing networking, storage, resources, security, and deployment lifecycles. This lesson places the two bridge types side by side to explain how Docker connects containers to networks, how name resolution works, how to configure and verify connectivity, and how to choose the right network for development and deployment environments.
 
-## 1. Bridge network hoạt động như thế nào?
+## 1. How Does a Bridge Network Work?
 
-Bridge là một mạng lớp 2 ảo trên một Docker host. Trên Linux, Docker thường tạo một Linux bridge trên host, cấp địa chỉ IP cho endpoint của container và thiết lập quy tắc chuyển tiếp/NAT để container có thể giao tiếp ra ngoài. Mỗi container tham gia bridge có network interface trong network namespace riêng.
+A bridge is a virtual Layer 2 network on a single Docker host. On Linux, Docker typically creates a Linux bridge on the host, assigns IP addresses to container endpoints, and sets up forwarding/NAT rules so containers can communicate externally. Each container participating in the bridge has a network interface inside its own network namespace.
 
-Mô hình đơn giản:
+Simplified model:
 
 ~~~text
                  Docker host
@@ -30,27 +30,27 @@ Mô hình đơn giản:
                      External network
 ~~~
 
-Mỗi container có network namespace riêng, gồm interface, địa chỉ IP, bảng định tuyến và các socket riêng. Docker nối các interface của container vào bridge để những endpoint cùng mạng có thể giao tiếp.
+Each container has its own network namespace, including its own interfaces, IP addresses, routing table, and sockets. Docker attaches container interfaces to the bridge so endpoints on the same network can communicate.
 
-Các đặc điểm chung của bridge network:
+Common characteristics of a bridge network:
 
-- Container cùng bridge có thể giao tiếp trực tiếp qua địa chỉ IP và port nếu ứng dụng lắng nghe đúng interface và không có quy tắc chặn.
-- Container thường có thể khởi tạo kết nối outbound qua host nhờ NAT hoặc cơ chế routing tương ứng.
-- Kết nối từ bên ngoài host đến dịch vụ trong container thường cần publish port hoặc cấu hình routing phù hợp.
-- Container thuộc các bridge network khác nhau được tách biệt ở mức mạng theo cấu hình mặc định; muốn giao tiếp cần nối vào mạng chung hoặc cấu hình routing thích hợp.
-- Địa chỉ IP container có thể thay đổi khi container được tạo lại; tên và alias trên user-defined bridge giúp tránh phụ thuộc IP cố định.
+- Containers on the same bridge can communicate directly via IP address and port if the application listens on the right interface and no blocking rule exists.
+- Containers can normally initiate outbound connections through the host via NAT or corresponding routing mechanisms.
+- Connections from outside the host to a service inside a container normally require port publishing or appropriate routing configuration.
+- Containers on different bridge networks are separated at the network level by default; to communicate, they must be attached to a common network or have appropriate routing configured.
+- A container's IP address can change when the container is recreated; names and aliases on a user-defined bridge help avoid depending on fixed IPs.
 
-## 2. Default bridge là gì?
+## 2. What Is the Default Bridge?
 
-Khi Docker Engine khởi tạo, nó thường tạo sẵn một network có tên **bridge**. Đây là default bridge network. Nếu chạy container mà không chỉ định network, Docker thường gắn container vào mạng mặc định này.
+When Docker Engine initializes, it usually pre-creates a network named **bridge**. This is the default bridge network. If you run a container without specifying a network, Docker generally attaches the container to this default network.
 
-Ví dụ:
+Example:
 
 ~~~bash
 docker run -d --name web-default nginx:alpine
 ~~~
 
-Container web-default được kết nối vào default bridge. Có thể chỉ rõ mạng này:
+Container web-default is connected to the default bridge. You can also specify it explicitly:
 
 ~~~bash
 docker run -d --name web-default-2 \
@@ -58,31 +58,31 @@ docker run -d --name web-default-2 \
   nginx:alpine
 ~~~
 
-Kiểm tra các network:
+List networks:
 
 ~~~bash
 docker network ls
 ~~~
 
-Inspect default bridge:
+Inspect the default bridge:
 
 ~~~bash
 docker network inspect bridge
 ~~~
 
-Default bridge thuận tiện cho thử nghiệm nhanh hoặc workload đơn giản trên một host. Tuy nhiên, nó là mạng dùng chung mặc định của các container không chỉ định network. Điều này làm ranh giới kết nối giữa các ứng dụng khó quản lý hơn khi số lượng container tăng.
+The default bridge is convenient for quick tests or simple workloads on a single host. However, it serves as a shared default network for containers that do not specify one. This makes connectivity boundaries between applications harder to manage as the number of containers grows.
 
-## 3. User-defined bridge là gì?
+## 3. What Is a User-Defined Bridge?
 
-User-defined bridge là mạng bridge do người vận hành tạo bằng Docker CLI hoặc công cụ quản lý như Docker Compose. Mạng này có tên riêng, subnet và gateway do Docker quản lý hoặc do người vận hành chỉ định.
+A user-defined bridge is a bridge network created by an operator using the Docker CLI or an orchestration tool like Docker Compose. This network has its own name, and its subnet and gateway are either managed by Docker or specified by the operator.
 
-Tạo một mạng:
+Create a network:
 
 ~~~bash
 docker network create app-net
 ~~~
 
-Tạo container tham gia mạng:
+Create containers joining the network:
 
 ~~~bash
 docker run -d --name api \
@@ -94,37 +94,37 @@ docker run -d --name web \
   nginx:alpine
 ~~~
 
-Hai container cùng tham gia app-net. Docker cung cấp DNS nội bộ để container có thể tìm nhau bằng tên hoặc network alias. Ví dụ, ứng dụng web có thể gọi API qua hostname **api** nếu tên đó duy nhất trong phạm vi mạng.
+Both containers join app-net. Docker provides internal DNS so containers can locate one another by name or network alias. For instance, the web app can reach the API via the hostname **api** if that name is unique within the network scope.
 
-Kiểm tra cấu hình:
+Inspect the configuration:
 
 ~~~bash
 docker network inspect app-net
 ~~~
 
-User-defined bridge cho phép chia mạng theo ứng dụng hoặc nhóm dịch vụ. Mỗi mạng có thể có cấu hình subnet, gateway, driver options và chính sách kết nối riêng phù hợp với nhu cầu.
+User-defined bridges allow dividing networks by application or service group. Each network can have its own subnet, gateway, driver options, and connection policies tailored to requirements.
 
-## 4. So sánh nhanh default bridge và user-defined bridge
+## 4. Quick Comparison: Default Bridge vs. User-Defined Bridge
 
-| Tiêu chí | Default bridge | User-defined bridge |
+| Criterion | Default bridge | User-defined bridge |
 |---|---|---|
-| Tạo mạng | Docker tạo sẵn | Người vận hành tạo |
-| Cách sử dụng mặc định | Container không chỉ định network thường được gắn vào đây | Container phải chỉ định hoặc được công cụ điều phối gắn vào |
-| DNS theo tên container | Không có cơ chế DNS tự động theo tên container như user-defined bridge; thường phải dùng IP hoặc legacy link | Có DNS tích hợp, phân giải tên container và network alias trong cùng mạng |
-| Alias | Không hỗ trợ cơ chế alias DNS linh hoạt như user-defined bridge | Hỗ trợ network alias |
-| Cấu hình subnet/gateway | Chủ yếu chịu cấu hình daemon cho default bridge | Có thể cấu hình riêng khi tạo từng mạng |
-| Cô lập ứng dụng | Các container mặc định có thể cùng nằm trên một mạng chung | Có thể tạo mạng riêng cho từng ứng dụng hoặc nhóm dịch vụ |
-| Kết nối container đang chạy | Không có cách connect/disconnect linh hoạt như user-defined bridge trong các phiên bản Docker hiện đại | Có thể connect/disconnect container khi container đang chạy |
-| Publish port | Hỗ trợ -p và -P | Hỗ trợ -p và -P |
-| Phù hợp | Thử nghiệm đơn giản, tương thích workload cũ | Ứng dụng nhiều container, môi trường cần quản lý DNS và network rõ ràng |
+| Network creation | Pre-created by Docker | Created by operator |
+| Default usage | Containers without a specified network are typically attached here | Containers must specify it or be attached by an orchestration tool |
+| DNS by container name | No automatic container-name DNS like user-defined bridges; usually requires IPs or legacy links | Built-in DNS resolving container names and network aliases within the same network |
+| Aliases | Does not support flexible DNS aliases like user-defined bridges | Supports network aliases |
+| Subnet/gateway configuration | Primarily governed by daemon settings for the default bridge | Can be configured individually when creating each network |
+| Application isolation | Unrelated containers may share one common network by default | Separate networks can be created per application or service group |
+| Attaching running containers | Lacks the flexible connect/disconnect workflow of user-defined bridges in modern Docker versions | Supports connecting/disconnecting containers while running |
+| Port publishing | Supports -p and -P | Supports -p and -P |
+| Best suited for | Simple tests, legacy workload compatibility | Multi-container apps, environments needing clear DNS and network management |
 
-Khác biệt quan trọng nhất trong vận hành hàng ngày là DNS tự động theo tên và khả năng quản lý mạng riêng. Default bridge vẫn hoạt động và hỗ trợ giao tiếp IP, nhưng user-defined bridge giảm nhu cầu cấu hình IP thủ công.
+The most important operational difference day-to-day is automatic DNS by name and dedicated network management. The default bridge still works and supports IP communication, but user-defined bridges reduce manual IP configuration.
 
-## 5. DNS và service discovery
+## 5. DNS and Service Discovery
 
-Trên user-defined bridge, Docker cung cấp DNS nhúng cho container. Container có thể tra cứu tên container hoặc alias của container khác trong cùng network. Điều này cho phép ứng dụng dùng tên dịch vụ ổn định thay vì lưu địa chỉ IP có thể thay đổi.
+On a user-defined bridge, Docker provides embedded DNS for containers. A container can look up another container's name or alias within the same network. This lets applications use stable service names instead of storing changeable IP addresses.
 
-Ví dụ:
+Example:
 
 ~~~bash
 docker network create backend-net
@@ -138,9 +138,9 @@ docker run --rm --network backend-net \
   postgres:16 pg_isready -h database
 ~~~
 
-Lệnh kiểm tra dùng hostname **database**. Docker DNS phân giải tên đó thành địa chỉ endpoint hiện tại trên backend-net.
+The check command uses hostname **database**. Docker DNS resolves that name to the current endpoint address on backend-net.
 
-Có thể khai báo alias riêng:
+You can declare dedicated aliases:
 
 ~~~bash
 docker run -d --name postgres-primary \
@@ -149,15 +149,15 @@ docker run -d --name postgres-primary \
   postgres:16
 ~~~
 
-Container khác cùng mạng có thể tra cứu hostname **db**. Alias hữu ích khi tên container không nên trở thành tên dịch vụ mà ứng dụng phụ thuộc.
+Other containers on the same network can look up hostname **db**. Aliases are helpful when the container name itself should not become the service name the application depends on.
 
-Trên default bridge, Docker không cung cấp DNS tự động theo tên container tương tự. Container thường phải giao tiếp bằng IP hoặc dùng cơ chế legacy như **--link**. Legacy links là cơ chế cũ và không nên dùng làm nền tảng cho thiết kế mới. Nếu cần service discovery đơn giản trên một host, hãy tạo user-defined bridge.
+On the default bridge, Docker does not provide the same automatic container-name DNS. Containers typically must communicate by IP or use legacy mechanisms such as **--link**. Legacy links are deprecated and should not be used as the foundation for new designs. If you need simple service discovery on a single host, create a user-defined bridge.
 
-DNS của user-defined bridge chỉ giải quyết tên trong phạm vi mạng liên quan. Nếu hai container không cùng network và không có cấu hình DNS/routing khác, không thể mặc định rằng tên của container bên kia sẽ được phân giải.
+User-defined bridge DNS only resolves names within the scope of the relevant network. If two containers are not on the same network and have no other DNS/routing configuration, you cannot assume one container's name will resolve from the other.
 
-## 6. Cô lập giữa các network
+## 6. Isolation Between Networks
 
-User-defined bridge giúp chia các container thành các nhóm kết nối riêng. Ví dụ ứng dụng ba tầng có thể chia frontend và backend:
+User-defined bridges help divide containers into separate connectivity groups. For example, a three-tier application can separate frontend and backend:
 
 ~~~text
                   Host / clients
@@ -177,16 +177,16 @@ User-defined bridge giúp chia các container thành các nhóm kết nối riê
                     database
 ~~~
 
-Một container có thể tham gia nhiều network nếu cần đóng vai trò kết nối giữa các nhóm. Ví dụ API có thể nối vào frontend-net và backend-net, trong khi database chỉ nối vào backend-net.
+A container can join multiple networks when it needs to bridge groups. For instance, an API can attach to both frontend-net and backend-net, while the database attaches only to backend-net.
 
-Tạo các mạng:
+Create the networks:
 
 ~~~bash
 docker network create frontend-net
 docker network create backend-net
 ~~~
 
-Chạy API trên hai mạng:
+Run the API on both networks:
 
 ~~~bash
 docker run -d --name api \
@@ -196,7 +196,7 @@ docker run -d --name api \
 docker network connect frontend-net api
 ~~~
 
-Chạy database chỉ trên backend:
+Run the database only on backend:
 
 ~~~bash
 docker run -d --name db \
@@ -204,13 +204,13 @@ docker run -d --name db \
   postgres:16
 ~~~
 
-Container web chỉ cần nối vào frontend-net. Database không được nối trực tiếp vào frontend-net, nên các container chỉ ở frontend-net không có đường kết nối trực tiếp đến database qua mạng Docker đó.
+The web container only needs to attach to frontend-net. Because the database is not directly attached to frontend-net, containers solely on frontend-net have no direct path to the database via that Docker network.
 
-Đây là cách phân chia vùng kết nối, không phải cơ chế firewall ứng dụng hoàn chỉnh. Container có thể được nối thêm vào network khác, host có quyền quản trị mạng và các cổng được publish có thể mở đường truy cập từ bên ngoài. Cần kết hợp network design, quyền quản trị Docker, firewall và xác thực ở cấp ứng dụng.
+This is a way to partition connectivity zones, not a complete application-level firewall. Containers can be attached to additional networks, the host holds network administration privileges, and published ports can expose access externally. Combine network design, Docker administrative access control, firewalls, and application-level authentication.
 
-## 7. Cấu hình subnet, gateway và IPAM
+## 7. Subnet, Gateway, and IPAM Configuration
 
-Khi tạo user-defined bridge, Docker tự cấp subnet và địa chỉ IP nếu không chỉ định. Có thể yêu cầu subnet và gateway cụ thể:
+When creating a user-defined bridge, Docker automatically allocates a subnet and IP addresses if none are specified. You can specify a particular subnet and gateway:
 
 ~~~bash
 docker network create \
@@ -220,13 +220,13 @@ docker network create \
   app-net
 ~~~
 
-Inspect để xem IPAM:
+Inspect to view IPAM:
 
 ~~~bash
 docker network inspect app-net
 ~~~
 
-Nếu cần gán IP tĩnh cho container:
+If you need to assign a static IP to a container:
 
 ~~~bash
 docker run -d --name api \
@@ -235,40 +235,40 @@ docker run -d --name api \
   my-api:1.0
 ~~~
 
-Địa chỉ phải thuộc subnet và chưa được cấp cho endpoint khác. Chỉ dùng IP tĩnh khi có lý do vận hành rõ ràng; DNS theo tên hoặc alias thường linh hoạt hơn khi container được tạo lại.
+The address must belong to the subnet and not already be allocated to another endpoint. Only use static IPs when there is a clear operational reason; DNS by name or alias is usually more flexible when containers are recreated.
 
-Chọn subnet không trùng với mạng LAN, VPN, mạng cloud hoặc các Docker network khác. Subnet bị chồng lấn có thể làm routing sai hoặc khiến host không truy cập được một số đích. Trong môi trường nhiều host, cần phối hợp dải IP với nhóm quản trị mạng.
+Choose subnets that do not collide with LANs, VPNs, cloud networks, or other Docker networks. Overlapping subnets can cause incorrect routing or prevent the host from reaching certain destinations. In multi-host environments, coordinate IP ranges with the network administration team.
 
-## 8. Kết nối và ngắt kết nối container khỏi user-defined bridge
+## 8. Connecting and Disconnecting Containers from a User-Defined Bridge
 
-Một ưu điểm quan trọng của user-defined bridge là có thể gắn hoặc tháo container đang chạy:
+A key advantage of user-defined bridges is the ability to attach or detach running containers:
 
 ~~~bash
 docker network connect app-net api
 docker network disconnect app-net api
 ~~~
 
-Lệnh connect tạo endpoint cho container trên network. Docker cấp IP và cập nhật DNS cho tên/alias trong phạm vi mạng. Lệnh disconnect loại bỏ endpoint khỏi network đó.
+The connect command creates an endpoint for the container on the network. Docker allocates an IP and updates DNS for names/aliases within the network scope. The disconnect command removes the endpoint from that network.
 
-Xem container đang tham gia network nào:
+See which networks a container participates in:
 
 ~~~bash
 docker inspect --format '{{json .NetworkSettings.Networks}}' api
 ~~~
 
-Xem danh sách endpoint:
+View the list of endpoints:
 
 ~~~bash
 docker network inspect app-net
 ~~~
 
-Một container có thể tham gia nhiều user-defined bridge cùng lúc. Điều này giúp phân tách giao tiếp theo vai trò, nhưng cũng cần kiểm soát để container không vô tình trở thành cầu nối giữa các vùng mạng không nên liên thông.
+A container can join multiple user-defined bridges simultaneously. This helps separate communication by role, though care must be taken so a container does not inadvertently become a bridge between network zones that should not communicate.
 
-## 9. Publish port và giao tiếp giữa container
+## 9. Port Publishing and Container-to-Container Communication
 
-Default bridge và user-defined bridge đều hỗ trợ publish port bằng tùy chọn **-p** hoặc **-P**. EXPOSE trong Dockerfile chỉ là metadata; nó không tự publish cổng host.
+Both default bridges and user-defined bridges support port publishing with the **-p** or **-P** option. EXPOSE in a Dockerfile is only metadata; it does not automatically publish a host port.
 
-Ví dụ publish dịch vụ web trên user-defined bridge:
+Example publishing a web service on a user-defined bridge:
 
 ~~~bash
 docker run -d --name web \
@@ -277,18 +277,18 @@ docker run -d --name web \
   nginx:alpine
 ~~~
 
-Host truy cập qua loopback port 8080. Container khác cùng app-net có thể truy cập Nginx qua tên **web** và container port 80 mà không cần đi vòng qua host port đã publish.
+The host accesses it via loopback port 8080. Other containers on app-net can access Nginx via the name **web** and container port 80 without looping through the published host port.
 
-Phân biệt hai luồng:
+Distinguish two flows:
 
-- **Container-to-container:** các container cùng bridge giao tiếp trực tiếp qua IP/port của container; trên user-defined bridge có thể dùng tên hoặc alias.
-- **Host/external-to-container:** dùng port mapping, routing hoặc cơ chế mạng khác. Publish port tạo đường vào từ host theo bind address được chọn.
+- **Container-to-container:** Containers on the same bridge communicate directly via container IP/port; on a user-defined bridge they can use names or aliases.
+- **Host/external-to-container:** Uses port mapping, routing, or other network mechanisms. Publishing a port creates an entry point from the host on the chosen bind address.
 
-Không cần publish tất cả cổng nội bộ chỉ để các container cùng user-defined bridge giao tiếp. Publish chỉ khi client từ host hoặc mạng ngoài cần truy cập dịch vụ qua host port.
+You do not need to publish all internal ports just for containers on the same user-defined bridge to communicate. Publish only when clients from the host or external networks need to access the service via a host port.
 
-## 10. Các tùy chọn cấu hình riêng của user-defined bridge
+## 10. User-Defined Bridge-Specific Configuration Options
 
-Có thể cấu hình một số thuộc tính khi tạo network:
+Several properties can be configured when creating a network:
 
 ~~~bash
 docker network create \
@@ -299,33 +299,33 @@ docker network create \
   app-net
 ~~~
 
-Tùy chọn driver có thể điều khiển tên Linux bridge và một số hành vi mạng khác. Những tùy chọn khả dụng phụ thuộc Docker Engine, nền tảng và bridge driver.
+Driver options can control the Linux bridge name and certain other network behaviors. Available options depend on Docker Engine, platform, and the bridge driver.
 
-Một số cấu hình thường được quan tâm:
+Commonly configured properties:
 
-| Thuộc tính | Mục đích |
+| Property | Purpose |
 |---|---|
-| **subnet/gateway** | Chọn dải địa chỉ và gateway của network |
-| **--ip-range** | Giới hạn dải IP cấp cho endpoint |
-| **--aux-address** | Dành riêng một số địa chỉ khỏi cấp phát tự động |
-| **--internal** | Tạo network nội bộ, hạn chế kết nối ra ngoài theo hành vi của Docker |
-| **--ipv6** | Bật IPv6 cho network khi host được cấu hình hỗ trợ |
-| **--opt** | Truyền tùy chọn cho bridge driver |
-| **--label** | Gắn metadata để quản lý network |
+| **subnet/gateway** | Select the address range and gateway for the network |
+| **--ip-range** | Restrict the IP range allocated to endpoints |
+| **--aux-address** | Reserve specific addresses from automatic allocation |
+| **--internal** | Create an internal network, restricting outbound connectivity per Docker behavior |
+| **--ipv6** | Enable IPv6 for the network when the host is configured to support it |
+| **--opt** | Pass options to the bridge driver |
+| **--label** | Attach metadata to manage the network |
 
-Ví dụ tạo network internal:
+Example creating an internal network:
 
 ~~~bash
 docker network create --driver bridge --internal backend-isolated
 ~~~
 
-Network internal phù hợp với nhóm dịch vụ chỉ cần giao tiếp nội bộ. Cần kiểm tra yêu cầu DNS, routing, truy cập host và hành vi thực tế theo nền tảng trước khi áp dụng. Không nên coi internal là thay thế hoàn toàn firewall hoặc chính sách bảo mật.
+An internal network suits service groups that only need internal communication. Verify DNS, routing, host access requirements, and actual behavior on your platform before applying. Do not treat internal networks as a complete replacement for firewalls or security policies.
 
-## 11. Cấu hình default bridge khác với user-defined bridge
+## 11. Default Bridge Configuration Differs from User-Defined Bridges
 
-Default bridge được quản lý ở cấp Docker daemon. Một số thiết lập như bridge interface, subnet, gateway hoặc các tùy chọn bridge mặc định được cấu hình qua daemon configuration. Thay đổi có thể ảnh hưởng đến tất cả container dùng default bridge và thường cần khởi động lại daemon theo quy trình quản trị.
+The default bridge is managed at the Docker daemon level. Settings such as the bridge interface, subnet, gateway, or default bridge options are configured through the daemon configuration. Changes can affect all containers using the default bridge and typically require restarting the daemon under administrative procedures.
 
-Ngược lại, user-defined bridge được cấu hình khi tạo từng network:
+In contrast, user-defined bridges are configured when creating each network:
 
 ~~~bash
 docker network create \
@@ -341,15 +341,15 @@ docker network create \
   project-b
 ~~~
 
-Hai dự án có thể có network settings riêng. Việc thay đổi một network không yêu cầu sửa cấu hình default bridge của daemon. Điều này giúp phân tách môi trường và giảm nguy cơ ảnh hưởng các ứng dụng khác.
+Two projects can have separate network settings. Changing one network does not require modifying the daemon's default bridge configuration. This isolates environments and reduces the risk of impacting other applications.
 
-Không nên chỉnh trực tiếp bridge interface hoặc quy tắc iptables/nftables do Docker quản lý khi chưa hiểu cơ chế của daemon. Thay đổi thủ công có thể bị Docker ghi đè hoặc làm đứt kết nối container.
+Do not manually edit bridge interfaces or iptables/nftables rules managed by Docker without understanding daemon mechanics. Manual edits may be overwritten by Docker or break container connectivity.
 
-## 12. Docker Compose và user-defined bridge
+## 12. Docker Compose and User-Defined Bridges
 
-Docker Compose thường tự tạo một user-defined bridge network cho project nếu file Compose không chỉ định network khác. Các service trong cùng project có thể tìm nhau bằng service name qua DNS.
+Docker Compose normally creates a user-defined bridge network automatically for a project if the Compose file does not specify another network. Services within the same project can locate each other by service name via DNS.
 
-Ví dụ:
+Example:
 
 ~~~yaml
 services:
@@ -375,37 +375,37 @@ networks:
     driver: bridge
 ~~~
 
-Service web có thể gọi api bằng hostname **api** và API có thể kết nối database bằng hostname **db** trong mạng backend. Compose quản lý tên network và endpoint theo vòng đời project.
+The web service can call api using hostname **api**, and the API can connect to the database using hostname **db** on the backend network. Compose manages network names and endpoints according to the project lifecycle.
 
-Không cần đặt IP tĩnh cho service chỉ để các service khác tìm được nó. Khi container được thay thế trong quá trình cập nhật, DNS service name tiếp tục trỏ đến endpoint hiện hành.
+There is no need to assign static IPs to services just so other services can locate them. When a container is replaced during an update, the DNS service name continues to point to the current endpoint.
 
-## 13. Khi nào nên chọn loại bridge nào?
+## 13. When Should You Choose Which Bridge Type?
 
-| Tình huống | Lựa chọn phù hợp | Lý do |
+| Scenario | Suitable choice | Reason |
 |---|---|---|
-| Chạy một container thử nghiệm đơn giản | Default bridge có thể đủ | Không cần tạo network riêng |
-| Chạy nhiều container cần gọi nhau theo tên | User-defined bridge | Có DNS service discovery |
-| Chia mạng frontend và backend | Nhiều user-defined bridge | Tách vùng kết nối theo vai trò |
-| Cần subnet/gateway riêng cho dự án | User-defined bridge | Cấu hình network độc lập |
-| Cần kết nối/ngắt kết nối container khi đang chạy | User-defined bridge | Hỗ trợ network connect/disconnect linh hoạt |
-| Duy trì workload cũ dựa trên default bridge | Default bridge trong giai đoạn chuyển đổi | Tránh thay đổi đột ngột; nên lập kế hoạch chuyển sang user-defined bridge |
-| Chạy stack nhiều service bằng Compose | User-defined bridge do Compose quản lý | DNS theo service name và vòng đời network theo project |
+| Running a simple single test container | Default bridge may suffice | No need to create a dedicated network |
+| Running multiple containers that call each other by name | User-defined bridge | Provides DNS service discovery |
+| Separating frontend and backend networks | Multiple user-defined bridges | Segments connectivity zones by role |
+| Needing custom subnet/gateway per project | User-defined bridge | Independent network configuration |
+| Needing to connect/disconnect running containers | User-defined bridge | Supports flexible network connect/disconnect |
+| Maintaining legacy workloads based on the default bridge | Default bridge during transition | Avoid sudden changes; plan migration to user-defined bridge |
+| Running a multi-service stack with Compose | Compose-managed user-defined bridge | Service-name DNS and project-scoped network lifecycle |
 
-Trong ứng dụng mới, user-defined bridge thường là lựa chọn mặc định hợp lý cho giao tiếp giữa container trên cùng host. Default bridge vẫn hữu ích cho thử nghiệm nhanh và tương thích, nhưng không thuận tiện khi cần service discovery hoặc phân vùng mạng rõ ràng.
+For new applications, a user-defined bridge is usually the sensible default for inter-container communication on the same host. The default bridge remains useful for quick tests and compatibility, but is inconvenient when service discovery or clear network segmentation is required.
 
-## 14. Chẩn đoán kết nối giữa container
+## 14. Diagnosing Connectivity Between Containers
 
-Khi hai container không giao tiếp được, kiểm tra theo thứ tự:
+When two containers cannot communicate, check in order:
 
-1. Xác nhận cả hai container đang chạy.
-2. Kiểm tra chúng có cùng network hay có routing phù hợp.
-3. Inspect network để xác nhận endpoint và IP.
-4. Với user-defined bridge, kiểm tra DNS name hoặc alias.
-5. Xác nhận ứng dụng lắng nghe đúng container port và bind address.
-6. Kiểm tra firewall, network options và chính sách bảo mật trên host.
-7. Thử kết nối bằng hostname và port, sau đó thử bằng IP để tách lỗi DNS khỏi lỗi đường truyền.
+1. Confirm both containers are running.
+2. Check whether they are on the same network or have appropriate routing.
+3. Inspect the network to confirm endpoints and IPs.
+4. For user-defined bridges, check DNS names or aliases.
+5. Confirm the application is listening on the right container port and bind address.
+6. Check firewalls, network options, and security policies on the host.
+7. Test connecting by hostname and port, then test by IP to separate DNS issues from transport issues.
 
-Các lệnh hữu ích:
+Useful commands:
 
 ~~~bash
 docker ps
@@ -415,73 +415,73 @@ docker inspect --format '{{json .NetworkSettings.Networks}}' api
 docker logs api
 ~~~
 
-Nếu image không có công cụ như ping, curl hoặc nc, có thể chạy một container chẩn đoán tạm thời trên cùng network:
+If the image lacks tools such as ping, curl, or nc, you can run a temporary diagnostic container on the same network:
 
 ~~~bash
 docker run --rm --network app-net alpine:3.20 \
   sh -c 'getent hosts api'
 ~~~
 
-Nếu tên được phân giải nhưng kết nối TCP thất bại, tập trung kiểm tra listener, port, bind address và firewall. Nếu IP kết nối được nhưng tên không phân giải, kiểm tra network membership, alias và DNS nội bộ.
+If the name resolves but the TCP connection fails, focus on the listener, port, bind address, and firewall. If the IP connects but the name does not resolve, check network membership, aliases, and internal DNS.
 
-## 15. Chuyển container từ default bridge sang user-defined bridge
+## 15. Migrating a Container from Default Bridge to User-Defined Bridge
 
-Với container đang dùng default bridge, có thể tạo user-defined bridge rồi kết nối container vào mạng mới:
+For a container currently using the default bridge, you can create a user-defined bridge and connect the container to the new network:
 
 ~~~bash
 docker network create app-net
 docker network connect app-net web-default
 ~~~
 
-Sau khi kiểm tra ứng dụng giao tiếp được qua app-net, có thể ngắt default bridge nếu container vẫn còn kết nối vào đó:
+After verifying the application communicates over app-net, you can disconnect the default bridge if the container is still attached to it:
 
 ~~~bash
 docker network disconnect bridge web-default
 ~~~
 
-Thực hiện chuyển đổi theo từng bước và kiểm tra phụ thuộc IP, port mapping, firewall và cấu hình ứng dụng. Nếu container được tạo bởi Compose hoặc một nền tảng quản lý khác, nên cập nhật cấu hình nguồn rồi triển khai lại để trạng thái mong muốn được lưu bền vững.
+Perform the migration step by step and verify IP dependencies, port mappings, firewalls, and application configuration. If the container was created by Compose or another management platform, update the source configuration and redeploy so the desired state is persisted.
 
-Không xóa hoặc thay đổi default bridge chỉ để chuyển một ứng dụng. Đây là network mặc định do Docker quản lý và được nhiều workload có thể đang sử dụng.
+Do not delete or alter the default bridge just to migrate one application. It is a default network managed by Docker and may be in use by multiple workloads.
 
-## 16. Dọn dẹp network sau khi thực hành
+## 16. Cleaning Up Networks After Practice
 
-Liệt kê network:
+List networks:
 
 ~~~bash
 docker network ls
 ~~~
 
-Xem network còn container nào kết nối:
+Check which containers are still connected to the network:
 
 ~~~bash
 docker network inspect app-net
 ~~~
 
-Ngắt kết nối hoặc xóa container thử nghiệm trước khi xóa network:
+Disconnect or remove test containers before removing the network:
 
 ~~~bash
 docker rm -f web api db
 docker network rm app-net
 ~~~
 
-Docker không xóa một network còn endpoint đang sử dụng. Nếu network thuộc project Compose, dùng lệnh down của project để dọn tài nguyên theo cấu hình Compose.
+Docker will not delete a network that still has active endpoints. If a network belongs to a Compose project, use the project's down command to clean up resources according to the Compose configuration.
 
-## 17. Checklist thiết kế bridge network
+## 17. Bridge Network Design Checklist
 
-Khi thiết kế mạng container trên một Docker host, hãy xác nhận:
+When designing container networking on a single Docker host, verify:
 
-- Đã chọn default bridge hay user-defined bridge theo nhu cầu service discovery.
-- Các container cần giao tiếp được gắn vào cùng network phù hợp.
-- Ứng dụng dùng hostname/service alias thay vì phụ thuộc IP có thể thay đổi.
-- Subnet không chồng lấn với LAN, VPN, cloud hoặc network Docker khác.
-- Chỉ publish host port khi client bên ngoài network cần truy cập.
-- Bind address của host giới hạn đúng phạm vi truy cập.
-- Frontend, backend và database được phân vùng theo nhu cầu.
-- Container nhiều mạng không vô tình trở thành cầu nối ngoài dự kiến.
-- Firewall và quyền quản trị Docker được kiểm soát.
-- Network được tạo và quản lý qua cấu hình có thể tái lập, chẳng hạn Compose.
-- Có thể inspect, chẩn đoán và dọn dẹp network sau khi workload kết thúc.
+- Whether default bridge or user-defined bridge was chosen according to service discovery needs.
+- Containers that need to communicate are attached to the appropriate shared network.
+- Applications use hostnames/service aliases instead of relying on changeable IPs.
+- Subnets do not overlap with LANs, VPNs, cloud networks, or other Docker networks.
+- Host ports are published only when clients outside the network require access.
+- Host bind addresses restrict access to the intended scope.
+- Frontend, backend, and database tiers are segmented as needed.
+- Multi-network containers do not inadvertently become unintended bridges.
+- Firewalls and Docker administrative permissions are controlled.
+- Networks are created and managed through reproducible configuration such as Compose.
+- Networks can be inspected, diagnosed, and cleaned up once workloads end.
 
-## Kết luận
+## Conclusion
 
-Default bridge là mạng Docker tạo sẵn cho container không chỉ định network. Nó hỗ trợ giao tiếp qua IP và publish port, nhưng không cung cấp DNS tự động theo tên container như user-defined bridge. User-defined bridge có DNS tích hợp, alias, cấu hình subnet/gateway riêng và khả năng connect/disconnect linh hoạt, nên phù hợp hơn với ứng dụng nhiều container. Khi thiết kế mạng, hãy chia network theo vai trò, dùng tên dịch vụ thay cho IP, chỉ publish cổng cần thiết và kết hợp kiểm soát mạng với firewall cùng xác thực ở cấp ứng dụng.
+The default bridge is a pre-created Docker network for containers that do not specify a network. It supports IP communication and port publishing, but does not provide automatic container-name DNS like user-defined bridges. User-defined bridges provide built-in DNS, aliases, per-network subnet/gateway configuration, and flexible connect/disconnect capabilities, making them better suited for multi-container applications. When designing networks, divide networks by role, use service names instead of IPs, publish only necessary ports, and combine network controls with firewalls and application-level authentication.

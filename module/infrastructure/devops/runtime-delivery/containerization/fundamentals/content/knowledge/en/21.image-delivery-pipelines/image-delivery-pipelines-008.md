@@ -1,96 +1,96 @@
-# Kiểm tra lỗ hổng, SBOM hoặc chữ ký tại các điểm kiểm soát thích hợp
+# Checking Vulnerabilities, SBOMs, or Signatures at Appropriate Checkpoints
 
-Một image container đi qua nhiều bước trước khi được chạy trong production: mã nguồn được kiểm tra, dependency được phân giải, image được build, đẩy lên registry, kiểm thử, phê duyệt và triển khai. Nếu chỉ quét một lần hoặc chỉ ký image ở cuối pipeline mà không xác minh khi deploy, tổ chức có thể bỏ sót lỗ hổng mới, triển khai nhầm artifact hoặc chạy image không rõ nguồn gốc.
+A container image passes through multiple stages before running in production: source code is checked, dependencies are resolved, the image is built, pushed to a registry, tested, approved, and deployed. Scanning only once or signing an image at the end of a pipeline without verifying at deployment time can leave organizations exposed to newly disclosed vulnerabilities, accidental deployment of the wrong artifact, or running images of unknown origin.
 
-Trong module **DEVOPS_CONTAINERIZATION_FUNDAMENTALS**, người học tìm hiểu cách image và layer được tạo, phân phối qua registry, chạy trong runtime và quản lý trong vòng đời triển khai. Bài học này giải thích cách bố trí các điểm kiểm soát lỗ hổng, Software Bill of Materials (SBOM), chữ ký và provenance trong CI/CD; cách gắn bằng chứng với đúng image digest; và cách áp dụng policy từ lúc build đến khi triển khai.
+In the **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** module, learners study how images and layers are built, distributed through registries, executed in runtimes, and managed across the deployment lifecycle. This lesson explains where to place vulnerability, Software Bill of Materials (SBOM), signature, and provenance checkpoints in CI/CD; how to bind evidence to the exact image digest; and how to enforce policies from build through deployment.
 
-## 1. Vì sao cần nhiều điểm kiểm soát?
+## 1. Why Are Multiple Checkpoints Needed?
 
-Mỗi loại kiểm tra trả lời một câu hỏi khác nhau:
+Each check answers a different question:
 
-| Cơ chế | Câu hỏi chính | Bằng chứng tạo ra |
+| Mechanism | Key Question | Generated Evidence |
 |---|---|---|
-| Dependency/source scan | Mã nguồn hoặc dependency đã khai báo có lỗ hổng hay rủi ro nào? | Báo cáo dependency, secret, license hoặc source findings |
-| Image vulnerability scan | Các package thực tế trong image có CVE đã biết không? | Báo cáo lỗ hổng gắn với image và thời điểm scan |
-| SBOM | Artifact chứa những thành phần phần mềm nào? | Danh mục component và dependency |
-| Image signature | Artifact có đúng digest và được danh tính tin cậy ký không? | Chữ ký mật mã |
-| Provenance/attestation | Artifact được build từ nguồn và quy trình nào? | Tuyên bố có thể xác minh về builder, source và build process |
-| Deployment policy | Artifact có đáp ứng điều kiện được phép chạy trong môi trường này không? | Quyết định allow/deny cùng lý do |
+| Dependency/source scan | Do source code or declared dependencies carry vulnerabilities or risks? | Dependency, secret, license, or source finding reports |
+| Image vulnerability scan | Do actual packages inside the image have known CVEs? | Vulnerability report tied to image and scan timestamp |
+| SBOM | Which software components are inside the artifact? | Inventory of components and dependencies |
+| Image signature | Does the artifact match the digest and was it signed by a trusted identity? | Cryptographic signature |
+| Provenance/attestation | From which source and build process was the artifact built? | Verifiable claims about builder, source, and build process |
+| Deployment policy | Does the artifact satisfy criteria to run in this environment? | Allow/deny decision with rationale |
 
-Không cơ chế nào thay thế hoàn toàn cơ chế khác. SBOM không tự chứng minh không có CVE; scanner sạch không chứng minh artifact được build từ source đáng tin; chữ ký hợp lệ không đồng nghĩa image không có lỗ hổng.
+No single mechanism replaces the others. An SBOM does not prove the absence of CVEs; a clean scanner report does not prove the artifact came from trusted source; a valid signature does not mean the image has no vulnerabilities.
 
-## 2. Xác định artifact cần bảo vệ
+## 2. Identifying the Artifact to Protect
 
-Tag như payments-api:2.7.0 thuận tiện cho con người nhưng có thể được cập nhật để trỏ tới nội dung khác. Digest xác định nội dung manifest cụ thể:
+Tags like `payments-api:2.7.0` are convenient for humans, yet can be updated to point to different contents. A digest identifies specific manifest content:
 
 ~~~text
 registry.example.com/team/payments-api@sha256:<digest>
 ~~~
 
-Các quyết định scan, SBOM, signature, provenance và deploy nên liên kết với digest. Nếu pipeline scan tag rồi tag bị ghi đè trước khi deploy, bằng chứng scan có thể không còn nói về artifact thực sự được chạy.
+Scan, SBOM, signature, provenance, and deployment decisions should bind to the digest. If a pipeline scans a tag and the tag is overwritten before deployment, the scan evidence may no longer apply to the running artifact.
 
-Với image đa kiến trúc, một tag có thể trỏ tới OCI image index chứa nhiều manifest con, chẳng hạn linux/amd64 và linux/arm64. Cần xác định index digest, các platform được publish và manifest con mà runtime sẽ chọn. Policy phải bảo đảm mọi platform mục tiêu đều được kiểm tra.
+For multi-architecture images, a tag can point to an OCI image index containing multiple child manifests, such as `linux/amd64` and `linux/arm64`. Identify the index digest, published platforms, and child manifests selected by runtimes. Policies must ensure all target platforms are checked.
 
-Quy tắc vận hành quan trọng là build một artifact ứng viên, kiểm tra artifact đó và promote cùng digest qua staging tới production. Không rebuild lại image cho từng môi trường nếu muốn giữ nguyên mối liên hệ giữa kết quả kiểm tra và nội dung được triển khai.
+A crucial operational rule is building one candidate artifact, checking that artifact, and promoting the exact same digest from staging to production. Never rebuild images per environment if you want to preserve the link between verification results and deployed content.
 
-## 3. Bố trí điểm kiểm soát trong pipeline
+## 3. Placing Checkpoints in the Pipeline
 
-Một pipeline thường có thể đặt các kiểm soát theo chuỗi sau:
+A pipeline typically arranges controls in the following sequence:
 
 ~~~mermaid
 flowchart TD
-    A[Commit / pull request] --> B[Source, dependency, secret và license checks]
-    B --> C[Build image ứng viên]
-    C --> D[Đẩy image theo digest vào registry]
-    D --> E[Tạo SBOM từ image cuối]
-    E --> F[Quét CVE theo từng platform]
-    F --> G[Đánh giá policy và exception]
-    G -->|Đạt| H[Ký image và phát hành attestations]
-    G -->|Không đạt| X[Chặn release hoặc remediation]
-    H --> I[Verify chữ ký, provenance và SBOM]
-    I --> J[Deploy đúng digest]
-    J --> K[Rescan registry và theo dõi runtime]
+    A[Commit / pull request] --> B[Source, dependency, secret, and license checks]
+    B --> C[Build candidate image]
+    C --> D[Push image by digest to registry]
+    D --> E[Generate SBOM from final image]
+    E --> F[Scan CVEs per platform]
+    F --> G[Evaluate policy and exceptions]
+    G -->|Pass| H[Sign image and issue attestations]
+    G -->|Fail| X[Block release or remediate]
+    H --> I[Verify signature, provenance, and SBOM]
+    I --> J[Deploy exact digest]
+    J --> K[Rescan registry and monitor runtime]
 ~~~
 
-Các điểm kiểm soát có thể được chia thành:
+Checkpoints can be grouped into phases:
 
-1. **Pull request:** phát hiện dependency nguy hiểm, secret bị commit, cấu hình build không an toàn và license không phù hợp càng sớm càng tốt.
-2. **Sau build:** kiểm tra image cuối, tạo SBOM, quét package và cấu hình.
-3. **Trước release:** áp dụng policy severity, exploitability, fixed version và exception.
-4. **Trước deploy:** xác minh digest, chữ ký, danh tính signer và attestation bắt buộc.
-5. **Sau deploy:** theo dõi runtime và quét lại image trong registry khi dữ liệu CVE thay đổi.
+1. **Pull request:** catch risky dependencies, committed secrets, insecure build configs, and incompatible licenses as early as possible.
+2. **Post-build:** inspect the final image, generate an SBOM, and scan packages and configurations.
+3. **Pre-release:** enforce policies on severity, exploitability, fixed versions, and exceptions.
+4. **Pre-deploy:** verify digest, signatures, signer identity, and mandatory attestations.
+5. **Post-deploy:** monitor runtimes and rescan registry images as CVE data evolves.
 
-Không nhất thiết chạy mọi phép kiểm tra nặng ở mỗi commit. Chọn vị trí sao cho phản hồi sớm, không bỏ qua kiểm soát bắt buộc trước khi phát hành.
+Not every heavy check must run on every commit. Position checkpoints for rapid feedback without skipping mandatory controls prior to release.
 
-## 4. Kiểm tra dependency trước khi build
+## 4. Checking Dependencies Before Building
 
-Ở bước source/PR, scanner có thể phân tích lockfile và manifest để tìm dependency có CVE hoặc license không được chấp nhận. Ví dụ:
+At the source/PR stage, scanners analyze lockfiles and manifests for CVEs or unapproved licenses. Examples:
 
-- npm: package-lock.json hoặc pnpm-lock.yaml.
-- Java: Maven/Gradle dependency graph và lock/version catalog nếu có.
+- npm: `package-lock.json` or `pnpm-lock.yaml`.
+- Java: Maven/Gradle dependency graphs and lock/version catalogs if used.
 - Python: requirements/lock files.
-- Go: go.mod và go.sum.
-- .NET: project.assets.json và package references.
+- Go: `go.mod` and `go.sum`.
+- .NET: `project.assets.json` and package references.
 
-Kiểm tra source sớm giúp developer biết dependency nào cần nâng cấp trước khi build image. Tuy nhiên, lockfile không phản ánh đầy đủ mọi thành phần thực tế của image: base image, package cài bằng OS package manager, binary tải thủ công hoặc thư viện được copy từ build stage có thể không xuất hiện trong manifest của ứng dụng.
+Early source scanning alerts developers to dependencies needing upgrades before image builds occur. However, lockfiles do not capture everything in the final image: base images, OS package-manager installations, manually downloaded binaries, or libraries copied from build stages may never appear in application manifests.
 
-Vì vậy, source scan bổ sung cho image scan. Không dùng một báo cáo dependency scan để thay cho việc kiểm tra filesystem của image cuối.
+Source scans therefore complement image scans. Never use a dependency scan report as a substitute for scanning the final image filesystem.
 
-## 5. Quét cấu hình build và secret
+## 5. Scanning Build Configurations and Secrets
 
-Trước hoặc trong build, kiểm tra Dockerfile và build context để phát hiện:
+Before or during builds, inspect Dockerfiles and build contexts to catch:
 
-- Chạy container bằng root khi không cần thiết.
-- Dùng image base đã hết hỗ trợ.
-- Dùng tag mutable ở nơi cần pin digest.
-- Copy toàn bộ repository hoặc file không cần vào image.
-- Để package manager cache hoặc toolchain trong runtime image.
-- Đưa password, token hoặc private key vào layer.
-- Dùng ARG hoặc ENV để truyền secret.
+- Running containers as root unnecessarily.
+- Using end-of-life base images.
+- Using mutable tags where digests should be pinned.
+- Copying the entire repository or unnecessary files into the image.
+- Leaving package manager caches or toolchains in the runtime image.
+- Baking passwords, tokens, or private keys into layers.
+- Passing secrets via `ARG` or `ENV`.
 
-Secret có thể vẫn tồn tại trong layer cũ ngay cả khi Dockerfile xóa file ở layer sau. Dùng BuildKit secret mount cho dữ liệu cần trong build và secret scanner cho repository/build context.
+Secrets can persist in earlier layers even if a Dockerfile deletes files in a later layer. Use BuildKit secret mounts for secrets required during builds and run secret scanners on repositories and build contexts.
 
-Ví dụ mount secret trong Dockerfile:
+Example mounting a secret in a Dockerfile:
 
 ~~~dockerfile
 # syntax=docker/dockerfile:1
@@ -100,52 +100,52 @@ RUN --mount=type=secret,id=package_token \
     /usr/local/bin/fetch-private-dependency
 ~~~
 
-Lệnh fetch ở ví dụ đại diện cho công cụ của dự án. Secret được mount tạm trong build step thay vì ghi thành một layer thông thường. Vẫn cần bảo đảm command không in secret ra log hoặc copy secret vào output.
+The fetch command in the example represents a project tool. The secret is mounted temporarily inside the build step rather than committed into an ordinary layer. Still ensure the command neither prints secrets to logs nor copies them into outputs.
 
-## 6. Tạo SBOM từ image cuối
+## 6. Generating an SBOM from the Final Image
 
-SBOM (Software Bill of Materials) là danh mục component có trong một artifact. Nó có thể bao gồm tên package, phiên bản, nhà cung cấp, định danh component, license và quan hệ dependency tùy định dạng và công cụ.
+An SBOM (Software Bill of Materials) inventories the components present inside an artifact. Depending on format and tooling, it can record package names, versions, suppliers, component identifiers, licenses, and dependency relationships.
 
-Hai định dạng phổ biến:
+Two widespread formats:
 
-- **SPDX:** chuẩn biểu diễn thông tin về component và license.
-- **CycloneDX:** định dạng SBOM và dữ liệu liên quan tới chuỗi cung ứng phần mềm.
+- **SPDX:** standard for representing component and license information.
+- **CycloneDX:** SBOM and software supply-chain data format.
 
-Có thể tạo SBOM từ image bằng Syft:
+Generate an SBOM from an image using Syft:
 
 ~~~bash
 syft registry.example.com/team/payments-api:2.7.0 \
   -o cyclonedx-json > payments-api.sbom.cdx.json
 ~~~
 
-Hoặc SPDX JSON:
+Or SPDX JSON:
 
 ~~~bash
 syft registry.example.com/team/payments-api:2.7.0 \
   -o spdx-json > payments-api.sbom.spdx.json
 ~~~
 
-Tạo SBOM từ image cuối giúp ghi nhận package có trong artifact runtime. Nếu cần hiểu build tool hoặc dependency chỉ tồn tại trong build stage, quét riêng build environment hoặc lưu SBOM của stage đó theo mục tiêu quản trị.
+Generating the SBOM from the final image records packages actually shipped in the runtime artifact. If you need visibility into build tools or dependencies present only in build stages, scan the build environment separately or retain a build-stage SBOM for governance needs.
 
-SBOM phụ thuộc khả năng nhận diện của công cụ. Binary không có metadata, thư viện được bundle hoặc package tùy biến có thể không được nhận diện đầy đủ. Báo cáo nên lưu công cụ và phiên bản tạo SBOM, định dạng, image digest và thời điểm tạo.
+SBOM completeness depends on tool detection capabilities. Unlabeled binaries, bundled libraries, or custom packages might not be fully detected. Reports should record the generating tool and version, format, image digest, and timestamp.
 
-## 7. SBOM không phải vulnerability report
+## 7. An SBOM Is Not a Vulnerability Report
 
-SBOM mô tả thành phần. Vulnerability scanner đối chiếu thành phần đó với advisory/CVE database. Có thể dùng cùng SBOM để đánh giá lại khi có CVE mới mà không cần build lại image, nếu SBOM đủ chi tiết và dữ liệu package còn phù hợp.
+An SBOM describes components. A vulnerability scanner matches those components against advisory/CVE databases. You can re-evaluate an existing SBOM when new CVEs emerge without rebuilding the image, provided the SBOM is sufficiently detailed and package metadata remains accurate.
 
-| Tài liệu | Trả lời |
+| Document | Answers |
 |---|---|
-| SBOM | Image chứa component nào và version nào? |
-| Vulnerability report | Component nào bị ảnh hưởng bởi advisory/CVE đã biết? |
-| License report | Component có license nào và có phù hợp policy không? |
-| Provenance | Artifact được tạo từ source, builder và quy trình nào? |
-| Signature | Digest artifact có được danh tính tin cậy ký không? |
+| SBOM | Which components and versions does the image contain? |
+| Vulnerability report | Which components are affected by known advisories/CVEs? |
+| License report | Which licenses do components carry and do they comply with policy? |
+| Provenance | Which source, builder, and process produced the artifact? |
+| Signature | Was the artifact digest signed by a trusted identity? |
 
-SBOM không bảo đảm image an toàn. Nó cũng không nhất thiết chứa mọi thông tin runtime như process thực sự được nạp, cấu hình host hoặc đường đi khai thác.
+An SBOM does not guarantee an image is secure. Nor does it capture runtime details such as loaded processes, host configuration, or exploitability paths.
 
-## 8. Quét lỗ hổng trên image
+## 8. Scanning Images for Vulnerabilities
 
-Sau khi build, quét image cuối để nhận diện OS package và application dependency có CVE. Ví dụ với Trivy:
+After building, scan the final image to identify OS packages and application dependencies with CVEs. Example with Trivy:
 
 ~~~bash
 trivy image \
@@ -154,7 +154,7 @@ trivy image \
   registry.example.com/team/payments-api:2.7.0
 ~~~
 
-Có thể cấu hình pipeline thất bại khi phát hiện đạt ngưỡng:
+Pipelines can fail when findings exceed a threshold:
 
 ~~~bash
 trivy image \
@@ -164,105 +164,105 @@ trivy image \
   registry.example.com/team/payments-api:2.7.0
 ~~~
 
-Tùy chọn lọc finding chưa có bản vá:
+Option to filter out unpatched findings:
 
 ~~~bash
 trivy image --ignore-unfixed --severity HIGH,CRITICAL \
   registry.example.com/team/payments-api:2.7.0
 ~~~
 
-Không dùng ignore-unfixed làm báo cáo duy nhất nếu policy yêu cầu biết cả lỗ hổng chưa có fixed version. Với image đã push, ưu tiên quét tham chiếu digest thay vì chỉ tag.
+Do not rely on `--ignore-unfixed` as your sole report if policy requires visibility into vulnerabilities lacking fixes. For pushed images, prefer scanning by digest reference rather than tag alone.
 
-Grype là lựa chọn khác:
+Grype is another option:
 
 ~~~bash
 grype registry.example.com/team/payments-api:2.7.0
 ~~~
 
-Các scanner có thể đưa ra kết quả khác nhau do nguồn dữ liệu, cách catalog package, cách xử lý distro backport và thời điểm cập nhật database. Khi có khác biệt, so sánh package identity, distro release, installed version, advisory và fixed version.
+Scanners can yield differing results due to data sources, package cataloging methods, distro backport handling, and database update times. When discrepancies arise, compare package identity, distro release, installed version, advisory, and fixed version.
 
-## 9. Đánh giá severity và khả năng khai thác
+## 9. Evaluating Severity and Exploitability
 
-Severity là tín hiệu ưu tiên, không phải quyết định release duy nhất. Khi review finding, xem:
+Severity is a prioritization signal, not the sole release criterion. When reviewing findings, examine:
 
-- CVSS hoặc mức severity từ vendor.
-- Có exploit công khai hoặc xuất hiện trong CISA Known Exploited Vulnerabilities (KEV) không.
-- EPSS hoặc tín hiệu khác về xác suất khai thác nếu tổ chức sử dụng.
-- Package có được dùng trong runtime image và có thể tiếp cận từ đường request nào.
-- Điều kiện khai thác có phù hợp với cấu hình container và quyền process không.
-- Có fixed version hoặc workaround được vendor hỗ trợ không.
-- Image chạy ở production, build stage, test hay công cụ nội bộ.
+- CVSS score or vendor severity rating.
+- Presence of public exploits or listing in CISA Known Exploited Vulnerabilities (KEV).
+- EPSS or other exploitation probability signals if used by your organization.
+- Whether the package is active in the runtime image and reachable from request paths.
+- Whether exploitation prerequisites align with container configuration and process privileges.
+- Availability of a fixed version or vendor-supported workaround.
+- Whether the image runs in production, a build stage, testing, or internal tooling.
 
-Một CVE Critical trong package có thể truy cập từ mạng cần ưu tiên cao. Một finding ở build-only tool không có trong final runtime image có thể có exposure khác, nhưng vẫn cần kiểm soát build environment.
+A Critical CVE in a network-exposed package warrants top priority. A finding in a build-only tool absent from the final runtime image carries different exposure, though the build environment still needs protection.
 
-Không kết luận một package không bị ảnh hưởng chỉ vì scanner báo false positive hoặc version có vẻ cũ. Một số distro backport bản vá mà không đổi version upstream theo cách scanner mong đợi. Đối chiếu advisory và changelog chính thức của vendor.
+Never assume a package is unaffected simply because a scanner seems to report a false positive or an old version string. Many distros backport patches without changing upstream version numbers in ways scanners expect. Cross-check official vendor advisories and changelogs.
 
-## 10. Đặt policy gate cho vulnerability scan
+## 10. Setting Policy Gates for Vulnerability Scans
 
-Policy gate biến kết quả scan thành quyết định tiếp tục hay dừng pipeline. Ví dụ:
+Policy gates translate scan findings into pass/block decisions. Example:
 
-| Điều kiện | Hành động gợi ý |
+| Condition | Recommended Action |
 |---|---|
-| Critical có exploit đã biết và image production exposed | Chặn release, yêu cầu remediation |
-| Critical/High có fixed version | Yêu cầu nâng cấp và rebuild trước khi phát hành |
-| High chưa có bản vá | Đánh giá exposure, giảm thiểu và exception có hạn |
-| Medium/Low | Ghi nhận và xử lý theo SLA |
-| Finding nghi false positive | Review bằng chứng và phê duyệt exception |
-| Base OS đã hết vòng đời | Chuyển sang base image được hỗ trợ |
+| Critical with known exploit and exposed production image | Block release, require remediation |
+| Critical/High with fixed version available | Require upgrade and rebuild before release |
+| High without available fix | Assess exposure, mitigate, and grant time-bound exception |
+| Medium/Low | Record and remediate within SLA |
+| Suspected false positive | Review evidence and approve exception |
+| Base OS reached end of life | Migrate to a supported base image |
 
-Đây là mẫu thiết kế, không phải ngưỡng áp dụng cho mọi tổ chức. Policy thực tế phải dựa vào mức độ quan trọng của service, dữ liệu xử lý, exposure, SLO, yêu cầu pháp lý và năng lực vá.
+This is a design template, not a universal threshold for every organization. Actual policies must reflect service criticality, data sensitivity, exposure, SLOs, regulatory obligations, and patching capacity.
 
-Exception cần ghi:
+Exceptions should record:
 
-- CVE/package và image digest bị ảnh hưởng.
-- Lý do chưa thể xử lý và bằng chứng đánh giá.
-- Biện pháp giảm thiểu.
-- Người chịu trách nhiệm và người phê duyệt.
-- Ngày hết hạn và điều kiện đóng exception.
+- Affected CVE/package and image digest.
+- Rationale for inability to fix yet and assessment evidence.
+- Mitigating controls.
+- Owner and approver.
+- Expiration date and closure criteria.
 
-Không dùng file ignore vô thời hạn để làm sạch dashboard. Khi có fixed version, exploit mới hoặc image được build lại, exception phải được xem xét lại.
+Never maintain permanent ignore files merely to keep dashboards clean. Whenever a fixed version ships, a new exploit emerges, or the image is rebuilt, exceptions must be re-evaluated.
 
-## 11. Ký image để bảo đảm integrity và nguồn ký
+## 11. Signing Images for Integrity and Signer Authenticity
 
-Chữ ký image gắn với digest artifact và cho phép bên nhận xác minh rằng digest được ký bởi danh tính hoặc khóa được tin cậy. Ví dụ với Cosign dùng khóa:
+Image signatures bind to an artifact's digest, allowing consumers to verify the digest was signed by a trusted identity or key. Example with Cosign using a key:
 
 ~~~bash
 cosign sign --key cosign.key \
   registry.example.com/team/payments-api@sha256:<digest>
 ~~~
 
-Xác minh:
+Verification:
 
 ~~~bash
 cosign verify --key cosign.pub \
   registry.example.com/team/payments-api@sha256:<digest>
 ~~~
 
-Các lệnh trên minh họa luồng ký/xác minh bằng khóa. Cần quản lý private key trong KMS hoặc secret store, giới hạn người có quyền ký và bảo vệ public key/trust policy ở phía verifier.
+These commands illustrate key-based signing/verification. Manage private keys in a KMS or secret store, restrict who may sign, and safeguard public keys/trust policies on the verifier side.
 
-Cosign cũng hỗ trợ keyless signing trong môi trường có OIDC identity. Khi dùng keyless, verifier cần kiểm tra identity, issuer và các ràng buộc certificate theo policy; không chấp nhận mọi chữ ký chỉ vì certificate hợp lệ về mặt kỹ thuật.
+Cosign also supports keyless signing in OIDC-enabled environments. With keyless signing, verifiers must validate identity, issuer, and certificate constraints per policy; never accept any signature merely because its certificate is cryptographically valid.
 
-Chữ ký chỉ chứng minh digest được ký bởi signer phù hợp theo trust policy. Nó không tự chứng minh image không có CVE, SBOM đầy đủ hoặc build pipeline an toàn. Muốn ràng buộc các điều kiện đó, cần phát hành và xác minh attestation tương ứng.
+A signature only proves the digest was signed by an authorized signer under the trust policy. It does not prove the image lacks CVEs, has a complete SBOM, or came from a secure build pipeline. Binding those claims requires issuing and verifying corresponding attestations.
 
-## 12. Ký sau khi kiểm tra và gắn với digest bất biến
+## 12. Signing After Verification and Binding to Immutable Digests
 
-Thứ tự phát hành thường là:
+A standard release sequence is:
 
-1. Build image ứng viên.
-2. Push image để registry cấp digest.
-3. Tạo SBOM và quét đúng digest/platform.
-4. Áp dụng policy gate.
-5. Nếu đạt, ký digest và phát hành attestation.
-6. Lưu report, SBOM, provenance và release record.
-7. Deploy chính digest đó.
+1. Build candidate image.
+2. Push image so the registry assigns a digest.
+3. Generate SBOM and scan the exact digest/platform.
+4. Enforce policy gates.
+5. If passed, sign the digest and emit attestations.
+6. Archive reports, SBOMs, provenance, and release records.
+7. Deploy that exact digest.
 
-Nếu image được sửa hoặc build lại sau khi ký, digest thay đổi và chữ ký cũ không xác thực cho artifact mới. Phải chạy lại các kiểm tra cần thiết và ký digest mới.
+If an image is modified or rebuilt after signing, the digest changes and the old signature no longer validates the new artifact. Re-run required checks and sign the new digest.
 
-Tránh quy trình scan một tag, sau đó build lại cùng tag rồi deploy mà không quét lại. Tag không bảo đảm nội dung bất biến.
+Avoid workflows that scan a tag, rebuild under the same tag, and deploy without rescanning. Tags do not guarantee content immutability.
 
-## 13. SBOM attestation và Cosign
+## 13. SBOM Attestations and Cosign
 
-Có thể đính kèm SBOM dưới dạng attestation gắn với image digest. Ví dụ:
+SBOMs can be attached as attestations bound to the image digest. Example:
 
 ~~~bash
 cosign attest \
@@ -272,7 +272,7 @@ cosign attest \
   registry.example.com/team/payments-api@sha256:<digest>
 ~~~
 
-Xác minh attestation:
+Verify attestation:
 
 ~~~bash
 cosign verify-attestation \
@@ -281,148 +281,148 @@ cosign verify-attestation \
   registry.example.com/team/payments-api@sha256:<digest>
 ~~~
 
-Cú pháp và kiểu predicate phụ thuộc phiên bản Cosign cùng định dạng attestation được sử dụng. Kiểm tra tài liệu tương ứng, xác nhận subject digest trong predicate và áp dụng policy về signer/identity.
+Syntax and predicate types depend on the Cosign version and attestation format. Check corresponding documentation, verify the subject digest inside the predicate, and enforce signer/identity policies.
 
-Attestation giúp gắn một tuyên bố có cấu trúc vào artifact. Nó không tự làm nội dung tuyên bố trở thành đúng; verifier vẫn phải tin cậy danh tính phát hành và quy trình tạo predicate.
+Attestations bind structured claims to an artifact. They do not automatically make the claim truthful; verifiers must still trust the issuing identity and the process generating the predicate.
 
-## 14. Provenance và build attestation
+## 14. Provenance and Build Attestations
 
-Provenance mô tả artifact được tạo ra như thế nào. Tùy chuẩn và builder, nội dung có thể bao gồm:
+Provenance describes how an artifact was produced. Depending on the standard and builder, it can include:
 
-- Source repository và revision.
-- Build definition hoặc workflow.
+- Source repository and revision.
+- Build definition or workflow.
 - Builder identity/version.
-- Materials và dependency đầu vào.
-- Tham số build.
-- Thời điểm và kết quả build.
-- Digest của artifact đầu ra.
+- Input materials and dependencies.
+- Build parameters.
+- Build timestamp and outcome.
+- Output artifact digest.
 
-Provenance giúp xác minh image có được tạo từ repository, branch, workflow và builder được phép hay không. Nó bổ sung cho image label như commit SHA; label là metadata khai báo, trong khi attestation có chữ ký cho phép verifier kiểm tra nguồn phát hành.
+Provenance verifies whether an image came from an authorized repository, branch, workflow, and builder. It complements image labels like commit SHAs: labels are self-declared metadata, whereas signed attestations let verifiers validate build origin.
 
-Không chấp nhận provenance chỉ dựa trên tên repository. Cần ràng buộc danh tính workflow, issuer, source ref, builder và subject digest theo policy. Nếu builder hoặc workflow có thể bị sửa bởi người không tin cậy, provenance có thể phản ánh một quy trình không an toàn.
+Never accept provenance based solely on repository name. Constrain workflow identity, issuer, source ref, builder, and subject digest via policy. If untrusted users can modify the builder or workflow, provenance may reflect an unsafe build process.
 
-## 15. Điểm kiểm soát trước khi push và sau khi push
+## 15. Pre-Push and Post-Push Checkpoints
 
-Có thể quét image local trước khi push để phản hồi nhanh. Tuy nhiên, trước release nên xác nhận image đã push đúng digest:
+Local image scanning before pushing provides rapid feedback. However, prior to release, verify the pushed image by exact digest:
 
-| Thời điểm | Lợi ích | Giới hạn |
+| Timing | Benefits | Limitations |
 |---|---|---|
-| Trước push | Phản hồi sớm, chặn image có vấn đề trước khi lên registry | Có thể chưa đại diện hoàn toàn cho artifact sau publish/index |
-| Sau push theo digest | Kiểm tra đúng artifact mà deploy sẽ pull | Cần quyền truy cập registry và thời gian pipeline |
-| Khi deploy | Ngăn artifact không đạt policy đi vào môi trường | Phụ thuộc verifier/admission integration |
-| Sau deploy/định kỳ | Phát hiện CVE mới công bố hoặc drift | Không thay thế kiểm tra trước khi chạy |
+| Pre-push | Fast feedback, blocks bad images before reaching registry | May not fully represent final published/indexed artifact |
+| Post-push by digest | Inspects the exact artifact deployments will pull | Requires registry access and pipeline time |
+| At deploy time | Blocks non-compliant artifacts from entering environments | Depends on verifier/admission integration |
+| Post-deploy/periodic | Detects newly disclosed CVEs or drift | Does not replace pre-run checks |
 
-Đối với hệ thống có registry scan tự động, kết quả scan có thể được cập nhật sau khi push. Pipeline cần chờ kết quả đạt trạng thái hoàn tất và đánh giá đúng digest, thay vì coi việc upload image là đã được kiểm tra.
+For systems with automated registry scanning, scan results may update asynchronously after push. Pipelines must wait for scan completion and evaluate the exact digest rather than treating upload completion as verified.
 
-## 16. Kiểm tra nhiều platform
+## 16. Checking Multiple Platforms
 
-Image index đa kiến trúc chứa manifest con cho các platform. Một scanner chạy trên máy AMD64 có thể mặc định chọn child manifest AMD64, trong khi production ARM64 chạy một artifact khác dưới cùng tag.
+Multi-architecture image indexes contain child manifests per platform. A scanner running on an AMD64 host may default to scanning only the AMD64 child manifest, while ARM64 production nodes run a different artifact under the same tag.
 
-Quy trình:
+Process:
 
-1. Inspect image index để liệt kê platform.
-2. Xác định index digest và child manifest digest.
-3. Scan từng platform mà hệ thống triển khai hỗ trợ.
-4. Tạo hoặc lưu SBOM tương ứng với từng platform nếu component khác nhau.
-5. Áp dụng policy cho toàn bộ platform mục tiêu.
-6. Ký và deploy đúng digest/index theo chiến lược phân phối.
+1. Inspect the image index to list platforms.
+2. Identify the index digest and child manifest digests.
+3. Scan every platform supported by your deployment targets.
+4. Generate or store platform-specific SBOMs if components differ.
+5. Enforce policy across all target platforms.
+6. Sign and deploy the appropriate digest/index per distribution strategy.
 
-Xem thông tin manifest:
+Inspect manifest details:
 
 ~~~bash
 docker buildx imagetools inspect \
   registry.example.com/team/payments-api:2.7.0
 ~~~
 
-Nếu công cụ hỗ trợ chọn platform, dùng tùy chọn tương ứng. Nếu không, kéo hoặc tham chiếu child manifest digest riêng để scan đúng nội dung. Không coi một lần scan trên một kiến trúc là bằng chứng cho tất cả kiến trúc.
+Use platform-selection flags if supported by your tools. Otherwise, pull or reference individual child manifest digests to scan their exact contents. Never treat a scan of one architecture as proof for all architectures.
 
-## 17. Kiểm tra tại thời điểm deploy
+## 17. Verification at Deployment Time
 
-CI có thể tạo image đúng và ký thành công, nhưng deploy vẫn có thể chọn nhầm tag, digest hoặc registry. Trước khi chạy, hệ thống triển khai cần xác minh:
+CI may build and sign the right image, yet deployment could still select the wrong tag, digest, or registry. Before running workloads, deployment systems should verify:
 
-- Image reference là digest đã được phê duyệt.
-- Chữ ký hợp lệ và signer/identity nằm trong allowlist.
-- Provenance chỉ ra source và workflow được phép.
-- SBOM attestation gắn với cùng subject digest.
-- Vulnerability result đáp ứng policy hiện hành.
-- Exception còn hiệu lực và đúng artifact/environment.
+- The image reference is an approved digest.
+- The signature is valid and the signer/identity is on the allowlist.
+- Provenance confirms an authorized source and workflow.
+- SBOM attestations bind to the same subject digest.
+- Vulnerability status complies with current policy.
+- Any exceptions remain valid and match the artifact/environment.
 
-Với Kubernetes, các admission controller hoặc policy engine có thể kiểm tra chữ ký và attestation trước khi cho phép workload. Với Docker Engine độc lập, có thể thực hiện verify trong deployment pipeline hoặc công cụ triển khai trước khi gọi docker run/Compose.
+With Kubernetes, admission controllers or policy engines can verify signatures and attestations before admitting workloads. With standalone Docker Engines, verification can execute in the deployment pipeline or tooling before invoking `docker run`/Compose.
 
-Không chỉ xác minh chữ ký một lần ở CI rồi bỏ qua deploy. Trust boundary tại nơi chạy cần kiểm tra artifact thực sự được yêu cầu.
+Never verify signatures once in CI and skip verification at deployment. The runtime trust boundary must validate the artifact actually requested.
 
-## 18. Promote cùng một digest giữa các môi trường
+## 18. Promoting the Same Digest Across Environments
 
-Một quy trình đáng tin cậy build image một lần và promote cùng digest:
+A reliable process builds once and promotes the same digest:
 
 ~~~text
 Build -> Scan -> SBOM -> Sign -> Staging -> Verify -> Production
 ~~~
 
-Staging và production dùng cùng digest. Chỉ cấu hình runtime như environment variables, secrets, network và volume thay đổi theo môi trường.
+Staging and production run the identical digest. Only runtime configuration—such as environment variables, secrets, networking, and volumes—changes per environment.
 
-Nếu rebuild cho production, nội dung artifact có thể khác staging dù cùng source commit. Khi đó phải tạo lại SBOM, scan, provenance và signature cho digest mới.
+Rebuilding for production can yield an artifact different from staging despite using the same source commit. In that case, SBOMs, scans, provenance, and signatures must be regenerated for the new digest.
 
-Việc promote cùng digest giúp kết quả kiểm tra trong staging liên kết trực tiếp với artifact production. Nó cũng hỗ trợ rollback về digest đã biết.
+Promoting the same digest links staging verification directly to the production artifact and supports rolling back to known-good digests.
 
-## 19. Continuous scanning sau khi image được phát hành
+## 19. Continuous Scanning After Release
 
-CVE có thể được công bố sau khi image đã triển khai. Một image sạch tại thời điểm build có thể trở thành vulnerable khi advisory mới xuất hiện.
+CVEs can be disclosed after an image has already been deployed. An image that was clean at build time can become vulnerable once new advisories publish.
 
-Nên:
+Best practices:
 
-- Lưu SBOM theo image digest.
-- Duy trì inventory image đang chạy và image còn trong registry.
-- Quét lại khi vulnerability database hoặc advisory cập nhật.
-- Ưu tiên CVE có exploit thực tế hoặc ảnh hưởng tới package exposed.
-- Tạo ticket/remediation deadline cho image bị ảnh hưởng.
-- Xác minh image đã được rebuild, ký và deploy sau remediation.
+- Store SBOMs indexed by image digest.
+- Maintain an inventory of running images and retained registry images.
+- Rescan whenever vulnerability databases or advisories update.
+- Prioritize CVEs with active exploits or affecting exposed packages.
+- Open remediation tickets/deadlines for affected images.
+- Verify images are rebuilt, signed, and deployed after remediation.
 
-Không xóa report cũ khi có report mới. Lịch sử giúp biết thời điểm lỗ hổng được phát hiện, artifact nào bị ảnh hưởng và khi nào đã được xử lý.
+Do not overwrite old reports when new reports arrive. Historical records show when vulnerabilities were discovered, which artifacts were impacted, and when remediation occurred.
 
-## 20. Ví dụ pipeline bằng các công cụ phổ biến
+## 20. Example Pipeline Using Common Tools
 
-Ví dụ dưới đây minh họa thứ tự thao tác. Các giá trị registry, digest, key và version phải được pipeline cung cấp từ nguồn tin cậy:
+The example below illustrates the sequence of operations. Registry values, digests, keys, and versions must be supplied by the pipeline from trusted sources:
 
 ~~~bash
-# 1. Build và push image; lưu metadata build để lấy digest.
+# 1. Build and push image; save build metadata to capture digest.
 docker buildx build \
   --push \
   --metadata-file build-metadata.json \
   -t registry.example.com/team/payments-api:2.7.0 .
 
-# 2. Lấy digest từ metadata do Buildx xuất ra.
+# 2. Extract digest from Buildx metadata.
 DIGEST="$(jq -r '."containerimage.digest"' build-metadata.json)"
 IMAGE_REF="$(printf '%s@%s' 'registry.example.com/team/payments-api' "$DIGEST")"
 
-# 3. Tạo SBOM từ artifact theo digest.
+# 3. Generate SBOM from artifact by digest.
 syft "$IMAGE_REF" -o cyclonedx-json > payments-api.sbom.cdx.json
 
-# 4. Quét vulnerability và làm pipeline thất bại theo policy ví dụ.
+# 4. Scan vulnerabilities and fail pipeline per example policy.
 trivy image --severity HIGH,CRITICAL --exit-code 1 "$IMAGE_REF"
 
-# 5. Ký digest sau khi các gate đã đạt.
+# 5. Sign digest after gates pass.
 cosign sign --key cosign.key "$IMAGE_REF"
 
-# 6. Gắn SBOM attestation với đúng digest.
+# 6. Attach SBOM attestation to the exact digest.
 cosign attest --key cosign.key --type cyclonedx \
   --predicate payments-api.sbom.cdx.json "$IMAGE_REF"
 ~~~
 
-Ví dụ này giả định pipeline đã cài Docker Buildx, jq, Syft, Trivy và Cosign; đã đăng nhập registry; và khóa ký được cấp an toàn. Không lưu private key trong repository hoặc image. Trong hệ thống thực tế, cân nhắc KMS/keyless identity, provenance của builder và verify policy ở deployment.
+This example assumes Docker Buildx, `jq`, Syft, Trivy, and Cosign are installed; registry login succeeded; and signing keys are securely provisioned. Never store private keys in repositories or images. In production systems, consider KMS/keyless identities, builder provenance, and deployment-time verification policies.
 
-Sau khi publish, lưu lại:
+After publishing, retain:
 
 - Image digest.
-- SBOM và digest của SBOM.
-- Scan report, scanner version và database timestamp.
-- Signature/attestation reference.
+- SBOM and SBOM digest.
+- Scan report, scanner version, and database timestamp.
+- Signature/attestation references.
 - Provenance.
-- Commit, workflow run và release ID.
+- Commit, workflow run, and release ID.
 
-## 21. Xác minh chữ ký và attestation trong bước deploy
+## 21. Verifying Signatures and Attestations at Deployment
 
-Ví dụ verify image signature:
+Example verifying an image signature:
 
 ~~~bash
 cosign verify --key cosign.pub "$IMAGE_REF"
@@ -437,85 +437,85 @@ cosign verify-attestation \
   "$IMAGE_REF"
 ~~~
 
-Sau khi verify, policy engine hoặc script triển khai cần kiểm tra nội dung attestation, subject digest và danh tính signer. Không chỉ kiểm tra lệnh có exit code 0 mà bỏ qua việc attestation có đúng loại và đúng subject hay không.
+After verifying, policy engines or deployment scripts must inspect the attestation payload, subject digest, and signer identity. Never check only for exit code `0` while ignoring whether the attestation type and subject match.
 
-Trong keyless signing, thay public key cố định bằng trust policy về OIDC issuer, certificate identity và các điều kiện source/workflow. Quy tắc cụ thể phụ thuộc hệ thống CI và cách phát hành certificate.
+In keyless signing, replace static public keys with trust policies specifying the OIDC issuer, certificate identity, and source/workflow constraints. Exact rules depend on the CI system and certificate issuance setup.
 
-## 22. Quản lý khóa ký và danh tính CI
+## 22. Managing Signing Keys and CI Identities
 
-Chữ ký chỉ có ý nghĩa khi private key hoặc identity phát hành được bảo vệ:
+Signatures are only meaningful when private keys or issuing identities are protected:
 
-- Lưu khóa trong KMS/HSM hoặc secret manager.
-- Giới hạn workflow nào được quyền ký.
-- Tách quyền build, approve và deploy nếu mức rủi ro yêu cầu.
-- Không in token hoặc private key vào log.
-- Có quy trình rotation, revoke và xử lý khi key bị lộ.
-- Verifier pin trust root hoặc identity policy từ nguồn quản trị đáng tin.
-- Ghi nhận ai hoặc workflow nào ký digest nào.
+- Store keys in KMS/HSM or a secret manager.
+- Restrict which workflows may sign.
+- Separate build, approval, and deploy permissions where risk warrants.
+- Never print tokens or private keys to logs.
+- Maintain rotation, revocation, and key-compromise response procedures.
+- Verifiers must pin trust roots or identity policies from trusted governance sources.
+- Audit who or which workflow signed each digest.
 
-Không để mọi nhánh pull request có quyền ký artifact production. Workflow từ fork hoặc source không tin cậy cần quyền hạn thấp hơn workflow release được bảo vệ.
+Do not allow arbitrary pull request branches to sign production artifacts. Workflows from forks or untrusted sources must have lower privileges than protected release workflows.
 
-## 23. Xử lý false positive, false negative và exception
+## 23. Handling False Positives, False Negatives, and Exceptions
 
-Scanner có thể tạo false positive do package detection, distro backport hoặc advisory mapping. Nó cũng có thể tạo false negative nếu không nhận diện binary, package bundle hoặc platform chưa quét.
+Scanners can produce false positives due to package detection quirks, distro backports, or advisory mapping gaps. They can also produce false negatives when missing binaries, bundled packages, or unscanned platforms.
 
-Khi review:
+When reviewing:
 
-1. Xác định package, ecosystem, distro và revision.
-2. Đọc advisory của vendor.
-3. Kiểm tra fixed version hoặc bằng chứng backport.
-4. So sánh nguồn scanner khi cần.
-5. Ghi exception có phạm vi và thời hạn nếu chưa thể sửa.
-6. Giữ lại report gốc và bằng chứng phê duyệt.
+1. Identify the package, ecosystem, distro, and revision.
+2. Read the vendor's advisory.
+3. Check for fixed versions or backport evidence.
+4. Cross-check multiple scanner sources if needed.
+5. Record a scoped, time-bound exception if remediation is not yet possible.
+6. Retain original reports and approval evidence.
 
-Exception không nên áp dụng cho mọi version của image hoặc toàn bộ repository nếu chỉ một digest cụ thể bị ảnh hưởng. Gắn exception với image digest, CVE, lý do, owner và ngày hết hạn.
+Exceptions should not apply globally across all image versions or entire repositories when only one digest is impacted. Bind exceptions to the image digest, CVE, rationale, owner, and expiration date.
 
-## 24. Các lỗi thường gặp khi bố trí kiểm soát
+## 24. Common Mistakes When Placing Controls
 
-| Lỗi | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Chỉ scan source dependency | Bỏ sót OS package hoặc binary trong image | Scan image cuối |
-| Chỉ scan một lần lúc build | Không phát hiện CVE mới sau phát hành | Rescan theo advisory/database |
-| Tạo SBOM từ lockfile rồi coi là SBOM image | Thiếu base OS và package cài lúc build | Tạo SBOM từ final image |
-| Scan tag mutable | Report có thể không khớp artifact deploy | Scan và lưu digest |
-| Scan một platform | Bỏ sót package khác ở kiến trúc còn lại | Scan từng child manifest |
-| Ký image trước khi policy gate | Image chưa đạt policy vẫn có chữ ký được tin | Chỉ ký sau khi gate đạt hoặc dùng attestation thể hiện rõ trạng thái |
-| Nghĩ chữ ký chứng minh image sạch CVE | Đánh đồng integrity với vulnerability status | Verify signature và scan evidence riêng |
-| Verify signature nhưng không kiểm tra signer | Chấp nhận artifact từ danh tính không tin cậy | Ràng buộc issuer, identity, workflow và source |
-| Deploy lại tag thay vì digest | Có thể chạy nội dung khác với artifact đã scan | Deploy theo digest |
-| Rebuild khi promote production | Artifact khác staging dù cùng source | Promote cùng digest |
-| Exception không hết hạn | Finding bị bỏ qua vô thời hạn | Owner, rationale và expiry bắt buộc |
+| Scanning only source dependencies | Misses OS packages or binaries in image | Scan the final image |
+| Scanning only once at build time | Misses newly disclosed CVEs post-release | Rescan on advisory/database updates |
+| Generating SBOM from lockfiles and treating it as image SBOM | Misses base OS and build-installed packages | Generate SBOM from final image |
+| Scanning mutable tags | Report may not match deployed artifact | Scan and record digests |
+| Scanning one platform | Misses packages on remaining architectures | Scan each child manifest |
+| Signing image before policy gates | Non-compliant image receives trusted signature | Sign only after gates pass, or reflect status explicitly in attestations |
+| Assuming signature proves zero CVEs | Confuses integrity with vulnerability status | Verify signatures and scan evidence separately |
+| Verifying signature without checking signer | Accepts artifacts from untrusted identities | Enforce issuer, identity, workflow, and source policies |
+| Deploying tags instead of digests | May run different content than scanned artifact | Deploy by digest |
+| Rebuilding when promoting to production | Artifact differs from staging despite same source | Promote the same digest |
+| Non-expiring exceptions | Findings ignored indefinitely | Mandate owner, rationale, and expiration |
 
-## 25. Checklist điểm kiểm soát image delivery
+## 25. Image Delivery Checkpoint Checklist
 
-- [ ] Source và dependency được kiểm tra trước build.
-- [ ] Secret và cấu hình Dockerfile/build context được scan.
-- [ ] Image được build từ builder/workflow được kiểm soát.
-- [ ] Image được push và định danh bằng digest.
-- [ ] SBOM được tạo từ final image và lưu cùng digest.
-- [ ] Vulnerability scan bao phủ package và mọi platform mục tiêu.
-- [ ] Policy gate xét severity, exploitability, fixed version và exposure.
-- [ ] Exception có owner, bằng chứng và ngày hết hạn.
-- [ ] Image chỉ được ký sau khi đạt gate phát hành.
-- [ ] Signature verifier kiểm tra đúng digest và signer identity.
-- [ ] SBOM/provenance attestation được liên kết với subject digest.
-- [ ] Deployment xác minh chữ ký và policy trước khi chạy.
-- [ ] Staging và production promote cùng digest.
-- [ ] Report, SBOM, provenance và release record được lưu để truy vết.
-- [ ] Registry inventory được rescan khi có advisory mới.
+- [ ] Source and dependencies checked before build.
+- [ ] Secrets, Dockerfiles, and build contexts scanned.
+- [ ] Image built using controlled builders and workflows.
+- [ ] Image pushed and identified by digest.
+- [ ] SBOM generated from final image and stored alongside digest.
+- [ ] Vulnerability scans cover packages and all target platforms.
+- [ ] Policy gates evaluate severity, exploitability, fixed versions, and exposure.
+- [ ] Exceptions include owner, evidence, and expiration date.
+- [ ] Image signed only after passing release gates.
+- [ ] Signature verifier checks exact digest and signer identity.
+- [ ] SBOM/provenance attestations bound to subject digest.
+- [ ] Deployment verifies signatures and policies before execution.
+- [ ] Staging and production promote the same digest.
+- [ ] Reports, SBOMs, provenance, and release records retained for traceability.
+- [ ] Registry inventory rescanned when new advisories publish.
 
-## 26. Ghi nhớ
+## 26. Key Takeaways
 
-- Vulnerability scan, SBOM, signature và provenance là các loại bằng chứng khác nhau.
-- Source scan phát hiện rủi ro sớm; image scan kiểm tra package thực tế trong artifact cuối.
-- SBOM liệt kê component, còn scanner đối chiếu component với CVE/advisory.
-- Chữ ký gắn với digest và danh tính signer; chữ ký hợp lệ không chứng minh image không có lỗ hổng.
-- Provenance mô tả nguồn và quy trình build; verifier phải kiểm tra identity và subject.
-- Quét, ký, attest và deploy cần tham chiếu cùng image digest.
-- Multi-platform image cần kiểm tra từng platform và manifest liên quan.
-- Policy gate phải dựa vào severity, exploitability, exposure, fixed version và exception có thời hạn.
-- Verify chữ ký và attestation tại deployment boundary.
-- Promote cùng digest giữa staging và production để giữ nguyên artifact đã kiểm tra.
-- Rescan image đang dùng khi database hoặc advisory thay đổi.
+- Vulnerability scans, SBOMs, signatures, and provenance represent distinct forms of evidence.
+- Source scans detect risks early; image scans inspect actual packages inside the final artifact.
+- SBOMs inventory components, while scanners match components against CVEs/advisories.
+- Signatures bind to digests and signer identities; a valid signature does not prove the absence of vulnerabilities.
+- Provenance documents source and build process; verifiers must validate identity and subject.
+- Scanning, signing, attesting, and deploying must all reference the exact same image digest.
+- Multi-platform images require checking every platform and associated manifest.
+- Policy gates must consider severity, exploitability, exposure, fixed versions, and time-bound exceptions.
+- Verify signatures and attestations at the deployment boundary.
+- Promote the same digest between staging and production to preserve the verified artifact.
+- Rescan active images when vulnerability databases or advisories update.
 
-Một pipeline phân phối image đáng tin cậy tạo và lưu bằng chứng ở đúng thời điểm: kiểm tra source trước build, tạo SBOM và scan image sau build, ký digest sau khi đạt policy, rồi xác minh chữ ký và attestation trước deploy. Khi mọi bằng chứng cùng trỏ tới artifact bất biến và được kiểm tra lại trong môi trường chạy, nhóm vận hành có thể truy vết nguồn gốc, đánh giá rủi ro và ngăn image không đạt yêu cầu đi vào production.
+A trustworthy image delivery pipeline generates and retains evidence at the right moments: checking source before building, generating SBOMs and scanning images after building, signing digests once policy gates pass, and verifying signatures and attestations prior to deployment. When all evidence points to an immutable artifact and is re-verified in the runtime environment, operations teams can trace provenance, assess risk, and prevent non-compliant images from reaching production.

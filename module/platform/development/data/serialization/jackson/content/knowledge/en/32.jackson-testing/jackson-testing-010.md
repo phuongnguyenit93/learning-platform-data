@@ -1,20 +1,20 @@
-# Kiểm thử dữ liệu dư, tên trường trùng và cú pháp mở rộng
+# Testing Trailing Data, Duplicate Keys, and Extended Syntax
 
-JSON có cú pháp tương đối chặt chẽ: tên property và string phải dùng dấu nháy kép, object không được có dấu phẩy thừa ở cuối, và một JSON document chỉ có một root value. Tuy nhiên, dữ liệu thực tế đôi khi chứa nhiều nội dung sau root, tên field bị lặp hoặc cú pháp mở rộng do một thư viện khác sinh ra.
+JSON has a relatively strict syntax: property names and strings must use double quotes, objects cannot have trailing commas, and a JSON document contains a single root value. In real-world systems, however, data sometimes contains extra content after the root, repeated field names, or non-standard syntax emitted by another tool.
 
-Khi kiểm thử Jackson, cần phân biệt ba nhóm vấn đề:
+When testing Jackson, distinguish three categories of issues:
 
-- **Dữ liệu dư sau root (trailing tokens):** sau một JSON value hoàn chỉnh còn một value hoặc token khác trong cùng input.
-- **Tên trường trùng (duplicate object keys):** cùng một object chứa một property name nhiều lần.
-- **Cú pháp mở rộng (non-standard JSON syntax):** ví dụ single quotes, unquoted field names, comment hoặc trailing comma.
+- **Trailing tokens (extra data after root):** another value or token follows a complete JSON value in the same input.
+- **Duplicate object keys:** the same object contains a property name more than once.
+- **Non-standard JSON syntax:** such as single quotes, unquoted field names, comments, or trailing commas.
 
-Ngoài ra còn có **unknown properties**: JSON object có một key mà DTO Java không khai báo. Đây là một vấn đề khác với trailing tokens và duplicate keys. Jackson có các feature riêng cho từng trường hợp; bật một feature không tự giải quyết các trường hợp còn lại.
+There are also **unknown properties**: a JSON object contains a key not declared on the Java DTO. That is distinct from trailing tokens and duplicate keys. Jackson has dedicated features for each case; enabling one feature does not automatically handle the others.
 
-Trong API nhận JSON từ client hoặc hệ thống bên ngoài, nên giữ parser strict theo chuẩn JSON và chủ động bật các kiểm tra cần thiết. Nếu phải đọc dữ liệu legacy có cú pháp mở rộng, hãy cô lập chế độ lenient ở đúng boundary thay vì nới lỏng mọi mapper trong ứng dụng.
+In APIs receiving JSON from clients or external systems, keep the parser strict to standard JSON and explicitly enable required checks. If you must read legacy data using extended syntax, isolate lenient mode at the boundary instead of relaxing every mapper in the application.
 
-## 1. Phân biệt bốn loại dữ liệu không mong đợi
+## 1. Distinguishing Four Types of Unexpected Data
 
-Giả sử DTO:
+Suppose we have a DTO:
 
 ```java
 public class UserRequest {
@@ -39,20 +39,20 @@ public class UserRequest {
 }
 ```
 
-Các input sau không cùng một loại lỗi:
+The following inputs are not the same kind of error:
 
-| Loại | Ví dụ | Cơ chế Jackson liên quan |
+| Category | Example | Relevant Jackson mechanism |
 |---|---|---|
 | Unknown property | `{"name":"An","age":20,"role":"ADMIN"}` | `FAIL_ON_UNKNOWN_PROPERTIES`, `@JsonIgnoreProperties`, `@JsonAnySetter` |
 | Duplicate property | `{"name":"An","name":"Binh"}` | `StreamReadFeature.STRICT_DUPLICATE_DETECTION` |
 | Trailing root value | `{"name":"An","age":20} {"name":"Binh","age":21}` | `FAIL_ON_TRAILING_TOKENS` |
-| Non-standard syntax | `{'name':'An','age':20}` | `JsonReadFeature` và parser configuration |
+| Non-standard syntax | `{'name':'An','age':20}` | `JsonReadFeature` and parser configuration |
 
-Một request có thể đồng thời chứa nhiều vấn đề, ví dụ một object có duplicate key và sau đó còn một root value khác. Khi kiểm thử, nên tạo test riêng cho từng điều kiện để biết feature nào đang chịu trách nhiệm.
+A single request can exhibit multiple issues simultaneously, such as an object with duplicate keys followed by a second root value. When testing, write separate tests for each condition so it is clear which feature is responsible.
 
-## 2. Strict JSON là điểm bắt đầu
+## 2. Strict JSON Is the Starting Point
 
-JSON chuẩn yêu cầu tên property và string được đặt trong dấu nháy kép. Ví dụ hợp lệ:
+Standard JSON requires property names and strings to be enclosed in double quotes. Valid example:
 
 ```json
 {
@@ -61,7 +61,7 @@ JSON chuẩn yêu cầu tên property và string được đặt trong dấu nh�
 }
 ```
 
-Các dạng sau không thuộc cú pháp JSON chuẩn:
+The following forms are not standard JSON syntax:
 
 ```text
 {'name': 'An'}       // single quotes
@@ -71,9 +71,9 @@ Các dạng sau không thuộc cú pháp JSON chuẩn:
 {/* comment */ "age": 20}
 ```
 
-Jackson mặc định đọc JSON theo cú pháp strict. Những cú pháp mở rộng chỉ được chấp nhận khi ứng dụng bật parser feature tương ứng. Đây là một lựa chọn có chủ đích: nếu mọi parser đều tự động chấp nhận extension, dữ liệu không chuẩn có thể lan rộng và tạo khác biệt giữa các parser trong hệ thống.
+By default, Jackson parses JSON in strict mode. Non-standard syntax extensions are accepted only when the application explicitly enables the corresponding parser feature. This is intentional: if every parser enabled extensions by default, non-standard data would spread and create discrepancies across parsers in the system.
 
-Một cấu hình strict có thể được tạo rõ ràng:
+A strict configuration can be declared explicitly:
 
 ```java
 JsonFactory factory = JsonFactory.builder().build();
@@ -81,44 +81,44 @@ ObjectMapper mapper = new ObjectMapper(factory)
     .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
 ```
 
-Factory giữ parser strict theo mặc định; `FAIL_ON_TRAILING_TOKENS` bổ sung kiểm tra rằng input chỉ chứa một root value. Duplicate detection là một feature riêng và có thể bật thêm khi contract yêu cầu.
+The factory keeps the parser strict by default; `FAIL_ON_TRAILING_TOKENS` adds verification that input contains only one root value. Duplicate detection is a separate feature that can be enabled whenever required by the contract.
 
-## 3. Kiểm tra dữ liệu dư sau root bằng FAIL_ON_TRAILING_TOKENS
+## 3. Checking Extra Data After Root with FAIL_ON_TRAILING_TOKENS
 
-Một JSON document có một root value. Nhưng một input stream có thể chứa thêm dữ liệu sau root:
+A JSON document has one root value. Yet an input stream might contain extra data after the root:
 
 ```json
 {"name":"An","age":20} {"name":"Binh","age":21}
 ```
 
-Nếu ứng dụng mong đợi đúng một `UserRequest`, object đầu tiên có thể được bind thành công trong khi phần còn lại không được xử lý theo ý định của API. Tình huống tương tự xảy ra với garbage sau JSON:
+If an application expects a single `UserRequest`, the first object could bind successfully while the remainder goes unnoticed contrary to API intent. The same issue occurs with garbage trailing valid JSON:
 
 ```text
 {"name":"An","age":20} unexpected-data
 ```
 
-Để yêu cầu không còn token sau root value, bật:
+To require that no tokens remain after the root value, enable:
 
 ```java
 ObjectMapper mapper = new ObjectMapper()
     .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
 ```
 
-Khi bật feature, Jackson kiểm tra phần còn lại của input sau khi deserialize root value. Nếu có token khác, thao tác đọc thất bại bằng lỗi mapping/parsing.
+When enabled, Jackson inspects the remainder of the input after deserializing the root value. If another token appears, reading fails with a mapping/parsing error.
 
-### 3.1. Vì sao nên bật cho API nhận một document?
+### 3.1. Why Enable This for Single-Document APIs?
 
-Nếu endpoint nhận một JSON object duy nhất, phần dữ liệu dư thường biểu thị:
+If an endpoint expects one JSON object, trailing data usually indicates:
 
-- Client gửi nhầm hai document vào một body.
-- Producer nối nhầm payload.
-- Một thành phần chỉ đọc phần đầu của stream.
-- Input bị chèn thêm dữ liệu ngoài contract.
-- Một lớp validation kiểm tra khác phần body mà lớp binding xử lý.
+- The client accidentally sent two documents in a single body.
+- A producer concatenated payloads incorrectly.
+- A component read only the start of the stream.
+- Extra out-of-contract data was injected into the input.
+- A validation layer inspected a different portion of the body than the binding layer processed.
 
-Fail sớm giúp tránh tình trạng tầng gateway, tầng signature validation và tầng application diễn giải cùng body theo các cách khác nhau.
+Failing early prevents gateways, signature verification layers, and application code from interpreting the same body differently.
 
-### 3.2. Test trailing token
+### 3.2. Testing Trailing Tokens
 
 ```java
 class TrailingTokenTest {
@@ -146,13 +146,13 @@ class TrailingTokenTest {
 }
 ```
 
-Nên test cả root value thứ hai hợp lệ lẫn ký tự không hợp lệ sau root. Chúng chứng minh hai dạng dữ liệu dư đều bị từ chối.
+Test both a valid second root value and invalid trailing characters after the root. Together they prove both forms of trailing data are rejected.
 
-### 3.3. Khi nào không bật FAIL_ON_TRAILING_TOKENS?
+### 3.3. When Should FAIL_ON_TRAILING_TOKENS Not Be Enabled?
 
-Một số giao thức cố ý truyền nhiều root values nối tiếp nhau trong cùng stream. Ví dụ một file có thể là sequence của nhiều JSON object chứ không phải một JSON array. Khi đó, mỗi root value là một record hợp lệ theo framing của giao thức.
+Some protocols intentionally stream multiple root values sequentially in a single stream. For example, a file may contain a sequence of JSON objects rather than a JSON array. In that case, each root value is a valid record according to the protocol framing.
 
-Không dùng `readValue()` một lần rồi bỏ qua phần còn lại. Dùng API đọc sequence như `MappingIterator`/`ObjectReader.readValues()` hoặc đọc parser theo vòng lặp để xử lý từng root value:
+Do not call `readValue()` once and ignore the rest. Use sequence-reading APIs such as `MappingIterator`/`ObjectReader.readValues()` or loop over the parser to process each root value:
 
 ```java
 try (MappingIterator<UserRequest> iterator = mapper
@@ -165,11 +165,11 @@ try (MappingIterator<UserRequest> iterator = mapper
 }
 ```
 
-Ở chế độ sequence, cần định nghĩa ranh giới record và xử lý record lỗi. Không nên bật `FAIL_ON_TRAILING_TOKENS` trên một reader chuyên đọc nhiều root values vì chính feature đó sẽ từ chối value thứ hai.
+In sequence mode, define record boundaries and error handling for malformed records. Never enable `FAIL_ON_TRAILING_TOKENS` on a reader dedicated to reading multiple root values, because that feature will reject the second value.
 
-## 4. Unknown property không phải trailing token
+## 4. Unknown Properties Are Not Trailing Tokens
 
-Unknown property là key nằm bên trong object nhưng không được DTO nhận diện:
+An unknown property is a key inside an object that is not recognized by the DTO:
 
 ```json
 {
@@ -179,23 +179,23 @@ Unknown property là key nằm bên trong object nhưng không được DTO nh�
 }
 ```
 
-Nếu `UserRequest` không có property `department`, Jackson xử lý theo `DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES` (được bật mặc định trong cấu hình Databind thông thường, trừ khi annotation/handler xử lý khác).
+If `UserRequest` has no `department` property, Jackson behaves according to `DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES` (enabled by default in typical Databind configurations unless annotations or handlers override it).
 
-Tắt feature:
+Disabling the feature:
 
 ```java
 mapper.disable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES);
 ```
 
-sẽ cho phép bỏ qua unknown properties. Cấu hình này không kiểm tra dữ liệu sau root và không phát hiện duplicate keys.
+allows unknown properties to be ignored. This setting does not check for trailing data after the root and does not detect duplicate keys.
 
-Nếu cần giữ dữ liệu mở, dùng `@JsonAnySetter`; nếu cần bỏ qua unknown key ở một DTO, có thể dùng `@JsonIgnoreProperties(ignoreUnknown = true)`. Với API strict, giữ hành vi fail để phát hiện field gõ sai hoặc schema drift.
+If open-ended data must be retained, use `@JsonAnySetter`; if unknown keys should be ignored on one DTO, use `@JsonIgnoreProperties(ignoreUnknown = true)`. For strict APIs, keep failure enabled to catch misspelled fields and schema drift.
 
-## 5. Tên trường trùng trong cùng một object
+## 5. Duplicate Field Names Within the Same Object
 
-JSON object không nên có các member name trùng nhau. RFC 8259 nói tên nên là duy nhất; khi tên bị lặp, behavior của receiver có thể khác nhau. Một số implementation giữ giá trị đầu, một số giữ giá trị cuối, và một số từ chối.
+JSON objects should not contain duplicate member names. RFC 8259 states that names should be unique; when names repeat, receiver behavior varies across implementations. Some keep the first value, some keep the last value, and some reject the payload.
 
-Ví dụ:
+Example:
 
 ```json
 {
@@ -204,17 +204,17 @@ Ví dụ:
 }
 ```
 
-Nếu producer, gateway, signature verifier và consumer chọn cách xử lý khác nhau, cùng một message có thể mang ý nghĩa khác nhau ở mỗi tầng. Đây là lý do duplicate detection quan trọng với request có quyền hạn, cấu hình hoặc dữ liệu tài chính.
+If a producer, gateway, signature verifier, and consumer resolve duplicates differently, the same message can mean different things at different layers. That is why duplicate detection matters for requests carrying permissions, configurations, or financial data.
 
-### 5.1. Hành vi khi không bật duplicate detection
+### 5.1. Behavior Without Duplicate Detection
 
-Nếu parser không kiểm tra duplicate key, Jackson thường tiếp tục đọc cả hai field. Trong data binding thông thường, property có thể được gán nhiều lần và giá trị đọc sau cùng thường ghi đè giá trị trước. Với `Map` hoặc tree, entry trùng tên cũng có thể bị ghi đè.
+If the parser does not check for duplicate keys, Jackson normally continues reading both fields. In standard data binding, the property is assigned multiple times and the last value typically overwrites earlier ones. In a `Map` or tree, duplicate entries can similarly overwrite prior entries.
 
-Không nên dựa vào last-wins behavior như một phần của contract. Consumer khác có thể chọn first-wins hoặc reject. Nếu key phải duy nhất, hãy yêu cầu parser phát hiện duplicate.
+Do not rely on last-wins behavior as part of a contract. Another consumer may apply first-wins or reject. If keys must be unique, configure the parser to detect duplicates.
 
-### 5.2. Bật STRICT_DUPLICATE_DETECTION
+### 5.2. Enabling STRICT_DUPLICATE_DETECTION
 
-Trong Jackson Core hiện đại, dùng `StreamReadFeature.STRICT_DUPLICATE_DETECTION` khi tạo `JsonFactory`:
+In modern Jackson Core, enable `StreamReadFeature.STRICT_DUPLICATE_DETECTION` when constructing `JsonFactory`:
 
 ```java
 JsonFactory factory = JsonFactory.builder()
@@ -224,15 +224,15 @@ JsonFactory factory = JsonFactory.builder()
 ObjectMapper mapper = new ObjectMapper(factory);
 ```
 
-Khi parser gặp cùng một property name lần thứ hai trong cùng object, nó ném lỗi thay vì tiếp tục âm thầm.
+When the parser encounters the same property name a second time within the same object, it throws an error instead of silently continuing.
 
-Feature này kiểm tra duplicate ở parser level, nên có tác dụng với nhiều kiểu đích như POJO, Map và tree model. Parser giữ trạng thái tên field của object đang đọc; vì vậy có thêm chi phí bộ nhớ và CPU. Bật khi tính đúng đắn/security của contract quan trọng hơn phần overhead đó, rồi benchmark trên workload thực tế.
+Because this feature operates at the parser level, it covers multiple target types including POJOs, `Map`s, and the tree model. The parser tracks seen field names for the object currently being read, incurring modest memory and CPU overhead. Enable it when contract correctness or security outweighs that overhead, and benchmark on realistic workloads.
 
-Ở API cũ, có thể gặp cách cấu hình tương đương qua `JsonParser.Feature.STRICT_DUPLICATE_DETECTION`. Đây là API cũ/alias; với code mới, ưu tiên `StreamReadFeature` và kiểm tra Javadoc của Jackson version dự án.
+In older APIs, you may see equivalent configuration via `JsonParser.Feature.STRICT_DUPLICATE_DETECTION`. That is a legacy API/alias; in new code, prefer `StreamReadFeature` and check the Javadoc for your project's Jackson version.
 
-### 5.3. Duplicate key ở object lồng nhau
+### 5.3. Duplicate Keys in Nested Objects
 
-Duplicate detection áp dụng theo từng object, bao gồm object lồng nhau:
+Duplicate detection applies per object, including nested objects:
 
 ```json
 {
@@ -243,9 +243,9 @@ Duplicate detection áp dụng theo từng object, bao gồm object lồng nhau:
 }
 ```
 
-Trong ví dụ, duplicate nằm bên trong object `user`. Parser strict sẽ từ chối khi đọc lần xuất hiện thứ hai của `name` trong object đó.
+In this example, the duplicate lies inside the `user` object. A strict parser rejects it upon reading the second occurrence of `name` inside that object.
 
-Hai object khác nhau có thể có cùng key hợp lệ:
+Two distinct objects can validly use the same key:
 
 ```json
 {
@@ -254,11 +254,11 @@ Hai object khác nhau có thể có cùng key hợp lệ:
 }
 ```
 
-Tên `city` xuất hiện ở hai object khác nhau nên không phải duplicate trong cùng một object.
+The name `city` appears in two different objects, so it is not a duplicate within any single object.
 
-## 6. Duplicate detection khi đọc JsonNode
+## 6. Duplicate Detection When Reading JsonNode
 
-Jackson có thêm `DeserializationFeature.FAIL_ON_READING_DUP_TREE_KEY`, dành riêng cho việc đọc tree model:
+Jackson also provides `DeserializationFeature.FAIL_ON_READING_DUP_TREE_KEY`, specifically for reading the tree model:
 
 ```java
 ObjectMapper treeMapper = new ObjectMapper()
@@ -269,18 +269,18 @@ JsonNode node = treeMapper.readTree(
 );
 ```
 
-Feature này yêu cầu tree deserializer báo lỗi khi gặp duplicate key trong một tree object. Nó không thay thế parser-level `STRICT_DUPLICATE_DETECTION` cho mọi kiểu data binding.
+This feature instructs the tree deserializer to fail upon encountering duplicate keys inside a tree object. It does not replace parser-level `STRICT_DUPLICATE_DETECTION` across all data-binding targets.
 
-Phân biệt:
+Distinction:
 
-| Feature | Phạm vi |
+| Feature | Scope |
 |---|---|
-| `StreamReadFeature.STRICT_DUPLICATE_DETECTION` | Parser-level; phát hiện duplicate khi đọc token cho POJO, Map, tree và các target khác |
-| `DeserializationFeature.FAIL_ON_READING_DUP_TREE_KEY` | Tree model; phát hiện duplicate trong quá trình tạo `JsonNode` |
+| `StreamReadFeature.STRICT_DUPLICATE_DETECTION` | Parser-level; catches duplicates while reading tokens for POJOs, Maps, trees, and other targets |
+| `DeserializationFeature.FAIL_ON_READING_DUP_TREE_KEY` | Tree model; catches duplicates while building `JsonNode` |
 
-Nếu ứng dụng chỉ đọc JSON thành POJO, bật `FAIL_ON_READING_DUP_TREE_KEY` không phải cách tổng quát để bảo vệ duplicate keys. Dùng parser-level strict duplicate detection.
+If an application binds JSON directly into POJOs, enabling `FAIL_ON_READING_DUP_TREE_KEY` alone does not protect against duplicate keys generally. Use parser-level strict duplicate detection.
 
-### 6.1. Test duplicate key với POJO
+### 6.1. Testing Duplicate Keys with POJOs
 
 ```java
 class DuplicateKeyTest {
@@ -306,7 +306,7 @@ class DuplicateKeyTest {
 }
 ```
 
-### 6.2. Test duplicate key với tree
+### 6.2. Testing Duplicate Keys with Trees
 
 ```java
 @Test
@@ -321,17 +321,17 @@ void rejectsDuplicateKeyWhenReadingTree() {
 }
 ```
 
-Hai test xác nhận hai cơ chế khác nhau. Trong ứng dụng yêu cầu duplicate bị từ chối ở mọi target, nên cấu hình parser-level feature trên factory dùng chung.
+These two tests verify two distinct mechanisms. In applications requiring duplicate rejection across all target types, configure the parser-level feature on the shared factory.
 
-## 7. Cú pháp mở rộng: single quotes
+## 7. Extended Syntax: Single Quotes
 
-Một số file cấu hình hoặc payload do công cụ nội bộ tạo ra dùng dấu nháy đơn:
+Some configuration files or payloads produced by internal tools use single quotes:
 
 ```text
 {'name': 'An', 'age': 20}
 ```
 
-Đây không phải JSON chuẩn. Jackson có thể chấp nhận nếu bật `JsonReadFeature.ALLOW_SINGLE_QUOTES`:
+This is not standard JSON. Jackson can accept it if `JsonReadFeature.ALLOW_SINGLE_QUOTES` is enabled:
 
 ```java
 JsonFactory factory = JsonFactory.builder()
@@ -341,17 +341,17 @@ JsonFactory factory = JsonFactory.builder()
 ObjectMapper lenientMapper = new ObjectMapper(factory);
 ```
 
-Chỉ bật khi input contract thực sự cho phép extension này. Nếu endpoint công khai tuyên bố nhận JSON chuẩn, hãy giữ strict mode và yêu cầu producer gửi double quotes.
+Enable this only when the input contract genuinely permits the extension. If a public endpoint advertises standard JSON, keep strict mode and require producers to send double quotes.
 
-## 8. Cú pháp mở rộng: tên field không có dấu nháy
+## 8. Extended Syntax: Unquoted Field Names
 
-Một số cấu hình viết key không quote:
+Some configurations write keys without quotes:
 
 ```text
 {name: "An", age: 20}
 ```
 
-Bật `JsonReadFeature.ALLOW_UNQUOTED_FIELD_NAMES` để chấp nhận:
+Enable `JsonReadFeature.ALLOW_UNQUOTED_FIELD_NAMES` to accept it:
 
 ```java
 JsonFactory factory = JsonFactory.builder()
@@ -359,11 +359,11 @@ JsonFactory factory = JsonFactory.builder()
     .build();
 ```
 
-Tên field không quote không thuộc JSON chuẩn. Cú pháp này có thể gây khác biệt khi chuyển dữ liệu sang parser khác hoặc qua API gateway. Chỉ bật cho nguồn dữ liệu legacy có kiểm soát.
+Unquoted field names are not standard JSON. This syntax can introduce incompatibilities when forwarded to other parsers or through API gateways. Enable only for controlled legacy sources.
 
-## 9. Cú pháp mở rộng: comments
+## 9. Extended Syntax: Comments
 
-JSON chuẩn không cho phép comment. Jackson có thể bật Java-style comments:
+Standard JSON forbids comments. Jackson can enable Java-style comments:
 
 ```text
 {
@@ -374,7 +374,7 @@ JSON chuẩn không cho phép comment. Jackson có thể bật Java-style commen
 }
 ```
 
-Bật:
+Enable:
 
 ```java
 JsonFactory factory = JsonFactory.builder()
@@ -382,7 +382,7 @@ JsonFactory factory = JsonFactory.builder()
     .build();
 ```
 
-Jackson cũng có `ALLOW_YAML_COMMENTS` cho comment bắt đầu bằng `#` trong một số dạng input:
+Jackson also provides `ALLOW_YAML_COMMENTS` for `#`-prefixed comments in supported input styles:
 
 ```text
 {
@@ -390,11 +390,11 @@ Jackson cũng có `ALLOW_YAML_COMMENTS` cho comment bắt đầu bằng `#` tron
 }
 ```
 
-Không nhầm parser chấp nhận comment với JSON contract chuẩn. Nếu dữ liệu được gửi qua nhiều công cụ, comment có thể bị từ chối ở tầng khác.
+Do not confuse a comment-accepting parser with a standard JSON contract. If data passes through other tools, comments may be rejected by downstream layers.
 
-## 10. Cú pháp mở rộng: trailing comma
+## 10. Extended Syntax: Trailing Commas
 
-JSON chuẩn không cho dấu phẩy sau phần tử cuối:
+Standard JSON forbids a comma after the last element:
 
 ```text
 {
@@ -403,7 +403,7 @@ JSON chuẩn không cho dấu phẩy sau phần tử cuối:
 }
 ```
 
-Jackson có thể cho phép bằng `JsonReadFeature.ALLOW_TRAILING_COMMA`:
+Jackson can permit this via `JsonReadFeature.ALLOW_TRAILING_COMMA`:
 
 ```java
 JsonFactory factory = JsonFactory.builder()
@@ -411,55 +411,55 @@ JsonFactory factory = JsonFactory.builder()
     .build();
 ```
 
-Feature này cho phép dấu phẩy cuối trong object hoặc array. Nó khác `ALLOW_MISSING_VALUES`: dấu phẩy thừa ở cuối không đồng nghĩa với một phần tử array bị thiếu ở giữa.
+This feature permits trailing commas in objects or arrays. It differs from `ALLOW_MISSING_VALUES`: a trailing comma at the end is not the same as an omitted array element in the middle.
 
-## 11. Cú pháp mở rộng: số có leading zero hoặc dạng không chuẩn
+## 11. Extended Syntax: Numbers with Leading Zeros or Non-Standard Forms
 
-JSON number chuẩn không cho leading zero tùy ý:
+Standard JSON numbers forbid arbitrary leading zeros:
 
 ```text
 {"age": 020}
 ```
 
-Có thể bật `JsonReadFeature.ALLOW_LEADING_ZEROS_FOR_NUMBERS` nếu phải đọc dữ liệu legacy. Nhưng việc cho phép leading zero có thể tạo khác biệt với parser khác và gây nhầm lẫn giữa số thập phân, mã định danh hoặc số có padding.
+You can enable `JsonReadFeature.ALLOW_LEADING_ZEROS_FOR_NUMBERS` when reading legacy data. However, allowing leading zeros can diverge from other parsers and blur decimal numbers, identifier codes, or zero-padded values.
 
-Một số extension khác có thể được bật riêng theo Jackson version:
+Other numeric extensions available depending on Jackson version:
 
-| Feature | Ví dụ | Lưu ý |
+| Feature | Example | Note |
 |---|---|---|
-| `ALLOW_NON_NUMERIC_NUMBERS` | `NaN`, `Infinity`, `-Infinity` | Không thuộc JSON number chuẩn; không phải mọi ngôn ngữ hỗ trợ cùng semantics |
-| `ALLOW_LEADING_PLUS_SIGN_FOR_NUMBERS` | `+12` | Dấu cộng đầu không thuộc JSON number grammar |
-| `ALLOW_LEADING_DECIMAL_POINT_FOR_NUMBERS` | `.5` | Thiếu phần nguyên |
-| `ALLOW_TRAILING_DECIMAL_POINT_FOR_NUMBERS` | `12.` | Thiếu chữ số sau dấu chấm |
-| `ALLOW_MISSING_VALUES` | `[1,,3]` | Parser có thể biểu diễn vị trí thiếu như null trong array |
+| `ALLOW_NON_NUMERIC_NUMBERS` | `NaN`, `Infinity`, `-Infinity` | Not standard JSON numbers; not all languages share semantics |
+| `ALLOW_LEADING_PLUS_SIGN_FOR_NUMBERS` | `+12` | Leading plus sign is outside JSON number grammar |
+| `ALLOW_LEADING_DECIMAL_POINT_FOR_NUMBERS` | `.5` | Missing integer part |
+| `ALLOW_TRAILING_DECIMAL_POINT_FOR_NUMBERS` | `12.` | Missing digits after decimal point |
+| `ALLOW_MISSING_VALUES` | `[1,,3]` | Parser may represent missing positions as null in arrays |
 
-Các feature mở rộng số được thêm theo từng release. Kiểm tra `JsonReadFeature` của Jackson Core version đang dùng trước khi cấu hình. Không bật tất cả chỉ để “dễ parse”; mỗi extension làm contract rộng hơn và có thể tạo kết quả khác giữa các ngôn ngữ.
+Numeric extension features were introduced across different releases. Check `JsonReadFeature` in your exact Jackson Core version before configuring. Never enable all extensions just to "parse easily"; each extension widens the contract and can cause cross-language discrepancies.
 
-### 11.1. Leading zero không phải numeric precision
+### 11.1. Leading Zeros Are Not Numeric Precision
 
-`020` có thể được một hệ thống xem là số 20, hệ thống khác xem là chuỗi mã `020`, hoặc bị từ chối. Nếu giá trị là identifier có padding, nên khai báo field dạng string thay vì dựa vào permissive numeric parsing.
+`020` may be treated as `20` by one system, as the code string `"020"` by another, or rejected. If a value is a zero-padded identifier, declare the field as a string rather than relying on permissive numeric parsing.
 
-### 11.2. NaN và Infinity
+### 11.2. NaN and Infinity
 
-`NaN` và `Infinity` không thuộc JSON number grammar. Nếu bật `ALLOW_NON_NUMERIC_NUMBERS`, hãy xác định kiểu Java đích và cách consumer khác biểu diễn chúng. Một số ngôn ngữ có float NaN/Infinity nhưng JSON serializer của chúng có thể từ chối hoặc thay bằng null.
+`NaN` and `Infinity` are outside the JSON number grammar. If enabling `ALLOW_NON_NUMERIC_NUMBERS`, define the target Java types and how other consumers represent them. Some languages have floating-point `NaN`/`Infinity`, yet their JSON serializers reject them or emit `null`.
 
-Với API trao đổi đa ngôn ngữ, thường nên dùng null hoặc một trạng thái/representation tường minh thay vì đưa NaN/Infinity vào JSON mở rộng.
+For cross-language APIs, prefer `null` or an explicit status/representation rather than extended-JSON `NaN`/`Infinity`.
 
-## 12. Cú pháp mở rộng: unescaped control characters và escape permissive
+## 12. Extended Syntax: Unescaped Control Characters and Permissive Escapes
 
-JSON string phải escape các control characters theo quy tắc JSON. Ví dụ newline bên trong string phải được ghi thành `\\n`, không phải ký tự xuống dòng thô:
+JSON strings must escape control characters per JSON rules. For example, a newline inside a string must be written as `\n`, not as a raw line break:
 
 ```json
 {"comment":"first line\nsecond line"}
 ```
 
-Jackson có các feature permissive như `ALLOW_UNESCAPED_CONTROL_CHARS` hoặc `ALLOW_BACKSLASH_ESCAPING_ANY_CHARACTER` trong những version hỗ trợ. Chúng có thể giúp đọc file legacy nhưng làm parser chấp nhận input mà consumer strict khác từ chối.
+Jackson has permissive features such as `ALLOW_UNESCAPED_CONTROL_CHARS` or `ALLOW_BACKSLASH_ESCAPING_ANY_CHARACTER` in supporting versions. They can help ingest legacy files, yet allow inputs that strict consumers reject.
 
-Nếu phải bật, hãy giới hạn cho file import hoặc cấu hình migration. Không nên bật trên public API nếu không có yêu cầu tương thích cụ thể.
+If required, restrict them to file imports or migration configurations. Do not enable them on public APIs without an explicit compatibility requirement.
 
-## 13. Gom các extension vào một mapper lenient riêng
+## 13. Grouping Extensions into a Dedicated Lenient Mapper
 
-Nếu phải đọc một nguồn legacy dùng nhiều extension, có thể tạo mapper riêng:
+When reading a legacy source that uses multiple extensions, create a dedicated mapper:
 
 ```java
 JsonFactory legacyFactory = JsonFactory.builder()
@@ -473,28 +473,28 @@ ObjectMapper legacyMapper = new ObjectMapper(legacyFactory)
     .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
 ```
 
-Mapper này chấp nhận một số extension cú pháp nhưng vẫn yêu cầu chỉ có một root value. Đây là điểm quan trọng: **lenient syntax không đồng nghĩa với chấp nhận dữ liệu dư**.
+This mapper accepts specific syntax extensions while still enforcing a single root value. This is a critical point: **lenient syntax does not mean accepting trailing data**.
 
-Giữ mapper strict cho API và mapper lenient cho file legacy/import. Không thay đổi cấu hình của một mapper singleton theo từng request.
+Keep a strict mapper for APIs and a lenient mapper for legacy/import files. Never mutate a singleton mapper per request.
 
-### 13.1. Strict và lenient có thể chia sẻ DTO
+### 13.1. Strict and Lenient Mappers Can Share DTOs
 
-Hai mapper có thể bind cùng DTO:
+Both mappers can bind to the same DTO:
 
 ```java
 UserRequest strictValue = strictMapper.readValue(strictJson, UserRequest.class);
 UserRequest legacyValue = legacyMapper.readValue(legacyJson, UserRequest.class);
 ```
 
-DTO không cần biết input dùng single quotes hay comments. Cú pháp là trách nhiệm của parser; validation object là bước tiếp theo.
+The DTO does not need to know whether inputs used single quotes or comments. Syntax belongs to the parser; object validation is the next step.
 
-### 13.2. Không ghi output theo cú pháp mở rộng
+### 13.2. Do Not Emit Extended Syntax in Output
 
-Các `JsonReadFeature` điều khiển parser đọc input. Serializer Jackson vẫn tạo JSON theo representation chuẩn thông thường. Không nên coi việc reader chấp nhận extension là lý do để producer xuất extension đó ra ngoài.
+`JsonReadFeature` controls parser input handling. Jackson serializers still emit standard JSON representations. Never treat a reader's acceptance of syntax extensions as justification for producers to emit non-standard JSON.
 
-## 14. Cấu hình strict để kiểm thử contract API
+## 14. Strict Configuration for Testing API Contracts
 
-Một mapper strict cho endpoint nhận một JSON document có thể bật cả trailing token check và duplicate detection:
+A strict mapper for an endpoint accepting a single JSON document can enable both trailing-token checks and duplicate detection:
 
 ```java
 JsonFactory strictFactory = JsonFactory.builder()
@@ -506,18 +506,18 @@ ObjectMapper strictMapper = new ObjectMapper(strictFactory)
     .enable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES);
 ```
 
-Ở đây:
+Here:
 
-- Parser mặc định từ chối cú pháp JSON mở rộng.
-- `STRICT_DUPLICATE_DETECTION` từ chối tên key lặp trong một object.
-- `FAIL_ON_TRAILING_TOKENS` từ chối root value hoặc token dư sau document.
-- `FAIL_ON_UNKNOWN_PROPERTIES` từ chối property không có trong DTO.
+- The default parser rejects extended JSON syntax.
+- `STRICT_DUPLICATE_DETECTION` rejects duplicate keys in the same object.
+- `FAIL_ON_TRAILING_TOKENS` rejects extra root values or tokens after the document.
+- `FAIL_ON_UNKNOWN_PROPERTIES` rejects properties absent from the DTO.
 
-Ba feature Databind/parser này giải quyết ba nhóm vấn đề riêng. Nếu DTO có `@JsonIgnoreProperties(ignoreUnknown = true)` hoặc `@JsonAnySetter`, chính sách unknown property có thể khác cho kiểu đó.
+These Databind/parser features address separate concerns. If a DTO carries `@JsonIgnoreProperties(ignoreUnknown = true)` or `@JsonAnySetter`, unknown-property handling may differ for that type.
 
-## 15. Kiểm thử cú pháp mở rộng bị từ chối ở strict mapper
+## 15. Testing That Extended Syntax Is Rejected by Strict Mappers
 
-Nên có test xác nhận strict mapper từ chối các extension mà contract không cho phép:
+Include tests verifying that the strict mapper rejects extensions prohibited by the contract:
 
 ```java
 class StrictJsonSyntaxTest {
@@ -550,9 +550,9 @@ class StrictJsonSyntaxTest {
 }
 ```
 
-Các test chỉ xác nhận parser strict. Nếu project có một mapper khác do framework tạo, cần test chính mapper được inject trong controller hoặc integration test, không chỉ test một `new ObjectMapper()` độc lập.
+These tests confirm parser strictness. If the project uses another mapper created by a framework, test the actual mapper injected into controllers or integration tests rather than only an isolated `new ObjectMapper()`.
 
-## 16. Kiểm thử mapper lenient nhưng vẫn kiểm soát được dữ liệu dư
+## 16. Testing a Lenient Mapper While Still Guarding Trailing Data
 
 ```java
 class LegacyJsonSyntaxTest {
@@ -586,48 +586,48 @@ class LegacyJsonSyntaxTest {
 }
 ```
 
-Mapper lenient chỉ chấp nhận các extension đã bật. Nó vẫn từ chối duplicate keys nếu parser-level duplicate detection được bật và vẫn từ chối trailing root value nếu `FAIL_ON_TRAILING_TOKENS` được bật.
+The lenient mapper accepts only enabled extensions. It still rejects duplicate keys when parser-level duplicate detection is enabled and still rejects trailing root values when `FAIL_ON_TRAILING_TOKENS` is enabled.
 
-## 17. Kiểm thử theo matrix thay vì chỉ một ví dụ
+## 17. Testing by Matrix Instead of a Single Example
 
-Một bộ test nên xác nhận từng điều kiện độc lập:
+A test suite should verify each condition independently:
 
-| Input case | Strict mapper | Mapper legacy có bật feature tương ứng |
+| Input case | Strict mapper | Legacy mapper with matching feature enabled |
 |---|---|---|
-| JSON chuẩn | Chấp nhận | Chấp nhận |
-| Single quotes | Từ chối | Chấp nhận nếu bật `ALLOW_SINGLE_QUOTES` |
-| Unquoted field name | Từ chối | Chấp nhận nếu bật `ALLOW_UNQUOTED_FIELD_NAMES` |
-| Java comment | Từ chối | Chấp nhận nếu bật `ALLOW_JAVA_COMMENTS` |
-| Trailing comma | Từ chối | Chấp nhận nếu bật `ALLOW_TRAILING_COMMA` |
-| Duplicate key | Từ chối khi bật strict duplicate detection | Vẫn từ chối nếu feature được bật |
-| Second root value | Từ chối khi bật `FAIL_ON_TRAILING_TOKENS` | Vẫn từ chối nếu feature được bật |
-| Unknown property | Theo `FAIL_ON_UNKNOWN_PROPERTIES`/annotation | Theo cấu hình Databind riêng |
-| Leading zero | Từ chối mặc định | Chấp nhận nếu bật feature tương ứng |
+| Standard JSON | Accept | Accept |
+| Single quotes | Reject | Accept if `ALLOW_SINGLE_QUOTES` enabled |
+| Unquoted field name | Reject | Accept if `ALLOW_UNQUOTED_FIELD_NAMES` enabled |
+| Java comment | Reject | Accept if `ALLOW_JAVA_COMMENTS` enabled |
+| Trailing comma | Reject | Accept if `ALLOW_TRAILING_COMMA` enabled |
+| Duplicate key | Reject when strict duplicate detection enabled | Still reject if feature enabled |
+| Second root value | Reject when `FAIL_ON_TRAILING_TOKENS` enabled | Still reject if feature enabled |
+| Unknown property | Per `FAIL_ON_UNKNOWN_PROPERTIES`/annotations | Per separate Databind configuration |
+| Leading zero | Reject by default | Accept if corresponding feature enabled |
 
-Không cần bật mọi extension trong một test. Test riêng giúp khi một cấu hình thay đổi, biết chính xác behavior nào đã thay đổi.
+Do not enable every extension in one test. Isolated tests pinpoint which behavior changed when a configuration changes.
 
-## 18. Rủi ro khi chấp nhận cú pháp mở rộng
+## 18. Risks of Accepting Extended Syntax
 
-Permissive parsing có thể hữu ích cho dữ liệu legacy, nhưng nó tạo ra một số rủi ro:
+Permissive parsing can be useful for legacy data, yet introduces risks:
 
-- **Khác biệt giữa parser:** gateway có thể parse strict trong khi backend parse lenient, hoặc ngược lại.
-- **Signature/canonicalization mismatch:** các tầng có thể chuẩn hóa duplicate keys, whitespace hoặc number representation khác nhau trước khi ký/xác minh.
-- **Schema drift:** producer dần phụ thuộc vào extension mà consumer khác không hỗ trợ.
-- **Input ambiguity:** duplicate keys khiến first-wins/last-wins không thống nhất.
-- **Khó debug:** payload không còn là JSON chuẩn nên nhiều công cụ format/validate không đọc được.
-- **Tăng bề mặt input:** parser phải hỗ trợ nhiều cách viết hơn, làm hợp đồng và test phức tạp hơn.
+- **Parser discrepancies:** a gateway may parse strictly while the backend parses leniently, or vice versa.
+- **Signature/canonicalization mismatches:** layers may normalize duplicate keys, whitespace, or numbers differently prior to signing/verification.
+- **Schema drift:** producers gradually rely on extensions unsupported by other consumers.
+- **Input ambiguity:** duplicate keys cause inconsistent first-wins/last-wins outcomes.
+- **Harder debugging:** payloads are no longer standard JSON, breaking formatters and validators.
+- **Expanded input surface:** parsers accept more encodings, complicating contracts and tests.
 
-Với payload liên quan authentication, authorization, payment hoặc signed request, nên ưu tiên strict syntax và duplicate detection. Nếu một hệ thống bắt buộc phải nhận legacy syntax, normalize ở một boundary được kiểm soát rồi chuyển sang representation chuẩn trước khi các tầng tiếp theo xử lý.
+For payloads involving authentication, authorization, payments, or signed requests, prefer strict syntax and duplicate detection. If a system must ingest legacy syntax, normalize at a controlled boundary into a standard representation before passing to downstream layers.
 
-## 19. Normalization cho dữ liệu legacy
+## 19. Normalizing Legacy Data
 
-Một pipeline có thể chấp nhận input legacy ở bước đầu, sau đó chuyển thành object hoặc canonical JSON chuẩn:
+A pipeline can ingest legacy input at the first step and convert it into an object or standard canonical JSON:
 
 ```text
 Legacy input
     |
     v
-Lenient parser (chỉ các extension cần thiết)
+Lenient parser (only needed extensions)
     |
     v
 JsonNode / DTO
@@ -639,7 +639,7 @@ Validation + normalization
 Strict JSON output / internal model
 ```
 
-Ví dụ:
+Example:
 
 ```java
 JsonNode tree = legacyMapper.readTree(legacyInput);
@@ -648,79 +648,79 @@ validateLegacyTree(tree);
 String canonicalJson = strictMapper.writeValueAsString(tree);
 ```
 
-Đây là normalization theo tree model của Jackson, không phải chuẩn canonical JSON cho chữ ký số. Nếu cần ký payload, cần một canonicalization standard được thống nhất riêng; `writeValueAsString()` không tự bảo đảm thứ tự field hoặc representation byte canonical cho mọi cấu hình.
+This is normalization through Jackson's tree model, not canonical JSON for digital signatures. If signing payloads is required, use an agreed canonicalization standard; `writeValueAsString()` does not guarantee canonical field ordering or byte representations under all configurations.
 
-## 20. Các feature cần nhớ
+## 20. Key Features to Remember
 
-| Feature | Mục đích | Phạm vi |
+| Feature | Purpose | Scope |
 |---|---|---|
-| `DeserializationFeature.FAIL_ON_TRAILING_TOKENS` | Từ chối token/root value sau root đã bind | Sau khi đọc root value |
-| `StreamReadFeature.STRICT_DUPLICATE_DETECTION` | Từ chối key trùng trong cùng object | Parser level, mọi target |
-| `DeserializationFeature.FAIL_ON_READING_DUP_TREE_KEY` | Từ chối duplicate key khi tạo tree | Tree model |
-| `DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES` | Từ chối key không map được vào DTO | Databind property resolution |
-| `JsonReadFeature.ALLOW_SINGLE_QUOTES` | Cho phép single quotes | Parser syntax |
-| `JsonReadFeature.ALLOW_UNQUOTED_FIELD_NAMES` | Cho phép tên field không quote | Parser syntax |
-| `JsonReadFeature.ALLOW_JAVA_COMMENTS` | Cho phép `//` và `/* ... */` | Parser syntax |
-| `JsonReadFeature.ALLOW_YAML_COMMENTS` | Cho phép comment kiểu `#` | Parser syntax |
-| `JsonReadFeature.ALLOW_TRAILING_COMMA` | Cho phép dấu phẩy cuối | Parser syntax |
-| `JsonReadFeature.ALLOW_LEADING_ZEROS_FOR_NUMBERS` | Cho phép số có leading zero | Parser number grammar |
-| `JsonReadFeature.ALLOW_NON_NUMERIC_NUMBERS` | Cho phép NaN/Infinity | Parser number grammar |
-| `JsonReadFeature.ALLOW_MISSING_VALUES` | Cho phép vị trí array bị bỏ trống | Parser array syntax |
+| `DeserializationFeature.FAIL_ON_TRAILING_TOKENS` | Rejects tokens/root values after the bound root | After reading root value |
+| `StreamReadFeature.STRICT_DUPLICATE_DETECTION` | Rejects duplicate keys within an object | Parser level, all targets |
+| `DeserializationFeature.FAIL_ON_READING_DUP_TREE_KEY` | Rejects duplicate keys when building trees | Tree model |
+| `DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES` | Rejects keys unmapped to the DTO | Databind property resolution |
+| `JsonReadFeature.ALLOW_SINGLE_QUOTES` | Allows single quotes | Parser syntax |
+| `JsonReadFeature.ALLOW_UNQUOTED_FIELD_NAMES` | Allows unquoted field names | Parser syntax |
+| `JsonReadFeature.ALLOW_JAVA_COMMENTS` | Allows `//` and `/* ... */` | Parser syntax |
+| `JsonReadFeature.ALLOW_YAML_COMMENTS` | Allows `#`-style comments | Parser syntax |
+| `JsonReadFeature.ALLOW_TRAILING_COMMA` | Allows trailing commas | Parser syntax |
+| `JsonReadFeature.ALLOW_LEADING_ZEROS_FOR_NUMBERS` | Allows numbers with leading zeros | Parser number grammar |
+| `JsonReadFeature.ALLOW_NON_NUMERIC_NUMBERS` | Allows `NaN`/`Infinity` | Parser number grammar |
+| `JsonReadFeature.ALLOW_MISSING_VALUES` | Allows omitted array slots | Parser array syntax |
 
-Các `JsonReadFeature` được thêm qua các phiên bản Jackson Core khác nhau. Kiểm tra Javadoc của đúng version; không giả định mọi constant có mặt trong một dependency cũ. Các feature không được bật mặc định trong parser strict thông thường.
+`JsonReadFeature` flags were added across various Jackson Core versions. Check the Javadoc for your exact version; never assume every constant exists in older dependencies. None of these extensions are enabled by default in standard strict parsers.
 
-## 21. Lưu ý về phiên bản và API
+## 21. Version and API Notes
 
-`JsonReadFeature` là API parser hiện đại cho các extension của JSON. Trong các codebase cũ có thể thấy `JsonParser.Feature.ALLOW_*`; nhiều feature cũ đã được thay thế/đánh dấu deprecated để chuyển sang `JsonReadFeature`.
+`JsonReadFeature` is the modern parser API for JSON extensions. Older codebases may reference `JsonParser.Feature.ALLOW_*`; many older flags were superseded/deprecated in favor of `JsonReadFeature`.
 
-Với duplicate detection, code mới nên ưu tiên `StreamReadFeature.STRICT_DUPLICATE_DETECTION`. Các API cũ qua `JsonParser.Feature.STRICT_DUPLICATE_DETECTION` có thể vẫn tồn tại như compatibility alias tùy version.
+For duplicate detection, new code should prefer `StreamReadFeature.STRICT_DUPLICATE_DETECTION`. Older APIs via `JsonParser.Feature.STRICT_DUPLICATE_DETECTION` may exist as compatibility aliases depending on version.
 
-Luôn đồng bộ `jackson-core`, `jackson-databind` và các module dataformat bằng BOM hoặc version tương thích. Nếu compiler không nhận ra một feature constant, hãy kiểm tra version runtime/compile thực tế thay vì tự thay bằng một tên gần giống.
+Always align `jackson-core`, `jackson-databind`, and dataformat modules using a BOM or matching versions. If the compiler rejects a feature constant, check the actual compile/runtime versions rather than substituting a similarly named flag.
 
-## 22. Những lỗi thường gặp
+## 22. Common Mistakes
 
-**Nhầm trailing root value với unknown property.** `FAIL_ON_TRAILING_TOKENS` kiểm tra dữ liệu sau root; `FAIL_ON_UNKNOWN_PROPERTIES` kiểm tra key bên trong object.
+**Confusing trailing root values with unknown properties.** `FAIL_ON_TRAILING_TOKENS` checks data after the root; `FAIL_ON_UNKNOWN_PROPERTIES` checks keys inside an object.
 
-**Cho rằng Jackson luôn từ chối duplicate keys.** Mặc định parser có thể chấp nhận và quá trình binding có thể ghi đè giá trị trước. Bật `STRICT_DUPLICATE_DETECTION` nếu key phải duy nhất.
+**Assuming Jackson always rejects duplicate keys.** By default, the parser can accept them and binding may overwrite earlier values. Enable `STRICT_DUPLICATE_DETECTION` if keys must be unique.
 
-**Chỉ bật `FAIL_ON_READING_DUP_TREE_KEY` rồi nghĩ POJO cũng được bảo vệ.** Feature đó dành cho tree model. Dùng parser-level duplicate detection cho mọi target.
+**Enabling only `FAIL_ON_READING_DUP_TREE_KEY` and thinking POJOs are protected.** That feature applies only to the tree model. Use parser-level duplicate detection for all targets.
 
-**Bật `FAIL_ON_TRAILING_TOKENS` khi đọc sequence hợp lệ.** Nếu input cố ý chứa nhiều root values, dùng `MappingIterator`/stream reader và định nghĩa framing.
+**Enabling `FAIL_ON_TRAILING_TOKENS` when reading valid sequences.** If inputs intentionally hold multiple root values, use `MappingIterator`/stream readers and define explicit framing.
 
-**Cho rằng bật single quotes cũng bật mọi extension khác.** Mỗi `JsonReadFeature` độc lập; bật đúng extension cần thiết.
+**Assuming enabling single quotes enables all other extensions.** Each `JsonReadFeature` is independent; enable only the needed extensions.
 
-**Coi JSON có comments hoặc trailing comma là JSON chuẩn.** Đây là extension. Document contract và consumer phải biết rõ.
+**Treating JSON with comments or trailing commas as standard JSON.** These are extensions. Document them in the contract so consumers are aware.
 
-**Dùng lenient mapper cho mọi endpoint.** Chế độ permissive làm tăng ambiguity. Tạo mapper riêng cho dữ liệu legacy.
+**Using a lenient mapper for every endpoint.** Permissive mode increases ambiguity. Dedicate a separate mapper to legacy data.
 
-**Dựa vào thứ tự first-wins/last-wins của duplicate keys.** Behavior giữa implementation có thể khác. Reject duplicate thay vì chọn một giá trị.
+**Relying on first-wins or last-wins order for duplicate keys.** Behavior differs across implementations. Reject duplicates instead of picking a value.
 
-**Tự nối nhiều JSON root values nhưng không định nghĩa framing.** Dùng JSON array hoặc sequence protocol có boundary rõ.
+**Concatenating multiple JSON root values without defining framing.** Use a JSON array or a sequence protocol with explicit boundaries.
 
-**Cho rằng serialize lại bằng Jackson tạo canonical JSON.** Output thông thường không phải canonicalization standard cho chữ ký/hash. Dùng quy tắc canonical riêng nếu cần byte identity.
+**Assuming re-serializing with Jackson produces canonical JSON.** Default output is not a canonicalization standard for signatures or hashes. Use dedicated canonicalization rules if byte identity matters.
 
-## 23. Quy trình kiểm thử input Jackson
+## 23. Jackson Input Testing Workflow
 
-1. Xác định endpoint nhận đúng một JSON document hay một sequence nhiều root values.
-2. Bật `FAIL_ON_TRAILING_TOKENS` cho nơi chỉ chấp nhận một document.
-3. Quyết định duplicate key có bị từ chối; bật `STRICT_DUPLICATE_DETECTION` nếu cần.
-4. Nếu đọc `JsonNode`, cân nhắc thêm `FAIL_ON_READING_DUP_TREE_KEY` cho tree-specific protection hoặc dùng parser-level feature chung.
-5. Xác định unknown property policy độc lập với trailing token và duplicate key.
-6. Giữ parser strict cho JSON contract chuẩn.
-7. Nếu phải đọc legacy syntax, bật từng `JsonReadFeature` cần thiết trên một factory/mapper riêng.
-8. Không bật extension chỉ để che lỗi producer; ưu tiên sửa producer nếu có thể.
-9. Viết test cho JSON chuẩn, trailing root value, garbage sau root, duplicate key ở root/nested object, unknown property và từng extension được phép/từ chối.
-10. Chạy test bằng mapper thực tế được inject vào application/framework.
-11. Với signed/security-sensitive input, kiểm tra duplicate handling và normalization nhất quán ở mọi tầng.
-12. Ghi rõ parser policy trong API contract và giữ test fixture trong CI.
+1. Determine whether an endpoint accepts a single JSON document or a sequence of multiple root values.
+2. Enable `FAIL_ON_TRAILING_TOKENS` wherever only a single document is permitted.
+3. Decide whether duplicate keys must be rejected; enable `STRICT_DUPLICATE_DETECTION` if required.
+4. If reading `JsonNode`, consider `FAIL_ON_READING_DUP_TREE_KEY` for tree-specific protection or rely on the shared parser-level feature.
+5. Define the unknown-property policy independently from trailing tokens and duplicate keys.
+6. Keep parsers strict for standard JSON contracts.
+7. If legacy syntax must be read, enable only the required `JsonReadFeature` flags on a dedicated factory/mapper.
+8. Never enable extensions solely to mask producer bugs; fix the producer whenever possible.
+9. Write tests for standard JSON, trailing root values, garbage after root, duplicate keys in root/nested objects, unknown properties, and each permitted/rejected extension.
+10. Run tests against the actual mapper injected into the application/framework.
+11. For signed or security-sensitive inputs, verify consistent duplicate handling and normalization across all layers.
+12. Document parser policies in the API contract and keep test fixtures in CI.
 
-## Kết luận
+## Conclusion
 
-Kiểm thử dữ liệu dư, duplicate keys và cú pháp mở rộng cần dùng đúng feature cho từng lớp. `FAIL_ON_TRAILING_TOKENS` bảo đảm một lần đọc chỉ nhận một root document; `StreamReadFeature.STRICT_DUPLICATE_DETECTION` từ chối key trùng trong object ở parser level; `FAIL_ON_READING_DUP_TREE_KEY` bổ sung kiểm tra dành cho tree model; còn `FAIL_ON_UNKNOWN_PROPERTIES` xử lý key không có trong DTO. Các cú pháp như single quotes, unquoted names, comments, trailing commas và leading zeros chỉ nên được chấp nhận bằng `JsonReadFeature` khi có yêu cầu legacy cụ thể. Giữ mapper strict cho API chuẩn, cô lập mapper lenient cho nguồn đặc biệt, và kiểm thử riêng từng trường hợp để tránh ambiguity giữa producer, gateway và consumer.
+Testing trailing data, duplicate keys, and extended syntax requires applying the right feature at each layer. `FAIL_ON_TRAILING_TOKENS` ensures a single read consumes only one root document; `StreamReadFeature.STRICT_DUPLICATE_DETECTION` rejects duplicate keys inside objects at the parser level; `FAIL_ON_READING_DUP_TREE_KEY` adds protection specifically for the tree model; and `FAIL_ON_UNKNOWN_PROPERTIES` handles keys absent from DTOs. Extensions such as single quotes, unquoted names, comments, trailing commas, and leading zeros should be enabled via `JsonReadFeature` only for specific legacy requirements. Keep strict mappers for standard APIs, isolate lenient mappers to special sources, and test each condition separately to prevent ambiguity across producers, gateways, and consumers.
 
-## Tài liệu tham khảo
+## References
 
-- [RFC 8259 — The JavaScript Object Notation (JSON) Data Interchange Format](https://www.rfc-editor.org/rfc/rfc8259) — JSON grammar và khuyến nghị tên member trong object nên duy nhất.
-- [Jackson Core JsonReadFeature](https://javadoc.io/doc/com.fasterxml.jackson.core/jackson-core/latest/com/fasterxml/jackson/core/json/JsonReadFeature.html) — các parser feature cho cú pháp mở rộng.
+- [RFC 8259 — The JavaScript Object Notation (JSON) Data Interchange Format](https://www.rfc-editor.org/rfc/rfc8259) — JSON grammar and the recommendation that object member names should be unique.
+- [Jackson Core JsonReadFeature](https://javadoc.io/doc/com.fasterxml.jackson.core/jackson-core/latest/com/fasterxml/jackson/core/json/JsonReadFeature.html) — parser features for extended syntax.
 - [Jackson Core StreamReadFeature](https://javadoc.io/doc/com.fasterxml.jackson.core/jackson-core/latest/com/fasterxml/jackson/core/StreamReadFeature.html) — parser-level strict duplicate detection.
-- [Jackson Databind DeserializationFeature](https://javadoc.io/doc/com.fasterxml.jackson.core/jackson-databind/latest/com/fasterxml/jackson/databind/DeserializationFeature.html) — trailing token, unknown property và duplicate tree key features.
+- [Jackson Databind DeserializationFeature](https://javadoc.io/doc/com.fasterxml.jackson.core/jackson-databind/latest/com/fasterxml/jackson/databind/DeserializationFeature.html) — trailing token, unknown property, and duplicate tree key features.

@@ -1,23 +1,23 @@
-# Kiểm tra biểu thức tương tác bằng terraform console
+# Testing Expressions Interactively with terraform console
 
-Terraform dùng biểu thức HCL để kết hợp biến đầu vào, giá trị cục bộ, thuộc tính tài nguyên và hàm thành những giá trị cấu hình cần thiết. Khi một biểu thức trả về kết quả khác mong đợi, việc đọc lại mã nguồn đôi khi chưa đủ để xác định lỗi nằm ở kiểu dữ liệu, toán tử, điều kiện hay cấu trúc collection. `terraform console` cung cấp một môi trường tương tác để nhập biểu thức và quan sát kết quả ngay trong ngữ cảnh của dự án.
+Terraform uses HCL expressions to combine input variables, local values, resource attributes, and functions into required configuration values. When an expression returns an unexpected result, rereading the source code is sometimes not enough to tell whether the error lies in data types, operators, conditions, or collection structures. `terraform console` provides an interactive environment to enter expressions and observe results directly in the project's context.
 
-Trong quy trình quản lý hạ tầng bằng Terraform, console giúp người phát triển thử nghiệm cách tính tên tài nguyên, lọc danh sách, ghép map, tạo subnet CIDR hoặc kiểm tra điều kiện trước khi đưa biểu thức vào resource và module. Công cụ này đặc biệt hữu ích khi cấu hình sử dụng nhiều biến, biểu thức `for`, hàm chuyển đổi hoặc giá trị lồng nhau.
+In Terraform infrastructure management workflows, the console helps developers experiment with resource naming calculations, list filtering, map merging, subnet CIDR calculations, or condition checks before placing expressions into resources and modules. This tool is especially helpful when configurations use many variables, `for` expressions, conversion functions, or nested values.
 
-Sau bài học này, người học có thể:
+After this lesson, learners will be able to:
 
-- Khởi chạy `terraform console` với đúng thư mục cấu hình và bộ biến của môi trường.
-- Đánh giá biến, local, toán tử, biểu thức điều kiện và hàm HCL trong phiên tương tác.
-- Kiểm tra kiểu và cấu trúc của một giá trị bằng `type`.
-- Thử biểu thức `for`, hàm collection và các hàm xử lý chuỗi, số, CIDR.
-- Nhận biết giá trị `null`, lỗi đánh giá và giá trị chưa xác định.
-- Dùng console để khoanh vùng lỗi trước khi chạy `terraform plan` và review thay đổi.
+- Launch `terraform console` with the right configuration directory and environment variable set.
+- Evaluate variables, locals, operators, conditional expressions, and HCL functions in an interactive session.
+- Inspect the type and structure of a value using `type`.
+- Test `for` expressions, collection functions, and string, numeric, and CIDR functions.
+- Recognize `null` values, evaluation errors, and unknown values.
+- Use the console to isolate errors before running `terraform plan` and reviewing changes.
 
-## 1. `terraform console` dùng để làm gì?
+## 1. What Is `terraform console` Used For?
 
-`terraform console` mở một REPL (Read-Eval-Print Loop): người dùng nhập một biểu thức, Terraform đánh giá biểu thức đó rồi in kết quả. Có thể nhập nhiều biểu thức trong cùng một phiên và sử dụng kết quả để kiểm tra từng phần của một phép tính phức tạp.
+`terraform console` opens a REPL (Read-Eval-Print Loop): the user enters an expression, Terraform evaluates that expression, and prints the result. You can enter multiple expressions within the same session and use the output to verify each piece of a complex calculation.
 
-Ví dụ, sau khi mở console:
+For example, after opening the console:
 
 ```text
 $ terraform console
@@ -29,24 +29,24 @@ $ terraform console
 2
 ```
 
-Console đánh giá biểu thức theo ngôn ngữ Terraform. Vì vậy, người học có thể thử toán tử, tham chiếu biến, truy cập thuộc tính, biểu thức điều kiện, biểu thức `for` và các hàm có sẵn mà không cần tạo một resource chỉ để xem kết quả.
+The console evaluates expressions according to the Terraform language. Thus, learners can test operators, variable references, attribute access, conditional expressions, `for` expressions, and built-in functions without creating a resource just to see the result.
 
-Console phù hợp với các câu hỏi như:
+The console suits questions such as:
 
-- Biểu thức này trả về `string`, `number`, `list`, `map` hay `object`?
-- Vì sao điều kiện không chọn nhánh mà tôi mong đợi?
-- Danh sách sau khi lọc còn những phần tử nào?
-- Hàm `merge`, `flatten`, `lookup` hoặc `cidrsubnet` tạo ra kết quả gì?
-- Giá trị của local được tính từ nhiều biến có đúng cấu trúc không?
-- Thuộc tính resource đã có giá trị trong state hay vẫn chưa xác định?
+- Does this expression return a `string`, `number`, `list`, `map`, or `object`?
+- Why is the condition not choosing the branch I expected?
+- Which elements remain in the list after filtering?
+- What results do `merge`, `flatten`, `lookup`, or `cidrsubnet` produce?
+- Does a local value computed from multiple variables have the right structure?
+- Does a resource attribute already have a value in state or is it still unknown?
 
-`terraform console` chỉ phục vụ việc đánh giá biểu thức và quan sát giá trị. Nó không thay thế `terraform plan` để xem thay đổi hạ tầng và không thực hiện `terraform apply`.
+`terraform console` is strictly for evaluating expressions and observing values. It does not replace `terraform plan` for viewing infrastructure changes and does not execute `terraform apply`.
 
-## 2. Chuẩn bị thư mục và dữ liệu đầu vào
+## 2. Preparing the Directory and Input Data
 
-Console làm việc trong thư mục cấu hình hiện tại. Nó có thể đọc các khai báo `variable`, `locals`, module và thông tin state có sẵn trong ngữ cảnh dự án. Trước khi chạy, hãy chuyển tới đúng thư mục root module mà bạn muốn kiểm tra.
+The console operates in the current configuration directory. It can read `variable` declarations, `locals`, modules, and existing state information in the project context. Before running it, change into the exact root module directory you want to inspect.
 
-Ví dụ cấu trúc tối giản:
+Example minimal structure:
 
 ```text
 network-config/
@@ -108,29 +108,29 @@ locals {
 }
 ```
 
-Trước khi dùng console trong một dự án mới, khởi tạo thư mục làm việc:
+Before using the console in a new project, initialize the working directory:
 
 ```bash
 terraform init
 ```
 
-`init` chuẩn bị backend, provider và module mà cấu hình khai báo. Nếu dự án chưa cần provider hoặc module ngoài, bước khởi tạo vẫn giúp chuẩn bị thư mục làm việc Terraform. Khi làm việc với repository của nhóm, hãy tuân thủ lock file và quy trình khởi tạo đã thống nhất.
+`init` prepares backends, providers, and modules declared by the configuration. Even if a project does not yet need external providers or modules, initialization prepares the Terraform working directory. When working in a team repository, follow the agreed lock file and initialization workflow.
 
-Khởi chạy console với bộ biến phát triển:
+Launch the console with the development variable set:
 
 ```bash
 terraform console -var-file="development.tfvars"
 ```
 
-Nếu dự án dùng các tệp biến tự động như `terraform.tfvars` hoặc `*.auto.tfvars`, Terraform sẽ nạp theo quy tắc đặt tên của nó. Với môi trường có nhiều tệp biến, truyền rõ `-var-file` giúp tránh kiểm tra nhầm dữ liệu. Có thể truyền thêm biến bằng `-var`, nhưng cần chú ý cách đặt dấu nháy theo shell đang dùng.
+If the project uses auto-loaded variable files like `terraform.tfvars` or `*.auto.tfvars`, Terraform loads them according to its naming rules. For environments with multiple variable files, explicitly passing `-var-file` prevents inspecting the wrong data. Additional variables can be passed with `-var`, paying attention to quoting rules for the shell in use.
 
-Để kết thúc phiên, nhập `exit` hoặc nhấn `Ctrl+D` trên terminal hỗ trợ EOF. Trên một số terminal Windows, tổ hợp phím kết thúc có thể khác; dùng `exit` là cách dễ nhớ và nhất quán.
+To end the session, type `exit` or press `Ctrl+D` on terminals supporting EOF. On some Windows terminals, the end-of-input key combination may differ; using `exit` is easy to remember and consistent.
 
-## 3. Đọc giá trị biến, local và kiểu dữ liệu
+## 3. Reading Variable Values, Locals, and Data Types
 
-Trong console, có thể tham chiếu biến đầu vào bằng `var.<tên>` và local bằng `local.<tên>`.
+In the console, you can reference input variables with `var.<name>` and locals with `local.<name>`.
 
-Với ví dụ ở trên:
+With the example above:
 
 ```hcl
 > var.environment
@@ -150,7 +150,7 @@ Với ví dụ ở trên:
 ]
 ```
 
-Khi một biểu thức trả về object hoặc map, console hiển thị các thuộc tính và giá trị để người dùng quan sát cấu trúc:
+When an expression returns an object or map, the console displays attributes and values so the user can inspect the structure:
 
 ```hcl
 > local.subnet_map
@@ -161,9 +161,9 @@ Khi một biểu thức trả về object hoặc map, console hiển thị các 
 }
 ```
 
-### Dùng `type` để kiểm tra kiểu
+### Using `type` to Inspect Types
 
-Hàm `type` là tiện ích chỉ dùng trong Terraform console để xem kiểu của một biểu thức. Nó không phải hàm có thể gọi trong cấu hình `.tf` thông thường.
+The `type` function is a console-only utility in Terraform for viewing the type of an expression. It is not a function that can be called in regular `.tf` configurations.
 
 ```hcl
 > type(var.environment)
@@ -183,13 +183,13 @@ object({
 })
 ```
 
-Kết quả cụ thể có thể được trình bày theo cách khác tùy phiên bản Terraform và giá trị đang kiểm tra. Điều quan trọng là xác nhận được kiểu ngoài cùng và cấu trúc lồng nhau. Nếu một giá trị dự kiến là map nhưng thực tế lại là list hoặc object, hãy kiểm tra biểu thức tạo ra giá trị đó trước khi truyền vào resource.
+Exact formatting may vary depending on the Terraform version and the value being inspected. The key is confirming the outermost type and nested structure. If a value expected to be a map is actually a list or object, inspect the expression producing that value before passing it to a resource.
 
-## 4. Thử toán tử và biểu thức điều kiện
+## 4. Testing Operators and Conditional Expressions
 
-HCL hỗ trợ các phép toán số học, so sánh, logic và nối chuỗi. Console cho phép thử một phép tính nhỏ để xác nhận thứ tự và kết quả trước khi sử dụng trong cấu hình.
+HCL supports arithmetic, comparison, logical, and string interpolation operations. The console lets you test small calculations to verify precedence and results before using them in configurations.
 
-### Toán tử số học và so sánh
+### Arithmetic and Comparison Operators
 
 ```hcl
 > 3 * 4 + 2
@@ -205,7 +205,7 @@ true
 false
 ```
 
-### Toán tử logic
+### Logical Operators
 
 ```hcl
 > true && false
@@ -218,39 +218,39 @@ true
 true
 ```
 
-Toán tử `&&` và `||` thường được dùng để kết hợp điều kiện. Hãy kiểm tra từng vế riêng trong console nếu một biểu thức dài trả về kết quả bất ngờ.
+`&&` and `||` are commonly used to combine conditions. Test each side separately in the console if a long expression returns an unexpected result.
 
-### Biểu thức điều kiện
+### Conditional Expressions
 
-Biểu thức điều kiện có dạng:
+A conditional expression has the form:
 
 ```hcl
 condition ? true_value : false_value
 ```
 
-Ví dụ xác định số lượng instance:
+Example determining instance count:
 
 ```hcl
 > var.environment == "production" ? 3 : 1
 1
 ```
 
-Hoặc tạo hậu tố theo môi trường:
+Or creating an environment-based suffix:
 
 ```hcl
 > var.environment == "production" ? "prod" : "nonprod"
 "nonprod"
 ```
 
-Hai nhánh kết quả cần có kiểu tương thích để Terraform xác định được kiểu chung. Nếu một nhánh trả về list còn nhánh kia trả về chuỗi đơn, biểu thức có thể lỗi hoặc dẫn tới chuyển đổi không như ý. Hãy kiểm tra kiểu của từng nhánh và giữ cùng cấu trúc khi đó là yêu cầu của cấu hình.
+Both result branches need compatible types so Terraform can determine a common type. If one branch returns a list and the other returns a single string, the expression can fail or result in unintended conversions. Check the type of each branch and keep the same structure when required by the configuration.
 
-## 5. Thử biểu thức `for` với list, map và object
+## 5. Testing `for` Expressions with Lists, Maps, and Objects
 
-Biểu thức `for` tạo collection mới từ một collection hiện có. Đây là công cụ quan trọng để chuẩn hóa đầu vào, lọc phần tử hoặc chuyển list thành map trước khi dùng với `for_each`.
+A `for` expression creates a new collection from an existing collection. It is a key tool for normalizing inputs, filtering elements, or converting lists to maps before using `for_each`.
 
-### Biến đổi list
+### Transforming Lists
 
-Giả sử `var.subnet_cidrs` chứa danh sách CIDR:
+Suppose `var.subnet_cidrs` contains a list of CIDRs:
 
 ```hcl
 > [for name in local.subnet_names : upper(name)]
@@ -261,7 +261,7 @@ Giả sử `var.subnet_cidrs` chứa danh sách CIDR:
 ]
 ```
 
-Ví dụ trên cho thấy cách biến đổi từng phần tử từ tên subnet sang chữ hoa. Có thể dùng `for` để tạo nhãn hoặc chuỗi tên:
+The example above shows how to transform each element from subnet name to uppercase. You can use `for` to construct labels or name strings:
 
 ```hcl
 > [for name in local.subnet_names : "${local.name_prefix}-${name}"]
@@ -272,7 +272,7 @@ Ví dụ trên cho thấy cách biến đổi từng phần tử từ tên subne
 ]
 ```
 
-### Lọc phần tử bằng điều kiện `if`
+### Filtering Elements with an `if` Condition
 
 ```hcl
 > [for name in local.subnet_names : name if endswith(name, "-a")]
@@ -281,9 +281,9 @@ Ví dụ trên cho thấy cách biến đổi từng phần tử từ tên subne
 ]
 ```
 
-Phần `if` ở cuối biểu thức giữ lại những phần tử thỏa điều kiện. Nếu kết quả rỗng, hãy kiểm tra dữ liệu nguồn và điều kiện lọc riêng biệt.
+The `if` clause at the end of the expression retains elements matching the condition. If the result is empty, inspect the source data and filter condition separately.
 
-### Tạo map từ list
+### Creating a Map from a List
 
 ```hcl
 > {for index, name in local.subnet_names : name => index}
@@ -294,9 +294,9 @@ Phần `if` ở cuối biểu thức giữ lại những phần tử thỏa đi�
 }
 ```
 
-Trong biểu thức trên, `index` là chỉ số và `name` là giá trị của từng phần tử. Dạng `{ key => value }` tạo map hoặc object tùy cấu trúc kết quả. Nếu nhiều phần tử tạo cùng một khóa, Terraform sẽ báo lỗi trùng khóa; trong trường hợp muốn gom nhiều giá trị theo khóa, có thể dùng dấu `...` để bật grouping mode.
+In the expression above, `index` is the index and `name` is the value of each element. The `{ key => value }` form creates a map or object depending on the resulting structure. If multiple elements produce the same key, Terraform raises a duplicate key error; when you want to collect multiple values per key, use `...` to enable grouping mode.
 
-Ví dụ grouping mode:
+Example of grouping mode:
 
 ```hcl
 > {for name in ["api-a", "api-b", "worker-a"] : substr(name, length(name) - 1, 1) => name...}
@@ -311,26 +311,26 @@ Ví dụ grouping mode:
 }
 ```
 
-Khi thử biểu thức tạo map, hãy xác nhận khóa là duy nhất hoặc grouping mode đã được dùng đúng mục đích. Điều này đặc biệt quan trọng nếu kết quả được truyền cho `for_each`, vì khóa góp phần xác định địa chỉ instance trong state.
+When testing map-producing expressions, confirm keys are unique or grouping mode is used intentionally. This is especially important if the result is passed to `for_each`, since keys help determine instance addresses in state.
 
-## 6. Thử các hàm xử lý collection
+## 6. Testing Collection Functions
 
-Terraform có nhiều hàm để biến đổi list, map, set và object. Console giúp xem chính xác cấu trúc sau từng bước.
+Terraform has many functions to transform lists, maps, sets, and objects. The console helps inspect the exact structure after each step.
 
-| Hàm | Công dụng | Ví dụ biểu thức |
+| Function | Purpose | Example Expression |
 | --- | --- | --- |
-| `length` | Đếm phần tử hoặc độ dài chuỗi | `length(var.subnet_cidrs)` |
-| `concat` | Nối nhiều list | `concat(["web"], ["api", "worker"])` |
-| `flatten` | Làm phẳng các list lồng nhau | `flatten([["a"], ["b", "c"]])` |
-| `distinct` | Loại phần tử trùng, giữ thứ tự xuất hiện đầu tiên | `distinct(["a", "b", "a"])` |
-| `sort` | Sắp xếp list chuỗi | `sort(["worker", "api"])` |
-| `compact` | Loại các chuỗi rỗng khỏi list chuỗi | `compact(["api", "", "worker"])` |
-| `toset` | Chuyển collection thành set, loại phần tử trùng | `toset(["api", "api", "worker"])` |
-| `keys` | Lấy danh sách khóa của map/object | `keys(var.common_tags)` |
-| `values` | Lấy danh sách giá trị của map/object | `values(var.common_tags)` |
-| `merge` | Ghép nhiều map/object; khóa phía sau ghi đè khóa trùng | `merge({team = "ops"}, {team = "platform"})` |
+| `length` | Count elements or string length | `length(var.subnet_cidrs)` |
+| `concat` | Concatenate multiple lists | `concat(["web"], ["api", "worker"])` |
+| `flatten` | Flatten nested lists | `flatten([["a"], ["b", "c"]])` |
+| `distinct` | Remove duplicates, preserving first occurrence order | `distinct(["a", "b", "a"])` |
+| `sort` | Sort a list of strings | `sort(["worker", "api"])` |
+| `compact` | Remove empty strings from a string list | `compact(["api", "", "worker"])` |
+| `toset` | Convert collection to a set, removing duplicates | `toset(["api", "api", "worker"])` |
+| `keys` | Get list of map/object keys | `keys(var.common_tags)` |
+| `values` | Get list of map/object values | `values(var.common_tags)` |
+| `merge` | Merge multiple maps/objects; later keys override duplicate keys | `merge({team = "ops"}, {team = "platform"})` |
 
-Thử một số biểu thức:
+Test several expressions:
 
 ```hcl
 > length(var.subnet_cidrs)
@@ -363,9 +363,9 @@ Thử một số biểu thức:
 }
 ```
 
-Trong biểu thức `merge`, map đứng sau có độ ưu tiên khi trùng khóa. Nếu kết quả cuối không như dự kiến, hãy thử từng map riêng rồi ghép dần để xác định nguồn ghi đè.
+In a `merge` expression, later maps take precedence on duplicate keys. If the final result is not as expected, test each map individually and merge incrementally to identify the override source.
 
-### Chuyển đổi list, set, map
+### Converting Between List, Set, and Map
 
 ```hcl
 > toset(["api", "worker", "api"])
@@ -381,24 +381,24 @@ toset([
 }
 ```
 
-Set không giữ thứ tự và không chứa phần tử trùng. Không nên chuyển list thành set nếu thứ tự hoặc số lần xuất hiện có ý nghĩa. Khi dùng collection cho `for_each`, hãy xác nhận khóa ổn định và không chứa dữ liệu chưa xác định.
+Sets do not preserve order and cannot contain duplicate elements. Do not convert a list to a set if order or multiplicity matters. When using a collection for `for_each`, verify that keys are stable and contain no unknown data.
 
-## 7. Thử hàm xử lý chuỗi và định dạng tên
+## 7. Testing String Functions and Name Formatting
 
-Tên resource, tag và tên module thường được tạo từ nhiều phần. Có thể thử các hàm chuỗi trực tiếp trong console.
+Resource names, tags, and module names are often built from multiple parts. String functions can be tested directly in the console.
 
-| Hàm | Công dụng | Ví dụ |
+| Function | Purpose | Example |
 | --- | --- | --- |
-| `lower` / `upper` | Chuyển chữ thường / chữ hoa | `lower("PROD")` |
-| `trimspace` | Loại khoảng trắng ở đầu và cuối | `trimspace(" api ")` |
-| `replace` | Thay thế đoạn chuỗi | `replace("api_service", "_", "-")` |
-| `join` | Ghép list chuỗi thành một chuỗi | `join("-", ["catalog", "prod"])` |
-| `split` | Tách chuỗi thành list | `split(",", "web,api,worker")` |
-| `format` | Định dạng chuỗi theo mẫu | `format("%s-%02d", "node", 3)` |
-| `substr` | Lấy một phần chuỗi | `substr("terraform", 0, 4)` |
-| `startswith` / `endswith` | Kiểm tra tiền tố / hậu tố | `startswith("prod-api", "prod")` |
+| `lower` / `upper` | Convert to lowercase / uppercase | `lower("PROD")` |
+| `trimspace` | Remove leading and trailing whitespace | `trimspace(" api ")` |
+| `replace` | Replace substring | `replace("api_service", "_", "-")` |
+| `join` | Join a string list into a single string | `join("-", ["catalog", "prod"])` |
+| `split` | Split a string into a list | `split(",", "web,api,worker")` |
+| `format` | Format string using a pattern | `format("%s-%02d", "node", 3)` |
+| `substr` | Extract part of a string | `substr("terraform", 0, 4)` |
+| `startswith` / `endswith` | Check prefix / suffix | `startswith("prod-api", "prod")` |
 
-Ví dụ xây dựng tên tài nguyên:
+Example building resource names:
 
 ```hcl
 > lower(replace("${var.application_name}_${var.environment}", "_", "-"))
@@ -411,7 +411,7 @@ Ví dụ xây dựng tên tài nguyên:
 "worker-03"
 ```
 
-Nếu tên tài nguyên phải tuân theo giới hạn ký tự của nền tảng, console có thể giúp kiểm tra độ dài và dạng chuỗi trước khi đưa vào thuộc tính resource:
+If resource names must follow platform character limits, the console can help verify length and string format before passing them to resource attributes:
 
 ```hcl
 > length(local.name_prefix)
@@ -421,13 +421,13 @@ Nếu tên tài nguyên phải tuân theo giới hạn ký tự của nền tả
 true
 ```
 
-`regex` tìm mẫu khớp và có thể báo lỗi nếu không khớp; `can` biến việc đánh giá thành công hay thất bại thành boolean để kiểm tra. Biểu thức kiểm tra ở đây chỉ minh họa quy tắc ký tự chữ thường, chữ số và dấu gạch ngang; giới hạn thực tế phụ thuộc loại tài nguyên và nhà cung cấp.
+`regex` finds a matching pattern and raises an error if there is no match; `can` converts evaluation success or failure into a boolean for checking. The check expression here only illustrates a rule for lowercase letters, digits, and hyphens; actual limits depend on the resource type and provider.
 
-## 8. Thử hàm tra cứu, giá trị mặc định và xử lý lỗi
+## 8. Testing Lookup, Default Value, and Error-Handling Functions
 
-Các hàm `lookup`, `try`, `can` và `coalesce` thường dùng khi dữ liệu đầu vào có thể thiếu hoặc cần kiểm tra trước khi sử dụng.
+`lookup`, `try`, `can`, and `coalesce` are commonly used when input data may be missing or needs checking before use.
 
-### `lookup`: tra cứu khóa trong map
+### `lookup`: Looking Up a Key in a Map
 
 ```hcl
 > lookup(var.common_tags, "owner", "unknown")
@@ -437,18 +437,18 @@ Các hàm `lookup`, `try`, `can` và `coalesce` thường dùng khi dữ liệu 
 "unassigned"
 ```
 
-Cú pháp `lookup(map, key, default)` trả về giá trị theo khóa nếu tồn tại, nếu không thì trả về mặc định. Hàm này hữu ích khi một tag là tùy chọn và module cần giá trị dự phòng.
+The syntax `lookup(map, key, default)` returns the value for the key if present, or the default otherwise. This function is useful when a tag is optional and a module needs a fallback value.
 
-### `coalesce`: chọn giá trị đầu tiên không null hoặc không rỗng
+### `coalesce`: Choosing the First Non-Null and Non-Empty Value
 
 ```hcl
 > coalesce(null, "", "development")
 "development"
 ```
 
-`coalesce` phù hợp khi các giá trị được phép có `null` hoặc chuỗi rỗng. Các đối số cần có kiểu tương thích. Không dùng giá trị mặc định tùy tiện nếu việc thiếu dữ liệu phải được xem là lỗi cấu hình.
+`coalesce` is suitable when values are allowed to be `null` or empty strings. Arguments must have compatible types. Do not supply arbitrary defaults if missing data should be treated as a configuration error.
 
-### `try`: chọn biểu thức đầu tiên không phát sinh lỗi động
+### `try`: Choosing the First Expression Without a Dynamic Error
 
 ```hcl
 > try(var.common_tags["owner"], "unknown")
@@ -458,9 +458,9 @@ Cú pháp `lookup(map, key, default)` trả về giá trị theo khóa nếu t�
 "unknown"
 ```
 
-`try` hữu ích khi truy cập thuộc tính hoặc khóa có thể không tồn tại, hoặc khi cần xử lý lỗi đánh giá động. Tuy nhiên, không nên bọc mọi biểu thức trong `try` để che lỗi. Hãy dùng nó cho trường hợp dữ liệu thực sự tùy chọn và đặt giá trị dự phòng có ý nghĩa.
+`try` is useful when accessing attributes or keys that may not exist, or when handling dynamic evaluation errors. However, do not wrap every expression in `try` to mask errors. Use it only for genuinely optional data and supply meaningful fallback values.
 
-### `can`: kiểm tra biểu thức có đánh giá được không
+### `can`: Checking Whether an Expression Can Be Evaluated
 
 ```hcl
 > can(regex("^catalog-", local.name_prefix))
@@ -470,13 +470,13 @@ true
 false
 ```
 
-`can` trả về `true` nếu biểu thức có thể đánh giá thành công và `false` nếu biểu thức phát sinh lỗi động. Nó thường xuất hiện trong khối `validation` của biến để viết thông báo lỗi có chủ đích.
+`can` returns `true` if the expression can be evaluated successfully and `false` if it produces a dynamic error. It commonly appears inside variable `validation` blocks to produce intentional error messages.
 
-## 9. Thử các hàm số và mạng
+## 9. Testing Numeric and Networking Functions
 
-Trong module hạ tầng, biểu thức số và CIDR thường dùng để tính số lượng, kích thước hoặc phân chia mạng.
+In infrastructure modules, numeric and CIDR expressions are commonly used to compute counts, sizes, or network subdivisions.
 
-### Hàm số
+### Numeric Functions
 
 ```hcl
 > max(2, 5, 3)
@@ -495,7 +495,7 @@ Trong module hạ tầng, biểu thức số và CIDR thường dùng để tín
 7
 ```
 
-Có thể thử công thức để tính số bản sao hoặc dung lượng:
+You can test formulas for calculating replica counts or capacity:
 
 ```hcl
 > max(1, 3 - 1)
@@ -505,18 +505,18 @@ Có thể thử công thức để tính số bản sao hoặc dung lượng:
 4
 ```
 
-Hãy kiểm tra kiểu đầu vào và quy tắc làm tròn. Với số lượng resource, kết quả cuối phải thỏa yêu cầu của đối số nhận giá trị đó.
+Verify input types and rounding rules. For resource counts, the final result must satisfy the requirements of the receiving argument.
 
-### Hàm CIDR
+### CIDR Functions
 
-Terraform cung cấp các hàm mạng để tính subnet:
+Terraform provides networking functions for subnet calculations:
 
-- `cidrhost(prefix, hostnum)` trả về địa chỉ IP tại chỉ số host trong dải.
-- `cidrnetmask(prefix)` trả về subnet mask dạng IPv4.
-- `cidrsubnet(prefix, newbits, netnum)` tạo subnet con từ một dải mạng.
-- `cidrsubnets(prefix, newbits...)` tạo một chuỗi subnet con theo các độ dài bit bổ sung.
+- `cidrhost(prefix, hostnum)` returns the IP address at the host index within the range.
+- `cidrnetmask(prefix)` returns the IPv4 subnet mask.
+- `cidrsubnet(prefix, newbits, netnum)` creates a subnet from a network range.
+- `cidrsubnets(prefix, newbits...)` creates a sequence of subnets according to additional bit lengths.
 
-Thử trong console:
+Test in the console:
 
 ```hcl
 > cidrhost("10.20.1.0/24", 10)
@@ -532,13 +532,13 @@ Thử trong console:
 "10.20.2.0/24"
 ```
 
-Trong `cidrsubnet`, `newbits` là số bit mượn thêm để tạo subnet con và `netnum` xác định subnet con nào trong dải. Khi thử địa chỉ mạng, hãy kiểm tra prefix, số bit bổ sung và giới hạn của dải cha để tránh tạo subnet chồng lấn hoặc vượt phạm vi.
+In `cidrsubnet`, `newbits` is the number of additional bits borrowed to create subnets and `netnum` identifies which subnet within the range. When testing network addresses, verify prefixes, additional bit counts, and parent range bounds to avoid creating overlapping or out-of-range subnets.
 
-## 10. Kiểm tra `null`, giá trị chưa xác định và kết quả phụ thuộc resource
+## 10. Checking `null`, Unknown Values, and Resource-Dependent Results
 
-Không phải mọi biểu thức đều có thể trả về một giá trị cụ thể ngay khi mở console. Terraform phân biệt giá trị đã biết, `null` và giá trị chưa xác định (unknown).
+Not every expression can return a concrete value immediately when opening the console. Terraform distinguishes known values, `null`, and unknown values.
 
-### `null` là giá trị không được cung cấp
+### `null` as an Unprovided Value
 
 ```hcl
 > null
@@ -548,33 +548,33 @@ null
 "fallback"
 ```
 
-`null` có thể được dùng để biểu thị một thuộc tính không được cung cấp. Khi truyền vào đối số resource, Terraform thường xem `null` như việc bỏ qua thuộc tính để áp dụng hành vi mặc định của cấu hình hoặc provider, nhưng kết quả cụ thể tùy schema.
+`null` can represent an attribute that is not provided. When passed to a resource argument, Terraform usually treats `null` as omitting the attribute to apply configuration or provider defaults, though exact behavior depends on the schema.
 
-### Giá trị chưa xác định
+### Unknown Values
 
-Một thuộc tính resource có thể chỉ được biết sau khi provider tạo hoặc đọc tài nguyên. Ví dụ, địa chỉ IP được cấp tự động hoặc ID do nền tảng tạo ra có thể chưa có giá trị tại thời điểm plan.
+A resource attribute may only be known after a provider creates or reads the resource. For example, an automatically assigned IP address or platform-generated ID may not have a value at plan time.
 
-Trong console, biểu thức tham chiếu tới thuộc tính chưa biết có thể hiển thị dạng `(known after apply)` hoặc biểu diễn unknown tương ứng với phiên bản Terraform. Đây không nhất thiết là lỗi. Terraform đang thông báo rằng chưa đủ thông tin để tính kết quả cụ thể.
+In the console, an expression referencing an unknown attribute may display as `(known after apply)` or an unknown representation depending on the Terraform version. This is not necessarily an error. Terraform is indicating there is not enough information yet to compute a concrete result.
 
-Có thể phân biệt ba tình huống:
+Three situations can be distinguished:
 
-| Kết quả | Ý nghĩa | Hướng xử lý |
+| Result | Meaning | How to Handle |
 | --- | --- | --- |
-| Giá trị cụ thể | Biểu thức đã được đánh giá đầy đủ. | Đối chiếu với kết quả mong muốn. |
-| `null` | Giá trị không được cung cấp hoặc được biểu thức trả về có chủ đích. | Kiểm tra default, nullable và schema của thuộc tính. |
-| Unknown | Giá trị phụ thuộc vào thông tin chỉ có trong quá trình plan/apply hoặc từ tài nguyên chưa được biết. | Xem xét dùng console với `-plan` hoặc kiểm tra sau khi tài nguyên đã tồn tại. |
+| Concrete value | Expression was fully evaluated. | Compare against expected result. |
+| `null` | Value is unprovided or intentionally returned by expression. | Check default, nullable, and attribute schema. |
+| Unknown | Value depends on information only available during plan/apply or from an unknown resource. | Consider using console with `-plan` or checking after the resource exists. |
 
-### Dùng `terraform console -plan`
+### Using `terraform console -plan`
 
-Mặc định, console đánh giá trong ngữ cảnh cấu hình và state hiện tại. Khi cần xem biểu thức theo trạng thái dự kiến của một plan, có thể chạy:
+By default, the console evaluates in the context of the current configuration and state. When you need to view expressions against the expected state of a plan, run:
 
 ```bash
 terraform console -plan -var-file="development.tfvars"
 ```
 
-Chế độ `-plan` yêu cầu Terraform tạo một kế hoạch trước khi mở console. Vì vậy, nó có thể cần backend, credential, provider và kết nối tới nền tảng để refresh hoặc tính toán thay đổi. Đây là thao tác lập kế hoạch, không phải apply; tuy nhiên, cần dùng đúng workspace và môi trường vì quá trình plan có thể truy vấn hạ tầng thực tế.
+`-plan` mode instructs Terraform to generate a plan before opening the console. Therefore, it may require backends, credentials, providers, and platform connectivity to refresh or compute changes. This is a planning operation, not an apply; however, use the right workspace and environment because planning may query live infrastructure.
 
-Ví dụ, nếu một local được tính từ thuộc tính resource:
+For example, if a local is computed from a resource attribute:
 
 ```hcl
 locals {
@@ -582,13 +582,13 @@ locals {
 }
 ```
 
-Nếu `hostname` chưa được biết trong state hiện tại, console thường không thể hiển thị endpoint cụ thể. Khi plan có đủ thông tin để dự đoán giá trị đó, `terraform console -plan` có thể cho kết quả hữu ích hơn. Nếu thuộc tính vẫn chỉ được cấp sau khi apply, giá trị vẫn có thể unknown.
+If `hostname` is not yet known in current state, the console usually cannot show a concrete endpoint. When a plan has enough information to predict that value, `terraform console -plan` can give a more useful result. If the attribute is still only assigned after apply, the value may remain unknown.
 
-## 11. Lần theo biểu thức phức tạp từng bước
+## 11. Tracing Complex Expressions Step by Step
 
-Khi một local kết hợp nhiều hàm và collection, không nên kiểm tra toàn bộ biểu thức như một khối duy nhất. Hãy tách thành các biểu thức nhỏ và kiểm tra kết quả trung gian.
+When a local combines multiple functions and collections, do not test the entire expression as a single monolith. Break it into smaller expressions and inspect intermediate results.
 
-Ví dụ cấu hình:
+Example configuration:
 
 ```hcl
 locals {
@@ -617,7 +617,7 @@ locals {
 }
 ```
 
-Trong console, kiểm tra lần lượt:
+In the console, inspect step by step:
 
 ```hcl
 > local.enabled_services
@@ -629,57 +629,57 @@ Trong console, kiểm tra lần lượt:
 > type(local.service_config)
 ```
 
-Nếu `local.service_names` không đúng, kiểm tra `var.application_name` và `var.environment` trước. Nếu `service_config` có khóa không mong đợi, kiểm tra danh sách nguồn và biểu thức tạo khóa. Cách chia nhỏ giúp xác định phép biến đổi đầu tiên tạo ra kết quả sai.
+If `local.service_names` is wrong, check `var.application_name` and `var.environment` first. If `service_config` has unexpected keys, check the source list and the key-building expression. Breaking it down identifies the first transformation producing an incorrect result.
 
-Một quy trình thực hành hiệu quả:
+An effective practice workflow:
 
-1. Đánh giá từng biến đầu vào để xác nhận giá trị và kiểu.
-2. Đánh giá local đơn giản trước local phụ thuộc.
-3. Thử từng hàm với dữ liệu nhỏ, dễ dự đoán.
-4. Thử biểu thức `for` với một collection nhỏ.
-5. Ghép các phần lại và so sánh kiểu kết quả với thuộc tính đích.
-6. Sau khi biểu thức đúng, chạy `terraform validate` và `terraform plan`.
+1. Evaluate each input variable to confirm values and types.
+2. Evaluate simple locals before dependent locals.
+3. Test each function with small, predictable data.
+4. Test `for` expressions on a small collection.
+5. Reassemble parts and compare the result type against the target attribute.
+6. Once the expression is correct, run `terraform validate` and `terraform plan`.
 
-## 12. Các lỗi thường gặp khi dùng console
+## 12. Common Errors When Using the Console
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | How to Handle |
 | --- | --- | --- |
-| Không tìm thấy lệnh `terraform` | CLI chưa được cài hoặc thư mục cài chưa nằm trong `PATH`. | Kiểm tra `terraform version` và đường dẫn thực thi trước khi mở console. |
-| Console báo cần chạy init | Thư mục làm việc chưa được khởi tạo hoặc dependency chưa sẵn sàng. | Chạy `terraform init` trong đúng root module rồi thử lại. |
-| Biến không có giá trị như mong đợi | Chưa nạp đúng tệp `.tfvars`, biến môi trường hoặc đối số `-var`. | Mở lại console với `-var-file` phù hợp và kiểm tra giá trị `var.<name>`. |
-| `Unsupported attribute` | Truy cập thuộc tính không tồn tại hoặc nhầm object với map/list. | Dùng `type(...)` và in giá trị cha để xem cấu trúc thật. |
-| `Invalid index` | Chỉ số ngoài phạm vi hoặc dùng khóa không có trong collection. | Kiểm tra `length`, `keys` và giá trị chỉ số/khóa. |
-| `Invalid function argument` | Hàm nhận kiểu hoặc số lượng đối số không phù hợp. | Thử từng đối số riêng, kiểm tra kiểu bằng `type(...)` và đọc mô tả hàm. |
-| Kết quả là unknown | Biểu thức phụ thuộc thuộc tính chưa được biết. | Xem state, thử `terraform console -plan` nếu phù hợp hoặc kiểm tra sau khi tài nguyên tồn tại. |
-| Kết quả khác giữa hai môi trường | Khác workspace, state, bộ biến, phiên bản CLI hoặc provider. | Xác nhận thư mục, workspace, biến đầu vào và phiên bản dependency trước khi so sánh. |
+| `terraform` command not found | CLI is not installed or installation directory is not in `PATH`. | Check `terraform version` and executable path before opening the console. |
+| Console asks to run init | Working directory has not been initialized or dependencies are not ready. | Run `terraform init` in the right root module and retry. |
+| Variable does not have expected value | Correct `.tfvars` file, environment variable, or `-var` argument was not loaded. | Reopen the console with the appropriate `-var-file` and check `var.<name>`. |
+| `Unsupported attribute` | Accessing a non-existent attribute or confusing an object with a map/list. | Use `type(...)` and print the parent value to see the real structure. |
+| `Invalid index` | Index out of bounds or using a key missing from the collection. | Check `length`, `keys`, and the index/key value. |
+| `Invalid function argument` | Function received incompatible argument types or count. | Test each argument separately, inspect types with `type(...)`, and check function docs. |
+| Result is unknown | Expression depends on an unknown attribute. | Check state, try `terraform console -plan` if appropriate, or inspect after resources exist. |
+| Results differ across environments | Different workspace, state, variable set, CLI version, or provider. | Confirm directory, workspace, input variables, and dependency versions before comparing. |
 
-Khi gặp lỗi, hãy ghi lại lệnh khởi chạy console, thư mục làm việc, workspace và tệp biến đã dùng. Các yếu tố này là một phần của ngữ cảnh đánh giá biểu thức.
+When encountering errors, record the console launch command, working directory, workspace, and variable files used. These factors are part of the expression evaluation context.
 
-## 13. Console trong quy trình phát triển và CI/CD
+## 13. The Console in Development and CI/CD Workflows
 
-Console chủ yếu là công cụ tương tác dành cho phát triển và chẩn đoán. Nó giúp người viết thử biểu thức trước khi commit, nhưng pipeline CI/CD cần các bước kiểm tra có thể chạy tự động và cho kết quả nhất quán.
+The console is primarily an interactive tool for development and diagnostics. It helps authors test expressions before committing, while CI/CD pipelines need automated checks that produce consistent results.
 
-Một quy trình có thể kết hợp các bước sau:
+A workflow can combine the following steps:
 
 ```mermaid
 flowchart TD
-    A[Chỉnh sửa biểu thức HCL] --> B[Thử biểu thức trong terraform console]
-    B --> C[terraform fmt và validate]
-    C --> D[Review diff cấu hình]
-    D --> E[CI chạy terraform plan]
+    A[Edit HCL expressions] --> B[Test expressions in terraform console]
+    B --> C[terraform fmt and validate]
+    C --> D[Review configuration diff]
+    D --> E[CI runs terraform plan]
     E --> F[Review plan]
-    F --> G{Được phê duyệt?}
-    G -- Chưa --> A
-    G -- Rồi --> H[Apply theo quy trình của môi trường]
+    F --> G{Approved?}
+    G -- Not yet --> A
+    G -- Yes --> H[Apply per environment workflow]
 ```
 
-Trong CI/CD, không nên phụ thuộc vào việc một người đã thử console bằng tay. Hãy chuyển các quy tắc quan trọng thành `validation` của input variable, điều kiện kiểm tra, test cho module hoặc bước plan phù hợp. Điều này giúp pipeline tự phát hiện lỗi khi cấu hình thay đổi.
+In CI/CD, do not rely on someone having tested the console manually. Turn important rules into input variable `validation`, check conditions, module tests, or appropriate plan steps. This lets the pipeline detect errors automatically when configurations change.
 
-Console có thể đọc state và tùy chế độ có thể tạo plan để đánh giá biểu thức. Vì vậy, chỉ mở console trong thư mục và workspace được phép truy cập; tránh đưa đầu ra chứa thông tin nhạy cảm vào log chia sẻ rộng rãi. Không dùng console như nơi lưu bí mật hoặc sửa state thủ công.
+The console can read state and, depending on mode, create plans to evaluate expressions. Therefore, only open the console in authorized directories and workspaces; avoid pasting outputs containing sensitive information into widely shared logs. Do not use the console as a secret store or for manual state edits.
 
-## 14. Bài tập thực hành
+## 14. Hands-On Exercise
 
-Giả sử một module nhận các biến sau:
+Suppose a module receives the following variables:
 
 ```hcl
 variable "environment" {
@@ -705,7 +705,7 @@ locals {
 }
 ```
 
-Giá trị mẫu trong `development.tfvars`:
+Sample values in `development.tfvars`:
 
 ```hcl
 environment = "development"
@@ -726,41 +726,41 @@ services = {
 }
 ```
 
-Mở console:
+Open the console:
 
 ```bash
 terraform console -var-file="development.tfvars"
 ```
 
-Thực hiện các yêu cầu sau:
+Complete the following tasks:
 
-1. In `var.environment` và `type(var.environment)` để xác nhận giá trị cùng kiểu.
-2. In `var.services` và `type(var.services)` để xem cấu trúc object lồng trong map.
-3. In `local.active_services` để xác nhận chỉ còn dịch vụ được bật.
-4. In `local.active_ports` và `length(local.active_ports)` để kiểm tra danh sách cổng.
-5. Dùng biểu thức `for` tạo map tên dịch vụ thành chuỗi `name:port`.
-6. Dùng `keys(local.active_services)` để lấy danh sách dịch vụ đang hoạt động.
+1. Print `var.environment` and `type(var.environment)` to confirm the value and type.
+2. Print `var.services` and `type(var.services)` to inspect the nested object structure inside the map.
+3. Print `local.active_services` to confirm only enabled services remain.
+4. Print `local.active_ports` and `length(local.active_ports)` to verify the port list.
+5. Use a `for` expression to create a map from service name to `"name:port"` string.
+6. Use `keys(local.active_services)` to get the list of active services.
 
-Biểu thức tham khảo cho yêu cầu 5:
+Reference expression for task 5:
 
 ```hcl
 {for name, config in local.active_services : name => "${name}:${config.port}"}
 ```
 
-Kết quả mong đợi của `local.active_ports` là danh sách hai số `8080` và `7070`; thứ tự theo collection nguồn trong biểu thức. Nếu kết quả khác, hãy kiểm tra `var.services`, điều kiện `config.enabled` và kiểu của `port` theo từng bước.
+The expected result for `local.active_ports` is a list of two numbers `8080` and `7070`; ordering follows the source collection in the expression. If the result differs, check `var.services`, the `config.enabled` condition, and the type of `port` step by step.
 
-## 15. Checklist trước khi kết thúc phiên console
+## 15. Checklist Before Ending a Console Session
 
-- Đã mở console trong đúng root module và đúng workspace chưa?
-- Đã nạp đúng tệp biến của môi trường đang kiểm tra chưa?
-- Đã kiểm tra giá trị và kiểu của các biến đầu vào quan trọng chưa?
-- Đã thử từng phần của biểu thức phức tạp, thay vì chỉ kiểm tra kết quả cuối chưa?
-- Đã xác nhận kiểu và cấu trúc collection trước khi truyền cho `for_each`, resource hoặc module chưa?
-- Đã phân biệt `null` với giá trị unknown chưa?
-- Nếu dùng `-plan`, đã hiểu rằng Terraform sẽ lập kế hoạch và có thể truy vấn backend/provider chưa?
-- Đã chạy `terraform validate` và `terraform plan` sau khi chỉnh cấu hình chưa?
-- Đã review plan và tuân thủ quy trình phê duyệt trước khi apply chưa?
+- Did you open the console in the right root module and workspace?
+- Did you load the right variable file for the environment under test?
+- Did you inspect the values and types of critical input variables?
+- Did you test each part of complex expressions instead of only checking the final result?
+- Did you confirm collection types and structures before passing them to `for_each`, resources, or modules?
+- Did you distinguish `null` from unknown values?
+- If using `-plan`, do you understand that Terraform will generate a plan and may query backends/providers?
+- Did you run `terraform validate` and `terraform plan` after editing the configuration?
+- Did you review the plan and follow the approval workflow before applying?
 
-## Kết luận
+## Conclusion
 
-`terraform console` giúp kiểm tra biểu thức HCL trong ngữ cảnh của dự án bằng cách cho phép nhập biểu thức và quan sát giá trị trả về ngay lập tức. Kết hợp việc kiểm tra biến, local, kiểu dữ liệu, toán tử, biểu thức `for` và các hàm xử lý collection, chuỗi, số hoặc CIDR giúp người phát triển khoanh vùng lỗi theo từng bước. Khi hiểu rõ giới hạn giữa giá trị đã biết, `null` và unknown, đồng thời xác nhận kết quả bằng validate và plan, nhóm có thể xây dựng biểu thức dễ kiểm tra và triển khai hạ tầng có kiểm soát.
+`terraform console` helps test HCL expressions in the project's context by allowing you to enter expressions and observe returned values immediately. Combining checks of variables, locals, data types, operators, `for` expressions, and collection, string, numeric, or CIDR functions enables developers to isolate errors step by step. By understanding the boundary between known values, `null`, and unknown values, and verifying results with validate and plan, teams can build testable expressions and deploy infrastructure in a controlled manner.

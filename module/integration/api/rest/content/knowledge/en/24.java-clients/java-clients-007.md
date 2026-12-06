@@ -1,27 +1,27 @@
-# RestClient đồng bộ và các thao tác trao đổi mức thấp
+# Synchronous RestClient and Low-Level Exchange Operations
 
-## 1. Khi ứng dụng Java phải gọi một REST API khác
+## 1. When a Java application must call another REST API
 
-Một dịch vụ **Order Service** cần gọi **Inventory API** để lấy tồn kho trước khi xác nhận đơn. Inventory API trả JSON thông thường, nhưng cũng hỗ trợ **ETag/If-None-Match**, trả **304 Not Modified** khi dữ liệu không đổi và **429 Too Many Requests** khi quá tải. Đôi khi Order Service phải tải một tệp CSV lớn từ Inventory.
+An **Order Service** needs to call an **Inventory API** to check stock before confirming an order. Inventory API returns regular JSON, yet also supports **ETag/If-None-Match**, returning **304 Not Modified** when data is unchanged and **429 Too Many Requests** when overloaded. Occasionally Order Service must download a large CSV file from Inventory.
 
-Nếu viết client chỉ theo kiểu “GET URL rồi parse JSON”, nhiều tình huống dễ bị hiểu sai: 304 không có body, 404 có thể là dữ liệu không tồn tại theo nghiệp vụ, 429 yêu cầu điều chỉnh nhịp gọi, còn response lớn không thể an toàn nếu đọc toàn bộ vào RAM.
+If the client is written merely as "GET URL then parse JSON", several scenarios break down: 304 has no body, 404 may represent a missing business item, 429 requires pacing requests, and large responses cannot safely be loaded entirely into RAM.
 
-**Spring Framework RestClient** cung cấp API HTTP **đồng bộ, dạng fluent**, xuất hiện từ Spring Framework **6.1** (thường dùng với Spring Boot 3.2 trở lên). Có hai đường xử lý quan trọng:
+**Spring Framework RestClient** provides a **synchronous, fluent** HTTP API introduced in Spring Framework **6.1** (commonly used with Spring Boot 3.2+). There are two primary execution paths:
 
-- **retrieve()**: đường thông thường để lấy Java object hoặc ResponseEntity qua các message converters và cơ chế xử lý HTTP error status.
-- **exchange()**: đường mức thấp, cho callback trực tiếp nhận **ClientHttpRequest** và **ClientHttpResponse**, tự quyết cách đọc status, headers, bytes và lỗi.
+- **retrieve()**: the standard path to obtain Java objects or ResponseEntity via message converters and HTTP error status handling.
+- **exchange()**: the low-level path providing a callback directly receiving **ClientHttpRequest** and **ClientHttpResponse**, giving explicit control over reading status, headers, bytes, and errors.
 
-Bài trong module **INTEGRATION_API_REST** kết nối Java client với hợp đồng resource/URI, phương thức và mã HTTP, conditional requests, idempotency, xác thực, bảo mật, lỗi và kiểm thử. Trọng tâm là **chọn đúng tầng trừu tượng** và biết rõ điều gì xảy ra khi rời bỏ sự tiện lợi của retrieve().
+This lesson in the **INTEGRATION_API_REST** module connects Java clients to resource/URI contracts, HTTP methods and statuses, conditional requests, idempotency, authentication, security, errors, and testing. The focus is **choosing the right abstraction layer** and understanding exactly what happens when leaving the convenience of retrieve().
 
-### Sau bài này, bạn có thể
+### After this lesson, you will be able to
 
-1. Cấu hình RestClient với base URL, request factory, connect/read timeout và header theo từng request.
-2. Dùng **retrieve()** để đọc JSON, tạo resource và ánh xạ lỗi khi response đơn giản.
-3. Dùng **exchange()** cho **200/304/404/429**, body giới hạn byte, thông tin header và luồng tải xuống.
-4. Phân biệt **HTTP error status**, lỗi đọc body, lỗi truyền tải và timeout; không retry tùy tiện.
-5. Kiểm thử bằng **MockRestServiceServer** và HTTP mock server thật, gồm auth, ETag, lỗi và streaming.
+1. Configure RestClient with a base URL, request factory, connect/read timeouts, and per-request headers.
+2. Use **retrieve()** to read JSON, create resources, and map errors for straightforward responses.
+3. Use **exchange()** for **200/304/404/429**, byte-bounded bodies, header inspection, and streaming downloads.
+4. Distinguish **HTTP error statuses**, body-reading errors, transport failures, and timeouts; avoid arbitrary retries.
+5. Test with **MockRestServiceServer** and real HTTP mock servers, covering auth, ETags, errors, and streaming.
 
-## 2. RestClient là HTTP client đồng bộ, không phải HTTP server
+## 2. RestClient is a synchronous HTTP client, not an HTTP server
 
 ~~~mermaid
 sequenceDiagram
@@ -31,23 +31,23 @@ sequenceDiagram
     O->>C: get stock(sku)
     C->>I: GET /stocks/{sku}
     I-->>C: 200 JSON + ETag
-    C-->>O: StockView hoặc ResponseEntity
+    C-->>O: StockView or ResponseEntity
 ~~~
 
-**Đồng bộ**: thread gọi chờ response, lỗi hoặc timeout. RestClient không tự biến request chặn thành reactive; nếu ứng dụng cần chuỗi tác vụ bất đồng bộ/non-blocking, xem xét **WebClient**. **RestTemplate** vẫn có thể tồn tại trong dự án cũ; **JDK HttpClient** là lựa chọn thuần Java nếu không cần tầng tích hợp Spring.
+**Synchronous**: the calling thread waits for the response, error, or timeout. RestClient does not automatically turn blocking requests into reactive ones; if the application needs async/non-blocking composition, consider **WebClient**. **RestTemplate** may still exist in legacy codebases; **JDK HttpClient** is the pure Java option when Spring integration is unnecessary.
 
-| Công cụ | Điểm khác biệt |
+| Tool | Key difference |
 |---|---|
-| **RestClient** | Fluent, đồng bộ, **retrieve()/exchange()**, Spring converters |
-| **WebClient** | Reactive, hỗ trợ composition non-blocking |
-| **RestTemplate** | API template-style của Spring, phổ biến trong code cũ |
-| **java.net.http.HttpClient** | HTTP client JDK, tự thiết kế DTO/serialization integration |
+| **RestClient** | Fluent, synchronous, **retrieve()/exchange()**, Spring converters |
+| **WebClient** | Reactive, supports non-blocking composition |
+| **RestTemplate** | Spring's template-style API, common in legacy code |
+| **java.net.http.HttpClient** | JDK HTTP client, requires manual DTO/serialization integration |
 
-**HTTP status vẫn quyết định kết quả:** 200 có representation; 201 tạo resource (Location theo contract); 202 mới tiếp nhận job; 204 và 304 **không có response body**; 400/422 báo input; 404 có thể là “SKU chưa có”; 409 là conflict nghiệp vụ; 412 báo If-Match không thỏa; 429/503 có thể cần backoff. **200 không có nghĩa “còn hàng”**: số lượng thực tế nằm trong DTO. RestClient ở **phía gọi API**, không phải một Spring MVC controller.
+**HTTP status still decides the outcome:** 200 carries a representation; 201 creates a resource (Location per contract); 202 only accepts a job; 204 and 304 **have no response body**; 400/422 report input issues; 404 may mean "SKU not found"; 409 is a business conflict; 412 means If-Match failed; 429/503 may require backoff. **200 does not mean "in stock"**: the actual quantity lives inside the DTO. RestClient lives on the **API-calling side**, not inside a Spring MVC controller.
 
-## 3. Khởi tạo RestClient một lần và cấu hình transport rõ ràng
+## 3. Initializing RestClient once and configuring transport explicitly
 
-Ví dụ Spring Boot 3.2+ sử dụng **Java 17+**, **JdkClientHttpRequestFactory**, các thời hạn minh họa và một host Inventory đã kiểm soát:
+Spring Boot 3.2+ example using **Java 17+**, **JdkClientHttpRequestFactory**, illustrative timeouts, and a controlled Inventory host:
 
 ~~~java
 import java.net.http.HttpClient;
@@ -81,13 +81,13 @@ class InventoryClientConfig {
 }
 ~~~
 
-**Ý nghĩa cấu hình:** tái sử dụng RestClient thay vì tạo mỗi request; **connect timeout** cho kết nối và **read/request timeout** cho chờ phản hồi, kèm deadline tổng cho workflow. JdkClientHttpRequestFactory hỗ trợ PATCH; lựa chọn request factory cần tính tới TLS/proxy/pooling. **Redirect.NEVER** tránh tự chuyển credential sang location lạ. Trong production, nạp host/timeout từ cấu hình đã validate, không hardcode ví dụ.
+**Configuration meaning:** reuse RestClient instead of creating one per request; **connect timeout** bounds establishing connections and **read/request timeout** bounds waiting for responses, alongside an overall workflow deadline. `JdkClientHttpRequestFactory` supports PATCH; request factory selection must account for TLS/proxy/pooling. **Redirect.NEVER** prevents forwarding credentials to unfamiliar locations. In production, load hosts/timeouts from validated config rather than hardcoded examples.
 
-**Timeout không bảo đảm server chưa thực hiện request.** Nếu POST đã ghi dữ liệu nhưng response tới trễ, client có thể gặp timeout dù giao dịch thành công. Vì vậy retry phải xem **idempotency và trạng thái nghiệp vụ**, không chỉ ngoại lệ mạng.
+**Timeouts do not guarantee the server did not execute the request.** If a POST wrote data and the response arrived late, the client can time out even though the transaction succeeded. Retries must therefore consider **idempotency and business state**, not just network exceptions.
 
-### 3.1. Ai nắm token và headers?
+### 3.1. Who holds tokens and headers?
 
-Không nên đặt access token cá nhân cố định qua **defaultHeader("Authorization", ...)** trong singleton client. Token nên lấy từ nguồn credential hợp lệ theo request/use case:
+Never set a fixed personal access token via **defaultHeader("Authorization", ...)** on a singleton client. Obtain tokens from a valid credential source per request/use case:
 
 ~~~java
 StockView stock = client.get()
@@ -98,9 +98,9 @@ StockView stock = client.get()
     .body(StockView.class);
 ~~~
 
-**accessToken** phải đến từ OAuth2/token provider đáng tin, đúng audience/scope; không tự chuyển token sang host khác hoặc ghi Authorization vào log.
+**accessToken** must come from a trusted OAuth2/token provider with matching audience/scope; never forward tokens to other hosts or write Authorization to logs.
 
-### 3.2. URI template và dữ liệu người dùng
+### 3.2. URI templates and user data
 
 ~~~java
 client.get()
@@ -112,11 +112,11 @@ client.get()
     .body(StockView.class);
 ~~~
 
-Dùng URI template/builder, validate và encode path/query. Không cho người dùng chọn toàn bộ URL đích của client có bearer token: nguy cơ **SSRF và lộ token**.
+Use URI templates/builders, validate, and encode paths/queries. Never allow users to choose the full target URL of a client carrying bearer tokens: risk of **SSRF and token leakage**.
 
-## 4. Đường thông thường: retrieve() tự chuyển đổi representation
+## 4. The standard path: retrieve() converts representations automatically
 
-Nếu Inventory API trả:
+If Inventory API returns:
 
 ~~~http
 GET /stocks/SKU-101 HTTP/1.1
@@ -135,7 +135,7 @@ Java DTO:
 record StockView(String sku, long availableQuantity) {}
 ~~~
 
-Khi chỉ cần body:
+When only the body is needed:
 
 ~~~java
 StockView stock = client.get()
@@ -145,7 +145,7 @@ StockView stock = client.get()
     .body(StockView.class);
 ~~~
 
-Khi cần cả status, ETag hoặc các header:
+When status, ETag, or other headers are also needed:
 
 ~~~java
 ResponseEntity<StockView> response = client.get()
@@ -157,9 +157,9 @@ String etag = response.getHeaders().getETag();
 StockView body = response.getBody();
 ~~~
 
-**HTTP message converters** (thường Jackson với Spring Boot đã cấu hình JSON) chuyển body sang **StockView**. Nếu provider hoặc type không tương thích, client có thể lỗi deserialize; **đó không phải bằng chứng server trả 404 hay 409**. Nếu response có body rỗng, **body()** có thể trả null; ứng dụng cần kiểm tra theo contract thay vì unbox/dereference mù quáng.
+**HTTP message converters** (usually Jackson with Spring Boot JSON auto-configuration) convert the body to **StockView**. If the provider or type is incompatible, deserialization fails; **that is not evidence the server returned 404 or 409**. If the response body is empty, **body()** may return null; check per contract instead of blindly unboxing or dereferencing.
 
-### 4.1. POST, Content-Type và Location
+### 4.1. POST, Content-Type, and Location
 
 ~~~java
 record CreateReservation(String sku, long quantity) {}
@@ -181,9 +181,9 @@ if (created.getStatusCode().value() != 201 ||
 }
 ~~~
 
-Đây là ví dụ cho API **đã hứa 201 + Location**. Không mọi POST đều tạo resource hoặc trả body. **Idempotency-Key** trong ví dụ là tính năng **theo hợp đồng upstream**, không phải header tự động khiến mọi REST API deduplicate. Nếu response là **202**, phải theo dõi monitor theo contract thay vì xem là reservation đã hoàn tất.
+This illustrates an API **promising 201 + Location**. Not every POST creates a resource or returns a body. **Idempotency-Key** here relies on an **upstream contract feature**, not an automatic header causing every REST API to deduplicate. If the response is **202**, monitor the job per contract rather than assuming the reservation is already finalized.
 
-### 4.2. PATCH có điều kiện để tránh lost update
+### 4.2. Conditional PATCH to prevent lost updates
 
 ~~~java
 ResponseEntity<StockView> updated = client.patch()
@@ -195,11 +195,11 @@ ResponseEntity<StockView> updated = client.patch()
     .toEntity(StockView.class);
 ~~~
 
-**If-Match** là precondition: **412** nghĩa ETag không còn thỏa; **428** có thể nghĩa server yêu cầu header bị thiếu. Client không được lặng lẽ GET ETag mới rồi áp PATCH cũ nếu chưa có quy tắc merge/ý định người dùng. Với **application/merge-patch+json**, body có ngữ nghĩa Merge Patch (bao gồm field vắng mặt/null) theo hợp đồng; nếu chỉ hỗ trợ thao tác riêng, công bố media type và semantics chính xác.
+**If-Match** is a precondition: **412** means the ETag no longer matches; **428** may mean the server requires the missing header. The client must not silently GET a fresh ETag and replay the stale PATCH without merge rules or user intent. With **application/merge-patch+json**, the body carries Merge Patch semantics (including missing/null fields) per contract; if only custom operations are supported, publish the exact media type and semantics.
 
-## 5. retrieve(): status handler và ba loại lỗi cần phân biệt
+## 5. retrieve(): status handlers and three distinct error kinds
 
-Với **retrieve()**, phản hồi HTTP **4xx/5xx** mặc định được xử lý như lỗi, thường qua **RestClientResponseException**. Có thể ánh xạ status thành exception domain bằng **onStatus**:
+With **retrieve()**, HTTP **4xx/5xx** responses are treated as errors by default, typically via **RestClientResponseException**. Statuses can be mapped to domain exceptions using **onStatus**:
 
 ~~~java
 StockView loadStock(RestClient client, String sku) {
@@ -218,19 +218,19 @@ StockView loadStock(RestClient client, String sku) {
 }
 ~~~
 
-Các exception tự định nghĩa cần bổ sung; **HttpStatusCode** là kiểu Spring. Không log toàn bộ error body có thể chứa PII hoặc secret. **400/409/412/429** cần mapping theo use case nếu caller thực sự xử lý chúng.
+Custom exceptions must be defined by the application; **HttpStatusCode** is a Spring type. Never log entire error bodies that may contain PII or secrets. **400/409/412/429** must be mapped by use case if callers explicitly handle them.
 
-| Loại vấn đề | Cách hiểu |
+| Issue type | Interpretation |
 |---|---|
-| **404/409/412/429/503** | Có **HTTP response** từ upstream; có thể đọc status/header |
-| **ResourceAccessException**, timeout/DNS/connection reset | Lỗi **transport**, có thể chưa có response |
-| 200 với JSON sai, schema sai hoặc body quá lớn | Lỗi **decode/protocol**, không biến thành 404/409 |
+| **404/409/412/429/503** | Received an **HTTP response** from upstream; status/headers can be inspected |
+| **ResourceAccessException**, timeout/DNS/connection reset | **Transport** failure; a response may never have arrived |
+| 200 with malformed JSON, wrong schema, or oversized body | **Decode/protocol** error; never turn into 404/409 |
 
-Đừng bắt tất cả **RestClientException** rồi tuyên bố “upstream trả 500”. Dùng **retrieve()** cho **200 JSON**, **201 ResponseEntity**, **204 toBodilessEntity()**. Khi cần **304, 404 như kết quả thông thường, nhiều body types hoặc stream**, chuyển sang **exchange()** và tự xử lý status.
+Never catch all **RestClientException** and declare "upstream returned 500". Use **retrieve()** for **200 JSON**, **201 ResponseEntity**, and **204 toBodilessEntity()**. When handling **304, 404 as a normal outcome, multiple body types, or streams**, switch to **exchange()** and handle statuses explicitly.
 
-## 6. exchange(): quyền kiểm soát đầy đủ đi cùng trách nhiệm đầy đủ
+## 6. exchange(): full control comes with full responsibility
 
-Theo API Spring, **exchange()** nhận một callback có **request** và **response** mức thấp. Đây là lựa chọn thay cho retrieve(), không phải bước tiếp theo trong chain sau retrieve().
+Per Spring's API, **exchange()** accepts a callback receiving low-level **request** and **response** objects. It is an alternative to retrieve(), not a follow-up step chained after retrieve().
 
 ~~~java
 String decision = client.get()
@@ -245,15 +245,15 @@ String decision = client.get()
     });
 ~~~
 
-**Ba sự khác biệt quan trọng:**
+**Three critical differences:**
 
-1. **Không áp dụng các status handlers của retrieve(), kể cả defaultStatusHandler của builder.** Callback phải tự xử lý **4xx, 5xx, redirect, 304, body và header** đúng hợp đồng.
-2. Response trả từ **exchange() được Spring đóng sau khi callback kết thúc** (với overload thông thường). Không trả trực tiếp **response.getBody()** hoặc InputStream/response object ra ngoài callback rồi đọc sau.
-3. Khi xử lý response entity ở mức thấp, **không mặc định converter tự deserialize thành DTO**: bạn có thể dùng ObjectMapper/decoder riêng, đọc stream có giới hạn, hoặc chọn thao tác phù hợp.
+1. **None of retrieve()'s status handlers apply, including builder defaultStatusHandler.** The callback must handle **4xx, 5xx, redirects, 304, bodies, and headers** per contract.
+2. The response inside **exchange() is closed by Spring once the callback returns** (for standard overloads). Never return **response.getBody()** or an InputStream/response object out of the callback to read later.
+3. Handling the response entity at a low level does **not invoke converters automatically to deserialize DTOs**: use an explicit ObjectMapper/decoder, bounded stream reading, or appropriate operations.
 
-### 6.1. Ví dụ đầy đủ: trả về kết quả GET có điều kiện
+### 6.1. Complete example: returning conditional GET outcomes
 
-Inventory API hỗ trợ **GET /stocks/{sku}** với **If-None-Match**. Thay vì gán 304 thành “null stock”, định nghĩa các kết quả khác nhau:
+Inventory API supports **GET /stocks/{sku}** with **If-None-Match**. Instead of returning 304 as a "null stock", define distinct outcomes:
 
 ~~~java
 import java.io.ByteArrayOutputStream;
@@ -317,7 +317,7 @@ final class InventoryGateway {
                     return new FreshStock(stock, etag);
                 }
 
-                // Không coi 429/503/3xx hoặc body lỗi là StockView.
+                // Never treat 429/503/3xx or error bodies as StockView.
                 throw new UpstreamStatusException(status,
                     response.getHeaders().getFirst(
                         HttpHeaders.RETRY_AFTER));
@@ -343,31 +343,31 @@ final class InventoryGateway {
 }
 ~~~
 
-**Các exception** ở ví dụ là kiểu ứng dụng tự khai báo. Đoạn code giả định đã có **StockView** ở phần 4 và **ObjectMapper Jackson**. Trong một file Java thật, phải khai báo các record/class ở vị trí và phạm vi visibility phù hợp, thêm dependencies và imports cần thiết. Đây là implementation có chủ đích cho một API nhỏ; validation JSON schema và quy tắc stock có thể cần bổ sung.
+**The exceptions** in this snippet are application-defined types. The code assumes **StockView** from section 4 and **Jackson ObjectMapper**. In a real Java file, place records/classes with appropriate visibility and add necessary dependencies and imports. This is an intentional implementation for a small API; JSON schema validation and stock rules may need to be added.
 
-**Tại sao readAtMost quan trọng?** **Content-Length** có thể thiếu hoặc không đáng tin; nếu chỉ dựa vào header rồi đọc **readAllBytes()** có thể tạo rủi ro cạn RAM. Với body nhỏ/giới hạn, buffer đến **256 KiB** hợp lý; với file lớn phải **stream xuống storage**. Lỗi parse JSON hoặc dữ liệu quá lớn không nên bị dịch thành 404.
+**Why does readAtMost matter?** **Content-Length** may be missing or untrustworthy; relying solely on that header and calling **readAllBytes()** risks exhausting RAM. For small/bounded bodies, buffering up to **256 KiB** is reasonable; large files must **stream to storage**. JSON parse errors or oversized payloads should never be translated into 404.
 
-### 6.2. 304 không đồng nghĩa có cached body
+### 6.2. 304 does not guarantee a cached body exists
 
-Nếu **UnchangedStock** được trả về, tầng gọi chỉ được tái sử dụng một bản cache **còn hợp lệ theo ETag, phạm vi quyền, variant và cache policy**. Không có bản cache mà nhận 304 thì không thể dựng StockView từ response rỗng: cần truy vấn lại không có điều kiện hoặc xử lý như protocol inconsistency theo hợp đồng. **ETag là validator**, không tự là cơ chế phân quyền hoặc định danh người dùng.
+If **UnchangedStock** is returned, the caller may only reuse a cached entry **that is still valid for the ETag, permissions scope, variant, and cache policy**. Receiving 304 without a local cache cannot construct StockView from an empty response: either perform an unconditional query or treat it as a protocol inconsistency per contract. **ETag is a validator**, not an authorization mechanism or user identifier.
 
-### 6.3. 429, 503 và Retry-After
+### 6.3. 429, 503, and Retry-After
 
-Đối với **429** hoặc **503**, callback có thể giữ **status + Retry-After** trong exception/result có kiểu rõ; không trả “availableQuantity=0” khi upstream tạm quá tải. Retry-After có thể là **delay-seconds hoặc HTTP-date**, phải parse đúng, áp dụng giới hạn tối đa và deadline. Tránh biến mọi response khác 200 thành lỗi chung làm mất nguyên nhân.
+For **429** or **503**, the callback can preserve **status + Retry-After** in a typed exception/result; never return "availableQuantity=0" when upstream is temporarily overloaded. `Retry-After` can be **delay-seconds or an HTTP-date**, and must be parsed properly with an upper cap and deadline. Avoid turning every non-200 response into a generic error that hides the cause.
 
-## 7. Tải dữ liệu lớn: đọc và đóng response đúng vòng đời
+## 7. Large downloads: reading and closing responses with the right lifecycle
 
-Với **GET /exports/{id}** trả CSV, đừng làm:
+For **GET /exports/{id}** returning CSV, do not do this:
 
 ~~~java
-// Phản mẫu: lấy toàn bộ file lớn vào RAM.
+// Anti-pattern: loads the entire large file into RAM.
 byte[] csv = client.get()
     .uri("/exports/{id}", id)
     .retrieve()
     .body(byte[].class);
 ~~~
 
-Nếu file có thể lớn, dùng **exchange() để đọc InputStream ngay trong callback** và ghi ra nơi có kiểm soát. Một phiên bản giản lược:
+When a file can be large, use **exchange() to read the InputStream inside the callback** and write to a controlled destination. A simplified version:
 
 ~~~java
 long copyWithLimit(InputStream in, OutputStream out, long limit)
@@ -407,14 +407,14 @@ void downloadExport(RestClient client, String id,
 }
 ~~~
 
-**OutputStream** và các exception là do ứng dụng cung cấp; cần imports Java/Spring thích hợp. Trong production, **đích tải xuống nên là file tạm private**, có quota và cleanup khi lỗi; sau khi tải xong mới xác minh checksum/định dạng và **atomic move** để công bố file hoàn chỉnh. Không ghi đè file theo tên từ **Content-Disposition** của upstream. Nếu callback thất bại sau khi đã ghi một phần, **không để file tạm trở thành dữ liệu thành công**.
+**OutputStream** and the exceptions are application-provided; add appropriate Java/Spring imports. In production, **the download target should be a private temporary file**, with quotas and error cleanup; only after download completes, verify checksum/format and **atomically move** it to publish the finished file. Never overwrite files using names from upstream **Content-Disposition**. If the callback fails after partial writes, **never let the temporary file stand as completed data**.
 
-**Không trả response InputStream ra ngoài exchange()**: response đã bị đóng sau callback, nên người gọi có thể nhận một stream không còn dùng được. Không đọc XML/CSV/binary từ nguồn không tin cậy rồi thực thi nội dung bằng quyền của service. Với số lượng tải đồng thời lớn, cần giới hạn concurrency, connection pool, deadline và dung lượng lưu.
+**Never return the response InputStream out of exchange()**: the response closes after the callback, leaving callers with an unusable stream. Never read XML/CSV/binary from an untrusted source and execute its contents under service privileges. For high concurrency downloads, enforce limits on concurrency, connection pool, deadlines, and storage capacity.
 
-## 8. Conditional requests, retry và tính an toàn
+## 8. Conditional requests, retries, and safety
 
-**GET với If-None-Match** giúp tái xác nhận cache:
- 
+**GET with If-None-Match** revalidates cache:
+
 ~~~http
 GET /stocks/SKU-101 HTTP/1.1
 If-None-Match: "stock-SKU-101-v12"
@@ -423,36 +423,36 @@ HTTP/1.1 304 Not Modified
 ETag: "stock-SKU-101-v12"
 ~~~
 
-**304 không mang body**; client chỉ dùng lại StockView khi cache còn hợp lệ theo ETag, quyền/tenant, Vary và Cache-Control. Không có bản cache mà nhận 304 thì phải truy vấn lại không điều kiện hoặc xử lý mismatch. **412** với PATCH là precondition thất bại; không tự thay ETag mới để ghi đè. **409** là xung đột nghiệp vụ, cần quyết định khác.
+**304 carries no body**; the client reuses StockView only when the cache remains valid by ETag, principal/tenant, Vary, and Cache-Control. Receiving 304 without a cached copy requires an unconditional query or handling the mismatch. **412** on PATCH means precondition failed; never automatically fetch a new ETag to overwrite. **409** is a business conflict requiring a different resolution.
 
-| Tình huống | Hướng xử lý |
+| Scenario | Recommended action |
 |---|---|
-| GET timeout | Có thể retry giới hạn nếu deadline và policy cho phép |
-| 429/503, có Retry-After | Parse delay-seconds/HTTP-date, backoff + jitter, có cap |
-| POST timeout sau khi gửi | **Không biết đã commit chưa**; chỉ retry an toàn nếu upstream có idempotency contract |
-| PATCH stale nhận 412 | GET và giải quyết xung đột trước khi gửi thay đổi mới |
-| 400/401/403 do request/quyền | Không lặp vô hạn cùng request |
-| Redirect 301/302/307/308 | Chỉ follow host/method/credential theo chính sách tin cậy |
+| GET timeout | May retry finitely if deadline and policy allow |
+| 429/503 with Retry-After | Parse delay-seconds/HTTP-date, backoff + jitter, capped |
+| POST timeout after sending | **Unknown if committed**; retry safely only if upstream has an idempotency contract |
+| Stale PATCH receives 412 | GET and resolve conflict before sending new changes |
+| 400/401/403 from bad request/permissions | Never loop identically |
+| Redirect 301/302/307/308 | Follow host/method/credentials only per trusted policy |
 
-Đặt **retry budget, tổng deadline và concurrency limit**; retry vô hạn khi upstream quá tải gây retry storm. **Retry-After** không thay thế quyết định tác vụ có thực sự retry-safe không.
+Enforce a **retry budget, total deadline, and concurrency limit**; infinite retries when upstream is overloaded trigger a retry storm. **Retry-After** does not override deciding whether an operation is actually retry-safe.
 
-## 9. Bảo mật, quan sát và ranh giới trust
+## 9. Security, observability, and trust boundaries
 
-| Rủi ro | Kiểm soát |
+| Risk | Control |
 |---|---|
-| **SSRF/redirect/token leak** | Chỉ gọi HTTPS host đã duyệt, chặn redirect ngoài allowlist, không tắt xác minh TLS |
-| Credential sai audience hoặc bị log | Lấy token từ nguồn đáng tin, scope tối thiểu, không đặt token trong URL/query/log |
-| URI/path do người dùng ghép chuỗi | Validate dữ liệu, dùng URI template/builder với encoding |
-| Response JSON/CSV lớn hoặc sai Content-Type | Kiểm type, byte cap, parser limits, cleanup khi lỗi |
-| Cache/ETag dùng lẫn tenant | Scope theo principal, quyền, variant và cache policy |
-| HTTP call đồng bộ treo hàng loạt | Timeout, connection/concurrency limit, deadline và circuit breaker khi phù hợp |
-| Log/metrics gây rò PII | Dùng route template/status class/latency/retry count; không gắn token, raw SKU/tenant ID |
+| **SSRF/redirect/token leak** | Call only approved HTTPS hosts, block redirects outside allowlist, never disable TLS verification |
+| Wrong-audience or logged credentials | Obtain tokens from trusted sources, minimal scopes, never put tokens in URLs/queries/logs |
+| String-concatenated user URI/paths | Validate inputs, use URI templates/builders with encoding |
+| Oversized JSON/CSV or wrong Content-Type | Check type, byte cap, parser limits, cleanup on failure |
+| Cross-tenant cache/ETag reuse | Scope by principal, permissions, variant, and cache policy |
+| Mass hanging synchronous HTTP calls | Timeouts, connection/concurrency limits, deadlines, and circuit breakers where appropriate |
+| Logs/metrics leaking PII | Use route templates/status classes/latency/retry counts; never include tokens or raw SKU/tenant IDs |
 
-**HTTP 200 không chứng minh content đáng tin** hoặc được phép sử dụng cho caller khác. Khi service của bạn cũng cung cấp REST API, hãy ánh xạ lỗi upstream thành **Problem Details an toàn** theo hợp đồng của mình, không trả nguyên raw HTML/SQL/stack trace từ upstream. Chỉ chuyển tiếp status khi thật sự cùng ngữ nghĩa, ví dụ upstream 404 SKU có thể trở thành domain conflict khi đặt chỗ.
+**HTTP 200 does not prove content is trustworthy** or authorized for another caller. When your service exposes its own REST API, map upstream failures into **safe Problem Details** matching your contract—never return raw upstream HTML/SQL/stack traces verbatim. Forward status codes only when semantics genuinely align; for instance, an upstream 404 SKU might map to a domain conflict during order reservation.
 
-## 10. Kiểm thử RestClient qua MockRestServiceServer và HTTP thật
+## 10. Testing RestClient via MockRestServiceServer and real HTTP
 
-**MockRestServiceServer** tích hợp với Spring RestClient để bắt request và tạo response giả mà không cần mở cổng mạng. Gắn mock server **vào builder trước khi build() client**:
+**MockRestServiceServer** integrates with Spring RestClient to intercept requests and return mock responses without opening network ports. Bind the mock server **to the builder before calling build() on the client**:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -514,59 +514,59 @@ class InventoryGatewayTest {
 }
 ~~~
 
-**Các kiểu InventoryGateway, StockLookup, FreshStock, UnchangedStock** nằm ở phần 6. Unit test còn phải bao phủ **404 → MissingStock**, **503/429 → UpstreamStatusException**, 200 JSON hỏng, sai Content-Type và body vượt 256 KiB.
+**InventoryGateway, StockLookup, FreshStock, and UnchangedStock** come from section 6. Unit tests must also cover **404 → MissingStock**, **503/429 → UpstreamStatusException**, malformed 200 JSON, wrong Content-Type, and bodies exceeding 256 KiB.
 
-### 10.1. Chứng minh exchange() bỏ qua status handlers
+### 10.1. Proving exchange() bypasses status handlers
 
-Một phép thử có giá trị: cấu hình builder **defaultStatusHandler** để ném một marker exception nếu response 5xx. Gọi cùng upstream stub 503:
+A valuable test: configure the builder's **defaultStatusHandler** to throw a marker exception on 5xx responses. Call the same 503 upstream stub:
 
-- Qua **retrieve()**, handler tùy biến phải được áp dụng.
-- Qua **exchange()**, callback **không** chạy handler đó; test phải nhận **UpstreamStatusException** do callback tự ném.
+- Via **retrieve()**, the custom handler must trigger.
+- Via **exchange()**, the callback **does not** run that handler; the test must receive the **UpstreamStatusException** thrown directly by the callback.
 
-Test này giúp ngăn refactor “retrieve → exchange để lấy ETag” nhưng quên giữ logic xử lý lỗi. Tương tự, test **204/304** phải bảo đảm không cố deserialize JSON từ body trống.
+This test prevents regressions when refactoring "retrieve → exchange to read ETag" and accidentally dropping error handling. Similarly, **204/304** tests must confirm no JSON deserialization runs on empty bodies.
 
-### 10.2. Test transport với mock web server
+### 10.2. Testing transport with a mock web server
 
-MockRestServiceServer **không mô phỏng đầy đủ TCP/TLS, redirect, streaming timing và network failures**. Với **WireMock, OkHttp MockWebServer hoặc HTTP test server** chạy thật, hãy dùng cùng request factory/timeouts như production để kiểm:
+MockRestServiceServer **does not fully simulate TCP/TLS, redirects, streaming timing, or network failures**. With **WireMock, OkHttp MockWebServer, or a real local HTTP test server**, use the same request factory/timeouts as production to test:
 
-| Tình huống | Kỳ vọng |
+| Scenario | Expectation |
 |---|---|
-| Connection refused / read timeout | Lỗi transport được phân biệt với HTTP status |
-| Trả 429/503 có Retry-After | Backoff theo contract, không retry storm |
-| Response 200 có Content-Length sai hoặc streaming lớn | Byte limit vẫn hiệu lực; dữ liệu không lưu công khai khi thất bại |
-| Redirect sang host ngoài allowlist | Không chuyển token/không tự follow |
-| 200 với media type hoặc JSON sai | Protocol/decoding error, không trả stock giả |
-| POST timeout sau khi upstream commit | Retry chỉ theo Idempotency-Key; không tạo reservation trùng |
+| Connection refused / read timeout | Transport error distinguished from HTTP status |
+| Returns 429/503 with Retry-After | Backoff per contract, no retry storm |
+| 200 response with wrong Content-Length or large stream | Byte cap holds; partial data never published on failure |
+| Redirect to host outside allowlist | Does not forward token / does not auto-follow |
+| 200 with wrong media type or bad JSON | Protocol/decoding error, no fake stock returned |
+| POST timeout after upstream commits | Retry only per Idempotency-Key; no duplicate reservation |
 
-Với test chạy qua proxy/API gateway, cần kiểm **TLS, base path, Authorization redaction, tracing headers và hành vi 304/429** sau toàn bộ tuyến. Mock chỉ xác minh logic local; integration test kiểm sự khác biệt giữa HTTP client thực và runtime.
+For tests passing through a proxy/API gateway, check **TLS, base path, Authorization redaction, tracing headers, and 304/429 behavior** end-to-end. Mocks verify local logic; integration tests catch discrepancies between the real HTTP client and runtime.
 
-## 11. Bài thực hành: client đặt chỗ có cache và giới hạn lỗi
+## 11. Practical exercise: reservation client with caching and error bounds
 
-Xây một **ReservationGateway** đồng bộ cho API:
+Build a synchronous **ReservationGateway** for this API:
 
 ~~~text
 GET  /stocks/{sku}       -> 200 JSON + ETag | 304 | 404
 POST /reservations       -> 201 + Location | 409 | 429 | 503
-GET  /exports/{id}       -> 200 text/csv, tối đa 50 MiB
+GET  /exports/{id}       -> 200 text/csv, max 50 MiB
 ~~~
 
-**Yêu cầu:** (1) cấu hình RestClient với HTTPS host, connect/read timeout và không follow redirect tùy tiện; (2) dùng **retrieve()** cho POST có JSON, thêm **Idempotency-Key** từ operation ID hợp lệ; (3) dùng **exchange()** cho GET stock để xử lý 304/404 mà không deserialize body trống; (4) stream CSV vào file tạm, giới hạn byte thực và dọn khi lỗi; (5) viết test **304 + ETag**, **429 Retry-After**, **timeout sau POST**, **trả sai Content-Type**, **response quá giới hạn**.
+**Tasks:** (1) configure RestClient with HTTPS host, connect/read timeouts, and no arbitrary redirect following; (2) use **retrieve()** for JSON POST, adding **Idempotency-Key** from a valid operation ID; (3) use **exchange()** for GET stock to handle 304/404 without deserializing empty bodies; (4) stream CSV to a temporary file, enforce actual byte cap, and clean up on error; (5) write tests for **304 + ETag**, **429 Retry-After**, **timeout after POST**, **wrong Content-Type**, and **oversized response**.
 
-**Gợi ý:** Có thể dùng các result type **Fresh/Unchanged/Missing** cho stock. Chỉ dùng cache khi đúng principal/variant. **201** cần Location theo contract; **409** yêu cầu xử lý nghiệp vụ, **429/503** áp dụng backoff có giới hạn, timeout sau POST không tự chứng minh reservation chưa tạo. Khi export thành công, mới atomic move tệp tạm sang tệp đích. Test cả status/headers lẫn dữ liệu cuối, không chỉ DTO.
+**Hints:** Use result types **Fresh/Unchanged/Missing** for stock. Use cache only when principal/variant match. **201** requires Location per contract; **409** requires business handling, **429/503** apply bounded backoff, and POST timeout does not prove a reservation was not created. Only atomically move the temporary file to the target file once export succeeds. Assert statuses/headers as well as final data, not just DTOs.
 
-## 12. Checklist trước khi đưa client vào production
+## 12. Pre-production checklist for the client
 
-- [ ] RestClient được cấu hình tái sử dụng; có **base URL, TLS, timeouts, redirect policy** và giới hạn concurrency phù hợp.
-- [ ] Dùng **retrieve()** khi status/body đơn giản; dùng **exchange()** khi cần status/header/stream mức thấp và **tự xử lý mọi status**.
-- [ ] **Không trả InputStream từ exchange()** ra ngoài callback; stream được xử lý/đóng trong vòng đời response.
-- [ ] Không tin Content-Length là giới hạn duy nhất; có byte cap, parser validation và cleanup partial download.
-- [ ] Phân biệt **HTTP 4xx/5xx, lỗi network/timeout và lỗi decode**, không che thành một status chung.
-- [ ] Conditional GET **304** dùng cache đúng scope; **412** không tự retry với ETag mới.
-- [ ] POST retry có **idempotency contract**; 429/503 retry theo Retry-After, backoff, jitter, deadline.
-- [ ] Credentials không lọt sang host redirect, URL/query/log; có auth scope và kiểm SSRF.
-- [ ] Có test **MockRestServiceServer** cho mapping, **mock HTTP server** cho transport, và contract tests với API thật.
-- [ ] Monitoring đo lỗi theo route/status class, retry budget, timeout và latency mà không lộ PII.
+- [ ] RestClient is configured for reuse; has **base URL, TLS, timeouts, redirect policy**, and proper concurrency limits.
+- [ ] Use **retrieve()** when status/body are simple; use **exchange()** when low-level status/headers/streams are needed and **handle every status**.
+- [ ] **Never return InputStream from exchange()** out of the callback; process/close streams within the response lifecycle.
+- [ ] Do not rely on Content-Length as the sole limit; enforce byte caps, parser validation, and partial download cleanup.
+- [ ] Distinguish **HTTP 4xx/5xx, network/timeout errors, and decode errors**; never collapse into a generic status.
+- [ ] Conditional GET **304** uses properly scoped cache; **412** never auto-retries with a fresh ETag.
+- [ ] POST retries require an **idempotency contract**; 429/503 retries obey Retry-After, backoff, jitter, and deadlines.
+- [ ] Credentials never leak via redirect hosts, URLs/queries/logs; enforce auth scopes and SSRF checks.
+- [ ] Cover **MockRestServiceServer** tests for mapping, **mock HTTP server** tests for transport, and contract tests against real APIs.
+- [ ] Monitoring tracks errors by route/status class, retry budget, timeouts, and latency without exposing PII.
 
-Tài liệu tham khảo: [Spring Framework — REST Clients](https://docs.spring.io/spring-framework/reference/integration/rest-clients.html); [Spring — Testing Client Applications](https://docs.spring.io/spring-framework/reference/testing/spring-mvc-test-client.html); [Spring 6.1 — JdkClientHttpRequestFactory API](https://docs.spring.io/spring-framework/docs/6.1.8/javadoc-api/org/springframework/http/client/JdkClientHttpRequestFactory.html); [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110); [RFC 9457 — Problem Details](https://www.rfc-editor.org/rfc/rfc9457); [OpenAPI Specification](https://spec.openapis.org/oas/latest.html).
+References: [Spring Framework — REST Clients](https://docs.spring.io/spring-framework/reference/integration/rest-clients.html); [Spring — Testing Client Applications](https://docs.spring.io/spring-framework/reference/testing/spring-mvc-test-client.html); [Spring 6.1 — JdkClientHttpRequestFactory API](https://docs.spring.io/spring-framework/docs/6.1.8/javadoc-api/org/springframework/http/client/JdkClientHttpRequestFactory.html); [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110); [RFC 9457 — Problem Details](https://www.rfc-editor.org/rfc/rfc9457); [OpenAPI Specification](https://spec.openapis.org/oas/latest.html).
 
-**Ghi nhớ:** **RestClient** giúp Java gọi REST đồng bộ với fluent API. **retrieve()** tối ưu cho chuyển body thông thường; **exchange()** cho quyền kiểm soát status, header và byte ở mức thấp, nhưng yêu cầu tự xử lý lỗi, giới hạn dữ liệu và vòng đời response. Một HTTP client đáng tin phải tuân thủ ngữ nghĩa API **và** được kiểm thử qua cả mock lẫn transport thật.
+**Remember:** **RestClient** enables fluent synchronous REST calls in Java. **retrieve()** optimizes typical body conversion; **exchange()** grants low-level control over status, headers, and bytes, while requiring manual error handling, data bounds, and response lifecycle management. A reliable HTTP client must obey API semantics **and** be verified across both mocks and real transport.

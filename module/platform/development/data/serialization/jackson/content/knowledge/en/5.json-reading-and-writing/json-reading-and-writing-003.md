@@ -1,23 +1,23 @@
-# Đọc ghi POJO đơn giản với thuộc tính cơ bản
+# Reading and Writing Simple POJOs with Basic Properties
 
-Jackson chuyển đổi dữ liệu giữa object Java và JSON. Với một POJO đơn giản, ứng dụng có thể ghi object thành JSON hoặc đọc JSON thành object Java bằng các method của ObjectMapper. Đây là thao tác nền tảng trước khi làm việc với collection, object lồng nhau, generic type và custom serializer.
+Jackson converts data between Java objects and JSON. With a simple POJO, an application can serialize an object into JSON or deserialize JSON into a Java object using `ObjectMapper` methods. This is the foundational operation before working with collections, nested objects, generic types, and custom serializers.
 
-POJO (Plain Old Java Object) là một class Java thông thường dùng để biểu diễn dữ liệu. Class thường có field, constructor, getter và setter. Jackson dựa vào cấu trúc class, quy tắc nhận diện property và cấu hình mapper để quyết định dữ liệu nào được ghi ra JSON hoặc gán vào object khi đọc JSON.
+A POJO (Plain Old Java Object) is a regular Java class used to represent data. The class typically has fields, constructors, getters, and setters. Jackson relies on the class structure, property detection rules, and mapper configuration to decide which data is written to JSON or assigned to the object when reading JSON.
 
-## 1. Luồng chuyển đổi
+## 1. Conversion flow
 
-Hai thao tác chính có hướng chuyển đổi ngược nhau:
+The two main operations convert in opposite directions:
 
-- **Serialization**: chuyển object Java thành JSON.
-- **Deserialization**: đọc JSON và tạo object Java.
+- **Serialization**: converts a Java object into JSON.
+- **Deserialization**: reads JSON and constructs a Java object.
 
 ~~~mermaid
 flowchart LR
-    A[POJO trong Java] -->|writeValueAsString / writeValue| B[JSON]
-    B -->|readValue| C[POJO mới]
+    A[POJO in Java] -->|writeValueAsString / writeValue| B[JSON]
+    B -->|readValue| C[New POJO]
 ~~~
 
-Ví dụ, object Java có id, name và age có thể được ghi thành:
+For example, a Java object with id, name, and age can be written as:
 
 ~~~json
 {
@@ -27,9 +27,9 @@ Ví dụ, object Java có id, name và age có thể được ghi thành:
 }
 ~~~
 
-Khi đọc JSON, Jackson cần biết kiểu Java đích. JSON không tự chứa thông tin rằng nó phải trở thành class Customer. Ứng dụng cung cấp kiểu đích trong lời gọi readValue.
+When reading JSON, Jackson needs to know the target Java type. JSON does not inherently carry information stating that it must become a Customer class. The application provides the target type in the readValue call.
 
-API trung tâm của Jackson Databind là **ObjectMapper**:
+The central API of Jackson Databind is **ObjectMapper**:
 
 ~~~java
 ObjectMapper mapper = new ObjectMapper();
@@ -38,13 +38,13 @@ String json = mapper.writeValueAsString(customer);
 Customer restored = mapper.readValue(json, Customer.class);
 ~~~
 
-## 2. Chuẩn bị một POJO đơn giản
+## 2. Preparing a simple POJO
 
-### 2.1. Field và property
+### 2.1. Fields and properties
 
-Field là biến thành viên lưu trạng thái của object. Property là thuộc tính mà Jackson nhận diện thông qua field, getter, setter, constructor hoặc annotation theo quy tắc introspection và visibility.
+A field is a member variable storing an object's state. A property is an attribute that Jackson detects through fields, getters, setters, constructors, or annotations according to introspection and visibility rules.
 
-Một JavaBean đơn giản thường có field, constructor không tham số, getter và setter:
+A simple JavaBean typically has fields, a no-argument constructor, getters, and setters:
 
 ~~~java
 public class Customer {
@@ -98,7 +98,7 @@ public class Customer {
 }
 ~~~
 
-Tên getter và setter tuân theo quy ước JavaBean:
+Getter and setter names follow the JavaBean convention:
 
 | Property | Getter | Setter |
 |---|---|---|
@@ -107,40 +107,40 @@ Tên getter và setter tuân theo quy ước JavaBean:
 | age | getAge() | setAge(int age) |
 | active | isActive() | setActive(boolean active) |
 
-Với boolean primitive, getter thường dùng tiền tố is. Với kiểu khác, getter thường dùng get. Setter thường dùng set và nhận một tham số.
+For primitive boolean, the getter typically uses the `is` prefix. For other types, the getter typically uses `get`. The setter typically uses `set` and takes one parameter.
 
-Các field trong ví dụ là private. Jackson vẫn có thể nhận diện property thông qua public getter và setter. Không cần chuyển tất cả field thành public chỉ để serialize hoặc deserialize.
+The fields in the example are private. Jackson can still detect properties through public getters and setters. There is no need to make all fields public just to serialize or deserialize.
 
-### 2.2. Constructor không tham số
+### 2.2. No-argument constructor
 
-Với JavaBean thông thường, quá trình deserialization có thể hình dung như sau:
+For a typical JavaBean, the deserialization process can be visualized as follows:
 
-1. Jackson tạo object bằng constructor không tham số.
-2. Jackson phân tích các khóa và giá trị trong JSON.
-3. Jackson tìm property Java tương ứng.
-4. Jackson chuyển giá trị JSON sang kiểu Java phù hợp.
-5. Jackson gọi setter hoặc gán field theo cấu hình.
+1. Jackson instantiates the object using the no-argument constructor.
+2. Jackson parses the keys and values in the JSON.
+3. Jackson looks up the corresponding Java property.
+4. Jackson converts the JSON value into the appropriate Java type.
+5. Jackson invokes the setter or assigns the field according to configuration.
 
-Vì vậy, constructor không tham số và setter là cách phổ biến để Jackson tạo POJO. Nếu class chỉ có constructor nhận tham số, không có setter và không có creator phù hợp, Jackson có thể không biết cách tạo object.
+Therefore, a no-argument constructor and setters are a common way for Jackson to instantiate POJOs. If a class only has a parameterized constructor, no setters, and no suitable creator, Jackson may not know how to instantiate the object.
 
-Không phải mọi kiểu Java đều bắt buộc có constructor không tham số. Jackson còn hỗ trợ constructor/factory method được chỉ định, immutable class và record. Tuy nhiên, JavaBean với constructor không tham số là cách dễ học nhất khi bắt đầu.
+Not every Java type is required to have a no-argument constructor. Jackson also supports designated constructors/factory methods, immutable classes, and records. However, a JavaBean with a no-argument constructor is the easiest way to learn when starting out.
 
-### 2.3. Field không tự động luôn trở thành JSON property
+### 2.3. Fields do not always automatically become JSON properties
 
-Jackson nhận diện property theo cấu hình visibility và metadata. Trong cách dùng thông thường:
+Jackson detects properties based on visibility configuration and metadata. In typical usage:
 
-- Public getter có thể làm property xuất hiện trong JSON khi serialization.
-- Public setter có thể được dùng để gán property khi deserialization.
-- Field có thể được nhận diện trực tiếp tùy visibility và cấu hình.
-- Annotation có thể đổi tên, bỏ qua hoặc điều chỉnh cách xử lý property.
+- A public getter can cause a property to appear in JSON during serialization.
+- A public setter can be used to assign a property during deserialization.
+- A field can be detected directly depending on visibility and configuration.
+- Annotations can rename, ignore, or adjust how a property is handled.
 
-Một field private không có getter có thể không được ghi ra JSON theo cấu hình mặc định thông thường. Nếu cần dùng field đó làm property, có thể bổ sung getter hoặc cấu hình/annotation phù hợp.
+A private field without a getter may not be written to JSON under typical default configuration. If you need to use that field as a property, you can add a getter or appropriate configuration/annotations.
 
-## 3. Serialization: ghi POJO thành JSON
+## 3. Serialization: writing a POJO to JSON
 
-### 3.1. Ghi thành JSON string
+### 3.1. Writing to a JSON string
 
-Khi dữ liệu đang ở trong bộ nhớ và cần JSON string, dùng **writeValueAsString**:
+When data is in memory and a JSON string is needed, use **writeValueAsString**:
 
 ~~~java
 ObjectMapper mapper = new ObjectMapper();
@@ -156,19 +156,19 @@ String json = mapper.writeValueAsString(customer);
 System.out.println(json);
 ~~~
 
-Kết quả có dạng:
+The output looks like:
 
 ~~~json
 {"id":"CUS-001","name":"An","age":25,"active":true}
 ~~~
 
-Thứ tự property trong output không nên được xem là hợp đồng mặc định nếu ứng dụng chưa quy định rõ. JSON object được xử lý theo tên khóa. Nếu cần thứ tự ổn định cho một yêu cầu cụ thể, có thể dùng annotation hoặc cấu hình sắp xếp property.
+Property order in the output should not be treated as a default contract if the application has not explicitly specified it. JSON objects are processed by key name. If a stable order is needed for a specific requirement, you can use annotations or property-ordering configuration.
 
-Khi gọi writeValueAsString, Jackson xác định kiểu runtime, tìm property có thể serialize, đọc giá trị từ getter hoặc field được nhận diện, chuyển từng giá trị sang JSON rồi tạo chuỗi kết quả.
+When calling writeValueAsString, Jackson determines the runtime type, finds serializable properties, reads values from getters or detected fields, converts each value to JSON, and builds the resulting string.
 
-### 3.2. Ghi JSON có thụt lề
+### 3.2. Writing indented JSON
 
-JSON compact phù hợp để truyền tải. Khi debug hoặc lưu file để con người đọc, có thể tạo output dễ nhìn:
+Compact JSON is suitable for transmission. When debugging or saving files for human reading, you can produce formatted output:
 
 ~~~java
 String prettyJson = mapper
@@ -178,7 +178,7 @@ String prettyJson = mapper
 System.out.println(prettyJson);
 ~~~
 
-Ví dụ kết quả:
+Example output:
 
 ~~~json
 {
@@ -189,11 +189,11 @@ Ví dụ kết quả:
 }
 ~~~
 
-Pretty printer chỉ thay đổi cách trình bày JSON, không làm thay đổi ý nghĩa dữ liệu.
+The pretty printer only changes how JSON is formatted, without altering the meaning of the data.
 
-### 3.3. Ghi object ra file
+### 3.3. Writing an object to a file
 
-Nếu cần lưu JSON vào file, dùng overload writeValue nhận File hoặc OutputStream:
+If you need to save JSON to a file, use the writeValue overload taking a File or OutputStream:
 
 ~~~java
 Path path = Path.of("data", "customer.json");
@@ -206,9 +206,9 @@ try {
 }
 ~~~
 
-Jackson tạo JSON và ghi dữ liệu vào file. Khi ghi file, cần xử lý lỗi I/O như đường dẫn không hợp lệ, thiếu quyền hoặc thiết bị lưu trữ gặp sự cố.
+Jackson generates JSON and writes the data to the file. When writing files, handle I/O errors such as invalid paths, missing permissions, or storage device failures.
 
-Nếu tự mở OutputStream, hãy dùng try-with-resources để đóng tài nguyên:
+If opening an OutputStream yourself, use try-with-resources to close the resource:
 
 ~~~java
 try (OutputStream output = Files.newOutputStream(path)) {
@@ -216,9 +216,9 @@ try (OutputStream output = Files.newOutputStream(path)) {
 }
 ~~~
 
-### 3.4. Giá trị null khi serialization
+### 3.4. Null values during serialization
 
-Theo chính sách mặc định thường gặp của Jackson Databind, property có giá trị null vẫn có thể được ghi ra JSON:
+Under the common default policy of Jackson Databind, properties with null values can still be written to JSON:
 
 ~~~json
 {
@@ -227,7 +227,7 @@ Theo chính sách mặc định thường gặp của Jackson Databind, property
 }
 ~~~
 
-Nếu muốn bỏ qua property null, có thể đặt annotation:
+If you want to omit null properties, you can add an annotation:
 
 ~~~java
 @JsonInclude(JsonInclude.Include.NON_NULL)
@@ -235,17 +235,17 @@ public class Customer {
     private String name;
     private String email;
 
-    // Constructor, getter và setter.
+    // Constructor, getters, and setters.
 }
 ~~~
 
-Annotation này yêu cầu Jackson chỉ đưa property có giá trị khác null vào JSON theo điều kiện đã chọn. Cũng có thể đặt chính sách inclusion ở cấp mapper. Annotation có phạm vi model/property, còn cấu hình mapper có thể ảnh hưởng nhiều model.
+This annotation instructs Jackson to include only properties with non-null values in JSON according to the chosen condition. Inclusion policies can also be set at the mapper level. Annotations have model/property scope, whereas mapper configuration can affect multiple models.
 
-## 4. Deserialization: đọc JSON thành POJO
+## 4. Deserialization: reading JSON into a POJO
 
-### 4.1. Đọc từ JSON string
+### 4.1. Reading from a JSON string
 
-Dùng **readValue** và truyền kiểu Java đích:
+Use **readValue** and pass the target Java type:
 
 ~~~java
 String json = """
@@ -267,11 +267,11 @@ System.out.println(customer.getAge());
 System.out.println(customer.isActive());
 ~~~
 
-Với JavaBean ở phần trước, Jackson tạo Customer bằng constructor không tham số, tìm property tương ứng với khóa JSON, chuyển đổi giá trị và gọi setter hoặc gán field theo cấu hình. Cuối cùng, readValue trả về object đã được tạo.
+With the JavaBean from the previous section, Jackson instantiates Customer via the no-argument constructor, finds properties matching the JSON keys, converts values, and calls setters or assigns fields according to configuration. Finally, readValue returns the constructed object.
 
-### 4.2. Đọc từ file hoặc stream
+### 4.2. Reading from a file or stream
 
-Có thể truyền File trực tiếp:
+You can pass a File directly:
 
 ~~~java
 Path path = Path.of("data", "customer.json");
@@ -284,7 +284,7 @@ try {
 }
 ~~~
 
-Hoặc mở InputStream:
+Or open an InputStream:
 
 ~~~java
 try (InputStream input = Files.newInputStream(path)) {
@@ -292,11 +292,11 @@ try (InputStream input = Files.newInputStream(path)) {
 }
 ~~~
 
-Với dữ liệu lớn hoặc dữ liệu đến từ mạng, truyền stream trực tiếp có thể tránh phải giữ toàn bộ JSON string trong bộ nhớ. Stream là nguồn byte; Jackson chịu trách nhiệm phân tích JSON và ánh xạ vào object.
+For large data or data arriving over the network, passing a stream directly can avoid holding the entire JSON string in memory. The stream is a byte source; Jackson handles parsing JSON and mapping it into objects.
 
-### 4.3. Đổi tên property bằng annotation
+### 4.3. Renaming properties with annotations
 
-Jackson ánh xạ tên property JSON với property Java mà nó nhận diện. Nếu tên không trùng, có thể chỉ định tên JSON bằng **@JsonProperty**:
+Jackson maps JSON property names to the Java properties it detects. If the names do not match, you can specify the JSON name using **@JsonProperty**:
 
 ~~~java
 public class Customer {
@@ -317,7 +317,7 @@ public class Customer {
 }
 ~~~
 
-JSON lúc này dùng khóa customer_name, còn code Java vẫn truy cập property bằng name:
+The JSON then uses the key `customer_name`, while Java code still accesses the property via `name`:
 
 ~~~json
 {
@@ -325,13 +325,13 @@ JSON lúc này dùng khóa customer_name, còn code Java vẫn truy cập proper
 }
 ~~~
 
-Annotation giúp tách tên trong hợp đồng JSON khỏi tên nội bộ trong Java.
+Annotations help decouple names in the JSON contract from internal names in Java.
 
-## 5. Ánh xạ các thuộc tính cơ bản
+## 5. Mapping basic properties
 
 ### 5.1. String
 
-JSON string được ánh xạ vào String:
+A JSON string is mapped to `String`:
 
 ~~~java
 private String name;
@@ -343,11 +343,11 @@ private String name;
 }
 ~~~
 
-String phù hợp với tên, mã định danh, mô tả và dữ liệu văn bản. JSON string phải dùng dấu ngoặc kép; số viết trong dấu ngoặc kép vẫn là string, không phải JSON number.
+`String` is suitable for names, identifiers, descriptions, and text data. JSON strings must use double quotes; numbers written inside double quotes are still strings, not JSON numbers.
 
-### 5.2. Số nguyên
+### 5.2. Integers
 
-Các kiểu Java thường dùng gồm int, Integer, long và Long:
+Commonly used Java types include `int`, `Integer`, `long`, and `Long`:
 
 ~~~java
 private int age;
@@ -355,7 +355,7 @@ private Integer rewardPoints;
 private long totalViews;
 ~~~
 
-JSON number tương ứng:
+Corresponding JSON numbers:
 
 ~~~json
 {
@@ -365,11 +365,11 @@ JSON number tương ứng:
 }
 ~~~
 
-Chọn kiểu dựa trên miền giá trị và ý nghĩa nghiệp vụ. int và long là primitive; Integer và Long là wrapper object và có thể mang null.
+Choose the type based on value range and business meaning. `int` and `long` are primitives; `Integer` and `Long` are wrapper objects and can hold `null`.
 
-### 5.3. Số thập phân
+### 5.3. Decimal numbers
 
-Có thể dùng double cho dữ liệu dấu phẩy động thông thường. Với số thập phân cần độ chính xác, chẳng hạn giá trị tiền tệ, nên cân nhắc BigDecimal:
+You can use `double` for ordinary floating-point data. For decimal numbers requiring exact precision, such as monetary values, consider `BigDecimal`:
 
 ~~~java
 private BigDecimal unitPrice;
@@ -381,11 +381,11 @@ private BigDecimal unitPrice;
 }
 ~~~
 
-JSON không ghi rõ giá trị này phải trở thành double hay BigDecimal. Kiểu của field Java quyết định kiểu đích mà Jackson sử dụng. BigDecimal tránh sai số biểu diễn nhị phân thường gặp ở float/double, nhưng ứng dụng vẫn cần quy định scale và cách làm tròn theo nghiệp vụ.
+JSON does not specify whether this value should become a `double` or a `BigDecimal`. The Java field's type determines the target type Jackson uses. `BigDecimal` avoids binary representation errors common with `float`/`double`, though the application must still define scale and rounding rules according to business logic.
 
 ### 5.4. Boolean
 
-JSON boolean dùng true hoặc false, không đặt trong dấu ngoặc kép:
+JSON booleans use `true` or `false`, without double quotes:
 
 ~~~java
 private boolean active;
@@ -399,11 +399,11 @@ private Boolean verified;
 }
 ~~~
 
-Với boolean primitive, getter JavaBean thường có dạng isActive(). Với Boolean wrapper, có thể dùng getter getVerified(). Wrapper Boolean còn có thể biểu diễn trạng thái chưa biết bằng null.
+With primitive `boolean`, the JavaBean getter typically takes the form `isActive()`. With the `Boolean` wrapper, a `getVerified()` getter can be used. The `Boolean` wrapper can also represent an unknown state using `null`.
 
-### 5.5. Enum cơ bản
+### 5.5. Basic enums
 
-Enum dùng để biểu diễn một tập giá trị hữu hạn:
+Enums are used to represent a finite set of values:
 
 ~~~java
 public enum AccountStatus {
@@ -417,7 +417,7 @@ public enum AccountStatus {
 private AccountStatus status;
 ~~~
 
-JSON thường biểu diễn enum bằng string tương ứng với tên hằng:
+JSON typically represents an enum as a string matching the constant name:
 
 ~~~json
 {
@@ -425,13 +425,13 @@ JSON thường biểu diễn enum bằng string tương ứng với tên hằng:
 }
 ~~~
 
-Nếu JSON gửi một giá trị không khớp enum, Jackson có thể báo lỗi tùy cấu hình. Nếu hợp đồng bên ngoài dùng mã khác tên hằng Java, hãy khai báo quy tắc ánh xạ rõ ràng thay vì phụ thuộc vào việc đổi tên enum trong source code.
+If JSON sends a value that does not match the enum, Jackson may report an error depending on configuration. If an external contract uses codes different from the Java constant names, declare explicit mapping rules instead of relying on renaming enum constants in source code.
 
-## 6. Phân biệt thuộc tính vắng mặt, null và giá trị mặc định
+## 6. Distinguishing absent properties, null, and default values
 
-Đây là điểm quan trọng khi đọc JSON vào POJO.
+This is an important point when reading JSON into a POJO.
 
-### 6.1. Property không xuất hiện
+### 6.1. Absent property
 
 JSON:
 
@@ -448,13 +448,13 @@ public class Customer {
     private String name;
     private int age;
 
-    // Constructor, getter và setter.
+    // Constructor, getters, and setters.
 }
 ~~~
 
-Nếu JSON không có age, Jackson không có giá trị mới để gán cho property đó. Với object mới được tạo bằng constructor không tham số, age thường giữ giá trị mặc định của Java là 0.
+If JSON does not contain `age`, Jackson has no new value to assign to that property. On a newly created object from the no-argument constructor, `age` usually retains Java's default value of `0`.
 
-Nếu constructor chủ động gán giá trị ban đầu, giá trị đó có thể được giữ lại khi JSON không chứa property tương ứng:
+If the constructor actively assigns an initial value, that value can be retained when JSON does not contain the corresponding property:
 
 ~~~java
 public Customer() {
@@ -462,7 +462,7 @@ public Customer() {
 }
 ~~~
 
-### 6.2. Property có giá trị null
+### 6.2. Property with null value
 
 JSON:
 
@@ -473,17 +473,17 @@ JSON:
 }
 ~~~
 
-Với field reference như String hoặc Integer, null có thể được gán vào field theo cấu hình và cơ chế setter. Với primitive như int, Java không có giá trị null. Cách Jackson xử lý null cho primitive phụ thuộc feature/configuration; cấu hình thông thường có thể chuyển thành giá trị mặc định, còn khi bật FAIL_ON_NULL_FOR_PRIMITIVES thì thao tác đọc có thể thất bại.
+With reference fields like `String` or `Integer`, `null` can be assigned to the field depending on configuration and setter behavior. With primitives like `int`, Java has no `null` value. How Jackson handles `null` for primitives depends on features/configuration; typical defaults may convert it to the default value, whereas enabling `FAIL_ON_NULL_FOR_PRIMITIVES` causes reading to fail.
 
-Nếu thuộc tính có thể không có giá trị, wrapper thường diễn đạt đúng hơn:
+If an attribute can lack a value, a wrapper usually expresses that more accurately:
 
 ~~~java
 private Integer age;
 ~~~
 
-### 6.3. Chuỗi rỗng và số 0
+### 6.3. Empty string and number 0
 
-Các JSON sau mang ý nghĩa khác nhau:
+The following JSON payloads carry different meanings:
 
 ~~~json
 {
@@ -497,41 +497,41 @@ Các JSON sau mang ý nghĩa khác nhau:
 }
 ~~~
 
-Chuỗi rỗng là một giá trị string có độ dài bằng 0; số 0 là một giá trị number. Cả hai đều khác property bị thiếu hoặc property có giá trị null.
+An empty string is a string value of length 0; the number 0 is a number value. Both differ from a missing property or a property with a null value.
 
-| Trạng thái JSON | Ý nghĩa | Ví dụ Java thường gặp |
+| JSON state | Meaning | Common Java example |
 |---|---|---|
-| Không có khóa | Không gửi property | Field giữ giá trị hiện tại/default |
-| Khóa có giá trị null | Gửi giá trị null | Reference có thể nhận null |
-| String rỗng | Gửi chuỗi không có ký tự | Chuỗi rỗng |
-| Number 0 | Gửi số không | 0, 0L, BigDecimal.ZERO |
-| Boolean false | Gửi giá trị false | false |
+| Key absent | Property not sent | Field retains current/default value |
+| Key with null value | Null value sent | Reference can receive null |
+| Empty string | Zero-character string sent | Empty string |
+| Number 0 | Zero number sent | `0`, `0L`, `BigDecimal.ZERO` |
+| Boolean false | False value sent | `false` |
 
-Khi xây dựng API cập nhật, cần xác định ý nghĩa của từng trạng thái. Không nên dùng một primitive nếu nghiệp vụ cần phân biệt chưa gửi và gửi giá trị 0.
+When building an update API, define the meaning of each state. Avoid using a primitive if business logic needs to distinguish "not sent" from "sent value 0".
 
-## 7. Các trường hợp JSON không khớp POJO
+## 7. Cases where JSON does not match the POJO
 
-### 7.1. JSON có property không tồn tại trong class
+### 7.1. JSON contains a property that does not exist in the class
 
-Nếu class Customer không có property department nhưng JSON gửi thêm department, mapper Jackson Databind tạo trực tiếp theo cấu hình thông thường có thể ném lỗi unknown property. Có thể bổ sung property, dùng @JsonIgnoreProperties(ignoreUnknown = true), hoặc cấu hình DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES theo chính sách ứng dụng.
+If the `Customer` class has no `department` property yet JSON sends `department`, a directly created Jackson Databind mapper under standard configuration may throw an unknown-property error. You can add the property, use `@JsonIgnoreProperties(ignoreUnknown = true)`, or configure `DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES` according to application policy.
 
-Không nên tự động bỏ qua mọi property lạ trong tất cả API. Với một số hợp đồng, từ chối dữ liệu ngoài schema giúp phát hiện lỗi từ client.
+You should not automatically ignore all unknown properties in every API. For some contracts, rejecting out-of-schema data helps catch client bugs.
 
-### 7.2. JSON có kiểu dữ liệu không tương thích
+### 7.2. JSON has an incompatible data type
 
-Nếu field Java khai báo int nhưng JSON gửi một object hoặc một string không thể chuyển đổi, Jackson có thể ném lỗi ánh xạ. Cần sửa dữ liệu đầu vào hoặc mô hình Java theo hợp đồng đã thống nhất. Không nên bắt exception rồi gán một giá trị bất kỳ để che giấu dữ liệu sai.
+If a Java field is declared as `int` yet JSON sends an object or an unconvertible string, Jackson may throw a mapping error. Fix the input data or the Java model according to the agreed contract. Do not catch the exception and assign an arbitrary value to mask bad data.
 
-### 7.3. Tên property không khớp
+### 7.3. Property name mismatch
 
-Nếu JSON dùng customer_name còn class có property customerName, mapper cần naming strategy hoặc annotation tương ứng. Có thể dùng @JsonProperty trên property hoặc đặt naming strategy chung cho mapper khi toàn bộ hợp đồng JSON cần cùng quy tắc.
+If JSON uses `customer_name` while the class has property `customerName`, the mapper needs a matching naming strategy or annotation. You can use `@JsonProperty` on the property or set a global naming strategy on the mapper when the entire JSON contract follows the same rule.
 
-### 7.4. Getter hoặc setter không đúng quy ước
+### 7.4. Non-standard getter or setter
 
-Các method sai tên hoặc sai chữ ký có thể không được Jackson nhận diện như property mong muốn. Khi một field không được ghi hoặc không được gán, hãy kiểm tra getter, setter, visibility, annotation và naming strategy trên mapper.
+Methods with wrong names or wrong signatures may not be recognized by Jackson as the intended property. When a field is not serialized or not populated, inspect getters, setters, visibility, annotations, and the naming strategy on the mapper.
 
-## 8. Ví dụ hoàn chỉnh: ghi rồi đọc lại một POJO
+## 8. Complete example: writing and reading back a POJO
 
-Ví dụ dưới đây có thể đặt trong project Java đã thêm dependency Jackson Databind:
+The example below can be placed in a Java project with the Jackson Databind dependency added:
 
 ~~~java
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -609,7 +609,7 @@ public class CustomerJsonDemo {
         System.out.println("JSON:");
         System.out.println(json);
 
-        // Deserialization: JSON string -> POJO mới.
+        // Deserialization: JSON string -> new POJO.
         Customer restored = mapper.readValue(json, Customer.class);
 
         System.out.println("Restored customer:");
@@ -618,11 +618,11 @@ public class CustomerJsonDemo {
         System.out.println(restored.getAge());
         System.out.println(restored.isActive());
 
-        // Ghi JSON vào file.
+        // Write JSON to file.
         Path file = Path.of("customer.json");
         Files.writeString(file, json);
 
-        // Đọc JSON từ file thành POJO.
+        // Read JSON from file into POJO.
         Customer fromFile = mapper.readValue(
                 file.toFile(),
                 Customer.class
@@ -633,9 +633,9 @@ public class CustomerJsonDemo {
 }
 ~~~
 
-Quá trình gồm bốn thao tác: tạo object Customer, ghi object thành JSON string, đọc JSON thành object mới, rồi ghi và đọc lại file. Object sau khi đọc là object mới; nó có dữ liệu tương ứng nhưng không phải cùng tham chiếu với object ban đầu.
+The process consists of four operations: creating a Customer object, writing the object to a JSON string, reading JSON into a new object, and then writing and reading back a file. The object after reading is a new instance; it holds matching data, but is not the same reference as the original object.
 
-### 8.1. Kiểm tra bằng unit test
+### 8.1. Verifying with a unit test
 
 ~~~java
 @Test
@@ -659,33 +659,33 @@ void serializesAndDeserializesCustomer() throws Exception {
 }
 ~~~
 
-Test xác nhận các thuộc tính cơ bản được giữ qua vòng serialize/deserialize. Khi class có thêm property, bổ sung assertion tương ứng hoặc dùng equality phù hợp với model.
+The test verifies that basic properties are preserved across a serialize/deserialize round trip. When the class gains additional properties, add corresponding assertions or use equality appropriate to the model.
 
-## 9. Lưu ý khi sử dụng ObjectMapper
+## 9. Notes when using ObjectMapper
 
-### 9.1. Cấu hình trước khi dùng chung
+### 9.1. Configure before sharing
 
-Thông thường, ứng dụng nên tạo và cấu hình ObjectMapper một lần rồi tái sử dụng. Hoàn tất đăng ký module và feature trước khi chia sẻ mapper cho nhiều luồng. Tránh thay đổi cấu hình mapper trong lúc các thao tác serialize/deserialize đang diễn ra.
+Typically, an application should create and configure `ObjectMapper` once and reuse it. Finish registering modules and features before sharing the mapper across multiple threads. Avoid changing mapper configuration while serialization/deserialization operations are in progress.
 
-Trong Spring Boot, nên inject mapper do framework quản lý nếu muốn dùng chung chính sách JSON của ứng dụng. Nếu tự tạo mapper riêng, cần chủ động đăng ký module và cấu hình cần thiết.
+In Spring Boot, inject the framework-managed mapper if you want to share the application's JSON policy. If creating a separate mapper yourself, explicitly register the necessary modules and configuration.
 
-### 9.2. Không tự nối chuỗi JSON
+### 9.2. Do not concatenate JSON strings manually
 
-Không nên tạo JSON bằng cách nối chuỗi:
+You should not build JSON by string concatenation:
 
 ~~~java
 String json = "{\"name\":\"" + customer.getName() + "\"}";
 ~~~
 
-Nếu tên có dấu ngoặc kép, dấu gạch chéo hoặc ký tự xuống dòng, chuỗi có thể không còn là JSON hợp lệ. Hãy để Jackson xử lý escape và chuyển đổi kiểu:
+If the name contains double quotes, backslashes, or newline characters, the string may no longer be valid JSON. Let Jackson handle escaping and type conversion:
 
 ~~~java
 String json = mapper.writeValueAsString(customer);
 ~~~
 
-### 9.3. Xử lý exception có ngữ cảnh
+### 9.3. Handle exceptions with context
 
-Các thao tác đọc/ghi có thể thất bại vì JSON sai cú pháp, dữ liệu không tương thích, file không tồn tại hoặc lỗi quyền truy cập. Hãy giữ nguyên nguyên nhân exception và bổ sung ngữ cảnh phù hợp:
+Read/write operations can fail due to invalid JSON syntax, incompatible data, missing files, or permission errors. Preserve the original exception cause and add appropriate context:
 
 ~~~java
 try {
@@ -695,34 +695,34 @@ try {
 }
 ~~~
 
-Với thao tác file, cần xử lý thêm IOException. Không nên bắt exception rồi bỏ qua, vì chương trình có thể tiếp tục với object chưa được tạo đúng.
+For file operations, also handle `IOException`. Do not catch and ignore exceptions, because execution may continue with an improperly constructed object.
 
-### 9.4. Chọn kiểu Java đúng với dữ liệu
+### 9.4. Choose the right Java type for the data
 
-| Dữ liệu | Kiểu Java phù hợp |
+| Data | Suitable Java type |
 |---|---|
-| Văn bản, mã định danh | String |
-| Số nguyên trong phạm vi int | int hoặc Integer |
-| Số nguyên lớn hơn | long hoặc Long |
-| Giá trị logic bắt buộc | boolean |
-| Giá trị logic có thể chưa biết | Boolean |
-| Số thập phân cần độ chính xác | BigDecimal |
-| Tập giá trị hữu hạn | enum |
+| Text, identifiers | `String` |
+| Integers within `int` range | `int` or `Integer` |
+| Larger integers | `long` or `Long` |
+| Mandatory boolean value | `boolean` |
+| Potentially unknown boolean value | `Boolean` |
+| Decimal numbers requiring precision | `BigDecimal` |
+| Finite set of values | `enum` |
 
-Kiểu Java là một phần của hợp đồng dữ liệu. Chọn kiểu phù hợp giúp Jackson ánh xạ rõ ràng và giảm nhu cầu ép kiểu hoặc xử lý ngoại lệ sau khi đọc.
+The Java type is part of the data contract. Choosing the right type helps Jackson map cleanly and reduces the need for casting or exception handling after reading.
 
-## 10. Trình tự thực hành
+## 10. Practice workflow
 
-Khi làm việc với một POJO cơ bản:
+When working with a basic POJO:
 
-1. Xác định property cần trao đổi và kiểu Java của từng property.
-2. Tạo class có field, constructor và getter/setter theo quy ước.
-3. Tạo hoặc nhận ObjectMapper đã được cấu hình.
-4. Dùng writeValueAsString để ghi object thành JSON string.
-5. Dùng readValue và truyền đúng class đích để đọc JSON.
-6. Kiểm tra tên property và kiểu dữ liệu trong JSON.
-7. Thử trường hợp property bị thiếu, null, rỗng và có kiểu không tương thích.
-8. Khi cần file, dùng writeValue/readValue với File hoặc stream và quản lý tài nguyên.
-9. Viết test để xác nhận dữ liệu quan trọng được giữ qua vòng serialize/deserialize.
+1. Identify the properties to exchange and the Java type of each property.
+2. Create a class with fields, constructors, and getters/setters following convention.
+3. Create or obtain a configured `ObjectMapper`.
+4. Use `writeValueAsString` to serialize the object into a JSON string.
+5. Use `readValue` and pass the right target class to read JSON.
+6. Verify property names and data types in the JSON.
+7. Test cases with missing, null, empty properties and incompatible types.
+8. When files are needed, use `writeValue`/`readValue` with `File` or streams and manage resources.
+9. Write tests to confirm important data is preserved across serialize/deserialize round trips.
 
-Khi đã làm chủ việc đọc ghi POJO với String, số, boolean và enum, có thể học tiếp object lồng nhau, collection, generic type, annotation nâng cao, custom serializer và custom deserializer.
+Once you master reading and writing POJOs with `String`, numbers, `boolean`, and `enum`, you can move on to nested objects, collections, generic types, advanced annotations, custom serializers, and custom deserializers.

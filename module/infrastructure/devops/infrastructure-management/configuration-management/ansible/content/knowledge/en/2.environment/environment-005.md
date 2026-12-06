@@ -1,59 +1,59 @@
-# Tổ chức thư mục inventory, playbook, roles và collections trong Ansible
+# Organizing Inventory, Playbooks, Roles, and Collections Directories in Ansible
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt chức năng của **inventory**, **playbook**, **role** và **collection** trong một dự án Ansible.
-- Đề xuất cấu trúc thư mục dễ kiểm soát cho nhiều môi trường như `dev`, `staging`, `production`.
-- Tổ chức `group_vars`, `host_vars`, `defaults`, `tasks`, `handlers`, `templates` và các tệp cấu hình theo đúng phạm vi trách nhiệm.
-- Tạo một dự án mẫu triển khai Nginx với cấu hình khác nhau theo môi trường mà vẫn dùng chung role.
-- Kiểm tra inventory, giới hạn máy đích, xem trước thay đổi và quản lý phụ thuộc collection khi làm việc nhóm hoặc qua CI/CD.
+- Distinguish the functions of **inventory**, **playbook**, **role**, and **collection** in an Ansible project.
+- Propose a controllable directory structure for multiple environments such as `dev`, `staging`, and `production`.
+- Organize `group_vars`, `host_vars`, `defaults`, `tasks`, `handlers`, `templates`, and configuration files according to clear boundaries of responsibility.
+- Create a sample project deploying Nginx with environment-specific settings while sharing a common role.
+- Inspect inventories, limit target hosts, preview changes, and manage collection dependencies in team workflows or CI/CD.
 
-## 1. Vì sao cách đặt thư mục ảnh hưởng đến vận hành?
+## 1. Why Does Directory Layout Affect Operations?
 
-Một nhóm DevOps có thể bắt đầu với một tệp `hosts.ini` và một playbook `site.yml`. Khi số lượng máy tăng, cùng một thay đổi cần áp dụng cho nhiều môi trường, nhiều vai trò máy và các phiên bản ứng dụng khác nhau. Nếu toàn bộ thông tin bị trộn vào một playbook, những câu hỏi tưởng đơn giản sẽ khó trả lời: máy production nằm ở đâu, biến nào thuộc môi trường, logic cấu hình Nginx nằm ở đâu, một role đang phụ thuộc module từ collection nào, hay ai đã sửa giá trị nhạy cảm?
+A DevOps team might start with a single `hosts.ini` file and one `site.yml` playbook. As host counts grow, the same change must apply across multiple environments, server roles, and application versions. If everything is mixed into a single playbook, seemingly simple questions become hard to answer: where are production hosts listed, which variables belong to an environment, where is Nginx configuration logic, which collection modules does a role depend on, or who modified a sensitive value?
 
-**Tổ chức thư mục là cách thể hiện ranh giới trách nhiệm của hệ thống.** Với module học về tự động hóa cấu hình hạ tầng bằng Ansible, cấu trúc tốt phải giúp đội ngũ quản lý nhiều máy nhất quán, dùng chung logic và kiểm tra thay đổi trước khi chạy.
+**Directory organization expresses the system's boundaries of responsibility.** For learning infrastructure configuration automation with Ansible, a good structure helps teams manage multiple hosts consistently, share logic, and verify changes before execution.
 
-Ví dụ, một đội quản lý hai môi trường:
+For example, suppose a team manages two environments:
 
-| Thành phần | `dev` | `production` |
+| Component | `dev` | `production` |
 | --- | --- | --- |
-| Máy web | `web-dev-01` | `web-prod-01`, `web-prod-02` |
-| Cổng HTTP của website thử nghiệm | `8080` | `80` |
-| Tên hiển thị | “Website DEV” | “Website Production” |
-| Cách cài Nginx, tạo tệp cấu hình, quản lý service | Giống nhau | Giống nhau |
+| Web hosts | `web-dev-01` | `web-prod-01`, `web-prod-02` |
+| Test website HTTP port | `8080` | `80` |
+| Display name | "Website DEV" | "Website Production" |
+| How Nginx is installed, configured, and managed as a service | Same | Same |
 
-Ở đây, **inventory và biến** mô tả các máy cùng sự khác biệt theo môi trường; **role** chứa cách cấu hình Nginx; **playbook** quyết định chạy role đó trên nhóm máy nào. Nếu sử dụng các module/plugin ngoài phần cốt lõi của Ansible, **collection** giúp quản lý nguồn phân phối và phiên bản của chúng.
+Here, the **inventory and variables** describe the machines and per-environment differences; the **role** holds the Nginx configuration logic; and the **playbook** decides which host group runs that role. If using modules/plugins outside Ansible's core, **collections** manage their distribution source and versions.
 
-## 2. Bốn khái niệm cốt lõi và mối quan hệ
+## 2. Four Core Concepts and Their Relationships
 
-| Thành phần | Trả lời câu hỏi | Thường lưu ở đâu? |
+| Component | Question Answered | Typical Location |
 | --- | --- | --- |
-| **Inventory** | *Chạy trên máy nào, máy được nhóm ra sao?* | `inventories/<moi-truong>/hosts.yml` |
-| **Playbook** | *Chạy những công việc hoặc role nào, theo trình tự gì?* | `playbooks/*.yml` |
-| **Role** | *Thực hiện một trách nhiệm cấu hình như thế nào?* | `roles/<ten-role>/` |
-| **Collection** | *Module, plugin, role được đóng gói và phân phối bởi ai, theo phiên bản nào?* | Collection cài qua Ansible Galaxy hoặc thư mục `ansible_collections/<namespace>/<name>/` |
+| **Inventory** | *Which hosts to run on, and how are they grouped?* | `inventories/<environment>/hosts.yml` |
+| **Playbook** | *Which tasks or roles to run, and in what order?* | `playbooks/*.yml` |
+| **Role** | *How is a specific configuration responsibility implemented?* | `roles/<role-name>/` |
+| **Collection** | *Who packages and distributes modules, plugins, and roles, and at what version?* | Installed via Ansible Galaxy or `ansible_collections/<namespace>/<name>/` |
 
-Không nên nhầm **role** với **collection**. Role là đơn vị tái sử dụng theo chức năng, chẳng hạn `nginx_web`. Collection là đơn vị đóng gói theo namespace, có thể chứa nhiều role, module, plugin và tài liệu. Một role có thể nằm trong thư mục `roles/` của dự án hoặc nằm bên trong một collection.
+Do not confuse a **role** with a **collection**. A role is a reusable unit of functionality, such as `nginx_web`. A collection is a namespaced distribution unit that can contain multiple roles, modules, plugins, and documentation. A role can live in a project's `roles/` directory or inside a collection.
 
 ```mermaid
 flowchart TD
-    A["Playbook: site.yml"] --> B["Inventory: dev hoặc production"]
+    A["Playbook: site.yml"] --> B["Inventory: dev or production"]
     A --> C["Role: nginx_web"]
-    B --> D["Máy được chọn và biến theo môi trường"]
+    B --> D["Selected hosts and environment variables"]
     C --> E["Tasks / handlers / templates / defaults"]
-    E --> F["Module ansible.builtin hoặc collection khác"]
-    D --> G["Chạy tác vụ trên các managed nodes"]
+    E --> F["ansible.builtin or external collection modules"]
+    D --> G["Execute tasks on managed nodes"]
     F --> G
 ```
 
-Luồng thực tế là: người vận hành hoặc pipeline chọn **inventory** bằng `-i`, Ansible đọc **playbook**, áp dụng biến và gọi các **role/task** trên máy được chọn. Task sử dụng các **module** phù hợp. Cách tổ chức phải giúp nhìn rõ cả bốn yếu tố trước khi chạy lệnh.
+The practical flow is: an operator or pipeline selects an **inventory** with `-i`, Ansible reads the **playbook**, applies variables, and invokes **roles/tasks** on the selected hosts. Tasks call the appropriate **modules**. Good organization keeps all four elements clear before running a command.
 
-## 3. Cấu trúc thư mục được đề xuất
+## 3. Recommended Directory Structure
 
-Đối với một dự án Ansible độc lập, có nhiều môi trường và một số role nội bộ, có thể bắt đầu như sau:
+For a standalone Ansible project with multiple environments and internal roles, you can start like this:
 
 ```text
 ansible-project/
@@ -87,25 +87,25 @@ ansible-project/
             └── index.html.j2
 ```
 
-Đây là **một quy ước dự án**, không phải cấu trúc duy nhất được Ansible chấp nhận. Dù dùng cách nào, đội ngũ cần nhất quán về nơi lưu inventory, cách đặt tên, nguồn biến và đường dẫn tìm role/collection.
+This is **a project convention**, not the only layout Ansible accepts. Whatever layout you choose, the team must stay consistent on inventory locations, naming, variable sources, and role/collection search paths.
 
-Ý nghĩa các thư mục:
+Purpose of each directory:
 
-- `inventories/`: chia danh sách máy và biến theo từng môi trường. Chọn đúng đường dẫn với `-i` để giảm nguy cơ thao tác nhầm.
-- `group_vars/`: các biến áp dụng cho nhóm inventory, ví dụ nhóm `web`. `all.yml` dùng cho nhóm đặc biệt `all`, áp dụng với mọi máy trong inventory tương ứng.
-- `host_vars/`: biến riêng cho từng máy, chỉ sử dụng khi máy thực sự khác với những máy cùng nhóm.
-- `playbooks/`: điểm vào của các luồng công việc như cấu hình máy web, máy database, cập nhật chứng chỉ.
-- `roles/`: logic có thể tái sử dụng, tách độc lập khỏi danh sách máy và môi trường.
-- `requirements.yml`: khai báo **phụ thuộc bên ngoài** như collections/roles để các máy phát triển và CI cài cùng nguồn phụ thuộc.
-- `ansible.cfg`: thiết lập chung cho dự án, chẳng hạn đường dẫn tìm role.
+- `inventories/`: separates host lists and variables by environment. Passing the right path with `-i` reduces accidental targeting.
+- `group_vars/`: variables applied to inventory groups, such as `web`. `all.yml` targets the special `all` group, applying to every host in that inventory.
+- `host_vars/`: per-host variables, used only when a host genuinely differs from peers in its group.
+- `playbooks/`: entry points for workflows such as configuring web servers, databases, or renewing certificates.
+- `roles/`: reusable logic decoupled from host lists and environments.
+- `requirements.yml`: declares **external dependencies** like collections/roles so developer machines and CI install the same dependency versions.
+- `ansible.cfg`: project-wide settings, such as role search paths.
 
-Đặc biệt, ví dụ **không đặt inventory production làm mặc định** trong `ansible.cfg`. Người chạy luôn truyền `-i` tường minh để nhìn thấy môi trường đang tác động ngay trong câu lệnh. Đây là một quyết định vận hành hữu ích, không phải giới hạn kỹ thuật bắt buộc của Ansible.
+Notably, this example **does not set production inventory as the default** in `ansible.cfg`. Operators always pass `-i` explicitly so the target environment is visible right in the command. This is a helpful operational choice, not a mandatory technical restriction of Ansible.
 
-## 4. Inventory: phân tách máy đích và biến môi trường
+## 4. Inventory: Separating Target Hosts and Environment Variables
 
-### 4.1. Mỗi môi trường có inventory riêng
+### 4.1. Each Environment Has Its Own Inventory
 
-Tệp `inventories/dev/hosts.yml`:
+`inventories/dev/hosts.yml`:
 
 ```yaml
 ---
@@ -118,7 +118,7 @@ all:
           ansible_user: deploy
 ```
 
-Tệp `inventories/production/hosts.yml`:
+`inventories/production/hosts.yml`:
 
 ```yaml
 ---
@@ -134,20 +134,20 @@ all:
           ansible_user: deploy
 ```
 
-Các địa chỉ IP thuộc dải dành cho tài liệu minh họa; khi thực hành phải thay bằng IP hoặc DNS của máy thử nghiệm mà bạn được phép quản lý. `web-dev-01` là tên inventory, còn `ansible_host` là địa chỉ kết nối thực tế. `ansible_user` chọn tài khoản dùng để kết nối qua SSH. Khi không được cấp sẵn quyền, tài khoản đó cần được cấu hình xác thực và nâng quyền phù hợp với task.
+These IP addresses belong to documentation-reserved ranges; when practicing, replace them with IPs or DNS names of test machines you are authorized to manage. `web-dev-01` is the inventory hostname, while `ansible_host` is the actual connection address. `ansible_user` sets the SSH login user. If not pre-authorized, that account needs authentication and privilege escalation configured appropriately for the tasks.
 
-Cả hai inventory đều có nhóm `web`. Nhờ vậy, cùng một playbook `hosts: web` có thể dùng cho hai môi trường; sự khác biệt phụ thuộc inventory được chọn tại thời điểm chạy.
+Both inventories define a `web` group. Consequently, the same playbook targeting `hosts: web` works across both environments; differences depend on the inventory chosen at runtime.
 
-### 4.2. Biến nhóm mô tả sự khác nhau của môi trường
+### 4.2. Group Variables Describe Environment Differences
 
-Tệp `inventories/dev/group_vars/all.yml`:
+`inventories/dev/group_vars/all.yml`:
 
 ```yaml
 ---
 deployment_environment: dev
 ```
 
-Tệp `inventories/dev/group_vars/web.yml`:
+`inventories/dev/group_vars/web.yml`:
 
 ```yaml
 ---
@@ -155,14 +155,14 @@ nginx_web_port: 8080
 nginx_web_page_title: "Website DEV"
 ```
 
-Tệp `inventories/production/group_vars/all.yml`:
+`inventories/production/group_vars/all.yml`:
 
 ```yaml
 ---
 deployment_environment: production
 ```
 
-Tệp `inventories/production/group_vars/web.yml`:
+`inventories/production/group_vars/web.yml`:
 
 ```yaml
 ---
@@ -170,75 +170,75 @@ nginx_web_port: 80
 nginx_web_page_title: "Website Production"
 ```
 
-Tệp `inventories/dev/host_vars/web-dev-01.yml` (minh họa một ngoại lệ theo máy):
+`inventories/dev/host_vars/web-dev-01.yml` (illustrating a per-host exception):
 
 ```yaml
 ---
-nginx_web_page_title: "Website DEV - máy thử nghiệm 01"
+nginx_web_page_title: "Website DEV - test host 01"
 ```
 
-Ansible có cơ chế nạp các biến `group_vars`/`host_vars` tương ứng khi các thư mục được đặt bên cạnh nguồn inventory như ví dụ. Tên `web.yml` khớp với nhóm `web`; `web-dev-01.yml` khớp với tên host. Nếu khai báo cùng `nginx_web_page_title` ở **role defaults**, `group_vars/web.yml` và `host_vars/web-dev-01.yml`, giá trị ở `host_vars` sẽ được dùng cho host đó trong tình huống minh họa này. Tuy nhiên, Ansible có **nhiều mức ưu tiên biến** khác như play vars và extra vars; không nên suy rằng `host_vars` luôn thắng mọi nguồn biến.
+Ansible automatically loads matching `group_vars`/`host_vars` when placed next to the inventory source as shown. The filename `web.yml` matches the `web` group; `web-dev-01.yml` matches the host name. If `nginx_web_page_title` is set in **role defaults**, `group_vars/web.yml`, and `host_vars/web-dev-01.yml`, the value in `host_vars` is used for that host in this scenario. However, Ansible has **many other variable precedence levels** such as play vars and extra vars; do not assume `host_vars` always beats every variable source.
 
-**Quy tắc chọn cấp độ biến:** dùng `group_vars` cho quy ước của cả nhóm, `host_vars` cho ngoại lệ có lý do, `defaults` của role cho giá trị mặc định có thể ghi đè. Càng ít ngoại lệ theo từng máy, việc phát hiện lệch cấu hình càng dễ.
+**Rule for choosing variable levels:** use `group_vars` for group-wide conventions, `host_vars` for justified exceptions, and role `defaults` for overridable default values. The fewer per-host exceptions you have, the easier it is to spot configuration drift.
 
-### 4.3. Xác minh danh sách máy trước khi chạy
+### 4.3. Verify the Host List Before Running
 
-Từ thư mục gốc `ansible-project/`:
+From the `ansible-project/` root directory:
 
 ```bash
 ansible-inventory -i inventories/dev/hosts.yml --graph
 ansible-inventory -i inventories/production/hosts.yml --graph
 ```
 
-Lệnh `--graph` giúp nhìn cấu trúc nhóm và host. Khi cần xem biến cụ thể, có thể dùng `ansible-inventory -i inventories/dev/hosts.yml --host web-dev-01`; cần cẩn thận khi lưu hoặc chia sẻ đầu ra vì một số biến inventory có thể chứa thông tin nhạy cảm.
+`--graph` lets you inspect group and host hierarchy. To inspect variables for a specific host, use `ansible-inventory -i inventories/dev/hosts.yml --host web-dev-01`; be careful when saving or sharing output since inventory variables can contain sensitive data.
 
-## 5. Playbook: điểm vào thể hiện ý định triển khai
+## 5. Playbook: Entry Point Expressing Deployment Intent
 
-Tệp `playbooks/site.yml`:
+`playbooks/site.yml`:
 
 ```yaml
 ---
-- name: Cấu hình máy chủ web bằng role dùng chung
+- name: Configure web servers with a shared role
   hosts: web
   become: true
   roles:
     - nginx_web
 ```
 
-Playbook này không chứa danh sách IP, không ghi cứng cổng web hoặc tên môi trường. Nó chỉ chọn nhóm `web`, yêu cầu nâng quyền cho các tác vụ hệ thống và gọi role `nginx_web`. Đường dẫn tìm role được cấu hình ở phần tiếp theo.
+This playbook contains no IP list, hardcoded web ports, or environment names. It simply selects the `web` group, requests privilege escalation for system tasks, and invokes the `nginx_web` role. The role search path is configured in the next section.
 
-Nếu sau này thêm nhóm `database`, một playbook riêng có thể chọn `hosts: database` và gọi role `postgresql`. Những hoạt động phức tạp hơn có thể chia thành `site.yml`, `deploy.yml`, `maintenance.yml` hay nhiều playbook theo trách nhiệm. Tên file là quy ước của dự án, không có ý nghĩa đặc biệt với Ansible trừ khi được tham chiếu trong lệnh hoặc qua cơ chế import.
+If you later add a `database` group, a separate playbook can target `hosts: database` and call a `postgresql` role. More complex operations can be split into `site.yml`, `deploy.yml`, `maintenance.yml`, or multiple playbooks by responsibility. Filenames are project conventions and hold no special meaning to Ansible unless referenced on the command line or via imports.
 
-## 6. Role: đóng gói logic cấu hình Nginx
+## 6. Role: Packaging Nginx Configuration Logic
 
-Role tự động nạp các tệp chuẩn như `tasks/main.yml`, `defaults/main.yml`, `handlers/main.yml` khi chúng tồn tại. Điều này cho phép tách **logic thực hiện**, **giá trị mặc định** và **phản ứng khi cấu hình thay đổi**.
+A role automatically loads standard files such as `tasks/main.yml`, `defaults/main.yml`, and `handlers/main.yml` when present. This separates **execution logic**, **default values**, and **reactions to configuration changes**.
 
-### 6.1. Giá trị mặc định
+### 6.1. Default Values
 
-Tệp `roles/nginx_web/defaults/main.yml`:
+`roles/nginx_web/defaults/main.yml`:
 
 ```yaml
 ---
 nginx_web_port: 80
-nginx_web_page_title: "Website được quản lý bằng Ansible"
+nginx_web_page_title: "Website managed by Ansible"
 ```
 
-Giá trị trong role defaults có độ ưu tiên thấp; inventory có thể thay đổi mà không cần sao chép hay sửa mã task của role. Tiền tố `nginx_web_` giúp tránh xung đột tên biến khi dự án có nhiều role.
+Values in role defaults have low precedence; inventories can override them without copying or modifying role task code. The `nginx_web_` prefix avoids variable name collisions when a project uses multiple roles.
 
-### 6.2. Các task của role
+### 6.2. Role Tasks
 
-Tệp `roles/nginx_web/tasks/main.yml`:
+`roles/nginx_web/tasks/main.yml`:
 
 ```yaml
 ---
-- name: Đảm bảo gói Nginx đã được cài
+- name: Ensure Nginx package is installed
   ansible.builtin.apt:
     name: nginx
     state: present
     update_cache: true
     cache_valid_time: 3600
 
-- name: Quản lý cấu hình site Nginx
+- name: Manage Nginx site configuration
   ansible.builtin.template:
     src: default-site.conf.j2
     dest: /etc/nginx/sites-available/default
@@ -247,7 +247,7 @@ Tệp `roles/nginx_web/tasks/main.yml`:
     mode: "0644"
   notify: Reload nginx
 
-- name: Tạo trang HTML theo biến inventory
+- name: Create HTML page from inventory variables
   ansible.builtin.template:
     src: index.html.j2
     dest: /var/www/html/index.html
@@ -255,18 +255,18 @@ Tệp `roles/nginx_web/tasks/main.yml`:
     group: root
     mode: "0644"
 
-- name: Đảm bảo dịch vụ Nginx được bật và đang chạy
+- name: Ensure Nginx service is enabled and running
   ansible.builtin.service:
     name: nginx
     enabled: true
     state: started
 ```
 
-Module `ansible.builtin.apt` trong ví dụ này dành cho Ubuntu/Debian. Với hệ điều hành khác, cần điều chỉnh module hoặc tách task theo họ hệ điều hành. `ansible.builtin.template` lấy file từ thư mục `templates/` của role và kết xuất biểu thức Jinja2; điều này phù hợp khi cổng hoặc nội dung phải khác theo môi trường.
+The `ansible.builtin.apt` module in this example targets Ubuntu/Debian. For other operating systems, adjust the module or split tasks by OS family. `ansible.builtin.template` reads files from the role's `templates/` directory and renders Jinja2 expressions, which fits when ports or content must vary by environment.
 
-### 6.3. Template dùng chung với giá trị biến
+### 6.3. Shared Templates with Variable Values
 
-Tệp `roles/nginx_web/templates/default-site.conf.j2`:
+`roles/nginx_web/templates/default-site.conf.j2`:
 
 ```nginx
 server {
@@ -281,30 +281,30 @@ server {
 }
 ```
 
-Tệp `roles/nginx_web/templates/index.html.j2`:
+`roles/nginx_web/templates/index.html.j2`:
 
 ```html
 <!doctype html>
-<html lang="vi">
+<html lang="en">
 <head>
   <meta charset="utf-8">
   <title>{{ nginx_web_page_title }}</title>
 </head>
 <body>
   <h1>{{ nginx_web_page_title }}</h1>
-  <p>Môi trường: {{ deployment_environment }}</p>
-  <p>Máy Ansible: {{ inventory_hostname }}</p>
+  <p>Environment: {{ deployment_environment }}</p>
+  <p>Ansible host: {{ inventory_hostname }}</p>
 </body>
 </html>
 ```
 
-Trong lần chạy với `-i inventories/dev/hosts.yml`, Ansible lấy cổng `8080` từ `group_vars/web.yml`, giá trị `deployment_environment` từ `group_vars/all.yml`, và tiêu đề đặc biệt của `web-dev-01` từ `host_vars`. Khi chọn inventory production, template dùng cổng `80` và tiêu đề production. **Cùng một role**, không cần rẽ nhánh bằng tên môi trường bên trong các task.
+When run with `-i inventories/dev/hosts.yml`, Ansible reads port `8080` from `group_vars/web.yml`, `deployment_environment` from `group_vars/all.yml`, and the special title for `web-dev-01` from `host_vars`. When selecting the production inventory, the templates use port `80` and the production title. **The exact same role** works without branching on environment names inside tasks.
 
-Ví dụ ghi đè cấu hình site mặc định của gói Nginx và trang HTML mặc định. Chỉ nên chạy trên máy thử nghiệm chuyên dùng cho bài thực hành; nếu máy đã chạy website khác, hãy thiết kế site riêng, cổng và đường dẫn phù hợp trước khi áp dụng.
+This example overwrites Nginx's default site configuration and default HTML page. Run it only on dedicated lab machines; if a machine already serves another website, design dedicated site files, ports, and paths before applying.
 
-### 6.4. Handler chỉ chạy khi có thay đổi được thông báo
+### 6.4. Handlers Only Run When Notified of Changes
 
-Tệp `roles/nginx_web/handlers/main.yml`:
+`roles/nginx_web/handlers/main.yml`:
 
 ```yaml
 ---
@@ -314,26 +314,26 @@ Tệp `roles/nginx_web/handlers/main.yml`:
     state: reloaded
 ```
 
-Task quản lý tệp `default-site.conf.j2` có `notify: Reload nginx`. Khi nội dung cấu hình thực tế thay đổi và task báo `changed`, handler sẽ được kích hoạt; Ansible thường chạy handler sau các task của play, mỗi handler được thông báo chỉ chạy một lần ở lượt xử lý tương ứng. Trang HTML thay đổi không cần reload Nginx nên task tạo trang không gửi thông báo.
+The task managing `default-site.conf.j2` has `notify: Reload nginx`. When the actual configuration content changes and the task reports `changed`, the handler is triggered; Ansible normally runs handlers after a play's tasks, and each notified handler runs once in that handler phase. Updating the HTML page does not require reloading Nginx, so that task does not notify the handler.
 
-Trong môi trường vận hành thật, nên thêm cơ chế kiểm tra tính hợp lệ của cấu hình Nginx trước khi reload. Với dự án lớn, các role còn có thể sử dụng `files/` cho tệp sao chép nguyên trạng, `meta/` cho metadata/phụ thuộc, `vars/` cho biến nội bộ có độ ưu tiên cao, và `tests/` để kiểm tra role. Không nhất thiết tạo mọi thư mục ngay khi khởi tạo.
+In real operations, add configuration validation for Nginx before reloading. For larger projects, roles can also include `files/` for verbatim file copies, `meta/` for metadata/dependencies, `vars/` for high-precedence internal role variables, and `tests/` for role testing. You do not need to create every directory at initialization.
 
-## 7. Cấu hình đường dẫn role và collection
+## 7. Configuring Role and Collection Paths
 
-Tệp `ansible.cfg` đặt ở gốc dự án:
+`ansible.cfg` at the project root:
 
 ```ini
 [defaults]
 roles_path = ./roles
 ```
 
-Trong cấu trúc ví dụ, playbook nằm trong `playbooks/`, còn role nằm ở `roles/` bên cạnh. Cấu hình `roles_path` giúp Ansible tìm được role khi chạy từ dự án. Ansible có thứ tự tìm tệp cấu hình riêng, chịu ảnh hưởng của biến môi trường, thư mục làm việc và cài đặt người dùng; khi chạy trong CI, nên kiểm tra cấu hình thực sự đang được sử dụng và cố định working directory.
+In this layout, the playbook sits in `playbooks/`, while roles sit in `roles/` alongside it. Setting `roles_path` helps Ansible locate roles when executed from the project. Ansible follows its own configuration lookup order influenced by environment variables, working directory, and user configuration; in CI, verify which configuration is actually loaded and pin the working directory.
 
-### 7.1. Collection được cài từ bên ngoài
+### 7.1. Externally Installed Collections
 
-Các module dùng trong role mẫu đều là `ansible.builtin`, thuộc thành phần lõi của Ansible, nên không cần tải collection bên ngoài để hiểu hoặc thử ví dụ Nginx. Nếu dự án sử dụng module từ `community.general` hay collection của nhà cung cấp cloud, hãy khai báo chúng ở `requirements.yml` để mọi người và pipeline có thể tái tạo cùng bộ phụ thuộc.
+All modules in the sample role come from `ansible.builtin`, part of core Ansible, so no external collections are required to understand or test the Nginx example. If a project uses modules from `community.general` or a cloud provider collection, declare them in `requirements.yml` so everyone and every pipeline can reproduce the same dependency set.
 
-Ví dụ `requirements.yml` cho một dự án **có thêm nhu cầu dùng community.general**:
+Example `requirements.yml` for a project **that additionally needs `community.general`**:
 
 ```yaml
 ---
@@ -347,25 +347,25 @@ ansible-galaxy collection install -r requirements.yml
 ansible-galaxy collection list
 ```
 
-Phiên bản `10.0.0` chỉ minh họa cách khóa phiên bản; khi áp dụng cần chọn phiên bản đã được kiểm thử và tương thích với bản `ansible-core` đang sử dụng. Nếu cần cài role bên ngoài, `requirements.yml` cũng có thể có mục `roles:` riêng, và có thể dùng `ansible-galaxy role install -r requirements.yml --roles-path roles` để cài các role đó. Không cần cài thêm collection nào cho ví dụ Nginx ở trên.
+Version `10.0.0` only illustrates version pinning; when applying in practice, choose a version tested and compatible with your `ansible-core` version. If you also need external roles, `requirements.yml` can have a separate `roles:` section, and you can run `ansible-galaxy role install -r requirements.yml --roles-path roles` to install them. No extra collections are needed for the Nginx example above.
 
-### 7.2. Đặt tên FQCN để tránh nhầm module
+### 7.2. Using FQCNs to Avoid Module Ambiguity
 
-Module trong playbook được gọi bằng **Fully Qualified Collection Name (FQCN)**:
+Call modules in playbooks by their **Fully Qualified Collection Name (FQCN)**:
 
 ```yaml
-- name: Minh họa tên module đầy đủ
+- name: Illustrate fully qualified module name
   ansible.builtin.copy:
     src: sample.txt
     dest: /tmp/sample.txt
     mode: "0644"
 ```
 
-Ví dụ này chỉ minh họa cú pháp FQCN; nếu thực thi task thì phải chuẩn bị tệp `sample.txt` phù hợp. Tên `ansible.builtin.copy` xác định rõ module thuộc collection nào. Với module bên ngoài, FQCN có dạng `<namespace>.<collection>.<module>`. Cách viết tường minh giúp hạn chế xung đột tên module giữa các collection và khiến nội dung dễ review hơn.
+This example only illustrates FQCN syntax; executing the task requires preparing an appropriate `sample.txt`. `ansible.builtin.copy` explicitly identifies which collection owns the module. For external modules, the FQCN takes the form `<namespace>.<collection>.<module>`. Being explicit avoids module name collisions across collections and makes reviews clearer.
 
-### 7.3. Nếu tự phát triển collection nội bộ
+### 7.3. Developing Internal Collections
 
-Khi nhiều dự án cùng chia sẻ module, plugin hoặc role nội bộ, có thể đóng gói thành collection với namespace của tổ chức. Một dạng tổ chức thường gặp:
+When multiple projects share internal modules, plugins, or roles, you can package them into an organization-namespaced collection. A common layout looks like:
 
 ```text
 collections/
@@ -380,42 +380,42 @@ collections/
             └── README.md
 ```
 
-`acme` và `infrastructure` là tên giả định. Role khi đó có thể được tham chiếu bằng tên đầy đủ `acme.infrastructure.nginx_web`, miễn là collection nằm ở đường dẫn tìm kiếm được Ansible nhận diện hoặc đã được cài đúng cách. Đây là **phương án mở rộng** khi cần phân phối riêng, quản lý phiên bản và tái sử dụng giữa nhiều repository; dự án nhỏ có thể giữ role nội bộ ở `roles/` để dễ phát triển.
+`acme` and `infrastructure` are placeholder names. The role can then be referenced by its full name `acme.infrastructure.nginx_web`, provided the collection sits in an Ansible-recognized search path or is properly installed. This is a **scaling option** when separate distribution, versioning, and cross-repository reuse are needed; smaller projects can keep internal roles in `roles/` for simpler development.
 
-Không nên đặt tất cả logic vào collection chỉ vì dự án sử dụng Ansible. Collection tạo thêm vòng đời xây dựng, kiểm thử, phát hành và quản lý tương thích; chỉ nên tách khi lợi ích tái sử dụng và phân phối rõ ràng.
+Do not force all logic into a collection just because you use Ansible. Collections add build, test, release, and compatibility overhead; extract one only when distribution and reuse benefits are clear.
 
-## 8. Quy trình chạy thử theo từng môi trường
+## 8. Testing Workflow per Environment
 
-Từ gốc `ansible-project/`, với Ansible đã được cài trên control node, các máy đích có thể kết nối SSH và tài khoản có quyền `sudo`:
+From the `ansible-project/` root, with Ansible installed on the control node, SSH reachability to targets, and an account with `sudo` privileges:
 
 ```bash
-# 1. Xác minh inventory và nhóm máy
+# 1. Verify inventory and host groups
 ansible-inventory -i inventories/dev/hosts.yml --graph
 
-# 2. Xem đúng host mà playbook sẽ tác động
+# 2. Check the exact hosts the playbook will affect
 ansible-playbook -i inventories/dev/hosts.yml playbooks/site.yml --list-hosts
 
-# 3. Kiểm tra cú pháp playbook
+# 3. Check playbook syntax
 ansible-playbook -i inventories/dev/hosts.yml playbooks/site.yml --syntax-check
 
-# 4. Xem trước thay đổi; kết quả tùy mức hỗ trợ của module
+# 4. Preview changes; accuracy depends on module support
 ansible-playbook -i inventories/dev/hosts.yml playbooks/site.yml --check --diff
 
-# 5. Chạy thật ở dev
+# 5. Run for real in dev
 ansible-playbook -i inventories/dev/hosts.yml playbooks/site.yml
 
-# 6. Chạy lại để xem các task có còn báo changed không
+# 6. Run again to verify whether tasks still report changed
 ansible-playbook -i inventories/dev/hosts.yml playbooks/site.yml
 ```
 
-Khi cấu hình đã được áp dụng và điều kiện không đổi, các task theo trạng thái mong muốn thường báo `ok` trong lần chạy sau. Đây là tính **idempotent**, giúp chạy lại playbook an toàn hơn trong phần lớn trường hợp. Dẫu vậy, việc cài package, nâng quyền, kết nối mạng hoặc reload dịch vụ vẫn có thể thất bại; cần xem kết quả thật thay vì dựa hoàn toàn vào giả định.
+Once configuration is applied and conditions remain unchanged, desired-state tasks normally report `ok` on subsequent runs. This is **idempotency**, making repeated playbook runs safer in most cases. Even so, package installation, privilege escalation, networking, or service reloads can still fail; inspect actual output rather than relying purely on assumptions.
 
-Sau khi kiểm tra trên máy thử nghiệm, có thể truy cập trang demo bằng `http://<IP-may-dev>:8080/` nếu mạng và firewall cho phép. Với production, cổng mẫu là `80` và cần xác nhận máy thực sự dành cho role này.
+After verifying on a test host, you can access the demo page at `http://<dev-host-ip>:8080/` if network and firewall rules permit. For production, the sample port is `80`, and you must confirm the host is genuinely dedicated to this role.
 
-Trước khi triển khai production, kiểm tra **đúng inventory**, **đúng số lượng máy**, **đúng phiên bản phụ thuộc** và **đúng nội dung thay đổi**. Có thể triển khai theo từng máy bằng `--limit`:
+Before deploying to production, verify the **right inventory**, **right host count**, **right dependency versions**, and **right change content**. You can roll out one machine at a time with `--limit`:
 
 ```bash
-# Chỉ xử lý một máy production để kiểm tra bước đầu
+# Target a single production host as an initial check
 ansible-playbook \
   -i inventories/production/hosts.yml \
   playbooks/site.yml \
@@ -423,54 +423,54 @@ ansible-playbook \
   --check --diff
 ```
 
-Sau bước xem trước này, một lần chạy thật trên máy được chọn vẫn phải được phê duyệt theo quy trình của tổ chức. `--check` chỉ mô phỏng các thay đổi mà module hỗ trợ; nó không bảo đảm mọi lỗi runtime hoặc phụ thuộc sẽ xuất hiện trước. Có thể kết hợp CI/CD, review, Ansible Lint, kiểm thử trên môi trường tương đồng, giới hạn theo nhóm máy và theo dõi sau triển khai.
+After this preview, an actual run on the selected host must still follow your organization's approval process. `--check` only simulates changes that modules support; it does not guarantee all runtime or dependency errors will surface beforehand. Combine CI/CD, peer review, Ansible Lint, staging tests, group/host limiting, and post-deployment monitoring.
 
-## 9. Quy tắc quản trị dự án khi nhiều người cùng làm
+## 9. Project Governance Rules for Teams
 
-### 9.1. Cố định trách nhiệm, không tạo nhiều nguồn sự thật
+### 9.1. Fix Responsibilities, Avoid Multiple Sources of Truth
 
-- **Inventory** định nghĩa máy và nhóm máy; hạn chế ghi IP trực tiếp trong role hoặc playbook.
-- **`group_vars` và `host_vars`** định nghĩa dữ liệu triển khai; không sao chép toàn bộ role chỉ để đổi cổng hoặc tên ứng dụng.
-- **`defaults`** định nghĩa giá trị có thể ghi đè; tránh dùng `vars/main.yml` cho những cấu hình mà người gọi thường phải thay đổi vì độ ưu tiên của role vars cao hơn role defaults.
-- **Role** đảm nhận một trách nhiệm rõ ràng, đặt tên task cụ thể và sử dụng module FQCN.
-- **`requirements.yml`** ghi rõ phụ thuộc ngoài dự án; nâng phiên bản cần đi cùng kiểm thử và review.
+- **Inventory** defines hosts and groups; avoid hardcoding IPs directly in roles or playbooks.
+- **`group_vars` and `host_vars`** define deployment data; do not duplicate an entire role just to change a port or application name.
+- **`defaults`** defines overridable defaults; avoid putting caller-tunable settings in `vars/main.yml` because role `vars` have higher precedence than role `defaults`.
+- **Roles** own one clear responsibility, use descriptive task names, and invoke modules via FQCN.
+- **`requirements.yml`** pins external project dependencies; version bumps require testing and review.
 
-### 9.2. Bảo vệ dữ liệu bí mật
+### 9.2. Protect Sensitive Data
 
-Không đưa khóa SSH riêng, mật khẩu production hoặc token chưa mã hóa vào `group_vars`, `host_vars`, template hay Git. Với biến nhạy cảm có thể dùng **Ansible Vault** để mã hóa tệp hoặc giá trị; trong hệ thống lớn có thể tích hợp secret manager. Không ghi bí mật vào output và cân nhắc `no_log: true` trên task có khả năng xuất dữ liệu nhạy cảm. Vault bảo vệ dữ liệu khi lưu trữ ở dạng mã hóa, còn quyền truy cập khóa giải mã, log và môi trường chạy vẫn cần quản lý riêng.
+Never place unencrypted SSH private keys, production passwords, or tokens into `group_vars`, `host_vars`, templates, or Git. Use **Ansible Vault** to encrypt sensitive files or values, or integrate a secret manager in larger systems. Keep secrets out of output and consider `no_log: true` on tasks that might emit sensitive values. Vault protects data at rest, while decryption key access, logs, and execution environments must still be secured separately.
 
-### 9.3. Giữ ranh giới dev và production
+### 9.3. Maintain Clear Dev/Production Boundaries
 
-Chọn inventory tường minh, kiểm tra `--list-hosts`, giới hạn phạm vi bằng `--limit` khi cần và lưu lịch sử pipeline tương ứng với commit cấu hình. Nếu cùng một host xuất hiện ở nhiều inventory, cần quy định rõ lý do, trách nhiệm và biến nào được áp dụng; cấu hình trùng lặp không có kiểm soát khiến khó dự đoán kết quả.
+Select inventories explicitly, check `--list-hosts`, restrict scope with `--limit` when needed, and tie pipeline history to configuration commits. If the same host appears in multiple inventories, document clearly why, who owns it, and which variables apply; uncontrolled duplicate definitions make outcomes unpredictable.
 
-### 9.4. Đặt tên và quản lý sự phát triển
+### 9.4. Naming and Growth Management
 
-Ưu tiên tên thư mục, nhóm và biến diễn đạt chức năng như `web`, `database`, `nginx_web_port`. Dùng chữ thường và dấu gạch dưới cho role/biến để dễ đọc; đặt tên host sao cho nhất quán với naming convention của đội. Chỉ tách thêm playbook, role hay collection khi thực sự có ranh giới trách nhiệm hoặc nhu cầu dùng lại rõ ràng. Với dự án lớn, có thể thêm `docs/`, `tests/`, thư mục kiểm tra trong CI và hướng dẫn chạy để người mới không phải suy đoán môi trường mặc định.
+Prefer functional names for directories, groups, and variables such as `web`, `database`, and `nginx_web_port`. Use lowercase and underscores for roles/variables for readability, and follow your team's host naming convention. Split out additional playbooks, roles, or collections only when clear responsibility boundaries or reuse needs exist. In larger projects, add `docs/`, `tests/`, CI check workflows, and runbooks so newcomers do not have to guess defaults.
 
-## 10. Lỗi thường gặp và cách phát hiện
+## 10. Common Errors and How to Spot Them
 
-| Hiện tượng | Nguyên nhân cần kiểm tra | Hướng xử lý |
+| Symptom | Cause to Check | Resolution |
 | --- | --- | --- |
-| Playbook báo không tìm thấy role `nginx_web` | Đặt role sai chỗ hoặc `roles_path` không trỏ tới thư mục phù hợp | Xác minh `ansible.cfg`, working directory và đường dẫn role |
-| `hosts: web` không chọn máy nào | Inventory đang chọn không có nhóm `web`, hoặc nhóm có tên khác | Dùng `ansible-inventory --graph` và `--list-hosts` |
-| Biến không đổi khi chuyển môi trường | Đang trỏ sai `-i`, tên nhóm/host không khớp tên `group_vars`/`host_vars`, hoặc biến bị ghi đè ở nơi khác | Kiểm tra inventory đang dùng và vị trí khai báo biến |
-| Cổng Nginx đúng trên dev nhưng sai trên production | Cấu hình bị ghi cứng trong task/template hoặc biến production thiếu | Đưa cổng vào role defaults và `group_vars/web.yml` của từng môi trường |
-| Một task không tìm thấy module | Chưa cài collection, phiên bản không phù hợp hoặc dùng sai FQCN | Kiểm tra `requirements.yml`, `ansible-galaxy collection list` và tên module |
-| Chạy lại luôn báo `changed` | Task không idempotent hoặc có nguồn dữ liệu thay đổi mỗi lần chạy | Kiểm tra module, điều kiện và template thay vì chỉ dựa vào output tổng kết |
-| `--check` chạy được nhưng chạy thật thất bại | Module hỗ trợ check mode hạn chế, thiếu đặc quyền/phụ thuộc hoặc thay đổi gây lỗi runtime | Kiểm thử trên máy thử nghiệm, kiểm tra cấu hình dịch vụ và triển khai theo đợt |
+| Playbook reports role `nginx_web` not found | Role placed in the wrong folder or `roles_path` does not point to the right directory | Verify `ansible.cfg`, working directory, and role paths |
+| `hosts: web` matches no hosts | Selected inventory lacks a `web` group or uses another name | Run `ansible-inventory --graph` and `--list-hosts` |
+| Variables do not change when switching environments | Wrong `-i` target, group/host names mismatch `group_vars`/`host_vars`, or variable overridden elsewhere | Check the active inventory and where variables are declared |
+| Nginx port is right in dev but wrong in production | Value hardcoded in task/template or missing production variable | Move the port into role defaults and each environment's `group_vars/web.yml` |
+| Task cannot find a module | Collection not installed, incompatible version, or wrong FQCN | Check `requirements.yml`, `ansible-galaxy collection list`, and module name |
+| Re-running always reports `changed` | Task is not idempotent or relies on data that changes every run | Inspect the module, conditionals, and templates rather than only summary output |
+| `--check` succeeds but real run fails | Limited module check-mode support, missing privileges/dependencies, or runtime failure caused by the change | Test on a staging host, verify service config, and deploy in batches |
 
-## 11. Bài tập áp dụng
+## 11. Practice Exercises
 
-**Bài tập 1 — Thêm môi trường staging.** Từ cấu trúc mẫu, hãy thêm `inventories/staging/hosts.yml`, `group_vars/all.yml`, `group_vars/web.yml`. Cấu hình nhóm `web`, đặt cổng `8081`, tên website “Website STAGING” và dùng lại nguyên `roles/nginx_web/` cùng `playbooks/site.yml`. Viết lệnh `--list-hosts` và `--check --diff` cho staging.
+**Exercise 1 — Add a staging environment.** Starting from the sample layout, add `inventories/staging/hosts.yml`, `group_vars/all.yml`, and `group_vars/web.yml`. Configure the `web` group with port `8081`, website title "Website STAGING", and reuse `roles/nginx_web/` and `playbooks/site.yml` unchanged. Write the `--list-hosts` and `--check --diff` commands for staging.
 
-**Bài tập 2 — Giảm ngoại lệ host.** Giả sử có 20 máy web mà 18 máy dùng chung `nginx_web_page_title`, còn hai máy dùng giá trị khác. Bạn sẽ lưu từng biến ở `defaults`, `group_vars` hay `host_vars`? Giải thích vì sao cách đó giúp tránh lặp và dễ review.
+**Exercise 2 — Minimize host exceptions.** Suppose you have 20 web hosts where 18 share the same `nginx_web_page_title` and two use different values. Would you put each value in `defaults`, `group_vars`, or `host_vars`? Explain how that avoids duplication and eases review.
 
-**Bài tập 3 — Phụ thuộc bên ngoài.** Một role mới dùng module của `community.general`. Hãy chỉ ra nơi khai báo dependency, lệnh cài collection và cách gọi module bằng FQCN. Giải thích rủi ro nếu mỗi người cài một phiên bản khác nhau.
+**Exercise 3 — External dependencies.** A new role uses a module from `community.general`. Identify where to declare the dependency, the command to install the collection, and how to call the module with an FQCN. Explain the risk if every teammate installs a different version.
 
-**Bài tập 4 — Kiểm soát thay đổi.** Một đồng nghiệp chuẩn bị chạy playbook với inventory production. Hãy liệt kê các lệnh giúp xác định máy đích, kiểm tra cú pháp, xem trước thay đổi và giới hạn chỉ một máy; giải thích hạn chế của check mode.
+**Exercise 4 — Change control.** A colleague is about to run a playbook against the production inventory. List the commands to verify target hosts, check syntax, preview changes, and limit to a single host; explain the limitations of check mode.
 
-**Gợi ý tự đối chiếu:** (1) staging có inventory và biến riêng, role/playbook giữ nguyên; thêm `-i inventories/staging/hosts.yml` vào lệnh. (2) lưu giá trị chung ở `group_vars/web.yml`, chỉ dùng `host_vars` cho hai ngoại lệ; role defaults giữ giá trị dự phòng. (3) quản lý ở `requirements.yml`, cài bằng `ansible-galaxy collection install -r requirements.yml`, gọi theo dạng `namespace.collection.module` và khóa phiên bản đã kiểm thử. (4) lần lượt dùng `ansible-inventory --graph`, `--list-hosts`, `--syntax-check`, `--check --diff`, `--limit`; check mode không thay thế chạy thử thực tế trên staging.
+**Self-check hints:** (1) Staging gets its own inventory and variables while keeping the role/playbook intact; pass `-i inventories/staging/hosts.yml` in the commands. (2) Store the shared value in `group_vars/web.yml` and use `host_vars` only for the two exceptions; role defaults hold fallback values. (3) Manage it in `requirements.yml`, install with `ansible-galaxy collection install -r requirements.yml`, call as `namespace.collection.module`, and pin a tested version. (4) Run `ansible-inventory --graph`, `--list-hosts`, `--syntax-check`, `--check --diff`, and `--limit` in sequence; check mode does not replace real testing on staging.
 
-## Tổng kết
+## Summary
 
-Trong Ansible, **inventory quyết định máy đích và biến môi trường**, **playbook diễn đạt ý định thực thi**, **role gom logic cấu hình có thể tái sử dụng**, còn **collection đóng gói và phân phối thành phần dùng chung**. Tổ chức rõ những ranh giới này giúp mở rộng từ một máy thử nghiệm sang nhiều nhóm máy, kiểm soát sự khác biệt giữa môi trường và đưa thay đổi vào quy trình review, kiểm tra và vận hành có thể lặp lại. Từ cấu trúc nền tảng này, bạn có thể học sâu hơn về quản lý biến Jinja2, roles, collections, Vault và cách thiết kế playbook nhất quán cho hạ tầng thực tế.
+In Ansible, **inventories determine target hosts and environment variables**, **playbooks express execution intent**, **roles encapsulate reusable configuration logic**, and **collections package and distribute shared components**. Keeping these boundaries sharp lets you scale from a single test host to many host groups, control differences across environments, and bring changes under repeatable review, verification, and operational workflows. From this foundation, you can dive deeper into Jinja2 variable management, roles, collections, Vault, and designing consistent playbooks for real-world infrastructure.

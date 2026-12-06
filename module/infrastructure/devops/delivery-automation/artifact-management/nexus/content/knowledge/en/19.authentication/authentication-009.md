@@ -1,251 +1,251 @@
-# Luân chuyển, thu hồi và kiểm chứng thông tin xác thực trong Nexus Repository
+# Rotating, Revoking, and Verifying Credentials in Nexus Repository
 
-## 1. Vì sao credential rotation là một phần của vận hành Nexus?
+## 1. Why Is Credential Rotation Part of Nexus Operations?
 
-Sonatype Nexus Repository đứng giữa pipeline build, developer, hệ thống triển khai và các upstream registry. Nhiều công cụ dùng credential để đọc hoặc publish artifact: Maven/Gradle, npm, Docker, NuGet, Ansible, Python, Terraform và HTTP client. Một credential bị lộ có thể cho phép tải package private, publish artifact giả, thay đổi dữ liệu hoặc truy cập hệ thống vượt phạm vi dự kiến.
+Sonatype Nexus Repository sits among build pipelines, developers, deployment systems, and upstream registries. Many tools use credentials to read or publish artifacts: Maven/Gradle, npm, Docker, NuGet, Ansible, Python, Terraform, and HTTP clients. A compromised credential can allow downloading private packages, publishing forged artifacts, modifying data, or accessing systems beyond the intended scope.
 
-Một nhóm vận hành có thể dùng chung một user/password lâu năm trong nhiều pipeline. Khi nhân sự chuyển nhóm, token bị commit vào Git hoặc vendor account bị thu hồi, nhóm cần biết chính xác:
+An operations team might share a long-lived user/password across multiple pipelines. When personnel change teams, a token is committed to Git, or a vendor account is revoked, the team needs to know precisely:
 
-- Credential nào đang được dùng?
-- Nó thuộc user, service account hay token riêng của một format?
-- Credential có quyền gì và còn được dùng ở đâu?
-- Có thể tạo credential thay thế trước khi thu hồi credential cũ không?
-- Cách xác nhận credential cũ đã mất hiệu lực và credential mới hoạt động đúng?
-- Log nào chứng minh việc rotate/revoke mà không làm lộ bí mật?
+- Which credentials are in use?
+- Does it belong to a user, a service account, or a format-specific token?
+- What permissions does the credential have and where is it still used?
+- Can a replacement credential be created before revoking the old one?
+- How to confirm the old credential is invalidated and the new credential works properly?
+- Which logs prove rotation/revocation without exposing secrets?
 
-Bài thuộc chương **Xác thực** trong module vận hành Sonatype Nexus Repository để quản lý và kiểm soát artifact trong chuỗi build/phát hành. Đề bài trực tiếp là **luân chuyển, thu hồi và kiểm chứng thông tin xác thực**.
+This lesson belongs to the **Authentication** chapter in the Sonatype Nexus Repository operations module for managing and controlling artifacts across build/release workflows. The direct topic is **rotating, revoking, and verifying credentials**.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt password, user token, format-specific token và service account token.
-2. Chọn cơ chế credential phù hợp cho người dùng và workload automation.
-3. Lập inventory để biết credential được sử dụng bởi pipeline/client nào.
-4. Luân chuyển token/password theo từng consumer và cập nhật secret an toàn.
-5. Thu hồi credential theo đúng scope, bao gồm token riêng của user và service account.
-6. Phân biệt hành vi thu hồi theo Nexus version và repository format.
-7. Kiểm chứng credential mới/cũ bằng request read/write có kiểm soát.
-8. Xử lý incident credential lộ mà vẫn bảo toàn audit evidence và giảm downtime.
+1. Distinguish passwords, user tokens, format-specific tokens, and service account tokens.
+2. Choose appropriate credential mechanisms for users and automation workloads.
+3. Build an inventory to identify which pipelines/clients use which credentials.
+4. Rotate tokens/passwords per consumer and update secrets safely.
+5. Revoke credentials in the right scope, including user-specific and service account tokens.
+6. Distinguish revocation behavior by Nexus version and repository format.
+7. Verify new/old credentials with controlled read/write requests.
+8. Handle credential exposure incidents while preserving audit evidence and minimizing downtime.
 
-> Ví dụ hostname, username, role và token trong bài chỉ để minh họa. Nexus Repository có nhiều thế hệ tính năng token và hành vi reset khác nhau theo version, edition, format và authentication realm. Luôn kiểm tra version đang vận hành và API Reference tương ứng trước khi chạy thao tác thu hồi diện rộng. Không ghi token/password thực vào lệnh, log, manifest hoặc tài liệu học tập.
+> Example hostnames, usernames, roles, and tokens in this lesson are illustrative only. Nexus Repository has multiple generations of token features and reset behaviors that vary by version, edition, format, and authentication realm. Always check your running version and matching API Reference before running broad revocation operations. Never write real tokens/passwords into commands, logs, manifests, or learning materials.
 
-## 2. Các loại thông tin xác thực trong Nexus
+## 2. Credential Types in Nexus
 
-### 2.1. Password của user
+### 2.1. User Passwords
 
-Password xác thực user local hoặc được xử lý thông qua identity provider/realm bên ngoài, tùy kiến trúc. User có thể có role và privilege để thao tác repository, Browse, quản trị hoặc dùng REST API.
+Passwords authenticate local users or are handled through an external identity provider/realm, depending on architecture. Users can hold roles and privileges to operate on repositories, Browse, administer, or use the REST API.
 
-Password thường có phạm vi rộng theo tất cả quyền được gán cho user. Dùng password cá nhân trong CI làm tăng rủi ro: pipeline có thể tiếp tục dùng credential sau khi người sở hữu đổi vai trò; secret có thể tồn tại trong nhiều project; khó phân biệt hành động của automation với hành động của người dùng.
+Passwords typically have broad scope covering all permissions assigned to the user. Using personal passwords in CI increases risk: pipelines may continue using credentials after the owner changes roles; secrets may exist across multiple projects; and it becomes hard to distinguish automation actions from human user actions.
 
-Ưu tiên identity riêng cho từng workload và quyền tối thiểu. Nếu password user bị lộ, xử lý theo nguồn xác thực: đổi password trong Nexus local hoặc identity provider, vô hiệu hóa user/session theo khả năng hệ thống, rà soát token liên quan và kiểm tra log.
+Prefer dedicated identities per workload with least privilege. If a user password is exposed, handle it at the authentication source: change the password in Nexus local or the identity provider, disable the user/session per system capability, review related tokens, and inspect logs.
 
-### 2.2. User token
+### 2.2. User Tokens
 
-Nexus hỗ trợ user token để client/tool có thể xác thực mà không phải lưu password tài khoản chính. User token gắn với một user và chịu ảnh hưởng từ quyền của user đó. Tính năng, cách tạo/hiển thị và reset token phụ thuộc realm, phiên bản và edition.
+Nexus supports user tokens so clients/tools can authenticate without storing the primary account password. User tokens are bound to a user and governed by that user's permissions. Features, creation/display methods, and token resets depend on realm, version, and edition.
 
-User token giảm việc phân phối password cá nhân cho công cụ, nhưng không biến user token thành danh tính workload độc lập. Nếu nhiều pipeline dùng cùng user token, việc rotate hoặc revoke có thể làm gián đoạn tất cả consumer dùng token đó.
+User tokens reduce distribution of personal passwords to tools, yet do not turn a user token into an independent workload identity. If multiple pipelines share the same user token, rotating or revoking it can disrupt all consumers using that token.
 
-Một số repository format có credential/token riêng được phát hành hoặc lưu theo cơ chế format. Khi reset user token, phạm vi tác động tới các token theo format đã thay đổi ở Nexus 3.99.0. Hãy phân biệt user token với format-specific token trước khi thao tác.
+Some repository formats have dedicated credentials/tokens issued or stored per format mechanism. When resetting a user token, the impact scope on format-specific tokens changed in Nexus 3.99.0. Distinguish user tokens from format-specific tokens before taking action.
 
-### 2.3. Format-specific token
+### 2.3. Format-Specific Tokens
 
-Một số client có cơ chế credential riêng, ví dụ token/API key cho Docker, npm, NuGet, Conan, Hugging Face, OCI hoặc Terraform. Token có thể được tạo theo user và format, hoặc client dùng cơ chế khác như credential dạng Base64/username-password.
+Some clients have dedicated credential mechanisms, such as tokens/API keys for Docker, npm, NuGet, Conan, Hugging Face, OCI, or Terraform. Tokens can be generated per user and format, or clients use another mechanism such as Base64/username-password credentials.
 
-Không phải credential của mọi format đều được Nexus lưu theo cùng một cách. Tài liệu Sonatype nêu một số format dùng giá trị credential Base64, chẳng hạn Ansible Galaxy và Pub, không lưu như token phía Nexus theo cơ chế format-token reset. Với trường hợp đó, đổi password của user có thể là bước cần thiết để thu hồi credential được dẫn xuất từ password.
+Not every format's credentials are stored the same way by Nexus. Sonatype documentation notes that some formats use Base64 credential values—such as Ansible Galaxy and Pub—which are not stored as Nexus-side tokens under the format-token reset mechanism. In those cases, changing the user's password may be necessary to revoke password-derived credentials.
 
-### 2.4. Service account token
+### 2.4. Service Account Tokens
 
-Nexus Repository **3.97.0** giới thiệu Service Account Tokens trong các sản phẩm/edition được tài liệu hỗ trợ. Service account token là Bearer token có tên, gắn với role và có thể đặt ngày hết hạn. Đây là lựa chọn dành cho ứng dụng, automation và CI/CD, giúp tách danh tính của workload khỏi tài khoản cá nhân.
+Nexus Repository **3.97.0** introduced Service Account Tokens in documented supported products/editions. A service account token is a named Bearer token bound to a role with an optional expiration date. It is the choice for applications, automation, and CI/CD, separating workload identities from personal accounts.
 
-Để dùng service account token trên self-hosted, administrator cần bật Service Account Realm trong Security > Realms. Trên Nexus Repository Cloud, Sonatype quản lý realm. Khi token được tạo, giá trị chỉ hiển thị một lần; phải lưu vào secret manager ngay lúc cấp.
+To use service account tokens on self-hosted, an administrator must enable the Service Account Realm under Security > Realms. On Nexus Repository Cloud, Sonatype manages the realm. When a token is created, its value is shown only once; save it into a secret manager immediately upon issuance.
 
-Token có thể xác thực bằng:
-- Basic authentication: username là tên service account, password là token có tiền tố sat.
-- Bearer authentication: Authorization header mang giá trị token, nếu format/client hỗ trợ.
+Tokens can authenticate via:
+- Basic authentication: username is the service account name, password is the token with the sat prefix.
+- Bearer authentication: Authorization header carries the token value, if supported by the format/client.
 
-Role gắn với service account quyết định quyền hiệu lực. Service account token không làm tăng quyền vượt role được gán. Tài liệu chính thức: https://help.sonatype.com/en/service-account-tokens.html
+The role bound to the service account determines effective permissions. Service account tokens do not elevate permissions beyond the assigned role. Official documentation: https://help.sonatype.com/en/service-account-tokens.html
 
-### 2.5. So sánh nhanh
+### 2.5. Quick Comparison
 
-| Loại credential | Danh tính | Phạm vi quyền | Cách rotate/revoke |
+| Credential Type | Identity | Permission Scope | How to Rotate/Revoke |
 | --- | --- | --- | --- |
-| User password | User | Theo role/user realm | Đổi tại Nexus hoặc identity provider; xem session và token liên quan |
-| User token | User | Theo quyền user và cơ chế token | Reset/delete user token theo API/UI và phiên bản |
-| Format-specific token | User + format | Theo cơ chế format/token | Reset riêng theo format từ bản hỗ trợ; hành vi tùy version |
-| Service account token | Service account + role | Theo role gán cho service account | Tạo token thay thế, cập nhật consumer, revoke token cũ |
-| Upstream credential | Identity trên hệ thống remote | Theo quyền upstream | Rotate ở upstream rồi cập nhật proxy secret trong Nexus |
+| User password | User | Per user roles/realm | Change in Nexus or identity provider; check related sessions and tokens |
+| User token | User | Per user permissions and token mechanism | Reset/delete user token per API/UI and version |
+| Format-specific token | User + format | Per format/token mechanism | Reset individually by format from supported versions; behavior depends on version |
+| Service account token | Service account + role | Per role bound to service account | Create replacement token, update consumers, revoke old token |
+| Upstream credential | Identity on remote system | Per upstream permissions | Rotate upstream then update proxy secret in Nexus |
 
-## 3. Xác định Nexus version và capability trước khi rotate
+## 3. Identifying Nexus Version and Capabilities Before Rotating
 
-### 3.1. Các mốc quan trọng
+### 3.1. Key Milestones
 
-| Mốc | Thay đổi cần biết |
+| Milestone | Change to Know |
 | --- | --- |
-| Nexus Repository 3.97.0 | Service Account Tokens được giới thiệu trong các edition/deployment Sonatype liệt kê |
-| Nexus Repository 3.99.0 | Reset user token cũng thu hồi format-specific tokens theo tài liệu hiện hành |
-| Nexus Repository Pro 3.99.0 | Bulk reset user tokens cũng thu hồi format-specific tokens được hỗ trợ |
-| Self-hosted trước 3.98.0 | Một số endpoint reset cũ chỉ xóa user token như hành vi delete, theo ghi chú API |
-| Nexus Cloud | Một số realm được Sonatype quản lý; UI/API capability theo Cloud release |
+| Nexus Repository 3.97.0 | Service Account Tokens introduced in Sonatype-listed editions/deployments |
+| Nexus Repository 3.99.0 | Resetting a user token also revokes supported format-specific tokens per current docs |
+| Nexus Repository Pro 3.99.0 | Bulk resetting user tokens also revokes supported format-specific tokens |
+| Self-hosted prior to 3.98.0 | Some legacy reset endpoints only deleted the user token as delete behavior, per API notes |
+| Nexus Cloud | Certain realms are Sonatype-managed; UI/API capabilities follow Cloud releases |
 
-Đừng suy diễn rằng một endpoint trong tài liệu mới sẽ có cùng tác động trên bản Nexus cũ. Tài liệu User Tokens và User Tokens API có ghi chú version cụ thể. Trước khi thực hiện, đối chiếu phiên bản:
+Do not assume an endpoint in newer documentation has the same effect on an older Nexus version. User Tokens and User Tokens API documentation specify version notes. Before executing, cross-check your version:
 
-- Phiên bản Nexus và edition.
-- Self-hosted hay Cloud.
-- Authentication realm của user: Nexus local, LDAP, SAML hoặc realm khác.
-- Format token cần thu hồi.
-- Token thuộc user hay service account.
-- API endpoint và privilege cần thiết.
- 
-Tham khảo:
+- Nexus version and edition.
+- Self-hosted or Cloud.
+- User's authentication realm: Nexus local, LDAP, SAML, or other realm.
+- Format token to revoke.
+- Whether the token belongs to a user or a service account.
+- Required API endpoints and privileges.
+
+References:
 - https://help.sonatype.com/en/user-tokens.html
 - https://help.sonatype.com/en/user-tokens-api.html
 - https://help.sonatype.com/en/service-account-tokens.html
 - https://help.sonatype.com/en/realms.html
 
-### 3.2. Realm quyết định nguồn xác thực
+### 3.2. Realms Determine Authentication Sources
 
-Realm xác định Nexus lấy danh tính từ đâu. Một user có thể là local user hoặc được xác thực qua LDAP/SAML/external identity provider. Realm được quản lý trong phần Settings/Security theo phiên bản; Nexus Cloud có thể quản lý realm thay người vận hành.
+Realms determine where Nexus obtains identities. A user can be a local user or authenticated via LDAP/SAML/external identity provider. Realms are managed in Settings/Security depending on version; Nexus Cloud may manage realms on behalf of operators.
 
-Khi rotate password, thực hiện ở nơi authoritative:
-- Local user: quản lý qua Nexus.
-- LDAP/IdP: đổi hoặc disable identity tại hệ thống nguồn.
-- Service account token: quản lý trong trang Service Account Tokens/API của Nexus.
-- Upstream proxy credential: đổi ở remote registry/vendor rồi cập nhật Nexus proxy configuration.
+When rotating passwords, act at the authoritative place:
+- Local user: manage via Nexus.
+- LDAP/IdP: change or disable identity at the source system.
+- Service account token: manage in Nexus's Service Account Tokens page/API.
+- Upstream proxy credential: change at the remote registry/vendor, then update Nexus proxy configuration.
 
-Không đổi password trong Nexus nếu password được quản lý ở LDAP/IdP và không có quy trình đồng bộ phù hợp.
+Do not change passwords in Nexus if passwords are managed in LDAP/IdP without an appropriate sync mechanism.
 
-### 3.3. Không tắt toàn bộ active realms
+### 3.3. Never Disable All Active Realms
 
-Nexus cần realm để nhận diện user. Tài liệu Sonatype cảnh báo không xóa toàn bộ realm khỏi danh sách Active vì có thể khiến tất cả người dùng, kể cả administrator, mất quyền truy cập. Khi bật/tắt realm, kiểm tra tác động tới các luồng Maven/npm/Docker và UI/API. Không dùng thao tác realm như một cách thu hồi một token riêng lẻ.
+Nexus needs realms to recognize users. Sonatype documentation warns against removing all realms from the Active list because it can lock out all users, including administrators. When toggling realms, assess impacts on Maven/npm/Docker flows and UI/API. Never use realm manipulation as a way to revoke an individual token.
 
-## 4. Lập inventory credential trước khi thay đổi
+## 4. Building a Credential Inventory Before Changes
 
-### 4.1. Vì sao inventory quan trọng?
+### 4.1. Why Inventory Matters
 
-Nếu cùng một token được dùng ở mười pipeline, thu hồi token sẽ làm cả mười pipeline thất bại. Nếu không biết token nào nằm trong runner, Docker credential store, Maven settings hoặc secret manager, nhóm có thể tưởng đã rotate xong trong khi client cũ vẫn tiếp tục request.
+If the same token is used in ten pipelines, revoking it breaks all ten pipelines. Without knowing which tokens live in runners, Docker credential stores, Maven settings, or secret managers, a team might think rotation is finished while old clients keep sending requests.
 
-Inventory nên mô tả credential mà không lưu giá trị bí mật.
+An inventory should describe credentials without storing secret values.
 
-| Trường | Ví dụ |
+| Field | Example |
 | --- | --- |
 | Credential ID/name | ci-billing-read-2026 |
 | Credential type | Service account token |
 | Principal | ci-billing-reader |
 | Nexus version | 3.97.x |
 | Role | billing-artifact-read |
-| Repository/format | Maven group và Raw downloads |
-| Consumer | pipeline billing-release |
+| Repository/format | Maven group and Raw downloads |
+| Consumer | billing-release pipeline |
 | Secret location | CI secret store / project variable |
-| Created/expiry | ngày cấp và ngày hết hạn |
-| Owner | team Platform |
-| Last verified | ngày và kết quả test |
-| Rotation window | thời gian dự kiến |
+| Created/expiry | Issue date and expiration date |
+| Owner | Platform team |
+| Last verified | Date and test result |
+| Rotation window | Scheduled timeframe |
 | Revocation status | active/revoked |
 
-Không điền token thực hoặc password vào inventory. Secret ID/reference đủ để tìm credential trong hệ thống quản lý bí mật.
+Never enter actual tokens or passwords into the inventory. A Secret ID/reference is enough to locate the credential in the secrets management system.
 
-### 4.2. Tìm consumer
+### 4.2. Finding Consumers
 
-Kiểm tra cấu hình của:
+Check configurations of:
 
-- Maven/Gradle: settings.xml, Gradle properties và secret variables.
-- npm: .npmrc và CI secret variables.
-- Docker: credential helper/store, image build pipeline và Kubernetes imagePullSecrets.
-- NuGet: NuGet.Config, credential provider và pipeline variables.
-- Ansible/Python: ansible.cfg, pip config và keyring/secret store.
-- Raw HTTP: script curl/wget, environment variables và deployment agent.
-- Nexus REST API: automation script và integration account.
-- Proxy remote: remote username/token được lưu trong cấu hình repository.
+- Maven/Gradle: settings.xml, Gradle properties, and secret variables.
+- npm: .npmrc and CI secret variables.
+- Docker: credential helpers/stores, image build pipelines, and Kubernetes imagePullSecrets.
+- NuGet: NuGet.Config, credential providers, and pipeline variables.
+- Ansible/Python: ansible.cfg, pip config, and keyring/secret stores.
+- Raw HTTP: curl/wget scripts, environment variables, and deployment agents.
+- Nexus REST API: automation scripts and integration accounts.
+- Proxy remotes: remote usernames/tokens saved in repository configurations.
 
-Tập trung tìm nơi tham chiếu secret, không in giá trị credential. Rà soát cả fork/pull request, template CI, runner dùng chung, cache, artifact pipeline và log cũ.
+Focus on finding secret references, not printing credential values. Check forks/pull requests, CI templates, shared runners, caches, pipeline artifacts, and old logs.
 
-### 4.3. Gắn owner cho mỗi credential
+### 4.3. Assigning an Owner to Each Credential
 
-Credential không có owner hoặc không có consumer rõ ràng là ứng viên cần điều tra. Không revoke ngay một token chỉ vì Last Used cũ: pipeline theo lịch tháng/quý hoặc tình huống DR có thể không chạy hàng tuần. Hãy đối chiếu lịch, run history, dependency và owner trước khi ngừng credential, trừ khi đây là incident cần thu hồi tức thời.
+Credentials without an owner or clear consumer are candidates for investigation. Do not revoke a token solely because Last Used is old: monthly/quarterly scheduled pipelines or DR scenarios may not run weekly. Cross-check schedules, run history, dependencies, and owners before retiring a credential, unless an incident demands immediate revocation.
 
-## 5. Quy trình luân chuyển an toàn
+## 5. Safe Rotation Workflow
 
-### 5.1. Rotation không gián đoạn
+### 5.1. Zero-Downtime Rotation
 
-Với credential có thể tạo mới song song (ví dụ service account token hoặc user token replacement), quy trình nên theo thứ tự:
+For credentials where a replacement can coexist (such as service account tokens or replacement user tokens), follow this sequence:
 
 ~~~mermaid
 flowchart TD
-  A["Inventory credential và consumer"] --> B["Tạo credential mới với quyền tối thiểu"]
-  B --> C["Lưu vào secret manager"]
-  C --> D["Cập nhật một consumer canary"]
-  D --> E{"Read/write test đạt?"}
-  E -->|"Không"| F["Giữ credential cũ; điều tra và sửa"]
+  A["Inventory credentials and consumers"] --> B["Create new credential with least privilege"]
+  B --> C["Save to secret manager"]
+  C --> D["Update one canary consumer"]
+  D --> E{"Read/write test passes?"}
+  E -->|"No"| F["Keep old credential; investigate and fix"]
   F --> D
-  E -->|"Có"| G["Cập nhật các consumer còn lại"]
-  G --> H["Theo dõi request và pipeline"]
-  H --> I["Revoke credential cũ"]
-  I --> J["Test credential cũ bị từ chối"]
-  J --> K["Đóng inventory và lưu audit record"]
+  E -->|"Yes"| G["Update remaining consumers"]
+  G --> H["Monitor requests and pipelines"]
+  H --> I["Revoke old credential"]
+  I --> J["Verify old credential is denied"]
+  J --> K["Close inventory and save audit record"]
 ~~~
 
-Các bước:
+Steps:
 
-1. Xác nhận owner, consumer, scope và thời hạn thay đổi.
-2. Tạo credential mới; giữ role/privilege đúng mức cần thiết.
-3. Ghi secret mới vào secret manager, không gửi qua chat hoặc commit vào Git.
-4. Cập nhật một consumer canary.
-5. Chạy test đọc hoặc ghi tương ứng.
-6. Cập nhật toàn bộ consumer còn lại và theo dõi log.
-7. Chỉ revoke credential cũ sau khi xác nhận không còn consumer hợp lệ đang dùng.
-8. Test credential cũ bị từ chối và credential mới vẫn hoạt động.
-9. Ghi lại thời điểm, người thực hiện, token ID/name, consumer và kết quả.
+1. Confirm owner, consumers, scope, and change window.
+2. Create the new credential; keep roles/privileges strictly at needed levels.
+3. Write the new secret to the secret manager; never send via chat or commit to Git.
+4. Update one canary consumer.
+5. Run corresponding read or write tests.
+6. Update all remaining consumers and monitor logs.
+7. Revoke the old credential only after confirming no legitimate consumers still use it.
+8. Verify the old credential is denied and the new credential still works.
+9. Record timestamp, operator, token ID/name, consumers, and outcome.
 
-### 5.2. Nếu credential đã lộ
+### 5.2. If a Credential Is Compromised
 
-Trong incident, ưu tiên containment:
+During an incident, prioritize containment:
 
-1. Xác định loại credential và quyền tối đa của nó.
-2. Revoke/disable nhanh nhất theo cơ chế hỗ trợ.
-3. Tạo credential thay thế cho workload hợp lệ.
-4. Cập nhật secret và xác nhận các pipeline cần thiết.
-5. Rà soát request logs, audit events, artifact publish và quyền bị thay đổi.
-6. Kiểm tra package/artifact đã publish trong thời gian bị lộ.
-7. Thu hồi credential liên quan khác nếu có bằng chứng tái sử dụng hoặc cùng secret.
-8. Bảo toàn log đã lọc secret và đóng incident theo quy trình.
+1. Identify the credential type and its maximum permissions.
+2. Revoke/disable as quickly as possible via supported mechanisms.
+3. Create a replacement credential for legitimate workloads.
+4. Update secrets and verify essential pipelines.
+5. Inspect request logs, audit events, published artifacts, and modified permissions.
+6. Inspect packages/artifacts published during the exposure window.
+7. Revoke other related credentials if evidence shows reuse or shared secrets.
+8. Preserve secret-scrubbed logs and close the incident per procedure.
 
-Trong incident, không trì hoãn thu hồi chỉ để bảo đảm không có downtime. Nếu nghi credential có thể publish artifact giả, khóa đường ghi hoặc identity tương ứng ngay theo chính sách incident response.
+During an incident, do not delay revocation just to guarantee zero downtime. If a compromised credential could publish forged artifacts, lock down write paths or the corresponding identity immediately per incident response policy.
 
-### 5.3. Rotation và rollback
+### 5.3. Rotation and Rollback
 
-Rollback không có nghĩa khôi phục credential đã bị lộ. Nếu credential mới lỗi, có thể khôi phục config consumer tạm thời khi credential cũ vẫn còn an toàn và chưa bị revoke. Khi credential cũ bị lộ, không tái kích hoạt nó chỉ để pipeline xanh; sửa consumer và tạo credential mới khác.
+Rollback never means restoring a compromised credential. If a new credential fails, you may temporarily revert consumer configuration only while the old credential remains safe and unrevoked. Once an old credential is compromised, never re-enable it just to make pipelines green; fix consumers and issue another fresh credential.
 
-## 6. Service account tokens từ Nexus 3.97.0
+## 6. Service Account Tokens Since Nexus 3.97.0
 
-### 6.1. Điều kiện và realm
+### 6.1. Prerequisites and Realm
 
-Service Account Tokens được giới thiệu trong Nexus Repository 3.97.0 ở các sản phẩm/edition Sonatype liệt kê. Với self-hosted, administrator bật **Service Account Realm** trong Security > Realms. Thao tác yêu cầu quyền quản lý realm. Trên Cloud, realm do Sonatype quản lý.
+Service Account Tokens were introduced in Nexus Repository 3.97.0 across Sonatype-listed products/editions. On self-hosted, an administrator enables **Service Account Realm** in Security > Realms. This action requires realm management permissions. On Cloud, Sonatype manages the realm.
 
-Không nhầm Service Account Realm với Docker Bearer Token Realm hoặc LDAP realm. Nó hỗ trợ cơ chế xác thực service account token.
+Do not confuse Service Account Realm with Docker Bearer Token Realm or LDAP realm. It supports service account token authentication.
 
-### 6.2. Quyền quản lý token
+### 6.2. Token Management Permissions
 
-Tài liệu hiện hành nêu các privilege:
-- nx-sa-viewer: xem service account và token.
-- nx-sa-admin: tạo, xem và revoke service account token.
-- Người dùng tạo/quản lý token qua UI còn cần nx-roles-read để liệt kê role khi tạo.
+Current documentation lists these privileges:
+- nx-sa-viewer: view service accounts and tokens.
+- nx-sa-admin: create, view, and revoke service account tokens.
+- Users creating/managing tokens via UI also need nx-roles-read to list assignable roles during creation.
 
-Tạo token cần chọn tên, role và expiration. Các lựa chọn expiry được tài liệu nêu gồm 30 ngày, 60 ngày, 90 ngày, 1 năm hoặc Never. Hạn chế dùng Never expire; chọn thời hạn phù hợp với vòng đời workload và lịch rotation.
+Creating a token requires choosing a name, role, and expiration. Documented expiry choices include 30 days, 60 days, 90 days, 1 year, or Never. Limit use of Never expire; choose a lifetime suited to the workload lifecycle and rotation schedule.
 
-### 6.3. Tạo và lưu token
+### 6.3. Creating and Storing Tokens
 
-Trong UI, Settings > Security > Service Account Tokens:
+In the UI, Settings > Security > Service Account Tokens:
 
-1. Chọn Create Token.
-2. Đặt tên mô tả workload, ví dụ ci-billing-publisher.
-3. Chọn role đã được review.
-4. Chọn thời hạn.
-5. Ghi description không chứa secret.
-6. Tạo token.
-7. Sao chép giá trị hiển thị một lần và lưu ngay trong secret manager.
+1. Select Create Token.
+2. Give a workload-descriptive name, e.g., ci-billing-publisher.
+3. Select the reviewed role.
+4. Select an expiration.
+5. Write a secret-free description.
+6. Create the token.
+7. Copy the once-displayed value and store it immediately in a secret manager.
 
-Giá trị token không thể xem lại sau khi đóng dialog. Nếu thất lạc, tạo token mới rồi revoke token cũ khi đã xác định consumer.
+The token value cannot be viewed again after closing the dialog. If lost, create a new token and revoke the old one after identifying consumers.
 
-### 6.4. Dùng token với client
+### 6.4. Using Tokens with Clients
 
 Basic auth:
 
@@ -254,91 +254,91 @@ Username: ci-billing-publisher
 Password: sat.<token-value>
 ~~~
 
-Bearer auth, nếu format/client hỗ trợ:
+Bearer auth, if supported by format/client:
 
 ~~~http
 Authorization: Bearer sat.<token-value>
 ~~~
 
-Không phải mọi client/format hỗ trợ Bearer. Phần lớn format dùng Basic với tên service account làm username và token làm password; kiểm tra tài liệu format-specific. Không đặt service account token vào NuGet API key field, --api-key hoặc X-NuGet-ApiKey. Dùng token làm password khi client NuGet xác thực Basic theo hướng dẫn Sonatype.
+Not every client/format supports Bearer. Most formats use Basic with the service account name as username and the token as password; check format-specific documentation. Never put a service account token into the NuGet API key field, --api-key, or X-NuGet-ApiKey. Use the token as the password when NuGet clients authenticate with Basic per Sonatype guidance.
 
-### 6.5. Theo dõi và revoke
+### 6.5. Monitoring and Revoking
 
-Trang quản lý token có thể hiển thị tên, role, người tạo, ngày hết hạn và Last Used. Khi token hết hạn hoặc không còn cần thiết, revoke qua action menu. Tài liệu Sonatype nêu token revoked không còn xác thực được; audit events được tạo cho create/revoke và expiration cleanup. Cleanup task token hết hạn chạy hằng ngày theo mặc định; token Never expire không thuộc cleanup.
+The token management page can display name, role, creator, expiration date, and Last Used. When a token expires or is no longer needed, revoke it via the action menu. Sonatype documentation notes revoked tokens can no longer authenticate; audit events are generated for create/revoke and expiration cleanup. The expired-token cleanup task runs daily by default; Never expire tokens are excluded from cleanup.
 
-Token value không được hiển thị lại. Sau khi revoke, audit log là record lâu dài về token theo hướng dẫn hiện hành. Lưu metadata cần thiết (ID, tên, owner, thời điểm) trong change record nhưng không lưu token value.
+Token values are not displayed again. After revocation, audit logs serve as the durable record of the token per current guidance. Store necessary metadata (ID, name, owner, timestamp) in change records without storing the token value.
 
-## 7. User token và format-specific token: reset đúng phạm vi
+## 7. User Tokens and Format-Specific Tokens: Scoped Resets
 
-### 7.1. Reset token cho một user
+### 7.1. Resetting Tokens for One User
 
-Tài liệu User Tokens hiện hành nêu từ Nexus Repository **3.99.0**, reset user token cũng thu hồi các format-specific tokens được hỗ trợ. Những token bị reset trở nên không hợp lệ. User token cần được tạo lại thủ công; format token replacement có thể được tạo lại khi user/client yêu cầu.
+Current User Tokens documentation notes that starting in Nexus Repository **3.99.0**, resetting a user token also revokes supported format-specific tokens. Reset tokens become invalid. User tokens must be manually regenerated; replacement format tokens can be regenerated when requested by the user/client.
 
-Reset user token không ảnh hưởng password hoặc service account tokens. Vì vậy, nếu credential bị lộ là service account token, thao tác reset user token không thu hồi được nó.
+Resetting a user token does not affect passwords or service account tokens. Therefore, if the compromised credential is a service account token, resetting a user token will not revoke it.
 
-### 7.2. Reset token của một format cụ thể
+### 7.2. Resetting a Token for One Specific Format
 
-Từ Nexus Repository **3.99.0**, API hỗ trợ reset token của user cho một format, giúp thu hồi token Docker/npm/NuGet/Hugging Face/OCI/Terraform/Conan mà không ảnh hưởng user token hoặc token của format khác.
+Starting in Nexus Repository **3.99.0**, the API supports resetting a user's token for a single format, revoking Docker/npm/NuGet/Hugging Face/OCI/Terraform/Conan tokens without affecting the user token or other formats' tokens.
 
-Endpoint được tài liệu API công bố:
+Endpoint published in API docs:
 
 ~~~http
 DELETE /service/rest/v1/security/users/{userId}/{realm}/format-tokens/{format}
 ~~~
 
-Path parameters gồm userId, realm và format. Với local user, realm có thể là NexusAuthenticatingRealm; với LDAP user, có thể là LdapRealm theo tài liệu. Giá trị realm ID và format hợp lệ cần lấy từ API Reference của phiên bản Nexus đang chạy.
+Path parameters include userId, realm, and format. For local users, realm may be NexusAuthenticatingRealm; for LDAP users, it may be LdapRealm per docs. Valid realm IDs and format values must be taken from the running Nexus version's API Reference.
 
-Đây là thao tác thu hồi có ảnh hưởng. Trước khi gọi:
-- Kiểm tra userId và realm chính xác.
-- Xác nhận format cần reset.
-- Xác định client nào phụ thuộc token đó.
-- Có phương án lấy token replacement.
-- Ghi change/incident ID và response status.
-- Sau reset, xác minh token cũ không còn hoạt động.
+This is an impactful revocation operation. Before calling:
+- Verify exact userId and realm.
+- Confirm the format to reset.
+- Identify which clients depend on that token.
+- Have a plan to obtain replacement tokens.
+- Record change/incident ID and response status.
+- After resetting, verify the old token no longer works.
 
-### 7.3. Reset token cho tất cả user
+### 7.3. Resetting Tokens for All Users
 
-API hiện hành có endpoint:
+Current APIs include the endpoint:
 
 ~~~http
 DELETE /service/rest/v1/security/user-tokens
 ~~~
 
-Từ Nexus Repository Pro **3.99.0**, operation này cũng revoke format-specific tokens được hỗ trợ của tất cả user. Trước bản này ở self-hosted, operation chỉ revoke user tokens. Nó không ảnh hưởng password hoặc service account tokens.
+Starting in Nexus Repository Pro **3.99.0**, this operation also revokes supported format-specific tokens for all users. Prior to this version on self-hosted, it revoked only user tokens. It does not affect passwords or service account tokens.
 
-Đây là thao tác diện rộng có thể làm đứt pipeline, CLI build và automation. Chỉ dùng khi incident/policy yêu cầu và đã xác định rõ version/edition. Không đưa lệnh bulk reset vào routine rotation hàng ngày.
+This is a broad operation that can break pipelines, CLI builds, and automation. Use only when required by an incident/policy and after confirming exact version/edition behavior. Never include bulk reset commands in routine daily rotation.
 
-### 7.4. Các format dùng credential Base64 không bị reset như token
+### 7.4. Formats Using Base64 Credentials Are Not Reset Like Tokens
 
-Tài liệu Sonatype ghi Ansible Galaxy và Pub dùng credential Base64 theo cơ chế không lưu token phía Nexus như các format-specific tokens. Reset user token/format token không tự thu hồi credential đó. Để vô hiệu hóa, cần đổi password user hoặc thực hiện biện pháp phù hợp với nguồn xác thực.
+Sonatype documentation notes that Ansible Galaxy and Pub use Base64 credentials under a mechanism that does not store Nexus-side tokens like format-specific tokens. Resetting user tokens/format tokens does not automatically revoke those credentials. To invalidate them, change the user password or take appropriate action at the authentication source.
 
-Đây là khác biệt quan trọng: cùng một user có thể có:
-- Password.
-- User token.
-- Docker/npm/NuGet format token.
-- Credential Base64 được tạo từ username/password.
-- Service account token độc lập.
+This is an important distinction: the same user can simultaneously have:
+- A password.
+- A user token.
+- Docker/npm/NuGet format tokens.
+- Base64 credentials derived from username/password.
+- Independent service account tokens.
 
-Một thao tác reset không nhất thiết thu hồi tất cả các credential trên.
+One reset operation does not necessarily revoke all of the above credentials.
 
-Tham khảo chi tiết: https://help.sonatype.com/en/user-tokens.html và https://help.sonatype.com/en/user-tokens-api.html
+Detailed references: https://help.sonatype.com/en/user-tokens.html and https://help.sonatype.com/en/user-tokens-api.html
 
-## 8. Kiểm chứng credential sau rotation
+## 8. Verifying Credentials After Rotation
 
-### 8.1. Kiểm chứng theo hai chiều
+### 8.1. Bidirectional Verification
 
-Một test tốt cần chứng minh:
-1. Credential mới xác thực được.
-2. Credential mới chỉ có quyền được phép.
-3. Credential cũ đã bị thu hồi.
-4. Credential không bị rò trong output/log.
-5. Các consumer hợp lệ đã chuyển sang credential mới.
+A good test must prove:
+1. The new credential authenticates.
+2. The new credential has only permitted permissions.
+3. The old credential has been revoked.
+4. No credentials leak into outputs/logs.
+5. Legitimate consumers have switched to the new credential.
 
-Kiểm tra chỉ bằng login là chưa đủ. Một credential có thể xác thực thành công nhưng thiếu read/write privilege hoặc có quyền thừa.
+Testing login alone is insufficient. A credential can authenticate successfully yet lack read/write privileges or possess excess permissions.
 
-### 8.2. Kiểm tra read
+### 8.2. Read Verification
 
-Dùng account read-only trên repository thử:
+Using a read-only account on the repository, test:
 
 ~~~bash
 curl --fail --silent --show-error \
@@ -346,11 +346,11 @@ curl --fail --silent --show-error \
   "https://nexus.example.internal/repository/maven-public/"
 ~~~
 
-URL ở đây là ví dụ. Endpoint có thể trả nội dung khác tùy đường dẫn. Dùng một asset cụ thể đã biết để test; không in credential. Kết quả mong muốn là consumer mới đọc được artifact trong phạm vi role.
+The URL here is an example. Endpoints may return different content depending on path. Test with a specific known asset; never print credentials. The expected outcome is that the new consumer can read artifacts within the role's scope.
 
-### 8.3. Kiểm tra write
+### 8.3. Write Verification
 
-Với publisher, dùng artifact thử nghiệm và repository hosted lab. Ví dụ Raw upload:
+For publishers, use a test artifact and a lab hosted repository. Example Raw upload:
 
 ~~~bash
 curl --fail --show-error \
@@ -359,40 +359,40 @@ curl --fail --show-error \
   "https://nexus.example.internal/repository/raw-staging/credential-rotation/smoke-test.txt"
 ~~~
 
-Xác minh file được upload, sau đó xóa bằng operator/test cleanup identity riêng nếu policy cho phép. Publisher không cần delete privilege chỉ để chứng minh write.
+Verify the file uploaded, then delete it using a separate operator/test cleanup identity if policy allows. A publisher does not need delete privilege just to prove write works.
 
-### 8.4. Negative test
+### 8.4. Negative Tests
 
-| Test | Identity/credential | Hành động | Kết quả mong muốn |
+| Test | Identity/Credential | Action | Expected Result |
 | --- | --- | --- | --- |
-| A | Token mới read-only | GET artifact được phép | 200/response hợp lệ |
-| B | Token mới read-only | Upload vào hosted | 403 hoặc bị từ chối |
-| C | Token mới publisher | Upload vào hosted được giao | Thành công |
-| D | Token cũ đã revoke | GET resource private | 401 |
-| E | Token cũ đã revoke | Publish asset | 401 |
-| F | Anonymous | GET artifact private | Bị từ chối |
-| G | Publisher | Delete asset không được giao | Bị từ chối |
+| A | New read-only token | GET permitted artifact | 200/valid response |
+| B | New read-only token | Upload to hosted | 403 or denied |
+| C | New publisher token | Upload to assigned hosted | Succeeds |
+| D | Revoked old token | GET private resource | 401 |
+| E | Revoked old token | Publish asset | 401 |
+| F | Anonymous | GET private artifact | Denied |
+| G | Publisher | Delete unassigned asset | Denied |
 
-HTTP code cụ thể có thể khác do reverse proxy hoặc security policy. Hãy kiểm tra response và Nexus audit/access logs thay vì chỉ dựa một mã số.
+Specific HTTP codes may vary due to reverse proxies or security policies. Inspect responses and Nexus audit/access logs rather than relying on a single status code.
 
-### 8.5. Kiểm chứng từ client thật
+### 8.5. Verifying from Real Clients
 
-Ngoài curl, chạy lệnh của hệ sinh thái đang dùng:
-- Maven/Gradle: resolve dependency từ hosted/group đúng.
-- npm: install từ group và publish vào hosted nếu role cho phép.
-- Docker: login/pull/push trên endpoint tương ứng.
-- NuGet: restore/push bằng credential provider.
-- Ansible: cài collection từ Galaxy endpoint.
-- Python: pip install từ Simple API endpoint.
-- Raw: download/upload asset qua HTTP.
+Beyond curl, run commands from the ecosystems in use:
+- Maven/Gradle: resolve dependencies from the exact hosted/group.
+- npm: install from group and publish to hosted if permitted by role.
+- Docker: login/pull/push on corresponding endpoints.
+- NuGet: restore/push using credential provider.
+- Ansible: install collection from Galaxy endpoint.
+- Python: pip install from Simple API endpoint.
+- Raw: download/upload assets over HTTP.
 
-Client có thể cache credential hoặc dùng credential helper. Để xác minh token cũ, dùng profile/container/credential store sạch trong lab. Không xóa Docker credential hoặc secret đang được dùng bởi máy khác để tạo test.
+Clients may cache credentials or use credential helpers. To verify old tokens, use a clean profile/container/credential store in a lab. Do not delete Docker credentials or secrets actively used by other machines just to create a test.
 
-## 9. Cập nhật secret trong CI/CD
+## 9. Updating Secrets in CI/CD
 
-### 9.1. Tách secret theo workload
+### 9.1. Separating Secrets by Workload
 
-Không nên có một biến NEXUS_TOKEN toàn cục cho mọi project nếu các project có quyền khác nhau. Dùng tên phản ánh workload và quyền:
+Do not use a single global NEXUS_TOKEN variable across all projects if projects have different permissions. Use names reflecting workload and permissions:
 
 ~~~text
 NEXUS_BILLING_READ_TOKEN
@@ -401,187 +401,187 @@ NEXUS_PLATFORM_IMAGE_PULL_TOKEN
 NEXUS_RELEASE_OPERATOR_TOKEN
 ~~~
 
-Tên biến chỉ là ví dụ. Mỗi secret cần owner, scope, expiry, môi trường và pipeline consumer rõ ràng.
+Variable names are examples. Each secret needs a clear owner, scope, expiry, environment, and pipeline consumer.
 
-### 9.2. Thứ tự rollout
+### 9.2. Rollout Sequence
 
-1. Tạo credential mới.
-2. Ghi vào secret store/environment mới.
-3. Deploy canary job dùng credential mới.
-4. Chạy restore/pull/download test.
-5. Chạy publish smoke test trong repository staging.
-6. Chuyển các pipeline còn lại.
-7. Tìm log request từ credential cũ.
-8. Revoke credential cũ.
-9. Chạy negative test và theo dõi lỗi 401/403.
-10. Đóng change và cập nhật inventory.
+1. Create the new credential.
+2. Write to the secret store/new environment.
+3. Deploy a canary job using the new credential.
+4. Run restore/pull/download tests.
+5. Run a publish smoke test in a staging repository.
+6. Switch remaining pipelines.
+7. Search logs for requests from the old credential.
+8. Revoke the old credential.
+9. Run negative tests and monitor 401/403 errors.
+10. Close the change and update the inventory.
 
-### 9.3. Không để secret xuất hiện trong pipeline output
+### 9.3. Preventing Secrets in Pipeline Output
 
-Tránh:
-- echo token hoặc in toàn bộ environment.
-- shell trace quanh lệnh có biến secret.
-- ghi token vào file trong workspace rồi đưa vào artifact.
-- commit settings.xml, .npmrc, NuGet.Config hoặc .pypirc có password/token.
-- lưu token trong Docker image layer.
-- truyền secret qua command line nếu runner hiển thị process arguments.
+Avoid:
+- echoing tokens or printing the entire environment.
+- shell tracing around commands using secret variables.
+- writing tokens into workspace files that end up in build artifacts.
+- committing settings.xml, .npmrc, NuGet.Config, or .pypirc with passwords/tokens.
+- storing tokens in Docker image layers.
+- passing secrets via command lines if runners display process arguments.
 
-Ưu tiên secret masking, credential helper và file tạm với permission giới hạn; xóa file tạm sau job. Cần nhớ masking không phải bảo đảm tuyệt đối: log encoded/transformed value có thể không được che đúng.
+Prefer secret masking, credential helpers, and temporary files with restricted permissions; delete temporary files after the job. Remember masking is not an absolute guarantee: encoded/transformed values in logs may not be masked properly.
 
-### 9.4. Cập nhật Kubernetes và runner
+### 9.4. Updating Kubernetes and Runners
 
-Credential pull image có thể nằm trong Kubernetes imagePullSecrets, secret manager hoặc service account integration. Khi rotate:
-- Cập nhật Secret mới theo cơ chế GitOps/secret controller.
-- Xác nhận namespace/workload sử dụng secret đúng.
-- Restart/recreate pod khi cần để workload dùng cấu hình mới, theo chiến lược deployment.
-- Không lưu token dạng rõ trong YAML Git.
-- Kiểm tra node cache image: pod có thể chạy được do image cache dù credential mới sai. Test pull từ node/runner chưa có image hoặc image chưa cache trong lab.
+Image pull credentials may live in Kubernetes imagePullSecrets, secret managers, or service account integrations. When rotating:
+- Update the new Secret via GitOps/secret controller mechanisms.
+- Confirm the right namespaces/workloads use the secret.
+- Restart/recreate pods when needed so workloads pick up the new config, per deployment strategy.
+- Never store plaintext tokens in Git YAML.
+- Check node image caches: pods can still start from cached images even when the new credential is wrong. Test pulls from a node/runner without the image or with an uncached image in a lab.
 
-## 10. Thu hồi theo tình huống
+## 10. Scenario-Based Revocation
 
-### 10.1. Nhân sự rời công ty
+### 10.1. Employee Departure
 
-- Disable user ở nguồn identity phù hợp.
-- Xem user token và format token đã cấp.
-- Reset/revoke token nếu quy trình và Nexus version hỗ trợ.
-- Kiểm tra service account token do user tạo hoặc quản lý.
-- Thay các shared credentials mà user có thể biết.
-- Rà soát role membership và audit event.
+- Disable the user at the appropriate identity source.
+- Check issued user tokens and format tokens.
+- Reset/revoke tokens if supported by process and Nexus version.
+- Check service account tokens created or managed by the user.
+- Rotate shared credentials the user may have known.
+- Review role memberships and audit events.
 
-Disable LDAP/SAML identity không nhất thiết xóa mọi token đã cấp trong Nexus. Tài liệu Sonatype cảnh báo token có thể vẫn còn; cần revoke riêng theo cơ chế hỗ trợ.
+Disabling an LDAP/SAML identity does not necessarily delete every token issued in Nexus. Sonatype documentation warns tokens may persist; revoke separately via supported mechanisms.
 
-### 10.2. Token bị commit vào Git
+### 10.2. Token Committed to Git
 
-1. Revoke token ngay theo scope và loại token.
-2. Không chỉ xóa dòng secret trong commit mới: lịch sử Git và fork/cache có thể còn.
-3. Tìm các consumer đã dùng token và cấp token mới.
-4. Kiểm tra access logs từ thời điểm token bắt đầu bị lộ.
-5. Rà soát artifact publish, user/role changes và repository settings.
-6. Dùng quy trình secret scanning và history cleanup theo policy.
-7. Không ghi token đã lộ vào incident report; ghi token ID/name hoặc fingerprint không đủ để xác thực.
+1. Revoke the token immediately by scope and token type.
+2. Do not merely delete the secret line in a new commit: Git history and forks/caches may retain it.
+3. Identify consumers using the token and issue a new token.
+4. Inspect access logs starting from when the token was first exposed.
+5. Review artifact publishes, user/role changes, and repository settings.
+6. Follow secret scanning and history cleanup procedures per policy.
+7. Never put the exposed token into incident reports; record token ID/name or a non-authenticating fingerprint.
 
-### 10.3. Credential của proxy upstream hết hạn
+### 10.3. Upstream Proxy Credential Expiry
 
-Nếu client đọc được cache nhưng cache miss thất bại, credential có thể nằm trong cấu hình remote proxy. Cần rotate tại upstream trước, cập nhật remote authentication trong Nexus, sau đó thử fetch một artifact chưa cache. Không rotate client consumer token nếu lỗi nằm ở Nexus-to-upstream.
+If clients can read cached artifacts yet cache misses fail, the credential may sit in remote proxy configuration. Rotate at the upstream first, update remote authentication in Nexus, then test fetching an uncached artifact. Do not rotate client consumer tokens when the fault is Nexus-to-upstream.
 
-### 10.4. Service account không còn owner
+### 10.4. Ownerless Service Account
 
-Nếu owner team giải thể hoặc job đã ngừng:
-- Tìm Last Used, pipeline schedule, repository logs và owner thay thế.
-- Xác minh token không được workload DR/rollback sử dụng.
-- Tạo ticket decommission.
-- Revoke token không còn cần thiết.
-- Xóa hoặc disable service account theo lifecycle được hỗ trợ.
-- Kiểm tra audit event và đóng inventory.
+If the owning team disbands or a job is retired:
+- Check Last Used, pipeline schedules, repository logs, and find a replacement owner.
+- Verify the token is not used by DR/rollback workloads.
+- Open a decommission ticket.
+- Revoke unneeded tokens.
+- Delete or disable the service account per supported lifecycle.
+- Check audit events and close the inventory entry.
 
-## 11. Audit trail và quan sát sau rotation
+## 11. Audit Trail and Post-Rotation Monitoring
 
-### 11.1. Những sự kiện cần lưu
+### 11.1. Events to Record
 
-| Sự kiện | Bằng chứng |
+| Event | Evidence |
 | --- | --- |
-| Tạo token mới | Token name/ID, role, creator, expiry, change ID |
-| Cập nhật secret | Secret reference/version, consumer, thời điểm |
-| Test credential mới | Test identity, endpoint, action, status |
-| Revoke token cũ | Token ID/name, người revoke, thời điểm |
-| Kiểm tra token cũ | Request bị từ chối, status/log |
-| Thay đổi role | Role diff và approval |
-| Incident review | Request đáng ngờ, artifact bị ảnh hưởng, remediation |
+| New token created | Token name/ID, role, creator, expiry, change ID |
+| Secret updated | Secret reference/version, consumer, timestamp |
+| New credential tested | Test identity, endpoint, action, status |
+| Old token revoked | Token ID/name, revoker, timestamp |
+| Old token verified | Denied request, status/log |
+| Role changes | Role diff and approval |
+| Incident review | Suspicious requests, affected artifacts, remediation |
 
-Không log giá trị token/password. Chỉ lưu metadata định danh credential.
+Never log token/password values. Store only credential-identifying metadata.
 
-### 11.2. Quan sát dấu hiệu sau rotation
+### 11.2. Signals to Watch Post-Rotation
 
-Theo dõi:
-- Tăng lỗi 401 sau thời điểm thay đổi: consumer còn dùng secret cũ hoặc secret mới sai.
-- Tăng 403: credential xác thực được nhưng role/privilege thiếu.
-- Publish thất bại nhưng read thành công: role mới chỉ có read hoặc pipeline dùng nhầm endpoint.
-- Cache hit hoạt động, cache miss lỗi: upstream credential/network.
-- Một số runner thành công, số khác thất bại: secret chưa rollout đồng bộ hoặc credential helper cũ.
-- Nhiều request từ token bị revoke: có client chưa cập nhật hoặc retry loop.
+Monitor:
+- Increase in 401s after cutover: consumers still using old secret or wrong new secret.
+- Increase in 403s: credential authenticates but role/privileges are missing.
+- Publish fails while read succeeds: new role has only read or pipeline hits wrong endpoint.
+- Cache hits work, cache misses fail: upstream credential/network.
+- Some runners succeed, others fail: secret rollout incomplete or stale credential helper.
+- Repeated requests from a revoked token: un-updated client or retry loop.
 
-### 11.3. Phân biệt 401 và 403
+### 11.3. Distinguishing 401 and 403
 
-401 thường biểu thị request chưa có credential hợp lệ hoặc token không hợp lệ/hết hạn/đã revoke. 403 thường biểu thị danh tính đã nhận diện nhưng không được phép thực hiện hành động. Tuy nhiên, reverse proxy, anonymous policy và security configuration có thể làm response khác nhau. Luôn đối chiếu logs cùng endpoint.
+401 usually indicates a request lacks valid credentials or has an invalid/expired/revoked token. 403 usually indicates the identity was recognized yet lacks permission for the action. However, reverse proxies, anonymous policies, and security configs can alter responses. Always cross-check logs alongside endpoints.
 
-## 12. API và automation cho quản lý token
+## 12. API and Automation for Token Management
 
-### 12.1. REST API cho service account token
+### 12.1. REST API for Service Account Tokens
 
-Tài liệu Sonatype công bố các API service account token dưới path:
+Sonatype documentation publishes service account token APIs under path:
 
 ~~~text
 /v1/security/service-account-tokens
 ~~~
 
-Các phương thức được tài liệu hiện hành liệt kê gồm GET để đọc, POST để tạo và DELETE theo token ID để revoke. Permission tương ứng gồm service-accounts read/create/delete trong API reference. Payload và API path chi tiết cần lấy từ Nexus API Reference của đúng version.
+Methods listed in current documentation include GET to read, POST to create, and DELETE by token ID to revoke. Corresponding permissions include service-accounts read/create/delete in the API reference. Exact payloads and API paths must be pulled from your running Nexus version's API Reference.
 
-Không hardcode token hoặc gọi API từ script không có guardrail. Automation cần:
-- Kiểm tra token ID/account trước khi revoke.
-- Kiểm tra role/expiry trước khi tạo.
-- Dùng admin automation identity riêng với permission quản lý token.
-- Có approval hoặc allowlist cho bulk operations.
-- Lưu response/audit reference, không lưu secret.
-- Thực hiện canary và negative verification.
+Never hardcode tokens or call APIs from unguarded scripts. Automation must:
+- Validate token ID/account before revoking.
+- Validate role/expiry before creating.
+- Use a separate admin automation identity with token-management permissions.
+- Require approval or allowlists for bulk operations.
+- Store response/audit references, never secrets.
+- Execute canary and negative verification.
 
-### 12.2. User token API
+### 12.2. User Token API
 
-Tài liệu API hiện hành có endpoint quản lý user token, gồm get/create/delete/reset. Có endpoint reset format-specific token từ Nexus 3.99.0 và delete toàn bộ user tokens với khác biệt hành vi theo edition/version.
+Current API documentation provides user token management endpoints, including get/create/delete/reset. Format-specific token reset endpoints exist since Nexus 3.99.0, alongside bulk user token deletion with version/edition behavioral differences.
 
-Các API có thể yêu cầu realm ID cụ thể. Không copy một realm identifier từ môi trường khác. Dùng Available Realms/API Reference của instance và xác nhận userId chính xác trước thao tác.
+APIs may require specific realm IDs. Never copy a realm identifier from another environment. Check Available Realms/API Reference on your instance and confirm exact userId before operating.
 
-### 12.3. Bulk operation nguy hiểm
+### 12.3. Dangerous Bulk Operations
 
-Bulk revoke có thể tác động nhiều pipeline cùng lúc. Trước khi chạy:
-1. Export inventory metadata (không export token value).
-2. Phân loại user token, format token và service account token.
-3. Xác định Nexus version/edition.
-4. Lập danh sách consumer và owner.
-5. Thông báo maintenance/incident theo quy trình tổ chức.
-6. Tạo replacement credential nếu tình huống cho phép.
-7. Revoke và đo số request bị từ chối.
-8. Chạy test read/write và khôi phục dịch vụ.
-9. Theo dõi audit logs và hoàn tất incident/change record.
+Bulk revocations can impact many pipelines simultaneously. Before running:
+1. Export inventory metadata (never export token values).
+2. Classify user tokens, format tokens, and service account tokens.
+3. Verify Nexus version/edition.
+4. List consumers and owners.
+5. Send maintenance/incident notices per organizational process.
+6. Create replacement credentials if the situation permits.
+7. Revoke and measure rejected request counts.
+8. Run read/write tests and restore services.
+9. Monitor audit logs and complete the incident/change record.
 
-## 13. Troubleshooting rotation và revoke
+## 13. Troubleshooting Rotation and Revocation
 
-| Triệu chứng | Nguyên nhân cần kiểm tra | Bằng chứng |
+| Symptom | Causes to Check | Evidence |
 | --- | --- | --- |
-| Token mới trả 401 | Token copy sai, hết hạn, realm chưa active hoặc client auth scheme sai | Token metadata, realm, request format |
-| Token mới trả 403 | Role thiếu privilege | Role assignment và endpoint permission |
-| Token cũ vẫn dùng được | Chưa revoke đúng token/realm/format hoặc request đang dùng credential khác | Token inventory, client config và audit log |
-| Pipeline cũ lỗi hàng loạt | Credential dùng chung đã bị revoke trước khi rollout | Consumer mapping, 401 logs |
-| Password đổi nhưng pipeline vẫn chạy | Client dùng user/format token riêng | Inventory token và client config |
-| Reset user token không ảnh hưởng service account | Hành vi đúng theo thiết kế | Token type và version docs |
-| Format token không bị revoke | Nexus version/operation không hỗ trợ hoặc format dùng credential khác | Version, realm, format và API result |
-| Ansible/Pub vẫn xác thực sau token reset | Credential dạng Base64 không phải Nexus stored format token | User password và client credential config |
-| Token service account không hiển thị role | Manager thiếu nx-roles-read | UI/API permission |
-| Không xem lại token value sau create | Token chỉ hiển thị một lần | Tạo token mới và revoke token cũ |
-| Token revoked nhưng request vẫn đến | Client retry/cached secret hoặc dùng credential khác | Access logs, token ID, runner config |
-| Docker image pull vẫn thành công sau revoke | Image đã có trong node cache hoặc anonymous access | Test trên node sạch, anonymous role |
-| Upstream proxy cache hit được nhưng miss lỗi | Remote credential hết hạn | Proxy logs, upstream auth |
-| 401 và 403 xen kẽ | Một số consumer đã đổi secret, một số chưa | Request identity, time, endpoint |
+| New token returns 401 | Wrong token copied, expired, realm inactive, or wrong client auth scheme | Token metadata, realm, request format |
+| New token returns 403 | Role lacks privileges | Role assignment and endpoint permissions |
+| Old token still works | Wrong token/realm/format revoked or request uses another credential | Token inventory, client config, and audit log |
+| Multiple old pipelines break at once | Shared credential revoked before rollout | Consumer mapping, 401 logs |
+| Password changed yet pipelines still run | Clients use separate user/format tokens | Token inventory and client config |
+| Resetting user token leaves service account untouched | Expected behavior by design | Token type and version docs |
+| Format token not revoked | Nexus version/operation unsupported or format uses different credential | Version, realm, format, and API result |
+| Ansible/Pub still authenticates after token reset | Base64 credentials are not Nexus-stored format tokens | User password and client credential config |
+| Service account token shows no roles | Manager lacks nx-roles-read | UI/API permissions |
+| Cannot view token value after creation | Tokens are shown only once | Create new token and revoke old token |
+| Revoked token still sees incoming requests | Client retries/cached secrets or uses different credential | Access logs, token ID, runner config |
+| Docker pull still succeeds after revoke | Image already in node cache or anonymous access | Test on clean node, anonymous role |
+| Upstream proxy cache hit works but miss fails | Remote credential expired | Proxy logs, upstream auth |
+| Mixed 401 and 403 responses | Some consumers updated secrets, others did not | Request identity, timestamp, endpoint |
 
-### 13.1. Runbook kiểm tra nhanh
+### 13.1. Quick Investigation Runbook
 
-1. Xác định request thất bại là client-to-Nexus hay Nexus-to-upstream.
-2. Ghi Nexus version/edition và format.
-3. Xác định loại credential, owner, realm, role và expiry.
-4. Kiểm tra secret reference mà client thực sự đang dùng.
-5. Xác nhận client gửi Basic hay Bearer theo format.
-6. Kiểm tra trạng thái token: active, expired, revoked.
-7. Kiểm tra permission trên repository/action.
-8. Test credential mới trên canary.
-9. Test credential cũ từ client sạch.
-10. Đối chiếu audit/access log và hoàn tất inventory.
+1. Determine whether the failing request is client-to-Nexus or Nexus-to-upstream.
+2. Record Nexus version/edition and format.
+3. Identify credential type, owner, realm, role, and expiry.
+4. Check which secret reference the client actually uses.
+5. Confirm whether the client sends Basic or Bearer per format.
+6. Check token status: active, expired, revoked.
+7. Check permissions on repository/action.
+8. Test the new credential on a canary.
+9. Test the old credential from a clean client.
+10. Cross-check audit/access logs and finalize inventory.
 
-Không yêu cầu người dùng gửi token/password vào chat để debug. Chỉ cần token ID/name, timestamp, endpoint đã bỏ userinfo, loại authentication và HTTP status.
+Never ask users to send tokens/passwords in chat for debugging. Only token ID/name, timestamp, userinfo-stripped endpoint, authentication type, and HTTP status are needed.
 
-## 14. Bài thực hành: rotate service account token không gián đoạn
+## 14. Practice Lab: Zero-Downtime Service Account Token Rotation
 
-### 14.1. Bối cảnh lab
+### 14.1. Lab Context
 
-Một Nexus lab hỗ trợ Service Account Tokens. Có service account:
+A Nexus lab supports Service Account Tokens. There is a service account:
 
 ~~~text
 ci-billing-reader
@@ -589,32 +589,32 @@ Role: billing-artifact-read
 Consumer: billing-release pipeline
 ~~~
 
-Pipeline có thể đọc Maven group và Raw download repository. Token cũ sắp hết hạn. Mục tiêu là tạo token mới, cập nhật secret, xác minh read-only, revoke token cũ và chứng minh token cũ không còn hoạt động.
+The pipeline can read a Maven group and a Raw download repository. The old token is nearing expiry. The objective is to create a new token, update the secret, verify read-only access, revoke the old token, and prove the old token no longer works.
 
-### 14.2. Phần A — Inventory
+### 14.2. Part A — Inventory
 
-Ghi:
+Record:
 - Nexus version/edition.
-- Service Account Realm active hay không.
-- Service account name, role và expiry.
-- Token name/ID (không ghi token value).
-- CI secret reference và consumer.
-- Repository endpoint được phép đọc.
-- Endpoint/operation mà identity không được phép ghi.
+- Whether Service Account Realm is active.
+- Service account name, role, and expiry.
+- Token name/ID (do not record token value).
+- CI secret reference and consumer.
+- Repository endpoints permitted for reading.
+- Endpoints/operations the identity is forbidden from writing to.
 
-### 14.3. Phần B — Tạo token mới
+### 14.3. Part B — Create New Token
 
-Trong UI Service Account Tokens:
+In the Service Account Tokens UI:
 1. Create Token.
-2. Tên mới thể hiện rotation, ví dụ billing-reader-2026q4.
-3. Chọn đúng role billing-artifact-read.
-4. Chọn expiry phù hợp.
-5. Tạo token và lưu ngay vào secret manager.
-6. Không copy token vào terminal history, ticket hoặc chat.
+2. Name reflects rotation, e.g., billing-reader-2026q4.
+3. Select exact role billing-artifact-read.
+4. Select appropriate expiry.
+5. Create token and save immediately into the secret manager.
+6. Do not copy the token into terminal history, tickets, or chat.
 
-### 14.4. Phần C — Kiểm thử canary
+### 14.4. Part C — Canary Testing
 
-Cập nhật một bản canary của pipeline dùng token mới. Thử GET một asset đã biết:
+Update one canary instance of the pipeline to use the new token. Test GET on a known asset:
 
 ~~~bash
 curl --fail --silent --show-error \
@@ -622,32 +622,32 @@ curl --fail --silent --show-error \
   "https://nexus.example.internal/repository/raw-downloads/releases/demo/1.0.0/manifest.json"
 ~~~
 
-Sau đó thử upload vào repository staging nếu identity chỉ có read. Kết quả phải bị từ chối. Nếu upload thành công, role rộng hơn dự kiến; dừng rollout và sửa permission.
+Next, attempt uploading to a staging repository if the identity is read-only. The result must be denied. If the upload succeeds, the role is broader than expected; halt rollout and fix permissions.
 
-### 14.5. Phần D — Rollout và revoke
+### 14.5. Part D — Rollout and Revocation
 
-1. Cập nhật các consumer còn lại qua secret manager.
-2. Chạy build/install/download test từ runner sạch.
-3. Quan sát log để xác nhận token mới được dùng.
-4. Revoke token cũ trong Service Account Tokens.
-5. Kiểm tra metadata token cũ đã revoked.
-6. Từ credential store/profile sạch, thử request bằng token cũ và xác nhận 401.
-7. Lặp lại GET bằng token mới và xác nhận thành công.
-8. Ghi audit reference, người thực hiện và thời gian.
+1. Update remaining consumers via the secret manager.
+2. Run build/install/download tests from a clean runner.
+3. Observe logs to confirm the new token is being used.
+4. Revoke the old token in Service Account Tokens.
+5. Verify old token metadata shows revoked.
+6. From a clean credential store/profile, test a request using the old token and confirm 401.
+7. Repeat GET with the new token and confirm success.
+8. Record audit reference, operator, and timestamp.
 
-Không xóa token cũ trước khi canary/consumer cần thiết đã chuyển, trừ khi đây là incident yêu cầu containment tức thời.
+Do not delete the old token before canary/required consumers have switched, unless this is an incident requiring immediate containment.
 
-### 14.6. Phần E — Mô phỏng lỗi
+### 14.6. Part E — Fault Simulation
 
-Trong lab, lần lượt:
-- Dùng token sai hoặc revoked để kiểm tra 401.
-- Dùng identity read-only để upload và xác nhận từ chối.
-- Gán role thiếu quyền read để phân biệt lỗi authentication và authorization.
-- Đổi secret ở một pipeline nhưng không đổi pipeline khác, quan sát lỗi consumer cũ.
-- Kiểm tra một máy có credential helper cũ và một runner sạch.
-- Ghi nhận sự khác nhau giữa cache hit và request thực tới Nexus.
+In the lab, one by one:
+- Use a wrong or revoked token to verify 401.
+- Use the read-only identity to upload and confirm denial.
+- Assign a role missing read permission to distinguish authentication vs. authorization errors.
+- Rotate the secret in one pipeline but not another, observing the stale consumer fail.
+- Test one machine with an old credential helper and one clean runner.
+- Record the difference between a cache hit and an actual request to Nexus.
 
-### 14.7. Phiếu bằng chứng
+### 14.7. Evidence Form
 
 ~~~text
 Nexus version/edition:
@@ -670,40 +670,40 @@ Credential stores updated:
 Owner/reviewer:
 ~~~
 
-### 14.8. Checklist nghiệm thu
+### 14.8. Acceptance Checklist
 
-| Hạng mục | Bằng chứng đạt |
+| Item | Passing Evidence |
 | --- | --- |
-| Credential được phân loại | Password/user token/format token/service token |
-| Version được xác minh | Đúng hành vi API và UI |
-| Consumer inventory hoàn chỉnh | Owner, secret reference, expiry và usage |
-| Credential mới có role phù hợp | Quyền tối thiểu |
-| Secret được lưu an toàn | Không có value trong Git/log/chat |
-| Canary thành công | Client thật truy cập được |
-| Read/write được phân biệt | Read thành công, hành động ngoài quyền bị từ chối |
-| Consumer đã rollout | Không còn pipeline dùng secret cũ hợp lệ |
-| Token cũ đã revoke | Trạng thái/audit event |
-| Negative verification | Token cũ trả lỗi xác thực từ client sạch |
-| Secret rotation có owner | Lịch expiry/rotation và người chịu trách nhiệm |
-| Logs an toàn | Không lưu Authorization/token/password |
-| Rollback/incident plan | Có quy trình xử lý nếu consumer lỗi |
+| Credentials classified | Password/user token/format token/service token |
+| Version verified | Correct API and UI behavior |
+| Consumer inventory complete | Owner, secret reference, expiry, and usage |
+| New credential has proper role | Least privilege |
+| Secret stored securely | No value in Git/logs/chat |
+| Canary succeeded | Real client accesses successfully |
+| Read/write separated | Read succeeds, out-of-scope action denied |
+| Consumers rolled out | No pipelines left using valid old secret |
+| Old token revoked | Status/audit event |
+| Negative verification | Old token returns auth error from clean client |
+| Secret rotation owned | Expiry/rotation schedule and accountable person |
+| Logs clean | No Authorization/tokens/passwords stored |
+| Rollback/incident plan | Procedure ready if consumers fail |
 
-## 15. Câu hỏi tự đánh giá
+## 15. Self-Assessment Questions
 
-1. User token khác service account token ở danh tính và mục đích như thế nào?
-2. Vì sao không nên dùng password cá nhân trong CI/CD?
-3. Service Account Tokens được giới thiệu từ mốc Nexus Repository nào?
-4. Service Account Realm cần được cấu hình ra sao trên self-hosted?
-5. Vì sao token service account chỉ hiển thị một lần và phải lưu ngay?
-6. Basic và Bearer authentication dùng service account token như thế nào?
-7. Reset user token từ Nexus 3.99.0 ảnh hưởng những format token nào?
-8. Reset user token có thu hồi password hoặc service account token không?
-9. Vì sao Ansible Galaxy/Pub credentials có thể cần đổi password thay vì chỉ reset format token?
-10. Khi nào dùng reset format-specific token thay vì bulk reset tất cả token?
-11. Vì sao credential cũ nên được revoke sau khi consumer đã chuyển sang token mới trong rotation thường lệ?
-12. Trong incident token bị lộ, vì sao có thể phải revoke ngay dù pipeline đang chạy?
-13. Làm thế nào phân biệt 401 do token bị revoke với 403 do thiếu permission?
-14. Vì sao Docker pull thành công có thể không chứng minh token mới đúng nếu image đã cache?
-15. Những dữ liệu nào nên đưa vào audit record và dữ liệu nào tuyệt đối không ghi?
+1. How does a user token differ from a service account token in identity and purpose?
+2. Why shouldn't personal passwords be used in CI/CD?
+3. From which Nexus Repository milestone were Service Account Tokens introduced?
+4. How must Service Account Realm be configured on self-hosted?
+5. Why is a service account token shown only once and must be saved immediately?
+6. How do Basic and Bearer authentication use service account tokens?
+7. Which format tokens are affected by resetting a user token since Nexus 3.99.0?
+8. Does resetting a user token revoke passwords or service account tokens?
+9. Why might Ansible Galaxy/Pub credentials require changing the password instead of only resetting format tokens?
+10. When should you reset a format-specific token instead of bulk-resetting all tokens?
+11. Why should the old credential be revoked after consumers switch to the new token during routine rotation?
+12. During a compromised-token incident, why might you need to revoke immediately even while pipelines are running?
+13. How do you distinguish 401 from a revoked token versus 403 from missing permissions?
+14. Why might a successful Docker pull fail to prove a new token is valid if an image is already cached?
+15. Which data should go into audit records and which data must never be recorded?
 
-**Tiêu chí hoàn thành:** người học lập inventory và phân loại được credential Nexus, chọn đúng phương thức rotate/revoke theo version, realm và format, cập nhật secret cho consumer theo quy trình canary, kiểm chứng cả quyền được phép lẫn hành động bị từ chối, xác nhận credential cũ không còn hiệu lực và lưu audit evidence mà không làm lộ bí mật.
+**Completion criteria:** learners can inventory and classify Nexus credentials, choose the exact rotation/revocation method by version, realm, and format, update secrets for consumers via canary rollout, verify both permitted rights and denied actions, confirm old credentials are invalidated, and store audit evidence without leaking secrets.

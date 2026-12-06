@@ -1,41 +1,41 @@
-# Kiểm soát xung đột managedFields khi chuyển sang server-side apply
+# Controlling `managedFields` Conflicts When Migrating to Server-Side Apply
 
-## 1. Chuyển cách apply cũng là thay đổi cách quản lý field
+## 1. Changing the Apply Method Also Changes How Fields Are Managed
 
-Một resource Kubernetes có thể được nhiều tác nhân cùng cập nhật: Argo CD, HPA, operator, mutating webhook hoặc người vận hành. Khi chuyển sang server-side apply, cần kiểm tra không chỉ giá trị cuối mà cả field nào thuộc trách nhiệm của tác nhân nào.
+A Kubernetes resource can be updated concurrently by multiple actors: Argo CD, HPA, operators, mutating webhooks, or human operators. When migrating to server-side apply, you must verify not only the final values, but also which fields belong to which actor's responsibility.
 
-Ví dụ, Argo CD quản lý image và biến môi trường của Deployment, còn HPA quản lý số replica. Nếu manifest Git tiếp tục khẳng định một giá trị replica cố định và luồng apply giành lại field đó, hai bộ điều khiển có thể liên tục thay đổi cùng một field.
+For example, Argo CD manages a Deployment's image and environment variables, while HPA manages the replica count. If the Git manifest continues asserting a fixed replica value and the apply flow reclaims that field, the two controllers may continuously overwrite the same field.
 
-`metadata.managedFields` giúp quan sát lịch sử quản lý field do API server ghi nhận. Nó không tự thiết kế ranh giới trách nhiệm cho ứng dụng và không bảo đảm mọi tranh quyền đều trở thành lỗi chặn sync.
+`metadata.managedFields` helps observe the field management history recorded by the API server. It does not automatically design responsibility boundaries for an application, nor does it guarantee every ownership dispute becomes a sync-blocking error.
 
-Bài học tập trung vào đọc ownership, hiểu conflict, đánh giá migration từ client-side apply và thử hành vi trên ConfigMap lab trước khi thay đổi một Application thật.
+This lesson focuses on reading ownership, understanding conflicts, evaluating migration from client-side apply, and testing behavior on a lab ConfigMap before modifying a real Application.
 
-## 2. Client-side apply và server-side apply khác nhau ở đâu?
+## 2. Where Do Client-Side Apply and Server-Side Apply Differ?
 
-| Khía cạnh | Client-side apply | Server-side apply |
+| Aspect | Client-Side Apply | Server-Side Apply |
 |---|---|---|
-| Nơi xử lý ý định apply | Client tính toán thay đổi theo cơ chế apply | API server xử lý apply và quản lý field |
-| Dấu vết quen thuộc | Annotation `kubectl.kubernetes.io/last-applied-configuration` | `metadata.managedFields` với các entry manager/field |
-| Khi nhiều tác nhân ghi | Cần theo dõi lịch sử cập nhật và merge | Có cơ chế phát hiện/xử lý ownership conflict cho apply |
-| Khi chuyển đổi | Phải xem annotation và manager cũ | Phải xem tập field được nhận hoặc từ bỏ |
+| Where apply intent is processed | Client computes changes via apply mechanism | API server processes apply and manages fields |
+| Familiar trace | `kubectl.kubernetes.io/last-applied-configuration` annotation | `metadata.managedFields` with manager/field entries |
+| Multiple writers | Requires tracking update history and merge | Has ownership conflict detection/handling for apply |
+| During migration | Must inspect old annotations and managers | Must inspect the set of fields claimed or relinquished |
 
-Đừng hiểu bảng theo nghĩa client-side apply không có entry managedFields. Các request create/update/patch vẫn có thể được API server ghi nhận vào field management. Điều cần kiểm tra là `operation`, manager và tập field thật, không chỉ xem có hay không có metadata này.
+Do not read this table as meaning client-side apply has no `managedFields` entries. Create/update/patch requests can still be recorded by the API server in field management. What you must inspect is `operation`, the manager, and the actual field set—not just whether this metadata is present.
 
-Server-side apply cho phép mô tả phần ý định mà một workflow chịu trách nhiệm. Nếu client gửi thêm field chỉ vì nó có trong object export, client có thể vô tình khẳng định quyền quản lý những field không định quản lý. Cách phân chia ý định khi xây controller được giải thích trong [bài giới thiệu SSA của Kubernetes](https://kubernetes.io/blog/2021/08/06/server-side-apply-ga/).
+Server-side apply lets you express only the portion of intent a workflow is responsible for. If a client sends extra fields simply because they were in an exported object, the client may inadvertently claim ownership of fields it did not intend to manage. How intent is split when building controllers is explained in [Kubernetes' SSA GA introduction](https://kubernetes.io/blog/2021/08/06/server-side-apply-ga/).
 
-Vì vậy, không lấy nguyên live YAML gồm status, managedFields, resourceVersion và các field runtime rồi commit thành nguồn Git để chuẩn bị migration.
+Therefore, do not take an entire live YAML containing `status`, `managedFields`, `resourceVersion`, and runtime fields and commit it to Git to prepare a migration.
 
-## 3. Đọc managedFields theo entry và đường dẫn field
+## 3. Reading `managedFields` by Entry and Field Path
 
-Lấy object cùng thông tin quản lý:
+Fetch the object along with management info:
 
 ```sh
 kubectl --context lab-cluster -n ssa-lab get configmap ownership-demo -o yaml --show-managed-fields
 ```
 
-`lab-cluster`, namespace và tên resource là minh họa. Lệnh `kubectl get` thường không hiển thị managedFields trong YAML/JSON nếu không yêu cầu cờ tương ứng.
+`lab-cluster`, the namespace, and the resource name are illustrative. `kubectl get` normally omits `managedFields` in YAML/JSON output unless the corresponding flag is requested.
 
-Một đoạn đầu ra rút gọn có thể có dạng:
+An abbreviated output snippet may look like:
 
 ```yaml
 metadata:
@@ -50,32 +50,32 @@ metadata:
           f:owner-note: {}
 ```
 
-Đây là dữ liệu quan sát minh họa, không đưa vào manifest cần apply. Đọc các thành phần:
+This is illustrative observation data, not something to put into a manifest to apply. Reading the components:
 
-- `manager`: tên workflow/client được ghi trong request quản lý field.
-- `operation`: phân biệt loại quản lý như `Apply` hoặc `Update`.
-- `apiVersion`, `subresource` nếu có: ngữ cảnh API mà entry liên quan.
-- `fieldsV1`: tập field được ghi nhận cho entry, không phải giá trị hiện tại của từng field.
+- `manager`: workflow/client name recorded in the field management request.
+- `operation`: distinguishes management type such as `Apply` or `Update`.
+- `apiVersion`, `subresource` if present: API context the entry relates to.
+- `fieldsV1`: set of fields recorded for the entry, not the current value of each field.
 
-Trong ví dụ, `f:data` dẫn tới map data; `f:shared` biểu diễn key shared. Với danh sách có khóa, cấu trúc có thể phức tạp hơn. Không áp dụng một quy tắc “mỗi dòng YAML là một owner” cho mọi loại resource.
+In the example, `f:data` leads to the `data` map; `f:shared` represents the `shared` key. For keyed lists, the structure can be more complex. Do not apply a "one YAML line equals one owner" rule across all resource types.
 
-Tên manager không phải danh tính đăng nhập hay một role bảo mật. Cần kết hợp authorization và audit phù hợp để xác định ai thực hiện request. Không dùng manager name như bằng chứng duy nhất về quyền hoặc độ tin cậy.
+The manager name is not a login identity or a security role. You must combine proper authorization and auditing to determine who sent a request. Never use the manager name as sole proof of permission or trustworthiness.
 
-## 4. Conflict của SSA không đồng nghĩa mọi lỗi 409
+## 4. An SSA Conflict Is Not Equivalent to Every 409 Error
 
-Một SSA conflict xảy ra khi apply muốn thay đổi giá trị field mà manager khác đang quản lý. Khi không ép ghi đè, request có thể bị từ chối cùng thông tin field và manager liên quan.
+An SSA conflict occurs when an apply wants to change the value of a field managed by another manager. When not forcing overwrites, the request can be rejected with details of the involved field and manager.
 
-Ba hướng cần cân nhắc là giữ quyền của manager cũ và bỏ field khỏi ý định mới; dùng cùng giá trị khi muốn chia sẻ trách nhiệm theo cơ chế SSA; hoặc chủ động nhận quyền và ghi đè khi đã thống nhất việc bàn giao. Với `--force-conflicts`, quyền trên field bị xung đột có thể được chuyển theo lần apply đó. Xem [Server-Side Apply: Conflicts](https://kubernetes.io/docs/reference/using-api/server-side-apply/#conflicts).
+Three options to consider are keeping the old manager's ownership and removing the field from the new intent; using the same value when sharing responsibility via SSA; or intentionally taking ownership and overwriting when a handoff is agreed upon. With `--force-conflicts`, ownership of conflicting fields can be transferred in that apply. See [Server-Side Apply: Conflicts](https://kubernetes.io/docs/reference/using-api/server-side-apply/#conflicts).
 
-Không xem shared ownership là cách tránh thiết kế trách nhiệm. Khi hai bên cùng sở hữu một field ở cùng giá trị, việc một bên muốn đổi giá trị sau đó vẫn cần giải quyết quan hệ đó.
+Do not treat shared ownership as a way to avoid designing responsibilities. When two parties share ownership of a field at the same value, either party wanting to change the value later still requires resolving that relationship.
 
-Cũng cần phân biệt conflict ownership với lỗi optimistic concurrency do resourceVersion cũ, lỗi immutable field, forbidden hoặc lỗi schema. Thêm force-conflicts không xử lý mọi nhóm lỗi này.
+You must also distinguish ownership conflicts from optimistic concurrency errors due to stale `resourceVersion`, immutable field errors, forbidden errors, or schema errors. Adding `force-conflicts` does not handle all of those error categories.
 
-Những request update/patch không phải SSA còn có hành vi khác. Một controller vẫn có thể ghi field theo cơ chế của nó, khiến giá trị thay đổi dù một lần SSA đã thành công. Thành công ở thời điểm apply chưa chứng minh sẽ không còn tranh quyền sau đó.
+Non-SSA update/patch requests also behave differently. A controller can still write a field via its own mechanism, causing the value to change even after an SSA call succeeded. Success at apply time does not prove ownership contention will not recur afterward.
 
-## 5. Argo CD SSA dùng force-conflicts theo tài liệu hiện hành
+## 5. Argo CD SSA Uses `force-conflicts` Per Current Documentation
 
-Bật SSA cho Application bằng đoạn cấu hình:
+Enable SSA for an Application with this configuration snippet:
 
 ```yaml
 spec:
@@ -84,7 +84,7 @@ spec:
       - ServerSideApply=true
 ```
 
-Hoặc giới hạn cho một resource:
+Or restrict it to a single resource:
 
 ```yaml
 metadata:
@@ -92,34 +92,34 @@ metadata:
     argocd.argoproj.io/sync-options: ServerSideApply=true
 ```
 
-Theo tài liệu hiện hành, Argo CD áp dụng SSA với hành vi tương đương `kubectl apply --server-side --force-conflicts`. Điều đó rất quan trọng: việc resource đang có field do manager khác quản lý không phải lúc nào cũng tạo một lỗi chặn sync để người vận hành được cảnh báo trước. Xem [Server-Side Apply của Argo CD](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-options/#server-side-apply).
+According to current documentation, Argo CD applies SSA with behavior equivalent to `kubectl apply --server-side --force-conflicts`. This is very important: a resource having fields managed by another manager will not always produce a sync-blocking error to warn the operator beforehand. See [Argo CD Server-Side Apply](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-options/#server-side-apply).
 
-Mã triển khai v3.6.3 cũng gắn ForceConflicts với chế độ SSA, được thể hiện trong [resource_ops.go](https://github.com/argoproj/argo-cd/blob/v3.6.3/gitops-engine/pkg/utils/kube/resource_ops.go). Khi vận hành phiên bản khác, xác minh tài liệu và hành vi tương ứng.
+The v3.6.3 implementation also sets `ForceConflicts` with SSA mode, as shown in [resource_ops.go](https://github.com/argoproj/argo-cd/blob/v3.6.3/gitops-engine/pkg/utils/kube/resource_ops.go). When operating a different version, verify the corresponding documentation and behavior.
 
-Vì vậy, trước khi bật SSA, phải quyết định những field Git được phép khẳng định. Không dựa vào hy vọng API server sẽ chặn mọi lần giành quyền ngoài ý định.
+Therefore, before enabling SSA, decide which fields Git is allowed to assert. Do not rely on hoping the API server will block every unintended takeover.
 
-Một dry run SSA bằng kubectl không force rất hữu ích để phát hiện tranh quyền, nhưng nó không mô phỏng đầy đủ hành vi force của Argo CD. Phải giải thích đúng giới hạn của thử nghiệm đó.
+A non-forced `kubectl` SSA dry run is very useful for detecting ownership contention, but it does not fully simulate Argo CD's force behavior. You must explain the limits of that test accurately.
 
-## 6. Phân biệt force-conflicts, Force và Replace
+## 6. Distinguishing `force-conflicts`, `Force`, and `Replace`
 
-| Cơ chế | Ý nghĩa cần hiểu |
+| Mechanism | Meaning to Understand |
 |---|---|
-| SSA force-conflicts | Giải quyết xung đột field management bằng cách ép ý định apply theo request |
-| `Force=true` | Tùy chọn force của luồng sync, có hành vi theo chiến lược apply/replace tương ứng |
-| `Replace=true` | Dùng create/replace thay cho apply theo cơ chế Argo CD |
-| `FailOnSharedResource=true` | Kiểm tra resource đã được Application Argo CD khác quản lý |
+| SSA `force-conflicts` | Resolves field management conflicts by forcing the apply intent per the request |
+| `Force=true` | Sync flow force option, with behavior according to the corresponding apply/replace strategy |
+| `Replace=true` | Uses create/replace instead of apply per Argo CD's mechanism |
+| `FailOnSharedResource=true` | Checks whether a resource is already managed by another Argo CD Application |
 
-Không dùng `Force=true` như cách gọi khác của field ownership transfer. Nó cũng không phải một cờ để tắt force-conflicts của SSA. Trong tài liệu hiện hành, Force=true đơn lẻ không có ý nghĩa giống force ở client-side khi SSA được dùng.
+Do not use `Force=true` as another name for field ownership transfer. Nor is it a flag to disable SSA's `force-conflicts`. In current documentation, `Force=true` alone does not mean the same thing as client-side force when SSA is used.
 
-`Replace=true` có độ ưu tiên cao hơn `ServerSideApply=true`, nên một cấu hình chứa cả hai có thể không thực hiện luồng SSA mà bạn định kiểm tra. Hãy đọc sync options thực tế của Application và annotation resource trước khi kết luận từ một kết quả sync.
+`Replace=true` has higher precedence than `ServerSideApply=true`, so a configuration containing both may not execute the SSA flow you intend to test. Read the Application's actual sync options and resource annotations before drawing conclusions from a sync result.
 
-`FailOnSharedResource` giải quyết xung đột quản lý giữa các Application, không phải chính sách phân quyền theo manager của Kubernetes. Một resource chưa thuộc Application khác vẫn có thể có field do HPA, operator hoặc client khác ghi.
+`FailOnSharedResource` addresses management conflicts between Applications, not field-level ownership policies across Kubernetes managers. A resource not belonging to another Application can still have fields written by HPA, an operator, or another client.
 
-Không thêm replace/force để làm migration “chắc chắn thành công” khi chưa đánh giá resource bị tái tạo, downtime và dữ liệu liên quan. Mục tiêu là chuyển trách nhiệm đúng, không chỉ loại bỏ thông báo lỗi.
+Do not add replace/force to make a migration "guaranteed to succeed" without evaluating resource recreation, downtime, and related data. The goal is transferring responsibility properly, not merely eliminating error messages.
 
-## 7. Migration từ client-side apply cần được xem xét riêng
+## 7. Migration from Client-Side Apply Must Be Considered Separately
 
-Argo CD có cơ chế client-side apply migration hỗ trợ chuyển quyền field từ workflow cũ sang SSA. Theo tài liệu hiện hành, tính năng này mặc định được bật và có thể tắt bằng:
+Argo CD has a client-side apply migration mechanism to assist transferring field ownership from legacy workflows to SSA. Per current documentation, this feature is enabled by default and can be disabled via:
 
 ```yaml
 spec:
@@ -129,9 +129,9 @@ spec:
       - ClientSideApplyMigration=false
 ```
 
-Đây là đoạn cấu hình minh họa để cô lập hành vi trong lab hoặc khi đã có kế hoạch migration khác; không phải khuyến nghị tắt tính năng cho mọi Application.
+This is an illustrative configuration snippet to isolate behavior in a lab or when you already have another migration plan; it is not a recommendation to disable the feature for every Application.
 
-Có thể chỉ định manager nguồn của migration bằng annotation trên Application:
+You can specify the source manager for migration using an annotation on the Application:
 
 ```yaml
 metadata:
@@ -139,43 +139,43 @@ metadata:
     argocd.argoproj.io/client-side-apply-migration-manager: legacy-deployer
 ```
 
-Manager này là đầu vào của việc chuyển từ client-side workflow cũ, không phải cách tùy ý đổi tên manager SSA chính của Argo CD. Tài liệu hiện hành mô tả kiểm tra entry `operation: Update`, chuyển field ownership về manager SSA của Argo CD và thực hiện apply sau migration. Xem [Client-Side Apply Migration](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-options/#client-side-apply-migration).
+This manager is an input for migrating from a legacy client-side workflow, not a way to arbitrarily rename Argo CD's primary SSA manager. Current documentation describes inspecting `operation: Update` entries, transferring field ownership to Argo CD's SSA manager, and performing the apply after migration. See [Client-Side Apply Migration](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-options/#client-side-apply-migration).
 
-Cách triển khai chi tiết đã thay đổi giữa các phiên bản. Đừng trộn hướng dẫn migration cũ với giả định của phiên bản mới mà chưa kiểm tra. Cần thử với đúng Argo CD, Kubernetes và loại resource của môi trường.
+Implementation details have changed across versions. Do not mix old migration instructions with assumptions about newer releases without checking. You should test against the exact Argo CD, Kubernetes, and resource types of your environment.
 
-Chỉ nhận các field của manager cũ khi đã xác nhận workflow đó không còn tiếp tục quản lý chúng hoặc có kế hoạch bàn giao. Một annotation migration không dừng một operator còn đang chạy.
+Only take over fields from an old manager after confirming that workflow no longer manages them or a handoff plan is in place. A migration annotation will not stop an operator that is still running.
 
-## 8. Omit field có thể là bàn giao, cũng có thể là xóa ý định cũ
+## 8. Omitting a Field Can Be a Handoff, or Removal of Prior Intent
 
-Không có một quy tắc đơn giản rằng “bỏ field khỏi Git thì live field luôn được giữ nguyên”. Trong SSA, kết quả còn phụ thuộc manager trước đó đã quản lý field hay chưa, có manager khác cùng quản lý không, default của API và schema của loại resource.
+There is no simple rule that "removing a field from Git always preserves the live field." In SSA, the outcome depends on whether the previous manager already owned the field, whether another manager co-owns it, API defaults, and the resource type's schema.
 
-Ví dụ, một workflow đã sở hữu `data.temporary` rồi bỏ key đó khỏi manifest trong lần apply sau. Nếu không còn bên khác quản lý field, key có thể bị loại khỏi live object. Đây khác với việc một manager mới chưa từng quản lý field đó và chỉ gửi một manifest không chứa nó.
+For example, if a workflow previously owned `data.temporary` and omits that key from the manifest in a subsequent apply, and no other party manages the field, the key can be removed from the live object. This differs from a new manager that never owned that field simply sending a manifest without it.
 
-Vì vậy, khi bàn giao field, lập kế hoạch chuyển qua các trạng thái rõ ràng: ai đang sở hữu, bên nhận đã sẵn sàng chưa, khi nào bên cũ thôi khẳng định giá trị và live state được kiểm tra sau mỗi bước ra sao.
+Therefore, when handing off a field, plan clear state transitions: who currently owns it, whether the receiver is ready, when the previous owner stops asserting the value, and how live state is verified after each step.
 
-Bài toán `spec.replicas` khi có HPA là ví dụ thường gặp. Xóa replicas khỏi Git có thể là mục tiêu đúng về phân chia trách nhiệm, nhưng việc chuyển từ field đã có lịch sử quản lý cần được thử nghiệm để tránh một thay đổi số replica ngoài dự kiến.
+The `spec.replicas` case with HPA is a common example. Removing `replicas` from Git may be the right goal for splitting responsibility, but transitioning a field with management history must be tested to avoid an unexpected replica count change.
 
-Không dùng một lần tắt SSA như phép undo ownership. Chuyển ngược về client-side apply không tự khôi phục nguyên trạng manager, annotation và lịch sử điều khiển cũ.
+Do not treat turning off SSA as an ownership undo. Switching back to client-side apply does not automatically restore the previous managers, annotations, and control history.
 
-## 9. Schema quyết định độ hạt của ownership
+## 9. Schema Determines Ownership Granularity
 
-Không phải map hoặc list nào cũng được quản lý độc lập tới từng phần tử. Schema có thể định nghĩa một cấu trúc là atomic, granular hoặc một danh sách có khóa. Điều đó ảnh hưởng phạm vi field được ghi nhận và phạm vi xung đột.
+Not every map or list can be managed independently down to each element. The schema can define a structure as atomic, granular, or a keyed list. That affects both recorded field scope and conflict scope.
 
-Ví dụ, với một list atomic, việc hai workflow muốn quản lý hai phần tử khác nhau vẫn có thể đụng tới cùng một đơn vị ownership là cả list. Với list map có khóa phù hợp, những phần tử khác nhau có thể được phân biệt theo schema.
+For example, with an atomic list, two workflows wanting to manage two different elements can still collide on the same ownership unit—the entire list. With a properly keyed list map, different elements can be distinguished per the schema.
 
-Điều này đặc biệt cần xem xét với custom resource. Không suy luận từ cách ConfigMap hoạt động trong lab rằng một CR của operator sẽ có cùng hành vi. Hãy đọc CRD schema và kiểm tra managedFields thật sau khi apply.
+This especially requires attention with custom resources. Do not extrapolate from how a ConfigMap behaves in a lab to assume an operator's CR will behave the same way. Read the CRD schema and inspect actual `managedFields` after applying.
 
-Nếu nâng cấp CRD làm topology field thay đổi, phải đánh giá lại ownership và các client đang ghi. Chuyển đổi API/schema có thể làm phạm vi tranh quyền thay đổi dù tên field nhìn không khác nhiều.
+If a CRD upgrade changes field topology, re-evaluate ownership and active writers. API/schema changes can alter the contention scope even when field names do not look very different.
 
-Tài liệu Kubernetes mô tả các marker schema và giới hạn của custom resources trong [Server-Side Apply: Merge Strategy](https://kubernetes.io/docs/reference/using-api/server-side-apply/#merge-strategy). Thiết kế ranh giới field cần dựa trên schema thực tế, không chỉ hình thức YAML.
+Kubernetes documentation describes schema markers and custom resource limitations in [Server-Side Apply: Merge Strategy](https://kubernetes.io/docs/reference/using-api/server-side-apply/#merge-strategy). Field boundary design must be based on the actual schema, not just YAML appearance.
 
-## 10. Ignore differences không tự giải quyết quyền quản lý
+## 10. `ignoreDifferences` Does Not Solve Management Ownership on Its Own
 
-Argo CD cho phép ignore theo JSON pointer, JQ hoặc managedFieldsManagers. Mặc định, điều đó điều chỉnh cách so sánh; không tự bảo đảm field không bị tác động trong mọi lần sync.
+Argo CD allows ignoring differences by JSON pointer, JQ, or `managedFieldsManagers`. By default, that adjusts comparison; it does not guarantee the field will remain untouched during every sync.
 
-Nếu muốn tôn trọng những field bỏ qua trong bước sync, cần đánh giá `RespectIgnoreDifferences=true`. Cơ chế này xử lý đầu ra dựa trên live resource hiện có; nó không phải một giao thức chuyển quyền tổng quát giữa hai controller.
+If you want ignored fields respected during the sync step, you need to evaluate `RespectIgnoreDifferences=true`. This mechanism transforms output based on the current live resource; it is not a general ownership handoff protocol between two controllers.
 
-Ví dụ một phạm vi ignore hẹp cho field do controller khác chịu trách nhiệm:
+Example of a narrow ignore scope for a field owned by another controller:
 
 ```yaml
 spec:
@@ -192,42 +192,42 @@ spec:
       - RespectIgnoreDifferences=true
 ```
 
-Đây là ví dụ về điều chỉnh so sánh/sync, không phải một quy trình HPA migration đầy đủ. Phải xác nhận replicas live, manager và hành vi ở lần tạo mới cũng như lần cập nhật. Không mặc định một field đã được bỏ qua sẽ không xuất hiện trong request hoặc không còn được Argo CD chia sẻ ownership.
+This is an example of adjusting comparison/sync, not a complete HPA migration procedure. You must verify live `replicas`, the manager, and behavior on both initial creation and updates. Do not assume an ignored field will not appear in the request or will no longer have ownership shared by Argo CD.
 
-Mã xử lý tôn trọng ignore có thể sao chép giá trị live vào target áp dụng, nên kiểm tra ownership sau sync vẫn cần thiết. Xem [normalizeTargetResources tại v3.6.3](https://github.com/argoproj/argo-cd/blob/v3.6.3/controller/sync.go).
+The code handling `RespectIgnoreDifferences` can copy live values into the target being applied, so checking ownership after sync remains necessary. See [`normalizeTargetResources` in v3.6.3](https://github.com/argoproj/argo-cd/blob/v3.6.3/controller/sync.go).
 
-Tránh ignore mọi field của một manager rộng trên toàn bộ resource chỉ để màn hình hết `OutOfSync`. Manager name không phải danh tính bảo mật và có thể bao phủ nhiều field không cùng ý nghĩa nghiệp vụ. Cách khai báo được trình bày trong [Diff Customization](https://argo-cd.readthedocs.io/en/stable/user-guide/diffing/).
+Avoid broadly ignoring all fields of a manager across an entire resource just to make the UI stop showing `OutOfSync`. A manager name is not a security identity and can cover multiple fields that do not share the same business meaning. Configuration syntax is covered in [Diff Customization](https://argo-cd.readthedocs.io/en/stable/user-guide/diffing/).
 
-## 11. Quy trình chuyển đổi có thể kiểm chứng
+## 11. A Verifiable Transition Process
 
-Trước khi bật SSA cho Application thật, chọn một tập resource đại diện và xác định:
+Before enabling SSA on a real Application, select a representative set of resources and determine:
 
-1. Field nào Git cần quản lý và field nào thuộc controller khác.
-2. Manager hiện tại, loại operation và các annotation client-side cũ.
-3. Annotation/resource option nào đang dùng Force, Replace hoặc SSA override.
-4. Migration có bật không và manager nguồn được chọn là ai.
-5. Schema/list topology, immutable field và các điều kiện admission liên quan.
-6. Cách giữ revision, theo dõi operation và kiểm tra live state sau thay đổi.
+1. Which fields Git should manage and which belong to other controllers.
+2. Current managers, operation types, and legacy client-side annotations.
+3. Which annotations/resource options use `Force`, `Replace`, or SSA overrides.
+4. Whether migration is enabled and which source manager is selected.
+5. Schema/list topology, immutable fields, and relevant admission conditions.
+6. How revisions are tracked, operations monitored, and live state verified after the change.
 
-Tạm kiểm soát automation của phạm vi cần thử để tránh tự động áp dụng trước khi review. Nếu Application được ApplicationSet sinh ra, sửa đúng nơi quản lý policy/options; đừng dựa vào thay đổi object con bị ghi lại.
+Temporarily control automation on the test scope to prevent automatic application before review. If the Application is generated by an `ApplicationSet`, edit the authoritative place managing policy/options; do not rely on editing a child object that gets overwritten.
 
-Bắt đầu với một resource ít tác động, quan sát giá trị và ownership trước/sau. Khi có lỗi, phân loại đúng lỗi field ownership, schema, quyền hoặc vòng điều khiển khác trước khi thử thêm tùy chọn.
+Start with a low-impact resource, observing values and ownership before and after. When errors occur, classify them accurately as field ownership, schema, permissions, or another control loop before trying additional options.
 
-Thành công không chỉ là sync báo Succeeded. Cần xác nhận các field ngoài trách nhiệm Argo CD vẫn đúng, các controller không tranh ghi liên tục và ứng dụng vẫn hoạt động theo yêu cầu.
+Success is not merely sync reporting `Succeeded`. You must confirm fields outside Argo CD's responsibility remain accurate, controllers are not fighting over writes, and the application continues operating as required.
 
-## 12. Bài thực hành: hai manager và một lần Argo CD nhận field
+## 12. Hands-On Lab: Two Managers and One Argo CD Field Takeover
 
-### Chuẩn bị phạm vi lab
+### Preparing the Lab Scope
 
-Dùng namespace `ssa-lab` đã tạo và Kubernetes context `lab-cluster`. Application `ssa-lab` đã tồn tại, trỏ tới thư mục Git `labs/ssa-ownership`, destination đúng namespace trên, dùng đồng bộ thủ công và chưa quản lý resource trùng tên của bài.
+Use the pre-created `ssa-lab` namespace and Kubernetes context `lab-cluster`. The `ssa-lab` Application already exists, points to Git directory `labs/ssa-ownership`, targets that namespace, uses manual sync, and does not yet manage a resource with this lesson's name.
 
-Không sử dụng object của Application khác. Trước khi tạo, xác nhận ConfigMap `ownership-demo` chưa tồn tại hoặc là object riêng của lượt lab đã được kiểm soát. Nếu có object không rõ chủ sở hữu, chọn tên lab mới thay vì ghi đè.
+Do not use another Application's objects. Before creating, verify ConfigMap `ownership-demo` does not already exist or belongs exclusively to a controlled lab run. If an object with an unknown owner exists, pick a new lab name instead of overwriting it.
 
-Các thao tác apply/sync dưới đây sẽ ghi vào cluster khi bạn chạy. Bài chỉ dùng chuỗi dữ liệu minh họa và không tạo workload hoặc tài nguyên lưu trữ.
+The apply/sync commands below write to the cluster when executed. The lesson uses only illustrative string data and creates no workloads or storage resources.
 
-### Bước 1: tạo resource với manager thứ nhất
+### Step 1: Create the Resource with the First Manager
 
-Tạo file cục bộ `owner.yaml`, không đặt trong thư mục nguồn Argo CD:
+Create a local file `owner.yaml`, outside Argo CD's source directory:
 
 ```yaml
 apiVersion: v1
@@ -240,18 +240,18 @@ data:
   owner-note: retained-by-owner
 ```
 
-Apply bằng manager riêng:
+Apply using a dedicated manager:
 
 ```sh
 kubectl --context lab-cluster apply --server-side --field-manager=lab-owner -f owner.yaml
 kubectl --context lab-cluster -n ssa-lab get configmap ownership-demo -o yaml --show-managed-fields
 ```
 
-Ghi lại UID, giá trị data và entry `lab-owner`. Xác nhận các field liên quan được ghi nhận trước khi thử manager khác.
+Record the UID, data values, and `lab-owner` entry. Confirm the relevant fields are recorded before testing another manager.
 
-### Bước 2: thăm dò một xung đột bằng dry run không force
+### Step 2: Probe a Conflict Using a Non-Forced Dry Run
 
-Tạo file cục bộ `candidate.yaml`:
+Create a local file `candidate.yaml`:
 
 ```yaml
 apiVersion: v1
@@ -263,19 +263,19 @@ data:
   shared: candidate-b
 ```
 
-Thử apply phía server nhưng không lưu:
+Test server-side apply without saving:
 
 ```sh
 kubectl --context lab-cluster apply --server-side --dry-run=server --field-manager=lab-candidate -f candidate.yaml
 ```
 
-Kỳ vọng API server báo conflict liên quan tới `data.shared` do manager khác đã quản lý. Đọc thông báo thật và kiểm tra live vẫn `owner-a`. Nếu request không báo conflict, xem lại metadata/field hiện tại; không tiếp tục trên giả định manager thứ nhất vẫn sở hữu field.
+Expect the API server to report a conflict regarding `data.shared` managed by another manager. Read the actual message and verify live data is still `owner-a`. If the request does not report a conflict, inspect current metadata/fields; do not proceed assuming the first manager still owns the field.
 
-Không thêm `--force-conflicts` ở bước thăm dò này. Nó cố ý cho thấy một client SSA thông thường có thể phát hiện tranh quyền. Các cờ server-side, field-manager, force-conflicts và dry-run được mô tả trong [tham chiếu `kubectl apply`](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_apply/).
+Do not add `--force-conflicts` in this probing step. It is intentionally designed to show how a standard SSA client detects ownership contention. The `server-side`, `field-manager`, `force-conflicts`, and `dry-run` flags are described in the [`kubectl apply` reference](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_apply/).
 
-### Bước 3: thử một field không chồng lấn
+### Step 3: Test a Non-Overlapping Field
 
-Tạo file cục bộ `candidate-extra.yaml`:
+Create a local file `candidate-extra.yaml`:
 
 ```yaml
 apiVersion: v1
@@ -287,20 +287,20 @@ data:
   candidate-note: independent-field
 ```
 
-Apply bằng manager thứ hai:
+Apply using the second manager:
 
 ```sh
 kubectl --context lab-cluster apply --server-side --field-manager=lab-candidate -f candidate-extra.yaml
 kubectl --context lab-cluster -n ssa-lab get configmap ownership-demo -o yaml --show-managed-fields
 ```
 
-Kỳ vọng `shared` và `owner-note` giữ giá trị cũ, còn `candidate-note` được thêm. Kiểm tra các entry để thấy hai workflow có thể quản lý những key data khác nhau trên cùng ConfigMap trong schema này.
+Expect `shared` and `owner-note` to keep their previous values while `candidate-note` is added. Inspect the entries to see that two workflows can manage different data keys on the same ConfigMap under this schema.
 
-Không áp dụng kết luận đó cho mọi map/list ở custom resource; giới hạn schema đã được nêu ở phần trước.
+Do not generalize that conclusion to all maps/lists in custom resources; schema limits were noted earlier.
 
-### Bước 4: chuẩn bị phần Argo CD sẽ quản lý
+### Step 4: Prepare the Portion Argo CD Will Manage
 
-Trong thư mục Git `labs/ssa-ownership`, tạo duy nhất manifest lab liên quan:
+In the Git directory `labs/ssa-ownership`, create only the relevant lab manifest:
 
 ```yaml
 apiVersion: v1
@@ -313,9 +313,9 @@ data:
   git-note: managed-by-git
 ```
 
-Commit/push và ghi lại revision. Manifest cố ý khẳng định `shared`, đồng thời không đưa `owner-note` hoặc `candidate-note` vào ý định Argo CD.
+Commit/push and record the revision. The manifest intentionally asserts `shared` while omitting `owner-note` and `candidate-note` from Argo CD's intent.
 
-Trong Application lab, cấu hình:
+In the lab Application, configure:
 
 ```yaml
 spec:
@@ -325,13 +325,13 @@ spec:
       - ClientSideApplyMigration=false
 ```
 
-Giữ automated sync tắt trong lượt thử. Migration được tắt để bài này cô lập SSA với một resource vốn được tạo bằng SSA ở bước 1; đây không phải thí nghiệm migration client-side apply.
+Keep automated sync disabled during the test run. Migration is disabled so this lesson isolates SSA on a resource originally created with SSA in Step 1; this is not a client-side apply migration experiment.
 
-Đảm bảo không có `Replace=true`, `Force=true` hoặc annotation resource làm thay đổi luồng dự kiến. Đọc lại Application YAML, target manifests và diff trước khi thực hiện operation.
+Ensure there is no `Replace=true`, `Force=true`, or resource annotation altering the expected flow. Re-read the Application YAML, target manifests, and diff before executing the operation.
 
-### Bước 5: nhận field có chủ đích trong phạm vi lab
+### Step 5: Intentionally Claim the Field Within the Lab Scope
 
-Sau khi đã kiểm tra source, destination và việc bàn giao `shared` là chủ đích, sync Application:
+After verifying the source, destination, and that handing over `shared` is intentional, sync the Application:
 
 ```sh
 argocd app get ssa-lab --argocd-context lab-argocd --refresh
@@ -341,80 +341,80 @@ argocd app sync ssa-lab --argocd-context lab-argocd
 argocd app get ssa-lab --argocd-context lab-argocd --show-operation
 ```
 
-`lab-argocd` là context Argo CD minh họa cần thay bằng giá trị thật. Không thêm force hay replace vào lệnh để giúp bước này; cần quan sát đúng hành vi SSA của Argo CD đã cấu hình.
+`lab-argocd` is an illustrative Argo CD context that must be replaced with your real value. Do not add force or replace to the command to help this step; you need to observe the exact configured SSA behavior of Argo CD.
 
-### Bước 6: kiểm tra giá trị và ownership sau sync
+### Step 6: Check Values and Ownership After Sync
 
 ```sh
 kubectl --context lab-cluster -n ssa-lab get configmap ownership-demo -o yaml --show-managed-fields
 ```
 
-Đối chiếu:
+Verify:
 
-| Phần kiểm tra | Kỳ vọng của lượt lab |
+| Check Item | Lab Run Expectation |
 |---|---|
-| `data.shared` | Thành `git-c` theo ý định Argo CD |
-| `data.git-note` | Có giá trị từ Git |
-| `data.owner-note` | Còn giá trị của manager thứ nhất |
-| `data.candidate-note` | Còn giá trị của manager thứ hai |
-| Ownership của shared | Được ghi nhận theo manager SSA của Argo CD sau lần nhận field |
-| UID ConfigMap | Giữ nguyên nếu chỉ thực hiện SSA lên object hiện có |
+| `data.shared` | Becomes `git-c` per Argo CD intent |
+| `data.git-note` | Has value from Git |
+| `data.owner-note` | Retains value from the first manager |
+| `data.candidate-note` | Retains value from the second manager |
+| Ownership of `shared` | Recorded under Argo CD's SSA manager after field takeover |
+| ConfigMap UID | Unchanged if only SSA was performed on the existing object |
 
-Manager SSA chính của Argo CD thường được ghi là `argocd-controller` theo phiên bản/cấu hình đã xác minh. Đọc đầu ra thật thay vì chỉ tìm một chuỗi rồi kết luận toàn bộ object thuộc manager đó.
+Argo CD's primary SSA manager is typically recorded as `argocd-controller` depending on the verified version/configuration. Read the actual output instead of grepping a single string and concluding the entire object belongs to that manager.
 
-Điểm học được là: dry run không force ở bước 2 có thể báo conflict, trong khi Argo CD SSA ở bước 5 vẫn có thể đồng bộ thành công và nhận field. Hai kết quả không mâu thuẫn vì cách xử lý conflict khác nhau.
+The key takeaway is: the non-forced dry run in Step 2 can report a conflict, whereas Argo CD SSA in Step 5 can still sync successfully and take over the field. The two results do not contradict each other because their conflict-handling behaviors differ.
 
-### Bước 7: chứng minh tranh quyền chưa tự biến mất
+### Step 7: Prove Contention Has Not Disappeared on Its Own
 
-Dùng lại `candidate.yaml` để thử dry run không force trên `shared` sau khi Argo CD đã nhận quyền:
+Reuse `candidate.yaml` to run a non-forced dry run on `shared` after Argo CD has taken ownership:
 
 ```sh
 kubectl --context lab-cluster apply --server-side --dry-run=server --field-manager=lab-candidate -f candidate.yaml
 ```
 
-Kỳ vọng tiếp tục thấy tranh quyền với manager hiện tại. Không biến bước này thành một vòng client liên tục force ngược lại Argo CD.
+Expect to continue seeing ownership contention with the current manager. Do not turn this step into a loop where a client continuously forces back against Argo CD.
 
-Kết thúc bằng biên bản manager/field trước và sau, revision Argo CD đã dùng và UID. Bài không yêu cầu xóa namespace hoặc sửa managedFields trực tiếp.
+Conclude with a record of managers/fields before and after, the Argo CD revision used, and the UID. The lesson does not require deleting the namespace or editing `managedFields` directly.
 
-## 13. Thử migration client-side trong một lượt riêng
+## 13. Testing Client-Side Migration in a Separate Run
 
-Nếu cần kiểm chứng migration, dùng một ConfigMap tên khác dành riêng cho lượt đó. Tạo bằng client-side apply với một field manager đã xác định, đọc annotation last-applied và managedFields rồi ghi lại trạng thái nền.
+If you need to verify migration, use a differently named ConfigMap dedicated to that run. Create it using client-side apply with a defined field manager, read the `last-applied` annotation and `managedFields`, and record the baseline state.
 
-Sau đó cấu hình Argo CD SSA cùng migration theo tài liệu đúng phiên bản. Nếu dùng custom migration manager, bảo đảm tên khớp với workflow cũ và workflow đó đã ngừng quản lý các field được bàn giao.
+Then configure Argo CD SSA with migration according to the exact documentation for your version. If using a custom migration manager, ensure the name matches the legacy workflow and that workflow has stopped managing the handed-over fields.
 
-Quan sát ba nhóm bằng chứng: giá trị data, entry manager cũ/mới và UID resource. Kiểm tra lại những field không có trong nguồn Argo CD để phát hiện việc nhận hoặc loại bỏ ngoài dự kiến.
+Observe three groups of evidence: data values, old/new manager entries, and the resource UID. Inspect fields absent from Argo CD's source to detect unexpected ownership claims or removals.
 
-Không dùng kết quả của lab hai SSA manager ở phần trước để kết luận đã thử được client-side migration. `operation: Apply` của manager SSA và `operation: Update` được cơ chế migration nhắm tới là hai trường hợp cần phân biệt.
+Do not use the result of the two-SSA-managers lab in the previous section to conclude you have tested client-side migration. `operation: Apply` from an SSA manager and `operation: Update` targeted by the migration mechanism are two distinct cases.
 
-Không xóa annotation last-applied, xóa toàn bộ managedFields hoặc đổi tên manager tùy tiện để làm một lỗi khó hiểu biến mất. Các thao tác đó có thể làm mất dấu vết cần thiết và thay đổi cách các client cũ xử lý object.
+Do not delete the `last-applied` annotation, wipe all `managedFields`, or arbitrarily rename managers to make a confusing error disappear. Such actions can destroy needed traces and alter how legacy clients handle the object.
 
-## 14. Chẩn đoán và đánh giá kết quả chuyển đổi
+## 14. Diagnosing and Evaluating Transition Outcomes
 
-| Hiện tượng | Điều cần kiểm tra |
+| Symptom | What to Check |
 |---|---|
-| Kubectl dry run báo conflict | Field cụ thể, manager sở hữu, ý định bàn giao và việc có dùng force hay không |
-| Argo CD sync không báo conflict nhưng giá trị đổi | Hành vi force-conflicts của SSA, tập manifest thật và migration |
-| Bật SSA nhưng object bị tạo lại | Replace/Force, strategy, immutable field và operation details |
-| Sync xong field đổi qua lại | Controller khác còn ghi cùng field hoặc có nguồn quản lý chồng lấn |
-| Field bị mất sau khi bỏ khỏi Git | Lịch sử ownership, default/schema và ý định của cùng manager |
-| Manager cũ vẫn còn | Nó có còn sở hữu field khác, operation loại nào, migration đã áp dụng đúng trường hợp chưa? |
-| Ignore làm trạng thái đẹp hơn nhưng vẫn tranh ghi | Ignore chỉ điều chỉnh quan sát/sync theo cơ chế; cần thiết kế trách nhiệm thực tế |
+| `kubectl` dry run reports conflict | Specific field, owning manager, handoff intent, and whether force is used |
+| Argo CD sync reports no conflict yet value changes | SSA's `force-conflicts` behavior, actual manifest set, and migration |
+| Enabled SSA yet object is recreated | `Replace`/`Force`, strategy, immutable fields, and operation details |
+| Field flips back and forth after sync | Another controller still writes the same field or overlapping management sources exist |
+| Field lost after removing from Git | Ownership history, defaults/schema, and intent of the same manager |
+| Old manager still present | Does it still own other fields, what operation type, did migration apply to this case? |
+| Ignore makes status look clean yet writes still fight | Ignore only adjusts observation/sync per mechanism; actual responsibility must be designed |
 
-Một chuyển đổi đạt yêu cầu cần giữ đúng giá trị cần thiết, bảo toàn resource theo vòng đời dự kiến và tạo được ranh giới quản lý ổn định. Không cần xóa mọi manager khác khỏi object; nhiều manager là bình thường khi trách nhiệm được phân chia rõ.
+A satisfactory transition preserves needed values, maintains the resource per its expected lifecycle, and establishes stable management boundaries. You do not need to remove every other manager from an object; multiple managers are normal when responsibilities are clearly divided.
 
-Sau thay đổi, quan sát đủ để các controller liên quan có cơ hội đối soát. Kiểm tra health và chức năng ứng dụng, không chỉ một lần apply thành công.
+After the change, observe long enough for relevant controllers to reconcile. Verify application health and functionality, not just one successful apply.
 
-Nếu cần quay lại cách apply cũ, đánh giá riêng cấu hình, annotation và ownership hiện tại. Đổi `ServerSideApply=false` không phải khôi phục một ảnh chụp toàn bộ trạng thái trước migration.
+If you need to roll back to the previous apply method, evaluate current configuration, annotations, and ownership separately. Setting `ServerSideApply=false` does not restore a snapshot of the entire pre-migration state.
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-Check Questions
 
-1. `managedFields.manager` khác gì danh tính tài khoản được Kubernetes xác thực?
-2. Vì sao một object có nhiều manager không tự chứng minh đang có xung đột?
-3. Tại sao dry run SSA không force có thể thất bại nhưng Argo CD SSA vẫn thành công?
-4. `Force=true` có phải cách gọi khác của `--force-conflicts` không?
-5. Custom migration manager trên Application có phải tên manager SSA chính mới không?
-6. Khi bỏ một field đã từng được mình quản lý khỏi manifest, điều gì cần kiểm tra trước khi dự đoán kết quả live?
-7. Vì sao cần đọc CRD schema trước khi chia quyền trên một list?
-8. `ignoreDifferences` và `RespectIgnoreDifferences` có thay thế được một kế hoạch bàn giao HPA/operator không?
+1. How does `managedFields.manager` differ from a Kubernetes-authenticated account identity?
+2. Why does an object having multiple managers not automatically prove a conflict exists?
+3. Why can a non-forced SSA dry run fail while Argo CD SSA still succeeds?
+4. Is `Force=true` another way of calling `--force-conflicts`?
+5. Is the custom migration manager on an Application a new primary SSA manager name?
+6. When removing a field you previously managed from a manifest, what must you check before predicting the live outcome?
+7. Why must you read the CRD schema before splitting ownership on a list?
+8. Do `ignoreDifferences` and `RespectIgnoreDifferences` replace an HPA/operator handoff plan?
 
-Kiểm soát xung đột khi chuyển SSA bắt đầu từ việc quyết định ai chịu trách nhiệm cho từng field. ManagedFields, manifest đã render, strategy apply và bằng chứng trước/sau giúp kiểm chứng quyết định đó thay vì chỉ dựa vào một kết quả sync thành công.
+Controlling conflicts during an SSA transition begins with deciding who is responsible for each field. `managedFields`, rendered manifests, apply strategy, and before/after evidence help verify that decision instead of relying only on a successful sync result.

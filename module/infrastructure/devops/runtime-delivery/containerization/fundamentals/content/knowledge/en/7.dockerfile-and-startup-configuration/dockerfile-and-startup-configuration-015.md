@@ -1,41 +1,41 @@
-# Viết Dockerfile và cấu hình khởi chạy ứng dụng
+# Writing Dockerfiles and Startup Configuration
 
-## Gắn metadata bằng LABEL và các nhãn OCI thông dụng
+## Attaching Metadata with LABEL and Common OCI Annotations
 
-`LABEL` là chỉ thị Dockerfile dùng để gắn metadata dạng key/value vào image. Metadata giúp người vận hành, registry, pipeline CI/CD và công cụ quản trị nhận biết image thuộc ứng dụng nào, được tạo bởi ai, lấy mã nguồn từ đâu, dùng phiên bản nào và phát hành theo revision nào. Docker cũng hỗ trợ label trên container và các đối tượng khác, cho phép lọc và quản lý tài nguyên theo thuộc tính thay vì chỉ dựa vào tên hoặc ID.
+`LABEL` is a Dockerfile instruction used to attach key/value metadata to an image. Metadata helps operators, registries, CI/CD pipelines, and management tools identify which application an image belongs to, who produced it, where its source code lives, which version it represents, and which revision it was released from. Docker also supports labels on containers and other objects, enabling filtering and resource management by attributes rather than relying solely on names or IDs.
 
-Các khóa có prefix `org.opencontainers.image.*` là nhóm nhãn được OCI Image Specification khuyến nghị cho metadata image phổ biến. Dùng những khóa này theo quy ước chung giúp công cụ khác nhau hiểu được thông tin về tiêu đề, mô tả, phiên bản, mã nguồn, giấy phép và image nền. Nhãn chỉ mô tả artifact; chúng không tự kiểm tra nội dung image, xác minh chữ ký, tạo provenance hay cấp quyền truy cập.
+Keys prefixed with `org.opencontainers.image.*` are the standard label set recommended by the OCI Image Specification for common image metadata. Following these conventions lets different tools understand title, description, version, source, license, and base image details consistently. Labels merely describe an artifact; they do not verify image contents, validate signatures, generate provenance, or enforce access control.
 
-Trong module **DEVOPS_CONTAINERIZATION_FUNDAMENTALS**, người học tìm hiểu cách container đóng gói và cô lập ứng dụng thông qua image, layers, runtime, namespaces và cgroups, đồng thời thực hành xây dựng, phân phối và chạy image, quản lý mạng, lưu trữ, tài nguyên, bảo mật và vòng đời triển khai. Metadata nhất quán giúp truy vết image qua các bước build, registry và triển khai, hỗ trợ kiểm kê, xử lý lỗ hổng, xác định nguồn phát hành và phân biệt artifact giữa các môi trường.
+In the **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** module, learners study how containers package and isolate applications through images, layers, runtimes, namespaces, and cgroups, while practicing building, distributing, and running images, managing networking, storage, resources, security, and the deployment lifecycle. Consistent metadata makes images traceable across build, registry, and deployment stages, supporting inventory tracking, vulnerability response, provenance lookup, and distinguishing artifacts across environments.
 
-### 1. `LABEL` trong Dockerfile là gì?
+### 1. What is `LABEL` in a Dockerfile?
 
-`LABEL` khai báo một hoặc nhiều cặp key/value. Cú pháp thường dùng:
+`LABEL` declares one or more key/value pairs. Common syntax:
 
 ```dockerfile
 LABEL key=value
 ```
 
-Có thể khai báo nhiều cặp trong một chỉ thị:
+Multiple pairs can be declared in a single instruction:
 
 ```dockerfile
 LABEL org.opencontainers.image.title="Orders API" \
-      org.opencontainers.image.description="API xử lý đơn hàng" \
+      org.opencontainers.image.description="Order processing API" \
       org.opencontainers.image.vendor="Example Engineering"
 ```
 
-Giá trị label là chuỗi. Nếu giá trị chứa khoảng trắng, nên đặt trong dấu nháy kép. Dockerfile parser xử lý dấu nháy và ký tự escape theo cú pháp Dockerfile; `LABEL` không chạy shell command để tạo giá trị. Vì vậy, không viết biểu thức shell như `$(git rev-parse HEAD)` và kỳ vọng Docker tự thực thi nó. Hãy lấy giá trị trong pipeline rồi truyền qua build argument hoặc tạo Dockerfile đã được chuẩn bị trước.
+Label values are strings. If a value contains spaces, enclose it in double quotes. The Dockerfile parser handles quotes and escape characters per Dockerfile syntax; `LABEL` does not execute shell commands to compute values. Therefore, never write shell expressions like `$(git rev-parse HEAD)` expecting Docker to run them. Retrieve values in the pipeline first and pass them via build arguments or generate a prepared Dockerfile.
 
-Một image có thể chứa nhiều label. Label được lưu trong image configuration, vì vậy công cụ có thể đọc metadata mà không cần khởi chạy container. Label không làm thay đổi nội dung file trong root filesystem của image, nhưng thay đổi metadata image và có thể ảnh hưởng digest của image configuration cũng như artifact được tạo.
+An image can hold many labels. Labels are stored in the image configuration, so tools can read metadata without starting a container. Labels do not alter file contents in the image's root filesystem, though they modify image metadata and can affect the image configuration digest and resulting artifact.
 
-### 2. Gắn nhãn cho image và container
+### 2. Labeling images and containers
 
-Có hai thời điểm thường dùng để gắn label:
+There are two common points at which labels are applied:
 
-- **Trong Dockerfile:** `LABEL` gắn metadata với image artifact. Thông tin như title, source, version, revision và licenses thường phù hợp ở cấp image vì mô tả nội dung được build.
-- **Khi tạo container:** `docker run --label` hoặc `--label-file` gắn metadata cho instance. Thông tin như environment, owner, deployment, team hoặc purpose thường phù hợp ở cấp container vì thay đổi theo cách image được triển khai.
+- **In the Dockerfile:** `LABEL` attaches metadata to the image artifact. Fields like title, source, version, revision, and licenses belong at the image level because they describe what was built.
+- **At container creation:** `docker run --label` or `--label-file` attaches metadata to a running instance. Fields like environment, owner, deployment, team, or purpose fit the container level because they vary by how the image is deployed.
 
-Ví dụ Dockerfile:
+Dockerfile example:
 
 ```dockerfile
 FROM eclipse-temurin:21-jre
@@ -43,14 +43,14 @@ WORKDIR /app
 COPY service.jar /app/service.jar
 
 LABEL org.opencontainers.image.title="Billing Service" \
-      org.opencontainers.image.description="Dịch vụ xử lý thanh toán" \
+      org.opencontainers.image.description="Payment processing service" \
       org.opencontainers.image.vendor="Example Engineering" \
       org.opencontainers.image.version="2.4.0"
 
 ENTRYPOINT ["java", "-jar", "/app/service.jar"]
 ```
 
-Tạo container với metadata triển khai riêng:
+Creating a container with deployment-specific metadata:
 
 ```bash
 docker run -d \
@@ -61,83 +61,83 @@ docker run -d \
   billing-service:2.4.0
 ```
 
-Label image và label container thuộc hai đối tượng metadata khác nhau. Khi cần bảo đảm bộ lọc vận hành có các thuộc tính như môi trường hoặc chủ sở hữu, hãy khai báo rõ các label đó khi tạo container và kiểm tra đối tượng thực tế bằng `docker inspect`. Không dùng một label image để thay thế quy ước label triển khai của container.
+Image labels and container labels belong to two separate metadata objects. When operational filters depend on attributes like environment or owner, explicitly declare those labels when creating containers and verify the actual object with `docker inspect`. Do not rely on image labels to substitute for container deployment label conventions.
 
-### 3. Quy ước đặt tên label
+### 3. Label naming conventions
 
-Docker không áp đặt schema nghiệp vụ cho label. Nhóm phát triển nên chuẩn hóa key để tránh trùng tên, sai chính tả hoặc nhiều cách biểu diễn cùng một thuộc tính.
+Docker does not enforce a business schema on labels. Development teams should standardize keys to prevent collisions, typos, or multiple representations of the same attribute.
 
-Một quy ước thường dùng là prefix thuộc quyền kiểm soát của tổ chức, ví dụ `com.example.*`:
+A common convention uses a reverse-domain prefix owned by the organization, such as `com.example.*`:
 
-| Nhóm metadata | Key ví dụ | Giá trị ví dụ | Mục đích |
+| Metadata category | Example key | Example value | Purpose |
 |---|---|---|---|
-| Dịch vụ | `com.example.service` | `billing-api` | Nhận diện workload |
-| Môi trường | `com.example.environment` | `production` | Phân loại nơi triển khai |
-| Chủ sở hữu | `com.example.owner` | `payments-team` | Xác định nhóm chịu trách nhiệm |
-| Thành phần | `com.example.component` | `api` | Phân biệt API, worker, scheduler |
-| Công cụ quản lý | `com.example.managed-by` | `deployment-pipeline` | Nhận biết hệ thống tạo đối tượng |
-| Phân loại dữ liệu | `com.example.data-classification` | `internal` | Hỗ trợ kiểm kê theo chính sách nội bộ |
+| Service | `com.example.service` | `billing-api` | Identify the workload |
+| Environment | `com.example.environment` | `production` | Classify deployment target |
+| Owner | `com.example.owner` | `payments-team` | Identify responsible team |
+| Component | `com.example.component` | `api` | Distinguish API, worker, scheduler |
+| Management tool | `com.example.managed-by` | `deployment-pipeline` | Identify system that created the object |
+| Data classification | `com.example.data-classification` | `internal` | Support inventory per internal policy |
 
-Với metadata image có ý nghĩa chung giữa nhiều công cụ, ưu tiên các khóa OCI được khuyến nghị thay vì tự tạo khóa riêng. Với metadata chỉ có ý nghĩa trong tổ chức, dùng prefix riêng như `com.example` hoặc tên miền mà tổ chức kiểm soát.
+For image metadata shared across external tooling, prefer recommended OCI keys over custom keys. For organization-specific metadata, use a dedicated prefix like `com.example` or a domain controlled by the organization.
 
-Các nguyên tắc nên áp dụng:
+Recommended practices:
 
-- Key ổn định, ngắn gọn, có ý nghĩa và dùng nhất quán giữa các repository.
-- Value có định dạng thống nhất; ví dụ dùng `production` thay vì lúc `prod`, lúc `prd`.
-- Tránh đổi nghĩa của key sau khi đã được pipeline và công cụ vận hành sử dụng.
-- Không dùng label để lưu mật khẩu, token, private key hoặc dữ liệu nhạy cảm.
-- Không xem label là bằng chứng rằng nội dung image thực sự khớp với metadata đã khai báo.
+- Keep keys stable, concise, meaningful, and consistent across repositories.
+- Use consistent value formatting; for instance, always use `production` rather than mixing `prod` and `prd`.
+- Avoid changing the meaning of a key once pipelines and operational tools depend on it.
+- Never store passwords, tokens, private keys, or sensitive data in labels.
+- Never treat labels as proof that image contents genuinely match the declared metadata.
 
-### 4. Các nhãn OCI thông dụng
+### 4. Common OCI labels
 
-OCI Image Specification khuyến nghị một nhóm annotation key có prefix `org.opencontainers.image`. Những khóa này thường được dùng làm label trong image configuration để công cụ có thể hiển thị metadata nhất quán.
+The OCI Image Specification recommends a set of annotation keys prefixed with `org.opencontainers.image`. These keys are commonly used as labels in image configurations so tools can display metadata uniformly.
 
-| Key OCI | Ý nghĩa | Ví dụ giá trị |
+| OCI Key | Meaning | Example value |
 |---|---|---|
-| `org.opencontainers.image.title` | Tên dễ đọc của image hoặc artifact | `Billing Service` |
-| `org.opencontainers.image.description` | Mô tả ngắn nội dung image | `Dịch vụ xử lý thanh toán` |
-| `org.opencontainers.image.created` | Thời điểm tạo artifact | `2026-12-01T04:00:00Z` |
-| `org.opencontainers.image.authors` | Thông tin tác giả hoặc nhóm liên hệ | `Payments Platform Team` |
-| `org.opencontainers.image.url` | URL trang thông tin của artifact | `https://example.com/billing` |
-| `org.opencontainers.image.documentation` | URL tài liệu sử dụng hoặc vận hành | `https://docs.example.com/billing` |
-| `org.opencontainers.image.source` | URL repository mã nguồn | `https://git.example.com/payments/billing` |
-| `org.opencontainers.image.version` | Phiên bản artifact | `2.4.0` |
-| `org.opencontainers.image.revision` | Mã revision của source, thường là commit identifier | `a1b2c3d4` |
-| `org.opencontainers.image.vendor` | Nhà cung cấp hoặc tổ chức phát hành | `Example Engineering` |
-| `org.opencontainers.image.licenses` | Thông tin giấy phép, thường theo SPDX license expression | `Apache-2.0` |
-| `org.opencontainers.image.ref.name` | Tên tham chiếu của image trong ngữ cảnh descriptor | `2.4.0` |
-| `org.opencontainers.image.base.name` | Tên image nền được dùng để tạo image hiện tại | `eclipse-temurin:21-jre` |
-| `org.opencontainers.image.base.digest` | Digest của image nền | `sha256:...` |
+| `org.opencontainers.image.title` | Human-readable title of the image or artifact | `Billing Service` |
+| `org.opencontainers.image.description` | Brief description of image contents | `Payment processing service` |
+| `org.opencontainers.image.created` | Timestamp when the artifact was created | `2026-12-01T04:00:00Z` |
+| `org.opencontainers.image.authors` | Author or contact team details | `Payments Platform Team` |
+| `org.opencontainers.image.url` | URL for artifact information page | `https://example.com/billing` |
+| `org.opencontainers.image.documentation` | URL for usage or operational docs | `https://docs.example.com/billing` |
+| `org.opencontainers.image.source` | URL of the source code repository | `https://git.example.com/payments/billing` |
+| `org.opencontainers.image.version` | Artifact version | `2.4.0` |
+| `org.opencontainers.image.revision` | Source revision identifier, typically a commit hash | `a1b2c3d4` |
+| `org.opencontainers.image.vendor` | Vendor or publishing organization | `Example Engineering` |
+| `org.opencontainers.image.licenses` | Licensing information, typically an SPDX license expression | `Apache-2.0` |
+| `org.opencontainers.image.ref.name` | Reference name of the image within a descriptor context | `2.4.0` |
+| `org.opencontainers.image.base.name` | Name of the base image used to build this image | `eclipse-temurin:21-jre` |
+| `org.opencontainers.image.base.digest` | Digest of the base image | `sha256:...` |
 
-Một số khóa như `base.name` và `base.digest` được bổ sung trong phiên bản mới hơn của OCI Image Specification. Công cụ có thể hỗ trợ các phiên bản đặc tả khác nhau; hãy kiểm tra phiên bản schema và khả năng tương thích của registry/build tool khi phụ thuộc vào một annotation cụ thể.
+Certain keys such as `base.name` and `base.digest` were added in newer versions of the OCI Image Specification. Tools may support different spec versions; check schema versions and registry/build-tool compatibility when relying on specific annotations.
 
-#### 4.1. Thời gian tạo: `created`
+#### 4.1. Creation timestamp: `created`
 
-`org.opencontainers.image.created` nên biểu diễn thời điểm tạo image theo định dạng timestamp RFC 3339, thường dùng UTC:
+`org.opencontainers.image.created` should format the image creation timestamp according to RFC 3339, typically in UTC:
 
 ```text
 org.opencontainers.image.created=2026-12-01T04:00:00Z
 ```
 
-Không nên gắn thời gian build hiện tại một cách tùy tiện nếu mục tiêu là build tái lập byte-for-byte; timestamp thay đổi sẽ làm metadata khác nhau giữa các lần build. Pipeline cần quyết định rõ thời gian này biểu thị thời điểm build, thời điểm đóng gói hay thời điểm phát hành.
+Avoid injecting arbitrary current build timestamps if the goal is byte-for-byte reproducible builds; changing timestamps alter metadata across builds. Pipelines should define clearly whether this timestamp represents build time, packaging time, or release time.
 
-#### 4.2. Phiên bản và revision
+#### 4.2. Version and revision
 
-`version` mô tả phiên bản sản phẩm hoặc artifact theo quy ước dự án, ví dụ `2.4.0`. `revision` thường chứa mã commit hoặc revision identifier của source code được dùng để build image. Hai giá trị này bổ sung cho nhau: version giúp người dùng nhận diện release, còn revision giúp truy ngược chính xác source.
+`version` describes the product or artifact version per project conventions, such as `2.4.0`. `revision` usually holds the commit hash or revision identifier of the source code used to build the image. These two fields complement each other: version helps humans recognize releases, while revision traces back to exact source code.
 
-Không nên dùng tag image làm nguồn duy nhất để xác định version. Tag có thể được di chuyển hoặc ghi đè trong registry; digest xác định nội dung artifact cụ thể hơn. Label version/revision là metadata để đọc và truy vết, còn digest dùng để định danh nội dung image.
+Never use an image tag as the sole source of version truth. Tags can be moved or overwritten in registries; digests uniquely identify specific artifact content. `version` and `revision` labels provide readable traceability metadata, while digests identify exact image content.
 
-#### 4.3. Source, documentation và URL
+#### 4.3. Source, documentation, and URL
 
-`source` chỉ tới nơi lưu mã nguồn; `documentation` chỉ tới tài liệu kỹ thuật hoặc hướng dẫn; `url` là trang thông tin liên quan tới artifact. Các URL nên có tính ổn định và không chứa token hoặc query string nhạy cảm.
+`source` points to the source repository; `documentation` points to technical docs or runbooks; `url` points to an informational page for the artifact. URLs should be stable and free of tokens or sensitive query strings.
 
 #### 4.4. Licenses
 
-`licenses` mô tả giấy phép áp dụng cho image/artifact. Khi phù hợp, có thể dùng biểu thức SPDX như `Apache-2.0`, `MIT` hoặc biểu thức kết hợp được định nghĩa theo SPDX. Không nên điền giá trị suy đoán; cần xác định giấy phép của thành phần được phân phối và tuân thủ chính sách pháp lý của tổ chức.
+`licenses` describes the license applicable to the image/artifact. Where appropriate, use SPDX expressions like `Apache-2.0`, `MIT`, or combined expressions defined by SPDX. Never fill in guessed values; determine the actual license of distributed components and comply with organizational legal policies.
 
-### 5. Ví dụ Dockerfile dùng nhãn OCI
+### 5. Dockerfile example using OCI labels
 
-Một Dockerfile có thể khai báo metadata ngay sau base image hoặc ở vị trí phù hợp trước khi kết thúc stage cuối:
+A Dockerfile can declare metadata right after the base image or in a suitable position before the final stage ends:
 
 ```dockerfile
 FROM eclipse-temurin:21-jre
@@ -151,7 +151,7 @@ COPY --chown=10001:10001 service.jar /app/service.jar
 USER 10001:10001
 
 LABEL org.opencontainers.image.title="Billing Service" \
-      org.opencontainers.image.description="Dịch vụ xử lý thanh toán" \
+      org.opencontainers.image.description="Payment processing service" \
       org.opencontainers.image.version="${APP_VERSION}" \
       org.opencontainers.image.revision="${VCS_REF}" \
       org.opencontainers.image.created="${BUILD_DATE}" \
@@ -164,7 +164,7 @@ LABEL org.opencontainers.image.title="Billing Service" \
 ENTRYPOINT ["java", "-jar", "/app/service.jar"]
 ```
 
-Build image từ pipeline:
+Build the image from a pipeline:
 
 ```bash
 docker build \
@@ -174,13 +174,13 @@ docker build \
   -t billing-service:2.4.0 .
 ```
 
-Ví dụ dùng `BUILD_DATE` để minh họa cách truyền timestamp từ pipeline. Nếu yêu cầu build tái lập, cần quy định timestamp ổn định hoặc không đưa timestamp biến đổi vào artifact. Giá trị `VCS_REF` nên được lấy từ revision thực tế đã checkout; không nhập tay nếu pipeline có thể tự xác định.
+The example uses `BUILD_DATE` to illustrate passing a timestamp from a pipeline. If reproducible builds are required, standardize a deterministic timestamp or omit varying timestamps from the artifact. `VCS_REF` should come from the actual checked-out revision; never enter it manually when the pipeline can determine it automatically.
 
-`ARG` được dùng để đưa giá trị build vào label. Sau khi image được tạo, các label trở thành metadata của image; `APP_VERSION`, `VCS_REF` và `BUILD_DATE` không tự trở thành biến môi trường runtime chỉ vì chúng được khai báo bằng `ARG`.
+`ARG` is used to pass build values into labels. Once the image is built, those labels become image metadata; `APP_VERSION`, `VCS_REF`, and `BUILD_DATE` do not become runtime environment variables merely because they were declared with `ARG`.
 
-### 6. `LABEL` trong multi-stage build
+### 6. `LABEL` in multi-stage builds
 
-Với Dockerfile nhiều stage, metadata của image cuối nên được khai báo trong stage cuối cùng hoặc stage được chọn làm output. Label khai báo ở build stage không tự động trở thành label của stage runtime độc lập.
+In a multi-stage Dockerfile, metadata for the final image should be declared in the final stage or the stage selected as output. Labels declared in a build stage do not automatically become labels of an independent runtime stage.
 
 ```dockerfile
 ARG GO_VERSION=1.23
@@ -201,70 +201,70 @@ LABEL org.opencontainers.image.title="Example API" \
 ENTRYPOINT ["/usr/local/bin/service"]
 ```
 
-Nếu cần cùng một build argument ở nhiều stage độc lập, hãy khai báo lại trong từng stage cần sử dụng. Các label trong stage cuối mô tả image runtime được phân phối; không nên dựa vào metadata của stage trung gian để mô tả artifact cuối.
+If the same build argument is needed across independent stages, redeclare it in each stage that uses it. Labels in the final stage describe the distributed runtime image; do not rely on metadata in intermediate stages to describe the final artifact.
 
-### 7. Phân biệt Docker image labels với OCI annotations
+### 7. Distinguishing Docker image labels from OCI annotations
 
-Tên gọi “label” và “annotation” thường được dùng gần nhau nhưng chúng không hoàn toàn là cùng một trường trong cấu trúc OCI:
+The terms "label" and "annotation" are often used close together, yet they are not identical fields in the OCI structure:
 
-- **Docker image labels** được lưu trong image configuration, thường ở trường `config.Labels` của image config. Chỉ thị Dockerfile `LABEL` tạo metadata theo cách này.
-- **OCI annotations** là cặp key/value có thể gắn vào các đối tượng OCI như image manifest, image index hoặc descriptor. Annotation ở các vị trí này thuộc cấu trúc manifest/index và được công cụ tạo hoặc đóng gói artifact quản lý.
-- **OCI recommended image annotation keys** là bộ tên khóa chuẩn hóa như `org.opencontainers.image.version`, `source` hoặc `revision`. Các khóa đó có thể được dùng trong image config labels hoặc ở vị trí annotation phù hợp theo OCI spec.
+- **Docker image labels** are stored in the image configuration, typically in `config.Labels` of the image config. The Dockerfile `LABEL` instruction creates metadata this way.
+- **OCI annotations** are key/value pairs attachable to OCI objects such as an image manifest, image index, or descriptor. Annotations in those locations belong to the manifest/index structure and are managed by tools creating or packaging artifacts.
+- **OCI recommended image annotation keys** are standardized key names like `org.opencontainers.image.version`, `source`, or `revision`. Those keys can be used in image config labels or in appropriate annotation fields per the OCI spec.
 
-Vì vậy, việc khai báo `LABEL org.opencontainers.image.version=...` trong Dockerfile tạo label ở image configuration; không nên mặc định rằng thao tác đó tự thêm annotation vào mọi manifest, index hoặc descriptor của OCI image layout. Khi cần metadata ở cấp manifest/index, dùng build/publishing tool hỗ trợ annotation và kiểm tra artifact sau khi xuất.
+Consequently, declaring `LABEL org.opencontainers.image.version=...` in a Dockerfile creates a label in the image configuration; do not assume it automatically populates annotations on every manifest, index, or descriptor of an OCI image layout. When manifest/index-level metadata is needed, use build/publishing tools supporting annotations and inspect the exported artifact.
 
-### 8. Đọc và kiểm tra label của image
+### 8. Reading and inspecting image labels
 
-`docker image inspect` hiển thị metadata của image:
+`docker image inspect` displays image metadata:
 
 ```bash
-# Xem toàn bộ label map
+# View the entire label map
 docker image inspect \
   --format '{{json .Config.Labels}}' \
   billing-service:2.4.0
 
-# Lấy một label cụ thể
+# Retrieve a specific label
 docker image inspect \
   --format '{{index .Config.Labels "org.opencontainers.image.version"}}' \
   billing-service:2.4.0
 ```
 
-Có thể xem JSON đầy đủ:
+You can view the full JSON:
 
 ```bash
 docker image inspect billing-service:2.4.0
 ```
 
-Khi dùng template Go, cần chú ý cách truy cập key có dấu chấm. Dùng hàm `index` giúp đọc key chứa dấu chấm mà không bị hiểu như đường dẫn field lồng nhau.
+When using Go templates, pay attention to accessing keys containing dots. Using the `index` function reads dotted keys without treating dots as nested field paths.
 
-### 9. Lọc image và container theo label
+### 9. Filtering images and containers by label
 
-Docker CLI hỗ trợ lọc image theo label:
+The Docker CLI supports filtering images by label:
 
 ```bash
-# Tìm image có label vendor
+# Find images with vendor label
 docker image ls \
   --filter 'label=org.opencontainers.image.vendor=Example Engineering'
 
-# Tìm image theo version
+# Find images by version
 docker image ls \
   --filter 'label=org.opencontainers.image.version=2.4.0'
 ```
 
-Có thể lọc container theo label triển khai:
+You can filter containers by deployment labels:
 
 ```bash
-# Tìm container production của nhóm payments
+# Find production containers owned by the payments team
 docker ps -a \
   --filter 'label=com.example.environment=production' \
   --filter 'label=com.example.owner=payments-team'
 ```
 
-Label filter thường hữu ích khi quản lý nhiều container, image, volume hoặc network. Cần xác nhận loại đối tượng và lệnh hỗ trợ filter tương ứng; không phải mọi filter có sẵn trên `docker ps` đều có cùng hành vi ở `docker image ls` hoặc `docker volume ls`.
+Label filters are handy when managing many containers, images, volumes, or networks. Confirm which object types and commands support corresponding filters; not every filter supported on `docker ps` behaves identically on `docker image ls` or `docker volume ls`.
 
-### 10. Gắn label cho container, Compose và các đối tượng khác
+### 10. Labeling containers, Compose services, and other objects
 
-Label của container thường mô tả instance triển khai:
+Container labels typically describe deployment instances:
 
 ```bash
 docker run -d \
@@ -275,7 +275,7 @@ docker run -d \
   billing-service:2.4.0
 ```
 
-Trong Docker Compose:
+In Docker Compose:
 
 ```yaml
 services:
@@ -287,9 +287,9 @@ services:
       com.example.component: api
 ```
 
-Compose cũng gắn một số label nội bộ để nhận diện project, service và container do Compose quản lý. Không nên ghi đè các label do Compose quản lý nếu không có lý do rõ ràng; dùng prefix riêng cho metadata của ứng dụng.
+Compose also attaches internal labels to identify the Compose-managed project, service, and container. Avoid overwriting Compose-managed labels without clear justification; use a distinct prefix for application metadata.
 
-Label còn có thể gắn cho volume hoặc network để phân loại tài nguyên:
+Labels can also be attached to volumes or networks to classify resources:
 
 ```bash
 docker volume create \
@@ -302,51 +302,51 @@ docker network create \
   billing-backend
 ```
 
-Việc gắn label cho các loại đối tượng giúp truy vấn và kiểm kê tài nguyên nhất quán. Tuy nhiên, label không tự động áp dụng chính sách bảo mật hoặc quyền truy cập cho volume, network hay container.
+Labeling across resource types supports consistent querying and asset inventory. However, labels do not automatically enforce security policies or access controls for volumes, networks, or containers.
 
-### 11. Label, digest, tag và provenance
+### 11. Labels, digests, tags, and provenance
 
-Các khái niệm sau phục vụ những mục đích khác nhau:
+These concepts serve distinct roles:
 
-| Thành phần | Ý nghĩa | Có chứng minh nội dung image không? |
+| Component | Meaning | Proves image content? |
 |---|---|---|
-| Tag, ví dụ `billing-service:2.4.0` | Tên tham chiếu dễ đọc tới image | Không; tag có thể được di chuyển hoặc ghi đè |
-| Digest, ví dụ `sha256:...` | Định danh theo nội dung manifest hoặc artifact tương ứng | Có thể xác định nội dung được tham chiếu; cần xác minh đúng digest và chuỗi phân phối |
-| Label `version` | Metadata phiên bản do nhà build khai báo | Không tự xác minh phiên bản thực tế |
-| Label `revision` | Metadata revision nguồn được khai báo | Không tự chứng minh image được build từ commit đó |
-| Provenance/attestation | Bằng chứng về quy trình build, builder, source và tham số theo định dạng hỗ trợ | Có thể cung cấp bằng chứng có thể kiểm tra nếu được tạo và xác minh đúng |
-| Signature | Chữ ký xác thực artifact theo trust policy | Có thể xác minh nguồn ký và tính toàn vẹn theo cơ chế chữ ký |
+| Tag, e.g. `billing-service:2.4.0` | Human-readable reference name for an image | No; tags can be moved or overwritten |
+| Digest, e.g. `sha256:...` | Content-based identifier for the corresponding manifest or artifact | Identifies exact referenced content; verify the digest and distribution chain |
+| `version` label | Version metadata declared by the builder | Does not independently verify the actual version |
+| `revision` label | Declared source revision metadata | Does not independently prove the image came from that commit |
+| Provenance/attestation | Evidence about build process, builder, source, and parameters in supported formats | Can provide verifiable evidence when properly generated and verified |
+| Signature | Cryptographic signature verifying artifact per trust policy | Can verify signing identity and integrity under the signature mechanism |
 
-Label giúp con người và công cụ tra cứu nhanh, nhưng có thể bị khai báo sai hoặc bị sửa khi build lại image. Để kiểm soát chuỗi cung ứng, kết hợp metadata với digest, chữ ký và provenance/attestation được xác minh theo chính sách của tổ chức.
+Labels make lookup fast for humans and tools, yet they can be misdeclared or altered when an image is rebuilt. For supply chain security, pair metadata with digests, signatures, and verified provenance/attestations per organizational policy.
 
-### 12. Những lỗi thường gặp khi dùng `LABEL`
+### 12. Common mistakes when using `LABEL`
 
-| Lỗi | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Dùng key tự đặt không có prefix | Dễ trùng tên với công cụ hoặc tổ chức khác | Dùng OCI key khi phù hợp hoặc prefix thuộc quyền kiểm soát của tổ chức |
-| Cùng một thuộc tính có nhiều key khác nhau | Bộ lọc và dashboard không nhất quán | Chuẩn hóa schema label và kiểm tra trong CI |
-| Ghi version nhưng không ghi revision | Khó truy về commit tạo artifact | Gắn cả version và revision thực tế từ pipeline |
-| Dùng timestamp thay đổi ở mọi build | Giảm khả năng build tái lập và làm metadata luôn khác | Quy định rõ ý nghĩa thời gian và nguồn tạo giá trị |
-| Đưa token hoặc password vào label | Dữ liệu nhạy cảm có thể lộ qua inspect/registry | Dùng secret manager hoặc secret mount |
-| Cho rằng label xác minh nội dung | Metadata có thể không khớp binary thực tế | Kết hợp digest, provenance và signature |
-| Đặt label triển khai vào image dùng chung nhiều môi trường | Image chứa metadata không đúng với instance | Gắn environment/owner ở cấp container hoặc service |
-| Nghĩ `LABEL` tự tạo OCI manifest annotation | Metadata nằm ở vị trí khác với yêu cầu | Dùng công cụ hỗ trợ manifest/index annotation và kiểm tra artifact |
+| Using unprefixed custom keys | High risk of colliding with other tools or organizations | Use OCI keys where appropriate or an organization-controlled prefix |
+| Multiple keys representing the same attribute | Inconsistent filters and dashboards | Standardize label schema and validate in CI |
+| Recording version without revision | Hard to trace back to the commit that produced the artifact | Attach both version and actual pipeline revision |
+| Using changing timestamps on every build | Reduces build reproducibility and makes metadata constantly differ | Define timestamp semantics and value source explicitly |
+| Putting tokens or passwords into labels | Sensitive data exposed via inspect/registry | Use a secret manager or secret mount |
+| Assuming labels verify content | Metadata may mismatch actual binaries | Pair with digests, provenance, and signatures |
+| Baking deployment labels into images shared across environments | Images carry inaccurate instance metadata | Attach environment/owner labels at container or service level |
+| Thinking `LABEL` creates OCI manifest annotations | Metadata ends up in a different location than expected | Use tools supporting manifest/index annotations and inspect the artifact |
 
-### 13. Quy trình gắn metadata trong CI/CD
+### 13. Metadata tagging workflow in CI/CD
 
-Một pipeline có thể tạo metadata nhất quán theo quy trình:
+A pipeline can produce consistent metadata following these steps:
 
-1. Lấy version từ release/tag theo quy ước của dự án.
-2. Lấy revision từ commit đã checkout, không nhập thủ công.
-3. Xác định source repository, vendor, documentation và licenses từ metadata đã được quản lý.
-4. Tạo image với các OCI recommended labels trong stage cuối.
-5. Build và gắn tag dễ đọc; ghi lại digest sau khi push lên registry.
-6. Kiểm tra label bằng `docker image inspect` hoặc công cụ đọc OCI image config.
-7. Nếu quy trình yêu cầu, tạo provenance/attestation và ký artifact.
-8. Khi triển khai, gắn label instance như environment, owner, component và release.
-9. Dùng filter để kiểm kê và đối chiếu metadata với danh sách triển khai.
+1. Derive version from the release/tag per project conventions.
+2. Read revision from the checked-out commit rather than manual input.
+3. Obtain source repository, vendor, documentation, and licenses from managed metadata.
+4. Build the image with recommended OCI labels in the final stage.
+5. Build and apply readable tags; record the digest after pushing to the registry.
+6. Verify labels with `docker image inspect` or an OCI image config reader.
+7. Where required by workflow, generate provenance/attestations and sign the artifact.
+8. At deployment time, attach instance labels such as environment, owner, component, and release.
+9. Use filters to inventory and reconcile metadata against deployment records.
 
-Ví dụ phần lệnh build trong pipeline:
+Example build snippet in a pipeline:
 
 ```bash
 APP_VERSION="2.4.0"
@@ -362,17 +362,17 @@ docker image inspect \
   registry.example.com/payments/billing:"$APP_VERSION"
 ```
 
-Pipeline cần bảo đảm giá trị được truyền vào build là giá trị của source/artifact đang tạo. Nếu tag được build lại từ source khác nhưng giữ nguyên version, label có thể gây nhầm lẫn; digest và revision giúp phát hiện khác biệt này.
+The pipeline must ensure values passed to the build match the source/artifact being produced. If a tag is rebuilt from different source while reusing the same version, labels can mislead; digests and revisions expose such discrepancies.
 
-### 14. Nguyên tắc cần ghi nhớ
+### 14. Key principles to remember
 
-- `LABEL` gắn metadata key/value vào image; `docker run --label` gắn metadata cho container instance.
-- Dùng `org.opencontainers.image.*` cho metadata image thông dụng như title, description, created, version, revision, source, documentation, vendor và licenses.
-- Dùng prefix riêng cho metadata nội bộ như owner, environment, team hoặc managed-by.
-- Đặt metadata ở đúng cấp: thông tin artifact ở image, thông tin triển khai ở container/service.
-- Label là dữ liệu mô tả, không phải secret, authorization policy, chữ ký hay bằng chứng provenance.
-- Phân biệt image configuration labels với OCI annotations ở manifest, index hoặc descriptor.
-- Kiểm tra label bằng `docker image inspect`, `docker inspect` và filter của Docker CLI.
-- Kết hợp label với digest, signature và provenance khi cần truy vết và kiểm soát chuỗi cung ứng.
+- `LABEL` attaches key/value metadata to images; `docker run --label` attaches metadata to container instances.
+- Use `org.opencontainers.image.*` for standard image metadata such as title, description, created, version, revision, source, documentation, vendor, and licenses.
+- Use a dedicated prefix for internal metadata such as owner, environment, team, or managed-by.
+- Place metadata at the right level: artifact info on images, deployment info on containers/services.
+- Labels are descriptive data—not secrets, authorization policies, signatures, or provenance proof.
+- Distinguish image configuration labels from OCI annotations on manifests, indices, or descriptors.
+- Inspect labels using `docker image inspect`, `docker inspect`, and Docker CLI filters.
+- Combine labels with digests, signatures, and provenance when supply chain traceability and verification are required.
 
-Metadata có cấu trúc giúp image dễ kiểm kê, tra cứu và truy vết trong toàn bộ vòng đời phát triển và vận hành. Khi sử dụng `LABEL` cùng các khóa OCI thông dụng theo quy ước nhất quán, nhóm có thể mô tả artifact rõ ràng, tách metadata image khỏi metadata triển khai và tích hợp thông tin đó vào pipeline, registry và hệ thống quản trị container.
+Structured metadata keeps images easy to inventory, query, and trace throughout development and operations. Using `LABEL` alongside standard OCI keys under consistent conventions lets teams describe artifacts clearly, separate image metadata from deployment metadata, and integrate that information cleanly into pipelines, registries, and container management platforms.

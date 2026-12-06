@@ -1,48 +1,48 @@
-# Ngày giờ, múi giờ và độ chính xác khi lưu rồi đọc lại
+# Dates, Times, Time Zones, and Round-Trip Precision
 
-## 1. Vì sao lưu thời gian là một vấn đề về tính đúng đắn?
+## 1. Why Is Storing Time a Correctness Problem?
 
-Một sự kiện thanh toán diễn ra lúc **10:15:30.123456789 ngày 29/11/2026** tại Việt Nam, với múi giờ <code>Asia/Ho_Chi_Minh</code> (UTC+07:00). Có thể biểu diễn sự kiện bằng nhiều cách:
+A payment event occurs at **10:15:30.123456789 on November 29, 2026** in Vietnam, in the <code>Asia/Ho_Chi_Minh</code> time zone (UTC+07:00). The event can be represented in several ways:
 
 ~~~text
-Giờ địa phương: 2026-11-29T10:15:30.123456789+07:00
-Instant UTC:    2026-11-29T03:15:30.123456789Z
-Lưu đến milli:  2026-11-29T03:15:30.123Z
+Local time:     2026-11-29T10:15:30.123456789+07:00
+UTC Instant:    2026-11-29T03:15:30.123456789Z
+Stored to ms:   2026-11-29T03:15:30.123Z
 ~~~
 
-Hai dòng đầu chỉ **cùng một thời điểm tuyệt đối**, nhưng có cách hiển thị khác nhau. Dòng cuối đã **mất độ chính xác nhỏ hơn một mili giây**. Việc lưu thành công một field thời gian không tự bảo đảm ba tính chất: giữ cùng thời điểm, giữ cùng múi giờ gốc và giữ cùng precision.
+The first two lines refer to **the exact same instant in time**, displayed differently. The last line has **lost sub-millisecond precision**. Successfully persisting a time field does not automatically guarantee all three properties: preserving the same instant, preserving the original time zone, and preserving precision.
 
-Trong module **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS**, Java truy cập bốn nhóm NoSQL: document qua MongoDB, key-value qua Redis, wide-column qua Cassandra và graph qua Neo4j. Bài học thuộc chương **Biểu diễn dữ liệu**, tập trung vào cách chọn kiểu thời gian, serialize bằng driver và kiểm chứng kết quả đọc lại trong từng công nghệ.
+In the **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS** module, Java accesses four NoSQL families: document via MongoDB, key-value via Redis, wide-column via Cassandra, and graph via Neo4j. This lesson belongs to the **Data Representation** chapter and focuses on choosing temporal types, serializing through drivers, and verifying read-back results in each technology.
 
-Sau bài này, người học cần có khả năng:
+After this lesson, learners should be able to:
 
-1. Phân biệt thời điểm tuyệt đối, ngày giờ địa phương, múi giờ, offset và khoảng thời gian.
-2. Chọn đúng kiểu <code>java.time</code>, định dạng API và kiểu lưu trữ cho MongoDB, Redis, Cassandra, Neo4j.
-3. Giải thích những thông tin thời gian bị mất khi chuyển đổi nano → milli hoặc bỏ zone ID.
-4. Viết truy vấn khoảng thời gian và ngày nghiệp vụ đúng ở các vùng có DST.
-5. Phân biệt thời điểm hết hiệu lực nghiệp vụ với TTL/xóa dữ liệu nền.
-6. Thiết kế unit test và integration test có kỳ vọng round-trip chính xác.
+1. Distinguish absolute instants, local dates/times, time zones, offsets, and durations.
+2. Choose the right <code>java.time</code> type, API format, and storage type for MongoDB, Redis, Cassandra, and Neo4j.
+3. Explain what temporal information is lost when converting nanoseconds → milliseconds or dropping zone IDs.
+4. Write accurate time-range and business-date queries in regions with DST.
+5. Distinguish business expiration timestamps from background TTL/cleanup deletion.
+6. Design unit tests and integration tests with exact round-trip expectations.
 
-Câu hỏi cốt lõi là: **Ghi một giá trị vào datastore rồi đọc lại, ta còn biết chính xác những gì?**
+The core question is: **After writing a value to a datastore and reading it back, what do we still know for certain?**
 
-## 2. Xác định ý nghĩa nghiệp vụ trước khi chọn kiểu
+## 2. Determine Business Meaning Before Choosing a Type
 
-Không phải mọi trường có tên <code>time</code> hay <code>date</code> đều biểu diễn một thời điểm trên trục UTC.
+Not every field named <code>time</code> or <code>date</code> represents a point on the UTC timeline.
 
-| Ý nghĩa | Ví dụ | Kiểu Java | Có phải instant? |
+| Meaning | Example | Java Type | Is It an Instant? |
 |---|---|---|---|
-| Sự kiện đã xảy ra | Đơn được xác nhận lúc nào? | <code>Instant</code> | Có |
-| Ngày trên lịch | Ngày sinh, ngày hạch toán của chi nhánh | <code>LocalDate</code> | Không |
-| Giờ trong ngày | Cửa hàng mở cửa lúc 09:00 | <code>LocalTime</code> | Không |
-| Ngày và giờ địa phương | Cuộc họp 01/12 lúc 09:00 | <code>LocalDateTime</code> | Chưa, nếu không có zone/offset |
-| Ngày giờ có độ lệch UTC | <code>2026-11-29T10:15:30+07:00</code> | <code>OffsetDateTime</code> | Có thể xác định instant |
-| Ngày giờ theo vùng | “09:00 ở America/New_York” | <code>ZonedDateTime</code>, <code>ZoneId</code> | Có sau khi giải quyết DST |
-| Thời lượng cố định | Cache trong 30 phút | <code>Duration</code> | Không |
-| Khoảng lịch | Thanh toán lại sau một tháng | <code>Period</code> | Không |
+| Event that occurred | When was the order confirmed? | <code>Instant</code> | Yes |
+| Calendar date | Birth date, branch accounting date | <code>LocalDate</code> | No |
+| Time of day | Store opens at 09:00 | <code>LocalTime</code> | No |
+| Local date and time | Meeting on 12/01 at 09:00 | <code>LocalDateTime</code> | Not without a zone/offset |
+| Date/time with UTC offset | <code>2026-11-29T10:15:30+07:00</code> | <code>OffsetDateTime</code> | Can determine an instant |
+| Date/time in a zone | "09:00 in America/New_York" | <code>ZonedDateTime</code>, <code>ZoneId</code> | Yes after resolving DST |
+| Fixed duration | Cache for 30 minutes | <code>Duration</code> | No |
+| Calendar interval | Bill again after one month | <code>Period</code> | No |
 
-### 2.1. Instant không mang múi giờ nguồn
+### 2.1. `Instant` Does Not Carry a Source Time Zone
 
-<code>Instant</code> xác định duy nhất một điểm trên timeline UTC. Muốn hiển thị theo vùng cụ thể phải áp dụng <code>ZoneId</code>.
+<code>Instant</code> uniquely identifies a point on the UTC timeline. To display it in a specific region, you must apply a <code>ZoneId</code>.
 
 ~~~java
 import java.time.Instant;
@@ -59,17 +59,17 @@ System.out.println(vietnamTime);
 // 2026-11-29T10:15:30.123456789+07:00[Asia/Ho_Chi_Minh]
 ~~~
 
-Từ giá trị <code>Instant</code> đơn lẻ không thể biết người dùng ban đầu ở Hà Nội, Bangkok hay một vùng nào khác có cùng offset. Nếu cần tái hiện đúng vùng do người dùng chọn, phải lưu thêm <code>sourceZoneId</code>.
+From a lone <code>Instant</code> value, you cannot tell whether the user was originally in Hanoi, Bangkok, or another zone sharing the same offset. If you need to reconstruct the exact zone the user selected, you must store <code>sourceZoneId</code> alongside it.
 
-### 2.2. Zone ID và offset không thay thế cho nhau
+### 2.2. Zone ID and Offset Are Not Interchangeable
 
-<code>+07:00</code> là **độ lệch UTC** tại một thời điểm. <code>Asia/Ho_Chi_Minh</code> là **tên vùng IANA** chứa quy tắc múi giờ theo lịch sử và hiện tại. Tương tự, <code>America/New_York</code> có thể sử dụng <code>-05:00</code> hoặc <code>-04:00</code> tùy ngày.
+<code>+07:00</code> is a **UTC offset** at a specific moment. <code>Asia/Ho_Chi_Minh</code> is an **IANA zone name** containing historical and current time-zone rules. Similarly, <code>America/New_York</code> may use <code>-05:00</code> or <code>-04:00</code> depending on the date.
 
-Nếu cần lặp một tác vụ lúc 09:00 theo lịch địa phương mỗi ngày, lưu **giờ địa phương + zone ID** và quy tắc giải quyết DST. Nếu chỉ cần ghi một sự kiện đã xảy ra, dùng <code>Instant</code> làm dữ liệu chính.
+If you need to repeat a job at 09:00 local time every day, store **local time + zone ID** and DST resolution rules. If you only need to record an event that already happened, use <code>Instant</code> as the primary data.
 
-### 2.3. Thiết kế hợp đồng rõ nghĩa
+### 2.3. Designing a Clear Contract
 
-Ví dụ một model sự kiện đơn hàng:
+Example of an order event model:
 
 ~~~java
 import java.time.Instant;
@@ -91,19 +91,19 @@ record OrderEvent(
             throw new IllegalArgumentException("Missing required field");
         }
         if (sourceZoneId != null) {
-            ZoneId.of(sourceZoneId); // Validate tên vùng IANA.
+            ZoneId.of(sourceZoneId); // Validate IANA zone name.
         }
     }
 }
 ~~~
 
-<code>occurredAt</code> là thời điểm sự kiện xảy ra ở nguồn; <code>receivedAt</code> là lúc hệ thống nhận được. Hai thời điểm có thể khác nhau do mạng, hàng đợi và chênh lệch đồng hồ nguồn. <code>businessDate</code> có thể được tính theo vùng nghiệp vụ khác UTC. Không dùng field <code>timestamp</code> không có tài liệu về đơn vị, zone và độ chính xác.
+<code>occurredAt</code> is when the event happened at the source; <code>receivedAt</code> is when the system received it. The two can differ due to network latency, queues, and source clock skew. <code>businessDate</code> may be computed in a business time zone other than UTC. Avoid undocumented <code>timestamp</code> fields whose unit, zone, and precision are unspecified.
 
-## 3. java.time và nguyên tắc tạo thời gian
+## 3. `java.time` and Principles for Generating Timestamps
 
-### 3.1. Clock giúp kiểm thử
+### 3.1. `Clock` Enables Testability
 
-Lấy thời gian từ một <code>Clock</code> được truyền qua constructor thay vì gọi <code>Instant.now()</code> khắp nơi:
+Obtain time from a <code>Clock</code> injected via constructor instead of calling <code>Instant.now()</code> everywhere:
 
 ~~~java
 import java.time.Clock;
@@ -122,28 +122,28 @@ final class EventTimeProvider {
 }
 ~~~
 
-Production có thể dùng <code>Clock.systemUTC()</code>; test dùng <code>Clock.fixed(...)</code> để tái hiện cùng thời điểm. Các thành phần cùng một nghiệp vụ có thể nhận chung timestamp khi cần ràng buộc nhất quán.
+Production can use <code>Clock.systemUTC()</code>; tests use <code>Clock.fixed(...)</code> to reproduce exact timestamps. Components participating in the same business operation can receive a shared timestamp when consistency is required.
 
-### 3.2. Dùng đúng loại đồng hồ
+### 3.2. Use the Right Kind of Clock
 
-<code>Instant</code> từ đồng hồ hệ thống phục vụ timestamp nghiệp vụ, logging hoặc chứng từ. Đo duration một thao tác trong một tiến trình nên dùng đồng hồ đơn điệu như <code>System.nanoTime()</code> để không chịu tác động của việc đồng hồ tường thay đổi.
+<code>Instant</code> from the system wall clock serves business timestamps, logging, or audit records. Measuring the duration of an operation within a single process should use a monotonic clock such as <code>System.nanoTime()</code> so it is unaffected by wall-clock adjustments.
 
-Không lấy phép trừ timestamp từ hai node độc lập rồi mặc định đó là latency chính xác, vì clock skew và NTP adjustment có thể ảnh hưởng kết quả.
+Never subtract timestamps from two independent nodes and assume the difference is accurate latency, because clock skew and NTP adjustments can distort the result.
 
-### 3.3. Timezone mặc định của máy là nguồn lỗi
+### 3.3. Machine Default Time Zone Is a Source of Bugs
 
-Không parse chuỗi <code>2026-11-29 10:15:30</code> và tự gán timezone mặc định nếu hợp đồng đầu vào không nói rõ. Dữ liệu này chưa có offset và có thể được hiểu thành hai instant khác nhau ở máy chạy UTC và Asia/Ho_Chi_Minh. Input cho instant nên có <code>Z</code> hoặc offset theo một hợp đồng rõ ràng.
+Never parse a string like <code>2026-11-29 10:15:30</code> and apply the machine's default time zone unless the input contract explicitly states it. Such input lacks an offset and will resolve to two different instants on machines running UTC versus `Asia/Ho_Chi_Minh`. Instant inputs should include <code>Z</code> or an offset per an explicit contract.
 
-## 4. Độ phân giải và mất precision qua round-trip
+## 4. Resolution and Precision Loss Across Round-Trips
 
-<code>Instant</code> lưu thành phần giây và nanosecond. Datastore có thể chỉ lưu milli giây hoặc giây. Đó là sự khác nhau về **độ phân giải biểu diễn**.
+<code>Instant</code> stores seconds and nanoseconds. A datastore may store only milliseconds or seconds. That difference is **representation resolution**.
 
-| Mức precision | Nanosecond tương ứng | Ví dụ |
+| Precision Level | Corresponding Nanoseconds | Example |
 |---|---:|---|
-| Giây | 1.000.000.000 ns | <code>.000000000</code> |
-| Mili giây | 1.000.000 ns | <code>.123000000</code> |
-| Micro giây | 1.000 ns | <code>.123456000</code> |
-| Nano giây | 1 ns | <code>.123456789</code> |
+| Seconds | 1,000,000,000 ns | <code>.000000000</code> |
+| Milliseconds | 1,000,000 ns | <code>.123000000</code> |
+| Microseconds | 1,000 ns | <code>.123456000</code> |
+| Nanoseconds | 1 ns | <code>.123456789</code> |
 
 ~~~java
 import java.time.Instant;
@@ -166,42 +166,42 @@ System.out.println(
 // true
 ~~~
 
-Nếu test <code>original.equals(restored)</code> sau khi lưu bằng kiểu chỉ hỗ trợ mili giây, test sẽ thất bại dù adapter đã giữ đúng mức dữ liệu mà kiểu lưu trữ cho phép.
+If a test checks <code>original.equals(restored)</code> after saving in a millisecond-only type, the test will fail even though the adapter preserved all the precision the storage type supports.
 
-### 4.1. Truncation và rounding
+### 4.1. Truncation and Rounding
 
-Cần công bố rõ quy tắc chuyển đổi nano → milli: cắt độ chính xác, làm tròn theo quy tắc riêng hay từ chối dữ liệu quá chính xác. Các ví dụ dùng <code>Instant.toEpochMilli()</code> và <code>Instant.ofEpochMilli()</code>; test nên có cả mốc trước 1970 để bắt lỗi xử lý timestamp âm.
+Publish an explicit nano → milli rule: truncate sub-millisecond precision, round per a defined rule, or reject overly precise inputs. Examples use <code>Instant.toEpochMilli()</code> and <code>Instant.ofEpochMilli()</code>; tests should also include timestamps before 1970 to catch bugs with negative timestamps.
 
-Không tự chuyển timestamp thành <code>double</code> để xử lý phần nano. Epoch nanoseconds cho ngày hiện đại có độ lớn vượt phạm vi số nguyên biểu diễn chính xác của IEEE-754 double/JavaScript Number (2^53−1). Nếu cần đủ nano, dùng chuỗi ISO chuẩn hoặc cấu trúc giây + nano.
+Never convert timestamps into <code>double</code> to carry sub-second fractions. Modern epoch nanoseconds exceed the exact integer range of IEEE-754 `double` / JavaScript `Number` (2^53−1). When full nanosecond fidelity is needed, use canonical ISO strings or a seconds + nanos structure.
 
-### 4.2. Epoch seconds và milliseconds
+### 4.2. Epoch Seconds vs. Milliseconds
 
-Một timestamp số phải kèm đơn vị:
+A numeric timestamp must carry its unit:
 
 ~~~java
 long occurredAtEpochMillis = original.toEpochMilli();
 Instant decoded = Instant.ofEpochMilli(occurredAtEpochMillis);
 ~~~
 
-<code>toEpochMilli()</code> khác <code>getEpochSecond()</code> hệ số 1.000. Field có tên <code>timestamp: 179592...</code> mà không ghi đơn vị là một thiết kế dễ gây lỗi. Đặt tên <code>occurredAtEpochMillis</code> hoặc dùng ISO-8601 UTC có <code>Z</code> để rõ nghĩa.
+<code>toEpochMilli()</code> differs from <code>getEpochSecond()</code> by a factor of 1,000. A field named <code>timestamp: 179592...</code> with no documented unit is an error-prone design. Name it <code>occurredAtEpochMillis</code> or use UTC ISO-8601 with <code>Z</code> for clarity.
 
-## 5. Bảng so sánh khả năng lưu trữ thời gian
+## 5. Comparison of Temporal Storage Capabilities
 
-| Hệ lưu trữ | Kiểu thường dùng | Precision | Có tự giữ zone ID nguồn không? |
+| Storage System | Common Type | Precision | Preserves Source Zone ID Automatically? |
 |---|---|---|---|
-| MongoDB | BSON Date (signed int64 epoch milliseconds) | Mili giây | Không |
-| Redis | String/bytes/hash do ứng dụng serialize | Tùy codec: có thể giữ nano | Chỉ khi chủ động lưu |
-| Cassandra | CQL <code>timestamp</code> | Mili giây | Không |
-| Neo4j | <code>datetime</code> | Có thể biểu diễn nano giây | Có thể giữ zone/offset của temporal value; cần kiểm tra mapper |
-| Cassandra <code>date</code> | Ngày lịch | Đơn vị ngày | Không áp dụng |
-| Cassandra <code>time</code> | Giờ trong ngày | Nano giây trong ngày | Không |
-| Neo4j <code>localdatetime</code> | Ngày giờ không offset/zone | Có phần nano | Không có instant nếu thiếu zone |
+| MongoDB | BSON Date (signed int64 epoch milliseconds) | Milliseconds | No |
+| Redis | Application-serialized string/bytes/hash | Codec-dependent: can retain nanoseconds | Only if explicitly stored |
+| Cassandra | CQL <code>timestamp</code> | Milliseconds | No |
+| Neo4j | <code>datetime</code> | Can represent nanoseconds | Can keep temporal offset/zone; verify mapper behavior |
+| Cassandra <code>date</code> | Calendar date | Day granularity | Not applicable |
+| Cassandra <code>time</code> | Time of day | Nanoseconds within day | No |
+| Neo4j <code>localdatetime</code> | Date/time without offset/zone | Has nanoseconds | No instant without a zone |
 
-Precision của kiểu dữ liệu **không** đồng nghĩa đồng hồ máy chủ thực sự đo được nano giây. Việc lưu một số có 9 chữ số phần thập phân không chứng minh nguồn dữ liệu đã có độ chính xác vật lý tương ứng.
+Type precision **does not** mean the host clock actually measures true nanoseconds. Storing nine fractional digits does not prove the source had corresponding physical clock accuracy.
 
-## 6. MongoDB: BSON Date lưu một instant đến mili giây
+## 6. MongoDB: BSON Date Stores an Instant to Milliseconds
 
-### 6.1. Document minh họa
+### 6.1. Illustrative Document
 
 ~~~javascript
 {
@@ -213,13 +213,13 @@ Precision của kiểu dữ liệu **không** đồng nghĩa đồng hồ máy c
 }
 ~~~
 
-BSON Date giữ epoch milliseconds; cách hiển thị UTC/ISO của công cụ quản trị không chứng minh dữ liệu có chứa zone ID. Field <code>sourceZoneId</code> là metadata độc lập. <code>businessDate</code> ở dạng chuỗi <code>yyyy-MM-dd</code> chỉ là lựa chọn schema được công bố, không phải BSON Date.
+BSON Date holds epoch milliseconds; the UTC/ISO formatting shown by admin tools does not mean the stored value contains a zone ID. The <code>sourceZoneId</code> field is independent metadata. Storing <code>businessDate</code> as a <code>yyyy-MM-dd</code> string is a documented schema choice, not a BSON Date.
 
-MongoDB còn có BSON <code>Timestamp</code>, chủ yếu dùng cho những ngữ cảnh nội bộ như replication/oplog. Không thay BSON Date của sự kiện nghiệp vụ bằng BSON Timestamp chỉ vì tên có chữ “timestamp”.
+MongoDB also has a BSON <code>Timestamp</code> type, primarily used for internal contexts such as replication/oplog. Do not replace BSON Date for business events with BSON Timestamp just because the name contains "timestamp."
 
-### 6.2. Java lưu và đọc lại
+### 6.2. Saving and Reading Back in Java
 
-Ví dụ với MongoDB Java Sync Driver, dùng <code>java.util.Date</code> tại biên adapter. Client/collection được quản lý bên ngoài:
+Example with MongoDB Java Sync Driver, using <code>java.util.Date</code> at the adapter boundary (client/collection managed externally):
 
 ~~~java
 import com.mongodb.client.MongoCollection;
@@ -257,11 +257,11 @@ final class MongoEventTimeAdapter {
 }
 ~~~
 
-<code>Date.from(original)</code> làm mất phần nano dưới milli giây. Với mẫu <code>.123456789</code>, kết quả hợp lệ là <code>.123Z</code>. Nếu dịch vụ bắt buộc bảo toàn nano, lưu thêm biểu diễn chuẩn (ví dụ ISO string hoặc cặp epoch seconds + nano) và xác định rõ nguồn sự thật, khóa sắp xếp, index và quy tắc đồng bộ giữa các field.
+<code>Date.from(original)</code> discards nanoseconds below one millisecond. For the sample <code>.123456789</code>, the valid stored result is <code>.123Z</code>. If a service strictly requires preserving nanoseconds, store an additional canonical representation (such as an ISO string or epoch seconds + nano pair) and define the source of truth, sort keys, indexes, and synchronization rules between fields.
 
-### 6.3. Truy vấn đúng ranh giới
+### 6.3. Querying Boundaries Accurately
 
-Dùng khoảng nửa mở <code>[startInclusive, endExclusive)</code>:
+Use a half-open interval <code>[startInclusive, endExclusive)</code>:
 
 ~~~java
 import static com.mongodb.client.model.Filters.and;
@@ -277,20 +277,20 @@ var filter = and(
 );
 ~~~
 
-Khi lọc/sắp xếp theo đơn hàng, cân nhắc index trên các field filter/order như <code>orderId</code>, <code>occurredAt</code> và ID làm tie-breaker. Xác minh query plan và dữ liệu thật thay vì suy rằng mọi truy vấn thời gian đều chạy nhanh nhờ có một index chung.
+When filtering/sorting by order, consider indexes on filter/order fields such as <code>orderId</code>, <code>occurredAt</code>, and ID as a tie-breaker. Verify the query plan against real data rather than assuming every time query runs fast with a generic index.
 
-## 7. Redis: kiểu thời gian do serializer của ứng dụng quyết định
+## 7. Redis: Temporal Format Is Determined by the Application Serializer
 
-Redis không có một kiểu dữ liệu instant phổ quát kiểu <code>java.time.Instant</code>. Value có thể là chuỗi ISO, số epoch, JSON hay cấu trúc hash.
+Redis has no universal instant type like <code>java.time.Instant</code>. Values may be ISO strings, epoch numbers, JSON, or hash fields.
 
-| Codec | Giữ nano giây? | Hạn chế |
+| Codec | Preserves Nanoseconds? | Limitations |
 |---|---|---|
-| ISO-8601 UTC string, ví dụ <code>2026-11-29T03:15:30.123456789Z</code> | Có | Phải parse thống nhất; không trộn format |
-| Số nguyên epoch milliseconds | Không | Đơn vị phải được ghi rõ |
-| Cặp <code>epochSeconds</code> và <code>nanoAdjustment</code> | Có | Cần schema/validation |
-| JSON view chứa timestamp | Theo cấu hình | Có thể mất precision khi qua JavaScript Number hoặc mapper |
+| ISO-8601 UTC string, e.g. <code>2026-11-29T03:15:30.123456789Z</code> | Yes | Must parse consistently; never mix formats |
+| Epoch milliseconds integer | No | Unit must be clearly documented |
+| Pair <code>epochSeconds</code> and <code>nanoAdjustment</code> | Yes | Requires schema/validation |
+| JSON view containing timestamp | Per configuration | Can lose precision through JavaScript Number or mappers |
 
-### 7.1. Java với Lettuce: giữ nano bằng ISO-8601
+### 7.1. Java with Lettuce: Preserving Nanoseconds via ISO-8601
 
 ~~~java
 import io.lettuce.core.api.sync.RedisCommands;
@@ -315,27 +315,27 @@ final class RedisEventTimeAdapter {
 }
 ~~~
 
-<code>Instant.toString()</code> và <code>Instant.parse()</code> có thể round-trip cùng nanoseconds nếu adapter không cắt chuỗi. <code>null</code> ở ví dụ biểu thị key không tồn tại, không đồng nghĩa nguồn sự thật không có sự kiện; nếu Redis là cache cần chính sách cache miss.
+<code>Instant.toString()</code> and <code>Instant.parse()</code> can round-trip full nanoseconds if the adapter does not truncate the string. Returning <code>null</code> in this example indicates the key does not exist, not that the source of truth lacks the event; if Redis is a cache, handle cache misses explicitly.
 
-### 7.2. Redis TTL không phải timestamp của value
+### 7.2. Redis TTL Is Not a Value Timestamp
 
-<code>EX</code> chỉ TTL theo **giây**, <code>PX</code> theo **mili giây**. Cơ chế key expiration chỉ quản lý vòng đời khóa; nó không thay thế field <code>occurredAt</code> hay <code>expiresAt</code> của nghiệp vụ.
+<code>EX</code> specifies TTL in **seconds**, <code>PX</code> in **milliseconds**. Key expiration manages only key lifecycle; it does not replace business fields like <code>occurredAt</code> or <code>expiresAt</code>.
 
 ~~~java
 redis.setex("cache:event:evt-1001", 60, "cached-view");
 ~~~
 
-Lệnh trên đặt key sống tối đa theo chính sách Redis khoảng 60 giây; nó không biểu diễn thời điểm sự kiện xảy ra. Cache có thể bị eviction trước TTL tùy cấu hình, nên cache miss phải được xử lý riêng.
+This command sets the key to live for approximately 60 seconds under Redis eviction/expiration policies; it does not represent when the event occurred. Cache entries can also be evicted before TTL depending on memory configuration, so cache misses must be handled independently.
 
-### 7.3. Sorted set score và timestamp
+### 7.3. Sorted Set Scores and Timestamps
 
-Redis sorted set dùng score dạng double. Epoch milliseconds hiện đại nằm trong phạm vi số nguyên chính xác của double, còn epoch nanoseconds hiện đại thì không. Nếu xếp theo score milliseconds, những sự kiện trong cùng milli giây phải có khóa/tie-breaker hoặc quy ước thứ tự riêng; không suy rằng score tạo ra thứ tự nhân quả toàn cục.
+Redis sorted sets use double-precision scores. Modern epoch milliseconds fit within `double`'s exact integer range, whereas modern epoch nanoseconds do not. When ordering by millisecond score, events sharing the same millisecond require a distinct key/tie-breaker or ordering convention; never assume scores establish global causal order.
 
-## 8. Cassandra: timestamp milli giây và partition theo thời gian
+## 8. Cassandra: Millisecond Timestamps and Time-Based Partitions
 
-### 8.1. Thiết kế table
+### 8.1. Table Design
 
-Ví dụ truy vấn sự kiện theo khách và ngày UTC:
+Example querying events by customer and UTC day:
 
 ~~~sql
 CREATE TABLE shop.event_by_customer_day (
@@ -348,11 +348,11 @@ CREATE TABLE shop.event_by_customer_day (
 ) WITH CLUSTERING ORDER BY (occurred_at DESC, event_id ASC);
 ~~~
 
-<code>day_utc</code> là bucket theo ngày UTC; <code>occurred_at</code> là instant ở độ chính xác milli giây; <code>event_id</code> tránh trùng primary key khi hai sự kiện trùng millisecond. UUID ở đây tạo thứ tự phụ ổn định theo cách database so sánh, không chứng minh thời điểm nào xảy ra trước.
+<code>day_utc</code> is a UTC day bucket; <code>occurred_at</code> is an instant at millisecond precision; <code>event_id</code> prevents primary-key collisions when two events share a millisecond. The UUID provides a stable secondary ordering per database comparison, not proof of which event happened first.
 
-Nếu partition theo ngày vẫn quá lớn, cần chia bucket dựa trên khối lượng truy cập thực tế. Cũng phải xem consistency level, clustering/query patterns và TTL nếu áp dụng.
+If daily partitions still grow too large, adjust bucketing based on actual traffic volume. Also evaluate consistency levels, clustering/query patterns, and TTL where applicable.
 
-### 8.2. Java với Apache Cassandra Java Driver 4.x
+### 8.2. Java with Apache Cassandra Java Driver 4.x
 
 ~~~java
 import com.datastax.oss.driver.api.core.CqlSession;
@@ -401,21 +401,21 @@ final class CassandraEventTimeAdapter {
 }
 ~~~
 
-Giả định <code>CqlSession</code> đã được cấu hình keyspace <code>shop</code>. CQL <code>timestamp</code> hỗ trợ <code>Instant</code> trong Java Driver 4.x, nhưng phần dưới milli giây không giữ được. Chuẩn hóa <code>millis</code> trước khi đưa vào clustering key giúp query theo giá trị vừa ghi nhất quán với representation được lưu.
+This assumes <code>CqlSession</code> is already configured for keyspace <code>shop</code>. CQL <code>timestamp</code> supports <code>Instant</code> in Java Driver 4.x, though sub-millisecond parts are not preserved. Normalizing <code>millis</code> before using it in the clustering key ensures queries for the just-written value match the stored representation.
 
-### 8.3. Các temporal type cần phân biệt
+### 8.3. Temporal Types to Distinguish
 
-- <code>date</code> là ngày lịch, không phải thời điểm trên timeline.
-- <code>time</code> là giờ trong ngày với độ phân giải nano giây, không chứa ngày/zone.
-- <code>timestamp</code> là instant với precision milli giây.
-- <code>timeuuid</code> là UUID phiên bản 1 chứa thành phần thời gian ở đơn vị cấu trúc 100 ns, nhưng không đảm bảo nguồn đồng hồ chính xác 100 ns hoặc thứ tự toàn cục.
-- <code>duration</code> có thành phần lịch như tháng/ngày và nanosecond; không ép máy móc “một tháng” thành một số mili giây cố định.
+- <code>date</code> is a calendar date, not a point on the timeline.
+- <code>time</code> is time of day with nanosecond resolution, without date or zone.
+- <code>timestamp</code> is an instant with millisecond precision.
+- <code>timeuuid</code> is a version 1 UUID containing a 100-ns time component, yet it guarantees neither true 100-ns clock accuracy nor global ordering.
+- <code>duration</code> contains calendar components such as months/days plus nanoseconds; never mechanically convert "one month" into a fixed number of milliseconds.
 
-Cassandra TTL được xác định bằng giây; hết TTL liên quan tombstone/compaction theo mô hình phân tán, không đồng nghĩa xóa vật lý chính xác tại thời điểm nghiệp vụ yêu cầu.
+Cassandra TTL is specified in seconds; TTL expiration involves tombstones and compaction under a distributed storage model, and does not mean physical deletion occurs at an exact business deadline.
 
-## 9. Neo4j: datetime giữ instant, localdatetime không có zone
+## 9. Neo4j: `datetime` Holds an Instant, `localdatetime` Has No Zone
 
-Neo4j cung cấp các temporal type như <code>date</code>, <code>time</code>, <code>datetime</code>, <code>localtime</code> và <code>localdatetime</code>.
+Neo4j provides temporal types including <code>date</code>, <code>time</code>, <code>datetime</code>, <code>localtime</code>, and <code>localdatetime</code>.
 
 ~~~cypher
 CREATE (e:OrderEvent {
@@ -425,9 +425,9 @@ CREATE (e:OrderEvent {
 })
 ~~~
 
-<code>datetime</code> trong ví dụ chứa ngày giờ có offset và phần nano; <code>sourceZoneId</code> là metadata riêng để tái hiện vùng mà hệ thống nguồn sử dụng. <code>localdatetime</code> không có offset/zone và không thể chuyển thành instant duy nhất nếu không bổ sung quy tắc vùng.
+<code>datetime</code> in this example contains a date/time with offset and nanoseconds; <code>sourceZoneId</code> is separate metadata for reconstructing the zone used by the source system. <code>localdatetime</code> lacks offset/zone and cannot be converted into a unique instant without supplying zone rules.
 
-### 9.1. Java với Neo4j Java Driver
+### 9.1. Java with the Neo4j Java Driver
 
 ~~~java
 import org.neo4j.driver.Session;
@@ -461,11 +461,11 @@ final class Neo4jEventTimeAdapter {
 }
 ~~~
 
-Adapter dùng <code>ZonedDateTime</code> UTC để bind thuộc tính Neo4j <code>datetime</code>. Với kiểu này có thể kiểm thử round-trip đủ nano giây mà không phải đi qua epoch milliseconds. Khi yêu cầu giữ tên vùng gốc, so sánh riêng zone ID, không chỉ <code>toInstant()</code>.
+The adapter uses UTC <code>ZonedDateTime</code> to bind the Neo4j <code>datetime</code> property. This allows round-trip testing with full nanoseconds without passing through epoch milliseconds. When the original zone name must be preserved, compare the zone ID separately rather than checking <code>toInstant()</code> alone.
 
-Managed transaction callback có thể được driver retry trong một số trường hợp. Chỉ nên đặt thao tác database an toàn bên trong callback; không gắn side effect bên ngoài như gửi email hoặc gọi thanh toán không có idempotency.
+Managed transaction callbacks may be retried by the driver in certain failure scenarios. Place only safe database operations inside the callback; avoid non-idempotent external side effects such as sending emails or charging payments.
 
-### 9.2. Truy vấn theo khoảng thời gian
+### 9.2. Querying by Time Range
 
 ~~~cypher
 MATCH (e:OrderEvent)
@@ -476,13 +476,13 @@ ORDER BY occurredAt, id
 LIMIT $limit
 ~~~
 
-Các tham số start/end phải được bind đúng kiểu temporal, ví dụ <code>ZonedDateTime</code> UTC. Với tập dữ liệu lớn, xác minh index và execution plan. Không trộn <code>datetime</code> với <code>localdatetime</code> mà không định nghĩa rõ phép chuyển đổi.
+Start/end parameters must be bound with matching temporal types, such as UTC <code>ZonedDateTime</code>. For large datasets, verify indexes and execution plans. Never mix <code>datetime</code> and <code>localdatetime</code> without defining explicit conversion rules.
 
-## 10. API và JSON là một chặng của round-trip
+## 10. APIs and JSON Are Part of the Round-Trip
 
-Khi API trung gian serialize <code>Instant</code> sang JSON rồi một consumer khác lại parse, việc mất precision có thể xảy ra trước khi đến database.
+When an intermediate API serializes <code>Instant</code> to JSON and another consumer parses it back, precision loss can occur before data ever reaches the database.
 
-### 10.1. Hợp đồng API đề xuất
+### 10.1. Recommended API Contract
 
 ~~~json
 {
@@ -493,9 +493,9 @@ Khi API trung gian serialize <code>Instant</code> sang JSON rồi một consumer
 }
 ~~~
 
-Với chuỗi ISO-8601 có <code>Z</code>, <code>occurredAt</code> là một instant UTC; <code>sourceZoneId</code> giữ thông tin vùng gốc; <code>businessDate</code> là ngày lịch theo nghiệp vụ. Nếu gửi số epoch, đặt tên có đơn vị như <code>occurredAtEpochMillis</code>.
+With an ISO-8601 string ending in <code>Z</code>, <code>occurredAt</code> is a UTC instant; <code>sourceZoneId</code> retains original zone information; <code>businessDate</code> is the business calendar date. If sending numeric epochs, include the unit in the field name, such as <code>occurredAtEpochMillis</code>.
 
-### 10.2. Jackson và Java Time module
+### 10.2. Jackson and the Java Time Module
 
 ~~~java
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -507,9 +507,9 @@ ObjectMapper mapper = new ObjectMapper()
         .disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS);
 ~~~
 
-Cần dependency <code>jackson-datatype-jsr310</code> tương thích với phiên bản Jackson của dự án. Việc cấu hình serializer vẫn phải đi cùng test: đọc đầu vào có <code>Z</code> hay offset, round-trip giữ bao nhiêu chữ số phần giây và ứng dụng có tự chuyển qua default timezone hay không.
+Ensure the <code>jackson-datatype-jsr310</code> dependency matches the project's Jackson version. Serializer configuration must still be paired with tests verifying inputs with <code>Z</code> or offsets, fractional-second preservation across round-trips, and that the application does not apply the machine's default time zone.
 
-### 10.3. Cùng instant nhưng khác chuỗi
+### 10.3. Same Instant, Different Strings
 
 ~~~text
 2026-11-29T03:15:30Z
@@ -517,14 +517,14 @@ Cần dependency <code>jackson-datatype-jsr310</code> tương thích với phiê
 2026-11-28T22:15:30-05:00
 ~~~
 
-Ba giá trị đều biểu diễn cùng một instant. Không so sánh chuỗi nguyên bản để kiểm tra “cùng thời điểm”. Dùng <code>Instant</code> sau khi parse. Nếu ứng dụng cần giữ cách người dùng nhập ban đầu, lưu thêm offset, zone ID hoặc nguyên văn input theo quy tắc dữ liệu của hệ thống.
+All three values represent the exact same instant. Never compare raw strings to check for "the same moment in time"—parse them into <code>Instant</code> first. If the application needs to preserve how the user originally entered the time, store the offset, zone ID, or raw input string separately per system rules.
 
-## 11. DST: có local time không tồn tại hoặc xuất hiện hai lần
+## 11. DST: Local Times That Do Not Exist or Occur Twice
 
-Các vùng có giờ mùa hè có thể tạo ra thời điểm theo đồng hồ địa phương không hợp lệ hoặc mơ hồ. Ở <code>America/New_York</code> năm 2026:
+Regions observing Daylight Saving Time can produce local clock times that are invalid or ambiguous. In <code>America/New_York</code> in 2026:
 
-- <code>2026-03-08T02:30</code> không tồn tại, vì đồng hồ nhảy từ 02:00 lên 03:00.
-- <code>2026-11-01T01:30</code> xuất hiện hai lần khi đồng hồ lùi từ 02:00 về 01:00.
+- <code>2026-03-08T02:30</code> does not exist, because clocks spring forward from 02:00 to 03:00.
+- <code>2026-11-01T01:30</code> occurs twice, when clocks fall back from 02:00 to 01:00.
 
 ~~~java
 import java.time.LocalDateTime;
@@ -545,15 +545,15 @@ List<ZoneOffset> overlapOffsets =
 System.out.println(overlapOffsets.size()); // 2
 ~~~
 
-Một lịch họp “01:30 ngày 01/11 tại New York” cần lựa chọn lần thứ nhất hay thứ hai; một lịch “02:30 ngày 08/03” cần quy tắc xử lý giờ không tồn tại. Mặc định của <code>LocalDateTime.atZone()</code> không tự thay thế cho quyết định nghiệp vụ.
+A meeting scheduled for "01:30 on Nov 1 in New York" must specify whether it means the first or second occurrence; "02:30 on Mar 8" requires a policy for nonexistent times. The default behavior of <code>LocalDateTime.atZone()</code> does not substitute for a business decision.
 
-### 11.1. Lịch lặp theo vùng khác Duration 24 giờ
+### 11.1. Zone-Based Recurring Schedules Differ from 24-Hour Durations
 
-Lịch “09:00 mỗi ngày ở New York” nên giữ <code>LocalTime</code> + <code>ZoneId</code> + quy tắc lặp. Không tính lần chạy tiếp theo bằng cách luôn cộng <code>Duration.ofHours(24)</code> vào instant trước đó, vì ngày chuyển DST có thể dài 23 hoặc 25 giờ. Nếu múi giờ thay đổi do chính sách quốc gia, quy tắc tương lai có thể được cập nhật trong timezone database.
+A schedule of "09:00 every day in New York" should store <code>LocalTime</code> + <code>ZoneId</code> + recurrence rules. Never compute the next run by always adding <code>Duration.ofHours(24)</code> to the previous instant, because DST transition days can be 23 or 25 hours long. If national time-zone policies change, future rules can be updated in the time-zone database.
 
-## 12. Tính khoảng ngày nghiệp vụ trong UTC
+## 12. Computing Business-Date Intervals in UTC
 
-Người dùng hỏi “sự kiện ngày 29/11 tại Việt Nam” không có nghĩa ngày 29/11 theo UTC. Tính khoảng thời gian chính xác:
+A user asking for "events on Nov 29 in Vietnam" does not mean Nov 29 in UTC. Compute the exact interval:
 
 ~~~java
 import java.time.Instant;
@@ -574,56 +574,56 @@ System.out.println(endExclusive);
 // 2026-11-29T17:00:00Z
 ~~~
 
-Truy vấn dùng:
+Query condition:
 
 ~~~text
 occurredAt >= startInclusive
 AND occurredAt < endExclusive
 ~~~
 
-Khoảng nửa mở tránh đếm trùng sự kiện nằm đúng 00:00 của ngày tiếp theo. Với vùng có DST, **không** mặc định <code>endExclusive = startInclusive + 24 hours</code>; ngày 08/03/2026 ở New York dài 23 giờ, còn ngày 01/11/2026 dài 25 giờ.
+A half-open interval avoids double-counting events occurring exactly at 00:00 of the next day. In DST zones, **never** assume <code>endExclusive = startInclusive + 24 hours</code>; in New York, 2026-03-08 is 23 hours long and 2026-11-01 is 25 hours long.
 
-### 12.1. Ứng dụng với từng datastore
+### 12.1. Applying This to Each Datastore
 
-| Datastore | Hướng xử lý | Lưu ý |
+| Datastore | Approach | Notes |
 |---|---|---|
-| MongoDB | <code>$gte</code>/<code>$lt</code> trên BSON Date | Giới hạn milli giây; index cho filter/sort |
-| Redis | Filter timestamp lưu trong value hoặc score sorted set | Key TTL không phải bộ lọc ngày |
-| Cassandra | Query partition/bucket liên quan rồi filter clustering | Một ngày địa phương có thể giao hai partition ngày UTC |
-| Neo4j | Truy vấn <code>datetime</code> bằng start/end bind kiểu temporal | Giữ cùng timeline; không nhầm localdatetime |
+| MongoDB | <code>$gte</code>/<code>$lt</code> on BSON Date | Millisecond limit; index for filter/sort |
+| Redis | Filter timestamps stored in values or sorted-set scores | Key TTL is not a date filter |
+| Cassandra | Query relevant partitions/buckets, then filter clustering column | One local day can span two UTC day partitions |
+| Neo4j | Query <code>datetime</code> with temporally typed start/end parameters | Keep on the same timeline; do not confuse with `localdatetime` |
 
-Nếu Cassandra partition theo <code>day_utc</code>, một ngày ở Việt Nam sẽ cắt qua hai ngày UTC. Ứng dụng phải query cả hai partition và gộp đúng thứ tự, hoặc thiết kế read model theo <code>businessDate</code> nếu workload đủ lớn để biện minh.
+If Cassandra partitions by <code>day_utc</code>, one day in Vietnam spans two UTC days. The application must query both partitions and merge in order, or maintain a read model partitioned by <code>businessDate</code> if workload justifies it.
 
-## 13. Timestamp không tự cung cấp thứ tự nhân quả
+## 13. Timestamps Alone Do Not Guarantee Causal Ordering
 
-Hai sự kiện có thể xảy ra trong cùng milli giây. Một sự kiện sinh trước có thể tới service sau; hai node có thể có clock skew. Vì thế <code>ORDER BY occurredAt</code> không tự bảo đảm thứ tự phát sinh toàn cục.
+Two events can occur within the same millisecond. An earlier event can arrive at the service later; two nodes can experience clock skew. Therefore, <code>ORDER BY occurredAt</code> alone does not guarantee global event order.
 
-Các cơ chế bổ sung tùy yêu cầu:
+Additional mechanisms depending on requirements:
 
-1. **Sequence/version theo aggregate**, chẳng hạn version của một đơn tăng từ 1 lên 2.
-2. **ID làm tie-breaker** để phân trang ổn định khi timestamp trùng, nhưng không giả định ID bất kỳ phản ánh thứ tự xảy ra.
-3. **Offset/position của event log** nếu hệ thống phát sự kiện có bảo đảm thứ tự tương ứng.
-4. **Logical clock hoặc giao thức đồng bộ** nếu cần suy ra quan hệ nhân quả.
-5. **Giám sát clock skew** để phát hiện nguồn dữ liệu không đáng tin cậy.
+1. **Per-aggregate sequence/version**, such as an order version incrementing from 1 to 2.
+2. **ID tie-breaker** for deterministic pagination when timestamps collide, without assuming an arbitrary ID reflects real-world order.
+3. **Event log offset/position** if the event broker provides ordering guarantees.
+4. **Logical clocks or coordination protocols** when causal relationships must be inferred.
+5. **Clock-skew monitoring** to detect unreliable time sources.
 
-Với Cassandra, timestamp milli kết hợp <code>event_id</code> giúp tránh trùng primary key. Với MongoDB và Neo4j, ORDER BY có thể kết hợp <code>occurredAt, id</code> để kết quả ổn định. Đây là thứ tự kỹ thuật để truy vấn, không tự chứng minh “sự kiện A xảy ra trước B” trong thế giới thực.
+In Cassandra, millisecond timestamps paired with <code>event_id</code> prevent primary-key collisions. In MongoDB and Neo4j, `ORDER BY` can pair <code>occurredAt, id</code> for stable results. This establishes a deterministic technical query order, not proof that "event A happened before B" in the real world.
 
-## 14. expiresAt và TTL là hai hợp đồng khác nhau
+## 14. `expiresAt` and TTL Are Two Different Contracts
 
-Ví dụ mã xác nhận chỉ có hiệu lực đến <code>expiresAt</code>. Ba mốc cần phân biệt:
+Consider a verification code valid until <code>expiresAt</code>. Three distinct milestones must be separated:
 
-1. **Hết hiệu lực nghiệp vụ:** từ lúc nào không được chấp nhận?
-2. **Không còn xuất hiện trong truy vấn:** truy vấn đã filter đúng chưa?
-3. **Xóa vật lý:** dữ liệu được TTL/cleanup dọn khi nào?
+1. **Business expiration:** from what moment must it no longer be accepted?
+2. **Absence from queries:** do queries filter expired items accurately?
+3. **Physical deletion:** when does TTL/background cleanup remove the data?
 
-| Datastore | Cơ chế dọn | Giới hạn |
+| Datastore | Cleanup Mechanism | Limitations |
 |---|---|---|
-| MongoDB | TTL index và tiến trình xóa nền | Không được giả định xóa chính xác tại mili giây hết hạn |
-| Redis | Key expiration, có thể eviction theo chính sách bộ nhớ | Cache miss không chứng minh nghiệp vụ chưa từng xảy ra |
-| Cassandra | TTL tính theo giây; tombstone và compaction | Cleanup vật lý có thể diễn ra sau khi hết TTL |
-| Neo4j | Job/query cleanup hoặc giải pháp phù hợp hệ thống | Không mặc định có TTL tự động cho mọi node/relationship |
+| MongoDB | TTL index and background deletion thread | Never assume deletion occurs at the exact expiration millisecond |
+| Redis | Key expiration, plus potential memory eviction | A cache miss does not prove the business event never occurred |
+| Cassandra | TTL in seconds; tombstones and compaction | Physical cleanup may happen after TTL expires |
+| Neo4j | Cleanup job/query or system-specific mechanism | No built-in automatic TTL across arbitrary nodes/relationships |
 
-Logic nghiệp vụ phải kiểm tra rõ ràng:
+Business logic must check expiration explicitly:
 
 ~~~java
 import java.time.Clock;
@@ -634,35 +634,35 @@ boolean isExpired(Instant expiresAt, Clock clock) {
 }
 ~~~
 
-Ở thời điểm <code>now >= expiresAt</code> phải từ chối theo hợp đồng nghiệp vụ, dù bản ghi chưa được dọn. Dùng TTL để quản lý retention/tài nguyên, dùng <code>expiresAt</code> để đánh giá hiệu lực.
+Once <code>now >= expiresAt</code>, the system must reject per business contract even if the record has not yet been purged. Use TTL for retention/resource management, and use <code>expiresAt</code> to evaluate validity.
 
-Nếu yêu cầu “hết hạn lúc cuối ngày địa phương”, hãy chuyển <code>LocalDate</code> + <code>ZoneId</code> thành instant kết thúc ngày. Nếu yêu cầu “sống thêm 30 phút”, hãy dùng <code>Duration</code>; không cộng ngày giờ địa phương một cách mơ hồ.
+If a rule says "expires at the end of the local day," convert <code>LocalDate</code> + <code>ZoneId</code> to the end-of-day instant. If a rule says "valid for 30 more minutes," use <code>Duration</code>; never add durations ambiguously to local date-times.
 
-## 15. Migration dữ liệu thời gian cũ
+## 15. Migrating Legacy Temporal Data
 
-| Dữ liệu cũ | Nguy cơ | Cách xử lý |
+| Legacy Data | Risk | Mitigation |
 |---|---|---|
-| <code>"2026-11-29 10:15:30"</code> không offset | Không biết là UTC hay giờ địa phương | Xác minh nguồn/timezone trước khi chuyển |
-| Epoch số không có đơn vị | Nhầm giây và milli giây | Tìm schema/tài liệu producer và test mẫu |
-| BSON Date chuyển thành LocalDateTime | Có thể tái diễn giải theo default timezone | Chuyển thành Instant trước |
-| Timestamp milli được đổi sang nano | Không thể phục hồi precision đã mất | Đánh dấu precision nguồn; không thêm “độ chính xác giả” |
-| Lịch lặp chỉ còn instant UTC | Mất ý định giờ địa phương/zone | Tìm metadata nguồn hoặc xử lý trường hợp không chắc chắn |
-| Trường <code>expiresAt</code> và TTL trộn nghĩa | Làm thay đổi quy tắc hiệu lực | Phân tách hiệu lực và retention |
+| <code>"2026-11-29 10:15:30"</code> without offset | Unknown whether UTC or local time | Verify source/time zone before converting |
+| Numeric epoch without unit | Confusing seconds and milliseconds | Check producer schema/docs and test samples |
+| BSON Date converted to `LocalDateTime` | May be reinterpreted in machine default time zone | Convert to `Instant` first |
+| Millisecond timestamp converted to nanoseconds | Cannot recover lost precision | Mark source precision; do not fabricate precision |
+| Recurring schedule with only UTC instant | Lost local time / zone intent | Find source metadata or flag uncertain cases |
+| <code>expiresAt</code> and TTL conflated | Alters validity rules | Separate validity checks from retention |
 
-Quy trình migration:
+Migration workflow:
 
-1. Kiểm kê kiểu, đơn vị, độ chính xác và vùng thời gian của producer cũ.
-2. Xác minh các mẫu quanh thời điểm chuyển ngày, DST, trước năm 1970 và ngày nhuận.
-3. Viết hàm chuyển đổi thuần và test cho invalid/ambiguous input; không tự gán UTC nếu nguồn thiếu thông tin.
-4. Thêm schema mới tương thích, backfill theo batch có thể resume.
-5. Đối chiếu round-trip, thống kê dữ liệu theo khoảng thời gian và kiểm tra các edge case.
-6. Chuyển write/read path có giám sát; giữ khả năng rollback nếu định dạng mới chưa được mọi consumer hỗ trợ.
+1. Inventory types, units, precision, and time zones of legacy producers.
+2. Verify samples around midnight rollovers, DST transitions, pre-1970 dates, and leap days.
+3. Write pure conversion functions and test invalid/ambiguous inputs; never default to UTC when source zone is missing.
+4. Deploy compatible schema additions and run resumable batch backfills.
+5. Reconcile round-trips, interval counts, and edge cases.
+6. Cut over write/read paths with monitoring; preserve rollback capability until all consumers support the new format.
 
-Nếu không xác định chắc timezone nguồn, trạng thái “không rõ” thường chính xác hơn việc tạo ra một instant giả có vẻ đáng tin.
+When the source zone cannot be confirmed, an "unknown" state is usually safer than fabricating a plausible-looking instant.
 
-## 16. Unit test và integration test round-trip
+## 16. Round-Trip Unit and Integration Tests
 
-### 16.1. Kiểm thử chuyển đổi epoch millis
+### 16.1. Testing Epoch Millisecond Conversion
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -693,9 +693,9 @@ class InstantRoundTripTest {
 }
 ~~~
 
-Đây chỉ là test Java, chưa chứng minh việc persist/deserialize của driver. Cần chạy cùng testcase với datastore thật để xác minh BSON/CQL/Redis codec/Neo4j temporal.
+These are Java-only tests and do not prove driver persistence/deserialization. Run matching test cases against real datastores to verify BSON, CQL, Redis codecs, and Neo4j temporal types.
 
-### 16.2. Kiểm thử ngày nghiệp vụ
+### 16.2. Testing Business Dates
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -721,88 +721,88 @@ class BusinessDateTest {
 }
 ~~~
 
-### 16.3. Ma trận test theo datastore
+### 16.3. Datastore Test Matrix
 
 | Test | MongoDB | Redis | Cassandra | Neo4j |
 |---|---|---|---|---|
-| Ghi <code>.123456789</code> | Mong đợi <code>.123</code> với BSON Date | ISO string có thể giữ đủ nano | <code>timestamp</code> còn <code>.123</code> | <code>datetime</code> có thể giữ nano |
-| Cùng instant nhưng khác offset | Đối chiếu epoch milliseconds | Chuẩn hóa <code>Instant</code> từ codec | Đối chiếu milli UTC | So <code>toInstant()</code> |
-| Ranh giới ngày nghiệp vụ | <code>$gte/$lt</code> đúng | Query theo timestamp/score đúng đơn vị | Query bucket UTC liên quan | Bind temporal start/end |
-| Hai sự kiện cùng milli | Thêm ID phụ cho sort | Member/tie-breaker rõ | Clustering thêm event ID | ORDER BY thêm ID |
-| TTL và expiresAt | Không tin TTL xóa tức thời | Không tin key tồn tại là còn hiệu lực | TTL giây và tombstone | Cleanup riêng |
-| Dữ liệu sai format | Mapping fail rõ | Parse fail rõ | Type/bind fail rõ | Temporal type mismatch fail rõ |
+| Write <code>.123456789</code> | Expect <code>.123</code> with BSON Date | ISO string can retain full nanos | <code>timestamp</code> retains <code>.123</code> | <code>datetime</code> can retain nanos |
+| Same instant, different offsets | Compare epoch milliseconds | Normalize to <code>Instant</code> in codec | Compare UTC millis | Compare <code>toInstant()</code> |
+| Business date boundaries | Correct <code>$gte/$lt</code> | Query timestamp/score in matching unit | Query relevant UTC buckets | Bind temporal start/end |
+| Two events in same millisecond | Add secondary ID to sort | Explicit member/tie-breaker | Clustering includes event ID | `ORDER BY` includes ID |
+| TTL vs. `expiresAt` | Do not assume TTL deletes instantaneously | Do not assume key presence implies validity | Second-level TTL and tombstones | Separate cleanup |
+| Malformed data | Explicit mapping failure | Explicit parse failure | Explicit type/bind failure | Explicit temporal type mismatch failure |
 
-Các case bổ sung: epoch 0, trước 1970, ngày nhuận, nano khác 0, ngày có 23/25 giờ, local time bị DST bỏ qua/lặp lại, serialization qua JSON và clock skew. Nên dùng Testcontainers hoặc môi trường tích hợp tương đương để chạy database thật, đồng thời ghi lại phiên bản driver/server và cấu hình timezone của hệ thống.
+Additional test cases: epoch 0, pre-1970, leap days, non-zero nanoseconds, 23/25-hour DST days, skipped/repeated local times under DST, JSON serialization, and clock skew. Use Testcontainers or equivalent integration environments against real databases, recording driver/server versions and system time-zone settings.
 
-**Bằng chứng round-trip** cần gồm: input Java, representation lưu, representation đọc ra, độ chính xác được kỳ vọng, zone ID được giữ/mất và kết quả assertion. Chỉ log “insert success” không chứng minh dữ liệu thời gian đúng.
+**Round-trip evidence** should capture: Java input, stored representation, read-back representation, expected precision, preserved/lost zone ID, and assertion result. Logging "insert success" alone never proves temporal correctness.
 
-## 17. Bài thực hành tổng hợp: Order Timeline Service
+## 17. Capstone Lab: Order Timeline Service
 
-Dịch vụ Java nhận sự kiện đơn hàng, ghi nguồn chính vào MongoDB, cache view bằng Redis, chiếu hoạt động theo ngày vào Cassandra và ghi quan hệ sự kiện bằng Neo4j.
+A Java service receives order events, writes the authoritative record to MongoDB, caches views in Redis, projects daily activity into Cassandra, and records event relationships in Neo4j.
 
-Hợp đồng chung:
+Shared contract:
 
 ~~~text
-eventId          String/UUID  — ID duy nhất
-orderId          String       — đơn hàng
-occurredAt       Instant      — mốc sự kiện trên timeline UTC
-receivedAt       Instant      — lúc service nhận
-sourceZoneId     IANA ZoneId  — vùng của nguồn (nếu có)
-businessDate     LocalDate    — ngày nghiệp vụ tại vùng đã chọn
-sequenceNumber   long         — thứ tự theo một aggregate, nếu cần
-expiresAt        Instant      — mốc hết hiệu lực, nếu có
+eventId          String/UUID  — unique ID
+orderId          String       — order ID
+occurredAt       Instant      — event time on the UTC timeline
+receivedAt       Instant      — time received by the service
+sourceZoneId     IANA ZoneId  — source region (if present)
+businessDate     LocalDate    — business date in the chosen zone
+sequenceNumber   long         — per-aggregate order, if needed
+expiresAt        Instant      — expiration instant, if applicable
 ~~~
 
-| Nơi lưu | Biểu diễn đề xuất | Quy tắc round-trip |
+| Store | Recommended Representation | Round-Trip Rule |
 |---|---|---|
-| MongoDB chính | BSON Date + sourceZoneId | Mất nano dưới milli, phải ghi rõ |
-| Redis cache | ISO UTC string + TTL riêng | Giữ nano nếu codec không cắt chuỗi |
-| Cassandra projection | CQL timestamp, partition day_utc và event_id | Milli, ID tránh trùng khóa |
-| Neo4j relation/event | datetime + metadata vùng nếu cần | So Instant và kiểm tra riêng zone |
+| Primary MongoDB | BSON Date + `sourceZoneId` | Sub-millisecond nanos lost; must be documented |
+| Redis cache | UTC ISO string + separate TTL | Retains nanos if codec does not truncate |
+| Cassandra projection | CQL timestamp, `day_utc` partition, and `event_id` | Milliseconds; ID prevents key collisions |
+| Neo4j relation/event | `datetime` + zone metadata if needed | Compare `Instant` and check zone separately |
 
-### Yêu cầu thực hành
+### Lab Requirements
 
-1. Tạo <code>Instant.parse("2026-11-29T03:15:30.123456789Z")</code> trong Java.
-2. Ghi và đọc MongoDB BSON Date: so với <code>.123Z</code>.
-3. Ghi và đọc Redis ISO string: so với instant đầy đủ nano.
-4. Ghi và đọc Cassandra <code>timestamp</code>: so với giá trị milli và kiểm tra tie-breaker event ID.
-5. Ghi và đọc Neo4j <code>datetime</code>: so sánh <code>toInstant()</code>, nếu lưu zone thì kiểm tra zone riêng.
-6. Tính biên ngày 29/11/2026 tại Việt Nam: <code>[2026-11-28T17:00:00Z, 2026-11-29T17:00:00Z)</code>.
-7. Tính độ dài ngày ở New York khi chuyển DST, xác nhận có ngày dài 23/25 giờ.
-8. Tạo bản ghi với <code>expiresAt</code> đã qua nhưng chưa bị dọn; API phải đánh giá nó là hết hiệu lực.
-9. Viết ADR ngắn nêu unit, precision, timezone và cách migration/đối soát dữ liệu.
+1. Construct <code>Instant.parse("2026-11-29T03:15:30.123456789Z")</code> in Java.
+2. Write and read MongoDB BSON Date: assert against <code>.123Z</code>.
+3. Write and read Redis ISO string: assert against full nanosecond instant.
+4. Write and read Cassandra <code>timestamp</code>: assert millisecond value and verify the event ID tie-breaker.
+5. Write and read Neo4j <code>datetime</code>: compare <code>toInstant()</code>, and verify zone separately if stored.
+6. Compute the Nov 29, 2026 boundary in Vietnam: <code>[2026-11-28T17:00:00Z, 2026-11-29T17:00:00Z)</code>.
+7. Compute day lengths in New York across DST transitions, confirming 23-hour and 25-hour days.
+8. Create a record whose <code>expiresAt</code> has passed but has not yet been purged; the API must evaluate it as expired.
+9. Write a brief ADR specifying units, precision, time zones, and data migration/reconciliation approach.
 
-Tiêu chí đạt là các phép thử được chạy qua driver thật, có bằng chứng so sánh giá trị trước/sau, không nhầm local time với instant và không dùng TTL làm điều kiện xác định dữ liệu còn hiệu lực.
+Pass criteria: tests execute through real drivers with before/after comparison evidence, never confuse local time with an instant, and never rely on TTL to determine business validity.
 
-## 18. Những sai lầm cần tự phát hiện
+## 18. Mistakes to Catch Yourself On
 
-| Dấu hiệu | Nguyên nhân | Cách sửa |
+| Symptom | Cause | Fix |
 |---|---|---|
-| Hai server parse cùng local datetime thành hai instant khác nhau | Dùng default timezone | Bắt buộc offset/zone từ nguồn |
-| BSON Date mất 456789 nanoseconds | BSON Date chỉ có milli | Chấp nhận/công bố loss hoặc lưu thêm representation |
-| Cassandra timestamp không giữ nano | CQL timestamp là milli | Chuẩn hóa và test theo precision |
-| Redis score làm mất epoch nanos | Score double không giữ đủ số nguyên lớn | Dùng epoch millis hoặc representation khác |
-| Neo4j localdatetime không chuyển được thành instant | Thiếu vùng hoặc offset | Dùng datetime hoặc bổ sung zone rõ ràng |
-| Ngày nghiệp vụ sai khi người dùng ở múi giờ khác | Lọc theo ngày UTC | Tính start/end bằng LocalDate + ZoneId |
-| Lịch hàng ngày lệch khi DST | Cộng cố định 24 giờ | Lưu local schedule, tính lần chạy theo zone |
-| Các sự kiện cùng mili giây không ổn định thứ tự | Chỉ sắp theo timestamp | Thêm event ID hoặc sequence |
-| Token vẫn được chấp nhận sau expiresAt | Trông chờ cleanup nền | Kiểm tra expiresAt trong nghiệp vụ |
-| Migration gán UTC cho chuỗi không offset | Suy đoán sai zone nguồn | Xác minh hoặc đánh dấu không biết |
-| Sau JSON trung gian mất precision | Serializer/mapping đổi sang số hoặc Date | Test toàn đường đi qua codec và API |
+| Two servers parse the same local datetime into different instants | Relying on default time zone | Require offset/zone from the source |
+| BSON Date drops `456789` nanoseconds | BSON Date is millisecond-only | Accept/document loss or store an additional representation |
+| Cassandra `timestamp` drops nanoseconds | CQL `timestamp` is millisecond-only | Normalize and test against expected precision |
+| Redis score loses epoch nanos | `double` score cannot hold very large integers exactly | Use epoch millis or another representation |
+| Neo4j `localdatetime` cannot convert to an instant | Missing zone or offset | Use `datetime` or supply explicit zone |
+| Business date is wrong for users in another time zone | Filtering by UTC date | Compute start/end using `LocalDate` + `ZoneId` |
+| Daily schedules drift across DST | Adding a fixed 24 hours | Store local schedule and compute next run in the zone |
+| Same-millisecond events reorder unstably | Sorting only by timestamp | Add event ID or sequence |
+| Expired tokens still accepted after `expiresAt` | Relying on background cleanup | Check `expiresAt` in business logic |
+| Migration assumes UTC for offset-less strings | Guessing source zone | Verify or mark unknown |
+| Precision lost after intermediate JSON hop | Serializer/mapping converts to number or Date | Test the entire path through codecs and APIs |
 
-## 19. Câu hỏi tự đánh giá
+## 19. Self-Assessment Questions
 
-1. <code>Instant</code> có lưu tên vùng <code>Asia/Ho_Chi_Minh</code> không? Muốn tái hiện vùng người dùng chọn phải làm gì?
-2. Hai chuỗi <code>10:15+07:00</code> và <code>03:15Z</code> cùng ngày có thể biểu diễn cùng instant ra sao?
-3. Vì sao MongoDB BSON Date và Cassandra timestamp thường làm mất phần nano dưới milli giây?
-4. Tại sao Redis có thể giữ đủ nano trong string nhưng sorted set score có thể làm mất precision?
-5. <code>Neo4j datetime</code> khác <code>localdatetime</code> ở ngữ nghĩa instant như thế nào?
-6. Vì sao <code>2026-11-01T01:30</code> tại New York là một giờ địa phương mơ hồ?
-7. Làm sao tính khoảng UTC cho ngày 29/11 tại Việt Nam mà không giả định ngày UTC là cùng ngày?
-8. Vì sao một ngày địa phương ở vùng có DST có thể dài 23 hoặc 25 giờ?
-9. Một timestamp có thể thay thế version/sequence number để bảo đảm thứ tự nhân quả không?
-10. Vì sao bản ghi còn tồn tại trong database chưa chứng minh chưa hết hiệu lực theo <code>expiresAt</code>?
-11. Làm thế nào kiểm thử round-trip trước/sau một bước serialize JSON?
-12. Khi dữ liệu cũ thiếu zone, có nên mặc định coi nó là UTC không?
+1. Does <code>Instant</code> store the zone name <code>Asia/Ho_Chi_Minh</code>? What must you do to reconstruct the user's selected zone?
+2. How can two strings <code>10:15+07:00</code> and <code>03:15Z</code> on the same date represent the same instant?
+3. Why do MongoDB BSON Date and Cassandra `timestamp` drop nanoseconds below one millisecond?
+4. Why can Redis preserve full nanoseconds in a string while a sorted-set score loses precision?
+5. How does <code>Neo4j datetime</code> differ from <code>localdatetime</code> in instant semantics?
+6. Why is <code>2026-11-01T01:30</code> in New York an ambiguous local time?
+7. How do you compute the UTC interval for Nov 29 in Vietnam without assuming the UTC date is the same day?
+8. Why can a local day in a DST zone last 23 or 25 hours?
+9. Can a timestamp replace a version/sequence number to guarantee causal order?
+10. Why does a record still existing in the database not prove it is still valid according to <code>expiresAt</code>?
+11. How do you test round-trip integrity across an intermediate JSON serialization step?
+12. When legacy data lacks a time zone, should you default to treating it as UTC?
 
-**Kết quả mong đợi:** mỗi field thời gian được thiết kế với **ý nghĩa**, **đơn vị**, **precision**, **zone/offset**, **quy tắc query** và **kỳ vọng đọc lại** được viết rõ. Với MongoDB, Redis, Cassandra và Neo4j, người học biết tính chất thời gian nào được giữ hoặc mất, rồi chứng minh bằng các phép thử round-trip có dữ liệu thực.
+**Expected outcome:** every temporal field is designed with an explicit **meaning**, **unit**, **precision**, **zone/offset**, **query rule**, and **read-back expectation**. Across MongoDB, Redis, Cassandra, and Neo4j, learners know which temporal properties are preserved or lost, and verify them with round-trip tests using real data.

@@ -1,127 +1,127 @@
-# Bổ sung custom action có kiểm thử và kiểm soát tác dụng phụ
+# Adding a Tested Custom Action with Side-Effect Controls
 
-## 1. Mục tiêu bài thực hành
+## 1. Exercise Objectives
 
-Backstage Software Templates giúp lập trình viên tự phục vụ các tác vụ như tạo repository, đăng ký component, khởi tạo pipeline hoặc yêu cầu triển khai. Khi action có tác dụng phụ bên ngoài, ví dụ tạo một deployment request hay cấp tài nguyên, action phải kiểm tra đầu vào, giới hạn quyền, xử lý retry an toàn và để lại dấu vết kiểm toán.
+Backstage Software Templates help developers self-serve tasks such as creating repositories, registering components, initializing pipelines, or requesting deployments. When an action has external side effects—such as creating a deployment request or provisioning a resource—the action must validate inputs, restrict permissions, handle retries safely, and leave an audit trail.
 
-Bài thực hành này hướng dẫn bổ sung một custom action cho Backstage Scaffolder để tạo yêu cầu triển khai. Người học thiết kế input/output contract, kiểm tra dữ liệu, tách phần gọi hệ thống ngoài qua client, hỗ trợ dry-run, idempotency và checkpoint, viết unit test với client giả lập, rồi đăng ký action trong Scaffolder backend.
+This hands-on exercise walks through adding a custom action to the Backstage Scaffolder to create deployment requests. Learners design the input/output contract, validate data, isolate external system calls behind a client interface, support dry-run, idempotency, and checkpoints, write unit tests with a mock client, and register the action in the Scaffolder backend.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân biệt custom Scaffolder action với frontend plugin hoặc backend plugin route.
-- Thiết kế schema input/output có kiểu dữ liệu, giới hạn và mô tả rõ ràng.
-- Tách logic nghiệp vụ khỏi phần gọi API bên ngoài để kiểm thử được.
-- Ngăn action tạo side effect ngoài ý muốn bằng dry-run, allowlist và approval gate.
-- Thiết kế idempotency để retry không tạo nhiều yêu cầu giống nhau.
-- Dùng checkpoint phù hợp với phiên bản Scaffolder đang triển khai.
-- Quản lý credential phía backend, không đưa secret qua template input hoặc log.
-- Kiểm thử success, validation, dry-run, duplicate, timeout và lỗi hệ thống ngoài.
-- Đăng ký action qua backend module và xác minh action xuất hiện trong Scaffolder.
+- Distinguish a custom Scaffolder action from a frontend plugin or backend plugin route.
+- Design input/output schemas with clear types, constraints, and descriptions.
+- Separate business logic from external API calls for testability.
+- Prevent unintended side effects using dry-run, allowlists, and approval gates.
+- Design idempotency so retries do not create duplicate requests.
+- Use checkpoints appropriately for the deployed Scaffolder version.
+- Manage credentials on the backend without passing secrets through template inputs or logs.
+- Test success, validation, dry-run, duplicate, timeout, and external system error cases.
+- Register the action via a backend module and verify it appears in the Scaffolder.
 
-## 2. Bối cảnh: action tạo deployment request
+## 2. Scenario: Action to Create a Deployment Request
 
-Một đội Platform Engineering có Backstage portal dùng Software Catalog để quản lý component và Software Templates để tự phục vụ. Lập trình viên muốn tạo yêu cầu triển khai một phiên bản service tới development, staging hoặc production.
+A Platform Engineering team operates a Backstage portal using the Software Catalog to manage components and Software Templates for self-service. Developers want to request deploying a service version to `development`, `staging`, or `production`.
 
-Action mới có ID:
+The new action has ID:
 
 ```text
 deployment:create-request
 ```
 
-Action nhận component reference, version, environment, change ticket, idempotency key và cờ dry-run. Nó gọi Deployment Request API nội bộ thông qua một client được cấu hình ở backend. API nội bộ chịu trách nhiệm xác minh quyền, change ticket, chính sách môi trường và trạng thái yêu cầu.
+The action accepts a component reference, version, environment, change ticket, idempotency key, and dry-run flag. It calls an internal Deployment Request API through a backend-configured client. The internal API is responsible for verifying permissions, change tickets, environment policies, and request state.
 
-| Thuộc tính | Quy ước của bài lab |
+| Property | Lab Convention |
 | --- | --- |
 | Action ID | `deployment:create-request` |
-| Input chính | componentRef, version, environment, changeTicket |
-| Chế độ mặc định | dryRun = true |
-| Môi trường | development, staging, production |
-| Side effect | Tạo một deployment request trong hệ thống nội bộ |
-| Chống lặp | idempotencyKey ổn định cho cùng một ý định |
-| Credential | Backend service identity / credential provider |
-| Audit | Task ID, component, version, environment, change ticket, kết quả |
+| Main inputs | `componentRef`, `version`, `environment`, `changeTicket` |
+| Default mode | `dryRun = true` |
+| Environments | `development`, `staging`, `production` |
+| Side effect | Creates one deployment request in the internal system |
+| Deduplication | Stable `idempotencyKey` for the same intent |
+| Credentials | Backend service identity / credential provider |
+| Audit | Task ID, component, version, environment, change ticket, result |
 
-Trong bài này, API nội bộ được thay bằng một interface và fake client khi chạy test. Không có deployment thật nào được thực hiện.
+In this exercise, the internal API is replaced by an interface and a fake client when running tests. No real deployments are executed.
 
-## 3. Chọn đúng điểm mở rộng của Backstage
+## 3. Choosing the Right Backstage Extension Point
 
-Backstage có nhiều điểm mở rộng với vai trò khác nhau:
+Backstage has several extension points with different roles:
 
-- **Frontend plugin:** bổ sung trang, card, tab hoặc trải nghiệm UI trong portal.
-- **Backend plugin:** cung cấp API, service hoặc tích hợp phía server.
-- **Scaffolder custom action:** bổ sung một bước có thể gọi từ Software Template để thực hiện một tác vụ cụ thể.
-- **Software Template:** ghép các action thành một quy trình tự phục vụ có input, bước xử lý và output.
+- **Frontend plugin:** adds pages, cards, tabs, or UI experiences in the portal.
+- **Backend plugin:** provides server-side APIs, services, or integrations.
+- **Scaffolder custom action:** adds a step callable from a Software Template to execute a specific task.
+- **Software Template:** composes actions into a self-service workflow with inputs, processing steps, and outputs.
 
-Bài này xây dựng custom action cho Scaffolder. Action chạy ở backend trong quá trình thực thi task; nó không phải một nút UI tùy ý gọi trực tiếp từ trình duyệt.
+This exercise builds a custom action for the Scaffolder. The action runs on the backend during task execution; it is not an arbitrary UI button calling directly from the browser.
 
-Luồng tổng quát:
+General flow:
 
 ~~~mermaid
 flowchart TD
-    A[Developer chọn Software Template] --> B[Scaffolder nhận input]
+    A[Developer selects Software Template] --> B[Scaffolder receives input]
     B --> C[Schema validation]
-    C --> D[Permission và policy gate]
+    C --> D[Permission and policy gate]
     D --> E[Custom action]
     E --> F{dryRun?}
-    F -->|Có| G[Trả kế hoạch, không gọi API ghi]
-    F -->|Không| H[Checkpoint và idempotency key]
+    F -->|Yes| G[Return plan, do not call write API]
+    F -->|No| H[Checkpoint and idempotency key]
     H --> I[Deployment Request API]
-    I --> J[Audit và kết quả]
+    I --> J[Audit and result]
     G --> J
-    J --> K[Task output và link tới request]
+    J --> K[Task output and link to request]
 ~~~
 
-Schema validation là lớp kiểm tra dữ liệu đầu vào. Nó không thay thế authorization. Việc một người có thể nhìn thấy template hoặc nhập một component reference không chứng minh người đó được quyền triển khai component đó tới production.
+Schema validation is an input checking layer. It does not replace authorization. The fact that someone can see a template or enter a component reference does not prove they are authorized to deploy that component to production.
 
-## 4. Thiết kế contract trước khi viết code
+## 4. Designing the Contract Before Writing Code
 
-Một action dễ bảo trì cần xác định trước input, output, side effect và lỗi có thể xảy ra.
+A maintainable action requires defining inputs, outputs, side effects, and potential errors upfront.
 
-### 4.1. Input contract
+### 4.1. Input Contract
 
-| Field | Kiểu | Quy tắc |
+| Field | Type | Rules |
 | --- | --- | --- |
-| componentRef | string | Entity reference hợp lệ, giới hạn độ dài |
-| version | string | Version hoặc release identifier theo quy ước của tổ chức |
-| environment | enum | Chỉ development, staging, production |
-| changeTicket | string | Mã change request theo định dạng được tổ chức chấp nhận |
-| dryRun | boolean | Mặc định true, không tạo side effect khi bật |
-| idempotencyKey | UUID | Ổn định trong các lần retry của cùng một ý định |
+| componentRef | string | Valid entity reference, length-bounded |
+| version | string | Immutable version or release identifier per org convention |
+| environment | enum | Only `development`, `staging`, `production` |
+| changeTicket | string | Change request code matching organization-accepted format |
+| dryRun | boolean | Defaults to `true`; creates no side effect when enabled |
+| idempotencyKey | UUID | Stable across retries of the same intent |
 
-Không nhận các input tùy ý như URL endpoint, shell command, tên service account hoặc access token. Những giá trị này làm tăng nguy cơ SSRF, command injection hoặc privilege escalation.
+Do not accept arbitrary inputs such as endpoint URLs, shell commands, service account names, or access tokens. Those values increase the risk of SSRF, command injection, or privilege escalation.
 
-### 4.2. Output contract
+### 4.2. Output Contract
 
-| Field | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| requestId | ID yêu cầu triển khai được hệ thống nội bộ trả về |
-| status | planned, created hoặc existing |
-| requestUrl | Link tới yêu cầu nếu hệ thống cung cấp |
-| dryRun | Cho biết action chỉ mô phỏng hay đã gửi yêu cầu thật |
+| requestId | Deployment request ID returned by the internal system |
+| status | `planned`, `created`, or `existing` |
+| requestUrl | Link to the request if provided by the system |
+| dryRun | Indicates whether the action simulated or sent a real request |
 
-Output nên chứa định danh và trạng thái đủ để người dùng tiếp tục công việc. Không trả access token, response body chứa dữ liệu nhạy cảm hoặc thông tin nội bộ không cần thiết.
+Outputs should contain identifiers and status sufficient for the user to continue their workflow. Never return access tokens, response bodies containing sensitive data, or unnecessary internal details.
 
-### 4.3. Side-effect contract
+### 4.3. Side-Effect Contract
 
-Trước khi code, viết rõ:
+Before coding, explicitly document:
 
-1. Hành động nào được phép thay đổi hệ thống ngoài?
-2. Điều kiện nào phải đúng trước khi thay đổi?
-3. Ai chịu trách nhiệm xác minh quyền?
-4. Cùng một input chạy lại có tạo bản ghi trùng không?
-5. Điều gì xảy ra khi request timeout nhưng server đã ghi thành công?
-6. Có thể hủy hoặc bù trừ tác động đã tạo không?
-7. Những thông tin nào phải được ghi vào audit log?
+1. Which action is permitted to mutate external systems?
+2. Which preconditions must hold before mutation?
+3. Who is responsible for verifying permissions?
+4. Will re-running the same input create duplicate records?
+5. What happens when a request times out after the server already wrote successfully?
+6. Can the created impact be canceled or compensated?
+7. What information must be written to the audit log?
 
-Đối với action tạo deployment request, side effect chỉ là tạo request. Việc phê duyệt và triển khai thực tế thuộc các hệ thống và quy trình riêng.
+For the deployment request creation action, the only side effect is creating the request. Actual approval and deployment belong to separate systems and processes.
 
-## 5. Tạo custom action bằng TypeScript
+## 5. Creating the Custom Action in TypeScript
 
-Ví dụ dưới đây dùng API `createTemplateAction` từ `@backstage/plugin-scaffolder-node`. Cú pháp schema có thể khác giữa các thế hệ Backstage; hãy đối chiếu package version đang cài trong workspace trước khi áp dụng.
+The example below uses the `createTemplateAction` API from `@backstage/plugin-scaffolder-node`. Schema syntax may vary across Backstage generations; verify against the package version installed in your workspace before applying.
 
-### 5.1. Định nghĩa interface cho hệ thống ngoài
+### 5.1. Defining the Interface for the External System
 
-Tách API client khỏi action để test không cần gọi hệ thống thật:
+Isolate the API client from the action so tests do not need to call a real system:
 
 ~~~typescript
 export type DeploymentEnvironment =
@@ -150,11 +150,11 @@ export interface DeploymentRequestClient {
 }
 ~~~
 
-Interface chỉ mô tả hợp đồng. Implementation thật có thể dùng HTTP client, service discovery hoặc SDK nội bộ. Credential được cấu hình ở backend và cấp theo nguyên tắc quyền tối thiểu.
+The interface describes only the contract. A real implementation can use an HTTP client, service discovery, or an internal SDK. Credentials are configured on the backend and granted under least privilege.
 
-### 5.2. Viết action factory
+### 5.2. Writing the Action Factory
 
-Tạo file `src/actions/createDeploymentRequest.ts`:
+Create `src/actions/createDeploymentRequest.ts`:
 
 ~~~typescript
 import { createTemplateAction } from '@backstage/plugin-scaffolder-node';
@@ -177,28 +177,28 @@ export const createDeploymentRequestAction = ({ client }: Options) =>
   createTemplateAction({
     id: 'deployment:create-request',
     description:
-      'Tạo deployment request sau khi kiểm tra input và chính sách môi trường.',
+      'Creates a deployment request after validating inputs and environment policies.',
     schema: {
       input: {
         componentRef: z =>
           z.string().trim().min(1).max(255)
-            .describe('Entity reference của component trong Software Catalog'),
+            .describe('Component entity reference in Software Catalog'),
         version: z =>
           z.string().trim().min(1).max(128)
             .regex(/^[A-Za-z0-9][A-Za-z0-9._+-]*$/)
-            .describe('Version hoặc release identifier bất biến'),
+            .describe('Immutable version or release identifier'),
         environment: z =>
           z.enum(['development', 'staging', 'production'])
-            .describe('Môi trường đích'),
+            .describe('Target environment'),
         changeTicket: z =>
           z.string().trim().regex(/^CHG-[0-9]{4,}$/)
-            .describe('Mã change ticket đã được ghi nhận'),
+            .describe('Recorded change ticket code'),
         dryRun: z =>
           z.boolean().default(true)
-            .describe('Chỉ mô phỏng, không tạo deployment request'),
+            .describe('Simulate only, do not create a deployment request'),
         idempotencyKey: z =>
           z.string().uuid()
-            .describe('UUID ổn định cho cùng một ý định yêu cầu'),
+            .describe('Stable UUID for the same request intent'),
       },
       output: {
         requestId: z => z.string(),
@@ -210,9 +210,9 @@ export const createDeploymentRequestAction = ({ client }: Options) =>
     async handler(ctx) {
       const input = ctx.input;
 
-      // Guard nghiệp vụ: không dựa vào input để chứng minh quyền.
+      // Business guard: do not rely on input to prove authorization.
       if (!allowedEnvironments.includes(input.environment)) {
-        throw new Error('Environment không được hỗ trợ.');
+        throw new Error('Unsupported environment.');
       }
 
       if (input.dryRun) {
@@ -231,8 +231,8 @@ export const createDeploymentRequestAction = ({ client }: Options) =>
         return;
       }
 
-      // Checkpoint giảm khả năng lặp side effect khi task được khôi phục.
-      // API đích vẫn phải thực thi idempotency bằng idempotencyKey.
+      // Checkpoint reduces duplicate side effects during task recovery.
+      // The target API must still enforce idempotency using idempotencyKey.
       const result = await ctx.checkpoint({
         key: `deployment-request-${input.idempotencyKey}`,
         fn: async () =>
@@ -255,93 +255,93 @@ export const createDeploymentRequestAction = ({ client }: Options) =>
   });
 ~~~
 
-Trong code trên, schema là lớp validation đầu tiên. `allowedEnvironments` là guard bổ sung để làm rõ ý định của action; danh sách này không phải authorization policy. API đích vẫn cần kiểm tra người yêu cầu, component ownership, change ticket và quyền triển khai môi trường.
+In the code above, the schema is the first validation layer. `allowedEnvironments` is an additional guard to clarify the action's intent; this list is not an authorization policy. The target API must still verify the requester, component ownership, change ticket, and environment deployment permissions.
 
-Nếu phiên bản `@backstage/plugin-scaffolder-node` đang dùng chưa hỗ trợ `ctx.checkpoint`, không tự bỏ qua cơ chế chống lặp. Hãy dùng cơ chế idempotency bền vững ở API đích và triển khai resume/retry theo khả năng của phiên bản đó. Không copy ví dụ checkpoint vào phiên bản không có API tương ứng.
+If the installed `@backstage/plugin-scaffolder-node` version does not yet support `ctx.checkpoint`, do not simply skip deduplication. Use durable idempotency on the target API and implement resume/retry according to your version's capabilities. Do not copy the checkpoint example into a version lacking that API.
 
-### 5.3. Vì sao dùng factory và dependency injection?
+### 5.3. Why Use a Factory and Dependency Injection?
 
-Action factory nhận `DeploymentRequestClient` từ bên ngoài thay vì tự khởi tạo HTTP client toàn cục. Cách này giúp:
+The action factory receives `DeploymentRequestClient` externally instead of initializing a global HTTP client internally. This enables:
 
-- Unit test truyền fake client để xác minh request.
-- Backend module cấu hình base URL và credential theo môi trường.
-- Có thể thay implementation mà không đổi contract của action.
-- Giới hạn nơi nắm credential và cấu hình kết nối.
-- Tránh gọi mạng trong lúc import module hoặc khởi tạo test.
+- Unit tests passing a fake client to verify requests.
+- The backend module configuring base URLs and credentials per environment.
+- Swapping implementations without changing the action contract.
+- Confining where credentials and connection configs are held.
+- Avoiding network calls at module import or test initialization time.
 
-## 6. Kiểm soát tác dụng phụ
+## 6. Controlling Side Effects
 
-Custom action có thể tạo tài nguyên hoặc thay đổi trạng thái bên ngoài. Cần nhiều lớp kiểm soát thay vì chỉ dựa vào một câu lệnh confirm trong template.
+A custom action can create resources or mutate external state. Multiple layers of control are required rather than relying solely on a confirmation prompt in a template.
 
-### 6.1. Dry-run phải thật sự không ghi
+### 6.1. Dry-Run Must Truly Avoid Writes
 
-Dry-run nên:
+Dry-run should:
 
-- Validate schema và quy tắc nghiệp vụ.
-- Hiển thị component, version, environment và change ticket dự kiến.
-- Kiểm tra quyền đọc hoặc precondition nếu API hỗ trợ chế độ read-only.
-- Trả output có status `planned`.
-- Không gọi endpoint tạo request, không tạo branch, không cấp credential, không gửi notification gây hiểu nhầm.
+- Validate schemas and business rules.
+- Display the planned component, version, environment, and change ticket.
+- Check read permissions or preconditions if the API supports a read-only mode.
+- Return an output with status `planned`.
+- Never call creation endpoints, create branches, issue credentials, or send misleading notifications.
 
-Trong ví dụ, nhánh dry-run trả về trước khi gọi `client.create`. Đây là điều kiện có thể kiểm thử bằng cách xác nhận fake client không được gọi.
+In the example, the dry-run branch returns before calling `client.create`. This condition is testable by asserting that the fake client was never invoked.
 
-### 6.2. Authorization không nằm trong input
+### 6.2. Authorization Does Not Live in Input
 
-Không thêm field `isAdmin`, `approved`, `owner` hoặc `allowProduction` rồi tin giá trị do người dùng nhập. Những field này có thể bị sửa trong template hoặc task input.
+Do not add fields like `isAdmin`, `approved`, `owner`, or `allowProduction` and trust user-supplied values. Those fields can be modified in the template or task input.
 
-Phân chia trách nhiệm:
+Separation of responsibilities:
 
-- Backstage permission policy kiểm soát ai được tạo task/template hoặc chạy action theo phạm vi phù hợp.
-- API đích xác minh service identity hoặc delegated identity, quyền trên component và môi trường.
-- Change management system xác minh ticket, approval và cửa sổ triển khai.
-- Catalog ownership là metadata hỗ trợ policy; giá trị `spec.owner` tự nó không thay thế ACL.
+- Backstage permission policy controls who can create tasks/templates or run actions within the appropriate scope.
+- The target API verifies the service identity or delegated identity, component permissions, and environment permissions.
+- The change management system verifies the ticket, approvals, and deployment window.
+- Catalog ownership is metadata supporting policies; `spec.owner` by itself does not replace ACLs.
 
-Nếu API đích chỉ thấy backend service account, nó cần áp dụng policy cho service account và kiểm tra các bằng chứng phê duyệt đáng tin cậy được truyền qua một kênh đã xác thực. Không nhận user identity do template tự khai báo.
+If the target API only sees the backend service account, it must apply policy to that service account and verify trusted approval evidence passed through an authenticated channel. Never accept a self-declared user identity from a template.
 
-### 6.3. Allowlist và giới hạn phạm vi
+### 6.3. Allowlists and Scope Limits
 
-- Environment là enum, không nhận URL hoặc tên cluster tùy ý.
-- Component reference phải được tra cứu và xác minh tồn tại.
-- Chỉ cho phép các loại component hoặc hệ thống nằm trong phạm vi action.
-- Version phải theo format và quy tắc release của tổ chức.
-- Change ticket phải được xác minh với hệ thống quản lý thay đổi.
-- Timeout, kích thước payload và số lần retry phải có giới hạn.
+- Environment is an enum; do not accept arbitrary URLs or cluster names.
+- Component reference must be looked up and verified to exist.
+- Only allow component kinds or systems within the action's scope.
+- Version must match the organization's format and release rules.
+- Change ticket must be verified with the change management system.
+- Timeouts, payload sizes, and retry counts must be bounded.
 
-### 6.4. Secret và credential
+### 6.4. Secrets and Credentials
 
-- Không đặt token trong Software Template YAML hoặc input form.
-- Không ghi Authorization header, secret hoặc credential vào log.
-- Lưu credential bằng backend configuration/secret provider phù hợp.
-- Dùng service identity quyền tối thiểu, xoay vòng và audit.
-- Tách credential giữa development, staging và production nếu cần.
-- Không trả raw error body từ hệ thống ngoài nếu có thể chứa secret hoặc dữ liệu nội bộ.
+- Do not place tokens in Software Template YAML or form inputs.
+- Do not write Authorization headers, secrets, or credentials to logs.
+- Store credentials using an appropriate backend configuration/secret provider.
+- Use least-privilege service identities with rotation and auditing.
+- Separate credentials across `development`, `staging`, and `production` where needed.
+- Do not return raw error bodies from external systems if they may contain secrets or internal details.
 
-### 6.5. Side effect phải có audit
+### 6.5. Side Effects Must Be Audited
 
-Audit record tối thiểu nên có:
+A minimal audit record should contain:
 
-| Trường | Mục đích |
+| Field | Purpose |
 | --- | --- |
-| taskId | Truy vết Scaffolder task |
-| actionId | Xác định action được chạy |
-| componentRef | Component mục tiêu |
-| version | Bản phát hành được yêu cầu |
-| environment | Môi trường đích |
-| changeTicket | Liên kết phê duyệt |
-| idempotencyKey | Đối chiếu retry/duplicate |
-| requestId | ID ở hệ thống đích |
-| result | planned, created, existing hoặc failed |
-| timestamp | Thời điểm theo UTC |
+| taskId | Trace the Scaffolder task |
+| actionId | Identify the executed action |
+| componentRef | Target component |
+| version | Requested release |
+| environment | Target environment |
+| changeTicket | Approval reference |
+| idempotencyKey | Cross-check retries/duplicates |
+| requestId | ID in the target system |
+| result | `planned`, `created`, `existing`, or `failed` |
+| timestamp | Timestamp in UTC |
 
-Chỉ log metadata cần thiết. Tránh log nội dung request nhạy cảm hoặc toàn bộ output của API.
+Log only necessary metadata. Avoid logging sensitive request contents or full API responses.
 
-## 7. Idempotency, retry và checkpoint
+## 7. Idempotency, Retries, and Checkpoints
 
-Retry là điều bình thường trong hệ thống phân tán. Client có thể timeout sau khi server đã tạo request nhưng trước khi response tới Backstage. Nếu action chạy lại và tạo request mới, một ý định của người dùng sẽ sinh ra hai side effect.
+Retries are normal in distributed systems. A client may time out after the server creates a request but before the response reaches Backstage. If the action reruns and creates a new request, one user intent produces two side effects.
 
-### 7.1. Idempotency key
+### 7.1. Idempotency Key
 
-API đích nên nhận một idempotency key và lưu kết quả theo key đó:
+The target API should accept an idempotency key and store the result keyed by it:
 
 ~~~http
 POST /deployment-requests
@@ -349,37 +349,37 @@ Idempotency-Key: 8d3e5c6a-0d55-4f6a-9e6a-3e4a1d5c7b90
 Content-Type: application/json
 ~~~
 
-Hợp đồng mong muốn:
+Desired contract:
 
-1. Lần đầu key được nhận: tạo request và lưu kết quả gắn với key.
-2. Cùng key và cùng payload: trả lại request đã tạo, không tạo bản ghi mới.
-3. Cùng key nhưng payload khác: trả lỗi conflict.
-4. Key có thời hạn lưu đủ dài cho retry và task recovery.
-5. Idempotency store được cập nhật nguyên tử cùng với side effect hoặc có cơ chế reconciliation.
+1. First time the key is received: create the request and persist the result tied to the key.
+2. Same key and same payload: return the already created request without creating a new record.
+3. Same key but different payload: return a conflict error.
+4. The key has a retention period long enough for retries and task recovery.
+5. The idempotency store is updated atomically with the side effect or has a reconciliation mechanism.
 
-Không tạo UUID mới mỗi lần retry. Key phải đại diện cho một ý định nghiệp vụ cụ thể và được giữ ổn định trong suốt lần thực thi/recovery.
+Do not generate a new UUID on every retry. The key must represent a specific business intent and remain stable throughout execution/recovery.
 
-### 7.2. Checkpoint không phải bảo đảm exactly-once
+### 7.2. Checkpoints Do Not Guarantee Exactly-Once
 
-Checkpoint của Scaffolder có thể giúp tránh chạy lại một đoạn handler đã hoàn tất khi task được khôi phục, tùy phiên bản và cách triển khai. Tuy nhiên vẫn có khoảng lỗi: hệ thống đích đã commit side effect nhưng backend dừng trước khi checkpoint được lưu. Vì vậy:
+Scaffolder checkpoints can help avoid re-running an already completed handler block during task recovery, depending on version and implementation. However, a failure window still exists: the target system committed the side effect, but the backend stopped before persisting the checkpoint. Therefore:
 
-- Checkpoint giúp phối hợp task recovery.
-- Idempotency key tại API đích bảo vệ side effect.
-- Reconciliation giúp tìm request đã tạo khi kết quả response bị mất.
+- Checkpoints help coordinate task recovery.
+- Idempotency keys at the target API protect side effects.
+- Reconciliation helps locate an already created request when a response is lost.
 
-Không tuyên bố exactly-once chỉ vì đã dùng checkpoint.
+Do not claim exactly-once semantics merely because a checkpoint is used.
 
-### 7.3. Retry có giới hạn
+### 7.3. Bounded Retries
 
-Retry chỉ phù hợp với lỗi tạm thời như network reset, 429 hoặc 503 theo chính sách API. Không retry vô hạn với lỗi 400, 401, 403 hoặc conflict. Dùng exponential backoff có jitter, tôn trọng Retry-After và deadline của task.
+Retries are only suitable for transient errors such as network resets, 429, or 503 per API policy. Do not retry indefinitely on 400, 401, 403, or conflict errors. Use exponential backoff with jitter, respect `Retry-After`, and honor the task deadline.
 
-## 8. Kiểm thử custom action
+## 8. Testing the Custom Action
 
-Test phải xác minh cả kết quả mong đợi và việc action **không** thực hiện side effect khi điều kiện không đạt.
+Tests must verify both expected outcomes and that the action **does not** execute side effects when conditions are not met.
 
-### 8.1. Chuẩn bị fake client
+### 8.1. Preparing a Fake Client
 
-Ví dụ dùng Jest và mock action context từ package test utilities tương thích với phiên bản Backstage trong workspace:
+Example using Jest and mock action context from test utilities compatible with the Backstage version in your workspace:
 
 ~~~typescript
 import { createMockActionContext } from
@@ -454,38 +454,38 @@ describe('deployment:create-request', () => {
 });
 ~~~
 
-Tên helper và kiểu mock có thể thay đổi theo phiên bản package. Giữ các dependency Backstage ở cùng release line và xác minh API test utility trong dự án thực tế.
+Helper names and mock types may change across package versions. Keep Backstage dependencies on the same release line and verify test utility APIs in your actual project.
 
-### 8.2. Bổ sung test cho các tình huống lỗi
+### 8.2. Adding Tests for Error Scenarios
 
-| Trường hợp | Cách mô phỏng | Kết quả mong đợi |
+| Case | How to Simulate | Expected Outcome |
 | --- | --- | --- |
-| Input thiếu componentRef | Bỏ field bắt buộc | Schema từ chối trước handler |
-| Version sai format | Gửi ký tự không hợp lệ | Validation fail, client không được gọi |
-| Environment không nằm trong enum | Gửi giá trị khác | Validation fail |
-| Change ticket sai | Gửi mã không đúng pattern | Validation fail |
-| Dry-run | dryRun = true | Không gọi API ghi |
-| API trả 403 | Fake client reject Forbidden | Task fail có thông báo an toàn, không retry |
-| API trả 429 | Fake client trả rate limit | Retry có giới hạn, tôn trọng Retry-After |
-| API timeout sau commit | Fake client timeout, lần sau cùng key | API trả lại cùng request, không tạo duplicate |
-| Cùng key khác payload | Reuse key với version khác | API trả conflict |
-| API trả 500 | Fake client trả lỗi tạm thời | Retry có backoff hoặc fail theo policy |
-| Output URL không hợp lệ | Fake response sai schema | Không đưa URL không an toàn vào output |
+| Missing `componentRef` | Omit required field | Schema rejects before handler |
+| Invalid version format | Send disallowed characters | Validation fails, client not called |
+| Environment not in enum | Send another value | Validation fails |
+| Invalid change ticket | Send code not matching pattern | Validation fails |
+| Dry-run | `dryRun = true` | Write API not called |
+| API returns 403 | Fake client rejects Forbidden | Task fails with safe message, no retry |
+| API returns 429 | Fake client returns rate limit | Bounded retry respecting `Retry-After` |
+| API times out after commit | Fake client times out, next run uses same key | API returns same request, no duplicate created |
+| Same key different payload | Reuse key with different version | API returns conflict |
+| API returns 500 | Fake client returns transient error | Retry with backoff or fail per policy |
+| Invalid output URL | Fake response violates schema | Unsafe URL not emitted to output |
 
-### 8.3. Test quyền ở tầng tích hợp
+### 8.3. Permission Tests at the Integration Layer
 
-Unit test của action không đủ để chứng minh permission policy hoạt động. Cần integration test xác minh:
+Unit tests of the action are not enough to prove the permission policy works. Integration tests are needed to verify:
 
-- Người không có quyền không thể khởi chạy template/action production.
-- Service API từ chối component mà caller/service identity không được phép quản lý.
-- Ticket chưa được phê duyệt không thể tạo production request.
-- Template input không thể tự nâng quyền bằng field owner hoặc approved.
-- Request bị từ chối không để lại side effect.
-- Audit record lưu actor/identity đáng tin cậy theo cơ chế xác thực của hệ thống.
+- Unauthorized users cannot launch production templates/actions.
+- The service API rejects components the caller/service identity is not permitted to manage.
+- Unapproved tickets cannot create production requests.
+- Template inputs cannot escalate privileges via `owner` or `approved` fields.
+- Denied requests leave no side effects.
+- Audit records store a trustworthy actor/identity per the system's authentication mechanism.
 
-## 9. Đăng ký action vào Scaffolder backend
+## 9. Registering the Action in the Scaffolder Backend
 
-Với Backstage backend system mới, custom action thường được thêm qua backend module và extension point của Scaffolder. Ví dụ minh họa:
+With the new Backstage backend system, custom actions are typically added via a backend module and the Scaffolder extension point. Illustrative example:
 
 ~~~typescript
 import {
@@ -510,8 +510,8 @@ export const scaffolderDeploymentModule = createBackendModule({
       async init({ scaffolder, config }) {
         const client = createDeploymentRequestClient({
           baseUrl: config.getString('deploymentApi.baseUrl'),
-          // Credential được lấy từ backend credential provider/secret store.
-          // Không đọc token từ template input.
+          // Credentials come from backend credential provider/secret store.
+          // Do not read tokens from template input.
         });
 
         scaffolder.addActions(
@@ -523,27 +523,27 @@ export const scaffolderDeploymentModule = createBackendModule({
 });
 ~~~
 
-Đăng ký module trong backend entry point:
+Register the module in the backend entry point:
 
 ~~~typescript
 backend.add(import('./modules/scaffolder/deployment'));
 ~~~
 
-Đường dẫn import và extension point có thể khác giữa phiên bản Backstage. Nếu dự án dùng backend system cũ, cách đăng ký action có thể nằm trong cấu hình router của Scaffolder backend. Không trộn hai mô hình đăng ký trong cùng một module.
+Import paths and extension points may vary across Backstage versions. If the project uses the legacy backend system, action registration may live in the Scaffolder backend router setup. Do not mix the two registration models in the same module.
 
-Sau khi đăng ký, khởi động backend và kiểm tra log khởi tạo. Nếu action ID trùng với action khác hoặc module không được nạp, template sẽ không resolve được action.
+After registering, start the backend and check startup logs. If an action ID collides with another action or the module is not loaded, templates will fail to resolve the action.
 
-## 10. Gọi action từ Software Template
+## 10. Calling the Action from a Software Template
 
-Ví dụ một phần template:
+Example template excerpt:
 
 ~~~yaml
 apiVersion: scaffolder.backstage.io/v1beta3
 kind: Template
 metadata:
   name: request-deployment
-  title: Yêu cầu triển khai service
-  description: Tạo deployment request qua Platform API
+  title: Request service deployment
+  description: Create a deployment request via the Platform API
 spec:
   owner: group:default/platform-engineering
   type: service
@@ -576,7 +576,7 @@ spec:
           title: Idempotency key
           type: string
           format: uuid
-          description: UUID mới cho yêu cầu mới; giữ nguyên khi retry cùng một yêu cầu
+          description: New UUID for a new request; keep unchanged when retrying the same request
         dryRun:
           title: Dry run
           type: boolean
@@ -598,174 +598,174 @@ spec:
         content: 'Request: ${{ steps["create-request"].output.requestId }}'
 ~~~
 
-Template trên yêu cầu một UUID cho mỗi ý định triển khai mới. Người khởi chạy tạo key một lần; nếu task cần retry hoặc recovery thì giữ nguyên key và payload. Không tạo key mới chỉ vì request trước timeout, nếu không API đích không thể nhận diện đây là cùng một ý định.
+The template above requires one UUID per new deployment intent. The initiator generates the key once; if the task requires retry or recovery, keep the same key and payload. Never generate a new key merely because the previous request timed out, otherwise the target API cannot recognize it as the same intent.
 
-Đối với production, nên tách quy trình có approval gate hoặc policy enforcement rõ ràng. Ẩn lựa chọn production khỏi form không phải là một cơ chế bảo mật.
+For production, separate workflows with explicit approval gates or policy enforcement. Hiding the production option from the form is not a security mechanism.
 
-## 11. Xử lý lỗi và quan sát vận hành
+## 11. Error Handling and Operational Observability
 
-Action nên phân loại lỗi để người dùng biết cần sửa input, xin quyền hay thử lại sau:
+The action should categorize errors so users know whether to fix input, request permissions, or retry later:
 
-| Lỗi | Xử lý |
+| Error | Handling |
 | --- | --- |
-| Validation error | Trả thông báo field cụ thể, không gọi API |
-| 401/403 | Dừng, báo quyền hoặc credential; không retry mù |
-| 404 component | Xác minh entity reference và Catalog |
-| 409 idempotency conflict | Dừng và yêu cầu điều tra key/payload |
-| 429 rate limit | Retry có giới hạn theo Retry-After |
-| 5xx/network timeout | Retry có backoff nếu thao tác idempotent |
-| Approval pending | Trả trạng thái chờ; không giả vờ request đã triển khai |
-| Output parsing error | Không công bố link hoặc ID chưa được xác minh |
+| Validation error | Return field-specific message, do not call API |
+| 401/403 | Stop, report permission or credential issue; do not blindly retry |
+| 404 component | Verify entity reference and Catalog |
+| 409 idempotency conflict | Stop and request investigation of key/payload |
+| 429 rate limit | Bounded retry respecting `Retry-After` |
+| 5xx/network timeout | Retry with backoff if the operation is idempotent |
+| Approval pending | Return pending status; do not pretend request deployed |
+| Output parsing error | Do not publish unverified links or IDs |
 
-Log có cấu trúc nên bao gồm task ID, action ID, component reference, environment, idempotency key (hoặc fingerprint được phép), request ID và duration. Tránh ghi secret, token, nội dung request nhạy cảm hoặc dữ liệu người dùng không cần thiết.
+Structured logs should include task ID, action ID, component reference, environment, idempotency key (or permitted fingerprint), request ID, and duration. Avoid logging secrets, tokens, sensitive request bodies, or unnecessary user data.
 
-Metric vận hành có thể theo dõi:
+Operational metrics to track:
 
-- Số lần action chạy theo kết quả.
-- Tỷ lệ dry-run so với request thật.
-- Tỷ lệ validation/authorization failure.
-- Tỷ lệ retry, timeout, 429 và 5xx.
-- Thời gian gọi API nội bộ.
-- Số lần duplicate được API nhận diện.
-- Số request chờ approval và thời gian chờ.
+- Action execution count by outcome.
+- Ratio of dry-run vs. real requests.
+- Validation/authorization failure rate.
+- Retry, timeout, 429, and 5xx rates.
+- Internal API call latency.
+- Duplicate count detected by the API.
+- Requests awaiting approval and wait duration.
 
-## 12. Quy trình thực hành trong môi trường local
+## 12. Hands-on Workflow in a Local Environment
 
-### Bước 1 — Kiểm tra phiên bản và cấu trúc dự án
+### Step 1 — Check Versions and Project Structure
 
-Trong workspace Backstage đã được cấp:
+In the provided Backstage workspace:
 
-1. Xác nhận phiên bản Backstage và các package Scaffolder.
-2. Xác định backend system mới hay cũ.
-3. Kiểm tra cách dự án đang đăng ký action/module.
-4. Kiểm tra test runner và package test utilities tương thích.
-5. Tạo branch hoặc workspace thử nghiệm theo quy trình nhóm.
+1. Confirm the Backstage and Scaffolder package versions.
+2. Identify whether it uses the new or legacy backend system.
+3. Check how the project registers actions/modules.
+4. Check the test runner and compatible test utilities package.
+5. Create a branch or test workspace per team workflow.
 
-Không nâng cấp toàn bộ Backstage chỉ để làm theo ví dụ. Điều chỉnh code theo API của phiên bản đang dùng.
+Do not upgrade all of Backstage just to follow an example. Adapt the code to the APIs of the version in use.
 
-### Bước 2 — Xây dựng contract và client interface
+### Step 2 — Build the Contract and Client Interface
 
-1. Chốt input/output schema.
-2. Chốt environment allowlist và format change ticket.
-3. Định nghĩa `DeploymentRequestClient`.
-4. Định nghĩa hành vi idempotency và lỗi conflict ở API đích.
-5. Chốt metadata audit và output được phép trả về.
+1. Finalize the input/output schema.
+2. Finalize the environment allowlist and change ticket format.
+3. Define `DeploymentRequestClient`.
+4. Define idempotency behavior and conflict errors on the target API.
+5. Finalize audit metadata and permitted outputs.
 
-### Bước 3 — Viết action
+### Step 3 — Write the Action
 
-1. Dùng `createTemplateAction` với ID duy nhất.
-2. Validate input bằng schema.
-3. Thực hiện guard nghiệp vụ.
-4. Trả sớm khi dry-run.
-5. Với side effect thật, dùng checkpoint nếu phiên bản hỗ trợ và gửi idempotency key tới API.
-6. Ghi log metadata tối thiểu.
-7. Chỉ output request ID, status và link đã xác minh.
+1. Use `createTemplateAction` with a unique ID.
+2. Validate inputs via schema.
+3. Implement business guards.
+4. Return early on dry-run.
+5. For real side effects, use checkpoints if supported by the version and send the idempotency key to the API.
+6. Log minimal metadata.
+7. Output only verified request ID, status, and links.
 
-### Bước 4 — Viết test
+### Step 4 — Write Tests
 
-1. Test schema hợp lệ/không hợp lệ.
-2. Test dry-run không gọi client.
-3. Test thành công tạo request.
-4. Test 403/404/409/429/5xx/timeout.
-5. Test retry cùng idempotency key không tạo duplicate.
-6. Test output không chứa secret.
-7. Test permission policy ở integration layer.
+1. Test valid/invalid schemas.
+2. Test dry-run does not call the client.
+3. Test successful request creation.
+4. Test 403/404/409/429/5xx/timeouts.
+5. Test retries with the same idempotency key do not create duplicates.
+6. Test outputs contain no secrets.
+7. Test permission policies at the integration layer.
 
-### Bước 5 — Đăng ký và thử trong Scaffolder
+### Step 5 — Register and Test in Scaffolder
 
-1. Đăng ký action trong backend module.
-2. Khởi động backend trong local development.
-3. Tạo template lab gọi action.
-4. Chạy task với dry-run trước.
-5. Kiểm tra log, output và không có request nào được tạo ở API đích.
-6. Dùng fake API hoặc sandbox API để thử chế độ tạo request.
+1. Register the action in the backend module.
+2. Start the backend in local development.
+3. Create a lab template calling the action.
+4. Run the task with dry-run first.
+5. Inspect logs, outputs, and confirm no request was created at the target API.
+6. Use a fake API or sandbox API to test request-creation mode.
 
-### Bước 6 — Kiểm tra recovery và dọn lab
+### Step 6 — Test Recovery and Clean Up the Lab
 
-1. Giả lập backend restart trong lúc task chạy.
-2. Chạy lại với cùng idempotency key.
-3. Xác minh API chỉ có một request.
-4. Xác minh checkpoint/task recovery theo phiên bản đang dùng.
-5. Thu hồi credential sandbox nếu được cấp riêng.
-6. Xóa template test và dữ liệu lab theo quy trình.
+1. Simulate a backend restart while a task is running.
+2. Re-run with the same idempotency key.
+3. Verify the API only has one request.
+4. Verify checkpoint/task recovery according to the version in use.
+5. Revoke sandbox credentials if provisioned separately.
+6. Remove test templates and lab data per process.
 
-## 13. Bài tập tình huống
+## 13. Scenario Exercises
 
-### Tình huống A — Timeout sau khi API đã tạo request
+### Scenario A — Timeout After the API Created the Request
 
-API nội bộ đã tạo request DEP-2048 nhưng response bị mất do network timeout. Scaffolder task retry.
+The internal API created request `DEP-2048`, but the response was lost due to a network timeout. The Scaffolder task retries.
 
-**Câu hỏi:** Làm sao tránh tạo DEP-2049 cho cùng một ý định? Hệ thống cần lưu và kiểm tra thông tin gì?
+**Question:** How do you avoid creating `DEP-2049` for the same intent? What information must the system store and check?
 
-**Gợi ý:** Gửi lại cùng idempotency key; API trả lại DEP-2048 nếu payload giống nhau. Cùng key nhưng payload khác phải conflict. Checkpoint giúp task recovery nhưng không thay idempotency ở API.
+**Hint:** Resend the same idempotency key; the API returns `DEP-2048` if the payload matches. Same key with a different payload must conflict. Checkpoints assist task recovery, but do not replace API-level idempotency.
 
-### Tình huống B — Người dùng sửa input thành production
+### Scenario B — User Edits Input to Production
 
-Template ban đầu cho staging. Người dùng sửa request thành production và tự thêm field `approved: true`.
+The template originally targeted `staging`. A user changes the request to `production` and injects an `approved: true` field.
 
-**Câu hỏi:** Những lớp nào phải từ chối hoặc yêu cầu phê duyệt? Vì sao không thể tin field approved?
+**Question:** Which layers must reject or require approval? Why can the `approved` field not be trusted?
 
-**Gợi ý:** Permission policy, API authorization và change management phải kiểm tra quyền/approval đáng tin cậy. Input do người dùng kiểm soát không phải bằng chứng phê duyệt.
+**Hint:** Permission policy, API authorization, and change management must verify trustworthy permissions/approvals. User-controlled input is not proof of approval.
 
-### Tình huống C — Dry-run nhưng vẫn có side effect
+### Scenario C — Dry-Run Still Produces Side Effects
 
-Action ghi audit record và gửi notification dù dryRun bật.
+The action writes an audit record and sends a notification even when `dryRun` is enabled.
 
-**Câu hỏi:** Những tác dụng nào được chấp nhận trong dry-run? Làm sao test để bảo đảm không gọi API ghi?
+**Question:** Which effects are acceptable during dry-run? How do you test to ensure no write API is called?
 
-**Gợi ý:** Có thể ghi log chẩn đoán nội bộ theo policy, nhưng không tạo deployment request hoặc notification được hiểu là request thật. Fake client phải được xác nhận không có lời gọi create.
+**Hint:** Internal diagnostic logging per policy is acceptable, but do not create deployment requests or notifications interpreted as real requests. Verify with the fake client that `create` was never called.
 
-### Tình huống D — Hai task cùng dùng một idempotency key
+### Scenario D — Two Tasks Share One Idempotency Key
 
-Hai task có payload giống nhau chạy đồng thời với cùng key.
+Two tasks with identical payloads run concurrently using the same key.
 
-**Câu hỏi:** API phải xử lý race condition như thế nào? Nếu payload khác nhau thì sao?
+**Question:** How must the API handle the race condition? What if the payloads differ?
 
-**Gợi ý:** API cần unique constraint hoặc thao tác nguyên tử theo key. Payload giống nhau trả cùng kết quả; payload khác nhau trả conflict. Không chỉ dùng cache trong memory của một backend process.
+**Hint:** The API needs a unique constraint or atomic operation on the key. Identical payloads return the same result; differing payloads return a conflict. Never rely solely on the in-memory cache of a single backend process.
 
-## 14. Tiêu chí hoàn thành
+## 14. Completion Criteria
 
-Bài thực hành đạt khi người học chứng minh được:
+The hands-on exercise passes when learners demonstrate:
 
-- Action có ID, mô tả, schema input/output và contract rõ ràng.
-- Validation từ chối dữ liệu sai trước khi gọi hệ thống ngoài.
-- Dry-run không tạo side effect.
-- Credential không nằm trong template input, output hoặc log.
-- Quyền được kiểm tra tại permission layer và API đích.
-- Retry không tạo duplicate nhờ idempotency key bền vững.
-- Checkpoint được dùng đúng khả năng của phiên bản Backstage và không bị nhầm với exactly-once.
-- Unit test bao phủ success, dry-run và lỗi; integration test bao phủ permission.
-- Action được đăng ký đúng backend module và template gọi được action.
-- Output có request ID/status hữu ích, không tiết lộ dữ liệu nhạy cảm.
+- The action has a clear ID, description, input/output schema, and contract.
+- Validation rejects bad data before calling external systems.
+- Dry-run creates no side effects.
+- Credentials never appear in template inputs, outputs, or logs.
+- Permissions are verified at the permission layer and the target API.
+- Retries create no duplicates thanks to a durable idempotency key.
+- Checkpoints are used according to Backstage version capabilities and not confused with exactly-once guarantees.
+- Unit tests cover success, dry-run, and failure modes; integration tests cover permissions.
+- The action is registered in the right backend module and templates can invoke it.
+- Outputs provide useful request ID/status without leaking sensitive data.
 
-## 15. Checklist trước khi đưa custom action vào sử dụng
+## 15. Checklist Before Promoting the Custom Action to Use
 
-### Contract và code
+### Contract and Code
 
-- [ ] Action ID duy nhất, có namespace và mô tả rõ.
-- [ ] Input/output schema có kiểu, giới hạn và mô tả.
-- [ ] Component reference và environment được kiểm tra.
-- [ ] Logic nghiệp vụ tách khỏi HTTP client.
-- [ ] Không thực thi shell hoặc URL tùy ý từ input.
+- [ ] Action ID is unique, namespaced, and clearly described.
+- [ ] Input/output schema has types, constraints, and descriptions.
+- [ ] Component reference and environment are validated.
+- [ ] Business logic is decoupled from the HTTP client.
+- [ ] No arbitrary shell execution or URLs from inputs.
 
-### Side effect và bảo mật
+### Side Effects and Security
 
-- [ ] Dry-run mặc định bật và không gọi API ghi.
-- [ ] Authorization không dựa trên field do người dùng tự khai báo.
-- [ ] API đích kiểm tra quyền, ownership và approval.
-- [ ] Credential nằm ở backend secret provider và quyền tối thiểu.
-- [ ] Có idempotency key, conflict handling và retry có giới hạn.
-- [ ] Checkpoint chỉ dùng khi phiên bản hỗ trợ; không giả định exactly-once.
-- [ ] Audit log có task ID, action ID, component, environment và request ID.
+- [ ] Dry-run is enabled by default and does not call write APIs.
+- [ ] Authorization does not rely on user-declared fields.
+- [ ] Target API checks permissions, ownership, and approvals.
+- [ ] Credentials reside in the backend secret provider with least privilege.
+- [ ] Idempotency key, conflict handling, and bounded retries are implemented.
+- [ ] Checkpoints are used only when supported by the version; no exactly-once assumptions.
+- [ ] Audit logs record task ID, action ID, component, environment, and request ID.
 
-### Kiểm thử và vận hành
+### Testing and Operations
 
-- [ ] Unit test success, dry-run, validation và error cases.
-- [ ] Test retry/timeout và duplicate.
-- [ ] Integration test permission/approval.
-- [ ] Metric theo dõi duration, error, retry và duplicate.
-- [ ] Backend module đăng ký action thành công.
-- [ ] Template lab gọi action và output đúng.
-- [ ] Có runbook dừng, retry, reconcile và xử lý request đã tạo.
+- [ ] Unit tests cover success, dry-run, validation, and error cases.
+- [ ] Retry/timeout and duplicate cases are tested.
+- [ ] Integration tests cover permissions/approvals.
+- [ ] Metrics track duration, errors, retries, and duplicates.
+- [ ] Backend module registers the action successfully.
+- [ ] Lab template invokes the action with correct outputs.
+- [ ] A runbook exists to halt, retry, reconcile, and handle created requests.
 
-Custom action tốt không chỉ hoàn thành một bước tự động hóa. Nó phải có contract rõ, kiểm soát được ai được làm gì, xử lý retry an toàn và chứng minh được side effect nào đã xảy ra. Khi những điều kiện này được thiết kế ngay từ đầu, Software Templates có thể mở rộng tự phục vụ mà vẫn giữ được khả năng kiểm soát và kiểm toán của Platform Engineering.
+A good custom action does more than automate a single step. It must have a clear contract, enforce who can do what, handle retries safely, and prove which side effects occurred. When these properties are designed in from the start, Software Templates can scale self-service while preserving Platform Engineering's control and auditability.

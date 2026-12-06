@@ -1,14 +1,14 @@
-# Xử lý bảng con không có dữ liệu trong LEFT JOIN
+# Handling Child Tables with No Data in LEFT JOIN
 
-Một khách hàng có thể chưa tạo hồ sơ bổ sung và chưa có đơn hàng. Khi đọc khách hàng bằng `LEFT JOIN`, ứng dụng thường vẫn cần giữ khách hàng trong kết quả, đồng thời biểu diễn quan hệ thiếu bằng `null` hoặc collection rỗng.
+A customer may not have created an extended profile yet and may have no orders yet. When reading customers with a `LEFT JOIN`, the application typically still needs to keep the customer in the result while representing missing relationships as `null` or empty collections.
 
-Trong chương **Quan hệ dữ liệu** của MYBATIS, xử lý đúng tình huống này cần phối hợp hai lớp: SQL phải giữ đúng bản ghi cha, còn resultMap phải nhận diện đúng sự tồn tại của bản ghi con. MyBatis hỗ trợ chuyển dữ liệu JDBC về đối tượng Java, nhưng không tự sửa một điều kiện `WHERE` đã loại cha hoặc suy ra ý nghĩa của mọi giá trị mặc định trong SQL.
+In the **Data Relationships** chapter of MYBATIS, handling this properly requires coordination across two layers: SQL must preserve the right parent records, and `resultMap` must accurately detect whether child records exist. MyBatis assists in turning JDBC data into Java objects, but it does not automatically fix a `WHERE` clause that already filtered out parents or infer the intent behind every default value in SQL.
 
-Bài học dùng ví dụ khách hàng có hồ sơ tùy chọn và danh sách đơn đang mở. SQL phù hợp PostgreSQL. Các mapping sử dụng nested result từ cùng bộ kết quả join, không gọi truy vấn phụ cho từng quan hệ.
+This lesson uses an example of customers with an optional profile and a list of open orders. The SQL fits PostgreSQL. The mappings use nested results from the same join result set without issuing secondary queries per relationship.
 
-## 1. LEFT JOIN trả gì khi không có hàng con?
+## 1. What Does LEFT JOIN Return When There Are No Child Rows?
 
-Xét:
+Consider:
 
 ```sql
 SELECT c.customer_id, p.profile_id
@@ -16,7 +16,7 @@ FROM customer c
 LEFT JOIN customer_profile p ON p.customer_id = c.customer_id;
 ```
 
-Nếu khách hàng tồn tại nhưng không có hồ sơ khớp điều kiện `ON`, kết quả vẫn có một hàng cho khách hàng, với `p.profile_id = NULL`.
+If the customer exists but no profile matches the `ON` condition, the result still contains a row for the customer, with `p.profile_id = NULL`.
 
 ```text
 customer_id | profile_id
@@ -25,29 +25,29 @@ customer_id | profile_id
 2           | NULL
 ```
 
-Điều này khác với:
+This is different from:
 
-- Không có khách hàng trong bảng cha.
-- Khách hàng bị điều kiện lọc loại khỏi truy vấn.
-- Có hồ sơ thật nhưng một trường mô tả của hồ sơ là NULL.
+- No customer existing in the parent table.
+- The customer being filtered out of the query by a filter condition.
+- A real profile existing, where a descriptive field on the profile is NULL.
 
-LEFT JOIN bảo toàn hàng phía trái trong quá trình join. Các điều kiện lọc sau đó vẫn có thể làm hàng đó biến mất.
+LEFT JOIN preserves left-side rows during the join step. Subsequent filter conditions can still cause those rows to disappear.
 
-## 2. Mô hình kết quả nên biểu diễn sự thiếu dữ liệu thế nào?
+## 2. How Should the Result Model Represent Missing Data?
 
-| Tình huống | Biểu diễn mong muốn |
+| Scenario | Desired representation |
 |---|---|
-| Không có khách hàng theo ID | Không có đối tượng khách hàng kết quả |
-| Có khách hàng nhưng không có hồ sơ | `customer.profile == null` |
-| Có hồ sơ nhưng bio chưa được nhập | Có đối tượng profile với ID thật, bio có thể NULL hoặc theo biểu thức hiển thị |
-| Có khách hàng nhưng không có đơn đang mở | `customer.openOrders` là danh sách rỗng |
-| Có nhiều đơn đang mở | Collection có các phần tử mang định danh riêng |
+| No customer with the given ID | No resulting customer object |
+| Customer exists without a profile | `customer.profile == null` |
+| Profile exists but bio has not been entered | Profile object exists with real ID; bio can be NULL or follow a display expression |
+| Customer exists with no open orders | `customer.openOrders` is an empty list |
+| Multiple open orders exist | Collection holds elements with distinct identifiers |
 
-Không dùng một đối tượng con có `id == null` như cách mặc định để biểu diễn “không có quan hệ”. Tầng gọi có thể phân biệt một đối tượng thiếu trường với một quan hệ không tồn tại, nên hợp đồng cần rõ ràng.
+Do not use a child object with `id == null` as the default way to represent "no relationship". Callers may distinguish an object missing a field from a non-existent relationship, so the contract must be explicit.
 
-Với collection, danh sách rỗng khác danh sách chứa một phần tử có tất cả trường NULL.
+For collections, an empty list differs from a list containing one element whose fields are all NULL.
 
-## 3. Schema và các trường hợp dữ liệu
+## 3. Schema and Data Cases
 
 ```sql
 CREATE TABLE customer (
@@ -82,7 +82,7 @@ VALUES
 
 INSERT INTO customer_profile (profile_id, customer_id, bio)
 VALUES
-    (201, 1, 'Khách hàng cá nhân'),
+    (201, 1, 'Individual customer'),
     (203, 3, NULL);
 
 INSERT INTO purchase_order (order_id, customer_id, order_code, status)
@@ -94,20 +94,20 @@ VALUES
     (401, 4, 'ORD-401', 'OPEN');
 ```
 
-Dữ liệu có bốn trường hợp:
+The data covers four cases:
 
-| Khách hàng | Hồ sơ | Đơn đang mở |
+| Customer | Profile | Open orders |
 |---|---|---|
-| `1` | Có hồ sơ `201` | Có hai đơn `101`, `102` |
-| `2` | Không có | Không có |
-| `3` | Có hồ sơ `203`, bio NULL | Không có đơn mở, nhưng có đơn đã đóng |
-| `4` | Không có | Có đơn `401` |
+| `1` | Has profile `201` | Two orders `101`, `102` |
+| `2` | None | None |
+| `3` | Has profile `203`, bio NULL | No open orders, but has a closed order |
+| `4` | None | One order `401` |
 
-Khách hàng `3` giúp phân biệt “không có bản ghi con trong kết quả đã lọc” với “không có bản ghi con nào trong cơ sở dữ liệu”.
+Customer `3` helps distinguish "no child records in the filtered result" from "no child records at all in the database".
 
-## 4. Đặt điều kiện bảng con ở ON khi cần giữ cha
+## 4. Placing Child Conditions in ON When Parents Must Be Kept
 
-Truy vấn đúng với yêu cầu “mọi khách hàng, kèm đơn đang mở”:
+The query matching "all customers, with open orders":
 
 ```sql
 SELECT
@@ -121,9 +121,9 @@ LEFT JOIN purchase_order o
    AND o.status = 'OPEN';
 ```
 
-Điều kiện trạng thái xác định những đơn nào khớp quan hệ. Nếu không có đơn mở, khách hàng vẫn xuất hiện với các cột đơn là NULL.
+The status condition determines which orders match the relationship. If there are no open orders, the customer still appears with NULL order columns.
 
-Cách sau có ý nghĩa khác:
+The following version has a different meaning:
 
 ```sql
 SELECT
@@ -137,44 +137,44 @@ LEFT JOIN purchase_order o
 WHERE o.status = 'OPEN';
 ```
 
-Với khách hàng không có hàng con, `o.status` là NULL. Biểu thức `NULL = 'OPEN'` không cho kết quả TRUE, nên hàng bị WHERE loại. Khách hàng chỉ có đơn đóng cũng không còn trong kết quả.
+For customers with no child rows, `o.status` is NULL. The expression `NULL = 'OPEN'` does not evaluate to TRUE, so the row is eliminated by WHERE. Customers who only have closed orders also disappear from the result.
 
-### Thêm OR IS NULL chưa chắc giữ đúng mọi cha
+### Adding OR IS NULL May Still Not Preserve Every Parent
 
-Cách sửa sau vẫn không tương đương đưa điều kiện vào ON:
+The following fix is still not equivalent to placing the condition in ON:
 
 ```sql
 WHERE o.status = 'OPEN' OR o.order_id IS NULL
 ```
 
-Khách hàng `2` có thể được giữ vì không có đơn nào. Nhưng khách hàng `3` đã join được với đơn `CLOSED`: `order_id` không NULL, trạng thái không OPEN, nên hàng vẫn bị loại.
+Customer `2` may be kept because it has no orders at all. However, customer `3` already joined with the `CLOSED` order: `order_id` is not NULL and status is not OPEN, so the row is still eliminated.
 
-Nếu nghiệp vụ cần giữ mọi khách hàng, hãy mô tả điều kiện chọn con trong `ON` theo đúng yêu cầu. Nếu nghiệp vụ chỉ cần khách hàng có đơn mở, việc lọc ở SQL lại là chủ đích hợp lệ; có thể dùng join hoặc `EXISTS` thích hợp.
+If business logic needs to keep all customers, express the child-selection condition in `ON` accordingly. If business logic only wants customers with open orders, filtering in SQL is an intentional valid choice; you can use an appropriate join or `EXISTS`.
 
-Điều kiện trên bảng cha, như `WHERE c.customer_id = #{id}`, vẫn có thể đặt ở WHERE mà không làm thay đổi ý nghĩa tùy chọn của con.
+Conditions on the parent table, such as `WHERE c.customer_id = #{id}`, can still stay in WHERE without changing the optional semantics of children.
 
-## 5. Chọn cột nhận diện sự tồn tại của con
+## 5. Choosing the Column That Identifies Child Existence
 
-Một hồ sơ thật có `profile_id` không NULL theo khóa chính. Nhưng `bio` được phép NULL. Vì vậy:
+A real profile has a non-NULL `profile_id` by its primary key. However, `bio` is allowed to be NULL. Thus:
 
 ```text
-profile_id khác NULL → có hàng hồ sơ
-bio khác NULL        → chỉ chứng minh có dữ liệu mô tả ở cột đó
+profile_id is non-NULL → profile row exists
+bio is non-NULL        → only proves descriptive data exists in that column
 ```
 
-Không dùng một cột mô tả nullable làm dấu hiệu duy nhất cho sự tồn tại. Hồ sơ `203` của khách hàng `3` sẽ bị hiểu nhầm là không có nếu chỉ xét bio.
+Do not use a nullable descriptive column as the sole indicator of existence. Customer `3`'s profile `203` would be mistaken as missing if only `bio` were checked.
 
-Tương tự, `order_id` nhận diện dòng đơn. `order_code` hoặc một chuỗi hiển thị có thể có quy tắc khác; các biểu thức được tính trong SQL càng cần được xét riêng.
+Similarly, `order_id` identifies an order row. `order_code` or a display string can follow different rules; expressions computed in SQL require separate scrutiny.
 
-Dấu hiệu phải xuất phát từ hàng con thật trong hình dạng truy vấn hiện tại. Không dùng:
+The indicator must come from an actual child row in the current query shape. Do not write:
 
 ```sql
 COALESCE(p.profile_id, 0) AS profile_id
 ```
 
-rồi kiểm tra “khác NULL” để xác định tồn tại, vì hàng không có hồ sơ cũng nhận giá trị `0`.
+and then check "not NULL" to determine existence, because a row with no profile also receives `0`.
 
-## 6. Mô hình Java cho association và collection
+## 6. Java Models for association and collection
 
 ### CustomerProfileView
 
@@ -287,13 +287,13 @@ public class CustomerView {
 }
 ```
 
-`profile` bắt đầu bằng NULL vì quan hệ tùy chọn. `openOrders` bắt đầu bằng danh sách rỗng vì quan hệ nhiều phần tử.
+`profile` starts as NULL because the relationship is optional. `openOrders` starts as an empty list because it is a multi-element relationship.
 
-Không tự tạo `new CustomerProfileView()` trong bean nếu muốn dùng NULL biểu diễn không có hồ sơ. Việc MyBatis bỏ qua tạo con từ một hàng không nhất thiết sẽ xóa một đối tượng mà lớp đã tự khởi tạo sẵn.
+Do not initialize `new CustomerProfileView()` inside the bean if you intend to use NULL to represent a missing profile. MyBatis skipping child creation for a row does not necessarily clear an object already instantiated by the class itself.
 
-Tên `openOrders` cũng làm rõ collection chỉ chứa đơn thỏa bộ lọc, không đại diện toàn bộ lịch sử đơn của khách hàng.
+The name `openOrders` also makes clear that the collection only contains orders matching the filter, not the customer's entire order history.
 
-## 7. resultMap với định danh và notNullColumn
+## 7. resultMap with Identifiers and notNullColumn
 
 Interface:
 
@@ -310,7 +310,7 @@ public interface CustomerMapper {
 }
 ```
 
-Các cấu hình XML đặt trong namespace `example.customers.CustomerMapper`:
+XML configurations placed in namespace `example.customers.CustomerMapper`:
 
 ```xml
 <resultMap id="profileMap"
@@ -346,20 +346,20 @@ Các cấu hình XML đặt trong namespace `example.customers.CustomerMapper`:
 </resultMap>
 ```
 
-Ý nghĩa tại hai quan hệ:
+Meaning at the two relationships:
 
-| Mapping | Cột nhận diện sau prefix | Khi cột NULL |
+| Mapping | Presence column after prefix | When column is NULL |
 |---|---|---|
-| `profile` | `profile_id` | Không tạo hồ sơ từ hàng join đó |
-| `openOrders` | `order_id` | Không thêm một đơn giả từ hàng join đó |
+| `profile` | `profile_id` | Do not create a profile from that join row |
+| `openOrders` | `order_id` | Do not add a phantom order from that join row |
 
-`notNullColumn` được xét cùng `columnPrefix`. Không điền lại prefix vào tên này nếu cấu hình đang thêm prefix rồi, để tránh tên như `profile_profile_id`.
+`notNullColumn` is evaluated together with `columnPrefix`. Do not repeat the prefix in this name when the configuration already adds the prefix, avoiding names like `profile_profile_id`.
 
-Phần tử `<id>` giúp nhận diện đối tượng trong kết quả lồng nhau khi dữ liệu cha lặp qua nhiều hàng. `notNullColumn` kiểm soát dấu hiệu tồn tại. Hai phần có vai trò khác nhau.
+The `<id>` element identifies objects in nested results when parent data repeats across multiple rows. `notNullColumn` controls the existence signal. The two serve different roles.
 
-Nếu khai báo nhiều tên phân cách bằng dấu phẩy trong `notNullColumn`, điều kiện là có ít nhất một cột khác NULL, không phải tất cả cột phải khác NULL. Với ví dụ này, một khóa chính của phía con đã là dấu hiệu rõ ràng.
+If multiple comma-separated names are declared in `notNullColumn`, the condition is that at least one column is non-NULL, not that all columns must be non-NULL. In this example, the child's single primary key is already a clear signal.
 
-## 8. SQL và alias cung cấp hợp đồng tương ứng
+## 8. SQL and Aliases Providing the Corresponding Contract
 
 ```xml
 <sql id="customerWithOpenOrdersQuery">
@@ -367,7 +367,7 @@ Nếu khai báo nhiều tên phân cách bằng dấu phẩy trong `notNullColum
         c.customer_id AS customer_id,
         c.customer_name AS customer_name,
         p.profile_id AS profile_id,
-        COALESCE(p.bio, 'Chưa bổ sung') AS profile_bio,
+        COALESCE(p.bio, 'Not provided') AS profile_bio,
         o.order_id AS order_id,
         o.order_code AS order_code,
         o.status AS order_status
@@ -391,25 +391,25 @@ Nếu khai báo nhiều tên phân cách bằng dấu phẩy trong `notNullColum
 </select>
 ```
 
-Toàn bộ resultMap, SQL fragment và statement được đặt trong:
+All resultMaps, SQL fragments, and statements are placed inside:
 
 ```xml
 <mapper namespace="example.customers.CustomerMapper">
-    <!-- Các khai báo của ví dụ đặt trong phần tử này. -->
+    <!-- Declarations for the example are placed in this element. -->
 </mapper>
 ```
 
-### Vì sao COALESCE ở bio không làm xuất hiện hồ sơ giả?
+### Why Doesn't COALESCE on bio Create a Phantom Profile?
 
-Với khách hàng `2`, biểu thức `profile_bio` vẫn trả `Chưa bổ sung`. Nhưng `profile_id` là NULL, nên điều kiện ở association không cho tạo một hồ sơ từ hàng đó.
+For customer `2`, the `profile_bio` expression still returns `Not provided`. However, `profile_id` is NULL, so the condition on the association prevents creating a profile from that row.
 
-Với khách hàng `3`, `profile_id = 203` nên hồ sơ được tạo, còn bio nhận giá trị hiển thị `Chưa bổ sung` từ SQL.
+For customer `3`, `profile_id = 203` so the profile is created, while `bio` receives the display value `Not provided` from SQL.
 
-Hai trường hợp có cùng chuỗi hiển thị trong một cột SQL nhưng có ý nghĩa tồn tại khác nhau. Kiểm tra bằng khóa giúp giữ được sự khác biệt đó.
+Both cases share the same display string in a SQL column yet have different existence semantics. Checking by key preserves that distinction.
 
-Giá trị hiển thị là một lựa chọn của ví dụ. Một ứng dụng có thể giữ bio NULL trong DTO và xử lý chuỗi thay thế ở giao diện; điều kiện tồn tại vẫn nên dựa vào định danh thích hợp.
+The display fallback is a choice made by this example. An application can keep `bio` as NULL in the DTO and handle fallback strings in the UI; the existence check should still rely on an appropriate identifier.
 
-## 9. Kết quả mong muốn ở Java
+## 9. Expected Result in Java
 
 ```text
 Customer 1
@@ -422,7 +422,7 @@ Customer 2
 
 Customer 3
     profile.id = 203
-    profile.bio = "Chưa bổ sung"
+    profile.bio = "Not provided"
     openOrders = []
 
 Customer 4
@@ -430,13 +430,13 @@ Customer 4
     openOrders = [401]
 ```
 
-SQL có thể trả nhiều hàng cho khách hàng `1` vì có hai đơn đang mở. ResultMap dùng định danh cha để dựng một khách hàng với collection gồm hai đơn.
+SQL returns multiple rows for customer `1` because there are two open orders. ResultMap uses the parent identifier to build one customer with a collection of two orders.
 
-Nếu chỉ dùng `resultType` của một bean phẳng, việc có các alias giống thuộc tính không tự mô tả cách gộp một–nhiều này. Cần cấu trúc collection và mapping định danh phù hợp.
+If you only use a flat bean `resultType`, having aliases matching property names does not automatically describe how to group this one-to-many relationship. Appropriate collection structures and identity mappings are required.
 
-## 10. Đọc kết quả mà không dereference quan hệ thiếu
+## 10. Reading Results Without Dereferencing Missing Relationships
 
-Đoạn mã sau giả định `SqlSessionFactory sqlSessionFactory` đã cấu hình và mapper được đăng ký:
+The following snippet assumes `SqlSessionFactory sqlSessionFactory` is configured and the mapper is registered:
 
 ```java
 try (org.apache.ibatis.session.SqlSession session =
@@ -447,24 +447,24 @@ try (org.apache.ibatis.session.SqlSession session =
 
     for (CustomerView customer : customers) {
         String profileId = customer.getProfile() == null
-            ? "không có hồ sơ"
+            ? "no profile"
             : customer.getProfile().getId().toString();
 
         System.out.println(
             customer.getId() + ": " + profileId
-            + ", đơn mở=" + customer.getOpenOrders().size()
+            + ", open orders=" + customer.getOpenOrders().size()
         );
     }
 }
 ```
 
-Nếu tìm theo ID không tồn tại, đối tượng khách hàng kết quả là NULL trong truy vấn thông thường này. Nếu ID tồn tại nhưng thiếu hồ sơ, khách hàng vẫn có ID và tên, chỉ `profile` là NULL.
+When looking up by a non-existent ID, the resulting customer object is NULL in this normal query. When the ID exists but lacks a profile, the customer still has an ID and name, and only `profile` is NULL.
 
-Không tạo đối tượng giả chỉ để tránh một lần kiểm tra NULL. Tầng gọi nên hiểu quan hệ nào tùy chọn và collection nào luôn có thể rỗng.
+Do not fabricate dummy objects just to avoid a NULL check. Callers should understand which relationships are optional and which collections can always be empty.
 
-## 11. Đếm bản ghi con sau LEFT JOIN
+## 11. Counting Child Records After LEFT JOIN
 
-Một lỗi thường gặp là dùng `COUNT(*)` như số lượng đơn:
+A common mistake is using `COUNT(*)` as the order count:
 
 ```sql
 SELECT
@@ -479,76 +479,76 @@ GROUP BY c.customer_id
 ORDER BY c.customer_id;
 ```
 
-Với khách hàng không có đơn mở:
+For a customer with no open orders:
 
 ```text
 joined_row_count = 1
 open_order_count = 0
 ```
 
-LEFT JOIN vẫn giữ một hàng phía cha, nên `COUNT(*)` đếm hàng đó. `COUNT(o.order_id)` không đếm NULL và phản ánh số đơn khớp trong truy vấn này.
+LEFT JOIN still preserves one parent row, so `COUNT(*)` counts that row. `COUNT(o.order_id)` does not count NULLs and accurately reflects the matching orders in this query.
 
-Nếu join thêm nhiều collection độc lập, số hàng có thể bị nhân lên và ngay cả cách đếm cột cũng cần được xem lại. ResultMap có thể gộp đối tượng ở Java, nhưng không tự sửa một phép đếm SQL bị nhân do join.
+If you join multiple independent collections, row counts can multiply and even column counts need reconsideration. ResultMap can merge objects in Java, but it does not automatically fix a SQL count multiplied by joins.
 
-## 12. Collection rỗng không chứng minh bảng con hoàn toàn không có hàng
+## 12. An Empty Collection Does Not Prove the Child Table Has Zero Rows
 
-Khách hàng `3` có một đơn CLOSED nhưng `openOrders` rỗng. Collection phản ánh đúng những hàng thỏa điều kiện của truy vấn, không phải mọi hàng trong bảng `purchase_order`.
+Customer `3` has a CLOSED order yet `openOrders` is empty. The collection reflects rows matching the query's conditions, not all rows in the `purchase_order` table.
 
-Nếu giao diện cần phân biệt “chưa từng có đơn” với “không có đơn đang mở”, cần một thông tin riêng, chẳng hạn một phép kiểm tra tồn tại trên toàn bộ đơn hoặc một truy vấn báo cáo phù hợp.
+If the UI needs to distinguish "never placed an order" from "no open orders", you need separate information, such as an existence check across all orders or an appropriate reporting query.
 
-Không suy ra trạng thái nghiệp vụ từ dữ liệu đã bị lọc mà không giữ rõ bộ lọc. Đặt tên phương thức và thuộc tính theo tập con đang đọc giúp tránh hiểu nhầm này.
+Do not infer business state from filtered data without keeping the filter explicit. Naming methods and properties after the subset being read helps avoid this misunderstanding.
 
-Tương tự, một hồ sơ không khớp điều kiện thêm trong ON có thể không được trả về dù có hàng trong bảng. Cần mô tả “không có hồ sơ phù hợp với truy vấn” nếu đó mới là điều được chứng minh.
+Similarly, a profile that fails an extra condition in ON may not be returned even if a row exists in the table. Describe it as "no profile matching the query" if that is what is actually proven.
 
-## 13. NULL, mặc định Java và các cấu hình liên quan
+## 13. NULL, Java Defaults, and Related Settings
 
-Các kiểu tham chiếu như `Long` giúp quan sát trạng thái chưa có giá trị. Một primitive `long` có giá trị mặc định `0` không tự chứng minh cơ sở dữ liệu có bản ghi con với ID `0`.
+Reference types like `Long` make missing values observable. A primitive `long` with default `0` does not prove the database holds a child record with ID `0`.
 
-Các cài đặt khác cũng cần được giữ đúng vai trò:
+Other settings must also be kept in their proper roles:
 
-| Cài đặt hoặc cơ chế | Vai trò | Không thay thế được |
+| Setting or mechanism | Role | Does not replace |
 |---|---|---|
-| `notNullColumn` | Dấu hiệu xét mapping con trong hàng join | Quy tắc đầy đủ dữ liệu nghiệp vụ |
-| `callSettersOnNulls` | Cách gán giá trị NULL vào thuộc tính hoặc map | Điều kiện giữ cha trong SQL |
-| `returnInstanceForEmptyRow` | Cách xử lý một hàng có toàn giá trị NULL | Dấu hiệu tồn tại cụ thể của một quan hệ |
-| `autoMapping` | Có tự tìm các cặp cột–thuộc tính hay không | Mapping quan hệ và điều kiện join |
+| `notNullColumn` | Signal to evaluate child mapping on a join row | Business data completeness rules |
+| `callSettersOnNulls` | Whether NULL values are passed to setters or maps | SQL conditions that preserve parents |
+| `returnInstanceForEmptyRow` | How to handle a row where all columns are NULL | Specific existence signal for one relationship |
+| `autoMapping` | Whether to automatically match column–property pairs | Relationship mappings and join conditions |
 
-Không bật một thiết lập toàn cục rồi mặc định mọi trường hợp thiếu con đã có cùng hành vi mong muốn. Với quan hệ tùy chọn, dấu hiệu tồn tại nên được biểu đạt tại chính mapping đó.
+Do not toggle a global setting and assume every missing-child case now shares the desired behavior. For optional relationships, the existence signal should be expressed directly on that mapping.
 
-## 14. Khi dữ liệu lớn hoặc có phân trang
+## 14. With Large Data or Pagination
 
-Một cha có nhiều con tạo nhiều hàng SQL. Nếu giới hạn trực tiếp các hàng join bằng LIMIT, có thể nhận thiếu con hoặc ít cha hơn kích thước trang mong muốn.
+A single parent with many children produces many SQL rows. Limiting joined rows directly with LIMIT can yield incomplete children or fewer parents than the requested page size.
 
-Nếu mục tiêu là trang khách hàng, cần lấy tập khách hàng của trang trước rồi join con, hoặc thiết kế một cách tải theo lô phù hợp. Phần ánh xạ thiếu con vẫn phải giữ đúng `null` và collection rỗng ở mỗi phương án.
+If the goal is a customer page, select the page's customer set first and then join children, or design an appropriate batch-loading approach. Missing-child mapping must still preserve `null` and empty collections under every approach.
 
-Một truy vấn đếm tổng số khách hàng cũng cần đếm theo đơn vị cha, không dùng tùy tiện số hàng join. Các điều kiện con trong ON/WHERE phải nhất quán với yêu cầu của trang để kết quả và tổng số không diễn đạt hai tập dữ liệu khác nhau.
+A total customer count query must also count at the parent unit rather than arbitrarily counting join rows. Child conditions in ON/WHERE must be consistent with page requirements so results and totals do not describe two different datasets.
 
-## 15. Các lỗi thường gặp
+## 15. Common Pitfalls
 
-| Hiện tượng | Điều cần kiểm tra |
+| Symptom | What to check |
 |---|---|
-| Khách hàng không có con biến mất | Có điều kiện bảng con trong WHERE đang loại hàng NULL không |
-| Thêm OR IS NULL nhưng khách hàng chỉ có con không thỏa lọc vẫn mất | Điều kiện chọn con có cần đặt trong ON không |
-| Không có hồ sơ nhưng vẫn nhận đối tượng profile | COALESCE hoặc giá trị khởi tạo Java có làm đối tượng xuất hiện không |
-| Có hồ sơ nhưng bio NULL làm profile bị bỏ qua | Cột nhận diện tồn tại có đang dùng trường mô tả nullable không |
-| Collection có phần tử ID NULL | `notNullColumn`, alias và mapping định danh con đã đúng chưa |
-| Driver báo không thấy cột kiểm tra | Có lặp prefix hoặc dùng nhãn không có trong SELECT không |
-| Số lượng con là 1 dù không có con | Có dùng COUNT(*) sau LEFT JOIN không |
-| Collection rỗng bị diễn giải thành chưa từng có dữ liệu | Có đang quên bộ lọc ở quan hệ không |
-| Trang có ít cha hoặc thiếu phần tử | LIMIT có đang áp trên hàng join thay vì tập cha không |
+| Customers with no children vanish | Is a child-table condition in WHERE filtering out NULL rows? |
+| Adding OR IS NULL still drops customers who only have non-matching children | Should the child selection condition be placed in ON? |
+| Profile object appears even though none exists | Are COALESCE or Java initializers causing an object to appear? |
+| Profile exists with NULL bio and gets skipped | Is the existence check using a nullable descriptive field? |
+| Collection contains an element with NULL ID | Are `notNullColumn`, aliases, and child identity mappings right? |
+| Driver reports check column not found | Is a prefix duplicated or a label missing from SELECT? |
+| Child count is 1 despite having no children | Is COUNT(*) being used after LEFT JOIN? |
+| Empty collection interpreted as never having data | Is the relationship filter being forgotten? |
+| Page has fewer parents or missing elements | Is LIMIT applied to join rows instead of the parent set? |
 
-Khi chẩn đoán, nên xem một hàng SQL thực tế cho từng tình huống: có con, không có con, có con nhưng không khớp bộ lọc và có con với trường mô tả NULL. Chỉ một ca dữ liệu đầy đủ không chứng minh mapping đã xử lý đúng mọi trường hợp.
+When diagnosing, inspect actual SQL rows for each scenario: has children, no children, has children that fail the filter, and has children with NULL descriptive fields. A single fully populated case does not prove the mapping handles every case.
 
-## 16. Bài tập thực hành
+## 16. Practice Exercises
 
-Với schema và mapper của bài:
+Using the lesson's schema and mapper:
 
-1. Đọc bốn khách hàng và đối chiếu profile cùng danh sách ID trong `openOrders`.
-2. Di chuyển điều kiện `o.status = 'OPEN'` từ ON sang WHERE trong một lượt thực hành riêng; xác định những khách hàng bị loại.
-3. Thử cách thêm `OR o.order_id IS NULL` và giải thích vì sao khách hàng chỉ có đơn CLOSED vẫn là một trường hợp khác.
-4. Bỏ `notNullColumn` của profile khi giữ COALESCE bio; quan sát nguy cơ nhận một hồ sơ không có ID.
-5. Giữ `notNullColumn` dựa trên khóa và xác nhận hồ sơ `203` vẫn được tạo dù bio gốc là NULL.
-6. So sánh COUNT(*) và COUNT(o.order_id) cho khách hàng `2`, `3`.
-7. Thiết kế thêm thông tin “có bất kỳ đơn nào” mà không diễn giải sai collection chỉ chứa đơn đang mở.
+1. Read the four customers and verify each profile and list of IDs in `openOrders`.
+2. Move the `o.status = 'OPEN'` condition from ON to WHERE in a separate trial run; identify which customers are dropped.
+3. Try adding `OR o.order_id IS NULL` and explain why customers who only have CLOSED orders remain a distinct case.
+4. Remove `notNullColumn` from profile while keeping COALESCE on bio; observe the risk of receiving a profile with no ID.
+5. Keep `notNullColumn` based on the key and verify profile `203` is still created even though the original bio is NULL.
+6. Compare COUNT(*) and COUNT(o.order_id) for customers `2` and `3`.
+7. Design an additional indicator for "has any orders" without misinterpreting the collection containing only open orders.
 
-Một kết quả LEFT JOIN đúng cần giữ đúng cha, nhận diện đúng con và biểu diễn đúng sự vắng mặt trong Java. SQL kiểm soát tập hàng cùng bộ lọc; resultMap kiểm soát định danh và cấu trúc đối tượng; tầng gọi sử dụng hợp đồng null hoặc collection rỗng đã được xác định rõ.
+A correct LEFT JOIN result must preserve the right parents, accurately detect children, and properly represent absence in Java. SQL controls the row set and filters; `resultMap` controls identity and object structure; callers rely on the clearly defined `null` or empty-collection contract.

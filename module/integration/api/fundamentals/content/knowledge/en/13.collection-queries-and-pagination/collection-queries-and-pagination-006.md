@@ -1,29 +1,29 @@
-# Phân trang bằng cursor và yêu cầu có khóa sắp xếp ổn định
+# Cursor Pagination and the Requirement for a Stable Sort Key
 
-> **Chương:** Thiết kế truy vấn, tập hợp và phân trang  
-> **Học phần:** `INTEGRATION_API_FUNDAMENTALS`
+> **Chapter:** Designing Queries, Collections, and Pagination  
+> **Module:** `INTEGRATION_API_FUNDAMENTALS`
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Giả sử một API trả danh sách vận đơn theo thời điểm tạo mới nhất. Hệ thống đối tác đã đọc trang đầu và muốn đọc tiếp. Trong lúc đó, một vận đơn mới xuất hiện, một vận đơn cũ bị hủy, hoặc hai vận đơn có cùng `createdAt`. Nếu API chỉ trả “20 bản ghi tiếp theo” mà không định nghĩa **thứ tự ổn định và vị trí bắt đầu**, consumer có thể gặp bản ghi lặp, bỏ sót bản ghi hoặc nhận kết quả khác nhau qua mỗi lần gọi.
+Suppose an API returns a list of shipments ordered by newest creation time. A partner system has read page 1 and wants to continue. Meanwhile, a new shipment arrives, an older shipment is cancelled, or two shipments share the exact same `createdAt`. If the API simply promises "the next 20 records" without defining a **stable order and starting anchor**, the consumer can hit duplicate records, skipped records, or inconsistent results across calls.
 
-**Cursor pagination** là chiến lược phân trang trong đó client gửi một **dấu mốc tiếp tục** (cursor) do server cung cấp để lấy phần tiếp theo của tập kết quả. Tuy nhiên, cursor không phải phép màu: để một dấu mốc có ý nghĩa, provider phải có **quy tắc sắp xếp xác định**, khóa phân biệt bản ghi trùng giá trị sắp xếp, điều kiện lọc nhất quán, phạm vi quyền và chính sách khi dữ liệu thay đổi.
+**Cursor pagination** is a pagination strategy where the client sends a server-issued **continuation marker** (cursor) to retrieve the next slice of the result set. However, a cursor is no silver bullet: for a marker to be meaningful, the provider must enforce a **deterministic sort order**, a tie-breaker distinguishing rows with identical sort values, consistent filter predicates, permission scoping, and an explicit policy for mutating data.
 
-Trong học phần `INTEGRATION_API_FUNDAMENTALS`, API là **hợp đồng giao tiếp giữa các hệ thống**. Bài này kết nối ngữ nghĩa truy vấn tập hợp với request–response, JSON, HTTP status, bảo mật, độ tin cậy, hiệu năng và khả năng tương thích. Trọng tâm không chỉ là cú pháp `cursor` trong URL mà là **những cam kết để consumer duyệt tập kết quả đúng và an toàn**.
+In the `INTEGRATION_API_FUNDAMENTALS` module, an API is a **communication contract between systems**. This lesson connects collection query semantics with request–response structure, JSON, HTTP statuses, security, reliability, performance, and compatibility. The focus is not merely the `cursor` parameter syntax in a URL, but **the guarantees consumers need to traverse datasets accurately and safely**.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **offset pagination**, **cursor pagination** và **keyset/seek pagination**, bao gồm ưu điểm và giới hạn từng cách.
-2. Giải thích vì sao khóa sắp xếp phải tạo ra một **thứ tự xác định**, thường cần thêm khóa phân xử khi các giá trị chính bị trùng.
-3. Thiết kế truy vấn `ORDER BY` và điều kiện seek đồng nhất cho chiều tăng/giảm.
-4. Định nghĩa hợp đồng HTTP/JSON cho `limit`, `nextCursor`, bộ lọc, sort, end-of-list và thông tin trang.
-5. Thiết kế cursor opaque có giới hạn phạm vi, thời hạn, phiên bản và chống sửa đổi trái phép.
-6. Phân biệt **trang liên tiếp trên dữ liệu đang biến đổi** với **snapshot nhất quán**; đánh giá duplicate/missing khi có insert, delete và update.
-7. Viết kiểm thử, theo dõi hiệu năng và phương án tương thích khi schema, index hoặc quy tắc sort thay đổi.
+1. Distinguish **offset pagination**, **cursor pagination**, and **keyset/seek pagination**, including each approach's strengths and limits.
+2. Explain why sort keys must define a **deterministic order**, typically requiring a tie-breaker when primary keys collide.
+3. Design consistent `ORDER BY` clauses and seek predicates for ascending and descending directions.
+4. Define HTTP/JSON contracts for `limit`, `nextCursor`, filters, sorting, end-of-list, and page info.
+5. Design opaque cursors with scope binding, expiration, versioning, and tamper resistance.
+6. Distinguish **consecutive pages over mutating data** from **consistent snapshots**; evaluate duplicates/omissions under inserts, deletes, and updates.
+7. Write tests, monitor performance, and plan compatibility when schemas, indexes, or sort rules evolve.
 
-## 1. Phân trang là một phần của hợp đồng dữ liệu
+## 1. Pagination Is Part of the Data Contract
 
-Một API liệt kê tài nguyên có thể cung cấp:
+A resource-listing API may expose:
 
 ```http
 GET /v1/shipments?limit=3 HTTP/1.1
@@ -32,38 +32,38 @@ Authorization: Bearer <access-token>
 Accept: application/json
 ```
 
-Vấn đề: “trả 3 vận đơn” chưa cho biết **3 vận đơn nào**. Nếu cơ sở dữ liệu đổi thứ tự vật lý hoặc execution plan, kết quả có thể thay đổi ngay cả khi dữ liệu không đổi. API cần định nghĩa:
+The catch: "return 3 shipments" does not say **which 3 shipments**. If the database changes physical layout or execution plans, results can change even when data has not changed. The API must define:
 
-- **Tập ứng viên:** vận đơn của tenant nào, thuộc trạng thái nào, có quyền nhìn thấy bản ghi nào?
-- **Thứ tự:** theo `createdAt` tăng/giảm, theo ID hay theo tiêu chí khác?
-- **Quy tắc phân xử:** khi hai bản ghi cùng thời điểm, bản ghi nào đứng trước?
-- **Kích thước trang:** default, giá trị tối đa, hành vi khi `limit=0` hoặc sai kiểu.
-- **Điểm tiếp tục:** client lấy cursor từ đâu, được dùng cho truy vấn nào, khi nào hết hạn?
-- **Mức nhất quán:** việc thêm/xóa/cập nhật trong lúc phân trang ảnh hưởng kết quả ra sao?
+- **Candidate set:** which tenant's shipments, which statuses, and which records the caller is authorized to see?
+- **Order:** ascending or descending by `createdAt`, ID, or another criterion?
+- **Tie-breaker:** when two records share the same timestamp, which comes first?
+- **Page size:** default, maximum, and behavior for `limit=0` or invalid types.
+- **Continuation marker:** where the client gets the cursor, which queries it applies to, and when it expires?
+- **Consistency level:** how inserts, deletes, and updates during traversal affect results?
 
-Đó đều là những điều khoản mà hệ thống tích hợp cần biết. Một API trả trang 200 OK nhưng đổi thứ tự ngầm có thể gây lỗi nghiệp vụ dù **không hề có HTTP 4xx/5xx**.
+All of these are contract terms integrating systems rely on. A paginated endpoint returning `200 OK` that silently changes ordering can break business logic **without ever returning an HTTP 4xx/5xx**.
 
-### 1.1. Danh sách không đồng nghĩa một ảnh chụp dữ liệu
+### 1.1. A List Does Not Imply a Data Snapshot
 
-Nếu người dùng mở danh sách vận đơn lúc 10:00, trang đầu có thể được đọc tại 10:00:01 và trang thứ hai tại 10:00:05. Dữ liệu có thể thay đổi giữa hai mốc. Cần chọn rõ một trong hai kỳ vọng:
+If a user opens the shipment list at 10:00, page 1 may be read at 10:00:01 and page 2 at 10:00:05. Data can mutate between those timestamps. Choose one clear expectation:
 
-1. **Live pagination:** mỗi trang đọc trạng thái hiện tại, theo một thứ tự xác định; kết quả có thể phản ánh thay đổi.
-2. **Snapshot pagination:** các trang cùng gắn với một phiên bản/ảnh chụp nhất quán của tập dữ liệu, trong phạm vi và thời hạn được công bố.
+1. **Live pagination:** each page reads current state under a deterministic order; results can reflect live changes.
+2. **Snapshot pagination:** pages share a consistent dataset version/snapshot within a published scope and TTL.
 
-Chỉ đặt tên tham số `cursor` **không tự biến truy vấn live thành snapshot**.
+Merely naming a parameter `cursor` **does not turn a live query into a snapshot**.
 
-## 2. Vì sao offset/limit có thể gây lặp hoặc bỏ sót?
+## 2. Why Can Offset/Limit Cause Duplicates or Omissions?
 
-Offset pagination thường có dạng:
+Offset pagination typically looks like:
 
 ```http
 GET /v1/shipments?limit=3&offset=0
 GET /v1/shipments?limit=3&offset=3
 ```
 
-Tại thời điểm T1, tập vận đơn theo thứ tự mới → cũ:
+At time T1, shipments ordered newest → oldest:
 
-| Vị trí | ID | `createdAt` |
+| Position | ID | `createdAt` |
 | ---: | --- | --- |
 | 0 | `shp_F` | `2026-11-27T10:06:00Z` |
 | 1 | `shp_E` | `2026-11-27T10:05:00Z` |
@@ -72,58 +72,58 @@ Tại thời điểm T1, tập vận đơn theo thứ tự mới → cũ:
 | 4 | `shp_B` | `2026-11-27T10:02:00Z` |
 | 5 | `shp_A` | `2026-11-27T10:01:00Z` |
 
-Client đọc trang đầu: `F, E, D`. Sau đó một vận đơn mới `G` được chèn lên đầu. Tại T2, vị trí trở thành `G, F, E, D, C, B, A`. Client gọi `offset=3` và nhận `D, C, B`: **D bị lặp**.
+The client reads page 1: `F, E, D`. Then a new shipment `G` is inserted at the top. At T2, positions become `G, F, E, D, C, B, A`. The client requests `offset=3` and receives `D, C, B`: **D is duplicated**.
 
-Nếu một bản ghi trước vị trí đang đọc bị xóa, các bản ghi phía sau dồn lên; client tăng offset cố định có thể **bỏ sót** bản ghi.
+If a record earlier than the current read position is deleted, later records shift upward; incrementing a fixed offset can **skip** a record.
 
-### 2.1. Offset còn có thể gây chi phí khi trang sâu
+### 2.1. Offset Can Also Be Costly at Deep Pages
 
-Với nhiều cơ sở dữ liệu, truy vấn `LIMIT 20 OFFSET 100000` phải đi qua hoặc xử lý một lượng lớn dòng trước khi chọn 20 dòng cần trả. Chi phí cụ thể tùy query plan/index/DB, nhưng **offset lớn thường khó mở rộng hơn** truy vấn seek có index phù hợp.
+In many databases, `LIMIT 20 OFFSET 100000` must traverse or process many rows before picking the 20 to return. Exact cost depends on the query plan, indexes, and DB engine, yet **large offsets usually scale worse** than properly indexed seek queries.
 
-Offset vẫn có thể hợp lý cho:
-- Tập dữ liệu nhỏ, ít thay đổi;
-- Giao diện cần nhảy thẳng tới “trang 17”;
-- Báo cáo có snapshot ổn định hoặc dữ liệu không cập nhật thường xuyên;
-- Tình huống ưu tiên đơn giản và chấp nhận đánh đổi hiệu năng/độ ổn định.
+Offset can still make sense for:
+- Small, rarely changing datasets;
+- UIs needing direct jumps to "page 17";
+- Reports backed by stable snapshots or infrequently updated data;
+- Cases prioritizing simplicity where performance/stability trade-offs are acceptable.
 
-Không nên gọi offset “sai” trong mọi trường hợp; cần chọn theo mục đích, tải và yêu cầu tính nhất quán.
+Do not label offset "always wrong"; choose based on workload, access pattern, and consistency needs.
 
-### 2.2. Cursor giải quyết điều gì, và chưa giải quyết điều gì?
+### 2.2. What Does a Cursor Solve—and Not Solve?
 
-Thay vì nói “bỏ qua 3 dòng đầu tiên”, keyset pagination nói “lấy các dòng **đứng sau khóa sắp xếp của dòng cuối đã đọc**”. Do đó, một bản ghi mới được chèn **trước dấu mốc** thường không làm dịch vị trí đọc tiếp.
+Rather than saying "skip the first 3 rows," keyset pagination says "fetch rows **after the sort key of the last read row**." Consequently, new rows inserted **ahead of the anchor** generally do not shift subsequent read positions.
 
-Nhưng nếu bản ghi cũ bị **đổi giá trị dùng để sort**, một bản ghi có thể nhảy qua ranh giới cursor. Nếu bộ lọc đổi hoặc bản ghi bị xóa, tập kết quả có thể thay đổi. **Keyset giảm một lớp bất ổn do dịch offset, không đảm bảo snapshot hay exactly-once trong mọi trường hợp.**
+However, if an existing row's **sort key changes**, it can jump across the cursor boundary. If filters mutate or records are deleted, the result set changes as well. **Keyset eliminates one class of offset-shift instability; it does not guarantee a snapshot or exactly-once delivery in all scenarios.**
 
-## 3. Cursor pagination và keyset pagination liên quan thế nào?
+## 3. How Cursor Pagination and Keyset Pagination Relate
 
-Hai thuật ngữ thường đi cùng nhưng không hoàn toàn đồng nghĩa:
+The two terms often appear together yet are not synonymous:
 
-- **Cursor pagination:** hợp đồng API cấp một token/dấu mốc để đọc trang tiếp theo, chẳng hạn `nextCursor`.
-- **Keyset/seek pagination:** cách truy vấn DB bằng **giá trị khóa của bản ghi cuối trang trước**, ví dụ `created_at < t OR (created_at = t AND shipment_id < id)`.
-- **Cursor có trạng thái ở server:** token có thể là khóa tra một snapshot/query session được lưu phía server, thay vì tự chứa giá trị keyset.
-- **Cursor opaque:** consumer coi token như chuỗi không có ý nghĩa, không tự parse hoặc sửa.
+- **Cursor pagination:** an API contract returning a continuation token/marker, such as `nextCursor`, to fetch the next page.
+- **Keyset/seek pagination:** a DB query technique filtering by the **key tuple of the previous page's last row**, e.g., `created_at < t OR (created_at = t AND shipment_id < id)`.
+- **Server-stateful cursor:** a token referencing a snapshot or query session stored server-side rather than embedding keyset values directly.
+- **Opaque cursor:** consumers treat the token as an uninterpretable string and never parse or modify it.
 
-Một API có thể dùng cursor opaque ở bên ngoài và keyset ở bên trong. Nhưng cũng có API dùng token trỏ tới snapshot server-side hoặc continuation token do search engine cấp. Điều quan trọng là **consumer được bảo đảm hành vi nào**, không bắt buộc biết thuật toán nội bộ.
+An API can expose an opaque cursor externally while running keyset queries internally. Or it can back tokens with server-side snapshots or search-engine continuation tokens. What matters is **which behavioral guarantees the consumer receives**, not exposing internal implementation mechanics.
 
-### 3.1. Ba trách nhiệm của cursor
+### 3.1. Three Responsibilities of a Cursor
 
-1. **Chỉ vị trí tiếp tục** trong tập đã sắp xếp.
-2. **Ràng buộc ngữ cảnh truy vấn** nếu cần: sort, filter, phạm vi tenant và phiên bản chính sách.
-3. **Giới hạn tính hợp lệ**: format, thời hạn, bảo vệ integrity, cách xử lý dữ liệu thay đổi.
+1. **Mark the continuation point** in a sorted set.
+2. **Bind query context** where required: sort, filters, tenant/permission scope, and policy version.
+3. **Enforce validity constraints:** format, TTL, integrity protection, and handling of data mutations.
 
-Cursor **không** chứng minh quyền truy cập và **không** có tác dụng thay thế ID của từng tài nguyên. Một cursor thường chỉ có nghĩa với một truy vấn danh sách cụ thể.
+A cursor **does not** grant authorization and **does not** substitute for individual resource IDs. A cursor is valid only within its specific list query.
 
-## 4. Điều kiện tiên quyết: thứ tự xác định và khóa phân xử duy nhất
+## 4. Prerequisite: Deterministic Ordering and a Unique Tie-Breaker
 
-Giả sử chỉ sắp:
+Suppose you sort solely by:
 
 ```sql
 ORDER BY created_at DESC
 ```
 
-Hai vận đơn cùng `created_at` thì thứ tự giữa chúng **chưa được quyết định**. Cơ sở dữ liệu có thể trả hai bản ghi theo thứ tự khác nhau giữa các lần chạy. Nếu trang kết thúc giữa nhóm trùng thời gian, việc dùng riêng timestamp làm cursor sẽ gây thiếu hoặc lặp.
+When two shipments share `created_at`, their relative order is **undetermined**. The database can return them in different orders across runs. If a page boundary splits a tied group, using only timestamp as the cursor causes omissions or duplicates.
 
-Ví dụ:
+Example:
 
 | ID | `createdAt` |
 | --- | --- |
@@ -132,51 +132,51 @@ Ví dụ:
 | `shp_A` | `2026-11-27T10:00:00Z` |
 | `shp_9` | `2026-11-27T09:59:00Z` |
 
-Nếu trang đầu trả `C, B` rồi truy vấn tiếp bằng `createdAt < 10:00:00`, **A bị bỏ sót**, dù A chưa từng được trả.
+If page 1 returns `C, B` and the next query filters `createdAt < 10:00:00`, **A is skipped**, even though A was never returned.
 
-### 4.1. Thêm một trường duy nhất làm tie-breaker
+### 4.1. Adding a Unique Field as Tie-Breaker
 
-Chốt thứ tự:
+Lock the order:
 
 ```sql
 ORDER BY created_at DESC, shipment_id DESC
 ```
 
-Khi `created_at` bằng nhau, `shipment_id` phân biệt tất cả dòng trong phạm vi truy vấn. Cursor của bản ghi cuối trang đầu chứa cặp:
+When `created_at` ties, `shipment_id` distinguishes every row within the query scope. The cursor from the end of page 1 captures the pair:
 
 ```text
 lastCreatedAt = 2026-11-27T10:00:00Z
 lastShipmentId = shp_B
 ```
 
-Trang sau tiếp tục với các dòng có cặp khóa **nhỏ hơn** cặp đó theo thứ tự DESC. Nhờ vậy `shp_A` không bị bỏ sót chỉ vì trùng thời điểm.
+Page 2 continues with rows whose key pair is **smaller** than that pair in DESC order. Thus `shp_A` is never skipped due to timestamp collision.
 
-**Tiêu chí quan trọng:** tổ hợp các trường trong `ORDER BY` phải tạo **thứ tự toàn phần xác định** đối với tập kết quả. Trường tie-breaker không nhất thiết phải là ID công khai nếu nội bộ có khóa duy nhất ổn định, nhưng việc dùng khóa nào và quy tắc so sánh phải được bảo đảm qua mọi lần đọc liên quan.
+**Essential criterion:** the combination of fields in `ORDER BY` must form a **deterministic total order** over the result set. The tie-breaker need not be a public ID if an internal stable unique key exists, though which key is used and its comparison rules must hold consistently across reads.
 
-### 4.2. Khóa sắp xếp nên ổn định trong vòng duyệt
+### 4.2. Sort Keys Should Stay Stable During Traversal
 
-Các trường như `createdAt` và `shipmentId` thường ít thay đổi. Các trường như `status`, `priority` hoặc `updatedAt` có thể thay đổi sau mỗi thao tác. Nếu dùng `updatedAt DESC`, một bản ghi có thể chuyển từ sau cursor lên trước cursor khi nó được cập nhật; consumer sẽ không nhìn thấy nó trong phần chưa duyệt. Ngược lại, bản ghi có thể chuyển từ trước cursor về sau cursor và xuất hiện lại.
+Fields like `createdAt` and `shipmentId` rarely change. Fields like `status`, `priority`, or `updatedAt` can change after any operation. Under `updatedAt DESC`, a record updated after page 1 can move ahead of the cursor, causing the consumer to miss it; conversely, a previously read record could move past the cursor (under another direction) and reappear.
 
-Vì vậy:
-- Chọn **sort key bất biến** hoặc ít biến động khi yêu cầu duyệt một lần theo lịch sử tạo.
-- Nếu nghiệp vụ phải sort theo trường thay đổi (độ ưu tiên, cập nhật gần nhất, giá), tài liệu hóa việc kết quả **có thể thay đổi giữa các trang** hoặc cung cấp snapshot.
-- Không tự tuyên bố “không lặp/không thiếu” nếu sort key hoặc tập dữ liệu còn biến động.
+Therefore:
+- Prefer **immutable** or rarely changing sort keys when single-pass historical traversal is required.
+- If business rules require sorting by mutable fields (priority, last updated, price), document that results **may shift between pages** or provide snapshots.
+- Never claim "zero duplicates/zero omissions" while sort keys or membership can mutate.
 
-### 4.3. Tính duy nhất theo tenant và collation
+### 4.3. Per-Tenant Uniqueness and Collation
 
-Một `shipmentId` có thể duy nhất toàn hệ thống hoặc chỉ duy nhất trong tenant. Nếu truy vấn luôn giới hạn tenant đúng cách, một cặp `createdAt + shipmentId` duy nhất trong tenant là đủ về mặt phân biệt dòng. Nhưng nếu truy vấn đa tenant, cần đưa thêm khóa tạo thứ tự duy nhất và bảo đảm quyền tương ứng.
+A `shipmentId` may be globally unique or unique only within a tenant. If queries always scope strictly to one tenant, `createdAt + shipmentId` uniquely distinguishes rows within that tenant. For cross-tenant queries, include a globally unique key tuple and enforce corresponding permissions.
 
-Với ID dạng chuỗi, thứ tự so sánh phụ thuộc **collation** của DB. Quy tắc chữ hoa/thường, dấu, Unicode hoặc thay đổi collation sau migration có thể làm thay đổi thứ tự. Không suy ra ID opaque sinh ngẫu nhiên có ý nghĩa thời gian; nó chỉ dùng làm tie-breaker trừ khi hợp đồng chủ động quy định đặc tính khác.
+For string IDs, comparison order depends on DB **collation**. Case rules, diacritics, Unicode handling, or collation changes after migrations can alter ordering. Never assume randomly generated opaque IDs encode time; treat them strictly as tie-breakers unless the contract explicitly guarantees otherwise.
 
-## 5. Cơ chế keyset truy vấn trang tiếp theo theo chiều giảm
+## 5. Keyset Mechanics for Descending Next-Page Queries
 
-Giả sử query chỉ lấy vận đơn một tenant, sắp theo:
+Suppose a query fetches one tenant's shipments sorted by:
 
 ```sql
 ORDER BY created_at DESC, shipment_id DESC
 ```
 
-Với cursor chứa `last_created_at = T` và `last_shipment_id = I`, điều kiện cho **trang sau** là:
+Given a cursor holding `last_created_at = T` and `last_shipment_id = I`, the condition for the **next page** is:
 
 ```sql
 WHERE (
@@ -188,12 +188,12 @@ WHERE (
 )
 ```
 
-Lý do: vì thứ tự giảm dần, những bản ghi **đứng sau** dấu mốc có timestamp **nhỏ hơn T**, hoặc cùng timestamp nhưng ID **nhỏ hơn I**.
+Rationale: in descending order, records **after** the anchor have timestamps **less than T**, or equal timestamp with ID **less than I**.
 
-### 5.1. Truy vấn minh họa có đầy đủ phạm vi và filter
+### 5.1. Illustrative Query with Full Scope and Filters
 
 ```sql
--- SQL khái niệm, cần điều chỉnh cú pháp/kiểu/collation cho DB đang dùng.
+-- Conceptual SQL; adjust syntax, types, and collation for your DB.
 SELECT shipment_id, created_at, status, order_id
 FROM shipments
 WHERE tenant_id = :authenticated_tenant
@@ -209,22 +209,22 @@ ORDER BY created_at DESC, shipment_id DESC
 LIMIT :limit_plus_one;
 ```
 
-Những điều cần chú ý:
+Key considerations:
 
-- `tenant_id` lấy từ **ngữ cảnh xác thực có thẩm quyền**, không chỉ tin vào cursor hoặc query param do client gửi.
-- Bộ lọc `status IN (...)` phải nhất quán với yêu cầu ban đầu; nếu filter đổi, cursor cũ thường không được dùng lại.
-- `ORDER BY` và điều kiện seek phải dùng **cùng giá trị/kiểu/collation**.
-- `LIMIT :limit_plus_one` lấy thêm một dòng để xác định có khả năng còn trang sau.
-- Các tham số SQL phải **bind** đúng kiểu để tránh SQL injection; không nối chuỗi token thành câu SQL.
-- Truy vấn của trang đầu **không có điều kiện last key**, vì chưa có dấu mốc.
+- `tenant_id` comes from the **authoritative authenticated context**, never blindly from the cursor or client query params.
+- `status IN (...)` must stay identical to the initial request; if filters change, the old cursor should generally be rejected.
+- `ORDER BY` and seek predicates must use **identical values, types, and collations**.
+- `LIMIT :limit_plus_one` fetches one extra probe row to detect whether another page likely exists.
+- Bind all SQL parameters with proper types to prevent SQL injection; never concatenate token contents into SQL.
+- The first page query **omits the last-key predicate**, since no anchor exists yet.
 
-Một số DB cho phép so sánh tuple dạng `(created_at, shipment_id) < (:t, :id)` đối với cùng hướng DESC và các giá trị không null, nhưng khả năng/tính tương đương cần được xác nhận theo DB, kiểu và collation. Dạng mở rộng bằng OR dễ minh họa quy tắc và xử lý khác nhau nếu cần.
+Some DBs allow tuple comparisons like `(created_at, shipment_id) < (:t, :id)` when both directions are DESC and values are non-null, though support and equivalence must be verified for your DB, types, and collations. The expanded `OR` form clearly illustrates the logic and adapts cleanly to mixed directions.
 
-### 5.2. Ví dụ duyệt qua nhóm có cùng timestamp
+### 5.2. Walkthrough Across Tied Timestamps
 
-Giả sử tất cả bản ghi sau đều thuộc cùng tenant và cùng filter:
+Suppose all records below belong to the same tenant and match the filters:
 
-| Vị trí theo `createdAt DESC, shipmentId DESC` | `shipmentId` | `createdAt` |
+| Position under `createdAt DESC, shipmentId DESC` | `shipmentId` | `createdAt` |
 | ---: | --- | --- |
 | 1 | `shp_D` | `2026-11-27T10:05:00Z` |
 | 2 | `shp_C` | `2026-11-27T10:00:00Z` |
@@ -232,37 +232,37 @@ Giả sử tất cả bản ghi sau đều thuộc cùng tenant và cùng filter
 | 4 | `shp_A` | `2026-11-27T10:00:00Z` |
 | 5 | `shp_9` | `2026-11-27T09:59:00Z` |
 
-Với `limit=2`:
-- Trang 1: `shp_D, shp_C`, cursor đặt theo khóa của `shp_C`.
-- Trang 2: `shp_B, shp_A`, cursor đặt theo khóa của `shp_A`.
-- Trang 3: `shp_9`, không có cursor tiếp nếu đã hết dữ liệu.
+With `limit=2`:
+- Page 1: `shp_D, shp_C`; cursor anchored on `shp_C`'s keys.
+- Page 2: `shp_B, shp_A`; cursor anchored on `shp_A`'s keys.
+- Page 3: `shp_9`; no next cursor since data ends.
 
-Nếu bỏ tie-breaker ID, trang 2 có thể không lấy đủ B/A.
+Without the ID tie-breaker, page 2 could miss B or A.
 
-### 5.3. Dấu mốc là **dòng cuối trả về**, không phải dòng thăm dò
+### 5.3. The Anchor Is the **Last Returned Row**, Not the Probe Row
 
-Khi query lấy `limit + 1` dòng, dòng thứ `limit+1` chỉ để biết còn dữ liệu. **Không** dùng dòng thăm dò làm cursor nếu chưa trả nó cho consumer; nếu dùng, bản ghi đó sẽ bị bỏ qua ở trang sau.
+When fetching `limit + 1` rows, the `(limit + 1)`-th row only checks whether more data exists. **Never** build the cursor from the unreturned probe row; doing so skips that record on the next page.
 
-Quy trình:
-1. Đọc tối đa `limit + 1` dòng.
-2. Nếu số dòng vượt `limit`, `hasNextPage = true`.
-3. Chỉ trả `limit` dòng đầu.
-4. Cursor cho trang sau được tạo từ **dòng thứ `limit` đã trả**.
-5. Nếu không có dòng vượt giới hạn, trả `nextCursor = null` hoặc bỏ trường theo contract.
+Procedure:
+1. Read up to `limit + 1` rows.
+2. If rows read exceed `limit`, set `hasNextPage = true`.
+3. Return only the first `limit` rows.
+4. Build the next cursor from the **`limit`-th returned row**.
+5. If no extra row exists, return `nextCursor = null` or omit it per contract.
 
-Tính `hasNextPage` phản ánh kết quả tại thời điểm truy vấn; với dữ liệu live, **nó không phải dự báo chắc chắn** về những bản ghi sẽ tồn tại ở tương lai.
+`hasNextPage` reflects query-time observation; on live data, **it is not a guarantee** about what will exist in the future.
 
-## 6. Hướng tăng và thứ tự hỗn hợp cần điều kiện seek khác
+## 6. Ascending and Mixed Directions Need Different Seek Predicates
 
-### 6.1. Hai khóa đều tăng
+### 6.1. Both Keys Ascending
 
-Với:
+With:
 
 ```sql
 ORDER BY created_at ASC, shipment_id ASC
 ```
 
-trang tiếp theo dùng:
+the next page uses:
 
 ```sql
 WHERE (
@@ -274,13 +274,13 @@ WHERE (
 )
 ```
 
-Không lấy điều kiện của DESC rồi dùng cho ASC. Nếu sai dấu so sánh, API sẽ quay ngược hoặc bỏ qua các bản ghi.
+Never reuse DESC predicates for ASC sorts. Wrong inequality signs reverse direction or skip records.
 
-### 6.2. Sort hỗn hợp
+### 6.2. Mixed-Direction Sorts
 
-Giả sử sắp `priority DESC, shipment_id ASC`. Sau cặp dấu mốc `P, I`, các dòng tiếp theo là:
-- `priority < P`, hoặc
-- `priority = P` và `shipment_id > I`.
+Suppose sorting by `priority DESC, shipment_id ASC`. After anchor `P, I`, subsequent rows satisfy:
+- `priority < P`, or
+- `priority = P` and `shipment_id > I`.
 
 ```sql
 WHERE priority < :last_priority
@@ -291,17 +291,17 @@ WHERE priority < :last_priority
 ORDER BY priority DESC, shipment_id ASC
 ```
 
-Đó là **so sánh từ trái sang phải theo chính thứ tự đã công bố**. Không thể luôn dùng một phép so sánh tuple `<` cho mọi danh sách khi có cả ASC và DESC hoặc logic NULL phức tạp.
+This is **left-to-right comparison matching the exact published order**. You cannot use a single `<` tuple comparison when mixing ASC and DESC or handling complex NULL rules.
 
-### 6.3. NULL cần quy tắc sắp xếp riêng
+### 6.3. NULLs Require Explicit Ordering Rules
 
-Nếu trường sort có thể null, phải định nghĩa `NULLS FIRST` hay `NULLS LAST`, hoặc chuẩn hóa giá trị bằng một biểu thức có thứ tự được công bố. Các DB có default NULL ordering khác nhau. Phép `=`, `<` hay `>` trên SQL NULL không có cùng ngữ nghĩa với so sánh giá trị thường, do đó truy vấn seek cần thêm điều kiện phù hợp.
+When sort columns are nullable, specify `NULLS FIRST` or `NULLS LAST`, or normalize with an expression having published order. Databases differ in default NULL ordering. SQL `=`, `<`, and `>` behave differently on `NULL` than on normal values, so seek predicates must handle those branches explicitly.
 
-Một cách giảm phức tạp là **chọn khóa sắp xếp không null, ổn định, có index** cho những endpoint cần cursor. Nếu buộc sort theo thuộc tính tùy chọn, phải thử các ranh giới null/không null và đảm bảo DB query cho ra đúng thứ tự.
+One way to reduce complexity is **choosing non-null, stable, indexed sort keys** for cursor-paginated endpoints. If sorting on optional attributes is unavoidable, test null/non-null boundaries thoroughly and verify DB queries enforce the exact order.
 
-## 7. Thiết kế HTTP contract với nextCursor
+## 7. Designing the HTTP Contract with `nextCursor`
 
-Một endpoint minh họa:
+An illustrative endpoint:
 
 ```http
 GET /v1/shipments?limit=2&sort=createdAt:desc&status=CREATED HTTP/1.1
@@ -340,9 +340,9 @@ X-Request-Id: req_512
 }
 ```
 
-Các giá trị và token trong ví dụ là **giả định**; token `eyJ...sig` chỉ minh họa một chuỗi opaque, không phải token hợp lệ có thể giải mã/xác thực.
+Values and tokens in the example are **hypothetical**; `eyJ...sig` merely illustrates an opaque string, not a valid token you can decode or verify.
 
-Để đọc tiếp, client gửi lại cursor cùng truy vấn đã được ràng buộc:
+To continue, the client passes the cursor back with the bound query:
 
 ```http
 GET /v1/shipments?limit=2&sort=createdAt:desc&status=CREATED&cursor=eyJ2IjoxLCJhbmNob3IiOiIuLi4ifQ.sig HTTP/1.1
@@ -351,24 +351,24 @@ Authorization: Bearer <access-token>
 Accept: application/json
 ```
 
-**Quy tắc quan trọng:** client **không tự dựng cursor** từ `createdAt` hoặc `shipmentId`, không tự tăng số trang và không giải mã token để chọn chặng tiếp theo; chỉ gửi lại giá trị server cung cấp theo hợp đồng. Giá trị cursor thực cần URL-encode đúng khi đặt vào query.
+**Important rule:** clients **must never craft cursors** from `createdAt` or `shipmentId`, increment page numbers manually, or decode tokens to compute the next offset; simply send back the server-issued value per contract. Real cursor values must be properly URL-encoded in queries.
 
-### 7.1. Trường nào nên có trong pageInfo?
+### 7.1. Which Fields Belong in `pageInfo`?
 
-| Trường | Ý nghĩa theo hợp đồng minh họa | Lưu ý |
+| Field | Meaning Under Illustrative Contract | Notes |
 | --- | --- | --- |
-| `limit` | Số bản ghi tối đa của mỗi trang theo yêu cầu hoặc giá trị hiệu lực. | Không nhất thiết bằng số phần tử thực trả ở trang cuối. |
-| `nextCursor` | Token dùng lấy trang sau, `null` nếu đã hết ở thời điểm đọc. | Không dùng chuỗi rỗng thay cho null nếu không công bố. |
-| `hasNextPage` | Có phát hiện phần tử tiếp theo trong kết quả hiện tại không. | Có thể suy ra từ nextCursor, không bắt buộc trả cả hai. |
-| `sort` | Thứ tự thực sự áp dụng, gồm tie-breaker. | Không để mặc định ẩn khiến client hiểu sai. |
-| `snapshotId` hoặc `asOf` | Phiên bản/ranh giới dữ liệu nếu API có hỗ trợ snapshot. | Không có nghĩa snapshot nếu backend chỉ truy vấn live. |
-| `totalCount` | Tổng phần tử theo phạm vi và thời điểm xác định, nếu được hỗ trợ. | Có thể tốn chi phí và thay đổi theo thời gian. |
+| `limit` | Max items per page requested or effectively applied. | Need not equal actual item count on the final page. |
+| `nextCursor` | Token for fetching the next page; `null` when exhausted at read time. | Do not substitute empty string for null unless documented. |
+| `hasNextPage` | Whether another item was detected in current results. | Can be inferred from `nextCursor`; returning both is optional. |
+| `sort` | Effective order applied, including tie-breaker. | Avoid hidden defaults that surprise clients. |
+| `snapshotId` or `asOf` | Data version/boundary if the API supports snapshots. | Never implies snapshot if backend runs live queries. |
+| `totalCount` | Total items within scope at a defined point, if supported. | Can be costly and vary over time. |
 
-Không có schema HTTP chung bắt buộc mọi API dùng tên `pageInfo` hay `nextCursor`. Đây là **thiết kế ứng dụng** cần tài liệu hóa để SDK và consumer hiểu thống nhất.
+No universal HTTP schema forces every API to name these `pageInfo` or `nextCursor`. This is an **application design** to document clearly so SDKs and consumers align.
 
-### 7.2. Trang cuối và danh sách trống
+### 7.2. Last Page and Empty Lists
 
-Ví dụ trang cuối:
+Last page example:
 
 ```json
 {
@@ -386,15 +386,15 @@ Ví dụ trang cuối:
 }
 ```
 
-Nếu query không có bản ghi phù hợp ngay từ trang đầu, có thể trả `items: []` và `nextCursor: null`. Trả HTTP `200 OK` là cách thông thường cho **truy vấn danh sách thành công**; không bắt buộc trả `404` chỉ vì danh sách không có phần tử. Không nên dùng `206 Partial Content` chỉ vì kết quả phân trang là một phần của collection; `206` có ý nghĩa riêng trong HTTP range requests.
+If a query matches zero records even on page 1, return `items: []` and `nextCursor: null`. Returning HTTP `200 OK` is standard for a **successful list query**; do not return `404` merely because the list has zero items. Nor should you use `206 Partial Content` simply because a page is part of a collection; `206` has specific HTTP range semantics.
 
-### 7.3. Có cần Link header?
+### 7.3. Should You Use a `Link` Header?
 
-Một API có thể cung cấp URI trang tiếp theo bằng header `Link` với `rel="next"`, đồng thời hoặc thay cho `pageInfo.nextCursor`, nếu đã định nghĩa. Hữu ích khi client muốn theo **liên kết đầy đủ** mà không tự ghép query param; nhưng phải bảo đảm liên kết bao gồm các filter/sort hợp lệ và không rò rỉ token nhạy cảm qua log hoặc chia sẻ. Tên, quy tắc encoding và khả năng cache cần được thống nhất.
+An API may provide the next-page URI via the `Link` header with `rel="next"`, alongside or instead of `pageInfo.nextCursor`, if defined in the contract. That helps clients following **complete links** without assembling query params manually, though links must retain valid filters/sort and avoid leaking sensitive tokens in logs or shared URLs. Naming, encoding, and caching behavior must be consistent.
 
-## 8. Cursor nên opaque: client không phụ thuộc cấu trúc token
+## 8. Cursors Should Be Opaque: Clients Must Not Depend on Token Internals
 
-Một cursor có thể chứa hoặc tham chiếu tới:
+A cursor may contain or reference:
 
 ```json
 {
@@ -412,86 +412,86 @@ Một cursor có thể chứa hoặc tham chiếu tới:
 }
 ```
 
-Đây chỉ là **biểu diễn khái niệm của dữ liệu bên trong**, không phải format public mà consumer được phép tự tạo. API có thể dùng mã hóa/xác thực token, ký integrity, hoặc lưu trạng thái cursor phía server. Bản thân client chỉ thấy một chuỗi opaque, ví dụ `cur_...`.
+This is solely a **conceptual view of internal payload**, not a public format consumers may construct. The API may use authenticated encryption, integrity signatures, or server-side cursor storage. Consumers see only an opaque string, e.g., `cur_...`.
 
-### 8.1. Vì sao cần chống sửa đổi token?
+### 8.1. Why Protect Tokens Against Tampering?
 
-Nếu token chứa tuple khóa sắp xếp hoặc scope, kẻ gọi có thể thử sửa nội dung để:
-- Nhảy tới dữ liệu ngoài phạm vi filter/tenant;
-- Vượt giới hạn phân trang;
-- Truy vấn một vị trí bất kỳ mà API không cho phép;
-- Khai thác lỗi parser hoặc tăng tải DB.
+If a token carries sort key tuples or scope, callers might try editing it to:
+- Jump outside filter/tenant boundaries;
+- Bypass pagination limits;
+- Seek arbitrary offsets disallowed by the API;
+- Trigger parser bugs or heavy DB load.
 
-Với token tự chứa, có thể dùng **chữ ký hoặc MAC** (ví dụ HMAC với khóa bí mật phía server) để phát hiện sửa đổi. Với token có trạng thái, lưu mapping trong kho tin cậy và dùng khóa ngẫu nhiên khó đoán. Cần giới hạn chiều dài, định dạng và xác thực trước khi xử lý truy vấn tốn kém.
+For self-contained tokens, use a **signature or MAC** (e.g., HMAC with a server secret) to detect tampering. For stateful tokens, store mappings in a trusted store keyed by unpredictable random tokens. Cap token length, validate format, and verify signatures before running costly queries.
 
-**Base64URL chỉ là encoding, không phải mã hóa bảo mật.** Nếu cursor chứa thông tin nhạy cảm (PII, ID nội bộ cần giấu, filter riêng tư), không chỉ dựa vào base64; cân nhắc mã hóa được xác thực, token tham chiếu server-side hoặc thiết kế payload tối thiểu.
+**Base64URL is encoding, not security encryption.** If a cursor contains sensitive info (PII, hidden internal DB PKs, private filters), never rely solely on base64; use authenticated encryption, opaque server-side tokens, or minimal payloads.
 
-### 8.2. Cursor không phải bearer token phân quyền
+### 8.2. Cursors Are Not Authorization Bearer Tokens
 
-Biết cursor không đồng nghĩa được quyền đọc bản ghi. Ở **mỗi lần GET**, server vẫn phải xác thực user/ứng dụng, xác định tenant và áp kiểm tra quyền cho collection. Token có thể gắn với scope của người gọi để phát hiện dùng sai, nhưng **quyền thực tế vẫn do cơ chế authorization hiện tại quyết định**.
+Possessing a cursor does not grant read access. On **every GET**, the server must still authenticate the user/app, resolve tenant identity, and enforce collection authorization. A token may bind the caller's scope to detect misuse, yet **actual access control is always governed by current authorization policy**.
 
-### 8.3. Phiên bản và hết hạn
+### 8.3. Versioning and Expiration
 
-Một cursor có thể có:
-- **Version format** để server giải mã token cũ khi cấu trúc thay đổi;
-- **Expiry** để giới hạn thời gian snapshot hoặc trạng thái tra cứu;
-- **Filter/sort fingerprint** để từ chối dùng sai truy vấn;
-- **Policy/index version** nếu backend cần bảo đảm cách đánh giá sort/filter;
-- **Key ID** hoặc cơ chế rotation an toàn nếu có MAC/chữ ký.
+A cursor may include:
+- **Format version** so the server can decode legacy tokens after schema changes;
+- **Expiry** to bound snapshot lifetime or lookup state;
+- **Filter/sort fingerprint** to reject mismatched queries;
+- **Policy/index version** if the backend needs consistent sort/filter evaluation;
+- **Key ID** or safe key rotation if using MACs/signatures.
 
-Mỗi hệ thống cần công bố rõ TTL/hiệu lực theo nghiệp vụ. Không nhất thiết mọi cursor đều hết hạn sau 30 phút; đây là **lựa chọn thiết kế**, không phải quy tắc HTTP.
+Each system must publish its TTL/validity rules per business needs. Not every cursor must expire in 30 minutes; that is a **design choice**, not an HTTP rule.
 
-## 9. Cursor phải ràng buộc filter, sort và phạm vi quyền
+## 9. Cursors Must Bind Filters, Sort, and Permission Scope
 
-Giả sử người dùng lấy trang đầu:
+Suppose a user reads page 1:
 
 ```text
 GET /v1/shipments?status=CREATED&sort=createdAt:desc&limit=20
 ```
 
-Sau đó gửi cursor nhưng đổi bộ lọc:
+Then reuses the cursor while changing the filter:
 
 ```text
 GET /v1/shipments?status=CANCELLED&sort=createdAt:desc&limit=20&cursor=cur_...
 ```
 
-Cursor trước chỉ vị trí trong tập `CREATED`, không phải tập `CANCELLED`. Nếu server áp token vào tập mới mà không kiểm tra, kết quả có thể vô nghĩa hoặc làm hỏng việc duyệt.
+The previous cursor marks a position in the `CREATED` set, not `CANCELLED`. Applying it blindly to the new set yields nonsense or corrupted traversal.
 
-**Chính sách khuyến nghị:** từ chối cursor khi filter/sort/scope không khớp phiên truy vấn mà token đại diện. Với `limit`, có hai lựa chọn:
-- Cố định hoặc ràng buộc `limit` trong cursor, thay đổi là lỗi;
-- Cho phép thay `limit` trong khoảng hợp lệ nếu cursor chỉ đánh dấu vị trí và hợp đồng cho phép.
+**Recommended policy:** reject cursors when filter/sort/scope differs from the session the token represents. For `limit`, two choices exist:
+- Pin or bind `limit` inside the cursor, rejecting changes;
+- Allow varying `limit` within valid bounds if the cursor only anchors position and the contract permits it.
 
-Cả hai có thể hợp lý. Cần quy định rõ để consumer không dựa vào hành vi ngẫu nhiên.
+Either can work; document clearly so consumers do not rely on accidental behavior.
 
-### 9.1. Chuẩn hóa bộ lọc trước khi tạo fingerprint
+### 9.1. Canonicalize Filters Before Fingerprinting
 
-Hai truy vấn có thể tương đương về nghĩa:
+Two queries can be semantically identical:
 
 ```text
 status=CREATED&region=VN
 region=VN&status=CREATED
 ```
 
-Nếu server ràng buộc cursor vào **chuỗi query gốc** thì có thể coi chúng khác nhau dù cùng filter. Một hệ thống có thể chuẩn hóa cấu trúc filter thành dạng canonical rồi tạo fingerprint, sau đó so sánh theo **giá trị có nghĩa**. Cần xem xét:
-- Thứ tự các tham số không có ý nghĩa thứ tự;
-- Mảng nhiều giá trị có thứ tự hay không;
-- Giá trị default đã được chốt;
-- Quy tắc timezone, chữ hoa/thường, Unicode và URL decoding;
-- Cấu hình quyền/tenant được thêm bởi backend.
+Binding a cursor to the **raw query string** falsely rejects equivalent filters. Instead, normalize filter structure into a canonical representation before fingerprinting, comparing by **semantic value**. Account for:
+- Order-insensitive query parameters;
+- Whether multi-value arrays are order-sensitive;
+- Resolved default values;
+- Timezones, casing, Unicode normalization, and URL decoding;
+- Backend-injected tenant/permission constraints.
 
-Nếu API không định nghĩa chuẩn hóa, nên yêu cầu client **giữ nguyên filter/sort/page size theo đúng URL truy vấn gốc**.
+If canonicalization is not defined, instruct clients to **keep filter/sort/page size identical to the initiating query URL**.
 
-### 9.2. Không chấp nhận tenant từ cursor làm nguồn có thẩm quyền
+### 9.2. Never Trust Tenant Claims from a Cursor as Authoritative
 
-Dù cursor có trường `tenantId`, server phải xác thực caller và so với scope được cấp. Nếu quyền user bị thu hồi giữa hai trang, token cũ **không được tiếp tục cấp quyền**. Nếu token được chia sẻ sang tài khoản khác, API cần từ chối hoặc chỉ cho phép trong phạm vi đã được thiết kế an toàn.
+Even if a cursor carries `tenantId`, the server must authenticate the caller and verify against current granted scope. If a user's permissions are revoked between pages, the old token **must no longer grant access**. If a token is passed to another account, reject it or restrict strictly to safely designed bounds.
 
-## 10. Dữ liệu thay đổi trong lúc duyệt: hiểu chính xác các rủi ro
+## 10. Mutating Data During Traversal: Understand the Exact Risks
 
-Cursor với khóa sort ổn định giúp giữ dấu mốc có nghĩa, nhưng dữ liệu không nhất thiết đứng yên.
+Cursors with stable sort keys preserve meaningful anchors, yet underlying data does not automatically freeze.
 
-### 10.1. Insert mới nằm trước cursor
+### 10.1. New Insert Before the Cursor
 
-Tại T1, client đã đọc trang đầu với thứ tự DESC:
+At T1, the client reads page 1 in DESC order:
 
 ```text
 shp_F (10:06)
@@ -502,97 +502,97 @@ shp_B (10:02)
 shp_A (10:01)
 ```
 
-Tại T2, có `shp_G (10:07)` được thêm **trước** cursor. Trang tiếp theo dùng điều kiện `createdAt < 10:04` và vẫn trả `C, B, A` mà không lặp D. Nhưng bản ghi G mới **sẽ không được trả trong hành trình đọc tiếp này**, vì nó nằm ở phía đã đi qua. Đó có thể chính là hành vi mong muốn cho một lần duyệt lịch sử.
+At T2, `shp_G (10:07)` is inserted **before** the cursor. Page 2 queries `createdAt < 10:04` and returns `C, B, A` without duplicating D. However, the new record G **will not appear in this ongoing traversal**, because it sits ahead of the already-passed boundary. That is often the desired behavior for historical paging.
 
-Để xem dữ liệu mới, consumer **bắt đầu một phiên duyệt mới** từ đầu hoặc dùng API event/change feed riêng. Không lấy cursor cuối cùng làm “checkpoint theo dõi thay đổi” trừ khi hợp đồng cam kết rõ tính chất đó.
+To observe new items, consumers **start a fresh traversal** from page 1 or use a dedicated event/change-feed API. Never treat a list's last cursor as a "change-tracking checkpoint" unless the contract explicitly guarantees it.
 
-### 10.2. Insert có timestamp lùi về sau cursor
+### 10.2. Backdated Inserts Landing After the Cursor
 
-Nếu hệ thống nhập dữ liệu cũ (backfill) và cho phép `createdAt` bị gán về quá khứ, một bản ghi mới có tuple **sau dấu mốc** có thể xuất hiện ở trang tiếp theo dù được tạo sau thời điểm bắt đầu duyệt. Vì vậy giới hạn `createdAt <= startTime` chỉ hạn chế một số dạng insert, **không tự bảo đảm snapshot** khi có backdate.
+If a system backfills historical data and sets `createdAt` in the past, a newly inserted record whose tuple falls **after the anchor** can appear on a subsequent page despite being created after traversal began. Thus capping `createdAt <= startTime` mitigates some inserts yet **does not guarantee a snapshot** when backdating occurs.
 
-### 10.3. Delete bản ghi chưa đọc
+### 10.3. Deleting Unread Records
 
-Nếu `shp_B` bị xóa khỏi tập trước khi tới trang chứa B, client duyệt live có thể **không nhìn thấy B**. Không có lỗi seek: tại thời điểm truy vấn nó không còn thuộc collection theo policy. Nếu mục đích là kiểm kê mọi bản ghi từng tồn tại ở mốc T1, cần snapshot, audit hoặc cơ chế change log.
+If `shp_B` is deleted before the client reaches B's page, live traversal **will not see B**. That is not a seek bug: at query time, B no longer belongs to the collection. If the goal is inventorying every record that existed at T1, use snapshots, audit logs, or change logs.
 
-### 10.4. Update trường sort làm bản ghi “nhảy vị trí”
+### 10.4. Updating Sort Keys Causes Records to "Jump Positions"
 
-Ví dụ sort `updatedAt DESC`:
-- Client đã đọc A ở trang đầu.
-- A được cập nhật khiến `updatedAt` tăng, vẫn nằm trước cursor; thường không xuất hiện lại.
-- B chưa được đọc nhưng được cập nhật và chuyển **lên trước cursor**; client có thể **bỏ sót B** khi tiếp tục.
-- Một bản ghi đã đọc có thể thay đổi sang một khóa đứng **sau cursor** và có khả năng xuất hiện lại.
+Consider `updatedAt DESC`:
+- Client reads A on page 1.
+- A is updated so `updatedAt` increases, keeping it ahead of the cursor; usually not seen again.
+- Unread B is updated and jumps **ahead of the cursor**; client may **skip B** while continuing forward.
+- A previously read record could update to a key **behind the cursor** (under other rules/sorts) and reappear.
 
-Nếu yêu cầu “duyệt mỗi tài nguyên đúng một lần” là bắt buộc, cần thiết kế tính nhất quán cao hơn keyset live.
+If "visit every resource exactly once" is mandatory, you need stronger consistency than live keyset pagination.
 
-### 10.5. Update trường filter làm đổi tập
+### 10.5. Updating Filter Fields Changes Membership
 
-Giả sử filter `status=CREATED`. Khi một vận đơn chuyển sang `IN_TRANSIT` giữa hai trang, nó có thể biến mất khỏi những trang chưa đọc. Ngược lại, vận đơn chuyển vào `CREATED` có thể xuất hiện nếu khóa đứng sau cursor. Thứ tự ổn định **không giữ cố định membership của bộ lọc**.
+Suppose filtering `status=CREATED`. When a shipment transitions to `IN_TRANSIT` between pages, it disappears from unread pages. Conversely, a shipment entering `CREATED` can appear if its key falls behind the cursor. Deterministic ordering **does not freeze filter membership**.
 
-## 11. Phân biệt ba cấp độ cam kết nhất quán
+## 11. Distinguishing Three Consistency Commitment Levels
 
-| Cấp độ | Cam kết có thể đưa ra | Điều không nên hứa |
+| Level | Valid Commitment | What Not to Promise |
 | --- | --- | --- |
-| **A. Live keyset** | Các trang tiếp tục từ khóa cuối theo thứ tự và bộ lọc đã chốt, tại mỗi lần đọc. | Không lặp/không thiếu trước mọi insert, delete, update. |
-| **B. High-watermark / cutoff** | Chỉ xét các bản ghi nằm trong ranh giới tạo/thứ tự được chốt tại lúc bắt đầu, nếu khóa và quy tắc đủ mạnh. | Snapshot thực sự khi có backfill, sửa sort/filter, xóa hoặc quyền thay đổi. |
-| **C. Snapshot nhất quán** | Các trang cùng đọc một ảnh chụp/tập kết quả xác định trong thời hạn đã công bố. | Duy trì vô hạn, không có chi phí, hay bỏ qua việc kiểm tra quyền hiện hành. |
+| **A. Live keyset** | Pages continue past the last key under locked order and filters at each read. | Zero duplicates/omissions across all inserts, deletes, and updates. |
+| **B. High-watermark / cutoff** | Considers only records within a creation/sequence boundary fixed at start, if keys and rules hold. | True snapshot under backfills, mutable sort/filters, deletes, or permission changes. |
+| **C. Consistent snapshot** | Pages read a deterministic snapshot/result set within a published TTL. | Indefinite retention, zero cost, or bypassing current permission checks. |
 
-### 11.1. High-watermark dùng khi nào?
+### 11.1. When Does High-Watermark Apply?
 
-Có thể dùng một **watermark** ở lần gọi đầu, ví dụ thời điểm tạo tối đa hoặc mã trình tự bất biến, rồi chỉ trả những bản ghi thỏa watermark qua các trang. Nhưng:
-- Nếu timestamp có thể bị backdate, bản ghi mới vẫn có thể lọt vào ranh giới.
-- Nếu bản ghi cũ bị xóa hoặc đổi filter, kết quả vẫn thay đổi.
-- Nếu cập nhật trạng thái đi qua nhiều dữ liệu khác nhau, watermark của một cột không có nghĩa toàn bộ representation là snapshot.
-- Nếu phân tán nhiều shard với đồng hồ khác nhau, một timestamp có thể không phản ánh cùng thứ tự logic.
+A **watermark** captured on the first call—such as max creation timestamp or an immutable sequence number—can bound subsequent pages. However:
+- If timestamps can be backdated, new rows can still slip inside the boundary.
+- If older rows are deleted or mutate out of filters, results still change.
+- If status updates span multiple tables, one column's watermark does not make the whole representation a snapshot.
+- Across distributed shards with unsynchronized clocks, timestamps may not reflect global logical order.
 
-Chỉ hứa **giới hạn tập theo khóa được chốt**, không dùng từ “snapshot” nếu hệ thống không giữ được một ảnh chụp đọc nhất quán.
+Only promise **key-bounded scope**; avoid calling it a "snapshot" unless the system genuinely maintains a consistent read snapshot.
 
-### 11.2. Snapshot có những lựa chọn nào?
+### 11.2. What Snapshot Options Exist?
 
-- **Database snapshot/MVCC** trong phạm vi thời hạn transaction hoặc cơ chế snapshot được DB hỗ trợ, có chi phí tài nguyên và giới hạn thời gian.
-- **Materialized result set**: ghi một tập ID có thứ tự tại thời điểm bắt đầu; các trang đọc lại theo tập đã chốt, vẫn cần chính sách xử lý bản ghi bị xóa/quyền bị thu hồi.
-- **Search engine point-in-time (PIT)/search_after** nếu hạ tầng hỗ trợ và hợp đồng xác định hạn sử dụng, sorting/tie-breaker.
-- **Export/job bất đồng bộ** cho báo cáo lớn cần tính toàn vẹn hơn là tương tác nhanh.
+- **Database snapshot/MVCC** within transaction or DB-supported snapshot lifetimes, carrying resource cost and time bounds.
+- **Materialized result set:** persist an ordered list of IDs at start; pages read from that fixed list while still handling deletions and revoked permissions.
+- **Search engine point-in-time (PIT)/`search_after`** when infrastructure supports it and the contract defines TTL, sorting, and tie-breakers.
+- **Async export/job** for large reports prioritizing completeness over interactive speed.
 
-**Quan trọng:** giữ snapshot dữ liệu **không được bỏ qua phân quyền hiện tại**. Một tập ID đã lưu có thể chứa tài nguyên mà user không còn được phép đọc; API phải xác định và kiểm tra ranh giới quyền phù hợp.
+**Important:** keeping a data snapshot **must not bypass current authorization**. A saved ID list might include resources the user is no longer allowed to read; enforce current permission boundaries appropriately.
 
-### 11.3. Không đồng nhất cursor pagination với CDC/change feed
+### 11.3. Never Conflate Cursor Pagination with CDC / Change Feeds
 
-Nếu consumer cần nhận **mọi thay đổi kể từ checkpoint**, một API change feed/sự kiện với offset hoặc sequence có thứ tự và cam kết giữ log riêng thường phù hợp hơn. Cursor của danh sách tài nguyên theo `createdAt` chỉ phục vụ duyệt collection, **không tự là mã bù trừ cho các thay đổi và sự kiện**.
+When consumers need **every change since a checkpoint**, a change-feed/event API with ordered offsets or sequences and dedicated log retention is usually appropriate. A `createdAt`-ordered resource-list cursor only browses a collection; **it is not a CDC change offset**.
 
-## 12. Phân trang ngược và điều hướng quay lại
+## 12. Backward Pagination and Navigating Back
 
-Client đôi khi muốn nút “Trang trước”. Cursor `nextCursor` một chiều không nhất thiết đủ để đọc ngược.
+Clients sometimes want a "Previous page" button. A one-way `nextCursor` is not necessarily enough to walk backward.
 
-Có một số thiết kế:
-- **Chỉ hỗ trợ tiếp theo:** đơn giản, phù hợp cuộn vô hạn và đồng bộ một chiều.
-- **Client giữ lịch sử cursor** đã nhận: có thể quay lại bằng cách gọi lại cursor của trang trước, nhưng dữ liệu live có thể đã đổi.
-- **`beforeCursor`/`previousCursor`:** server định nghĩa khả năng đọc những bản ghi đứng trước dấu mốc trong thứ tự công bố.
-- **Snapshot cursor** có thể phục vụ điều hướng ổn định hơn trong thời hạn snapshot.
+Design options:
+- **Forward-only:** simple, fits infinite scroll and one-way sync.
+- **Client tracks cursor history:** revisit prior pages by re-sending earlier cursors, noting live data may have changed.
+- **`beforeCursor`/`previousCursor`:** server supports reading records preceding an anchor in the published order.
+- **Snapshot cursors** provide steadier bidirectional navigation during snapshot lifetime.
 
-### 12.1. Truy vấn ngược phải đảo comparator và sắp xếp khi cần
+### 12.1. Reverse Queries Must Invert Comparators and Re-Order
 
-Với thứ tự công khai `createdAt DESC, shipmentId DESC`, muốn lấy những bản ghi **đứng trước** anchor, điều kiện so sánh là `createdAt > T OR (createdAt = T AND shipmentId > I)`. Để chọn **những phần tử gần nhất phía trước** anchor, có thể truy vấn nội bộ theo `createdAt ASC, shipmentId ASC` với LIMIT rồi **đảo thứ tự kết quả** trước khi trả client.
+Given public order `createdAt DESC, shipmentId DESC`, records **preceding** an anchor satisfy `createdAt > T OR (createdAt = T AND shipmentId > I)`. To fetch the **closest items immediately before** the anchor, query internally with `createdAt ASC, shipmentId ASC` plus `LIMIT`, then **reverse the result array** before returning to the client.
 
-Nếu chỉ đổi dấu thành `>` nhưng vẫn `ORDER BY DESC LIMIT 20`, DB có thể lấy **những phần tử xa nhất ở đầu danh sách**, chứ không phải 20 phần tử sát anchor. Cần kiểm thử điều hướng hai chiều với tập dữ liệu lớn và timestamp trùng.
+Merely flipping `<` to `>` while keeping `ORDER BY DESC LIMIT 20` causes the DB to return the **20 farthest rows at the very top of the list**, not the 20 adjacent to the anchor. Test bidirectional traversal with large datasets and tied timestamps.
 
-### 12.2. Không hứa số trang tuyệt đối khi dùng cursor live
+### 12.2. Never Promise Absolute Page Numbers with Live Cursors
 
-Một token tiếp tục không nhất thiết xác định “trang 5/100”. Nếu cần nhảy ngẫu nhiên hoặc tổng số trang, phải có chiến lược khác như snapshot + index, offset cho tập nhỏ hoặc chức năng tìm theo điều kiện. Không suy ra vị trí trang chỉ bằng `totalCount / limit` khi dữ liệu và quyền thay đổi.
+A continuation token does not inherently tell you "page 5 of 100." If random page jumping or total page counts are needed, use another strategy such as snapshot + indexing, offset for small sets, or conditional search. Never derive page positions as `totalCount / limit` while data and permissions mutate.
 
-## 13. Thiết kế schema, index và nguồn tạo khóa sắp xếp
+## 13. Schema Design, Indexes, and Sort Key Generation
 
-Để cursor hiệu quả và xác định, dữ liệu nguồn cần hỗ trợ những bất biến:
+For cursors to be fast and deterministic, underlying data needs strong invariants:
 
-- **ID duy nhất** theo phạm vi kết quả; không tái cấp ID cho một tài nguyên khác nếu có tham chiếu công khai dài hạn.
-- **Khóa sort chính có cách tạo rõ**, ví dụ `createdAt` do server ghi lúc tiếp nhận, không lấy tùy tiện từ client.
-- **Độ chính xác thời gian** nhất quán giữa DB, service, JSON và cursor.
-- **Sort key bất biến** nếu endpoint hứa thứ tự bền qua trang.
-- **Collation/NULL ordering** ổn định và được thử sau migration.
-- **Index phù hợp** với điều kiện tenant, filter, sort và seek.
+- **Unique IDs** within the query scope; never reuse IDs for different resources if long-lived public references exist.
+- **Well-defined primary sort key generation**, e.g., server-assigned `createdAt` at ingestion rather than arbitrary client clocks.
+- **Consistent timestamp precision** across DB, service, JSON, and cursor.
+- **Immutable sort keys** if the endpoint promises stable cross-page ordering.
+- **Stable collation/NULL ordering** verified across migrations.
+- **Indexes matching** tenant, filter, sort, and seek predicates.
 
-### 13.1. Ví dụ index
+### 13.1. Index Example
 
-Với bảng minh họa:
+Given an illustrative table:
 
 ```sql
 CREATE TABLE shipments (
@@ -604,108 +604,108 @@ CREATE TABLE shipments (
 );
 ```
 
-Một index có thể cân nhắc:
+An index to consider:
 
 ```sql
 CREATE INDEX idx_shipments_tenant_created_id
 ON shipments (tenant_id, created_at DESC, shipment_id DESC);
 ```
 
-Nếu truy vấn thường xuyên lọc `status` với độ chọn lọc phù hợp, có thể cân nhắc index gồm `tenant_id, status, created_at DESC, shipment_id DESC`. Tuy nhiên **index tối ưu phụ thuộc DB, thống kê dữ liệu, số status, kiểu query và chi phí ghi**; không tạo mọi tổ hợp index chỉ theo ví dụ. Với `status IN (...)`, việc duy trì thứ tự toàn cục qua nhiều trạng thái và cách DB chọn plan cần được kiểm chứng bằng thực nghiệm/EXPLAIN.
+If queries frequently filter `status` with suitable selectivity, consider `(tenant_id, status, created_at DESC, shipment_id DESC)`. However, **optimal indexes depend on the DB engine, data statistics, status cardinality, query shapes, and write cost**; never blindly create every index permutation. For `status IN (...)`, verify global ordering across statuses and inspect query plans with `EXPLAIN`.
 
-### 13.2. Timestamps có thể trùng
+### 13.2. Timestamps Can Collide
 
-Timestamp có precision đến millisecond/microsecond vẫn có thể trùng, nhất là khi bulk insert, copy dữ liệu hoặc nhiều replica đồng thời ghi. Không dùng timestamp đơn độc như khóa duy nhất. Nếu timestamp được gửi/parse giữa các hệ thống với độ chính xác khác nhau, phải lưu **giá trị canonical đầy đủ** trong cursor, không cắt thành giây nếu DB sắp ở microsecond.
+Even millisecond/microsecond timestamps collide, especially during bulk inserts, data imports, or concurrent multi-replica writes. Never treat timestamp alone as unique. When timestamps pass between systems at different resolutions, store the **full canonical value** in the cursor—never truncate to seconds if the DB sorts at microsecond precision.
 
-### 13.3. Quy tắc dữ liệu chuyển vùng và shard
+### 13.3. Data Migrations and Sharding Rules
 
-Trong mô hình nhiều shard, một truy vấn toàn cục cần gộp các luồng theo **cùng thứ tự và tie-breaker toàn cục**, thay vì lấy `LIMIT 20` ở từng shard rồi ghép tùy ý. Nếu ID chỉ duy nhất trong shard, tổ hợp sort cần thêm shard/tenant hoặc khóa duy nhất toàn cục.
+In multi-shard setups, global queries must merge shard streams using **the exact same global comparator and tie-breaker**, rather than taking `LIMIT 20` per shard and combining arbitrarily. If IDs are unique only within a shard, the sort tuple must include shard/tenant or a globally unique key.
 
-Khi di chuyển DB, nếu đổi collation hoặc cách chuẩn hóa timestamp, cursor đã phát hành trước có thể trở nên không tương thích. Cần chính sách phiên bản token, giải mã format cũ trong giai đoạn hỗ trợ hoặc trả lỗi cursor rõ ràng để client bắt đầu truy vấn mới.
+During DB migrations, changing collation or timestamp precision can invalidate previously issued cursors. Establish token versioning, support legacy formats during transition, or return explicit cursor errors prompting clients to restart.
 
-## 14. Giới hạn trang, tổng số phần tử và hiệu năng
+## 14. Page Limits, Totals, and Performance
 
-Một API cần chốt `limit`:
+An API must nail down `limit`:
 
-| Tình huống | Quy tắc minh họa |
+| Scenario | Illustrative Rule |
 | --- | --- |
-| Không gửi `limit` | Default 20. |
-| `limit=1` | Hợp lệ, trả tối đa một bản ghi. |
-| `limit=100` | Hợp lệ, nếu max = 100. |
-| `limit=0` | Lỗi validation; không thay âm thầm bằng default. |
-| `limit=5000` | Lỗi vượt giới hạn, hoặc cap nếu **hợp đồng quy định rõ cap**. |
-| `limit=abc` | Lỗi kiểu/dạng số nguyên. |
-| `limit=20&limit=100` | Từ chối hoặc xử lý theo chính sách tham số lặp đã công bố. |
+| Omitting `limit` | Default 20. |
+| `limit=1` | Valid, returns at most 1 record. |
+| `limit=100` | Valid if max = 100. |
+| `limit=0` | Validation error; never fall back silently to default. |
+| `limit=5000` | Out-of-bounds error, or capped if **the contract explicitly specifies capping**. |
+| `limit=abc` | Integer format/type error. |
+| `limit=20&limit=100` | Reject or handle per published duplicate-parameter rule. |
 
-Không nên để consumer chọn một `limit` quá lớn khiến service truy vấn/serialize hàng triệu bản ghi trong một request. Ngược lại, max quá thấp có thể khiến client phải gọi rất nhiều trang, tăng latency và tải mạng. Hãy đo theo kích thước representation, index và nhu cầu tích hợp.
+Never let consumers pass arbitrarily huge `limit` values that force the service to query and serialize millions of rows in one request. Conversely, too small a maximum forces excessive round trips, raising latency and network overhead. Size limits based on item payload size, indexing, and integration needs.
 
-### 14.1. TotalCount có thể đắt và mơ hồ
+### 14.1. `TotalCount` Can Be Costly and Ambiguous
 
-`SELECT COUNT(*)` trên tập dữ liệu lớn, filter phức tạp và quyền theo từng bản ghi có thể gây chi phí đáng kể. Với dữ liệu live, `totalCount` ở trang 1 có thể không còn chính xác khi đọc trang 5.
+`SELECT COUNT(*)` over large sets with complex filters and per-record permissions can be expensive. On live data, `totalCount` on page 1 may already be stale by page 5.
 
-API có thể:
-- Không cung cấp total count, chỉ cung cấp next cursor.
-- Cung cấp `estimatedTotalCount` với ý nghĩa **ước lượng** được ghi rõ.
-- Cung cấp count chính xác theo snapshot/ranh giới đã chốt khi thực sự hỗ trợ.
-- Cung cấp endpoint báo cáo bất đồng bộ cho thống kê nặng.
+The API can:
+- Omit total count, returning only `nextCursor`.
+- Expose `estimatedTotalCount` clearly labeled as an **estimate**.
+- Provide exact counts bound to a snapshot/cutoff when genuinely supported.
+- Provide async reporting endpoints for heavy aggregations.
 
-Không tự hiểu `hasNextPage` là một total count.
+Never mistake `hasNextPage` for a total count.
 
-### 14.2. Theo dõi độ trễ trang sâu
+### 14.2. Monitoring Deep-Page Latency
 
-Một ưu điểm của keyset với index phù hợp là khả năng truy tìm từ anchor thay vì quét/bỏ qua offset lớn. Nhưng performance vẫn phụ thuộc:
-- Filter có chọn lọc hay không;
-- Index có hỗ trợ thứ tự kết hợp không;
-- Có join, sort trong bộ nhớ hoặc quy tắc phân quyền phức tạp không;
-- Có nhiều shard cần fan-out/merge không;
-- Token có cần tra kho snapshot/cache không;
-- Page size và độ lớn từng item.
+A key strength of indexed keyset pagination is seeking directly from an anchor instead of scanning/skipping large offsets. Still, performance depends on:
+- Filter selectivity;
+- Whether indexes match the combined sort order;
+- Joins, in-memory sorts, or complex authorization rules;
+- Multi-shard fan-out/merge overhead;
+- Server-side snapshot/cache lookups for tokens;
+- Page size and per-item payload size.
 
-**Không tuyên bố keyset luôn O(1) hoặc nhanh hơn mọi offset trong mọi DB.** Cần đo truy vấn thực, index scan, CPU, network và p95/p99 theo trang.
+**Never claim keyset is always O(1) or faster than every offset in every DB.** Measure real queries, index scans, CPU, network, and p95/p99 latency across page depths.
 
-## 15. Bảo mật: cursor không được mở rộng khả năng truy cập
+## 15. Security: Cursors Must Never Expand Access
 
-Một số rủi ro cụ thể:
+Specific risks:
 
-| Rủi ro | Biểu hiện | Kiểm soát |
+| Risk | Symptom | Control |
 | --- | --- | --- |
-| **Bỏ lọt tenant từ token** | Token của tenant A được dùng bởi tenant B. | Xác thực mỗi request, bind token với tenant/scope và kiểm tra quyền hiện hành. |
-| **Sửa cursor** | Client đổi anchor hoặc filter để truy dữ liệu khác. | Opaque token với integrity/MAC hoặc state server-side, validation nghiêm ngặt. |
-| **Thông tin nhạy cảm trong token** | Base64 lộ email, DB PK, ID nội bộ. | Payload tối thiểu; encryption hoặc token tham chiếu khi cần. |
-| **DoS qua cursor rác** | Token quá dài, parser giải mã quá tải, query không giới hạn. | Giới hạn kích thước, format, rate limit, xác thực trước truy vấn. |
-| **Lạm dụng sort/filter động** | SQL injection hoặc truy vấn rất tốn tài nguyên. | Whitelist field/chiều sort, parameterized query, quota. |
-| **Đổi quyền giữa các trang** | Người đã bị thu hồi quyền vẫn dùng token cũ. | Authorization mỗi trang; snapshot không được vượt quyền hiện tại. |
-| **Lộ dữ liệu qua cache** | Response của tenant A được trả cho tenant B. | Cache policy và cache key theo quyền/tenant/cursor hoặc không cache khi cần. |
-| **Replay token quá lâu** | Token cũ tiếp tục quét dữ liệu ngoài thời hạn dự kiến. | TTL và cơ chế thu hồi/chính sách phiên phù hợp. |
+| **Cross-tenant token reuse** | Tenant A's token used by tenant B. | Authenticate every request, bind token to tenant/scope, check current permissions. |
+| **Cursor tampering** | Client alters anchor or filter to access other data. | Opaque token with integrity/MAC or server-side state, strict validation. |
+| **Sensitive info in token** | Base64 exposes email, DB PK, or internal IDs. | Minimal payload; encryption or opaque reference tokens when needed. |
+| **Garbage-cursor DoS** | Huge tokens, heavy decoding, unbounded queries. | Cap length, validate format, rate-limit, verify before querying. |
+| **Dynamic sort/filter abuse** | SQL injection or costly queries. | Allowlist fields/directions, parameterized queries, quotas. |
+| **Mid-pagination permission revocation** | Revoked user keeps reading via old token. | Authorize every page; snapshots must never override current permissions. |
+| **Cache data leakage** | Tenant A's response served to tenant B. | Cache policy and keys scoped by permission/tenant/cursor, or `no-store` when needed. |
+| **Long-lived token replay** | Stale token keeps scanning beyond intended window. | TTL and revocation/session policy. |
 
-**Không dùng cursor như khóa phân quyền.** Một token có HMAC hợp lệ chỉ cho biết nó không bị sửa theo khóa xác thực, **không** chứng minh người gửi hiện tại có quyền đọc dữ liệu.
+**Never use a cursor as an authorization credential.** A valid HMAC only proves the token was not forged against the signing key; it **does not** prove the current caller has permission to read the data.
 
-### 15.1. Error response tránh tiết lộ token nội bộ
+### 15.1. Error Responses Avoid Exposing Token Internals
 
-Khi cursor sai, trả lỗi có mã đủ cho client sửa và request ID cho hỗ trợ. Không trả raw cấu trúc token, khóa ký, SQL, hostname, user ID của tenant khác hoặc chi tiết phân quyền trong body.
+When a cursor is invalid, return an error code sufficient for the client to recover plus a request ID for support. Never return raw decoded token structures, signing keys, SQL, hostnames, other tenants' user IDs, or authorization internals in the body.
 
-### 15.2. Một số cursor có thể là bí mật vận hành
+### 15.2. Some Cursors Are Operational Secrets
 
-Ngay cả token không mang credential, nó có thể chứa filter hoặc anchor theo dữ liệu nhạy cảm. Tránh ghi nguyên cursor dài vào log công khai, analytics URL hoặc ticket nếu không cần. Dùng hash/token fingerprint hoặc request ID để điều tra, với quyền log phù hợp.
+Even without credentials, a token can carry filters or anchors tied to sensitive data. Avoid logging full long cursors in public logs, analytics URLs, or support tickets unnecessarily. Log a token hash/fingerprint or request ID with appropriate log access controls.
 
-## 16. Validation và HTTP status khi cursor không hợp lệ
+## 16. Validation and HTTP Statuses When Cursors Are Invalid
 
-Các tình huống thường gặp:
+Common scenarios:
 
-| Tình huống | Hành vi có thể chọn | Lưu ý |
+| Scenario | Possible Choice of Behavior | Notes |
 | --- | --- | --- |
-| Không gửi cursor ở request đầu | Bắt đầu từ đầu danh sách theo filter/sort. | Không đồng nghĩa cursor rỗng. |
-| `cursor=` | `400 Bad Request` nếu không chấp nhận chuỗi rỗng. | Không âm thầm coi là trang đầu nếu contract không nói. |
-| Cursor sai format/ký bị sửa | `400 Bad Request` hoặc lỗi validation theo hợp đồng. | Không chạy query bằng anchor chưa tin cậy. |
-| Cursor đã hết hạn | `400` hoặc `410 Gone`/mã lỗi ứng dụng theo thiết kế. | `410` có thể phù hợp khi chủ động công bố cursor/snapshot không còn, không bắt buộc. |
-| Cursor thuộc filter/sort khác | `400` hoặc `422` tùy taxonomy API. | Nên báo phải bắt đầu lại với query mới. |
-| Cursor thuộc tenant khác | Từ chối theo chính sách quyền, có thể `403`/`404` để tránh tiết lộ. | Không tiết lộ dữ liệu tenant khác. |
-| `limit` vượt max hoặc sai kiểu | Lỗi input có field và giới hạn hợp lệ. | Không tự cap nếu contract không hứa. |
-| Sort field không hỗ trợ | `400`/`422` tùy schema. | Chỉ cho tập sort đã định nghĩa. |
-| Service quá tải | `503 Service Unavailable` nếu ngữ nghĩa phù hợp. | Retry có giới hạn, không đánh mất quyền. |
-| Gateway timeout | Có thể là `504 Gateway Timeout`. | Client không suy ra cursor đã bị “tiêu thụ”. |
+| No cursor on first request | Start from beginning per filter/sort. | Not synonymous with empty cursor. |
+| `cursor=` | `400 Bad Request` if empty string is disallowed. | Never silently treat as page 1 unless documented. |
+| Malformed/tampered cursor | `400 Bad Request` or validation error per contract. | Never run queries with untrusted anchors. |
+| Expired cursor | `400`, `410 Gone`, or application error code per design. | `410` fits when explicitly modeling expired cursors/snapshots, not mandatory. |
+| Cursor from different filter/sort | `400` or `422` per API taxonomy. | Instruct client to restart with the new query. |
+| Cursor from another tenant | Reject per access policy, e.g., `403`/`404` to avoid probing. | Never leak other-tenant info. |
+| `limit` over max or wrong type | Input error naming field and valid range. | Never clamp silently unless contract promises it. |
+| Unsupported sort field | `400`/`422` per schema. | Allow only defined sort keys. |
+| Service overloaded | `503 Service Unavailable` when semantically appropriate. | Bounded retry without losing permissions. |
+| Gateway timeout | Possibly `504 Gateway Timeout`. | Client must not assume cursor was "consumed." |
 
-Ví dụ response:
+Example response:
 
 ```http
 HTTP/1.1 400 Bad Request
@@ -718,105 +718,105 @@ X-Request-Id: req_901
   "title": "Invalid pagination cursor",
   "status": 400,
   "code": "CURSOR_QUERY_MISMATCH",
-  "detail": "Cursor không hợp lệ với bộ lọc hoặc sắp xếp hiện tại.",
+  "detail": "Cursor is invalid for the current filter or sort.",
   "requestId": "req_901"
 }
 ```
 
-Các trường `code` và `requestId` là extension theo hợp đồng ứng dụng trong ví dụ Problem Details; không phải header hoặc field bắt buộc của mọi API. Client có thể **bắt đầu lại từ đầu** nếu token không còn hiệu lực theo chính sách, nhưng phải biết điều đó có làm lặp lại dữ liệu đã xử lý hay không.
+`code` and `requestId` are application contract extensions in this Problem Details example; they are not mandatory headers or fields across all APIs. Clients can **restart from page 1** when tokens expire per policy, while accounting for whether re-reading repeats previously processed records.
 
-## 17. Cache, retry và idempotency khi đọc nhiều trang
+## 17. Caching, Retries, and Idempotency Across Multi-Page Reads
 
-`GET` có ngữ nghĩa safe và idempotent theo HTTP, nhưng dữ liệu live có thể đổi giữa hai lần gọi cùng URL. Vì vậy:
+`GET` is safe and idempotent in HTTP semantics, yet live data can change between two calls to the exact same URL. Thus:
 
-- Gửi lại **cùng cursor** có thể trả khác kết quả nếu API live và dữ liệu thay đổi.
-- Một cursor có trạng thái tiêu thụ từng lần (nếu API chọn như vậy) sẽ có ngữ nghĩa khác; cần công bố rõ, nhưng không phù hợp với giả định phổ biến rằng GET chỉ đọc và có thể retry.
-- Với API keyset stateless thường nên để cursor là **dấu mốc**, không phải con trỏ phải tăng state khi dùng; điều đó giúp retry GET mà không tiêu thụ tiến trình trên server.
-- Client phải xử lý `429`, `503`, timeout và backoff có giới hạn, không phát nhiều lần truy vấn cùng cursor song song nếu không chủ động quản lý kết quả.
+- Re-sending the **same cursor** can return different items if the API is live and data mutates.
+- A single-use stateful cursor (if an API chooses that design) changes semantics; publish it clearly, though it breaks the common expectation that GETs are read-only and safely retryable.
+- For stateless keyset APIs, cursors should act as **anchored markers**, not state-mutating pointers consumed on read; this lets GET retries run safely without advancing server state.
+- Clients must handle `429`, `503`, timeouts, and bounded backoff, and avoid issuing parallel requests with the same cursor unless explicitly coordinating results.
 
-### 17.1. Nếu cùng trang được tải lại, có thể nhận các item khác
+### 17.1. Reloading the Same Page Can Return Different Items
 
-Ví dụ một bản ghi vừa chuyển trạng thái ngoài filter và bị loại. Retry `GET ?cursor=curA` có thể trả một nhóm item khác. Nếu consumer đang xử lý kết quả bằng side effect (đồng bộ sang ERP), nên có **idempotency/dedup theo ID tài nguyên hoặc phiên bản sự kiện** ở tầng xử lý của mình khi phù hợp. Tuy nhiên dedup phía client **không thể tạo lại bản ghi đã bị bỏ sót** do dữ liệu thay đổi.
+Suppose a record just transitioned outside the filter and dropped out. Retrying `GET ?cursor=curA` can yield a different item slice. When consumers apply side effects (e.g., syncing to an ERP), implement **idempotency/deduplication by resource ID or event version** downstream where needed. Still, client deduplication **cannot recover records skipped** by live mutations.
 
-### 17.2. Cache theo trang và quyền
+### 17.2. Per-Page Caching and Authorization
 
-Một response phân trang có thể cache theo HTTP nếu policy và dữ liệu cho phép, nhưng phải xét:
-- Filter, sort, limit, cursor và tenant/quyền là các yếu tố phân biệt kết quả.
-- Cursor token có thể gắn với một phiên truy vấn ngắn hạn.
-- `ETag` của trang chỉ áp dụng cho representation của **trang đó**, không bảo đảm toàn bộ collection bất biến.
-- Không dùng chung cache response của hai tenant hoặc hai scopes.
-- Nếu dữ liệu nhạy cảm, `Cache-Control: private` hoặc `no-store` có thể phù hợp tùy nhu cầu; không sao chép một cấu hình cho mọi API.
+Paginated responses may be HTTP-cacheable if policy and sensitivity permit, considering:
+- Filters, sort, limit, cursor, and tenant/permissions all vary the output.
+- Cursor tokens may belong to short-lived query sessions.
+- A page's `ETag` applies strictly to **that page's representation**, never guaranteeing the full collection is immutable.
+- Never share caches across two tenants or permission scopes.
+- For sensitive data, `Cache-Control: private` or `no-store` may fit depending on needs; never blindly copy one header config to every API.
 
-Một trang có ETag hợp lệ không có nghĩa phần tiếp theo của danh sách đã được snapshot.
+A valid ETag on page 1 does not mean subsequent pages come from a snapshot.
 
-## 18. Hệ thống phân tán, search index và eventual consistency
+## 18. Distributed Systems, Search Indexes, and Eventual Consistency
 
-Dữ liệu có thể đi qua nhiều tầng:
-- Ghi vào database chính;
-- Đồng bộ sang search index;
-- Truy vấn danh sách qua search cluster;
-- Đọc chi tiết từ service nghiệp vụ.
+Data may flow across layers:
+- Written to primary DB;
+- Synced to a search index;
+- List queried via search cluster;
+- Details read from the business service.
 
-Khi index cập nhật trễ, một tài nguyên vừa tạo có thể chưa xuất hiện trong trang đầu. Nếu search engine sort theo score hoặc trường thay đổi, các trang có thể bị xáo trộn giữa các lần refresh.
+When indexing lags, newly created items may be missing from page 1. If the search engine sorts by relevance score or mutable fields, pages can shuffle between refreshes.
 
-### 18.1. Search relevance cần tie-breaker xác định
+### 18.1. Search Relevance Needs Deterministic Tie-Breakers
 
-Với tìm kiếm toàn văn, sort theo `score DESC` không đảm bảo score duy nhất; score cũng có thể đổi khi index refresh. Cần:
-- Thứ tự phụ có ID duy nhất/canonical theo index;
-- Cơ chế `search_after`/cursor phù hợp với sản phẩm search;
-- Nếu cần duyệt nhất quán, cơ chế point-in-time/snapshot được sản phẩm hỗ trợ;
-- Chính sách expired snapshot và xử lý xóa/quyền thay đổi.
+In full-text search, `score DESC` does not guarantee unique scores, and scores shift as indexes refresh. Ensure:
+- A canonical unique secondary ID per index;
+- Engine-appropriate `search_after`/cursor mechanisms;
+- Engine-supported point-in-time/snapshot features when consistent traversal is needed;
+- Expired-snapshot policies and handling of deletes or permission changes.
 
-Không trộn cursor từ phiên index A sang phiên B mà không có kiểm soát tương thích nếu sort/score có thể thay đổi.
+Never mix a cursor from index session A into session B without compatibility checks if scores/sorts can shift.
 
-### 18.2. Khi hợp nhất nhiều shard
+### 18.2. Merging Across Multiple Shards
 
-Mỗi shard có thứ tự nội bộ, nhưng để trả top N toàn cục cần merge theo **cùng comparator**, tie-breaker đủ duy nhất. Cursor có thể chứa nhiều vị trí shard hoặc một anchor toàn cục và state tiếp tục, tùy backend. API không cần công khai các khóa này; consumer chỉ cần thấy một token opaque và hợp đồng rõ về kết quả, expiry, lỗi.
+Each shard maintains local order, yet returning global top-N requires merging via **the exact same comparator** and a globally sufficient tie-breaker. A cursor may track per-shard positions or a global continuation state depending on backend architecture. Keep those internals hidden behind an opaque token with clear contract rules for results, expiry, and errors.
 
-### 18.3. Eventual consistency không đồng nghĩa lỗi API
+### 18.3. Eventual Consistency Is Not an API Bug
 
-Nếu client tạo vận đơn rồi ngay lập tức list mà chưa thấy, có thể do chỉ số tìm kiếm cập nhật sau. Cần phân biệt:
-- `GET /v1/shipments/{id}` đọc chi tiết từ nguồn chính;
-- `GET /v1/shipments` đọc từ index eventual;
-- Sự chậm xuất hiện được công bố theo SLA/consistency semantics.
+If a client creates a shipment and immediately lists without seeing it, an eventually consistent search index may simply be catching up. Distinguish:
+- `GET /v1/shipments/{id}` reads details from the primary source;
+- `GET /v1/shipments` reads from an eventually consistent index;
+- Visibility lag is documented under SLA/consistency semantics.
 
-Không tự hứa cursor giúp tài nguyên xuất hiện ngay trong collection. Nếu workflow yêu cầu xác nhận tạo thành công, hãy dùng **resource ID và endpoint tra cứu theo ID**, thay vì chỉ dựa vào việc quét danh sách.
+Never promise cursors make new resources appear instantaneously in collections. When workflows must confirm creation, use **the resource ID and direct ID lookup**, not collection scanning.
 
-## 19. Versioning: thay sort hoặc cursor có thể phá tương thích
+## 19. Versioning: Changing Sort or Cursors Can Break Compatibility
 
-Những thay đổi dễ bị đánh giá thấp:
+Changes easily underestimated:
 
-| Thay đổi | Hệ quả có thể gặp | Cách quản trị |
+| Change | Potential Impact | Governance |
 | --- | --- | --- |
-| Default sort từ `createdAt DESC` sang `updatedAt DESC` | Bản ghi dịch chuyển khi cập nhật, kết quả không tương thích. | Version/opt-in, thông báo và test. |
-| Thêm tie-breaker mới | Thứ tự giữa bản ghi trùng khóa thay đổi. | Cần xác định token cũ và giá trị sort có tương thích không. |
-| Đổi collation của ID | So sánh keyset khác trước. | Giữ comparator ổn định hoặc có cơ chế migration. |
-| Đổi precision `createdAt` | Cursor cũ mất thông tin, gây thiếu/lặp. | Version token; dùng precision đầy đủ trong anchor. |
-| Đổi format token | SDK hoặc token cũ có thể lỗi. | Opaque client, token version, giai đoạn hỗ trợ. |
-| Đổi max page size | Số lượng request/độ trễ thay đổi. | Contract rõ, đánh giá consumer. |
-| Thêm filter bắt buộc | Cursor cũ không xác định được tập dữ liệu mới. | Migration/expiry rõ, lỗi có hướng dẫn restart. |
-| Chuyển DB/search backend | Index và thứ tự có thể thay đổi. | Contract tests với dữ liệu tie và migration cursor. |
-| Đổi cách kiểm tra quyền | Token cũ không còn truy cập được. | Quyền hiện tại ưu tiên; xử lý lỗi an toàn. |
+| Default sort from `createdAt DESC` to `updatedAt DESC` | Records shift on update; incompatible results. | Versioning/opt-in, notice, and tests. |
+| Adding a new tie-breaker | Relative order of tied keys shifts. | Verify compatibility of existing tokens and sort values. |
+| Changing ID collation | Keyset comparisons diverge from prior behavior. | Keep comparators stable or plan migration. |
+| Changing `createdAt` precision | Old cursors lose sub-second info, causing skips/duplicates. | Version tokens; store full precision in anchors. |
+| Changing token format | SDKs or in-flight tokens fail. | Opaque client handling, token versioning, transition window. |
+| Changing max page size | Request counts/latency shift. | Clear contract, consumer assessment. |
+| Adding a mandatory filter | Old cursors no longer match the new set. | Clear migration/expiry, actionable restart errors. |
+| Migrating DB/search backend | Indexing and ordering can change. | Contract tests on ties and cursor migration. |
+| Changing authorization logic | Old tokens can no longer access items. | Current permissions take precedence; fail safely. |
 
-**Opaque token giúp giấu chi tiết triển khai và giảm phụ thuộc consumer**, nhưng không tự giải quyết tính tương thích của thứ tự. Nếu server thay comparator, những token còn hiệu lực có thể cần được giải mã theo policy cũ hoặc bị từ chối có hướng dẫn.
+**Opaque tokens hide implementation details and curb client coupling**, yet do not automatically solve ordering compatibility. If the server changes comparators, in-flight tokens must either be decoded under legacy policy or rejected with clear guidance.
 
-### 19.1. Consumer không nên tự suy ra thứ tự từ mã ID
+### 19.1. Consumers Must Never Infer Order from ID Format
 
-Một public ID có thể là UUID, ULID hoặc chuỗi có prefix. Dù một định dạng có khả năng sắp theo thời gian, **không đồng nghĩa API hứa thứ tự theo thời điểm tạo chỉ bằng ID**. Nếu hợp đồng nêu `createdAt DESC, shipmentId DESC`, đó mới là comparator có thẩm quyền. Không tự parse timestamp từ ID hoặc tự tăng ID để dựng cursor.
+Public IDs may be UUIDs, ULIDs, or prefixed strings. Even if a format happens to be time-sortable, **that does not mean the API promises creation-time ordering by ID**. If the contract specifies `createdAt DESC, shipmentId DESC`, that comparator is authoritative. Never parse timestamps out of IDs or increment IDs to forge cursors.
 
-## 20. Client duyệt tất cả trang đúng cách
+## 20. How Clients Should Traverse All Pages Properly
 
-Một client cần:
-1. Gọi trang đầu với filter/sort/limit được chốt.
-2. Xử lý `items` trả về.
-3. Kiểm tra `nextCursor`; nếu null/không tồn tại theo contract, dừng.
-4. Gửi lại cursor cùng query context được yêu cầu.
-5. Khi lỗi tạm thời, retry **cùng request** có giới hạn.
-6. Khi cursor invalid/expired, quyết định bắt đầu lại từ đầu hoặc dùng snapshot/export theo yêu cầu nghiệp vụ.
-7. Có điều kiện dừng ngoài cursor khi API bị lỗi liên tục: total deadline, max pages, cảnh báo loop.
-8. Không suy ra “mỗi ID chỉ xuất hiện một lần” nếu contract không hứa.
+A client should:
+1. Call page 1 with fixed filters, sort, and limit.
+2. Process returned `items`.
+3. Check `nextCursor`; stop when null/absent per contract.
+4. Resend the cursor with the required query context.
+5. On transient errors, run bounded retries of **the exact same request**.
+6. On invalid/expired cursors, decide whether to restart from page 1 or use a snapshot/export per business requirements.
+7. Enforce client-side stopping conditions beyond the cursor: total deadline, max pages, loop detection.
+8. Never assume "every ID appears once" unless the contract promises it.
 
-### 20.1. Ví dụ JavaScript
+### 20.1. JavaScript Example
 
 ```js
 async function listAllShipments(accessToken) {
@@ -863,166 +863,166 @@ async function listAllShipments(accessToken) {
 }
 ```
 
-Đây là minh họa **quy trình điều hướng**, không phải SDK production hoàn chỉnh. Trong thực tế cần retry/backoff có kiểm soát, kiểm tra schema response, xử lý lỗi phân quyền/cursor expired, ghi log correlation ID, giới hạn bộ nhớ và **stream/batch processing** thay vì gom toàn bộ dữ liệu vào một mảng nếu collection rất lớn. Không đưa access token vào URL/log.
+This illustrates **navigation flow**, not a complete production SDK. Real clients need controlled retry/backoff, response schema validation, permission/expired-cursor error handling, correlation ID logging, memory bounds, and **streaming/batch processing** instead of accumulating huge datasets into one array. Never put access tokens in URLs or logs.
 
-### 20.2. Với export lớn, đừng gom mọi item vào RAM
+### 20.2. For Large Exports, Do Not Buffer Everything in RAM
 
-Một job đồng bộ hoặc export có hàng triệu bản ghi nên xử lý theo batch, ghi checkpoint phù hợp, kiểm tra khả năng tái chạy và trạng thái đích. Nếu cần **toàn vẹn chính xác tại một mốc**, chọn snapshot/export job thay vì cứ dùng live keyset và giả định đó là một ảnh chụp.
+A sync or export job scanning millions of records should process in batches, persist durable checkpoints, and verify idempotency/destination state. If **exact point-in-time completeness** is required, choose a snapshot/export job instead of assuming live keyset reads act like a snapshot.
 
-## 21. Tiêu chí chấp nhận Given–When–Then
+## 21. Given–When–Then Acceptance Criteria
 
-Những test dưới đây kiểm tra **hành vi API qua ranh giới**, không ràng buộc vào một sản phẩm DB cụ thể.
+These tests verify **API behavior across the boundary** without coupling to any specific DB product.
 
-### AC-01 — Tie-breaker không làm mất dòng trùng timestamp
-
-```gherkin
-Given có ba shipment cùng createdAt và ba shipmentId khác nhau
-And API sắp theo createdAt DESC rồi shipmentId DESC
-When client duyệt các trang với limit 2
-Then cả ba shipment có cùng createdAt đều được trả qua các trang
-And không bản ghi nào bị bỏ sót chỉ vì trùng createdAt
-```
-
-### AC-02 — Sắp xếp xác định khi dữ liệu không đổi
+### AC-01 — Tie-breaker prevents dropping tied-timestamp rows
 
 ```gherkin
-Given tập shipment và quyền đọc không thay đổi
-And comparator, filter và dữ liệu sắp xếp giữ nguyên
-When client bắt đầu hai lần duyệt với cùng tham số
-Then mỗi lần duyệt có cùng thứ tự shipmentId
-And API không phụ thuộc vào thứ tự vật lý của hàng trong DB
+Given three shipments share createdAt with three distinct shipmentIds
+And the API sorts by createdAt DESC then shipmentId DESC
+When the client pages through with limit 2
+Then all three shipments with the same createdAt are returned across pages
+And no record is skipped merely because of identical createdAt
 ```
 
-### AC-03 — Insert trước cursor không làm dịch trang kế
+### AC-02 — Deterministic ordering on static data
 
 ```gherkin
-Given client đã đọc trang đầu theo createdAt DESC và giữ nextCursor C
-And một shipment mới được thêm với khóa đứng trước anchor C
-When client yêu cầu trang tiếp theo bằng C
-Then API tiếp tục sau anchor C theo comparator đã công bố
-And không trả lặp bản ghi cuối của trang đầu chỉ do insert mới
+Given the shipment set and read permissions do not change
+And comparator, filters, and sort fields stay identical
+When the client executes two traversals with identical parameters
+Then each traversal returns the exact same shipmentId sequence
+And the API does not depend on physical DB row order
 ```
 
-### AC-04 — Thay filter với cursor cũ bị từ chối
+### AC-03 — Insert ahead of cursor does not shift next page
 
 ```gherkin
-Given cursor C được phát cho filter status CREATED
-When client dùng C nhưng đổi filter sang status CANCELLED
-Then API trả lỗi cursor/query mismatch theo contract
-And không silently dùng C để quét một tập dữ liệu khác
+Given the client read page 1 under createdAt DESC and holds nextCursor C
+And a new shipment is inserted with keys ahead of anchor C
+When the client requests the next page using C
+Then the API continues past anchor C per the published comparator
+And does not repeat the last item of page 1 due to the new insert
 ```
 
-### AC-05 — Cursor không làm lộ quyền tenant
+### AC-04 — Changing filters with an old cursor is rejected
 
 ```gherkin
-Given cursor C được phát trong phạm vi tenant A
-And client tenant B không có quyền với shipment của tenant A
-When client tenant B gửi request kèm C
-Then API từ chối hoặc ẩn tài nguyên theo chính sách authorization
-And không trả dữ liệu của tenant A
+Given cursor C was issued for filter status CREATED
+When the client sends C while changing filter to status CANCELLED
+Then the API returns a cursor/query mismatch error per contract
+And does not silently reuse C over a different dataset
 ```
 
-### AC-06 — Cursor bị sửa không được thực thi
+### AC-05 — Cursors never bypass tenant permissions
 
 ```gherkin
-Given API dùng cursor opaque có bảo vệ integrity hoặc state phía server
-When client sửa một phần chuỗi cursor hợp lệ
-Then API từ chối theo schema lỗi đã công bố
-And không dùng anchor hoặc phạm vi bị sửa để truy vấn dữ liệu
+Given cursor C was issued within tenant A
+And client tenant B lacks permission for tenant A shipments
+When client tenant B sends a request with C
+Then the API rejects or conceals resources per authorization policy
+And never returns tenant A data
 ```
 
-### AC-07 — Trang cuối và danh sách trống
+### AC-06 — Tampered cursors are rejected
 
 ```gherkin
-Given tập kết quả có 5 shipment và limit 2
-When client duyệt các trang hợp lệ tới hết
-Then ba trang lần lượt có tối đa 2, 2 và 1 shipment
-And trang cuối có nextCursor null theo hợp đồng
-And client dừng mà không cần đoán totalCount
+Given the API uses opaque cursors with integrity protection or server-side state
+When the client modifies part of a valid cursor string
+Then the API rejects it per the published error schema
+And never queries data using the tampered anchor or scope
 ```
 
-### AC-08 — Không làm sai comparator khi đổi chiều
+### AC-07 — Last page and empty lists
 
 ```gherkin
-Given các shipment có createdAt trùng và ID khác nhau
-And endpoint hỗ trợ sort createdAt ASC rồi shipmentId ASC
-When client dùng cursor để lấy các trang tiếp theo
-Then thứ tự tăng được giữ trên toàn bộ kết quả
-And query seek dùng điều kiện phù hợp với ASC chứ không dùng nhầm DESC
+Given a matching set of 5 shipments and limit 2
+When the client traverses all valid pages to completion
+Then the three pages contain at most 2, 2, and 1 shipment respectively
+And the final page returns nextCursor null per contract
+And the client stops without needing to guess totalCount
 ```
 
-### AC-09 — Sort field thay đổi không được hứa snapshot
+### AC-08 — Comparator directions stay accurate when reversed
 
 ```gherkin
-Given endpoint dùng live pagination theo updatedAt DESC
-And một shipment chưa đọc được cập nhật để nhảy lên trước cursor
-When client tiếp tục duyệt bằng cursor cũ
-Then API tuân theo live semantics đã công bố
-And tài liệu không cam kết không bỏ sót trong trường hợp sort key biến động
+Given shipments with tied createdAt and distinct IDs
+And the endpoint supports createdAt ASC then shipmentId ASC
+When the client uses cursors to fetch subsequent pages
+Then ascending order holds across all returned items
+And the seek query uses ASC predicates rather than mistakenly using DESC
 ```
 
-### AC-10 — Snapshot thực sự có thời hạn và phạm vi
+### AC-09 — Mutable sort fields must not promise snapshots
 
 ```gherkin
-Given API cung cấp một snapshot cursor S có thời hạn xác định
-And dữ liệu nguồn thay đổi sau khi S được tạo
-When client đọc các trang trong thời hạn S còn hợp lệ
-Then kết quả tuân theo snapshot semantics đã công bố
-And hệ thống vẫn kiểm tra quyền hiện tại theo policy
-And khi S hết hạn API trả lỗi rõ và hướng dẫn khởi động lại
+Given an endpoint uses live pagination sorted by updatedAt DESC
+And an unread shipment is updated so it jumps ahead of the cursor
+When the client continues traversal with the old cursor
+Then the API follows its published live semantics
+And documentation does not promise zero omissions for mutable sort keys
 ```
 
-### AC-11 — Limit không được dùng để vượt giới hạn tài nguyên
+### AC-10 — Snapshots enforce actual TTL and scope
 
 ```gherkin
-Given API có limit mặc định 20 và limit tối đa 100
-When client gửi limit bằng 0, 10000 hoặc chuỗi không phải số
-Then API trả lỗi validation theo hợp đồng
-And không thực hiện truy vấn không giới hạn
+Given the API issues a snapshot cursor S with a defined lifetime
+And source data mutates after S is created
+When the client reads pages while S remains valid
+Then results obey published snapshot semantics
+And the system still enforces current permissions per policy
+And once S expires the API returns a clear error guiding restart
 ```
 
-### AC-12 — Retry GET với cùng cursor
+### AC-11 — `limit` cannot bypass resource bounds
 
 ```gherkin
-Given client chưa nhận HTTP response của một trang do lỗi mạng
-And cursor C còn hợp lệ
-When client thử lại cùng GET và cùng query context với C
-Then API không tiêu thụ hoặc làm hỏng cursor chỉ vì lần gọi trước
-And client xử lý kết quả theo mức nhất quán đã công bố
+Given the API has default limit 20 and max limit 100
+When the client sends limit 0, 10000, or a non-numeric string
+Then the API returns a validation error per contract
+And does not execute an unbounded query
 ```
 
-## 22. Bài thực hành: API liệt kê chứng chỉ của nền tảng học
+### AC-12 — Retrying GET with the same cursor
 
-**Bối cảnh:** Một nền tảng học trực tuyến cung cấp:
+```gherkin
+Given the client missed an HTTP page response due to a network error
+And cursor C remains valid
+When the client retries the identical GET and query context with C
+Then the API does not consume or invalidate the cursor from the prior call
+And the client handles results per published consistency guarantees
+```
+
+## 22. Practice Exercise: Certificate Listing API for a Learning Platform
+
+**Context:** An online learning platform exposes:
 
 ```text
 GET /v1/certificates?status=ISSUED&sort=issuedAt:desc&limit=20
 ```
 
-Khách hàng doanh nghiệp dùng API để đồng bộ danh sách chứng chỉ đã cấp. Hệ thống có nhiều tenant, một số chứng chỉ được cấp hàng loạt nên có **cùng `issuedAt`**, có chứng chỉ bị thu hồi và có yêu cầu export kiểm kê tại thời điểm cuối tháng.
+Enterprise customers use the API to sync issued certificates. The system is multi-tenant; batch-issued certificates share **the same `issuedAt`**, certificates can be revoked, and month-end inventory exports are required.
 
-### 22.1. Yêu cầu thực hành
+### 22.1. Exercise Tasks
 
-1. Định nghĩa **comparator xác định**, nêu rõ tie-breaker khi `issuedAt` trùng.
-2. Viết truy vấn keyset cho trang kế theo `issuedAt DESC, certificateId DESC`, có tenant scope và filter status.
-3. Đề xuất request/response đầu, response trang cuối, quy tắc `nextCursor` và `limit`.
-4. Nêu những thông tin cần đặt trong cursor hoặc state server-side; quyết định có TTL và integrity protection hay không.
-5. Giải thích khi chứng chỉ chuyển từ `ISSUED` sang `REVOKED` trong lúc duyệt live, consumer có thể gặp điều gì.
-6. Thiết kế cách xuất **danh sách chứng chỉ tại mốc cuối tháng** mà không nhầm với live cursor.
-7. Viết lỗi khi cursor thuộc tenant khác, bị sửa hoặc filter không khớp.
-8. Đề xuất index, điều kiện validation, test timestamp trùng và test xuyên pagination.
-9. Cho biết vì sao một sự kiện `CertificateIssued` trong change feed không tương đương việc chứng chỉ đang hiện diện trong danh sách `status=ISSUED` hôm nay.
-10. Viết ít nhất ba tiêu chí Given–When–Then cho tie-breaker, quyền và snapshot.
+1. Define a **deterministic comparator**, specifying the tie-breaker when `issuedAt` collides.
+2. Write the keyset query for the next page under `issuedAt DESC, certificateId DESC`, including tenant scope and status filter.
+3. Propose the first request/response, final page response, `nextCursor` rules, and `limit` bounds.
+4. List what belongs inside the cursor or server-side state; decide on TTL and integrity protection.
+5. Explain what a consumer may observe during live traversal if a certificate transitions from `ISSUED` to `REVOKED`.
+6. Design how to export **certificates as of month-end** without conflating it with a live cursor.
+7. Specify errors when a cursor belongs to another tenant, is tampered with, or mismatches filters.
+8. Propose indexes, validation rules, tied-timestamp tests, and cross-page tests.
+9. Explain why a `CertificateIssued` event in a change feed does not equate to the certificate currently appearing in `status=ISSUED` today.
+10. Write at least three Given–When–Then criteria covering tie-breakers, authorization, and snapshots.
 
-### 22.2. Gợi ý lời giải
+### 22.2. Suggested Solution
 
-Một comparator:
+A comparator:
 
 ```sql
 ORDER BY issued_at DESC, certificate_id DESC
 ```
 
-Điều kiện trang tiếp theo:
+Next-page predicate:
 
 ```sql
 SELECT certificate_id, issued_at, status
@@ -1040,7 +1040,7 @@ ORDER BY issued_at DESC, certificate_id DESC
 LIMIT :limit_plus_one;
 ```
 
-Response minh họa:
+Illustrative response:
 
 ```json
 {
@@ -1065,61 +1065,61 @@ Response minh họa:
 }
 ```
 
-`cert_103` và `cert_102` có cùng thời gian nhưng ID khác, nên tie-breaker xác định thứ tự. Đối với export cuối tháng, dùng snapshot/export job hoặc nguồn dữ liệu có lưu lịch sử theo thời điểm. Chỉ lọc `issuedAt <= tháng-cuối` **chưa đủ** nếu chứng chỉ có thể bị thu hồi/xóa và filter `status` thay đổi sau thời điểm đó.
+`cert_103` and `cert_102` share the same timestamp yet have distinct IDs, so the tie-breaker fixes order. For month-end exports, use a snapshot/export job or point-in-time historical store. Filtering `issuedAt <= month-end` alone **is insufficient** if certificates can later be revoked/deleted and `status` changes afterward.
 
-### 22.3. Câu hỏi phải chốt với nghiệp vụ
+### 22.3. Questions to Align with Product/Business
 
-Một chứng chỉ đã bị thu hồi có được giữ lại trong export chứng chỉ từng cấp? Nếu người dùng chuyển tổ chức, tenant nào được xem lịch sử? Khóa `issuedAt` có thể thay đổi khi cấp lại chứng chỉ không? API cần chọn live status, lịch sử sự kiện hay snapshot theo mục đích; **không dùng cursor để thay thế những quyết định nghiệp vụ này**.
+Should a revoked certificate remain in an export of historically issued certificates? If a learner switches organizations, which tenant views history? Can `issuedAt` change on re-issuance? Choose live status, event history, or snapshot according to purpose—**never use cursors as a substitute for those domain decisions**.
 
-## 23. Những sai lầm thường gặp
+## 23. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Dùng `ORDER BY createdAt DESC` đơn độc. | Bản ghi trùng timestamp có thứ tự không xác định. | Thêm tie-breaker duy nhất và seek đủ bộ khóa. |
-| Chỉ dùng timestamp trong cursor. | Bỏ sót bản ghi cùng thời điểm nằm sau ranh giới. | Cursor chứa đủ tuple comparator. |
-| `ORDER BY` khác logic `WHERE` seek. | Trang tiếp bị đảo, lặp hoặc bỏ sót. | Thiết kế và kiểm thử comparator thống nhất. |
-| Tạo cursor từ dòng thứ `limit+1` chưa trả. | Bỏ mất dòng thăm dò. | Anchor theo dòng cuối **đã trả**. |
-| Dùng cursor với filter/sort khác. | Duyệt sai tập hoặc rò dữ liệu. | Bind token vào query context và từ chối mismatch. |
-| Tin tenant ID trong token làm nguồn phân quyền. | Token bị chia sẻ/vượt quyền. | Xác thực và authorization ở mỗi request. |
-| Nghĩ Base64 là mã hóa an toàn. | Lộ thông tin cấu trúc/PII nếu token bị decode. | Token tối thiểu, integrity và encryption/state nếu cần. |
-| Nghĩ keyset luôn là snapshot. | Update/delete/backfill vẫn làm thay đổi membership. | Công bố live semantics hoặc có snapshot thật. |
-| Dùng `updatedAt` rồi hứa không lặp/thiếu. | Bản ghi nhảy qua cursor. | Sort bất biến hoặc snapshot, nêu giới hạn. |
-| Dùng timestamp làm duy nhất toàn cục. | Gặp collision ở bulk insert/đa replica. | Tie-breaker ổn định, duy nhất theo phạm vi. |
-| Dùng ID opaque để suy ra thời gian. | Hành vi phụ thuộc cấu trúc chưa cam kết. | Sắp theo trường được công bố. |
-| Trả `totalCount` chính xác nhưng đo ở mỗi trang live. | Count lệch và tốn chi phí. | Nêu semantics, ước lượng hoặc bỏ count. |
-| Tăng `limit` không giới hạn. | Truy vấn/response quá lớn. | Default, max, quota và index. |
-| Coi `nextCursor` như mã checkpoint CDC. | Không nhận đủ update/sự kiện mới. | Dùng change feed/event log nếu cần đồng bộ thay đổi. |
-| Không version cursor khi đổi DB/collation. | Token cũ không seek đúng. | Token version, compatibility policy và test migration. |
-| Dùng `206 Partial Content` chỉ vì có nhiều trang. | Nhầm với HTTP range semantics. | Dùng 200 và pageInfo/Link theo contract. |
-| Không xử lý null hoặc collation. | Comparator không xác định giữa môi trường. | Chốt NULL ordering, kiểu và quy tắc so sánh. |
-| Cache chung trang của hai tenant. | Lộ dữ liệu qua cache. | Cache key/policy theo quyền hoặc no-store. |
-| Retry cùng cursor nhưng ghi dữ liệu đích trùng. | Consumer xử lý lặp khi kết quả live đổi. | Cân nhắc dedup ở client và checkpoint phù hợp. |
+| Using `ORDER BY createdAt DESC` alone. | Tied timestamps have non-deterministic order. | Add unique tie-breaker and seek full key tuple. |
+| Storing only timestamp in cursor. | Skips same-timestamp rows after page boundary. | Store full comparator tuple in cursor. |
+| `ORDER BY` differs from `WHERE` seek logic. | Pages reverse, duplicate, or skip items. | Design and test unified comparators. |
+| Anchoring cursor on unreturned `limit+1` probe row. | Probe row gets skipped. | Anchor on the last **returned** row. |
+| Reusing cursor across changed filters/sorts. | Traverses wrong set or leaks data. | Bind token to query context and reject mismatches. |
+| Trusting `tenantId` inside token for authorization. | Token sharing/privilege escalation. | Authenticate and authorize every request. |
+| Assuming Base64 is secure encryption. | Exposes internal structure/PII upon decode. | Minimal payload, integrity check, encryption/state as needed. |
+| Assuming keyset equals a snapshot. | Updates/deletes/backfills still mutate membership. | Document live semantics or build real snapshots. |
+| Sorting by `updatedAt` while promising zero skips/dupes. | Records jump across cursor. | Immutable sort or snapshot; state limits. |
+| Treating timestamps as globally unique. | Collisions on bulk inserts/multi-replica writes. | Stable tie-breaker unique within scope. |
+| Parsing opaque IDs to infer timestamps. | Couples to unpromised ID structure. | Sort by published fields. |
+| Returning exact `totalCount` per live page. | Drifting counts and high query cost. | Clarify semantics, estimate, or omit count. |
+| Allowing unbounded `limit`. | Huge queries and responses. | Enforce default, max, quotas, and indexes. |
+| Treating `nextCursor` as a CDC checkpoint. | Misses updates and new events. | Use change feeds/event logs for change sync. |
+| Skipping cursor versioning across DB/collation changes. | Old tokens seek incorrectly. | Token versioning, compatibility policy, migration tests. |
+| Returning `206 Partial Content` just for paging. | Confuses with HTTP range semantics. | Use `200` with `pageInfo`/`Link` per contract. |
+| Ignoring NULLs or collation rules. | Comparator diverges across environments. | Lock NULL ordering, types, and collation rules. |
+| Sharing caches across tenants. | Cross-tenant data leak via cache. | Scope cache keys/policies by permissions or `no-store`. |
+| Retrying same cursor and writing duplicate targets. | Consumer double-processes changing live pages. | Deduplicate downstream and checkpoint properly. |
 
-## 24. Checklist trước khi công bố cursor pagination
+## 24. Cursor Pagination Pre-Release Checklist
 
-- [ ] Đã xác định collection, filter, sort, tenant scope và quyền đọc theo từng request.
-- [ ] Thứ tự được công bố rõ và **xác định toàn phần**, có tie-breaker duy nhất.
-- [ ] Các khóa sort có loại dữ liệu, độ chính xác, null handling và collation ổn định.
-- [ ] Điều kiện seek đúng với thứ tự ASC/DESC hoặc hỗn hợp.
-- [ ] Cursor chứa hoặc tham chiếu đủ giá trị anchor để tránh thiếu bản ghi trùng sort key.
-- [ ] Anchor trỏ dòng cuối **đã trả**, không trỏ dòng thăm dò `limit+1`.
-- [ ] Client chỉ gửi lại opaque cursor; không tự parse, sửa hoặc dựng token.
-- [ ] Đã định nghĩa `limit` mặc định, tối đa, invalid values và tham số query trùng.
-- [ ] Có schema JSON hoặc Link header cho trang tiếp và trang cuối.
-- [ ] `nextCursor = null`/không có token được định nghĩa nhất quán.
-- [ ] Filter, sort, scope và thay đổi page size được ràng buộc/kiểm tra với cursor.
-- [ ] Cursor được validate và bảo vệ integrity; thông tin nhạy cảm không lộ qua encoding.
-- [ ] Authorization áp dụng tại **mỗi trang**, kể cả khi token còn hiệu lực.
-- [ ] Đã công bố TTL/version và mã lỗi cho cursor invalid/expired/mismatch.
-- [ ] API nêu rõ **live keyset**, cutoff hay **snapshot**, không hứa quá mức.
-- [ ] Đã kiểm thử insert trước/sau anchor, delete, update sort key và update filter.
-- [ ] Với nhu cầu “đọc đúng một lần tại một mốc”, đã chọn snapshot/export/change feed phù hợp.
-- [ ] Có index và đo query plan, p95/p99, số lần gọi, page size và độ trễ trang sâu.
-- [ ] `totalCount` nếu có được định nghĩa về thời điểm/độ chính xác và chi phí.
-- [ ] Có quy tắc caching, retry, deadline và tránh dùng token làm credential.
-- [ ] Đã kiểm thử với hai tenant, timestamp trùng, nhiều shard và môi trường có collation khác.
-- [ ] Thay đổi default sort/format cursor/DB được quản trị về tính tương thích.
-- [ ] Consumer có hướng dẫn dừng, bắt đầu lại, xử lý lỗi và giới hạn số trang để tránh loop.
-- [ ] Có acceptance tests chứng minh kết quả đúng khi **dữ liệu đứng yên** và mô tả rõ giới hạn khi **dữ liệu biến động**.
+- [ ] Collection, filters, sorting, tenant scope, and per-request permissions are defined.
+- [ ] Ordering is published and **strictly deterministic** with a unique tie-breaker.
+- [ ] Sort keys have stable types, precision, NULL handling, and collation.
+- [ ] Seek predicates match ASC/DESC or mixed sort directions accurately.
+- [ ] Cursor carries or references all anchor values needed to avoid dropping tied keys.
+- [ ] Anchor points to the last **returned** row, never the `limit+1` probe row.
+- [ ] Clients only echo opaque cursors without parsing, editing, or crafting tokens.
+- [ ] Default `limit`, max `limit`, invalid values, and duplicate params are specified.
+- [ ] JSON schema or `Link` headers are defined for next and final pages.
+- [ ] `nextCursor = null` / token omission is defined consistently.
+- [ ] Filter, sort, scope, and page-size changes are bound/validated against the cursor.
+- [ ] Cursors are validated and integrity-protected; sensitive info is never leaked via encoding.
+- [ ] Authorization runs on **every page**, even while tokens remain valid.
+- [ ] TTL/versioning and error codes for invalid/expired/mismatched cursors are published.
+- [ ] API clarifies **live keyset**, cutoff, or **snapshot** without overpromising.
+- [ ] Tests cover inserts before/after anchor, deletes, sort-key updates, and filter updates.
+- [ ] "Read every item once at a point in time" needs use suitable snapshots/exports/change feeds.
+- [ ] Indexes are present and query plans, p95/p99, call counts, page sizes, and deep latency are measured.
+- [ ] `totalCount` (if included) defines point-in-time accuracy and cost.
+- [ ] Caching, retries, deadlines, and non-credential token handling are defined.
+- [ ] Tests cover multiple tenants, tied timestamps, sharding, and collation differences.
+- [ ] Changes to default sort, cursor format, or DB are governed for compatibility.
+- [ ] Consumers have clear guidance on stopping, restarting, error handling, and max-page loop guards.
+- [ ] Acceptance tests verify correctness on **static data** and document limits under **mutating data**.
 
-**Ghi nhớ:** **cursor chỉ đáng tin khi tồn tại một thứ tự sắp xếp xác định để nó đánh dấu vị trí**. Trong một tập hợp có bản ghi trùng thời gian, hãy thêm khóa phân xử duy nhất, dùng đúng điều kiện seek và trả opaque cursor theo dòng cuối đã cung cấp cho consumer. Tuy vậy, **cursor pagination không tự bảo đảm snapshot hoặc exactly-once** khi dữ liệu, trạng thái và quyền thay đổi. Một hợp đồng API tốt cần công bố phạm vi, sort, filter, TTL, quyền, lỗi và mức nhất quán, để hệ thống tích hợp duyệt dữ liệu hiệu quả mà vẫn bảo vệ độ tin cậy, bảo mật và khả năng tương thích.
+**Key takeaway:** **a cursor is reliable only when backed by a deterministic sort order defining its position**. When records can tie on timestamps, add a unique tie-breaker, write matching seek predicates, and return an opaque cursor anchored on the last returned row. Nevertheless, **cursor pagination does not automatically guarantee snapshots or exactly-once reads** when data, status, and permissions mutate. A solid API contract publishes scope, sort, filters, TTL, authorization, errors, and consistency semantics so integrating systems traverse data efficiently while protecting reliability, security, and compatibility.

@@ -1,14 +1,14 @@
-# Cấu trúc tệp Compose với services, networks và volumes
+# Compose File Structure with services, networks, and volumes
 
-Trong chương **Chạy ứng dụng nhiều container bằng Docker Compose**, bài học này hướng dẫn đọc và tổ chức tệp Compose thông qua ba khối quan trọng: `services`, `networks` và `volumes`. Ba khối này mô tả container nào cần chạy, các container kết nối với nhau qua mạng nào và dữ liệu nào cần được lưu độc lập với vòng đời container.
+In the **Running Multi-Container Applications with Docker Compose** chapter, this lesson walks through reading and organizing a Compose file using three key top-level blocks: `services`, `networks`, and `volumes`. These three blocks describe which containers need to run, which networks connect them, and which data must be stored independently of the container lifecycle.
 
-Module **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** giúp người học hiểu cách container đóng gói và cô lập ứng dụng thông qua image, layers, runtime, namespaces và cgroups, đồng thời phân biệt container với máy ảo. Người học thực hành xây dựng, phân phối và chạy image, quản lý mạng, lưu trữ, tài nguyên, bảo mật và vòng đời triển khai. Compose tập hợp cấu hình nhiều container trong một mô hình khai báo, giúp môi trường phát triển, kiểm thử và triển khai lặp lại được.
+The **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** module helps learners understand how containers package and isolate applications through images, layers, runtimes, namespaces, and cgroups, while distinguishing containers from virtual machines. Learners practice building, distributing, and running images, as well as managing networking, storage, resources, security, and the deployment lifecycle. Compose brings multi-container configuration together in a declarative model, making development, testing, and deployment environments repeatable.
 
-## 1. Compose file mô tả một ứng dụng nhiều container
+## 1. A Compose File Describes a Multi-Container Application
 
-Docker Compose dùng tệp YAML để mô tả các service và tài nguyên mà ứng dụng cần. Thay vì phải ghi nhớ nhiều lệnh `docker run` với các tham số mạng, volume và biến môi trường, người vận hành khai báo cấu hình trong một hoặc nhiều Compose file rồi dùng `docker compose` để tạo và quản lý ứng dụng.
+Docker Compose uses a YAML file to describe the services and resources an application requires. Instead of memorizing multiple `docker run` commands with network, volume, and environment variable flags, operators declare the configuration in one or more Compose files and use `docker compose` to create and manage the application.
 
-Một cấu trúc tối giản:
+A minimal structure:
 
 ```yaml
 services:
@@ -25,13 +25,13 @@ volumes:
   db-data:
 ```
 
-Trong cấu trúc này:
+In this structure:
 
-- `services` khai báo các thành phần chạy dưới dạng container, ví dụ API và database.
-- `networks` khai báo mạng dùng để kết nối các service.
-- `volumes` khai báo vùng lưu trữ được quản lý độc lập với container.
+- `services` declares the components that run as containers, such as the API and database.
+- `networks` declares the networks used to connect services.
+- `volumes` declares storage areas managed independently of containers.
 
-Compose file được xử lý theo Compose Specification hiện đại. Thuộc tính top-level `version` trong các file Compose cũ đã trở thành thông tin lỗi thời và không cần thêm vào file mới. Có thể bắt đầu trực tiếp bằng `services`.
+Compose files are processed according to the modern Compose Specification. The top-level `version` attribute in older Compose files has become obsolete informational metadata and does not need to be added to new files. You can start directly with `services`.
 
 ```mermaid
 flowchart TB
@@ -58,13 +58,13 @@ flowchart TB
     DB --- DATA
 ```
 
-`services`, `networks` và `volumes` là các khóa ở cấp cao nhất của YAML. Một service tham chiếu đến network và volume bằng tên được khai báo trong các khối tương ứng.
+`services`, `networks`, and `volumes` are top-level YAML keys. A service references networks and volumes by the names declared in those corresponding blocks.
 
-## 2. Khối services: khai báo các thành phần ứng dụng
+## 2. The `services` Block: Declaring Application Components
 
-`services` là khối trung tâm của Compose file. Mỗi khóa con là tên một service; giá trị của nó mô tả cách Compose tạo và chạy container cho service đó.
+`services` is the central block of a Compose file. Each child key is the name of a service; its value describes how Compose creates and runs containers for that service.
 
-Ví dụ:
+Example:
 
 ```yaml
 services:
@@ -79,11 +79,11 @@ services:
       POSTGRES_DB: orders
 ```
 
-Compose tạo container cho service `api` và `db`. Tên service cũng có vai trò trong service discovery: các container cùng network có thể dùng tên service để tìm nhau qua DNS nội bộ.
+Compose creates containers for the `api` and `db` services. Service names also play a role in service discovery: containers on the same network can use service names to find one another via internal DNS.
 
-### 2.1. image và build
+### 2.1. `image` and `build`
 
-Service có thể dùng image đã có trong registry hoặc build image từ source:
+A service can use an existing image from a registry or build an image from source:
 
 ```yaml
 services:
@@ -97,16 +97,16 @@ services:
     image: example/orders-worker:dev
 ```
 
-- `image` chỉ định image mà container sẽ sử dụng.
-- `build.context` chỉ định build context được gửi cho builder.
-- `build.dockerfile` chọn Dockerfile bên trong build context.
-- Có thể khai báo cả `build` và `image`: Compose build image rồi gắn tên theo `image` khi cấu hình build phù hợp.
+- `image` specifies the image that the container will use.
+- `build.context` specifies the build context sent to the builder.
+- `build.dockerfile` selects the Dockerfile inside the build context.
+- Both `build` and `image` can be declared: Compose builds the image and tags it according to `image` when configured appropriately.
 
-Nếu chỉ có `image`, Compose có thể pull image từ registry khi image chưa có local và chính sách pull cho phép. Nếu có `build`, Compose có thể build image từ context theo lệnh được gọi.
+If only `image` is present, Compose can pull the image from the registry if it is missing locally and the pull policy permits. If `build` is present, Compose can build the image from the context depending on the invoked command.
 
-### 2.2. ports và expose
+### 2.2. `ports` and `expose`
 
-`ports` publish cổng container ra host:
+`ports` publishes container ports to the host:
 
 ```yaml
 services:
@@ -116,16 +116,16 @@ services:
       - "8080:8080"
 ```
 
-Vế trái là cổng host, vế phải là cổng container. Có thể chỉ định địa chỉ IP host:
+The left side is the host port; the right side is the container port. You can also specify a host IP address:
 
 ```yaml
 ports:
   - "127.0.0.1:8080:8080"
 ```
 
-Ví dụ này chỉ bind cổng host trên loopback, phù hợp khi chỉ muốn client trên host truy cập. Cách publish cụ thể còn phụ thuộc nền tảng Docker và cấu hình mạng.
+This example binds the host port only on loopback, which is suitable when only clients on the host should have access. Exact publishing behavior also depends on the Docker platform and network configuration.
 
-`expose` mô tả cổng mà service cung cấp cho các container khác trên network; nó không publish cổng ra host:
+`expose` documents ports that a service provides to other containers on the network; it does not publish ports to the host:
 
 ```yaml
 services:
@@ -135,11 +135,11 @@ services:
       - "8080"
 ```
 
-Trong user-defined network, container thường có thể kết nối đến cổng ứng dụng đang lắng nghe mà không cần `expose`. Trường này chủ yếu là metadata và tài liệu hóa cổng nội bộ; nó không thay thế cấu hình network hoặc firewall.
+On a user-defined network, containers can usually connect to a listening application port without `expose`. This field mainly serves as metadata and documentation for internal ports; it does not replace network configuration or firewalls.
 
-### 2.3. environment và env_file
+### 2.3. `environment` and `env_file`
 
-`environment` khai báo biến môi trường được truyền vào container:
+`environment` declares environment variables passed into the container:
 
 ```yaml
 services:
@@ -151,7 +151,7 @@ services:
       DB_PORT: "5432"
 ```
 
-Có thể dùng `env_file` để nạp một nhóm biến từ file:
+You can use `env_file` to load a group of variables from a file:
 
 ```yaml
 services:
@@ -161,13 +161,13 @@ services:
       - ./config/api.env
 ```
 
-`environment` có độ ưu tiên cao hơn `env_file` nếu cùng một biến được khai báo ở cả hai nơi. File `.env` ở cạnh Compose file thường phục vụ nội suy biến trong Compose model; nó không tự động đưa tất cả biến vào container. Cần phân biệt `.env`, `env_file` và `environment`.
+`environment` takes precedence over `env_file` if the same variable is declared in both places. A `.env` file next to the Compose file primarily provides variable interpolation in the Compose model; it does not automatically inject all variables into containers. Distinguish clearly between `.env`, `env_file`, and `environment`.
 
-Không đặt password hoặc token trực tiếp trong Compose file được commit. Dùng secret management phù hợp cho dữ liệu nhạy cảm và bảo vệ file env có chứa giá trị riêng của môi trường.
+Do not place passwords or tokens directly in committed Compose files. Use appropriate secret management for sensitive data and protect env files containing environment-specific values.
 
-### 2.4. command và entrypoint
+### 2.4. `command` and `entrypoint`
 
-Có thể ghi đè command mặc định của image:
+You can override the image's default command:
 
 ```yaml
 services:
@@ -176,17 +176,17 @@ services:
     command: ["python", "worker.py"]
 ```
 
-`entrypoint` thay thế ENTRYPOINT của image. `command` cung cấp lệnh hoặc tham số mặc định tương ứng với cấu hình image. Cần hiểu cách hai trường này kết hợp với `ENTRYPOINT` và `CMD` trong Dockerfile để tránh vô tình bỏ mất executable hoặc tham số cần thiết.
+`entrypoint` overrides the image's `ENTRYPOINT`. `command` provides the default command or arguments corresponding to the image configuration. Understand how these two fields interact with `ENTRYPOINT` and `CMD` in the Dockerfile to avoid inadvertently dropping a required executable or argument.
 
-### 2.5. restart, healthcheck và depends_on
+### 2.5. `restart`, `healthcheck`, and `depends_on`
 
-`restart` mô tả chính sách khởi động lại container khi tiến trình kết thúc:
+`restart` describes the policy for restarting a container when its process exits:
 
 ```yaml
 restart: unless-stopped
 ```
 
-`healthcheck` xác định cách kiểm tra trạng thái sẵn sàng của service:
+`healthcheck` defines how to verify a service's readiness status:
 
 ```yaml
 healthcheck:
@@ -197,7 +197,7 @@ healthcheck:
   start_period: 10s
 ```
 
-Trong Compose, `depends_on` có thể xác định thứ tự khởi động và điều kiện phụ thuộc:
+In Compose, `depends_on` can define startup order and dependency conditions:
 
 ```yaml
 depends_on:
@@ -205,15 +205,15 @@ depends_on:
     condition: service_healthy
 ```
 
-`service_healthy` yêu cầu service `db` đạt trạng thái healthy trước khi Compose khởi động service phụ thuộc trong thao tác `up`. Nếu chỉ khai báo dạng ngắn `depends_on: - db`, Compose bảo đảm thứ tự tạo/khởi động nhưng không có nghĩa database đã sẵn sàng nhận kết nối.
+`service_healthy` requires the `db` service to reach the healthy state before Compose starts the dependent service during `up`. If only the short syntax `depends_on: - db` is used, Compose guarantees creation/startup order, which does not mean the database is ready to accept connections.
 
-Healthcheck không thay thế khả năng retry của ứng dụng. Trong vận hành thực tế, database vẫn có thể restart hoặc tạm thời không truy cập được sau khi API đã chạy; ứng dụng cần xử lý reconnect và backoff.
+A healthcheck does not replace application-level retry capability. In real operations, the database may still restart or become temporarily unreachable after the API is running; the application must handle reconnection and backoff.
 
-## 3. Khối networks: định nghĩa phạm vi giao tiếp
+## 3. The `networks` Block: Defining Communication Scopes
 
-`networks` ở cấp cao nhất khai báo các mạng mà project sử dụng. Service tham gia mạng bằng cách tham chiếu tên network trong phần cấu hình service.
+Top-level `networks` declares the networks used by the project. Services join a network by referencing its name under the service configuration.
 
-Ví dụ:
+Example:
 
 ```yaml
 services:
@@ -235,13 +235,13 @@ networks:
     driver: bridge
 ```
 
-Trong ví dụ, API tham gia cả `frontend` và `backend`; database chỉ tham gia `backend`. Container ở `frontend` không tự động giao tiếp với database vì chúng không có network chung. API đóng vai trò thành phần kết nối giữa hai network.
+In this example, the API joins both `frontend` and `backend`; the database joins only `backend`. Containers on `frontend` do not automatically communicate with the database because they share no common network. The API acts as the component bridging the two networks.
 
-### 3.1. Network mặc định của Compose
+### 3.1. Default Compose Network
 
-Nếu không khai báo `networks` ở cấp cao nhất và không chỉ định network riêng cho service, Compose tạo một network mặc định cho project. Các service trong cùng project được kết nối vào network đó và có thể dùng tên service để phân giải.
+If top-level `networks` is omitted and no custom network is specified for services, Compose creates a default network for the project. Services in the same project connect to that network and can resolve one another by service name.
 
-Ví dụ tối giản:
+Minimal example:
 
 ```yaml
 services:
@@ -251,13 +251,13 @@ services:
     image: postgres:16
 ```
 
-Hai service cùng tham gia network mặc định. API có thể dùng hostname `db` để kết nối database nếu ứng dụng lắng nghe đúng cổng.
+Both services join the default network. The API can use the hostname `db` to connect to the database if the application is listening on the right port.
 
-Khi cần tách vùng giao tiếp hoặc gắn cấu hình driver cụ thể, khai báo network tường minh sẽ giúp file dễ hiểu và kiểm soát tốt hơn.
+When you need to separate communication zones or attach specific driver settings, declaring networks explicitly makes the file easier to read and control.
 
-### 3.2. driver và internal
+### 3.2. `driver` and `internal`
 
-Network có thể khai báo driver:
+A network can declare a driver:
 
 ```yaml
 networks:
@@ -265,9 +265,9 @@ networks:
     driver: bridge
 ```
 
-`bridge` thường được dùng cho các container trên cùng Docker Engine. Với môi trường Swarm, overlay network phục vụ kết nối giữa các node theo cấu hình cluster.
+`bridge` is typically used for containers on the same Docker Engine. In Swarm environments, overlay networks provide connectivity across nodes according to cluster configuration.
 
-Có thể đặt network ở chế độ internal:
+You can configure a network in internal mode:
 
 ```yaml
 networks:
@@ -276,11 +276,11 @@ networks:
     internal: true
 ```
 
-`internal: true` tạo network cô lập với kết nối bên ngoài theo hành vi của Docker network. Nếu service cần truy cập Internet hoặc network khác, cần thiết kế thêm network phù hợp. Không nên đặt `internal` chỉ vì muốn ẩn cổng; publish port, firewall và network isolation là các khía cạnh riêng cần đánh giá.
+`internal: true` creates a network isolated from external connectivity according to Docker network behavior. If a service needs Internet access or another network, design an appropriate additional network. Do not set `internal` solely to hide ports; port publishing, firewalls, and network isolation are separate aspects that must be evaluated.
 
-### 3.3. Network alias
+### 3.3. Network Aliases
 
-Service có thể có alias bổ sung trong phạm vi network:
+A service can have additional aliases within the scope of a network:
 
 ```yaml
 services:
@@ -295,11 +295,11 @@ networks:
   backend:
 ```
 
-Các container khác trên `backend` có thể dùng tên service `db` hoặc alias `orders-database` để phân giải endpoint. Alias chỉ có hiệu lực trên network được khai báo.
+Other containers on `backend` can use either the service name `db` or the alias `orders-database` to resolve the endpoint. An alias is valid only on the network where it is declared.
 
-### 3.4. external network
+### 3.4. External Networks
 
-Có thể yêu cầu Compose dùng network đã tồn tại bên ngoài project:
+You can instruct Compose to use a network that already exists outside the project:
 
 ```yaml
 networks:
@@ -308,17 +308,17 @@ networks:
     name: shared-proxy
 ```
 
-Với `external: true`, Compose không tạo hoặc quản lý vòng đời network đó như tài nguyên nội bộ của project. Network phải tồn tại trước khi chạy Compose; nếu không, thao tác triển khai sẽ báo lỗi. Có thể tạo trước bằng:
+With `external: true`, Compose does not create or manage the lifecycle of that network as an internal project resource. The network must exist before running Compose; otherwise deployment will fail. You can create it beforehand with:
 
 ```bash
 docker network create shared-proxy
 ```
 
-External network hữu ích khi nhiều Compose project cần kết nối qua một network dùng chung. Cần kiểm soát rõ service nào được tham gia network này vì phạm vi giao tiếp rộng hơn một project đơn lẻ.
+External networks are useful when multiple Compose projects need to connect through a shared network. Carefully control which services join this network, since its communication scope extends beyond a single project.
 
-## 4. Khối volumes: khai báo dữ liệu bền vững
+## 4. The `volumes` Block: Declaring Persistent Data
 
-`volumes` ở cấp cao nhất khai báo named volume mà project sử dụng. Service tham chiếu volume đó trong phần `volumes` của mình.
+Top-level `volumes` declares named volumes used by the project. Services reference those volumes in their own `volumes` section.
 
 ```yaml
 services:
@@ -331,11 +331,11 @@ volumes:
   db-data:
 ```
 
-`db-data` là tên logic trong Compose file. Docker tạo named volume và gắn nó vào `/var/lib/postgresql/data` bên trong container database. Dữ liệu volume tồn tại độc lập với container; nếu container bị xóa và tạo lại, service có thể dùng lại volume đó.
+`db-data` is the logical name in the Compose file. Docker creates a named volume and mounts it at `/var/lib/postgresql/data` inside the database container. Volume data exists independently of the container; if the container is removed and recreated, the service can reuse that volume.
 
-### 4.1. Cấu hình volume driver
+### 4.1. Configuring the Volume Driver
 
-Mặc định, Compose dùng local volume driver:
+By default, Compose uses the local volume driver:
 
 ```yaml
 volumes:
@@ -343,7 +343,7 @@ volumes:
     driver: local
 ```
 
-Có thể khai báo driver options khi backend hỗ trợ:
+You can specify driver options when supported by the backend:
 
 ```yaml
 volumes:
@@ -355,11 +355,11 @@ volumes:
       device: /srv/shared-data
 ```
 
-Ví dụ này cấu hình local driver dùng một đường dẫn host theo kiểu bind. Cần bảo đảm đường dẫn host tồn tại và quyền truy cập phù hợp. Với bind mount thông thường, có thể khai báo trực tiếp ở service; không cần tạo volume top-level nếu không cần đặt tên hoặc chia sẻ cấu hình.
+This example configures the local driver to use a host path in bind mode. Ensure the host path exists with appropriate permissions. For standard bind mounts, you can declare them directly on the service; a top-level volume entry is unnecessary unless you need a name or shared configuration.
 
-### 4.2. External volume
+### 4.2. External Volumes
 
-Nếu volume đã được tạo và quản lý bên ngoài Compose project:
+If a volume is already created and managed outside the Compose project:
 
 ```yaml
 volumes:
@@ -368,17 +368,17 @@ volumes:
     name: production-database-data
 ```
 
-Compose sử dụng volume có tên thật là `production-database-data` và không tạo hoặc xóa volume đó theo vòng đời project. Volume phải tồn tại trước khi chạy Compose:
+Compose uses the volume whose actual name is `production-database-data` and does not create or remove it as part of the project lifecycle. The volume must exist before running Compose:
 
 ```bash
 docker volume create production-database-data
 ```
 
-External volume phù hợp khi dữ liệu được quản lý độc lập với project, nhưng cần tránh để nhiều ứng dụng ghi đồng thời vào cùng một volume nếu ứng dụng hoặc filesystem không hỗ trợ cách chia sẻ đó.
+External volumes suit data managed independently of the project, though you should avoid having multiple applications write concurrently to the same volume unless the applications or filesystem support that sharing model.
 
-### 4.3. Phân biệt named volume và bind mount trong service
+### 4.3. Named Volumes vs. Bind Mounts on a Service
 
-Named volume tham chiếu một tên được khai báo trong top-level `volumes`:
+A named volume references a name declared under top-level `volumes`:
 
 ```yaml
 services:
@@ -390,7 +390,7 @@ volumes:
   db-data:
 ```
 
-Bind mount tham chiếu đường dẫn trên host:
+A bind mount references a path on the host:
 
 ```yaml
 services:
@@ -402,18 +402,18 @@ services:
         read_only: true
 ```
 
-Named volume phù hợp với dữ liệu ứng dụng cần tồn tại qua vòng đời container và được Docker quản lý. Bind mount phù hợp khi cần chia sẻ trực tiếp một đường dẫn host, chẳng hạn source code hoặc file cấu hình.
+Named volumes are suited for application data that must survive container lifecycles and be managed by Docker. Bind mounts are suited when directly sharing a host path, such as source code or configuration files.
 
-### 4.4. Long syntax và short syntax
+### 4.4. Long Syntax and Short Syntax
 
-Short syntax gọn:
+Short syntax is concise:
 
 ```yaml
 volumes:
   - db-data:/var/lib/postgresql/data
 ```
 
-Long syntax tường minh hơn:
+Long syntax is more explicit:
 
 ```yaml
 volumes:
@@ -423,11 +423,11 @@ volumes:
     read_only: false
 ```
 
-Long syntax hữu ích khi cần đặt thêm thuộc tính như `read_only`, `volume` options hoặc bind options. Với bind mount, có thể đặt `create_host_path: false` trong Compose implementations hỗ trợ để yêu cầu source path tồn tại thay vì tự tạo thư mục host khi bị gõ sai.
+Long syntax is helpful when specifying extra attributes such as `read_only`, `volume` options, or bind options. For bind mounts, you can set `create_host_path: false` in supporting Compose implementations to require the source path to exist rather than automatically creating a host directory on a typo.
 
-## 5. Ví dụ hoàn chỉnh: API và PostgreSQL
+## 5. Complete Example: API and PostgreSQL
 
-Ví dụ dưới đây thể hiện cách ba khối phối hợp với nhau. API kết nối với PostgreSQL qua network `backend`; cổng API được publish ra host; database dùng named volume để lưu dữ liệu.
+The example below illustrates how the three blocks work together. The API connects to PostgreSQL over the `backend` network; the API port is published to the host; the database uses a named volume to persist data.
 
 ```yaml
 services:
@@ -480,22 +480,22 @@ volumes:
   db-data:
 ```
 
-Phân tích cấu trúc:
+Structure breakdown:
 
-- `services.api` định nghĩa API và publish cổng `8080` của container ra cổng `8080` trên host.
-- `services.db` định nghĩa PostgreSQL, nhận cấu hình database và mount dữ liệu vào `/var/lib/postgresql/data`.
-- `services.api.networks` nối API vào cả frontend và backend.
-- `services.db.networks` chỉ nối database vào backend, do đó database không trực tiếp tham gia frontend network.
-- `services.db.networks.backend.aliases` bổ sung tên `orders-database` cho endpoint database trên backend.
-- `services.api.depends_on` yêu cầu database healthy trước khi API được khởi động trong thao tác `up`.
-- `volumes.db-data` khai báo named volume được dùng bởi database.
-- `networks.frontend` và `networks.backend` khai báo hai vùng giao tiếp riêng.
+- `services.api` defines the API and publishes container port `8080` to host port `8080`.
+- `services.db` defines PostgreSQL, receives database settings, and mounts data at `/var/lib/postgresql/data`.
+- `services.api.networks` attaches the API to both frontend and backend.
+- `services.db.networks` attaches the database only to backend, so the database is not directly on the frontend network.
+- `services.db.networks.backend.aliases` adds the name `orders-database` for the database endpoint on backend.
+- `services.api.depends_on` requires the database to be healthy before starting the API during `up`.
+- `volumes.db-data` declares the named volume used by the database.
+- `networks.frontend` and `networks.backend` declare two separate communication zones.
 
-Trong ví dụ, `DB_PASSWORD` được yêu cầu từ môi trường hoặc file `.env` dùng cho Compose interpolation. Không commit giá trị thật vào repository. Với môi trường production, nên dùng secret mechanism của nền tảng thay vì truyền password trực tiếp dưới dạng environment variable.
+In this example, `DB_PASSWORD` is required from the environment or a `.env` file used for Compose interpolation. Do not commit real values to the repository. For production environments, use the platform's secret mechanism instead of passing passwords directly as environment variables.
 
 ```mermaid
 flowchart LR
-    HOST[Client trên host]
+    HOST[Client on host]
     API[Service api]
     DB[Service db]
     FE[(frontend network)]
@@ -508,17 +508,17 @@ flowchart LR
     DB --- VOL
 ```
 
-## 6. Compose project và tên tài nguyên thực tế
+## 6. Compose Projects and Actual Resource Names
 
-Compose nhóm tài nguyên theo project. Mặc định, project name thường được suy ra từ tên thư mục project; có thể ghi đè bằng `-p`, biến `COMPOSE_PROJECT_NAME` hoặc thuộc tính `name` ở cấp cao nhất theo Compose Specification.
+Compose groups resources by project. By default, the project name is typically derived from the project directory name; it can be overridden with `-p`, the `COMPOSE_PROJECT_NAME` variable, or the top-level `name` attribute under the Compose Specification.
 
-Ví dụ:
+Example:
 
 ```bash
 docker compose -p orders-dev up -d
 ```
 
-Compose thường tạo tên tài nguyên có tiền tố project, ví dụ:
+Compose usually generates resource names prefixed with the project name, for example:
 
 ```text
 orders-dev-api-1
@@ -527,24 +527,24 @@ orders-dev_backend
 orders-dev_db-data
 ```
 
-Tên cụ thể có thể khác theo cấu hình `container_name`, `name` hoặc phiên bản Compose. Không nên phụ thuộc vào tên container được Compose sinh tự động trong ứng dụng; hãy dùng service name qua DNS nội bộ.
+Exact names may vary depending on `container_name`, `name`, or the Compose version. Applications should not depend on Compose-generated container names; use service names via internal DNS instead.
 
-### 6.1. Tách project giữa các môi trường
+### 6.1. Separating Projects Across Environments
 
-Có thể dùng cùng Compose file nhưng project name khác nhau:
+You can use the same Compose file with different project names:
 
 ```bash
 docker compose -p orders-dev --env-file config/dev.env up -d
 docker compose -p orders-staging --env-file config/staging.env up -d
 ```
 
-Project name khác nhau giúp tài nguyên Compose được tách biệt. Tuy nhiên, nếu cấu hình cùng trỏ đến external network hoặc external volume, các project vẫn có thể chia sẻ tài nguyên đó. Cần kiểm tra rõ tên external resource và quyền truy cập.
+Different project names keep Compose-managed resources separated. However, if configurations point to the same external network or external volume, projects may still share those resources. Verify external resource names and access permissions explicitly.
 
-## 7. Vòng đời networks và volumes
+## 7. Lifecycle of Networks and Volumes
 
-Khi chạy `docker compose up -d`, Compose đọc cấu hình, tạo network/volume cần thiết, pull hoặc build image, rồi tạo và khởi động container theo dependency.
+When running `docker compose up -d`, Compose reads the configuration, creates necessary networks and volumes, pulls or builds images, and then creates and starts containers according to dependencies.
 
-Một số lệnh thường dùng:
+Common commands:
 
 ```bash
 docker compose config
@@ -555,56 +555,56 @@ docker compose exec api sh
 docker compose down
 ```
 
-`docker compose config` hợp nhất và kiểm tra cấu hình Compose sau nội suy biến. Output có thể chứa giá trị nhạy cảm nếu chúng được đưa vào environment; cần kiểm soát khi lưu hoặc chia sẻ output.
+`docker compose config` merges and validates the Compose configuration after variable interpolation. Its output may contain sensitive values if placed in environment variables; control where you store or share this output.
 
-`docker compose down` dừng và xóa container cùng network do Compose tạo cho project. Named volume thường được giữ lại để dữ liệu có thể dùng khi triển khai lại. Nếu thêm `-v`:
+`docker compose down` stops and removes the containers and networks created by Compose for the project. Named volumes are typically preserved so data can be reused on redeployment. If `-v` is added:
 
 ```bash
 docker compose down -v
 ```
 
-Compose xóa named volumes được khai báo trong project và có thể làm mất dữ liệu database. Không dùng `-v` trong môi trường có dữ liệu cần giữ nếu chưa xác nhận backup và mục đích xóa.
+Compose deletes the named volumes declared in the project and can cause database data loss. Do not use `-v` in environments with data to retain without confirming backups and the intent to delete.
 
-External network và external volume không thuộc vòng đời tạo/xóa thông thường của project. Compose sử dụng chúng nhưng không quản lý việc xóa như tài nguyên nội bộ.
+External networks and external volumes are not part of the normal project creation/deletion lifecycle. Compose uses them without managing their deletion like internal resources.
 
-## 8. Các lỗi cấu trúc YAML thường gặp
+## 8. Common YAML Structure Mistakes
 
-Compose file là YAML nên thụt lề và kiểu dữ liệu rất quan trọng. Một số lỗi phổ biến:
+Because Compose files are YAML, indentation and data types matter greatly. Common mistakes:
 
-| Lỗi | Nguyên nhân | Cách sửa |
+| Mistake | Cause | Fix |
 |---|---|---|
-| `services` bị đặt bên dưới `networks` | Sai indentation, biến khóa cấp cao nhất thành khóa con | Đưa `services`, `networks`, `volumes` về cùng cấp |
-| Service tham chiếu volume không tồn tại | Sai tên hoặc thiếu khai báo top-level `volumes` | Khai báo đúng tên ở cấp cao nhất |
-| Service không kết nối được database | Hai service không có network chung hoặc sai hostname | Kiểm tra service-level `networks` và dùng service name/alias |
-| Port mapping sai | Nhầm thứ tự host/container hoặc thiếu dấu nháy | Dùng dạng chuỗi `"HOST:CONTAINER"` và xác nhận cổng ứng dụng lắng nghe |
-| Volume dữ liệu bị xóa | Dùng `docker compose down -v` hoặc xóa volume | Kiểm tra vòng đời volume và backup trước thao tác xóa |
-| External network/volume không tìm thấy | Tài nguyên chưa được tạo hoặc sai `name` | Tạo trước và kiểm tra đúng tên tài nguyên |
-| Database chưa sẵn sàng khi API khởi động | `depends_on` dạng ngắn chỉ kiểm soát thứ tự | Dùng healthcheck và `condition: service_healthy`, đồng thời triển khai retry trong API |
-| Cấu hình environment sai kiểu | YAML tự chuyển kiểu số/boolean hoặc nội suy thiếu | Đặt dấu nháy cho giá trị cần là chuỗi và dùng required interpolation khi phù hợp |
+| `services` nested under `networks` | Incorrect indentation turns a top-level key into a child key | Align `services`, `networks`, and `volumes` at the same level |
+| Service references a non-existent volume | Typo or missing top-level `volumes` declaration | Declare the exact name at the top level |
+| Service cannot connect to database | Two services share no common network or wrong hostname | Check service-level `networks` and use service name/alias |
+| Incorrect port mapping | Swapped host/container order or missing quotes | Use `"HOST:CONTAINER"` string syntax and verify the listening port |
+| Volume data deleted | Ran `docker compose down -v` or removed the volume | Check volume lifecycle and back up before deletion |
+| External network/volume not found | Resource not yet created or wrong `name` | Create it beforehand and verify the exact resource name |
+| Database not ready when API starts | Short-form `depends_on` only controls order | Use a healthcheck with `condition: service_healthy`, plus retries in the API |
+| Wrong type in environment config | YAML auto-converts numbers/booleans or interpolation is missing | Quote values meant to be strings and use required interpolation where appropriate |
 
-## 9. Kiểm tra Compose file trước khi triển khai
+## 9. Validating a Compose File Before Deployment
 
-Trước khi tạo container, dùng:
+Before creating containers, run:
 
 ```bash
 docker compose config
 ```
 
-Lệnh này giúp phát hiện YAML không hợp lệ, biến nội suy thiếu và cấu trúc Compose không phù hợp. Cần lưu ý output đã nội suy có thể chứa giá trị nhạy cảm; không gửi nguyên output vào nơi không được phép.
+This command catches invalid YAML, missing interpolated variables, and malformed Compose structures. Note that interpolated output may contain sensitive values; do not send raw output to unauthorized destinations.
 
-Liệt kê service được nhận diện:
+List recognized services:
 
 ```bash
 docker compose config --services
 ```
 
-Liệt kê volume:
+List volumes:
 
 ```bash
 docker compose config --volumes
 ```
 
-Sau khi triển khai:
+After deployment:
 
 ```bash
 docker compose ps
@@ -613,32 +613,32 @@ docker network ls
 docker volume ls
 ```
 
-Kiểm tra network hoặc volume cụ thể:
+Inspect a specific network or volume:
 
 ```bash
 docker network inspect orders-dev_backend
 docker volume inspect orders-dev_db-data
 ```
 
-Tên thực tế phụ thuộc project name. Có thể lấy tên từ `docker compose ps`, `docker network ls` và `docker volume ls` thay vì đoán.
+Actual names depend on the project name. Obtain the names from `docker compose ps`, `docker network ls`, and `docker volume ls` rather than guessing.
 
-## 10. Nguyên tắc tổ chức Compose file dễ bảo trì
+## 10. Principles for Maintainable Compose Files
 
-- Mỗi service đại diện một thành phần có vòng đời triển khai riêng, chẳng hạn API, worker, database hoặc cache.
-- Dùng image tag hoặc digest rõ ràng; production nên pin artifact đã được kiểm thử.
-- Chia network theo phạm vi giao tiếp cần thiết, tránh nối mọi service vào một network nếu không cần.
-- Chỉ publish port cho thành phần cần truy cập từ host hoặc bên ngoài; giao tiếp nội bộ dùng network chung.
-- Dùng named volume cho dữ liệu cần tồn tại qua việc recreate container.
-- Dùng bind mount cho source hoặc file cấu hình host cần chia sẻ trực tiếp, cân nhắc read-only.
-- Dùng external resource khi vòng đời tài nguyên được quản lý bên ngoài Compose project.
-- Khai báo healthcheck cho service có thể kiểm tra trạng thái sẵn sàng; không xem thứ tự khởi động là readiness.
-- Tránh `container_name` trừ khi có yêu cầu cụ thể; service name phù hợp hơn cho DNS và khả năng scale.
-- Tách cấu hình theo môi trường và không commit secret.
-- Dùng `docker compose config` để kiểm tra cấu hình trước khi chạy.
-- Hiểu rõ `down`, `down -v` và lệnh prune trước khi thao tác với dữ liệu.
+- Each service should represent a component with its own deployment lifecycle, such as an API, worker, database, or cache.
+- Use explicit image tags or digests; production should pin tested artifacts.
+- Split networks according to required communication scopes; avoid placing every service on a single network unnecessarily.
+- Publish ports only for components that need access from the host or externally; internal traffic should use shared networks.
+- Use named volumes for data that must persist across container recreations.
+- Use bind mounts for host source code or config files that need direct sharing, considering read-only mode.
+- Use external resources when a resource's lifecycle is managed outside the Compose project.
+- Declare healthchecks for services whose readiness can be tested; do not treat startup order as readiness.
+- Avoid `container_name` unless specifically required; service names work better with DNS and scaling.
+- Separate configuration by environment and never commit secrets.
+- Use `docker compose config` to validate configuration before running.
+- Understand `down`, `down -v`, and prune commands before acting on data.
 
-## 11. Kết luận
+## 11. Conclusion
 
-Compose file mô tả ứng dụng nhiều container bằng các khối top-level. `services` xác định image/build và cách chạy từng thành phần; `networks` xác định các vùng giao tiếp và service tham gia vào từng vùng; `volumes` xác định dữ liệu được quản lý độc lập với container. Service tham chiếu network và volume bằng tên, nhờ đó cấu trúc triển khai có thể đọc, kiểm tra và tái sử dụng.
+A Compose file describes a multi-container application through top-level blocks. `services` defines images/builds and how each component runs; `networks` defines communication zones and which services participate in each; `volumes` defines data managed independently of containers. Services reference networks and volumes by name, making the deployment structure readable, verifiable, and reusable.
 
-Khi tổ chức đúng ba khối này, API có thể giao tiếp với database qua network riêng, database lưu dữ liệu trong named volume và chỉ các cổng cần thiết được publish ra host. Hiểu project scope, external resources, healthcheck và vòng đời `down`/`down -v` giúp vận hành Compose có kiểm soát và tránh mất dữ liệu khi triển khai lại.
+When these three blocks are organized properly, the API can communicate with the database over a private network, the database persists data in a named volume, and only necessary ports are published to the host. Understanding project scope, external resources, healthchecks, and the `down`/`down -v` lifecycle enables controlled Compose operations while avoiding accidental data loss during redeployment.

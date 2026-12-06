@@ -1,58 +1,58 @@
-# Đánh giá cấu hình nạp lúc khởi động so với cập nhật động
+# Evaluating Startup-Loaded vs. Dynamic Configuration Updates
 
-> **Chương:** Cấu hình và bí mật  
-> **Học phần:** DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY — so sánh các chiến lược triển khai Recreate, Rolling Update, Blue-Green và Canary theo yêu cầu về downtime, tài nguyên và mức rủi ro. Người học thực hành chuyển lưu lượng, kiểm tra sức khỏe, quan sát bản phát hành, bảo đảm tương thích dữ liệu và rollback trên Kubernetes hoặc cloud.
+> **Chapter:** Configuration and Secrets  
+> **Module:** DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY — comparing deployment strategies Recreate, Rolling Update, Blue-Green, and Canary by downtime, resources, and risk level. Learners practice traffic shifting, health checks, release observability, ensuring data compatibility, and rollback on Kubernetes or cloud platforms.
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt cấu hình được đọc một lần lúc khởi động với cấu hình được cập nhật khi process đang chạy.
-2. Đánh giá ảnh hưởng của từng cách tới tính nhất quán, khả năng rollback, downtime, tài nguyên và độ phức tạp vận hành.
-3. Chọn cấu hình nào nên cố định theo release, cấu hình nào có thể thay đổi động và cấu hình nào cần restart.
-4. Thiết kế cơ chế reload có validation, atomic apply, versioning, audit và rollback.
-5. Hiểu hành vi cập nhật ConfigMap, Secret, environment variable và mounted volume trên Kubernetes.
-6. Xoay vòng secret/credential mà không làm gián đoạn kết nối đang hoạt động hoặc tạo khoảng trống xác thực.
-7. Quản lý khác biệt cấu hình giữa stable và candidate trong Rolling Update, Blue-Green và Canary.
-8. Thiết lập observability để biết instance nào đang dùng config version nào.
-9. Xây dựng decision matrix và runbook cho thay đổi cấu hình production.
+1. Distinguish configuration read once at startup from configuration updated while the process is running.
+2. Evaluate the impact of each approach on consistency, rollback capability, downtime, resources, and operational complexity.
+3. Choose which configuration should be pinned per release, which can change dynamically, and which requires a restart.
+4. Design a reload mechanism with validation, atomic apply, versioning, auditing, and rollback.
+5. Understand update behavior for ConfigMaps, Secrets, environment variables, and mounted volumes on Kubernetes.
+6. Rotate secrets/credentials without disrupting active connections or creating authentication gaps.
+7. Manage configuration differences between stable and candidate during Rolling Update, Blue-Green, and Canary.
+8. Establish observability to know which instance is running which config version.
+9. Build a decision matrix and runbook for production configuration changes.
 
-## 1. Vì sao cần phân biệt cấu hình nạp lúc khởi động và cập nhật động?
+## 1. Why distinguish startup-loaded from dynamic configuration?
 
-Một ứng dụng thường nhận cấu hình từ environment variable, file, ConfigMap, Secret, service discovery, remote configuration service hoặc feature flag platform. Tuy cùng được gọi là configuration, mỗi loại có vòng đời và cách cập nhật khác nhau.
+An application often receives configuration from environment variables, files, ConfigMaps, Secrets, service discovery, remote configuration services, or feature flag platforms. Although all are called configuration, each type has a different lifecycle and update behavior.
 
-Một số giá trị được đọc đúng một lần khi process khởi động, ví dụ:
+Some values are read once when the process starts, for example:
 
-- Port mà HTTP server bind.
-- Số worker thread được tạo khi process start.
-- Địa chỉ hoặc driver của một dependency chỉ khởi tạo một lần.
-- Cấu trúc connection pool được tạo lúc startup.
-- Module/plugin được nạp vào runtime.
+- The port an HTTP server binds to.
+- The number of worker threads created at process start.
+- The address or driver of a dependency initialized only once.
+- Connection pool structures created at startup.
+- Modules/plugins loaded into the runtime.
 
-Một số giá trị có thể thay đổi khi process đang chạy, ví dụ:
+Some values can change while the process is running, for example:
 
-- Feature flag.
-- Ngưỡng rate limit.
-- Quy tắc định tuyến có thể reload.
-- Danh sách tenant được bật tính năng.
-- Mức log verbosity.
-- Một số timeout hoặc policy nếu thư viện hỗ trợ cập nhật an toàn.
+- Feature flags.
+- Rate limit thresholds.
+- Reloadable routing rules.
+- Lists of tenants enabled for a feature.
+- Log verbosity levels.
+- Certain timeouts or policies if the library supports safe updates.
 
-Nếu thay đổi giá trị startup-only mà không restart, process có thể tiếp tục dùng giá trị cũ dù file hoặc ConfigMap đã đổi. Ngược lại, nếu restart cho mọi thay đổi nhỏ, hệ thống phải chịu thêm rollout, readiness, connection drain và khả năng phát sinh lỗi khởi động.
+If a startup-only value changes without a restart, the process may continue using the old value even though the file or ConfigMap changed. Conversely, restarting for every small change incurs extra rollouts, readiness waits, connection draining, and potential startup failures.
 
-Hai cách đều có giá trị. Quyết định đúng phụ thuộc vào semantics của cấu hình, khả năng thay đổi an toàn của component và yêu cầu nhất quán giữa các instance.
+Both approaches have value. The right decision depends on configuration semantics, whether components can change safely, and consistency requirements across instances.
 
-**Cập nhật nguồn cấu hình không đồng nghĩa ứng dụng đã áp dụng cấu hình mới.** Cần phân biệt ít nhất bốn thời điểm: nguồn được cập nhật, dữ liệu tới instance, ứng dụng xác thực thành công và ứng dụng thực sự chuyển sang dùng phiên bản mới.
+**Updating the configuration source does not mean the application has applied the new configuration.** At least four distinct moments must be separated: the source is updated, the data reaches the instance, the application validates it successfully, and the application actually switches to using the new version.
 
-## 2. Phân biệt ba lớp: nguồn, phân phối và áp dụng
+## 2. Separating three layers: source, delivery, and application
 
-Một quy trình cấu hình có ba lớp:
+A configuration pipeline has three layers:
 
-1. **Configuration source:** nơi lưu giá trị mong muốn, ví dụ Git, ConfigMap, Secret manager hoặc feature flag service.
-2. **Delivery/distribution:** cách đưa cấu hình tới process, ví dụ environment variable, file mount, polling, watch stream hoặc push event.
-3. **Application/reload:** cách ứng dụng parse, validate và thay cấu hình đang sử dụng.
+1. **Configuration source:** where desired values are stored, such as Git, ConfigMap, secret manager, or feature flag service.
+2. **Delivery/distribution:** how configuration reaches the process, such as environment variables, file mounts, polling, watch streams, or push events.
+3. **Application/reload:** how the application parses, validates, and swaps the active configuration.
 
-Sơ đồ:
+Diagram:
 
 ```mermaid
 flowchart LR
@@ -64,34 +64,34 @@ flowchart LR
     A --> V[Expose active config version]
 ```
 
-Ví dụ ConfigMap được cập nhật thành công chỉ chứng minh source đã đổi. Nếu ứng dụng đọc file đúng một lần lúc startup, nó vẫn dùng snapshot cũ. Nếu ứng dụng có watcher nhưng validation thất bại, nó nên giữ config đang chạy và báo lỗi thay vì áp dụng một phần.
+For example, a successfully updated ConfigMap only proves the source changed. If the application reads the file once at startup, it still uses the old snapshot. If the application has a watcher but validation fails, it should retain the running config and report an error instead of partially applying it.
 
-### 2.1. Các mốc trạng thái nên theo dõi
+### 2.1. Milestones to track
 
-| Mốc | Ý nghĩa | Bằng chứng |
+| Milestone | Meaning | Evidence |
 |---|---|---|
-| Published | Bản cấu hình mới được lưu | Config revision/version |
-| Delivered | Instance đã nhận được dữ liệu | File/resource version hoặc fetch success |
-| Validated | Ứng dụng parse và kiểm tra thành công | Validation result |
-| Applied | Runtime đã chuyển sang cấu hình mới | Active config version |
-| Converged | Các instance trong scope đã áp dụng version mong muốn | Fleet-level status |
-| Retired | Version cũ không còn được sử dụng | Instance inventory và audit |
+| Published | New configuration version is stored | Config revision/version |
+| Delivered | Instance received the data | File/resource version or fetch success |
+| Validated | Application parsed and checked successfully | Validation result |
+| Applied | Runtime switched to the new configuration | Active config version |
+| Converged | Instances in scope applied the desired version | Fleet-level status |
+| Retired | Old version is no longer in use | Instance inventory and audit |
 
-Không đánh dấu rollout cấu hình hoàn tất ngay khi API của ConfigMap/secret service trả về thành công. Cần xác nhận ứng dụng thực sự áp dụng.
+Do not mark a config rollout complete right when the ConfigMap/secret service API returns success. Confirm the application actually applied it.
 
-## 3. Cấu hình nạp lúc khởi động (startup-loaded configuration)
+## 3. Startup-loaded configuration
 
-### 3.1. Cách hoạt động
+### 3.1. How it works
 
-Khi process bắt đầu:
+When the process starts:
 
-1. Runtime nhận environment variable, file mount hoặc tham số.
-2. Ứng dụng đọc và parse cấu hình.
-3. Validation kiểm tra kiểu, range, dependency và quan hệ giữa các field.
-4. Các component được khởi tạo dựa trên snapshot cấu hình.
-5. Process tiếp tục dùng snapshot đó cho tới lần khởi động tiếp theo.
+1. The runtime receives environment variables, file mounts, or arguments.
+2. The application reads and parses configuration.
+3. Validation checks types, ranges, dependencies, and relationships between fields.
+4. Components are initialized based on the configuration snapshot.
+5. The process continues using that snapshot until the next start.
 
-Ví dụ pseudocode:
+Pseudocode example:
 
 ```text
 config = load_config_from_environment_and_files()
@@ -104,55 +104,55 @@ worker_pool = create_workers(config.worker_count)
 start(http_server, worker_pool)
 ```
 
-Nếu file cấu hình thay đổi sau bước load, các object đã tạo không tự đổi. Cần restart hoặc có cơ chế reload được thiết kế riêng.
+If the configuration file changes after the load step, already-created objects do not change automatically. A restart or a dedicated reload mechanism is required.
 
-### 3.2. Ưu điểm
+### 3.2. Advantages
 
-- **Đơn giản:** cấu hình được đọc ở một thời điểm rõ ràng.
-- **Dễ tái lập:** cùng image, config revision và dependency có thể tái tạo môi trường tương tự.
-- **Ít trạng thái runtime:** không phải xử lý nhiều phiên bản config cùng lúc trong một process.
-- **Validation sớm:** cấu hình sai có thể làm startup fail trước khi instance nhận traffic.
-- **Phù hợp với cấu trúc khởi tạo:** các giá trị ảnh hưởng tới thread, listener, plugin hoặc connection pool thường cần khởi tạo lại.
-- **Dễ gắn với release:** config revision có thể được ghi trong release manifest và triển khai cùng image.
+- **Simplicity:** configuration is read at one clear point in time.
+- **Reproducibility:** the same image, config revision, and dependencies can reproduce an equivalent environment.
+- **Fewer runtime states:** no need to handle multiple config versions simultaneously inside one process.
+- **Early validation:** bad configuration can fail startup before the instance receives traffic.
+- **Suited to initialization structures:** values affecting threads, listeners, plugins, or connection pools typically need reinitialization.
+- **Easy to bind to releases:** config revisions can be recorded in the release manifest and deployed alongside the image.
 
-### 3.3. Hạn chế
+### 3.3. Limitations
 
-- Mọi thay đổi cần restart hoặc rollout lại.
-- Có thể tạo reconnect, connection drain hoặc cache cold.
-- Thay đổi nhỏ như log level cũng có thể cần deploy nếu không có kênh dynamic riêng.
-- Nếu rollout chậm, fleet có thể chạy nhiều config version trong thời gian dài.
-- Startup failure do config sai có thể làm rollout không đạt readiness.
-- Restart đồng loạt có thể tạo tải đột biến lên database, secret manager hoặc downstream service.
+- Every change requires a restart or rollout.
+- Can cause reconnects, connection draining, or cold caches.
+- Small changes like log level may also require a deploy if there is no separate dynamic channel.
+- If rollout is slow, the fleet may run multiple config versions for an extended time.
+- Startup failure due to bad config can prevent rollouts from reaching readiness.
+- Simultaneous restarts can cause load spikes on databases, secret managers, or downstream services.
 
-### 3.4. Khi phù hợp
+### 3.4. When it is appropriate
 
-Startup-loaded phù hợp với giá trị:
+Startup-loaded fits values that:
 
-- Ảnh hưởng cách process khởi tạo listener, thread, runtime module hoặc pool.
-- Có yêu cầu release đồng bộ với binary.
-- Ít thay đổi và có thể lên lịch rollout.
-- Không thể áp dụng an toàn giữa lúc request đang chạy.
-- Cần kiểm thử theo một config snapshot bất biến.
-- Có khả năng thay đổi semantics hoặc security boundary.
+- Affect how the process initializes listeners, threads, runtime modules, or pools.
+- Require synchronized release alongside the binary.
+- Change infrequently and can be scheduled for rollout.
+- Cannot be safely applied while requests are in flight.
+- Need testing against an immutable config snapshot.
+- Can alter semantics or security boundaries.
 
-Ví dụ: port bind, driver database, TLS listener setup, worker count cố định lúc start hoặc protocol implementation.
+Examples: bind ports, database drivers, TLS listener setup, fixed startup worker counts, or protocol implementations.
 
-## 4. Cấu hình cập nhật động (dynamic configuration)
+## 4. Dynamic configuration
 
-### 4.1. Cách hoạt động
+### 4.1. How it works
 
-Dynamic configuration cho phép process nhận một bản cấu hình mới mà không cần restart toàn bộ process. Ứng dụng thường:
+Dynamic configuration allows a process to receive a new configuration version without restarting the entire process. Typically, the application:
 
-1. Poll hoặc nhận event/watch từ nguồn.
-2. Tải snapshot cấu hình mới.
-3. Parse và validate toàn bộ snapshot.
-4. Kiểm tra compatibility với runtime hiện tại.
-5. Tạo object/resource mới nếu cần.
-6. Atomically chuyển tham chiếu active config.
-7. Giữ hoặc đóng tài nguyên cũ theo lifecycle.
-8. Ghi lại version đã áp dụng.
+1. Polls or receives an event/watch from the source.
+2. Downloads the new configuration snapshot.
+3. Parses and validates the entire snapshot.
+4. Checks compatibility with the current runtime.
+5. Creates new objects/resources if needed.
+6. Atomically swaps the active config reference.
+7. Retains or closes old resources according to their lifecycle.
+8. Records the applied version.
 
-Ví dụ:
+Example:
 
 ```text
 candidate = fetch_config_revision()
@@ -166,103 +166,103 @@ atomic_swap(active_state, runtime_state)
 record_applied_version(candidate.version)
 ```
 
-Atomic swap ở đây có nghĩa request đang chạy có thể hoàn tất với snapshot cũ, còn request mới dùng snapshot mới. Không để một request đọc nửa field từ config cũ và nửa field từ config mới.
+Atomic swap here means in-flight requests can finish with the old snapshot, while new requests use the new snapshot. Never let a single request read half its fields from old config and half from new config.
 
-### 4.2. Ưu điểm
+### 4.2. Advantages
 
-- Không cần restart process cho thay đổi được hỗ trợ.
-- Giảm thời gian đưa policy/feature flag mới vào sử dụng.
-- Có thể điều chỉnh rate limit, routing hoặc log level nhanh.
-- Hữu ích cho các hệ thống có nhiều tenant hoặc nhiều policy thay đổi thường xuyên.
-- Có thể rollback config bằng cách chuyển lại revision trước.
-- Giảm số lần rollout image chỉ để thay đổi một giá trị runtime.
+- No process restart needed for supported changes.
+- Reduces time to bring new policies/feature flags into effect.
+- Allows rapid adjustment of rate limits, routing, or log levels.
+- Useful for multi-tenant systems or frequently changing policies.
+- Enables config rollback by switching back to the previous revision.
+- Reduces image rollouts triggered merely to adjust a runtime value.
 
-### 4.3. Hạn chế
+### 4.3. Limitations
 
-- Phức tạp hơn: phải xử lý fetch, parse, validation, race, timeout và partial failure.
-- Các instance có thể áp dụng config ở thời điểm khác nhau.
-- Một số object không hỗ trợ thay đổi sau khi khởi tạo.
-- Config mới có thể tương thích với process version này nhưng không tương thích với process version khác.
-- Remote config service lỗi có thể khiến instance giữ config cũ lâu hơn dự kiến.
-- Reload sai có thể ảnh hưởng tất cả request ngay lập tức.
-- Cần observability và audit để biết instance đang dùng revision nào.
+- Higher complexity: must handle fetch, parse, validation, races, timeouts, and partial failures.
+- Instances may apply config at different times.
+- Some objects do not support changes after initialization.
+- New config may be compatible with one process version but incompatible with another.
+- Remote config service outages can leave instances holding stale config longer than expected.
+- A bad reload can affect all requests immediately.
+- Requires observability and auditing to know which revision each instance is using.
 
-### 4.4. Khi phù hợp
+### 4.4. When it is appropriate
 
-Dynamic configuration phù hợp với giá trị có semantics rõ ràng và có thể thay đổi nguyên tử khi runtime đang hoạt động:
+Dynamic configuration fits values with clear semantics that can be changed atomically while the runtime is active:
 
 - Feature flags.
-- Rate limit threshold.
-- Routing weights và allowlist.
-- Log level.
-- Một số business rules.
-- Ngưỡng retry hoặc circuit breaker nếu library hỗ trợ cập nhật an toàn.
-- Tenant-level settings có schema và validation rõ.
+- Rate limit thresholds.
+- Routing weights and allowlists.
+- Log levels.
+- Certain business rules.
+- Retry or circuit breaker thresholds if the library supports safe updates.
+- Tenant-level settings with clear schemas and validation.
 
-Không nên đưa mọi cấu hình vào dynamic system chỉ vì có thể làm được. Cấu hình thay đổi runtime cần được thiết kế như một API có contract, version, validation và rollback.
+Do not put every configuration into a dynamic system just because it is possible. Configuration changed at runtime must be designed like an API with a contract, versions, validation, and rollback.
 
-## 5. So sánh startup-loaded và dynamic
+## 5. Comparing startup-loaded and dynamic
 
-| Tiêu chí | Startup-loaded | Dynamic reload |
+| Criterion | Startup-loaded | Dynamic reload |
 |---|---|---|
-| Thời điểm áp dụng | Khi process khởi động | Trong runtime sau khi validate |
-| Cần restart | Có khi giá trị thay đổi | Không, nếu component hỗ trợ |
-| Độ phức tạp code | Thường thấp hơn | Cao hơn |
-| Tính nhất quán trong process | Một snapshot cho vòng đời process | Có thể có request cũ/mới đồng thời |
-| Tính nhất quán giữa Pod | Theo rollout và readiness | Phụ thuộc tốc độ phân phối/convergence |
-| Rollback | Rollback config rồi restart/rollout | Chuyển active revision về version trước |
-| Rủi ro | Startup fail, rollout/restart impact | Partial apply, config skew, reload race |
-| Observability | Release/config version lúc startup | Delivered và active version theo instance |
-| Phù hợp | Listener, pool, runtime init | Flag, policy, threshold, routing |
+| When applied | At process startup | At runtime after validation |
+| Requires restart | Yes when values change | No, if components support it |
+| Code complexity | Usually lower | Higher |
+| Intra-process consistency | Single snapshot for process lifetime | Old/new requests may coexist concurrently |
+| Cross-Pod consistency | Follows rollout and readiness | Depends on distribution/convergence speed |
+| Rollback | Roll back config then restart/rollout | Switch active revision back to previous version |
+| Risks | Startup failures, rollout/restart impact | Partial apply, config skew, reload races |
+| Observability | Release/config version at startup | Delivered and active version per instance |
+| Best suited for | Listeners, pools, runtime init | Flags, policies, thresholds, routing |
 
-Không có lựa chọn tốt tuyệt đối. Có thể dùng mô hình kết hợp: phần cấu hình khởi tạo được pin theo release; phần policy có thể reload được quản lý riêng với version và audit.
+There is no single best choice. A hybrid model works well: initialization config is pinned per release; reloadable policies are managed separately with versions and audits.
 
-## 6. Phân loại cấu hình trước khi chọn cơ chế
+## 6. Classifying configuration before choosing a mechanism
 
-Không nên quyết định chỉ dựa trên tên biến. Hãy hỏi cấu hình điều khiển hành vi nào và component nào phải được tái tạo khi giá trị đổi.
+Do not decide solely based on variable names. Ask what behavior the configuration controls and which components must be recreated when the value changes.
 
-| Nhóm cấu hình | Ví dụ | Cách áp dụng thường phù hợp |
+| Configuration group | Examples | Usually suitable application method |
 |---|---|---|
 | Process bootstrap | Listen address, runtime mode, plugin list | Startup-loaded |
-| Resource initialization | Worker/thread count, pool size | Startup hoặc reload có recreate component |
-| Connection behavior | DB endpoint, TLS material, pool credentials | Cần lifecycle/rotation riêng; có thể dynamic nếu hỗ trợ |
-| Business policy | Threshold, eligibility rule, limit | Dynamic nếu có validation/version |
-| Feature exposure | Feature flag, tenant allowlist | Dynamic có audit và kill switch |
-| Observability | Log level, sampling rate | Dynamic trong giới hạn an toàn |
-| Security identity | Signing key, API credential, certificate | Secret rotation có overlap và expiry |
-| Protocol/schema | Message format, API compatibility | Gắn với release/version; không đổi tùy tiện |
-| Emergency control | Disable feature, reduce traffic | Dynamic kill switch có quyền và audit |
+| Resource initialization | Worker/thread count, pool size | Startup or reload with component recreation |
+| Connection behavior | DB endpoint, TLS material, pool credentials | Needs dedicated lifecycle/rotation; can be dynamic if supported |
+| Business policy | Thresholds, eligibility rules, limits | Dynamic if validation/versioning exists |
+| Feature exposure | Feature flags, tenant allowlists | Dynamic with auditing and kill switch |
+| Observability | Log level, sampling rate | Dynamic within safe bounds |
+| Security identity | Signing keys, API credentials, certificates | Secret rotation with overlap and expiry |
+| Protocol/schema | Message format, API compatibility | Bound to release/version; do not change arbitrarily |
+| Emergency control | Disable feature, shed traffic | Dynamic kill switch with permissions and audit |
 
-### 6.1. Cấu hình có quan hệ phụ thuộc
+### 6.1. Dependent configurations
 
-Một số field chỉ hợp lệ khi đi cùng nhau. Ví dụ:
+Some fields are valid only together. Examples:
 
-- DB host, port, TLS mode và credential.
+- DB host, port, TLS mode, and credential.
 - Min/max connection pool size.
-- Timeout, retry count và total request deadline.
-- Rate limit threshold và burst capacity.
-- Feature flag phụ thuộc schema mới.
-- Certificate và private key cùng một cặp.
+- Timeout, retry count, and total request deadline.
+- Rate limit threshold and burst capacity.
+- A feature flag depending on a new schema.
+- A certificate and private key forming a pair.
 
-Không cập nhật từng field độc lập nếu chúng tạo thành một cấu hình logic. Publish một snapshot nhất quán hoặc một revision bundle.
+Do not update fields independently if they form a logical configuration unit. Publish a consistent snapshot or a revision bundle.
 
-### 6.2. Phân biệt config, secret và feature flag
+### 6.2. Distinguishing config, secret, and feature flag
 
-- **Config:** giá trị vận hành hoặc business policy không nhất thiết bí mật.
-- **Secret:** credential, private key, token hoặc dữ liệu cần bảo vệ.
-- **Feature flag:** quyết định bật/tắt hành vi theo cohort, tenant hoặc thời điểm.
+- **Config:** operational values or business policies that are not necessarily secret.
+- **Secret:** credentials, private keys, tokens, or data requiring protection.
+- **Feature flag:** controls enabling/disabling behavior by cohort, tenant, or time.
 
-Feature flag thường là một dạng dynamic config, nhưng cần quản trị riêng vì có thể thay đổi exposure ngay cả khi code không đổi. Secret cần kiểm soát truy cập, rotation và audit chặt hơn config thông thường.
+Feature flags are usually a form of dynamic config, but require separate governance because they can alter exposure even when code does not change. Secrets require stricter access control, rotation, and auditing than ordinary config.
 
-Không lưu secret trong ConfigMap hoặc file cấu hình công khai chỉ vì ứng dụng đang đọc file.
+Do not store secrets in ConfigMaps or public config files just because the application reads files.
 
-## 7. Environment variable, file và remote configuration
+## 7. Environment variables, files, and remote configuration
 
-### 7.1. Environment variable
+### 7.1. Environment variables
 
-Environment variable thường được process nhận tại lúc start. Khi thay đổi environment của Pod/Deployment, process hiện tại không tự nhận giá trị mới; cần tạo process/Pod mới.
+Environment variables are typically read by the process at startup. When changing a Pod/Deployment environment, existing processes do not automatically receive the new values; new processes/Pods must be created.
 
-Ví dụ:
+Example:
 
 ```yaml
 apiVersion: apps/v1
@@ -289,57 +289,57 @@ spec:
               value: "40"
 ```
 
-Khi LOG_LEVEL hoặc MAX_CONNECTIONS đổi trong Pod template, Deployment tạo rollout mới theo strategy. Sửa trực tiếp environment của một container đang chạy không phải cách cập nhật cấu hình thông thường.
+When `LOG_LEVEL` or `MAX_CONNECTIONS` changes in the Pod template, the Deployment creates a new rollout according to its strategy. Modifying the environment of a running container directly is not a standard way to update configuration.
 
-Ưu điểm của env var là đơn giản và tương thích rộng. Hạn chế là không có reload mặc định, khó biểu diễn cấu hình lồng nhau và có nguy cơ lộ giá trị nhạy cảm qua process inspection, diagnostic dump hoặc log nếu xử lý không cẩn thận.
+The advantage of env vars is simplicity and broad compatibility. Limitations include no default reload, awkward representation of nested config, and risk of exposing sensitive values through process inspection, diagnostic dumps, or logs if handled carelessly.
 
-### 7.2. File cấu hình
+### 7.2. Configuration files
 
-File phù hợp với cấu trúc lồng nhau, nhiều field và snapshot có version.
+Files fit nested structures, many fields, and versioned snapshots.
 
-Ứng dụng có thể:
+An application can:
 
-- Đọc một lần khi start.
+- Read once at startup.
 - Poll modification/version.
-- Watch thư mục/file.
-- Nhận tín hiệu reload.
-- Tải file mới rồi atomically đổi active snapshot.
+- Watch directory/file changes.
+- Receive a reload signal.
+- Load the new file and atomically swap the active snapshot.
 
-Nếu file được cập nhật trực tiếp khi process đang đọc, ứng dụng có thể thấy file chưa ghi xong. Cách an toàn là ghi file mới hoàn chỉnh, validate, rồi atomic rename/swap theo semantics filesystem; cần kiểm thử cách volume mount thực tế hoạt động.
+If a file is modified in place while a process reads it, the application might see a partially written file. A safer approach is writing the complete new file, validating, and performing an atomic rename/swap per filesystem semantics; test how actual volume mounts behave.
 
 ### 7.3. Remote configuration service
 
-Remote service có thể cung cấp:
+A remote service can provide:
 
 - Versioned configuration.
-- Watch/stream notification.
-- Polling với ETag/revision.
-- Targeting theo environment/tenant/cohort.
-- Approval, audit và rollback.
-- Policy validation ở server.
+- Watch/stream notifications.
+- Polling with ETag/revision.
+- Targeting by environment/tenant/cohort.
+- Approvals, auditing, and rollback.
+- Server-side policy validation.
 
-Ứng dụng cần định nghĩa behavior khi remote service không truy cập được:
+Applications must define behavior when the remote service is unreachable:
 
-- Giữ last-known-good config.
-- Không áp dụng snapshot chưa validate.
-- Cảnh báo config stale theo ngưỡng.
-- Không block mọi request chỉ vì config service tạm lỗi.
-- Có startup fallback an toàn hoặc fail closed tùy loại cấu hình.
+- Retain last-known-good config.
+- Do not apply unvalidated snapshots.
+- Alert on stale config past a threshold.
+- Do not block all requests just because the config service has a transient error.
+- Have a safe startup fallback or fail closed depending on the config type.
 
-Với policy bảo mật, fail closed có thể cần thiết. Với log verbosity, giữ last-known-good thường phù hợp hơn. Không dùng một fallback policy cho mọi field.
+For security policies, failing closed may be necessary. For log verbosity, keeping last-known-good is usually more appropriate. Do not use a single fallback policy for every field.
 
-## 8. Kubernetes ConfigMap và Secret
+## 8. Kubernetes ConfigMap and Secret
 
 ### 8.1. ConfigMap
 
-ConfigMap lưu cấu hình không nhạy cảm. Có thể cung cấp cho Pod dưới dạng:
+ConfigMaps store non-sensitive configuration. They can be supplied to Pods as:
 
-- Environment variable.
-- File trong volume.
-- Argument/command.
-- API lookup từ ứng dụng hoặc controller.
+- Environment variables.
+- Files in a volume.
+- Arguments/commands.
+- API lookups from an application or controller.
 
-Ví dụ volume mount:
+Volume mount example:
 
 ```yaml
 apiVersion: v1
@@ -380,28 +380,28 @@ spec:
             name: catalog-api-config
 ```
 
-ConfigMap volume được Kubernetes cập nhật theo cơ chế eventual propagation khi object đổi, nhưng ứng dụng vẫn cần reload file nếu muốn áp dụng động. Không giả định update API đồng nghĩa mọi process đã đọc version mới ngay lập tức.
+ConfigMap volumes are updated by Kubernetes via eventual propagation when the object changes, but the application still must reload the file to apply it dynamically. Do not assume an API update means every process is immediately reading the new version.
 
 ### 8.2. Secret
 
-Kubernetes Secret cung cấp dữ liệu nhạy cảm cho Pod. Secret có thể được mount thành file hoặc inject qua environment variable.
+Kubernetes Secrets deliver sensitive data to Pods. Secrets can be mounted as files or injected via environment variables.
 
-Lưu ý:
+Notes:
 
-- Secret không tự động mã hóa trong mọi cấu hình cluster; cần bật encryption at rest phù hợp và kiểm soát quyền truy cập.
-- Base64 trong YAML không phải encryption.
-- Secret qua environment variable thường là snapshot lúc process start.
-- Secret volume có thể được cập nhật theo cơ chế projection, nhưng process phải đọc lại file; cách ứng dụng giữ file descriptor có thể ảnh hưởng kết quả.
-- Mount qua subPath không nhận cập nhật tự động như volume projection thông thường.
-- Cần kiểm tra behavior cụ thể của CSI driver hoặc external secret integration đang dùng.
+- Secrets are not encrypted automatically in every cluster configuration; enable proper encryption at rest and control access permissions.
+- Base64 in YAML is not encryption.
+- Secrets via environment variables are usually a snapshot at process start.
+- Secret volumes can be updated via projection, but the process must re-read the file; how the application holds file descriptors can affect results.
+- Mounting via `subPath` does not receive automatic updates like standard volume projection.
+- Verify the exact behavior of the CSI driver or external secret integration in use.
 
-Không commit secret thật vào Git hoặc đưa giá trị secret vào ví dụ, log hay pipeline output.
+Do not commit real secrets to Git or place secret values in examples, logs, or pipeline output.
 
-### 8.3. ConfigMap/Secret update không tự restart Pod
+### 8.3. ConfigMap/Secret updates do not automatically restart Pods
 
-Nếu ứng dụng chỉ đọc env var lúc startup, cập nhật ConfigMap/Secret không đổi env của process đang chạy. Cách thường dùng là đưa checksum/revision của config vào Pod template annotation để Deployment tạo rollout mới.
+If the application only reads env vars at startup, updating a ConfigMap/Secret does not change the env of running processes. A common pattern is placing a config checksum/revision in the Pod template annotation so the Deployment triggers a new rollout.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```yaml
 spec:
@@ -411,80 +411,80 @@ spec:
         checksum/config: "sha256-of-rendered-config"
 ```
 
-Checksum phải được tính từ nội dung cấu hình đã render trong pipeline hoặc GitOps controller. Khi nội dung đổi, annotation đổi và Pod template đổi. Không hard-code checksum cố định.
+The checksum must be computed from the rendered configuration content in the pipeline or GitOps controller. When content changes, the annotation changes and the Pod template changes. Do not hard-code a fixed checksum.
 
-### 8.4. Khi nào dùng volume reload, khi nào dùng rollout?
+### 8.4. When to use volume reload vs. rollout?
 
-- Dùng volume reload nếu ứng dụng hỗ trợ parse, validate và apply động an toàn.
-- Dùng Pod rollout nếu cấu hình chỉ đọc lúc startup hoặc component cần recreate.
-- Dùng controller/operator nếu cần đồng bộ revision, restart và status giữa nhiều resource.
-- Dùng external secret/CSI nếu tổ chức có hệ thống secret management tập trung; xác minh khả năng refresh và rotation của driver.
+- Use volume reload if the application supports safe dynamic parsing, validation, and application.
+- Use Pod rollout if config is startup-only or components require recreation.
+- Use a controller/operator if revision synchronization, restarts, and status across multiple resources are needed.
+- Use external secrets/CSI if the organization has centralized secret management; verify the driver's refresh and rotation behavior.
 
-## 9. Thiết kế dynamic reload an toàn
+## 9. Designing a safe dynamic reload
 
-### 9.1. Parse và validate toàn bộ snapshot
+### 9.1. Parse and validate the entire snapshot
 
-Không cập nhật field từng cái một khi parse. Hãy tải và validate toàn bộ snapshot:
+Do not update fields one by one during parsing. Load and validate the entire snapshot:
 
-- Kiểu dữ liệu.
-- Required/optional field.
-- Range và format.
-- Cross-field constraint.
-- Compatibility với application version.
-- Reference tới dependency/secret.
-- Policy và authorization.
+- Data types.
+- Required/optional fields.
+- Ranges and formats.
+- Cross-field constraints.
+- Compatibility with the application version.
+- References to dependencies/secrets.
+- Policy and authorization.
 
-Nếu một field bắt buộc sai, giữ cấu hình đang chạy và báo lỗi. Không áp dụng phần hợp lệ rồi bỏ phần còn lại nếu chúng có quan hệ logic.
+If a required field is invalid, keep the running config and report an error. Do not apply the valid subset and discard the rest if they are logically coupled.
 
 ### 9.2. Atomic apply
 
-Mô hình an toàn:
+Safe pattern:
 
-1. Đọc revision mới.
-2. Parse thành object bất biến.
+1. Read the new revision.
+2. Parse into an immutable object.
 3. Validate.
-4. Chuẩn bị tài nguyên mới nếu cần.
-5. Atomically đổi pointer/reference active.
-6. Request đang chạy dùng snapshot cũ cho tới khi kết thúc.
-7. Đóng tài nguyên cũ sau khi không còn consumer sử dụng.
-8. Ghi applied revision.
+4. Prepare new resources if needed.
+5. Atomically swap the active pointer/reference.
+6. In-flight requests use the old snapshot until completion.
+7. Close old resources once no consumers remain.
+8. Record the applied revision.
 
-Không mutate một object config dùng chung trong khi nhiều goroutine/thread đang đọc nếu không có synchronization rõ ràng.
+Do not mutate a shared config object while multiple goroutines/threads are reading it without explicit synchronization.
 
-### 9.3. Reload thất bại
+### 9.3. Reload failure
 
-Nếu reload thất bại:
+If reload fails:
 
-- Giữ last-known-good.
-- Ghi config revision và lý do validation/fetch fail.
-- Tăng metric reload failure.
-- Không lặp retry quá dày.
-- Cảnh báo nếu active version quá cũ.
-- Không log giá trị secret hoặc toàn bộ payload nhạy cảm.
+- Retain last-known-good.
+- Record the config revision and the validation/fetch failure reason.
+- Increment the reload failure metric.
+- Avoid overly tight retry loops.
+- Alert if the active version becomes too stale.
+- Do not log secret values or entire sensitive payloads.
 
-Nếu cấu hình mới có thể làm lộ dữ liệu hoặc mở quyền trái phép, policy có thể yêu cầu fail closed cho feature/operation liên quan thay vì giữ hành vi cũ. Quyết định này phải được định nghĩa theo từng loại cấu hình.
+If the new config could expose data or open unauthorized access, policy may require failing closed for the relevant feature/operation rather than keeping old behavior. This decision must be defined per config category.
 
-### 9.4. Convergence giữa nhiều instance
+### 9.4. Convergence across multiple instances
 
-Mỗi Pod có thể nhận revision ở thời điểm khác nhau. Cần có:
+Each Pod may receive revisions at different times. Track:
 
 - Desired config revision.
 - Delivered revision.
 - Validated revision.
 - Applied revision.
-- Timestamp của lần apply.
-- Trạng thái lỗi và last-known-good.
-- Policy về maximum config skew.
+- Timestamp of application.
+- Error state and last-known-good.
+- Maximum config skew policy.
 
-Với thay đổi có thể gây lỗi nếu version skew, chỉ promote release khi đủ instance trong scope đã áp dụng revision tương thích. Có thể dùng staged rollout hoặc config targeting theo app version.
+For changes that can fail under version skew, promote the release only after enough instances in scope have applied the compatible revision. You can use staged rollouts or config targeting by app version.
 
-## 10. Tương thích cấu hình giữa application version cũ và mới
+## 10. Configuration compatibility between old and new application versions
 
-Trong Rolling Update hoặc Canary, stable và candidate có thể cùng đọc một nguồn cấu hình. Một field mới hoặc semantics mới có thể làm app cũ crash hoặc hiểu sai.
+During Rolling Update or Canary, stable and candidate may read from the same configuration source. A new field or new semantics can cause the old app to crash or misinterpret values.
 
-### 10.1. Version hóa schema cấu hình
+### 10.1. Versioning configuration schemas
 
-Ví dụ:
+Example:
 
 ```yaml
 config_schema_version: 2
@@ -496,215 +496,215 @@ features:
   new_search_path: false
 ```
 
-Schema version giúp ứng dụng chọn decoder và validation phù hợp. Không tự động tăng version cho mọi thay đổi nhỏ nếu schema có compatibility rule; nhưng khi semantics không tương thích, cần version hóa hoặc cung cấp adapter.
+Schema versioning helps the application select the right decoder and validation. Do not increment the version on every minor change if compatibility rules allow it; however, when semantics become incompatible, version the schema or provide an adapter.
 
 ### 10.2. Compatibility matrix
 
-| Config revision | App v1 | App v2 | Cách xử lý |
+| Config revision | App v1 | App v2 | How to handle |
 |---|---|---|---|
-| Config v1 | Đọc được | Đọc được nếu có adapter | Baseline |
-| Config v2 chỉ thêm field optional | Đọc được nếu bỏ qua field lạ | Đọc được | Có thể coexist |
-| Config v2 đổi kiểu/semantics field | Có thể lỗi hoặc hiểu sai | Đọc được | Tách revision hoặc rollout app trước |
-| Config v3 xóa field cũ | Có thể lỗi | Đọc được | Chỉ phát hành sau khi hết app cũ |
-| Config có flag bật code path mới | Có thể không hỗ trợ | Hỗ trợ | Target theo app version |
+| Config v1 | Readable | Readable if adapter exists | Baseline |
+| Config v2 adding only optional fields | Readable if unknown fields are ignored | Readable | Can coexist |
+| Config v2 changing field type/semantics | May fail or misinterpret | Readable | Separate revisions or roll out app first |
+| Config v3 removing old fields | May fail | Readable | Release only after no old app remains |
+| Config with flag enabling new code path | May not be supported | Supported | Target by app version |
 
-### 10.3. Quy trình đổi schema config
+### 10.3. Safe config schema change procedure
 
-Một quy trình an toàn:
+A safe procedure:
 
-1. Phát hành app bridge có thể đọc config cũ và mới.
-2. Đưa config mới nhưng giữ behavior cũ.
-3. Xác minh mọi instance cần thiết đã hỗ trợ schema mới.
-4. Bật behavior mới theo cohort/feature flag nếu phù hợp.
-5. Quan sát metrics và compatibility.
-6. Chỉ xóa field cũ sau khi hết app/worker cần field đó và rollback window kết thúc.
+1. Release a bridge app capable of reading both old and new config.
+2. Introduce the new config while keeping the old behavior.
+3. Verify all required instances support the new schema.
+4. Enable the new behavior by cohort/feature flag if appropriate.
+5. Observe metrics and compatibility.
+6. Remove old fields only after no app/worker needs them and the rollback window ends.
 
-Không bật một flag có semantics mới trên config shared nếu stable chưa hỗ trợ. Config delivery nhanh không làm code compatibility tự xuất hiện.
+Do not enable a flag with new semantics on shared config if stable does not support it yet. Fast config delivery does not make code compatibility appear automatically.
 
-## 11. Secret rotation và credential lifecycle
+## 11. Secret rotation and credential lifecycle
 
-### 11.1. Vì sao rotation khác reload config thông thường?
+### 11.1. Why is rotation different from normal config reload?
 
-Credential có thể được dùng bởi nhiều component đã khởi tạo:
+Credentials may be held by already-initialized components:
 
-- Database connection pool.
-- HTTP client hoặc SDK.
-- TLS listener.
-- Message broker connection.
-- Signed token verifier.
-- External API client.
+- Database connection pools.
+- HTTP clients or SDKs.
+- TLS listeners.
+- Message broker connections.
+- Signed token verifiers.
+- External API clients.
 
-Thay file secret không nhất thiết thay credential đã được copy vào memory hoặc dùng để tạo connection hiện tại. Có thể cần recreate pool/client hoặc cho connection cũ kết thúc.
+Updating a secret file does not necessarily update credentials copied into memory or used to establish current connections. You may need to recreate pools/clients or let old connections terminate.
 
-### 11.2. Rotation có overlap
+### 11.2. Rotation with overlap
 
-Một quy trình rotation thường có các giai đoạn:
+A rotation procedure typically has these phases:
 
-1. Tạo credential mới với quyền tương đương và thời hạn phù hợp.
-2. Cấp credential mới cho ứng dụng.
-3. Reload hoặc rollout để instance bắt đầu dùng credential mới.
-4. Xác minh authentication mới thành công trên toàn fleet.
-5. Theo dõi connection/client cũ được thay thế.
-6. Thu hồi credential cũ sau khi không còn consumer dùng.
-7. Xác nhận audit và policy rotation hoàn tất.
+1. Create a new credential with equivalent permissions and an appropriate expiration.
+2. Provide the new credential to the application.
+3. Reload or roll out so instances begin using the new credential.
+4. Verify new authentication succeeds across the fleet.
+5. Monitor old connections/clients being replaced.
+6. Revoke the old credential once no consumers use it.
+7. Confirm auditing and rotation policy completion.
 
-Sơ đồ:
+Diagram:
 
 ```mermaid
 flowchart TD
-    A[Credential cũ đang hoạt động] --> B[Tạo credential mới]
-    B --> C[Phân phối credential mới]
-    C --> D[Instance reload hoặc rollout]
-    D --> E{Toàn fleet dùng credential mới?}
-    E -->|Chưa| F[Giữ cả hai credential và điều tra]
+    A[Old credential active] --> B[Create new credential]
+    B --> C[Distribute new credential]
+    C --> D[Instance reload or rollout]
+    D --> E{Whole fleet using new credential?}
+    E -->|No| F[Keep both credentials and investigate]
     F --> D
-    E -->|Rồi| G[Drain connection cũ]
-    G --> H[Thu hồi credential cũ]
-    H --> I[Theo dõi hậu rotation]
+    E -->|Yes| G[Drain old connections]
+    G --> H[Revoke old credential]
+    H --> I[Post-rotation monitoring]
 ```
 
-Nếu provider không hỗ trợ hai credential đồng thời, cần kế hoạch đặc thù như maintenance window, dual principal, proxy credential hoặc thay đổi theo service. Không thu hồi credential cũ trước khi xác nhận ứng dụng đã chuyển.
+If the provider does not support two simultaneous credentials, a special plan is needed such as a maintenance window, dual principals, proxy credentials, or per-service switches. Do not revoke the old credential before confirming the application has switched over.
 
 ### 11.3. TLS certificate rotation
 
-TLS certificate có thêm các vấn đề:
+TLS certificates introduce additional concerns:
 
-- Certificate chain và trust bundle.
-- Private key/certificate phải là một cặp.
-- Listener có thể cần reload hoặc restart.
-- Client connection hiện tại có thể tiếp tục dùng session/TLS context cũ.
-- Client mới cần tin CA/certificate mới.
-- Certificate overlap và expiry phải được theo dõi.
+- Certificate chain and trust bundle.
+- Private key/certificate must form a matching pair.
+- Listeners may need reload or restart.
+- Existing client connections may continue using the old TLS session/context.
+- New clients must trust the new CA/certificate.
+- Certificate overlap and expiry must be monitored.
 
-Nếu thay CA, thường cần giai đoạn trust cả CA cũ và mới trước khi chuyển certificate, sau đó mới loại bỏ trust cũ. Không xóa trust anchor cũ trước khi mọi client đã chuyển.
+When changing CAs, a phase trusting both old and new CAs is usually required before switching certificates, after which the old trust is removed. Do not remove the old trust anchor before all clients have migrated.
 
-### 11.4. Không log secret khi reload
+### 11.4. Do not log secrets during reload
 
-Log chỉ nên ghi metadata:
+Logs should record only metadata:
 
 - Secret reference/version.
 - Rotation operation ID.
 - Instance ID/release ID.
 - Success/failure.
-- Loại credential và thời gian áp dụng.
+- Credential type and application timestamp.
 
-Không log secret value, token, private key, connection string chứa password hoặc header Authorization.
+Do not log secret values, tokens, private keys, connection strings containing passwords, or Authorization headers.
 
-## 12. Rollback cấu hình
+## 12. Rolling back configuration
 
-### 12.1. Rollback dynamic config
+### 12.1. Rolling back dynamic config
 
-Nếu config revision mới gây lỗi:
+If a new config revision causes errors:
 
-1. Xác định revision đã áp dụng và phạm vi instance.
-2. Chuyển desired revision về last-known-good.
-3. Xác nhận instance nhận và apply revision rollback.
-4. Theo dõi convergence và health.
-5. Giữ audit record của revision lỗi và rollback.
-6. Điều tra tại sao validation hoặc test không phát hiện.
+1. Identify the applied revision and instance scope.
+2. Switch the desired revision back to last-known-good.
+3. Confirm instances receive and apply the rollback revision.
+4. Monitor convergence and health.
+5. Keep an audit record of the faulty revision and rollback.
+6. Investigate why validation or tests did not catch it.
 
-Rollback config chỉ an toàn nếu version cũ còn tương thích với application version đang chạy và state đã tạo bởi config mới.
+Config rollback is safe only if the old version remains compatible with the running application version and state created by the new config.
 
-### 12.2. Rollback startup-loaded config
+### 12.2. Rolling back startup-loaded config
 
-Nếu cấu hình được nạp lúc startup:
+If configuration is loaded at startup:
 
-1. Revert config revision hoặc release manifest.
-2. Tạo rollout mới để Pod khởi động với config cũ.
-3. Theo dõi readiness, connection drain và capacity.
-4. Xác nhận mọi Pod đã chạy config version mong muốn.
-5. Kiểm tra state/data tạo ra trong thời gian config mới có tương thích không.
+1. Revert the config revision or release manifest.
+2. Create a new rollout so Pods start with the old config.
+3. Monitor readiness, connection draining, and capacity.
+4. Confirm all Pods run the desired config version.
+5. Check whether state/data created while the new config was active remains compatible.
 
-Không chỉ revert ConfigMap rồi kết luận xong nếu process chưa restart.
+Do not merely revert a ConfigMap and consider the job done if processes have not restarted.
 
-### 12.3. Rollback có thể không đảo ngược state
+### 12.3. Rollback may not undo state
 
-Một config có thể kích hoạt hành động có side effect:
+A config change can trigger actions with side effects:
 
-- Bật migration hoặc background job.
-- Thay đổi routing khiến event được gửi sang hệ thống khác.
-- Bật feature tạo dữ liệu schema mới.
-- Thay đổi retention hoặc xóa cache.
-- Thay đổi quyền hoặc thu hồi credential.
+- Enabling migrations or background jobs.
+- Changing routing so events are sent to a different system.
+- Enabling a feature that writes new schema data.
+- Changing retention or purging caches.
+- Changing permissions or revoking credentials.
 
-Revert config không tự đảo ngược những side effect này. Cần compensation, migration ngược hoặc forward fix theo runbook.
+Reverting config does not automatically reverse these side effects. Compensation, reverse migration, or a forward fix per the runbook is needed.
 
-## 13. Phối hợp cấu hình với Recreate, Rolling Update, Blue-Green và Canary
+## 13. Coordinating configuration with Recreate, Rolling Update, Blue-Green, and Canary
 
 ### 13.1. Recreate
 
-Recreate dừng phiên bản cũ trước khi phiên bản mới hoạt động. Cấu hình startup-loaded có thể được cập nhật cùng lúc với image, nhưng cần chấp nhận downtime và kiểm tra startup. Nếu config sai, service có thể không trở lại Ready.
+Recreate stops the old version before the new version runs. Startup-loaded config can be updated together with the image, but downtime must be accepted and startup verified. If config is invalid, the service may fail to become Ready.
 
-Nên:
+Recommended:
 
-- Validate config trước khi dừng phiên bản cũ.
-- Pin config revision vào release manifest.
-- Kiểm tra dependency/secret tồn tại.
-- Có rollback artifact và config cũ.
-- Xác nhận process mới thực sự áp dụng config version mong muốn.
+- Validate config before stopping the old version.
+- Pin config revision in the release manifest.
+- Check dependency/secret existence.
+- Keep rollback artifacts and old config.
+- Confirm new processes actually apply the desired config version.
 
 ### 13.2. Rolling Update
 
-Old và new Pod có thể cùng tồn tại. Cần bảo đảm:
+Old and new Pods coexist. Ensure:
 
-- Config mới vẫn đọc được bởi Pod cũ nếu nguồn shared.
-- Không xóa field cũ khi Pod cũ còn chạy.
-- Dynamic config không bật code path candidate trên stable.
-- Config snapshot gắn với app version hoặc cohort khi semantics khác.
-- Rollout config và rollout image có thứ tự tương thích.
-- Readiness phản ánh config bắt buộc đã được load và validate.
+- New config remains readable by old Pods if the source is shared.
+- Do not delete old fields while old Pods are still running.
+- Dynamic config does not enable candidate code paths on stable.
+- Config snapshots are scoped to app version or cohort when semantics differ.
+- Config rollout and image rollout occur in a compatible order.
+- Readiness reflects that required config has been loaded and validated.
 
-Nếu đổi config shared trước khi rollout app bridge, Pod cũ có thể crash loop. Nếu đổi app trước khi config mới sẵn sàng, Pod mới có thể không Ready.
+If shared config changes before rolling out the bridge app, old Pods may crash-loop. If the app changes before new config is ready, new Pods may fail to become Ready.
 
 ### 13.3. Blue-Green
 
-Blue và Green có thể dùng cùng config source hoặc hai revision riêng. Chọn rõ:
+Blue and Green can share a config source or use two separate revisions. Decide clearly:
 
-- Blue giữ config cũ để rollback hay cùng nhận dynamic update?
-- Green cần config mới ngay từ lúc start?
-- Config shared có thể thay đổi behavior của Blue ngoài ý muốn không?
-- Feature flag có target theo deployment color/version không?
-- Khi rollback traffic về Blue, Blue có thể đọc state/config do Green tạo không?
+- Does Blue keep old config for rollback, or receive dynamic updates too?
+- Does Green need new config right from startup?
+- Can shared config alter Blue's behavior unexpectedly?
+- Do feature flags target by deployment color/version?
+- When rolling traffic back to Blue, can Blue read state/config written by Green?
 
-Với release cần rollback nhanh, giữ Blue ở config snapshot đã kiểm thử có thể dễ dự đoán hơn. Nhưng phải xác nhận state/data do Green ghi vẫn tương thích.
+For releases needing fast rollback, keeping Blue on a tested config snapshot is often more predictable. Still, verify state/data written by Green remains compatible.
 
 ### 13.4. Canary
 
-Canary thường cần config có scope theo candidate/cohort:
+Canary typically needs config scoped by candidate/cohort:
 
-- Candidate có thể dùng feature flag riêng.
-- Routing weight cần gắn release ID.
-- Config mới không nên bật trên stable ngoài dự kiến.
-- Dynamic policy phải hỗ trợ target theo app version hoặc cohort.
-- Theo dõi applied config version cùng application version.
-- Khi rollback, tắt exposure và revert config liên quan theo thứ tự an toàn.
+- Candidate may use its own feature flags.
+- Routing weights should be tied to release IDs.
+- New config should not turn on unexpectedly on stable.
+- Dynamic policies must support targeting by app version or cohort.
+- Track applied config version alongside application version.
+- On rollback, turn off exposure and revert related config in a safe order.
 
-Một config dynamic dùng chung có thể làm 100% Pod đổi behavior dù chỉ 5% traffic được route vào candidate. Đây là lỗi tách biệt config scope với traffic scope.
+A shared dynamic config can make 100% of Pods change behavior even when only 5% of traffic routes to the candidate. That is a failure to isolate config scope from traffic scope.
 
-## 14. Observability cho configuration lifecycle
+## 14. Observability for the configuration lifecycle
 
-Theo dõi cả nguồn cấu hình và trạng thái runtime:
+Monitor both the configuration source and runtime state:
 
-| Metric/event | Ý nghĩa |
+| Metric/event | Meaning |
 |---|---|
-| Desired config revision | Version nguồn mong muốn |
-| Delivered revision | Version instance đã nhận |
-| Active/applied revision | Version process đang dùng |
-| Config age | Thời gian kể từ lần apply gần nhất |
-| Reload success/failure | Kết quả reload |
-| Validation error count | Cấu hình bị từ chối vì lý do nào |
-| Fleet convergence | Tỷ lệ instance đã apply desired revision |
-| Config skew | Số version config đang cùng tồn tại |
-| Restart due to config | Số Pod restart do thay đổi cấu hình |
-| Secret rotation status | Instance đã dùng credential mới tới đâu |
-| Credential expiry | Thời gian còn lại trước khi secret/certificate hết hạn |
-| Last-known-good revision | Version dự phòng đang giữ |
-| Config fetch latency/error | Sức khỏe config service |
-| Rollback count | Số lần quay lại revision trước |
+| Desired config revision | Desired source version |
+| Delivered revision | Version received by instance |
+| Active/applied revision | Version currently used by the process |
+| Config age | Time since the last apply |
+| Reload success/failure | Reload outcome |
+| Validation error count | Why config was rejected |
+| Fleet convergence | Percentage of instances that applied the desired revision |
+| Config skew | Number of coexisting config versions |
+| Restart due to config | Number of Pod restarts caused by config changes |
+| Secret rotation status | Progress of instances adopting the new credential |
+| Credential expiry | Time remaining before secret/certificate expires |
+| Last-known-good revision | Retained fallback version |
+| Config fetch latency/error | Health of the config service |
+| Rollback count | Number of reversions to a previous revision |
 
-### 14.1. Log an toàn
+### 14.1. Safe logging
 
-Có thể ghi:
+You can log:
 
 ```json
 {
@@ -718,151 +718,150 @@ Có thể ghi:
 }
 ```
 
-Không ghi giá trị secret hoặc toàn bộ cấu hình nếu nó có thể chứa thông tin nhạy cảm. Chỉ ghi field name/reason cần thiết để điều tra.
+Do not log secret values or full configurations if they could contain sensitive information. Log only the field names/reasons needed for investigation.
 
-### 14.2. Alert hữu ích
+### 14.2. Useful alerts
 
-- Fleet không converge trong thời gian cho phép.
-- Một số Pod đang dùng config revision cũ quá lâu.
-- Reload failure tăng đột biến.
-- Config fetch service không truy cập được.
-- Validation error sau publish.
-- Secret/certificate sắp hết hạn.
-- Credential cũ vẫn được dùng sau rotation deadline.
-- Config skew giữa stable/candidate vượt compatibility policy.
-- Config mới làm error/latency/business metric vượt guardrail.
+- Fleet fails to converge within the allowed time.
+- Some Pods have been running an old config revision for too long.
+- Reload failures spike.
+- Config fetch service is unreachable.
+- Validation errors after publish.
+- Secrets/certificates are nearing expiration.
+- Old credentials are still used past the rotation deadline.
+- Config skew between stable/candidate exceeds compatibility policy.
+- New config pushes error/latency/business metrics past guardrails.
 
-### 14.3. Tránh cardinality và lộ dữ liệu
+### 14.3. Avoiding high cardinality and data exposure
 
-Không đưa raw config value, user ID, token hoặc toàn bộ config JSON vào metric label. Dùng revision ID hoặc loại config có cardinality giới hạn. Với tenant targeting, cân nhắc log có kiểm soát thay vì label tenant trên mọi metric.
+Do not put raw config values, user IDs, tokens, or full config JSON into metric labels. Use revision IDs or bounded config types. For tenant targeting, consider controlled logging rather than tenant labels on every metric.
 
-## 15. Ví dụ thực hành: đổi request timeout và xoay database credential
+## 15. Practical example: changing request timeout and rotating database credentials
 
-### 15.1. Bối cảnh
+### 15.1. Context
 
-Catalog API chạy 6 Pod. Cấu hình hiện tại:
+Catalog API runs 6 Pods. Current configuration:
 
-- Request timeout 2 giây.
-- Database pool tối đa 40 connection mỗi Pod.
+- Request timeout: 2 seconds.
+- Database pool max: 40 connections per Pod.
 - Database credential A.
-- Feature flag new_catalog_query đang tắt.
+- Feature flag `new_catalog_query` is off.
 
-Đợt phát hành cần tăng request timeout lên 2,5 giây, bật query path mới cho 10% tenant và xoay credential sang B.
+The release needs to increase request timeout to 2.5 seconds, enable the new query path for 10% of tenants, and rotate credentials to B.
 
-### 15.2. Phân loại thay đổi
+### 15.2. Classifying changes
 
-| Thay đổi | Loại | Cách áp dụng |
+| Change | Type | How to apply |
 |---|---|---|
-| Request timeout | Runtime policy nếu middleware hỗ trợ reload | Dynamic snapshot |
-| Pool size | Có thể yêu cầu recreate pool | Reload có drain hoặc startup rollout |
-| Credential database | Secret rotation | Overlap A/B, recreate connection pool |
-| Feature flag | Dynamic targeting | Bật theo cohort |
-| Driver/database endpoint | Bootstrap/dependency init | Startup-loaded hoặc rollout |
+| Request timeout | Runtime policy if middleware supports reload | Dynamic snapshot |
+| Pool size | May require pool recreation | Reload with drain or startup rollout |
+| Database credential | Secret rotation | Overlap A/B, recreate connection pool |
+| Feature flag | Dynamic targeting | Enable by cohort |
+| Driver/database endpoint | Bootstrap/dependency init | Startup-loaded or rollout |
 
-Không gom tất cả thành một file rồi reload mù quáng. Mỗi thành phần có lifecycle riêng.
+Do not lump everything into one file and reload blindly. Each component has its own lifecycle.
 
-### 15.3. Trình tự
+### 15.3. Sequence
 
-1. Xác minh database hỗ trợ credential A và B cùng tồn tại.
-2. Tạo credential B với quyền tối thiểu tương đương.
-3. Cấp Secret reference/version B cho candidate.
-4. Triển khai app bridge hỗ trợ credential rotation và config schema mới.
-5. Xác nhận candidate có thể tạo connection mới bằng B.
-6. Giữ các connection dùng A trong lúc drain pool theo policy.
-7. Đặt request timeout mới dưới giới hạn deadline của upstream/client.
-8. Bật feature flag cho 10% tenant đã chọn ổn định.
-9. Theo dõi query latency, error, DB connection count và business result.
-10. Nếu guardrail đạt, mở rộng cohort theo từng bước.
-11. Khi toàn fleet không còn dùng A, thu hồi A.
-12. Nếu candidate lỗi, tắt flag/revert timeout và rollback app/config theo compatibility matrix.
+1. Verify the database supports credentials A and B coexisting.
+2. Create credential B with equivalent least-privilege permissions.
+3. Provide Secret reference/version B to the candidate.
+4. Deploy the bridge app supporting credential rotation and the new config schema.
+5. Confirm the candidate can open new connections using B.
+6. Keep connections using A while draining the pool per policy.
+7. Set the new request timeout below upstream/client deadline limits.
+8. Enable the feature flag for a stable selection of 10% of tenants.
+9. Monitor query latency, errors, DB connection count, and business results.
+10. If guardrails pass, expand the cohort incrementally.
+11. Once the whole fleet stops using A, revoke A.
+12. If the candidate fails, turn off the flag/revert timeout and roll back app/config per the compatibility matrix.
 
-### 15.4. Tiêu chí dừng
+### 15.4. Stop criteria
 
-Pause hoặc rollback nếu:
+Pause or roll back if:
 
-- Candidate không kết nối được bằng B.
-- Connection pool tạo spike hoặc không giải phóng connection A.
-- Config version không converge.
-- Query path mới làm sai kết quả hoặc tăng lỗi.
-- Request timeout vượt end-to-end deadline.
-- Stable nhận nhầm feature flag của candidate.
-- Credential A bị thu hồi khi vẫn còn instance sử dụng.
+- The candidate cannot connect with B.
+- Connection pools spike or fail to release A connections.
+- Config versions do not converge.
+- The new query path produces wrong results or increases errors.
+- Request timeout exceeds the end-to-end deadline.
+- Stable mistakenly receives the candidate's feature flag.
+- Credential A is revoked while instances are still using it.
 
-## 16. Các lỗi thường gặp
+## 16. Common mistakes
 
-1. **Sửa ConfigMap rồi nghĩ process đã đổi config.** Process có thể chỉ đọc lúc startup; kiểm tra active revision hoặc restart.
-2. **Dùng env var cho dynamic update.** Environment của process đang chạy không tự thay đổi; dùng reload channel hoặc rollout.
-3. **Watch file rồi mutate config từng field.** Request có thể thấy trạng thái nửa cũ nửa mới; validate snapshot và atomic swap.
-4. **Áp dụng config mới trước khi kiểm tra.** Một giá trị sai có thể làm toàn fleet lỗi; validate trước và giữ last-known-good.
-5. **Không phân biệt delivered và applied.** File đã cập nhật nhưng process chưa reload; theo dõi active version.
-6. **Dùng ConfigMap chứa password.** ConfigMap không dành cho secret; chuyển sang Secret manager phù hợp.
-7. **Cho rằng Secret base64 là mã hóa.** Base64 chỉ là encoding; bật encryption at rest và RBAC.
-8. **Dùng subPath rồi chờ file tự cập nhật.** Mount subPath không nhận update như volume projection thông thường; chọn cách mount phù hợp.
-9. **Reload certificate nhưng không recreate TLS context.** Listener vẫn dùng key/cert cũ; kiểm tra lifecycle của TLS stack.
-10. **Thu hồi credential cũ ngay sau khi publish credential mới.** Pool/connection cũ vẫn dùng credential A; xác minh fleet và drain connection trước.
-11. **Config shared bật behavior candidate cho stable.** Tách scope theo app version/cohort và giữ compatibility.
-12. **Không version hóa config schema.** App cũ có thể hiểu sai field mới; có schema version và compatibility matrix.
-13. **Remote config service lỗi làm app fail mọi request.** Định nghĩa last-known-good/fail-closed theo loại config.
-14. **Retry fetch/reload quá dày.** Tạo tải và log storm; dùng backoff, jitter và giới hạn retry.
-15. **Không có rollback cho dynamic config.** Revision lỗi lan nhanh; giữ revision trước và hỗ trợ revert có audit.
-16. **Chỉ rollback file nhưng quên side effect.** Job, routing hoặc data đã thay đổi; cần compensation/runbook riêng.
-17. **Không theo dõi config skew giữa Pod.** Fleet chạy nhiều policy khác nhau lâu hơn dự kiến; đặt convergence deadline và alert.
-18. **Để feature flag tồn tại vô hạn.** Tăng nhánh code và khó biết behavior mặc định; có owner, expiry và cleanup plan.
+1. **Editing a ConfigMap and assuming processes changed config.** Processes may read only at startup; check the active revision or restart.
+2. **Using env vars for dynamic updates.** Running process environments do not change automatically; use a reload channel or rollout.
+3. **Watching a file and mutating config field by field.** Requests can see half-old, half-new state; validate the snapshot and swap atomically.
+4. **Applying new config before validating.** One bad value can break the whole fleet; validate first and keep last-known-good.
+5. **Not distinguishing delivered from applied.** The file updated, but the process has not reloaded; track the active version.
+6. **Using ConfigMaps to store passwords.** ConfigMaps are not for secrets; move to an appropriate secret manager.
+7. **Assuming Base64 Secrets are encrypted.** Base64 is only encoding; enable encryption at rest and RBAC.
+8. **Using `subPath` and waiting for the file to auto-update.** `subPath` mounts do not receive updates like standard volume projection; choose a suitable mount method.
+9. **Reloading certificates without recreating the TLS context.** Listeners still use old keys/certs; check TLS stack lifecycle.
+10. **Revoking old credentials immediately after publishing new ones.** Old pools/connections still use credential A; verify the fleet and drain connections first.
+11. **Shared config enabling candidate behavior on stable.** Scope by app version/cohort and maintain compatibility.
+12. **Not versioning config schemas.** Old apps may misinterpret new fields; maintain schema versions and a compatibility matrix.
+13. **Remote config service errors causing the app to fail every request.** Define last-known-good/fail-closed per config type.
+14. **Retrying fetch/reload too aggressively.** Causes load and log storms; use backoff, jitter, and retry limits.
+15. **No rollback for dynamic config.** Faulty revisions spread quickly; keep prior revisions and support audited reversions.
+16. **Rolling back files while forgetting side effects.** Jobs, routing, or data already changed; a separate compensation/runbook is needed.
+17. **Not tracking config skew across Pods.** The fleet runs varying policies longer than expected; set convergence deadlines and alerts.
+18. **Leaving feature flags around forever.** Increases code branches and obscures default behavior; set owners, expiry, and cleanup plans.
 
-## 17. Checklist chọn cơ chế cập nhật cấu hình
+## 17. Checklist for choosing a config update mechanism
 
-| Câu hỏi | Nếu câu trả lời là có | Hướng xử lý thường phù hợp |
+| Question | If yes | Usually suitable approach |
 |---|---|---|
-| Giá trị ảnh hưởng listener/thread/plugin lúc start? | Runtime object cần khởi tạo lại | Startup-loaded + rollout |
-| Component hỗ trợ thay đổi nguyên tử? | Có API reload an toàn | Dynamic config |
-| Request đang chạy có thể dùng snapshot cũ? | Có | Atomic snapshot swap |
-| Các field cần thay cùng nhau? | Có | Versioned config bundle |
-| App cũ có thể đọc schema mới? | Không | Tách revision/rollout app trước |
-| Config có chứa credential? | Có | Secret manager và rotation workflow |
-| Credential đang được dùng bởi connection pool? | Có | Overlap, recreate/drain pool, xác nhận rồi revoke |
-| Cần đổi behavior theo tenant/cohort? | Có | Dynamic targeting/feature flag |
-| Config service có thể unavailable? | Có | Last-known-good hoặc fail-closed theo policy |
-| Cần rollback nhanh? | Có | Versioned revision và audited revert |
-| Có nhiều Pod cần cùng áp dụng? | Có | Fleet convergence và skew guardrail |
-| Thay đổi có side effect? | Có | Runbook compensation/forward recovery |
+| Does the value affect listeners/threads/plugins at start? | Runtime objects need reinitialization | Startup-loaded + rollout |
+| Does the component support atomic changes? | Safe reload API exists | Dynamic config |
+| Can in-flight requests use the old snapshot? | Yes | Atomic snapshot swap |
+| Do fields need to change together? | Yes | Versioned config bundle |
+| Can the old app read the new schema? | No | Separate revisions / roll out app first |
+| Does the config contain credentials? | Yes | Secret manager and rotation workflow |
+| Is the credential used by a connection pool? | Yes | Overlap, recreate/drain pool, verify then revoke |
+| Need to change behavior by tenant/cohort? | Yes | Dynamic targeting / feature flag |
+| Might the config service be unavailable? | Yes | Last-known-good or fail-closed per policy |
+| Need fast rollback? | Yes | Versioned revision and audited revert |
+| Do multiple Pods need to apply it together? | Yes | Fleet convergence and skew guardrails |
+| Does the change have side effects? | Yes | Runbook compensation / forward recovery |
 
-## 18. Câu hỏi tự kiểm tra
+## 18. Self-check questions
 
-**Câu 1.** Vì sao cập nhật environment variable trong Deployment không đổi giá trị bên trong process đang chạy?
+**Question 1.** Why does updating an environment variable in a Deployment not change the value inside a running process?
 
-*Gợi ý trả lời:* Environment variable được process nhận khi khởi động. Thay Pod template tạo process mới; process cũ không tự nhận environment mới.
+*Suggested answer:* Environment variables are received by the process at startup. Changing the Pod template creates a new process; old processes do not automatically inherit the new environment.
 
-**Câu 2.** ConfigMap volume đã cập nhật nhưng ứng dụng vẫn dùng giá trị cũ. Có thể do đâu?
+**Question 2.** A ConfigMap volume has updated, yet the application still uses the old value. Why might this happen?
 
-*Gợi ý trả lời:* Kubernetes đã phân phối file nhưng ứng dụng chỉ đọc lúc startup hoặc watcher không hoạt động. Cần kiểm tra delivered và applied revision.
+*Suggested answer:* Kubernetes delivered the file, but the application only reads at startup or its watcher is not working. Check both delivered and applied revisions.
 
-**Câu 3.** Vì sao dynamic reload nên dùng snapshot và atomic swap?
+**Question 3.** Why should dynamic reload use snapshots and atomic swaps?
 
-*Gợi ý trả lời:* Để request không thấy cấu hình nửa cũ nửa mới. Snapshot được validate toàn bộ rồi thay tham chiếu active trong một bước.
+*Suggested answer:* So requests do not see half-old and half-new config. The snapshot is validated completely, then the active reference is swapped in one step.
 
-**Câu 4.** Khi nào nên chọn startup-loaded thay vì dynamic?
+**Question 4.** When should startup-loaded be chosen over dynamic?
 
-*Gợi ý trả lời:* Khi giá trị ảnh hưởng listener, thread, plugin, pool hoặc component cần recreate; khi semantics cần gắn với release và không thể thay an toàn giữa runtime.
+*Suggested answer:* When values affect listeners, threads, plugins, pools, or components that need recreation; when semantics must be tied to a release and cannot safely change mid-runtime.
 
-**Câu 5.** Vì sao không nên revoke credential cũ ngay sau khi publish credential mới?
+**Question 5.** Why should old credentials not be revoked immediately after publishing new ones?
 
-*Gợi ý trả lời:* Một số instance hoặc connection pool vẫn dùng credential cũ. Cần overlap, reload/rollout, xác nhận toàn fleet và drain connection trước revoke.
+*Suggested answer:* Some instances or connection pools still use the old credential. Overlap, reload/rollout, fleet-wide verification, and connection draining are required before revocation.
 
-**Câu 6.** Secret được mount dưới dạng volume có tự làm ứng dụng dùng giá trị mới không?
+**Question 6.** Does mounting a Secret as a volume automatically make the application use the new value?
 
-*Gợi ý trả lời:* Không. Volume projection có thể cập nhật file theo cơ chế của Kubernetes/driver, nhưng process phải đọc lại và áp dụng. Mount subPath có behavior khác.
+*Suggested answer:* No. Volume projection can update the file per Kubernetes/driver mechanics, but the process must re-read and apply it. `subPath` mounts behave differently.
 
-**Câu 7.** Vì sao một config dynamic shared có thể phá Canary 5%?
+**Question 7.** Why can a shared dynamic config break a 5% Canary?
 
-*Gợi ý trả lời:* Nếu thay đổi được áp dụng trên tất cả Pod, 100% fleet có thể đổi behavior dù chỉ 5% traffic được route tới candidate. Cần scope config theo version/cohort.
+*Suggested answer:* If the change applies across all Pods, 100% of the fleet can change behavior even though only 5% of traffic is routed to the candidate. Config must be scoped by version/cohort.
 
-**Câu 8.** Khi rollback config, vì sao cần kiểm tra side effect?
+**Question 8.** When rolling back config, why check for side effects?
 
-*Gợi ý trả lời:* Config mới có thể đã kích hoạt job, routing, migration hoặc thay đổi dữ liệu. Revert giá trị không tự đảo ngược hành động đã xảy ra.
+*Suggested answer:* The new config may have triggered jobs, routing, migrations, or data changes. Reverting values does not automatically undo actions that already occurred.
 
-## Kết luận
+## Conclusion
 
-Startup-loaded và dynamic configuration giải quyết hai nhu cầu khác nhau. Startup-loaded phù hợp với giá trị điều khiển cách process khởi tạo và cần gắn chặt với release; dynamic reload phù hợp với policy có thể thay đổi an toàn trong runtime, nhưng đòi hỏi versioning, validation, atomic apply, convergence và rollback.
+Startup-loaded and dynamic configuration solve two different needs. Startup-loaded suits values that govern how a process initializes and must stay tightly bound to a release; dynamic reload suits policies that can change safely at runtime, but requires versioning, validation, atomic apply, convergence, and rollback.
 
-Hãy phân loại từng field theo lifecycle thay vì chọn một cơ chế cho toàn bộ file cấu hình. Với Kubernetes, nhớ rằng ConfigMap/Secret được cập nhật không có nghĩa process đã áp dụng; environment variable cần process mới, còn mounted file cần ứng dụng reload đúng cách. Secret rotation cần overlap credential, chuyển toàn fleet, drain resource cũ rồi mới revoke. Trong mọi chiến lược rollout, theo dõi application version cùng active config revision để tránh config skew và bảo đảm stable/candidate chỉ nhận behavior đã được kiểm thử.
-
+Classify each field by its lifecycle rather than choosing a single mechanism for the whole config file. In Kubernetes, remember that an updated ConfigMap/Secret does not mean processes applied it; environment variables require a new process, while mounted files require proper application reloading. Secret rotation requires credential overlap, fleet-wide migration, and draining old resources before revocation. In every rollout strategy, track the application version alongside the active config revision to prevent config skew and ensure stable and candidate only receive tested behavior.

@@ -1,157 +1,157 @@
-# Cửa sổ theo số lượng bản ghi và giới hạn áp dụng
+# Count-Based Windows and Applicability Limits
 
-## 1. Khi một cửa sổ được đóng bằng số bản ghi, điều gì thực sự được bảo đảm?
+## 1. When a Window Closes by Record Count, What Is Actually Guaranteed?
 
-Trong **DATA_PROCESSING**, dữ liệu đi qua kiểm tra hợp đồng, chuẩn hóa, lọc, biến đổi, gom nhóm, join và tổng hợp. Java Collections/Stream API thích hợp để minh họa các phép toán trên tập hữu hạn; trong streaming và xử lý phân tán, cùng phép toán còn phải quản lý trạng thái, cửa sổ, backpressure, retry và checkpoint.
+In **DATA_PROCESSING**, data passes through contract validation, normalization, filtering, transformation, grouping, joining, and aggregation. Java Collections and the Stream API work well to illustrate operations on finite sets; in streaming and distributed processing, those same operations must also manage state, windows, backpressure, retries, and checkpoints.
 
-Không phải phép tổng hợp nào cũng cần khoảng thời gian cố định. Có những yêu cầu như:
+Not every aggregation needs a fixed time interval. Requirements also look like:
 
-- Tính trung bình **mỗi 100 phép đo hợp lệ** của một cảm biến.
-- Tính trung bình trượt trên **10 giao dịch gần nhất** của từng tài khoản.
-- Chia luồng bản ghi thành các đợt **500 phần tử đã được kiểm tra**, rồi phát một kết quả cho mỗi đợt.
-- Phát cảnh báo khi **5 lần quan sát liên tiếp** của một thiết bị vượt một tiêu chí.
+- Compute the average of **every 100 valid measurements** from a sensor.
+- Compute a rolling average over the **last 10 transactions** per account.
+- Split a stream of records into batches of **500 validated elements**, emitting one result per batch.
+- Trigger an alert when **5 consecutive observations** from a device exceed a threshold.
 
-Đây là nhóm bài toán **cửa sổ dựa trên số lượng bản ghi** (*count-based windows* hoặc *count windows*): ranh giới được xác định bằng **vị trí tương đối của phần tử trong chuỗi đã được chấp nhận**, không phải tự động bằng đồng hồ.
+These belong to **count-based windows** (*count windows*): boundaries are determined by **an element's relative ordinal position in an accepted sequence**, not automatically by a clock.
 
-Ví dụ cửa sổ cố định kích thước 3:
+Example of a fixed count window of size 3:
 
 ~~~text
-Đầu vào hợp lệ theo thứ tự: A B C D E F G H
-Cửa sổ 0:               [A B C]
-Cửa sổ 1:                     [D E F]
-Cửa sổ 2:                           [G H]  <- dở dang
+Valid inputs in order:  A B C D E F G H
+Window 0:               [A B C]
+Window 1:                     [D E F]
+Window 2:                           [G H]  <- partial
 ~~~
 
-Nếu đầu vào còn tiếp tục, cửa sổ cuối có thể đợi bản ghi I. Nếu nguồn thực sự kết thúc và hợp đồng cho phép, ta có thể công bố cửa sổ dở dang gồm G và H. **Mốc kết thúc lô và mốc tạm dừng đọc không giống nhau**: không được mặc nhiên đóng cửa sổ chỉ vì một micro-batch hoặc một lần `poll` chưa nhận thêm dữ liệu.
+If input continues arriving, the last window may wait for record I. If the source truly terminates and the contract permits, you can emit the partial window containing G and H. **End-of-input and temporary read pauses are not the same**: never close a window just because one micro-batch or one `poll` returned no additional records.
 
-Cửa sổ đếm đặc biệt hữu ích khi **mỗi phần tử là một đơn vị quan sát có ý nghĩa như nhau** và nghiệp vụ quan tâm “N mẫu gần nhất”. Tuy nhiên, nó **không bảo đảm một khoảng thời gian cụ thể**, không tự xử lý sự kiện đến muộn, và không tạo thứ tự toàn cục chỉ vì nhiều worker đang xử lý cùng nguồn.
+Count windows shine when **each element is a uniform observation unit** and the business cares about "the last N samples." However, they **guarantee no specific time span**, do not handle late-arriving events by themselves, and do not create a global order just because multiple workers read the same source.
 
-Bài học này đi từ hợp đồng đếm, các dạng cửa sổ, thuật toán Java 17, đến giới hạn ứng dụng trong batch, streaming và phân tán.
+This lesson moves from counting contracts, window variants, and Java 17 algorithms to applicability limits in batch, streaming, and distributed systems.
 
-## 2. Phân biệt count window, time window và batch size
+## 2. Distinguishing Count Windows, Time Windows, and Batch Size
 
-| Tiêu chí | Cửa sổ theo số bản ghi | Cửa sổ theo thời gian | Batch/buffer theo kích thước |
+| Criterion | Count window | Time window | Size-based batch/buffer |
 | --- | --- | --- | --- |
-| Ranh giới chính | Phần tử thứ 1…N, N+1…2N, hoặc N phần tử cuối | Khoảng event time/processing time, ví dụ 5 phút | Ngưỡng I/O/lập lịch, ví dụ gom 100 phần tử để ghi |
-| Cần thứ tự? | **Có**, để xác định phần tử thuộc cửa sổ | Cần thời gian và quy tắc cửa sổ; thứ tự nhận có thể khác event time | Có thể chỉ cần gom đủ dung lượng |
-| Cần đồng hồ? | Không cần để **xác định ranh giới số lượng** | Có, theo loại thời gian đã chốt | Có thể thêm timeout flush |
-| Một cửa sổ bao lâu? | Không cố định: có thể vài ms hoặc nhiều giờ | Cố định/biến đổi theo định nghĩa thời gian | Phụ thuộc tải và timeout |
-| Dữ liệu đến muộn | Có thể đổi thứ tự/đơn vị cửa sổ nếu phải chèn lại | Xử lý bằng event time, watermark, allowed lateness | Chủ yếu ảnh hưởng thời điểm flush |
-| Phù hợp với | N mẫu/giao dịch gần nhất, nhóm theo số lượng | KPI theo phút, giờ, ngày; SLA theo thời gian | Hiệu quả I/O, giới hạn tải, micro-batch |
+| Primary boundary | Elements 1…N, N+1…2N, or last N elements | Event-time / processing-time span, e.g., 5 minutes | I/O / scheduling threshold, e.g., flush every 100 items |
+| Requires ordering? | **Yes**, to decide which window an element enters | Needs time and window rules; arrival order may differ from event time | May only need enough buffered volume |
+| Requires a clock? | Not needed to **define count boundaries** | Yes, per chosen time axis | May add a flush timeout |
+| How long is one window? | Unbounded: could be milliseconds or hours | Fixed/variable per time definition | Depends on load and timeout |
+| Late-arriving data | Can shift ordering/window membership if inserted retroactively | Handled via event time, watermarks, allowed lateness | Mainly affects flush timing |
+| Best suited for | Last N samples/transactions, count-based batching | KPIs by minute, hour, day; time SLAs | I/O efficiency, load bounding, micro-batching |
 
-**Điểm dễ nhầm:** “mỗi khi đủ 100 sự kiện thì ghi một batch” là **chính sách ghi**. Nó có thể trùng với cửa sổ đếm 100 phần tử nếu ta còn định nghĩa **tập phần tử, phép tính, thứ tự và khóa cửa sổ**. Nhưng hai khái niệm không tự tương đương: batch vật lý có thể đổi kích thước sau retry hoặc khi scale, còn kết quả nghiệp vụ của một cửa sổ phải giữ cùng ngữ nghĩa.
+**Common confusion:** "write a batch every 100 events" is a **write policy**. It matches a 100-element count window only if you also define **the element set, calculation, ordering, and window key**. The two concepts are not automatically equivalent: physical batches can change size upon retries or scaling, whereas a window's business output must preserve identical semantics.
 
-### 2.1. Ví dụ độ dài thời gian không bị chặn
+### 2.1. Unbounded Duration Example
 
-Cảm biến T1 gửi 100 phép đo trong một giây, cảm biến T2 chỉ gửi một phép đo mỗi 30 phút.
+Sensor T1 sends 100 measurements in one second; sensor T2 sends one measurement every 30 minutes.
 
-- Với cửa sổ **100 bản ghi**, T1 có thể hoàn tất gần như tức thì.
-- T2 có thể cần khoảng **50 giờ** để nhận đủ 100 mẫu khi tốc độ ổn định và tính cả thời gian từ mẫu đầu tới mẫu thứ 100.
-- Nếu T2 ngừng gửi ở mẫu 99, cửa sổ có thể **không bao giờ đầy**.
+- With a **100-record** window, T1 completes almost instantaneously.
+- T2 takes around **50 hours** to accumulate 100 samples at a steady rate, counting from sample 1 to sample 100.
+- If T2 stops sending at sample 99, the window **never fills**.
 
-Do đó **count window không phù hợp làm cam kết “cứ 5 phút phải có báo cáo”** nếu không có thêm một chính sách thời gian để phát kết quả tạm/timeout. Khi thêm timeout, đây đã là **thiết kế kết hợp số lượng và thời gian**, với ý nghĩa riêng cần ghi rõ.
+Hence **count windows cannot fulfill a commitment like "a report every 5 minutes"** without adding a time policy for timeouts/partial emissions. Adding a timeout turns it into a **hybrid count-and-time window** with its own distinct semantics that must be documented.
 
-## 3. Hợp đồng đầu vào: “đếm bản ghi nào?”
+## 3. Input Contract: "Which Records Are Counted?"
 
-Trước khi tính bất cứ cửa sổ nào, phải xác định **đơn vị được đếm**. Với một pipeline có các bước:
+Before computing any window, define the **unit being counted**. Consider a pipeline with stages:
 
 ~~~mermaid
 flowchart TD
-    A["Sự kiện đọc từ nguồn"] --> B["Parse và validate"]
-    B --> C["Chuẩn hóa khóa, kiểu số, thời gian"]
-    C --> D["Giải quyết retry / duplicate"]
-    D --> E["Lọc theo điều kiện nghiệp vụ"]
-    E --> F["Partition theo khóa"]
-    F --> G["Đánh số thứ tự các bản ghi được chấp nhận"]
-    G --> H["Cửa sổ theo số lượng"]
-    H --> I["Aggregate và phát kết quả"]
+    A["Events read from source"] --> B["Parse and validate"]
+    B --> C["Normalize keys, numbers, timestamps"]
+    C --> D["Resolve retries / duplicates"]
+    D --> E["Filter by business criteria"]
+    E --> F["Partition by key"]
+    F --> G["Assign ordinals to accepted records"]
+    G --> H["Count windowing"]
+    H --> I["Aggregate and emit results"]
 ~~~
 
-Quy trình trên chọn **các bản ghi hợp lệ, không trùng và đủ điều kiện** làm đơn vị đếm. Đó là một hợp đồng phổ biến, **không phải quy tắc bắt buộc**: nếu đang đo “tỷ lệ bản ghi lỗi trong 100 thông điệp vật lý”, ta phải đếm cả thông điệp lỗi ở tầng thích hợp, thay vì bỏ trước bước cửa sổ.
+This flow chooses **valid, deduplicated, eligible records** as the counting unit. That is a common contract, **not a universal rule**: if measuring "error rate per 100 raw physical messages," you must count erroneous messages at the appropriate layer rather than dropping them before windowing.
 
-Ví dụ dữ liệu theo thứ tự nguồn:
+Example data in source order:
 
 ~~~text
-E01: value=10, hợp lệ
-E02: value=20, hợp lệ
-E02: được gửi lại cùng nội dung
-E03: thiếu trường quan trọng
-E04: value=30, hợp lệ
-E05: value=40, hợp lệ
+E01: value=10, valid
+E02: value=20, valid
+E02: resent with identical content
+E03: missing required field
+E04: value=30, valid
+E05: value=40, valid
 ~~~
 
-Nếu định nghĩa cửa sổ 3 **bản ghi hợp lệ duy nhất**, cửa sổ đầu là `[E01,E02,E04]`; cửa sổ tiếp theo hiện chỉ có `E05`. Nếu đếm thông điệp thô, cách nhóm sẽ khác. **Lọc và khử trùng phải được đặt đúng trước hoặc sau điểm đếm theo mục tiêu nghiệp vụ**.
+Under a window of 3 **unique valid records**, the first window is `[E01,E02,E04]`; the next window currently has `E05`. Counting raw messages groups differently. **Place filtering and deduplication accurately before or after the counting point according to the business goal**.
 
-### 3.1. Không dùng cùng một khóa để thay mọi khái niệm
+### 3.1. Do Not Reuse One Key for Every Concept
 
-| Khái niệm | Ví dụ | Công dụng |
+| Concept | Example | Purpose |
 | --- | --- | --- |
-| Khóa event | `(sourceId,eventId)` | Nhận diện bản gửi lại |
-| Khóa thực thể | `(tenantId,orderId)` | Chọn ảnh đơn hiện hành/revision |
-| Khóa partition/cửa sổ | `(tenantId,deviceId)` | Mỗi thiết bị có chuỗi đếm riêng |
-| Số thứ tự trong một khóa | `ordinal = 1,2,3,…` | Xác định vị trí cửa sổ theo số mẫu đã nhận |
-| Vị trí nguồn | `(topic,partition,offset)` | Đọc lại sau checkpoint |
-| Thời gian sự kiện | `eventTime` | Xác định sự kiện xảy ra khi nào, nếu yêu cầu |
+| Event key | `(sourceId,eventId)` | Detect redeliveries |
+| Entity key | `(tenantId,orderId)` | Select current order image/revision |
+| Partition/window key | `(tenantId,deviceId)` | Give each device its own counting sequence |
+| In-key ordinal | `ordinal = 1,2,3,…` | Determine window position by accepted sample count |
+| Source position | `(topic,partition,offset)` | Resume reading after checkpoints |
+| Event time | `eventTime` | Determine when the event occurred, if required |
 
-Hai event thuộc cùng `orderId` có thể là hai thay đổi hợp lệ khác nhau; không được coi là duplicate chỉ vì trùng orderId. Ngược lại, cùng `eventId` được retry có thể không nên chiếm thêm một vị trí đếm.
+Two events sharing an `orderId` can be two distinct valid state changes; never treat them as duplicates solely because `orderId` matches. Conversely, a retried `eventId` should usually not consume another count slot.
 
-## 4. Các dạng cửa sổ theo số lượng bản ghi
+## 4. Variants of Count-Based Windows
 
-Chọn một khóa `k`. Gọi chuỗi các bản ghi đã được chấp nhận và đặt theo thứ tự có thẩm quyền là:
+Pick a key `k`. Let the sequence of accepted records in authoritative order be:
 
 \[
 x_{k,1},x_{k,2},\ldots,x_{k,m}.
 \]
 
-Chỉ số `i` ở đây là **thứ tự đếm đã chấp nhận theo khóa**, không bắt buộc bằng Kafka offset, sequence gốc hay timestamp. Một nguồn có thể có các offset cách quãng do các bản ghi thuộc khóa khác hoặc bị lọc.
+Here index `i` is the **per-key accepted ordinal**, not necessarily Kafka offset, source sequence, or timestamp. A source can have gaps in offsets due to other keys or filtered records.
 
-### 4.1. Cửa sổ cố định theo số lượng (tumbling count window)
+### 4.1. Tumbling Count Window
 
-Chọn kích thước `N>0`. Cửa sổ thứ `j` (đánh số từ 0) gồm:
+Choose size `N>0`. The `j`-th window (0-indexed) contains:
 
 \[
 W_{k,j}=\left\{x_{k,i}\mid jN+1\le i\le (j+1)N\right\}.
 \]
 
-Với `N=3`:
+With `N=3`:
 
 ~~~text
-Ordinal đã nhận của khóa A:  1   2   3 | 4   5   6 | 7   8   9
-Observation:                  10  20  30 | 40  50  60 | 70  80  90
-Window index:                   0       |     1       |     2
-Sum:                           60       |    150      |    240
-Count:                          3       |      3      |      3
+Accepted ordinal for key A:   1   2   3 | 4   5   6 | 7   8   9
+Observation:                 10  20  30 | 40  50  60 | 70  80  90
+Window index:                    0      |     1      |     2
+Sum:                            60      |    150     |    240
+Count:                           3      |      3     |      3
 ~~~
 
-Công thức tính chỉ số cửa sổ của bản ghi có ordinal `i≥1`:
+Window index formula for a record with ordinal `i≥1`:
 
 \[
 windowIndex=\left\lfloor\frac{i-1}{N}\right\rfloor.
 \]
 
-**Các cửa sổ không chồng nhau** và mỗi bản ghi hợp lệ chỉ đóng góp vào **một** cửa sổ. Nếu luồng chỉ có 8 bản ghi, cửa sổ thứ 2 chưa đủ 3. Chính sách cuối nguồn quyết định có phát `(sum=150,count=2,complete=false)` cho bản ghi 7 và 8 hay không (ở ví dụ này là `70+80=150`).
+**Windows do not overlap**, and each valid record contributes to **one** window. If the stream has only 8 records, the 3rd window has fewer than 3. Downstream policy decides whether to emit `(sum=150,count=2,complete=false)` for records 7 and 8 (here `70+80=150`).
 
-### 4.2. Cửa sổ trượt theo số lượng (sliding/rolling count window)
+### 4.2. Sliding/Rolling Count Window
 
-Chọn kích thước `N=3` và quy tắc **mỗi khi có một bản ghi mới**, trả kết quả từ **3 bản ghi gần nhất của cùng khóa** khi đủ 3 bản ghi:
+Choose size `N=3` and the rule **on each new record**, emit a result over the **last 3 records for the same key** once 3 records exist:
 
 ~~~text
-Thứ tự:       1   2   3   4   5
-Giá trị:     10  20  30  40  50
-Sau #3:     [10  20  30]         sum=60
-Sau #4:         [20  30  40]     sum=90
-Sau #5:             [30  40  50] sum=120
+Ordinal:      1   2   3   4   5
+Value:       10  20  30  40  50
+After #3:   [10  20  30]         sum=60
+After #4:       [20  30  40]     sum=90
+After #5:           [30  40  50] sum=120
 ~~~
 
-Với `i≥N`, cửa sổ kết thúc tại ordinal `i` gồm `x_(i-N+1), …, x_i`.
+For `i≥N`, the window ending at ordinal `i` consists of `x_(i-N+1), …, x_i`.
 
-Mỗi phần tử có thể thuộc **nhiều** cửa sổ trượt. Do đó không được cộng các tổng cửa sổ rồi nghĩ đó là tổng của mọi sự kiện duy nhất. Ở ví dụ trên, `60+90+120=270` không phải tổng năm giá trị `150`.
+Each element can belong to **multiple** sliding windows. Therefore, do not sum the sliding-window sums thinking it equals the sum of unique events. Above, `60+90+120=270` is not the sum of the five values (`150`).
 
-Một lựa chọn khác là **phát kết quả tạm trước khi đủ N bản ghi**, ví dụ sau mẫu 1 trả trung bình trên một mẫu, sau mẫu 2 trên hai mẫu. Nếu chọn cách này phải gắn cờ **partial**, bởi kết quả “trung bình 3 mẫu gần nhất” chưa thực sự có đủ ba mẫu.
+Another option is **emitting provisional results before reaching N records**, e.g., returning a 1-sample average after sample 1 and a 2-sample average after sample 2. If chosen, tag it `partial`, because a "3-sample rolling average" does not yet have three samples.
 
-### 4.3. Cửa sổ nhảy bước theo số lượng (hopping count window)
+### 4.3. Hopping Count Window
 
-Chọn **kích thước N** và **bước H**. Ví dụ `N=4, H=2`:
+Choose **size N** and **step H**. For example `N=4, H=2`:
 
 ~~~text
 Ordinal:     1  2  3  4  5  6  7  8
@@ -160,39 +160,39 @@ Window 1:         [3  4  5  6]
 Window 2:               [5  6  7  8]
 ~~~
 
-Với cửa sổ được đánh số từ 0, điểm bắt đầu là `jH+1` và có tối đa N phần tử:
+Zero-indexed, window `j` starts at `jH+1` and holds up to N elements:
 
 \[
 W_j=\left\{x_i\mid jH+1\le i\le jH+N\right\}.
 \]
 
-- `H=N`: tương đương cửa sổ cố định, không chồng.
-- `H<N`: các cửa sổ chồng; một bản ghi có thể góp vào nhiều kết quả.
-- `H>N`: có **khoảng trống** giữa các cửa sổ, một số bản ghi không nằm trong cửa sổ nào; chỉ dùng nếu đây là ý nghĩa có chủ đích.
+- `H=N`: equivalent to tumbling, non-overlapping.
+- `H<N`: overlapping windows; one record can contribute to multiple results.
+- `H>N`: creates **gaps** between windows where some records belong to no window; use only if explicitly intended.
 
-Tùy engine, “sliding count window” có thể dùng để gọi cửa sổ với N phần tử và bước 1, hoặc một cơ chế khác. **Luôn ghi cả N, H, điều kiện phát kết quả và chính sách partial**, thay vì chỉ viết “sliding window”.
+Depending on the engine, "sliding count window" may mean size N stepping by 1, or something else. **Always document N, H, emission triggers, and partial policies**, rather than just writing "sliding window."
 
-### 4.4. Cửa sổ đếm theo khóa hay toàn nguồn?
+### 4.4. Per-Key vs. Global Count Windows
 
-Nếu có hai thiết bị A và B gửi xen kẽ:
+Suppose devices A and B interleave:
 
 ~~~text
-Nguồn đọc:    A1 B1 A2 B2 A3 A4 B3
-Theo A:       A1 A2 A3 | A4...
-Theo B:       B1 B2 B3
+Source stream: A1 B1 A2 B2 A3 A4 B3
+For A:         A1 A2 A3 | A4...
+For B:         B1 B2 B3
 ~~~
 
-Với `N=3` **theo thiết bị**, A có cửa sổ `[A1,A2,A3]`, B có `[B1,B2,B3]`. Nếu một người dùng lại chia **mọi sự kiện thô** thành các nhóm 3 phần tử toàn cục, ta sẽ có `[A1,B1,A2]` và `[B2,A3,A4]`, một kết quả **khác hẳn**.
+With `N=3` **per device**, A gets `[A1,A2,A3]` and B gets `[B1,B2,B3]`. If someone instead slices **all raw events** globally in threes, they get `[A1,B1,A2]` and `[B2,A3,A4]` — a **completely different** result.
 
-Cần ghi rõ **partition key**. Trong đa tenant, khóa thường phải gồm `tenantId` để không trộn các thiết bị hoặc tài khoản có cùng mã ở tenant khác nhau.
+Explicitly specify the **partition key**. In multi-tenant setups, keys usually must include `tenantId` so devices or accounts sharing codes across tenants are never mixed.
 
-## 5. Ví dụ thực tế: số đo của hai cảm biến
+## 5. Practical Example: Readings from Two Sensors
 
-Ta muốn tính **tổng giá trị mỗi 3 phép đo hợp lệ** theo khóa `(tenantId,sensorId)`, đồng thời xem **tổng của 3 phép đo gần nhất**.
+Suppose we want the **sum every 3 valid measurements** keyed by `(tenantId,sensorId)`, alongside the **rolling sum of the last 3 measurements**.
 
-Nguồn sau chuẩn hóa, khử retry và sắp thứ tự **riêng cho mỗi khóa**:
+Normalized, retry-deduplicated, and **per-key ordered** source:
 
-| Thứ tự nhận tổng thể | Tenant | Sensor | Sequence trong sensor | Giá trị |
+| Global arrival order | Tenant | Sensor | In-sensor sequence | Value |
 | ---: | --- | --- | ---: | ---: |
 | 1 | A | S1 | 1 | 10 |
 | 2 | B | S2 | 1 | 7 |
@@ -203,32 +203,32 @@ Nguồn sau chuẩn hóa, khử retry và sắp thứ tự **riêng cho mỗi kh
 | 7 | A | S1 | 4 | 40 |
 | 8 | A | S1 | 5 | 50 |
 
-### 5.1. Kết quả tumbling count, N=3
+### 5.1. Tumbling Count Results, N=3
 
-| Khóa | Window | First sequence | Last sequence | Sum | Count | Complete |
+| Key | Window | First sequence | Last sequence | Sum | Count | Complete |
 | --- | ---: | ---: | ---: | ---: | ---: | --- |
 | (A,S1) | 0 | 1 | 3 | 60 | 3 | true |
 | (B,S2) | 0 | 1 | 3 | 24 | 3 | true |
-| (A,S1) | 1 | 4 | 5 | 90 | 2 | **false**, chỉ khi kết thúc hữu hạn và cho phép phát phần dư |
+| (A,S1) | 1 | 4 | 5 | 90 | 2 | **false**, only if finite input ended and partials allowed |
 
-Nếu đây là stream **đang chạy liên tục**, không được tự phát cửa sổ cuối của A/S1 như kết quả hoàn chỉnh. Nó vẫn có thể nhận thêm mẫu thứ 6.
+In a **continuously running** stream, never emit A/S1's trailing window as complete. It can still receive sample 6.
 
-### 5.2. Kết quả rolling last 3, N=3
+### 5.2. Rolling Last-3 Results, N=3
 
-| Khóa | Lần phát | First sequence | Last sequence | Sum | Count |
+| Key | Emission | First sequence | Last sequence | Sum | Count |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | (A,S1) | 0 | 1 | 3 | 60 | 3 |
 | (B,S2) | 0 | 1 | 3 | 24 | 3 |
 | (A,S1) | 1 | 2 | 4 | 90 | 3 |
 | (A,S1) | 2 | 3 | 5 | 120 | 3 |
 
-Kết quả rolling mới sẽ được phát khi **có thêm một mẫu cho cùng khóa**. Tần suất A cao hơn B, nên A cập nhật nhiều hơn; không có lời hứa “cảm biến nào cũng xuất kết quả mỗi phút”.
+A new rolling output is emitted whenever **another sample arrives for that key**. A's frequency is higher than B's, so A emits more often; there is no guarantee that "every sensor outputs once per minute."
 
-## 6. Bộ trạng thái tối thiểu và độ phức tạp
+## 6. Minimum State and Complexity
 
-### 6.1. Tumbling count với sum/count
+### 6.1. Tumbling Count with Sum/Count
 
-Nếu chỉ tính **sum/count** theo cửa sổ cố định N, không nhất thiết lưu cả N bản ghi. Mỗi khóa có thể giữ:
+When computing only **sum/count** over fixed window N, you do not have to store all N records. Each key can hold:
 
 ~~~text
 key -> {
@@ -240,44 +240,44 @@ key -> {
 }
 ~~~
 
-Khi nhận phần tử hợp lệ:
+Upon receiving a valid element:
 
-1. Kiểm tra thứ tự/vị trí nguồn theo hợp đồng.
-2. Tính `sumNew = sumOld + value` và `countNew = countOld + 1`.
-3. Nếu countNew = N, phát một kết quả hoàn chỉnh.
-4. Bắt đầu trạng thái cửa sổ kế tiếp, đồng thời bảo toàn checkpoint nguồn.
+1. Check source ordering/position per contract.
+2. Compute `sumNew = sumOld + value` and `countNew = countOld + 1`.
+3. If `countNew = N`, emit a complete result.
+4. Reset state for the next window while preserving source checkpoint progress.
 
-Với `K` khóa đang hoạt động, số ô trạng thái tổng hợp cơ bản có thể gần **`O(K)`**; chi phí cập nhật cho `sum/count` gần **`O(1)` mỗi phần tử**. Điều kiện là aggregate có phép cập nhật đủ đơn giản và **không cần lưu phần tử cũ để retract**.
+With `K` active keys, basic aggregation state is roughly **`O(K)`**; update cost for `sum/count` is **`O(1)` per element**. This assumes the aggregate updates incrementally and **does not need old elements for retraction**.
 
-### 6.2. Rolling last N
+### 6.2. Rolling Last N
 
-Khi mỗi mẫu mới làm mẫu cũ nhất **rời cửa sổ**, muốn cập nhật tổng trong `O(1)` ta cần biết giá trị bị loại:
+When each new sample pushes out the oldest sample, updating the sum in `O(1)` requires knowing the evicted value:
 
 \[
 sum_{new}=sum_{old}-oldest+incoming.
 \]
 
-Một `ArrayDeque` (ring buffer/deque) chứa tối đa N phần tử cho mỗi khóa là cách triển khai đơn giản. Với K khóa đang hoạt động, bộ nhớ có thể là **`O(KN)`** nếu mỗi khóa giữ đủ N mẫu, chưa tính overhead và kết quả đã phát.
+An `ArrayDeque` (ring buffer/deque) holding up to N elements per key is a clean implementation. With K active keys, memory can reach **`O(KN)`** if each key retains N samples, excluding object overhead and emitted outputs.
 
-Với phép toán như `min/max`, không thể luôn trừ một giá trị ra khỏi min hiện hành; có thể dùng **monotonic deque**, ordered multiset hoặc lưu các mẫu để tính lại. Với **median, distinct count hoặc percentile**, cách cập nhật/rút khỏi cửa sổ còn phụ thuộc cấu trúc dữ liệu và ngữ nghĩa duplicate.
+For `min/max`, you cannot simply subtract a value from the current min; use a **monotonic deque**, ordered multiset, or retain samples to recompute. For **median, distinct count, or percentiles**, eviction/updates depend on the chosen data structure and duplicate semantics.
 
-### 6.3. Hopping count có thể yêu cầu nhiều state
+### 6.3. Hopping Count Can Demand Large State
 
-Khi `N=100` và `H=1`, mỗi bản ghi có thể đóng góp vào tối đa 100 cửa sổ hoàn chỉnh khác nhau theo định nghĩa; triển khai ngây thơ giữ một accumulator trên mỗi cửa sổ hoạt động sẽ tốn tài nguyên. Với phép cộng, có thể dùng rolling sum/ring buffer để tính hiệu quả hơn. Với toán tử không thể đảo hoặc không cho phép retract, có thể cần lưu nhiều phần tử hay cấu trúc phụ.
+When `N=100` and `H=1`, each record contributes to up to 100 complete windows by definition; a naive design keeping an accumulator per active window is expensive. For sums, a rolling sum/ring buffer computes efficiently. For non-invertible or non-retractable operators, storing raw elements or auxiliary structures may be required.
 
-Tối ưu hiệu năng **không được làm thay đổi** kích thước, bước trượt, cách chọn các mẫu và kết quả phát.
+Performance optimizations **must never alter** window size, step, sample selection, or emitted results.
 
-## 7. Java 17: tumbling count và rolling last-N theo khóa
+## 7. Java 17: Keyed Tumbling Count and Rolling Last-N
 
-Ví dụ tự chứa sau chạy trên **danh sách hữu hạn**, mô phỏng thứ tự đã được chốt của mỗi khóa. Nó dùng `Map` để giữ state theo `(tenantId,sensorId)`, `ArrayDeque` cho rolling window và `Math.addExact/subtractExact` để không âm thầm tràn `long`.
+The self-contained example below runs on a **finite list**, simulating an established per-key order. It uses a `Map` to hold state by `(tenantId,sensorId)`, an `ArrayDeque` for rolling windows, and `Math.addExact/subtractExact` to guard against silent `long` overflow.
 
-**Hợp đồng của code:**
+**Code contract:**
 
-- `sequence` tăng **nghiêm ngặt theo mỗi khóa** và đã do nguồn/ingestion có thẩm quyền cấp. Không yêu cầu các sequence phải liên tiếp; gap có thể chứa sự kiện bị lọc.
-- Đầu vào đã giải quyết duplicate, không có sự kiện bị chèn muộn vào vị trí trước đó. Nếu sequence cũ hoặc lặp xuất hiện, **mã báo lỗi**, không tự đoán phải sửa cửa sổ lịch sử ra sao.
-- Cửa sổ được tính từ **bản ghi được chấp nhận** sau validation và chuẩn hóa; giá trị đo có thể âm hoặc dương.
-- Với tumbling, phương thức `finishPartial=true` chỉ dùng khi **biết chắc đầu vào hữu hạn đã kết thúc** hoặc có quy tắc công bố phần dư. Rolling phát kết quả **chỉ khi đủ N mẫu**, không phát phần đầu thiếu mẫu.
-- Mã không có source connector, sink transaction, checkpoint bền vững hay state TTL. Các kết quả được gom vào `List` để học; một stream thật phải phát kết quả ra sink thay vì giữ toàn bộ kết quả trong RAM.
+- `sequence` increases **strictly per key** and is assigned by an authoritative source/ingestion layer. Sequences need not be consecutive; gaps may hold filtered events.
+- Input is already deduplicated, with no late events inserted into earlier positions. If an old or duplicate sequence appears, **the code throws**, instead of guessing how to rewrite historical windows.
+- Windows count **accepted records** after validation and normalization; measurement values can be negative or positive.
+- For tumbling, `finishPartial=true` is used only when **the finite input is known to have ended** or partials are contracted to be emitted. Rolling emits **only once N samples exist**, without emitting incomplete leading prefixes.
+- The code has no source connector, sink transactions, durable checkpoints, or state TTL. Results accumulate in a `List` for demonstration; a real stream must write to a sink instead of retaining all outputs in RAM.
 
 ~~~java
 import java.util.*;
@@ -333,7 +333,7 @@ public final class CountWindowExample {
         }
     }
 
-    // Tumbling: [1..N], [N+1..2N], ... theo từng Key.
+    // Tumbling: [1..N], [N+1..2N], ... per Key.
     public static List<WindowResult> tumbling(
             List<Observation> input,
             int size,
@@ -357,7 +357,7 @@ public final class CountWindowExample {
                         "Duplicate/out-of-order sequence: " + e);
             }
 
-            // Tính trước để không ghi nhầm giá trị khi tràn số.
+            // Compute first so overflow never leaves partial state changes.
             long newSum = Math.addExact(state.sum, e.value());
             if (state.count == 0) {
                 state.firstSequence = e.sequence();
@@ -381,8 +381,8 @@ public final class CountWindowExample {
             }
         }
 
-        // Chỉ đóng các cửa sổ dở dang khi nguồn hữu hạn đã
-        // thật sự kết thúc, KHÔNG phải ở một micro-batch bất kỳ.
+        // Only close incomplete windows when finite source truly
+        // ends, NOT on an arbitrary micro-batch boundary.
         if (finishPartial) {
             for (var entry : states.entrySet()) {
                 TumbleState state = entry.getValue();
@@ -399,8 +399,8 @@ public final class CountWindowExample {
         return List.copyOf(output);
     }
 
-    // Rolling: phát kết quả cho N quan sát gần nhất sau mỗi
-    // quan sát mới, chỉ khi buffer đã đủ N phần tử.
+    // Rolling: emit result for last N observations after each
+    // new observation, only when buffer has N elements.
     public static List<WindowResult> rolling(
             List<Observation> input, int size) {
 
@@ -478,9 +478,9 @@ public final class CountWindowExample {
 }
 ~~~
 
-### 7.1. Kết quả kỳ vọng
+### 7.1. Expected Output
 
-Phần tumbling:
+Tumbling section:
 
 ~~~text
 WindowResult[key=Key[tenantId=A, sensorId=S1], windowIndex=0, firstSequence=1, lastSequence=3, sum=60, count=3, complete=true]
@@ -488,7 +488,7 @@ WindowResult[key=Key[tenantId=B, sensorId=S2], windowIndex=0, firstSequence=1, l
 WindowResult[key=Key[tenantId=A, sensorId=S1], windowIndex=1, firstSequence=4, lastSequence=5, sum=90, count=2, complete=false]
 ~~~
 
-Phần rolling:
+Rolling section:
 
 ~~~text
 WindowResult[key=Key[tenantId=A, sensorId=S1], windowIndex=0, firstSequence=1, lastSequence=3, sum=60, count=3, complete=true]
@@ -497,189 +497,189 @@ WindowResult[key=Key[tenantId=A, sensorId=S1], windowIndex=1, firstSequence=2, l
 WindowResult[key=Key[tenantId=A, sensorId=S1], windowIndex=2, firstSequence=3, lastSequence=5, sum=120, count=3, complete=true]
 ~~~
 
-Với `tumbling(observations,3,false)`, **cửa sổ dở dang của A/S1 chưa xuất hiện** ở danh sách kết quả; trong một stream liên tục, trạng thái đó phải được giữ lại để nhận mẫu tiếp theo. Ở ví dụ hữu hạn, hàm trả về danh sách kết quả mà không trả state nên không hỗ trợ tiếp tục từ một lời gọi mới. Muốn xử lý theo micro-batch, cần đóng gói `TumbleState`/`RollingState` thành operator sống qua các lần gọi hoặc sử dụng keyed state backend.
+With `tumbling(observations,3,false)`, **A/S1's incomplete window does not appear** in the result list; in a continuous stream, that state must be retained to accept the next sample. In the finite example, the function returns results without returning state, so it cannot resume across calls. For micro-batches, encapsulate `TumbleState`/`RollingState` in a stateful operator spanning calls or use a keyed state backend.
 
-### 7.2. Vì sao không dùng trực tiếp `Stream.sorted()` rồi nhóm theo ba?
+### 7.2. Why Not Use `Stream.sorted()` and Group in Threes Directly?
 
-`Stream.sorted()` sắp xếp tập đã có; trong luồng vô hạn, nó không tự biết lúc nào đã đủ dữ liệu để trả kết quả theo thứ tự toàn cục. Để tạo count window **theo khóa**, cần một thứ tự nguồn được định nghĩa từ trước và cách phân phối đảm bảo mọi phần tử liên quan đến cùng một khóa được xử lý đúng thứ tự.
+`Stream.sorted()` sorts a finite collection; on an unbounded stream, it cannot know when enough data has arrived to emit globally sorted results. Building **per-key** count windows requires a pre-defined source ordering and distribution routing ensuring all items for a key arrive in order.
 
-Trong ví dụ, `sequence` chỉ là **chứng cứ thứ tự đã được nguồn chốt**; cửa sổ dựa trên **ordinal của mẫu đã chấp nhận**, không dựa vào `floor(sequence/3)`. Nếu sequence có gap do các mẫu bị lọc hoặc được phát cho khóa khác, chia trực tiếp sequence cho 3 sẽ tạo sai nhóm.
+In the example, `sequence` is merely **proof of source-committed order**; windows use the **accepted sample's ordinal**, not `floor(sequence/3)`. If sequences have gaps from filtered records or other keys, dividing `sequence` by 3 creates wrong groupings.
 
-### 7.3. Vì sao dùng `Math.addExact` và `Math.subtractExact`?
+### 7.3. Why Use `Math.addExact` and `Math.subtractExact`?
 
-`long` có giới hạn miền giá trị. Nếu cộng nhiều mẫu lớn rồi tràn, kết quả có thể vòng về số âm hoặc một giá trị sai mà không báo lỗi. `Math.addExact` giúp phát hiện tràn để pipeline dừng/đưa vào nhánh lỗi theo chính sách. Với giá trị thập phân tài chính, có thể dùng **BigDecimal** hoặc số nguyên đơn vị nhỏ nhất với chính sách rounding rõ ràng; việc chọn kiểu số **độc lập** với việc chọn dạng cửa sổ.
+`long` has a bounded range. Summing many large samples can overflow silently to negative or wrong values without throwing. `Math.addExact` detects overflow so the pipeline can halt or route to error handling per policy. For financial decimals, use **BigDecimal** or integer minor units with explicit rounding rules; choosing numeric types is **independent** of choosing window shapes.
 
-Trong một hệ thống production, trạng thái và đầu ra phải được commit nhất quán: phát kết quả hoàn chỉnh rồi crash trước khi checkpoint có thể khiến cùng window được phát lại. Tính chất idempotent của sink và khóa kết quả là phần riêng không được đoạn Java mô phỏng bảo đảm.
+In production, state and output must commit consistently: emitting a complete result and crashing before checkpointing can re-emit the same window. Sink idempotency and output keys are separate guarantees not provided by the Java demo.
 
-## 8. Thứ tự có thẩm quyền là giới hạn quan trọng nhất
+## 8. Authoritative Ordering Is the Hardest Constraint
 
-Một count window luôn đòi một cách định nghĩa **mẫu thứ i**. Trong hệ thống thật, có ít nhất ba thứ tự có thể khác nhau:
+A count window always requires defining **the i-th sample**. In real systems, at least three orderings can differ:
 
-1. **Thứ tự sự kiện xảy ra** theo `eventTime`, có thể có timestamp trùng.
-2. **Thứ tự nguồn công bố** theo sequence, log position hoặc offset của partition.
-3. **Thứ tự worker nhận/xử lý** sau network, queue, retry và rebalance.
+1. **Occurrence order** by `eventTime`, which can have ties.
+2. **Source publication order** by sequence, log position, or partition offset.
+3. **Worker receipt/processing order** after networks, queues, retries, and rebalances.
 
-### 8.1. Cùng tập giá trị, thứ tự khác có thể làm đổi kết quả
+### 8.1. Same Values, Different Order Changes Results
 
-Với N=3 và hai chuỗi có cùng tập 6 giá trị:
-
-~~~text
-Thứ tự A:  10 20 30 | 40 50 60 -> sums: 60, 150
-Thứ tự B:  10 20 40 | 30 50 60 -> sums: 70, 140
-~~~
-
-**Tổng toàn bộ vẫn bằng 210**, nhưng từng cửa sổ khác nhau. Vì vậy, kết quả count window **không hoán vị bất biến**: khi thứ tự đầu vào đổi, cửa sổ có thể đổi dù không thêm/bớt bản ghi.
-
-Với tổng trượt N=3, thứ tự thay đổi làm đổi *cửa sổ gần nhất*; đó là bản chất thuật toán, không phải lỗi số học.
-
-### 8.2. Timestamp không tạo thứ tự duy nhất
-
-Hai event có cùng `eventTime` cần tie-breaker ổn định nếu định nghĩa “N sự kiện xảy ra trước nhất”. Có thể dùng `(eventTime, sourceSequence, eventId)` khi các trường có tính duy nhất và ngữ nghĩa phù hợp. Nhưng **timestamp muộn đến** có thể cần chèn vào giữa các event đã xử lý, làm đổi ranh giới của hàng loạt cửa sổ.
-
-Một count window vận hành theo **thứ tự nhận từ partition có thẩm quyền** có thể bỏ qua việc sắp xếp lại theo event time; khi đó nghiệp vụ phải chấp nhận rằng “N mẫu gần nhất” nghĩa là **N mẫu được đọc/được chấp nhận gần nhất trong thứ tự nguồn**, không nhất thiết là N sự kiện xảy ra gần nhất.
-
-### 8.3. Offset, sequence và ordinal không phải một
-
-Giả sử các event của sensor A có Kafka offsets `101, 105, 109` vì các offset khác thuộc sensor B. Với N=3, chúng **là một cửa sổ đếm của A**, dù offsets không liên tiếp. Window index dựa trên số event hợp lệ đã đi vào operator theo khóa, không dựa trực tiếp vào `offset / 3`.
-
-Nếu nguồn nhiều partition nhưng muốn một count window **toàn cục**, bạn phải cung cấp một **thứ tự toàn cục có thẩm quyền** hoặc một tầng gộp/sắp xếp trước khi đếm. “Worker nào nhận trước” không phải thứ tự ổn định khi thay số worker hoặc network delay.
-
-## 9. Dữ liệu đến muộn, duplicate và sửa đổi
-
-### 9.1. Late event thay đổi ý nghĩa count window
-
-Với cửa sổ 3 bản ghi đã phát:
+With N=3 and two sequences holding the same 6 values:
 
 ~~~text
-Event time theo thứ tự mong muốn: A B C | D E F
-Bản ghi X xảy ra giữa B và C nhưng chỉ đến sau khi F đã được xử lý.
+Order A:  10 20 30 | 40 50 60 -> sums: 60, 150
+Order B:  10 20 40 | 30 50 60 -> sums: 70, 140
 ~~~
 
-Nếu hợp đồng dùng **thứ tự event time**, chèn X vào giữa có thể biến các nhóm thành:
+**The grand total remains 210**, yet individual windows differ. Hence count-window outputs **are not permutation-invariant**: reordering inputs shifts windows without adding or removing records.
+
+With a rolling sum of N=3, reordering changes *the latest window*; that is inherent to the algorithm, not an arithmetic bug.
+
+### 8.2. Timestamps Do Not Establish a Unique Order
+
+Two events with identical `eventTime` need a stable tie-breaker if defining "first N occurring events." You can use `(eventTime, sourceSequence, eventId)` when fields are unique and semantically sound. Still, **late timestamps** may require retroactive insertion among already-processed events, shifting the boundaries of every downstream window.
+
+A count window operating on **authoritative partition arrival order** avoids re-sorting by event time; in that case, the business must accept that "last N samples" means **last N samples read/accepted in source order**, not necessarily the last N events that occurred.
+
+### 8.3. Offset, Sequence, and Ordinal Are Different
+
+Suppose sensor A's events sit at Kafka offsets `101, 105, 109` because intervening offsets belong to sensor B. With N=3, they form **one count window for A**, even though offsets are non-contiguous. Window index is based on valid events entering the operator per key, not directly on `offset / 3`.
+
+If a multi-partition source needs a **global** count window, you must supply an **authoritative global sequence** or a central ordering layer before counting. "Whichever worker receives it first" is not stable when worker counts or network delays vary.
+
+## 9. Late Data, Duplicates, and Edits
+
+### 9.1. Late Events Alter Count-Window Meaning
+
+For emitted 3-record windows:
+
+~~~text
+Desired event-time order: A B C | D E F
+Record X occurred between B and C but arrives only after F was processed.
+~~~
+
+If the contract mandates **event-time order**, inserting X in the middle turns groups into:
 
 ~~~text
 A B X | C D E | F...
 ~~~
 
-Không chỉ cửa sổ chứa X thay đổi mà **mọi ranh giới sau vị trí chèn có thể bị dịch**. Điều này khác một time window có biên thời gian cố định; sự kiện muộn trong time window thường chỉ làm thay đổi các nhóm thời gian nó thuộc về, không tự dời tất cả biên cửa sổ khác.
+Not only does the window containing X change, **every subsequent boundary shifts**. This differs from time windows with fixed clock boundaries; late events in time windows affect only the time buckets they belong to, without shifting every other window's boundaries.
 
-Do đó, một count window không tự giải quyết late-event bằng watermark. Watermark ước lượng tiến độ event time, nhưng **không cung cấp một thứ tự chèn an toàn cho count window đã công bố**, trừ khi hệ thống có thêm chính sách đệm/sắp thứ tự và tiêu chí hoàn tất rõ.
+Therefore, count windows do not solve late events automatically with watermarks. Watermarks estimate event-time progress, yet **do not offer a safe insertion point into already-published count windows** unless the system adds buffering/reordering and explicit completion criteria.
 
-Các lựa chọn thiết kế:
+Design options:
 
-- **Theo thứ tự nguồn:** chấp nhận late event như một phần tử mới khi nó xuất hiện; không sửa các cửa sổ cũ, nhưng ngữ nghĩa không phải “N event time gần nhất”.
-- **Sắp theo event time trước khi windowing:** đệm đủ để sắp theo quy tắc watermark/lateness; có thể chấp nhận độ trễ và giới hạn giữ dữ liệu. Event ngoài ngưỡng được xử lý qua chính sách lỗi/đính chính.
-- **Recompute/backfill:** khi thứ tự lịch sử cần sửa, tính lại những cửa sổ bị ảnh hưởng từ một snapshot có thứ tự ổn định và công bố phiên bản mới.
-- **Chuyển sang time window:** nếu mục tiêu thực sự là KPI theo phút/giờ, dùng cửa sổ thời gian thay vì cố ép cửa sổ đếm.
+- **Source order:** accept late events as new elements where they appear; never rewrite old windows, accepting that semantics are not "last N by event time."
+- **Sort by event time before windowing:** buffer long enough to reorder under watermark/lateness rules, accepting latency and retention limits. Out-of-bounds events go to error/correction paths.
+- **Recompute/backfill:** when historical order must be fixed, recompute affected windows from an ordered snapshot and publish a new version.
+- **Switch to time windows:** if the real goal is minute/hour KPIs, use time windows instead of forcing count windows.
 
-### 9.2. Bản gửi lại không nên tiêu thụ vị trí đếm khi không có chủ đích
+### 9.2. Redeliveries Must Not Consume Count Slots Unintentionally
 
-Nếu E02 được phát lại do retry:
+If E02 is redelivered on retry:
 
 ~~~text
-Nguồn thô: E01 E02 E02 E03 E04
-Sau dedup: E01 E02 E03 E04
+Raw source:  E01 E02 E02 E03 E04
+After dedup: E01 E02 E03 E04
 ~~~
 
-Với `N=3`, cửa sổ đầu đúng khi đếm sự kiện duy nhất là `[E01,E02,E03]`. Nếu đếm bản sao E02 như bản riêng, cửa sổ đầu trở thành `[E01,E02,E02]`, làm `E03` bị đẩy sang cửa sổ sau. **Sai lệch không chỉ ở số lượng hoặc tổng; nó còn thay đổi ranh giới.**
+With `N=3`, the true first window of unique events is `[E01,E02,E03]`. Counting duplicate E02 as a separate record yields `[E01,E02,E02]`, pushing `E03` into the next window. **The error is not just in counts or sums; it shifts every boundary.**
 
-Ngược lại, nếu nghiệp vụ yêu cầu đo số **lần truyền thông điệp vật lý** thì mỗi lần nhận có thể được đếm; phải nêu rõ mục đích từ đầu.
+Conversely, if the business wants to count **physical message deliveries**, each receipt may be counted; state that intent clearly from the start.
 
-### 9.3. Sửa/xóa dữ liệu đã tham gia cửa sổ
+### 9.3. Updating or Deleting Already-Windowed Records
 
-Giả sử sự kiện có khóa thực thể DH01, revision mới sửa amount sau khi một count window đã được công bố. Với chỉ số “trạng thái đơn hiện hành của N đơn gần nhất”, cần xác định:
+Suppose entity key DH01 receives a revision changing its amount after a count window was published. For "current order status of the last N orders," decide:
 
-- DH01 có **giữ vị trí cũ** khi revision đổi, hay revision mới được tính là một **phần tử mới**?
-- Nếu xóa DH01, cửa sổ có **bị co lại và kéo phần tử tiếp theo vào** không?
-- Nếu một phần tử đã hết retention, còn đủ dữ liệu để sửa kết quả cửa sổ cũ không?
+- Does DH01 **keep its old position** when its revision changes, or does the new revision count as a **new element**?
+- If DH01 is deleted, does the window **shrink and pull the next element in**?
+- If an element has expired from retention, is enough data retained to revise the old window?
 
-Nếu không thể trả lời các câu hỏi này, count window trên **changelog cập nhật** là một lựa chọn rủi ro. Có thể cần dựng **bảng trạng thái thực thể** trước rồi chọn N thực thể gần nhất theo một thứ tự ổn định, hoặc dùng một phép tổng hợp khác phù hợp.
+If you cannot answer these, applying count windows over a **mutable changelog** is risky. Build an **entity state table** first and pick the latest N entities under a stable ordering, or choose a more suitable aggregation.
 
-## 10. Phát kết quả: đầy, dở dang, chờ quá lâu
+## 10. Emission: Full, Partial, and Long Waits
 
-Một thiết kế thường có hai lớp riêng:
+A design typically separates two layers:
 
-- **Ranh giới cửa sổ nghiệp vụ:** “mỗi 100 bản ghi hợp lệ theo khóa”.
-- **Chính sách phát kết quả:** “phát khi đủ 100, khi kết thúc nguồn hoặc theo timer”.
+- **Business window boundary:** "every 100 valid records per key."
+- **Result emission policy:** "emit upon reaching 100, at end-of-source, or on timer."
 
-### 10.1. Cửa sổ không đầy phải xử lý thế nào?
+### 10.1. How Should Incomplete Windows Be Handled?
 
-| Tình huống | Lựa chọn hợp lệ | Lưu ý |
+| Situation | Valid option | Note |
 | --- | --- | --- |
-| Tập batch hữu hạn đã hết | Phát partial hoặc chỉ giữ đầy đủ N | Phải nói rõ có loại phần dư không |
-| Stream liên tục chưa có mẫu mới | Giữ state chờ hoặc phát snapshot tạm | Không nói cửa sổ hoàn chỉnh khi count chưa đủ |
-| Stream đã kết thúc partition chính thức | Flush partial theo chính sách end-of-stream | Cần xác nhận nguồn thật sự kết thúc |
-| Thiết bị ngắt lâu | Timer/timeout có thể phát partial và mở cửa sổ mới | Đây là **hybrid count-or-time window** |
-| Một micro-batch đọc 50 mẫu | Giữ state qua các micro-batch | **Micro-batch không phải** ranh giới nghiệp vụ |
+| Finite batch exhausted | Emit partial or keep only full N | State explicitly whether remainders are dropped |
+| Continuous stream waiting for samples | Hold state or emit provisional snapshot | Never label an incomplete window complete |
+| Stream partition formally ended | Flush partial per end-of-stream policy | Confirm source truly terminated |
+| Device silent for a long time | Timer/timeout emits partial and starts next window | This is a **hybrid count-or-time window** |
+| Micro-batch reads 50 samples | Carry state across micro-batches | **Micro-batch is not** a business boundary |
 
-Nếu hệ thống yêu cầu “100 mẫu **hoặc** tối đa 10 giây”, một cửa sổ có thể phát chỉ 17 mẫu sau timeout. Khi đó không thể nói mọi cửa sổ đều có đúng 100 mẫu. Hãy ghi rõ `emitReason=COUNT_REACHED/TIMEOUT/END_OF_INPUT` và `complete` hoặc `partial` trong đầu ra.
+If a system specifies "100 samples **or** at most 10 seconds," a window can emit with 17 samples on timeout. You can then no longer claim every window has 100 samples. Emit `emitReason=COUNT_REACHED/TIMEOUT/END_OF_INPUT` and `complete` or `partial` in output metadata.
 
-### 10.2. Cách đánh số cửa sổ ảnh hưởng retry
+### 10.2. How Window Numbering Affects Retries
 
-Một khóa kết quả có thể là `(streamId, sourceGeneration, partitionKey, windowIndex, ruleVersion)`. Nếu window index được đếm từ đầu và gắn với một nguồn có thứ tự ổn định, retry cùng tập input có thể sinh cùng khóa output. Tuy nhiên, khi thay quy tắc lọc/dedup hoặc chèn sự kiện lịch sử, các index sau đó có thể **dịch hàng loạt**.
+An output key might be `(streamId, sourceGeneration, partitionKey, windowIndex, ruleVersion)`. When `windowIndex` counts from the start over a stably ordered source, retrying the same input produces identical output keys. However, changing filtering/dedup rules or inserting historical events **shifts all downstream indexes**.
 
-Không dùng `attemptId` ngẫu nhiên làm khóa duy nhất của kết quả nghiệp vụ nếu retry phải thay thế cùng một window. Nếu cần công bố lại sau backfill, nên **version hóa kết quả** và định nghĩa bản nào thay thế bản nào.
+Never use a random `attemptId` as the business result's unique key if retries must overwrite the same window. When republishing after backfill, **version results** and define replacement precedence.
 
-### 10.3. Đừng mặc định timer là event time
+### 10.3. Do Not Assume Timers Measure Event Time
 
-Một timer “sau 10 giây không nhận event thì flush partial” thường đo **processing/ingestion time**, không bảo đảm khoảng event time 10 giây. Các nguồn bị gián đoạn mạng có thể đưa một đợt event cũ đến trong vài mili giây; timer theo nhận dữ liệu không nói gì về thời điểm các sự kiện đã xảy ra.
+A timer "flush partial after 10 seconds without events" typically measures **processing/ingestion time**, not a 10-second event-time span. Sources recovering from network outages can deliver a burst of old events in milliseconds; receipt-based timers say nothing about when those events occurred.
 
-Nếu yêu cầu báo cáo theo **thời gian sự kiện**, nên dùng event-time windows, watermark và allowed lateness phù hợp thay vì cố ghép timer vào count window.
+If reporting requires **event time**, use event-time windows, watermarks, and appropriate allowed lateness rather than bolting timers onto count windows.
 
-## 11. Batch, micro-batch và streaming: giữ state qua ranh giới vật lý
+## 11. Batch, Micro-Batch, and Streaming: Preserving State Across Physical Boundaries
 
-### 11.1. Batch hữu hạn
+### 11.1. Finite Batch
 
-Với danh sách 8 bản ghi, chọn `N=3`, ta có 2 cửa sổ đầy và 1 cửa sổ dư. Nếu chia đầu vào thành hai file:
+With 8 records and `N=3`, there are 2 full windows and 1 partial window. If input is split across two files:
 
 ~~~text
 File 1: A B C D
 File 2: E F G H
 ~~~
 
-Không được tính độc lập từng file thành `[A B C]` và `[D]`, rồi `[E F G]` và `[H]`, nếu **cửa sổ nghiệp vụ chạy xuyên qua ranh giới file**. Đúng phải là `[A B C]`, `[D E F]` và `[G H]` khi kết thúc toàn bộ input.
+Do not process each file independently into `[A B C]` + `[D]` and `[E F G]` + `[H]` if **the business window crosses file boundaries**. The true windows are `[A B C]`, `[D E F]`, and `[G H]` across the full input.
 
-Nếu mỗi file **thực sự** là một phiên nguồn riêng và contract quy định reset cửa sổ, có thể tính riêng; phải ghi việc reset trong định nghĩa bài toán. Không dùng ranh giới file tình cờ như ranh giới count window mà không thỏa thuận.
+If each file **truly** represents a separate source session and the contract specifies resetting windows per file, computing separately is valid; document the reset in the problem definition. Never let accidental file splits act as count-window boundaries without agreement.
 
-### 11.2. Micro-batch
+### 11.2. Micro-Batch
 
-Một operator có thể xử lý 40 bản ghi ở micro-batch thứ nhất, 70 bản ghi ở micro-batch thứ hai, với cửa sổ N=100:
+An operator reads 40 records in micro-batch 1 and 70 records in micro-batch 2, with `N=100`:
 
-- Sau micro-batch 1: state đang có 40 mẫu.
-- Trong micro-batch 2, nhận thêm 60 mẫu đầu thì đóng cửa sổ thứ nhất (100 mẫu).
-- 10 mẫu còn lại thuộc cửa sổ thứ hai và phải được giữ cho micro-batch tiếp theo.
+- After micro-batch 1: state holds 40 samples.
+- In micro-batch 2, the first 60 samples close the first window (100 samples).
+- The remaining 10 samples start the second window and carry over to the next micro-batch.
 
-Nếu job tái tạo state từ 0 ở mỗi lần chạy, nó sẽ cho những cửa sổ 40 và 70 hoặc bỏ phần dư, **không tương đương** với count window 100 toàn luồng.
+Resetting state to zero on every run produces windows of 40 and 70 or drops remainders, which **is not equivalent** to a stream-wide 100-count window.
 
-### 11.3. Streaming liên tục
+### 11.3. Continuous Streaming
 
-Một nguồn streaming có thể không có kết thúc. State của từng khóa cần sống qua các lần nhận, bảo toàn `windowIndex`, `count`, `sum` và với rolling còn có ring buffer. Cần chính sách cụ thể cho các khóa không còn hoạt động.
+A streaming source may never terminate. Per-key state must persist across deliveries, preserving `windowIndex`, `count`, `sum`, and ring buffers for rolling windows. Define explicit policies for keys that go inactive.
 
-**Watermark** thường điều khiển hoàn tất theo **event time** trong time windows; nó không tự biết bao giờ một sensor sẽ gửi đủ 100 mẫu. Nếu cần phát đúng hạn khi sensor im lặng, thiết kế phải có timer/partial/hybrid hoặc đổi yêu cầu.
+**Watermarks** govern **event-time** completion in time windows; they do not know when a sensor will reach 100 samples. If timely emissions are needed when a sensor goes silent, add timers/partials/hybrid rules or revise the requirement.
 
-## 12. Phân tán: đếm theo khóa khác đếm toàn cục
+## 12. Distributed Processing: Keyed Counting vs. Global Counting
 
-### 12.1. Mỗi khóa cần một trật tự xử lý ổn định
+### 12.1. Each Key Needs a Stable Processing Order
 
-Khi chia pipeline ra nhiều worker, có thể partition theo `(tenantId,sensorId)` để tất cả sự kiện liên quan tới một sensor được một **owner có state** xử lý. Nếu hai worker cùng đếm ordinal từ 1 cho một sensor mà không có cơ chế hợp nhất thứ tự, chúng có thể tạo hai cửa sổ số 0 trùng nhau.
+When scaling a pipeline across multiple workers, partition by `(tenantId,sensorId)` so every event for a sensor goes to a single **stateful owner**. If two workers independently count from ordinal 1 for the same sensor without an ordering merge, they emit two colliding window 0s.
 
-Trong nhiều nền tảng stream, operator keyed state đi cùng partition và có cơ chế checkpoint/rebalance. Nhưng **kết quả đúng vẫn phụ thuộc** thứ tự nguồn, chống retry và khả năng chuyển ownership nhất quán.
+In many stream engines, keyed operator state follows partitions with checkpointing and rebalancing. Still, **correctness depends** on source ordering, retry protection, and consistent ownership handoff.
 
-### 12.2. Count window toàn cục đòi điều kiện mạnh hơn
+### 12.2. Global Count Windows Require Stronger Guarantees
 
-Với nhiều partition độc lập, không tồn tại một thứ tự bản ghi toàn cục chỉ từ các offset riêng. Muốn “mỗi 100 bản ghi của **toàn hệ thống**”, cần:
+Across independent partitions, per-partition offsets do not define a global record order. To achieve "every 100 records **system-wide**," you need:
 
-1. Một nguồn/sự kiện có **global sequence** được cấp theo thứ tự có thẩm quyền, hoặc
-2. Một tầng tập trung đặt thứ tự trước khi phân cửa sổ, hoặc
-3. Một hợp đồng khác chấp nhận grouping dựa trên thời điểm arrival/processing và kết quả không tái lập tuyệt đối.
+1. A source/event **global sequence** assigned in authoritative order, or
+2. A centralized ordering stage before windowing, or
+3. A different contract accepting arrival/processing-based grouping with non-reproducible results.
 
-Một tầng đặt thứ tự toàn cục có thể thành **nút nghẽn**; phải cân nhắc chi phí với lợi ích. Không nên coi `parallelStream().forEach(...)` hoặc kết quả về từ nhiều worker là một thứ tự toàn cục ổn định.
+A centralized ordering stage easily becomes a **bottleneck**; weigh its cost against its benefit. Never treat `parallelStream().forEach(...)` or merged results from multiple workers as a stable global order.
 
-### 12.3. Thay số worker và key ownership
+### 12.3. Scaling Workers and Key Ownership
 
-Khi rebalance, state gồm **ordinal hiện tại, sum/count, các phần tử rolling và trạng thái dedup liên quan** phải chuyển đúng đến owner mới. Nếu chỉ chuyển sum mà mất count, cửa sổ kế tiếp có thể đóng sai sau N mẫu. Nếu giữ count nhưng không chuyển ring buffer, rolling sum không còn biết giá trị cũ nhất để trừ.
+During rebalance, state—including **current ordinal, sum/count, rolling elements, and relevant dedup state**—must migrate accurately to the new owner. Migrating `sum` while losing `count` causes the next window to close after the wrong number of samples. Retaining `count` while losing the ring buffer leaves rolling sums unable to subtract the oldest value.
 
-Một checkpoint có thể chứa:
+A checkpoint might contain:
 
 ~~~yaml
 source:
@@ -700,183 +700,183 @@ keyed_state:
 rule_version: count-windows-v1
 ~~~
 
-Đây là **minh họa cấu trúc metadata**, không phải checkpoint thực của một engine. Các thành phần phải cùng thuộc **một lát cắt nhất quán**; đoạn ví dụ gộp state của hai phép tính độc lập cho dễ hình dung. Trong hệ thật, rolling buffer và open tumbling state phải khớp đúng với các sự kiện đã commit tại offset tương ứng.
+This is an **illustrative metadata structure**, not a real engine's checkpoint format. Components must belong to **a single consistent cut**; the example combines two independent calculations' state for clarity. In real systems, rolling buffers and open tumbling state must correspond exactly to committed events at the matching offsets.
 
-## 13. Checkpoint, replay và idempotent output
+## 13. Checkpoints, Replay, and Idempotent Output
 
-Giả sử cửa sổ 0 của sensor A đã có 3 mẫu và kết quả `sum=60` đã ghi sink; nhưng job chết **trước khi checkpoint mới được chốt**. Khi khởi động lại, reader có thể phát lại mẫu thứ 3.
+Suppose window 0 of sensor A collects 3 samples and writes `sum=60` to the sink, then crashes **before the new checkpoint commits**. Upon restart, the reader may redeliver sample 3.
 
-Nếu operator đếm mẫu đó như mẫu thứ 4, nó sẽ đóng sai cửa sổ hoặc phát trùng cửa sổ 0. Vì vậy cần bảo đảm:
+If the operator counts it as sample 4, it corrupts the next window or re-emits window 0. Therefore ensure:
 
-- Nguồn phát lại từ **vị trí đã commit**, không phải chỉ vị trí đã đọc.
-- State và source position được snapshot **cùng ranh giới**.
-- Event trùng được nhận diện theo source position/eventId, hoặc operator và sink có cơ chế xử lý lại an toàn.
-- Output window có **khóa ổn định**; sink thực hiện upsert/transaction hoặc xử lý idempotent tùy mục tiêu.
-- Khi lỗi giữa ghi sink và checkpoint, replay không tạo kết quả kinh tế trùng.
+- Sources replay from **committed positions**, not merely read positions.
+- State and source positions snapshot at **the same boundary**.
+- Duplicate events are detected via source position/`eventId`, or operators and sinks handle reprocessing safely.
+- Window outputs carry **stable keys**; sinks execute upserts, transactions, or idempotent writes as required.
+- Failures between sink writes and checkpoints do not produce duplicated business outputs on replay.
 
-### 13.1. Kiểm thử tại điểm lỗi
+### 13.1. Fault-Injection Tests
 
-Các ca cần mô phỏng:
-
-~~~text
-A. Crash trước khi nhận mẫu thứ N.
-B. Crash sau khi cập nhật count=N nhưng trước khi phát output.
-C. Crash sau khi phát output nhưng trước khi commit checkpoint.
-D. Crash khi worker cũ mất quyền partition và worker mới bắt đầu.
-E. Crash khi micro-batch đang giữ cửa sổ dở dang N-1 mẫu.
-~~~
-
-Không được tự tuyên bố **exactly-once end-to-end** chỉ vì code dùng `HashMap` và `ArrayDeque` hoặc vì nguồn giữ offset. Bảo đảm phụ thuộc toàn đường đi: connector, state backend, checkpoint và sink.
-
-### 13.2. Trạng thái cuối không phải chỉ là sum
-
-Hai luồng có cùng sum=60 nhưng khác số phần tử:
+Scenarios to simulate:
 
 ~~~text
-Trường hợp A: [10,20,30] -> sum=60, count=3
-Trường hợp B: [60]       -> sum=60, count=1
+A. Crash before receiving sample N.
+B. Crash after updating count=N but before emitting output.
+C. Crash after emitting output but before committing checkpoint.
+D. Crash while old worker loses partition ownership and new worker starts.
+E. Crash while micro-batch holds an incomplete N-1 sample window.
 ~~~
 
-Nếu khôi phục chỉ `sum=60`, không thể biết cửa sổ đã đủ 3 mẫu hay chưa. Phải lưu **count/ordinal** và trạng thái cần thiết để tiếp tục. Với sliding window, cần các phần tử còn trong cửa sổ hoặc cấu trúc thay thế đủ thông tin.
+Never claim **end-to-end exactly-once** merely because code uses `HashMap` and `ArrayDeque` or the source tracks offsets. Guarantees depend on the full path: connector, state backend, checkpoint, and sink.
 
-## 14. Tài nguyên và backpressure: số lượng cửa sổ không là giới hạn bộ nhớ toàn cục
+### 13.2. Terminal State Is Not Just the Sum
 
-### 14.1. Số khóa cũng cần được giới hạn
+Two streams with identical `sum=60` can have different element counts:
 
-Tumbling sum/count thường chỉ cần vài trường theo mỗi khóa, nhưng nếu hệ thống có hàng triệu khóa sensor không hoạt động, state vẫn có thể rất lớn. Rolling N=1000 và 100.000 khóa có thể cần giữ tới **100 triệu mẫu**, chưa tính overhead object, index, queue và snapshot.
+~~~text
+Case A: [10,20,30] -> sum=60, count=3
+Case B: [60]       -> sum=60, count=1
+~~~
 
-Cần đo:
+Restoring only `sum=60` leaves you unable to tell whether the window has reached 3 samples. Persist **count/ordinal** and all state needed to resume. For sliding windows, retain elements inside the window or an equivalent structure with full information.
 
-| Metric | Ý nghĩa |
+## 14. Resources and Backpressure: Window Size Is Not a Global Memory Bound
+
+### 14.1. Key Count Must Also Be Bounded
+
+Tumbling sum/count needs only a few fields per key, yet millions of inactive sensor keys still blow up state. Rolling `N=1000` across 100,000 keys can retain **100 million samples**, before object overhead, indexes, queues, and snapshots.
+
+Metrics to track:
+
+| Metric | Meaning |
 | --- | --- |
-| `active_key_count` | Số khóa đang có state |
-| `open_window_count` | Số cửa sổ chưa đủ điều kiện phát |
-| `open_window_age` | Cửa sổ đã chờ bao lâu, dù count chưa đủ |
-| `records_in_open_windows` | Bao nhiêu phần tử/state chưa được đóng |
-| `rolling_buffer_elements` | Tổng phần tử còn trong deque của các khóa |
-| `windows_emitted` / `partial_windows` | Số kết quả đầy và dở dang đã phát |
-| `duplicate_dropped` / `out_of_order_rejected` | Vấn đề thứ tự/khử trùng |
-| `state_bytes` / `checkpoint_duration` | Chi phí lưu và khôi phục state |
-| `queue_depth` / `input_lag` | Áp lực xử lý so với nguồn |
-| `sink_retry_count` | Kết quả cần phát lại |
-| `late_event_count` | Sự kiện đến muộn theo quy tắc thời gian |
+| `active_key_count` | Keys currently holding state |
+| `open_window_count` | Windows not yet eligible to emit |
+| `open_window_age` | How long a window has waited despite incomplete count |
+| `records_in_open_windows` | Elements/state awaiting window closure |
+| `rolling_buffer_elements` | Total elements held in per-key deques |
+| `windows_emitted` / `partial_windows` | Full and partial results emitted |
+| `duplicate_dropped` / `out_of_order_rejected` | Ordering/deduplication issues |
+| `state_bytes` / `checkpoint_duration` | Cost of storing and restoring state |
+| `queue_depth` / `input_lag` | Processing pressure vs. source |
+| `sink_retry_count` | Results needing redelivery |
+| `late_event_count` | Events late under time rules |
 
-Count window chỉ giới hạn **số mẫu của một cửa sổ** nếu triển khai đúng; nó **không** mặc định giới hạn số khóa, số cửa sổ hoạt động, độ dài lịch sử dedup hoặc số output đang chờ trong queue.
+Count windows bound **samples per window** when implemented properly; they do **not** bound key count, active windows, dedup history length, or queued outputs.
 
-### 14.2. State TTL có thể đổi kết quả
+### 14.2. State TTL Can Change Results
 
-Nếu sau 30 phút không nhận thêm mẫu, hệ thống tự xóa `open_count=2` của sensor S1, mẫu thứ 3 đến sau đó sẽ bắt đầu từ 1 thay vì hoàn tất cửa sổ cũ. Đây là **thay đổi hợp đồng**, không chỉ tối ưu RAM.
+If after 30 minutes of silence the system silently deletes `open_count=2` for sensor S1, sample 3 arriving later starts over at 1 instead of finishing the old window. That is a **contract change**, not just a RAM optimization.
 
-Các lựa chọn:
+Options:
 
-- Giữ state đến khi đủ N nếu có thể đáp ứng giới hạn tài nguyên.
-- Khi TTL hết, **phát partial có dấu vết** và bắt đầu cửa sổ mới.
-- Đưa state sang kho bền vững và khôi phục khi khóa hoạt động lại.
-- Định nghĩa **session reset** sau khoảng im lặng nếu nghiệp vụ thực sự muốn cửa sổ theo phiên.
+- Retain state until N arrives if resource limits permit.
+- Upon TTL expiry, **emit a tracked partial** and open a new window.
+- Spill state to durable storage and restore when the key resumes.
+- Define a **session reset** after inactivity if business semantics genuinely call for sessionized windows.
 
-Không dùng eviction tự động không ghi nhận rồi tiếp tục tuyên bố “mỗi N mẫu liên tiếp của toàn lịch sử”.
+Never use silent auto-eviction and still claim "every N consecutive samples across all history."
 
-### 14.3. Backpressure và burst
+### 14.3. Backpressure and Bursts
 
-Nếu nguồn phát nhanh hơn phép tổng hợp/sink, queue backlog sẽ tăng. Với nguồn 1.000 bản ghi/giây, khả năng xử lý 700 bản ghi/giây, backlog lý tưởng tăng 300 bản ghi/giây khi tốc độ ổn định; queue 3.000 bản ghi ban đầu rỗng sẽ đầy sau khoảng **10 giây**.
+If sources emit faster than aggregation/sink throughput, queue backlogs grow. With a source at 1,000 records/sec and processing capacity at 700 records/sec, idealized backlog grows by 300 records/sec; an initially empty 3,000-record queue fills in about **10 seconds**.
 
-Hàng đợi có giới hạn và chính sách giảm tốc nguồn giúp bảo vệ RAM, nhưng **không cho phép bỏ mẫu hợp lệ** nếu điều đó làm dịch cửa sổ và sai chỉ số. Nếu buộc phải bỏ, phải có chính sách sampling hoặc loss-tolerant rõ ràng; khi ấy `N` là N mẫu **sau sampling**, không phải N thông điệp đã phát từ nguồn.
+Bounded queues and upstream throttling protect RAM, yet **never drop valid samples** if doing so shifts windows and corrupts metrics. If dropping is unavoidable, enforce an explicit sampling or loss-tolerant contract where `N` means N samples **after sampling**, not N source-emitted messages.
 
-## 15. Khi nào nên và không nên dùng count window?
+## 15. When Should and Shouldn't You Use Count Windows?
 
-| Yêu cầu | Count window có phù hợp? | Lý do |
+| Requirement | Suitable for count window? | Reason |
 | --- | --- | --- |
-| Trung bình 20 mẫu đo mới nhất mỗi thiết bị | **Có**, nếu thứ tự theo thiết bị rõ và retention đáp ứng | Rolling last-N đúng ý nghĩa |
-| Cứ đủ 500 giao dịch hợp lệ thì tạo một kết quả lô | **Có điều kiện** | Cần chốt xử lý partial/retry và sink |
-| Báo cáo doanh thu theo giờ lịch | **Không nên thay time window** | 500 giao dịch có thể trải nhiều giờ |
-| P99 độ trễ trong 1 phút | **Time window phù hợp hơn** | Count N chỉ lấy N mẫu, không bảo đảm 1 phút |
-| Giám sát 5 lần thất bại liên tiếp | **Có**, nếu có thứ tự ổn định và định nghĩa “liên tiếp” | Có thể dùng rolling N hoặc state của chuỗi |
-| Tính toàn bộ sự kiện theo thứ tự toàn cục từ nhiều partition | **Không tự đủ** | Cần global ordering hoặc đổi contract |
-| Dữ liệu thường xuyên đến muộn nhưng báo cáo phải sắp theo event time | **Rủi ro cao** | Chèn lịch sử làm dịch ranh giới các cửa sổ |
-| Đếm event duy nhất khi nguồn at-least-once | **Có điều kiện** | Dedup trước điểm đếm, checkpoint/sink idempotent |
-| Cần trả kết quả ít nhất mỗi 10 giây | **Không đủ một mình** | Cửa sổ có thể không đầy khi nguồn im lặng |
-| Cần kết quả xác định sau đổi số worker | **Có điều kiện** | Partition, thứ tự, state/replay phải nhất quán |
+| Average of last 20 readings per device | **Yes**, if per-device order is clear and retention fits | Rolling last-N matches exact semantics |
+| Produce a batch output every 500 valid transactions | **Conditionally** | Must lock down partial/retry handling and sink |
+| Revenue report by calendar hour | **Do not replace time windows** | 500 transactions could span many hours |
+| P99 latency over 1 minute | **Time window fits better** | Count N grabs N samples, guarantees no 1-minute span |
+| Monitor 5 consecutive failures | **Yes**, with stable order and clear "consecutive" rule | Rolling N or sequence state works |
+| Count all events globally across partitions | **Insufficient alone** | Needs global ordering or revised contract |
+| Frequent late arrivals sorted by event time | **High risk** | Historical insertions shift all window boundaries |
+| Count unique events on at-least-once sources | **Conditionally** | Dedup before counting; checkpoints/idempotent sink |
+| Must return results at least every 10 seconds | **Insufficient alone** | Window may stay incomplete when source is quiet |
+| Must remain deterministic after worker scaling | **Conditionally** | Partitioning, ordering, state/replay must align |
 
-**Quy tắc lựa chọn:** dùng count window khi câu hỏi nghiệp vụ có dạng **“N đơn vị quan sát theo một thứ tự đã chốt”**. Dùng time window khi câu hỏi thực sự là **“mọi quan sát thuộc một khoảng thời gian”**. Dùng batch-size nếu chỉ cần giảm chi phí I/O. Kết hợp cả hai khi doanh nghiệp cần đồng thời giới hạn số lượng và thời gian chờ, nhưng phải chấp nhận và mô tả kết quả partial.
+**Selection rule:** use count windows when the business question asks for **"N observation units under a fixed order."** Use time windows when the question truly asks for **"all observations within a time interval."** Use batch size solely to reduce I/O overhead. Combine both when needing caps on both count and wait time, while documenting and accepting partial results.
 
-## 16. Các lỗi thiết kế thường gặp
+## 16. Common Design Pitfalls
 
-**1. Lấy offset chia cho N để suy ra cửa sổ theo khóa.** Offset chứa sự kiện của nhiều khóa hoặc dòng bị lọc; ordinal theo khóa không đồng nghĩa offset.
+**1. Dividing offset by N to infer per-key windows.** Offsets span multiple keys and filtered rows; per-key ordinals are not offsets.
 
-**2. Khử trùng sau khi đã đếm.** Bản gửi lại đẩy các phần tử sau sang cửa sổ khác. Dedup theo đơn vị nghiệp vụ phải đặt đúng trước điểm đếm.
+**2. Deduplicating after counting.** Redeliveries push subsequent items into wrong windows. Deduplication by business unit must precede counting.
 
-**3. Quên partition key.** Cửa sổ theo sensor bị trộn giữa tenant hoặc thiết bị khác.
+**3. Forgetting partition keys.** Sensor windows mix across tenants or distinct devices.
 
-**4. Dùng `parallelStream().forEach` và tin vào thứ tự callback.** Các worker có thể hoàn tất không theo thứ tự; phải thiết kế thứ tự và quyền sở hữu state.
+**4. Using `parallelStream().forEach` and trusting callback order.** Workers finish out of order; explicitly design ordering and state ownership.
 
-**5. Mặc định đóng partial khi mỗi micro-batch kết thúc.** Ranh giới vật lý không phải ranh giới cửa sổ nghiệp vụ.
+**5. Closing partials on every micro-batch boundary.** Physical batch boundaries are not business window boundaries.
 
-**6. Dùng count window cho “mỗi 5 phút”.** Tốc độ nguồn biến đổi nên khoảng thời gian của N phần tử không cố định.
+**6. Using count windows for "every 5 minutes."** Varying source rates mean N elements span unpredictable durations.
 
-**7. Không lưu deque cho rolling sum nhưng vẫn muốn rút phần tử cũ.** Nếu không còn giá trị cũ hoặc cấu trúc tương đương, phép tính trượt không thể cập nhật đúng.
+**7. Omitting a deque for rolling sums while trying to evict old items.** Without retaining prior values or an equivalent structure, rolling updates fail.
 
-**8. TTL xóa open window lặng lẽ.** Thứ tự đếm bị đặt lại, làm mất sự tương đương khi replay.
+**8. TTL silently deleting open windows.** Resets counts and breaks replay equivalence.
 
-**9. Dùng watermark như tín hiệu “đủ N bản ghi”.** Watermark nói về tiến độ event time, không tự đảm bảo đủ số lượng theo khóa.
+**9. Treating watermarks as "N records reached."** Watermarks track event-time progress, not per-key counts.
 
-**10. Coi kết quả cửa sổ đã emit là đã commit.** Retry sau crash có thể phát trùng; cần output key và ranh giới checkpoint/sink.
+**10. Treating emitted window results as committed.** Crashes before checkpoints cause re-emissions; ensure output keys and checkpoint/sink boundaries align.
 
-**11. Cộng các tổng của những sliding windows để tính tổng sự kiện duy nhất.** Mẫu xuất hiện trong nhiều cửa sổ, gây double count nếu không hiểu overlap.
+**11. Summing sliding-window totals to get unique event totals.** Samples appear in multiple windows, causing double-counting if overlap is ignored.
 
-**12. Bỏ qua việc sửa hoặc xóa bản ghi.** Với dữ liệu cập nhật, cần chốt bản sửa chiếm vị trí cũ hay tạo sự kiện mới; không thể mặc nhiên dùng logic append-only.
+**12. Ignoring record edits or deletions.** Mutable data requires specifying whether edits replace old slots or append new items; append-only logic fails.
 
-## 17. Kiểm thử cửa sổ theo số lượng
+## 17. Testing Count Windows
 
-### 17.1. Ma trận kiểm thử
+### 17.1. Test Matrix
 
-| Trường hợp | Kết quả cần xác minh |
+| Case | Outcome to verify |
 | --- | --- |
-| `N <= 0` | Từ chối tham số |
-| Không có bản ghi | Không phát cửa sổ |
-| Số bản ghi bằng N | Phát đúng một cửa sổ đầy |
-| Số bản ghi là bội số của N | Không có partial cuối |
-| Số bản ghi N+2 với `N=3` | Một cửa sổ đầy và phần dư 2 bản ghi |
-| Hai khóa xen kẽ | Mỗi khóa đếm ordinal riêng |
-| Đơn số tiền 0 hợp lệ | Count tăng, sum không tăng |
-| Giá trị âm trong số đo được phép | Sum cộng đúng, không bị loại vô cớ |
-| Bản retry cùng eventId | Không làm dịch ranh giới nếu contract dedup |
-| Sequence cũ hoặc trùng | Báo lỗi hoặc xử lý reorder theo chính sách, không âm thầm coi là mẫu mới |
-| Rolling N=3 với 5 mẫu | Phát 3 cửa sổ đầy, với tổng đúng |
-| N=1 | Mỗi bản ghi được xem là một cửa sổ đầy |
-| N lớn hơn tổng số mẫu | Chỉ partial nếu được cho phép |
-| Chunk/file/micro-batch chia khác | Cùng kết quả nếu operator giữ state xuyên chunk |
-| Worker rebalance | Giữ ordinal, deque và source progress nhất quán |
-| TTL hết trước khi đủ N | Theo đúng chính sách partial/reset/restore |
-| Overflow `long` | Phát hiện bằng exact arithmetic |
-| Late event chèn theo event time | Có chính sách không sửa hoặc recompute/version |
-| Crash trước/sau output và checkpoint | Không bỏ/nhân đôi cửa sổ đã commit |
-| Queue đầy/backpressure | Không bỏ mẫu hợp lệ ngoài chính sách |
-| So sánh time vs count window | Không nhầm ranh giới đếm với ranh giới thời gian |
+| `N <= 0` | Reject parameter |
+| Zero records | Emit no windows |
+| Record count equals N | Emit one complete window |
+| Record count is a multiple of N | No trailing partial |
+| `N+2` records with `N=3` | One full window and a 2-record partial |
+| Two interleaved keys | Each key tracks its own ordinal |
+| Valid zero-amount order | Count increments, sum stays unchanged |
+| Allowed negative measurements | Sum adds accurately without false rejection |
+| Retry with same `eventId` | Does not shift boundaries under dedup contract |
+| Stale or duplicate sequence | Throws error or reorders per policy, never silently counts as new |
+| Rolling `N=3` on 5 samples | Emits 3 full windows with exact sums |
+| `N=1` | Every record forms a complete window |
+| `N` larger than total samples | Partial only if permitted |
+| Different chunk/file/micro-batch splits | Identical output when operator retains cross-chunk state |
+| Worker rebalance | Preserves ordinals, deques, and source progress consistently |
+| TTL expires before reaching N | Follows partial/reset/restore policy |
+| `long` overflow | Caught by exact arithmetic |
+| Late event inserted by event time | Non-mutable policy or recompute/versioning |
+| Crash before/after output and checkpoint | No dropped or duplicated committed windows |
+| Full queue / backpressure | No valid samples dropped outside policy |
+| Time vs. count window comparison | Never confuse count boundaries with time boundaries |
 
-### 17.2. Các bất biến quan trọng
+### 17.2. Key Invariants
 
-Với **tumbling count** trên một luồng hữu hạn đã chốt, không trùng và được sắp đúng:
+For **tumbling count** on a closed, finite, deduplicated, properly ordered stream:
 
-1. Mỗi phần tử được chấp nhận thuộc **đúng một** cửa sổ, nếu bao gồm cả phần dư.
-2. Mọi cửa sổ đầy có `count=N`; chỉ cửa sổ dư cuối có count từ 1 tới N−1.
-3. Tổng các count của mọi cửa sổ (gồm partial được công bố) bằng số phần tử hợp lệ được chấp nhận.
-4. Tổng sum của các cửa sổ bằng tổng giá trị đầu vào được chấp nhận nếu dùng số học không tràn và không bỏ phần dư.
-5. Với cùng tập đầu vào và cùng thứ tự theo khóa, đổi batch size hay số worker **không được làm đổi nội dung cửa sổ**.
-6. Nếu không phát partial, tổng count ở kết quả chỉ bao gồm các cửa sổ đầy; **phần dư vẫn phải tồn tại trong state** nếu luồng tiếp tục.
+1. Every accepted element belongs to **exactly one** window, if remainders are included.
+2. Every complete window has `count=N`; only a trailing partial has count from 1 to `N−1`.
+3. Total count across all windows (including published partials) equals total accepted valid elements.
+4. Total sum across windows equals the sum of accepted input values when using overflow-free arithmetic and retaining partials.
+5. Given identical inputs and per-key order, changing batch size or worker count **must not alter window contents**.
+6. If partials are not emitted, output count sums only full windows; **the remainder must stay in state** if the stream continues.
 
-Với **rolling last-N**:
+For **rolling last-N**:
 
-1. Cửa sổ đầy đầu tiên xuất hiện khi nhận **mẫu thứ N** của khóa.
-2. Mỗi mẫu sau đó tạo một cửa sổ mới, nếu thiết kế bước trượt 1.
-3. Mỗi cửa sổ đầy có đúng N phần tử cuối theo thứ tự đã chốt.
-4. Phần tử cũ nhất bị loại một lần và phần tử mới được thêm một lần.
-5. Tổng các cửa sổ **không** được coi là tổng các mẫu duy nhất vì có chồng lặp.
+1. The first full window emits upon receiving **sample N** of a key.
+2. Every subsequent sample emits a new window when step is 1.
+3. Each full window holds the exact last N elements in established order.
+4. The oldest element is evicted once and the new element added once.
+5. Window totals must **never** be treated as a sum of unique samples due to overlap.
 
-### 17.3. Kiểm thử Java nhỏ
+### 17.3. Mini Java Test
 
 ~~~java
-// Đặt trong phương thức test hoặc JShell phù hợp với
-// class CountWindowExample ở phần 7.
+// Place in a test method or JShell alongside
+// the CountWindowExample class from Section 7.
 var key = new CountWindowExample.Key("T", "S");
 var input = java.util.List.of(
         new CountWindowExample.Observation(key, 1, 10),
@@ -905,68 +905,68 @@ if (rolling.size() != 3
 }
 ~~~
 
-Trong triển khai thực nên dùng JUnit và thử thêm ca **nhiều tenant**, event ID trùng, sequence cũ, pause worker, thay số partition, checkpoint thiếu state, partial sau EOF, timeout, và đối soát với cách tính tham chiếu từ một snapshot đã sắp thứ tự. Ví dụ Java trong bài phục vụ minh họa thuật toán; **không** thay thế kiểm thử tích hợp hoặc vòng Content QA chuyên môn sau đó.
+In real implementations, use JUnit and add tests for **multi-tenancy**, duplicate event IDs, stale sequences, worker pauses, partition count changes, checkpoints missing state, partials after EOF, timeouts, and reconciliation against a reference calculation over a sorted snapshot. The Java examples here illustrate algorithms; they **do not** substitute for integration testing or subsequent dedicated Content QA.
 
-## 18. Bài thực hành có đáp án
+## 18. Worked Practice Exercises
 
-Một hệ thống nhận các số đo đã được chấp nhận của thiết bị A theo thứ tự:
+A system receives accepted measurements for device A in order:
 
 ~~~text
-Giá trị: 5, 10, 0, 20, 15, 30, 40
+Value:   5, 10, 0, 20, 15, 30, 40
 Ordinal: 1,  2, 3,  4,  5,  6,  7
 ~~~
 
-**Câu hỏi 1.** Với tumbling `N=3`, các cửa sổ đầy có tổng và count nào?
+**Question 1.** With tumbling `N=3`, what are the sums and counts of the complete windows?
 
-**Đáp án:** `[5,10,0] -> (sum=15,count=3)` và `[20,15,30] -> (sum=65,count=3)`. Giá trị 0 vẫn là một mẫu hợp lệ nên chiếm một vị trí đếm.
+**Answer:** `[5,10,0] -> (sum=15,count=3)` and `[20,15,30] -> (sum=65,count=3)`. Zero is still a valid measurement and occupies a count slot.
 
-**Câu hỏi 2.** Mẫu thứ 7 được xử lý ra sao?
+**Question 2.** How is sample 7 handled?
 
-**Đáp án:** Nó mở cửa sổ thứ ba, hiện `(sum=40,count=1)`. Nếu stream còn chạy, phải giữ state chờ. Nếu batch thật sự hết và được phép công bố partial, phát `complete=false`; không được gọi đó là cửa sổ ba mẫu hoàn chỉnh.
+**Answer:** It opens the third window with `(sum=40,count=1)`. If the stream continues, hold state and wait. If the batch truly ended and partials are allowed, emit `complete=false`; never label it a complete three-sample window.
 
-**Câu hỏi 3.** Với rolling last-3 và chỉ phát khi đủ ba mẫu, các tổng là gì?
+**Question 3.** With rolling last-3 emitting only when full, what are the sums?
 
-**Đáp án:** `15` (mẫu 1–3), `30` (2–4: 10+0+20), `35` (3–5: 0+20+15), `65` (4–6: 20+15+30), `85` (5–7: 15+30+40). Có **5** kết quả đầy, bằng `7-3+1`.
+**Answer:** `15` (samples 1–3), `30` (2–4: 10+0+20), `35` (3–5: 0+20+15), `65` (4–6: 20+15+30), `85` (5–7: 15+30+40). There are **5** full results, equal to `7-3+1`.
 
-**Câu hỏi 4.** Nếu một bản retry trùng mẫu có giá trị 10 xuất hiện trước khi đếm, nó có được chiếm ordinal thứ ba không?
+**Question 4.** If a duplicate retry of a sample with value 10 arrives before counting, does it take ordinal 3?
 
-**Đáp án:** Không, nếu bài toán là N **phép đo hợp lệ duy nhất**. Dedup theo khóa sự kiện có thẩm quyền trước bước đếm. Nếu mục tiêu là N lần nhận thông điệp thô thì cần nêu rõ một hợp đồng khác.
+**Answer:** No, if the task counts N **unique valid measurements**. Deduplicate by authoritative event key before counting. Counting N raw message receipts requires explicitly stating a different contract.
 
-**Câu hỏi 5.** Nếu mẫu thứ 4 có event time cũ hơn mẫu thứ 2 nhưng đến sau, cửa sổ được xác định theo thứ tự nào?
+**Question 5.** If sample 4 has an older event time than sample 2 yet arrives later, which order determines the windows?
 
-**Đáp án:** Phụ thuộc hợp đồng. Nếu theo **thứ tự nguồn/chấp nhận**, mẫu thứ 4 vẫn là ordinal 4. Nếu theo **event time**, phải có thứ tự toàn phần, đệm/reorder và chính sách dữ liệu muộn; không thể gắn nó vào một cửa sổ đã phát mà không tính đến dịch ranh giới.
+**Answer:** It depends on the contract. Under **source/acceptance order**, sample 4 stays ordinal 4. Under **event time**, you need a total order, buffering/reordering, and a late-data policy; you cannot insert it into an already-emitted window without accounting for shifted boundaries.
 
-**Câu hỏi 6.** Thiết bị A gửi 100 mẫu mỗi phút còn thiết bị B gửi một mẫu mỗi giờ. Với `N=100`, có thể cam kết cả hai đều ra kết quả mỗi phút không?
+**Question 6.** Device A sends 100 samples per minute while device B sends one per hour. With `N=100`, can you promise outputs every minute for both?
 
-**Đáp án:** Không. Count window phụ thuộc tốc độ event. Muốn deadline thời gian, dùng time window hoặc hybrid có kết quả partial và timer được định nghĩa.
+**Answer:** No. Count windows depend on event arrival rates. If time deadlines are required, use time windows or a hybrid with defined partials and timers.
 
-**Câu hỏi 7.** Hai worker xử lý cùng thiết bị và mỗi worker bắt đầu đếm từ ordinal 1. Kết quả có đảm bảo đúng không?
+**Question 7.** Two workers process the same device and each starts counting from ordinal 1. Are results guaranteed correct?
 
-**Đáp án:** Không. Cần một thứ tự/owner theo khóa, chuyển state/checkpoint đúng khi rebalance hoặc tầng ordering/gộp có thẩm quyền; chỉ chia đều số mẫu không đủ bảo toàn ranh giới.
+**Answer:** No. You need per-key ordering/ownership, accurate state/checkpoint migration on rebalance, or an authoritative ordering/merging layer; merely splitting samples across workers fails to preserve boundaries.
 
-**Câu hỏi 8.** Vì sao lưu mỗi `sum` trong checkpoint không đủ để khôi phục tumbling count window?
+**Question 8.** Why is saving only `sum` in a checkpoint insufficient to recover a tumbling count window?
 
-**Đáp án:** Không biết đã có bao nhiêu mẫu, chỉ số cửa sổ và vị trí nguồn nào đã được chấp nhận. Cần ít nhất count/ordinal cùng trạng thái và cursor phù hợp; rolling còn cần giá trị mẫu cũ để trượt.
+**Answer:** You would not know how many samples were accumulated, the window index, or which source position was accepted. At least count/ordinal, state, and a matching cursor are required; rolling windows also need prior sample values to slide.
 
-**Câu hỏi 9.** Với hopping `N=4,H=2`, mẫu thứ 3 có thể thuộc mấy cửa sổ?
+**Question 9.** With hopping `N=4,H=2`, how many windows can sample 3 belong to?
 
-**Đáp án:** Nó thuộc `[1,2,3,4]` và `[3,4,5,6]`, tức **hai** cửa sổ theo quy tắc này. Vì có chồng lặp, tổng của các cửa sổ không là tổng event duy nhất.
+**Answer:** It belongs to `[1,2,3,4]` and `[3,4,5,6]`, i.e., **two** windows under these rules. Because of overlap, window totals do not sum to the unique event total.
 
-## 19. Checklist chọn cửa sổ và xác minh giới hạn
+## 19. Checklist for Selecting Windows and Verifying Limits
 
-Trước khi đưa count window vào sản xuất, hãy trả lời rõ:
+Before taking count windows into production, answer clearly:
 
-- **Đơn vị đếm:** thông điệp vật lý, event đã dedup, phép đo hợp lệ, hay bản trạng thái thực thể?
-- **Khóa:** cửa sổ theo tenant, thiết bị, tài khoản hay trên toàn nguồn?
-- **Thứ tự:** dùng source sequence, partition offset hay event-time order? Xử lý tie/reorder ra sao?
-- **Cấu hình:** N, H, tumbling/rolling/hopping và điều kiện phát kết quả đầy/partial?
-- **Ranh giới:** reset khi EOF, phiên, session timeout hay không bao giờ reset?
-- **Dữ liệu muộn:** nhận ở cuối theo thứ tự nguồn, reorder có giới hạn, hay backfill/version?
-- **Bản cập nhật:** sửa/xóa có thay vị trí mẫu cũ, thêm phần tử mới, hay không được phép?
-- **State:** cần `sum/count`, deque N mẫu, dedup ID, TTL và hạn mức số khóa?
-- **Khôi phục:** checkpoint có đủ count, ordinal, buffer, source positions và sink commit?
-- **Phân tán:** ownership theo khóa, rebalance và global ordering có được chốt?
-- **Tài nguyên:** queue/backpressure, hot key, memory và dữ liệu không đến đủ N được quan sát ra sao?
-- **Đối soát:** có test đổi batch size/worker count, replay, duplicate, out-of-order và partial không?
+- **Counting unit:** physical message, deduplicated event, valid measurement, or entity state?
+- **Key:** windowed per tenant, device, account, or globally across the source?
+- **Order:** source sequence, partition offset, or event-time order? How are ties/reordering handled?
+- **Configuration:** N, H, tumbling/rolling/hopping, and full/partial emission rules?
+- **Boundaries:** reset on EOF, session, session timeout, or never reset?
+- **Late data:** append at end in source order, bounded reorder buffer, or backfill/versioning?
+- **Updates:** do edits/deletions replace old slots, append new items, or get disallowed?
+- **State:** `sum/count`, N-sample deque, dedup IDs, TTL, and key-count caps?
+- **Recovery:** do checkpoints cover count, ordinal, buffers, source positions, and sink commits?
+- **Distribution:** are per-key ownership, rebalancing, and global ordering pinned down?
+- **Resources:** how are queues/backpressure, hot keys, memory, and starved keys monitored?
+- **Reconciliation:** have you tested varying batch sizes/worker counts, replays, duplicates, out-of-order arrivals, and partials?
 
-**Kết luận:** **Cửa sổ theo số lượng bản ghi** có ý nghĩa khi cần phân tích **N mẫu theo một thứ tự đã xác định**, không phải khi cần đại diện cho một khoảng thời gian. Tumbling dùng các nhóm N phần tử không chồng, rolling luôn xét N phần tử gần nhất, và hopping tách kích thước khỏi bước nhảy. Trong pipeline DATA_PROCESSING, tính đúng phụ thuộc việc chốt **bản ghi nào được đếm, khóa nào sở hữu thứ tự, xử lý phần dư, retry, late event, state và checkpoint**. Khi hiểu giới hạn đó, ta mới chọn count window phù hợp và bảo toàn kết quả qua Java Collections/Stream API, batch, streaming hoặc xử lý phân tán.
+**Conclusion:** **Count-based windows** make sense when analyzing **N samples under a defined order**, not when representing fixed spans of wall or event time. Tumbling produces non-overlapping groups of N elements, rolling continuously evaluates the last N elements, and hopping decouples window size from step size. In DATA_PROCESSING pipelines, correctness hinges on locking down **which records are counted, which key owns ordering, partials, retries, late events, state, and checkpoints**. Understanding these limits lets you pick count windows appropriately and preserve correctness across Java Collections/Stream API, batch, streaming, and distributed execution.

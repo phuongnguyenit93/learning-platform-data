@@ -1,27 +1,27 @@
-# Upstream, policy và quản lý liên kết Federation trong RabbitMQ
+# Upstreams, Policies, and Managing Federation Links in RabbitMQ
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Khi hai hệ thống dùng những RabbitMQ broker hoặc cluster độc lập, chúng có thể cần trao đổi luồng sự kiện mà không hợp nhất thành một cluster. Chẳng hạn, cụm xử lý đơn hàng tại vùng **East** phát sự kiện, còn cụm **West** cần nhận một phần sự kiện để cập nhật hệ thống báo cáo. RabbitMQ **Federation** cung cấp các liên kết AMQP bất đồng bộ giữa những broker/cluster như vậy và có khả năng kết nối lại khi mạng gián đoạn.
+When two systems run independent RabbitMQ brokers or clusters, they may need to exchange event streams without merging into one cluster. For instance, an order-processing cluster in the **East** region emits events, while a **West** cluster needs a subset of those events to update reporting systems. RabbitMQ **Federation** provides asynchronous AMQP links between such brokers/clusters and can reconnect after network interruptions.
 
-Trong chương **Kết nối nhiều hệ thống** của module RabbitMQ, bài học này tập trung vào **khai báo upstream, chọn tài nguyên bằng policy và quản lý federation links**. Sau khi học, bạn có thể:
+Within the **Multi-System Connectivity** chapter of the RabbitMQ module, this lesson focuses on **declaring upstreams, selecting resources with policies, and managing federation links**. After completing it, you will be able to:
 
-1. Giải thích đúng vai trò **upstream**, **downstream**, **upstream set**, **policy** và **federation link**.
-2. Phân biệt **exchange federation** với **queue federation**, tránh nhầm “sao chép luồng sự kiện” với “di chuyển message theo nơi có consumer”.
-3. Cấu hình upstream và policy theo **virtual host** bằng CLI, kiểm tra link bằng Management UI, CLI và HTTP API.
-4. Tùy chỉnh `ack-mode`, `prefetch-count`, `reconnect-delay`, các tham số dành riêng cho exchange; lựa chọn chính sách kết nối an toàn qua TLS.
-5. Xử lý tình huống link không tạo, link bị shutdown, định tuyến sai, duplicate message và thay đổi upstream mà không làm mất backlog ngoài dự kiến.
+1. Accurately explain the roles of **upstream**, **downstream**, **upstream set**, **policy**, and **federation link**.
+2. Distinguish **exchange federation** from **queue federation**, avoiding confusion between "copying an event stream" and "moving messages toward consumers."
+3. Configure upstreams and policies per **virtual host** via CLI, and inspect links via Management UI, CLI, and HTTP API.
+4. Tune `ack-mode`, `prefetch-count`, `reconnect-delay`, and exchange-specific parameters, and select secure TLS connection policies.
+5. Troubleshoot links not starting, links shutting down, misrouting, duplicate messages, and changing upstreams without unexpectedly losing backlogs.
 
-> **Bối cảnh:** Hệ thống dùng exchange, queue, binding và routing; publisher/consumer được xây dựng bằng Java Client hoặc Spring AMQP. Ví dụ sử dụng RabbitMQ 4.x và Bash trên môi trường thử nghiệm có hai cluster. Cấu hình, quyền truy cập và chi tiết TLS phải được kiểm tra theo phiên bản RabbitMQ/Erlang thực tế.
+> **Context:** Systems use exchanges, queues, bindings, and routing; publishers/consumers are built with Java Client or Spring AMQP. Examples use RabbitMQ 4.x and Bash in a two-cluster test environment. Configurations, permissions, and TLS details must be verified against your actual RabbitMQ/Erlang version.
 
-## 1. Mô hình Federation: kết nối các hệ thống RabbitMQ độc lập
+## 1. The Federation Model: Connecting Independent RabbitMQ Systems
 
-Federation dùng **AMQP 0-9-1 links** để đưa message từ một điểm nguồn sang broker khác. Các broker không cần thuộc cùng cluster, không cần cùng cấu hình người dùng/vhost, và có thể ở những vùng mạng hoặc môi trường quản trị khác nhau.
+Federation uses **AMQP 0-9-1 links** to carry messages from a source to another broker. Brokers do not need to belong to the same cluster, share user/vhost configurations, or reside in the same network or administrative domain.
 
 ```text
-                    VÙNG EAST                               VÙNG WEST
+                    EAST REGION                             WEST REGION
                 RabbitMQ cluster A                      RabbitMQ cluster B
-                 (UPSTREAM)                              (DOWNSTREAM)
+                  (UPSTREAM)                              (DOWNSTREAM)
 
 Publisher Java/Spring -----> exchange                      exchange
                               federated.orders.events      federated.orders.events
@@ -32,69 +32,69 @@ Publisher Java/Spring -----> exchange                      exchange
                                                                                  |
                                                                          West consumer
 
-                                     Chiều message: EAST → WEST
-                         Upstream + policy + link được cấu hình tại WEST
+                                     Message direction: EAST → WEST
+                         Upstream + policy + link are configured on WEST
 ```
 
-**Downstream** là phía chủ động cấu hình federation: nó khai báo upstream kết nối tới đâu, tài nguyên nào sẽ liên kết và khởi động link. **Upstream** là phía được link truy cập để lấy message. Một broker có thể vừa là upstream trong một luồng, vừa là downstream trong luồng khác; thuật ngữ mô tả **quan hệ của từng link**, không phải vai trò cố định của máy chủ.
+**Downstream** is the side actively configuring federation: it declares which upstream to connect to, which resources to link, and starts the link. **Upstream** is the side the link accesses to pull messages. A single broker can act as upstream in one flow and downstream in another; the terms describe **the relationship of each individual link**, not fixed server roles.
 
-Federation khác với RabbitMQ clustering:
+Federation differs from RabbitMQ clustering:
 
-| Đặc điểm | RabbitMQ cluster | RabbitMQ Federation |
+| Feature | RabbitMQ Cluster | RabbitMQ Federation |
 | --- | --- | --- |
-| Quan hệ giữa broker | Các node thuộc cùng cluster | Broker/cluster **độc lập** kết nối qua AMQP |
-| Metadata vhost/exchange/queue/user | Quản lý trong cùng cluster | Không tự đồng bộ toàn bộ metadata giữa hai hệ thống |
-| Mục đích | Chia sẻ topology, quản trị và hỗ trợ replica trong cluster | Sao chép luồng exchange hoặc di chuyển message queue giữa các hệ thống |
-| Khi mất kết nối mạng | Có thể xảy ra network partition, ảnh hưởng quorum/cluster | Link có thể tạm ngắt và thử kết nối lại; các broker tiếp tục hoạt động độc lập |
-| Khả năng chịu lỗi | Theo loại queue/stream và số replica | Theo semantics của từng federation link và tài nguyên nguồn/đích |
-| Tránh dữ liệu trùng | Vẫn phải xử lý ở ứng dụng khi redelivery | Cần idempotency, đặc biệt khi link reconnect hoặc topology có nhiều đường |
+| Relationship between brokers | Nodes belong to the same cluster | **Independent** brokers/clusters connected via AMQP |
+| Vhost/exchange/queue/user metadata | Managed within the same cluster | Does not automatically sync all metadata between two systems |
+| Purpose | Share topology, administration, and support intra-cluster replicas | Copy exchange streams or move queued messages across systems |
+| On network outage | Can cause network partitions affecting quorum/cluster | Links can disconnect and retry reconnecting; brokers keep operating independently |
+| Fault tolerance | Per queue/stream type and replica count | Per each federation link's semantics and source/destination resources |
+| Duplicate avoidance | Applications must still handle redeliveries | Requires idempotency, especially during link reconnects or multi-path topologies |
 
-Federation **không** mặc định làm disaster recovery tức thì cho toàn bộ cluster và **không** bảo đảm message được chuyển theo mô hình exactly once. Exchange federation chỉ truyền những message phù hợp với binding/routing quan tâm; queue federation hướng tới chuyển message phục vụ consumer tại nơi cần.
+Federation does **not** provide instant cluster-wide disaster recovery by default, nor does it guarantee exactly-once message delivery. Exchange federation transmits messages matching interested bindings/routes; queue federation moves messages to serve consumers where needed.
 
-## 2. Bốn thành phần cốt lõi: upstream → upstream set → policy → link
+## 2. Four Core Components: Upstream → Upstream Set → Policy → Link
 
-| Thành phần | Định nghĩa | Ví dụ | Khi nào có tác dụng? |
+| Component | Definition | Example | When Does It Take Effect? |
 | --- | --- | --- | --- |
-| **Upstream** | Runtime parameter mô tả endpoint AMQP nguồn và các tham số link | `east-orders`: URI, `ack-mode`, `reconnect-delay` | Khi được một policy/upstream set tham chiếu |
-| **Upstream set** | Nhóm gồm một hoặc nhiều upstream, cũng được lưu dưới dạng runtime parameter | `regional-sources` chứa `east-orders`, `central-orders` | Khi policy chọn `federation-upstream-set` tương ứng |
-| **Policy** | Quy tắc trong vhost, chọn exchange hoặc queue theo regex và nối chúng với upstream/upstream set | `federate-orders` khớp `^federated\.orders\.events$` | Khi tài nguyên thật tồn tại, regex khớp và policy đang có hiệu lực |
-| **Federation link** | Tiến trình/kết nối thực tế dùng AMQP để trao đổi message với upstream | Link của exchange `federated.orders.events` tới `east-orders` | Khi đủ upstream + policy + tài nguyên + khả năng kết nối và quyền truy cập |
+| **Upstream** | Runtime parameter describing the source AMQP endpoint and link parameters | `east-orders`: URI, `ack-mode`, `reconnect-delay` | When referenced by a policy/upstream set |
+| **Upstream set** | Group of one or more upstreams, also stored as a runtime parameter | `regional-sources` containing `east-orders`, `central-orders` | When a policy selects the corresponding `federation-upstream-set` |
+| **Policy** | Vhost-scoped rule matching exchanges or queues by regex and binding them to an upstream/upstream set | `federate-orders` matching `^federated\.orders\.events$` | When the real resource exists, regex matches, and the policy is effective |
+| **Federation link** | Actual process/connection using AMQP to exchange messages with upstream | Link for exchange `federated.orders.events` to `east-orders` | When upstream + policy + resource + network connectivity + permissions are all satisfied |
 
-Vì **upstream** và **policy** là metadata theo **virtual host**, nếu cấu hình upstream trong vhost `orders-prod` thì policy trong vhost `billing-prod` không tự nhìn thấy nó. Đối với một downstream cluster, runtime parameters/policies được chia sẻ trong phạm vi cluster qua metadata, nhưng plugin Federation phải được kích hoạt trên các node phù hợp.
+Because **upstreams** and **policies** are scoped per **virtual host**, configuring an upstream in vhost `orders-prod` will not make it visible to a policy in vhost `billing-prod`. On a multi-node downstream cluster, runtime parameters/policies are shared across the cluster via metadata, though the Federation plugin must be enabled on the relevant nodes.
 
-Một sai lầm rất phổ biến là chỉ tạo upstream và kỳ vọng message chảy ngay. **Chỉ khai báo upstream không khởi động federation link**: phải có policy hiệu lực trên một exchange/queue thực sự tồn tại.
+A very common mistake is creating only an upstream and expecting messages to flow immediately. **Declaring an upstream alone does not start a federation link**: an effective policy must match a real, existing exchange or queue.
 
-### 2.1. Upstream set ngầm định `all`
+### 2.1. The Implicit `all` Upstream Set
 
-RabbitMQ có sẵn upstream set tên `all` trong mỗi vhost. Nó bao gồm **tất cả upstream được khai báo trong vhost ấy**:
+RabbitMQ predefines an upstream set named `all` in every vhost. It includes **every upstream declared in that vhost**:
 
 ```json
 {"federation-upstream-set":"all"}
 ```
 
-Cách này thuận tiện cho lab và hệ thống đơn giản. Với production, khi bổ sung một upstream mới, policy dùng `all` sẽ có thể tạo thêm links cho mọi resource khớp policy. Nếu muốn kiểm soát nguồn nào tham gia từng luồng, nên tham chiếu upstream cụ thể hoặc **upstream set có tên rõ ràng**.
+This is convenient for labs and simple setups. In production, adding a new upstream later will cause a policy using `all` to spin up new links for every matching resource. To control exactly which sources feed each stream, reference a specific upstream or an **explicitly named upstream set**.
 
-### 2.2. Không trộn hai khóa trong cùng policy
+### 2.2. Do Not Mix Both Keys in One Policy
 
-Hai cách chọn nguồn là **loại trừ nhau**:
+The two source-selection keys are **mutually exclusive**:
 
 ```json
 {"federation-upstream":"east-orders"}
 ```
 
-hoặc:
+or:
 
 ```json
 {"federation-upstream-set":"regional-sources"}
 ```
 
-Không đặt đồng thời `federation-upstream` và `federation-upstream-set` trong cùng một policy. Việc nhiều policy cùng khớp tài nguyên cũng không khiến RabbitMQ hợp nhất các định nghĩa: **policy có priority cao nhất thắng**; nếu priority bằng nhau, kết quả chọn không xác định.
+Do not place both `federation-upstream` and `federation-upstream-set` in the same policy. Having multiple policies match a resource does not merge their definitions either: **the highest-priority policy wins**; if priorities tie, selection is indeterminate.
 
-## 3. Chọn exchange federation hay queue federation
+## 3. Choosing Exchange Federation vs. Queue Federation
 
-### 3.1. Exchange federation: sao chép một luồng message theo binding
+### 3.1. Exchange Federation: Copying a Message Stream by Binding
 
-Exchange federation đưa những message đi qua **upstream exchange** đến một **downstream exchange**. Downstream exchange định tuyến message tới các queue cục bộ theo binding của chính downstream. Federation cố gắng truyền thông tin binding phù hợp từ downstream lên upstream để chỉ lấy message đang được downstream quan tâm.
+Exchange federation forwards messages passing through an **upstream exchange** to a **downstream exchange**. The downstream exchange routes messages to local queues according to downstream bindings. Federation attempts to propagate matching binding details from downstream to upstream so it only pulls messages downstream actually wants.
 
 ```text
 East publisher ---> East exchange: federated.orders.events
@@ -112,76 +112,76 @@ East publisher ---> East exchange: federated.orders.events
                     West queue / consumer
 ```
 
-**Điều cần nhớ:**
+**Points to remember:**
 
-- Exchange cùng tên và loại phù hợp phải được khai báo trên các cluster theo topology dự kiến. Có thể cấu hình `exchange` trong upstream để chỉ rõ tên exchange nguồn khác tên downstream.
-- Link xử lý message theo định tuyến/binding; **không nhất thiết copy mọi message** đã publish vào exchange nguồn.
-- Binding được đồng bộ **bất đồng bộ**. Ngay sau khi thêm binding mới có thể có độ trễ trước khi upstream bắt đầu gửi đúng tập message.
-- Exchange federation dùng **internal upstream queue** để đệm message trong nguồn; có các tham số riêng như `expires`, `message-ttl`, `queue-type` và `resource-cleanup-mode`.
-- `max-hops` giới hạn số federation links một message có thể đi qua (mặc định `1`). Có kiểm soát vòng lặp, nhưng **nhiều đường độc lập vẫn có thể tạo bản sao**.
-- Default exchange (tên rỗng) và internal exchange không phải đối tượng để federation theo cơ chế này.
+- Exchanges with expected names and compatible types must be declared on the respective clusters per topology. You can configure `exchange` in the upstream definition to specify a source exchange name different from downstream.
+- The link transfers messages per routing/bindings; it **does not necessarily copy every message** published to the source exchange.
+- Bindings sync **asynchronously**. Right after adding a new binding, there may be a delay before upstream begins sending that subset of messages.
+- Exchange federation uses an **internal upstream queue** to buffer messages at the source; it has dedicated options such as `expires`, `message-ttl`, `queue-type`, and `resource-cleanup-mode`.
+- `max-hops` limits how many federation links a message can traverse (default `1`). Loop controls exist, yet **multiple independent paths can still produce duplicates**.
+- The default exchange (empty name) and internal exchanges are not valid targets for exchange federation.
 
-**Dùng exchange federation** khi East phát các domain events (`orders.created`, `orders.paid`) và West cần một bản luồng sự kiện để cập nhật reporting, cache hoặc hệ thống tích hợp độc lập.
+**Use exchange federation** when East emits domain events (`orders.created`, `orders.paid`) and West needs a copy of the event stream to update reporting, caches, or independent integration systems.
 
-### 3.2. Queue federation: di chuyển message về nơi có consumer
+### 3.2. Queue Federation: Moving Messages to Where Consumers Are
 
-Queue federation kết nối các **queue tương ứng** ở các broker/cluster. Các queue là những peer logic; link kéo message từ queue upstream khi phía upstream **không có consumer cục bộ** và downstream cần phục vụ consumer của mình. Nó ưu tiên **consumer tại nơi message đang được lưu**, thay vì phát bản sao sự kiện cho mọi vùng.
+Queue federation connects **corresponding queues** across brokers/clusters. The queues act as logical peers; the link pulls messages from the upstream queue when upstream **lacks local consumers** and downstream needs to feed its own consumers. It prioritizes **consumers at the site where the message currently resides**, rather than broadcasting event copies to every region.
 
-Khác biệt quan trọng:
+Key differences:
 
-| Vấn đề | Exchange federation | Queue federation |
+| Aspect | Exchange Federation | Queue Federation |
 | --- | --- | --- |
-| Đối tượng chính | Exchange và downstream bindings | Queue và nhu cầu consumer |
-| Message | **Sao chép dòng message phù hợp** sang hệ thống khác | **Di chuyển** message để phục vụ consumer ở broker khác |
-| Dữ liệu có thể được xử lý ở cả hai vùng? | Có thể, nếu các vùng có queue nhận bản sao riêng | Một message từ queue nguồn được di chuyển, không phải broadcast cho mọi consumer |
-| Propagate bindings upstream | Có, có thể có độ trễ | **Không** |
-| `basic.get` ở downstream khi queue local trống | Theo queue cục bộ đã có message | **Không** kéo message từ upstream qua federation chỉ vì `basic.get` |
-| Phù hợp với | Luồng sự kiện đa hệ thống, reporting | Consumer phân tán, cân bằng công việc theo nơi có nhu cầu |
-| Giới hạn hop | Có `max-hops` cho exchange links | Không áp dụng `max-hops` theo cùng cơ chế |
+| Primary target | Exchange and downstream bindings | Queue and consumer demand |
+| Messages | **Copies matching message stream** to another system | **Moves** messages to serve consumers on another broker |
+| Can data be processed in both regions? | Yes, if regions have separate receiving queues | A message from the source queue is moved, not broadcast to all consumers |
+| Propagate bindings upstream | Yes, with possible delay | **No** |
+| `basic.get` on downstream when local queue is empty | Reads only messages already in local queue | **Does not** pull messages from upstream via federation for `basic.get` |
+| Best fit for | Multi-system event streams, reporting | Distributed consumers, work balancing where capacity exists |
+| Hop limits | Has `max-hops` for exchange links | Does not apply `max-hops` by the same mechanism |
 
-**Dùng queue federation** khi các worker ở nhiều nơi phục vụ một hàng đợi logic và muốn ưu tiên tiêu thụ message tại chỗ. Nếu yêu cầu là copy một event tới nhiều hệ thống độc lập, chọn exchange federation thay vì cho rằng queue federation sẽ fan-out.
+**Use queue federation** when workers in multiple sites serve one logical queue and prefer local consumption. If the goal is copying an event to multiple independent systems, choose exchange federation instead of expecting queue federation to fan out.
 
-## 4. Chuẩn bị cho ví dụ liên kết hai vùng
+## 4. Preparing for a Two-Region Link Example
 
-Ví dụ dưới đây cấu hình **downstream West** nhận sự kiện từ **upstream East** qua exchange federation. Giả sử:
+The following example configures **downstream West** to receive events from **upstream East** via exchange federation. Assume:
 
-| Thành phần | East (upstream) | West (downstream) |
+| Component | East (upstream) | West (downstream) |
 | --- | --- | --- |
 | Broker/cluster | `rmq-east.internal` | `rmq-west.internal` |
-| Virtual host | `orders-prod` | `orders-prod` (hai vhost độc lập) |
-| Exchange loại `topic` | `federated.orders.events` | `federated.orders.events` |
-| Queue | Do ứng dụng East tự quản lý | `west.orders.projector.q` |
-| Routing key minh họa | `orders.created` | Binding `orders.created` |
-| Tài khoản Federation | `fed_link_west` có quyền cần thiết ở East | Runtime parameter ở West chứa URI tới East |
+| Virtual host | `orders-prod` | `orders-prod` (two independent vhosts) |
+| `topic` exchange | `federated.orders.events` | `federated.orders.events` |
+| Queue | Managed by East apps | `west.orders.projector.q` |
+| Illustrative routing key | `orders.created` | Binding `orders.created` |
+| Federation account | `fed_link_west` with needed rights on East | Runtime parameter on West holding URI to East |
 
-### 4.1. Bật plugin trên downstream
+### 4.1. Enable Plugins on Downstream
 
-Trên **các node RabbitMQ của cluster West**:
+On the **RabbitMQ nodes of cluster West**:
 
 ```bash
-# Kích hoạt federation core
+# Enable federation core
 rabbitmq-plugins enable rabbitmq_federation
 
-# Nếu dùng Management UI, bật phần mở rộng để xem cấu hình/link
+# If using Management UI, enable extension to inspect config/links
 rabbitmq-plugins enable rabbitmq_federation_management
 
-# Xem plugin đã bật
+# List enabled plugins
 rabbitmq-plugins list -e
 ```
 
-Khi chạy một RabbitMQ cluster, nên bật Federation plugin **trên tất cả node của downstream cluster** để link có thể chạy và failover đúng. Upstream East phải cho phép kết nối AMQP tới vhost và tài nguyên cần lấy; upstream không cần khai báo policy federation chỉ để đóng vai trò nguồn.
+When running a RabbitMQ cluster, enable the Federation plugin **on all nodes of the downstream cluster** so links can run and fail over properly. Upstream East must allow AMQP connections to the vhost and target resources; upstream does not need federation policies just to serve as a source.
 
-### 4.2. Điều kiện truy cập và topology
+### 4.2. Access and Topology Prerequisites
 
-Trước khi cấu hình, bảo đảm:
+Before configuring, ensure:
 
-1. DNS `rmq-east.internal` phân giải từ West; TCP 5671 thông nếu dùng `amqps://`. Đây là **AMQP port** của source, không phải Erlang distribution của một RabbitMQ cluster.
-2. Vhost `orders-prod` tồn tại trên East/West; **hai vhost độc lập** dù trùng tên. Trong URI, path sau host xác định **vhost ở East**.
-3. User `fed_link_west` ở East có quyền tối thiểu cần thiết trên exchange và tài nguyên phụ trợ do federation link tạo. Với exchange federation, link có thể cần khai báo/bind/consume một **internal queue** ở upstream.
-4. `federated.orders.events` đã được khai báo ở cả hai bên với exchange type phù hợp. West có queue và binding nhận `orders.created`; nếu chưa có binding downstream, liên kết có thể chạy nhưng chưa chuyển message theo kỳ vọng.
-5. Đối với production, sử dụng TLS với CA hợp lệ và xác minh danh tính server; bảo vệ credential/secret của upstream URI.
+1. DNS `rmq-east.internal` resolves from West; TCP 5671 is reachable if using `amqps://`. This is the source's **AMQP port**, not Erlang distribution for clustering.
+2. Vhost `orders-prod` exists on both East and West; these are **two independent vhosts** despite sharing a name. In the URI, the path after the host identifies the **vhost on East**.
+3. User `fed_link_west` on East has the minimum permissions needed on the exchange and auxiliary resources created by the federation link. For exchange federation, the link may need to declare/bind/consume an **internal queue** on upstream.
+4. `federated.orders.events` is declared on both sides with matching exchange types. West has a queue and binding for `orders.created`; without a downstream binding, the link may run without transferring expected messages.
+5. In production, use TLS with a valid CA and server identity verification; protect upstream URI credentials/secrets.
 
-Ví dụ phía West dùng Spring AMQP để khai báo exchange, queue và binding cục bộ:
+Example on West using Spring AMQP to declare the local exchange, queue, and binding:
 
 ```java
 import org.springframework.amqp.core.Binding;
@@ -217,15 +217,15 @@ public class WestOrdersTopology {
 }
 ```
 
-Ở phía East, ứng dụng producer tự khai báo exchange tương ứng và gửi event tới đó. Cấu hình Spring trên chỉ tạo topology **trong vhost mà West Spring app đang kết nối**, không tự cấp quyền hoặc khai báo exchange trên East.
+On the East side, the producer app declares its own corresponding exchange and sends events there. The Spring configuration above only creates topology **in the vhost to which the West Spring app connects**; it does not grant permissions or declare exchanges on East.
 
-## 5. Khai báo upstream trên downstream
+## 5. Declaring an Upstream on Downstream
 
-### 5.1. Tạo upstream với `rabbitmqctl set_parameter`
+### 5.1. Creating an Upstream with `rabbitmqctl set_parameter`
 
-Upstream phải được khai báo **trên West**, trong đúng vhost `orders-prod`. Bản chất là runtime parameter có component `federation-upstream` và giá trị JSON.
+The upstream must be declared **on West**, in the exact vhost `orders-prod`. It is a runtime parameter with component `federation-upstream` and a JSON value.
 
-Ví dụ trình bày cấu trúc JSON mà RabbitMQ mong đợi:
+Example illustrating the JSON structure RabbitMQ expects:
 
 ```json
 {
@@ -237,14 +237,14 @@ Ví dụ trình bày cấu trúc JSON mà RabbitMQ mong đợi:
 }
 ```
 
-**Không đưa mật khẩu thật vào file Markdown, repository hoặc shell history.** Trong môi trường thật, chuỗi URI được cấp qua secrets manager; cần percent-encode username/password/vhost nếu chứa ký tự đặc biệt theo quy tắc AMQP URI. Cấu hình TLS của Erlang AMQP client được sử dụng bởi Federation (CA, peer verification, và keypair khi phiên bản runtime yêu cầu) phải được thiết lập theo tài liệu RabbitMQ; chỉ đổi `amqp` thành `amqps` chưa đủ để xác minh server.
+**Never place real passwords in Markdown files, repositories, or shell history.** In real environments, the URI string is provided by a secrets manager; percent-encode username/password/vhost if they contain special characters per AMQP URI rules. TLS settings for the Erlang AMQP client used by Federation (CA, peer verification, and keypair when required by runtime version) must be configured per RabbitMQ documentation; changing `amqp` to `amqps` alone is not enough for server verification.
 
-Ví dụ Bash dùng `jq` để tạo JSON hợp lệ từ biến URI đã được nạp an toàn vào môi trường của thao tác quản trị:
+Bash example using `jq` to produce valid JSON from a URI variable loaded securely into the admin environment:
 
 ```bash
-# Chạy trên DOWNSTREAM West.
-# FEDERATION_UPSTREAM_URI được cung cấp từ nguồn secret tin cậy;
-# giá trị chứa thông tin truy cập East, không in ra terminal/log.
+# Run on DOWNSTREAM West.
+# FEDERATION_UPSTREAM_URI is supplied by a trusted secret source;
+# it contains East access credentials, so do not print it to terminal/logs.
 test -n "${FEDERATION_UPSTREAM_URI:-}" || {
   echo "Missing FEDERATION_UPSTREAM_URI"
   exit 1
@@ -262,21 +262,21 @@ rabbitmqctl -p orders-prod set_parameter \
   federation-upstream east-orders "$UPSTREAM_DEF"
 ```
 
-`jq` được dùng để JSON-escape giá trị URI, tránh lỗi cú pháp khi URI có dấu `&`, `?` hay ký tự đặc biệt. Các lệnh trên minh họa cơ chế: **argument dòng lệnh và runtime parameters có thể chứa thông tin nhạy cảm**; vận hành thật cần công cụ quản lý secrets, quyền admin hạn chế và chính sách không lưu payload vào log/shell tracing.
+`jq` JSON-escapes the URI value, preventing syntax errors if the URI contains `&`, `?`, or special characters. These commands illustrate the mechanism: **command-line arguments and runtime parameters can hold sensitive information**; real operations require secret management tools, restricted admin access, and policies keeping secrets out of logs and shell tracing.
 
-Giải thích các khóa:
+Key explanations:
 
-- `uri`: AMQP URI tới **upstream**. Có thể là một chuỗi hoặc mảng URI của **những node trong cùng một upstream cluster** để tăng khả năng reconnect.
-- `ack-mode = on-confirm`: link chỉ xác nhận message với upstream sau khi downstream đã gửi confirm; đây là mặc định ưu tiên an toàn dữ liệu.
-- `prefetch-count = 200`: giới hạn message đang trên link chưa được ack; giảm áp lực RAM so với mức mặc định `1000` nhưng có thể giảm throughput.
-- `reconnect-delay = 5`: thời gian chờ 5 giây giữa các lần reconnect; mặc định là `1` giây.
-- `max-hops = 1`: dành cho **exchange federation**, ngăn truyền message qua quá một link; mặc định là `1`.
+- `uri`: AMQP URI to **upstream**. Can be a single string or an array of URIs for **nodes in the same upstream cluster** to improve reconnect availability.
+- `ack-mode = on-confirm`: the link acknowledges a message to upstream only after downstream sends a confirm; this is the default favoring data safety.
+- `prefetch-count = 200`: caps unacked messages on the link; reduces RAM pressure compared to the `1000` default, though it may lower throughput.
+- `reconnect-delay = 5`: 5-second wait between reconnect attempts; default is `1` second.
+- `max-hops = 1`: for **exchange federation**, prevents messages from traversing more than one link; default is `1`.
 
-Một upstream tên `east-orders` chỉ được định nghĩa trong vhost West hiện tại. Tên đó không phải hostname, cũng không tự tạo federation link khi policy chưa tồn tại.
+An upstream named `east-orders` is defined only inside the current West vhost. That name is not a hostname and will not start a federation link until a matching policy exists.
 
-### 5.2. Một upstream có nhiều URI và nhiều upstream độc lập
+### 5.2. One Upstream with Multiple URIs vs. Multiple Independent Upstreams
 
-Hai trường hợp khác nhau:
+Two distinct cases:
 
 ```json
 {
@@ -288,27 +288,27 @@ Hai trường hợp khác nhau:
 }
 ```
 
-Các URI trong **một upstream** ở trên chỉ đến những node **cùng cluster East**. Khi thử kết nối lại, link chọn một URI trong danh sách; đây là các endpoint thay thế của một nguồn, **không** phải yêu cầu lấy message đồng thời hai lần.
+The URIs in **this single upstream** point to nodes in **the same East cluster**. On reconnect, the link picks one URI from the list; these are alternate endpoints for one source, **not** a request to pull every message twice concurrently.
 
-Nếu East và Central là **hai cluster độc lập** cùng phát sự kiện, phải tạo **hai upstream khác nhau** (`east-orders` và `central-orders`), rồi chọn hai upstream đó bằng upstream set. Không gộp URI của hai cluster độc lập vào một danh sách trong một upstream.
+If East and Central are **two independent clusters** emitting events, you must create **two distinct upstreams** (`east-orders` and `central-orders`) and select both via an upstream set. Do not combine URIs of two independent clusters into a single upstream's URI list.
 
-### 5.3. Xem upstream đã khai báo
+### 5.3. Inspecting Declared Upstreams
 
 ```bash
-# Chạy trên West; có thể thấy URI nhạy cảm trong output!
+# Run on West; sensitive URIs may appear in output!
 rabbitmqctl -p orders-prod list_parameters
 
-# Có thể xem runtime parameters từ công cụ diagnostics
+# View runtime parameters from diagnostics tool
 rabbitmq-diagnostics list_parameters --formatter=pretty_table
 ```
 
-Khi chụp log/screenshot hoặc gửi kết quả đi hỗ trợ, **che username, password và secret trong upstream URI**. Việc parameter xuất hiện trong danh sách chỉ chứng minh **cấu hình đã được lưu**, chưa chứng minh link đang chạy.
+When taking screenshots or sharing logs for support, **redact usernames, passwords, and secrets in upstream URIs**. Seeing the parameter in the list only proves **configuration is stored**, not that a link is running.
 
-## 6. Tạo federation policy để khởi động link
+## 6. Creating a Federation Policy to Start the Link
 
-### 6.1. Chọn chính xác exchange và upstream
+### 6.1. Targeting the Exact Exchange and Upstream
 
-Trong vhost `orders-prod` của **West**, tạo policy áp dụng cho đúng exchange:
+In West's `orders-prod` vhost, create a policy applying to the exact exchange:
 
 ```bash
 rabbitmqctl -p orders-prod set_policy \
@@ -317,45 +317,45 @@ rabbitmqctl -p orders-prod set_policy \
   --priority 10 --apply-to exchanges
 ```
 
-Ý nghĩa từng phần:
+Breakdown of each part:
 
-| Thành phần | Giá trị | Ý nghĩa |
+| Component | Value | Meaning |
 | --- | --- | --- |
-| Policy name | `federate-orders` | Nhận diện policy để sửa/xóa |
-| Regex | `^federated\.orders\.events$` | Chỉ khớp một exchange có tên chính xác `federated.orders.events` |
-| Definition | `{"federation-upstream":"east-orders"}` | Sử dụng upstream cụ thể đã khai báo |
-| Priority | `10` | Nếu nhiều policy khớp, policy có priority **cao nhất** thắng |
-| Apply to | `exchanges` | Chỉ áp dụng cho exchange, tránh vô tình federation queue |
+| Policy name | `federate-orders` | Identifies the policy for updates/removal |
+| Regex | `^federated\.orders\.events$` | Matches only an exchange named exactly `federated.orders.events` |
+| Definition | `{"federation-upstream":"east-orders"}` | Uses the specific declared upstream |
+| Priority | `10` | If multiple policies match, the **highest** priority wins |
+| Apply to | `exchanges` | Applies only to exchanges, avoiding accidentally federating queues |
 
-Policy sẽ có hiệu lực trên exchange phù hợp, khiến Federation tạo link giữa downstream resource và upstream. Nếu **không có exchange matching**, danh sách link có thể trống dù policy và upstream đều hợp lệ.
+The policy takes effect on matching exchanges, causing Federation to establish links between downstream resources and upstream. If **no exchange matches**, the link list can remain empty even when both the policy and upstream are valid.
 
-Kiểm tra:
+Verify:
 
 ```bash
 rabbitmqctl -p orders-prod list_policies
 rabbitmqctl -p orders-prod list_exchanges name type durable policy
 
-# Link trên node mà CLI đang hướng tới; không phải tất cả node cluster
+# Links on the node targeted by CLI; not all cluster nodes
 rabbitmqctl federation_status
 ```
 
-### 6.2. Dùng upstream set có tên
+### 6.2. Using a Named Upstream Set
 
-Khi West cần nhận từ **hai cluster độc lập**, sau khi đã định nghĩa hai upstream `east-orders` và `central-orders`:
+When West must receive from **two independent clusters**, after defining `east-orders` and `central-orders`:
 
 ```bash
-# Định nghĩa nhóm các upstream trong vhost West
+# Define the group of upstreams in West's vhost
 rabbitmqctl -p orders-prod set_parameter federation-upstream-set \
   regional-sources '[{"upstream":"east-orders"},{"upstream":"central-orders"}]'
 
-# Cập nhật policy đã tồn tại: thay bằng upstream set có tên
+# Update existing policy to use the named upstream set
 rabbitmqctl -p orders-prod set_policy \
   federate-orders '^federated\.orders\.events$' \
   '{"federation-upstream-set":"regional-sources"}' \
   --priority 10 --apply-to exchanges
 ```
 
-Nếu muốn dùng **mọi** upstream trong vhost thay vì nhóm có tên:
+If you want to use **all** upstreams in the vhost instead of a named group:
 
 ```bash
 rabbitmqctl -p orders-prod set_policy \
@@ -364,11 +364,11 @@ rabbitmqctl -p orders-prod set_policy \
   --priority 10 --apply-to exchanges
 ```
 
-**Không chạy cả ba biến thể để sử dụng đồng thời**: chúng là những lần cập nhật **cùng một policy**. Lựa chọn `all` cần xét khả năng bổ sung upstream sau này làm xuất hiện liên kết và message từ một nguồn ngoài dự kiến.
+**Do not run all three variants intending to use them simultaneously**: they are updates to **the same policy**. Using `all` requires considering that adding another upstream later will create new links and pull messages from an unintended source.
 
-### 6.3. Policy cho queue federation
+### 6.3. Policy for Queue Federation
 
-Nếu bài toán là **chuyển message phục vụ consumer phân tán** qua queue federation, chọn đúng loại tài nguyên và queue thực tế tồn tại:
+If the goal is **moving messages for distributed consumers** via queue federation, choose the right resource type and an actual existing queue:
 
 ```bash
 rabbitmqctl -p orders-prod set_policy \
@@ -377,13 +377,13 @@ rabbitmqctl -p orders-prod set_policy \
   --priority 10 --apply-to queues
 ```
 
-Điểm khác so với exchange example: `--apply-to queues` thay cho `exchanges`, và link sẽ chọn upstream queue (mặc định cùng tên với downstream queue) để tiêu thụ khi đáp ứng điều kiện của queue federation. Queue federation **không truyền binding upstream** như exchange federation và **không tạo thêm bản broadcast** cho mỗi downstream.
+Difference from the exchange example: `--apply-to queues` instead of `exchanges`, and the link selects an upstream queue (defaulting to the same name as the downstream queue) to consume from when queue federation conditions are met. Queue federation **does not propagate upstream bindings** like exchange federation and **does not create broadcast copies** for every downstream.
 
-### 6.4. Khi queue đã có policy TTL hoặc dead-letter
+### 6.4. When a Queue Already Has a TTL or Dead-Letter Policy
 
-RabbitMQ thường chọn **một user policy có hiệu lực** cho mỗi tài nguyên. Nếu queue `federated.worker.jobs` đang có TTL policy với priority cao hơn, một federation policy priority thấp hơn có thể không bao giờ được áp dụng.
+RabbitMQ normally selects **one effective user policy** per resource. If queue `federated.worker.jobs` already has a TTL policy with higher priority, a lower-priority federation policy will never take effect.
 
-Với các thuộc tính hỗ trợ được cấu hình bằng policy, hãy **kết hợp trong một policy phù hợp** khi thực sự cần:
+For attributes supported via policy, **combine them in a single appropriate policy** when needed:
 
 ```bash
 rabbitmqctl -p orders-prod set_policy \
@@ -392,92 +392,92 @@ rabbitmqctl -p orders-prod set_policy \
   --priority 10 --apply-to queues
 ```
 
-`message-ttl = 60000` ở đây là **TTL của message trong downstream queue**, khác với khóa upstream `message-ttl` trong **exchange federation** dùng điều chỉnh message ở internal upstream queue. Đừng nhầm hai tầng cấu hình.
+`message-ttl = 60000` here is the **TTL of messages in the downstream queue**, different from the `message-ttl` upstream key in **exchange federation**, which governs messages inside the internal upstream queue. Do not confuse these two configuration layers.
 
-Không nên tạo các policy `--apply-to all` trên regex quá rộng để “bảo đảm federation hoạt động”: hành động đó có thể ảnh hưởng exchange và queue không dự kiến.
+Avoid creating `--apply-to all` policies with overly broad regexes just to "make sure federation works": that can affect unintended exchanges and queues.
 
-## 7. Điều chỉnh liên kết: throughput, bảo toàn dữ liệu và vòng lặp
+## 7. Tuning Links: Throughput, Data Safety, and Loops
 
-Các giá trị trong upstream definition quyết định liên kết chịu tải như thế nào.
+Values in the upstream definition determine how the link handles load.
 
-### 7.1. `ack-mode` quyết định điểm upstream được ack
+### 7.1. `ack-mode` Determines When Upstream Is Acked
 
-| Chế độ | Khi link ack message trên upstream | Ưu điểm | Rủi ro |
+| Mode | When Link Acks Upstream Message | Pros | Risks |
 | --- | --- | --- | --- |
-| **`on-confirm`** (mặc định) | Sau khi downstream xác nhận đã nhận publish | Giảm nguy cơ mất message khi link/broker lỗi | Có thể xảy ra **duplicate** nếu downstream đã confirm nhưng ack upstream thất lạc; throughput có thể thấp hơn |
-| **`on-publish`** | Sau khi gửi publish xuống downstream, trước khi có confirm | Giảm thời gian chờ | Có thể mất message nếu downstream không lưu được nhưng upstream đã ack |
-| **`no-ack`** | Không sử dụng consumer acknowledgements cho luồng lấy message | Tốc độ cao nhất trong một số tình huống | Có thể mất message khi network/link/broker lỗi |
+| **`on-confirm`** (default) | After downstream confirms receipt of publish | Reduces message loss on link/broker failures | **Duplicates** can occur if downstream confirmed but upstream ack was lost; throughput may be lower |
+| **`on-publish`** | After sending publish to downstream, before confirm arrives | Reduces wait time | Can lose messages if downstream fails to persist after upstream already acked |
+| **`no-ack`** | No consumer acknowledgements used for fetching messages | Highest throughput in some cases | Can lose messages on network/link/broker faults |
 
-**Khuyến nghị cho luồng sự kiện nghiệp vụ quan trọng:** bắt đầu bằng `on-confirm`, kết hợp consumer idempotent và đo throughput/latency trước khi thay đổi. `on-confirm` chỉ thiết lập ranh giới xác nhận **giữa các broker**; ứng dụng producer ở East và consumer ở West vẫn cần publisher confirms, consumer acknowledgements và xử lý retry riêng.
+**Recommendation for critical business event streams:** start with `on-confirm`, pair with idempotent consumers, and measure throughput/latency before changing. `on-confirm` only sets the confirmation boundary **between brokers**; producers on East and consumers on West still need their own publisher confirms, consumer acknowledgements, and retry handling.
 
-Ví dụ một message `eventId=order-1001` đã được West xác nhận, nhưng link mất mạng trước khi ack cho East. East vẫn giữ message trong upstream buffer và có thể gửi lại sau reconnect. **West có thể nhận bản trùng**, nên hệ thống báo cáo cần unique event ID/khử trùng lặp.
+For example, `eventId=order-1001` is confirmed by West, then the link drops before ACKing East. East keeps the message in the upstream buffer and may resend it after reconnect. **West can receive a duplicate**, so the reporting system needs a unique event ID/deduplication.
 
-### 7.2. `prefetch-count` và `reconnect-delay`
+### 7.2. `prefetch-count` and `reconnect-delay`
 
-`prefetch-count` là giới hạn số delivery chưa ack trên link. Tăng prefetch có thể tăng thông lượng nhưng cũng tăng RAM và số message in-flight, đặc biệt khi West xử lý chậm. Cần đo publish rate, CPU/RAM, confirm latency và backlog trước khi đổi.
+`prefetch-count` bounds unacked deliveries on the link. Raising prefetch can increase throughput, but also increases RAM usage and in-flight counts, especially when West processes slowly. Measure publish rates, CPU/RAM, confirm latency, and backlog before changing it.
 
-`reconnect-delay` điều chỉnh khoảng chờ reconnect. Không đặt quá thấp trên nhiều trăm links vì có thể tạo vòng retry liên tục khi upstream bị mất. Tài liệu RabbitMQ cũng lưu ý link có thể **ngừng thử** trong một số tình huống như lỗi lặp quá nhanh, nguồn không tồn tại hoặc policy không còn cần link. Vì vậy, không coi dòng `reconnect-delay` là cam kết “tự hồi phục vô hạn trong mọi lỗi”.
+`reconnect-delay` adjusts the reconnect wait interval. Do not set it too low across hundreds of links, which can create continuous retry storms when upstream is unreachable. RabbitMQ docs also note a link can **stop retrying** in scenarios like rapid repeated failures, missing sources, or policies no longer requiring the link. Therefore, do not treat `reconnect-delay` as an "infinite auto-recovery guarantee for every error."
 
-### 7.3. Các tham số riêng cho exchange federation
+### 7.3. Exchange Federation-Specific Parameters
 
-| Tham số upstream | Tác dụng | Điểm cần cẩn trọng |
+| Upstream Parameter | Effect | Caution |
 | --- | --- | --- |
-| `exchange` | Tên exchange trên upstream; mặc định cùng tên downstream | Source exchange phải tồn tại và có kiểu tương thích |
-| `max-hops` | Số federation links tối đa message được phép đi qua; mặc định `1` | Không loại bỏ duplicate khi đồ thị có nhiều đường tới cùng một đích |
-| `queue-type` | Loại internal upstream queue, mặc định `classic`; có thể `quorum` theo phiên bản | Đổi loại internal queue có thể làm xóa/tạo lại và mất backlog nếu không có kế hoạch |
-| `resource-cleanup-mode` | Quy định xử lý internal upstream queue khi link dừng; mặc định có thể dọn ngay | Đặt `never` giữ queue có thể tránh mất buffer trong một số thay đổi nhưng cần dọn tài nguyên có kiểm soát |
-| `expires` | Thời gian tính bằng **ms** trước khi internal upstream queue đủ điều kiện bị xóa khi không còn kết nối; mặc định không hết hạn | Giá trị nhỏ có thể khiến backlog đệm biến mất khi WAN mất lâu |
-| `message-ttl` | TTL (ms) của message trong internal upstream queue của **exchange federation** | Có thể làm message hết hạn trước khi link phục hồi; không áp dụng cho queue federation |
+| `exchange` | Upstream exchange name; defaults to downstream name | Source exchange must exist with a compatible type |
+| `max-hops` | Max federation links a message may traverse; default `1` | Does not eliminate duplicates when a graph has multiple paths to one destination |
+| `queue-type` | Internal upstream queue type, default `classic`; `quorum` where supported | Changing internal queue type can delete/recreate it and lose backlog if unplanned |
+| `resource-cleanup-mode` | Governs internal upstream queue cleanup when link stops; default may clean up promptly | Setting `never` preserves buffer across certain changes, requiring controlled cleanup |
+| `expires` | Time in **ms** before an unused internal upstream queue is eligible for deletion while disconnected; default never expires | Small values can discard buffered backlog during long WAN outages |
+| `message-ttl` | TTL (ms) for messages inside **exchange federation's** internal upstream queue | Can expire messages before link recovers; does not apply to queue federation |
 
-Việc thay đổi `queue-type`, `resource-cleanup-mode`, `expires` hoặc `message-ttl` của exchange link có thể ảnh hưởng trực tiếp đến internal queue và backlog ở East. Nếu hệ thống yêu cầu không mất sự kiện, hãy đánh giá tài nguyên nội bộ đang có trước khi chỉnh hoặc xóa policy/upstream.
+Changing `queue-type`, `resource-cleanup-mode`, `expires`, or `message-ttl` on an exchange link can directly affect the internal queue and backlog on East. If event loss is unacceptable, evaluate active internal resources before editing or deleting policies/upstreams.
 
-## 8. Quan sát và quản lý lifecycle federation link
+## 8. Observing and Managing Federation Link Lifecycle
 
-### 8.1. Tại sao cần xem trạng thái link riêng?
+### 8.1. Why Inspect Link Status Separately?
 
-Tài nguyên `upstream` và `policy` là cấu hình. **Link** mới là tiến trình kết nối thực tế. Để có link hoạt động, cần đồng thời:
+`upstream` and `policy` are configuration metadata. The **link** is the live connection process. For an active link, all of these must hold simultaneously:
 
-1. Upstream/upstream set tồn tại trong **đúng vhost**.
-2. Policy có hiệu lực khớp **exchange/queue thật**.
-3. Plugin Federation hoạt động và downstream node có thể kết nối tới upstream URI.
-4. Tài khoản trên upstream có quyền đúng, TLS/network đủ điều kiện và topology nguồn hợp lệ.
+1. Upstream/upstream set exists in the **right vhost**.
+2. An effective policy matches a **real exchange/queue**.
+3. The Federation plugin is running and the downstream node can connect to the upstream URI.
+4. The upstream account has proper permissions, TLS/network conditions pass, and source topology is valid.
 
-Khi một trong các điều kiện này không đạt, `list_parameters` hoặc `list_policies` vẫn có thể hiển thị cấu hình nhưng **không có link chạy thành công**.
+When any of these fails, `list_parameters` or `list_policies` still shows configuration, yet **no link runs successfully**.
 
-### 8.2. CLI: xem link trên từng node
+### 8.2. CLI: Inspecting Links Per Node
 
 ```bash
-# Trên một node West, không tự tổng hợp tất cả node trong cluster
+# On one West node; does not automatically aggregate all cluster nodes
 rabbitmqctl federation_status
 
-# Có thể chỉ đích từng node khi chạy CLI từ máy quản trị được phép
+# You can target individual nodes from an authorized admin host
 rabbitmqctl -n rabbit@rmq-west-a federation_status
 rabbitmqctl -n rabbit@rmq-west-b federation_status
 
-# Cấu hình runtime và policy trong vhost West
+# Runtime config and policies in West vhost
 rabbitmqctl -p orders-prod list_parameters
 rabbitmqctl -p orders-prod list_policies
 ```
 
-Output từ `federation_status` thường có trường:
+Output from `federation_status` typically includes fields:
 
-- `type`: `exchange` hoặc `queue`.
-- `name`, `vhost`: tài nguyên downstream liên kết.
-- `upstream_name`: upstream đang dùng.
+- `type`: `exchange` or `queue`.
+- `name`, `vhost`: linked downstream resource.
+- `upstream_name`: active upstream.
 - `status`: `starting`, `{running, ConnectionName}`, `{shutdown, Error}`.
-- `timestamp` và `connection`: dấu vết thời điểm/truy cập liên kết.
+- `timestamp` and `connection`: link timing/connection details.
 
-**Lưu ý đặc biệt:** `rabbitmqctl federation_status` là trạng thái **link của node đích**, không phải toàn cluster. Exchange links có thể nằm trên node khác và chuyển nơi khi node dừng; queue links gắn với node chứa downstream queue/leader. Không kết luận “không có Federation” chỉ vì chạy lệnh trên một node và nhận danh sách trống.
+**Special note:** `rabbitmqctl federation_status` reports **links on the target node**, not cluster-wide. Exchange links can live on another node and move when a node stops; queue links stick to the node hosting the downstream queue/leader. Do not conclude "no Federation exists" just because running the command on one node returns an empty list.
 
-### 8.3. Management UI và HTTP API
+### 8.3. Management UI and HTTP API
 
-Sau khi bật `rabbitmq_management` và `rabbitmq_federation_management`, giao diện thường có:
+With `rabbitmq_management` and `rabbitmq_federation_management` enabled, the UI typically offers:
 
-- **Admin → Federation Upstreams**: xem/định nghĩa upstream và URI của vhost được chọn.
-- **Admin → Policies**: xem regex, priority, `apply-to` và definition của policy.
-- **Admin → Federation Status**: xem **Running Links** và lỗi/điều kiện khởi tạo link trong cluster.
+- **Admin → Federation Upstreams**: view/define upstreams and URIs for the selected vhost.
+- **Admin → Policies**: view regex, priority, `apply-to`, and policy definition.
+- **Admin → Federation Status**: view **Running Links** and link startup errors/states across the cluster.
 
-HTTP API hỗ trợ kiểm tra và cập nhật runtime parameters/policies, cùng endpoint đọc link status:
+The HTTP API supports inspecting and updating runtime parameters/policies, plus reading link status:
 
 ```http
 GET /api/parameters
@@ -486,146 +486,146 @@ GET /api/policies/orders-prod
 GET /api/federation-links
 ```
 
-Đường dẫn có vhost cần **percent-encode** đúng nếu vhost chứa ký tự đặc biệt (ví dụ `/` thành `%2F`). Chỉ truy cập API qua HTTPS và tài khoản quản trị có quyền phù hợp. Theo tài liệu Federation, **HTTP API có hạn chế đối với quản lý upstream sets**; dùng CLI hoặc công cụ hỗ trợ phù hợp cho phần đó.
+Paths containing vhosts require proper **percent-encoding** if the vhost contains special characters (e.g., `/` as `%2F`). Access the API only over HTTPS with appropriately scoped admin accounts. According to Federation documentation, **the HTTP API has limitations for managing upstream sets**; use CLI or compatible tools for those.
 
-### 8.4. Khi link bị ngắt hoặc thay đổi nơi chạy
+### 8.4. When a Link Disconnects or Relocates
 
-Federation được thiết kế để chịu WAN/network interruption, nhưng không có nghĩa message luôn tới đích đúng thời điểm.
+Federation is designed to tolerate WAN/network interruptions, but that does not guarantee messages always arrive on time.
 
 ```mermaid
 sequenceDiagram
     participant E as East upstream
-    participant L as Federation link tại West
+    participant L as Federation link on West
     participant W as West exchange/queue
     E->>L: Message M
     L->>W: Republish M
     W-->>L: Publisher confirm
-    Note over L: WAN đứt trước khi ack East
-    L-xE: Upstream ack không đến
-    Note over E: M vẫn có thể đang chờ ack
-    Note over L: Reconnect theo reconnect-delay
-    E->>L: Có thể redeliver M
-    L->>W: M có thể được publish lại
-    Note over W: Consumer cần idempotency theo eventId
+    Note over L: WAN drops before acking East
+    L-xE: Upstream ack does not arrive
+    Note over E: M may still remain awaiting ack
+    Note over L: Reconnect per reconnect-delay
+    E->>L: May redeliver M
+    L->>W: M may be republished
+    Note over W: Consumer needs idempotency by eventId
 ```
 
-Với **exchange federation**, link có thể được khởi chạy trên các node khác nhau của downstream cluster và chuyển node khi host cũ chết. Với **queue federation**, link thường chạy cùng node chứa downstream queue, hoặc leader nếu queue replicated. Theo dõi link ở nơi đang hoạt động và cả cluster khi failover.
+With **exchange federation**, a link can start on different nodes of the downstream cluster and relocate if its previous host dies. With **queue federation**, the link generally runs on the node holding the downstream queue, or its leader if replicated. Monitor links wherever they run and across the cluster during failover.
 
-Khi link mất kết nối kéo dài, theo dõi **internal upstream queue buffer**, độ tăng backlog, `expires`/`message-ttl` và quota của nguồn. Nếu nguồn tiếp tục publish, backlog có thể dồn trên East cho đến khi West trở lại; nếu hết hạn/dọn internal queue thì dữ liệu có thể không còn để phát lại.
+During prolonged disconnects, monitor the **internal upstream queue buffer**, backlog growth, `expires`/`message-ttl`, and source quotas. If the source keeps publishing, backlog grows on East until West returns; if the internal queue expires or is cleaned up, data may no longer exist to replay.
 
-## 9. Thay đổi, vô hiệu hóa và xóa link đúng quy trình
+## 9. Modifying, Disabling, and Removing Links Safely
 
-Các thao tác dưới đây **có tác động tới luồng message**, chỉ thực hiện theo kế hoạch có quan sát và kiểm soát trong môi trường thật.
+The following operations **affect live message flows**; execute them in real environments only under an observed, controlled plan.
 
-### 9.1. Sửa upstream endpoint hoặc thông số
+### 9.1. Editing Upstream Endpoints or Settings
 
-Để đổi URI, `reconnect-delay` hoặc `ack-mode`, cập nhật **runtime parameter hiện tại bằng `set_parameter`** với JSON mới. Đây là thay đổi cấu hình sẽ tác động link đang chạy; theo dõi downtime, hoạt động reconnect và backlog.
+To change URI, `reconnect-delay`, or `ack-mode`, update the **existing runtime parameter using `set_parameter`** with the new JSON. This configuration change affects the running link; monitor downtime, reconnect behavior, and backlogs.
 
-Lựa chọn an toàn hơn khi đổi sang cluster nguồn khác là **khai báo upstream mới với tên riêng**, kiểm chứng kết nối/quyền, rồi cập nhật policy sang nguồn mới trong một cửa sổ bảo trì có quản lý message. Đánh giá khả năng **duplicate** và các message còn tồn trong internal queue của nguồn cũ.
+A safer option when switching to a different source cluster is to **declare a new upstream under a separate name**, verify connectivity/permissions, and then update the policy to point to the new source during a controlled maintenance window. Account for potential **duplicates** and remaining messages in the old source's internal queue.
 
-### 9.2. Vô hiệu hóa federation cho resource
+### 9.2. Disabling Federation for a Resource
 
-Nếu cần dừng federation cho resource đang khớp policy `federate-orders`:
+To stop federation for resources matched by policy `federate-orders`:
 
 ```bash
-# Thực thi ở downstream West, sau khi đánh giá backlog và routing
+# Execute on downstream West, after assessing backlog and routing
 rabbitmqctl -p orders-prod clear_policy federate-orders
 ```
 
-Khi policy bị xóa, link không còn cần thiết và sẽ dừng. Với exchange federation, **internal upstream queue có thể bị dọn theo `resource-cleanup-mode`**; xóa policy không có nghĩa đã di chuyển hết message. Đừng gỡ policy trong khi WAN mất và source còn buffer quan trọng nếu chưa có phương án giữ/dẫn xuất dữ liệu.
+Once the policy is removed, the link is no longer needed and stops. For exchange federation, the **internal upstream queue may be cleaned up according to `resource-cleanup-mode`**; deleting a policy does not mean all messages finished draining. Do not remove policies while the WAN is down and important buffers exist at the source without a data-preservation/export plan.
 
-### 9.3. Xóa định nghĩa upstream
+### 9.3. Deleting an Upstream Definition
 
-Nếu không có policy nào còn tham chiếu đến upstream và đã xử lý trạng thái link/buffer:
+Once no policy references the upstream and link/buffer state has been handled:
 
 ```bash
 rabbitmqctl -p orders-prod clear_parameter \
   federation-upstream east-orders
 ```
 
-Đối với upstream set có tên:
+For a named upstream set:
 
 ```bash
 rabbitmqctl -p orders-prod clear_parameter \
   federation-upstream-set regional-sources
 ```
 
-**Thứ tự đề xuất:** kiểm kê policy và upstream set đang dùng → kiểm tra link và backlog → chuyển traffic an toàn → clear/update policy → kiểm tra link đã dừng → clear upstream/upstream set không còn sử dụng. Đừng xóa hàng loạt parameter theo tên khi vẫn có policy tham chiếu.
+**Recommended order:** inventory policies and upstream sets using it → check links and backlogs → shift traffic safely → clear/update policy → verify links stopped → clear unused upstreams/upstream sets. Do not mass-delete parameters while policies still reference them.
 
-### 9.4. Rollback khi cấu hình mới gây lỗi
+### 9.4. Rolling Back When New Configuration Fails
 
-Giữ phiên bản cấu hình upstream/policy trước thay đổi trong hệ thống cấu hình nội bộ **sau khi đã xử lý credential như secret**. Khi cần rollback:
+Keep previous upstream/policy configurations in internal configuration management **after handling credentials as secrets**. To roll back:
 
-1. Xác minh cluster East/West đang sống và tên vhost/exchange đúng.
-2. Khôi phục upstream URI/thông số trước đó hoặc tham chiếu lại upstream cũ.
-3. Khôi phục policy với regex, priority, `apply-to` đúng.
-4. Theo dõi `federation_status` và Management UI đến khi link `running`.
-5. Đối soát message/event ID giữa các hệ thống; xử lý duplicate hoặc gap theo phương án nghiệp vụ.
+1. Verify East/West clusters are up and vhost/exchange names are right.
+2. Restore the prior upstream URI/parameters or repoint the policy to the old upstream.
+3. Restore the policy with exact regex, priority, and `apply-to`.
+4. Watch `federation_status` and Management UI until the link reports `running`.
+5. Reconcile message/event IDs across systems; resolve duplicates or gaps per business procedure.
 
-Rollback metadata **không thể tự tái tạo message đã hết TTL hoặc internal queue đã bị xóa**.
+Metadata rollback **cannot recreate messages that already expired via TTL or whose internal queue was deleted**.
 
-## 10. Troubleshooting: link không chạy hoặc message không đến
+## 10. Troubleshooting: Link Not Running or Messages Not Arriving
 
-| Hiện tượng | Nguyên nhân có thể | Kiểm tra theo thứ tự |
+| Symptom | Possible Causes | Check in Order |
 | --- | --- | --- |
-| Có upstream nhưng `federation_status` trống | Chưa có policy, policy không khớp tài nguyên, hoặc link ở node khác | `list_policies`, `list_exchanges`/`list_queues`, Management Federation Status trên cluster |
-| Policy đúng tên nhưng không có link | Exchange/queue downstream chưa khai báo; policy khác priority cao hơn được chọn | Xem tài nguyên thật và trường `policy` hiệu lực |
-| Link hiện `shutdown` hoặc reconnect liên tục | DNS/TCP lỗi, CA/TLS, URI, user/vhost hoặc thiếu permission | Log node downstream; test DNS/port, TLS; quyền upstream user |
-| `ACCESS_REFUSED` khi tạo/bind internal queue | User Federation thiếu `configure`/`read`/`write` cần thiết | Kiểm tra quyền user trên vhost upstream và tên internal resource |
-| Link `running` nhưng West không có event | Sai exchange type/name, không có binding local, routing key không khớp, binding propagation chưa cập nhật | Xem exchange/binding cả hai bên, phát test event và đợi propagation |
-| Link `running` nhưng không thấy copy mọi message | Exchange federation có **binding-aware routing** | Chỉ mong đợi các message match binding, không dùng số tổng publish làm số bắt buộc ở đích |
-| Queue federation không kéo message khi client gọi `basic.get` | `basic.get` không tạo cơ chế kéo message liên cụm như consumer | Dùng consumer `basic.consume`, kiểm tra nhu cầu local/remote và queue |
-| Link đã reconnect nhưng có message trùng | `on-confirm` và upstream ack thất lạc; hai đường federation tới cùng đích | Dùng message ID + dedup, kiểm tra multi-path và policy set |
-| Đổi `queue-type`/policy rồi mất backlog | Internal upstream queue bị xóa và tạo lại khi đổi cấu hình | Kiểm tra `resource-cleanup-mode`, backups và quy trình migration |
-| Link chạy nhưng tốc độ thấp | Prefetch thấp, độ trễ WAN cao, confirm chậm, disk hoặc queue backlog | Đo throughput, in-flight, confirm latency, buffer backlog và tài nguyên |
-| Một node CLI không thấy link nhưng UI có link | CLI xem **trạng thái node-local** | Dùng Management API/UI hoặc xem từng node downstream |
-| Link TLS lỗi sau nâng Erlang/OTP | Thay đổi mặc định peer verification/cert requirements | Kiểm tra CA trust, client cert/key nếu cần, TLS URI và log |
+| Upstream exists, `federation_status` empty | No policy, policy doesn't match resource, or link is on another node | `list_policies`, `list_exchanges`/`list_queues`, Management Federation Status cluster-wide |
+| Policy named properly, still no link | Downstream exchange/queue undeclared; another higher-priority policy wins | Inspect real resources and effective `policy` field |
+| Link shows `shutdown` or reconnect loops | DNS/TCP failure, CA/TLS, URI, user/vhost, or missing permissions | Downstream node logs; test DNS/port, TLS; upstream user permissions |
+| `ACCESS_REFUSED` creating/binding internal queue | Federation user lacks needed `configure`/`read`/`write` | Check user permissions on upstream vhost and internal resource names |
+| Link `running`, yet West gets no events | Wrong exchange type/name, missing local binding, routing key mismatch, binding propagation pending | Inspect exchanges/bindings on both sides, send test event, wait for propagation |
+| Link `running`, yet not copying every message | Exchange federation uses **binding-aware routing** | Expect only binding-matched messages, not total upstream publish count |
+| Queue federation doesn't pull on `basic.get` | `basic.get` does not trigger cross-cluster pulling like a consumer | Use `basic.consume` consumer, check local/remote demand and queues |
+| Link reconnected, duplicate messages appear | `on-confirm` with lost upstream ack; two federation paths to same target | Use message ID + dedup; inspect multi-path and policy sets |
+| Changed `queue-type`/policy and lost backlog | Internal upstream queue deleted and recreated on config change | Check `resource-cleanup-mode`, backups, and migration process |
+| Link runs but throughput is low | Low prefetch, high WAN latency, slow confirms, disk or queue backlog | Measure throughput, in-flight, confirm latency, buffer backlog, and resources |
+| One node CLI shows no link, UI shows link | CLI inspects **node-local state** | Use Management API/UI or inspect each downstream node |
+| TLS link breaks after Erlang/OTP upgrade | Changed default peer verification/cert requirements | Check CA trust, client cert/key if required, TLS URI, and logs |
 
-### 10.1. Quy trình chẩn đoán rút gọn
+### 10.1. Condensed Diagnostic Flow
 
 ```mermaid
 flowchart TD
-    A["West không nhận message từ East"] --> B{"Upstream trong đúng vhost?"}
-    B -- "Không" --> B1["Khai báo federation-upstream đúng nơi"]
-    B -- "Có" --> C{"Policy hiệu lực khớp exchange/queue?"}
-    C -- "Không" --> C1["Kiểm tra regex, apply-to, priority, resource tồn tại"]
-    C -- "Có" --> D{"Link đang chạy ở node/cluster West?"}
-    D -- "Không" --> D1["Xem federation_status các node, logs, TLS, auth, DNS"]
-    D -- "Có" --> E{"Đúng topology và semantics?"}
-    E -- "Không" --> E1["Kiểm tra binding / routing / điều kiện queue federation"]
-    E -- "Có" --> F["Đo backlog, throughput, retries, message IDs và expiry"]
+    A["West not receiving messages from East"] --> B{"Upstream in right vhost?"}
+    B -- "No" --> B1["Declare federation-upstream in right place"]
+    B -- "Yes" --> C{"Effective policy matches exchange/queue?"}
+    C -- "No" --> C1["Check regex, apply-to, priority, existing resource"]
+    C -- "Yes" --> D{"Link running on West node/cluster?"}
+    D -- "No" --> D1["Inspect federation_status across nodes, logs, TLS, auth, DNS"]
+    D -- "Yes" --> E{"Right topology and semantics?"}
+    E -- "No" --> E1["Check bindings / routing / queue federation conditions"]
+    E -- "Yes" --> F["Measure backlog, throughput, retries, message IDs, and expiry"]
 ```
 
-**Không xem lỗi link là lỗi publisher Java/Spring AMQP ngay lập tức.** Ở upstream, publisher có thể đã nhận publisher confirm khi message đến exchange/queue tại East; việc West nhận bản sao là một **giai đoạn bất đồng bộ khác** cần link monitoring và kiểm tra downstream consumer riêng.
+**Do not immediately blame the Java/Spring AMQP publisher for a link failure.** At upstream, the publisher may already have received publisher confirm when the message reached East's exchange/queue; West receiving a copy is a **separate asynchronous stage** requiring its own link monitoring and downstream consumer checks.
 
-## 11. Vận hành an toàn và quan sát liên tục
+## 11. Safe Operations and Continuous Observability
 
-### 11.1. Bảo mật
+### 11.1. Security
 
-- Dùng tài khoản Federation riêng, quyền tối thiểu theo đúng vhost/resource ở upstream. Tùy loại federation, link có thể cần quyền tạo internal queue và binding, không chỉ quyền đọc.
-- Ưu tiên `amqps://` với CA tin cậy và xác minh danh tính server; trong một số môi trường Erlang/OTP, TLS federation link cần thêm client certificate/key tùy cấu hình peer verification.
-- Bảo vệ upstream URI vì có thể chứa credential. Quyền xem runtime parameters/Management API cần được giới hạn và output dùng để hỗ trợ phải che secret.
-- Không coi Federation là đường truyền mặc định “an toàn” chỉ vì broker ở private network. Thiết lập network ACL, TLS và kiểm tra quyền truy cập như các AMQP client khác.
-- Khi nối nhiều tổ chức/vùng, thống nhất schema event, mức độ tin cậy của dữ liệu và xử lý `user-id` được chuyển tiếp (tham số `trust-user-id` chỉ bật khi thực sự tin upstream).
+- Use a dedicated Federation account with least-privilege permissions scoped to the exact upstream vhost/resources. Depending on federation type, the link may need permission to create internal queues and bindings, not just read access.
+- Prefer `amqps://` with trusted CAs and server identity verification; in some Erlang/OTP setups, TLS federation links also require a client certificate/key depending on peer verification config.
+- Protect upstream URIs because they may contain credentials. Restrict read access to runtime parameters/Management API and redact secrets from support outputs.
+- Do not assume Federation is "safe" by default just because brokers are on a private network. Enforce network ACLs, TLS, and access checks like any AMQP client.
+- When bridging across organizations/regions, agree on event schemas, data trust levels, and forwarded `user-id` handling (only enable `trust-user-id` when truly trusting upstream).
 
-### 11.2. Chỉ báo nên theo dõi
+### 11.2. Signals Worth Monitoring
 
-| Chỉ báo | Vì sao cần theo dõi |
+| Signal | Why Monitor It |
 | --- | --- |
-| Số link và `starting/running/shutdown` theo vhost/upstream | Phát hiện link mất hoặc policy chưa có hiệu lực |
-| Lỗi TLS/auth, số lần reconnect, thời gian link down | Tìm nguyên nhân hạ tầng/network, credential hoặc chứng chỉ |
-| Message/s và bytes/s qua link | Phát hiện link chậm, thay đổi lưu lượng |
-| Backlog/bytes của internal upstream queue hoặc upstream queue | Ước lượng độ trễ dữ liệu và nguy cơ đầy đĩa/TTL |
-| Publisher confirm latency tại nguồn và link; message nack/timeout | Phân biệt chậm phát vào East với chậm chuyển sang West |
-| Message lag theo `eventId`/timestamp nghiệp vụ | Đo mức dữ liệu mới thực sự được West nhận |
-| Duplicate IDs và tỷ lệ consumer retry/DLQ | Phát hiện redelivery hoặc lỗi xử lý nghiệp vụ sau reconnect |
-| CPU/RAM/disk alarms của cả East và West | Resource alarm có thể chặn publisher và gây backlog liên hệ thống |
+| Link count and `starting/running/shutdown` per vhost/upstream | Detect lost links or ineffective policies |
+| TLS/auth errors, reconnect counts, link downtime | Pinpoint infra/network, credential, or certificate issues |
+| Messages/s and bytes/s across link | Detect slow links and traffic shifts |
+| Internal upstream queue or upstream queue backlog/bytes | Estimate data lag and disk-full/TTL risks |
+| Source and link publisher confirm latency; message nacks/timeouts | Distinguish slow publishing into East from slow transfer to West |
+| Message lag by `eventId`/business timestamp | Measure how fresh data really is at West |
+| Duplicate IDs and consumer retry/DLQ rate | Detect redeliveries or business-processing errors after reconnect |
+| CPU/RAM/disk alarms on both East and West | Resource alarms can block publishers and cause cross-system backlogs |
 
-Có thể đặt cảnh báo khi **link dự kiến không running trong một khoảng thời gian ngắn** hoặc **độ trễ event vượt SLO**, thay vì chỉ cảnh báo theo tổng số message. Số link mong đợi phụ thuộc số resource phù hợp và số upstream đã gắn; ví dụ 3 exchange × 2 upstream = **6 links** trong topology đơn giản.
+Set alerts when an **expected link stays out of `running` beyond a short window** or **event lag exceeds SLO**, rather than alerting solely on total message count. Expected link count depends on matching resources and attached upstreams; e.g., 3 exchanges × 2 upstreams = **6 links** in a simple topology.
 
-### 11.3. Nguyên tắc an toàn dữ liệu
+### 11.3. Data Safety Principles
 
-**Federation có thể tạo hành vi at-least-once khi dùng `on-confirm`, vì vậy consumer phải idempotent**. Khóa nghiệp vụ thường là `eventId` ổn định trong message properties/payload; lưu dấu đã xử lý và tác dụng phụ trong transaction hoặc mô hình outbox/inbox thích hợp.
+**Federation provides at-least-once behavior under `on-confirm`, so consumers must be idempotent.** The business key is usually a stable `eventId` in message properties/payload; record processed markers and side effects within a transaction or appropriate outbox/inbox pattern.
 
 ```text
 East publisher (confirm)  ---> East exchange
@@ -638,17 +638,17 @@ East publisher (confirm)  ---> East exchange
                              West consumer
                          manual ack + idempotency
 
-Publisher confirm ở East ≠ Federation transfer hoàn tất
-Federation downstream confirm ≠ West business transaction hoàn tất
+Publisher confirm in East ≠ Federation transfer complete
+Federation downstream confirm ≠ West business transaction complete
 ```
 
-Với luồng payment, đơn hàng, kho hay dữ liệu kiểm toán, kiểm soát tính đầy đủ phải kết hợp **đối soát business event IDs**, không chỉ dựa vào việc link ở trạng thái `running`.
+For payments, orders, inventory, or audit streams, completeness checks must include **business event ID reconciliation**, not merely checking that a link says `running`.
 
-## 12. Bài tập thực hành và câu hỏi tự kiểm tra
+## 12. Hands-On Exercises and Self-Check Questions
 
-### Bài tập 1 — Tạo policy đúng loại
+### Exercise 1 — Create the Right Policy Type
 
-Vhost West `orders-prod` có exchange `federated.orders.events`, upstream `east-orders` đã tạo. Hãy khai báo policy chỉ ảnh hưởng exchange này.
+West vhost `orders-prod` has exchange `federated.orders.events`, and upstream `east-orders` is already created. Declare a policy affecting only this exchange.
 
 ```bash
 rabbitmqctl -p orders-prod set_policy \
@@ -657,52 +657,52 @@ rabbitmqctl -p orders-prod set_policy \
   --priority 10 --apply-to exchanges
 ```
 
-**Kiểm tra:** `list_policies`, `list_exchanges name policy` và `federation_status` (ở node chạy link). Xác nhận link ở `running` rồi thử publish `orders.created` từ East, kiểm tra West queue.
+**Verify:** `list_policies`, `list_exchanges name policy`, and `federation_status` (on the node hosting the link). Confirm the link is `running`, publish `orders.created` from East, and inspect the West queue.
 
-### Bài tập 2 — Vì sao upstream được khai báo nhưng không có link?
+### Exercise 2 — Why Is an Upstream Declared Yet No Link Appears?
 
-Bạn đã thấy `east-orders` trong `list_parameters`, nhưng downstream chưa tạo exchange `federated.orders.events`. Kết quả dự kiến?
+You see `east-orders` in `list_parameters`, but downstream has not yet created exchange `federated.orders.events`. Expected outcome?
 
-> **Chưa có link cho exchange đó.** Upstream parameter không tự kích hoạt; cần resource thật khớp policy và các điều kiện kết nối.
+> **No link exists for that exchange yet.** An upstream parameter does not activate on its own; a real resource matching a policy and valid connectivity are required.
 
-### Bài tập 3 — Tính số link
+### Exercise 3 — Count the Links
 
-Có 4 downstream exchanges khớp policy và một upstream set gồm 3 upstream độc lập. Trong topology đơn giản, sẽ có bao nhiêu cặp resource/upstream?
+There are 4 downstream exchanges matching a policy and an upstream set containing 3 independent upstreams. In a simple topology, how many resource/upstream pairs exist?
 
-> **12 links** theo 4 × 3. Vị trí chạy có thể phân tán trên các node của downstream cluster.
+> **12 links** (4 × 3). Execution may be distributed across nodes of the downstream cluster.
 
-### Bài tập 4 — Chọn `ack-mode`
+### Exercise 4 — Choosing `ack-mode`
 
-Hệ thống cần đảm bảo không chủ động bỏ message khi West tạm mất. Nên bắt đầu bằng chế độ nào, phải xử lý điều gì ở client?
+The system must avoid intentionally dropping messages when West temporarily goes down. Which mode should you start with, and what must clients handle?
 
-> **`on-confirm`**. Khi link disconnect trước upstream ack, message có thể được chuyển lại nên West consumer cần **idempotency**; East và West vẫn cần confirms/acks riêng.
+> **`on-confirm`**. When a link disconnects before upstream ack, messages can be resent, so the West consumer needs **idempotency**; East and West still need their own confirms/acks.
 
-### Bài tập 5 — Chọn upstream URI
+### Exercise 5 — Choosing Upstream URIs
 
-Một cluster East có hai node `east-a` và `east-b`; một cluster Central độc lập có `central-a`. Có nên đưa cả ba URI vào mảng `uri` của một upstream?
+An East cluster has two nodes `east-a` and `east-b`; an independent Central cluster has `central-a`. Should all three URIs go into one upstream's `uri` array?
 
-> **Không.** Mảng URI của một upstream dùng các node thay thế thuộc cùng một cluster. Cần tạo upstream `east-orders` với hai URI và `central-orders` với một URI, sau đó gom chúng trong upstream set nếu cần nhận từ cả hai.
+> **No.** A single upstream's URI array is for alternate nodes of the same cluster. Create upstream `east-orders` with two URIs and `central-orders` with one URI, then group them in an upstream set if you need both.
 
-### Bài tập 6 — Phân tích policy conflict
+### Exercise 6 — Analyzing Policy Conflicts
 
-Queue `federated.worker.jobs` có policy TTL priority 20 và federation policy priority 10, cả hai cùng khớp. Link không được tạo. Vì sao và sửa thế nào?
+Queue `federated.worker.jobs` has a TTL policy at priority 20 and a federation policy at priority 10, both matching. No link is created. Why, and how do you fix it?
 
-> Vì RabbitMQ chỉ áp dụng **policy có priority cao nhất**. Nếu cần đồng thời TTL và federation trên queue, gộp các khóa vào một policy hiệu lực hoặc điều chỉnh cấu trúc policy rõ ràng, tránh hai policy trùng phạm vi với cùng priority.
+> Because RabbitMQ applies only **the highest-priority policy**. If both TTL and federation are needed on the queue, merge the keys into a single effective policy or structure policies cleanly without equal-priority overlaps.
 
-### Bài tập 7 — Dừng Federation
+### Exercise 7 — Stopping Federation
 
-Muốn dừng nhận event từ East và bỏ upstream `east-orders`. Thao tác nào làm dừng link và điều gì phải kiểm tra trước?
+You want to stop receiving events from East and remove upstream `east-orders`. What stops the link, and what must be checked first?
 
-> Thay/clear policy liên quan để link không còn cần thiết, kiểm tra **backlog trên internal upstream queue** và `resource-cleanup-mode`, rồi chỉ clear upstream parameter khi không còn tham chiếu. Việc xóa policy có thể xóa internal queue và làm mất backlog.
+> Update/clear the relevant policy so the link is no longer required, check **backlog on the internal upstream queue** and `resource-cleanup-mode`, and only clear the upstream parameter once nothing references it. Clearing a policy can delete the internal queue and lose backlog.
 
-## Tài liệu tham khảo
+## References
 
-- [RabbitMQ — Exchange and Queue Federation](https://www.rabbitmq.com/docs/federation): mô hình upstream/downstream, cấu hình, trạng thái link, TLS và troubleshooting.
-- [RabbitMQ — Federation Reference](https://www.rabbitmq.com/docs/federation-reference): upstream, upstream set, `ack-mode`, `prefetch-count`, `reconnect-delay`, `max-hops`, internal queue options.
-- [RabbitMQ — Federated Exchanges](https://www.rabbitmq.com/docs/federated-exchanges): binding-aware routing, buffer trên upstream, vòng lặp và ngữ nghĩa exchange federation.
-- [RabbitMQ — Federated Queues](https://www.rabbitmq.com/docs/federated-queues): điều kiện chuyển message, queue local consumers và hạn chế của `basic.get`.
-- [RabbitMQ — Policies](https://www.rabbitmq.com/docs/policies): priority, `apply-to` và cách kết hợp nhiều khóa cấu hình.
-- [RabbitMQ — rabbitmqctl](https://www.rabbitmq.com/docs/man/rabbitmqctl.8): `set_parameter`, `list_parameters`, `set_policy`, `clear_policy` và `clear_parameter`.
-- [RabbitMQ — TLS Support](https://www.rabbitmq.com/docs/ssl): kết nối AMQPS và xác minh chứng chỉ phía client.
+- [RabbitMQ — Exchange and Queue Federation](https://www.rabbitmq.com/docs/federation): upstream/downstream model, configuration, link status, TLS, and troubleshooting.
+- [RabbitMQ — Federation Reference](https://www.rabbitmq.com/docs/federation-reference): upstreams, upstream sets, `ack-mode`, `prefetch-count`, `reconnect-delay`, `max-hops`, internal queue options.
+- [RabbitMQ — Federated Exchanges](https://www.rabbitmq.com/docs/federated-exchanges): binding-aware routing, upstream buffering, loops, and exchange federation semantics.
+- [RabbitMQ — Federated Queues](https://www.rabbitmq.com/docs/federated-queues): message movement conditions, local queue consumers, and `basic.get` limits.
+- [RabbitMQ — Policies](https://www.rabbitmq.com/docs/policies): priority, `apply-to`, and combining multiple configuration keys.
+- [RabbitMQ — rabbitmqctl](https://www.rabbitmq.com/docs/man/rabbitmqctl.8): `set_parameter`, `list_parameters`, `set_policy`, `clear_policy`, and `clear_parameter`.
+- [RabbitMQ — TLS Support](https://www.rabbitmq.com/docs/ssl): AMQPS connections and client-side certificate verification.
 
-**Ghi nhớ:** **upstream định nghĩa nơi lấy message, policy quyết định tài nguyên nào được federate, và link là kết nối thực tế cần được quan sát.** Với hai hệ thống RabbitMQ độc lập, hãy xác định đúng exchange hoặc queue federation, quản lý policy theo từng vhost, ưu tiên `on-confirm` cho luồng quan trọng, giám sát link cùng backlog và xử lý duplicate bằng idempotency.
+**Key takeaway:** **upstream defines where to fetch messages, policy decides which resources are federated, and link is the live connection that must be observed.** Between two independent RabbitMQ systems, choose exchange or queue federation deliberately, manage policies per vhost, prefer `on-confirm` for critical flows, monitor links alongside backlogs, and handle duplicates with idempotency.

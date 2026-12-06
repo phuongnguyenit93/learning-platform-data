@@ -1,37 +1,37 @@
-# Diễn tập lỗi tích hợp, nâng cấp và phục hồi portal với bằng chứng
+# Practicing Integration Failures, Upgrades, and Portal Recovery with Evidence
 
-> **Chương:** Thực hành  
-> **Mô-đun:** DEVOPS_BACKSTAGE  
-> **Phạm vi:** diễn tập vận hành một Backstage developer portal có Software Catalog, metadata sở hữu, Software Templates, TechDocs, plugin và tích hợp DevOps; kiểm tra lỗi tích hợp, nâng cấp có kiểm soát, phục hồi và lưu bằng chứng để quyết định release.
+> **Chapter:** Hands-on Exercise  
+> **Module:** DEVOPS_BACKSTAGE  
+> **Scope:** practicing operations of a Backstage developer portal featuring Software Catalog, ownership metadata, Software Templates, TechDocs, plugins, and DevOps integrations; testing integration failures, controlled upgrades, recovery, and capturing evidence for release decisions.
 
-## 1. Mục tiêu thực hành
+## 1. Exercise Objectives
 
-Bài lab mô phỏng một đợt vận hành portal nội bộ. Người học sẽ thực hiện trên môi trường development hoặc staging được cô lập, có thể quan sát backend log, database, nguồn Git, identity provider và hệ thống lưu trữ TechDocs.
+This lab simulates an internal portal operations drill. Learners perform exercises in an isolated development or staging environment where backend logs, databases, Git sources, the identity provider, and TechDocs storage can be observed.
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Lập bản đồ thành phần Backstage và các dependency cần kiểm tra khi portal gặp sự cố.
-2. Xác định lỗi thuộc Catalog, xác thực/danh tính, Software Templates, TechDocs, plugin hay kết nối tới công cụ DevOps.
-3. Thu thập bằng chứng từ giao diện, backend log, Catalog entity, Scaffolder task, build log và trạng thái Kubernetes.
-4. Diễn tập một số lỗi tích hợp có kiểm soát, khôi phục cấu hình và xác minh chức năng liên quan.
-5. Lập kế hoạch nâng cấp Backstage cùng plugin/dependency, kiểm tra cấu hình và database migration trước khi triển khai.
-6. Rollout phiên bản mới, xác nhận các luồng quan trọng và thực hiện rollback hoặc roll-forward theo tình trạng dữ liệu.
-7. Viết release record có thời điểm, phiên bản, người thực hiện, kết quả kiểm thử, quyết định và rủi ro còn lại.
+1. Map Backstage components and dependencies to inspect when the portal experiences an incident.
+2. Identify whether an error belongs to the Catalog, authentication/identity, Software Templates, TechDocs, plugins, or connections to DevOps tools.
+3. Gather evidence from the UI, backend logs, Catalog entities, Scaffolder tasks, build logs, and Kubernetes status.
+4. Rehearse controlled integration failures, restore configuration, and verify related functionality.
+5. Plan upgrades for Backstage and plugins/dependencies, verifying config and database migrations before rollout.
+6. Roll out a new version, verify critical flows, and execute rollback or roll-forward depending on data state.
+7. Write a release record capturing timestamps, versions, operator, test results, decision, and remaining risks.
 
-**Nguyên tắc của bài lab:** mỗi lần chỉ tạo một lỗi có chủ đích, lưu trạng thái trước khi sửa, ghi rõ thay đổi đã thực hiện và xác minh kết quả sau phục hồi. Không đưa lỗi thử nghiệm hoặc token thử nghiệm vào portal production.
+**Lab principle:** induce only one deliberate fault at a time, capture state before fixing, record the exact change made, and verify results after recovery. Never introduce test faults or test tokens into a production portal.
 
-## 2. Kịch bản và sơ đồ hệ thống
+## 2. Scenario and System Diagram
 
-Một nhóm nền tảng vận hành portal tên Developer Hub. Portal cung cấp:
+A platform team operates a portal named Developer Hub. The portal provides:
 
-- **Software Catalog:** danh mục Component, API, System, Resource và Group; mỗi entity có owner và metadata để người dùng tìm dịch vụ, nhóm chịu trách nhiệm và tài liệu liên quan.
-- **Software Templates / Scaffolder:** tạo skeleton repository, áp dụng cấu hình chuẩn và đăng ký entity mới vào Catalog.
-- **TechDocs:** dựng tài liệu từ repository và hiển thị trong portal.
-- **Plugins:** giao diện và backend plugin phục vụ quan sát pipeline, triển khai hoặc thông tin vận hành.
-- **Identity and access:** đăng nhập qua nhà cung cấp danh tính của tổ chức, ánh xạ người dùng/nhóm và kiểm soát quyền.
-- **Integrations:** kết nối SCM, CI/CD, Kubernetes, hệ thống ticket hoặc dịch vụ nội bộ.
+- **Software Catalog:** directory of Components, APIs, Systems, Resources, and Groups; each entity has an owner and metadata so users find services, responsible teams, and related docs.
+- **Software Templates / Scaffolder:** creates repository skeletons, applies standard configs, and registers new entities in the Catalog.
+- **TechDocs:** builds documentation from repositories and renders it in the portal.
+- **Plugins:** frontend and backend plugins for observing pipelines, deployments, or operational info.
+- **Identity and access:** sign-in via the organizational identity provider, user/group mapping, and access control.
+- **Integrations:** connections to SCM, CI/CD, Kubernetes, ticketing systems, or internal services.
 
-Luồng phụ thuộc ở mức logic:
+Logical dependency flow:
 
 ~~~text
 Developer
@@ -47,49 +47,49 @@ Backstage backend
    |------ TechDocs -------------- docs source / generator / publisher storage
    |------ Custom plugins -------- CI/CD / Kubernetes / internal APIs
    |
-   +------ PostgreSQL (nếu dùng cấu hình production)
+   +------ PostgreSQL (if using production-style config)
    +------ Secret/configuration provider
 ~~~
 
-Sơ đồ không hàm ý mọi cài đặt Backstage dùng cùng một topology. Một số plugin chạy tác vụ trong backend, một số dùng dịch vụ ngoài; TechDocs có thể build trong CI hoặc trong backend tùy kiến trúc; database và publisher phụ thuộc cấu hình triển khai thực tế.
+This diagram does not imply every Backstage installation shares the same topology. Some plugins run tasks inside the backend while others use external services; TechDocs may build in CI or in the backend depending on architecture; databases and publishers depend on the actual deployment configuration.
 
-### 2.1. Giả định lab
+### 2.1. Lab Assumptions
 
-- Có source repository của Backstage portal và quyền đọc cấu hình triển khai.
-- Có namespace Kubernetes staging hoặc môi trường tương đương.
-- Có một SCM sandbox, một identity test tenant hoặc tài khoản thử nghiệm, database staging và nơi lưu TechDocs.
-- Có ít nhất một entity Catalog, một template, một bộ tài liệu TechDocs và một plugin tích hợp để kiểm tra.
-- Có quyền xem log và trạng thái deployment; thay đổi secret do người có quyền thực hiện.
-- Không sử dụng dữ liệu người dùng thật, token production hoặc repository chứa mã nguồn nhạy cảm trong bài lab.
+- Access to the Backstage portal source repository and read access to deployment configurations.
+- A staging Kubernetes namespace or equivalent environment.
+- An SCM sandbox, a test identity tenant or test accounts, a staging database, and TechDocs storage.
+- At least one Catalog entity, one template, one TechDocs documentation set, and one integrated plugin to test.
+- Permission to inspect logs and deployment status; secret modifications are performed by authorized personnel.
+- No real user data, production tokens, or repositories containing sensitive source code are used in the lab.
 
-Nếu portal chạy trên VM hoặc nền tảng managed service, thay lệnh Kubernetes bằng lệnh quan sát tương ứng; các bước kiểm tra chức năng vẫn giữ nguyên.
+If the portal runs on VMs or managed services, substitute Kubernetes commands with equivalent observation commands; functional verification steps remain the same.
 
-## 3. Chuẩn bị và ghi nhận baseline
+## 3. Preparing and Recording the Baseline
 
-Trước khi gây lỗi, ghi lại release đang chạy để có điểm so sánh.
+Before inducing errors, record the currently running release as a reference point.
 
-### 3.1. Lập inventory phiên bản
+### 3.1. Creating a Version Inventory
 
-Thu thập:
+Collect:
 
-| Thành phần | Thông tin cần ghi |
+| Component | Information to Record |
 |---|---|
-| Backstage app/backend | Git commit, image digest, phiên bản package và thời điểm build |
-| Plugins | Tên package, phiên bản, frontend/backend, cấu hình liên quan |
-| Node runtime/package manager | Phiên bản được repository yêu cầu |
-| Configuration | Commit cấu hình và danh sách secret reference; không ghi secret value |
-| Database | Engine, schema/migration state và bản backup gần nhất |
-| Catalog | Số entity, entity lỗi và nguồn location/provider |
-| Scaffolder | Template được bật, action được cài và quyền SCM |
-| TechDocs | Builder, publisher, storage và kết quả build gần nhất |
-| Integrations | SCM/CI/CD/Kubernetes/identity endpoint và trạng thái kiểm tra |
-| Runtime | Namespace, Deployment, replica, resource request/limit, Service và Ingress |
+| Backstage app/backend | Git commit, image digest, package versions, and build timestamp |
+| Plugins | Package names, versions, frontend/backend, related configuration |
+| Node runtime/package manager | Versions required by the repository |
+| Configuration | Config commit and list of secret references; do not record secret values |
+| Database | Engine, schema/migration state, and most recent backup |
+| Catalog | Entity count, failing entities, and location/provider sources |
+| Scaffolder | Enabled templates, installed actions, and SCM permissions |
+| TechDocs | Builder, publisher, storage, and latest build results |
+| Integrations | SCM/CI/CD/Kubernetes/identity endpoints and check status |
+| Runtime | Namespace, Deployment, replicas, resource requests/limits, Service, and Ingress |
 
-Lưu inventory trong release record của lab. Nếu không xác định được image digest, commit hoặc cấu hình đang chạy thì chưa có baseline đủ tin cậy để bắt đầu nâng cấp.
+Save the inventory in the lab release record. If the running image digest, commit, or config cannot be determined, there is no reliable baseline to begin an upgrade.
 
-### 3.2. Kiểm tra sức khỏe hiện tại
+### 3.2. Checking Current Health
 
-Với Kubernetes, thay namespace, label và tên Deployment theo môi trường thực:
+With Kubernetes, substitute namespace, labels, and Deployment names for your environment:
 
 ~~~bash
 kubectl config current-context
@@ -99,91 +99,91 @@ kubectl -n backstage-staging get events --sort-by=.lastTimestamp
 kubectl -n backstage-staging get pods -l app=backstage -o wide
 ~~~
 
-Chọn một Pod và đọc log theo container thực tế:
+Select a Pod and inspect logs for the actual container:
 
 ~~~bash
 kubectl -n backstage-staging logs pod/BACKSTAGE_POD -c backstage --since=15m
 ~~~
 
-Đường dẫn health endpoint phụ thuộc plugin và cấu hình backend. Nếu môi trường đã bật endpoint kiểm tra sức khỏe, gọi đúng URL được cấu hình và ghi lại status/latency. Không coi một HTTP 200 đơn lẻ là bằng chứng mọi plugin đều hoạt động.
+Health endpoint paths depend on plugins and backend configuration. If the environment exposes a health check endpoint, query the configured URL and record status/latency. Do not treat a single HTTP 200 as proof that all plugins are healthy.
 
-### 3.3. Smoke test baseline
+### 3.3. Baseline Smoke Tests
 
-Thực hiện bằng một tài khoản thử nghiệm có quyền phù hợp:
+Execute with a test account carrying appropriate permissions:
 
-- Đăng nhập và đăng xuất.
-- Tìm một Component trong Catalog; mở entity và xác nhận owner, lifecycle, repository và TechDocs link.
-- Mở trang Catalog entity để kiểm tra các plugin card có dữ liệu.
-- Chạy template trong sandbox để tạo repository thử nghiệm hoặc chạy tới bước an toàn đã cấu hình.
-- Mở TechDocs và xác nhận một trang có nội dung mới nhất.
-- Mở plugin DevOps và truy vấn một pipeline/deployment thử nghiệm.
-- Kiểm tra quyền: người dùng thường chỉ thấy hoặc thực hiện những hành động được cấp.
+- Sign in and sign out.
+- Search for a Component in the Catalog; open the entity and verify owner, lifecycle, repository, and TechDocs link.
+- Open the Catalog entity page and confirm plugin cards show data.
+- Run a template in the sandbox to create a trial repository or advance to a configured safe step.
+- Open TechDocs and confirm a page shows the latest content.
+- Open a DevOps plugin and query a test pipeline/deployment.
+- Test permissions: regular users see or perform only granted actions.
 
-Ghi kết quả PASS/FAIL, URL hoặc entity ref, task ID, commit/release ID và thời điểm. Không lưu cookie, access token hay secret vào ảnh chụp hoặc log đính kèm.
+Record PASS/FAIL results, URLs or entity refs, task IDs, commit/release IDs, and timestamps. Never save cookies, access tokens, or secrets in screenshots or attached logs.
 
-## 4. Chuẩn bị khả năng phục hồi trước khi nâng cấp
+## 4. Preparing Recovery Capabilities Before Upgrading
 
-Backstage là ứng dụng có cấu hình, package, plugin, database và dữ liệu tích hợp. Khôi phục image mà không khôi phục đúng cấu hình hoặc không tương thích database có thể khiến portal tiếp tục lỗi.
+Backstage is an application with config, packages, plugins, a database, and integrated external data. Restoring an image without restoring matching config or database compatibility can keep the portal broken.
 
-### 4.1. Tạo điểm khôi phục
+### 4.1. Creating a Restore Point
 
-Trước khi nâng cấp:
+Before upgrading:
 
-1. Ghi Git commit đang chạy và image digest của portal.
-2. Lưu bản cấu hình đã loại secret value; lưu lại tên secret và version/reference của secret manager.
-3. Tạo backup database nhất quán theo cơ chế của database đang dùng.
-4. Kiểm tra backup hoàn tất, thời điểm backup và phạm vi database/schema.
-5. Xác định cách restore vào một database staging tách biệt; nếu có thể, thực hiện thử restore.
-6. Xác nhận các file TechDocs có thể build lại từ source hoặc publisher storage có cơ chế backup phù hợp.
-7. Giữ nguyên catalog source, template source và plugin config trong Git.
-8. Ghi RTO/RPO của bài lab hoặc mục tiêu phục hồi đã được đội vận hành thống nhất.
+1. Record the running Git commit and portal image digest.
+2. Save a secret-free copy of the configuration; record secret names and secret manager versions/references.
+3. Take a consistent database backup using the mechanism of the database in use.
+4. Verify backup completion, timestamp, and database/schema scope.
+5. Define how to restore into an isolated staging database; if possible, perform a test restore.
+6. Confirm TechDocs files can be rebuilt from source or publisher storage has appropriate backups.
+7. Keep catalog sources, template sources, and plugin configs in Git.
+8. Record lab RTO/RPO or recovery targets agreed upon by the operations team.
 
-Không in hoặc commit token. Secret nên được inject qua Secret/Kubernetes Secret/external secret manager phù hợp, với quyền đọc tối thiểu.
+Do not print or commit tokens. Secrets should be injected via Secrets/Kubernetes Secrets/external secret managers with least-privilege read permissions.
 
-### 4.2. Phân biệt các loại dữ liệu cần bảo vệ
+### 4.2. Distinguishing Types of Protected Data
 
-| Dữ liệu | Nguồn khôi phục | Kiểm tra sau phục hồi |
+| Data | Recovery Source | Post-Recovery Check |
 |---|---|---|
-| Catalog entity | catalog-info.yaml, entity provider/location và database catalog | Entity được ingest, owner và relation đúng |
-| Template | Repository chứa template và cấu hình action | Template hiển thị, task chạy đúng quyền |
-| TechDocs | Markdown/MkDocs source và publisher storage | Build/publish thành công, portal đọc được trang |
-| Plugin config | Git/configuration source và secret reference | Plugin khởi động và gọi đúng endpoint |
-| Identity mapping | Cấu hình auth resolver, user/group entity và IdP | Đăng nhập, định danh và quyền đúng |
-| Scaffolder task state | Database và trạng thái task theo cấu hình triển khai | Task history cần thiết còn truy cập được |
-| Database | Backup/restore database | Schema, migration và các plugin đọc/ghi bình thường |
+| Catalog entities | `catalog-info.yaml`, entity providers/locations, and catalog database | Entities ingest cleanly; owner and relations are accurate |
+| Templates | Repository holding templates and action configs | Templates render; tasks execute with right permissions |
+| TechDocs | Markdown/MkDocs source and publisher storage | Build/publish succeed; portal reads pages |
+| Plugin config | Git/configuration source and secret references | Plugins start and call right endpoints |
+| Identity mapping | Auth resolver config, user/group entities, and IdP | Sign-in, identity, and permissions are accurate |
+| Scaffolder task state | Database and task state per deployment setup | Needed task history remains accessible |
+| Database | Database backup/restore | Schemas, migrations, and plugin reads/writes work normally |
 
-Không giả định tất cả nội dung Catalog hoặc TechDocs chỉ nằm trong database. Nguồn chuẩn của entity, tài liệu và cấu hình cần được xác định theo kiến trúc thực tế.
+Do not assume all Catalog or TechDocs content lives solely in the database. Authoritative sources for entities, docs, and config must be mapped to the actual architecture.
 
-## 5. Diễn tập lỗi tích hợp Catalog và metadata ownership
+## 5. Rehearsing Catalog and Ownership Metadata Failures
 
-### 5.1. Tạo lỗi có kiểm soát
+### 5.1. Inducing a Controlled Fault
 
-Trong sandbox, chọn một cách gây lỗi:
+In the sandbox, choose one fault to inject:
 
-- Một catalog location trỏ tới đường dẫn repository sai hoặc file catalog descriptor không tồn tại.
-- Repository không cho phép token tích hợp đọc nội dung.
-- Entity thiếu trường owner hoặc owner trỏ tới Group chưa được ingest.
-- Entity provider không đồng bộ do quyền truy cập hoặc cấu hình endpoint.
+- A catalog location pointing to a wrong repository path or missing catalog descriptor file.
+- Repository denying read access to the integration token.
+- Entity missing the `owner` field or pointing to a non-existent Group.
+- Entity provider failing to sync due to permissions or endpoint config.
 
-Không xóa hàng loạt entity và không sửa repository production để tạo lỗi.
+Do not bulk-delete entities or modify production repositories to simulate faults.
 
-### 5.2. Chẩn đoán
+### 5.2. Diagnosis
 
-1. Tìm entity hoặc location bị lỗi trong Catalog UI.
-2. Ghi entity ref, origin/location và thông báo lỗi.
-3. Đối chiếu catalog descriptor trong repository, thường là catalog-info.yaml.
-4. Kiểm tra quyền đọc repository của integration identity.
-5. Xem log backend quanh thời điểm refresh/ingestion.
-6. Phân biệt lỗi fetch nguồn, parse descriptor, validation schema và unresolved relation.
+1. Locate the failing entity or location in the Catalog UI.
+2. Record entity ref, origin/location, and error message.
+3. Inspect the catalog descriptor in the repository, typically `catalog-info.yaml`.
+4. Verify repository read permissions of the integration identity.
+5. Check backend logs around the refresh/ingestion timestamp.
+6. Distinguish source fetch errors, descriptor parse errors, schema validation errors, and unresolved relations.
 
-Ví dụ descriptor Component tối thiểu:
+Minimal Component descriptor example:
 
 ~~~yaml
 apiVersion: backstage.io/v1alpha1
 kind: Component
 metadata:
   name: orders-api
-  description: API xử lý đơn hàng
+  description: Order processing API
   annotations:
     github.com/project-slug: example-org/orders-api
 spec:
@@ -192,104 +192,104 @@ spec:
   owner: group:default/platform-team
 ~~~
 
-Ví dụ dùng annotation GitHub minh họa; nếu tổ chức dùng GitLab hoặc SCM khác, annotation và integration phải khớp plugin tương ứng. Entity reference owner phải trỏ tới Group hợp lệ đã có trong Catalog.
+This example uses an illustrative GitHub annotation; if the organization uses GitLab or another SCM, annotations and integrations must match the corresponding plugin. The owner entity reference must point to a valid Group already present in the Catalog.
 
-### 5.3. Khôi phục và xác minh
+### 5.3. Recovery and Verification
 
-- Sửa location/descriptor hoặc cấp quyền đọc tối thiểu cho integration identity.
-- Refresh location/entity bằng thao tác quản trị được hỗ trợ trong portal.
-- Chờ ingestion hoàn tất và đọc lại trạng thái entity.
-- Xác nhận owner resolve thành Group thật, relation hiển thị đúng và repository link mở được.
-- Chạy lại smoke test Catalog với tài khoản người dùng thường.
+- Fix the location/descriptor or grant minimal read permissions to the integration identity.
+- Refresh the location/entity via supported administrative actions in the portal.
+- Wait for ingestion to complete and re-read entity status.
+- Confirm owner resolves to a real Group, relations display properly, and the repository link opens.
+- Re-run Catalog smoke tests with a standard user account.
 
-**Bằng chứng cần lưu:** entity ref, location, lỗi trước sửa, commit sửa descriptor/config, thời điểm refresh và trạng thái sau phục hồi. Che token và thông tin xác thực khỏi bằng chứng.
+**Evidence to capture:** entity ref, location, pre-fix error, commit fixing descriptor/config, refresh timestamp, and post-recovery status. Redact tokens and credentials from evidence.
 
-## 6. Diễn tập lỗi đăng nhập và ánh xạ danh tính
+## 6. Rehearsing Sign-In and Identity Mapping Failures
 
-### 6.1. Kịch bản
+### 6.1. Scenario
 
-Dùng tenant/tài khoản thử nghiệm để mô phỏng một lỗi như callback URL không khớp, provider config sai, user resolver không ánh xạ được tài khoản hoặc Group membership chưa được đồng bộ.
+Use a test tenant/account to simulate an error such as mismatched callback URL, misconfigured provider, unmapped user resolver, or unsynced Group membership.
 
-Không tắt xác thực để “sửa nhanh” portal và không cấp quyền admin cho toàn bộ người dùng để vượt qua lỗi.
+Do not disable authentication to "quick-fix" the portal, and do not grant admin permissions to all users to bypass the error.
 
-### 6.2. Quy trình điều tra
+### 6.2. Investigation Procedure
 
-1. Ghi lại provider, môi trường, thời điểm, user test và bước đăng nhập gặp lỗi.
-2. Kiểm tra redirect/callback URL cấu hình ở cả Backstage và identity provider.
-3. Kiểm tra client ID/issuer/audience theo tài liệu provider; chỉ xác minh sự hiện diện và version của secret, không in giá trị.
-4. Đọc log auth backend và lỗi callback đã được làm sạch thông tin nhạy cảm.
-5. Kiểm tra sign-in resolver và quy tắc ánh xạ identity sang user entity.
-6. Kiểm tra user/group entity có tồn tại trong Catalog và membership có đúng không.
-7. Xác nhận permission policy không vô tình từ chối hoặc cấp quyền quá rộng.
+1. Record provider, environment, timestamp, test user, and failing sign-in step.
+2. Check redirect/callback URLs configured in both Backstage and the identity provider.
+3. Check client ID/issuer/audience against provider docs; verify secret presence and version only, never print values.
+4. Read auth backend logs and sanitized callback errors.
+5. Check sign-in resolvers and rules mapping identity to user entities.
+6. Verify user/group entities exist in the Catalog and memberships are accurate.
+7. Confirm permission policies are not unintentionally denying or over-granting access.
 
-### 6.3. Xác minh sau sửa
+### 6.3. Post-Fix Verification
 
-- Tài khoản test đăng nhập được.
-- Identity được ánh xạ tới đúng user entity.
-- Group/owner relation cần thiết được resolve.
-- Tài khoản thường và tài khoản quản trị có quyền đúng vai trò.
-- Đăng xuất và đăng nhập lại không để session lỗi.
-- Các hành động nhạy cảm vẫn bị từ chối khi tài khoản không đủ quyền.
+- Test accounts can sign in.
+- Identities map to the right user entities.
+- Required Group/owner relations resolve.
+- Standard and admin accounts hold role-appropriate permissions.
+- Signing out and back in leaves no stale error sessions.
+- Sensitive actions remain denied when an account lacks permission.
 
-Ghi provider, user test giả lập, resolver rule revision và kết quả. Không lưu ID nhạy cảm, cookie, token hoặc nội dung claim có thể nhận dạng người dùng.
+Record provider, simulated test user, resolver rule revision, and results. Never store sensitive IDs, cookies, tokens, or personally identifiable claim contents.
 
-## 7. Diễn tập lỗi Software Templates / Scaffolder
+## 7. Rehearsing Software Templates / Scaffolder Failures
 
-### 7.1. Kịch bản lỗi
+### 7.1. Failure Scenario
 
-Một template tạo service repository nhưng task thất bại ở bước publish hoặc register Catalog. Các nguyên nhân có thể gồm:
+A template creates a service repository, but the task fails during publish or Catalog registration. Possible causes include:
 
-- Template skeleton thiếu file hoặc sai cấu trúc.
-- Action cần thiết chưa được cài/đăng ký ở backend package phù hợp.
-- Integration credentials thiếu quyền tạo repository.
-- Tham số bắt buộc không được truyền hoặc không được validate.
-- Repository được tạo nhưng bước đăng ký Catalog thất bại.
-- Permission policy chặn người dùng chạy template hoặc gọi action.
+- Template skeleton missing files or malformed structure.
+- Required action not installed/registered in the right backend package.
+- Integration credentials lacking permission to create repositories.
+- Required parameters missing or failing validation.
+- Repository created, but Catalog registration failed.
+- Permission policy blocking the user from running the template or invoking an action.
 
-### 7.2. Chẩn đoán theo task
+### 7.2. Task-Level Diagnosis
 
-1. Mở Scaffolder task và ghi task ID.
-2. Xác định step cuối cùng thành công và step đầu tiên thất bại.
-3. Đọc log của step; xác định lỗi input, action, SCM API hay Catalog registration.
-4. Kiểm tra template YAML và schema parameters.
-5. Kiểm tra action đã được đăng ký trong backend package phù hợp.
-6. Kiểm tra SCM integration và quyền của service identity.
-7. Kiểm tra repository có được tạo một phần hay chưa trước khi chạy lại.
+1. Open the Scaffolder task and record the task ID.
+2. Identify the last succeeded step and first failed step.
+3. Read step logs; determine whether the error is input, action, SCM API, or Catalog registration.
+4. Inspect template YAML and parameter schema.
+5. Confirm the action is registered in the appropriate backend package.
+6. Check SCM integration and service identity permissions.
+7. Check whether the repository was partially created before retrying.
 
-Không chạy lặp task publish khi chưa kiểm tra trạng thái repository, vì có thể tạo repository trùng hoặc tạo side effect ngoài ý muốn.
+Never blindly rerun a publish task without checking repository state, as doing so can create duplicate repositories or unintended side effects.
 
-### 7.3. Khôi phục
+### 7.3. Recovery
 
-Sửa template/action/config trong branch lab; kiểm tra bằng tài khoản thử nghiệm. Chạy lại template với tên repository mới duy nhất trong sandbox. Xác nhận:
+Fix the template/action/config in a lab branch; verify with a test account. Re-run the template with a new unique repository name in the sandbox. Confirm:
 
-- Task kết thúc thành công và các step có log.
-- Repository được tạo với skeleton, README và catalog descriptor mong muốn.
-- Entity được đăng ký và resolve owner.
-- Các file TechDocs cần thiết có mặt.
-- Người dùng không có quyền không thể chạy hành động vượt policy.
+- The task finishes cleanly and steps emit logs.
+- The repository is created with the expected skeleton, README, and catalog descriptor.
+- The entity is registered and resolves its owner.
+- Required TechDocs files are present.
+- Unauthorized users cannot execute actions bypassing policy.
 
-Ví dụ phần metadata của template:
+Example template metadata excerpt:
 
 ~~~yaml
 apiVersion: scaffolder.backstage.io/v1beta3
 kind: Template
 metadata:
   name: basic-service
-  title: Tạo service cơ bản
+  title: Create basic service
 spec:
   owner: group:default/platform-team
   type: service
   parameters:
-    - title: Thông tin service
+    - title: Service details
       required:
         - name
       properties:
         name:
-          title: Tên service
+          title: Service name
           type: string
   steps:
     - id: fetch
-      name: Tạo skeleton
+      name: Create skeleton
       action: fetch:template
       input:
         url: ./skeleton
@@ -297,72 +297,72 @@ spec:
           name: PARAMETER_NAME_FROM_INPUT
 ~~~
 
-Đây là trích đoạn minh họa cấu trúc template, chưa phải template hoàn chỉnh để publish repository. Các action publish và catalog register phải được bổ sung theo SCM, plugin và policy của môi trường.
+This snippet illustrates template structure, not a complete template for publishing repositories. Publish and catalog register actions must be added per your SCM, plugins, and environment policies.
 
-## 8. Diễn tập lỗi TechDocs và plugin DevOps
+## 8. Rehearsing TechDocs and DevOps Plugin Failures
 
 ### 8.1. TechDocs
 
-**Kịch bản:** trang TechDocs không cập nhật hoặc trả lỗi sau khi repository thay đổi.
+**Scenario:** TechDocs pages fail to update or return errors after repository changes.
 
-Kiểm tra theo thứ tự:
+Inspect in order:
 
-1. Repository có thư mục docs và file cấu hình MkDocs theo chuẩn của dự án không?
-2. Navigation có trỏ tới file tồn tại không?
-3. Dependency/theme/plugin của MkDocs có cài được trong build environment không?
-4. Generator có build được tài liệu từ source không?
-5. Publisher có quyền ghi vào storage đích không?
-6. Backstage backend có quyền đọc đúng publisher storage không?
-7. Entity Catalog có annotation/metadata TechDocs phù hợp với cách triển khai của tổ chức không?
+1. Does the repository contain a `docs` directory and MkDocs config file matching project standards?
+2. Does navigation point to existing files?
+3. Can MkDocs dependencies/themes/plugins install in the build environment?
+4. Can the generator build docs from source?
+5. Does the publisher have write permissions to target storage?
+6. Does the Backstage backend have read access to the exact publisher storage?
+7. Does the Catalog entity carry TechDocs annotations/metadata matching the organization's deployment?
 
-Chạy lệnh generator trong đúng repository và cùng môi trường CI đã cấu hình:
+Run the generator in the exact repository and matching CI environment:
 
 ~~~bash
 npx @techdocs/cli generate --no-docker
 ~~~
 
-Lệnh trên chỉ minh họa trường hợp CLI và dependency đã được cài, môi trường build hỗ trợ chế độ không dùng Docker. Dùng chính lệnh build/publish của pipeline đang vận hành để kiểm chứng end-to-end; tham số publisher và storage phụ thuộc cấu hình thực tế.
+This command illustrates only the case where CLI and dependencies are installed and the build environment supports non-Docker mode. Use the exact build/publish commands of your active pipeline for end-to-end verification; publisher and storage parameters depend on actual configuration.
 
-Sau khi sửa, xác nhận build thành công, artifact được publish, trang trong portal hiển thị nội dung mới và liên kết nội bộ không bị hỏng. Không kết luận TechDocs đã phục hồi chỉ vì file Markdown tồn tại trong repository.
+After fixing, confirm the build succeeds, artifacts publish, portal pages show updated content, and internal links are unbroken. Do not conclude TechDocs is recovered merely because Markdown files exist in the repository.
 
-### 8.2. Plugin tích hợp DevOps
+### 8.2. DevOps Integration Plugins
 
-**Kịch bản:** plugin hiển thị trang nhưng không tải được dữ liệu pipeline/deployment.
+**Scenario:** A plugin renders a page but fails to load pipeline/deployment data.
 
-Phân loại triệu chứng:
+Categorize symptoms:
 
-| Triệu chứng | Vùng cần kiểm tra |
+| Symptom | Area to Inspect |
 |---|---|
-| Route frontend không tồn tại | Plugin page/route chưa được đăng ký hoặc đường dẫn sai |
-| UI tải nhưng API 404 | Backend plugin/router chưa mount hoặc API path không khớp |
-| API 401/403 | Identity, permission policy hoặc credential của integration |
-| API 5xx/timeout | Backend plugin, proxy, DNS, network hoặc dịch vụ ngoài |
-| Dữ liệu cũ | Cache, polling, webhook hoặc đồng bộ dữ liệu |
-| Chỉ một entity lỗi | Annotation/entity metadata hoặc quyền truy cập repository/project |
+| Frontend route does not exist | Plugin page/route not registered or wrong path |
+| UI loads but API returns 404 | Backend plugin/router not mounted or API path mismatch |
+| API 401/403 | Identity, permission policy, or integration credentials |
+| API 5xx/timeout | Backend plugin, proxy, DNS, network, or external service |
+| Stale data | Cache, polling, webhooks, or data synchronization |
+| Only one entity fails | Entity annotation/metadata or repository/project access permissions |
 
-Kiểm tra cấu hình integration và secret reference, endpoint, TLS trust, network policy và quyền API. Dùng request kiểm tra read-only nếu hệ thống hỗ trợ. Không thay token production trong lúc diễn tập.
+Check integration config and secret references, endpoints, TLS trust, network policies, and API permissions. Run read-only test requests if supported. Never swap in production tokens during drills.
 
-Sau sửa, xác nhận plugin trả dữ liệu đúng project/repository, thời gian cập nhật hợp lý và người dùng chỉ xem được tài nguyên họ được phép truy cập.
+After fixing, verify the plugin returns data for the right project/repository, refresh latency is reasonable, and users see only resources they are permitted to access.
 
-## 9. Thực hành nâng cấp Backstage có kiểm soát
+## 9. Practicing a Controlled Backstage Upgrade
 
-Nâng cấp portal có thể thay đổi package, backend plugin, cấu hình, database migration và giao diện. Không cập nhật riêng một package bất kỳ nếu chưa kiểm tra ma trận tương thích của release đang dùng.
+Upgrading the portal can change packages, backend plugins, config, database migrations, and UI. Never upgrade an arbitrary individual package without checking the compatibility matrix of your release line.
 
-### 9.1. Lập kế hoạch nâng cấp
+### 9.1. Planning the Upgrade
 
-1. Chọn release mục tiêu từ thông tin phát hành và migration guide chính thức của Backstage cùng plugin liên quan.
-2. Ghi phiên bản hiện tại và mục tiêu của core packages, app/backend, plugin và thư viện tích hợp.
-3. Đọc breaking changes, deprecated APIs, yêu cầu runtime và migration notes.
-4. Kiểm tra custom plugin có phụ thuộc API đã thay đổi không.
-5. Kiểm tra cấu hình auth, catalog provider, scaffolder actions, TechDocs publisher và integration.
-6. Xác định database migration và thứ tự triển khai.
-7. Chọn chiến lược rollout phù hợp với topology portal; xác định cách giữ tương thích giữa các backend instance nếu chạy nhiều replica.
+1. Select the target release from official Backstage release notes and migration guides along with related plugins.
+2. Record current and target versions of core packages, app/backend, plugins, and integration libraries.
+3. Read breaking changes, deprecated APIs, runtime requirements, and migration notes.
+4. Check whether custom plugins depend on changed APIs.
+5. Check config for auth, catalog providers, scaffolder actions, TechDocs publisher, and integrations.
+6. Identify database migrations and deployment ordering.
+7. Choose a rollout strategy matching portal topology; plan how to preserve compatibility across backend instances if running multiple replicas.
 
-Không suy đoán phiên bản mục tiêu từ ví dụ trong bài. Dùng release line đã được đội dự án phê duyệt và khóa package theo lockfile của repository.
+Do not guess target versions from examples in this guide. Use the release line approved by the project team and pin packages via the repository lockfile.
 
-### 9.2. Kiểm tra trong branch nâng cấp
+### 9.2. Verifying in an Upgrade Branch
 
-Trong repository Backstage, chạy các bước tương ứng với package manager và scripts thực tế của dự án. Ví dụ:
+In the Backstage repository, run steps matching your project's actual package manager and scripts. Example:
 
 ~~~bash
 yarn install --immutable
@@ -372,32 +372,32 @@ yarn test
 yarn build:all
 ~~~
 
-Các script có thể khác theo cấu trúc repository; nếu một script không tồn tại, dùng lệnh được khai báo trong package.json và pipeline của dự án. Không bỏ qua lỗi typecheck/test chỉ để tạo image.
+Scripts may vary by repository layout; if a script does not exist, run commands declared in `package.json` and the project's pipelines. Never skip typecheck/test failures just to produce an image.
 
-Tiếp theo:
+Next:
 
-- Kiểm tra cấu hình với công cụ validation của phiên bản Backstage đang dùng.
-- Build frontend/backend và container image từ cùng commit.
-- Scan dependency/image theo policy của tổ chức.
-- Kiểm tra plugin frontend và backend được đăng ký đúng.
-- Kiểm tra Catalog, Scaffolder, TechDocs và auth trên môi trường staging.
-- Kiểm tra database migration theo hướng dẫn plugin/release; xác định migration có tương thích với binary cũ hay không.
+- Validate configuration using the validation tool of your Backstage version.
+- Build frontend/backend and container image from the same commit.
+- Scan dependencies/images per organizational policy.
+- Verify frontend and backend plugins are registered accurately.
+- Test Catalog, Scaffolder, TechDocs, and auth in staging.
+- Verify database migrations per plugin/release guides; determine whether migrations are backward-compatible with old binaries.
 
-### 9.3. Triển khai staging
+### 9.3. Staging Deployment
 
-- Dùng database staging được restore từ snapshot phù hợp hoặc dữ liệu giả lập.
-- Deploy image mới bằng digest bất biến.
-- Quan sát Pod/Deployment và backend log.
-- Chạy lại toàn bộ smoke test tại mục 3.
-- Kiểm tra các luồng tích hợp ở mục 5–8.
-- Chạy thử một Scaffolder task an toàn và TechDocs build/publish.
-- So sánh số entity lỗi, thời gian tải portal, error rate và plugin task failure với baseline.
+- Use a staging database restored from an appropriate snapshot or simulated data.
+- Deploy the new image using an immutable digest.
+- Observe Pods/Deployment and backend logs.
+- Re-run all smoke tests from Section 3.
+- Test the integration flows from Sections 5–8.
+- Run a safe Scaffolder task and TechDocs build/publish.
+- Compare failing entity counts, portal load time, error rate, and plugin task failures against the baseline.
 
-Chỉ chuyển sang production khi tất cả gate bắt buộc đạt và người phụ trách đã xem evidence.
+Advance to production only when all mandatory gates pass and owners have reviewed the evidence.
 
-### 9.4. Rollout production và kiểm tra sau triển khai
+### 9.4. Production Rollout and Post-Deployment Checks
 
-Với Kubernetes, ví dụ quan sát Deployment:
+With Kubernetes, example Deployment observation:
 
 ~~~bash
 kubectl -n backstage-prod rollout status deployment/backstage --timeout=10m
@@ -405,128 +405,128 @@ kubectl -n backstage-prod get deploy,rs,pods -l app=backstage
 kubectl -n backstage-prod get events --sort-by=.lastTimestamp
 ~~~
 
-Sau rollout, chạy smoke test từ đường truy cập người dùng. Kiểm tra:
+Post-rollout, run smoke tests from user access paths. Verify:
 
-- Đăng nhập, identity resolver và quyền.
-- Catalog ingestion, entity owner và relation.
-- Scaffolder task ở sandbox.
-- TechDocs generation/publishing và hiển thị.
-- Plugin frontend/backend và tích hợp DevOps.
-- Backend log, latency, error rate, restart và database connection.
-- Tác vụ định kỳ, cache và các background task có chạy đúng số lần mong muốn.
+- Sign-in, identity resolver, and permissions.
+- Catalog ingestion, entity owners, and relations.
+- Scaffolder task in the sandbox.
+- TechDocs generation/publishing and rendering.
+- Frontend/backend plugins and DevOps integrations.
+- Backend logs, latency, error rates, restarts, and database connections.
+- Scheduled tasks, caches, and background tasks execute the expected number of times.
 
-Nếu có nhiều backend replica, kiểm tra scheduled task, lock, cache và tác vụ nền theo cách triển khai cụ thể để tránh chạy trùng hoặc tranh chấp. Không giả định scale replica luôn an toàn cho mọi plugin.
+If running multiple backend replicas, check scheduled tasks, locks, caches, and background tasks per implementation specifics to prevent duplicate execution or contention. Never assume replica scaling is automatically safe for all plugins.
 
-## 10. Diễn tập quyết định rollback hay roll-forward
+## 10. Rehearsing Rollback vs. Roll-Forward Decisions
 
-### 10.1. Khi rollback ứng dụng có thể phù hợp
+### 10.1. When Application Rollback May Be Appropriate
 
-Rollback image/config về release đã biết tốt khi:
+Roll back image/config to a known-good release when:
 
-- Lỗi thuộc binary hoặc cấu hình mới.
-- Database migration vẫn tương thích với binary cũ.
-- Secret và endpoint cũ còn hiệu lực.
-- Plugin/task đang chạy có thể tiếp tục hoặc được xử lý an toàn.
-- Có image digest và cấu hình của bản cũ.
-- Việc quay lại không làm mất dữ liệu đã ghi kể từ lúc release.
+- The failure is in the new binary or new configuration.
+- Database migrations remain compatible with the old binary.
+- Old secrets and endpoints remain valid.
+- Running plugins/tasks can resume or be handled safely.
+- The old version's image digest and config are available.
+- Reverting does not discard data written since the release.
 
-Sau thao tác rollback, chạy lại smoke test và xác minh backend log, Catalog, auth, Scaffolder, TechDocs và plugin.
+After rolling back, re-run smoke tests and verify backend logs, Catalog, auth, Scaffolder, TechDocs, and plugins.
 
-### 10.2. Khi cần roll-forward hoặc phục hồi dữ liệu riêng
+### 10.2. When Roll-Forward or Separate Data Recovery Is Needed
 
-Nếu migration đã xóa/đổi cấu trúc khiến phiên bản cũ không thể chạy, hoặc dữ liệu mới đã được ghi theo format không tương thích, rollback image có thể làm tình hình xấu hơn. Khi đó:
+If a migration dropped/altered schema structures such that the old version cannot run, or new data was written in an incompatible format, rolling back the image can worsen the outage. In that case:
 
-1. Dừng rollout hoặc giảm phạm vi sử dụng chức năng lỗi.
-2. Giữ nguyên bằng chứng và xác định thời điểm bắt đầu lỗi.
-3. Đánh giá database migration, task đang chạy và dữ liệu bị tác động.
-4. Chọn forward fix tương thích hoặc quy trình restore/compensation đã được phê duyệt.
-5. Đối soát dữ liệu sau khôi phục và kiểm tra các plugin phụ thuộc.
+1. Halt the rollout or restrict usage of the failing feature.
+2. Preserve evidence and determine when the error began.
+3. Assess database migrations, in-flight tasks, and impacted data.
+4. Choose a compatible forward fix or an approved restore/compensation procedure.
+5. Reconcile data after recovery and verify dependent plugins.
 
-Restore database từ backup có thể làm mất các thay đổi hợp lệ phát sinh sau thời điểm backup. Chỉ thực hiện trong lab theo kịch bản đã chuẩn bị; production cần quy trình phục hồi dữ liệu và quyết định của người chịu trách nhiệm.
+Restoring a database from backup can lose valid changes written after the backup timestamp. Execute in the lab only per prepared scenarios; production requires formal data recovery procedures and accountable owner decisions.
 
-### 10.3. Bảng quyết định
+### 10.3. Decision Table
 
-| Dấu hiệu | Hành động ban đầu | Điều kiện xác nhận |
+| Symptom | Initial Action | Confirmation Criteria |
 |---|---|---|
-| Image mới crash, schema chưa đổi | Rollback image/config | Bản cũ Ready, portal smoke test đạt |
-| Plugin lỗi do config endpoint | Khôi phục config revision hoặc sửa endpoint | API plugin hoạt động và quyền vẫn đúng |
-| Auth resolver sai | Sửa resolver/identity mapping | User/group đúng, permission test đạt |
-| Catalog source bị lỗi | Khôi phục location/credential hoặc descriptor | Entity ingest và owner relation đúng |
-| Scaffolder publish lỗi một phần | Kiểm tra repository/task state trước khi chạy lại | Không tạo side effect trùng, task mới thành công |
-| TechDocs publisher lỗi | Khôi phục quyền/storage và publish lại | Artifact đọc được từ portal |
-| Database migration không tương thích | Dừng rollout, đánh giá roll-forward/restore | Schema và dữ liệu được xác minh; không chỉ dựa vào rollout status |
+| New image crashes, schema unchanged | Roll back image/config | Old version Ready, portal smoke tests pass |
+| Plugin fails due to endpoint config | Restore config revision or fix endpoint | Plugin API works and permissions remain accurate |
+| Broken auth resolver | Fix resolver/identity mapping | Users/groups accurate, permission tests pass |
+| Broken Catalog source | Restore location/credentials or descriptor | Entities ingest and owner relations are accurate |
+| Scaffolder publish partially failed | Inspect repository/task state before retrying | No duplicate side effects, new task succeeds |
+| TechDocs publisher failed | Restore permissions/storage and republish | Artifacts readable from portal |
+| Incompatible database migration | Halt rollout, evaluate roll-forward/restore | Schema and data verified; do not rely solely on rollout status |
 
-## 11. Bộ bằng chứng và tiêu chí hoàn thành
+## 11. Evidence Bundle and Completion Criteria
 
-Mỗi sự cố trong lab phải có record tối thiểu:
+Every incident in the lab must have a minimal record:
 
-| Trường | Nội dung cần ghi |
+| Field | Required Information |
 |---|---|
-| Incident/Lab ID | Mã lần diễn tập |
+| Incident/Lab ID | Drill identifier |
 | Portal release | Commit, image digest, package versions |
-| Environment | Cluster/namespace hoặc môi trường staging |
-| Thời điểm | Bắt đầu lỗi, phát hiện, bắt đầu sửa, phục hồi |
-| Thành phần | Catalog/Auth/Scaffolder/TechDocs/plugin/database/runtime |
-| Triệu chứng | Lỗi quan sát được và phạm vi người dùng/luồng bị ảnh hưởng |
-| Bằng chứng trước sửa | Log đã làm sạch, entity ref, task ID, build ID, event |
-| Nguyên nhân | Cấu hình, quyền, code, dependency, migration hoặc dữ liệu |
-| Thay đổi | Commit/config revision/secret version reference đã thay |
-| Kiểm tra sau sửa | Smoke test, API result, entity state, task result, docs page |
-| Quyết định | PASS / FAIL / HOLD / ROLLBACK / ROLL-FORWARD |
-| Người thực hiện | Tài khoản/role vận hành theo audit policy |
-| Rủi ro còn lại | Dependency chưa thử, giới hạn dữ liệu hoặc bước thủ công |
+| Environment | Cluster/namespace or staging environment |
+| Timestamps | Fault start, detection, fix start, recovery |
+| Component | Catalog/Auth/Scaffolder/TechDocs/plugin/database/runtime |
+| Symptoms | Observed errors and affected user/flow scope |
+| Pre-fix evidence | Sanitized logs, entity refs, task IDs, build IDs, events |
+| Root cause | Config, permissions, code, dependency, migration, or data |
+| Change applied | Commit/config revision/secret version reference changed |
+| Post-fix checks | Smoke tests, API results, entity state, task results, docs pages |
+| Decision | PASS / FAIL / HOLD / ROLLBACK / ROLL-FORWARD |
+| Operator | Operating account/role per audit policy |
+| Remaining risks | Untested dependencies, data limits, or manual steps |
 
-Không đưa token, password, private key, cookie, access token hay dữ liệu cá nhân vào record. Khi cần chứng minh credential được dùng đúng, chỉ ghi secret reference/version và kết quả kiểm tra quyền.
+Never put tokens, passwords, private keys, cookies, access tokens, or personal data into records. When proving credentials were used properly, record only secret references/versions and permission test results.
 
-### 11.1. Gate PASS
+### 11.1. PASS Gate
 
-Bài lab chỉ PASS khi:
+The lab passes only when:
 
-- Baseline và release identity được ghi đầy đủ.
-- Các lỗi thử nghiệm được tạo trong môi trường cô lập và có thể tái hiện.
-- Nguyên nhân gốc được xác định bằng log/trạng thái phù hợp.
-- Catalog owner, identity, Scaffolder, TechDocs và plugin được kiểm tra theo phạm vi lab.
-- Nâng cấp được build/test/staging và có migration plan.
-- Rollback hoặc roll-forward được thực hiện trong môi trường lab.
-- Smoke test sau phục hồi đạt và không còn lỗi nghiêm trọng.
-- Evidence đủ để người khác đọc lại và tái hiện quyết định.
+- Baseline and release identity are fully documented.
+- Test faults are induced in an isolated environment and are reproducible.
+- Root causes are identified via appropriate logs/state.
+- Catalog owners, identity, Scaffolder, TechDocs, and plugins are verified within lab scope.
+- The upgrade is built/tested/staged with a migration plan.
+- Rollback or roll-forward is executed in the lab environment.
+- Post-recovery smoke tests pass with no remaining critical errors.
+- Evidence is thorough enough for another engineer to review and reproduce the decision.
 
-Nếu thiếu log, không xác định được release đang chạy hoặc không kiểm chứng được database state, đánh dấu HOLD/INCONCLUSIVE thay vì PASS.
+If logs are missing, the running release cannot be identified, or database state cannot be verified, mark HOLD/INCONCLUSIVE instead of PASS.
 
-### 11.2. Checklist cuối bài
+### 11.2. End-of-Exercise Checklist
 
-- [ ] Có sơ đồ dependency và inventory release.
-- [ ] Đã ghi baseline portal và smoke test.
-- [ ] Có backup/restore plan và đã xác minh điểm khôi phục.
-- [ ] Đã diễn tập lỗi Catalog/ownership.
-- [ ] Đã diễn tập lỗi auth/identity và kiểm tra permission.
-- [ ] Đã diễn tập Scaffolder task failure, kiểm tra side effect trước retry.
-- [ ] Đã diễn tập TechDocs build/publish failure.
-- [ ] Đã kiểm tra frontend/backend plugin và integration.
-- [ ] Đã kiểm tra release notes, package compatibility và database migration.
-- [ ] Đã build/test/staging trước production rollout.
-- [ ] Đã kiểm tra chức năng sau nâng cấp.
-- [ ] Đã diễn tập rollback hoặc roll-forward và xác minh dữ liệu.
-- [ ] Đã lưu evidence, quyết định, người thực hiện và rủi ro còn lại.
+- [ ] Dependency diagram and release inventory exist.
+- [ ] Portal baseline and smoke tests are recorded.
+- [ ] Backup/restore plan exists and restore point is verified.
+- [ ] Catalog/ownership fault was rehearsed.
+- [ ] Auth/identity fault was rehearsed and permissions verified.
+- [ ] Scaffolder task failure was rehearsed, checking side effects before retry.
+- [ ] TechDocs build/publish failure was rehearsed.
+- [ ] Frontend/backend plugins and integrations were verified.
+- [ ] Release notes, package compatibility, and database migrations were checked.
+- [ ] Build/test/staging completed before production rollout.
+- [ ] Post-upgrade functionality was verified.
+- [ ] Rollback or roll-forward was rehearsed with data verified.
+- [ ] Evidence, decision, operator, and remaining risks are recorded.
 
-## 12. Câu hỏi tự đánh giá
+## 12. Self-Assessment Questions
 
-1. Vì sao Catalog entity có thể hiển thị nhưng owner relation vẫn không resolve?  
-   *Vì entity owner có thể trỏ tới Group chưa được ingest, sai namespace/kind/name hoặc metadata không hợp lệ.*
+1. Why can a Catalog entity appear while its owner relation still fails to resolve?  
+   *Because the owner may point to a Group not yet ingested, wrong namespace/kind/name, or invalid metadata.*
 
-2. Khi Scaffolder task thất bại ở bước publish, vì sao không nên bấm chạy lại ngay?  
-   *Repository có thể đã được tạo một phần; cần kiểm tra side effect và trạng thái trước để tránh tạo trùng.*
+2. When a Scaffolder task fails at the publish step, why should you not click rerun immediately?  
+   *The repository may have been partially created; inspect side effects and state first to avoid creating duplicates.*
 
-3. Vì sao TechDocs build thành công chưa chứng minh tài liệu đã hiển thị trong portal?  
-   *Còn bước publish, quyền storage, cấu hình publisher và backend đọc artifact.*
+3. Why does a successful TechDocs build not prove documentation is visible in the portal?  
+   *The publish step, storage permissions, publisher configuration, and backend artifact reading still remain.*
 
-4. Vì sao không nên khôi phục portal bằng cách tắt auth hoặc cấp quyền admin rộng?  
-   *Cách đó che lỗi identity và tạo rủi ro truy cập vượt quyền; phải sửa resolver/provider và xác minh permission.*
+4. Why should a portal never be recovered by disabling auth or granting broad admin permissions?  
+   *That masks identity bugs and introduces privilege escalation risks; fix the resolver/provider and verify permissions.*
 
-5. Khi nào rollback image có thể không an toàn?  
-   *Khi database migration hoặc dữ liệu đã thay đổi theo cách binary cũ không còn tương thích.*
+5. When can an image rollback be unsafe?  
+   *When database migrations or data changed in a way no longer compatible with the old binary.*
 
-6. Bằng chứng nào cho thấy portal thực sự phục hồi?  
-   *Smoke test theo từng luồng, trạng thái entity/task/docs, API plugin, log, metrics và kiểm tra quyền đều đạt sau thao tác phục hồi.*
+6. What evidence proves a portal has truly recovered?  
+   *Per-flow smoke tests, entity/task/docs states, plugin APIs, logs, metrics, and permission checks all pass after recovery.*
 
-**Kết quả cuối cùng của bài thực hành** là một release/incident record có thể kiểm tra lại: người vận hành biết portal đang chạy phiên bản nào, lỗi xuất hiện ở thành phần nào, thay đổi nào khắc phục lỗi, chức năng nào đã được xác minh và vì sao quyết định nâng cấp, rollback hoặc roll-forward là an toàn trong môi trường đã thử nghiệm.
+**The final output of this hands-on exercise** is an auditable release/incident record: operators know which portal version is running, which component failed, which change fixed it, which functions were verified, and why the decision to upgrade, roll back, or roll forward is safe in the tested environment.

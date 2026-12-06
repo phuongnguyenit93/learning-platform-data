@@ -1,113 +1,113 @@
-# Đánh giá chi phí bộ nhớ và giới hạn của dữ liệu tách kết nối trong JDBC
+# Evaluating Memory Overhead and Limits of Disconnected Data in JDBC
 
-Trong chương **RowSet ngoại tuyến**, một ưu điểm của JDBC là có thể **đưa kết quả truy vấn ra khỏi vòng đời của kết nối**: đọc các hàng từ cơ sở dữ liệu, lưu chúng trong một đối tượng `CachedRowSet`, đóng `ResultSet`/`PreparedStatement`/`Connection` rồi tiếp tục xử lý dữ liệu ở phía Java.
+In the **Offline Row Sets** chapter, a key benefit of JDBC is being able to **decouple query results from the connection lifecycle**: read rows from the database, store them in a `CachedRowSet`, close `ResultSet`/`PreparedStatement`/`Connection`, and continue processing the data in Java.
 
-Nhưng sự tiện lợi ấy đi kèm đánh đổi: **đã tách kết nối thì ứng dụng phải giữ dữ liệu ở đâu đó**. Với `CachedRowSet`, phần lớn nội dung được materialize vào bộ nhớ của tiến trình Java; dữ liệu có thể bị cũ, số hàng và kích thước từng cột có thể vượt dự tính, và những thay đổi thực hiện ngoại tuyến không tự động trở thành giao dịch đã commit trong DBMS.
+However, that convenience comes with a trade-off: **once disconnected, the application must store the data somewhere**. With `CachedRowSet`, most content is materialized in the Java process's memory; data can become stale, row counts and column sizes can exceed expectations, and offline edits do not automatically become committed DBMS transactions.
 
-Trong module **JDBC**, ngoài thao tác CRUD bằng `PreparedStatement`, đọc dữ liệu qua `ResultSet` và quản lý transaction, bạn cần hiểu khi nào RowSet ngoại tuyến phù hợp, cách đặt giới hạn tài nguyên, khi nào nên chuyển sang streaming/phân trang, và cách nhận diện xung đột lúc đồng bộ.
+In the **JDBC** module, beyond CRUD via `PreparedStatement`, reading via `ResultSet`, and managing transactions, you need to understand when offline RowSets fit, how to bound resources, when to switch to streaming/pagination, and how to detect conflicts during synchronization.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt `CachedRowSet` với `ResultSet` kết nối trực tiếp và `JdbcRowSet`.
-- Giải thích các nguồn chi phí bộ nhớ: giá trị cột, metadata, trạng thái hàng, bản gốc/bản sửa, đối tượng Java và bản sao khi biến đổi.
-- Viết mã dùng `RowSetProvider` để nạp một tập dữ liệu **có giới hạn**, rồi đóng connection trước khi duyệt.
-- Ước lượng và đo bộ nhớ bằng công cụ JVM thay vì chỉ dựa vào kích thước payload.
-- Phân biệt khả năng lưu ngoại tuyến, phân trang, tính nhất quán dữ liệu và xung đột khi `acceptChanges()`.
-- Chọn cách thay thế phù hợp cho xuất dữ liệu lớn, ứng dụng nhiều người dùng và workload có BLOB/CLOB.
+- Distinguish `CachedRowSet` from a directly connected `ResultSet` and `JdbcRowSet`.
+- Explain memory overhead sources: column values, metadata, row state, original/modified values, Java objects, and transformation copies.
+- Write code using `RowSetProvider` to load a **bounded** dataset, then close the connection before traversing.
+- Estimate and measure memory with JVM tools rather than relying solely on raw payload size.
+- Distinguish offline storage, pagination, data consistency, and conflicts during `acceptChanges()`.
+- Choose appropriate alternatives for large exports, multi-user applications, and `BLOB`/`CLOB` workloads.
 
-## 1. Dữ liệu tách kết nối là gì?
+## 1. What Is Disconnected Data?
 
-Một `ResultSet` JDBC thông thường gắn với `Statement` và `Connection` tạo ra nó. Khi chương trình gọi `rs.next()`, driver có thể truy xuất dữ liệu từ bộ đệm hoặc DBMS theo từng đợt. Vòng đời của `ResultSet` gắn chặt với tài nguyên JDBC và có thể bị ảnh hưởng khi statement/connection đóng, transaction kết thúc hoặc driver đóng server cursor.
+A standard JDBC `ResultSet` is tied to the `Statement` and `Connection` that created it. When the program calls `rs.next()`, the driver may retrieve data from buffers or the DBMS in batches. A `ResultSet`'s lifecycle is tightly coupled to JDBC resources and can be affected when the statement/connection closes, a transaction ends, or the driver closes a server cursor.
 
-`CachedRowSet` là một triển khai RowSet **disconnected**, cho phép giữ tập kết quả bên phía Java và sử dụng nó sau khi kết nối nguồn đã đóng. Ví dụ:
+`CachedRowSet` is a **disconnected** RowSet implementation that keeps the result set on the Java side and allows using it after the source connection closes. For example:
 
 ~~~mermaid
 flowchart LR
     A["DBMS"] --> B["Connection + PreparedStatement"]
-    B --> C["ResultSet đang kết nối"]
-    C --> D["CachedRowSet: nạp bản sao các hàng"]
-    D --> E["Đóng ResultSet và Connection"]
-    E --> F["Duyệt, lọc hoặc chỉnh dữ liệu trong Java"]
-    F --> G["Đồng bộ có kiểm soát hoặc bỏ dữ liệu"]
+    B --> C["Connected ResultSet"]
+    C --> D["CachedRowSet: populate row copy"]
+    D --> E["Close ResultSet and Connection"]
+    E --> F["Traverse, filter, or edit data in Java"]
+    F --> G["Controlled sync or discard data"]
 ~~~
 
-**“Disconnected” không phải “lưu vĩnh viễn xuống ổ đĩa”.** Dữ liệu trong `CachedRowSet` nằm trong đối tượng Java; khi không còn tham chiếu, đối tượng có thể được thu gom rác. Nếu muốn lưu qua lần chạy ứng dụng khác, cần cơ chế lưu trữ rõ ràng, đi kèm bảo mật và versioning.
+**"Disconnected" does not mean "persisted permanently to disk."** Data in `CachedRowSet` lives in Java objects; once unreferenced, those objects are eligible for garbage collection. Persisting across application restarts requires an explicit storage mechanism with security and versioning.
 
-### Các loại RowSet dễ nhầm
+### Easily Confused RowSet Types
 
-| Loại | Bản chất | Nên dùng khi |
+| Type | Nature | When to Use |
 | --- | --- | --- |
-| `java.sql.ResultSet` | Kết quả truy vấn qua JDBC; vòng đời gắn với statement/connection | Đọc một lượt, đặc biệt khi cần xử lý nhiều hàng |
-| `javax.sql.rowset.JdbcRowSet` | RowSet kiểu **connected**, dùng JDBC connection để hoạt động | Muốn API RowSet và điều hướng nhưng vẫn có kết nối |
-| `javax.sql.rowset.CachedRowSet` | RowSet kiểu **disconnected**, giữ dữ liệu đã nạp để dùng ngoại tuyến | Tập dữ liệu vừa phải cần duyệt/chỉnh sửa sau khi đóng connection |
-| `WebRowSet` | Mở rộng `CachedRowSet`, hỗ trợ biểu diễn/trao đổi dữ liệu dạng XML | Có yêu cầu xuất/nhập RowSet XML có kiểm soát |
-| `FilteredRowSet` | Mở rộng RowSet với cơ chế lọc dựa trên predicate | Lọc một tập dữ liệu đã có, không thay thế `WHERE` ở DB |
-| `JoinRowSet` | Hỗ trợ kết hợp dữ liệu RowSet theo quy tắc API | Một số trường hợp ghép dữ liệu phía Java, không thay thế JOIN ở DB cho dữ liệu lớn |
+| `java.sql.ResultSet` | JDBC query result; lifecycle bound to statement/connection | Single-pass reading, especially when handling many rows |
+| `javax.sql.rowset.JdbcRowSet` | **Connected** RowSet using a JDBC connection to operate | Need RowSet API and navigation while staying connected |
+| `javax.sql.rowset.CachedRowSet` | **Disconnected** RowSet holding loaded data for offline use | Moderate dataset needing traversal/editing after closing connection |
+| `WebRowSet` | Extends `CachedRowSet`, adds XML representation/exchange | Controlled RowSet XML export/import requirements |
+| `FilteredRowSet` | Extends RowSet with predicate-based filtering | Filtering an existing dataset; does not replace DB `WHERE` |
+| `JoinRowSet` | Combines RowSet data per API rules | Certain Java-side joins; does not replace DB `JOIN` for large data |
 
-Không nên kết luận rằng tất cả các RowSet đều hoạt động ngoại tuyến hoặc có cùng đặc điểm về RAM. Với bài này, **`CachedRowSet` là ví dụ trung tâm**.
+Do not assume every RowSet works offline or has identical RAM characteristics. In this lesson, **`CachedRowSet` is the central example**.
 
-## 2. Vì sao `CachedRowSet` tiêu tốn bộ nhớ?
+## 2. Why Does `CachedRowSet` Consume Memory?
 
-Khi gọi `CachedRowSet.populate(ResultSet)`, ứng dụng nạp các hàng từ kết quả nguồn vào một cấu trúc dữ liệu Java do RowSet provider quản lý. Dữ liệu không còn chỉ nằm ở DBMS hoặc trên dòng truyền mạng.
+When calling `CachedRowSet.populate(ResultSet)`, the application loads rows from the source result into a Java data structure managed by the RowSet provider. Data no longer resides solely in the DBMS or on the wire.
 
-Mức dùng bộ nhớ không chỉ bằng tổng số byte SQL được truyền:
+Memory usage is not simply equal to total transmitted SQL bytes:
 
-| Nguồn chi phí | Nội dung |
+| Overhead Source | Contents |
 | --- | --- |
-| **Giá trị các cột** | `String`, số, ngày giờ, mảng byte, đối tượng do driver chuyển đổi |
-| **Cấu trúc hàng và cột** | Đối tượng chứa hàng, tham chiếu, cấu trúc nội bộ của provider |
-| **Metadata** | Tên cột, SQL type, khả năng nullable, precision/scale và thuộc tính khác |
-| **Trạng thái thay đổi** | Cờ insert/update/delete, giá trị gốc hoặc thông tin cần cho đồng bộ xung đột |
-| **Bản sao không mong muốn** | Chuỗi/mảng byte được copy khi nạp, khi thao tác, khi serialize hay xuất ra định dạng khác |
-| **Bộ đệm JDBC** | Driver có thể buffer `ResultSet` nguồn hoặc toàn bộ truy vấn trước khi `populate()` |
-| **Đối tượng bên ngoài RowSet** | DTO, list, map, JSON, file export hoặc cache của ứng dụng cùng giữ tham chiếu |
+| **Column values** | `String`, numbers, dates/times, byte arrays, driver-converted objects |
+| **Row and column structures** | Row holder objects, references, provider-internal structures |
+| **Metadata** | Column names, SQL types, nullability, precision/scale, and other attributes |
+| **Modification state** | Insert/update/delete flags, original values, or conflict-sync metadata |
+| **Unintended copies** | Strings/byte arrays copied during load, manipulation, serialization, or export |
+| **JDBC buffers** | Driver may buffer the source `ResultSet` or full query before `populate()` |
+| **Objects outside RowSet** | Application DTOs, lists, maps, JSON, export files, or caches holding references |
 
-Cách ước lượng ban đầu:
+Initial estimation model:
 
 \[
-M_{\text{heap}} \approx M_{\text{dữ liệu nạp}} + M_{\text{đối tượng/hàng}} + M_{\text{metadata}} + M_{\text{bản sao và trạng thái}}
+M_{\text{heap}} \approx M_{\text{loaded data}} + M_{\text{objects/rows}} + M_{\text{metadata}} + M_{\text{copies and state}}
 \]
 
-Đây chỉ là **mô hình tư duy**, không phải công thức có thể cho số byte chính xác. Java VM có thể dùng compact strings, object alignment, nén tham chiếu và cấu trúc nội bộ khác nhau; provider cũng có thể lưu dữ liệu theo cách khác.
+This is only a **mental model**, not a formula giving an exact byte count. The JVM may use compact strings, object alignment, compressed oops, and varying internal structures; providers also store data differently.
 
-### Ví dụ quy mô
+### Scale Example
 
-Giả sử đọc **100.000 hàng**, mỗi hàng có một payload văn bản dài trung bình 1 KiB theo biểu diễn đo ở một bước nào đó:
+Suppose you read **100,000 rows**, each carrying a text payload averaging 1 KiB as measured at some step:
 
-- Phần payload đã khoảng **100 MiB** (100.000 × 1.024 byte ≈ 97,7 MiB).
-- Thêm `id`, các cột khác, đối tượng `String`, cấu trúc hàng, metadata và trạng thái RowSet.
-- Nếu ứng dụng cùng lúc tạo `List<DTO>` hoặc một chuỗi JSON chứa mọi hàng, có thể tồn tại **hai hoặc nhiều biểu diễn dữ liệu** trong heap.
-- Nếu driver cũng giữ kết quả gốc trong bộ nhớ, đỉnh sử dụng RAM có thể vượt xa kích thước payload ước tính.
+- The payload alone is around **100 MiB** (100,000 × 1,024 bytes ≈ 97.7 MiB).
+- Add `id`, other columns, `String` objects, row structures, metadata, and RowSet state.
+- If the application simultaneously builds a `List<DTO>` or a JSON string containing all rows, **two or more representations** may coexist on the heap.
+- If the driver also buffers the raw result set in memory, peak RAM usage can far exceed the estimated payload size.
 
-**Không nên gán một tỷ lệ chính xác như “CachedRowSet tốn gấp 2 lần” cho mọi driver.** Cần đo chính workload, provider, phiên bản JDK và DBMS.
+**Do not assign a fixed multiplier such as "CachedRowSet always uses 2× memory" across all drivers.** Measure your actual workload, provider, JDK version, and DBMS.
 
-### Độ phức tạp bộ nhớ
+### Memory Complexity
 
-Nếu nạp \(R\) hàng, mỗi hàng trung bình giữ \(S\) byte giá trị đã được biểu diễn trong Java, bộ nhớ lưu dữ liệu ít nhất có xu hướng tăng theo \(O(R \times S)\), cộng thêm overhead. Điều này khác với cách xử lý theo luồng, nơi ứng dụng có thể chỉ giữ một phần nhỏ tập kết quả tại một thời điểm.
+If you load \(R\) rows where each row holds an average of \(S\) bytes of Java-represented values, data storage memory tends to scale at least as \(O(R \times S)\), plus overhead. This differs from streaming, where the application can keep only a tiny fraction of the result set in memory at once.
 
-**Giới hạn heap là giới hạn chung của cả ứng dụng**, không phải một ngân sách riêng cho RowSet. Nạp một CachedRowSet rất lớn có thể gây tăng áp lực GC, tạm dừng lâu hoặc `OutOfMemoryError`, khiến cả các request khác bị ảnh hưởng.
+**Heap limits are shared across the entire application**, not a private budget for RowSet. Loading a massive `CachedRowSet` can increase GC pressure, trigger long pauses, or throw `OutOfMemoryError`, impacting unrelated concurrent requests.
 
-## 3. So sánh bộ nhớ và vòng đời tài nguyên
+## 3. Comparing Memory and Resource Lifecycle
 
-| Tiêu chí | `ResultSet` đọc theo luồng | `CachedRowSet` ngoại tuyến |
+| Criterion | Streamed `ResultSet` | Offline `CachedRowSet` |
 | --- | --- | --- |
-| Cần connection khi duyệt? | Thông thường có | Không, sau khi nạp xong |
-| Bộ nhớ cho toàn bộ tập kết quả | Có thể thấp nếu driver fetch theo đợt, nhưng **không mặc nhiên bảo đảm** | Thường tỷ lệ với lượng dữ liệu đã nạp |
-| Đọc lại các hàng cũ | Tùy loại cursor/driver, có thể không hỗ trợ | Có thể di chuyển con trỏ trên dữ liệu đã lưu |
-| Dễ chuyển qua nhiều lớp sau khi đóng DB connection | Không | Có |
-| Dữ liệu được tự động cập nhật từ DB? | Phụ thuộc ResultSet type, isolation và driver | **Không**; dữ liệu đã nạp không tự refresh |
-| Thay đổi rồi ghi lại DB | Qua SQL/transaction hoặc updatable ResultSet khi được hỗ trợ | Có `acceptChanges()` nhưng phải xử lý xung đột |
-| Phù hợp với hàng triệu bản ghi | Thường dùng streaming/chunking hợp lý hơn | Thường không phù hợp nếu nạp toàn bộ |
-| Rủi ro giữ tài nguyên DB lâu | Có nếu đọc chậm/giữ cursor mở | Thấp hơn sau lúc populate, nhưng đổi sang tiêu thụ RAM |
-| Rủi ro dữ liệu cũ | Cần hiểu snapshot/isolation | Rất rõ: dữ liệu không tự đồng bộ |
+| Connection needed while traversing? | Usually yes | No, once populated |
+| Memory for entire result set | Can stay low if driver fetches in batches, though **not guaranteed automatically** | Usually proportional to loaded data volume |
+| Re-reading earlier rows | Depends on cursor type/driver; may be unsupported | Can move cursor freely over stored data |
+| Easy to pass across layers after closing DB connection | No | Yes |
+| Automatically updated from DB? | Depends on ResultSet type, isolation, and driver | **No**; loaded data does not auto-refresh |
+| Edit and write back to DB | Via SQL/transaction or updatable ResultSet when supported | Has `acceptChanges()`, but must handle conflicts |
+| Suitable for millions of records | Streaming/chunking is usually more appropriate | Usually unsuitable if loading everything |
+| Risk of holding DB resources long | Yes if reading slowly / holding cursor open | Lower after `populate`, trading for RAM usage |
+| Risk of stale data | Must understand snapshot/isolation | Very clear: data does not sync automatically |
 
-**Không có công cụ nào miễn phí:** streaming tránh nạp toàn bộ vào heap nhưng có thể giữ connection/server cursor lâu; cached data trả kết nối sớm nhưng giữ nội dung ở RAM và có thể lỗi thời.
+**No tool is free:** streaming avoids loading everything into the heap but can hold a connection/server cursor longer; cached data releases the connection early but holds contents in RAM and can go stale.
 
-## 4. Ví dụ Java: nạp `CachedRowSet` rồi đóng connection
+## 4. Java Example: Populate `CachedRowSet` and Close Connection
 
-API tiêu chuẩn `javax.sql.rowset.RowSetProvider` tạo `CachedRowSet` mà không cần phụ thuộc trực tiếp vào một lớp triển khai nội bộ JDK.
+Standard API `javax.sql.rowset.RowSetProvider` creates `CachedRowSet` without depending directly on a JDK-internal implementation class.
 
-Giả sử bảng:
+Assume a table:
 
 ~~~sql
 CREATE TABLE tasks (
@@ -118,7 +118,7 @@ CREATE TABLE tasks (
 );
 ~~~
 
-Ví dụ nạp một tập kết quả có giới hạn, chỉ lấy các cột cần thiết:
+Example loading a bounded result set, selecting only required columns:
 
 ~~~java
 import javax.sql.DataSource;
@@ -139,14 +139,14 @@ public final class TaskSnapshotRepository {
     }
 
     /**
-     * Caller sở hữu CachedRowSet được trả về và phải close().
-     * Chỉ trả các hàng có id > afterId, tối đa pageSize.
+     * Caller owns the returned CachedRowSet and must close().
+     * Returns only rows with id > afterId, up to pageSize.
      */
     public CachedRowSet loadAfter(long afterId, int pageSize)
             throws SQLException {
         if (pageSize < 1 || pageSize > MAX_PAGE_SIZE) {
             throw new IllegalArgumentException(
-                "pageSize phải nằm trong khoảng 1..500"
+                "pageSize must be between 1 and 500"
             );
         }
 
@@ -165,17 +165,17 @@ public final class TaskSnapshotRepository {
 
             ps.setLong(1, afterId);
 
-            // Giới hạn số hàng của ResultSet: giảm lượng nạp vào RowSet.
+            // Cap ResultSet rows: reduces amount loaded into RowSet.
             ps.setMaxRows(pageSize);
 
-            // Gợi ý số hàng fetch; không phải cam kết streaming từ DBMS.
+            // Fetch size hint; not a DBMS streaming guarantee.
             ps.setFetchSize(pageSize);
 
             try (ResultSet source = ps.executeQuery()) {
                 cached.populate(source);
             }
 
-            // Connection và ResultSet nguồn được đóng trước khi trả về.
+            // Source Connection and ResultSet are closed before returning.
             return cached;
 
         } catch (SQLException | RuntimeException failure) {
@@ -190,7 +190,7 @@ public final class TaskSnapshotRepository {
 }
 ~~~
 
-Ví dụ sử dụng:
+Usage example:
 
 ~~~java
 import javax.sql.rowset.CachedRowSet;
@@ -208,38 +208,38 @@ try (CachedRowSet page = repository.loadAfter(0L, 200)) {
         );
     }
 
-    // Có thể quay lại hàng đầu tiên mà không cần DB connection.
+    // Can return to first row without a DB connection.
     if (page.first()) {
         System.out.println("First task: " + page.getLong("id"));
     }
 }
 ~~~
 
-### Vì sao ví dụ có giới hạn ở cả SQL lẫn RowSet?
+### Why Does the Example Limit Both SQL and RowSet?
 
-- `WHERE id > ? ORDER BY id` tạo ranh giới truy xuất theo **khóa ổn định**, thuận lợi để phân trang.
-- `setMaxRows(pageSize)` yêu cầu statement giới hạn **số hàng trả về cho ứng dụng**, giúp tránh nạp vô hạn vào `CachedRowSet`.
-- `setFetchSize(pageSize)` là một **hint cho driver**, không bảo đảm DBMS chỉ quét đúng `pageSize` hàng hoặc mạng chỉ truyền lượng ấy.
-- Một câu `SELECT *` có thể vô tình nạp BLOB/CLOB và cột không sử dụng; chọn đúng cột giảm đáng kể payload.
-- `CachedRowSet` được đóng bởi caller; mặc dù nó tách khỏi connection, vẫn cần giải phóng các tài nguyên và tham chiếu dữ liệu sớm.
+- `WHERE id > ? ORDER BY id` creates a boundary over a **stable key**, convenient for pagination.
+- `setMaxRows(pageSize)` asks the statement to cap **rows returned to the application**, preventing unbounded loading into `CachedRowSet`.
+- `setFetchSize(pageSize)` is a **driver hint**, not a guarantee that the DBMS scans only `pageSize` rows or transmits only that much over the network.
+- A `SELECT *` could accidentally pull in `BLOB`/`CLOB` and unused columns; explicit column selection cuts payload size substantially.
+- `CachedRowSet` is closed by the caller; even though it is detached from the connection, resources and data references should still be released promptly.
 
-**Giới hạn kỹ thuật:** `setMaxRows()` không phải cú pháp phân trang server-side tối ưu cho mọi DBMS. Driver có thể xử lý kết quả hoặc buffer nhiều hàng trước khi ứng dụng chỉ nhìn thấy `pageSize` hàng. Với workload lớn, nên sử dụng `FETCH FIRST`, `LIMIT` hoặc cơ chế tương đương **đúng cú pháp DBMS đích**, kết hợp chỉ mục phù hợp và đo execution plan.
+**Technical limitation:** `setMaxRows()` is not optimal server-side pagination syntax for every DBMS. The driver may still process or buffer many rows before exposing only `pageSize` rows to the application. For heavy workloads, use `FETCH FIRST`, `LIMIT`, or equivalent **native DBMS syntax**, paired with suitable indexes and execution-plan inspection.
 
-### Tối ưu độ ổn định khi phân trang
+### Optimizing Pagination Stability
 
-Câu truy vấn dùng `id > ?` là kiểu **keyset pagination**. Điều đó tốt hơn việc dựa vào thứ tự hàng không xác định, nhưng **không tự tạo snapshot nhất quán cho toàn bộ tập dữ liệu qua nhiều lần truy vấn**.
+Querying with `id > ?` is **keyset pagination**. That is better than relying on undefined row order, yet it **does not automatically create a consistent snapshot across multiple queries**.
 
-Nếu hàng bị thêm/xóa/cập nhật giữa các trang:
+If rows are inserted, deleted, or updated between pages:
 
-- Hàng mới có `id` lớn hơn con trỏ có thể xuất hiện ở trang sau.
-- Một hàng mới nhưng có `id` nhỏ hơn con trỏ có thể không được thấy.
-- Giá trị `title` hoặc `status` của cùng một hàng có thể khác nhau giữa các lần lấy trang.
+- New rows with `id` greater than the cursor may appear on a later page.
+- A newly inserted row with `id` smaller than the cursor may be missed.
+- Values of `title` or `status` for a row may change between page fetches.
 
-Nếu nghiệp vụ cần xuất một tập cố định tại một thời điểm, phải thiết kế transaction isolation/snapshot, dữ liệu phiên bản hoặc chiến lược export thích hợp ở phía DBMS. Không dùng `CachedRowSet` theo từng trang rồi suy luận rằng mọi trang thuộc một snapshot bất biến.
+If business logic requires exporting a fixed point-in-time dataset, design transaction isolation/snapshots, versioned data, or an appropriate DBMS export strategy. Never fetch `CachedRowSet` page by page and assume every page belongs to an immutable snapshot.
 
-## 5. Xử lý nhiều trang mà không giữ toàn bộ vào RAM
+## 5. Processing Multiple Pages Without Holding Everything in RAM
 
-Ví dụ một tác vụ đọc toàn bộ bảng `tasks` và xử lý từng trang:
+Example of a job reading the entire `tasks` table and processing page by page:
 
 ~~~java
 import javax.sql.rowset.CachedRowSet;
@@ -261,7 +261,7 @@ static void processAllTasks(TaskSnapshotRepository repository)
                 long id = page.getLong("id");
                 String title = page.getString("title");
 
-                // Xử lý từng hàng, không giữ toàn bộ vào List.
+                // Process each row without accumulating everything in a List.
                 consumeTask(id, title);
 
                 lastId = id;
@@ -277,19 +277,19 @@ static void processAllTasks(TaskSnapshotRepository repository)
 }
 ~~~
 
-`consumeTask` đại diện cho một hàm nghiệp vụ xử lý từng dòng, không lưu tất cả dòng trong bộ nhớ. Mỗi vòng chỉ có **một CachedRowSet tối đa 200 hàng**, rồi đóng trước khi tải trang kế tiếp.
+`consumeTask` represents a business handler processing one row at a time without retaining all rows in memory. Each iteration holds at most **one `CachedRowSet` of 200 rows**, then closes it before fetching the next page.
 
-**Những điều phải bổ sung cho sản phẩm thực tế:**
+**Additions needed for production:**
 
-- Bảo đảm `consumeTask` không giữ tham chiếu tới toàn bộ giá trị cột qua nhiều vòng. Nếu nó cho vào một `List` hoặc hàng đợi không giới hạn, mục tiêu giảm bộ nhớ thất bại.
-- Có **checkpoint `lastId`** nếu muốn tiếp tục sau sự cố. Nếu xử lý tạo side effect, cần idempotency để không thực hiện trùng khi retry.
-- Hạn chế số tác vụ xử lý đồng thời. Ví dụ 100 request cùng giữ mỗi request 500 hàng với payload lớn vẫn có thể gây quá tải heap.
-- Nếu một hàng chứa LOB rất lớn, chỉ giới hạn số hàng **chưa đủ**. Cần giới hạn tổng số byte hoặc xử lý LOB theo luồng.
-- Với bảng có thể bị thay đổi, hãy xác định chính sách nhất quán dữ liệu; keyset không thay thế snapshot isolation.
+- Ensure `consumeTask` does not retain references to column values across iterations. If it appends them to an unbounded `List` or queue, memory reduction fails.
+- Store a **`lastId` checkpoint** to resume after failures. If processing triggers side effects, enforce idempotency to avoid duplicates on retry.
+- Bound concurrent jobs. For example, 100 concurrent requests each holding 500 large-payload rows can still overload the heap.
+- If a row holds huge LOBs, limiting row count alone **is not enough**. Bound total bytes or stream LOBs individually.
+- On mutable tables, define a data-consistency policy; keyset pagination does not replace snapshot isolation.
 
-## 6. `CachedRowSet.setPageSize()` và `nextPage()` có giúp tiết kiệm RAM không?
+## 6. Do `CachedRowSet.setPageSize()` and `nextPage()` Save RAM?
 
-JDBC `CachedRowSet` cung cấp cơ chế paging:
+JDBC `CachedRowSet` provides a paging mechanism:
 
 ~~~java
 import javax.sql.rowset.CachedRowSet;
@@ -299,25 +299,25 @@ CachedRowSet cached =
     RowSetProvider.newFactory().createCachedRowSet();
 
 cached.setPageSize(200);
-// Nạp dữ liệu theo API provider hỗ trợ, rồi có thể sử dụng
-// cached.nextPage() hoặc previousPage() để chuyển trang.
+// Load data as supported by the provider API, then optionally use
+// cached.nextPage() or previousPage() to navigate pages.
 ~~~
 
-Các phương thức liên quan bao gồm `setPageSize(int)`, `getPageSize()`, `nextPage()` và `previousPage()`.
+Related methods include `setPageSize(int)`, `getPageSize()`, `nextPage()`, and `previousPage()`.
 
-Tuy nhiên, **paging của CachedRowSet không đồng nhất với phân trang SQL ở server**:
+However, **`CachedRowSet` paging is not identical to server-side SQL pagination**:
 
-1. Cách provider nạp dữ liệu khi `execute()`/`populate(...)` và chuyển trang có thể khác nhau.
-2. Driver vẫn có thể giữ toàn bộ `ResultSet` gốc trong bộ nhớ hoặc materialize nhiều hàng phía client.
-3. Mỗi lần chuyển trang có thể cần kết nối đến DBMS hoặc nguồn dữ liệu thích hợp, tùy cách RowSet được thiết lập.
-4. Khả năng và hiệu năng của paging phải được thử với RowSet provider/driver cụ thể.
-5. Nếu query không có thứ tự ổn định, các trang có thể chồng lặp hoặc bỏ sót hàng khi dữ liệu thay đổi.
+1. How providers load data during `execute()`/`populate(...)` and switch pages can vary.
+2. The driver may still hold the entire original `ResultSet` in memory or materialize many rows client-side.
+3. Moving between pages may require a connection to the DBMS or configured data source depending on setup.
+4. Paging capabilities and performance must be verified on the specific RowSet provider and driver.
+5. Without stable ordering, pages may overlap or skip rows when underlying data changes.
 
-Vì thế, **đặt `pageSize = 200` không phải bảo đảm toàn bộ quy trình chỉ dùng bộ nhớ tương đương 200 hàng**. Với tập dữ liệu rất lớn, phân trang ở truy vấn SQL, chỉ lấy cột cần dùng và đóng từng page sau khi xử lý thường dễ kiểm soát và đo lường hơn.
+Therefore, **setting `pageSize = 200` does not guarantee the entire pipeline uses memory equivalent to only 200 rows**. For very large datasets, SQL-level pagination selecting only needed columns and closing each page after processing is usually easier to control and measure.
 
-## 7. Dữ liệu lớn trong một hàng: BLOB, CLOB, JSON và text dài
+## 7. Large Data in a Single Row: BLOB, CLOB, JSON, and Long Text
 
-Một hàng duy nhất có thể có payload lớn hơn hàng nghìn hàng nhỏ. Ví dụ:
+A single row can carry a larger payload than thousands of small rows. For example:
 
 ~~~sql
 SELECT id, title, attachment_blob
@@ -325,13 +325,13 @@ FROM documents
 WHERE id = ?;
 ~~~
 
-Nếu `attachment_blob` chứa tệp 200 MiB, nạp nó vào `CachedRowSet` có thể khiến provider/driver phải giữ mảng byte hoặc LOB object lớn trong bộ nhớ. Việc sao chép, serialize hoặc chỉnh sửa có thể tạo thêm các bản sao.
+If `attachment_blob` holds a 200 MiB file, loading it into `CachedRowSet` can force the provider/driver to hold huge byte arrays or LOB objects in memory. Copying, serializing, or editing may allocate even more copies.
 
-**Không dựa vào giả định rằng tất cả RowSet provider đều lazy-load LOB theo cùng cách.** Một số kiểu LOB hoặc locator phụ thuộc connection/transaction; cần thử khả năng đọc sau khi disconnect, và điều gì xảy ra nếu nguồn đã đóng.
+**Do not assume all RowSet providers lazy-load LOBs identically.** Some LOB types or locators depend on an active connection/transaction; test readability after disconnecting and check what happens when the source closes.
 
-### Với tệp nhị phân hoặc text rất lớn
+### For Very Large Binary or Text Files
 
-Ưu tiên xử lý từ `ResultSet` được kết nối và đọc theo luồng:
+Prefer reading from a connected `ResultSet` as a stream:
 
 ~~~java
 import java.io.InputStream;
@@ -356,7 +356,7 @@ static void exportAttachment(
         try (ResultSet rs = ps.executeQuery()) {
             if (!rs.next()) {
                 throw new IllegalArgumentException(
-                    "Không tìm thấy tài liệu"
+                    "Document not found"
                 );
             }
 
@@ -364,7 +364,7 @@ static void exportAttachment(
                      rs.getBinaryStream("attachment_blob")) {
                 if (in == null) {
                     throw new IllegalStateException(
-                        "attachment_blob là SQL NULL"
+                        "attachment_blob is SQL NULL"
                     );
                 }
                 Files.copy(in, output);
@@ -374,13 +374,13 @@ static void exportAttachment(
 }
 ~~~
 
-Đoạn mã minh họa không mở `CachedRowSet`; nó xử lý dữ liệu từ stream khi `ResultSet` và connection còn mở. Nếu file đích có thể tồn tại hoặc yêu cầu xuất **nguyên vẹn**, cần ghi vào file tạm rồi chuyển thành file chính sau khi hoàn tất, xử lý lỗi giữa chừng và giới hạn kích thước.
+This snippet does not open a `CachedRowSet`; it streams data while `ResultSet` and the connection remain open. If the destination file may already exist or **atomic** output is required, write to a temp file and move/rename on completion, handling mid-stream errors and size limits.
 
-**Streaming qua API JDBC không đồng nghĩa driver chắc chắn không buffer.** Cần kiểm tra hỗ trợ fetch/stream của driver, transaction và khả năng server cursor. Đừng chỉ dùng `setFetchSize()` rồi cho rằng hàng chứa BLOB khổng lồ sẽ luôn có chi phí RAM thấp.
+**Streaming through JDBC APIs does not guarantee the driver skips buffering.** Verify driver fetch/stream support, transaction rules, and server cursor behavior. Never assume `setFetchSize()` alone keeps RAM low for huge BLOB rows.
 
-### Nên hạn chế những cột nào trong RowSet?
+### Which Columns Should Be Excluded from RowSets?
 
-Với giao diện danh sách tài liệu, có thể chỉ truy vấn:
+For a document list UI, query only:
 
 ~~~sql
 SELECT id, title, size_bytes, status
@@ -389,11 +389,11 @@ WHERE id > ?
 ORDER BY id;
 ~~~
 
-Chỉ khi người dùng mở chi tiết mới tải `attachment_blob` theo luồng. Đây là nguyên tắc **projection**: không chuyển dữ liệu lớn nếu chức năng không cần đến.
+Fetch `attachment_blob` via streaming only when the user opens a specific item's details. This is the **projection** principle: avoid transferring large columns unless the feature actually needs them.
 
-## 8. Sửa dữ liệu ngoại tuyến: `updateRow()` chưa phải commit vào DB
+## 8. Offline Edits: `updateRow()` Is Not a DB Commit
 
-`CachedRowSet` có thể cho phép sửa giá trị cục bộ:
+`CachedRowSet` allows local value edits:
 
 ~~~java
 if (cached.next()) {
@@ -402,17 +402,17 @@ if (cached.next()) {
 }
 ~~~
 
-Ở đây dữ liệu nằm trong **bản sao RowSet trong bộ nhớ**. Lời gọi `updateRow()` đánh dấu cập nhật tại RowSet; nó **không tự chạy một câu `UPDATE` đã commit trên DBMS**.
+Here the data lives in **the in-memory RowSet copy**. Calling `updateRow()` marks the update inside the RowSet; it **does not execute a committed `UPDATE` on the DBMS**.
 
-Để cố đồng bộ thay đổi về cơ sở dữ liệu, `CachedRowSet` có `acceptChanges()` và `acceptChanges(Connection)`. Đây là nơi xuất hiện những vấn đề quan trọng:
+To attempt syncing edits back to the database, `CachedRowSet` provides `acceptChanges()` and `acceptChanges(Connection)`. Several critical issues arise here:
 
-- Sau khi RowSet được nạp, dữ liệu gốc có thể đã được transaction khác cập nhật/xóa.
-- Bộ đồng bộ của RowSet cần xác định đúng bảng, khóa và giá trị gốc. Với truy vấn join, expression, thiếu khóa chính hoặc metadata không đầy đủ, đồng bộ có thể không thực hiện được.
-- `acceptChanges()` có thể tạo kết nối để đồng bộ nếu RowSet được cấu hình thích hợp; `acceptChanges(conn)` dùng connection được cung cấp. Hành vi transaction cụ thể và rollback/commit của provider cần được kiểm tra.
-- Nếu có xung đột, JDBC RowSet API có thể ném `SyncProviderException` và cung cấp `SyncResolver` để xử lý xung đột.
-- Không phải mọi provider bảo đảm cùng một chính sách khóa, phát hiện xung đột hoặc mức độ hỗ trợ cho mọi loại câu SQL.
+- After loading the RowSet, other transactions may have updated or deleted the original rows.
+- The RowSet's synchronizer must identify the target table, key, and original values. With joins, expressions, missing primary keys, or incomplete metadata, syncing may fail.
+- `acceptChanges()` can open a connection if configured; `acceptChanges(conn)` uses the provided connection. Exact transaction, commit, and rollback behavior of the provider must be verified.
+- On conflict, the JDBC RowSet API may throw `SyncProviderException` and supply a `SyncResolver` for resolution.
+- Not every provider guarantees identical locking, conflict detection, or SQL support.
 
-### Ví dụ đồng bộ có kiểm tra xung đột
+### Example: Syncing with Conflict Checking
 
 ~~~java
 import javax.sql.DataSource;
@@ -427,7 +427,7 @@ static void markFirstTaskReviewed(
 ) throws SQLException {
 
     try (CachedRowSet cached = repository.loadAfter(0L, 50)) {
-        // Cho provider biết bảng và khóa khi hỗ trợ cập nhật.
+        // Tell provider the table and key when updates are supported.
         cached.setTableName("tasks");
         cached.setKeyColumns(new int[] {1});
 
@@ -436,15 +436,15 @@ static void markFirstTaskReviewed(
         }
 
         cached.updateString("status", "REVIEWED");
-        cached.updateRow(); // Chỉ sửa dữ liệu ngoại tuyến.
+        cached.updateRow(); // Offline edit only.
 
         try (Connection conn = dataSource.getConnection()) {
             try {
                 cached.acceptChanges(conn);
             } catch (SyncProviderException conflict) {
-                // Không tự ghi đè thay đổi của người khác.
-                // Có thể dùng conflict.getSyncResolver()
-                // để kiểm tra xung đột rồi quyết định tải lại/hòa giải.
+                // Do not overwrite someone else's changes.
+                // conflict.getSyncResolver() can inspect conflicts
+                // before deciding whether to reload or reconcile.
                 throw conflict;
             }
         }
@@ -452,13 +452,13 @@ static void markFirstTaskReviewed(
 }
 ~~~
 
-**Quan trọng:** Đoạn này chỉ minh họa API đồng bộ, không cam kết mọi DBMS/driver/RowSet provider có thể cập nhật thành công. Cần thử với provider cụ thể, bảo đảm đủ metadata khóa, quyền ghi và isolation phù hợp. Nếu nghiệp vụ đã quản lý transaction ngoài, không tùy tiện kết hợp `acceptChanges(conn)` mà chưa xác minh **ai có quyền commit/rollback connection** trong triển khai provider; có thể có tác dụng ngoài dự kiến.
+**Important:** This snippet illustrates the sync API and does not guarantee every DBMS/driver/RowSet provider can update successfully. Test with your provider, ensuring key metadata, write permissions, and isolation are adequate. If business logic manages an outer transaction, do not pass that connection into `acceptChanges(conn)` without verifying **who owns commit/rollback** in the provider implementation; unexpected side effects can happen.
 
-`SyncProviderException` **không có nghĩa cơ chế giải quyết xung đột tự động đúng với nghiệp vụ**. Ứng dụng phải xác định nên lấy bản mới của DBMS, yêu cầu người dùng xem lại, hay hợp nhất trường nào.
+`SyncProviderException` **does not mean automatic conflict resolution matches business semantics**. The application must decide whether to take the DBMS's latest version, ask the user to review, or merge specific fields.
 
-### Lựa chọn thường dễ kiểm soát hơn: cập nhật có điều kiện phiên bản
+### Often Easier to Control: Version-Conditional Updates
 
-Một cách khác là đọc dữ liệu ngoại tuyến chỉ để hiển thị, rồi khi người dùng lưu thì gửi SQL tường minh:
+Another approach is reading offline data purely for display, then sending explicit SQL on save:
 
 ~~~sql
 UPDATE tasks
@@ -466,7 +466,7 @@ SET status = ?, version = version + 1
 WHERE id = ? AND version = ?;
 ~~~
 
-Ví dụ Java:
+Java example:
 
 ~~~java
 import java.sql.Connection;
@@ -494,184 +494,184 @@ static boolean updateStatusIfUnchanged(
 }
 ~~~
 
-Nếu trả về `false`, hàng có thể đã bị xóa hoặc `version` đã thay đổi. Đây là **optimistic locking** theo quy tắc nghiệp vụ: ứng dụng không tự ghi đè dữ liệu mới. Connection owner vẫn phải quản lý commit/rollback theo giao dịch mong muốn.
+If it returns `false`, the row may have been deleted or `version` changed. This is business-level **optimistic locking**: the application refuses to overwrite newer data silently. The connection owner still manages commit/rollback for the enclosing transaction.
 
-Khi dùng `CachedRowSet` làm dữ liệu hiển thị, hãy giữ bản `version` đã đọc để gửi lại. Tránh thao tác “cập nhật toàn bộ hàng” từ snapshot cũ vì có thể vô tình ghi đè các cột mà người khác đã sửa.
+When using `CachedRowSet` for display, preserve the read `version` to send back on save. Avoid "update entire row" operations from a stale snapshot because they can accidentally overwrite columns modified by someone else.
 
-## 9. Dữ liệu ngoại tuyến không phải snapshot mới nhất
+## 9. Offline Data Is Not the Latest Snapshot
 
-Giả sử lúc 09:00 ứng dụng A nạp `CachedRowSet`:
+Suppose at 09:00 Application A populates a `CachedRowSet`:
 
 ~~~text
 task id=10, status=OPEN, version=3
 ~~~
 
-Lúc 09:05 ứng dụng B đổi thành:
+At 09:05 Application B updates it to:
 
 ~~~text
 task id=10, status=DONE, version=4
 ~~~
 
-Lúc 09:10 người dùng A vẫn thấy `OPEN` trong RowSet cũ. Bản sao không có kết nối theo dõi trạng thái DBMS nên **không tự đổi**.
+At 09:10 User A still sees `OPEN` in the stale RowSet. The copy has no live connection monitoring DBMS state, so **it does not change automatically**.
 
 ~~~mermaid
 sequenceDiagram
-    participant A as Ứng dụng A - CachedRowSet
-    participant DB as CSDL
-    participant B as Ứng dụng B
+    participant A as App A - CachedRowSet
+    participant DB as Database
+    participant B as App B
     A->>DB: SELECT task id=10
     DB-->>A: OPEN, version=3
-    Note over A: Ngắt kết nối, giữ bản sao
+    Note over A: Disconnects, keeps copy
     B->>DB: UPDATE status=DONE, version=4
     B->>DB: COMMIT
-    A->>A: Vẫn thấy OPEN, version=3
+    A->>A: Still sees OPEN, version=3
     A->>DB: UPDATE WHERE id=10 AND version=3
     DB-->>A: 0 rows affected
-    Note over A: Báo xung đột, tải lại/hòa giải
+    Note over A: Report conflict, reload/reconcile
 ~~~
 
-Các điểm cần phân biệt:
+Points to distinguish:
 
-- **Dữ liệu cũ** là vấn đề thường trực của bản sao ngoại tuyến, không phụ thuộc chỉ vào việc transaction lúc nạp là `READ_COMMITTED` hay `REPEATABLE_READ`.
-- **Transaction isolation** quyết định tính nhất quán trong giao dịch khi đọc; nó không biến một RowSet đã ngắt kết nối thành bản sao luôn cập nhật.
-- **Dữ liệu đã nạp không nhất thiết là snapshot toàn hệ thống.** Nếu query có nhiều bảng, thời điểm đọc và isolation cụ thể ảnh hưởng tính nhất quán.
-- **Đồng bộ có xung đột** là vấn đề khác với bộ nhớ. Một tập dữ liệu rất nhỏ vẫn có thể làm mất cập nhật nếu nghiệp vụ ghi đè mù quáng.
+- **Stale data** is an inherent property of offline copies, regardless of whether the load-time transaction used `READ_COMMITTED` or `REPEATABLE_READ`.
+- **Transaction isolation** governs consistency during the read transaction; it does not turn a disconnected RowSet into an always-fresh view.
+- **Loaded data is not necessarily a system-wide snapshot.** Multi-table queries depend on read timing and specific isolation behavior.
+- **Sync conflicts** are separate from memory concerns. Even a tiny dataset can suffer lost updates if business logic overwrites blindly.
 
-Với giao diện cần độ mới, dùng TTL, nút làm mới, invalidation, truy vấn lại theo key hoặc cơ chế subscription chuyên biệt. Không dùng `CachedRowSet` như nguồn dữ liệu “đúng nhất” về trạng thái hiện tại của DBMS.
+For UIs requiring freshness, use TTLs, refresh buttons, invalidation, key-based re-queries, or dedicated subscription mechanisms. Never treat `CachedRowSet` as the authoritative source of current DBMS state.
 
-## 10. Đo chi phí bộ nhớ thực tế
+## 10. Measuring Actual Memory Overhead
 
-Không nên đánh giá dựa trên cảm giác “chỉ có 10.000 hàng chắc không sao”. Cần xác định **hàng to nhất, số lượng cột, số lượng yêu cầu đồng thời và bản sao dữ liệu**.
+Never rely on gut feelings like "10,000 rows should be fine." Identify **the largest row, column count, concurrent request count, and data copies**.
 
-### Chỉ số cần đo
+### Metrics to Measure
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| Heap used trước/sau nạp | Mức tăng quan sát được của tiến trình; không tự bằng retained size riêng của RowSet |
-| Peak heap used trong khi `populate()` | Phát hiện thời điểm driver và RowSet cùng giữ dữ liệu |
-| Allocated bytes và GC activity | Phát hiện nhiều bản sao/tạo đối tượng tạm |
-| `CachedRowSet` retained heap | Đối tượng nào giữ dữ liệu sau khi nạp xong; xem bằng heap dump/profiler |
-| Số hàng × kích thước trung bình và p95/p99 | Không để một vài hàng LOB lớn phá ngân sách |
-| Số request/nhiệm vụ đồng thời | Một RowSet 20 MiB × 100 request có thể gây áp lực lớn |
-| Thời gian query, populate, duyệt và đóng | Phân biệt chi phí DB/network và chi phí materialize |
+| Heap used before/after load | Observed process growth; does not automatically equal RowSet retained size |
+| Peak heap used during `populate()` | Reveals moments when both driver and RowSet hold the data |
+| Allocated bytes and GC activity | Exposes extra copies / temporary object churn |
+| `CachedRowSet` retained heap | Which objects retain memory post-load; inspect via heap dump/profiler |
+| Row count × average and p95/p99 size | Prevents a few huge LOB rows from blowing the budget |
+| Concurrent requests/jobs | One 20 MiB RowSet × 100 requests can cause severe pressure |
+| Query, populate, traverse, and close times | Separates DB/network time from materialization cost |
 
-### Quy trình thử nghiệm có thể lặp lại
+### Repeatable Benchmarking Process
 
-1. Chuẩn bị dữ liệu thử nghiệm với nhiều mức quy mô: 100, 1.000, 10.000, 100.000 hàng; có cả hàng chứa text lớn/nullable.
-2. Chạy một baseline chỉ đọc qua `ResultSet` và xử lý từng hàng, không giữ `List`.
-3. Chạy cùng query qua `CachedRowSet.populate(...)`, sau đó đóng nguồn và duyệt RowSet.
-4. Lặp lại với projection ít cột, gồm/không gồm LOB, và nhiều page size.
-5. Dùng Java Flight Recorder (JFR), Java Mission Control hoặc profiler/heap dump phù hợp để xem allocation và retained heap; kết hợp JMX `MemoryMXBean` nếu cần theo dõi heap tổng.
-6. Đo ở mức độ đồng thời thực tế và sau thời gian đủ dài để thấy GC/đỉnh heap, không chỉ một lần nạp.
-7. Đặt giới hạn số hàng/byte và giám sát từ production; cảnh báo khi heap/GC latency vượt ngân sách.
+1. Prepare test data across scales: 100, 1,000, 10,000, and 100,000 rows, including long text and nullable columns.
+2. Run a baseline reading sequentially via `ResultSet` row by row without keeping a `List`.
+3. Run the same query through `CachedRowSet.populate(...)`, close the source, and traverse the RowSet.
+4. Repeat with narrower projections, with/without LOBs, and across page sizes.
+5. Use Java Flight Recorder (JFR), Java Mission Control, or a profiler/heap dump to inspect allocations and retained heap; pair with JMX `MemoryMXBean` if tracking overall heap.
+6. Measure under realistic concurrency and steady-state duration to observe GC and heap peaks, not just a single load.
+7. Set row/byte caps and monitor in production; alert when heap or GC latency exceeds budgets.
 
-**Không dùng một phép tính `Runtime.totalMemory() - Runtime.freeMemory()` ở một thời điểm như con số chính xác “mỗi RowSet tốn X byte”.** Nó bao gồm nhiều đối tượng khác, phụ thuộc GC và thời điểm đo. Cũng không cần gọi `System.gc()` liên tục trong request để “đo chính xác”; điều đó có thể làm méo latency và không bảo đảm reclaim ngay.
+**Do not treat a single `Runtime.totalMemory() - Runtime.freeMemory()` subtraction as an exact "each RowSet costs X bytes" metric.** It includes unrelated objects and varies with GC and timing. Also avoid calling `System.gc()` repeatedly in request paths to "measure accurately"; it distorts latency and does not guarantee immediate reclamation.
 
-### Ngân sách bộ nhớ minh họa
+### Illustrative Memory Budget
 
-Giả sử ứng dụng đặt ngân sách **300 MiB heap** cho tất cả dữ liệu ngoại tuyến đang hoạt động. Sau benchmark, một trang 500 hàng chiếm retained heap bình quân 3 MiB (con số giả định, không phải hằng số của JDBC).
+Suppose an application allocates a **300 MiB heap budget** for all active offline data. Benchmarking shows one 500-row page takes 3 MiB retained heap on average (hypothetical figure, not a JDBC constant):
 
-- 20 trang đồng thời: khoảng 60 MiB retained heap.
-- 80 trang đồng thời: khoảng 240 MiB; phần còn lại phải dành cho driver, metadata khác, bản sao, request, GC và ứng dụng.
-- Nếu một số trang có payload gấp 10 lần, trung bình trở nên không đủ để quyết định giới hạn.
+- 20 concurrent pages: ~60 MiB retained heap.
+- 80 concurrent pages: ~240 MiB; the remainder must cover the driver, other metadata, copies, requests, GC, and the rest of the application.
+- If some pages have 10× larger payloads, averages alone are insufficient for setting limits.
 
-Do đó, chính sách an toàn cần **giới hạn theo worst-case/percentile phù hợp**, không chỉ số trang hoặc số hàng.
+Therefore, safe policies require **worst-case/percentile-based bounds**, not just page or row counts.
 
-## 11. Serialize và chuyển RowSet ra khỏi tiến trình có miễn phí không?
+## 11. Are Serializing and Sending RowSets Out of Process Free?
 
-`WebRowSet` có thể ghi dữ liệu thành XML; một số RowSet có thể được serialize theo đặc tính API. Việc lưu hoặc truyền dữ liệu ngoại tuyến có chi phí:
+`WebRowSet` can write data as XML; some RowSets can be Java-serialized per API traits. Persisting or transferring offline data carries costs:
 
-- XML/JSON có thể lớn hơn dữ liệu thô vì tên trường, ký tự escape và cấu trúc lặp.
-- Việc tạo một chuỗi XML/JSON duy nhất có thể làm tăng đỉnh heap; khi có thể, ghi ra `OutputStream`/`Writer` phù hợp thay vì nạp hết vào một `String`.
-- Dữ liệu trong RowSet có thể chứa thông tin nhạy cảm. **Tách kết nối không làm dữ liệu tự mã hóa hoặc tự ẩn danh.**
-- Nếu serialize dữ liệu để lưu cache hoặc truyền giữa tiến trình, cần kiểm soát quyền truy cập, mã hóa khi lưu/truyền nếu cần, thời hạn lưu và chính sách xóa.
-- Đầu vào XML/serialized object từ bên ngoài cần được coi là không đáng tin; dùng cơ chế parse an toàn và giới hạn kích thước, tránh deserialization không kiểm soát.
-- Một bản sao RowSet được truyền qua mạng vẫn là dữ liệu tại **thời điểm nạp**, không tự được đồng bộ với DBMS nguồn.
+- XML/JSON can be larger than raw data due to field names, escaping, and repeated structure.
+- Building a single XML/JSON string can spike peak heap; when possible, stream to an `OutputStream`/`Writer` instead of buffering into a `String`.
+- RowSet data may contain sensitive information. **Disconnecting does not encrypt or anonymize data.**
+- When serializing for caching or inter-process transfer, enforce access controls, encryption in transit/at rest as needed, TTLs, and deletion policies.
+- External XML or serialized objects must be treated as untrusted; use safe parsing and size limits, and avoid unrestricted Java deserialization.
+- A RowSet copy sent over the network still reflects data **at load time**, not automatically synced with the source DBMS.
 
-Trong hệ thống cần trao đổi lượng dữ liệu lớn, thường nên chọn **DTO/phân trang hoặc định dạng truyền theo luồng** thay vì gửi toàn bộ `CachedRowSet` với các trạng thái nội bộ.
+In systems exchanging large volumes, prefer **DTOs/pagination or streaming transfer formats** instead of sending whole `CachedRowSet` instances with internal state.
 
-## 12. Các lựa chọn thay thế theo nhu cầu
+## 12. Alternatives Based on Requirements
 
-| Nhu cầu | Giải pháp thường phù hợp | Đánh đổi cần chấp nhận |
+| Requirement | Usually Suitable Solution | Trade-Offs to Accept |
 | --- | --- | --- |
-| Lấy 20–500 hàng cho một màn hình, cho phép quay lại | `CachedRowSet` có giới hạn hoặc DTO page | RAM cho mỗi trang, dữ liệu có thể cũ |
-| Xuất hàng triệu hàng ra CSV | `ResultSet` forward-only, fetch theo đợt/streaming | Connection có thể mở lâu; driver có thể buffer |
-| API phân trang cho người dùng | Query pagination với `LIMIT`/`FETCH FIRST` hoặc keyset tùy DBMS | Dữ liệu thay đổi giữa các trang nếu không có snapshot |
-| Tra cứu một bản ghi rồi sửa sau nhiều phút | DTO nhỏ + `version` + SQL optimistic locking | Cần xử lý xung đột |
-| Dữ liệu lớn hơn RAM | Phân mảnh, streaming, file tạm/định dạng lưu trữ phù hợp | Cần quản lý I/O và checkpoint |
-| Phân tích tổng hợp trên tập lớn | `GROUP BY`/`SUM`/`COUNT` tại DBMS, trả kết quả nhỏ | SQL và index cần được tối ưu |
-| Lọc một tập nhỏ đã tải | `FilteredRowSet` hoặc lọc trong Java | Lọc không làm giảm chi phí tải tập ban đầu |
-| Ghép dữ liệu từ nhiều bảng | SQL `JOIN`, chọn projection cần dùng | Cần đánh giá kế hoạch thực thi |
-| Làm việc ngoại tuyến rồi đồng bộ | `CachedRowSet` + conflict handling hoặc DTO/version | Không có tính nhất quán tức thời |
+| Fetch 20–500 rows for a UI screen with back-navigation | Bounded `CachedRowSet` or DTO page | RAM per page; data may grow stale |
+| Export millions of rows to CSV | Forward-only `ResultSet` with batched fetch/streaming | Connection may stay open longer; driver may buffer |
+| Paginated user API | Query pagination with `LIMIT`/`FETCH FIRST` or keyset per DBMS | Data can shift between pages without a snapshot |
+| Look up a record and edit minutes later | Small DTO + `version` + SQL optimistic locking | Must handle conflicts |
+| Data larger than RAM | Chunking, streaming, temp files / suitable storage format | Requires I/O and checkpoint management |
+| Aggregations over large datasets | `GROUP BY`/`SUM`/`COUNT` in DBMS, returning small results | SQL and indexes must be tuned |
+| Filter a small loaded set | `FilteredRowSet` or Java-side filtering | Filtering does not reduce initial load cost |
+| Combine multi-table data | SQL `JOIN`, selecting needed projection | Evaluate execution plans |
+| Work offline then sync | `CachedRowSet` + conflict handling or DTO/version | No immediate consistency |
 
-Không phải “offline” luôn đồng nghĩa “phải dùng CachedRowSet”. Một `List<TaskDto>` được giới hạn về số lượng cũng là dữ liệu tách kết nối. Đổi lại, DTO có thể giúp kiểm soát kiểu, trường được giữ và chính sách serialize rõ ràng hơn; `CachedRowSet` thuận tiện khi cần giao diện cursor/metadata theo JDBC.
+"Offline" does not automatically mean "must use `CachedRowSet`." A size-bounded `List<TaskDto>` is also disconnected data. DTOs often give clearer control over types, retained fields, and serialization policies; `CachedRowSet` is handy when a JDBC cursor/metadata interface is specifically needed.
 
-## 13. Những ngộ nhận và lỗi thường gặp
+## 13. Common Misconceptions and Mistakes
 
-| Ngộ nhận | Rủi ro | Cách đúng |
+| Misconception | Risk | Correct Approach |
 | --- | --- | --- |
-| `CachedRowSet` không tốn RAM vì đã đóng connection | Dữ liệu được giữ trong bộ nhớ Java | Đặt giới hạn, đo retained heap |
-| Một trang có 100 hàng chắc chắn nhỏ | Một hàng có thể chứa BLOB hàng trăm MB | Giới hạn cả byte/LOB, chỉ lấy cột cần |
-| `setPageSize(100)` đảm bảo DB chỉ xử lý đúng 100 hàng | Provider/driver có thể buffer nhiều hơn | Dùng SQL pagination và đo thực tế |
-| `setFetchSize(100)` làm driver không buffer | Fetch size là gợi ý | Kiểm tra cấu hình/driver và profiler |
-| Gọi `populate()` rồi đóng connection là dữ liệu luôn mới | Bản sao không tự refresh | TTL, truy vấn lại hoặc cơ chế cập nhật |
-| `updateRow()` trong CachedRowSet đã ghi vào DB | Chỉ thay đổi dữ liệu ngoại tuyến | Đồng bộ bằng `acceptChanges()` hoặc SQL tường minh |
-| `acceptChanges()` luôn ghi thành công mà không xung đột | Có thể có thay đổi từ transaction khác | Xử lý `SyncProviderException` và quyết định hòa giải |
-| `CachedRowSet` tự bảo đảm transaction cho nhiều dịch vụ | Chỉ đồng bộ phần dữ liệu RowSet quản lý theo provider | Thiết kế transaction riêng cho nghiệp vụ |
-| RowSet có metadata nên không cần primary key | Đồng bộ khó xác định chính xác hàng | Nạp khóa chính, kiểm tra cấu hình provider |
-| Đóng connection sớm luôn cải thiện throughput | Có thể chuyển chi phí sang heap/GC và thời gian copy | So sánh latency, heap, peak concurrency |
-| Chia thành nhiều RowSet nhỏ nhưng giữ tất cả trong `List` | Tổng bộ nhớ vẫn tăng theo toàn bộ dữ liệu | Xử lý và giải phóng từng trang |
-| Serialize RowSet là dữ liệu an toàn để chia sẻ | Có thể lộ thông tin và tốn tài nguyên | Phân quyền, giới hạn dữ liệu, mã hóa khi cần |
-| Dùng RowSet cho tất cả export | Khó mở rộng với hàng triệu hàng | Streaming và checkpoint |
-| Dùng dữ liệu ngoại tuyến để ghi đè không kiểm tra | Lost update | Dùng version hoặc xung đột RowSet provider |
+| `CachedRowSet` uses no RAM after closing connection | Data stays in Java heap | Set limits, measure retained heap |
+| A 100-row page is always small | One row could hold a multi-hundred-MB BLOB | Cap bytes/LOBs too; select only needed columns |
+| `setPageSize(100)` guarantees DB processes only 100 rows | Provider/driver may buffer more | Use SQL pagination and measure empirically |
+| `setFetchSize(100)` stops driver buffering | Fetch size is only a hint | Verify driver settings and profile |
+| Calling `populate()` and closing connection keeps data fresh | Copy does not auto-refresh | TTL, re-querying, or refresh mechanisms |
+| `updateRow()` on CachedRowSet writes to DB | Edits only the offline copy | Sync with `acceptChanges()` or explicit SQL |
+| `acceptChanges()` always succeeds without conflicts | Concurrent transactions may have changed rows | Handle `SyncProviderException` and reconcile |
+| `CachedRowSet` ensures multi-service transactions | Only syncs RowSet-managed data per provider | Design explicit business transactions |
+| RowSet has metadata so no primary key is needed | Sync struggles to identify exact rows | Load primary keys, verify provider config |
+| Closing connections early always boosts throughput | May shift cost to heap/GC and copying time | Compare latency, heap, and peak concurrency |
+| Creating small RowSets per page but keeping all in a `List` | Total memory still grows with full dataset | Process and release each page |
+| Serialized RowSet is safe to share broadly | Can leak info and waste resources | Authorize, minimize data, encrypt if needed |
+| Using RowSet for every export | Does not scale to millions of rows | Streaming and checkpoints |
+| Overwriting DB blindly from offline data | Lost updates | Use versions or RowSet provider conflict detection |
 
-## 14. Câu hỏi luyện tập
+## 14. Practice Scenarios
 
-**Tình huống A.** Một dịch vụ nạp 500.000 dòng, mỗi dòng có 2 KiB nội dung vào `CachedRowSet`. Sau đó đóng connection. Bộ nhớ có được giải phóng ngay không?
+**Scenario A.** A service loads 500,000 rows, each with 2 KiB of content, into a `CachedRowSet`, then closes the connection. Is memory freed immediately?
 
-**Đáp án:** Không. Đóng connection chỉ giải phóng tài nguyên JDBC liên quan; `CachedRowSet` vẫn giữ bản sao các hàng. Payload đã ở quy mô gần 1 GiB trước khi tính overhead, bản sao và metadata. Nên phân trang hoặc streaming.
+**Answer:** No. Closing the connection only releases JDBC resources; `CachedRowSet` still holds the copied rows. Payload alone is nearly 1 GiB before overhead, copies, and metadata. Paginate or stream instead.
 
-**Tình huống B.** Một ứng dụng chỉ lấy 50 hàng nhưng mỗi hàng chứa BLOB 30 MiB. Giới hạn `setMaxRows(50)` đã đủ để bảo vệ heap chưa?
+**Scenario B.** An application fetches only 50 rows, each containing a 30 MiB BLOB. Is `setMaxRows(50)` enough to protect the heap?
 
-**Đáp án:** Chưa. Số hàng nhỏ không đồng nghĩa payload nhỏ; chỉ BLOB đã khoảng 1.500 MiB trước các bản sao. Loại bỏ cột BLOB khỏi danh sách và tải nội dung theo stream khi cần.
+**Answer:** No. Few rows does not mean a small payload; BLOBs alone total ~1,500 MiB before copies. Omit the BLOB column from the list query and stream its contents on demand.
 
-**Tình huống C.** `setPageSize(200)` được cấu hình, nhưng profiler vẫn ghi nhận heap tăng rất mạnh. Có chắc driver bị lỗi không?
+**Scenario C.** `setPageSize(200)` is set, yet the profiler still records sharp heap growth. Is the driver definitely buggy?
 
-**Đáp án:** Không. Cơ chế paging của provider và driver có thể vẫn materialize/buffer dữ liệu; cũng có thể ứng dụng giữ các trang đã duyệt. Phải kiểm tra SQL, fetch strategy, đối tượng giữ tham chiếu và chính workload.
+**Answer:** Not necessarily. Provider paging and the driver may still materialize/buffer rows, or the application might retain visited pages. Inspect the SQL, fetch strategy, reference holders, and actual workload.
 
-**Tình huống D.** Bản ghi `status=OPEN, version=3` được tải ngoại tuyến. Người khác cập nhật thành `DONE, version=4`. Nếu người dùng thứ nhất lưu trạng thái mới bằng `UPDATE ... WHERE id=? AND version=3` thì điều gì xảy ra?
+**Scenario D.** Record `status=OPEN, version=3` is loaded offline. Another user updates it to `DONE, version=4`. If the first user saves via `UPDATE ... WHERE id=? AND version=3`, what happens?
 
-**Đáp án:** Thông thường cập nhật `0` hàng vì version không còn khớp. Ứng dụng phải báo xung đột, tải dữ liệu mới hoặc áp dụng quy tắc hòa giải.
+**Answer:** Normally `0` rows are updated because the version no longer matches. The application must report a conflict, reload fresh data, or apply reconciliation rules.
 
-**Tình huống E.** Sau khi gọi `cached.updateString("status", "REVIEWED"); cached.updateRow();`, một `SELECT` từ connection khác vẫn thấy trạng thái cũ. Đây có phải lỗi?
+**Scenario E.** After calling `cached.updateString("status", "REVIEWED"); cached.updateRow();`, a `SELECT` on another connection still sees the old status. Is this a bug?
 
-**Đáp án:** Không. Hai lệnh chỉ thay đổi bản sao ngoại tuyến. Muốn ghi DB cần `acceptChanges()` với provider thích hợp hoặc SQL tường minh trong transaction.
+**Answer:** No. Both calls only modify the offline copy. Writing to the DB requires `acceptChanges()` with a suitable provider or explicit SQL inside a transaction.
 
-**Tình huống F.** Một chương trình tạo CachedRowSet cho mỗi trang, nhưng sau đó thêm tất cả vào `List<CachedRowSet>` cho đến khi kết thúc export. Có giảm RAM so với một RowSet lớn không?
+**Scenario F.** A program creates a `CachedRowSet` per page but appends all of them into a `List<CachedRowSet>` until export finishes. Does this save RAM over one large RowSet?
 
-**Đáp án:** Không nhất thiết. Tổng số hàng vẫn được giữ trong bộ nhớ, thậm chí thêm overhead nhiều RowSet. Phải xử lý từng trang và đóng/giải phóng trước khi lấy trang tiếp theo.
+**Answer:** Not necessarily. All rows remain in memory, plus extra overhead per RowSet. Process and close/release each page before fetching the next.
 
-**Tình huống G.** Dịch vụ cần CSV chứa 5 triệu hàng. Nên dùng CachedRowSet để có thể đóng connection trước khi ghi file không?
+**Scenario G.** A service needs a 5-million-row CSV. Should it use `CachedRowSet` so it can close the connection before writing the file?
 
-**Đáp án:** Thường không. Nên xem xét ResultSet forward-only, fetch có kiểm soát và ghi CSV streaming, hoặc cơ chế export của DBMS. Đánh giá thời gian connection mở, khả năng driver buffer, transaction và checkpoint.
+**Answer:** Usually no. Consider a forward-only `ResultSet` with controlled fetching and streaming CSV output, or a DBMS export tool. Evaluate connection duration, driver buffering, transactions, and checkpoints.
 
-**Tình huống H.** Một CachedRowSet có 1.000 hàng được nạp lúc 10:00. Lúc 10:30 giao dịch khác đã sửa nhiều hàng. `ResultSet.TYPE_SCROLL_SENSITIVE` có làm CachedRowSet tự nhận mọi thay đổi không?
+**Scenario H.** A `CachedRowSet` with 1,000 rows was populated at 10:00. By 10:30 another transaction modified several rows. Does `ResultSet.TYPE_SCROLL_SENSITIVE` make `CachedRowSet` automatically see those changes?
 
-**Đáp án:** Không. CachedRowSet là bản dữ liệu tách kết nối; không tự theo dõi DB. Sensitivity của ResultSet kết nối không biến bản sao ngoại tuyến thành cursor sống.
+**Answer:** No. `CachedRowSet` is disconnected data; it does not track the DB live. Sensitivity on a connected `ResultSet` does not turn an offline copy into a live cursor.
 
-**Tình huống I.** `acceptChanges(conn)` ném `SyncProviderException`. Có nên thử lại ngay lập tức cho đến khi thành công?
+**Scenario I.** `acceptChanges(conn)` throws `SyncProviderException`. Should you immediately retry in a loop until it succeeds?
 
-**Đáp án:** Không. Cần xác định hàng/cột xung đột, làm rõ chính sách hòa giải, tải dữ liệu mới nếu cần và kiểm tra transaction provider; retry mù có thể ghi đè thay đổi hợp lệ.
+**Answer:** No. Inspect conflicting rows/columns, apply reconciliation policy, reload fresh data if needed, and check provider transaction semantics; blind retries can overwrite valid edits.
 
-**Tình huống J.** Đo heap trước và sau `populate()` một lần thấy tăng 10 MiB. Có thể kết luận mỗi lần nạp đều tốn đúng 10 MiB không?
+**Scenario J.** Measuring heap before and after one `populate()` shows a 10 MiB increase. Can you conclude every load costs exactly 10 MiB?
 
-**Đáp án:** Không. Kết quả phụ thuộc GC, các đối tượng khác, kích thước payload, JDK, driver và provider. Cần đo nhiều mức dữ liệu, retained heap, đỉnh heap và mức độ đồng thời thực tế.
+**Answer:** No. Measurements depend on GC, unrelated allocations, payload sizes, JDK, driver, and provider. Measure across data scales, retained heap, peak heap, and realistic concurrency.
 
-## Ghi nhớ
+## Key Takeaways
 
-- **`CachedRowSet` đổi thời gian giữ connection lấy chi phí lưu dữ liệu trong Java heap**. Đóng kết nối không giải phóng bản sao đang được ứng dụng giữ.
-- **Bộ nhớ phụ thuộc số hàng, kích thước từng cột, đối tượng, metadata, dữ liệu gốc/bản sửa và bản sao tạm**; phải đo peak/retained heap chứ không chỉ đếm hàng.
-- **Phân trang tại SQL, chỉ lấy cột cần dùng và giải phóng từng trang** thường hiệu quả hơn việc nạp trọn tập kết quả lớn vào một RowSet.
-- **LOB lớn cần chiến lược riêng**: stream dữ liệu qua JDBC hoặc lưu/truy xuất riêng, không dựa vào giới hạn số hàng.
-- **Cached data có thể cũ.** `updateRow()` chỉ sửa ngoại tuyến; khi đồng bộ phải xử lý xung đột, transaction và phiên bản dữ liệu.
-- **`setPageSize()` và `setFetchSize()` không phải bảo đảm cứng về RAM**. Kiểm thử với driver/DBMS, JFR/profiler và mức tải thật để đặt giới hạn an toàn.
+- **`CachedRowSet` trades connection hold time for storing data on the Java heap.** Closing the connection does not free the copy held by the application.
+- **Memory depends on row count, column sizes, objects, metadata, original/modified state, and temporary copies**; measure peak/retained heap rather than just counting rows.
+- **SQL-level pagination, narrow projections, and releasing each page** are usually more effective than loading a huge result set into one RowSet.
+- **Large LOBs need a dedicated strategy:** stream via JDBC or store/retrieve separately instead of relying on row limits.
+- **Cached data can become stale.** `updateRow()` edits offline only; synchronization requires handling conflicts, transactions, and data versions.
+- **`setPageSize()` and `setFetchSize()` are not hard RAM guarantees.** Test with your target driver/DBMS, JFR/profiler, and realistic load to establish safe limits.

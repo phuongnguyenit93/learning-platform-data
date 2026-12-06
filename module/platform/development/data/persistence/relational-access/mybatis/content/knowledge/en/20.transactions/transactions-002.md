@@ -1,31 +1,31 @@
-# Ảnh hưởng của auto-commit tới nhiều câu lệnh liên tiếp
+# Impact of auto-commit on consecutive statements
 
-Hai câu lệnh được gọi liên tiếp trong cùng một phương thức Java chưa chắc thuộc cùng một giao dịch. Nếu kết nối bật auto-commit, câu lệnh đầu có thể đã được commit trước khi câu lệnh sau bắt đầu. Khi câu sau thất bại, rollback không thể hủy thay đổi đã được commit trước đó.
+Two statements called consecutively in the same Java method do not necessarily belong to the same transaction. If the connection has auto-commit enabled, the first statement may already be committed before the second statement begins. When the second statement fails, a rollback cannot undo changes that were committed earlier.
 
-Với MyBatis, cần chọn ranh giới giao dịch theo đơn vị công việc nghiệp vụ, giữ các câu lệnh trên cùng session/transaction phù hợp và chỉ commit khi toàn bộ phần việc cần tính nguyên tử đã hoàn tất.
+With MyBatis, choose transaction boundaries based on the business unit of work, keep statements on the same appropriate session/transaction, and commit only when all work requiring atomicity is complete.
 
-## 1. Một ví dụ cần hai thay đổi cùng thành công
+## 1. An example requiring two changes to succeed together
 
-Để đặt hàng, ứng dụng thực hiện:
+To place an order, the application performs:
 
-1. Giảm tồn kho của sản phẩm.
-2. Thêm bản ghi đơn hàng.
+1. Decrease the product's inventory stock.
+2. Insert an order record.
 
-Giả sử tồn kho ban đầu là 10 và số lượng đặt là 3. Yêu cầu nghiệp vụ là một trong hai kết quả:
+Suppose initial stock is 10 and the ordered quantity is 3. The business requirement is one of two outcomes:
 
 ```text
-Thành công:
-    Tồn kho còn 7 và có đơn hàng mới.
+Success:
+    Stock remaining is 7 and a new order exists.
 
-Thất bại:
-    Không có đơn hàng mới và tồn kho vẫn là 10.
+Failure:
+    No new order exists and stock remains 10.
 ```
 
-Trạng thái “tồn kho còn 7 nhưng đơn mới không được tạo” là một phần việc dang dở mà giao dịch cần ngăn chặn.
+The state "stock is 7 but the new order was not created" is partial work that a transaction must prevent.
 
-Ví dụ giả định `inventory` và `purchase_order` nằm trong cùng cơ sở dữ liệu, dùng cơ chế lưu trữ hỗ trợ giao dịch và các câu lệnh DML tương ứng tham gia cùng transaction.
+The example assumes `inventory` and `purchase_order` reside in the same database, use a storage engine supporting transactions, and the corresponding DML statements participate in the same transaction.
 
-## 2. Auto-commit true chia chuỗi thành các ranh giới riêng
+## 2. Auto-commit true splits the sequence into separate boundaries
 
 ```java
 try (org.apache.ibatis.session.SqlSession session = factory.openSession(true)) {
@@ -35,44 +35,44 @@ try (org.apache.ibatis.session.SqlSession session = factory.openSession(true)) {
 }
 ```
 
-Một lịch thực thi có thể là:
+A possible execution schedule is:
 
 ```text
-S1: Giảm tồn kho từ 10 xuống 7
-    -> Commit tự động
+S1: Decrease stock from 10 to 7
+    -> Auto-committed
 
-S2: Thêm đơn hàng
-    -> Lỗi, chẳng hạn trùng mã đơn
+S2: Insert order
+    -> Error, such as duplicate order ID
 ```
 
-Sau lỗi ở S2, thay đổi của S1 đã được xác nhận. `session.rollback()` được gọi sau đó không đưa tồn kho từ 7 trở lại 10.
+After the error in S2, the change from S1 is already confirmed. Calling `session.rollback()` afterward does not restore stock from 7 back to 10.
 
-Auto-commit vận hành theo statement JDBC và thời điểm statement được hoàn tất theo cơ chế của driver. Nó không hiểu rằng hai mapper call thuộc một nghiệp vụ cần tính nguyên tử.
+Auto-commit operates per JDBC statement and at the moment a statement completes according to driver behavior. It does not understand that two mapper calls belong to one business operation requiring atomicity.
 
-Cũng không có thao tác “commit chung” ở cuối để ghép ngược các statement đã commit thành một giao dịch. Một lần `session.commit()` sau cả hai lời gọi không thay đổi lịch commit đã xảy ra.
+Nor is there a "combined commit" at the end to retroactively merge already-committed statements into one transaction. Calling `session.commit()` once after both calls does not change the commit timeline that already occurred.
 
-## 3. Auto-commit false giữ các thay đổi chưa commit trong giao dịch
+## 3. Auto-commit false keeps uncommitted changes inside the transaction
 
 ```text
-S1: Giảm tồn kho từ 10 xuống 7
-    -> Chưa commit
+S1: Decrease stock from 10 to 7
+    -> Uncommitted
 
-S2: Thêm đơn hàng
-    -> Nếu thành công: commit cả giao dịch
-    -> Nếu thất bại: rollback phần việc chưa commit
+S2: Insert order
+    -> If successful: commit the entire transaction
+    -> If failed: roll back uncommitted work
 ```
 
-So sánh khi S2 lỗi:
+Comparison when S2 fails:
 
-| Chế độ | Trạng thái S1 khi S2 lỗi | Kết quả sau xử lý lỗi |
+| Mode | State of S1 when S2 fails | Outcome after error handling |
 | --- | --- | --- |
-| Auto-commit true | S1 đã commit | Tồn kho đã giảm, không có đơn mới |
-| Auto-commit false, rollback đúng | S1 chưa commit | Tồn kho được phục hồi, không có đơn mới |
-| Auto-commit false nhưng commit sau khi nuốt lỗi | Tùy trạng thái transaction và hệ quản trị | Không bảo đảm đúng yêu cầu nghiệp vụ |
+| Auto-commit true | S1 already committed | Stock decreased, no new order |
+| Auto-commit false, proper rollback | S1 uncommitted | Stock restored, no new order |
+| Auto-commit false but commits after swallowing error | Depends on transaction state and DBMS | Does not guarantee business requirement |
 
-Tắt auto-commit là điều kiện để điều khiển nhiều statement trong một giao dịch JDBC thủ công, nhưng chưa đủ. Còn phải giữ đúng connection/session, không commit giữa chừng và xử lý lỗi theo một chính sách rõ ràng.
+Turning off auto-commit is a prerequisite for controlling multiple statements in a manual JDBC transaction, but it is not sufficient on its own. You must also keep the right connection/session, avoid committing mid-way, and handle errors according to a clear policy.
 
-## 4. Mapper cho thao tác đặt hàng
+## 4. Mapper for the order placement operation
 
 ```java
 package example.persistence;
@@ -101,15 +101,15 @@ public interface OrderMapper {
 }
 ```
 
-Ví dụ dùng mã đơn được cung cấp bởi ứng dụng để không trộn thêm cơ chế generated keys vào vấn đề transaction.
+The example uses an application-provided order ID so as not to mix generated-key mechanics into the transaction topic.
 
-Điều kiện tồn kho nằm trong cùng lệnh giảm số lượng. Nếu tồn kho không đủ hoặc sản phẩm không tồn tại, câu lệnh không cập nhật một dòng theo mong muốn. Không cần đọc tồn kho về Java rồi ghi lại một số lượng tuyệt đối mà không có kiểm soát đồng thời.
+The stock condition sits inside the same decrement statement. If stock is insufficient or the product does not exist, the statement does not update the expected row. There is no need to read stock into Java and write back an absolute value without concurrency control.
 
-Tính nguyên tử của câu giảm tồn kho không thay thế tính nguyên tử của cả nghiệp vụ. S1 có điều kiện đúng vẫn có thể bị lưu riêng nếu S2 chạy trong chế độ auto commit.
+The atomicity of the stock-decrement statement does not replace the atomicity of the entire business operation. S1 with a valid condition can still be persisted alone if S2 runs under auto-commit mode.
 
-## 5. Quản lý giao dịch đúng với MyBatis trực tiếp
+## 5. Proper transaction management with direct MyBatis
 
-Các ví dụ quản lý thủ công giả định `JdbcTransactionFactory` và executor thực thi thông thường.
+The manual management examples assume `JdbcTransactionFactory` and a standard executor.
 
 ```java
 package example.service;
@@ -157,34 +157,34 @@ public final class OrderService {
 }
 ```
 
-Factory phải được cấu hình và `OrderMapper` đã được đăng ký. Session được mở một lần cho cả nghiệp vụ; mapper của session đó thực hiện cả hai câu lệnh; commit chỉ nằm sau khi các kết quả đều đạt yêu cầu.
+The factory must be configured and `OrderMapper` registered. The session is opened once for the entire operation; the mapper from that session executes both statements; commit sits only after all results meet expectations.
 
-`try-with-resources` đóng session dù thành công hay lỗi. Nó không có nghĩa là tự commit khi ra khỏi khối. Phần commit/rollback là quyết định tường minh của mã nghiệp vụ.
+`try-with-resources` closes the session whether it succeeds or fails. It does not mean auto-committing upon exiting the block. The commit/rollback decision is an explicit business logic choice.
 
-Các kiểm tra số dòng trong ví dụ áp dụng cho cách thực thi thông thường. Nếu chuyển sang `ExecutorType.BATCH`, cần thay cách đọc kết quả theo hợp đồng batch, không giữ nguyên giả định mỗi mapper call đã trả số dòng thực thi cuối cùng.
+The row-count checks in the example apply to regular execution. If switching to `ExecutorType.BATCH`, replace result inspection with the batch contract rather than keeping the assumption that every mapper call returns the final executed row count.
 
-## 6. “Cùng session” và “cùng transaction” cần được hiểu đúng
+## 6. "Same session" and "same transaction" must be understood properly
 
-Một raw session có thể tồn tại qua nhiều giao dịch kế tiếp nhau:
+A raw session can exist across multiple consecutive transactions:
 
 ```text
-Mở session không auto commit
+Open non-auto-commit session
     -> S1
     -> commit
     -> S2
     -> rollback
-Đóng session
+Close session
 ```
 
-Rollback sau S2 không hủy S1 đã commit. Do đó, “cùng session” chưa đủ nếu có commit giữa đơn vị công việc.
+Rolling back after S2 does not undo S1 that already committed. Therefore, "same session" is not enough if there is a commit in the middle of a unit of work.
 
-Ngược lại, hai raw session mở riêng từ cùng một factory không tự tham gia một giao dịch JDBC chung. Nếu method A mở session riêng để giảm tồn kho rồi commit, còn method B mở session khác để tạo đơn, một method Java bên ngoài gọi liên tiếp A và B không tạo ra tính nguyên tử.
+Conversely, two raw sessions opened separately from the same factory do not automatically participate in a shared JDBC transaction. If method A opens its own session to decrease stock and commits, while method B opens another session to create the order, an outer Java method calling A and B consecutively does not create atomicity.
 
-Trong ứng dụng MyBatis trực tiếp, hãy truyền quyền thực hiện trong cùng một phạm vi session hoặc tổ chức một tầng nghiệp vụ giữ session cho toàn bộ phần việc. Trong ứng dụng Spring, dùng mapper được quản lý và transaction ở service theo cấu hình tích hợp.
+In a direct MyBatis application, pass execution within the same session scope or organize a business layer that holds the session for the entire operation. In a Spring application, use managed mappers and service-level transactions according to integration configuration.
 
-## 7. Bắt ngoại lệ không đồng nghĩa rollback
+## 7. Catching an exception does not equal rollback
 
-Mẫu sau làm mất tín hiệu thất bại tại ranh giới nghiệp vụ:
+The following pattern loses the failure signal at the business boundary:
 
 ```java
 try {
@@ -195,54 +195,54 @@ try {
 session.commit();
 ```
 
-Nếu trước đó đã giảm tồn kho, việc chỉ ghi log rồi tiếp tục commit có thể lưu một phần công việc. Một số hệ quản trị còn đánh dấu transaction ở trạng thái lỗi sau lỗi SQL và không cho tiếp tục như bình thường; hành vi không nên được suy luận đồng nhất cho mọi hệ thống.
+If stock was decreased beforehand, merely logging and continuing to commit may persist partial work. Some DBMSs even mark a transaction in an aborted state after an SQL error and disallow continuing normally; behavior should not be assumed uniform across all systems.
 
-Cần quyết định rõ: lỗi này có làm toàn bộ nghiệp vụ thất bại không? Nếu có, để lỗi đi tới ranh giới rollback hoặc rollback rồi báo thất bại theo hợp đồng.
+Decide clearly: should this error fail the entire business operation? If yes, let the error reach the rollback boundary or roll back and report failure per contract.
 
-Một câu lệnh trả `0` dòng cũng có thể là thất bại nghiệp vụ dù không có SQLException. Trong ví dụ, không giảm được tồn kho phải ngăn bước tạo đơn và dẫn tới kết thúc giao dịch phù hợp.
+A statement returning `0` rows can also be a business failure even without an SQLException. In the example, failing to decrease stock must prevent the order-creation step and lead to the appropriate transaction termination.
 
-## 8. Không đổi auto-commit giữa chuỗi để “chữa” lỗi
+## 8. Do not toggle auto-commit mid-sequence to "fix" an error
 
-Đổi `Connection.setAutoCommit(...)` giữa đơn vị công việc không phải một cách thay thế cho commit/rollback có chủ đích. Theo hợp đồng JDBC, khi đổi chế độ auto-commit trong một giao dịch đang hoạt động, giao dịch hiện tại được commit.
+Changing `Connection.setAutoCommit(...)` mid-unit-of-work is not a substitute for intentional commit/rollback. Under the JDBC contract, switching auto-commit mode during an active transaction commits the current transaction.
 
-Nếu MyBatis đang quản lý session và theo dõi trạng thái của nó, tự điều khiển connection ở giữa còn có thể làm thiết lập thực tế lệch với giả định của luồng quản lý session.
+If MyBatis is managing the session and tracking its state, manually manipulating the connection in the middle can also cause actual settings to drift from the session-management flow's assumptions.
 
-Chọn chế độ khi mở session hoặc tại cơ chế quản lý giao dịch phù hợp. Không đợi tới sau S1 mới tắt auto-commit với kỳ vọng S1 sẽ trở lại trạng thái chưa commit; thời điểm đó đã quá muộn.
+Choose the mode when opening the session or at the appropriate transaction-management mechanism. Do not wait until after S1 to turn off auto-commit expecting S1 to revert to an uncommitted state; at that point it is already too late.
 
-## 9. Auto-commit không thay thế isolation
+## 9. Auto-commit does not replace isolation
 
-Auto-commit quyết định ranh giới kết thúc giao dịch. Isolation quyết định các hiện tượng đọc đồng thời được cho phép trong giao dịch.
+Auto-commit determines transaction completion boundaries. Isolation determines which concurrent read phenomena are permitted within a transaction.
 
-| Câu hỏi | Khái niệm liên quan |
+| Question | Related concept |
 | --- | --- |
-| S1 và S2 có thể rollback cùng nhau không? | Ranh giới giao dịch, auto-commit và commit/rollback |
-| Hai lần đọc có thấy thay đổi do giao dịch khác commit không? | Isolation và cơ chế cơ sở dữ liệu |
-| Có đọc lại dữ liệu từ bộ nhớ MyBatis không? | Cache và đường thực thi truy vấn |
+| Can S1 and S2 roll back together? | Transaction boundaries, auto-commit, and commit/rollback |
+| Do two reads see changes committed by another transaction? | Isolation and database mechanisms |
+| Is data being re-read from MyBatis memory? | Cache and query execution path |
 
-Tắt auto-commit không tự bảo đảm hai lần `SELECT` luôn thấy cùng một snapshot. Ở một mức như `READ_COMMITTED`, các statement có thể thấy những commit khác nhau theo hành vi hệ quản trị.
+Disabling auto-commit does not automatically guarantee that two `SELECT` calls always see the same snapshot. At a level like `READ_COMMITTED`, statements may see different commits depending on DBMS behavior.
 
-Bật một mức isolation cao cũng không ghép hai statement auto commit thành một đơn vị nghiệp vụ duy nhất. Cần giải quyết đúng cả ranh giới và yêu cầu nhất quán.
+Enabling a higher isolation level also does not merge two auto-committed statements into a single business unit. Both boundaries and consistency requirements must be addressed properly.
 
-## 10. Batch làm thời điểm thực thi khác thời điểm gọi mapper
+## 10. Batch separates execution time from mapper call time
 
-Với `ExecutorType.BATCH`, mapper call có thể chỉ đưa lệnh vào batch. Lỗi SQL có thể xuất hiện khi flush hoặc commit, thay vì ngay tại dòng gọi mapper.
+With `ExecutorType.BATCH`, a mapper call may only enqueue the statement into the batch. An SQL error may surface at flush or commit rather than on the line calling the mapper.
 
 ```text
-Gọi mapper nhiều lần
-    -> Tích lũy batch
-    -> flushStatements(): thực thi batch
-    -> commit(): xác nhận giao dịch khi không auto commit
+Call mapper multiple times
+    -> Accumulate batch
+    -> flushStatements(): execute batch
+    -> commit(): confirm transaction when non-auto-commit
 ```
 
-`flushStatements()` không có nghĩa là commit trong một giao dịch không auto commit. Nó đưa các lệnh đang chờ tới JDBC; các thay đổi vẫn cần kết thúc giao dịch phù hợp.
+`flushStatements()` does not mean commit in a non-auto-commit transaction. It sends pending statements to JDBC; changes still require appropriate transaction completion.
 
-Ngược lại, auto-commit true kết hợp batch không cung cấp lời hứa mọi phần tử batch cùng thành công hoặc cùng rollback. Driver và cơ sở dữ liệu có cách báo lỗi và thực thi batch riêng; không lấy việc gọi một lần flush làm bằng chứng batch đã nguyên tử.
+Conversely, auto-commit true combined with batch provides no guarantee that all batch elements succeed together or roll back together. Drivers and databases have their own batch execution and error reporting behavior; do not take a single flush call as proof that the batch is atomic.
 
-Nếu nghiệp vụ batch cần tính nguyên tử, đặt toàn bộ giai đoạn thêm lệnh, flush và commit trong phạm vi xử lý lỗi của một giao dịch phù hợp. Đọc số dòng từ kết quả batch theo API thay vì dựa vào giá trị trả ngay của mỗi method mapper.
+If a batch operation requires atomicity, place the entire phase of queueing statements, flushing, and committing within the error handling of an appropriate transaction. Read row counts from batch results per API rather than relying on the immediate return value of each mapper method.
 
-## 11. Khi dùng Spring quản lý transaction
+## 11. When using Spring transaction management
 
-Trong ứng dụng MyBatis–Spring, mapper thường được inject và ranh giới nghiệp vụ đặt tại service:
+In a MyBatis-Spring application, mappers are typically injected and the business boundary is placed at the service:
 
 ```java
 @org.springframework.transaction.annotation.Transactional
@@ -259,62 +259,62 @@ public void placeOrder(long orderId, long productId, int quantity) {
 }
 ```
 
-Đoạn method giả định mapper, transaction manager và data source được tích hợp đúng, lời gọi đi qua proxy transaction có hiệu lực. Không tự mở thêm `factory.openSession(true)` bên trong để thực thi một phần thao tác, vì nó có thể tách phần đó khỏi transaction đang quản lý.
+This method assumes the mapper, transaction manager, and data source are properly integrated, and the call passes through an active transaction proxy. Do not manually open an extra `factory.openSession(true)` inside to execute part of the work, because it can detach that part from the managed transaction.
 
-Mặc định rollback của Spring phân biệt ngoại lệ runtime với ngoại lệ checked; nếu nghiệp vụ dùng checked exception để báo thất bại cần rollback, hãy cấu hình quy tắc rollback thích hợp. Không xem việc method có annotation là đủ nếu lỗi đã bị bắt và chuyển thành kết quả thành công.
+Spring's default rollback behavior distinguishes runtime exceptions from checked exceptions; if the business logic uses checked exceptions to signal failures requiring rollback, configure the appropriate rollback rules. Do not treat the presence of the annotation on the method as sufficient if errors are caught and converted into a normal return.
 
-Transaction thông thường của Spring gắn với ngữ cảnh luồng. Submit các mapper call vào worker khác không tự đưa chúng vào cùng transaction của service đang chạy.
+Standard Spring transactions are bound to thread context. Submitting mapper calls to another worker does not automatically include them in the running service's transaction.
 
-## 12. Rollback có phạm vi giới hạn
+## 12. Rollback has a limited scope
 
-Rollback chỉ có thể hủy những thay đổi chưa được commit và thuộc phạm vi giao dịch mà cơ sở dữ liệu quản lý. Nó không tự hủy:
+Rollback can only undo changes that are uncommitted and belong to the transaction scope managed by the database. It does not automatically undo:
 
-- Statement đã commit trước đó do auto-commit hoặc commit tường minh.
-- Giao dịch độc lập trên một connection khác.
-- Tác động tới hệ thống bên ngoài như một yêu cầu mạng đã hoàn tất.
-- Những thao tác có quy tắc transaction đặc biệt của hệ quản trị, chẳng hạn một số lệnh DDL.
+- Statements already committed earlier via auto-commit or explicit commit.
+- Independent transactions on another connection.
+- Effects on external systems such as a completed network request.
+- Operations with special DBMS transaction rules, such as certain DDL commands.
 
-Vì vậy, không dùng “có rollback ở cuối” như một bảo đảm toàn bộ mọi tác động trong method đều được hoàn tác. Với thông báo hoặc tác động ngoài cơ sở dữ liệu cần tính nhất quán, phải có thiết kế phối hợp riêng, chẳng hạn lưu ý định xử lý cùng transaction rồi thực hiện theo cơ chế đáng tin cậy.
+Therefore, do not rely on "having a rollback at the end" as a guarantee that all effects inside a method are reverted. For notifications or off-database effects requiring consistency, a dedicated coordination design is needed, such as persisting the intent in the same transaction and executing it through a reliable mechanism.
 
-Các bảng hoặc engine không hỗ trợ transaction đầy đủ cũng không nhận được khả năng nguyên tử chỉ bằng cách mở `SqlSession(false)`. Ví dụ DML trong bài giả định khả năng transaction phù hợp của môi trường dữ liệu.
+Tables or storage engines lacking full transaction support also do not gain atomicity merely by opening `SqlSession(false)`. The DML examples in this lesson assume proper transactional support from the data environment.
 
-## 13. Lỗi lúc commit và chính sách chạy lại
+## 13. Commit-time failures and retry policies
 
-Có trường hợp kết nối bị gián đoạn đúng lúc commit. Ứng dụng có thể không nhận được xác nhận, trong khi phía cơ sở dữ liệu đã commit hoặc chưa commit. Không phải mọi lỗi trả về đều chứng minh không có gì đã được lưu.
+There are cases where the connection drops right at commit time. The application may not receive confirmation, while the database side may have either committed or not committed. Not every returned error proves nothing was persisted.
 
-Với một nghiệp vụ như tạo đơn, nên có định danh hoặc khóa idempotency phù hợp để kiểm tra và xử lý một yêu cầu lặp. Không tự động chạy lại một chuỗi không idempotent mà chưa xác định kết quả trước đó.
+For an operation like order creation, there should be an appropriate identifier or idempotency key to check and handle repeated requests. Do not automatically rerun a non-idempotent sequence without first determining the prior outcome.
 
-Auto-commit true làm tình huống chạy lại còn khó hơn: lần thử trước có thể đã giảm tồn kho nhưng chưa tạo đơn, còn lần thử sau tiếp tục giảm tồn kho trước khi lại gặp mã đơn trùng hoặc lỗi khác.
+Auto-commit true makes retry scenarios even harder: the previous attempt might have decreased stock without creating the order, and the next attempt decreases stock again before hitting a duplicate order ID or another error.
 
-Với giao dịch nguyên tử và chính sách định danh đúng, ứng dụng có cơ sở tốt hơn để đối chiếu kết quả. Tuy vậy, retry sau lỗi đồng thời hoặc lỗi kết nối vẫn cần được thiết kế ở cấp đơn vị công việc, không chỉ chạy lại một câu SQL bất kỳ ở giữa.
+With an atomic transaction and a proper identification policy, the application has a solid basis to reconcile outcomes. Even so, retrying after concurrency or connection errors must be designed at the unit-of-work level, not simply rerunning an arbitrary SQL statement in the middle.
 
-## 14. Kiểm thử tác động của auto-commit
+## 14. Testing the impact of auto-commit
 
-Một kiểm thử tích hợp dễ quan sát có thể chuẩn bị tồn kho 10 và một mã đơn đã tồn tại để câu insert tiếp theo vi phạm ràng buộc duy nhất.
+An easily observable integration test can prepare stock of 10 and an existing order ID so that the subsequent insert violates a unique constraint.
 
-| Kịch bản | Kết quả cần xác nhận |
+| Scenario | Result to verify |
 | --- | --- |
-| Auto-commit true, giảm 3 rồi insert lỗi | Tồn kho có thể đã còn 7; không có đơn mới được tạo |
-| Auto-commit false, cùng chuỗi và rollback | Tồn kho vẫn 10; không có đơn mới |
-| Auto-commit false, cả hai câu thành công và commit | Tồn kho 7; có đúng đơn mới |
-| Hết tồn kho, câu giảm trả 0 | Không tạo đơn và báo thất bại nghiệp vụ |
-| Ngoại lệ ứng dụng sau câu đầu | Phần giảm tồn kho chưa commit được rollback |
+| Auto-commit true, decrease 3 then insert fails | Stock may already be 7; no new order created |
+| Auto-commit false, same sequence and rollback | Stock stays 10; no new order |
+| Auto-commit false, both statements succeed and commit | Stock is 7; exact new order exists |
+| Out of stock, decrement returns 0 | No order created and business failure reported |
+| Application exception after first statement | Uncommitted stock reduction is rolled back |
 
-Sau khi session xử lý kết thúc, đọc kết quả bằng session hoặc connection khác để xác nhận trạng thái đã lưu. Không chỉ nhìn đối tượng hoặc local cache của chính session vừa thao tác.
+After the processing session ends, read the result using another session or connection to confirm persisted state. Do not inspect only Java objects or the local cache of the session that just operated.
 
-Nếu kiểm thử batch, gây lỗi trong một phần tử và xác nhận cả thời điểm lỗi lẫn trạng thái dữ liệu sau rollback. Nếu kiểm thử Spring, cần đi qua service/proxy thật để xác nhận các mapper call cùng tham gia transaction.
+If testing batch, trigger an error in one element and verify both the error timing and the data state after rollback. If testing Spring, go through the real service/proxy to confirm mapper calls participate together in the transaction.
 
-## 15. Các lỗi thiết kế thường gặp
+## 15. Common design mistakes
 
-| Cách làm | Hệ quả |
+| Practice | Consequence |
 | --- | --- |
-| Mở `openSession(true)` cho nghiệp vụ nhiều bước cần nguyên tử | Các bước có thể được lưu riêng |
-| Gọi commit sau từng mapper call | Rollback cuối không hủy những phần đã commit |
-| Mỗi helper tự mở session và commit | Method ngoài không có một transaction chung |
-| Bắt lỗi rồi tiếp tục commit | Có thể xác nhận một phần công việc |
-| Chỉ kiểm tra SQLException, bỏ qua số dòng 0 | Bỏ sót thất bại nghiệp vụ |
-| Tắt auto-commit sau câu lệnh đầu | Không đưa câu đã commit trở lại giao dịch mới |
-| Coi flush batch là commit | Nhầm thời điểm thực thi với ranh giới xác nhận |
-| Retry toàn bộ mà không có chính sách định danh | Có thể lặp tác động hoặc tạo trạng thái khó đối chiếu |
+| Opening `openSession(true)` for a multi-step operation requiring atomicity | Steps can be persisted individually |
+| Calling commit after each mapper call | Final rollback cannot undo already-committed parts |
+| Each helper opens its own session and commits | Outer method has no shared transaction |
+| Catching error and continuing to commit | May confirm partial work |
+| Checking only SQLException, ignoring 0 rows | Misses business failures |
+| Disabling auto-commit after the first statement | Does not bring an already-committed statement into a new transaction |
+| Treating batch flush as commit | Confuses execution timing with confirmation boundary |
+| Retrying the entire operation without an identification policy | May duplicate effects or create states hard to reconcile |
 
-Đối với chuỗi câu lệnh liên tiếp, hãy xác định trước phần nào phải cùng thành công. Giữ chúng trong cùng ranh giới giao dịch, chọn auto-commit phù hợp, kiểm tra cả lỗi kỹ thuật lẫn kết quả nghiệp vụ và chỉ commit tại điểm hoàn tất đơn vị công việc đó.
+For consecutive statements, identify beforehand which parts must succeed together. Keep them in the same transaction boundary, choose the appropriate auto-commit setting, check both technical errors and business outcomes, and commit only at the completion point of that unit of work.

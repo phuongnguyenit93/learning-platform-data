@@ -1,89 +1,89 @@
-# Sidecar theo mẫu nhiều container và sidecar có cơ chế vòng đời riêng của Kubernetes
+# Sidecars via the Multi-Container Pattern and Kubernetes's Native Sidecar Lifecycle Mechanism
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Trong module `DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES`, người học nắm cơ chế điều phối Kubernetes từ Pod, Deployment và Service đến networking, lưu trữ, scheduling, RBAC và autoscaling; đồng thời thực hành triển khai, cập nhật, giám sát và khắc phục sự cố workload trên cluster theo **trạng thái mong muốn** và **vận hành an toàn**. Ở chương **Pod và container**, bài này làm rõ cách triển khai một thành phần phụ trợ chạy cùng ứng dụng và, đặc biệt, sự khác nhau giữa hai kiểu sidecar trong Kubernetes.
+In module `DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES`, learners master Kubernetes orchestration from Pods, Deployments, and Services to networking, storage, scheduling, RBAC, and autoscaling, while practicing deploying, updating, monitoring, and troubleshooting workloads on a cluster according to **desired state** and **safe operations**. Within the **Pods and Containers** chapter, this lesson clarifies how to deploy a supporting component alongside an application and, specifically, the difference between two sidecar styles in Kubernetes.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích sidecar là **một vai trò kiến trúc**, trong khi Kubernetes có nhiều cách biểu diễn vai trò đó trong Pod.
-2. Phân biệt sidecar truyền thống khai báo trong `spec.containers` với **native sidecar** khai báo trong `spec.initContainers` và có `restartPolicy: Always`.
-3. Dự đoán thứ tự khởi động, readiness, hành vi restart, thứ tự kết thúc và tác động của hai cách triển khai đối với **Job**.
-4. Viết manifest Pod/Deployment/Job gồm nhiều container có dùng chung volume, phân bổ tài nguyên và probe phù hợp.
-5. Dùng `kubectl` để đọc trạng thái từng container, kiểm tra log, sự kiện và chẩn đoán Pod chờ khởi tạo hoặc Job không hoàn thành.
+1. Explain that a sidecar is an **architectural role**, whereas Kubernetes offers multiple ways to represent that role in a Pod.
+2. Distinguish a traditional sidecar declared in `spec.containers` from a **native sidecar** declared in `spec.initContainers` with `restartPolicy: Always`.
+3. Predict startup order, readiness, restart behavior, termination order, and the impact of both approaches on **Jobs**.
+4. Author Pod/Deployment/Job manifests with multiple containers sharing volumes, resource allocations, and appropriate probes.
+5. Use `kubectl` to inspect per-container status, logs, and events, and diagnose Pods stuck initializing or Jobs failing to complete.
 
-> **Bối cảnh phiên bản:** Cơ chế **sidecar containers** dạng init container có `restartPolicy: Always` trở thành tính năng ổn định từ Kubernetes **v1.33**. Khi làm việc với cluster cũ hoặc một bản phân phối có chính sách tính năng riêng, cần xác nhận phiên bản **API server và kubelet** thực sự hỗ trợ trước khi áp manifest. Các ví dụ dùng cluster lab có quyền tạo Pod, Deployment, Job và namespace.
+> **Version context:** The **sidecar containers** mechanism via init containers with `restartPolicy: Always` became a stable feature in Kubernetes **v1.33**. When working on older clusters or distributions with specific feature policies, verify that both the **API server and kubelet** versions actually support it before applying manifests. Examples use a lab cluster with permissions to create Pods, Deployments, Jobs, and namespaces.
 
-## 1. Từ Pod nhiều container đến sidecar
+## 1. From Multi-Container Pods to Sidecars
 
-**Pod** là đơn vị triển khai nhỏ nhất thường được scheduler gán lên một node. Một Pod có thể chứa nhiều container phối hợp để phục vụ **cùng một đơn vị ứng dụng**. Các container trong Pod:
+A **Pod** is the smallest deployable unit typically assigned onto a node by the scheduler. A Pod can contain multiple containers cooperating to serve **a single application unit**. Containers inside a Pod:
 
-- Được gán vào **cùng một node**, chia sẻ vòng đời của Pod và thường có cùng địa chỉ IP cùng không gian cổng mạng. Chúng có thể giao tiếp qua `localhost`; không thể cùng lắng nghe trên một địa chỉ/cổng trùng nhau theo cách thông thường.
-- Có thể dùng chung dữ liệu qua `volumeMounts` trỏ tới cùng một volume được khai báo trong `spec.volumes`.
-- Có **image, command/args, biến môi trường, probes, resources, securityContext, trạng thái và log riêng**.
-- Không tự động chia sẻ filesystem riêng của image; để trao đổi file cần mount volume chung hoặc dùng cơ chế khác được thiết kế có chủ đích.
-- Không mặc định chia sẻ *process namespace*: khả năng nhìn thấy PID giữa các container phụ thuộc cấu hình, ví dụ `shareProcessNamespace`, và chính sách bảo mật.
+- Are assigned to the **same node**, share the Pod lifecycle, and normally share an IP address and network port space. They can communicate over `localhost`; they cannot bind the same address/port concurrently in the standard manner.
+- Can share data via `volumeMounts` referencing the same volume declared in `spec.volumes`.
+- Have **separate images, command/args, environment variables, probes, resources, securityContext, statuses, and logs**.
+- Do not automatically share image-specific filesystems; exchanging files requires mounting a shared volume or another intentional mechanism.
+- Do not share a *process namespace* by default: seeing PIDs across containers depends on settings like `shareProcessNamespace` and security policies.
 
-### 1.1. Sidecar là vai trò, không nhất thiết là loại tài nguyên riêng
+### 1.1. Sidecar Is a Role, Not Necessarily a Separate Resource Kind
 
-Một **sidecar** là container phụ trợ chạy cạnh container ứng dụng chính trong cùng Pod. Nó không trực tiếp cung cấp chức năng nghiệp vụ chính, nhưng bổ sung một trách nhiệm như:
+A **sidecar** is a supporting container running beside the main application container inside the same Pod. It does not directly implement the primary business logic, yet provides a companion responsibility such as:
 
-- Đọc log ứng dụng từ volume rồi chuyển tới nơi thu thập log.
-- Làm proxy mạng, mTLS, traffic routing hoặc observability khi mô hình vận hành thực sự cần.
-- Cập nhật file cấu hình/chứng chỉ trong volume dùng chung từ nguồn được phép.
-- Xuất metrics, chuyển đổi protocol hoặc cung cấp tác vụ hỗ trợ có vòng đời gắn với ứng dụng.
+- Reading application logs from a volume and forwarding them to log collection.
+- Acting as a network proxy, mTLS handler, traffic router, or observability helper when operationally required.
+- Updating config files/certificates in a shared volume from an authorized source.
+- Exporting metrics, translating protocols, or providing supporting tasks tied to the app's lifecycle.
 
-Ví dụ sơ đồ logic:
+Logical diagram example:
 
 ```mermaid
 flowchart LR
-    subgraph Pod["Một Pod, một node"]
-        App["Container ứng dụng"]
+    subgraph Pod["One Pod, one node"]
+        App["Application container"]
         Side["Sidecar: log/proxy/metrics"]
-        Vol[("Volume dùng chung")]
-        App <-->|"localhost, nếu có endpoint mạng"| Side
-        App <-->|"đọc/ghi"| Vol
-        Side <-->|"đọc/ghi"| Vol
+        Vol[("Shared volume")]
+        App <-->|"localhost, if network endpoint exists"| Side
+        App <-->|"read/write"| Vol
+        Side <-->|"read/write"| Vol
     end
-    Side --> Sink["Đích log/metrics hoặc upstream"]
+    Side --> Sink["Log/metrics sink or upstream"]
 ```
 
-Việc dùng chung Pod giúp ứng dụng và helper **được đặt cạnh nhau**, nhưng cũng tạo ra liên kết chặt: một sự cố tài nguyên hoặc cấu hình của helper có thể ảnh hưởng readiness, tài nguyên hay khả năng khởi tạo Pod.
+Sharing a Pod keeps the application and helper **co-located**, though it also introduces tight coupling: a resource or config failure in the helper can affect readiness, capacity, or Pod startup.
 
-### 1.2. Không nhầm sidecar với init container thông thường
+### 1.2. Do Not Confuse Sidecars With Regular Init Containers
 
-Một **init container thông thường** trong `spec.initContainers` thường chạy **đến khi hoàn thành thành công**, rồi kubelet mới cho phép chuyển sang init container tiếp theo hoặc các app container. Nó phù hợp với tác vụ một lần như tạo file cấu hình ban đầu, chờ một dependency theo tiêu chí hợp lý hoặc thực hiện bước chuẩn bị ngắn.
+A **regular init container** in `spec.initContainers` runs **until successful completion**, after which kubelet proceeds to the next init container or app containers. It fits one-time tasks such as generating initial config files, waiting on a dependency with reasonable criteria, or running brief setup steps.
 
-Sidecar có đặc tính khác: nó **tiếp tục chạy** đồng thời với ứng dụng. Trước khi có cơ chế native sidecar, cách phổ biến là khai báo helper như một container thông thường bên cạnh ứng dụng trong `spec.containers`. Cơ chế native sidecar bổ sung cách diễn đạt rõ thứ tự khởi động và kết thúc của helper.
+A sidecar behaves differently: it **keeps running** concurrently with the application. Before native sidecars existed, the common approach was declaring the helper as a regular container beside the app in `spec.containers`. The native sidecar mechanism adds explicit startup and termination ordering for helpers.
 
-## 2. Hai cách biểu diễn sidecar trong Pod
+## 2. Two Ways to Represent a Sidecar in a Pod
 
-| Tiêu chí | Sidecar truyền thống (mẫu nhiều container) | Native sidecar (vòng đời chuyên biệt) |
+| Criterion | Traditional Sidecar (Multi-Container Pattern) | Native Sidecar (Dedicated Lifecycle) |
 | --- | --- | --- |
-| Khai báo ở đâu? | `spec.containers[]`, cùng mảng với app container | `spec.initContainers[]`, với **`restartPolicy: Always`** trên container đó |
-| Là container dài hạn? | Có, nếu command của nó tiếp tục chạy | Có, theo ngữ nghĩa restartable init container |
-| Điều kiện trước khi app bắt đầu | Không có thứ tự khởi động bắt buộc chỉ vì thứ tự trong `containers` | Sidecar phải được đánh dấu **started** trước khi kubelet tiến tới các init container tiếp theo hoặc app |
-| Chờ sidecar “sẵn sàng phục vụ”? | Phải thiết kế readiness/gating cho phù hợp | **`startupProbe`** có thể dùng làm điều kiện sidecar được xem là started; readiness probe đánh giá sẵn sàng của Pod |
-| Restart | Theo cơ chế container thường và `Pod.spec.restartPolicy` | Container native sidecar được restart theo `Always` của chính nó, kể cả Pod đặt `restartPolicy: Never`/`OnFailure` |
-| Thứ tự dừng | Không có bảo đảm “helper luôn dừng sau app” chỉ vì nó ở cuối mảng `containers` | Khi Pod kết thúc, kubelet cố gắng dừng các app container trước, rồi dừng native sidecar theo thứ tự ngược trong `initContainers` |
-| Job chạy task ngắn | Helper chạy mãi trong `containers` thường làm Pod chưa hoàn thành | Job có thể hoàn thành khi các app container hoàn thành; sidecar không buộc phải tự kết thúc |
-| Status ở đâu? | `status.containerStatuses` | `status.initContainerStatuses` |
-| Tính tương thích | Mô hình Pod nhiều container có từ lâu | Cần cluster hỗ trợ cơ chế sidecar containers mới |
+| Where declared? | `spec.containers[]`, same array as the app container | `spec.initContainers[]`, with **`restartPolicy: Always`** on that container |
+| Is it long-running? | Yes, if its command keeps running | Yes, per restartable init container semantics |
+| Condition before app starts | No enforced startup order merely from position in `containers` | Sidecar must be marked **started** before kubelet proceeds to subsequent init containers or apps |
+| Waiting for sidecar "ready to serve"? | Must design readiness/gating appropriately | **`startupProbe`** can gate when the sidecar counts as started; readiness probe gates Pod readiness |
+| Restarts | Follows regular container mechanics and `Pod.spec.restartPolicy` | Native sidecar restarts per its own `Always`, even if Pod sets `restartPolicy: Never`/`OnFailure` |
+| Shutdown order | No guarantee "helper always stops after app" just from appearing last in `containers` | When Pod terminates, kubelet tries stopping app containers first, then native sidecars in reverse `initContainers` order |
+| Short-lived Job tasks | Forever-running helper in `containers` typically keeps the Pod from completing | Job can complete when app containers finish; sidecar does not have to exit on its own |
+| Where is status reported? | `status.containerStatuses` | `status.initContainerStatuses` |
+| Compatibility | Long-standing multi-container Pod model | Requires cluster support for sidecar containers |
 
-**Điểm quyết định:** Kubernetes không có một trường độc lập tên `spec.sidecars`. Native sidecar được khai báo dưới `initContainers`, nhưng **không** mang ngữ nghĩa “chạy xong rồi thoát” của init container thông thường; `restartPolicy: Always` là dấu hiệu phân biệt.
+**Key takeaway:** Kubernetes has no standalone field named `spec.sidecars`. Native sidecars are declared under `initContainers`, yet **do not** carry the "run and exit" semantics of regular init containers; `restartPolicy: Always` is the distinguishing marker.
 
-## 3. Vòng đời khi sử dụng native sidecar
+## 3. Lifecycle When Using a Native Sidecar
 
-### 3.1. Khởi động: init tuần tự, sidecar có thể tiếp tục chạy
+### 3.1. Startup: Sequential Init, Sidecar Keeps Running
 
-Kubelet xử lý `initContainers` theo thứ tự khai báo. Với init container thông thường, phải hoàn thành thành công mới đi tiếp. Với native sidecar:
+Kubelet processes `initContainers` in declared order. Regular init containers must complete successfully before moving on. For a native sidecar:
 
-1. Kubelet khởi chạy container phụ trợ ở vị trí tương ứng trong `initContainers`.
-2. Khi sidecar được ghi nhận **started**, kubelet có thể chạy init container tiếp theo hoặc bắt đầu các app container; sidecar **vẫn hoạt động song song**.
-3. Nếu sidecar có `startupProbe`, probe phải thành công để nó được xem là started. Nếu không có startup probe, điều kiện started được xác định khi tiến trình container chạy theo cơ chế kubelet.
-4. Nếu sidecar bị lỗi trong quá trình Pod đang hoạt động, kubelet tiếp tục áp dụng hành vi **Always restart** của sidecar.
+1. Kubelet starts the helper container at its position in `initContainers`.
+2. Once the sidecar is recorded as **started**, kubelet can run the next init container or start app containers; the sidecar **keeps running in parallel**.
+3. If the sidecar has a `startupProbe`, that probe must succeed for it to count as started. Without a startup probe, started state is determined when the container process runs per kubelet rules.
+4. If the sidecar fails while the Pod is active, kubelet continues applying the sidecar's **Always restart** behavior.
 
-Ví dụ thứ tự:
+Ordering example:
 
 ```yaml
 spec:
@@ -103,51 +103,51 @@ spec:
       image: nginx:1.27-alpine
 ```
 
-Luồng logic:
+Logical flow:
 
 ```text
-prepare-once:        [chạy xong]
-proxy-sidecar:                     [started ────────────── chạy tiếp ──────>]
-verify-after-proxy:                         [chạy xong]
-application:                                             [chạy ───────────>]
+prepare-once:        [finished]
+proxy-sidecar:                  [started ────────────── keeps running ───>]
+verify-after-proxy:                      [finished]
+application:                                        [running ────────────>]
 ```
 
-**Lưu ý:** `started` của sidecar **không đồng nghĩa** dịch vụ mà sidecar cung cấp đã hoạt động đúng từ góc nhìn ứng dụng. Nếu app cần proxy/listener thực sự sẵn sàng mới khởi động, phải đặt `startupProbe` kiểm tra *đúng điều kiện cần* (ví dụ endpoint health phù hợp), thay vì chỉ kiểm tra process còn sống.
+**Note:** A sidecar being `started` **does not automatically mean** the service it provides works from the application's perspective. If the app needs a proxy/listener genuinely ready before starting, configure `startupProbe` to test the *exact required condition* (such as a real health endpoint) instead of checking only whether the process is alive.
 
-### 3.2. Probes: startup, readiness và liveness làm việc khác nhau
+### 3.2. Probes: startup, readiness, and liveness Work Differently
 
-| Probe | Nói lên điều gì? | Tác động cần nhớ |
+| Probe | What It Indicates | Impact to Remember |
 | --- | --- | --- |
-| **startupProbe** | Sidecar đã khởi tạo đủ để coi là started? | Với native sidecar, có thể chặn việc tiến đến bước init/app tiếp theo cho đến khi thành công; nếu liên tục thất bại, container có thể bị restart |
-| **readinessProbe** | Sidecar có đang sẵn sàng đáp ứng yêu cầu tại thời điểm kiểm tra? | Kết quả readiness của sidecar góp phần vào **Pod Ready**; thất bại có thể khiến Pod không được Service coi là endpoint Ready |
-| **livenessProbe** | Sidecar còn hoạt động ở mức cần được giữ sống? | Thất bại lặp lại có thể khiến kubelet restart sidecar |
+| **startupProbe** | Has the sidecar initialized enough to be considered started? | For native sidecars, gates advancing to subsequent init/app steps until passing; repeated failures can trigger restarts |
+| **readinessProbe** | Is the sidecar currently ready to handle requests? | Sidecar readiness contributes to **Pod Ready**; failure can remove the Pod from Service Ready endpoints |
+| **livenessProbe** | Is the sidecar healthy enough to keep running? | Repeated failures can cause kubelet to restart the sidecar |
 
-Probe phải phù hợp trách nhiệm thực tế. Sidecar chỉ đọc log không nhất thiết cần một HTTP readiness endpoint; proxy quyết định lưu lượng đi vào ứng dụng thường cần readiness rõ ràng. Probe quá nhạy gây restart liên tục; probe quá dễ dãi có thể khiến app khởi động khi dependency chưa sẵn sàng.
+Probes must match real responsibilities. A log-reading sidecar does not necessarily need an HTTP readiness endpoint; a proxy controlling inbound app traffic typically needs explicit readiness. Overly sensitive probes cause restart loops; overly lax probes let the app start before dependencies are ready.
 
-### 3.3. Kết thúc: app trước, native sidecar sau
+### 3.3. Termination: App First, Native Sidecar After
 
-Khi Pod bị chấm dứt hoặc toàn bộ app container của Pod hoàn thành, kubelet thực hiện quy trình kết thúc native sidecar:
+When a Pod is terminated or all app containers in a Pod complete, kubelet executes native sidecar termination:
 
-- App container được dừng trước; điều này tạo cơ hội để nó hoàn tất xử lý và ghi log cuối cùng trong khi helper còn hoạt động.
-- Các native sidecar được yêu cầu dừng **theo thứ tự ngược** so với vị trí của chúng trong danh sách `initContainers`.
-- Mọi tiến trình vẫn chịu ngân sách `terminationGracePeriodSeconds`, việc bị buộc dừng, sự cố node và các giới hạn của runtime.
+- App containers are stopped first; this gives them a window to finish processing and emit final logs while helpers stay alive.
+- Native sidecars are requested to stop **in reverse order** of their positions in `initContainers`.
+- All processes remain subject to `terminationGracePeriodSeconds`, forced termination, node failures, and runtime limits.
 
-Đây là **ý định thứ tự vòng đời**; không phải cam kết helper luôn kịp đẩy hết log ra ngoài hay có vô hạn thời gian shutdown. Sidecar cần xử lý `SIGTERM`, flush dữ liệu đúng cách và bảo đảm hệ thống thu thập có phương án khi tiến trình bị kill.
+This is a **lifecycle ordering intent**, not a guarantee that helpers will always flush every log or enjoy unlimited shutdown time. Sidecars must handle `SIGTERM`, flush data properly, and ensure collection pipelines handle hard kills gracefully.
 
-### 3.4. Vì sao điều này quan trọng đối với Job?
+### 3.4. Why Does This Matter for Jobs?
 
-**Job** là workload chạy đến khi hoàn tất nhiệm vụ, khác với Deployment chạy dịch vụ lâu dài.
+A **Job** runs until a finite task finishes, unlike a Deployment running long-lived services.
 
-- Với helper thông thường trong `spec.containers`, Job không thể xem Pod hoàn tất thành công khi **còn một container thường chạy mãi**, dù container tính toán chính đã exit 0.
-- Với native sidecar ở `spec.initContainers` và `restartPolicy: Always`, Job có thể được đánh dấu hoàn thành khi **app container** đã hoàn tất thành công; kubelet sau đó kết thúc sidecar theo cơ chế riêng.
+- With a regular helper in `spec.containers`, a Job cannot consider the Pod completed as long as **any regular container keeps running forever**, even after the main compute container exits 0.
+- With a native sidecar in `spec.initContainers` and `restartPolicy: Always`, the Job can be marked complete once **app containers** finish successfully; kubelet then terminates the sidecar cleanly.
 
-Không có nghĩa sidecar là yếu tố quyết định duy nhất của trạng thái Job: `backoffLimit`, `completions`, `parallelism`, `activeDeadlineSeconds`, container exit code và các chính sách Job vẫn áp dụng theo cấu hình.
+This does not mean the sidecar is the sole factor determining Job status: `backoffLimit`, `completions`, `parallelism`, `activeDeadlineSeconds`, container exit codes, and Job policies still apply as configured.
 
-## 4. Thực hành mẫu truyền thống: hai container cùng chạy lâu dài
+## 4. Practicing the Traditional Pattern: Two Long-Running Containers
 
-Ví dụ đầu tiên cho thấy mô hình đơn giản có thể chạy trên nhiều phiên bản Kubernetes: ứng dụng tạo dòng log vào volume; một helper đọc volume và in ra stdout để ta quan sát. Đây là **mô phỏng log forwarding**, chưa phải agent gửi log đến hệ thống tập trung.
+The first example shows the simple pattern runnable across many Kubernetes versions: an app writes log lines to a volume; a helper reads the volume and prints to stdout for observation. This is a **log-forwarding simulation**, not an agent shipping logs to a central backend.
 
-Tạo file `classic-sidecar.yaml`:
+Create `classic-sidecar.yaml`:
 
 ```yaml
 apiVersion: apps/v1
@@ -208,7 +208,7 @@ spec:
               memory: "64Mi"
 ```
 
-Trong lab, áp dụng:
+In the lab, apply:
 
 ```bash
 kubectl create namespace sidecar-lab
@@ -221,15 +221,15 @@ kubectl logs -n sidecar-lab deployment/classic-sidecar-demo \
   -c log-reader --follow
 ```
 
-Ngắt việc xem log bằng **Ctrl+C**. Hai container đều nằm trong `spec.containers`, mỗi container có trạng thái và restart count riêng. Chúng được kubelet chạy như các app container trong cùng Pod; thứ tự xuất hiện trong YAML không tạo cơ chế “sidecar phải started trước application”.
+Stop log streaming with **Ctrl+C**. Both containers live in `spec.containers`, each with its own status and restart count. Kubelet runs them as regular app containers in the same Pod; their YAML order creates no guarantee that "sidecar starts before application."
 
-**Chú ý đến volume:** `emptyDir` được tạo khi Pod được gán node, tồn tại trong vòng đời Pod, và dùng chung cho các container mount volume đó. Nó **không phải lưu trữ bền vững**: dữ liệu sẽ mất khi Pod bị loại khỏi node/xóa, nên không dùng làm kho lưu log duy nhất nếu cần lưu lâu dài.
+**Note on volumes:** `emptyDir` is created when the Pod is bound to a node, exists for the Pod's lifetime, and is shared among containers mounting it. It **is not durable storage**: data is lost when the Pod is evicted or deleted, so do not treat it as the sole log archive if long-term retention is required.
 
-## 5. Native sidecar: ví dụ Job hoàn thành dù helper còn chạy
+## 5. Native Sidecar: Example of a Job Completing While the Helper Runs
 
-Ví dụ tiếp theo làm rõ khác biệt quan trọng nhất của cơ chế native sidecar: **một Job có thể hoàn thành khi container task chính kết thúc, dù log reader sidecar được thiết kế chạy liên tục**.
+The next example highlights the most important difference of native sidecars: **a Job can complete when the main task container finishes, even though the log-reader sidecar is written to run continuously**.
 
-Tạo file `native-sidecar-job.yaml`:
+Create `native-sidecar-job.yaml`:
 
 ```yaml
 apiVersion: batch/v1
@@ -292,20 +292,20 @@ spec:
               memory: "64Mi"
 ```
 
-Đọc ba chỗ cốt lõi:
+Note three key lines:
 
-1. `log-reader` nằm trong `spec.initContainers[]`, nhưng có **`restartPolicy: Always`** nên tiếp tục chạy sau khi khởi động.
-2. `startupProbe` kiểm tra file log đã được tạo. Khi sidecar được đánh dấu started, kubelet có thể chạy container `task`. Trong lab này probe chỉ kiểm tra *file tồn tại*, không chứng minh một hệ thống log bên ngoài đã hoạt động.
-3. `task` ghi hai dòng vào cùng `emptyDir` rồi kết thúc với exit code 0. **`spec.restartPolicy: Never`** áp dụng cho container task thông thường, không hủy quy tắc Always của native sidecar.
+1. `log-reader` sits inside `spec.initContainers[]`, yet has **`restartPolicy: Always`** so it continues running after startup.
+2. `startupProbe` checks that the log file was created. Once the sidecar is marked started, kubelet starts `task`. In this lab the probe only tests *file existence*, not that an external logging backend is working.
+3. `task` writes two lines into the same `emptyDir` and exits with code 0. **`spec.restartPolicy: Never`** applies to regular task containers and does not override the native sidecar's `Always` policy.
 
-Chạy trên cluster lab **đã hỗ trợ native sidecar**:
+Run on a lab cluster **that supports native sidecars**:
 
 ```bash
 kubectl apply -n sidecar-lab -f native-sidecar-job.yaml
 kubectl get pods -n sidecar-lab -l demo=native-sidecar-job -w
 ```
 
-Mở terminal thứ hai để chờ Job:
+Open a second terminal to wait for the Job:
 
 ```bash
 kubectl wait --for=condition=Complete job/native-sidecar-job \
@@ -314,18 +314,18 @@ kubectl describe job native-sidecar-job -n sidecar-lab
 kubectl get pods -n sidecar-lab -l demo=native-sidecar-job -o wide
 ```
 
-Ngắt `kubectl get ... -w` sau khi quan sát. Nếu Pod/Job vẫn còn (chưa bị TTL controller hoặc thao tác cleanup xóa), có thể đọc:
+Stop `kubectl get ... -w` after observing. If the Pod/Job still exists (not yet removed by a TTL controller or cleanup), read:
 
 ```bash
 kubectl logs -n sidecar-lab job/native-sidecar-job -c task
 kubectl logs -n sidecar-lab job/native-sidecar-job -c log-reader
 ```
 
-Thông thường bạn thấy Job hoàn thành khi `task` kết thúc, và `log-reader` đã đọc được nội dung file trong thời gian chạy. Việc log của helper có đủ dòng cuối cùng hay không còn phụ thuộc scheduling, buffering và thời điểm kết thúc tiến trình.
+Typically you observe the Job completing when `task` exits, and `log-reader` having read the file contents during execution. Whether the helper's logs contain the very last lines also depends on scheduling, buffering, and process termination timing.
 
-### 5.1. So sánh với một Job dùng helper truyền thống
+### 5.1. Comparison With a Job Using a Traditional Helper
 
-Trong một Job khác, nếu đặt một helper chạy liên tục vào **`spec.containers`**:
+In another Job, if a continuously running helper is placed in **`spec.containers`**:
 
 ```yaml
 spec:
@@ -341,105 +341,105 @@ spec:
           command: ["sh", "-c", "while true; do sleep 30; done"]
 ```
 
-Đây là **phần `spec` của một Job**, không phải manifest hoàn chỉnh. Container `task` sẽ kết thúc thành công rất nhanh, nhưng container `helper` vẫn chạy; Pod chưa thể hoàn tất như một Job thành công. Không nên kết luận `kubectl wait job --for=condition=Complete` bị lỗi: **mẫu vòng đời của helper không phù hợp với Job**. Có thể tự thiết kế cho helper thoát khi task xong, hoặc chọn native sidecar khi cluster hỗ trợ.
+This is a **Pod `spec` portion of a Job**, not a full manifest. `task` finishes quickly and succeeds, yet `helper` keeps running; the Pod cannot complete as a successful Job. Do not assume `kubectl wait job --for=condition=Complete` is broken: **the helper's lifecycle pattern does not fit a Job**. Either design the helper to exit once `task` finishes, or use a native sidecar when supported by the cluster.
 
-## 6. Tài nguyên, readiness và các ràng buộc vận hành
+## 6. Resources, Readiness, and Operational Constraints
 
-### 6.1. Tính tài nguyên cho cả app lẫn sidecar
+### 6.1. Accounting Resources for Both App and Sidecar
 
-Scheduler không chỉ đặt container chính. Trong một Pod có helper, phải dự trù **CPU, memory và các tài nguyên khác của mọi container cần đồng thời hoạt động**:
+The scheduler does not place only the main container. In a Pod with a helper, you must budget **CPU, memory, and other resources for every container running concurrently**:
 
-- Với sidecar truyền thống trong `spec.containers`, requests của nó được tính cùng với requests của app container.
-- Với native sidecar ở `spec.initContainers`, scheduler và kubelet phải tính đến việc **sidecar chạy đồng thời** với init container theo sau và app container. Vì vậy không thể coi request của native sidecar như một init container một lần để chỉ lấy “giá trị lớn nhất” rồi bỏ qua phần tiêu thụ kéo dài của nó.
-- Khi tính effective Pod requests/limits, Kubernetes còn xét thứ tự init, tổng requests chạy chồng lấn, Pod overhead và các quy tắc tài nguyên khác. Không suy công thức chung chỉ từ việc nhìn thấy khóa `initContainers`.
+- With a traditional sidecar in `spec.containers`, its requests are summed alongside the app container's requests.
+- With a native sidecar in `spec.initContainers`, the scheduler and kubelet account for the **sidecar running concurrently** with subsequent init containers and app containers. Therefore, do not treat a native sidecar's requests like a one-shot init container by taking only the "max" and ignoring its ongoing consumption.
+- When computing effective Pod requests/limits, Kubernetes also factors in init sequence, overlapping concurrent requests, Pod overhead, and other resource rules. Never guess a universal formula just from seeing the `initContainers` key.
 
-Ví dụ: nếu ứng dụng cần 200m CPU và helper chạy liên tục cần 100m CPU thì giai đoạn ứng dụng hoạt động cần đáp ứng ít nhất phần requests của **cả hai** (300m CPU), chưa kể các init container chạy chồng lấn hoặc Pod overhead. Requests quá thấp có thể làm container bị tranh chấp tài nguyên hoặc OOM ở runtime; quá cao có thể khiến Pod `Pending` vì không node nào đủ điều kiện.
+Example: if the app needs 200m CPU and a long-running helper needs 100m CPU, the active app phase needs at least the requests of **both** (300m CPU), before counting overlapping init containers or Pod overhead. Requests that are too low cause runtime contention or OOM; requests that are too high leave Pods `Pending` when no node has enough capacity.
 
-### 6.2. Readiness của sidecar có thể chặn traffic
+### 6.2. Sidecar Readiness Can Block Traffic
 
-Với Pod phục vụ qua Service, một sidecar có readiness probe thất bại có thể khiến **Pod Ready=False**, ngay cả khi container ứng dụng trả HTTP thành công. Đây có thể là hành vi đúng khi proxy sidecar bắt buộc phải sẵn sàng trước khi nhận traffic, nhưng lại là thiết kế không mong muốn nếu helper chỉ dùng cho chức năng quan sát không thiết yếu.
+For Pods served via a Service, a sidecar with a failing readiness probe can force **Pod Ready=False**, even when the app container responds fine over HTTP. This is desirable when a mandatory proxy sidecar must be ready before receiving traffic, yet undesirable when a helper provides non-essential observability.
 
-Hãy trả lời:
+Answer these questions:
 
-1. Helper hỏng có khiến ứng dụng **không thể phục vụ an toàn** hay chỉ mất khả năng quan sát?
-2. Có cần startup gate không? Probe sẽ kiểm tra file/process, port hay health endpoint nào?
-3. Có nên để lỗi của helper ngăn Service nhận traffic, hay cần tách helper ra một DaemonSet/agent ở node nếu nó không phải phụ thuộc chặt với ứng dụng?
+1. Does a helper failure render the app **unsafe to serve**, or merely degrade observability?
+2. Is a startup gate needed? Which file/process, port, or health endpoint should the probe check?
+3. Should a helper failure pull the Service endpoint out of traffic, or should the helper be separated into a node-level DaemonSet/agent if not tightly coupled?
 
-Đừng thêm readiness probe cho mọi sidecar theo thói quen, nhưng cũng đừng bỏ probe với proxy mà app phụ thuộc vào để hoạt động đúng.
+Do not add readiness probes to every sidecar out of habit, nor omit probes on proxies that the app depends on to function properly.
 
-### 6.3. Dùng chung Pod không làm mất ranh giới bảo mật
+### 6.3. Sharing a Pod Does Not Remove Security Boundaries
 
-Container chính và sidecar thường chia sẻ Pod network và có thể chia sẻ volume. Khi chọn sidecar từ bên thứ ba:
+Main containers and sidecars normally share the Pod network and may share volumes. When adopting third-party sidecars:
 
-- Xác thực nguồn image, ghim version/digest theo chính sách, quét lỗ hổng và đặt requests/limits hợp lý.
-- Áp dụng `runAsNonRoot`, `allowPrivilegeEscalation: false`, giảm Linux capabilities, giới hạn filesystem ghi và seccomp khi workload hỗ trợ.
-- Chỉ mount những volume/Secret thực sự cần thiết, giới hạn quyền ghi và bảo vệ endpoint trên `localhost`. **Localhost không phải ranh giới xác thực giữa các container trong cùng Pod**.
-- Không tự động cấp ServiceAccount token hoặc RBAC rộng chỉ để helper “dễ hoạt động”; nếu Pod không cần Kubernetes API, cân nhắc `automountServiceAccountToken: false` ở cấp Pod.
-- Tôn trọng Pod Security Admission, NetworkPolicy và policy của cluster; sidecar không phải cơ chế tự động tạo lớp cách ly mạng riêng.
+- Verify image provenance, pin versions/digests per policy, scan vulnerabilities, and set reasonable requests/limits.
+- Apply `runAsNonRoot`, `allowPrivilegeEscalation: false`, drop Linux capabilities, limit writable filesystems, and apply seccomp where supported.
+- Mount only strictly necessary volumes/Secrets, limit write access, and protect `localhost` endpoints. **`localhost` is not an authentication boundary between containers in the same Pod**.
+- Do not automatically grant ServiceAccount tokens or broad RBAC just to make a helper "work easily"; if the Pod does not need the Kubernetes API, consider `automountServiceAccountToken: false` at the Pod level.
+- Respect Pod Security Admission, NetworkPolicies, and cluster policies; sidecars do not automatically create isolated network layers.
 
-Nếu sidecar chiếm CPU/memory, bị crash loop hoặc bị xâm phạm, tác động có thể lan sang container khác trong Pod. “Khác container” không có nghĩa “khác vùng tin cậy”.
+If a sidecar spikes CPU/memory, crash-loops, or gets compromised, the impact can spill over to other containers in the Pod. "Different container" does not mean "different trust zone."
 
-## 7. Quan sát trạng thái riêng của từng container
+## 7. Inspecting Individual Container Statuses
 
-Một lỗi rất phổ biến khi chẩn đoán native sidecar là chỉ đọc `status.containerStatuses` rồi kết luận sidecar “biến mất”. Nó được báo trong **`status.initContainerStatuses`**.
+A very common mistake when diagnosing a native sidecar is looking only at `status.containerStatuses` and concluding the sidecar "disappeared." Its status is reported in **`status.initContainerStatuses`**.
 
-Các lệnh kiểm tra:
+Inspection commands:
 
 ```bash
-# Ảnh trạng thái toàn Pod và sự kiện
+# Overall Pod status snapshot and events
 kubectl get pods -n sidecar-lab -o wide
 kubectl describe pod POD_NAME -n sidecar-lab
 kubectl get pod POD_NAME -n sidecar-lab -o yaml
 
-# Trạng thái init container và native sidecar
+# Init container and native sidecar statuses
 kubectl get pod POD_NAME -n sidecar-lab \
   -o jsonpath='{range .status.initContainerStatuses[*]}{.name}{"\t"}{.ready}{"\t"}{.started}{"\t"}{.restartCount}{"\n"}{end}'
 
-# Trạng thái app container thông thường
+# Regular app container statuses
 kubectl get pod POD_NAME -n sidecar-lab \
   -o jsonpath='{range .status.containerStatuses[*]}{.name}{"\t"}{.ready}{"\t"}{.restartCount}{"\n"}{end}'
 ```
 
-| Trường | Đọc như thế nào? |
+| Field | How to Read It |
 | --- | --- |
-| `spec.initContainers[*].restartPolicy` | Giá trị `Always` cho biết init container đó là native sidecar |
-| `status.initContainerStatuses[*].started` | Kubelet đã đánh dấu init container bắt đầu theo ngữ nghĩa init/startup chưa |
-| `status.initContainerStatuses[*].ready` | Trạng thái readiness hiện tại của native sidecar/init container theo cách kubelet báo |
-| `status.initContainerStatuses[*].restartCount` | Số lần container đó đã restart |
-| `status.containerStatuses[*]` | Các app container trong `spec.containers` |
-| `status.conditions` | Tình trạng cấp Pod, ví dụ `Initialized`, `ContainersReady` và `Ready` |
+| `spec.initContainers[*].restartPolicy` | `Always` indicates that init container is a native sidecar |
+| `status.initContainerStatuses[*].started` | Whether kubelet has marked the init container started per init/startup semantics |
+| `status.initContainerStatuses[*].ready` | Current readiness status of the native sidecar/init container as reported by kubelet |
+| `status.initContainerStatuses[*].restartCount` | Number of times that container has restarted |
+| `status.containerStatuses[*]` | App containers from `spec.containers` |
+| `status.conditions` | Pod-level conditions, e.g., `Initialized`, `ContainersReady`, and `Ready` |
 
-Khi đọc logs, luôn chỉ định container để tránh mơ hồ:
+When reading logs, always specify the container to avoid ambiguity:
 
 ```bash
 kubectl logs POD_NAME -n sidecar-lab -c log-reader --tail=100
 kubectl logs POD_NAME -n sidecar-lab -c task --tail=100
 
-# Log lần chạy trước nếu container đã restart và còn dữ liệu log trước
+# Previous run logs if container restarted and prior logs remain
 kubectl logs POD_NAME -n sidecar-lab -c log-reader --previous
 
-# Sự kiện và nguyên nhân kubelet báo
+# Events and reasons reported by kubelet
 kubectl get events -n sidecar-lab \
   --sort-by=.metadata.creationTimestamp
 ```
 
-Tên `task` trong ví dụ là container của Job native sidecar, không tồn tại trong Deployment classic; khi kiểm tra cần thay bằng tên container thực tế của Pod.
+The name `task` in the example belongs to the native sidecar Job container, not the classic Deployment; replace with actual container names of the Pod when inspecting.
 
-## 8. Troubleshooting: khoanh vùng theo giai đoạn vòng đời
+## 8. Troubleshooting: Isolating by Lifecycle Phase
 
-### 8.1. Pod bị kẹt ở khởi tạo
+### 8.1. Pod Stuck in Initialization
 
-Nếu Pod hiển thị `Init:0/2` hoặc chưa có app container:
+If a Pod shows `Init:0/2` or has not created app containers yet:
 
-1. `kubectl describe pod` để xem container nào đang chờ và sự kiện như image pull, volume mount hoặc probe thất bại.
-2. `kubectl get pod -o yaml` để kiểm tra `initContainers` theo đúng thứ tự, `restartPolicy`, `startupProbe`, `status.initContainerStatuses`.
-3. `kubectl logs POD -c SIDECAR` để xem tiến trình phụ trợ có start được không. Nếu chưa tạo container, đọc Events và log kubelet/runtime theo quy trình cluster.
-4. Kiểm tra startup probe có đang phụ thuộc vào điều kiện **chỉ xuất hiện sau khi app container chạy** hay không. Đây là **vòng phụ thuộc không thể hoàn thành**: app chưa chạy vì sidecar chưa started; sidecar lại chờ app.
-5. Xác định lệnh của init container thường có hoàn tất thành công hay không. Một init container thường chạy vô hạn mà **không có `restartPolicy: Always`** sẽ chặn app mãi.
+1. `kubectl describe pod` to see which container is waiting and events like image pull, volume mount, or probe failure.
+2. `kubectl get pod -o yaml` to inspect `initContainers` order, `restartPolicy`, `startupProbe`, and `status.initContainerStatuses`.
+3. `kubectl logs POD -c SIDECAR` to check whether the helper process started. If the container wasn't created yet, check Events and kubelet/runtime logs per cluster procedures.
+4. Check whether `startupProbe` depends on a condition that **only appears after the app container runs**. That creates an **unresolvable dependency loop**: app won't start until sidecar is started; sidecar waits on app.
+5. Check whether a regular init container's command exits successfully. An infinitely running regular init container **without `restartPolicy: Always`** blocks the app forever.
 
-### 8.2. Sidecar restart liên tục
+### 8.2. Sidecar Restarting Continuously
 
-`CrashLoopBackOff` hoặc `restartCount` tăng có thể do lệnh sai, permission của volume, file cấu hình lỗi, image không tương thích, probe quá chặt hoặc thiếu memory. Đọc:
+`CrashLoopBackOff` or rising `restartCount` can stem from wrong commands, volume permissions, broken configs, incompatible images, overly strict probes, or insufficient memory. Check:
 
 ```bash
 kubectl describe pod POD_NAME -n sidecar-lab
@@ -447,52 +447,52 @@ kubectl logs POD_NAME -n sidecar-lab -c log-reader --previous
 kubectl get pod POD_NAME -n sidecar-lab -o yaml
 ```
 
-Đừng chỉ tăng restart delay/timeout. Sửa nguyên nhân gốc và xác định liệu helper có thật sự là điều kiện cần để Pod phục vụ.
+Do not just raise restart delays/timeouts. Fix the root cause and determine whether the helper should gate Pod readiness.
 
-### 8.3. Pod Running nhưng chưa Ready
+### 8.3. Pod Running Yet Not Ready
 
-Kiểm tra readiness của **mọi container liên quan**. Sidecar proxy có thể chưa khởi động health endpoint, hoặc app container có probe sai cổng. Xem `status.conditions` và từng `containerStatuses/initContainerStatuses`; nếu ứng dụng có thể hoạt động mà helper chỉ mất chức năng ghi log, cân nhắc điều chỉnh thiết kế readiness theo yêu cầu nghiệp vụ.
+Inspect readiness of **all relevant containers**. A sidecar proxy might not have opened its health endpoint, or an app container probe might hit the wrong port. Check `status.conditions` and every entry in `containerStatuses`/`initContainerStatuses`; if the app can serve even when a logging helper is degraded, consider adjusting readiness design per business requirements.
 
-### 8.4. Job không có condition Complete
+### 8.4. Job Does Not Reach Condition Complete
 
-Phân biệt ba trường hợp:
+Distinguish three cases:
 
-- Job dùng **helper truyền thống** trong `spec.containers`, helper chạy mãi: Pod chưa hoàn thành, cần đổi vòng đời của helper hoặc thiết kế native sidecar.
-- Job có **native sidecar**, nhưng `task` vẫn đang chạy/chờ: chẩn đoán container chính (không quy trách nhiệm ngay cho sidecar).
-- Job có native sidecar nhưng sidecar chưa started, khiến task không được khởi chạy: kiểm tra startup probe, image, volume và init container trước đó.
+- Job uses a **traditional helper** in `spec.containers` that runs forever: the Pod has not finished; change helper lifecycle or switch to a native sidecar.
+- Job has a **native sidecar**, yet `task` is still running/waiting: diagnose the main container (do not immediately blame the sidecar).
+- Job has a native sidecar that never became started, blocking `task` from launching: check startup probe, image, volumes, and preceding init containers.
 
-Không tự động dùng `kubectl delete pod` để ép Job Complete. Điều này có thể kích hoạt Job controller tạo Pod thay thế, tăng số lần chạy task hoặc làm mất dữ liệu đang xử lý.
+Never blindly run `kubectl delete pod` to force a Job to Complete. That can trigger the Job controller to create a replacement Pod, re-running the task or losing in-flight data.
 
-### 8.5. Scheduler báo thiếu tài nguyên
+### 8.5. Scheduler Reports Insufficient Resources
 
-Một native sidecar cũng cần CPU/memory khi app chạy; nếu có init container chạy sau sidecar, chúng còn có thể cùng hoạt động trong giai đoạn khởi tạo. So `requests` của tất cả container, `kubectl describe pod` (sự kiện `FailedScheduling`), `kubectl describe node` (`Allocatable` và `Allocated resources`). Không kết luận node dư tài nguyên chỉ từ biểu đồ sử dụng CPU tức thời.
+A native sidecar also consumes CPU/memory while the app runs; if regular init containers run after the sidecar, they can overlap during initialization as well. Compare `requests` across all containers, `kubectl describe pod` (`FailedScheduling` events), and `kubectl describe node` (`Allocatable` and `Allocated resources`). Do not conclude a node has spare capacity from instantaneous CPU utilization graphs alone.
 
-### 8.6. Startup/shutdown không bảo đảm đồng bộ dữ liệu
+### 8.6. Startup/Shutdown Ordering Does Not Guarantee Data Synchronization
 
-Thứ tự khởi động/kết thúc giúp **phối hợp vòng đời**, nhưng không phải giao thức đồng bộ giao dịch:
+Startup/termination ordering helps **coordinate lifecycles**, yet is not a transactional synchronization protocol:
 
-- Sidecar có thể started nhưng chưa thật sự kết nối được upstream.
-- Trong lúc Pod bị xóa, app có thể cần flush dữ liệu; sidecar cần tiếp tục xử lý log và hoàn tất trong grace period.
-- Khi node chết đột ngột hoặc bị kill cứng, không có đảm bảo sidecar chạy hook kết thúc.
+- A sidecar may be started before it has actually connected upstream.
+- During Pod deletion, the app may need to flush data; the sidecar must continue processing logs and finish within the grace period.
+- If a node dies abruptly or gets hard-killed, there is no guarantee sidecars run termination hooks.
 
-Với dữ liệu quan trọng, cần retry, xử lý idempotent, hàng đợi hoặc lưu trữ bền vững ở tầng ứng dụng; không dựa duy nhất vào thứ tự container.
+For critical data, implement retries, idempotent processing, queues, or durable storage at the application layer rather than relying solely on container ordering.
 
-## 9. Khi nào nên dùng sidecar và khi nào nên chọn thành phần khác?
+## 9. When to Use a Sidecar vs. Another Component
 
-| Nhu cầu | Cách cân nhắc | Lý do |
+| Need | Option to Consider | Reason |
 | --- | --- | --- |
-| Proxy buộc phải chạy cạnh một app cụ thể | Sidecar trong Pod; cân nhắc native nếu cần startup/termination ordering | Cùng network namespace, localhost và cùng vòng đời Pod |
-| Helper cho Job chạy ngắn, cần tồn tại khi task chạy | **Native sidecar** khi cluster hỗ trợ | Không chặn điều kiện Job hoàn thành vì helper chạy liên tục |
-| Hai container cùng phục vụ một workload dài hạn, không cần thứ tự lifecycle riêng | Mẫu nhiều container truyền thống đủ dùng | Đơn giản, tương thích rộng |
-| Thu thập log của **mọi Pod trên node** | Cân nhắc DaemonSet node-level agent | Tránh nhân bản agent nặng trong từng Pod và tiêu tốn tài nguyên |
-| Xử lý nền độc lập, có replica/scale riêng | Deployment hoặc Job riêng và giao tiếp qua Service/queue | Giảm coupling giữa vòng đời helper và app |
-| Bước chuẩn bị chỉ chạy một lần rồi thoát | Init container thông thường | Không cần tiến trình helper chạy suốt vòng đời Pod |
+| Proxy that must run next to a specific app | Sidecar in Pod; consider native if startup/termination ordering matters | Shared network namespace, localhost, and Pod lifecycle |
+| Helper for a short-lived Job needed while task runs | **Native sidecar** when cluster supports it | Does not block Job completion because helper runs continuously |
+| Two containers serving one long-lived workload without custom lifecycle ordering | Traditional multi-container pattern suffices | Simple, broad compatibility |
+| Collecting logs from **every Pod on a node** | Consider node-level DaemonSet agent | Avoids duplicating heavy agents inside every Pod and wasting resources |
+| Independent background processing with separate scaling | Separate Deployment or Job communicating via Service/queue | Reduces coupling between helper and app lifecycles |
+| One-time setup that exits before main app starts | Regular init container | No need for a helper process running for the entire Pod lifetime |
 
-Sidecar không luôn là thiết kế tối ưu. Nếu helper cần scale độc lập, có failure domain khác, đòi quyền truy cập rất rộng hoặc tiêu thụ nhiều tài nguyên, việc đặt nó cạnh mọi app container có thể gây chi phí và rủi ro không cần thiết.
+Sidecars are not always optimal. If a helper needs independent scaling, a distinct failure domain, overly broad privileges, or heavy resources, placing it inside every app Pod introduces unnecessary cost and risk.
 
-## 10. Dọn lab và vận hành an toàn
+## 10. Lab Cleanup and Safe Operations
 
-Chỉ chạy các lệnh sau nếu namespace `sidecar-lab` do chính bạn tạo riêng cho bài học:
+Run the following only if namespace `sidecar-lab` was created by you specifically for this lesson:
 
 ```bash
 kubectl delete -n sidecar-lab -f native-sidecar-job.yaml
@@ -500,36 +500,36 @@ kubectl delete -n sidecar-lab -f classic-sidecar.yaml
 kubectl delete namespace sidecar-lab
 ```
 
-Xóa namespace là thao tác làm mất **mọi tài nguyên namespaced bên trong**, vì vậy không xóa namespace dùng chung. Nếu chỉ muốn dọn đúng hai ví dụ, bỏ lệnh cuối cùng.
+Deleting a namespace destroys **all namespaced resources inside it**, so never delete shared namespaces. If you only want to clean up the two examples, omit the last command.
 
-Trước khi áp dụng mô hình sidecar vào production, xác nhận những điểm sau:
+Before adopting sidecars in production, confirm the following:
 
-- [ ] Phiên bản Kubernetes/kubelet hỗ trợ cách khai báo sidecar đang dùng; manifest không vô tình bị loại bởi validation/admission.
-- [ ] Xác định sidecar là phụ trợ **bắt buộc** hay **không bắt buộc** cho tính sẵn sàng của ứng dụng; thiết kế startup/readiness/liveness theo kết quả đó.
-- [ ] Dự trù requests/limits của toàn Pod, nhất là tài nguyên sidecar dùng **chồng lấn** với init và app container.
-- [ ] Kiểm tra cách dùng shared volume, quyền ghi file, log buffering và vòng đời dữ liệu khi Pod bị xóa.
-- [ ] Thử startup trên node lạnh, lỗi image, mất dependency, Pod termination và rollout/drain trong môi trường kiểm thử.
-- [ ] Với Job, xác minh rõ task kết thúc đúng và Job được đánh dấu Complete mà không phụ thuộc helper thoát vô thời hạn.
-- [ ] Đặt securityContext, Secret/ServiceAccount/RBAC và NetworkPolicy theo nguyên tắc quyền tối thiểu.
-- [ ] Theo dõi từng container và log tương ứng; không chỉ nhìn `Pod phase` hoặc tình trạng container ứng dụng.
+- [ ] Kubernetes/kubelet versions support the sidecar declaration used; manifests are not rejected by validation/admission.
+- [ ] Clarify whether the sidecar is **mandatory** or **optional** for app availability; design startup/readiness/liveness probes accordingly.
+- [ ] Size Pod-wide requests/limits, especially resources used **concurrently** by sidecars alongside init and app containers.
+- [ ] Verify shared volumes, file write permissions, log buffering, and data lifecycle upon Pod deletion.
+- [ ] Test cold-node startup, image failures, dependency loss, Pod termination, and rollouts/drains in staging.
+- [ ] For Jobs, verify the main task exits cleanly and the Job reaches Complete without depending on helpers exiting manually.
+- [ ] Configure `securityContext`, Secrets/ServiceAccounts/RBAC, and NetworkPolicies following least privilege.
+- [ ] Monitor each container and its logs separately; do not look only at `Pod phase` or the main app container's state.
 
-## 11. Câu hỏi tự kiểm tra
+## 11. Self-Check Questions
 
-1. Tại sao hai container trong cùng Pod có thể gọi nhau qua `localhost` nhưng không tự động chia sẻ filesystem của image?
-2. Việc gọi một container là “sidecar” có buộc YAML phải chứa trường `sidecar` không?
-3. Native sidecar khác init container thông thường ở trường nào và hành vi nào?
-4. Một Job có `restartPolicy: Never` có thể chứa native sidecar với `restartPolicy: Always` không?
-5. Vì sao helper truyền thống chạy vô hạn có thể khiến Job không hoàn tất dù task chính exit 0?
-6. Với native sidecar, startup probe và readiness probe giải quyết hai vấn đề khác nhau ra sao?
-7. Muốn đọc trạng thái native sidecar, cần tìm ở `containerStatuses` hay `initContainerStatuses`?
-8. Nếu sidecar đã started nhưng app vẫn bị chặn bởi phụ thuộc mạng, bạn nên kiểm tra điều gì?
-9. Vì sao native sidecar được dừng sau app vẫn không đảm bảo đẩy hết mọi bản ghi log khi node lỗi đột ngột?
-10. Khi nào DaemonSet thu thập log trên node hợp lý hơn việc chạy một sidecar trong từng Pod?
+1. Why can two containers in the same Pod call each other over `localhost` yet not automatically share image filesystems?
+2. Does calling a container a "sidecar" require a `sidecar` field in YAML?
+3. In which YAML field and behavior does a native sidecar differ from a regular init container?
+4. Can a Job with `restartPolicy: Never` contain a native sidecar with `restartPolicy: Always`?
+5. Why can an endlessly looping traditional helper keep a Job from completing even when the main task exits 0?
+6. For a native sidecar, what two distinct problems do `startupProbe` and `readinessProbe` solve?
+7. To check a native sidecar's status, look in `containerStatuses` or `initContainerStatuses`?
+8. If a sidecar is already `started` yet the app remains blocked by a network dependency, what should you inspect?
+9. Why does stopping a native sidecar after the app still not guarantee shipping every log record during a sudden node failure?
+10. When is a node-level log-collecting DaemonSet preferable to running a sidecar in every Pod?
 
-**Gợi ý:** (1) Pod chia sẻ network và volume được khai báo, không chia sẻ root filesystem mặc định; (2) không; (3) `initContainers[].restartPolicy: Always`, tiếp tục chạy; (4) có; (5) Job cần app container thông thường hoàn tất; (6) startup quyết định sidecar đã đủ điều kiện cho bước kế tiếp, readiness ảnh hưởng Pod Ready; (7) `initContainerStatuses`; (8) probe, endpoint, CNI/policy và thực sự sẵn sàng của upstream; (9) grace period/node failure có giới hạn; (10) khi cần một agent chung cho nhiều Pod trên cùng node.
+**Hints:** (1) Pods share networking and declared volumes, not default root filesystems; (2) no; (3) `initContainers[].restartPolicy: Always`, keeps running; (4) yes; (5) Jobs require regular app containers to complete; (6) startup gates moving to subsequent startup steps, readiness affects Pod Ready; (7) `initContainerStatuses`; (8) probes, endpoints, CNI/policies, and actual upstream readiness; (9) grace periods/node failures have hard limits; (10) when one shared agent can serve many Pods on the same node.
 
-## Tổng kết
+## Summary
 
-Sidecar là cách bổ sung chức năng phụ trợ ngay cạnh ứng dụng **trong cùng Pod**: chia sẻ IP, có thể chia sẻ volume, được đặt trên cùng node nhưng vẫn có image, resources, probes và log riêng. Trong mẫu truyền thống, helper nằm trong `spec.containers` và được quản lý như app container thông thường. **Native sidecar** được khai báo ở `spec.initContainers` với **`restartPolicy: Always`**; kubelet điều phối thời điểm sidecar được started, cho phép nó tiếp tục chạy cùng app, rồi kết thúc sidecar sau app khi Pod dừng.
+A sidecar is a pattern for adding supporting functionality right beside an application **in the same Pod**: sharing IP, optionally sharing volumes, placed on the same node, yet retaining separate images, resources, probes, and logs. In the traditional pattern, helpers sit in `spec.containers` and are managed like regular app containers. A **native sidecar** is declared in `spec.initContainers` with **`restartPolicy: Always`**; kubelet coordinates when the sidecar becomes started, allows it to run concurrently with the app, and terminates it after app containers during Pod shutdown.
 
-Sự khác biệt đặc biệt quan trọng với **Job**, vì native sidecar chạy dài hạn không chặn task chính kết thúc thành công. Khi thiết kế workload an toàn, cần xem xét cả thứ tự startup, điều kiện readiness, tài nguyên chạy đồng thời, cách chia sẻ dữ liệu và giới hạn của quy trình shutdown. Việc hiểu đúng vòng đời giúp triển khai, giám sát và xử lý sự cố Pod/Job có nhiều container theo nguyên tắc trạng thái mong muốn của Kubernetes.
+This difference is especially important for **Jobs**, since a long-running native sidecar does not block the main task from completing successfully. When designing safe workloads, consider startup order, readiness criteria, concurrent resource consumption, data sharing, and shutdown limits. Understanding the lifecycle enables deploying, monitoring, and troubleshooting multi-container Pods and Jobs according to Kubernetes's desired-state principles.

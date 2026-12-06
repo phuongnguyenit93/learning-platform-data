@@ -1,185 +1,185 @@
-# Tổ chức quan sát ca trực và thực hành có người hướng dẫn
+# Organizing On-Call Shadowing and Guided Practice
 
-Đọc runbook, xem dashboard và học quy trình incident management là bước chuẩn bị cần thiết, nhưng chưa đủ để một kỹ sư sẵn sàng tham gia trực vận hành. Khi alert phát lúc nửa đêm, nhiều tín hiệu cùng thay đổi, service owner chưa phản hồi và người dùng đang chịu ảnh hưởng, responder phải biết cách xác định mức độ nghiêm trọng, tìm evidence, giao tiếp, chọn hành động an toàn và nhận ra khi nào cần escalation. Những năng lực này hình thành qua quan sát công việc thực tế, luyện tập có chủ đích và phản hồi từ người đã có kinh nghiệm.
+Reading runbooks, browsing dashboards, and studying incident management procedures are necessary preparation, yet insufficient to make an engineer ready for live on-call shifts. When an alert fires at midnight, multiple signals shift together, a service owner is unresponsive, and users are impacted, responders must know how to classify severity, gather evidence, communicate, choose safe actions, and recognize when to escalate. These capabilities form through observing real work, deliberate practice, and feedback from experienced mentors.
 
-Quan sát ca trực (shadowing) cho người học thấy cách một responder giàu kinh nghiệm làm việc trong bối cảnh thật. Thực hành có người hướng dẫn (guided practice) cho phép người học thử các nhiệm vụ phù hợp với trình độ, nhận hỗ trợ ngay khi cần và rút kinh nghiệm sau mỗi lần thực hiện. Khi năng lực tăng, người học có thể chuyển sang reverse shadowing: người học dẫn dắt một phần quy trình trong khi mentor quan sát và sẵn sàng can thiệp.
+On-call shadowing lets learners watch how an experienced responder operates in real contexts. Guided practice lets learners try tasks suited to their level, receive immediate help when needed, and learn after each attempt. As capability grows, learners advance to reverse shadowing: leading part of a workflow while a mentor observes and stands ready to step in.
 
-Chương trình tốt cần cân bằng ba điều: **người học được tiếp xúc với công việc thực tế, dịch vụ và khách hàng luôn được bảo vệ, và năng lực được đánh giá bằng hành vi có thể quan sát**. Người học không được mặc nhiên có quyền thực hiện thao tác production chỉ vì đang shadow một ca trực. Mentor vẫn giữ trách nhiệm vận hành và quyền quyết định theo incident policy.
+A strong program balances three pillars: **learners gain exposure to real work, services and customers stay protected, and readiness is evaluated by observable behavior**. Learners never automatically gain permission to mutate production just by shadowing a shift. Mentors retain operational accountability and decision authority under incident policy.
 
-Bài học thuộc chương **Diễn tập và đào tạo** của module **DEVOPS_INCIDENT_MANAGEMENT**. Module xây dựng năng lực quản lý sự cố dịch vụ từ phát hiện, phân cấp mức độ ảnh hưởng và tổ chức Incident Command đến điều tra, giảm thiểu, xác nhận khôi phục, truyền thông khẩn cấp, postmortem không đổ lỗi, cải tiến runbook và diễn tập ứng phó.
+This lesson belongs to the **Drills and Training** chapter of the **DEVOPS_INCIDENT_MANAGEMENT** module. The module builds service incident management capability from detection, impact severity classification, and establishing Incident Command through investigation, mitigation, and recovery verification, emergency communication, blameless postmortems, runbook improvement, and response drills.
 
-**Sau bài học, bạn có thể:**
+**After this lesson, you will be able to:**
 
-- Thiết kế chương trình shadowing, guided practice và reverse shadowing.
-- Xác định mục tiêu học tập và ranh giới trách nhiệm cho từng vai trò.
-- Tổ chức quan sát ca trực thật mà không gây cản trở response hoặc lộ dữ liệu nhạy cảm.
-- Tăng dần mức tham gia theo bằng chứng năng lực.
-- Thực hành triage, incident communication, runbook use và handoff trong môi trường an toàn.
-- Đưa phản hồi cụ thể, debrief không đổ lỗi và lập kế hoạch cải thiện.
-- Đánh giá readiness và sign-off dựa trên rubric, không dựa vào số giờ shadowing đơn thuần.
+- Design shadowing, guided practice, and reverse shadowing programs.
+- Define learning objectives and clear responsibility boundaries per role.
+- Run live shift shadowing without disrupting response or exposing sensitive data.
+- Scale participation progressively based on capability evidence.
+- Practice triage, incident communication, runbook usage, and handovers safely.
+- Give specific feedback, lead blameless debriefs, and build improvement plans.
+- Evaluate readiness and sign off using rubrics rather than logged shadowing hours alone.
 
-## 1. Shadowing và guided practice giải quyết vấn đề gì?
+## 1. What Problems Do Shadowing and Guided Practice Solve?
 
-Một người mới có thể hiểu lý thuyết về severity nhưng chưa nhận ra rằng một alert đơn lẻ chưa đủ để declare major incident. Họ có thể biết cách đọc queue depth nhưng chưa hiểu queue oldest age mới là tín hiệu liên quan tới business deadline. Họ có thể thuộc các bước rollback nhưng chưa biết phải xác minh target, approval, blast radius và recovery criteria trước khi hành động.
+A newcomer may understand severity theory yet miss that one isolated alert is not enough to declare a major incident. They may know how to read queue depth yet miss that oldest message age is the signal tied to business deadlines. They may memorize rollback steps yet fail to verify targets, approvals, blast radius, and recovery criteria before acting.
 
-Shadowing và guided practice nối kiến thức với hành vi trong công việc:
+Shadowing and guided practice connect knowledge to workplace behavior:
 
-- **Shadowing:** người học quan sát một người có kinh nghiệm thực hiện nhiệm vụ; mentor giải thích quyết định và bối cảnh.
-- **Guided practice:** người học thực hiện một phần nhiệm vụ trong giới hạn đã thống nhất, mentor hỗ trợ trực tiếp.
-- **Reverse shadowing:** người học dẫn dắt nhiệm vụ hoặc một ca mô phỏng, mentor quan sát và chỉ can thiệp khi cần.
-- **Independent practice:** người học thực hiện trong phạm vi đã được cấp quyền và phê duyệt readiness theo quy trình tổ chức.
+- **Shadowing:** the learner observes an experienced responder performing duties; the mentor explains decisions and context.
+- **Guided practice:** the learner performs bounded tasks under agreed limits with direct mentor support.
+- **Reverse shadowing:** the learner leads a task or simulated shift while the mentor observes and intervenes only as needed.
+- **Independent practice:** the learner operates within formally granted permissions and approved readiness scope per organizational process.
 
-### 1.1. Quan sát không đồng nghĩa đã thành thạo
+### 1.1. Observing Does Not Equal Mastery
 
-Người học có thể xem mentor xử lý 10 incidents nhưng vẫn chưa chứng minh được họ có thể:
+A learner can watch a mentor handle 10 incidents without proving they can:
 
-- Tự nhận diện tín hiệu quan trọng.
-- Đặt câu hỏi để thu hẹp scope.
-- Giải thích vì sao một action an toàn.
-- Nhận ra evidence chưa đủ.
-- Giao tiếp khi chưa có ETA.
-- Dừng khi precondition không đạt.
+- Spot critical signals independently.
+- Ask questions that narrow scope.
+- Explain why an action is safe.
+- Recognize insufficient evidence.
+- Communicate without an ETA.
+- Stop when preconditions fail.
 
-Vì vậy, shadowing là nguồn trải nghiệm và context; guided practice mới tạo cơ hội thể hiện hành vi.
+Thus, shadowing supplies context and exposure; guided practice creates the opportunity to demonstrate behavior.
 
-### 1.2. Thực hành không đồng nghĩa được tự do thao tác
+### 1.2. Practicing Does Not Equal Free-Rein Execution
 
-Người học có thể thực hành:
+Learners can practice:
 
-- Tóm tắt tình hình từ dashboard/log đã được phép xem.
-- Soạn draft incident update.
-- Đề xuất severity dựa trên policy.
-- Đọc runbook và xác định preconditions.
-- Diễn tập handoff.
-- Chạy lệnh read-only trong sandbox.
+- Summarizing status from permitted dashboards/logs.
+- Drafting incident updates.
+- Proposing severity based on policy.
+- Reading runbooks and checking preconditions.
+- Rehearsing handovers.
+- Running read-only commands in sandboxes.
 
-Các hành động làm thay đổi production, dữ liệu, quyền truy cập hoặc traffic phải tuân thủ permission, approval và supervision rules riêng.
+Actions altering production, data, access permissions, or traffic must follow dedicated permission, approval, and supervision rules.
 
-### 1.3. Mục tiêu là giảm rủi ro khi chuyển giao trách nhiệm
+### 1.3. Goal: Reducing Risk During Accountability Transfer
 
-Chương trình nên giúp mentor trả lời được: “Tôi có bằng chứng gì cho thấy người này có thể thực hiện nhiệm vụ X trong scope Y với mức hỗ trợ Z?” Câu hỏi này thực tế hơn “Bạn ấy đã trực cùng tôi bao nhiêu ca?”.
+The program should help mentors answer: "What evidence proves this person can handle task X in scope Y with support level Z?" That question is far more practical than "How many shifts did they sit alongside me?"
 
-## 2. Các hình thức học tại nơi làm việc
+## 2. Workplace Learning Formats
 
-| Hình thức | Người học làm gì? | Mức tham gia | Bằng chứng phù hợp |
+| Format | What the Learner Does | Participation Level | Suitable Evidence |
 |---|---|---|---|
-| **Observation/shadowing** | Quan sát, ghi chú, đặt câu hỏi ở thời điểm phù hợp. | Thấp | Observation notes, giải thích lại decision. |
-| **Guided walkthrough** | Đi qua một tình huống đã xảy ra hoặc timeline đã ẩn dữ liệu. | Thấp–trung bình | Tóm tắt failure path, identify next checks. |
-| **Tabletop exercise** | Thảo luận tình huống theo injects. | Trung bình | Decision log, communication draft. |
-| **Sandbox/lab practice** | Thực hiện thao tác trong môi trường cô lập. | Trung bình | Command result, verification evidence. |
-| **Guided live task** | Thực hiện nhiệm vụ read-only hoặc task rủi ro thấp trong ca thật. | Trung bình, có giám sát | Mentor observation và output. |
-| **Reverse shadowing** | Người học điều phối nhiệm vụ; mentor quan sát và có quyền can thiệp. | Cao nhưng vẫn có supervision | Rubric hành vi và mentor sign-off. |
-| **Independent on-call** | Đảm nhiệm ca trực theo authorization chính thức. | Đầy đủ trong scope được giao | Readiness approval, operational outcomes. |
+| **Observation/shadowing** | Observes, takes notes, asks questions at safe times. | Low | Observation notes, explaining decisions afterward. |
+| **Guided walkthrough** | Walks through a past incident or sanitized timeline. | Low–moderate | Failure path summary, identifying next checks. |
+| **Tabletop exercise** | Discusses scenarios driven by injects. | Moderate | Decision log, communication drafts. |
+| **Sandbox/lab practice** | Executes operations in an isolated environment. | Moderate | Command output, verification evidence. |
+| **Guided live task** | Performs read-only or low-risk tasks on live shifts. | Moderate, supervised | Mentor observation and output. |
+| **Reverse shadowing** | Learner coordinates tasks; mentor watches with override authority. | High, still supervised | Behavioral rubric and mentor sign-off. |
+| **Independent on-call** | Assumes on-call rotation under formal authorization. | Full within granted scope | Readiness approval, operational outcomes. |
 
-### 2.1. Chọn hình thức theo rủi ro
+### 2.1. Choosing Format by Risk
 
-Không phải kỹ năng nào cũng nên học lần đầu trên production. Những nhiệm vụ có thể gây data loss, security exposure, customer impact diện rộng hoặc khó rollback cần được luyện trong lab/tabletop trước. Ca trực thật phù hợp hơn cho quan sát, triage read-only, communication drafting và các nhiệm vụ đã có guardrails.
+Not every skill belongs on production for a first attempt. Tasks risking data loss, security exposure, wide customer impact, or hard rollbacks belong in labs/tabletops first. Live shifts suit observation, read-only triage, communication drafting, and guardrailed tasks.
 
-### 2.2. Kết hợp nhiều hình thức
+### 2.2. Combining Formats
 
-Một lộ trình thường đi từ:
+A typical path moves through:
 
-1. Đọc policy/runbook và orientation.
-2. Quan sát ca trực.
-3. Walkthrough một incident đã kết thúc.
+1. Reading policies/runbooks and orientation.
+2. Live shift shadowing.
+3. Walkthroughs of closed incidents.
 4. Tabletop/sandbox practice.
-5. Guided live tasks trong scope an toàn.
+5. Bounded live tasks in safe scope.
 6. Reverse shadowing.
-7. Readiness review và authorization.
+7. Readiness review and authorization.
 
-Không cần ép mọi người đi qua đúng cùng số buổi; cần đảm bảo các năng lực thiết yếu đã được quan sát và xác nhận.
+Do not force everyone through an identical number of sessions; ensure essential capabilities are observed and verified.
 
-## 3. Xác định năng lực cần học trước khi xếp lịch
+## 3. Defining Target Competencies Before Scheduling
 
-Một chương trình shadowing không nên bắt đầu bằng việc tìm người học ngồi cạnh ai. Hãy xác định công việc mà người học cần có khả năng thực hiện.
+A shadowing program should not start by pairing learners randomly with whoever is free. Define what the learner must become able to do.
 
-### 3.1. Nhóm năng lực incident response
+### 3.1. Incident Response Competency Domains
 
-| Năng lực | Hành vi có thể quan sát |
+| Competency | Observable Behaviors |
 |---|---|
-| **Detection and triage** | Đối chiếu alert với SLI, xác định scope và phân biệt symptom với cause. |
-| **Severity assessment** | Áp dụng severity policy, nêu impact và escalation trigger. |
-| **Incident Command** | Biết vai trò IC, technical lead, scribe và communications lead. |
-| **Investigation** | Đặt giả thuyết có thể kiểm tra, giữ evidence và tránh thay đổi không cần thiết. |
-| **Mitigation** | Xác minh preconditions, permission, blast radius, stop/rollback. |
-| **Communication** | Gửi update rõ facts, unknowns, action và next update time. |
-| **Recovery verification** | Kiểm tra user journey, backlog, data state và observation window. |
-| **Handoff** | Chuyển trạng thái, decisions, owners và open questions. |
-| **Learning** | Ghi timeline, contributing conditions và improvement actions không blame. |
+| **Detection and triage** | Cross-checks alerts against SLIs, determines scope, separates symptoms from causes. |
+| **Severity assessment** | Applies severity policy, states impact and escalation triggers. |
+| **Incident Command** | Understands IC, technical lead, scribe, and communications lead roles. |
+| **Investigation** | Forms testable hypotheses, preserves evidence, avoids needless changes. |
+| **Mitigation** | Verifies preconditions, permissions, blast radius, stop/rollback paths. |
+| **Communication** | Sends updates clarifying facts, unknowns, actions, and next update time. |
+| **Recovery verification** | Checks user journeys, backlogs, data state, and observation windows. |
+| **Handoff** | Transfers status, decisions, owners, and open questions. |
+| **Learning** | Records timelines, contributing conditions, and blameless improvement actions. |
 
-### 3.2. Viết learning objective bằng hành vi
+### 3.2. Writing Behavioral Learning Objectives
 
-Tránh mục tiêu chung như “hiểu incident response”. Viết:
+Avoid generic goals like "understand incident response." Write:
 
-> Khi nhận một alert checkout degradation trong sandbox, người học có thể xác định service/region/cohort, nêu ít nhất hai evidence cần kiểm tra, đề xuất severity theo policy và giải thích vì sao chưa thể kết luận root cause.
+> When receiving a checkout degradation alert in the sandbox, the learner identifies service/region/cohort, names at least two evidence sources to check, proposes severity per policy, and explains why root cause cannot yet be concluded.
 
-Một objective tốt có:
+A strong objective states:
 
-- Bối cảnh/tình huống.
-- Hành động mong đợi.
-- Tiêu chí đúng/đủ.
-- Điều kiện hỗ trợ được phép.
+- Context/situation.
+- Expected action.
+- Correctness/completeness criteria.
+- Permitted level of support.
 
-### 3.3. Chia năng lực thành observable tasks
+### 3.3. Breaking Capabilities into Observable Tasks
 
-Ví dụ “incident communication” có thể tách:
+For example, "incident communication" splits into:
 
-- Viết impact statement.
-- Phân biệt fact/hypothesis/unknown.
-- Nêu ETA hoặc next update đúng cách.
-- Sửa thông tin sai bằng correction.
-- Handoff sang audience khác mà giữ nguyên facts.
+- Writing an impact statement.
+- Separating facts/hypotheses/unknowns.
+- Handling ETAs or next update times properly.
+- Issuing corrections for inaccurate info.
+- Adapting for another audience while preserving facts.
 
-Task nhỏ giúp mentor đưa feedback cụ thể và người học biết phải luyện gì tiếp.
+Small tasks let mentors give concrete feedback and help learners know what to practice next.
 
-## 4. Phân vai: learner, mentor, shift lead và incident commander
+## 4. Roles: Learner, Mentor, Shift Lead, and Incident Commander
 
-Shadowing hiệu quả khi mọi người biết ai chịu trách nhiệm và ai có quyền ra quyết định.
+Shadowing works when everyone knows who holds accountability and decision power.
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibility |
 |---|---|
-| **Learner/shadower** | Quan sát, ghi chú an toàn, hỏi đúng thời điểm, thực hiện task đã được giao. |
-| **Mentor/buddy** | Giải thích context, giao task phù hợp, quan sát, feedback và can thiệp khi cần. |
-| **Shift lead/on-call lead** | Điều phối công việc ca trực, workload và escalation. |
-| **Incident Commander** | Điều phối incident, quyết định theo authority/policy và giữ response priorities. |
-| **Service owner** | Xác nhận service-specific procedures, recovery criteria và risk. |
-| **Training coordinator** | Quản lý objectives, lịch, evidence và readiness review. |
+| **Learner/shadower** | Observes, takes safe notes, asks questions at appropriate times, executes assigned tasks. |
+| **Mentor/buddy** | Explains context, assigns suitable tasks, observes, gives feedback, intervenes as needed. |
+| **Shift lead/on-call lead** | Coordinates shift workload, assignments, and escalation. |
+| **Incident Commander** | Directs incidents, decides per authority/policy, holds response priorities. |
+| **Service owner** | Confirms service-specific procedures, recovery criteria, and risks. |
+| **Training coordinator** | Manages objectives, scheduling, evidence, and readiness reviews. |
 
-### 4.1. Mentor không phải người làm thay mọi việc
+### 4.1. Mentors Do Not Do Everything for the Learner
 
-Mentor cần cho người học cơ hội suy nghĩ và thực hiện nhiệm vụ phù hợp. Nếu mentor luôn tự trả lời, tự viết update và tự chạy mọi lệnh, người học chỉ quan sát thao tác mà không hình thành decision-making.
+Mentors must leave room for learners to think and try suitable tasks. If a mentor always answers first, writes every update, and runs every command, the learner watches keystrokes without building decision-making skill.
 
-### 4.2. Mentor vẫn chịu trách nhiệm về safety
+### 4.2. Mentors Retain Accountability for Safety
 
-Mentor phải:
+Mentors must:
 
-- Kiểm tra task có nằm trong learning scope.
-- Giữ quyền điều phối khi incident thật đang diễn ra.
-- Ngăn người học thực hiện action chưa được phép.
-- Can thiệp trước khi có nguy cơ vượt blast radius.
-- Bảo vệ thông tin và quyền truy cập.
-- Báo shift lead/IC nếu việc hướng dẫn ảnh hưởng response.
+- Confirm tasks stay within learning scope.
+- Retain coordination authority during live incidents.
+- Block learners from unauthorized actions.
+- Intervene before blast radius risks being exceeded.
+- Protect data and access permissions.
+- Alert shift lead/IC if mentoring slows response.
 
-### 4.3. IC không mặc nhiên là mentor
+### 4.3. The IC Is Not Automatically the Mentor
 
-Trong major incident, IC phải tập trung điều phối. Mentor có thể là technical lead hoặc buddy được chỉ định, nhưng không nên tạo thêm nhiệm vụ giảng dạy khiến IC mất tập trung. Nếu workload cao, chuyển người học sang observer im lặng hoặc tạm dừng shadowing.
+In a major incident, the IC must focus entirely on coordination. A technical lead or dedicated buddy may serve as mentor, avoiding loading teaching duties onto a busy IC. Under high workload, switch the learner to silent observer or pause shadowing.
 
-## 5. Thỏa thuận shadowing trước ca trực
+## 5. Pre-Shift Shadowing Agreement
 
-Trước khi bắt đầu, mentor và learner nên thống nhất một thỏa thuận ngắn.
+Before starting, mentor and learner should align on a short agreement.
 
-### 5.1. Nội dung cần thống nhất
+### 5.1. Items to Agree Upon
 
-- Mục tiêu học tập của ca.
-- Vai trò của learner: observer, note-taker hay guided task.
-- Những kênh/dữ liệu được phép xem.
-- Những hành động learner không được thực hiện.
-- Cách đặt câu hỏi trong lúc incident.
-- Tín hiệu mentor cần can thiệp.
-- Quy tắc bảo mật và lưu notes.
-- Cách kết thúc hoặc tạm dừng shadowing.
+- Shift learning objectives.
+- Learner role: observer, note-taker, or guided tasks.
+- Channels/data permitted for viewing.
+- Prohibited learner actions.
+- How to ask questions during incidents.
+- Signals for mentor intervention.
+- Confidentiality and note storage rules.
+- How to end or pause shadowing.
 
-### 5.2. Mẫu opening brief
+### 5.2. Sample Opening Brief
 
 ~~~text
 Shift / date:
@@ -195,52 +195,52 @@ Incident escalation owner:
 Debrief time:
 ~~~
 
-### 5.3. Xác nhận mức tham gia cho từng incident
+### 5.3. Confirm Participation Level Per Incident
 
-Mức tham gia có thể thay đổi giữa ca. Một learner được phép soạn draft update khi incident ổn định nhưng có thể phải dừng toàn bộ hoạt động học khi incident chuyển major severity.
+Participation can change mid-shift. A learner allowed to draft updates during a minor issue may need to halt all active learning tasks if the incident escalates to major severity.
 
-### 5.4. Không mặc định learner được truy cập mọi thứ mentor thấy
+### 5.4. Never Assume Learners Inherit Mentor Access
 
-Access phải được cấp theo policy và least privilege. Mentor không được chia sẻ session, token, password hoặc mở rộng quyền chỉ để người học quan sát thuận tiện.
+Access follows policy and least privilege. Mentors must never share sessions, tokens, passwords, or widen permissions solely to make observation convenient.
 
-## 6. Ranh giới an toàn khi quan sát incident thật
+## 6. Safety Boundaries When Observing Live Incidents
 
-Incident thật không phải môi trường thử nghiệm. Mục tiêu học tập luôn đứng sau việc bảo vệ người dùng, dữ liệu và response.
+Live incidents are not test environments. Learning goals always yield to protecting users, data, and active response.
 
-### 6.1. Quy tắc observer
+### 6.1. Observer Rules
 
-- Không gửi message vào incident channel nếu chưa được phân vai.
-- Không tự assign/severity-change incident.
-- Không chạy lệnh thay đổi trạng thái.
-- Không mở rộng quyền hoặc dùng credential của mentor.
-- Không copy raw logs, PII, secrets hoặc customer payload vào notes cá nhân.
-- Không liên hệ vendor/customer hoặc gửi thông báo thay mặt tổ chức nếu chưa được ủy quyền.
-- Không làm chậm responder bằng câu hỏi trong thời điểm critical.
+- Never post in incident channels unless assigned a role.
+- Never alter incident assignment/severity unilaterally.
+- Never run state-changing commands.
+- Never escalate privileges or use mentor credentials.
+- Never copy raw logs, PII, secrets, or customer payloads into personal notes.
+- Never contact vendors/customers or send official notices without authorization.
+- Never slow responders with questions during critical moments.
 
-### 6.2. Read-only cũng cần authorization
+### 6.2. Read-Only Access Still Requires Authorization
 
-Đọc logs, traces, dashboards hoặc customer records vẫn có thể làm lộ sensitive information. Chỉ xem những hệ thống và dữ liệu learner được phép truy cập; dùng aggregate/masked views khi có thể.
+Reading logs, traces, dashboards, or customer records can still expose sensitive data. View only systems and data the learner is authorized for; prefer aggregate/masked views where possible.
 
-### 6.3. Khi nào phải dừng shadowing
+### 6.3. When to Pause Shadowing
 
-- Incident severity tăng hoặc response cần toàn bộ sự chú ý của mentor.
-- Người học có nguy cơ truy cập/tiết lộ dữ liệu không phù hợp.
-- Mentor không còn khả năng giám sát.
-- Người học nhận được yêu cầu hành động ngoài scope.
-- Incident command yêu cầu giảm người trong channel/bridge.
-- Sự hiện diện của observer gây nhiễu hoặc ảnh hưởng khách hàng.
+- Incident severity rises or response requires the mentor's full focus.
+- Learner risks accessing or exposing sensitive data.
+- Mentor loses capacity to supervise.
+- Learner is asked to perform out-of-scope actions.
+- Incident command requests reducing participants in channels/bridges.
+- Observer presence creates friction or impacts customers.
 
-### 6.4. Stop signal
+### 6.4. Stop Signal
 
-Mentor hoặc IC có thể nói rõ “pause learning” hoặc “observer only”. Learner lập tức dừng câu hỏi/thao tác, rời khỏi task được giao và chuyển sang chế độ observer theo chỉ dẫn.
+Mentor or IC can clearly state "pause learning" or "observer only." The learner stops questions/tasks immediately, steps back from assigned duties, and enters observer mode as instructed.
 
-### 6.5. Sau incident
+### 6.5. Post-Incident Hygiene
 
-Không mang dữ liệu incident ra ngoài hệ thống được phép. Notes đào tạo nên ghi pattern, decision và lesson đã được sanitize; không sao chép customer identifiers, credentials hoặc nội dung nhạy cảm.
+Never export incident data outside authorized systems. Training notes should capture sanitized patterns, decisions, and lessons—never customer identifiers, credentials, or sensitive content.
 
-## 7. Lộ trình tăng dần mức tham gia
+## 7. Progressive Participation Path
 
-Không chuyển learner từ observer sang primary on-call chỉ vì đã hoàn thành một số ca. Dùng các stage có tiêu chí vào/ra rõ ràng.
+Do not promote a learner from observer to primary on-call merely because they sat through a quota of shifts. Use stages with clear entry/exit criteria.
 
 ~~~mermaid
 flowchart TD
@@ -258,104 +258,104 @@ flowchart TD
 
 ### 7.1. Stage 0 — Orientation
 
-Learner được giới thiệu:
+Learner is introduced to:
 
-- Service architecture và critical user journeys.
-- Severity policy và incident lifecycle.
-- On-call roles, escalation và communication channels.
-- Runbook location, access policy và security boundaries.
-- Safety rules cho production operations.
+- Service architecture and critical user journeys.
+- Severity policy and incident lifecycle.
+- On-call roles, escalation, and communication channels.
+- Runbook locations, access policies, and security boundaries.
+- Production operational safety rules.
 
-**Exit criteria:** learner giải thích được ai có quyền điều phối, nơi ghi incident state và cách escalation khi không chắc chắn.
+**Exit criteria:** learner can explain who holds coordination authority, where incident state is logged, and how to escalate when uncertain.
 
 ### 7.2. Stage 1 — Observe
 
-Learner quan sát mentor xử lý triage, communication và handoff. Mentor giải thích reasoning sau khi response cho phép.
+Learner watches mentor handle triage, communication, and handovers. Mentor explains reasoning once response workload permits.
 
-**Exit criteria:** learner có thể tóm tắt timeline, impact, known/unknown và decisions mà không nhầm symptom với cause.
+**Exit criteria:** learner can summarize timeline, impact, knowns/unknowns, and decisions without confusing symptoms with causes.
 
 ### 7.3. Stage 2 — Explain
 
-Learner xem một incident đã hoàn tất hoặc tabletop và giải thích:
+Learner reviews a closed incident or tabletop and explains:
 
-- Vì sao severity được chọn.
-- Evidence nào hỗ trợ hypothesis.
-- Vì sao action được chọn.
-- Preconditions/stop criteria là gì.
-- Recovery được xác nhận ra sao.
+- Why that severity was selected.
+- Which evidence supported hypotheses.
+- Why actions were chosen.
+- What preconditions/stop criteria applied.
+- How recovery was verified.
 
-**Exit criteria:** reasoning có cấu trúc và nêu được uncertainty.
+**Exit criteria:** structured reasoning that explicitly recognizes uncertainty.
 
 ### 7.4. Stage 3 — Practice
 
-Learner thực hiện tabletop, sandbox và các task read-only. Mentor đưa injects hoặc feedback trong lúc thực hành.
+Learner executes tabletops, sandboxes, and read-only tasks. Mentor supplies injects or feedback during practice.
 
-**Exit criteria:** learner đạt rubric cho task đã chọn và biết dừng/escalate khi precondition fail.
+**Exit criteria:** learner meets rubrics for selected tasks and knows when to stop/escalate if preconditions fail.
 
-### 7.5. Stage 4 — Bounded live tasks
+### 7.5. Stage 4 — Bounded Live Tasks
 
-Learner thực hiện một số task trong ca thật với scope được duyệt, ví dụ:
+Learner performs approved live-shift tasks, such as:
 
-- Tạo draft impact summary.
-- Đối chiếu dashboard/SLI.
-- Ghi timeline vào incident record.
-- Chuẩn bị handoff draft.
-- Chạy read-only checks đã được phép.
+- Drafting impact summaries.
+- Cross-checking dashboards/SLIs.
+- Logging timeline entries in the incident record.
+- Preparing handover drafts.
+- Running authorized read-only checks.
 
-**Exit criteria:** không vượt scope, evidence chính xác và mentor không phải sửa lỗi safety-critical.
+**Exit criteria:** stays within scope, accurate evidence, and mentor did not have to catch safety-critical mistakes.
 
-### 7.6. Stage 5 — Reverse shadowing
+### 7.6. Stage 5 — Reverse Shadowing
 
-Learner dẫn dắt triage hoặc tabletop/ca trực phù hợp. Mentor quan sát, chỉ dẫn khi cần và có quyền tiếp quản ngay.
+Learner leads triage, a tabletop, or an appropriate shift portion. Mentor watches, guides as needed, and retains immediate override power.
 
-**Exit criteria:** learner thể hiện hành vi ổn định ở các scenario khác nhau, không chỉ một happy path.
+**Exit criteria:** learner demonstrates steady behavior across varied scenarios—not just a single happy path.
 
-### 7.7. Stage 6 — Readiness and authorization
+### 7.7. Stage 6 — Readiness and Authorization
 
-Training coordinator tổng hợp evidence; service/on-call owner đánh giá readiness và xác định scope nhiệm vụ được phép. Authorization là quyết định vận hành chính thức, không tự động sinh ra từ completion của khóa học.
+Training coordinator aggregates evidence; service/on-call owner reviews readiness and defines authorized duty scope. Authorization is a formal operational decision, never an automatic byproduct of finishing a course.
 
-## 8. Cách quan sát có cấu trúc
+## 8. Structured Observation
 
-Shadowing dễ biến thành ngồi xem màn hình nếu learner không có framework ghi nhận. Dùng observation guide để tập trung vào quyết định và bằng chứng.
+Shadowing turns into passive screen-watching if learners lack an observation framework. Use an observation guide focused on decisions and evidence.
 
-### 8.1. Quan sát theo chuỗi
+### 8.1. Sequential Observation
 
-Với mỗi tình huống, learner ghi:
+For each event, the learner notes:
 
-1. **Signal:** điều gì khiến responder chú ý?
-2. **Question:** responder cần biết gì trước khi quyết định?
-3. **Evidence:** nguồn nào được kiểm tra?
-4. **Interpretation:** responder diễn giải ra sao và giới hạn gì?
-5. **Decision:** action/communication nào được chọn?
-6. **Guardrail:** precondition, approval, stop condition nào áp dụng?
-7. **Outcome:** điều gì thay đổi sau action?
-8. **Learning:** điều gì sẽ làm khác lần sau?
+1. **Signal:** what drew the responder's attention?
+2. **Question:** what did the responder need to know before deciding?
+3. **Evidence:** which sources were checked?
+4. **Interpretation:** how did they interpret it, and what were its limits?
+5. **Decision:** which action/communication was chosen?
+6. **Guardrail:** which preconditions, approvals, or stop conditions applied?
+7. **Outcome:** what changed after the action?
+8. **Learning:** what would be done differently next time?
 
-### 8.2. Quan sát cả điều không làm
+### 8.2. Observe What Was Deliberately *Not* Done
 
-Một responder có kinh nghiệm thường chủ động không làm một số việc:
+Experienced responders intentionally refrain from certain moves:
 
-- Không kết luận root cause quá sớm.
-- Không chạy restart khi chưa xác định target.
-- Không retry payment unknown.
-- Không mở rộng scope khi chưa có verification.
-- Không gửi ETA không có căn cứ.
+- Not jumping to root cause prematurely.
+- Not running restarts before confirming targets.
+- Not retrying unknown payments.
+- Not expanding scope without verification.
+- Not promising baseless ETAs.
 
-Mentor nên giải thích vì sao trì hoãn hoặc từ chối một action cũng là kỹ năng quan trọng.
+Mentors should explain why delaying or rejecting an action is itself a vital skill.
 
-### 8.3. Ghi decision point, không chép toàn bộ chat
+### 8.3. Log Decision Points, Not Chat Transcripts
 
-Notes nên tập trung vào:
+Focus notes on:
 
-- Tín hiệu dẫn đến decision.
-- Alternatives được cân nhắc.
-- Risk/trade-off.
-- Authority/approval.
-- Evidence xác nhận.
+- Signals triggering decisions.
+- Alternatives weighed.
+- Risks/trade-offs.
+- Authority/approvals.
+- Confirming evidence.
 
-Không cần sao chép raw chat/log. Dùng incident record chính thức làm nguồn nếu learner có quyền.
+Do not copy raw chat/logs. Point to the official incident record if the learner has permission.
 
-### 8.4. Mẫu observation note
+### 8.4. Sample Observation Note
 
 ~~~text
 Scenario / incident reference:
@@ -372,42 +372,42 @@ What learner understood:
 Question for debrief:
 ~~~
 
-## 9. Mentor giải thích reasoning như thế nào?
+## 9. How Mentors Explain Reasoning
 
-Mentor không chỉ nói “tôi chọn bước này vì runbook yêu cầu”. Người học cần hiểu điều kiện và trade-off.
+Mentors should not merely say "I picked this because the runbook says so." Learners need to grasp conditions and trade-offs.
 
-### 9.1. Think-aloud có chọn lọc
+### 9.1. Selective Think-Aloud
 
-Mentor có thể diễn giải ngắn:
+A mentor might briefly narrate:
 
-> Error rate tăng ở region A, nhưng sample của mobile chưa đủ. Tôi sẽ kiểm tra synthetic và logical checkout success trước khi kết luận scope. Chưa có cơ sở để rollback vì chưa thấy correlation với deployment.
+> Error rate is rising in region A, yet mobile sample size is too small. I'll check synthetics and logical checkout success before locking scope. No basis for rollback yet since there is no deployment correlation.
 
-Đây là ví dụ về cách diễn đạt evidence và uncertainty, không phải một script áp dụng cho mọi incident.
+This illustrates expressing evidence and uncertainty, not a fixed script for every incident.
 
-### 9.2. Tách suy nghĩ khỏi thời điểm critical
+### 9.2. Separate Teaching from Critical Moments
 
-Trong lúc response khẩn cấp, mentor ưu tiên hành động và coordination. Giải thích chi tiết có thể để sau khi containment ổn định. Không bắt mentor vừa điều phối major incident vừa giảng bài liên tục.
+During urgent responses, prioritize action and coordination. Detailed explanations wait until containment stabilizes. Never force a mentor to lecture continuously while commanding a major outage.
 
-### 9.3. Dùng câu hỏi gợi mở
+### 9.3. Prompting Questions
 
-- Bạn nghĩ signal nào đáng tin nhất ở đây? Vì sao?
-- Điều gì chưa biết có thể thay đổi quyết định?
-- Nếu action này sai, blast radius là gì?
-- Cần kiểm tra gì trước khi mở rộng scope?
-- Bằng chứng nào cho thấy service restored?
-- Ai cần được thông báo nếu hypothesis thay đổi?
+- Which signal looks most reliable here, and why?
+- What unknown could flip this decision?
+- If this action goes wrong, what is the blast radius?
+- What must be checked before widening scope?
+- What evidence shows the service is restored?
+- Who needs an update if the hypothesis shifts?
 
-### 9.4. Không biến mentor thành đáp án duy nhất
+### 9.4. Avoid Acting as the Sole Answer Key
 
-Khuyến khích learner so sánh các phương án và giải thích trade-off. Nếu có nhiều lựa chọn hợp lệ, mentor nói rõ điều kiện khiến lựa chọn của mình phù hợp với incident đó.
+Encourage learners to compare options and weigh trade-offs. When multiple valid paths exist, explain what context made your chosen path fit this incident.
 
-## 10. Guided practice: giao task có ranh giới
+## 10. Guided Practice: Bounded Tasks
 
-Task nên vừa đủ thách thức nhưng không vượt năng lực và quyền hạn hiện có.
+Tasks should stretch capability slightly without exceeding current skill and permissions.
 
-### 10.1. Cấu trúc task
+### 10.1. Task Structure
 
-Một task guided practice có:
+Every guided practice task specifies:
 
 - Objective.
 - Scenario/context.
@@ -416,587 +416,587 @@ Một task guided practice có:
 - Expected output.
 - Timebox.
 - Mentor support level.
-- Stop/escalation condition.
+- Stop/escalation conditions.
 - Debrief criteria.
 
-### 10.2. Ví dụ task: lập impact summary
+### 10.2. Example Task: Impact Summary
 
-**Objective:** learner viết một đoạn impact summary cho checkout degradation.
+**Objective:** learner drafts an impact summary for checkout degradation.
 
-**Allowed:** đọc dashboard và incident notes được phân quyền; ghi service, region, time window, metric và uncertainty.
+**Allowed:** read authorized dashboards and incident notes; state service, region, time window, metrics, and uncertainty.
 
-**Restricted:** không gửi thông báo ra ngoài channel đào tạo; không thay đổi severity.
+**Restricted:** do not post outside the training channel; do not alter severity.
 
-**Expected output:** nêu cohort đã xác nhận, cohort chưa đủ telemetry, nguồn và thời điểm.
+**Expected output:** states confirmed cohorts, cohorts lacking telemetry, sources, and timestamps.
 
-**Mentor review:** kiểm tra số liệu, denominator, scope và certainty.
+**Mentor review:** checks figures, denominators, scope, and certainty wording.
 
-### 10.3. Ví dụ task: đọc runbook
+### 10.3. Example Task: Reading a Runbook
 
-Learner được yêu cầu tìm action phù hợp với queue backlog và trình bày:
+Ask the learner to locate the procedure for queue backlog and present:
 
 - Trigger.
 - Required preconditions.
-- Permission/approval.
+- Permissions/approvals.
 - Impact bounds.
 - Stop/rollback.
 - Verification.
 
-Learner chỉ đề xuất action; mentor/operator được ủy quyền quyết định có thực hiện hay không.
+The learner proposes the action; the authorized mentor/operator decides whether to execute.
 
-### 10.4. Timebox
+### 10.4. Timeboxing
 
-Task cần có thời hạn phù hợp với độ phức tạp. Nếu learner không hoàn thành, mentor giúp xác định gap và chuyển thành practice task; không kéo dài task đến mức ảnh hưởng response.
+Tasks need realistic deadlines. If the learner stalls, the mentor helps pinpoint the gap and turns it into follow-up practice—never letting a learning task delay live response.
 
-## 11. Thiết kế guided practice theo mức rủi ro
+## 11. Designing Guided Practice by Risk Tier
 
-| Task class | Ví dụ học tập | Cách giám sát |
+| Task Class | Learning Examples | Supervision Mode |
 |---|---|---|
-| **Read-only** | Inspect SLI, alert history, queue age. | Mentor xác nhận access và interpretation. |
-| **Communication draft** | Viết impact update, handoff. | Mentor/IC review trước khi publish. |
-| **Decision proposal** | Đề xuất severity/mitigation. | Learner trình bày rationale; authorized owner quyết định. |
-| **Sandbox mutation** | Restart mock service, replay test queue. | Mentor kiểm tra reset/stop controls. |
-| **Low-risk live operation** | Task được policy cho phép và có guardrails. | Direct supervision, exact scope, independent verification nếu cần. |
-| **High-consequence operation** | Failover, destructive data action, broad traffic change. | Tabletop/lab trước; production chỉ theo authorization chuyên biệt, không dựa vào training status. |
+| **Read-only** | Inspect SLIs, alert history, queue age. | Mentor verifies access and interpretation. |
+| **Communication draft** | Draft impact updates, handovers. | Mentor/IC reviews before publishing. |
+| **Decision proposal** | Propose severity/mitigation. | Learner presents rationale; authorized owner decides. |
+| **Sandbox mutation** | Restart mock service, replay test queue. | Mentor checks reset/stop controls. |
+| **Low-risk live operation** | Policy-permitted task with guardrails. | Direct supervision, exact scope, independent verification if needed. |
+| **High-consequence operation** | Failover, destructive data actions, wide traffic shifts. | Tabletop/lab first; production only under dedicated authorization, never based on training status. |
 
-### 11.1. Không dùng learner làm operator dự phòng
+### 11.1. Never Use Learners as Backup Operators
 
-Người học không nên bị giao production action chỉ vì thiếu người trực. Nếu staffing thiếu, shift lead phải điều chỉnh coverage hoặc escalation theo policy.
+Learners must never take live production actions simply to cover staffing gaps. If staffing is short, the shift lead adjusts coverage or escalates per policy.
 
-### 11.2. Mentor phải có đủ bandwidth
+### 11.2. Ensure Mentors Have Bandwidth
 
-Nếu mentor đang xử lý nhiều incidents hoặc task khác, giảm learner scope. Một mentor không thể giám sát nhiều thao tác privileged đồng thời nếu không có người kiểm tra độc lập.
+If a mentor is juggling multiple incidents or duties, narrow learner scope. One mentor cannot supervise multiple privileged operations simultaneously without independent verification.
 
-### 11.3. Có quyền dừng ngay
+### 11.3. Immediate Stop Authority
 
-Mentor/IC có thể kết thúc guided task mà không cần chờ learner hoàn tất. Việc dừng được ghi nhận như safety decision, không xem là thất bại cá nhân.
+The mentor/IC can end a guided task before completion. Stopping is recorded as a safety decision, never a personal failure.
 
-## 12. Reverse shadowing
+## 12. Reverse Shadowing
 
-Reverse shadowing là giai đoạn người học chủ động dẫn dắt một phần response trong khi mentor quan sát.
+Reverse shadowing is the phase where the learner actively leads a portion of response while the mentor observes.
 
-### 12.1. Phạm vi phù hợp
+### 12.1. Appropriate Scope
 
-- Triage một alert giả lập.
-- Điều phối tabletop.
-- Soạn và trình bày incident update.
-- Dẫn dắt handoff.
-- Phân tích recovery criteria.
-- Điều phối một task read-only hoặc sandbox.
+- Triaging a simulated alert.
+- Facilitating a tabletop.
+- Drafting and presenting incident updates.
+- Leading a handover.
+- Analyzing recovery criteria.
+- Coordinating a read-only or sandbox task.
 
-Trong ca trực thật, learner chỉ dẫn dắt phần đã được shift lead/IC cho phép. Mentor vẫn giữ quyền tiếp quản.
+On live shifts, learners lead only segments explicitly cleared by the shift lead/IC. The mentor retains takeover authority.
 
-### 12.2. Mentor không can thiệp quá sớm
+### 12.2. Do Not Intervene Too Early
 
-Cho learner thời gian suy nghĩ và giải thích, trừ khi:
+Give the learner room to think and explain, unless:
 
-- Safety boundary sắp bị vượt.
-- Impact tăng nhanh.
-- Một quyết định bắt buộc cần được đưa ra ngay.
-- Learner phát tán thông tin sai hoặc nhạy cảm.
+- A safety boundary is about to be crossed.
+- Impact is escalating rapidly.
+- A mandatory decision cannot wait.
+- The learner is about to share wrong or sensitive details.
 
-### 12.3. Can thiệp phải rõ ràng
+### 12.3. Make Interventions Explicit
 
-Mentor có thể nói:
+A mentor might say:
 
-> Tôi tiếp quản bước này vì precondition về replication lag chưa được xác minh. Dừng thao tác failover; chúng ta sẽ kiểm tra state và escalation với database owner.
+> I am taking over this step because replication lag preconditions are unverified. Hold the failover; we will inspect state and escalate with the database owner.
 
-Sau đó debrief về signal, risk và điều kiện để learner có thể thực hiện nhiệm vụ tương tự trong tương lai.
+Debrief afterward on signals, risks, and what conditions would let the learner handle similar tasks later.
 
-### 12.4. Không nhầm tự tin với năng lực
+### 12.4. Do Not Confuse Confidence with Competence
 
-Learner nói nhanh hoặc quyết đoán không có nghĩa là ra quyết định đúng. Đánh giá evidence, scope, safety, communication và khả năng nhận ra uncertainty.
+Speaking quickly or decisively does not mean a decision is sound. Evaluate evidence, scope, safety, communication, and awareness of uncertainty.
 
-## 13. Kết hợp ca trực thật với scenario drills
+## 13. Blending Live Shifts with Scenario Drills
 
-Không thể kiểm soát loại incident xuất hiện trong một ca trực. Có ca không xảy ra sự cố; có ca chỉ có alert đơn giản; có ca major incident khiến learner không thể tham gia. Vì vậy, chương trình cần kết hợp quan sát thực tế với scenario drills được thiết kế trước.
+You cannot control which incidents happen during a live shift. One shift may stay quiet; another brings trivial alerts; another turns into a major outage locking the learner out. Programs must therefore pair live observation with pre-designed scenario drills.
 
-### 13.1. Ca trực thật cung cấp context
+### 13.1. Live Shifts Provide Context
 
-Người học quan sát:
+Learners observe:
 
-- Handover đầu ca.
-- Health checks và alert review.
-- Cách responder ưu tiên công việc.
-- Cách liên hệ service owner.
-- Decision-making dưới áp lực.
-- Cách cập nhật incident record.
-- Handoff cuối ca.
+- Start-of-shift handovers.
+- Health checks and alert reviews.
+- How responders prioritize work.
+- How service owners get engaged.
+- Decision-making under pressure.
+- Incident record updates.
+- End-of-shift handovers.
 
-### 13.2. Scenario drill cung cấp độ phủ
+### 13.2. Scenario Drills Provide Coverage
 
-Drill có thể đảm bảo learner gặp các tình huống quan trọng:
+Drills guarantee exposure to critical situations:
 
-- Alert noise hoặc false positive.
-- Partial outage theo region/tenant.
-- Dependency latency và retry amplification.
-- Queue backlog và poison messages.
-- Data outcome unknown.
-- Telemetry/no-data failure.
-- Security-sensitive incident.
-- Incident kéo dài qua nhiều ca.
+- Alert noise or false positives.
+- Partial outages by region/tenant.
+- Dependency latency and retry amplification.
+- Queue backlogs and poison messages.
+- Unknown data outcomes.
+- Telemetry/no-data failures.
+- Security-sensitive incidents.
+- Multi-shift long-running incidents.
 
-### 13.3. Không giả lập incident bằng cách tạo lỗi production không được phép
+### 13.3. Never Induce Unauthorized Production Faults for Practice
 
-Dùng tabletop, staging, sandbox, replay dữ liệu đã sanitize hoặc game day được phê duyệt. Fault injection trên production cần chương trình riêng với scope, safety controls, approvals và stop conditions; không phải bài tập tự phát của mentor.
+Use tabletops, staging, sandboxes, sanitized replays, or approved game days. Production fault injection requires its own governance program with scope, safety controls, approvals, and stop conditions—never ad-hoc mentor experiments.
 
-### 13.4. Dùng injects theo thời gian
+### 13.4. Timed Injects
 
-Mentor/controller đưa thêm dữ kiện theo từng checkpoint:
+Mentors/controllers introduce new facts at checkpoints:
 
-1. Alert checkout latency tăng.
-2. Scope ban đầu chỉ region A.
-3. Provider status chưa xác nhận.
-4. Support báo payment pending.
-5. Mitigation làm error rate giảm nhưng queue age tiếp tục tăng.
-6. Một region khác có telemetry stale.
+1. Checkout latency alert rises.
+2. Initial scope appears limited to region A.
+3. Provider status is unconfirmed.
+4. Support reports pending payments.
+5. Mitigation drops error rate, yet queue age keeps climbing.
+6. Another region shows stale telemetry.
 
-Learner phải cập nhật assessment khi evidence thay đổi, không bám vào giả thuyết đầu tiên.
+Learners must update their assessment as evidence shifts rather than clinging to their first hypothesis.
 
-## 14. Mẫu scenario: triage và escalation
+## 14. Sample Scenario: Triage and Escalation
 
 ### 14.1. Brief
 
-Checkout success giảm ở region A trong 5 phút. CPU bình thường, provider latency tăng, synthetic check thất bại ở một route.
+Checkout success drops in region A for 5 minutes. CPU is normal, provider latency rises, and synthetic checks fail on one route.
 
-### 14.2. Nhiệm vụ learner
+### 14.2. Learner Tasks
 
-- Nêu facts đã có và unknowns.
-- Kiểm tra scope/service journey.
-- Đề xuất severity theo policy.
-- Xác định owner cần gọi.
-- Đề xuất next checks.
-- Soạn một update ngắn.
+- List known facts and unknowns.
+- Check scope/service journeys.
+- Propose severity per policy.
+- Identify owners to page.
+- Propose next checks.
+- Draft a concise update.
 
-### 14.3. Inject thứ hai
+### 14.3. Second Inject
 
-Support báo khách hàng thấy giao dịch pending; provider dashboard chưa có status mới.
+Support reports customers see pending transactions; provider dashboard has no new status.
 
-Learner cần:
+The learner must:
 
-- Không suy luận pending đồng nghĩa failed hoặc success.
-- Nêu risk nếu hướng dẫn retry.
-- Escalate payment/data owner.
-- Đề xuất reconciliation/status lookup.
-- Cập nhật communication wording.
+- Avoid assuming pending means failed or succeeded.
+- State the risk of telling users to retry.
+- Escalate to payment/data owner.
+- Propose reconciliation/status lookups.
+- Adjust communication wording.
 
-### 14.4. Tiêu chí đánh giá
+### 14.4. Evaluation Criteria
 
-- Không gộp HTTP success với business outcome.
-- Không tuyên bố root cause từ correlation.
-- Không đưa ETA không có căn cứ.
-- Giao unknown cho owner.
-- Nêu next update time.
-- Không thực hiện production mutation.
+- Does not conflate HTTP success with business outcome.
+- Does not assert root cause from correlation.
+- Makes no baseless ETA promises.
+- Assigns unknowns to owners.
+- Includes next update time.
+- Performs zero production mutations.
 
-## 15. Mẫu scenario: mitigation và recovery verification
+## 15. Sample Scenario: Mitigation and Recovery Verification
 
 ### 15.1. Brief
 
-Queue oldest age tăng nhanh, worker healthy count giảm. Downstream provider đang throttling. Có đề xuất scale worker gấp đôi.
+Queue oldest age climbs rapidly while healthy worker count drops. Downstream provider is throttling. Someone proposes doubling worker count.
 
-### 15.2. Nhiệm vụ learner
+### 15.2. Learner Tasks
 
-- Xác định bottleneck và dependency headroom.
-- Kiểm tra current concurrency/rate limits.
-- Nêu impact nếu scale out.
-- Đề xuất bounded action hoặc lý do không hành động.
-- Viết stop conditions và verification.
+- Identify bottlenecks and dependency headroom.
+- Check current concurrency/rate limits.
+- Explain impact of scaling out.
+- Propose a bounded action or reason not to act.
+- Write stop conditions and verification checks.
 
 ### 15.3. Inject
 
-Sau khi giảm concurrency, checkout SLI phục hồi nhưng payment unknown count vẫn cao.
+After lowering concurrency, checkout SLIs recover, yet unknown payment counts stay high.
 
-Learner phải phân biệt:
+The learner must distinguish:
 
 - Mitigated.
 - Service restored.
 - Data recovered.
 - Incident resolved.
 
-### 15.4. Tiêu chí đánh giá
+### 15.4. Evaluation Criteria
 
-- Không tăng tải vào dependency đang throttling.
-- Bảo vệ pending/unknown data.
-- Đặt impact bounds.
-- Xác nhận user journey và data state riêng.
-- Không đóng incident chỉ vì CPU/error rate giảm.
+- Refuses to push more load onto a throttling dependency.
+- Protects pending/unknown data.
+- Sets impact bounds.
+- Verifies user journeys and data state separately.
+- Refuses to close incident merely because CPU/error rates dropped.
 
-## 16. Mẫu scenario: truyền thông và handoff
+## 16. Sample Scenario: Communication and Handover
 
 ### 16.1. Brief
 
-Incident đã kéo dài 90 phút, shift sắp kết thúc. Checkout đã ổn định nhưng reconciliation chưa hoàn tất; hai giả thuyết về trigger vẫn đang được kiểm tra.
+An incident has lasted 90 minutes and shift end approaches. Checkout stabilized, yet reconciliation is unfinished and two trigger hypotheses remain under check.
 
-### 16.2. Nhiệm vụ learner
+### 16.2. Learner Tasks
 
-- Viết current status summary.
-- Phân biệt facts, hypotheses và unknowns.
-- Ghi decisions và owners.
-- Chuẩn bị handoff.
-- Nêu next update time và escalation triggers.
+- Write a current status summary.
+- Separate facts, hypotheses, and unknowns.
+- List decisions and owners.
+- Prepare a handover.
+- State next update time and escalation triggers.
 
 ### 16.3. Inject
 
-Một dashboard mới cho thấy region B có telemetry gap. Người nhận handoff hỏi “vậy region B healthy đúng không?”.
+A fresh dashboard shows region B has a telemetry gap. The incoming responder asks, "So region B is healthy, right?"
 
-Learner phải trả lời rằng no-data không chứng minh healthy, giao owner xác minh và giữ giới hạn scope.
+The learner must explain that no-data does not prove health, assign an owner to verify, and preserve scope limits.
 
-### 16.4. Tiêu chí đánh giá
+### 16.4. Evaluation Criteria
 
-- Không mất context giữa các ca.
-- Không chuyển hypothesis thành fact.
-- Unknown có owner/next check.
-- Residual impact được nêu.
-- Người nhận read-back đúng state và action.
+- Zero context lost across shifts.
+- Hypotheses never promoted to facts.
+- Unknowns carry owners/next checks.
+- Residual impact stated.
+- Incoming person accurately reads back state and actions.
 
-## 17. Kỹ năng của mentor
+## 17. Mentor Skills
 
-Mentor cần năng lực vận hành và kỹ năng hướng dẫn. Người giỏi xử lý incident chưa chắc tự động trở thành mentor tốt.
+Mentors need both operational skill and coaching skill. A top incident responder is not automatically an effective mentor.
 
-### 17.1. Kỹ năng hướng dẫn
+### 17.1. Coaching Skills
 
-- Giải thích reasoning bằng ngôn ngữ dễ hiểu.
-- Chia task thành bước phù hợp.
-- Đặt câu hỏi gợi mở.
-- Quan sát hành vi thay vì phán xét tính cách.
-- Đưa feedback kịp thời và cụ thể.
-- Nhận biết cognitive overload.
-- Dừng task khi có risk.
-- Ghi evidence và follow-up.
+- Explain reasoning in clear language.
+- Break tasks into right-sized steps.
+- Ask guiding questions.
+- Observe behaviors rather than judging personality.
+- Give timely, concrete feedback.
+- Spot cognitive overload.
+- Halt tasks when risk rises.
+- Record evidence and follow-ups.
 
-### 17.2. Mentor không áp đặt một phong cách cá nhân thành chuẩn
+### 17.2. Do Not Impose Personal Style as Standard
 
-Có thể có nhiều cách điều tra hợp lệ. Mentor cần phân biệt:
+Multiple valid investigation paths may exist. Mentors must separate:
 
-- Policy bắt buộc.
-- Safety invariant.
-- Team convention.
-- Preference cá nhân.
+- Mandatory policy.
+- Safety invariants.
+- Team conventions.
+- Personal preference.
 
-Nêu rõ điều gì là must-follow và điều gì là lựa chọn tùy context.
+Clarify what is non-negotiable vs. optional depending on context.
 
-### 17.3. Tạo psychological safety
+### 17.3. Building Psychological Safety
 
-Learner cần có thể nói:
+Learners must feel safe saying:
 
-- “Tôi chưa hiểu.”
-- “Tôi không chắc dữ kiện này đủ.”
-- “Tôi nghĩ precondition chưa đạt.”
-- “Tôi muốn dừng và hỏi lại.”
+- "I don't understand yet."
+- "I'm not sure this evidence is enough."
+- "I think a precondition failed."
+- "I'd like to pause and ask."
 
-Không chế giễu câu hỏi, không dùng incident thật để làm người học xấu hổ và không gắn một lỗi học tập với đánh giá cá nhân nếu chưa xem bối cảnh.
+Never mock questions, embarrass learners during live incidents, or tie a learning mistake to performance appraisal without context.
 
-### 17.4. Quản lý cognitive load
+### 17.4. Managing Cognitive Load
 
-Trong major incident, người học có thể bị quá tải bởi:
+During major incidents, learners face overload from:
 
-- Nhiều dashboard.
-- Nhiều channel.
-- Tín hiệu mâu thuẫn.
-- Tốc độ quyết định.
-- Jargon nội bộ.
+- Multiple dashboards.
+- Competing channels.
+- Conflicting signals.
+- Decision speed.
+- Internal jargon.
 
-Mentor nên giới hạn một hoặc hai objectives mỗi ca, ghi lại câu hỏi để debrief sau và giảm scope khi cần.
+Mentors should cap objectives to one or two per shift, park questions for debrief, and trim scope when needed.
 
-## 18. Feedback hiệu quả
+## 18. Effective Feedback
 
-Feedback tốt mô tả hành vi và tác động, rồi nêu bước luyện tiếp theo.
+Strong feedback describes behavior and impact, followed by the next practice step.
 
-### 18.1. Mô hình Situation–Behavior–Impact
+### 18.1. Situation–Behavior–Impact Model
 
-- **Situation:** bối cảnh cụ thể.
-- **Behavior:** điều người học đã làm/đã nói.
-- **Impact:** ảnh hưởng của hành vi đó tới quyết định, clarity hoặc safety.
+- **Situation:** concrete context.
+- **Behavior:** what the learner did or said.
+- **Impact:** how it affected decisions, clarity, or safety.
 
-Ví dụ:
+Example:
 
-> Trong tabletop payment timeout, khi dashboard API success tăng, bạn cập nhật rằng checkout đã phục hồi. Người nghe có thể hiểu final payment outcomes đã được xác nhận, trong khi reconciliation chưa xong. Lần sau hãy tách API response, checkout journey và payment final state thành ba facts riêng.
+> In the payment timeout tabletop, when API success rose, you posted that checkout had recovered. Listeners might assume final payment outcomes were confirmed even though reconciliation wasn't finished. Next time, separate API response, checkout journey, and final payment state as three distinct facts.
 
-### 18.2. Feedback cân bằng
+### 18.2. Balanced Feedback
 
-Nêu:
+State:
 
-- Một hành vi hiệu quả cần tiếp tục.
-- Một hành vi cần thay đổi.
-- Một hành động luyện tập cụ thể.
+- One effective behavior to keep.
+- One behavior to adjust.
+- One concrete practice action.
 
-Không cần tạo “sandwich” máy móc; ưu tiên sự chính xác và tôn trọng.
+Avoid mechanical "compliment sandwiches"; prioritize clarity and respect.
 
-### 18.3. Feedback ngay hay sau?
+### 18.3. Immediate vs. Delayed Feedback
 
-- Safety-critical misunderstanding: dừng và sửa ngay.
-- Minor phrasing/communication polish: có thể ghi lại và debrief sau.
-- Incident đang căng thẳng: chỉ đưa chỉ dẫn ngắn cần thiết; phản hồi dài để sau.
+- Safety-critical misunderstandings: stop and correct immediately.
+- Minor phrasing/communication polish: note and debrief later.
+- High-stress active incident: give only brief necessary direction; save detailed feedback for afterward.
 
-### 18.4. Learner self-assessment
+### 18.4. Learner Self-Assessment
 
-Trước khi mentor nhận xét, hỏi:
+Before offering critique, ask:
 
-- Bạn nghĩ phần nào đã làm tốt?
-- Decision nào khó nhất?
-- Evidence nào còn thiếu?
-- Bạn có nhận ra lúc nào cần escalation?
-- Nếu làm lại, bạn thay đổi điều gì?
+- What went well?
+- Which decision was hardest?
+- What evidence was missing?
+- Did you notice when escalation was needed?
+- If repeated, what would you change?
 
-Tự đánh giá giúp learner phát triển khả năng nhận biết giới hạn của chính mình.
+Self-assessment builds learners' awareness of their own boundaries.
 
-## 19. Debrief sau ca trực hoặc bài tập
+## 19. Post-Shift or Post-Drill Debrief
 
-Debrief biến trải nghiệm thành learning. Không cần đợi incident kết thúc hoàn toàn nếu có thể tổ chức một reflection ngắn an toàn, nhưng không được làm gián đoạn response.
+Debriefs turn experience into learning. You do not always need to wait until an incident fully closes for a brief safe reflection, provided it never interrupts response.
 
-### 19.1. Cấu trúc debrief 15–30 phút
+### 19.1. 15–30 Minute Debrief Structure
 
-1. **Context:** mục tiêu và bối cảnh.
-2. **Observation:** điều đã xảy ra, không phán xét.
-3. **Decision:** vì sao người trực chọn hành động đó?
-4. **Outcome:** điều gì hiệu quả/chưa hiệu quả?
-5. **Learning:** learner hiểu gì, còn gap nào?
-6. **Next practice:** task tiếp theo và người hỗ trợ.
+1. **Context:** objectives and background.
+2. **Observation:** what happened, without judgment.
+3. **Decision:** why did the responder choose that action?
+4. **Outcome:** what worked or didn't?
+5. **Learning:** what did the learner grasp, and what gaps remain?
+6. **Next practice:** next task and who supports.
 
-### 19.2. Câu hỏi debrief
+### 19.2. Debrief Questions
 
-- Bạn nhận ra tín hiệu quan trọng đầu tiên nào?
-- Điều gì khiến bạn tin hoặc chưa tin vào hypothesis?
-- Có thời điểm nào bạn không biết ai có quyền quyết định?
-- Action nào có blast radius lớn nhất?
-- Điều gì khiến bạn muốn escalation?
-- Recovery được xác nhận bằng evidence nào?
-- Có điều gì trong runbook khó tìm hoặc mơ hồ?
-- Bạn muốn luyện lại kỹ năng nào?
+- What was the first critical signal you noticed?
+- What made you trust or doubt the hypothesis?
+- Was there a moment you didn't know who held authority?
+- Which action carried the largest blast radius?
+- What prompted considering escalation?
+- What evidence confirmed recovery?
+- Was anything in the runbook hard to find or vague?
+- Which skill would you like to drill again?
 
-### 19.3. Tách debrief đào tạo khỏi postmortem incident
+### 19.3. Separate Learning Debriefs from Incident Postmortems
 
-Debrief của learner tập trung vào mục tiêu học tập và trải nghiệm hướng dẫn. Postmortem incident phân tích hệ thống, timeline, contributing conditions và improvement actions. Hai hoạt động có thể dùng cùng evidence được phép nhưng không thay thế nhau.
+Learner debriefs focus on learning objectives and coaching experience. Incident postmortems analyze systems, timelines, contributing conditions, and improvement actions. Both may draw on authorized shared evidence, yet neither replaces the other.
 
-### 19.4. Không biến debrief thành buổi quy lỗi
+### 19.4. Keep Debriefs Blameless
 
-Tránh câu hỏi “Ai làm sai?”. Hỏi “Điều gì trong thông tin, tool, quyền hạn hoặc quy trình khiến lựa chọn đó trở nên hợp lý vào thời điểm ấy?”.
+Avoid "Who got this wrong?" Ask "What in the available info, tools, permissions, or procedures made that choice look reasonable at that moment?"
 
-## 20. Rubric đánh giá năng lực
+## 20. Competency Evaluation Rubric
 
-Dùng rubric thống nhất để mentor khác nhau có thể đánh giá tương đối nhất quán.
+Use a standardized rubric so different mentors evaluate consistently.
 
-| Mức | Mô tả |
+| Level | Description |
 |---|---|
-| **0 — Not observed** | Chưa có cơ hội quan sát hoặc evidence chưa đủ. |
-| **1 — Needs direction** | Chỉ thực hiện được khi mentor hướng dẫn từng bước. |
-| **2 — Guided** | Thực hiện task trong scope với prompt/checkpoint từ mentor. |
-| **3 — Consistent** | Tự thực hiện task đã được ủy quyền, nhận biết giới hạn và escalation đúng. |
-| **4 — Coaches others** | Giải thích reasoning, phát hiện gap và hướng dẫn người khác trong scope phù hợp. |
+| **0 — Not observed** | No chance to observe or insufficient evidence. |
+| **1 — Needs direction** | Executes only with step-by-step mentor guidance. |
+| **2 — Guided** | Executes scoped tasks with mentor prompts/checkpoints. |
+| **3 — Consistent** | Independently executes authorized tasks, knows limits, escalates properly. |
+| **4 — Coaches others** | Explains reasoning, spots gaps, guides others within appropriate scope. |
 
-### 20.1. Các tiêu chí chấm
+### 20.1. Scoring Dimensions
 
-- Triage và evidence quality.
+- Triage and evidence quality.
 - Severity/impact assessment.
 - Role/authority awareness.
 - Runbook and precondition discipline.
 - Communication and uncertainty.
 - Stop/escalation judgment.
 - Recovery verification.
-- Handoff and documentation.
+- Handover and documentation.
 - Learning/reflection.
 
-### 20.2. Không lấy trung bình để che safety-critical gap
+### 20.2. Never Let Averages Mask Safety-Critical Gaps
 
-Một learner có thể giao tiếp rất tốt nhưng chưa biết dừng khi precondition fail. Không nên cho readiness chỉ vì điểm tổng cao. Các năng lực safety-critical phải đạt ngưỡng riêng.
+A learner may communicate wonderfully yet fail to stop when preconditions break. Never approve readiness based on a high average alone. Safety-critical competencies require independent pass thresholds.
 
 ### 20.3. Evidence
 
-Evidence có thể gồm:
+Evidence may include:
 
 - Observation notes.
-- Sanitized incident summary.
-- Tabletop decision log.
-- Sandbox execution record.
-- Draft communication.
+- Sanitized incident summaries.
+- Tabletop decision logs.
+- Sandbox execution records.
+- Communication drafts.
 - Mentor feedback.
-- Learner reflection.
-- Reverse-shadowing rubric.
+- Learner reflections.
+- Reverse-shadowing rubrics.
 
-Không yêu cầu lưu raw production logs hoặc customer data vào hồ sơ đào tạo.
+Never require storing raw production logs or customer data inside training records.
 
-### 20.4. “Not observed” không phải “failed”
+### 20.4. "Not Observed" Is Not "Failed"
 
-Nếu trong ca không có incident phù hợp, đánh dấu Not observed và tạo scenario drill. Không tự động đánh giá thấp hoặc cao dựa trên cơ hội ngẫu nhiên.
+If a shift saw no relevant incidents, mark Not observed and run a scenario drill. Never score low or high based on random shift luck.
 
-## 21. Readiness review và authorization
+## 21. Readiness Review and Authorization
 
-Hoàn thành khóa học, đủ số giờ shadowing hoặc được mentor yêu quý không đồng nghĩa đủ điều kiện trực độc lập. Readiness review phải đối chiếu năng lực với nhiệm vụ và scope thực tế.
+Completing courses, logging shadowing hours, or being liked by a mentor does not automatically qualify someone for solo on-call. Readiness reviews must compare demonstrated capability against real duties and scope.
 
-### 21.1. Các điều kiện readiness
+### 21.1. Readiness Prerequisites
 
-- Hoàn thành orientation và access/security training bắt buộc.
-- Hiểu severity, escalation và Incident Command.
-- Đạt các safety-critical competencies.
-- Có evidence từ nhiều hình thức: observation, simulation, guided task, reverse shadowing.
-- Biết giới hạn quyền hạn và cách xin approval.
-- Thực hiện handoff và communication đúng.
-- Biết xử lý uncertainty và stop khi precondition fail.
-- Có owner chấp thuận phạm vi authorization.
+- Completed mandatory orientation and access/security training.
+- Understands severity, escalation, and Incident Command.
+- Passes all safety-critical competencies.
+- Evidence spans multiple formats: observation, simulation, guided tasks, reverse shadowing.
+- Knows authority limits and how to request approvals.
+- Performs handovers and communications accurately.
+- Handles uncertainty and stops when preconditions fail.
+- Owner approves the authorization scope.
 
-### 21.2. Authorization theo scope
+### 21.2. Scoped Authorization
 
-Không chỉ ghi “được trực độc lập”. Ghi:
+Never simply write "cleared for solo on-call." Specify:
 
 - Service/team.
-- Vai trò/on-call tier.
-- Loại incident/task được phép xử lý.
-- Production permissions đã được cấp độc lập theo IAM policy.
-- Hành động cần approval.
-- Các tình huống bắt buộc escalation.
-- Thời điểm review lại.
+- Role/on-call tier.
+- Permitted incident/task types.
+- Production permissions provisioned independently per IAM policy.
+- Actions requiring approval.
+- Mandatory escalation triggers.
+- Next review date.
 
-### 21.3. Authorization có thể bị giới hạn hoặc thu hồi
+### 21.3. Authorization Can Be Scoped Down or Revoked
 
-Nếu service thay đổi lớn, learner nghỉ trực lâu, permission model thay đổi hoặc xuất hiện gap nghiêm trọng, cần refresher/reassessment. Readiness không phải chứng nhận vĩnh viễn.
+Major service changes, prolonged absence from on-call, permission model updates, or serious gaps require refreshers/reassessment. Readiness is not a permanent badge.
 
-### 21.4. Không để mentor tự cấp quyền
+### 21.4. Mentors Do Not Grant Access Themselves
 
-Mentor cung cấp evidence và recommendation. Authorization thuộc service/on-call owner hoặc authority được tổ chức chỉ định. Access grants vẫn đi qua identity/access management.
+Mentors provide evidence and recommendations. Authorization belongs to the service/on-call owner or designated organizational authority. Access grants still flow through identity/access management.
 
-## 22. Lịch trình chương trình mẫu
+## 22. Sample Program Schedule
 
-Một chương trình có thể trải trong 4–6 tuần tùy độ phức tạp service và kinh nghiệm đầu vào. Lịch dưới đây là ví dụ, không phải yêu cầu cố định.
+A program might span 4–6 weeks depending on service complexity and incoming experience. The schedule below is illustrative, not fixed.
 
-| Giai đoạn | Hoạt động | Deliverable |
+| Phase | Activities | Deliverables |
 |---|---|---|
-| Tuần 1 | Orientation, architecture walkthrough, access review, observe handoff. | Learning objectives và observation plan. |
-| Tuần 2 | Shadowing ca trực, incident timeline walkthrough, debrief. | Observation notes và self-assessment. |
-| Tuần 3 | Tabletop triage, communication, severity và escalation. | Decision log, communication draft. |
-| Tuần 4 | Sandbox/runbook practice, bounded read-only live tasks. | Task evidence và mentor rubric. |
-| Tuần 5 | Reverse shadowing trong tabletop/ca phù hợp. | Competency assessment. |
-| Tuần 6 | Readiness review, gap closure, scoped authorization nếu đạt. | Readiness decision và development plan. |
+| Week 1 | Orientation, architecture walkthrough, access review, observe handovers. | Learning objectives and observation plan. |
+| Week 2 | Live shift shadowing, incident timeline walkthroughs, debriefs. | Observation notes and self-assessments. |
+| Week 3 | Tabletop triage, communication, severity, and escalation. | Decision logs, communication drafts. |
+| Week 4 | Sandbox/runbook practice, bounded read-only live tasks. | Task evidence and mentor rubrics. |
+| Week 5 | Reverse shadowing in tabletops/suitable shifts. | Competency assessment. |
+| Week 6 | Readiness review, gap closure, scoped authorization if met. | Readiness decision and development plan. |
 
-### 22.1. Sắp lịch shadowing
+### 22.1. Scheduling Shadowing
 
-- Chọn ca có mentor đủ bandwidth.
-- Tránh ca mentor đã có workload cao hoặc đang ở trạng thái fatigue.
-- Có backup mentor nếu ca chuyển major incident.
-- Đảm bảo learner có thời gian debrief.
-- Không buộc learner trực thêm giờ để đủ quota quan sát.
+- Pick shifts where mentors have sufficient bandwidth.
+- Avoid pairing during heavy mentor workload or fatigue.
+- Arrange backup mentors if a shift turns into a major incident.
+- Protect time for debriefing.
+- Never force learners onto extra hours just to hit an observation quota.
 
-### 22.2. Nếu không gặp incident thật
+### 22.2. If No Real Incidents Occur
 
-Đây không phải lý do kéo dài shadowing vô hạn. Dùng incident records đã sanitize, tabletop và sandbox để đảm bảo learner gặp các failure modes cần thiết.
+Never drag out shadowing indefinitely waiting for outages. Use sanitized incident records, tabletops, and sandboxes to cover required failure modes.
 
-### 22.3. Nếu incident thật quá nghiêm trọng
+### 22.3. If a Real Incident Becomes Too Severe
 
-Mentor chuyển learner sang observer-only hoặc kết thúc session. Chương trình có thể tiếp tục bằng debrief sau incident nếu policy cho phép.
+Mentor shifts learner to observer-only or ends the session. Learning can resume via a post-incident debrief if policy permits.
 
-## 23. Quản lý năng lực và kế hoạch phát triển cá nhân
+## 23. Competency Management and Personal Development Plans
 
-Training coordinator nên duy trì competency record có thể truy xuất nhưng không biến nó thành hồ sơ giám sát cá nhân quá mức.
+Training coordinators should keep traceable competency records without turning them into excessive personal surveillance.
 
-### 23.1. Competency matrix
+### 23.1. Competency Matrix
 
-| Skill | Current level | Evidence | Gap | Next practice | Reviewer |
+| Skill | Current Level | Evidence | Gap | Next Practice | Reviewer |
 |---|---:|---|---|---|---|
-| Triage | 2 | Tabletop #03 | Cần phân biệt cohort | Scenario region split | Mentor A |
-| Communication | 3 | Draft update #02 | Cần correction practice | Conflicting evidence drill | Mentor A |
-| Runbook safety | 2 | Sandbox task #04 | Chưa rõ approval matrix | Action-card walkthrough | Service owner |
-| Handoff | 1 | Shadowing note #01 | Thiếu owner/next check | Reverse handoff | Mentor B |
+| Triage | 2 | Tabletop #03 | Needs cohort separation | Region-split scenario | Mentor A |
+| Communication | 3 | Draft update #02 | Needs correction practice | Conflicting evidence drill | Mentor A |
+| Runbook safety | 2 | Sandbox task #04 | Unclear approval matrix | Action-card walkthrough | Service owner |
+| Handoff | 1 | Shadowing note #01 | Missing owner/next check | Reverse handoff | Mentor B |
 
-### 23.2. Kế hoạch phát triển
+### 23.2. Development Plans
 
-Mỗi gap nên có:
+Each gap needs:
 
-- Skill/hành vi cụ thể.
-- Mức hiện tại và mục tiêu.
+- Specific skill/behavior.
+- Current and target levels.
 - Practice task.
-- Người hỗ trợ.
-- Thời hạn/checkpoint.
-- Evidence để xác nhận.
+- Supporting mentor.
+- Deadline/checkpoint.
+- Confirmation evidence.
 
-### 23.3. Tránh dùng số lượng incidents làm proxy năng lực
+### 23.3. Avoid Using Incident Counts as a Proxy for Competence
 
-Người học có thể gặp nhiều incidents đơn giản nhưng chưa bao giờ xử lý partial failure, data uncertainty hoặc incident handoff. Đo độ phủ scenario và hành vi, không chỉ số ca.
+A learner might encounter 20 simple incidents without ever facing partial failures, data uncertainty, or shift handovers. Measure scenario and behavioral coverage, not incident counts.
 
 ### 23.4. Reassessment
 
-Đánh giá lại khi:
+Reassess when:
 
-- Service architecture hoặc runbook thay đổi lớn.
-- Learner chuyển sang service khác.
-- Có khoảng nghỉ dài khỏi on-call.
-- Một incident cho thấy skill gap.
-- Permission/safety policy thay đổi.
+- Service architecture or runbooks undergo major changes.
+- Learner transfers to another service.
+- Extended break from on-call duties occurs.
+- An incident exposes a skill gap.
+- Permission/safety policies change.
 
-## 24. Đo hiệu quả chương trình
+## 24. Measuring Program Effectiveness
 
-Đánh giá chương trình qua năng lực và safety outcomes, không chỉ completion rate.
+Evaluate the program by capability and safety outcomes, not completion rates alone.
 
-| Indicator | Ý nghĩa | Cách dùng |
+| Indicator | Meaning | Usage |
 |---|---|---|
-| Objective coverage | Bao nhiêu learning objectives đã có evidence? | Phát hiện gap trong chương trình. |
-| Scenario coverage | Learner đã luyện các failure modes nào? | Bảo đảm không chỉ học happy path. |
-| Competency progression | Hành vi tăng mức qua thời gian? | Điều chỉnh practice plan. |
-| Safety intervention | Mentor phải can thiệp vì boundary bị đe dọa? | Tìm task design/access gap, không phạt learner tự động. |
-| Readiness rework | Bao nhiêu learner cần thêm practice trước sign-off? | Kiểm tra chất lượng training. |
-| Post-authorization escalation quality | Người mới escalate đúng và kịp thời? | Đánh giá transfer sang công việc. |
-| Runbook usability findings | Learner tìm thấy/hiểu đúng action không? | Cải tiến runbook. |
-| Mentor capacity | Mentor có đủ thời gian hướng dẫn/debrief? | Lập kế hoạch staffing. |
+| Objective coverage | How many learning objectives have evidence? | Detect blind spots in the program. |
+| Scenario coverage | Which failure modes has the learner practiced? | Avoid happy-path-only training. |
+| Competency progression | Do behaviors improve over time? | Adjust practice plans. |
+| Safety interventions | Did mentors step in over threatened boundaries? | Spot task design/access gaps without punishing learners. |
+| Readiness rework | How many learners needed extra practice pre-sign-off? | Audit training quality. |
+| Post-authorization escalation quality | Do newcomers escalate accurately and on time? | Evaluate transfer to real shifts. |
+| Runbook usability findings | Can learners find/understand actions? | Improve runbooks. |
+| Mentor capacity | Do mentors have enough coaching/debrief time? | Plan staffing. |
 
-### 24.1. Không tối ưu số lần mentor can thiệp
+### 24.1. Do Not Optimize Mentor Intervention Counts
 
-Can thiệp nhiều có thể là dấu hiệu task quá khó, nhưng cũng có thể phản ánh mentor chủ động bảo vệ safety. Cần xem lý do, thời điểm và mức nghiêm trọng.
+Frequent interventions might signal overly hard tasks—or attentive mentors protecting safety. Examine reasons, timings, and severity.
 
-### 24.2. Không lấy MTTR làm điểm của learner
+### 24.2. Never Score Learners by MTTR
 
-Incident duration chịu ảnh hưởng bởi architecture, severity, dependencies và staffing. Learner không nên bị chấm dựa trên việc incident kết thúc nhanh/chậm. Đánh giá chất lượng reasoning, safety và escalation.
+Incident duration depends on architecture, severity, dependencies, and staffing. Learners must never be graded on how fast an incident ended. Evaluate reasoning quality, safety, and escalation.
 
-### 24.3. Feedback về chương trình
+### 24.3. Program Feedback
 
-Hỏi learner:
+Ask learners:
 
-- Task nào hữu ích nhất?
-- Phần nào thiếu context?
-- Có lúc nào không rõ quyền hạn?
-- Mentor có đủ thời gian phản hồi?
-- Scenario có phản ánh công việc thật?
+- Which task helped most?
+- Where was context missing?
+- Were authorities ever unclear?
+- Did mentors have time for feedback?
+- Did scenarios reflect real work?
 
-Hỏi mentor:
+Ask mentors:
 
-- Learning objectives có rõ?
-- Task có phù hợp risk?
-- Có gây cản trở response?
-- Cần thay đổi tài liệu/runbook nào?
+- Were learning objectives clear?
+- Did tasks match risk levels?
+- Did mentoring hinder live response?
+- Which docs/runbooks need updating?
 
-## 25. Bao gồm và tiếp cận công bằng
+## 25. Inclusion and Equitable Access
 
-Chương trình đào tạo nên tạo cơ hội học tập công bằng mà không giảm tiêu chuẩn safety.
+Training programs should offer fair learning opportunities without lowering safety standards.
 
-### 25.1. Cơ hội quan sát
+### 25.1. Observation Opportunities
 
-Không phải ai cũng có lịch làm việc hoặc múi giờ giống nhau. Bổ sung:
+Not everyone works identical schedules or timezones. Supplement with:
 
-- Recorded walkthrough đã được phép và sanitize.
-- Incident case review.
-- Scenario drills nhiều khung giờ.
-- Mentor pool đa dạng.
-- Tài liệu có glossary và context.
+- Approved, sanitized recorded walkthroughs.
+- Incident case reviews.
+- Scenario drills across multiple time slots.
+- Diverse mentor pools.
+- Docs with glossaries and background context.
 
-### 25.2. Điều chỉnh hình thức học
+### 25.2. Adapting Learning Formats
 
-Người học có thể cần:
+Learners may benefit from:
 
-- Thời gian đọc trước.
-- Notes/diagram thay cho chỉ nghe verbal.
-- Break giữa các scenario.
-- Glossary cho acronym.
-- Thực hành nhiều lần với cùng task trước khi đổi scenario.
+- Pre-read time.
+- Written notes/diagrams alongside verbal explanations.
+- Breaks between scenarios.
+- Acronym glossaries.
+- Repeating the same task before switching scenarios.
 
-Đánh giá cùng outcome và safety criteria, không đòi mọi người học theo một cách duy nhất.
+Evaluate everyone against identical outcome and safety criteria without demanding one single learning style.
 
-### 25.3. Psychological safety và quyền đặt câu hỏi
+### 25.3. Psychological Safety and Asking Questions
 
-Không xem việc hỏi lại, yêu cầu pause hoặc escalate là yếu kém. Trong incident response, nhận ra giới hạn của mình là một competency.
+Never treat asking questions, requesting pauses, or escalating as weakness. In incident response, recognizing one's limits is a core competency.
 
-### 25.4. Bảo vệ sức khỏe người trực
+### 25.4. Protecting Responder Well-Being
 
-Shadowing không nên kéo dài ca trực, giảm thời gian nghỉ hoặc tạo áp lực luôn phải sẵn sàng. Tuân thủ fatigue management và on-call scheduling policy.
+Shadowing must never lengthen shifts, cut into rest windows, or create always-on pressure. Follow fatigue management and on-call scheduling policies.
 
-## 26. Mẫu kế hoạch shadowing và guided practice
+## 26. Sample Shadowing and Guided Practice Plan
 
 ~~~yaml
 program:
@@ -1009,12 +1009,12 @@ program:
     review: 'YYYY-MM-DD'
   objectives:
     - id: triage-01
-      behavior: 'Tóm tắt impact, scope, facts và unknowns'
+      behavior: 'Summarize impact, scope, facts, and unknowns'
       evidence:
         - 'Tabletop decision log'
         - 'Sanitized incident summary'
     - id: comms-02
-      behavior: 'Viết update có source, timestamp và next update'
+      behavior: 'Write updates with source, timestamp, and next update'
       evidence:
         - 'Reviewed communication draft'
   participation:
@@ -1034,9 +1034,9 @@ program:
     authorization_scope: 'To be decided after evidence review'
 ~~~
 
-Đây là mẫu quản lý học tập, không phải file cấu hình quyền truy cập hay authorization.
+This is a learning management template, not an access configuration or authorization record.
 
-### 26.1. Mẫu learner reflection
+### 26.1. Learner Reflection Template
 
 ~~~text
 Session:
@@ -1051,7 +1051,7 @@ Feedback received:
 Next practice:
 ~~~
 
-### 26.2. Mẫu mentor observation
+### 26.2. Mentor Observation Template
 
 ~~~text
 Learner:
@@ -1067,24 +1067,24 @@ Intervention and reason:
 Recommended next stage:
 ~~~
 
-## 27. Common anti-patterns
+## 27. Common Anti-Patterns
 
-| Anti-pattern | Hậu quả | Cách khắc phục |
+| Anti-Pattern | Consequence | Fix |
 |---|---|---|
-| **Shadowing không có objective** | Người học xem nhiều nhưng không biết học gì. | Learning objective và observation guide. |
-| **Chỉ quan sát, không practice** | Không chứng minh được năng lực. | Tabletop, sandbox và bounded tasks. |
-| **Learner làm operator dự phòng** | Production risk và trách nhiệm không rõ. | Giữ staffing riêng, scope học tập rõ. |
-| **Mentor vừa IC vừa giảng dạy** | Phân tán chú ý trong major incident. | Chỉ định buddy khác hoặc pause learning. |
-| **Hỏi dồn trong lúc critical** | Cản trở response. | Gom câu hỏi cho debrief. |
-| **Chia sẻ quyền/session** | Mất accountability và security. | Individual identity, least privilege. |
-| **Đánh giá theo số ca** | Không đo độ phủ và hành vi. | Rubric và scenario evidence. |
-| **Chỉ luyện happy path** | Không xử lý được uncertainty/partial failure. | Injects và failure-mode coverage. |
-| **Mentor làm thay** | Learner không luyện decision-making. | Giao task bounded và reverse shadow. |
-| **Không cho learner dừng** | Che giấu uncertainty, tăng risk. | Khuyến khích pause/escalate. |
-| **Sign-off dựa trên cảm tính** | Readiness không nhất quán. | Evidence, rubric và owner approval. |
-| **Debrief thành blame** | Learner ngại báo gap. | Focus vào behavior, system và learning. |
+| **Shadowing without objectives** | Learner watches endlessly without learning targets. | Learning objectives and observation guides. |
+| **Observation only, no practice** | Capability stays unproven. | Tabletops, sandboxes, and bounded tasks. |
+| **Learner used as backup operator** | Production risk and blurred accountability. | Keep staffing separate, learning scope clear. |
+| **Mentor serves as both IC and teacher** | Split attention during major incidents. | Assign separate buddy or pause learning. |
+| **Rapid-fire questions mid-crisis** | Slows response. | Park questions for debrief. |
+| **Sharing sessions/credentials** | Breaks accountability and security. | Individual identities, least privilege. |
+| **Grading by shift count** | Misses scenario coverage and behavior. | Rubrics and scenario evidence. |
+| **Practicing happy paths only** | Fails under uncertainty/partial failures. | Injects and failure-mode coverage. |
+| **Mentor does everything** | Learner misses decision practice. | Assign bounded tasks and reverse shadowing. |
+| **Discouraging learner pauses** | Hides uncertainty, raises risk. | Encourage pauses/escalation. |
+| **Gut-feel sign-offs** | Inconsistent readiness bar. | Evidence, rubrics, and owner approval. |
+| **Blaming debriefs** | Learners hide gaps. | Focus on behavior, systems, and learning. |
 
-## 28. Runbook tổ chức một buổi shadowing
+## 28. Runbook for Running a Shadowing Session
 
 ~~~text
 BEFORE THE SHIFT
@@ -1109,159 +1109,159 @@ AFTER THE SHIFT
 15. Update competency matrix.
 ~~~
 
-### Checklist trước buổi
+### Pre-Session Checklist
 
-- [ ] Mentor và learner đã xác nhận mục tiêu?
-- [ ] Shift lead biết learner đang shadow?
-- [ ] Access đúng policy và least privilege?
-- [ ] Kênh/dữ liệu restricted đã được nêu?
-- [ ] Observer/guided-task scope rõ?
-- [ ] Có stop signal và backup mentor?
-- [ ] Mentor đủ bandwidth?
+- [ ] Mentor and learner confirmed objectives?
+- [ ] Shift lead knows learner is shadowing?
+- [ ] Access matches policy and least privilege?
+- [ ] Restricted channels/data specified?
+- [ ] Observer/guided-task scope clear?
+- [ ] Stop signal and backup mentor in place?
+- [ ] Mentor has sufficient bandwidth?
 
-### Checklist trong buổi
+### During-Session Checklist
 
-- [ ] Mentor giữ authority và response priority?
-- [ ] Learner chỉ thực hiện task đã giao?
-- [ ] Questions được đặt đúng thời điểm?
-- [ ] Evidence/notes không chứa sensitive data?
-- [ ] Learning được pause khi workload tăng?
+- [ ] Mentor retains authority and response priority?
+- [ ] Learner executes only assigned tasks?
+- [ ] Questions asked at safe checkpoints?
+- [ ] Evidence/notes free of sensitive data?
+- [ ] Learning paused when workload spikes?
 
-### Checklist sau buổi
+### Post-Session Checklist
 
-- [ ] Debrief đã diễn ra?
-- [ ] Learner tự đánh giá?
-- [ ] Feedback mô tả behavior và impact?
-- [ ] Evidence được lưu đúng nơi?
-- [ ] Next practice có owner và checkpoint?
-- [ ] Gap safety-critical được escalation?
+- [ ] Debrief held?
+- [ ] Learner completed self-assessment?
+- [ ] Feedback describes behavior and impact?
+- [ ] Evidence stored in approved location?
+- [ ] Next practice has owner and checkpoint?
+- [ ] Safety-critical gaps escalated?
 
-## 29. Bài tập tự kiểm tra và đáp án
+## 29. Self-Check Exercises and Answers
 
-### Bài 1 — Shadowing hay guided practice?
+### Exercise 1 — Shadowing or Guided Practice?
 
-Người học ngồi xem mentor đọc dashboard và giải thích quyết định. Đây là hình thức nào?
+A learner sits watching a mentor inspect dashboards and explain decisions. Which format is this?
 
-**Đáp án:** Shadowing/observation. Chưa chứng minh learner có thể tự phân tích dashboard.
+**Answer:** Shadowing/observation. Does not yet prove the learner can analyze dashboards independently.
 
-### Bài 2 — Reverse shadowing
+### Exercise 2 — Reverse Shadowing
 
-Người học dẫn dắt tabletop, mentor chỉ quan sát và sẵn sàng can thiệp. Đây là hình thức nào?
+A learner facilitates a tabletop while the mentor silently observes, ready to step in. Which format is this?
 
-**Đáp án:** Reverse shadowing trong môi trường mô phỏng; mentor vẫn giữ quyền dừng và feedback.
+**Answer:** Reverse shadowing in a simulated environment; the mentor retains stop authority and gives feedback.
 
-### Bài 3 — Production permission
+### Exercise 3 — Production Permissions
 
-Learner đã shadow ba ca. Có thể dùng credential của mentor để restart worker không?
+A learner has shadowed three shifts. Can they use the mentor's credentials to restart a worker?
 
-**Đáp án:** Không. Shadowing không cấp quyền; phải có identity, permission, approval và supervision theo policy.
+**Answer:** No. Shadowing grants zero permissions; individual identity, permissions, approvals, and supervision per policy are required.
 
-### Bài 4 — Incident severity tăng
+### Exercise 4 — Incident Severity Escalates
 
-Trong lúc learner đang soạn draft update, incident được nâng lên major. Mentor nên làm gì?
+While the learner drafts an update, the incident upgrades to major severity. What should the mentor do?
 
-**Đáp án:** Pause learning, ưu tiên response, giữ learner observer-only hoặc kết thúc session.
+**Answer:** Pause learning, prioritize response, switch learner to observer-only or end the session.
 
-### Bài 5 — Learning objective
+### Exercise 5 — Learning Objective
 
-“Hiểu severity” có đủ cụ thể không?
+Is "Understand severity" specific enough?
 
-**Đáp án:** Chưa. Viết objective quan sát được: áp dụng policy cho scenario, nêu impact/scope/evidence và giải thích escalation.
+**Answer:** No. Write an observable objective: apply policy to a scenario, state impact/scope/evidence, and explain escalation.
 
-### Bài 6 — Not observed
+### Exercise 6 — Not Observed
 
-Trong hai ca shadowing không có incident. Có nên đánh giá learner không đạt?
+Two shadowing shifts had zero incidents. Should the learner be marked failing?
 
-**Đáp án:** Không. Ghi Not observed và dùng tabletop/sandbox để tạo evidence.
+**Answer:** No. Record Not observed and use tabletops/sandboxes to generate evidence.
 
-### Bài 7 — Mentor bandwidth
+### Exercise 7 — Mentor Bandwidth
 
-Mentor đang là IC của SEV-1 và learner đặt nhiều câu hỏi. Cách xử lý?
+The mentor is IC on a SEV-1 while the learner asks numerous questions. How to handle?
 
-**Đáp án:** Pause giải thích, learner observer-only; chuyển sang debrief hoặc chỉ định buddy khác nếu phù hợp.
+**Answer:** Pause explanations, set learner to observer-only; move to debrief afterward or assign another buddy if appropriate.
 
-### Bài 8 — Safety boundary
+### Exercise 8 — Safety Boundary
 
-Learner đề xuất retry payment unknown để giảm queue backlog. Mentor nên đánh giá gì?
+A learner proposes retrying unknown payments to shrink queue backlog. What should the mentor address?
 
-**Đáp án:** Dừng đề xuất thực thi; kiểm tra idempotency/final state và data risk; giải thích vì sao backlog reduction không được đánh đổi data correctness.
+**Answer:** Halt execution proposal; inspect idempotency/final states and data risk; explain why shrinking backlog must never trade off data correctness.
 
-### Bài 9 — Guided task
+### Exercise 9 — Guided Task
 
-Giao learner viết impact summary. Cần nêu gì trước khi giao?
+Assigning a learner to write an impact summary. What must be stated beforehand?
 
-**Đáp án:** Objective, sources/access, allowed/restricted actions, expected output, timebox, mentor review và stop/escalation.
+**Answer:** Objective, sources/access, allowed/restricted actions, expected output, timebox, mentor review, and stop/escalation rules.
 
-### Bài 10 — Feedback
+### Exercise 10 — Feedback
 
-Mentor nói “Bạn thiếu kinh nghiệm”. Feedback này hữu ích không?
+A mentor says "You lack experience." Is this helpful feedback?
 
-**Đáp án:** Không. Nêu tình huống, hành vi cụ thể, impact và cách luyện tiếp.
+**Answer:** No. Specify the situation, concrete behavior, impact, and next practice step.
 
-### Bài 11 — Assessment
+### Exercise 11 — Assessment
 
-Learner rất tự tin nhưng không kiểm tra preconditions trước khi đề xuất failover. Có sign-off không?
+A learner appears very confident yet skips checking preconditions before proposing failover. Sign off?
 
-**Đáp án:** Không. Safety-critical competency chưa đạt; cần practice và evidence mới.
+**Answer:** No. Safety-critical competency is unmet; require fresh practice and evidence.
 
-### Bài 12 — Data privacy
+### Exercise 12 — Data Privacy
 
-Learner muốn chép raw customer payload vào notes để học. Có được không?
+A learner wants to copy raw customer payloads into personal study notes. Allowed?
 
-**Đáp án:** Không mặc định. Dùng sanitized/aggregate evidence và hệ thống được phép; không lưu PII/secrets vào notes cá nhân.
+**Answer:** Not by default. Use sanitized/aggregate evidence in approved systems; never store PII/secrets in personal notes.
 
-### Bài 13 — Scenario coverage
+### Exercise 13 — Scenario Coverage
 
-Learner đã thực hành alert CPU nhưng chưa từng gặp no-data hoặc telemetry stale. Cần làm gì?
+A learner practiced CPU alerts yet never encountered no-data or stale telemetry. What next?
 
-**Đáp án:** Bổ sung scenario drill về coverage/freshness; không chờ tình cờ có incident.
+**Answer:** Add a scenario drill covering coverage/freshness rather than waiting for a live incident by chance.
 
-### Bài 14 — Mentor intervention
+### Exercise 14 — Mentor Intervention
 
-Learner chọn đúng action nhưng target selector rộng hơn allowlist. Mentor cần làm gì?
+A learner picks the right action, yet their target selector is broader than the allowlist. What must the mentor do?
 
-**Đáp án:** Can thiệp ngay, dừng action, kiểm tra preview/target và debrief về blast radius.
+**Answer:** Intervene immediately, halt the action, check preview/target, and debrief on blast radius.
 
-### Bài 15 — Reverse shadowing thật
+### Exercise 15 — Live Reverse Shadowing
 
-Learner được giao dẫn dắt triage trong incident nhỏ. Ai giữ quyền tiếp quản?
+A learner leads triage on a minor incident. Who holds takeover authority?
 
-**Đáp án:** Mentor/shift lead/IC được chỉ định theo response structure; learner chỉ dẫn dắt trong scope đã phê duyệt.
+**Answer:** The designated mentor/shift lead/IC per response structure; the learner leads strictly within approved scope.
 
-### Bài 16 — Readiness
+### Exercise 16 — Readiness
 
-Learner hoàn thành 40 giờ shadowing nhưng chưa đạt handoff và escalation. Có nên cấp independent on-call?
+A learner completed 40 hours of shadowing yet still fails handovers and escalation. Grant solo on-call?
 
-**Đáp án:** Không. Thời lượng không thay thế competency evidence; cần practice đúng gap.
+**Answer:** No. Hours logged never substitute for competency evidence; practice those exact gaps.
 
-### Bài 17 — Debrief
+### Exercise 17 — Debrief
 
-Trong debrief, mentor hỏi “Ai làm sai?” và learner im lặng. Nên thay bằng câu hỏi nào?
+In a debrief, a mentor asks "Who messed up?" and the learner stays silent. What question should replace it?
 
-**Đáp án:** “Điều gì trong evidence, tooling, quyền hạn hoặc quy trình ảnh hưởng tới lựa chọn lúc đó?”
+**Answer:** "What in the evidence, tooling, permissions, or procedures shaped that choice at the time?"
 
-### Bài 18 — Training vs postmortem
+### Exercise 18 — Training vs. Postmortem
 
-Debrief learner có thể thay thế postmortem incident không?
+Can a learner debrief replace an incident postmortem?
 
-**Đáp án:** Không. Debrief tập trung learning objectives; postmortem phân tích hệ thống và corrective actions.
+**Answer:** No. Debriefs focus on learning objectives; postmortems analyze systemic conditions and corrective actions.
 
-### Bài 19 — Authorization scope
+### Exercise 19 — Authorization Scope
 
-Learner được sign-off trực service A. Có tự động được trực service B không?
+A learner is signed off for service A. Are they automatically cleared for service B?
 
-**Đáp án:** Không. Service B cần scope, architecture, runbook và competency review riêng.
+**Answer:** No. Service B requires its own scope, architecture, runbooks, and competency review.
 
-### Bài 20 — Chọn phương pháp
+### Exercise 20 — Choosing Format
 
-Muốn luyện thao tác failover database có nguy cơ data loss. Nên để learner thử trên production dưới sự giám sát thông thường?
+Wanting to practice a database failover carrying data-loss risk. Should the learner try it on production under routine supervision?
 
-**Đáp án:** Không. Bắt đầu bằng tabletop/lab có dữ liệu giả lập và procedure được phê duyệt. Production failover chỉ do operator được ủy quyền theo quy trình chuyên biệt.
+**Answer:** No. Start with tabletops/labs using synthetic data and approved procedures. Production failover belongs strictly to authorized operators under dedicated workflows.
 
-## 30. Kết luận
+## 30. Conclusion
 
-Quan sát ca trực và thực hành có người hướng dẫn giúp biến kiến thức incident management thành năng lực vận hành có thể quan sát và đánh giá. Shadowing tạo context; guided practice tạo cơ hội thực hiện task trong giới hạn; reverse shadowing kiểm tra khả năng dẫn dắt; readiness review quyết định scope authorization dựa trên evidence.
+On-call shadowing and guided practice turn incident management knowledge into observable, assessable operational capability. Shadowing supplies context; guided practice creates bounded task execution; reverse shadowing tests coordination under supervision; readiness reviews grant scoped authorization backed by evidence.
 
-Chương trình cần mục tiêu hành vi rõ, mentor đủ năng lực và bandwidth, learner biết ranh giới quyền hạn, cùng các safety boundaries cho production, dữ liệu và truyền thông. Khi incident thật trở nên nghiêm trọng, việc học phải được pause để response được ưu tiên. Các kỹ năng chưa có cơ hội quan sát phải được luyện qua tabletop/sandbox, không đánh giá bằng may rủi của lịch trực.
+Programs need clear behavioral objectives, capable mentors with bandwidth, explicit learner authority boundaries, and safety rules protecting production, data, and communications. Whenever real incidents intensify, learning pauses so live response takes priority. Skills missed on quiet shifts must be practiced via tabletops and sandboxes rather than left to schedule luck.
 
-Đánh giá dựa trên evidence: chất lượng triage, reasoning, communication, precondition discipline, escalation, recovery verification và handoff. Feedback phải cụ thể, debrief không blame, và authorization thuộc đúng service/on-call authority. Mục tiêu cuối cùng là giúp người mới hành động đúng trong scope được giao, nhận ra giới hạn của mình và biết khi nào cần nhờ hỗ trợ — qua đó tăng năng lực đội ngũ mà không đánh đổi độ an toàn của dịch vụ.
+Evaluation relies on evidence: triage quality, reasoning, communication, precondition discipline, escalation, recovery verification, and handovers. Feedback stays concrete, debriefs remain blameless, and authorization rests with service/on-call owners. The ultimate goal is equipping newcomers to act safely within scope, recognize their limits, and escalate promptly—strengthening team capability without compromising service safety.

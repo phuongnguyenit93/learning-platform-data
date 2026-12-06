@@ -1,114 +1,114 @@
-# Phân biệt xác thực ứng dụng với xác thực người dùng cuối
+# Distinguishing Application Authentication from End-User Authentication
 
-## 1. Mục tiêu bài học
+## 1. Lesson Objectives
 
-Trong hệ thống Java dùng **Spring Vault** và **HashiCorp Vault**, hai câu hỏi thường xuất hiện cùng lúc:
+In Java systems using **Spring Vault** and **HashiCorp Vault**, two questions often arise at the same time:
 
-- **Ai đang gọi API của ứng dụng?** Ví dụ, người dùng Alice gửi JWT để truy cập API thanh toán.
-- **Ứng dụng nào đang gọi Vault?** Ví dụ, service `payments-api` chạy trong Kubernetes cần đọc khóa kết nối cổng thanh toán.
+- **Who is calling the application's API?** For example, user Alice sends a JWT to access a payments API.
+- **Which application is calling Vault?** For example, the `payments-api` service running in Kubernetes needs to read a payment-gateway connection key.
 
-Đó là **hai luồng xác thực khác nhau**, có chủ thể, credential, điểm kiểm tra và chính sách cấp quyền khác nhau. Kết quả đăng nhập hợp lệ của người dùng không tự tạo quyền đọc secret trong Vault; một ứng dụng có quyền đọc secret trong Vault cũng không đồng nghĩa mọi người dùng của ứng dụng đều được thực hiện mọi chức năng.
+These are **two separate authentication flows**, with different principals, credentials, verification points, and authorization policies. A user's valid login does not automatically grant permission to read secrets in Vault; conversely, an application holding permission to read secrets in Vault does not mean every user of that application is allowed to execute every feature.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt xác thực (*authentication*) với phân quyền (*authorization*) ở cả API và Vault.
-2. Xác định danh tính **workload/service** và danh tính **người dùng cuối** trong sơ đồ yêu cầu.
-3. Giải thích vai trò của JWT/OIDC, Kubernetes ServiceAccount, AppRole và Vault token.
-4. Tích hợp `VaultTemplate` vào luồng phía máy chủ mà không chuyển token Vault cho trình duyệt.
-5. Thiết kế kiểm thử chứng minh hai lớp xác thực, phân quyền hoạt động độc lập.
+1. Distinguish *authentication* from *authorization* at both the API layer and Vault.
+2. Identify **workload/service** identity and **end-user** identity in a request diagram.
+3. Explain the roles of JWT/OIDC, Kubernetes ServiceAccounts, AppRole, and Vault tokens.
+4. Integrate `VaultTemplate` into server-side flows without ever passing Vault tokens to browsers.
+5. Design tests proving that both authentication and authorization layers operate independently.
 
-**Ngữ cảnh module SPRING_VAULT:** ứng dụng Java truy cập secret qua `VaultTemplate`, xác thực theo workload và policy của Vault; bài này đặt nền tảng cho các chủ đề KV secrets, vòng đời token/lease, Transit encryption, PKI, xử lý lỗi và kiểm thử tích hợp sau đó.
+**SPRING_VAULT module context:** Java applications access secrets via `VaultTemplate`, authenticating by workload and Vault policies; this lesson sets the foundation for subsequent topics on KV secrets, token/lease lifecycles, Transit encryption, PKI, error handling, and integration testing.
 
-## 2. Bốn khái niệm cần tách bạch
+## 2. Four Concepts to Keep Separate
 
-| Khái niệm | Câu hỏi | Ví dụ |
+| Concept | Question | Example |
 | --- | --- | --- |
-| Xác thực người dùng cuối | Người đang sử dụng chức năng này là ai? | OIDC provider cấp JWT cho Alice |
-| Phân quyền người dùng cuối | Alice được gọi chức năng nào và thao tác trên tài nguyên của ai? | Alice có scope `payments:read` và thuộc đúng tenant |
-| Xác thực ứng dụng/workload | Tiến trình đang yêu cầu secret là service nào? | Pod sử dụng Kubernetes ServiceAccount `payments-api` để đăng nhập Vault |
-| Phân quyền ứng dụng tại Vault | Workload đó được gọi API/path nào của Vault? | Vault ACL chỉ cho phép `read` trên `secret/data/apps/payments` |
+| End-user authentication | Who is using this feature? | OIDC provider issues a JWT to Alice |
+| End-user authorization | Which features may Alice call, and whose resources may she touch? | Alice has scope `payments:read` and belongs to the right tenant |
+| Application/workload authentication | Which service process is requesting the secret? | Pod uses Kubernetes ServiceAccount `payments-api` to log in to Vault |
+| Application authorization in Vault | Which Vault APIs/paths may that workload call? | Vault ACL permits only `read` on `secret/data/apps/payments` |
 
-**Authentication** xác minh danh tính người gọi. **Authorization** quyết định thao tác được phép dựa trên danh tính và chính sách. Ở Vault, xác thực thành công thường dẫn đến việc có **Vault token** gắn policy; mọi yêu cầu tiếp theo dùng token ấy để Vault kiểm tra capability trên API path cụ thể.
+**Authentication** verifies the caller's identity. **Authorization** decides which actions are allowed based on identity and policy. In Vault, successful authentication typically yields a **Vault token** with attached policies; every subsequent call sends that token so Vault can evaluate capabilities on the specific API path.
 
-Không nên nhầm:
+Do not confuse:
 
-- **JWT của người dùng:** do nhà cung cấp danh tính phát hành để gọi API của ứng dụng; API có nhiệm vụ xác thực chữ ký, issuer, expiry và các điều kiện áp dụng.
-- **Credential của workload:** ví dụ JWT ServiceAccount Kubernetes hoặc thông tin AppRole; dùng để chứng minh danh tính tiến trình khi đăng nhập Vault.
-- **Vault token:** credential do Vault cấp (hoặc đã được cấp trước), được Spring Vault dùng cho các yêu cầu gọi Vault; nó có policy, thời hạn và có thể bị thu hồi.
-- **Vault lease:** cơ chế vòng đời của nhiều secret động, tách khỏi thời hạn của token; gia hạn hay thu hồi secret động cần xử lý theo cơ chế lease tương ứng.
+- **User JWT:** issued by an identity provider for calling the application's API; the API verifies signature, issuer, expiry, and applicable claims.
+- **Workload credential:** such as a Kubernetes ServiceAccount JWT or AppRole credentials; proves process identity when logging in to Vault.
+- **Vault token:** credential issued by Vault (or pre-issued), used by Spring Vault for Vault requests; it carries policies, a lifetime, and can be revoked.
+- **Vault lease:** lifecycle mechanism for many dynamic secrets, separate from token lifetime; renewing or revoking dynamic secrets must follow the corresponding lease mechanism.
 
-Cả JWT người dùng và JWT Kubernetes đều có thể là chuỗi theo định dạng JWT, nhưng **mục đích, issuer, audience, nơi xác minh và quyền được suy ra hoàn toàn khác nhau**. Không suy luận hai token có thể thay thế cho nhau chỉ vì hình thức giống nhau.
+Both a user JWT and a Kubernetes JWT may be strings in JWT format, yet their **purpose, issuer, audience, verification point, and derived permissions are completely different**. Never treat the two tokens as interchangeable merely because they share a format.
 
-## 3. Kiến trúc: hai lớp tin cậy, hai quyết định độc lập
+## 3. Architecture: Two Trust Layers, Two Independent Decisions
 
-Giả sử `payments-api` phục vụ endpoint xem trạng thái cấu hình thanh toán. Ứng dụng cần đọc secret từ KV v2 của Vault để kiểm tra kết nối cổng thanh toán. Người dùng không cần và không được nhìn thấy secret này.
+Suppose `payments-api` serves an endpoint to check payment configuration status. The application needs to read a secret from Vault KV v2 to verify payment-gateway connectivity. The end user neither needs nor must ever see this secret.
 
 ~~~mermaid
 sequenceDiagram
-    actor U as Người dùng cuối
+    actor U as End User
     participant IdP as OIDC Identity Provider
     participant API as Spring Boot payments-api
     participant Auth as Spring Security
     participant V as Vault
-    U->>IdP: Đăng nhập
-    IdP-->>U: Access token JWT dành cho API
+    U->>IdP: Log in
+    IdP-->>U: Access token JWT for API
     U->>API: GET /api/payments/status + Bearer JWT
-    API->>Auth: Xác thực JWT và kiểm tra scope/quyền
-    alt JWT thiếu, sai hoặc không đủ quyền
-        Auth-->>U: HTTP 401 hoặc 403 từ API
-    else JWT và quyền ứng dụng hợp lệ
-        Auth-->>API: Cho thực thi controller
-        Note over API,V: VaultTemplate dùng danh tính của workload
-        API->>V: Đăng nhập Vault (nếu cần cấp/đổi Vault token)
-        V-->>API: Vault token gắn ACL policy
-        API->>V: GET KV v2 với Vault token của service
-        alt Vault ACL cho phép
-            V-->>API: Secret cho tiến trình máy chủ
-            API-->>U: HTTP 200, chỉ dữ liệu API được phép công khai
-        else Vault ACL từ chối
-            V-->>API: HTTP 403 từ Vault
-            API-->>U: Lỗi phụ thuộc dịch vụ theo hợp đồng API
+    API->>Auth: Authenticate JWT and check scope/permissions
+    alt Missing, invalid, or under-privileged JWT
+        Auth-->>U: HTTP 401 or 403 from API
+    else Valid JWT and application permissions
+        Auth-->>API: Allow controller execution
+        Note over API,V: VaultTemplate uses the workload's identity
+        API->>V: Log in to Vault (if Vault token needs issuance/replacement)
+        V-->>API: Vault token with ACL policies
+        API->>V: GET KV v2 with service's Vault token
+        alt Vault ACL permits
+            V-->>API: Secret for server process
+            API-->>U: HTTP 200, exposing only API-permitted data
+        else Vault ACL denies
+            V-->>API: HTTP 403 from Vault
+            API-->>U: Service dependency error per API contract
         end
     end
 ~~~
 
-Sơ đồ thể hiện hai điểm kiểm tra:
+The diagram highlights two checkpoints:
 
-1. **Biên client → ứng dụng:** Spring Security (hoặc lớp bảo mật tương đương) kiểm tra token người dùng và quyền truy cập nghiệp vụ. Endpoint bị từ chối thì không chạy phần mã đọc Vault.
-2. **Biên ứng dụng → Vault:** Spring Vault gửi Vault token đại diện **workload**, Vault kiểm tra token cùng policy và đường dẫn API được gọi. Vault không mặc định biết Alice là ai chỉ vì Alice là người kích hoạt HTTP request.
+1. **Client -> application boundary:** Spring Security (or equivalent security layer) validates the user's token and business permissions. Rejected requests never reach the Vault-reading code.
+2. **Application -> Vault boundary:** Spring Vault sends a Vault token representing the **workload**, and Vault checks that token against its policies and the target API path. Vault does not automatically know who Alice is just because Alice triggered the HTTP request.
 
-Thành công ở biên thứ nhất **không bảo đảm** thành công ở biên thứ hai. Ngược lại, Vault cho phép `payments-api` đọc secret cũng **không cho phép** bỏ qua kiểm tra quyền trong Spring Security.
+Passing the first boundary **does not guarantee** passing the second. Conversely, Vault allowing `payments-api` to read a secret **never justifies** skipping authorization checks in Spring Security.
 
-## 4. So sánh cụ thể hai loại xác thực
+## 4. Direct Comparison of the Two Authentication Flows
 
-| Tiêu chí | Xác thực ứng dụng tới Vault | Xác thực người dùng cuối tới API |
+| Criterion | Application-to-Vault authentication | End-user-to-API authentication |
 | --- | --- | --- |
-| Chủ thể | Service, Pod, job, máy chủ, CI workload | Cá nhân sử dụng web/mobile/CLI |
-| Điểm vào | Vault auth method | API gateway, backend, Spring Security |
-| Credential ban đầu | Kubernetes ServiceAccount JWT, AppRole, cloud IAM hoặc phương thức khác | OIDC/OAuth 2.0 access token, session hoặc cơ chế người dùng được chọn |
-| Bên xác minh | Vault và hệ thống tin cậy được cấu hình cho auth method | API hoặc IdP/authorization server theo mô hình ứng dụng |
-| Credential dùng cho thao tác | Vault token do Vault quản lý | Bearer access token của API, session cookie, v.v. |
-| Quyền được kiểm tra | Vault ACL policy trên `secret/data/...`, `transit/...`, `pki/...` | Scope, role, quyền sở hữu dữ liệu, tenant, nghiệp vụ |
-| Vòng đời | TTL, renewal/revocation của Vault token và lease secret khi có | Expiry, refresh, logout/revocation theo hệ thống danh tính |
-| Mục tiêu | Cho workload sử dụng tài nguyên Vault được cấp | Cho người dùng thực hiện chức năng ứng dụng được cấp |
+| Principal | Service, Pod, job, host, CI workload | Person using web/mobile/CLI |
+| Entry point | Vault auth method | API gateway, backend, Spring Security |
+| Initial credential | Kubernetes ServiceAccount JWT, AppRole, cloud IAM, or other method | OIDC/OAuth 2.0 access token, session, or user-facing auth mechanism |
+| Verifier | Vault and the trusted system configured for the auth method | API or IdP/authorization server per application model |
+| Operational credential | Vault-managed Vault token | API Bearer access token, session cookie, etc. |
+| Checked permissions | Vault ACL policies on `secret/data/...`, `transit/...`, `pki/...` | Scopes, roles, data ownership, tenant, business rules |
+| Lifecycle | Vault token TTL, renewal/revocation, and secret leases where present | Expiry, refresh, logout/revocation per identity provider |
+| Goal | Enable the workload to use granted Vault resources | Enable the user to perform authorized application actions |
 
-Một hệ thống có thể dùng OIDC/JWT **để Vault trực tiếp xác thực người dùng**, chẳng hạn khi nhân viên thao tác Vault UI hoặc CLI. Trường hợp đó là một luồng Vault auth dành cho người dùng, khác với JWT mà ứng dụng nhận để bảo vệ API. Cần cấu hình rõ role, audience, issuer, claim mapping và policy tại mỗi bên; không tự coi chúng là cùng một phiên đăng nhập.
+A system may also use OIDC/JWT **for Vault to authenticate human users directly**, such as staff accessing the Vault UI or CLI. That is a human-oriented Vault auth flow, distinct from the JWT an application receives to protect its own API. Configure roles, audiences, issuers, claim mappings, and policies explicitly on each side; never treat them as the same login session.
 
-## 5. Workload đăng nhập Vault bằng cách nào?
+## 5. How Does a Workload Log In to Vault?
 
-Để tránh lưu một Vault token có tuổi thọ rất dài trong source code, ứng dụng thường lấy Vault token từ phương thức xác thực phù hợp môi trường.
+To avoid storing an overly long-lived Vault token in source code, an application typically acquires a Vault token through an auth method suited to its runtime environment.
 
-### 5.1. Kubernetes authentication
+### 5.1. Kubernetes Authentication
 
-Một mô hình thông dụng:
+A common pattern:
 
-1. Pod `payments-api` chạy dưới ServiceAccount riêng, ví dụ `payments-api` trong namespace `production`.
-2. Workload cung cấp JWT ServiceAccount cho Vault Kubernetes auth method.
-3. Vault xác minh JWT theo cấu hình và kiểm tra ràng buộc của Vault role: tên ServiceAccount, namespace cùng các giới hạn được cấu hình.
-4. Vault trả về Vault token kèm policy `payments-secret-read`.
-5. Spring Vault dùng token đó khi đọc KV v2; vòng đời token phải được quản lý phù hợp.
+1. The `payments-api` Pod runs under a dedicated ServiceAccount, such as `payments-api` in namespace `production`.
+2. The workload presents its ServiceAccount JWT to Vault's Kubernetes auth method.
+3. Vault verifies the JWT per configuration and checks the Vault role's bindings: ServiceAccount name, namespace, and any configured constraints.
+4. Vault returns a Vault token carrying policy `payments-secret-read`.
+5. Spring Vault uses that token when reading KV v2; token lifecycle must be managed appropriately.
 
-Ví dụ lệnh cấu hình **Vault role** (giả định quản trị viên đã bật và cấu hình đúng Kubernetes auth method, gồm thông tin cluster/reviewer cần thiết):
+Example command configuring a **Vault role** (assuming an administrator has already enabled and properly configured the Kubernetes auth method, including cluster/reviewer settings):
 
 ~~~bash
 vault write auth/kubernetes/role/payments-api \
@@ -118,25 +118,25 @@ vault write auth/kubernetes/role/payments-api \
   ttl="1h"
 ~~~
 
-Lệnh trên tạo **vai trò xác thực**: nó ràng buộc danh tính Kubernetes với policy Vault; bản thân nó không tạo ServiceAccount và không cấu hình kết nối Vault với Kubernetes. Trong triển khai thật, ưu tiên danh tính workload riêng cho mỗi service, xác minh audience và các ràng buộc phù hợp với phiên bản Vault/Kubernetes.
+This command creates an **authentication role**: it binds Kubernetes identity to a Vault policy; by itself it does not create the ServiceAccount or configure Vault-to-Kubernetes connectivity. In real deployments, prefer a dedicated workload identity per service, verify audience, and apply bindings matching your Vault/Kubernetes versions.
 
-### 5.2. AppRole authentication
+### 5.2. AppRole Authentication
 
-Trong môi trường máy chủ hoặc automation phù hợp, một workload có thể dùng **AppRole** với `role_id` và `secret_id` để đăng nhập `auth/approle/login`. Các giá trị này phải được phân phối qua kênh an toàn, giới hạn số lần dùng/TTL khi phù hợp; không commit `secret_id` vào Git.
+In suitable host or automation environments, a workload can use **AppRole** with `role_id` and `secret_id` to log in at `auth/approle/login`. Distribute these values over a secure channel, limit use counts/TTL where appropriate, and never commit `secret_id` to Git.
 
-### 5.3. Token tĩnh trong phòng lab
+### 5.3. Static Tokens in a Lab Setting
 
-Trong bài thực hành đơn giản có thể tạo Vault token ngắn hạn rồi truyền qua biến môi trường cho tiến trình Java để minh họa rõ hai lớp xác thực. Đây là **cách mô phỏng**, không phải thiết kế quản lý workload token cho production. Trong production cần chọn auth method, session/renewal và rotation phù hợp; có thể tích hợp qua Spring Vault hoặc cơ chế hỗ trợ tương ứng của Spring Cloud Vault.
+In a simple practice exercise, you can mint a short-lived Vault token and pass it via an environment variable to the Java process to clearly demonstrate both authentication layers. This is a **simulation technique**, not a production workload-token design. In production, select the appropriate auth method, session/renewal handling, and rotation; integrate via Spring Vault or corresponding Spring Cloud Vault support.
 
-## 6. Phân quyền Vault cho chính workload
+## 6. Authorizing the Workload Itself in Vault
 
-Bài lab giả định mount KV v2 tên `secret/`, với một secret tại key `apps/payments`. Khi Vault API truy cập **nội dung** KV v2, path thực tế là:
+The lab assumes a KV v2 mount named `secret/`, with a secret at key `apps/payments`. When the Vault API reads KV v2 **contents**, the actual path is:
 
 ~~~text
 /v1/secret/data/apps/payments
 ~~~
 
-Policy ACL chỉ cho phép workload đọc đúng path đó:
+An ACL policy allowing the workload to read only that path:
 
 ~~~hcl
 path "secret/data/apps/payments" {
@@ -144,21 +144,21 @@ path "secret/data/apps/payments" {
 }
 ~~~
 
-Nguyên tắc này có ba hệ quả:
+This rule has three implications:
 
-- Service chỉ đọc nội dung secret ở `apps/payments`; policy này không cấp `create` hoặc `update`.
-- Path ACL chứa phân đoạn **`data/`** của KV v2. Chỉ viết `secret/apps/payments` là sai đối với API dữ liệu của KV v2.
-- `read` trên `secret/data/apps/payments` không tự cấp `list` trên `secret/metadata/...`, cũng không cấp quyền gọi Transit encryption hoặc PKI.
+- The service can only read the secret contents at `apps/payments`; this policy grants neither `create` nor `update`.
+- The ACL path includes KV v2's **`data/`** segment. Writing only `secret/apps/payments` is wrong for the KV v2 data API.
+- `read` on `secret/data/apps/payments` does not grant `list` on `secret/metadata/...`, nor permission to call Transit encryption or PKI.
 
-Một token ứng dụng gắn policy đó được phép đọc secret cho **tiến trình service**. Không chuyển token ứng dụng hoặc giá trị secret ra response, JavaScript trên trình duyệt, mobile app hay URL.
+An application token bound to this policy is permitted to read secrets for **the service process**. Never return the application token or raw secret values in responses, browser JavaScript, mobile apps, or URLs.
 
-## 7. Tích hợp Spring Security và VaultTemplate
+## 7. Integrating Spring Security and `VaultTemplate`
 
-Ví dụ sau dùng Spring Boot với Spring Security OAuth2 Resource Server để xác thực JWT người dùng, và Spring Vault để đọc secret bằng Vault token của **ứng dụng**. Hai phần cấu hình có nhiệm vụ riêng.
+The following example uses Spring Boot with Spring Security OAuth2 Resource Server to authenticate the user's JWT, and Spring Vault to read secrets using **the application's** Vault token. Each configuration block has a distinct job.
 
-### 7.1. Spring Security xác thực người dùng
+### 7.1. Spring Security Authenticates the User
 
-Giả sử JWT do IdP tin cậy phát hành, trong claim `scope` có giá trị `payments:read`. Spring Security có thể ánh xạ scope thành authority `SCOPE_payments:read` theo cấu hình mặc định.
+Suppose the trusted IdP issues a JWT containing `payments:read` in the `scope` claim. Spring Security maps that scope to authority `SCOPE_payments:read` under default configuration.
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -185,7 +185,7 @@ public class ApiSecurityConfig {
 }
 ~~~
 
-Ví dụ cần dependency OAuth2 Resource Server và cấu hình JWT decoder. Khi dùng issuer discovery, cấu hình một issuer thực sự tin cậy; địa chỉ dưới đây chỉ minh họa, phải thay bằng IdP đang sử dụng:
+This example requires the OAuth2 Resource Server dependency and JWT decoder configuration. When using issuer discovery, configure a genuinely trusted issuer; the address below is illustrative only and must be replaced with your active IdP:
 
 ~~~yaml
 spring:
@@ -196,11 +196,11 @@ spring:
           issuer-uri: https://idp.example.test/realms/demo
 ~~~
 
-Trong production, xác minh thêm audience dự kiến của API và chính sách claim/tenant theo yêu cầu hệ thống. Kiểm tra scope chỉ là **một lớp**; với tài nguyên cá nhân hoặc nhiều tenant, backend còn phải kiểm tra quyền sở hữu dữ liệu, không suy ra quyền chỉ từ một scope chung.
+In production, also verify the API's expected audience and claim/tenant policies per system requirements. Scope checking is only **one layer**; for personal or multi-tenant resources, the backend must also enforce data ownership rather than inferring access solely from a broad scope.
 
-### 7.2. VaultTemplate dùng danh tính của ứng dụng
+### 7.2. `VaultTemplate` Uses the Application's Identity
 
-Trong phòng lab, cấu hình `VaultTemplate` bằng **Vault token của service**, cung cấp qua `VAULT_APP_TOKEN`. Token này không lấy từ header `Authorization` do người dùng gửi.
+In the lab, configure `VaultTemplate` with the **service's Vault token**, supplied via `VAULT_APP_TOKEN`. This token never comes from the `Authorization` header sent by the user.
 
 ~~~java
 import java.net.URI;
@@ -233,11 +233,11 @@ public class VaultClientConfig {
 }
 ~~~
 
-`TokenAuthentication` minh họa cách truyền token ở bước học. Khi triển khai thực tế, lựa chọn `ClientAuthentication` thích hợp cho workload và cơ chế quản lý phiên/token tương ứng để tránh phụ thuộc vào token tĩnh; chỉ cấu hình `VaultTemplate` được sử dụng trong phạm vi service.
+`TokenAuthentication` illustrates passing a token for learning purposes. In real deployments, pick the proper workload `ClientAuthentication` and session/token manager to avoid depending on static tokens; keep `VaultTemplate` scoped strictly within the service layer.
 
-### 7.3. Đọc secret ở máy chủ và trả dữ liệu đã kiểm soát
+### 7.3. Reading the Secret Server-Side and Returning Controlled Data
 
-Giả sử KV v2 chứa field `gateway_key`. Service sau chỉ xác nhận field đó tồn tại, không trả giá trị khóa bí mật:
+Suppose KV v2 holds the `gateway_key` field. The service below confirms only whether that field is present, without returning the secret key value:
 
 ~~~java
 import java.util.Map;
@@ -274,7 +274,7 @@ public class PaymentConfigService {
 }
 ~~~
 
-Controller cung cấp phản hồi nghiệp vụ tối thiểu:
+Controller returning a minimal business response:
 
 ~~~java
 import java.util.Map;
@@ -300,35 +300,35 @@ public class PaymentStatusController {
 }
 ~~~
 
-Luồng khi có yêu cầu hợp lệ:
+Flow on a valid request:
 
-1. `GET /api/payments/status` qua Spring Security: xác minh **JWT người dùng** và authority `SCOPE_payments:read`.
-2. Controller gọi `PaymentConfigService`.
-3. Service gọi `VaultTemplate` với **VAULT_APP_TOKEN** (hoặc token workload được quản lý tự động theo cấu hình thực tế).
-4. Vault áp policy trên `secret/data/apps/payments`.
-5. Ứng dụng chỉ trả về cờ `configured`; không gửi secret hay Vault token cho người dùng.
+1. `GET /api/payments/status` passes through Spring Security: verifies the **user JWT** and `SCOPE_payments:read` authority.
+2. The controller calls `PaymentConfigService`.
+3. The service calls `VaultTemplate` with **VAULT_APP_TOKEN** (or an automatically managed workload token in real setups).
+4. Vault enforces policy on `secret/data/apps/payments`.
+5. The application returns only the `configured` flag; neither the secret nor the Vault token is sent to the user.
 
-Các đoạn Java này mô tả kiến trúc. Để chạy thực tế cần Spring Web, Spring Security, OAuth2 Resource Server, Spring Vault cùng issuer/JWT và Vault server hợp lệ; nếu workload chưa có quyền thì Vault sẽ từ chối yêu cầu dù người dùng đã đăng nhập thành công.
+These Java snippets illustrate the architecture. Running them for real requires Spring Web, Spring Security, OAuth2 Resource Server, Spring Vault, a valid issuer/JWT, and a Vault server; if the workload lacks permission, Vault will reject the call even though the user logged in cleanly.
 
-## 8. Bài thực hành với Vault dev server
+## 8. Hands-On Lab with a Vault Dev Server
 
-Các lệnh dưới đây dành cho **Vault dev server riêng của bài lab**, dùng Bash và Vault CLI đã cài đặt. Không thực hiện trên Vault production và không dùng dữ liệu thật.
+The commands below target **a dedicated lab Vault dev server**, using Bash and an installed Vault CLI. Never run against production Vault and never use real data.
 
-### 8.1. Khởi tạo secret và policy
+### 8.1. Initialize Secret and Policy
 
-Chạy Vault ở terminal thứ nhất:
+Run Vault in the first terminal:
 
 ~~~bash
 vault server -dev -dev-root-token-id=root
 ~~~
 
-Ở terminal thứ hai, dùng root token **chỉ để chuẩn bị** tài nguyên:
+In a second terminal, use the root token **solely to prepare** lab resources:
 
 ~~~bash
 export VAULT_ADDR="http://127.0.0.1:8200"
 export VAULT_TOKEN="root"
 
-# Dev mode thông thường đã có KV v2 ở secret/.
+# Dev mode normally already mounts KV v2 at secret/.
 vault secrets list -detailed
 
 vault kv put -mount=secret apps/payments \
@@ -341,9 +341,9 @@ path "secret/data/apps/payments" {
 HCL
 ~~~
 
-Nếu mount `secret/` không tồn tại, quản trị viên phải tạo KV v2 tại đó trước khi `vault kv put`. Nếu đã tồn tại, cần xác nhận đúng version 2; không bật chồng mount cùng path.
+If the `secret/` mount does not exist, an admin must enable KV v2 there before running `vault kv put`. If it already exists, confirm it is version 2; do not mount twice at the same path.
 
-### 8.2. Tạo token workload và token không có quyền
+### 8.2. Create a Workload Token and an Unprivileged Token
 
 ~~~bash
 APP_VAULT_TOKEN="$(vault token create \
@@ -357,22 +357,22 @@ UNPRIVILEGED_TOKEN="$(vault token create \
   -field=token)"
 ~~~
 
-Trong ví dụ, `APP_VAULT_TOKEN` mô phỏng danh tính đã được Vault xác thực của ứng dụng. Nó **khác** JWT người dùng được gửi vào API Spring Boot. Token `UNPRIVILEGED_TOKEN` giúp chứng minh Vault thực sự thực thi ACL.
+In this example, `APP_VAULT_TOKEN` simulates the application's Vault-authenticated identity. It is **different** from the user JWT sent to the Spring Boot API. `UNPRIVILEGED_TOKEN` proves that Vault genuinely enforces ACLs.
 
-### 8.3. Kiểm chứng ở biên Vault
+### 8.3. Verify at the Vault Boundary
 
 ~~~bash
-# Workload được phép đọc: HTTP 200.
+# Workload permitted to read: HTTP 200.
 curl -sS -o /dev/null -w "app read: %{http_code}\n" \
   -H "X-Vault-Token: $APP_VAULT_TOKEN" \
   "$VAULT_ADDR/v1/secret/data/apps/payments"
 
-# Token không có quyền đọc: HTTP 403.
+# Token without read permission: HTTP 403.
 curl -sS -o /dev/null -w "unprivileged read: %{http_code}\n" \
   -H "X-Vault-Token: $UNPRIVILEGED_TOKEN" \
   "$VAULT_ADDR/v1/secret/data/apps/payments"
 
-# Token ứng dụng không có quyền ghi: HTTP 403.
+# App token without write permission: HTTP 403.
 curl -sS -o /dev/null -w "app write: %{http_code}\n" \
   -X POST \
   -H "X-Vault-Token: $APP_VAULT_TOKEN" \
@@ -381,93 +381,93 @@ curl -sS -o /dev/null -w "app write: %{http_code}\n" \
   "$VAULT_ADDR/v1/secret/data/apps/payments"
 ~~~
 
-Các giá trị kỳ vọng là **200, 403, 403** theo thứ tự. Nếu lần ghi cuối thất bại, dữ liệu secret và số phiên bản phải giữ nguyên. Khi chạy ứng dụng Java trong terminal khác, chuyển token mô phỏng qua biến môi trường:
+Expected HTTP codes are **200, 403, 403** in order. Since the last write fails, the secret data and version number remain unchanged. When running the Java application in another terminal, pass the simulated token via environment variables:
 
 ~~~bash
 export VAULT_ADDR="http://127.0.0.1:8200"
 export VAULT_APP_TOKEN="$APP_VAULT_TOKEN"
 ~~~
 
-Cần có một IdP/JWT test **độc lập** để kiểm tra phía API. Không dùng `APP_VAULT_TOKEN` làm Bearer JWT người dùng.
+You need an **independent** test IdP/JWT to test the API side. Never use `APP_VAULT_TOKEN` as a user Bearer JWT.
 
-### 8.4. Kiểm chứng ở biên API
+### 8.4. Verify at the API Boundary
 
-Sau khi khởi động ứng dụng với cấu hình JWT đúng, thử ba tình huống:
+After starting the application with valid JWT configuration, test three scenarios:
 
 ~~~bash
-# Không có JWT người dùng: kỳ vọng 401 từ Spring Security.
+# No user JWT: expect 401 from Spring Security.
 curl -i http://localhost:8080/api/payments/status
 
-# JWT người dùng hợp lệ nhưng không có payments:read:
-# kỳ vọng 403 từ Spring Security.
+# Valid user JWT without payments:read:
+# expect 403 from Spring Security.
 curl -i \
   -H "Authorization: Bearer <VALID_JWT_WITHOUT_REQUIRED_SCOPE>" \
   http://localhost:8080/api/payments/status
 
-# JWT người dùng hợp lệ, đúng scope và các điều kiện khác:
-# kỳ vọng 200 khi Vault token của service cũng hợp lệ.
+# Valid user JWT with required scope and other conditions:
+# expect 200 when the service's Vault token is also valid.
 curl -i \
   -H "Authorization: Bearer <VALID_JWT_WITH_PAYMENTS_READ_SCOPE>" \
   http://localhost:8080/api/payments/status
 ~~~
 
-Các chuỗi `<...>` là placeholder, phải thay bằng token thử nghiệm thật do **IdP** của môi trường test cấp. Ví dụ không cung cấp cơ chế phát hành JWT giả hoặc bỏ kiểm tra chữ ký; test tích hợp có thể dùng IdP test riêng hoặc cơ chế JWT test được cấu hình kiểm soát.
+The `<...>` strings are placeholders that must be replaced with real test tokens issued by your test environment's **IdP**. This example does not provide fake JWT issuance or disable signature verification; integration tests can use a dedicated test IdP or a controlled test JWT mechanism.
 
-Với endpoint trên, yêu cầu bị Spring Security từ chối sẽ không đi vào controller, nên không cần đọc Vault. Khi ứng dụng đã qua kiểm tra người dùng nhưng Vault token bị revoke/hết hạn hoặc không còn policy, Vault sẽ trả lỗi ở lớp backend; ứng dụng phải xử lý như lỗi phụ thuộc dịch vụ phù hợp và ghi nhận cho vận hành.
+For the endpoint above, requests rejected by Spring Security never enter the controller, so Vault is never read. When a request passes user checks yet the Vault token is revoked, expired, or missing policy, Vault returns an error at the backend layer; the application must handle it as an appropriate service-dependency failure and record it for operations.
 
-## 9. Ma trận kiểm thử hai lớp
+## 9. Two-Layer Test Matrix
 
-| Trường hợp | JWT người dùng | Quyền Vault của service | Kết quả cần quan sát |
+| Case | User JWT | Service Vault permissions | Expected observable outcome |
 | --- | --- | --- | --- |
-| A | Không gửi | Token service hợp lệ | API trả **401**; không gọi Vault |
-| B | Hợp lệ, thiếu `payments:read` | Token service hợp lệ | API trả **403**; không gọi Vault |
-| C | Hợp lệ, đủ `payments:read` | `read` đúng KV path | API trả **200** với dữ liệu an toàn |
-| D | Hợp lệ, đủ `payments:read` | Token service không có `read` | Vault từ chối **403**; API báo lỗi backend theo thiết kế |
-| E | Hợp lệ, đủ `payments:read` | Token service bị revoke/hết hạn | Vault từ chối do token không hợp lệ; API báo lỗi backend theo thiết kế |
-| F | Hợp lệ, đủ scope nhưng sai tenant/tài nguyên | Token service hợp lệ | API phải từ chối theo phân quyền nghiệp vụ trước khi đọc dữ liệu nhạy cảm |
-| G | Hợp lệ, đủ quyền | Vault đọc được nhưng secret/key không tồn tại | Xử lý trạng thái dữ liệu thiếu, không coi là thiếu quyền người dùng |
+| A | Missing | Valid service token | API returns **401**; Vault is not called |
+| B | Valid, missing `payments:read` | Valid service token | API returns **403**; Vault is not called |
+| C | Valid, has `payments:read` | `read` on exact KV path | API returns **200** with safe data |
+| D | Valid, has `payments:read` | Service token lacks `read` | Vault denies with **403**; API reports backend error per design |
+| E | Valid, has `payments:read` | Service token revoked/expired | Vault denies due to invalid token; API reports backend error per design |
+| F | Valid, right scope, wrong tenant/resource | Valid service token | API must deny per business authorization before reading sensitive data |
+| G | Valid, sufficient permissions | Vault readable, yet secret/key missing | Handle missing-data state cleanly; do not treat as missing user permissions |
 
-**Lưu ý về HTTP:** `401`/`403` ở API phản ánh chính sách **API**; `403` từ Vault phản ánh kiểm tra **Vault token/policy**. Backend không nên tự động trả `403` cho người dùng chỉ vì tài khoản workload không được Vault cấp quyền. Đó thường là lỗi cấu hình hay tình trạng vận hành của backend, cần phân loại và giám sát riêng.
+**Note on HTTP codes:** `401`/`403` at the API reflects **API** policy; `403` from Vault reflects **Vault token/policy** evaluation. The backend should not automatically return `403` to the end user simply because the workload account lacked Vault permissions. That is typically a backend config or operational issue requiring separate classification and alerting.
 
-Để tự động hóa, có thể viết kiểm thử tích hợp dùng JWT hợp lệ của test IdP, thay đổi scope và tạo các Vault token có policy khác nhau trên Vault dev/Testcontainers; đếm số lần `VaultTemplate` được gọi ở các trường hợp A/B, đồng thời kiểm tra status và nội dung phản hồi đối với C/D/E. Đảm bảo bài kiểm thử không log giá trị `gateway_key`.
+To automate this, write integration tests using valid JWTs from a test IdP, varying scopes, and minting Vault tokens with different policies on dev Vault/Testcontainers; assert how many times `VaultTemplate` is called in cases A/B, and verify status and response bodies for C/D/E. Ensure tests never log `gateway_key`.
 
-## 10. Các trường hợp dễ nhầm
+## 10. Common Misconceptions
 
-### "Người dùng có JWT hợp lệ, vậy có quyền đọc Vault?"
+### "The user has a valid JWT, so do they have permission to read Vault?"
 
-**Không.** JWT người dùng chỉ cung cấp bằng chứng nhận dạng và các claim để API đánh giá. Vault không mặc định chấp nhận JWT đó. Nếu thật sự cần đăng nhập Vault trực tiếp bằng JWT/OIDC, phải cấu hình Vault auth method và role mapping riêng, kèm policy phù hợp.
+**No.** The user's JWT supplies identity proof and claims for the API to evaluate. Vault does not accept that JWT by default. If Vault genuinely needs to authenticate users directly via JWT/OIDC, configure a dedicated Vault auth method, role mapping, and matching policies.
 
-### "Service có Vault token đọc được tất cả secret, có cần phân quyền API nữa không?"
+### "The service has a Vault token that can read all secrets—do we still need API authorization?"
 
-**Có.** Vault ACL không biết một yêu cầu trong `payments-api` thuộc Alice, Bob hay tenant nào nếu tất cả được xử lý dưới cùng token service. Ứng dụng vẫn phải giới hạn chức năng và dữ liệu theo quyền của từng người dùng. Nên thu hẹp policy Vault của service theo các secret thật sự cần, tránh wildcard cấp rộng.
+**Yes.** Vault ACLs have no idea whether a request inside `payments-api` belongs to Alice, Bob, or which tenant if all requests share one service token. The application must still restrict features and data per user permissions. Narrow the service's Vault policy strictly to needed secrets and avoid broad wildcards.
 
-### "Có thể chuyển nguyên Bearer JWT của người dùng xuống Vault để khỏi xác thực workload?"
+### "Can we just forward the user's Bearer JWT straight to Vault to skip workload auth?"
 
-**Không nên tự động chuyển tiếp.** Bearer JWT API có audience và mục đích dành cho API; Vault chỉ có thể xác minh khi được cấu hình auth method phù hợp. Nếu yêu cầu audit và phân quyền trực tiếp theo người dùng tại Vault, cần thiết kế rõ cơ chế delegated identity/token exchange, claim mapping, Vault policies, hạn sử dụng và cách cách ly từng request. Đó là một kiến trúc khác, không phải hành vi mặc định của `VaultTemplate`.
+**Do not forward blindly.** An API Bearer JWT has an audience and purpose meant for the API; Vault can only verify it if configured with a matching auth method. If per-user auditing and authorization directly inside Vault is required, explicitly design delegated identity/token exchange, claim mapping, Vault policies, lifetimes, and per-request isolation. That is a different architecture, not default `VaultTemplate` behavior.
 
-### "Đăng nhập Vault thành công thì token không bao giờ hết hạn?"
+### "Once Vault login succeeds, does the token never expire?"
 
-**Không.** Vault token có TTL, có thể gia hạn tùy loại và cấu hình, đồng thời có thể bị revoke. Một `VaultTemplate` dùng token tĩnh không tự đảm bảo thay mới token. Nếu dùng dynamic database credential, PKI certificate hoặc các secret có lease, vòng đời lease của secret còn cần được quản lý riêng.
+**No.** Vault tokens have TTLs, may be renewable depending on type and config, and can be revoked. A `VaultTemplate` using a static token does not automatically ensure replacement. When using dynamic database credentials, PKI certificates, or leased secrets, secret lease lifecycles must also be managed separately.
 
-### "Lỗi Vault 403 và API 403 có giống nhau?"
+### "Are a Vault 403 and an API 403 the same?"
 
-Cả hai đều có thể mang mã **403**, nhưng khác lớp và nguyên nhân. Trong log/metric nên ghi rõ nguồn lỗi, Vault path đã được chuẩn hóa, workload/role liên quan và request correlation ID; **không** ghi token, credential, dữ liệu secret, hay các claim nhạy cảm.
+Both carry status code **403**, yet they occur at different layers for different reasons. In logs and metrics, record the error source, normalized Vault path, relevant workload/role, and request correlation ID; **never** log tokens, credentials, secret values, or sensitive claims.
 
-## 11. Câu hỏi và bài tập tự kiểm tra
+## 11. Self-Check Questions and Exercises
 
-1. Nếu Alice không có quyền `payments:read`, nhưng `payments-api` đang sở hữu Vault token có `read`, hệ thống phải dừng ở lớp nào?
-2. Nếu JWT của Alice hợp lệ và đủ scope, nhưng Vault token của service đã bị thu hồi, đây là lỗi phân quyền của Alice hay lỗi ở biên service–Vault?
-3. Vì sao Vault policy `secret/data/apps/payments` không tự phân tách quyền giữa Alice và Bob?
-4. Khi chuyển môi trường chạy từ Kubernetes sang CI agent, điều gì cần thay đổi: JWT của người dùng, phương thức xác thực workload, hay cả hai?
-5. Khi service chuyển từ KV v2 sang Transit/PKI, có thể tái sử dụng policy KV cũ không? Vì sao?
+1. If Alice lacks `payments:read`, yet `payments-api` holds a Vault token with `read`, at which layer must the system stop the request?
+2. If Alice's JWT is valid with the required scope, yet the service's Vault token was revoked, is this Alice's authorization error or an error at the service-Vault boundary?
+3. Why does Vault policy `secret/data/apps/payments` not automatically separate permissions between Alice and Bob?
+4. When moving runtime from Kubernetes to a CI agent, what needs to change: the user JWT, the workload auth method, or both?
+5. When a service expands from KV v2 to Transit/PKI, can it reuse the old KV policy? Why or why not?
 
-**Gợi ý tự đối chiếu:** (1) Spring Security/quyền nghiệp vụ, (2) lớp workload–Vault, (3) service dùng một danh tính chung trừ khi xây cơ chế ủy quyền riêng, (4) chủ yếu là cách workload xác thực với Vault phù hợp môi trường, (5) không vì mỗi engine có API path/capability riêng.
+**Self-check hints:** (1) Spring Security / business authorization, (2) workload-Vault boundary, (3) the service uses one shared identity unless a dedicated delegation mechanism is built, (4) primarily how the workload authenticates to Vault for the new environment, (5) no, because each engine has its own API paths and capabilities.
 
-## 12. Kết luận và vệ sinh môi trường lab
+## 12. Conclusion and Lab Cleanup
 
-Trong kiến trúc Spring Vault, **JWT người dùng bảo vệ chức năng API**, còn **Vault token của workload bảo vệ thao tác với secret**. Mỗi biên có điểm xác thực, chính sách và vòng đời credential độc lập. Ứng dụng Java dùng `VaultTemplate` đọc secret thay cho người dùng; nó phải tự chịu trách nhiệm quyết định dữ liệu nào được phép xuất hiện trong phản hồi API.
+In a Spring Vault architecture, **the user JWT protects API capabilities**, while **the workload's Vault token protects secret operations**. Each boundary has its own authentication point, policies, and credential lifecycle. The Java application uses `VaultTemplate` to read secrets on behalf of users; it remains responsible for deciding what data is safe to expose in API responses.
 
-Sau khi thử nghiệm trên môi trường dev riêng, thu hồi hai token và dọn policy/secret mẫu bằng root token:
+After testing in your dedicated dev environment, revoke both tokens and clean up the sample policy/secret using the root token:
 
 ~~~bash
 vault token revoke "$APP_VAULT_TOKEN"
@@ -477,4 +477,4 @@ vault kv metadata delete -mount=secret apps/payments
 vault policy delete payments-secret-read
 ~~~
 
-Lệnh xóa metadata KV v2 loại bỏ dữ liệu phiên bản của secret tương ứng; chỉ chạy trong **môi trường lab đã kiểm tra đúng path**. Bài học đạt mục tiêu khi bạn phân biệt đúng nguồn `401/403`, chứng minh service truy cập Vault theo policy riêng, và xác nhận token/secret không bị trả cho người dùng cuối.
+The KV v2 metadata delete command permanently removes versioned data for that secret; run it only in a **verified lab environment with the exact path**. You have met the lesson goals when you can pinpoint the source of `401/403` errors, prove the service accesses Vault under its own policy, and confirm tokens/secrets never leak to end users.

@@ -1,84 +1,84 @@
-# Quy tắc xử lý khóa trùng khi hợp nhất dữ liệu
+# Rules for Handling Duplicate Keys When Merging Data
 
-> **Chương:** Collections trong Java  
+> **Chapter:** Collections in Java  
 > **Module:** DATA_PROCESSING  
-> **Mục tiêu:** Nhận diện va chạm khóa khi nạp, gộp và tổng hợp dữ liệu; chọn chính sách đúng giữa báo lỗi, dedup, giữ phiên bản mới, gộp trường, tích lũy hoặc ghi nhận xung đột; sử dụng Java 17 Map, Set, Collections và Stream API; bảo toàn tính xác định, dữ liệu nguồn và trạng thái khi chuyển từ batch một JVM sang streaming hoặc xử lý phân tán.
+> **Goal:** Identify key collisions when ingesting, merging, and aggregating data; choose the right policy among failing, deduplicating, keeping the latest version, merging fields, accumulating, or flagging conflicts; use Java 17 Map, Set, Collections, and the Stream API; preserve determinism, source lineage, and state when scaling from single-JVM batches to streaming or distributed processing.
 
-Một pipeline hợp nhất danh mục sản phẩm từ nhiều file, snapshot và nhánh xử lý. Hai dòng cùng có productId=SKU-A. Một dòng là giá sản phẩm phiên bản 1, dòng còn lại là giá phiên bản 2; một dòng thứ ba là bản phát lại của phiên bản 2. Nếu lập trình viên chỉ gọi Map.put(), giá trị nào đến cuối sẽ ghi đè giá trị trước. Kết quả có thể phụ thuộc thứ tự đọc file, lịch chạy thread hoặc thời điểm nhận gói tin.
+A pipeline merges a product catalog from multiple files, snapshots, and processing branches. Two rows share productId=SKU-A. One row is version 1 of the product price, another is version 2; a third row is a replay of version 2. If a developer simply calls Map.put(), whichever value arrives last overwrites the previous one. Results can then depend on file read order, thread scheduling, or packet arrival timing.
 
-Ngược lại, nếu hai dòng cùng productId là **hai giao dịch thanh toán độc lập**, ghi đè sẽ làm mất doanh thu. Phải phân biệt **khóa định danh thực thể**, **khóa định danh phiên bản/sự kiện** và **khóa nhóm tổng hợp** trước khi chọn cách xử lý trùng.
+Conversely, if two rows sharing productId are **two independent payment transactions**, overwriting loses revenue. You must distinguish **entity identity keys**, **version/event identity keys**, and **aggregation group keys** before choosing how to handle duplicates.
 
-Câu hỏi chính không phải “Java có hàm nào tự xử lý khóa trùng?”, mà là: **Hai giá trị gặp cùng khóa có quan hệ nghiệp vụ gì, và kết quả đúng phải là gì khi đổi thứ tự hoặc chia việc trên nhiều worker?**
+The central question is not “which Java method handles duplicate keys automatically?”, but rather: **What is the business relationship between two values sharing a key, and what must the right result be when order changes or work splits across workers?**
 
-## 1. Khóa trùng là hiện tượng bình thường; chính sách hợp nhất mới là nghiệp vụ
+## 1. Duplicate Keys Are Normal; Merge Policy Is the Business Logic
 
-Một Map ánh xạ mỗi khóa K tới **tối đa một giá trị V tại một thời điểm**. Khi nhiều dòng đầu vào tạo cùng K, cần lựa chọn một trong các hợp đồng:
+A Map maps each key K to **at most one value V at a time**. When multiple input rows produce the same K, choose one of these contracts:
 
-- **Strict uniqueness:** Hai dòng cùng khóa là lỗi; báo xung đột thay vì ghi đè.
-- **Exact replay:** Hai bản cùng identity và canonical payload giống hệt; chỉ một tác động nghiệp vụ.
-- **Versioned update:** Cùng thực thể, phiên bản khác nhau; chọn sourceVersion mới hơn.
-- **Source precedence:** Hai nguồn cung cấp cùng trường; chọn nguồn authoritative theo quy tắc đã phê duyệt.
-- **Multi-value grouping:** Một khóa có nhiều bản ghi hợp lệ, cần List/Set hoặc cấu trúc con.
-- **Aggregation:** Một khóa nhóm có nhiều contributions độc lập; tính sum/count/min/max bằng phép gộp phù hợp.
-- **Tombstone:** Phiên bản mới xác nhận thực thể đã bị xóa; không hồi sinh vì bản cũ đến muộn.
-- **Conflict:** Cùng khóa/phiên bản nhưng giá trị không tương thích; tách lỗi và điều tra.
+- **Strict uniqueness:** Two rows sharing a key are an error; report a conflict instead of overwriting.
+- **Exact replay:** Two records share identity and identical canonical payload; apply only one business effect.
+- **Versioned update:** Same entity, different versions; keep the newer sourceVersion.
+- **Source precedence:** Two sources supply the same field; pick the authoritative source per approved rules.
+- **Multi-value grouping:** One key legitimately owns multiple records, requiring a List/Set or nested structure.
+- **Aggregation:** One group key has multiple independent contributions; compute sum/count/min/max with an appropriate combiner.
+- **Tombstone:** A newer version confirms the entity was deleted; never resurrect it from a late-arriving older record.
+- **Conflict:** Same key/version with incompatible values; isolate the error and investigate.
 
-Map.merge có thể biểu diễn nhiều quy tắc trên nhưng **không tự quyết định** quy tắc nào đúng với nghiệp vụ.
+Map.merge can express many of these rules, yet **cannot decide on its own** which rule fits the business domain.
 
-### Những loại khóa dễ bị nhầm
+### Key Types Often Confused
 
-| Loại khóa | Ví dụ | Ý nghĩa | Cách dùng |
+| Key Type | Example | Meaning | Usage |
 | --- | --- | --- | --- |
-| Business entity key | productId=SKU-A | Một thực thể qua nhiều thời điểm | Versioned state, tombstone |
-| Logical event key | (sourceId,eventId) | Một giao dịch/thay đổi logic | Dedup replay, conflict |
-| Aggregate group key | (day,productId,currency) | Nhóm có nhiều giao dịch độc lập | Sum/count |
-| Source position | (topic,partition,offset) | Vị trí nguồn để checkpoint/replay | Inbox, progress, không thay eventId |
-| Versioned identity | (productId,sourceVersion) | Một thay đổi cụ thể | Kiểm tra canonical payload |
-| Join key | order.customerId → customer.id | Liên hệ datasets | Kiểm tra cardinality |
+| Business entity key | productId=SKU-A | One entity across time | Versioned state, tombstone |
+| Logical event key | (sourceId,eventId) | One logical transaction/change | Replay dedup, conflict |
+| Aggregate group key | (day,productId,currency) | Group combining independent transactions | Sum/count |
+| Source position | (topic,partition,offset) | Source position for checkpoint/replay | Inbox, progress, never replaces eventId |
+| Versioned identity | (productId,sourceVersion) | One specific change | Verify canonical payload |
+| Join key | order.customerId → customer.id | Relates datasets | Check cardinality |
 
-**Không dùng productId để dedup payments:** Hai khoản mua cùng một sản phẩm thường là hai event hợp lệ; phải phân biệt bằng payment eventId rồi mới tổng hợp theo productId.
+**Do not use productId to deduplicate payments:** Two purchases of the same product are usually two valid events; distinguish them by payment eventId first, then aggregate by productId.
 
-## 2. Va chạm khóa khác va chạm mã băm
+## 2. Key Collisions Differ from Hash Collisions
 
-Hai khóa được HashMap coi là cùng nhau khi equals() trả true, với hashCode() nhất quán. Hash collision chỉ là hai khóa khác nhau có hashCode giống nhau; HashMap vẫn phân biệt chúng bằng equals.
+Two keys are treated as equal by HashMap when equals() returns true, paired with consistent hashCode(). A hash collision simply means two distinct keys share the same hashCode; HashMap still separates them via equals.
 
 ~~~java
 Map<String, Integer> amounts = new HashMap<>();
 amounts.put("FB", 1);
 amounts.put("Ea", 2);
 
-// "FB" và "Ea" có hashCode bằng nhau,
-// nhưng không equals nhau.
+// "FB" and "Ea" share the same hashCode,
+// yet are not equal via equals.
 System.out.println(amounts.size()); // 2
 ~~~
 
-Trong pipeline, “khóa trùng” nên chỉ **cùng logical key sau canonicalization**, không phải cùng hash bucket.
+In pipelines, “duplicate key” should refer only to **the same logical key after canonicalization**, never sharing a hash bucket.
 
-### equals, hashCode và mutable key
+### equals, hashCode, and Mutable Keys
 
-- Record của Java thường tạo equals/hashCode từ các components; những components dùng làm key cần có semantics nhất quán.
-- Nếu một object dùng làm HashMap key bị sửa trường tham gia equals/hashCode, lookup có thể không tìm lại được entry.
-- Với TreeMap, Comparator định nghĩa khóa tương đương: compare(a,b)==0 có thể khiến hai khóa khác nhau theo equals bị coi là một key.
-- Comparator chỉ so giá sản phẩm không thích hợp làm khóa product: hai SKU khác nhau có thể cùng giá.
-- Nếu ID không phân biệt chữ hoa/thường theo nguồn, hãy normalize trước khi tạo key; không tự uppercase nếu nguồn coi SKU-A và sku-a là hai thực thể khác nhau.
+- Java records normally derive equals/hashCode from their components; key components must carry consistent semantics.
+- If an object used as a HashMap key mutates fields involved in equals/hashCode, lookups can fail to locate the entry.
+- In TreeMap, Comparator defines key equivalence: compare(a,b)==0 causes two keys differing under equals to be treated as one key.
+- A comparator comparing only product price is unsuitable as a product key: two distinct SKUs can share the same price.
+- If IDs are case-insensitive per source, normalize before creating keys; never blindly uppercase if the source distinguishes SKU-A and sku-a as separate entities.
 
-Đổi thuật toán normalize ID có thể khiến nhiều khóa từng khác nhau thành một khóa. Đó là **migration dữ liệu và identity contract**, không chỉ thay một lời gọi String.
+Changing an ID normalization algorithm can collapse keys that used to be distinct into a single key. That is a **data and identity-contract migration**, not merely swapping a String call.
 
-## 3. Những API Map có thể vô tình che xung đột
+## 3. Map APIs That Can Accidentally Mask Conflicts
 
-| API | Khi khóa đã có giá trị | Nguy cơ |
+| API | When Key Already Has a Value | Risk |
 | --- | --- | --- |
-| put(k,v) | Thay giá trị cũ bằng v | Last-arrival-wins |
-| putAll(other) | Ghi từng entry của Map khác | Ghi đè không kiểm tra |
-| putIfAbsent(k,v) | Giữ giá trị đang có nếu khác null | First-arrival-wins, che conflict |
-| merge(k,v,fn) | Kết hợp old/new qua fn | Sai khi merge law không phù hợp |
-| compute(k,fn) | Tính lại từ current value | fn trả null xóa entry |
-| computeIfAbsent(k,fn) | Tạo value nếu chưa có value khác null | Không tự bảo vệ race ngoài Map |
-| replace(k,v) | Chỉ thay key có sẵn | Không tự kiểm tra version |
-| replace(k,expected,new) | Thay khi current khớp expected | CAS cục bộ không phải transaction liên hệ thống |
-| Map.of / Map.ofEntries | Factory từ các cặp hằng | Duplicate key bị từ chối |
+| put(k,v) | Replaces old value with v | Last-arrival-wins |
+| putAll(other) | Writes each entry of the other Map | Unchecked overwrite |
+| putIfAbsent(k,v) | Keeps existing value if non-null | First-arrival-wins, hides conflicts |
+| merge(k,v,fn) | Combines old/new via fn | Wrong if merge law is unsuitable |
+| compute(k,fn) | Recomputes from current value | fn returning null deletes entry |
+| computeIfAbsent(k,fn) | Creates value if none or null | Does not guard external races |
+| replace(k,v) | Replaces only existing keys | Does not check version automatically |
+| replace(k,expected,new) | Replaces when current matches expected | Local CAS is not a cross-system transaction |
+| Map.of / Map.ofEntries | Factory from constant pairs | Duplicate keys rejected |
 
-### put ghi đè thầm lặng
+### Silent Overwrites with put
 
 ~~~java
 Map<String, String> status = new HashMap<>();
@@ -87,9 +87,9 @@ status.put("ORDER-1", "PAID");
 System.out.println(status.get("ORDER-1")); // PAID
 ~~~
 
-Đảo thứ tự hai lời gọi sẽ trả CREATED. Nếu sự kiện bản cũ đến muộn, kết quả bị đảo ngược. Với event updates, cần **sourceSequence/version authoritative** hoặc state merge có quy tắc.
+Reversing the two calls prints CREATED. If an older event arrives late, the result flips backward. For event updates, use an **authoritative sourceSequence/version** or rule-governed state merge.
 
-### putIfAbsent không đủ để phát hiện duplicate sai
+### putIfAbsent Cannot Catch Bad Duplicates
 
 ~~~java
 Map<String, BigDecimal> seen = new HashMap<>();
@@ -97,15 +97,15 @@ seen.putIfAbsent("E01", new BigDecimal("100.00"));
 seen.putIfAbsent("E01", new BigDecimal("90.00"));
 ~~~
 
-Kết quả vẫn là 100.00, nhưng dữ liệu có **cùng eventId khác amount** đã bị che giấu. Dedup an toàn phải so canonical payload của cùng logical identity; nếu khác, báo CONFLICT hoặc áp version-resolution policy.
+The result remains 100.00, yet data with the **same eventId and different amount** was hidden. Safe deduplication must compare canonical payloads for the same logical identity; on mismatch, flag CONFLICT or apply a version-resolution policy.
 
-### null có ngữ nghĩa đặc biệt
+### null Carries Special Semantics
 
-HashMap cho phép null key/value, nhưng Map.merge yêu cầu đối số value khác null. Nếu remapping function trả null, merge sẽ **xóa entry**. compute trả null cũng có thể xóa entry. putIfAbsent xem một khóa với value null như chưa có value.
+HashMap allows null keys/values, whereas Map.merge requires a non-null value argument. If the remapping function returns null, merge **deletes the entry**. Returning null from compute can also delete the entry. putIfAbsent treats a key mapped to null as having no value.
 
-Vì vậy không dùng null cho mọi trạng thái DELETED, MISSING, INVALID, NOT_YET_LOADED. Dùng enum/record/tombstone có version, đặc biệt khi một bản cũ có thể đến muộn.
+Therefore never overload null for DELETED, MISSING, INVALID, and NOT_YET_LOADED. Use explicit versioned enums/records/tombstones, especially when older records can arrive late.
 
-## 4. Collectors.toMap bắt buộc có chính sách khi khóa trùng
+## 4. Collectors.toMap Demands a Policy on Duplicate Keys
 
 ~~~java
 record Product(String id, int price) {}
@@ -114,7 +114,7 @@ List<Product> source = List.of(
     new Product("A", 110)
 );
 
-// Lỗi Duplicate key: không có merge function.
+// Duplicate key error: missing merge function.
 Map<String, Integer> prices = source.stream()
     .collect(Collectors.toMap(
         Product::id,
@@ -122,24 +122,24 @@ Map<String, Integer> prices = source.stream()
     ));
 ~~~
 
-Mặc định ném lỗi là hữu ích khi hợp đồng yêu cầu một dòng duy nhất cho mỗi key. Đừng sửa lỗi này bằng một merge function tùy ý mà không biết dữ liệu có phải update, replay hay payment contribution.
+Throwing by default is helpful when the contract requires one row per key. Never silence this error with an arbitrary merge function without knowing whether the data represents updates, replays, or payment contributions.
 
-### Các chính sách có thể được mã hóa
+### Policies That Can Be Encoded
 
 ~~~java
-// Giữ bản gặp trước: phụ thuộc encounter order.
+// Keep earlier-seen: depends on encounter order.
 (a, b) -> a
 
-// Giữ bản gặp sau: cũng phụ thuộc order.
+// Keep later-seen: also depends on order.
 (a, b) -> b
 
-// Chọn max: chỉ đúng khi business thực sự muốn MAX.
+// Pick max: valid only when business genuinely wants MAX.
 (a, b) -> Math.max(a, b)
 
-// Cộng contributions: chỉ đúng khi các phần tử độc lập.
+// Sum contributions: valid only when elements are independent.
 (a, b) -> Math.addExact(a, b)
 
-// Chỉ nhận replay có canonical payload giống nhau.
+// Accept only replays with identical canonical payloads.
 (a, b) -> {
     if (!a.equals(b)) {
         throw new IllegalStateException("Conflicting key");
@@ -148,9 +148,9 @@ Mặc định ném lỗi là hữu ích khi hợp đồng yêu cầu một dòng
 }
 ~~~
 
-Chọn max price có thể **sai** nếu lần cập nhật mới là giảm giá từ 100 xuống 80. Chọn min cũng không phải quy tắc chung. **Version + authority + conflict policy** mới quyết định bản hiện hành.
+Picking max price can be **wrong** when a newer update is a price drop from 100 down to 80. Picking min is no universal rule either. **Version + authority + conflict policy** determine the active record.
 
-### Supplier của toMap thay đổi Map cụ thể
+### toMap Supplier Alters the Concrete Map
 
 ~~~java
 Map<String, Long> rowCounts = source.stream()
@@ -162,11 +162,11 @@ Map<String, Long> rowCounts = source.stream()
     ));
 ~~~
 
-Đây là số **rows theo productId**, không phải giá trị hiện hành. TreeMap tạo thứ tự khóa ổn định cho báo cáo; nó không giải quyết business conflict. Null valueMapper thường không hợp lệ với Collectors.toMap trong triển khai chuẩn; hãy định nghĩa cách lọc/phân loại null trước khi collect.
+This counts **rows per productId**, not the current price. TreeMap creates stable key ordering for reporting; it does not resolve business conflicts. Null valueMappers are typically invalid in standard Collectors.toMap; define filtering/classification for nulls before collecting.
 
-## 5. groupingBy khác toMap và không khử replay
+## 5. groupingBy Differs from toMap and Does Not Deduplicate Replays
 
-Một product có nhiều order lines hợp lệ có thể cần List:
+A product with multiple valid order lines may require a List:
 
 ~~~java
 record Line(
@@ -188,82 +188,82 @@ Map<String, Long> counts = lines.stream()
     ));
 ~~~
 
-Nếu E01 được đưa vào List thêm một lần do source redelivery, groupingBy/counting **vẫn đếm hai lần**. Trước aggregate nghiệp vụ, dedup theo logical eventId; không dùng productId làm event identity.
+If E01 enters the List twice due to source redelivery, groupingBy/counting **still counts it twice**. Before business aggregation, deduplicate by logical eventId; never treat productId as event identity.
 
-| Nhu cầu | Công cụ | Quy tắc còn phải xác định |
+| Requirement | Tool | Rules Still Needed |
 | --- | --- | --- |
-| Một value authoritative mỗi key | toMap + merge function | Version, conflict, tombstone |
-| Mọi values của một group | groupingBy(toList) | Retention và memory |
-| Đếm deliveries | groupingBy(counting) | Khác unique event count |
-| Giữ tập IDs | groupingBy(mapping(toSet)) | Canonical equals/hashCode |
-| Tổng tiền theo group | toMap(sum) hoặc reducing | Event dedup, currency, precision |
-| Nhiều versions cùng key | Map<Key,NavigableMap<Version,V>> | Conflict cùng version, TTL |
+| One authoritative value per key | toMap + merge function | Version, conflict, tombstone |
+| All values in a group | groupingBy(toList) | Retention and memory |
+| Count deliveries | groupingBy(counting) | Distinct from unique event count |
+| Retain set of IDs | groupingBy(mapping(toSet)) | Canonical equals/hashCode |
+| Total amount per group | toMap(sum) or reducing | Event dedup, currency, precision |
+| Multiple versions of a key | Map<Key,NavigableMap<Version,V>> | Same-version conflict, TTL |
 
-groupingBy(toList) có thể tiêu tốn bộ nhớ tuyến tính theo số records. Nếu chỉ cần sum/count, dùng state nhỏ sau khi đảm bảo mỗi logical event không bị tính lặp.
+groupingBy(toList) consumes memory linear in record count. If only sums/counts are needed, keep compact state after ensuring each logical event is counted once.
 
-## 6. Viết hợp đồng merge trước khi chọn cấu trúc dữ liệu
+## 6. Write the Merge Contract Before Picking a Data Structure
 
-Một hợp đồng nên xác định:
+A contract should specify:
 
-1. **Input grain:** Row là entity snapshot, change event, order line hay payment?
-2. **Canonical key:** Trim/uppercase/collation/namespace như thế nào?
-3. **Identity:** Unique là productId hay (productId,version)/(tenantId,eventId)?
-4. **Replay:** Cùng identity/payload có thể lặp; cách đếm và lưu evidence?
-5. **Conflict:** Cùng identity nhưng payload khác phải lỗi, quarantine hay resolve?
-6. **Source authority:** Nếu hai nguồn cung cấp thông tin khác nhau, nguồn nào có quyền?
-7. **Version ordering:** SourceSequence/version có authoritative không; có tie-break không?
-8. **Tombstone:** Bản xóa có version; replay cũ có được tạo lại entity không?
-9. **Merge algebra:** Associative/commutative/idempotent đối với những dữ liệu nào?
-10. **Temporal scope:** Latest theo event time, source version hay processing time?
-11. **Output:** Active view, audit versions, conflict side output và metrics nào?
-12. **Recovery:** Cùng dữ liệu chạy lại/chia shard khác có cho cùng kết quả không?
+1. **Input grain:** Is a row an entity snapshot, change event, order line, or payment?
+2. **Canonical key:** How do trim/uppercase/collation/namespace work?
+3. **Identity:** Is uniqueness by productId or (productId,version)/(tenantId,eventId)?
+4. **Replay:** Same identity/payload may repeat; how are replays counted and evidenced?
+5. **Conflict:** Same identity with different payload—fail, quarantine, or resolve?
+6. **Source authority:** If two sources provide conflicting info, which holds authority?
+7. **Version ordering:** Is sourceSequence/version authoritative; are tie-breakers needed?
+8. **Tombstone:** Deletions carry versions; can older replays resurrect entities?
+9. **Merge algebra:** Which fields are associative/commutative/idempotent?
+10. **Temporal scope:** Latest by event time, source version, or processing time?
+11. **Output:** Which active views, audit versions, conflict side outputs, and metrics?
+12. **Recovery:** Does rerunning the same data or changing shard counts produce identical output?
 
-Nguồn có thể cấp sourceVersion đáng tin. Đồng hồ của hai worker thì không: **bản đến sau không nhất thiết mới hơn**.
+Sources can provide reliable sourceVersions. Two workers' clocks cannot: **later arrival does not mean newer data**.
 
-## 7. Fixture: Danh mục có replay, cập nhật và tombstone
+## 7. Fixture: Catalog with Replays, Updates, and Tombstones
 
-Giả sử pipeline hợp nhất snapshot và changelog của một danh mục sản phẩm USD. Mỗi dòng có sku, version, source, priceUSD và deleted.
+Suppose a pipeline merges snapshots and changelogs of a USD product catalog. Each row has sku, version, source, priceUSD, and deleted.
 
-- **sku:** Khóa thực thể.
-- **(sku,version):** Khóa của một lần cập nhật logic.
-- **Cùng (sku,version), cùng canonical payload:** Bản phát lại hợp lệ.
-- **Cùng (sku,version), payload khác:** Conflict; không dùng first-wins.
-- **Version cao hơn:** Thay phiên bản cũ, kể cả khi **giá giảm** hoặc bản mới là tombstone.
-- **Tombstone:** Ghi deleted=true, version cao; giá 0.00 trong fixture chỉ là quy ước, không phải sản phẩm đang bán giá 0.
-- **Source:** ERP trong fixture; các quy tắc nguồn khác nhau sẽ được bàn thêm.
+- **sku:** Entity key.
+- **(sku,version):** Identity of one logical update.
+- **Same (sku,version), same canonical payload:** Valid replay.
+- **Same (sku,version), different payload:** Conflict; never use first-wins.
+- **Higher version:** Replaces older versions, even when **price drops** or the new row is a tombstone.
+- **Tombstone:** Marks deleted=true with higher version; price 0.00 in the fixture is a convention, not a free active item.
+- **Source:** ERP in the fixture; multi-source rules are addressed later.
 
-### 7.1. Dữ liệu đầu vào
+### 7.1. Input Data
 
-| Row | sku (raw) | Version | Source | Price USD | Deleted | Ý nghĩa |
+| Row | sku (raw) | Version | Source | Price USD | Deleted | Meaning |
 | ---: | --- | ---: | --- | ---: | --- | --- |
-| 1 | sku-a | 1 | ERP | 100.00 | false | Bản A cũ |
-| 2 | SKU-B | 1 | ERP | 50.00 | false | Bản B cũ |
-| 3 | SKU-C | 1 | ERP | 20.00 | false | Bản C cũ |
+| 1 | sku-a | 1 | ERP | 100.00 | false | Old A |
+| 2 | SKU-B | 1 | ERP | 50.00 | false | Old B |
+| 3 | SKU-C | 1 | ERP | 20.00 | false | Old C |
 | 4 | SKU-A | 1 | ERP | 100.00 | false | Replay A v1 |
-| 5 | SKU-A | 2 | ERP | 110.00 | false | A cập nhật |
-| 6 | SKU-B | 2 | ERP | 55.00 | false | B cập nhật |
-| 7 | SKU-C | 2 | ERP | 25.00 | false | C cập nhật |
-| 8 | SKU-D | 1 | ERP | 15.00 | false | D đang active |
+| 5 | SKU-A | 2 | ERP | 110.00 | false | A updated |
+| 6 | SKU-B | 2 | ERP | 55.00 | false | B updated |
+| 7 | SKU-C | 2 | ERP | 25.00 | false | C updated |
+| 8 | SKU-D | 1 | ERP | 15.00 | false | Active D |
 | 9 | SKU-C | 2 | ERP | 25.00 | false | Replay C v2 |
-| 10 | SKU-E | 1 | ERP | 30.00 | false | E mới |
-| 11 | SKU-D | 2 | ERP | 0.00 | true | D bị xóa |
-| 12 | SKU-F | 1 | ERP | 8.00 | false | F mới |
+| 10 | SKU-E | 1 | ERP | 30.00 | false | New E |
+| 11 | SKU-D | 2 | ERP | 0.00 | true | D deleted |
+| 12 | SKU-F | 1 | ERP | 8.00 | false | New F |
 
-### 7.2. Cách đối soát
+### 7.2. Reconciliation Summary
 
-| Đại lượng | Giá trị |
+| Metric | Value |
 | --- | ---: |
 | Raw rows | 12 |
 | Unique versioned identities (sku,version) | 10 |
 | Exact replays | 2 |
-| Số sku keys | 6 |
-| Older distinct revisions bị superseded | 4 |
-| Latest records, gồm tombstone | 6 |
-| Latest tombstone | 1 |
-| Sản phẩm active | 5 |
-| Tổng giá của 5 sản phẩm active | 228.00 USD |
+| Number of sku keys | 6 |
+| Superseded older distinct revisions | 4 |
+| Latest records, including tombstones | 6 |
+| Latest tombstones | 1 |
+| Active products | 5 |
+| Sum of prices across 5 active products | 228.00 USD |
 
-Các bản mới nhất:
+Latest states:
 
 ~~~text
 SKU-A -> v2 price=110.00 ACTIVE
@@ -276,17 +276,17 @@ SKU-F -> v1 price=8.00   ACTIVE
 activePriceSum = 110 + 55 + 25 + 30 + 8 = 228.00 USD
 ~~~
 
-**Tổng giá niêm yết không phải doanh thu.** Nó chỉ là checksum của Map hợp nhất; doanh thu cần lấy từ các thanh toán có eventId duy nhất và JOIN với thông tin giá/dimension theo thời gian hiệu lực được phép.
+**Sum of list prices is not revenue.** It serves merely as a checksum of the merged Map; revenue must come from payments with unique eventIds joined against prices/dimensions at permitted effective times.
 
-### 7.3. Vì sao giữ tombstone?
+### 7.3. Why Retain Tombstones?
 
-Khi D v2 deleted=true được áp rồi D v1 đến muộn, gọi Map.remove("SKU-D") và quên version của tombstone có thể cho D v1 hồi sinh. Giữ D v2 trong **state hợp nhất**, nhưng loại D khỏi **view sản phẩm đang bán**.
+Once D v2 deleted=true is applied, if D v1 arrives late, calling Map.remove("SKU-D") and forgetting the tombstone's version lets D v1 resurrect. Retain D v2 in **merged state**, while excluding D from the **active sellable view**.
 
-Tombstone có thể được compact theo retention/replay horizon và nguồn authoritative, nhưng không được xóa quá sớm nếu còn bản cũ có thể được replay.
+Tombstones can be compacted per retention/replay horizons and authoritative sources, yet never evicted too early while older records can still replay.
 
-## 8. Java 17: Quy tắc chọn phiên bản mới nhất và chặn xung đột
+## 8. Java 17: Latest-by-Version Selection and Conflict Blocking
 
-Code này mô phỏng merge các dòng của fixture trên 1, 2, 3, 4 và 5 nhánh. Các nhánh chỉ tạo Map cục bộ rồi hợp nhất. Code phân biệt **replay cùng revision** với **bản revision cũ bị supersede**; dùng BigDecimal, không so double để kiểm tra giá.
+This code simulates merging fixture rows across 1, 2, 3, 4, and 5 shards. Shards build local Maps before merging. It separates **same-revision replays** from **superseded older revisions** and uses BigDecimal rather than double for price checks.
 
 ~~~java
 import java.math.BigDecimal;
@@ -403,9 +403,9 @@ public class DuplicateKeyMergeDemo {
         );
     }
 
-    // Cùng logical revision phải có cùng dữ liệu.
-    // Nếu source khác nhưng payload giống, chọn provenance
-    // theo thứ tự từ điển để giảm phụ thuộc encounter order.
+    // Same logical revision must have identical data.
+    // If sources differ with identical payload, pick provenance
+    // lexicographically to avoid encounter-order dependence.
     static Update sameRevisionOrFail(Update a, Update b) {
         if (!a.sku().equals(b.sku())
                 || a.version() != b.version()
@@ -421,7 +421,7 @@ public class DuplicateKeyMergeDemo {
             ? a : b;
     }
 
-    // Latest-by-version, không latest-by-arrival.
+    // Latest-by-version, not latest-by-arrival.
     static Update chooseLatest(Update a, Update b) {
         if (!a.sku().equals(b.sku())) {
             throw new IllegalArgumentException(
@@ -438,9 +438,9 @@ public class DuplicateKeyMergeDemo {
         return sameRevisionOrFail(a, b);
     }
 
-    // Mô phỏng nhiều workers: phân chia theo index để
-    // buộc các bản cùng sku có thể nằm ở shard khác nhau.
-    // Trong production thường shuffle theo canonical key.
+    // Simulates multiple workers: splits by index to
+    // force versions of the same sku onto different shards.
+    // Production normally shuffles by canonical key.
     static SortedMap<String, Update> mergeOnShards(
             List<Update> normalized, int shards) {
         if (shards <= 0) {
@@ -490,7 +490,7 @@ public class DuplicateKeyMergeDemo {
             .map(DuplicateKeyMergeDemo::normalize)
             .toList();
 
-        // Key là (sku,version), KHÔNG phải chỉ sku.
+        // Key is (sku,version), NOT sku alone.
         Map<RevisionKey, Update> distinctVersions =
             new HashMap<>();
         int replays = 0;
@@ -616,7 +616,7 @@ public class DuplicateKeyMergeDemo {
 }
 ~~~
 
-Kết quả trọng tâm dự kiến:
+Expected key output:
 
 ~~~text
 raw=12 uniqueRevisions=10 replays=2
@@ -627,121 +627,121 @@ testedShards=1,2,3,4,5
 sameRevisionConflictRejected=true
 ~~~
 
-### Cách đọc kết quả
+### Reading the Output
 
-1. **12 raw rows** không phải 12 products hoặc 12 unique updates.
-2. Hai phiên bản lặp cùng (sku,version) được kiểm tra payload và chỉ tính một lần về revision identity.
-3. Bốn bản version cũ vẫn có thể được lưu trong changelog/audit, nhưng latest Map chỉ chọn sáu bản hiện hành.
-4. SKU-D có latest tombstone nên bị loại khỏi active view, không xóa dấu vết version 2 ở state.
-5. Bản cập nhật C v2 giá 26.00 trái với v2 giá 25.00 bị từ chối, bất kể thứ tự hay worker xử lý.
-6. Giá trị activePriceTotal chỉ là checksum trên danh mục, không phải tổng giao dịch.
-7. Mô phỏng cùng input trên 1–5 shards và thứ tự đảo cho cùng Map và metadata.
+1. **12 raw rows** does not mean 12 products or 12 unique updates.
+2. Two repeated (sku,version) entries are checked for payload equality and counted once as a revision identity.
+3. Four older versions can still be archived in changelogs/audits, while the latest Map selects the six current entries.
+4. SKU-D has a latest tombstone so it is excluded from active view without erasing version 2 state.
+5. Update C v2 priced at 26.00 conflicts with v2 at 25.00 and is rejected regardless of ordering or worker.
+6. activePriceTotal is only a catalog checksum, not transaction revenue.
+7. Simulating the same input across 1–5 shards and shuffled orders produces identical Maps and metadata.
 
-**Giới hạn:** Các Map/Result chỉ tồn tại trong RAM. Chưa có Kafka offsets, database transactions, distributed ownership, source schema migration hoặc checkpoint. Mã mô phỏng chia shards bằng vị trí danh sách để kiểm tra cross-shard merge; production nên dùng canonical business key, source sequence và cơ chế shuffle/state ownership rõ ràng.
-## 9. Bảng quyết định: Mỗi loại khóa cần một phép gộp khác
+**Limitations:** Maps/Results live purely in RAM. There are no Kafka offsets, database transactions, distributed ownership, source schema migrations, or checkpoints. The simulation shards by list index to test cross-shard merges; production should use canonical business keys, source sequences, and explicit shuffle/state ownership.
+## 9. Decision Table: Every Key Type Needs Its Own Merge Rule
 
-Không thể chọn quy tắc hợp nhất chỉ vì kiểu dữ liệu là Map<String, BigDecimal>. Cần hiểu dữ liệu biểu diễn **state**, **event** hay **aggregate**.
+You cannot pick a merge rule solely because the Java type is Map<String, BigDecimal>. You must know whether the data represents **state**, **events**, or **aggregates**.
 
-| Ngữ cảnh | Khóa | Khi có hai values | Quy tắc thích hợp |
+| Context | Key | When Two Values Collide | Appropriate Rule |
 | --- | --- | --- | --- |
-| Snapshot customer master | customerId | Hai bản ghi cùng snapshot | Strict unique hoặc conflict |
-| Product changelog | productId | v1 và v2 | Chọn sourceVersion mới nhất, giữ tombstone |
-| Product changelog | (productId,sourceVersion) | Hai payload khác nhau | Conflict, không tự chọn |
-| Payment ingest | (tenantId,eventId) | Cùng event cùng nội dung | Idempotent dedup |
-| Payment ingest | (tenantId,eventId) | Amount khác | Conflict hoặc correction có version |
-| Payment aggregate | (day,product,currency) | Hai payments khác ID | Sum/count sau dedup |
-| Join order→items | orderId | Nhiều items hợp lệ | One-to-many grouping, không ghi đè |
-| Join order→customer | customerId | Hai customer rows cùng version | Cardinality violation hoặc SCD temporal rule |
-| Inventory change | (sku,sequence) | Hai updates cùng sequence | Conflict |
-| Inventory balance | sku | Các delta +5, −2 | Cộng nếu delta identities unique, thứ tự không quan trọng |
-| Latest order status | orderId | CREATE v1, PAID v2 | Chọn sequence authoritative |
-| Top-K sản phẩm | rank key | Hai totals bằng nhau | Comparator đầy đủ và tie policy |
-| Lookup cache | cacheKey | Cache entry cũ và mới | TTL/version policy; không tự overwrite ngẫu nhiên |
-| Metric labels | reasonCode | Nhiều lỗi cùng loại | Counting phù hợp; không dùng làm dedup event |
+| Customer master snapshot | customerId | Two records in same snapshot | Strict unique or conflict |
+| Product changelog | productId | v1 and v2 | Pick highest sourceVersion, keep tombstone |
+| Product changelog | (productId,sourceVersion) | Two different payloads | Conflict, never pick arbitrarily |
+| Payment ingest | (tenantId,eventId) | Same event, same content | Idempotent dedup |
+| Payment ingest | (tenantId,eventId) | Different amount | Conflict or versioned correction |
+| Payment aggregate | (day,product,currency) | Two payments with different IDs | Sum/count after dedup |
+| Join order→items | orderId | Multiple valid items | One-to-many grouping, never overwrite |
+| Join order→customer | customerId | Two customer rows at same version | Cardinality violation or SCD temporal rule |
+| Inventory change | (sku,sequence) | Two updates at same sequence | Conflict |
+| Inventory balance | sku | Deltas +5, −2 | Sum if delta identities are unique, order-independent |
+| Latest order status | orderId | CREATE v1, PAID v2 | Pick authoritative sequence |
+| Top-K products | rank key | Equal totals | Complete comparator and tie policy |
+| Lookup cache | cacheKey | Old and new cache entry | TTL/version policy; never overwrite randomly |
+| Metric labels | reasonCode | Multiple errors of same type | Counting fits; never use for event dedup |
 
-Một Map có thể dùng **hai lớp khóa** để tránh mất thông tin: Map<ProductId, NavigableMap<Version, Update>> giữ lịch sử, còn Map<ProductId, Update> latest chỉ là view đã hợp nhất. Nếu cần audit, không thể lấy một latest Map duy nhất thay cho changelog đầy đủ.
+A Map can use **two key tiers** to avoid losing data: Map<ProductId, NavigableMap<Version, Update>> retains history, while Map<ProductId, Update> latest is just the merged current view. When audits are needed, a single latest Map cannot replace a full changelog.
 
-### Có được dùng first-wins hoặc last-wins không?
+### Can First-Wins or Last-Wins Ever Be Used?
 
-Có, nếu hợp đồng **thực sự định nghĩa thứ tự** và việc chọn theo thứ tự có ý nghĩa. Ví dụ khi đọc một file cấu hình có thứ tự rõ, dòng cuối có thể được cho phép ghi đè dòng trước. Nhưng với broker nhiều partitions, parallel stream hay speculative execution, **thứ tự hoàn tất của worker không phải thứ tự nghiệp vụ**.
+Yes, if the contract **genuinely defines an ordering** and order-based selection is meaningful. For instance, reading a strictly ordered configuration file where later lines intentionally override earlier lines. Yet with multi-partition brokers, parallel streams, or speculative execution, **worker completion order is not business order**.
 
-Cần lưu thứ tự authoritative từ nguồn, chẳng hạn changeSequence, database LSN hoặc eventVersion, rồi merge theo giá trị ấy. Nếu nguồn không cung cấp đủ thông tin để giải quyết xung đột, giữ trạng thái CONFLICT thay vì tạo ra “sự thật” tùy lịch chạy.
+Persist authoritative ordering from the source—such as changeSequence, database LSN, or eventVersion—and merge by that value. If the source provides insufficient information to resolve conflicts, retain a CONFLICT state rather than inventing “truth” from scheduling timing.
 
-## 10. Tính chất đại số của merge function
+## 10. Algebraic Properties of the Merge Function
 
-Khi một worker xử lý nhánh A và worker khác xử lý nhánh B, kết quả có thể được gộp theo nhiều cây. Để cho phép parallel/distributed reduce an toàn, cần xét:
+When one worker processes branch A and another processes branch B, results may combine via various merge trees. For safe parallel/distributed reduction, examine:
 
 \[
 (a\oplus b)\oplus c = a\oplus(b\oplus c)
 \]
 
-(**associativity**) và:
+(**associativity**) and:
 
 \[
 a\oplus b=b\oplus a
 \]
 
-(**commutativity**) nếu thứ tự partials có thể đảo.
+(**commutativity**) when partial order can swap.
 
-Nếu cùng event bị giao lại, tính chất **idempotency** của merge có thể hữu ích:
+If the same event may be redelivered, **idempotency** of the merge can also help:
 
 \[
 a\oplus a=a.
 \]
 
-Ba tính chất là **khác nhau**:
+The three properties are **distinct**:
 
-| Merge | Associative? | Commutative? | Idempotent? | Cảnh báo |
+| Merge | Associative? | Commutative? | Idempotent? | Warning |
 | --- | --- | --- | --- | --- |
-| Max trên số có thứ tự | Có | Có | Có | Max price không nhất thiết là latest |
-| Min trên số có thứ tự | Có | Có | Có | Min không dùng cho event state tùy ý |
-| Exact sum BigDecimal | Có trên miền không làm tròn/tràn | Có | Không | Cộng duplicate sẽ nhân tiền |
-| Count bằng số nguyên | Có nếu không tràn | Có | Không | Duplicate làm tăng count |
-| Set union | Có | Có | Có | Identity/canonicalization phải đúng |
-| String concatenation | Có | Không | Không | Thứ tự tạo ra dữ liệu khác |
-| First argument | Có | Không | Có | Arrival-order dependent |
-| Last argument | Có | Không | Có | Arrival-order dependent |
-| Latest-by-version hợp lệ | Có | Có | Có trên miền không conflict | Version tie payload khác phải reject |
-| Double sum IEEE 754 | Không chính xác tuyệt đối | Có về toán học, có caveat NaN/bit | Không | Kết quả máy tính phụ thuộc merge tree |
-| Average-of-averages | Không theo trung bình chung | Không phù hợp | Không | Cần giữ (sum,count) |
+| Max over ordered numbers | Yes | Yes | Yes | Max price is not necessarily latest |
+| Min over ordered numbers | Yes | Yes | Yes | Min does not fit arbitrary event states |
+| Exact BigDecimal sum | Yes in non-rounding/non-overflow domain | Yes | No | Adding duplicates multiplies money |
+| Integer count | Yes without overflow | Yes | No | Duplicates inflate counts |
+| Set union | Yes | Yes | Yes | Identity/canonicalization must be right |
+| String concatenation | Yes | No | No | Order produces different data |
+| First argument | Yes | No | Yes | Arrival-order dependent |
+| Last argument | Yes | No | Yes | Arrival-order dependent |
+| Valid latest-by-version | Yes | Yes | Yes in conflict-free domain | Version ties with differing payloads must fail |
+| IEEE 754 double sum | Not exact | Mathematically yes, with NaN/bit caveats | No | Machine result depends on merge tree |
+| Average-of-averages | Not for overall mean | Unsuitable | No | Must retain (sum,count) |
 
-### Chứng minh trực giác cho latest-by-version
+### Intuition Proof for Latest-by-Version
 
-Nếu mỗi SKU có các versions được sắp theo một thứ tự toàn phần đáng tin, chọn version cao nhất là phép max trên version. Khi có tie:
+If every SKU has versions ordered by a reliable total order, selecting the highest version is taking max over version. On ties:
 
-- Nếu canonical payload bằng nhau, trả về một biểu diễn ổn định.
-- Nếu payload khác nhau, báo **CONFLICT_SAME_REVISION**.
+- If canonical payloads match, return a stable representation.
+- If payloads differ, raise **CONFLICT_SAME_REVISION**.
 
-Trên tập dữ liệu **không conflict**, dù phân nhóm khác nhau, cuối cùng vẫn có cùng version lớn nhất. Nếu cùng version có payload khác, pipeline không được tự chọn mà phải chặn/reconcile. Đó là điều kiện cho phép nói merge deterministic, **không phải bằng chứng mọi dữ liệu thực tế đều sạch**.
+On a **conflict-free** dataset, regardless of grouping or partition shape, you always converge on the highest version. If the same version carries differing payloads, the pipeline must block/reconcile rather than pick arbitrarily. That is the precondition for deterministic merging—**not proof that every real dataset is clean**.
 
-### Vì sao cộng số tiền không chống trùng?
+### Why Doesn't Summing Amounts Prevent Duplicates?
 
 ~~~text
 Worker 1: payment E01 amount=100.00
 Worker 2: replay payment E01 amount=100.00
-Merge sum: 200.00  <- sai nghiệp vụ
+Merge sum: 200.00  <- business error
 ~~~
 
-BigDecimal.add là associative/commutative với phép cộng exact phù hợp, nhưng **không idempotent**. Phải dedup theo eventId hoặc ghi fact theo stable identity trước khi tổng hợp; không mong một toán tử SUM tự bỏ replay.
+BigDecimal.add is associative and commutative for exact addition, yet **not idempotent**. You must deduplicate by eventId or record facts by stable identity before aggregating; never expect a SUM operator to drop replays on its own.
 
-### Average cần trạng thái gộp được
+### Average Requires Mergeable State
 
-Với ba giá trị 10, 20, 90: worker A có average=15 của hai phần tử, worker B có average=90 của một phần tử. Trung bình hai averages bằng 52,5, không phải trung bình thật 40.
+Given three values 10, 20, 90: worker A has average=15 over two elements, worker B has average=90 over one element. The average of the two averages is 52.5, not the true average 40.
 
-Đúng hơn:
+Instead:
 
 \[
 (\mathrm{sum},\mathrm{count}) =
 (10+20,2)\oplus(90,1)=(120,3).
 \]
 
-Sau merge, average=120/3=40 theo rounding policy. Không làm tròn average tại mỗi shard rồi lại average-of-averages.
+After merging, average=120/3=40 per rounding policy. Never round averages per shard and then average the averages.
 
-## 11. Merge từng trường và ưu tiên nguồn phải có quy tắc độc lập
+## 11. Field-Level Merging and Source Precedence Need Independent Rules
 
-Khi một product được enrichment từ ERP và CRM, có thể ERP authoritative cho price/currency, còn CRM authoritative cho marketingName. Một phương án không phù hợp là chọn **cả record** của một nguồn duy nhất và bỏ các trường khác.
+When a product is enriched from ERP and CRM, ERP may own price/currency while CRM owns marketingName. Picking **the entire record** from a single source and discarding other fields is wrong.
 
-Ví dụ:
+Example:
 
 ~~~text
 ERP (SKU-A, version 7):
@@ -753,48 +753,48 @@ CRM (SKU-A, version 9):
   marketingName="Gói A cao cấp"
 ~~~
 
-Nếu chỉ chọn record có version lớn nhất **giữa hai hệ không chia cùng version domain**, CRM v9 có thể ghi đè ERP price thành null. Điều đó sai nếu price chỉ có authority từ ERP.
+If you simply pick the record with the highest version **across two systems without a shared version domain**, CRM v9 overwrites ERP price with null. That is wrong when price authority belongs strictly to ERP.
 
-### Xây canonical record từ field-level owners
+### Building a Canonical Record from Field-Level Owners
 
-Một hợp đồng hợp lý:
+A reasonable contract:
 
-| Field | Owner | Merge rule |
+| Field | Owner | Merge Rule |
 | --- | --- | --- |
-| sku | Common canonical identity | Normalize, conflict nếu source identity khác |
+| sku | Common canonical identity | Normalize; conflict if source identities diverge |
 | price | ERP | Latest ERP priceVersion |
-| currency | ERP | Phải tương thích priceVersion |
+| currency | ERP | Must be consistent with priceVersion |
 | marketingName | CRM | Latest CRM nameVersion |
 | activeStatus | ERP | Latest ERP lifecycle version/tombstone |
 | category | Catalog reference | As-of/refSnapshot version |
-| updatedAt | Nguồn metadata | Không dùng làm tie-break trừ khi có contract |
+| updatedAt | Source metadata | Do not use as tie-breaker unless contracted |
 
-Khi đó có thể dùng nhiều Map riêng theo (sku,domain,version) hoặc một state có provenance của từng field. Không áp version 9 của CRM để so với version 7 của ERP nếu chúng dùng hai bộ đếm không tương thích.
+You can maintain separate Maps keyed by (sku,domain,version) or one state holding per-field provenance. Never compare CRM version 9 against ERP version 7 if they use two independent counters.
 
-### Null là “không cung cấp” hay “xóa trường”?
+### Does Null Mean “Not Provided” or “Clear Field”?
 
-Nếu CRM gửi marketingName=null, hai ý nghĩa có thể khác nhau:
+When CRM sends marketingName=null, two meanings differ:
 
-1. **Not provided:** Đừng thay đổi field trước đó.
-2. **Clear field:** Xóa giá trị đang có theo một update version mới.
+1. **Not provided:** Leave the prior field unchanged.
+2. **Clear field:** Erase the existing value under a new update version.
 
-Không gộp hai ý nghĩa này thành một null thô nếu dữ liệu có patch semantics. Dùng trạng thái explicit như ABSENT, SET(value), CLEAR với version, hoặc JSON Patch/CDC operation được chuẩn hóa.
+Never collapse both into a bare null when patch semantics apply. Use explicit versioned states like ABSENT, SET(value), CLEAR, or standardized JSON Patch/CDC operations.
 
-### Source precedence khi cùng version có conflict
+### Source Precedence on Same-Version Conflicts
 
-Có thể có chính sách ERP>MANUAL>CRM cho trường price, nhưng phải nêu:
+A policy may state ERP>MANUAL>CRM for price, yet must specify:
 
-- Precedence dùng khi version bằng nhau hay luôn ưu tiên nguồn authoritative?
-- Phiên bản được tạo bởi nguồn nào?
-- Trong một source authoritative, hai payload cùng version khác nhau có được phép không?
-- Khi source bị lỗi, có được fallback không, và fallback có nhãn quality?
-- Khi source chính phục hồi, giá fallback cũ bị thay thế như thế nào?
+- Does precedence apply only when versions tie, or does an authoritative source always win?
+- Which source generated the version?
+- Within one authoritative source, are two differing payloads at the same version ever allowed?
+- When the primary source fails, is fallback permitted, and is fallback tagged with a quality label?
+- When the primary source recovers, how are stale fallback prices superseded?
 
-Nếu không có hợp đồng, cùng SKU/version nhưng giá khác nên được **cách ly và điều tra**, không tự lấy max, min hoặc last.
+Without a contract, same SKU/version with different prices should be **quarantined and investigated**, never resolved via max, min, or last.
 
-## 12. Comparator, null, BigDecimal và key chuẩn hóa
+## 12. Comparators, Nulls, BigDecimal, and Canonical Keys
 
-### BigDecimal.equals không giống compareTo
+### BigDecimal.equals Differs from compareTo
 
 ~~~java
 BigDecimal a = new BigDecimal("10.0");
@@ -804,40 +804,40 @@ System.out.println(a.equals(b));         // false
 System.out.println(a.compareTo(b) == 0);  // true
 ~~~
 
-BigDecimal.equals xét cả scale; compareTo xét thứ tự số học. Đối với canonical payment/price, nên xác định scale thống nhất:
+BigDecimal.equals inspects scale; compareTo inspects numerical order. For canonical payments/prices, enforce a consistent scale:
 
 ~~~java
 BigDecimal canonicalPrice = new BigDecimal("10.0")
     .setScale(2, RoundingMode.UNNECESSARY);
 ~~~
 
-Nếu hợp đồng cho phép làm tròn thì phải nêu rõ RoundingMode, thời điểm làm tròn và version. Không dùng double rồi đổi sang BigDecimal tùy ý để coi là giá tiền chính xác.
+If the contract permits rounding, specify RoundingMode, rounding point, and version. Never convert arbitrary doubles to BigDecimal and treat them as exact prices.
 
-### TreeMap và BigDecimal làm key
+### TreeMap with BigDecimal Keys
 
-TreeMap dùng Comparator hoặc natural ordering để quyết định key equality. Hai BigDecimal 10.0 và 10.00 có compareTo==0 nên được xem là **cùng một khóa** trong TreeMap<BigDecimal,V>, dù equals khác nhau. Trong HashMap<BigDecimal,V>, chúng là hai khóa khác.
+TreeMap uses a Comparator or natural ordering to decide key equality. Two BigDecimals 10.0 and 10.00 have compareTo==0, so they are treated as **the exact same key** in TreeMap<BigDecimal,V> despite differing under equals. In HashMap<BigDecimal,V>, they are two distinct keys.
 
-Điều đó có thể phá logic khi đổi loại Map. Với key tiền hoặc measurement, phải **canonicalize scale hoặc định nghĩa key semantics**, không trông chờ HashMap và TreeMap tự cho cùng tập keys.
+This can break logic when switching Map implementations. For monetary or measurement keys, **canonicalize scale or define key semantics** explicitly rather than expecting HashMap and TreeMap to agree on key sets.
 
-### Case-folding và Unicode
+### Case-Folding and Unicode
 
-Java String.toUpperCase() không truyền Locale có thể phụ thuộc default locale; với mã kỹ thuật theo contract uppercase ASCII nên dùng Locale.ROOT. Nhưng Unicode normalization, whitespace, dấu gạch nối và cách viết SKU phải được định nghĩa theo nguồn.
+Java String.toUpperCase() without a Locale depends on the default locale; for technical ASCII-uppercase codes, use Locale.ROOT. Unicode normalization, whitespace, hyphens, and SKU formatting must all follow source contracts.
 
-Ví dụ trong code, SKU-A và sku-a được hợp nhất vì contract cố ý không phân biệt hoa/thường. Điều đó **không được áp tự động** cho mọi database có identifier case-sensitive.
+In the example code, SKU-A and sku-a merge because the contract intentionally defines case-insensitivity. That **must not be applied automatically** to databases with case-sensitive identifiers.
 
-### Null key, null value và Optional
+### Null Keys, Null Values, and Optional
 
-- Map.of, Map.copyOf không chấp nhận null keys/values.
-- HashMap hỗ trợ null nhưng dễ che tình trạng field thiếu.
-- ConcurrentHashMap không hỗ trợ null keys/values.
-- Optional mô tả giá trị có/không nhưng không tự thay thế tombstone có version.
-- Một record tường minh gồm value, status và version có thể an toàn hơn Map<String,Object> không rõ kiểu.
+- Map.of and Map.copyOf disallow null keys/values.
+- HashMap allows nulls, yet easily masks missing fields.
+- ConcurrentHashMap disallows null keys/values.
+- Optional represents presence/absence, yet does not replace a versioned tombstone.
+- An explicit record carrying value, status, and version is safer than an untyped Map<String,Object>.
 
-Nên validate/routing invalid rows trước khi đưa vào Map nghiệp vụ. Nếu null có ý nghĩa xóa dữ liệu, biểu diễn một **deletion event** rõ ràng thay vì Map.merge trả null rồi đánh mất thông tin version.
+Validate and route invalid rows before inserting into business Maps. When null signifies deletion, emit an explicit **deletion event** instead of returning null from Map.merge and losing version tracking.
 
-## 13. Map.merge, compute và remove: Cạm bẫy với tombstone
+## 13. Map.merge, compute, and remove: Tombstone Pitfalls
 
-Trong Java, hàm remapping của Map.merge trả null thì entry **bị xóa**:
+In Java, if Map.merge's remapping function returns null, the entry is **deleted**:
 
 ~~~java
 Map<String, String> value = new HashMap<>();
@@ -848,9 +848,9 @@ value.merge("SKU-D", "DELETE", (oldValue, newValue) -> null);
 System.out.println(value.containsKey("SKU-D")); // false
 ~~~
 
-Nếu xóa ngay trong state mà không giữ version của deletion, một bản update cũ đến muộn có thể được xem như lần tạo mới.
+Deleting immediately from state without retaining the deletion's version allows an old late-arriving update to look like a brand-new creation.
 
-### Tombstone nên là một giá trị có phiên bản
+### Tombstones Should Be Versioned Values
 
 ~~~java
 record CurrentState(long version, boolean deleted, String value) {}
@@ -858,7 +858,7 @@ record CurrentState(long version, boolean deleted, String value) {}
 Map<String, CurrentState> state = new HashMap<>();
 state.put("SKU-D", new CurrentState(2, true, null));
 
-// Một update cũ v1 đến sau:
+// A late older v1 update arrives:
 CurrentState incoming = new CurrentState(1, false, "ACTIVE");
 
 state.merge("SKU-D", incoming, (oldState, newState) ->
@@ -866,12 +866,12 @@ state.merge("SKU-D", incoming, (oldState, newState) ->
         ? oldState : newState
 );
 
-// D vẫn bị xóa vì v2 > v1.
+// D stays deleted because v2 > v1.
 ~~~
 
-Trong ví dụ ngắn, nếu **cùng version nhưng khác payload**, nên bổ sung kiểm tra conflict như trong code đầy đủ; toán tử trên chỉ nhằm minh họa vì sao giữ version của tombstone.
+In this short snippet, if **same version has different payload**, add conflict checking as in the full code; this operator illustrates only why tombstone versions must be kept.
 
-### computeIfAbsent và side effects
+### computeIfAbsent and Side Effects
 
 ~~~java
 Map<String, List<String>> bySku = new HashMap<>();
@@ -879,16 +879,16 @@ bySku.computeIfAbsent("SKU-A", ignored -> new ArrayList<>())
     .add("update-v1");
 ~~~
 
-Hữu ích cho gom nhóm trong một thread, nhưng không phù hợp nếu nhiều threads đồng thời mutate ArrayList. Một ConcurrentHashMap bảo vệ entry của map không tự biến ArrayList bên trong thành thread-safe.
+Useful for single-threaded grouping, yet unsafe when multiple threads concurrently mutate the ArrayList. A ConcurrentHashMap guarding map entries does not automatically make the inner ArrayList thread-safe.
 
-Không gọi API trả tiền, gửi email hoặc commit DB trong hàm compute/merge rồi giả định nó sẽ được gọi đúng một lần khi retry/concurrency. Với ConcurrentHashMap, cần hiểu semantics atomicity của phép compute và giữ remapping function ngắn, không có side effects không thể retry.
+Never call payment APIs, send emails, or commit DBs inside compute/merge assuming once-only execution under retries/concurrency. With ConcurrentHashMap, understand compute atomicity semantics and keep remapping functions brief and free of non-retryable side effects.
 
-## 14. Hợp nhất song song: toConcurrentMap không tự giải quyết logic
+## 14. Parallel Merging: toConcurrentMap Does Not Solve Business Logic
 
-Nếu nhiều threads cùng cập nhật HashMap bằng get rồi put:
+If multiple threads update a HashMap via get then put:
 
 ~~~java
-// Không an toàn cho parallel stream:
+// Unsafe for parallel streams:
 Map<String, Long> counts = new HashMap<>();
 
 events.parallelStream().forEach(e -> {
@@ -897,9 +897,9 @@ events.parallelStream().forEach(e -> {
 });
 ~~~
 
-Kết quả có race và lost update. synchronized hoặc ConcurrentHashMap có thể giúp atomicity cục bộ, nhưng còn phải chọn đúng **operation identity** và merge function.
+This causes races and lost updates. synchronized or ConcurrentHashMap provides local atomicity, yet you must still pick the right **operation identity** and merge function.
 
-### Collector concurrent cần toán tử hợp lệ
+### Concurrent Collectors Need Valid Operators
 
 ~~~java
 ConcurrentMap<String, Long> counts =
@@ -912,9 +912,9 @@ ConcurrentMap<String, Long> counts =
     );
 ~~~
 
-Đoạn trên đếm **deliveries** theo productId. Nếu một eventId được replay, count vẫn tăng. Để đếm unique business events, cần dedup theo eventId hoặc dùng tập IDs với state phù hợp.
+This counts **deliveries** by productId. If an eventId replays, the count rises. To count unique business events, deduplicate by eventId or use ID sets with appropriate state.
 
-### Mô hình an toàn hơn cho nhiều workers
+### Safer Model for Multiple Workers
 
 ~~~mermaid
 flowchart LR
@@ -930,44 +930,44 @@ flowchart LR
     V --> O["Versioned output"]
 ~~~
 
-Trong một JVM, toMap(..., mergeFunction) với parallelStream thường có thể tự dùng các partial maps phù hợp. Trong hệ phân tán, việc shuffle, state ownership, checkpoint và idempotent sink phải do engine/protocol thực hiện; Stream API không tự đảm nhiệm các chức năng đó.
+Within one JVM, toMap(..., mergeFunction) on parallelStream normally manages per-task partial maps cleanly. In distributed systems, shuffling, state ownership, checkpointing, and idempotent sinks must be handled by the engine/protocol; Stream API does not provide them.
 
-### Tính đúng khi chia dữ liệu khác nhau
+### Correctness Across Different Data Partitionings
 
-Nếu merge function phụ thuộc “bản gặp cuối” mà scheduler thay thứ tự shard, kết quả có thể khác. Để khẳng định distributed determinism, thử:
+If a merge function relies on “last seen” and the scheduler alters shard order, results diverge. To verify distributed determinism, test:
 
-- Cùng input chia thành 1, 2, 3, 5 partitions.
-- Shuffle thứ tự input và merge partials.
-- Tạo replay giống hệt.
-- Chèn conflict cùng version và xác nhận bị từ chối.
-- Thêm tombstone rồi phát lại phiên bản cũ.
+- Splitting the same input into 1, 2, 3, and 5 partitions.
+- Shuffling input order and merging partials.
+- Injecting exact replays.
+- Injecting same-version conflicts and confirming rejection.
+- Adding a tombstone then replaying an older version.
 
-Với fixture, kết quả cần luôn có 5 SKU active, một tombstone, giá tổng 228.00, không phụ thuộc topology.
+For the fixture, results must always yield 5 active SKUs, one tombstone, and total price 228.00 regardless of topology.
 
-## 15. Batch: Hợp nhất nhiều file mà không làm mất bản ghi
+## 15. Batch: Merging Multiple Files Without Losing Records
 
-Một batch có thể nhận catalog snapshot, changelog và bảng corrections trong ba file. Chúng có thể cùng chứa SKU-A nhưng mang **những vai trò khác nhau**: snapshot nêu trạng thái tại một thời điểm, changelog có thứ tự thay đổi, correction phải có bằng chứng và phiên bản.
+A batch job may receive a catalog snapshot, a changelog, and a corrections table across three files. All three may reference SKU-A while playing **different roles**: the snapshot states point-in-time state, the changelog carries ordered mutations, and corrections require evidence and versions.
 
-### Quy trình batch an toàn
+### Safe Batch Workflow
 
-1. Pin input snapshot, các tên file, checksum, source ranges và reference/ruleVersion.
-2. Normalize key và value; đưa dữ liệu sai schema vào nhánh invalid có reason/source row.
-3. Dedup theo **(sku,sourceVersion)**, kiểm tra cùng revision có payload giống nhau.
-4. Chọn latest-by-version để tạo state hiện hành theo mỗi sku.
-5. Giữ tombstone của bản xóa, lọc tombstone khỏi active view.
-6. Đối soát raw = unique revisions + replays, unique revisions = superseded + latest keys.
-7. Ghi staging riêng, kiểm tra completeness và conflict trước khi publish.
-8. Lưu lineage của các rows/versions đóng góp vào kết quả; không xóa history không có retention policy.
-9. Khi rerun, dùng stable keys và idempotent write, không append bản mới như thêm sản phẩm khác.
-10. Với output nhiều nhóm, chỉ publish khi các required chunks đều đạt hợp đồng.
+1. Pin input snapshots, filenames, checksums, source ranges, and reference/ruleVersions.
+2. Normalize keys and values; route schema errors into an invalid branch with reason and source row.
+3. Deduplicate by **(sku,sourceVersion)**, verifying identical payloads at the same revision.
+4. Pick latest-by-version to build current state per sku.
+5. Keep tombstones for deletions, filtering tombstones out of the active view.
+6. Reconcile raw = unique revisions + replays, unique revisions = superseded + latest keys.
+7. Write to separate staging, validating completeness and conflicts before publishing.
+8. Retain lineage of contributing rows/versions; never delete history without a retention policy.
+9. On reruns, use stable keys and idempotent writes instead of appending duplicates as new products.
+10. For multi-group outputs, publish only once all required chunks satisfy the contract.
 
-### Thay vì putAll theo thứ tự file
+### Avoid putAll by File Order
 
 ~~~java
 Map<String, Update> latest = new HashMap<>();
 
-// Anti-pattern: file nào đọc sau sẽ thắng,
-// bất kể dữ liệu cũ hay mới.
+// Anti-pattern: whichever file is read second wins,
+// regardless of whether data is older or newer.
 for (Update u : firstFile) {
     latest.put(u.sku(), u);
 }
@@ -976,11 +976,11 @@ for (Update u : secondFile) {
 }
 ~~~
 
-Nếu secondFile là một snapshot cũ do copy chậm, dữ liệu có thể bị quay lùi. Thay bằng hàm mergeLatest theo source version đáng tin, và chặn conflict cùng version. **Tên file hoặc thời gian download không tự là business version**.
+If secondFile is an older snapshot copied late, state rolls backward. Use mergeLatest by reliable source version and block same-version conflicts. **Filenames or download timestamps are not business versions.**
 
-### Cần giữ tất cả versions để điều tra?
+### Need to Retain All Versions for Investigation?
 
-Một cấu trúc nested Map:
+A nested Map structure:
 
 ~~~java
 Map<String, NavigableMap<Long, Update>> history =
@@ -999,90 +999,90 @@ for (Update u : canonicalUpdates) {
 }
 ~~~
 
-Đoạn ngắn dùng Update và merge helper của ví dụ Java 17 trước đó. lastEntry() trả version lớn nhất theo số học, bao gồm tombstone. Tuy nhiên giữ mọi history trong bộ nhớ có chi phí cao: production cần persistent history/changelog và retention có kiểm chứng.
+This snippet reuses Update and the merge helper from the earlier Java 17 example. lastEntry() returns the numerically largest version, including tombstones. Retaining full history in memory is expensive, however: production needs persistent history/changelogs and verified retention.
 
-### Chunk và chất lượng đầu ra
+### Chunks and Output Quality
 
-Nếu 1.000 rows có 998 hợp lệ và 2 rows conflict, có ít nhất hai hợp đồng:
+If 1,000 rows have 998 valid and 2 conflicting rows, at least two contracts exist:
 
-| Hợp đồng | Quyết định |
+| Contract | Decision |
 | --- | --- |
-| Strict snapshot | Fail/reject candidate; không publish dữ liệu thiếu |
-| Tolerant có quarantine | Lưu hai conflicts bền vững, ghi coverage; chỉ publish partial nếu contract cho phép |
+| Strict snapshot | Fail/reject candidate; never publish incomplete data |
+| Tolerant with quarantine | Persist both conflicts durably, record coverage; publish partial only if contract allows |
 
-Một chunk đã hoàn thành vòng lặp Java nhưng side output/quarantine chưa bền vững **chưa thể** được coi là chunk đã commit an toàn. Đừng lấy max processed row index làm progress nếu một chunk trước vẫn lỗi.
+A chunk finishing a Java loop whose quarantine/side output is not yet durable **cannot** be marked safely committed. Never advance progress to max processed row index while an earlier chunk remains failed.
 
-### JOIN trước hay sau khi dedup?
+### JOIN Before or After Dedup?
 
-Khi JOIN payment với catalog, trước tiên nên dedup payment theo eventId, sau đó tra version catalog đúng theo eventTime hoặc snapshot. Nếu JOIN vào nhiều product versions cùng SKU mà không có as-of predicate, một payment có thể nhân thành nhiều dòng và bị SUM lặp.
+When joining payments with a catalog, deduplicate payments by eventId first, then look up the catalog version matching eventTime or the pinned snapshot. Joining against multiple product versions of the same SKU without an as-of predicate multiplies one payment into many rows and over-SUMs it.
 
-Hợp đồng cardinality như một payment → đúng một dimension row phải được kiểm tra trước khi aggregate.
+Cardinality contracts such as one payment → exactly one dimension row must be verified before aggregation.
 
-## 16. Streaming và CDC: Khóa trùng chính là lịch sử thay đổi
+## 16. Streaming and CDC: Duplicate Keys Are Change History
 
-Trong changelog, nhiều bản cùng sku là bình thường:
+In changelogs, multiple records sharing a sku are normal:
 
 ~~~text
 sourceSeq=101  SKU-A price=100.00
 sourceSeq=105  SKU-A price=110.00
 sourceSeq=109  SKU-D deleted=true
-sourceSeq=103  SKU-A price=103.00  (đến muộn)
+sourceSeq=103  SKU-A price=103.00  (arrives late)
 ~~~
 
-Nếu state chỉ dùng Map.put theo arrival order, update sourceSeq=103 có thể ghi đè version 105. Keyed state phải chọn phiên bản lớn hơn dựa trên **sourceSequence authoritative**, kiểm tra conflict và giữ tombstone với version.
+If state uses bare Map.put in arrival order, sourceSeq=103 overwrites version 105. Keyed state must keep the higher version based on an **authoritative sourceSequence**, check conflicts, and keep versioned tombstones.
 
-### Offset nguồn không tự là entity version
+### Source Offsets Are Not Automatically Entity Versions
 
-Broker offset chỉ có ý nghĩa trong một partition; offset từ hai partitions khác nhau không mặc nhiên so được để xác định thay đổi nào mới hơn của cùng SKU. Nếu updates cùng SKU có thể tới nhiều partitions/sources, cần sequence do nguồn cấp cho entity hoặc version-resolution rule đủ mạnh.
+Broker offsets are meaningful only within a single partition; offsets from two different partitions cannot automatically be ordered to determine which change to an SKU is newer. If updates to the same SKU can arrive across partitions/sources, you need a source-supplied entity sequence or a strong version-resolution rule.
 
-Không dùng processing timestamp của worker làm nguồn sự thật khi hai node có thể có đồng hồ lệch hoặc I/O khác tốc độ.
+Never use worker processing timestamps as source of truth when nodes can have clock skew or varying I/O speeds.
 
-### Checkpoint và replay
+### Checkpoints and Replays
 
-Nếu worker áp SKU-A v2 trong RAM rồi chết trước checkpoint, event có thể được giao lại từ source. Một state merge idempotent theo version có thể phục hồi đúng khi source position và state được đồng bộ an toàn.
+If a worker applies SKU-A v2 in RAM and crashes before checkpointing, the source redelivers the event. An idempotent version-based state merge recovers properly when source positions and state align safely.
 
-Ngược lại, nếu offset đã commit qua v2 nhưng state v2 chưa bền vững, restart có thể mất update. Nếu sink đã commit v2 nhưng ACK mất, retry phải có stable idempotency key, không append thành một thay đổi thứ hai.
+Conversely, if offsets commit past v2 before v2 state is durable, restarts lose the update. If the sink commits v2 but the ACK is lost, retries require stable idempotency keys rather than appending a second change.
 
-Checkpoint/source offset/state/sink cần được phối hợp theo giao thức engine. **Map trong một JVM không tự bảo đảm exactly-once end-to-end.**
+Checkpoints, source offsets, state, and sinks must coordinate per engine protocol. **An in-JVM Map never guarantees end-to-end exactly-once.**
 
-### Compacted log và tombstone
+### Compacted Logs and Tombstones
 
-Một CDC topic được compact có thể giữ latest values và tombstones. Nếu tombstone hết retention quá sớm, worker restore từ bản snapshot cũ có thể làm SKU đã xóa xuất hiện lại.
+A compacted CDC topic keeps latest values and tombstones. If tombstones expire past retention too soon, a worker restoring from an older snapshot can resurrect deleted SKUs.
 
-Tách retention của source log, tombstone, dedup key và checkpoint; tất cả cần phù hợp replay horizon và chính sách migration.
+Separate retention periods for source logs, tombstones, dedup keys, and checkpoints; all must cover replay horizons and migration policies.
 
-### Đổi thuật toán canonicalization
+### Changing the Canonicalization Algorithm
 
-Nếu chuẩn SKU chuyển từ case-sensitive sang case-insensitive, hai keys cũ có thể thành một key mới. Cần rebuild/migrate state, kiểm tra conflict và đổi hash/partition ownership có kiểm soát. Không chỉ deploy một normalize function mới rồi hy vọng state của phiên bản cũ tự được khóa lại.
+If SKU rules shift from case-sensitive to case-insensitive, two formerly distinct keys collapse into one. You must rebuild/migrate state, resolve conflicts, and shift hash/partition ownership safely. Never deploy a new normalizer hoping old-version state locks itself cleanly.
 
-## 17. Phân tán: Merge đúng ở worker vẫn cần sink bảo vệ
+## 17. Distributed Processing: Worker-Side Merges Still Need Sink Protection
 
-Khi hệ được rebalance, hai workers có thể tạm cùng xử lý SKU-A:
+During a rebalance, two workers can temporarily process SKU-A concurrently:
 
 ~~~text
 Worker A epoch=7: SKU-A version=1 price=100.00
 Worker B epoch=8: SKU-A version=2 price=110.00
 
-Sink nhận B trước: version 2 active.
-Sink nhận A sau : phải reject stale version 1.
+Sink receives B first: version 2 active.
+Sink receives A later : must reject stale version 1.
 ~~~
 
-Hàm mergeLatest trong RAM của mỗi worker không bảo đảm sink sẽ từ chối update cũ. Cần **conditional update** theo sourceVersion, idempotent operation identity và fencing/epoch nếu có thể có stale workers.
+An in-RAM mergeLatest per worker does not ensure the sink rejects stale updates. You need **conditional updates** by sourceVersion, idempotent operation identities, and epoch fencing when stale workers can linger.
 
-### Bốn dạng version không nên nhầm
+### Four Forms of Version Not to Confuse
 
-| Version | Ý nghĩa |
+| Version | Meaning |
 | --- | --- |
-| Business/source version | Thứ tự cập nhật một thực thể |
-| Worker epoch/lease | Quyền xử lý/ghi của attempt |
-| Output revision | Bản kết quả đã validate và công bố |
-| Schema/normalization version | Cách diễn giải payload và keys |
+| Business/source version | Update sequence of an entity |
+| Worker epoch/lease | Attempt's authority to process/write |
+| Output revision | Validated and published result version |
+| Schema/normalization version | How payloads and keys are interpreted |
 
-Worker epoch cao hơn không có nghĩa business version mới hơn. Cần kiểm tra cả quyền worker lẫn thứ tự dữ liệu.
+A higher worker epoch does not imply a newer business version. Enforce both worker authority and data order.
 
-### Giao thức nhận update ở sink
+### Sink Update Protocol
 
-Một write có thể mang:
+A write payload can carry:
 
 ~~~text
 datasetId
@@ -1095,43 +1095,43 @@ logicalOperationId=ERP/SKU-A/version-2
 outputRevision=R102
 ~~~
 
-Một policy phù hợp:
+A suitable policy:
 
-1. Chỉ writer còn lease/epoch hợp lệ được ghi.
-2. SourceVersion nhỏ hơn current: không ghi đè; có thể xác nhận stale update.
-3. SourceVersion bằng current, payload giống: idempotent replay.
-4. SourceVersion bằng current, payload khác: conflict.
-5. SourceVersion lớn hơn: áp state mới atomically, giữ version và provenance.
-6. Tombstone là một state version, không phải xóa lịch sử vô điều kiện.
+1. Accept writes only from workers holding a valid lease/epoch.
+2. sourceVersion lower than current: do not overwrite; acknowledge as stale update if appropriate.
+3. sourceVersion equal to current, matching payload: idempotent replay.
+4. sourceVersion equal to current, differing payload: conflict.
+5. sourceVersion higher than current: apply new state atomically, keeping version and provenance.
+6. Tombstones are versioned states, never unconditional history erasure.
 
-Nếu hai workers đồng thời kiểm tra current rồi ghi, read-then-write có race. Dùng unique constraints, database transaction, atomic compare-and-swap hoặc key ownership được fencing; không dựa vào synchronized block trên từng JVM khác nhau.
+If two workers check current state and then write concurrently, read-then-write races. Use unique constraints, database transactions, atomic compare-and-swap, or fenced key ownership—never per-JVM synchronized blocks across machines.
 
-### Retry phân tán và partial aggregates
+### Distributed Retries and Partial Aggregates
 
-Một payment có thể được hai task attempts xử lý do timeout. Nếu cả hai phát partial sum=100 và coordinator cộng cả hai, sẽ ghi 200 sai.
+One payment can be processed by two task attempts after a timeout. If both emit partial sum=100 and the coordinator sums both, it writes an erroneous 200.
 
-Cần stable logical task/output key và idempotent publication. Ví dụ staging một kết quả cho mỗi (snapshotId,taskKey,revision), coordinator chỉ nhận **một** partial hợp lệ cho mỗi logical task trước khi merge. Nếu tập events của hai logical tasks có thể chồng lấn, cần dedup theo eventId tại ranh giới đúng.
+Use stable logical task/output keys and idempotent publication. For instance, stage one result per (snapshotId,taskKey,revision), and let the coordinator accept **one** valid partial per logical task before merging. If two logical tasks' event sets can overlap, deduplicate by eventId at the proper boundary.
 
-### Hot keys và bounded memory
+### Hot Keys and Bounded Memory
 
-Map giữ K distinct keys có bộ nhớ tăng theo K; List giữ mọi raw rows có thể tăng theo N. Ở tải lớn, cần:
+A Map holding K distinct keys grows with K; a List holding raw rows grows with N. At scale, enforce:
 
-- Giới hạn batch size, concurrent tasks và số records trong queue.
-- Spill/external sort hoặc keyed state store bền vững.
-- Theo dõi map cardinality, heap/GC, checkpoint size, restore latency.
-- Chia partition theo canonical key; xử lý hot key bằng partial merge hợp lệ.
-- TTL/compaction cho version history nhưng vẫn bảo vệ tombstone/replay horizon.
-- Rate limit và backpressure khi sink không theo kịp.
+- Bounded batch sizes, concurrent tasks, and queue counts.
+- Disk spilling/external sorting or durable keyed state stores.
+- Monitoring of map cardinality, heap/GC, checkpoint size, and restore latency.
+- Partitioning by canonical key; handling hot keys via valid partial merges.
+- Version-history TTL/compaction preserving tombstone/replay horizons.
+- Rate limiting and backpressure when sinks fall behind.
 
-**Backpressure không làm phép gộp sai trở thành đúng.** Nó chỉ điều tiết tải. Ngược lại, merge policy đúng không giúp khi hàng đợi vô hạn gây OOM trước khi kết thúc.
+**Backpressure does not turn a broken merge rule into a right one.** It only throttles load. Conversely, a sound merge policy will not save an unbounded queue from OOMing before completion.
 
-## 18. Bất biến, giám sát và kiểm thử quy tắc khóa trùng
+## 18. Invariants, Monitoring, and Testing for Duplicate-Key Rules
 
-Một pipeline có thể chạy không ném exception nhưng vẫn làm mất values do put ghi đè. Vì vậy cần **đối soát raw rows, logical identities, exact replays, phiên bản cũ, bản đang active và conflicts**.
+A pipeline can run without throwing exceptions while silently losing values via put overwrites. Always **reconcile raw rows, logical identities, exact replays, superseded versions, active entries, and conflicts**.
 
-### 18.1. Bất biến đếm của fixture
+### 18.1. Fixture Count Invariants
 
-Với 12 raw rows:
+With 12 raw rows:
 
 \[
 N_{\mathrm{raw}} =
@@ -1139,7 +1139,7 @@ N_{\mathrm{uniqueRevisions}}+
 N_{\mathrm{replays}}=10+2=12.
 \]
 
-Trong 10 revision identities, có 6 phiên bản mới nhất theo SKU và 4 phiên bản cũ bị supersede:
+Across 10 revision identities, 6 are latest per SKU and 4 are superseded older revisions:
 
 \[
 N_{\mathrm{uniqueRevisions}} =
@@ -1147,7 +1147,7 @@ N_{\mathrm{latest}}+
 N_{\mathrm{superseded}}=6+4.
 \]
 
-Trong sáu latest states, năm active và một tombstone:
+Among the six latest states, five are active and one is a tombstone:
 
 \[
 N_{\mathrm{latest}} =
@@ -1155,17 +1155,17 @@ N_{\mathrm{active}}+
 N_{\mathrm{tombstones}}=5+1.
 \]
 
-Tổng giá của năm active products:
+Sum of prices across the five active products:
 
 \[
 110+55+25+30+8=228.00\ \mathrm{USD}.
 \]
 
-Không coi tổng giá niêm yết này là doanh thu; chỉ dùng để kiểm tra state của fixture.
+Never mistake this list-price sum for revenue; it verifies fixture state only.
 
-### 18.2. Bất biến conflict và chọn version
+### 18.2. Conflict and Version-Selection Invariants
 
-Đối với cùng cặp (sku,version), có đúng một canonical business payload:
+For any (sku,version) pair, exactly one canonical business payload may exist:
 
 \[
 \operatorname{mergeVersion}((K,v,x),(K,v,y))
@@ -1176,75 +1176,75 @@ Không coi tổng giá niêm yết này là doanh thu; chỉ dùng để kiểm 
 \end{cases}
 \]
 
-Các điều kiện:
+Conditions:
 
-- Replay cùng identity/payload không tạo thêm logical update.
-- Một sourceVersion cũ không ghi đè bản lớn hơn.
-- Bản version mới có deleted=true chặn old active replay.
-- Version bằng nhau nhưng payload khác phải report conflict, không first/last-wins.
-- Merge trên tập không conflict phải cho cùng latest Map khi thay partition/order.
+- Replay with identical identity/payload creates no additional logical update.
+- An older sourceVersion never overwrites a higher one.
+- A newer version with deleted=true blocks older active replays.
+- Equal versions with different payloads report conflicts instead of first/last-wins.
+- Merging on a conflict-free dataset yields the exact same latest Map across varying partitions/orders.
 
-### 18.3. Metrics nên tách rõ các loại collisions
+### 18.3. Metrics Should Separate Collision Types
 
-| Metric | Đo gì? |
+| Metric | What It Measures |
 | --- | --- |
-| raw_rows_total | Rows nhận được kể cả replays |
-| canonical_key_count | Keys theo canonical entity identity |
-| unique_revision_count | Số cặp (sku,version) distinct |
-| exact_replay_count | Các rows lặp same version/payload |
-| superseded_revision_count | Phiên bản cũ, không còn latest |
-| same_version_conflict_total | Payload khác cùng version |
-| latest_tombstone_count | Keys mới nhất đã bị xóa |
-| active_key_count | Keys còn hiện hành |
-| invalid_key_count | Thiếu hoặc sai dạng canonical key |
-| stale_update_rejected_total | Version thấp hơn bị từ chối |
-| duplicate_sink_attempts_total | Các ghi lại không làm thêm logical effect |
-| source_ownership_conflict_total | Worker cũ/đồng thời tranh quyền |
-| checkpoint_restore_failures_total | Restore state/offset không thành công |
-| output_key_count | Số keys đã được công bố đúng grain |
+| raw_rows_total | Received rows including replays |
+| canonical_key_count | Keys by canonical entity identity |
+| unique_revision_count | Distinct (sku,version) pairs |
+| exact_replay_count | Repeated rows with same version/payload |
+| superseded_revision_count | Older versions no longer latest |
+| same_version_conflict_total | Different payloads at the same version |
+| latest_tombstone_count | Keys whose latest state is deleted |
+| active_key_count | Currently active keys |
+| invalid_key_count | Missing or malformed canonical keys |
+| stale_update_rejected_total | Lower versions rejected |
+| duplicate_sink_attempts_total | Repeated writes producing no extra logical effect |
+| source_ownership_conflict_total | Stale/concurrent workers contesting ownership |
+| checkpoint_restore_failures_total | Failed state/offset restores |
+| output_key_count | Published keys at proper grain |
 
-Không đưa eventId hoặc raw payload vào metric labels cardinality cao. Khi cần điều tra từng SKU/row, lưu audit/provenance theo quyền và retention thích hợp.
+Never place high-cardinality eventIds or raw payloads in metric labels. When per-SKU/per-row investigation is required, store audit/provenance records with proper access controls and retention.
 
-### 18.4. Ma trận kiểm thử
+### 18.4. Test Matrix
 
-| Test | Input/tình huống | Kết quả đúng |
+| Test | Input / Scenario | Expected Result |
 | --- | --- | --- |
-| Một key, một version | A v1 | Một state |
-| Exact replay | A v1 được gửi hai lần | Một revision identity |
-| Update mới | A v1=100, A v2=110 | A v2=110 |
-| Update giảm giá | A v1=100, A v2=80 | A v2=80, không max price |
-| Old update đến muộn | v2 trước v1 | v2 vẫn active |
-| Conflict cùng version | C v2=25 và C v2=26 | Reject/route conflict |
-| Nguồn khác cùng canonical payload | ERP và CRM đồng ý | Quy tắc provenance ổn định nếu cho phép |
-| Nguồn khác cùng version payload khác | ERP=55, CRM=50 | Conflict hoặc authority policy tường minh |
-| Case normalization | sku-a và SKU-A | Một key nếu contract case-insensitive |
-| Case-sensitive nguồn | sku-a khác SKU-A | Không gộp tùy tiện |
-| Null SKU | Key thiếu | Invalid có reason |
-| Price precision | 10.005 với scale 2 UNNECESSARY | Reject |
-| BigDecimal 10.0 và 10.00 | Canonical scale hai chữ số | Giá trị bằng sau normalize |
-| Tombstone v2 | D bị xóa | Không ở active view |
-| Tombstone rồi replay v1 | D active cũ tới muộn | D không hồi sinh |
-| Same-version tombstone/active | D v2 có deleted khác nhau | Conflict |
-| Hash collision | Hai String cùng hash, không equals | Hai keys khác nhau |
-| TreeMap comparator thiếu thành phần | Hai SKUs cùng price | Không được gộp nhầm |
-| Mutable key | Object thay trường hash | Phát hiện lookup bất ổn |
-| putAll đảo thứ tự file | Old/new khác order | Không phụ thuộc arrival-order |
-| toMap không có merge | Duplicate SKU | Exception rõ |
-| groupingBy payment theo product | Hai events khác ID | Không bị coi là duplicate |
-| payment replay | E01 đến hai lần | Chỉ một logical effect |
-| Parallel 1–5 shards | Các updates được chia khác | Cùng latest Map |
-| Empty partition | Một shard rỗng | Không tạo sản phẩm giả |
-| Same snapshot rerun | 12 raw rows | Cùng 5 active và 228.00 |
-| Sink ACK mất | Update đã commit nhưng gửi lại | Idempotent theo logical update key |
-| Worker bị revoke | Late write với epoch cũ | Sink từ chối |
-| Identity migration | Canonicalization version thay đổi | Rebuild/resolve conflict |
-| Join có hai dimension matches | Same payment nhân ra hai rows | Cardinality error |
-| Checkpoint crash | Source/state lệch | Restore từ safe boundary |
-| Tombstone retention quá ngắn | Old replay | Có cơ chế ngăn hồi sinh |
+| One key, one version | A v1 | Single state |
+| Exact replay | A v1 sent twice | One revision identity |
+| Newer update | A v1=100, A v2=110 | A v2=110 |
+| Price-drop update | A v1=100, A v2=80 | A v2=80, not max price |
+| Late old update | v2 before v1 | v2 stays active |
+| Same-version conflict | C v2=25 and C v2=26 | Reject/route conflict |
+| Different sources, same canonical payload | ERP and CRM agree | Deterministic provenance rule if allowed |
+| Different sources, same version, differing payload | ERP=55, CRM=50 | Conflict or explicit authority policy |
+| Case normalization | sku-a and SKU-A | One key if contract is case-insensitive |
+| Case-sensitive source | sku-a differs from SKU-A | Never merge arbitrarily |
+| Null SKU | Missing key | Invalid with reason |
+| Price precision | 10.005 with scale 2 UNNECESSARY | Reject |
+| BigDecimal 10.0 and 10.00 | Canonical 2-decimal scale | Values match after normalization |
+| Tombstone v2 | D deleted | Absent from active view |
+| Tombstone then v1 replay | Old active D arrives late | D does not resurrect |
+| Same-version tombstone/active | D v2 with differing deleted flags | Conflict |
+| Hash collision | Two Strings with equal hash, unequal content | Two distinct keys |
+| Under-specified TreeMap comparator | Two SKUs sharing price | Never erroneously merged |
+| Mutable key | Object mutating hash field | Exposes unstable lookup |
+| putAll reversing file order | Old/new order flipped | Independent of arrival order |
+| toMap without merge | Duplicate SKU | Explicit exception |
+| groupingBy payments by product | Two events with different IDs | Not treated as duplicate |
+| Payment replay | E01 arrives twice | Only one logical effect |
+| Parallel 1–5 shards | Updates split differently | Identical latest Map |
+| Empty partition | One shard empty | No synthetic products created |
+| Same snapshot rerun | 12 raw rows | Same 5 active and 228.00 |
+| Lost sink ACK | Update committed, resent | Idempotent by logical update key |
+| Revoked worker | Late write with old epoch | Sink rejects |
+| Identity migration | Canonicalization version changed | Rebuilt/conflicts resolved |
+| Join matching two dimension rows | Same payment multiplied into two rows | Cardinality error |
+| Checkpoint crash | Source/state skewed | Restored from safe boundary |
+| Tombstone retention too short | Old replay | Mechanism prevents resurrection |
 
-### 18.5. Property-based tests
+### 18.5. Property-Based Tests
 
-Tạo nhiều Updates có seed cố định và chỉ sinh cùng-version replay hợp lệ. Với mỗi key, thử các phép:
+Generate many Updates with a fixed seed, injecting only valid same-version replays. Per key, verify:
 
 \[
 (a\oplus b)\oplus c=a\oplus(b\oplus c),
@@ -1258,153 +1258,152 @@ a\oplus b=b\oplus a,
 a\oplus a=a.
 \]
 
-Với latest-by-version, các luật này áp trên miền input **không xung đột** khi cùng version có payload đồng nhất và provenance tie-break ổn định. Khi chèn conflict, phải kiểm tra hệ thống **báo conflict** với mọi thứ tự, không bắt một giá trị ngẫu nhiên.
+For latest-by-version, these laws hold on a **conflict-free** input domain when identical versions have identical payloads and deterministic provenance tie-breaking. When injecting conflicts, verify the system **flags a conflict** under all orderings rather than picking randomly.
 
-### 18.6. Fault injection và recovery
+### 18.6. Fault Injection and Recovery
 
-Cho hệ lỗi tại các thời điểm:
+Inject failures at these points:
 
-1. Sau parse, trước khi đưa row vào Map.
-2. Sau local Map update, trước checkpoint.
-3. Sau checkpoint, trước sink write.
-4. Sau sink COMMIT, trước source ACK.
-5. Sau một partial shard, trước khi global merge.
-6. Khi replay cùng update identity đang diễn ra.
-7. Sau khi worker mất lease nhưng vẫn gửi output.
-8. Khi tombstone mới áp rồi snapshot cũ được phát lại.
-9. Khi đổi normalization khiến hai keys cũ trùng nhau.
-10. Khi queue/backpressure làm một shard tụt lại.
+1. After parsing, before inserting into Map.
+2. After local Map update, before checkpoint.
+3. After checkpoint, before sink write.
+4. After sink COMMIT, before source ACK.
+5. After one partial shard, before global merge.
+6. While a replay of the same update identity is active.
+7. After a worker loses its lease yet still emits output.
+8. After a new tombstone is applied and an old snapshot replays.
+9. When changing normalization causes two old keys to collide.
+10. When queues/backpressure lag one shard behind.
 
-Kiểm tra không chỉ job restart, mà **key/value, tombstone, version và source progress sau phục hồi** phải khớp oracle trên cùng snapshot và ruleVersion.
+Verify not just job restart, but that **keys/values, tombstones, versions, and source progress after recovery** match the oracle on the same snapshot and ruleVersion.
 
-## 19. Bài thực hành theo độ khó tăng dần
+## 19. Progressive Hands-On Exercises
 
-### Bài 1 — Tìm đúng loại khóa
+### Exercise 1 — Identify the Right Key Type
 
-Cho ba datasets: customer snapshots, payment events và order lines. Với từng dataset, hãy chỉ rõ entity key, logical event identity, source position và aggregate group key.
+Given three datasets: customer snapshots, payment events, and order lines. For each dataset, specify the entity key, logical event identity, source position, and aggregate group key.
 
-**Đạt khi:** Không dùng customerId hoặc productId để xóa các payment events độc lập.
+**Pass when:** Never using customerId or productId to drop independent payment events.
 
-### Bài 2 — Thử put, putIfAbsent và merge
+### Exercise 2 — Experiment with put, putIfAbsent, and merge
 
-Tạo Map<String,Integer> có key A xuất hiện ba lần. Thử thay thứ tự records, dùng put, putIfAbsent, merge và compute. Sau đó thử merge function trả null.
+Create a Map<String,Integer> where key A appears three times. Permute record order and try put, putIfAbsent, merge, and compute. Then test a merge function returning null.
 
-**Đạt khi:** Biết rõ giá trị bị ghi đè, khi nào xóa entry và vì sao một thao tác đúng API chưa chắc đúng nghiệp vụ.
+**Pass when:** You can explain exactly what gets overwritten, when entries are removed, and why an API-valid call may be business-wrong.
 
-### Bài 3 — toMap đối chiếu groupingBy
+### Exercise 3 — toMap vs. groupingBy
 
-Với E01/A/100, E02/A/40 và E03/B/50, tạo Map theo eventId, Map theo productId và summary sum/count. Thêm một replay E01.
+With E01/A/100, E02/A/40, and E03/B/50, build a Map by eventId, a Map by productId, and a sum/count summary. Add a replay of E01.
 
-**Đạt khi:** Tổng A sau dedup là 140; hai payments cùng A không phải lỗi duplicate event.
+**Pass when:** Total for A after dedup is 140; two payments for A are not treated as duplicate events.
 
-### Bài 4 — Chạy Java 17 fixture
+### Exercise 4 — Run the Java 17 Fixture
 
-Chạy DuplicateKeyMergeDemo trên 12 updates. Thay số shard 1–5 và shuffle input với nhiều random seeds.
+Run DuplicateKeyMergeDemo on the 12 updates. Vary shard counts 1–5 and shuffle input across several random seeds.
 
-**Đạt khi:** Kết quả luôn có 10 unique revisions, 2 replays, 6 latest keys gồm một tombstone, 5 active và giá tổng 228.00 USD.
+**Pass when:** Results always show 10 unique revisions, 2 replays, 6 latest keys including one tombstone, 5 active items, and 228.00 USD total price.
 
-### Bài 5 — Tạo conflict cùng version
+### Exercise 5 — Create a Same-Version Conflict
 
-Thêm SKU-C version 2 giá 26.00 bên cạnh version 2 giá 25.00. Đảo thứ tự hai rows và thử chạy nhiều shards.
+Add SKU-C version 2 priced at 26.00 alongside version 2 at 25.00. Reverse their order and test across multiple shards.
 
-**Đạt khi:** Cả hai đều bị chặn với CONFLICT_SAME_REVISION, không chọn 25 hoặc 26 tùy worker.
+**Pass when:** Both are rejected with CONFLICT_SAME_REVISION rather than picking 25 or 26 depending on worker.
 
-### Bài 6 — Tombstone và bản cũ đến muộn
+### Exercise 6 — Tombstone and Late Older Record
 
-Cho D v2 deleted=true rồi nhận lại D v1 active. So kết quả khi dùng Map.remove đơn giản và latest-by-version giữ tombstone.
+Apply D v2 deleted=true then deliver an active D v1. Compare bare Map.remove against latest-by-version keeping tombstones.
 
-**Đạt khi:** Giải thích được vì sao bản cũ không được hồi sinh D và cần giữ version state.
+**Pass when:** You can explain why the older record must not resurrect D and why version state must be retained.
 
-### Bài 7 — Hợp nhất dữ liệu hai nguồn
+### Exercise 7 — Merging Two Sources
 
-ERP authoritative cho price/currency; CRM authoritative cho marketingName. Hai hệ có version riêng. Hãy thiết kế field-level merge có provenance và semantics SET/CLEAR/ABSENT.
+ERP owns price/currency; CRM owns marketingName. Both systems maintain independent versions. Design a field-level merge with provenance and SET/CLEAR/ABSENT semantics.
 
-**Đạt khi:** Không so version của CRM với version ERP như một thứ tự toàn cục; không dùng null để xóa trường không rõ ý nghĩa.
+**Pass when:** CRM versions are never compared against ERP versions as a single global order; bare null is never used ambiguously to clear fields.
 
-### Bài 8 — Comparator và BigDecimal
+### Exercise 8 — Comparators and BigDecimal
 
-Tạo HashMap và TreeMap có khóa BigDecimal 10.0 và 10.00. Thử String ID có khác biệt chữ hoa/thường và comparator chỉ so một trường không đủ.
+Create a HashMap and TreeMap keyed by BigDecimal 10.0 and 10.00. Test String IDs differing by case and an under-specified comparator reading only one field.
 
-**Đạt khi:** Biết phân biệt equals với compareTo, chuẩn hóa key theo contract và không làm mất SKU khác nhau vì comparator sai.
+**Pass when:** You distinguish equals from compareTo, normalize keys per contract, and avoid dropping distinct SKUs due to broken comparators.
 
-### Bài 9 — Parallel collector
+### Exercise 9 — Parallel Collector
 
-Dùng Stream API với parallelStream để gom các payment events unique thành Stats(sum,count). Thêm replay, thay partitioning và loại bỏ shared HashMap mutable.
+Use parallelStream to aggregate unique payment events into Stats(sum,count). Add replays, vary partitioning, and eliminate shared mutable HashMaps.
 
-**Đạt khi:** Kết quả không phụ thuộc lịch thread; không double count và không average-of-averages.
+**Pass when:** Results are independent of thread schedules; no double counting and no average-of-averages.
 
-### Bài 10 — CDC và checkpoint
+### Exercise 10 — CDC and Checkpoints
 
-Worker đã cập nhật SKU-A v2 nhưng crash trước checkpoint. Nguồn phát lại v2 và v1 theo thứ tự khác. Thiết kế state restore, idempotent sink và source progress.
+A worker updated SKU-A v2 but crashed before checkpointing. The source replays v2 and v1 in reversed order. Design state recovery, an idempotent sink, and source progress tracking.
 
-**Đạt khi:** SKU-A vẫn v2, không mất source update và không nhân logical effect.
+**Pass when:** SKU-A stays at v2, no source updates are lost, and no logical effects multiply.
 
-### Bài 11 — Worker cũ và tombstone
+### Exercise 11 — Stale Worker and Tombstone
 
-Worker A epoch 4 giữ D v1. Worker B epoch 5 đã ghi D v2 deleted=true. A gửi update v1 tới sink sau rebalance.
+Worker A at epoch 4 holds D v1. Worker B at epoch 5 already wrote D v2 deleted=true. A sends v1 to the sink after rebalance.
 
-**Đạt khi:** Sink từ chối stale writer và old business version; D không xuất hiện trong active view.
+**Pass when:** The sink rejects the stale writer and older business version; D does not reappear in the active view.
 
-### Bài 12 — Migration khóa canonical
+### Exercise 12 — Canonical Key Migration
 
-Trước đây sku-a và SKU-A là hai keys riêng; thuật toán mới gộp chúng. Tình cờ cả hai có cùng sourceVersion nhưng giá khác.
+Previously sku-a and SKU-A were two separate keys; a new algorithm merges them. Coincidentally both share the same sourceVersion with different prices.
 
-**Đạt khi:** Có kế hoạch rekey/rebuild, conflict management, dữ liệu lịch sử không bị ghi đè âm thầm và output revision mới được xác minh.
+**Pass when:** You have a rekey/rebuild plan, conflict handling, zero silent history overwrites, and verified new output revisions.
 
-### Bài 13 — Dữ liệu lớn và giới hạn tài nguyên
+### Exercise 13 — Large Scale and Resource Bounds
 
-Sinh 100.000 updates với seed cố định, gồm nhiều versions, replays và conflicts. Xử lý theo chunk và so kết quả với một oracle tuần tự đã dedup đúng.
+Generate 100,000 updates with a fixed seed containing multiple versions, replays, and conflicts. Process in chunks and compare against a properly deduplicated sequential oracle.
 
-**Đạt khi:** Raw/replay/older/latest counts đối soát, kết quả có thể tái hiện và không load dữ liệu vượt memory budget.
+**Pass when:** Raw/replay/older/latest counts reconcile, results are reproducible, and memory stays within budget.
 
-### Bài 14 — Thiết kế quality gate trước publication
+### Exercise 14 — Pre-Publication Quality Gate
 
-Một báo cáo dùng catalog latest, có 5 SKU active nhưng một bản cùng version conflict. Hãy xác định khi nào phải fail toàn report, khi nào có thể quarantine và cách ghi coverage.
+A report uses the latest catalog, showing 5 active SKUs, yet one row hit a same-version conflict. Define when the whole report must fail vs. when quarantine is allowed and how coverage is reported.
 
-**Đạt khi:** Không gọi report FULL khi required source records chưa có quyết định bền vững.
+**Pass when:** A report is never labeled FULL while required source records lack durable decisions.
 
-## 20. Checklist quy tắc xử lý khóa trùng
+## 20. Duplicate-Key Handling Checklist
 
-- [ ] Xác định grain của input: entity snapshot, event, change, join row hay aggregate contribution.
-- [ ] Phân biệt entity key, logical eventId, versioned key, grouping key và source position.
-- [ ] Chuẩn hóa key theo hợp đồng và ghi normalization/schema version.
-- [ ] Kiểm tra equals/hashCode; tránh dùng mutable key trong HashMap.
-- [ ] Với TreeMap, Comparator phải thể hiện đúng logical key equality.
-- [ ] Không nhầm hash collision với khóa trùng thực sự.
-- [ ] Không dùng put/putAll để ghi đè dữ liệu quan trọng một cách im lặng.
-- [ ] Không dùng putIfAbsent làm dedup nếu chưa xác minh canonical payload.
-- [ ] Với Collectors.toMap, có merge function đúng hoặc để strict duplicate báo lỗi.
-- [ ] Với groupingBy, không nhầm nhiều contributions hợp lệ với một event bị replay.
-- [ ] Phân biệt exact replay, version update, conflict, tombstone và group aggregation.
-- [ ] Cùng logical revision nhưng payload khác phải có conflict/version-resolution policy.
-- [ ] Chọn latest bằng sourceVersion authoritative, không bằng arrival time hoặc worker completion.
-- [ ] Giữ tombstone có version để replay cũ không làm thực thể hồi sinh.
-- [ ] Không dùng null của Map.merge để thay thế deletion event có provenance.
-- [ ] Không cộng payment contributions trước khi giải quyết duplicate eventId.
-- [ ] Kiểm tra associativity, commutativity và idempotency của merge theo miền dữ liệu.
-- [ ] Không giả định SUM là idempotent khi một sự kiện được gửi lại hai lần.
-- [ ] Dùng BigDecimal hoặc minor units có kiểm tra tràn cho tiền.
-- [ ] Chuẩn hóa currency, scale, rounding, timezone và group key trước khi aggregate.
-- [ ] Average được tạo từ merge(sum,count), không từ average-of-averages.
-- [ ] Null, missing và dữ liệu invalid có reason/source location, không biến mất âm thầm.
-- [ ] Source precedence được định nghĩa theo từng field/version domain.
-- [ ] Với JOIN, kiểm tra cardinality/as-of version, tránh nhân output.
-- [ ] Không mutate shared HashMap/ArrayList trong parallelStream không đồng bộ.
-- [ ] Hiểu toConcurrentMap/ConcurrentHashMap chỉ giải quyết concurrency cục bộ, không chọn business policy.
-- [ ] Kiểm thử nhiều partitions, thứ tự input và merge trees khác nhau.
-- [ ] Đối soát raw, unique revisions, replays, superseded, latest, tombstones và active.
-- [ ] Conflicts phải được phát hiện; có quarantine/audit hoặc fail nếu required.
-- [ ] Không commit source progress vượt những decisions/output chưa bền vững.
-- [ ] Streaming checkpoint khôi phục keyed state và source positions từ cùng ranh giới.
-- [ ] Rebalance có lease/epoch/fencing; sink từ chối stale writer/version.
-- [ ] Rerun dùng idempotent output key/revision; không append như business effect mới.
-- [ ] Tombstone/dedup retention phù hợp replay horizon và backfill policy.
-- [ ] Theo dõi key cardinality, hot keys, memory, GC, lag, conflicts và stale updates.
-- [ ] Test crash trước/sau state, checkpoint, sink commit, ACK và publish.
-- [ ] Tập kết quả cuối được kiểm chứng theo input snapshot, ruleVersion và cùng unit.
+- [ ] Identify input grain: entity snapshot, event, change, join row, or aggregate contribution.
+- [ ] Distinguish entity key, logical eventId, versioned key, grouping key, and source position.
+- [ ] Normalize keys per contract and record normalization/schema versions.
+- [ ] Verify equals/hashCode; avoid mutable keys in HashMap.
+- [ ] For TreeMap, Comparator must capture true logical key equality.
+- [ ] Never confuse hash collisions with actual duplicate keys.
+- [ ] Never use put/putAll to silently overwrite critical data.
+- [ ] Never use putIfAbsent for dedup without verifying canonical payloads.
+- [ ] With Collectors.toMap, provide an accurate merge function or fail strictly on duplicates.
+- [ ] With groupingBy, never confuse multiple valid contributions with a replayed event.
+- [ ] Distinguish exact replay, version update, conflict, tombstone, and group aggregation.
+- [ ] Same logical revision with differing payload requires a conflict/version-resolution policy.
+- [ ] Select latest via authoritative sourceVersion, never arrival time or worker completion order.
+- [ ] Keep versioned tombstones so older replays do not resurrect deleted entities.
+- [ ] Never use Map.merge returning null to replace a provenance-tracked deletion event.
+- [ ] Never sum payment contributions before resolving duplicate eventIds.
+- [ ] Check associativity, commutativity, and idempotency of merges over your data domain.
+- [ ] Never assume SUM is idempotent when an event is delivered twice.
+- [ ] Use BigDecimal or overflow-checked minor units for money.
+- [ ] Normalize currency, scale, rounding, timezone, and group keys before aggregating.
+- [ ] Compute averages by merging (sum,count), never average-of-averages.
+- [ ] Null, missing, and invalid rows carry reasons/source locations instead of disappearing silently.
+- [ ] Source precedence is defined per field/version domain.
+- [ ] On JOINs, verify cardinality/as-of versions to prevent row multiplication.
+- [ ] Never mutate shared HashMap/ArrayList unsynchronized inside parallelStream.
+- [ ] Recognize toConcurrentMap/ConcurrentHashMap handle only local concurrency, not business policy.
+- [ ] Test across multiple partitions, input orderings, and merge trees.
+- [ ] Reconcile raw, unique revisions, replays, superseded, latest, tombstones, and active counts.
+- [ ] Detect conflicts; quarantine/audit or fail when required.
+- [ ] Never commit source progress past undurable decisions/outputs.
+- [ ] Streaming checkpoints restore keyed state and source positions from the same boundary.
+- [ ] Rebalances enforce leases/epochs/fencing; sinks reject stale writers/versions.
+- [ ] Reruns use idempotent output keys/revisions; never append as new business effects.
+- [ ] Tombstone/dedup retention matches replay horizons and backfill policies.
+- [ ] Monitor key cardinality, hot keys, memory, GC, lag, conflicts, and stale updates.
+- [ ] Test crashes before/after state, checkpoints, sink commits, ACKs, and publication.
+- [ ] Final results verified against input snapshot, ruleVersion, and consistent units.
 
-**Điểm cốt lõi:** Khóa trùng không mặc nhiên là dữ liệu lỗi, và một phương thức Java không tự quyết định kết quả đúng. Hãy chọn tường minh **strict uniqueness, exact replay, latest-by-version, source precedence, multi-value grouping, aggregation hoặc conflict/tombstone** theo danh tính và ý nghĩa nghiệp vụ. Trong DATA_PROCESSING, Java Collections và Stream API là công cụ thực thi; còn **canonical keys, merge laws, provenance, dedup, checkpoint, fencing và kiểm chứng** mới giúp pipeline giữ kết quả đúng, tái lập được khi chuyển từ một batch nhỏ sang streaming và xử lý phân tán.
-
+**Core takeaway:** Duplicate keys are not automatically bad data, and no single Java method can determine the right answer by itself. Explicitly select **strict uniqueness, exact replay, latest-by-version, source precedence, multi-value grouping, aggregation, or conflict/tombstone** according to identity and business semantics. In DATA_PROCESSING, Java Collections and the Stream API are execution tools; **canonical keys, merge laws, provenance, deduplication, checkpoints, fencing, and verification** are what keep pipeline results accurate and reproducible when scaling from a small batch to streaming and distributed execution.
 
 
 

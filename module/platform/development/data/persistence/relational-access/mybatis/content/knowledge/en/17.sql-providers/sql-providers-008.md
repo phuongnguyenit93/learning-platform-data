@@ -1,53 +1,53 @@
-# Giữ phương thức provider dễ kiểm thử và ít tác dụng phụ
+# Keeping Provider Methods Testable and Free of Side Effects
 
-Một SQL provider tốt nhận dữ liệu đầu vào, chọn các đoạn cấu trúc SQL phù hợp và trả một chuỗi có placeholder. Khi provider đồng thời đọc cơ sở dữ liệu, lấy trạng thái request từ biến toàn cục, sửa command hoặc giữ builder dùng chung, một thao tác vốn đơn giản sẽ khó kiểm thử và khó dự đoán khi chạy đồng thời.
+A good SQL provider takes input data, chooses the appropriate SQL structure fragments, and returns a string with placeholders. When a provider simultaneously reads the database, pulls request state from global variables, mutates commands, or holds a shared builder, a simple operation becomes hard to test and unpredictable under concurrency.
 
-Trong MyBatis, nên xem provider là ranh giới tạo SQL. Các quyết định nghiệp vụ và chuẩn bị dữ liệu nằm ở tầng gọi; thực thi JDBC, giao dịch và ánh xạ kết quả nằm ở MyBatis cùng cơ chế tích hợp. Sự phân chia này giúp kiểm thử phần tạo SQL mà không cần dựng toàn bộ ứng dụng, đồng thời vẫn giữ các kiểm thử tích hợp cần thiết cho đường thực thi thật.
+In MyBatis, a provider should be treated as an SQL-building boundary. Business decisions and data preparation belong in the calling layer; JDBC execution, transactions, and result mapping belong to MyBatis and its integration layer. This separation allows testing SQL generation without booting the entire application, while preserving the integration tests needed for the real execution path.
 
-## 1. Tác dụng phụ trong provider là gì?
+## 1. What are side effects in a provider?
 
-Tác dụng phụ là thay đổi hoặc tương tác ngoài giá trị trả về của hàm. Trong provider, các ví dụ thường gặp là sửa object đầu vào, ghi trạng thái vào biến static, gọi repository khác hoặc phát sinh một truy vấn phụ.
+A side effect is any mutation or interaction outside the function's return value. In providers, common examples include mutating input objects, writing state into static variables, calling other repositories, or issuing auxiliary queries.
 
-| Hành vi | Hệ quả dễ gặp |
+| Behavior | Common consequence |
 | --- | --- |
-| Xóa phần tử khỏi danh sách đầu vào | MyBatis bind trên dữ liệu đã bị thay đổi ngoài dự kiến |
-| Sửa trường của command | Lần gọi tiếp theo có thể tạo truy vấn khác dù caller không chủ động đổi dữ liệu |
-| Dùng một `SQL` builder static | Điều kiện của request trước lọt sang request sau hoặc xảy ra race condition |
-| Đọc thời gian hệ thống trong lúc tạo SQL | SQL phụ thuộc một đầu vào ẩn, kiểm thử khó ổn định |
-| Gọi cơ sở dữ liệu để tra cứu trước | Số truy vấn, giao dịch và lỗi không còn thể hiện rõ ở mapper |
-| Dựa vào biến context có thể thay đổi | Kết quả phụ thuộc môi trường gọi, khó tái hiện ngoài request thật |
+| Removing elements from an input list | MyBatis binds against unexpectedly modified data |
+| Mutating fields on a command | Subsequent calls can produce different queries even when the caller did not change data |
+| Using a static `SQL` builder | Conditions from a prior request leak into the next request or cause race conditions |
+| Reading system time while building SQL | SQL depends on a hidden input, making tests unstable |
+| Querying the database for lookups beforehand | Query counts, transactions, and errors are no longer clear on the mapper |
+| Relying on mutable context variables | Results depend on the calling environment, hard to reproduce outside a real request |
 
-Một hàm tạo SQL lý tưởng có tính xác định: cùng dữ liệu đầu vào liên quan đến cấu trúc thì tạo cùng SQL. Nó không làm thay đổi dữ liệu mà MyBatis sẽ dùng để bind sau đó.
+An ideal SQL-building function is deterministic: the same structure-relevant inputs produce the same SQL. It does not alter the data that MyBatis will use for binding afterward.
 
-Tính xác định của chuỗi SQL không có nghĩa kết quả SELECT luôn giống nhau. Dữ liệu cơ sở dữ liệu và transaction isolation vẫn quyết định nội dung đọc được. Ở đây ta đang kiểm soát phần tạo statement, không biến truy vấn thành một phép tính không phụ thuộc dữ liệu.
+Determinism of the SQL string does not mean SELECT results are always identical. Database state and transaction isolation still determine what data is read. Here we are controlling statement generation, not turning a query into a data-independent calculation.
 
-## 2. Tách adapter MyBatis khỏi logic tạo SQL
+## 2. Separating the MyBatis adapter from SQL-building logic
 
-Phương thức provider có thể cần nhận `Map<String, Object>` vì đó là cấu trúc tham số mapper công khai. Phần kiểm tra kiểu và lấy các entry nên nhỏ, rồi chuyển sang một helper có đối số rõ ràng.
+A provider method may need to take `Map<String, Object>` because that is the exposed mapper parameter structure. Type checks and map entry extraction should be small, delegating to a helper with explicit arguments.
 
 ```mermaid
 flowchart LR
-    A[Tham số Mapper] --> B[Adapter provider]
-    B --> C[Kiểm tra và lấy dữ liệu]
-    C --> D[Hàm tạo SQL]
-    D --> E[Chuỗi SQL có placeholder]
-    E --> F[MyBatis tạo BoundSql và bind]
+    A[Mapper parameters] --> B[Provider adapter]
+    B --> C[Validate and extract data]
+    C --> D[SQL builder function]
+    D --> E[SQL string with placeholders]
+    E --> F[MyBatis builds BoundSql and binds]
 ```
 
-Lợi ích của cách tách này:
+Benefits of this separation:
 
-- Kiểm thử logic không cần dựng map cho mọi tình huống nghiệp vụ.
-- Hợp đồng placeholder vẫn được kiểm tra ở lớp adapter và BoundSql.
-- Không để các phép cast lan khắp những nhánh tạo SQL.
-- Dễ thấy provider đang phụ thuộc chính xác vào dữ liệu nào.
+- Testing logic does not require building maps for every business scenario.
+- The placeholder contract is still checked at the adapter and BoundSql layer.
+- Casts do not spread throughout SQL-building branches.
+- It is clear exactly which data the provider depends on.
 
-Không cần tạo nhiều lớp chỉ cho một câu SELECT một dòng. Tách khi nó giúp làm rõ hai trách nhiệm thực sự tồn tại.
+You do not need multiple classes just for a one-line SELECT. Separate when it clarifies two genuinely distinct responsibilities.
 
-## 3. Ví dụ một provider không giữ trạng thái
+## 3. Example of a stateless provider
 
-Ví dụ sử dụng Java 17, bảng `app_account` có các cột `id`, `email`, `status`, `created_at`. Phân trang dùng `LIMIT` như PostgreSQL; với dialect khác cần điều chỉnh phần đó.
+The example uses Java 17, with table `app_account` having columns `id`, `email`, `status`, and `created_at`. Pagination uses `LIMIT` as in PostgreSQL; adjust that part for other dialects.
 
-### 3.1. Tiêu chí tìm kiếm chỉ đọc
+### 3.1. Read-only search criteria
 
 ```java
 package com.example.account;
@@ -91,11 +91,11 @@ public final class AccountQuery {
 }
 ```
 
-`null` ở một bộ lọc nghĩa là không áp dụng điều kiện đó. Chuỗi rỗng có ý nghĩa riêng; tầng nhận yêu cầu có thể chuẩn hóa trước khi tạo `AccountQuery` nếu API quy định như vậy.
+`null` in a filter means that condition is not applied. An empty string has its own meaning; the request-handling layer can normalize it before creating `AccountQuery` if the API specifies doing so.
 
-`emailPattern` là mẫu LIKE đã được chuẩn bị. Nếu nghiệp vụ tìm nguyên văn thay vì cho phép wildcard, cần xử lý escape theo dialect trước hoặc chọn một phép so sánh khác phù hợp.
+`emailPattern` is a prepared LIKE pattern. If the business logic looks up literal text rather than allowing wildcards, escape per dialect beforehand or pick another suitable comparison operator.
 
-### 3.2. Mapper công khai tên tham số
+### 3.2. Mapper exposing parameter names
 
 ```java
 public interface AccountMapper {
@@ -106,9 +106,9 @@ public interface AccountMapper {
 }
 ```
 
-`@SelectProvider` và `@Param` thuộc `org.apache.ibatis.annotations`; `List` thuộc `java.util`. Trong ví dụ, `AccountRow` là JavaBean có thuộc tính `id`, `email` tương ứng các cột trả về.
+`@SelectProvider` and `@Param` belong to `org.apache.ibatis.annotations`; `List` belongs to `java.util`. In the example, `AccountRow` is a JavaBean with properties `id` and `email` matching the returned columns.
 
-### 3.3. Adapter và helper tạo SQL
+### 3.3. Adapter and SQL-building helper
 
 ```java
 package com.example.account;
@@ -162,15 +162,15 @@ public final class AccountSqlProvider {
 }
 ```
 
-Builder được tạo mới trong mỗi lần gọi. Đầu vào không bị sửa. Giá trị `status`, `emailPattern` và `limit` không bị chèn vào SQL.
+A new builder is created on each call. Inputs are not mutated. Values of `status`, `emailPattern`, and `limit` are not inserted into SQL.
 
-Helper nhận đối số có kiểu, nhưng placeholder vẫn dùng tên do mapper công khai: `query` và `limit`. Nếu đổi tên mapper thành `@Param("filter")`, cần sửa đường dẫn tương ứng; tên biến cục bộ trong helper không tự thay đổi hợp đồng bind.
+The helper takes typed arguments, yet placeholders still use the names exposed by the mapper: `query` and `limit`. If the mapper renames to `@Param("filter")`, update the paths accordingly; local variable names in the helper do not automatically change the binding contract.
 
-Phương thức package-private `buildSearchSql` cho phép kiểm thử cùng package mà không cần công khai nó như một API ứng dụng. Có thể dùng một lớp hỗ trợ riêng nếu logic đủ lớn, nhưng không cần tạo abstraction chỉ để bọc lại một lần gọi builder.
+The package-private `buildSearchSql` method enables same-package tests without exposing it as an application API. A separate helper class can be used if the logic grows large enough, but do not create an abstraction solely to wrap a single builder call.
 
-## 4. Không dùng builder mutable dùng chung
+## 4. Do not use a shared mutable builder
 
-Ví dụ có vấn đề:
+Problematic example:
 
 ```java
 private static final SQL SHARED_SQL = new SQL()
@@ -183,26 +183,26 @@ public static String search(Map<String, Object> parameters) {
 }
 ```
 
-`final` chỉ ngăn gán lại tham chiếu `SHARED_SQL`. Nó không làm builder bất biến. Các điều kiện tích lũy qua nhiều lần gọi, và nhiều luồng có thể sửa cùng object.
+`final` only prevents reassigning the `SHARED_SQL` reference. It does not make the builder immutable. Conditions accumulate across calls, and multiple threads can mutate the same object.
 
-Không khắc phục bằng cách xóa bớt trạng thái ở cuối phương thức hoặc bọc toàn bộ provider trong một khóa đồng bộ. Cách đơn giản là tạo builder cục bộ; chi phí tạo một object nhỏ thường không phải nút thắt so với truy cập cơ sở dữ liệu.
+Do not work around this by clearing state at the end of the method or wrapping the whole provider in a synchronization lock. The simple solution is creating a local builder; allocating a small object is rarely a bottleneck compared to database access.
 
-Các hằng số chuỗi bất biến, tên cột cố định hoặc cấu hình chỉ đọc có thể dùng chung. Vấn đề là trạng thái thay đổi theo request, không phải mọi trường `static` đều sai.
+Immutable string constants, fixed column names, or read-only configurations can be shared. The problem is per-request mutable state, not that every `static` field is wrong.
 
-## 5. Không sửa dữ liệu đầu vào trong lúc tạo SQL
+## 5. Do not mutate input data while generating SQL
 
-Giả sử mapper nhận `@Param("ids") List<Long> ids`. Provider tạo `#{ids[0]}`, `#{ids[1]}` theo số phần tử rồi xóa các phần tử không hợp lệ trong chính list đó. Khi MyBatis bind, số lượng và chỉ số có thể không còn khớp SQL vừa tạo.
+Suppose a mapper receives `@Param("ids") List<Long> ids`. The provider builds `#{ids[0]}`, `#{ids[1]}` based on element count and then removes invalid elements from that very list. When MyBatis binds, the count and indices may no longer match the generated SQL.
 
-Tương tự, nếu provider sửa `query.status` thành một giá trị khác sau khi đã chọn nhánh SQL, giá trị bind thực tế có thể khác dữ liệu mà caller nghĩ mình gửi vào.
+Similarly, if the provider changes `query.status` to a different value after choosing an SQL branch, the actually bound value may differ from what the caller thought it passed.
 
-Một ranh giới rõ hơn là:
+A cleaner boundary is:
 
-1. Tầng tiếp nhận yêu cầu kiểm tra và chuẩn hóa dữ liệu.
-2. Tạo command hoặc tiêu chí tìm kiếm riêng cho lần gọi.
-3. Provider chỉ đọc command để tạo cấu trúc SQL.
-4. MyBatis bind từ command không bị thay đổi trong quá trình thực thi.
+1. The request-handling layer validates and normalizes data.
+2. Create a dedicated command or search criteria for the call.
+3. The provider only reads the command to generate SQL structure.
+4. MyBatis binds from the command unchanged during execution.
 
-Nếu command chứa collection cần bất biến, sao chép phòng vệ ở thời điểm tạo command:
+If a command holds a collection that must be immutable, make a defensive copy when constructing the command:
 
 ```java
 public final class IdQuery {
@@ -218,13 +218,13 @@ public final class IdQuery {
 }
 ```
 
-`List.copyOf` không chấp nhận collection hoặc phần tử `null`. Đây là một hợp đồng hợp lý nếu các ID bắt buộc hợp lệ; nếu API có quy tắc khác, cần diễn đạt quy tắc đó rõ ràng. Bản sao này bảo vệ collection, không tự làm bất biến các phần tử mutable nói chung.
+`List.copyOf` rejects `null` collections or elements. This is a reasonable contract if IDs are required to be valid; if the API has different rules, express those rules explicitly. This copy protects the collection, though it does not make mutable elements generally immutable.
 
-## 6. Đưa thời gian và ngữ cảnh thành đầu vào rõ ràng
+## 6. Make time and context explicit inputs
 
-Một provider tự gọi `Instant.now()` rồi ghép timestamp vào SQL vừa có đầu vào ẩn vừa làm giá trị trở thành một phần của chuỗi.
+A provider that calls `Instant.now()` itself and concatenates the timestamp into SQL both introduces a hidden input and turns a value into part of the string.
 
-Nếu nghiệp vụ cần “lấy tài khoản được tạo trước thời điểm chốt”, hãy xác định thời điểm đó ở tầng điều phối rồi đưa vào command:
+If the business requirement needs "accounts created before a cutoff time", determine that time in the orchestration layer and pass it in the command:
 
 ```text
 SnapshotQuery
@@ -232,36 +232,36 @@ SnapshotQuery
   createdBefore
 ```
 
-Provider chỉ thêm điều kiện cố định khi có thời điểm chốt:
+The provider only adds a fixed condition when a cutoff time is present:
 
 ```sql
 created_at < #{query.createdBefore}
 ```
 
-Giá trị thời gian được bind riêng. Kiểm thử có thể dùng một thời điểm cố định, còn ứng dụng có thể lấy thời gian từ `Clock` tại một ranh giới được quản lý.
+The time value is bound separately. Tests can use a fixed timestamp, while the application can obtain time from a `Clock` at a managed boundary.
 
-Nếu nghiệp vụ thật sự cần thời gian hiện tại của cơ sở dữ liệu, sử dụng một biểu thức SQL thích hợp như `CURRENT_TIMESTAMP` có thể là chủ đích đúng. Điều cần tránh là một sự phụ thuộc thời gian ẩn hoặc việc chèn giá trị do provider tự tạo mà không có hợp đồng rõ ràng.
+If the business logic genuinely needs the database's current time, using an appropriate SQL expression such as `CURRENT_TIMESTAMP` may be the right intent. What to avoid is a hidden time dependency or inserting a provider-generated value without an explicit contract.
 
-Tương tự với tenant, vùng dữ liệu hoặc danh tính nghiệp vụ: truyền phạm vi cần truy vấn qua command hoặc tham số có tên thay vì buộc provider truy cập một ThreadLocal ẩn. Tầng gọi chịu trách nhiệm xác định phạm vi hợp lệ; provider chịu trách nhiệm thể hiện điều kiện bắt buộc của hợp đồng đó trong SQL.
+The same applies to tenant, data region, or business identity: pass the query scope through the command or named parameters instead of forcing the provider to read a hidden ThreadLocal. The calling layer is responsible for determining valid scope; the provider is responsible for expressing that contract's mandatory condition in SQL.
 
-## 7. Không thực thi truy vấn phụ trong provider
+## 7. Do not run auxiliary queries inside a provider
 
-Ví dụ provider gọi một mapper khác để tra ID rồi dùng ID đó tạo SQL sẽ tạo ra các vấn đề:
+For example, a provider calling another mapper to look up IDs and using those IDs to build SQL creates several problems:
 
-- Một lời gọi SELECT bên ngoài có thể thực chất gửi nhiều statement.
-- Ranh giới giao dịch và session của truy vấn phụ trở nên khó theo dõi.
-- Kiểm thử tạo SQL phải dựng repository hoặc cơ sở dữ liệu.
-- Có thể phát sinh vòng gọi hoặc phụ thuộc khó phân giải.
+- A single external SELECT call may actually send multiple statements.
+- Transaction and session boundaries of the auxiliary query become hard to trace.
+- Testing SQL generation requires setting up repositories or a database.
+- Call cycles or hard-to-resolve dependencies can arise.
 
-Nếu cần dữ liệu tra cứu trước, service có thể điều phối các bước công khai, hoặc SQL có thể sử dụng JOIN, subquery hay CTE phù hợp. Chọn cách nào tùy nghiệp vụ và hiệu năng, nhưng việc truy cập dữ liệu phải hiện rõ trong thiết kế.
+If lookup data is needed first, the service can orchestrate explicit steps, or the SQL can use an appropriate JOIN, subquery, or CTE. Which option to pick depends on business logic and performance, but data access must be visible in the design.
 
-Provider không phải nơi gửi email, phát event hay ghi audit cho một câu truy vấn. Những thao tác đó thuộc luồng nghiệp vụ hoặc hạ tầng quan sát được thiết kế riêng, với thời điểm thành công và thất bại rõ ràng.
+A provider is not the place to send emails, emit events, or write audits for a query. Those operations belong to business workflows or dedicated observability infrastructure, with clear success and failure timing.
 
-## 8. Kiểm thử logic SQL theo các thuộc tính có ý nghĩa
+## 8. Test SQL logic on meaningful properties
 
-Không cần dựng toàn bộ Spring context để kiểm thử một hàm tạo chuỗi. Có thể gọi helper bằng dữ liệu đại diện và kiểm tra hợp đồng quan trọng.
+You do not need to boot an entire Spring context to test a string-generating function. You can call the helper with representative data and assert the key contract.
 
-### 8.1. Giá trị đầu vào không trở thành cấu trúc SQL
+### 8.1. Input values do not become SQL structure
 
 ```java
 @Test
@@ -279,9 +279,9 @@ void valuesRemainBoundParameters() {
 }
 ```
 
-Kiểm tra này phát hiện việc nối giá trị vào chuỗi trong provider. Nó không thay thế kiểm thử bind qua MyBatis, nhưng có mục tiêu rõ hơn một phép so sánh toàn bộ chuỗi chỉ phản chiếu lại implementation.
+This check catches value concatenation into strings inside the provider. It does not replace binding tests through MyBatis, but it is more targeted than a full-string comparison that merely mirrors the implementation.
 
-### 8.2. Điều kiện không rò rỉ giữa các lần gọi
+### 8.2. Conditions do not leak across calls
 
 ```java
 @Test
@@ -300,9 +300,9 @@ void oneCallDoesNotLeakPredicatesIntoTheNext() {
 }
 ```
 
-Đây là một ca kiểm tra có ích cho lỗi builder hoặc danh sách điều kiện bị dùng chung. Có thể bổ sung kiểm tra gọi lặp với cùng đầu vào cho kết quả SQL giống nhau nếu provider có nhiều nhánh.
+This is a useful test case for shared-builder or shared-condition-list bugs. You can also add a check that repeated calls with the same input return identical SQL if the provider has multiple branches.
 
-### 8.3. Kiểm tra hợp đồng đầu vào
+### 8.3. Checking input contracts
 
 ```java
 @Test
@@ -315,13 +315,13 @@ void rejectsAnInvalidLimit() {
 }
 ```
 
-Các bộ lọc tùy chọn, danh sách rỗng và mỗi lựa chọn sắp xếp cần được kiểm tra theo ranh giới mà chúng thay đổi cấu trúc SQL. Không cần kiểm tra hàng chục giá trị trạng thái khác nhau nếu chúng đều dùng cùng placeholder và không thay đổi nhánh.
+Optional filters, empty lists, and each sort option should be tested along the boundaries where they change SQL structure. There is no need to test dozens of different status values if they all use the same placeholder and do not change branches.
 
-## 9. Kiểm thử BoundSql mà chưa cần JDBC
+## 9. Testing BoundSql without JDBC
 
-Gọi trực tiếp helper không xác nhận MyBatis tìm đúng provider, truyền đúng map hoặc phân tích đúng placeholder. Có thể thêm kiểm tra ở mức `Configuration` và `MappedStatement` mà chưa cần kết nối cơ sở dữ liệu.
+Calling the helper directly does not confirm MyBatis locates the right provider, passes the right map, or parses placeholders properly. You can add tests at the `Configuration` and `MappedStatement` level without needing a database connection.
 
-Ví dụ các lớp được đặt trong package `com.example.account` và mapper được định nghĩa như phần 3:
+Assuming the classes reside in package `com.example.account` and the mapper is defined as in section 3:
 
 ```java
 @Test
@@ -349,7 +349,7 @@ void mapperResolvesProviderAndParameterPaths() {
 }
 ```
 
-Các kiểu bổ sung thuộc:
+Additional types belong to:
 
 ```java
 import org.apache.ibatis.session.Configuration;
@@ -358,70 +358,70 @@ import org.apache.ibatis.mapping.BoundSql;
 import org.apache.ibatis.mapping.ParameterMapping;
 ```
 
-Kiểm tra này xác nhận đường khai báo provider và đường dẫn tham số đã được MyBatis phân tích theo cấu hình đang dùng. Map tự dựng phải phản ánh đúng tên mà mapper công khai bằng `@Param`.
+This test confirms the provider declaration and parameter paths are parsed by MyBatis under the active configuration. The manually constructed map must reflect the exact names exposed by the mapper via `@Param`.
 
-Nó chưa chứng minh JDBC driver nhận được giá trị đúng hoặc SQL chạy được trên dialect mục tiêu. Cũng chưa thay thế kiểm thử gọi qua mapper proxy, vì mapper proxy còn tham gia tạo đối tượng tham số từ lời gọi Java thật.
+It does not yet prove the JDBC driver receives the right values or that the SQL runs on the target dialect. Nor does it replace testing via the mapper proxy, because the mapper proxy also participates in building the parameter object from a real Java call.
 
-## 10. Kiểm thử tích hợp cho phần provider không thể chứng minh
+## 10. Integration tests for what the provider cannot prove
 
-Những hành vi cần cơ sở dữ liệu hoặc đường thực thi thực tế gồm:
+Behaviors requiring a real database or execution path include:
 
-| Hành vi | Vì sao kiểm thử chuỗi chưa đủ |
+| Behavior | Why string tests are insufficient |
 | --- | --- |
-| Kiểu dữ liệu JDBC | Placeholder đúng tên vẫn có thể gặp kiểu hoặc TypeHandler không phù hợp |
-| Cú pháp phân trang | `LIMIT` hợp lệ ở dialect này chưa chắc hợp lệ ở dialect khác |
-| Ngữ nghĩa `NULL` | Một chuỗi có `= #{value}` không bảo đảm đúng ý nghĩa khi giá trị là null |
-| LIKE và collation | Wildcard, chữ hoa/thường và dấu phụ thuộc cách truy vấn cùng cơ sở dữ liệu |
-| Thứ tự kết quả | SQL cần tiêu chí đủ ổn định với dữ liệu có khóa sắp xếp trùng |
-| Ánh xạ object | Cột, alias, constructor hoặc setter vẫn có thể cấu hình sai |
-| Giao dịch | Snapshot và các lần đọc liên quan không được quyết định bởi provider |
-| Hiệu năng | SQL đúng cú pháp vẫn có thể scan quá nhiều hàng hoặc có execution plan kém |
+| JDBC data types | A properly named placeholder can still hit an incompatible type or TypeHandler |
+| Pagination syntax | `LIMIT` valid in one dialect may not be valid in another |
+| `NULL` semantics | A string with `= #{value}` does not guarantee proper meaning when the value is null |
+| LIKE and collation | Wildcards, case sensitivity, and accents depend on how the query interacts with the database |
+| Result ordering | SQL needs sufficiently stable criteria for rows with duplicate sort keys |
+| Object mapping | Columns, aliases, constructors, or setters can still be misconfigured |
+| Transactions | Snapshots and related reads are not determined by the provider |
+| Performance | Syntactically valid SQL can still scan too many rows or have a poor execution plan |
 
-Một tập kiểm thử hợp lý có thể gồm nhiều kiểm tra hàm tạo SQL chạy nhanh, một số kiểm tra BoundSql cho hợp đồng tham số, và các kiểm thử tích hợp đại diện cho từng hình dạng truy vấn quan trọng.
+A reasonable test suite can consist of many fast SQL-generation function checks, some BoundSql tests for parameter contracts, and representative integration tests for each important query shape.
 
-Không cần lặp lại cùng một kiểm tra chuỗi ở mọi tầng. Mỗi tầng nên giải quyết một câu hỏi khác nhau: cấu trúc có đúng không, MyBatis phân tích có đúng không, và cơ sở dữ liệu thực thi có đúng không.
+There is no need to repeat the exact same string assertions at every layer. Each layer should answer a different question: is the structure right, does MyBatis parse it properly, and does the database execute it properly?
 
-## 11. Giữ provider dễ đọc khi số nhánh tăng
+## 11. Keeping providers readable as branches grow
 
-Một provider dài không tự trở nên dễ kiểm thử chỉ vì nó viết bằng Java. Có thể tổ chức theo các bước nhỏ:
+A long provider does not automatically become easy to test just because it is written in Java. It can be organized into small steps:
 
-1. Kiểm tra đầu vào bắt buộc và giới hạn.
-2. Tạo phần SELECT, FROM cố định.
-3. Thêm các điều kiện theo từng nhóm có ý nghĩa.
-4. Chọn thứ tự từ một tập lựa chọn đóng.
-5. Thêm phân trang hoặc phần phụ thuộc dialect.
-6. Trả SQL chứa placeholder.
+1. Validate required inputs and bounds.
+2. Build the fixed SELECT and FROM parts.
+3. Add conditions in meaningful groups.
+4. Pick ordering from a closed set of choices.
+5. Add pagination or dialect-specific parts.
+6. Return SQL containing placeholders.
 
-Helper nên có tên thể hiện vai trò như `applyFilters` hoặc `applyOrder`, nhận builder cục bộ của lần gọi. Việc helper sửa builder cục bộ có thể chấp nhận được nếu ranh giới sở hữu rõ ràng và builder không bị giữ lại để dùng về sau.
+Helpers should have role-expressive names like `applyFilters` or `applyOrder`, taking the call's local builder. Having a helper mutate a local builder is acceptable when ownership boundaries are clear and the builder is never retained for later use.
 
-Không phải mọi phép thay đổi object nội bộ đều cần loại bỏ. Mục tiêu là tránh tác dụng phụ ra ngoài lần tạo SQL và tránh trạng thái dùng chung, không phải thay mọi builder bằng những phép nối chuỗi khó đọc.
+Not every internal object mutation needs to be eliminated. The goal is avoiding side effects outside the SQL-generation call and avoiding shared state, not replacing every builder with hard-to-read string concatenations.
 
-Nếu provider cần quá nhiều ngữ cảnh hoặc có nhiều nhánh không liên quan, cân nhắc tách phương thức truy vấn theo mục đích. Một phương thức `searchEverything` với nhiều cờ có thể khó hiểu hơn vài phương thức có hợp đồng hẹp.
+If a provider needs too much context or has many unrelated branches, consider splitting query methods by purpose. One `searchEverything` method with many flags can be harder to understand than a few methods with narrow contracts.
 
-## 12. Log, cache và tối ưu nên đặt ở đúng nơi
+## 12. Put logging, caching, and optimization in the right place
 
-Đo thời gian thực thi SQL nên dựa trên lớp quan sát JDBC, interceptor hoặc hạ tầng phù hợp. Thời gian provider tạo chuỗi không đại diện cho thời gian cơ sở dữ liệu xử lý truy vấn.
+Measuring SQL execution time should rely on JDBC observability layers, interceptors, or suitable infrastructure. The time a provider takes to build a string does not represent the time the database spends processing the query.
 
-Nếu cần log từ provider để chẩn đoán, ưu tiên metadata hữu ích như tên truy vấn, nhánh cấu trúc hoặc số bộ lọc. Không cần biến mỗi provider thành một hệ thống audit riêng.
+If logging from a provider is needed for diagnostics, favor useful metadata such as query name, structural branch, or filter count. There is no need to turn every provider into its own audit system.
 
-Không thêm cache mutable toàn cục cho SQL theo từng giá trị đầu vào chỉ vì provider có thể được gọi nhiều lần. Với các truy vấn thông thường, chi phí xây một chuỗi nhỏ thường thấp hơn đáng kể chi phí truy cập dữ liệu; cache mới còn cần khóa đúng, giới hạn bộ nhớ và cơ chế đồng thời.
+Do not add a global mutable cache for SQL keyed by input values just because the provider might be called repeatedly. For ordinary queries, building a small string is usually much cheaper than data access; a new cache also requires proper keys, memory bounds, and concurrency controls.
 
-Nếu thực tế đo được chi phí tạo SQL đáng kể, tối ưu trên bằng chứng và giữ nguyên hợp đồng placeholder. Không nhầm cache chuỗi SQL với local cache hoặc second-level cache kết quả của MyBatis.
+If SQL generation cost is actually measured to be significant, optimize based on evidence while preserving the placeholder contract. Do not confuse SQL-string caching with MyBatis local cache or second-level result cache.
 
-## 13. Dấu hiệu cần sửa thiết kế
+## 13. Signs that the design needs adjustment
 
-| Dấu hiệu | Hướng điều chỉnh |
+| Sign | Adjustment direction |
 | --- | --- |
-| Muốn kiểm thử phải dựng nhiều service và repository | Đưa việc điều phối dữ liệu ra ngoài provider |
-| Kết quả test phụ thuộc thời gian hiện tại | Truyền thời điểm cần dùng như dữ liệu đầu vào |
-| Test chạy riêng thì đúng, chạy cùng nhau thì sai | Kiểm tra trạng thái static, builder hoặc collection dùng chung |
-| Tham số bị thay đổi sau lời gọi mapper | Dừng việc chuẩn hóa hoặc sửa dữ liệu trong provider |
-| Chỉ kiểm thử bằng so sánh nguyên chuỗi dài | Tập trung thêm vào predicate, placeholder, ranh giới và kết quả thật |
-| SQL tạo đúng nhưng bind lỗi | Kiểm thử BoundSql và tên `@Param` |
-| Provider ngày càng chứa nhiều cờ và nhánh nghiệp vụ | Thu hẹp hợp đồng, tách query hoặc chuyển phần phù hợp sang XML |
+| Testing requires setting up many services and repositories | Move data orchestration outside the provider |
+| Test outcomes depend on current wall-clock time | Pass the needed timestamp as input data |
+| Tests pass individually but fail together | Check for static state, shared builders, or shared collections |
+| Parameters are altered after a mapper call | Stop normalizing or mutating data inside the provider |
+| Tests only compare long full strings | Focus more on predicates, placeholders, boundaries, and real results |
+| SQL generates cleanly but binding fails | Test BoundSql and `@Param` names |
+| Provider accumulates more flags and business branches | Narrow the contract, split queries, or move suitable parts to XML |
 
-## 14. Những điểm cần nhớ
+## 14. Key takeaways
 
-Provider nên có đầu vào rõ ràng, dùng trạng thái cục bộ và trả SQL có placeholder. Giữ nguyên dữ liệu mà MyBatis sẽ bind, không gọi thêm nguồn dữ liệu và không để request trước ảnh hưởng request sau.
+A provider should have clear inputs, use local state, and return SQL with placeholders. Keep the data MyBatis will bind untouched, do not call external data sources, and do not let a previous request affect the next request.
 
-Kiểm thử cần được phân tầng theo trách nhiệm: kiểm tra cấu trúc bằng hàm thuần hoặc helper, kiểm tra cách MyBatis giải quyết tham số bằng BoundSql hoặc mapper proxy, và xác nhận cú pháp, mapping cùng ngữ nghĩa dữ liệu bằng kiểm thử tích hợp. Cách tổ chức này giúp provider dễ sửa mà vẫn giữ đúng hành vi của truy vấn thực tế.
+Tests should be layered by responsibility: check structure with pure functions or helpers, check how MyBatis resolves parameters with BoundSql or the mapper proxy, and confirm syntax, mapping, and data semantics with integration tests. This organization keeps providers easy to modify while preserving the behavior of real queries.

@@ -1,29 +1,29 @@
-# WebServiceMessageExtractor và đọc phản hồi khi kết nối còn mở
+# `WebServiceMessageExtractor` and Reading Responses While the Connection Is Open
 
-Trong Spring Web Services (Spring-WS), máy khách SOAP thường gọi `WebServiceTemplate.marshalSendAndReceive(...)` và nhận một Java object. Cách này thuận tiện khi cấu trúc phản hồi đã được ánh xạ đầy đủ qua JAXB. Tuy nhiên, khi cần **tự đọc payload**, kiểm tra SOAP Header, xây dựng DTO miền độc lập với JAXB, hoặc tiêu thụ XML theo cách riêng, Spring-WS có một điểm mở rộng quan trọng: **`WebServiceMessageExtractor<T>`**.
+In Spring Web Services (Spring-WS), SOAP clients typically call `WebServiceTemplate.marshalSendAndReceive(...)` and receive a Java object. That is convenient when the entire response structure is mapped cleanly via JAXB. However, when you need to **read the payload directly**, inspect SOAP Headers, build domain DTOs decoupled from JAXB, or consume XML in a custom way, Spring-WS provides a key extension point: **`WebServiceMessageExtractor<T>`**.
 
-Điểm cần hiểu sâu không chỉ là cú pháp của `extractData(...)`, mà còn là **vòng đời của phản hồi và kết nối**. `WebServiceTemplate` quản lý việc gửi request, nhận response, xử lý SOAP Fault và đóng tài nguyên transport. Extractor được gọi trong luồng xử lý đồng bộ khi response vẫn thuộc phạm vi mà template quản lý. Nếu extractor trả về một `Source`, `InputStream` hoặc đối tượng lười đọc XML để xử lý **sau khi method trả về**, dữ liệu có thể không còn đọc được — hoặc hành vi phụ thuộc vào message factory đã buffer toàn bộ nội dung, khiến lỗi chỉ lộ ra ở một môi trường khác.
+What matters deeply is not only the syntax of `extractData(...)`, but also **the lifecycle of the response and connection**. `WebServiceTemplate` manages sending the request, receiving the response, handling SOAP Faults, and closing transport resources. The extractor runs synchronously while the response is still within the scope managed by the template. If an extractor returns a `Source`, `InputStream`, or lazily parsed XML object to be read **after the method returns**, the data may no longer be readable—or behavior may depend on whether the message factory buffered the entire message, causing bugs that only surface in a different environment.
 
-Bài thuộc chương **Máy khách Spring-WS** của module **SPRING_WEB_SERVICES**, trong bối cảnh phát triển SOAP **contract-first** với XSD/WSDL, JAXB/OXM, endpoint, SOAP Fault, interceptor, XML security, WS-Security, TLS/chứng chỉ và kiểm thử tương thích. Quy tắc bao trùm là:
+This lesson belongs to the **Spring-WS Client** chapter in the **SPRING_WEB_SERVICES** module, in the context of **contract-first** SOAP development with XSD/WSDL, JAXB/OXM, endpoints, SOAP Faults, interceptors, XML security, WS-Security, TLS/certificates, and interoperability testing. The overarching rule is:
 
-> **Trong `extractData(WebServiceMessage)`, hãy đọc, xác thực và chuyển phản hồi thành một giá trị có thể sử dụng độc lập. Không chuyển quyền sở hữu stream hoặc message đang do `WebServiceTemplate` quản lý ra khỏi callback.**
+> **Inside `extractData(WebServiceMessage)`, read, validate, and convert the response into an independently usable value. Never pass ownership of streams or messages managed by `WebServiceTemplate` out of the callback.**
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt `WebServiceMessageCallback` và `WebServiceMessageExtractor<T>` trong lời gọi `WebServiceTemplate.sendAndReceive(...)`.
-2. Mô tả thời điểm response được nhận, trích xuất, xử lý Fault và kết thúc lời gọi trong Spring-WS.
-3. Triển khai extractor dùng JAXB/OXM để trả về DTO bất biến hoặc kết quả nghiệp vụ, không giữ `Source` sau khi kết nối kết thúc.
-4. Giải thích vì sao `getPayloadSource()`, `SoapMessage`, `InputStream` hoặc `Attachment` không nên được trả ra ngoài để đọc muộn.
-5. Xử lý response thiếu payload, khác QName, sai XSD, SOAP Header bất thường và SOAP Fault đúng tầng.
-6. Chọn giữa `marshalSendAndReceive(...)`, extractor tùy biến và streaming parser cho các kích thước phản hồi khác nhau.
-7. Phối hợp SOAPAction, HTTP/TLS, WS-Security, timeout và retry mà không làm phát sinh side effect hoặc rò dữ liệu.
-8. Viết kiểm thử với `MockWebServiceServer` và kiểm thử transport thật để xác minh dữ liệu được đọc trong vòng đời hợp lệ.
+1. Distinguish `WebServiceMessageCallback` from `WebServiceMessageExtractor<T>` in `WebServiceTemplate.sendAndReceive(...)`.
+2. Describe when a response is received, extracted, checked for Faults, and finalized in Spring-WS.
+3. Implement an extractor using JAXB/OXM to return an immutable DTO or business result without retaining `Source` after the connection closes.
+4. Explain why `getPayloadSource()`, `SoapMessage`, `InputStream`, or `Attachment` must not be returned for deferred reading.
+5. Handle responses missing payloads, wrong QNames, XSD violations, abnormal SOAP Headers, and SOAP Faults at the right layer.
+6. Choose among `marshalSendAndReceive(...)`, custom extractors, and streaming parsers across different response sizes.
+7. Coordinate SOAPAction, HTTP/TLS, WS-Security, timeouts, and retries without introducing side effects or data leaks.
+8. Write `MockWebServiceServer` tests and real transport tests verifying data is consumed within the valid lifecycle.
 
-## 2. Vị trí của extractor trong vòng đời một SOAP call
+## 2. Where the extractor fits in a SOAP call's lifecycle
 
-Luồng thông thường:
+Normal flow:
 
 ```mermaid
 sequenceDiagram
@@ -33,68 +33,68 @@ sequenceDiagram
     participant S as SOAP service
     participant X as WebServiceMessageExtractor
     App->>T: sendAndReceive(uri, callback, extractor)
-    T->>T: Tạo request WebServiceMessage
+    T->>T: Create request WebServiceMessage
     T->>C: doWithMessage(request)
-    C-->>T: SOAP Body/Header/Action đã ghi
-    T->>S: Gửi SOAP qua transport
+    C-->>T: SOAP Body/Header/Action written
+    T->>S: Send SOAP over transport
     S-->>T: HTTP/SOAP response
-    T->>T: Nhận message, kiểm lỗi/Fault theo policy
-    alt Response được phép extract
+    T->>T: Receive message, check errors/Fault per policy
+    alt Response allowed to extract
         T->>X: extractData(response message)
-        X->>X: Đọc Source/JAXB/Header khi còn hợp lệ
-        X-->>T: Detached DTO hoặc giá trị đã materialize
-        T-->>App: Trả kết quả T
-    else SOAP Fault hoặc transport error
+        X->>X: Read Source/JAXB/Header while still valid
+        X-->>T: Detached DTO or materialized value
+        T-->>App: Return result T
+    else SOAP Fault or transport error
         T-->>App: Exception / Fault handling
     end
-    Note over T: Template hoàn tất và dọn tài nguyên do nó sở hữu
+    Note over T: Template finishes and cleans up owned resources
 ```
 
-Sơ đồ biểu diễn **vòng đời logic**. Với một số message factory, phản hồi có thể được buffer thành DOM/SAAJ trước khi extractor chạy; với một số phương án streaming, nguồn XML có thể phụ thuộc trực tiếp vào transport đang mở. Dù implementation cụ thể khác nhau, code ứng dụng **không nên dựa vào việc stream vẫn sống sau khi `sendAndReceive(...)` trả về**.
+This diagram shows the **logical lifecycle**. With some message factories, the response may be buffered into DOM/SAAJ before the extractor runs; with streaming strategies, the XML source may tie directly to the open transport. Regardless of implementation details, application code **must never rely on streams staying alive after `sendAndReceive(...)` returns**.
 
-### Ai sở hữu tài nguyên?
+### Who owns which resources?
 
-| Tài nguyên | Thường do ai quản lý? | Có nên trả trực tiếp khỏi extractor? |
+| Resource | Typically managed by | Safe to return directly from extractor? |
 |---|---|---|
-| `WebServiceConnection`/HTTP response body | `WebServiceTemplate` và transport | **Không** |
-| `WebServiceMessage` response | Vòng đời xử lý của template | **Không** |
-| `Source` trả từ `getPayloadSource()` | Message factory/XML reader | **Không**, trừ khi đã chủ động sao chép thành tài nguyên độc lập |
-| Stream của attachment | MIME message/transport hoặc attachment provider | **Không**, cần đọc/copy khi còn hợp lệ |
-| JAXB response object đã unmarshal đầy đủ | Code ứng dụng sau khi extractor tạo | **Có**, nếu không còn tham chiếu lazy tới stream |
-| DTO immutable chỉ chứa giá trị | Code ứng dụng | **Có** |
-| `byte[]`/`String` đã sao chép đầy đủ có giới hạn | Code ứng dụng | Có, khi policy cho phép và kích thước được kiểm soát |
+| `WebServiceConnection`/HTTP response body | `WebServiceTemplate` and transport | **No** |
+| Response `WebServiceMessage` | Template processing lifecycle | **No** |
+| `Source` from `getPayloadSource()` | Message factory / XML reader | **No**, unless actively copied into an independent resource |
+| Attachment stream | MIME message/transport or attachment provider | **No**; read/copy while valid |
+| Fully unmarshalled JAXB response object | Application code once created by extractor | **Yes**, provided no lazy references to streams remain |
+| Immutable value-only DTO | Application code | **Yes** |
+| Bounded fully copied `byte[]`/`String` | Application code | Yes, if policy allows and size is bounded |
 
-**“Kết nối còn mở”** là cách ghi nhớ rằng extractor chạy **trước pha template hoàn tất/cleanup**, không phải cam kết một TCP socket vật lý luôn mở trong toàn bộ callback. Điều quan trọng là **ngữ cảnh sở hữu message/response chưa kết thúc**.
+**"While the connection is open"** is a mnemonic meaning the extractor runs **before the template's completion/cleanup phase**—not a guarantee that a physical TCP socket stays open throughout the entire callback. What matters is that **the response/message ownership scope has not ended**.
 
-## 3. Hai giao diện giữ vai trò đối xứng
+## 3. Two symmetric interfaces
 
-Spring-WS có hai giao diện quan trọng cho cách gửi–nhận tùy biến:
+Spring-WS provides two key interfaces for custom send–receive calls:
 
 ```java
 import org.springframework.ws.WebServiceMessage;
 import org.springframework.ws.client.core.WebServiceMessageCallback;
 import org.springframework.ws.client.core.WebServiceMessageExtractor;
 
-// Chữ ký khái niệm theo Spring-WS:
-// Callback ghi/cấu hình request trước khi gửi.
+// Conceptual signatures from Spring-WS:
+// Callback writes/configures the request before sending.
 void doWithMessage(WebServiceMessage message)
     throws java.io.IOException,
            javax.xml.transform.TransformerException;
 
-// Extractor đọc response trong lượt gọi.
+// Extractor reads the response during the call.
 T extractData(WebServiceMessage message)
     throws java.io.IOException,
            javax.xml.transform.TransformerException;
 ```
 
-Đây là **chữ ký minh họa**, không phải file Java có thể biên dịch độc lập vì method đứng ngoài class/interface. Ý nghĩa:
+These are **illustrative signatures**, not standalone compilable Java files because the methods sit outside an enclosing class/interface. Their roles:
 
-- `WebServiceMessageCallback`: nhận **request message** trước khi gửi; dùng để ghi XML Body, đặt SOAPAction, thêm header theo contract.
-- `WebServiceMessageExtractor<T>`: nhận **response message** sau khi template nhận được; dùng để biến XML response thành kiểu `T` có vòng đời độc lập.
-- `T` có thể là JAXB object, record domain, `Optional<DomainResult>`, số liệu tổng hợp, hoặc một cấu trúc đã sao chép.
-- Extractor không có nhiệm vụ mở/đóng HTTP connection, cũng không sở hữu vòng đời response gốc.
+- `WebServiceMessageCallback`: receives the **request message** before sending; writes the XML Body, sets `SOAPAction`, and adds contract headers.
+- `WebServiceMessageExtractor<T>`: receives the **response message** once obtained by the template; converts the XML response into a lifecycle-independent type `T`.
+- `T` can be a JAXB object, domain record, `Optional<DomainResult>`, aggregated summary, or copied data structure.
+- The extractor does not open or close HTTP connections, nor does it own the raw response lifecycle.
 
-Phương thức thường dùng:
+Commonly used method:
 
 ```java
 <T> T sendAndReceive(
@@ -104,28 +104,28 @@ Phương thức thường dùng:
 );
 ```
 
-Đây là **dạng chữ ký khái quát**; API thực có các overload có/không có URI và các tham số bổ sung tùy phiên bản. Chúng ta sẽ sử dụng overload có URI rõ ràng.
+This is a **generalized signature**; the real API has overloads with and without a URI and additional parameters depending on version. Here we use the explicit-URI overload.
 
-### So với `marshalSendAndReceive(...)`
+### Comparison with `marshalSendAndReceive(...)`
 
-| Cách gọi | Phần request | Phần response | Khi nên dùng |
+| Call style | Request side | Response side | When to use |
 |---|---|---|---|
-| `marshalSendAndReceive(request)` | Marshaller đã cấu hình | Unmarshaller đã cấu hình | SOAP request/response JAXB thông thường |
-| `marshalSendAndReceive(uri, request, callback)` | JAXB + callback bổ sung Header/Action | JAXB | Khi cần thêm SOAP Header, SOAPAction nhưng output vẫn là JAXB |
-| `sendAndReceive(uri, callback, extractor)` | Callback tự chuẩn bị request | Extractor tự đọc response | Khi cần chọn lọc dữ liệu, đọc header, parse custom XML hoặc định dạng kết quả |
-| SOAP client code tự quản lý HTTP/stream | Tự thực hiện toàn bộ | Tự quản lý toàn bộ | Chỉ khi có yêu cầu đặc biệt; phải tự gánh protocol/security/resource handling |
+| `marshalSendAndReceive(request)` | Configured marshaller | Configured unmarshaller | Standard JAXB SOAP request/response |
+| `marshalSendAndReceive(uri, request, callback)` | JAXB + callback adding Headers/Action | JAXB | Need SOAP Headers or `SOAPAction`, output remains JAXB |
+| `sendAndReceive(uri, callback, extractor)` | Callback builds request | Extractor reads response | Selective extraction, reading headers, custom XML parsing, or shaping output |
+| Raw HTTP/stream SOAP code | Hand-built entirely | Hand-managed entirely | Only for special needs; you own all protocol/security/resource handling |
 
-**Không cần extractor chỉ vì muốn đặt SOAPAction.** Khi JAXB mapping đã đủ, `marshalSendAndReceive(...)` với `WebServiceMessageCallback` thường gọn và ít rủi ro hơn.
+**Do not introduce an extractor solely to set `SOAPAction`.** When JAXB mapping suffices, `marshalSendAndReceive(...)` with a `WebServiceMessageCallback` is simpler and safer.
 
-## 4. Contract-first: XSD/WSDL xác định điều gì phải được đọc
+## 4. Contract-first: XSD/WSDL defines what must be read
 
-Giả sử một dịch vụ SOAP công bố operation `GetOrderStatus`. Namespace payload:
+Suppose a SOAP service publishes `GetOrderStatus`. Payload namespace:
 
 ```text
 urn:example:orders:v1
 ```
 
-Schema `orders-v1.xsd` rút gọn:
+Abbreviated `orders-v1.xsd` schema:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -167,7 +167,7 @@ Schema `orders-v1.xsd` rút gọn:
 </xs:schema>
 ```
 
-Một WSDL document/literal có input message `wsdl:part element="ord:GetOrderStatusRequest"`, output `element="ord:GetOrderStatusResponse"` và có thể khai báo `wsdl:fault` gắn với `ord:OrderNotFoundFault`.
+A document/literal WSDL has input message `wsdl:part element="ord:GetOrderStatusRequest"`, output `element="ord:GetOrderStatusResponse"`, and may declare a `wsdl:fault` bound to `ord:OrderNotFoundFault`.
 
 ```text
 Input QName:
@@ -180,9 +180,9 @@ Business fault detail QName:
 {urn:example:orders:v1}OrderNotFoundFault
 ```
 
-**Extractor phải tin hợp đồng đã được xác nhận**, không dựa trên thứ tự thẻ do một đối tác ngẫu nhiên gửi. Nếu response khác QName, thiếu phần tử bắt buộc hoặc sai namespace, ứng dụng cần xử lý như lỗi contract/validation, không tự đoán kết quả.
+**The extractor must trust the agreed contract**, not arbitrary tag layouts sent by a random partner. If the response has a different QName, lacks required elements, or uses the wrong namespace, treat it as a contract/validation error rather than guessing.
 
-### Ví dụ SOAP 1.1 response
+### Sample SOAP 1.1 response
 
 ```xml
 <soap:Envelope
@@ -199,11 +199,11 @@ Business fault detail QName:
 </soap:Envelope>
 ```
 
-Prefix `ord` chỉ là bí danh cho namespace. Response dùng `x:GetOrderStatusResponse` với `xmlns:x="urn:example:orders:v1"` vẫn có cùng QName và phải được xử lý tương đương.
+The prefix `ord` is merely an alias for the namespace. A response using `x:GetOrderStatusResponse` with `xmlns:x="urn:example:orders:v1"` carries the exact same QName and must be processed identically.
 
-## 5. Cấu hình một SOAP client với JAXB/OXM
+## 5. Configuring a SOAP client with JAXB/OXM
 
-Đối với Spring Boot 3/Spring-WS 4 (stack Jakarta), có thể cấu hình bean `Jaxb2Marshaller` và `WebServiceTemplate`. Dependency tiêu biểu là starter Spring Web Services và JAXB runtime tương thích do BOM quản lý.
+For Spring Boot 3 / Spring-WS 4 (Jakarta stack), configure `Jaxb2Marshaller` and `WebServiceTemplate` beans. Typical dependencies are the Spring Web Services starter and a BOM-managed compatible JAXB runtime.
 
 ```java
 package org.example.orders.client;
@@ -238,17 +238,17 @@ public class OrdersClientConfiguration {
 }
 ```
 
-Giả định package `org.example.orders.contract` chứa model JAXB được sinh từ XSD cùng `ObjectFactory`/`jaxb.index` phù hợp. Nếu dùng `setClassesToBeBound(...)` thay `setContextPath(...)`, hãy bảo đảm mọi global element/binding cần thiết được khai báo. Với JAXB type không có `@XmlRootElement`, XJC có thể sinh `JAXBElement<T>` từ `ObjectFactory`; request callback phải marshal **root element đúng QName**, không phải tự viết tên thẻ từ tên class.
+Assume `org.example.orders.contract` holds the XSD-generated JAXB model with matching `ObjectFactory`/`jaxb.index`. If using `setClassesToBeBound(...)` instead of `setContextPath(...)`, ensure all required global elements and bindings are registered. For JAXB types lacking `@XmlRootElement`, XJC generates `JAXBElement<T>` via `ObjectFactory`; the request callback must marshal the **root element with the right QName**, never inventing tag names from class names.
 
-**Quan trọng về bảo mật và vận hành:** đây là cấu hình cơ bản để minh họa JAXB. Một client production còn phải có transport với **connect/read timeout**, TLS truststore/hostname verification, có thể là mTLS client certificate, WS-Security outbound/inbound và chính sách retry. Không hard-code URL, secret hoặc đường dẫn private key trong mã production.
+**Security and operations note:** this is a minimal configuration to illustrate JAXB. A production client also requires transport **connect/read timeouts**, TLS truststores/hostname verification, potentially mTLS client certificates, outbound/inbound WS-Security, and a retry policy. Never hardcode production URLs, secrets, or private-key paths in code.
 
-### Không cần `@EnableWs` trên SOAP client thuần
+### `@EnableWs` is unnecessary on a pure SOAP client
 
-`@EnableWs` thường dùng để kích hoạt hạ tầng **server endpoint annotation**. Một ứng dụng chỉ gọi SOAP qua `WebServiceTemplate` không cần thêm `@EnableWs` chỉ để sử dụng extractor. Đừng trộn cấu hình server SOAP với client SOAP nếu ứng dụng không triển khai endpoint.
+`@EnableWs` activates **server-side endpoint annotation** infrastructure. An application only calling SOAP via `WebServiceTemplate` does not need `@EnableWs` to use an extractor. Avoid mixing server SOAP configuration into a pure client application.
 
-## 6. Ví dụ hoàn chỉnh: gửi JAXB request, extract một DTO độc lập
+## 6. Complete example: sending a JAXB request, extracting an independent DTO
 
-Giả sử XJC sinh `GetOrderStatusRequest` và `GetOrderStatusResponse` có JAXB root mapping phù hợp. Ví dụ này dùng `Jaxb2Marshaller` để **ghi payload request trong callback** và **đọc response ngay trong extractor**.
+Suppose XJC generates `GetOrderStatusRequest` and `GetOrderStatusResponse` with proper JAXB root mappings. This example uses `Jaxb2Marshaller` to **write the request payload in the callback** and **read the response immediately inside the extractor**.
 
 ```java
 package org.example.orders.client;
@@ -308,8 +308,8 @@ public final class OrderStatusClient {
 
             Object bound = marshaller.unmarshal(payload);
 
-            // Với JAXB generated code, global element có thể
-            // được biểu diễn thành JAXBElement<T>.
+            // In JAXB generated code, global elements may
+            // be represented as JAXBElement<T>.
             if (bound instanceof jakarta.xml.bind.JAXBElement<?> e) {
                 bound = e.getValue();
             }
@@ -320,7 +320,7 @@ public final class OrderStatusClient {
                 );
             }
 
-            // Trả snapshot độc lập, không giữ Source/message.
+            // Return an independent snapshot; do not retain Source/message.
             return new OrderStatusSnapshot(
                 result.getRequestId(),
                 result.getOrderId(),
@@ -351,25 +351,25 @@ public final class OrderStatusClient {
 }
 ```
 
-**Giả định biên dịch:** hai lớp JAXB `GetOrderStatusRequest`/`GetOrderStatusResponse` được import từ package generated contract; `OrderStatusSnapshot` là nested record; có Spring-WS/OXM, Jakarta JAXB runtime và package mapping phù hợp. Đoạn này không thể chạy độc lập nếu thiếu model XSD, endpoint URI và bean wiring.
+**Compilation assumptions:** `GetOrderStatusRequest` and `GetOrderStatusResponse` are imported from the generated contract package; `OrderStatusSnapshot` is a nested record; Spring-WS/OXM, Jakarta JAXB runtime, and package mappings are present. This snippet cannot run standalone without the XSD model, endpoint URI, and bean wiring.
 
-### Những điểm thiết kế đáng chú ý
+### Key design highlights
 
-1. `request` là dữ liệu riêng của một lần gọi, không được tái sử dụng/mutate đồng thời giữa các thread.
-2. Callback marshal request vào `message.getPayloadResult()` trong lúc message được template quản lý.
-3. SOAPAction được đặt trên `SoapMessage` theo binding, không thêm thẻ `<SOAPAction>` trong SOAP Body.
-4. Extractor **đọc `getPayloadSource()` ngay khi được gọi**.
-5. JAXB unmarshal xong trước khi lambda trả về; Source không thoát ra ngoài.
-6. `JAXBElement<?>` được unwrap vì global element có thể được XJC sinh theo cách đó.
-7. Record chỉ chứa các giá trị `String` đã được materialize, không tham chiếu SOAP message/stream.
-8. Mã kiểm tra response type thay vì ép kiểu mù rồi làm lộ `ClassCastException` khó chẩn đoán.
-9. Với contract yêu cầu response, giá trị `null` từ template bị coi là lỗi thay vì che thành kết quả trống.
+1. `request` is per-call data—never reused or mutated concurrently across threads.
+2. The callback marshals the request into `message.getPayloadResult()` while the template manages the message.
+3. `SOAPAction` is set on `SoapMessage` per binding—never by adding `<SOAPAction>` inside the SOAP Body.
+4. The extractor **reads `getPayloadSource()` immediately upon invocation**.
+5. JAXB finishes unmarshalling before the lambda returns; `Source` never escapes.
+6. `JAXBElement<?>` is unwrapped since XJC may generate global elements that way.
+7. The record holds only materialized `String` values with zero references to the SOAP message/stream.
+8. The code checks the response type instead of blindly casting and exposing a cryptic `ClassCastException`.
+9. For contracts requiring a response, `null` from the template is treated as an error rather than masked as an empty result.
 
-**Điều còn thiếu có chủ đích:** validation XSD, kiểm tra correlation ID, xử lý SOAP Fault thành lỗi domain, TLS/WS-Security và integration tests. Các phần sau bổ sung từng lớp mà không làm sai vòng đời message.
+**Intentionally omitted:** XSD validation, correlation ID verification, translating SOAP Faults to domain errors, TLS/WS-Security, and integration tests. Subsequent sections layer those on without breaking message lifecycles.
 
-## 7. Vì sao không trả trực tiếp `Source` ra khỏi extractor?
+## 7. Why never return `Source` directly from an extractor?
 
-Một lỗi ngắn nhưng rất khó thấy trong môi trường test:
+A short bug that easily hides in test environments:
 
 ```java
 Source leakedSource = template.sendAndReceive(
@@ -378,26 +378,26 @@ Source leakedSource = template.sendAndReceive(
     response -> response.getPayloadSource()
 );
 
-// Nguy hiểm: đang đọc Source sau khi template
-// đã hoàn tất và quản lý xong response/connection.
+// Dangerous: reading Source after the template
+// has finished and closed the response/connection.
 transformer.transform(leakedSource, result);
 ```
 
-Vấn đề không phải `Source` luôn mất hiệu lực tức thì trong mọi implementation. Vấn đề là **API không cho code caller quyền sở hữu/đảm bảo vòng đời dài hơn của nguồn dữ liệu bên trong response**. Nếu implementation trả một `DOMSource` đã được buffer, test có thể vô tình chạy được; nếu sử dụng parser streaming hoặc attachment/transport khác, nó có thể fail với “stream closed”, thiếu dữ liệu hoặc XML parse error.
+The issue is not that `Source` always invalidates immediately across every implementation. The issue is that **the API gives callers no ownership or lifetime guarantee for underlying response data sources**. If an implementation returns a pre-buffered `DOMSource`, tests might accidentally pass; when switched to a streaming parser or another attachment/transport layer, it fails with "stream closed", truncated data, or XML parse errors.
 
-### Phân tích theo từng kiểu `Source`
+### Breakdown by `Source` type
 
-| Dạng nguồn | Đặc điểm | Rủi ro khi đọc sau callback |
+| Source kind | Characteristics | Risk if read after callback |
 |---|---|---|
-| `StreamSource` gắn `InputStream`/`Reader` | Có thể đọc một lần, phụ thuộc stream | Stream bị đóng/đã tiêu thụ, lỗi muộn |
-| `SAXSource` | Có thể phụ thuộc XMLReader/InputSource | Parser và nguồn dữ liệu không còn sẵn |
-| `StAXSource` | Thường liên hệ tới cursor/event reader | Cursor đã đóng/tiêu thụ, không replay được |
-| `DOMSource` | Có thể đã buffer toàn bộ cây XML | Có vẻ chạy được nhưng không phải contract sở hữu dữ liệu dài hạn |
-| `Source` của custom message factory | Tùy implementation | Không thể suy luận an toàn từ interface |
+| `StreamSource` wrapping `InputStream`/`Reader` | Single-pass, stream-backed | Stream closed or consumed, deferred failure |
+| `SAXSource` | Backed by `XMLReader`/`InputSource` | Parser and underlying stream unavailable |
+| `StAXSource` | Bound to cursor/event reader | Cursor closed/consumed, not replayable |
+| `DOMSource` | Often pre-buffered XML tree | Appears to work, yet violates long-term ownership contract |
+| Custom message factory `Source` | Implementation-dependent | Cannot safely assume lifetime from the interface |
 
-**Không dùng “đã chạy được với SAAJ” làm bằng chứng an toàn cho mọi message factory.** Viết client theo nguyên tắc dễ mang đi môi trường khác: đọc và chuyển đổi dữ liệu *trong* extractor.
+**Never use "it worked with SAAJ" as proof it is safe for every message factory.** Write portable clients: consume and transform data *inside* the extractor.
 
-### Một anti-pattern bất đồng bộ
+### An asynchronous anti-pattern
 
 ```java
 WebServiceMessageExtractor<java.util.concurrent.CompletableFuture<String>>
@@ -406,28 +406,28 @@ WebServiceMessageExtractor<java.util.concurrent.CompletableFuture<String>>
     Source source = message.getPayloadSource();
 
     return java.util.concurrent.CompletableFuture.supplyAsync(() -> {
-        // Không bảo đảm source còn hợp lệ ở thread này.
+        // No guarantee source remains valid on this worker thread.
         return parseLater(source);
     });
 };
 ```
 
-Đây là **mã phản mẫu**; `parseLater` chưa được định nghĩa, cố ý chỉ ra vấn đề lifetime. Extractor trả về `CompletableFuture` rất nhanh, rồi template có thể kết thúc trước khi worker đọc XML.
+This is **anti-pattern code**; `parseLater` is intentionally undefined to highlight the lifetime flaw. The extractor returns a `CompletableFuture` immediately, allowing the template to close resources before the worker reads the XML.
 
-Nếu muốn xử lý bất đồng bộ:
+If asynchronous processing is desired:
 
-1. **Đọc trọn hoặc trích xuất DTO tối thiểu** trong extractor.
-2. Trả DTO/snapshot độc lập khỏi message.
-3. Mới chuyển DTO đó sang executor/queue khác để xử lý tiếp.
-4. Đối với công việc cần bền vững, lưu snapshot/job record ở data store thích hợp, không chuyển reference tới SOAP response.
+1. **Read completely or extract a minimal DTO** inside the extractor.
+2. Return the message-independent DTO/snapshot.
+3. Hand off that DTO to another executor or queue for downstream work.
+4. For durable work, persist a snapshot/job record in an appropriate data store—never pass references to the SOAP response.
 
-## 8. Ba cách extract an toàn: typed object, copy XML, streaming aggregation
+## 8. Three safe extraction strategies: typed objects, XML copy, streaming aggregation
 
-Không phải mọi ứng dụng cần cùng một dạng kết quả. Dùng **dạng nhẹ nhất đáp ứng nghiệp vụ**.
+Not every application needs the same output shape. Use **the lightest form that satisfies business needs**.
 
-### 8.1. Cách A — Unmarshal JAXB rồi trả domain snapshot
+### 8.1. Approach A — Unmarshal via JAXB and return a domain snapshot
 
-Đây là cách ưu tiên với contract XSD/WSDL rõ ràng:
+Preferred for clear XSD/WSDL contracts:
 
 ```java
 WebServiceMessageExtractor<OrderStatusSnapshot> extractor =
@@ -449,9 +449,9 @@ WebServiceMessageExtractor<OrderStatusSnapshot> extractor =
     };
 ```
 
-Ưu điểm: dữ liệu đã được chuyển thành giá trị có vòng đời do ứng dụng sở hữu, dễ test và không giữ transport. Nhược điểm: JAXB có thể materialize cây object lớn; vẫn cần XSD validation nếu contract yêu cầu ràng buộc mà JAXB binding không tự kiểm.
+Pros: data is converted into application-owned values, easy to test, holds no transport handles. Cons: JAXB can materialize large object trees; XSD validation is still required if the contract enforces constraints JAXB omits.
 
-### 8.2. Cách B — Materialize XML thành chuỗi (chỉ khi thật sự cần)
+### 8.2. Approach B — Materialize XML into a String (only when genuinely needed)
 
 ```java
 import java.io.StringWriter;
@@ -468,8 +468,8 @@ WebServiceMessageExtractor<String> extractor = message -> {
     TransformerFactory factory =
         TransformerFactory.newInstance();
 
-    // Factory/parser phải được harden khi xử lý dữ liệu
-    // không tin cậy theo implementation thực tế.
+    // Factory/parser must be hardened when handling
+    // untrusted data per your actual implementation.
     factory.newTransformer().transform(
         message.getPayloadSource(),
         new StreamResult(writer)
@@ -479,48 +479,48 @@ WebServiceMessageExtractor<String> extractor = message -> {
 };
 ```
 
-Ở đây `String` đã tách khỏi stream. Nhưng giải pháp này **không tự an toàn**:
+Here `String` is detached from the stream. However, this approach **is not automatically safe**:
 
-- Có thể tạo một bản sao XML lớn trong heap, làm tăng GC/latency.
-- Chuỗi trả về có thể chứa PII, dữ liệu thanh toán hoặc credential đặt trong Body.
-- XML serialization có thể đổi prefix/whitespace mà không đổi QName.
-- `TransformerFactory` phải được cấu hình chống truy cập tài nguyên ngoài; không bật XSLT không tin cậy hay resolver tùy tiện.
-- Giới hạn kích thước **trước khi** copy và cân nhắc masking/retention nếu còn lưu XML.
+- It can allocate a huge XML copy on the heap, increasing GC and latency.
+- The returned string may contain PII, payment data, or Body credentials.
+- XML serialization may alter prefixes/whitespace while keeping QNames intact.
+- `TransformerFactory` must be hardened against external resource access; never enable untrusted XSLT or arbitrary resolvers.
+- Enforce size limits **before** copying and apply masking/retention rules if XML is persisted.
 
-Chỉ dùng khi có một mục đích được phê duyệt, ví dụ test interoperability với payload synthetic. Trong production thường nên trả DTO hoặc metadata chọn lọc hơn.
+Use this only for approved purposes such as synthetic-payload interoperability tests. In production, prefer returning DTOs or selective metadata.
 
-### 8.3. Cách C — Trích số liệu có giới hạn ngay khi stream còn hợp lệ
+### 8.3. Approach C — Bounded streaming aggregation while the stream is valid
 
-Một phản hồi báo cáo có hàng nghìn dòng có thể được **streaming parse** để tính tổng/số lượng mà không giữ toàn bộ object graph. Nguyên tắc:
+A report response with thousands of rows can be **stream-parsed** to compute totals/counts without materializing the entire object graph. Principle:
 
 ```text
 extractData(response):
     source = response.getPayloadSource()
-    tạo parser namespace-aware và hardened phù hợp source
-    kiểm root QName và giới hạn số node/độ sâu
-    trong cùng callback:
-        đọc từng phần tử
-        cập nhật tổng/đếm vào biến cục bộ
-    đóng parser/reader do callback tự tạo nếu sở hữu
+    create namespace-aware, hardened parser suited to source
+    verify root QName and enforce node/depth limits
+    within the same callback:
+        read elements sequentially
+        update local totals/counts
+    close parser/reader owned by the callback
     return immutable Summary(count, total)
 ```
 
-Đây là **thuật toán mô tả**, không phải đoạn code StAX hoàn chỉnh: loại `Source` mà message factory cung cấp quyết định việc có thể dựng StAX reader trực tiếp hay phải dùng một adapter phù hợp. Không chuyển `StAXSource` vào một parser thứ hai rồi giả định cursor có thể được đọc lại.
+This is a **conceptual algorithm**, not complete StAX code: the `Source` type produced by the message factory dictates whether a StAX reader can wrap it directly or needs an adapter. Never pass a `StAXSource` to a second parser assuming the cursor can be re-read.
 
-Nếu dữ liệu là signed/encrypted SOAP, phải để framework/security policy xác minh/giải mã trước khi tin nội dung; streaming custom phải tương thích với thứ tự xử lý security và giới hạn tài nguyên.
+When data is signed or encrypted SOAP, let the framework/security policy verify/decrypt before trusting contents; custom streaming must stay compatible with security ordering and resource limits.
 
-## 9. Làm việc với `JAXBElement`, `@XmlRootElement` và QName
+## 9. Working with `JAXBElement`, `@XmlRootElement`, and QNames
 
-XJC có thể sinh mã JAXB theo nhiều hình thức:
+XJC can generate JAXB code in several shapes:
 
-- Lớp có `@XmlRootElement`.
-- Lớp complex type nhưng **global element** được biểu diễn qua `ObjectFactory` và `JAXBElement<T>`.
-- `package-info.java` có `@XmlSchema` xác định namespace mặc định cho JAXB package.
-- Những field có `@XmlElement`, `@XmlElementRef` hoặc adapters theo schema.
+- Classes annotated with `@XmlRootElement`.
+- Complex-type classes where the **global element** is represented via `ObjectFactory` and `JAXBElement<T>`.
+- `package-info.java` carrying `@XmlSchema` defining the JAXB package's default namespace.
+- Fields using `@XmlElement`, `@XmlElementRef`, or schema adapters.
 
-Extractor nên hiểu rằng **QName root trên wire** mới quyết định payload, không phải tên Java class.
+An extractor should recognize that **the wire root QName** defines the payload, not the Java class name.
 
-Ví dụ khi global element có `JAXBElement`:
+Example when a global element uses `JAXBElement`:
 
 ```java
 Object bound = marshaller.unmarshal(
@@ -546,23 +546,23 @@ if (bound instanceof jakarta.xml.bind.JAXBElement<?> element) {
 }
 ```
 
-Nếu `bound` là object có `@XmlRootElement`, muốn kiểm root QName **trước** khi unmarshal thì cần đọc root từ XML parser hoặc metadata message mà không tiêu thụ stream hai lần. Tránh gọi `getPayloadSource()` để parse thử rồi gọi JAXB trên **cùng streaming Source** nếu parser đầu đã tiêu thụ dữ liệu.
+If `bound` is an `@XmlRootElement` class and you need to verify the root QName **before** unmarshalling, read the root from an XML parser or message metadata without consuming the stream twice. Avoid calling `getPayloadSource()` to inspect it and then calling JAXB on **the same streaming `Source`** if the first parser already consumed the stream.
 
-### `javax.xml.namespace.QName` khác `jakarta.xml.bind`
+### `javax.xml.namespace.QName` differs from `jakarta.xml.bind`
 
-Trên Java 17 / Spring Boot 3 / Spring-WS 4:
+On Java 17 / Spring Boot 3 / Spring-WS 4:
 
-- JAXB annotations/runtime sử dụng `jakarta.xml.bind.*`.
-- `QName` vẫn ở `javax.xml.namespace.QName` vì đây là API XML của JDK.
-- `Source` và `Transformer` vẫn ở `javax.xml.transform.*`.
+- JAXB annotations/runtime use `jakarta.xml.bind.*`.
+- `QName` stays in `javax.xml.namespace.QName` because it is a core JDK XML API.
+- `Source` and `Transformer` stay in `javax.xml.transform.*`.
 
-Không thay mọi package `javax.xml` thành `jakarta.xml` một cách máy móc. Phải quản lý phiên bản library theo BOM và generated code tương thích.
+Never blindly replace every `javax.xml` package with `jakarta.xml`. Manage library versions via your BOM and compatible generated code.
 
-## 10. XSD validation trong hoặc trước extractor
+## 10. XSD validation inside or before the extractor
 
-**Đọc thành công không đồng nghĩa XSD-valid.** JAXB có thể unmarshal một số nội dung mà không áp mọi facet `minOccurs`, `maxOccurs`, `pattern` hay thứ tự theo schema nếu chưa cấu hình validation.
+**Successful reading does not mean XSD-valid.** JAXB can unmarshal XML without enforcing every `minOccurs`, `maxOccurs`, `pattern`, or sequence rule unless schema validation is enabled.
 
-Trong Spring OXM, có thể cấu hình `Jaxb2Marshaller` với schema:
+In Spring OXM, configure `Jaxb2Marshaller` with a schema:
 
 ```java
 @Bean
@@ -578,24 +578,24 @@ public Jaxb2Marshaller ordersMarshaller() {
 }
 ```
 
-`setSchema(...)` giúp OXM sử dụng schema trong các thao tác hỗ trợ validation tương ứng. Cần kiểm hành vi thực với JAXB provider, binding và error handler đã cấu hình; không chỉ xem setter có mặt rồi kết luận mọi SOAP response đều được validate đúng.
+`setSchema(...)` enables OXM schema validation on operations that support it. Test actual behavior with your JAXB provider, bindings, and configured error handler; never assume merely setting the property guarantees every SOAP response is validated as expected.
 
-Một hướng khác là validation payload bằng JAXP trước khi unmarshal, nhưng cần chú ý:
+Another option is JAXP payload validation prior to unmarshalling, noting:
 
-1. **Không tiêu thụ streaming Source hai lần**. Nếu parse XSD trước rồi JAXB đọc lại, phải có buffer/copy hoặc pipeline hỗ trợ.
-2. `Schema` được compile từ XSD tin cậy có thể cache và dùng lại; `Validator` chứa trạng thái xử lý, tạo instance riêng cho mỗi lần validate.
-3. Tắt hoặc kiểm soát external DTD/schema access và `xs:import` theo policy.
-4. Giới hạn kích thước/depth XML để tránh DoS.
-5. XSD chỉ kiểm cấu trúc/dữ liệu, **không xác thực caller** hoặc thay WS-Security Signature.
-6. Nếu schema response thay đổi theo version, xác định version từ contract đáng tin và QName, không tự tải schema theo `xsi:schemaLocation` do remote server gửi.
+1. **Never consume a streaming `Source` twice.** If validating against XSD before JAXB reads it, use buffering/copying or a supporting pipeline.
+2. A compiled `Schema` from a trusted XSD can be cached and reused; `Validator` is stateful, so obtain a fresh instance per validation.
+3. Disable or strictly control external DTD/schema access and `xs:import` per policy.
+4. Cap XML size and depth to prevent DoS.
+5. XSD only checks structure and types—it **never authenticates callers** or replaces WS-Security Signatures.
+6. When response schemas evolve across versions, select the version from a trusted contract and QName—never fetch schemas dynamically from `xsi:schemaLocation` supplied by a remote server.
 
-### Trả lỗi contract rõ nghĩa
+### Return clear contract errors
 
-Nếu provider gửi `{urn:example:orders:v2}GetOrderStatusResponse` trong khi client chỉ hỗ trợ `v1`, nên coi đây là **contract mismatch**, không tự đổi QName rồi tiếp tục. Nếu thiếu phần tử bắt buộc, log category `INVALID_SOAP_RESPONSE`/`SCHEMA_MISMATCH` và gửi metric an toàn; không log toàn XML chứa dữ liệu đối tác.
+If a provider sends `{urn:example:orders:v2}GetOrderStatusResponse` while the client supports only `v1`, treat it as a **contract mismatch** rather than rewriting the QName to continue. If required elements are missing, log category `INVALID_SOAP_RESPONSE`/`SCHEMA_MISMATCH` and emit safe metrics; never log raw XML containing partner data.
 
-## 11. Đọc SOAP Header ngay trong extractor
+## 11. Reading SOAP Headers right inside the extractor
 
-SOAP response có thể chứa `wsa:RelatesTo`, correlation ID hoặc header nghiệp vụ. Nếu cần đọc các header ấy, hãy xử lý **trước khi extractor trả về**, giống payload.
+SOAP responses may carry `wsa:RelatesTo`, correlation IDs, or business headers. If you need to read those headers, process them **before the extractor returns**, just like the payload.
 
 ```xml
 <soap:Envelope
@@ -617,7 +617,7 @@ SOAP response có thể chứa `wsa:RelatesTo`, correlation ID hoặc header ngh
 </soap:Envelope>
 ```
 
-Ví dụ helper **chỉ tìm header block**, chưa parse children:
+Helper example that **only locates the header block** without parsing children:
 
 ```java
 import java.util.Iterator;
@@ -663,9 +663,9 @@ public static SoapHeaderElement findServerContext(
 }
 ```
 
-**Cảnh báo:** helper này trả `SoapHeaderElement`, là view vào response message. **Chỉ gọi và đọc nó bên trong extractor**, không return element ra code bên ngoài. Muốn trả correlation ID, parse value thành `String` có giới hạn rồi đưa vào DTO snapshot.
+**Warning:** this helper returns `SoapHeaderElement`, which is a view into the response message. **Call and read it strictly inside the extractor**, never returning the element to outer code. To return a correlation ID, parse the value into a bounded `String` and place it into the DTO snapshot.
 
-Ví dụ outline:
+Outline example:
 
 ```java
 WebServiceMessageExtractor<OrderStatusWithContext> extractor =
@@ -688,19 +688,19 @@ WebServiceMessageExtractor<OrderStatusWithContext> extractor =
     };
 ```
 
-`parseAndValidateCorrelationId`, `unmarshalExpectedResponse` và `OrderStatusWithContext` là helper/model ứng dụng; đoạn này thể hiện nguyên tắc, không phải file Java độc lập. Header `ServerContext` là ví dụ ngoài XSD Body mục 4; để thành contract thật, cần XSD header element và WSDL `soap:header`/policy phù hợp.
+`parseAndValidateCorrelationId`, `unmarshalExpectedResponse`, and `OrderStatusWithContext` are application helpers/models; this snippet illustrates the pattern rather than a standalone Java file. The `ServerContext` header extends beyond section 4's Body XSD; in a real contract, define a header XSD element and matching WSDL `soap:header`/policy.
 
-### Header nghiệp vụ khác identity đã xác thực
+### Business headers are not authenticated identity
 
-Một trường `sourceSystem`/`tenantHint` trong SOAP Header có thể bị client tùy ý tự khai. Đừng dùng nó để cấp quyền hoặc xác định caller khi chưa được kiểm qua TLS/mTLS, HTTP authentication, WS-Security và authorization. Extractor là **nơi đọc dữ liệu**, không phải phép chứng minh mọi header đều đáng tin.
+A `sourceSystem` or `tenantHint` field in a SOAP Header can be arbitrarily forged by a sender. Never rely on it for authorization or caller identity without verifying via TLS/mTLS, HTTP authentication, WS-Security, and authorization rules. An extractor is a **data-reading hook**, not proof that every header is trustworthy.
 
-## 12. Xử lý SOAP Fault: extractor có được gọi không?
+## 12. SOAP Fault handling: does the extractor get called?
 
-Đây là một khác biệt quan trọng khi dùng `WebServiceTemplate`.
+This is a critical distinction when using `WebServiceTemplate`.
 
-Với cấu hình thông thường và SOAP message factory phù hợp, template **kiểm SOAP Fault** và sử dụng `FaultMessageResolver` (thường là một resolver sinh `SoapFaultClientException`) **trước khi coi response là phản hồi nghiệp vụ bình thường**. Vì vậy, code extractor dùng cho `GetOrderStatusResponse` không nên kỳ vọng luôn được gọi với payload `soap:Fault`.
+Under typical configuration with a SOAP message factory, the template **checks for SOAP Faults** and invokes `FaultMessageResolver` (commonly throwing `SoapFaultClientException`) **before treating the reply as a normal business response**. Therefore, an extractor written for `GetOrderStatusResponse` should not expect to be invoked with a `soap:Fault` payload.
 
-Ví dụ SOAP 1.1 Fault:
+Sample SOAP 1.1 Fault:
 
 ```xml
 <soap:Envelope
@@ -721,7 +721,7 @@ Ví dụ SOAP 1.1 Fault:
 </soap:Envelope>
 ```
 
-Nếu client có một logic kiểu:
+If client code looks like:
 
 ```java
 try {
@@ -729,45 +729,45 @@ try {
         orderStatusClient.getStatus(request);
     return snapshot;
 } catch (org.springframework.ws.soap.client.SoapFaultClientException ex) {
-    // Xử lý SOAP Fault riêng theo contract.
+    // Handle SOAP Fault explicitly per contract.
     throw translateFault(ex);
 }
 ```
 
-thì `translateFault(ex)` phải là phần chuyển lỗi domain do ứng dụng xây dựng; không parse `ex.getMessage()` hoặc `faultstring` bằng regex để quyết định business code.
+then `translateFault(ex)` should be an application-defined domain error translator; never regex-parse `ex.getMessage()` or `faultstring` to infer business error codes.
 
-### 12.1. SOAP Fault và HTTP error khác nhau
+### 12.1. SOAP Faults and HTTP errors differ
 
-| Tình huống | Lớp kiểm tra | Kết quả |
+| Scenario | Layer checking it | Result |
 |---|---|---|
-| SOAP Fault từ server SOAP | SOAP message/Fault resolver | Có thể thành `SoapFaultClientException` |
-| HTTP 401/403 | HTTP security/gateway | Có thể không có SOAP Envelope để extract |
-| TCP timeout, TLS handshake fail | Transport | Exception kết nối, không có SOAP response hợp lệ |
-| HTTP 500 chứa SOAP Fault hợp lệ | SOAP binding/transport + Fault handling | Phải xử lý theo quy tắc SOAP/HTTP, không chỉ nhìn status |
-| Response HTTP 200 nhưng Body không đúng QName | Extractor/unmarshaller/contract | Lỗi nội dung dù HTTP thành công |
-| XML malformed | XML parser/message factory | Có thể lỗi trước extractor |
+| SOAP Fault from SOAP server | SOAP message / Fault resolver | Typically becomes `SoapFaultClientException` |
+| HTTP 401/403 | HTTP security / gateway | May have no SOAP Envelope to extract |
+| TCP timeout, TLS handshake failure | Transport | Connection exception, no valid SOAP response |
+| HTTP 500 carrying a valid SOAP Fault | SOAP binding/transport + Fault handling | Must follow SOAP/HTTP rules, not status code alone |
+| HTTP 200 response with wrong Body QName | Extractor / unmarshaller / contract | Content error despite HTTP success |
+| Malformed XML | XML parser / message factory | Fails before extractor runs |
 
-Không dùng `HTTP status == 200` làm bằng chứng SOAP response hợp lệ. Ngược lại, không tự giả định mọi HTTP 500 luôn có SOAP Fault; phải phân biệt response body thực.
+Never treat `HTTP status == 200` as proof of a valid SOAP response. Conversely, never assume every HTTP 500 contains a SOAP Fault; inspect the actual response body.
 
-### 12.2. Có thể dùng FaultMessageResolver riêng không?
+### 12.2. Can you use a custom `FaultMessageResolver`?
 
-Có. Khi cần typed business exceptions, một `FaultMessageResolver` tùy biến có thể nhận SOAP Fault và ánh xạ detail theo XSD. Nhưng resolver đó cũng phải **đọc detail trong vòng đời message hiện tại**, không giữ `SoapFaultDetail` hay `Source` để xử lý muộn.
+Yes. When typed business exceptions are needed, a custom `FaultMessageResolver` can inspect the SOAP Fault and map `detail` per the XSD. However, that resolver must also **read the detail within the current message lifecycle**, never retaining `SoapFaultDetail` or `Source` for deferred processing.
 
-Không đặt logic nhận diện Fault vào extractor thường rồi vô hiệu hóa Fault handling chỉ để tránh exception. Thay đổi fault resolver là quyết định kiến trúc, cần được test với SOAP 1.1/1.2, fault code/detail, lỗi transport và bảo mật.
+Do not move Fault detection into a normal extractor while disabling Fault handling just to avoid exceptions. Replacing the fault resolver is an architectural decision that must be tested across SOAP 1.1/1.2, fault codes/details, transport errors, and security.
 
-## 13. Phản hồi rỗng, one-way và `null`
+## 13. Empty responses, one-way calls, and `null`
 
-Một SOAP operation có thể có response nghiệp vụ, output rỗng hoặc mô hình một chiều tùy WSDL. `WebServiceTemplate.sendAndReceive(...)` có thể trả `null` trong các tình huống không có response được extract; logic client không nên ép mọi `null` thành “thành công”.
+Depending on the WSDL, a SOAP operation may return a business response, an empty output, or be one-way. `WebServiceTemplate.sendAndReceive(...)` can return `null` when no response was extracted; client logic must never coerce every `null` into "success".
 
-Phân biệt:
+Distinguish:
 
-1. **Operation request–response bắt buộc:** WSDL định nghĩa output `GetOrderStatusResponse`. Nếu template trả `null` hoặc extractor không có payload, coi đó là protocol/contract problem.
-2. **SOAP Body rỗng nhưng vẫn có SOAP Envelope:** message có thể tồn tại nhưng `getPayloadSource()` không có phần tử nghiệp vụ; phải xử lý theo contract.
-3. **One-way operation:** không nên ép extractor đọc một response Body không tồn tại; có thể dùng API gửi một chiều phù hợp khi không cần kết quả SOAP.
-4. **HTTP 202 Accepted:** trạng thái transport không tự bảo đảm tác vụ nền đã hoàn thành; cần cơ chế status query/callback nếu nghiệp vụ yêu cầu.
-5. **Timeout sau khi server đã thực hiện:** client có thể không biết kết quả dù không nhận SOAP response; retry phải xét idempotency.
+1. **Mandatory request–response operation:** WSDL defines `GetOrderStatusResponse` output. If the template returns `null` or the extractor finds no payload, treat it as a protocol/contract error.
+2. **Empty SOAP Body inside a valid SOAP Envelope:** the message exists yet `getPayloadSource()` lacks any business element; handle according to the contract.
+3. **One-way operation:** do not force an extractor to read a non-existent response Body; use an appropriate one-way send API when no SOAP reply is expected.
+4. **HTTP 202 Accepted:** transport acknowledgment does not guarantee background work succeeded; use status queries or callbacks if business logic requires confirmation.
+5. **Timeout after server execution:** the client may miss the SOAP response even though the server processed the request; retries must consider idempotency.
 
-Một ví dụ guard:
+Example guard:
 
 ```java
 WebServiceMessageExtractor<OrderStatusSnapshot> extractor =
@@ -777,88 +777,88 @@ WebServiceMessageExtractor<OrderStatusSnapshot> extractor =
                 "Expected non-empty SOAP Body"
             );
         }
-        // Tiếp tục unmarshal và tạo snapshot ở đây.
+        // Proceed to unmarshal and build snapshot here.
         return extractOrderStatus(message);
     };
 ```
 
-`extractOrderStatus` là helper ứng dụng cần hiện thực. Mục tiêu là **nói rõ kỳ vọng contract**, không âm thầm chuyển response trống thành một object rỗng dễ bị hiểu sai.
+`extractOrderStatus` is an application helper to implement. The goal is **making contract expectations explicit**, never silently turning an empty reply into a misleading empty object.
 
-## 14. Attachments, MTOM và tài nguyên có vòng đời ngắn
+## 14. Attachments, MTOM, and short-lived resources
 
-Một số SOAP contract trả file, hình ảnh, báo cáo hoặc tài liệu qua MTOM/SWA. Khi đó payload XML có thể tham chiếu attachment MIME. Nội dung attachment thường có stream/`DataHandler` riêng, nhưng nguồn đó vẫn có thể phụ thuộc vào message/transport do template quản lý.
+Some SOAP contracts return files, images, reports, or documents over MTOM/SwA. The XML payload can reference MIME attachments. Attachment contents often expose their own streams or `DataHandler`, yet those sources can still depend on the template-managed message or transport.
 
-Phản mẫu:
+Anti-pattern:
 
 ```java
 WebServiceMessageExtractor<java.io.InputStream> extractor =
     message -> {
-        // Giả định lấy stream từ một MIME attachment.
+        // Suppose we grab a stream from a MIME attachment.
         return obtainAttachmentStream(message);
     };
 
-// Đọc stream sau sendAndReceive có thể thất bại.
+// Reading the stream after sendAndReceive can fail.
 java.io.InputStream stream =
     template.sendAndReceive(endpointUri, callback, extractor);
 ```
 
-`obtainAttachmentStream` chỉ là helper giả định minh họa anti-pattern, không phải API của `WebServiceMessage`.
+`obtainAttachmentStream` is a hypothetical helper illustrating the anti-pattern, not a `WebServiceMessage` API.
 
-Cách làm phù hợp phụ thuộc kích thước và nhu cầu:
+The right approach depends on size and requirements:
 
-- Với attachment nhỏ, trong extractor **đọc có giới hạn** và trả `byte[]`/DTO nếu chính sách cho phép.
-- Với attachment lớn, trong extractor **copy trực tiếp theo stream** vào một đích do ứng dụng sở hữu (ví dụ file tạm đã bảo vệ hoặc storage stream), chỉ trả **path/ID/metadata** sau khi copy và xác minh hoàn tất.
-- Không tải toàn bộ file lớn vào heap vì tiện.
-- Giới hạn kích thước, content type, checksum, thời gian và số lượng attachment.
-- Đối với dữ liệu nhạy cảm, mã hóa lưu trữ, phân quyền truy cập, xóa file tạm và kiểm virus/malware nếu nghiệp vụ cần.
-- Không công khai path nội bộ trong SOAP Fault/log.
+- For small attachments, perform a **bounded read** inside the extractor and return `byte[]`/DTO if policy allows.
+- For large attachments, **stream-copy directly** inside the extractor to an application-owned destination (such as a protected temp file or storage stream), returning only the **path/ID/metadata** after copying and verification finish.
+- Avoid loading huge files onto the heap out of convenience.
+- Enforce limits on size, content type, checksums, duration, and attachment count.
+- For sensitive data, encrypt at rest, enforce access controls, purge temp files, and scan for malware if required.
+- Never expose internal file paths in SOAP Faults or logs.
 
-Nếu có biến thể retry, không ghi đè một file đích đang được đọc đồng thời; dùng tên/ID an toàn và thao tác atomic phù hợp. Việc giải phóng stream **do ứng dụng mở** vẫn là trách nhiệm của ứng dụng; đừng nhầm với việc template đóng transport.
+With retries, never overwrite a destination file being read concurrently; use unique safe names/IDs and atomic operations. Closing streams **opened by the application** remains the application's responsibility; do not confuse that with the template closing transport connections.
 
-## 15. Kết nối, timeout và thời điểm dọn tài nguyên
+## 15. Connections, timeouts, and resource cleanup timing
 
-`WebServiceTemplate` thường dùng một `WebServiceMessageSender` để giao tiếp qua HTTP hoặc transport khác. Sender chịu trách nhiệm mở kết nối, gửi và nhận; template điều phối việc thực thi rồi **dọn tài nguyên do nó sở hữu**.
+`WebServiceTemplate` typically uses a `WebServiceMessageSender` to communicate over HTTP or another transport. The sender opens connections, sends, and receives; the template orchestrates execution and then **cleans up resources it owns**.
 
 ```text
-[Tạo SOAP request]
+[Create SOAP request]
       ↓
-[Callback ghi request]
+[Callback writes request]
       ↓
-[Sender mở/chuẩn bị transport, gửi]
+[Sender opens/prepares transport, sends]
       ↓
-[Nhận response hoặc Fault]
+[Receive response or Fault]
       ↓
-[Extractor xử lý trong phạm vi message]
+[Extractor runs within message scope]
       ↓
-[Template hoàn tất, cleanup transport]
+[Template finishes, cleans up transport]
       ↓
-[Business code nhận snapshot]
+[Business code receives snapshot]
 ```
 
-**Đừng thực hiện một lời gọi mạng mới bên trong extractor chỉ để “giữ connection mở”.** Điều đó tăng độ phức tạp, rủi ro deadlock/timeout và làm mơ hồ ownership. Extractor nên tập trung vào chuyển response thành kết quả, không điều khiển transport.
+**Never perform a new network call inside an extractor just to "keep the connection open".** That adds complexity, deadlock/timeout risks, and muddies resource ownership. Extractors should focus solely on converting the response into a result, not driving transport.
 
-### Timeout và đọc response có thể tác động nhau
+### Timeouts and response reading interact
 
-| Timeout/giới hạn | Mục tiêu | Nếu bỏ qua |
+| Timeout / limit | Purpose | If omitted |
 |---|---|---|
-| Connect timeout | Giới hạn thời gian thiết lập kết nối | Thread có thể treo chờ network |
-| Read/response timeout | Giới hạn chờ/đọc dữ liệu | Lời gọi bị giữ khi remote không trả dữ liệu |
-| Tổng deadline của nghiệp vụ | Giới hạn end-to-end gồm parse/extract | XML lớn vẫn gây trễ dù đã nhận response |
-| Giới hạn body/attachment size | Tránh tốn heap/disk/CPU | DoS hoặc chi phí không kiểm soát |
-| Connection pool giới hạn | Quản lý tài nguyên khi tải cao | Cạn pool, request dồn hàng |
-| Retry budget/backoff | Không khuếch đại lỗi remote | Retry storm và side effect trùng |
+| Connect timeout | Caps time to establish connection | Threads can hang waiting on network |
+| Read/response timeout | Caps waiting/reading response data | Calls stall when remote stops sending |
+| Total business deadline | End-to-end cap including parse/extract | Large XML still delays callers even after bytes arrive |
+| Body/attachment size limit | Prevents unbounded heap/disk/CPU usage | DoS or runaway cost |
+| Connection pool limits | Controls concurrency under load | Pool exhaustion, queued requests |
+| Retry budget/backoff | Avoids amplifying remote failures | Retry storms and duplicate side effects |
 
-Cách cấu hình cụ thể phụ thuộc sender: `HttpComponentsMessageSender`, sender dùng Java HTTP stack hoặc transport khác có API timeout/pooling riêng theo Spring-WS/HTTP client version. Không sao chép code cấu hình sender cũ của Apache HttpClient 4 vào stack HttpClient 5 mà không kiểm phiên bản.
+Exact configuration depends on the sender: `HttpComponentsMessageSender`, Java HTTP stack senders, or other transports expose different timeout/pooling APIs across Spring-WS and HTTP client versions. Never copy legacy Apache HttpClient 4 sender config into an HttpClient 5 stack without checking versions.
 
-### Cancel không đồng nghĩa đã rollback phía server
+### Cancellation does not imply server rollback
 
-Nếu client timeout trong lúc extractor đang đọc response, server **có thể đã hoàn thành** transaction nghiệp vụ. Với operation ghi dữ liệu, retry chỉ an toàn khi có idempotency key/transaction/deduplication theo contract. Không dùng một biến `shouldRetry=true` cho mọi SOAP Fault và timeout.
+If the client times out while the extractor reads the response, the server **may already have committed** the business transaction. For write operations, retries are only safe with contract-defined idempotency keys, transactions, and deduplication. Never use a blanket `shouldRetry=true` across all SOAP Faults and timeouts.
 
-## 16. Thread safety: template dùng chung, dữ liệu mỗi request riêng
+## 16. Thread safety: shared template, per-request data
 
-Một ứng dụng Spring thường inject `WebServiceTemplate` như bean lâu dài. Điều này có thể phù hợp khi template và các dependency được cấu hình xong trước khi phục vụ đồng thời, nhưng **không bảo đảm** an toàn nếu developer tự thay đổi state của template hoặc chia sẻ callback/extractor mutable giữa thread.
+Spring applications commonly inject `WebServiceTemplate` as a long-lived bean. That works when the template and its dependencies are fully configured before serving concurrent traffic, yet **does not guarantee safety** if developers mutate template state or share mutable callbacks/extractors across threads.
 
-Cách phù hợp:
+Proper pattern:
 
 ```java
 public final class OrderStatusClient {
@@ -866,12 +866,12 @@ public final class OrderStatusClient {
     private final WebServiceTemplate template;
     private final Jaxb2Marshaller marshaller;
 
-    // Hai dependency được cấu hình một lần.
-    // Mỗi getStatus(request) tạo callback và extractor riêng.
+    // Both dependencies configured once.
+    // Every getStatus(request) creates fresh callback and extractor.
 }
 ```
 
-Tránh:
+Avoid:
 
 ```java
 private WebServiceMessage lastResponseMessage;
@@ -880,55 +880,55 @@ private StringWriter sharedWriter;
 private GetOrderStatusResponse currentResponse;
 ```
 
-trong một singleton SOAP client. Những field đó là **trạng thái thuộc từng request**, dễ bị ghi đè khi nhiều thread gọi đồng thời. `volatile`, `AtomicReference` hoặc `synchronized` toàn bộ client thường không phải giải pháp tốt cho sai lầm vòng đời response.
+inside a singleton SOAP client. Those fields hold **per-request state** and are easily overwritten by concurrent threads. Adding `volatile`, `AtomicReference`, or `synchronized` around the whole client is rarely the right fix for a response-lifecycle bug.
 
-### Các đối tượng phải thận trọng khi dùng đồng thời
+### Objects requiring care under concurrency
 
-- `WebServiceTemplate`: thường có thể dùng lại sau cấu hình; **không mutate** URI, marshaller, interceptors hoặc message sender giữa request nếu không có cơ chế quản lý thay đổi rõ.
-- `Jaxb2Marshaller`: có thể dùng như bean được khởi tạo/cấu hình trước khi phục vụ; adapter/listener/customized marshaller properties có trạng thái cần được đánh giá.
-- JAXB `Marshaller`/`Unmarshaller` thuần: không chia sẻ cùng instance đồng thời; tạo instance theo thao tác.
-- `Transformer`, `Validator`, `XMLStreamReader`, `StringWriter`, `DOM` đang chỉnh sửa: theo từng lời gọi, không dùng chung một instance mutable.
-- Message/Source/attachment: thuộc response hiện tại; không cache reference để xử lý sau.
-- HTTP client/pool được thư viện quản lý: dùng theo hợp đồng thread-safety của sender, cấu hình pool/timeouts phù hợp.
-- Fault resolver/client interceptor custom: không giữ `currentRequestId` hay token trong field singleton.
+- `WebServiceTemplate`: safe to reuse once configured; **never mutate** URI, marshaller, interceptors, or message sender mid-flight without explicit change management.
+- `Jaxb2Marshaller`: safe as an initialized singleton bean; evaluate any stateful custom adapters, listeners, or marshaller properties.
+- Raw JAXB `Marshaller`/`Unmarshaller`: never share one instance across threads; obtain one per operation.
+- `Transformer`, `Validator`, `XMLStreamReader`, `StringWriter`, mutable `DOM`: per-call only; never share mutable instances.
+- Message/Source/attachment: scoped to the current response; never cache references for later reading.
+- Library-managed HTTP clients/pools: follow the sender's thread-safety contract and size pools/timeouts properly.
+- Custom fault resolvers / client interceptors: never store `currentRequestId` or tokens in singleton fields.
 
-Một trường hợp dễ mắc: dùng một callback singleton và sửa `callback.currentOrderId` trước mỗi lời gọi. Thread A có thể marshal order ID của B. **Tạo callback/extractor cho mỗi invocation** hoặc truyền trạng thái immutable vào constructor.
+A classic pitfall: using a singleton callback and setting `callback.currentOrderId` before each call. Thread A can end up marshalling Thread B's order ID. **Instantiate callbacks and extractors per invocation** or pass immutable state via constructors.
 
-## 17. WS-Security, TLS và tính toàn vẹn response
+## 17. WS-Security, TLS, and response integrity
 
-Việc extract được một SOAP response không chứng minh nội dung đó **đáng tin**. Cần phân biệt:
+Successfully extracting a SOAP response does not prove its contents are **trustworthy**. Separate these layers:
 
-1. **TLS/HTTPS:** bảo vệ kênh và xác minh server certificate/hostname; mTLS có thể xác thực client certificate.
-2. **HTTP authentication:** token hoặc credential theo policy endpoint, có thể do gateway xử lý.
-3. **WS-Security:** kiểm XML Signature, Timestamp, Token, Encryption và signed parts trên SOAP message.
-4. **XSD contract validation:** kiểm cấu trúc XML và kiểu dữ liệu theo schema.
-5. **Authorization/business semantics:** xác nhận bên gọi được phép thao tác và kết quả phù hợp domain.
+1. **TLS/HTTPS:** protects the channel and verifies server certificate/hostname; mTLS can authenticate client certificates.
+2. **HTTP authentication:** tokens or credentials per endpoint policy, possibly enforced at a gateway.
+3. **WS-Security:** validates XML Signatures, Timestamps, Tokens, Encryption, and signed parts on the SOAP message.
+4. **XSD contract validation:** checks XML structure and data types against the schema.
+5. **Authorization / business semantics:** confirms the caller is permitted to act and the result makes business sense.
 
-`WebServiceMessageExtractor` **không tự xác minh** certificate, signature hoặc replay. Nếu đối tác yêu cầu WS-Security, cấu hình client-side interceptor/crypto phù hợp để thông điệp được kiểm **trước khi** business code tin kết quả.
+`WebServiceMessageExtractor` **does not verify** certificates, signatures, or replay protection by itself. When the partner requires WS-Security, configure client-side interceptors/crypto so messages are verified **before** business code trusts extracted data.
 
-### 17.1. SOAP Header phải được hiểu đúng
+### 17.1. Reading SOAP Headers properly
 
-Một response có thể chứa `wsse:Security`, `wsa:RelatesTo`, `ctx:ServerContext`. Client không được coi mọi header text là identity đã xác thực. Với signed message, cần kiểm chính sách yêu cầu **những phần nào được ký**. Có chữ ký hợp lệ trên một phần tử không tự chứng minh mọi field khác đều có tính toàn vẹn.
+A response may contain `wsse:Security`, `wsa:RelatesTo`, or `ctx:ServerContext`. Never treat arbitrary header text as authenticated identity. For signed messages, check policy requirements on **which parts must be signed**. A valid signature on one element does not guarantee integrity for unrelated fields.
 
-Đừng tự chỉnh prefix/namespace/whitespace của signed XML rồi giả định signature vẫn hợp lệ. XML Signature/canonicalization có thể nhạy với biến đổi namespace declarations, ngay cả khi QName nghiệp vụ tương đương.
+Never rewrite prefixes, namespaces, or whitespace on signed XML assuming the signature stays valid. XML Signature canonicalization can break on altered namespace declarations even when business QNames match.
 
-### 17.2. XML parser và transformer phải được harden
+### 17.2. XML parsers and transformers must be hardened
 
-Nếu extractor dùng DOM/SAX/StAX/JAXP custom thay vì JAXB có cấu hình sẵn:
+If an extractor uses custom DOM/SAX/StAX/JAXP instead of preconfigured JAXB:
 
-- Không chấp nhận DTD/external entities không được phép.
-- Giới hạn size, depth, số node, entity expansion và thời gian xử lý.
-- Không tải XSD theo `xsi:schemaLocation` do remote tùy ý cung cấp.
-- Kiểm `TransformerFactory`, `XMLInputFactory`, `DocumentBuilderFactory` và resolver thực tế.
-- Không log toàn SOAP Body/Envelope, Header chứa token hoặc Fault detail nhạy cảm.
-- Tạo parser/transformer per-use nếu API không bảo đảm thread-safe.
-- Dùng dữ liệu synthetic trong test, không sao chép credential production vào fixture.
+- Reject disallowed DTDs and external entities.
+- Bound size, depth, node count, entity expansion, and processing time.
+- Never fetch XSDs from arbitrary remote `xsi:schemaLocation` attributes.
+- Verify the actual `TransformerFactory`, `XMLInputFactory`, `DocumentBuilderFactory`, and resolvers in use.
+- Never log full SOAP Bodies/Envelopes, Headers holding tokens, or sensitive Fault details.
+- Create parsers/transformers per use unless thread-safety is guaranteed by the API.
+- Use synthetic test data; never copy production credentials into fixtures.
 
-Từ “extractor” không có nghĩa nó được phép bỏ qua chính sách bảo mật chung của SOAP client.
+Being inside an "extractor" never exempts code from the SOAP client's overall security policy.
 
-## 18. Callback và extractor có thể kết hợp với SOAPAction/Headers
+## 18. Combining callbacks and extractors with `SOAPAction`/Headers
 
-Với SOAP 1.1 HTTP binding, `SOAPAction` thường là HTTP header. Spring-WS cho phép set qua API `SoapMessage` trong callback:
+For SOAP 1.1 HTTP bindings, `SOAPAction` is usually an HTTP header. Spring-WS lets you set it via `SoapMessage` in the callback:
 
 ```java
 WebServiceMessageCallback callback = message -> {
@@ -949,30 +949,30 @@ WebServiceMessageCallback callback = message -> {
 };
 ```
 
-Nếu hợp đồng dùng SOAP 1.2, action được biểu diễn theo SOAP 1.2 binding/content type phù hợp; không chỉ đổi string `SOAPAction` mà giữ nguyên Envelope 1.1.
+If the contract uses SOAP 1.2, encode the action according to the SOAP 1.2 binding/content type rather than merely changing the `SOAPAction` string while keeping a 1.1 Envelope.
 
-### Khi cần tạo SOAP Header
+### Creating SOAP Headers
 
 ```text
 Callback:
-    ghi JAXB request vào SOAP Body
-    ghi ClientContext vào SOAP Header bằng JAXB/XML API
-    đặt SOAPAction / addressing action theo binding
-    không sửa nội dung sau khi interceptor ký message
+    marshal JAXB request into SOAP Body
+    write ClientContext into SOAP Header via JAXB/XML API
+    set SOAPAction / addressing action per binding
+    never modify content after an interceptor signs the message
 
 Extractor:
-    đọc response Body và các header cần thiết ngay
-    không lưu SoapMessage/SoapHeaderElement/Source
-    trả typed domain snapshot
+    read response Body and needed headers immediately
+    never store SoapMessage/SoapHeaderElement/Source
+    return typed domain snapshot
 ```
 
-Nếu có WS-Security interceptor outbound, callback và interceptor phải tuân theo thứ tự tạo message/ký/xác minh. Không đưa password, token hoặc private key vào SOAP Header tùy chỉnh không bảo vệ chỉ vì callback có quyền ghi XML.
+When an outbound WS-Security interceptor is active, callback and interceptor must follow the expected message-creation/signing/verification order. Never place passwords, tokens, or private keys in unprotected custom SOAP Headers just because callbacks can write XML.
 
-## 19. Kiểm thử extractor bằng `MockWebServiceServer`
+## 19. Testing extractors with `MockWebServiceServer`
 
-Đối với **SOAP client**, Spring-WS cung cấp `MockWebServiceServer` để giả lập response mà `WebServiceTemplate` nhận. Khác với `MockWebServiceClient` (dùng để test **server endpoint**), công cụ này tập trung kiểm **outbound SOAP client**.
+For **SOAP clients**, Spring-WS supplies `MockWebServiceServer` to mock responses received by `WebServiceTemplate`. Unlike `MockWebServiceClient` (which tests **server endpoints**), this tool tests the **outbound SOAP client**.
 
-Ví dụ cấu trúc:
+Structural example:
 
 ```java
 import static org.springframework.ws.test.client.RequestMatchers.payload;
@@ -1024,68 +1024,68 @@ class OrderStatusClientTest {
 }
 ```
 
-Đây là **phương thức test minh họa**, không phải JUnit class standalone: `template`, `client` và `request` cần được khởi tạo trong fixture bằng bean/mock phù hợp; `OrderStatusSnapshot` có thể là nested record trong ví dụ mục 6 và phải tham chiếu đúng tên; XSD/JAXB classes và dependencies phải tồn tại.
+This is an **illustrative test method**, not a standalone JUnit class: `template`, `client`, and `request` must be wired in the fixture with appropriate beans/mocks; `OrderStatusSnapshot` may reference the nested record from section 6; XSD/JAXB classes and dependencies must be present.
 
-Điểm cần kiểm:
+What to verify:
 
-- Request XML có QName đúng theo XSD/WSDL.
-- Response đổi prefix `ord` → `x` nhưng giữ namespace URI vẫn được parse.
-- Extractor trả snapshot chứa **dữ liệu thật đã materialize**.
-- Sau khi `client.getStatus` trả về, code đọc các record fields bình thường mà không cần SOAP message.
-- Test không dựa vào string prefix cố định.
+- Request XML carries the right QName per XSD/WSDL.
+- Response changing prefix `ord` → `x` while preserving namespace URI still parses.
+- Extractor returns a snapshot holding **actual materialized data**.
+- After `client.getStatus` returns, code reads record fields cleanly without any SOAP message.
+- Tests never hardcode expectations on fixed XML prefixes.
 
-**Lưu ý:** test này tự thân chưa chứng minh socket/response stream thật bị đóng đúng lúc; mock message thường là object in-memory. Muốn chứng minh lỗi lifetime/streaming phải dùng integration test với transport/message factory cụ thể.
+**Note:** this test alone does not prove real sockets/response streams close at the right time; mock messages are typically in-memory objects. Proving lifetime/streaming issues requires integration tests with the real transport and message factory.
 
-## 20. Ma trận kiểm thử: thành công, Fault, lỗi connection và dữ liệu lớn
+## 20. Test matrix: success, Faults, connection errors, and large payloads
 
-| ID | Tình huống | Kỳ vọng |
+| ID | Scenario | Expected outcome |
 |---|---|---|
-| P01 | SOAP response đúng QName/XSD | Extractor trả immutable snapshot |
-| P02 | Response dùng prefix khác cùng namespace | Kết quả tương đương P01 |
-| P03 | SOAP Header chứa correlation ID hợp lệ | Đọc trong callback, trả String đã kiểm soát |
-| P04 | Response JAXB được bọc `JAXBElement<T>` | Unwrap đúng type/root QName |
-| P05 | Nhiều request đồng thời | Snapshot không lẫn requestId/orderId |
-| N01 | Body response không có payload cho operation bắt buộc | Báo lỗi contract/protocol, không trả null “thành công” |
-| N02 | Response namespace `v2` nhưng client chỉ hỗ trợ `v1` | Contract mismatch, không tự map sang v1 |
-| N03 | Response thiếu field XSD bắt buộc | XSD validation/contract test thất bại |
-| N04 | SOAP Fault `OrderNotFoundFault` | Fault resolver xử lý riêng, không coi là response bình thường |
-| N05 | HTTP 401/403 | Transport/security error, có thể không có SOAP message |
-| N06 | TLS handshake/certificate fail | Không gọi business response extractor |
-| N07 | Đọc `Source` sau `sendAndReceive` | Test integration phát hiện lifetime bug khi stream-backed |
-| N08 | Extractor trả `CompletableFuture` đọc Source muộn | Không chấp nhận thiết kế này; snapshot trước |
-| N09 | Attachment 500 MB | Không buffer toàn bộ heap; copy có giới hạn tới storage |
-| N10 | XML nhiều node sâu | Parser hạn chế depth/size, không DoS |
-| N11 | SOAP version không khớp | Báo protocol/binding error, không trả typed response |
-| N12 | WS-Security Signature/Timestamp sai | Security layer từ chối, không tin dữ liệu |
-| N13 | Provider timeout sau khi đã ghi dữ liệu | Retry dựa trên idempotency, không tạo side effect trùng |
-| N14 | Response chứa secret/PII | Không log raw payload hoặc Fault |
-| N15 | Extractor bị gọi với đối tượng không phải SOAP | Kiểm type, không ép cast không có guard |
-| N16 | Template trả null do response bị thiếu | Quy định chính sách xử lý theo WSDL, không tự coi thành công |
+| P01 | SOAP response with valid QName/XSD | Extractor returns immutable snapshot |
+| P02 | Response uses different prefix with same namespace | Identical outcome to P01 |
+| P03 | SOAP Header contains valid correlation ID | Read inside callback, returns validated String |
+| P04 | JAXB response wrapped in `JAXBElement<T>` | Unwrapped with verified type/root QName |
+| P05 | Concurrent requests | Snapshots never mix requestId/orderId |
+| N01 | Empty response Body on mandatory operation | Reports contract/protocol error; never returns "success" null |
+| N02 | Response namespace `v2` while client supports `v1` | Contract mismatch; never coerced to v1 |
+| N03 | Response missing required XSD field | XSD validation/contract test fails |
+| N04 | SOAP Fault `OrderNotFoundFault` | Handled by Fault resolver; not treated as normal response |
+| N05 | HTTP 401/403 | Transport/security error, possibly without SOAP message |
+| N06 | TLS handshake/certificate failure | Business response extractor is never invoked |
+| N07 | Reading `Source` after `sendAndReceive` | Integration test catches lifetime bug when stream-backed |
+| N08 | Extractor returns `CompletableFuture` reading `Source` later | Design rejected; snapshot before returning |
+| N09 | 500 MB attachment | Never buffered fully in heap; bounded stream copy to storage |
+| N10 | Deeply nested XML | Parser enforces depth/size limits; no DoS |
+| N11 | SOAP version mismatch | Protocol/binding error; never returns typed response |
+| N12 | Invalid WS-Security Signature/Timestamp | Security layer rejects; data not trusted |
+| N13 | Provider timeout after writing data | Retries use idempotency; no duplicate side effects |
+| N14 | Response contains secrets/PII | Never logs raw payload or Fault |
+| N15 | Extractor invoked with non-SOAP message | Type-checked; no unguarded cast |
+| N16 | Template returns null due to missing response | Explicit policy per WSDL; never treated as success |
 
-Một test tốt phải xác nhận **đúng tầng lỗi**, không chỉ assert “có exception”. Ví dụ `SoapFaultClientException` không cùng ý nghĩa với `WebServiceIOException` do timeout, và cả hai khác một `IllegalStateException` do response QName sai.
+Good tests assert **the exact failure layer**, not merely "an exception was thrown". `SoapFaultClientException` means something entirely different from a timeout `WebServiceIOException`, and both differ from an `IllegalStateException` due to a wrong response QName.
 
-## 21. Integration test với kết nối thật
+## 21. Integration tests over real connections
 
-`MockWebServiceServer` xác minh logic marshalling/extraction nhưng không chứng minh resource ownership trên **network stack thật**. Với lỗi “stream closed” chỉ xuất hiện ở production, cần kiểm thử gần môi trường triển khai.
+`MockWebServiceServer` verifies marshalling/extraction logic, yet does not prove resource ownership on a **real network stack**. For "stream closed" bugs that only surface in production, test close to your deployment setup.
 
-### Cách thiết kế test lifetime
+### Designing lifetime tests
 
-1. Dựng một SOAP server test có thể trả HTTP/SOAP response và đóng connection có chủ đích.
-2. Dùng message factory/sender giống production nhất có thể.
-3. **Ca tốt:** extractor đọc payload đầy đủ trong callback, trả record; sau khi server đóng connection, record vẫn dùng được.
-4. **Ca xấu để chứng minh rủi ro:** thử trả `Source` hoặc attachment stream và đọc muộn; chỉ sử dụng trong test cô lập, không deploy code này.
-5. Kiểm long response/large payload với giới hạn heap và read timeout.
-6. Kiểm response bị cắt giữa chừng, server đóng sớm, hoặc chunked transfer lỗi: phải báo transport/XML error, không trả dữ liệu bán phần như hợp lệ.
-7. Kiểm SOAP Fault với HTTP 500 theo SOAP binding thật.
-8. Kiểm TLS/mTLS, server certificate, hostname verification và proxy forwarding.
-9. Kiểm pooling: sau lỗi parse/timeout, connection có được giải phóng, call tiếp theo còn hoạt động.
-10. Kiểm concurrent clients để phát hiện callback/extractor vô tình dùng shared mutable buffers.
+1. Stand up a test SOAP server that returns an HTTP/SOAP response and deliberately closes the connection.
+2. Use the same message factory and sender as production as closely as possible.
+3. **Good case:** the extractor consumes the payload completely inside the callback and returns a record; after the server closes the connection, the record remains usable.
+4. **Bad case to demonstrate risk:** attempt returning a `Source` or attachment stream and reading it afterward; keep strictly inside isolated tests and never deploy such code.
+5. Test slow responses and large payloads against heap limits and read timeouts.
+6. Test truncated responses, premature server closes, and broken chunked transfers: must raise transport/XML errors rather than returning partial data as valid.
+7. Test SOAP Faults delivered over HTTP 500 per real SOAP binding.
+8. Test TLS/mTLS, server certificates, hostname verification, and proxy forwarding.
+9. Test connection pooling: after parse or timeout errors, connections are released and subsequent calls succeed.
+10. Test concurrent clients to expose accidental shared mutable buffers in callbacks/extractors.
 
-Nếu một `DOMSource` tiếp tục đọc được sau method, **không kết luận thiết kế trả Source là đúng**. Mục tiêu là xóa dependency vào implementation và luôn trả kết quả detached.
+If a `DOMSource` happens to stay readable after the method returns, **do not conclude returning `Source` is valid design**. The goal is removing implementation coupling and always returning detached results.
 
-### Chẩn đoán latency
+### Latency diagnostics
 
-Đo riêng:
+Measure separately:
 
 ```text
 request preparation / marshal
@@ -1096,116 +1096,116 @@ extractor unmarshal / parse / copy
 business post-processing
 ```
 
-Một extractor chậm (ví dụ chuyển XML 50 MB thành String rồi parse lại) có thể giữ tài nguyên transport lâu hơn cần thiết. Dùng metrics theo bước, không log toàn SOAP Envelope để đo thời gian.
+A slow extractor (for example converting 50 MB of XML to a String and re-parsing it) holds transport resources longer than necessary. Emit per-stage metrics rather than logging whole SOAP Envelopes for timing.
 
-## 22. Những lỗi phổ biến khi dùng `WebServiceMessageExtractor`
+## 22. Common mistakes when using `WebServiceMessageExtractor`
 
-| Triệu chứng | Nguyên nhân có thể có | Cách sửa |
+| Symptom | Possible cause | Fix |
 |---|---|---|
-| “Stream closed” sau khi method trả | Trả `InputStream`/`Source` từ extractor | Đọc/copy/unmarshal **trong callback** |
-| Test mock pass nhưng HTTP thật fail | Mock buffer DOM, production stream-backed | Test integration với sender/message factory thật |
-| `ClassCastException` khi unmarshal | JAXB trả `JAXBElement<T>` hoặc sai type | Unwrap và kiểm type/QName |
-| “Unexpected element” từ JAXB | Namespace/root khác XSD/JAXB metadata | So expanded QName, package `@XmlSchema` |
-| Response null | Không có response, operation one-way, lỗi transport/policy | Đối chiếu WSDL output; xử lý rõ |
-| Không vào extractor khi server trả Fault | `WebServiceTemplate` xử lý Fault trước | Dùng `FaultMessageResolver`/`SoapFaultClientException` |
-| HTTP 500 không parse thành Fault | Body không phải SOAP hoặc binding/transport khác | Kiểm content type, version, error handling |
-| Đọc SOAP Header sau callback lỗi | Giữ `SoapHeaderElement`/`SoapMessage` ra ngoài | Extract metadata thành String/record trong callback |
-| XML bị tiêu thụ hai lần | Validate rồi unmarshal trên streaming Source | Một pipeline hoặc buffer có giới hạn |
-| Heap tăng mạnh khi response lớn | Convert XML thành String/DOM/JAXB graph | Streaming aggregation hoặc copy vào storage |
-| Lỗi chỉ khi tải cao | Dùng chung `StringWriter`/`Unmarshaller` mutable | Instance per-call, template config immutable |
-| Không thấy certificate/Signature được kiểm | Chỉ unmarshalling, thiếu security config | TLS/WS-Security interceptor đúng policy |
-| Timeout không giải phóng tài nguyên | Sender/pool/timeouts/custom stream xử lý sai | Kiểm transport, close ownership, deadline |
-| Retry tạo giao dịch trùng | Operation ghi dữ liệu không idempotent | Idempotency key + DB transaction/dedup |
-| SOAPAction đúng nhưng QName sai | Nhầm HTTP header với payload QName | So XSD/WSDL `wsdl:part/@element` |
-| Log chứa PII | Raw XML logging trong extractor/interceptor | Metadata-only logs, masking và retention |
+| "Stream closed" after method returns | Returned `InputStream`/`Source` from extractor | Read/copy/unmarshal **inside the callback** |
+| Mock tests pass, live HTTP fails | Mocks buffer DOM; production is stream-backed | Integration-test with real sender/message factory |
+| `ClassCastException` on unmarshal | JAXB returned `JAXBElement<T>` or wrong type | Unwrap and verify type/QName |
+| "Unexpected element" from JAXB | Namespace/root differs from XSD/JAXB metadata | Compare expanded QName and package `@XmlSchema` |
+| Null response | Missing reply, one-way operation, transport/policy error | Check WSDL output; handle explicitly |
+| Extractor not called when server returns Fault | `WebServiceTemplate` handles Faults first | Use `FaultMessageResolver`/`SoapFaultClientException` |
+| HTTP 500 not parsed as Fault | Body is not SOAP or binding/transport mismatch | Check content type, version, error handling |
+| Reading SOAP Header after callback fails | Retained `SoapHeaderElement`/`SoapMessage` outside | Extract metadata to String/record inside callback |
+| XML consumed twice | Validated then unmarshalled on a streaming `Source` | Single pipeline or bounded buffer |
+| Heap spikes on large responses | Converted XML to String/DOM/JAXB graph | Streaming aggregation or copy to storage |
+| Fails only under high load | Shared mutable `StringWriter`/`Unmarshaller` | Per-call instances; immutable template config |
+| Certificates/Signatures appear unchecked | Only unmarshalling; missing security config | Configure TLS/WS-Security interceptor per policy |
+| Timeouts leak resources | Misconfigured sender/pool/timeouts/custom streams | Check transport, close ownership, deadlines |
+| Retries duplicate transactions | Non-idempotent write operation | Idempotency key + DB transaction/dedup |
+| `SOAPAction` matches, QName fails | Confused HTTP header with payload QName | Compare XSD/WSDL `wsdl:part/@element` |
+| Logs contain PII | Raw XML logging in extractor/interceptor | Metadata-only logs, masking, retention |
 
-### Quy trình debug tuần tự
+### Sequential debugging workflow
 
-1. Xác nhận URI, HTTP method, TLS/certificate, proxy và authentication.
-2. Đọc WSDL binding: SOAP 1.1 hay 1.2, SOAPAction và output QName?
-3. Xác nhận callback đã marshal request đúng và không tiêu thụ message.
-4. Kiểm server có trả HTTP/SOAP message hay Fault/error transport.
-5. Kiểm extractor có được gọi trong normal response path không.
-6. Nếu JAXB lỗi, so QName của response và JAXB context metadata.
-7. Nếu thiếu stream sau khi method trả, kiểm ngay chỗ extractor trả `Source`/`InputStream`.
-8. Nếu response lớn, đo parse/copy/GC; không bật raw logging production.
-9. Nếu security fail, kiểm truststore/mTLS/WS-Security policy trước khi “sửa” XML Body.
-10. Thử lại bằng integration test với transport và message factory thực để tái hiện.
+1. Confirm URI, HTTP method, TLS/certificates, proxy, and authentication.
+2. Inspect WSDL binding: SOAP 1.1 or 1.2, `SOAPAction`, and output QName.
+3. Verify the callback marshalled the request properly without consuming the message prematurely.
+4. Check whether the server returned an HTTP/SOAP message or a Fault/transport error.
+5. Verify whether the extractor ran on the normal response path.
+6. If JAXB fails, compare the response QName against JAXB context metadata.
+7. If a stream fails after the method returns, immediately check whether the extractor leaked a `Source`/`InputStream`.
+8. For large responses, profile parsing/copying/GC; never enable raw logging in production.
+9. On security failures, inspect truststore/mTLS/WS-Security policies before "fixing" the XML Body.
+10. Reproduce using an integration test with the real transport and message factory.
 
-## 23. Bài thực hành: xây dựng client đọc response đúng vòng đời
+## 23. Hands-on lab: building a lifecycle-safe response-reading client
 
-**Bài toán:** đối tác cung cấp SOAP operation `GetOrderStatus`, nhận `requestId` + `orderId` và trả `status`. Có SOAP Fault khi order không tồn tại. Client cần đọc `status`, correlation ID trong SOAP Header (nếu có), xác nhận QName, không giữ stream sau khi method trả và hỗ trợ TLS/WS-Security theo policy.
+**Problem:** a partner exposes SOAP operation `GetOrderStatus`, taking `requestId` + `orderId` and returning `status`. It returns a SOAP Fault if the order does not exist. The client must read `status`, any correlation ID in the SOAP Header, verify the QName, never retain streams after returning, and support TLS/WS-Security per policy.
 
-### Nhiệm vụ
+### Tasks
 
-1. Từ XSD/WSDL `v1`, sinh JAXB classes và xác định root QNames request/response.
-2. Tạo `Jaxb2Marshaller` tương thích với generated package.
-3. Tạo `WebServiceTemplate`, cấu hình message factory và sender theo SOAP binding.
-4. Viết `WebServiceMessageCallback` marshal request và đặt SOAPAction.
-5. Viết `WebServiceMessageExtractor<OrderStatusSnapshot>` unmarshal trong callback.
-6. Nếu root JAXB là `JAXBElement`, kiểm `QName` rồi unwrap.
-7. Tách response thành immutable record; không trả `WebServiceMessage`/`Source`/`SoapHeaderElement`.
-8. Tùy chọn: đọc `ctx:ServerContext` header trong extractor và trả correlation ID đã validate.
-9. Với response không có payload, báo lỗi theo WSDL thay vì nhận `null` thành công.
-10. Xử lý `SoapFaultClientException` riêng, ánh xạ typed Fault detail theo XSD khi có.
-11. Viết unit/integration tests với `MockWebServiceServer` và HTTP server thật.
-12. Bật TLS certificate verification, security interceptor nếu contract yêu cầu.
-13. Test timeout, response bị cắt, attachment lớn, concurrency và xử lý tài nguyên.
-14. Chỉ log mã operation, outcome, duration, correlation ID đã lọc; không log raw Body.
+1. Generate JAXB classes from the `v1` XSD/WSDL and identify request/response root QNames.
+2. Configure `Jaxb2Marshaller` matching the generated package.
+3. Configure `WebServiceTemplate`, message factory, and sender per the SOAP binding.
+4. Write `WebServiceMessageCallback` to marshal the request and set `SOAPAction`.
+5. Write `WebServiceMessageExtractor<OrderStatusSnapshot>` to unmarshal inside the callback.
+6. If the JAXB root is `JAXBElement`, verify `QName` and unwrap.
+7. Detach the response into an immutable record; never return `WebServiceMessage`/`Source`/`SoapHeaderElement`.
+8. Optional: read the `ctx:ServerContext` header in the extractor and return a validated correlation ID.
+9. For responses lacking a payload, raise an error per WSDL instead of accepting `null` as success.
+10. Handle `SoapFaultClientException` separately, mapping typed Fault details per XSD when present.
+11. Write unit/integration tests with `MockWebServiceServer` and a real HTTP server.
+12. Enable TLS certificate verification and security interceptors if required by the contract.
+13. Test timeouts, truncated responses, large attachments, concurrency, and resource cleanup.
+14. Log only operation codes, outcomes, durations, and sanitized correlation IDs—never raw Bodies.
 
-### Tình huống đánh giá
+### Evaluation scenarios
 
-| Tình huống | Câu hỏi | Kết luận |
+| Scenario | Situation | Verdict |
 |---|---|---|
-| A | Extractor trả `message.getPayloadSource()` rồi unmarshal bên ngoài | **Sai vòng đời/ownership** |
-| B | Extractor unmarshals và trả `OrderStatusSnapshot` | **Phù hợp** |
-| C | Extractor trả `CompletableFuture` để worker đọc Source muộn | **Không an toàn** |
-| D | Extractor copy attachment lớn sang storage có giới hạn ngay trong callback | **Phù hợp nếu kiểm tài nguyên và bảo mật** |
-| E | SOAP Fault được xử lý qua `SoapFaultClientException` | **Đúng hướng**, cần map theo contract |
-| F | Client coi HTTP 200 là dữ liệu hợp lệ, không kiểm QName | **Không đủ** |
-| G | JAXB trả `JAXBElement`, client kiểm QName và lấy value | **Phù hợp** |
-| H | Test chỉ dùng mock DOM nên kết luận trả Source ra ngoài luôn an toàn | **Sai suy luận** |
-| I | Response dùng prefix khác cùng namespace | **Vẫn là cùng QName** |
-| J | Request timeout sau khi server có thể đã tạo đơn, client retry mù | **Nguy cơ side effect trùng** |
+| A | Extractor returns `message.getPayloadSource()` and unmarshals outside | **Wrong lifecycle/ownership** |
+| B | Extractor unmarshals and returns `OrderStatusSnapshot` | **Proper** |
+| C | Extractor returns `CompletableFuture` so a worker reads `Source` later | **Unsafe** |
+| D | Extractor copies a large attachment to bounded storage inside callback | **Proper with resource and security checks** |
+| E | SOAP Fault handled via `SoapFaultClientException` | **Right direction**, map per contract |
+| F | Client treats HTTP 200 as valid data without checking QName | **Insufficient** |
+| G | JAXB returns `JAXBElement`, client checks QName and extracts value | **Proper** |
+| H | Mock DOM tests pass so developer concludes leaking `Source` is always safe | **False inference** |
+| I | Response uses a different prefix with the same namespace | **Still the same QName** |
+| J | Request times out after server may have created order; client retries blindly | **Risk of duplicate side effects** |
 
-### Câu hỏi tự kiểm tra
+### Self-check questions
 
-1. Vì sao `WebServiceMessageExtractor<T>` nhận `WebServiceMessage` thay vì chỉ nhận Java DTO?
-2. Phân biệt nhiệm vụ của `WebServiceMessageCallback` với `WebServiceMessageExtractor`?
-3. Vì sao `StreamSource` từ `getPayloadSource()` có thể không đọc được sau `sendAndReceive`?
-4. Nếu DOMSource vẫn đọc được sau method, điều đó có chứng minh bạn có quyền giữ `Source` không?
-5. Với SOAP Fault, extractor thường nhận response bình thường hay Fault handling có thể chạy trước?
-6. Khi XJC sinh `JAXBElement<T>`, điều gì phải kiểm ngoài Java class type?
-7. Khi nào `marshalSendAndReceive(...)` đủ và không cần custom extractor?
-8. Có nên mở một thread mới từ extractor để tiếp tục parse trên `Source` cũ?
-9. Nếu response SOAP Body trống, có phải operation đã thành công?
-10. Nếu SOAP Header mang `tenantHint`, đó có phải danh tính caller đã được xác thực?
-11. Với response lớn/MTOM, nên chuyển attachment ra ngoài bằng cách nào?
-12. Tại sao retry sau read timeout cần idempotency?
-13. Chữ ký WS-Security hợp lệ có bảo đảm toàn bộ SOAP Header đã được ký không?
-14. Cần những loại test nào ngoài `MockWebServiceServer` để xác minh behavior của connection/stream?
-15. Có nên log raw SOAP Body để debug lỗi “unexpected element” ở production không?
+1. Why does `WebServiceMessageExtractor<T>` take `WebServiceMessage` instead of just a Java DTO?
+2. How do the responsibilities of `WebServiceMessageCallback` and `WebServiceMessageExtractor` differ?
+3. Why might a `StreamSource` from `getPayloadSource()` be unreadable after `sendAndReceive`?
+4. If a `DOMSource` still reads cleanly after the method returns, does that mean you are guaranteed ownership of `Source`?
+5. On a SOAP Fault, does the extractor typically receive a normal response or does Fault handling run first?
+6. When XJC generates `JAXBElement<T>`, what must be checked besides the Java class type?
+7. When is `marshalSendAndReceive(...)` sufficient without a custom extractor?
+8. Should you spawn a new thread from inside an extractor to keep parsing the old `Source`?
+9. If the response SOAP Body is empty, did the operation necessarily succeed?
+10. If a SOAP Header carries `tenantHint`, is that an authenticated caller identity?
+11. For large/MTOM responses, how should attachments be transferred out safely?
+12. Why do retries after read timeouts require idempotency?
+13. Does a valid WS-Security signature guarantee every SOAP Header was signed?
+14. What tests beyond `MockWebServiceServer` are needed to verify connection/stream behavior?
+15. Should you log raw SOAP Bodies in production to debug "unexpected element" errors?
 
-### Đáp án tham khảo
+### Reference answers
 
-1. Để ứng dụng có thể tự đọc payload/header/metadata từ response message đang được quản lý.
-2. Callback **ghi request trước gửi**, extractor **đọc response khi nhận**.
-3. Source có thể phụ thuộc stream/reader của message/connection mà template sẽ dọn sau lời gọi.
-4. Không; đó là chi tiết implementation, không phải ownership contract.
-5. Fault resolver thường xử lý trước normal extractor theo cấu hình thông thường.
-6. Kiểm global element QName `namespaceURI + localName` rồi unwrap value.
-7. Khi JAXB mapping request/response là đủ, chỉ cần callback bổ sung Header/Action.
-8. Không; materialize snapshot trong callback rồi mới chuyển thread.
-9. Không; phải căn cứ WSDL output/one-way semantics và transport policy.
-10. Không; phải kiểm security/authorization riêng.
-11. Copy có giới hạn vào storage an toàn trong callback, trả path/ID/metadata độc lập.
-12. Server có thể đã commit side effect trước khi client timeout; cần key dedup/transaction.
-13. Không; cần kiểm signed parts theo policy.
-14. HTTP/TLS integration test với sender/message factory thật, stream-backed response và concurrency.
-15. Không mặc định; ưu tiên QName/correlation/error category đã lọc và test có dữ liệu giả.
+1. So the application can read payloads, headers, and metadata directly from the managed response message.
+2. Callback **writes the outgoing request**, whereas extractor **reads the incoming response**.
+3. `Source` may back onto message/connection streams or readers that the template closes after the call.
+4. No; that is an implementation detail, not an ownership contract.
+5. The Fault resolver typically runs before the normal extractor under default configuration.
+6. Check the global element QName (`namespaceURI + localName`) before unwrapping the value.
+7. When JAXB request/response mapping suffices and only headers/actions need callback customization.
+8. No; materialize the snapshot inside the callback first, then hand it to another thread.
+9. No; base handling on WSDL output / one-way semantics and transport policies.
+10. No; verify security and authorization separately.
+11. Perform a bounded stream copy to safe storage inside the callback, returning an independent path/ID/metadata.
+12. The server may have committed side effects before the client timed out; deduplication keys/transactions are needed.
+13. No; verify signed parts against the policy.
+14. HTTP/TLS integration tests using the real sender/message factory, stream-backed responses, and concurrency.
+15. Not by default; prefer sanitized QName/correlation/error categories and synthetic-data tests.
 
-## 24. Tổng kết
+## 24. Summary
 
-**`WebServiceMessageExtractor<T>`** là điểm mở rộng Spring Web Services cho phép máy khách đọc response theo cách riêng **trong vòng đời xử lý của `WebServiceTemplate`**. Đối tượng `WebServiceMessage`, `Source`, stream và attachment có thể gắn với tài nguyên transport/message factory, nên **không được mặc định giữ lại để đọc sau khi method trả về**. Hãy unmarshal JAXB, parse XML, copy dữ liệu có giới hạn hoặc tổng hợp số liệu **ngay trong extractor**, rồi trả một DTO/snapshot có thể sử dụng độc lập.
+**`WebServiceMessageExtractor<T>`** is the Spring Web Services extension point that lets clients read responses in a custom way **within `WebServiceTemplate`'s processing lifecycle**. Because `WebServiceMessage`, `Source`, streams, and attachments can be tied to transport or message-factory resources, **never retain them to read after the method returns**. Unmarshal JAXB, parse XML, perform bounded copies, or aggregate metrics **right inside the extractor**, then return an independently usable DTO or snapshot.
 
-Trong phát triển SOAP **contract-first**, extractor phải tôn trọng output QName và XSD/WSDL; SOAP Fault được xử lý riêng theo fault policy; SOAP Header, SOAPAction, SOAP version và JAXB mapping có trách nhiệm khác nhau. Kết hợp với TLS/chứng chỉ, WS-Security, parser hardening, timeout, retry/idempotency và kiểm thử bằng cả mock lẫn HTTP thực, cách tổ chức này giúp SOAP client đọc phản hồi ổn định, tránh lỗi stream bị đóng và giữ ranh giới sở hữu tài nguyên rõ ràng.
+In **contract-first** SOAP development, the extractor must honor output QNames and XSD/WSDL; SOAP Faults go through dedicated fault handling; SOAP Headers, `SOAPAction`, SOAP versions, and JAXB mappings each have distinct responsibilities. Combined with TLS/certificates, WS-Security, parser hardening, timeouts, retry/idempotency, and both mock and live HTTP tests, this structure lets SOAP clients read responses reliably, avoid closed-stream bugs, and maintain crisp resource ownership boundaries.

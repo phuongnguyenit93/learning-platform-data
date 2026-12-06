@@ -1,52 +1,52 @@
-# Conversation và các execution đang hoạt động trong phiên
+# Conversations and Active Executions Within a Session
 
-## 1. Một HTTP session có thể chứa nhiều hành trình
+## 1. One HTTP Session Can Contain Multiple Journeys
 
-Trong **Spring Web Flow (SWF)**, người dùng thường thực hiện một nghiệp vụ qua nhiều bước: chọn sản phẩm, nhập địa chỉ, xác nhận rồi xem kết quả. Web Flow mô hình hóa hành trình bằng **state**, **event**, **transition** và **subflow**. Để tiếp tục sau mỗi request, framework cần lưu trạng thái của hành trình ở một nơi có thể truy xuất lại.
+In **Spring Web Flow (SWF)**, users typically perform a business task across multiple steps: selecting products, entering an address, confirming, and viewing the result. Web Flow models a journey using **states**, **events**, **transitions**, and **subflows**. To resume after each request, the framework needs to store the journey's state somewhere retrievable.
 
-Giả sử khách hàng đăng nhập vào một cửa hàng và mở hai tab:
+Suppose a customer logs into a store and opens two tabs:
 
-- **Tab A:** bắt đầu flow `checkout`, đang ở bước nhập địa chỉ.
-- **Tab B:** bắt đầu một flow `checkout` khác, đang ở bước kiểm tra giỏ hàng.
-- Trong Tab A, người dùng còn mở **subflow** chọn địa chỉ giao nhận trước khi quay về bước xác nhận.
+- **Tab A:** starts a `checkout` flow, currently at the enter-address step.
+- **Tab B:** starts another `checkout` flow, currently at the review-cart step.
+- Inside Tab A, the user also launches a **subflow** to select a shipping address before returning to the confirmation step.
 
-Cả hai tab có thể sử dụng **cùng HTTP session**, nhưng không có nghĩa chúng chia sẻ **cùng một flow execution** hoặc **conversation**. Ngược lại, subflow trong Tab A thường tham gia vào cùng hành trình gốc và có thể chia sẻ dữ liệu ở `conversationScope` của hành trình ấy.
+Both tabs may use the **same HTTP session**, yet that does not mean they share the **same flow execution** or **conversation**. Conversely, the subflow in Tab A participates in the same parent journey and can share data in that journey's `conversationScope`.
 
-Đây là lý do cần phân biệt **HTTP session → conversation → flow execution/root flow và subflow → snapshot**. Nhầm những phạm vi này dễ dẫn đến mất dữ liệu giữa các bước, hai tab ảnh hưởng lẫn nhau, lỗi khi session hết hạn và giữ quá nhiều trạng thái trong bộ nhớ.
+This is why you must distinguish **HTTP session → conversation → flow execution/root flow and subflow → snapshot**. Confusing these scopes easily causes data loss across steps, interference between tabs, errors when sessions expire, and excessive state retained in memory.
 
-## 2. Các khái niệm cần phân biệt
+## 2. Concepts to Distinguish
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 | --- | --- | --- |
-| **HTTP session** | Ngữ cảnh server gắn với phiên trình duyệt/khách theo cơ chế session HTTP | Một phiên đăng nhập có cookie session |
-| **Conversation** | Ngữ cảnh hành trình logic nhiều request mà cơ chế conversation/repository của Web Flow quản lý | Một lần thực hiện đặt hàng từ bắt đầu đến kết thúc |
-| **Root flow execution** | Một lần chạy bắt đầu từ flow gốc, mang trạng thái đang hoạt động và dữ liệu cần resume | Execution của `checkout` trong Tab A |
-| **Flow session / subflow** | Lượt thực thi một flow trong cây lời gọi flow gốc; subflow có thể được gọi trong root execution | Subflow `selectAddress` do checkout gọi |
-| **Snapshot** | Mốc trạng thái execution được lưu theo khả năng/chính sách của repository | Snapshot khi dừng ở trang review |
-| **Execution key** | Giá trị mà Web Flow dùng để tìm execution/snapshot cần tiếp tục | `e1s1` (chỉ minh họa một dạng key) |
-| **Business ID** | Định danh dữ liệu nghiệp vụ độc lập với Web Flow | `ORDER-4028` trong database |
+| **HTTP session** | Server context tied to a browser/client session via HTTP session mechanism | A logged-in session with a session cookie |
+| **Conversation** | Logical multi-request journey context managed by Web Flow's conversation/repository mechanism | One order checkout run from start to finish |
+| **Root flow execution** | A run started from a root flow, carrying active state and data needed to resume | The `checkout` execution in Tab A |
+| **Flow session / subflow** | Execution of a flow in the root call stack; subflows can be invoked within a root execution | The `selectAddress` subflow invoked by checkout |
+| **Snapshot** | Execution state checkpoint saved according to repository capability/policy | Snapshot taken when pausing at the review page |
+| **Execution key** | Value used by Web Flow to look up the execution/snapshot to resume | `e1s1` (merely illustrating one key format) |
+| **Business ID** | Business data identifier independent of Web Flow | `ORDER-4028` in the database |
 
-### 2.1. HTTP session không phải conversation
+### 2.1. An HTTP Session Is Not a Conversation
 
-HTTP session thường do servlet container hoặc hạ tầng session quản lý. Nó có thể còn sống sau khi một flow kết thúc. Một session có thể chứa nhiều conversation/flow execution đang được repository giữ; cũng có thể không có execution nào.
+An HTTP session is typically managed by the servlet container or session infrastructure. It can outlive the end of a flow. One session can hold multiple conversations/flow executions managed by the repository; it can also hold zero executions.
 
-**Conversation** là ranh giới logic của một hành trình được Web Flow quản lý. Với cách triển khai phổ biến, nó gắn với một root flow execution, kể cả khi hành trình đó gọi nhiều subflow. **Không nên hiểu rằng cứ mỗi HTTP session là một conversation**.
+A **Conversation** is the logical boundary of a journey managed by Web Flow. In common implementations, it is tied to one root flow execution, even when that journey calls multiple subflows. **Do not assume one HTTP session equals one conversation**.
 
-### 2.2. Conversation không phải một lần xử lý request
+### 2.2. A Conversation Is Not a Single Request Processing Run
 
-Một execution có thể đang **tạm dừng ở view-state**, chờ người dùng bấm Next. Dù lúc đó không có thread Java nào đang xử lý request, execution vẫn có thể còn **hoạt động theo nghĩa chưa kết thúc** và được lưu để resume.
+An execution can be **paused at a view-state**, waiting for the user to click Next. Even though no Java thread is processing a request at that moment, the execution is still **active in the sense that it has not ended** and is stored for resumption.
 
-Vì thế, “active execution” trong bài này là execution **còn tồn tại và có thể được repository quản lý để tiếp tục**. Nó không đồng nghĩa với một HTTP request đang chạy, một thread bận hoặc một người dùng đang nhìn trang ở thời điểm hiện tại.
+Therefore, "active execution" in this lesson means an execution that **still exists and is managed by the repository so it can continue**. It is not synonymous with an in-flight HTTP request, a busy thread, or a user currently looking at the page.
 
-### 2.3. Subflow không nhất thiết là execution độc lập trong session
+### 2.3. A Subflow Is Not Necessarily an Independent Execution in the Session
 
-Khi root flow gọi subflow qua `<subflow-state>`, Web Flow đưa subflow vào hành trình đang chạy và chờ sự kiện kết thúc từ flow con. Các flow session khác nhau trong một root execution có vòng đời/scope riêng, trong khi conversation có thể bao trùm root flow cùng những subflow thuộc cùng hành trình.
+When a root flow calls a subflow via `<subflow-state>`, Web Flow pushes the subflow onto the running journey and waits for the subflow's end outcome. Different flow sessions within a root execution have their own lifecycles/scopes, while the conversation spans the root flow and all subflows belonging to that journey.
 
-Không cộng mỗi subflow vào “số execution độc lập trên HTTP session” một cách máy móc khi dự trù giới hạn repository. Một số số đo nội bộ đếm flow session, số khác đếm root execution/conversation; cần biết **đơn vị** của metric đang sử dụng.
+Do not mechanically add each subflow to the "independent executions per HTTP session" count when sizing repository limits. Some internal metrics count flow sessions, while others count root executions/conversations; know the **unit** of the metric you are reading.
 
-## 3. Quan hệ session, conversation và các flow đang chạy
+## 3. Relationship Between Sessions, Conversations, and Running Flows
 
-Sơ đồ sau minh họa **một session có hai hành trình độc lập**:
+The diagram below illustrates **one session with two independent journeys**:
 
 ```mermaid
 flowchart TD
@@ -61,35 +61,35 @@ flowchart TD
     C2 --> CS2["conversationScope B"]
 ```
 
-**Hai conversation A và B tách biệt về dữ liệu conversation scope** dù cùng thuộc session S. Ngược lại, root flow và subflow trong A có thể cùng nhìn thấy dữ liệu ở conversation scope A.
+**Conversations A and B are isolated in their conversation scope data** even though both belong to session S. By contrast, the root flow and subflow inside A can both read data in conversation scope A.
 
-Trong một repository được cấu hình để giữ nhiều execution, người dùng có thể đồng thời có:
+In a repository configured to retain multiple executions, a user can simultaneously have:
 
 ```text
 HTTP session S
 ├── Conversation A / execution checkout #1
-│   ├── flowScope của root checkout
+│   ├── flowScope of root checkout
 │   ├── conversationScope A
-│   └── subflow selectAddress (được gọi trong hành trình A)
+│   └── subflow selectAddress (invoked inside journey A)
 ├── Conversation B / execution checkout #2
-│   ├── flowScope của root checkout khác
+│   ├── flowScope of another root checkout
 │   └── conversationScope B
 └── Conversation C / execution editProfile
     └── conversationScope C
 ```
 
-Ngay cả khi A và B đều dùng flow definition `checkout`, chúng không nên chia sẻ một đối tượng form chỉ vì có cùng tên biến `checkoutForm`. Đây là một tính chất quan trọng để thiết kế ứng dụng hỗ trợ nhiều tab.
+Even though A and B both use the `checkout` flow definition, they must not share one form object just because the variable is named `checkoutForm` in both. This is an essential property for building multi-tab applications.
 
-## 4. Conversation được tạo, dùng và kết thúc khi nào?
+## 4. When Is a Conversation Created, Used, and Ended?
 
-Một hành trình nhiều bước điển hình trải qua các mốc:
+A typical multi-step journey goes through these milestones:
 
-1. **Launch:** request đi vào start URL. Flow executor khởi tạo root execution; cơ chế conversation/repository chuẩn bị ngữ cảnh lưu.
-2. **Pause:** execution đến `view-state`, dữ liệu cần giữ được lưu theo chính sách repository. View nhận continuation URL/key.
-3. **Resume:** request tiếp theo gửi key và event. Repository nhận diện execution đã lưu rồi Web Flow xử lý transition.
-4. **Call subflow:** root execution chuyển vào một flow con. `conversationScope` của hành trình vẫn là ngữ cảnh chung.
-5. **Return:** subflow phát kết quả qua end-state; root flow nhận outcome và tiếp tục.
-6. **End:** root flow kết thúc, repository có thể giải phóng execution/conversation tương ứng; HTTP session có thể vẫn còn sống.
+1. **Launch:** a request hits the start URL. The flow executor initializes a root execution; the conversation/repository mechanism prepares a storage context.
+2. **Pause:** the execution reaches a `view-state`, and state that must be retained is saved per repository policy. The view receives a continuation URL/key.
+3. **Resume:** the next request sends the key and an event. The repository locates the saved execution and Web Flow processes the transition.
+4. **Call subflow:** the root execution enters a child flow. The journey's `conversationScope` remains the shared context.
+5. **Return:** the subflow returns an outcome through an end-state; the root flow receives the outcome and continues.
+6. **End:** the root flow finishes, and the repository can release the corresponding execution/conversation; the HTTP session may remain alive.
 
 ```mermaid
 sequenceDiagram
@@ -99,54 +99,54 @@ sequenceDiagram
     participant SF as Subflow
 
     B->>E: GET /checkout (launch)
-    E->>R: Tạo/lưu root execution trong conversation
+    E->>R: Create/save root execution in conversation
     E-->>B: View + continuation URL
     B->>E: POST key + event=editAddress
-    E->>R: Khôi phục execution
-    E->>SF: Vào selectAddress
+    E->>R: Restore execution
+    E->>SF: Enter selectAddress
     SF-->>E: End-state done + addressId
-    E->>R: Lưu state tiếp theo của root
-    E-->>B: View review + continuation URL
+    E->>R: Save next root state
+    E-->>B: Review view + continuation URL
     B->>E: POST key + event=confirm
-    E->>R: Khôi phục và xử lý completion
-    E->>R: Kết thúc/giải phóng root execution
-    E-->>B: Redirect kết quả
+    E->>R: Restore and handle completion
+    E->>R: End/release root execution
+    E-->>B: Redirect result
 ```
 
-Đây là **luồng khái niệm**. Số lần ghi snapshot, thời điểm redirect và cách repository quản lý conversation phụ thuộc phiên bản/configuration cụ thể; không mặc định mỗi request luôn tạo snapshot mới.
+This is a **conceptual flow**. Snapshot write frequency, redirect timing, and how the repository manages conversations depend on the specific version/configuration; do not assume every request creates a new snapshot.
 
-### 4.1. Flow đã kết thúc nhưng HTTP session vẫn tồn tại
+### 4.1. The Flow Ended, Yet the HTTP Session Remains Alive
 
-Người dùng xác nhận thành công và flow đi tới `end-state`. Điều này **không tương đương** gọi `HttpSession.invalidate()`. Session có thể tiếp tục phục vụ những request khác hoặc những flow song song.
+The user confirms successfully and the flow reaches an `end-state`. This is **not equivalent** to calling `HttpSession.invalidate()`. The session can continue serving other requests or parallel flows.
 
-Vì thế, khi triển khai nút `cancel` hoặc `finish`, cần phân biệt:
+Therefore, when implementing `cancel` or `finish` buttons, distinguish:
 
-- **Kết thúc flow**: đóng hành trình này theo logic Web Flow.
-- **Đăng xuất/hết session**: kết thúc ngữ cảnh đăng nhập/HTTP session theo hạ tầng bảo mật.
-- **Hủy nghiệp vụ đã lưu**: hành động ở tầng service/database, không tự xảy ra chỉ vì flow end.
+- **Ending the flow**: closing this journey in Web Flow logic.
+- **Logging out / ending session**: terminating the login/HTTP session context in security infrastructure.
+- **Cancelling persisted business records**: an action in the service/database layer, which does not happen automatically just because a flow ends.
 
-### 4.2. Kết thúc root flow và kết thúc subflow khác nhau
+### 4.2. Ending a Root Flow Differs from Ending a Subflow
 
-Một subflow có thể tới `<end-state id="done">` và trả event kết quả cho parent flow. Parent flow vẫn tiếp tục từ `<subflow-state>` phù hợp. **Subflow kết thúc không mặc nhiên làm kết thúc conversation gốc**.
+A subflow can reach `<end-state id="done">` and return an outcome event to its parent flow. The parent flow continues from the corresponding `<subflow-state>`. **A subflow ending does not automatically end the root conversation**.
 
-Ngược lại, khi root execution thực sự kết thúc, không nên kỳ vọng `conversationScope` của hành trình cũ còn là nơi lưu dữ liệu bền vững để dùng ở flow mới.
+Conversely, once the root execution truly finishes, do not expect the old journey's `conversationScope` to serve as persistent storage for a brand-new flow.
 
-## 5. Scope nào thuộc request, flow và conversation?
+## 5. Which Scopes Belong to Request, Flow, and Conversation?
 
-| Phạm vi | Vòng đời nhìn từ Web Flow | Nơi dùng thích hợp |
+| Scope | Lifecycle from Web Flow's Perspective | Appropriate Use |
 | --- | --- | --- |
-| `requestScope` | Dữ liệu gắn với một lần xử lý request/event | Kết quả tạm không cần giữ sang bước khác |
-| `flashScope` | Dữ liệu ngắn hạn cho tương tác/hiển thị tiếp theo | Thông điệp tình trạng sau transition |
-| `viewScope` | Dữ liệu của view-state hiện hành | Giá trị tạm dùng riêng ở một màn hình |
-| `flowScope` | Dữ liệu gắn với flow session hiện hành; các subflow có flow scope riêng | Form hoặc biến phục vụ các state của một flow |
-| `conversationScope` | Dữ liệu chung của conversation, có thể truy cập qua root flow và các subflow của cùng hành trình | Thông tin điều phối cần chia sẻ trong cây flow |
-| HTTP session attributes | Dữ liệu được ứng dụng/session container duy trì trong HTTP session | Thông tin xuyên nhiều request/flow theo thiết kế rõ ràng |
+| `requestScope` | Data bound to a single request/event processing cycle | Temporary results not needed on subsequent steps |
+| `flashScope` | Short-lived data for the next interaction/render | Status messages after a transition |
+| `viewScope` | Data for the current view-state | Temporary values used only on one screen |
+| `flowScope` | Data bound to the current flow session; subflows have separate flow scopes | Forms or variables serving one flow's states |
+| `conversationScope` | Shared conversation data accessible by the root flow and subflows in the same journey | Coordination context shared across the flow call tree |
+| HTTP session attributes | Data maintained by the application/session container in the HTTP session | Cross-request/cross-flow info under an explicit design |
 
-**Trọng tâm:** `conversationScope` không đồng nghĩa với mọi thuộc tính của HTTP session. Nó là phạm vi do Web Flow quản lý và thường được tách giữa các root conversation.
+**Key point:** `conversationScope` is not synonymous with all HTTP session attributes. It is a Web Flow-managed scope and is isolated across separate root conversations.
 
-### 5.1. Ví dụ giữ dữ liệu trong conversationScope
+### 5.1. Example of Holding Data in `conversationScope`
 
-Trong một root flow, có thể đặt:
+In a root flow, you can configure:
 
 ```xml
 <on-start>
@@ -157,28 +157,28 @@ Trong một root flow, có thể đặt:
 </on-start>
 ```
 
-`conversationScope.checkoutChannel` có thể được truy cập từ một subflow thuộc cùng conversation. `flowScope.customerId` thuộc flow hiện hành; nếu subflow cần `customerId`, nên truyền input tường minh.
+`conversationScope.checkoutChannel` can be read from a subflow inside the same conversation. `flowScope.customerId` belongs to the current flow; if a subflow needs `customerId`, pass it explicitly as an input.
 
-Đây là ví dụ cú pháp, không phải xử lý dữ liệu đầu vào hoàn chỉnh. `customerId` nhận từ HTTP cần được chuyển kiểu/kiểm tra và xác nhận quyền ở service, tránh cho người dùng tự đặt ID để truy cập dữ liệu không thuộc họ.
+This is a syntax example, not complete input handling. A `customerId` received from HTTP must be type-converted/validated and authorization-checked in the service layer so users cannot supply arbitrary IDs to access someone else's data.
 
-### 5.2. Tại sao không đưa tất cả dữ liệu vào conversationScope?
+### 5.2. Why Not Put Everything in `conversationScope`?
 
-Scope dài hơn thường **giữ đối tượng trong bộ nhớ lâu hơn**, có thể khiến các snapshot phình to. Ví dụ đặt cả danh sách sản phẩm, file upload hoặc entity graph lớn vào `conversationScope` chỉ để một subflow đọc sẽ tăng chi phí lưu/khôi phục.
+Longer-lived scopes **keep objects in memory longer**, which can bloat snapshots. Placing an entire product catalog, uploaded files, or a huge entity graph in `conversationScope` just so one subflow can read it increases storage/restoration overhead.
 
-Ưu tiên giữ trong scope:
+Prefer keeping in scope:
 
-- ID nghiệp vụ có kiểu rõ ràng;
-- DTO nhỏ với những thuộc tính thực sự cần;
-- lựa chọn của người dùng và trạng thái ngắn hạn của quy trình;
-- thông tin không thể dễ dàng tái tạo nhưng thực sự cần cho bước kế tiếp.
+- Strongly typed business IDs;
+- Small DTOs containing only needed properties;
+- User selections and short-lived workflow state;
+- Information that cannot be cheaply reconstructed yet is truly required by the next step.
 
-Những dữ liệu lớn hoặc cần tồn tại sau khi session hết hạn nên đặt tại database/object storage rồi giữ **ID** trong flow, sau khi đã xem xét chi phí truy vấn lại và tính nhất quán nghiệp vụ.
+Large payloads or data that must outlive session expiration belong in a database/object store, keeping only the **ID** in the flow after weighing re-query cost and business consistency.
 
-## 6. Ví dụ xuyên suốt: root flow và subflow cùng conversation
+## 6. End-to-End Example: Root Flow and Subflow Sharing a Conversation
 
-Giả sử người dùng đang checkout và cần chọn địa chỉ. Root flow `checkout` gọi subflow `selectAddress` để trả về `addressId`. Mẫu này minh họa hai cách truyền dữ liệu: **input/output tường minh** cho giá trị nghiệp vụ và **conversationScope** cho ngữ cảnh chung.
+Suppose a user is checking out and needs to choose an address. The root flow `checkout` invokes the `selectAddress` subflow to return an `addressId`. This pattern illustrates two ways to pass data: **explicit input/output** for business values and **`conversationScope`** for shared context.
 
-### 6.1. Root flow `checkout-flow.xml`
+### 6.1. Root Flow `checkout-flow.xml`
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -188,7 +188,7 @@ Giả sử người dùng đang checkout và cần chọn địa chỉ. Root flo
           http://www.springframework.org/schema/webflow
           http://www.springframework.org/schema/webflow/spring-webflow.xsd">
 
-    <!-- Ví dụ khởi tạo dữ liệu đơn giản; ứng dụng thật phải validate ID. -->
+    <!-- Simple initialization example; real applications must validate the ID. -->
     <on-start>
         <set name="flowScope.customerId"
              value="requestParameters.customerId" />
@@ -220,12 +220,12 @@ Giả sử người dùng đang checkout và cần chọn địa chỉ. Root flo
 </flow>
 ```
 
-Điểm cần chú ý:
+Key details to note:
 
-- `flowScope.customerId` thuộc root flow và được **chuyển qua `<input>`** sang subflow.
-- `conversationScope.checkoutChannel` thuộc conversation, có thể dùng chung trong cây flow này.
-- Khi subflow kết thúc với outcome `done`, `currentEvent.attributes.addressId` cho root flow nhận giá trị mà subflow xuất ra.
-- Root flow có thể quay lại `review` sau khi subflow đã kết thúc. Conversation của checkout vẫn còn.
+- `flowScope.customerId` belongs to the root flow and is **passed via `<input>`** to the subflow.
+- `conversationScope.checkoutChannel` belongs to the conversation and can be shared across this flow tree.
+- When the subflow ends with outcome `done`, `currentEvent.attributes.addressId` lets the root flow receive the output value emitted by the subflow.
+- The root flow returns to `review` after the subflow finishes. The checkout conversation remains active.
 
 ### 6.2. Subflow `select-address-flow.xml`
 
@@ -261,63 +261,63 @@ Giả sử người dùng đang checkout và cần chọn địa chỉ. Root flo
 </flow>
 ```
 
-Ví dụ giả định bean `checkoutService`, `addressService`, class `AddressForm`, hai flow ID và các view đã được đăng ký. Để chạy được, ứng dụng còn cần Spring MVC/Web Flow infrastructure, binding/validation, CSRF và xử lý lỗi phù hợp.
+The example assumes `checkoutService` and `addressService` beans, the `AddressForm` class, both flow IDs, and the views are registered. To run, the application also needs Spring MVC/Web Flow infrastructure, binding/validation, CSRF, and proper error handling.
 
-**Thỏa thuận input/output** khiến ranh giới subflow rõ ràng: flow con nhận `customerId`, xử lý form và trả `addressId`. Dù có `conversationScope`, đừng mặc định toàn bộ `flowScope` của flow cha trở thành biến của flow con. Truyền input/output tường minh giúp dễ kiểm thử và tái sử dụng subflow.
+An **input/output contract** keeps the subflow boundary clear: the child flow accepts `customerId`, handles the form, and returns `addressId`. Even with `conversationScope` available, do not assume the parent's entire `flowScope` becomes variables in the child flow. Explicit input/output makes subflows easier to test and reuse.
 
-### 6.3. Điều gì xảy ra nếu mở checkout ở tab khác?
+### 6.3. What Happens If Checkout Is Opened in Another Tab?
 
-Nếu Tab B mở **start URL** riêng và repository cho phép tạo execution mới, Tab B có conversation mới. Nó có thể có `checkoutChannel = 'WEB'` giống giá trị của Tab A, nhưng đó vẫn là dữ liệu nằm ở **conversationScope khác nhau**.
+If Tab B opens a separate **start URL** and the repository allows creating a new execution, Tab B gets a new conversation. It may have `checkoutChannel = 'WEB'` just like Tab A, yet that data still lives in a **different `conversationScope`**.
 
-Nếu người dùng chỉ **nhân đôi tab đã có continuation URL/key**, cả hai tab có thể tham chiếu tới **cùng execution/snapshot**. Trong trường hợp đó, chúng không độc lập và có thể ảnh hưởng lẫn nhau khi gửi event. Đây là vấn đề cần kiểm thử ở tầng repository/HTTP, không giải quyết được bằng cách đổi tên biến scope.
+If the user simply **duplicates a tab already pointing to a continuation URL/key**, both tabs may reference the **same execution/snapshot**. In that case, they are not independent and can interfere with each other when submitting events. This is a repository/HTTP-layer concern to test, not something solved by renaming scope variables.
 
-## 7. Các execution cùng tồn tại trong một HTTP session
+## 7. Coexisting Executions in One HTTP Session
 
-Một ứng dụng có thể hỗ trợ nhiều hành trình đồng thời trong một session. Ví dụ người dùng:
+An application can support multiple concurrent journeys in a single session. For example, a user:
 
-1. Mở một flow `checkout` ở tab A.
-2. Mở một flow `editProfile` từ start URL ở tab B.
-3. Quay lại tab A và hoàn tất checkout.
-4. Tiếp tục sửa hồ sơ ở tab B.
+1. Opens a `checkout` flow in tab A.
+2. Opens an `editProfile` flow from a start URL in tab B.
+3. Returns to tab A and finishes checkout.
+4. Continues editing their profile in tab B.
 
-Khi cấu hình repository cho phép lưu đồng thời các execution này, việc kết thúc checkout **không đồng nghĩa** với việc phiên HTTP hay execution editProfile phải kết thúc.
+When the repository is configured to hold these executions concurrently, finishing checkout **does not imply** that the HTTP session or the `editProfile` execution must end.
 
-### 7.1. Tại sao cần execution key?
+### 7.1. Why Is an Execution Key Necessary?
 
-Nếu cùng HTTP session có nhiều execution, cookie session **chỉ nhận diện phiên**, chưa đủ để chọn execution cụ thể. Continuation URL thường chứa tham số `execution` do Web Flow cấp để repository phân biệt:
+When one HTTP session holds multiple executions, the session cookie **only identifies the session**, which is not enough to pick a specific execution. The continuation URL typically includes a Web Flow-issued `execution` parameter so the repository can tell them apart:
 
 ```text
 Tab A: /checkout?execution=KEY_A
 Tab B: /editProfile?execution=KEY_B
 ```
 
-Các key phải được coi là **opaque**: không phân tích cấu trúc, không tự tăng số và không dùng làm business ID. URL/action của form cần lấy từ Web Flow, ví dụ `flowExecutionUrl` ở các view JSP tích hợp phù hợp.
+Keys must be treated as **opaque**: do not parse their structure, increment them manually, or use them as business IDs. Form URLs/actions should come from Web Flow, such as `flowExecutionUrl` in compatible JSP views.
 
 ```jsp
 <form method="post" action="${flowExecutionUrl}">
     <button type="submit" name="_eventId_confirm" value="confirm">
-        Xác nhận
+        Confirm
     </button>
 </form>
 ```
 
-Ở đây key chọn execution; `_eventId_confirm` phát event `confirm`. Event chỉ hợp lệ nếu active state của execution đó có transition tương ứng. Không hardcode `execution=...` trong HTML.
+Here the key selects the execution; `_eventId_confirm` fires the `confirm` event. The event is valid only if that execution's active state defines a matching transition. Never hardcode `execution=...` in HTML.
 
-### 7.2. Một execution còn “active” sau khi user rời trang?
+### 7.2. Can an Execution Stay "Active" After the User Leaves the Page?
 
-Có thể. Khi người dùng đóng tab nhưng chưa có thao tác kết thúc/cancel, repository không nhất thiết biết ngay trình duyệt đã đóng. Execution có thể vẫn được giữ cho đến khi bị giới hạn, timeout hoặc cleanup theo chính sách.
+Yes. When a user closes a tab without triggering a completion/cancel action, the repository does not immediately know the browser closed. The execution may remain stored until evicted by limits, timed out, or cleaned up per policy.
 
-Vì vậy số execution còn lưu trong session có thể **lớn hơn số tab đang mở**. Đây là điểm quan trọng khi ước lượng bộ nhớ: không dùng riêng số request/giây hoặc số tab hiển thị để suy ra số active execution.
+Consequently, the number of executions retained in a session can **exceed the number of currently open browser tabs**. Keep this in mind when estimating memory: do not infer active execution counts solely from requests/second or visible tabs.
 
-### 7.3. Phân biệt event `cancel` và hết hạn session
+### 7.3. Distinguishing the `cancel` Event from Session Expiration
 
-Event `cancel` được khai báo trong flow có thể dẫn tới end-state, giúp kết thúc hành trình theo logic. Khi session hết hạn, framework có thể không còn trạng thái để chạy transition hủy hay service cleanup trong flow.
+A `cancel` event declared in the flow can route to an end-state, closing the journey cleanly in flow logic. When a session expires, the framework may no longer have the state needed to run a cancel transition or cleanup service inside the flow.
 
-Nếu cần thu hồi bản nháp/giữ chỗ trong database, hãy thiết kế cơ chế nghiệp vụ có TTL/job cleanup hoặc transaction phù hợp; không phụ thuộc hoàn toàn vào việc trình duyệt sẽ gửi event `cancel`.
+If you need to reclaim drafts/reservations in a database, design a business mechanism with TTL/cleanup jobs or suitable transactions; do not rely entirely on the browser sending a `cancel` event.
 
-## 8. Giới hạn số execution và số snapshot
+## 8. Execution Limits and Snapshot Limits
 
-Trong cấu hình XML namespace của các phiên bản SWF hỗ trợ, execution repository có thể có các tham số giới hạn như:
+In XML namespace configurations on supported SWF versions, the execution repository can take limit parameters such as:
 
 ```xml
 <webflow:flow-executor id="flowExecutor"
@@ -328,48 +328,48 @@ Trong cấu hình XML namespace của các phiên bản SWF hỗ trợ, executio
 </webflow:flow-executor>
 ```
 
-Đoạn này minh họa **hai nhóm giới hạn**. Tên thuộc tính, giá trị mặc định, chính sách loại bỏ và dạng repository có hiệu lực phải được xác minh với đúng phiên bản Web Flow của dự án.
+This snippet illustrates **two categories of limits**. Exact attribute names, defaults, eviction policies, and applicable repository types must be verified against your project's Web Flow version.
 
-- `max-executions`: giới hạn số execution mà cơ chế lưu giữ cho ngữ cảnh repository/session tương ứng.
-- `max-execution-snapshots`: giới hạn số snapshot được lưu cho một execution ở repository hỗ trợ snapshot history.
+- `max-executions`: limits how many executions the storage mechanism retains per repository/session context.
+- `max-execution-snapshots`: limits how many snapshots are kept per execution on repositories that support snapshot history.
 
-**Cả hai là ngưỡng, không phải số liệu thực tế.** Đặt giới hạn 5 không có nghĩa session nào cũng chứa 5 execution; đặt giới hạn 10 không có nghĩa mỗi execution đều giữ đúng 10 snapshot.
+**Both are upper bounds, not actual counts.** Setting a limit of 5 does not mean every session holds 5 executions; setting a limit of 10 does not mean every execution keeps 10 snapshots.
 
-### 8.1. Những đánh đổi khi điều chỉnh
+### 8.1. Tuning Trade-Offs
 
-| Điều chỉnh | Có thể cải thiện | Có thể làm phát sinh |
+| Adjustment | What It Can Improve | What It Can Introduce |
 | --- | --- | --- |
-| Giảm số execution được giữ | Giảm session footprint khi người dùng mở nhiều flow | Tab cũ không còn resume được |
-| Giảm snapshot history | Giảm bộ nhớ cho các mốc quá khứ | Browser Back/Refresh với key cũ có thể lỗi |
-| Giảm session timeout | Thu hồi trạng thái khi người dùng rời đi nhanh hơn | Người nhập form dài dễ hết phiên |
-| Giảm object graph trong scope | Giảm footprint của mỗi execution/snapshot | Phải thiết kế tải lại dữ liệu qua service |
-| Đưa session state ra kho ngoài | Giảm phần dữ liệu lưu lâu dài trong heap node | Thêm serialization, độ trễ mạng và failure modes |
+| Lower retained execution count | Reduces session footprint when users open many flows | Older tabs can no longer resume |
+| Lower snapshot history | Reduces memory used for past checkpoints | Browser Back/Refresh with old keys may error |
+| Lower session timeout | Reclaims abandoned state sooner | Users filling long forms hit timeouts more easily |
+| Shrink scope object graphs | Shrinks footprint per execution/snapshot | Must design data re-loading via services |
+| Move session state to external store | Reduces long-lived heap usage on app nodes | Adds serialization, network latency, and new failure modes |
 
-Trong flow nhiều bước, **khả năng quay lại sửa và phục hồi lỗi** là yêu cầu trải nghiệm cần kiểm thử cùng với bộ nhớ. Không chỉ giảm snapshot để đạt một con số RAM mà bỏ qua tình huống người dùng đang ở tab cũ.
+In multi-step flows, **going back to edit and recovering from errors** are UX requirements to test alongside memory usage. Do not slash snapshots purely to hit a RAM target while ignoring users on older tabs.
 
-### 8.2. Ước lượng số trạng thái còn lưu
+### 8.2. Estimating Retained State Count
 
-Một mô hình sơ bộ để định hướng phép đo:
+A rough model to guide measurement:
 
 ```text
 StoredExecutions ≈ ActiveSessions × ExecutionsPerSession
 StoredSnapshots  ≈ StoredExecutions × SnapshotsPerExecution
 ```
 
-Giả sử 800 HTTP session đang còn sống, trung bình mỗi session có 1,5 execution còn được giữ, và mỗi execution còn 6 snapshot:
+Suppose 800 HTTP sessions are alive, each session retains an average of 1.5 executions, and each execution retains 6 snapshots:
 
 ```text
-StoredExecutions ≈ 800 × 1,5 = 1.200
-StoredSnapshots  ≈ 1.200 × 6 = 7.200
+StoredExecutions ≈ 800 × 1.5 = 1,200
+StoredSnapshots  ≈ 1,200 × 6 = 7,200
 ```
 
-Nếu snapshot có footprint tăng thêm 18 KiB/bản theo **cách đo của repository thực tế**, chỉ phần snapshot có thể vào khoảng `7.200 × 18 KiB ≈ 126,6 MiB`. Chưa gồm metadata execution, session, object dùng chung, cache, serialization tạm, JVM và GC.
+If each snapshot adds an incremental 18 KiB footprint as **measured in the actual repository**, snapshots alone may use roughly `7,200 × 18 KiB ≈ 126.6 MiB`. That excludes execution metadata, session overhead, shared objects, caches, temporary serialization buffers, JVM, and GC overhead.
 
-Đây là giả định cho mục đích học tập; không áp dụng cứng cho repository chỉ giữ state hiện hành hoặc sử dụng cơ chế chia sẻ dữ liệu giữa snapshot. Cần tránh cộng trùng object graph khi dự trù retained heap.
+These numbers are for illustration; do not apply them blindly to a repository that keeps only current state or shares data across snapshots. Avoid double-counting shared object graphs when estimating retained heap.
 
-## 9. Conversation và session khi chạy nhiều node
+## 9. Conversations and Sessions Across Multiple Nodes
 
-Trong hệ thống có nhiều JVM, một request mang execution key chỉ resume được khi node nhận request **có cách truy cập repository/session chứa trạng thái tương ứng**.
+In multi-JVM deployments, a request carrying an execution key can resume only when the receiving node **can access the repository/session holding the matching state**.
 
 ```mermaid
 flowchart LR
@@ -378,145 +378,145 @@ flowchart LR
     LB --> B["Node B"]
     A --> RA["Execution repository / session A"]
     B --> RB["Execution repository / session B"]
-    RA --> OK{"Tìm thấy key?"}
+    RA --> OK{"Key found?"}
     RB --> OK
-    OK -->|Có| RES["Resume execution"]
-    OK -->|Không| ERR["Thông báo hết hạn/không khôi phục"]
+    OK -->|Yes| RES["Resume execution"]
+    OK -->|No| ERR["Session expired / cannot restore message"]
 ```
 
-Các cách triển khai thường gặp:
+Common deployment approaches:
 
-- **Sticky session:** cố gắng đưa request tiếp theo về node đang giữ session. Cần kiểm tra failover khi node biến mất.
-- **Session replication:** đồng bộ dữ liệu cần thiết sang node khác; object graph lưu trong flow phải tương thích cơ chế serialization/replication.
-- **Kho session ngoài JVM:** lưu trạng thái ở nơi các node có thể truy cập, ví dụ hệ thống session store được cấu hình phù hợp. Theo dõi TTL, payload size, latency, lỗi mạng và concurrent updates.
+- **Sticky sessions:** try to route subsequent requests back to the node holding the session. Test failover behavior when a node goes down.
+- **Session replication:** synchronize required data to peer nodes; object graphs stored in the flow must support serialization/replication and proper synchronization.
+- **External session store:** store state in a place accessible to all nodes, such as a properly configured session store. Monitor TTL, payload size, latency, network errors, and concurrent updates.
 
-**Execution key không tự chứa toàn bộ state.** Với nhiều repository, key chỉ là tham chiếu dùng để tra cứu dữ liệu đã lưu. Key đúng vẫn có thể không resume được khi session hết hạn, snapshot bị loại hoặc node không thấy repository tương ứng.
+**The execution key does not contain the full state.** With many repositories, the key is only a lookup reference for stored data. Even a valid key cannot resume if the session expired, the snapshot was evicted, or the node cannot reach the corresponding repository.
 
-### 9.1. Triển khai lại ứng dụng
+### 9.1. Re-Deploying the Application
 
-Các execution đang giữ có thể tham chiếu class, dữ liệu serialization hoặc flow definition của phiên bản trước. Khi deploy bản mới, việc khôi phục có thể thất bại nếu cấu trúc không tương thích.
+Retained executions can reference classes, serialized data, or flow definitions from the previous version. After deploying a new release, restoration can fail if structures are incompatible.
 
-Với quy trình dài, nên lưu bản nháp và dữ liệu nghiệp vụ đã xác nhận vào kho bền vững tại những mốc phù hợp. Sau deployment hay session expiry, người dùng có thể khởi chạy flow mới và tải lại **draft ID** đã xác thực. Đừng dựa vào việc conversation cũ sống vĩnh viễn.
+For long workflows, persist drafts and confirmed business data to durable storage at appropriate milestones. After a deployment or session timeout, users can launch a new flow and reload a verified **draft ID**. Never depend on old conversations living forever.
 
-## 10. Rủi ro khi nhiều request tác động cùng một execution
+## 10. Risks When Multiple Requests Hit the Same Execution
 
-Hai request cùng key có thể đến gần đồng thời nếu:
+Two requests with the same key can arrive nearly simultaneously if:
 
-- Người dùng bấm `confirm` hai lần.
-- Trình duyệt retry sau mạng chậm.
-- Hai tab được nhân bản từ cùng continuation URL.
-- Script gửi lại request đã lưu trước đó.
+- A user clicks `confirm` twice.
+- The browser retries on a slow network.
+- Two tabs were duplicated from the same continuation URL.
+- A script replays a previously captured request.
 
-Repository có thể có cơ chế khóa/điều phối riêng, nhưng ứng dụng không nên mặc định mọi request sẽ được xử lý độc lập hoặc tự động chống ghi trùng. Với thao tác nghiệp vụ, service phải bảo vệ **idempotency, tính nhất quán và kiểm soát quyền**.
+The repository may apply its own locking/coordination, yet the application should never assume every request executes in isolation or automatically prevents duplicate writes. For business operations, services must enforce **idempotency, consistency, and authorization checks**.
 
-Ví dụ:
+For example:
 
 ```text
 POST /checkout?execution=KEY_A  + event=confirm
 POST /checkout?execution=KEY_A  + event=confirm
 ```
 
-Ngay cả khi chỉ một request được phép tiếp tục execution, nghiệp vụ vẫn cần biết liệu đơn hàng đã được tạo trong database hay chưa. Các chiến lược có thể gồm ràng buộc duy nhất, trạng thái chuyển một lần, idempotency key có chủ đích và transaction phù hợp.
+Even when only one request is allowed to advance the execution, the business layer still needs to know whether the order has already been created in the database. Strategies include unique constraints, one-way state transitions, explicit idempotency keys, and proper transactions.
 
-### 10.1. Bảo mật của conversation và scope
+### 10.1. Securing Conversations and Scopes
 
-- Không đưa trực tiếp mật khẩu, thông tin thanh toán nhạy cảm hoặc file upload lớn vào `conversationScope` nếu không có nhu cầu thật sự.
-- Không xem `execution` trên URL là quyền truy cập. Service phải xác định người dùng có quyền đối với `orderId`, `customerId` và các đối tượng nghiệp vụ.
-- Kiểm tra input gửi từ request trước khi gán vào scope; dữ liệu ở scope không tự trở nên đáng tin chỉ vì được giữ qua nhiều bước.
-- Bảo vệ các POST bằng CSRF token theo tích hợp bảo mật thực tế.
-- Tránh ghi raw key, session cookie hoặc toàn bộ scope vào log; dùng correlation/trace ID đã được thiết kế phù hợp.
-- Đừng dùng `conversationScope` như cache chung cho nhiều user hay nhiều root flow; nó chỉ phục vụ ngữ cảnh hành trình tương ứng.
+- Do not put raw passwords, sensitive payment details, or large uploaded files into `conversationScope` unless genuinely necessary.
+- Do not treat `execution` in the URL as authorization. Services must verify the current user's permission on `orderId`, `customerId`, and business entities.
+- Validate request input before placing it into scope; scoped data does not become trustworthy merely by surviving across steps.
+- Protect state-changing POSTs with CSRF tokens according to your security setup.
+- Avoid logging raw keys, session cookies, or entire scopes; use a dedicated correlation/trace ID.
+- Do not abuse `conversationScope` as a shared cache across multiple users or multiple root flows; it serves only its corresponding journey context.
 
-## 11. Chẩn đoán lỗi liên quan conversation và execution
+## 11. Diagnosing Conversation and Execution Issues
 
-| Hiện tượng | Khả năng nguyên nhân | Kiểm tra ưu tiên |
+| Symptom | Likely Cause | Priority Check |
 | --- | --- | --- |
-| Hai tab mới mở cùng flow và dữ liệu trộn lẫn | Lưu form trong session dùng chung hoặc biến/static không đúng phạm vi | Xác minh mỗi tab có execution key riêng, kiểm tra scope dữ liệu |
-| Subflow không thấy biến của flow cha | Nhầm `flowScope` cha với scope của subflow | Khai báo `<input>`/`<output>`, xác minh conversation chung |
-| Flow mới không đọc được `conversationScope` của flow cũ | Hai root conversation tách biệt hoặc flow cũ đã end | Dùng input/business ID hoặc kho dữ liệu bền vững |
-| Tab cũ báo execution không tìm thấy | Giới hạn execution, snapshot eviction, timeout | Kiểm tra repository/retention và session |
-| Bấm Back khiến giá trị cũ xuất hiện | Snapshot cũ được khôi phục hoặc form được render từ history | Kiểm tra key/snapshot thực tế và hành vi Back |
-| Kết thúc flow nhưng session vẫn còn | HTTP session có vòng đời khác root flow | Xác nhận có cần logout hay chỉ end-state |
-| Bộ nhớ tăng dù người dùng đóng tab | Execution chưa kết thúc và chưa bị cleanup | Đo số execution/session, tuổi execution, timeout |
-| Chỉ lỗi khi request chuyển node | Sticky session hoặc session store/replication lỗi | Đối chiếu node, cookie, repository và TTL |
-| Đơn hàng tạo hai lần khi retry | Service thiếu idempotency, có request song song | Kiểm tra transaction, unique constraint và log sự kiện |
+| Two new tabs running the same flow mix data | Form stored in shared session or mis-scoped/static variable | Verify each tab has its own execution key; check data scope |
+| Subflow cannot see parent flow variable | Confused parent `flowScope` with subflow scope | Declare `<input>`/`<output>`; verify shared conversation |
+| New flow cannot read old flow's `conversationScope` | Two separate root conversations or old flow ended | Use explicit inputs/business IDs or durable data store |
+| Old tab reports execution not found | Execution limit, snapshot eviction, timeout | Check repository/retention settings and session |
+| Pressing Back makes old values reappear | Old snapshot restored or form rendered from history | Check actual key/snapshot and Back behavior |
+| Flow ends but session remains alive | HTTP session has a different lifecycle from root flow | Verify whether logout is needed or only end-state |
+| Memory grows even though users close tabs | Executions have not ended and have not been cleaned up | Measure executions/session, execution age, timeouts |
+| Fails only when requests switch nodes | Sticky session or session store/replication failure | Compare node, cookie, repository, and TTL |
+| Order created twice on retry | Service lacks idempotency; concurrent requests occurred | Check transactions, unique constraints, and event logs |
 
-Khi điều tra, nên biết: **session nào (dùng định danh an toàn), conversation/root execution nào, active state nào, event nào, và key/snapshot còn tồn tại hay không**. Không cần in toàn bộ dữ liệu form hoặc token vào log để phân tích đường đi.
+When investigating, capture **which session (via a safe identifier), which conversation/root execution, which active state, which event, and whether the key/snapshot still exists**. You do not need to dump full form payloads or tokens into logs to trace the path.
 
-### 11.1. “Active” trong số liệu giám sát nghĩa là gì?
+### 11.1. What Does "Active" Mean in Monitoring Metrics?
 
-Một dashboard ghi `active executions = 500` có thể đếm **execution chưa end và đang được giữ trong repository**, bao gồm những execution đang ngủ ở view-state. Dashboard ghi `active requests = 15` lại đếm request đang xử lý lúc đó.
+A dashboard showing `active executions = 500` may be counting **executions that have not ended and remain retained in the repository**, including executions sitting idle at a view-state. A dashboard showing `active requests = 15` counts requests currently executing right now.
 
-Hai metric không mâu thuẫn. Khi thiết kế cảnh báo, hãy định nghĩa rõ **đơn vị** và **thời điểm đo**; bổ sung số snapshot/execution và tuổi execution để nhận biết hành trình bị bỏ dở.
+The two metrics do not contradict each other. When building alerts, clearly define the **unit** and **measurement point**; include snapshot/execution counts and execution age to spot abandoned journeys.
 
-## 12. Kiểm thử conversation và nhiều execution
+## 12. Testing Conversations and Multiple Executions
 
-Một bộ kiểm thử hữu ích nên mô tả tình huống theo hành vi thay vì phụ thuộc định dạng `execution=e1s1`:
+A useful test suite describes scenarios behaviorally instead of depending on a literal `execution=e1s1` format:
 
-| Ca thử | Cách thực hiện | Kỳ vọng |
+| Test Case | How to Run | Expected Outcome |
 | --- | --- | --- |
-| Hai flow độc lập | Mở start URL hai lần trong cùng HTTP session | Hai execution độc lập nếu repository cho phép; dữ liệu form không trộn |
-| Hai tab nhân bản | Nhân bản tab đang ở continuation URL | Quan sát hành vi cạnh tranh; không tự giả định tách execution |
-| Root gọi subflow | Từ checkout phát event `editAddress` | Subflow vào đúng state, dùng được conversation context đã khai báo |
-| Truyền input/output | Root truyền `customerId`, subflow trả `addressId` | Root nhận đúng kết quả; không phụ thuộc flowScope cha có sẵn trong subflow |
-| Subflow hủy | Gửi event `cancel` trong subflow | Quay về root theo transition mà không kết thúc root execution |
-| Root kết thúc | Gửi `confirm` hợp lệ tới end-state | Chỉ hành trình root đó kết thúc; session/flow khác còn theo cấu hình |
-| Execution bị loại | Vượt giới hạn hoặc hết hạn session trong môi trường test | Continuation URL cũ không bị dùng để truy cập dữ liệu sai |
-| Snapshot cũ | Giữ URL cũ, chuyển nhiều bước rồi gửi lại | Theo retention; thông báo/khôi phục rõ ràng |
-| Đồng thời | Gửi hai event `confirm` gần cùng lúc | Không tạo giao dịch nghiệp vụ trùng |
-| Multi-node | Launch ở một node, resume sau routing/failover | Repository/session strategy thực sự hỗ trợ hoặc trả lỗi có kiểm soát |
+| Two independent flows | Open start URL twice in the same HTTP session | Two independent executions if repository allows; no form mixing |
+| Two duplicated tabs | Duplicate a tab currently on a continuation URL | Observe contention behavior; do not assume separate executions |
+| Root calls subflow | Fire `editAddress` from checkout | Subflow enters expected state and sees declared conversation context |
+| Input/output passing | Root passes `customerId`, subflow returns `addressId` | Root receives output; does not depend on parent flowScope in subflow |
+| Subflow cancel | Fire `cancel` event inside subflow | Returns to root via transition without ending root execution |
+| Root completion | Send valid `confirm` to end-state | Only that root journey ends; session/other flows remain per config |
+| Evicted execution | Exceed limits or expire session in test environment | Old continuation URL cannot access wrong data |
+| Old snapshot | Save old URL, advance multiple steps, then re-submit | Follows retention policy; clear message/recovery |
+| Concurrency | Send two `confirm` events nearly simultaneously | Does not create duplicate business transactions |
+| Multi-node | Launch on one node, resume after routing/failover | Repository/session strategy supports it or fails cleanly |
 
-### 12.1. Kịch bản kiểm thử cụ thể
+### 12.1. Concrete Test Walkthrough
 
-1. Trong cùng một session thử nghiệm, mở **start URL** của checkout ở tab A và tab B.
-2. Tab A chọn địa chỉ `ADDRESS-A`, tab B chọn `ADDRESS-B`.
-3. Kiểm tra mỗi tab giữ dữ liệu riêng sau một lượt `next`/`back`.
-4. Ở tab A, phát event `editAddress` và vào subflow. Đọc `conversationScope.checkoutChannel`, xác nhận có giá trị từ root A.
-5. Subflow A gửi `done` và `addressId`; root A trở lại `review`, hiển thị địa chỉ A. Tab B không bị thay đổi.
-6. Kết thúc checkout ở tab A; tab B vẫn phải tiếp tục được nếu repository và session còn hợp lệ.
-7. Chạy lại với giới hạn repository thấp hơn trong staging để kiểm tra lỗi key cũ, thông báo hết hạn và đường phục hồi.
+1. Within a single test session, open the checkout **start URL** in tab A and tab B.
+2. In tab A pick `ADDRESS-A`; in tab B pick `ADDRESS-B`.
+3. Verify each tab preserves its own data across a `next`/`back` round trip.
+4. In tab A, fire `editAddress` to enter the subflow. Read `conversationScope.checkoutChannel` and verify it holds the value from root A.
+5. Subflow A fires `done` with `addressId`; root A returns to `review` showing address A. Tab B remains untouched.
+6. Finish checkout in tab A; tab B should still continue if the repository and session remain valid.
+7. Re-run with lower repository limits in staging to verify stale-key errors, expiration notices, and recovery paths.
 
-Để kiểm tra flow ở mức unit/integration, có thể dùng cơ chế kiểm thử execution của Spring Web Flow với mock service. Để kiểm tra **cookie, continuation URL, nhiều tab và load balancer**, cần thêm test ở tầng HTTP/browser và session store thực tế. Hai cấp kiểm thử bổ sung cho nhau.
+For unit/integration testing of flow logic, use Spring Web Flow's execution test utilities with mock services. To verify **cookies, continuation URLs, multiple tabs, and load balancers**, add tests at the HTTP/browser layer against a real session store. The two levels complement each other.
 
-## 13. Bài tập tự luyện
+## 13. Self-Practice Exercises
 
-### Bài 1 — Đếm các đơn vị
+### Exercise 1 — Count the Units
 
-Một HTTP session đang có hai tab mở từ hai lần gọi start URL `/checkout`. Tab A đang trong subflow `selectAddress`, còn tab B ở state `review`.
+An HTTP session has two tabs opened from two visits to the `/checkout` start URL. Tab A is currently inside the `selectAddress` subflow, while tab B is at the `review` state.
 
-**Câu hỏi:** có bao nhiêu HTTP session, bao nhiêu root execution, và subflow có nhất thiết là root execution thứ ba không?
+**Question:** How many HTTP sessions exist, how many root executions exist, and is the subflow necessarily a third root execution?
 
-**Gợi ý đáp án:** một HTTP session, hai root execution/conversation độc lập nếu repository cho phép; subflow của tab A nằm trong hành trình root A, không tự động được đếm như root execution thứ ba.
+**Suggested Answer:** One HTTP session, two independent root executions/conversations if allowed by the repository; tab A's subflow runs within root journey A and is not automatically counted as a third root execution.
 
-### Bài 2 — Chọn scope
+### Exercise 2 — Choose the Scope
 
-Một flow đăng ký gọi subflow gửi OTP. Root và subflow cần cùng đọc một giá trị `registrationChannel`, nhưng một flow đăng ký độc lập ở tab khác không được dùng chung giá trị này. Nên chọn scope nào?
+A registration flow calls an OTP subflow. Both the root and subflow need to read a `registrationChannel` value, yet an independent registration flow in another tab must not share that value. Which scope should you choose?
 
-**Gợi ý:** `conversationScope` phù hợp cho ngữ cảnh chung của root và subflow trong cùng conversation. Với dữ liệu nghiệp vụ cụ thể, input/output tường minh vẫn giúp thiết kế dễ kiểm thử và giảm phụ thuộc ngầm.
+**Hint:** `conversationScope` fits shared context between a root flow and its subflows within the same conversation. For specific business values, explicit input/output still keeps the design easier to test and avoids hidden coupling.
 
-### Bài 3 — Tìm nguyên nhân mất dữ liệu
+### Exercise 3 — Find the Cause of Missing Data
 
-Root lưu `flowScope.customerId` rồi gọi `selectAddress`. Subflow tham chiếu `flowScope.customerId` nhưng nhận `null`.
+The root flow stores `flowScope.customerId` and then calls `selectAddress`. The subflow references `flowScope.customerId` and gets `null`.
 
-**Gợi ý:** các flow session có flow scope riêng. Root nên truyền `customerId` bằng `<input>`, flow con khai báo `<input name="customerId" />` và đọc biến input trong scope phù hợp.
+**Hint:** Each flow session has its own flow scope. The root flow should pass `customerId` via `<input>`, and the child flow should declare `<input name="customerId" />` and read the input variable in the appropriate scope.
 
-### Bài 4 — Tab cũ không tiếp tục được
+### Exercise 4 — Old Tab Cannot Resume
 
-Người dùng mở tám flow khác nhau trong cùng session, trong khi repository cấu hình giới hạn năm execution. Một tab cũ gửi event `next` và báo không tìm thấy execution.
+A user opens eight different flows in the same session, while the repository is configured with a limit of five executions. An older tab submits a `next` event and gets an execution-not-found error.
 
-**Gợi ý:** kiểm tra chiến lược loại bỏ execution khi vượt giới hạn, session và key; cung cấp start URL hoặc cơ chế phục hồi bản nháp đã xác thực. Tăng giới hạn chỉ sau khi đo footprint và thử nghiệm nhiều tab.
+**Hint:** Review the eviction strategy when limits are exceeded, session state, and key handling; offer a start URL or verified draft recovery mechanism. Only increase the limit after measuring footprint and testing multi-tab usage.
 
-### Bài 5 — Thời gian hoạt động
+### Exercise 5 — Active Duration
 
-Người dùng đóng tab mà không bấm `cancel`. Execution vẫn được tính active trên dashboard 20 phút sau.
+A user closes a tab without clicking `cancel`. The execution still shows up as active on the dashboard 20 minutes later.
 
-**Gợi ý:** active execution thường nghĩa là **chưa kết thúc và còn được repository giữ**, không có nghĩa trình duyệt còn kết nối hay server đang chạy request. Xem session TTL, repository cleanup và tuổi execution trước khi kết luận có memory leak.
+**Hint:** Active execution usually means **not yet ended and still retained by the repository**, not that the browser is still connected or the server is executing a request. Check session TTL, repository cleanup, and execution age before concluding there is a memory leak.
 
-## 14. Ghi nhớ
+## 14. Key Takeaways
 
-- **HTTP session có thể chứa nhiều conversation/root flow execution**; mỗi hành trình độc lập cần được nhận diện bằng execution key của Web Flow.
-- **Conversation** là ngữ cảnh logic của một hành trình nhiều request; root flow và subflow thuộc cùng hành trình có thể chia sẻ `conversationScope`, trong khi mỗi flow session có `flowScope` riêng.
-- **Subflow kết thúc khác root flow kết thúc**. End-state của subflow có thể trả kết quả để root tiếp tục; root end không đồng nghĩa HTTP session bị hủy.
-- **Active execution** có thể đang tạm dừng tại view-state. Nó vẫn chiếm tài nguyên khi còn được repository giữ dù không có request đang chạy.
-- Giới hạn execution, snapshot và session timeout quyết định sức chứa nhưng cũng ảnh hưởng Back/Refresh, nhiều tab và khả năng khôi phục.
-- Ưu tiên **input/output tường minh**, scope đúng vòng đời, dữ liệu nhỏ gọn và service có kiểm tra quyền/idempotency. Dữ liệu cần tồn tại lâu hơn một conversation nên được lưu vào kho nghiệp vụ bền vững.
+- **One HTTP session can hold multiple conversations/root flow executions**; each independent journey must be identified by Web Flow's execution key.
+- A **Conversation** is the logical context of a multi-request journey; the root flow and its subflows in the same journey can share `conversationScope`, while each flow session has its own `flowScope`.
+- **Subflow completion differs from root flow completion**. A subflow end-state can return an outcome so the root flow continues; ending the root flow does not destroy the HTTP session.
+- **An active execution** may be paused at a view-state. It still consumes resources while retained by the repository even when no request is running.
+- Execution limits, snapshot limits, and session timeouts govern capacity while also affecting Back/Refresh, multi-tab behavior, and recovery.
+- Prefer **explicit input/output**, lifecycle-matched scopes, compact data, and services with authorization/idempotency checks. Data that must outlive a conversation belongs in a durable business store.

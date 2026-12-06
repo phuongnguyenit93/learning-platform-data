@@ -1,14 +1,14 @@
-# Controller và vòng đối soát cho trạng thái mong muốn
+# Controllers and the Reconciliation Loop for Desired State
 
-> **Chương:** Mở rộng Kubernetes
+> **Chapter:** Extending Kubernetes
 >
-> **Phạm vi:** Hiểu cơ chế controller quan sát tài nguyên qua Kubernetes API, đối chiếu trạng thái thực tế với **trạng thái mong muốn** và thực hiện thay đổi cho đến khi hệ thống hội tụ. Bài học gắn với Pod, Deployment, Service, scheduling, RBAC, autoscaling, lưu trữ, networking và cách viết custom controller/operator an toàn cho workload trên cluster.
+> **Scope:** Understand the mechanism by which controllers observe resources through the Kubernetes API, compare actual state with **desired state**, and enact changes until the system converges. This lesson ties together Pods, Deployments, Services, scheduling, RBAC, autoscaling, storage, networking, and how to write safe custom controllers/operators for cluster workloads.
 
-## 1. Từ “chạy một lệnh” đến “duy trì một trạng thái”
+## 1. From "Running a Command" to "Maintaining a State"
 
-Với cách vận hành thủ công, quản trị viên có thể thực hiện chuỗi lệnh: tạo ba container, kiểm tra chúng chạy, khởi động lại container lỗi và chuyển lưu lượng khi một node mất. Cách này phụ thuộc vào người quan sát và hành động đúng lúc.
+In manual operations, an administrator might execute a sequence of commands: create three containers, verify they are running, restart a failed container, and reroute traffic when a node is lost. That approach depends on someone watching and acting at the right time.
 
-Trong Kubernetes, chúng ta **khai báo trạng thái mong muốn**. Ví dụ: “Dịch vụ checkout-api phải có ba bản sao, dùng image v1.4, mỗi Pod đạt readiness trước khi nhận lưu lượng”. Những controller liên quan tiếp tục quan sát cluster và thực hiện những bước cần thiết để đưa trạng thái thực tế về gần mong muốn.
+In Kubernetes, we **declare desired state**. For example: "The checkout-api service must have three replicas, use image v1.4, and each Pod must pass readiness before receiving traffic." Relevant controllers continuously observe the cluster and perform the steps needed to bring actual state closer to the desired state.
 
 ~~~yaml
 apiVersion: apps/v1
@@ -38,114 +38,114 @@ spec:
             periodSeconds: 5
 ~~~
 
-Với manifest minh họa này, **replicas: 3** là ý định đã khai báo. Nếu mới chỉ có hai Pod, các controller tạo thêm Pod thứ ba. Nếu một Pod bị xóa, một Pod khác có thể được tạo để thay thế. Nếu image đổi, Deployment controller điều phối quá trình rollout thông qua ReplicaSet.
+In this illustrative manifest, **replicas: 3** is the declared intent. If only two Pods exist, controllers create a third Pod. If one Pod is deleted, another can be created to replace it. If the image changes, the Deployment controller orchestrates the rollout through a ReplicaSet.
 
-Nhưng controller **không thể bảo đảm mọi mong muốn đều đạt được**: không còn node đủ CPU, image registry không truy cập được, PVC không mount được, admission webhook lỗi hoặc container liên tục OOMKilled vẫn có thể làm Pod Pending/NotReady. Controller tiếp tục đối soát và phản ánh tình trạng qua **status, conditions, events và metrics**.
+However, a controller **cannot guarantee every desire is achievable**: insufficient node CPU, an unreachable image registry, an unmountable PVC, a broken admission webhook, or a container repeatedly OOMKilled can still leave Pods Pending/NotReady. The controller keeps reconciling and reflects the situation via **status, conditions, events, and metrics**.
 
-### Kết quả cần đạt
+### Expected Outcomes
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Giải thích **controller**, **reconciliation loop**, **desired state**, **observed state** và **eventual consistency**.
-2. Mô tả quan hệ giữa Deployment controller, ReplicaSet controller, scheduler, kubelet và Service/EndpointSlice.
-3. Hiểu cơ chế **LIST/WATCH → cache → workqueue → Reconcile**, vì sao reconcile có thể chạy nhiều lần và cần thiết kế **idempotent**.
-4. Phân biệt **spec, status, metadata.generation, status.observedGeneration, resourceVersion và conditions**.
-5. Thiết kế custom resource và controller ở mức cơ bản; xử lý ownership, update conflict, retry, finalizer, RBAC và các phụ thuộc bên ngoài.
-6. Chẩn đoán controller không hội tụ và thực hành quan sát vòng đối soát trên cluster lab.
+1. Explain **controller**, **reconciliation loop**, **desired state**, **observed state**, and **eventual consistency**.
+2. Describe the relationship between the Deployment controller, ReplicaSet controller, scheduler, kubelet, and Service/EndpointSlice.
+3. Understand **LIST/WATCH → cache → workqueue → Reconcile**, why reconcile can run multiple times, and why it must be designed to be **idempotent**.
+4. Distinguish **spec, status, metadata.generation, status.observedGeneration, resourceVersion, and conditions**.
+5. Design custom resources and controllers at a foundational level; handle ownership, update conflicts, retries, finalizers, RBAC, and external dependencies.
+6. Diagnose non-converging controllers and practice observing reconciliation loops on a lab cluster.
 
-## 2. Controller là gì, khác scheduler và kubelet ra sao?
+## 2. What Is a Controller, and How Does It Differ from the Scheduler and Kubelet?
 
-**Controller** là một tiến trình điều khiển liên tục theo dõi tài nguyên, so sánh trạng thái quan sát được với mục tiêu và thực hiện hành động thích hợp. Controller không nhất thiết chạy trong một Pod riêng; nhiều controller tích hợp nằm trong **kube-controller-manager** hoặc được vận hành bởi một thành phần chuyên biệt.
+A **controller** is a continuous control process that monitors resources, compares observed state against target state, and performs appropriate actions. A controller does not have to run in its own Pod; many built-in controllers live inside **kube-controller-manager** or are operated by a specialized component.
 
-| Thành phần | Nguồn mong muốn | Hành động chính |
+| Component | Source of Intent | Primary Action |
 | --- | --- | --- |
-| **Deployment controller** | Deployment spec: replicas, template, rollout strategy | Điều phối ReplicaSet cũ/mới để tiến đến template và số bản sao mong muốn |
-| **ReplicaSet controller** | ReplicaSet spec.replicas và Pod selector/template | Tạo/xóa Pod để duy trì số bản sao phù hợp |
-| **Scheduler** | Pod chưa được gán node và các ràng buộc scheduling | Chọn node đủ điều kiện; cập nhật việc gán node cho Pod |
-| **Kubelet** | Pod đã được gán trên node, cấu hình từ API | Điều phối runtime tạo/chạy container, kiểm tra probes, phản ánh Pod/container status |
-| **EndpointSlice controller** | Service selector cùng các Pod liên quan | Duy trì EndpointSlice để datapath Service tìm backend |
-| **HPA controller** | Target metrics, min/max và scale target | Điều chỉnh trường scale của workload theo chính sách HPA |
-| **Custom controller/operator** | CustomResource spec và tài nguyên liên quan | Tạo/quản lý workload hoặc dịch vụ tùy logic nghiệp vụ |
+| **Deployment controller** | Deployment spec: replicas, template, rollout strategy | Orchestrates old/new ReplicaSets toward the desired template and replica count |
+| **ReplicaSet controller** | ReplicaSet spec.replicas and Pod selector/template | Creates/deletes Pods to maintain the appropriate replica count |
+| **Scheduler** | Unscheduled Pods and scheduling constraints | Selects an eligible node; updates the node assignment for the Pod |
+| **Kubelet** | Pods assigned to the node, configuration from API | Coordinates runtime to create/run containers, runs probes, reports Pod/container status |
+| **EndpointSlice controller** | Service selector and related Pods | Maintains EndpointSlices so the Service datapath finds backends |
+| **HPA controller** | Target metrics, min/max, and scale target | Adjusts the workload's scale field according to HPA policy |
+| **Custom controller/operator** | CustomResource spec and related resources | Creates/manages workloads or services per custom business logic |
 
-Không có một “siêu controller” tự xử lý mọi thứ. Kubernetes kết hợp nhiều controller độc lập nhưng liên quan thông qua **API objects**.
+There is no single "super controller" handling everything itself. Kubernetes combines many independent controllers connected through **API objects**.
 
-### Ví dụ Deployment ba replica
+### Three-Replica Deployment Example
 
 ~~~mermaid
 flowchart TD
-    A["Người vận hành áp dụng Deployment: replicas=3"] --> API["Kubernetes API Server / etcd"]
+    A["Operator applies Deployment: replicas=3"] --> API["Kubernetes API Server / etcd"]
     API --> DC["Deployment controller"]
     DC --> RS["ReplicaSet desired replicas=3"]
     RS --> RC["ReplicaSet controller"]
-    RC --> P["Tạo các Pod chưa được schedule"]
-    P --> SCH["Scheduler gán Pod tới node"]
-    SCH --> K["Kubelet trên từng node"]
-    K --> RT["Container runtime pull image và chạy container"]
+    RC --> P["Creates unscheduled Pods"]
+    P --> SCH["Scheduler assigns Pods to nodes"]
+    SCH --> K["Kubelet on each node"]
+    K --> RT["Container runtime pulls image and runs container"]
     K --> STATUS["Pod Ready / Container status"]
     STATUS --> API
     API --> DC
     API --> RC
     API --> EP["EndpointSlice controller"]
-    EP --> S["Service có backend đủ điều kiện"]
+    EP --> S["Service has eligible backends"]
 ~~~
 
-Nếu node đang chạy một Pod bị mất, quá trình thay thế **phụ thuộc vào việc hệ thống nhận biết Pod/node không còn phục vụ**, vòng lặp của các controller, điều kiện scheduling và khả năng truy cập API. Không có bảo đảm rằng Pod mới xuất hiện tức thì.
+If a node running a Pod fails, replacement **depends on the system detecting that the Pod/node is no longer serving**, controller loop cycles, scheduling conditions, and API reachability. There is no guarantee a new Pod appears instantaneously.
 
-Điều này cũng giải thích vì sao **Service còn DNS/ClusterIP nhưng không có endpoint Ready**: một phần control loop chưa đạt yêu cầu, dù Service object vẫn tồn tại.
+This also explains why **a Service can still have DNS/ClusterIP yet have no Ready endpoints**: part of the control loop has not converged, even though the Service object exists.
 
-## 3. Vòng đối soát là thuật toán lặp, không phải tập lệnh chạy một lần
+## 3. Reconciliation Is an Iterative Algorithm, Not a One-Shot Script
 
-Một vòng đối soát (reconciliation loop) điển hình:
+A typical reconciliation loop:
 
-1. **Quan sát (Observe):** đọc tài nguyên hiện có và trạng thái cần thiết qua Kubernetes API hoặc cache.
-2. **So sánh (Diff):** xác định phần chưa đáp ứng **spec** của tài nguyên nguồn.
-3. **Hành động (Act):** tạo, patch, update hoặc xóa đúng tài nguyên thuộc quyền controller.
-4. **Phản ánh (Report):** cập nhật **status/conditions** nếu trạng thái được quan sát thay đổi.
-5. **Đợi và thử lại (Requeue):** xử lý event tiếp theo hoặc kiểm tra lại khi một tác vụ bất đồng bộ hoàn tất.
+1. **Observe:** read existing resources and needed state via the Kubernetes API or cache.
+2. **Diff:** identify what does not yet satisfy the source resource's **spec**.
+3. **Act:** create, patch, update, or delete only the resources under the controller's ownership.
+4. **Report:** update **status/conditions** if the observed state changed.
+5. **Wait and retry (Requeue):** process the next event or recheck when an asynchronous task completes.
 
 ~~~mermaid
 flowchart TD
-    Q["Workqueue chứa khóa namespace/name"] --> G["Get đối tượng nguồn"]
-    G --> N{"Đối tượng còn tồn tại?"}
-    N -->|Không| X["Kết thúc thành công; dọn theo cơ chế ownership nếu áp dụng"]
-    N -->|Có| DEL{"Có deletionTimestamp?"}
-    DEL -->|Có| FIN["Xử lý finalizer/cleanup idempotent"]
-    DEL -->|Không| O["Đọc trạng thái con và phụ thuộc"]
-    O --> CMP{"Desired khác observed?"}
-    CMP -->|Có| ACT["Tạo / patch tài nguyên đang sở hữu"]
-    CMP -->|Không| ST["Chỉ cập nhật status nếu thực sự thay đổi"]
+    Q["Workqueue holding namespace/name key"] --> G["Get source object"]
+    G --> N{"Does object still exist?"}
+    N -->|No| X["Finish successfully; clean up via ownership if applicable"]
+    N -->|Yes| DEL{"Has deletionTimestamp?"}
+    DEL -->|Yes| FIN["Run idempotent finalizer/cleanup"]
+    DEL -->|No| O["Read child and dependency state"]
+    O --> CMP{"Desired differs from observed?"}
+    CMP -->|Yes| ACT["Create / patch owned resources"]
+    CMP -->|No| ST["Update status only if actually changed"]
     ACT --> ST
-    ST --> RES{"Đã hội tụ và đủ Ready?"}
-    RES -->|Có| OK["Kết thúc lượt reconcile"]
-    RES -->|Chưa| RETRY["Chờ event hoặc requeue phù hợp"]
+    ST --> RES{"Converged and Ready?"}
+    RES -->|Yes| OK["Finish reconcile turn"]
+    RES -->|No| RETRY["Wait for event or requeue appropriately"]
     FIN --> OK
     RETRY --> Q
 ~~~
 
-**Reconcile không đồng nghĩa một transaction nguyên tử.** Ví dụ controller tạo Deployment thành công nhưng thất bại khi tạo Service. Lượt tiếp theo phải nhận ra Deployment đã tồn tại, tiếp tục tạo Service và tiến tới hội tụ; không được tạo thêm các Deployment trùng lặp.
+**Reconcile does not mean an atomic transaction.** For instance, a controller creates a Deployment successfully but fails when creating a Service. The next pass must recognize the Deployment already exists, proceed to create the Service, and advance toward convergence; it must not create duplicate Deployments.
 
-### Vì sao không lặp vô hạn bằng vòng while?
+### Why Not Loop Infinitely with a While Loop?
 
-Controller hiện đại thường dùng **event-driven workqueue**:
+Modern controllers typically use an **event-driven workqueue**:
 
-- Khi đối tượng được thêm, sửa hoặc xóa, thông tin thay đổi được chuyển thành **khóa đối tượng**, chẳng hạn **shop/checkout-api**.
-- Controller xử lý một khóa, đọc trạng thái hiện tại rồi tính toán cần làm gì; không dựa vào việc event chứa toàn bộ trạng thái mới nhất.
-- Nếu gặp lỗi tạm thời, workqueue có thể retry với **rate limiting/backoff**.
-- Nếu thao tác ngoài cluster chưa hoàn tất, controller có thể yêu cầu **kiểm tra lại sau một khoảng thời gian**, hoặc chờ event của đối tượng liên quan.
-- Một đối tượng có thể được reconcile **nhiều lần** dù spec không đổi. Controller phải an toàn khi xử lý lặp lại.
+- When an object is added, modified, or deleted, the change notification is turned into an **object key**, such as **shop/checkout-api**.
+- The controller processes a key, reads current state, and computes what to do; it does not rely on the event containing the entire latest state.
+- On transient errors, the workqueue can retry with **rate limiting/backoff**.
+- If an external operation has not finished, the controller can request a **recheck after an interval**, or wait for an event on a related object.
+- An object can be reconciled **multiple times** even when spec has not changed. The controller must be safe under repeated execution.
 
-Đừng coi mỗi event là một mệnh lệnh riêng phải thực thi. Nhiều thay đổi có thể được gộp; event có thể tới sau khi dữ liệu đã đổi thêm lần nữa. **Nguồn đúng để quyết định hành động là trạng thái API hiện hành kết hợp với trạng thái phụ thuộc**, không phải nội dung của một thông báo thay đổi cũ.
+Do not treat each event as an individual command that must be executed separately. Multiple changes can be coalesced; an event can arrive after the data has already changed again. **The source of truth for deciding actions is current API state combined with dependency state**, not the payload of a stale change notification.
 
-## 4. LIST, WATCH, informer, cache và workqueue
+## 4. LIST, WATCH, Informer, Cache, and Workqueue
 
-Kubernetes API hỗ trợ **LIST** để lấy tập đối tượng và **WATCH** để nhận các thay đổi liên quan. Nhiều controller dùng **shared informer** hoặc cache từ thư viện controller-runtime/client-go, thay vì liên tục GET toàn bộ object theo chu kỳ ngắn.
+The Kubernetes API supports **LIST** to retrieve a set of objects and **WATCH** to receive relevant changes. Many controllers use a **shared informer** or cache from controller-runtime/client-go libraries, rather than continuously GETting all objects on a short interval.
 
-### Luồng quan sát điển hình
+### Typical Observation Flow
 
 ~~~mermaid
 flowchart LR
-    API["Kubernetes API"] --> LIST["LIST ban đầu"]
-    API --> WATCH["WATCH thay đổi"]
+    API["Kubernetes API"] --> LIST["Initial LIST"]
+    API --> WATCH["WATCH changes"]
     LIST --> CACHE["Informer / local cache"]
     WATCH --> CACHE
     CACHE --> HANDLER["Event handler / filter / mapping"]
@@ -154,43 +154,43 @@ flowchart LR
     REC --> API
 ~~~
 
-**Ý nghĩa vận hành:**
+**Operational implications:**
 
-- **Cache giảm tải API server** và cho phép nhiều sự kiện được xử lý hiệu quả.
-- Cache có thể **chậm hơn API server** trong một khoảng ngắn, vì vậy GET qua cache đôi khi chưa phản ánh ngay kết quả create/update vừa hoàn tất.
-- Nếu WATCH bị ngắt, resourceVersion cũ không còn dùng được hoặc mất kết nối, hệ thống theo dõi phải **khởi tạo lại LIST/WATCH và đồng bộ cache**. Không giả định controller nhận đủ mọi event liên tục trong mọi tình huống.
-- Khi số lượng custom resources và đối tượng con rất lớn, cấu hình watch/cache phạm vi quá rộng có thể tăng **RAM, CPU, API QPS và số lượng event**.
-- **Predicate/event filter** có thể giảm lượt reconcile không cần thiết, nhưng lọc sai có thể bỏ qua thay đổi ảnh hưởng readiness hoặc deletion. Không chỉ watch spec của đối tượng cha nếu controller còn phụ thuộc trạng thái Deployment/Service con.
+- **Caches reduce API server load** and let many events be processed efficiently.
+- The cache can **lag slightly behind the API server**, so a cached GET right after a create/update may not immediately reflect the write.
+- If a WATCH drops, an old resourceVersion expires, or connectivity fails, the watcher must **reinitialize LIST/WATCH and resync the cache**. Do not assume the controller receives every event continuously in all situations.
+- When custom resource and child object counts are very large, overly broad watch/cache scopes can increase **RAM, CPU, API QPS, and event volume**.
+- **Predicates/event filters** can cut unnecessary reconciles, but misconfigured filters can drop changes affecting readiness or deletion. Do not watch only the parent's spec if the controller also depends on child Deployment/Service status.
 
-### Reconcile được đánh thức bởi những thay đổi nào?
+### Which Changes Wake Up Reconcile?
 
-Ví dụ một WebApp controller quản lý Deployment và Service:
+Consider a WebApp controller managing a Deployment and Service:
 
-- **WebApp.spec.image thay đổi:** cần cập nhật Deployment template.
-- **Deployment con đổi status.availableReplicas:** cần cập nhật WebApp.status.
-- **Deployment con bị xóa:** cần tạo lại nếu WebApp còn tồn tại.
-- **Service con bị sửa selector trái với mong muốn:** cần đưa selector về đúng giá trị controller quản lý.
-- **WebApp bị yêu cầu xóa:** cần thực hiện cleanup hoặc để garbage collector xử lý nếu ownership phù hợp.
-- **Kết nối tới hệ thống ngoài cluster thay đổi:** có thể cần poll có giới hạn hoặc một cơ chế event khác vì Kubernetes API không tự biết mọi thay đổi bên ngoài.
+- **WebApp.spec.image changes:** need to update the Deployment template.
+- **Child Deployment's status.availableReplicas changes:** need to update WebApp.status.
+- **Child Deployment is deleted:** need to recreate it if WebApp still exists.
+- **Child Service's selector is modified away from desired:** need to restore the selector managed by the controller.
+- **WebApp deletion is requested:** need to run cleanup or let the garbage collector handle it if ownership is appropriate.
+- **Connectivity to an external system changes:** may need bounded polling or another event mechanism since the Kubernetes API does not automatically know every external change.
 
-**Một event có thể không làm thay đổi kết quả reconcile.** Đó là hành vi bình thường; controller nên nhanh chóng kết thúc thành công khi desired và observed đã khớp.
+**An event may result in no reconcile changes.** That is normal behavior; the controller should finish quickly with success when desired and observed match.
 
-## 5. Hiểu spec, status, generation, resourceVersion và conditions
+## 5. Understanding spec, status, generation, resourceVersion, and conditions
 
-Đây là nền tảng để chẩn đoán vì sao controller chưa hội tụ.
+This is the foundation for diagnosing why a controller is not converging.
 
-| Trường | Ý nghĩa | Cách sử dụng |
+| Field | Meaning | Usage |
 | --- | --- | --- |
-| **spec** | Trạng thái người dùng mong muốn hoặc cấu hình đầu vào | Controller đọc để quyết định tài nguyên cần tạo/cập nhật |
-| **status** | Tình trạng đã quan sát/được controller báo cáo | UI, alert và người trực xem kết quả tiến trình |
-| **metadata.generation** | Số thế hệ của thay đổi **spec** theo semantics resource | Phát hiện có cấu hình mới cần xử lý |
-| **status.observedGeneration** | Thế hệ mà controller **đã xử lý hoặc quan sát** theo định nghĩa controller | So sánh với generation để biết status có cập nhật theo spec mới chưa |
-| **metadata.resourceVersion** | Phiên bản đối tượng do API server dùng cho đồng bộ/concurrency | Hỗ trợ optimistic locking, LIST/WATCH; không coi là đồng hồ hoặc số revision có thể tính toán |
-| **status.conditions** | Các nhận định có type/status/reason/message theo quy ước | Giải thích Ready, Progressing, Degraded hoặc lỗi nguyên nhân |
+| **spec** | User's desired state or input configuration | Controller reads it to decide which resources to create/update |
+| **status** | State observed/reported by the controller | UI, alerts, and on-call engineers view progress here |
+| **metadata.generation** | Generation number of **spec** changes per resource semantics | Detect that new configuration needs processing |
+| **status.observedGeneration** | Generation the controller **has processed or observed** per controller definition | Compare with generation to tell if status reflects the new spec |
+| **metadata.resourceVersion** | Object version used by the API server for sync/concurrency | Supports optimistic locking, LIST/WATCH; do not treat as a clock or computable revision number |
+| **status.conditions** | Assertions with type/status/reason/message by convention | Explain Ready, Progressing, Degraded, or error causes |
 
-**generation khác resourceVersion.** Cập nhật status có thể làm thay đổi resourceVersion mà không làm tăng generation của spec. Không so sánh độ lớn hai field này như một công thức xác định readiness.
+**generation differs from resourceVersion.** Updating status can change resourceVersion without incrementing spec's generation. Do not compare the numeric values of these two fields as a formula for determining readiness.
 
-### Ví dụ custom resource có spec mới nhưng status chưa theo kịp
+### Example Custom Resource with New Spec but Lagging Status
 
 ~~~yaml
 apiVersion: platform.example.com/v1alpha1
@@ -210,56 +210,56 @@ status:
     - type: Ready
       status: "False"
       reason: ReconciliationPending
-      message: "Đang cập nhật theo thế hệ cấu hình mới"
+      message: "Updating for new configuration generation"
       observedGeneration: 6
 ~~~
 
-**Ví dụ chỉ minh họa cấu trúc dữ liệu**; trường status, các loại condition và schema thực phải do CRD/controller định nghĩa. Với **generation=7** nhưng **observedGeneration=6**, không nên diễn giải Ready condition cũ là kết luận cuối cho spec mới.
+**The example only illustrates data structure**; actual status fields, condition types, and schemas must be defined by the CRD/controller. With **generation=7** and **observedGeneration=6**, an older Ready condition should not be interpreted as the final conclusion for the new spec.
 
-Ngay cả khi **observedGeneration=7**, hệ thống **chưa chắc Ready**: controller có thể đã nhận spec mới và đang đợi Pod tải image, scheduler tìm node hoặc dependency sẵn sàng. Vì vậy kiểm tra cả:
+Even when **observedGeneration=7**, the system is **not necessarily Ready**: the controller may have picked up the new spec and be waiting for Pods to pull images, the scheduler to find nodes, or dependencies to become ready. Therefore check all of:
 
-1. Generation hiện tại có được controller phản ánh trong observedGeneration chưa?
-2. **Ready/Available/Progressing/Degraded condition** có ý nghĩa gì và áp dụng cho generation nào?
-3. Các tài nguyên con có đạt readiness/số replica không?
-4. Có sự kiện, lỗi hoặc quota làm quá trình không thể tiếp tục không?
+1. Is the current generation reflected in the controller's observedGeneration?
+2. What do **Ready/Available/Progressing/Degraded conditions** mean and which generation do they apply to?
+3. Are child resources achieving readiness/replica counts?
+4. Are there events, errors, or quotas blocking progress?
 
-### Conditions nên phản ánh điều gì?
+### What Should Conditions Reflect?
 
-Một condition chất lượng có:
+A high-quality condition has:
 
-- **type**: nhận định như Ready hoặc Progressing theo hợp đồng của custom resource.
-- **status**: True, False hoặc Unknown.
-- **reason**: mã nguyên nhân ngắn, ổn định và có thể lọc.
-- **message**: mô tả cụ thể, không chứa secret hoặc thông tin nhạy cảm.
-- **observedGeneration**: thế hệ mà nhận định phản ánh, nếu schema/semantics hỗ trợ.
-- **lastTransitionTime**: thời điểm trạng thái condition thay đổi, không phải cập nhật mỗi lượt reconcile.
+- **type**: assertions such as Ready or Progressing per the custom resource contract.
+- **status**: True, False, or Unknown.
+- **reason**: short, stable, filterable cause code.
+- **message**: specific description without secrets or sensitive information.
+- **observedGeneration**: the generation the assertion reflects, if supported by schema/semantics.
+- **lastTransitionTime**: timestamp when the condition status changed, not updated on every reconcile turn.
 
-Tránh ghi status mỗi vài giây chỉ để thay timestamp khi không có thay đổi thực. Việc đó có thể tạo **vòng lặp cập nhật status → event mới → reconcile → cập nhật status** gây tải API và log lớn.
+Avoid writing status every few seconds just to update a timestamp when nothing actually changed. Doing so can trigger a **status update → new event → reconcile → status update loop** generating high API load and log volume.
 
-## 6. Khi nào cần tạo custom controller hoặc operator?
+## 6. When Should You Build a Custom Controller or Operator?
 
-Không phải mọi tác vụ đều cần operator. Kubernetes đã có Deployment, Job/CronJob, StatefulSet, HPA, Service và nhiều controller khác. Hãy bắt đầu bằng controller tích hợp hoặc pipeline GitOps nếu chúng đáp ứng mục tiêu.
+Not every task needs an operator. Kubernetes already provides Deployment, Job/CronJob, StatefulSet, HPA, Service, and many other controllers. Start with built-in controllers or GitOps pipelines if they meet your goals.
 
-**Custom Resource Definition (CRD)** cho phép khai báo một kiểu resource mới trong Kubernetes API. **Custom controller** đọc resource đó và thực hiện logic tương ứng. Một **operator** thường kết hợp CRD và controller với kiến thức vận hành một hệ thống phức tạp, chẳng hạn database hoặc hệ thống messaging, gồm lifecycle/upgrade/backup/failover.
+A **Custom Resource Definition (CRD)** lets you declare a new resource type in the Kubernetes API. A **custom controller** reads that resource and executes corresponding logic. An **operator** typically combines CRDs and controllers with operational domain knowledge for complex systems, such as databases or messaging systems, including lifecycle/upgrade/backup/failover.
 
-| Nhu cầu | Công cụ thường phù hợp |
+| Need | Usually Appropriate Tool |
 | --- | --- |
-| Chạy ba replica web app và rolling update | Deployment và các controller tích hợp |
-| Chạy batch hằng đêm | CronJob |
-| Giữ dữ liệu/identity riêng cho mỗi replica | StatefulSet kết hợp cơ chế dữ liệu của ứng dụng |
-| Áp dụng manifest có version theo môi trường | Helm/GitOps/CI-CD |
-| Quản lý vòng đời đối tượng nghiệp vụ mới bằng Kubernetes API | CRD + custom controller |
-| Tự động khởi tạo DB, thay đổi schema, failover và backup có tri thức chuyên biệt | Operator được thiết kế và kiểm thử cho DB đó |
+| Run three web app replicas with rolling updates | Deployment and built-in controllers |
+| Run nightly batch jobs | CronJob |
+| Maintain per-replica identity/storage | StatefulSet combined with application data mechanisms |
+| Apply versioned manifests per environment | Helm/GitOps/CI-CD |
+| Manage lifecycle of a new domain object via Kubernetes API | CRD + custom controller |
+| Automate DB provisioning, schema changes, failover, and backups with domain expertise | An Operator designed and tested for that DB |
 
-**Đặt câu hỏi trước khi thêm CRD:** “Người dùng cần một API trạng thái mong muốn mới, hay chỉ cần gói manifest có sẵn?” Một Helm chart mô tả Deployment/Service có thể đủ. Custom controller mang thêm chi phí vận hành: RBAC, vòng đời phiên bản, webhook, reconcile, observability và khả năng phục hồi.
+**Ask before adding a CRD:** "Do users need a new desired-state API, or just a package of existing manifests?" A Helm chart describing Deployment/Service may suffice. A custom controller introduces operational costs: RBAC, version lifecycles, webhooks, reconciliation, observability, and recovery.
 
-### Case mẫu: WebApp
+### Sample Case: WebApp
 
-Nhóm platform muốn người phát triển khai báo:
+The platform team wants developers to declare:
 
-> “WebApp storefront có ba replica, dùng image v7, phục vụ trên cổng 8080”.
+> "WebApp storefront has three replicas, uses image v7, and serves on port 8080."
 
-Controller của nhóm platform sẽ tạo và duy trì **Deployment + Service** tương ứng, đồng thời công bố **readyReplicas** và conditions của WebApp. Người phát triển chỉ cần chỉnh **WebApp.spec** theo hợp đồng API đã thống nhất.
+The platform team's controller creates and maintains the corresponding **Deployment + Service**, while publishing **readyReplicas** and WebApp conditions. Developers only edit **WebApp.spec** per the agreed API contract.
 
 ~~~yaml
 apiVersion: platform.example.com/v1alpha1
@@ -273,11 +273,11 @@ spec:
   port: 8080
 ~~~
 
-**WebApp chưa phải resource có sẵn trong Kubernetes.** Nó chỉ có thể được tạo khi đã đăng ký CRD tương ứng và triển khai controller chịu trách nhiệm điều khiển. **Chỉ cài CRD mà chưa có controller** thường khiến đối tượng được API lưu nhưng không có Deployment/Service nào được tự động tạo ra.
+**WebApp is not a built-in Kubernetes resource.** It can only be created once the corresponding CRD is registered and its responsible controller is deployed. **Installing only the CRD without a controller** typically results in the API persisting the object while no Deployment/Service is automatically created.
 
-## 7. CRD: định nghĩa API có schema rõ ràng
+## 7. CRD: Defining an API with a Clear Schema
 
-Ví dụ CRD tối giản cho WebApp có phạm vi **Namespaced**:
+Minimal CRD example for a **Namespaced** WebApp:
 
 ~~~yaml
 apiVersion: apiextensions.k8s.io/v1
@@ -334,48 +334,48 @@ spec:
         status: {}
 ~~~
 
-Đoạn CRD là **mẫu giáo dục giản lược**, chưa bao gồm conditions schema, validation giữa các trường, defaulting, conversion webhook, version migration, printer columns, RBAC và các yêu cầu production. Không cài CRD lên cluster dùng chung chỉ để thử. CRD là tài nguyên **cluster-scoped** dù các WebApp instance có scope **Namespaced**.
+This CRD is a **simplified educational sample** and does not include a conditions schema, cross-field validation, defaulting, conversion webhooks, version migration, printer columns, RBAC, or production requirements. Do not install CRDs on shared clusters just to test. A CRD is a **cluster-scoped** resource even when WebApp instances are **Namespaced**.
 
-### Status subresource
+### Status Subresource
 
-Với **subresources.status** được bật:
+With **subresources.status** enabled:
 
-- Người dùng chỉnh **spec** theo API chuẩn, còn controller cập nhật **status** qua status subresource.
-- Update thông thường với resource chính không phải đường để ghi status như đối với trường spec.
-- RBAC cho **webapps/status** được phân quyền riêng để controller có thể cập nhật trạng thái mà không cần toàn quyền đối với mọi phần khác.
+- Users edit **spec** through the standard API, while the controller updates **status** through the status subresource.
+- Regular updates to the main resource are not the path to write status as they are for spec fields.
+- RBAC for **webapps/status** is granted separately so the controller can update status without needing full permissions over every other part.
 
-Cấu hình schema trong ví dụ chỉ khai báo hai trường status; nếu muốn thêm **conditions**, phải mở rộng OpenAPI schema phù hợp. **Kubernetes sẽ không tự tạo logic conditions** chỉ vì CRD có status.
+The example schema declares only two status fields; if you want to add **conditions**, you must extend the OpenAPI schema accordingly. **Kubernetes will not automatically generate conditions logic** just because the CRD has status.
 
-### API contract là trách nhiệm lâu dài
+### An API Contract Is a Long-Term Responsibility
 
-Khi nhiều nhóm đã sử dụng WebApp:
+Once multiple teams use WebApp:
 
-1. Không đổi semantics của spec một cách âm thầm.
-2. Định nghĩa rõ trường mặc định, giới hạn replicas, timeout và cách versioning.
-3. Thiết kế nâng cấp từ **v1alpha1** lên phiên bản ổn định, conversion khi cần và chiến lược lưu trữ version.
-4. Theo dõi việc xóa field/phiên bản API để không phá tài nguyên đã lưu.
-5. Ghi rõ hành vi khi phụ thuộc ngoài cluster không đáp ứng hoặc không thể rollback.
-6. Giữ quyền owner và kế hoạch vận hành controller như một thành phần platform có SLA/SLO riêng.
+1. Do not silently change spec semantics.
+2. Clearly define defaults, replica bounds, timeouts, and versioning.
+3. Design upgrades from **v1alpha1** to stable versions, conversion when needed, and storage version strategies.
+4. Track field/API version removals so stored resources are not broken.
+5. Document behavior when off-cluster dependencies fail or cannot be rolled back.
+6. Maintain ownership and an operations plan for the controller as a platform component with its own SLA/SLO.
 
-CRD là hợp đồng API, còn **controller là phần thực thi hợp đồng đó**.
+The CRD is the API contract, and **the controller is the enforcement of that contract**.
 
-## 8. Thiết kế một Reconcile idempotent
+## 8. Designing an Idempotent Reconcile
 
-**Idempotent** nghĩa là thực hiện logic reconcile nhiều lần với cùng desired/observed state không tạo thêm tác dụng phụ ngoài ý muốn. Đây là yêu cầu cốt lõi vì sự kiện có thể lặp, cache có thể trễ và controller có thể restart giữa chừng.
+**Idempotent** means executing reconciliation logic multiple times with the same desired/observed state produces no unintended side effects. This is a core requirement because events can repeat, caches can lag, and controllers can restart mid-flight.
 
-Ví dụ WebApp controller cần:
+For example, the WebApp controller needs to:
 
-- Đọc WebApp.
-- Tạo hoặc cập nhật một Deployment có tên ổn định.
-- Tạo hoặc cập nhật một Service có tên ổn định.
-- Gắn quan hệ sở hữu của các resource con đúng phạm vi.
-- Đọc status con, cập nhật WebApp.status nếu có thay đổi.
-- Retry nếu gặp lỗi tạm thời hoặc các tài nguyên con chưa Ready.
+- Read the WebApp.
+- Create or update a Deployment with a deterministic name.
+- Create or update a Service with a deterministic name.
+- Attach ownership references on child resources within the proper scope.
+- Read child status and update WebApp.status if changed.
+- Retry on transient errors or while child resources are not yet Ready.
 
-### Pseudocode của vòng đối soát
+### Reconciliation Loop Pseudocode
 
 ~~~go
-// PSEUDOCODE: minh họa thuật toán, không phải mã Go build được nguyên trạng.
+// PSEUDOCODE: illustrates the algorithm, not directly buildable Go code.
 func Reconcile(key NamespaceName) (Result, error) {
     app, err := getWebApp(key)
     if isNotFound(err) {
@@ -406,7 +406,7 @@ func Reconcile(key NamespaceName) (Result, error) {
     desiredDeployment := buildDeployment(app.Spec)
     desiredService := buildService(app.Spec)
 
-    // Mỗi ensure chỉ sửa các field controller thực sự sở hữu.
+    // Each ensure modifies only fields actually owned by the controller.
     if err := ensureOwnedDeployment(app, desiredDeployment); err != nil {
         return RetryWithBackoff(), err
     }
@@ -414,7 +414,7 @@ func Reconcile(key NamespaceName) (Result, error) {
         return RetryWithBackoff(), err
     }
 
-    // Đọc lại child status; không giả định create thành công = Ready.
+    // Re-read child status; do not assume create success = Ready.
     state := observeDeploymentAndService(app)
     if err := patchWebAppStatusIfChanged(
         app, app.Generation, state
@@ -429,146 +429,146 @@ func Reconcile(key NamespaceName) (Result, error) {
 }
 ~~~
 
-Đây là thiết kế **từng bước hội tụ**, không phải một transaction. Sau khi Deployment đã tạo, lần reconcile tiếp theo phải phát hiện nó đã tồn tại. Các hàm **ensureOwnedDeployment/Service** cần xác minh resource con đúng ownership, không nhận quyền sở hữu một resource lạ chỉ vì trùng tên.
+This is a **stepwise convergence** design, not a single transaction. Once the Deployment is created, subsequent reconciles must detect that it already exists. **ensureOwnedDeployment/Service** must verify that child resources have the right ownership rather than adopting an unrelated resource solely due to a matching name.
 
-Trong ứng dụng sử dụng **controller-runtime**, các phương thức như **CreateOrUpdate**, **Patch**, **SetControllerReference**, client có cache và **Status().Patch** có thể hỗ trợ một phần công việc, nhưng vẫn phải thiết kế semantics của các field và xử lý lỗi cẩn thận.
+In applications using **controller-runtime**, methods like **CreateOrUpdate**, **Patch**, **SetControllerReference**, cached clients, and **Status().Patch** assist with part of the work, but field semantics and error handling must still be designed carefully.
 
-### Tránh ba lỗi thường gặp
+### Avoiding Three Common Bugs
 
-**Lỗi 1 — Create mọi lần**
+**Bug 1 — Create Every Time**
 
 ~~~text
-Sai:
-  mỗi lần Reconcile:
-    create Deployment có tên ngẫu nhiên
-    create Service có tên ngẫu nhiên
+Wrong:
+  on every Reconcile:
+    create Deployment with random name
+    create Service with random name
 ~~~
 
-Kết quả là mỗi event tạo thêm tài nguyên, không hội tụ. Hãy dùng tên/khóa ổn định, kiểm tra tồn tại và chỉ cập nhật khi cần.
+Every event creates extra resources and never converges. Use deterministic names/keys, check existence, and update only when needed.
 
-**Lỗi 2 — Ghi status không điều kiện**
+**Bug 2 — Unconditional Status Writes**
 
 ~~~text
-Sai:
+Wrong:
   Reconcile:
     status.lastChecked = now()
     API.update(status)
 ~~~
 
-Status đổi → phát sinh event mới → reconcile tiếp → status lại đổi. Dùng **patch nếu status thực sự đổi**; chỉ dùng timestamp/heartbeat khi có nhu cầu rõ, cadence được kiểm soát.
+Status changes → emits new event → reconciles again → status changes again. Use **patch only when status actually changes**; use timestamps/heartbeats only when clearly needed and at a controlled cadence.
 
-**Lỗi 3 — Cho rằng API trả thành công là hệ thống đã Ready**
+**Bug 3 — Treating API Success as System Ready**
 
 ~~~text
-Sai:
-  create Deployment thành công
-  set WebApp.status.Ready = True ngay lập tức
+Wrong:
+  create Deployment succeeds
+  immediately set WebApp.status.Ready = True
 ~~~
 
-API đã lưu Deployment, nhưng Pod có thể chưa được schedule, image chưa pull, readiness chưa đạt. Controller phải quan sát **availableReplicas, observedGeneration và conditions của resource con** để phản ánh trạng thái đáng tin.
+The API has stored the Deployment, but Pods may not be scheduled, images may not be pulled, and readiness may not be passing. The controller must observe **availableReplicas, observedGeneration, and conditions of child resources** to report trustworthy state.
 
-## 9. Concurrency, conflict và eventual consistency
+## 9. Concurrency, Conflicts, and Eventual Consistency
 
-Kubernetes có nhiều actor cùng thao tác trên một API object: controller, HPA, GitOps, người quản trị và admission webhooks. Bởi vậy có thể gặp **Conflict (HTTP 409)** khi cố update dựa trên phiên bản cũ.
+Kubernetes has multiple actors operating on an API object simultaneously: controllers, HPA, GitOps, administrators, and admission webhooks. Therefore, you can encounter **Conflict (HTTP 409)** when attempting an update based on a stale version.
 
-### Optimistic concurrency
+### Optimistic Concurrency
 
-**metadata.resourceVersion** giúp API server phát hiện cập nhật dựa vào trạng thái đã cũ. Nếu một controller đọc resourceVersion cũ, actor khác chỉnh sửa rồi controller update, API có thể trả **Conflict**.
+**metadata.resourceVersion** lets the API server detect updates based on stale state. If a controller reads an old resourceVersion, another actor modifies the object, and then the controller updates, the API can return **Conflict**.
 
-Phương án thông thường:
+Standard approach:
 
-1. Đọc lại object mới nhất theo đường đọc phù hợp.
-2. Tính lại diff từ **trạng thái mới**.
-3. Patch/update **chỉ các field thuộc quyền quản lý**.
-4. Retry có giới hạn với backoff nếu vẫn xảy ra conflict.
+1. Re-read the latest object via the appropriate read path.
+2. Recompute the diff from the **new state**.
+3. Patch/update **only the fields under your ownership**.
+4. Retry a bounded number of times with backoff if conflicts persist.
 
-**Không “chữa” conflict bằng cách ghi đè toàn bộ object** hoặc vô điều kiện dùng force ownership. Cách đó có thể phá thay đổi của người quản trị, HPA hoặc controller khác.
+**Do not "fix" conflicts by overwriting the entire object** or unconditionally forcing ownership. That can wipe out changes made by administrators, HPA, or other controllers.
 
-### Một ví dụ xung đột với HPA
+### A Conflict Example with HPA
 
-Nếu WebApp controller liên tục ép **Deployment.spec.replicas = 3** trong khi HPA scale Deployment đó từ 3 lên 6, hai controller sẽ giành quyền điều chỉnh replica count. Hậu quả là dao động hoặc không đạt mục tiêu autoscaling.
+If the WebApp controller continuously forces **Deployment.spec.replicas = 3** while HPA scales that Deployment from 3 to 6, the two controllers will fight over the replica count. The result is oscillation or failing to meet autoscaling goals.
 
-Hãy quyết định hợp đồng rõ ràng:
+Decide on a clear contract:
 
-- Nếu WebApp quản lý replicas cố định: không gắn HPA điều chỉnh cùng trường.
-- Nếu WebApp có cấu hình autoscaling: tạo/quản lý HPA và **ngừng ép trường replicas** của Deployment sau khi HPA nhận quyền điều chỉnh theo thiết kế.
-- Nếu dùng **Server-Side Apply**, xác định ownership của field và hành vi xử lý conflict; field manager giúp minh bạch nhưng không tự giải quyết mâu thuẫn nghiệp vụ.
+- If WebApp manages fixed replicas: do not attach an HPA modifying the same field.
+- If WebApp has autoscaling configuration: create/manage the HPA and **stop forcing Deployment replicas** once HPA takes over scaling per design.
+- If using **Server-Side Apply**, define field ownership and conflict handling; field managers provide transparency, but they do not automatically resolve conflicting business intent.
 
-Tương tự, một controller không nên liên tục ghi lại **Service selector** mà một controller khác cùng sở hữu mà không có hợp đồng điều phối.
+Similarly, one controller should not continuously rewrite a **Service selector** co-owned by another controller without a coordination contract.
 
-### Eventual consistency và đọc qua cache
+### Eventual Consistency and Reading from Cache
 
-Sau lệnh **Create** thành công, một GET qua informer cache có thể tạm trả **NotFound** vì cache chưa đồng bộ. Reconcile phải xử lý tình huống này như một trạng thái trung gian có thể retry, tránh tạo resource thứ hai với tên khác hoặc báo lỗi không thể phục hồi.
+Immediately after a successful **Create**, a GET through an informer cache may temporarily return **NotFound** because the cache has not synced yet. Reconcile must treat this as a retryable intermediate state, avoiding creating a second resource under a different name or failing permanently.
 
-Cũng không nên dựa vào thứ tự các event của **Deployment.status**, **Pod.status** và **EndpointSlice** để coi đó là một snapshot nguyên tử; chúng được cập nhật bởi những thành phần khác nhau.
+Also, do not rely on the ordering of **Deployment.status**, **Pod.status**, and **EndpointSlice** events as if they were an atomic snapshot; they are updated by different components.
 
-### Workqueue và retry
+### Workqueue and Retries
 
-| Tình huống | Chiến lược hợp lý |
+| Situation | Reasonable Strategy |
 | --- | --- |
-| API tạm timeout hoặc 409 Conflict | Trả lỗi để controller retry/backoff; đọc lại và tính lại |
-| Phụ thuộc ngoài cluster đang provision | Chờ event phù hợp hoặc **RequeueAfter** theo nhịp hợp lý |
-| Spec sai không thể đáp ứng | Ghi condition **InvalidSpec/Degraded**, không retry gấp liên tục |
-| Node không đủ capacity | Ghi condition kèm lý do; chờ thay đổi Pod/node hoặc kiểm tra định kỳ hợp lý |
-| Tài nguyên con đã đạt desired và Ready | Kết thúc, chờ event mới |
-| Đối tượng nguồn đã bị xóa | Kết thúc bình thường nếu không có công việc cleanup khác |
+| Transient API timeout or 409 Conflict | Return error so controller retries with backoff; re-read and recompute |
+| Off-cluster dependency provisioning | Wait for appropriate event or **RequeueAfter** at a reasonable cadence |
+| Invalid spec that cannot be satisfied | Write **InvalidSpec/Degraded** condition; do not hot-retry continuously |
+| Insufficient node capacity | Write condition with reason; wait for Pod/node changes or check periodically |
+| Child resources match desired and are Ready | Finish, wait for next event |
+| Source object deleted | Finish normally if no further cleanup remains |
 
-Các vòng lỗi liên tục không có backoff có thể gây tăng QPS, log flood và áp lực control plane. Phân biệt **lỗi tạm thời** với **trạng thái người dùng cần sửa**.
+Tight error loops without backoff can spike QPS, flood logs, and pressure the control plane. Distinguish **transient errors** from **states requiring user remediation**.
 
-## 10. OwnerReferences, garbage collection và finalizer
+## 10. OwnerReferences, Garbage Collection, and Finalizers
 
-### OwnerReferences: quản lý vòng đời đối tượng con
+### OwnerReferences: Managing Child Object Lifecycles
 
-Khi custom controller tạo Deployment và Service cho WebApp, thường nên gắn **ownerReference** để Kubernetes biết chúng thuộc WebApp, có thể được garbage collector xử lý khi owner bị xóa.
+When a custom controller creates a Deployment and Service for WebApp, it should typically attach an **ownerReference** so Kubernetes knows they belong to the WebApp and the garbage collector can handle them when the owner is deleted.
 
-Định hướng an toàn:
+Safety guidelines:
 
-- Đối tượng owner phải tồn tại và controller phải ghi **UID thực** của owner, không tự đoán UID từ tên.
-- Với resource namespaced, owner cùng scope phải tuân theo quy tắc scope/namespace của Kubernetes; **không tạo ownerReference xuyên namespace** tới namespaced owner.
-- Chỉ **nhận quyền sở hữu** resource con đã được controller sở hữu hợp lệ hoặc resource mà quy trình adoption được thiết kế rõ.
-- Khi xóa owner, phương thức garbage collection còn phụ thuộc **deletion propagation**, finalizers và trạng thái owner/dependent.
-- OwnerReference không tự xóa tài nguyên **nằm ngoài Kubernetes API**, như DNS record hoặc database cloud.
+- The owner object must exist and the controller must record the owner's **actual UID**, never guessing UIDs from names.
+- For namespaced resources, same-scope owners must follow Kubernetes scope/namespace rules; **never create cross-namespace ownerReferences** to a namespaced owner.
+- Only **take ownership** of child resources validly owned by the controller or via an explicitly designed adoption flow.
+- When deleting an owner, garbage collection behavior also depends on **deletion propagation**, finalizers, and owner/dependent states.
+- OwnerReference does not automatically delete resources **outside the Kubernetes API**, such as DNS records or cloud databases.
 
-### Finalizer: cleanup trước khi xóa hoàn toàn
+### Finalizers: Cleanup Before Complete Deletion
 
-Nếu WebApp tạo một resource bên ngoài cluster, chẳng hạn DNS record hoặc tài khoản dịch vụ chuyên dụng, garbage collector Kubernetes không biết resource đó. Controller có thể thêm **finalizer** để bảo đảm có cơ hội cleanup trước khi WebApp thực sự biến mất.
+If WebApp creates a resource outside the cluster, such as a DNS record or dedicated service account, the Kubernetes garbage collector is unaware of it. The controller can add a **finalizer** to guarantee an opportunity to clean up before WebApp actually disappears.
 
 ~~~mermaid
 flowchart TD
-    A["WebApp đang tồn tại có finalizer"] --> B["Người dùng yêu cầu Delete"]
-    B --> C["API đặt deletionTimestamp"]
-    C --> D["Reconcile thấy đang xóa"]
-    D --> E["Cleanup resource ngoài cluster idempotent"]
-    E --> F{"Cleanup hoàn tất?"}
-    F -->|Không| R["Status/Events + retry với backoff"]
+    A["Existing WebApp has finalizer"] --> B["User requests Delete"]
+    B --> C["API sets deletionTimestamp"]
+    C --> D["Reconcile sees object is deleting"]
+    D --> E["Idempotent cleanup of off-cluster resources"]
+    E --> F{"Cleanup complete?"}
+    F -->|No| R["Status/Events + retry with backoff"]
     R --> D
-    F -->|Có| G["Remove finalizer bằng cập nhật hợp lệ"]
-    G --> H["API hoàn tất xóa đối tượng"]
+    F -->|Yes| G["Remove finalizer via valid update"]
+    G --> H["API completes object deletion"]
 ~~~
 
-Một finalizer **không phải cơ chế chặn xóa vĩnh viễn**. Nếu controller chết, credentials mất, external API down hoặc cleanup logic có bug, đối tượng có thể mắc ở trạng thái **Terminating**. Cần dashboard, event, runbook và cách xử lý thủ công **có đánh giá rủi ro**.
+A finalizer **is not a mechanism to block deletion permanently**. If the controller dies, credentials expire, an external API goes down, or cleanup logic has a bug, objects can get stuck in **Terminating**. You need dashboards, events, runbooks, and a **risk-assessed** manual intervention procedure.
 
-**Không xóa finalizer một cách tùy tiện** để “hết Terminating”: nếu external resource chưa được cleanup, việc bỏ finalizer có thể gây rò rỉ tài nguyên, chi phí, dữ liệu hoặc quyền truy cập.
+**Do not arbitrarily delete finalizers** just to "clear Terminating": if external resources have not been cleaned up, removing the finalizer can leak resources, costs, data, or access permissions.
 
-### Cleanup phải idempotent
+### Cleanup Must Be Idempotent
 
-Nếu xóa DNS record đã thành công nhưng controller chết trước khi remove finalizer, lần reconcile sau phải chấp nhận **DNS record đã không tồn tại** như trạng thái cleanup hoàn tất, thay vì fail mãi vì NotFound.
+If DNS record deletion succeeded but the controller crashed before removing the finalizer, the next reconcile must accept **the DNS record no longer exists** as completed cleanup, rather than failing forever on NotFound.
 
-Nếu resource ngoài cluster có tên được tạo ngẫu nhiên, controller phải lưu identifier hoặc tag ownership an toàn để truy ra đúng resource; không được xóa mọi resource trùng prefix mà chưa xác minh chủ sở hữu.
+If an off-cluster resource has a randomly generated name, the controller must store its identifier or safe ownership tags to trace the exact resource; never delete every resource matching a prefix without verifying ownership.
 
-## 11. RBAC và phạm vi quyền cho controller
+## 11. RBAC and Permission Scopes for Controllers
 
-Controller là một actor có thể tạo/sửa/xóa resource. Việc chạy operator thường có quyền lớn hơn workload ứng dụng; cần thiết kế quyền tối thiểu và kiểm soát blast radius.
+A controller is an actor that can create, modify, and delete resources. Running an operator typically requires broader permissions than application workloads; design for least privilege and control blast radius.
 
-Một WebApp controller namespace-scoped cần quyền cơ bản để:
+A namespace-scoped WebApp controller minimally needs permissions to:
 
-- **get/list/watch** WebApp mà nó quản lý;
-- **update/patch** WebApp.status và finalizers khi cần;
-- **get/list/watch/create/update/patch/delete** Deployment và Service con đúng phạm vi;
-- quan sát những tài nguyên liên quan tới điều kiện Ready;
-- nếu dùng leader election qua **Lease**, có quyền tới Lease phù hợp.
+- **get/list/watch** the WebApps it manages;
+- **update/patch** WebApp.status and finalizers when needed;
+- **get/list/watch/create/update/patch/delete** child Deployments and Services within proper scope;
+- observe resources related to Ready conditions;
+- if using leader election via **Lease**, appropriate permissions on Leases.
 
-Ví dụ Role tối giản minh họa trong một namespace:
+Minimal illustrative Role in one namespace:
 
 ~~~yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -594,53 +594,53 @@ rules:
     verbs: ["get", "list", "watch", "create", "patch", "update", "delete"]
 ~~~
 
-**Đây là ví dụ để đọc hiểu**, chưa tạo ServiceAccount, RoleBinding hay Lease permissions và chưa xét yêu cầu API events. Kiểu quyền cụ thể tùy thư viện/controller và cách truy cập. **Role** giới hạn quyền trong namespace của nó; một controller quản lý nhiều namespace có thể cần nhiều RoleBinding hoặc mô hình quyền khác đã được review.
+**This example is for reading comprehension**; it does not yet create a ServiceAccount, RoleBinding, Lease permissions, or address Events API needs. Exact permissions depend on the library/controller and access patterns. A **Role** limits permissions to its namespace; a controller managing multiple namespaces may need multiple RoleBindings or another reviewed permission model.
 
-Không cấp **cluster-admin** chỉ vì controller cần sửa vài resource. Nếu cần Secrets, cloud IAM, cluster-scoped CRDs hoặc node-level thao tác, rà soát riêng quyền, nơi lưu credentials và audit. Controller không nên đọc/ghi tất cả Secrets nếu logic chỉ cần tham chiếu đến Secret do một đội khác quản lý.
+Do not grant **cluster-admin** just because a controller needs to modify a few resources. If Secrets, cloud IAM, cluster-scoped CRDs, or node-level operations are needed, review permissions, credential storage, and auditing separately. A controller should not read/write all Secrets if its logic only needs to reference Secrets managed by another team.
 
-### Giảm rủi ro khi chạy nhiều replica controller
+### Reducing Risk When Running Multiple Controller Replicas
 
-Có thể chạy nhiều replica controller manager để tăng khả dụng. Nếu không có cơ chế **leader election** hoặc thiết kế concurrent reconcile phù hợp, nhiều instance có thể cùng hành động trên một resource. Leader election thường dùng Lease, nhưng nó không thay thế **idempotence và xử lý conflict**; leader có thể đổi đột ngột giữa một tác vụ.
+You can run multiple controller manager replicas for higher availability. Without **leader election** or proper concurrent reconcile design, multiple instances may act on the same resource simultaneously. Leader election often uses Leases, but it does not replace **idempotence and conflict handling**; leadership can change abruptly mid-operation.
 
-Nếu controller thao tác external API có side effect như tạo tài khoản hoặc charge tiền, phải thiết kế **idempotency key**, đánh dấu ownership và khả năng retry khi mất kết nối trước khi nhận kết quả. Một kết nối timeout không chứng minh tác vụ phía ngoài chưa được thực hiện.
+If a controller invokes external APIs with side effects like creating accounts or billing charges, design **idempotency keys**, ownership markers, and retry handling when connections drop before receiving a response. A connection timeout does not prove the external action was not executed.
 
-## 12. Theo dõi vòng đối soát và phát hiện controller không hội tụ
+## 12. Monitoring the Reconciliation Loop and Detecting Non-Convergence
 
-Controller khỏe về mặt Pod Running chưa có nghĩa tất cả custom resources đạt mục tiêu. Để quan sát, cần ít nhất:
+A controller whose Pod is Running does not mean all custom resources have reached their targets. For observability, monitor at least:
 
-| Tầng | Tín hiệu nên theo dõi | Câu hỏi vận hành |
+| Layer | Signals to Monitor | Operational Question |
 | --- | --- | --- |
-| **Controller process** | Replica Ready, restart, memory, CPU, leader election | Controller có chạy và có quyền hoạt động không? |
-| **Workqueue** | Queue depth, enqueue rate, latency chờ, retry count | Có backlog hoặc hot loop không? |
-| **Reconcile** | Count, duration, errors theo controller/result | Đối soát có kịp và lỗi ở bước nào? |
-| **API server** | 429/throttling, timeout, 409 conflict, admission errors | Controller có làm quá tải hoặc bị chặn bởi API không? |
-| **Custom resource** | generation/observedGeneration, Ready/Degraded, age | Spec mới đã được quan sát và hội tụ chưa? |
-| **Resource con** | Deployment Available/Progressing, Service/EndpointSlice, PVC, Pod events | Tài nguyên đã tạo có thực sự phục vụ không? |
-| **Người dùng** | HTTP error rate, p95/p99, synthetic transaction, business SLI | Việc controller hội tụ có đáp ứng mục tiêu dịch vụ không? |
+| **Controller process** | Ready replicas, restarts, memory, CPU, leader election | Is the controller running and holding authority to act? |
+| **Workqueue** | Queue depth, enqueue rate, wait latency, retry count | Is there a backlog or hot loop? |
+| **Reconcile** | Count, duration, errors by controller/result | Is reconciliation keeping up and where is it failing? |
+| **API server** | 429/throttling, timeouts, 409 conflicts, admission errors | Is the controller overloading or being blocked by the API? |
+| **Custom resource** | generation/observedGeneration, Ready/Degraded, age | Has the new spec been observed and converged? |
+| **Child resources** | Deployment Available/Progressing, Service/EndpointSlice, PVC, Pod events | Are created resources actually serving? |
+| **User-facing** | HTTP error rate, p95/p99, synthetic transactions, business SLIs | Does controller convergence meet service goals? |
 
-Một số thư viện expose metrics như **controller_runtime_reconcile_total**, **controller_runtime_reconcile_errors_total** hoặc các biến thể tùy phiên bản/cấu hình. Đừng sao chép PromQL khi chưa xác nhận tên metric và labels thực tế trên hệ thống.
+Some libraries expose metrics such as **controller_runtime_reconcile_total**, **controller_runtime_reconcile_errors_total**, or variants depending on version/configuration. Do not copy PromQL queries without confirming actual metric names and labels in your system.
 
-### Những câu hỏi cần có trên dashboard
+### Questions Dashboards Should Answer
 
-- Có bao nhiêu WebApp với **metadata.generation lớn hơn status.observedGeneration** trong thời gian đáng kể?
-- Có bao nhiêu WebApp **Ready=False** hoặc **Degraded=True** và reason phổ biến nhất?
-- Số error/retry tăng sau rollout controller mới hay do API server?
-- Có những resource **Terminating quá lâu vì finalizer** không?
-- Có nhiều tài nguyên con bị tạo/xóa liên tục dù spec không thay đổi không?
-- Deployment hoặc HPA có đang tranh chấp field với controller khác không?
-- Khi một controller không hoạt động, **workload đang chạy có tiếp tục phục vụ** hay không và có thể tự khôi phục Pod mới tới đâu?
+- How many WebApps have **metadata.generation greater than status.observedGeneration** for a significant duration?
+- How many WebApps are **Ready=False** or **Degraded=True**, and what are the most common reasons?
+- Did errors/retries spike after a new controller rollout or due to the API server?
+- Are any resources stuck **Terminating too long because of finalizers**?
+- Are child resources being continuously created/deleted even when spec has not changed?
+- Is Deployment or HPA contending over fields with another controller?
+- When a controller goes down, **do running workloads keep serving**, and to what extent can new Pods self-heal?
 
-Không mặc định reconcile duration thấp là hệ thống khỏe: một controller luôn kết thúc nhanh vì bỏ qua tài nguyên có thể vẫn không đạt desired state. Ngược lại, retry có kiểm soát trong lúc tạo volume bên ngoài chưa xong có thể là hành vi hợp lệ.
+Do not assume low reconcile duration equals a healthy system: a controller that exits quickly by skipping resources can still fail to reach desired state. Conversely, controlled retries while an external volume is provisioning may be valid behavior.
 
-### Tài liệu chẩn đoán tối thiểu trong alert
+### Minimum Diagnostic Details in Alerts
 
-Một alert chất lượng nên có **kind/name/namespace, generation, observedGeneration, condition reason, thời gian chưa hội tụ, controller version, resource con bị ảnh hưởng, mức tác động SLI và runbook**. Hạn chế nhãn có cardinality cao trong metrics tổng hợp; định danh đối tượng cụ thể có thể nằm trong log hoặc event được liên kết.
+A quality alert should include **kind/name/namespace, generation, observedGeneration, condition reason, time out of convergence, controller version, affected child resources, SLI impact, and runbook**. Limit high-cardinality labels in aggregated metrics; specific object identifiers can live in correlated logs or events.
 
-## 13. Chẩn đoán bằng kubectl: desired và observed
+## 13. Diagnosing with kubectl: Desired vs. Observed
 
-### Bắt đầu từ Deployment có sẵn
+### Starting from an Existing Deployment
 
-Các lệnh dưới đây chỉ đọc. Thay namespace/tên theo resource thực tế.
+The commands below are read-only. Substitute actual namespaces/names.
 
 ~~~bash
 kubectl -n shop get deployment checkout-api -o yaml
@@ -650,38 +650,38 @@ kubectl -n shop get pods -l app=checkout-api -o wide
 kubectl -n shop get events --sort-by=.lastTimestamp
 ~~~
 
-Để đọc generation và observedGeneration của Deployment:
+To read generation and observedGeneration of a Deployment:
 
 ~~~bash
 kubectl -n shop get deployment checkout-api \
   -o jsonpath='{.metadata.generation}{"\n"}{.status.observedGeneration}{"\n"}'
 ~~~
 
-Có thể đọc số replica mong muốn và các replica đang có:
+To read desired vs. current replica counts:
 
 ~~~bash
 kubectl -n shop get deployment checkout-api \
   -o jsonpath='{.spec.replicas}{" desired, "}{.status.readyReplicas}{" ready, "}{.status.availableReplicas}{" available\n"}'
 ~~~
 
-**Chú ý:** Một số field status có thể không có giá trị khi chưa quan sát hoặc chưa có Pod; output trống khác với chắc chắn bằng 0. **readyReplicas** và **availableReplicas** cũng có semantics khác: available cần Ready đủ thời gian theo **minReadySeconds** nếu cấu hình.
+**Note:** Some status fields may have no value before observation or before Pods exist; empty output differs from guaranteed 0. **readyReplicas** and **availableReplicas** also have different semantics: available requires being Ready long enough per **minReadySeconds** if configured.
 
-### Phân loại lỗi từ status và events
+### Classifying Failures from Status and Events
 
-| Biểu hiện | Giải thích khả dĩ | Bước điều tra |
+| Symptom | Possible Explanation | Investigation Step |
 | --- | --- | --- |
-| Generation tăng nhưng observedGeneration cũ lâu | Controller chưa xử lý spec mới hoặc đang có backlog | Controller health, watch/cache, workqueue, API errors |
-| observedGeneration mới nhưng available thấp | Đã xử lý intent, các resource con chưa đủ khỏe | Pod Pending, image pull, probes, capacity, PVC |
-| ReplicaSet/Pod xuất hiện và biến mất liên tục | Nhiều actor tranh chấp hoặc spec/template dao động | Audit changes, managedFields, controller logs |
-| CustomResource status không có conditions | Controller chưa cập nhật status hoặc schema/status code thiếu | CRD status subresource, RBAC, reconcile logs |
-| Object Terminating mãi | Finalizer hoặc dependent cleanup không hoàn tất | finalizers, external resources, controller health |
-| Reconcile logs báo 409 | Cập nhật dựa vào resourceVersion cũ hoặc tranh chấp field | Xác định actor cùng sửa; retry đọc mới |
-| Controller báo Forbidden | Thiếu RBAC cho resource/subresource | Kiểm tra Role/RoleBinding và ServiceAccount thực |
-| Pod controller Running nhưng WebApp không đổi | Không có watch/reconcile đúng resource, bug logic hoặc cache stale | Controller logs, namespace watch, CRD group/version, predicates |
+| Generation increases but observedGeneration stays stale | Controller hasn't processed new spec or has backlog | Controller health, watch/cache, workqueue, API errors |
+| observedGeneration is current but available is low | Intent processed, child resources not healthy enough | Pod Pending, image pull, probes, capacity, PVC |
+| ReplicaSets/Pods appear and vanish repeatedly | Multiple actors contending or spec/template oscillating | Audit changes, managedFields, controller logs |
+| CustomResource status lacks conditions | Controller not updating status or schema/status code missing | CRD status subresource, RBAC, reconcile logs |
+| Object stuck Terminating forever | Finalizer or dependent cleanup incomplete | finalizers, external resources, controller health |
+| Reconcile logs report 409 | Updating based on stale resourceVersion or field contention | Identify co-editing actor; re-read and retry |
+| Controller reports Forbidden | Missing RBAC for resource/subresource | Inspect actual Role/RoleBinding and ServiceAccount |
+| Controller Pod Running but WebApp unchanged | Missing watch/reconcile for resource, logic bug, or stale cache | Controller logs, watch namespace, CRD group/version, predicates |
 
-Nếu cluster managed không expose logs của các controller tích hợp, ưu tiên các API status/events được phép và công cụ observability của nhà cung cấp. Đừng giả định có quyền truy cập trực tiếp kube-controller-manager hoặc etcd.
+If a managed cluster does not expose built-in controller logs, rely on permitted status/events APIs and the provider's observability tools. Do not assume direct access to kube-controller-manager or etcd.
 
-### Xem owner và finalizer
+### Viewing Owner and Finalizers
 
 ~~~bash
 kubectl -n shop get deployment checkout-api \
@@ -692,61 +692,61 @@ kubectl -n shop get deployment checkout-api \
   -o jsonpath='{.metadata.deletionTimestamp}{"\n"}'
 ~~~
 
-Để xem quan hệ owner chính xác, dùng JSON/YAML có **UID**, **kind**, **apiVersion** và **controller**; tên hiển thị một mình không đủ tránh nhầm resource trùng tên qua thời gian.
+To inspect exact owner relationships, use JSON/YAML containing **UID**, **kind**, **apiVersion**, and **controller**; display names alone are insufficient to distinguish resources recreated with the same name over time.
 
-## 14. Runbook khi custom controller không hội tụ
+## 14. Runbook When a Custom Controller Fails to Converge
 
-### Bước 1 — Xác định tác động
+### Step 1 — Assess Impact
 
-- Người dùng đang gặp **5xx, latency, giao dịch lỗi**, hay chỉ một resource chưa đạt status mong muốn?
-- Vấn đề ở một WebApp, toàn namespace hay mọi đối tượng cùng loại?
-- Controller mới được triển khai, CRD/webhook vừa nâng cấp, RBAC vừa thay đổi hoặc API server đang quá tải?
-- Có mất dữ liệu hoặc yêu cầu thay đổi hạ tầng không? Nếu có, áp dụng incident workflow tương ứng trước khi cố retry.
+- Are users seeing **5xx errors, latency, or failed transactions**, or is just one resource not yet at desired status?
+- Is the issue isolated to one WebApp, a whole namespace, or all objects of that type?
+- Was a new controller deployed, CRD/webhook upgraded, RBAC changed, or is the API server overloaded?
+- Is there data loss or infrastructure change risk? If so, follow the incident workflow before attempting retries.
 
-### Bước 2 — So desired với observed
+### Step 2 — Compare Desired with Observed
 
-- Ghi **spec**, **generation**, **observedGeneration** và conditions.
-- So cấu hình con mà controller sở hữu với spec mong muốn.
-- Kiểm tra Pod/Service/EndpointSlice/PVC/Events để biết resource con có hoạt động thật không.
-- Xác định lỗi đến từ **không tạo được child**, **child tồn tại nhưng không Ready**, hay **status không được cập nhật**.
+- Record **spec**, **generation**, **observedGeneration**, and conditions.
+- Compare child configurations owned by the controller against the desired spec.
+- Inspect Pods/Services/EndpointSlices/PVCs/Events to determine whether child resources actually work.
+- Classify whether the failure is **unable to create child**, **child exists but not Ready**, or **status not updated**.
 
-### Bước 3 — Kiểm tra controller, queue và quyền
+### Step 3 — Inspect Controller, Queue, and Permissions
 
-- Controller Deployment/Pod có Ready, log có lỗi, workqueue có backlog không?
-- Có **Forbidden** do thiếu quyền status/finalizer/Deployment không?
-- Có **Conflict** do GitOps, HPA hoặc người quản trị cùng sửa một field không?
-- Có watch sai namespace, missing owner mapping, predicate lọc mất event hoặc cache chưa đồng bộ không?
-- Có retry quá nhanh hoặc tạo tài nguyên mới mỗi lần khiến API throttling không?
+- Are the controller Deployment/Pods Ready, are logs clean, is the workqueue backed up?
+- Are there **Forbidden** errors from missing status/finalizer/Deployment permissions?
+- Are there **Conflict** errors from GitOps, HPA, or administrators editing the same field?
+- Is it watching the wrong namespace, missing owner mappings, filtering events via predicates, or dealing with an unsynced cache?
+- Is it retrying too aggressively or creating a new resource every turn, causing API throttling?
 
-### Bước 4 — Khôi phục có kiểm soát
+### Step 4 — Controlled Recovery
 
-- Khi spec không hợp lệ, sửa **spec đầu vào** thay vì controller liên tục cố tạo resource không thể chấp nhận.
-- Khi node/capacity thiếu, sửa resource requests, topology, quota hoặc tăng capacity theo owner, không che lỗi bằng status Ready giả.
-- Khi quyền RBAC thiếu, cấp đúng resource/subresource và namespace cần thiết qua quy trình review.
-- Khi controller version gây lỗi, cân nhắc rollback controller và schema/CRD compatibility; không mặc định downgrade CRD đơn giản.
-- Khi finalizer bị kẹt, xác nhận external cleanup và owner trước khi can thiệp.
-- Khi cùng một field bị hai actor quản lý, thay đổi thiết kế ownership; tránh restart controller liên tục vì tranh chấp sẽ tái diễn.
+- When spec is invalid, fix the **input spec** instead of letting the controller endlessly try creating unacceptable resources.
+- When nodes/capacity are insufficient, adjust resource requests, topology, quotas, or add capacity with the owner, rather than faking a Ready status.
+- When RBAC permissions are missing, grant the exact required resource/subresource and namespace via review.
+- When a controller version introduces bugs, consider rolling back the controller alongside schema/CRD compatibility; do not assume a simple CRD downgrade works.
+- When a finalizer is stuck, verify external cleanup and ownership before intervening.
+- When two actors manage the same field, change the ownership design; avoid repeatedly restarting the controller since the contention will recur.
 
-### Bước 5 — Xác minh
+### Step 5 — Verify
 
-- **generation và observedGeneration** khớp hoặc status mới giải thích rõ lý do chưa khớp;
-- **Ready condition** tương ứng với trạng thái tài nguyên con, không chỉ với success của API write;
-- Deployment có đủ available replicas, Service có endpoint phù hợp, HPA không tranh chấp;
-- controller không còn retry storm, 409 hoặc 403 bất thường;
-- SLI người dùng phục hồi và duy trì ổn định qua cửa sổ kiểm chứng;
-- runbook, controller metrics và kiểm thử hồi quy được cập nhật nếu cần.
+- **generation and observedGeneration** match, or updated status clearly explains why they do not yet match;
+- **Ready condition** corresponds to child resource health, not just API write success;
+- Deployment has sufficient available replicas, Service has valid endpoints, HPA is not fighting;
+- controller has no abnormal retry storms, 409s, or 403s;
+- user SLIs recover and remain stable through a verification window;
+- runbooks, controller metrics, and regression tests are updated if needed.
 
-## 15. Lab: quan sát reconciliation với controller tích hợp
+## 15. Lab: Observing Reconciliation with Built-in Controllers
 
-Bài lab này **không yêu cầu cài CRD/operator mới**, nên phù hợp để học vòng đối soát trước khi triển khai custom controller. Thực hiện trong cluster lab/staging với namespace riêng và quyền phù hợp; không thao tác trên workload production.
+This lab **does not require installing new CRDs/operators**, making it suitable for learning the reconciliation loop before deploying custom controllers. Perform it in a lab/staging cluster with a dedicated namespace and appropriate permissions; never operate on production workloads.
 
-### Phần A — Tạo Deployment mong muốn
+### Part A — Create a Desired Deployment
 
 ~~~bash
 kubectl create namespace reconcile-lab
 ~~~
 
-Lưu manifest dưới tên **reconcile-web.yml** trên máy lab:
+Save the manifest as **reconcile-web.yml** on the lab machine:
 
 ~~~yaml
 apiVersion: apps/v1
@@ -800,7 +800,7 @@ spec:
       targetPort: 80
 ~~~
 
-**Image này chỉ dành cho lab.** Trong môi trường có registry riêng, thay bằng image tương thích và đã được cho phép. Đảm bảo không trùng namespace của nhóm khác.
+**This image is for lab use only.** In environments with private registries, replace it with a compatible, approved image. Ensure no namespace collisions with other teams.
 
 ~~~bash
 kubectl apply -f reconcile-web.yml
@@ -810,9 +810,9 @@ kubectl -n reconcile-lab get endpointslice \
   -l kubernetes.io/service-name=reconcile-web
 ~~~
 
-Ghi lại **spec.replicas=2**, số Pod Ready, ReplicaSet và endpoint được tạo.
+Record **spec.replicas=2**, Ready Pod count, ReplicaSet, and created endpoints.
 
-### Phần B — Quan sát khi một Pod bị xóa
+### Part B — Observe When a Pod Is Deleted
 
 ~~~bash
 kubectl -n reconcile-lab get pods -l app=reconcile-web -o wide
@@ -820,13 +820,13 @@ kubectl -n reconcile-lab delete pod RECONCILE_WEB_POD
 kubectl -n reconcile-lab get pods -l app=reconcile-web -w
 ~~~
 
-Thay **RECONCILE_WEB_POD** bằng một tên Pod thật từ lệnh trước. Đây là thao tác chỉ dành cho **namespace lab** bạn sở hữu.
+Replace **RECONCILE_WEB_POD** with an actual Pod name from the prior command. This operation is strictly for the **lab namespace** you own.
 
-**Kỳ vọng:** ReplicaSet controller quan sát số Pod đã giảm và tạo Pod thay thế để hội tụ về hai replica. Pod mới có UID và có thể có IP/node khác; kubelet khởi tạo container, readiness chuyển sang True khi dịch vụ sẵn sàng.
+**Expected:** The ReplicaSet controller observes the reduced Pod count and creates a replacement Pod to converge back to two replicas. The new Pod has a new UID and possibly a different IP/node; kubelet initializes the container, and readiness turns True once the service is ready.
 
-Ghi rõ **Pod deletion trực tiếp không phải mô phỏng đầy đủ node failure**. Việc tài nguyên được tạo lại phụ thuộc scheduling, image, quota và khả năng kết nối của cluster. Đừng suy ra rằng xóa một Pod thành công chứng minh chịu được mất cả zone.
+Note explicitly that **direct Pod deletion is not a full simulation of node failure**. Recreating resources depends on scheduling, images, quotas, and cluster connectivity. Do not infer that successfully deleting a Pod proves resilience to losing an entire zone.
 
-### Phần C — Thay đổi spec và quan sát generation
+### Part C — Change Spec and Observe Generation
 
 ~~~bash
 kubectl -n reconcile-lab scale deployment/reconcile-web --replicas=3
@@ -836,13 +836,13 @@ kubectl -n reconcile-lab get pods -l app=reconcile-web -o wide
 kubectl -n reconcile-lab describe deployment reconcile-web
 ~~~
 
-So sánh **metadata.generation** và **status.observedGeneration** ngay sau scale và khi Deployment ổn định. Trên cluster nhỏ, controller có thể xử lý nhanh đến mức bạn không kịp nhìn thấy chênh lệch; điều đó không làm sai cơ chế eventual consistency.
+Compare **metadata.generation** and **status.observedGeneration** right after scaling and once the Deployment stabilizes. On small clusters, controllers may act fast enough that you miss the gap; that does not invalidate eventual consistency.
 
-Khi **replicas=3**, cần ba Pod Ready và EndpointSlice phản ánh backend mới khi các Pod đạt điều kiện. Nếu Pod thứ ba Pending, đọc Events và điều kiện scheduler thay vì coi đó là controller hỏng.
+With **replicas=3**, expect three Ready Pods and the EndpointSlice reflecting the new backend once Pods pass checks. If the third Pod is Pending, inspect Events and scheduler conditions rather than blaming the controller.
 
-### Phần D — Quan sát controller xử lý rollout không thành công
+### Part D — Observe Controller Handling a Failing Rollout
 
-Nếu muốn minh họa **spec được tiếp nhận nhưng thực tế chưa hội tụ**, trong lab có thể đặt image **cố ý không tồn tại** để Pod mới gặp lỗi pull. Phải đánh giá giới hạn pull registry và tác động tới Pod lab trước khi thực hiện.
+To demonstrate **spec accepted while actual state has not converged**, in the lab you can set an **intentionally nonexistent** image so the new Pod hits a pull error. Assess registry pull limits and impact on lab Pods before executing.
 
 ~~~bash
 kubectl -n reconcile-lab set image deployment/reconcile-web \
@@ -852,9 +852,9 @@ kubectl -n reconcile-lab describe deployment reconcile-web
 kubectl -n reconcile-lab get events --sort-by=.lastTimestamp
 ~~~
 
-**registry.invalid.example** là hostname ví dụ không được cấu hình; kết quả lỗi có thể là DNS, pull timeout hoặc registry not found. Không có yêu cầu chờ Pod chuyển sang một trạng thái cố định trong thời gian ngắn. Quan sát Deployment generation mới, rollout không hoàn tất và lý do trong Events.
+**registry.invalid.example** is an unconfigured example hostname; failure may be DNS, pull timeout, or registry not found. There is no requirement to wait for Pods to settle into a fixed state in a short window. Observe the new Deployment generation, incomplete rollout, and reasons in Events.
 
-Khôi phục rõ ràng image và số replica trong namespace lab, rồi áp dụng lại manifest để đối chiếu:
+Explicitly restore the image and replica count in the lab namespace, then re-apply the manifest to verify:
 
 ~~~bash
 kubectl -n reconcile-lab set image deployment/reconcile-web \
@@ -865,22 +865,22 @@ kubectl -n reconcile-lab rollout status deployment/reconcile-web
 kubectl -n reconcile-lab get pods -l app=reconcile-web -o wide
 ~~~
 
-**Lưu ý:** Nếu dùng client-side **kubectl apply**, việc áp dụng lại đúng file không phải lúc nào cũng đảo ngược các field đã được đổi bằng **kubectl scale/set image**, vì phép tính patch còn dựa trên last-applied configuration. Vì vậy lab khôi phục tường minh cả image lẫn số replica về **2**, rồi kiểm tra rollout. Nếu có GitOps, các thay đổi trực tiếp chỉ nên dùng trong lab; trên hệ thống thật, GitOps có thể ghi đè những thay đổi ngoài repository.
+**Note:** With client-side **kubectl apply**, re-applying the exact file does not always revert fields changed via **kubectl scale/set image**, because patch computation also relies on last-applied configuration. Hence the lab explicitly restores both image and replica count to **2**, then checks rollout status. In GitOps environments, direct imperative changes belong only in labs; in real systems, GitOps may overwrite out-of-repo changes.
 
-### Phần E — Bài tập thiết kế custom controller (không cài lên cluster)
+### Part E — Custom Controller Design Exercise (Not Installed on Cluster)
 
-Từ ví dụ WebApp, hãy viết pseudocode cho các câu hỏi:
+Using the WebApp example, write pseudocode answering:
 
-1. Làm sao tránh tạo Service mới mỗi lần reconcile?
-2. Khi Deployment con bị xóa nhưng WebApp vẫn tồn tại, controller cần hành động gì?
-3. Khi image không pull được, WebApp.status nên phản ánh Ready, reason và observedGeneration như thế nào?
-4. Khi HPA quản lý replicas của Deployment, cần làm gì để WebApp controller không tranh chấp?
-5. Nếu WebApp quản lý DNS record ngoài cluster, cần finalizer và idempotency key ra sao?
-6. Controller cần RBAC nào để patch WebApp/status nhưng không có quyền đọc mọi Secret?
-7. Nếu cập nhật Service thành công rồi API lỗi, tại sao lượt reconcile sau vẫn phải hội tụ?
-8. Nếu API server trả 409 hoặc 429, chiến lược retry phù hợp là gì?
+1. How do you avoid creating a new Service on every reconcile?
+2. When the child Deployment is deleted while WebApp still exists, what should the controller do?
+3. When the image cannot be pulled, how should WebApp.status reflect Ready, reason, and observedGeneration?
+4. When HPA manages Deployment replicas, what must be done so the WebApp controller does not contend?
+5. If WebApp manages an external DNS record, what finalizer and idempotency key are needed?
+6. What RBAC does the controller need to patch WebApp/status without gaining permission to read all Secrets?
+7. If updating the Service succeeds and then the API errors, why must the next reconcile still converge?
+8. If the API server returns 409 or 429, what is an appropriate retry strategy?
 
-### Phần F — Dọn lab
+### Part F — Lab Cleanup
 
 ~~~bash
 kubectl -n reconcile-lab delete deployment reconcile-web
@@ -888,79 +888,79 @@ kubectl -n reconcile-lab delete service reconcile-web
 kubectl delete namespace reconcile-lab
 ~~~
 
-Chỉ xóa khi namespace **reconcile-lab** do bài lab tạo, đã xác minh không chứa tài nguyên cần giữ. Các lệnh xóa là thay đổi có chủ ý trong môi trường thử nghiệm.
+Delete only when **reconcile-lab** was created for this lab and confirmed to hold no resources worth keeping. Delete commands are intentional changes in the test environment.
 
-## 16. Case study: hai controller khiến replicas dao động
+## 16. Case Study: Two Controllers Causing Replica Oscillation
 
-**Tình huống giả định:** đội platform tự viết WebApp controller. WebApp có **spec.replicas=3** và controller mỗi lượt reconcile đều cập nhật Deployment thành ba replica. Trong khi đó, ứng dụng có HPA với **minReplicas=3**, **maxReplicas=10**, target CPU 60%.
+**Hypothetical scenario:** the platform team writes a custom WebApp controller. WebApp has **spec.replicas=3** and the controller updates the Deployment to three replicas on every reconcile. Meanwhile, the application has an HPA with **minReplicas=3**, **maxReplicas=10**, and 60% target CPU.
 
-Khi traffic tăng, HPA scale Deployment từ 3 lên 7; WebApp controller nhận event, cho rằng trạng thái khác spec và ngay lập tức ép Deployment trở lại 3. HPA lại scale lên. Kết quả:
+When traffic rises, HPA scales the Deployment from 3 to 7; the WebApp controller receives the event, considers actual state different from spec, and immediately forces the Deployment back to 3. HPA scales it up again. Consequences:
 
-- Số Pod lên xuống bất thường; nhiều Pod đang khởi tạo/terminating.
-- Workqueue và số API update tăng, logs chứa nhiều reconcile.
-- p95/p99 latency tăng, CPU quá tải trong lúc số Pod chưa ổn định.
-- Deployment metadata.resourceVersion thay đổi liên tục; đôi lúc xuất hiện Conflict.
-- Hệ thống không thực sự “hội tụ” vì **hai actor có mong muốn mâu thuẫn trên cùng một field**.
+- Pod count fluctuates erratically; many Pods are initializing/terminating.
+- Workqueue and API update counts spike; logs fill with reconciles.
+- p95/p99 latency climbs and CPU overloads while Pod counts remain unstable.
+- Deployment metadata.resourceVersion churns continuously; Conflicts occasionally appear.
+- The system never truly "converges" because **two actors hold conflicting desires for the same field**.
 
-**Giải pháp kiến trúc:**
+**Architectural solution:**
 
-1. Thống nhất API WebApp: **replicas cố định** hoặc **autoscaling config**, không để hai nguồn cùng điều khiển replicas vô điều kiện.
-2. Nếu bật autoscaling, WebApp controller quản lý HPA theo cấu hình mong muốn và không liên tục áp replicas cho Deployment sau khi HPA nhận quyền điều chỉnh.
-3. Rà soát owner/managedFields, điều kiện status và event mapping; đảm bảo controller không tạo hot loop qua status.
-4. Kiểm thử với tải thay đổi, rollout và khi HPA không có metrics; đo latency, số Pod Ready, queue depth và API errors.
-5. Đặt alert khi desired/observed không hội tụ quá thời gian hợp lý hoặc số lượng update bất thường.
+1. Align the WebApp API: either **fixed replicas** or **autoscaling config**, never letting two sources unconditionally drive replicas.
+2. If autoscaling is enabled, have the WebApp controller manage the HPA per desired config and stop continuously enforcing replicas on the Deployment once HPA owns scaling.
+3. Review owner/managedFields, status conditions, and event mappings; ensure the controller does not create a status hot loop.
+4. Test under changing load, rollouts, and missing HPA metrics; measure latency, Ready Pods, queue depth, and API errors.
+5. Alert when desired/observed fails to converge within a reasonable window or update rates spike abnormally.
 
-Trọng tâm của case study là **quyền sở hữu trạng thái mong muốn**: controller tốt không phải controller ghi lại dữ liệu nhiều nhất, mà là controller quản lý đúng phần mình sở hữu và tôn trọng controller khác.
+The lesson of this case study is **ownership of desired state**: a good controller is not the one that writes the most data, but the one that manages what it owns and respects other controllers.
 
-## 17. Sai lầm thường gặp
+## 17. Common Mistakes
 
-| Sai lầm | Hậu quả | Hướng sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Xem reconcile như script chỉ chạy một lần | Event lặp làm tạo resource trùng | Thiết kế idempotent, tên ổn định và ensure đúng ownership |
-| Phụ thuộc nội dung từng WATCH event | Bỏ sót event gộp/cache trễ | Mỗi lượt đọc trạng thái hiện hành và tính diff |
-| Ghi status dù không thay đổi | Hot loop, log flood, API QPS tăng | Patch status khi thật sự đổi |
-| Coi API Create thành công là Pod Ready | Condition báo sai, alert không đáng tin | Quan sát trạng thái thực của child resources |
-| So resourceVersion như timestamp hoặc generation | Suy luận sai về mức tiến triển | Dùng generation/observedGeneration và conditions đúng semantics |
-| Không xử lý 409 Conflict | Lỗi cập nhật liên tục khi nhiều actor sửa | Đọc mới, patch đúng field, retry có backoff |
-| Cho controller tự nhận Service trùng tên | Ghi đè resource của ứng dụng khác | Xác minh owner UID và adoption policy |
-| HPA và custom controller cùng ép replicas | Scale dao động, giảm khả dụng | Phân tách quản lý field và hợp đồng autoscaling |
-| Dùng finalizer nhưng thiếu cleanup retry | Object mắc Terminating lâu | Cleanup idempotent, alert, runbook và recovery |
-| Bỏ finalizer khi chưa xác minh | Rò rỉ cloud resource, quyền hoặc dữ liệu | Điều tra external state, xử lý có phê duyệt |
-| Cấp cluster-admin cho mọi operator | Tăng blast radius và rủi ro bảo mật | RBAC tối thiểu theo resource và namespace |
-| Không watch resource con | WebApp status cũ dù Pod đã Ready | Map child events về owner và enqueue tương ứng |
-| Retry tức thì mọi lỗi | Hot loop khi registry/API lỗi kéo dài | Rate limiting, backoff, condition rõ |
-| Không tính capacity và readiness | Controller tạo Pod nhưng workload chưa phục vụ | Quan sát scheduler, kubelet, Service/EndpointSlice và SLO |
-| Chỉ thử controller với tài nguyên mới tạo | Bỏ sót upgrade, delete, stale cache và retry | Thử lifecycle và failure scenarios trong staging |
-| Cho rằng CRD tự vận hành logic | Resource tồn tại nhưng không tạo workload | Triển khai controller và giám sát tính sẵn sàng |
+| Treating reconcile as a one-shot script | Repeated events create duplicate resources | Idempotent design, stable names, and proper ownership ensures |
+| Relying on individual WATCH event payloads | Missed coalesced events/stale cache | Read current state each pass and compute diff |
+| Writing status even when unchanged | Hot loops, log floods, increased API QPS | Patch status only when actually changed |
+| Treating API Create success as Pod Ready | False conditions, untrustworthy alerts | Observe actual child resource state |
+| Comparing resourceVersion like a timestamp or generation | Wrong conclusions about progress | Use generation/observedGeneration and conditions per semantics |
+| Ignoring 409 Conflict | Continuous update errors under concurrent edits | Re-read latest, patch owned fields, retry with backoff |
+| Auto-adopting a Service with the same name | Overwriting another app's resource | Verify owner UID and adoption policy |
+| HPA and custom controller both enforcing replicas | Replica oscillation, reduced availability | Separate field ownership and autoscaling contracts |
+| Using finalizers without cleanup retries | Objects stuck Terminating for long periods | Idempotent cleanup, alerts, runbooks, and recovery |
+| Deleting finalizers without verifying | Leaked cloud resources, permissions, or data | Inspect external state, intervene with approval |
+| Granting cluster-admin to every operator | Larger blast radius and security risk | Least-privilege RBAC by resource and namespace |
+| Not watching child resources | WebApp status stays stale even when Pods are Ready | Map child events to owner and enqueue accordingly |
+| Retrying every error immediately | Hot loop during prolonged registry/API outages | Rate limiting, backoff, clear conditions |
+| Ignoring capacity and readiness | Controller creates Pods yet workload cannot serve | Monitor scheduler, kubelet, Service/EndpointSlice, and SLOs |
+| Testing controllers only on newly created resources | Misses upgrades, deletes, stale caches, and retries | Test lifecycle and failure scenarios in staging |
+| Assuming CRDs execute logic themselves | Resource exists without creating workloads | Deploy controller and monitor its availability |
 
-## 18. Checklist trước khi đưa controller vào vận hành
+## 18. Checklist Before Operating a Controller in Production
 
-**API và desired state**
+**API and desired state**
 
-- CustomResource có schema, versioning, validation, defaulting và hợp đồng hành vi rõ.
-- Phân biệt spec với status, công bố conditions có **reason/message** và **observedGeneration** đáng tin.
-- Không đặt hai controller cùng quản lý một field mà không có cơ chế phối hợp đã thiết kế.
+- CustomResource has a clear schema, versioning, validation, defaulting, and behavior contract.
+- `spec` and `status` are separated; conditions publish trustworthy **reason/message** and **observedGeneration**.
+- No two controllers manage the same field without a designed coordination mechanism.
 
-**Reconcile và vòng đời**
+**Reconcile and lifecycle**
 
-- Mỗi lượt reconcile an toàn khi chạy lặp, chỉ tạo/sửa resource mình sở hữu.
-- Xử lý NotFound, cache stale, retryable errors, 409 Conflict và API throttling có kiểm soát.
-- Theo dõi resource con, status và sự kiện deletion; không tạo hot loop bằng status update.
-- OwnerReferences, finalizer, external cleanup và ownership được thiết kế theo phạm vi API.
-- Có chiến lược leader election/concurrency khi chạy nhiều replica controller.
+- Every reconcile turn is safe to repeat and only creates/modifies owned resources.
+- Handles NotFound, stale caches, retryable errors, 409 Conflict, and API throttling cleanly.
+- Watches child resources, status, and deletion events; avoids hot loops via status updates.
+- OwnerReferences, finalizers, external cleanup, and ownership match API scope rules.
+- Leader election/concurrency strategy exists when running multiple controller replicas.
 
-**Bảo mật và khả dụng**
+**Security and availability**
 
-- ServiceAccount/RBAC chỉ có quyền cần thiết; secrets/keys và audit được kiểm soát.
-- Có requests/limits, readiness/liveness, PodDisruptionBudget, topology và capacity phù hợp cho controller manager.
-- Quá trình controller down không làm các workload hiện hữu bị thay đổi ngoài ý muốn, và sau khi quay lại controller có thể bắt kịp trạng thái hiện tại.
-- Có backup/restore hoặc chiến lược tái tạo CRD/CR/controller để tránh mất desired state.
+- ServiceAccount/RBAC has only required permissions; secrets/keys and audits are controlled.
+- Appropriate requests/limits, readiness/liveness, PodDisruptionBudget, topology, and capacity for the controller manager.
+- Controller downtime does not unintentionally mutate existing workloads, and upon recovery the controller catches up to current state.
+- Backup/restore or recreation strategy exists for CRDs/CRs/controllers to prevent losing desired state.
 
-**Quan sát và kiểm chứng**
+**Observability and verification**
 
-- Dashboard đo reconciliation errors, duration, queue/backoff, số object chưa hội tụ, finalizer stuck và API errors.
-- Runbook liên kết từ **CustomResource → resource con → Pod/Service → SLI người dùng**.
-- Thử create, update, delete, rollback, HPA interaction, API outage, dependency failure và controller restart trên staging.
-- Xác minh hệ thống hội tụ đúng **trạng thái mong muốn** và chất lượng dịch vụ trước khi đóng sự cố.
+- Dashboards track reconciliation errors, duration, queue/backoff, unconverged objects, stuck finalizers, and API errors.
+- Runbooks link **CustomResource → child resources → Pods/Services → user SLIs**.
+- Create, update, delete, rollback, HPA interaction, API outage, dependency failure, and controller restart tested in staging.
+- Verify the system converges to the **desired state** and service quality before closing incidents.
 
-**Nguyên tắc cốt lõi:** Controller Kubernetes biến **một khai báo mong muốn** thành **quá trình quan sát và điều chỉnh liên tục**. Giá trị của một controller không nằm ở số lệnh nó thực thi, mà ở khả năng hội tụ ổn định, xử lý lặp và lỗi có kiểm soát, tôn trọng quyền sở hữu giữa nhiều thành phần và phản ánh trung thực mức sẵn sàng của dịch vụ.
+**Core principle:** Kubernetes controllers turn **a declaration of intent** into **a continuous process of observation and adjustment**. A controller's value lies not in how many commands it runs, but in its ability to converge reliably, handle repetitions and failures safely, respect ownership across components, and truthfully report service readiness.

@@ -1,49 +1,49 @@
-# Tính toàn vẹn tham chiếu và xử lý bản ghi không còn tồn tại
+# Referential Integrity and Handling Non-Existent Records
 
-Trong chương **Định danh và quan hệ** của mô-đun **DATA_PERSISTENCE_FUNDAMENTALS**, một câu hỏi quan trọng là: **điều gì xảy ra khi bản ghi A đang tham chiếu bản ghi B, nhưng B đã bị xóa, ngừng hoạt động hoặc không thể truy cập?** Ví dụ, đơn hàng tham chiếu khách hàng, dòng đơn tham chiếu đơn hàng, bình luận tham chiếu bài viết và hóa đơn tham chiếu giao dịch thanh toán. Nếu các tham chiếu mất ý nghĩa, ứng dụng Java có thể hiển thị sai, gây lỗi lúc truy vấn, hoặc làm hỏng lịch sử nghiệp vụ.
+Within the **Identity and Relationships** chapter of the **DATA_PERSISTENCE_FUNDAMENTALS** module, an essential question is: **what happens when record A references record B, but B has been deleted, deactivated, or cannot be accessed?** For example, orders reference customers, order lines reference orders, comments reference posts, and invoices reference payment transactions. If references lose meaning, a Java application can display wrong information, fail at query time, or corrupt business history.
 
-Để thiết kế persistence đúng, cần kết hợp **tính toàn vẹn tham chiếu (referential integrity)** ở lược đồ dữ liệu với **quy tắc vòng đời** ở tầng nghiệp vụ. Các cơ chế này liên quan trực tiếp đến khóa, giao dịch, cô lập, đồng thời, truy vấn và chỉ mục; đồng thời ảnh hưởng tới xử lý lỗi kết nối, tiến hóa schema, bảo mật, backup, khôi phục và hiệu năng.
+To design persistence properly, combine **referential integrity** in the data schema with **lifecycle rules** in the business layer. These mechanisms tie directly into keys, transactions, isolation, concurrency, queries, and indexes; they also influence connection error handling, schema evolution, security, backups, recovery, and performance.
 
-**Mục tiêu học tập:**
+**Learning objectives:**
 
-- Phân biệt định danh, quan hệ, khóa ngoại, bản ghi mồ côi và đối tượng không còn khả dụng về mặt nghiệp vụ.
-- Giải thích các hành động `ON DELETE RESTRICT`, `NO ACTION`, `CASCADE`, `SET NULL` và `SET DEFAULT` cùng điều kiện sử dụng.
-- Thiết kế xóa vật lý, xóa mềm, vô hiệu hóa, lưu lịch sử và thay thế quan hệ mà không phá vỡ bất biến.
-- Xử lý tham chiếu không tồn tại trong Java/JDBC và API, kể cả khi có nhiều thao tác ghi đồng thời.
-- Nhận diện giới hạn của khóa ngoại khi các thực thể nằm ở những database hoặc dịch vụ khác nhau; xây dựng cơ chế đối soát.
+- Distinguish identity, relationships, foreign keys, orphan records, and entities that are no longer usable in business terms.
+- Explain `ON DELETE RESTRICT`, `NO ACTION`, `CASCADE`, `SET NULL`, and `SET DEFAULT` along with their conditions of use.
+- Design physical deletion, soft deletion, deactivation, history preservation, and relationship replacement without breaking invariants.
+- Handle missing references in Java/JDBC and APIs, even under concurrent write operations.
+- Recognize the limits of foreign keys when entities live in different databases or services; build reconciliation mechanisms.
 
-## 1. Tham chiếu có ý nghĩa gì?
+## 1. What Does a Reference Mean?
 
-Xét quan hệ:
+Consider the relationships:
 
 ~~~text
-Khách hàng (Customer) 1 ----- N Đơn hàng (Order)
-Đơn hàng  (Order)    1 ----- N Dòng đơn (OrderLine)
+Customer (Customer) 1 ----- N Order (Order)
+Order    (Order)    1 ----- N OrderLine (OrderLine)
 ~~~
 
-Mỗi đơn hàng có `customer_id` và mỗi dòng đơn có `order_id`. **Khóa chính (primary key)** định danh một hàng trong bảng. **Khóa ngoại (foreign key)** là ràng buộc buộc giá trị khóa tham chiếu phải tồn tại ở bảng được tham chiếu, với lưu ý rằng giá trị `NULL` có quy tắc riêng theo định nghĩa ràng buộc.
+Each order has `customer_id`, and each order line has `order_id`. A **primary key** identifies a row in a table. A **foreign key** is a constraint requiring the referencing key value to exist in the referenced table, noting that `NULL` values follow dedicated rules per the constraint definition.
 
-Một khóa ngoại hợp lệ trả lời câu hỏi hẹp: **“giá trị khóa có trỏ tới hàng hợp lệ trong phạm vi database và điều kiện ràng buộc này không?”** Nó chưa trả lời “khách hàng có đang được phép đặt hàng?”, “tài khoản đã bị vô hiệu hóa chưa?”, “đơn hàng có còn được chỉnh sửa không?” hay “người dùng hiện tại có quyền nhìn thấy hàng đó không?”.
+A valid foreign key answers a narrow question: **"does the key value point to a valid row within this database and constraint scope?"** It does not answer "is this customer currently allowed to place orders?", "has the account been deactivated?", "can the order still be edited?", or "is the current user authorized to see that row?".
 
-| Tình huống | Ý nghĩa kỹ thuật | Cần quyết định nghiệp vụ |
+| Situation | Technical Meaning | Business Decision Needed |
 | --- | --- | --- |
-| Khóa ngoại trỏ tới hàng đang tồn tại | Quan hệ có thể hợp lệ về cấu trúc | Hàng đích còn hoạt động, có đúng tenant và được phép sử dụng không? |
-| Khóa ngoại trỏ tới hàng bị xóa vật lý | **Tham chiếu mồ côi (dangling/orphan reference)** nếu không có ràng buộc ngăn chặn | Phục hồi, đổi tham chiếu, giữ snapshot hay xóa dữ liệu phụ thuộc? |
-| Hàng đích còn nhưng `deleted_at` khác `NULL` | Khóa ngoại vẫn có thể hoàn toàn hợp lệ | Có cho dùng lại đối tượng đã xóa mềm hay chỉ hiển thị lịch sử? |
-| Khóa ngoại `NULL` | Quan hệ tùy chọn không có đích được chỉ định | Đây là “chưa gán”, “không biết” hay một trạng thái không hợp lệ? |
-| Dịch vụ đích trả `404` hoặc timeout | Không đủ dữ kiện để khẳng định đã xóa | Phân biệt không tồn tại, không được phép xem và tạm thời không truy cập được |
+| Foreign key points to an existing row | Structurally valid relationship | Is the target row active, in the right tenant, and permitted for use? |
+| Foreign key points to a physically deleted row | **Dangling/orphan reference** if no constraint prevented it | Restore, repoint reference, retain snapshot, or delete dependent data? |
+| Target row exists with non-`NULL` `deleted_at` | Foreign key can still be completely valid | Allow reusing soft-deleted entities, or display for history only? |
+| Foreign key is `NULL` | Optional relationship with no assigned target | Does this mean "unassigned," "unknown," or an invalid state? |
+| Target service returns `404` or times out | Insufficient evidence to conclude deletion | Distinguish non-existent, unauthorized to view, and temporarily unreachable |
 
-**Bản ghi không còn tồn tại** vì thế có ít nhất ba trường hợp cần phân biệt: *xóa thật trong kho dữ liệu*, *không còn sử dụng theo quy tắc nghiệp vụ*, và *không thể quan sát được tại thời điểm đọc*. Cách giải quyết khác nhau đáng kể.
+**A record no longer existing** therefore has at least three distinct cases: *actually deleted from the data store*, *no longer usable under business rules*, and *unobservable at read time*. Solutions differ substantially.
 
-### 1.1. Định danh ổn định và không tái sử dụng
+### 1.1. Stable Identifiers Without Reuse
 
-Không nên dùng tên hiển thị hoặc giá trị có thể đổi như email làm khóa tham chiếu chính chỉ vì chúng “dễ đọc”. Một `customer_id` ổn định giúp quan hệ không đổi khi khách sửa email. Nếu sử dụng khóa tự nhiên, phải đánh giá tính bất biến, tính duy nhất và tác động của đổi khóa.
+Avoid using display names or mutable values like email as primary reference keys merely because they are "human-readable." A stable `customer_id` keeps relationships intact when a customer changes email. If using natural keys, evaluate immutability, uniqueness, and key-change impact.
 
-Định danh đã bị xóa **không nên được tái sử dụng cho thực thể khác**. Nếu ID `C-42` từng thuộc khách A rồi được cấp lại cho khách B, bản ghi lịch sử cũ có thể vô tình trỏ sang người mới, dù khóa ngoại vẫn thỏa về mặt kỹ thuật. Với hệ thống cần lưu vết lâu dài, hãy có chính sách cấp ID, lưu dấu xóa (tombstone) và bảo vệ lịch sử.
+Deleted identifiers **should not be reassigned to other entities**. If ID `C-42` belonged to customer A and is later reissued to customer B, old historical records could accidentally point to the new person even while foreign keys remain technically satisfied. For systems requiring long-term traceability, enforce ID issuance policies, tombstones, and history protection.
 
-## 2. Khóa ngoại bảo vệ toàn vẹn tham chiếu trong database
+## 2. Foreign Keys Protect Referential Integrity in the Database
 
-Ví dụ sau dùng cú pháp **PostgreSQL**. Các tên bảng và quy tắc là minh họa, cần điều chỉnh theo domain thật:
+The example below uses **PostgreSQL** syntax. Table names and rules are illustrative and should be adapted to your real domain:
 
 ~~~sql
 CREATE TABLE customer_account (
@@ -80,44 +80,44 @@ CREATE INDEX idx_purchase_order_customer
     ON purchase_order (customer_id);
 ~~~
 
-Hai quy tắc khác nhau được áp dụng có chủ đích:
+Two distinct rules are applied deliberately:
 
-- Một khách hàng không thể bị xóa vật lý khi còn đơn hàng tham chiếu tới họ: `ON DELETE RESTRICT` chặn thao tác xóa đó.
-- Nếu một đơn hàng **được phép xóa vật lý theo chính sách nghiệp vụ**, các `order_line` của nó được xóa cùng bằng `ON DELETE CASCADE`. Điều này **không** có nghĩa mọi đơn đã xác nhận đều nên được xóa vật lý.
+- A customer cannot be physically deleted while orders still reference them: `ON DELETE RESTRICT` blocks that deletion.
+- If an order **is eligible for physical deletion under business policy**, its `order_line` rows are deleted along with it via `ON DELETE CASCADE`. This does **not** imply confirmed orders should ever be physically deleted.
 
-Khóa ngoại thường được database kiểm tra ngay trong thao tác ghi và có cơ chế khóa/đồng thời để bảo vệ tính toàn vẹn. Nó giúp tránh lỗi kiểu “hai request chạy gần nhau, một bên xóa parent trong khi bên kia tạo child”. Việc kiểm tra tồn tại ở Java trước khi `INSERT` hữu ích để tạo thông báo tốt nhưng **không thay thế được ràng buộc database**.
+Foreign keys are checked by the database during write operations using locking/concurrency controls to protect integrity. This prevents bugs like "two near-simultaneous requests where one deletes the parent while the other creates a child." Pre-checking existence in Java before `INSERT` helps produce friendly error messages, yet **cannot replace database constraints**.
 
-### 2.1. Khóa ngoại và giá trị NULL
+### 2.1. Foreign Keys and NULL Values
 
-Với khóa ngoại một cột thông thường, một giá trị `NULL` thường không bắt buộc khớp với hàng đích. Nhưng nếu quan hệ là bắt buộc, hãy dùng `NOT NULL` như `purchase_order.customer_id`.
+With a single-column foreign key, `NULL` normally does not have to match a target row. When the relationship is mandatory, declare `NOT NULL` as on `purchase_order.customer_id`.
 
-Với khóa ngoại nhiều cột, cách xử lý khi một hoặc nhiều thành phần là `NULL` phụ thuộc chế độ `MATCH` và DBMS. Tránh suy luận rằng mọi tổ hợp có null đều được chấp nhận. Cần kiểm tra ràng buộc cụ thể và áp dụng `NOT NULL` cho những thành phần bắt buộc.
+With multi-column foreign keys, behavior when one or more components are `NULL` depends on the `MATCH` mode and DBMS. Avoid assuming every combination containing nulls is accepted. Verify exact constraint behavior and add `NOT NULL` to mandatory components.
 
-## 3. Chọn hành động khi bản ghi đích bị xóa
+## 3. Choosing an Action When a Target Record Is Deleted
 
-Các hành động khóa ngoại liên quan đến **xóa vật lý** hàng ở bảng được tham chiếu. Chúng không tự xử lý xóa mềm, vô hiệu hóa tài khoản hay xóa trong dịch vụ khác.
+Foreign key actions apply to **physical deletion** of rows in the referenced table. They do not handle soft deletion, account deactivation, or deletions in external services.
 
-| `ON DELETE` | Điều xảy ra khi xóa parent | Khi có thể phù hợp | Điều phải cẩn trọng |
+| `ON DELETE` | What Happens When Deleting Parent | When It Fits | What to Watch Out For |
 | --- | --- | --- | --- |
-| `RESTRICT` | Từ chối xóa nếu còn hàng tham chiếu | Lịch sử đơn hàng phải giữ quan hệ tới khách | Phải có quy trình đóng/ngừng hoạt động thay cho xóa thật |
-| `NO ACTION` | Từ chối nếu ràng buộc không thỏa ở thời điểm kiểm tra | Mặc định an toàn khi không muốn thay đổi child | Ở DB hỗ trợ ràng buộc hoãn, thời điểm kiểm tra có thể khác `RESTRICT` |
-| `CASCADE` | Xóa các child tham chiếu theo hành động của database | Dòng thuộc một aggregate chỉ tồn tại cùng parent | Xóa lan rộng, ảnh hưởng lịch sử và quy định lưu giữ |
-| `SET NULL` | Đặt cột FK ở child thành `NULL` | Quan hệ có thể bỏ gán, như nhân viên phụ trách hiện thời | Cột phải cho phép `NULL`; domain phải hiểu trạng thái không có đích |
-| `SET DEFAULT` | Gán giá trị mặc định cho cột FK của child | Có bản ghi mặc định được quản lý hợp lệ, nếu nghiệp vụ cho phép | Giá trị mặc định vẫn phải thỏa FK; có nguy cơ “đẩy vào tài khoản giả” |
+| `RESTRICT` | Rejects deletion if referencing rows exist | Order history must preserve links to customers | Must provide close/deactivate workflows instead of hard deletes |
+| `NO ACTION` | Rejects if constraint fails at check time | Safe default when child rows shouldn't change | On DBs supporting deferred constraints, check timing can differ from `RESTRICT` |
+| `CASCADE` | Database deletes referencing child rows | Children belong strictly to parent lifecycle and deletion is valid | Can trigger wide deletions across multiple FK levels |
+| `SET NULL` | Sets child FK column to `NULL` | Relationship can be unassigned, like current support assignee | Column must be nullable; domain must understand untargeted state |
+| `SET DEFAULT` | Sets child FK column to default value | A valid managed default entity exists, if business permits | Default must still satisfy the FK; risk of "dumping into a fake account" |
 
-Trong PostgreSQL, `NO ACTION` có thể được kiểm tra ở cuối transaction nếu constraint được khai báo `DEFERRABLE` và chế độ kiểm tra được hoãn. `RESTRICT` không cho hoãn chính thao tác hạn chế đó theo cơ chế này. Mặc định, kiểm tra thường diễn ra ngay. Không dựa vào khác biệt này nếu chưa kiểm chứng cú pháp và semantics của DBMS đang dùng.
+In PostgreSQL, `NO ACTION` can be checked at transaction end if the constraint is declared `DEFERRABLE` and deferred. `RESTRICT` cannot defer its delete restriction via that mechanism. By default, checks occur immediately. Do not rely on this difference without verifying syntax and semantics on your DBMS.
 
-### 3.1. Tại sao CASCADE phải được thiết kế thận trọng?
+### 3.1. Why Must CASCADE Be Designed Carefully?
 
-Giả sử `Customer → Order → Payment` đều có `ON DELETE CASCADE`. Một lệnh xóa customer có thể làm mất toàn bộ chứng từ thanh toán, dữ liệu cần đối soát và lịch sử nghiệp vụ. Điều đó có thể trái với quy định kế toán và khiến việc khôi phục khó khăn.
+Suppose `Customer → Order → Payment` all use `ON DELETE CASCADE`. A single delete-customer command could wipe out payment records, reconciliation data, and business history. That can violate accounting rules and complicate recovery.
 
-Ngược lại, dòng đơn nháp hoặc hàng tạm chỉ có ý nghĩa khi parent còn tồn tại có thể phù hợp với cascade, **nếu việc xóa parent là hợp lệ**. Trước khi chọn cascade, hãy đặt câu hỏi “child có ý nghĩa độc lập hay nghĩa vụ lưu giữ riêng không?”.
+Conversely, draft order lines or temporary rows meaningful only while the parent exists may fit cascade, **provided deleting the parent is valid**. Before selecting cascade, ask: "does the child have independent meaning or separate retention obligations?"
 
-Một mẫu an toàn là **chặn hard delete đối với dữ liệu giao dịch cần lưu**, dùng trạng thái `CANCELLED`, `ARCHIVED` hoặc `deleted_at` theo chính sách, còn cascade chỉ dùng cho dữ liệu phụ thuộc thực sự có thể xóa.
+A safe pattern is **blocking hard deletes on transactional records needing retention**, using statuses like `CANCELLED`, `ARCHIVED`, or `deleted_at` per policy, while reserving cascade for dependent data that can genuinely be purged.
 
-### 3.2. Ví dụ SET NULL đúng ngữ nghĩa
+### 3.2. Semantically Sound SET NULL Example
 
-Giả sử đơn hàng có nhân viên phụ trách hiện tại nhưng vẫn tồn tại khi nhân viên nghỉ việc:
+Suppose support tickets track a current assignee yet remain intact when an agent leaves:
 
 ~~~sql
 CREATE TABLE support_agent (
@@ -132,17 +132,17 @@ CREATE TABLE support_assignment (
 );
 ~~~
 
-Khi agent bị xóa vật lý, `assigned_agent_id` trở thành `NULL` và ticket vẫn tồn tại. Nhưng nếu cần biết *ai từng xử lý ticket*, nên lưu nhật ký phân công riêng; giá trị `NULL` sau xóa không cung cấp lịch sử đó.
+When an agent is physically deleted, `assigned_agent_id` becomes `NULL` and the ticket persists. However, if you need to know *who handled the ticket in the past*, keep a separate assignment log; `NULL` after deletion does not retain that history.
 
-## 4. “Không còn tồn tại” trong domain khác với “không còn hàng” trong database
+## 4. "No Longer Exists" in the Domain Differs from "No Row" in the Database
 
-Ba trạng thái xóa/ẩn thường gặp:
+Three common delete/hide states:
 
-1. **Hard delete:** hàng biến mất khỏi bảng; database xử lý ràng buộc FK theo chính sách.
-2. **Soft delete:** hàng còn nguyên, được đánh dấu `deleted_at` hoặc trạng thái `DELETED`; FK vẫn có thể hợp lệ.
-3. **Deactivate/archive:** hàng còn nhưng không được phép dùng trong thao tác mới; có thể vẫn được đọc cho mục đích lịch sử.
+1. **Hard delete:** row disappears from the table; the database applies FK rules.
+2. **Soft delete:** row stays intact, marked with `deleted_at` or status `DELETED`; FKs can remain satisfied.
+3. **Deactivate/archive:** row stays intact, barred from new operations while still readable for history.
 
-Ví dụ:
+Example:
 
 ~~~sql
 UPDATE customer_account
@@ -151,11 +151,11 @@ WHERE customer_id = :customer_id
   AND deleted_at IS NULL;
 ~~~
 
-Lệnh trên không xóa hàng khỏi `customer_account`; mọi `purchase_order.customer_id` trước đó vẫn tham chiếu tới một khóa hợp lệ. **Khóa ngoại không kiểm tra điều kiện `deleted_at IS NULL`.** Do đó, nếu ứng dụng chỉ dùng FK, nó vẫn có thể tạo đơn mới cho khách đã bị vô hiệu hóa.
+This statement does not remove the row from `customer_account`; existing `purchase_order.customer_id` rows still point to a valid key. **Foreign keys do not check `deleted_at IS NULL`.** Therefore, if the application relies solely on FKs, it could still create new orders for a deactivated customer.
 
-### 4.1. Thiết kế quy tắc tham chiếu đến hàng active
+### 4.1. Enforcing References to Active Rows
 
-Một cách kiểm tra trong PostgreSQL là khóa parent **trong cùng transaction** trước khi tạo đơn:
+One approach in PostgreSQL locks the parent **within the same transaction** before creating the order:
 
 ~~~sql
 BEGIN;
@@ -166,20 +166,20 @@ WHERE customer_id = :customer_id
   AND deleted_at IS NULL
 FOR UPDATE;
 
--- Chỉ tiếp tục nếu tìm thấy đúng một hàng.
+-- Proceed only if exactly one row is found.
 INSERT INTO purchase_order(order_id, customer_id, status)
 VALUES (:order_id, :customer_id, 'DRAFT');
 
 COMMIT;
 ~~~
 
-Đoạn mã minh họa **quy tắc điều phối giữa các đường ghi**. Thao tác soft delete phải tuân thủ quy trình khóa/kiểm tra tương thích để không tạo trạng thái nghiệp vụ sai. Nếu chính sách là “không được vô hiệu hóa khách khi còn đơn đang xử lý”, đường soft delete cần khóa customer, kiểm tra đơn liên quan và quyết định chặn hoặc xử lý đơn trong transaction phù hợp. Nếu chính sách cho phép vô hiệu hóa sau khi đơn nháp đã tạo, thứ tự commit cần được hiểu và chấp nhận.
+This snippet demonstrates **coordination across write paths**. Soft-delete flows must follow a compatible lock/check protocol to prevent invalid business states. If policy forbids deactivating a customer with active orders, the soft-delete path locks the customer, checks related orders, and blocks or handles them inside an appropriate transaction. If deactivation is permitted after a draft exists, commit ordering must be understood and accepted.
 
-Không nên tin rằng câu `SELECT deleted_at IS NULL` chạy **trước** transaction sẽ bảo đảm điều kiện tại thời điểm `INSERT`: giữa hai câu lệnh, request khác có thể vô hiệu hóa khách. Một phương án khác là ràng buộc bổ sung, trigger hoặc mô hình trạng thái có thể kiểm tra ngay khi ghi; lựa chọn tùy nghiệp vụ và đặc tính DBMS.
+Do not trust a `SELECT deleted_at IS NULL` run **before** the transaction to preserve that condition at `INSERT` time: between the two statements, another request could deactivate the customer. Alternatives include extra constraints, triggers, or state models verifiable at write time, depending on domain rules and DBMS capabilities.
 
-### 4.2. Khóa ngoại không thay thế kiểm tra tenant và quyền
+### 4.2. Foreign Keys Do Not Replace Tenant and Permission Checks
 
-Trong hệ nhiều khách hàng (multi-tenant), `customer_id` tồn tại vẫn chưa đủ: order của tenant A không được tham chiếu customer thuộc tenant B. Có thể dùng **khóa ngoại ghép** qua `(tenant_id, customer_id)`, cùng khóa duy nhất phù hợp trên bảng parent:
+In multi-tenant systems, mere existence of `customer_id` is insufficient: an order in tenant A must not reference a customer in tenant B. A **composite foreign key** over `(tenant_id, customer_id)` paired with a matching unique key on the parent table can help:
 
 ~~~sql
 CREATE TABLE tenant_customer (
@@ -197,22 +197,22 @@ CREATE TABLE tenant_order (
 );
 ~~~
 
-Ràng buộc này giúp ngăn cross-tenant reference ở tầng dữ liệu. Ứng dụng vẫn phải xác thực `tenant_id` từ danh tính đã kiểm chứng, kiểm tra quyền và giới hạn truy vấn; FK không phải hệ thống phân quyền.
+This constraint prevents cross-tenant references at the data layer. The application must still derive `tenant_id` from a verified identity, check permissions, and scope queries; FKs are not an authorization system.
 
-## 5. Xử lý tham chiếu không tồn tại trong Java/JDBC
+## 5. Handling Non-Existent References in Java/JDBC
 
-Giả sử endpoint tạo đơn nháp nhận `customerId`. Bất kể API đã kiểm tra customer hay chưa, **database vẫn là điểm xác nhận cuối cùng** cho ràng buộc tham chiếu trong cùng kho giao dịch.
+Suppose a create-draft-order endpoint receives `customerId`. Regardless of whether the API pre-checked the customer, **the database remains the final verifier** for referential constraints within the same transactional store.
 
-### 5.1. Câu INSERT để database bảo vệ khóa ngoại
+### 5.1. Letting the Database Enforce the Foreign Key on INSERT
 
 ~~~sql
 INSERT INTO purchase_order(order_id, customer_id, status)
 VALUES (:order_id, :customer_id, 'DRAFT');
 ~~~
 
-Khi `customer_id` không tồn tại, PostgreSQL thông thường báo **SQLSTATE `23503` (foreign_key_violation)**. Khi đơn hàng trùng `order_id`, nó thường báo `23505` (unique_violation). API không nên gộp mọi `SQLException` thành “khách hàng không tồn tại”: lỗi kết nối, timeout hoặc lỗi khác có nguyên nhân và cách retry khác nhau.
+When `customer_id` does not exist, PostgreSQL normally raises **SQLSTATE `23503` (foreign_key_violation)**. When an order duplicates `order_id`, it normally raises `23505` (unique_violation). APIs must not lump every `SQLException` into "customer does not exist": connection errors, timeouts, and other failures have distinct causes and retry behaviors.
 
-### 5.2. Ví dụ JDBC quản lý transaction
+### 5.2. JDBC Example Managing Transactions
 
 ~~~java
 import java.sql.Connection;
@@ -258,67 +258,67 @@ public final class OrderWriter {
 }
 ~~~
 
-Lớp trên minh họa **lưu một đơn nháp có khóa ngoại**. Tầng ứng dụng cần kiểm tra xác thực, quyền, tenant, trạng thái active và quy tắc tạo đơn trước khi gọi; đó là phần chưa được thực hiện trong ví dụ. Nếu cần gộp thêm dòng đơn, outbox hoặc audit, các thao tác đó phải nằm trong cùng transaction phù hợp.
+This class demonstrates **saving a draft order protected by a foreign key**. The application layer must verify authentication, permissions, tenant scope, active status, and order-creation rules prior to calling it; those checks are omitted here. If order lines, outbox entries, or audit records must be added atomically, include them in the same transaction.
 
-Ở ranh giới HTTP, có thể ánh xạ lỗi theo hợp đồng:
+At the HTTP boundary, map errors consistently with your API contract:
 
-| Trường hợp | Cách trả lời thường phù hợp |
+| Case | Usually Appropriate Response |
 | --- | --- |
-| ID đích sai định dạng | `400 Bad Request` với thông báo kiểu dữ liệu |
-| ID đích không tồn tại hoặc không khả dụng theo quy tắc input | `404 Not Found` hoặc `422 Unprocessable Content` tùy ngữ nghĩa API; tránh lộ dữ liệu không được phép xem |
-| Quan hệ xung đột với trạng thái hiện tại | `409 Conflict` khi hợp đồng biểu diễn được xung đột |
-| Resource đã được xóa vĩnh viễn và API có thể xác nhận an toàn | `410 Gone` chỉ khi biết chắc và chủ động công bố trạng thái đó |
-| Database tạm thời không truy cập được | Lỗi phía server có thể retry theo chính sách, không báo nhầm thành `404` |
+| Malformed target ID | `400 Bad Request` with type/format details |
+| Target ID does not exist or is unavailable per input rules | `404 Not Found` or `422 Unprocessable Content` depending on API semantics; avoid leaking unauthorized existence info |
+| Relationship conflicts with current state | `409 Conflict` when contract expresses conflict |
+| Resource permanently deleted and API safely confirms it | `410 Gone` only when certain and intentionally published |
+| Database temporarily unreachable | Server-side retryable error per policy; never misreport as `404` |
 
-Không bắt buộc mỗi hệ phải chọn cùng mã HTTP. Cần nhất quán với hợp đồng API và bảo mật. **Không thể suy ra “đã xóa” chỉ từ lỗi mạng hoặc việc một cache không tìm thấy dữ liệu.**
+Systems need not all pick identical HTTP codes, provided responses match API contracts and security policies. **Never infer "deleted" solely from network errors or cache misses.**
 
-### 5.3. ORM/JPA: cascade và orphanRemoval không giống hệt FK
+### 5.3. ORM/JPA: cascade and orphanRemoval Are Not Identical to FKs
 
-Trong JPA/Hibernate, `CascadeType.REMOVE` hoặc `orphanRemoval = true` có thể làm ORM phát lệnh xóa đối tượng liên quan. Đây là **hành vi lifecycle ở tầng ORM**. `ON DELETE CASCADE` là **ràng buộc/hoạt động ở tầng database**. Chúng có thể cùng tồn tại nhưng không nhất thiết phát cùng số lệnh, thứ tự xử lý hay tác động tới cache/lifecycle callback.
+In JPA/Hibernate, `CascadeType.REMOVE` or `orphanRemoval = true` causes the ORM to issue delete statements for related entities. That is **ORM-layer lifecycle behavior**. `ON DELETE CASCADE` is a **database-layer constraint/action**. Both can coexist, yet they do not necessarily emit the same SQL count, execution order, cache behavior, or lifecycle callbacks.
 
-Ví dụ `orphanRemoval = true` trên danh sách `OrderLine` có thể xóa dòng khi ứng dụng bỏ nó khỏi collection được quản lý; điều này chỉ đúng nếu dòng không có vòng đời độc lập. Cần thử các trường hợp xóa trực tiếp bằng SQL, xóa qua ORM và thao tác bulk vì đường nào bỏ qua xử lý của ORM vẫn chịu ràng buộc database.
+For example, `orphanRemoval = true` on an `OrderLine` list deletes a line when removed from the managed collection; this is valid only if lines have no independent lifecycle. Test direct SQL deletes, ORM deletes, and bulk operations, since paths bypassing the ORM still hit database constraints.
 
-Đừng dùng cascade để “hết lỗi FK” nếu chưa hiểu quyền sở hữu và nhu cầu giữ lịch sử của từng quan hệ.
+Never turn on cascade just to "silence FK errors" without understanding ownership and history retention for each relationship.
 
-## 6. Xóa parent và ghi child đồng thời: race condition
+## 6. Deleting Parent and Writing Child Concurrently: Race Conditions
 
-Một lỗi phổ biến:
+A common bug:
 
-1. Request A gọi `SELECT customer_id` và thấy khách tồn tại.
-2. Request B xóa khách.
-3. Request A ghi đơn tham chiếu khách vừa bị xóa.
+1. Request A runs `SELECT customer_id` and sees the customer exists.
+2. Request B deletes the customer.
+3. Request A writes an order referencing the just-deleted customer.
 
-Nếu không có ràng buộc FK, có thể tạo orphan. Nếu có FK hợp lệ, database sẽ phối hợp thao tác và **không cho kết quả commit phá vỡ ràng buộc**. Yêu cầu A có thể bị chặn/chờ rồi thất bại hoặc B không thể xóa, tùy thời điểm, loại thao tác, mức cô lập và DBMS.
+Without an FK constraint, an orphan is created. With an active FK, the database coordinates operations and **prevents any committed state from violating the constraint**. Request A may block/wait and fail, or B may be prevented from deleting, depending on timing, operation type, isolation level, and DBMS.
 
-**Không nên dựa vào kiểm tra tồn tại trước rồi mới ghi để giải quyết đồng thời.** Cần đặt bất biến ở database hoặc một giao thức ghi có thẩm quyền.
+**Never rely on pre-write existence checks to solve concurrency.** Place invariants in the database or an authoritative write protocol.
 
-### 6.1. Trường hợp parent bị xóa mềm
+### 6.1. When the Parent Is Soft-Deleted
 
-Khi B chỉ chạy `UPDATE customer_account SET deleted_at = ...`, FK vẫn được thỏa. Do đó phải thiết kế quy tắc giao dịch và khóa rõ ràng nếu yêu cầu “không tạo đơn mới sau khi tài khoản đã bị vô hiệu hóa” cần được bảo đảm chặt. Ví dụ, cả đường tạo đơn và đường vô hiệu hóa đều khóa hàng customer theo một thứ tự nhất quán; đường vô hiệu hóa kiểm tra các điều kiện liên quan và ghi trạng thái trong cùng transaction.
+When B merely runs `UPDATE customer_account SET deleted_at = ...`, the FK remains satisfied. Consequently, design clear transaction and locking rules if "no new orders after account deactivation" must hold strictly. For example, both order creation and account deactivation lock the customer row in a consistent order; deactivation checks open obligations and records state inside the same transaction.
 
-Khóa hàng có thể gây chờ khi có nhiều thao tác vào cùng customer. Cần đo lock wait, deadlock, throughput, đặt timeout và xây dựng cơ chế retry cho lỗi tạm thời. Không phải cứ tăng isolation level cao nhất là tốt nhất: hãy chọn giải pháp từ bất biến cần bảo vệ và kết quả kiểm thử tranh chấp.
+Row locks can cause wait contention when many operations touch the same customer. Measure lock waits, deadlocks, and throughput; configure timeouts and retry policies for transient errors. Raising isolation to the maximum level is not always best: choose the mechanism based on the specific invariant and contention tests.
 
-### 6.2. Nếu kết nối đứt ngay lúc commit
+### 6.2. When Connection Drops at Commit Time
 
-Tạo đơn có thể đã thành công nhưng client chưa nhận phản hồi. Gửi lại với ID mới có thể tạo đơn trùng dù FK vẫn hoàn toàn hợp lệ. Khóa ngoại **không giải quyết idempotency**. Cần `request_id` ổn định, ràng buộc duy nhất theo nghiệp vụ và tra cứu kết quả cũ trước khi retry.
+Order creation may have succeeded while the client missed the response. Retrying with a new ID can create a duplicate order even though FKs are completely valid. Foreign keys **do not solve idempotency**. Use stable `request_id` values, business uniqueness constraints, and prior-result lookups before retrying.
 
-Tương tự, lỗi xóa sau khi client nhận timeout có thể đã commit. Không tự lặp một chuỗi thao tác bù khi chưa xác định trạng thái. Kết hợp mã yêu cầu, version và audit/outbox để đối soát.
+Similarly, a delete failing with a client timeout may have committed. Never blindly trigger compensating actions before determining actual state. Combine request IDs, versioning, and audit/outbox records to reconcile.
 
-## 7. Bản ghi mồ côi: phát hiện và xử lý dữ liệu đã hỏng
+## 7. Orphan Records: Detecting and Repairing Corrupted Data
 
-Nếu database luôn bật FK đúng, dữ liệu mới không thể vi phạm ràng buộc đó ở trạng thái đã được kiểm tra. Orphan thường xuất hiện trong **dữ liệu cũ chưa có FK**, quá trình import/migration bỏ kiểm tra, hệ không hỗ trợ FK hoặc liên kết qua các database/dịch vụ khác nhau.
+If a database always keeps valid FKs enabled, new data cannot violate them once validated. Orphans typically appear in **legacy data lacking FKs**, imports/migrations that disabled checks, stores lacking FKs, or links spanning separate databases/services.
 
-### 7.1. Tìm tham chiếu đứt bằng truy vấn
+### 7.1. Finding Broken References via Queries
 
 ~~~sql
--- Đơn hàng có customer_id nhưng không tìm thấy hàng customer tương ứng:
+-- Orders with a customer_id that has no matching customer row:
 SELECT o.order_id, o.customer_id
 FROM purchase_order AS o
 LEFT JOIN customer_account AS c
     ON c.customer_id = o.customer_id
 WHERE c.customer_id IS NULL;
 
--- Cách tương đương với NOT EXISTS:
+-- Equivalent using NOT EXISTS:
 SELECT o.order_id, o.customer_id
 FROM purchase_order AS o
 WHERE NOT EXISTS (
@@ -328,7 +328,7 @@ WHERE NOT EXISTS (
 );
 ~~~
 
-Hai truy vấn trên kiểm tra **hàng đích bị thiếu vật lý**. Chúng không nhận diện hàng đã xóa mềm. Đối với trường hợp “có hàng nhưng không còn active”, truy vấn riêng:
+These two queries check for **physically missing target rows**. They do not catch soft-deleted targets. To find "target exists yet is no longer active," query separately:
 
 ~~~sql
 SELECT o.order_id, o.customer_id, c.deleted_at
@@ -338,32 +338,32 @@ JOIN customer_account AS c
 WHERE c.deleted_at IS NOT NULL;
 ~~~
 
-Không được xem mọi đơn trỏ tới khách đã xóa mềm là dữ liệu sai. Đơn lịch sử có thể **phải giữ tham chiếu** để phục vụ đối soát; chỉ việc tạo đơn mới với khách không active mới bị cấm theo một chính sách cụ thể.
+Do not assume every order pointing to a soft-deleted customer is corrupt data. Historical orders may **need to retain the reference** for reconciliation; only creating new orders for inactive customers may be forbidden under a specific policy.
 
-### 7.2. Chọn chiến lược sửa theo ý nghĩa dữ liệu
+### 7.2. Choosing Repair Strategies by Data Meaning
 
-| Loại dữ liệu | Hướng xử lý có thể phù hợp | Điều kiện trước khi sửa |
+| Data Type | Potentially Suitable Repair | Prerequisites Before Fixing |
 | --- | --- | --- |
-| Bản ghi tạm, có thể tái tạo | Xóa orphan hoặc dựng lại từ nguồn | Xác minh không có nghĩa vụ lưu lịch sử |
-| Dữ liệu giao dịch phải giữ | Khôi phục parent từ backup, giữ snapshot lịch sử hoặc chuyển sang quan hệ archive hợp lệ | Có bằng chứng định danh và trạng thái parent gốc |
-| Quan hệ tùy chọn | `SET NULL` hoặc bỏ liên kết | Cho phép về mặt nghiệp vụ và cột nullable |
-| Liên kết nhập sai ID | Ánh xạ lại sang đúng parent | Có quy tắc đối soát đủ chắc; không đoán theo tên giống nhau |
-| Tham chiếu đến dịch vụ ngoài | Retry xác minh, dùng tombstone, cảnh báo hoặc quy trình bù | Phân biệt lỗi mạng với xóa thật |
+| Temporary, regenerable records | Delete orphans or rebuild from source | Verify no history-retention duty exists |
+| Transactional records that must stay | Restore parent from backup, retain historical snapshot, or migrate to valid archive relation | Evidence of original parent identity and state |
+| Optional relationship | `SET NULL` or unlink | Permitted by business rules and column is nullable |
+| Mis-imported ID link | Remap to true parent | Reliable reconciliation rules; never guess by matching names |
+| Reference to external service | Retry verification, use tombstone, alert, or run compensation workflow | Distinguish network error from confirmed deletion |
 
-**Không dùng một lệnh xóa hàng loạt để “dọn sạch orphan” nếu chưa phân loại dữ liệu.** Với hóa đơn, thanh toán và lịch sử thay đổi, xóa orphan có thể xóa luôn chứng cứ cần thiết. Mọi sửa dữ liệu nên có thống kê trước/sau, bản backup/điểm phục hồi phù hợp, log kiểm toán và người sở hữu nghiệp vụ phê duyệt chính sách.
+**Never run a blanket delete to "clean up orphans" without classifying the data first.** For invoices, payments, and audit trails, deleting orphans can destroy essential evidence. Any data repair should include before/after counts, proper backups/restore points, audit logs, and business-owner policy sign-off.
 
-## 8. Thêm ràng buộc FK vào hệ thống đã có dữ liệu
+## 8. Adding FK Constraints to Existing Data
 
-Nếu bảng `purchase_order` đã chứa hàng triệu bản ghi mà trước đây không có FK, việc thêm ràng buộc có thể thất bại vì orphan cũ. Với PostgreSQL, một chiến lược là:
+If `purchase_order` already holds millions of rows without an FK, adding one directly can fail due to legacy orphans. In PostgreSQL, one strategy is:
 
-1. Kiểm kê các liên kết đứt bằng `LEFT JOIN`/`NOT EXISTS`, phân nhóm theo nguồn và thời gian.
-2. Chọn cách sửa cụ thể: khôi phục parent, đặt null ở quan hệ tùy chọn, ánh xạ lại hoặc loại dữ liệu tạm khi được phép.
-3. Tạo chỉ mục hỗ trợ truy vấn/xóa theo `customer_id` trên bảng child, đánh giá ảnh hưởng tới ghi.
-4. Thêm FK bằng `NOT VALID` để **tránh kiểm tra toàn bộ hàng cũ ngay tại thời điểm thêm ràng buộc**.
-5. Sau khi sửa các hàng cũ, chạy `VALIDATE CONSTRAINT`; kiểm tra kết quả và theo dõi lỗi của các đường ghi mới.
+1. Inventory broken links via `LEFT JOIN`/`NOT EXISTS`, grouped by source and timestamp.
+2. Pick specific fixes: restore parents, set optional FKs to null, remap, or purge temporary rows if allowed.
+3. Build an index supporting queries/deletes on `customer_id` in the child table, assessing write impact.
+4. Add the FK with `NOT VALID` to **avoid scanning every existing row at creation time**.
+5. After cleaning legacy rows, run `VALIDATE CONSTRAINT`; verify completion and monitor errors on new write paths.
 
 ~~~sql
--- Ví dụ khi FK chưa tồn tại; không chạy lại trên schema ở phần 2.
+-- Example when FK does not yet exist; do not re-run on section 2's schema.
 ALTER TABLE purchase_order
 ADD CONSTRAINT fk_order_customer
 FOREIGN KEY (customer_id)
@@ -371,126 +371,126 @@ REFERENCES customer_account(customer_id)
 ON DELETE RESTRICT
 NOT VALID;
 
--- Chạy sau khi đã đối soát và sửa dữ liệu lịch sử.
+-- Run after reconciling and cleaning historical data.
 ALTER TABLE purchase_order
 VALIDATE CONSTRAINT fk_order_customer;
 ~~~
 
-`NOT VALID` ở PostgreSQL **không có nghĩa cho phép các thay đổi mới tạo thêm vi phạm**: ràng buộc mới vẫn được áp dụng với những hàng mới/được thay đổi thuộc phạm vi kiểm tra, trong khi các hàng tồn tại trước đó chưa được quét xác minh cho tới khi validate. Chi tiết lock, thời gian chạy và hỗ trợ cú pháp phụ thuộc DBMS/phiên bản; cần lên kế hoạch migration và đo trên dữ liệu đại diện.
+`NOT VALID` in PostgreSQL **does not allow new changes to introduce violations**: the constraint still enforces rules on new/modified rows within scope, while existing historical rows wait until validation. Exact locking, runtime, and syntax support depend on DBMS and version; plan migrations and measure on representative data.
 
-**Chú ý:** ví dụ DDL ở phần 2 đã tạo FK `fk_order_customer`. Các câu trong phần này mô tả *kịch bản một schema cũ chưa có ràng buộc*, không phải bước chạy tiếp trên cùng database đã tạo ở trên.
+**Note:** the DDL in section 2 already created `fk_order_customer`. The statements above illustrate *a legacy schema lacking the constraint*, not subsequent steps to run on the same database created earlier.
 
-### 8.1. Chỉ mục và chi phí kiểm tra FK
+### 8.1. Indexes and FK Check Cost
 
-Ở PostgreSQL, khai báo FK **không tự động tạo index trên cột tham chiếu của bảng child**. Khi xóa hoặc cập nhật khóa parent, DB có thể phải tìm các child liên quan. Index `purchase_order(customer_id)` có thể làm thao tác tìm child nhanh hơn, đồng thời tăng chi phí ghi và dung lượng index. Cần xem query plan, tần suất xóa/cập nhật parent và khối lượng dữ liệu để lựa chọn.
+In PostgreSQL, declaring an FK **does not automatically create an index on the child table's referencing column**. When deleting or updating a parent key, the DB may need to find related child rows. An index `purchase_order(customer_id)` can speed up finding children while increasing write overhead and index storage. Inspect query plans, parent delete/update frequency, and data volume before deciding.
 
-Khóa chính/unique ở phía parent phải có ràng buộc phù hợp cho đích tham chiếu. Với FK ghép, kiểu dữ liệu và thứ tự cột index cũng quan trọng. Đừng thêm index bằng công thức bất biến cho mọi hệ quản trị.
+The parent's primary/unique key must match the referenced target. With composite FKs, data types and index column order also matter. Never apply a rigid "always index" rule blindly across all DBMSs.
 
-## 9. Quan hệ giữa các dịch vụ: khi không có FK chung
+## 9. Cross-Service Relationships: When No Shared FK Exists
 
-Trong hệ thống phân tán, Order có thể dùng một database riêng, Customer dùng một database khác. Khi đó FK của Order DB **không thể trực tiếp bảo vệ hàng Customer ở database khác** như một ràng buộc cục bộ. Một lệnh tạo đơn thường mang `customerId`, nhưng phép gọi API kiểm tra Customer ở thời điểm T không chứng minh Customer vẫn active ở T+1.
+In distributed systems, Order may use its own database while Customer uses another. An FK in Order DB **cannot directly protect Customer rows in a separate database** as a local constraint. An order-creation command carries `customerId`, yet an API call confirming Customer at time T does not prove Customer remains active at T+1.
 
 ~~~mermaid
 flowchart LR
     A["Order Service"] --> OD[("Order DB: customerId")]
-    A -->|"Đọc/command theo hợp đồng"| C["Customer Service"]
+    A -->|"Contracted read / command"| C["Customer Service"]
     C --> CD[("Customer DB")]
     C -->|"CustomerDeactivated + version"| E["Event stream / outbox"]
-    E --> P["Order projection / đối soát"]
+    E --> P["Order projection / reconciliation"]
 ~~~
 
-Khi không có giao dịch chung, cần thiết kế **hợp đồng vòng đời và tính nhất quán**:
+Without shared transactions, design **lifecycle and consistency contracts**:
 
-- **Quyền sở hữu:** Customer quyết định danh tính và trạng thái tài khoản; Order quyết định trạng thái đơn hàng và lưu ID/snapshot cần thiết.
-- **Quy tắc xóa:** Customer có thể từ chối xóa/vô hiệu hóa khi còn nghĩa vụ cần xử lý, hoặc phát sự kiện để Order cập nhật khả năng thao tác mới. Phải xác định cửa sổ trễ được chấp nhận.
-- **Tombstone:** lưu dấu “đã xóa” cùng ID và phiên bản để tránh tái sử dụng hoặc tái xuất hiện từ event cũ; thiết kế retention theo nhu cầu.
-- **Sự kiện đáng tin cậy:** transactional outbox, event ID, version và consumer idempotent giúp phát lại khi lỗi, tránh xóa hoặc ghi đè sai vì sự kiện đến trễ/lặp.
-- **Đối soát:** định kỳ so sánh tham chiếu ở Order với Customer, phân loại khác biệt và có quy trình sửa đã kiểm chứng.
-- **Dữ liệu lịch sử:** Order có thể giữ snapshot tên giao hàng hoặc địa chỉ tại thời điểm đặt, ngay cả khi hồ sơ hiện tại thay đổi; cần chính sách bảo vệ thông tin cá nhân.
+- **Ownership:** Customer owns identity and account status; Order owns order state and stores needed IDs/snapshots.
+- **Deletion rules:** Customer can reject deletion/deactivation while open obligations remain, or emit events so Order updates future eligibility. Define acceptable lag windows.
+- **Tombstones:** keep "deleted" markers with ID and version to prevent ID reuse or resurrection from stale events; set retention accordingly.
+- **Reliable events:** transactional outbox, event IDs, versions, and idempotent consumers allow replay on failures without mis-deleting or overwriting newer data.
+- **Reconciliation:** periodically compare references in Order against Customer, classify discrepancies, and run tested repair workflows.
+- **Historical data:** Order can keep snapshots of shipping name or address from order time even if the live profile changes; enforce personal-data protection policies.
 
-Nếu bất biến “không tạo đơn sau khi Customer bị vô hiệu hóa” cần được bảo đảm **mạnh và tức thời**, một luồng sự kiện bất đồng bộ đơn giản chưa đủ. Có thể cần đổi ranh giới sở hữu, dùng một dịch vụ chấp nhận command có thẩm quyền, đặt lock/lease/phê duyệt trong quy trình thống nhất hoặc thiết kế giao thức phân tán rõ ràng. Các phương án có đánh đổi độ trễ và khả dụng; đừng hứa tính nhất quán mạnh chỉ vì “đã gọi API kiểm tra”.
+If the invariant "never create orders after Customer is deactivated" requires **strong, immediate** guarantees, simple async events are insufficient. You may need to adjust ownership boundaries, route through an authoritative command service, use locks/leases/approvals in a unified workflow, or design an explicit distributed protocol. Each option trades off latency and availability; never promise strong consistency merely because "we called a check API."
 
-### 9.1. Không nhầm lỗi quan sát với lỗi toàn vẹn
+### 9.1. Do Not Confuse Observation Errors with Integrity Errors
 
-Khi Customer Service timeout, Order Service **không biết** Customer còn tồn tại hay đã bị xóa. Cần phân biệt:
+When Customer Service times out, Order Service **does not know** whether the Customer still exists or was deleted. Distinguish:
 
-- `404` có ngữ nghĩa được tài liệu hóa trong hợp đồng: không tìm thấy ở phạm vi được phép quan sát.
-- `403` hoặc việc cố tình trả `404` để tránh lộ thông tin: không được phép truy cập.
-- Timeout/5xx: trạng thái tạm thời không xác định; có thể dùng retry/backoff hoặc đưa yêu cầu vào trạng thái chờ theo chính sách.
-- Sự kiện `CustomerDeleted` đã xác thực, có version phù hợp: dữ kiện cụ thể về vòng đời của đối tượng.
+- Documented `404` in contract: not found within observable scope.
+- `403` or deliberate `404` to hide existence: unauthorized access.
+- Timeout/5xx: temporarily unknown state; retry with backoff or place the request in a pending state per policy.
+- Verified `CustomerDeleted` event with appropriate version: concrete lifecycle fact.
 
-Không tự tạo parent giả từ tên hoặc email khi dịch vụ đích không phản hồi, vì điều đó có thể phá vỡ định danh và quyền sở hữu dữ liệu.
+Never fabricate a placeholder parent from name or email when the target service fails to respond, as that breaks identity and data ownership.
 
-## 10. Bảo mật, lưu giữ và khôi phục quan hệ
+## 10. Security, Retention, and Relationship Recovery
 
-Tính toàn vẹn tham chiếu còn liên quan đến **quyền truy cập và nghĩa vụ lưu trữ**:
+Referential integrity also ties into **access control and retention duties**:
 
-1. **Quyền xóa:** chỉ chủ sở hữu nghiệp vụ hoặc vai trò được cấp quyền mới có thể xóa/vô hiệu hóa. Lệnh xóa cần kiểm tra tenant và trạng thái, không chỉ có ID.
-2. **Lịch sử bắt buộc:** một số dữ liệu giao dịch phải được giữ để đối soát; chọn soft delete, ẩn thông tin định danh hoặc snapshot theo nghĩa vụ thực tế. Không áp dụng cascade lên lịch sử cần giữ.
-3. **Dữ liệu cá nhân:** xóa hoặc ẩn thông tin phải xét cả bảng child, audit, bản sao, cache và backup; một FK hợp lệ không chứng minh yêu cầu xóa dữ liệu đã được thực hiện đầy đủ.
-4. **Audit:** ghi actor, request ID, lý do, thời điểm và kết quả của thao tác xóa hoặc đổi quan hệ; log được bảo vệ để phục vụ điều tra.
-5. **Backup/restore:** nếu phục hồi database parent về thời điểm khác với database child, có thể phát sinh tham chiếu lệch. Cần kế hoạch phục hồi nhất quán, đối soát FK và sự kiện ngoài hệ.
-6. **Migration:** không được xóa parent trong lúc đổi schema khi còn child chưa chuyển đổi; dùng kế hoạch mở rộng, di chuyển và thu hẹp với khả năng rollback.
+1. **Deletion permissions:** only the business owner or authorized roles may delete/deactivate. Delete commands must check tenant and state, not just IDs.
+2. **Mandatory history:** some transaction data must be kept for reconciliation; use soft delete, anonymization, or snapshots per real obligations. Never cascade-delete required history.
+3. **Personal data:** erasure or masking must account for child tables, audits, replicas, caches, and backups; a valid FK does not prove erasure compliance was completed.
+4. **Auditing:** record actor, request ID, reason, timestamp, and outcome of deletions or relationship changes; protect logs for investigation.
+5. **Backup/restore:** restoring the parent DB to a different point in time than the child DB creates skewed references. Maintain coordinated restore points and reconcile FKs and external events.
+6. **Migrations:** never drop parent tables/rows during schema evolution while child tables still rely on them; use expand–migrate–contract plans with rollback.
 
-Trong hệ thống dùng soft delete, nhiều truy vấn đọc sẽ lọc `deleted_at IS NULL`. Tuy nhiên, API xem đơn hàng lịch sử có thể cần JOIN được customer đã xóa mềm để giải thích giao dịch. Cần thiết kế **view/DTO khác nhau cho luồng hiện tại và luồng lịch sử**, áp dụng quyền và chính sách ẩn thông tin phù hợp.
+In soft-delete systems, most read queries filter `deleted_at IS NULL`. Yet historical order APIs may still need to JOIN a soft-deleted customer to explain a transaction. Design **distinct views/DTOs for live versus historical flows**, applying proper permissions and masking policies.
 
-## 11. Tình huống thực hành: tài khoản bị vô hiệu hóa khi đang đặt hàng
+## 11. Practical Scenario: Account Deactivated Mid-Order
 
-Giả sử hệ thống có:
+Suppose a system has:
 
-- `Customer` lưu `customer_id`, `deleted_at`.
-- `Order` lưu `order_id`, `customer_id`, `status`.
-- `OrderLine` lưu các dòng hàng của đơn.
-- API đặt hàng và API vô hiệu hóa tài khoản cùng truy cập database giao dịch.
+- `Customer` storing `customer_id`, `deleted_at`.
+- `Order` storing `order_id`, `customer_id`, `status`.
+- `OrderLine` storing order lines.
+- Both order-placement APIs and account-deactivation APIs access the transactional database.
 
-Hai request xảy ra gần nhau:
+Two requests arrive close together:
 
-1. Request A bắt đầu tạo đơn nháp cho customer `C-17`.
-2. Request B được gửi để vô hiệu hóa `C-17`.
-3. A và B có thể tranh chấp cùng lúc; hệ thống phải chọn quy tắc nghiệp vụ rõ ràng.
+1. Request A starts creating a draft order for customer `C-17`.
+2. Request B arrives to deactivate `C-17`.
+3. A and B can race concurrently; the system must enforce a clear business rule.
 
-**Câu hỏi:**
+**Questions:**
 
-- FK `Order.customer_id → Customer.customer_id` có tự ngăn đơn mới tham chiếu customer đã soft delete không?
-- Nếu A đã `SELECT deleted_at IS NULL` trước transaction, B có thể vô hiệu hóa khách trước khi A ghi đơn không?
-- Khi xóa vật lý customer còn đơn, `RESTRICT` khác `CASCADE` ra sao và chính sách nào phù hợp với lịch sử giao dịch?
-- Nếu A mất kết nối ở thời điểm commit rồi thử lại, FK có ngăn đơn trùng không?
-- Nếu Customer và Order ở hai database riêng, cần bổ sung những cơ chế nào?
+- Does FK `Order.customer_id → Customer.customer_id` prevent new orders from referencing a soft-deleted customer?
+- If A ran `SELECT deleted_at IS NULL` before starting its transaction, could B deactivate the customer before A writes the order?
+- When physically deleting a customer with orders, how does `RESTRICT` differ from `CASCADE`, and which policy fits transaction history?
+- If A loses its connection right at commit and retries, does the FK prevent duplicate orders?
+- If Customer and Order sit in separate databases, what mechanisms must be added?
 
-**Hướng giải tham khảo:**
+**Reference solutions:**
 
-1. FK chỉ bảo vệ *sự tồn tại của hàng*, không kiểm tra `deleted_at`. Cần điều kiện nghiệp vụ tại đường ghi.
-2. Chọn quy tắc tuyến tính hóa: ví dụ A và B đều khóa customer trong transaction. Nếu A khóa và tạo đơn trước, sau đó B phải đánh giá các đơn đang hoạt động theo chính sách trước khi vô hiệu hóa. Nếu B vô hiệu hóa trước, A không được tạo đơn mới.
-3. Với lịch sử đơn quan trọng, ưu tiên chặn hard delete hoặc lưu trạng thái/ẩn thông tin theo yêu cầu. Không dùng cascade toàn hệ chỉ để làm lệnh DELETE chạy thành công.
-4. Dùng request ID duy nhất cho thao tác tạo đơn, trả lại kết quả cũ khi retry. FK ngăn orphan nhưng không ngăn trùng thao tác.
-5. Với nhiều service, cần hợp đồng vòng đời, event đã commit, xử lý idempotent, tombstone, đối soát và chấp nhận rõ giới hạn nhất quán. Nếu yêu cầu tức thời, phải bổ sung cơ chế điều phối mạnh hơn.
+1. FKs enforce *row existence*, not `deleted_at`. Business conditions are needed on the write path.
+2. Pick a linearizable rule: e.g., both A and B lock the customer row inside their transactions. If A locks and creates first, B evaluates active orders per policy before deactivating. If B deactivates first, A cannot create a new order.
+3. For critical order history, block hard deletes or use status/anonymization as required. Never add system-wide cascade just to make DELETE succeed.
+4. Use a unique request ID for order creation and return the prior result on retry. FKs prevent orphans, not duplicate operations.
+5. Across multiple services, define lifecycle contracts, committed events, idempotent handling, tombstones, reconciliation, and explicit consistency bounds. If immediacy is mandatory, add stronger coordination.
 
-### 11.1. Bộ ca kiểm thử thiết yếu
+### 11.1. Essential Test Cases
 
-| Ca kiểm thử | Kết quả mong đợi |
+| Test Case | Expected Outcome |
 | --- | --- |
-| Thêm đơn với `customer_id` không tồn tại | Database từ chối theo FK; API trả lỗi phù hợp |
-| Xóa vật lý customer còn đơn khi FK `RESTRICT` | Xóa thất bại; child và parent giữ nguyên |
-| Xóa đơn nháp được cho phép và có `ON DELETE CASCADE` ở order_line | Các dòng phụ thuộc bị xóa trong cùng thao tác database |
-| Vô hiệu hóa customer nhưng hàng vẫn còn | FK không báo lỗi; đường tạo đơn mới phải áp dụng quy tắc active |
-| Hai giao dịch đồng thời tạo đơn/vô hiệu hóa customer | Không xuất hiện trạng thái vi phạm bất biến đã công bố |
-| Mất kết nối ngay tại commit và gửi lại request | Không tạo hai tác động cho cùng request ID |
-| Nhập dữ liệu cũ có orphan trước khi bổ sung FK | Migration phát hiện, phân loại và giải quyết trước `VALIDATE CONSTRAINT` |
-| Khôi phục database hoặc replay sự kiện | Không mất quan hệ hợp lệ; chênh lệch được phát hiện và đối soát |
+| Insert order with non-existent `customer_id` | Database rejects via FK; API returns appropriate error |
+| Hard-delete customer with orders when FK is `RESTRICT` | Delete fails; child and parent remain untouched |
+| Delete eligible draft order with `ON DELETE CASCADE` on order_line | Dependent lines deleted in the same DB operation |
+| Deactivate customer while row remains | FK raises no error; new-order path enforces active rule |
+| Concurrent order creation and customer deactivation | No committed state violates the published invariant |
+| Connection lost at commit followed by retry | Does not produce two effects for the same request ID |
+| Import legacy data containing orphans before adding FK | Migration detects, classifies, and resolves before `VALIDATE CONSTRAINT` |
+| Database restore or event replay | Valid relationships preserved; discrepancies detected and reconciled |
 
-## 12. Checklist khi thiết kế quan hệ dữ liệu
+## 12. Checklist When Designing Data Relationships
 
-- [ ] Xác định khóa định danh ổn định, tính duy nhất và chính sách không tái sử dụng ID.
-- [ ] Phân biệt quan hệ bắt buộc với tùy chọn; `NULL` mang ngữ nghĩa được mô tả.
-- [ ] Dùng FK và ràng buộc phù hợp cho các quan hệ trong cùng database giao dịch.
-- [ ] Chọn `RESTRICT`/`NO ACTION`/`CASCADE`/`SET NULL`/`SET DEFAULT` theo vòng đời nghiệp vụ.
-- [ ] Xác định rõ khi nào được hard delete, soft delete, archive hoặc vô hiệu hóa.
-- [ ] Bảo vệ quy tắc tham chiếu tới đối tượng active, tenant và quyền truy cập trong đường ghi.
-- [ ] Có cơ chế đồng thời phù hợp khi tạo child và xóa/vô hiệu hóa parent.
-- [ ] API phân biệt không tồn tại, không được phép xem, đã xóa và lỗi mạng.
-- [ ] Mọi retry có thể gây tác động lặp đều có request ID/idempotency phù hợp.
-- [ ] Có truy vấn tìm orphan, công cụ đối soát và migration thêm FK cho dữ liệu cũ.
-- [ ] Với nhiều service, đã định nghĩa hợp đồng vòng đời, tombstone, độ trễ đồng bộ và xử lý sự kiện.
-- [ ] Có audit, bảo mật, kiểm thử phục hồi và kế hoạch giữ lịch sử đúng quy định.
+- [ ] Define stable identifying keys, uniqueness rules, and non-reuse ID policies.
+- [ ] Separate mandatory vs. optional relationships; document the meaning of `NULL`.
+- [ ] Use FKs and appropriate constraints for relationships inside the same transactional database.
+- [ ] Select `RESTRICT`/`NO ACTION`/`CASCADE`/`SET NULL`/`SET DEFAULT` according to business lifecycle.
+- [ ] Specify when hard delete, soft delete, archive, or deactivation is permitted.
+- [ ] Enforce active-target, tenant, and access-permission rules on write paths.
+- [ ] Implement concurrency coordination when creating children while deleting/deactivating parents.
+- [ ] Make APIs distinguish non-existent, unauthorized, deleted, and network failure.
+- [ ] Protect all retryable mutating calls with appropriate request IDs / idempotency.
+- [ ] Maintain orphan-detection queries, reconciliation tools, and FK-addition migrations for legacy data.
+- [ ] Across services, define lifecycle contracts, tombstones, sync latency tolerances, and event handling.
+- [ ] Maintain audits, security checks, restore tests, and compliant history retention plans.
 
-**Ghi nhớ:** Khóa ngoại giúp dữ liệu tham chiếu **không trỏ đến hàng không tồn tại về mặt cấu trúc** trong phạm vi database mà ràng buộc bảo vệ. Nhưng **sự tồn tại của hàng không đồng nghĩa với trạng thái nghiệp vụ hợp lệ**. Thiết kế persistence Java đúng cần phối hợp định danh ổn định, hành động xóa có chủ đích, giao dịch và kiểm soát đồng thời, xử lý retry, quyền sở hữu dữ liệu cùng cơ chế đối soát khi quan hệ vượt qua ranh giới của một database.
+**Remember:** Foreign keys keep references **from pointing to structurally non-existent rows** within the database scope enforced by the constraint. Yet **row existence does not equal valid business state**. Proper Java persistence design coordinates stable identifiers, deliberate delete actions, transactions and concurrency control, retry handling, data ownership, and reconciliation when relationships cross database boundaries.

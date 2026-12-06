@@ -1,24 +1,24 @@
-# Chọn ánh xạ chỉ đọc thay vì cố biến mọi nguồn dữ liệu thành thực thể có thể sửa
+# Choosing Read-Only Mappings Instead of Forcing Every Data Source into Editable Entities
 
-Không phải dữ liệu nào ứng dụng đọc được cũng nên được ánh xạ thành một entity có thể `persist`, thay đổi và `remove`. Trong hệ thống sử dụng Hibernate, có những nguồn dữ liệu được thiết kế **chỉ để truy vấn**: database view, kết quả tổng hợp từ nhiều bảng, bảng báo cáo, dữ liệu từ hệ thống legacy, materialized view hoặc một truy vấn chuyên phục vụ màn hình thống kê.
+Not all data an application reads should be mapped as an entity capable of `persist`, mutation, and `remove`. In Hibernate-based systems, some data sources are designed **solely for querying**: database views, multi-table aggregations, reporting tables, legacy feeds, materialized views, or specialized queries powering analytics screens.
 
-Cố biến mọi nguồn như vậy thành entity có khả năng ghi thường dẫn tới những câu hỏi không có câu trả lời tốt: sửa trường tổng doanh thu thì phải cập nhật đơn hàng nào; xóa một dòng thống kê có nghĩa là xóa khách hàng hay đơn hàng; một hàng kết quả join có ID nào ổn định; thay đổi một giá trị được tính toán sẽ đi vào bảng nào?
+Trying to turn every such source into a writable entity usually leads to questions with no good answers: when someone edits total revenue, which order gets updated; does deleting a summary row delete customers or orders; what stable ID does a joined result row have; which table receives a modified computed value?
 
-Hibernate cung cấp nhiều cách biểu diễn **mô hình đọc** mà không ép mọi kết quả thành mô hình ghi. Những lựa chọn thường gặp là:
+Hibernate offers multiple ways to represent **read models** without forcing every query result into a write model. Common choices include:
 
-- **DTO/projection**: trả kết quả truy vấn trực tiếp thành dữ liệu cho một use case, không đưa đối tượng vào persistence context dưới dạng managed entity.
-- **`@Immutable` trên entity**: ánh xạ một bảng/view có identity ổn định thành entity được Hibernate xem là không cập nhật trạng thái.
-- **`@Subselect` kết hợp `@Immutable`**: ánh xạ kết quả một biểu thức SQL được xác định sẵn thành entity chỉ đọc theo cơ chế riêng của Hibernate.
-- **Trường chỉ đọc** như `@Formula` hoặc `@Column(insertable = false, updatable = false)`: khi chỉ một phần của entity được tính toán hoặc sở hữu bởi database.
-- **Chế độ đọc của Session/transaction**: tối ưu việc tải dữ liệu trong một lần làm việc, nhưng không thay thế chính sách bất biến của mapping và quyền trên database.
+- **DTO/projection**: returning query results directly as data for a use case without placing objects into the persistence context as managed entities.
+- **`@Immutable` on an entity**: mapping a table or view with stable identity as an entity whose scalar state Hibernate does not update.
+- **`@Subselect` combined with `@Immutable`**: mapping the result of a predefined SQL expression as a read-only entity using Hibernate's specific mechanism.
+- **Read-only fields** such as `@Formula` or `@Column(insertable = false, updatable = false)`: when only part of an entity is computed or owned by the database.
+- **Session/transaction read-only modes**: optimizing data loading within a unit of work, without replacing mapping immutability policies and database privileges.
 
-Mục tiêu là **chọn mức ánh xạ tương ứng với khả năng và ý nghĩa của nguồn dữ liệu**. Bài học này giải thích khi nào dùng từng cách, các ví dụ Hibernate 6+/Jakarta Persistence, giới hạn về định danh, lifecycle, đồng bộ dữ liệu, hiệu năng và bảo vệ dữ liệu.
+The goal is **choosing the mapping level matching the source's capabilities and semantics**. This lesson explains when to use each option, Hibernate 6+/Jakarta Persistence examples, identity limits, lifecycles, data synchronization, performance, and data protection.
 
-## 1. Phân biệt mô hình ghi và mô hình đọc
+## 1. Distinguishing Write Models from Read Models
 
-### 1.1. Mô hình ghi thể hiện hành vi nghiệp vụ
+### 1.1. Write Models Express Business Behavior
 
-Ví dụ một `PurchaseOrder` được quản lý bởi Hibernate:
+Example of a `PurchaseOrder` managed by Hibernate:
 
 ```java
 @Entity
@@ -48,20 +48,20 @@ public class PurchaseOrder {
 }
 ```
 
-Ở đây, object có **danh tính**, vòng đời, quy tắc chuyển trạng thái và các thay đổi có ý nghĩa trên bản ghi database. Hibernate có thể theo dõi managed entity, kiểm tra version và sinh SQL update khi flush.
+Here, the object has **identity**, lifecycle, state-transition rules, and meaningful database record mutations. Hibernate tracks the managed entity, checks versions, and emits SQL updates on flush.
 
-### 1.2. Mô hình đọc thể hiện thông tin cho một câu hỏi
+### 1.2. Read Models Express Information for a Query
 
-Giả sử màn hình quản trị hiển thị:
+Suppose an admin screen displays:
 
-| Khách hàng | Số đơn | Tổng giá trị | Đơn gần nhất |
+| Customer | Orders | Total Value | Latest Order |
 |---|---:|---:|---|
-| Khách A | 12 | 4.500.000 | 2026-10-30 |
-| Khách B | 7 | 1.200.000 | 2026-11-02 |
+| Customer A | 12 | 4,500,000 | 2026-10-30 |
+| Customer B | 7 | 1,200,000 | 2026-11-02 |
 
-Mỗi dòng là **kết quả tính toán** từ bảng khách hàng và đơn hàng. Không tồn tại một thao tác `updateCustomerOrderSummary(...)` có nghĩa hiển nhiên: đổi số đơn từ 12 thành 13 không chỉ là cập nhật một cột. Muốn thay đổi số đơn cần tạo/hủy đơn hàng qua đúng nghiệp vụ; tổng giá trị phải được tính lại theo dữ liệu nguồn.
+Each row is a **computed result** from customers and orders tables. There is no meaningful `updateCustomerOrderSummary(...)` operation: changing orders from 12 to 13 is not simply updating one column. To change order count, orders must be created or canceled via proper business operations, and total value recalculated from source data.
 
-Vì vậy, mô hình đọc có thể là:
+Thus, the read model can be:
 
 ```java
 public record CustomerOrderSummary(
@@ -72,29 +72,29 @@ public record CustomerOrderSummary(
 ) {}
 ```
 
-`CustomerOrderSummary` chỉ là dữ liệu kết quả. Nó không cần `@Entity`, `@Id`, setter hoặc dirty checking.
+`CustomerOrderSummary` is pure result data. It needs no `@Entity`, `@Id`, setters, or dirty checking.
 
-### 1.3. Nguyên tắc thiết kế
+### 1.3. Design Principle
 
 ```mermaid
 flowchart TD
-    A["Nguồn dữ liệu hoặc use case"] --> B{"Có bản ghi ổn định và<br/>hành vi ghi rõ nghĩa?"}
-    B -- "Có" --> C["Entity ghi được<br/>+ domain methods"]
-    B -- "Không / chỉ đọc" --> D{"Cần Hibernate quản lý identity<br/>và mapping kết quả lặp lại?"}
-    D -- "Không" --> E["DTO / projection"]
-    D -- "Có" --> F{"Có database view/bảng<br/>đọc được với khóa ổn định?"}
-    F -- "Có" --> G["@Entity + @Immutable<br/>ánh xạ view/bảng"]
-    F -- "Không, nhưng có SQL<br/>tĩnh với identity ổn định" --> H["@Subselect + @Immutable"]
-    F -- "Không có identity ổn định" --> E
+    A["Data source or use case"] --> B{"Has stable record and<br/>clear write behavior?"}
+    B -- "Yes" --> C["Writable entity<br/>+ domain methods"]
+    B -- "No / read-only" --> D{"Need Hibernate to manage identity<br/>and reuse result mapping?"}
+    D -- "No" --> E["DTO / projection"]
+    D -- "Yes" --> F{"Readable DB view/table<br/>with stable key?"}
+    F -- "Yes" --> G["@Entity + @Immutable<br/>mapped to view/table"]
+    F -- "No, but static SQL<br/>with stable identity exists" --> H["@Subselect + @Immutable"]
+    F -- "No stable identity" --> E
 ```
 
-Sơ đồ là hướng tư duy, không phải luật bắt buộc. Một kết quả tổng hợp có identity ổn định vẫn thường phù hợp DTO hơn nếu chỉ sử dụng trong một màn hình. Ngược lại, một database view được nhiều truy vấn sử dụng có thể đáng được ánh xạ thành immutable entity.
+The diagram is a guide, not a rigid rule. An aggregated result with stable identity is still often better served by a DTO if used on only one screen. Conversely, a database view queried in many places may warrant mapping as an immutable entity.
 
-## 2. Vì sao “mọi nguồn đều là writable entity” là một giả định nguy hiểm?
+## 2. Why "Every Source Is a Writable Entity" Is a Dangerous Assumption
 
-### 2.1. Không có đích ghi rõ ràng
+### 2.1. No Clear Write Target
 
-Một dòng view tạo bởi:
+A view row produced by:
 
 ```sql
 SELECT
@@ -106,52 +106,52 @@ LEFT JOIN purchase_orders o ON o.customer_id = c.id
 GROUP BY c.id;
 ```
 
-không có phép `UPDATE order_count = 15` hợp lệ về mặt nghiệp vụ. Giá trị tổng hợp xuất phát từ nhiều bản ghi `purchase_orders`. Hibernate không thể tự suy luận cần thêm ba đơn nào hoặc xóa bản ghi nào để đạt được kết quả.
+has no valid business operation `UPDATE order_count = 15`. The aggregated value comes from many `purchase_orders` rows. Hibernate cannot deduce which three orders to add or delete to achieve that total.
 
-### 2.2. Identity của hàng kết quả có thể không ổn định
+### 2.2. Result Row Identity May Be Unstable
 
-Một entity Hibernate được nhận diện bằng **entity type + identifier** trong persistence context. Với query join/tổng hợp, một hàng có thể không tương ứng một khóa chính của bảng gốc:
+A Hibernate entity is identified by **entity type + identifier** in the persistence context. In join/aggregation queries, one row may not correspond to a single base-table primary key:
 
-- Join một-nhiều có thể lặp ID của bản ghi cha trên nhiều hàng.
-- Group by nhiều trường có thể cần **khóa ghép** thay vì một ID đơn.
-- `ROW_NUMBER() OVER (...)` có thể đổi số khi dữ liệu/sắp xếp thay đổi, nên không phải ID bền vững.
-- Dữ liệu từ nhiều hệ thống có thể có ID trùng nhau nhưng thuộc các namespace khác nhau.
+- One-to-many joins repeat the parent's ID across multiple rows.
+- Multi-column grouping may require a **composite key** rather than a single ID.
+- `ROW_NUMBER() OVER (...)` changes numbers as data or sorting shifts, so it is not durable identity.
+- Data merged across systems can have overlapping IDs from different namespaces.
 
-Ép một trường không duy nhất vào `@Id` sẽ khiến Hibernate xem những hàng khác nhau là **cùng một entity** và có thể trả về nội dung bất ngờ khi tái sử dụng object đã managed.
+Forcing a non-unique field into `@Id` causes Hibernate to treat distinct rows as **the same entity**, returning surprising data when reusing managed instances.
 
-### 2.3. Dirty checking tạo nghĩa ghi không mong muốn
+### 2.3. Dirty Checking Creates Unwanted Write Semantics
 
-Một managed writable entity có thể được Hibernate kiểm tra thay đổi khi flush. Nếu lập trình viên sửa getter/setter trên object biểu diễn view, Hibernate có thể thử sinh SQL `UPDATE` hướng tới view/bảng không cho phép cập nhật. Lỗi có thể chỉ xuất hiện ở cuối transaction, xa nơi code sửa object.
+A managed writable entity is checked for changes on flush. If a developer calls a setter on an object representing a view, Hibernate may try emitting a SQL `UPDATE` against a non-updatable view/table. The error may surface only at transaction end, far from where the code mutated the object.
 
-### 2.4. Chia sẻ cùng object không có nghĩa dữ liệu nguồn cập nhật tức thời
+### 2.4. Sharing One Object Does Not Mean Underlying Data Updates Instantly
 
-Kể cả mapped entity chỉ đọc, Hibernate vẫn có **first-level cache** trong persistence context. Đọc lại ID đã managed không bảo đảm tải lại SQL. View được tính lại trên DB mỗi lần truy vấn nhưng managed entity trong Session vẫn có thể giữ snapshot cũ.
+Even for mapped read-only entities, Hibernate still maintains a **first-level cache** in the persistence context. Re-reading an already-managed ID does not guarantee a fresh SQL query. Views recompute on the DB per query, while the managed entity in the Session may still retain an old snapshot.
 
-### 2.5. Xóa hoặc cascade mang nghĩa nguy hiểm
+### 2.5. Deletes or Cascades Carry Hazardous Semantics
 
-Một hàng tổng hợp không nhất thiết có vòng đời độc lập. Nếu code gọi `remove` trên entity được ánh xạ vào view hoặc thiết lập cascade sai, ứng dụng có thể phát sinh SQL không hợp lệ hoặc gây thao tác ngoài dự kiến. Vì vậy, không nên quảng bá các phương thức CRUD đầy đủ cho một nguồn chỉ đọc.
+An aggregated row does not necessarily own an independent lifecycle. Calling `remove` on a view-mapped entity or misconfiguring cascades can emit invalid SQL or cause unintended deletions. Never expose full CRUD methods for a read-only source.
 
-## 3. Các mức “chỉ đọc” không đồng nghĩa nhau
+## 3. Levels of "Read-Only" Are Not Interchangeable
 
-| Kỹ thuật | Áp dụng cho | Điều chủ yếu đạt được | Không tự bảo đảm |
+| Technique | Applies To | Primary Effect Achieved | Does Not Automatically Guarantee |
 |---|---|---|---|
-| DTO/projection | Kết quả một truy vấn | Không là managed entity, không dirty checking cho DTO | Không tự phân quyền, không tự tối ưu query |
-| Hibernate `@Immutable` trên entity | Một entity type | Hibernate không theo dõi update trạng thái scalar của entity như writable entity | Không tự cấm `DELETE`, native SQL hoặc DB writer khác |
-| `@Subselect` + `@Immutable` | Read-model dựa trên một SQL expression | Ánh xạ kết quả query như entity chỉ đọc | Không cấp ID duy nhất, không làm dữ liệu luôn mới |
-| `@Column(updatable=false, insertable=false)` | Một thuộc tính | Hibernate không ghi cột đó trong DML theo mapping | Entity và các cột khác vẫn có thể writable |
-| `@Formula` | Thuộc tính tính toán | Giá trị được biểu diễn bằng công thức SQL khi tải | Không phải bảng kết quả có lifecycle riêng |
-| `Session.setReadOnly(entity, true)` | Một entity managed trong Session | Giảm dirty checking/update trạng thái thuộc tính được quản lý theo chế độ read-only | Không đổi entity mapping toàn hệ thống |
-| `@Transactional(readOnly=true)` | Ranh giới transaction Spring | Hint và tối ưu đọc tùy transaction manager/ORM | Không phải rào chắn ghi tuyệt đối trên mọi DB |
+| DTO/projection | Single query's results | Not a managed entity; no dirty checking for DTO | No automatic authorization or query optimization |
+| Hibernate `@Immutable` on entity | An entity type | Hibernate skips tracking scalar state updates like writable entities | Does not forbid `DELETE`, native SQL, or external DB writers |
+| `@Subselect` + `@Immutable` | Read model from a SQL expression | Maps query results as a read-only entity | Does not provide unique IDs or guarantee fresh data |
+| `@Column(updatable=false, insertable=false)` | One attribute | Hibernate omits that column from mapping DML | Entity and other columns may still be writable |
+| `@Formula` | Computed property | Value derived by SQL expression on load | Not a standalone result table with its own lifecycle |
+| `Session.setReadOnly(entity, true)` | One managed entity in Session | Reduces dirty checking/updates for managed properties in read-only mode | Does not change the entity mapping system-wide |
+| `@Transactional(readOnly=true)` | Spring transaction boundary | Read hints and optimizations depending on transaction manager/ORM | Not an absolute write barrier on every DB |
 
-Các lựa chọn có thể kết hợp, nhưng cần nêu chính xác **cái gì được ngăn ở tầng nào**. Một annotation Java về tính immutable không thay thế user database chỉ có quyền `SELECT`.
+Options can be combined, provided you state accurately **what is prevented at which layer**. A Java immutability annotation does not replace a database user restricted to `SELECT`.
 
-## 4. Lựa chọn thứ nhất: DTO hoặc projection cho dữ liệu chỉ cần hiển thị
+## 4. Option One: DTO or Projection for Display-Only Data
 
-Đây thường là lựa chọn đơn giản nhất khi use case chỉ cần một vài cột từ nhiều bảng.
+This is usually the simplest option when a use case only needs selected columns across tables.
 
-### 4.1. DTO projection với JPQL constructor expression
+### 4.1. DTO Projection with JPQL Constructor Expression
 
-Giả sử `Customer` có `id`, `name` và `PurchaseOrder` có `customer`, `totalAmount`. Một lớp DTO:
+Suppose `Customer` has `id`, `name` and `PurchaseOrder` has `customer`, `totalAmount`. A DTO class:
 
 ```java
 package com.example.readmodel;
@@ -165,7 +165,7 @@ public record CustomerOrderSummary(
         BigDecimal lifetimeTotal) {}
 ```
 
-Truy vấn JPQL:
+JPQL query:
 
 ```java
 List<CustomerOrderSummary> summaries =
@@ -188,29 +188,29 @@ List<CustomerOrderSummary> summaries =
     .getResultList();
 ```
 
-`CustomerOrderSummary` là **record Java**, không có `@Entity` hoặc `@Id`. Hibernate trả dữ liệu theo constructor expression; application service có thể trả DTO qua API mà không vô tình để controller sửa managed entity.
+`CustomerOrderSummary` is a **Java record** with no `@Entity` or `@Id`. Hibernate populates results via the constructor expression; the application service can return DTOs from an API without risking controllers mutating managed entities.
 
-Các chi tiết kỹ thuật của ví dụ:
+Technical details of this example:
 
-- `count(o.id)` trong JPQL trả giá trị `Long`.
-- `sum(o.totalAmount)` với thuộc tính `BigDecimal` thường trả `BigDecimal` theo quy tắc kiểu aggregate của JPQL.
-- `coalesce` xử lý trường hợp khách hàng chưa có đơn. Giá trị tham số `:zero` được bind để có kiểu mong muốn.
-- Quan hệ `c.orders` cần tồn tại trong model. Nếu không có mapping collection, có thể viết một truy vấn khác dựa trên entity hiện có hoặc native SQL.
-- Constructor expression yêu cầu tên class và chữ ký constructor khớp với kiểu dữ liệu query trả về.
+- `count(o.id)` in JPQL returns `Long`.
+- `sum(o.totalAmount)` on a `BigDecimal` property generally returns `BigDecimal` per JPQL aggregate type rules.
+- `coalesce` handles customers with no orders. The `:zero` parameter is bound to preserve the expected type.
+- The `c.orders` association must exist in the model. If no collection mapping exists, write another query based on existing entities or native SQL.
+- Constructor expressions require class name and constructor signature to match query return types.
 
-DTO/projection có lợi khi:
+DTOs/projections excel when:
 
-1. Một màn hình chỉ cần ít cột trong entity lớn.
-2. Kết quả là group-by, aggregate, join phức tạp hoặc kết quả không có identity riêng.
-3. Cần phân trang/sắp xếp/lọc linh hoạt theo request.
-4. Dữ liệu đến từ API bên ngoài hoặc nhiều nguồn không thể biến thành một managed entity hợp lý.
-5. Không muốn persistence context giữ hàng nghìn entity chỉ để render response.
+1. A screen needs only a few columns from large entities.
+2. Results involve group-by, aggregates, complex joins, or lack a distinct identity.
+3. Flexible pagination, sorting, and filtering per request are needed.
+4. Data comes from external APIs or multiple sources unsuitable for a single managed entity.
+5. You want to avoid holding thousands of managed entities in the persistence context just to render a response.
 
-### 4.2. Native SQL và DTO
+### 4.2. Native SQL and DTOs
 
-Một báo cáo dùng window function, CTE hoặc cú pháp vendor-specific có thể phù hợp với native SQL. Khi đó, ánh xạ bằng `Tuple`, `Object[]`, `@SqlResultSetMapping`/`@ConstructorResult` hoặc cơ chế projection của framework đang dùng, rồi chuyển thành DTO rõ ràng.
+Reports using window functions, CTEs, or vendor-specific syntax may fit native SQL better. Map via `Tuple`, `Object[]`, `@SqlResultSetMapping`/`@ConstructorResult`, or framework projection support, then convert into an explicit DTO.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ```java
 @SuppressWarnings("unchecked")
@@ -238,13 +238,13 @@ public record CustomerCount(
 ) {}
 ```
 
-Cần xử lý conversion của JDBC driver phù hợp kiểu SQL thực tế, đặc biệt timestamp, decimal và nullable fields. Native SQL không tự tránh injection khi câu query được ghép từ chuỗi người dùng; phải bind tham số và allowlist các phần SQL động như tên cột sắp xếp.
+Handle JDBC driver type conversions carefully for actual SQL types—especially timestamps, decimals, and nullable fields. Native SQL does not prevent injection if built by concatenating user strings; always bind parameters and allowlist dynamic SQL parts like sort column names.
 
-### 4.3. DTO không phải “entity thiếu annotation”
+### 4.3. A DTO Is Not an "Unannotated Entity"
 
-Không nên tạo một class DTO rồi truyền nó cho `entityManager.persist` hay `find`. DTO không có persistence identity hoặc lifecycle. Khi cần cập nhật nghiệp vụ, API nhận một **command** hoặc request DTO, service tải entity ghi được đúng ID rồi gọi method nghiệp vụ.
+Never instantiate a DTO and pass it to `entityManager.persist` or `find`. DTOs have no persistence identity or lifecycle. When business updates are needed, APIs accept a **command** or request DTO, and the service loads the writable entity by ID and calls a domain method.
 
-Ví dụ:
+For example:
 
 ```java
 @Transactional
@@ -260,15 +260,15 @@ public void confirmOrder(Long orderId) {
 }
 ```
 
-Dữ liệu để đọc danh sách có thể là DTO; thao tác xác nhận đơn dùng entity ghi được. Không có yêu cầu hai luồng phải dùng cùng một model Java.
+List reads can use DTOs while order confirmation uses the writable entity. There is no requirement that both flows share one Java model.
 
-## 5. Lựa chọn thứ hai: ánh xạ database view thành @Immutable entity
+## 5. Option Two: Mapping a Database View as an `@Immutable` Entity
 
-Database view hữu ích khi một truy vấn tổng hợp được sử dụng ở nhiều nơi hoặc muốn quản trị SQL read model tại DB.
+Database views are useful when an aggregated query is reused in many places or when SQL read models are managed centrally in the DB.
 
-### 5.1. Ví dụ PostgreSQL view tổng hợp theo khách hàng
+### 5.1. PostgreSQL View Example Aggregating by Customer
 
-Giả sử bảng `customers(id, name)` và `purchase_orders(id, customer_id, total_amount, created_at)`. Tạo view:
+Suppose tables `customers(id, name)` and `purchase_orders(id, customer_id, total_amount, created_at)` exist. Create the view:
 
 ```sql
 CREATE VIEW v_customer_order_metrics AS
@@ -284,11 +284,11 @@ LEFT JOIN purchase_orders o
 GROUP BY c.id, c.name;
 ```
 
-Mỗi khách hàng có một dòng do `GROUP BY c.id, c.name`. Vì `customers.id` là khóa chính, `customer_id` có thể dùng làm **identity ổn định** của dòng kết quả trong view. Trường `order_count` và `lifetime_total` là giá trị tính toán, không có semantics update trực tiếp.
+Each customer produces one row thanks to `GROUP BY c.id, c.name`. Because `customers.id` is a primary key, `customer_id` serves as a **stable identity** for view rows. `order_count` and `lifetime_total` are computed values with no direct update semantics.
 
-Bản thân view được tạo bởi migration/DBA, không nhờ Hibernate đoán câu SQL tổng hợp từ một entity.
+The view itself is created by migrations or DBAs rather than letting Hibernate guess an aggregated query from an entity.
 
-### 5.2. Hibernate entity chỉ đọc ánh xạ tới view
+### 5.2. Read-Only Hibernate Entity Mapped to the View
 
 ```java
 import jakarta.persistence.Column;
@@ -331,15 +331,15 @@ public class CustomerOrderMetrics {
 }
 ```
 
-Ở đây:
+Here:
 
-- `@Entity` cho Hibernate biết đây là một **managed entity type** có thể query qua JPQL/HQL và có identity trong persistence context.
-- `@Table(name = "...")` hướng Hibernate tới **view** mang tên đó. JPA mapping không tự phân biệt view và bảng thông thường.
-- `@Id` bắt buộc để Hibernate nhận diện mỗi dòng entity; khóa phải **duy nhất, không null và ổn định** trong kết quả view.
-- `@Immutable` là annotation **riêng của Hibernate**. Với entity immutable, các thay đổi scalar trên managed instance không được dirty checking/update theo cách writable entity thông thường.
-- Không cung cấp public setters thể hiện rõ hơn rằng object dành cho đọc. Đây là quy ước API; chính `@Immutable` mới khai báo chính sách Hibernate ở mức entity.
+- `@Entity` tells Hibernate this is a **managed entity type** queryable via JPQL/HQL with identity in the persistence context.
+- `@Table(name = "...")` directs Hibernate to the **view** of that name. JPA mappings do not distinguish views from ordinary tables by default.
+- `@Id` is required so Hibernate identifies each entity row; the key must be **unique, non-null, and stable** in view results.
+- `@Immutable` is a **Hibernate-specific** annotation. For immutable entities, scalar edits on managed instances are not dirty-checked/updated like ordinary writable entities.
+- Omitting public setters clarifies the object is read-only. That is an API convention; `@Immutable` declares the Hibernate entity-level policy.
 
-Ứng dụng truy vấn:
+Application query:
 
 ```java
 List<CustomerOrderMetrics> metrics =
@@ -357,40 +357,40 @@ List<CustomerOrderMetrics> metrics =
     .getResultList();
 ```
 
-Đọc theo `customerId` cũng có thể dùng `find(CustomerOrderMetrics.class, id)` vì đây là entity type. Tuy nhiên, nếu cùng ID đã tồn tại trong persistence context, `find` có thể trả object hiện có mà không query lại view.
+Reading by `customerId` can also use `find(CustomerOrderMetrics.class, id)` since it is an entity type. However, if the same ID already exists in the persistence context, `find` can return the cached instance without re-querying the view.
 
-### 5.3. @Immutable bảo đảm gì và không bảo đảm gì?
+### 5.3. What Does `@Immutable` Guarantee and What Does It Not?
 
-**Có ích:**
+**Helpful:**
 
-- Trạng thái entity được Hibernate xem là bất biến đối với các sửa đổi scalar qua dirty checking.
-- Hibernate có thể tránh lưu snapshot và so sánh dirty state không cần thiết cho entity immutable.
-- API biểu đạt “đây là mô hình đọc”, tránh kỳ vọng gọi setter rồi flush sẽ update view.
-- Có thể dùng JPQL, query API, identity mapping và một số tiện ích Hibernate dành cho entity.
+- Entity state is treated by Hibernate as immutable with respect to scalar dirty-checking updates.
+- Hibernate can avoid storing unnecessary snapshots and comparing dirty state for immutable entities.
+- The API signals "this is a read model," discouraging expectations that calling setters and flushing updates the view.
+- Enables using JPQL, query APIs, identity mapping, and Hibernate entity utilities.
 
-**Giới hạn quan trọng:**
+**Important limits:**
 
-- `@Immutable` **không phải cơ chế phân quyền DB**. SQL viết bằng công cụ khác, native SQL hoặc một user có quyền ghi vẫn có thể thay đổi bảng nguồn.
-- `@Immutable` không tự chặn mọi thao tác như `entityManager.remove`. Nếu code cố xóa, ORM vẫn có thể phát DML; tùy DB view/cấp quyền, thao tác sẽ thất bại hoặc có hậu quả không mong muốn.
-- Một view vẫn có thể bị database cho phép update theo quy tắc updatable view của engine. `@Immutable` không thay đổi khả năng đó ở DB.
-- Nó không ngăn Spring/controller gọi một method Java vô tình sửa field trong RAM; chỉ tránh việc Hibernate coi đó là update bình thường.
-- Không bảo đảm dữ liệu luôn mới khi phiên khác cập nhật bảng nền hoặc khi view đã được tải vào persistence context.
+- `@Immutable` **is not a DB authorization mechanism**. SQL from other tools, native SQL, or privileged users can still alter source tables.
+- `@Immutable` does not block every operation like `entityManager.remove`. If code calls remove, the ORM can still emit DML; depending on DB view/privileges, it will fail or cause unintended effects.
+- A view may still be updatable by the database under the engine's updatable-view rules. `@Immutable` does not change that in the DB.
+- It does not stop Spring/controllers from calling a Java method that mutates fields in RAM; it only keeps Hibernate from treating that as a normal update.
+- It does not guarantee fresh data when another session updates base tables or when the view is already loaded in the persistence context.
 
-Nếu yêu cầu **không ai được phép ghi vào nguồn read model**, áp dụng quyền database thích hợp, ví dụ cấp `SELECT` và không cấp `INSERT/UPDATE/DELETE` cho user kết nối đọc. Đồng thời tách đường đọc/ghi và không cung cấp repository CRUD rộng rãi cho loại này.
+If the requirement is that **no one may write to the read-model source**, enforce proper database privileges, such as granting `SELECT` without `INSERT/UPDATE/DELETE` to the read connection user. Also separate read/write paths and avoid exposing broad CRUD repositories for this type.
 
-### 5.4. View trong quản trị schema
+### 5.4. Views in Schema Management
 
-Vì `v_customer_order_metrics` là view, cần migration để tạo/thay view theo trình tự phù hợp với bảng nguồn. Không để `hibernate.hbm2ddl.auto=update` hoặc cơ chế tự tạo schema trong production quyết định cấu trúc read model.
+Because `v_customer_order_metrics` is a view, use migrations to create/replace the view in proper sequence after its source tables. Never let `hibernate.hbm2ddl.auto=update` or auto-DDL in production dictate read-model structure.
 
-`ddl-auto=validate` có thể hữu ích để kiểm tra mapping, nhưng cách driver/Dialect báo metadata của view có thể khác nhau. Nếu validation không nhận ra view như một bảng hợp lệ, phải xử lý quy trình kiểm tra đúng với DBMS đang dùng, không phá schema view để làm vừa cơ chế auto-DDL.
+`ddl-auto=validate` can help verify mappings, though how drivers/Dialects report view metadata varies. If validation fails to recognize a view as a valid table, adapt your verification process for the DBMS rather than compromising the view schema just to satisfy auto-DDL.
 
-Khi đổi tên cột của view, đó là thay đổi **contract giữa DB và Hibernate entity**. Cần triển khai migration và ứng dụng có tính tương thích phù hợp.
+Renaming a view column changes the **contract between the DB and Hibernate entity**. Plan compatible migrations and application rollouts.
 
-## 6. Lựa chọn thứ ba: @Subselect cho read model bằng SQL cố định
+## 6. Option Three: `@Subselect` for Fixed-SQL Read Models
 
-Hibernate có annotation riêng `org.hibernate.annotations.Subselect` để biểu diễn một entity có dữ liệu đến từ một câu SQL `SELECT` xác định sẵn, không yêu cầu một view vật lý được tạo trong schema.
+Hibernate provides `org.hibernate.annotations.Subselect` to represent an entity backed by a predefined SQL `SELECT` query without requiring a physical view in the schema.
 
-### 6.1. Ví dụ @Subselect + @Immutable
+### 6.1. `@Subselect` + `@Immutable` Example
 
 ```java
 import jakarta.persistence.Column;
@@ -438,9 +438,9 @@ public class CustomerOrderMetricsQuery {
 }
 ```
 
-Mapping `@Subselect` mang tính **Hibernate-specific**; SQL trong annotation là **native SQL**, không phải JPQL. Ví dụ dùng syntax thông dụng của SQL/PostgreSQL và cần đối chiếu Dialect của DB đích.
+`@Subselect` mappings are **Hibernate-specific**; the SQL in the annotation is **native SQL**, not JPQL. Examples use common SQL/PostgreSQL syntax and must be checked against your target DB dialect.
 
-Khi query:
+Querying:
 
 ```java
 List<CustomerOrderMetricsQuery> rows =
@@ -456,56 +456,56 @@ List<CustomerOrderMetricsQuery> rows =
     .getResultList();
 ```
 
-Hibernate có thể dùng SQL trong `@Subselect` làm nguồn hàng cho query entity tương ứng. Vì đây là read model, `@Immutable` được khai báo rõ để không có kỳ vọng update vào kết quả SQL tổng hợp.
+Hibernate uses the SQL in `@Subselect` as the row source when querying that entity. Because it is a read model, `@Immutable` is declared explicitly so there is no expectation of updating aggregated SQL results.
 
-### 6.2. @Synchronize giải quyết vấn đề nào?
+### 6.2. What Problem Does `@Synchronize` Solve?
 
-Giả sử cùng transaction:
+Suppose within the same transaction:
 
 ```java
 entityManager.persist(newPurchaseOrder);
 
-// Sau đó query CustomerOrderMetricsQuery.
+// Then query CustomerOrderMetricsQuery.
 ```
 
-Hibernate có thể chưa gửi `INSERT` vì đang trì hoãn tới flush. Nếu `@Subselect` chỉ là một chuỗi SQL mà Hibernate không biết nó phụ thuộc bảng nào, ứng dụng có nguy cơ đọc tổng hợp trước khi các thay đổi đang chờ được đồng bộ.
+Hibernate might not have sent `INSERT` yet, deferring until flush. If `@Subselect` is an opaque SQL string and Hibernate does not know which tables it depends on, the application risks reading stale totals before pending changes synchronize.
 
-`@Synchronize({"customers", "purchase_orders"})` khai báo những bảng nền liên quan để Hibernate biết khi nào cần **auto-flush các thay đổi đang chờ** trước khi thực hiện query theo cơ chế flush phù hợp.
+`@Synchronize({"customers", "purchase_orders"})` declares the underlying tables so Hibernate knows when to **auto-flush pending changes** prior to executing the query per flush mode.
 
-**@Synchronize không bảo đảm dữ liệu luôn mới.** Nó không:
+**`@Synchronize` does not guarantee fresh data.** It does not:
 
-- Tự reload `CustomerOrderMetricsQuery` đã managed trong cùng persistence context.
-- Tự phát hiện thay đổi từ transaction khác ngoài các quy tắc database isolation.
-- Biến materialized view thành view cập nhật tức thời.
-- Ngăn `READ COMMITTED`/snapshot isolation hoặc cache dẫn đến dữ liệu quan sát không như người dùng mong đợi.
-- Thay thế `entityManager.flush()` khi luồng native SQL hoặc custom flush mode đòi hỏi sự đồng bộ tường minh.
+- Automatically reload `CustomerOrderMetricsQuery` instances already managed in the same persistence context.
+- Detect changes from other transactions outside database isolation rules.
+- Turn a materialized view into an instantly updated view.
+- Prevent `READ COMMITTED`/snapshot isolation or caches from showing unexpected snapshots.
+- Replace `entityManager.flush()` when native SQL or custom flush modes require explicit synchronization.
 
-Với `@Subselect` và bảng nguồn đều được ánh xạ thành entity trong cùng Session, Hibernate cảnh báo về **data aliasing**: cùng dữ liệu database có thể được biểu diễn bởi nhiều entity objects độc lập với trạng thái khác nhau. Khi cần đọc giá trị mới của read model đã có trong persistence context, cân nhắc `refresh`/`clear` hoặc mở transaction đọc phù hợp sau khi flush.
+When both `@Subselect` and source tables are mapped as entities in the same Session, Hibernate warns about **data aliasing**: identical database state can be represented by multiple independent entity objects holding diverging states. To read updated values of a read model already in the persistence context, consider `refresh`/`clear` or opening a suitable read transaction after flush.
 
-### 6.3. Khi nào @Subselect phù hợp?
+### 6.3. When Does `@Subselect` Fit?
 
-Dùng khi:
+Use when:
 
-- Có query SQL cố định tương đối ổn định và kết quả có khóa định danh duy nhất.
-- Muốn tái sử dụng read model như một entity Hibernate mà không quản lý một database view độc lập.
-- Query phải dựa vào các bảng nền mà ORM cần biết để auto-flush.
-- Chấp nhận phụ thuộc API Hibernate và dialect SQL cụ thể.
+- You have a fairly stable, fixed SQL query whose results have a unique identifier key.
+- You want to reuse the read model as a Hibernate entity without managing a separate database view.
+- The query depends on underlying tables that the ORM needs to know about for auto-flush.
+- You accept dependency on Hibernate APIs and a specific SQL dialect.
 
-Không phù hợp nếu:
+Unsuitable when:
 
-- Query thay đổi cấu trúc mạnh theo từng request.
-- Không có một identity ổn định duy nhất cho mỗi hàng.
-- Dữ liệu đến từ HTTP API, search index hoặc nhiều hệ quản trị không thể biểu diễn bằng một SQL query trong database hiện tại.
-- Cần một view/materialized view do DBA quản trị, quyền DB riêng hoặc được nhiều ứng dụng ngoài Hibernate dùng chung.
-- Đòi hỏi dynamic SQL parameters **bên trong chính khai báo `@Subselect`**. Dòng SQL trong annotation là mapping tĩnh, không phải nơi tiện lợi để nối input người dùng.
+- Query structure changes heavily per request.
+- Rows have no single stable unique identity.
+- Data comes from HTTP APIs, search indexes, or multiple databases unexpressible in one SQL query.
+- You need a DBA-managed view/materialized view, distinct DB privileges, or sharing across non-Hibernate apps.
+- You need dynamic SQL parameters **inside the `@Subselect` declaration itself**. Annotation SQL is static mapping metadata, not a place to concatenate user input.
 
-Với báo cáo động, DTO/projection từ JPQL/native query thường trực tiếp và dễ kiểm soát hơn.
+For dynamic reporting, DTOs/projections from JPQL or native queries are more direct and controllable.
 
-## 7. @Formula chỉ đọc một giá trị dẫn xuất, không làm cả entity immutable
+## 7. `@Formula` Reads a Derived Value Without Making the Whole Entity Immutable
 
-Đôi khi entity vẫn là writable nhưng có một trường cần database tính. Hibernate hỗ trợ `@Formula` cho một SQL expression đọc khi tải entity.
+Sometimes an entity remains writable while one field must be computed by the database. Hibernate supports `@Formula` for a SQL expression evaluated when loading the entity.
 
-Ví dụ:
+For example:
 
 ```java
 import jakarta.persistence.*;
@@ -541,20 +541,20 @@ public class Product {
 }
 ```
 
-`Product` vẫn là entity có thể sửa; riêng `inventoryValue` được biểu diễn từ một biểu thức SQL, không phải cột mà ứng dụng phải `INSERT`/`UPDATE`.
+`Product` stays editable; `inventoryValue` alone is populated from a SQL expression rather than a column the application `INSERT`s/`UPDATE`s.
 
-Lưu ý:
+Notes:
 
-- `@Formula` là tính năng riêng của Hibernate; biểu thức phải hợp lệ với Dialect.
-- Giá trị được đọc theo truy vấn Hibernate ở thời điểm tải. Nếu sửa `quantityOnHand` trong Java rồi đọc lại getter **trước khi reload**, `inventoryValue` không tự tính lại như Java computed getter.
-- Formula phức tạp hoặc correlated subquery có thể làm SELECT đắt; xem SQL và execution plan.
-- Không dùng `@Formula` để biến mọi báo cáo nhiều bảng thành một entity lớn nếu DTO hoặc view phù hợp hơn.
+- `@Formula` is Hibernate-specific; expressions must be valid in your Dialect.
+- The value is read at entity load time. If you modify `quantityOnHand` in Java and read the getter **before reloading**, `inventoryValue` does not recompute like a Java computed getter.
+- Complex formulas or correlated subqueries can make SELECTs expensive; inspect SQL and execution plans.
+- Do not use `@Formula` to force multi-table reports into a bloated entity when a DTO or view fits better.
 
-Với công thức hoàn toàn trong Java và không cần truy vấn theo giá trị đó, một getter tính trực tiếp có thể đơn giản hơn; với computed column do DB quản lý, mapping generated property có semantics riêng.
+If the calculation belongs purely in Java and does not need SQL querying, a plain computed getter is simpler; for DB-managed computed columns, generated-property mappings have their own semantics.
 
-## 8. @Column(insertable=false, updatable=false) không tương đương read-only entity
+## 8. `@Column(insertable=false, updatable=false)` Is Not a Read-Only Entity
 
-Ví dụ một entity ghi được có cột `created_at` do database cấp:
+Example of a writable entity with a DB-assigned `created_at` column:
 
 ```java
 @Entity
@@ -575,25 +575,25 @@ class Invoice {
 }
 ```
 
-Hibernate không đưa `created_at` vào phần ghi tương ứng theo mapping, nhưng **vẫn có thể update `status`**. Thuộc tính `createdAt` cũng không tự được refresh sau insert chỉ vì hai cờ `insertable/updatable` là false.
+Hibernate excludes `created_at` from mapped writes, yet **can still update `status`**. Nor does `createdAt` refresh itself after insert merely because `insertable/updatable` are false.
 
-Nếu database thực sự sinh giá trị và ứng dụng cần đọc lại sau thao tác ghi, có thể dùng Hibernate `@Generated` với sự kiện phù hợp hoặc gọi `flush`/`refresh` có chủ đích. Đây là bài toán readback của một field, khác việc quyết định toàn bộ mô hình là read-only.
+If the database truly generates the value and the application needs it immediately after writes, use Hibernate `@Generated` with matching events or explicit `flush`/`refresh`. That is a single-field readback concern, distinct from deciding an entire model is read-only.
 
-### 8.1. Dùng @Immutable đúng phạm vi
+### 8.1. Apply `@Immutable` at the Proper Scope
 
-Hibernate hỗ trợ `@Immutable` cho entity và một số loại mapping khác, nhưng semantics thay đổi theo phạm vi:
+Hibernate supports `@Immutable` on entities and several other mappings, but semantics depend on target scope:
 
-- Trên **entity**: không cập nhật trạng thái scalar của entity như writable entity.
-- Trên **basic attribute**: biểu đạt thuộc tính không được dirty checking như một trường có thể cập nhật.
-- Trên **persistent collection**: sửa collection được ánh xạ immutable có thể dẫn đến exception khi flush; không suy từ hành vi entity immutable sang collection.
+- On an **entity**: scalar entity state is not updated like a writable entity.
+- On a **basic attribute**: marks that property as excluded from mutable dirty checking.
+- On a **persistent collection**: modifying an immutable-mapped collection can throw an exception on flush; do not generalize entity-level behavior to collections.
 
-Khi chỉ một cột được DB quản lý, dùng metadata ở phạm vi trường đó; không nên đánh dấu cả entity immutable nếu nghiệp vụ vẫn phải cập nhật các trường khác.
+When only one column is DB-managed, apply metadata at that field's scope; do not mark the whole entity immutable if other fields must remain updatable.
 
-## 9. Read-only Session và @Transactional(readOnly=true)
+## 9. Read-Only Sessions and `@Transactional(readOnly=true)`
 
-### 9.1. Hibernate Session#setReadOnly
+### 9.1. Hibernate `Session#setReadOnly`
 
-Hibernate cho phép đánh dấu một entity đã managed là read-only trong phạm vi Session:
+Hibernate allows marking a managed entity read-only for the scope of a Session:
 
 ```java
 Session session = entityManager.unwrap(Session.class);
@@ -602,9 +602,9 @@ Customer customer = session.find(Customer.class, customerId);
 session.setReadOnly(customer, true);
 ```
 
-Với entity được đánh dấu read-only, Hibernate có thể tránh theo dõi thay đổi scalar/simple fields và giảm việc tạo UPDATE cho chúng. Đây là lựa chọn **theo instance trong Session**, không phải thay đổi mapping của toàn bộ type.
+For an entity marked read-only, Hibernate can skip tracking scalar/simple field changes and avoid generating UPDATEs for them. This is a **per-instance Session choice**, not a mapping change for the entire type.
 
-Tương tự, Hibernate query có thể yêu cầu kết quả tải ra ở chế độ read-only bằng API Hibernate:
+Similarly, Hibernate queries can load results in read-only mode via the Hibernate API:
 
 ```java
 Session session = entityManager.unwrap(Session.class);
@@ -617,9 +617,9 @@ List<Customer> customers = session.createQuery(
     .getResultList();
 ```
 
-Nếu entity đã nằm trong persistence context trước khi chạy query, cần chú ý kết quả đọc read-only của query **không mặc định thay đổi trạng thái read-only của object đã tồn tại**. Chế độ này không phải hàng rào tuyệt đối cho mọi collection/cascade/lifecycle; nếu cần chỉ đọc bền vững toàn hệ thống, dùng thiết kế mapping và quyền DB thích hợp.
+If an entity was already in the persistence context before running the query, note that a read-only query **does not by default switch the read-only flag of the existing instance**. Nor is this mode an absolute barrier for every collection, cascade, or lifecycle action; for system-wide read-only enforcement, use proper mappings and DB permissions.
 
-### 9.2. @Transactional(readOnly=true) của Spring
+### 9.2. Spring's `@Transactional(readOnly=true)`
 
 ```java
 @Transactional(readOnly = true)
@@ -628,24 +628,24 @@ public List<CustomerOrderSummary> report() {
 }
 ```
 
-`readOnly=true` trên Spring transaction là một **hint/tùy chọn tối ưu hóa**. Tùy transaction manager, Hibernate integration, JDBC driver và DBMS, nó có thể điều chỉnh flush mode hoặc cách transaction được thiết lập. Không nên coi đây là bảo đảm rằng mọi lời gọi `persist`, `merge`, bulk update hoặc native SQL sẽ bị chặn ở mọi môi trường.
+`readOnly=true` on a Spring transaction is an **optimization hint/option**. Depending on transaction manager, Hibernate integration, JDBC driver, and DBMS, it may adjust flush mode or connection/transaction settings. Do not treat it as a guarantee that `persist`, `merge`, bulk updates, or native SQL will be blocked in every environment.
 
-Nếu hệ thống cần ngăn write bằng chính sách thực thi:
+When write prevention must be enforced by policy:
 
-- Cấp tài khoản database đọc chỉ có `SELECT` trên những object cần thiết.
-- Dùng read-only transaction ở DB khi phù hợp và được engine hỗ trợ.
-- Tách repository/service của read model khỏi đường command/write.
-- Kiểm soát quyền ghi theo nghiệp vụ và hạ tầng.
+- Grant the read DB account only `SELECT` on needed objects.
+- Use DB-level read-only transactions when appropriate and engine-supported.
+- Separate read-model repositories/services from command/write paths.
+- Enforce write authorization at business and infrastructure layers.
 
-**Không dùng `@Transactional(readOnly=true)` thay cho `@Immutable` và ngược lại:** một cái mô tả phạm vi transaction, một cái mô tả cách ORM quản lý một entity type.
+**Do not substitute `@Transactional(readOnly=true)` for `@Immutable` or vice versa:** one scopes a transaction, while the other defines how the ORM manages an entity type.
 
-## 10. Định danh của read-only entity: yêu cầu khó bỏ qua
+## 10. Read-Only Entity Identity: A Hard-to-Skip Requirement
 
-`@Immutable` hoặc `@Subselect` **không xóa yêu cầu entity phải có @Id**. Hibernate vẫn cần khóa để quản lý identity map, lazy references và tính nhất quán trong persistence context.
+`@Immutable` or `@Subselect` **does not remove the requirement that an entity have an `@Id`**. Hibernate still needs a key to manage the identity map, lazy references, and persistence context consistency.
 
-### 10.1. Khóa nên đại diện đúng một hàng logic
+### 10.1. Keys Should Represent Exactly One Logical Row
 
-Với view tổng hợp theo khách hàng, `customer_id` có thể là khóa vì một khách chỉ có một dòng. Với thống kê theo **khách hàng + tháng**, `customer_id` đơn lẻ không còn duy nhất.
+For a customer-level summary view, `customer_id` works as a key because each customer has one row. For statistics by **customer + month**, `customer_id` alone is no longer unique.
 
 ```text
 customer_id | month    | order_count
@@ -655,7 +655,7 @@ customer_id | month    | order_count
 15          | 2026-11  | 4
 ```
 
-Nếu map `@Id customerId`, cả ba hàng bị coi là cùng identity type+ID trong một Session. Cần khóa ghép đúng, chẳng hạn `(customer_id, month)` bằng `@EmbeddedId` hoặc `@IdClass`:
+Mapping `@Id customerId` treats all three rows as the same `type+ID` identity in a Session. You need a proper composite key, such as `(customer_id, month)` via `@EmbeddedId` or `@IdClass`:
 
 ```java
 @Embeddable
@@ -668,14 +668,14 @@ public class CustomerMonthKey implements Serializable {
 
     protected CustomerMonthKey() {}
 
-    // equals/hashCode và mapping YearMonth phù hợp
-    // là bắt buộc theo contract của composite ID.
+    // equals/hashCode and proper YearMonth mapping
+    // are mandatory per the composite ID contract.
 }
 ```
 
-`YearMonth` ở ví dụ cần converter/JDBC mapping hợp lệ với kiểu cột SQL; một thiết kế đơn giản hơn có thể lưu `report_month` dạng `LocalDate` là ngày đầu tháng. Không tự cho rằng mọi `YearMonth` sẽ được mọi Dialect ánh xạ thành cùng kiểu SQL.
+`YearMonth` in that snippet needs a valid converter/JDBC mapping for the SQL column type; a simpler design stores `report_month` as `LocalDate` representing the first day of the month. Never assume `YearMonth` maps identically to the same SQL type across all Dialects.
 
-Ví dụ dùng ngày đầu tháng để làm khóa:
+Example using first-of-month `LocalDate` as key:
 
 ```java
 @Embeddable
@@ -723,11 +723,11 @@ public class CustomerMonthStats {
 }
 ```
 
-Trong code thực tế cần các import tương ứng, và schema view phải trả chính xác các cột `customer_id`, `month_start`, `order_count` với cặp khóa duy nhất, không null.
+Real code needs the corresponding imports, and the view schema must return exact non-null, unique `(customer_id, month_start, order_count)` columns.
 
-### 10.2. ROW_NUMBER() không mặc định là khóa entity
+### 10.2. `ROW_NUMBER()` Is Not an Entity Key by Default
 
-Một query:
+A query:
 
 ```sql
 SELECT ROW_NUMBER() OVER (ORDER BY total_amount DESC) AS id,
@@ -735,110 +735,110 @@ SELECT ROW_NUMBER() OVER (ORDER BY total_amount DESC) AS id,
 FROM some_report;
 ```
 
-có thể cho một khách hàng `id=1` hôm nay nhưng `id=2` sau khi dữ liệu khác thay đổi. Trong persistence context đang giữ `id=1`, Hibernate có thể liên kết dữ liệu của hai hàng logic khác nhau qua những lần đọc. Chỉ dùng row number để **đánh số hiển thị**, không coi nó là identity bền vững của một entity.
+can assign `id=1` to a customer today and `id=2` after unrelated data changes. Inside a persistence context holding `id=1`, Hibernate could associate two different logical rows across reads. Use row numbers only for **display numbering**, never as durable entity identity.
 
-Nếu kết quả không có khóa tự nhiên/gộp ổn định, **chọn DTO**. Không nên tạo ra ID giả chỉ để qua bước validation của Hibernate.
+If results lack a stable natural or composite key, **choose a DTO**. Never invent fake IDs just to satisfy Hibernate validation.
 
-### 10.3. Có @Id không có nghĩa dữ liệu được phép ghi
+### 10.3. Having `@Id` Does Not Imply Writable Data
 
-Một read-only entity vẫn có ID để quản lý state đọc. ID không tự trao quyền CRUD hay ngụ ý rằng hàng dữ liệu có một vòng đời ghi độc lập.
+A read-only entity still carries an ID for read-state management. An ID does not grant CRUD semantics or imply an independent write lifecycle.
 
-## 11. Freshness: view thay đổi nhưng entity đang managed vẫn cũ
+## 11. Freshness: The View Changes While Managed Entities Stay Stale
 
-Giả sử cùng một transaction:
+Suppose within the same transaction:
 
 ```java
 CustomerOrderMetrics metrics =
     entityManager.find(CustomerOrderMetrics.class, customerId);
 
-// Ở một thời điểm phù hợp, một đơn hàng mới được ghi.
+// At some point, a new order is persisted.
 purchaseOrderRepository.save(order);
 
-// Dùng lại đối tượng metrics:
+// Reusing the metrics object:
 long orderCount = metrics.getOrderCount();
 ```
 
-Ngay cả khi database view đã tính tổng mới khi truy vấn, object `metrics` có thể chứa dữ liệu cũ từ lúc được tải. Hibernate không phải hệ thống event subscription đến mọi view; identity map của Session không làm object tự cập nhật.
+Even though the database view computes fresh totals on query, `metrics` can still hold old values from when it was loaded. Hibernate is not an event subscription system pushed from every view; the Session's identity map does not auto-refresh loaded objects.
 
-Nếu cần đọc giá trị đã thay đổi **trong cùng transaction**, cân nhắc:
+If you need updated values **within the same transaction**, consider:
 
 ```java
-entityManager.flush();         // Gửi pending DML phù hợp.
-entityManager.refresh(metrics); // Tải lại hàng từ nguồn ánh xạ.
+entityManager.flush();         // Send appropriate pending DML.
+entityManager.refresh(metrics); // Reload row from mapped source.
 ```
 
-Lưu ý:
+Notes:
 
-- `refresh` cần entity còn managed; có thể thực thi SELECT và còn phụ thuộc transaction isolation.
-- `flush` có thể gửi **tất cả pending changes** trong persistence context, không chỉ đơn mới được tạo.
-- Nếu `metrics` là kết quả materialized view chưa refresh, `EntityManager.refresh` không tự chạy lệnh `REFRESH MATERIALIZED VIEW`.
-- Nếu dữ liệu được ghi từ transaction khác, isolation level có thể khiến transaction hiện tại chưa nhìn thấy version mới.
-- Nếu ứng dụng có second-level cache hoặc query cache, cần tính đến invalidation/TTL/eviction phù hợp; `@Immutable` không phải bảo đảm freshness.
+- `refresh` requires the entity to still be managed; it issues a SELECT and remains subject to transaction isolation.
+- `flush` sends **all pending changes** in the persistence context, not just the newly saved order.
+- If `metrics` maps an unrefreshed materialized view, `EntityManager.refresh` does not execute `REFRESH MATERIALIZED VIEW`.
+- If data was written by another transaction, isolation levels may hide new commits from the current transaction.
+- With second-level or query caching enabled, plan invalidation, TTL, or eviction; `@Immutable` does not guarantee freshness.
 
-Một cách khác khi chuẩn bị truy vấn báo cáo độc lập là kết thúc transaction ghi, tạo transaction đọc mới theo mức nhất quán cần thiết và query DTO trực tiếp.
+Another option for independent reporting queries is completing the write transaction, starting a new read transaction at the required consistency level, and querying a DTO directly.
 
-### 11.1. Materialized view có vòng đời khác view thường
+### 11.1. Materialized Views Have a Different Lifecycle from Regular Views
 
-Database view thường chạy truy vấn dựa trên bảng nền khi đọc. **Materialized view** lưu dữ liệu đã được tính và chỉ cập nhật theo cơ chế refresh của database. Vì thế:
+Standard database views run their query against base tables when read. **Materialized views** persist precomputed results and only update according to database refresh mechanisms. Thus:
 
 ```text
-Đơn hàng mới commit
+New order commits
        ↓
-Bảng purchase_orders đã mới
+purchase_orders table is fresh
        ↓
-Materialized view có thể vẫn cũ
+Materialized view may still be stale
        ↓
-Job/command refresh materialized view
+Job/command refreshes materialized view
        ↓
-Read model mới phản ánh dữ liệu
+Read model reflects new data
 ```
 
-Điều này có thể là chủ đích để giảm chi phí báo cáo. Ứng dụng phải mô tả rõ độ trễ chấp nhận được, lịch refresh, xử lý lỗi refresh và thông tin “cập nhật lần cuối” cho người dùng.
+This lag can be intentional to cut reporting load. Applications should document acceptable staleness, refresh schedules, refresh error handling, and "last updated" timestamps for users.
 
-`@Immutable` trên entity ánh xạ materialized view chỉ điều chỉnh hành vi Hibernate khi đọc/ghi entity đó, **không tự cập nhật vật liệu hóa**.
+`@Immutable` on an entity mapping a materialized view only governs Hibernate's read/write behavior for that entity; it **does not refresh the materialization**.
 
-## 12. Tối ưu hiệu năng: read-only không có nghĩa query tự nhanh
+## 12. Performance Optimization: Read-Only Does Not Automatically Make Queries Fast
 
-Ánh xạ read-only có thể giảm một phần overhead của dirty checking, nhưng hiệu năng tổng thể phụ thuộc cấu trúc truy vấn và khối lượng dữ liệu.
+Read-only mappings can shave off some dirty-checking overhead, yet overall performance depends on query structure and data volume.
 
-### 12.1. Entity immutable vẫn có chi phí persistence context
+### 12.1. Immutable Entities Still Incur Persistence Context Costs
 
-Khi dùng `@Entity`, Hibernate vẫn quản lý identity, đối tượng và metadata liên quan. Một báo cáo trả hàng trăm nghìn bản ghi có thể gây áp lực bộ nhớ nếu ứng dụng tải toàn bộ thành managed entities rồi giữ trong một Session dài.
+With `@Entity`, Hibernate still tracks identity, objects, and metadata. A report returning hundreds of thousands of records can pressure memory if loaded as managed entities into a long-lived Session.
 
-DTO/projection thường phù hợp hơn cho màn hình chỉ cần vài cột, export streaming hoặc pipeline đọc một lần. Khi đọc khối lượng lớn, cân nhắc phân trang, streaming, giới hạn Session lifetime và xử lý batch.
+DTOs/projections usually fit screens needing a few columns, streaming exports, or single-pass read pipelines better. At high volume, consider pagination, streaming, short Session lifetimes, and batch processing.
 
-### 12.2. View/subselect có thể thực thi SQL rất đắt
+### 12.2. Views/Subselects Can Execute Very Expensive SQL
 
-View không mặc định lưu kết quả sẵn. Một view group-by trên bảng đơn hàng nhiều triệu hàng có thể quét/tổng hợp tốn tài nguyên mỗi lần query. `@Subselect` cũng có thể tạo subquery lớn khi ORM bọc thêm `WHERE`/`ORDER BY`/pagination.
+Views do not automatically cache results. A group-by view over tens of millions of orders can perform heavy scans/aggregations on every query. `@Subselect` can also form large subqueries when the ORM wraps outer `WHERE`/`ORDER BY`/pagination clauses.
 
-Cần đo:
+Measure:
 
-- Execution plan trên DB đích.
-- Index ở khóa join, cột lọc và cột sắp xếp.
-- Số hàng được đọc so với số hàng trả.
-- Tính phân trang và thứ tự ổn định.
-- Khả năng database đẩy điều kiện lọc vào view/subquery.
-- Chi phí refresh nếu dùng materialized view.
+- Execution plans on the target DB.
+- Indexes on join keys, filter columns, and sort columns.
+- Rows scanned versus rows returned.
+- Stable pagination and ordering.
+- Whether the database pushes filters down into the view/subquery.
+- Refresh overhead when using materialized views.
 
-Lựa chọn read-only giải quyết **semantics của mô hình**, còn chỉ mục, aggregation strategy và phân trang giải quyết **hiệu năng**.
+Choosing read-only addresses **model semantics**, while indexes, aggregation strategies, and pagination address **performance**.
 
-### 12.3. Quan hệ entity trên view có thể tạo N+1
+### 12.3. Entity Associations on Views Can Cause N+1
 
-Một immutable entity vẫn có thể khai association. Khi vòng lặp đọc quan hệ lazy của 100 dòng read model, Hibernate có thể phát nhiều SELECT. Không nên coi `@Immutable` là cách tránh N+1.
+An immutable entity can still declare associations. Looping over lazy associations across 100 read-model rows can cause Hibernate to emit many SELECTs. Never treat `@Immutable` as protection against N+1.
 
-Với màn hình báo cáo đơn giản, projection trực tiếp các trường cần thiết thường giảm nhu cầu điều hướng quan hệ, phù hợp hơn mô hình entity gồm nhiều association.
+For simple report screens, projecting needed fields directly eliminates association traversal and fits better than entity graphs with multiple relationships.
 
-### 12.4. Caching read model cần chính sách làm mới rõ ràng
+### 12.4. Read-Model Caching Needs Explicit Refresh Policies
 
-Bảng nền thay đổi thường xuyên nhưng view/model được cache lâu có thể trở nên sai lệch. Nếu dùng second-level cache hoặc query cache, cần xác định cơ chế invalidation và thời hạn chấp nhận dữ liệu cũ, nhất là với update đến từ native SQL, service khác hoặc refresh materialized view bên ngoài ORM.
+When base tables change frequently while views/models are cached for long periods, results become stale. If using second-level or query caches, define invalidation mechanisms and acceptable staleness windows—especially when updates arrive via native SQL, external services, or out-of-ORM materialized view refreshes.
 
-## 13. Phân quyền dữ liệu và read-only ở nhiều tầng
+## 13. Data Authorization and Multi-Layer Read-Only Enforcement
 
-Read-only mapping không đồng nghĩa người dùng được phép xem mọi hàng. Một truy vấn báo cáo có thể cần lọc theo `tenant_id`, chủ sở hữu, bộ phận hoặc phạm vi quyền.
+Read-only mappings do not mean every user may view every row. Reporting queries often need filtering by `tenant_id`, owner, department, or permission scope.
 
-### 13.1. Đừng nhúng dữ liệu tenant tùy ý vào SQL tĩnh
+### 13.1. Do Not Hardcode Arbitrary Tenant Assumptions into Static SQL
 
-Ví dụ `@Subselect` cố định:
+For example, a fixed `@Subselect`:
 
 ```java
 @Subselect("""
@@ -848,9 +848,9 @@ Ví dụ `@Subselect` cố định:
     """)
 ```
 
-có thể sai về bảo mật nếu customer ID trùng hoặc dữ liệu thuộc nhiều tenant. Nếu nguồn dữ liệu có tenant, thiết kế khóa logic/mapping đúng và áp điều kiện tenant một cách **đáng tin cậy trên mọi đường truy cập**.
+can leak or collide data if customer IDs overlap or rows span tenants. When data is multi-tenant, design logical keys/mappings carefully and enforce tenant filtering **reliably on every access path**.
 
-Một DTO query có thể dễ thêm điều kiện quyền theo request:
+A DTO query easily enforces per-request authorization filters:
 
 ```java
 List<CustomerOrderSummary> result =
@@ -874,148 +874,148 @@ List<CustomerOrderSummary> result =
     .getResultList();
 ```
 
-`authenticatedTenantId` phải đến từ ngữ cảnh bảo mật đáng tin cậy, không dùng trực tiếp giá trị chưa kiểm tra từ URL/request. Nếu DB hỗ trợ row-level security, có thể dùng thêm để bảo vệ nhiều đường truy cập nhưng vẫn cần cấu hình đúng identity/session ở tầng DB.
+`authenticatedTenantId` must come from a trusted security context, never directly from unverified URL/request input. If your DB supports row-level security, it can reinforce protection across access paths, provided DB session/identity configuration is properly handled.
 
-### 13.2. Quyền đọc riêng ở database
+### 13.2. Dedicated Database Read Privileges
 
-Nếu một dịch vụ chỉ làm báo cáo, có thể dùng DB account chỉ có quyền `SELECT` trên views/bảng đã được cho phép. Điều này là lớp bảo vệ thực thi ngay cả khi một đoạn code vô tình gọi native update.
+If a service performs only reporting, run it with a DB account granted only `SELECT` on allowed views/tables. This enforces protection even if code accidentally attempts a native update.
 
-Tùy database, view có thể thực thi quyền theo owner/definer/invoker và có các quy tắc bảo mật riêng. Cần kiểm tra chính sách vendor, nhất là với view truy cập dữ liệu nhạy cảm hoặc multi-tenant.
+Depending on the database, views may execute under owner/definer/invoker privileges with vendor-specific security rules. Verify vendor policies, especially on views exposing sensitive or multi-tenant data.
 
-### 13.3. Không phơi bày CRUD API chỉ vì đã có @Entity
+### 13.3. Do Not Expose CRUD APIs Just Because `@Entity` Exists
 
-Một repository Spring Data `JpaRepository<CustomerOrderMetrics, Long>` kế thừa các method như `save`/`delete`, dù object được đánh dấu immutable. Điều này dễ tạo API sai nghĩa. Nếu cần repository cho read model, cân nhắc:
+A Spring Data `JpaRepository<CustomerOrderMetrics, Long>` inherits methods like `save` and `delete`, even when the object is marked immutable. That creates misleading APIs. For read-model repositories, consider:
 
-- Một interface chỉ chứa phương thức truy vấn cần thiết.
-- Repository đọc chuyên dụng dùng `EntityManager`, `JdbcClient`, Spring Data projections hoặc native SQL.
-- Không đưa entity read-only ra controller dưới dạng object có setter/update endpoint.
-- Chỉ cung cấp command service riêng cho các nghiệp vụ thực sự ghi vào bảng nguồn.
+- An interface containing only required query methods.
+- A dedicated read repository using `EntityManager`, `JdbcClient`, Spring Data projections, or native SQL.
+- Never passing read-only entities to controllers with setters or update endpoints.
+- Exposing command services solely for operations that genuinely mutate source tables.
 
-Nếu dùng Spring Data JPA, có thể khai một repository interface dùng `Repository<T, ID>` và chỉ định nghĩa phương thức đọc thay vì kế thừa đầy đủ `JpaRepository`. Đây là lựa chọn tổ chức API chứ không phải một cơ chế cấp quyền DB.
+In Spring Data JPA, you can extend `Repository<T, ID>` and declare only read methods rather than inheriting all of `JpaRepository`. That is an API-organization choice, not a DB authorization mechanism.
 
-## 14. Phân biệt CQRS nhẹ với hệ thống CQRS phức tạp
+## 14. Lightweight CQRS vs. Complex CQRS Architectures
 
-Khi tách một `PurchaseOrder` có hành vi xác nhận/hủy khỏi `CustomerOrderSummary` phục vụ báo cáo, ứng dụng đã có sự tách biệt **mô hình đọc và mô hình ghi** ở cấp code. Điều đó không buộc phải triển khai event sourcing, message broker hoặc hai database riêng.
+Separating a behavioral `PurchaseOrder` (with confirm/cancel) from a reporting `CustomerOrderSummary` already introduces **read/write model separation** at the code level. Doing so does not force adopting event sourcing, message brokers, or separate databases.
 
 ```mermaid
 flowchart TD
-    A["HTTP / application API"] --> B{"Loại use case"}
-    B -- "Command: xác nhận đơn" --> C["Order application service"]
+    A["HTTP / application API"] --> B{"Use case type"}
+    B -- "Command: confirm order" --> C["Order application service"]
     C --> D["Writable PurchaseOrder entity"]
-    D --> E[("Bảng nghiệp vụ")]
-    B -- "Query: thống kê khách hàng" --> F["Read query service"]
+    D --> E[("Business tables")]
+    B -- "Query: customer stats" --> F["Read query service"]
     F --> G["DTO / immutable view / @Subselect"]
     E --> G
 ```
 
-Chỉ cần chọn **model thích hợp cho từng nhiệm vụ**. Với hệ thống nhỏ, tất cả có thể dùng chung một database và transaction manager. Khi báo cáo lớn, có thể tăng mức tách biệt bằng materialized view, read replica, warehouse hoặc dịch vụ search; các nguồn đó càng không nên bị ép thành writable JPA entities nếu không có semantics ghi rõ ràng.
+Simply pick the **model suited to each responsibility**. For small systems, both can share one database and transaction manager. As reporting scales, you can increase separation with materialized views, read replicas, warehouses, or search engines—none of which should ever be forced into writable JPA entities without clear write semantics.
 
-## 15. Các trường hợp không nên chọn entity chỉ đọc
+## 15. Cases Where Read-Only Entities Are Not the Right Fit
 
-Không phải cứ dữ liệu “chỉ hiển thị trên màn hình” là cần `@Immutable`. Một số tình huống nên chọn hướng khác:
+Not every "display-only" case calls for `@Immutable`. Other choices often fit better:
 
-| Tình huống | Lựa chọn thường thích hợp | Lý do |
+| Scenario | Usually Suitable Choice | Reason |
 |---|---|---|
-| Một GET trả năm trường từ ba bảng | JPQL constructor DTO | Không cần identity map và metadata entity |
-| Báo cáo group-by động theo bộ lọc người dùng | DTO/native query | SQL/query parameters thay đổi theo use case |
-| Kết quả join có hàng trùng ID hoặc không có khóa ổn định | DTO | Không đáp ứng identity contract của entity |
-| Database view có một row ổn định mỗi khách hàng | `@Entity + @Immutable` | Có thể tái sử dụng mapping và JPQL |
-| SQL aggregation cố định, không muốn tạo DB view | `@Subselect + @Immutable` | Read entity riêng theo Hibernate |
-| Một cột duy nhất do database tính | `@Formula` hoặc generated property | Entity còn lại vẫn cần ghi |
-| Chỉ muốn tắt dirty checking trong job đọc | Session read-only hoặc transaction hint | Không nhất thiết thay đổi entity mapping toàn cục |
-| Dữ liệu từ REST API/Elasticsearch | DTO/read-model thuần | Không thể coi tự nhiên như hàng thuộc cùng DB transaction |
-| Aggregate nghiệp vụ cần thực thi hành vi ghi | Writable entity + domain methods | Có identity và update semantics rõ ràng |
+| A GET returning five fields from three tables | JPQL constructor DTO | No identity map or entity metadata needed |
+| Dynamic group-by report with user filters | DTO/native query | SQL/query parameters vary per use case |
+| Join results with duplicate IDs or no stable key | DTO | Does not satisfy entity identity contract |
+| Database view with one stable row per customer | `@Entity + @Immutable` | Mapping and JPQL can be reused cleanly |
+| Fixed SQL aggregation without creating a DB view | `@Subselect + @Immutable` | Dedicated Hibernate read entity |
+| Single database-computed column | `@Formula` or generated property | Rest of entity remains writable |
+| Turning off dirty checking for a read job | Read-only session or transaction hint | No need to change global entity mapping |
+| Data from REST API / Elasticsearch | Plain DTO/read model | Cannot naturally participate in DB JDBC transactions |
+| Business aggregate executing write behaviors | Writable entity + domain methods | Clear identity and update semantics |
 
-### 15.1. Đừng dùng @Immutable để che giấu mô hình nghiệp vụ thiếu phương thức cập nhật
+### 15.1. Do Not Use `@Immutable` to Hide Missing Update Methods
 
-Nếu đối tượng thật sự có lifecycle ghi, nhưng code đang cập nhật sai, việc gắn `@Immutable` có thể chỉ làm Hibernate **bỏ qua thay đổi** thay vì giải quyết lỗi. Hãy sửa domain method, transaction và mapping đúng nhu cầu.
+If an object genuinely has a write lifecycle yet code updates it improperly, adding `@Immutable` simply makes Hibernate **ignore changes** instead of fixing the bug. Fix domain methods, transactions, and mappings properly.
 
-### 15.2. Đừng dùng DTO khi cần entity tracking thật sự
+### 15.2. Do Not Use DTOs When Real Entity Tracking Is Needed
 
-Khi use case cần dirty checking, version, cascade và quan hệ quản lý trong transaction, DTO không cung cấp những cơ chế đó. Lúc đó hãy tải entity phù hợp qua repository/entity manager rồi thực thi nghiệp vụ.
+When a use case needs dirty checking, versioning, cascades, and managed relationships within a transaction, DTOs do not supply those capabilities. Load the appropriate entity via a repository/entity manager and execute business logic there.
 
-## 16. Kịch bản thực tế: bảng lịch sử, view báo cáo và nguồn legacy
+## 16. Practical Scenarios: History Tables, Reporting Views, and Legacy Sources
 
-### 16.1. Bảng lịch sử bất biến
+### 16.1. Immutable History Tables
 
-Một bảng `audit_events` được ghi bởi một cơ chế audit riêng và chỉ để truy vấn. `@Immutable` có thể phù hợp nếu mỗi event có ID ổn định và ứng dụng dùng Hibernate để đọc.
+An `audit_events` table populated by a separate audit mechanism and only queried by the app. `@Immutable` fits well if each event has a stable ID and Hibernate reads it.
 
-Tuy nhiên, `@Immutable` không tự bảo vệ audit trail trước sửa/xóa bằng SQL ngoài Hibernate. Muốn bảo đảm tính toàn vẹn lịch sử, phải kết hợp quyền DB, ràng buộc storage, retention hoặc hệ thống audit độc lập tùy yêu cầu.
+Still, `@Immutable` does not shield the audit trail from non-Hibernate SQL edits/deletes. Preserving historical integrity requires combining DB permissions, storage constraints, retention policies, or independent audit systems per requirements.
 
-### 16.2. Database view tổng hợp doanh thu
+### 16.2. Revenue Summary Database Views
 
-Một view có `customer_id` duy nhất, được nhiều màn hình dùng chung, có thể map qua `@Immutable`. Khi cần báo cáo theo tháng, địa phương, nhân viên và hàng chục filter động, DTO query hoặc mô hình báo cáo chuyên dụng có thể dễ tối ưu hơn ánh xạ hàng trăm biến thể view thành hàng trăm entity.
+A view keyed uniquely by `customer_id` shared across screens maps neatly via `@Immutable`. When reporting branches across months, regions, employees, and dozens of dynamic filters, DTO queries or dedicated reporting models optimize far better than mapping hundreds of view variants as hundreds of entities.
 
-### 16.3. Materialized view phục vụ dashboard
+### 16.3. Materialized Views Powering Dashboards
 
-Dùng read-only entity hoặc DTO để đọc vật liệu hóa, nhưng thiết kế riêng tần suất refresh, độ trễ và thông tin freshness. Nếu dashboard báo “doanh thu tới 10:00”, dữ liệu cũ có thể hợp lệ trong business contract; Hibernate không quyết định điều đó.
+Use read-only entities or DTOs to read materialized data, while explicitly designing refresh frequency, latency, and freshness indicators. If a dashboard says "revenue as of 10:00," lagging data can be valid under the business contract; Hibernate does not govern that policy.
 
-### 16.4. Bảng legacy chỉ được đọc
+### 16.4. Read-Only Legacy Tables
 
-Nếu ứng dụng không sở hữu schema và không được quyền ghi, map thành `@Immutable` với `@Id` đúng có thể giúp tái sử dụng JPQL. Nhưng nếu bảng legacy không có khóa ổn định hoặc có dữ liệu bẩn không đáp ứng JPA identity assumptions, native query trả DTO có thể an toàn và rõ ràng hơn.
+If your app does not own the schema and lacks write rights, mapping as `@Immutable` with a valid `@Id` allows reusing JPQL. If the legacy table lacks stable keys or contains dirty data violating JPA identity assumptions, native queries returning DTOs are safer and clearer.
 
-### 16.5. Search index hoặc response từ dịch vụ khác
+### 16.5. Search Indexes or External Service Responses
 
-Elasticsearch hay HTTP API không tham gia persistence context/transaction JDBC của Hibernate giống một bảng trong database. Đừng tạo “entity giả” chỉ vì response có trường `id`. Dùng DTO/read model, mô tả riêng freshness, retry và quyền truy cập nguồn.
+Elasticsearch or HTTP APIs do not participate in Hibernate's persistence context or JDBC transactions like database tables. Never invent "fake entities" just because responses have an `id` field. Use DTOs/read models and manage freshness, retries, and source authorization explicitly.
 
-## 17. Các lỗi thường gặp và cách nhận diện
+## 17. Common Pitfalls and How to Spot Them
 
-### “View chỉ cho SELECT nhưng Hibernate cố UPDATE”
+### "The view only allows SELECT, yet Hibernate tries to UPDATE"
 
-Có thể entity đang thiếu `@Immutable` hoặc ứng dụng sửa managed object và Hibernate dirty checking phát DML. Cần xác định đây thực sự là read model; dùng DTO hoặc `@Immutable`; đồng thời tránh public CRUD method sai nghĩa. Không chỉ bắt exception khi flush rồi bỏ qua.
+The entity may be missing `@Immutable`, or code modified a managed object and dirty checking emitted DML. Confirm this is truly a read model; switch to a DTO or `@Immutable`, and remove misleading public CRUD methods rather than swallowing flush exceptions.
 
-### “@Immutable rồi mà gọi remove vẫn phát SQL”
+### "Even with `@Immutable`, calling remove still emits SQL"
 
-`@Immutable` tập trung vào việc bỏ qua update của trạng thái entity; nó **không phải cơ chế cấm xóa tuyệt đối**. Nếu muốn chặn DML, giới hạn API, quyền DB và luồng service.
+`@Immutable` focuses on skipping entity state updates; it is **not an absolute delete blocker**. To block DML, restrict APIs, DB privileges, and service workflows.
 
-### “@Subselect thiếu table nhưng query vẫn không thấy dữ liệu mới”
+### "`@Subselect` isn't missing tables, yet the query still misses fresh data"
 
-`@Synchronize` giúp Hibernate biết bảng nền để auto-flush; nó không refresh một managed read entity đã tồn tại hoặc vượt qua transaction isolation. Cần xem state trong Session, flush, refresh/clear, materialized view và cache.
+`@Synchronize` informs Hibernate of base tables for auto-flush; it does not refresh already-loaded managed read entities or bypass transaction isolation. Check Session state, flush, refresh/clear, materialized views, and caches.
 
-### “Hai hàng báo cáo trả cùng object hoặc cùng dữ liệu”
+### "Two report rows return the same object or identical data"
 
-Kiểm tra `@Id` có thật sự duy nhất cho **mỗi hàng kết quả**. Nếu group theo khách hàng + tháng mà ID chỉ là khách hàng, Hibernate coi nhiều hàng là cùng identity. Sử dụng composite ID hợp lệ hoặc DTO.
+Check whether `@Id` is genuinely unique per **result row**. If grouping by customer + month while `@Id` is only customer, Hibernate merges rows under one identity. Use a valid composite ID or a DTO.
 
-### “Truy vấn báo cáo trả 100 dòng nhưng SQL cực chậm”
+### "Report query returns 100 rows yet SQL is extremely slow"
 
-Chỉ đọc không tự giảm chi phí JOIN/GROUP BY. Xem execution plan, chỉ mục, bộ lọc, thứ tự và số hàng phải tổng hợp. Có thể cần pre-aggregation, materialized view hoặc warehouse.
+Read-only does not automatically lower JOIN/GROUP BY costs. Inspect execution plans, indexes, predicates, ordering, and scanned row counts. You may need pre-aggregation, materialized views, or a data warehouse.
 
-### “@Transactional(readOnly=true) nhưng vẫn có dữ liệu bị ghi”
+### "`@Transactional(readOnly=true)` is set, yet data was still written"
 
-Đây là hint tùy integration, không phải enforcement chung. Xác định transaction manager/DB behavior, giới hạn write API và cấp DB user read-only phù hợp.
+It is an integration-dependent hint, not universal enforcement. Verify transaction manager/DB behavior, restrict write APIs, and assign a read-only DB user.
 
-### “@Column(updatable=false) vẫn làm entity có UPDATE”
+### "`@Column(updatable=false)` still triggers entity UPDATEs"
 
-Cờ đó chỉ loại **một cột** khỏi update. Những thuộc tính khác có thể vẫn dirty. Nếu toàn entity là mô hình đọc, dùng thiết kế phù hợp ở cấp entity hoặc DTO.
+That flag excludes only **one column** from updates. Other attributes can still become dirty. If the whole entity is a read model, handle it at the entity or DTO level.
 
-### “Không thấy cập nhật mới khi gọi find lại”
+### "Fresh updates don't appear when calling `find` again"
 
-First-level cache trả managed instance theo identity. Refresh/reload trong transaction phù hợp và xét isolation/caching. Không mặc định view thay đổi sẽ sửa trực tiếp object trong Java.
+First-level cache returns the managed instance by identity. Refresh/reload in an appropriate transaction and account for isolation/caching. Never assume underlying view changes mutate existing Java objects in place.
 
-### “Hibernate không nhận diện view lúc schema validate”
+### "Hibernate fails to recognize the view during schema validation"
 
-Khả năng metadata view phụ thuộc JDBC driver và Dialect. Quản lý view qua migration; kiểm tra tên/schema/permissions và quy trình validation phù hợp. Không biến view thành bảng ghi được chỉ để chạy qua startup.
+View metadata handling depends on the JDBC driver and Dialect. Manage views via migrations; check names, schemas, permissions, and validation setups. Never turn a view into a writable table just to pass startup validation.
 
-## 18. Đặt câu hỏi nào trước khi chọn ánh xạ?
+## 18. Questions to Ask Before Choosing a Mapping
 
-Một quy trình thiết kế read model có thể bắt đầu bằng các câu hỏi sau:
+A read-model design workflow can begin with these questions:
 
-1. **Ai sở hữu dữ liệu?** Ứng dụng có quyền và trách nhiệm cập nhật nó không, hay chỉ đọc từ nguồn khác?
-2. **Một dòng kết quả có identity ổn định không?** Có khóa duy nhất/khóa ghép đúng nghiệp vụ hay kết quả thay đổi hình dạng tùy query?
-3. **Có hành vi ghi rõ nghĩa không?** Đổi một field có tương ứng một nghiệp vụ hợp lệ trên những bảng nguồn không?
-4. **Mô hình có cần managed entity không?** Hay DTO đủ để trả response?
-5. **Query tĩnh hay động?** Một view/subselect cố định có phục vụ nhiều nơi, hay mỗi request cần nhóm/lọc khác nhau?
-6. **Nguồn ở đâu?** Bảng/view trong database hiện tại, materialized view, read replica, warehouse hay external API?
-7. **Dữ liệu cần mới đến mức nào?** Ngay trong transaction, sau commit, trong vài giây hay chấp nhận refresh theo giờ?
-8. **Ai được phép đọc?** Có tenant/owner restrictions, dữ liệu cá nhân hay cơ chế row-level security không?
-9. **Hiệu năng đo bằng gì?** Số SQL, latency, execution plan, kích thước memory, tần suất refresh?
-10. **Khi schema thay đổi thì ai bảo trì?** Hibernate mapping, migration, view definition và contract giữa hệ thống nào phải cập nhật?
+1. **Who owns the data?** Does this application have rights and responsibility to update it, or only read from another source?
+2. **Does each result row have a stable identity?** Is there a unique/composite key matching business semantics, or does row shape vary per query?
+3. **Is there clear write behavior?** Does editing a field map unambiguously to valid operations on source tables?
+4. **Does the model need managed entities?** Or are DTOs sufficient to return responses?
+5. **Is the query static or dynamic?** Does one fixed view/subselect serve multiple places, or does each request need different grouping/filters?
+6. **Where is the source located?** Table/view in the primary database, materialized view, read replica, warehouse, or external API?
+7. **How fresh must data be?** Within the same transaction, post-commit, within seconds, or hourly refreshes?
+8. **Who is authorized to read it?** Are there tenant/owner restrictions, personal data rules, or row-level security?
+9. **How is performance measured?** SQL count, latency, execution plan, memory footprint, refresh cadence?
+10. **Who maintains schema changes?** Which Hibernate mappings, migrations, view definitions, and cross-system contracts must stay aligned?
 
-Quyết định **DTO hoặc immutable entity** nên xuất phát từ những câu trả lời này, không phải vì một framework có sẵn annotation.
+Deciding between **DTOs and immutable entities** should follow from these answers—not simply from having an annotation handy in a framework.
 
-## 19. Mẫu tổ chức application service cho đường đọc và ghi
+## 19. Application Service Pattern for Separating Read and Write Paths
 
-Một cách tổ chức đơn giản:
+A clean organizational pattern:
 
 ```java
 @Service
@@ -1068,23 +1068,23 @@ public class OrderCommandService {
 }
 ```
 
-Trong ví dụ, read service truy vấn DTO; command service thao tác entity có hành vi nghiệp vụ. Cần bổ sung xác thực/phân quyền và phân trang theo yêu cầu thật của ứng dụng. Đây là cách tách mục đích rõ ràng mà không cần xây dựng một hạ tầng CQRS phức tạp.
+In this example, the read service queries DTOs while the command service manipulates entities carrying business behavior. Add authentication, authorization, and pagination per actual application requirements. This gives clean separation of concerns without building heavy CQRS infrastructure.
 
-Nếu chọn view entity thay DTO, read service có thể query `CustomerOrderMetrics` với `@Immutable`. Tuy nhiên, khi API chỉ cần vài field và quyền đọc khác nhau theo request, projection vẫn có thể phù hợp hơn.
+If choosing a view entity over a DTO, the read service can query `@Immutable CustomerOrderMetrics`. Still, when an API needs only a handful of fields and per-request authorization varies, projections often fit better.
 
-## 20. Kết luận
+## 20. Conclusion
 
-**Không phải mọi kết quả có cấu trúc hàng/cột đều là một entity có thể sửa.** Một entity Hibernate ghi được cần danh tính ổn định và ý nghĩa cập nhật rõ ràng. Database view, kết quả tổng hợp, materialized view và dữ liệu báo cáo thường chỉ có nghĩa ở **chiều đọc**; cố gán chúng vào lifecycle CRUD dễ tạo mapping sai, SQL không hợp lệ, cache identity sai và rủi ro cập nhật ngoài ý muốn.
+**Not every tabular result is a writable entity.** A writable Hibernate entity requires stable identity and clear update semantics. Database views, aggregations, materialized views, and reporting datasets generally make sense only on the **read side**; forcing them into CRUD lifecycles easily causes invalid mappings, broken SQL, identity collisions, and accidental write attempts.
 
-Khi chỉ cần trình bày dữ liệu, ưu tiên **DTO/projection**. Khi một view/bảng có định danh ổn định và muốn tái sử dụng query theo mô hình entity, dùng **`@Entity` cùng `@Immutable`**. Khi cần ánh xạ một SQL tĩnh không có view vật lý, có thể dùng **`@Subselect` + `@Immutable`** và khai báo `@Synchronize` đúng bảng nền. Khi chỉ một thuộc tính được tính toán, chọn **`@Formula`**, generated property hoặc cờ writeability ở phạm vi cột thích hợp.
+When only displaying data, favor **DTOs/projections**. When a view or table has stable identity and you want to reuse entity queries, use **`@Entity` with `@Immutable`**. When mapping static SQL without a physical view, consider **`@Subselect` + `@Immutable`** and declare `@Synchronize` for source tables. When only one attribute is derived, choose **`@Formula`**, generated properties, or column-level writability flags.
 
-Cuối cùng, mọi giải pháp đều phải xử lý **identity, freshness, isolation, phân quyền và hiệu năng** theo đặc tính nguồn dữ liệu. Annotation chỉ đọc của Hibernate giúp ORM hành xử đúng vai trò; nó không thay thế schema, quyền database, transaction design hoặc yêu cầu nghiệp vụ.
+Ultimately, every approach must address **identity, freshness, isolation, authorization, and performance** according to the source's nature. Hibernate's read-only annotations help the ORM play its proper role; they do not replace schema design, database privileges, transaction architecture, or business rules.
 
-### Tài liệu tham khảo theo phiên bản
+### Version-Specific References
 
-- [Hibernate ORM User Guide](https://docs.jboss.org/hibernate/orm/current/userguide/html_single/Hibernate_User_Guide.html) — các mục immutable entities, read-only entities, `@Subselect`, `@Synchronize`, `@Formula`, queries và persistence context.
-- [Hibernate ORM Javadocs](https://docs.jboss.org/hibernate/orm/current/javadocs/) — tra contract của `org.hibernate.annotations.Immutable`, `Subselect`, `Synchronize` và `Formula` theo Hibernate release cụ thể.
-- [Jakarta Persistence Specification](https://jakarta.ee/specifications/persistence/) — các yêu cầu entity identity, JPQL projection, persistence context, refresh, transaction và lifecycle.
-- [Spring Framework Reference: Transaction Management](https://docs.spring.io/spring-framework/reference/data-access/transaction.html) — semantics và giới hạn của `@Transactional(readOnly = true)` trong Spring.
+- [Hibernate ORM User Guide](https://docs.jboss.org/hibernate/orm/current/userguide/html_single/Hibernate_User_Guide.html) — sections on immutable entities, read-only entities, `@Subselect`, `@Synchronize`, `@Formula`, queries, and persistence context.
+- [Hibernate ORM Javadocs](https://docs.jboss.org/hibernate/orm/current/javadocs/) — verify contracts of `org.hibernate.annotations.Immutable`, `Subselect`, `Synchronize`, and `Formula` for your specific Hibernate release.
+- [Jakarta Persistence Specification](https://jakarta.ee/specifications/persistence/) — entity identity requirements, JPQL projections, persistence context, refresh, transactions, and lifecycle.
+- [Spring Framework Reference: Transaction Management](https://docs.spring.io/spring-framework/reference/data-access/transaction.html) — semantics and limits of `@Transactional(readOnly = true)` in Spring.
 
-Khi triển khai, hãy đối chiếu chính xác phiên bản Hibernate/Jakarta Persistence, Dialect, JDBC driver và hệ quản trị cơ sở dữ liệu đích; những tính năng Hibernate-specific không phải hợp đồng portable giữa mọi JPA provider.
+When implementing, always match your exact Hibernate/Jakarta Persistence versions, Dialect, JDBC driver, and target DBMS; Hibernate-specific features are not portable contracts across all JPA providers.

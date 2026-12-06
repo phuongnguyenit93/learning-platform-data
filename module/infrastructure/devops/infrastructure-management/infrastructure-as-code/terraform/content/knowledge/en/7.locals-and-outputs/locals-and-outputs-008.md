@@ -1,45 +1,45 @@
-# Thiết kế hợp đồng đầu ra ổn định cho người dùng module
+# Designing stable output contracts for module consumers
 
-Output là phần giao diện mà một Terraform module công bố cho cấu hình gọi nó. Một module có thể tạo mạng, subnet, máy ảo hoặc dịch vụ, nhưng bên gọi thường chỉ cần một số thông tin cụ thể như ID mạng, danh sách subnet, địa chỉ endpoint hoặc tên tài nguyên. Thiết kế output tốt giúp người dùng lấy đúng dữ liệu cần thiết mà không phải phụ thuộc vào cách module triển khai bên trong.
+Outputs are the interface a Terraform module exposes to the configuration that calls it. A module may provision networks, subnets, virtual machines, or services, yet callers usually need only specific details such as a network ID, subnet list, endpoint address, or resource name. Good output design lets consumers get the exact data they need without depending on the module's internal implementation.
 
-Khi module được dùng ở nhiều dự án hoặc nhiều nhóm, tên output, kiểu dữ liệu và ý nghĩa của chúng trở thành một hợp đồng. Thay đổi output có thể làm cấu hình của người gọi không còn hợp lệ, ngay cả khi các resource bên trong module vẫn hoạt động. Bài học này hướng dẫn cách thiết kế hợp đồng output tối thiểu, dễ hiểu, an toàn và có thể phát triển qua nhiều phiên bản.
+When a module is shared across multiple projects or teams, output names, data types, and semantics become a contract. Changing an output can invalidate callers' configurations even when internal resources inside the module still work. This lesson explains how to design minimal, understandable, safe output contracts that can evolve across versions.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Giải thích vai trò của output trong root module và child module.
-- Khai báo output có tên, mô tả và giá trị phù hợp với nhu cầu của bên gọi.
-- Thiết kế tên và cấu trúc output có ý nghĩa, tránh công bố chi tiết triển khai không cần thiết.
-- Phân biệt output đơn giản, danh sách, map và object.
-- Tái xuất output từ child module qua root module.
-- Bảo vệ dữ liệu nhạy cảm bằng `sensitive` và hiểu giới hạn của thuộc tính này.
-- Sử dụng output precondition và `depends_on` khi có yêu cầu thực sự.
-- Đánh giá ảnh hưởng tương thích khi thêm, đổi tên, đổi kiểu hoặc loại bỏ output.
-- Kiểm tra output bằng Terraform CLI và tích hợp kiểm tra vào quy trình phát hành module.
+- Explain the role of outputs in root modules and child modules.
+- Declare outputs with names, descriptions, and values suited to caller needs.
+- Design meaningful output names and structures while avoiding unnecessary internal implementation details.
+- Distinguish scalar, list, map, and object outputs.
+- Re-export child module outputs through the root module.
+- Protect sensitive data with `sensitive` and understand the limits of that attribute.
+- Use output preconditions and `depends_on` when genuinely required.
+- Assess compatibility impacts when adding, renaming, changing types of, or removing outputs.
+- Verify outputs with the Terraform CLI and integrate checks into module release workflows.
 
-## 2. Output là giao diện công khai của module
+## 2. Outputs are a module's public interface
 
-### 2.1. Output dùng để công bố kết quả
+### 2.1. Outputs expose results
 
-Khối `output` đặt tên cho một giá trị mà module muốn cung cấp cho người sử dụng. Một output thường có `value` và nên có `description` giải thích ý nghĩa:
+An `output` block names a value that a module provides to its consumers. An output always has a `value` and should have a `description` explaining its meaning:
 
 ```hcl
 output "network_id" {
-  description = "ID của mạng được module tạo"
+  description = "ID of the network created by the module"
   value       = aws_vpc.this.id
 }
 ```
 
-Trong ví dụ, `network_id` là tên output. `value` tham chiếu ID của resource `aws_vpc.this`. Người dùng module có thể sử dụng output này mà không cần biết resource được đặt tên nội bộ là `this`.
+In this example, `network_id` is the output name. `value` references the ID of the `aws_vpc.this` resource. Module consumers can use this output without knowing that the resource is internally named `this`.
 
-Output không tạo tài nguyên hạ tầng. Nó công bố một giá trị được tính từ cấu hình, data source hoặc resource. Việc thêm output thường không tạo hay thay đổi resource, nhưng giá trị output được ghi vào state và có thể được cấu hình khác sử dụng.
+Outputs do not create infrastructure resources. They expose a value computed from configuration, data sources, or resources. Adding an output usually does not create or modify resources, though output values are written to state and can be consumed by other configurations.
 
-### 2.2. Output trong root module và child module
+### 2.2. Outputs in root modules and child modules
 
-Trong root module, output được hiển thị sau khi apply và có thể xem bằng lệnh `terraform output`. Trong child module, output là cách module gọi truy cập giá trị được module con công bố.
+In the root module, outputs are displayed after apply and can be inspected with `terraform output`. In a child module, outputs are how the calling module accesses values exposed by the child module.
 
-Ví dụ root module gọi module mạng:
+Example of a root module calling a network module:
 
 ```hcl
 module "network" {
@@ -50,18 +50,18 @@ module "network" {
 }
 
 output "network_id" {
-  description = "ID mạng được module network tạo"
+  description = "Network ID created by the network module"
   value       = module.network.network_id
 }
 ```
 
-Biểu thức `module.network.network_id` đọc output `network_id` từ module có nhãn `network`. Root module có thể tái xuất output này dưới tên riêng hoặc kết hợp nó với dữ liệu khác trước khi công bố.
+The expression `module.network.network_id` reads the `network_id` output from the module labeled `network`. The root module can re-export this output under its own name or combine it with other data before exposing it.
 
-Output của child module không tự động xuất hiện như output của root module. Nếu người dùng cấu hình ở tầng trên cần đọc giá trị đó, root module phải khai báo một output tương ứng.
+Child module outputs do not automatically appear as root module outputs. If users of an upper layer need to read that value, the root module must declare a corresponding output.
 
-### 2.3. Người dùng nên phụ thuộc vào output
+### 2.3. Consumers should depend on outputs
 
-Người gọi module nên tham chiếu output qua `module.<module_label>.<output_name>`. Họ không nên dựa vào địa chỉ resource bên trong child module, tên file hoặc local value nội bộ. Những chi tiết đó có thể được thay đổi khi tác giả tái cấu trúc module.
+Module callers should reference outputs via `module.<module_label>.<output_name>`. They should not rely on internal resource addresses inside a child module, file names, or internal local values. Those details may change when the author refactors the module.
 
 ```hcl
 resource "aws_instance" "application" {
@@ -71,125 +71,125 @@ resource "aws_instance" "application" {
 }
 ```
 
-Ở đây, cấu hình ứng dụng chỉ phụ thuộc vào output `private_subnet_ids`. Module mạng có thể thay đổi cách tạo subnet, chia resource thành nhiều module con hoặc thay đổi tên resource nội bộ mà không buộc người gọi sửa cấu hình, miễn là hợp đồng output vẫn được giữ.
+Here, the application configuration depends solely on the `private_subnet_ids` output. The network module can change how subnets are created, split resources into sub-modules, or rename internal resources without forcing callers to change their configuration, as long as the output contract holds.
 
-## 3. Cấu trúc của một output block
+## 3. Structure of an output block
 
-Một output block cơ bản có dạng:
+A basic output block has the form:
 
 ```hcl
 output "output_name" {
-  description = "Ý nghĩa của giá trị được công bố"
+  description = "Meaning of the exposed value"
   value       = local.computed_value
   sensitive   = false
 }
 ```
 
-`value` là biểu thức bắt buộc. Terraform suy ra kiểu dữ liệu của output từ giá trị biểu thức; output block không có thuộc tính `type` giống input variable. `description` là văn bản giải thích ý nghĩa, đơn vị, phạm vi hoặc điều kiện sử dụng. `sensitive` đánh dấu giá trị cần được che trong một số đầu ra CLI.
+`value` is a required expression. Terraform infers the output's data type from the expression value; an `output` block does not have a `type` attribute like an input variable. `description` is text explaining meaning, units, scope, or usage conditions. `sensitive` marks values that should be masked in certain CLI outputs.
 
-Output block còn hỗ trợ `depends_on` và `precondition` cho các trường hợp nâng cao. Chỉ thêm chúng khi cần biểu đạt quan hệ hoặc điều kiện mà giá trị `value` chưa thể hiện đầy đủ.
+`output` blocks also support `depends_on` and `precondition` for advanced cases. Add them only when needed to express relationships or conditions not already captured by `value`.
 
-### 3.1. Chọn tên output
+### 3.1. Choosing output names
 
-Tên output là một phần của API module. Nên chọn tên ngắn, rõ nghĩa và thể hiện loại dữ liệu hoặc vai trò:
+Output names are part of the module's API. Choose short, meaningful names that convey the data type or role:
 
-| Tên output | Ý nghĩa |
+| Output name | Meaning |
 |---|---|
-| `vpc_id` | ID của mạng VPC |
-| `private_subnet_ids` | Danh sách ID các subnet riêng |
-| `service_endpoint` | Endpoint mà ứng dụng có thể truy cập |
-| `database_address` | Địa chỉ máy chủ database |
-| `load_balancer_dns_name` | Tên DNS của load balancer |
-| `security_group_ids` | Danh sách ID security group |
+| `vpc_id` | ID of the VPC network |
+| `private_subnet_ids` | List of private subnet IDs |
+| `service_endpoint` | Endpoint accessible by applications |
+| `database_address` | Database server address |
+| `load_balancer_dns_name` | DNS name of the load balancer |
+| `security_group_ids` | List of security group IDs |
 
-Tránh tên quá chung như `value`, `result`, `data` hoặc tên phụ thuộc vào cách triển khai như `aws_vpc_this_id`. Người gọi cần hiểu ý nghĩa của output mà không phải đọc source code bên trong module.
+Avoid overly generic names like `value`, `result`, `data`, or implementation-coupled names like `aws_vpc_this_id`. Callers should understand an output's meaning without reading the module's internal source code.
 
-### 3.2. Viết description có ích
+### 3.2. Writing useful descriptions
 
-Description nên trả lời những câu hỏi mà tên output chưa thể hiện:
+Descriptions should answer questions that the output name alone cannot convey:
 
-- Giá trị định danh đối tượng nào?
-- Đây là ID, ARN, hostname, URL hay danh sách?
-- Giá trị thuộc môi trường hoặc vùng nào?
-- Có điều kiện nào cần thỏa mãn trước khi sử dụng?
-- Giá trị có thể rỗng hoặc chưa được xác định trong một số cấu hình không?
+- Which object does the value identify?
+- Is it an ID, ARN, hostname, URL, or list?
+- Which environment or region does the value belong to?
+- Are there preconditions that must be satisfied before use?
+- Can the value be empty or unknown in certain configurations?
 
 ```hcl
 output "private_subnet_ids" {
-  description = "ID các private subnet theo thứ tự từ điển của key trong cấu hình subnet đầu vào"
+  description = "Private subnet IDs ordered lexicographically by keys in the input subnet configuration"
   value       = [for subnet in aws_subnet.private : subnet.id]
 }
 ```
 
-Description này giải thích đây là danh sách ID và nói rõ quy tắc thứ tự. Nếu thứ tự không được đảm bảo hoặc không có ý nghĩa, không nên mô tả một quy tắc thứ tự mà module không thực sự bảo đảm.
+This description explains that the output is a list of IDs and clarifies its ordering rule. If ordering is not guaranteed or has no meaning, do not promise an ordering rule that the module does not actually enforce.
 
-## 4. Chọn kiểu và hình dạng dữ liệu output
+## 4. Choosing output data types and shapes
 
-### 4.1. Output dạng scalar
+### 4.1. Scalar outputs
 
-Khi bên gọi chỉ cần một giá trị, hãy xuất scalar như string, number hoặc boolean:
+When a caller only needs a single value, export a scalar such as string, number, or boolean:
 
 ```hcl
 output "vpc_id" {
-  description = "ID của VPC"
+  description = "ID of the VPC"
   value       = aws_vpc.this.id
 }
 
 output "vpc_cidr_block" {
-  description = "Dải IPv4 CIDR của VPC"
+  description = "IPv4 CIDR range of the VPC"
   value       = aws_vpc.this.cidr_block
 }
 
 output "internet_gateway_enabled" {
-  description = "Cho biết module có cấu hình Internet Gateway hay không"
+  description = "Whether the module provisions an Internet Gateway"
   value       = var.create_internet_gateway
 }
 ```
 
-Scalar phù hợp khi người gọi chỉ cần một thuộc tính ổn định. Hạn chế xuất nhiều scalar trùng ý nghĩa hoặc có thể được tính dễ dàng từ một output khác, trừ khi chúng giúp API rõ ràng hơn.
+Scalars work best when callers need a single stable attribute. Avoid exporting multiple scalars with overlapping meaning or values easily derived from another output, unless doing so makes the API clearer.
 
-### 4.2. Output dạng list hoặc set
+### 4.2. List or set outputs
 
-Khi có nhiều giá trị cùng loại, xuất một collection thay vì tạo output riêng cho từng phần tử:
+When there are multiple values of the same kind, export a collection instead of creating separate outputs for each element:
 
 ```hcl
 output "private_subnet_ids" {
-  description = "Danh sách ID của các private subnet"
+  description = "List of private subnet IDs"
   value       = [for subnet in aws_subnet.private : subnet.id]
 }
 
 output "availability_zones" {
-  description = "Các availability zone được module sử dụng"
+  description = "Availability zones used by the module"
   value       = [for subnet in aws_subnet.private : subnet.availability_zone]
 }
 ```
 
-List giữ thứ tự phần tử. Nếu thứ tự được xác định từ map hoặc `for_each`, hãy mô tả rõ quy tắc sắp xếp nếu người gọi cần dựa vào nó. Nếu thứ tự không quan trọng, set có thể phù hợp hơn, nhưng cần cân nhắc rằng nhiều API hoặc resource đầu vào mong đợi list.
+Lists preserve element order. If order is determined from a map or `for_each`, clearly document the sorting rule if callers rely on it. If order does not matter, a set may be appropriate, though note that many APIs or resource arguments expect a list.
 
-Không tạo `private_subnet_1_id`, `private_subnet_2_id`, `private_subnet_3_id` nếu số lượng subnet có thể thay đổi. Một output collection có thể thích ứng với cấu hình có 0, 1 hoặc nhiều phần tử.
+Do not create `private_subnet_1_id`, `private_subnet_2_id`, `private_subnet_3_id` if the number of subnets can vary. A collection output adapts cleanly to configurations with 0, 1, or many elements.
 
-### 4.3. Output dạng map
+### 4.3. Map outputs
 
-Map phù hợp khi mỗi phần tử có một key ổn định mà người gọi có thể dùng để tra cứu:
+Maps are suitable when each element has a stable key that callers can use for lookups:
 
 ```hcl
 output "private_subnet_ids_by_name" {
-  description = "Map tên subnet sang ID của private subnet tương ứng"
+  description = "Map of subnet name to corresponding private subnet ID"
   value = {
     for name, subnet in aws_subnet.private : name => subnet.id
   }
 }
 ```
 
-Người gọi có thể truy cập `module.network.private_subnet_ids_by_name["private-a"]`. Cách này tránh phụ thuộc vào vị trí phần tử trong list. Key phải được mô tả và duy trì ổn định vì người gọi có thể lưu hoặc tham chiếu trực tiếp key đó.
+Callers can access `module.network.private_subnet_ids_by_name["private-a"]`. This avoids depending on list index positions. Keys should be documented and kept stable because callers may store or reference those keys directly.
 
-### 4.4. Output dạng object
+### 4.4. Object outputs
 
-Object giúp công bố một nhóm giá trị có liên quan dưới một tên duy nhất:
+Objects expose a group of related values under a single name:
 
 ```hcl
 output "network_details" {
-  description = "Thông tin kết nối cơ bản của mạng"
+  description = "Core connectivity details of the network"
   value = {
     id                 = aws_vpc.this.id
     cidr_block         = aws_vpc.this.cidr_block
@@ -198,113 +198,113 @@ output "network_details" {
 }
 ```
 
-Người gọi tham chiếu `module.network.network_details.id` hoặc `module.network.network_details.private_subnet_ids`. Object giúp gom dữ liệu cùng khái niệm, nhưng mọi thuộc tính công bố đều trở thành một phần của hợp đồng. Chỉ thêm thuộc tính khi nó có ý nghĩa ổn định và cần thiết cho người dùng.
+Callers reference `module.network.network_details.id` or `module.network.network_details.private_subnet_ids`. Objects group conceptually related data, but every exposed attribute becomes part of the contract. Only add attributes when they have stable meaning and are needed by consumers.
 
-### 4.5. Tránh xuất toàn bộ resource object
+### 4.5. Avoid exporting entire resource objects
 
-Không nên mặc định xuất toàn bộ object của resource chỉ để người gọi có thể truy cập mọi thuộc tính:
+Do not export an entire resource object by default just so callers can access any attribute:
 
 ```hcl
-# Nên tránh nếu người gọi chỉ cần một vài trường
+# Avoid if callers only need a few fields
 output "vpc" {
   value = aws_vpc.this
 }
 ```
 
-Resource object có thể chứa nhiều thuộc tính gắn với provider, kể cả thuộc tính được bổ sung hoặc thay đổi theo phiên bản provider. Khi xuất toàn bộ object, người gọi dễ phụ thuộc vào chi tiết mà module không chủ định hỗ trợ.
+Resource objects can contain many provider-specific attributes, including fields added or changed across provider versions. Exporting the whole object makes callers likely to depend on details the module never intended to support.
 
-Hãy xuất các trường cụ thể như `vpc_id`, `vpc_cidr_block` hoặc `private_subnet_ids`. Nếu cần một object, tự xây dựng object với các thuộc tính được chọn và mô tả rõ cấu trúc.
+Export specific fields such as `vpc_id`, `vpc_cidr_block`, or `private_subnet_ids`. If an object is needed, construct it explicitly with selected attributes and document its structure clearly.
 
-## 5. Thiết kế output theo nhu cầu của người gọi
+## 5. Designing outputs around caller needs
 
-### 5.1. Xuất giá trị có ích cho bước tiếp theo
+### 5.1. Export values useful for the next step
 
-Output nên phục vụ một hành động tiếp theo của người sử dụng module, chẳng hạn:
+Outputs should serve a downstream action of the module consumer, such as:
 
-- Gắn workload vào subnet do module mạng tạo.
-- Cấu hình DNS trỏ đến load balancer.
-- Kết nối ứng dụng đến endpoint database.
-- Gán quyền truy cập cho service account hoặc role.
-- Cung cấp ID hoặc ARN cho một module khác.
+- Attaching workloads to subnets created by the network module.
+- Pointing DNS records to a load balancer.
+- Connecting an application to a database endpoint.
+- Granting permissions to a service account or role.
+- Providing an ID or ARN to another module.
 
-Ví dụ module load balancer có thể xuất DNS name và zone ID để module DNS sử dụng:
+For example, a load balancer module can export DNS name and zone ID for a DNS module to use:
 
 ```hcl
 output "load_balancer_dns_name" {
-  description = "DNS name của load balancer để cấu hình bản ghi DNS"
+  description = "DNS name of the load balancer for configuring DNS records"
   value       = aws_lb.application.dns_name
 }
 
 output "load_balancer_zone_id" {
-  description = "Hosted zone ID của load balancer dùng khi tạo alias record"
+  description = "Hosted zone ID of the load balancer used when creating alias records"
   value       = aws_lb.application.zone_id
 }
 ```
 
-Người gọi không cần biết tên resource `aws_lb.application`; họ chỉ cần hợp đồng output đã được tài liệu hóa.
+Callers do not need to know the resource name `aws_lb.application`; they only need the documented output contract.
 
-### 5.2. Không xuất thông tin không có người dùng
+### 5.2. Do not export information without a consumer
 
-Mỗi output làm tăng bề mặt API mà module phải duy trì. Trước khi thêm output, hãy xác định ai sẽ dùng nó và cho mục đích gì. Không xuất mọi thuộc tính chỉ vì chúng có sẵn trong resource.
+Every output increases the API surface area the module must maintain. Before adding an output, identify who will consume it and for what purpose. Do not export every attribute simply because it exists on the resource.
 
-Đặc biệt, không công bố các giá trị nội bộ như chuỗi debug, dữ liệu tạm, ID không có ý nghĩa với người gọi hoặc thông tin nhạy cảm không cần thiết. Nếu giá trị chỉ phục vụ logic nội bộ, giữ nó trong local value.
+In particular, do not expose internal values such as debug strings, temporary data, IDs meaningless to callers, or unnecessary sensitive data. If a value only serves internal logic, keep it in a local value.
 
-### 5.3. Duy trì ý nghĩa nhất quán
+### 5.3. Maintain consistent semantics
 
-Output nên giữ cùng một ý nghĩa qua các môi trường và phiên bản. Ví dụ, `service_endpoint` không nên trả URL trong môi trường này nhưng lại trả hostname không có scheme ở môi trường khác. Nếu một giá trị có thể vắng mặt, hãy xác định rõ hợp đồng biểu diễn nó bằng `null`, chuỗi rỗng, list rỗng hay một output riêng.
+Outputs should maintain consistent meaning across environments and versions. For example, `service_endpoint` should not return a URL in one environment and a scheme-less hostname in another. If a value can be absent, define clearly in the contract whether it is represented by `null`, an empty string, an empty list, or a separate output.
 
-Không dùng giá trị giả như `"none"`, `"unknown"` hoặc `"not-created"` để thay cho giá trị không tồn tại nếu người gọi có thể nhầm chúng với dữ liệu thật. Chọn biểu diễn theo kiểu dữ liệu và tài liệu hóa hành vi đó.
+Do not use sentinel strings like `"none"`, `"unknown"`, or `"not-created"` to represent missing values if callers could mistake them for real data. Choose a representation appropriate to the data type and document that behavior.
 
-## 6. Output và ranh giới module
+## 6. Outputs and module boundaries
 
-### 6.1. Child module công bố, root module tái xuất
+### 6.1. Child modules expose, root modules re-export
 
-Giả sử module mạng có hai output:
+Suppose the network module has two outputs:
 
 ```hcl
 # modules/network/outputs.tf
 output "vpc_id" {
-  description = "ID của VPC"
+  description = "ID of the VPC"
   value       = aws_vpc.this.id
 }
 
 output "private_subnet_ids" {
-  description = "Danh sách ID của private subnet"
+  description = "List of private subnet IDs"
   value       = [for subnet in aws_subnet.private : subnet.id]
 }
 ```
 
-Root module có thể tái xuất các giá trị cần thiết:
+The root module can re-export the necessary values:
 
 ```hcl
 # root/outputs.tf
 output "network_id" {
-  description = "ID mạng dùng chung cho workload"
+  description = "Shared network ID for workloads"
   value       = module.network.vpc_id
 }
 
 output "application_subnet_ids" {
-  description = "Danh sách subnet dành cho ứng dụng"
+  description = "List of subnets reserved for applications"
   value       = module.network.private_subnet_ids
 }
 ```
 
-Root module có thể đổi tên output để phù hợp với ngữ cảnh của hệ thống lớn hơn. Việc tái xuất cũng là nơi thích hợp để giới hạn thông tin mà cấu hình cấp trên được phép phụ thuộc.
+The root module can rename outputs to fit the context of the broader system. Re-exporting is also the right place to restrict what higher-level configurations are allowed to depend on.
 
-### 6.2. Không thể tham chiếu trực tiếp resource trong child module
+### 6.2. Resources inside child modules cannot be referenced directly
 
-Địa chỉ resource thuộc phạm vi module chứa nó. Cấu hình bên ngoài không nên cố tham chiếu trực tiếp `aws_vpc.this.id` bên trong child module. Thay vào đó, child module xuất `vpc_id`, còn module gọi đọc `module.network.vpc_id`.
+Resource addresses belong to the scope of the module that contains them. External configurations must not attempt to reference `aws_vpc.this.id` inside a child module directly. Instead, the child module exports `vpc_id`, and the calling module reads `module.network.vpc_id`.
 
-Quy tắc này tạo ranh giới rõ ràng: module con chịu trách nhiệm triển khai, module cha chịu trách nhiệm kết nối các thành phần qua giao diện được công bố.
+This rule enforces a clear boundary: the child module handles implementation, while the parent module composes components through published interfaces.
 
-### 6.3. Truyền output sang module khác
+### 6.3. Passing outputs to other modules
 
-Output của một module có thể được dùng làm input cho module khác:
+Outputs from one module can serve as inputs to another module:
 
 ```hcl
 module "network" {
   source = "./modules/network"
-  # các input của mạng
+  # network inputs
 }
 
 module "application" {
@@ -314,171 +314,171 @@ module "application" {
 }
 ```
 
-Terraform suy ra dependency từ biểu thức tham chiếu output. Vì vậy, module ứng dụng phụ thuộc vào giá trị mà module mạng công bố và Terraform có thể lập thứ tự phù hợp trong đồ thị phụ thuộc.
+Terraform infers dependencies from output reference expressions. Therefore, the application module depends on the values exposed by the network module, allowing Terraform to order operations appropriately in the dependency graph.
 
-## 7. Bảo vệ output nhạy cảm
+## 7. Protecting sensitive outputs
 
-### 7.1. Dùng `sensitive = true`
+### 7.1. Using `sensitive = true`
 
-Khi output chứa mật khẩu, token hoặc dữ liệu không nên hiển thị trong đầu ra thông thường, đánh dấu output là nhạy cảm:
+When an output contains passwords, tokens, or data that should not appear in standard display output, mark the output as sensitive:
 
 ```hcl
 output "database_password" {
-  description = "Mật khẩu database do module tạo"
+  description = "Database password generated by the module"
   value       = random_password.database.result
   sensitive   = true
 }
 ```
 
-Terraform che giá trị sensitive trong một số kết quả CLI thông thường. Nếu output nhạy cảm được chuyển qua module, output ở module gọi cũng phải được đánh dấu `sensitive = true` khi công bố lại giá trị đó.
+Terraform masks sensitive values in certain standard CLI outputs. If a sensitive output is forwarded through a module, the calling module's output must also be marked `sensitive = true` when re-exporting that value.
 
 ```hcl
 output "application_database_password" {
-  description = "Mật khẩu database dành cho ứng dụng"
+  description = "Database password for the application"
   value       = module.database.database_password
   sensitive   = true
 }
 ```
 
-### 7.2. Sensitive không phải mã hóa
+### 7.2. Sensitive is not encryption
 
-`sensitive = true` không xóa giá trị khỏi state và không mã hóa dữ liệu. Giá trị nhạy cảm có thể được lưu trong state, file plan hoặc được hiển thị khi người có quyền truy cập yêu cầu xem rõ giá trị.
+`sensitive = true` does not remove values from state and does not encrypt data. Sensitive values can be stored in state, plan files, or displayed when authorized users explicitly request the raw value.
 
-Ví dụ, `terraform output -json` có thể trả giá trị nhạy cảm dưới dạng văn bản rõ cùng metadata của output. `terraform output -raw` cũng có thể in giá trị của một output nhạy cảm khi người dùng chủ động yêu cầu. Chỉ cấp quyền đọc state và output cho danh tính thực sự cần thiết.
+For instance, `terraform output -json` can return sensitive values in plaintext alongside output metadata. `terraform output -raw` can also print a sensitive output's value when explicitly requested. Grant state and output read permissions only to identities that genuinely require them.
 
-Các biện pháp bảo vệ cần đi cùng nhau:
+Protective measures should work together:
 
-- Dùng remote backend có mã hóa và phân quyền truy cập state.
-- Bảo vệ file plan và artifact CI vì chúng có thể chứa giá trị nhạy cảm.
-- Không ghi bí mật ra log, output debug hoặc tài liệu repository.
-- Hạn chế người và pipeline có thể chạy lệnh đọc output hoặc state.
-- Ưu tiên truyền bí mật trực tiếp từ secret manager đến nơi cần dùng khi kiến trúc cho phép.
+- Use a remote backend with encryption and state access controls.
+- Protect plan files and CI artifacts because they can contain sensitive values.
+- Never write secrets to logs, debug outputs, or repository documentation.
+- Restrict which users and pipelines can run commands that read outputs or state.
+- Prefer delivering secrets directly from a secrets manager to consumers when architecture allows.
 
-### 7.3. Không dùng output để phân phối bí mật tùy tiện
+### 7.3. Do not use outputs to distribute secrets arbitrarily
 
-Output nhạy cảm vẫn là một phần của state và giao diện module. Nếu bên gọi chỉ cần sử dụng bí mật để cấu hình một resource tiếp theo, hãy cân nhắc truyền giá trị qua module input trong cùng cấu hình thay vì tạo thêm nhiều output ở các tầng không cần thiết.
+Sensitive outputs remain part of state and the module interface. If a caller only needs a secret to configure a downstream resource, consider passing the value through module inputs within the same configuration rather than adding extra outputs across unnecessary layers.
 
-Không đánh dấu mọi output là sensitive để che toàn bộ dữ liệu. Điều đó làm giảm khả năng quan sát và không thay thế việc xác định đúng dữ liệu nào thật sự cần bảo vệ.
+Do not mark every output as sensitive just to hide all data. Doing so reduces observability and is no substitute for accurately identifying which data actually needs protection.
 
-## 8. Điều kiện và dependency của output
+## 8. Output conditions and dependencies
 
-### 8.1. Output precondition
+### 8.1. Output preconditions
 
-Từ Terraform 1.2, output có thể có khối `precondition` để kiểm tra điều kiện trước khi Terraform công bố giá trị. Đây là cách bảo vệ hợp đồng khi một output chỉ hợp lệ nếu một điều kiện nào đó được đáp ứng. Nếu module hỗ trợ phiên bản Terraform cũ hơn, cần kiểm tra `required_version` và chọn cách kiểm tra tương thích:
+Since Terraform 1.2, outputs can include a `precondition` block to verify a condition before Terraform exposes the value. This protects the contract when an output is valid only if a certain condition is met. If a module supports older Terraform versions, check `required_version` and choose compatible checks:
 
 ```hcl
 output "service_endpoint" {
-  description = "Endpoint của dịch vụ đã được cấu hình"
+  description = "Endpoint of the configured service"
   value       = aws_lb.application.dns_name
 
   precondition {
     condition     = length(aws_lb.application.dns_name) > 0
-    error_message = "Load balancer chưa có DNS name hợp lệ."
+    error_message = "Load balancer does not yet have a valid DNS name."
   }
 }
 ```
 
-Điều kiện cần diễn đạt một yêu cầu có ý nghĩa đối với người dùng output. Không thêm precondition chỉ để lặp lại điều mà kiểu dữ liệu hoặc resource đã bảo đảm. Khi điều kiện không đạt, Terraform báo lỗi với `error_message` giúp người vận hành hiểu nguyên nhân.
+Conditions should express a requirement meaningful to output consumers. Do not add preconditions merely to repeat what data types or resources already guarantee. When a condition fails, Terraform reports an error with `error_message` to help operators understand the cause.
 
-### 8.2. Khi nào cần `depends_on`?
+### 8.2. When is `depends_on` needed?
 
-Thông thường, biểu thức trong `value` đã thể hiện dependency. Nếu output tham chiếu `aws_lb.application.dns_name`, Terraform biết output cần giá trị của load balancer.
+Normally, the `value` expression already conveys dependencies. If an output references `aws_lb.application.dns_name`, Terraform knows the output needs the load balancer's value.
 
-`depends_on` chỉ nên dùng khi có một dependency thực tế nhưng không thể hiện qua biểu thức output. Ví dụ, endpoint có thể chỉ được xem là sẵn sàng sau khi một resource cấu hình quyền hoặc policy đã hoàn tất:
+`depends_on` should be used only when there is a real dependency not expressed through the output expression. For example, an endpoint might be considered ready only after a permission or policy resource finishes:
 
 ```hcl
 output "application_endpoint" {
-  description = "Endpoint ứng dụng sau khi listener được tạo"
+  description = "Application endpoint after the listener is created"
   value       = aws_lb.application.dns_name
   depends_on  = [aws_lb_listener.application]
 }
 ```
 
-Đây là ví dụ minh họa cho dependency ẩn; chỉ thêm `depends_on` nếu resource đó thực sự ảnh hưởng đến tính đúng đắn hoặc trạng thái sẵn sàng của giá trị được công bố. Dependency dư thừa làm đồ thị khó hiểu và có thể buộc Terraform thực hiện nhiều thao tác tuần tự hơn.
+This illustrates a hidden dependency; add `depends_on` only if that resource genuinely affects the correctness or readiness of the exposed value. Unnecessary dependencies complicate the graph and can force Terraform to run more operations sequentially.
 
-## 9. Quản lý tính tương thích của hợp đồng output
+## 9. Managing output contract compatibility
 
-### 9.1. Thêm output
+### 9.1. Adding outputs
 
-Thêm một output mới thường là thay đổi mở rộng vì người dùng hiện tại không bắt buộc phải tham chiếu output đó. Tuy nhiên, output mới vẫn cần tên, description và kiểu dữ liệu nhất quán. Không thay đổi output cũ chỉ để đồng bộ tên nếu việc đổi tên sẽ phá vỡ cấu hình gọi module.
+Adding a new output is normally a backwards-compatible expansion because existing consumers are not forced to reference it. However, the new output still needs a consistent name, description, and data type. Do not alter old outputs solely for naming alignment if renaming would break calling configurations.
 
-### 9.2. Đổi tên output
+### 9.2. Renaming outputs
 
-Đổi tên output là thay đổi phá vỡ tương thích đối với người gọi đang tham chiếu tên cũ. Terraform không tự tạo alias giữa hai output.
+Renaming an output is a breaking change for callers referencing the old name. Terraform does not automatically create aliases between two outputs.
 
-Ví dụ cấu hình cũ dùng:
+For example, if an existing configuration uses:
 
 ```hcl
 module.network.vpc_id
 ```
 
-Nếu muốn chuyển sang `network_id`, có thể thêm output mới và giữ output cũ trong một giai đoạn chuyển tiếp:
+To migrate to `network_id`, you can add the new output and keep the old output during a transition period:
 
 ```hcl
 output "network_id" {
-  description = "ID của mạng được module tạo"
+  description = "ID of the network created by the module"
   value       = aws_vpc.this.id
 }
 
 output "vpc_id" {
-  description = "DEPRECATED: dùng network_id trong cấu hình mới"
+  description = "DEPRECATED: use network_id in new configurations"
   value       = aws_vpc.this.id
 }
 ```
 
-Terraform không có thuộc tính `deprecated` dành riêng cho output trong block này; ghi chú trong description và changelog giúp thông báo rõ việc chuyển đổi. Sau thời gian chuyển tiếp và theo chính sách phiên bản của module, có thể loại bỏ output cũ trong một bản phát hành major.
+Terraform has no dedicated `deprecated` attribute for `output` blocks; notes in descriptions and changelogs help communicate the transition clearly. After the transition period and in line with the module's versioning policy, the old output can be removed in a major release.
 
-### 9.3. Đổi kiểu hoặc ý nghĩa output
+### 9.3. Changing output type or semantics
 
-Đổi từ string sang list, từ list sang map, đổi key của map hoặc đổi ý nghĩa của một output có thể làm người gọi lỗi hoặc nhận dữ liệu sai. Đây là thay đổi hợp đồng ngay cả khi tên output không đổi.
+Changing from string to list, list to map, changing map keys, or altering an output's meaning can break callers or cause them to receive wrong data. This is a contract change even when the output name remains unchanged.
 
-Ví dụ, nếu `private_subnet_ids` trước đây là `list(string)` nhưng sau đó đổi thành `map(string)`, biểu thức `module.network.private_subnet_ids[0]` của người gọi sẽ không còn hợp lệ. Hãy tạo output mới với tên thể hiện cấu trúc mới, cập nhật tài liệu và duy trì output cũ nếu cần giai đoạn chuyển đổi.
+For example, if `private_subnet_ids` was previously `list(string)` and is changed to `map(string)`, a caller's expression `module.network.private_subnet_ids[0]` will no longer work. Create a new output with a name reflecting the new structure, update documentation, and retain the old output if a transition period is needed.
 
-### 9.4. Xóa output
+### 9.4. Removing outputs
 
-Chỉ xóa output sau khi đã xác định người dùng không còn phụ thuộc vào nó hoặc đã có lộ trình nâng cấp. Trước khi phát hành, tìm các tham chiếu trong cấu hình sử dụng module, ví dụ, kiểm thử và tài liệu của repository có liên quan trong phạm vi quy trình review của dự án.
+Remove an output only after confirming consumers no longer depend on it or after providing an upgrade path. Before releasing, search for references in module-consuming configurations, examples, tests, and relevant repository documentation within the project's review scope.
 
-Không nhầm thay đổi output với thay đổi địa chỉ resource. `moved` block hỗ trợ di chuyển địa chỉ resource hoặc module trong state; nó không tự chuyển tên output cũ thành output mới.
+Do not confuse output changes with resource address changes. `moved` blocks help migrate resource or module addresses in state; they do not automatically rename old outputs to new ones.
 
-### 9.5. Gắn output với phiên bản module
+### 9.5. Versioning output changes
 
-Khi module được phát hành qua registry hoặc Git, người dùng nên ghim phiên bản hoặc revision đã review. Tài liệu phiên bản cần ghi rõ output mới, output đổi cấu trúc hoặc output bị loại bỏ.
+When a module is published via a registry or Git, consumers should pin reviewed versions or revisions. Release notes should clearly list new outputs, structurally changed outputs, and removed outputs.
 
-Có thể áp dụng nguyên tắc tương thích:
+Compatibility guidelines can be applied:
 
-| Thay đổi | Ảnh hưởng thường gặp | Cách phát hành nên cân nhắc |
+| Change | Typical impact | Release approach to consider |
 |---|---|---|
-| Thêm output mới | Mở rộng API | Minor version nếu theo SemVer |
-| Sửa description cho rõ hơn | Không đổi giá trị hoặc ý nghĩa | Patch hoặc minor theo chính sách nhóm |
-| Đổi tên output | Người gọi tham chiếu tên cũ bị lỗi | Giai đoạn chuyển tiếp rồi major version |
-| Đổi kiểu hoặc cấu trúc output | Biểu thức bên gọi có thể lỗi hoặc sai dữ liệu | Output mới và kế hoạch chuyển đổi; major khi bỏ cũ |
-| Xóa output | Cấu hình phụ thuộc output bị lỗi | Major version sau khi thông báo và chuyển đổi |
+| Adding a new output | Expands API | Minor version under SemVer |
+| Clarifying a description | No change to value or meaning | Patch or minor per team policy |
+| Renaming an output | Callers referencing the old name break | Transition period, then major version |
+| Changing output type or structure | Caller expressions may error or misbehave | New output and migration plan; major when removing old |
+| Removing an output | Configurations depending on it fail | Major version after deprecation notice and migration |
 
-SemVer là quy ước quản lý phát hành; điều quan trọng là module phải mô tả rõ thay đổi và kiểm thử các ví dụ người dùng trước khi phát hành.
+SemVer is a release management convention; what matters is documenting changes clearly and testing consumer examples before releasing.
 
-## 10. Tài liệu hóa output
+## 10. Documenting outputs
 
-README của module nên có bảng output được duy trì cùng code:
+A module's README should maintain an output table alongside the code:
 
-| Output | Kiểu dữ liệu dự kiến | Mô tả | Sensitive? |
+| Output | Expected data type | Description | Sensitive? |
 |---|---|---|---|
-| `vpc_id` | `string` | ID VPC được tạo | Không |
-| `private_subnet_ids` | `list(string)` | ID các private subnet | Không |
-| `private_subnet_ids_by_name` | `map(string)` | Map tên subnet sang ID | Không |
-| `database_password` | `string` | Mật khẩu database | Có |
+| `vpc_id` | `string` | Created VPC ID | No |
+| `private_subnet_ids` | `list(string)` | Private subnet IDs | No |
+| `private_subnet_ids_by_name` | `map(string)` | Map of subnet name to ID | No |
+| `database_password` | `string` | Database password | Yes |
 
-Kiểu trong bảng là kiểu dự kiến suy ra từ biểu thức `value`; Terraform không yêu cầu khai báo một thuộc tính `type` trong output block. Nếu output là object, tài liệu nên mô tả từng thuộc tính và kiểu tương ứng.
+Types in the table are expected types inferred from the `value` expression; Terraform does not require declaring a `type` attribute in `output` blocks. If an output is an object, documentation should describe each attribute and its type.
 
-Với mỗi output, tài liệu nên nêu:
+For each output, documentation should cover:
 
-- Tên và mục đích sử dụng.
-- Hình dạng dữ liệu và cách truy cập.
-- Điều kiện để giá trị tồn tại hoặc có ý nghĩa.
-- Quy tắc thứ tự hoặc key nếu là collection.
-- Trạng thái sensitive và lưu ý về state.
-- Thay đổi tương thích nếu output được đổi hoặc loại bỏ.
+- Name and intended purpose.
+- Data shape and how to access it.
+- Conditions under which the value exists or is meaningful.
+- Ordering or key rules for collections.
+- Sensitivity status and state storage caveats.
+- Compatibility notes if the output is changed or removed.
 
-Ví dụ sử dụng trong README:
+Usage example in README:
 
 ```hcl
 module "network" {
@@ -496,54 +496,54 @@ module "application" {
 }
 ```
 
-Người đọc có thể hiểu cách nối module qua output mà không phải tìm tên resource nội bộ của module mạng.
+Readers can understand how to wire modules via outputs without looking up internal resource names inside the network module.
 
-## 11. Kiểm tra output
+## 11. Verifying outputs
 
-### 11.1. Dùng Terraform CLI
+### 11.1. Using the Terraform CLI
 
-Sau khi apply root module, có thể xem tất cả output:
+After applying the root module, you can inspect all outputs:
 
 ```bash
 terraform output
 ```
 
-Xem một output cụ thể:
+Inspect a specific output:
 
 ```bash
 terraform output network_id
 ```
 
-Để lấy giá trị dạng chuỗi đơn giản cho script:
+Retrieve a simple string value for scripts:
 
 ```bash
 terraform output -raw network_id
 ```
 
-Để nhận dữ liệu có cấu trúc:
+Retrieve structured data:
 
 ```bash
 terraform output -json
 ```
 
-`-raw` phù hợp với giá trị scalar mà CLI có thể biểu diễn thành chuỗi; với list hoặc object, dùng JSON. Kết quả JSON bao gồm metadata như kiểu và trạng thái sensitive cùng giá trị. Coi đầu ra JSON như dữ liệu có thể chứa bí mật và không ghi vào log công khai.
+`-raw` works for scalar values that the CLI can represent as strings; for lists or objects, use JSON. JSON output includes metadata such as type and sensitive status alongside the value. Treat JSON output as data that may contain secrets and avoid writing it to public logs.
 
-### 11.2. Kiểm tra sau khi apply
+### 11.2. Verifying after apply
 
-Khi review output, kiểm tra:
+When reviewing outputs, verify:
 
-- Giá trị có đúng resource hoặc dịch vụ dự kiến không?
-- Tên, kiểu và cấu trúc có khớp tài liệu không?
-- Collection có đúng số lượng, key và thứ tự đã cam kết không?
-- Giá trị rỗng hoặc null có được xử lý đúng theo hợp đồng không?
-- Output nhạy cảm có được đánh dấu và bảo vệ không?
-- Module gọi có thể sử dụng output mà không cần truy cập resource nội bộ không?
+- Does the value match the intended resource or service?
+- Do the name, type, and structure match documentation?
+- Do collections have the promised count, keys, and ordering?
+- Are empty or null values handled as specified by the contract?
+- Are sensitive outputs marked and protected?
+- Can calling modules consume outputs without accessing internal resources?
 
-Output là dữ liệu của module tại thời điểm state được cập nhật. Nếu hạ tầng thay đổi ngoài Terraform, output trong state có thể không phản ánh ngay thực tế cho đến khi refresh hoặc lần chạy tiếp theo cập nhật state.
+Outputs reflect module data at the time state was last updated. If infrastructure is modified outside Terraform, outputs in state may not immediately match reality until a refresh or subsequent run updates state.
 
-### 11.3. Kiểm thử output trong module
+### 11.3. Testing outputs in a module
 
-Với Terraform 1.6 trở lên, native Terraform tests có thể kiểm tra output bằng assertion trong các `run` block. Ví dụ khái niệm:
+With Terraform 1.6 and later, native Terraform tests can validate outputs using assertions inside `run` blocks. Conceptual example:
 
 ```hcl
 run "network_outputs_are_exposed" {
@@ -551,72 +551,72 @@ run "network_outputs_are_exposed" {
 
   assert {
     condition     = output.vpc_id != ""
-    error_message = "vpc_id phải là chuỗi không rỗng."
+    error_message = "vpc_id must be a non-empty string."
   }
 }
 ```
 
-Để test này chạy được, cấu hình module và provider phải hỗ trợ `plan` trong môi trường test, và output phải xác định được ở giai đoạn plan. Nếu giá trị chỉ biết sau apply, dùng chiến lược test phù hợp và môi trường sandbox. Test có `command = apply` có thể tạo tài nguyên thật; hãy kiểm soát quyền, chi phí và cleanup.
+For this test to run, the module and provider configuration must support `plan` in the test environment, and the output must be known during planning. If values are only known after apply, use an appropriate test strategy and sandbox environment. Tests with `command = apply` can provision real resources; control permissions, cost, and cleanup.
 
-### 11.4. Kiểm tra tương thích của ví dụ người dùng
+### 11.4. Verifying compatibility of user examples
 
-Ví dụ trong `examples/` là một phần quan trọng của hợp đồng. Khi đổi output, chạy validate/plan cho ví dụ và kiểm tra các biểu thức tham chiếu `module.<name>.<output>`. Nếu một output đổi kiểu, ví dụ cũ có thể phát hiện lỗi ngay cả khi bản thân module vẫn validate thành công.
+Examples in `examples/` are an important part of the contract. When changing outputs, run validate/plan on examples and check `module.<name>.<output>` references. If an output changes type, an outdated example can catch the error even when the module itself still validates.
 
-## 12. Những lỗi thiết kế thường gặp
+## 12. Common design mistakes
 
-| Lỗi | Hệ quả | Cách cải thiện |
+| Mistake | Consequence | How to improve |
 |---|---|---|
-| Xuất toàn bộ resource object | Người gọi phụ thuộc vào chi tiết provider và cấu trúc nội bộ | Chỉ xuất thuộc tính cần thiết hoặc object tự thiết kế |
-| Output tên chung chung | Người dùng khó hiểu giá trị đại diện cho gì | Dùng tên theo ý nghĩa như `vpc_id`, `service_endpoint` |
-| Thiếu description | Người gọi không biết đơn vị, phạm vi hoặc điều kiện sử dụng | Viết description cho từng output công khai |
-| Dùng list khi cần key ổn định | Người gọi phụ thuộc vào chỉ số và thứ tự | Dùng map với key có ý nghĩa |
-| Đổi tên output không báo trước | Cấu hình gọi module bị lỗi | Thêm output mới, giữ output cũ trong giai đoạn chuyển đổi |
-| Đổi kiểu nhưng giữ tên | Biểu thức bên gọi có thể lỗi hoặc nhận dữ liệu khác | Tạo output mới và phát hành theo chính sách tương thích |
-| Quên đánh dấu sensitive khi tái xuất | Giá trị bí mật có thể lộ trong CLI | Đánh dấu sensitive ở mọi output công bố lại |
-| Nghĩ sensitive mã hóa state | Bí mật vẫn nằm trong state hoặc plan | Mã hóa backend, phân quyền và bảo vệ artifact |
-| Dùng depends_on quá nhiều | Đồ thị phụ thuộc phức tạp, giảm khả năng song song | Dựa vào tham chiếu value; chỉ khai báo dependency ẩn |
-| Output mọi dữ liệu nội bộ | API phình to và khó duy trì | Chỉ công bố giá trị có người dùng rõ ràng |
+| Exporting entire resource objects | Callers couple to provider details and internal structure | Export only required attributes or a purposefully designed object |
+| Generic output names | Consumers struggle to understand what the value represents | Use meaningful names such as `vpc_id`, `service_endpoint` |
+| Missing descriptions | Callers do not know units, scope, or usage conditions | Write descriptions for every public output |
+| Using lists when stable keys are needed | Callers depend on indices and ordering | Use a map with meaningful keys |
+| Renaming outputs without notice | Calling module configurations break | Add the new output and retain the old one during a transition period |
+| Changing type while keeping the name | Caller expressions may fail or receive different data | Create a new output and release under compatibility policy |
+| Forgetting sensitive when re-exporting | Secret values may leak in the CLI | Mark sensitive on every re-exporting output |
+| Thinking sensitive encrypts state | Secrets remain in state or plans | Encrypt backends, restrict permissions, and protect artifacts |
+| Overusing `depends_on` | Complex dependency graph and reduced parallelism | Rely on value references; declare only hidden dependencies |
+| Outputting all internal data | API bloats and becomes hard to maintain | Expose only values with a clear consumer |
 
-## 13. Quy trình thiết kế và phát hành output
+## 13. Workflow for designing and releasing outputs
 
-Có thể áp dụng trình tự sau khi xây dựng hoặc thay đổi module:
+You can follow this sequence when building or modifying a module:
 
-1. Xác định người dùng module cần thông tin nào để kết nối bước tiếp theo.
-2. Chọn giá trị nhỏ nhất đáp ứng nhu cầu: scalar, list, map hoặc object.
-3. Đặt tên output theo ý nghĩa công khai, không theo tên resource nội bộ.
-4. Viết description nêu rõ nội dung, kiểu, đơn vị và điều kiện sử dụng.
-5. Đánh dấu `sensitive` nếu giá trị không nên hiển thị trong CLI thông thường.
-6. Tái xuất output qua root module nếu cấu hình cấp trên cần sử dụng.
-7. Kiểm tra dependency và precondition; chỉ thêm `depends_on` khi có quan hệ ẩn thực sự.
-8. Cập nhật README, ví dụ, test và changelog.
-9. Đánh giá thay đổi có tương thích với người dùng phiên bản trước không.
-10. Chạy fmt, validate, test và plan trong môi trường phù hợp trước khi phát hành.
+1. Identify what information module consumers need to connect the next step.
+2. Choose the smallest value shape that meets the need: scalar, list, map, or object.
+3. Name outputs by public meaning, not internal resource names.
+4. Write descriptions stating content, type, units, and usage conditions.
+5. Mark `sensitive` if the value should not appear in standard CLI display.
+6. Re-export outputs through the root module if upper-level configurations need them.
+7. Check dependencies and preconditions; add `depends_on` only for real hidden relationships.
+8. Update README, examples, tests, and changelog.
+9. Assess whether changes are compatible with consumers of previous versions.
+10. Run fmt, validate, test, and plan in an appropriate environment before releasing.
 
-## 14. Checklist review hợp đồng output
+## 14. Output contract review checklist
 
-- [ ] Mỗi output có tên phản ánh ý nghĩa mà người dùng module cần.
-- [ ] Mỗi output công khai có description đầy đủ.
-- [ ] `value` chỉ công bố thuộc tính cần thiết, không xuất toàn bộ resource nếu không có lý do.
-- [ ] Kiểu dữ liệu và cấu trúc collection/object được mô tả rõ.
-- [ ] Quy tắc key, thứ tự, giá trị rỗng và null được xác định.
-- [ ] Output child module được tái xuất qua root module khi bên gọi cần.
-- [ ] Output nhạy cảm được đánh dấu `sensitive = true` ở các tầng công bố.
-- [ ] State, plan, JSON output và log được bảo vệ phù hợp.
-- [ ] `precondition` diễn đạt một điều kiện có ý nghĩa nếu cần.
-- [ ] `depends_on` chỉ dùng cho dependency ẩn mà biểu thức value chưa thể hiện.
-- [ ] Thay đổi tên, kiểu hoặc ý nghĩa output đã được đánh giá về tương thích.
-- [ ] README, examples, tests và changelog phản ánh hợp đồng hiện tại.
+- [ ] Every output has a clear name reflecting the meaning needed by module consumers.
+- [ ] Every public output has a complete description.
+- [ ] `value` exposes only necessary attributes, avoiding full resource objects without reason.
+- [ ] Data types and collection/object structures are clearly documented.
+- [ ] Key rules, ordering, empty values, and null behavior are defined.
+- [ ] Child module outputs are re-exported through the root module when callers need them.
+- [ ] Sensitive outputs are marked `sensitive = true` across publishing layers.
+- [ ] State, plans, JSON output, and logs are appropriately protected.
+- [ ] `precondition` expresses a meaningful condition where needed.
+- [ ] `depends_on` is used only for hidden dependencies not expressed by `value`.
+- [ ] Changes to output names, types, or semantics have been evaluated for compatibility.
+- [ ] README, examples, tests, and changelog reflect the current contract.
 
-## 15. Câu hỏi tự đánh giá
+## 15. Self-assessment questions
 
-1. Output của child module được module cha truy cập bằng cú pháp nào?
-2. Vì sao root module phải tái xuất output nếu người dùng cấp trên cần đọc giá trị từ module con?
-3. Khi nào nên chọn list, map hoặc object cho output?
-4. Vì sao không nên xuất toàn bộ resource object?
-5. `sensitive = true` bảo vệ output theo cách nào và không bảo vệ điều gì?
-6. Khi nào cần output precondition hoặc `depends_on`?
-7. Vì sao đổi tên output có thể là thay đổi phá vỡ tương thích?
-8. Làm thế nào để chuyển người dùng từ output cũ sang output mới?
-9. Những phần nào cần được kiểm tra khi output thay đổi cấu trúc?
+1. What syntax does a parent module use to access a child module's output?
+2. Why must the root module re-export an output if upper-level users need to read a value from a child module?
+3. When should you choose a list, map, or object for an output?
+4. Why should you avoid exporting an entire resource object?
+5. How does `sensitive = true` protect an output, and what does it not protect?
+6. When are output preconditions or `depends_on` needed?
+7. Why can renaming an output be a breaking change?
+8. How can consumers be migrated from an old output to a new output?
+9. What should be checked when an output changes structure?
 
-Người học sẵn sàng thiết kế giao diện module khi có thể chọn các output tối thiểu nhưng đủ dùng, mô tả chính xác kiểu và ý nghĩa, bảo vệ dữ liệu nhạy cảm, và lập kế hoạch thay đổi mà không làm người dùng module bất ngờ.
+Learners are ready to design module interfaces when they can select minimal yet sufficient outputs, document types and semantics accurately, protect sensitive data, and plan changes without surprising module consumers.

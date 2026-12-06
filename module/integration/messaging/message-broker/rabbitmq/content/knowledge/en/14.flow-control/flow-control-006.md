@@ -1,62 +1,62 @@
-# Phân biệt consumer prefetch với broker flow control trong RabbitMQ
+# Distinguishing Consumer Prefetch from Broker Flow Control in RabbitMQ
 
-## 1. Mở đầu: hai nút điều tiết ở hai đầu của broker
+## 1. Introduction: Two Throttles at Opposite Ends of the Broker
 
-Một dịch vụ bán hàng phát sự kiện `OrderCreated` liên tục. Publisher gửi vào **exchange**, RabbitMQ dùng **binding** và **routing key** để chuyển đến `orders.process.q`, còn các Java hoặc Spring AMQP consumers đọc queue, ghi database rồi mới ACK.
+An e-commerce service emits `OrderCreated` events continuously. Publishers send to an **exchange**, RabbitMQ uses **bindings** and **routing keys** to route into `orders.process.q`, and Java or Spring AMQP consumers read the queue, write to the database, and then ACK.
 
-Giả sử publisher gửi 5.000 message/giây nhưng tổng năng lực xử lý của consumers chỉ 600 message/giây. Trên RabbitMQ Management UI, `Ready` tăng nhanh. Một developer thử tăng `basicQos(1)` thành `basicQos(100)`, kỳ vọng broker sẽ tự chặn publisher. Thực tế, **prefetch chỉ thay đổi số delivery được phép giao mà consumer chưa ACK**. Message chưa giao vẫn có thể tiếp tục tích trong queue.
+Suppose publishers emit 5,000 messages/second while combined consumer capacity is only 600 messages/second. In the RabbitMQ Management UI, `Ready` climbs rapidly. A developer tries raising `basicQos(1)` to `basicQos(100)`, expecting the broker to throttle the publisher. In reality, **prefetch only changes how many delivered messages a consumer can hold unacknowledged**. Undelivered messages continue accumulating in the queue.
 
-Khi broker chịu áp lực về tốc độ ghi, bộ nhớ hoặc đĩa, RabbitMQ có những cơ chế **flow control và resource alarms** tác động tới đường **publisher → broker**. Chúng không phải là `basic.qos`, không có cùng tín hiệu và cũng không tự bảo đảm business database luôn theo kịp.
+When the broker faces write-rate, memory, or disk pressure, RabbitMQ applies **flow control and resource alarms** targeting the **publisher → broker** path. These are not `basic.qos`, do not emit the same signals, and do not guarantee the business database keeps up.
 
-**Thông điệp chính:** consumer prefetch hạn chế số công việc đã giao nhưng chưa xác nhận ở phía nhận; broker flow control hạn chế tốc độ nạp vào hệ thống khi broker hoặc thành phần xử lý của broker chịu áp lực. Để bảo vệ hệ thống đầu-cuối còn cần **bounded publishing, admission control, publisher confirms, consumer acknowledgements, queue limits, retry/DLQ và giám sát**.
+**Key takeaway:** consumer prefetch caps delivered-but-unacknowledged work on the receiving side; broker flow control throttles ingress into the system when the broker or its internal components come under pressure. End-to-end protection still requires **bounded publishing, admission control, publisher confirms, consumer acknowledgements, queue limits, retries/DLQ, and monitoring**.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Mô tả dòng chảy `publish → exchange → queue Ready → delivery Unacked → consumer ACK`.
-2. Hiểu `basic.qos`/`prefetch`: phạm vi theo consumer trong RabbitMQ, giá trị 0, tác động đến memory và concurrency.
-3. Phân biệt **connection state `flow`**, **resource alarm `blocked`** và **AMQP `connection.blocked`/`connection.unblocked`**.
-4. Giải thích vì sao một consumer có prefetch thấp **không tự làm publisher chậm lại**.
-5. Cấu hình ví dụ Java Client và Spring AMQP, kết hợp backpressure ứng dụng với publisher confirms.
-6. Kiểm thử trên lab, diễn giải `Ready`/`Unacked`, nhận biết điểm nghẽn và bảo vệ hệ thống trong overload.
+1. Trace the flow `publish → exchange → queue Ready → delivery Unacked → consumer ACK`.
+2. Understand `basic.qos`/`prefetch`: per-consumer scope in RabbitMQ, value 0, and effects on memory and concurrency.
+3. Distinguish **connection state `flow`**, **resource alarm `blocked`**, and **AMQP `connection.blocked`/`connection.unblocked`**.
+4. Explain why a consumer with low prefetch **does not automatically slow down publishers**.
+5. Configure Java Client and Spring AMQP examples combining application backpressure with publisher confirms.
+6. Test in a lab, interpret `Ready`/`Unacked`, spot bottlenecks, and protect the system under overload.
 
-## 2. Mô hình dòng dữ liệu và vị trí điều tiết
+## 2. Data Flow Model and Throttling Locations
 
 ```mermaid
 flowchart LR
-    SRC["Nguồn sự kiện<br/>API / batch / outbox"] --> P["Publisher<br/>bounded pending confirms"]
+    SRC["Event source<br/>API / batch / outbox"] --> P["Publisher<br/>bounded pending confirms"]
     P -->|"basic.publish"| X{"RabbitMQ<br/>Exchange"}
     X -->|"binding + routing key"| Q[("Queue<br/>Ready")]
-    Q -->|"basic.deliver<br/>prefetch credit"| C["Consumer<br/>Unacked / xử lý"]
-    C -->|"commit nghiệp vụ"| DB[("Business DB")]
+    Q -->|"basic.deliver<br/>prefetch credit"| C["Consumer<br/>Unacked / processing"]
+    C -->|"business commit"| DB[("Business DB")]
     C -.->|"consumer basic.ack"| Q
     X -.->|"publisher confirm<br/>ACK/NACK"| P
-    F["Broker flow control<br/>và resource alarms"] -.->|"làm chậm/chặn đường publish"| P
+    F["Broker flow control<br/>and resource alarms"] -.->|"slow/block publish path"| P
 ```
 
-Sơ đồ cho thấy **hai cơ chế phản hồi khác nhau**:
+The diagram shows **two distinct feedback loops**:
 
-- **Credit giao message cho consumer:** `basic.qos(prefetch)` và consumer acknowledgements quyết định consumer còn có thể nhận thêm bao nhiêu delivery.
-- **Khả năng nhận publish của broker:** internal flow control và memory/disk resource alarms điều chỉnh tốc độ phía publisher khi hạ tầng RabbitMQ không còn nhận tải một cách an toàn.
+- **Consumer delivery credit:** `basic.qos(prefetch)` and consumer acknowledgements determine how many more deliveries a consumer may receive.
+- **Broker publish acceptance capacity:** internal flow control and memory/disk resource alarms regulate publisher pace when RabbitMQ infrastructure can no longer ingest safely.
 
-Publisher confirm ACK **không phải** consumer ACK. Publisher confirm cho biết broker đã nhận trách nhiệm với publish theo semantics queue/exchange; consumer ACK cho biết consumer đã hoàn tất delivery theo hợp đồng ứng dụng. Cả hai đều không tự xác thực database đã commit nếu ứng dụng ACK sai thời điểm.
+Publisher confirm ACK is **not** consumer ACK. Publisher confirm indicates the broker assumed responsibility for the publish per queue/exchange semantics; consumer ACK indicates the consumer finished the delivery per application contract. Neither proves the database committed if the app ACKs at the wrong point.
 
-### 2.1. Ba vùng tích backlog khác nhau
+### 2.1. Three Distinct Backlog Regions
 
-| Vùng backlog | Vị trí | Dấu hiệu chính | Thứ thực sự giới hạn nó |
+| Backlog Region | Location | Primary Signal | What Actually Bounds It |
 |---|---|---|---|
-| **Chờ publish / chờ confirm** | RAM/outbox của ứng dụng publisher | Executor queue, in-flight futures, confirm latency tăng | Bounded executor, count/byte window, rate limit, outbox |
-| **Ready** | Queue của RabbitMQ | `messages_ready` tăng | Năng lực consumer, queue TTL/max length/overflow, chính sách nguồn phát |
-| **Unacked** | Broker theo dõi delivery đã giao, consumer đang giữ/xử lý | `messages_unacknowledged` tăng | Consumer prefetch, concurrency, tốc độ xử lý/ACK |
+| **Pending publish / confirm** | Publisher app RAM/outbox | Executor queue, in-flight futures, rising confirm latency | Bounded executor, count/byte window, rate limit, outbox |
+| **Ready** | RabbitMQ queue | Rising `messages_ready` | Consumer capacity, queue TTL/max length/overflow, source policies |
+| **Unacked** | Broker tracking deliveries; consumer holding/processing | Rising `messages_unacknowledged` | Consumer prefetch, concurrency, processing/ACK speed |
 
-**Không có một tham số duy nhất** kiểm soát cả ba vùng. Đặt prefetch = 1 không giới hạn số message Ready; đặt `x-max-length` không giới hạn bộ nhớ executor ở publisher; broker memory alarm không thay thế chính sách rate limit theo tenant.
+**No single parameter controls all three regions.** Setting prefetch = 1 does not cap Ready messages; setting `x-max-length` does not bound publisher executor memory; broker memory alarms do not replace per-tenant rate limits.
 
-## 3. Consumer prefetch là gì?
+## 3. What Is Consumer Prefetch?
 
-### 3.1. `basic.qos` là hạn mức delivery chưa ACK
+### 3.1. `basic.qos` Is an Unacked Delivery Limit
 
-Với RabbitMQ Java Client, ví dụ:
+With RabbitMQ Java Client, e.g.:
 
 ```java
 channel.basicQos(10);
@@ -68,41 +68,41 @@ channel.basicConsume(
 );
 ```
 
-Trong sử dụng thông thường với RabbitMQ, `basicQos(10)` giới hạn số message **đã giao nhưng chưa được ACK** tới **mỗi consumer** được tạo sau lời gọi này trên channel theo semantics RabbitMQ. Khi consumer đó giữ đủ 10 delivery chưa ACK, broker không gửi thêm cho nó cho đến khi một số delivery được ACK/NACK hoặc điều kiện tương ứng thay đổi.
+In standard RabbitMQ usage, `basicQos(10)` caps the number of **delivered but unacked** messages for **each consumer** created after this call on the channel under RabbitMQ semantics. Once that consumer holds 10 unacked deliveries, the broker stops sending more to it until deliveries are ACKed/NACKed or conditions change.
 
-| Prefetch count | Ý nghĩa đối với consumer dùng manual ACK | Lưu ý |
+| Prefetch count | Meaning for Manual-ACK Consumer | Notes |
 |---:|---|---|
-| `1` | Một delivery Unacked tại một thời điểm cho mỗi consumer trong cấu hình thông thường | Dễ kiểm chứng, có thể giảm throughput khi xử lý rất nhanh |
-| `10` | Tối đa khoảng 10 delivery chưa ACK | Pipeline sâu hơn nhưng cũng giữ nhiều work/byte hơn |
-| `100` | Có thể giữ rất nhiều message chưa ACK | Phải xét RAM, concurrency và độ trễ xử lý |
-| `0` | Không đặt giới hạn theo `prefetch_count` | Không đồng nghĩa “không được nhận message”; có rủi ro mất cân bằng tải |
+| `1` | One Unacked delivery at a time per consumer in standard setup | Easy to verify; may limit throughput on ultra-fast work |
+| `10` | Up to ~10 unacked deliveries | Deeper pipelining, yet holds more work/bytes |
+| `100` | Can hold very many unacked messages | Must evaluate RAM, concurrency, and processing latency |
+| `0` | No limit via `prefetch_count` | Does not mean "receive zero messages"; risks load imbalance |
 
-**Phân biệt các khái niệm:**
+**Separating concepts:**
 
-- `prefetch` **không** đặt số byte, không giới hạn tổng số message trong queue và không phải tốc độ `messages/second`.
-- `prefetch` **không** là số thread xử lý. Một consumer callback chạy tuần tự vẫn có thể được broker giao nhiều message đang chờ ACK tùy cách client/framework dispatch.
-- `basic.qos` **không** điều khiển publisher confirm hay TCP send buffer của producer.
-- Một delivery đã gửi và chưa ACK vẫn thuộc trách nhiệm của broker; khi consumer/channel/connection đóng, broker có thể đưa nó về queue để giao lại, tùy queue và policy.
+- `prefetch` does **not** set a byte count, cap total queue messages, or set a `messages/second` rate.
+- `prefetch` is **not** thread count. A sequential consumer callback can still receive multiple pending deliveries depending on client/framework dispatch.
+- `basic.qos` does **not** govern publisher confirms or producer TCP send buffers.
+- Delivered-but-unacked messages remain broker-tracked; if consumer/channel/connection closes, the broker can return them to the queue for redelivery depending on queue and policy.
 
-### 3.2. Prefetch mặc định và phạm vi theo consumer
+### 3.2. Default Prefetch and Per-Consumer Scope
 
-Trong AMQP 0-9-1, `basic.qos` xuất phát từ mô hình QoS theo channel; RabbitMQ áp dụng semantics thực tế khác với cách diễn giải channel-shared của đặc tả trong những cấu hình phổ biến:
+In AMQP 0-9-1, `basic.qos` originated as a channel-oriented QoS model; RabbitMQ implements practical semantics differing from the specification's channel-shared reading in common setups:
 
-- `channel.basicQos(10)` tương đương prefetch `global=false` trong cách dùng Java Client thông thường và áp dụng **hạn mức riêng cho từng consumer mới** trên channel.
-- `channel.basicQos(15, true)` yêu cầu hạn mức **chia sẻ trên channel**. Nếu đồng thời cấu hình cả giới hạn per-consumer và global trên cùng channel, RabbitMQ có thể thực thi cả hai; chia sẻ credit qua nhiều queue/consumer trên channel có thêm chi phí điều phối.
-- Nếu một channel có ba consumers, mỗi consumer prefetch 10, tổng Unacked của ba consumer này **có thể lên khoảng 30**, không tự bị chặn ở mức 10 nếu bạn không thiết lập giới hạn channel-shared.
-- Broker cũng có thể áp dụng **default consumer prefetch** từ cấu hình nếu client không đặt giá trị; framework Spring AMQP có default riêng tùy phiên bản. Trong bài thực hành hãy đặt tường minh.
+- `channel.basicQos(10)` corresponds to `global=false` in standard Java Client usage and applies a **separate limit to each new consumer** on the channel.
+- `channel.basicQos(15, true)` requests a **channel-shared limit**. If both per-consumer and global limits exist on a channel, RabbitMQ can enforce both; sharing credit across queues/consumers on a channel adds coordination overhead.
+- If one channel hosts three consumers at prefetch 10 each, combined Unacked across them **can reach ~30**, rather than automatically capping at 10 without a channel-shared limit.
+- Brokers can also enforce a configured **default consumer prefetch** if clients omit it; Spring AMQP also sets version-specific defaults. Set it explicitly in labs.
 
-Ví dụ minh họa hai phạm vi (không nhất thiết phải cấu hình cả hai trong lab):
+Illustrative example of both scopes (not necessarily configuring both in the lab):
 
 ```java
-channel.basicQos(10);         // per-consumer trong RabbitMQ thông thường
-channel.basicQos(15, true);   // hạn mức chia sẻ cho channel
+channel.basicQos(10);         // per-consumer in standard RabbitMQ
+channel.basicQos(15, true);   // channel-shared limit
 ```
 
-Nếu có nhiều consumers trên một channel, cần hiểu cả **điều phối delivery** lẫn vấn đề sử dụng channel từ nhiều thread. Trong production thường đơn giản hơn khi mỗi consumer worker được container quản lý channel và đặt prefetch rõ ràng, thay vì tự chia một channel phức tạp.
+When sharing a channel across multiple consumers, understand both **delivery dispatch** and multi-threaded channel usage. Production is usually simpler when containers manage channels per consumer worker with explicit prefetch rather than sharing one channel intricately.
 
-### 3.3. Prefetch và ACK có quan hệ trực tiếp
+### 3.3. Prefetch and ACK Are Directly Linked
 
 ```mermaid
 sequenceDiagram
@@ -111,74 +111,74 @@ sequenceDiagram
     participant C as Consumer prefetch=2
     Q->>C: Deliver A
     Q->>C: Deliver B
-    Note over Q,C: 2 deliveries Unacked, hết credit
-    Note over Q: Còn 10 message Ready vẫn chờ
-    C-->>Q: ACK A sau business commit
+    Note over Q,C: 2 deliveries Unacked, credit exhausted
+    Note over Q: 10 Ready messages still waiting
+    C-->>Q: ACK A after business commit
     Q->>C: Deliver C
-    Note over Q,C: B + C vẫn có thể Unacked
+    Note over Q,C: B + C can still be Unacked
     C-->>Q: ACK B
 ```
 
-ACK tạo thêm credit; broker có thể tiếp tục giao nếu có message Ready và consumer đang sẵn sàng. Nếu consumer ngừng ACK vì downstream chậm, `Unacked` đạt giới hạn prefetch, rồi `Ready` có thể tăng theo tốc độ publisher.
+ACK restores credit; the broker can keep delivering while Ready messages and consumer availability exist. If consumers stop ACKing because downstream stalls, `Unacked` hits the prefetch cap, and then `Ready` grows at the publisher rate.
 
-**Spring `AcknowledgeMode.AUTO` khác AMQP `autoAck=true`.** Với Spring listener container, `AUTO` thường làm container ACK khi listener **trả về thành công**; còn AMQP `autoAck=true` không chờ kết quả xử lý. Dùng manual ACK hoặc Spring AUTO đúng nghĩa khi cần xử lý đáng tin cậy.
+**Spring `AcknowledgeMode.AUTO` differs from AMQP `autoAck=true`.** With Spring listener containers, `AUTO` ACKs when the listener **returns normally**; AMQP `autoAck=true` does not wait for processing outcomes. Use manual ACK or proper Spring AUTO semantics for reliable processing.
 
-### 3.4. Vì sao prefetch không bảo đảm công bằng hay thứ tự?
+### 3.4. Why Doesn't Prefetch Guarantee Fairness or Ordering?
 
-Nếu có hai consumers `A`/`B`, `prefetch=100`, `A` có thể được giao nhiều message trước khi `B` khởi động. Khi `A` đang giữ nhiều Unacked, `B` không thể “lấy lại” các delivery đã giao cho `A` chỉ bằng cách giảm prefetch.
+With consumers `A` and `B` at `prefetch=100`, `A` may receive many messages before `B` finishes starting. While `A` holds many Unacked, `B` cannot "reclaim" deliveries already handed to `A` simply by lowering prefetch.
 
-Prefetch nhỏ có thể giảm lượng message bị giữ bởi consumer chậm và giúp các consumers khác có cơ hội nhận, nhưng **không bảo đảm mỗi worker/tenant được 50% việc**, cũng không bảo đảm thứ tự commit khi có nhiều consumers. Consumer priority `x-priority`, Single Active Consumer, routing theo tenant và scheduling fairness là các khái niệm khác.
+Small prefetch limits how many messages a slow consumer hoards and gives peers opportunities, yet **does not guarantee a 50% share per worker/tenant**, nor commit ordering across concurrent consumers. Consumer priority `x-priority`, Single Active Consumer, per-tenant routing, and scheduling fairness are separate mechanisms.
 
-### 3.5. Prefetch và auto ACK
+### 3.5. Prefetch and Auto ACK
 
-Trong chế độ `autoAck=true`, broker coi message là đã được ACK khi giao, nên **prefetch theo số delivery chưa ACK không tạo hiệu ứng kiểm soát tương tự manual ACK**. Một consumer rất chậm vẫn có thể nhận quá nhiều work trong memory/framework buffers. Nếu mục tiêu là giới hạn công việc đang xử lý, hãy dùng manual ACK/Spring container semantics phù hợp và bounded executor.
+Under `autoAck=true`, the broker considers a message ACKed upon delivery, so **prefetch by unacked count does not provide the same control effect as manual ACK**. A very slow consumer can still accumulate excessive work inside memory/framework buffers. If capping active work is the goal, use manual ACK / proper Spring container semantics and bounded executors.
 
-## 4. Broker flow control là gì?
+## 4. What Is Broker Flow Control?
 
-Broker flow control là cơ chế RabbitMQ **giảm tốc đường tiếp nhận dữ liệu** khi một thành phần nội bộ hoặc queue không theo kịp publisher, nhằm giảm nguy cơ broker quá tải. Nó không cần consumer gọi `basic.qos` và không phụ thuộc trực tiếp vào một consumer cụ thể.
+Broker flow control is RabbitMQ's mechanism to **slow down data intake** when an internal component or queue falls behind publishers, protecting the broker from overload. It does not require consumers to call `basic.qos` and does not depend directly on a specific consumer.
 
-### 4.1. Trạng thái connection `flow`
+### 4.1. Connection State `flow`
 
-RabbitMQ có thể hiển thị publisher connection ở trạng thái `flow` khi cơ chế flow control nội bộ đang áp dụng. Broker sẽ gây áp lực ngược lên kết nối gửi để tốc độ message đi vào không vượt quá khả năng chuyển tiếp/xử lý của các thành phần liên quan.
+RabbitMQ can show a publisher connection in state `flow` when internal flow control engages. The broker applies backpressure to sending connections so ingress does not outpace internal forwarding/processing components.
 
-- Trạng thái `flow` có thể **xuất hiện thoáng qua**, chuyển đổi nhanh giữa `running` và `flow` ở workload cao.
-- `flow` **không tự có nghĩa** broker hết bộ nhớ/đĩa; có thể do nút nghẽn của pipeline/queue process nội bộ.
-- Flow control có thể phản ánh publisher bị làm chậm; không phải **consumer prefetch được thay đổi**.
-- Ứng dụng vẫn phải quan sát confirms, pending count, latency, network, CPU và tình trạng queue để xác định bottleneck thật.
+- The `flow` state can **appear transiently**, toggling rapidly between `running` and `flow` under heavy load.
+- `flow` **does not automatically mean** the broker ran out of memory or disk; it can reflect bottlenecks in internal pipeline/queue processes.
+- Flow control throttles publishers; it does **not** alter consumer prefetch.
+- Applications still need to watch confirms, pending counts, latency, network, CPU, and queue health to pinpoint the real bottleneck.
 
-Vì cơ chế lưu trữ/thực thi có thay đổi giữa classic, quorum và stream, không nên đoán một ngưỡng chung “đến X Unacked thì broker chuyển flow”. Đó **không phải công thức của RabbitMQ**.
+Because storage/execution mechanics vary across classic, quorum, and stream queues, never invent a universal rule like "at X Unacked the broker enters `flow`." That is **not a RabbitMQ formula**.
 
-### 4.2. Memory/disk resource alarms và connection `blocked`
+### 4.2. Memory/Disk Resource Alarms and `blocked` Connections
 
-RabbitMQ còn có **resource alarms** khi bộ nhớ hoặc dung lượng đĩa còn trống vượt qua/ngấp nghé ngưỡng bảo vệ được cấu hình. Khi alarm kích hoạt, broker có thể **chặn kết nối đang publish** để tránh nhận thêm dữ liệu làm tình hình tệ hơn. Trong cluster, alarm có thể ảnh hưởng các publisher trên những node khác qua cơ chế điều phối resource alarms của RabbitMQ.
+RabbitMQ also enforces **resource alarms** when memory usage or free disk space crosses configured safety thresholds. When an alarm triggers, the broker can **block publishing connections** to prevent accepting more data and worsening the situation. In a cluster, an alarm can affect publishers on other nodes via RabbitMQ's cluster-wide resource alarm propagation.
 
-| Tình huống | Thứ bị ảnh hưởng chính | Điều cần làm |
+| Situation | Primarily Affected | Action Required |
 |---|---|---|
-| Internal `flow` state | Publisher bị giảm tốc theo pipeline/queue process | Đo ingress vs egress, confirm latency, queue/node capacity |
-| Memory alarm | Publish bị block đến khi broker giảm áp lực | Kiểm tra node memory, backlog, consumers, policies; không chỉ tăng RAM bừa |
-| Disk free alarm | Publish bị block để bảo vệ dữ liệu | Kiểm tra disk free limit, filesystem, retention, queue growth |
-| Consumer hết prefetch credit | **Consumer đó** không được giao thêm delivery | Đo Unacked, DB latency, ack/nack, concurrency |
+| Internal `flow` state | Publisher throttled by pipeline/queue process | Measure ingress vs. egress, confirm latency, queue/node capacity |
+| Memory alarm | Publishing blocked until pressure eases | Check node memory, backlog, consumers, policies; don't blindly raise RAM |
+| Disk free alarm | Publishing blocked to protect data | Check disk free limit, filesystem, retention, queue growth |
+| Consumer exhausts prefetch credit | **That consumer** receives no more deliveries | Measure Unacked, DB latency, ack/nack, concurrency |
 
-Broker memory/disk alarms **không phải một phương án thay thế cho rate limit ở ingress**. Nếu publisher cứ đưa công việc vào hàng đợi RAM vô hạn trong lúc connection bị blocked, ứng dụng có thể hết heap ngay cả khi broker đang tự bảo vệ.
+Broker memory/disk alarms **are not a substitute for ingress rate limiting**. If publishers enqueue work into unbounded RAM queues while connections are blocked, the application can OOM even as the broker protects itself.
 
-### 4.3. `connection.blocked`/`connection.unblocked` là tín hiệu riêng
+### 4.3. `connection.blocked` / `connection.unblocked` Are Distinct Signals
 
-RabbitMQ có **connection.blocked** notifications dành cho client hỗ trợ extension này khi broker chặn publisher do resource alarm. Khi điều kiện alarm hết, broker có thể gửi **connection.unblocked**.
+RabbitMQ provides **connection.blocked** notifications for capable clients when the broker blocks a publisher due to a resource alarm. Once the alarm clears, the broker can send **connection.unblocked**.
 
-Tuy nhiên:
+However:
 
-- Client nhận `connection.blocked` không có nghĩa mọi delivery consumer đều dừng; thông thường broker vẫn có thể phục vụ consumers để giải phóng backlog.
-- **Không phải mọi lần xuất hiện `flow` đều phát `connection.blocked`.** Đây là hai cơ chế/tín hiệu khác nhau.
-- `connection.unblocked` không bảo đảm broker đã khỏe hoàn toàn hoặc throughput đã bằng trước lỗi.
-- Nếu network đã mất, notification có thể không được giao đến app; cần timeout, heartbeat và connection lifecycle monitoring.
+- Receiving `connection.blocked` does not stop all consumer deliveries; the broker can normally keep serving consumers to drain backlog.
+- **Not every `flow` state emits `connection.blocked`.** They are separate mechanisms/signals.
+- `connection.unblocked` does not guarantee the broker is fully healthy or back to pre-incident throughput.
+- If the network drops, notifications may never arrive; timeouts, heartbeats, and connection lifecycle monitoring are still required.
 
-**Đừng đồng nhất `connection.flow` của đặc tả AMQP với status `flow` do RabbitMQ quan sát.** RabbitMQ không dùng lệnh `channel.flow` như cơ chế chính để điều tiết publisher trong thực tế. Với Java Client, `BlockedListener` phản ánh **resource-based blocking**, không phải một callback cho từng nhịp internal flow control.
+**Do not equate AMQP's `channel.flow` command with RabbitMQ's observed `flow` status.** RabbitMQ does not rely on `channel.flow` as its primary publisher throttling control in practice. In Java Client, `BlockedListener` reflects **resource-based blocking**, not per-pulse internal flow control callbacks.
 
-### 4.4. Áp lực ngược có thể lan qua TCP và client
+### 4.4. Backpressure Can Propagate Over TCP and Clients
 
-Khi broker đọc socket chậm hoặc chặn publish, các buffer ở TCP/client có thể đầy; lời gọi publish, gửi frame hoặc chờ confirms sẽ chậm lại. Nhưng **gọi `basicPublish` trả về** không phải bằng chứng broker đã ghi message; cần publisher confirms.
+When the broker slows socket reads or blocks publishing, TCP/client buffers can fill; publish calls, frame writes, or confirm waits slow down. Yet **`basicPublish` returning** does not prove the broker wrote the message; publisher confirms are required.
 
-Với publisher bất đồng bộ, hãy giới hạn cả:
+For asynchronous publishers, bound all three:
 
 ```text
 pendingConfirmCount  <= MAX_PENDING_MESSAGES
@@ -186,34 +186,34 @@ pendingPayloadBytes  <= MAX_PENDING_BYTES
 ingressQueuedTasks   <= MAX_QUEUED_TASKS
 ```
 
-Nếu không còn slot, giảm tốc nguồn, trả overload có kiểm soát hoặc ghi vào **durable outbox có quota**. Không đổi một bộ đệm vô hạn ở broker thành một bộ đệm vô hạn trong JVM.
+When out of slots, throttle the source, reject overload cleanly, or persist into a **quota-bounded durable outbox**. Never trade an unbounded broker buffer for an unbounded JVM buffer.
 
-## 5. Bảng so sánh prefetch và các dạng broker-side throttling
+## 5. Comparison Table: Prefetch vs. Broker-Side Throttling
 
-| Khía cạnh | Consumer prefetch | Broker internal flow control | Broker resource-based blocking |
+| Aspect | Consumer Prefetch | Broker Internal Flow Control | Broker Resource-Based Blocking |
 |---|---|---|---|
-| Mục tiêu trực tiếp | Giới hạn delivery **chưa ACK** của consumer | Giảm tốc khi các bộ phận nội bộ không theo kịp dữ liệu vào | Bảo vệ broker khi vượt ngưỡng bộ nhớ/đĩa |
-| Cấu hình/nguồn kích hoạt | `basic.qos(prefetch)`, listener container | Broker tự điều tiết theo áp lực pipeline | `vm_memory_high_watermark`, `disk_free_limit` và ngưỡng alarm tương ứng |
-| Đầu nào chịu tác động? | Broker **giao tới consumer** | Broker **nhận từ publisher** | Broker **nhận từ publisher** |
-| Tín hiệu dễ quan sát | `Unacked` gần prefetch; `Ready` tích tụ | Connection có thể ở trạng thái `flow` | Connection có thể ở `blocked`, `connection.blocked` notification |
-| Tạo thay đổi ngay cho consumer ACK? | Không; ACK của ứng dụng vẫn phải được gửi | Không tự ACK bất cứ message nào | Không tự ACK bất cứ message nào |
-| Là hạn mức theo tenant không? | Không | Không | Không |
-| Có tự ngăn publisher giữ hàng đợi RAM vô hạn không? | Không | Không; app vẫn cần bounded input/confirm | Không; app vẫn cần bounded input/confirm |
-| Có làm broker tự mở thêm consumer không? | Không | Không | Không |
-| Có thể xuất hiện khi queue Ready=0? | Có, khi consumer còn ít Unacked hoặc không có message mới | Có thể, do đường publish/internal processes khác | Có thể, vì alarm ở node/cluster không nhất thiết do queue đang xem |
+| Direct goal | Bound **unacked** consumer deliveries | Throttle when internal components lag ingress | Protect broker when memory/disk thresholds trigger |
+| Config / trigger | `basic.qos(prefetch)`, listener container | Broker self-regulates on pipeline pressure | `vm_memory_high_watermark`, `disk_free_limit`, alarm thresholds |
+| Which side is affected? | Broker **delivering to consumers** | Broker **receiving from publishers** | Broker **receiving from publishers** |
+| Observable signal | `Unacked` near prefetch; `Ready` grows | Connection may show `flow` state | Connection may show `blocked`, `connection.blocked` notification |
+| Immediately changes consumer ACKs? | No; application must still send ACKs | Does not auto-ACK any messages | Does not auto-ACK any messages |
+| Per-tenant quota? | No | No | No |
+| Stops publishers from growing unbounded RAM queues? | No | No; app still needs bounded input/confirms | No; app still needs bounded input/confirms |
+| Makes broker spawn more consumers? | No | No | No |
+| Possible when queue Ready=0? | Yes, with few Unacked or no new messages | Yes, from other publish paths/internal processes | Yes, since node/cluster alarms need not stem from this queue |
 
-**Cách nhớ:** prefetch là giới hạn **broker cấp việc cho người nhận**; flow control là **broker tự giảm tiếp nhận nguồn gửi**; resource alarm là **phanh bảo vệ khi tài nguyên thấp**.
+**Mnemonic:** prefetch limits **the broker feeding consumers**; flow control is **the broker slowing publisher intake**; resource alarms are **emergency brakes when resources run low**.
 
-### 5.1. Cùng gọi là “backpressure” nhưng phạm vi khác nhau
+### 5.1. All Called "Backpressure," Yet Scoped Differently
 
-Thuật ngữ *backpressure* mô tả cơ chế gây áp lực ngược lên nguồn khi downstream không theo kịp. Có thể có nhiều tầng:
+*Backpressure* describes pushing back on upstream sources when downstream lags. Multiple layers may exist:
 
 ```text
 HTTP/API admission control
     ↓
 Bounded publisher in-flight window
     ↓
-RabbitMQ internal flow / memory-disk alarm
+RabbitMQ internal flow / memory-disk alarms
     ↓
 Queue Ready backlog / max length / TTL
     ↓
@@ -222,44 +222,44 @@ Consumer prefetch credit
 DB connection pool / external API rate limit
 ```
 
-Nếu downstream DB chậm, tín hiệu đó không tự động điều khiển tốc độ HTTP ingress chỉ vì đã đặt prefetch thấp. Muốn bảo vệ đầu-cuối phải **truyền thông tin overload** tới producer/rate limiter hoặc kiểm soát backlog bền vững trong một công suất đã được dự tính.
+If a downstream DB slows down, that slowdown does not automatically throttle HTTP ingress merely because prefetch is low. End-to-end protection requires **propagating overload signals** to producers/rate limiters or holding durable backlog within planned capacity.
 
-## 6. Các tình huống kết hợp: vì sao quan sát thường gây nhầm?
+## 6. Combined Scenarios: Why Observations Often Mislead
 
-### 6.1. Tình huống A — Consumer chậm, broker chưa bị alarm
+### 6.1. Scenario A — Slow Consumers, Broker Not Yet in Alarm
 
-Giả sử:
+Suppose:
 
 ```text
-Publisher rate = 1.000 msg/s
+Publisher rate = 1,000 msg/s
 Consumer count = 2
-Processing rate mỗi consumer = 50 msg/s
-Prefetch = 5 mỗi consumer
+Processing rate per consumer = 50 msg/s
+Prefetch = 5 per consumer
 ```
 
-Sau khi hai consumer đã nhận tổng cộng tối đa khoảng 10 delivery chưa ACK, các delivery mới vẫn có thể ở `Ready`. Năng lực xử lý tổng khoảng **100 msg/s**, thấp hơn tốc độ gửi tới **900 msg/s** nên queue backlog có xu hướng tăng nhanh nếu workload ổn định và chưa có giới hạn/TTL/overflow.
+Once both consumers hold up to ~10 unacked deliveries total, new deliveries remain in `Ready`. Combined processing capacity is ~**100 msg/s**, trailing publish rate by **900 msg/s**, so backlog grows rapidly if steady and unbounded by TTL/overflow.
 
-**Không phải vì prefetch = 5 mà publisher được gửi tối đa 10 message.** Publisher vẫn có thể tiếp tục publish và nhận confirm tùy khả năng broker. Khi backlog làm tài nguyên nội bộ/đĩa/memory bị áp lực, broker mới có thể flow/throttle/block publisher ở tầng riêng.
+**Prefetch = 5 does NOT mean the publisher can send at most 10 messages.** Publishers keep sending and receiving confirms within broker capacity. Only when backlog stresses internal resources/disk/memory will the broker flow/throttle/block publishers at its own layer.
 
 ```mermaid
 flowchart LR
-    P["Publisher<br/>1000 msg/s"] --> Q[("Queue Ready tăng")]
+    P["Publisher<br/>1000 msg/s"] --> Q[("Queue Ready grows")]
     Q --> C1["Consumer A<br/>prefetch=5"]
     Q --> C2["Consumer B<br/>prefetch=5"]
-    C1 --> DB[("DB: xử lý chậm")]
+    C1 --> DB[("DB: slow processing")]
     C2 --> DB
-    Q -.->|"Backlog có thể tăng"| AL["Resource pressure<br/>nếu kéo dài"]
+    Q -.->|"Backlog can grow"| AL["Resource pressure<br/>if sustained"]
 ```
 
-### 6.2. Tình huống B — Publisher bị flow nhưng consumer chưa hết prefetch
+### 6.2. Scenario B — Publisher in `flow`, Yet Consumer Has Spare Prefetch
 
-Giả sử broker đang xử lý nhiều queue hoặc có storage replication chậm, một publisher connection hiển thị trạng thái `flow`. Queue `orders.process.q` có `Ready=0`, consumer chỉ giữ một message Unacked dù prefetch=20.
+Suppose the broker handles many queues or slow storage replication, putting a publisher connection in state `flow`. Queue `orders.process.q` has `Ready=0` and the consumer holds just one Unacked message despite prefetch=20.
 
-Điều này **không mâu thuẫn**: flow control có thể đến từ năng lực xử lý đường publisher/broker hoặc workload khác, không phải do prefetch của consumer cụ thể đang xem.
+There is **no contradiction**: flow control can originate from publisher/broker pipeline capacity or unrelated workloads, not the observed consumer's prefetch.
 
-Không nâng prefetch để chữa `flow` khi queue không có backlog tiêu thụ. Hãy đo connection state, confirm latency, node disk/memory, queue types/replication, network và các queue khác.
+Do not raise prefetch to "fix" `flow` when the queue has no consumption backlog. Measure connection states, confirm latency, node disk/memory, queue types/replication, network, and peer queues.
 
-### 6.3. Tình huống C — Memory alarm làm publisher bị blocked
+### 6.3. Scenario C — Memory Alarm Causes Publisher `blocked`
 
 ```mermaid
 sequenceDiagram
@@ -268,101 +268,101 @@ sequenceDiagram
     participant R as RabbitMQ node
     participant C as Consumer
     P->>R: basic.publish ...
-    Note over R: Memory/disk resource alarm kích hoạt
+    Note over R: Memory/disk resource alarm triggers
     R-->>P: connection.blocked(reason)
-    Note over P: Ngừng/giảm publish, giữ bounded pending
-    R->>C: Delivery đang cho phép theo prefetch
-    C-->>R: ACK sau khi xử lý
-    Note over R: Tài nguyên phục hồi, alarm được gỡ
+    Note over P: Pause/slow publishing, keep pending bounded
+    R->>C: Deliveries allowed per prefetch
+    C-->>R: ACK after processing
+    Note over R: Resources recover, alarm clears
     R-->>P: connection.unblocked
-    P->>R: Tiếp tục có kiểm soát
+    P->>R: Resume with throttling
 ```
 
-Đây là **sơ đồ ý nghĩa**, không bảo đảm mọi frame và callback diễn ra ngay tức thời. Một số frame có thể đã nằm trong socket/client buffer khi broker bắt đầu block. Connection mất mạng có thể khiến publisher không nhận notification. Chỉ resume với kiểm soát tải, không tuôn toàn bộ message đã tích RAM.
+This is a **conceptual diagram**, not guaranteeing instantaneous frame/callback delivery. Frames may already sit in socket/client buffers when blocking begins. Network drops can prevent notifications from arriving. Resume only with load control—never dump the entire RAM buffer at once.
 
-### 6.4. Tình huống D — Tăng prefetch làm Unacked tăng nhưng throughput không đổi
+### 6.4. Scenario D — Raising Prefetch Increases Unacked Without Raising Throughput
 
-Consumer gọi DB mất 200 ms/message và xử lý **tuần tự**. Tăng prefetch từ 1 lên 100 có thể cho broker gửi trước nhiều deliveries, tăng `Unacked` và RAM. Nhưng nếu không có xử lý song song hoặc pipelining hữu ích, throughput business vẫn bị giới hạn bởi ~5 message/giây trên consumer đó.
+A consumer calls the DB for 200 ms/message **sequentially**. Raising prefetch from 1 to 100 lets the broker push ahead many deliveries, raising `Unacked` and RAM. Without concurrency or useful pipelining, business throughput remains pinned near ~5 messages/second on that consumer.
 
-Với nhiều concurrent workers, prefetch lớn hơn 1 có thể giúp giảm thời gian rỗng do round-trip/network latency. Tuy nhiên đừng chọn theo công thức “lớn nhất là tốt nhất”; đo throughput, latency và GC khi thay đổi.
+With multiple concurrent workers, prefetch above 1 reduces idle gaps from round-trip/network latency. Even then, never assume "largest is best"; measure throughput, latency, and GC after each change.
 
-### 6.5. Tình huống E — Prefetch = 0 không cứu được producer
+### 6.5. Scenario E — `Prefetch = 0` Does Not Save the Producer
 
-`prefetch=0` nghĩa là **không giới hạn số delivery chưa ACK theo count** trong AMQP QoS, chứ không phải tắt nhận. Một consumer chậm hoặc có bộ đệm nội bộ lớn có thể bị giao quá nhiều message, làm bộ nhớ/độ trễ tăng và khó phân phối lại giữa các consumers.
+`prefetch=0` means **no count limit on unacked deliveries** in AMQP QoS, not disabling consumption. A slow consumer or one with a large internal buffer can receive too many messages, spiking memory/latency and preventing redistribution across peers.
 
-Ngay cả khi RabbitMQ chưa memory alarm, ứng dụng nhận có thể OOM vì giữ quá nhiều payload in-flight. Bởi vậy phải dùng **prefetch hữu hạn**, xử lý bounded và ACK đúng thời điểm.
+Even before RabbitMQ hits a memory alarm, the consumer app can OOM from holding too many in-flight payloads. Always enforce **finite prefetch**, bounded processing, and timely ACKs.
 
-## 7. Tính capacity và chọn prefetch bằng số liệu
+## 7. Capacity Math and Metric-Driven Prefetch Selection
 
-### 7.1. Giới hạn gần đúng Unacked theo consumer count
+### 7.1. Approximate Unacked Cap by Consumer Count
 
-Nếu có `C` consumers, mỗi consumer prefetch `P` và không có thêm giới hạn global hoặc điều kiện loại queue đặc biệt:
+With `C` consumers, prefetch `P` each, and no extra global limits or special queue caps:
 
 \[
 \text{Unacked}_{\max} \approx C \times P.
 \]
 
-Ví dụ 8 consumers, prefetch 25: broker có thể giữ tới khoảng **200 delivery chưa ACK** cho nhóm đó. Nếu payload trung bình 256 KiB, riêng dữ liệu payload của 200 deliveries đã tương đương khoảng **50 MiB** nếu các consumer/client buffers phải giữ toàn bộ; memory thực tế còn gồm object overhead, deserialization và công việc downstream.
+Example: 8 consumers, prefetch 25: the broker can keep ~**200 unacked deliveries** for that group. If payloads average 256 KiB, payload data alone for 200 deliveries equals roughly **50 MiB** if client/consumer buffers retain them all; actual memory also includes object overhead, deserialization, and downstream structures.
 
-**Lưu ý:** đây là giới hạn delivery trong điều kiện đang xét, không phải một hợp đồng bộ nhớ chính xác cho JVM; có overhead, batching, network buffers, framework allocations và nhiều consumer groups/queue khác.
+**Note:** this is a delivery count bound under those conditions, not an exact JVM memory contract; overhead, batching, network buffers, framework allocations, and other consumer groups/queues also consume RAM.
 
-### 7.2. Quan hệ throughput, processing latency và in-flight work
+### 7.2. Throughput, Processing Latency, and In-Flight Work
 
-Theo Little's Law, khi hệ thống ổn định:
+By Little's Law in steady state:
 
 \[
 L \approx \lambda \times W.
 \]
 
-Trong đó `L` là số công việc đang xử lý/chờ hoàn tất, `λ` là số message hoàn thành/giây và `W` là thời gian từ nhận đến ACK (giây).
+Where `L` is in-progress/pending work, `λ` is completions/second, and `W` is receipt-to-ACK duration (seconds).
 
-Ví dụ hệ thống cần xử lý 400 message/giây, thời gian từ nhận đến ACK trung bình 0,05 giây:
+Example: target 400 messages/second, average receipt-to-ACK time 0.05 seconds:
 
 ```text
-L ≈ 400 × 0,05 = 20 in-flight deliveries
+L ≈ 400 × 0.05 = 20 in-flight deliveries
 ```
 
-Một tổng prefetch 20 có thể là mốc tham khảo ban đầu **nếu** workload ổn định, xử lý đủ đồng thời và không có tail-latency quá lớn. Nhưng để phục vụ burst và latency p95/p99, cần đo thực tế, không áp dụng máy móc (L) trung bình thành một con số prefetch tối ưu.
+Total prefetch of 20 can serve as an initial reference **if** workload is steady, processing is sufficiently parallel, and tail latency is small. To handle bursts and p95/p99 latency, measure empirically rather than mechanically treating average `L` as optimal prefetch.
 
-### 7.3. Prefetch và processing concurrency khác nhau
+### 7.3. Prefetch and Processing Concurrency Differ
 
-Giả sử một Spring listener container có:
+Suppose a Spring listener container configures:
 
 ```text
 concurrentConsumers=4
 prefetchCount=20
 ```
 
-Đây thường là **bốn consumers** và có khả năng nhận tối đa khoảng **80 delivery chưa ACK** (mỗi consumer 20), **không** phải 80 threads xử lý song song. Với synchronous listener, mỗi consumer thường chạy một lời gọi handler tại một thời điểm; các message khác đã được giao trước có thể chờ trong buffer/client.
+This normally creates **four consumers** capable of holding up to ~**80 unacked deliveries** (20 per consumer), **not** 80 parallel processing threads. With synchronous listeners, each consumer executes one handler invocation at a time; pre-delivered messages wait in buffers/client.
 
-Nếu business cần xử lý đồng thời 40 DB operations, cần thiết kế **concurrency thực** (và DB pool/CPU đủ), không thể đạt chỉ bằng cách nâng prefetch từ 20 lên 200.
+If business logic needs 40 concurrent DB operations, design **actual concurrency** (with matching DB pool/CPU), rather than raising prefetch from 20 to 200.
 
-### 7.4. Một bài toán giới hạn tải đầu-cuối
+### 7.4. An End-to-End Load-Limit Problem
 
-Cho các thông số giả định:
+Given hypothetical parameters:
 
-| Thành phần | Giới hạn |
+| Component | Limit |
 |---|---:|
-| HTTP ingress accepted | 1.200 event/s |
+| Accepted HTTP ingress | 1,200 events/s |
 | Publisher confirm window | 200 attempts |
-| RabbitMQ queue | Có thể giữ backlog, chịu TTL/overflow theo policy |
+| RabbitMQ queue | Buffers backlog, subject to TTL/overflow policies |
 | Consumer workers | 5 |
 | Consumer prefetch | 10/worker |
-| Consumer xử lý thực tế | 100 msg/s mỗi worker |
+| Effective consumer processing | 100 msg/s per worker |
 
-Tổng capacity consumer khoảng **500 msg/s**, thấp hơn ingress **700 event/s**. Tăng publisher window từ 200 lên 2.000 không giải quyết chênh lệch này; chỉ làm tăng in-flight attempts và khả năng bộ nhớ tăng. Nếu nguồn gửi duy trì lâu, cần:
+Total consumer capacity is ~**500 msg/s**, trailing ingress by **700 events/s**. Expanding the publisher window from 200 to 2,000 does not fix this gap; it only inflates in-flight attempts and memory usage. If high ingress persists, you must:
 
-1. Scale và tối ưu consumer/downstream khi khả thi.
-2. Giảm ingress hoặc làm chậm outbox dispatcher.
-3. Có queue/backlog capacity và retention được tính toán.
-4. Đặt cảnh báo age của message, backlog, disk/memory alarm.
-5. Thiết kế chính sách overload nếu tải vượt SLA lâu dài.
+1. Scale and optimize consumers/downstream where feasible.
+2. Throttle ingress or slow outbox dispatchers.
+3. Provision calculated queue/backlog capacity and retention.
+4. Alert on message age, backlog, and disk/memory alarms.
+5. Define an overload policy if traffic exceeds SLAs long-term.
 
-## 8. Ví dụ RabbitMQ Java Client: manual ACK với prefetch thay đổi được
+## 8. RabbitMQ Java Client Example: Manual ACK with Configurable Prefetch
 
-Ví dụ chạy với **Java 17+**, RabbitMQ Java Client (`com.rabbitmq:amqp-client` 5.x) và broker/vhost lab. Mã tạo queue classic durable, mở **một consumer/channel**, đặt prefetch từ tham số dòng lệnh, giả lập xử lý chậm và ACK sau khi xong.
+Example uses **Java 17+**, RabbitMQ Java Client (`com.rabbitmq:amqp-client` 5.x), and a lab broker/vhost. It declares a durable classic queue, opens **one consumer/channel**, sets prefetch from CLI arguments, simulates slow work, and ACKs afterward.
 
-### 8.1. Consumer demo hoàn chỉnh
+### 8.1. Complete Consumer Demo
 
 ```java
 import com.rabbitmq.client.Channel;
@@ -379,12 +379,12 @@ public final class PrefetchConsumerLab {
         int prefetch = args.length == 0
             ? 1 : Integer.parseInt(args[0]);
         if (prefetch < 0) {
-            throw new IllegalArgumentException("prefetch phải >= 0");
+            throw new IllegalArgumentException("prefetch must be >= 0");
         }
 
         String uri = System.getenv("RABBITMQ_URI");
         if (uri == null || uri.isBlank()) {
-            throw new IllegalStateException("Thiếu RABBITMQ_URI");
+            throw new IllegalStateException("Missing RABBITMQ_URI");
         }
         ConnectionFactory factory = new ConnectionFactory();
         factory.setUri(uri);
@@ -403,7 +403,7 @@ public final class PrefetchConsumerLab {
 
             channel.basicConsume(
                 QUEUE,
-                false, // manual ack: broker chờ xử lý hoàn tất
+                false, // manual ack: broker waits for completion
                 (consumerTag, delivery) -> {
                     long tag = delivery.getEnvelope().getDeliveryTag();
                     try {
@@ -411,15 +411,15 @@ public final class PrefetchConsumerLab {
                             delivery.getBody(),
                             StandardCharsets.UTF_8
                         );
-                        // LAB: giả lập xử lý chậm. Production phải
-                        // gọi service/transaction và commit trước ACK.
+                        // LAB: simulate slow processing. Production must
+                        // invoke service/transaction and commit before ACK.
                         Thread.sleep(800);
                         System.out.println("Processed: " + text);
                         channel.basicAck(tag, false);
                     } catch (InterruptedException interrupted) {
                         Thread.currentThread().interrupt();
-                        // LAB: trả lại delivery khi worker bị ngắt.
-                        // Production cần retry hữu hạn/backoff/DLQ.
+                        // LAB: return delivery when worker interrupted.
+                        // Production needs bounded retries/backoff/DLQ.
                         if (channel.isOpen()) {
                             channel.basicNack(tag, false, true);
                         }
@@ -429,38 +429,38 @@ public final class PrefetchConsumerLab {
                     System.out.println("Consumer canceled")
             );
 
-            new CountDownLatch(1).await(); // giữ process chạy
+            new CountDownLatch(1).await(); // keep process alive
         }
     }
 }
 ```
 
-**Cách đọc ví dụ:**
+**Reading the example:**
 
-1. `basicQos(prefetch)` được gọi **trước `basicConsume`** để đặt giới hạn cho consumer sắp tạo.
-2. `autoAck=false` nghĩa broker giữ Unacked cho đến khi client ACK hoặc delivery được xử lý theo channel lifecycle.
-3. `Thread.sleep(800)` chỉ để tạo hiệu ứng quan sát; trong production, ACK **sau** khi transaction/side effect đã hoàn tất an toàn.
-4. Nếu process crash trước ACK, broker có thể redeliver. Consumer business thật phải **idempotent**, không dùng `redelivered` làm bằng chứng xử lý xong.
-5. Cùng một callback đang ngủ có thể khiến client dispatch chậm; **đừng dùng số message `Unacked` quan sát được để suy ra concurrency xử lý thực tế**.
-6. `prefetch=0` trong bài lab thể hiện trường hợp không đặt count limit; không chạy lâu với payload lớn hoặc trên cluster production.
+1. `basicQos(prefetch)` is called **before `basicConsume`** to configure the upcoming consumer.
+2. `autoAck=false` tells the broker to keep deliveries Unacked until ACKed or resolved by channel lifecycle.
+3. `Thread.sleep(800)` is purely for observable pacing; in production, ACK **after** transactions/side effects safely complete.
+4. If the process crashes before ACK, the broker can redeliver. Real business consumers must be **idempotent**, never using `redelivered` to mean work already finished.
+5. One sleeping callback can slow client dispatch; **do not infer actual processing concurrency from observed `Unacked`**.
+6. `prefetch=0` here demonstrates having no count limit; never leave it running long with huge payloads or on production clusters.
 
-### 8.2. Những điều ví dụ không tuyên bố
+### 8.2. What This Example Does Not Claim
 
-- Không có database/transaction thật: log `Processed` chỉ chứng minh code đã chạy qua bước giả lập, chưa đại diện cho business commit.
-- Không có DLX/DLQ trong topology này; nếu consumer liên tục bị ngắt và requeue, có thể tạo hot retry loop. Chỉ dùng để kiểm tra prefetch trong lab cô lập.
-- Không hiển thị broker internal `flow` trực tiếp; chương trình chỉ cấu hình **consumer QoS**.
-- Không biến consumer thành publisher; nên dùng một publisher program riêng để mô phỏng ingress và đo flow.
+- No real database/transaction: printing `Processed` only proves simulated execution ran, not a business commit.
+- No DLX/DLQ in this topology; repeatedly interrupting and requeuing could create a hot retry loop. Use only in an isolated prefetch lab.
+- Does not directly trigger broker internal `flow`; it configures **consumer QoS**.
+- Does not act as a publisher; run a separate publisher program to drive ingress and observe flow.
 
-## 9. Java Client: publisher có bounded confirms và BlockedListener
+## 9. Java Client: Publisher with Bounded Confirms and `BlockedListener`
 
-Một chương trình publisher phù hợp cho lab cần giải quyết **hai vấn đề độc lập**:
+A proper lab publisher addresses **two independent problems**:
 
-1. Khi broker confirm chậm, **không** giữ vô hạn lượt gửi trong JVM.
-2. Khi broker phát `connection.blocked`, không tiếp tục đẩy thêm một lượng lớn publish từ ứng dụng như thể connection vẫn khỏe.
+1. When the broker confirms slowly, **never** retain unbounded publish attempts in the JVM.
+2. When the broker emits `connection.blocked`, stop pushing huge waves of publishes as if the connection were healthy.
 
-Đoạn code sau chỉ gửi **message nhỏ** và tổng cộng 200 message, **tối đa 32 attempts chưa confirm**. Nó dùng connection khác với consumer ở phần 8. `BlockedListener` chỉ cập nhật state và metric nhanh; code **không chạy thao tác chặn trong callback**.
+The code below sends only **small messages** (200 total), allowing **at most 32 unconfirmed attempts**. It uses a separate connection from the consumer in Section 8. `BlockedListener` updates state/metrics quickly; **no blocking operations run inside callbacks**.
 
-### 9.1. Chương trình minh họa
+### 9.1. Illustrative Program
 
 ```java
 import com.rabbitmq.client.AMQP;
@@ -509,7 +509,7 @@ public final class BoundedFlowPublisherLab {
                     nacks.incrementAndGet();
                     // Production: mark attempt NACKED/reconcile.
                 }
-                credits.release();  // chỉ khi xóa được pending
+                credits.release();  // only when removed from pending
                 done.countDown();
             }
         }
@@ -518,15 +518,15 @@ public final class BoundedFlowPublisherLab {
     public static void main(String[] args) throws Exception {
         String uri = System.getenv("RABBITMQ_URI");
         if (uri == null || uri.isBlank()) {
-            throw new IllegalStateException("Thiếu RABBITMQ_URI");
+            throw new IllegalStateException("Missing RABBITMQ_URI");
         }
         ConnectionFactory factory = new ConnectionFactory();
         factory.setUri(uri);
         factory.setConnectionTimeout(10_000);
         factory.setRequestedHeartbeat(30);
 
-        // Giữ mô hình lab đơn giản: không recovery channel tự động
-        // khi những sequence đang pending chưa được đối soát.
+        // Keep lab simple: disable automatic channel recovery
+        // while pending sequences have not been reconciled.
         factory.setAutomaticRecoveryEnabled(false);
 
         AtomicBoolean blocked = new AtomicBoolean(false);
@@ -577,29 +577,29 @@ public final class BoundedFlowPublisherLab {
             );
             channel.addReturnListener(returned -> {
                 returns.incrementAndGet();
-                // Không log body chứa dữ liệu nhạy cảm.
-                // Production: ghép return theo attemptId.
+                // Do not log sensitive payload bodies.
+                // Production: correlate return by attemptId.
             });
 
             for (int i = 1; i <= TOTAL; i++) {
-                // Giảm tốc khi thấy resource alarm;
-                // time bound để không chờ vô hạn.
+                // Slow down on resource alarm;
+                // time-bounded so we don't wait indefinitely.
                 long deadline = System.nanoTime() +
                     TimeUnit.SECONDS.toNanos(15);
                 while (blocked.get()) {
                     if (System.nanoTime() >= deadline) {
                         throw new IllegalStateException(
-                            "Broker bị blocked quá lâu"
+                            "Broker blocked for too long"
                         );
                     }
-                    Thread.sleep(100); // ngoài callback
+                    Thread.sleep(100); // outside callback
                 }
 
                 if (!credits.tryAcquire(
                     10, TimeUnit.SECONDS
                 )) {
                     throw new IllegalStateException(
-                        "In-flight confirm window đã đầy"
+                        "In-flight confirm window is full"
                     );
                 }
 
@@ -618,7 +618,7 @@ public final class BoundedFlowPublisherLab {
                 long seq = -1;
                 boolean registered = false;
                 try {
-                    // Chỉ một thread gửi trên channel này.
+                    // Single thread publishing on this channel.
                     seq = channel.getNextPublishSeqNo();
                     pending.put(seq, eventId);
                     registered = true;
@@ -627,8 +627,8 @@ public final class BoundedFlowPublisherLab {
                         true, props, body
                     );
                 } catch (Exception publishError) {
-                    // Có thể đã gửi frame trước khi exception.
-                    // Stop lab; production ghi UNKNOWN + reconcile.
+                    // Frame may have been sent before exception.
+                    // Stop lab; production marks UNKNOWN + reconciles.
                     if (!registered) {
                         credits.release();
                     } else if (pending.remove(seq) != null) {
@@ -640,7 +640,7 @@ public final class BoundedFlowPublisherLab {
 
             if (!done.await(30, TimeUnit.SECONDS)) {
                 throw new IllegalStateException(
-                    "Timeout confirm; pending=" + pending.size()
+                    "Confirm timeout; pending=" + pending.size()
                 );
             }
             if (nacks.get() > 0 || returns.get() > 0) {
@@ -651,7 +651,7 @@ public final class BoundedFlowPublisherLab {
             }
 
             System.out.println(
-                "Đã confirm " + TOTAL +
+                "Confirmed " + TOTAL +
                 " publishes; max pending=" + MAX_IN_FLIGHT
             );
         }
@@ -659,37 +659,37 @@ public final class BoundedFlowPublisherLab {
 }
 ```
 
-### 9.2. Code minh họa đúng điều gì?
+### 9.2. What Does the Code Correctly Demonstrate?
 
-- `Semaphore(MAX_IN_FLIGHT)` giới hạn **số lượt publish chưa confirm**. Trước mỗi publish phải lấy một permit; confirm callback `ack`/`nack` xóa pending entry rồi giải phóng permit **đúng một lần**.
-- Callback xử lý `multiple=true` bằng cách duyệt mọi sequence chưa hoàn tất tới tag broker xác nhận. Đây là khác biệt giữa **publisher confirm sequence** và **consumer delivery tag**.
-- `BlockedListener` ghi trạng thái resource block; vòng `while (blocked.get())` chạy ở **publisher thread**, không trong callback. Có timeout để tránh đợi vô hạn.
-- `mandatory=true` và return listener giúp nhận biết message không route được, **khác** với memory/disk resource alarms; return không có nghĩa broker đang blocked.
-- `factory.setAutomaticRecoveryEnabled(false)` được đặt **chỉ cho lab** để không lẫn publisher confirm sequence của channel cũ với channel recovery. Production cần supervisor/outbox và chiến lược connection recovery đúng phiên bản.
-- Publisher và consumer nên dùng **kết nối riêng** khi cần cô lập áp lực publish đối với quá trình receive/ack; hai channel trên cùng một connection không tạo cô lập transport hoàn toàn.
+- `Semaphore(MAX_IN_FLIGHT)` caps **unconfirmed publishes**. Acquire a permit before publishing; `ack`/`nack` callbacks remove the pending entry and release the permit **exactly once**.
+- The callback handles `multiple=true` by iterating all incomplete sequences up to the confirmed tag. This highlights the difference between **publisher confirm sequences** and **consumer delivery tags**.
+- `BlockedListener` records resource-block status; the `while (blocked.get())` loop runs on the **publisher thread**, never inside the callback, with a timeout to avoid infinite hangs.
+- `mandatory=true` and the return listener detect unroutable messages, which is **distinct** from memory/disk resource alarms; a return does not mean the broker is blocked.
+- `factory.setAutomaticRecoveryEnabled(false)` is set **only for the lab** so old-channel confirm sequences never mix with recovered channels. Production needs supervisors/outbox and version-appropriate connection recovery strategies.
+- Publishers and consumers should use **separate connections** to isolate publish pressure from receiving/acking; two channels on one connection do not provide full transport isolation.
 
-### 9.3. Giới hạn của ví dụ
+### 9.3. Limitations of the Example
 
-1. Window 32 chỉ giới hạn **số message**, không giới hạn tổng byte. Ví dụ dùng payload rất nhỏ; production cần `MAX_PAYLOAD_BYTES`, `MAX_PENDING_BYTES` và bounded ingress queue.
-2. Khi `connection.blocked` đến giữa hai bước kiểm tra state, một số publish có thể đã bắt đầu; không thể giả định tuyệt đối không còn frame đang bay. **Không thay thế** bounded confirms bằng một boolean duy nhất.
-3. Khi confirm timeout hoặc connection chết, các attempts đang pending có kết quả **UNKNOWN**. Code lab dừng và đóng connection; production không retry mù, phải reconcile/outbox và consumer idempotency.
-4. `connection.blocked` **không được phát cho mọi trạng thái internal `flow`**. Quan sát internal flow bằng Management UI/CLI/metrics riêng.
-5. Không tạo được memory/disk alarm chỉ bằng 200 message nhỏ; việc không thấy blocked callback **không chứng minh** BlockedListener không hoạt động.
-6. Lệnh `basicPublish` trả về không chứng minh broker đã xử lý; chương trình vẫn đợi publisher confirms.
+1. Window 32 caps only **message count**, not total bytes. This example uses tiny payloads; production needs `MAX_PAYLOAD_BYTES`, `MAX_PENDING_BYTES`, and bounded ingress queues.
+2. If `connection.blocked` arrives between checking state and calling publish, a publish may still start; a single boolean cannot prevent every in-flight frame. **Never replace** bounded confirms with one boolean flag.
+3. On confirm timeout or connection loss, pending attempts have **UNKNOWN** outcome. The lab stops and closes; production must reconcile via outbox and rely on consumer idempotency rather than blindly retrying.
+4. `connection.blocked` **is not emitted for every internal `flow` state**. Monitor internal flow separately via Management UI/CLI/metrics.
+5. 200 tiny messages will not trigger memory/disk alarms; seeing no blocked callback **does not prove** `BlockedListener` isn't working.
+6. `basicPublish` returning does not prove broker acceptance; the program still waits on publisher confirms.
 
-### 9.4. Vì sao không nên sleep/retry trong callback?
+### 9.4. Why Should Callbacks Never Sleep or Retry?
 
-Các callback confirm và blocked thường chạy trên đường dispatch của client, nên cần xử lý **nhanh và không chặn**. Nếu callback gọi `credits.acquire()` hoặc chờ một thao tác I/O phụ thuộc vào chính connection đó, có thể tạo deadlock/đình trệ.
+Confirm and blocked callbacks normally run on client dispatch threads, so they must remain **fast and non-blocking**. If a callback calls `credits.acquire()` or blocks on I/O tied to that same connection, deadlocks/stalls can occur.
 
-**Không retry ngay trong confirm callback** bằng cách publish trở lại cùng channel rồi chờ confirm. Ghi nhận failure trong outbox/queue tác vụ **có giới hạn**, để một publisher worker riêng quyết định khi nào retry. Giữ nguyên `eventId` qua retry để consumer khử trùng.
+**Never retry directly inside a confirm callback** by republishing on the same channel and waiting for confirm. Record failures in a **bounded** outbox/task queue so a separate publisher worker schedules retries. Keep `eventId` unchanged across retries so consumers can deduplicate.
 
-## 10. Spring AMQP: prefetch thuộc listener container, không thuộc RabbitTemplate
+## 10. Spring AMQP: Prefetch Belongs to Listener Containers, Not `RabbitTemplate`
 
-Với Spring AMQP, cấu hình prefetch thường nằm ở **listener container** tạo consumers. Còn `RabbitTemplate` là thành phần **publish**, cần thiết lập publisher confirms, returns và backpressure riêng nếu muốn kiểm soát độ tin cậy và số message đang gửi.
+In Spring AMQP, prefetch usually resides on the **listener container** creating consumers. `RabbitTemplate` is the **publishing** component, requiring separate configuration of publisher confirms, returns, and backpressure to manage reliability and in-flight sends.
 
-### 10.1. Bean container factory có prefetch hữu hạn
+### 10.1. Container Factory Bean with Finite Prefetch
 
-Ví dụ Spring Boot/Spring AMQP với `ConnectionFactory` đã kết nối broker đúng vhost:
+Spring Boot/Spring AMQP example with `ConnectionFactory` pointed at the right vhost:
 
 ```java
 import org.springframework.amqp.core.AcknowledgeMode;
@@ -717,11 +717,11 @@ public class RabbitConsumerFlowConfig {
 }
 ```
 
-Ở đây có **hai consumers** với prefetch **5 mỗi consumer** theo cách RabbitMQ áp dụng QoS thông thường; một nhóm listener có thể giữ **tối đa khoảng 10 delivery chưa ACK** trong điều kiện đơn giản, chưa tính consumer groups/instances khác.
+Here **two consumers** each get prefetch **5** under standard RabbitMQ QoS semantics; one listener group can hold **up to ~10 unacked deliveries** in simple cases, excluding other consumer groups or instances.
 
-`AcknowledgeMode.AUTO` của Spring **không** là AMQP `autoAck=true`: container thường ACK sau khi method listener hoàn thành. Với công việc tin cậy, cần commit transaction business trước khi method trả về và dùng idempotency chống redelivery.
+Spring's `AcknowledgeMode.AUTO` is **not** AMQP `autoAck=true`: the container ACKs after the listener method finishes. For reliable jobs, commit the business transaction before returning and enforce idempotency against redelivery.
 
-### 10.2. Listener tương ứng
+### 10.2. Corresponding Listener
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -739,22 +739,22 @@ public class SlowOrdersListenerLab {
         String event = new String(
             message.getBody(), StandardCharsets.UTF_8
         );
-        // Chỉ mô phỏng xử lý chậm trong LAB.
+        // Only simulates slow processing in LAB.
         // Production: validate + @Transactional service
-        // + idempotent commit rồi mới method return.
+        // + idempotent commit before method returns.
         Thread.sleep(800);
         System.out.println("Handled " + event);
     }
 }
 ```
 
-Với ví dụ này, cần khai báo `lab.flow.orders.q` trong **đúng vhost** trước khi start listener hoặc quản lý bằng `RabbitAdmin`/deployment provisioning; topology có thể được chia sẻ với Java lab (nhưng không dùng đồng thời nhiều consumers nếu cần kết quả đo đơn giản).
+Declare `lab.flow.orders.q` in the **right vhost** before starting the listener or manage it via `RabbitAdmin`/deployment provisioning; topology can be shared with the Java lab (just avoid running multiple consumers simultaneously when taking simple single-consumer measurements).
 
-`defaultRequeueRejected=false` là lựa chọn để lỗi listener bị reject không requeue theo mặc định trong các tình huống container áp dụng, **không phải** retry policy hoàn chỉnh. Message chỉ đến DLQ nếu có DLX/binding hợp lệ. Trong production nên phân loại lỗi tạm thời/vĩnh viễn, có retry với backoff/giới hạn thay vì một cấu hình mặc định áp dụng mọi trường hợp.
+`defaultRequeueRejected=false` rejects failed listener deliveries without requeuing by default where applicable—it is **not** a complete retry policy. Messages reach a DLQ only with valid DLX/bindings. Production should classify transient vs. permanent errors and use bounded/backoff retries instead of one blanket default.
 
-### 10.3. Đặt qua Spring Boot application.yml
+### 10.3. Configuring via Spring Boot `application.yml`
 
-Trong các phiên bản Spring Boot dùng container `simple`, bạn cũng có thể cấu hình:
+In Spring Boot setups using the `simple` container, you can also configure:
 
 ```yaml
 spring:
@@ -771,16 +771,16 @@ spring:
       mandatory: true
 ```
 
-**Hai nhóm cấu hình phục vụ hai hướng khác nhau:**
+**Two configuration groups serve opposite directions:**
 
-- `listener.simple.prefetch`, `concurrency`: ảnh hưởng **consumer delivery/ACK**.
-- `publisher-confirm-type`, `publisher-returns`, `template.mandatory`: ảnh hưởng **publisher confirms và routing feedback**.
+- `listener.simple.prefetch`, `concurrency`: govern **consumer delivery/ACK**.
+- `publisher-confirm-type`, `publisher-returns`, `template.mandatory`: govern **publisher confirms and routing feedback**.
 
-Bật correlated confirms **không tự đặt hạn mức in-flight**. Một hệ thống dùng Spring `RabbitTemplate` vẫn phải giới hạn số futures/correlation objects chưa hoàn tất và tổng bytes trong hàng đợi ứng dụng.
+Enabling correlated confirms **does not automatically cap in-flight sends**. An application using Spring `RabbitTemplate` must still bound incomplete futures/correlation objects and total queued bytes.
 
-### 10.4. Bounded publishing từ Spring không được nhầm với listener prefetch
+### 10.4. Do Not Confuse Bounded Spring Publishing with Listener Prefetch
 
-Một Spring publisher minh họa:
+Illustrative Spring publisher:
 
 ```java
 import java.util.UUID;
@@ -790,16 +790,16 @@ import org.springframework.amqp.rabbit.core.RabbitTemplate;
 CorrelationData correlation =
     new CorrelationData(UUID.randomUUID().toString());
 
-// Đăng ký callback TRƯỚC khi publish.
+// Register callback BEFORE publishing.
 correlation.getFuture().whenComplete((confirm, error) -> {
     if (error != null || confirm == null) {
-        // UNKNOWN: timeout/connection lỗi, cần reconcile.
+        // UNKNOWN: timeout/connection failure, needs reconciliation.
     } else if (!confirm.isAck()) {
-        // NACKED: cần workflow lỗi/retry có giới hạn.
+        // NACKED: needs error workflow/bounded retry.
     } else if (correlation.getReturned() != null) {
-        // UNROUTABLE: mandatory return, sai exchange/binding.
+        // UNROUTABLE: mandatory return, wrong exchange/binding.
     } else {
-        // Broker đã confirm với ít nhất một queue route.
+        // Broker confirmed to at least one routed queue.
     }
 });
 
@@ -811,23 +811,23 @@ rabbitTemplate.convertAndSend(
 );
 ```
 
-Đoạn này là **fragment minh họa trong service đã có `RabbitTemplate` và biến `jsonPayload`**, không phải publisher hoàn chỉnh: callback đã được đăng ký **trước khi gửi** để không bỏ lỡ confirm đến sớm; trong code production còn phải giữ slot count/byte trước `convertAndSend`, giải phóng sau kết quả và xử lý publish exception. Ngoài ra, `getFuture()` không đồng nghĩa có timeout/retry sẵn và callback không nên làm I/O chậm.
+This is an **illustrative fragment inside a service that already has `RabbitTemplate` and `jsonPayload`**, not a complete publisher: the callback is attached **before sending** so early confirms aren't missed; production code must also acquire count/byte slots before `convertAndSend`, release on outcome, and handle publish exceptions. Moreover, `getFuture()` does not enforce built-in timeouts/retries, and callbacks must avoid slow I/O.
 
-Khi thiết kế một service vừa publish vừa consume, cân nhắc **tách đường kết nối gửi và nhận** nếu publisher có nguy cơ bị resource alarm/block. Việc tách hai `Channel` trên cùng connection chưa tạo ra transport isolation hoàn toàn; cần cân nhắc separate connections/connection factories và quản lý lifecycle.
+When designing a service that both publishes and consumes, consider **separating send and receive connections** if publishers face resource alarms/blocking. Separating two `Channel`s on one connection does not create full transport isolation; evaluate separate connections/connection factories and lifecycle management.
 
-## 11. Bài thực hành so sánh hai cơ chế
+## 11. Hands-On Lab Comparing Both Mechanisms
 
-### 11.1. Chuẩn bị
+### 11.1. Setup
 
-Sử dụng **RabbitMQ lab riêng**, Management UI (thường `http://localhost:15672`), quyền tạo exchange/queue/binding trong vhost lab và Java Client. Không thử làm đầy bộ nhớ, đĩa hoặc cố tình tạo resource alarm trên cluster production.
+Use an **isolated lab RabbitMQ**, Management UI (typically `http://localhost:15672`), permissions to declare exchanges/queues/bindings in the lab vhost, and Java Client. Never exhaust memory/disk or deliberately trigger resource alarms on a production cluster.
 
-Đặt `RABBITMQ_URI` bằng URI AMQP đã encode đúng vhost:
+Set `RABBITMQ_URI` with a properly vhost-encoded AMQP URI:
 
 ```text
 amqp://<user>:<encoded-password>@localhost:5672/%2F
 ```
 
-Trong URI ví dụ, `%2F` đại diện cho default vhost `/`; credential là placeholder, không được sử dụng như secret thật. Nếu broker cần TLS, phải dùng listener/CA/hostname verification phù hợp.
+In this example URI, `%2F` represents the default vhost `/`; credentials are placeholders and never real secrets. If TLS is required, configure proper listeners/CAs/hostname verification.
 
 Topology:
 
@@ -837,47 +837,47 @@ Queue:    lab.flow.orders.q    (classic, durable=true)
 Binding:  orders.created → lab.flow.orders.q
 ```
 
-Chạy `PrefetchConsumerLab` hoặc `SlowOrdersListenerLab` để nhận, và `BoundedFlowPublisherLab` để gửi. Nếu chưa từng chạy publisher, hãy khai báo exchange/binding trước trong Management UI; publisher code cũng có thể khai báo topology tương ứng.
+Run `PrefetchConsumerLab` or `SlowOrdersListenerLab` to consume, and `BoundedFlowPublisherLab` to publish. If the publisher has not run yet, pre-declare exchange/binding in Management UI, or let the publisher code declare them.
 
-### 11.2. Thử nghiệm A — Không có consumer
+### 11.2. Experiment A — No Consumers
 
-1. Dừng tất cả consumers của queue lab.
-2. Chạy publisher gửi 200 message, đợi publisher confirms.
-3. Quan sát queue `Ready` tăng (khi chưa có TTL/overflow/consumer khác).
-4. Quan sát số `Unacked=0` vì chưa có delivery tới consumer.
+1. Stop all consumers on the lab queue.
+2. Run the publisher to send 200 messages and wait for publisher confirms.
+3. Observe queue `Ready` increase (absent TTL/overflow/other consumers).
+4. Observe `Unacked=0` since no deliveries went to consumers.
 
-**Kết luận:** publisher vẫn có thể gửi message vào queue **dù không có consumer**. Không có giá trị prefetch nào đang “chặn publisher” trong thí nghiệm này.
+**Conclusion:** publishers can send messages to the queue **even with zero consumers**. No prefetch value is "blocking the publisher" in this experiment.
 
-### 11.3. Thử nghiệm B — Prefetch = 1
+### 11.3. Experiment B — `Prefetch = 1`
 
-1. Tạo queue mới sạch cho lượt thử hoặc dọn backlog **lab** có kiểm soát.
-2. Chạy một instance `PrefetchConsumerLab 1` trước khi gửi.
-3. Chạy publisher 200 message.
-4. Quan sát `Unacked` thường xấp xỉ **1** trong khi handler ngủ 800 ms, `Ready` tăng/tồn tại và giảm dần theo ACK.
-5. So sánh thời điểm publisher hoàn tất confirms với thời điểm consumer hoàn tất 200 business tasks.
+1. Use a clean queue for the run or carefully clear the **lab** backlog.
+2. Start one `PrefetchConsumerLab 1` instance before publishing.
+3. Run the 200-message publisher.
+4. Observe `Unacked` hovering around **1** while the handler sleeps 800 ms, while `Ready` climbs and then drains per ACK.
+5. Compare when the publisher finishes confirms versus when the consumer finishes all 200 business tasks.
 
-**Kết luận:** publisher có thể được broker confirm hết 200 publish trong khi consumer còn xử lý, tùy capacity broker. Prefetch=1 chỉ giữ một delivery đang chờ ACK tại consumer.
+**Conclusion:** the broker can confirm all 200 publishes while the consumer is still working, within broker capacity. `Prefetch=1` only keeps one delivery awaiting ACK at the consumer.
 
-### 11.4. Thử nghiệm C — Prefetch = 10 hoặc 50
+### 11.4. Experiment C — `Prefetch = 10` or `50`
 
-1. Khởi động lại consumer với `PrefetchConsumerLab 10` (và lần khác `50`), đảm bảo queue lab sạch hoặc có thông số so sánh nhất quán.
-2. Giữ nguyên số message, payload, broker, CPU và delay handler 800 ms.
-3. Đo max `Unacked`, tốc độ ACK, heap usage ở consumer và tổng thời gian xử lý.
+1. Restart the consumer with `PrefetchConsumerLab 10` (and another round with `50`), ensuring a clean queue or consistent baseline.
+2. Keep message count, payload, broker, CPU, and 800 ms delay identical.
+3. Measure max `Unacked`, ACK rate, consumer heap usage, and total processing duration.
 
-**Kết luận:** Unacked có thể cao hơn khi prefetch tăng, nhưng vì một callback lab xử lý tuần tự, **business throughput chưa chắc tăng**. Tăng prefetch quá mức còn giữ nhiều message trong consumer/client buffers.
+**Conclusion:** Unacked rises with prefetch, yet because the single lab callback runs sequentially, **business throughput barely increases**. Excessive prefetch holds more messages inside consumer/client buffers.
 
-### 11.5. Thử nghiệm D — Consumer chậm lâu dài
+### 11.5. Experiment D — Sustained Slow Consumer
 
-1. Cho publisher gửi nhiều đợt vừa phải, mỗi đợt tối đa 200 message theo sample, khi consumer có throughput thấp hơn ingress.
-2. Theo dõi `Ready`, `Unacked`, tỷ lệ publish/ACK và độ trễ xử lý qua thời gian.
-3. Kiểm tra rằng prefetch nhỏ **không làm tổng số message Ready bị chặn ở cùng giá trị**.
-4. Dừng gửi nếu backlog/đĩa vượt ngưỡng lab đã định; không thử bằng cách để queue chiếm hết đĩa.
+1. Have the publisher send moderate bursts (e.g., up to 200 messages per sample batch) while consumer throughput trails ingress.
+2. Track `Ready`, `Unacked`, publish/ACK rates, and processing latency over time.
+3. Verify small prefetch **does not cap total Ready messages at that same value**.
+4. Stop sending if backlog/disk passes your lab safety threshold; never fill disk completely.
 
-**Kết luận:** có thể tồn tại backlog broker lớn mà chưa có resource alarm. Để bảo vệ cluster phải có rate limit/queue limits, capacity planning và tiêu chí overload.
+**Conclusion:** a large broker backlog can accumulate without triggering resource alarms. Protecting the cluster requires rate/queue limits, capacity planning, and overload criteria.
 
-### 11.6. Thử nghiệm E — Quan sát `flow` hoặc blocked mà không gây alarm nguy hiểm
+### 11.6. Experiment E — Observing `flow` or `blocked` Without Dangerous Alarms
 
-Trong broker lab có workload vừa đủ, có thể quan sát connection states:
+On a lab broker under sufficient load, observe connection states:
 
 ```text
 rabbitmqctl list_connections name state channels
@@ -885,68 +885,68 @@ rabbitmqctl list_queues name messages_ready messages_unacknowledged consumers
 rabbitmq-diagnostics alarms
 ```
 
-Các lệnh trên được chạy **trên môi trường có RabbitMQ CLI và quyền phù hợp**, không phải code Java hoặc lệnh để worker bài học tự thực thi. Tùy RabbitMQ version, Management UI cũng cho biết connection state và resource alarm.
+These commands run **in an environment with RabbitMQ CLI and appropriate privileges**, not as Java code or instructions for an automated lesson runner to execute blindly. Depending on RabbitMQ version, Management UI also shows connection states and resource alarms.
 
-- Nếu publisher connection hiện `flow` nhưng `rabbitmq-diagnostics alarms` không báo memory/disk alarm, điều đó có thể là **internal flow control**, không phải blocked notification.
-- Nếu quan sát thấy resource alarm và connection `blocked` trong một thử nghiệm được phép, `BlockedListener` có thể phát thông báo tương ứng.
-- Nếu không thấy `flow` hoặc `blocked` trong các đợt nhỏ, **đó là kết quả bình thường**. Không phải mọi lab nhỏ đều tái tạo được broker pressure.
-- **Không chỉnh memory watermark xuống cực thấp hoặc làm đầy disk** trên cluster dùng chung để ép state; cần lab fault-injection cô lập và kế hoạch rollback do operator phê duyệt.
+- If a publisher connection shows `flow` while `rabbitmq-diagnostics alarms` reports no memory/disk alarm, that reflects **internal flow control**, not a blocked notification.
+- If a resource alarm and `blocked` connection appear in an authorized test, `BlockedListener` can emit the corresponding notification.
+- If neither `flow` nor `blocked` appears in small batches, **that is completely normal**. Not every small lab triggers broker pressure.
+- **Never lower memory watermarks to extremes or fill disk** on a shared cluster to force states; use an isolated fault-injection lab with an operator-approved rollback plan.
 
-### 11.7. Thử nghiệm F — Spring listener prefetch
+### 11.7. Experiment F — Spring Listener Prefetch
 
-1. Dừng Java consumer, chỉ chạy Spring listener với `boundedPrefetchFactory`.
-2. Đặt `concurrentConsumers=2`, `prefetch=5`; publish cùng số message thử nghiệm.
-3. Quan sát tối đa khoảng 10 Unacked với hai consumers trong trường hợp đơn giản.
-4. Đổi prefetch xuống 1, giữ concurrency 2. So sánh Unacked, ACK rate và memory.
-5. Nếu muốn đo riêng broker flow, **không** đổi cả publisher và prefetch cùng lúc; mỗi lần thử chỉ chỉnh một nhóm biến.
+1. Stop the Java consumer; run only the Spring listener with `boundedPrefetchFactory`.
+2. Set `concurrentConsumers=2`, `prefetch=5`; publish the same test message count.
+3. Observe up to ~10 Unacked across the two consumers in the simple setup.
+4. Change prefetch to 1 while keeping concurrency 2. Compare Unacked, ACK rate, and memory.
+5. To isolate broker flow separately, **do not** alter both publisher and prefetch simultaneously; change one group of variables per test.
 
-### 11.8. Bảng ghi kết quả
+### 11.8. Observation Log Table
 
-| Phép thử | Prefetch/consumers | `Ready` kỳ vọng | `Unacked` kỳ vọng | Broker flow/alarm |
+| Test | Prefetch / Consumers | Expected `Ready` | Expected `Unacked` | Broker Flow / Alarm |
 |---|---|---|---|---|
-| A | Không có consumer | Có thể tăng | 0 | Có thể không xuất hiện |
-| B | 1 consumer × prefetch 1 | Chờ giảm theo ACK | Khoảng 1 khi đang xử lý | Không do prefetch trực tiếp |
-| C | 1 consumer × prefetch 10/50 | Theo tốc độ xử lý | Có thể tới 10/50 | Độc lập với con số prefetch |
-| D | Ingress > xử lý lâu dài | Tăng qua thời gian | Giới hạn bởi prefetch | Có thể xuất hiện khi broker chịu áp lực |
-| E | Quan sát publisher connection | Tùy tải | Tùy consumers | `flow`/alarm/`blocked` là tín hiệu riêng |
-| F | 2 consumers × prefetch 5 | Tùy tải | Tối đa khoảng 10 trong ví dụ | Không suy ra từ `Unacked=10` |
+| A | No consumers | Likely rises | 0 | Likely absent |
+| B | 1 consumer × prefetch 1 | Queues and drains with ACKs | ~1 while processing | Not caused directly by prefetch |
+| C | 1 consumer × prefetch 10/50 | Follows processing pace | Up to 10/50 | Independent of prefetch count |
+| D | Sustained ingress > processing | Grows over time | Bounded by prefetch | May appear if broker hits pressure |
+| E | Observe publisher connection | Load-dependent | Consumer-dependent | `flow`/alarm/`blocked` are distinct signals |
+| F | 2 consumers × prefetch 5 | Load-dependent | Max ~10 in example | Not implied by `Unacked=10` |
 
-**Lưu ý:** UI cập nhật theo khoảng thời gian, consumer có thể ACK giữa hai lần refresh và những queue policies khác có thể thay đổi kết quả. Đọc số liệu theo xu hướng và trong bối cảnh đầy đủ, không viết assertion đòi `Unacked` đúng tuyệt đối tại mọi thời điểm.
+**Note:** UI polls periodically, consumers may ACK between refreshes, and other queue policies can alter counts. Read metrics for trends in full context rather than asserting exact instantaneous `Unacked` snapshots.
 
-## 12. Metrics và biểu đồ nào giải thích đúng nút nghẽn?
+## 12. Which Metrics and Charts Pinpoint the Real Bottleneck?
 
-### 12.1. Đo từ publisher
+### 12.1. Publisher-Side Metrics
 
-| Chỉ số | Ý nghĩa | Hành động khi bất thường |
+| Metric | Meaning | Action When Abnormal |
 |---|---|---|
-| Publish attempts/second | Nhu cầu gửi đang tăng hay giảm | So với năng lực broker và consumers |
-| Confirm ACK/NACK rate | Broker đang xác nhận được bao nhiêu publish | Điều tra khi NACK tăng hoặc ACK chậm |
-| Confirm latency p50/p95/p99 | Tốc độ broker xác nhận publish | Kiểm tra node/queue replication/storage/network |
-| Pending confirm count | Số attempts chưa confirm ở JVM | Đặt count window, không chờ vô hạn |
-| Pending confirm bytes | Dung lượng payload/metadata outstanding | Đặt byte budget riêng |
-| Ingress/bounded executor queue depth | Công việc chờ publish phía ứng dụng | Reject/backpressure hoặc durable outbox theo quota |
-| `connection.blocked` events | Publisher bị resource alarm block | Đo memory/disk alarms, giảm đầu vào |
-| Connection state `flow` | Broker điều tiết đường ingest | Đo internal bottleneck và throughput |
-| Mandatory returns/`NO_ROUTE` | Publish không route tới queue nào | Điều tra exchange, binding, routing key |
-| Publisher timeout/unknown attempts | Mất khả năng kết luận kết quả publish | Reconcile outbox, không retry mù |
+| Publish attempts/second | Is demand rising or falling? | Compare with broker and consumer capacity |
+| Confirm ACK/NACK rate | How fast the broker confirms publishes | Investigate rising NACKs or slow ACKs |
+| Confirm latency p50/p95/p99 | Broker publish confirmation speed | Inspect node/queue replication/storage/network |
+| Pending confirm count | Unconfirmed attempts in JVM | Enforce count window, never wait infinitely |
+| Pending confirm bytes | Outstanding payload/metadata size | Enforce separate byte budget |
+| Ingress/bounded executor queue depth | Work waiting to publish in app | Reject/backpressure or quota-bounded durable outbox |
+| `connection.blocked` events | Publisher blocked by resource alarm | Check memory/disk alarms, reduce ingress |
+| Connection state `flow` | Broker throttling ingest path | Measure internal bottlenecks and throughput |
+| Mandatory returns/`NO_ROUTE` | Publishes routed to zero queues | Check exchanges, bindings, routing keys |
+| Publisher timeout/unknown attempts | Unable to confirm publish outcome | Reconcile outbox, avoid blind retries |
 
-Đây là **nhóm metric cần có**, không phải tuyên bố mọi tên đều có sẵn trong một exporter. Những tên tự đặt như `publisher.pending.bytes` hoặc `publisher.confirm.timeout` phải được ứng dụng ghi nhận có kiểm soát. Không dùng mỗi `eventId` làm label metric vì cardinality lớn.
+These are **essential metric categories**, not claims that every name exists out-of-the-box in one exporter. Custom names like `publisher.pending.bytes` or `publisher.confirm.timeout` must be instrumented cleanly. Never use `eventId` as a metric label due to high cardinality.
 
-### 12.2. Đo từ RabbitMQ queue và node
+### 12.2. RabbitMQ Queue and Node Metrics
 
-| Chỉ số | Điều nó trả lời | Giới hạn diễn giải |
+| Metric | Question It Answers | Interpretation Limits |
 |---|---|---|
-| `messages_ready` | Bao nhiêu message đang chờ được giao? | Không cho biết producer buffer trong RAM |
-| `messages_unacknowledged` | Broker còn chờ ACK của bao nhiêu deliveries? | Không trực tiếp cho biết bao nhiêu CPU threads thực đang chạy |
-| Consumer count / capacity | Có đủ consumers và chúng có đủ năng lực nhận không? | Con số consumer cao không có nghĩa DB đủ capacity |
-| Deliver/ack/redeliver/nack rates | Tốc độ giao, xử lý, giao lại | ACK có thể đến sau commit hoặc được gửi quá sớm nếu code sai |
-| Queue depth/age | Backlog gây trễ SLA bao nhiêu? | Phải xét TTL/overflow và retry |
-| Connection states (`running`, `flow`, `blocked`) | Broker đang điều tiết hoặc block đường gửi? | Không được đồng nhất `flow` và `blocked` |
-| Memory/disk alarms | Có chạm ngưỡng tài nguyên bảo vệ không? | Alarm không nói consumer nào gây bottleneck |
-| Node memory/disk, CPU, I/O, network | Hạ tầng đang bão hòa chỗ nào? | Tăng RAM không sửa được DB bottleneck |
-| Quorum queue leaders/replicas | Có replication/majority/leader transition không? | Khác với delivery credit của consumer |
+| `messages_ready` | How many messages await delivery? | Does not reveal producer buffers in RAM |
+| `messages_unacknowledged` | How many deliveries await consumer ACK? | Does not directly show active CPU threads |
+| Consumer count / capacity | Enough consumers and delivery readiness? | High consumer count does not mean DB has capacity |
+| Deliver/ack/redeliver/nack rates | Delivery, completion, and redelivery pace | ACKs can trail commits or fire prematurely on buggy code |
+| Queue depth/age | How much SLA lag from backlog? | Account for TTL/overflow and retries |
+| Connection states (`running`, `flow`, `blocked`) | Broker throttling or blocking intake? | Never conflate `flow` and `blocked` |
+| Memory/disk alarms | Safety resource thresholds crossed? | Alarms don't identify which consumer caused the bottleneck |
+| Node memory/disk, CPU, I/O, network | Where is infrastructure saturated? | Adding RAM won't fix a DB bottleneck |
+| Quorum queue leaders/replicas | Replication/majority/leader transitions? | Separate from consumer delivery credit |
 
-Một số công thức hữu ích (định tính):
+Useful qualitative formulas:
 
 ```text
 queue_backlog_growth_rate
@@ -959,288 +959,288 @@ consumer_prefetch_utilization
     = consumer_unacked_count / configured_consumer_prefetch_count
 ```
 
-Các công thức chỉ là phép đo gần đúng trong điều kiện tương ứng: delivery ACK, reject, DLX, TTL, nhiều bindings và consumer cancellation có thể làm tốc độ thực tế khác phép trừ đơn giản. Nếu `prefetch=0`, **không** tính utilization bằng chia cho 0.
+These formulas are approximations under tidy assumptions: delivery ACKs, rejects, DLX, TTL, multi-bindings, and consumer cancellations can cause real rates to diverge. If `prefetch=0`, **never** divide by zero to compute utilization.
 
-### 12.3. Ma trận triệu chứng thường gặp
+### 12.3. Common Symptom Matrix
 
-| Quan sát | Giả thuyết ưu tiên | Hướng điều tra |
+| Observation | Priority Hypothesis | Investigation Path |
 |---|---|---|
-| `Ready` tăng, `Unacked` gần `C×P` | Consumers/downstream chậm, hết credit | Processing latency, DB pool, consumer ACK, prefetch, concurrency |
-| `Ready` tăng, `Unacked=0` | Không có consumer hoặc consumer chưa subscribe/blocked do lỗi | Consumer count, queue/vhost, channel logs |
-| `Ready` thấp, publisher connection `flow` | Broker đang điều tiết ingest/internal pipeline | Node I/O, queue type, network, confirm latency |
-| `Ready` thấp, connection `blocked` | Memory/disk alarm có thể đến từ workload khác | Broker alarms toàn node/cluster, disk free, memory |
-| `Unacked` cao nhưng CPU consumer thấp | Prefetch lớn, callback/DB blocked hoặc worker chờ | Thread dump, DB/API latency, GC, executor queue |
-| Confirm latency p99 tăng, pending window đầy | Broker/storage/network chậm hoặc bị blocked | Publish rate, I/O, queue replication, alarms |
-| Publisher heap tăng mà broker queue nhỏ | Bounded window/queue chưa đúng, futures/payload bị giữ | Heap profile, pending count/bytes, executor depth |
-| Publisher confirm ACK nhưng business queue trống | Consumer đã ACK, TTL/overflow hoặc routing không như mong đợi | Mandatory returns, binding, AE, delivery/ack metrics |
-| Nhiều redeliver sau scale-down | Delivery chưa ACK khi consumer đóng/crash | Graceful shutdown, idempotency, prefetch, ACK timing |
-| Tăng prefetch không tăng throughput | Bottleneck không ở delivery pipeline | DB, thread concurrency, CPU, batch transaction |
+| `Ready` rises, `Unacked` near `C×P` | Consumers/downstream slow, credit exhausted | Processing latency, DB pool, consumer ACKs, prefetch, concurrency |
+| `Ready` rises, `Unacked=0` | Zero consumers or unsubscribed/error-blocked | Consumer count, queue/vhost, channel logs |
+| `Ready` low, publisher connection `flow` | Broker throttling ingest/internal pipeline | Node I/O, queue type, network, confirm latency |
+| `Ready` low, connection `blocked` | Memory/disk alarm possibly from another workload | Cluster-wide broker alarms, disk free, memory |
+| High `Unacked`, low consumer CPU | Large prefetch, blocked callback/DB, or waiting workers | Thread dumps, DB/API latency, GC, executor queue |
+| Confirm latency p99 climbs, pending window full | Broker/storage/network slow or blocked | Publish rate, I/O, queue replication, alarms |
+| Publisher heap grows while broker queue stays small | Missing bounded windows/queues, retained futures/payloads | Heap profile, pending count/bytes, executor depth |
+| Publisher confirm ACK, yet business queue empty | Consumers already ACKed, TTL/overflow, or unexpected routing | Mandatory returns, bindings, AE, deliver/ack metrics |
+| Many redeliveries after scale-down | Unacked deliveries when consumers closed/crashed | Graceful shutdown, idempotency, prefetch, ACK timing |
+| Raising prefetch doesn't raise throughput | Bottleneck is not the delivery pipeline | DB, thread concurrency, CPU, batch transactions |
 
-### 12.4. Quy trình chẩn đoán trong một incident
+### 12.4. Incident Diagnostic Workflow
 
-Khi một service báo “RabbitMQ bị chậm”, đừng bắt đầu bằng tăng prefetch:
+When a service reports "RabbitMQ is slow," do not start by raising prefetch:
 
-1. **Xác định luồng bị chậm:** publisher gọi publish/chờ confirm, queue đang giữ backlog, hay consumer xử lý business chậm?
-2. **Đo Ready/Unacked:** nhiều Ready nhưng ít Unacked khác với Unacked đang sát prefetch.
-3. **Kiểm tra connection state:** `flow` khác `blocked`; đối chiếu với memory/disk alarms trên broker.
-4. **Đo confirm latency:** publisher window đã đầy? Còn bao nhiêu bytes pending?
-5. **Đo consumer latency:** DB/API có chậm hơn? Worker có ACK sau commit và có retry loop không?
-6. **Kiểm tra queue type/cluster:** quorum replication, leader, disk flush, network, vhost limits, TTL/overflow policies.
-7. **Tính cân bằng tải dài hạn:** ingress có vượt năng lực xử lý bền vững không?
-8. **Triển khai giảm tải có kiểm soát:** giới hạn nguồn, giảm batch, tăng downstream capacity nếu có căn cứ, quản lý backlog/outbox.
+1. **Pinpoint the stalled segment:** publisher publish/confirm wait, queue holding backlog, or slow consumer business processing?
+2. **Check Ready/Unacked:** high Ready with low Unacked differs completely from Unacked pinned at prefetch.
+3. **Check connection state:** `flow` differs from `blocked`; cross-check broker memory/disk alarms.
+4. **Measure confirm latency:** is the publisher window full? How many bytes are pending?
+5. **Measure consumer latency:** are DB/APIs slower? Do workers ACK after commit without retry loops?
+6. **Check queue type/cluster:** quorum replication, leader, disk flushes, network, vhost limits, TTL/overflow policies.
+7. **Assess long-term balance:** does ingress exceed sustainable processing capacity?
+8. **Apply controlled load reduction:** throttle sources, shrink batches, scale downstream where justified, manage backlog/outbox.
 
-Một dashboard chỉ hiển thị `Ready` mà không có `Unacked`, confirm latency, queue age và resource alarms sẽ dễ dẫn tới kết luận sai.
+A dashboard showing only `Ready` without `Unacked`, confirm latency, queue age, and resource alarms invites misdiagnosis.
 
-## 13. Kiến trúc backpressure đầu-cuối cần những thành phần nào?
+## 13. Components Needed for End-to-End Backpressure Architecture
 
-### 13.1. Tại publisher: bảo vệ RAM và kết quả chưa rõ
+### 13.1. At the Publisher: Protecting RAM and Handling Unknown Outcomes
 
-Một publisher tin cậy cần:
+A reliable publisher needs:
 
-- **Publisher confirms** để biết broker chấp nhận publish; khi mất confirm, đánh dấu `UNKNOWN`.
-- **`mandatory=true` + returns** để phát hiện message không đến queue nào; confirm ACK **có thể có** ngay cả khi unroutable.
-- **Giới hạn số message và bytes in-flight**, không chỉ một `Executor` có 2 thread nhưng queue chứa hàng triệu `Runnable`.
-- **Admission control** trước khi deserialize/giữ body lớn; nếu không còn credit, từ chối hoặc giảm tốc nguồn.
-- **Transactional outbox** nếu business transaction đã commit và sự kiện không được phép mất khi publisher process crash.
-- **Idempotent consumer** vì publisher retry sau mất confirm có thể tạo bản publish trùng.
+- **Publisher confirms** to learn broker acceptance; classify lost confirms as `UNKNOWN`.
+- **`mandatory=true` + returns** to catch unroutable messages; confirm ACK **can still arrive** for unroutable messages.
+- **Bounds on in-flight message count and bytes**, not merely a 2-thread `Executor` holding millions of queued `Runnable`s.
+- **Admission control** before deserializing/retaining large bodies; reject or throttle upstream when credit runs out.
+- **Transactional outbox** when business transactions already committed and events cannot be lost on publisher crash.
+- **Idempotent consumers** because publisher retries after lost confirms can emit duplicates.
 
-Ví dụ pipeline:
+Example pipeline:
 
 ```mermaid
 flowchart TD
     API["Business API"] --> AUTH["Validate / tenant authorization"]
     AUTH --> TX["DB transaction + outbox event"]
     TX --> D["Bounded outbox dispatcher"]
-    D --> C{"Còn in-flight count<br/>và byte budget?"}
-    C -->|Không| PAUSE["Giảm tốc, chờ credit<br/>không buffer vô hạn RAM"]
+    D --> C{"In-flight count and<br/>byte budget left?"}
+    C -->|No| PAUSE["Throttle, wait for credit<br/>no unbounded RAM buffer"]
     PAUSE --> C
-    C -->|Có| PUB["RabbitMQ publisher"]
-    PUB --> CONF{"Confirm + routing result"}
-    CONF -->|ACK, có route| SENT["Mark broker accepted"]
-    CONF -->|NACK/RETURN/UNKNOWN| ERR["Reconcile/retry có giới hạn"]
+    C -->|Yes| PUB["RabbitMQ publisher"]
+    PUB --> CONF{"Confirm + routing outcome"}
+    CONF -->|ACK, routed| SENT["Mark broker accepted"]
+    CONF -->|NACK/RETURN/UNKNOWN| ERR["Bounded reconcile/retry"]
 ```
 
-Một `connection.unblocked` không nên làm dispatcher đọc **toàn bộ outbox backlog** vào heap. Hãy resume tăng dần trong window đã đo.
+A `connection.unblocked` event must never trigger the dispatcher to load the **entire outbox backlog** into heap. Resume gradually within measured windows.
 
-### 13.2. Tại broker: queue limits và resource alarms không phải SLA
+### 13.2. At the Broker: Queue Limits and Resource Alarms Are Not SLAs
 
-RabbitMQ có TTL, max length, max bytes, overflow behavior và policies để bảo vệ queue khỏi phát triển vô hạn. Nhưng chúng có **semantics kinh doanh**:
+RabbitMQ supports TTL, max length, max bytes, overflow behavior, and policies to keep queues from growing infinitely. Yet they carry **business semantics**:
 
-- `drop-head` có thể làm message cũ bị loại khi chạm giới hạn (dead-letter tùy cấu hình).
-- `reject-publish` có thể từ chối publish khi queue đạt limit, ảnh hưởng publisher confirm/outcome.
-- TTL có thể khiến message hết hạn trước khi được xử lý.
-- Dead-letter đến DLQ còn phụ thuộc DLX/binding và chính sách, không phải cứ đặt `x-max-length` là mọi message được giữ an toàn.
+- `drop-head` can evict older messages on limit breach (dead-lettered if configured).
+- `reject-publish` can reject new publishes at limit, affecting publisher confirm outcomes.
+- TTL can expire messages before processing.
+- Dead-lettering to DLQs depends on DLX/bindings and policies—setting `x-max-length` alone does not guarantee safe retention.
 
-Với workload quan trọng, quyết định overflow/drop/TTL là **quyết định sản phẩm và độ tin cậy**, không đơn thuần tuning. Không xóa backlog để chữa memory alarm nếu các message chưa có đường phục hồi hợp lệ.
+For critical workloads, overflow/drop/TTL choices are **product and reliability decisions**, not mere tuning tweaks. Never purge backlogs to clear memory alarms without valid recovery paths.
 
-### 13.3. Tại consumer: prefetch phù hợp và ACK sau commit
+### 13.3. At the Consumer: Suitable Prefetch and ACK After Commit
 
-Consumer cần:
+Consumers need:
 
-- Prefetch hữu hạn theo kích thước message, xử lý concurrency và memory budget.
-- Business transaction/idempotency, **ACK sau commit**.
-- Retry hữu hạn với backoff và dead-letter cho poison message; `basicNack(requeue=true)` liên tục có thể tạo **hot loop**.
-- Theo dõi consumer acknowledgement timeout; nếu giữ Unacked quá lâu, broker có thể đóng channel và redeliver.
-- Graceful shutdown để giảm số message phải redeliver khi deploy/scale-down.
-- Tách incoming deliveries khỏi các executor queues **không giới hạn**; prefetch không tự kiểm soát mọi buffer downstream của ứng dụng.
+- Finite prefetch matched to message size, concurrency, and memory budget.
+- Business transactions/idempotency, **ACK after commit**.
+- Bounded retries with backoff and dead-lettering for poison messages; continuous `basicNack(requeue=true)` can create **hot loops**.
+- Monitoring consumer acknowledgement timeouts; holding Unacked too long can make the broker close channels and redeliver.
+- Graceful shutdown to minimize redeliveries during deploys/scale-downs.
+- Isolating incoming deliveries from **unbounded** executor queues; prefetch does not govern downstream app buffers.
 
-### 13.4. Quorum queue và replication không xóa prefetch
+### 13.4. Quorum Queues and Replication Do Not Eliminate Prefetch
 
-Quorum queue dùng replication/leader/majority để tăng độ bền/HA khi đủ node, nhưng consumers vẫn cần kiểm soát delivery outstanding. Prefetch giúp giảm lượng message đang giữ ở client/consumer; flow control/resource alarms vẫn có thể xảy ra vì replication, disk I/O hoặc áp lực publisher.
+Quorum queues use replication/leader/majority for durability/HA when nodes are healthy, yet consumers still must bound outstanding deliveries. Prefetch limits messages held at clients/consumers; flow control/resource alarms can still trigger from replication, disk I/O, or publisher pressure.
 
-Việc tăng prefetch **không tăng majority** của quorum, không chữa leader không khả dụng và không làm replica sync nhanh hơn. Một quorum queue có delivery limit/poison-message behavior theo phiên bản/policy; redelivery quá nhiều có thể dẫn đến dead-letter/drop tùy cấu hình. Cần kiểm tra loại queue và RabbitMQ version triển khai trước khi đặt các kỳ vọng.
+Raising prefetch **does not increase quorum majority**, fix an unavailable leader, or accelerate replica sync. Quorum queues enforce delivery limits/poison-message behaviors per version/policy; excessive redeliveries can dead-letter or drop messages depending on config. Always check queue type and RabbitMQ version before setting expectations.
 
-### 13.5. RabbitMQ streams có flow-control semantics riêng
+### 13.5. RabbitMQ Streams Have Distinct Flow-Control Semantics
 
-RabbitMQ **stream** là mô hình append-only log với offset/replay/retention, không phải queue xóa message ngay khi consumer ACK. Stream protocol có **credit-based consumption** và offset tracking theo API/consumer model; không nên giả định `basicQos(prefetch)` của classic/quorum AMQP 0-9-1 có y hệt semantics khi dùng stream-native client.
+RabbitMQ **streams** follow an append-only log model with offsets/replay/retention rather than deleting messages upon consumer ACK. Stream protocol uses **credit-based consumption** and offset tracking per API/consumer model; never assume classic/quorum AMQP 0-9-1 `basicQos(prefetch)` semantics apply identically to stream-native clients.
 
-Nếu workload cần replay, dùng mô hình stream và credit/offset phù hợp; nhưng vẫn phải xác định business commit vs offset checkpoint để tránh duplicate effect. Một giá trị prefetch của listener classic/quorum không được coi là câu trả lời cho mọi loại queue.
+If replay is needed, use streams with appropriate credit/offsets, while still aligning business commits and offset checkpoints to prevent duplicate side effects. Classic/quorum listener prefetch is not one-size-fits-all across queue models.
 
-### 13.6. Multi-tenant fairness và security
+### 13.6. Multi-Tenant Fairness and Security
 
-Một queue chung có nhiều tenant có thể được consumer với prefetch hữu hạn đọc an toàn về số delivery, nhưng **prefetch không cấp quota theo tenant**. Một tenant gửi phần lớn traffic có thể làm backlog ảnh hưởng tenant khác.
+A shared multi-tenant queue can be read safely by consumers with finite prefetch regarding delivery counts, yet **prefetch provides zero per-tenant quotas**. One heavy tenant can still flood the backlog and starve others.
 
-Điều tiết phù hợp có thể gồm:
+Appropriate controls may include:
 
-- Rate limiting ở producer/API theo tenant; quỹ in-flight per tenant.
-- Queue riêng theo nhóm SLA hoặc một số shard queues cố định.
-- Fair scheduling/worker pools khi thật sự cần minimum share.
-- Tenant context đã xác thực và idempotency key theo tenant, không tin JSON tự nhận tenant.
-- Permissions theo vhost/queue/exchange và TLS/secret management.
+- Per-tenant producer/API rate limiting and per-tenant in-flight budgets.
+- Separate queues by SLA tier or fixed sharded queues.
+- Fair scheduling/worker pools where minimum shares are strictly required.
+- Authenticated tenant context and per-tenant idempotency keys, never trusting raw tenant claims inside JSON payloads.
+- Scoped vhost/queue/exchange permissions and TLS/secret management.
 
-Không dùng `x-priority` của consumer để “sửa” thiếu quota theo tenant: nó ưu tiên **consumer nào được nhận**, không tự phân phối fairness theo tenant ID của message.
+Never use consumer `x-priority` to "fix" missing per-tenant quotas: it ranks **which consumer receives deliveries**, not fairness by message tenant ID.
 
-## 14. Những lỗi thiết kế và suy luận cần tránh
+## 14. Design Mistakes and Fallacies to Avoid
 
-| Nhận định/thiết kế sai | Hậu quả | Điều đúng |
+| Misconception / Flawed Design | Consequence | Correct Approach |
 |---|---|---|
-| “Prefetch = 10 nên broker chỉ nhận tối đa 10 message.” | Queue Ready vẫn tăng, có thể đầy đĩa | Prefetch giới hạn **Unacked của consumer**, không trực tiếp giới hạn publish |
-| “Prefetch = 0 nghĩa là tắt consumer.” | Consumer có thể nhận rất nhiều delivery | 0 nghĩa **không có giới hạn count** theo QoS |
-| “Ba consumers trên một channel, prefetch 10 thì tổng tối đa là 10.” | Có thể giữ khoảng 30 Unacked | RabbitMQ thông thường áp dụng per-consumer khi `global=false` |
-| “Prefetch 100 nghĩa là chạy song song 100 threads.” | RAM/Unacked tăng nhưng throughput không tăng | Prefetch là credit; concurrency là vấn đề khác |
-| “Broker `flow` đồng nghĩa memory alarm.” | Chẩn đoán sai node/queue | Internal flow control có thể xuất hiện không cần resource alarm |
-| “Thấy `flow` thì Java `BlockedListener` luôn chạy.” | Ứng dụng không nhận callback như mong đợi | `BlockedListener` phản ánh resource-based `connection.blocked`, không phải mọi `flow` state |
-| “Broker `blocked` thì consumers chắc chắn dừng hẳn.” | Không tận dụng được drain backlog | Resource alarms chủ yếu bảo vệ đường publish; consumer-side có semantics riêng, nên tách connection khi cần |
-| “Kết nối `unblocked` rồi cứ gửi bù mọi message trong RAM.” | Burst mới làm broker lại overload | Resume có hạn mức, đo confirm latency và queue age |
-| “Queue max length đã bảo vệ heap producer.” | Publisher có thể OOM bởi executor/correlation futures | Bounded ingress và in-flight count/bytes ở **ứng dụng** |
-| “Publisher confirm ACK chứng minh consumer đã ACK.” | Đánh dấu business hoàn tất sai | Publisher confirms và consumer ACK **độc lập** |
-| “ACK ngay sau khi nhận giúp giải phóng credit an toàn.” | Crash trước commit gây mất công việc | ACK sau transaction hoặc handoff bền vững |
-| “Nack requeue vô hạn sẽ tự hồi phục database.” | Hot retry loop gây thêm tải | Retry backoff/giới hạn, DLQ, circuit breaker |
-| “Tăng prefetch để sửa disk alarm.” | Không giảm backlog dài hạn nếu consumer chậm | Tìm bottleneck thật, giảm ingress/scale downstream đúng chỗ |
-| “Một `RabbitTemplate` có confirms thì không thể mất event.” | Có thể crash sau DB commit trước publish | Dùng transactional outbox với retries an toàn |
-| “Consumer prefetch tự phân phối công bằng giữa tenant.” | Noisy neighbor vẫn chiếm queue | Rate limit/scheduler/queue isolation theo tenant |
+| "`Prefetch = 10` caps the broker at 10 messages." | Queue Ready keeps growing; risk of disk full | Prefetch caps **consumer Unacked**, not publishing directly |
+| "`Prefetch = 0` disables the consumer." | Consumer can receive huge batches | 0 means **no QoS count limit** |
+| "Three consumers on one channel at prefetch 10 max out at 10 total." | Can hold ~30 Unacked | Standard RabbitMQ applies per-consumer when `global=false` |
+| "`Prefetch 100` runs 100 parallel threads." | RAM/Unacked grow without throughput gain | Prefetch is credit; concurrency is separate |
+| "Broker `flow` means memory alarm." | Misdiagnoses node/queue issues | Internal flow control occurs without resource alarms |
+| "Seeing `flow` always triggers Java `BlockedListener`." | App misses expected callbacks | `BlockedListener` tracks resource-based `connection.blocked`, not all `flow` |
+| "Broker `blocked` completely halts consumers." | Fails to drain backlog | Resource alarms mainly target publishing; isolate consumer connections |
+| "Once `unblocked`, dump every RAM-buffered message." | Immediate re-overload burst | Ramp up gently, watching confirm lag and queue age |
+| "Queue max length protects producer heap." | Publisher can OOM on executors/futures | Bound ingress and in-flight count/bytes in the **application** |
+| "Publisher confirm ACK proves consumer ACKed." | Prematurely marks business work done | Publisher confirms and consumer ACKs are **independent** |
+| "ACK right on receipt safely frees credit." | Crash before commit loses work | ACK after transaction or durable handoff |
+| "Infinite nack requeue lets the DB recover." | Hot retry loop adds load | Backoff/bounded retries, DLQ, circuit breakers |
+| "Raise prefetch to clear disk alarm." | Doesn't cut long-term backlog if consumers are slow | Fix real bottleneck, cut ingress / scale downstream |
+| "`RabbitTemplate` with confirms can't lose events." | Crash after DB commit before publish | Transactional outbox with safe retries |
+| "Consumer prefetch fairly shares capacity across tenants." | Noisy neighbor still hogs the queue | Per-tenant rate limits/schedulers/queue isolation |
 
-### 14.1. Cẩn thận với cơ chế giới hạn vô tình làm mất dữ liệu
+### 14.1. Beware Limits That Silently Drop Data
 
-Trong overload, có người sửa queue bằng `x-message-ttl` rất ngắn hoặc `x-max-length` rất nhỏ. Điều đó có thể làm `Ready` giảm và alarm biến mất, nhưng **có thể vì message bị loại**, không phải do consumer đã xử lý.
+Under overload, some try lowering `x-message-ttl` or `x-max-length` sharply. That makes `Ready` drop and alarms clear, yet **messages may simply be discarded** rather than processed.
 
-Đối với event quan trọng, cần trả lời:
+For critical events, verify:
 
-- Bản ghi bị loại có được dead-letter sang nơi lưu bền và có người theo dõi không?
-- DLQ có dung lượng, retention và quyền truy cập phù hợp không?
-- Publisher có nhận negative confirms/returns hoặc tín hiệu overload khác không?
-- Có audit trail để biết event nào chưa hoàn tất nghiệp vụ không?
-- Nếu retry sau timeout, consumer có idempotency để chống duplicate không?
+- Are dropped records dead-lettered to durable storage with monitoring?
+- Does the DLQ have adequate capacity, retention, and access controls?
+- Do publishers receive negative confirms/returns or overload responses?
+- Is there an audit trail showing incomplete business events?
+- When retrying after timeouts, are consumers idempotent against duplicates?
 
-**“Hệ thống hết backlog” không đồng nghĩa “hệ thống đã xử lý xong backlog”.** Đối chiếu thành công nghiệp vụ, ACK rate và trạng thái outbox/inbox trước khi kết luận.
+**"The backlog cleared" does not equal "the backlog was processed."** Cross-check business success, ACK rates, and outbox/inbox states before concluding.
 
-### 14.2. Resource alarm không phải một công cụ autoscaling
+### 14.2. Resource Alarms Are Not Autoscaling Triggers
 
-Nếu memory/disk alarm phát liên tục, broker đang cố bảo vệ chính nó. Đừng xây autoscaling chỉ dựa vào `connection.blocked`; cũng đừng chờ đến khi alarm mới scale consumers. Hãy cảnh báo **queue age, backlog growth, consumer utilization, confirm latency và resource headroom** sớm hơn.
+Recurring memory/disk alarms mean the broker is defending itself. Never base autoscaling solely on `connection.blocked`, and never wait for alarms before scaling consumers. Alert earlier on **queue age, backlog growth, consumer utilization, confirm latency, and resource headroom**.
 
-Nếu throughput producer duy trì vượt tổng năng lực xử lý, dù thêm 10 consumer với DB pool không đổi cũng không giải quyết được. Capacity cần được đánh giá xuyên suốt exchange/queue, RabbitMQ node/storage, Java listener, database, API ngoài và quota.
+If sustained producer throughput exceeds total processing capacity, even adding 10 consumers against a fixed DB pool will fail. Capacity must be evaluated end-to-end across exchanges/queues, RabbitMQ nodes/storage, Java listeners, databases, external APIs, and quotas.
 
-## 15. Checklist cấu hình và vận hành
+## 15. Configuration and Operations Checklist
 
 ### 15.1. Consumer
 
-- [ ] `basic.qos(prefetch)` hoặc `listener.simple.prefetch` được đặt **tường minh**, hiểu 0 là không giới hạn.
-- [ ] Biết `prefetch` theo **consumer** hay **channel/global** trong cách cấu hình đang dùng.
-- [ ] Đếm **số consumer thực tế** (instances × concurrency), không chỉ số class `@RabbitListener`.
-- [ ] ACK sau khi transaction nghiệp vụ hoàn tất; có idempotency khi redelivery.
-- [ ] Có prefetch/heap budget dựa trên kích thước message thực tế.
-- [ ] Có retry hữu hạn/backoff và DLX/DLQ phù hợp; không nack requeue nóng.
-- [ ] Đã kiểm thử loss of connection và graceful shutdown với Unacked deliveries.
+- [ ] `basic.qos(prefetch)` or `listener.simple.prefetch` set **explicitly**, knowing 0 means unlimited.
+- [ ] Confirmed whether `prefetch` is **per consumer** or **per channel/global** in current setup.
+- [ ] Counted **actual consumers** (instances × concurrency), not just `@RabbitListener` classes.
+- [ ] ACK after business transaction commits; idempotency covers redeliveries.
+- [ ] Prefetch/heap budget sized for real message payloads.
+- [ ] Bounded retry/backoff and valid DLX/DLQ; no hot nack requeue loops.
+- [ ] Tested connection loss and graceful shutdown with Unacked deliveries.
 
 ### 15.2. Publisher
 
-- [ ] Dùng publisher confirms (và returns với mandatory khi cần) để phân loại outcomes.
-- [ ] Giới hạn **pending confirm count và bytes**, không tạo executor queue vô hạn.
-- [ ] `BlockedListener` cập nhật trạng thái nhanh; không sleep/publish/retry trong callback.
-- [ ] Có timeout, trạng thái `UNKNOWN`, outbox/reconciliation khi confirm thất lạc.
-- [ ] Khi broker báo blocked/flow hoặc confirm latency tăng, giảm ingress có kiểm soát.
-- [ ] Không coi `basicPublish` trả về là broker đã nhận và consumer đã xử lý.
-- [ ] Cân nhắc tách connection publisher/consumer nếu cần giảm tác động của resource blocking.
+- [ ] Using publisher confirms (and mandatory returns where needed) to classify outcomes.
+- [ ] Bounded **pending confirm count and bytes**, no unbounded executor queues.
+- [ ] `BlockedListener` updates state quickly; no sleeping/publishing/retrying inside callbacks.
+- [ ] Timeouts, `UNKNOWN` state, outbox/reconciliation when confirms go missing.
+- [ ] On broker blocked/flow or rising confirm latency, throttle ingress safely.
+- [ ] Never treat `basicPublish` returning as broker receipt or consumer completion.
+- [ ] Evaluated separating publisher/consumer connections to avoid resource-blocking coupling.
 
-### 15.3. Broker và SLA
+### 15.3. Broker and SLAs
 
-- [ ] Theo dõi `Ready`, `Unacked`, queue age, deliver/ACK rates theo workload.
-- [ ] Theo dõi connection `flow`, `blocked`, memory/disk alarms **như các tín hiệu riêng**.
-- [ ] Theo dõi CPU, I/O, disk free, network, queue leader/replicas/quorum health.
-- [ ] Queue TTL, max length/bytes, overflow, DLX/DLQ được quyết định theo **độ quan trọng của message**.
-- [ ] Đo consumer capacity và downstream DB/API, không giả định tăng prefetch sẽ tăng throughput.
-- [ ] Có rate limits theo tenant/SLA và quy trình ứng phó overload không làm lộ dữ liệu nhạy cảm.
-- [ ] Đã thực hành trên broker lab, không ép memory/disk alarm trên cluster chia sẻ.
+- [ ] Monitoring `Ready`, `Unacked`, queue age, deliver/ACK rates per workload.
+- [ ] Monitoring connection `flow`, `blocked`, memory/disk alarms as **distinct signals**.
+- [ ] Monitoring CPU, I/O, disk free, network, queue leader/replicas/quorum health.
+- [ ] Queue TTL, max length/bytes, overflow, DLX/DLQ aligned with **message criticality**.
+- [ ] Measured consumer capacity and downstream DB/API, never assuming higher prefetch increases throughput.
+- [ ] Per-tenant/SLA rate limits and overload procedures that never leak sensitive data.
+- [ ] Practiced on a lab broker without forcing memory/disk alarms on shared clusters.
 
-## 16. Tự đánh giá qua các tình huống
+## 16. Scenario-Based Self-Assessment
 
-### Câu 1 — Prefetch = 1, publisher gửi 10.000 message
+### Q1 — `Prefetch = 1`, Publisher Sends 10,000 Messages
 
-Một consumer đặt `basicQos(1)` và ACK sau khi xử lý. Publisher có thể publish hơn một message trước khi consumer ACK message đầu không?
+A consumer sets `basicQos(1)` and ACKs after processing. Can the publisher send more than one message before the consumer ACKs the first?
 
-**Đáp án:** Có. Prefetch=1 chỉ giới hạn consumer đang giữ **một delivery Unacked**; các message khác có thể được broker nhận và để `Ready`, tùy resource capacity và queue policies.
+**Answer:** Yes. `Prefetch=1` only restricts the consumer to holding **one Unacked delivery**; remaining messages can be accepted by the broker as `Ready`, subject to resource capacity and queue policies.
 
-### Câu 2 — Chuyển prefetch từ 10 sang 100
+### Q2 — Raising Prefetch from 10 to 100
 
-Hệ thống một consumer xử lý tuần tự một message trong 500 ms. Tăng prefetch 10 → 100 có chắc tăng business throughput 10 lần?
+A single-consumer system processes messages sequentially at 500 ms each. Will raising prefetch 10 → 100 guarantee 10× business throughput?
 
-**Đáp án:** Không. Nếu bottleneck là một handler/DB operation tuần tự 500 ms, throughput vẫn gần 2 message/giây; prefetch lớn chỉ có thể tăng delivery buffered/Unacked và RAM. Phải đo concurrency và latency.
+**Answer:** No. With a sequential 500 ms handler/DB operation bottleneck, throughput stays near 2 messages/second; larger prefetch merely increases buffered/Unacked deliveries and RAM. Measure concurrency and latency.
 
-### Câu 3 — `flow` nhưng không memory alarm
+### Q3 — `flow` Without a Memory Alarm
 
-Management UI báo connection publisher ở `flow`, còn `rabbitmq-diagnostics alarms` không báo memory/disk alarm. Có mâu thuẫn không?
+Management UI shows a publisher connection in `flow`, while `rabbitmq-diagnostics alarms` shows no memory/disk alarms. Is that contradictory?
 
-**Đáp án:** Không. Internal flow control có thể làm chậm publisher mà **không** có resource alarm. Cần đo pipeline/storage/replication, confirm latency và queue/node metrics.
+**Answer:** No. Internal flow control can throttle publishers **without** a resource alarm. Check pipeline/storage/replication, confirm latency, and queue/node metrics.
 
-### Câu 4 — Không thấy BlockedListener callback
+### Q4 — Missing `BlockedListener` Callback
 
-Broker hiển thị trạng thái `flow` nhưng Java client không nhận `handleBlocked`. Code chắc chắn sai?
+The broker shows `flow`, yet the Java client never invokes `handleBlocked`. Is the code definitely buggy?
 
-**Đáp án:** Không. `BlockedListener` xử lý `connection.blocked` khi publisher connection bị **resource-based blocking**, không phải mọi nhịp internal flow control.
+**Answer:** No. `BlockedListener` handles `connection.blocked` during **resource-based blocking**, not every pulse of internal flow control.
 
-### Câu 5 — Bốn consumers, prefetch 20
+### Q5 — Four Consumers, Prefetch 20
 
-Không có global channel limit; bốn consumers mỗi người prefetch 20. Tổng delivery chưa ACK của nhóm có thể lên bao nhiêu?
+With no global channel limit, four consumers each set prefetch 20. How many combined unacked deliveries can the group hold?
 
-**Đáp án:** Khoảng **80** trong trường hợp thông thường, không phải 20. Nhưng số đó không có nghĩa có 80 threads xử lý song song.
+**Answer:** Around **80** in standard setups, not 20. Still, that does not mean 80 threads execute in parallel.
 
-### Câu 6 — `prefetch=0`
+### Q6 — `prefetch=0`
 
-Trong RabbitMQ, cấu hình `basicQos(0)` có nghĩa broker sẽ không giao message nữa?
+In RabbitMQ, does `basicQos(0)` mean the broker stops delivering messages?
 
-**Đáp án:** Không. Nó có nghĩa **không đặt giới hạn count** theo QoS. Đây có thể là cấu hình rủi ro đối với consumer chậm hoặc message lớn.
+**Answer:** No. It means **no QoS count limit**. This can be risky for slow consumers or large messages.
 
-### Câu 7 — Queue Ready tăng, Unacked sát giới hạn
+### Q7 — Queue `Ready` Climbs, `Unacked` Pinned at Limit
 
-Hai consumers prefetch=5, mỗi consumer xử lý 1 msg/s, producer 100 msg/s. `Ready` tăng liên tục. Phải xử lý ở đâu?
+Two consumers with prefetch=5 process 1 msg/s each while the producer sends 100 msg/s. `Ready` climbs continuously. Where must you intervene?
 
-**Đáp án:** Đầu vào vượt năng lực xử lý khoảng 98 msg/s, nên backlog tăng. Cần tăng năng lực xử lý thực/giảm ingress/đặt quota và backlog policy; **không phải** chỉ nâng prefetch để broker tự ngừng publish.
+**Answer:** Ingress exceeds processing capacity by ~98 msg/s, growing the backlog. Scale real processing capacity, throttle ingress, or enforce quotas and backlog policies—**never** just raise prefetch hoping the broker stops publishing.
 
-### Câu 8 — Broker blocked và consumer ACK
+### Q8 — Broker Blocked and Consumer ACKs
 
-Memory alarm đang block publisher. Có nên tắt toàn bộ consumers để “giảm tải” ngay?
+A memory alarm blocks publishers. Should you immediately shut down all consumers to "reduce load"?
 
-**Đáp án:** Không mặc định. Consumers có thể giúp **drain backlog** và giải phóng tài nguyên. Hãy kiểm tra sức khỏe downstream, backlog/Unacked và connection layout; một connection vừa publish vừa consume có thể chịu tác động, nên tách khi cần.
+**Answer:** Not by default. Consumers help **drain backlog** and free resources. Check downstream health, backlog/Unacked, and connection layout; a shared publish/consume connection may suffer interference, so separate connections when needed.
 
-### Câu 9 — Thêm buffer trong JVM khi broker blocked
+### Q9 — Buffering in JVM When Broker Is Blocked
 
-Một service xử lý `connection.blocked` bằng cách đẩy vô hạn các `Runnable` publish vào `LinkedBlockingQueue` mặc định. Hệ thống đã được bảo vệ chưa?
+A service handles `connection.blocked` by piling unbounded publish `Runnable`s into a default `LinkedBlockingQueue`. Is the system protected?
 
-**Đáp án:** Chưa. Buffer vô hạn làm JVM có thể OOM. Cần bounded executor/input, payload limit, pending confirm window và durable outbox/quota.
+**Answer:** No. Unbounded buffers risk JVM OOM. Use bounded executors/inputs, payload limits, pending confirm windows, and quota-bounded durable outboxes.
 
-### Câu 10 — Publisher confirm ACK khi consumer chậm
+### Q10 — Publisher Confirm ACK When Consumer Lags
 
-Publisher nhận ACK cho 500 message, nhưng consumer chỉ xử lý được 10 message. Có phải broker ACK sai?
+A publisher receives ACKs for 500 messages while consumers only processed 10. Did the broker ACK erroneously?
 
-**Đáp án:** Không. Publisher confirm không chờ consumer ACK. Nếu các message được route hợp lệ, chúng có thể ở `Ready` hoặc `Unacked`, và broker đã nhận trách nhiệm với publish theo semantics của queue.
+**Answer:** No. Publisher confirms do not wait for consumer ACKs. If routed validly, messages sit in `Ready` or `Unacked`, and the broker accepted responsibility per queue semantics.
 
-### Câu 11 — Quorum queue chuyển leader
+### Q11 — Quorum Queue Leader Election
 
-Một quorum queue mất leader tạm thời, confirm latency tăng. Tăng consumer prefetch từ 10 lên 100 có xử lý nguyên nhân không?
+A quorum queue briefly loses its leader and confirm latency spikes. Does raising consumer prefetch from 10 to 100 address the cause?
 
-**Đáp án:** Không trực tiếp. Phải kiểm tra replica/majority/leader/network/disk, chứ không dùng consumer prefetch để sửa replication path.
+**Answer:** Not directly. Inspect replicas/majority/leader/network/disk rather than using consumer prefetch to fix the replication path.
 
-### Câu 12 — Message lớn
+### Q12 — Large Messages
 
-Mỗi message 2 MiB, 20 consumers có prefetch=50. Tối đa theo số message có thể tương đương bao nhiêu payload chưa ACK nếu mọi delivery được giữ đầy đủ?
+Each message is 2 MiB across 20 consumers with prefetch=50. What is the max unacked payload volume if all deliveries fill up?
 
-**Đáp án:** `20 × 50 = 1.000 deliveries`; payload lý thuyết tới khoảng **2.000 MiB (~1,95 GiB)**, chưa tính object overhead và client/network buffers. Phải đặt memory budget và prefetch phù hợp với kích thước thật.
+**Answer:** `20 × 50 = 1,000 deliveries`; theoretical payload reaches ~**2,000 MiB (~1.95 GiB)** excluding object overhead and client/network buffers. Size memory budgets and prefetch for actual payload sizes.
 
-### Bài tập tổng hợp
+### Capstone Exercise
 
-Một ứng dụng Spring Boot có 3 pods, mỗi pod tạo 4 consumers với prefetch=25. Publisher phát 2.000 message/giây, tổng consumer completion rate khoảng 700 message/giây. Sau 10 phút:
+A Spring Boot application runs 3 pods, each with 4 consumers at prefetch=25. Publishers emit 2,000 messages/second while combined consumer completion rate is ~700 messages/second. After 10 minutes:
 
-1. Ước lượng số delivery Unacked tối đa **theo prefetch** trong mô hình đơn giản.
-2. Ước lượng backlog Ready tăng thêm nếu bỏ qua TTL/overflow và rate ổn định.
-3. Tăng prefetch gấp đôi có giải quyết chênh lệch throughput bền vững không?
-4. Các tín hiệu nào cho biết broker đang `flow` hoặc `blocked`?
-5. Phía publisher cần làm gì để không giữ vô hạn dữ liệu trong RAM?
+1. Estimate max Unacked deliveries **per prefetch** in the simple model.
+2. Estimate Ready backlog growth ignoring TTL/overflow under steady rates.
+3. Will doubling prefetch sustainably solve the throughput deficit?
+4. Which signals indicate the broker is in `flow` vs. `blocked`?
+5. What must the publisher side do to avoid unbounded RAM growth?
 
-**Gợi ý đáp án:** (1) `3 × 4 × 25 = 300` Unacked tối đa theo giới hạn đơn giản; (2) `(2000−700) × 600 = 780.000` message tăng thêm trong 10 phút nếu không bị giới hạn/mất message; (3) không nếu downstream vẫn chỉ xử lý 700 msg/s; (4) connection state `flow`, `blocked`/BlockedListener và node memory/disk alarms cần phân biệt; (5) bounded pending count/bytes, admission control, durable outbox, timeout/reconcile và giảm tốc.
+**Suggested answers:** (1) `3 × 4 × 25 = 300` max Unacked in the simple limit; (2) `(2000−700) × 600 = 780,000` added messages over 10 minutes without drops/limits; (3) no if downstream still handles only 700 msg/s; (4) distinguish connection state `flow`, `blocked`/`BlockedListener`, and node memory/disk alarms; (5) bounded pending count/bytes, admission control, durable outbox, timeouts/reconciliation, and throttling.
 
-## 17. Tài liệu tham khảo và kết luận
+## 17. References and Conclusion
 
-Các tài liệu RabbitMQ/Spring AMQP chính thức nên được dùng để đối chiếu với **phiên bản triển khai thực tế**:
+Consult official RabbitMQ/Spring AMQP documentation matching your **deployed version**:
 
-- [RabbitMQ — Consumer Prefetch](https://www.rabbitmq.com/docs/consumer-prefetch): khác biệt RabbitMQ so với channel QoS, prefetch theo consumer và global limit.
-- [RabbitMQ — Flow Control](https://www.rabbitmq.com/docs/flow-control): internal flow control, trạng thái connection `flow` và điều tiết publisher.
-- [RabbitMQ — Memory Alarms](https://www.rabbitmq.com/docs/memory): memory thresholds, resource alarms và publishing flow protection.
-- [RabbitMQ — Disk Free Alarms](https://www.rabbitmq.com/docs/disk-alarms): `disk_free_limit` và hành vi broker khi disk thấp.
-- [RabbitMQ — Connections](https://www.rabbitmq.com/docs/connections): connections, resource-based blocking và theo dõi kết nối.
-- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): ACK của consumer và publisher khác nhau như thế nào.
-- [RabbitMQ — Reliability](https://www.rabbitmq.com/docs/reliability): retries, acknowledgements và lỗi mạng.
-- [Spring AMQP — Asynchronous Consumer](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-consumer.html): `SimpleRabbitListenerContainerFactory`, prefetch và acknowledgement modes.
+- [RabbitMQ — Consumer Prefetch](https://www.rabbitmq.com/docs/consumer-prefetch): RabbitMQ vs. channel QoS, per-consumer prefetch, and global limits.
+- [RabbitMQ — Flow Control](https://www.rabbitmq.com/docs/flow-control): internal flow control, `flow` connection state, and publisher throttling.
+- [RabbitMQ — Memory Alarms](https://www.rabbitmq.com/docs/memory): memory thresholds, resource alarms, and publishing flow protection.
+- [RabbitMQ — Disk Free Alarms](https://www.rabbitmq.com/docs/disk-alarms): `disk_free_limit` and broker behavior on low disk.
+- [RabbitMQ — Connections](https://www.rabbitmq.com/docs/connections): connections, resource-based blocking, and connection monitoring.
+- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): how consumer and publisher ACKs differ.
+- [RabbitMQ — Reliability](https://www.rabbitmq.com/docs/reliability): retries, acknowledgements, and network failures.
+- [Spring AMQP — Asynchronous Consumer](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-consumer.html): `SimpleRabbitListenerContainerFactory`, prefetch, and acknowledgement modes.
 
-**Tổng kết:** `consumer prefetch` là **credit của phía giao message**, giới hạn số delivery chưa ACK mỗi consumer; `broker flow control` là **áp lực ngược đối với đường publish** khi broker không kịp xử lý dữ liệu; còn memory/disk alarms có thể **block publisher connections** để bảo vệ tài nguyên. `flow` và `blocked` không phải cùng một trạng thái, và `connection.blocked` callback không thay thế việc theo dõi internal flow.
+**Summary:** `consumer prefetch` is **delivery-side credit** capping unacked deliveries per consumer; `broker flow control` is **backpressure on the publish path** when the broker cannot ingest fast enough; and memory/disk alarms **block publisher connections** to protect resources. `flow` and `blocked` are not identical states, and `connection.blocked` callbacks do not replace monitoring internal flow.
 
-Một hệ thống RabbitMQ dùng Java/Spring AMQP chịu tải tốt cần **prefetch và ACK đúng ở consumer**, **bounded in-flight + confirms/returns ở publisher**, **giới hạn backlog/TTL/DLX phù hợp ở broker**, cùng **outbox, idempotency, bảo mật và quan sát node/cluster**. Chỉ tăng prefetch hoặc chỉ chờ broker tự flow-control không giải quyết được khi nhu cầu đầu vào vượt năng lực xử lý lâu dài.
+A resilient Java/Spring AMQP RabbitMQ system requires **proper consumer prefetch and ACKs**, **bounded in-flight + confirms/returns on publishers**, **appropriate broker backlog/TTL/DLX limits**, alongside **outbox, idempotency, security, and node/cluster observability**. Merely raising prefetch or waiting for broker flow control will never solve sustained ingress outpacing processing capacity.

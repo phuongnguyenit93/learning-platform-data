@@ -1,90 +1,90 @@
-# Thiết kế phương án HTTP, SSE hoặc broker khi RSocket không phù hợp
+# Designing HTTP, SSE, or Broker Alternatives When RSocket Is Not Suitable
 
-## Mục tiêu dự án
+## Project Goal
 
-RSocket phù hợp với giao tiếp bất đồng bộ, hai chiều và reactive khi ứng dụng cần multiplex nhiều tương tác trên một kết nối, hỗ trợ request-response, fire-and-forget, request-stream hoặc request-channel, đồng thời cần backpressure ở cấp giao thức. Tuy nhiên, không phải hệ thống nào cũng cần các khả năng đó. Một số môi trường có API gateway chỉ chuẩn hóa HTTP, client không hỗ trợ thư viện RSocket, luồng nghiệp vụ chỉ cần request-response đơn giản, hoặc yêu cầu tích hợp cần hàng đợi bền vững và khả năng phát lại sự kiện.
+RSocket is well suited for asynchronous, bidirectional, reactive communication when applications need to multiplex interactions over a single connection, use request-response, fire-and-forget, request-stream, or request-channel, and apply protocol-level backpressure. However, not every system requires these capabilities. Some environments have API gateways standardized strictly on HTTP, clients without RSocket library support, business flows needing only simple request-response, or integration requirements demanding durable queues and event replay.
 
-Trong dự án này, bạn thiết kế một phương án thay thế bằng HTTP, Server-Sent Events (SSE), message broker hoặc cách kết hợp các lựa chọn đó. Bạn sẽ đưa ra quyết định dựa trên hướng truyền dữ liệu, độ trễ, độ bền, khả năng phát lại, mô hình tiêu thụ và giới hạn vận hành. Kết quả cần là một thiết kế có thể triển khai bằng Java/Spring Boot, có hợp đồng API rõ ràng, kiểm soát lỗi, bảo mật và kiểm thử tải.
+In this project, you design an alternative architecture using HTTP, Server-Sent Events (SSE), a message broker, or a combination of these options. You will base decisions on data direction, latency, durability, replayability, consumption models, and operational constraints. The output should be an implementable Java/Spring Boot design featuring clear API contracts, error handling, security, and load testing.
 
-## 1. Bối cảnh bài toán
+## 1. Problem Context
 
-Một nền tảng bán hàng xử lý đơn hàng theo chuỗi bước: tiếp nhận đơn, kiểm tra tồn kho, thanh toán, chuẩn bị giao hàng và cập nhật trạng thái cho người mua. Các thành phần có nhu cầu giao tiếp khác nhau:
+An e-commerce platform processes orders through sequential steps: order intake, inventory reservation, payment, fulfillment preparation, and customer status updates. Different components have distinct communication needs:
 
-- Ứng dụng web gửi lệnh tạo đơn, xem chi tiết và truy vấn trạng thái.
-- Người mua muốn nhìn thấy trạng thái mới mà không phải tải lại trang liên tục.
-- Dịch vụ kho, thanh toán và giao hàng cần trao đổi sự kiện bất đồng bộ.
-- Một số tác vụ có thể được xử lý chậm hoặc phải thử lại sau khi dịch vụ phụ thuộc phục hồi.
-- Hệ thống chạy sau ingress/API gateway và có nhiều replica Spring Boot.
+- Web applications send commands to create orders, view details, and query statuses.
+- Buyers want to see updated statuses without constantly reloading the page.
+- Inventory, payment, and shipping services need to exchange events asynchronously.
+- Certain tasks may run slowly or require retries after a downstream dependency recovers.
+- The system sits behind an ingress/API gateway and runs multiple Spring Boot replicas.
 
-Giả sử hạ tầng hiện tại ưu tiên HTTP chuẩn. Một số client không thể dùng RSocket; đội vận hành cũng cần quan sát request bằng công cụ HTTP hiện có. Đồng thời, các sự kiện nghiệp vụ quan trọng phải được giữ lại đủ lâu để consumer có thể phục hồi sau gián đoạn.
+Assume existing infrastructure favors standard HTTP. Some clients cannot adopt RSocket; operations teams also rely on existing HTTP observability tooling. Meanwhile, critical business events must be retained long enough for consumers to recover from interruptions.
 
-Thiết kế phải đáp ứng các yêu cầu sau:
+The design must satisfy these requirements:
 
-1. Client gửi lệnh tạo đơn và nhận phản hồi xác nhận nhanh, có mã đơn để tra cứu tiếp.
-2. Client xem được trạng thái hiện tại của đơn hàng.
-3. Trình duyệt có thể nhận cập nhật một chiều khi trạng thái thay đổi.
-4. Dịch vụ nội bộ nhận sự kiện theo cách giảm phụ thuộc trực tiếp giữa các service.
-5. Lỗi mạng, client ngắt kết nối hoặc consumer khởi động lại không làm mất dữ liệu nghiệp vụ đã xác nhận.
-6. Một client chậm hoặc một tenant có lưu lượng lớn không làm cạn bộ nhớ của server.
-7. Có thể triển khai sau load balancer, xác thực và giới hạn tài nguyên của môi trường thực tế.
+1. Clients submit an order creation command and receive fast confirmation with an order ID for subsequent lookups.
+2. Clients can query an order's current status.
+3. Browsers can receive one-way updates whenever status changes.
+4. Internal services receive events in a decoupled manner without tight point-to-point dependencies.
+5. Network failures, client disconnects, or consumer restarts do not lose confirmed business data.
+6. A slow client or high-traffic tenant cannot exhaust server memory.
+7. The solution deploys behind load balancers with production authentication and resource limits.
 
-## 2. Chọn đúng công cụ cho từng luồng
+## 2. Choosing the Right Tool for Each Flow
 
-Không nên chọn giao thức chỉ vì nó hỗ trợ realtime. Hãy xác định ai gửi dữ liệu, ai nhận, dữ liệu có cần lưu bền vững hay không và điều gì xảy ra khi bên nhận offline.
+Do not choose a protocol merely because it supports real-time features. Identify who produces data, who consumes it, whether data needs durable persistence, and what happens when a recipient is offline.
 
-| Phương án | Hướng giao tiếp | Phù hợp khi | Giới hạn cần chấp nhận |
+| Option | Communication Direction | Best Fit For | Trade-offs to Accept |
 | --- | --- | --- | --- |
-| HTTP request-response | Hai chiều theo từng request | CRUD, lệnh nghiệp vụ, truy vấn trạng thái, tích hợp qua API gateway | Client phải tạo request cho mỗi lần trao đổi; không tự tạo kênh push liên tục |
-| HTTP polling | Client hỏi server theo chu kỳ | Cập nhật không cần tức thời, triển khai đơn giản | Request lặp lại dù dữ liệu không đổi; độ trễ phụ thuộc chu kỳ polling |
-| HTTP long polling | Client giữ request đến khi có dữ liệu hoặc timeout | Muốn giảm polling rỗng nhưng không dùng kết nối streaming | Cần xử lý timeout, request mới sau mỗi phản hồi và nhiều kết nối đang chờ |
-| SSE | Server đẩy sự kiện một chiều qua HTTP | Trình duyệt cần nhận cập nhật liên tục nhưng không gửi dữ liệu qua cùng luồng | Chỉ server-to-client; phải quản lý reconnect, proxy timeout và client chậm |
-| Webhook | Server gọi HTTP tới endpoint của hệ thống khác | Thông báo giữa các hệ thống có endpoint nhận được | Endpoint có thể offline; cần retry, xác thực, chống gửi trùng và quản lý callback |
-| Message broker | Producer gửi sự kiện, consumer xử lý độc lập | Cần tách rời service, hàng đợi, consumer group, retry, retention hoặc replay | Cần vận hành broker, quản lý schema, lag, duplicate và thứ tự |
+| HTTP request-response | Bidirectional per request | CRUD, business commands, status queries, API gateway integration | Client must initiate each request; no built-in push channel |
+| HTTP polling | Client queries server periodically | Non-urgent updates, simple implementation | Repeated requests even when data is unchanged; latency tied to polling interval |
+| HTTP long polling | Client holds request open until data or timeout | Reducing empty polls without streaming connections | Must handle timeouts, re-requests after each response, and many open connections |
+| SSE | Server pushes one-way events over HTTP | Browsers needing continuous updates without sending data on the same stream | Server-to-client only; must manage reconnects, proxy timeouts, and slow clients |
+| Webhook | Server sends HTTP calls to external endpoints | Cross-system notifications where receivers expose endpoints | Endpoints may be offline; requires retries, auth, deduplication, and callback management |
+| Message broker | Producers emit events, consumers process independently | Service decoupling, queues, consumer groups, retries, retention, or replay | Requires operating broker, schema governance, lag monitoring, duplicates, and ordering |
 
-### HTTP request-response
+### HTTP Request-Response
 
-HTTP phù hợp với thao tác có điểm bắt đầu và kết quả rõ ràng: tạo đơn, hủy đơn, truy vấn chi tiết, kiểm tra quyền hoặc cập nhật một tài nguyên. Với tác vụ kéo dài, API có thể trả về 202 Accepted cùng URI để client kiểm tra trạng thái thay vì giữ request mở cho đến khi toàn bộ quy trình kết thúc.
+HTTP suits operations with clear start and completion points: creating orders, canceling orders, querying details, checking permissions, or updating resources. For long-running tasks, an API can return `202 Accepted` with a status URI instead of holding the request open until the entire workflow finishes.
 
-Polling là lựa chọn dễ triển khai khi trạng thái chỉ cần cập nhật mỗi vài giây hoặc vài phút. Có thể dùng exponential backoff, jitter và header Retry-After để giảm tải. Nếu polling quá dày, số request sẽ tăng theo số client dù trạng thái không đổi. Long polling giảm request rỗng bằng cách giữ request trong một khoảng thời gian, nhưng cần timeout nhất quán ở ứng dụng, proxy và load balancer.
+Polling is straightforward to implement when status only needs updates every few seconds or minutes. Use exponential backoff, jitter, and the `Retry-After` header to smooth load. Polling too aggressively scales request volume with client count even when state stays unchanged. Long polling reduces empty responses by holding requests open briefly, but requires consistent timeouts across application, proxy, and load balancer layers.
 
 ### Server-Sent Events
 
-SSE dùng HTTP response có kiểu nội dung text/event-stream. Server gửi các sự kiện theo thời gian trên cùng response; trình duyệt có thể tự kết nối lại khi mất mạng. Mỗi sự kiện có thể chứa các trường event, data, id và retry. Khi reconnect, trình duyệt gửi Last-Event-ID để server có thể tiếp tục từ sự kiện đã nhận cuối cùng, nếu ứng dụng lưu và tra cứu được lịch sử tương ứng.
+SSE uses an HTTP response with `text/event-stream` content type. The server emits events over time on that response; browsers automatically reconnect on network loss. Each event can include `event`, `data`, `id`, and `retry` fields. Upon reconnecting, browsers send `Last-Event-ID` so the server can resume from the last received event if history is persisted and queryable.
 
-SSE phù hợp với thông báo trạng thái, tiến độ xử lý, cảnh báo hoặc bảng điều khiển. Nó không thay thế request hai chiều: client vẫn gửi lệnh qua HTTP request riêng. Nếu client cần gửi và nhận nhiều thông điệp tương tác trong cùng một phiên, hãy xem xét WebSocket hoặc RSocket thay vì ép SSE thành kênh hai chiều.
+SSE works well for status updates, progress indicators, alerts, or dashboards. It does not replace bidirectional requests: clients still send commands over separate HTTP requests. If clients need to send and receive multiple interactive messages within one session, consider WebSocket or RSocket instead of forcing SSE into a bidirectional channel.
 
-Một số giới hạn thực tế cần tính trước:
+Practical constraints to account for:
 
-- Kết nối SSE tồn tại lâu, nên số kết nối đồng thời và bộ nhớ cho mỗi subscriber phải được giới hạn.
-- Proxy có thể buffer response hoặc đóng kết nối idle. Cần cấu hình tắt buffering phù hợp, timeout và heartbeat.
-- Với HTTP/1.1, trình duyệt có giới hạn kết nối đồng thời theo origin; HTTP/2 thường giúp multiplex các request tốt hơn, nhưng vẫn cần kiểm tra cấu hình gateway.
-- API EventSource nguyên bản của trình duyệt không cho tùy ý đặt header Authorization. Có thể dùng cookie bảo mật cùng chính sách CSRF phù hợp, hoặc một client streaming có hỗ trợ header; không đưa access token dài hạn vào query string.
-- Khi client chậm, không được đệm vô hạn sự kiện trong heap. Cần giới hạn queue và chọn chính sách drop, gộp trạng thái hoặc ngắt kết nối để client đọc lại.
+- SSE connections are long-lived, so concurrent connection counts and per-subscriber memory must be bounded.
+- Proxies may buffer responses or close idle connections. Disable buffering appropriately and configure timeouts and heartbeats.
+- Under HTTP/1.1, browsers enforce per-origin concurrent connection limits; HTTP/2 generally multiplexes streams better, though gateway configuration must still be verified.
+- The browser's native `EventSource` API does not let scripts set custom `Authorization` headers. Use secure cookies with proper CSRF protection, or a streaming fetch client supporting headers; never put long-lived access tokens in query strings.
+- For slow clients, never buffer events unboundedly on the heap. Cap queues and choose a policy: drop, coalesce to latest state, or disconnect so the client replays.
 
-### Message broker
+### Message Broker
 
-Broker phù hợp khi producer và consumer cần hoạt động độc lập, có thể khác thời điểm, hoặc cần giữ sự kiện khi consumer tạm thời offline. Producer phát sự kiện vào broker; consumer nhận và xử lý theo subscription hoặc consumer group. Broker giúp tách thời gian sống của hai service và hỗ trợ mở rộng consumer theo tải.
+A broker fits when producers and consumers operate independently, at different times, or when events must persist while consumers are offline. Producers publish events to the broker; consumers read via subscriptions or consumer groups. Brokers decouple service lifecycles and let consumers scale independently under load.
 
-Một số mô hình thường gặp:
+Common broker patterns:
 
-- **Log/stream phân vùng:** phù hợp với throughput cao, retention và replay; thứ tự thường được bảo đảm trong phạm vi partition, không phải toàn bộ topic.
-- **Work queue:** phù hợp phân phối tác vụ cho một worker trong nhóm, acknowledgment, retry và dead-letter queue.
-- **Pub/sub:** phù hợp phát một sự kiện tới nhiều nhóm subscriber độc lập. Cần phân biệt broadcast tới từng nhóm với phân phối cạnh tranh trong cùng một consumer group.
+- **Partitioned log/stream:** suited for high throughput, retention, and replay; ordering is typically guaranteed within a partition rather than across an entire topic.
+- **Work queue:** suited for distributing tasks to one worker in a pool, with acknowledgements, retries, and dead-letter queues.
+- **Pub/sub:** suited for broadcasting an event to multiple independent subscriber groups. Distinguish group-level broadcast from competing consumption within a single consumer group.
 
-Lựa chọn Kafka, RabbitMQ, NATS JetStream hoặc sản phẩm khác cần dựa trên semantics, retention, routing, throughput, độ trễ, khả năng vận hành và năng lực đội ngũ. Tên broker không tự bảo đảm exactly-once cho toàn bộ nghiệp vụ. Thiết kế consumer idempotent vẫn cần thiết vì message có thể được giao lại.
+Choosing Kafka, RabbitMQ, NATS JetStream, or another broker depends on semantics, retention, routing, throughput, latency, operability, and team expertise. A broker alone does not guarantee end-to-end exactly-once business processing. Idempotent consumers remain mandatory because redeliveries can occur.
 
-## 3. Quyết định kiến trúc cho bài toán đơn hàng
+## 3. Architectural Decisions for the Order System
 
-Một phương án cân bằng là dùng từng cơ chế cho đúng vai trò:
+A balanced approach assigns each mechanism to its strengths:
 
-- REST/HTTP nhận lệnh và truy vấn tài nguyên.
-- SSE cập nhật tiến độ cho trình duyệt.
-- Broker truyền sự kiện nghiệp vụ giữa các service.
-- Outbox bảo đảm thay đổi dữ liệu và ý định phát sự kiện được ghi cùng giao dịch cơ sở dữ liệu.
+- REST/HTTP accepts commands and queries resources.
+- SSE streams progress updates to browsers.
+- A broker carries business events across internal services.
+- Outbox ensures state changes and event publication intent commit in the same database transaction.
 
 ~~~mermaid
 flowchart LR
-    B[Trình duyệt] -->|POST /orders| API[Order API - HTTP]
+    B[Browser] -->|POST /orders| API[Order API - HTTP]
     API --> DB[(Order DB + Outbox)]
     API -->|202 + order URI| B
     DB --> RELAY[Outbox relay]
@@ -99,33 +99,33 @@ flowchart LR
     B -->|GET /orders/{id}| API
 ~~~
 
-Sơ đồ mô tả vai trò logic; trong triển khai, SSE gateway có thể nằm trong Order API hoặc là service riêng. Nếu gateway có nhiều replica, cần cơ chế phân phối sự kiện đến replica đang giữ kết nối của người dùng, hoặc lưu sự kiện ở nơi dùng chung để mỗi replica có thể đọc lại. Không giả định một subscription consumer group thông thường sẽ broadcast cùng một message tới mọi replica: trong cùng group, message thường được phân phối cho một consumer.
+The diagram illustrates logical roles; in deployment, the SSE gateway may live inside the Order API or run as a standalone service. If multiple gateway replicas exist, events must route to the replica holding the user's connection, or be stored in shared storage where any replica can replay them. Never assume a standard competing consumer group broadcasts the same message to every replica: within one group, each message typically goes to only one consumer.
 
-### Luồng tạo đơn và cập nhật
+### Order Creation and Update Flow
 
-1. Trình duyệt gửi POST /api/orders.
-2. Order API xác thực người dùng, kiểm tra dữ liệu và ghi đơn ở trạng thái PENDING.
-3. Trong cùng transaction database, API ghi một bản ghi outbox mô tả sự kiện OrderCreated.
-4. API trả 202 Accepted, mã đơn và URI truy vấn trạng thái.
-5. Outbox relay đọc các bản ghi chưa gửi, publish lên broker và chỉ đánh dấu đã gửi sau khi nhận xác nhận phù hợp từ broker.
-6. Inventory, Payment và các consumer khác xử lý sự kiện; kết quả được ghi thành sự kiện hoặc cập nhật trạng thái.
-7. Projection cập nhật trạng thái hiện tại và lịch sử sự kiện. SSE gateway phát thông báo tới các trình duyệt đang theo dõi đơn.
-8. Nếu trình duyệt mất mạng, nó kết nối lại với Last-Event-ID; server phát tiếp phần lịch sử còn lưu. Client cũng có thể gọi REST để lấy snapshot trạng thái mới nhất.
+1. Browser sends `POST /api/orders`.
+2. Order API authenticates the user, validates inputs, and saves the order in `PENDING` state.
+3. Within the same database transaction, the API inserts an outbox record describing `OrderCreated`.
+4. API returns `202 Accepted`, the order ID, and a status query URI.
+5. Outbox relay reads unsent rows, publishes to the broker, and marks them sent only after broker confirmation.
+6. Inventory, Payment, and other consumers process the event, emitting further events or state updates.
+7. Projection updates current order state and event history. SSE gateway pushes updates to browsers watching that order.
+8. If the browser disconnects, it reconnects with `Last-Event-ID`; the server replays remaining history. Clients can also call REST to retrieve the latest status snapshot.
 
-Outbox relay có thể publish thành công rồi gặp sự cố trước khi đánh dấu bản ghi đã gửi. Khi khởi động lại, relay có thể gửi lại cùng sự kiện. Vì vậy consumer phải nhận diện event ID và xử lý idempotent. Không xóa lịch sử chỉ vì một SSE client đã nhận sự kiện; vòng đời lưu trữ sự kiện cần độc lập với kết nối của từng người dùng.
+The outbox relay might publish successfully and crash before marking the row as sent. Upon restarting, it can republish the same event. Consumers must therefore recognize event IDs and process idempotently. Never delete history simply because one SSE client received an event; event retention lifecycles must be independent of individual user connections.
 
-## 4. Thiết kế hợp đồng HTTP
+## 4. Designing the HTTP Contract
 
-Hãy xác định API trước khi triển khai. Một hợp đồng tối thiểu có thể gồm:
+Define APIs before writing code. A minimal contract may include:
 
-| Method và đường dẫn | Mục đích | Kết quả chính |
+| Method and Path | Purpose | Primary Outcome |
 | --- | --- | --- |
-| POST /api/orders | Tạo đơn | 202 Accepted, order ID và URI trạng thái |
-| GET /api/orders/{id} | Lấy snapshot trạng thái | 200 OK hoặc 404 Not Found |
-| GET /api/orders/{id}/events | Theo dõi thay đổi qua SSE | 200 OK, text/event-stream |
-| POST /api/orders/{id}/cancel | Yêu cầu hủy đơn | 202 Accepted hoặc lỗi nghiệp vụ phù hợp |
+| `POST /api/orders` | Create order | `202 Accepted`, order ID, and status URI |
+| `GET /api/orders/{id}` | Fetch status snapshot | `200 OK` or `404 Not Found` |
+| `GET /api/orders/{id}/events` | Track changes via SSE | `200 OK`, `text/event-stream` |
+| `POST /api/orders/{id}/cancel` | Request order cancellation | `202 Accepted` or domain error |
 
-Ví dụ response tạo đơn:
+Example create-order response:
 
 ~~~json
 {
@@ -135,9 +135,9 @@ Ví dụ response tạo đơn:
 }
 ~~~
 
-Với lệnh tạo đơn, cân nhắc hỗ trợ Idempotency-Key. Nếu client timeout rồi gửi lại cùng một lệnh, server có thể trả lại kết quả đã tạo thay vì tạo đơn trùng. Khóa idempotency cần gắn với danh tính người gọi, có thời hạn lưu và quy tắc xử lý khi cùng khóa nhưng payload khác nhau.
+For order creation, consider supporting `Idempotency-Key`. If a client times out and retries the exact command, the server returns the existing outcome instead of creating a duplicate order. Scope idempotency keys to caller identity, define retention windows, and enforce rules when the same key is sent with a different payload.
 
-Ví dụ controller Spring WebFlux cho request-response:
+Example Spring WebFlux controller for request-response:
 
 ~~~java
 @RestController
@@ -165,11 +165,11 @@ class OrderCommandController {
 }
 ~~~
 
-Đoạn mã minh họa cấu trúc controller; các kiểu DTO, xác thực, xử lý lỗi và transaction được triển khai trong ứng dụng. Với WebFlux, giữ các thao tác I/O ở dạng reactive hoặc chuyển tác vụ blocking sang scheduler có giới hạn. Không gọi JDBC blocking trực tiếp trên event loop.
+This snippet illustrates controller structure; DTO types, authentication, error handling, and transactions live in the application layer. With WebFlux, keep I/O reactive or offload blocking calls to bounded schedulers. Never run blocking JDBC directly on the event loop.
 
-## 5. Thiết kế luồng SSE có thể phục hồi
+## 5. Designing a Resumable SSE Stream
 
-Mỗi sự kiện gửi tới client nên có ID ổn định, loại sự kiện và payload tối thiểu. Ví dụ:
+Each event sent to the client should carry a stable ID, event type, and minimal payload. Example:
 
 ~~~text
 id: evt-000184
@@ -178,9 +178,9 @@ data: {"orderId":"7b8f4a1e-5a7a-4f0d-a7d5-1e2a0a8c1001","status":"PAID"}
 
 ~~~
 
-Khi reconnect, client gửi Last-Event-ID: evt-000184. Server phải xác minh người dùng vẫn có quyền xem đơn, tra cứu sự kiện sau ID đó và phát tiếp. Nếu ID đã hết thời hạn lưu hoặc không còn tồn tại, server cần có quy ước rõ ràng: gửi sự kiện báo cần tải snapshot, hoặc trả hướng dẫn để client gọi API trạng thái rồi đăng ký lại.
+Upon reconnecting, the client sends `Last-Event-ID: evt-000184`. The server must verify the user still has permission to view the order, query events after that ID, and continue streaming. If the ID has expired from retention or no longer exists, the server needs a clear convention: emit an event signaling that a snapshot reload is required, or direct the client to fetch the status API and re-subscribe.
 
-Ví dụ endpoint SSE với Spring WebFlux:
+Example SSE endpoint with Spring WebFlux:
 
 ~~~java
 @GetMapping(value = "/{id}/events", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
@@ -196,22 +196,22 @@ Flux<ServerSentEvent<OrderStatusEvent>> events(
 }
 ~~~
 
-Service streamAfter cần kiểm tra quyền truy cập, xác định vị trí tiếp tục và kết hợp lịch sử với sự kiện mới. Cần xử lý race condition giữa lúc đọc lịch sử và lúc đăng ký nhận sự kiện mới; nếu không, sự kiện phát sinh ở khoảng giữa hai thao tác có thể bị bỏ sót. Một cách tiếp cận là đọc từ một offset có thứ tự trong event store/log, hoặc đăng ký live feed trước rồi hợp nhất với lịch sử theo event ID và loại bỏ bản trùng.
+`streamAfter` must enforce access control, locate the resume offset, and merge history with live events. Handle the race condition between reading history and subscribing to live updates so events occurring in between are not missed. One approach is reading from an ordered offset in an event store/log, or subscribing to the live feed first, merging with history by event ID, and deduplicating.
 
-Các điểm vận hành cho SSE:
+Operational points for SSE:
 
-- Gửi heartbeat định kỳ để phát hiện kết nối chết và giữ đường truyền hoạt động qua proxy. Heartbeat có thể là comment SSE, không nhất thiết là sự kiện nghiệp vụ.
-- Cấu hình gateway không buffer response và đặt idle timeout lớn hơn chu kỳ heartbeat.
-- Giới hạn số kết nối và số byte queue theo người dùng/tenant.
-- Nếu client đọc chậm, áp dụng chính sách đã chọn: gộp nhiều cập nhật trạng thái thành snapshot mới nhất, drop sự kiện không quan trọng, hoặc đóng kết nối để client replay.
-- Không gửi payload nhạy cảm; mỗi lần đăng ký và mỗi lần đọc replay đều phải kiểm tra quyền.
-- Khi người dùng mở nhiều tab, cân nhắc chia sẻ một kết nối hoặc giới hạn số subscription để tránh nhân số kết nối.
+- Send periodic heartbeats to detect dead connections and keep paths alive through proxies. Heartbeats can be SSE comments rather than business events.
+- Configure gateways to disable response buffering and set idle timeouts above the heartbeat interval.
+- Limit active connections and queued bytes per user/tenant.
+- For slow readers, apply the chosen policy: coalesce status updates into the latest snapshot, drop non-critical events, or close the connection so the client replays.
+- Never transmit sensitive payloads; enforce authorization on both initial subscription and replay reads.
+- When users open multiple tabs, consider sharing a connection or capping subscriptions to avoid multiplying open connections.
 
-SSE không tự lưu lịch sử. Header Last-Event-ID chỉ cung cấp điểm tiếp tục; server cần event store, broker retention hoặc cơ chế replay khác để thực hiện yêu cầu đó. Nếu chỉ phát từ bộ nhớ của một replica, reconnect sang replica khác có thể không tìm được sự kiện.
+SSE does not retain history itself. `Last-Event-ID` provides only a resume marker; the server needs an event store, broker retention, or replay store to honor it. If events live only in one replica's memory, reconnecting to another replica will fail to find prior events.
 
-## 6. Thiết kế sự kiện qua broker
+## 6. Designing Broker Events
 
-Định nghĩa schema sự kiện có phiên bản và metadata cần thiết:
+Define versioned event schemas with required metadata:
 
 ~~~json
 {
@@ -229,11 +229,11 @@ SSE không tự lưu lịch sử. Header Last-Event-ID chỉ cung cấp điểm 
 }
 ~~~
 
-Không đưa access token, thông tin thẻ thanh toán hoặc dữ liệu cá nhân không cần thiết vào event. Metadata tenant, correlation ID và event ID phải được tạo hoặc xác minh ở phía server. Định nghĩa schema cần nêu quy tắc tương thích khi thêm field, đổi kiểu dữ liệu hoặc thay đổi ý nghĩa trạng thái.
+Never put access tokens, payment card details, or unnecessary personal data into events. `tenantId`, `correlationId`, and `eventId` must be generated or validated server-side. Schema definitions must state compatibility rules when adding fields, changing types, or altering status meanings.
 
-### Transactional outbox
+### Transactional Outbox
 
-Nếu ghi đơn vào database rồi publish trực tiếp lên broker, hai thao tác không cùng một transaction mặc định. Có thể xảy ra hai lỗi: đơn đã lưu nhưng event không được gửi, hoặc event đã gửi nhưng transaction lưu đơn rollback. Outbox giải quyết khoảng trống này bằng cách ghi thay đổi nghiệp vụ và bản ghi cần publish trong cùng transaction database.
+Saving an order to the database and publishing directly to a broker are not atomic by default. Two failure modes arise: the order commits but the event fails to publish, or the event publishes before the database transaction rolls back. An outbox closes this gap by writing both the business state change and the outbound event record inside the same database transaction.
 
 ~~~java
 @Transactional
@@ -251,11 +251,11 @@ public OrderAccepted create(CreateOrderRequest request) {
 }
 ~~~
 
-Một relay riêng đọc outbox theo lô, publish sự kiện và đợi xác nhận của broker trước khi đánh dấu bản ghi đã gửi. Cần có retry có backoff, lease/locking để nhiều relay không xử lý cùng bản ghi ngoài ý muốn, metric cho số bản ghi chờ và tuổi bản ghi cũ nhất. Nếu relay publish xong nhưng chưa cập nhật trạng thái gửi, sự kiện có thể được publish lại; consumer phải idempotent.
+A separate relay reads outbox rows in batches, publishes events, and waits for broker confirmation before marking rows sent. Implement retries with backoff, lease/locking so multiple relays do not double-process unintentionally, and metrics for pending count and oldest pending age. Because the relay may crash after publishing and before updating the sent marker, consumers must be idempotent.
 
-### Consumer idempotent
+### Idempotent Consumers
 
-Consumer có thể lưu event ID đã xử lý trong bảng inbox cùng transaction với thay đổi nghiệp vụ:
+Consumers can record processed event IDs in an inbox table inside the same transaction as business updates:
 
 ~~~java
 @Transactional
@@ -269,136 +269,136 @@ public void handle(OrderCreated event) {
 }
 ~~~
 
-Ví dụ trên giả định thao tác inventory và ghi inbox cùng một transaction quản lý được. Nếu consumer gọi hệ thống bên ngoài, cần một cơ chế idempotency hoặc state machine riêng; transaction database không thể tự rollback một HTTP call đã thành công. Chỉ acknowledge message sau khi thay đổi cần thiết đã commit. Khi lỗi tạm thời, retry có giới hạn; khi lỗi không thể xử lý, chuyển sang dead-letter queue kèm lý do và quy trình xử lý lại.
+This example assumes inventory updates and inbox writes share one transaction. If a consumer calls an external system, use an idempotency mechanism or state machine; database transactions cannot roll back a completed external HTTP call. Acknowledge broker messages only after required changes commit. Retry transient failures up to a cap; route unprocessable messages to a dead-letter queue with failure reasons and a replay procedure.
 
-Thứ tự sự kiện chỉ được bảo đảm trong phạm vi mà broker và cấu hình hỗ trợ, thường là partition hoặc queue cụ thể. Nếu cần thứ tự theo đơn hàng, dùng order ID làm partition/routing key phù hợp. Consumer vẫn nên kiểm tra version hoặc sequence của aggregate để bỏ qua sự kiện cũ và phát hiện sự kiện đến sai thứ tự.
+Event ordering is guaranteed only within the scope supported by the broker and configuration, typically a partition or single queue. If per-order ordering is required, use the order ID as the partition/routing key. Consumers should still check aggregate version or sequence numbers to ignore stale events and detect out-of-order deliveries.
 
-## 7. Bảo mật và phân quyền
+## 7. Security and Authorization
 
-Thiết kế thay thế phải giữ nguyên yêu cầu bảo mật của ứng dụng:
+The alternative design must uphold the application's security requirements:
 
-- REST và SSE xác thực người dùng bằng cơ chế được hệ thống chuẩn hóa, thường là OAuth2/OIDC hoặc session cookie an toàn.
-- Kiểm tra quyền trên từng order ID; biết ID không đồng nghĩa được phép đọc đơn.
-- Cấu hình CORS theo origin được phép. Nếu dùng cookie, đánh giá CSRF cho các request thay đổi trạng thái.
-- Native EventSource không hỗ trợ tùy ý đặt Authorization header. Không chuyển bearer token dài hạn vào URL vì URL có thể xuất hiện trong log, lịch sử hoặc telemetry.
-- Broker dùng TLS, authentication và ACL theo topic/queue; chỉ service được cấp quyền mới được publish hoặc consume.
-- Giới hạn tenant ở API, subscription và consumer. Không tin tenant ID chỉ vì nó có trong payload do client gửi.
-- Che dữ liệu nhạy cảm trong log và trace; đặt thời hạn lưu cho event store và outbox theo chính sách dữ liệu.
+- REST and SSE authenticate users via a standardized mechanism, typically OAuth2/OIDC or secure session cookies.
+- Enforce per-order authorization; knowing an ID does not grant read access.
+- Configure CORS for allowed origins. When using cookies, evaluate CSRF protections for state-changing requests.
+- Native `EventSource` does not support custom `Authorization` headers. Never pass long-lived bearer tokens in URLs, as URLs appear in logs, history, and telemetry.
+- Secure the broker with TLS, authentication, and topic/queue ACLs; only authorized services may publish or consume.
+- Enforce tenant isolation in APIs, subscriptions, and consumers. Never trust a `tenantId` simply because the client sent it in a payload.
+- Redact sensitive fields in logs and traces; define retention limits for event stores and outboxes per data policies.
 
-## 8. Độ bền, lỗi và phục hồi
+## 8. Durability, Error Handling, and Recovery
 
-Hãy viết rõ chính sách cho từng loại lỗi thay vì dùng retry chung cho mọi trường hợp:
+Define explicit policies for each failure mode rather than applying blind retries everywhere:
 
-| Tình huống | Hành vi đề xuất |
+| Scenario | Recommended Behavior |
 | --- | --- |
-| Client timeout sau POST | Client gửi lại cùng Idempotency-Key hoặc truy vấn URI trạng thái |
-| HTTP 429 hoặc 503 | Tôn trọng Retry-After, backoff và jitter |
-| SSE bị ngắt mạng | Tự reconnect, gửi Last-Event-ID và đọc bù lịch sử |
-| SSE client đọc chậm | Giới hạn queue; gộp snapshot, drop loại sự kiện cho phép hoặc ngắt để replay |
-| Broker tạm thời không khả dụng | Outbox giữ event chưa gửi; relay retry và phát cảnh báo khi backlog tăng |
-| Consumer lỗi tạm thời | Retry có giới hạn, có backoff; tránh giữ message lỗi vô hạn |
-| Consumer nhận message trùng | Kiểm tra inbox/event ID và xử lý idempotent |
-| Payload không hợp lệ | Cách ly vào DLQ, lưu nguyên nhân và hỗ trợ xử lý lại sau khi sửa |
-| Event đến sai thứ tự | Kiểm tra aggregate version/sequence và áp dụng quy tắc đồng bộ |
-| Một replica SSE bị dừng | Client reconnect tới replica khác và replay từ nguồn lịch sử dùng chung |
+| Client times out after POST | Client retries with the same `Idempotency-Key` or polls the status URI |
+| HTTP 429 or 503 | Honor `Retry-After`, backoff, and jitter |
+| SSE network disconnect | Auto-reconnect, send `Last-Event-ID`, and replay missed history |
+| Slow SSE reader | Bound queue; coalesce snapshots, drop eligible event types, or disconnect to replay |
+| Broker temporarily unavailable | Outbox buffers unsent events; relay retries and alerts on growing backlog |
+| Transient consumer failure | Bounded retries with backoff; avoid blocking poison messages infinitely |
+| Duplicate broker delivery | Check inbox/event ID and handle idempotently |
+| Invalid payload | Route to DLQ, store failure reason, and support replay after fixes |
+| Out-of-order event | Validate aggregate version/sequence and apply reconciliation rules |
+| SSE replica shutdown | Client reconnects to another replica and replays from shared history |
 
-Không retry lỗi nghiệp vụ vĩnh viễn như đơn không hợp lệ hoặc người dùng không có quyền. Retry chỉ dành cho lỗi có khả năng phục hồi. Đặt timeout cho mọi lời gọi phụ thuộc và giới hạn tổng thời gian retry để không kéo dài tài nguyên vô hạn.
+Never retry permanent business errors such as invalid orders or unauthorized access. Retries apply only to recoverable faults. Enforce timeouts on all downstream calls and bound total retry duration to avoid holding resources indefinitely.
 
-## 9. Kiểm thử và quan sát
+## 9. Testing and Observability
 
-### Bộ kiểm thử chức năng
+### Functional Test Suite
 
-- Tạo đơn trả 202 Accepted, URI trạng thái và mã đơn ổn định.
-- Gửi lại cùng Idempotency-Key không tạo đơn trùng.
-- Người dùng không có quyền không đọc được snapshot hoặc stream của đơn khác.
-- SSE phát đúng event ID, loại sự kiện và payload; reconnect từ Last-Event-ID không bỏ sót hoặc xử lý trùng ngoài chính sách.
-- Client reconnect sang replica khác vẫn đọc được lịch sử sự kiện.
-- Outbox không mất event khi relay hoặc broker khởi động lại.
-- Consumer nhận message trùng nhưng không lặp tác dụng nghiệp vụ.
-- Message lỗi đi vào retry/DLQ theo chính sách; có thể điều tra và xử lý lại.
-- Tenant A không thể subscribe hoặc consume dữ liệu của tenant B.
+- Order creation returns `202 Accepted`, status URI, and a stable order ID.
+- Resubmitting the same `Idempotency-Key` does not create duplicate orders.
+- Unauthorized users cannot read snapshots or streams of other users' orders.
+- SSE emits valid event IDs, event types, and payloads; reconnecting with `Last-Event-ID` loses no events and causes no unmitigated duplicates.
+- Clients reconnecting to a different replica can still replay event history.
+- Outbox loses no events across relay or broker restarts.
+- Duplicate message deliveries trigger no duplicate business side effects.
+- Failed messages follow retry/DLQ policies and can be investigated and replayed.
+- Tenant A cannot subscribe to or consume Tenant B's data.
 
-### Bộ kiểm thử tải và sự cố
+### Load and Fault Test Suite
 
-1. Tăng dần số HTTP request để đo throughput và p95/p99 latency.
-2. Tăng số SSE connection đồng thời, giữ trong steady state và theo dõi heap, direct memory, file descriptor cùng số byte queue.
-3. Mô phỏng client SSE đọc chậm, mất mạng và reconnect đồng loạt.
-4. Tăng tốc độ publish, sau đó làm chậm consumer để quan sát broker lag và tuổi message cũ nhất.
-5. Tắt broker trong một khoảng thời gian, xác minh outbox tích lũy rồi relay gửi tiếp sau phục hồi.
-6. Kill consumer sau khi xử lý nhưng trước acknowledgment để kiểm tra duplicate và idempotency.
-7. Dừng một replica API/SSE để xác minh load balancer, drain và replay hoạt động đúng.
-8. Tạo tải lệch giữa tenant để kiểm tra quota và mức dịch vụ của tenant nhỏ.
+1. Ramp HTTP requests to measure throughput and p95/p99 latency.
+2. Ramp concurrent SSE connections, hold steady state, and monitor heap, direct memory, file descriptors, and queue bytes.
+3. Simulate slow SSE readers, network drops, and thundering-herd reconnects.
+4. Increase publish rate while throttling consumers to observe broker lag and oldest message age.
+5. Shut down the broker briefly, verify outbox accumulation, and confirm relay drains backlog upon recovery.
+6. Kill a consumer after processing but before acknowledgement to verify duplicate handling and idempotency.
+7. Stop an API/SSE replica to verify load balancer drain and cross-replica replay.
+8. Generate skewed tenant traffic to verify quotas and isolation for smaller tenants.
 
-Theo dõi các chỉ số:
+Metrics to track:
 
-| Thành phần | Chỉ số |
+| Component | Metrics |
 | --- | --- |
-| HTTP API | Request rate, status code, timeout, p95/p99 latency, 429/5xx |
-| SSE | Kết nối active, reconnect rate, event lag, số event/giây, queue byte, disconnect reason |
-| Outbox | Số bản ghi pending, tuổi bản ghi cũ nhất, publish retry, thời gian từ commit đến publish |
-| Broker | Publish confirm, throughput, consumer lag, retry, DLQ depth, message age |
-| Consumer | Thời gian xử lý, duplicate count, lỗi theo loại, số message đang xử lý |
-| JVM/OS | Heap, GC pause, direct memory, RSS, thread, file descriptor, CPU throttling |
+| HTTP API | Request rate, status codes, timeouts, p95/p99 latency, 429/5xx |
+| SSE | Active connections, reconnect rate, event lag, events/sec, queue bytes, disconnect reasons |
+| Outbox | Pending row count, oldest pending age, publish retries, commit-to-publish latency |
+| Broker | Publish confirms, throughput, consumer lag, retries, DLQ depth, message age |
+| Consumer | Processing duration, duplicate count, error breakdown, in-flight messages |
+| JVM/OS | Heap, GC pauses, direct memory, RSS, threads, file descriptors, CPU throttling |
 
-Một thiết kế đạt yêu cầu khi tải mục tiêu giữ được SLO, queue và backlog không tăng vô hạn, sự kiện nghiệp vụ không mất khi có lỗi tạm thời, consumer chịu được message giao lại, và tenant khác vẫn được phục vụ khi một tenant tăng tải.
+A design passes when target load meets SLOs, queues and backlogs remain bounded, business events survive transient faults without loss, consumers tolerate redeliveries, and one tenant's load spike does not starve other tenants.
 
-## 10. Các bước thực hiện dự án
+## 10. Project Execution Steps
 
-### Bước 1 — Viết ADR lựa chọn giao thức
+### Step 1 — Write a Protocol Selection ADR
 
-Ghi rõ yêu cầu, giả định, giới hạn của hạ tầng và lý do chọn HTTP, SSE, broker hoặc kết hợp. So sánh ít nhất ba phương án:
+Document requirements, assumptions, infrastructure constraints, and the rationale for choosing HTTP, SSE, a broker, or a hybrid approach. Compare at least three options:
 
-- HTTP polling cho cả truy vấn trạng thái.
-- HTTP command/query kết hợp SSE cho cập nhật trình duyệt.
-- HTTP command kết hợp broker cho xử lý liên dịch vụ, có hoặc không có SSE gateway.
+- HTTP polling for all status queries.
+- HTTP commands/queries combined with SSE for browser updates.
+- HTTP commands combined with a broker for inter-service processing, with or without an SSE gateway.
 
-Nêu rõ vì sao RSocket không phải lựa chọn phù hợp trong bối cảnh này và điều kiện nào sẽ khiến bạn xem xét lại.
+Explain clearly why RSocket does not fit this context and what conditions would justify revisiting that choice.
 
-### Bước 2 — Xây dựng API đồng bộ
+### Step 2 — Build the Synchronous API
 
-Triển khai endpoint tạo đơn và truy vấn trạng thái. Thêm validation, xác thực, phân quyền, Idempotency-Key, mã lỗi nhất quán và timeout cho dịch vụ phụ thuộc. Trả 202 Accepted khi nghiệp vụ tiếp tục xử lý bất đồng bộ.
+Implement endpoints for creating orders and querying status. Add validation, authentication, authorization, `Idempotency-Key`, consistent error codes, and dependency timeouts. Return `202 Accepted` when workflows continue asynchronously.
 
-### Bước 3 — Thêm cập nhật SSE
+### Step 3 — Add SSE Updates
 
-Triển khai stream trạng thái theo order ID. Thêm event ID, Last-Event-ID, heartbeat, giới hạn subscription, xử lý client chậm và cơ chế replay từ lịch sử dùng chung. Cấu hình ingress để không buffer stream và có timeout phù hợp.
+Implement per-order status streams. Add event IDs, `Last-Event-ID`, heartbeats, subscription limits, slow-client handling, and replay from shared history. Configure ingress to disable stream buffering and apply suitable timeouts.
 
-### Bước 4 — Tích hợp broker
+### Step 4 — Integrate the Broker
 
-Định nghĩa schema có version, topic/queue và routing key. Ghi outbox cùng transaction tạo đơn, triển khai relay, publisher confirm, consumer idempotent, retry và DLQ. Nêu rõ thứ tự sự kiện cần bảo đảm ở phạm vi nào.
+Define versioned schemas, topics/queues, and routing keys. Write outbox rows atomically with orders, and implement the relay, publisher confirms, idempotent consumers, retries, and DLQ. Specify the scope within which event ordering is guaranteed.
 
-### Bước 5 — Hoàn thiện vận hành
+### Step 5 — Complete Operational Readiness
 
-Thêm metrics, log có correlation ID, trace xuyên qua HTTP và message, dashboard backlog, cảnh báo queue tăng và quy trình drain khi deploy. Xác định giới hạn connection, queue, payload, concurrency và retention.
+Add metrics, logs with correlation IDs, distributed tracing across HTTP and messaging, backlog dashboards, queue-growth alerts, and deployment drain procedures. Define caps on connections, queues, payloads, concurrency, and retention.
 
-### Bước 6 — Kiểm thử và ghi nhận kết quả
+### Step 6 — Test and Document Results
 
-Chạy bộ kiểm thử chức năng, tải và sự cố ở trên. Ghi cấu hình, tải đầu vào, SLO, số liệu quan sát, điểm bão hòa và các giới hạn còn lại. Không chọn ngưỡng production chỉ từ một lần chạy ngắn.
+Execute the functional, load, and fault tests above. Record configs, input load, SLOs, observed numbers, saturation points, and remaining limitations. Never pick production thresholds from a single short run.
 
-## 11. Tiêu chí nghiệm thu
+## 11. Acceptance Criteria
 
-- [ ] ADR giải thích lựa chọn HTTP, SSE và broker theo yêu cầu cụ thể.
-- [ ] API tạo đơn và truy vấn trạng thái có hợp đồng rõ ràng.
-- [ ] POST có cơ chế chống tạo trùng khi client retry.
-- [ ] SSE hỗ trợ event ID, Last-Event-ID, heartbeat và replay.
-- [ ] Nhiều replica SSE có thể phục hồi sự kiện từ nguồn dùng chung.
-- [ ] Queue cho subscriber chậm có giới hạn và chính sách overflow.
-- [ ] Outbox ghi cùng transaction với dữ liệu nghiệp vụ.
-- [ ] Consumer idempotent và có retry/DLQ.
-- [ ] Schema sự kiện có version, event ID, tenant ID và correlation ID phù hợp.
-- [ ] Xác thực, phân quyền, CORS và ACL broker được kiểm thử.
-- [ ] Có metric cho HTTP, SSE, outbox, broker, consumer, JVM và OS.
-- [ ] Kiểm thử được reconnect, duplicate, broker outage, consumer restart và tenant skew.
-- [ ] Tài liệu nêu SLO, giới hạn tài nguyên, cách triển khai và cách xử lý sự cố.
+- [ ] ADR justifies HTTP, SSE, and broker choices against concrete requirements.
+- [ ] Order creation and status query APIs have explicit contracts.
+- [ ] `POST` enforces deduplication on client retries.
+- [ ] SSE supports event IDs, `Last-Event-ID`, heartbeats, and replay.
+- [ ] Multiple SSE replicas can replay events from shared storage.
+- [ ] Slow-subscriber queues are bounded with explicit overflow policies.
+- [ ] Outbox records commit in the same transaction as business data.
+- [ ] Consumers are idempotent with retry and DLQ handling.
+- [ ] Event schemas include version, event ID, tenant ID, and correlation ID.
+- [ ] Authentication, authorization, CORS, and broker ACLs are tested.
+- [ ] Metrics cover HTTP, SSE, outbox, broker, consumer, JVM, and OS layers.
+- [ ] Tests verify reconnects, duplicates, broker outages, consumer restarts, and tenant skew.
+- [ ] Documentation defines SLOs, resource limits, deployment procedures, and troubleshooting steps.
 
-## Sản phẩm bàn giao
+## Deliverables
 
-1. ADR nêu bối cảnh, phương án đã cân nhắc, quyết định và đánh đổi.
-2. Sơ đồ kiến trúc và sequence diagram cho luồng tạo đơn, phát sự kiện và reconnect SSE.
-3. API contract cho REST và định dạng sự kiện SSE/broker.
-4. Mã nguồn Spring Boot cho HTTP API, SSE endpoint, outbox relay và consumer.
-5. Bộ kiểm thử chức năng, tích hợp, tải và phục hồi lỗi.
-6. Dashboard hoặc tài liệu chỉ số, SLO, giới hạn tài nguyên và runbook vận hành.
+1. ADR detailing context, considered options, decision, and trade-offs.
+2. Architecture diagrams and sequence diagrams for order creation, event emission, and SSE reconnect.
+3. API contracts for REST endpoints and SSE/broker event formats.
+4. Spring Boot source code for HTTP API, SSE endpoint, outbox relay, and consumers.
+5. Functional, integration, load, and fault-recovery test suites.
+6. Dashboards or documentation for metrics, SLOs, resource limits, and operational runbooks.
 
-## Kết luận
+## Conclusion
 
-HTTP, SSE và message broker giải quyết những nhu cầu khác nhau. HTTP là lựa chọn tự nhiên cho lệnh và truy vấn; SSE phù hợp với cập nhật một chiều tới trình duyệt; broker phù hợp với sự kiện liên dịch vụ cần tách rời, retry hoặc replay. Một kiến trúc có thể phối hợp cả ba. Điều quan trọng là xác định đúng semantics, lưu bền vững ở nơi cần thiết, xử lý duplicate và reconnect, giới hạn bộ đệm, đồng thời kiểm chứng thiết kế bằng tải và tình huống lỗi thực tế.
+HTTP, SSE, and message brokers solve distinct problems. HTTP is a natural fit for commands and queries; SSE handles one-way browser updates; brokers decouple inter-service events needing retries or replay. A single architecture can combine all three. What matters is choosing accurate semantics, persisting state durably where required, handling duplicates and reconnects, bounding buffers, and validating the design under realistic load and failure tests.

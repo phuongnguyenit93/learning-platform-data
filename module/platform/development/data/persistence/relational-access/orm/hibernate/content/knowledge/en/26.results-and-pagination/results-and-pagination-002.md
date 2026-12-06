@@ -1,26 +1,26 @@
-# DTO projection, biểu thức constructor và ánh xạ Tuple trong HQL/Hibernate
+# DTO Projections, Constructor Expressions, and Tuple Mapping in HQL/Hibernate
 
-## 1. Vấn đề: một truy vấn có thể trả về nhiều dạng kết quả
+## 1. Problem: A Query Can Return Multiple Result Shapes
 
-Khi làm việc với Hibernate, không phải mọi truy vấn đều cần trả về entity được quản lý bởi persistence context. Một màn hình danh sách sản phẩm có thể chỉ cần **mã, tên, giá bán và số lượng tồn**; một báo cáo phòng ban có thể chỉ cần **tên phòng ban và tổng nhân viên**. Nếu luôn tải entity đầy đủ rồi duyệt association để tạo response, ứng dụng có thể mất chi phí hydrate object, giữ entity trong persistence context, kích hoạt lazy loading hoặc N+1.
+When working with Hibernate, not every query needs to return an entity managed by the persistence context. A product listing screen might only need **code, name, selling price, and stock quantity**; a department report might only need **department name and total employees**. If the application always loads full entities and traverses associations to build responses, it can incur object hydration overhead, keep entities in the persistence context, trigger lazy loading, or cause N+1 queries.
 
-Trong ngữ cảnh **kết quả truy vấn và phân trang**, có ba kiểu kết quả đặc biệt quan trọng:
+In the context of **query results and pagination**, three result types are especially important:
 
-1. **Entity result**: HQL trả về entity như `Product` hoặc `Department`; Hibernate có thể quản lý state của chúng trong persistence context.
-2. **DTO projection**: truy vấn chọn đúng những cột/biểu thức cần dùng, rồi tạo đối tượng dữ liệu như `ProductRow`, Java record hoặc class có constructor.
-3. **Tuple result**: truy vấn trả về một hàng gồm nhiều phần tử không nhất thiết thuộc cùng một entity; application đọc chúng theo **alias** hoặc **vị trí**, sau đó có thể ánh xạ sang DTO.
+1. **Entity result**: HQL returns entities such as `Product` or `Department`; Hibernate can manage their state in the persistence context.
+2. **DTO projection**: the query selects only the required columns/expressions and constructs data objects such as `ProductRow`, a Java record, or a class with a constructor.
+3. **Tuple result**: the query returns a row containing multiple elements that do not necessarily belong to the same entity; the application reads them by **alias** or **position**, and can then map them to a DTO.
 
-Ví dụ hai truy vấn có mục đích khác nhau:
+Example of two queries with different purposes:
 
 ```java
-// Trả về entity Product managed.
+// Returns managed Product entities.
 List<Product> products = em.createQuery(
         "select p from Product p",
         Product.class
     )
     .getResultList();
 
-// Trả về dữ liệu của một màn hình danh sách.
+// Returns data for a listing screen.
 List<ProductRow> rows = em.createQuery(
         """
         select new com.example.catalog.ProductRow(
@@ -33,24 +33,24 @@ List<ProductRow> rows = em.createQuery(
     .getResultList();
 ```
 
-Câu thứ hai được gọi là **constructor projection**. `ProductRow` không phải entity chỉ vì được tạo từ HQL; nó là object kết quả thông thường.
+The second query is called a **constructor projection**. `ProductRow` does not become an entity merely because it is instantiated from HQL; it is a plain result object.
 
-### 1.1. Mục tiêu học tập
+### 1.1. Learning Objectives
 
-Sau bài này, bạn cần phân biệt được:
+After this lesson, you should be able to distinguish:
 
-- Khi nào nên lấy entity, scalar, `Object[]`, DTO hoặc `Tuple`.
-- Cách viết `select new fully.qualified.Dto(...)` trong HQL/JPQL.
-- Cách ánh xạ vào Java record, class immutable hoặc class có constructor.
-- Cách đọc `Tuple` bằng alias, index, `getElements()` và chuyển sang DTO.
-- Sự khác nhau giữa constructor projection và Tuple về kiểm tra kiểu, maintainability, portability.
-- Cách kết hợp projection với JOIN, aggregate, GROUP BY, ORDER BY và pagination.
-- Giới hạn của pagination khi JOIN collection, cũng như yêu cầu về count query.
-- Những lỗi thực tế liên quan kiểu dữ liệu, null, alias, duplicate rows và query phức tạp.
+- When to fetch an entity, scalar, `Object[]`, DTO, or `Tuple`.
+- How to write `select new fully.qualified.Dto(...)` in HQL/JPQL.
+- How to map into Java records, immutable classes, or classes with constructors.
+- How to read a `Tuple` by alias, index, and `getElements()`, and convert it to a DTO.
+- Differences between constructor projection and `Tuple` in type checking, maintainability, and portability.
+- How to combine projections with `JOIN`, aggregates, `GROUP BY`, `ORDER BY`, and pagination.
+- Limitations of pagination when joining collections, as well as count query requirements.
+- Practical pitfalls involving data types, nulls, aliases, duplicate rows, and complex queries.
 
-## 2. Mô hình ví dụ dùng xuyên suốt
+## 2. Running Example Model
 
-Giả sử hệ thống có bảng sản phẩm và phòng ban:
+Suppose a system has product and department tables:
 
 ```mermaid
 erDiagram
@@ -79,7 +79,7 @@ erDiagram
     }
 ```
 
-Các entity minh họa:
+Illustrative entities:
 
 ```java
 import java.math.BigDecimal;
@@ -110,7 +110,7 @@ public class Product {
 
     protected Product() {}
 
-    // Getter, constructor và nghiệp vụ được lược bớt.
+    // Getters, constructors, and business methods omitted.
 }
 ```
 
@@ -123,24 +123,24 @@ public class Category {
 
     private String name;
 
-    // Getter và constructor.
+    // Getters and constructors.
 }
 ```
 
-Các đoạn code tiếp theo giả định entity `Department` có `id`, `name`, và association `employees`; `Employee` có `id`, `fullName`, `department`. Các import Java/Jakarta cần thiết được lược bớt ở đoạn code ngắn để tập trung vào cú pháp projection. Mọi truy vấn nên thực hiện trong phạm vi `EntityManager` hoặc `Session` được quản lý đúng vòng đời, với transaction khi use case yêu cầu.
+Subsequent snippets assume a `Department` entity with `id`, `name`, and an `employees` association, and an `Employee` entity with `id`, `fullName`, and `department`. Necessary Java/Jakarta imports are omitted in short snippets to focus on projection syntax. All queries should execute within a properly managed `EntityManager` or `Session` lifecycle, with a transaction when required by the use case.
 
-### 2.1. HQL/JPQL dùng property, không dùng tên cột SQL
+### 2.1. HQL/JPQL Uses Properties, Not SQL Column Names
 
 ```hql
 select p.sku, p.name, p.price
 from Product p
 ```
 
-Các biểu thức `p.sku`, `p.name`, `p.price` là thuộc tính của `Product`. Không thay bằng `p.product_sku` hay tên cột SQL nếu entity không có thuộc tính tương ứng.
+The expressions `p.sku`, `p.name`, and `p.price` are properties of `Product`. Do not replace them with `p.product_sku` or SQL column names if the entity lacks matching properties.
 
-## 3. Các kiểu result phổ biến
+## 3. Common Result Types
 
-### 3.1. Trả entity
+### 3.1. Returning Entities
 
 ```java
 List<Product> products = em.createQuery(
@@ -150,9 +150,9 @@ List<Product> products = em.createQuery(
     .getResultList();
 ```
 
-Mỗi hàng kết quả thường là `Product` managed trong persistence context. Thay đổi trên entity managed có thể được Hibernate đồng bộ khi flush nếu transaction phù hợp. Tải entity hợp lý khi use case cần thao tác nghiệp vụ, thay đổi state hoặc truy cập association theo fetch plan đã thiết kế.
+Each result row is typically a managed `Product` in the persistence context. Changes on managed entities can be synchronized by Hibernate on flush within an appropriate transaction. Loading entities makes sense when the use case needs business behavior, state mutations, or association traversal per a designed fetch plan.
 
-### 3.2. Trả một scalar
+### 3.2. Returning a Single Scalar
 
 ```java
 List<String> names = em.createQuery(
@@ -162,9 +162,9 @@ List<String> names = em.createQuery(
     .getResultList();
 ```
 
-Query chỉ trả tên; không cần tạo `Product` entity. Đây cũng là projection, nhưng chỉ có một biểu thức đầu ra.
+The query returns only names; there is no need to instantiate `Product` entities. This is also a projection, with only a single output expression.
 
-### 3.3. Trả nhiều scalar bằng Object[]
+### 3.3. Returning Multiple Scalars via Object[]
 
 ```java
 List<Object[]> results = em.createQuery(
@@ -184,37 +184,37 @@ for (Object[] row : results) {
 }
 ```
 
-`Object[]` có ưu điểm là đơn giản, nhưng thứ tự cột tạo thành một contract ngầm. Nếu đổi thứ tự SELECT mà không sửa Java, lỗi có thể xuất hiện khi cast hoặc dữ liệu bị gán sai.
+`Object[]` is simple, but column order creates an implicit contract. Changing the `SELECT` order without updating the Java code can cause cast failures or assign data to the wrong variables.
 
-### 3.4. DTO projection và Tuple
+### 3.4. DTO Projection and Tuple
 
 ```hql
 select new com.example.catalog.ProductRow(p.id, p.sku, p.name, p.price)
 from Product p
 ```
 
-hoặc:
+or:
 
 ```hql
 select p.id as id, p.sku as sku, p.name as name, p.price as price
 from Product p
 ```
 
-Ở dạng thứ nhất, HQL tạo DTO trực tiếp. Ở dạng thứ hai, application có thể dùng `Tuple` để truy xuất từng phần tử theo alias. Cả hai đều thường chọn ít field hơn entity result và không cần quản lý DTO như một entity.
+In the first form, HQL constructs the DTO directly. In the second form, the application can use `Tuple` to access each element by alias. Both typically select fewer fields than an entity result and do not manage the DTO as an entity.
 
-| Kết quả | Truy vấn điển hình | Cách sử dụng | Hạn chế |
+| Result | Typical query | Usage | Limitations |
 |---|---|---|---|
-| Entity | `select p` | Domain logic, cập nhật managed state | Có thể tải dư field/association |
-| Scalar | `select p.name` | Một giá trị cho mỗi row | Không mô tả cấu trúc nhiều trường |
-| `Object[]` | `select p.id, p.name` | Cast theo index | Dễ nhầm thứ tự/kiểu |
-| DTO constructor | `select new ...ProductRow(...)` | Read model cố định, API/list | Constructor phải khớp với select |
-| `Tuple` | `select p.id as id, ...` | Kết quả động hoặc mapping tùy chỉnh | Alias và cast cần được quản lý |
+| Entity | `select p` | Domain logic, updating managed state | May load unnecessary fields/associations |
+| Scalar | `select p.name` | Single value per row | Cannot represent multi-field structures |
+| `Object[]` | `select p.id, p.name` | Cast by index | Prone to order/type mix-ups |
+| DTO constructor | `select new ...ProductRow(...)` | Fixed read models, APIs/lists | Constructor must match select list |
+| `Tuple` | `select p.id as id, ...` | Dynamic results or custom mapping | Aliases and casts must be managed |
 
-## 4. DTO projection là gì?
+## 4. What Is a DTO Projection?
 
-**Data Transfer Object (DTO)** là object dùng để đóng gói dữ liệu cần trao đổi giữa các tầng hoặc trả về cho client. DTO thường không cần annotation `@Entity`, không có lifecycle managed/persisted riêng và không đại diện cho một database row có dirty checking.
+A **Data Transfer Object (DTO)** is an object used to encapsulate data exchanged across layers or returned to clients. DTOs usually do not require `@Entity`, have no managed/persisted lifecycle of their own, and do not represent a database row subject to dirty checking.
 
-Một DTO cho trang danh sách sản phẩm:
+A DTO for a product listing page:
 
 ```java
 package com.example.catalog;
@@ -229,39 +229,39 @@ public record ProductRow(
 ) {}
 ```
 
-DTO chỉ chứa bốn field mà màn hình cần; không mang toàn bộ association `Product.category`, collection, version hoặc logic persistence.
+The DTO contains only the four fields the screen needs; it does not carry the `Product.category` association, collections, version, or persistence logic.
 
-### 4.1. Lợi ích của projection
+### 4.1. Benefits of Projections
 
-- **Ít dữ liệu hơn:** select những biểu thức cần thiết thay vì mặc định toàn bộ state của entity.
-- **Ít object graph hơn:** tránh vô tình khởi tạo association.
-- **Rõ hợp đồng API:** DTO chỉ công bố field mà client được phép đọc.
-- **Dễ phân trang:** có thể trả về một hàng dữ liệu cho mỗi kết quả logic khi query được thiết kế đúng.
-- **Có thể dùng aggregate:** biểu diễn `COUNT`, `SUM`, `AVG` mà không phải tạo entity “báo cáo” giả.
-- **Không có dirty checking trên DTO:** sửa DTO không tự động thay đổi database.
+- **Less data:** select only required expressions instead of all entity state by default.
+- **Smaller object graph:** avoids accidentally initializing associations.
+- **Clear API contract:** the DTO exposes only fields the client is allowed to read.
+- **Easier pagination:** can return one row per logical result when the query is designed properly.
+- **Supports aggregates:** represents `COUNT`, `SUM`, `AVG` without creating fake "report" entities.
+- **No dirty checking on DTOs:** modifying a DTO does not automatically update the database.
 
-Projection **không mặc định nhanh hơn** trong mọi use case. Lợi ích thực tế phụ thuộc số field, query plan, kích thước kết quả, JOIN và chi phí mapping. Với những thao tác phải sửa entity, vẫn cần tải managed entity.
+Projections are **not automatically faster** in every use case. Actual gains depend on field count, query plans, result size, `JOIN`s, and mapping overhead. For operations that must mutate entities, loading managed entities is still necessary.
 
-### 4.2. DTO không phải entity managed
+### 4.2. A DTO Is Not a Managed Entity
 
 ```java
-ProductRow row = ...; // Nhận từ constructor projection.
+ProductRow row = ...; // Obtained from constructor projection.
 
-// Không có setter vì record immutable.
-// Nếu là class có setter, sửa DTO vẫn không làm Hibernate update Product.
+// No setters because records are immutable.
+// Even for a class with setters, modifying a DTO does not trigger Hibernate to update Product.
 ```
 
-Không gọi `em.persist(row)` hoặc `em.merge(row)` trừ khi đây thật sự là mapped entity (khi đó không còn là DTO thuần). Muốn cập nhật sản phẩm, hãy tải `Product` managed trong transaction, kiểm tra quyền/validation rồi thay state của entity.
+Do not call `em.persist(row)` or `em.merge(row)` unless it is truly a mapped entity (in which case it is no longer a pure DTO). To update a product, load the managed `Product` inside a transaction, run authorization/validation, and mutate the entity's state.
 
-### 4.3. DTO nên có tính bất biến và ngữ nghĩa rõ
+### 4.3. DTOs Should Be Immutable with Clear Semantics
 
-Java record phù hợp với read model ngắn. Class immutable cũng tốt khi cần constructor tùy chỉnh, validation hoặc logic trình bày. Tránh trả nguyên entity qua REST chỉ vì tiết kiệm một lớp DTO: điều đó có thể làm serializer truy cập lazy association, gây N+1, lộ field hoặc vòng lặp quan hệ hai chiều.
+Java records suit concise read models. Immutable classes also work well when custom constructors, validation, or presentation logic are needed. Avoid returning raw entities over REST just to save creating a DTO class: serializers may touch lazy associations, causing N+1 queries, field exposure, or bidirectional relationship cycles.
 
-## 5. Biểu thức constructor trong HQL/JPQL
+## 5. Constructor Expressions in HQL/JPQL
 
-### 5.1. Cú pháp `select new`
+### 5.1. `select new` Syntax
 
-JPQL hỗ trợ constructor expression theo cấu trúc:
+JPQL supports constructor expressions with this structure:
 
 ```hql
 select new com.example.catalog.ProductRow(
@@ -275,7 +275,7 @@ where p.active = true
 order by p.name, p.id
 ```
 
-Trong code:
+In code:
 
 ```java
 List<ProductRow> rows = em.createQuery(
@@ -293,15 +293,15 @@ List<ProductRow> rows = em.createQuery(
     .getResultList();
 ```
 
-Hibernate lấy các giá trị select từ result set và gọi constructor phù hợp của `ProductRow`. Với Java record, canonical constructor tương ứng với danh sách component.
+Hibernate reads the selected values from the result set and invokes the matching constructor of `ProductRow`. For a Java record, the canonical constructor matches the component list.
 
-### 5.2. Vì sao phải dùng tên lớp đầy đủ?
+### 5.2. Why Must the Fully Qualified Class Name Be Used?
 
-Trong JPQL constructor expression portable, sau `new` dùng fully qualified class name, ví dụ `com.example.catalog.ProductRow`. Điều này giúp provider xác định DTO khi parse query.
+In portable JPQL constructor expressions, `new` is followed by the fully qualified class name, such as `com.example.catalog.ProductRow`. This allows the provider to resolve the DTO when parsing the query.
 
-Một số phiên bản Hibernate hỗ trợ thêm cú pháp HQL-specific hoặc cơ chế result packaging tiện lợi, nhưng khi muốn query portable giữa các JPA provider, dùng cú pháp constructor đầy đủ.
+Some Hibernate versions support additional HQL-specific syntax or convenient result-packaging mechanisms, but when you want queries portable across JPA providers, use the fully qualified constructor syntax.
 
-### 5.3. Không cần `@Entity`, `@Table` hay `@Column` trên DTO
+### 5.3. No `@Entity`, `@Table`, or `@Column` Needed on the DTO
 
 ```java
 public record ProductRow(
@@ -309,7 +309,7 @@ public record ProductRow(
 ) {}
 ```
 
-Record này không cần mapping annotation. HQL tạo nó nhờ constructor có tham số tương ứng. Class có constructor public phù hợp cũng hoạt động:
+This record needs no mapping annotations. HQL instantiates it via the constructor with matching parameters. A class with an appropriate public constructor also works:
 
 ```java
 public final class ProductRowClass {
@@ -329,7 +329,7 @@ public final class ProductRowClass {
 }
 ```
 
-Constructor expression tương ứng:
+Corresponding constructor expression:
 
 ```hql
 select new com.example.catalog.ProductRowClass(
@@ -338,7 +338,7 @@ select new com.example.catalog.ProductRowClass(
 from Product p
 ```
 
-### 5.4. Thứ tự và kiểu tham số phải khớp
+### 5.4. Parameter Order and Types Must Match
 
 ```java
 public record ProductRow(
@@ -349,7 +349,7 @@ public record ProductRow(
 ) {}
 ```
 
-Query phải trả tham số theo đúng thứ tự: `Long`, `String`, `String`, `BigDecimal`. Nếu viết:
+The query must supply arguments in the exact order: `Long`, `String`, `String`, `BigDecimal`. If you write:
 
 ```hql
 select new com.example.catalog.ProductRow(
@@ -358,9 +358,9 @@ select new com.example.catalog.ProductRow(
 from Product p
 ```
 
-Hibernate không tìm được constructor phù hợp hoặc có thể gặp lỗi type/instantiation. Nếu hai tham số cùng kiểu `String` nhưng bị hoán đổi, constructor vẫn được gọi thành công và **dữ liệu sẽ sai nghĩa**. Vì vậy, thứ tự select là một phần của contract DTO.
+Hibernate cannot find a matching constructor or may fail with a type/instantiation error. If two parameters share type `String` and are swapped, the constructor still succeeds and **the data will have the wrong meaning**. Thus, select order is part of the DTO contract.
 
-### 5.5. Tên alias không thay thứ tự constructor
+### 5.5. Aliases Do Not Override Constructor Order
 
 ```hql
 select new com.example.catalog.ProductRow(
@@ -369,13 +369,13 @@ select new com.example.catalog.ProductRow(
 from Product p
 ```
 
-Trong constructor projection, mapping là **theo vị trí biểu thức và constructor argument**. Alias như `p.name as productName` không tự động gán dữ liệu vào field tên `productName` trên DTO.
+In a constructor projection, mapping is **by position of the expressions and constructor arguments**. An alias like `p.name as productName` does not automatically bind data to a DTO field named `productName`.
 
-Không nhầm constructor projection với JavaBean mapping qua setter.
+Do not confuse constructor projection with JavaBean setter-based mapping.
 
-### 5.6. Null và primitive fields
+### 5.6. Nulls and Primitive Fields
 
-Nếu cột nullable như `description` có thể null, dùng kiểu reference:
+If a nullable column such as `description` can be null, use reference types:
 
 ```java
 public record ProductDescriptionRow(
@@ -384,9 +384,9 @@ public record ProductDescriptionRow(
 ) {}
 ```
 
-Nếu constructor có tham số primitive `int`, `long` hoặc `boolean` mà kết quả có thể null, unboxing có thể thất bại. Với field nullable, dùng `Integer`/`Long`/`Boolean` hoặc cung cấp biểu thức `coalesce` có fallback phù hợp và cùng kiểu.
+If a constructor takes primitive parameters like `int`, `long`, or `boolean` and the result can be null, unboxing can fail. For nullable fields, use `Integer`/`Long`/`Boolean` or provide a `coalesce` expression with an appropriate fallback of the same type.
 
-Ví dụ:
+Example:
 
 ```hql
 select new com.example.catalog.ProductDescriptionRow(
@@ -396,7 +396,7 @@ select new com.example.catalog.ProductDescriptionRow(
 from Product p
 ```
 
-### 5.7. Constructor projection có thể chứa biểu thức, không chỉ field
+### 5.7. Constructor Projections Can Contain Expressions, Not Just Fields
 
 ```hql
 select new com.example.catalog.ProductLabel(
@@ -407,11 +407,11 @@ select new com.example.catalog.ProductLabel(
 from Product p
 ```
 
-DTO có thể chứa giá trị tính toán. Kiểu của biểu thức phải khớp với constructor. Khi dùng function đặc thù database, kiểm tra tính portable của HQL/JPQL và SQL dialect.
+DTOs can hold computed values. Expression types must match the constructor. When using database-specific functions, check HQL/JPQL and SQL dialect portability.
 
-## 6. Constructor expression với JOIN
+## 6. Constructor Expressions with JOIN
 
-Một trang cần thông tin sản phẩm và tên category. Không nhất thiết phải tải cả `Category` entity:
+A page needs product information and category name. It is not necessary to load the entire `Category` entity:
 
 ```java
 public record ProductCatalogRow(
@@ -439,9 +439,9 @@ where p.active = true
 order by p.name, p.id
 ```
 
-`LEFT JOIN` giữ cả sản phẩm không có category; khi đó `categoryName` là null.
+`LEFT JOIN` preserves products without a category; in that case `categoryName` is null.
 
-SQL minh họa:
+Illustrative SQL:
 
 ```sql
 SELECT p.id, p.sku, p.name, c.name, p.price
@@ -451,23 +451,23 @@ WHERE p.active = true
 ORDER BY p.name, p.id;
 ```
 
-DTO projection này thường không cần hydrate `Category` entity chỉ để lấy `c.name`. Đồng thời cũng không cần gọi `product.getCategory().getName()` trong vòng lặp, nhờ đó tránh mẫu lazy N+1 cho use case tương ứng.
+This DTO projection avoids hydrating `Category` entities just to read `c.name`. It also avoids calling `product.getCategory().getName()` in a loop, eliminating the lazy N+1 pattern for that use case.
 
-### 6.1. JOIN thường khác JOIN FETCH
+### 6.1. Regular JOIN Differs from JOIN FETCH
 
-Dùng:
+Use:
 
 ```hql
 left join p.category c
 ```
 
-khi chỉ cần select cột từ association trong DTO. **Không cần `join fetch`**, vì constructor projection không trả entity owner để Hibernate hydrate association theo cách fetch join. Viết `join fetch` trong query select thuần DTO có thể không hợp lệ hoặc dẫn đến lỗi về owner không nằm trong select list.
+when you only need to select columns from the association in a DTO. **There is no need for `join fetch`**, because a constructor projection does not return the owning entity for Hibernate to hydrate the association onto. Writing `join fetch` in a pure DTO select query may be invalid or cause an error because the owner is not in the select list.
 
-`JOIN` để tham chiếu dữ liệu liên quan; `JOIN FETCH` để tải association của entity đang được trả về. Chúng giải quyết nhu cầu khác nhau.
+`JOIN` references related data; `JOIN FETCH` initializes an association of a returned entity. They solve different needs.
 
-### 6.2. JOIN tới collection có thể nhân dòng
+### 6.2. Joining a Collection Can Multiply Rows
 
-Nếu Department có nhiều Employee:
+If `Department` has many `Employee` records:
 
 ```hql
 select new com.example.reporting.DepartmentEmployeeRow(
@@ -477,24 +477,24 @@ from Department d
 join d.employees e
 ```
 
-Một Department có 10 Employee tạo **10 DTO rows**. Đây không phải lỗi Hibernate: query yêu cầu một hàng cho mỗi cặp Department–Employee.
+A `Department` with 10 `Employee` records produces **10 DTO rows**. This is not a Hibernate bug: the query requests one row per Department–Employee pair.
 
-Nếu mục tiêu là **một DTO cho mỗi Department**, cần chọn một cách:
+If the goal is **one DTO per Department**, choose one of these approaches:
 
-- Aggregate `count(e)` và `group by`.
-- Chỉ chọn parent data và truy vấn child riêng.
-- Dựng nested DTO từ hai query được nhóm trong ứng dụng.
-- Phân trang parent rồi tải association theo parent IDs.
+- Aggregate with `count(e)` and `group by`.
+- Select only parent data and query children separately.
+- Build nested DTOs from two queries grouped in the application.
+- Paginate parents first, then load associations by parent IDs.
 
-Không dùng `distinct` như một cách chung để “gộp” mười Employee khác nhau vào một DTO có collection. `DISTINCT` chỉ loại các hàng có select values giống nhau; nó không xây nested list giúp bạn.
+Do not use `distinct` as a general way to "collapse" ten different employees into a single DTO with a collection. `DISTINCT` only removes rows with identical selected values; it does not build nested lists for you.
 
 
 
-## 7. DTO projection với aggregate và GROUP BY
+## 7. DTO Projections with Aggregates and GROUP BY
 
-Báo cáo thường cần tổng, trung bình hoặc đếm thay vì entity đầy đủ.
+Reports often need sums, averages, or counts rather than full entities.
 
-### 7.1. Một hàng cho mỗi phòng ban
+### 7.1. One Row per Department
 
 DTO:
 
@@ -522,25 +522,25 @@ group by d.id, d.name
 order by d.name, d.id
 ```
 
-`LEFT JOIN` giữ cả Department không có Employee; `count(e.id)` của nhóm đó là 0. Không dùng `count(*)` bừa bãi với left join nếu mục tiêu là số child, vì dòng left join có thể vẫn tồn tại dù child là null.
+`LEFT JOIN` keeps departments with no employees; `count(e.id)` for that group is 0. Do not use `count(*)` indiscriminately with a left join if the goal is the child count, because the left-joined row still exists even when the child is null.
 
-Trong JPA/HQL, `count(...)` thường có kết quả Java kiểu `Long`; vì vậy DTO dùng `Long employeeCount` là cách diễn đạt rõ kiểu.
+In JPA/HQL, `count(...)` normally produces a Java `Long` result; hence using `Long employeeCount` in the DTO expresses the type cleanly.
 
-### 7.2. Kết quả của các aggregate khác
+### 7.2. Results of Other Aggregates
 
-| Biểu thức | Kiểu Java thường gặp | Chú ý |
+| Expression | Typical Java type | Notes |
 |---|---|---|
-| `count(e.id)` | `Long` | 0 khi nhóm không có giá trị non-null |
-| `sum(e.salary)` | Phụ thuộc kiểu của expression, thường `BigDecimal` nếu salary là BigDecimal | Có thể null khi không có giá trị để cộng |
-| `avg(e.salary)` | Thường `Double` theo quy tắc JPQL | Có thể null khi không có giá trị |
-| `min(e.salary)` | Theo kiểu biểu thức | Có thể null |
-| `max(e.salary)` | Theo kiểu biểu thức | Có thể null |
+| `count(e.id)` | `Long` | 0 when the group has no non-null values |
+| `sum(e.salary)` | Depends on expression type, e.g., `BigDecimal` if salary is `BigDecimal` | Can be null when there are no values to sum |
+| `avg(e.salary)` | Usually `Double` per JPQL rules | Can be null when there are no values |
+| `min(e.salary)` | Matches expression type | Can be null |
+| `max(e.salary)` | Matches expression type | Can be null |
 
-Nếu aggregate có thể null, không dùng primitive trong DTO trừ khi bạn đã xử lý null bằng `coalesce` và xác nhận kiểu biểu thức.
+If an aggregate can be null, do not use primitives in the DTO unless you handle nulls via `coalesce` and verify the expression type.
 
-### 7.3. Nhiều JOIN collection tạo count sai
+### 7.3. Multiple Collection Joins Produce Wrong Counts
 
-Giả sử Department có hai collection: Employee và Project. Query:
+Suppose `Department` has two collections: `Employee` and `Project`. Query:
 
 ```hql
 select d.id, count(e.id), count(p.id)
@@ -550,28 +550,28 @@ left join d.projects p
 group by d.id
 ```
 
-Nếu Department có 5 Employee và 3 Project, JOIN có thể tạo 15 dòng, khiến `count(e.id)` và `count(p.id)` bị nhân. Trong một số use case có thể dùng `count(distinct e.id)` và `count(distinct p.id)`; với dữ liệu lớn, tách aggregate subquery hoặc nhiều query có thể hiệu quả hơn.
+If a `Department` has 5 employees and 3 projects, the joins can produce 15 rows, multiplying both `count(e.id)` and `count(p.id)`. In some use cases `count(distinct e.id)` and `count(distinct p.id)` can be used; for large datasets, splitting into aggregate subqueries or separate queries can be more efficient.
 
-Projection không tự loại bỏ vấn đề nhân dòng do SQL JOIN. Cần hiểu cardinality.
+Projections do not automatically eliminate row multiplication caused by SQL `JOIN`s. Understanding cardinality is essential.
 
-## 8. Tuple là gì?
+## 8. What Is Tuple?
 
-`jakarta.persistence.Tuple` biểu diễn một **row gồm nhiều phần tử có kiểu**. Khác với `Object[]`, Tuple cho phép truy cập phần tử bằng alias, vị trí hoặc `TupleElement<?>`.
+`jakarta.persistence.Tuple` represents a **row of multiple typed elements**. Unlike `Object[]`, `Tuple` lets you access elements by alias, position, or `TupleElement<?>`.
 
-Các API thường dùng:
+Common APIs:
 
-- `tuple.get("alias")`: lấy giá trị theo alias, trả `Object`.
-- `tuple.get("alias", Long.class)`: lấy theo alias và kiểu mong đợi.
-- `tuple.get(0)`: lấy phần tử đầu tiên theo index **0-based**.
-- `tuple.get(0, Long.class)`: lấy theo index và kiểu.
-- `tuple.getElements()`: liệt kê metadata phần tử, alias và Java type.
-- `tuple.toArray()`: lấy các giá trị dưới dạng `Object[]`.
+- `tuple.get("alias")`: retrieves the value by alias, returning `Object`.
+- `tuple.get("alias", Long.class)`: retrieves by alias and expected type.
+- `tuple.get(0)`: retrieves the first element by **0-based** index.
+- `tuple.get(0, Long.class)`: retrieves by index and type.
+- `tuple.getElements()`: lists element metadata, aliases, and Java types.
+- `tuple.toArray()`: returns values as an `Object[]`.
 
-**Lưu ý:** index của `Tuple.get(int)` bắt đầu từ 0, khác positional query parameter `?1` bắt đầu từ 1.
+**Note:** `Tuple.get(int)` indexes start at 0, unlike positional query parameters `?1` which start at 1.
 
-## 9. Truy vấn Tuple bằng HQL
+## 9. Querying Tuple with HQL
 
-Hibernate hỗ trợ chọn kết quả `Tuple.class` từ query HQL có nhiều biểu thức:
+Hibernate supports selecting `Tuple.class` as the result type for HQL queries with multiple expressions:
 
 ```java
 import jakarta.persistence.Tuple;
@@ -604,29 +604,29 @@ for (Tuple row : rows) {
 }
 ```
 
-HQL là query do Hibernate xử lý nên kiểu kết quả `Tuple.class` này được hỗ trợ trong Hibernate hiện đại. Nếu cần một đường đi portable về mặt Jakarta Persistence cho Tuple, **Criteria API với `CriteriaQuery<Tuple>`** là lựa chọn tiêu chuẩn rõ ràng.
+HQL is processed by Hibernate, so `Tuple.class` as a result type is supported in modern Hibernate. If you need a Jakarta Persistence portable path for `Tuple`, the **Criteria API with `CriteriaQuery<Tuple>`** is the clear standard choice.
 
-### 9.1. Alias đến từ SELECT, không tự sinh từ tên property
+### 9.1. Aliases Come from SELECT, Not Automatically from Property Names
 
-Trong query:
+In the query:
 
 ```hql
 select p.id as productId, p.name as productName
 from Product p
 ```
 
-bạn có thể đọc:
+you can read:
 
 ```java
 row.get("productId", Long.class);
 row.get("productName", String.class);
 ```
 
-Không nên giả định alias `productName` tồn tại nếu query chỉ viết `select p.name` mà không `as productName`. Hành vi alias tự tạo có thể khác theo provider và truy vấn.
+Do not assume an alias `productName` exists if the query only says `select p.name` without `as productName`. Auto-generated alias behavior can vary by provider and query.
 
-**Nguyên tắc:** nếu muốn dùng Tuple theo tên, đặt alias tường minh và duy nhất cho mỗi expression.
+**Rule:** if you want to access `Tuple` elements by name, give each expression an explicit, unique alias.
 
-### 9.2. Truy xuất Tuple theo index
+### 9.2. Accessing Tuple by Index
 
 ```java
 Tuple row = rows.get(0);
@@ -637,9 +637,9 @@ String name = row.get(2, String.class);
 BigDecimal price = row.get(3, BigDecimal.class);
 ```
 
-Vị trí 0, 1, 2, 3 tương ứng thứ tự biểu thức trong SELECT. Nếu đổi thứ tự select, code theo index phải đổi theo. Khi có alias ổn định, đọc theo alias thường dễ bảo trì hơn.
+Positions 0, 1, 2, 3 correspond to the order of expressions in `SELECT`. Changing the select order requires updating index-based code. When stable aliases exist, reading by alias is usually easier to maintain.
 
-### 9.3. Tìm hiểu metadata phần tử Tuple
+### 9.3. Inspecting Tuple Element Metadata
 
 ```java
 for (TupleElement<?> element : row.getElements()) {
@@ -651,20 +651,20 @@ for (TupleElement<?> element : row.getElements()) {
 }
 ```
 
-`TupleElement` có thể cung cấp alias null nếu query không đặt alias rõ. Metadata hữu ích cho mapping linh hoạt, debug hoặc framework tạo báo cáo, nhưng không nên dùng `getJavaType()` để né trách nhiệm thiết kế contract kiểu của DTO.
+`TupleElement` may return a null alias if the query did not set one explicitly. Metadata is useful for flexible mapping, debugging, or reporting frameworks, but do not use `getJavaType()` to avoid designing a proper DTO type contract.
 
-### 9.4. Tuple truy cập sai alias hoặc sai type
+### 9.4. Accessing Tuple with Wrong Alias or Wrong Type
 
 ```java
 row.get("wrongAlias");
 row.get("productId", String.class);
 ```
 
-Các lời gọi này có thể ném `IllegalArgumentException` nếu alias không tồn tại hoặc giá trị không thể gán vào type yêu cầu. Không “chữa” bằng cách ép mọi giá trị qua `String.valueOf` nếu business cần một `Long` hay `BigDecimal` thực sự.
+These calls can throw `IllegalArgumentException` if the alias does not exist or the value is not assignable to the requested type. Do not "fix" this by coercing everything via `String.valueOf` when the business expects a real `Long` or `BigDecimal`.
 
-### 9.5. Null trong Tuple
+### 9.5. Nulls in Tuple
 
-Nếu `LEFT JOIN` không có association:
+If a `LEFT JOIN` has no matching association:
 
 ```hql
 select p.id as id, c.name as categoryName
@@ -672,22 +672,22 @@ from Product p
 left join p.category c
 ```
 
-thì `row.get("categoryName", String.class)` có thể trả null. Vì vậy DTO tương ứng nên cho phép null hoặc xử lý fallback rõ:
+then `row.get("categoryName", String.class)` can return `null`. Thus the corresponding DTO should allow `null` or handle an explicit fallback:
 
 ```java
 String categoryName =
         row.get("categoryName", String.class);
 
 String label = categoryName == null
-        ? "Chưa phân loại"
+        ? "Uncategorized"
         : categoryName;
 ```
 
-Không coi null trong Tuple là lỗi mapping mặc định; trước tiên xét semantics của LEFT JOIN và dữ liệu.
+Do not treat `null` in a `Tuple` as a mapping bug by default; check `LEFT JOIN` semantics and data first.
 
-## 10. Tuple bằng Jakarta Persistence Criteria API
+## 10. Tuple via the Jakarta Persistence Criteria API
 
-Criteria API cho phép tạo tuple query theo cách portable. Ví dụ:
+The Criteria API lets you build tuple queries in a portable way. Example:
 
 ```java
 import jakarta.persistence.Tuple;
@@ -712,7 +712,7 @@ cq.orderBy(
 List<Tuple> tuples = em.createQuery(cq).getResultList();
 ```
 
-Truy xuất:
+Reading results:
 
 ```java
 for (Tuple tuple : tuples) {
@@ -722,9 +722,9 @@ for (Tuple tuple : tuples) {
 }
 ```
 
-Với Criteria API, các alias nằm trên các `Selection` và có thể tái sử dụng trong mapping. Nếu một multiselect có alias trùng nhau, query có thể bị từ chối vì ambiguous alias; đặt tên duy nhất cho từng phần tử.
+With the Criteria API, aliases live on `Selection` objects and can be reused during mapping. If a `multiselect` has duplicate aliases, the query may be rejected as ambiguous; give each element a unique name.
 
-### 10.1. Tạo Tuple cho JOIN
+### 10.1. Building a Tuple for JOIN
 
 ```java
 CriteriaBuilder cb = em.getCriteriaBuilder();
@@ -743,11 +743,11 @@ cq.multiselect(
 List<Tuple> tuples = em.createQuery(cq).getResultList();
 ```
 
-`JoinType.LEFT` giữ các Product chưa gắn Category. `categoryName` khi đó có thể null.
+`JoinType.LEFT` retains `Product` rows without a `Category`. `categoryName` may then be null.
 
-### 10.2. Criteria constructor query cũng được hỗ trợ
+### 10.2. Criteria Constructor Queries Are Also Supported
 
-Nếu muốn DTO trực tiếp từ Criteria API, có thể dùng `cb.construct`:
+If you want DTOs directly from the Criteria API, use `cb.construct`:
 
 ```java
 CriteriaBuilder cb = em.getCriteriaBuilder();
@@ -766,11 +766,11 @@ cq.select(cb.construct(
 List<ProductRow> rows = em.createQuery(cq).getResultList();
 ```
 
-Như HQL `select new`, thứ tự và kiểu của constructor arguments phải khớp DTO. Nếu query có nhiều predicate tùy chọn, Criteria giúp xây cả phần WHERE và SELECT mà không nối nhiều mảnh HQL string.
+As with HQL `select new`, the order and types of constructor arguments must match the DTO. When a query has many optional predicates, Criteria helps construct both `WHERE` and `SELECT` without concatenating HQL string fragments.
 
-## 11. Chuyển Tuple sang DTO thủ công
+## 11. Converting Tuple to DTO Manually
 
-Khi shape của truy vấn cố định, có thể map Tuple sang DTO:
+When a query's shape is fixed, you can map `Tuple` to DTO:
 
 ```java
 public record ProductRow(
@@ -805,18 +805,18 @@ List<ProductRow> rows = tuples.stream()
         .toList();
 ```
 
-Điểm mạnh của cách này là mọi phép mapping được viết tường minh, dễ đặt fallback/null handling. Điểm yếu là có một bước map bổ sung và alias string dễ sai nếu được lặp ở nhiều nơi.
+The strength of this approach is that every mapping rule is explicit, making fallbacks and null handling easy to write. The downside is an extra mapping step and alias strings that can be mistyped if repeated across multiple places.
 
-### 11.1. Đặt alias trong hằng số nếu được dùng nhiều lần
+### 11.1. Put Aliases in Constants When Reused Frequently
 
 ```java
 private static final String ALIAS_PRODUCT_ID = "productId";
 private static final String ALIAS_NAME = "name";
 ```
 
-Không bắt buộc biến mọi alias thành constant, nhưng với nhiều query/mapper cùng contract, nên giảm việc copy-paste string tùy tiện.
+You do not have to turn every alias into a constant, but when multiple queries and mappers share a contract, avoid arbitrary string copy-pasting.
 
-### 11.2. Ánh xạ sang Map nếu thật sự cần shape động
+### 11.2. Mapping to a Map Only If Dynamic Shape Is Truly Needed
 
 ```java
 Map<String, Object> values = new LinkedHashMap<>();
@@ -832,19 +832,19 @@ for (TupleElement<?> element : tuple.getElements()) {
 }
 ```
 
-`Map<String,Object>` có ích cho báo cáo động hoặc framework, nhưng không thay thế DTO có kiểu rõ cho business API ổn định. Client của map phải tự xử lý cast, null và schema.
+`Map<String, Object>` is useful for dynamic reports or frameworks, but it does not replace strongly typed DTOs for stable business APIs. Clients of a map must handle casts, nulls, and schema expectations themselves.
 
-### 11.3. Tránh mapping “mù” bằng reflection
+### 11.3. Avoid "Blind" Reflection Mapping
 
-Việc suy đoán setter từ alias, bỏ qua lỗi type hoặc mapping bằng reflection không kiểm soát có thể che giấu lỗi schema. Nếu quyết định dùng generic mapper, cần quy ước alias, xử lý null, coercion, exception và kiểm thử contract. Với endpoint quan trọng, constructor DTO tường minh thường dễ kiểm soát hơn.
+Guessing setters from aliases, ignoring type errors, or using uncontrolled reflection mapping can hide schema errors. If you decide to use a generic mapper, define alias conventions, null handling, coercion, exceptions, and contract tests. For critical endpoints, explicit DTO constructors are usually easier to control.
 
 
 
-## 12. Hibernate-specific result transformation
+## 12. Hibernate-Specific Result Transformation
 
-Hibernate cung cấp cơ chế biến đổi row khi query được thực thi, hữu ích khi không muốn viết `stream().map(...)` ở từng nơi. Trong Hibernate 6, một API tiêu biểu là `TupleTransformer` qua `setTupleTransformer` trên Hibernate query.
+Hibernate provides row-level transformation when executing a query, useful when you want to avoid writing `stream().map(...)` everywhere. In Hibernate 6, a typical API is `TupleTransformer` via `setTupleTransformer` on a Hibernate query.
 
-### 12.1. Biến Object[]/alias thành DTO
+### 12.1. Converting Object[]/Aliases into a DTO
 
 ```java
 import org.hibernate.query.Query;
@@ -882,30 +882,30 @@ query.setTupleTransformer((tuple, aliases) -> {
 List<ProductRow> rows = query.getResultList();
 ```
 
-Đây là ý tưởng row transformer; **không phải API portable JPQL**. Trong ứng dụng thật, Hibernate query phải được tạo với result type tương thích với cách transformer trả DTO; nếu API/version đang dùng suy luận kiểu quá chặt, có thể tạo query dạng `Query<?>` và đặt transformer với generic result type theo chữ ký của phiên bản. Không giả định đoạn minh họa chạy trên mọi dòng Hibernate 6 nếu type signature đã thay đổi.
+This illustrates the row-transformer idea; it is **not a portable JPQL API**. In real applications, the Hibernate query must be created with a result type compatible with what the transformer returns; if your API/version enforces strict type inference, you can create a `Query<?>` and attach a transformer with the generic result type matching your version's signature. Do not assume this snippet runs unchanged across every Hibernate 6 release if method signatures differ.
 
-Alias array phản ánh các selection của query. Đừng giả định mọi alias luôn non-null hoặc duy nhất nếu bạn không khai báo `as` rõ.
+The alias array reflects the query's selections. Do not assume all aliases are non-null or unique unless you declare `as` explicitly.
 
-### 12.2. Phân biệt row transformation và list transformation
+### 12.2. Distinguishing Row Transformation and List Transformation
 
-- **TupleTransformer**: biến đổi **mỗi hàng** từ giá trị + alias thành kết quả mong muốn.
-- **ResultListTransformer**: có thể xử lý **cả danh sách** sau khi lấy các row, chẳng hạn tổ chức một hình dạng kết quả đặc biệt.
+- **TupleTransformer**: transforms **each row** from values + aliases into the desired result.
+- **ResultListTransformer**: can process the **entire list** after fetching rows, such as organizing a special result shape.
 
-List transformer không phải cách mặc định để sửa pagination sai do join collection. Phân trang phải được thiết kế ở cấp query/database trước khi group kết quả, nếu không có thể tạo trang sai kích thước hoặc bỏ sót parent.
+A list transformer is not a default fix for broken pagination caused by collection joins. Pagination must be designed at the query/database level before grouping results; otherwise, pages can have wrong sizes or drop parents.
 
-### 12.3. Khi nào nên dùng transformer?
+### 12.3. When Should Transformers Be Used?
 
-Hợp lý khi:
+Reasonable when:
 
-- Có một lớp repository dùng Hibernate API trực tiếp.
-- Shape SELECT linh hoạt nhưng vẫn muốn tạo DTO có kiểu.
-- Cần chuyển đổi kết quả legacy mà không thể thay nhiều câu HQL một lúc.
+- A repository layer uses Hibernate APIs directly.
+- The `SELECT` shape is flexible while still producing typed DTOs.
+- Legacy query results must be transformed without rewriting many HQL queries at once.
 
-Không nên dùng transformer chỉ để tránh viết `select new` cho một DTO đơn giản. Nó tăng coupling với Hibernate và tạo thêm code để quản lý index/type/alias.
+Do not use a transformer solely to avoid writing `select new` for a simple DTO. It increases coupling to Hibernate and adds code to manage indexes, types, and aliases.
 
-## 13. HQL-specific dynamic instantiation
+## 13. HQL-Specific Dynamic Instantiation
 
-Ngoài constructor expression chuẩn JPQL, một số phiên bản Hibernate hỗ trợ kết quả dạng cấu trúc động như `new list(...)` hoặc `new map(...)` trong HQL. Ví dụ minh họa cú pháp Hibernate-specific:
+Beyond standard JPQL constructor expressions, some Hibernate versions support dynamic result structures like `new list(...)` or `new map(...)` in HQL. Example of Hibernate-specific syntax:
 
 ```hql
 select new map(
@@ -916,35 +916,35 @@ select new map(
 from Product p
 ```
 
-Dạng kết quả này là extension của HQL, **không phải JPQL portable**. Kiểu của map value thường là Object, nên ứng dụng phải cast hoặc chuyển tiếp sang DTO.
+This result form is an HQL extension, **not portable JPQL**. Map value types are typically `Object`, so the application must cast or convert them into a DTO.
 
-Với API ổn định, ưu tiên DTO record hoặc class có constructor. Chỉ dùng dynamic instantiation dạng map/list khi có lý do cụ thể và đã xác nhận cú pháp với phiên bản Hibernate của dự án.
+For stable APIs, prefer DTO records or classes with constructors. Only use dynamic `map`/`list` instantiation for specific reasons after verifying the syntax against your project's Hibernate version.
 
-## 14. Constructor projection so với Tuple: chọn thế nào?
+## 14. Constructor Projection vs. Tuple: How to Choose?
 
-| Tiêu chí | Constructor DTO | Tuple |
+| Criterion | Constructor DTO | Tuple |
 |---|---|---|
-| Kiểu kết quả | DTO/record cụ thể | `Tuple` chứa nhiều phần tử |
-| Cách lấy field | Getter/record accessor | Alias, index hoặc TupleElement |
-| Mapping | Trong query qua `select new` | Bằng application hoặc framework |
-| Kiểm tra kiểu | Phải tìm constructor phù hợp | Cast/type-check khi `get(...)` |
-| Đổi thứ tự SELECT | Có thể ảnh hưởng constructor | Alias rõ có thể giảm lệ thuộc thứ tự |
-| Đổi alias | Ít ảnh hưởng khi chỉ constructor | Ảnh hưởng code dùng `get("alias")` |
-| Portability | JPQL constructor expression chuẩn | Criteria Tuple chuẩn; HQL Tuple qua Hibernate |
-| Dữ liệu cố định cho API | Rất phù hợp | Có thể dư linh hoạt |
-| Shape báo cáo động | Ít linh hoạt | Phù hợp hơn |
-| Nested collection DTO | Không tự tạo nested list | Cũng không tự tạo nested list |
-| Tương tác persistence context | DTO không managed | Tuple không managed; phần tử có thể chứa entity |
-| Chi phí code | Constructor + HQL | Alias + mapping/getter/cast |
+| Result type | Concrete DTO/record | `Tuple` containing multiple elements |
+| Field access | Getter/record accessor | Alias, index, or `TupleElement` |
+| Mapping | Inside query via `select new` | In application or framework |
+| Type checking | Must find matching constructor | Cast/type-check on `get(...)` |
+| Reordering SELECT | Can break constructor | Explicit aliases reduce order coupling |
+| Renaming alias | Little effect if constructor-only | Affects `get("alias")` code |
+| Portability | Standard JPQL constructor expression | Standard Criteria `Tuple`; HQL `Tuple` via Hibernate |
+| Fixed API shape | Very well suited | May be unnecessarily flexible |
+| Dynamic report shape | Less flexible | Better suited |
+| Nested collection DTO | Does not build nested lists automatically | Also does not build nested lists automatically |
+| Persistence context interaction | DTO is not managed | Tuple is not managed; elements may hold entities |
+| Code cost | Constructor + HQL | Aliases + mapping/getters/casts |
 
-**Khuyến nghị theo use case:** với màn hình danh sách có contract ổn định, dùng constructor DTO/record. Với báo cáo động, lựa chọn cột linh hoạt hoặc tích hợp framework cần metadata của từng selection, dùng Tuple. Nếu cần cập nhật domain entity, tải entity managed thay vì DTO.
+**Recommendation by use case:** for listing screens with fixed contracts, use constructor DTOs/records. For dynamic reports, flexible column selection, or frameworks needing per-selection metadata, use `Tuple`. If you need to update domain entities, load managed entities rather than DTOs.
 
-## 15. Phân trang kết quả DTO
+## 15. Paginating DTO Results
 
-HQL/JPQL không cần cú pháp `LIMIT` phụ thuộc database để phân trang: thường dùng API query:
+HQL/JPQL does not require database-specific `LIMIT` syntax for pagination; it typically uses the query API:
 
 ```java
-int pageIndex = 2; // Trang thứ ba, index bắt đầu từ 0.
+int pageIndex = 2; // Third page, 0-based index.
 int pageSize = 20;
 
 List<ProductRow> rows = em.createQuery(
@@ -963,14 +963,14 @@ List<ProductRow> rows = em.createQuery(
     .getResultList();
 ```
 
-- `setFirstResult(offset)` nhận offset **0-based**.
-- `setMaxResults(pageSize)` giới hạn số hàng kết quả trả về.
-- Phải có `ORDER BY` ổn định nếu cần phân trang nhất quán.
-- Thêm khóa phụ duy nhất như `p.id` nếu nhiều sản phẩm có cùng tên.
+- `setFirstResult(offset)` takes a **0-based** offset.
+- `setMaxResults(pageSize)` limits the number of returned rows.
+- A stable `ORDER BY` is required for consistent pagination.
+- Add a unique tie-breaker such as `p.id` when multiple products can share the same name.
 
-Nếu chỉ `order by p.name`, những hàng có name giống nhau có thể xuất hiện theo thứ tự không xác định giữa các lần query, làm bản ghi lặp hoặc bị bỏ qua giữa các trang.
+With only `order by p.name`, rows with identical names can appear in non-deterministic order across runs, causing duplicates or skipped records between pages.
 
-### 15.1. Xây một page object có count
+### 15.1. Building a Page Object with a Count
 
 DTO:
 
@@ -983,7 +983,7 @@ public record PageResult<T>(
 ) {}
 ```
 
-Count query độc lập:
+Independent count query:
 
 ```java
 Long total = em.createQuery(
@@ -998,7 +998,7 @@ Long total = em.createQuery(
     .getSingleResult();
 ```
 
-Data query phải có cùng logic lọc:
+The data query must share the same filtering logic:
 
 ```java
 List<ProductRow> rows = em.createQuery(
@@ -1021,11 +1021,11 @@ PageResult<ProductRow> result =
         new PageResult<>(rows, total, pageIndex, pageSize);
 ```
 
-Count query không cần `ORDER BY` hoặc constructor projection. Khi data query có JOIN/GROUP BY/DISTINCT, không được máy móc thay SELECT bằng `count(p.id)` mà chưa xét số hàng logic.
+The count query does not need `ORDER BY` or constructor projection. When the data query includes `JOIN`/`GROUP BY`/`DISTINCT`, do not mechanically replace `SELECT` with `count(p.id)` without verifying the logical row count.
 
-### 15.2. Phân trang DTO cùng to-one JOIN
+### 15.2. Paginating DTOs with a To-One JOIN
 
-Ví dụ:
+Example:
 
 ```hql
 select new com.example.catalog.ProductCatalogRow(
@@ -1036,11 +1036,11 @@ left join p.category c
 order by p.name, p.id
 ```
 
-Một Product thường khớp tối đa một Category nên LEFT JOIN to-one không làm tăng số hàng Product. Việc phân trang trực tiếp trên DTO rows thường tương đối rõ ràng.
+A `Product` normally matches at most one `Category`, so a to-one `LEFT JOIN` does not multiply `Product` rows. Direct pagination on these DTO rows is usually straightforward.
 
-### 15.3. Phân trang JOIN to-many
+### 15.3. Paginating a To-Many JOIN
 
-Ví dụ:
+Example:
 
 ```hql
 select new com.example.reporting.DepartmentEmployeeRow(
@@ -1051,9 +1051,9 @@ join d.employees e
 order by d.id, e.id
 ```
 
-Một Department có nhiều Employee, nên pagination ở đây là trên **cặp Department–Employee**, không phải trên số Department. Nếu UI muốn “20 Department một trang, mỗi Department kèm Employee”, không thể mặc định `setMaxResults(20)` là 20 Department.
+A `Department` has multiple `Employee` records, so pagination here operates over **Department–Employee pairs**, not the number of `Department` entities. If the UI wants "20 Departments per page, each with its Employees", you cannot assume `setMaxResults(20)` yields 20 Departments.
 
-Có thể phân trang parent IDs trước rồi tải child theo tập ID đó:
+You can paginate parent IDs first and then load children for that ID set:
 
 ```java
 List<Long> departmentIds = em.createQuery(
@@ -1069,13 +1069,13 @@ List<Long> departmentIds = em.createQuery(
     .getResultList();
 ```
 
-Sau đó chạy query thứ hai cho các Department và Employee liên quan (tránh query IN nếu ID list rỗng). Gom các row theo department ID trong Java. `IN :ids` không đảm bảo giữ thứ tự của input, nên khôi phục thứ tự theo danh sách IDs hoặc đặt ORDER BY rõ.
+Then run a second query for the relevant `Department` and `Employee` rows (skipping the `IN` query if the ID list is empty). Group rows by department ID in Java. `IN :ids` does not guarantee preserving the input order, so restore the order from the ID list or specify an explicit `ORDER BY`.
 
-Đặc biệt không dùng collection `JOIN FETCH` cùng pagination một cách tùy tiện; Hibernate có thể phải phân trang trong bộ nhớ hoặc cảnh báo/fail tùy cấu hình.
+In particular, never combine collection `JOIN FETCH` with pagination arbitrarily; Hibernate may fall back to in-memory pagination, warn, or fail depending on configuration.
 
-### 15.4. Phân trang aggregate/grouped DTO
+### 15.4. Paginating Aggregate/Grouped DTOs
 
-Với `DepartmentSummary`:
+With `DepartmentSummary`:
 
 ```hql
 select new com.example.reporting.DepartmentSummary(
@@ -1087,20 +1087,20 @@ group by d.id, d.name
 order by d.name, d.id
 ```
 
-Nếu mỗi Department tạo đúng một nhóm, pagination có thể áp dụng trên các nhóm đó. Tuy nhiên count query nên đếm **số Department thỏa filter**, không đếm tổng số Employee:
+If each `Department` produces exactly one group, pagination can apply to those groups. However, the count query should count **the number of matching Departments**, not the total number of Employees:
 
 ```hql
 select count(d.id)
 from Department d
 ```
 
-Nếu có HAVING, bộ lọc phụ thuộc aggregate hoặc nhiều JOIN làm nhân dòng, cách đếm số nhóm phải phản ánh đúng logic của data query. Có thể cần query riêng, count distinct, subquery hoặc thiết kế báo cáo lại. Đoạn count đơn giản chỉ đúng cho trường hợp mỗi Department là một nhóm và cùng filter.
+If there is a `HAVING` clause, aggregate-dependent filters, or multiple `JOIN`s multiplying rows, the group count must mirror the data query's logic. That may require a distinct count, subquery, or report redesign. The simple count above only works when each `Department` forms one group under the same filter.
 
-### 15.5. Offset pagination có giới hạn
+### 15.5. Limitations of Offset Pagination
 
-Khi offset lớn, database vẫn có thể phải bỏ qua nhiều hàng; khi dữ liệu thay đổi giữa các lần lấy trang, có thể xuất hiện duplicate/missing rows dù đã ORDER BY ổn định. Với luồng dữ liệu lớn, cân nhắc **keyset/seek pagination** theo tuple khóa sắp xếp, chẳng hạn `(name, id)`, và sử dụng điều kiện tiếp tục từ hàng cuối.
+When the offset is large, the database may still have to skip many rows; when data changes between page fetches, duplicate or missing rows can occur despite a stable `ORDER BY`. For large data streams, consider **keyset/seek pagination** using the sort-key tuple, such as `(name, id)`, and continuing from the last row.
 
-Ví dụ ý tưởng:
+Conceptual example:
 
 ```hql
 from Product p
@@ -1109,11 +1109,11 @@ where p.name > :lastName
 order by p.name, p.id
 ```
 
-Khi dùng DTO, có thể select các trường của khóa cursor để client/server biết mốc tiếp theo. Cursor phải thống nhất với ORDER BY và policy null/collation.
+When using DTOs, you can select the cursor key fields so the client/server knows the continuation marker. The cursor must align with `ORDER BY` and null/collation policies.
 
-## 16. Native SQL khác với HQL projection
+## 16. Native SQL Differs from HQL Projections
 
-Ví dụ sau là **native SQL**, không phải HQL:
+The following is **native SQL**, not HQL:
 
 ```java
 List<Object[]> rows = em.createNativeQuery(
@@ -1125,9 +1125,9 @@ List<Object[]> rows = em.createNativeQuery(
     .getResultList();
 ```
 
-Trong native SQL, `select new com.example.Dto(...)` không phải cú pháp SQL. Để ánh xạ native SQL vào constructor, Jakarta Persistence hỗ trợ `@SqlResultSetMapping` với `@ConstructorResult` và `@ColumnResult`, hoặc API result mapping đặc thù Hibernate.
+In native SQL, `select new com.example.Dto(...)` is not valid SQL syntax. To map native SQL into a constructor, Jakarta Persistence provides `@SqlResultSetMapping` with `@ConstructorResult` and `@ColumnResult`, or Hibernate-specific result-mapping APIs.
 
-Ví dụ sơ lược:
+Brief example:
 
 ```java
 @SqlResultSetMapping(
@@ -1148,17 +1148,17 @@ class Product {
 }
 ```
 
-Với mapping trên, native SQL phải trả đúng alias và kiểu cột tương ứng. `@SqlResultSetMapping` là metadata có thể đặt trên entity được quản lý; nó không biến `ProductRow` thành entity.
+With this mapping, the native SQL must return matching column aliases and types. `@SqlResultSetMapping` is metadata that can be placed on a managed entity; it does not turn `ProductRow` into an entity.
 
-Nếu yêu cầu là HQL/JPQL và entity property đã biểu diễn đủ dữ liệu, constructor projection trực tiếp thường đơn giản hơn cấu hình native result mapping.
+If HQL/JPQL and entity properties already express the required data, a direct constructor projection is usually simpler than configuring native result mappings.
 
 
 
-## 17. Những vấn đề đặc biệt khi ánh xạ projection
+## 17. Special Issues When Mapping Projections
 
-### 17.1. Numeric type conversion
+### 17.1. Numeric Type Conversion
 
-Không tự coi mọi số từ database là `Integer`. Những biểu thức như `count`, `sum`, phép tính và native SQL có quy tắc kiểu khác nhau. Với JPQL `count`, dùng `Long` trong DTO là lựa chọn rõ. Với `BigDecimal price`, giữ `BigDecimal` thay vì chuyển sang `double` cho dữ liệu tiền tệ.
+Do not assume every number from the database is an `Integer`. Expressions like `count`, `sum`, arithmetic operations, and native SQL follow different type rules. For JPQL `count`, using `Long` in the DTO is the clear choice. For `BigDecimal price`, keep `BigDecimal` instead of converting monetary values to `double`.
 
 ```java
 public record DepartmentSummary(
@@ -1168,9 +1168,9 @@ public record DepartmentSummary(
 ) {}
 ```
 
-Nếu nhận Tuple, sử dụng `get("employeeCount", Long.class)` khi truy vấn có biểu thức `count(...)` phù hợp.
+When reading a `Tuple`, use `get("employeeCount", Long.class)` if the query contains a matching `count(...)` expression.
 
-### 17.2. Null từ LEFT JOIN và aggregate
+### 17.2. Nulls from LEFT JOIN and Aggregates
 
 ```hql
 select p.id as id, c.name as categoryName
@@ -1178,11 +1178,11 @@ from Product p
 left join p.category c
 ```
 
-`categoryName` có thể null. Không để DTO constructor nhận primitive cho giá trị nullable. Với `sum` trên tập không có giá trị, kết quả có thể null; dùng `coalesce` nếu muốn 0 theo nghiệp vụ.
+`categoryName` can be null. Never declare primitive constructor parameters for nullable values. For `sum` over an empty input set, the result can be null; use `coalesce` if the business expects 0.
 
-### 17.3. Duplicate row và DISTINCT
+### 17.3. Duplicate Rows and DISTINCT
 
-`SELECT DISTINCT` chỉ khác nhau về giá trị được select. Nó không bảo đảm một hàng cho mỗi entity parent nếu query chọn cả child fields.
+`SELECT DISTINCT` only deduplicates identical selected values. It does not guarantee one row per parent entity if the query also selects child fields.
 
 ```hql
 select distinct d.id, d.name, e.fullName
@@ -1190,11 +1190,11 @@ from Department d
 join d.employees e
 ```
 
-Các Employee khác nhau sẽ tạo hàng khác nhau dù cùng `d.id`. Nếu muốn parent summary, dùng aggregate/grouping thay vì nghĩ DISTINCT sẽ gộp child thành list.
+Different employees still produce separate rows despite sharing `d.id`. If you want a parent summary, use aggregation/grouping rather than assuming `DISTINCT` merges children into a list.
 
-### 17.4. DTO chứa entity reference vẫn có thể lazy-load
+### 17.4. DTOs Holding Entity References Can Still Lazy-Load
 
-Có thể viết constructor có tham số entity:
+It is possible to write a constructor accepting an entity parameter:
 
 ```hql
 select new com.example.catalog.ProductWithCategory(
@@ -1203,11 +1203,11 @@ select new com.example.catalog.ProductWithCategory(
 from Product p
 ```
 
-Nhưng `Category` là entity reference; DTO có thể chứa entity managed/proxy tùy fetch plan. Khi truy cập association sau khi Session đóng, lazy loading có thể vẫn là vấn đề. Nếu muốn DTO thuần, chọn scalar `p.category.name` hoặc các field cần thiết.
+However, `Category` is an entity reference; the DTO may hold a managed entity or proxy depending on the fetch plan. Accessing its properties or associations after the `Session` closes can still cause lazy-loading issues. If you want a pure DTO, select the scalar `p.category.name` or the specific fields needed.
 
-### 17.5. Bẫy khởi tạo collection trong mapper
+### 17.5. Pitfall of Initializing Collections in a Mapper
 
-Không làm như sau nếu chỉ cần count:
+Do not do this if you only need a count:
 
 ```java
 List<Department> departments =
@@ -1221,55 +1221,55 @@ List<DepartmentSummary> summaries = departments.stream()
     .toList();
 ```
 
-Mỗi lời gọi `getEmployees().size()` có thể khởi tạo collection lazy và tạo N+1. Tốt hơn là viết query aggregate `count(e.id)` và constructor DTO ngay tại database.
+Each call to `getEmployees().size()` can initialize a lazy collection and trigger N+1 queries. Writing an aggregate `count(e.id)` query with a DTO constructor at the database level is far better.
 
-### 17.6. Lỗi constructor không khớp
+### 17.6. Mismatched Constructor Errors
 
-Các triệu chứng phổ biến:
+Common symptoms:
 
-- Hibernate không tìm được DTO class do sai package.
-- Constructor không public/không có access phù hợp theo provider.
-- Số tham số hoặc kiểu tham số không khớp.
-- DTO record đổi thứ tự component nhưng query chưa đổi.
-- Hai tham số `String` hoán đổi khiến dữ liệu bị gán nhầm mà không báo lỗi.
+- Hibernate cannot find the DTO class due to a wrong package name.
+- The constructor is not `public` or lacks accessible visibility per the provider.
+- Parameter count or types do not match.
+- A DTO record's component order changed without updating the query.
+- Two `String` parameters were swapped, silently assigning wrong values without throwing an error.
 
-Nên lưu query cùng DTO contract trong cùng module phù hợp và có integration test chạy HQL với schema thật để phát hiện mismatch.
+Keep queries and DTO contracts in the appropriate cohesive module and maintain integration tests running HQL against a real schema to catch mismatches.
 
-### 17.7. Alias Tuple và index không đồng nhất
+### 17.7. Inconsistent Tuple Aliases and Indexes
 
-Tuple alias là tên từ SELECT/Criteria Selection, index là vị trí zero-based. Đọc alias sai sẽ ném exception; đọc đúng index nhưng sai logic có thể đưa dữ liệu vào field không mong muốn.
+Tuple aliases are names from `SELECT`/Criteria `Selection`, whereas indexes are zero-based positions. Reading a missing alias throws an exception; reading the right index with wrong logic can put data into the wrong field.
 
-Nên đặt alias có chủ ý, ví dụ `productId`, `productName`, `categoryName`, tránh alias mơ hồ như `id` khi join nhiều entity nếu nó dễ gây nhầm.
+Choose intentional aliases such as `productId`, `productName`, `categoryName`, and avoid ambiguous aliases like `id` when joining multiple entities.
 
-### 17.8. Projection không tự bảo đảm dữ liệu đúng thời điểm
+### 17.8. Projections Do Not Guarantee Point-in-Time Consistency
 
-Nếu chạy data query và count query riêng trong hai transaction hoặc với dữ liệu biến động, `totalElements` có thể không hoàn toàn tương ứng với `items`. Có thể cần transaction và isolation phù hợp tùy yêu cầu nhất quán của trang. Việc DTO immutable không giải quyết tự động race condition này.
+If the data query and count query run separately across two transactions or on mutating data, `totalElements` may not match `items` exactly. Appropriate transactions and isolation may be needed depending on page consistency requirements. Immutable DTOs do not automatically resolve this race condition.
 
-### 17.9. Projection không tự động giới hạn quyền
+### 17.9. Projections Do Not Enforce Authorization Automatically
 
-Một query có thể chọn ít cột nhưng vẫn vô tình trả dữ liệu của tenant hoặc người dùng khác nếu thiếu WHERE authorization. Hãy đưa tenant/ownership constraint vào query, dùng parameter binding và kiểm thử truy cập chéo quyền.
+A query may select only a few columns yet still return records belonging to another tenant or user if authorization predicates are missing from `WHERE`. Always include tenant/ownership constraints in queries, use parameter binding, and test cross-tenant access.
 
-## 18. Chọn phương án theo tình huống
+## 18. Choosing an Approach by Scenario
 
-| Use case | Phương án nên cân nhắc | Lý do |
+| Use case | Option to consider | Reason |
 |---|---|---|
-| Sửa sản phẩm | Managed `Product` entity | Dirty checking, lifecycle và domain logic |
-| Trang danh sách Product có field cố định | `select new ProductRow(...)` | Contract rõ, ít field |
-| Dịch vụ chỉ cần danh sách tên | Scalar `List<String>` | Đơn giản nhất |
-| Báo cáo số Employee theo Department | Constructor aggregate DTO | Một row/nhóm, không hydrate collection |
-| Truy vấn động có số cột thay đổi | `Tuple`/Map với alias | Dễ đọc metadata và ánh xạ linh hoạt |
-| Criteria search có select nhiều field | `CriteriaQuery<Tuple>` | Portable Tuple với Selection alias |
-| Criteria search trả DTO cố định | `cb.construct(...)` | Constructor projection typed |
-| Legacy HQL cần custom row conversion | Hibernate `TupleTransformer` | Chuyển giá trị/alias ở tầng result |
-| Native SQL trả DTO | `@SqlResultSetMapping` hoặc mapper đặc thù | `select new` không phải native SQL |
-| Parent + nested child paged response | Page parent trước, query child sau | Tránh nhân dòng/pagination sai |
-| REST API bảo mật, dữ liệu ổn định | DTO immutable | Không lộ entity graph/proxy |
+| Editing a product | Managed `Product` entity | Dirty checking, lifecycle, and domain logic |
+| Product list page with fixed fields | `select new ProductRow(...)` | Clear contract, minimal fields |
+| Service needing only a list of names | Scalar `List<String>` | Simplest option |
+| Employee count report by Department | Constructor aggregate DTO | One row/group, no collection hydration |
+| Dynamic query with varying columns | `Tuple`/`Map` with aliases | Easy metadata inspection and flexible mapping |
+| Criteria search selecting multiple fields | `CriteriaQuery<Tuple>` | Portable `Tuple` with `Selection` aliases |
+| Criteria search returning a fixed DTO | `cb.construct(...)` | Typed constructor projection |
+| Legacy HQL needing custom row conversion | Hibernate `TupleTransformer` | Converts values/aliases at the result layer |
+| Native SQL returning DTOs | `@SqlResultSetMapping` or custom mapper | `select new` is not valid native SQL |
+| Paged parent + nested child response | Page parents first, query children second | Avoids row multiplication/broken pagination |
+| Secure REST API with stable payload | Immutable DTO | Avoids exposing entity graphs/proxies |
 
-Không cố chọn Tuple hoặc constructor DTO trong mọi trường hợp. Cách đơn giản nhất là cách phản ánh đúng shape kết quả và lifecycle của use case.
+Do not force `Tuple` or constructor DTOs everywhere. The simplest choice is the one matching the result shape and lifecycle of the use case.
 
-## 19. Ví dụ repository hoàn chỉnh: DTO + pagination + count
+## 19. Complete Repository Example: DTO + Pagination + Count
 
-Ví dụ bên dưới minh họa phân trang một danh sách Product theo active flag và category ID. DTO một hàng cho mỗi Product.
+The example below illustrates paginating a `Product` list by active flag. The DTO represents one row per `Product`.
 
 ```java
 package com.example.catalog;
@@ -1330,7 +1330,7 @@ public final class ProductReadRepository {
 }
 ```
 
-DTO record:
+DTO records:
 
 ```java
 package com.example.catalog;
@@ -1352,24 +1352,24 @@ public record PageResult<T>(
 ) {}
 ```
 
-`ProductReadRepository` là class minh họa để làm rõ query. Trong Spring/Jakarta EE, EntityManager thường được inject và transaction do container/framework quản lý. Trong ứng dụng Java SE, phải quản lý lifecycle EntityManager rõ ràng.
+`ProductReadRepository` is an illustrative class to clarify the queries. In Spring/Jakarta EE, the `EntityManager` is typically injected and transactions are managed by the container/framework. In Java SE applications, you must manage the `EntityManager` lifecycle explicitly.
 
-**Lưu ý:** validation page size và offset phải có trong API thật. Tính `pageIndex * pageSize` bằng `long` trước khi cast giúp tránh overflow; một hệ thống có offset rất lớn nên cân nhắc keyset pagination hoặc từ chối request theo contract.
+**Note:** page size and offset validation must be present in real APIs. Computing `pageIndex * pageSize` as a `long` before casting prevents overflow; systems with very large offsets should consider keyset pagination or rejecting requests per contract.
 
-## 20. Debug kết quả HQL/Tuple
+## 20. Debugging HQL/Tuple Results
 
-Khi một projection trả dữ liệu bất thường:
+When a projection returns unexpected data:
 
-1. Kiểm tra **HQL SELECT**: thứ tự biểu thức, alias, JOIN và GROUP BY.
-2. Kiểm tra **DTO constructor signature**: số tham số, kiểu, thứ tự.
-3. Kiểm tra **Tuple metadata**: `getElements()`, alias và Java type.
-4. Kiểm tra **nullability**: cột nullable, LEFT JOIN hoặc aggregate trả null.
-5. Kiểm tra **row count**: JOIN collection có nhân dòng không.
-6. Kiểm tra **ORDER BY và pagination**: có khóa phụ duy nhất không.
-7. Kiểm tra **count query**: đếm cùng số hàng logic của data query hay không.
-8. Kiểm tra **generated SQL/bind values** trong môi trường dev và tránh log dữ liệu nhạy cảm.
+1. Check **HQL `SELECT`**: expression order, aliases, `JOIN`, and `GROUP BY`.
+2. Check **DTO constructor signature**: parameter count, types, and order.
+3. Check **Tuple metadata**: `getElements()`, aliases, and Java types.
+4. Check **nullability**: nullable columns, `LEFT JOIN`s, or null aggregates.
+5. Check **row count**: whether collection joins are multiplying rows.
+6. Check **`ORDER BY` and pagination**: whether a unique tie-breaker is present.
+7. Check **count query**: whether it counts the same logical rows as the data query.
+8. Check **generated SQL/bind values** in dev environments and avoid logging sensitive data.
 
-Có thể in metadata trong test:
+You can inspect metadata in tests:
 
 ```java
 Tuple first = tuples.get(0);
@@ -1381,127 +1381,126 @@ for (TupleElement<?> element : first.getElements()) {
 }
 ```
 
-Đừng dùng logging object entity/association tùy tiện để debug projection vì `toString()` có thể chạm lazy fields và tạo query ngoài ý muốn.
+Do not arbitrarily log entity/association objects to debug projections, because `toString()` may touch lazy fields and trigger unintended queries.
 
-## 21. Các nhầm lẫn thường gặp
+## 21. Common Misconceptions
 
-| Nhầm lẫn | Thực tế |
+| Misconception | Reality |
 |---|---|
-| DTO trả về từ HQL là managed entity | DTO là object thường, không tự dirty-check |
-| `select new` cần `@Entity` trên DTO | Không; cần constructor phù hợp |
-| Alias tự ánh xạ vào setter của constructor DTO | Constructor expression ánh xạ theo thứ tự argument |
-| `Tuple.get(1)` là cột đầu tiên | Tuple index bắt đầu từ 0 |
-| Positional parameter `?1` là index 0 | Positional query parameter bắt đầu từ 1 |
-| Không khai báo alias vẫn luôn gọi `Tuple.get("name")` được | Không nên giả định; hãy đặt alias tường minh |
-| `Object[]` và Tuple có cùng mức an toàn | Tuple cho access theo alias/type, nhưng vẫn cần mapping đúng |
-| `DISTINCT` biến nhiều child rows thành một nested DTO | DISTINCT chỉ loại những hàng select trùng nhau |
-| DTO JOIN luôn chỉ tạo một row trên một parent | To-many JOIN có thể nhân dòng |
-| Constructor DTO kết hợp `join fetch` luôn tốt | Fetch join dành cho entity owner; DTO chỉ cần JOIN thường |
-| DTO projection tự giải quyết N+1 | Chỉ khi query không chạm lazy association trong mapper |
-| Count query có thể copy nguyên data query rồi đổi SELECT | JOIN/GROUP BY/DISTINCT có thể làm count sai |
-| Tuple transformer là JPQL portable | Đó là API Hibernate-specific |
-| Native SQL hỗ trợ `select new package.Dto` | `select new` là HQL/JPQL, không phải SQL |
-| Phân trang không cần ORDER BY | Thiếu order ổn định dễ lặp/bỏ sót hàng giữa các trang |
+| DTOs returned from HQL are managed entities | DTOs are plain objects with no automatic dirty checking |
+| `select new` requires `@Entity` on the DTO | No; it only requires a matching constructor |
+| Aliases automatically map to constructor DTO setters | Constructor expressions map by argument position |
+| `Tuple.get(1)` is the first column | Tuple indexes start at 0 |
+| Positional parameter `?1` is index 0 | Positional query parameters start at 1 |
+| `Tuple.get("name")` always works without declaring an alias | Never assume this; declare explicit aliases |
+| `Object[]` and `Tuple` offer identical safety | `Tuple` supports alias/type access, though proper mapping is still needed |
+| `DISTINCT` turns multiple child rows into a nested DTO | `DISTINCT` only deduplicates identical selected rows |
+| DTO `JOIN` always yields one row per parent | To-many `JOIN`s can multiply rows |
+| Combining constructor DTO with `join fetch` is always good | Fetch joins belong to entity owners; DTOs only need regular `JOIN`s |
+| DTO projections automatically solve N+1 | Only if the query/mapper does not touch lazy associations |
+| Count queries can always copy the data query and replace `SELECT` | `JOIN`/`GROUP BY`/`DISTINCT` can make the count wrong |
+| `TupleTransformer` is portable JPQL | It is a Hibernate-specific API |
+| Native SQL supports `select new package.Dto` | `select new` is HQL/JPQL, not SQL |
+| Pagination does not need `ORDER BY` | Without stable ordering, rows easily duplicate or vanish across pages |
 
-## 22. Bài tập thực hành
+## 22. Practice Exercises
 
-**Bài 1 — Entity và DTO.** Chạy `select p` và `select new ProductRow(...)` trên cùng dataset. So các field, SQL và việc DTO có được managed không.
+**Exercise 1 — Entity vs. DTO.** Run `select p` and `select new ProductRow(...)` on the same dataset. Compare fields, SQL, and whether the DTO is managed.
 
-**Bài 2 — Constructor record.** Tạo `ProductRow` record, viết constructor expression, rồi cố tình đổi thứ tự hai String fields để quan sát rủi ro hoán đổi dữ liệu.
+**Exercise 2 — Record Constructor.** Create a `ProductRow` record, write a constructor expression, then intentionally swap two `String` fields to observe the risk of silently swapped values.
 
-**Bài 3 — LEFT JOIN.** Tạo Product không có Category, chọn `categoryName` bằng LEFT JOIN và xử lý null trong DTO.
+**Exercise 3 — LEFT JOIN.** Create a `Product` without a `Category`, select `categoryName` via `LEFT JOIN`, and handle `null` in the DTO.
 
-**Bài 4 — Scalar và Object[].** Viết `select p.name` rồi `select p.id, p.name`. So sánh an toàn kiểu với DTO constructor.
+**Exercise 4 — Scalar and Object[].** Write `select p.name` and then `select p.id, p.name`. Compare type safety against a constructor DTO.
 
-**Bài 5 — Tuple alias.** Viết HQL Tuple có `as productId`, `as productName`. Đọc bằng alias, sau đó thử alias sai trong test.
+**Exercise 5 — Tuple Aliases.** Write an HQL `Tuple` query with `as productId`, `as productName`. Read by alias, then test a wrong alias.
 
-**Bài 6 — Tuple index.** Đọc cùng hàng bằng `get(0)` và `get(1)`. Đổi thứ tự SELECT và giải thích khác biệt với alias.
+**Exercise 6 — Tuple Index.** Read the same row using `get(0)` and `get(1)`. Reorder `SELECT` and explain how it differs from aliases.
 
-**Bài 7 — Criteria Tuple.** Viết `createTupleQuery()` và `multiselect`, đặt alias tường minh. Đọc metadata từ `getElements()`.
+**Exercise 7 — Criteria Tuple.** Write `createTupleQuery()` and `multiselect` with explicit aliases. Inspect metadata via `getElements()`.
 
-**Bài 8 — Criteria constructor.** Viết `cb.construct(ProductRow.class, ...)`, so với HQL `select new`.
+**Exercise 8 — Criteria Constructor.** Write `cb.construct(ProductRow.class, ...)` and compare it with HQL `select new`.
 
-**Bài 9 — Aggregate DTO.** Đếm Employee theo Department với LEFT JOIN, GROUP BY, count(e.id). Kiểm tra Department rỗng trả count 0.
+**Exercise 9 — Aggregate DTO.** Count `Employee` records per `Department` with `LEFT JOIN`, `GROUP BY`, and `count(e.id)`. Verify an empty department returns count 0.
 
-**Bài 10 — Nhân dòng.** JOIN Department với Employee và Project; kiểm tra count bị nhân, thử `count(distinct ...)` hoặc chia query.
+**Exercise 10 — Row Multiplication.** Join `Department` with both `Employee` and `Project`; observe inflated counts and try `count(distinct ...)` or splitting queries.
 
-**Bài 11 — Pagination.** Viết data query ProductRow có ORDER BY theo `name, id` và count query. Chạy nhiều trang và kiểm tra tổng số row.
+**Exercise 11 — Pagination.** Write a paginated `ProductRow` data query ordered by `name, id` plus a count query. Fetch multiple pages and verify total row counts.
 
-**Bài 12 — Phân trang parent.** Thử paginate Department–Employee rows, rồi đổi sang page Department IDs trước. Giải thích khác nhau về “một trang”.
+**Exercise 12 — Parent Pagination.** Try paginating `Department–Employee` rows, then switch to paginating `Department` IDs first. Explain the difference in what constitutes "one page".
 
-**Bài 13 — Native SQL.** Viết một query native trả scalar và thử `@SqlResultSetMapping`; phân biệt nó với HQL constructor expression.
+**Exercise 13 — Native SQL.** Write a native query returning scalars and try `@SqlResultSetMapping`; contrast it with HQL constructor expressions.
 
-**Bài 14 — Lazy association trong DTO.** Tạo DTO giữ `Category` entity reference, đóng Session rồi truy cập lazy field; so với DTO chỉ chứa `categoryName`.
+**Exercise 14 — Lazy Association Inside DTO.** Build a DTO holding a `Category` entity reference, close the `Session`, and access a lazy field; compare with a DTO holding only `categoryName`.
 
-## 23. Câu hỏi tự kiểm tra
+## 23. Self-Check Questions
 
-**1. DTO projection khác entity result thế nào?**
+**1. How does a DTO projection differ from an entity result?**
 
-DTO là object dữ liệu thông thường, không được quản lý để dirty checking như entity managed.
+A DTO is a plain data object and is not managed for dirty checking like a managed entity.
 
-**2. Cú pháp JPQL constructor expression là gì?**
+**2. What is the JPQL constructor expression syntax?**
 
-`select new com.example.Dto(x, y, ...) from Entity e`, với tham số khớp constructor.
+`select new com.example.Dto(x, y, ...) from Entity e`, with arguments matching the constructor.
 
-**3. Java record dùng được làm DTO không?**
+**3. Can Java records be used as DTOs?**
 
-Có. Canonical constructor của record phù hợp với constructor expression khi kiểu/thứ tự khớp.
+Yes. A record's canonical constructor works with constructor expressions when types and order match.
 
-**4. Alias có quyết định tham số constructor không?**
+**4. Do aliases determine constructor parameters?**
 
-Không. Constructor mapping dựa theo vị trí expression.
+No. Constructor mapping is based on expression position.
 
-**5. Tuple khác Object[] ở đâu?**
+**5. How does `Tuple` differ from `Object[]`?**
 
-Tuple cho phép truy cập theo alias, vị trí và metadata `TupleElement`; Object[] chủ yếu dựa index/cast.
+`Tuple` allows access by alias, position, and `TupleElement` metadata; `Object[]` relies primarily on indexes and casts.
 
-**6. Tuple index bắt đầu từ đâu?**
+**6. What index does `Tuple` start at?**
 
-Từ 0; positional query parameter `?1` lại bắt đầu từ 1.
+At 0; positional query parameters `?1` start at 1.
 
-**7. Khi nào dùng `CriteriaQuery<Tuple>`?**
+**7. When should `CriteriaQuery<Tuple>` be used?**
 
-Khi xây Criteria query trả nhiều biểu thức và muốn đọc chúng qua Tuple theo cách portable.
+When building Criteria queries returning multiple expressions and wanting to read them portably via `Tuple`.
 
-**8. JOIN FETCH có cần thiết trong constructor DTO chỉ lấy scalar từ association không?**
+**8. Is `JOIN FETCH` needed in a constructor DTO that only selects scalars from an association?**
 
-Không. JOIN thường đủ để select field liên quan; fetch join dành cho entity owner.
+No. A regular `JOIN` suffices to select related fields; fetch joins are for owning entities.
 
-**9. Vì sao count query cần thiết cho page object?**
+**9. Why is a count query needed for a page object?**
 
-Data query chỉ trả một trang; count query cho tổng số kết quả logic để hiển thị phân trang.
+The data query returns only one page; the count query provides the total logical results for pagination display.
 
-**10. Vì sao một Department có thể tạo nhiều DTO rows?**
+**10. Why can one `Department` produce multiple DTO rows?**
 
-Vì JOIN tới collection Employee tạo một hàng cho mỗi cặp Department–Employee nếu SELECT child fields.
+Because joining the `Employee` collection produces one row per Department–Employee pair when child fields are selected.
 
-**11. `count(e.id)` thường trả kiểu gì?**
+**11. What type does `count(e.id)` usually return?**
 
-`Long`. Định nghĩa DTO phù hợp với kiểu aggregate.
+`Long`. Define the DTO field to match the aggregate type.
 
-**12. Khi nào dùng Tuple thay constructor DTO?**
+**12. When should you use `Tuple` instead of a constructor DTO?**
 
-Khi shape dữ liệu thay đổi linh hoạt, cần alias/metadata hoặc mapper tùy chỉnh; DTO constructor thường tốt hơn cho result contract cố định.
+When the result shape varies dynamically, or you need aliases/metadata or a custom mapper; constructor DTOs are usually better for fixed result contracts.
 
-## 24. Ghi nhớ
+## 24. Key Takeaways
 
-- **Entity result** dùng khi cần object managed; **DTO projection** dùng cho dữ liệu đọc/response có contract rõ; **Tuple** hữu ích với kết quả nhiều biểu thức và mapping linh hoạt.
-- `select new package.Dto(...)` là constructor expression chuẩn JPQL; Java record/class cần constructor khớp thứ tự và kiểu.
-- DTO không tự managed/persisted; thay đổi DTO không làm Hibernate UPDATE entity.
-- Tuple hỗ trợ `get("alias", Type.class)`, `get(index)` và `getElements()`. Tuple index là **0-based**.
-- Đặt alias tường minh khi dùng Tuple; đừng phụ thuộc alias tự phát sinh.
-- Constructor projection với JOIN thường chỉ cần `join`/`left join`, không cần fetch join entity.
-- Aggregate/GROUP BY có thể trả DTO một hàng cho mỗi nhóm; `count` thường trả `Long` và aggregate khác có thể null.
-- To-many JOIN có thể nhân dòng; DISTINCT không xây nested DTO list.
-- Pagination cần ORDER BY ổn định, offset/page size hợp lệ và count query có cùng logic hàng kết quả.
-- Hibernate TupleTransformer là extension tiện lợi nhưng tăng coupling; native SQL mapping khác với HQL `select new`.
-- Chọn result shape theo use case, luôn kiểm tra null, type, alias, cardinality và quyền truy cập.
+- **Entity results** are used when managed objects are needed; **DTO projections** are used for read/response data with clear contracts; **`Tuple`** is useful for multi-expression results and flexible mapping.
+- `select new package.Dto(...)` is the standard JPQL constructor expression; Java records/classes require constructors matching argument order and types.
+- DTOs are not automatically managed/persisted; mutating a DTO does not cause Hibernate to `UPDATE` an entity.
+- `Tuple` supports `get("alias", Type.class)`, `get(index)`, and `getElements()`. Tuple indexes are **0-based**.
+- Declare explicit aliases when using `Tuple`; never rely on auto-generated aliases.
+- Constructor projections with `JOIN` typically need only `join`/`left join`, not entity fetch joins.
+- Aggregates/`GROUP BY` can return one DTO row per group; `count` usually returns `Long`, and other aggregates can be null.
+- To-many `JOIN`s can multiply rows; `DISTINCT` does not construct nested DTO lists.
+- Pagination requires a stable `ORDER BY`, validated offsets/page sizes, and a count query with matching logical-row semantics.
+- Hibernate `TupleTransformer` is a convenient extension but increases coupling; native SQL mapping differs from HQL `select new`.
+- Choose the result shape based on the use case, and always check nulls, types, aliases, cardinality, and access permissions.
 
-### Tài liệu tham khảo
+### References
 
-- [Hibernate ORM 6.6 — HQL Query Language (projection và dynamic instantiation)](https://docs.jboss.org/hibernate/orm/6.6/querylanguage/html_single/Hibernate_Query_Language.html)
+- [Hibernate ORM 6.6 — HQL Query Language (projection and dynamic instantiation)](https://docs.jboss.org/hibernate/orm/6.6/querylanguage/html_single/Hibernate_Query_Language.html)
 - [Hibernate ORM 6.6 User Guide — Querying](https://docs.jboss.org/hibernate/orm/6.6/userguide/html_single/Hibernate_User_Guide.html#hql)
 - [Hibernate ORM 6.6 JavaDoc — TupleTransformer](https://docs.jboss.org/hibernate/orm/6.6/javadocs/org/hibernate/query/TupleTransformer.html)
-- [Jakarta Persistence 3.1 Specification — Constructor expressions, Tuple và Criteria](https://jakarta.ee/specifications/persistence/3.1/jakarta-persistence-spec-3.1)
+- [Jakarta Persistence 3.1 Specification — Constructor expressions, Tuple, and Criteria](https://jakarta.ee/specifications/persistence/3.1/jakarta-persistence-spec-3.1)
 - [Jakarta Persistence 3.1 API — Tuple](https://jakarta.ee/specifications/persistence/3.1/apidocs/jakarta.persistence/jakarta/persistence/Tuple.html)
-

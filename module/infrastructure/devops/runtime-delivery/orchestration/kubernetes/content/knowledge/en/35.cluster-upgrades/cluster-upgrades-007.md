@@ -1,50 +1,50 @@
-# Nâng cấp control plane rồi từng nhóm node theo công cụ hoặc nhà cung cấp
+# Upgrading the Control Plane Then Node Groups by Tool or Provider
 
-Nâng cấp Kubernetes là thay đổi **hệ thống điều phối đang duy trì trạng thái mong muốn** của toàn cụm. Không chỉ có số phiên bản `kube-apiserver` hoặc `kubelet` thay đổi: API được sử dụng bởi manifest và controller có thể đã bị loại bỏ, CNI/CSI/CoreDNS có thể cần phiên bản tương thích, node có thể bị drain, còn Pod phải được tạo lại hoặc chuyển chỗ trong điều kiện ngân sách gián đoạn có hạn. Vì vậy, một quy trình nâng cấp an toàn thường **nâng control plane trước, sau đó cập nhật từng node hoặc nhóm node theo đúng công cụ và nhà cung cấp**, với các cổng kiểm tra sức khỏe sau mỗi chặng.
+Upgrading Kubernetes means changing the **orchestration system maintaining desired state** for the entire cluster. It is not just the version numbers of `kube-apiserver` or `kubelet` that change: APIs used by manifests and controllers may have been removed, CNI/CSI/CoreDNS may require compatible releases, nodes may be drained, and Pods must be recreated or relocated within finite disruption budgets. Consequently, a safe upgrade workflow normally **upgrades the control plane first, then updates nodes or node groups according to the specific tool and provider**, with health gates after every stage.
 
-Bài thuộc chương **Nâng cấp cụm** của module `DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES`. Trên nền kiến thức về Pod, Deployment, Service, networking, lưu trữ, scheduling, RBAC và autoscaling, người học sẽ thiết kế và thực hành quy trình nâng cấp **giữ tính khả dụng, kiểm soát thay đổi, theo dõi trạng thái thực tế và có đường phục hồi**. Bài giải thích nguyên tắc chung, minh họa với kubeadm tự quản lý và phân biệt cách làm trên dịch vụ Kubernetes được quản lý (managed Kubernetes).
+This lesson belongs to the **Cluster Upgrades** chapter of the `DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES` module. Building on Pods, Deployments, Services, networking, storage, scheduling, RBAC, and autoscaling, learners will design and practice an upgrade procedure that **preserves availability, controls change, verifies live state, and maintains recovery paths**. The lesson explains general principles, illustrates with self-managed kubeadm, and distinguishes workflows on managed Kubernetes services.
 
-## 1. Vì sao control plane thường được nâng trước node?
+## 1. Why Is the Control Plane Normally Upgraded Before Nodes?
 
-Control plane gồm API server, controller manager, scheduler và kho trạng thái etcd (hoặc backend được nhà cung cấp quản lý). Node chạy kubelet, container runtime và các agent phục vụ mạng, lưu trữ, giám sát. Kubernetes có **quy tắc lệch phiên bản (version skew policy)** giữa các thành phần; trong cách nâng cấp thông thường, kubelet ở node **không được mới hơn kube-apiserver**. Do đó, đưa node lên phiên bản mới trước khi control plane hỗ trợ phiên bản đó có thể tạo trạng thái không tương thích.
+The control plane comprises the API server, controller manager, scheduler, and etcd state store (or provider-managed backend). Nodes run kubelet, the container runtime, and agents for networking, storage, and monitoring. Kubernetes enforces a **version skew policy** across components; in standard upgrade paths, node kubelets **must not be newer than kube-apiserver**. Therefore, advancing nodes before the control plane supports that version can put the cluster into an unsupported state.
 
 ```mermaid
 flowchart TD
-    A[Kiểm kê phiên bản, API và add-on] --> B[Kiểm thử trên staging và chuẩn bị backup]
-    B --> C[Nâng control plane theo công cụ hoặc provider]
-    C --> D{API, etcd và controller khỏe?}
-    D -->|Không| E[Dừng nâng node, xử lý hoặc phục hồi control plane]
-    D -->|Có| F[Nâng add-on theo ma trận tương thích]
-    F --> G[Nâng từng node hoặc từng node pool]
-    G --> H{Node Ready, Pod Available, SLO đạt?}
-    H -->|Không| I[Dừng nhóm tiếp theo, chẩn đoán và khôi phục]
-    H -->|Có| J{Còn nhóm node cần nâng?}
-    J -->|Có| G
-    J -->|Không| K[Nghiệm thu toàn cụm và cập nhật runbook]
+    A[Inventory versions, APIs, and add-ons] --> B[Test on staging and prepare backups]
+    B --> C[Upgrade control plane per tool or provider]
+    C --> D{API, etcd, and controllers healthy?}
+    D -->|No| E[Halt node upgrades, remediate or recover control plane]
+    D -->|Yes| F[Upgrade add-ons per compatibility matrix]
+    F --> G[Upgrade nodes or node pools sequentially]
+    G --> H{Nodes Ready, Pods Available, SLOs met?}
+    H -->|No| I[Halt next group, diagnose and recover]
+    H -->|Yes| J{More node groups to upgrade?}
+    J -->|Yes| G
+    J -->|No| K[Sign off cluster and update runbook]
 ```
 
-Đây là **thứ tự nguyên tắc**, không phải chỉ thị rằng tất cả add-on luôn phải nâng đúng một thời điểm. Một số nhà cung cấp yêu cầu nâng CNI trước, một số cập nhật CoreDNS/kube-proxy sau control plane, còn CSI hoặc admission webhook có thể cần tương thích trước khi nâng API. Quyết định cuối cùng phải theo **ma trận hỗ trợ của phiên bản đích, công cụ cài cụm và nhà cung cấp**.
+This is a **principled order**, not a rule that all add-ons always upgrade at the exact same moment. Some providers require upgrading CNI beforehand, some update CoreDNS/kube-proxy after the control plane, and CSI or admission webhooks may require compatibility before upgrading the API. Final sequencing must follow the **support matrix of the target version, cluster installer, and provider**.
 
-### Nâng cấp phiên bản và thay đổi cấu hình là hai việc liên quan
+### Version Upgrades and Config Changes Are Coupled
 
-| Nhóm thành phần | Có thể thay đổi gì khi nâng? | Dấu hiệu cần xác minh |
+| Component Group | What Can Change on Upgrade? | Signals to Verify |
 | --- | --- | --- |
-| `kube-apiserver` | API được hỗ trợ, admission, authentication, phiên bản TLS/cấu hình | `/readyz`, lỗi request, API deprecated/removed |
-| Controller manager và scheduler | Cách reconcile, scheduling và xử lý resource | Deployment, Job, HPA, StatefulSet, scheduler events |
-| etcd | Định dạng/lưu trữ trạng thái, tương thích phiên bản và quorum | Sức khỏe endpoint, snapshot, quorum, disk latency |
-| kubelet và container runtime | Khởi tạo Pod, CRI, cgroup và tương tác với API | Node Ready, Pod sandbox, kubelet/runtime logs |
-| CNI, kube-proxy hoặc Service dataplane thay thế | Pod IP, routing, NetworkPolicy, Service NAT/eBPF | Pod-to-Pod, Service, DNS, network agent |
-| CoreDNS và CSI | Phân giải tên, gắn/mount volume | DNS lookup, PVC bound, StatefulSet readiness |
-| Webhook, CRD, operator, metrics | API compatibility, conversion, reconciliation | Admission errors, CRD conditions, operator logs |
+| `kube-apiserver` | Supported APIs, admission, authentication, TLS/config versions | `/readyz`, request errors, deprecated/removed APIs |
+| Controller manager and scheduler | Reconciliation, scheduling, and resource handling behavior | Deployment, Job, HPA, StatefulSet, scheduler events |
+| etcd | Storage format/state, version compatibility, and quorum | Endpoint health, snapshots, quorum, disk latency |
+| kubelet and container runtime | Pod creation, CRI, cgroups, and API interaction | Node Ready, Pod sandboxes, kubelet/runtime logs |
+| CNI, kube-proxy, or Service dataplane alternative | Pod IPs, routing, NetworkPolicy, Service NAT/eBPF | Pod-to-Pod, Service, DNS, network agents |
+| CoreDNS and CSI | Name resolution, volume attach/mount | DNS lookups, PVC bound, StatefulSet readiness |
+| Webhooks, CRDs, operators, metrics | API compatibility, conversion, reconciliation | Admission errors, CRD conditions, operator logs |
 
-**Mục tiêu nâng cấp thành công** không dừng ở `kubectl get nodes` cho thấy phiên bản mới. Cluster phải tạo được Pod, phục vụ traffic, xử lý lưu trữ, duy trì network policy và tiếp tục reconcile workload mà không làm vi phạm mục tiêu khả dụng đã thống nhất.
+**A successful upgrade objective** does not stop when `kubectl get nodes` displays the new version. The cluster must schedule Pods, serve traffic, handle storage, enforce network policies, and continue reconciling workloads without breaching agreed availability targets.
 
-## 2. Chọn đường nâng cấp phù hợp với phiên bản đang chạy
+## 2. Choosing an Upgrade Path Matching Running Versions
 
-Trước khi thao tác, xác định **phiên bản hiện tại, phiên bản đích, công cụ xây cụm và đường nâng cấp được hỗ trợ**. Kubeadm thường yêu cầu nâng tuần tự qua các phiên bản minor khi chuyển nhiều minor; managed provider có thể giới hạn các bước được phép và thêm điều kiện riêng. Một bản vá (*patch*) và một bước minor có phạm vi rủi ro khác nhau. Không nhảy qua nhiều minor chỉ vì package manager có thể cài một binary rất mới.
+Before acting, determine **current version, target version, cluster creation tool, and supported upgrade paths**. Kubeadm typically requires stepping sequentially through minor versions when spanning multiple minors; managed providers may restrict allowed steps and add prerequisites. A *patch* release and a minor step carry different risk scopes. Never skip multiple minor versions simply because a package manager can install a much newer binary.
 
 ```bash
-# Thu thập thông tin, không thay đổi cluster.
+# Collect information without modifying the cluster.
 kubectl config current-context
 kubectl version
 kubectl get nodes -o wide
@@ -53,20 +53,20 @@ kubectl get nodes \
 kubectl get --raw=/version
 ```
 
-`kubectl version` thể hiện phiên bản client/server khi API truy cập được; output thay đổi đôi chút theo phiên bản kubectl. Phiên bản trong `status.nodeInfo.kubeletVersion` có thể khác nhau giữa node trong quá trình nâng. Không suy phiên bản control plane từ một node hoặc từ riêng phiên bản `kubectl` trên máy cá nhân.
+`kubectl version` shows client/server versions when the API is reachable; output format varies slightly by kubectl version. `status.nodeInfo.kubeletVersion` may differ across nodes during an upgrade. Never infer control plane versions from one node or from your local `kubectl` version alone.
 
-### Version skew: những điều cần đối chiếu
+### Version Skew: What to Cross-Check
 
-- Kubelet **không được mới hơn** phiên bản kube-apiserver mà nó kết nối tới theo chính sách được hỗ trợ. Mức kubelet được phép **cũ hơn** có giới hạn theo phiên bản; đừng tự gán một khoảng cố định cho mọi minor.
-- Trong cụm HA, kube-apiserver có thể tạm thời chạy các minor khác nhau trong giới hạn được hỗ trợ, nhưng không nên duy trì lệch phiên bản lâu hoặc nâng các node tùy ý vượt ma trận.
-- `kube-controller-manager`, `kube-scheduler`, `kubectl`, `kube-proxy`, kubeadm và add-on có **giới hạn skew khác nhau**. Kiểm tra tài liệu [Version Skew Policy](https://kubernetes.io/releases/version-skew-policy/) **đúng phiên bản nguồn và đích**.
-- Khi một API bị loại bỏ, manifest, chart Helm, CRD/webhook hoặc controller dùng API cũ có thể hỏng **dù các binary vẫn hợp lệ về skew**. Xử lý API trước khi nâng server.
+- Kubelet **must not be newer** than the kube-apiserver it connects to under supported policy. How many minors kubelet may be **older** has version-specific limits; do not assume a fixed range for every minor.
+- In HA clusters, kube-apiserver instances may temporarily run different minor versions within supported limits, yet should not remain skewed long-term or have nodes upgraded arbitrarily beyond the matrix.
+- `kube-controller-manager`, `kube-scheduler`, `kubectl`, `kube-proxy`, kubeadm, and add-ons have **distinct skew limits**. Check the [Version Skew Policy](https://kubernetes.io/releases/version-skew-policy/) for the **exact source and target versions**.
+- When an API is removed, manifests, Helm charts, CRDs/webhooks, or controllers calling old APIs can break **even when all binaries satisfy skew**. Fix APIs before upgrading the server.
 
-Ví dụ giả định: cụm hiện ở minor `N`, muốn tới `N+2`. Với kubeadm, lập thành hai đợt riêng `N → N+1` và `N+1 → N+2`, mỗi đợt nâng control plane, kiểm tra, rồi node theo quy tắc. Không giả định một lệnh `kubeadm upgrade apply v1.(N+2).x` sẽ được hỗ trợ từ `N`.
+Hypothetical example: a cluster is on minor `N` and wants to reach `N+2`. With kubeadm, plan two separate waves `N → N+1` and `N+1 → N+2`, upgrading the control plane, verifying, and upgrading nodes per rules in each wave. Do not assume `kubeadm upgrade apply v1.(N+2).x` is supported directly from `N`.
 
-## 3. Preflight: kiểm kê workload, API và rủi ro gián đoạn
+## 3. Preflight: Inventorying Workloads, APIs, and Disruption Risks
 
-Một kế hoạch nâng cấp phải có **baseline có thể kiểm chứng** và tiêu chí dừng rõ ràng. Nên thu thập tối thiểu:
+An upgrade plan needs a **verifiable baseline** and explicit halt criteria. Collect at minimum:
 
 ```bash
 kubectl get nodes -L topology.kubernetes.io/zone
@@ -82,105 +82,105 @@ kubectl get crds
 kubectl get events -A --sort-by=.lastTimestamp
 ```
 
-Không phải mọi người vận hành có quyền truy cập toàn cluster; nếu trả `Forbidden`, cần kiểm tra RBAC và giao nhiệm vụ cho vai trò phù hợp, không hiểu nhầm “không có resource”. Nên lưu bản chụp trạng thái từ công cụ giám sát/incident system theo quy định, đồng thời ghi lại số Pod `Ready`, replica `Available`, lỗi ứng dụng và dung lượng node.
+Not every operator holds cluster-wide read access; if `Forbidden` is returned, check RBAC and delegate to an authorized role rather than misinterpreting "no resources exist." Capture monitoring/incident baselines per policy, recording `Ready` Pods, `Available` replicas, application error rates, and node capacity.
 
-| Hạng mục | Câu hỏi trước khi nâng cấp | Hành động chuẩn bị |
+| Area | Pre-Upgrade Questions | Preparation Actions |
 | --- | --- | --- |
-| API bị deprecated/removed | API group/version nào sẽ bị loại ở bản đích? Helm chart/operator có còn gọi API cũ? | Kiểm tra [API Deprecation Guide](https://kubernetes.io/docs/reference/using-api/deprecation-guide/), API request metrics/audit và cập nhật manifest/controller |
-| Admission/webhook | Webhook có hỗ trợ phiên bản mới, timeout hoặc failurePolicy làm chặn Pod create không? | Thử tạo workload trong staging, kiểm tra CA bundle/serving cert và conversion webhook |
-| etcd và control plane | etcd có quorum/backup, certificate còn hạn, backend HA đủ số node? | Kiểm tra health từng thành viên, snapshot và khả năng restore qua runbook |
-| Add-on | CNI, CSI, CoreDNS, kube-proxy/Service dataplane, metrics-server, ingress, policy engine có tương thích? | Ghi lại phiên bản hiện tại, ma trận tương thích và thứ tự nâng do vendor yêu cầu |
-| Node capacity | Khi tạm mất một node, còn CPU/memory requests, địa chỉ IP Pod và tài nguyên storage không? | Dự phòng capacity, kiểm tra autoscaler/quota và scheduling constraints |
-| PDB/replica | `disruptionsAllowed` đủ để drain từng node? Có một replica hoặc quorum đặc biệt không? | Điều chỉnh số replica hợp lý và chờ Ready; phối hợp StatefulSet/quorum |
-| Dữ liệu và network | Pod stateful có thể di chuyển volume không? NetworkPolicy/route/DNS hoạt động qua node mới không? | Kiểm thử CSI/PVC, topology/zone, dịch vụ mẫu và traffic thực |
-| Công cụ GitOps/CI | Có controller tự ghi đè thay đổi hoặc hook sau nâng không? | Khóa phiên bản/chart đúng, tạm dừng quy trình xung đột nếu cần, lên lịch phối hợp |
+| Deprecated/removed APIs | Which API groups/versions are removed in target? Do Helm charts/operators call old APIs? | Check [API Deprecation Guide](https://kubernetes.io/docs/reference/using-api/deprecation-guide/), API metrics/audit logs, and update manifests/controllers |
+| Admission/webhooks | Do webhooks support the new version, or could timeouts/failurePolicy block Pod creation? | Test workloads in staging, verify CA bundles/serving certs and conversion webhooks |
+| etcd and control plane | Does etcd have quorum/backups, valid certs, and enough HA nodes? | Verify per-member health, snapshots, and runbook restore capability |
+| Add-ons | Are CNI, CSI, CoreDNS, kube-proxy/Service dataplane, metrics-server, ingress, and policy engines compatible? | Record current versions, compatibility matrices, and vendor-mandated upgrade order |
+| Node capacity | When one node temporarily leaves, are CPU/memory requests, Pod IPs, and storage resources sufficient? | Provision spare capacity, check autoscalers/quotas and scheduling constraints |
+| PDBs/replicas | Is `disruptionsAllowed` enough to drain each node? Are there single-replica or quorum workloads? | Adjust replicas safely and wait for Ready; coordinate StatefulSets/quorum |
+| Data and networking | Can stateful Pods move volumes? Do NetworkPolicies/routing/DNS work on new nodes? | Test CSI/PVCs, topology/zones, sample services, and real traffic |
+| GitOps/CI tooling | Will controllers overwrite changes or trigger post-upgrade hooks? | Pin chart/versions cleanly, pause conflicting syncs if needed, coordinate schedules |
 
-### PDB không phải giấy bảo đảm không có downtime
+### PDBs Are Not Zero-Downtime Guarantees
 
-`kubectl drain` thông thường dùng Eviction API và bị PDB giới hạn. Tuy nhiên, PDB **không thể ngăn** node chết, kubelet pressure eviction, Pod bị DELETE trực tiếp, sự cố CNI hoặc lỗi readiness. PDB cũng không tự tăng capacity để Pod thay thế được lịch. Trước mỗi đợt node, phải kiểm tra cả `disruptionsAllowed`, quy mô replica, phân bố Pod qua zone/node và khả năng scheduler đặt lại Pod.
+Standard `kubectl drain` uses the Eviction API and is constrained by PDBs. However, PDBs **cannot prevent** node crashes, kubelet pressure evictions, direct Pod `DELETE` calls, CNI outages, or readiness failures. Nor do PDBs create capacity so replacement Pods can schedule. Before each node wave, verify `disruptionsAllowed`, replica counts, Pod distribution across zones/nodes, and scheduler headroom.
 
-Một workload có ba replica nhưng cả ba đang trên cùng một node không chịu được việc tắt node đó. Để giữ service, cần phối hợp replica, topology spread/anti-affinity, readiness, PDB và tài nguyên dự phòng. Workload dữ liệu cần thêm quorum/leader, replication và ràng buộc volume.
+A three-replica workload with all three Pods on the same node cannot survive turning off that node. Preserving service requires aligning replicas, topology spread/anti-affinity, readiness probes, PDBs, and spare capacity. Data-bearing workloads additionally require quorum/leaders, replication, and volume constraints.
 
-### Kiểm thử trước trên staging hoặc canary cluster
+### Testing Earlier on Staging or a Canary Cluster
 
-Tái hiện phiên bản, API và add-on gần giống production để thử: triển khai/rút Pod, DNS tới Service, lưu lượng xuyên node, mount/unmount PVC, Ingress, NetworkPolicy, HPA, webhook và đường CI/CD. Đo thời gian mỗi bước, số retry khi drain và khả năng khôi phục. Khi có điều kiện, thử **một node canary** hoặc node pool mới trước khi đưa toàn bộ nhóm worker sang phiên bản đích.
+Replicate target versions, APIs, and add-ons closely to test: Pod deploy/eviction, Service DNS, cross-node traffic, PVC mount/unmount, Ingress, NetworkPolicy, HPA, webhooks, and CI/CD pipelines. Measure step durations, drain retries, and recovery capability. Where feasible, test **one canary node** or a new node pool before rolling the full worker fleet to the target version.
 
-## 4. Phân biệt kubeadm, managed Kubernetes và công cụ hạ tầng
+## 4. Distinguishing kubeadm, Managed Kubernetes, and Infrastructure Tools
 
-| Kiểu cụm | Ai chịu trách nhiệm nâng control plane? | Ai nâng worker node? | Phương án thường dùng |
+| Cluster Type | Who Upgrades the Control Plane? | Who Upgrades Worker Nodes? | Common Approach |
 | --- | --- | --- | --- |
-| **Tự quản lý bằng kubeadm** | Đội vận hành cập nhật kubeadm và dùng `kubeadm upgrade apply`/`upgrade node` trên các control plane | Đội vận hành nâng kubeadm/kubelet/runtime theo node | Nâng lần lượt control plane, xác minh, drain từng worker rồi upgrade/un-cordon |
-| **Managed control plane** (ví dụ EKS/GKE/AKS) | Nhà cung cấp vận hành thành phần control plane; người dùng thường chọn/ủy quyền phiên bản nâng | Managed node group/node pool hoặc đội vận hành nếu tự quản node | Dùng console/API/CLI provider, cập nhật add-on theo matrix, canary hoặc rolling node pool |
-| **Cụm tạo bằng công cụ khác** (ví dụ Kubespray, distribution/operator chuyên biệt) | Công cụ có playbook/controller và quy trình backup/reconcile riêng | Theo pipeline của công cụ hoặc provider node | Làm theo runbook của đúng công cụ; tránh xen lệnh kubeadm thủ công nếu công cụ không quản lý theo cách đó |
+| **Self-managed via kubeadm** | Operations updates kubeadm and runs `kubeadm upgrade apply`/`upgrade node` on control planes | Operations upgrades kubeadm/kubelet/runtime per node | Upgrade control planes one by one, verify, drain each worker, upgrade/uncordon |
+| **Managed control plane** (e.g., EKS/GKE/AKS) | Provider operates control plane components; users select/authorize target version | Managed node groups/pools, or operations if self-managing nodes | Use provider console/API/CLI, update add-ons per matrix, canary or roll node pools |
+| **Clusters built with other tools** (e.g., Kubespray, specialized distros/operators) | Tool provides its own playbooks/controllers and backup/reconcile workflows | Per tool pipeline or node provider | Follow that tool's runbook; avoid mixing manual kubeadm commands if unsupported |
 
-**Không dùng cùng một tập lệnh cho mọi cụm.** Nếu control plane do nhà cung cấp quản lý, người vận hành thường không thể đăng nhập host để sửa `/etc/kubernetes/manifests` hay chạy kubeadm. Tự chỉnh kubelet/etcd bên dưới node pool managed cũng có thể khiến provider ghi đè hoặc mất trạng thái hỗ trợ.
+**Never use the same script for every cluster.** When a provider manages the control plane, operators usually cannot log into hosts to edit `/etc/kubernetes/manifests` or run kubeadm. Modifying kubelet/etcd directly inside managed node pools can also be overwritten by the provider or void support.
 
-Tương tự, việc nâng bằng `kubeadm` không tự nâng **image của workload, CNI operator, CSI driver, Ingress controller hoặc dịch vụ phụ trợ** bên ngoài phạm vi kubeadm. Hãy tách ownership từng hạng mục, đồng thời duy trì một lịch trình chung để kiểm chứng.
+Likewise, upgrading via `kubeadm` does not automatically upgrade **workload images, CNI operators, CSI drivers, Ingress controllers, or auxiliary services** outside kubeadm's scope. Separate ownership per component while maintaining a unified verification schedule.
 
-## 5. Quy trình tham khảo: kubeadm nâng control plane trước
+## 5. Reference Workflow: kubeadm Upgrades Control Plane First
 
-Phần này áp dụng cho cụm **được tạo và vận hành bằng kubeadm**. Lệnh là **khung runbook**, không phải script copy-paste áp dụng trực tiếp cho production. Tên phiên bản mục tiêu, package manager, cách cài runtime và kiến trúc local/external etcd phải được xác nhận theo hệ điều hành/phiên bản cluster cụ thể.
+This section applies to clusters **created and operated with kubeadm**. Commands are a **runbook skeleton**, not copy-paste scripts for direct production execution. Exact target versions, package managers, runtime setup, and local/external etcd architecture must match your OS and cluster release.
 
-### Giai đoạn A — Bảo vệ khả năng khôi phục
+### Phase A — Safeguard Recoverability
 
-1. Xác minh phiên bản nguồn/đích, skew policy, công cụ kubeadm trên từng control plane node và yêu cầu package repository.
-2. Kiểm tra API `/readyz`, controller/scheduler, logs và **etcd quorum**. Với external etcd, dùng runbook của cụm etcd riêng.
-3. Sao lưu **snapshot etcd có thể phục hồi**, manifest static Pod, kubeadm configuration và dữ liệu PKI cần thiết vào kho kiểm soát truy cập. Thử restore theo quy trình, không xem việc tạo file snapshot là đủ.
-4. Xác nhận certificate/CA chưa sắp hết hạn, disk còn đủ, NTP chính xác, đường quản trị node hoạt động cả khi API không truy cập được.
-5. Đánh dấu tiêu chí dừng nếu API, etcd, add-on hoặc baseline ứng dụng đã lỗi trước khi nâng.
+1. Verify source/target versions, skew policy, kubeadm tooling on each control-plane node, and package repository requirements.
+2. Inspect API `/readyz`, controllers/scheduler, logs, and **etcd quorum**. For external etcd, follow the external etcd cluster runbook.
+3. Capture a **recoverable etcd snapshot**, static Pod manifests, kubeadm config, and required PKI data in access-controlled storage. Test restoring per runbook rather than treating file creation as sufficient.
+4. Confirm certificates/CAs are not nearing expiration, disk space is ample, NTP is synced, and out-of-band node access works even if the API becomes unreachable.
+5. Enforce stop criteria if the API, etcd, add-ons, or app baselines are already failing beforehand.
 
 ```bash
-# Quan sát. Chạy lệnh kubeadm trên một control-plane node được quản lý bằng kubeadm.
+# Observe. Run kubeadm commands on a kubeadm-managed control-plane node.
 sudo kubeadm version
 sudo kubeadm upgrade plan
 
-# Quan sát qua API nếu còn hoạt động.
+# Observe via API while reachable.
 kubectl get --raw='/readyz?verbose'
 kubectl get nodes -o wide
 kubectl -n kube-system get pods -o wide
 ```
 
-`kubeadm upgrade plan` cho biết khả năng nâng cấp và phiên bản đích được hỗ trợ theo trạng thái/phiên bản kubeadm tại thời điểm chạy. Trước khi nâng, **nâng binary kubeadm theo hướng dẫn package manager** đến phiên bản được dùng cho chặng nâng cấp. Không chỉ chạy `kubeadm upgrade apply` với binary cũ rồi mong nó tự tải/cài phiên bản kubelet hoặc container runtime.
+`kubeadm upgrade plan` reports upgradeability and supported target versions for the installed kubeadm version. Prior to upgrading, **upgrade the `kubeadm` binary per package manager instructions** to the version matching the upgrade hop. Never run `kubeadm upgrade apply` with an old binary expecting it to automatically download/install kubelet or container runtime versions.
 
-### Giai đoạn B — Node control plane đầu tiên
+### Phase B — First Control-Plane Node
 
-Với một minor mục tiêu đã xác minh (ký hiệu `v1.X.Y`), quy trình khái quát:
+For a verified target minor (`v1.X.Y`), the general workflow is:
 
 ```bash
-# PSEUDOCODE: v1.X.Y là phiên bản mục tiêu đã được phê duyệt.
-# Bước trước đó: cài đúng phiên bản kubeadm trên control-plane node này.
+# PSEUDOCODE: v1.X.Y is the approved target version.
+# Prerequisite: install the right kubeadm version on this control-plane node.
 sudo kubeadm upgrade plan
 sudo kubeadm upgrade apply v1.X.Y
 
-# Sau khi kubeadm hoàn tất và đã xử lý phần package kubelet theo runbook,
-# reload cấu hình service rồi restart kubelet nếu được quy trình yêu cầu.
+# After kubeadm completes and kubelet packages are updated per runbook,
+# reload service config and restart kubelet if required by the procedure.
 sudo systemctl daemon-reload
 sudo systemctl restart kubelet
 sudo systemctl status kubelet --no-pager
 ```
 
-`kubeadm upgrade apply` trên control plane đầu tiên cập nhật cấu hình/các thành phần được kubeadm quản lý và các static Pod cần thiết. Nó có thể gây gián đoạn API tạm thời; trên cluster một control plane, cần **cửa sổ bảo trì**. Việc cập nhật package `kubelet`/`kubectl` dùng công cụ quản lý gói của hệ điều hành, pin phiên bản được hỗ trợ và áp dụng đúng thời điểm theo tài liệu kubeadm; ví dụ không tự động thực hiện phần cài package trong các lệnh trên.
+`kubeadm upgrade apply` on the first control-plane node updates kubeadm-managed configs/components and required static Pods. It can cause brief API interruptions; on single-control-plane clusters, schedule a **maintenance window**. Updating `kubelet`/`kubectl` packages uses the OS package manager, pinning supported versions at the exact step dictated by kubeadm docs; the snippet above does not perform package installation automatically.
 
-**Lưu ý cụm HA:** phải kiểm tra sức khỏe backend API và quorum etcd sau node đầu tiên, tránh nâng tất cả control plane cùng lúc. Nếu chỉ một API server sau load balancer trả Ready thì chưa chứng minh từng backend đã đạt; kiểm tra riêng node bị tác động theo kênh health và network thực tế. Với stacked etcd, điều này đặc biệt quan trọng vì mất quá nhiều member cùng lúc sẽ mất quorum.
+**HA cluster note:** verify API backend health and etcd quorum after the first node rather than upgrading all control planes simultaneously. One API server behind a load balancer returning Ready does not prove every backend succeeded; verify the specific affected node via health and network endpoints directly. With stacked etcd, this is critical because losing multiple members together breaks quorum.
 
-### Giai đoạn C — Các control plane node còn lại trong cụm HA
+### Phase C — Remaining Control-Plane Nodes in an HA Cluster
 
-Trên mỗi control plane node tiếp theo, cập nhật **kubeadm binary** tương ứng rồi thực hiện nhánh nâng dành cho node tham gia (thông thường `kubeadm upgrade node`), tiếp tục nâng kubelet/kubectl theo runbook và khởi động lại kubelet có kiểm soát.
+On each subsequent control-plane node, update the matching **kubeadm binary**, run the join/secondary node upgrade (`kubeadm upgrade node`), update kubelet/kubectl per runbook, and restart kubelet cleanly.
 
 ```bash
-# Chỉ trên control-plane node bổ sung, sau khi node trước đã khỏe.
-# Phiên bản kubeadm phải được cài đúng theo chặng nâng.
+# Only on additional control-plane nodes, after the previous node is healthy.
+# Matching kubeadm version must be installed for the upgrade hop.
 sudo kubeadm upgrade node
 
-# Sau khi cập nhật kubelet bằng package manager:
+# After updating kubelet via package manager:
 sudo systemctl daemon-reload
 sudo systemctl restart kubelet
 sudo systemctl status kubelet --no-pager
 ```
 
-`kubeadm upgrade node` dùng để cập nhật cấu hình node tương ứng; không thay cho `kubeadm upgrade apply` của node control plane đầu tiên. Thứ tự API server, controller/scheduler và etcd được điều phối bằng cơ chế kubeadm/tài liệu phiên bản hiện tại. Nếu quản lý workload ứng dụng trên control plane node, cần xử lý drain/PDB riêng để giảm gián đoạn của chúng; static Pod control plane **không** di chuyển theo drain như workload Deployment thông thường.
+`kubeadm upgrade node` updates node-local configuration; it does not replace `kubeadm upgrade apply` on the first control-plane node. Sequencing among API server, controller/scheduler, and etcd is coordinated by kubeadm/current-version documentation. If application workloads run on control-plane nodes, handle drains/PDBs separately to limit disruption; control-plane static Pods are **not** migrated by drains like regular Deployments.
 
-### Giai đoạn D — Kiểm chứng control plane trước khi chạm vào worker
+### Phase D — Verify Control Plane Before Touching Workers
 
 ```bash
 kubectl get --raw='/readyz?verbose'
@@ -190,134 +190,134 @@ kubectl get apiservices
 kubectl get events -A --sort-by=.lastTimestamp
 ```
 
-Đối chiếu logs `kube-apiserver`, controller manager, scheduler và etcd từ kênh quản trị; kiểm tra các thành viên etcd/leader và thời gian phản hồi. Thử một thao tác read/write **an toàn trong namespace test** nếu được phép để xác nhận API và vòng reconcile. Chỉ tiến tới worker sau khi chứng minh control plane đã hoạt động trên phiên bản đích và các phụ thuộc quan trọng còn tương thích.
+Inspect `kube-apiserver`, controller manager, scheduler, and etcd logs via admin channels; check etcd members/leader and response latencies. Execute a **safe read/write test in a test namespace** if permitted to confirm API and reconciliation loops. Advance to workers only after proving the control plane runs on the target version and key dependencies remain compatible.
 
-## 6. Nâng từng worker node hoặc nhóm node
+## 6. Upgrading Worker Nodes or Node Groups Sequentially
 
-Khi control plane đã khỏe, cập nhật worker theo **từng node hoặc một nhóm nhỏ**. Mức song song phụ thuộc PDB, capacity dự phòng, sự phân bố replica và điều kiện SLO; không có một giá trị mặc định an toàn cho mọi workload.
+Once the control plane is healthy, update workers **one node or one small group at a time**. Concurrency depends on PDBs, spare capacity, replica distribution, and SLO constraints; no single batch size is safe for all workloads.
 
-### Quy trình một node worker tự quản lý
+### Single Self-Managed Worker Node Workflow
 
-Giả sử node tên `worker-2`:
+Suppose the node is named `worker-2`:
 
 ```bash
 NODE=worker-2
 
-# Preflight tại máy vận hành có kubectl.
+# Preflight from an operator workstation with kubectl.
 kubectl get node "$NODE" -o wide
 kubectl get pods -A --field-selector spec.nodeName="$NODE" -o wide
 kubectl get pdb -A
 
-# Chỉ thực hiện sau khi duyệt ảnh hưởng và còn capacity thay thế.
+# Run only after impact review and verifying spare capacity exists.
 kubectl drain "$NODE" --ignore-daemonsets --timeout=15m
 
-# Các bước tiếp theo chạy TRÊN worker node sau khi đã cập nhật package kubeadm.
+# Next steps run ON the worker node after updating the kubeadm package.
 # kubeadm upgrade node
-# Cập nhật kubelet và kubectl bằng package manager, không vượt version skew.
+# Update kubelet and kubectl via package manager without violating version skew.
 # systemctl daemon-reload && systemctl restart kubelet
 
-# Sau nâng node: kiểm tra kubelet/Pod và trả node vào scheduling khi đã khỏe.
+# After upgrading the node: check kubelet/Pods and re-enable scheduling once healthy.
 kubectl get node "$NODE" -o wide
 kubectl uncordon "$NODE"
 kubectl get node "$NODE" -o wide
 ```
 
-Những dòng bắt đầu bằng `#` là bước mô tả, **không tự chạy** khi copy code block. Trên worker node sau khi cập nhật kubeadm bằng package manager theo hướng dẫn đích, lệnh điều chỉnh cấu hình thường là:
+Lines starting with `#` are descriptive comments and **do not execute** when copied. On the worker node after updating kubeadm via the package manager per target instructions, the node config update is typically:
 
 ```bash
 sudo kubeadm upgrade node
 
-# Sau khi cài kubelet đúng phiên bản:
+# After installing the matching kubelet version:
 sudo systemctl daemon-reload
 sudo systemctl restart kubelet
 sudo systemctl status kubelet --no-pager
 ```
 
-Không `uncordon` theo giờ cố định: phải xác nhận node có điều kiện `Ready`, kubelet/runtime/CNI hoạt động bình thường, không có Pod lỗi do container runtime hoặc network, và dữ liệu ứng dụng đã phục hồi. Sau đó mới xét node tiếp theo. Trạng thái `Ready` của node **không bảo đảm** request tới Service thành công; hãy đo cả Pod readiness, EndpointSlice và SLO của workload.
+Do not `uncordon` on a fixed timer: confirm the node reports `Ready`, kubelet/runtime/CNI operate properly, no Pods fail due to runtime or network errors, and application state has recovered. Only then consider the next node. Node `Ready` status **does not guarantee** Service requests succeed; also verify Pod readiness, EndpointSlices, and workload SLOs.
 
-### Vì sao drain có thể kẹt?
+### Why Can a Drain Stall?
 
-| Triệu chứng | Nguyên nhân cần kiểm tra | Hướng xử lý |
+| Symptom | Cause to Inspect | Remediation |
 | --- | --- | --- |
-| `Cannot evict pod as it would violate the pod's disruption budget` | PDB `disruptionsAllowed=0`, Pod khác đang NotReady hoặc eviction khác chưa xong | Đọc PDB, Pod Ready, chờ controller phục hồi; không mặc định bỏ PDB |
-| Pod mới `Pending` | Không đủ CPU/memory requests, giới hạn taint/affinity/topology, PVC không gắn được | Bổ sung capacity hoặc sửa constraints có căn cứ, chờ scheduler |
-| Pod dùng `emptyDir` | `drain` tránh xóa dữ liệu cục bộ nếu chưa được cho phép | Phân loại dữ liệu, chỉ cân nhắc `--delete-emptydir-data` khi có thể mất |
-| Pod không có controller | Evict có thể khiến Pod mất vĩnh viễn | Xác định owner/runbook, không lạm dụng `--force` |
-| DaemonSet còn ở node | DaemonSet không được drain xóa như Pod thông thường | Hiểu đặc thù DaemonSet, dùng `--ignore-daemonsets` khi phù hợp |
-| Pod `Terminating` rất lâu | PreStop/grace period, node/kubelet, volume detach, finalizer | Điều tra vòng đời shutdown và storage trước khi force-delete |
+| `Cannot evict pod as it would violate the pod's disruption budget` | PDB `disruptionsAllowed=0`, other Pods NotReady, or pending eviction | Inspect PDBs and Ready Pods, wait for controller recovery; do not blindly drop PDBs |
+| Replacement Pod `Pending` | Insufficient CPU/memory requests, taint/affinity/topology limits, PVC attach failure | Add capacity or adjust constraints safely, wait for scheduler |
+| Pod uses `emptyDir` | `drain` refuses to wipe local ephemeral data unless explicitly permitted | Classify data; consider `--delete-emptydir-data` only if loss is acceptable |
+| Standalone Pod without controller | Eviction permanently deletes the Pod | Identify owner/runbook; do not abuse `--force` |
+| DaemonSet remains on node | DaemonSets are not evicted like normal workloads | Understand DaemonSet semantics; use `--ignore-daemonsets` when appropriate |
+| Pod stuck `Terminating` | PreStop/grace period, node/kubelet, volume detach, finalizers | Troubleshoot shutdown lifecycle and storage before force-deleting |
 
-`--force` của `kubectl drain` **không** có nghĩa bỏ qua PDB; `--disable-eviction` mới khiến drain dùng DELETE Pod và **không kiểm tra PDB**. Các cờ có thể làm node “trống” nhanh nhưng gây downtime hoặc mất dữ liệu, vì vậy không dùng để vượt rào cản bảo vệ mà chưa phân tích nguyên nhân.
+`--force` on `kubectl drain` does **not** bypass PDBs; `--disable-eviction` switches drain to deleting Pods directly and **skips PDB checks**. Such flags can empty a node quickly at the cost of downtime or data loss, so never use them to push past safeguards without root-cause analysis.
 
-### Nâng theo nhóm node và canary
+### Node Group and Canary Upgrades
 
-Nếu có nhiều nhóm node: chọn nhóm nhỏ có workload ít rủi ro làm **canary**, nâng từng node hoặc với độ song song đã đánh giá, kiểm tra SLO, rồi mới tăng phạm vi. Với StatefulSet có quorum, cơ sở dữ liệu hoặc PVC gắn cố định zone, chọn thứ tự node dựa trên phân bố replica, vai trò leader và trạng thái replication, không chỉ theo node name.
+With multiple node groups: pick a small group carrying low-risk workloads as a **canary**, upgrade one node or small batch, verify SLOs, and only then expand scope. For quorum StatefulSets, databases, or zone-pinned PVCs, order nodes based on replica placement, leader role, and replication health—not alphabetically by node name.
 
-Có thể áp dụng **nhóm node mới (blue/green)** thay cho in-place upgrade: tạo pool chạy phiên bản đích đã được hỗ trợ, kiểm tra CNI/CSI và capacity, cordon/drain nhóm cũ từ từ, rồi loại nhóm cũ sau khi mọi Pod và dữ liệu an toàn. Blue/green giúp quay lại **cấu hình node cũ** nếu pool mới hỏng, nhưng không đảo ngược phiên bản control plane đã nâng.
+You can use **new node groups (blue/green)** instead of in-place upgrades: provision a pool on the supported target version, verify CNI/CSI and capacity, gradually cordon/drain the old pool, and decommission the old pool once all Pods and data are safe. Blue/green lets you fall back to the **old node configuration** if the new pool fails, though it does not revert an already-upgraded control plane.
 
-## 7. Managed Kubernetes: tuân thủ công cụ và thứ tự của nhà cung cấp
+## 7. Managed Kubernetes: Follow Provider Tools and Sequencing
 
-Ở managed Kubernetes, nhà cung cấp sở hữu ít nhất một phần control plane. Họ có thể tự động triển khai các thành phần API, áp đặt cửa sổ nâng, phiên bản mục tiêu, lịch bảo trì và chính sách skew, đồng thời cung cấp giao diện nâng node pool. Vì vậy **không chạy `kubeadm upgrade apply` trên managed control plane**.
+In managed Kubernetes, the provider owns at least part of the control plane. Providers may automate API rollout, enforce upgrade windows, target versions, maintenance schedules, and skew rules, and offer node pool upgrade APIs. Therefore **never run `kubeadm upgrade apply` on a managed control plane**.
 
-| Nền tảng | Điều cần quản lý khi nâng | Điểm cần lưu ý |
+| Platform | What You Manage During Upgrades | Key Points to Note |
 | --- | --- | --- |
-| **Amazon EKS** | Nâng phiên bản cluster/control plane bằng API/console/CLI EKS; sau đó kiểm tra Amazon EKS add-ons và nâng managed node group hoặc self-managed node | Add-on VPC CNI, CoreDNS, kube-proxy và driver CSI có vòng đời/compatibility riêng; managed node group có quy trình rollout cấu hình và giới hạn update |
-| **Google Kubernetes Engine (GKE)** | Chọn release channel/phiên bản, theo dõi control plane và node pool theo mô hình Standard/Autopilot; chọn chiến lược nâng node pool được hỗ trợ | Auto-upgrade, surge hoặc blue/green, maintenance windows/exclusions và tính tương thích của add-on có thể do GKE điều phối |
-| **Azure Kubernetes Service (AKS)** | Nâng Kubernetes control plane/cluster theo CLI/API/portal AKS; nâng từng node pool và thành phần liên quan theo lộ trình hỗ trợ | Node image upgrade, maintenance configuration, max surge, Azure CNI/CSI và khả năng nâng pool độc lập cần kiểm tra theo SKU/cấu hình |
+| **Amazon EKS** | Upgrade cluster/control plane via EKS API/console/CLI; then check Amazon EKS add-ons and upgrade managed node groups or self-managed nodes | VPC CNI, CoreDNS, kube-proxy, and CSI drivers have independent lifecycles/compatibility; managed node groups follow rollout configs and update limits |
+| **Google Kubernetes Engine (GKE)** | Choose release channel/version, monitor control plane and node pools across Standard/Autopilot; select supported pool upgrade strategy | Auto-upgrade, surge or blue/green, maintenance windows/exclusions, and add-on compatibility may be orchestrated by GKE |
+| **Azure Kubernetes Service (AKS)** | Upgrade Kubernetes control plane/cluster via AKS CLI/API/portal; upgrade individual node pools and related components along supported paths | Node image upgrades, maintenance configs, max surge, Azure CNI/CSI, and independent pool upgrades must be checked per SKU/config |
 
-Đây là **sơ đồ trách nhiệm**, không khẳng định provider luôn nâng control plane/worker ngay khi một nút bấm được chọn. Có nơi control plane tự động nâng trước theo lịch, có nơi người dùng chủ động chạy lệnh cluster upgrade, có nơi node pool được nâng bằng luồng riêng. Các lệnh và tính năng có thể thay đổi theo bản dịch vụ. Hãy đọc tài liệu của **đúng provider, kiểu cụm, release channel và phiên bản đích** trong ngày thao tác.
+This table is a **responsibility map**, not a claim that a provider upgrades control plane and workers immediately on a single click. Some platforms auto-upgrade control planes on schedule, some require user-initiated cluster upgrades, and some upgrade node pools in separate flows. Commands and features evolve by service release. Read docs for your **exact provider, cluster mode, release channel, and target version** on the day of execution.
 
-### Quy trình tổng quát cho managed node group/node pool
+### General Workflow for Managed Node Groups / Node Pools
 
-1. Xác minh control plane đã được provider nâng thành công và không còn lỗi health, skew hoặc API removed.
-2. Kiểm tra phiên bản add-on/driver **được provider chứng nhận**, nâng trước hoặc sau theo thứ tự vendor yêu cầu, xác minh DNS/Service/CSI.
-3. Chuẩn bị node pool canary hoặc surge capacity; xác định quota, IP address capacity, zone, image OS/runtime và policy Pod disruption.
-4. Nâng node pool với mức song song phù hợp PDB/SLO hoặc tạo pool mới và di chuyển dần; theo dõi progress của operation ở API/console provider.
-5. Đọc trạng thái `kubectl get nodes`, Pod, PDB và các phép thử ứng dụng; chỉ bắt đầu pool tiếp theo khi pool hiện tại đạt điều kiện nghiệm thu.
-6. Sau cùng, rà soát tự động nâng cấp, lịch maintenance và thời điểm phiên bản cũ hết hỗ trợ để tránh một thay đổi bất ngờ ngoài cửa sổ kiểm soát.
+1. Verify the control plane upgrade succeeded on the provider side with zero health, skew, or removed-API errors.
+2. Check **provider-certified** add-on/driver versions, upgrading before or after in vendor-specified order, verifying DNS/Service/CSI.
+3. Prepare canary node pool or surge capacity; confirm VM quotas, IP capacity, zones, OS/runtime images, and Pod disruption policies.
+4. Upgrade node pools with concurrency suited to PDBs/SLOs or create a new pool and migrate gradually; monitor operation progress via provider API/console.
+5. Check `kubectl get nodes`, Pods, PDBs, and application tests; start the next pool only after the current pool meets acceptance criteria.
+6. Finally, review auto-upgrade settings, maintenance windows, and end-of-support dates for older versions to prevent surprise out-of-band changes.
 
-Không sửa trực tiếp agent hoặc package kubelet trên node được quản lý nếu nhà cung cấp yêu cầu thay node image/pool; việc sửa in-place có thể bị tự động thay thế và làm lệch trạng thái quản lý mong muốn.
+Do not manually edit agents or kubelet packages on managed nodes when the provider expects node image/pool replacements; in-place edits may be overwritten automatically and cause managed-state drift.
 
-## 8. Quy tắc về add-on, CRD và API compatibility
+## 8. Rules for Add-ons, CRDs, and API Compatibility
 
-Nhiều sự cố nâng cấp xuất hiện **không phải** ở API server mà ở add-on hoặc ứng dụng phụ thuộc API cũ:
+Many upgrade incidents originate **not** in the API server, but in add-ons or applications relying on legacy APIs:
 
-| Loại tương thích | Ví dụ vấn đề | Cách xác minh |
+| Compatibility Type | Example Issue | How to Verify |
 | --- | --- | --- |
-| API deprecated/removed | Manifest còn `policy/v1beta1` PDB hoặc API khác đã bị loại trong phiên bản đích | Inventory GVK, cập nhật manifest/Helm/operator, kiểm tra deprecation guide và API request metrics |
-| CRD conversion webhook | API server không thể chuyển version object hoặc webhook service lỗi | Đọc `kubectl get crd -o yaml`, APIService/webhook health và thử truy cập custom resources |
-| Admission webhook | Pod create bị từ chối hoặc timeout trong lúc nâng | Xem Mutating/ValidatingWebhookConfiguration, service endpoint, TLS CA bundle và log webhook |
-| CNI/network policy | Pod mới tạo nhưng không có mạng, cross-node traffic timeout | Kiểm tra agent CNI Ready, Pod-to-Pod, ClusterIP, DNS và policy thực tế |
-| CoreDNS | Pod Ready nhưng tên Service không phân giải được | Truy vấn DNS từ Pod kiểm thử, kiểm tra CoreDNS deployment và log |
-| CSI/storage | PVC vẫn Bound nhưng Pod mới không mount được volume | Kiểm tra CSI DaemonSet/controller, volume attachment, topology và event |
-| Metrics/HPA/monitoring | HPA báo không có metric, alert/telemetry mất dữ liệu | Kiểm tra `kubectl get hpa -A`, APIService metrics và dashboard |
+| Deprecated/removed APIs | Manifest still uses `policy/v1beta1` PDB or another API removed in target | Inventory GVKs, update manifests/Helm/operators, check deprecation guide and API request metrics |
+| CRD conversion webhooks | API server cannot convert object versions or webhook service errors | Inspect `kubectl get crd -o yaml`, APIService/webhook health, and test custom resource access |
+| Admission webhooks | Pod creation rejected or times out during upgrade | Check Mutating/ValidatingWebhookConfiguration, service endpoints, TLS CA bundles, and webhook logs |
+| CNI/network policies | New Pods start without networking or cross-node traffic times out | Verify CNI agent Ready, Pod-to-Pod, ClusterIP, DNS, and live policy enforcement |
+| CoreDNS | Pods are Ready yet Service names fail to resolve | Run DNS queries from test Pods, inspect CoreDNS deployment and logs |
+| CSI/storage | PVCs stay Bound yet new Pods fail to mount volumes | Check CSI DaemonSet/controller, volume attachments, topology, and Events |
+| Metrics/HPA/monitoring | HPAs report missing metrics, alerts/telemetry drop data | Check `kubectl get hpa -A`, metrics APIService, and dashboards |
 
-Đừng đổi một YAML sang API version mới bằng tìm-thay văn bản khi **schema hoặc semantic** đã đổi. Ví dụ, một số field từng hợp lệ ở bản cũ có thể bị bỏ hoặc thay hành vi. Dùng server-side dry-run **trên cluster có API tương thích với đích** và test ở staging để xác minh:
+Never migrate YAML to a new API version using text search-and-replace when the **schema or semantics** changed. Fields valid in older versions may have been dropped or behave differently. Run server-side dry-run **against a cluster with target-compatible APIs** and test in staging:
 
 ```bash
-# Chỉ thực hiện với manifest thuộc repo/kế hoạch triển khai được kiểm soát.
+# Run only on manifests from a controlled deployment repository/plan.
 kubectl apply --dry-run=server -f app-manifests/
 kubectl diff -f app-manifests/
 ```
 
-`--dry-run=server` trên cluster **hiện tại** không bảo đảm manifest sẽ được phiên bản **đích** chấp nhận. `kubectl diff` có thể trả exit code `1` khi có khác biệt; đây không nhất thiết là lỗi. Với hệ thống có GitOps, cập nhật nguồn cấu hình chuẩn và tránh thao tác tay bị controller đảo ngược.
+`--dry-run=server` against the **current** cluster does not guarantee the **target** version will accept the manifest. `kubectl diff` may return exit code `1` when differences exist; that is not necessarily an error. In GitOps systems, update the canonical source repo rather than making live edits that controllers will overwrite.
 
-## 9. Khi nào dừng nâng cấp và xử lý sự cố?
+## 9. When to Halt the Upgrade and Troubleshoot
 
-Không nên tiếp tục đưa thêm node sang phiên bản mới khi một điểm kiểm tra đã thất bại. Việc dừng sớm giúp giới hạn phạm vi ảnh hưởng và giữ nhiều node/phiên bản còn khỏe để phục hồi.
+Never keep moving additional nodes to the new version after a checkpoint fails. Stopping early limits blast radius and preserves healthy nodes/versions for recovery.
 
-| Triệu chứng sau chặng nâng | Tầng cần khoanh vùng | Điều tra ban đầu |
+| Post-Phase Symptom | Layer to Isolate | Initial Investigation |
 | --- | --- | --- |
-| API `/readyz` lỗi, không truy cập kubectl | API server, etcd, certificate, LB hoặc network control plane | Dùng kênh quản trị node/provider, đọc log control plane và etcd health; kiểm tra quorum trước thay đổi khác |
-| Một control plane HA node lỗi còn node khác khỏe | Thành phần static Pod tại node, etcd member, cert hoặc load balancer health | Dừng nâng node tiếp, kiểm tra riêng backend hỏng và skew giữa các control plane |
-| Node mới `NotReady` | Kubelet, container runtime, CNI, certificate, config | `kubectl describe node`, Pod agent, log kubelet/runtime qua kênh quản trị |
-| Pod mới `Pending` | Capacity, taint/affinity, topology, PVC, quota | `kubectl describe pod`, events, allocatable/requests và CSI |
-| Pod `Running` nhưng Service lỗi | CoreDNS, CNI, kube-proxy/eBPF, EndpointSlice, readiness hoặc app | Truy vấn DNS/Service/PodIP và đọc log theo đúng đường đi |
-| `kubectl drain` chờ PDB | Budget, Pod khác NotReady, replica/quorum | `kubectl get pdb -A`, `describe pdb`, readiness, scheduler và capacity |
-| API thao tác với CRD/webhook thất bại | API bị removed, conversion/admission webhook chưa tương thích | Xem APIService, webhook configuration, CRD và version hỗ trợ |
-| StatefulSet không phục hồi | CSI, PV topology, attach/detach, startup/quorum | Đọc PVC/PV/VolumeAttachment, event Pod, trạng thái database |
-| HPA/metrics ngừng cập nhật | Metrics API hoặc collector phụ thuộc phiên bản | Kiểm tra metrics-server/APIService và pipeline giám sát |
+| API `/readyz` fails, kubectl unreachable | API server, etcd, certs, LB, or control-plane network | Use node/provider admin channel, inspect control-plane logs and etcd health; verify quorum before further edits |
+| One HA control-plane node fails while others are healthy | Static Pods on that node, etcd member, cert, or LB health | Halt further upgrades, inspect failed backend and skew across control planes |
+| New node `NotReady` | Kubelet, container runtime, CNI, certs, config | `kubectl describe node`, agent Pods, kubelet/runtime logs via admin channel |
+| New Pod `Pending` | Capacity, taints/affinity, topology, PVC, quotas | `kubectl describe pod`, events, allocatable/requests, and CSI |
+| Pod `Running` yet Service fails | CoreDNS, CNI, kube-proxy/eBPF, EndpointSlice, readiness, or app | Query DNS/Service/PodIP and read logs along the path |
+| `kubectl drain` waits on PDB | Budget, other Pods NotReady, replicas/quorum | `kubectl get pdb -A`, `describe pdb`, readiness, scheduler, and capacity |
+| CRD/webhook API calls fail | Removed API, incompatible conversion/admission webhook | Inspect APIService, webhook configuration, CRDs, and supported versions |
+| StatefulSet fails to recover | CSI, PV topology, attach/detach, startup/quorum | Read PVC/PV/VolumeAttachment, Pod events, database state |
+| HPA/metrics stop updating | Metrics API or version-dependent collector | Check metrics-server/APIService and monitoring pipeline |
 
-Một bộ lệnh read-only nên chạy lại tại từng cổng kiểm tra:
+A read-only command set to re-run at every checkpoint:
 
 ```bash
 kubectl get --raw='/readyz?verbose'
@@ -328,98 +328,98 @@ kubectl get pdb -A
 kubectl get events -A --sort-by=.lastTimestamp
 ```
 
-Nếu một nhóm node nâng lỗi, chỉ chuyển sang nhóm khác khi có bằng chứng sửa được nguyên nhân và các chỉ số SLO đã phục hồi. Không sử dụng `kubectl delete pod --force --grace-period=0` hoặc `drain --disable-eviction` như biện pháp mặc định để tăng tốc: chúng có thể bỏ qua thời gian shutdown và ngân sách PDB, gây tác động tới dữ liệu hoặc tính khả dụng.
+If a node group fails, proceed to the next group only once the root cause is demonstrably fixed and SLOs have recovered. Never use `kubectl delete pod --force --grace-period=0` or `drain --disable-eviction` as a default accelerator: they bypass graceful shutdowns and PDB budgets, risking data corruption or outage.
 
-## 10. Rollback, recovery và giới hạn của việc hạ phiên bản
+## 10. Rollback, Recovery, and Limits of Downgrading
 
-**Nâng cấp Kubernetes không có nghĩa luôn có đường downgrade trực tiếp an toàn.** Đặc biệt, sau khi control plane hoặc etcd đã thay đổi phiên bản, việc cài lại binary cũ lên cùng cluster có thể không được hỗ trợ do thay đổi schema, dữ liệu, feature gate và version skew. Phương án phục hồi cần được thiết kế **trước khi nâng**, không đợi tới khi lỗi mới tìm cách hạ phiên bản.
+**Upgrading Kubernetes does not guarantee a safe direct downgrade path.** In particular, once control plane or etcd versions change, reinstalling old binaries on the same cluster can be unsupported due to schema, data, feature gate, and version skew changes. Recovery plans must be designed **before upgrading**, not invented mid-outage.
 
-| Hạng mục bị lỗi | Phương án phục hồi cần chuẩn bị | Giới hạn cần nhớ |
+| Failing Layer | Recovery Plan to Prepare | Key Limits to Remember |
 | --- | --- | --- |
-| Workload/manifest | Rollback bản ứng dụng/Helm/GitOps đã thử tương thích | API cũ đã bị loại trên phiên bản mới có thể ngăn apply manifest rollback cũ |
-| Node pool managed hoặc blue/green | Giữ pool cũ đủ thời gian để chuyển Pod trở lại nếu còn hợp lệ về skew, xử lý pool mới riêng | Node cũ không thể giữ mãi nếu provider không còn hỗ trợ; không hạ control plane |
-| Worker in-place | Dừng rollout, sửa kubelet/CRI/CNI theo runbook vendor hoặc thay node bằng image đã biết hoạt động | Downgrade trực tiếp kubelet/node image cần kiểm tra chính sách hỗ trợ của provider |
-| kubeadm control plane | Phục hồi từ backup và quy trình cluster recovery của phiên bản liên quan | Không giả định `kubeadm upgrade` có lệnh undo; restore etcd/PKI có thể ảnh hưởng dữ liệu cập nhật sau snapshot |
-| etcd/quorum | Snapshot/backup, runbook khôi phục thành viên/quorum đã diễn tập | Restore có thể mất các thay đổi sau snapshot; thao tác sai có thể làm hỏng quorum |
+| Workloads/manifests | Roll back compatibility-tested app/Helm/GitOps revision | APIs removed on the new version can block applying legacy rollback manifests |
+| Managed or blue/green node pools | Keep old pool long enough to shift Pods back if skew allows; fix new pool separately | Old nodes cannot stay indefinitely once provider drops support; does not revert control plane |
+| In-place workers | Halt rollout, fix kubelet/CRI/CNI per vendor runbook, or replace node with known-good image | Direct kubelet/node-image downgrades depend on provider support policy |
+| kubeadm control plane | Recover from backups and version-specific cluster recovery procedure | Never assume `kubeadm upgrade` has an undo command; etcd/PKI restore drops post-snapshot changes |
+| etcd/quorum | Snapshots/backups, rehearsed member/quorum recovery runbook | Restoring loses post-snapshot changes; mistakes can break quorum |
 
-**Backup chưa đủ nếu chưa thử restore.** Cần có RPO/RTO, người chịu trách nhiệm, quyền truy cập node/cluster/provider, nơi lưu bản snapshot và cách khôi phục certificate/secret/trust. Nếu là managed control plane, phương án recovery của nhà cung cấp có thể không cho rollback minor; phải xem giới hạn rõ ràng trước khi nâng.
+**Backups are insufficient unless restore has been tested.** Define RPO/RTO, owners, node/cluster/provider access, snapshot storage locations, and certificate/secret/trust recovery steps. On managed control planes, provider recovery options may forbid minor rollbacks; confirm explicit constraints upfront.
 
-Trong incident, giữ bằng chứng về phiên bản mỗi thành phần và thời điểm thay đổi. Dừng pipeline tự động nâng hoặc GitOps thay đổi tiếp khi cần, nhưng thực hiện theo quyền và quy trình vận hành được cho phép, tránh tạo hai nguồn quản lý cấu hình mâu thuẫn.
+During an incident, preserve evidence of every component's version and change timestamps. Pause automated upgrade pipelines or conflicting GitOps syncs as needed through authorized workflows, avoiding split configuration sources.
 
-## 11. Tình huống thực hành theo hai loại cụm
+## 11. Practice Scenarios for Both Cluster Types
 
-### Tình huống A — kubeadm với ba control plane và sáu worker
+### Scenario A — kubeadm with Three Control Planes and Six Workers
 
-**Bối cảnh:** Cụm HA có ba node control plane sử dụng stacked etcd, sáu worker chạy ứng dụng web và database. Mục tiêu nâng từ minor `N` lên `N+1`. Workload web có nhiều replica và PDB; database có quorum, PVC theo zone.
+**Context:** An HA cluster with three control-plane nodes running stacked etcd and six workers hosting web apps and databases. Target is minor `N` to `N+1`. Web workloads have multiple replicas and PDBs; the database has quorum and zonal PVCs.
 
-**Kế hoạch:**
+**Plan:**
 
-1. Inventory API deprecated, version skew, add-on compatibility; backup etcd và kiểm tra restore. Kiểm tra từng member etcd/quorum, certificate và baseline ứng dụng.
-2. Cập nhật kubeadm của **control plane đầu tiên**, `upgrade apply` phiên bản đích, cập nhật kubelet theo runbook; theo dõi API, etcd và controller.
-3. Nâng hai control plane còn lại **từng node** bằng `kubeadm upgrade node` và package kubelet; sau mỗi node xác nhận quorum cùng health endpoint.
-4. Nâng CoreDNS/CNI/CSI và thành phần khác theo ma trận tương thích đã kiểm chứng; thử DNS, Service và PVC.
-5. Chọn worker canary, `drain`, nâng kubeadm/kubelet/CRI theo hướng dẫn, kiểm tra Node Ready và workload, `uncordon`. Lặp với các worker khác theo nhóm nhỏ.
-6. Trước khi drain node chứa database, kiểm tra leader/quorum và PVC/CSI, bảo đảm Pod đã di chuyển sẵn sàng và dữ liệu đồng bộ trước node kế tiếp.
+1. Inventory deprecated APIs, version skew, add-on compatibility; back up etcd and verify restore. Inspect every etcd member/quorum, certificates, and application baselines.
+2. Update kubeadm on the **first control plane**, run `upgrade apply` to target version, update kubelet per runbook; monitor API, etcd, and controllers.
+3. Upgrade the remaining two control planes **one node at a time** with `kubeadm upgrade node` and kubelet packages; verify quorum and endpoint health after each node.
+4. Upgrade CoreDNS/CNI/CSI and remaining components per verified compatibility matrix; test DNS, Services, and PVCs.
+5. Select a canary worker, `drain`, upgrade kubeadm/kubelet/CRI per guide, verify Node Ready and workloads, `uncordon`. Repeat for other workers in small batches.
+6. Before draining a database node, inspect leader/quorum and PVC/CSI, ensuring Pods move cleanly and data syncs before moving to the next node.
 
-**Nếu PDB chặn:** Đọc `disruptionsAllowed` và tìm Pod không Ready hoặc replica chưa đủ; tăng capacity/khôi phục readiness thay vì dùng DELETE bỏ qua PDB. **Nếu etcd mất quorum:** dừng nâng tất cả node và thực hiện phương án recovery của etcd trước; không restart đồng loạt các thành viên.
+**If PDB blocks:** inspect `disruptionsAllowed` and locate unready Pods or replica shortages; add capacity or restore readiness rather than deleting Pods past the PDB. **If etcd loses quorum:** halt all node upgrades and execute etcd recovery first; never restart all members simultaneously.
 
-### Tình huống B — Managed cluster với ba node pool
+### Scenario B — Managed Cluster with Three Node Pools
 
-**Bối cảnh:** Một cluster managed có node pool `web`, `batch` và `stateful`, mỗi pool có image/runtime và policy Pod riêng. Nhà cung cấp đã cho phép nâng control plane đến minor đích nhưng node pool vẫn ở phiên bản cũ được hỗ trợ tạm thời.
+**Context:** A managed cluster has `web`, `batch`, and `stateful` node pools, each with distinct images/runtimes and Pod policies. The provider permits upgrading the control plane to the target minor while node pools remain temporarily on a supported older version.
 
-**Kế hoạch:** Kiểm tra operation control plane thành công, nâng add-on theo danh sách vendor, tạo canary pool phiên bản đích. Di chuyển workload web có nhiều replica trước, đo error rate/latency. Tiếp đến nâng pool batch theo job checkpoint và quãng thời gian xử lý; cuối cùng nâng pool stateful theo replication/PVC/quorum và cửa sổ bảo trì thích hợp. Chỉ loại node pool cũ khi ứng dụng, lưu trữ, policy mạng và autoscaling đã được kiểm chứng.
+**Plan:** Verify the control-plane operation succeeds, upgrade add-ons per vendor list, and spin up a target-version canary pool. Migrate multi-replica web workloads first while measuring error rates/latency. Next upgrade the batch pool around job checkpoints and runtime windows; finally upgrade the stateful pool respecting replication/PVCs/quorum and an appropriate maintenance window. Decommission old pools only after apps, storage, network policies, and autoscaling are verified.
 
-**Nếu CNI phiên bản mới lỗi trên canary:** Dừng cập nhật các pool còn lại, kiểm tra tài liệu hỗ trợ provider/CNI và khôi phục hoặc thay canary pool; chưa có căn cứ để nâng toàn cluster. Việc quay lại node pool cũ không đồng nghĩa control plane có thể hạ về phiên bản trước.
+**If new CNI fails on canary:** halt updates to remaining pools, consult provider/CNI support docs, and roll back or replace the canary pool; there is no basis to upgrade the full cluster. Reverting a node pool does not imply the control plane can downgrade to the previous version.
 
-### Tình huống C — Server lên phiên bản mới nhưng ứng dụng không tạo Pod
+### Scenario C — Server Upgrades Yet Applications Cannot Create Pods
 
-**Bối cảnh:** Control plane sau nâng vẫn Ready, nhưng pipeline apply manifest lỗi `no matches for kind ... in version ...`, một webhook cũng trả `Failed calling webhook`.
+**Context:** Post-upgrade control plane stays Ready, yet deployment pipelines fail with `no matches for kind ... in version ...`, and a webhook returns `Failed calling webhook`.
 
-**Phân tích:** API có thể đã bị loại, controller/Helm chart chưa tương thích hoặc webhook conversion/admission không hoạt động. Những lỗi này có thể ngăn tạo Pod mà `kubectl get nodes` vẫn hoàn toàn xanh.
+**Analysis:** An API may have been removed, a controller/Helm chart may be incompatible, or a conversion/admission webhook may be broken. Such errors block Pod creation even while `kubectl get nodes` looks completely green.
 
-**Hướng xử lý:** Dừng mở rộng nâng node, đối chiếu API deprecation guide của phiên bản đích, cập nhật manifest/controller/webhook trong nguồn quản lý, kiểm tra CA/endpoint webhook và dry-run trên staging/cluster đích. Chỉ tiếp tục khi luồng deploy và reconcile được xác nhận.
+**Action:** Halt further node upgrades, check the target version's API deprecation guide, update manifests/controllers/webhooks in declarative source repos, verify webhook CA/endpoints, and dry-run on target staging. Proceed only once deploy and reconciliation flows are confirmed.
 
-## 12. Checklist nghiệm thu sau khi nâng toàn cụm
+## 12. Post-Cluster-Upgrade Sign-Off Checklist
 
-Một đợt nâng được coi là hoàn tất khi **cả control plane, node, add-on và ứng dụng** đạt các điều kiện đã định:
+An upgrade is complete only when **control plane, nodes, add-ons, and applications** all meet defined criteria:
 
-1. Phiên bản control plane và tất cả node pool/node nằm trong version skew được hỗ trợ; không còn node `NotReady` hoặc `SchedulingDisabled` ngoài chủ ý.
-2. API `/readyz`, HA API server backends, scheduler/controller manager và etcd đều khỏe; không có lỗi certificate, API removed hoặc quorum.
-3. CNI/Service dataplane, CoreDNS, CSI, metrics, ingress, admission webhook, operator và CRD đều theo ma trận tương thích đã chọn và hoạt động trong phép thử thực tế.
-4. Deployment/StatefulSet đạt số Pod Ready/Available, PDB phục hồi, HPA/scaling và scheduler tiếp tục điều phối bình thường.
-5. Lưu lượng Pod-to-Pod, cross-node, Service DNS, NetworkPolicy, ingress/egress và PVC mount/read/write hoạt động phù hợp.
-6. Error rate, latency, throughput, business transactions và metrics giám sát tương đương hoặc tốt hơn baseline trước nâng trong khoảng quan sát đủ ý nghĩa.
-7. Đã kiểm thử lại luồng CI/CD, Helm/GitOps, backup, log/audit, quyền RBAC và các tác vụ vận hành thường gặp.
-8. Ghi nhận phiên bản cuối cùng, thời gian từng chặng, rollback/recovery plan đã cập nhật, kết quả kiểm thử và các thay đổi còn tồn đọng trong runbook.
+1. Control plane and all node pools/nodes fall within supported version skew; no unintended `NotReady` or `SchedulingDisabled` nodes remain.
+2. API `/readyz`, HA API server backends, scheduler/controller manager, and etcd are healthy; zero certificate, removed-API, or quorum errors.
+3. CNI/Service dataplane, CoreDNS, CSI, metrics, ingress, admission webhooks, operators, and CRDs match the chosen compatibility matrix and pass live tests.
+4. Deployments/StatefulSets meet Ready/Available Pod targets, PDBs recover, and HPA/scaling and scheduling operate normally.
+5. Pod-to-Pod, cross-node, Service DNS, NetworkPolicy, ingress/egress traffic, and PVC mount/read/write work properly.
+6. Error rates, latency, throughput, business transactions, and monitoring metrics match or beat pre-upgrade baselines over a meaningful observation window.
+7. CI/CD pipelines, Helm/GitOps, backups, logs/audits, RBAC permissions, and routine ops tasks re-tested.
+8. Final versions, per-stage timings, updated rollback/recovery plans, test results, and follow-up items recorded in runbooks.
 
-### Những lỗi tư duy thường gặp
+### Common Conceptual Errors
 
-- **“Node mới nâng trước cũng được vì kubelet sẽ tương thích.”** Quy tắc skew không cho kubelet mới hơn API server theo đường nâng thông thường; kiểm tra trước khi đổi bất kỳ node nào.
-- **“`kubeadm upgrade apply` sẽ nâng mọi thứ.”** Nó không cài package kubelet trên worker, không thay thế quản lý CNI/CSI/Ingress hay provider-specific add-on.
-- **“Control plane khỏe nghĩa là nâng xong.”** Workload có thể lỗi DNS, webhook, storage hoặc API removed dù server `/readyz` trả thành công.
-- **“Có PDB thì drain mọi node song song vẫn an toàn.”** PDB là ngân sách giới hạn; draining đồng loạt có thể bị chặn hoặc giảm availability nếu Pod khác hỏng.
-- **“Mỗi đợt nâng phải nâng hết node cùng lúc.”** Nâng theo canary/từng pool giúp giới hạn sự cố và bảo toàn node còn khỏe.
-- **“Nếu lỗi chỉ cần downgrade kube-apiserver.”** Downgrade control plane/etcd có thể không được hỗ trợ; cần phương án phục hồi, snapshot và backup đã diễn tập.
-- **“Managed cluster phải dùng lệnh kubeadm.”** Nhà cung cấp kiểm soát control plane; dùng quy trình API/CLI/console và tài liệu của dịch vụ.
+- **"New nodes can upgrade first because kubelet is compatible."** Skew rules prohibit kubelet from being newer than the API server in standard upgrade paths; check before changing any node.
+- **"`kubeadm upgrade apply` upgrades everything."** It does not install worker kubelet packages or manage external CNI/CSI/Ingress or provider add-ons.
+- **"Healthy control plane means the upgrade is done."** Workloads can still break on DNS, webhooks, storage, or removed APIs even when `/readyz` succeeds.
+- **"With a PDB, draining all nodes in parallel is safe."** A PDB is a limiting budget; parallel drains can stall or reduce availability if other Pods fail.
+- **"Every upgrade must upgrade all nodes at once."** Canary/per-pool upgrades bound blast radius and preserve healthy capacity.
+- **"If something breaks, just downgrade kube-apiserver."** Control plane/etcd downgrades may be unsupported; maintain rehearsed recovery, snapshots, and backups.
+- **"Managed clusters must run kubeadm commands."** The provider controls the control plane; use provider API/CLI/console workflows and docs.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Vì sao trình tự nâng thông thường là control plane trước rồi worker node, và version skew ảnh hưởng ra sao?
-2. Ngoài phiên bản Kubernetes, cần kiểm kê những add-on hoặc API nào trước khi bắt đầu?
-3. Trong kubeadm HA, vai trò khác nhau của `kubeadm upgrade apply` và `kubeadm upgrade node` là gì?
-4. Khi `kubectl drain` bị PDB chặn trong lúc nâng worker, cần tìm bằng chứng gì và hành động nào nên tránh?
-5. Managed node pool và worker tự quản lý khác nhau thế nào về công cụ nâng và phương án rollback?
-6. Tại sao một node pool mới chạy phiên bản đích có thể `Ready` nhưng ứng dụng vẫn lỗi sau nâng?
-7. Vì sao không thể giả định hạ phiên bản control plane hoặc etcd là phương án rollback mặc định?
-8. Những tiêu chí nghiệm thu nào chứng minh cluster đã được nâng thành công từ góc nhìn người dùng?
+1. Why is the standard upgrade sequence control plane first then worker nodes, and how does version skew apply?
+2. Beyond Kubernetes versions, which add-ons or APIs must be inventoried before starting?
+3. In kubeadm HA, what are the distinct roles of `kubeadm upgrade apply` and `kubeadm upgrade node`?
+4. When `kubectl drain` is blocked by a PDB during worker upgrades, what evidence should you inspect and which flags should you avoid?
+5. How do managed node pools and self-managed workers differ in upgrade tooling and rollback options?
+6. Why can a new node pool on the target version report `Ready` while applications still fail post-upgrade?
+7. Why can't you assume downgrading the control plane or etcd is the default rollback path?
+8. Which sign-off criteria prove a cluster upgraded successfully from a user's perspective?
 
-### Tài liệu tham khảo chính thức
+### Official Reference Documentation
 
-- [Kubernetes — Upgrading kubeadm clusters](https://kubernetes.io/docs/tasks/administer-cluster/kubeadm/kubeadm-upgrade/): thứ tự và thao tác nâng control plane/worker do kubeadm quản lý.
-- [Kubernetes — Version Skew Policy](https://kubernetes.io/releases/version-skew-policy/): giới hạn tương thích giữa các thành phần theo từng phiên bản.
-- [Kubernetes — Upgrade a Cluster](https://kubernetes.io/docs/tasks/administer-cluster/cluster-upgrade/): nguyên tắc nâng cluster và công cụ khác nhau.
-- [Kubernetes — API Deprecation Guide](https://kubernetes.io/docs/reference/using-api/deprecation-guide/): API đã bị thay hoặc loại qua các minor.
-- [Kubernetes — Safely Drain a Node](https://kubernetes.io/docs/tasks/administer-cluster/safely-drain-node/): cordon, Eviction API, PDB và lưu ý di chuyển Pod.
-- [Amazon EKS — Update a cluster](https://docs.aws.amazon.com/eks/latest/userguide/update-cluster.html): quy trình control plane và yêu cầu nâng thành phần EKS.
-- [Google Kubernetes Engine — Upgrading a cluster](https://cloud.google.com/kubernetes-engine/docs/how-to/upgrading-a-cluster): release channel, control plane và node pools.
-- [Azure Kubernetes Service — Upgrade an AKS cluster](https://learn.microsoft.com/en-us/azure/aks/upgrade-aks-cluster): control plane và node pool upgrade theo AKS.
+- [Kubernetes — Upgrading kubeadm clusters](https://kubernetes.io/docs/tasks/administer-cluster/kubeadm/kubeadm-upgrade/): sequence and procedures for upgrading kubeadm-managed control planes and workers.
+- [Kubernetes — Version Skew Policy](https://kubernetes.io/releases/version-skew-policy/): per-component compatibility limits by version.
+- [Kubernetes — Upgrade a Cluster](https://kubernetes.io/docs/tasks/administer-cluster/cluster-upgrade/): general cluster upgrade principles and different tooling.
+- [Kubernetes — API Deprecation Guide](https://kubernetes.io/docs/reference/using-api/deprecation-guide/): APIs altered or removed across minor versions.
+- [Kubernetes — Safely Drain a Node](https://kubernetes.io/docs/tasks/administer-cluster/safely-drain-node/): cordon, Eviction API, PDBs, and Pod eviction notes.
+- [Amazon EKS — Update a cluster](https://docs.aws.amazon.com/eks/latest/userguide/update-cluster.html): control plane procedure and EKS component upgrade requirements.
+- [Google Kubernetes Engine — Upgrading a cluster](https://cloud.google.com/kubernetes-engine/docs/how-to/upgrading-a-cluster): release channels, control plane, and node pools.
+- [Azure Kubernetes Service — Upgrade an AKS cluster](https://learn.microsoft.com/en-us/azure/aks/upgrade-aks-cluster): control plane and node pool upgrades in AKS.

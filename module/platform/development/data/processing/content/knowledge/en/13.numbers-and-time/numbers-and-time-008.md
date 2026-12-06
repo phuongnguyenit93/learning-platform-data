@@ -1,77 +1,77 @@
-# Tính khoảng thời gian với ranh giới ngày và thay đổi giờ địa phương
+# Calculating Time Intervals Across Day Boundaries and Local Time Changes
 
-> **Chương:** Số và thời gian  
-> **Module:** DATA_PROCESSING — Thiết kế pipeline xử lý dữ liệu qua chuẩn hóa, lọc, biến đổi, gom nhóm, join và tổng hợp với Java Collections và Stream API; phân biệt batch, streaming và xử lý phân tán, đồng thời giải quyết trạng thái, cửa sổ thời gian, điều tiết tải, lỗi và kiểm chứng kết quả.
+> **Chapter:** Numbers and Time  
+> **Module:** DATA_PROCESSING — Designing data processing pipelines across normalization, filtering, transformation, grouping, joining, and aggregation with Java Collections and the Stream API; distinguishing batch, streaming, and distributed processing while handling state, time windows, backpressure, failures, and result verification.
 
-Một hệ thống cần tính số giờ hoạt động của cửa hàng trong ngày, thời gian thực hiện giao dịch và doanh thu theo **ngày địa phương**. Nếu cứ coi “một ngày” là 24 giờ, kết quả sẽ sai ở những nơi có thay đổi giờ mùa hè (*daylight saving time*, DST): có ngày chỉ gồm **23 giờ thực tế**, có ngày gồm **25 giờ thực tế**. Một ca làm việc bắt đầu lúc 23:30 và kết thúc lúc 00:15 ngày hôm sau cũng không thể tính chính xác bằng cách chỉ trừ hai giá trị `LocalTime` mà bỏ qua ngày.
+A system needs to compute a store's daily operating hours, transaction durations, and revenue by **local date**. Treating "one day" as always 24 hours produces wrong results in regions with Daylight Saving Time (DST): one day has only **23 real hours**, and another has **25 real hours**. A shift starting at 23:30 and ending at 00:15 the next day likewise cannot be computed accurately by subtracting two `LocalTime` values while ignoring dates.
 
-Trong DATA_PROCESSING, lỗi thời gian không chỉ làm sai thời lượng: nó còn làm sự kiện rơi vào sai cửa sổ, tạo số liệu nhóm theo ngày sai, phá vỡ đối soát batch, gây kết quả khác khi replay streaming và khiến phép join theo thời điểm hiệu lực chọn nhầm bản tham chiếu.
+In DATA_PROCESSING, temporal bugs do more than miscompute durations: they place events in the wrong window, corrupt daily group metrics, break batch reconciliation, cause streaming replays to diverge, and make effective-time joins pick the wrong reference version.
 
-**Quy tắc trung tâm:** trước khi tính hiệu hai mốc hoặc phân nhóm theo ngày, phải xác định rõ câu hỏi thuộc loại nào:
+**Core rule:** before subtracting two timestamps or grouping by day, identify which question you are answering:
 
-- **Bao nhiêu thời gian thực sự trôi qua?** Tính trên trục thời gian tuyệt đối, thường bằng `Instant` và `Duration`.
-- **Cách nhau bao nhiêu ngày/tuần/tháng theo lịch?** Tính bằng `LocalDate`, `Period` hoặc quy tắc lịch theo vùng.
-- **Giờ/ngày tại địa phương nào?** Phải có `ZoneId` và chính sách xử lý thay đổi offset.
-- **Cửa sổ nào chứa sự kiện?** Phải xác định event time, vùng tính ngày, ranh giới bao gồm/không bao gồm và chính sách sự kiện đến muộn.
+- **How much real time actually elapsed?** Compute on the absolute timeline, typically using `Instant` and `Duration`.
+- **How many calendar days/weeks/months apart?** Compute using `LocalDate`, `Period`, or regional calendar rules.
+- **What local time/date in which region?** Require a `ZoneId` and an offset-transition policy.
+- **Which window contains an event?** Define event time, reporting zone, inclusive/exclusive boundaries, and late-event policy.
 
-## 1. Kết quả học tập
+## 1. Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt `Instant`, `LocalDate`, `LocalDateTime`, `ZonedDateTime`, `ZoneOffset`, `Duration` và `Period`.
-2. Tính thời gian trôi qua chính xác khi đi qua nửa đêm, nhiều ngày hoặc lúc offset địa phương thay đổi.
-3. Hiểu vì sao `plusDays(1)` và `plusHours(24)` không luôn cho cùng mốc kết thúc.
-4. Phát hiện khoảng trống (*gap*) và khoảng trùng (*overlap*) của đồng hồ địa phương khi DST thay đổi; lựa chọn chính sách hợp lệ.
-5. Định nghĩa cửa sổ ngày địa phương dạng `[startInclusive, endExclusive)` rồi dùng để lọc, nhóm, tổng hợp dữ liệu bằng Java Collections và Stream API.
-6. Phân biệt cửa sổ lịch theo vùng với cửa sổ 24 giờ cố định, event time với processing time trong streaming.
-7. Kiểm chứng tính nhất quán về vùng giờ, ranh giới, tỷ lệ bản ghi bị lỗi và khả năng tái lập trong batch/phân tán.
+1. Distinguish `Instant`, `LocalDate`, `LocalDateTime`, `ZonedDateTime`, `ZoneOffset`, `Duration`, and `Period`.
+2. Compute exact elapsed time across midnight, across multiple days, and across local offset changes.
+3. Explain why `plusDays(1)` and `plusHours(24)` do not always land on the same instant.
+4. Detect local-clock *gaps* and *overlaps* during DST transitions and select valid handling policies.
+5. Define local-day windows as `[startInclusive, endExclusive)` and use them to filter, group, and aggregate data with Java Collections and the Stream API.
+6. Distinguish regional calendar windows from fixed 24-hour windows, and event time from processing time in streaming.
+7. Verify timezone consistency, boundaries, error rates, and reproducibility in batch and distributed processing.
 
-## 2. Một “thời điểm” có thể được biểu diễn theo nhiều cách
+## 2. One "Point in Time" Can Be Represented in Many Ways
 
-Java `java.time` cung cấp các kiểu giải quyết những câu hỏi khác nhau. Không nên thay chúng cho nhau theo cảm tính.
+Java's `java.time` provides distinct types to answer different questions. Do not swap them interchangeably by intuition.
 
-| Kiểu | Mô tả | Thường dùng khi | Không nên ngầm hiểu |
+| Type | Description | Commonly Used When | Do Not Implicitly Assume |
 | --- | --- | --- | --- |
-| `Instant` | Một thời điểm duy nhất trên trục UTC, không mang tên vùng giờ | Timestamp sự kiện, audit, tính độ trễ, so sánh tuyệt đối | Không thể từ một `Instant` suy ra “ngày kinh doanh địa phương” nếu thiếu `ZoneId` |
-| `LocalDate` | Ngày theo lịch, không có giờ hoặc vùng | Ngày báo cáo, ngày sinh, ngày hóa đơn theo vùng đã biết | Không biểu diễn một mốc tuyệt đối; một ngày không bắt buộc dài 24 giờ |
-| `LocalTime` | Giờ-phút-giây trong một ngày, không có ngày/vùng | Giờ mở cửa dạng lịch biểu | Không đủ để tính một ca đi qua nửa đêm |
-| `LocalDateTime` | Ngày và giờ địa phương nhưng **không có offset hoặc vùng** | Lịch hẹn trước khi gắn vùng; raw input có timezone đi kèm ở metadata | Không nhất thiết ánh xạ duy nhất đến một `Instant` |
-| `ZoneOffset` | Độ lệch cố định với UTC, ví dụ `+07:00` hoặc `+02:00` | Tái tạo một mốc thời gian khi offset đã được nguồn khai báo | Không chứa các quy tắc DST lịch sử/tương lai của một khu vực |
-| `ZoneId` | Tên vùng và bộ quy tắc offset, ví dụ `Europe/Berlin` | Quy tắc theo lịch địa phương, lịch sử chuyển giờ | Không tương đương một offset cố định |
-| `ZonedDateTime` | Ngày-giờ địa phương cùng `ZoneId` và offset được chọn | Hiển thị/lập lịch theo vùng; cộng ngày lịch qua DST | Không phải mọi local date-time đều tồn tại hoặc duy nhất |
-| `OffsetDateTime` | Ngày-giờ cùng offset được khai báo | Parse thông điệp có `+02:00` hoặc `Z` | Offset riêng không mô tả mọi quy tắc của một vùng như Berlin |
-| `Duration` | Độ dài thời gian theo giây/nanosecond trên trục thời gian | SLA trôi qua, xử lý, độ trễ, khoảng cách giữa hai `Instant` | `Duration.ofDays(1)` là **24 giờ**, không phải “ngày lịch tiếp theo” |
-| `Period` | Số năm, tháng, ngày theo lịch ISO | Tuổi, kỳ thanh toán, tăng một tháng lịch | Tháng không có số giây cố định; có thể phụ thuộc ngày khởi đầu |
+| `Instant` | A unique instant on the UTC timeline with no timezone name | Event timestamps, auditing, latency, absolute comparison | You cannot derive a "local business date" from an `Instant` without a `ZoneId` |
+| `LocalDate` | Calendar date with no time or zone | Report dates, birthdates, invoice dates in a known zone | Does not represent an absolute instant; a day is not guaranteed to be 24 hours |
+| `LocalTime` | Hour-minute-second within a day, no date/zone | Schedule opening hours | Insufficient for shifts crossing midnight |
+| `LocalDateTime` | Local date and wall time **without offset or zone** | Appointments before attaching zone; raw input with zone in metadata | Does not always map uniquely to one `Instant` |
+| `ZoneOffset` | Fixed offset from UTC, e.g., `+07:00` or `+02:00` | Reconstructing an instant when source declares the offset | Does not contain historical/future DST rules of a region |
+| `ZoneId` | Region ID and offset rule set, e.g., `Europe/Berlin` | Local calendar rules, historical clock changes | Not equivalent to a fixed offset |
+| `ZonedDateTime` | Local date-time paired with `ZoneId` and resolved offset | Regional display/scheduling; calendar day arithmetic across DST | Not every local date-time exists or is unique |
+| `OffsetDateTime` | Date-time paired with declared offset | Parsing messages with `+02:00` or `Z` | An offset alone does not capture all regional rules like Berlin's |
+| `Duration` | Time length in seconds/nanoseconds on the timeline | Elapsed SLA, processing time, lag, distance between two `Instant`s | `Duration.ofDays(1)` is **24 hours**, not "next calendar day" |
+| `Period` | ISO calendar years, months, days | Age, billing cycles, adding one calendar month | Months do not have a fixed second count; can depend on start date |
 
-Một giao dịch xảy ra tại `2026-03-29T01:30:00Z` là một `Instant` duy nhất. Ở vùng `Europe/Berlin` vào thời điểm đó, đồng hồ hiển thị `03:30` (sau khi DST bắt đầu); ở `Asia/Ho_Chi_Minh` đồng hồ hiển thị `08:30`. **Cùng một thời điểm có thể thuộc những ngày địa phương khác nhau** khi xét nhiều múi giờ.
+A transaction occurring at `2026-03-29T01:30:00Z` is one unique `Instant`. In `Europe/Berlin` at that moment, clocks show `03:30` (after DST begins); in `Asia/Ho_Chi_Minh`, clocks show `08:30`. **The same instant can fall on different local dates** across multiple time zones.
 
-### Không đánh đồng offset với zone
+### Do Not Equate Offset with Zone
 
-Ví dụ `+01:00` là offset mà Berlin có thể sử dụng vào mùa đông; `+02:00` có thể xuất hiện vào mùa hè. Lưu duy nhất `+01:00` sẽ không đủ để biết cách chuyển ngày theo quy tắc Berlin sau nhiều tháng. Để tính ngày báo cáo của chi nhánh Berlin, lưu hoặc có quyền truy xuất `ZoneId.of("Europe/Berlin")`. Nếu yêu cầu tái lập đúng theo phiên bản lịch sử, nên lưu cả ID vùng và phiên bản quy tắc time zone đã dùng.
+For instance, `+01:00` is an offset Berlin uses in winter; `+02:00` appears in summer. Storing only `+01:00` is insufficient to convert dates under Berlin rules months later. To compute report dates for a Berlin branch, store or resolve `ZoneId.of("Europe/Berlin")`. When exact historical replay is required, record both the zone ID and the time zone rule version used.
 
-## 3. Ba câu hỏi khác nhau về một khoảng thời gian
+## 3. Three Distinct Questions About an Interval
 
-Giả sử lịch hoạt động của một chi nhánh bắt đầu lúc 00:00 ngày 29/03/2026 tại Berlin và kết thúc lúc 00:00 ngày 30/03/2026 tại Berlin. Trong khoảng này, đồng hồ chuyển từ `02:00` thẳng tới `03:00` do DST bắt đầu.
+Suppose a branch's schedule runs from 00:00 on 2026-03-29 in Berlin to 00:00 on 2026-03-30 in Berlin. During this span, clocks jump directly from `02:00` to `03:00` as DST starts.
 
-| Câu hỏi | Cách biểu diễn | Đáp án |
+| Question | Representation | Answer |
 | --- | --- | --- |
-| Hai mốc cách nhau bao nhiêu **ngày lịch**? | `LocalDate` 29/03 → 30/03 | 1 ngày lịch |
-| Giữa hai mốc có bao nhiêu **giờ thực sự trôi qua**? | `Instant` đầu → `Instant` cuối | 23 giờ |
-| “Sau đúng 24 giờ” kể từ 00:00 ngày 29/03 là lúc nào ở Berlin? | Cộng `Duration.ofHours(24)` | 01:00 ngày 30/03 (giờ địa phương) |
+| How many **calendar days** apart are the two endpoints? | `LocalDate` 03-29 → 03-30 | 1 calendar day |
+| How many **real hours actually elapsed** between them? | Start `Instant` → end `Instant` | 23 hours |
+| What time is **"exactly 24 hours after"** 00:00 on 03-29 in Berlin? | Add `Duration.ofHours(24)` | 01:00 on 03-30 (local time) |
 
-Ngược lại, Berlin kết thúc DST ngày **25/10/2026**: đồng hồ chạy lại một giờ trong buổi sáng. Khoảng từ 00:00 ngày 25/10 đến 00:00 ngày 26/10 là **1 ngày lịch nhưng 25 giờ thực tế**.
+Conversely, Berlin ends DST on **2026-10-25**: clocks repeat one hour in the morning. The span from 00:00 on 10-25 to 00:00 on 10-26 is **1 calendar day yet 25 real hours**.
 
-Đây không phải lỗi của Java. Các kết quả khác nhau vì chúng trả lời **những câu hỏi khác nhau**.
+This is not a Java bug. The answers differ because they answer **different questions**.
 
-### “Qua nửa đêm” không tự đồng nghĩa “qua 24 giờ”
+### "Crossing Midnight" Does Not Automatically Mean "Within 24 Hours"
 
-Một ca trực bắt đầu `23:30` hôm trước và kết thúc `00:15` hôm sau có thời gian 45 phút **nếu** hai mốc thực tế cách nhau như vậy. Nhưng nếu đầu vào chỉ có `LocalTime.of(23,30)` và `LocalTime.of(0,15)`, không có ngày/vùng, không thể biết ca dài 45 phút, nhiều ngày hay có đi qua đợt đổi giờ hay không.
+A shift starting at `23:30` the previous day and ending at `00:15` the next day lasts 45 minutes **when** the two timestamps are actually that close. If inputs supply only `LocalTime.of(23,30)` and `LocalTime.of(0,15)` with no dates/zones, you cannot tell whether the shift lasted 45 minutes, spanned multiple days, or crossed a clock transition.
 
-Cần gắn **ngày bắt đầu**, **ngày kết thúc** và **vùng giờ/offset** theo hợp đồng nguồn, hoặc nhận hai `Instant`. Không nên sửa số phút âm thành số dương bằng phép `+ 24*60` trong mọi trường hợp: cách đó giả định ca kết thúc vào **ngày kế tiếp duy nhất**, không kiểm chứng DST và các ca kéo dài nhiều ngày.
+Attach **start date**, **end date**, and **timezone/offset** per source contract, or accept two `Instant` values. Never blindly fix negative minute differences by adding `24*60`: that assumes the shift always ends on the **immediately following day** and ignores DST and multi-day shifts.
 
-## 4. Tính độ dài thực tế bằng `Instant` và `Duration`
+## 4. Computing Real Elapsed Length with `Instant` and `Duration`
 
-Để tính khoảng thời gian thực sự trôi qua, biến hai mốc có timezone xác thực thành `Instant` rồi trừ:
+To compute actual elapsed time, convert both timezone-verified endpoints to `Instant` and subtract:
 
 ```java
 import java.time.Duration;
@@ -84,15 +84,15 @@ Duration elapsed = Duration.between(started, ended);
 System.out.println(elapsed.toMinutes()); // 45
 ```
 
-`Instant` có cùng ý nghĩa dù nguồn gửi thông tin ở múi giờ nào, miễn việc parse đã xác định chính xác thời điểm. `Duration.between(start, end)` trả độ dài có dấu: nếu end sớm hơn start trên trục thời gian, kết quả âm. Đừng tự dùng `abs()` che dữ liệu đảo mốc; trường hợp đó thường cần validate hoặc chính sách xử lý cụ thể.
+`Instant` holds identical meaning regardless of the sender's timezone, provided parsing determined the true point in time. `Duration.between(start, end)` returns a signed length: if `end` precedes `start` on the timeline, the result is negative. Do not use `abs()` to hide inverted timestamps; those usually warrant validation or explicit handling rules.
 
-**Độ chính xác:** `Duration.toHours()` và `toMinutes()` trả **số đơn vị nguyên** bằng cách lấy phần nguyên theo quy tắc của API. Nếu cần thời gian đến giây hoặc nanosecond, giữ `Duration`/`Instant` cho đến bước biểu diễn, không làm tròn sớm.
+**Precision:** `Duration.toHours()` and `toMinutes()` return **whole units** by truncating toward zero per API rules. When sub-minute or nanosecond precision is needed, retain `Duration`/`Instant` until presentation rather than rounding early.
 
-Ví dụ một khoảng dài 59 phút 59 giây sẽ có `toMinutes() == 59`, không phải 60. Với tính phí theo giờ hoặc SLA, cần quy tắc làm tròn riêng (làm tròn lên, xuống, theo block 15 phút...) trước khi biểu diễn đơn vị nghiệp vụ.
+For example, a span of 59 minutes 59 seconds has `toMinutes() == 59`, not 60. For hourly billing or SLAs, specify explicit rounding rules (round up, down, 15-minute blocks, etc.) before converting to business units.
 
-### Khi nào dùng `Period` và `ChronoUnit.DAYS`?
+### When to Use `Period` and `ChronoUnit.DAYS`?
 
-Với số **ngày lịch**:
+For **calendar days**:
 
 ```java
 import java.time.LocalDate;
@@ -109,23 +109,23 @@ System.out.println(calendar);    // P1D
 System.out.println(calendarDays); // 1
 ```
 
-Đây là 1 ngày theo lịch, không phải kết luận “đúng 24 giờ”. Với tháng, `LocalDate.plusMonths(1)` là phép toán lịch, không phải một số giây cố định. Ví dụ ngày 31/01 có thể chuyển tới ngày cuối tháng 2 khi cộng một tháng; chính sách cho kỳ thanh toán và cuối tháng cần được quyết định rõ.
+This is 1 calendar day, not a claim of "exactly 24 hours." For months, `LocalDate.plusMonths(1)` is a calendar operation, not a fixed number of seconds. For instance, January 31 shifts to the last day of February when adding one month; billing cycle and month-end policies must be explicitly decided.
 
-## 5. Cửa sổ ngày địa phương phải có `ZoneId`
+## 5. Local-Day Windows Require a `ZoneId`
 
-Để tính doanh thu của **ngày 29/03/2026 ở Berlin**, không dùng `[2026-03-29T00:00Z, 2026-03-30T00:00Z)`. Đó là một **ngày UTC**, không trùng với ngày địa phương Berlin.
+To compute revenue for **2026-03-29 in Berlin**, do not use `[2026-03-29T00:00Z, 2026-03-30T00:00Z)`. That is a **UTC day**, which does not match Berlin's local day.
 
-Thay vào đó, xác định:
+Instead, define:
 
 \[
 \text{start}(d,z)=d.\operatorname{atStartOfDay}(z).\operatorname{toInstant}()
 \]
 
 \[
-\text{end}(d,z)=(d+1\ \text{ngày lịch}).\operatorname{atStartOfDay}(z).\operatorname{toInstant}()
+\text{end}(d,z)=(d+1\ \text{calendar day}).\operatorname{atStartOfDay}(z).\operatorname{toInstant}()
 \]
 
-và dùng khoảng **nửa kín** `[start, end)`: bao gồm điểm đầu, không bao gồm điểm cuối.
+and use a **half-open** interval `[start, end)`: inclusive of start, exclusive of end.
 
 ```java
 import java.time.Instant;
@@ -139,67 +139,67 @@ Instant startInclusive = day.atStartOfDay(zone).toInstant();
 Instant endExclusive = day.plusDays(1)
     .atStartOfDay(zone).toInstant();
 
-// Berlin ngày 29/03/2026:
+// Berlin on 2026-03-29:
 System.out.println(startInclusive); // 2026-03-28T23:00:00Z
 System.out.println(endExclusive);   // 2026-03-29T22:00:00Z
 ```
 
-Khoảng có độ dài **23 giờ** trong thời gian tuyệt đối. Một event `2026-03-29T21:59:59.999Z` thuộc ngày 29/03 ở Berlin; event `2026-03-29T22:00:00Z` thuộc ngày 30/03.
+The interval spans **23 hours** in absolute time. An event at `2026-03-29T21:59:59.999Z` belongs to March 29 in Berlin; an event at `2026-03-29T22:00:00Z` belongs to March 30.
 
-### Vì sao dùng khoảng `[start, end)`?
+### Why Use `[start, end)`?
 
-Nếu cả hai ngày liên tiếp đều lấy điểm cuối bằng `<= end`, event đúng nửa đêm sẽ bị tính **hai lần**. Với khoảng nửa kín:
+If two consecutive days both checked `<= end`, an event at exact midnight would be counted **twice**. With half-open bounds:
 
 ```text
-Ngày D:     [start(D),   start(D+1))
-Ngày D+1:   [start(D+1), start(D+2))
-                           ^
-Một event đúng start(D+1) chỉ thuộc ngày D+1.
+Day D:     [start(D),   start(D+1))
+Day D+1:   [start(D+1), start(D+2))
+                        ^
+An event at exact start(D+1) belongs only to Day D+1.
 ```
 
-Điều này cũng hữu ích khi chia cửa sổ 5 phút, cửa sổ giờ, tháng, quý và partition theo thời gian. Không dùng “23:59:59” làm điểm cuối thay cho “00:00 ngày sau”, vì event có phần nano giây cuối ngày có thể bị bỏ sót.
+This also applies cleanly to 5-minute windows, hourly windows, months, quarters, and time-based partitions. Never substitute `23:59:59` as an end bound instead of `00:00` the next day, because events with sub-second nanoseconds at the end of the day would be missed.
 
-### Không phải vùng nào cũng có nửa đêm hợp lệ
+### Not Every Zone Has a Valid Midnight
 
-`LocalDate.atStartOfDay(ZoneId)` trả **thời điểm sớm nhất hợp lệ của ngày đó theo vùng**. Ở một số vùng/lịch sử, thay đổi offset xảy ra ngay vào nửa đêm; ranh giới có thể không hiển thị là `00:00`. Thậm chí có những lịch sử thay đổi vùng khiến **một ngày địa phương bị bỏ qua hoàn toàn**. Vì vậy xây ranh giới từ quy tắc vùng tốt hơn gắn offset cố định hoặc tự tạo `LocalDateTime 00:00` rồi giả định luôn hợp lệ.
+`LocalDate.atStartOfDay(ZoneId)` returns **the earliest valid instant on that date in that zone**. In some zones/histories, an offset transition occurs right at midnight; the boundary may not read `00:00`. There are even historical zone transitions where **an entire local calendar date was skipped**. Therefore, derive boundaries from zone rules rather than pinning a fixed offset or constructing `LocalDateTime 00:00` and assuming it always exists.
 
-Với kỳ báo cáo rất dài, lưu `ZoneId` và quyết định nghiệp vụ về những ngày địa phương đặc biệt. Một ngày có độ dài thời gian thực là 0 trong một trường hợp hiếm không nên bị biến thành “24 giờ” chỉ vì công thức mặc định.
+For very long reporting spans, store `ZoneId` and business rules for anomalous local dates. A calendar date with zero real duration in a rare historical transition should not be forced into "24 hours" by a naive formula.
 
-## 6. Thay đổi giờ địa phương: khoảng trống và khoảng trùng
+## 6. Local Time Transitions: Gaps and Overlaps
 
-Ở những vùng chuyển DST, một `LocalDateTime` có thể có:
+In regions with DST changes, a `LocalDateTime` can have:
 
-- **Đúng một offset hợp lệ:** thời điểm địa phương rõ ràng.
-- **Không có offset hợp lệ (gap):** đồng hồ nhảy qua thời điểm đó; thời gian địa phương ấy **không xảy ra**.
-- **Hai offset hợp lệ (overlap):** đồng hồ lùi lại; cùng giờ địa phương **xảy ra hai lần**.
+- **Exactly one valid offset:** an unambiguous local time.
+- **No valid offset (gap):** clocks skip past that time; that local time **never occurred**.
+- **Two valid offsets (overlap):** clocks fall back; the same local time **occurred twice**.
 
-Ví dụ dùng `Europe/Berlin` trong năm 2026:
+Example using `Europe/Berlin` in 2026:
 
-| Thời điểm địa phương | Offset hợp lệ | Ý nghĩa |
+| Local Date-Time | Valid Offsets | Meaning |
 | --- | --- | --- |
-| 29/03/2026 01:30 | `+01:00` | Trước khi DST bắt đầu |
-| 29/03/2026 02:30 | Không có | Đồng hồ nhảy từ 02:00 lên 03:00 |
-| 29/03/2026 03:30 | `+02:00` | Sau khi DST bắt đầu |
-| 25/10/2026 02:30 | `+02:00` **hoặc** `+01:00` | 02:30 xuất hiện hai lần khi đồng hồ lùi |
+| 2026-03-29 01:30 | `+01:00` | Before DST starts |
+| 2026-03-29 02:30 | None | Clocks jump from 02:00 to 03:00 |
+| 2026-03-29 03:30 | `+02:00` | After DST starts |
+| 2026-10-25 02:30 | `+02:00` **or** `+01:00` | 02:30 occurs twice as clocks fall back |
 
-### Gap: giờ địa phương không tồn tại
+### Gap: Nonexistent Local Time
 
-Nếu thiết bị gửi “29/03/2026 02:30 Europe/Berlin” không kèm offset, một pipeline không thể khẳng định đây là mốc tuyệt đối hợp lệ. Có thể:
+If a device sends `"2026-03-29 02:30 Europe/Berlin"` without an offset, a pipeline cannot validate it as a real instant. Options:
 
-1. **Reject/quarantine** và yêu cầu nguồn sửa hoặc bổ sung offset — an toàn khi cần độ chính xác.
-2. **Dịch về thời điểm hợp lệ kế tiếp** nếu đây là chính sách lịch hẹn đã được phê duyệt (không dùng như “sửa lỗi chắc chắn” của log thực tế).
-3. **Tra lại thiết bị/nguồn có offset** nếu có dữ liệu gốc tin cậy.
+1. **Reject/quarantine** and ask the source to fix or supply an offset — safest when accuracy matters.
+2. **Shift to the next valid instant** if an approved scheduling policy specifies this (never treat it as a guaranteed "true fix" for actual event logs).
+3. **Query the offset-bearing source** if reliable raw records exist.
 
-`LocalDateTime.atZone(zone)` có chính sách mặc định xử lý gap bằng cách đẩy giờ địa phương tới mốc hợp lệ. Điều này thuận tiện cho **lập lịch**, nhưng khi parse log/audit nên chủ động kiểm tra để không âm thầm “sửa” một sự kiện sai.
+`LocalDateTime.atZone(zone)` handles gaps by default by advancing local time to the next valid instant. That is convenient for **scheduling**, yet when parsing logs/audits you should check explicitly so invalid events are not silently "repaired."
 
-### Overlap: một giờ địa phương có hai thời điểm thực
+### Overlap: One Local Time Maps to Two Real Instants
 
-`25/10/2026 02:30 Europe/Berlin` có thể là:
+`2026-10-25 02:30 Europe/Berlin` could be:
 
-- `02:30+02:00` — lần xuất hiện đầu.
-- `02:30+01:00` — lần xuất hiện thứ hai, **muộn hơn 1 giờ thực tế**.
+- `02:30+02:00` — first occurrence.
+- `02:30+01:00` — second occurrence, **one real hour later**.
 
-Nếu chỉ lưu `LocalDateTime`, không thể biết đó là lần nào. Nên yêu cầu nguồn gửi offset hoặc `Instant`/sequence để phân biệt. Khi nhập lịch hẹn và cần chọn một trong hai, phải đưa quy tắc chọn vào hợp đồng và metadata, không phụ thuộc ngẫu nhiên thứ tự xử lý.
+If only `LocalDateTime` is stored, you cannot tell which one it is. Require sources to send an offset or `Instant`/sequence number to disambiguate. When entering appointments and picking one of the two, document the rule in the contract and metadata rather than depending accidentally on processing order.
 
 ```java
 import java.time.LocalDateTime;
@@ -213,29 +213,29 @@ LocalDateTime repeated = LocalDateTime.of(2026, 10, 25, 2, 30);
 
 List<ZoneOffset> validOffsets =
     berlin.getRules().getValidOffsets(repeated);
-// validOffsets chứa +02:00 và +01:00.
+// validOffsets contains +02:00 and +01:00.
 
 ZonedDateTime first = ZonedDateTime.ofLocal(
     repeated, berlin, ZoneOffset.ofHours(2));
 ZonedDateTime second = ZonedDateTime.ofLocal(
     repeated, berlin, ZoneOffset.ofHours(1));
 
-// Hai hiển thị cùng 02:30, nhưng khác Instant đúng 1 giờ.
+// Both display 02:30, yet their Instants differ by exactly 1 hour.
 ```
 
-**Lưu ý:** `ZonedDateTime.ofLocal` ưu tiên offset nếu offset nằm trong tập hợp hợp lệ. Nếu offset không hợp lệ, API có cơ chế mặc định để resolve theo zone; với dữ liệu cần chính xác, phải kiểm tra offset trước hoặc dùng một phương thức strict.
+**Note:** `ZonedDateTime.ofLocal` prefers the supplied offset if it is valid for that local time. If the offset is invalid, the API falls back to zone defaults; for strict data handling, validate the offset beforehand or use a strict helper.
 
-## 7. Java 17: tính theo ngày địa phương và xử lý DST một cách tường minh
+## 7. Java 17: Computing by Local Day and Handling DST Explicitly
 
-Ví dụ tổng hợp này sử dụng `Europe/Berlin` **để minh họa**, không giả định mọi địa điểm đều có DST. Đoạn mã có thể đặt vào `CivilDayIntervalDemo.java` và chạy với Java 17+.
+This comprehensive example uses `Europe/Berlin` **for illustration**, without assuming all locations observe DST. Save as `CivilDayIntervalDemo.java` and run with Java 17+.
 
-Hợp đồng:
+Contract:
 
-- `Sale.eventTime` luôn là `Instant`; không có timestamp thiếu offset bị parse ngầm.
-- Mỗi ngày báo cáo là khoảng nửa kín từ đầu ngày địa phương đến đầu ngày địa phương kế tiếp.
-- `localToZonedStrict` từ chối giờ địa phương không tồn tại và yêu cầu offset khi một giờ xuất hiện hai lần.
-- Tổng doanh thu theo ngày dựa trên `eventTime` và `ZoneId` của báo cáo, không dựa vào thời gian nhận.
-- Các phép tính dùng `BigDecimal`, tránh sai số dấu phẩy động khi cộng tiền.
+- `Sale.eventTime` is always an `Instant`; no offset-less timestamps are parsed implicitly.
+- Each reporting day is a half-open interval from start of local day to start of next local day.
+- `localToZonedStrict` rejects nonexistent local times and requires an offset when a time occurs twice.
+- Daily revenue totals depend on `eventTime` and the reporting `ZoneId`, not arrival time.
+- Calculations use `BigDecimal`, avoiding floating-point drift in money sums.
 
 ```java
 import java.math.BigDecimal;
@@ -301,7 +301,7 @@ public class CivilDayIntervalDemo {
         return new DayRange(day, zone, start, end);
     }
 
-    // Không nhận ngầm giờ nằm trong DST gap/overlap.
+    // Do not implicitly accept times inside a DST gap or overlap.
     static ZonedDateTime localToZonedStrict(
         LocalDateTime local, ZoneId zone,
         ZoneOffset preferredOffset
@@ -406,7 +406,7 @@ public class CivilDayIntervalDemo {
             ).equals(Duration.ofHours(1)),
             "Same 02:30 wall time must be one hour apart");
 
-        // Local wall clock chênh 2 giờ, thực tế chỉ chênh 1 giờ.
+        // Local wall clock differs by 2 hours, real elapsed time is 1 hour.
         ZonedDateTime beforeGap = localToZonedStrict(
             LocalDateTime.of(2026, 3, 29, 1, 30),
             berlin, null);
@@ -458,7 +458,7 @@ public class CivilDayIntervalDemo {
 }
 ```
 
-Kết quả dự kiến:
+Expected output:
 
 ```text
 Spring elapsed hours: 23
@@ -467,25 +467,25 @@ March 29 total: 30.00
 March 30 total: 30.00
 ```
 
-### Giải thích từng phần
+### Section-by-Section Explanation
 
-1. `dayRange` tạo đầu và cuối bằng **hai ngày lịch riêng biệt**, rồi mới đổi sang `Instant`. Phép tính độ dài bằng `Duration` cho 23 giờ vào ngày bắt đầu DST và 25 giờ vào ngày kết thúc DST.
-2. `springStart.plusDays(1)` di chuyển sang cùng giờ địa phương của ngày kế tiếp; `springStart.plusHours(24)` di chuyển theo số giờ thực tế. Kết quả khác nhau ở ngày thay offset.
-3. `localToZonedStrict` hỏi `ZoneRules` về các offset hợp lệ. Nếu gap thì từ chối; nếu overlap thì yêu cầu người gọi cung cấp offset thuộc tập hợp hợp lệ. Như vậy code không âm thầm biến dữ liệu mơ hồ thành một mốc tuyệt đối.
-4. `totalsByLocalDay` chuyển `Instant` của mỗi sale sang `LocalDate` tại Berlin. Điều đó làm dữ liệu nhóm theo **ngày tại địa phương có ý nghĩa với báo cáo**, không theo ngày UTC.
-5. `Map.copyOf` công bố kết quả không sửa được; `BigDecimal` giữ độ chính xác thập phân của tiền. Không suy ra thứ tự ngày trong map từ thứ tự các dòng đầu vào: khi cần hiển thị có thứ tự, sort danh sách các `Map.Entry` theo `LocalDate`.
-6. Các kiểm tra dùng `check` thay vì từ khóa `assert`, vì Java `assert` có thể bị vô hiệu nếu không bật `-ea`. Chúng xác minh cả ranh giới đúng nửa đêm và độ dài 23/25 giờ.
+1. `dayRange` builds start and end from **two separate calendar days** before converting to `Instant`. Duration measurement yields 23 hours on the DST start day and 25 hours on the DST end day.
+2. `springStart.plusDays(1)` advances to the same local time on the next calendar day; `springStart.plusHours(24)` advances by 24 real hours. They differ on offset-change days.
+3. `localToZonedStrict` queries `ZoneRules` for valid offsets. Gaps are rejected; overlaps require the caller to supply an offset from the valid set. Thus the code never silently converts ambiguous input into an arbitrary instant.
+4. `totalsByLocalDay` maps each sale's `Instant` to a Berlin `LocalDate`. This groups by **the local date meaningful to the report**, rather than UTC date.
+5. `Map.copyOf` publishes an unmodifiable result; `BigDecimal` retains decimal precision for money. Do not infer map iteration order from input order: sort `Map.Entry` entries by `LocalDate` whenever ordered display is needed.
+6. Checks use a `check` helper rather than Java's `assert` keyword, which is disabled unless `-ea` is passed. They verify both exact midnight boundaries and 23/25-hour lengths.
 
-**Phạm vi giả định:** phiên bản quy tắc múi giờ được JVM sử dụng phải phản ánh lịch chuyển giờ ở Berlin năm 2026. Trong hệ thống vận hành, cập nhật timezone database (tzdb) có thể thay đổi cách diễn giải lịch sử hoặc tương lai do thay đổi luật; hãy lưu/tái tạo phiên bản quy tắc khi yêu cầu audit chặt chẽ.
+**Assumption scope:** the JVM's timezone database version must reflect Berlin's 2026 transition schedule. In production operations, timezone database (tzdb) updates can change historical or future interpretations due to legislation changes; record/reproduce rule versions when strict auditing is required.
 
-## 8. Cộng ngày lịch khác với cộng 24 giờ
+## 8. Adding Calendar Days vs. Adding 24 Hours
 
-Hai yêu cầu tưởng giống nhau:
+Two seemingly similar requirements:
 
-- “Báo cáo **ngày mai lúc 00:00 theo Berlin**”: tính bằng ngày địa phương rồi `atStartOfDay(zone)`.
-- “Gửi cảnh báo **sau 24 giờ kể từ thời điểm hiện tại**”: tính bằng `Instant.plus(Duration.ofHours(24))`.
+- "Schedule report for **tomorrow at 00:00 Berlin time**": compute via local date then `atStartOfDay(zone)`.
+- "Send alert **24 hours from now**": compute via `Instant.plus(Duration.ofHours(24))`.
 
-Với ngày đổi giờ mùa xuân ở Berlin:
+On the spring DST transition day in Berlin:
 
 ```java
 ZoneId berlin = ZoneId.of("Europe/Berlin");
@@ -499,25 +499,25 @@ ZonedDateTime after24Hours = start.plusHours(24);
 // after24Hours:    2026-03-30T01:00+02:00[Europe/Berlin]
 ```
 
-Đừng thay `plusDays` bằng `plusHours(24)` chỉ vì nghĩ ngày luôn 24 giờ; cũng đừng dùng `plusDays` nếu yêu cầu là TTL 86.400 giây thực tế.
+Never replace `plusDays` with `plusHours(24)` thinking days are always 24 hours; likewise never use `plusDays` when the requirement is an actual 86,400-second TTL.
 
-Một sự khác biệt tương tự xuất hiện với **tháng** và **năm**: kỳ “một tháng từ ngày 31/01” không phải số giây cố định. Đối với lịch kinh doanh, còn có ngày nghỉ, ngày làm việc và giờ mở cửa. Các khái niệm ấy phải được mô hình hóa bằng **lịch nghiệp vụ** được version hóa, không dùng một `Duration` thuần túy.
+A similar distinction holds for **months** and **years**: "one month from January 31" is not a fixed number of seconds. Business schedules also involve holidays, working days, and opening hours. Model those via a versioned **business calendar**, not a bare `Duration`.
 
-## 9. Phân nhóm theo ngày so với cửa sổ 24 giờ cố định
+## 9. Daily Grouping vs. Fixed 24-Hour Windows
 
-Một pipeline có hai loại cửa sổ thường bị nhầm:
+Two window types are frequently confused in pipelines:
 
-| Loại cửa sổ | Ranh giới | Mục đích | Lưu ý |
+| Window Type | Boundaries | Purpose | Notes |
 | --- | --- | --- | --- |
-| Ngày lịch địa phương | Từ đầu ngày ở một `ZoneId` tới đầu ngày kế tiếp | Doanh thu ngày của chi nhánh, số đơn theo ngày địa phương | Có thể dài 23, 24 hoặc 25 giờ thực tế, thậm chí đặc biệt hơn trong lịch sử |
-| Ngày UTC | `[00:00Z, 00:00Z hôm sau)` | Báo cáo chuẩn UTC, logs hệ thống | Không nhất thiết trùng ngày chi nhánh |
-| Cửa sổ trôi 24 giờ | `[t, t + Duration.ofHours(24))` | SLA, last 24 hours, rolling metric | Không cố định vào nửa đêm địa phương |
-| Tumbling window 5 phút theo event time | Các khoảng thời gian tuyệt đối liên tiếp 300 giây | Thống kê realtime mỗi 5 phút | Cần biết timezone/offset khi hiển thị nhãn địa phương |
-| Cửa sổ theo “giờ đồng hồ địa phương” | Mỗi nhãn giờ địa phương theo vùng | Báo cáo bán hàng theo giờ mở cửa | Giờ địa phương bị lặp hoặc bỏ qua khi DST đổi |
+| Local calendar day | Start of day in a `ZoneId` to start of next day | Branch daily revenue, orders per local day | Can be 23, 24, or 25 real hours, or even more unusual historically |
+| UTC day | `[00:00Z, 00:00Z next day)` | UTC-standardized reports, system logs | Does not necessarily align with branch days |
+| Rolling 24-hour window | `[t, t + Duration.ofHours(24))` | SLA, last 24 hours, rolling metrics | Not anchored to local midnight |
+| 5-minute event-time tumbling window | Consecutive 300-second absolute spans | Real-time 5-minute statistics | Need timezone/offset when rendering local labels |
+| "Local wall-clock hour" window | Each regional clock hour label | Sales reports by opening hours | Clock hours can repeat or be skipped during DST |
 
-### Cửa sổ 5 phút theo trục thời gian tuyệt đối
+### 5-Minute Windows on the Absolute Timeline
 
-Nếu mục tiêu là mỗi cửa sổ dài **chính xác 300 giây**, thường dùng timestamp trên trục thời gian:
+When each window must be **exactly 300 seconds**, use timeline timestamps:
 
 ```java
 import java.time.Instant;
@@ -529,233 +529,232 @@ static Instant startOfFiveMinuteWindow(Instant t) {
 }
 ```
 
-`Math.floorDiv` giúp tính đúng cả timestamp trước epoch, nơi phép chia nguyên thông thường làm tròn về 0 có thể cho cửa sổ sai. `Instant` còn giữ độ chính xác nano giây; hai event đúng ranh giới 5 phút sẽ thuộc hai cửa sổ liền nhau theo hợp đồng nửa kín.
+`Math.floorDiv` handles pre-epoch timestamps properly, where truncating integer division toward zero yields wrong windows. `Instant` also preserves nanosecond resolution; two events right on a 5-minute boundary go into adjacent windows under the half-open contract.
 
-Nếu báo cáo cần cửa sổ **mỗi 5 phút theo giờ địa phương**, vẫn phải định nghĩa rõ cách xử lý giờ bị bỏ hoặc lặp trong DST. Không thể chỉ nhóm theo chuỗi `"2026-10-25 02:30"`, vì vào ngày overlap có thể có **hai cửa sổ khác nhau cùng hiển thị nhãn 02:30**. Nhãn có thể bao gồm offset (`02:30+02` và `02:30+01`) hoặc khóa bằng `Instant` của đầu cửa sổ.
+If a report needs **5-minute windows by local clock time**, explicitly define how DST skipped/repeated intervals are handled. You cannot group merely by string `"2026-10-25 02:30"`, because on an overlap day there are **two distinct windows sharing the 02:30 label**. Labels can include offsets (`02:30+02` and `02:30+01`) or be keyed by window-start `Instant`.
 
-### Nhóm “ngày địa phương” phụ thuộc vùng
+### "Local Day" Grouping Depends on Region
 
-Sự kiện `2026-03-29T22:30:00Z` thuộc **ngày 30/03 tại Berlin**, nhưng vẫn là **ngày 29/03 UTC**. Nếu hệ thống có nhiều chi nhánh, mỗi giao dịch cần ghép với vùng của đúng chi nhánh **tại thời điểm sự kiện** trước khi nhóm ngày. Một báo cáo tổng toàn cầu có thể dùng UTC, còn báo cáo theo chi nhánh dùng ngày địa phương. Cả hai đều hợp lệ nếu hợp đồng được ghi rõ.
+An event at `2026-03-29T22:30:00Z` falls on **March 30 in Berlin**, while still **March 29 in UTC**. In multi-branch systems, each transaction must join with its branch's zone **at event time** before daily grouping. A global summary report may use UTC while branch reports use local days; both are valid when clearly contracted.
 
-## 10. Ranh giới ngày trong dữ liệu lưu trữ và truy vấn
+## 10. Day Boundaries in Storage and Queries
 
-### 10.1. Truy vấn SQL/DB theo thời điểm tuyệt đối
+### 10.1. Querying SQL/DB by Absolute Instants
 
-Một mẫu truy vấn đúng với sự kiện được lưu dưới dạng timestamp tuyệt đối:
+A clean query pattern for events stored as absolute timestamps:
 
 ```sql
--- start_utc, end_utc được tính từ ngày địa phương
--- theo ZoneId và quy tắc tzdb đã định.
+-- start_utc, end_utc are computed from local date
+-- using the specified ZoneId and tzdb rules.
 SELECT COUNT(*), SUM(amount)
 FROM sales
 WHERE occurred_at >= :start_utc
   AND occurred_at <  :end_utc;
 ```
 
-Tránh kiểu `WHERE DATE(occurred_at) = '2026-03-29'` khi chưa xác định cách DB diễn giải timezone; đồng thời việc bọc cột trong hàm có thể khiến chỉ mục khó được dùng hiệu quả. Việc tính đầu/cuối thành `Instant` bên ngoài truy vấn thường dễ kiểm soát ranh giới hơn.
+Avoid `WHERE DATE(occurred_at) = '2026-03-29'` without knowing how the DB interprets timezones; wrapping the column in a function can also prevent efficient index usage. Computing `Instant` bounds outside the query usually gives clearer control over boundaries.
 
-**Không quy đổi ngày địa phương sang UTC bằng offset hôm nay.** Offset của ngày yêu cầu có thể khác offset hiện tại hoặc thay đổi giữa hai đầu của cùng ngày.
+**Never convert a local date to UTC using today's offset.** The offset of the requested date can differ from today's offset or even change between the start and end of that same day.
 
-### 10.2. Lưu cả timestamp và vùng có ngữ nghĩa
+### 10.2. Store Both Timestamp and Semantic Zone
 
-Một hợp đồng dữ liệu điển hình:
+A typical data contract:
 
-| Trường | Ví dụ | Vai trò |
+| Field | Example | Role |
 | --- | --- | --- |
 | `eventId` | `evt-0001` | Dedup, replay, audit |
-| `occurredAt` (Instant) | `2026-03-29T21:30:00Z` | Thời điểm tuyệt đối |
-| `businessZoneId` | `Europe/Berlin` | Xác định ngày/giờ theo chi nhánh |
-| `businessLocalDate` (dẫn xuất) | `2026-03-29` | Partition/báo cáo, chỉ có nghĩa khi ghi kèm zone/rule version |
-| `receivedAt` (Instant) | Thời điểm nhận | Đo trễ; không thay event time |
-| `timeRuleVersion` | Phiên bản tzdb hoặc cấu hình lịch | Tái lập số liệu khi quy tắc vùng đổi |
-| `qualityStatus` | `VALID` / `AMBIGUOUS` / `INVALID` | Kiểm soát dữ liệu giờ địa phương chưa xác thực |
+| `occurredAt` (Instant) | `2026-03-29T21:30:00Z` | Absolute instant |
+| `businessZoneId` | `Europe/Berlin` | Determines branch date/time |
+| `businessLocalDate` (derived) | `2026-03-29` | Partition/reporting; meaningful only alongside zone/rule version |
+| `receivedAt` (Instant) | Ingestion instant | Measures lag; never replaces event time |
+| `timeRuleVersion` | tzdb version or schedule config | Reproduces numbers if zone rules change |
+| `qualityStatus` | `VALID` / `AMBIGUOUS` / `INVALID` | Tracks unverified local time inputs |
 
-Nếu hệ thống chỉ lưu `LocalDateTime` mà không có zone/offset, việc convert sau này sang `Instant` có thể **không xác định được**. Không suy đoán vùng giờ dựa trên vị trí hiện tại của máy chủ; cần lấy từ nguồn hoặc hợp đồng đã xác nhận.
+If a system stores only `LocalDateTime` without zone/offset, converting later to `Instant` may be **impossible to determine uniquely**. Never guess the zone from the current server location; obtain it from the source or confirmed contract.
 
-## 11. Chênh lệch thời gian trong xử lý batch và streaming
+## 11. Time Discrepancies in Batch and Streaming Processing
 
-### Batch: một tập dữ liệu, nhiều cách đọc “ngày”
+### Batch: One Dataset, Multiple Ways to Read "Day"
 
-Trong batch, thường cần tổng hợp theo ngày. Trình tự nên là:
+In batch, daily aggregation is common. Recommended sequence:
 
 ```text
 read → validate timestamp & timezone
-  → parse thành Instant (hoặc ResolveResult rõ lỗi)
-  → gắn ZoneId nghiệp vụ
-  → xác định LocalDate / [dayStart, dayEnd)
-  → filter, deduplicate, join tham chiếu đúng event time
-  → group theo local day, aggregate
-  → ghi report với zoneId, version, coverage
+  → parse to Instant (or error-explicit ResolveResult)
+  → attach business ZoneId
+  → determine LocalDate / [dayStart, dayEnd)
+  → filter, deduplicate, join reference data at event time
+  → group by local day, aggregate
+  → write report with zoneId, version, coverage
 ```
 
-Một batch có thể chạy sau khi ngày kết thúc, nhưng **ngày nhóm phải dựa trên thời điểm được yêu cầu**, không dựa trên giờ chạy job. Nếu dữ liệu nguồn được chỉnh sửa sau đó, cần xác định đó là replay theo phiên bản cũ hay backfill theo dữ liệu mới.
+A batch job may run after the day ends, yet **the grouping day must come from the requested event time**, not job execution time. If source data is amended later, clarify whether it is a replay under old rules or a backfill with updated data.
 
-Đối soát: mỗi sự kiện hợp lệ thuộc **đúng một ngày địa phương** theo một `ZoneId` cố định. Trong những điều kiện này:
+Reconciliation: every valid event belongs to **exactly one local day** under a fixed `ZoneId`. Under those conditions:
 
 \[
 N_{\mathrm{valid}}=\sum_{d}N_{\mathrm{localDate}=d}.
 \]
 
-Nếu có các sự kiện lỗi timezone, sự kiện bị loại, hoặc join một-nhiều làm tăng số dòng, phải điều chỉnh công thức tại đúng ranh giới.
+If there are timezone errors, filtered events, or one-to-many joins expanding row counts, adjust the equation at the exact boundary.
 
-### Streaming: event time và processing time
+### Streaming: Event Time and Processing Time
 
-Trong luồng sự kiện, cần phân biệt:
+In event streams, distinguish:
 
-- **Event time:** mốc nguồn mô tả lúc sự kiện xảy ra. Nên xác thực offset/zone để tạo `Instant`.
-- **Processing time:** mốc operator xử lý, có thể trễ do mạng, retry hoặc backpressure.
-- **Ingestion time:** khi hệ thống nhận event, có ích để đo độ trễ nhưng thường không thay thế event time của giao dịch.
+- **Event time:** source timestamp of when the event occurred. Validate offset/zone to construct `Instant`.
+- **Processing time:** when the operator processes it, delayed by network, retries, or backpressure.
+- **Ingestion time:** when the system received the event; useful for measuring lag, rarely a substitute for transaction event time.
 
-Giả sử một giao dịch có event time `2026-03-29T21:50:00Z`, thuộc ngày **29/03 Berlin**, nhưng mạng trì hoãn đến sau nửa đêm địa phương ngày 30/03. Nếu nhóm bằng processing time, giao dịch sẽ rơi vào **ngày 30/03**. Nếu hợp đồng báo cáo là ngày phát sinh, phải nhóm bằng event time.
+Suppose a transaction has event time `2026-03-29T21:50:00Z`, belonging to **March 29 in Berlin**, yet network delay delivers it after Berlin midnight on March 30. Grouping by processing time puts the transaction into **March 30**. If the reporting contract tracks occurrence date, you must group by event time.
 
-#### Watermark và sự kiện đến muộn
+#### Watermarks and Late-Arriving Events
 
-Watermark là mốc điều phối/ước lượng tiến độ event time, không đảm bảo tuyệt đối rằng không còn sự kiện cũ. Khi cửa sổ ngày địa phương đã được công bố, một event hợp lệ đến muộn có thể cần:
+Watermarks coordinate/estimate event-time progress without guaranteeing no older events remain. Once a local-day window has emitted, a valid late event may require:
 
-1. **Drop/quarantine** nếu quá giới hạn lateness, có metric rõ ràng.
-2. **Upsert** kết quả ngày với version mới khi sink hỗ trợ.
-3. **Retraction/delta** để consumer trừ số liệu cũ và cộng lại chính xác.
+1. **Drop/quarantine** if beyond allowed lateness, with explicit metrics.
+2. **Upsert** the daily result with a new version if the sink supports it.
+3. **Retraction/delta** so consumers subtract old totals and add updated ones accurately.
 
-Ranh giới cửa sổ ngày phải được tính theo `ZoneId` và hai `Instant` đầu/cuối, **không cố định 86.400 giây**. Đừng dùng watermark timestamp UTC rồi suy đoán rằng một ngày địa phương kết thúc vào 00:00Z.
+Day window bounds must be computed via `ZoneId` and start/end `Instant`s, **never fixed to 86,400 seconds**. Do not inspect a UTC watermark timestamp and assume a local day ends at 00:00Z.
 
-#### State TTL và backpressure
+#### State TTL and Backpressure
 
-Trạng thái theo ngày và key có thể phải tồn tại tới hết hạn cập nhật muộn. TTL tính theo thời gian thực hoặc processing time không tự tương đương “một ngày lịch địa phương”. Trong ngày 25 giờ, nếu dùng TTL đúng 24 giờ kể từ đầu ngày, state có thể hết hạn **trước khi ngày địa phương kết thúc**.
+Keyed daily state must survive until the late-update deadline expires. A TTL measured in real elapsed or processing time does not automatically match "one local calendar day." On a 25-hour day, a 24-hour TTL from day start expires **before the local day even ends**.
 
-Backpressure khiến processing time chậm hơn event time; nếu logic phân ngày phụ thuộc đồng hồ xử lý, cùng sự kiện có thể đi vào ngày khác khi retry. Ưu tiên mốc event đã được xác nhận, ranh giới ngày theo vùng và phiên bản quy tắc ổn định.
+Backpressure causes processing time to lag behind event time; if daily assignment relies on the processing clock, the same event can shift dates on retries. Always prefer verified event timestamps, regional day boundaries, and stable rule versions.
 
-## 12. Xử lý phân tán và join theo thời gian hiệu lực
+## 12. Distributed Processing and Effective-Time Joins
 
-Khi nhiều worker hoặc partition cùng xử lý, hai lỗi thường gặp:
+Across multiple workers or partitions, two common bugs arise:
 
-1. **Không dùng cùng quy tắc timezone:** worker A dùng `Europe/Berlin`, worker B dùng offset `+01:00` cố định. Giao dịch mùa hè có thể bị xếp sai ngày ở worker B.
-2. **Khác phiên bản tzdb:** nếu quy định đổi lịch chuyển giờ và các node chưa cập nhật đồng bộ, cùng `Instant` có thể được diễn giải thành ngày/giờ địa phương khác nhau trong các trường hợp biên.
+1. **Inconsistent timezone rules:** worker A uses `Europe/Berlin`, worker B uses fixed `+01:00`. Summer transactions get assigned to the wrong day by worker B.
+2. **Mismatched tzdb versions:** if DST legislation changes and nodes are not updated in sync, the same `Instant` can map to different local dates/times at boundaries.
 
-Cần đưa `ZoneId` và logic xác định ngày nhóm thành một hợp đồng thống nhất, phân phối rule/configuration có version, và lưu version khi yêu cầu replay chính xác. Không nhất thiết truyền `ZonedDateTime` giữa mọi node; lưu `Instant` (hoặc timestamp UTC rõ loại) và `ZoneId` thường dễ kiểm soát hơn.
+Make `ZoneId` and day-grouping logic a unified contract, distribute versioned rules/configurations, and store versions when strict replay is needed. You do not always need to pass `ZonedDateTime` across every node; passing `Instant` (or typed UTC timestamps) and `ZoneId` is usually cleaner to control.
 
-### Join với bảng tham chiếu thay đổi theo thời gian
+### Joining with Time-Varying Reference Tables
 
-Một sự kiện `orderId` có `eventTime` 01:55 và bảng tỷ giá/thuế suất/bảng phân loại có hiệu lực từ 02:00. Join theo `processingTime` lúc 02:10 có thể lấy **bản mới** dù sự kiện thuộc **bản cũ**. Với yêu cầu lịch sử, dùng *as-of join* theo `Instant` của sự kiện và khoảng hiệu lực nửa kín `[validFrom, validTo)`.
+An `orderId` event has `eventTime` 01:55 while a price/tax/segment table takes effect at 02:00. Joining by `processingTime` at 02:10 picks the **new version** even though the event belongs to the **old version**. For historical accuracy, use an *as-of join* on the event's `Instant` and half-open validity intervals `[validFrom, validTo)`.
 
-Nếu bảng tham chiếu lưu hiệu lực bằng **giờ địa phương**, phải chuyển các mốc hiệu lực sang `Instant` bằng zone/offset chính xác, kiểm tra gap/overlap trước khi xây index. Khoảng hiệu lực không được chồng lấp cùng key trừ khi chính sách đã định rõ.
+If the reference table stores validity in **local time**, convert bounds to `Instant` using the exact zone/offset and check for gaps/overlaps before indexing. Validity intervals for the same key must not overlap unless policy explicitly allows it.
 
-### Tính kết hợp khi aggregate
+### Associativity in Aggregation
 
-Tổng doanh thu bằng `BigDecimal::add` thường có thể gộp giữa partition khi cùng đơn vị và chính sách scale. Nhưng việc “đếm số ngày” dựa trên cách diễn giải timezone phải được thống nhất **trước khi** aggregate. Tránh việc mỗi node tự nhóm theo timezone mặc định của hệ điều hành.
+Summing revenue via `BigDecimal::add` generally merges cleanly across partitions under shared units and scale policies. However, "day assignment" based on timezone interpretation must be aligned **before** aggregating. Prevent nodes from grouping by OS default timezone.
 
-Trong hệ thống đa khu vực, nhóm theo khóa tổng hợp như `(businessId, ZoneId, LocalDate)` hoặc `(businessId, LocalDate)` khi ZoneId đã được quyết định cố định theo businessId và thời gian hiệu lực. Nếu vùng của chi nhánh thay đổi do sửa metadata, việc chạy lại có thể chuyển sự kiện sang ngày khác; cần quy tắc snapshot/backfill rõ ràng.
+In multi-region systems, group by composite keys such as `(businessId, ZoneId, LocalDate)` or `(businessId, LocalDate)` when `ZoneId` is fixed per `businessId` and effective time. If a branch's zone changes due to metadata edits, reruns can shift events across days; establish clear snapshot/backfill rules.
 
-## 13. Quy tắc lỗi, dữ liệu thiếu và sự mơ hồ
+## 13. Error Rules, Missing Data, and Ambiguity
 
-Không phải thời điểm nào người dùng nhập cũng có thể chuyển ngay thành mốc tuyệt đối:
+Not every user-provided timestamp converts immediately into an absolute instant:
 
-| Input | Vấn đề | Quyết định phù hợp |
+| Input | Issue | Appropriate Decision |
 | --- | --- | --- |
-| `2026-03-29T01:30:00Z` | Có offset UTC rõ | Parse thành `Instant` |
-| `2026-03-29 08:30`, không có vùng | Thiếu metadata offset/zone | Yêu cầu bổ sung hoặc quarantine; không dùng default zone của server |
-| `2026-03-29 02:30 Europe/Berlin` | Giờ không tồn tại | Reject hoặc áp chính sách lịch hẹn rõ ràng |
-| `2026-10-25 02:30 Europe/Berlin` | Hai offset hợp lệ | Yêu cầu offset/source sequence hoặc chính sách chọn rõ |
-| Timestamp nguồn âm/đảo thứ tự start-end | Hai mốc không khớp kỳ vọng | Giữ dấu để kiểm tra, không tự `abs()` |
-| `LocalDate` không khớp `Instant + ZoneId` | Ngày phụ trợ bị sai hoặc dùng vùng khác | Ghi nhận mismatch, tính lại theo nguồn ưu tiên đã định |
-| Một cửa sổ báo cáo giao nhau DST | Ngày thực tế 23/25 giờ | Dùng ranh giới theo lịch địa phương, không fix 24 giờ |
-| Thiếu sự kiện trong một giờ bị bỏ qua | Có thể là DST gap hợp lệ, không phải luôn lỗi cảm biến | So sánh kỳ vọng theo trục `Instant` và lịch vùng |
+| `2026-03-29T01:30:00Z` | Explicit UTC offset | Parse to `Instant` |
+| `2026-03-29 08:30`, no zone | Missing offset/zone metadata | Request backfill or quarantine; do not use server default zone |
+| `2026-03-29 02:30 Europe/Berlin` | Nonexistent time | Reject or apply explicit scheduling policy |
+| `2026-10-25 02:30 Europe/Berlin` | Two valid offsets | Require offset/source sequence or explicit choice policy |
+| Negative/inverted start-end duration | Endpoints violate expectation | Preserve sign for inspection; never silently `abs()` |
+| `LocalDate` mismatches `Instant + ZoneId` | Auxiliary date wrong or different zone used | Log mismatch, recompute from designated authoritative source |
+| Reporting window crosses DST | Actual day is 23/25 hours | Use local calendar bounds, never fixed 24 hours |
+| Missing events during a skipped hour | Could be a valid DST gap, not always a sensor outage | Check expectations against `Instant` timeline and zone schedule |
 
-Các giá trị `LocalDateTime` sai/mơ hồ không nên được tự động đổi thành `Instant.now()`, vì điều đó tạo dữ liệu giả và khiến event bị nhóm vào ngày xử lý. Nếu dữ liệu là lịch hẹn và nghiệp vụ muốn tự điều chỉnh gap, giữ nguyên input thô, rule ID, phiên bản và kết quả sau điều chỉnh để người dùng có thể giải thích.
+Invalid/ambiguous `LocalDateTime` values must never be replaced with `Instant.now()`, because that fabricates data and forces events into processing day. For scheduling data where business rules permit adjusting a gap, preserve the raw input, rule ID, version, and adjusted result so users can trace it.
 
-### Thời gian làm việc và lịch nghỉ lễ
+### Business Hours and Holiday Calendars
 
-“Khoảng thời gian hai ngày” không phải lúc nào cũng bằng “số giờ làm việc”. Một SLA chỉ đếm 09:00–17:00 từ thứ Hai đến thứ Sáu cần lịch làm việc cụ thể, vùng giờ, quy tắc ngày nghỉ và những phiên làm việc đi qua DST. Phải tính giao của `[start, end)` với các khoảng làm việc hợp lệ đã được đổi thành `Instant`, không dùng `Duration` nhân số ngày.
+"A two-day span" does not always equal "business hours." An SLA counting only 09:00–17:00 Monday through Friday requires a concrete work calendar, timezone, holiday rules, and shifts crossing DST. Intersect `[start, end)` with valid working intervals already resolved to `Instant`, rather than multiplying days by `Duration`.
 
-Với lịch quan trọng, sử dụng danh sách ca có khoảng hiệu lực và calendar version, đảm bảo không tự “làm tròn” giờ không tồn tại hoặc gán nhầm giờ trùng.
+For critical schedules, use shift lists with validity intervals and calendar versions, ensuring nonexistent times are never silently "rounded" and repeated hours are not misassigned.
 
-## 14. Kiểm thử các ranh giới quan trọng
+## 14. Testing Critical Boundaries
 
-Một suite kiểm thử tốt không chỉ thử ngày bình thường; phải có DST spring/fall, ranh giới chính xác, vùng cố định và trường hợp nguồn thiếu thông tin.
+A thorough test suite checks more than normal days; it must cover spring/fall DST, exact boundaries, fixed zones, and missing-metadata inputs.
 
-| Tình huống | Dữ liệu mẫu | Kết quả kỳ vọng |
+| Scenario | Sample Data | Expected Outcome |
 | --- | --- | --- |
-| Ngày bình thường tại Berlin | Ngày không có DST transition | Độ dài 24 giờ |
-| Bắt đầu DST ở Berlin | 29/03/2026 | 1 ngày lịch, 23 giờ thực |
-| Kết thúc DST ở Berlin | 25/10/2026 | 1 ngày lịch, 25 giờ thực |
-| Gap | 29/03/2026 02:30 Berlin | Không có offset hợp lệ |
-| Overlap | 25/10/2026 02:30 Berlin | Hai offset hợp lệ `+02` và `+01` |
-| Hai lần 02:30 | Overlap, hai offset khác nhau | Hai `Instant` cách 1 giờ |
-| Qua nửa đêm | 23:30 → 00:15 hôm sau | 45 phút nếu hai mốc đầy đủ |
-| Phép cộng ngày/giờ | Đầu 29/03 Berlin +1 ngày vs +24 giờ | 00:00 vs 01:00 hôm sau |
-| End exclusive | Event đúng start ngày tiếp theo | Không thuộc ngày trước |
-| Nanosecond cuối ngày | Ngay trước endExclusive | Thuộc ngày trước |
-| Event time khác processing time | Event đến sau nửa đêm | Nhóm theo ngày event time |
-| Zone cố định `Asia/Ho_Chi_Minh` | Một ngày hiện không đổi offset | Ngày thông thường 24 giờ, không suy rằng mọi zone đều giống vậy |
-| Thay rule version | Replay theo tzdb khác | Có version, kiểm soát chênh lệch |
-| Sai dữ liệu | Timestamp thiếu offset hoặc local time mơ hồ | Dừng/quarantine hoặc resolution policy tường minh |
+| Normal day in Berlin | Date with no DST transition | Length 24 hours |
+| DST start in Berlin | 2026-03-29 | 1 calendar day, 23 real hours |
+| DST end in Berlin | 2026-10-25 | 1 calendar day, 25 real hours |
+| Gap | 2026-03-29 02:30 Berlin | No valid offset |
+| Overlap | 2026-10-25 02:30 Berlin | Two valid offsets `+02` and `+01` |
+| Both 02:30 occurrences | Overlap, two distinct offsets | Two `Instant`s 1 hour apart |
+| Crossing midnight | 23:30 → 00:15 next day | 45 minutes when both full timestamps exist |
+| Day/hour arithmetic | Start of 03-29 Berlin +1 day vs +24 hours | 00:00 vs 01:00 next day |
+| End exclusive | Event at exact start of next day | Does not belong to prior day |
+| End-of-day nanosecond | Immediately before `endExclusive` | Belongs to prior day |
+| Event time differs from processing time | Event arrives after midnight | Grouped by event-time date |
+| Fixed zone `Asia/Ho_Chi_Minh` | Normal day currently has no offset change | 24-hour normal day; do not assume all zones behave alike |
+| Rule version change | Replay under different tzdb | Versioned, discrepancy controlled |
+| Bad data | Timestamp missing offset or ambiguous local time | Halt/quarantine or apply explicit resolution policy |
 
-### Bất biến giúp phát hiện lỗi trong pipeline
+### Invariants That Catch Pipeline Bugs
 
-1. **Phân hoạch ngày:** với một zone cố định, mỗi `Instant` thuộc đúng một ngày địa phương; nếu nhóm theo `toLocalDate()`, không có bản ghi hợp lệ bị gán hai ngày.
-2. **Không chồng lấp khoảng nửa kín:** một event đúng `endExclusive(d)` thuộc ngày `d+1` (trừ các lịch đặc biệt cần quy tắc rõ), không thuộc `d`.
-3. **Tính liên tục của ranh giới:** `endExclusive(d) == startInclusive(d+1)` theo cùng `ZoneId`.
-4. **Thời lượng tuyệt đối:** `Duration.between(startInstant, endInstant)` có dấu và không phụ thuộc định dạng hiển thị.
-5. **Khả năng replay:** cùng input `Instant`, zone, rule version và calendar version tạo kết quả nhóm ngày giống nhau.
-6. **Không dùng phép lọc trên chuỗi local time để thay thế so sánh tuyệt đối** khi có overlap, vì cùng nhãn giờ có thể xuất hiện hai lần.
+1. **Day partitioning:** for a fixed zone, each `Instant` belongs to exactly one local day; when grouping by `toLocalDate()`, no valid record maps to two days.
+2. **Non-overlapping half-open bounds:** an event at `endExclusive(d)` belongs to day `d+1` (absent special custom calendar rules), never `d`.
+3. **Boundary continuity:** `endExclusive(d) == startInclusive(d+1)` under the same `ZoneId`.
+4. **Absolute duration:** `Duration.between(startInstant, endInstant)` is signed and independent of display formatting.
+5. **Replayability:** identical `Instant` inputs, zone, rule version, and calendar version produce identical daily groupings.
+6. **Never substitute local-time string filters for absolute comparisons** during overlaps, as the same clock label appears twice.
 
-### Property-based testing
+### Property-Based Testing
 
-Với hàng nghìn `Instant` sinh ngẫu nhiên trong các vùng có/không có DST:
+Across thousands of randomly generated `Instant`s in zones with and without DST:
 
-- Đổi `Instant → ZonedDateTime(zone) → Instant` phải trả lại đúng `Instant` ban đầu.
-- `dayRange(date, zone).contains(instant)` tương đương `instant.atZone(zone).toLocalDate().equals(date)` với những ngày được mô hình hóa theo quy tắc vùng hợp lệ.
-- Các cửa sổ ngày liên tiếp không chồng lấp tại ranh giới.
-- Không có giả định mọi `Duration.between(startOfDay, nextStartOfDay)` bằng 24 giờ.
-- Kết quả tổng nhóm theo ngày và tổng theo tất cả sale phải bằng nhau khi không có filter/duplicate, cùng loại tiền và cộng chính xác.
+- Converting `Instant → ZonedDateTime(zone) → Instant` must yield back the exact original `Instant`.
+- `dayRange(date, zone).contains(instant)` matches `instant.atZone(zone).toLocalDate().equals(date)` for days modeled under valid zone rules.
+- Consecutive day windows never overlap at boundaries.
+- Never assert every `Duration.between(startOfDay, nextStartOfDay)` equals 24 hours.
+- Sum of daily group totals equals overall total across all sales when no filters/duplicates exist, currency matches, and addition is exact.
 
-Không cần chạy một loạt kiểm thử học thuật ngay trong bước soạn tài liệu; những điều kiện này là cơ sở để thiết kế test tự động khi triển khai pipeline thật.
+You do not need an exhaustive academic test run while writing documentation; these properties serve as the blueprint for automated tests in real pipelines.
 
-## 15. Sai lầm thường gặp và cách sửa
+## 15. Common Mistakes and Fixes
 
-| Sai lầm | Hệ quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Coi một ngày luôn bằng `Duration.ofHours(24)` | Sai cửa sổ ngày khi DST | Dùng `LocalDate.plusDays(1).atStartOfDay(zone)` |
-| Trừ hai `LocalTime` không có ngày | Kết quả âm hoặc sai ca qua đêm | Dùng hai mốc có ngày/vùng hoặc `Instant` |
-| Gọi `atZone` trên giờ bị gap mà không kiểm tra | Tự dịch thời gian không có thật | Kiểm tra `ZoneRules.getValidOffsets`, policy rõ |
-| Coi `LocalDateTime` đủ để xác định thời điểm ở overlap | Nhầm hai event cùng giờ hiển thị | Lưu offset hoặc `Instant` và nguồn |
-| Dùng offset `+01` cả năm cho Berlin | Gán sai ngày/giờ mùa hè | Dùng `ZoneId("Europe/Berlin")` |
-| Group theo ngày UTC thay cho ngày chi nhánh | Sai báo cáo địa phương | `eventTime.atZone(businessZone).toLocalDate()` |
-| Cộng 24 giờ để tìm đầu ngày tiếp theo | Sai qua DST | Xác định từ ngày lịch kế tiếp tại zone |
-| Dùng điểm cuối bao gồm | Double count sự kiện đúng nửa đêm | Khoảng `[start, end)` |
-| Cắt ngày bằng “23:59:59” | Mất event có nano giây cuối ngày | Dùng `startInclusive/endExclusive` |
-| Gán giờ xử lý khi event time thiếu | Sai nhóm, replay thay đổi | Giữ lỗi/quality status, không impute ngầm |
-| Dùng timezone mặc định của JVM | Kết quả phụ thuộc máy chạy | Truyền `ZoneId` tường minh |
-| Dùng TTL 24 giờ cho một ngày lịch 25 giờ | State hết hạn sớm | Định nghĩa TTL/retention theo end window thực và lateness |
-| Lấy tỷ giá/current reference theo processing time | Sai join lịch sử | As-of join theo event time với source/version rõ |
-| Bỏ qua tzdb version khi audit dài hạn | Replay khác số liệu khi quy tắc thay đổi | Lưu và đồng bộ rule version |
+| Assuming one day always equals `Duration.ofHours(24)` | Wrong day windows across DST | Use `LocalDate.plusDays(1).atStartOfDay(zone)` |
+| Subtracting two `LocalTime` values without dates | Negative or wrong overnight shift duration | Use date+zone timestamps or `Instant` |
+| Calling `atZone` on a gap time without checking | Silently shifts nonexistent time | Check `ZoneRules.getValidOffsets` with explicit policy |
+| Assuming `LocalDateTime` suffices during overlap | Confuses two events sharing a clock label | Store offset or `Instant` and source |
+| Using `+01` year-round for Berlin | Misassigns summer dates/times | Use `ZoneId("Europe/Berlin")` |
+| Grouping by UTC day instead of branch day | Wrong regional report | `eventTime.atZone(businessZone).toLocalDate()` |
+| Adding 24 hours to find next day start | Wrong across DST | Derive from next calendar day in zone |
+| Using inclusive end boundary | Double-counts exact midnight events | Interval `[start, end)` |
+| Ending day at "23:59:59" | Drops end-of-day sub-second events | Use `startInclusive/endExclusive` |
+| Substituting processing time when event time is missing | Wrong groups; changes on replay | Keep error/quality status; never silently impute |
+| Using JVM default timezone | Results depend on execution machine | Pass `ZoneId` explicitly |
+| Using a 24-hour TTL for a 25-hour local day | State expires early | Define TTL/retention via actual window end and lateness |
+| Looking up FX/reference data by processing time | Wrong historical join | As-of join by event time with explicit source/version |
+| Ignoring tzdb version in long-term audits | Replay numbers shift when rules change | Store and synchronize rule versions |
 
-## 16. Bài tập vận dụng
+## 16. Practice Exercise
 
-Một nền tảng thương mại điện tử có chi nhánh tại `Europe/Berlin` và `Asia/Ho_Chi_Minh`. Mỗi sự kiện có `eventId`, `branchId`, `amount`, `eventTime` dưới dạng UTC và `ingestedAt`. Doanh nghiệp cần:
+An e-commerce platform has branches in `Europe/Berlin` and `Asia/Ho_Chi_Minh`. Each event carries `eventId`, `branchId`, `amount`, UTC `eventTime`, and `ingestedAt`. The business needs:
 
-- Báo cáo doanh thu **theo ngày địa phương của từng chi nhánh**.
-- Cửa sổ xử lý realtime mỗi 5 phút theo thời gian sự kiện.
-- Một SLA giao hàng “hoàn tất trong 24 giờ thực tế”.
-- Một lịch hẹn “đầu ngày địa phương tiếp theo”.
-- Cho phép cập nhật số liệu khi event đến muộn trong giới hạn chính sách.
-- Tái lập báo cáo batch dù dữ liệu được replay sau khi cấu hình vùng/lịch thay đổi.
+- Revenue reports **by local date of each branch**.
+- Real-time 5-minute processing windows by event time.
+- A delivery SLA of "completed within 24 real hours."
+- A scheduled job at "start of the next local day."
+- Metric updates when late events arrive within policy limits.
+- Reproducible batch reports even if replayed after zone/calendar config updates.
 
-Hãy thực hiện:
+Tasks:
 
-1. Thiết kế `record` dữ liệu gốc và DTO đã chuẩn hóa, ghi rõ trường nào là `Instant`, trường nào là `ZoneId` và trường nào có thể là `LocalDate` dẫn xuất.
-2. Viết hàm nhận `(LocalDate, ZoneId)` và trả khoảng `[startInclusive, endExclusive)` bằng `Instant`; nêu lý do không cộng 86.400 giây.
-3. Tính ngày địa phương và độ dài thực tế cho ngày 29/03/2026 và 25/10/2026 ở Berlin; so với một ngày bình thường ở TP.HCM.
-4. Giải thích cách xử lý đầu vào `2026-10-25 02:30 Europe/Berlin` khi không có offset; đưa ra chính sách cho sự kiện thực đo và lịch hẹn.
-5. Viết pipeline Stream API nhóm doanh thu theo `(branchId, localDate)`, bảo đảm mỗi sale chỉ đóng góp một lần sau dedup.
-6. Tính cửa sổ 5 phút từ `Instant` và chứng minh hai event đúng ranh giới không bị đếm đôi.
-7. Đề xuất cách phát `upsert/retraction` cho sự kiện đến muộn sau khi đã công bố một ngày/cửa sổ.
-8. Liệt kê tối thiểu tám test cho DST gap/overlap, đầu/cuối ngày, thời gian qua đêm, nanosecond, timezone khác nhau, replay và lỗi timestamp thiếu offset.
+1. Design raw input and normalized DTO `record`s, noting which fields are `Instant`, `ZoneId`, and derived `LocalDate`.
+2. Write a function taking `(LocalDate, ZoneId)` and returning `[startInclusive, endExclusive)` in `Instant`; explain why 86,400 seconds must not be added.
+3. Compute local days and real durations for `2026-03-29` and `2026-10-25` in Berlin; compare against a normal day in HCMC.
+4. Explain how to handle input `2026-10-25 02:30 Europe/Berlin` when offset is omitted; define policies for measured events vs. scheduled appointments.
+5. Write a Stream API pipeline grouping revenue by `(branchId, localDate)`, ensuring each sale contributes once after deduplication.
+6. Compute 5-minute windows from `Instant` and prove boundary events are never double-counted.
+7. Propose how to emit `upsert/retraction` for late events after a day/window has already published.
+8. List at least eight test cases covering DST gap/overlap, day start/end, overnight shifts, nanoseconds, differing timezones, replays, and missing-offset timestamp errors.
 
-**Tiêu chí hoàn thành:** với bất kỳ kết quả tổng hợp nào, người kiểm tra xác định được ngày ở **vùng giờ nào**, khoảng `Instant` nào đã dùng, tại sao ngày đó có thể dài 23/25 giờ, và sự kiện đến muộn được xử lý ra sao.
+**Completion criteria:** for any aggregated output, a reviewer can determine **which timezone** the date belongs to, **which `Instant` interval** was used, why that day might be 23 or 25 hours long, and how late events are handled.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Ngày lịch, số giờ trôi qua và giờ hiển thị địa phương là ba khái niệm khác nhau.** Trong Java, dùng `Instant` và `Duration` cho thời gian thực tế; dùng `LocalDate`/`Period` cho thời gian theo lịch; dùng `ZoneId` và `ZonedDateTime` để hiểu lịch địa phương, kể cả DST gap/overlap. Muốn tính đúng một ngày nghiệp vụ, tạo hai ranh giới từ **đầu ngày địa phương liên tiếp**, chuyển chúng sang `Instant` và dùng khoảng `[start, end)`.
+**Calendar days, elapsed hours, and local wall-clock times are three distinct concepts.** In Java, use `Instant` and `Duration` for real elapsed time; `LocalDate`/`Period` for calendar dates; and `ZoneId` with `ZonedDateTime` for regional calendars, including DST gaps and overlaps. To compute a business day accurately, derive boundaries from **consecutive local day starts**, convert to `Instant`, and use `[start, end)`.
 
-Trong DATA_PROCESSING, quyết định này ảnh hưởng trực tiếp đến lọc, nhóm, join theo thời gian hiệu lực, tổng hợp, watermark, TTL, backpressure và replay. Khi các phép tính phụ thuộc vào vùng giờ, hãy làm rõ **event time, ZoneId, rule version, ranh giới và chính sách lỗi** để kết quả có thể giải thích, kiểm chứng và tái lập.
-
+In DATA_PROCESSING, these decisions directly impact filtering, grouping, effective-time joins, aggregation, watermarks, TTLs, backpressure, and replays. Whenever computations depend on timezones, make **event time, `ZoneId`, rule version, boundaries, and error policies** explicit so results remain explainable, verifiable, and reproducible.

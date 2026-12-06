@@ -1,52 +1,52 @@
-# Xử lý lỗi rollback sau lỗi nghiệp vụ hoặc lỗi SQL trong JDBC
+# Handling Rollback After Business Errors or SQL Errors in JDBC
 
-## 1. Khi nào phải rollback một giao dịch?
+## 1. When must a transaction be rolled back?
 
-Trong **JDBC**, một nghiệp vụ thường gồm nhiều thao tác SQL cần được xác nhận hoặc hủy như một đơn vị. Ví dụ, đặt hàng có thể cần tạo đơn, trừ tồn kho và thêm dòng hàng. Nếu bước cuối thất bại nhưng hai bước đầu đã được ghi vĩnh viễn, dữ liệu trở nên không nhất quán. Cơ chế **transaction** cho phép ứng dụng chủ động `commit()` khi toàn bộ nghiệp vụ hợp lệ hoặc `rollback()` khi không thể hoàn thành.
+In **JDBC**, a business operation often consists of multiple SQL operations that must be confirmed or canceled as a single unit. For example, placing an order might require creating an order, deducting inventory, and inserting order line items. If the last step fails while the first two steps have already been permanently saved, the data becomes inconsistent. The **transaction** mechanism allows the application to explicitly `commit()` when the entire business operation is valid or `rollback()` when it cannot complete.
 
-Với `Connection` JDBC, ba thao tác cơ bản là:
+With a JDBC `Connection`, the three basic operations are:
 
 ```java
-connection.setAutoCommit(false); // Bắt đầu tự quản lý commit/rollback
-// Thực thi các thao tác SQL có liên quan trên cùng connection.
-connection.commit();              // Xác nhận toàn bộ thao tác thành công
-// Hoặc connection.rollback();    // Hủy thay đổi chưa commit
+connection.setAutoCommit(false); // Start managing commit/rollback manually
+// Execute related SQL operations on the same connection.
+connection.commit();              // Confirm all successful operations
+// Or connection.rollback();      // Discard uncommitted changes
 ```
 
-Đây là ví dụ độc lập về API; trong ứng dụng cần thêm cấu trúc `try/catch`, kiểm tra kết quả và đóng tài nguyên như phần sau. Khi bật `autoCommit` (thường là mặc định của kết nối JDBC mới), mỗi câu SQL được xác nhận theo quy tắc JDBC sau khi hoàn tất; lúc đó lỗi ở câu lệnh sau **không thể dùng `rollback()` để hủy các câu lệnh đã commit trước đó**.
+This is a standalone API snippet; in an application, you need to add `try/catch` structure, result checking, and resource closing as shown later. When `autoCommit` is enabled (typically the default for a new JDBC connection), each SQL statement is confirmed according to JDBC rules upon completion; at that point, an error in a later statement **cannot use `rollback()` to undo statements already committed earlier**.
 
-Điều kiện quyết định việc rollback không chỉ là JDBC có ném `SQLException` hay không. Nghiệp vụ cũng có thể thất bại dù mọi câu SQL đều hợp lệ: hết hàng, số dư không đủ, trạng thái đơn không cho phép sửa, hoặc kết quả `UPDATE` bằng `0` hàng. Khi đó Java cần chủ động ném lỗi nghiệp vụ, đưa transaction sang nhánh rollback.
+The condition deciding whether to roll back is not only whether JDBC throws a `SQLException`. A business operation can also fail even when every SQL statement is valid: out of stock, insufficient balance, an order status that disallows modification, or an `UPDATE` returning `0` affected rows. In such cases, Java must deliberately throw a business exception, sending the transaction into the rollback branch.
 
 ```mermaid
 flowchart TD
-    A[Lấy một Connection] --> B[setAutoCommit false]
-    B --> C[Thực hiện bước SQL 1]
-    C --> D[Kiểm tra ràng buộc nghiệp vụ]
-    D --> E{Có lỗi SQL hoặc nghiệp vụ?}
-    E -- Không --> F[Thực hiện các bước tiếp theo]
-    F --> G{Mọi bước thành công?}
-    G -- Có --> H[commit]
-    E -- Có --> I[rollback]
-    G -- Không --> I
-    I --> J[Truyền lỗi gốc cho bên gọi]
-    H --> K[Trả kết quả thành công]
+    A[Obtain a Connection] --> B[setAutoCommit false]
+    B --> C[Execute SQL step 1]
+    C --> D[Check business constraints]
+    D --> E{SQL or business error?}
+    E -- No --> F[Execute remaining steps]
+    F --> G{All steps succeeded?}
+    G -- Yes --> H[commit]
+    E -- Yes --> I[rollback]
+    G -- No --> I
+    I --> J[Propagate original error to caller]
+    H --> K[Return success result]
 ```
 
-## 2. Phân biệt lỗi SQL, lỗi nghiệp vụ và lỗi khi hoàn tất transaction
+## 2. Distinguishing SQL errors, business errors, and transaction-completion errors
 
-| Tình huống | Ví dụ | Xử lý tại ranh giới transaction |
+| Situation | Example | Handling at transaction boundary |
 | --- | --- | --- |
-| **Lỗi SQL** (`SQLException`) | Vi phạm `UNIQUE`, khóa ngoại, `CHECK`, câu SQL không hợp lệ, mất kết nối. | Cố gắng `rollback()` nếu đã mở giao dịch, giữ nguyên nguyên nhân lỗi để tầng gọi xử lý. |
-| **Lỗi nghiệp vụ** | Cập nhật tồn kho tác động `0` hàng, đơn không ở trạng thái được hủy. | Ném ngoại lệ nghiệp vụ có chủ đích; `rollback()` toàn bộ thay đổi chưa commit. |
-| **Lỗi xử lý Java** (`RuntimeException`) | Thiếu dữ liệu bắt buộc, lỗi chuyển đổi hoặc tính toán trong transaction. | Thông thường rollback để không giữ trạng thái dở dang, rồi ném lại lỗi. |
-| **Lỗi khi `commit()`** | Mất liên lạc lúc gửi commit hoặc DB từ chối commit. | Ghi nhận lỗi, thử rollback nếu còn khả năng; **kết quả commit có thể không xác định** nếu mất kết nối. |
-| **Lỗi khi `rollback()`** | Kết nối hỏng hoặc DB không phản hồi. | Giữ lỗi ban đầu, bổ sung lỗi rollback để chẩn đoán; không khẳng định đã hoàn tác thành công. |
+| **SQL error** (`SQLException`) | `UNIQUE` violation, foreign key, `CHECK`, invalid SQL, connection loss. | Attempt `rollback()` if a transaction was opened, preserving the original cause for the caller to handle. |
+| **Business error** | Inventory update affects `0` rows, order is not in a cancellable state. | Throw an intentional business exception; `rollback()` all uncommitted changes. |
+| **Java processing error** (`RuntimeException`) | Missing required data, conversion or calculation error inside the transaction. | Usually roll back to avoid keeping partial state, then rethrow the error. |
+| **Error during `commit()`** | Communication loss while sending commit or DB rejects commit. | Record the error, attempt rollback if still possible; **commit outcome may be indeterminate** if connection was lost. |
+| **Error during `rollback()`** | Broken connection or DB unresponsive. | Preserve the initial error, attach rollback error for diagnostics; do not claim undo succeeded. |
 
-**Lưu ý về mức độ bảo đảm:** `rollback()` hoàn tác các thay đổi **thuộc transaction trên kết nối đó** mà DBMS hỗ trợ giao dịch. Nó không đảo ngược tác dụng phụ ngoài cơ sở dữ liệu như gửi email, gọi HTTP, ghi tệp, hoặc thông điệp đã gửi đến hệ thống khác. Một số thao tác SQL DDL còn có quy tắc commit riêng tùy DBMS. Vì vậy, ví dụ và bảo đảm trong bài áp dụng cho thao tác DML trên bảng có hỗ trợ transaction.
+**Note on guarantee scope:** `rollback()` undoes changes **belonging to the transaction on that connection** where the DBMS supports transactions. It does not reverse side effects outside the database such as sending emails, HTTP calls, writing files, or messages already sent to other systems. Some DDL SQL operations also have separate commit rules depending on the DBMS. Therefore, the examples and guarantees in this lesson apply to DML operations on transaction-supporting tables.
 
-## 3. Mẫu xử lý lỗi: rollback rồi ném lại lỗi ban đầu
+## 3. Error-handling pattern: roll back then rethrow the original error
 
-Hãy quản lý transaction ở một ranh giới rõ ràng, dùng **cùng một `Connection`** cho mọi bước nghiệp vụ. Mẫu cơ bản:
+Manage the transaction at a clear boundary, using the **same `Connection`** for all business steps. Basic pattern:
 
 ```java
 import javax.sql.DataSource;
@@ -58,9 +58,9 @@ static void runBusinessOperation(DataSource dataSource) throws SQLException {
         connection.setAutoCommit(false);
 
         try {
-            // Thực thi các PreparedStatement trên connection.
-            // Nếu điều kiện nghiệp vụ không đạt, ném RuntimeException
-            // hoặc ngoại lệ nghiệp vụ được thiết kế riêng.
+            // Execute PreparedStatements on connection.
+            // If a business condition is not met, throw a RuntimeException
+            // or a dedicated business exception.
 
             connection.commit();
         } catch (SQLException | RuntimeException failure) {
@@ -75,21 +75,21 @@ static void runBusinessOperation(DataSource dataSource) throws SQLException {
 }
 ```
 
-Trong mẫu trên:
+In the pattern above:
 
-1. `setAutoCommit(false)` cho phép nhiều câu lệnh nằm trong một giao dịch được quản lý tường minh.
-2. `commit()` chỉ được gọi khi tất cả câu lệnh và kiểm tra nghiệp vụ đã thành công.
-3. Nhánh `catch` xử lý cả lỗi JDBC lẫn lỗi Java không kiểm tra (*unchecked*) phát sinh trong khối giao dịch.
-4. Nếu chính `rollback()` lỗi, `addSuppressed()` giữ lỗi rollback bên cạnh **lỗi ban đầu**, tránh làm mất nguyên nhân đầu tiên.
-5. `try-with-resources` đóng `Connection` dù thành công hay thất bại. Khi dùng pool, `close()` thường trả kết nối về pool; pool phải bảo đảm làm sạch trạng thái trước khi cho mượn lại.
+1. `setAutoCommit(false)` allows multiple statements to belong to one explicitly managed transaction.
+2. `commit()` is called only when all statements and business checks have succeeded.
+3. The `catch` branch handles both JDBC errors and unchecked Java exceptions arising inside the transaction block.
+4. If `rollback()` itself fails, `addSuppressed()` keeps the rollback error alongside the **original error**, avoiding losing the first cause.
+5. `try-with-resources` closes the `Connection` on both success and failure. When using a pool, `close()` normally returns the connection to the pool; the pool must ensure state cleanup before lending it out again.
 
-`connection.setAutoCommit(false)` nằm trước khối `try` bên trong vì các bước DML vẫn chưa bắt đầu. Nếu lệnh này thất bại, kết nối vẫn được đóng bởi `try-with-resources` phía ngoài. Nếu nghiệp vụ sử dụng **ngoại lệ checked do ứng dụng tự định nghĩa**, cần bổ sung kiểu ngoại lệ ấy vào đường xử lý rollback hoặc chuyển nó thành lỗi nghiệp vụ theo hợp đồng của service; không được để ngoại lệ checked vượt qua nhánh `catch` một cách vô tình.
+`connection.setAutoCommit(false)` sits before the inner `try` block because DML steps have not started yet. If that call fails, the connection is still closed by the outer `try-with-resources`. If the business logic uses **application-defined checked exceptions**, add those exception types to the rollback-handling path or translate them into business errors according to the service contract; never let checked exceptions bypass the `catch` branch accidentally.
 
-**Không nên dùng `finally` để gọi `commit()`**: khối `finally` cũng chạy khi nghiệp vụ vừa ném lỗi. Tương tự, không đặt `return` hay ném ngoại lệ mới trong `finally` vì có thể che mất lỗi quan trọng.
+**Do not use `finally` to call `commit()`**: the `finally` block also runs when the business logic has just thrown an error. Similarly, do not place `return` or throw a new exception inside `finally` because that can mask important errors.
 
-## 4. Ví dụ đầy đủ: tạo đơn hàng và trừ tồn kho
+## 4. Complete example: creating an order and deducting inventory
 
-Giả sử cơ sở dữ liệu PostgreSQL có ba bảng sau (cú pháp identity và chi tiết ràng buộc có thể khác ở DBMS khác):
+Suppose a PostgreSQL database has the following three tables (identity syntax and constraint details may differ in other DBMSs):
 
 ```sql
 CREATE TABLE inventory (
@@ -110,9 +110,9 @@ CREATE TABLE purchase_order_items (
 );
 ```
 
-Trong ví dụ này, `CHECK (quantity BETWEEN 1 AND 3)` minh họa một ràng buộc dữ liệu ở DBMS để quan sát nhánh lỗi SQL: dù kho còn đủ, việc chèn dòng hàng với `quantity = 4` vẫn bị từ chối. Ứng dụng thực tế cần thống nhất giới hạn số lượng giữa chính sách nghiệp vụ và ràng buộc cơ sở dữ liệu.
+In this example, `CHECK (quantity BETWEEN 1 AND 3)` illustrates a DBMS data constraint to observe the SQL error branch: even if stock is sufficient, inserting an order line with `quantity = 4` is still rejected. Real-world applications should align quantity limits between business policy and database constraints.
 
-Service dưới đây thực hiện ba bước trong **một** transaction: tạo đơn, giảm tồn kho theo điều kiện nguyên tử, rồi tạo dòng hàng. Nếu kho không đủ, service ném `InsufficientStockException` (lỗi nghiệp vụ); nếu câu `INSERT` vi phạm ràng buộc, JDBC ném `SQLException`. Cả hai lỗi đều đi qua cùng một cơ chế rollback.
+The service below executes three steps in **one** transaction: create the order, deduct inventory conditionally in an atomic statement, then create the order item. If stock is insufficient, the service throws `InsufficientStockException` (a business error); if the `INSERT` violates a constraint, JDBC throws `SQLException`. Both errors pass through the same rollback mechanism.
 
 ```java
 import javax.sql.DataSource;
@@ -132,7 +132,7 @@ public final class OrderService {
     public static final class InsufficientStockException
             extends RuntimeException {
         public InsufficientStockException(String sku) {
-            super("Không đủ tồn kho hoặc SKU không tồn tại: " + sku);
+            super("Insufficient stock or SKU does not exist: " + sku);
         }
     }
 
@@ -140,7 +140,7 @@ public final class OrderService {
             throws SQLException {
         Objects.requireNonNull(sku, "sku");
         if (customerId <= 0 || quantity <= 0 || sku.isBlank()) {
-            throw new IllegalArgumentException("Thông tin đặt hàng không hợp lệ");
+            throw new IllegalArgumentException("Invalid order information");
         }
 
         try (Connection connection = dataSource.getConnection()) {
@@ -170,16 +170,16 @@ public final class OrderService {
                 sql, new String[] { "id" })) {
             statement.setLong(1, customerId);
             if (statement.executeUpdate() != 1) {
-                throw new SQLException("Không tạo được đúng một đơn hàng");
+                throw new SQLException("Failed to create exactly one order");
             }
 
             try (ResultSet keys = statement.getGeneratedKeys()) {
                 if (!keys.next()) {
-                    throw new SQLException("Không nhận được mã đơn hàng mới");
+                    throw new SQLException("Failed to retrieve generated order ID");
                 }
                 long orderId = keys.getLong(1);
                 if (keys.wasNull()) {
-                    throw new SQLException("Mã đơn hàng được sinh là NULL");
+                    throw new SQLException("Generated order ID is NULL");
                 }
                 return orderId;
             }
@@ -218,47 +218,47 @@ public final class OrderService {
             statement.setInt(3, quantity);
 
             if (statement.executeUpdate() != 1) {
-                throw new SQLException("Không tạo được đúng một dòng hàng");
+                throw new SQLException("Failed to create exactly one order item");
             }
         }
     }
 }
 ```
 
-Ví dụ gọi `placeOrder()` (giả sử `dataSource` đã cấu hình đúng driver):
+Example of calling `placeOrder()` (assuming `dataSource` is configured with the proper driver):
 
 ```java
 OrderService service = new OrderService(dataSource);
 
 try {
     long id = service.placeOrder(42L, "BOOK-01", 2);
-    System.out.println("Đơn đã tạo: " + id);
+    System.out.println("Order created: " + id);
 } catch (OrderService.InsufficientStockException error) {
-    // Thông báo cho người dùng rằng số lượng yêu cầu không đáp ứng được.
+    // Inform the user that the requested quantity cannot be fulfilled.
 } catch (SQLException error) {
-    // Ghi nhận SQLState/vendor code để điều tra và trả lỗi phù hợp.
+    // Record SQLState/vendor code to investigate and return an appropriate error.
 }
 ```
 
-**Vì sao câu `UPDATE` có điều kiện?** `UPDATE inventory ... WHERE available_qty >= ?` kiểm tra và giảm kho trong một câu SQL, tránh mô hình đọc tồn kho rồi quyết định giảm dựa trên một giá trị có thể đã cũ. Tính đúng đắn khi chạy đồng thời còn phụ thuộc isolation, khóa và đặc tính DBMS; ví dụ này dùng điều kiện cập nhật nguyên tử làm điểm xuất phát, không thay thế toàn bộ thiết kế chống tranh chấp tồn kho.
+**Why a conditional `UPDATE` statement?** `UPDATE inventory ... WHERE available_qty >= ?` checks and reduces inventory in a single SQL statement, avoiding the pattern of reading stock first and deciding to deduct based on a value that may already be stale. Correctness under concurrent execution still depends on isolation, locking, and DBMS characteristics; this example uses an atomic conditional update as a starting point, not a replacement for an entire inventory-contention design.
 
-## 5. Đi qua ba kịch bản thực tế
+## 5. Walking through three realistic scenarios
 
-Giả sử `inventory` đã có `('BOOK-01', 5)` và chưa có đơn hàng mới:
+Suppose `inventory` initially has `('BOOK-01', 5)` and no new orders exist yet:
 
-| Thao tác | Dữ liệu trong transaction | Kết quả sau khi kết thúc |
+| Operation | Data inside transaction | Outcome after completion |
 | --- | --- | --- |
-| `placeOrder(42, "BOOK-01", 2)` | Tạo đơn, giảm kho từ `5` xuống `3`, thêm dòng hàng `2`. | `commit()` thành công: đơn/dòng hàng tồn tại, kho còn `3`. |
-| `placeOrder(42, "BOOK-01", 8)` | Đã tạo đơn; `UPDATE` kho tác động `0` hàng, ném lỗi nghiệp vụ. | `rollback()` thành công: đơn tạm bị hủy, kho vẫn `5`. |
-| `placeOrder(42, "BOOK-01", 4)` | Tạo đơn và tạm trừ kho còn `1`; `INSERT` dòng hàng vi phạm `CHECK(quantity BETWEEN 1 AND 3)`. | `rollback()` thành công: cả đơn lẫn thay đổi kho bị hủy, kho vẫn `5`. |
+| `placeOrder(42, "BOOK-01", 2)` | Creates order, reduces stock from `5` to `3`, inserts item with `2`. | `commit()` succeeds: order/item exist, stock is `3`. |
+| `placeOrder(42, "BOOK-01", 8)` | Order created; inventory `UPDATE` affects `0` rows, throws business error. | `rollback()` succeeds: temporary order is discarded, stock stays `5`. |
+| `placeOrder(42, "BOOK-01", 4)` | Creates order and temporarily deducts stock to `1`; item `INSERT` violates `CHECK(quantity BETWEEN 1 AND 3)`. | `rollback()` succeeds: both order and stock change are discarded, stock stays `5`. |
 
-Các kịch bản độc lập, mỗi kịch bản bắt đầu từ kho `5` trong môi trường thử nghiệm được khôi phục trạng thái. Chúng minh họa rằng **lỗi nghiệp vụ** (`UPDATE` tác động `0` hàng) và **lỗi SQL** (vi phạm `CHECK`) khác nguồn gốc nhưng phải dẫn đến cùng kết quả nhất quán nếu rollback thành công.
+These scenarios are independent, each starting from stock `5` in a reset test environment. They illustrate that a **business error** (`UPDATE` affecting `0` rows) and a **SQL error** (`CHECK` violation) have different origins yet must lead to the same consistent result if rollback succeeds.
 
-Vì khóa identity/sequence có thể tăng dù transaction bị rollback, một số ID có thể bị bỏ qua. Không suy ra giao dịch đã commit chỉ vì `getGeneratedKeys()` trả một ID, và không giả định khóa đơn hàng luôn liên tục.
+Because identity/sequence keys may increment even when a transaction is rolled back, some IDs may be skipped. Do not infer that a transaction committed simply because `getGeneratedKeys()` returned an ID, and do not assume order keys are always contiguous.
 
-## 6. Giữ nguyên nguyên nhân lỗi và xử lý khi rollback cũng thất bại
+## 6. Preserving the error cause and handling when rollback also fails
 
-Lệnh `rollback()` bản thân nó cũng có thể ném `SQLException`, chẳng hạn do mất kết nối hoặc máy chủ không phản hồi. Mẫu xử lý sau **không được phép thay thế lỗi gốc bằng lỗi rollback**:
+`rollback()` itself can also throw `SQLException`, for example due to connection loss or an unresponsive server. The following handling pattern **must never replace the original error with the rollback error**:
 
 ```java
 catch (SQLException | RuntimeException failure) {
@@ -271,11 +271,11 @@ catch (SQLException | RuntimeException failure) {
 }
 ```
 
-Ví dụ, câu `INSERT` có thể ném `SQLException` do khóa ngoại. Nếu ngay sau đó mạng bị gián đoạn, `rollback()` cũng ném ngoại lệ. Khi sử dụng `addSuppressed()`, tầng giám sát vẫn nhìn thấy **lỗi khóa ngoại là nguyên nhân chính** và **lỗi rollback là thông tin bổ sung**. Trình ghi log nên hiển thị cả `getSuppressed()` để chẩn đoán đầy đủ.
+For example, an `INSERT` statement may throw `SQLException` due to a foreign key violation. If the network drops immediately afterward, `rollback()` also throws an exception. When using `addSuppressed()`, monitoring still sees **the foreign key error as the primary cause** and **the rollback error as supplementary information**. Loggers should display `getSuppressed()` as well for complete diagnostics.
 
-Tuy nhiên, nếu rollback thất bại, không được báo với hệ thống khác rằng giao dịch **chắc chắn** đã bị hủy. Nếu `commit()` thất bại vì mất liên lạc, trạng thái cũng có thể không xác định: lệnh commit có thể đã được DBMS xử lý trước khi kết nối đứt. Không tự động thử lại nghiệp vụ có tác dụng phụ mà không có chiến lược idempotency và kiểm tra trạng thái phù hợp.
+However, if rollback fails, do not report to other systems that the transaction was **definitely** canceled. If `commit()` fails due to communication loss, the state may also be indeterminate: the commit command may already have been processed by the DBMS before the connection dropped. Do not automatically retry operations with side effects without an idempotency strategy and proper status verification.
 
-Trong trường hợp `SQLException`, có thể ghi các thông tin chẩn đoán sau (tránh ghi mật khẩu, SQL có dữ liệu cá nhân hoặc tham số nhạy cảm):
+In case of `SQLException`, you can log the following diagnostic details (avoid logging passwords, SQL containing personal data, or sensitive parameters):
 
 ```java
 static void reportSqlException(SQLException error) {
@@ -284,39 +284,39 @@ static void reportSqlException(SQLException error) {
             e.getSQLState(), e.getErrorCode(), e.getMessage());
     }
     for (Throwable suppressed : error.getSuppressed()) {
-        System.err.println("Lỗi bổ sung: " + suppressed);
+        System.err.println("Suppressed error: " + suppressed);
     }
 }
 ```
 
-`SQLState` và vendor code giúp phân loại lỗi, nhưng mã cụ thể phụ thuộc DBMS. Ví dụ với PostgreSQL, `23505` biểu thị vi phạm ràng buộc duy nhất, `23503` biểu thị vi phạm khóa ngoại và `23514` biểu thị vi phạm `CHECK`. Các mã này hữu ích cho chẩn đoán; không nên thiết kế một cơ chế rollback chỉ dựa trên một tập SQLState vì còn các lỗi kết nối và lỗi không do ràng buộc.
+`SQLState` and vendor codes help classify errors, though exact codes depend on the DBMS. For example, in PostgreSQL, `23505` indicates a unique constraint violation, `23503` indicates a foreign key violation, and `23514` indicates a `CHECK` violation. These codes are useful for diagnostics; you should not build a rollback mechanism keyed only on a subset of SQLStates, because connection failures and non-constraint errors also occur.
 
-## 7. Các lỗi thiết kế thường gặp
+## 7. Common design mistakes
 
-### 7.1. Quên tắt auto-commit
+### 7.1. Forgetting to disable auto-commit
 
 ```java
-// Sai nếu muốn coi hai câu lệnh là một transaction:
+// Wrong if you intend both statements to be one transaction:
 try (Connection connection = dataSource.getConnection()) {
-    insertOrder(connection);       // Có thể đã auto-commit.
-    decreaseStock(connection);     // Nếu lỗi, lệnh trước không tự được hủy.
+    insertOrder(connection);       // May already have auto-committed.
+    decreaseStock(connection);     // On error, the first statement is not automatically undone.
 }
 ```
 
-Đây là mã giả để nêu sai lầm; các phương thức `insertOrder` và `decreaseStock` trong ví dụ đầy đủ nhận thêm tham số. Cần thiết lập `setAutoCommit(false)` **trước các thao tác DML đầu tiên** và xác định rõ điểm `commit()` duy nhất.
+This is pseudocode illustrating the mistake; `insertOrder` and `decreaseStock` in the complete example take additional parameters. You must call `setAutoCommit(false)` **before the first DML operations** and establish a single clear `commit()` point.
 
-### 7.2. Mỗi bước dùng một kết nối khác nhau
+### 7.2. Each step uses a different connection
 
-Nếu `createOrder()` và `updateInventory()` tự gọi `dataSource.getConnection()` riêng, việc rollback một kết nối không hoàn tác công việc đã commit trên kết nối kia. Service chịu trách nhiệm transaction cần truyền cùng `Connection` cho DAO tham gia, hoặc dùng cơ chế quản lý transaction thống nhất.
+If `createOrder()` and `updateInventory()` each call `dataSource.getConnection()` separately, rolling back one connection does not undo work committed on the other. The service owning the transaction must pass the same `Connection` to participating DAOs, or use a unified transaction management mechanism.
 
-### 7.3. Chỉ bắt `SQLException`, bỏ sót lỗi nghiệp vụ
+### 7.3. Catching only `SQLException`, missing business errors
 
 ```java
-// Sai nếu có thao tác SQL trước đó và điều kiện nghiệp vụ ném RuntimeException:
+// Wrong if SQL ran earlier and a business condition throws RuntimeException:
 try {
-    // ... INSERT đơn hàng ...
+    // ... INSERT order ...
     if (notEnoughStock) {
-        throw new IllegalStateException("Hết hàng");
+        throw new IllegalStateException("Out of stock");
     }
     connection.commit();
 } catch (SQLException error) {
@@ -325,52 +325,52 @@ try {
 }
 ```
 
-Trong mã trên, lỗi nghiệp vụ không đi vào `catch`. Việc đóng kết nối có thể khiến driver/pool dọn giao dịch, nhưng **không dùng đóng kết nối làm kế hoạch rollback**. Hãy bắt các loại lỗi nghiệp vụ mà service cho phép phát sinh và gọi rollback tường minh.
+In the code above, the business error bypasses `catch`. Closing the connection might cause the driver/pool to clean up the transaction, but **do not use closing the connection as your rollback plan**. Catch all business error types the service can raise and invoke rollback explicitly.
 
-### 7.4. Nuốt lỗi rồi commit dữ liệu dở dang
+### 7.4. Swallowing errors and committing incomplete data
 
 ```java
 try {
-    // ... UPDATE tồn kho ...
+    // ... UPDATE inventory ...
 } catch (SQLException error) {
     System.err.println(error.getMessage());
 }
-connection.commit(); // Có nguy cơ xác nhận trạng thái không hoàn chỉnh.
+connection.commit(); // Risks confirming an incomplete state.
 ```
 
-Không tiếp tục `commit()` sau một lỗi thuộc nhánh bắt buộc hủy nghiệp vụ. Nếu cố tình cho phép *partial success*, đó phải là yêu cầu nghiệp vụ tường minh với giới hạn transaction tương ứng, không phải hệ quả của việc bỏ qua ngoại lệ.
+Do not proceed to `commit()` after an error on a branch that must abort the business operation. If *partial success* is intentionally allowed, that must be an explicit business requirement with corresponding transaction boundaries, not an accidental consequence of ignoring exceptions.
 
-### 7.5. Bật lại auto-commit khi transaction còn dở dang
+### 7.5. Re-enabling auto-commit while the transaction is still unfinished
 
-Theo JDBC, đổi chế độ từ `autoCommit=false` về `true` có thể **commit transaction hiện hành**. Vì vậy, không gọi `setAutoCommit(true)` trong `finally` một cách vô điều kiện khi chưa chắc transaction đã `commit()` hoặc `rollback()` thành công. Với kết nối mượn từ pool, cần tuân theo hợp đồng của pool về khôi phục trạng thái và loại bỏ kết nối lỗi; ví dụ trong bài đóng kết nối sau mỗi nghiệp vụ.
+According to JDBC, switching from `autoCommit=false` to `true` can **commit the active transaction**. Therefore, never call `setAutoCommit(true)` unconditionally in `finally` when you are not certain the transaction has successfully `commit()`ed or `rollback()`ed. For connections borrowed from a pool, follow the pool's contract for state restoration and broken-connection eviction; the example in this lesson closes the connection after each operation.
 
-## 8. Ranh giới transaction, ngoại lệ checked và hệ thống bên ngoài
+## 8. Transaction boundaries, checked exceptions, and external systems
 
-Một số nguyên tắc khi mở rộng từ ví dụ sang DAO/repository thực tế:
+Several principles when scaling from the example to real DAOs/repositories:
 
-- **Một chủ sở hữu transaction:** tầng service quyết định `commit`/`rollback`; các DAO dùng cùng `Connection` không tự `commit()` ở giữa, trừ khi thiết kế cố ý tách các nghiệp vụ độc lập.
-- **Ngoại lệ checked của ứng dụng:** nếu nghiệp vụ dùng `throws BusinessException` (checked), nhánh `catch` phải bao phủ kiểu này trước khi ngoại lệ rời transaction. Nếu không, service có thể bỏ sót rollback.
-- **Không giữ transaction lâu:** hạn chế gọi API ngoài, chờ người dùng hoặc xử lý tính toán kéo dài khi đang giữ khóa DB. Nếu cần phối hợp với hệ thống khác, cân nhắc outbox, idempotency hoặc cơ chế điều phối thích hợp thay vì giả định `rollback()` JDBC sẽ hoàn tác mọi nơi.
-- **Không cho rằng mọi lỗi SQL hủy toàn bộ transaction:** chẳng hạn PostgreSQL đánh dấu giao dịch là thất bại sau nhiều lỗi SQL và yêu cầu rollback, trong khi hệ quản trị khác có thể chỉ hủy một statement. Ở ranh giới nghiệp vụ yêu cầu nguyên tử, vẫn chủ động rollback khi bất kỳ bước bắt buộc nào thất bại.
-- **Phạm vi rollback:** `rollback()` không hoàn tác thay đổi đã được `commit()`. Khi sử dụng savepoint, `rollback(savepoint)` chỉ quay về một mốc trong transaction; đây là lựa chọn thiết kế riêng, không thay thế rollback toàn bộ khi toàn bộ nghiệp vụ phải thất bại.
+- **One transaction owner:** the service layer decides `commit`/`rollback`; DAOs sharing the `Connection` do not call `commit()` in the middle, unless the design intentionally separates independent operations.
+- **Application checked exceptions:** if the business method uses `throws BusinessException` (checked), the `catch` branch must cover that type before the exception leaves the transaction. Otherwise, the service may skip rollback.
+- **Keep transactions short:** avoid calling external APIs, waiting for users, or doing lengthy computations while holding DB locks. When coordinating with other systems, consider outbox, idempotency, or an appropriate orchestration mechanism instead of assuming JDBC `rollback()` undoes everything everywhere.
+- **Do not assume every SQL error aborts the entire transaction:** for example, PostgreSQL marks a transaction as failed after many SQL errors and requires rollback, whereas another DBMS may abort only the failing statement. At a business boundary requiring atomicity, still proactively roll back whenever any mandatory step fails.
+- **Rollback scope:** `rollback()` does not undo changes already `commit()`ted. When using savepoints, `rollback(savepoint)` only reverts to a marker within the transaction; that is a specific design choice, not a substitute for full rollback when the entire business operation must fail.
 
-Đối với ứng dụng xử lý nhiều yêu cầu đồng thời, một `Connection` không nên được chia sẻ tùy tiện giữa các luồng thực hiện các transaction độc lập. Mỗi yêu cầu hoặc đơn vị công việc nên nhận kết nối phù hợp từ `DataSource` và trả lại sau khi hoàn tất.
+For applications handling concurrent requests, a single `Connection` should not be arbitrarily shared across threads running independent transactions. Each request or unit of work should obtain an appropriate connection from `DataSource` and return it upon completion.
 
-## 9. Kiểm thử rollback theo nguyên nhân thất bại
+## 9. Testing rollback by failure cause
 
-Cần kiểm tra trạng thái **trong database sau giao dịch**, thay vì chỉ xác nhận rằng phương thức đã ném ngoại lệ. Bảng kiểm thử tích hợp mẫu:
+Verify state **in the database after the transaction**, rather than merely asserting that the method threw an exception. Sample integration test matrix:
 
-| Trường hợp | Dữ liệu đầu vào | Kỳ vọng cần kiểm tra |
+| Case | Input | Expectation to verify |
 | --- | --- | --- |
-| Thành công | Kho còn `5`, đặt `2` | Có đơn và dòng hàng, kho còn `3`. |
-| Lỗi nghiệp vụ sau `INSERT` | Kho còn `5`, đặt `8` | Ném `InsufficientStockException`, không có đơn/dòng hàng mới, kho vẫn `5`. |
-| Lỗi SQL ở bước cuối | Kho còn `5`, đặt `4` (vi phạm giới hạn dòng hàng `<= 3`) | Ném `SQLException`, không có đơn/dòng hàng mới, kho vẫn `5`. |
-| Lỗi SQL ngay ở bước đầu | Trong môi trường test, thêm ràng buộc hoặc trigger để `INSERT purchase_orders` bị từ chối | Không có dữ liệu dở dang, lỗi gốc còn được bảo toàn. |
-| Lỗi rollback | Dùng môi trường kiểm thử có khả năng mô phỏng lỗi kết nối/rollback | Lỗi ban đầu vẫn là lỗi chính, lỗi rollback nằm trong suppressed, không khẳng định trạng thái DB. |
-| Lỗi commit hoặc mất kết nối | Mô phỏng tình huống không nhận được phản hồi commit | Báo trạng thái không chắc chắn; xác minh bằng khóa nghiệp vụ/idempotency trước khi thử lại. |
+| Success | Stock `5`, order `2` | Order and item exist, stock is `3`. |
+| Business error after `INSERT` | Stock `5`, order `8` | Throws `InsufficientStockException`, no new order/item, stock stays `5`. |
+| SQL error at final step | Stock `5`, order `4` (violates line limit `<= 3`) | Throws `SQLException`, no new order/item, stock stays `5`. |
+| SQL error at first step | In test env, add constraint or trigger so `INSERT purchase_orders` is rejected | No partial data, original error is preserved. |
+| Rollback failure | Use test env able to simulate connection/rollback failure | Original error remains primary, rollback error is in suppressed, DB state not assumed. |
+| Commit error or connection loss | Simulate missing commit acknowledgment | Report uncertain status; verify via business key/idempotency before retrying. |
 
-Với kịch bản lỗi nghiệp vụ/SQL, có thể đối chiếu số bản ghi trong `purchase_orders` và `purchase_order_items`, cùng `available_qty` trước và sau khi gọi service. Kiểm thử nên chạy trên DBMS/driver thực tế vì tự động commit, transaction isolation, ràng buộc SQL và lỗi kết nối đều chịu ảnh hưởng môi trường.
+For business/SQL error scenarios, compare record counts in `purchase_orders` and `purchase_order_items`, as well as `available_qty`, before and after calling the service. Tests should run against a real DBMS/driver because auto-commit, transaction isolation, SQL constraints, and connection failures are all environment-dependent.
 
-## 10. Ghi nhớ
+## 10. Takeaways
 
-Xử lý rollback đúng trong JDBC bắt đầu bằng việc **tắt auto-commit trước khi thực hiện chuỗi DML**, dùng **một `Connection`**, kiểm tra cả **lỗi SQL và điều kiện nghiệp vụ**, chỉ `commit()` khi mọi bước hợp lệ, và `rollback()` ngay khi có thất bại. Giữ nguyên lỗi ban đầu, đính kèm lỗi rollback bằng `addSuppressed()`, rồi chuyển thông tin cho tầng gọi. Nếu rollback hoặc commit gặp sự cố kết nối, hãy báo rõ rằng trạng thái cuối có thể chưa xác định và kiểm tra lại dữ liệu trước những thao tác có thể bị lặp.
+Proper rollback handling in JDBC starts with **disabling auto-commit before executing the DML sequence**, using **a single `Connection`**, checking both **SQL errors and business conditions**, calling `commit()` only when all steps are valid, and calling `rollback()` immediately upon failure. Preserve the original error, attach any rollback failure via `addSuppressed()`, and propagate the information to the caller. If rollback or commit encounters a connection failure, explicitly report that the final state may be indeterminate and verify data before any repeatable operations.

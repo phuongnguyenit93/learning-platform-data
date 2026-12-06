@@ -1,104 +1,104 @@
-# Đối chiếu trạng thái giữa các vùng, khách hàng và phiên bản
+# Reconciling Status Across Regions, Customers, and Versions
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Giải thích vì sao **trạng thái phục hồi toàn dịch vụ** có thể che lấp một vùng, một nhóm khách hàng hoặc một phiên bản đang suy giảm; phân biệt kiểm tra tổng hợp với kiểm tra **giao điểm nhiều chiều**.
-- Xây dựng **ma trận region × customer cohort/tenant tier × version/feature exposure** cùng với hành trình nghiệp vụ, role và nguồn dữ liệu cần xác minh; tránh so sánh hai nhóm có tải hoặc đặc tính không tương đương.
-- Định nghĩa **business SLI theo logical operation**, tử số/mẫu số, deadline, thời điểm cấu hình thực sự có hiệu lực và cửa sổ kết quả đã trưởng thành; nhận diện rủi ro của traffic mix, retries, missing telemetry và nhóm quá ít mẫu.
-- Tính tỷ lệ **có trọng số**, chênh lệch theo nhóm, phát hiện hiện tượng **Simpson's paradox** và diễn giải canary–stable hoặc trước–sau với các điều kiện về đối chứng, spillover và yếu tố gây nhiễu.
-- Đặt **recovery gates theo phạm vi tác động**, dữ liệu đúng/đủ mới, tính năng được phép sử dụng và an toàn; đánh giá các trạng thái HEALTHY, DEGRADED, UNKNOWN, DISABLED hay đang RECOVERING mà không đánh đồng HTTP 2xx với user success.
-- Thực hiện đối chiếu sau rollback, chuyển vùng, failover, feature-flag và triển khai từng nấc trong **Incident Command**; truyền thông về phần đã và chưa khôi phục, bàn giao giao dịch tồn, viết postmortem không đổ lỗi và cải tiến runbook/game day.
+- Explain why **service-wide recovery status** can hide a degraded region, customer segment, or version; distinguish aggregate checks from **multi-dimensional intersection** checks.
+- Build a **region × customer cohort/tenant tier × version/feature exposure** matrix paired with business journeys, roles, and verification sources; avoid comparing cohorts with non-equivalent load or traits.
+- Define **logical-operation business SLIs**, numerators/denominators, deadlines, effective configuration timestamps, and mature outcome windows; identify risks from traffic mix, retries, missing telemetry, and small samples.
+- Compute **weighted rates** and per-group deltas, recognize **Simpson's paradox**, and interpret canary–stable or before–after comparisons accounting for controls, spillover, and confounders.
+- Set **impact-scoped recovery gates** covering data correctness/freshness, feature availability, and safety; assess HEALTHY, DEGRADED, UNKNOWN, DISABLED, or RECOVERING without equating HTTP 2xx with user success.
+- Reconcile states after rollbacks, traffic shifts, failovers, feature flags, and staged rollouts in **Incident Command**; communicate restored versus unrecovered portions, hand off pending transactions, write blameless postmortems, and improve runbooks/game days.
 
-## 1. Vì sao cần so sánh theo vùng, khách hàng và phiên bản?
+## 1. Why Compare Across Regions, Customers, and Versions?
 
-Một incident ở dịch vụ checkout được giảm thiểu. Dashboard báo tỷ lệ hoàn tất toàn hệ thống **99,44%**, vượt một ngưỡng khôi phục ví dụ **99,0%**. Các pods đã `Ready`, số 5xx thấp, CPU bình thường. Incident Commander có thể muốn công bố “đã phục hồi”.
+An incident in the checkout service is mitigated. The dashboard shows a service-wide completion rate of **99.44%**, clearing an illustrative recovery threshold of **99.0%**. Pods are `Ready`, 5xx counts are low, and CPU is normal. The Incident Commander might be tempted to declare "recovered."
 
-Nhưng kết quả chia theo **region A**, **khách doanh nghiệp (enterprise)** và **phiên bản v5.1** cho thấy chỉ **84,0%** logical checkouts hoàn tất đúng hạn. Nhóm này chiếm phần nhỏ traffic tổng nên bị che lấp trong dashboard chung. Region B, khách tiêu chuẩn và bản stable v5.0 vẫn gần bình thường.
+Yet slicing by **region A**, **enterprise customers**, and **version v5.1** reveals only **84.0%** of logical checkouts completed on time. Because this slice makes up a small share of overall traffic, it disappears inside the aggregate dashboard. Region B, standard customers, and stable v5.0 look nearly normal.
 
-Trong chương **Phục hồi dịch vụ** thuộc **DEVOPS_INCIDENT_MANAGEMENT**, nhiệm vụ của đội không chỉ là làm một biểu đồ chuyển từ đỏ sang xanh. Đội phải xác nhận những người dùng bị ảnh hưởng **thực sự hoàn tất được hành trình** theo cam kết, trên các vùng, nhóm khách hàng, phiên bản và vai trò quan trọng; đồng thời bảo vệ dữ liệu, xử lý tồn đọng và nói đúng phạm vi khôi phục.
+In the **Service Recovery** chapter of **DEVOPS_INCIDENT_MANAGEMENT**, the team's job goes beyond turning a graph from red to green. Teams must confirm affected users **actually complete their journeys** per commitments across critical regions, customer tiers, versions, and roles—while protecting data, handling backlogs, and communicating exact recovery scope.
 
-> **Nguyên tắc:** Một số liệu gộp cao không chứng minh tất cả phân nhóm khỏe. Ngược lại, một phân nhóm lỗi nhỏ không tự chứng minh mọi vùng đều hỏng. **Tình trạng phục hồi luôn cần được gắn với phạm vi, hành trình, thời gian và nguồn chứng cứ**.
+> **Principle:** A high aggregate metric does not prove every segment is healthy. Conversely, one small failing segment does not automatically mean every region is broken. **Recovery status must always be tied to scope, journey, time, and evidence sources.**
 
-### 1.1. Những câu hỏi phải được trả lời
+### 1.1. Questions That Must Be Answered
 
-1. **Ở đâu?** Region, zone, POP, site, route hoặc cụm phụ thuộc nào đang phục vụ user journey?
-2. **Ai?** Tenant/tier, tổ chức, quyền hoặc client group nào chịu tác động? Có khách trọng yếu ít traffic không?
-3. **Đang dùng bản nào?** App/client version, API version, worker build, database schema, feature flag hay cấu hình nào **thực sự có hiệu lực** với từng logical operation?
-4. **Làm việc gì?** Checkout, hoàn tiền, đăng nhập, xuất hóa đơn, tìm kiếm, tra cứu trạng thái?
-5. **Kết quả cuối ra sao?** Thành công đúng hạn, trễ, thất bại, không rõ outcome, dữ liệu cũ/sai hoặc sai quyền?
-6. **Tại thời điểm nào?** Trước incident, lúc bị ảnh hưởng, sau giảm thiểu, sau khi outcome đã đủ thời gian trưởng thành?
-7. **Nguồn đo có đáng tin?** Denominator, số mẫu, sampling, clock/ingest lag, retry và cohort assignment có giữ nguyên ý nghĩa không?
+1. **Where?** Which region, zone, POP, site, route, or dependency cluster serves the user journey?
+2. **Who?** Which tenant/tier, organization, role, or client group is affected? Are low-traffic critical customers impacted?
+3. **Which version?** Which app/client version, API version, worker build, database schema, feature flag, or config is **actually effective** for each logical operation?
+4. **Doing what?** Checkout, refund, login, invoice generation, search, or status lookup?
+5. **What final outcome?** On-time success, late, failed, unknown outcome, stale/wrong data, or wrong permissions?
+6. **When?** Pre-incident, during impact, post-mitigation, and after outcomes have matured?
+7. **Is measurement trustworthy?** Do denominators, sample sizes, sampling, clock/ingest lag, retries, and cohort assignments preserve consistent semantics?
 
-Không nhất thiết mọi dịch vụ đều có cùng các chiều phân nhóm. Chỉ chọn các chiều liên quan **cơ chế và tác động**, tránh tạo hàng nghìn phân nhóm vô nghĩa rồi đánh dấu “không có lỗi” ở nhóm không có mẫu.
+Not every service requires the exact same dimensions. Choose dimensions tied to **failure mechanisms and impact**, avoiding thousands of meaningless buckets that get marked "zero errors" simply for lacking samples.
 
-## 2. Phân biệt phạm vi hạ tầng, phạm vi người dùng và phạm vi dữ liệu
+## 2. Distinguishing Infrastructure Scope, User Scope, and Data Scope
 
-### 2.1. Một region có nhiều đường đi
+### 2.1. One Region Involves Multiple Paths
 
-| Chiều | Ví dụ | Điều cần lưu ý |
+| Dimension | Example | What to Watch |
 | --- | --- | --- |
-| **Ingress region** | Edge nhận checkout ở A | Request có thể gọi backend tại region B |
-| **Execution region** | Order API thực sự xử lý ở B | Region từ client header không nhất thiết là nơi chạy |
-| **Data home region** | Tenant có order ledger ở A | Người ở B vẫn phụ thuộc DB A |
-| **Dependency region** | Payment adapter gọi provider tại một vùng riêng | Failover API không chuyển được payment provider |
-| **Read region** | App đọc trạng thái từ replica gần nhất | Writer khỏe nhưng replica gần user còn lag |
-| **Recovery region** | Traffic được chuyển A → B để giảm thiểu | B có thể đầy tải; cohort và latency thay đổi |
+| **Ingress region** | Edge receives checkout in A | Requests may call backends in region B |
+| **Execution region** | Order API actually runs in B | Client region headers do not guarantee execution location |
+| **Data home region** | Tenant order ledger lives in A | Users routed to B still depend on DB A |
+| **Dependency region** | Payment adapter calls provider in a dedicated region | API failover does not relocate payment providers |
+| **Read region** | App reads status from nearest replica | Writer is healthy while local replica lags |
+| **Recovery region** | Traffic shifted A → B for mitigation | B may saturate; cohort mix and latency shift |
 
-Khi nói “region A đã khỏe”, phải chỉ ra **đang xét region nào**: nơi khách vào, nơi request chạy, nơi dữ liệu đặt, hay nơi dependency gặp lỗi. Một user journey có thể xuyên nhiều vùng; hãy ghi ít nhất **đường chính và đường phụ thuộc** trong incident notes.
+When saying "region A is healthy," specify **which region**: ingress, execution, data home, or dependency. A single user journey can cross multiple regions; record at least **primary and dependency paths** in incident notes.
 
-### 2.2. “Khách hàng” không đơn thuần là một ID
+### 2.2. "Customer" Is More Than an ID
 
-Các cohort hữu ích có thể là:
+Useful cohorts include:
 
-- **Tenant tier:** enterprise/standard/free hoặc nhóm cam kết SLO khác nhau.
-- **Loại nghiệp vụ:** đơn hàng định kỳ, đơn lớn, người dùng có bước phê duyệt.
-- **Vai trò:** buyer, seller, support, finance; một tổ chức có nhiều vai trò.
-- **Client/channel:** web, iOS, Android, SDK partner, phiên bản cũ còn hỗ trợ.
-- **Phụ thuộc/provider:** payment method, shipping partner, IdP, webhook integration.
-- **Cấu hình/exposure:** feature flag, canary assignment, rollout wave.
-- **Cohort bị ảnh hưởng:** định nghĩa bằng **thuộc tính có trước outcome**, không chọn riêng người đã thất bại.
+- **Tenant tier:** enterprise/standard/free or segments with distinct SLOs.
+- **Business type:** recurring orders, bulk orders, multi-approval workflows.
+- **Role:** buyer, seller, support, finance; one org holds multiple roles.
+- **Client / channel:** web, iOS, Android, partner SDK, supported legacy versions.
+- **Dependency / provider:** payment method, shipping partner, IdP, webhook integration.
+- **Config / exposure:** feature flags, canary assignment, rollout waves.
+- **Affected cohort:** defined using **attributes known prior to outcome**, never selecting only users who failed.
 
-Không gắn raw tenant ID, user ID, email, order ID hoặc correlation ID làm label Prometheus vì **cardinality, riêng tư và chi phí**. Metrics gộp nên dùng phân loại có kiểm soát; khi cần điều tra một khách cụ thể, dùng audit/log/traces có phân quyền và bảo vệ dữ liệu theo chính sách.
+Never put raw tenant IDs, user IDs, emails, order IDs, or correlation IDs into Prometheus labels due to **cardinality, privacy, and cost**. Aggregate metrics should use controlled classifications; use access-controlled audits, logs, and traces per policy when investigating specific customers.
 
-### 2.3. “Phiên bản” là một vector, không chỉ một tag
+### 2.3. "Version" Is a Vector, Not a Single Tag
 
-Một giao dịch có thể gồm:
+A single transaction may span:
 
-| Thành phần | Phiên bản/cấu hình có thể khác | Rủi ro |
+| Component | Varying Version / Config | Risk |
 | --- | --- | --- |
-| Browser/app/SDK | v2.3, v2.4 | Client cũ dùng contract khác, cache policy khác |
-| Gateway/edge | Build g7, rule r12 | Header/routing/auth khác theo region |
-| API | Stable v5.0, canary v5.1 | Một số cohort mới nhận code mới |
-| Worker bất đồng bộ | Worker w14 hoặc w15 | Job tạo ở v5.0 có thể được xử lý bằng w15 |
-| Database/schema | Migration m42 | Rollback app không tự rollback dữ liệu |
-| Feature flag | Flag ON/OFF, policy revision | Cùng binary version nhưng khác hành vi |
-| Config/dependency | Retry, timeout, region target, pool | Cùng v5.1 nhưng A và B khác cấu hình |
+| Browser / app / SDK | v2.3, v2.4 | Older clients use different contracts and cache policies |
+| Gateway / edge | Build g7, rule r12 | Headers/routing/auth vary by region |
+| API | Stable v5.0, canary v5.1 | Only some cohorts hit new code |
+| Async worker | Worker w14 or w15 | Jobs created by v5.0 may be processed by w15 |
+| Database / schema | Migration m42 | App rollback does not automatically roll back data |
+| Feature flag | Flag ON/OFF, policy revision | Same binary version behaves differently |
+| Config / dependency | Retries, timeouts, region targets, pools | Both on v5.1, yet A and B differ in config |
 
-Vì vậy, “lỗi ở version v5.1” có thể thực chất là **sự tương tác giữa v5.1 và cấu hình vùng A áp dụng cho tenant enterprise**. Muốn suy cơ chế, phải kiểm tra **binary version, effective config và đường phụ thuộc**, không chỉ tên release ở dashboard.
+Thus, "a bug in version v5.1" may actually be an **interaction between v5.1 and region A configuration applied to enterprise tenants**. Inferring mechanism requires inspecting **binary versions, effective configs, and dependency paths**, not just release names on dashboards.
 
-### 2.4. Ghi phiên bản tại thời điểm nào?
+### 2.4. At Which Timestamp Should Version Be Recorded?
 
-Một **logical checkout** được khởi tạo lúc 09:12 bằng API v5.1 có thể hoàn tất lúc 09:15 bởi worker v5.0 sau rollback, rồi người dùng xem trạng thái qua web client v3.4. Nếu gắn toàn bộ giao dịch với “version đang chạy lúc hoàn tất”, dữ liệu sẽ bị dịch nhãn và tạo ra ảo giác rằng phiên bản mới đã hết lỗi.
+A **logical checkout** initiated at 09:12 on API v5.1 might finish at 09:15 via worker v5.0 after a rollback, then have its status read by web client v3.4. Labeling the entire transaction with "version running at completion" shifts labels and creates the illusion that the new version stopped failing.
 
-Cần ghi riêng:
+Record separately:
 
-- `entry_version_at_start`: phiên bản nhận logical intent ban đầu.
-- `cohort_assignment_at_start`: quy tắc phân nhóm trước khi biết kết quả.
-- `feature_exposure_at_start` và **effective configuration**, nếu là giả thuyết.
-- `worker_version_at_processing` và `read_path_version_at_observation`.
-- `T_apply` và `T_effective` của thay đổi; request đang in-flight có thể qua nhiều trạng thái.
+- `entry_version_at_start`: version accepting the initial logical intent.
+- `cohort_assignment_at_start`: grouping rule frozen before knowing the outcome.
+- `feature_exposure_at_start` and **effective configuration**, where relevant to hypotheses.
+- `worker_version_at_processing` and `read_path_version_at_observation`.
+- `T_apply` and `T_effective` of changes; in-flight requests may straddle transitions.
 
-Trong phép so trước–sau, cần định nghĩa rõ dùng **phiên bản tại lúc bắt đầu** hay **phiên bản thực sự xử lý bước nghi ngờ**. Không âm thầm thay định nghĩa giữa các cửa sổ.
+In before–after comparisons, explicitly define whether grouping uses **version at initiation** or **version processing the suspected hop**. Never silently change definitions between windows.
 
-## 3. Lập ma trận trạng thái để không bỏ sót giao điểm
+## 3. Building a Status Matrix to Avoid Missing Intersections
 
-### 3.1. Mô hình ma trận đa chiều
+### 3.1. Multi-Dimensional Matrix Model
 
 ```mermaid
 flowchart TD
-    J[Hành trình: checkout -> xác nhận] --> R{Vùng chịu ảnh hưởng}
+    J[Journey: checkout -> confirm] --> R{Affected regions}
     R --> A[Region A]
     R --> B[Region B]
     A --> T1{Tenant tier}
@@ -111,280 +111,280 @@ flowchart TD
     AS --> V2[v5.0 stable / v5.1 canary]
     BE --> V3[v5.0 stable / v5.1 canary]
     BS --> V4[v5.0 stable / v5.1 canary]
-    V1 --> E[Đối chiếu business SLI, safety và số mẫu]
+    V1 --> E[Compare business SLI, safety, and sample sizes]
     V2 --> E
     V3 --> E
     V4 --> E
 ```
 
-Mỗi **ô** là một giao điểm: ví dụ `region=A, tier=enterprise, entry_version=v5.1`. Có thể bổ sung role, payment method hoặc client version nếu bằng chứng cho thấy chúng ảnh hưởng tới cùng journey. Mục đích không phải lập đầy đủ tích Descartes trong mọi outage mà là **bao phủ những nhóm đã bị ảnh hưởng, nhóm đối chứng hợp lý và các nhóm rủi ro cao**.
+Each **cell** is an intersection: e.g., `region=A, tier=enterprise, entry_version=v5.1`. Add role, payment method, or client version if evidence indicates they affect the same journey. The goal is not an exhaustive Cartesian product in every outage, but **covering affected groups, reasonable controls, and high-risk segments**.
 
-### 3.2. Trạng thái phải tách kết quả với chất lượng bằng chứng
+### 3.2. Statuses Must Separate Outcomes from Evidence Quality
 
-| Trạng thái ô | Nghĩa vận hành | Bằng chứng cần |
+| Cell Status | Operational Meaning | Required Evidence |
 | --- | --- | --- |
-| **HEALTHY** | User journey đạt gate theo cohort đủ hạn và an toàn | Count/denominator, outcome, stability, hard gates |
-| **DEGRADED** | Có kết quả nhưng dưới ngưỡng hoặc chậm hơn cam kết | SLI/latency, phạm vi tác động |
-| **FAILED** | Không thực hiện được một hành trình trọng yếu | Errors, timeouts, business states |
-| **RECOVERING** | Chỉ số đang cải thiện, chưa đủ cửa sổ hoặc còn tác động | Trend, backlog, data safety |
-| **DISABLED** | Chức năng/route bị chủ động tắt để bảo vệ | Effective feature flag/routing và ảnh hưởng user |
-| **UNKNOWN/UNVERIFIED** | Mẫu ít, nguồn đo thiếu hoặc chưa thử đường đó | Coverage, freshness, lý do thiếu chứng cứ |
-| **UNSAFE** | Có bằng chứng lỗi phân quyền, dữ liệu/trạng thái hoặc side effect nguy hiểm | Audit, incident security/data escalation |
+| **HEALTHY** | User journey meets gates over mature cohorts safely | Count/denominator, outcomes, stability, hard gates |
+| **DEGRADED** | Produces outcomes, yet below threshold or slower than committed | SLI/latency, impact scope |
+| **FAILED** | Critical journey cannot complete | Errors, timeouts, business states |
+| **RECOVERING** | Metrics improving, yet windows or impact incomplete | Trend, backlog, data safety |
+| **DISABLED** | Feature/route intentionally disabled for protection | Effective feature flag/routing and user impact |
+| **UNKNOWN / UNVERIFIED** | Small sample, missing data source, or untested path | Coverage, freshness, reason evidence lacks |
+| **UNSAFE** | Evidence of permission, data/state, or dangerous side-effect faults | Audits, security/data escalation |
 
-Một ô **không có traffic** không được tự đặt HEALTHY vì không có lỗi; có thể cần synthetic an toàn hoặc một trạng thái **UNVERIFIED**. Một ô có tỷ lệ thành công cao nhưng xuất hiện **unauthorized access/duplicate charge** vẫn **không đạt hard safety gate**.
+A cell with **zero traffic** must never default to HEALTHY for having zero errors; it needs safe synthetics or **UNVERIFIED** status. A cell with high completion rates yet showing **unauthorized access or duplicate charges** still **fails hard safety gates**.
 
-### 3.3. Mẫu bảng điều hành
+### 3.3. Operational Control Table Template
 
-| Region | Tenant/tier | Exposure | Hành trình | Trạng thái | Lý do và việc tiếp theo |
+| Region | Tenant / Tier | Exposure | Journey | Status | Reason and Next Action |
 | --- | --- | --- | --- | --- | --- |
-| A | Enterprise | v5.1 + flag X | Checkout confirmation | DEGRADED | Chỉ 84%; kiểm tra đường đọc trạng thái |
-| A | Enterprise | v5.0 stable | Checkout confirmation | HEALTHY | Đủ ngưỡng; theo dõi shared dependency |
-| A | Standard | v5.1 | Checkout confirmation | HEALTHY | Đối chứng theo cùng vùng nhưng khác tier |
-| B | Enterprise | v5.1 | Checkout confirmation | HEALTHY | Đối chứng theo cùng tier/version nhưng khác vùng |
-| B | Standard | v5.0 | Checkout confirmation | HEALTHY | Đối chứng nền, không chứng minh mọi đường đều khỏe |
-| A | Enterprise | Mobile legacy | Invoice download | UNVERIFIED | Chưa có synthetic/real-user sample đủ tin |
+| A | Enterprise | v5.1 + flag X | Checkout confirmation | DEGRADED | Only 84%; inspect status read path |
+| A | Enterprise | v5.0 stable | Checkout confirmation | HEALTHY | Meets threshold; watch shared dependencies |
+| A | Standard | v5.1 | Checkout confirmation | HEALTHY | Control: same region, different tier |
+| B | Enterprise | v5.1 | Checkout confirmation | HEALTHY | Control: same tier/version, different region |
+| B | Standard | v5.0 | Checkout confirmation | HEALTHY | Baseline control; does not prove all paths healthy |
+| A | Enterprise | Mobile legacy | Invoice download | UNVERIFIED | Insufficient synthetic/real-user samples |
 
-Bảng chỉ minh họa. **Trạng thái là thuộc tính của một hành trình trong một phạm vi tại một cửa sổ**, không phải nhãn vĩnh viễn của một tenant hay bản phát hành. Nếu kết quả thay đổi, lưu snapshot với mốc thời gian và lý do.
+This table is illustrative. **Status is a property of a journey within a scope during a window**, not a permanent label on a tenant or release. Save snapshots with timestamps and reasons whenever results change.
 
-## 4. SLI theo logical operation thay vì tỷ lệ HTTP gộp
+## 4. Logical-Operation SLIs Instead of Aggregate HTTP Rates
 
-### 4.1. Định nghĩa success trước khi nhìn dashboard
+### 4.1. Define Success Before Looking at Dashboards
 
-Ví dụ journey checkout: một logical order được xác nhận ở nguồn nghiệp vụ và **người mua nhìn thấy trạng thái CONFIRMED trong 2 phút** kể từ khi khởi tạo. HTTP `202 Accepted` hoặc broker ACK **chưa đủ**.
+Example checkout journey: a valid logical order confirms at the canonical source and **buyers see CONFIRMED within 2 minutes** of initiation. HTTP `202 Accepted` or broker ACKs are **not enough**.
 
 ```text
-Checkout end-to-end on-time SLI cho mỗi ô
-  = logical checkouts hợp lệ đã được xác minh CONFIRMED
-    và hiển thị đúng hạn
-    / logical checkouts hợp lệ khởi tạo trong cohort,
-      đã đủ 2 phút để đánh giá
+End-to-end on-time checkout SLI per cell
+  = eligible logical checkouts verified CONFIRMED
+    and visible on time
+    / eligible logical checkouts initiated in cohort,
+      mature at least 2 minutes for evaluation
 
-Ví dụ ô A / Enterprise / v5.1:
-  168 / 200 = 84,0%
+Example cell A / Enterprise / v5.1:
+  168 / 200 = 84.0%
 ```
 
-Tử số và mẫu số phải dựa trên **logical operation ID**, không đếm mỗi retry thành một đơn mới. Nếu outcome chưa xác định vì audit/ingest lỗi, ghi **UNKNOWN**, không loại khỏi mẫu số chỉ để cải thiện tỷ lệ. Nếu business rule từ chối đơn hợp lệ như “hết hàng” theo hợp đồng, phải phân biệt **kết quả nghiệp vụ hợp lệ** với **lỗi của dịch vụ** theo định nghĩa SLI được phê duyệt.
+Numerators and denominators must rely on **logical operation IDs**, never counting each retry as a new order. If outcomes are unclear due to audit/ingest failures, record **UNKNOWN** rather than dropping them from the denominator to boost percentages. If business rules validly reject an order (e.g., "out of stock"), separate **valid business outcomes** from **service failures** per approved SLI rules.
 
-### 4.2. Thời gian trưởng thành của outcome
+### 4.2. Outcome Maturity Time
 
-Với deadline 2 phút, muốn đánh giá toàn bộ cohort bắt đầu **09:35–09:45**, phải chờ ít nhất **09:47**; nếu audit ingest chậm tối đa 2 phút trong hệ đo giả định, có thể cần đến **09:49** mới chốt. Trong khi chờ, có thể theo dõi các tín hiệu sớm để phản ứng với rủi ro, nhưng **không lấy những order chưa đủ hạn làm tỷ lệ phục hồi cuối**.
+With a 2-minute deadline, evaluating the entire **09:35–09:45** started cohort requires waiting until at least **09:47**; if audit ingestion lags up to 2 minutes in a hypothetical system, finalizing may wait until **09:49**. While waiting, track leading signals to catch risks, yet **never treat immature orders as final recovery rates**.
 
-Cần ghi:
+Record:
 
-- `T0`: user journey bắt đầu lệch baseline.
-- `T_detect`: cảnh báo/đội trực nhận biết.
-- `T_decide/T_apply/T_effective`: quyết định, thao tác, traffic **thực sự** nhận thay đổi.
-- `T_window_end`, `T_mature`, `T_evaluate`: kết thúc cohort, đủ deadline/ingest, đánh giá.
-- `T_recovered`: IC xác nhận theo tiêu chí đã thống nhất.
+- `T0`: user journeys begin deviating from baseline.
+- `T_detect`: alerts/on-call detect the issue.
+- `T_decide / T_apply / T_effective`: decision, execution, and when traffic **actually** sees the change.
+- `T_window_end`, `T_mature`, `T_evaluate`: cohort close, past deadline/ingest, evaluation.
+- `T_recovered`: IC confirms per agreed criteria.
 
-Nếu version rollback lúc 09:21, các operation khởi tạo trước đó có thể hoàn tất sau 09:21. Không gắn tất cả lỗi tại 09:22 cho binary mới bằng cách nhìn “current deployment version”.
+If a version rolls back at 09:21, operations started earlier may finish after 09:21. Never blame all errors at 09:22 on the new binary just by looking at "current deployment version."
 
-### 4.3. SLI theo nhóm phải có denominator và độ tin cậy
+### 4.3. Per-Group SLIs Need Denominators and Confidence
 
-Trong báo cáo, tối thiểu có:
+Reports should include at minimum:
 
-| Thuộc tính | Vì sao cần |
+| Attribute | Why Needed |
 | --- | --- |
-| Tập logical operations đủ điều kiện | Không trộn retries, synthetic với real users hoặc dữ liệu sai loại |
-| Cohort frozen tại thời điểm bắt đầu | Không tạo nhóm dựa trên outcome |
-| Numerator, denominator và số UNKNOWN | Đánh giá tỉ lệ mà không che missingness |
-| Source and event time | Biết số liệu đo từ đâu, không nhầm event/ingest |
-| Deadline và maturity | Không gán premature success/failure |
-| Client/API/worker/config exposure | Không gắn nhãn version sai |
-| Traffic/load, request mix | Có đối chiếu tương đương khi suy nguyên nhân |
-| Business/data safety | Không bỏ qua trạng thái trùng hoặc sai quyền |
-| Chất lượng đo và sample size | Không coi 1/1 hoặc no-data là bằng chứng khỏe toàn nhóm |
+| Eligible logical operations set | Avoids mixing retries, synthetics with real users, or wrong record types |
+| Cohort frozen at start time | Prevents outcome-biased grouping |
+| Numerator, denominator, and UNKNOWN count | Evaluates rates without hiding missingness |
+| Source and event time | Clarifies origin and avoids event vs. ingest confusion |
+| Deadline and maturity | Prevents premature pass/fail flags |
+| Client/API/worker/config exposure | Prevents mislabeling versions |
+| Traffic/load and request mix | Enables equivalent comparisons when inferring causes |
+| Business/data safety | Prevents overlooking duplicates or permission leaks |
+| Measurement quality and sample size | Prevents treating 1/1 or no-data as cohort-wide health |
 
-Với nhóm ít traffic như doanh nghiệp lớn chỉ thực hiện một tác vụ hiếm trong một giờ, tỷ lệ 1/1 thành công **không chứng minh** hệ thống ổn định ở peak. Có thể dùng synthetic được phê duyệt, mở rộng cửa sổ hoặc giữ UNVERIFIED và ghi rủi ro theo policy; không tạo giao dịch thật chỉ để đủ mẫu.
+For low-traffic groups—such as major enterprises running one rare action per hour—1/1 success **does not prove** stability at peak. Use approved synthetics, wider windows, or keep UNVERIFIED with policy-tracked risk; never generate real transactions just to inflate samples.
 
-## 5. Toán học của việc đối chiếu: tỷ lệ gộp có thể đánh lừa
+## 5. The Math of Reconciliation: Aggregate Rates Can Mislead
 
-### 5.1. Tỷ lệ đúng phải dùng tổng tử số chia tổng mẫu số
+### 5.1. True Overall Rates Divide Total Numerator by Total Denominator
 
-Giả sử **dữ liệu giả định** từ một cửa sổ 10 phút:
+Suppose **hypothetical data** from a 10-minute window:
 
-| Nhóm | Thành công đúng hạn | Tổng operations | Tỷ lệ |
+| Group | On-Time Successes | Total Operations | Rate |
 | --- | ---: | ---: | ---: |
-| Region A, nhóm bị ảnh hưởng | 120 | 200 | **60,0%** |
-| Region B, nhóm còn lại | 9.790 | 9.800 | **≈ 99,90%** |
-| Toàn bộ | **9.910** | **10.000** | **99,10%** |
+| Region A, affected cohort | 120 | 200 | **60.0%** |
+| Region B, remaining cohort | 9,790 | 9,800 | **≈ 99.90%** |
+| Overall | **9,910** | **10,000** | **99.10%** |
 
-Tỷ lệ gộp **99,10%** có thể vượt một ngưỡng giả định **99,0%** dù một nhóm người dùng vẫn chỉ thành công **60%**. Sai lầm không nằm ở phép chia 9.910/10.000: nó là **phép gộp đúng toán học nhưng không đủ để quyết định khôi phục theo impact**.
+The aggregate **99.10%** clears a hypothetical **99.0%** threshold even while one user group succeeds only **60%** of the time. The flaw is not in the arithmetic 9,910 / 10,000: it is **mathematically sound aggregation that is insufficient for impact-based recovery decisions**.
 
-Nếu dùng trung bình không trọng số của 60,0% và 99,90%, ta được khoảng 79,95%, **không phải tỷ lệ toàn dịch vụ** khi số lượng requests chênh nhau. Trong báo cáo, phải ghi **cả tỷ lệ có trọng số** lẫn trạng thái các **nhóm trọng yếu**.
+Taking the unweighted mean of 60.0% and 99.90% yields ~79.95%, which **is not the service-wide rate** when volumes differ. Reports must show **both the weighted rate** and the status of **critical segments**.
 
-### 5.2. Simpson's paradox: cùng hướng trong từng vùng, hướng ngược khi gộp
+### 5.2. Simpson's Paradox: Same Direction Within Groups, Reversed When Pooled
 
-Một ví dụ khái niệm khác, **không phải dữ liệu thực**:
+Another conceptual example, **not real data**:
 
-| Vùng | Canary success | Stable success | So trong vùng |
+| Region | Canary Success | Stable Success | Within-Region Comparison |
 | --- | ---: | ---: | --- |
-| A – workload khó | 81/90 = **90,0%** | 8/10 = **80,0%** | Canary cao hơn |
-| B – workload dễ | 10/10 = **100,0%** | 85/90 = **94,44%** | Canary cao hơn |
-| **Gộp hai vùng** | 91/100 = **91,0%** | 93/100 = **93,0%** | Canary thấp hơn |
+| A – harder workload | 81/90 = **90.0%** | 8/10 = **80.0%** | Canary higher |
+| B – easier workload | 10/10 = **100.0%** | 85/90 = **94.44%** | Canary higher |
+| **Combined regions** | 91/100 = **91.0%** | 93/100 = **93.0%** | Canary lower |
 
-Trong **mỗi vùng**, canary tốt hơn stable; nhưng khi gộp, canary nhìn **thấp hơn** vì có tới 90% traffic canary ở vùng A khó, trong khi stable tập trung ở vùng B dễ. Đây là một dạng của **Simpson's paradox**: kết luận từ dữ liệu gộp có thể đảo chiều khi xét cấu trúc nhóm.
+Within **each region**, canary outperforms stable; yet pooled together, canary looks **worse** because 90% of canary traffic ran in harder region A while stable concentrated in easier region B. This is a form of **Simpson's paradox**: pooled conclusions can reverse once group structure is examined.
 
-**Không suy từ ví dụ rằng canary thật sự cải thiện hệ thống.** Các nhóm có số mẫu nhỏ, cách assignment không ngẫu nhiên và còn khác request mix; phép tính chỉ minh họa vì sao **trọng số và biến gây nhiễu** quan trọng. Muốn đánh giá tác động release cần cohort tương đương, cùng thời gian, version exposure rõ, kiểm soát shared dependencies và đủ mẫu.
+**Do not conclude from this example that canary actually improves the system.** Small samples, non-random assignment, and differing request mixes also play roles; the arithmetic simply shows why **weights and confounders** matter. Evaluating release impact requires comparable cohorts, aligned timeframes, clear version exposure, controlled shared dependencies, and sufficient samples.
 
-### 5.3. Chênh lệch trước–sau, canary–stable và chênh lệch của chênh lệch
+### 5.3. Before–After Deltas, Canary–Stable Deltas, and Difference-in-Differences
 
-Giả sử cùng vùng và tenant tier, tỷ lệ thành công canary giảm từ 99,4% xuống 92,0%, stable từ 99,5% xuống 98,8%:
+Suppose within the same region and tenant tier, canary success falls from 99.4% to 92.0%, while stable shifts from 99.5% to 98.8%:
 
 ```text
-Canary trước -> sau: 92,0 - 99,4 = -7,4 điểm %
-Stable trước -> sau: 98,8 - 99,5 = -0,7 điểm %
+Canary before -> after: 92.0 - 99.4 = -7.4 percentage points
+Stable before -> after: 98.8 - 99.5 = -0.7 percentage points
 
-Difference-in-differences (mô tả)
-  = (-7,4) - (-0,7)
-  = -6,7 điểm phần trăm
+Difference-in-differences (descriptive)
+  = (-7.4) - (-0.7)
+  = -6.7 percentage points
 ```
 
-Đây là **sự khác biệt của hai mức thay đổi quan sát**, không phải ước lượng nhân quả được bảo đảm. Muốn diễn giải sâu phải xem các giả định **xu hướng song song nếu không can thiệp, cohort ổn định, không có thay đổi đồng thời đặc thù và không có spillover**. Trong hệ thống phân tán, canary và stable có thể dùng chung DB, queue, provider; lỗi từ canary đôi khi làm stable suy giảm.
+This is a **difference between two observed shifts**, not a guaranteed causal estimate. Deeper interpretation requires checking assumptions: **parallel trends absent intervention, stable cohorts, no cohort-specific concurrent changes, and zero spillover**. In distributed systems, canary and stable often share DBs, queues, and providers; canary failures sometimes degrade stable too.
 
-### 5.4. Cách đọc “không khác biệt” cũng phải thận trọng
+### 5.4. Interpret "No Difference" Carefully as Well
 
-Canary và stable cùng suy giảm có thể do:
+Canary and stable degrading equally could stem from:
 
-- Một shared dependency lỗi, không liên quan code.
-- Canary tăng tải DB chung khiến stable cùng chịu lỗi.
-- Rollout đã lan sang stable vì gắn nhãn version sai hoặc flag ở gateway.
-- Cả hai nhóm đều dùng SDK lỗi hoặc backend worker mới.
-- Metric đã mất nhãn, sampling thay đổi hoặc quá ít mẫu.
-- Traffic mix khác nhau làm sự khác biệt bị che.
+- A shared dependency failing regardless of code.
+- Canary overloading a shared DB, dragging stable down too.
+- Rollout leaking into stable due to mislabeled versions or gateway flags.
+- Both groups sharing a buggy SDK or new backend worker.
+- Metrics losing labels, shifting sampling, or having tiny samples.
+- Traffic mix shifts masking real differences.
 
-Không đủ cơ sở nói “bản mới vô can” chỉ vì hai tỷ lệ bằng nhau. Phải so **cơ chế, phạm vi thực tế và nguồn độc lập**.
+Equal error rates alone never exonerate a new release. Check **mechanisms, actual exposure scope, and independent sources**.
 
-## 6. Một phương pháp đối chiếu có thể tái sử dụng
+## 6. A Reusable Reconciliation Method
 
-### Bước 1. Xác nhận user impact và những nhóm không được bỏ sót
+### Step 1. Confirm User Impact and Non-Skippable Groups
 
-Trong Incident Command, bắt đầu bằng câu: **“Ai không hoàn tất được hành trình nào và từ lúc nào?”**. Ghi severity theo chính sách, số logical operations ảnh hưởng, mất chức năng/latency/data impact, tổ chức/vùng/role có rủi ro cao. Không chọn vùng chỉ vì dashboard của đội đặt mặc định ở vùng đó.
+In Incident Command, start with: **"Who cannot complete which journey, and since when?"** Record policy severity, affected logical operations, functional/latency/data impact, and high-risk orgs/regions/roles. Never pick a region just because the team's default dashboard points there.
 
-### Bước 2. Vẽ đường đi thực của một logical operation
+### Step 2. Trace the Actual Path of a Logical Operation
 
-Ghi ingress → API → queue/worker → DB/ledger → read model → client, kèm region, tenant home, binary version, flag revision và dependencies. Với đa vùng, kiểm tra hoạt động failover và data sovereignty/isolation theo chính sách; không tự route khách qua vùng khác khi chưa bảo đảm ràng buộc dữ liệu.
+Map ingress → API → queue/worker → DB/ledger → read model → client, noting region, tenant home, binary version, flag revision, and dependencies. Across regions, check failover behavior and data residency/isolation rules; never reroute customers cross-region without guaranteeing data constraints.
 
-### Bước 3. Chọn chiều phân nhóm nhỏ nhưng có tác dụng phân biệt
+### Step 3. Select Small, Discriminating Grouping Dimensions
 
-Tối thiểu xem:
+At minimum inspect:
 
-- Affected region và vùng không bị ảnh hưởng.
-- Affected tier/tenant/role và một cohort tương đương.
-- Stable/canary hoặc phiên bản/client/flag exposure liên quan.
-- Hành trình/route chủ yếu; không trộn checkout với xem catalog.
+- Affected region vs. unaffected region.
+- Affected tier/tenant/role vs. comparable control cohort.
+- Stable/canary or relevant versions/clients/flag exposures.
+- Core journeys/routes; never mix checkout with catalog browsing.
 
-Nếu một ô ít mẫu nhưng rủi ro cao, **không bỏ ô**; đánh dấu UNVERIFIED, dùng synthetic an toàn và owner để xác minh.
+If a cell has few samples yet high risk, **never skip it**; mark UNVERIFIED, run safe synthetics, and assign an owner to verify.
 
-### Bước 4. Cố định định nghĩa cohort và SLI
+### Step 4. Lock Cohort and SLI Definitions
 
-Định nghĩa logical operation, started-at cohort, success đúng hạn, unknown và các loại trừ hợp lệ trước khi đọc số liệu. Đối chiếu denominator giữa ingress/audit/ledger nếu pipeline gặp lỗi. Ghi cả cấu hình **tại lúc exposure thực** và version ở các bước sau nếu khác nhau.
+Define logical operations, started-at cohorts, on-time success, unknowns, and valid exclusions before reading numbers. Reconcile denominators across ingress/audit/ledger if pipelines dropped events. Record config **at actual exposure** plus versions at downstream hops if they differ.
 
-### Bước 5. Đo baseline và cửa sổ incident
+### Step 5. Measure Baseline and Incident Windows
 
-Tìm baseline hợp lý theo cùng giờ, weekday, load và route, nhưng không trì hoãn giảm thiểu để có baseline hoàn hảo. So theo cả chiều **within-region** (canary vs stable trong A), **within-tier** (enterprise A vs B), **within-version** (v5.1 ở A vs B) và **within-journey**; đừng chỉ so A-v5.1 với B-v5.0 rồi kết luận release.
+Find sensible baselines matched by hour, weekday, load, and route—without delaying mitigation for a "perfect" baseline. Compare **within-region** (canary vs. stable in A), **within-tier** (enterprise A vs. B), **within-version** (v5.1 in A vs. B), and **within-journey**; never compare A-v5.1 directly against B-v5.0 alone to judge a release.
 
-### Bước 6. Đánh giá sai lệch và giả thuyết cạnh tranh
+### Step 6. Evaluate Biases and Competing Hypotheses
 
-Viết dự đoán có thể bác bỏ:
+Write falsifiable predictions:
 
-- **Bug riêng v5.1:** v5.1 ở cả A/B hoặc các tier liên quan sẽ suy giảm tương tự khi cùng đường code.
-- **Vấn đề region A chung:** stable và canary ở A cùng suy giảm, ít phụ thuộc tier.
-- **Quy tắc enterprise riêng:** enterprise ở cả hai vùng có thể chịu ảnh hưởng, trừ khi policy chỉ áp dụng tại A.
-- **Tương tác A × enterprise × v5.1:** chính ô này suy giảm, các ô lân cận khỏe.
-- **Telemetry sai:** audit/source độc lập không thấy suy giảm, chỉ query dashboard lệch.
+- **Bug unique to v5.1:** v5.1 in both A/B or related tiers degrades similarly on the same code path.
+- **Region A wide issue:** both stable and canary in A degrade regardless of tier.
+- **Enterprise-specific rule:** enterprise across both regions suffers unless policy is A-only.
+- **Interaction A × enterprise × v5.1:** specifically this cell degrades while neighboring cells stay healthy.
+- **Faulty telemetry:** independent audit/sources show no drop; only dashboard queries skew.
 
-Các giả thuyết có thể cùng đúng; thứ tự kiểm tra ưu tiên **giá trị phân biệt, impact, thời gian và an toàn**.
+Multiple hypotheses may be true; prioritize checks by **discriminating power, impact, time, and safety**.
 
-### Bước 7. Chọn giảm thiểu được kiểm soát và ghi mốc hiệu lực
+### Step 7. Apply Controlled Mitigation and Record Effective Time
 
-IC có thể rollback, tắt flag, giới hạn cohort hoặc chuyển traffic có rào chắn; giữ audit owner, phạm vi, rollback và guardrails. **Không trì hoãn biện pháp giảm thiểu an toàn khi user impact lớn chỉ để giữ thí nghiệm hoàn hảo**. Nếu nhiều thay đổi đồng thời, ghi rõ không tách được hiệu quả riêng của mỗi thay đổi.
+The IC may roll back, toggle flags, restrict cohorts, or shift traffic with guardrails—auditing owners, scope, rollback, and guardrails. **Never delay safe mitigation during major user impact just to preserve a clean experiment.** If multiple changes occur together, explicitly note that individual effects cannot be isolated.
 
-### Bước 8. Đánh giá tất cả ô trọng yếu sau can thiệp
+### Step 8. Evaluate Every Critical Cell Post-Intervention
 
-Kiểm tra:
+Check:
 
-- Cửa sổ đủ hạn outcome theo logic và ingest lag.
-- Success/error/latency từng ô và tổng số mẫu.
-- Tính năng không bị tắt ẩn, data freshness và authorization gates.
-- Backlog, retry/DLQ, operations cũ đang pending và unknown.
-- Tác động lan vùng hoặc shared dependency/saturation.
-- Tính ổn định qua cửa sổ/tải đại diện, không chỉ khi traffic giảm.
+- Outcomes matured past deadlines and ingest lag.
+- Success/error/latency per cell and total sample counts.
+- No hidden disabled features; data freshness and authorization gates pass.
+- Backlogs, retries/DLQs, legacy pending operations, and unknowns.
+- Spillover to other regions or shared dependency saturation.
+- Stability across representative windows/loads—not just during reduced traffic.
 
-### Bước 9. Công bố trạng thái theo phạm vi đã xác minh
+### Step 9. Declare Status Within Verified Scope
 
-Nếu A-enterprise-v5.1 chưa khỏe, không nói “toàn dịch vụ recovered”. Có thể báo “checkout stable ở đa số vùng; nhóm enterprise tại A trên v5.1 vẫn suy giảm” với số liệu được kiểm chứng và kế hoạch cập nhật. Khi tất cả **critical scope gates** đạt, IC có thể xác nhận theo chính sách và bàn giao tồn đọng có owner.
+If A-enterprise-v5.1 remains unhealthy, never say "full service recovered." Report "checkout stable across most regions; enterprise cohort in region A on v5.1 remains degraded" with verified numbers and update cadence. Once all **critical scope gates** pass, the IC confirms per policy and hands off owned backlog.
 
 ```mermaid
 flowchart TD
-    A[User journey suy giảm] --> B[Chốt region x tenant x version và T0]
-    B --> C[Định nghĩa logical SLI, count, denominator, cohort]
-    C --> D[So baseline, canary/stable, affected/unaffected]
-    D --> E{Dữ liệu đủ tin và phép so tương đương?}
-    E -- Không --> F[Đánh dấu UNVERIFIED, tìm nguồn độc lập]
+    A[User journey degrades] --> B[Lock region x tenant x version and T0]
+    B --> C[Define logical SLI, counts, denominator, cohort]
+    C --> D[Compare baseline, canary/stable, affected/unaffected]
+    D --> E{Data trustworthy and comparisons equivalent?}
+    E -- No --> F[Mark UNVERIFIED, seek independent source]
     F --> D
-    E -- Có --> G[Đặt giả thuyết có phản chứng]
-    G --> H[IC chọn giảm thiểu an toàn với guardrails]
-    H --> I[Đo sau T_effective qua cửa sổ trưởng thành]
-    I --> J{Mọi ô critical, safety, data gates đạt?}
-    J -- Chưa --> K[DEGRADED/RECOVERING, xử lý cohort còn lỗi]
+    E -- Yes --> G[Form falsifiable hypotheses]
+    G --> H[IC selects safe mitigation with guardrails]
+    H --> I[Measure after T_effective across mature windows]
+    I --> J{All critical cell, safety, and data gates pass?}
+    J -- Not yet --> K[DEGRADED/RECOVERING, fix remaining cohorts]
     K --> G
-    J -- Đạt --> L[IC xác nhận recovered theo scope, giám sát và bàn giao]
+    J -- Pass --> L[IC confirms recovered within scope, monitors, hands off]
 ```
 
-## 7. Đối chiếu sau failover, routing, rollback và feature flag
+## 7. Reconciling After Failover, Routing, Rollback, and Feature Flags
 
-### 7.1. Failover không đồng nghĩa mỗi vùng đã phục hồi
+### 7.1. Failover Does Not Mean Every Region Recovered
 
-Khi chuyển traffic từ A sang B, phải theo dõi đồng thời:
+When shifting traffic from A to B, monitor concurrently:
 
-| Nhóm | Trước | Sau | Câu hỏi |
+| Group | Before | After | Question |
 | --- | --- | --- | --- |
-| Khách vốn ở A, hiện phục vụ tại B | A suy giảm | B tiếp nhận | B có đủ capacity và quyền dữ liệu của khách A không? |
-| Khách vốn ở B | B khỏe | B nhận thêm traffic | Có bị spillover do tải mới không? |
-| Tenant có dữ liệu đặt ở A | Đọc/ghi tại A | Có thể cross-region | RPO/RTO, residency, data consistency và latency ra sao? |
-| Client/session cũ | Endpoint cũ ở A | Cache DNS/session stickiness có thể còn | Có nhóm vẫn bị route về A không? |
-| Async jobs | Worker ở A | Worker ở B có thể xử lý job A | Version/schema/idempotency có tương thích không? |
+| Customers originally in A, now served in B | A degraded | B receiving | Does B have capacity and data access rights for A's customers? |
+| Customers originally in B | B healthy | B takes added traffic | Is spillover degrading B under the new load? |
+| Tenants whose data lives in A | Read/write in A | Possibly cross-region | What happens to RPO/RTO, residency, consistency, and latency? |
+| Legacy clients/sessions | Old A endpoints | DNS cache / sticky sessions may persist | Are some cohorts still pinned to A? |
+| Async jobs | Workers in A | Workers in B may process A's jobs | Are versions/schemas/idempotency compatible? |
 
-Không đánh giá chỉ bằng `new_requests_success_B` khi **khách A chưa tới B vì DNS TTL/session pinning**. Hãy theo **original affected cohort** và đường xử lý thực. Việc chuyển vùng phải tuân quyền, compliance, replication safety và capacity guardrails.
+Never judge solely by `new_requests_success_B` while **A customers fail to reach B due to DNS TTLs or session pinning**. Track the **original affected cohort** and true execution paths. Cross-region shifts must obey permissions, compliance, replication safety, and capacity guardrails.
 
-### 7.2. Rollback canary: version cũ có thể phải xử lý state mới
+### 7.2. Canary Rollback: Older Binaries May Face Newer State
 
-Rollback API v5.1 về v5.0 có thể phục hồi HTTP nhưng:
+Rolling back API v5.1 to v5.0 may restore HTTP while leaving:
 
-- Database migration/schema chưa rollback hoặc không thể rollback an toàn.
-- Queue chứa message do v5.1 tạo, được worker v5.0 nhận.
-- Client v5.1 vẫn đang chạy ở người dùng.
-- Feature flag của region A vẫn bật hành vi mới.
-- Cache/session có config mới dù pod binary đã cũ.
+- Unreverted or non-safely-revertible database migrations/schemas.
+- Queued messages emitted by v5.1 consumed by v5.0 workers.
+- v5.1 clients still running on user devices.
+- Region A feature flags still enabling newer behavior.
+- Caches/sessions holding newer config despite older pod binaries.
 
-Vì vậy cần đo **version exposure ở từng bước** và compatibility, không kết luận “hết v5.1” từ deployment list. Không replay message thanh toán chỉ để kiểm tra rollback.
+Measure **version exposure at every hop** and compatibility rather than assuming "v5.1 is gone" from deployment lists. Never replay payment messages merely to test a rollback.
 
-### 7.3. Feature flag: assignment và trạng thái có hiệu lực
+### 7.3. Feature Flags: Assignment vs. Effective State
 
-Một flag có thể ON cho `enterprise region A` nhưng OFF ở B, hoặc được cache theo user trong nhiều phút. Ghi:
+A flag may be ON for `enterprise region A` and OFF in B, or cached per user for several minutes. Record:
 
-- Flag name, revision, rule, segment và tỷ lệ exposure.
-- Actual flag evaluation trong request/operation, không chỉ console state.
-- Rule precedence, tenant override, session stickiness.
-- T_effective tại từng region/pod/client nếu có.
-- Rollback flag có tác động tới operation in-flight hay chỉ operation mới.
+- Flag name, revision, rule, segment, and exposure percentage.
+- Actual flag evaluation inside requests/operations, not just console settings.
+- Rule precedence, tenant overrides, session stickiness.
+- `T_effective` per region/pod/client where applicable.
+- Whether rolling back the flag affects in-flight operations or only new ones.
 
-Trong đối chiếu, so **những người thực sự nhận thay đổi** và **những người được phân vào cohort**; hai nhóm có thể khác khi propagation chậm. Phải nêu rõ đang dùng cách phân tích nào để tránh làm sai mẫu số.
+In reconciliation, distinguish **those actually receiving the change** from **those assigned to the cohort**; slow propagation separates the two. State clearly which lens you use so denominators stay honest.
 
-### 7.4. Ở vùng dự phòng, telemetry cũng có thể khác
+### 7.4. Backup Regions Can Have Different Telemetry
 
-Prometheus scrape labels, log pipeline, tracing sample rate, OTEL collector, time sync và retention có thể khác giữa A/B. Một vùng ít logs lỗi hơn **không chắc** khỏe hơn nếu log sampling thấp hoặc series missing. So business ledger/ingress và nguồn audit có ngữ nghĩa chung; ghi những chỗ không so sánh được.
+Prometheus scrape labels, log pipelines, tracing sample rates, OTEL collectors, clock sync, and retention can differ between A and B. Fewer logged errors in one region **does not guarantee** better health if sampling is lower or series are missing. Compare semantically consistent business ledgers/ingress and audits; note non-comparable gaps.
 
-## 8. Truy vấn minh họa: từ dashboard tới chứng cứ theo cohort
+## 8. Illustrative Queries: From Dashboards to Cohort Evidence
 
-**Tất cả metric, label, table và query dưới đây là minh họa.** Hệ thống thật cần kiểm tra tên, units, sample policy, quyền truy cập, index và khả năng chịu tải trước khi dùng, nhất là khi đang incident. Không chạy full scan dữ liệu lớn hay truy vấn log rộng quá mức.
+**All metrics, labels, tables, and queries below are illustrative.** Real systems must verify names, units, sampling policies, permissions, indexes, and load safety before running, especially during incidents. Never run large full scans or overly broad log queries.
 
-### 8.1. HTTP 5xx theo region, tier và version
+### 8.1. HTTP 5xx by Region, Tier, and Version
 
 ```promql
-# Giả định labels: region, tenant_tier, api_version.
-# Đây là HTTP SLI, KHÔNG thay thế checkout business SLI.
+# Assumed labels: region, tenant_tier, api_version.
+# This is an HTTP SLI; it DOES NOT replace the checkout business SLI.
 sum by (region, tenant_tier, api_version) (
   rate(http_server_requests_total{
     service="checkout-api",
@@ -404,9 +404,9 @@ clamp_min(
 )
 ```
 
-Một chuỗi 5xx không tồn tại có thể khiến biểu thức **không trả series**, không tự động là 0%; kiểm tra mẫu số và freshness của telemetry. `api_version` phải là **version thực nhận request**, không phải latest deployment ở region. Label `tenant_tier` phải là phân loại có cardinality thấp và không lộ dữ liệu.
+A missing 5xx series can cause **no series** output rather than 0%; inspect denominators and telemetry freshness. `api_version` must reflect **the version actually handling requests**, not the latest regional deployment. `tenant_tier` must be a low-cardinality category without leaking data.
 
-### 8.2. Xem số requests, không chỉ tỷ lệ
+### 8.2. Track Request Counts, Not Only Ratios
 
 ```promql
 sum by (region, tenant_tier, api_version) (
@@ -417,34 +417,34 @@ sum by (region, tenant_tier, api_version) (
 )
 ```
 
-Đây là **số HTTP requests ước lượng từ counter** trong khoảng, không tự là số logical checkouts: retries có thể làm nhiều requests trên một operation. Cần business audit hoặc counter dedupe theo operation để tính recovery SLI.
+This estimates **HTTP request counts** from counters over the window, not logical checkouts: retries multiply requests per operation. Use business audits or per-operation deduplicated counters for recovery SLIs.
 
-### 8.3. Kiểm tra khác biệt giữa logical arrival và retry amplification
+### 8.3. Checking the Gap Between Logical Arrivals and Retry Amplification
 
 ```promql
-# Giả định mỗi logical checkout chỉ được đếm 1 lần tại entrypoint.
+# Assumes each logical checkout increments once at entrypoint.
 sum by (region, tenant_tier) (
   rate(checkout_logical_started_total[5m])
 )
 ```
 
 ```promql
-# Giả định outbound attempts được instrument theo dependency.
+# Assumes outbound attempts are instrumented by dependency.
 sum by (region, tenant_tier, dependency) (
   rate(checkout_dependency_attempts_total[5m])
 )
 ```
 
-Nếu retries tăng, tổng HTTP requests hoặc dependency attempts có thể tăng trong khi số logical operations **không đổi**. Không diễn giải tổng requests tăng thành “nhiều khách hơn” hoặc thành sự phục hồi khả năng tiếp nhận.
+When retries spike, total HTTP requests or dependency attempts surge while logical operations stay **flat**. Never mistake rising raw request counts for "more customers" or restored intake capacity.
 
-### 8.4. Truy vấn theo started-at cohort từ business audit
+### 8.4. Started-At Cohort Query from Business Audits
 
-Giả định bảng `checkout_journey_audit` có **một row cho mỗi logical checkout**, với các thuộc tính tại thời điểm bắt đầu đã được xác thực/đóng băng và kết quả audit đủ kiểm chứng:
+Assume `checkout_journey_audit` holds **one row per logical checkout**, with start-time attributes validated/frozen and verified audit outcomes:
 
 ```sql
--- PostgreSQL-like, các tham số phải được bind.
+-- PostgreSQL-like; parameters must be bound.
 -- :window_start, :window_end, :as_of_time, :allowed_scope
--- Giả định deadline cố định 2 phút và ingest safety 2 phút.
+-- Assumes fixed 2-minute deadline and 2-minute ingest safety margin.
 SELECT
     entry_region,
     tenant_tier_at_start,
@@ -468,21 +468,21 @@ GROUP BY entry_region, tenant_tier_at_start, api_version_at_start
 ORDER BY entry_region, tenant_tier_at_start, api_version_at_start;
 ```
 
-Yêu cầu chặt chẽ của schema giả định:
+Strict assumptions of this hypothetical schema:
 
-- `business_outcome` là **trạng thái đánh giá theo deadline từ audit**, không phải current order state vừa bị thay đổi sau khi quá hạn.
-- `VERIFIED_ON_TIME_SUCCESS` và `UNKNOWN` **loại trừ nhau**; known late/failed không nằm trong tử số.
-- `entry_region` là vùng gán tại intent, **không tự đồng nghĩa** execution region; nếu cần xác minh failover phải có thêm trường thực tế.
-- `api_version_at_start` không tự chứng minh worker/read path cùng version; audit phiên bản đa hop riêng.
-- `approved_scope` là một scope được kiểm soát quyền, không phải giá trị truyền từ client mà không xác thực.
-- Mẫu số audit phải đủ độc lập và đầy đủ; nếu mất ingress records, con số “eligible” có thể thiếu.
-- Truy vấn có thể phải dùng materialized aggregates/thống kê đã chuẩn bị để không làm DB quá tải.
+- `business_outcome` is **deadline-evaluated audit status**, not current order state updated after deadline.
+- `VERIFIED_ON_TIME_SUCCESS` and `UNKNOWN` are **mutually exclusive**; known late/failed stays out of the numerator.
+- `entry_region` is assigned at intent initiation and **does not automatically equal** execution region; add actual execution fields if verifying failover.
+- `api_version_at_start` does not prove workers/read paths ran the same version; audit multi-hop versions separately.
+- `approved_scope` is authorization-checked, never trusted raw from clients.
+- Audit denominators must be independent and complete; dropped ingress records undercount "eligible."
+- Queries may need pre-computed materialized aggregates to avoid overloading DBs.
 
-Cách trừ thêm 2 phút ingest chỉ là **đệm thời gian minh họa**. Trong hệ thống thật phải có bằng chứng về **high watermark/audit completeness**, không mặc định đệm cố định luôn giải quyết mọi delayed records.
+Subtracting an extra 2 minutes for ingestion is an **illustrative time buffer**. Real systems require **high watermark / audit completeness** evidence rather than assuming fixed buffers handle all delayed records.
 
-### 8.5. Ma trận kiểm tra bằng một bảng thay vì hàng chục biểu đồ
+### 8.5. Single Verification Table Instead of Dozens of Charts
 
-Một bản ghi kết quả đủ tái hiện nên có:
+A reproducible result record should include:
 
 ```text
 incident / user_journey / source / time_window:
@@ -491,7 +491,7 @@ tenant_tier, role_class, client_version, assignment:
 api_version_at_start, worker_version, feature_flag_revision:
 T_apply / T_effective / outcome_deadline / audit_mature_at:
 eligible_count / verified_on_time / known_not_on_time / unknown:
-SLI rate hoặc logical bounds khi có UNKNOWN:
+SLI rate or logical bounds when UNKNOWN exists:
 business data correctness, freshness, authorized accessibility:
 shared dependencies, queue/backlog, retry, DLQ:
 quality: sampler/coverage/clock/ingest lag:
@@ -499,27 +499,27 @@ state: HEALTHY/DEGRADED/UNKNOWN/RECOVERING/UNSAFE:
 owner, evidence link, decision, next review:
 ```
 
-Không bắt buộc thu mọi trường với độ chi tiết per-user trong một dashboard chung. Ghi đủ để **đối chiếu đúng câu hỏi**, bảo vệ quyền truy cập vào logs/traces và tránh làm tăng cardinality metrics.
+You do not need per-user granularity in a shared dashboard. Capture enough to **reconcile the right questions**, restrict log/trace access properly, and keep metric cardinality low.
 
-## 9. Case study giả định: một giao điểm nhỏ bị che bởi tỷ lệ toàn dịch vụ
+## 9. Hypothetical Case Study: A Small Intersection Masked by Service-Wide Rates
 
-> **Toàn bộ tên release, mốc giờ, config, số mẫu, ngưỡng và quyết định của ca này là giả định đào tạo.** Không coi các con số là SLO, policy canary hoặc đề xuất cấu hình sẵn áp dụng production.
+> **All release names, timestamps, configs, sample sizes, thresholds, and decisions in this case are hypothetical for training.** Do not treat them as production SLOs, canary policies, or ready-made configuration recommendations.
 
-### 9.1. Hành trình và giới hạn phục hồi
+### 9.1. Journey and Recovery Bounds
 
-Một hệ thống checkout hỗ trợ hai vùng **A và B**, hai nhóm khách **Enterprise và Standard**, và hai API releases **v5.0 stable và v5.1 canary**. Version không nói gì về client hay worker nếu chưa có audit riêng.
+A checkout system serves two regions **A and B**, two customer tiers **Enterprise and Standard**, and two API releases **v5.0 stable and v5.1 canary**. Version tags alone reveal nothing about client or worker versions without separate audits.
 
-Hành trình được đo: một **logical checkout** hợp lệ được ghi trạng thái cuối `CONFIRMED` tại nguồn và **người dùng nhìn thấy xác nhận đúng trong 2 phút**. Điều kiện dữ liệu:
+Measured journey: an eligible **logical checkout** records canonical `CONFIRMED` and **becomes visible to the user within 2 minutes**. Data conditions:
 
-- Không có duplicate payment/charge hoặc mất order.
-- Không trả state của tenant khác, không làm sai quyền đọc.
-- Độ mới của read model phù hợp contract xác nhận trong 2 phút.
-- Pending/unknown cũ được đối soát hoặc có kế hoạch xử lý theo chính sách.
-- Recovery gates ví dụ: **mỗi ô trọng yếu ≥ 99,0% trong hai started-at cohorts 10 phút liên tiếp đã đủ hạn**, telemetry đáng tin, đủ mẫu theo policy và safety gates đạt.
+- Zero duplicate payments/charges or lost orders.
+- Zero cross-tenant state exposure or broken read permissions.
+- Read-model freshness complies with the 2-minute confirmation contract.
+- Legacy pending/unknowns reconciled or handled under policy.
+- Example recovery gates: **each critical cell ≥ 99.0% across two consecutive mature 10-minute started-at cohorts**, trustworthy telemetry, policy-compliant sample sizes, and passing safety gates.
 
-Các thời hạn, ngưỡng và số mẫu này là **mẫu đào tạo**. Một tổ chức thật cần xác định nhóm nào quan trọng, kích thước mẫu nào đủ, và có được kết thúc incident khi tồn residual operations hay không.
+These deadlines, thresholds, and sample sizes are **training examples**. Real organizations define which cohorts are critical, what sample sizes suffice, and whether incidents may close with residual operations.
 
-### 9.2. Kiến trúc có thể gây tương tác ba chiều
+### 9.2. Architecture Capable of Three-Way Interaction
 
 ```mermaid
 flowchart LR
@@ -532,197 +532,197 @@ flowchart LR
     W --> R[(Region-specific Read Model)]
     R --> S[Order Status API]
     S --> U
-    F[Feature flag rule theo region/tier/version] -.-> C
+    F[Feature flag rule by region/tier/version] -.-> C
     F -.-> S
 ```
 
-Một rule mới `status_read_path_v2` áp dụng ở **region A + tenant Enterprise + v5.1**. Vì một khác biệt cấu hình giả định, đường đọc trạng thái cho giao điểm này dùng read model chưa bắt kịp revision sau checkout. Các orders vẫn được canonical writer ghi an toàn; nhiều người dùng không thấy `CONFIRMED` trong 2 phút. Đây là **freshness/user-visibility failure**, không mặc định là lỗi thanh toán.
+A new rule `status_read_path_v2` targets **region A + Enterprise tenants + v5.1**. Due to a hypothetical configuration mismatch, the status read path for this intersection queries a read model lagging behind post-checkout revisions. Orders still write safely to the canonical writer, yet many users do not see `CONFIRMED` within 2 minutes. This is a **freshness / user-visibility failure**, not automatically a payment error.
 
-Các nhóm lân cận dùng đường đọc khác:
+Neighboring groups take different read paths:
 
-- **A + Enterprise + v5.0:** binary stable không bật đường mới.
-- **A + Standard + v5.1:** rule không áp dụng Standard.
-- **B + Enterprise + v5.1:** có phiên bản v5.1 nhưng config region B dùng read model đủ mới.
+- **A + Enterprise + v5.0:** stable binary does not activate the new path.
+- **A + Standard + v5.1:** rule excludes Standard.
+- **B + Enterprise + v5.1:** runs v5.1, yet region B's config uses a sufficiently fresh read model.
 
-Đây là trường hợp tương tác **region × tier × version/config**, không phải “mọi khách tại A lỗi” hoặc “mọi v5.1 lỗi”.
+This is a **region × tier × version/config** three-way interaction—neither "all customers in A fail" nor "all of v5.1 fails."
 
-### 9.3. Timeline theo đúng hiệu lực và ảnh hưởng
+### 9.3. Timeline Tied to True Effective Time and Impact
 
-| Mốc UTC giả định | Sự kiện | Điều có thể kết luận |
+| Hypothetical UTC Time | Event | Valid Conclusion |
 | --- | --- | --- |
-| 08:40–08:50 | Các nhóm ổn định gần baseline | Cửa sổ so sánh |
-| 09:02 | Rule v5.1 cho Enterprise tại A có hiệu lực | Ứng viên thay đổi, không tự là kết luận |
-| 09:04 | User-visible checkout completion bắt đầu suy giảm tại giao điểm | **T0 tác động người dùng** |
-| 09:07 | Alert về biến động SLI và phản ánh hỗ trợ tới đội trực, dù tỷ lệ gộp vẫn trên ngưỡng phục hồi minh họa | T_detect; sau T0 |
-| 09:10 | IC mở bridge, phân công theo region/tier/version và data read path | Điều phối |
-| 09:10–09:20 | Cửa sổ incident cho từng ô | Chưa chốt kết quả khi chưa đủ hạn |
-| 09:14 | Đối chiếu A Enterprise v5.1 với ba cohort lân cận, xem phiên bản config | Giả thuyết tương tác được ưu tiên |
-| 09:18 | IC chấp thuận đưa read path của ô ảnh hưởng về tuyến đã xác minh, có guardrails capacity | Quyết định giảm thiểu |
-| 09:21 | Flag evaluation xác minh route mới có hiệu lực cho operations mới | T_effective |
-| 09:25–09:35 | Verify cohort 1 | Đợi deadline 2 phút + ingest |
-| 09:35–09:45 | Verify cohort 2 | Không chốt tại 09:45 |
-| 09:49 | Hai cohort đủ hạn, audit có dữ liệu; kiểm tra safety, queue và capacity | Có cơ sở xét phục hồi |
-| 09:52 | IC xác nhận recovered trong phạm vi theo policy giả định | T_recovered |
-| Sau 09:52 | Giám sát luồng cũ, tổng kết config/read model | Theo dõi và postmortem |
+| 08:40–08:50 | All cohorts stable near baseline | Comparison window |
+| 09:02 | Rule v5.1 for Enterprise in A takes effect | Candidate change, not automatic proof |
+| 09:04 | User-visible checkout completion degrades at intersection | **T0 user impact** |
+| 09:07 | SLI variance alert and support tickets arrive, though aggregate stays above illustrative recovery gate | T_detect; after T0 |
+| 09:10 | IC opens bridge, assigns region/tier/version and read-path checks | Coordination |
+| 09:10–09:20 | Incident window per cell | Cannot finalize before maturity |
+| 09:14 | Compares A Enterprise v5.1 against three neighboring cohorts; inspects config versions | Interaction hypothesis prioritized |
+| 09:18 | IC approves routing affected cell's read path back to verified route with capacity guardrails | Mitigation decision |
+| 09:21 | Flag evaluation confirms new route effective for new operations | T_effective |
+| 09:25–09:35 | Verify cohort 1 | Wait 2-min deadline + ingest |
+| 09:35–09:45 | Verify cohort 2 | Do not close at 09:45 |
+| 09:49 | Both cohorts mature, audits ingested; safety, queues, and capacity verified | Grounds to consider recovery |
+| 09:52 | IC confirms recovered within scope per hypothetical policy | T_recovered |
+| After 09:52 | Monitor older flows, review config/read model | Monitoring and postmortem |
 
-Lúc 09:14 chưa có **kết quả hoàn chỉnh của cửa sổ kết thúc 09:20**. Đội dùng tín hiệu thực tế đã trưởng thành trước 09:14, traces và flag evaluation để ưu tiên giả thuyết; bảng tổng 09:10–09:20 chỉ được chốt **sau 09:24** với ingest margin giả định. Không đưa bảng hoàn chỉnh vào timeline tại thời điểm đội chưa có thể biết.
+At 09:14, **full results for the window ending at 09:20 do not exist yet**. The team uses pre-09:14 mature signals, traces, and flag evaluations to prioritize hypotheses; the full 09:10–09:20 table is finalized only **after 09:24** with the hypothetical ingest margin. Never insert retrospective full-window tables into a timeline at moments when the team could not yet know them.
 
-### 9.4. Dữ liệu giả định theo tám giao điểm
+### 9.4. Hypothetical Data Across Eight Intersections
 
-Bảng sau giả định lưu lượng của mỗi ô tương đối ổn định giữa ba cửa sổ, đủ mẫu theo **chính sách của case**, tất cả cohorts đã đủ 2 phút và đã được đối soát. **Mỗi ô ghi confirmed-and-visible-on-time / eligible logical checkouts**; không phải số HTTP requests. Các con số minh họa cố ý để một ô rất kém có thể bị tổng gộp che lấp.
+The table below assumes relatively steady volume per cell across all three windows, sufficient samples per **case policy**, and all cohorts past the 2-minute deadline and reconciled. **Each cell shows confirmed-and-visible-on-time / eligible logical checkouts**—not HTTP requests. Numbers are intentionally chosen so one poor cell hides inside the overall sum.
 
-| Region | Tier | API tại lúc bắt đầu | n/cửa sổ | Incident 09:10–09:20 | Verify 1 09:25–09:35 | Verify 2 09:35–09:45 |
+| Region | Tier | API at Start | n/window | Incident 09:10–09:20 | Verify 1 09:25–09:35 | Verify 2 09:35–09:45 |
 | --- | --- | --- | ---: | ---: | ---: | ---: |
-| **A** | **Enterprise** | **v5.1** | **200** | **168/200 = 84,0%** | **198/200 = 99,0%** | **199/200 = 99,5%** |
-| A | Enterprise | v5.0 | 300 | 298/300 = 99,33% | 298/300 = 99,33% | 299/300 = 99,67% |
-| A | Standard | v5.1 | 800 | 797/800 = 99,63% | 797/800 = 99,63% | 798/800 = 99,75% |
-| A | Standard | v5.0 | 1.700 | 1.695/1.700 = 99,71% | 1.696/1.700 = 99,76% | 1.696/1.700 = 99,76% |
-| B | Enterprise | v5.1 | 500 | 498/500 = 99,60% | 498/500 = 99,60% | 498/500 = 99,60% |
-| B | Enterprise | v5.0 | 500 | 498/500 = 99,60% | 499/500 = 99,80% | 498/500 = 99,60% |
-| B | Standard | v5.1 | 2.000 | 1.996/2.000 = 99,80% | 1.996/2.000 = 99,80% | 1.997/2.000 = 99,85% |
-| B | Standard | v5.0 | 4.000 | 3.994/4.000 = 99,85% | 3.994/4.000 = 99,85% | 3.995/4.000 = 99,88% |
-| **Tổng** | — | — | **10.000** | **9.944/10.000 = 99,44%** | **9.976/10.000 = 99,76%** | **9.980/10.000 = 99,80%** |
+| **A** | **Enterprise** | **v5.1** | **200** | **168/200 = 84.0%** | **198/200 = 99.0%** | **199/200 = 99.5%** |
+| A | Enterprise | v5.0 | 300 | 298/300 = 99.33% | 298/300 = 99.33% | 299/300 = 99.67% |
+| A | Standard | v5.1 | 800 | 797/800 = 99.63% | 797/800 = 99.63% | 798/800 = 99.75% |
+| A | Standard | v5.0 | 1,700 | 1,695/1,700 = 99.71% | 1,696/1,700 = 99.76% | 1,696/1,700 = 99.76% |
+| B | Enterprise | v5.1 | 500 | 498/500 = 99.60% | 498/500 = 99.60% | 498/500 = 99.60% |
+| B | Enterprise | v5.0 | 500 | 498/500 = 99.60% | 499/500 = 99.80% | 498/500 = 99.60% |
+| B | Standard | v5.1 | 2,000 | 1,996/2,000 = 99.80% | 1,996/2,000 = 99.80% | 1,997/2,000 = 99.85% |
+| B | Standard | v5.0 | 4,000 | 3,994/4,000 = 99.85% | 3,994/4,000 = 99.85% | 3,995/4,000 = 99.88% |
+| **Total** | — | — | **10,000** | **9,944/10,000 = 99.44%** | **9,976/10,000 = 99.76%** | **9,980/10,000 = 99.80%** |
 
-**Diễn giải số liệu:**
+**Interpreting the figures:**
 
-1. **Tổng 99,44% trong incident** vẫn vượt ngưỡng gộp 99,0% giả định, nhưng giao điểm **A–Enterprise–v5.1 chỉ 84,0%**; không thể gọi toàn dịch vụ đã phục hồi.
-2. Trong cùng **region A + Enterprise**, stable v5.0 đạt 99,33% trong khi v5.1 đạt 84,0%; gợi ý yếu tố exposure/version nhưng chưa đủ chứng minh binary có bug.
-3. Trong cùng **region A + v5.1**, Standard đạt 99,63%; nhóm Enterprise chịu khác biệt rõ.
-4. Trong cùng **Enterprise + v5.1**, region B đạt 99,60%; yếu tố vùng hoặc config theo vùng quan trọng.
-5. Verify 1 và Verify 2 đều có **tất cả tám ô đạt ngưỡng tỷ lệ ≥ 99,0%** theo dữ liệu giả định; cải thiện mạnh nhất ở ô từng lỗi.
-6. Những kết quả này **ủng hộ** giả thuyết rule/đường đọc tương tác ba chiều, không chứng minh mọi thay đổi cùng lúc đều vô can hoặc mọi dữ liệu cũ đã được xử lý.
+1. **Incident total 99.44%** still clears the hypothetical 99.0% aggregate gate, yet **A–Enterprise–v5.1 is 84.0%**; full service recovery cannot be declared.
+2. Within **region A + Enterprise**, stable v5.0 hits 99.33% while v5.1 sits at 84.0%; this points toward exposure/version without proving a binary bug alone.
+3. Within **region A + v5.1**, Standard hits 99.63%; Enterprise experiences a stark difference.
+4. Within **Enterprise + v5.1**, region B hits 99.60%; regional factors or regional config matter.
+5. Verify 1 and Verify 2 show **all eight cells passing ≥ 99.0%** on the hypothetical data, with the largest jump in the previously failing cell.
+6. Results **support** the three-way rule/read-path interaction hypothesis, without proving every concurrent change was harmless or all legacy data is resolved.
 
-Kiểm tra lại tổng một cách minh bạch:
+Double-check the totals transparently:
 
 ```text
 Incident successes:
   168 + 298 + 797 + 1695 + 498 + 498 + 1996 + 3994
-= 9.944 trên 10.000 = 99,44%
+= 9,944 out of 10,000 = 99.44%
 
 Verify 1 successes:
   198 + 298 + 797 + 1696 + 498 + 499 + 1996 + 3994
-= 9.976 trên 10.000 = 99,76%
+= 9,976 out of 10,000 = 99.76%
 
 Verify 2 successes:
   199 + 299 + 798 + 1696 + 498 + 498 + 1997 + 3995
-= 9.980 trên 10.000 = 99,80%
+= 9,980 out of 10,000 = 99.80%
 ```
 
-**Không** đọc tỷ lệ gộp tăng +0,32 điểm phần trăm từ incident tới Verify 1 như một thay thế cho việc ô A–Enterprise–v5.1 tăng **+15,0 điểm phần trăm**. Phân nhóm cho thấy **ai** đã được phục hồi, tổng gộp chỉ nói bức tranh lưu lượng có trọng số.
+**Never** cite the aggregate +0.32 percentage point gain from incident to Verify 1 instead of the **+15.0 percentage point** recovery in A–Enterprise–v5.1. Segmentation shows **who** recovered, while the aggregate gives only the weighted traffic picture.
 
-Ngưỡng **phát hiện sự cố** và ngưỡng **xác nhận phục hồi** không nhất thiết trùng nhau: một cảnh báo có thể dựa vào độ lệch so baseline, tốc độ suy giảm hoặc SLI của phân nhóm trọng yếu, trong khi quyết định recovered còn yêu cầu nhiều cửa sổ trưởng thành và hard gates. Không suy rằng vì tổng trên 99,0% nên alert lúc 09:07 là sai.
+**Incident detection thresholds** and **recovery confirmation thresholds** need not match: an alert can trigger on baseline drift, rate of drop, or critical segment SLIs, whereas recovery requires multiple mature windows and hard gates. Never claim the 09:07 alert was a false positive just because the aggregate exceeded 99.0%.
 
-### 9.5. SLI đạt chưa đủ: những gate còn cần kiểm tra
+### 9.5. Passing SLIs Are Not Enough: Remaining Gates to Check
 
-Ở 09:49, IC cùng các SME xác minh:
+At 09:49, the IC and SMEs verify:
 
-- **Correctness:** canonical order ledger và payment outcomes khớp; không phát sinh duplicate charge, order sai state.
-- **Freshness:** read path của A–Enterprise–v5.1 thấy revision nguồn trong budget; không chỉ 200 hoặc replica “connected”.
-- **Accessibility:** buyer đúng tenant được xem đúng order, người sai tenant bị từ chối; client/web và session đã tồn được kiểm tra phù hợp.
-- **Capacity/Spillover:** đưa đường đọc về tuyến cũ không làm source/region khác quá tải khi traffic bình thường trở lại.
-- **Backlog:** các order bắt đầu trước T_effective, pending/unknown/late outcomes và DLQ được phân loại, đối soát hoặc bàn giao có owner.
-- **Telemetry:** không có sampling change, missing denominator hoặc collector loss làm số 99% cao giả.
-- **Phiên bản đa hop:** flag và read route có hiệu lực với cả request mới/đang xử lý theo hợp đồng; không chỉ thay console state.
+- **Correctness:** canonical order ledger matches payment outcomes; zero new duplicate charges or misstated orders.
+- **Freshness:** A–Enterprise–v5.1 read path reflects source revisions within budget—not just 200 or replica "connected."
+- **Accessibility:** authorized buyers view their own orders while unauthorized actors stay blocked; web/clients and existing sessions checked appropriately.
+- **Capacity / Spillover:** returning the read path to the prior route does not overload other sources/regions under normal load.
+- **Backlog:** pre-`T_effective` orders, pending/unknown/late outcomes, and DLQs are triaged, reconciled, or handed off with owners.
+- **Telemetry:** no sampling shifts, missing denominators, or collector drops artificially inflating 99%.
+- **Multi-hop versions:** flag and read route took effect for new/in-flight requests per contract—not merely toggled in a console.
 
-Ca giả định chỉ được công bố recovered sau khi các điều kiện này đạt theo chính sách. Nếu có một duplicate payment hoặc cross-tenant response, **hard safety gate không đạt**, dù cả tám tỷ lệ đều trên 99%.
+The hypothetical case declares recovered only after these policy conditions pass. One duplicate payment or cross-tenant leak **fails the hard safety gate**, even with all eight cells above 99%.
 
-### 9.6. Có nhóm nào vẫn cần theo dõi sau mốc recovered?
+### 9.6. Do Any Cohorts Still Need Monitoring Post-Recovery?
 
-Giả sử còn **12 logical orders** khởi tạo trong incident đã hoàn tất muộn và **3 operations** có vấn đề hiển thị cần nhân viên hỗ trợ đối chiếu. Số này **thuộc cohort trước giảm thiểu**, không tự cộng vào 10.000 operations ở Verify 1/2.
+Suppose **12 logical orders** initiated during the incident finished late and **3 operations** had display discrepancies needing support reconciliation. These belong to the **pre-mitigation cohort** and must not be added to the 10,000 operations in Verify 1/2.
 
-Nếu chính sách cho phép recovered với residual có owner, đội ghi rõ danh sách, mức rủi ro, lịch đối soát và kênh hỗ trợ. Nếu policy yêu cầu **zero unknown** trước recovered, IC phải hoãn xác nhận. **Không sửa SLI hoặc chuyển unknown thành success** chỉ để đạt mốc thời gian.
+If policy permits recovery with owned residual work, the team logs the list, risk level, reconciliation schedule, and support path. If policy demands **zero unknowns** prior to recovery, the IC defers confirmation. **Never alter SLIs or mark unknowns as successes** just to hit a deadline.
 
-### 9.7. Truyền thông theo đúng nhóm chịu ảnh hưởng
+### 9.7. Communicating Accurately to Affected Groups
 
-**09:13 — Đang điều tra:**
+**09:13 — Investigating:**
 
-> Một phần checkout ở region A đang không hiển thị trạng thái xác nhận đúng hạn, tập trung ở một nhóm khách doanh nghiệp trên phiên bản triển khai mới. Hệ thống vẫn tiếp nhận nhiều yêu cầu thành công, nhưng số liệu toàn dịch vụ chưa phản ánh đầy đủ ảnh hưởng của nhóm này. Incident Commander đang điều phối kiểm tra phiên bản, cấu hình theo vùng và đường đọc dữ liệu.
+> Some checkouts in region A are not displaying timely confirmation statuses, concentrated among enterprise customers on a newly deployed release path. The system continues accepting many requests successfully, though service-wide metrics do not fully reflect this segment's impact. The Incident Commander is coordinating checks on versions, regional configurations, and data read paths.
 
-**09:24 — Đã giảm thiểu, chưa xác nhận phục hồi:**
+**09:24 — Mitigated, recovery not yet confirmed:**
 
-> Đội đã đưa đường đọc trạng thái của nhóm bị ảnh hưởng về tuyến đã được kiểm tra an toàn. Dấu hiệu hiển thị trạng thái đang cải thiện; chúng tôi tiếp tục đối chiếu kết quả đơn hàng, quyền truy cập và các nhóm khác trước khi xác nhận phục hồi. Những giao dịch bắt đầu trước thay đổi vẫn được theo dõi riêng.
+> The team has routed the affected group's status read path back to a safely verified route. Status visibility indicators are improving; we are continuing to reconcile order outcomes, access permissions, and other segments before confirming recovery. Transactions initiated prior to this change remain tracked separately.
 
-**09:52 — Xác nhận theo policy giả định:**
+**09:52 — Confirmed per hypothetical policy:**
 
-> Các hành trình checkout trong phạm vi ảnh hưởng đã đáp ứng tiêu chí hoàn tất và hiển thị xác nhận đúng hạn qua các cửa sổ quan sát đầy đủ. Các kiểm tra dữ liệu và quyền truy cập theo phạm vi đã duyệt không phát hiện lỗi mới; phần tồn đọng đã được xử lý hoặc bàn giao có trách nhiệm. Chúng tôi tiếp tục giám sát sau phục hồi và sẽ cập nhật nếu có dấu hiệu tái phát.
+> Checkout journeys within the affected scope have met completion and timely confirmation display criteria across full observation windows. Data and access checks within approved scope detected no new errors; remaining backlog has been resolved or handed off responsibly. We continue post-recovery monitoring and will update if signs of recurrence appear.
 
-Không đưa tenant ID, order IDs, thông tin tài chính hoặc chi tiết cấu hình nhạy cảm vào thông báo công khai. Khi chưa đủ bằng chứng, dùng **“đang phục hồi”** thay vì **“toàn bộ đã bình thường”**.
+Never expose tenant IDs, order IDs, financial details, or sensitive configs in public updates. While evidence is incomplete, say **"recovering"** rather than **"everything is back to normal."**
 
-## 10. Những sai lệch đặc biệt dễ gặp khi so ba chiều
+## 10. Specific Biases Common in Three-Way Comparisons
 
-### 10.1. Gộp theo một chiều che tương tác
+### 10.1. Aggregating Along One Dimension Hides Interactions
 
-Nếu chỉ so A vs B, hiệu ứng của nhóm Enterprise v5.1 ở A bị pha loãng bởi hàng nghìn Standard stable. Nếu chỉ so v5.1 vs v5.0 toàn hệ thống, v5.1 ở B có thể khiến bản mới nhìn bình thường. Nếu chỉ so Enterprise vs Standard, doanh nghiệp ở B che nhóm doanh nghiệp ở A. **Giao điểm có ý nghĩa kỹ thuật** mới là đơn vị cần kiểm tra.
+Comparing only A vs. B dilutes A's Enterprise v5.1 effect under thousands of Standard stable requests. Comparing only v5.1 vs. v5.0 globally lets v5.1 in B make the release look fine. Comparing only Enterprise vs. Standard lets Enterprise in B mask Enterprise in A. **The technically meaningful intersection** is the unit that must be checked.
 
-### 10.2. Dùng phiên bản hiện tại để gắn nhãn giao dịch lịch sử
+### 10.2. Labeling Historical Transactions with Current Versions
 
-Khi rollout/rollback, cùng một operation qua nhiều build. Nếu dashboard join business events với **current pod version**, lỗi xảy ra trước rollback bị chuyển sang nhóm stable sau rollback. Cần version/config snapshot tại entrypoint và log các bước xử lý riêng, kèm event time.
+During rollouts/rollbacks, one operation crosses multiple builds. If dashboards join business events with **current pod versions**, pre-rollback failures get misattributed to the stable post-rollback group. Capture version/config snapshots at entrypoints and log processing hops separately alongside event time.
 
-### 10.3. Dữ liệu thiếu có tính chọn lọc
+### 10.3. Selective Missing Data
 
-Nếu collector rớt nhiều traces ở A–Enterprise–v5.1 vì timeout dài, dashboard chỉ còn request khỏe; SLI tăng giả. Cần đo coverage/drop/ingest lag và nguồn business audit không phụ thuộc cùng pipeline.
+If collectors drop traces specifically in A–Enterprise–v5.1 due to long timeouts, dashboards retain only fast healthy requests—artificially raising SLIs. Measure coverage/drops/ingest lag and an independent business audit source.
 
-### 10.4. Cohort drift vì routing/session stickiness
+### 10.4. Cohort Drift from Routing or Session Stickiness
 
-Một user Enterprise được chuyển sang B sau failover nhưng vẫn nằm trong mẫu “vùng A” theo thông tin lúc signup. So A/B sẽ sai nếu không ghi **original region** lẫn **execution region**. Similarly, canary percentage 10% trong console không bằng 10% operations thực nhận flag nếu stickiness hoặc cache tác động.
+An Enterprise user failing over to B may still carry a "region A" signup tag. Comparing A/B fails unless **original region** and **execution region** are both tracked. Similarly, a 10% canary slider in the console does not equal 10% of actual operations if stickiness or caches intervene.
 
-### 10.5. Biến động traffic làm ngưỡng gộp “khỏe” giả
+### 10.5. Traffic Mix Shifts Creating False "Health"
 
-Nếu 90% khách vùng A bị load shedding, traffic còn lại là các request nhẹ ở B, tỷ lệ chung có thể cải thiện dù nhóm A thực chất **không còn khả năng bắt đầu journey**. Phải đo rejected intents, offered logical load, availability của entrypoint và số người dùng không được phục vụ.
+If 90% of region A customers are load-shed leaving light requests in B, aggregate rates look better even though A users **cannot even start journeys**. Measure rejected intents, offered logical load, entrypoint availability, and unserved users.
 
-### 10.6. Một nhóm quá nhỏ sinh tỷ lệ cực đoan
+### 10.6. Tiny Groups Producing Extreme Rates
 
-Nhóm có 1/1 thành công trông 100% nhưng không cho phép suy dưới tải đại diện. Ghi count, confidence theo phương pháp được phê duyệt nếu có, synthetic coverage và trạng thái UNVERIFIED. **Không đánh đồng “0 lỗi được ghi” với “đủ bằng chứng không có lỗi”**.
+A group with 1/1 success looks like 100%, yet proves nothing under representative load. Report counts, approved confidence intervals if applicable, synthetic coverage, and UNVERIFIED status. **Never equate "0 recorded errors" with "sufficient proof of zero errors."**
 
-### 10.7. Shared dependency tạo spillover
+### 10.7. Shared Dependencies Causing Spillover
 
-Canary tại A có thể tăng tải DB dùng chung khiến stable cũng chậm. Khi giảm canary, cả hai cải thiện; không được kết luận stable là đối chứng hoàn toàn độc lập hoặc loại trừ canary. Ghi các phụ thuộc dùng chung và đo attempts/logical operation, pool wait, queue age.
+Canary in A can overload a shared DB, slowing stable too. Scaling canary down helps both, so never conclude stable is a completely independent control or exonerate canary. Track shared dependencies alongside attempts/logical operation, pool wait, and queue age.
 
-### 10.8. Sai ngữ nghĩa version/tenant khi quan sát async
+### 10.8. Version/Tenant Semantic Drift in Async Flows
 
-Worker xử lý order vào vài phút sau API. Tenant tier có thể đổi, session role cập nhật, client version khác. Dùng snapshot theo **logical intent** cho so impact, thêm các attributes khi xử lý để tìm cơ chế. Không lấy `role` từ một log worker thiếu context để suy quyền actor lúc bắt đầu.
+Workers process orders minutes after the API. Tenant tiers may change, session roles refresh, or clients differ. Use **logical intent** snapshots for impact attribution, adding processing attributes to diagnose mechanisms. Never infer initiating actor rights from a context-free worker log `role`.
 
-### 10.9. Đồng hồ và cửa sổ không tương đương
+### 10.9. Unaligned Clocks and Windows
 
-Vùng A UTC timestamp có drift, vùng B logs ingest chậm; nếu so trên cùng màn hình mà không chuẩn hóa event/ingest time, timeline có thể đảo thứ tự. Khi outcome deadline 2 phút, cần chờ window trưởng thành cho cả hai vùng, tránh so A đã đủ hạn với B còn pending.
+Region A UTC drift and slow region B log ingestion can invert timelines if plotted together without normalizing event/ingest time. With a 2-minute deadline, wait for both regions' windows to mature rather than comparing mature A against pending B.
 
-### 10.10. Kết quả kỹ thuật đẹp nhưng data/role không an toàn
+### 10.10. Clean Technical Metrics with Unsafe Data or Roles
 
-Một canary sửa latency nhưng làm trả sai order của tenant khác không được tính recovered. Không dùng truy cập admin token để thay thế các positive/negative tests của buyer hoặc seller đúng scope.
+A canary fixing latency while leaking another tenant's orders cannot be marked recovered. Never substitute admin-token tests for properly scoped buyer or seller positive/negative tests.
 
-## 11. Incident Command: điều phối điều tra, quyết định và truyền thông
+## 11. Incident Command: Coordinating Investigation, Decisions, and Communications
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibility |
 | --- | --- |
-| **Incident Commander (IC)** | Chốt mức impact/severity, affected scopes, recovery gates, quyết định giảm thiểu và trạng thái recovered |
-| **Business/Functional owner** | Xác định hành trình trọng yếu, cohort khách hàng và điều kiện success đúng nghĩa |
-| **Investigator / SRE** | Lập ma trận và đối chứng, phân tích tỷ lệ/denominator, kiểm tra version exposure và traffic mix |
-| **Regional/Infrastructure SME** | Giải thích ingress/execution/data regions, failover, capacity và routing |
-| **Release/Feature SME** | Xác nhận binary/config/flag revision thật, rollback/propagation, client/session compatibility |
-| **Data/Payment/Security SME** | Đối soát state, replication, idempotency, tenant isolation, authorized access |
-| **Remediation lead** | Thực hiện thay đổi có quyền hạn, guardrails, effective time và rollback |
-| **Communications lead** | Thông báo trạng thái theo nhóm chịu ảnh hưởng, giới hạn và các bước tiếp |
-| **Scribe/Timeline owner** | Giữ cohort matrix, hành động, nguồn evidence, điểm chưa chắc, residual owners |
+| **Incident Commander (IC)** | Locks impact/severity, affected scopes, recovery gates, mitigation decisions, and recovery status |
+| **Business / Functional owner** | Defines critical journeys, customer cohorts, and true success criteria |
+| **Investigator / SRE** | Builds matrices and controls, analyzes rates/denominators, inspects version exposure and traffic mix |
+| **Regional / Infrastructure SME** | Explains ingress/execution/data regions, failover, capacity, and routing |
+| **Release / Feature SME** | Confirms true binary/config/flag revisions, rollback/propagation, client/session compatibility |
+| **Data / Payment / Security SME** | Reconciles state, replication, idempotency, tenant isolation, and authorized access |
+| **Remediation lead** | Executes authorized changes with guardrails, effective times, and rollback |
+| **Communications lead** | Reports status by affected cohort, limits, and next steps |
+| **Scribe / Timeline owner** | Maintains cohort matrix, actions, evidence sources, uncertainties, and residual owners |
 
-Trong nhóm nhỏ, một người có thể kiêm nhiều vai, nhưng **nguồn bằng chứng, người quyết định và người chịu trách nhiệm an toàn** phải rõ. Không buộc các đội chờ đủ mọi so sánh nếu severity cao; IC có thể chọn rollback hay điều tiết có kiểm soát để giảm tác động trước, rồi ghi giới hạn suy luận.
+In small teams, one person covers multiple roles, yet **evidence sources, decision-makers, and safety owners** must remain clear. Never force teams to wait for every comparison when severity is high; the IC may apply controlled rollback or throttling first and note causal attribution limits.
 
-### 11.1. Năm câu hỏi dùng ngay trong incident bridge
+### 11.1. Five Questions to Ask Immediately on an Incident Bridge
 
-1. Tỷ lệ gộp xanh, **nhóm nào vẫn đỏ** nếu chia theo region/tier/version?
-2. Các nhóm được so có cùng **journey, deadline, request mix, exposure và dữ liệu** không?
-3. Đã thấy **version/flag thực sự có hiệu lực** trên operations chưa, hay chỉ biết deployment completed?
-4. Các nhóm ít sample, không traffic hoặc telemetry thiếu đang ở trạng thái **UNVERIFIED** hay bị vẽ thành 100%?
-5. Nếu quyết định recovered, có **hard safety/data gates**, residual owners và bằng chứng hai cửa sổ đã trưởng thành không?
+1. The aggregate is green—**which subgroup is still red** when sliced by region/tier/version?
+2. Do compared cohorts share equivalent **journeys, deadlines, request mixes, exposures, and data**?
+3. Have we observed **versions/flags actually effective** on live operations, or only deployment completion?
+4. Are low-sample, zero-traffic, or missing-telemetry cohorts marked **UNVERIFIED**, or plotted as 100%?
+5. Before declaring recovered, do we have **hard safety/data gates**, residual owners, and two mature windows?
 
-### 11.2. Ưu tiên phục hồi thay vì tối ưu biểu đồ
+### 11.2. Prioritize Recovery Over Optimizing Charts
 
-Có lúc giữ một nhóm “stable” làm đối chứng có thể khiến người dùng tiếp tục thất bại. **Không trì hoãn giảm thiểu khẩn cấp** chỉ để phục vụ đo A/B. Khi can thiệp nhiều vùng cùng lúc là lựa chọn an toàn, ghi rõ từng thay đổi, phạm vi và thời điểm hiệu lực, không khẳng định đã phân rã hiệu quả từng hành động.
+Keeping a "stable" group as a control can leave users failing longer. **Never delay emergency mitigation** just to preserve an A/B test. When intervening across multiple regions at once is safest, log each change, scope, and effective time without claiming isolated attribution.
 
-Đội vẫn cần xác nhận sau can thiệp theo user journey và từng cohort trọng yếu. Tắt hoàn toàn một tính năng ở A có thể làm tỷ lệ lỗi route giảm, nhưng **không** có nghĩa chức năng ở A đã được phục hồi.
+Teams must still verify post-intervention outcomes per user journey and critical cohort. Turning off a feature entirely in A might drop route error rates, yet it **does not** mean the feature in A recovered.
 
-## 12. Mẫu runbook “region × tenant × version” có thể dùng lại
+## 12. Reusable "Region × Tenant × Version" Runbook Template
 
-Mẫu YAML này là **tài liệu đào tạo**, không phải cấu hình production hay chính sách chung cho mọi dịch vụ:
+This YAML is **training material**, not a production config or universal policy:
 
 ```yaml
 service: checkout-platform
@@ -773,17 +773,17 @@ actions:
   after_recovery: "enhanced monitoring and postmortem"
 ```
 
-Các giá trị 99,0%, hai cửa sổ 10 phút, các tên version và đường xử lý **chỉ minh họa**. Trong hệ thống thật, từng nhóm có thể có SLO/độ trễ khác nhau, giới hạn ít mẫu và các yêu cầu pháp lý không được đánh đổi. Một tài liệu runbook tốt phải ghi **owner và nguồn chứng cứ**, không chỉ liệt kê lệnh rollback.
+Values like 99.0%, two 10-minute windows, version tags, and paths are **illustrative only**. Real systems may have cohort-specific SLOs/latencies, low-sample limits, and non-negotiable regulatory rules. Good runbooks specify **owners and evidence sources**, not just rollback commands.
 
-## 13. Postmortem không đổ lỗi: ghi cả kết quả tổng và ngoại lệ
+## 13. Blameless Postmortems: Capture Both Aggregate and Exceptions
 
-Một bản hồi cứu chỉ có câu “toàn dịch vụ đã trở lại 99% sau rollback” sẽ bỏ qua câu hỏi **ai** tiếp tục chịu lỗi và vì sao đội không phát hiện sớm. Cần mô tả bối cảnh dữ liệu có tại thời điểm quyết định, các phép đo đã dùng, cấu hình theo vùng/tenant và giới hạn điều tra.
+A postmortem stating only "service returned to 99% after rollback" omits **who** kept failing and why detection lagged. Document the data available at decision time, metrics inspected, regional/tenant configs, and investigative limits.
 
-### 13.1. Mẫu ghi hồi cứu
+### 13.1. Postmortem Record Template
 
 ```text
 Incident / severity / user journey:
-T0 theo từng cohort, T_detect, T_mitigate, T_recovered:
+T0 per cohort, T_detect, T_mitigate, T_recovered:
 Affected/unaffected regions, tenant tiers, versions:
 Ingress/execution/data-home regions and shared dependencies:
 Binary version, feature/config rules and T_effective:
@@ -798,142 +798,141 @@ Communication snapshots and limitations:
 Action items, owners, validation and game day:
 ```
 
-Không viết “người trực nhìn nhầm số nên đóng sớm” như kết luận duy nhất. Viết cụ thể **dashboard mặc định chỉ hiển thị aggregate**, release label không ghi flag/region tier và incident template không yêu cầu kiểm tra các ô trọng yếu. Những điểm này dẫn tới **cải tiến quan sát và quy trình**, thay vì quy trách nhiệm cá nhân.
+Never write "on-call misread numbers and closed early" as the sole conclusion. Specify **default dashboards showed only aggregates**, release labels omitted flag/region tiers, and incident templates lacked critical-cell gates. Those drive **observability and process fixes** rather than individual blame.
 
-### 13.2. Các hành động cải tiến có thể kiểm tra
+### 13.2. Verifiable Improvement Actions
 
-| Lỗ hổng đã nhận thấy | Cải tiến | Phép kiểm định |
+| Observed Gap | Improvement | Verification Check |
 | --- | --- | --- |
-| Tỷ lệ tổng che một nhóm khách nhỏ | Dashboard SLI region×tier×version có count/denominator, alert theo affected critical cells | Game day tạo lỗi trong ô nhỏ nhưng tổng vẫn xanh |
-| Không biết phiên bản thực của request | Instrument actual API/worker/read-path version và flag evaluation | Canary+rollback drill kiểm tra nhãn ở từng hop |
-| So nhóm có request mix khác nhau | Cohort assignment và mô tả workload/region dependencies trong runbook | Diễn tập Simpson's paradox với số mẫu không cân |
-| API 202 xanh khi read model stale | User-visible confirmation SLI, CDC watermark và ledger | Dừng read model ở một vùng, kiểm tra alert theo cohort |
-| Failover gây spillover sang B | Headroom theo region, traffic shift guardrails, capacity plan | Test failover staging với traffic đại diện |
-| Tenant tier thay đổi sau khi tạo operation | Frozen-at-start dimensions trong business audit | Integration test đổi tier khi job đang chờ |
-| Collector mất đúng lúc lỗi | No-data/coverage/ingest lag alerts, nguồn audit độc lập | Diễn tập mất một collector, vẫn tìm cohort bị ảnh hưởng |
-| Tắt feature làm tỷ lệ 5xx giảm giả | Dashboard feature availability + rejected intent SLI | Game day disable feature và đo impact |
-| Backlog sau rollback không có owner | Residual reconciliation checklist theo logical operation | Bài tập late/unknown jobs và DLQ không replay mù |
+| Aggregate hides small customer cohort | Region×tier×version SLI dashboard with counts/denominators; alert critical cells | Game day breaks a small cell while aggregate stays green |
+| Actual request version unknown | Instrument actual API/worker/read-path versions and flag evaluations | Canary+rollback drill verifying per-hop labels |
+| Comparing unmatched request mixes | Cohort assignment and workload/region dependency notes in runbooks | Simpson's paradox drill with unbalanced samples |
+| API 202 green while read model stale | User-visible confirmation SLI, CDC watermarks, and ledger | Pause read model in one region; verify cohort alert |
+| Failover spills load onto B | Regional headroom, traffic-shift guardrails, capacity plans | Staging failover test with representative load |
+| Tenant tier mutates mid-operation | Frozen-at-start dimensions in business audits | Integration test changing tier while job is pending |
+| Collector drops during errors | No-data/coverage/ingest lag alerts + independent audit source | Collector-loss drill confirming cohort impact remains visible |
+| Disabled feature fakes low 5xx | Feature availability + rejected-intent SLI dashboards | Game day disabling feature and measuring impact |
+| Unowned post-rollback backlog | Logical-operation residual reconciliation checklist | Late/unknown jobs and DLQ drill without blind replays |
 
-### 13.3. Game day theo ba chiều
+### 13.3. Three-Dimensional Game Day
 
-Một diễn tập an toàn trong sandbox hoặc môi trường được phép:
+A safe drill in sandbox or an authorized environment:
 
-1. Tạo hai regions, hai tenant tiers và hai API releases với **ma trận traffic cố ý không cân**.
-2. Giữ global HTTP success cao, làm riêng **A–Enterprise–v5.1** trả trạng thái đơn cũ sau 202.
-3. Đội chỉ nhìn aggregate dashboard ở đầu bài; yêu cầu phát hiện nhóm bị che.
-4. Buộc ghi baseline, count/denominator, nguồn business SLI và T0 theo cohort.
-5. Cho một nhóm bản stable cùng region và một nhóm canary cùng tier tại B để luyện phản chứng.
-6. Thêm một client session tiếp tục dùng flag cũ sau thay đổi, kiểm tra actual exposure.
-7. Thực hiện giảm thiểu scoped theo runbook, có guardrails data correctness, capacity và rollback.
-8. Yêu cầu chờ outcome trưởng thành qua hai cửa sổ, đối soát old pending, không tuyên bố phục hồi sớm.
-9. Tạo một ô ít traffic và một collector no-data để luyện trạng thái UNVERIFIED.
-10. Viết cập nhật stakeholder nêu rõ phạm vi, kết quả và điều chưa chắc; tổng kết action items có owner.
+1. Configure two regions, two tenant tiers, and two API releases with **intentionally skewed traffic weights**.
+2. Keep global HTTP success high while making **A–Enterprise–v5.1** return stale order statuses after 202.
+3. Give the team only the aggregate dashboard initially; challenge them to uncover the masked cohort.
+4. Require recording baselines, counts/denominators, business SLI sources, and per-cohort T0.
+5. Include same-region stable and region B same-tier canary cohorts to practice falsification.
+6. Keep one client session pinned to an old flag post-change to check actual exposure.
+7. Execute scoped mitigation per runbook with data correctness, capacity, and rollback guardrails.
+8. Require waiting for two mature outcome windows and reconciling old pending items before declaring recovery.
+9. Include one low-traffic cell and one collector no-data event to practice UNVERIFIED status.
+10. Draft stakeholder updates stating exact scope, results, and uncertainties; assign action item owners.
 
-**Không** gây lỗi trên production chưa được ủy quyền, gửi thanh toán thật, chuyển vùng trái chính sách dữ liệu hoặc replay events thiếu idempotency chỉ để có phép đo.
+**Never** inject unauthorized production faults, execute real payments, route across regions violating data policies, or replay events lacking idempotency just to gather metrics.
 
-## 14. Checklist trực on-call trước khi xác nhận phục hồi đa vùng/đa cohort
+## 14. On-Call Checklist Before Confirming Multi-Region / Multi-Cohort Recovery
 
-- [ ] Đã xác định hành trình và **business outcome**, không chỉ HTTP 2xx hoặc readiness.
-- [ ] Có phân nhóm theo **region/tier/version** phù hợp với giả thuyết và impact.
-- [ ] Phân biệt ingress region, execution region, data home và vùng phụ thuộc.
-- [ ] Ghi **actual version/feature exposure** chứ không chỉ release mới nhất.
-- [ ] Cohort được gán bằng thuộc tính **trước outcome**, có snapshot khi bắt đầu.
-- [ ] Tử số/mẫu số dựa trên logical operations, không đếm retries như khách mới.
-- [ ] Có số mẫu, unknown, chất lượng telemetry và mốc event/ingest time.
-- [ ] Có baseline/đối chứng tương đương hoặc ghi rõ giới hạn khi không có.
-- [ ] Đã so trong cùng vùng, cùng tier, cùng version và các giao điểm trọng yếu.
-- [ ] Tỷ lệ gộp được **tính có trọng số** và không che ô dưới ngưỡng.
-- [ ] Các nhóm không traffic hoặc thiếu dữ liệu được đánh dấu **UNVERIFIED**, không coi healthy.
-- [ ] Đã xét Simpson's paradox, traffic mix, cohort drift và shared dependency spillover.
-- [ ] Mọi thay đổi có owner, phạm vi, T_apply, T_effective, guardrails và rollback.
-- [ ] Không tuyên bố thành công từ các cohorts chưa đủ deadline/ingest lag.
-- [ ] Đã kiểm tra version/flag/session cũ, worker job cũ và compatibility sau rollback.
-- [ ] Không có duplicate payment/order, sai quyền, stale data vượt contract hoặc side effect nguy hiểm.
-- [ ] Kiểm tra load shedding, traffic shift và headroom ở vùng dự phòng.
-- [ ] New journeys và legacy pending/backlog/DLQ/unknown đều có bằng chứng hoặc owner theo policy.
-- [ ] Các critical cells đạt recovery gates qua stability windows đã được phê duyệt.
-- [ ] IC đã xác nhận trạng thái, truyền thông rõ **phạm vi đã phục hồi và nhóm còn bị ảnh hưởng**.
-- [ ] Đã lên kế hoạch giám sát sau phục hồi, điều kiện tái mở và postmortem không đổ lỗi.
+- [ ] Defined journeys and **business outcomes**, not just HTTP 2xx or readiness.
+- [ ] Segmented by **region/tier/version** aligned with hypotheses and impact.
+- [ ] Distinguished ingress region, execution region, data home, and dependency regions.
+- [ ] Recorded **actual version/feature exposure**, not merely latest release.
+- [ ] Cohorts assigned by **pre-outcome attributes** snapshotted at initiation.
+- [ ] Numerators/denominators use logical operations without counting retries as new customers.
+- [ ] Captured sample sizes, unknowns, telemetry quality, and event/ingest timestamps.
+- [ ] Used equivalent baselines/controls or documented limits when unavailable.
+- [ ] Compared within-region, within-tier, within-version, and critical intersections.
+- [ ] Aggregate rates are **weighted** and never mask sub-threshold cells.
+- [ ] Zero-traffic or missing-data groups marked **UNVERIFIED**, not healthy.
+- [ ] Checked for Simpson's paradox, traffic mix shifts, cohort drift, and shared-dependency spillover.
+- [ ] Every change has an owner, scope, `T_apply`, `T_effective`, guardrails, and rollback.
+- [ ] No success declared from cohorts short of deadlines/ingest lag.
+- [ ] Verified legacy versions/flags/sessions, older worker jobs, and post-rollback compatibility.
+- [ ] Zero duplicate payments/orders, permission bugs, out-of-budget staleness, or unsafe side effects.
+- [ ] Checked load shedding, traffic shifts, and backup region headroom.
+- [ ] Both new journeys and legacy pending/backlog/DLQ/unknowns have evidence or policy-compliant owners.
+- [ ] Critical cells passed recovery gates across approved stability windows.
+- [ ] IC confirmed status and communicated **verified recovered scope versus remaining impacted cohorts**.
+- [ ] Scheduled post-recovery monitoring, reopen triggers, and blameless postmortem.
 
-## 15. Bài tập tự kiểm tra và gợi ý đáp án
+## 15. Self-Check Exercises and Suggested Answers
 
-**Bài 1 – Tổng khỏe, nhóm đỏ.** Region A có 120/200 operations thành công; region B có 9.790/9.800. Tỷ lệ toàn dịch vụ là bao nhiêu, có thể tuyên bố recovered chỉ từ tổng không?
+**Exercise 1 – Healthy total, red cohort.** Region A has 120/200 successful operations; region B has 9,790/9,800. What is the service-wide rate, and can recovery be declared from the total alone?
 
-**Gợi ý:** Tổng = (120+9.790)/(200+9.800) = **99,10%**. Không thể tuyên bố phục hồi toàn phạm vi nếu region A còn 60,0%, trừ khi chính sách đã chấp thuận phạm vi công bố khác và mô tả rõ hạn chế.
+**Hint:** Total = (120 + 9,790) / (200 + 9,800) = **99.10%**. You cannot declare full-scope recovery while region A sits at 60.0%, unless policy approves a narrower declared scope with clear restrictions.
 
-**Bài 2 – Không tính trung bình tỉ lệ tùy tiện.** Với số liệu Bài 1, trung bình không trọng số của 60,0% và khoảng 99,90% có phải SLI tổng không?
+**Exercise 2 – Never average rates arbitrarily.** Using Exercise 1's numbers, is the unweighted average of 60.0% and ~99.90% a valid overall SLI?
 
-**Gợi ý:** Không. SLI tổng phải dùng **tổng successes chia tổng eligible logical operations**; trung bình không trọng số không phản ánh chênh lệch traffic.
+**Hint:** No. Overall SLIs divide **total successes by total eligible logical operations**; unweighted means ignore traffic volume differences.
 
-**Bài 3 – Giao điểm ba chiều.** Chỉ A–Enterprise–v5.1 suy giảm; A–Enterprise–v5.0, A–Standard–v5.1 và B–Enterprise–v5.1 đều khỏe. Điều gì hợp lý nhất để kiểm tra?
+**Exercise 3 – Three-way intersection.** Only A–Enterprise–v5.1 degrades; A–Enterprise–v5.0, A–Standard–v5.1, and B–Enterprise–v5.1 are healthy. What makes the most sense to inspect?
 
-**Gợi ý:** Cấu hình/feature rule hoặc read path có sự tương tác giữa **region A × Enterprise × v5.1**. Chưa chứng minh binary v5.1 có bug chung; cần actual flag evaluation, dependency và source/read-model freshness.
+**Hint:** Configuration/feature rules or read paths interacting across **region A × Enterprise × v5.1**. A general v5.1 binary bug is not proven; inspect actual flag evaluation, dependencies, and source/read-model freshness.
 
-**Bài 4 – Simpson's paradox.** Trong A, canary 81/90 > stable 8/10; trong B, canary 10/10 > stable 85/90; nhưng gộp canary 91/100 < stable 93/100. Vì sao?
+**Exercise 4 – Simpson's paradox.** In A, canary 81/90 > stable 8/10; in B, canary 10/10 > stable 85/90; yet combined canary 91/100 < stable 93/100. Why?
 
-**Gợi ý:** Phân bố lưu lượng khác nhau: canary chủ yếu ở A khó hơn, stable chủ yếu ở B dễ hơn. Cần so trong nhóm tương đương, không dùng aggregate để kết luận release tốt/xấu.
+**Hint:** Unequal traffic distribution: canary skewed toward harder A while stable skewed toward easier B. Compare within equivalent groups rather than judging releases from pooled totals.
 
-**Bài 5 – Tính sự cải thiện theo đúng nhóm.** Trong ca chính, A–Enterprise–v5.1 từ 168/200 lên 198/200. Thay đổi bao nhiêu điểm phần trăm?
+**Exercise 5 – Measuring improvement on the right group.** In the main case, A–Enterprise–v5.1 rose from 168/200 to 198/200. How many percentage points did it gain?
 
-**Gợi ý:** Từ 84,0% lên 99,0%, tăng **15,0 điểm phần trăm**. Điều này lớn hơn mức tăng chỉ **0,32 điểm phần trăm** ở aggregate (99,44% → 99,76%).
+**Hint:** From 84.0% to 99.0%, a gain of **15.0 percentage points**—far larger than the **0.32 percentage point** move in the aggregate (99.44% → 99.76%).
 
-**Bài 6 – Kiểm tra tổng.** Hãy cộng tám successes ở Verify 2: 199, 299, 798, 1.696, 498, 498, 1.997, 3.995.
+**Exercise 6 – Verifying totals.** Sum the eight Verify 2 successes: 199, 299, 798, 1,696, 498, 498, 1,997, 3,995.
 
-**Gợi ý:** Tổng **9.980/10.000 = 99,80%**. Quan trọng hơn: từng ô critical đều đạt ngưỡng minh họa 99,0%; hard data/security gates vẫn phải kiểm tra riêng.
+**Hint:** Total **9,980/10,000 = 99.80%**. More importantly, every critical cell cleared the illustrative 99.0% gate; hard data/security gates still require separate checks.
 
-**Bài 7 – Cửa sổ chưa trưởng thành.** Deadline checkout 2 phút, ingest lag được kiểm chứng 2 phút. Cohort 09:35–09:45 có thể kết luận đầy đủ lúc 09:45 không?
+**Exercise 7 – Immature window.** Checkout deadline is 2 minutes and verified ingest lag is 2 minutes. Can the 09:35–09:45 cohort be finalized at 09:45?
 
-**Gợi ý:** Không. Các operations gần 09:45 đủ hạn 09:47 và audit có thể đủ khoảng 09:49. Guardrails nguy hiểm cần theo dõi ngay, không chờ tới lúc chốt tỷ lệ.
+**Hint:** No. Operations near 09:45 mature at 09:47 and audits complete around 09:49. Dangerous guardrails require continuous monitoring without waiting to finalize rates.
 
-**Bài 8 – Phiên bản thay giữa hành trình.** Checkout khởi tạo bằng v5.1, nhưng worker hoàn tất sau rollback trên v5.0. Nên gắn toàn bộ operation với version nào?
+**Exercise 8 – Version changing mid-journey.** Checkout starts on v5.1, yet finishes post-rollback on a v5.0 worker. Which version should label the whole operation?
 
-**Gợi ý:** Để đối chiếu impact theo **entry exposure**, dùng v5.1 tại lúc bắt đầu; đồng thời ghi **worker version v5.0** tại lúc xử lý. Không ghi đè một nhãn duy nhất lên mọi bước.
+**Hint:** For **entry exposure** comparisons, record v5.1 at start while also recording **worker version v5.0** at processing. Never overwrite every hop with one single label.
 
-**Bài 9 – Flag 10% không bằng exposure 10%.** Console hiển thị canary 10% nhưng actual request traces cho thấy 5%. Nêu ba nguyên nhân cần kiểm tra.
+**Exercise 9 – 10% flag does not equal 10% exposure.** Console shows 10% canary, yet request traces show 5%. Name three causes to check.
 
-**Gợi ý:** Stickiness/session caching, rule precedence/tenant overrides, replication/propagation lag, region routing hoặc denominator khác logical operations vs requests.
+**Hint:** Stickiness/session caching, rule precedence/tenant overrides, replication/propagation lag, regional routing, or denominator mismatches (logical operations vs. requests).
 
-**Bài 10 – Stable cũng lỗi.** Cả canary và stable tại region A cùng timeout. Có đủ cơ sở nói version mới vô can không?
+**Exercise 10 – Stable fails too.** Both canary and stable in region A time out. Is there enough evidence to exonerate the new version?
 
-**Gợi ý:** Chưa. Canary có thể tăng tải dependency chung làm stable bị spillover; hoặc cả hai cùng dùng một worker mới/config. Kiểm tra calls/operation, dependency metrics và actual exposure.
+**Hint:** Not yet. Canary might overload a shared dependency causing spillover to stable, or both share a new worker/config. Inspect calls/operation, dependency metrics, and actual exposure.
 
-**Bài 11 – Vùng sau failover.** Khách vùng A được chuyển sang B; B success tăng nhưng lượng khách A được phục vụ giảm mạnh vì DNS cache trỏ về A. Có recovered cho khách A chưa?
+**Exercise 11 – Region post-failover.** Region A customers shift to B; B's success climbs while served A volume plunges because DNS cache points to A. Have A customers recovered?
 
-**Gợi ý:** Chưa thể kết luận từ B success. Cần theo original affected cohort, ingress reachability, DNS/session behavior và khả năng bắt đầu journey. Traffic không tới B không được biến thành “0 lỗi”.
+**Hint:** Cannot conclude from B's success. Track the original affected cohort, ingress reachability, DNS/session behavior, and ability to start journeys. Traffic blocked from reaching B must never become "0 errors."
 
-**Bài 12 – Không có telemetry.** Ô A–Enterprise–v5.1 mất logs/metrics 8 phút, dashboard hiển thị 0 errors. Có thể coi ô đó HEALTHY không?
+**Exercise 12 – Missing telemetry.** Cell A–Enterprise–v5.1 loses logs/metrics for 8 minutes, so dashboards show 0 errors. Can it be marked HEALTHY?
 
-**Gợi ý:** Không. No-data không phải zero. Kiểm tra coverage, collector drops, audit nguồn độc lập và synthetic an toàn; đánh dấu UNVERIFIED nếu chưa đủ chứng cứ.
+**Hint:** No. No-data is not zero. Check coverage, collector drops, independent audit sources, and safe synthetics; mark UNVERIFIED if evidence lacks.
 
-**Bài 13 – Feature bị tắt.** Route refund tại một tenant có 0 request và 0 lỗi vì flag OFF. Đây có phải phục hồi chức năng?
+**Exercise 13 – Disabled feature.** A tenant's refund route logs 0 requests and 0 errors because its flag is OFF. Is this functional recovery?
 
-**Gợi ý:** Không. Function bị DISABLED; phải đo khả năng khởi tạo intent và kết quả hợp đồng, không gọi 0/0 là 100% success.
+**Hint:** No. The capability is DISABLED; measure ability to initiate intents and contract outcomes rather than calling 0/0 100% success.
 
-**Bài 14 – Business và security.** Cả tám ô checkout đạt 99,0% nhưng một synthetic cho thấy Buyer-B xem được đơn Buyer-A. Có thể công bố recovered không?
+**Exercise 14 – Business and security.** All eight checkout cells hit 99.0%, yet a synthetic check shows Buyer-B viewing Buyer-A's order. Can recovery be declared?
 
-**Gợi ý:** Không. Tenant isolation là hard safety gate. Cần kiểm soát ảnh hưởng, kiểm tra audit và rủi ro data access; tỷ lệ cao không bù được vi phạm quyền.
+**Hint:** No. Tenant isolation is a hard safety gate. Contain impact and inspect audits and data access risks; high rates never excuse permission breaches.
 
-**Bài 15 – Unknown không được biến mất.** Cohort có 200 logical operations: 198 success đã xác minh, 1 known failed và 1 UNKNOWN. Khoảng success-on-time logic là gì?
+**Exercise 15 – Unknowns must not vanish.** A cohort has 200 logical operations: 198 verified successes, 1 known failure, and 1 UNKNOWN. What is the logical on-time success interval?
 
-**Gợi ý:** Lower = 198/200 = **99,0%**, upper = 199/200 = **99,5%**. Đây là giới hạn logic, không phải confidence interval. Unknown vẫn cần đối soát và gate an toàn riêng.
+**Hint:** Lower = 198/200 = **99.0%**, upper = 199/200 = **99.5%**. These are logical bounds, not a confidence interval. The unknown still requires reconciliation and a separate safety gate.
 
-**Bài 16 – Sai lầm dùng một endpoint.** API checkout 202 gần 100% nhưng trạng thái order confirmation của canary tại A bị trễ. SLI nào cần bổ sung?
+**Exercise 16 – Single-endpoint trap.** Checkout API 202 is near 100%, yet A-canary order confirmation displays late. What SLI should be added?
 
-**Gợi ý:** Logical checkout được xác nhận đúng và **hiển thị cho user đúng hạn**, phân theo region/tier/version, có số mẫu, thời gian đủ hạn, nguồn ledger và user-visible audit.
+**Hint:** Logical checkouts accurately confirmed and **visible to users on time**, segmented by region/tier/version, with sample counts, maturity time, ledger source, and user-visible audits.
 
-**Bài 17 – Kết luận từ rollback.** IC rollback v5.1 và cùng lúc CDC read model tự bắt kịp. Tỷ lệ success tăng. Có thể gán toàn bộ cải thiện cho rollback không?
+**Exercise 17 – Inferring from rollback.** The IC rolls back v5.1 at the same moment CDC read models catch up. Success rises. Can all improvement be credited to the rollback?
 
-**Gợi ý:** Không. Có hai thay đổi/sự kiện cùng lúc, chưa tách được đóng góp nếu không có đối chứng/cơ chế phù hợp. Ghi T_effective, watermark, cohorts và mức bất định; ưu tiên khôi phục an toàn.
+**Hint:** No. Two concurrent changes/events occurred; contributions cannot be isolated without controls or mechanism checks. Log `T_effective`, watermarks, cohorts, and uncertainty; prioritize safe recovery.
 
-**Bài 18 – Truyền thông.** Hãy sửa câu “Mọi khu vực đã hoàn toàn bình thường” khi chỉ A–Enterprise–v5.1 chưa đạt ngưỡng.
+**Exercise 18 – Communication.** Fix "All regions are completely back to normal" when only A–Enterprise–v5.1 remains below threshold.
 
-**Gợi ý:** “Phần lớn hành trình checkout đã hoạt động ở mức phục vụ mục tiêu. Một nhóm khách doanh nghiệp tại region A sử dụng đường xử lý v5.1 vẫn gặp chậm xác nhận; đội đang giảm thiểu theo phạm vi và theo dõi dữ liệu nghiệp vụ trước khi xác nhận phục hồi toàn bộ.”
+**Hint:** "Most checkout journeys are operating at target service levels. A subset of enterprise customers in region A on the v5.1 path still experience delayed confirmations; the team is applying scoped mitigation and monitoring business data before confirming full recovery."
 
-**Bài 19 – Postmortem.** Đề xuất hai action items giúp lần sau không bỏ sót giao điểm nhỏ và không gắn nhãn version sai.
+**Exercise 19 – Postmortem.** Propose two action items preventing missed small intersections and mislabeled versions next time.
 
-**Gợi ý:** Dashboard/alert business SLI theo region×tier×actual exposure với numerator/denominator/unknown và no-data coverage; audit actual entry API version + worker/read path version/flag revision với T_effective, kiểm chứng bằng rollout–rollback game day.
+**Hint:** Add region×tier×actual-exposure business SLI dashboards/alerts with numerators/denominators/unknowns and no-data coverage; instrument actual entry API + worker/read-path versions and flag revisions with `T_effective`, validated via a rollout–rollback game day.
 
 ---
 
-**Ghi nhớ:** **Đối chiếu trạng thái giữa các vùng, khách hàng và phiên bản** là cách tránh tuyên bố phục hồi từ một con số gộp. Hãy dùng **ma trận region × cohort × actual version/flag exposure**, đo **logical user journey** trên cửa sổ đã đủ hạn, xem **tử số/mẫu số và các ô ít mẫu**, xét traffic mix, Simpson's paradox, shared dependencies, failover và cohort drift. Sau giảm thiểu, Incident Commander xác nhận từng nhóm trọng yếu cùng các **hard gates về dữ liệu và quyền truy cập**, không che UNKNOWN hay chức năng DISABLED. Các giới hạn còn lại phải được truyền thông, bàn giao và đưa vào runbook, diễn tập, postmortem không đổ lỗi.
-
+**Key Takeaway:** **Reconciling status across regions, customers, and versions** prevents declaring recovery from a single aggregate number. Use a **region × cohort × actual version/flag exposure** matrix, measure **logical user journeys** over mature windows, inspect **numerators/denominators and low-sample cells**, and account for traffic mix, Simpson's paradox, shared dependencies, failover, and cohort drift. Following mitigation, the Incident Commander verifies every critical segment alongside **hard data and access gates**, never masking UNKNOWNs or DISABLED capabilities. Remaining constraints must be communicated, handed off, and captured in runbooks, drills, and blameless postmortems.

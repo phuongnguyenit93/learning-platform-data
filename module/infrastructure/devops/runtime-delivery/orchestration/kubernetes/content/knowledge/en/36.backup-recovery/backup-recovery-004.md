@@ -1,125 +1,125 @@
-# Quản lý manifest, bí mật và thông tin cấu hình cần để tạo lại cụm
+# Managing Manifests, Secrets, and Configuration Needed to Rebuild a Cluster
 
-## 1. Mục tiêu: dựng lại được dịch vụ, không chỉ dựng lại được node
+## 1. Objective: Rebuild the Service, Not Just the Nodes
 
-Trong Kubernetes, API server và các controller liên tục đưa tài nguyên về **trạng thái mong muốn**. Tuy nhiên, nếu mất toàn bộ control plane hoặc phải tạo một cluster mới sau sự cố, Kubernetes không thể tự biết những Deployment, Service, RBAC, StorageClass, CRD và cấu hình kết nối bên ngoài từng được áp dụng nếu không còn nguồn dữ liệu đáng tin cậy.
+In Kubernetes, the API server and controllers continuously drive resources toward a **desired state**. However, if the entire control plane is lost or a new cluster must be built after an outage, Kubernetes cannot automatically know which Deployments, Services, RBAC, StorageClasses, CRDs, and external integration configs had been applied unless a trustworthy source remains.
 
-Để **tạo lại cụm và khôi phục workload an toàn**, cần giữ và kiểm tra ba nhóm tài sản:
+To **rebuild a cluster and restore workloads safely**, three asset groups must be preserved and verified:
 
-1. **Khai báo trạng thái mong muốn**: manifest YAML, Helm chart và values, Kustomize overlay, GitOps configuration, chính sách và phiên bản các thành phần.
-2. **Thông tin bí mật và vật liệu tin cậy**: nguồn Secret, thông tin truy cập registry/cloud, khóa mã hóa/giải mã, CA và chứng chỉ cần thiết, cơ chế tạo lại hoặc cấp mới credential.
-3. **Dữ liệu cùng cấu hình nền**: snapshot etcd nếu chọn khôi phục trạng thái cũ; backup dữ liệu volume/database; IaC và cấu hình mạng, DNS, IAM, storage, load balancer để cluster mới có thể phục vụ lưu lượng.
+1. **Desired-state declarations:** YAML manifests, Helm charts and values, Kustomize overlays, GitOps configurations, policies, and component versions.
+2. **Secrets and trust material:** Secret sources, registry/cloud access credentials, encryption/decryption keys, required CAs and certificates, mechanisms to recreate or re-issue credentials.
+3. **Data and foundational configurations:** etcd snapshots if choosing to restore old state; volume/database data backups; IaC and network, DNS, IAM, storage, and load balancer configurations so the new cluster can serve traffic.
 
-Bài này thuộc chủ đề **Sao lưu và phục hồi** trong vận hành Kubernetes: tập trung vào **quản lý manifest, bí mật và thông tin cấu hình cần để tạo lại cụm**, từ khâu kiểm kê, bảo quản đến diễn tập khôi phục. Ví dụ dùng Git, Kustomize và cluster Linux tự quản lý; cùng nguyên tắc áp dụng cho Helm, GitOps controller và Kubernetes managed service nếu điều chỉnh theo công cụ nhà cung cấp.
+This lesson belongs to the **Backup and Recovery** topic in Kubernetes operations: focusing on **managing manifests, secrets, and configuration needed to rebuild a cluster**, from inventory and storage through recovery drills. Examples use Git, Kustomize, and self-managed Linux clusters; the same principles apply to Helm, GitOps controllers, and managed Kubernetes services when adapted to provider tools.
 
-**Tình huống xuyên suốt:** một cluster chạy API `orders-api`, Ingress, HPA, ServiceAccount có quyền RBAC hạn chế, Secret kết nối database và PVC. Sau sự cố hạ tầng, nhóm cần tạo cluster thay thế tại vùng khác. Chỉ có file Deployment không đủ: ứng dụng còn cần cluster networking, image registry, ingress DNS, database đã phục hồi, Secret hợp lệ và storage phù hợp.
+**Running scenario:** a cluster runs the `orders-api` API, Ingress, HPA, a ServiceAccount with restricted RBAC permissions, a database-connection Secret, and a PVC. After an infrastructure outage, the team must build a replacement cluster in another region. Having only the Deployment file is insufficient: the app also needs cluster networking, image registry, ingress DNS, restored database, valid Secrets, and matching storage.
 
-## 2. Chọn rõ mục tiêu khôi phục trước khi sao lưu
+## 2. Clarify Recovery Goals Before Backing Up
 
-Có hai con đường lớn, có thể bổ trợ nhau:
+There are two major paths, which can complement one another:
 
-| Cách khôi phục | Nguồn dữ liệu chính | Điểm mạnh | Giới hạn quan trọng |
+| Recovery Approach | Primary Data Source | Strengths | Key Limitations |
 | --- | --- | --- | --- |
-| **Khôi phục trạng thái cluster từ snapshot etcd** | Snapshot nhất quán của etcd, cấu hình control plane/PKI và runbook tương thích. | Phục hồi nhiều tài nguyên API về thời điểm chụp snapshot, hữu ích với sự cố control plane. | Không tự chứa dữ liệu PV hoặc tài nguyên cloud bên ngoài; phụ thuộc topology, phiên bản, danh tính cluster, khóa mã hóa và quy trình restore an toàn. |
-| **Tạo cluster mới rồi áp trạng thái khai báo** | IaC + manifest/Helm/GitOps + nguồn Secret + backup dữ liệu ứng dụng. | Kiểm toán được, phù hợp thay thế hạ tầng, kiểm thử lại từ đầu, tránh phụ thuộc toàn bộ vào trạng thái etcd cũ. | Có thể không khôi phục trạng thái động/đối tượng phát sinh ngoài Git; cần quản lý thứ tự phụ thuộc và dữ liệu stateful. |
+| **Restore cluster state from etcd snapshot** | Consistent etcd snapshot, control plane/PKI config, compatible runbook. | Restores many API resources to snapshot time; useful for control plane incidents. | Does not automatically contain PV data or external cloud resources; depends on topology, versions, cluster identity, encryption keys, and safe restore procedures. |
+| **Build new cluster and apply declarative state** | IaC + manifests/Helm/GitOps + Secret sources + application data backups. | Auditable, suited for infrastructure replacement, tested from scratch, avoids total reliance on stale etcd state. | May miss dynamic state/objects created outside Git; requires managing dependency order and stateful data. |
 
-**RPO (Recovery Point Objective)** là lượng dữ liệu có thể chấp nhận mất tính theo thời gian, còn **RTO (Recovery Time Objective)** là thời gian mục tiêu để phục hồi dịch vụ. Ví dụ: mục tiêu RPO 15 phút và RTO 2 giờ nghĩa là phải thiết kế lịch backup và quy trình phục hồi đủ để chứng minh hai ngưỡng đó, bao gồm database/volume, không chỉ tài nguyên API.
+**RPO (Recovery Point Objective)** is the acceptable data loss measured in time, while **RTO (Recovery Time Objective)** is the target time to restore the service. For example, a 15-minute RPO and 2-hour RTO mean backup schedules and recovery procedures must prove both thresholds, including databases/volumes, not just API resources.
 
-Cần phân biệt thêm:
+Distinguish further:
 
-- **Sao lưu manifest** giữ mô tả mong muốn, không giữ data trong database hoặc nội dung filesystem của volume.
-- **Snapshot etcd** giữ dữ liệu API tại thời điểm chụp, có thể bao gồm Secret nếu lưu trong etcd, nhưng **không sao lưu byte dữ liệu PV**.
-- **VolumeSnapshot/backup database** giữ dữ liệu ứng dụng ở mức được công cụ hỗ trợ; cần tính đến tính nhất quán, replication, log và restore sang storage khác.
-- **Backup của cloud/provider** có thể chứa hạ tầng, nhưng chưa chắc chứa phiên bản GitOps, khóa bí mật hoặc khả năng nối lại workload.
+- **Manifest backups** preserve desired descriptions, not database data or volume filesystem contents.
+- **etcd snapshots** preserve API data at capture time, potentially including Secrets if stored in etcd, but **do not back up PV data bytes**.
+- **VolumeSnapshots/database backups** preserve application data at tool-supported levels; consistency, replication, logs, and cross-storage restores must be accounted for.
+- **Cloud/provider backups** may include infrastructure, yet may lack GitOps versions, secret keys, or workload re-attachment capability.
 
-Với dịch vụ quan trọng, lựa chọn khôi phục phải gắn với **tính nhất quán giữa trạng thái API, dữ liệu ứng dụng và cấu hình bên ngoài**. Dựng lại thành công một Deployment nhưng Secret dẫn tới database đã mất không phải là khôi phục thành công dịch vụ.
+For critical services, recovery choices must align with **consistency among API state, application data, and external configuration**. Successfully rebuilding a Deployment while the Secret pointing to the database is lost is not a successful service recovery.
 
-## 3. Kiểm kê những gì cần giữ: manifest, nguồn và người chịu trách nhiệm
+## 3. Inventorying What to Keep: Manifests, Sources, and Owners
 
-Mỗi loại tài sản phải có **source of truth**, phiên bản, nơi backup, quyền truy cập khi khẩn cấp, bước tạo lại và cách kiểm chứng.
+Every asset type must have a **source of truth**, version, backup location, emergency access permissions, recreation steps, and verification method.
 
-| Nhóm tài sản | Ví dụ cần quản lý | Nguồn nên giữ | Lưu ý khi phục hồi |
+| Asset Group | Examples to Manage | Source to Keep | Recovery Notes |
 | --- | --- | --- | --- |
-| **Hạ tầng cluster** | Node pool, máy ảo, subnet, route, firewall, IP, load balancer, IAM, DNS, region/zone. | IaC, provider configuration, version module, tài liệu topology. | Không dựa vào IP ngẫu nhiên hoặc thao tác tay không ghi nhận. |
-| **Cấu hình control plane** | Kubernetes version, endpoint API, service/pod CIDR, DNS domain, admission/audit, encryption provider, topology etcd. | Cấu hình provisioning được bảo vệ, tài liệu bản phát hành, runbook. | Một số thuộc tính khó/không thể thay đổi sau khi tạo cluster. |
-| **Thành phần nền** | CNI, CoreDNS, CSI, ingress/gateway controller, metrics-server, certificate manager, secret controller, GitOps controller. | Chart/release/digest, values, operator configuration, compatibility matrix. | Nhiều workload không khởi tạo/không nhận traffic trước khi add-on sẵn sàng. |
-| **API mở rộng** | CRD, conversion webhook, APIService, operators. | Helm/chart/operator manifests, CRD version và conversion config. | Phải có CRD và controller tương thích trước khi áp CR theo loại đó. |
-| **Workload khai báo** | Namespace, ConfigMap, Deployment, StatefulSet, DaemonSet, Service, Ingress/Gateway, Job/CronJob. | Manifest, Kustomize overlay, Helm values, image digest/version. | Không sao chép trạng thái runtime như `Pod.status` làm nguồn khai báo. |
-| **Policy và danh tính** | RBAC, ServiceAccount, NetworkPolicy, Pod security, quota, PDB, webhook. | Git có review, danh sách quyền, cấu hình IdP/IAM. | Danh tính và binding tới IAM bên ngoài phải được tạo lại trước khi workload dùng. |
-| **Thông tin bí mật** | Secret ứng dụng, token registry, khóa ký, cert TLS, credential DNS/cloud. | Secret manager, encrypted Git hoặc kho dự phòng mã hóa riêng. | Cần phương án lấy/giải mã và rotate mà không làm lộ plaintext. |
-| **Dữ liệu bền vững** | Database, PV/PVC, object storage, snapshot/backup, recovery logs. | Công cụ backup dữ liệu, snapshot phù hợp CSI, database PITR. | Tên PV, zone, StorageClass hoặc CSI driver có thể khác khi phục hồi. |
-| **Tích hợp ngoài** | DNS public, webhook bên thứ ba, external database, message broker, OAuth redirect URL, registry. | IaC, secret manager, runbook, tài liệu owner. | Cluster mới có thể cần hostname, credential, callback và allowlist mới. |
-| **Quan sát và vận hành** | Alert rules, dashboard, SLO, audit sink, backup schedule, runbook, contact/escalation. | Git/config được version hóa và kho vận hành được bảo vệ. | Sau phục hồi cần đo được dịch vụ đã khỏe, không chỉ Pod đã Running. |
+| **Cluster infrastructure** | Node pools, VMs, subnets, routes, firewalls, IPs, load balancers, IAM, DNS, region/zone. | IaC, provider configs, module versions, topology docs. | Do not rely on random IPs or unrecorded manual edits. |
+| **Control plane configuration** | Kubernetes version, API endpoint, service/pod CIDRs, DNS domain, admission/audit, encryption provider, etcd topology. | Protected provisioning configs, release docs, runbooks. | Some attributes are hard or impossible to change after cluster creation. |
+| **Platform components** | CNI, CoreDNS, CSI, ingress/gateway controller, metrics-server, certificate manager, secret controller, GitOps controller. | Charts/releases/digests, values, operator configs, compatibility matrix. | Many workloads will not start or receive traffic before add-ons are ready. |
+| **API extensions** | CRDs, conversion webhooks, APIServices, operators. | Helm/chart/operator manifests, CRD versions, conversion configs. | Compatible CRDs and controllers must exist before applying matching CRs. |
+| **Workload declarations** | Namespace, ConfigMap, Deployment, StatefulSet, DaemonSet, Service, Ingress/Gateway, Job/CronJob. | Manifests, Kustomize overlays, Helm values, image digests/versions. | Do not copy runtime state like `Pod.status` as declarative sources. |
+| **Policies and identity** | RBAC, ServiceAccount, NetworkPolicy, Pod security, quotas, PDBs, webhooks. | Reviewed Git, permission lists, IdP/IAM configs. | Identities and external IAM bindings must be recreated before workloads use them. |
+| **Sensitive information** | App Secrets, registry tokens, signing keys, TLS certs, DNS/cloud credentials. | Secret manager, encrypted Git, or separate encrypted backup store. | Need a way to fetch/decrypt and rotate without exposing plaintext. |
+| **Persistent data** | Databases, PV/PVCs, object storage, snapshots/backups, recovery logs. | Data backup tools, CSI-compatible snapshots, database PITR. | PV names, zones, StorageClasses, or CSI drivers may differ on recovery. |
+| **External integrations** | Public DNS, third-party webhooks, external databases, message brokers, OAuth redirect URLs, registries. | IaC, secret manager, runbook, owner documentation. | A new cluster may require new hostnames, credentials, callbacks, and allowlists. |
+| **Observability and ops** | Alert rules, dashboards, SLOs, audit sinks, backup schedules, runbooks, contacts/escalation. | Versioned Git/configs and protected ops repositories. | Post-recovery must verify service health, not just Pod Running status. |
 
-**Nguyên tắc:** backup cần **cả dữ liệu lẫn khả năng đọc/áp dữ liệu**. Ví dụ, file mã hóa còn nguyên nhưng mất key/KMS policy, chart lưu trong registry đã bị xóa hoặc repo Git nằm trong cùng hạ tầng đang gặp sự cố đều làm thời gian phục hồi tăng mạnh.
+**Rule:** backups require **both data and the ability to read/apply that data**. For instance, intact encrypted files without keys/KMS policies, charts in a deleted registry, or a Git repo sitting inside the failing infrastructure all drastically inflate recovery time.
 
-## 4. Quản lý manifest như nguồn trạng thái mong muốn
+## 4. Managing Manifests as the Source of Desired State
 
-### 4.1. Chọn cách khai báo và phân tách theo trách nhiệm
+### 4.1. Choosing Declarative Structure and Separating Responsibilities
 
-GitOps/IaC giúp ghi nhận phiên bản, review, tái tạo cấu hình và so sánh thay đổi. Một cấu trúc tham khảo:
+GitOps/IaC records versions, enables review, recreates configuration, and diffs changes. A reference structure:
 
 ~~~text
 recovery-source/
 ├── infrastructure/
-│   ├── networking/              # VPC/subnet/firewall/DNS/LB bằng IaC
+│   ├── networking/              # VPC/subnet/firewall/DNS/LB via IaC
 │   ├── cluster/                 # Kubernetes version, node pools, IAM
 │   └── dependencies/            # Registry, external data services
 ├── platform/
-│   ├── bootstrap/               # CNI, DNS và bước mở đường cho GitOps
+│   ├── bootstrap/               # CNI, DNS, and paths enabling GitOps
 │   ├── operators/               # CSI, ingress, cert manager, metrics...
-│   ├── crds/                    # API extension theo phiên bản
-│   └── policies/                # RBAC, NetworkPolicy, admission, quota
+│   ├── crds/                    # Versioned API extensions
+│   └── policies/                # RBAC, NetworkPolicy, admission, quotas
 ├── apps/
 │   └── orders-api/
-│       ├── base/                # Workload chung, không chứa plaintext Secret
+│       ├── base/                # Shared workloads, zero plaintext Secrets
 │       └── overlays/
 │           ├── staging/
 │           └── production/
 ├── clusters/
 │   └── production/
-│       └── kustomization.yaml   # Thành phần cần áp cho cluster production
-├── versions.lock                # Bảng version/image digest/chart đã chốt
+│       └── kustomization.yaml   # Components to apply to production cluster
+├── versions.lock                # Locked versions/image digests/charts
 └── runbooks/
-    └── cluster-rebuild.md       # Thứ tự thao tác, điều kiện và kiểm chứng
+    └── cluster-rebuild.md       # Execution order, conditions, and checks
 ~~~
 
-Đây là ví dụ tổ chức, không phải chuẩn duy nhất. Có thể dùng Helm chart, Terraform, Kustomize hoặc GitOps controller; quan trọng là **nơi giữ cấu hình gốc phải rõ ràng**, không tồn tại nhiều nguồn cùng thay thế một tài nguyên mà không có quy tắc ưu tiên.
+This is an organizational example, not the only standard. You can use Helm charts, Terraform, Kustomize, or GitOps controllers; what matters is that **the canonical configuration home is clear**, without multiple sources overwriting the same resource without precedence rules.
 
-Quy tắc thực tế:
+Practical rules:
 
-- **Pin phiên bản** Kubernetes, IaC provider, module, Helm chart, operator, CRD, container image; với image quan trọng có thể pin digest để tránh tag bị thay đổi.
-- **Phân tách base và overlay môi trường**: số replicas, storage class, domain, region, policy và endpoint có thể khác staging/production.
-- **Có review và CI** cho schema, policy, cú pháp và dependency. Đảm bảo kho Git được backup sang failure domain khác và có cách truy cập khi IdP chính bị lỗi.
-- **Giữ thay đổi thực tế đồng bộ với Git**: nếu sửa nóng bằng `kubectl patch`, phải đối chiếu và đưa phần được chấp nhận về nguồn khai báo; tránh drift kéo dài.
-- **Lưu version lock và provenance**: biết chính xác đã dùng chart/operator/image nào khi cần khôi phục, kể cả khi registry/charts repository đã đổi.
+- **Pin versions** for Kubernetes, IaC providers, modules, Helm charts, operators, CRDs, and container images; for critical images, pin digests to avoid mutable tags.
+- **Separate base from environment overlays**: replica counts, storage classes, domains, regions, policies, and endpoints can differ between staging and production.
+- **Use reviews and CI** for schema, policy, syntax, and dependencies. Ensure Git repositories are backed up to another failure domain and accessible if the primary IdP fails.
+- **Keep live changes synced with Git**: if hotfixing with `kubectl patch`, reconcile and promote accepted changes back into declarative sources; avoid prolonged drift.
+- **Keep version locks and provenance**: know the exact chart/operator/image used when recovery is required, even if registries/chart repos change.
 
-### 4.2. Không lấy toàn bộ `kubectl get -o yaml` làm manifest khôi phục
+### 4.2. Do Not Treat Raw `kubectl get -o yaml` as Recovery Manifests
 
-Object đang chạy chứa nhiều phần do hệ thống sinh ra: `metadata.uid`, `resourceVersion`, `generation`, `managedFields`, annotations của controller, `status`, owner references và thông tin địa chỉ cấp phát. Việc chép nguyên trạng vào Git và áp sang cluster khác có thể thất bại hoặc khôi phục sai ngữ nghĩa.
+Live objects contain many system-generated fields: `metadata.uid`, `resourceVersion`, `generation`, `managedFields`, controller annotations, `status`, owner references, and allocated address info. Copying them verbatim into Git and applying to another cluster can fail or restore unintended semantics.
 
-Ví dụ, `Service.spec.clusterIP`, `metadata.uid`, `PersistentVolume.spec.claimRef`, `ServiceAccount` token cũ và `Pod.status` là các dữ liệu phải xem xét khi chuyển cluster; không nên coi là cấu hình cần tái sử dụng mặc định.
+For example, `Service.spec.clusterIP`, `metadata.uid`, `PersistentVolume.spec.claimRef`, old `ServiceAccount` tokens, and `Pod.status` must be evaluated when migrating clusters; they should not be treated as reusable default configuration.
 
-**Nguồn khai báo** nên mô tả phần người vận hành kiểm soát được: spec/labels/annotations chủ đích, secrets references, selectors, policies, version; để controller và API server mới tạo lại trạng thái runtime. Khi phải xuất YAML từ cluster vì không có source, cần rà từng loại tài nguyên, loại bỏ field hệ thống và kiểm tra không làm lộ dữ liệu nhạy cảm trước khi dùng làm nguồn tạm.
+**Declarative sources** should describe operator-controlled parts: intentional specs/labels/annotations, secret references, selectors, policies, and versions, allowing new controllers and the API server to rebuild runtime state. When forced to export YAML from a cluster because sources are missing, inspect each resource kind, strip system fields, and verify no sensitive data leaks before using it as a temporary source.
 
-## 5. Bí mật: phải khôi phục được, nhưng không lưu plaintext vào Git
+## 5. Secrets: Must Be Recoverable Without Storing Plaintext in Git
 
-Kubernetes `Secret` chứa dữ liệu nhạy cảm dưới dạng `data` được **mã hóa base64 để biểu diễn trong YAML**, **không phải mã hóa bảo mật**. Người có quyền đọc Secret qua API có thể lấy giá trị gốc. Secret có thể được mã hóa khi lưu trong etcd nếu cluster cấu hình encryption at rest, nhưng điều đó **không tự bảo vệ** file YAML đã xuất ra, backup hay log.
+Kubernetes `Secret` holds sensitive data inside `data` as **base64 encoding for YAML representation**, **not security encryption**. Anyone authorized to read Secrets via the API can decode original values. Secrets can be encrypted when stored in etcd if the cluster configures encryption at rest, yet that **does not automatically protect** exported YAML files, backups, or logs.
 
-Các mô hình quản lý có thể chọn:
+Management models to choose from:
 
-| Mô hình | Nguồn cần backup | Điều kiện cần để khôi phục | Rủi ro cần kiểm soát |
+| Model | Source to Back Up | Conditions Needed to Recover | Risks to Control |
 | --- | --- | --- | --- |
-| **Secret manager ngoài** (Vault/cloud secret manager) | Metadata tham chiếu, IAM/policy, version hoặc tên secret; nguồn dữ liệu của secret manager và phương án DR của nó. | Credential/bootstrap identity, mạng, secret controller, secret versions còn tồn tại. | Nếu secret manager ở vùng sự cố hoặc IAM chưa được dựng, workload không lấy được secret. |
-| **Secret mã hóa trong Git** (ví dụ SOPS) | Ciphertext, policy/recipient, quy trình giải mã, lịch sử thay đổi. | Khóa giải mã hoặc KMS cùng quyền truy cập có thể phục hồi độc lập. | Mất key làm backup vô dụng; lộ key và ciphertext dẫn tới lộ secret. |
-| **Controller tạo Secret từ nguồn khác** (External Secrets, cert manager, operator) | CRD/config/controller version, Store, issuer và nguồn bí mật ban đầu. | Controller + CRD được bootstrap đúng thứ tự; nguồn bên ngoài sẵn sàng. | Tạo lại custom resource trước khi controller và identity có thể dẫn tới Pending lâu. |
-| **Backup trực tiếp đối tượng Secret** | Bản backup đã mã hóa, kiểm soát truy cập, checksum và khóa. | Công cụ restore tương thích; xử lý token/key/cert sau restore. | Có dữ liệu nhạy cảm trong snapshot; có thể chứa credential hết hạn hoặc cần rotate. |
+| **External secret manager** (Vault/cloud secret manager) | Reference metadata, IAM/policies, secret versions or names; secret manager's own data source and DR plan. | Bootstrap identity/credentials, network, secret controller, existing secret versions. | If the secret manager sits in the failed region or IAM isn't built yet, workloads fail to fetch secrets. |
+| **Encrypted Secrets in Git** (e.g., SOPS) | Ciphertext, policies/recipients, decryption workflow, change history. | Independently recoverable decryption keys or KMS plus access permissions. | Losing keys renders backups useless; exposing both keys and ciphertext leaks secrets. |
+| **Controllers generating Secrets from external sources** (External Secrets, cert-manager, operators) | CRD/config/controller versions, Store, issuers, original secret sources. | Controllers + CRDs bootstrapped in proper order; external sources ready. | Creating custom resources before controllers and identity exist causes prolonged Pending states. |
+| **Direct backup of Secret objects** | Encrypted backup copies, access controls, checksums, keys. | Compatible restore tooling; handling tokens/keys/certs post-restore. | Contains sensitive data in snapshots; may include expired or needing-rotation credentials. |
 
-Không có một mô hình phù hợp cho mọi workload. Điều quan trọng là **chọn rõ source of truth cho từng secret**, tránh để nhiều controller hoặc thao tác tay cùng ghi đè giá trị.
+No single model fits every workload. What matters is **clearly designating a single source of truth per secret**, preventing multiple controllers or manual edits from overwriting values simultaneously.
 
-### 5.1. Ví dụ tham chiếu Secret trong Deployment
+### 5.1. Example Secret Reference in a Deployment
 
-Giả sử `orders-db-credentials` được cung cấp bằng cơ chế bí mật đã chọn và tồn tại trong cùng namespace trước khi Deployment bắt đầu nhận traffic:
+Suppose `orders-db-credentials` is provisioned by the chosen secret mechanism and exists in the same namespace before the Deployment serves traffic:
 
 ~~~yaml
 apiVersion: apps/v1
@@ -159,108 +159,108 @@ spec:
               memory: 256Mi
 ~~~
 
-**Digest ở ví dụ là placeholder**; phải thay bằng SHA-256 hợp lệ. Manifest không chứa mật khẩu. Chỉ tham chiếu Secret cũng chưa đủ cho khả năng khôi phục: quy trình phải chỉ ra **Secret được lấy từ đâu, ai có quyền lấy, làm sao xác minh đã lấy đúng version và khi nào cần rotate**. Secret được cấp lại có thể khiến ứng dụng cần restart hoặc rollout để cập nhật nếu nó dùng environment variable.
+**The digest in the example is a placeholder**; replace it with a valid SHA-256. The manifest contains no password. Merely referencing a Secret is still insufficient for recoverability: procedures must specify **where the Secret comes from, who can fetch it, how the right version is verified, and when rotation is required**. Re-issued Secrets may require restarting or rolling out the application to update if consumed via environment variables.
 
-### 5.2. Khóa giải mã, chứng chỉ và quyền bootstrap
+### 5.2. Decryption Keys, Certificates, and Bootstrap Permissions
 
-Chuẩn bị trước khi xảy ra sự cố:
+Prepare before an incident occurs:
 
-1. **KMS/khóa giải mã:** nếu dùng SOPS hay encryption at rest, lưu key theo chính sách, tách quyền truy cập và kiểm thử mở khóa trên môi trường DR. Quyền KMS có thể phụ thuộc IAM của cluster cũ; cần phương án cấp danh tính khẩn cấp.
-2. **CA và chứng chỉ:** xác định loại nào cần khôi phục cùng danh tính cũ (để client vẫn tin cậy) và loại nào phải phát hành lại; lưu certificate chain, metadata, runbook rotation. Bảo vệ private key bằng kho riêng, không đưa vào repo công khai.
-3. **Bootstrap credential:** cách cài secret controller/GitOps controller khi chưa có controller nào để lấy secret cho chính nó. Phải tránh vòng phụ thuộc.
-4. **Registry pull credential:** bảo đảm image/chart vẫn tải được từ vùng khôi phục; có bản sao registry hoặc phương án chuyển nguồn nếu registry gốc không truy cập được.
-5. **Đồng bộ rotation:** việc sao lưu ciphertext hoặc snapshot sau mỗi lần đổi secret phải đồng bộ với vòng đời secret manager, ứng dụng và database.
+1. **KMS/decryption keys:** if using SOPS or encryption at rest, store keys per policy, separate access permissions, and test unlocking in the DR environment. KMS permissions may depend on the old cluster's IAM; have an emergency identity issuance plan.
+2. **CAs and certificates:** identify which ones need restoring with old identity (so clients keep trusting them) and which should be reissued; keep certificate chains, metadata, and rotation runbooks. Protect private keys in separate stores, never public repos.
+3. **Bootstrap credentials:** how to install the secret controller/GitOps controller when no controller exists yet to fetch secrets for itself. Avoid circular dependencies.
+4. **Registry pull credentials:** ensure images/charts remain pullable from the recovery region; maintain registry mirrors or source-switching plans if the primary registry is unreachable.
+5. **Syncing rotations:** backing up ciphertext or snapshots after secret changes must stay synchronized with the lifecycle of the secret manager, application, and database.
 
-**Mã hóa dữ liệu Secret trong etcd:** nếu dùng `EncryptionConfiguration` tại API server hoặc KMS provider, phải bảo vệ **cấu hình, key material và đường tới KMS** theo quy trình tương thích. Nếu chỉ còn snapshot etcd chứa ciphertext mà mất khả năng giải mã, một số tài nguyên có thể không thể đọc/khôi phục như mong muốn. Việc rotate/reencrypt cần thực hiện theo hướng dẫn của phiên bản đang vận hành.
+**Encrypting Secret data in etcd:** if using `EncryptionConfiguration` on the API server or a KMS provider, protect the **configuration, key material, and KMS path** under compatible workflows. If only an etcd snapshot containing ciphertext remains without decryption capability, some resources may be unreadable/unrecoverable as expected. Rotation/re-encryption must follow guidance for the running version.
 
-**Không đưa** kubeconfig thô, ServiceAccount token, private key, `Secret.data`, giá trị `stringData` hoặc file `etcd.db` chưa mã hóa vào Git, CI log, ticket hoặc tài liệu học tập. Kể cả backup ở kho riêng cũng phải có hạn dùng, access audit và quy trình hủy/thu hồi.
+**Never place** raw kubeconfigs, ServiceAccount tokens, private keys, `Secret.data`, `stringData` values, or unencrypted `etcd.db` files into Git, CI logs, tickets, or learning materials. Even backups in private stores need expirations, access audits, and revocation/destruction procedures.
 
-## 6. Những cấu hình cần nhớ để cluster mới tương thích
+## 6. Configurations to Remember for New Cluster Compatibility
 
-### 6.1. Nhận diện và cấu hình hạ tầng
+### 6.1. Infrastructure Identification and Configuration
 
-Những thông số thường cần chốt trong runbook:
+Parameters typically locked down in runbooks:
 
-- **Kubernetes distribution và version**, cách cài/upgrade, control plane topology và các ràng buộc version skew.
-- **Service CIDR, Pod CIDR, cluster DNS domain**, DNS resolver, địa chỉ API endpoint/VIP, certificate SAN và network overlay/routing.
-- **CNI, kube-proxy hoặc cơ chế thay thế**, network policy, IPAM, egress NAT, proxy và đường tới registry/secret manager.
-- **CSI driver, StorageClass, snapshot class, topology zone**, volume encryption, access mode và reclaim policy.
-- **Ingress/Gateway, load balancer, TLS issuer, ExternalDNS**, hostname, DNS TTL, cloud public IP và cách chuyển traffic.
-- **OIDC/IdP, cloud IAM, workload identity, ServiceAccount và RBAC**, admission/audit policy, Pod Security Admission, NetworkPolicy và quota.
-- **Cluster Autoscaler/HPA/metrics**, node pool sizing, taints/tolerations, topology spread và vùng dự phòng.
-- **Monitoring, logs, audit sinks, tracing, backup agent**, địa chỉ lưu trữ và đường truy cập hỗ trợ trực ca.
+- **Kubernetes distribution and version**, install/upgrade methods, control plane topology, and version-skew constraints.
+- **Service CIDR, Pod CIDR, cluster DNS domain**, DNS resolvers, API endpoint/VIP addresses, certificate SANs, and network overlay/routing.
+- **CNI, kube-proxy or replacement**, network policies, IPAM, egress NAT, proxies, and paths to registries/secret managers.
+- **CSI drivers, StorageClasses, snapshot classes, topology zones**, volume encryption, access modes, and reclaim policies.
+- **Ingress/Gateway, load balancers, TLS issuers, ExternalDNS**, hostnames, DNS TTLs, cloud public IPs, and traffic-shift procedures.
+- **OIDC/IdP, cloud IAM, workload identity, ServiceAccounts, and RBAC**, admission/audit policies, Pod Security Admission, NetworkPolicies, and quotas.
+- **Cluster Autoscaler/HPA/metrics**, node pool sizing, taints/tolerations, topology spread, and standby zones.
+- **Monitoring, logs, audit sinks, tracing, backup agents**, storage addresses, and on-call support access paths.
 
-Một số giá trị có thể được nhà cung cấp đặt và không đổi được sau khi tạo cluster. Cần biết đâu là **giá trị bắt buộc tái tạo**, đâu có thể đổi nếu đồng bộ client/integration, và đâu do provider quản lý.
+Some values may be set by the provider and immutable after cluster creation. Know which are **mandatory to recreate**, which can change if clients/integrations sync, and which are provider-managed.
 
-### 6.2. PKI và danh tính cluster
+### 6.2. PKI and Cluster Identity
 
-Nếu chọn dựng **cluster mới** thay vì restore cùng control plane identity, có thể cần **CA, issuer, ServiceAccount token issuer/key, kubeconfig và endpoint mới**. Client, webhook, agent và hệ thống tích hợp phải được tin cậy lại theo quy trình. Không sao chép token ServiceAccount hoặc client certificate cũ với giả định nó sẽ được cluster mới chấp nhận.
+If choosing to build a **new cluster** instead of restoring the same control plane identity, you may need **new CAs, issuers, ServiceAccount token issuers/keys, kubeconfigs, and endpoints**. Clients, webhooks, agents, and integrated systems must re-establish trust per procedure. Do not copy old ServiceAccount tokens or client certificates assuming the new cluster will accept them.
 
-Nếu chọn **restore snapshot etcd** trong một quy trình đã được kiểm chứng, tính tương thích giữa snapshot, encryption keys, CA/cert, kube-apiserver flags, topology và version là điều kiện tiên quyết. Không thể chỉ có file snapshot mà bỏ qua PKI/cấu hình control plane rồi mặc định mọi kết nối sẽ hoạt động.
+If choosing to **restore an etcd snapshot** under a verified procedure, compatibility across the snapshot, encryption keys, CA/certs, kube-apiserver flags, topology, and versions is a prerequisite. You cannot take just a snapshot file, ignore PKI/control-plane config, and assume all connections will work.
 
-### 6.3. Cấu hình ngoài Kubernetes
+### 6.3. Configurations Outside Kubernetes
 
-Một cluster mới có thể chạy Pod đủ số replicas nhưng vẫn chưa có traffic vì:
+A new cluster may run full Pod replicas yet still get no traffic because:
 
-- DNS public còn trỏ load balancer cũ hoặc IP nguồn chưa nằm trong allowlist đối tác.
-- OAuth callback URL, webhook callback hoặc OIDC trust vẫn dùng hostname/issuer cũ.
-- Cloud IAM role, trust policy hoặc workload identity binding chưa liên kết với danh tính cluster mới.
-- Database/private network endpoint không reachable, Secret hợp lệ nhưng hết hạn hoặc user không đủ quyền.
-- Hạn mức cloud (quota, IP, volume attachment, LB) và placement zone không đáp ứng.
+- Public DNS still points to the old load balancer, or source IPs are missing from partner allowlists.
+- OAuth callback URLs, webhook callbacks, or OIDC trusts still use old hostnames/issuers.
+- Cloud IAM roles, trust policies, or workload identity bindings are not yet linked to the new cluster's identity.
+- Database/private network endpoints are unreachable, or Secrets are valid yet expired or lack user privileges.
+- Cloud quotas (IPs, volume attachments, LBs) and placement zones cannot satisfy demand.
 
-**Cấu hình ngoài cluster** cần có người sở hữu, IaC/version và bước kiểm chứng như manifest bên trong cluster.
+**Off-cluster configurations** need owners, IaC/versioning, and verification steps just like in-cluster manifests.
 
-## 7. Stateful workload: manifest không phải dữ liệu
+## 7. Stateful Workloads: Manifests Are Not Data
 
-Deployment/StatefulSet/PVC mô tả cách ứng dụng chạy, nhưng **dữ liệu thật** nằm ở PV, database, object store, message broker hoặc dịch vụ cloud. Các tài sản này cần kế hoạch backup riêng.
+Deployments/StatefulSets/PVCs describe how the application runs, while **real data** resides in PVs, databases, object stores, message brokers, or cloud services. These assets need separate backup plans.
 
-| Dữ liệu | Cần giữ thêm ngoài manifest | Bẫy khi dựng lại |
+| Data | Must Preserve Beyond Manifests | Rebuild Traps |
 | --- | --- | --- |
-| **Database** | Snapshot, WAL/binlog/PITR, schema migration, credential và consistency point. | Database được tạo mới rỗng hoặc ứng dụng kết nối nhầm database cũ. |
-| **PV/PVC** | Backup volume hoặc VolumeSnapshot, driver, StorageClass, zone, mã hóa và chính sách restore. | `PVC Bound` không chứng minh dữ liệu cũ đã được gắn; PV cũ có thể không attach được sang cluster mới. |
-| **Object storage** | Bucket policy, versioning, lifecycle, replication/backup và key access. | Bucket tồn tại nhưng object thiếu hoặc IAM khác khiến request thất bại. |
-| **Queue/stream** | Topic/queue definition, offset/checkpoint, retention, replication, producer/consumer contract. | Message mất/đọc lặp; cần thiết kế idempotency và xác nhận điểm phục hồi. |
-| **Certificate/PKI được cấp tự động** | Issuer, CA trust, policy và nguồn xác thực DNS/HTTP. | Issuer được dựng nhưng không cấp chứng chỉ vì thiếu quyền DNS hoặc quota. |
+| **Database** | Snapshots, WAL/binlog/PITR, schema migrations, credentials, and consistency points. | A fresh empty database is created, or the app connects to the wrong old database. |
+| **PV/PVC** | Volume backups or VolumeSnapshots, drivers, StorageClasses, zones, encryption, and restore policies. | `PVC Bound` does not prove old data attached; old PVs may fail to attach to the new cluster. |
+| **Object storage** | Bucket policies, versioning, lifecycles, replication/backups, and access keys. | Bucket exists but objects are missing, or differing IAM causes requests to fail. |
+| **Queue/stream** | Topic/queue definitions, offsets/checkpoints, retention, replication, producer/consumer contracts. | Messages lost/re-read; requires idempotency design and recovery point confirmation. |
+| **Auto-issued Certificates/PKI** | Issuers, CA trust, policies, and DNS/HTTP validation sources. | Issuer starts up yet fails to issue certs due to missing DNS permissions or quotas. |
 
-`VolumeSnapshot` là API tùy vào **CSI driver và snapshot controller/CRD** được cài, và tính portable sang cluster/zone khác phụ thuộc provider. Nó không mặc nhiên là bản backup độc lập có thể chuyển vùng. Với cơ sở dữ liệu, nên dùng cơ chế backup có **consistency** phù hợp và kiểm thử restore, tránh suy luận rằng chụp snapshot filesystem nóng luôn tạo dữ liệu ứng dụng hợp lệ.
+`VolumeSnapshot` is an API depending on installed **CSI drivers and snapshot controllers/CRDs**, and portability across clusters/zones depends on the provider. It is not automatically an independent cross-region backup. For databases, use backup mechanisms with appropriate **consistency** and test restores rather than assuming hot filesystem snapshots always yield valid application data.
 
-Khi khôi phục, phải xác định **thứ tự phục hồi dữ liệu và workload**: có lúc nên giữ replicas ở 0 cho đến khi database/volume sẵn sàng; với operator-managed database, cần làm theo quy trình restore của operator thay vì tự áp StatefulSet cũ.
+During recovery, define the **data vs. workload restore sequence**: sometimes replicas should stay at 0 until databases/volumes are ready; with operator-managed databases, follow the operator's restore procedure rather than applying an old StatefulSet manually.
 
-## 8. Chuỗi phụ thuộc để tạo lại cluster
+## 8. Dependency Chain for Rebuilding a Cluster
 
-Không thể `kubectl apply -f` mọi manifest theo thứ tự ngẫu nhiên. Nhiều tài nguyên cần API extension, controller hoặc Secret trước khi reconciliation hoàn tất.
+You cannot `kubectl apply -f` every manifest in random order. Many resources need API extensions, controllers, or Secrets before reconciliation can finish.
 
 ~~~mermaid
 flowchart TD
-    A["IaC: mạng, IAM, storage, registry access"] --> B["Tạo cluster/control plane và node"]
-    B --> C["CNI, DNS, CSI, network nền"]
-    C --> D["CRD và platform controllers"]
-    D --> E["Secret source / KMS / workload identity"]
-    E --> F["Namespaces, RBAC, policies, config"]
-    F --> G["Khôi phục dữ liệu database / PV"]
-    G --> H["Workload: Deployments, StatefulSets, Services"]
-    H --> I["Ingress/Gateway, TLS, DNS và chuyển traffic"]
-    I --> J["Quan sát SLO, xác minh và bàn giao"]
+    A["IaC: networking, IAM, storage, registry access"] --> B["Create cluster/control plane and nodes"]
+    B --> C["CNI, DNS, CSI, foundational network"]
+    C --> D["CRDs and platform controllers"]
+    D --> E["Secret sources / KMS / workload identity"]
+    E --> F["Namespaces, RBAC, policies, configs"]
+    F --> G["Restore database / PV data"]
+    G --> H["Workloads: Deployments, StatefulSets, Services"]
+    H --> I["Ingress/Gateway, TLS, DNS, and traffic cutover"]
+    I --> J["Observe SLOs, verify, and hand over"]
 ~~~
 
-Đây là **đồ thị phụ thuộc minh họa**, không phải thứ tự cứng cho mọi cluster. Ví dụ: Secret để khởi động một controller có thể phải cấp **trước** controller đó; operator database có thể cần chạy trước khi restore dữ liệu. Điều quyết định là **xác định các phụ thuộc cụ thể và không tạo vòng bootstrap**.
+This is an **illustrative dependency graph**, not a rigid sequence for every cluster. For instance, a Secret to start a controller may need provisioning **before** that controller; a database operator may need to run before restoring data. What decides is **identifying exact dependencies and avoiding bootstrap loops**.
 
-Một runbook thực dụng nên chia thành các pha có điều kiện chuyển:
+A pragmatic runbook should break down into phased gates with exit criteria:
 
-| Pha | Công việc | Điều kiện để tiếp tục |
+| Phase | Tasks | Criteria to Advance |
 | --- | --- | --- |
-| **0. Xác nhận phạm vi DR** | Chọn snapshot restore hoặc cluster rebuild; chốt RPO/RTO, nguồn Git, backup và quyền. | Truy cập được tài liệu, dữ liệu backup và phương tiện giải mã. |
-| **1. Tạo hạ tầng nền** | Tạo networking/IAM/cluster/node pool, API endpoint. | API reachable bằng danh tính được cấp, node có đường mạng. |
-| **2. Bootstrap platform** | CNI/DNS/CSI, ingress/controller, CRD/operator theo dependency. | Controller Ready, API resources phục vụ và webhook/CSI hoạt động. |
-| **3. Khôi phục danh tính/config** | Namespace, RBAC, Secret source, issuer, ConfigMap, policy. | Secret được lấy đúng version, permission hợp lệ, workload identity dùng được. |
-| **4. Khôi phục dữ liệu** | Database, volume và external dependencies theo checkpoint. | Dữ liệu nhất quán, ứng dụng thử kết nối được từ mạng mới. |
-| **5. Khôi phục ứng dụng** | Apply GitOps/Helm/Kustomize, chờ probes/rollout. | Pod Ready, Deployment available, Job/CronJob xử lý đúng, không lỗi reconciliation. |
-| **6. Chuyển traffic** | DNS/LB/route, TLS, ingress, allowlist. | Canary và health check qua đường người dùng thực đạt SLO; có cách chuyển ngược nếu cần. |
-| **7. Xác minh và bảo quản** | So cấu hình/số lượng, backup mới, monitor/audit và cập nhật runbook. | Có bằng chứng RPO/RTO, owner ký nhận khả dụng và sao lưu chạy lại. |
+| **0. Confirm DR scope** | Choose snapshot restore or cluster rebuild; lock RPO/RTO, Git sources, backups, and permissions. | Docs, backup data, and decryption means accessible. |
+| **1. Provision base infra** | Create networking/IAM/cluster/node pools, API endpoint. | API reachable using granted identity; nodes have network paths. |
+| **2. Bootstrap platform** | CNI/DNS/CSI, ingress/controllers, CRDs/operators per dependencies. | Controllers Ready, API resources serving, webhooks/CSI operational. |
+| **3. Restore identity/config** | Namespaces, RBAC, Secret sources, issuers, ConfigMaps, policies. | Secrets fetched at right versions, permissions valid, workload identity works. |
+| **4. Restore data** | Databases, volumes, and external dependencies per checkpoints. | Data consistent; test apps can connect from the new network. |
+| **5. Restore applications** | Apply GitOps/Helm/Kustomize, wait for probes/rollouts. | Pods Ready, Deployments available, Jobs/CronJobs behave properly, zero reconciliation errors. |
+| **6. Shift traffic** | DNS/LB/routes, TLS, ingress, allowlists. | Canaries and health checks via real user paths meet SLOs; rollback path ready. |
+| **7. Verify and protect** | Compare configs/counts, new backups, monitoring/audits, update runbook. | RPO/RTO evidence gathered, owner sign-off, backups running again. |
 
-## 9. Mẫu Kustomize nhỏ để khôi phục khai báo
+## 9. Minimal Kustomize Pattern for Declarative Recovery
 
-Giả sử đã tạo namespace `orders`, cài CNI/DNS và có controller/nguồn tạo `orders-db-credentials`. Thư mục khai báo có thể gồm:
+Suppose the `orders` namespace is created, CNI/DNS are installed, and a controller/source provides `orders-db-credentials`. The declarative directory may contain:
 
 ~~~text
 apps/orders-api/base/
@@ -270,7 +270,7 @@ apps/orders-api/base/
 └── service.yaml
 ~~~
 
-Ví dụ `kustomization.yaml`:
+Example `kustomization.yaml`:
 
 ~~~yaml
 apiVersion: kustomize.config.k8s.io/v1beta1
@@ -282,7 +282,7 @@ resources:
   - service.yaml
 ~~~
 
-Ví dụ `configmap.yaml`:
+Example `configmap.yaml`:
 
 ~~~yaml
 apiVersion: v1
@@ -294,7 +294,7 @@ data:
   DB_HOST: "orders-db.internal.example"
 ~~~
 
-Ví dụ bổ sung vào Deployment để đọc ConfigMap theo cách khai báo:
+Example addition to Deployment to read ConfigMap declaratively:
 
 ~~~yaml
 envFrom:
@@ -308,28 +308,28 @@ env:
         key: password
 ~~~
 
-Các đoạn `envFrom`/`env` ở trên là **mảnh cấu hình container**, cần đặt dưới `spec.template.spec.containers[]` của Deployment; không phải manifest Kubernetes độc lập. Ví dụ giả định ConfigMap chỉ giữ thông tin **không bí mật**, còn mật khẩu lấy qua Secret đã được quản lý riêng.
+The `envFrom`/`env` snippets above are **container configuration fragments** to place under `spec.template.spec.containers[]` of the Deployment; they are not standalone Kubernetes manifests. The example assumes the ConfigMap holds **non-secret** info, while the password is fetched via a separately managed Secret.
 
-Trên máy có source:
+On a workstation with source files:
 
 ~~~bash
-# Render manifest, không thay đổi cluster
+# Render manifests without altering the cluster
 kubectl kustomize apps/orders-api/base
 
-# Khi namespace/CRD/controller/Secret đã sẵn và có quyền, kiểm tra phía server
+# Once namespace/CRD/controller/Secret are ready and authorized, validate server-side
 kubectl apply --dry-run=server -k apps/orders-api/base
 
-# Chỉ thực thi tại môi trường khôi phục được phép
+# Execute only in an authorized recovery environment
 kubectl apply -k apps/orders-api/base
 kubectl -n orders rollout status deployment/orders-api --timeout=5m
 kubectl -n orders get deployment,service,pods -o wide
 ~~~
 
-Lệnh `apply` thực làm thay đổi cluster; cần kiểm tra context trước. `dry-run=server` chỉ kiểm tra phần lớn request API/admission liên quan, không chứng minh image, DB, Secret hay PVC hoạt động. Nếu dùng GitOps controller, thường để controller đồng bộ từ revision đã chốt và quan sát status, tránh hai tác nhân cùng quản lý một tài nguyên.
+`apply` makes real cluster changes; check the context first. `dry-run=server` checks most relevant API/admission requests, not proving images, DBs, Secrets, or PVCs work. If using a GitOps controller, let the controller sync from the locked revision and watch status, avoiding two actors managing one resource.
 
-## 10. Thu thập inventory khi cluster còn hoạt động
+## 10. Gathering Inventory While the Cluster Is Still Healthy
 
-Các lệnh **đọc metadata** sau giúp phát hiện những phụ thuộc chưa có trong Git. Chạy trên cluster có quyền phù hợp, tránh chuyển kết quả chứa thông tin nội bộ lên nơi công khai.
+The following **metadata-reading** commands help spot dependencies missing from Git. Run on clusters with proper permissions; avoid leaking results containing internal details to public places.
 
 ~~~bash
 kubectl config current-context
@@ -351,123 +351,123 @@ kubectl get deployments,statefulsets,daemonsets,services,ingresses -A
 kubectl get secrets -A -o custom-columns=NAMESPACE:.metadata.namespace,NAME:.metadata.name,TYPE:.type
 ~~~
 
-Tùy cluster, có thể kiểm tra thêm các API do add-on đăng ký, chẳng hạn Gateway API hoặc VolumeSnapshot API, và công cụ Helm nếu được sử dụng:
+Depending on the cluster, also inspect add-on APIs such as Gateway API or VolumeSnapshot API, and Helm if used:
 
 ~~~bash
-# Chỉ dùng nếu Helm đã được cài và là nguồn deploy thật
+# Only use if Helm is installed and is a real deployment source
 helm list -A
 
-# Nếu cluster có API snapshot
+# If the cluster has snapshot APIs
 kubectl get volumesnapshotclasses.snapshot.storage.k8s.io
 kubectl get volumesnapshots.snapshot.storage.k8s.io -A
 ~~~
 
-Danh sách trên chỉ hỗ trợ **kiểm kê**; nó không phải backup đầy đủ và không thay tài liệu nguồn. Lệnh `kubectl get secrets -A` với custom columns được chọn chỉ hiện namespace/tên/loại, **không in dữ liệu Secret**, nhưng ngay cả tên resource cũng có thể nhạy cảm. Không dùng `kubectl get secrets -A -o yaml` để tạo tài liệu Git vì trường `data` có thể lộ credential dạng base64.
+This list only aids **inventory**; it is not a full backup and does not replace source documentation. `kubectl get secrets -A` with the selected custom columns only prints namespace/name/type, **without printing Secret data**, though even resource names can be sensitive. Never use `kubectl get secrets -A -o yaml` to build Git docs because `data` exposes base64 credentials.
 
-Nếu thấy object có trong cluster nhưng không có trong Git/IaC, phân loại:
+If objects exist in the cluster yet are absent from Git/IaC, classify them:
 
-- **Được controller tạo tự động:** có thể cần lưu cấu hình của controller và tài nguyên gốc, không cần giữ object tạm.
-- **Được người vận hành tạo thủ công:** phải xác minh ý định, owner và đưa cấu hình thích hợp về nguồn khai báo.
-- **Có state/số định danh ràng buộc:** cần runbook phục hồi riêng, ví dụ PV binding, identity hay DNS/LB.
-- **Đã lỗi thời:** không sao lưu mù quáng; chỉ xóa/sửa theo quy trình review ở bước khác.
+- **Controller-created automatically:** may only need to keep the controller's config and root resource, not temporary child objects.
+- **Operator-created manually:** verify intent, owner, and promote suitable configuration into declarative sources.
+- **State/ID-bound:** requires a dedicated recovery runbook, e.g., PV bindings, identities, or DNS/LBs.
+- **Obsolete:** do not back up blindly; delete/fix only via review in a separate step.
 
-## 11. Backup và bảo vệ khả năng khôi phục
+## 11. Backups and Protecting Recoverability
 
-### 11.1. Tạo bản sao ở failure domain khác
+### 11.1. Creating Copies in Another Failure Domain
 
-Kho Git chính, container registry, secret manager và backup object store có thể cùng một tài khoản cloud/region. Nếu các hệ thống này mất đồng thời, runbook chỉ tồn tại trên giấy. Thiết kế DR cần chỉ rõ:
+Primary Git repos, container registries, secret managers, and backup object stores may share the same cloud account/region. If these systems fail together, runbooks exist only on paper. DR design must specify:
 
-- **Bản sao ngoài vùng/tài khoản** cho cấu hình gốc và backup dữ liệu, theo chính sách cho phép.
-- **Mã hóa khi lưu và truyền**, access control, versioning/immutability nếu phù hợp và audit thao tác xóa/đọc.
-- **Quyền truy cập khẩn cấp** để lấy snapshot/manifest/khóa mà không phụ thuộc hoàn toàn vào IdP hay API cluster bị hỏng.
-- **Kiểm tra integrity** (checksum/signature, object version, kiểm thử giải mã), lịch backup và cảnh báo backup thất bại.
-- **Thời hạn lưu và thử restore** gắn với RPO/RTO, nghĩa vụ pháp lý và nhu cầu ứng dụng.
+- **Off-region/off-account copies** for source configurations and data backups, as permitted by policy.
+- **Encryption at rest and in transit**, access controls, versioning/immutability where suitable, and auditing of read/delete operations.
+- **Emergency access permissions** to retrieve snapshots/manifests/keys without total reliance on a broken IdP or cluster API.
+- **Integrity checks** (checksums/signatures, object versions, decryption tests), backup schedules, and alerts for failed backups.
+- **Retention periods and restore tests** aligned with RPO/RTO, legal obligations, and application needs.
 
-**Tránh phụ thuộc vòng:** nếu Secret manager chạy **trong chính cluster mất**, nhưng GitOps controller cần Secret từ đó để khởi động, phải có phương án bootstrap ngoài cluster hoặc backup/restore riêng cho secret manager.
+**Avoid circular dependencies:** if a Secret manager runs **inside the lost cluster**, yet the GitOps controller needs Secrets from it to boot, an off-cluster bootstrap path or separate backup/restore for the secret manager is required.
 
-### 11.2. Mẫu hồ sơ sao lưu từng tài sản
+### 11.2. Per-Asset Backup Profile Template
 
-Một hồ sơ có thể được quản lý cùng runbook (chỉ ghi metadata và vị trí, **không điền khóa bí mật**):
+A profile can be maintained alongside runbooks (record metadata and locations only, **never fill in secret keys**):
 
-| Trường | Ví dụ |
+| Field | Example |
 | --- | --- |
-| Tài sản | `orders-api` |
-| Nguồn khai báo | Repo `platform-config`, commit được gắn nhãn release |
-| Secret nguồn | Secret manager, path định danh được quản trị |
-| Dữ liệu cần restore | Backup database với checkpoint/transaction log |
-| Hạ tầng phụ thuộc | Namespace, CNI, ingress, CSI, IAM, network tới DB |
-| Người chịu trách nhiệm | Nhóm platform và nhóm ứng dụng |
-| RPO/RTO mục tiêu | Giá trị đã được phê duyệt cho ứng dụng |
-| Kiểm chứng | API readiness, smoke test, record count/data consistency, SLO |
-| Lần diễn tập gần nhất | Ngày, kết quả, tồn tại chưa khắc phục |
+| Asset | `orders-api` |
+| Declarative source | Repo `platform-config`, release-tagged commit |
+| Secret source | Secret manager, governed named path |
+| Data to restore | Database backup with checkpoints/transaction logs |
+| Infrastructure dependencies | Namespace, CNI, ingress, CSI, IAM, network path to DB |
+| Accountable owners | Platform team and application team |
+| Target RPO/RTO | Approved targets for the application |
+| Verification | API readiness, smoke tests, record counts/data consistency, SLOs |
+| Last drill | Date, outcome, unresolved findings |
 
-Thông tin như path, account ID hoặc hostname nội bộ trong hồ sơ cũng có thể nhạy cảm; đặt quyền đọc phù hợp.
+Information like paths, account IDs, or internal hostnames in profiles can also be sensitive; assign appropriate read permissions.
 
-## 12. Diễn tập tạo lại cluster trong môi trường cô lập
+## 12. Cluster Rebuild Drills in an Isolated Environment
 
-Một bản backup chỉ đáng tin khi có thể **khôi phục và dùng được**. Diễn tập định kỳ trên cluster mới hoặc môi trường cô lập giúp tìm các phụ thuộc ẩn mà file Git không cho thấy.
+A backup is only trustworthy once it can be **restored and used**. Periodic drills on new clusters or isolated environments uncover hidden dependencies that Git files do not show.
 
-### 12.1. Kịch bản diễn tập
+### 12.1. Drill Scenario
 
-**Giả định:** mất cluster production ở vùng A. Nhóm được cung cấp backup dữ liệu tại vùng B, commit Git đã chốt, kho bí mật và quyền dựng hạ tầng dự phòng. Không được truy cập control plane cũ.
+**Assumption:** loss of the production cluster in region A. The team is given data backups in region B, a pinned Git commit, the secret store, and permissions to build standby infrastructure. No access to the old control plane.
 
-Thực hiện:
+Execution:
 
-1. **Khóa phạm vi/điểm khôi phục:** chốt RPO/RTO và phiên bản source, image, backup ứng dụng; ghi thời điểm bắt đầu.
-2. **Tạo hạ tầng cô lập:** dựng mạng, IAM, cluster version và node pool theo IaC; xác nhận API server và CNI hoạt động.
-3. **Khởi tạo platform controllers:** CRD, CSI, ingress, secret manager integration, GitOps. Giải quyết thứ tự bootstrap và webhook readiness.
-4. **Lấy lại Secret an toàn:** xác minh quyền KMS, identity và secret version; không in plaintext vào log.
-5. **Restore dữ liệu:** dùng công cụ phù hợp database/PV; xác minh consistency và schema/version, chuẩn bị điểm chuyển đổi traffic.
-6. **Đồng bộ workload:** áp revision GitOps/Helm/Kustomize đã chốt; kiểm tra scheduler, HPA, RBAC, NetworkPolicy, readiness và Service endpoints.
-7. **Chạy smoke test và test ứng dụng:** truy cập qua đường nội bộ/canary; kiểm tra API, luồng ghi dữ liệu thử, job, event và dependency ngoài.
-8. **Thử chuyển traffic có kiểm soát:** xác minh DNS/LB/TLS và cách quay về, tránh để khách thật trỏ môi trường diễn tập.
-9. **Đo kết quả:** thời gian đến từng mốc, dữ liệu còn thiếu, lỗi secret/PKI, cấu hình không khai báo và độ lệch so với RPO/RTO.
+1. **Lock scope/recovery point:** finalize RPO/RTO and versions for source, images, and app backups; record start time.
+2. **Provision isolated infra:** build networking, IAM, cluster version, and node pools via IaC; verify API server and CNI work.
+3. **Initialize platform controllers:** CRDs, CSI, ingress, secret manager integration, GitOps. Resolve bootstrap ordering and webhook readiness.
+4. **Retrieve Secrets safely:** verify KMS permissions, identities, and secret versions; never print plaintext to logs.
+5. **Restore data:** use database/PV-appropriate tools; verify consistency and schema/version, prepare traffic switch point.
+6. **Sync workloads:** apply pinned GitOps/Helm/Kustomize revision; check scheduler, HPA, RBAC, NetworkPolicy, readiness, and Service endpoints.
+7. **Run smoke tests and app tests:** access via internal/canary path; check APIs, test write paths, jobs, events, and external dependencies.
+8. **Test controlled traffic cutover:** verify DNS/LB/TLS and rollback paths, ensuring real customers never hit the drill environment.
+9. **Measure outcomes:** timestamps per milestone, missing data, secret/PKI errors, undeclared configs, and RPO/RTO variance.
 
-### 12.2. Điều kiện nghiệm thu
+### 12.2. Acceptance Criteria
 
-| Thành phần | Bằng chứng đạt |
+| Component | Passing Evidence |
 | --- | --- |
-| **API/control plane** | API reachable bằng danh tính mới hoặc đã phục hồi, `/readyz` khỏe, node `Ready`. |
-| **Platform** | CNI/CSI/DNS/controllers hoạt động; CRD và webhook không làm lỗi thao tác API cần thiết. |
-| **RBAC/identity** | Tài khoản ít quyền chỉ được làm đúng việc; workload identity, registry auth và secret controller truy cập thành công. |
-| **Dữ liệu** | Checksum/consistency hoặc xác minh nghiệp vụ đạt; checkpoint tương ứng RPO chấp nhận. |
-| **Workload** | Deployment/StatefulSet đạt trạng thái mong muốn, readiness và các request thực tế khỏe. |
-| **Lưu lượng** | Ingress/TLS/DNS/LB hoạt động qua đường khách dự kiến; giám sát lỗi, latency, timeout. |
-| **Backup sau phục hồi** | Lịch backup, giám sát, audit và thử restore có thể chạy tiếp trên cluster mới. |
-| **Thời gian** | Mốc khôi phục dịch vụ nằm trong RTO đã đặt hoặc có phân tích nguyên nhân chưa đạt. |
+| **API/control plane** | API reachable with new or restored identity, `/readyz` healthy, nodes `Ready`. |
+| **Platform** | CNI/CSI/DNS/controllers operational; CRDs and webhooks do not break needed API calls. |
+| **RBAC/identity** | Least-privilege accounts do only intended tasks; workload identity, registry auth, and secret controllers succeed. |
+| **Data** | Checksums/consistency or business verification pass; checkpoints meet accepted RPO. |
+| **Workloads** | Deployments/StatefulSets reach desired state, readiness and real requests are healthy. |
+| **Traffic** | Ingress/TLS/DNS/LB operate along expected client paths; monitor errors, latency, timeouts. |
+| **Post-recovery backups** | Backup schedules, monitoring, auditing, and restore tests can resume on the new cluster. |
+| **Duration** | Service recovery time falls within target RTO, or root causes for misses are analyzed. |
 
-**Bài thực hành ngắn:** cho một repository chỉ có Deployment, Service và ConfigMap của `orders-api` cùng snapshot database đã mã hóa. Yêu cầu người học liệt kê tối thiểu: thông tin thiếu về CNI/CSI, nguồn Secret và khóa giải mã, registry, IAM, hostname DNS, storage, chính sách RBAC, phiên bản CRD/operator; sau đó vẽ thứ tự khôi phục, điểm kiểm chứng và nguồn dữ liệu làm bằng chứng.
+**Short exercise:** given a repository containing only Deployment, Service, and ConfigMap for `orders-api` plus an encrypted database snapshot. Ask learners to list at minimum: missing info on CNI/CSI, Secret source and decryption keys, registry, IAM, DNS hostnames, storage, RBAC policies, CRD/operator versions; then draw the recovery order, verification gates, and evidence data sources.
 
-Một câu trả lời tốt phải phân biệt **khoảng trống nguồn khai báo**, **khóa và credential để đọc nguồn**, và **dữ liệu stateful cần khôi phục**; chỉ chạy lại lệnh `kubectl apply` không đủ.
+A strong answer must distinguish **declarative source gaps**, **keys and credentials to read sources**, and **stateful data to restore**; merely rerunning `kubectl apply` is insufficient.
 
-## 13. Những lỗi phổ biến và cách phòng tránh
+## 13. Common Mistakes and How to Prevent Them
 
-| Sai lầm | Hệ quả | Cách phòng tránh |
+| Mistake | Consequence | Prevention |
 | --- | --- | --- |
-| Chỉ lưu YAML lấy từ `kubectl get -o yaml` | Chứa field runtime, có thể chứa Secret; khó áp sang cluster mới. | Dùng Git/IaC khai báo và phân loại dữ liệu sinh động. |
-| Có ciphertext nhưng mất key/KMS access | Không thể giải mã Secret hoặc backup. | Thử khôi phục key theo đường DR độc lập và quản lý quyền khẩn cấp. |
-| Chỉ snapshot etcd, không backup PV/database | Cluster API quay lại nhưng dữ liệu ứng dụng mất. | Tạo backup application-consistent riêng, kiểm thử cross-cluster/region. |
-| Không pin image/chart/operator version | Rebuild lấy bản khác, hành vi đổi hoặc image không còn. | Lock phiên bản, digest và bản sao artifact cần thiết. |
-| Phụ thuộc dịch vụ bí mật chạy trong cluster đã mất | Không thể bootstrap controller cần chính Secret. | Lập đường bootstrap riêng và backup secret manager độc lập. |
-| Thứ tự CRD/operator sai | CR không được nhận diện hoặc webhook chặn admission. | Phân pha, kiểm tra CRD/ready endpoints trước khi apply CR. |
-| Coi PVC đã Bound là dữ liệu đã về | Tạo volume trống, gây lỗi nghiệp vụ/mất dữ liệu. | Xác minh data restore và consistency trước khi mở traffic. |
-| Bỏ quên DNS, IAM và allowlist bên ngoài | Pod Ready nhưng người dùng hoặc partner không kết nối được. | Quản lý cấu hình ngoài bằng IaC và kiểm thử end-to-end. |
-| Chưa diễn tập khôi phục | RTO thực tế vượt xa mục tiêu, phát hiện thiếu quyền muộn. | Định kỳ tạo cluster cô lập và ghi nhận thời gian/bằng chứng. |
+| Saving only YAML from `kubectl get -o yaml` | Contains runtime fields, may expose Secrets; hard to apply to a new cluster. | Use declarative Git/IaC and classify dynamic data. |
+| Holding ciphertext but losing key/KMS access | Unable to decrypt Secrets or backups. | Test key recovery via independent DR paths and manage emergency permissions. |
+| Only snapshotting etcd, not PV/database | Cluster API returns, but app data is lost. | Take separate application-consistent backups, test cross-cluster/region. |
+| Not pinning image/chart/operator versions | Rebuilds pull different versions, behavior changes or images vanish. | Lock versions, digests, and required artifact copies. |
+| Depending on a secret service inside the lost cluster | Cannot bootstrap controllers that need those Secrets. | Build a separate bootstrap path and back up the secret manager independently. |
+| Wrong CRD/operator ordering | CRs unrecognized or webhooks block admission. | Phase deployments, check CRD/ready endpoints before applying CRs. |
+| Treating PVC Bound as data restored | Creates empty volumes, causing business failures/data loss. | Verify data restore and consistency before opening traffic. |
+| Forgetting DNS, IAM, and external allowlists | Pods Ready, yet users or partners cannot connect. | Manage external configs with IaC and run end-to-end tests. |
+| Never running recovery drills | Actual RTO far exceeds target; missing permissions discovered too late. | Periodically build isolated clusters and log timings/evidence. |
 
-## 14. Checklist dành cho nhóm vận hành
+## 14. Operations Team Checklist
 
-Trước khi chốt kế hoạch sao lưu và phục hồi, xác nhận:
+Before finalizing a backup and recovery plan, confirm:
 
-- [ ] Mọi thành phần cluster quan trọng đều có owner và nguồn cấu hình được version hóa.
-- [ ] Có bản sao Git/IaC, chart/image và tài liệu triển khai nằm ngoài failure domain cần bảo vệ.
-- [ ] Biết phải phục hồi bằng snapshot etcd hay dựng cluster mới; có runbook riêng cho từng cách.
-- [ ] Có version lock và compatibility matrix cho Kubernetes, CNI, CSI, ingress, CRD/operator.
-- [ ] Nguồn Secret được định danh; có thể lấy/giải mã/rotate bằng quyền DR mà không lộ plaintext.
-- [ ] PKI/CA, KMS, workload identity, registry credential và bootstrap dependencies đã được tính.
-- [ ] Database/PV/object storage có backup riêng với RPO, consistency và kiểm thử restore.
-- [ ] Mạng, DNS, IAM, LB, storage và external dependencies có IaC hoặc quy trình tạo lại rõ ràng.
-- [ ] Thứ tự khôi phục CRD, controller, Secret, dữ liệu và workload có kiểm chứng theo từng pha.
-- [ ] Có smoke test, SLO, alert và mốc đo RTO/RPO khi diễn tập.
-- [ ] Đã diễn tập trong môi trường cô lập và cập nhật runbook theo các lỗi phát hiện.
+- [ ] Every critical cluster component has an owner and a versioned configuration source.
+- [ ] Copies of Git/IaC, charts/images, and deployment docs live outside the failure domain being protected against.
+- [ ] Clear choice between etcd snapshot restore vs. new cluster rebuild; separate runbook for each.
+- [ ] Version locks and compatibility matrix exist for Kubernetes, CNI, CSI, ingress, CRDs/operators.
+- [ ] Secret sources are identified; can fetch/decrypt/rotate using DR permissions without plaintext leaks.
+- [ ] PKI/CA, KMS, workload identity, registry credentials, and bootstrap dependencies are accounted for.
+- [ ] Databases/PVs/object storage have separate backups with RPO, consistency, and restore testing.
+- [ ] Networking, DNS, IAM, LB, storage, and external dependencies have clear IaC or recreation procedures.
+- [ ] Recovery order for CRDs, controllers, Secrets, data, and workloads is verified phase by phase.
+- [ ] Smoke tests, SLOs, alerts, and RTO/RPO measurements are captured during drills.
+- [ ] Drilled in an isolated environment and runbooks updated for discovered errors.
 
-**Ghi nhớ:** **khả năng tạo lại cụm** phụ thuộc cả ba yếu tố: **mô tả được trạng thái mong muốn**, **truy cập an toàn được nguồn bí mật/khóa**, và **phục hồi được dữ liệu cùng những phụ thuộc bên ngoài Kubernetes**. Một runbook có thể kiểm chứng từ hạ tầng → platform → Secret/dữ liệu → workload → traffic là cơ sở để Kubernetes tiếp tục điều phối an toàn sau sự cố.
+**Remember:** **cluster rebuildability** depends on all three factors: **describing desired state**, **securely accessing secret/key sources**, and **restoring data plus external Kubernetes dependencies**. A verifiable runbook moving from infrastructure → platform → Secrets/data → workloads → traffic is the foundation for Kubernetes to resume safe orchestration after an outage.

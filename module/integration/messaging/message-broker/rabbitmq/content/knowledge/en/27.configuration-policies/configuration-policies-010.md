@@ -1,91 +1,91 @@
-# Quản lý plugin và kiểm tra tính năng thực sự được bật
+# Managing Plugins and Verifying Features Are Truly Enabled
 
-## 1. Tình huống: bật plugin xong nhưng tính năng vẫn không dùng được
+## 1. Scenario: Plugin Enabled, Yet the Feature Still Does Not Work
 
-Một đội phát triển muốn quan sát RabbitMQ bằng Management UI, lấy metrics qua Prometheus và thử nghiệm RabbitMQ Streams. Họ nhìn thấy tên `rabbitmq_management`, `rabbitmq_prometheus` và `rabbitmq_stream` trong danh sách plugin rồi kết luận tất cả đã hoạt động. Nhưng ứng dụng vẫn không truy cập được API quản trị, Prometheus không scrape được metrics và Stream client gặp lỗi kết nối.
+A development team wants to inspect RabbitMQ using the Management UI, collect metrics via Prometheus, and try RabbitMQ Streams. They see `rabbitmq_management`, `rabbitmq_prometheus`, and `rabbitmq_stream` in the plugin list and assume everything is active. Yet the app still cannot reach the management API, Prometheus cannot scrape metrics, and the Stream client gets connection errors.
 
-Vấn đề là **plugin tồn tại trên đĩa**, **được đánh dấu enabled**, **đang chạy trong node** và **tính năng sẵn sàng cho client** là những trạng thái **khác nhau**. Một plugin có thể chưa được bật; đã bật trong danh sách cấu hình nhưng node chưa khởi động lại; đang chạy nhưng listener không bind đúng địa chỉ; hoặc listener hoạt động nhưng bị firewall, TLS, quyền truy cập hay cấu hình phía client ngăn sử dụng.
+The issue is that **a plugin existing on disk**, **being marked enabled**, **running inside the node**, and **the feature being usable by clients** are **distinct states**. A plugin may not be enabled; enabled in config without a node restart; running while its listener binds the wrong address; or listening while blocked by firewalls, TLS, permissions, or client configuration.
 
-Bài này thuộc chương **Cấu hình và chính sách** của module `INTEGRATION_MESSAGING_MESSAGE_BROKER_RABBITMQ`. Trong toàn module, bạn xây dựng messaging bất đồng bộ bằng RabbitMQ, hiểu exchange, queue, binding, routing, gửi nhận qua Java hoặc Spring AMQP và thực hành publisher confirm, consumer acknowledgement, retry, dead-letter, quorum queue, giới hạn tải, bảo mật và vận hành cụm. Quản lý plugin là một phần quan trọng của vận hành: **không dựa vào một dấu hiệu duy nhất để xác nhận tính năng đã sẵn sàng**.
+This lesson belongs to the **Configuration and Policies** chapter of `INTEGRATION_MESSAGING_MESSAGE_BROKER_RABBITMQ`. Throughout this module, you build asynchronous messaging with RabbitMQ—understanding exchanges, queues, bindings, routing, Java/Spring AMQP send/receive, publisher confirms, consumer acknowledgements, retries, dead-lettering, quorum queues, load limits, security, and cluster operations. Plugin management is an essential operational skill: **never rely on a single indicator to declare a feature ready**.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Nhận biết plugin RabbitMQ, sự khác nhau giữa **installed**, **enabled**, **running** và **usable**.
-2. Dùng `rabbitmq-plugins` và `rabbitmq-diagnostics` để quản lý, kiểm tra plugin trên **đúng node**.
-3. Bật, tắt và kiểm chứng một plugin phổ biến như `rabbitmq_management` hoặc `rabbitmq_prometheus` trong môi trường test.
-4. Phân biệt plugin với **feature flag**, policy, queue type và cấu hình broker.
-5. Xác minh tính năng đầu-cuối: plugin runtime, listener/port, đường mạng, TLS, xác thực và kết quả API/client.
-6. Thiết kế rollout, rollback và kiểm soát rủi ro cho Docker, Kubernetes và cụm nhiều node.
+1. Identify RabbitMQ plugins and distinguish **installed**, **enabled**, **running**, and **usable** states.
+2. Use `rabbitmq-plugins` and `rabbitmq-diagnostics` to manage and inspect plugins on the **right node**.
+3. Enable, disable, and verify common plugins such as `rabbitmq_management` or `rabbitmq_prometheus` in a test environment.
+4. Distinguish plugins from **feature flags**, policies, queue types, and broker configuration.
+5. Verify a feature end-to-end: plugin runtime, listener/port, network path, TLS, authentication, and real API/client outcomes.
+6. Design rollouts, rollbacks, and risk controls for Docker, Kubernetes, and multi-node clusters.
 
-## 2. Mô hình bốn lớp kiểm chứng
+## 2. Four-Layer Verification Model
 
 ```mermaid
 flowchart TD
-    A[Plugin package có sẵn trên node] --> B{Plugin được enable?}
-    B -->|Không| X[Chưa thể sử dụng tính năng]
-    B -->|Có| C{Plugin application đang chạy?}
-    C -->|Không| Y[Kiểm tra startup / version / dependencies]
-    C -->|Có| D{Listener hoặc service endpoint sẵn sàng?}
-    D -->|Không| Z[Kiểm tra config, port và network]
-    D -->|Có| E{Client được phép và dùng đúng protocol?}
-    E -->|Không| W[Kiểm tra TLS / credentials / permission]
-    E -->|Có| F[Thử thao tác thực tế, quan sát kết quả]
+    A[Plugin package present on node] --> B{Plugin enabled?}
+    B -->|No| X[Feature cannot be used yet]
+    B -->|Yes| C{Plugin application running?}
+    C -->|No| Y[Check startup / version / dependencies]
+    C -->|Yes| D{Listener or service endpoint ready?}
+    D -->|No| Z[Check config, port, and network]
+    D -->|Yes| E{Client authorized and using right protocol?}
+    E -->|No| W[Check TLS / credentials / permissions]
+    E -->|Yes| F[Run real operation and observe outcome]
 ```
 
-| Mức kiểm tra | Bằng chứng thường dùng | Điều **chưa được** chứng minh |
+| Verification Tier | Typical Evidence | What Is **Not Yet** Proven |
 | --- | --- | --- |
-| **Installed** | `rabbitmq-plugins list` nhìn thấy plugin. | Plugin được bật hoặc đang chạy. |
-| **Enabled** | `rabbitmq-plugins list -e` hoặc danh sách `enabled_plugins`. | Runtime application khởi động thành công và có listener. |
-| **Running** | Trạng thái runtime trong output `rabbitmq-plugins list`/`rabbitmq-diagnostics status`. | Client truy cập được từ ngoài node. |
-| **Reachable** | `rabbitmq-diagnostics listeners`, TCP/TLS/HTTP probe từ vị trí client. | Caller được xác thực, ủy quyền và thao tác thành công. |
-| **Functional** | HTTP API/metrics/native protocol hoặc hành động end-to-end phù hợp. | Toàn bộ cluster đã cùng cấu hình hoặc có SLA production. |
+| **Installed** | `rabbitmq-plugins list` lists the plugin. | Plugin is enabled or running. |
+| **Enabled** | `rabbitmq-plugins list -e` or `enabled_plugins` list. | Runtime application started cleanly and opened a listener. |
+| **Running** | Runtime state in `rabbitmq-plugins list`/`rabbitmq-diagnostics status`. | Clients can reach it from outside the node. |
+| **Reachable** | `rabbitmq-diagnostics listeners`, TCP/TLS/HTTP probe from client location. | Caller can authenticate, authorize, and execute operations. |
+| **Functional** | HTTP API/metrics/native protocol or suitable end-to-end action. | Entire cluster matches configuration or meets production SLA. |
 
-Các bước này có liên quan nhưng không thay thế nhau. Ví dụ, `curl` tới cổng HTTP trả mã `401 Unauthorized` cho thấy một endpoint đang yêu cầu xác thực, **không** chứng minh tài khoản vận hành có quyền gọi API. Ngược lại, HTTP 200 từ một reverse proxy không tự khẳng định request đã tới đúng node RabbitMQ.
+These checks build on each other without substituting for one another. For instance, `curl` to the HTTP port returning `401 Unauthorized` proves an endpoint requires auth—it does **not** prove the operations account can call the API. Conversely, HTTP 200 from a reverse proxy does not guarantee requests reached the intended RabbitMQ node.
 
-## 3. Plugin, tính năng lõi và feature flag không giống nhau
+## 3. Plugins, Core Features, and Feature Flags Are Not the Same
 
-RabbitMQ cung cấp các tính năng lõi qua broker, một số chức năng qua plugin đi kèm bản phân phối và các plugin của bên thứ ba. Ví dụ thường gặp:
+RabbitMQ delivers core features through the broker, additional features via bundled plugins, and extensions via third-party plugins. Common examples:
 
-| Tên / nhóm | Công dụng | Kiểm tra thực tế |
+| Name / Group | Purpose | Practical Verification |
 | --- | --- | --- |
-| `rabbitmq_management` | Management HTTP API và giao diện quản trị. | Plugin running, HTTP listener, API xác thực được. |
-| `rabbitmq_prometheus` | Xuất metrics cho Prometheus. | Metrics HTTP listener/endpoint và scrape thành công từ Prometheus. |
-| `rabbitmq_stream` | Hỗ trợ giao thức Stream native và các thành phần liên quan. | Plugin/runtime, listener giao thức phù hợp, Stream client kết nối được. |
-| `rabbitmq_shovel` | Chuyển message giữa các broker/cluster theo định nghĩa Shovel. | Plugin running **và** Shovel worker/definition hoạt động đúng. |
-| `rabbitmq_shovel_management` | Bổ sung khả năng quản trị Shovel qua Management UI/API khi được hỗ trợ. | Management API có phần tương ứng, Shovel vẫn cần cấu hình riêng. |
-| `rabbitmq_federation` | Tích hợp Federation cho mô hình liên kết broker. | Plugin và upstream/policy/link được cấu hình, link có trạng thái mong đợi. |
-| `rabbitmq_federation_management` | Tích hợp phần quản trị Federation vào Management UI/API. | Không thay thế kiểm tra trạng thái liên kết Federation. |
-| Plugin auth backend | Tích hợp một cơ chế xác thực/ủy quyền bên ngoài. | Plugin running, backend cấu hình đúng, tài khoản thực có thể đăng nhập theo chính sách. |
-| Community/third-party plugin | Bổ sung tính năng chuyên biệt. | Tương thích đúng phiên bản RabbitMQ/Erlang, provenance và thử nghiệm riêng. |
+| `rabbitmq_management` | Management HTTP API and web admin UI. | Plugin running, HTTP listener up, API authenticates properly. |
+| `rabbitmq_prometheus` | Exports metrics for Prometheus. | Metrics HTTP listener/endpoint up and Prometheus scrapes cleanly. |
+| `rabbitmq_stream` | Supports native Stream Protocol and related components. | Plugin/runtime running, protocol listener up, Stream client connects. |
+| `rabbitmq_shovel` | Transfers messages between brokers/clusters per Shovel definitions. | Plugin running **and** Shovel worker/definition operates cleanly. |
+| `rabbitmq_shovel_management` | Adds Shovel management to Management UI/API when supported. | Management API exposes section; Shovel itself still requires configuration. |
+| `rabbitmq_federation` | Federation integration for linking broker flows. | Plugin and upstream/policy/links configured with expected link status. |
+| `rabbitmq_federation_management` | Adds Federation views to Management UI/API. | Does not replace verifying actual Federation link status. |
+| Auth backend plugins | Integrates external authentication/authorization backends. | Plugin running, backend configured, real accounts log in per policy. |
+| Community/third-party plugins | Adds specialized capabilities. | Exact RabbitMQ/Erlang version compatibility, provenance, and dedicated testing. |
 
-**Không nhầm lẫn:**
+**Do not confuse:**
 
-- **Feature flag:** cơ chế tương thích/nâng cấp chức năng của RabbitMQ, được quản lý bằng lệnh và quy tắc riêng; **không đồng nghĩa** một plugin đã được bật. Có thể dùng `rabbitmqctl list_feature_flags` (nếu phiên bản hỗ trợ) để quan sát.
-- **Queue type:** classic, quorum hoặc stream là lựa chọn topology/capability của RabbitMQ; không nên suy luận rằng “đã bật Management plugin” sẽ đổi loại queue hoặc nâng cấp queue đang tồn tại.
-- **Policy:** cấu hình hành vi cho tập tài nguyên, ví dụ DLX/TTL/queue limits. Một policy đã tồn tại **không** tự bật một plugin bị thiếu.
-- **Spring AMQP starter:** dependency của ứng dụng Java; thêm `spring-boot-starter-amqp` không tự cài/bật plugin trên RabbitMQ broker.
+- **Feature flags:** RabbitMQ's upgrade/compatibility capability mechanism, managed via separate commands and rules; **not equivalent** to enabling a plugin. Use `rabbitmqctl list_feature_flags` (when supported by version) to inspect.
+- **Queue type:** classic, quorum, or stream is a RabbitMQ topology/capability choice; do not infer that "enabling the Management plugin" alters queue types or upgrades existing queues.
+- **Policy:** behavioral config for resource groups, such as DLX/TTL/queue limits. An existing policy **does not** enable a missing plugin.
+- **Spring AMQP starter:** a Java application dependency; adding `spring-boot-starter-amqp` does not install or enable plugins on the RabbitMQ broker.
 
-Một ví dụ cụ thể: muốn dùng Management HTTP API, service cần bật `rabbitmq_management` trên **broker** và mở đúng listener HTTP. Việc ứng dụng Java cấu hình `spring.rabbitmq.host` chỉ điều khiển kết nối AMQP của client, không làm Management plugin được bật.
+Concrete example: to use the Management HTTP API, the service needs `rabbitmq_management` enabled on the **broker** with its HTTP listener exposed properly. Setting `spring.rabbitmq.host` in Java only configures AMQP client connectivity and does not turn on the Management plugin.
 
-## 4. Xem danh sách plugin bằng CLI
+## 4. Listing Plugins via CLI
 
-Trên máy có RabbitMQ CLI được cấu hình cho node mục tiêu, dùng:
+On a host where RabbitMQ CLI targets the desired node, run:
 
 ```bash
-# Tất cả plugin mà môi trường CLI có thể liệt kê.
+# All plugins visible to the CLI environment.
 rabbitmq-plugins list
 
-# Các plugin được enable (kể cả dependency được enable gián tiếp).
+# Enabled plugins (including implicitly enabled dependencies).
 rabbitmq-plugins list -e
 
-# Các plugin được đánh dấu enable tường minh.
+# Explicitly enabled plugins.
 rabbitmq-plugins list -E
 
-# Cách dùng và tùy chọn hỗ trợ ở phiên bản đang chạy.
+# Usage and flags supported in the running version.
 rabbitmq-plugins help
 ```
 
-Trong output đầy đủ của `rabbitmq-plugins list`, các ký hiệu thông thường biểu thị plugin được bật **tường minh**, bật **gián tiếp do dependency**, và **đang chạy**. Ví dụ hiển thị minh họa, không dùng để suy luận trạng thái trên hệ thống của bạn:
+In full `rabbitmq-plugins list` output, markers typically denote **explicitly** enabled, **implicitly** enabled as dependencies, and **running**. Illustrative example—do not assume these exact statuses on your system:
 
 ```text
 [E*] rabbitmq_management           x.y.z
@@ -94,22 +94,22 @@ Trong output đầy đủ của `rabbitmq-plugins list`, các ký hiệu thông 
 [  ] rabbitmq_shovel               x.y.z
 ```
 
-Trong cách trình bày này, `E` thường cho biết enabled explicitly, `e` là enabled implicitly và dấu `*` cho biết running. Vị trí ký hiệu và định dạng có thể thay đổi theo phiên bản CLI, vì vậy nên đọc phần chú giải được CLI in cùng kết quả. **Không kết luận “running” chỉ vì tên xuất hiện trong `list`.**
+In this notation, `E` typically indicates enabled explicitly, `e` enabled implicitly, and `*` running. Exact symbol layout can vary by CLI version, so read the legend printed by the CLI alongside the output. **Never conclude "running" merely because a name appears in `list`.**
 
-### Plugin dependencies và phạm vi node
+### Plugin Dependencies and Node Scope
 
-Khi bật `rabbitmq_management`, RabbitMQ có thể tự xử lý các plugin phụ thuộc như `rabbitmq_management_agent` hoặc `rabbitmq_web_dispatch`. Điều này không có nghĩa người vận hành đã bật từng dependency thủ công. Nếu disable plugin cha, một số dependency có thể được ngừng nếu không còn plugin nào cần chúng.
+When enabling `rabbitmq_management`, RabbitMQ automatically handles dependent plugins such as `rabbitmq_management_agent` or `rabbitmq_web_dispatch`. That does not mean the operator enabled each dependency manually. Disabling the parent plugin can stop dependencies no longer required by any other enabled plugin.
 
-Lệnh CLI phải nhắm vào **đúng node**, đúng đường dẫn cấu hình và có quyền tương ứng. Trong cluster, trạng thái plugin trên node A **không tự chứng minh** node B/C giống hệt. Không chạy lệnh từ một container quản trị rồi mặc định đó là container đang giữ listener mà bạn muốn kiểm tra.
+CLI commands must target the **exact node**, right config path, and proper permissions. In a cluster, plugin status on node A **does not prove** nodes B/C match. Never run commands from an administrative container assuming it holds the listener you intend to verify.
 
-## 5. Bật plugin Management trong môi trường thực hành
+## 5. Enabling the Management Plugin in a Lab Environment
 
-### 5.1. Kiểm tra trước khi bật
+### 5.1. Pre-Enable Checks
 
-1. Xác định RabbitMQ version và node đang chạy.
-2. Dùng `rabbitmq-plugins list` xem `rabbitmq_management` có trong phân phối hiện tại không.
-3. Kiểm tra Management plugin đã được enable/running chưa và cổng HTTP có bị dịch vụ khác chiếm dụng không.
-4. Đảm bảo có quyền thay đổi broker và biết cách rollback; sử dụng vhost/node test, không thử tắt Management UI của production khi đang có người dùng phụ thuộc.
+1. Identify the RabbitMQ version and running node.
+2. Run `rabbitmq-plugins list` to confirm `rabbitmq_management` is present in the distribution.
+3. Check whether Management is already enabled/running and whether the HTTP port is free.
+4. Ensure you hold change permissions and a rollback plan; use a test node/vhost and avoid disabling production Management UI while users rely on it.
 
 ```bash
 rabbitmq-diagnostics status
@@ -117,68 +117,68 @@ rabbitmq-plugins list
 rabbitmq-diagnostics listeners
 ```
 
-### 5.2. Enable và quan sát kết quả
+### 5.2. Enable and Observe Results
 
 ```bash
-# Khi node đang hoạt động và cơ chế CLI online khả dụng.
+# While the node is running and online CLI control is available.
 rabbitmq-plugins enable rabbitmq_management
 
-# Xem enable status và runtime state.
+# Inspect enable status and runtime state.
 rabbitmq-plugins list -e
 rabbitmq-plugins list
 
-# Kiểm tra HTTP listener thực tế.
+# Verify actual HTTP listener.
 rabbitmq-diagnostics listeners
 ```
 
-Ở các phiên bản và môi trường thích hợp, `rabbitmq-plugins enable` có thể bật plugin trực tuyến mà không phải restart toàn bộ RabbitMQ node. Tuy vậy, **không suy diễn mọi plugin đều hot-enable an toàn trong mọi phiên bản**: một số thay đổi plugin/dependency/config yêu cầu kế hoạch restart hoặc tác động tới kết nối đang hoạt động. Nếu lệnh trả lỗi, đọc thông báo và startup log thay vì lập tức restart toàn cluster.
+In compatible versions and environments, `rabbitmq-plugins enable` can activate plugins online without restarting the entire RabbitMQ node. Still, **do not assume every plugin hot-enables safely in every version**: some plugin/dependency/config changes require a planned restart or affect active connections. If a command errors, read the message and startup logs instead of immediately restarting the entire cluster.
 
-Thông thường Management HTTP listener dùng cổng `15672` khi plugin được bật và chưa được cấu hình cổng khác. Listener này **không phải** AMQP listener `5672`; ứng dụng Spring AMQP vẫn kết nối AMQP với broker theo cấu hình tương ứng.
+Typically the Management HTTP listener binds port `15672` once enabled unless configured otherwise. This listener is **not** the AMQP listener `5672`; Spring AMQP apps still connect via AMQP per their client config.
 
-### 5.3. Kiểm tra HTTP thực sự hoạt động
+### 5.3. Verify HTTP Actually Works
 
-Từ **máy hoặc container đang cần dùng API**, thử endpoint Management API sau khi đã chuẩn bị credentials có quyền:
+From the **host or container that needs the API**, test the Management API endpoint after preparing authorized credentials:
 
 ```bash
-# Ví dụ sử dụng .netrc đã được bảo vệ (không ghi password trong lệnh).
-# Tài khoản cần có tag/quyền phù hợp với endpoint API.
+# Example using a secured .netrc (avoid putting passwords in commands).
+# Account needs appropriate tags/permissions for the API endpoint.
 curl --netrc --fail --silent --show-error \
   http://127.0.0.1:15672/api/overview
 ```
 
-Ví dụ giả định request được chạy ở chính namespace có thể truy cập `127.0.0.1:15672`. Nếu chạy từ máy khác, phải dùng đúng hostname/network path của broker hoặc proxy được phép. `.netrc` phải được cấp quyền chặt chẽ, chứa thông tin xác thực theo cơ chế của `curl` và không được commit. Một endpoint trả 401/403 nghĩa là phải kiểm tra authentication/authorization, **không nên tự động tắt bảo mật** để test “thành công”.
+This example assumes the request runs in a network namespace able to reach `127.0.0.1:15672`. From another host, use the broker's real hostname/network path or authorized proxy. `.netrc` must have strict permissions, contain curl-format credentials, and never be committed. An endpoint returning 401/403 means checking authentication/authorization—**never disable security** just to make a test "pass."
 
-Trình tự kết luận nên là:
+Your verification chain should be:
 
-1. `rabbitmq-plugins list` cho thấy plugin enabled **và running**.
-2. `rabbitmq-diagnostics listeners` cho thấy Management HTTP listener đúng port/bind address.
-3. Từ vị trí client, kết nối HTTP/TLS thực sự đến được endpoint.
-4. API phản hồi thành công khi dùng tài khoản được cấp đúng quyền, và xác nhận đang gọi **đúng broker/node**.
+1. `rabbitmq-plugins list` shows the plugin enabled **and running**.
+2. `rabbitmq-diagnostics listeners` shows the Management HTTP listener on the expected port/bind address.
+3. From the client location, HTTP/TLS connectivity actually reaches the endpoint.
+4. The API responds cleanly with an appropriately authorized account, confirmed to hit the **intended broker/node**.
 
-Nếu chỉ đi tới bước 1, chưa có đủ bằng chứng rằng UI/API sẵn sàng phục vụ ứng dụng vận hành.
+Stopping at step 1 does not prove the UI/API is ready to serve operational tools.
 
-## 6. Enable online, enable offline và file `enabled_plugins`
+## 6. Online Enable, Offline Enable, and the `enabled_plugins` File
 
-RabbitMQ lưu danh sách plugin được bật theo cơ chế startup/configuration (thường trong file `enabled_plugins`). Cần phân biệt thay đổi file cấu hình enable với trạng thái **runtime**.
+RabbitMQ persists enabled plugin lists via its startup/configuration mechanism (typically in the `enabled_plugins` file). Distinguish changing the enable configuration file from **runtime** state.
 
-| Thao tác | Ý nghĩa | Sau thao tác cần làm gì? |
+| Command | Meaning | What to Do Afterward? |
 | --- | --- | --- |
-| `rabbitmq-plugins enable rabbitmq_management` | Cố bật plugin theo chế độ mặc định của CLI/phiên bản, có thể yêu cầu trao đổi với node. | Xem kết quả lệnh, kiểm tra running, listener, API. |
-| `rabbitmq-plugins enable --offline rabbitmq_management` | Cập nhật danh sách plugin cho lần node khởi động phù hợp; không cần plugin chạy ngay. | Khởi động/restart node theo kế hoạch, rồi xác minh runtime. |
-| `rabbitmq-plugins disable rabbitmq_management` | Tắt plugin và có thể ngừng các endpoint/chức năng liên quan. | Đánh giá người dùng đang phụ thuộc, kiểm tra plugin và listener sau thay đổi. |
-| `rabbitmq-plugins list -e` | Liệt kê các plugin được enable theo trạng thái CLI/nguồn cấu hình. | Đối chiếu running và kiểm thử functionality. |
+| `rabbitmq-plugins enable rabbitmq_management` | Attempts to enable the plugin via CLI/version default, which may talk to the running node. | Check command output, verify running, listener, and API. |
+| `rabbitmq-plugins enable --offline rabbitmq_management` | Updates the plugin list for the next appropriate node boot; does not require the plugin to run immediately. | Start/restart the node as planned, then verify runtime. |
+| `rabbitmq-plugins disable rabbitmq_management` | Disables the plugin and may stop associated endpoints/features. | Assess dependent users; re-check plugins and listeners afterward. |
+| `rabbitmq-plugins list -e` | Lists enabled plugins per CLI/config source state. | Verify runtime state and test functionality. |
 
-Không sửa file `enabled_plugins` bằng tay trên node production đang hoạt động chỉ để “tắt nhanh”. CLI, image build hoặc operator nên là nguồn thay đổi được kiểm soát; file viết thủ công phải đúng cú pháp Erlang và tương thích với đường startup. Một lệnh `--offline` thành công **không chứng minh** node đang chạy đã áp dụng thay đổi. Nếu node đang hoạt động, online/offline còn có thể đưa tới khác biệt giữa cấu hình trên đĩa và thực tế cho đến khi restart.
+Never hand-edit `enabled_plugins` on a live production node as a "quick disable." CLI, image builds, or operators should govern changes; hand-edited files require exact Erlang syntax and matching startup paths. A successful `--offline` command **does not prove** the running node picked up the change. On a live node, mixing online/offline edits can leave disk config out of sync with runtime until restart.
 
-### Tại sao cần chú ý đường dẫn?
+### Why Do Paths Matter?
 
-Vị trí file `enabled_plugins` và thư mục cài plugin phụ thuộc hệ điều hành, package, Docker image và biến môi trường. Ví dụ, CLI chạy ở host hoặc sidecar nhưng chỉnh một file khác với file node thực sự đọc sẽ khiến kết quả sau restart không như dự kiến. Hãy dùng lệnh/diagnostics và cấu hình startup của **chính môi trường triển khai** để xác định đường dẫn; không suy ra từ vị trí trên máy phát triển.
+The location of `enabled_plugins` and the plugin directory varies by OS, package, Docker image, and environment variables. Running CLI from the host or a sidecar that modifies a different file than the one the node actually reads causes surprises after restart. Use diagnostics and startup config from the **exact deployment environment** to confirm paths rather than guessing from a local dev machine.
 
-## 7. Ví dụ thứ hai: bật và xác minh `rabbitmq_prometheus`
+## 7. Second Example: Enabling and Verifying `rabbitmq_prometheus`
 
-Prometheus plugin là một ví dụ rõ ràng cho sự khác biệt giữa “plugin running” và “hệ thống monitoring đã có dữ liệu”.
+The Prometheus plugin clearly illustrates the gap between "plugin running" and "monitoring system receiving data."
 
-### 7.1. Bật trong broker test
+### 7.1. Enable on a Test Broker
 
 ```bash
 rabbitmq-plugins enable rabbitmq_prometheus
@@ -187,37 +187,37 @@ rabbitmq-plugins list
 rabbitmq-diagnostics listeners
 ```
 
-Plugin Prometheus thường xuất metrics trên HTTP listener mặc định ở cổng `15692` khi chưa đổi cấu hình. Nhưng con số này phải được xác minh bằng `listeners` và cấu hình thực tế; không giả định một plugin đã bật thì ngay lập tức cổng được mở qua firewall/Kubernetes Service.
+The Prometheus plugin typically exposes metrics on HTTP port `15692` unless reconfigured. Always confirm the exact port via `listeners` and active config; never assume enabling a plugin opens ports through firewalls or Kubernetes Services automatically.
 
-### 7.2. Thử metrics endpoint từ vị trí scrape
+### 7.2. Probe the Metrics Endpoint from the Scrape Location
 
 ```bash
-# Thử trong môi trường test từ mạng có quyền truy cập listener.
+# Test in a non-prod environment from a network permitted to reach the listener.
 curl --fail --silent --show-error \
   http://127.0.0.1:15692/metrics
 ```
 
-Đáp án đúng không chỉ là “curl exit code bằng 0”; bạn cần thấy dữ liệu metrics hợp lệ, chẳng hạn các dòng metric có định dạng Prometheus và nhãn phù hợp với node được giám sát. Có thể dùng pipeline lọc output khi thực hành, nhưng đừng in toàn bộ metrics production vào ticket vì nhãn/tên có thể để lộ thông tin hệ thống.
+Success is not merely "curl exit code 0"; verify valid Prometheus-formatted metric lines and labels matching the monitored node. You may filter output during hands-on work, yet never paste raw production metrics into tickets because labels/names can expose internal details.
 
-**Cẩn trọng bảo mật:** metrics endpoint có thể được cung cấp **không yêu cầu authentication ở cấu hình mặc định thông dụng**, tùy phiên bản/cách triển khai. Không expose cổng này công khai. Giới hạn nguồn scrape bằng firewall, Kubernetes NetworkPolicy/Service/Ingress và tầng xác thực bổ sung nếu kiến trúc yêu cầu.
+**Security caution:** the metrics endpoint may be served **without authentication in common default configs**, depending on version/deployment. Never expose this port publicly. Restrict scrape sources with firewalls, Kubernetes NetworkPolicy/Service/Ingress, and an authentication layer if required by architecture.
 
-### 7.3. Plugin running chưa đồng nghĩa Prometheus đang scrape
+### 7.3. Plugin Running Does Not Mean Prometheus Is Scraping
 
-Để khẳng định monitoring hoạt động, cần kiểm tra thêm:
+To confirm monitoring works, verify further:
 
-1. Prometheus target trỏ tới đúng node và endpoint `/metrics`.
-2. Kết nối mạng từ **Prometheus server** tới broker được phép; port/TLS/path đúng.
-3. Trạng thái scrape là thành công, không có lỗi 404/timeout/TLS.
-4. Nhãn và metrics mà dashboard/rule mong đợi thực sự xuất hiện.
-5. Trong cluster, cần biết collection strategy đang scrape từng node hay đang dựa trên aggregate metrics, tránh bỏ sót node.
+1. Prometheus target points to the exact node and `/metrics` endpoint.
+2. Network path from the **Prometheus server** to the broker is permitted; port/TLS/path match.
+3. Scrape status is healthy with no 404/timeout/TLS errors.
+4. Expected labels and metric names for dashboards/alert rules actually appear.
+5. In clusters, verify whether the collection strategy scrapes every node or aggregates, ensuring no node is missed.
 
-Một dashboard trống có thể do query sai, target không được scrape hoặc metric name thay đổi theo phiên bản, dù `rabbitmq_prometheus` vẫn chạy bình thường trên một node.
+An empty dashboard can result from wrong queries, unscraped targets, or version changes in metric names even while `rabbitmq_prometheus` runs normally on a node.
 
-## 8. Stream, Shovel và Federation: kiểm tra cả cấu hình vận hành
+## 8. Stream, Shovel, and Federation: Checking Operational Configuration Too
 
-### 8.1. Plugin Stream
+### 8.1. Stream Plugin
 
-Nếu hệ thống sử dụng **RabbitMQ Stream Protocol** qua client hỗ trợ, ví dụ Java Stream client, cần kiểm tra plugin và listener giao thức Stream phù hợp:
+If your system uses the **RabbitMQ Stream Protocol** via a supporting client such as the Java Stream client, verify the plugin and Stream protocol listener:
 
 ```bash
 rabbitmq-plugins enable rabbitmq_stream
@@ -225,118 +225,118 @@ rabbitmq-plugins list -e
 rabbitmq-diagnostics listeners
 ```
 
-Cổng TCP thường thấy cho Stream Protocol là `5552` ở cấu hình mặc định thông dụng, nhưng nó có thể đổi hoặc dùng TLS/listener khác tùy phiên bản/config. **Không dùng HTTP Management port** hoặc AMQP port `5672` như thể chúng đều nói cùng một giao thức.
+The typical default TCP port for Stream Protocol is `5552`, though it can be changed or wrapped in TLS depending on version/config. **Never treat the HTTP Management port** or AMQP port `5672` as speaking the same protocol.
 
-Để chứng minh Stream hoạt động, thực hiện một lượt kết nối **bằng Stream client đúng protocol** và kiểm tra thao tác tạo/sử dụng stream trong vhost được cấp quyền. Một phép TCP connect thành công đến `5552` chỉ chứng minh cổng mở; nó chưa kiểm chứng protocol handshake, user permission hay topology phù hợp.
+To prove Streams work, connect **using a Stream client over the right protocol** and test creating/using a stream in an authorized vhost. A bare TCP connect to `5552` proves only that the port is open; it does not verify protocol handshake, user permissions, or topology.
 
-Plugin `rabbitmq_stream` và **kiểu queue stream** là hai khái niệm liên quan nhưng cần đối chiếu năng lực cụ thể của phiên bản RabbitMQ/AMQP client. Đừng dùng một flag “plugin enabled” làm bằng chứng mọi API/queue type đều sẵn sàng cho một thư viện Java cụ thể.
+The `rabbitmq_stream` plugin and the **stream queue type** are related concepts whose exact capabilities depend on RabbitMQ and AMQP client versions. Never treat a "plugin enabled" flag as proof every API/queue feature works in a given Java library.
 
 ### 8.2. Shovel
 
-`rabbitmq_shovel` hỗ trợ các định nghĩa chuyển message giữa các endpoint. Có thể bật plugin trong môi trường thử nghiệm:
+`rabbitmq_shovel` supports definitions that transfer messages between endpoints. Enable it in a test environment:
 
 ```bash
 rabbitmq-plugins enable rabbitmq_shovel
 rabbitmq-plugins list -e
 ```
 
-Sau đó cần tạo định nghĩa Shovel bằng cơ chế được phiên bản hỗ trợ (runtime parameter, definitions hoặc cấu hình phù hợp), chứ không mặc định “enable là message tự đi từ broker A tới broker B”. Kiểm tra trạng thái worker Shovel, quyền truy cập source/destination, topology và một message test có ID riêng ở đích.
+Next, create Shovel definitions via your version's supported mechanism (runtime parameters, definitions, or config)—never assume "enabling automatically moves messages from broker A to broker B." Inspect Shovel worker status, source/destination permissions, topology, and a test message with a unique ID at the destination.
 
-Nếu cần quản lý qua Management UI/API, hãy xem xét `rabbitmq_shovel_management` cùng `rabbitmq_management` theo compatibility của phiên bản đang chạy. Bật một plugin quản trị **không thay thế** plugin nghiệp vụ hoặc định nghĩa chuyển message.
+For Management UI/API visibility, consider `rabbitmq_shovel_management` alongside `rabbitmq_management` per version compatibility. Enabling a management UI plugin **does not replace** the core functional plugin or the transfer definitions.
 
 ### 8.3. Federation
 
-`rabbitmq_federation` cung cấp khả năng liên kết message flows giữa các broker. Để kiểm tra tính năng thực sự hoạt động cần:
+`rabbitmq_federation` links message flows across brokers. Confirming the feature actually works requires:
 
-- Plugin và dependencies chạy trên đúng node/broker được giao quản lý.
-- Upstream definitions và policy/link phù hợp với vhost, exchange/queue và routing mong muốn.
-- Credentials, TLS và mạng giữa các broker hợp lệ.
-- Link có trạng thái kết nối mong đợi và một message thử đến đúng nơi.
+- Plugin and dependencies running on the designated broker/nodes.
+- Upstream definitions and policies/links matching the desired vhost, exchanges/queues, and routing.
+- Valid credentials, TLS, and network reachability between brokers.
+- Links showing expected connected state and a test message arriving at the target.
 
-`rabbitmq_federation_management` chỉ giúp quan sát/quản trị qua UI/API trong triển khai hỗ trợ; không tự tạo upstream và không tự giải quyết lỗi DNS, TLS hoặc quyền truy cập.
+`rabbitmq_federation_management` only exposes inspection/management in UI/API where supported; it neither creates upstreams nor fixes DNS, TLS, or permission errors.
 
-## 9. Cài plugin có sẵn khác với plugin bên thứ ba
+## 9. Bundled Plugins vs. Third-Party Plugins
 
-Nhiều plugin RabbitMQ được đóng gói sẵn cùng bản phân phối nên `rabbitmq-plugins enable <tên>` có thể đủ để bắt đầu. Một plugin bên thứ ba thường đòi hỏi nhiều bước hơn:
+Many RabbitMQ plugins ship inside the standard distribution, so `rabbitmq-plugins enable <name>` suffices to start. Third-party plugins usually demand more steps:
 
-1. Chọn **bản phát hành plugin** tương thích chính xác với RabbitMQ, Erlang/OTP và plugin dependencies.
-2. Xác minh nguồn tải, chữ ký/checksum và chính sách cấp phép; tránh tải file plugin không đáng tin.
-3. Đưa gói plugin (thường là file `.ez` theo cơ chế phiên bản) vào thư mục plugin mà node sẽ quét.
-4. Bảo đảm RabbitMQ process có quyền đọc gói; tránh quyền ghi rộng rãi cho service user.
-5. Bật plugin bằng CLI hoặc cơ chế build/deployment được phê duyệt.
-6. Xác nhận plugin running, feature endpoint/behavior phù hợp và khả năng rollback.
+1. Select a **plugin release** matching your exact RabbitMQ, Erlang/OTP, and dependency versions.
+2. Verify download source, signatures/checksums, and licensing policy; avoid untrusted plugin binaries.
+3. Place the plugin package (commonly an `.ez` archive depending on packaging) into the node's scanned plugins directory.
+4. Ensure the RabbitMQ process has read permissions while denying broad write permissions to the service user.
+5. Enable the plugin via CLI or your approved build/deployment pipeline.
+6. Confirm the plugin runs, feature endpoints/behaviors work, and rollback is feasible.
 
-Trong hệ thống sản xuất, không tải plugin mới “nóng” vào từng node thủ công mà không kiểm soát version. Việc plugin thiếu trên một node khi startup có thể làm khác biệt trạng thái giữa các node hoặc gây lỗi khởi động, còn plugin bị loại bỏ trong lần upgrade RabbitMQ có thể làm definitions phụ thuộc plugin không hoạt động.
+In production, never manually hot-drop new plugins onto individual nodes without version control. Missing a plugin on one node at startup causes node divergence or boot failures, while plugins dropped during a RabbitMQ upgrade can break definitions relying on them.
 
-**Ví dụ plugin community:** một số cơ chế delayed messaging từng được cung cấp qua plugin bên thứ ba như delayed message exchange. Khả năng hỗ trợ, phiên bản tương thích và chiến lược retry/delay thay đổi theo thời gian. Trước khi chọn cho hệ thống trọng yếu, cần đối chiếu tài liệu và lifecycle bảo trì của **phiên bản cụ thể**, không giả định plugin community được bảo đảm hoặc cài sẵn trên mọi bản RabbitMQ.
+**Community plugin example:** some delayed messaging mechanisms historically relied on third-party plugins such as delayed message exchange. Supportability, compatible versions, and retry/delay strategies evolve over time. Before adopting one for critical systems, verify documentation and maintenance lifecycle for your **exact version**, rather than assuming community plugins are guaranteed or preinstalled everywhere.
 
-## 10. Docker: bật plugin bằng cấu hình bất biến
+## 10. Docker: Enabling Plugins via Immutable Configuration
 
-Trong container, một cách thuận tiện để tránh thao tác thủ công sau khi startup là đóng gói danh sách plugin vào image được kiểm soát.
+In containers, a clean way to avoid manual post-startup commands is baking enabled plugins into a controlled image.
 
-Ví dụ `Dockerfile` cho **môi trường thử nghiệm**:
+Illustrative `Dockerfile` for a **test environment**:
 
 ```dockerfile
-# Tag chỉ là ví dụ; pin theo version/digest đã được đội vận hành duyệt.
+# Tag is illustrative; pin exact version/digest approved by operations.
 FROM rabbitmq:4.1-management
 
-# Thay đổi danh sách plugin trong image cho lần node khởi động.
+# Update the plugin list inside the image for when the node boots.
 RUN rabbitmq-plugins enable --offline rabbitmq_prometheus
 ```
 
-Tại thời điểm build, `--offline` cập nhật cấu hình plugin cho node khi container chạy sau này, **không có nghĩa** trong lúc build đã có Prometheus listener đang chạy. Sau khi deploy, vẫn phải xác minh theo từng tầng: `rabbitmq-plugins list` → `rabbitmq-diagnostics listeners` → scrape từ vị trí thực của Prometheus.
+At build time, `--offline` updates the plugin list for future container startup—it **does not mean** a Prometheus listener runs during image build. After deploying, still verify layer by layer: `rabbitmq-plugins list` → `rabbitmq-diagnostics listeners` → scrape from Prometheus's real network location.
 
-### Lưu ý khi deploy container
+### Container Deployment Notes
 
-- File `enabled_plugins` có thể được cung cấp qua image, mount hoặc cơ chế operator; kiểm tra có bị volume/config khác ghi đè không.
-- Plugin code/package phải hiện diện bên trong image; chỉ copy danh sách enabled không tạo ra binary plugin bị thiếu.
-- Expose container port không đồng nghĩa port được publish ra host hoặc có Kubernetes Service route.
-- Không thêm `rabbitmq_prometheus` vào image để rồi vô tình mở metrics endpoint ra internet.
-- Khi thay image/RabbitMQ version, cần kiểm tra lại plugin compatibility và cách lưu trữ state của node.
-- Restart container phải bảo toàn dữ liệu bằng volume/StatefulSet phù hợp; không xóa volume để “sửa plugin không chạy”.
+- `enabled_plugins` can come from the image, a mount, or an operator; check whether another volume/config overwrites it.
+- Plugin code/packages must exist inside the image; copying only an `enabled_plugins` list does not supply missing plugin binaries.
+- Exposing a container port does not publish it to the host or route it via a Kubernetes Service.
+- Do not add `rabbitmq_prometheus` to an image and accidentally expose `/metrics` to the internet.
+- When upgrading images/RabbitMQ versions, re-check plugin compatibility and node state persistence.
+- Container restarts must preserve data via appropriate volumes/StatefulSets; never delete volumes to "fix a plugin not running."
 
 ### Kubernetes / RabbitMQ Cluster Operator
 
-Trong Kubernetes, nên khai báo plugin qua **cơ chế cấu hình được operator/Helm chart của hệ thống hỗ trợ**, thay vì `kubectl exec` vào một pod rồi sửa bằng tay. API/schema khai báo plugin có thể khác giữa các phiên bản operator; hãy kiểm tra CRD hoặc cấu hình chart được tổ chức triển khai.
+In Kubernetes, declare plugins via the **operator/Helm chart configuration mechanism**, rather than `kubectl exec` into a pod to edit manually. Plugin declaration APIs/schemas vary across operator releases; check CRDs or chart values used in your deployment.
 
-Sau rollout, kiểm tra từng pod/node:
+After rollout, check each pod/node:
 
-1. Image và file enable/config thực tế đúng với desired state.
-2. Plugin chạy trên đúng pod; dependencies không báo lỗi.
-3. Pod/Service expose port phù hợp, NetworkPolicy/Ingress cho phép nguồn client hợp lệ.
-4. API/metrics/protocol hoạt động từ bên ngoài pod theo đường network thực tế.
-5. StatefulSet/Operator rollout không làm mất quorum, dữ liệu hoặc khả năng phục vụ ngoài mức cho phép.
+1. Running image and actual enable/config files match desired state.
+2. Plugins run on the intended pods with no dependency errors.
+3. Pods/Services expose right ports, and NetworkPolicies/Ingress permit authorized client sources.
+4. APIs/metrics/protocols work from outside the pod over the real network path.
+5. StatefulSet/Operator rollouts preserve quorum, data, and availability within bounds.
 
-Đừng xem “Pod Ready” là bằng chứng rằng mọi plugin chạy đúng: readiness check có thể chỉ đo một tín hiệu khác, chẳng hạn broker process hoặc AMQP listener.
+Never treat "Pod Ready" as proof every plugin works: readiness probes may check only a different signal, such as the broker process or AMQP listener.
 
-## 11. Cluster: trạng thái plugin có thể khác nhau giữa các node
+## 11. Clusters: Plugin State Can Differ Across Nodes
 
-RabbitMQ cluster có nhiều Erlang node. Quản lý plugin thường diễn ra trong **phạm vi node**, trong khi một số metadata, topology và feature flags có quy tắc phối hợp cluster khác. Do đó cần phân biệt:
+A RabbitMQ cluster comprises multiple Erlang nodes. Plugin management is largely **per-node**, whereas certain metadata, topology, and feature flags follow cluster coordination rules. Distinguish accordingly:
 
-| Đối tượng | Phạm vi cần nghĩ tới | Hệ quả |
+| Subject | Scope to Consider | Consequence |
 | --- | --- | --- |
-| Package plugin có mặt trên disk | Theo image/node. | Một node thiếu package có thể không chạy được plugin dù cấu hình enabled. |
-| Enabled/running plugin | Theo node và cách triển khai. | Enable ở node A không chứng minh B/C đang chạy cùng plugin. |
-| HTTP/metrics/Stream listener | Theo node/network endpoint. | Load balancer có thể route tới node chưa có tính năng. |
-| Cluster feature flags | Theo cơ chế cluster/upgrade của RabbitMQ. | Không dùng lệnh enable plugin để thay việc kiểm tra feature flags. |
-| Policy/topology | Có thể áp dụng trên metadata/vhost theo cluster. | Không bảo đảm tất cả listener plugin giống nhau. |
+| Plugin package on disk | Per image/node. | A node missing the package cannot run the plugin even if marked enabled. |
+| Enabled/running plugin | Per node and deployment method. | Enabling on node A does not prove B/C run the same plugin. |
+| HTTP/metrics/Stream listeners | Per node/network endpoint. | A load balancer may route to a node lacking the feature. |
+| Cluster feature flags | Cluster/upgrade mechanism in RabbitMQ. | Enabling plugins does not replace checking feature flags. |
+| Policies/topology | Applied on vhost/metadata across cluster. | Does not guarantee all plugin listeners match across nodes. |
 
-### Cách kiểm chứng khi có nhiều node
+### How to Verify Across Multiple Nodes
 
-1. Liệt kê node của cluster từ công cụ quản trị phù hợp, không chỉ nhìn một Management UI.
-2. Trên từng node được triển khai plugin, đối chiếu `rabbitmq-plugins list` và trạng thái running.
-3. Kiểm tra listener trực tiếp của từng node: management, metrics, Stream hoặc protocol được dùng.
-4. Từ vị trí client, kiểm tra từng endpoint và qua load balancer nếu có; bảo đảm traffic không chuyển sang node thiếu plugin.
-5. Thử end-to-end một chức năng thuộc plugin và xem metric/log/trạng thái đúng cluster/node.
+1. List cluster nodes using proper admin tools rather than viewing a single Management UI.
+2. On every node hosting the plugin, check `rabbitmq-plugins list` and running status.
+3. Check each node's listeners directly: management, metrics, Stream, or target protocol.
+4. From client locations, test individual endpoints and through any load balancer to ensure traffic never hits a node missing the plugin.
+5. Run an end-to-end functional check and inspect metrics/logs/status for the exact cluster/node.
 
-Nếu plugin phục vụ luồng message quan trọng, đừng nâng cấp/thay đổi toàn bộ cluster đồng thời. Cần kế hoạch rolling rollout, health check theo chức năng, sự tương thích giữa các version và phương án quay lại khi gặp lỗi.
+If a plugin serves critical traffic, never upgrade/change the whole cluster at once. Plan rolling rollouts, functional health checks, cross-version compatibility, and rollback procedures.
 
-## 12. Java/Spring AMQP kết nối thành công không chứng minh plugin đã hoạt động
+## 12. Java/Spring AMQP Connecting Successfully Does Not Prove Plugins Work
 
-Một ứng dụng Spring Boot có thể kết nối thành công với RabbitMQ qua AMQP:
+A Spring Boot application can connect to RabbitMQ via AMQP cleanly:
 
 ```yaml
-# application.yml phía Java, không phải broker config.
+# Client-side application.yml, NOT broker config.
 spring:
   rabbitmq:
     host: rabbitmq
@@ -344,19 +344,19 @@ spring:
     virtual-host: /
 ```
 
-Thiết lập này chỉ cấu hình **AMQP client**. Nó không bật `rabbitmq_management`, `rabbitmq_prometheus` hoặc `rabbitmq_stream` trên broker. AMQP listener có thể vẫn hoạt động khi HTTP Management listener hoàn toàn không được enable.
+This configures only the **AMQP client**. It does not enable `rabbitmq_management`, `rabbitmq_prometheus`, or `rabbitmq_stream` on the broker. The AMQP listener can work normally even while the HTTP Management listener is completely disabled.
 
-| Cần kiểm tra | Phép thử có ý nghĩa | Bằng chứng thu được |
+| What to Verify | Meaningful Test | Evidence Obtained |
 | --- | --- | --- |
-| Java Client/Spring AMQP | Thử kết nối AMQP, publish/consume message có ID riêng. | Giao thức AMQP, authentication và routing của ứng dụng hoạt động. |
-| Management | Gọi HTTP API `/api/overview` với credential/permission hợp lệ. | Endpoint quản trị có thể phục vụ yêu cầu được ủy quyền. |
-| Prometheus | Scrape `/metrics` từ đúng mạng của Prometheus. | Metrics có thể thu thập và target healthy. |
-| Stream | Kết nối bằng native Stream client đến đúng listener. | Handshake/giao thức và thao tác stream được phép. |
-| Shovel/Federation | Quan sát link/worker và gửi thử một message tới đích. | Chức năng tích hợp đang chạy, không chỉ plugin loaded. |
+| Java Client/Spring AMQP | Connect via AMQP, publish/consume message with unique ID. | Application AMQP protocol, auth, and routing work. |
+| Management | Call HTTP API `/api/overview` with valid credentials/permissions. | Admin endpoint serves authorized requests. |
+| Prometheus | Scrape `/metrics` from Prometheus's real network. | Metrics are collectible and target is healthy. |
+| Stream | Connect with native Stream client to the Stream listener. | Protocol handshake and authorized stream operations succeed. |
+| Shovel/Federation | Check link/worker state and send a test message to destination. | Integration feature is active, not just plugin loaded. |
 
-Một health check AMQP không nên được dùng như “Management plugin health check”. Ngược lại, UI Management hiển thị dashboard không có nghĩa publisher/consumer xử lý đúng exchange, queue, binding, routing key hoặc acknowledgement.
+An AMQP health check must never substitute for a "Management plugin health check." Conversely, the Management UI loading a dashboard does not mean publishers/consumers handle exchanges, queues, bindings, routing keys, or acknowledgements properly.
 
-### Quy trình kiểm chứng từ đầu đến cuối
+### End-to-End Verification Flow
 
 ```mermaid
 sequenceDiagram
@@ -369,27 +369,27 @@ sequenceDiagram
     CLI-->>O: Plugin runtime state
     O->>B: diagnostics listeners
     B-->>O: Bind address / port
-    O->>NET: Kết nối từ vị trí client
+    O->>NET: Connect from client location
     NET-->>O: Reachability / TLS outcome
-    O->>CLIENT: Thử API / metrics / protocol
-    CLIENT-->>O: Kết quả chức năng thực tế
+    O->>CLIENT: Test API / metrics / protocol
+    CLIENT-->>O: Actual functional result
 ```
 
-Tên health test nên nói rõ **khả năng**: “Management API trả kết quả từ node A” hoặc “Prometheus scrape target B”, thay vì chỉ “plugin có mặt”.
+Health test names should state the **capability**: "Management API responds from node A" or "Prometheus scrapes target B," rather than just "plugin present."
 
-## 13. Disable plugin, rollback và đánh giá phụ thuộc
+## 13. Disabling Plugins, Rollback, and Dependency Assessment
 
-Tắt plugin có thể làm mất endpoint HTTP, metrics, liên kết broker hoặc giao thức mà client đang dùng. Với plugin phục vụ production, disable là **một thay đổi hạ tầng**, không phải thao tác vô hại.
+Disabling a plugin can remove HTTP endpoints, metrics, broker links, or protocols that clients rely on. On production brokers, disabling is an **infrastructure change**, not a harmless toggle.
 
-### Trình tự an toàn
+### Safe Sequence
 
-1. Xác định service, monitoring, API client và các plugin phụ thuộc đang dùng nó.
-2. Ghi lại trạng thái trước thay đổi: enabled/running, version, listeners, config, metrics, dependency.
-3. Thiết kế đường truy cập/giám sát thay thế, ngưỡng cảnh báo và rollback.
-4. Thử trong môi trường độc lập, ghi nhận tác động tới endpoint và dữ liệu.
-5. Áp dụng production theo rolling plan đã duyệt, theo dõi từng node và client.
+1. Identify all services, monitoring, API clients, and dependent plugins relying on it.
+2. Record pre-change state: enabled/running, version, listeners, config, metrics, dependencies.
+3. Prepare replacement access/monitoring paths, alert thresholds, and rollback.
+4. Test in an isolated environment, recording impact on endpoints and data.
+5. Apply in production following an approved rolling plan, monitoring each node and client.
 
-Chỉ thực hành lệnh dưới đây trên broker test:
+Run the command below only on a test broker:
 
 ```bash
 rabbitmq-plugins disable rabbitmq_management
@@ -397,94 +397,94 @@ rabbitmq-plugins list
 rabbitmq-diagnostics listeners
 ```
 
-Một thao tác disable có thể ảnh hưởng đến các dependency theo cơ chế plugin của phiên bản đang chạy. **Không tắt plugin Management nếu đó là đường quản trị/giám sát duy nhất** khi chưa có phương án thay thế.
+A disable operation can affect dependencies depending on your version's plugin mechanics. **Never disable the Management plugin if it is your sole admin/monitoring channel** without an alternative in place.
 
-Khi rollback bằng `enable`, vẫn cần xác minh lại package, config, listener, port, TLS, quyền và traffic thực tế. Nếu plugin có state/definition riêng như Shovel/Federation, chức năng có thể chưa phục hồi chỉ bằng thao tác enable.
+When rolling back via `enable`, still re-verify packages, config, listeners, ports, TLS, permissions, and live traffic. If a plugin holds separate state/definitions like Shovel/Federation, enabling alone may not restore full operation.
 
-## 14. Bảo mật và rủi ro supply chain của plugin
+## 14. Security and Plugin Supply Chain Risks
 
-Mỗi plugin có thể bổ sung port/protocol/API, thành phần chạy trong Erlang VM hoặc tích hợp tới một service bên ngoài. Những nguyên tắc quan trọng:
+Every plugin can add ports, protocols, APIs, Erlang VM code, or external integrations. Key principles:
 
-- **Ít plugin nhất cần thiết:** chỉ enable tính năng có mục đích rõ và người sở hữu vận hành.
-- **Giới hạn network:** Management API, Prometheus metrics, Stream listeners chỉ mở tới client được phép; không tự expose ra internet.
-- **Authentication/authorization:** user/tag và vhost permissions theo vai trò; không cấp quyền administrator cho ứng dụng chỉ publish/consume.
-- **TLS:** kiểm tra certificate chain, hostname và version protocol; không tắt xác minh TLS chỉ để kiểm thử qua lỗi.
-- **Quản lý secret:** dùng secret manager/RBAC/file permission, không hardcode cookie/password/token trong Git, image hoặc log.
-- **Plugin bên thứ ba:** xác minh nguồn, checksum/chữ ký nếu có, tương thích RabbitMQ/Erlang và lịch bảo trì.
-- **Giám sát:** theo dõi plugin startup failure, link disconnection, listener availability, HTTP errors, scrape failures và ảnh hưởng tải.
+- **Minimal plugin footprint:** enable only features with a clear purpose and operational owner.
+- **Network restriction:** open Management API, Prometheus metrics, and Stream listeners only to authorized clients; never expose blindly to the internet.
+- **Authentication/authorization:** scope users/tags and vhost permissions by role; never grant `administrator` to apps that only publish/consume.
+- **TLS:** validate certificate chains, hostnames, and protocol versions; never disable TLS verification just to bypass test errors.
+- **Secret management:** use secret managers/RBAC/file permissions; never hard-code cookies/passwords/tokens in Git, images, or logs.
+- **Third-party plugins:** verify provenance, checksums/signatures if provided, RabbitMQ/Erlang compatibility, and maintenance schedule.
+- **Monitoring:** track plugin startup failures, link disconnections, listener availability, HTTP errors, scrape failures, and load impact.
 
-Prometheus endpoint có thể được cung cấp **không yêu cầu authentication trong cấu hình phổ biến**; điều đó không có nghĩa nó an toàn để mở công khai. NetworkPolicy/firewall và kiểm soát đường scrape là yêu cầu thực tế.
+The Prometheus endpoint may be served **without authentication in common configs**; that does not mean it is safe to expose publicly. NetworkPolicies/firewalls and scrape-path controls are real requirements.
 
-## 15. Chẩn đoán tình trạng “đã enable nhưng không dùng được”
+## 15. Diagnosing "Enabled Yet Unusable"
 
-| Triệu chứng | Khả năng thường gặp | Cách xử lý |
+| Symptom | Common Causes | Resolution |
 | --- | --- | --- |
-| Plugin có tên trong `list` nhưng không hoạt động | Chỉ installed, chưa enabled. | Xem `list -e`, `list -E`, runtime state. |
-| `list -e` có plugin nhưng không thấy running | Offline enable chưa restart; startup lỗi; version incompatibility. | Xem logs, node status và startup plan. |
-| CLI không tìm thấy plugin | Package chưa có trong image hoặc sai plugin path/tên. | Kiểm tra bản phân phối, nguồn gói và dependency. |
-| Enable báo lỗi liên lạc node | Sai nodename, Erlang cookie, network hoặc node chưa chạy. | Kiểm tra node target, cookie, logs, connectivity. |
-| Management UI timeout | HTTP listener chưa chạy, sai bind IP, port mapping, firewall. | `rabbitmq-diagnostics listeners` và probe từ đúng mạng. |
-| Management API trả `401` | Không xác thực được user. | Kiểm tra secret và authentication, không tắt bảo mật. |
-| Management API trả `403` | User thiếu tag/permission cần thiết. | Điều chỉnh quyền tối thiểu cho endpoint. |
-| Prometheus scrape timeout | Sai port/TLS/path, thiếu Service route hoặc network policy chặn. | Kiểm tra target từ Prometheus, listener, logs. |
-| Prometheus target lên nhưng dashboard trống | Query/metric/label khác mong đợi; bỏ sót node. | Xem output metrics và trạng thái scrape từng target. |
-| Stream client không kết nối | Sai protocol/port, plugin chưa chạy trên node, TLS hoặc vhost quyền. | Dùng Stream client đúng giao thức, xác minh listener. |
-| Shovel enabled nhưng message không qua đích | Chưa có definition, link lỗi, thiếu quyền hoặc routing sai. | Kiểm tra worker/link và message có ID thử. |
-| Federation plugin chạy nhưng không có link | Thiếu upstream/policy hoặc không thể kết nối tới broker khác. | Kiểm tra definitions, DNS, TLS, permissions. |
-| Node A dùng được, node B không | Image/package/config plugin không đồng nhất. | Kiểm tra theo node, không chỉ qua load balancer. |
-| Restart xong plugin “biến mất” | Chỉnh thủ công trong container, file bị operator/image thay thế. | Chuyển desired state sang declarative config. |
-| Node không khởi động sau cài plugin | Plugin version không tương thích, dependency hoặc config sai. | Đọc startup logs, rollback package/config theo kế hoạch. |
+| Plugin listed in `list` but doesn't work | Installed only, not enabled. | Check `list -e`, `list -E`, runtime state. |
+| `list -e` shows plugin, not running | Offline-enabled without restart; startup error; version incompatibility. | Check logs, node status, and startup plan. |
+| CLI cannot find plugin | Package absent from image or wrong plugin path/name. | Check distribution, package source, and dependencies. |
+| Enable fails to contact node | Wrong nodename, Erlang cookie, network, or node down. | Check target node, cookie, logs, connectivity. |
+| Management UI times out | HTTP listener down, wrong bind IP, port mapping, firewall. | `rabbitmq-diagnostics listeners` and probe from client network. |
+| Management API returns `401` | Authentication failure. | Check secret and auth config; do not disable security. |
+| Management API returns `403` | User lacks needed tag/permissions. | Grant minimal required permissions for the endpoint. |
+| Prometheus scrape times out | Wrong port/TLS/path, missing Service route, or network policy block. | Check target from Prometheus, listeners, logs. |
+| Prometheus target up, dashboard empty | Mismatched query/metric/label; missed cluster node. | Inspect raw metrics output and per-target scrape status. |
+| Stream client cannot connect | Wrong protocol/port, plugin not running on node, TLS, or vhost permissions. | Use proper Stream client protocol and verify listeners. |
+| Shovel enabled, messages don't move | Missing definition, broken link, lacking permissions, or bad routing. | Check worker/link state and test message with tracking ID. |
+| Federation plugin running, no links | Missing upstream/policy or unable to reach peer broker. | Check definitions, DNS, TLS, permissions. |
+| Works on node A, fails on node B | Image/package/plugin config inconsistent across nodes. | Check per node, not just behind a load balancer. |
+| Plugin "vanishes" after restart | Edited manually inside container; file replaced by operator/image. | Move desired state into declarative config. |
+| Node fails to boot after installing plugin | Incompatible plugin version, missing dependency, or bad config. | Inspect startup logs; roll back package/config per plan. |
 
-Không dùng một dấu hiệu thay thế cho cả chuỗi: plugin có thể chạy mà client vẫn gặp lỗi quyền/network, hoặc proxy trả HTTP response khi backend plugin bị sự cố.
+Never use one symptom as a shortcut for the whole chain: a plugin can be running while clients hit permission/network failures, or a proxy can reply with HTTP errors while the backend plugin is down.
 
-## 16. Ma trận kiểm thử local/CI
+## 16. Local/CI Test Matrix
 
-Chỉ disable plugin, thay đổi cổng hoặc mô phỏng network failure trên broker test riêng; không phá kết nối của người khác.
+Only disable plugins, change ports, or simulate network failures on your own test broker; never disrupt someone else's connections.
 
-| Ca | Hành động | Kết quả mong đợi |
+| Case | Action | Expected Result |
 | --- | --- | --- |
-| **T1 — Trạng thái plugin** | So `rabbitmq-plugins list`, `list -e` và `list -E`. | Phân biệt installed, enabled trực tiếp/gián tiếp, running. |
-| **T2 — Management** | Bật plugin, xem listeners, gọi API có xác thực. | HTTP API hoạt động từ đúng vị trí client. |
-| **T3 — Offline** | Enable `--offline` rồi khởi động node test. | Không coi thay đổi file là running trước restart. |
-| **T4 — Chặn đường mạng** | Dùng firewall/network policy test. | Plugin running nhưng client không reach; chẩn đoán đúng tầng. |
-| **T5 — Thiếu quyền** | Gọi API bằng tài khoản không phù hợp. | Phân biệt authentication/authorization với plugin disabled. |
-| **T6 — Prometheus** | Scrape `/metrics` từ Prometheus test. | Endpoint hợp lệ, target healthy, metric xuất hiện. |
-| **T7 — Stream** | Kết nối native Stream client. | Handshake và thao tác được cấp quyền thành công. |
-| **T8 — Cluster** | Kiểm tra node A, B, C riêng biệt. | Phát hiện thiếu plugin/listener ở một node. |
-| **T9 — Rollback** | Disable/re-enable plugin thử nghiệm. | Endpoint thay đổi đúng kỳ vọng, dependencies được kiểm tra. |
-| **T10 — Restart** | Khởi động lại image/config đã khai báo plugin. | State vẫn phù hợp với desired state sau restart. |
+| **T1 — Plugin state** | Compare `rabbitmq-plugins list`, `list -e`, and `list -E`. | Distinguish installed, explicitly/implicitly enabled, running. |
+| **T2 — Management** | Enable plugin, inspect listeners, call authenticated API. | HTTP API works from the intended client location. |
+| **T3 — Offline** | Run `enable --offline` then start test node. | Do not treat file edit as running before restart. |
+| **T4 — Network block** | Apply test firewall/network policy. | Plugin runs yet client cannot reach it; diagnose right layer. |
+| **T5 — Missing permissions** | Call API with under-privileged account. | Distinguish authn/authz errors from disabled plugin. |
+| **T6 — Prometheus** | Scrape `/metrics` from test Prometheus. | Valid endpoint, healthy target, expected metrics appear. |
+| **T7 — Stream** | Connect native Stream client. | Handshake and authorized stream operations succeed. |
+| **T8 — Cluster** | Inspect nodes A, B, C individually. | Detect plugin/listener missing on one node. |
+| **T9 — Rollback** | Disable/re-enable test plugin. | Endpoints toggle as expected; dependencies verified. |
+| **T10 — Restart** | Restart image/config declaring plugins. | State stays aligned with desired state across restart. |
 
-### Checklist xác nhận tính năng thực sự được bật
+### Checklist to Confirm a Feature Is Truly Enabled
 
-- [ ] Đã biết tên plugin, RabbitMQ version, node và môi trường cần kiểm tra.
-- [ ] Package plugin có mặt và tương thích với RabbitMQ/Erlang/OTP đang dùng.
-- [ ] Danh sách enabled đúng dự kiến, gồm dependencies cần thiết.
-- [ ] Runtime status cho thấy plugin đang chạy trên node mục tiêu.
-- [ ] Listener/endpoint hoặc plugin worker được khởi động đúng.
-- [ ] Client từ vùng mạng thực có thể truy cập endpoint và TLS handshake hợp lệ.
-- [ ] Xác thực/ủy quyền đúng chính sách, không cấp quyền thừa.
-- [ ] Có một phép thử **end-to-end** chứng minh tính năng thực sự hoạt động.
-- [ ] Các node trong cluster liên quan đều có cấu hình tương thích.
-- [ ] Trạng thái plugin được khai báo trong image/operator/config bền vững, không chỉ sửa thủ công.
-- [ ] Có rollback, log, health metric và cảnh báo khi tính năng mất sẵn sàng.
+- [ ] Identified exact plugin name, RabbitMQ version, node, and target environment.
+- [ ] Plugin package exists and matches the running RabbitMQ/Erlang/OTP versions.
+- [ ] Enabled list matches expectations, including required dependencies.
+- [ ] Runtime status confirms the plugin is running on the target node.
+- [ ] Listener/endpoint or plugin worker started cleanly.
+- [ ] Clients from the real network zone reach the endpoint with valid TLS handshake.
+- [ ] Authentication/authorization adheres to least-privilege policy.
+- [ ] Performed an **end-to-end** test proving the feature genuinely works.
+- [ ] Relevant cluster nodes share compatible configuration.
+- [ ] Plugin state is declared persistently in image/operator/config rather than ad-hoc edits.
+- [ ] Rollback plan, logs, health metrics, and alerts exist for loss of availability.
 
-## 17. Câu hỏi tự kiểm tra
+## 17. Self-Check Questions
 
-1. Vì sao thấy `rabbitmq_management` trong `rabbitmq-plugins list` không đủ chứng minh Management UI đang hoạt động?
-2. `list -e` và `list -E` phân biệt hai nhóm enabled nào?
-3. Nếu `enable --offline` thành công khi node chưa restart, có thể nói plugin đang running không?
-4. `rabbitmq-diagnostics listeners` xác minh điều gì mà `rabbitmq-plugins list -e` không chứng minh?
-5. HTTP `401 Unauthorized` và `403 Forbidden` có phải bằng chứng rằng plugin bị disable không?
-6. Kết nối `RabbitTemplate` qua AMQP thành công có chứng minh Prometheus metrics đã sẵn sàng không?
-7. Làm sao biết Prometheus server thật sự scrape được node sau khi bật `rabbitmq_prometheus`?
-8. Native Stream Protocol có bắt buộc dùng cổng AMQP `5672` không?
-9. Vì sao Shovel plugin enabled chưa đồng nghĩa có message được chuyển giữa hai broker?
-10. Tại sao plugin enabled ở node A không chứng minh cả cluster đã đồng nhất?
-11. Plugin, feature flag và queue policy có giống nhau không?
-12. Khi cập nhật image RabbitMQ, tại sao cần xem compatibility của plugin bên thứ ba?
-13. Tắt Management plugin ở production có thể ảnh hưởng những công cụ/đội vận hành nào?
-14. Trong Kubernetes, vì sao khai báo plugin bằng operator/image tốt hơn chỉnh thủ công trong pod?
+1. Why isn't seeing `rabbitmq_management` in `rabbitmq-plugins list` enough to prove the Management UI works?
+2. Which two enabled groups do `list -e` and `list -E` distinguish?
+3. If `enable --offline` succeeds while the node has not restarted, can you claim the plugin is running?
+4. What does `rabbitmq-diagnostics listeners` prove that `rabbitmq-plugins list -e` does not?
+5. Are HTTP `401 Unauthorized` and `403 Forbidden` evidence that the plugin is disabled?
+6. Does a successful AMQP connection from `RabbitTemplate` prove Prometheus metrics are ready?
+7. How do you confirm Prometheus truly scrapes the node after enabling `rabbitmq_prometheus`?
+8. Does the native Stream Protocol have to use AMQP port `5672`?
+9. Why doesn't enabling the Shovel plugin alone guarantee messages move between two brokers?
+10. Why doesn't a plugin enabled on node A prove the entire cluster is uniform?
+11. Are plugins, feature flags, and queue policies the same thing?
+12. When updating a RabbitMQ image, why must third-party plugin compatibility be checked?
+13. Which tools/operations teams can be disrupted by disabling the Management plugin in production?
+14. In Kubernetes, why is declaring plugins via operator/image better than editing manually inside a pod?
 
-**Bài tập:** trong broker test, bật `rabbitmq_management` và `rabbitmq_prometheus`; lập bảng ba lớp bằng chứng: (1) enabled/running, (2) listeners và network reachability, (3) HTTP API/metrics có kết quả thực. Sau đó cố ý tạo lỗi quyền hoặc giới hạn network **trong môi trường cô lập** để chỉ ra plugin vẫn running dù client không sử dụng được. Ghi node, plugin, version, endpoint, phép thử và nguyên nhân nếu thất bại.
+**Exercise:** on a test broker, enable `rabbitmq_management` and `rabbitmq_prometheus`; document three layers of evidence: (1) enabled/running, (2) listeners and network reachability, and (3) live HTTP API/metrics results. Then intentionally introduce a permission error or network restriction **in an isolated environment** to demonstrate the plugin stays running even though the client cannot use it. Record node, plugin, version, endpoint, test run, and failure cause.
 
-**Tiêu chí hoàn thành:** quản lý được plugin bằng CLI hoặc cấu hình triển khai có kiểm soát, **phân biệt installed–enabled–running–usable**, xác minh được Management, Prometheus, Stream hoặc tính năng tương đương bằng phép thử thực tế, biết phân biệt plugin với feature flags/policies và có phương án bảo mật, rollout, rollback và kiểm tra từng node trong cluster RabbitMQ phục vụ ứng dụng Java/Spring AMQP.
+**Completion criteria:** can manage plugins via CLI or controlled deployment config, **distinguish installed–enabled–running–usable**, verify Management, Prometheus, Stream, or equivalent features via real tests, distinguish plugins from feature flags/policies, and maintain security, rollout, rollback, and per-node verification plans for RabbitMQ clusters serving Java/Spring AMQP apps.

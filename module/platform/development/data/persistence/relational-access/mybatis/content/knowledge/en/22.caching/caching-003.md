@@ -1,12 +1,12 @@
-# Lựa chọn localCacheScope SESSION hoặc STATEMENT
+# Choosing localCacheScope SESSION or STATEMENT
 
-`localCacheScope` xác định khoảng thời gian MyBatis giữ kết quả trong cache cục bộ của một `SqlSession`. Hai giá trị hợp lệ là `SESSION` và `STATEMENT`; giá trị mặc định là `SESSION`.
+`localCacheScope` determines how long MyBatis retains results in the local cache of a `SqlSession`. The two valid values are `SESSION` and `STATEMENT`; the default value is `SESSION`.
 
-Quyết định này ảnh hưởng trực tiếp đến số lần thực thi SQL, thời gian giữ đối tượng trong bộ nhớ và khả năng đọc lại một kết quả đã nhận trước đó. Trong một ứng dụng Java chủ động viết SQL bằng MyBatis, nên chọn phạm vi dựa trên đơn vị công việc thực tế và yêu cầu đọc dữ liệu, thay vì coi một giá trị là tối ưu cho mọi hệ thống.
+This decision directly affects the number of SQL executions, how long objects remain in memory, and the likelihood of re-reading a previously fetched result. In a Java application that actively writes SQL with MyBatis, choose the scope based on the actual unit of work and data-reading requirements, rather than assuming one value is optimal for every system.
 
-## 1. Câu hỏi mà cấu hình này trả lời
+## 1. The Question This Setting Answers
 
-Xét hai lần gọi cùng một statement với cùng tham số trong cùng phiên:
+Consider two calls to the same statement with the same parameters in the same session:
 
 ```java
 try (SqlSession session = sqlSessionFactory.openSession()) {
@@ -17,14 +17,14 @@ try (SqlSession session = sqlSessionFactory.openSession()) {
 }
 ```
 
-Giả sử không bật cache cấp hai, không có interceptor thay đổi hành vi và không có thao tác làm sạch cache xen giữa:
+Assuming no second-level cache is enabled, no interceptor alters behavior, and no cache-clearing operation occurs in between:
 
-- Với `SESSION`, lần đọc thứ hai có thể lấy lại kết quả từ local cache, nên chỉ có một lần chạy `SELECT`.
-- Với `STATEMENT`, cache của lần truy vấn ngoài cùng thứ nhất đã được làm sạch trước khi lời gọi tiếp theo bắt đầu, nên hai lời gọi tạo hai lần chạy `SELECT`.
+- With `SESSION`, the second read can retrieve the result from the local cache, so only one `SELECT` executes.
+- With `STATEMENT`, the cache from the first top-level query has been cleared before the next call begins, so the two calls produce two `SELECT` executions.
 
-Đó là khác biệt chính cần cân nhắc. `localCacheScope` không chọn cơ sở dữ liệu, không chỉnh SQL, không đổi mức cô lập giao dịch và không quyết định vòng đời cache cấp hai.
+That is the primary difference to weigh. `localCacheScope` does not select a database, alter SQL, change transaction isolation levels, or govern the second-level cache lifecycle.
 
-Mapper và câu SQL dùng xuyên suốt ví dụ:
+The Mapper and SQL used throughout the examples:
 
 ```java
 public interface ProductMapper {
@@ -42,31 +42,31 @@ public interface ProductMapper {
 </mapper>
 ```
 
-Các đoạn mã giả định `Product` là JavaBean có thuộc tính phù hợp, Mapper được đăng ký và `SqlSessionFactory` đã khởi tạo thành công.
+The code snippets assume `Product` is a JavaBean with matching properties, the Mapper is registered, and `SqlSessionFactory` has been successfully initialized.
 
-## 2. SESSION: giữ kết quả để tái sử dụng trong phiên
+## 2. SESSION: Retaining Results for Reuse Within the Session
 
-Với `SESSION`, kết quả truy vấn có thể tiếp tục được dùng lại trong cùng `SqlSession` sau khi phương thức Mapper đã trả về.
+With `SESSION`, query results can continue to be reused within the same `SqlSession` after the Mapper method returns.
 
 ```text
 SqlSession S
     |
-    +-- findById(7) --> chạy SQL --> lưu kết quả A
+    +-- findById(7) --> execute SQL --> store result A
     |
-    +-- xử lý nghiệp vụ trong Java
+    +-- business logic in Java
     |
-    +-- findById(7) --> có thể trả lại A
+    +-- findById(7) --> can return A again
     |
-    +-- làm sạch cache hoặc đóng phiên --> bỏ entry đang giữ
+    +-- clear cache or close session --> drop held entries
 ```
 
-Một cache hit đòi hỏi khóa truy vấn tương đương. Khóa được tạo từ các thông tin như mapped statement, SQL thực tế, các giá trị tham số và `RowBounds`. Cùng bản ghi nhưng dùng hai statement khác nhau không có nghĩa là dùng chung entry.
+A cache hit requires an equivalent query key. The key is built from details such as the mapped statement, actual SQL, parameter values, and `RowBounds`. Reading the same record using two different statements does not mean sharing an entry.
 
-`SESSION` không có nghĩa là kết quả sống bất biến đến khi đóng phiên. Các thao tác ghi qua phiên, commit, rollback, `clearCache()` hoặc yêu cầu flush thích hợp vẫn làm sạch local cache. Sau một lần làm sạch, các lần đọc tiếp theo có thể nạp lại cache.
+`SESSION` does not mean results live immutably until the session closes. Writes through the session, commit, rollback, `clearCache()`, or appropriate flush requests still clear the local cache. After a clear, subsequent reads can repopulate the cache.
 
-### 2.1. Lợi ích khi một giao dịch đọc lặp có chủ ý
+### 2.1. Benefits When a Transaction Intentionally Reads Repeatedly
 
-Ví dụ một luồng tạo báo giá gọi các thành phần nghiệp vụ khác nhau. Cả hai đều cần đọc cùng thông tin sản phẩm:
+For example, a quote-generation flow calls different business components. Both need to read the same product information:
 
 ```java
 Product productForPricing = mapper.findById(productId);
@@ -76,13 +76,13 @@ Product productForDisplay = mapper.findById(productId);
 QuoteView view = buildView(productForDisplay, quote);
 ```
 
-Nếu các lần đọc nằm trong cùng phiên, cùng khóa và dữ liệu chưa bị làm sạch khỏi cache, `SESSION` có thể giảm một lần đi đến cơ sở dữ liệu.
+If the reads occur in the same session, share the same key, and the data has not been cleared from cache, `SESSION` can save a round trip to the database.
 
-Lợi ích này phụ thuộc cách tổ chức mã. Nếu hai lần gọi dùng hai phiên khác nhau, local cache không giúp chia sẻ kết quả. Nếu hai thành phần dùng hai statement khác nhau, cũng không nên kỳ vọng cache hit chỉ vì cùng `productId`.
+This benefit depends on how the code is structured. If the two calls use two different sessions, the local cache does not help share results. If the two components use two different statements, do not expect a cache hit merely because `productId` is the same.
 
-### 2.2. Chi phí giữ kết quả
+### 2.2. Cost of Retaining Results
 
-Một phiên xử lý nhiều khóa khác nhau có thể giữ nhiều kết quả trong local cache. Ví dụ một vòng lặp đọc hàng chục nghìn ID trong cùng phiên có thể giữ các đối tượng đó cho đến mốc làm sạch tiếp theo.
+A session processing many different keys can retain many results in the local cache. For example, a loop reading tens of thousands of IDs in the same session can hold those objects until the next clear milestone.
 
 ```java
 try (SqlSession session = sqlSessionFactory.openSession()) {
@@ -94,29 +94,29 @@ try (SqlSession session = sqlSessionFactory.openSession()) {
 }
 ```
 
-Nếu các ID không lặp lại, lợi ích tái sử dụng thấp nhưng lượng dữ liệu bị giữ có thể tăng. Cần xem lại kích thước đơn vị công việc, cách đọc theo trang hoặc luồng xử lý, thay vì kéo dài một phiên chỉ để có cache.
+If the IDs do not repeat, the reuse benefit is low while the volume of retained data can grow. Review the unit-of-work size, pagination, or processing flow instead of keeping a session open just for caching.
 
-## 3. STATEMENT: làm sạch sau truy vấn ngoài cùng
+## 3. STATEMENT: Clearing After a Top-Level Query
 
-Với `STATEMENT`, local cache vẫn tồn tại để phục vụ xử lý nội bộ của MyBatis, nhưng được làm sạch khi một truy vấn ngoài cùng hoàn tất.
+With `STATEMENT`, the local cache still exists to support MyBatis's internal processing, but it is cleared once a top-level query completes.
 
 ```text
 SqlSession S
     |
-    +-- findById(7) --> chạy SQL --> hoàn tất truy vấn --> xóa local cache
+    +-- findById(7) --> execute SQL --> finish query --> clear local cache
     |
-    +-- xử lý nghiệp vụ trong Java
+    +-- business logic in Java
     |
-    +-- findById(7) --> chạy SQL lần nữa --> hoàn tất --> xóa local cache
+    +-- findById(7) --> execute SQL again --> finish --> clear local cache
 ```
 
-Hệ quả hữu ích là một lời gọi Mapper tiếp theo không dùng lại entry cấp một của lời gọi trước chỉ vì chúng đang ở cùng phiên. Đổi lại, các lần đọc lặp có thể tạo nhiều truy vấn hơn.
+A useful consequence is that a subsequent Mapper call does not reuse the first-level entry from the previous call merely because they are in the same session. On the flip side, repeated reads may generate more queries.
 
-### 3.1. “Statement” không phải từng dòng SQL độc lập trong mọi ngữ cảnh
+### 3.1. “Statement” Does Not Mean Every Single SQL Line in Isolation in All Contexts
 
-Một truy vấn ngoài cùng có thể kéo theo nhiều nested select trong lúc xây dựng đồ thị đối tượng. MyBatis vẫn cần local cache trong quá trình đó để hỗ trợ tái sử dụng kết quả và xử lý các quan hệ được tải theo truy vấn lồng nhau.
+A top-level query can trigger multiple nested selects while building the object graph. MyBatis still needs the local cache during that process to support result reuse and handle relationships loaded via nested queries.
 
-Ví dụ đọc một danh sách đơn hàng, mỗi đơn hàng ánh xạ khách hàng bằng nested select:
+For example, reading a list of orders where each order maps its customer using a nested select:
 
 ```xml
 <resultMap id="orderMap" type="example.Order">
@@ -129,73 +129,73 @@ Ví dụ đọc một danh sách đơn hàng, mỗi đơn hàng ánh xạ khách
 </resultMap>
 ```
 
-Trong một lần truy vấn danh sách, nhiều đơn hàng có thể trỏ đến cùng khách hàng. Cache cục bộ vẫn có thể hỗ trợ việc xử lý này ngay cả khi cấu hình là `STATEMENT`. Nó không bị xóa vô điều kiện ngay sau từng nested select như thể mỗi truy vấn con là một đơn vị độc lập hoàn toàn.
+During a single list query, multiple orders may point to the same customer. The local cache can still assist this processing even when configured as `STATEMENT`. It is not unconditionally wiped immediately after each nested select as if every sub-query were a completely independent unit.
 
-Khi chuỗi xử lý ngoài cùng hoàn tất, `STATEMENT` làm sạch cache trước các lời gọi ngoài cùng tiếp theo. Nếu có lazy loading, thời điểm phát sinh truy vấn còn phụ thuộc thời điểm thuộc tính được truy cập; đừng suy luận số SQL chỉ từ số thuộc tính trong `resultMap`.
+When the top-level processing chain completes, `STATEMENT` clears the cache before subsequent top-level calls. If lazy loading is involved, when queries fire also depends on when properties are accessed; do not deduce SQL counts solely from the number of properties in `resultMap`.
 
-### 3.2. `STATEMENT` vẫn có thể tốn bộ nhớ cho một truy vấn lớn
+### 3.2. `STATEMENT` Can Still Use Significant Memory for One Large Query
 
-Phạm vi ngắn hơn giúp hạn chế giữ entry qua nhiều truy vấn, nhưng không làm một kết quả gồm một triệu hàng trở nên nhỏ. Nếu ứng dụng nhận và giữ một danh sách lớn, danh sách đó vẫn chiếm bộ nhớ sau khi local cache đã được làm sạch.
+A shorter scope helps limit holding entries across multiple queries, but it does not shrink a single result of one million rows. If the application receives and holds a large list, that list still occupies memory after the local cache has been cleared.
 
-Tương tự, nếu mã ứng dụng lưu kết quả vào một collection dùng lâu dài, đổi `localCacheScope` không giải phóng collection đó. Cần phân biệt tham chiếu do MyBatis giữ với tham chiếu do ứng dụng giữ.
+Likewise, if application code stores results in a long-lived collection, switching `localCacheScope` does not free that collection. Distinguish references held by MyBatis from references held by the application.
 
-## 4. So sánh theo những điều thực sự thay đổi
+## 4. Comparing What Actually Changes
 
-| Tiêu chí | `SESSION` | `STATEMENT` |
+| Criterion | `SESSION` | `STATEMENT` |
 |---|---|---|
-| Giá trị mặc định | Có | Không |
-| Dùng lại kết quả giữa hai truy vấn ngoài cùng cùng khóa trong một phiên | Có thể có | Không qua cache cấp một |
-| Thời gian giữ entry sau khi một truy vấn ngoài cùng kết thúc | Có thể giữ đến mốc làm sạch của phiên | Làm sạch khi chuỗi xử lý truy vấn hoàn tất |
-| Tác động lên số lần đọc lặp | Có thể giảm SQL | Có thể tăng SQL |
-| Vai trò local cache trong nested select | Vẫn tồn tại | Vẫn tồn tại |
-| Tự làm cho giao dịch thấy commit mới của phiên khác | Không | Không |
-| Tắt cache cấp hai hoặc cache ngoài MyBatis | Không | Không |
-| Làm kết quả trả về tự trở thành bất biến | Không | Không |
-| Thay thế việc đóng `SqlSession` | Không | Không |
+| Default value | Yes | No |
+| Reuse results between two top-level queries with the same key in one session | Possible | Not via first-level cache |
+| Entry retention after a top-level query ends | Can be retained until a session clear milestone | Cleared when the query processing chain completes |
+| Impact on repeated reads | Can reduce SQL | Can increase SQL |
+| Role of local cache in nested selects | Still exists | Still exists |
+| Automatically makes a transaction see new commits from other sessions | No | No |
+| Disables second-level cache or caches outside MyBatis | No | No |
+| Automatically makes returned results immutable | No | No |
+| Replaces closing `SqlSession` | No | No |
 
-Không nên đánh giá hai giá trị chỉ bằng một tiêu chí “mới hơn” hoặc “nhanh hơn”. Một cấu hình có thể giảm round trip nhưng giữ nhiều đối tượng; cấu hình kia có thể giảm việc tái sử dụng ngoài ý muốn nhưng làm tăng tải truy vấn.
+Do not judge the two values by a single criterion like “newer” or “faster.” One setting can reduce round trips while retaining more objects; the other can reduce unintended reuse while increasing query load.
 
-## 5. Chọn theo kịch bản nghiệp vụ
+## 5. Choosing by Business Scenario
 
-### 5.1. Giao dịch ngắn, đọc lại cùng dữ liệu nhiều lần
+### 5.1. Short Transaction Reading the Same Data Multiple Times
 
-Một service hoàn tất trong thời gian ngắn, có nhiều bước đọc cùng statement với cùng tham số và chấp nhận dùng lại đối tượng đã nhận là ứng viên phù hợp cho `SESSION`.
+A short-lived service that performs multiple reads of the same statement with the same parameters and accepts reusing received objects is a good fit for `SESSION`.
 
-Trước khi dựa vào cache, hãy xác định xem có lệnh ghi xen giữa không. Một thao tác `insert`, `update` hoặc `delete` qua phiên có thể làm sạch local cache, nên luồng “đọc, ghi, đọc” không có cùng đặc tính với luồng chỉ đọc lặp.
+Before relying on the cache, check whether write statements occur in between. An `insert`, `update`, or `delete` through the session can clear the local cache, so a “read, write, read” flow does not behave like a read-only repeated flow.
 
-### 5.2. Muốn mỗi lần gọi ngoài cùng được đánh giá lại qua tầng truy cập dữ liệu
+### 5.2. Wanting Each Top-Level Call Evaluated Again Through the Data Access Layer
 
-Một quy trình có phiên dài hơn và cần tránh việc lần gọi sau nhận lại đối tượng cấp một đã được tạo từ lần gọi trước có thể cân nhắc `STATEMENT`.
+A workflow with a longer session that needs to avoid having later calls receive a first-level object created by an earlier call can consider `STATEMENT`.
 
-Điều kiện này chưa đủ để hứa rằng SQL luôn đến cơ sở dữ liệu hoặc luôn thấy giá trị mới nhất. Nếu cache cấp hai đang tham gia, kết quả vẫn có thể đến từ cache đó. Nếu cơ sở dữ liệu duy trì snapshot cho giao dịch, câu SQL mới vẫn có thể trả dữ liệu cũ theo snapshot.
+This condition alone is not enough to guarantee SQL always reaches the database or always sees the latest value. If the second-level cache is involved, results may still come from that cache. If the database maintains a snapshot for the transaction, the new SQL may still return stale data according to that snapshot.
 
-### 5.3. Xử lý nhiều khóa khác nhau, ít tái sử dụng
+### 5.3. Processing Many Different Keys with Little Reuse
 
-Khi một tác vụ đọc nhiều ID khác nhau và hiếm khi đọc lại cùng khóa, `SESSION` có thể giữ nhiều entry nhưng đem lại ít cache hit. `STATEMENT` là một lựa chọn cần đo đạc, cùng với chia nhỏ phiên và tối ưu cách truy vấn.
+When a task reads many distinct IDs and rarely re-reads the same key, `SESSION` can hold many entries while delivering few cache hits. `STATEMENT` is an option worth measuring, alongside splitting sessions and optimizing query patterns.
 
-Nếu mã đang tạo vấn đề N+1, hãy xem khả năng đọc bằng `JOIN`, truy vấn tập ID hoặc thiết kế lại `resultMap`. Local cache không thay thế thiết kế SQL phù hợp: với mỗi khóa đều khác nhau, cả hai phạm vi vẫn có thể phát sinh nhiều truy vấn.
+If the code is causing an N+1 problem, look into reading with `JOIN`, querying by a set of IDs, or redesigning `resultMap`. The local cache does not replace proper SQL design: when every key is different, both scopes can still generate many queries.
 
-### 5.4. Mã thường sửa trực tiếp đối tượng được Mapper trả về
+### 5.4. Code Frequently Modifies Objects Returned by the Mapper Directly
 
-Với `SESSION`, lần đọc lại cùng khóa có thể trả đúng đối tượng đã bị sửa trong Java. Ví dụ:
+With `SESSION`, reading the same key again can return the exact object modified in Java. For example:
 
 ```java
 Product first = mapper.findById(7L);
-first.setName("Tên hiển thị tạm");
+first.setName("Temporary display name");
 Product second = mapper.findById(7L);
 ```
 
-Nếu cache hit, `second` có thể chứa tên tạm dù chưa có `UPDATE`. `STATEMENT` loại bỏ việc tái sử dụng entry cấp một giữa hai lời gọi này, nhưng không phải cơ chế bảo vệ đối tượng nói chung.
+On a cache hit, `second` may contain the temporary name even though no `UPDATE` occurred. `STATEMENT` eliminates first-level entry reuse between these two calls, but it is not a general object-protection mechanism.
 
-Thiết kế tốt hơn thường là tách dữ liệu đọc khỏi DTO bị biến đổi để trình bày hoặc tính toán. Dù chọn phạm vi nào, MyBatis không tự theo dõi mọi thay đổi trên JavaBean rồi tự ghi chúng xuống cơ sở dữ liệu.
+A better design is usually separating read data from DTOs mutated for presentation or calculation. Regardless of the chosen scope, MyBatis does not track changes on JavaBeans and automatically write them back to the database.
 
-### 5.5. Cần sửa một điểm đọc, chưa cần đổi toàn ứng dụng
+### 5.5. Needing to Fix One Read Point Without Changing the Whole Application
 
-Nếu chỉ một luồng cụ thể cần bỏ entry cục bộ trước khi đọc lại, có thể xem xét `session.clearCache()` ở điểm điều phối phù hợp khi dùng MyBatis trực tiếp. Nếu một statement có yêu cầu làm sạch rõ ràng, `flushCache="true"` cũng là công cụ cần hiểu riêng.
+If only one specific flow needs to discard local entries before re-reading, consider `session.clearCache()` at the appropriate orchestration point when using MyBatis directly. If a statement has an explicit flush requirement, `flushCache="true"` is also a tool to understand separately.
 
-Đổi `localCacheScope` là thay đổi chính sách của cấu hình MyBatis, có thể tác động đến nhiều Mapper. Không nên dùng một thay đổi toàn cục để giải quyết một hiện tượng chưa biết rõ nguyên nhân.
+Changing `localCacheScope` is a policy change on the MyBatis configuration that can affect many Mappers. Avoid making a global change to fix a phenomenon whose root cause is not yet understood.
 
-## 6. Cách cấu hình
+## 6. How to Configure
 
 ### 6.1. MyBatis XML
 
@@ -205,15 +205,15 @@ Nếu chỉ một luồng cụ thể cần bỏ entry cục bộ trước khi đ
         <setting name="localCacheScope" value="STATEMENT"/>
     </settings>
 
-    <!-- Các phần môi trường và đăng ký mapper của ứng dụng đặt tại đây. -->
+    <!-- Application environments and mapper registrations go here. -->
 </configuration>
 ```
 
-Muốn giữ chính sách mặc định, đặt `value="SESSION"` hoặc không khai báo setting này.
+To keep the default policy, set `value="SESSION"` or omit this setting.
 
-### 6.2. Java configuration
+### 6.2. Java Configuration
 
-Nếu ứng dụng tạo cấu hình bằng Java, có thể đặt trực tiếp:
+If the application builds configuration in Java, you can set it directly:
 
 ```java
 import org.apache.ibatis.session.Configuration;
@@ -223,13 +223,13 @@ Configuration configuration = new Configuration();
 configuration.setLocalCacheScope(LocalCacheScope.STATEMENT);
 ```
 
-Đối tượng `Configuration` này cần là đối tượng thực sự được dùng để xây dựng `SqlSessionFactory`. Đoạn mã chỉ minh họa setting; cấu hình đầy đủ còn cần môi trường, Mapper và các thành phần của ứng dụng.
+This `Configuration` object must be the one actually used to build `SqlSessionFactory`. The snippet only illustrates the setting; a complete configuration also requires environments, Mappers, and application components.
 
-Không sửa qua lại setting của một factory đang phục vụ nhiều yêu cầu để mô phỏng lựa chọn theo từng request. Hãy xem đây là cấu hình hạ tầng ổn định được xác định khi khởi tạo.
+Do not toggle the setting back and forth on a live factory serving multiple requests to simulate per-request selection. Treat it as a stable infrastructure setting determined at startup.
 
-### 6.3. Spring Boot với MyBatis starter
+### 6.3. Spring Boot with MyBatis Starter
 
-Khi dùng cơ chế cấu hình tương ứng của MyBatis Spring Boot starter:
+When using the corresponding configuration mechanism of the MyBatis Spring Boot starter:
 
 ```yaml
 mybatis:
@@ -237,9 +237,9 @@ mybatis:
     local-cache-scope: STATEMENT
 ```
 
-Nếu ứng dụng dùng XML qua `config-location`, factory tự tạo hoặc nhiều `SqlSessionFactory`, cần xác định đúng nguồn cấu hình được áp dụng. Không nên đồng thời khai báo những nguồn cấu hình xung đột rồi suy luận rằng giá trị YAML luôn có hiệu lực.
+If the application uses XML via `config-location`, a custom-built factory, or multiple `SqlSessionFactory` instances, identify which configuration source actually applies. Do not declare conflicting configuration sources simultaneously and assume the YAML value always takes effect.
 
-Có thể kiểm tra giá trị ở factory mà Mapper thực sự sử dụng:
+You can check the value on the factory the Mapper actually uses:
 
 ```java
 LocalCacheScope actualScope = sqlSessionFactory
@@ -249,11 +249,11 @@ LocalCacheScope actualScope = sqlSessionFactory
 System.out.println(actualScope);
 ```
 
-Trong dự án có nhiều nguồn dữ liệu, mỗi factory có cấu hình riêng. Một giá trị được kiểm tra ở factory A không chứng minh factory B cũng dùng cùng phạm vi.
+In a project with multiple datasources, each factory has its own configuration. Checking the value on factory A does not prove factory B uses the same scope.
 
-## 7. Spring làm thay đổi cách hiểu “cùng phiên” như thế nào?
+## 7. How Spring Changes What “Same Session” Means
 
-Trong tích hợp MyBatis-Spring, Mapper thường đi qua `SqlSessionTemplate`. Một giao dịch Spring được cấu hình đúng có thể gắn các lời gọi với cùng phiên của tài nguyên tương ứng.
+In MyBatis-Spring integration, Mappers usually go through `SqlSessionTemplate`. A properly configured Spring transaction can bind calls to the same session for the corresponding resource.
 
 ```java
 @Service
@@ -272,81 +272,81 @@ public class ProductService {
 }
 ```
 
-Nếu phương thức được gọi qua proxy Spring và hai lần đọc tham gia cùng giao dịch với cùng factory, `SESSION` có thể tái sử dụng kết quả cấp một; `STATEMENT` không giữ entry cấp một qua hai truy vấn ngoài cùng đó.
+If the method is called through a Spring proxy and both reads participate in the same transaction with the same factory, `SESSION` can reuse the first-level result; `STATEMENT` does not retain the first-level entry across those two top-level queries.
 
-Nếu không có giao dịch bao ngoài, hai lời gọi Mapper độc lập thường không có một phiên tồn tại xuyên suốt để chia sẻ local cache. Khi đó, chỉ đổi `SESSION` sang `STATEMENT` có thể không tạo khác biệt về số SQL như người viết dự đoán.
+Without an enclosing transaction, two independent Mapper calls generally do not have a persistent session to share the local cache. In that case, switching `SESSION` to `STATEMENT` alone may not produce the SQL count difference the author expects.
 
-Vì vậy, trước khi chỉnh setting, hãy trả lời ba câu hỏi: giao dịch bắt đầu và kết thúc ở đâu, các lời gọi có dùng cùng `SqlSessionFactory` không, và chúng có thực sự nằm trên cùng đường thực thi được Spring quản lý không.
+Therefore, before changing the setting, answer three questions: where does the transaction start and end, do the calls use the same `SqlSessionFactory`, and are they actually on the same Spring-managed execution path?
 
-Không lưu một `SqlSession` trực tiếp vào singleton hoặc chia sẻ phiên giữa các luồng để tăng tỷ lệ cache hit. Chọn phạm vi cache không thay đổi yêu cầu quản lý tài nguyên và an toàn luồng của phiên.
+Do not store a `SqlSession` directly in a singleton or share a session across threads to increase cache hit rates. Choosing a cache scope does not change session resource-management and thread-safety requirements.
 
-## 8. STATEMENT không bảo đảm “đọc mới nhất”
+## 8. STATEMENT Does Not Guarantee “Reading the Latest”
 
-Xét một dòng sản phẩm có giá ban đầu là 100:
+Consider a product row with an initial price of 100:
 
 ```text
-Giao dịch A: đọc giá 100
-Giao dịch B: cập nhật giá thành 120 và commit
-Giao dịch A: đọc lại giá
+Transaction A: reads price 100
+Transaction B: updates price to 120 and commits
+Transaction A: reads price again
 ```
 
-Với `SESSION`, A có thể nhận 100 vì entry cấp một còn tồn tại. Với `STATEMENT`, A không dùng lại entry cấp một từ lần đọc ngoài cùng trước, nhưng vẫn có thể nhận 100 nếu cơ sở dữ liệu cung cấp một snapshot ổn định cho giao dịch A.
+With `SESSION`, A may receive 100 because the first-level entry still exists. With `STATEMENT`, A does not reuse the first-level entry from the previous top-level read, yet it may still receive 100 if the database provides a stable snapshot for transaction A.
 
-Ngay cả khi không có vấn đề snapshot, cache cấp hai hoặc một cache ở tầng service cũng có thể tham gia. Phạm vi local cache không điều khiển các tầng đó.
+Even without snapshot behavior, the second-level cache or a service-layer cache may be involved. The local cache scope does not control those layers.
 
-Nếu yêu cầu nghiệp vụ là kiểm tra điều kiện trước khi cập nhật, không nên chỉ đổi `localCacheScope` rồi coi vấn đề đồng thời đã được giải quyết. Tính đúng đắn còn phụ thuộc SQL cập nhật có điều kiện, cơ chế khóa, phiên bản bản ghi và thiết kế giao dịch phù hợp với cơ sở dữ liệu.
+If the business requirement is checking a condition before updating, do not merely change `localCacheScope` and consider the concurrency issue solved. Correctness also depends on conditional update SQL, locking mechanisms, record versioning, and transaction design suited to the database.
 
-## 9. Kiểm chứng lựa chọn bằng các kịch bản nhỏ
+## 9. Verifying the Choice with Small Scenarios
 
-Để đánh giá hai phạm vi, cần cô lập yếu tố đang đo:
+To evaluate the two scopes, isolate what is being measured:
 
-1. Dùng một bản ghi tồn tại cố định và một mapped statement cố định.
-2. Tạm xét một Mapper không bật cache cấp hai; loại trừ cache ngoài MyBatis khỏi phép đo.
-3. Mở một phiên mới cho mỗi kịch bản hoặc thiết lập giao dịch Spring tương đương rõ ràng.
-4. Quan sát SQL thực thi hoặc đếm lời gọi JDBC, thay vì chỉ đo thời gian chạy.
-5. Kiểm tra giá trị `getLocalCacheScope()` tại factory thực tế.
+1. Use a fixed existing record and a fixed mapped statement.
+2. Temporarily test with a Mapper that has second-level cache disabled; exclude caches outside MyBatis from the measurement.
+3. Open a new session for each scenario or set up an explicit equivalent Spring transaction.
+4. Observe executed SQL or count JDBC calls rather than only measuring runtime.
+5. Check `getLocalCacheScope()` on the actual factory.
 
-Bảng dự kiến trong điều kiện không có cache tầng khác:
+Expected table when no other cache layers are involved:
 
-| Kịch bản | `SESSION` | `STATEMENT` |
+| Scenario | `SESSION` | `STATEMENT` |
 |---|---:|---:|
-| Hai lời gọi ngoài cùng cùng khóa trong cùng phiên | 1 SELECT | 2 SELECT |
-| Hai lời gọi ngoài cùng với hai ID khác nhau | 2 SELECT | 2 SELECT |
-| Hai lời gọi cùng khóa nhưng có `clearCache()` ở giữa | 2 SELECT | 2 SELECT |
-| Hai lời gọi cùng khóa nhưng mỗi lần mở một phiên | 2 SELECT | 2 SELECT |
-| Hai lời gọi cùng khóa, có lệnh ghi làm sạch cache ở giữa | 2 SELECT | 2 SELECT |
+| Two top-level calls with the same key in one session | 1 SELECT | 2 SELECT |
+| Two top-level calls with two different IDs | 2 SELECT | 2 SELECT |
+| Two calls with the same key with `clearCache()` in between | 2 SELECT | 2 SELECT |
+| Two calls with the same key, each opening a session | 2 SELECT | 2 SELECT |
+| Two calls with the same key, with a cache-clearing write in between | 2 SELECT | 2 SELECT |
 
-Các con số là dự kiến cho truy vấn đọc thông thường trong kịch bản mô tả; không phải quy tắc đếm tổng SQL cho mọi `resultMap` có nested select hay lazy loading.
+These counts are expectations for normal read queries in the described scenarios; they are not a SQL-counting rule for every `resultMap` with nested selects or lazy loading.
 
-### 9.1. Đo cả luồng thực tế
+### 9.1. Measuring Real Flows Too
 
-Một phép thử gọi cùng ID hai lần chỉ chứng minh cơ chế hoạt động, chưa chứng minh cấu hình tốt hơn cho ứng dụng. Khi đánh giá một luồng thật, nên ghi nhận:
+A test calling the same ID twice only proves the mechanism works, not that a setting is better for the application. When evaluating a real flow, record:
 
-- Số lần thực thi SQL và số khóa truy vấn khác nhau trong một giao dịch.
-- Thời gian thực thi tổng thể và thời gian chờ cơ sở dữ liệu.
-- Dung lượng bộ nhớ và thời gian giữ đối tượng trong các phiên lớn.
-- Các chỗ mã sửa entity hoặc danh sách được trả về rồi tiếp tục đọc trong cùng phiên.
-- Những lời gọi lặp xuất phát từ thiết kế Mapper hoặc service có thể đơn giản hóa.
+- Number of SQL executions and number of distinct query keys within a transaction.
+- Overall execution time and database wait time.
+- Memory footprint and object retention time in large sessions.
+- Places where code mutates returned entities or lists and then continues reading in the same session.
+- Repeated calls stemming from Mapper or service design that could be simplified.
 
-Nếu chuyển sang `STATEMENT` làm số truy vấn tăng mạnh, cần xem số lần đọc lặp có thật sự cần thiết không. Có thể truyền kết quả đã đọc giữa các bước nghiệp vụ hoặc tối ưu SQL, thay vì dùng local cache để che một luồng truy cập khó kiểm soát.
+If switching to `STATEMENT` causes query counts to spike, check whether the repeated reads are actually necessary. You can pass already-read results between business steps or optimize the SQL, instead of using the local cache to mask a hard-to-control access flow.
 
-## 10. Các ngộ nhận cần tránh
+## 10. Misconceptions to Avoid
 
-| Ngộ nhận | Cách hiểu đúng |
+| Misconception | Accurate Understanding |
 |---|---|
-| `STATEMENT` tắt toàn bộ cache của MyBatis | Nó giới hạn thời gian giữ local cache; cache cấp hai là cấu hình khác |
-| `SESSION` là cache dùng chung cho toàn bộ request của ứng dụng | Nó thuộc một phiên thực tế; ranh giới request không tự xác định ranh giới phiên |
-| `useCache="false"` tương đương `STATEMENT` | `useCache` liên quan đến cache cấp hai của statement |
-| `cacheEnabled=false` khiến mọi SELECT bỏ qua local cache | Local cache vẫn cần được xét riêng |
-| Auto-commit làm `SESSION` trở thành `STATEMENT` | Auto-commit và phạm vi local cache là hai lựa chọn khác nhau |
-| `STATEMENT` tự sửa lỗi dữ liệu cũ trong mọi giao dịch | Mức cô lập và các tầng cache khác vẫn có thể giữ kết quả đọc như cũ |
-| `SESSION` bảo đảm một entity duy nhất cho mỗi khóa chính | Khóa cache dựa trên ngữ cảnh truy vấn; hai statement khác nhau có thể trả hai đối tượng khác nhau |
-| `STATEMENT` cho phép giữ một SqlSession sống mãi | Phiên vẫn phải có vòng đời rõ ràng và được giải phóng đúng cách |
+| `STATEMENT` disables all MyBatis caching | It limits how long the local cache is retained; second-level cache is a separate setting |
+| `SESSION` is a shared cache for all application requests | It belongs to an actual session; request boundaries do not automatically define session boundaries |
+| `useCache="false"` is equivalent to `STATEMENT` | `useCache` relates to the statement's second-level cache |
+| `cacheEnabled=false` makes every SELECT bypass the local cache | Local cache still needs to be considered separately |
+| Auto-commit turns `SESSION` into `STATEMENT` | Auto-commit and local cache scope are two different choices |
+| `STATEMENT` automatically fixes stale data in every transaction | Isolation levels and other cache layers can still keep read results unchanged |
+| `SESSION` guarantees a single unique entity per primary key | Cache keys are based on query context; two different statements can return two different objects |
+| `STATEMENT` lets you keep a SqlSession alive forever | Sessions must still have a clear lifecycle and be released properly |
 
-## 11. Một quy trình quyết định thực tế
+## 11. A Practical Decision Process
 
-Bắt đầu bằng việc xác định phiên và giao dịch trong luồng cần tối ưu. Nếu các lời gọi không cùng phiên, đổi phạm vi không tạo ra khả năng dùng chung local cache giữa chúng.
+Start by identifying the sessions and transactions in the flow to be optimized. If the calls do not share a session, changing the scope will not create local cache sharing between them.
 
-Tiếp theo, đo số lần đọc lặp cùng khóa và mức độ cần tái sử dụng kết quả. Giữ `SESSION` khi lợi ích đó phù hợp với một phiên ngắn, kiểm soát được thay đổi đối tượng và yêu cầu dữ liệu của luồng. Cân nhắc `STATEMENT` khi muốn giới hạn việc giữ kết quả qua các truy vấn ngoài cùng hoặc khi lượng entry tồn tại trong phiên mang lại chi phí lớn hơn lợi ích.
+Next, measure repeated reads of the same key and the need for result reuse. Keep `SESSION` when that benefit fits a short session, object mutations are controlled, and the flow's data requirements allow it. Consider `STATEMENT` when you want to limit retaining results across top-level queries or when the volume of entries held in the session costs more than it saves.
 
-Cuối cùng, kiểm chứng trên cấu hình thực sự được ứng dụng dùng, gồm cả cache cấp hai và ranh giới giao dịch. Lựa chọn tốt là lựa chọn có hành vi đọc đúng với nghiệp vụ và chi phí truy vấn chấp nhận được; tên setting tự nó chưa đủ để đưa ra kết luận.
+Finally, verify against the configuration actually used by the application, including second-level caching and transaction boundaries. A good choice is one with correct read behavior for the business and acceptable query cost; the setting name alone is not enough to draw a conclusion.

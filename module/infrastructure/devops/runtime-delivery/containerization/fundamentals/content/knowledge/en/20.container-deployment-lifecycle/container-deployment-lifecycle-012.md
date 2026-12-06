@@ -1,229 +1,229 @@
-# Rollback image, cấu hình và giới hạn rollback khi dữ liệu đã thay đổi
+# Rolling Back Images, Configuration, and Rollback Limits When Data Has Changed
 
-Trong chương **Vòng đời triển khai và cập nhật ứng dụng an toàn**, rollback là cách đưa một workload về phiên bản đã biết là ổn định khi bản triển khai mới gây lỗi. Với ứng dụng container, thao tác này thường bao gồm khôi phục image, cấu hình và đôi khi cả trạng thái dữ liệu. Ba phần này có vòng đời và mức độ đảo ngược khác nhau. Đổi image về bản cũ có thể thực hiện nhanh, nhưng dữ liệu đã được phiên bản mới ghi vào database, volume, message queue hoặc hệ thống bên ngoài có thể khiến ứng dụng cũ không còn tương thích.
+In the chapter **Safe Application Deployment and Update Lifecycle**, rollback is how you revert a workload to a known-stable version when a new deployment causes errors. For containerized applications, this typically involves restoring the image, configuration, and sometimes data state. These three components have distinct lifecycles and reversibility. Reverting an image can happen quickly, yet data written by the new version to databases, volumes, message queues, or external systems can render the old application incompatible.
 
-Với **DEVOPS_CONTAINERIZATION_FUNDAMENTALS**, image đóng gói runtime và artifact; cấu hình quyết định hành vi khi chạy; volume và các dịch vụ stateful giữ dữ liệu qua vòng đời container. Vì vậy, một kế hoạch rollback cần biết chính xác image digest, config revision, migration đã chạy, định dạng dữ liệu đã ghi và các side effect đã phát sinh. Khi dữ liệu đã thay đổi theo cách phiên bản cũ không đọc được, khôi phục image đơn thuần có thể làm hệ thống lỗi nặng hơn hoặc gây mất dữ liệu. Người vận hành phải chọn giữa rollback ứng dụng, roll-forward bằng bản sửa tương thích, hoặc phục hồi dữ liệu theo một kế hoạch riêng.
+With **DEVOPS_CONTAINERIZATION_FUNDAMENTALS**, images package runtimes and artifacts; configurations control runtime behavior; volumes and stateful services persist data across container lifecycles. Consequently, a rollback plan must track the exact image digest, config revision, executed migrations, written data formats, and emitted side effects. Once data has changed in ways the old version cannot read, rolling back the image alone can worsen outages or cause data loss. Operators must decide between rolling back the application, rolling forward with a compatible patch, or restoring data under a separate recovery plan.
 
-## 1. Rollback là gì và khôi phục những thành phần nào?
+## 1. What is rollback and which components does it restore?
 
-Rollback là quy trình đưa hệ thống về một trạng thái triển khai trước đó đã được xác định, thường nhằm phục hồi dịch vụ sau khi release mới gây ra lỗi. Với container, trạng thái triển khai không chỉ là image tag.
+Rollback is the process of returning a system to a previously defined deployment state, usually to restore service after a faulty release. With containers, deployment state is much more than an image tag.
 
-Một release thường bao gồm:
+A release normally encompasses:
 
-- Image artifact và digest.
-- Cấu hình runtime, biến môi trường và config file.
-- Secret reference hoặc secret version.
-- Schema database và migration đã áp dụng.
-- Dữ liệu trong volume hoặc object storage.
-- Message đang chờ trong queue và định dạng event.
-- Feature flag và trạng thái bật/tắt chức năng.
-- Network, port, mount, resource limit và security option.
-- Deployment manifest, Compose file hoặc cấu hình orchestrator.
+- Image artifact and digest.
+- Runtime configuration, environment variables, and config files.
+- Secret references or secret versions.
+- Database schemas and applied migrations.
+- Data in volumes or object storage.
+- Pending queue messages and event formats.
+- Feature flags and toggle states.
+- Networks, ports, mounts, resource limits, and security options.
+- Deployment manifests, Compose files, or orchestrator specs.
 
-Rollback có thể áp dụng cho từng phần hoặc toàn bộ release. Không nên mặc định tất cả thành phần đều có thể khôi phục cùng lúc bằng một lệnh.
+Rollback can target individual parts or the entire release. Never assume every component can be reverted simultaneously with a single command.
 
-### 1.1. Phân biệt rollback image, cấu hình và dữ liệu
+### 1.1. Distinguishing image, configuration, and data rollbacks
 
-| Phạm vi | Nội dung được khôi phục | Rủi ro chính |
+| Scope | What is restored | Primary risk |
 |---|---|---|
-| Image rollback | Binary, runtime và dependency trong image | Image cũ có thể không tương thích với schema hoặc dữ liệu mới |
-| Config rollback | Biến môi trường, config file, feature flag, resource setting | Giá trị cũ có thể không phù hợp với image hoặc trạng thái hiện tại |
-| Data rollback | Database, volume, object hoặc event state | Có thể mất các giao dịch đã ghi sau điểm backup/snapshot |
-| Infrastructure rollback | Network, mount, resource limit, policy | Có thể ảnh hưởng workload khác hoặc làm lộ lại cấu hình yếu |
-| Release rollback | Tổ hợp image, config và deployment manifest | Không tự động đảo ngược side effect ngoài phạm vi release |
+| Image rollback | Binary, runtime, and dependencies inside image | Old image may be incompatible with new schema or data |
+| Config rollback | Environment variables, config files, feature flags, resource settings | Old values may mismatch current image or system state |
+| Data rollback | Databases, volumes, objects, or event states | Can lose valid transactions written after backup/snapshot point |
+| Infrastructure rollback | Networks, mounts, resource limits, policies | Can affect other workloads or re-expose weak settings |
+| Release rollback | Combination of image, config, and deployment manifest | Does not automatically undo external side effects |
 
-Ví dụ, API version 2.0 thêm cột mới vào database và bắt đầu ghi dữ liệu vào cột đó. Sau đó phát hiện lỗi xử lý request và muốn quay lại API 1.9. Nếu API 1.9 chỉ đọc cột cũ và schema vẫn giữ cột cũ, rollback ứng dụng có thể an toàn. Nếu migration đã xóa hoặc đổi tên cột mà API 1.9 cần, image cũ sẽ không khởi động hoặc không xử lý được dữ liệu.
+For example, API version 2.0 adds a new database column and begins writing to it. Later a request-handling bug surfaces and the team wants to revert to API 1.9. If API 1.9 only reads old columns and the schema still retains them, application rollback can be safe. If the migration dropped or renamed columns API 1.9 requires, the old image will fail to start or process data.
 
-### 1.2. Rollback ứng dụng không đồng nghĩa rollback dữ liệu
+### 1.2. Application rollback does not equal data rollback
 
-Image và cấu hình thường được quản lý như artifact có phiên bản, nên có thể triển khai lại bản cũ. Dữ liệu là trạng thái tích lũy do người dùng và hệ thống tạo ra; việc quay dữ liệu về quá khứ có thể xóa giao dịch hợp lệ.
+Images and configurations are managed as versioned artifacts, making old versions straightforward to redeploy. Data is accumulated state created by users and systems; turning data backward can erase legitimate transactions.
 
-Một nguyên tắc quan trọng là tách hai quyết định:
+A crucial principle is separating two decisions:
 
-1. Có thể chạy lại image/config cũ với schema và dữ liệu hiện tại hay không?
-2. Có cần phục hồi dữ liệu về thời điểm trước sự cố hay không?
+1. Can the old image/config run cleanly against the current schema and data?
+2. Must data be restored to a point prior to the incident?
 
-Nhiều sự cố chỉ cần rollback image hoặc cấu hình. Phục hồi database chỉ nên được xem xét khi dữ liệu đã bị hỏng, mất hoặc không thể sửa theo cách tiến về phía trước. Restore database về snapshot cũ có thể loại bỏ các giao dịch hợp lệ phát sinh sau snapshot.
+Many incidents require only rolling back the image or configuration. Database restoration should only be considered when data is corrupted, lost, or unfixable moving forward. Restoring a database to an old snapshot discards valid transactions recorded after that snapshot.
 
-## 2. Điều kiện cần trước khi rollback
+## 2. Prerequisites before rolling back
 
-Rollback chỉ an toàn khi biết trạng thái hiện tại và trạng thái mục tiêu. Trước khi thực hiện, cần xác nhận:
+Rollback is safe only when both current state and target state are known. Before executing, verify:
 
-- Phiên bản đang chạy và phiên bản muốn quay lại.
-- Image digest cũ còn tồn tại trong registry hoặc cache đáng tin cậy.
-- Config revision cũ còn lưu và có thể truy xuất.
-- Secret version cũ còn hợp lệ, chưa bị thu hồi hoặc hết hạn.
-- Schema hiện tại có tương thích với binary cũ không.
-- Dữ liệu mới đã được ghi theo định dạng nào.
-- Có migration phá hủy dữ liệu hay không.
-- Queue, event, cache và hệ thống bên ngoài đã nhận dữ liệu mới chưa.
-- Có backup/snapshot và đã kiểm tra khả năng restore chưa.
-- Có đủ dung lượng, thời gian và quyền để thực hiện phương án dự phòng.
-- Có tiêu chí thành công, tiêu chí dừng và phương án rollback lần hai.
+- The currently running version and target revert version.
+- That the old image digest still exists in the registry or a trusted cache.
+- That the old config revision is stored and retrievable.
+- That old secret versions remain valid, unrevoked, and unexpired.
+- Whether the current schema is compatible with the old binary.
+- Which format new data was written in.
+- Whether any destructive migration ran.
+- Whether queues, events, caches, and external systems already received new data.
+- Whether backups/snapshots exist and passed restore tests.
+- Whether sufficient disk space, time, and permissions exist for fallback options.
+- Success criteria, stop conditions, and a secondary rollback plan.
 
-### 2.1. Xác định release mục tiêu
+### 2.1. Identifying the target release
 
-Không nên chỉ nói “quay về bản trước”. Ghi rõ:
+Never just say "go back to the previous version." Document explicitly:
 
 ~~~text
-Release hiện tại:
+Current release:
 - Application: catalog-api 2.8.1
 - Image digest: sha256:<digest-current>
 - Config revision: catalog-config-v42
 - Database migration: 2026_12_add_display_name
 
-Release mục tiêu:
+Target release:
 - Application: catalog-api 2.7.4
 - Image digest: sha256:<digest-previous>
 - Config revision: catalog-config-v39
-- Schema compatibility: đã xác minh với migration hiện tại
+- Schema compatibility: verified against current migrations
 ~~~
 
-Các giá trị digest và revision trong ví dụ là placeholder. Trong sự cố thật, lấy từ registry, deployment record và hệ thống quản lý cấu hình; không tự tạo giá trị thay thế.
+Digests and revisions in this example are placeholders. During a real incident, pull values from the registry, deployment records, and config management systems—never invent placeholder values.
 
-### 2.2. Xác định phạm vi ảnh hưởng
+### 2.2. Assessing impact scope
 
-Một lỗi có thể chỉ nằm ở một endpoint, một replica, một region hoặc toàn bộ service. Trước khi rollback, xác định:
+A bug might affect only one endpoint, replica, region, or the whole service. Before rolling back, determine:
 
-- Có thể dừng rollout và giữ các replica cũ đang khỏe không?
-- Phiên bản mới đã nhận traffic bao nhiêu phần trăm?
-- Có request hoặc job đang xử lý dở không?
-- Có consumer đang đọc message theo schema mới không?
-- Có batch job đã cập nhật dữ liệu hàng loạt không?
-- Có client bên ngoài đã bắt đầu gửi payload mới không?
+- Can the rollout simply be paused while healthy old replicas remain?
+- What percentage of traffic has the new version served?
+- Are any requests or jobs mid-flight?
+- Are consumers actively reading messages in the new schema?
+- Did a batch job bulk-update records?
+- Have external clients started sending new payloads?
 
-Nếu chỉ một phần nhỏ của workload bị ảnh hưởng, có thể ưu tiên dừng rollout hoặc chuyển traffic về replica cũ tương thích. Nhưng phải kiểm tra replica cũ có đọc được dữ liệu đã được phiên bản mới ghi hay không.
+If only a small slice of the workload is impacted, pausing the rollout or shifting traffic back to compatible old replicas may suffice—provided old replicas can read any data written by the new version.
 
-### 2.3. Bảo toàn bằng chứng và trạng thái hiện tại
+### 2.3. Preserving current state and evidence
 
-Trước khi thay đổi:
+Before altering anything:
 
-- Ghi image digest, config revision và deployment timestamp.
-- Lưu container ID, trạng thái, restart count, exit code và logs.
-- Ghi migration history và trạng thái schema.
-- Lưu metrics, event và error rate.
-- Ghi nhận queue offset hoặc watermark nếu liên quan.
-- Lưu snapshot/backup metadata và thời điểm tạo.
-- Xác định các thay đổi đang chạy dở.
+- Record image digests, config revisions, and deployment timestamps.
+- Save container IDs, statuses, restart counts, exit codes, and logs.
+- Record migration history and schema state.
+- Save metrics, events, and error rates.
+- Record queue offsets or watermarks if relevant.
+- Save snapshot/backup metadata and creation timestamps.
+- Identify any in-flight operations.
 
-Không xóa container, volume hoặc image cũ trước khi thu thập bằng chứng cần thiết. Việc recreate container có thể làm mất một phần trạng thái runtime và bộ đếm theo instance.
+Do not delete old containers, volumes, or images before collecting essential evidence. Recreating containers erases parts of runtime state and per-instance counters.
 
-## 3. Phân biệt rollback và roll-forward
+## 3. Distinguishing rollback and roll-forward
 
-Rollback đưa một hoặc nhiều thành phần về phiên bản trước. Roll-forward sửa lỗi bằng một phiên bản mới hơn, thường giữ nguyên dữ liệu đã phát sinh.
+Rollback moves one or more components back to an earlier version. Roll-forward fixes bugs using a newer version while keeping accumulated data intact.
 
-| Phương án | Khi phù hợp | Điểm cần cân nhắc |
+| Approach | When suitable | Key considerations |
 |---|---|---|
-| Rollback image | Binary mới có lỗi và binary cũ tương thích với schema/dữ liệu hiện tại | Kiểm tra image digest và schema compatibility |
-| Rollback config | Lỗi do giá trị cấu hình hoặc feature flag mới | Kiểm tra config cũ vẫn phù hợp với image hiện tại |
-| Roll-forward | Schema/dữ liệu đã tiến tới trạng thái mà binary cũ không hỗ trợ | Cần bản sửa nhanh, tương thích với dữ liệu hiện tại |
-| Data restore | Dữ liệu bị hỏng hoặc cần khôi phục về mốc trước đó | Có thể mất giao dịch sau mốc restore |
-| Traffic switch | Bản cũ vẫn chạy và tương thích, cần phục hồi traffic nhanh | Phải giữ dữ liệu và side effect nhất quán giữa các pool |
+| Image rollback | New binary has bugs and old binary fits current schema/data | Verify image digest and schema compatibility |
+| Config rollback | Bug caused by new config values or feature flags | Confirm old config fits the current image |
+| Roll-forward | Schema/data advanced to a state the old binary cannot support | Requires a fast patch compatible with current data |
+| Data restore | Data is corrupted or must revert to an earlier checkpoint | Risk losing transactions after restore point |
+| Traffic switch | Old pool still running and compatible; quick traffic recovery needed | Must keep data and side effects consistent across pools |
 
-### 3.1. Khi nào nên rollback image?
+### 3.1. When to roll back the image
 
-Rollback image phù hợp khi:
+Image rollback is appropriate when:
 
-- Lỗi nằm trong binary hoặc dependency của release mới.
-- Image trước đã được xác minh ổn định.
-- Schema vẫn giữ các cột, index và contract mà binary cũ cần.
-- Dữ liệu mới vẫn đọc được bởi phiên bản cũ.
-- Event hoặc message mới vẫn tương thích với consumer cũ.
-- Config mục tiêu có thể chạy cùng image cũ.
+- The bug resides in the new release's binary or dependencies.
+- The prior image was already verified stable.
+- The schema retains all columns, indexes, and contracts the old binary expects.
+- New data remains readable by the old version.
+- New events or messages stay compatible with old consumers.
+- The target config runs cleanly with the old image.
 
-Nếu bất kỳ điều kiện tương thích nào chưa rõ, cần kiểm tra trong staging hoặc bản sao dữ liệu trước khi đưa image cũ trở lại production.
+If any compatibility point is uncertain, test in staging or against a data copy before reintroducing the old image to production.
 
-### 3.2. Khi nào nên roll-forward?
+### 3.2. When to roll forward
 
-Roll-forward thường phù hợp hơn khi:
+Roll-forward is generally preferable when:
 
-- Migration đã xóa hoặc đổi tên trường mà binary cũ cần.
-- Dữ liệu mới chỉ được lưu theo định dạng mới.
-- Message mới đã được publish và consumer cũ không đọc được.
-- Có side effect không thể đảo ngược ở hệ thống bên ngoài.
-- Bản mới đã ghi dữ liệu hợp lệ và việc restore sẽ làm mất giao dịch.
-- Một bản sửa nhỏ có thể khắc phục lỗi mà không cần đảo trạng thái dữ liệu.
+- A migration dropped or renamed fields needed by the old binary.
+- New data exists exclusively in the new format.
+- New messages were published that old consumers cannot parse.
+- Irreversible side effects occurred in external systems.
+- The new version wrote valid data that a restore would wipe out.
+- A small patch resolves the bug without reversing data state.
 
-Roll-forward không có nghĩa phải tiếp tục dùng bản release lỗi. Có thể phát hành hotfix từ nhánh tương thích, khôi phục chức năng lỗi và giữ nguyên schema/dữ liệu hiện tại.
+Rolling forward does not mean leaving the broken release running. Ship a hotfix from a compatible branch, fix the broken behavior, and preserve the current schema and data.
 
-### 3.3. Khi nào cần restore dữ liệu?
+### 3.3. When data restoration is needed
 
-Data restore chỉ nên dùng khi có lý do rõ ràng, ví dụ:
+Data restoration should only happen with clear justification, such as:
 
-- Dữ liệu bị ghi sai hàng loạt.
-- Migration làm mất hoặc biến đổi dữ liệu ngoài dự kiến.
-- Có thao tác xóa không thể khôi phục bằng logic ứng dụng.
-- Cần phục hồi tới thời điểm nhất quán trước khi corruption xảy ra.
+- Mass corrupted writes.
+- Migrations accidentally deleting or mangling data.
+- Deletions unrecoverable via application logic.
+- Need to return to a consistent point before corruption began.
 
-Trước khi restore, xác định RPO (mức mất dữ liệu có thể chấp nhận) và RTO (thời gian phục hồi mục tiêu), thời điểm dữ liệu bắt đầu sai, nguồn backup, khả năng replay log và cách xử lý giao dịch phát sinh sau mốc phục hồi.
+Before restoring, confirm RPO (acceptable data loss) and RTO (target recovery time), when corruption started, backup sources, log replay capability, and how post-checkpoint transactions will be reconciled.
 
-## 4. Khả năng tương thích giữa image cũ và dữ liệu mới
+## 4. Compatibility between old images and new data
 
-Khả năng rollback phụ thuộc vào hợp đồng dữ liệu giữa ứng dụng và các hệ thống stateful. Cần xem xét không chỉ schema database mà cả format file, event, cache và dữ liệu được chia sẻ qua volume.
+Rollback feasibility hinges on data contracts between applications and stateful systems. Evaluate not only database schemas, but also file formats, events, caches, and volume-shared data.
 
-### 4.1. Tương thích ngược và tương thích xuôi
+### 4.1. Backward and forward compatibility
 
-- **Backward compatibility:** phiên bản mới có thể đọc dữ liệu hoặc schema do phiên bản cũ tạo ra.
-- **Forward compatibility:** phiên bản cũ có thể tiếp tục đọc hoặc bỏ qua dữ liệu được tạo theo quy ước của phiên bản mới.
-- **Schema compatibility:** cấu trúc và constraint dữ liệu cho phép các phiên bản ứng dụng cùng hoạt động trong phạm vi dự kiến.
-- **Protocol compatibility:** hai phía giao tiếp hiểu được format request/response hoặc message của nhau.
+- **Backward compatibility:** the new version can read data or schemas created by the old version.
+- **Forward compatibility:** the old version can continue reading or safely ignoring data created under the new version's conventions.
+- **Schema compatibility:** data structures and constraints permit coexisting application versions within expected bounds.
+- **Protocol compatibility:** both communicating parties understand each other's request/response or message formats.
 
-Trong triển khai rolling, phiên bản cũ và mới có thể cùng tồn tại trong một khoảng thời gian. Vì vậy, thay đổi dữ liệu cần được thiết kế để hai phiên bản không phá vỡ nhau trong giai đoạn chuyển tiếp.
+In rolling deployments, old and new versions coexist temporarily. Data changes must be designed so neither version breaks the other during transition.
 
-### 4.2. Thay đổi additive thường dễ rollback hơn
+### 4.2. Additive changes are usually easier to roll back
 
-Các thay đổi mang tính bổ sung thường có khả năng tương thích tốt hơn:
+Additive updates generally preserve compatibility better:
 
-- Thêm cột nullable.
-- Thêm bảng mới chưa bắt buộc mọi phiên bản sử dụng.
-- Thêm field optional vào API hoặc event.
-- Thêm index không đổi semantics của truy vấn.
-- Thêm config key có default an toàn.
+- Adding nullable columns.
+- Adding new tables not yet required by every version.
+- Adding optional fields to APIs or events.
+- Adding indexes without altering query semantics.
+- Adding config keys with safe defaults.
 
-Tuy nhiên, additive không tự động an toàn. Thêm cột NOT NULL không có default có thể làm insert của binary cũ thất bại. Thêm field mới vào event có thể khiến consumer cũ lỗi nếu parser không bỏ qua field chưa biết.
+However, additive is not automatically safe. Adding a NOT NULL column without a default can break old binary inserts. Adding new event fields can break old consumers if parsers fail on unknown fields.
 
-### 4.3. Thay đổi phá hủy cần hoãn
+### 4.3. Defer destructive changes
 
-Các thao tác có thể phá vỡ tương thích:
+Operations that can break compatibility:
 
-- Drop column hoặc table.
-- Rename column mà không giữ alias hoặc view tương thích.
-- Đổi kiểu dữ liệu không thể chuyển đổi ngược.
-- Siết constraint khiến dữ liệu cũ không còn hợp lệ.
-- Thay đổi ý nghĩa đơn vị hoặc encoding.
-- Xóa giá trị enum mà binary cũ vẫn sử dụng.
-- Thay đổi format file trên volume.
-- Thay đổi message schema mà consumer cũ không hiểu.
+- Dropping columns or tables.
+- Renaming columns without keeping compatible aliases or views.
+- Irreversible data-type conversions.
+- Tightening constraints so old data turns invalid.
+- Changing unit meanings or encodings.
+- Removing enum values still used by old binaries.
+- Changing file formats on volumes.
+- Changing message schemas in ways old consumers fail to parse.
 
-Nên hoãn các thao tác này tới khi rollback window đã đóng và không còn phiên bản cũ cần đọc dữ liệu cũ.
+Defer these operations until the rollback window closes and no old version still reads old data.
 
-## 5. Mô hình expand-contract cho migration an toàn
+## 5. Expand-contract pattern for safe migrations
 
-Expand-contract là cách chia migration phá vỡ tương thích thành các bước nhỏ, để phiên bản cũ và mới cùng hoạt động trong giai đoạn chuyển tiếp.
+Expand-contract breaks incompatible migrations into small phases so old and new versions function together through transition.
 
-Ví dụ database có cột full_name. Phiên bản mới muốn dùng display_name.
+Suppose a database has a full_name column. The new version wants display_name.
 
-### 5.1. Giai đoạn Expand
+### 5.1. Expand phase
 
-Thêm trường mới nhưng giữ trường cũ:
+Add the new field while keeping the old field:
 
 ~~~sql
 ALTER TABLE customers
 ADD COLUMN display_name VARCHAR(200);
 ~~~
 
-Ở giai đoạn này:
+During this phase:
 
-- Cột cũ vẫn tồn tại.
-- Cột mới được thêm theo cách không làm insert cũ thất bại.
-- Ứng dụng cũ tiếp tục đọc/ghi full_name.
-- Ứng dụng mới có thể bắt đầu đọc fallback từ full_name.
+- The old column remains.
+- The new column does not break old inserts.
+- Old app versions continue reading/writing full_name.
+- New app versions can fall back to reading full_name.
 
-Cần kiểm tra DDL có khóa bảng hoặc ảnh hưởng hiệu năng hay không theo database engine và kích thước bảng. Một câu lệnh additive vẫn có thể gây lock hoặc tăng tải.
+Verify whether the DDL locks tables or impacts performance based on database engine and table size. Even additive statements can lock or add load.
 
-### 5.2. Giai đoạn Dual-write hoặc đồng bộ dữ liệu
+### 5.2. Dual-write or data sync phase
 
-Ứng dụng mới có thể ghi cả hai cột trong một khoảng chuyển tiếp:
+The new app can write both columns during transition:
 
 ~~~sql
 UPDATE customers
@@ -231,295 +231,295 @@ SET display_name = full_name
 WHERE display_name IS NULL;
 ~~~
 
-Sau đó, ứng dụng ghi đồng bộ full_name và display_name trong cùng transaction nếu semantics cho phép. Cần xác định nguồn dữ liệu chuẩn, xử lý conflict và cách retry để tránh hai cột lệch nhau.
+Then the app syncs full_name and display_name within the same transaction if semantics allow. Define the source of truth, conflict handling, and retry logic so the two columns never drift.
 
-Dual-write có rủi ro nếu một thao tác thành công ở một nơi nhưng thất bại ở nơi khác, hoặc nếu có nhiều writer. Nếu database cho phép, dùng transaction; nếu đồng bộ qua event hoặc job, cần idempotency và theo dõi backlog.
+Dual-writing introduces risk if one write succeeds and another fails, or with multiple writers. Use single-database transactions when supported; when syncing via events or jobs, enforce idempotency and monitor backlogs.
 
-### 5.3. Giai đoạn Switch reads
+### 5.3. Switch reads phase
 
-Khi dữ liệu đã được backfill và kiểm chứng, phiên bản mới chuyển sang đọc display_name. Vẫn giữ full_name để binary cũ có thể rollback trong thời gian cho phép.
+Once data is backfilled and verified, the new version switches reads to display_name. Keep full_name intact so the old binary can still roll back while allowed.
 
-Trong giai đoạn này, kiểm tra:
+During this phase, monitor:
 
-- Số hàng còn display_name NULL.
-- Số bản ghi có giá trị hai cột khác nhau.
-- Writer nào còn cập nhật full_name.
-- Consumer/report nào vẫn đọc cột cũ.
-- Query performance và index cần thiết.
+- Rows where display_name remains NULL.
+- Rows where the two columns disagree.
+- Which writers still update full_name.
+- Which consumers/reports still read the old column.
+- Query performance and needed indexes.
 
-### 5.4. Giai đoạn Contract
+### 5.4. Contract phase
 
-Chỉ sau khi mọi phiên bản cũ đã được loại bỏ, rollback window đã đóng và không còn consumer phụ thuộc, mới xem xét ngừng ghi rồi drop full_name.
+Only after every old instance is gone, the rollback window has closed, and no dependent consumers remain, stop writes and drop full_name:
 
 ~~~sql
 ALTER TABLE customers
 DROP COLUMN full_name;
 ~~~
 
-Đây là bước phá hủy khả năng tương thích với binary cũ. Sau khi thực hiện, rollback về image cũ có thể không còn an toàn.
+This destroys compatibility with the old binary. Afterward, reverting to the old image may no longer be safe.
 
-### 5.5. Sơ đồ chuyển đổi
+### 5.5. Transition diagram
 
 ~~~mermaid
 flowchart TD
-    A["Schema cũ: full_name"] --> B["Expand: thêm display_name"]
-    B --> C["Backfill và dual-write"]
-    C --> D["Switch reads sang display_name"]
-    D --> E["Theo dõi, đóng rollback window"]
-    E --> F["Contract: ngừng dùng và drop full_name"]
-    D --> G["Có thể rollback app nếu vẫn giữ full_name"]
-    F --> H["Rollback về binary cũ có thể không còn khả thi"]
+    A["Old schema: full_name"] --> B["Expand: add display_name"]
+    B --> C["Backfill and dual-write"]
+    C --> D["Switch reads to display_name"]
+    D --> E["Monitor, close rollback window"]
+    E --> F["Contract: deprecate and drop full_name"]
+    D --> G["App rollback feasible while full_name exists"]
+    F --> H["Rollback to old binary may no longer be viable"]
 ~~~
 
-Điểm quyết định không nằm ở việc release mới đã chạy bao lâu mà ở việc dữ liệu và schema đã vượt qua ranh giới tương thích hay chưa.
+The decision boundary is not how long the new release has been running, but whether data and schema have crossed the compatibility boundary.
 
-## 6. Phân loại migration theo khả năng đảo ngược
+## 6. Classifying migrations by reversibility
 
-Không phải mọi migration đều có cùng mức rủi ro.
+Not all migrations carry equal risk.
 
-| Loại thay đổi | Ví dụ | Khả năng rollback |
+| Change type | Example | Rollback viability |
 |---|---|---|
-| Additive, không bắt buộc | Thêm nullable column | Thường có thể rollback app mà giữ schema |
-| Additive, có default/constraint | Thêm cột NOT NULL hoặc constraint mới | Cần kiểm tra insert/read của phiên bản cũ |
-| Backfill | Sao chép dữ liệu sang cột mới | Có thể khó đảo nếu giá trị cũ đã bị ghi đè |
-| Dual-write | Ghi hai representation | Cần xác định source of truth và xử lý sai lệch |
-| Rename | Đổi tên cột hoặc file | Không an toàn nếu không duy trì alias/compatibility |
-| Drop | Xóa cột, bảng hoặc field | Thường không thể rollback app nếu binary cũ cần dữ liệu đó |
-| Transform | Đổi đơn vị, encoding hoặc semantics | Có thể mất thông tin khi chuyển ngược |
-| External side effect | Gửi payment, email, webhook | Không thể “undo” chỉ bằng restore database |
+| Additive, optional | Add nullable column | Usually safe to roll back app while keeping schema |
+| Additive, with defaults/constraints | Add NOT NULL column or new constraint | Check old version inserts/reads |
+| Backfill | Copy data to new column | Hard to reverse if old values were overwritten |
+| Dual-write | Write two representations | Must define source of truth and reconcile drift |
+| Rename | Rename column or file | Unsafe without compatibility aliases |
+| Drop | Drop column, table, or field | Usually cannot roll back app if old binary needs that data |
+| Transform | Change units, encoding, or semantics | Information loss risk on reverse transform |
+| External side effect | Charge payment, send email, fire webhook | Cannot "undo" via database restore alone |
 
-Trước migration, ghi rõ loại thay đổi, dữ liệu bị ảnh hưởng, cách kiểm chứng và khả năng phục hồi. Migration có thể chạy thành công nhưng vẫn làm mất khả năng chạy phiên bản cũ.
+Before migrating, document change type, affected data, verification method, and recovery path. A migration can succeed cleanly yet still destroy backward compatibility with the old version.
 
-## 7. Dữ liệu trên volume và định dạng file
+## 7. Volume data and file formats
 
-Container thường ghi dữ liệu ra named volume hoặc bind mount. Image rollback không tự khôi phục nội dung volume.
+Containers often write to named volumes or bind mounts. Image rollback does not automatically restore volume contents.
 
-Ví dụ:
+Example:
 
 ~~~text
 Image 2.0:
-- đọc file index format v2
-- ghi checkpoint format v2
+- reads index file format v2
+- writes checkpoint format v2
 
 Volume:
 - /var/lib/app/index.db
 - /var/lib/app/checkpoints/
 ~~~
 
-Sau khi ứng dụng 2.0 nâng cấp file index lên format v2, ứng dụng 1.9 có thể chỉ hiểu format v1. Đổi image về 1.9 nhưng giữ volume hiện tại có thể khiến ứng dụng lỗi khi mở dữ liệu.
+Once app 2.0 upgrades the index file to format v2, app 1.9 may understand only format v1. Reverting the image to 1.9 against the existing volume can fail when opening data files.
 
-### 7.1. Ghi nhận data format version
+### 7.1. Recording data format versions
 
-Ứng dụng stateful nên có cách nhận diện phiên bản định dạng dữ liệu:
+Stateful applications should identify their data format versions:
 
-- Schema version trong database.
-- Metadata version trong file.
-- Manifest hoặc marker trong volume.
-- Version của index, checkpoint hoặc WAL.
-- Version của event schema trong message.
-- Version của object metadata.
+- Schema version in the database.
+- Metadata version in files.
+- Manifest or marker inside volumes.
+- Index, checkpoint, or WAL versions.
+- Event schema versions in messages.
+- Object metadata versions.
 
-Khi startup, ứng dụng có thể kiểm tra version và từ chối chạy với thông báo rõ nếu dữ liệu không tương thích. Điều này tốt hơn việc âm thầm ghi đè hoặc làm hỏng file.
+At startup, apps should validate the version and fail fast with a clear error if data is incompatible—far better than silently overwriting or corrupting files.
 
-### 7.2. Không mount volume mới vào dữ liệu cũ mà chưa kiểm tra
+### 7.2. Never mount new volumes onto old data unchecked
 
-Tạo volume mới không tự động làm dữ liệu cũ biến mất; nhưng chuyển ứng dụng sang volume mới có thể khiến nó khởi động với dữ liệu rỗng hoặc thiếu. Ngược lại, gắn volume đã được phiên bản mới nâng cấp vào image cũ có thể gây lỗi format.
+Creating a new volume does not erase old data, yet pointing an app at a new volume starts it with empty or missing data. Conversely, attaching a volume upgraded by a new version to an old image can cause format errors.
 
-Trước khi thay mount:
+Before swapping mounts:
 
-- Xác định volume source và destination.
-- Ghi nhận filesystem và ownership.
-- Xác định data format version.
-- Kiểm tra ứng dụng cũ có đọc được dữ liệu không.
-- Xác minh backup hoặc snapshot.
-- Thử trên bản sao volume nếu cần.
+- Verify volume source and destination.
+- Record filesystem and ownership.
+- Check data format version.
+- Confirm whether the old app can read the data.
+- Verify backups or snapshots.
+- Test against a volume clone if needed.
 
-### 7.3. Không sửa file dữ liệu trực tiếp để ép rollback
+### 7.3. Never edit data files manually to force a rollback
 
-Không dùng hex editor, xóa marker hoặc đổi metadata version chỉ để khiến binary cũ khởi động. Nếu format đã thay đổi, cần migration ngược có hiểu biết về semantics, công cụ chính thức của ứng dụng hoặc phục hồi từ backup.
+Never hex-edit files, delete markers, or spoof version metadata just to make an old binary start. If formats changed, use a semantically aware reverse migration, official app tools, or backup restoration.
 
-Một thay đổi version marker không biến dữ liệu format mới thành dữ liệu format cũ.
+Changing a version marker does not transform new-format data back into old-format data.
 
-## 8. Message queue, event và dữ liệu bên ngoài
+## 8. Message queues, events, and external data
 
-Database không phải nơi duy nhất giữ trạng thái. Ứng dụng có thể publish message, gửi webhook, ghi object storage, cập nhật search index hoặc gọi dịch vụ thanh toán.
+Databases are not the only state stores. Apps publish messages, call webhooks, write object storage, update search indexes, and invoke payment gateways.
 
-### 8.1. Event schema đã được publish
+### 8.1. Already-published event schemas
 
-Nếu phiên bản mới publish event có field hoặc semantics mới, consumer cũ có thể không xử lý được. Trước khi rollback producer hoặc consumer, xác định:
+If the new version published events with new fields or semantics, old consumers may choke on them. Before rolling back producers or consumers, check:
 
-- Message mới đã nằm trong queue bao lâu?
-- Consumer cũ có bỏ qua field chưa biết không?
-- Có versioning hoặc schema registry không?
-- Có thể chạy consumer tương thích cả hai schema không?
-- Có cần route message mới sang consumer mới không?
+- How long have new messages sat in the queue?
+- Do old consumers ignore unknown fields?
+- Is there versioning or a schema registry?
+- Can a consumer supporting both schemas run?
+- Should new messages route to a new consumer?
 
-Không xóa queue để làm sạch lỗi trừ khi có kế hoạch xử lý message và dữ liệu tương ứng.
+Never purge a queue to clear errors unless a plan covers handling those messages and corresponding data.
 
-### 8.2. Side effect không thể đảo ngược
+### 8.2. Irreversible side effects
 
-Một giao dịch thanh toán, email đã gửi hoặc webhook đã nhận ở hệ thống ngoài không thể được thu hồi bằng cách restore database. Nếu rollback dữ liệu nội bộ mà không xử lý side effect, trạng thái giữa các hệ thống có thể lệch nhau.
+A settled payment, sent email, or delivered webhook to an external system cannot be recalled by restoring a database. Rolling back internal data without handling external side effects leaves systems out of sync.
 
-Dùng idempotency key, transactional outbox, reconciliation và compensating action theo thiết kế nghiệp vụ. Compensating action là một thao tác nghiệp vụ mới để bù lại hành động trước, không phải xóa dấu vết lịch sử.
+Use idempotency keys, transactional outboxes, reconciliation, and compensating actions per business design. A compensating action is a new business operation offsetting an earlier action—not erasing historical trails.
 
-### 8.3. Cache và search index
+### 8.3. Caches and search indexes
 
-Cache có thể chứa representation mới. Search index có thể đã được reindex theo schema mới. Trước rollback, xác định có thể xóa và rebuild cache/index từ nguồn chuẩn hay không.
+Caches may hold new representations; search indexes may have reindexed under new schemas. Before rolling back, confirm whether caches/indexes can be cleared and rebuilt from authoritative sources.
 
-Không xóa cache trong mọi tình huống. Cache invalidation có thể làm tăng tải lớn hoặc gây stampede. Lập kế hoạch warm-up và giới hạn tải sau khi khôi phục.
+Do not flush caches indiscriminately in every scenario. Cache invalidation can trigger massive load spikes or stampedes. Plan warm-up and load throttling post-recovery.
 
-## 9. Backup, snapshot và point-in-time recovery
+## 9. Backups, snapshots, and point-in-time recovery
 
-Backup là bản sao dữ liệu được lưu để phục hồi khi dữ liệu hiện tại bị mất hoặc hỏng. Snapshot là ảnh chụp trạng thái tại một thời điểm theo cơ chế của storage/database. Point-in-time recovery (PITR) dùng backup kết hợp log giao dịch hoặc log thay đổi để phục hồi tới một thời điểm xác định nếu nền tảng hỗ trợ.
+A backup is a data copy stored for recovery when live data is lost or corrupted. A snapshot captures state at a point in time via storage/database mechanisms. Point-in-time recovery (PITR) combines backups with transaction or change logs to restore to a specific timestamp if supported by the platform.
 
-### 9.1. Snapshot không luôn nhất quán ở cấp ứng dụng
+### 9.1. Snapshots are not always application-consistent
 
-Snapshot của block volume có thể chỉ bảo đảm trạng thái crash-consistent tùy hệ thống. Database đang ghi có thể cần WAL, transaction log hoặc quy trình quiesce để khôi phục nhất quán.
+Block volume snapshots may guarantee only crash-consistent state depending on the storage system. Active databases may require WAL, transaction logs, or quiescing for consistent recovery.
 
-Cần phân biệt:
+Distinguish:
 
-- **Crash-consistent:** tương tự trạng thái sau một lần mất điện; ứng dụng/database có thể phải recovery.
-- **Application-consistent:** dữ liệu được chụp trong trạng thái ứng dụng phối hợp và nhất quán theo cơ chế được hỗ trợ.
-- **Database-native backup:** backup theo cơ chế database, có metadata và quy trình restore riêng.
+- **Crash-consistent:** akin to state after sudden power loss; the app/database may require recovery replay.
+- **Application-consistent:** data captured while the app coordinates and flushes cleanly via supported mechanisms.
+- **Database-native backup:** backup produced via database tools with dedicated metadata and restore workflows.
 
-Không giả định snapshot volume tự động thay thế backup database.
+Never assume raw volume snapshots automatically substitute for database backups.
 
-### 9.2. Kiểm tra backup trước khi cần dùng
+### 9.2. Test backups before you need them
 
-Một backup chỉ có giá trị vận hành khi có thể restore. Kiểm tra định kỳ:
+A backup holds operational value only when restorable. Periodically verify:
 
-- Backup hoàn tất và có checksum/metadata.
-- Backup nằm ngoài failure domain phù hợp.
-- Có retention và quyền truy cập được kiểm soát.
-- Có key mã hóa cần thiết.
-- Có tài liệu restore và phiên bản công cụ.
-- Restore test trên môi trường riêng thành công.
-- Thời gian restore phù hợp RTO.
-- Dữ liệu phục hồi đáp ứng RPO.
+- Backups complete with valid checksums/metadata.
+- Backups live outside the primary failure domain.
+- Retention policies and access controls exist.
+- Required encryption keys are accessible.
+- Restore procedures and tool versions are documented.
+- Restore tests pass in an isolated environment.
+- Restore duration fits RTO.
+- Recovered data meets RPO.
 
-Không coi thông báo “backup succeeded” là bằng chứng duy nhất rằng dữ liệu có thể phục hồi.
+Never treat a "backup succeeded" alert as sole proof data can be restored.
 
-### 9.3. Chọn mốc PITR
+### 9.3. Choosing a PITR target
 
-Nếu corruption bắt đầu lúc 14:32, có thể cần phục hồi tới thời điểm ngay trước đó. Nhưng giao dịch hợp lệ sau mốc này sẽ không có trong database phục hồi.
+If corruption began at 14:32, you may need to restore to immediately before that timestamp. Any legitimate transactions committed after that timestamp will be missing from the restored database.
 
-Ghi:
+Record:
 
-- Thời điểm corruption bắt đầu.
-- Thời điểm phát hiện.
-- Thời điểm cuối cùng được xác nhận dữ liệu sạch.
-- PITR target.
-- Giao dịch sẽ mất.
-- Cách replay hoặc đối soát giao dịch hợp lệ sau target.
-- Quyết định nghiệp vụ về dữ liệu bị ảnh hưởng.
+- When corruption began.
+- When it was detected.
+- The last verified-clean timestamp.
+- The PITR target.
+- Which transactions will be lost.
+- How legitimate post-target transactions will be replayed or reconciled.
+- Business sign-off regarding affected data.
 
-PITR không phải thao tác “quay image về bản cũ”; nó thay đổi trạng thái dữ liệu và có thể cần cutover database hoặc endpoint kết nối.
+PITR is not "reverting an image"; it alters data state and may require database or endpoint cutovers.
 
-## 10. RPO, RTO và cửa sổ rollback
+## 10. RPO, RTO, and the rollback window
 
-Hai chỉ số giúp đánh giá khả năng phục hồi:
+Two metrics quantify recovery capability:
 
-- **RPO (Recovery Point Objective):** lượng dữ liệu tối đa có thể chấp nhận mất, thường thể hiện bằng khoảng thời gian.
-- **RTO (Recovery Time Objective):** thời gian tối đa mục tiêu để khôi phục dịch vụ.
+- **RPO (Recovery Point Objective):** maximum tolerable data loss, typically expressed as a time span.
+- **RTO (Recovery Time Objective):** target maximum duration to restore service.
 
-Ví dụ:
+Example:
 
 ~~~text
-RPO mục tiêu: 5 phút
-RTO mục tiêu: 30 phút
-Backup: full hàng ngày, transaction log mỗi phút
-Restore test gần nhất: 22 phút
+Target RPO: 5 minutes
+Target RTO: 30 minutes
+Backups: daily full, transaction logs every minute
+Latest restore test: 22 minutes
 ~~~
 
-Các giá trị chỉ minh họa. RPO/RTO phải được xác định theo yêu cầu nghiệp vụ và năng lực thực tế của hệ thống.
+Values are illustrative. RPO/RTO must match business requirements and actual system capabilities.
 
 ### 10.1. Rollback window
 
-Rollback window là khoảng thời gian mà release cũ vẫn có thể được khôi phục an toàn. Nó phụ thuộc:
+The rollback window is the duration during which an old release can still be restored safely. It depends on:
 
-- Thời điểm migration phá vỡ tương thích được thực hiện.
-- Thời gian dual-write hoặc dual-read.
-- Thời gian queue còn chứa event schema cũ/mới.
-- Thời gian client cũ còn gửi payload cũ.
-- Retention của backup và snapshot.
-- Khả năng phục hồi image/config/secret cũ.
-- Thời gian cần để xác nhận release mới ổn định.
+- When breaking migrations run.
+- Dual-write or dual-read windows.
+- How long queues hold old/new event schemas.
+- How long old clients submit old payloads.
+- Backup and snapshot retention.
+- Availability of old images/configs/secrets.
+- Time needed to verify new-release stability.
 
-Khi đã thực hiện contract migration, xóa trường cũ hoặc thay đổi format dữ liệu không thể đảo, rollback window có thể đóng dù release mới chỉ chạy trong thời gian ngắn.
+Once a contract migration executes—dropping old fields or irreversibly changing formats—the rollback window may close even if the new release only ran briefly.
 
-### 10.2. Ghi rõ điều kiện đóng rollback window
+### 10.2. Define conditions for closing the rollback window
 
-Ví dụ:
+For example:
 
-- Tất cả replica cũ đã được loại bỏ.
-- Không còn consumer hoặc client phụ thuộc schema cũ.
-- Dữ liệu mới đã được backfill và xác minh.
-- Release mới đã qua thời gian theo dõi.
-- Backup trước contract migration đã được kiểm tra restore.
-- Người chịu trách nhiệm xác nhận không còn nhu cầu rollback binary cũ.
+- All old replicas are gone.
+- No consumers or clients still depend on the old schema.
+- New data is backfilled and verified.
+- The new release cleared its observation window.
+- Pre-contract backups passed restore verification.
+- Accountable owners confirm old binary rollback is no longer needed.
 
-Không đóng rollback window chỉ dựa trên việc deployment chuyển sang trạng thái healthy.
+Never close the rollback window solely because a deployment turned healthy.
 
-## 11. Quy trình rollback image và cấu hình
+## 11. Image and configuration rollback procedure
 
-Khi schema/dữ liệu vẫn tương thích với phiên bản cũ, có thể rollback ứng dụng và cấu hình theo trình tự kiểm soát.
+When schemas/data remain compatible with the old version, roll back apps and configs through a controlled sequence.
 
-### 11.1. Dừng rollout
+### 11.1. Stop the rollout
 
-- Ngừng phát hành thêm replica của release mới.
-- Giữ lại logs, events, metrics và deployment metadata.
-- Xác định traffic đang đi tới phiên bản nào.
-- Kiểm tra job hoặc migration có đang chạy không.
-- Tránh để hai phiên bản ghi dữ liệu theo semantics không tương thích.
+- Stop deploying more replicas of the new release.
+- Preserve logs, events, metrics, and deployment metadata.
+- Identify which versions currently receive traffic.
+- Check whether jobs or migrations are still running.
+- Prevent two versions from writing incompatible data semantics.
 
-Nếu có canary hoặc blue-green, có thể chuyển traffic về pool cũ trước khi thay image trên toàn bộ workload, miễn là pool cũ đọc được trạng thái dữ liệu hiện tại.
+With canary or blue-green, shift traffic back to the old pool before replacing images across the fleet—provided the old pool can read current data state.
 
-### 11.2. Xác minh artifact cũ
+### 11.2. Verify the old artifact
 
-Dùng image digest đã lưu:
+Use the recorded image digest:
 
 ~~~text
 registry.example.com/catalog/api@sha256:<previous-digest>
 ~~~
 
-Digest giúp chọn đúng nội dung image đã phát hành. Nếu chỉ dùng tag như previous hoặc stable, phải xác minh tag vẫn trỏ tới artifact mong muốn.
+Digests pinpoint the exact released image content. If referencing tags like previous or stable, verify the tag still resolves to the intended artifact.
 
-Không rebuild source cũ rồi gọi đó là cùng image cũ nếu mục tiêu là tái lập artifact đã phát hành. Rebuild có thể tạo image khác do base image, dependency hoặc build environment đã thay đổi.
+Never rebuild old source code and call it the same old image if the goal is reproducing the released artifact. Rebuilding can yield a different image due to updated base images, dependencies, or build environments.
 
-### 11.3. Khôi phục config revision tương thích
+### 11.3. Restore compatible config revision
 
-Khôi phục config file, environment reference và feature flag tương ứng với image mục tiêu. Kiểm tra:
+Restore config files, environment references, and feature flags matching the target image. Check:
 
-- Config key có còn được image cũ hỗ trợ?
-- Giá trị cũ có trỏ tới endpoint hoặc secret đã thay đổi không?
-- Secret version cũ còn hợp lệ?
-- Config mount path và quyền file có đúng không?
-- Resource limit có phù hợp với phiên bản cũ?
-- Feature flag có tạo side effect dữ liệu mới không?
+- Are all config keys supported by the old image?
+- Do old values reference changed endpoints or secrets?
+- Are old secret versions still valid?
+- Are config mount paths and file permissions accurate?
+- Do resource limits fit the old version?
+- Did feature flags introduce new data side effects?
 
-Không tự động khôi phục toàn bộ secret cũ nếu secret đã bị rotate vì lý do bảo mật. Trong trường hợp đó, cần bảo đảm image cũ có thể dùng secret version hiện tại hoặc phát hành bản tương thích.
+Never blindly revert rotated secrets if rotation occurred due to suspected compromise. Instead, ensure the old image works with the current secret version or release a compatible fix.
 
-### 11.4. Triển khai và xác minh
+### 11.4. Deploy and verify
 
-Sau khi triển khai image/config cũ:
+After deploying the old image/config:
 
-- Xác nhận đúng digest và config revision.
-- Kiểm tra trạng thái container.
-- Kiểm tra health và readiness.
-- Chạy smoke test.
-- Kiểm tra log startup và error rate.
-- Theo dõi latency, throughput và resource metrics.
-- Xác nhận database read/write vẫn tương thích.
-- Kiểm tra queue consumer/producer.
-- Xác nhận không có restart loop hoặc data corruption mới.
+- Confirm exact digest and config revision.
+- Inspect container states.
+- Check health and readiness.
+- Run smoke tests.
+- Check startup logs and error rates.
+- Monitor latency, throughput, and resource metrics.
+- Confirm database reads/writes remain compatible.
+- Check queue consumers/producers.
+- Confirm no restart loops or fresh data corruption occur.
 
-Rollback chưa hoàn tất chỉ vì container ở trạng thái Running. Cần xác nhận chức năng nghiệp vụ và dữ liệu.
+A rollback is not complete merely because containers show Running. Business functionality and data must be verified.
 
-## 12. Ví dụ rollback với Docker Compose
+## 12. Rollback example with Docker Compose
 
-Có thể tách file Compose nền và file override theo release để giữ cấu hình cũ có thể truy xuất.
+Separate a base Compose file from per-release override files to keep old configurations retrievable.
 
-File compose.yml:
+compose.yml:
 
 ~~~yaml
 services:
@@ -534,7 +534,7 @@ volumes:
   app-data:
 ~~~
 
-File compose.release-42.yml:
+compose.release-42.yml:
 
 ~~~yaml
 services:
@@ -546,7 +546,7 @@ services:
       - ./config/release-42.yml:/etc/catalog/config.yml:ro
 ~~~
 
-File compose.release-41.yml:
+compose.release-41.yml:
 
 ~~~yaml
 services:
@@ -558,19 +558,19 @@ services:
       - ./config/release-41.yml:/etc/catalog/config.yml:ro
 ~~~
 
-Triển khai release 42:
+Deploy release 42:
 
 ~~~bash
 docker compose -f compose.yml -f compose.release-42.yml up -d api
 ~~~
 
-Nếu xác minh rằng schema và dữ liệu vẫn tương thích với release 41, rollback:
+If schema and data are verified compatible with release 41, roll back:
 
 ~~~bash
 docker compose -f compose.yml -f compose.release-41.yml up -d api
 ~~~
 
-Kiểm tra:
+Verify:
 
 ~~~bash
 docker compose ps
@@ -578,31 +578,31 @@ docker compose logs --tail 200 api
 docker inspect --format 'Image={{.Image}} Status={{.State.Status}} Exit={{.State.ExitCode}}' <container-id>
 ~~~
 
-Trong triển khai thực tế, file release cần được quản lý trong version control hoặc artifact store có kiểm soát. Không chỉnh sửa file release cũ tại chỗ rồi mất khả năng truy xuất nội dung trước đó.
+In production, manage release files in version control or a controlled artifact store. Never overwrite old release files in place and lose retrieval history.
 
-Ví dụ trên chỉ rollback service API. Nó không khôi phục database volume và không tự đảo migration. Trước khi chạy phải xác minh schema hiện tại tương thích với release 41.
+This example rolls back only the API service. It does not restore the database volume or reverse migrations. Always verify schema compatibility with release 41 first.
 
-## 13. Ví dụ rollback trong Kubernetes
+## 13. Rollback example in Kubernetes
 
-Với Kubernetes Deployment, có thể xem rollout history:
+For Kubernetes Deployments, inspect rollout history:
 
 ~~~bash
 kubectl rollout history deployment/catalog-api
 ~~~
 
-Rollback về revision trước:
+Roll back to the previous revision:
 
 ~~~bash
 kubectl rollout undo deployment/catalog-api
 ~~~
 
-Hoặc chọn revision cụ thể:
+Or target a specific revision:
 
 ~~~bash
 kubectl rollout undo deployment/catalog-api --to-revision=12
 ~~~
 
-Theo dõi:
+Monitor:
 
 ~~~bash
 kubectl rollout status deployment/catalog-api
@@ -610,238 +610,238 @@ kubectl get pods -l app=catalog-api
 kubectl describe deployment catalog-api
 ~~~
 
-Cần lưu ý:
+Notes:
 
-- Rollout undo khôi phục Pod template của Deployment theo revision được chọn.
-- Nó không tự khôi phục database schema hoặc volume data.
-- ConfigMap/Secret được tham chiếu có thể đã thay đổi hoặc bị xóa.
-- Image tag mutable có thể trỏ tới nội dung khác; dùng digest giúp xác định artifact.
-- PVC và dữ liệu stateful có vòng đời riêng.
-- Job migration có thể đã hoàn tất và không tự chạy ngược khi Deployment rollback.
+- rollout undo restores the Deployment's Pod template to the selected revision.
+- It does not revert database schemas or volume data.
+- Referenced ConfigMaps/Secrets may have changed or been deleted.
+- Mutable image tags can point elsewhere; digests anchor exact artifacts.
+- PVCs and stateful data follow independent lifecycles.
+- Migration Jobs may have already completed and do not auto-reverse on Deployment rollback.
 
-Với StatefulSet, database hoặc workload có persistent storage, cần quy trình riêng để bảo vệ dữ liệu và thứ tự khởi động. Không dùng rollout undo như một cơ chế restore dữ liệu.
+For StatefulSets, databases, or persistent-storage workloads, maintain dedicated procedures protecting data and startup ordering. Never treat rollout undo as a data restore tool.
 
-## 14. Rollback khi dữ liệu đã thay đổi
+## 14. Rolling back when data has changed
 
-Đây là tình huống cần đánh giá cẩn thận nhất. Giả sử release mới đã ghi dữ liệu theo schema mới hoặc thực hiện side effect bên ngoài. Chọn sai phương án có thể khiến hệ thống mất giao dịch hoặc tạo trạng thái không nhất quán.
+This scenario demands the utmost care. Suppose the new release wrote data under a new schema or triggered external side effects. Picking the wrong path can lose transactions or create inconsistency.
 
-### 14.1. Phân loại mức độ thay đổi dữ liệu
+### 14.1. Classifying data change severity
 
-| Tình trạng dữ liệu | Hướng xử lý có thể cân nhắc |
+| Data state | Options to consider |
 |---|---|
-| Chỉ thêm cột nullable, chưa ghi dữ liệu mới | Có thể rollback image nếu schema cũ vẫn hoạt động |
-| Đã dual-write hai cột và dữ liệu nhất quán | Có thể rollback app nếu binary cũ đọc cột cũ |
-| Đã backfill nhưng vẫn giữ cột cũ | Thường có thể rollback app sau khi kiểm chứng |
-| Đã ngừng ghi cột cũ nhưng chưa drop | Cần đồng bộ ngược hoặc bật lại dual-write trước rollback |
-| Đã drop cột cũ | Binary cũ có thể không chạy; ưu tiên roll-forward hoặc phục hồi schema/data có kế hoạch |
-| Đã đổi format file volume | Chỉ rollback nếu ứng dụng cũ hỗ trợ format mới hoặc có converter ngược |
-| Đã publish event schema mới | Kiểm tra consumer cũ, replay và compatibility |
-| Đã thực hiện side effect ngoài hệ thống | Dùng reconciliation/compensating action; image rollback không đảo side effect |
+| Added nullable column only, no new data written | Can roll back image while keeping schema |
+| Dual-wrote both columns consistently | Can roll back app if old binary reads old column |
+| Backfilled while keeping old column | Often safe to roll back app after verification |
+| Stopped writing old column without dropping it | Must reverse-sync or re-enable dual-write before rollback |
+| Dropped old column | Old binary likely fails; prefer roll-forward or planned schema/data recovery |
+| Changed volume file format | Roll back only if old app reads new format or a reverse converter exists |
+| Published new event schema | Check old consumers, replay, and compatibility |
+| Executed external side effects | Use reconciliation/compensating actions; image rollback cannot undo side effects |
 
-### 14.2. Không tự động restore database cùng lúc rollback image
+### 14.2. Never automatically restore the database alongside image rollback
 
-Nếu API release mới có bug nhưng database vẫn nhất quán, restore database về snapshot cũ có thể gây mất dữ liệu hợp lệ. Ưu tiên giữ database và khôi phục ứng dụng tương thích nếu có thể.
+If a new API release has a bug while the database remains consistent, restoring the database to an old snapshot wipes out valid records. Preserve the database and deploy a compatible app version whenever possible.
 
-Chỉ restore khi đã xác định dữ liệu hiện tại bị hỏng hoặc cần quay về một mốc nhất quán. Khi đó, phải lập kế hoạch xử lý giao dịch sau mốc restore.
+Restore only once data corruption is confirmed or returning to a consistent checkpoint is necessary—and plan how to handle transactions post-checkpoint.
 
-### 14.3. Roll-forward khi schema đã contract
+### 14.3. Rolling forward once schemas are contracted
 
-Nếu schema đã drop cột cũ, một bản hotfix mới tương thích với schema hiện tại thường an toàn hơn cố chạy binary cũ.
+Once a schema has dropped old columns, shipping a hotfix compatible with the current schema is normally safer than forcing old binaries to run.
 
-Ví dụ:
+Example:
 
-- Giữ schema mới.
-- Phát hành image 2.0.1 sửa lỗi startup.
-- Duy trì config revision tương thích.
-- Kiểm tra migration không chạy lại ngoài ý muốn.
-- Xác minh dữ liệu và side effect.
+- Keep the new schema.
+- Release image 2.0.1 fixing the startup bug.
+- Maintain compatible config revisions.
+- Ensure migrations do not rerun unintentionally.
+- Verify data and side effects.
 
-Không chạy migration ngược chỉ để khớp với image cũ nếu chưa biết migration có mất dữ liệu hay không.
+Never run down-migrations blindly just to match an old image without knowing whether data will be lost.
 
-## 15. Restore dữ liệu: quy trình và giới hạn
+## 15. Data restoration: process and limitations
 
-Nếu quyết định phục hồi dữ liệu, cần quy trình riêng và người chịu trách nhiệm về dữ liệu.
+When deciding to restore data, follow an explicit procedure with clear data ownership.
 
-### 15.1. Xác định nguồn phục hồi
+### 15.1. Identify recovery sources
 
-Có thể là:
+Sources may include:
 
-- Database-native backup.
-- Snapshot volume.
-- Snapshot storage.
-- PITR từ transaction log.
-- Bản sao dữ liệu đã replicate.
-- Backup object storage.
-- Event log hoặc message log có thể replay.
+- Database-native backups.
+- Volume snapshots.
+- Storage snapshots.
+- PITR from transaction logs.
+- Replicated data copies.
+- Object storage backups.
+- Replayable event or message logs.
 
-Mỗi nguồn có consistency, retention và thời gian restore khác nhau. Xác định đúng nguồn phù hợp với loại dữ liệu và mốc cần khôi phục.
+Each source differs in consistency, retention, and restore duration. Match the source to the data type and recovery target.
 
-### 15.2. Restore vào môi trường riêng trước
+### 15.2. Restore into an isolated environment first
 
-Khi có thể:
+Whenever feasible:
 
-1. Tạo database hoặc volume phục hồi riêng.
-2. Restore bản backup/snapshot vào đó.
-3. Chạy recovery theo hướng dẫn của database.
-4. Kiểm tra schema và integrity.
-5. So sánh số bản ghi, checksum hoặc invariant nghiệp vụ.
-6. Chạy smoke test với image/config mục tiêu.
-7. Xác định giao dịch nào bị thiếu sau mốc restore.
-8. Lập kế hoạch replay/đối soát.
-9. Chỉ cutover sau khi có quyết định và tiêu chí rõ.
+1. Provision a separate database or recovery volume.
+2. Restore the backup/snapshot into it.
+3. Run database recovery procedures.
+4. Inspect schemas and integrity.
+5. Verify row counts, checksums, or business invariants.
+6. Run smoke tests with the target image/config.
+7. Identify transactions missing after the restore checkpoint.
+8. Plan replay/reconciliation.
+9. Cut over only with explicit sign-off and clear criteria.
 
-Không restore đè lên dữ liệu production khi chưa xác minh nguồn backup và phạm vi mất dữ liệu.
+Never overwrite production data directly before validating backup sources and data-loss scope.
 
-### 15.3. Snapshot có thể không nhất quán giữa nhiều volume
+### 15.3. Snapshots can be inconsistent across multiple volumes
 
-Một ứng dụng có thể lưu database data và transaction log trên các volume khác nhau. Snapshot từng volume ở thời điểm khác nhau có thể tạo ra tập dữ liệu không đồng nhất.
+An app might split database data and transaction logs across separate volumes. Snapshotting volumes at slightly different instants produces an inconsistent dataset.
 
-Dùng cơ chế snapshot group nhất quán hoặc backup native của ứng dụng/database. Nếu phải snapshot nhiều volume, phối hợp quiesce/freeze theo công cụ được hỗ trợ và ghi rõ giới hạn.
+Use consistent snapshot groups or native app/database backups. When snapshotting multiple volumes, coordinate quiesce/freeze using supported tools and document limitations.
 
-### 15.4. Tính toán dữ liệu phát sinh sau mốc phục hồi
+### 15.4. Accounting for data created after the restore point
 
-Ví dụ snapshot được tạo lúc 14:00, corruption xảy ra lúc 14:30, phát hiện lúc 15:00. Restore về 14:00 có thể mất mọi giao dịch hợp lệ từ 14:00 tới 15:00.
+Suppose a snapshot ran at 14:00, corruption occurred at 14:30, and detection happened at 15:00. Restoring to 14:00 loses legitimate transactions from 14:00 to 15:00.
 
-Cần xác định:
+Determine:
 
-- Giao dịch nào có thể replay từ event log hoặc nguồn khác?
-- Giao dịch nào cần đối soát với hệ thống thanh toán?
-- Có duplicate nếu replay không idempotent không?
-- Người dùng cần được thông báo hoặc hỗ trợ ra sao?
-- Ai phê duyệt chấp nhận phần dữ liệu không thể phục hồi?
+- Which transactions can replay from event logs or external sources?
+- Which transactions require reconciliation with payment systems?
+- Could non-idempotent replays cause duplicates?
+- How will affected users be notified or supported?
+- Who signs off on unrecoverable data loss?
 
-Không hứa “không mất dữ liệu” nếu chưa có bằng chứng về backup, log và khả năng replay.
+Never promise "zero data loss" without proof from backups, logs, and replay capability.
 
-## 16. Secret và cấu hình có thể không rollback cùng image
+## 16. Secrets and configuration may not roll back with images
 
-Cấu hình và secret thường có vòng đời độc lập với image.
+Configuration and secrets typically follow lifecycles independent of images.
 
-Ví dụ image cũ vẫn cần biến DB_HOST, nhưng config mới đổi endpoint, credential hoặc certificate. Rollback image mà giữ config mới có thể làm kết nối thất bại. Khôi phục config cũ có thể nguy hiểm nếu credential đã bị rotate hoặc thu hồi.
+For instance, the old image still expects DB_HOST, while the new config updated endpoints, credentials, or certificates. Rolling back the image while keeping the new config can break connectivity. Reverting to the old config can be dangerous if credentials were rotated or revoked.
 
-Trước rollback, xác định:
+Before rolling back, verify:
 
-- Config revision mà image cũ từng chạy ổn định.
-- Secret reference/version.
-- Secret còn hiệu lực hay đã revoke.
-- Certificate và trust chain.
-- Endpoint, DNS name và network alias.
-- Feature flag và default value.
-- Config format và parser compatibility.
+- The config revision the old image previously ran safely with.
+- Secret references/versions.
+- Whether secrets are active or revoked.
+- Certificates and trust chains.
+- Endpoints, DNS names, and network aliases.
+- Feature flags and default values.
+- Config formats and parser compatibility.
 
 ### 16.1. Secret rotation
 
-Nếu secret bị rotate vì nghi ngờ lộ lọt, không khôi phục secret cũ chỉ để rollback thuận tiện. Hãy bảo đảm image cũ tương thích với secret mới hoặc phát hành bản sửa tương thích.
+If a secret rotated due to suspected exposure, never restore the old secret merely for rollback convenience. Ensure the old image works with the new secret or ship a compatible patch.
 
-Ghi version/reference, không ghi secret value vào ticket hoặc log.
+Record versions/references—never write secret values into tickets or logs.
 
 ### 16.2. Config schema
 
-Một config revision mới có thể thêm key, đổi tên hoặc đổi semantics. Image cũ có thể từ chối key không biết hoặc đọc sai đơn vị.
+A new config revision might add, rename, or alter keys. Old images might reject unknown keys or misread units.
 
-Giữ config version hóa, kiểm thử với từng image mục tiêu và tránh thay đổi semantics của key hiện có trong cùng release nếu còn cần rollback.
+Keep configurations versioned, test against target images, and avoid altering existing key semantics in the same release while rollback remains possible.
 
-### 16.3. Feature flag
+### 16.3. Feature flags
 
-Feature flag có thể tắt một chức năng mới mà không đổi image. Đây có thể là biện pháp giảm thiểu nhanh nếu code vẫn tương thích với dữ liệu hiện tại.
+Feature flags can disable buggy features without swapping images. This serves as a fast mitigation when code stays compatible with current data.
 
-Tuy nhiên, tắt flag không tự đảo dữ liệu đã ghi, message đã publish hoặc side effect đã thực hiện. Cần xác định flag chỉ điều khiển hành vi mới hay có tác động tới migration và format dữ liệu.
+However, toggling a flag does not undo already-written data, published messages, or external side effects. Know whether a flag gates pure logic or touches migrations and data formats.
 
-## 17. Chiến lược deployment giúp rollback dễ hơn
+## 17. Deployment strategies that simplify rollback
 
-Rollback an toàn được chuẩn bị từ trước release. Một số chiến lược giúp giữ phiên bản cũ hoạt động trong thời gian xác minh.
+Safe rollbacks are built before release. Several strategies keep old versions available during verification.
 
 ### 17.1. Rolling update
 
-Rolling update thay thế instance theo từng đợt. Cần bảo đảm phiên bản cũ và mới có thể cùng đọc/ghi dữ liệu trong thời gian chuyển tiếp.
+Rolling updates replace instances in batches. Ensure old and new versions can read/write data concurrently during transition.
 
-Nếu phiên bản mới ghi schema không tương thích ngay khi instance đầu tiên chạy, các replica cũ còn lại có thể lỗi. Do đó, migration expand thường được thực hiện trước khi rollout binary phụ thuộc vào schema mới.
+If the new version writes incompatible schemas as soon as the first instance launches, remaining old replicas break. Expand migrations therefore run prior to rolling out binaries relying on the new schema.
 
 ### 17.2. Blue-green deployment
 
-Blue-green duy trì hai môi trường/pool:
+Blue-green maintains two environments/pools:
 
-- Blue: phiên bản đang phục vụ.
-- Green: phiên bản mới được chuẩn bị và kiểm thử.
-- Traffic được chuyển sang green khi đạt tiêu chí.
-- Có thể chuyển traffic về blue nếu blue vẫn tương thích với dữ liệu và side effect hiện tại.
+- Blue: serving version.
+- Green: staged and tested new version.
+- Traffic shifts to green upon passing criteria.
+- Traffic can revert to blue if blue remains compatible with current data and side effects.
 
-Blue-green giảm thời gian chuyển traffic nhưng không tự giải quyết database compatibility. Hai pool thường dùng chung database, nên schema migration vẫn phải tương thích.
+Blue-green speeds up traffic cutover, but does not resolve database compatibility by itself. Both pools usually share a database, so schema migrations must stay compatible.
 
 ### 17.3. Canary deployment
 
-Canary chỉ chuyển một phần traffic sang phiên bản mới. Theo dõi error rate, latency, resource usage và business metric trước khi tăng tỷ lệ.
+Canary shifts only a slice of traffic to the new version. Monitor error rates, latency, resource usage, and business metrics before ramping up.
 
-Nếu canary lỗi, dừng rollout và chuyển traffic về phiên bản cũ. Nhưng nếu canary đã ghi dữ liệu mới, phải kiểm tra dữ liệu đó có ảnh hưởng đến phiên bản cũ hay không.
+If the canary fails, halt rollout and route traffic back to the old version. However, if the canary already wrote new data, check whether that data breaks the old version.
 
-### 17.4. Giữ artifact và manifest cũ
+### 17.4. Retaining old artifacts and manifests
 
-Mỗi release nên lưu:
+Every release should preserve:
 
 - Image digest.
-- Compose/Kubernetes manifest đã render.
+- Rendered Compose/Kubernetes manifests.
 - Config revision.
-- Secret reference/version.
-- Migration identifier và kết quả.
-- SBOM/provenance nếu quy trình yêu cầu.
-- Smoke test và release metadata.
+- Secret references/versions.
+- Migration identifier and outcome.
+- SBOM/provenance if required by policy.
+- Smoke test and release metadata.
 
-Không xóa image cũ ngay sau deploy. Giữ retention đủ để đáp ứng rollback window, security policy và dung lượng registry.
+Never delete old images immediately post-deploy. Maintain retention covering rollback windows, security policies, and registry capacity.
 
-## 18. Quy trình ra quyết định rollback
+## 18. Rollback decision workflow
 
-Có thể dùng cây quyết định sau:
+Use the following decision tree:
 
 ~~~mermaid
 flowchart TD
-    A["Release mới gây sự cố"] --> B["Dừng rollout và lưu bằng chứng"]
-    B --> C["Image/config cũ còn xác định được?"]
-    C -->|Không| X["Khôi phục artifact/config từ nguồn lưu trữ"]
-    C -->|Có| D["Schema và dữ liệu hiện tại tương thích với bản cũ?"]
-    D -->|Có| E["Rollback image/config có kiểm soát"]
-    D -->|Không| F["Có thể giữ schema và sửa bằng roll-forward?"]
-    F -->|Có| G["Phát hành hotfix tương thích dữ liệu hiện tại"]
-    F -->|Không| H["Đánh giá restore/PITR và mất dữ liệu"]
-    H --> I["Restore test, replay và phê duyệt cutover"]
-    E --> J["Smoke test, metrics và xác minh nghiệp vụ"]
+    A["New release causes incident"] --> B["Pause rollout and preserve evidence"]
+    B --> C["Old image/config identifiable?"]
+    C -->|No| X["Recover artifacts/configs from archive"]
+    C -->|Yes| D["Current schema and data compatible with old version?"]
+    D -->|Yes| E["Controlled image/config rollback"]
+    D -->|No| F["Can keep schema and fix via roll-forward?"]
+    F -->|Yes| G["Ship hotfix compatible with current data"]
+    F -->|No| H["Assess restore/PITR and data loss"]
+    H --> I["Test restore, replay, and approve cutover"]
+    E --> J["Smoke tests, metrics, and business verification"]
     G --> J
     I --> J
-    J --> K["Ghi kết quả và đóng/mở lại rollback window"]
+    J --> K["Record outcome and close/reopen rollback window"]
 ~~~
 
-Cây quyết định là hướng dẫn điều tra. Quyết định restore dữ liệu hoặc cutover cần dựa trên đặc tính database, yêu cầu nghiệp vụ và quy trình phê duyệt của tổ chức.
+This decision tree guides investigation. Final data restore or cutover choices must reflect database mechanics, business requirements, and organizational approvals.
 
-### 18.1. Dừng rollout trước
+### 18.1. Pause the rollout first
 
-Khi phát hiện lỗi, ưu tiên ngăn lỗi lan rộng:
+Upon spotting errors, prioritize containing blast radius:
 
-- Pause rollout hoặc ngừng deploy tiếp.
-- Hạn chế traffic tới phiên bản lỗi nếu có thể.
-- Giữ các instance khỏe.
-- Không chạy migration tiếp theo.
-- Lưu logs, metrics, image/config identity và timeline.
+- Pause rollouts or halt further deploys.
+- Limit traffic hitting the faulty version where possible.
+- Keep healthy instances up.
+- Do not run subsequent migrations.
+- Save logs, metrics, image/config identities, and timelines.
 
-### 18.2. Kiểm tra tương thích dữ liệu
+### 18.2. Verify data compatibility
 
-Đặt câu hỏi cụ thể:
+Ask concrete questions:
 
-- Image cũ có đọc được schema hiện tại không?
-- Có cột hoặc index cũ đã bị drop không?
-- Data format trên volume có được nâng cấp không?
-- Event mới có nằm trong queue không?
-- Side effect đã được thực hiện ở hệ thống ngoài chưa?
-- Config và secret hiện tại có tương thích không?
+- Can the old image read the current schema?
+- Have any old columns or indexes been dropped?
+- Were volume data formats upgraded?
+- Are new events sitting in queues?
+- Have external side effects already executed?
+- Are current configs and secrets compatible?
 
-Nếu chưa trả lời được, không thực hiện rollback mù quáng. Tạo bản sao hoặc môi trường thử nghiệm để kiểm tra.
+If any question goes unanswered, never roll back blindly. Spin up a copy or test environment to verify.
 
-### 18.3. Chọn phương án và đặt tiêu chí dừng
+### 18.3. Select the path and define stop conditions
 
-Ghi phương án được chọn, người chịu trách nhiệm, điều kiện dừng và cách phục hồi nếu phương án thất bại. Ví dụ, nếu image cũ bắt đầu lỗi khi đọc schema mới, dừng rollout rollback và chuyển sang hotfix tương thích thay vì tiếp tục mở rộng sự cố.
+Record the chosen approach, owner, stop conditions, and fallback recovery path. For instance, if the old image starts failing against the new schema, halt the rollback rollout and pivot to a compatible hotfix instead of widening the outage.
 
-## 19. Kế hoạch rollback phải có trước release
+## 19. Rollback plans must exist before release
 
-Một release an toàn cần ghi rõ rollback plan trước khi triển khai.
+A safe release documents its rollback plan prior to deployment.
 
-Mẫu ngắn:
+Short template:
 
 ~~~text
 Release:
@@ -888,69 +888,69 @@ Owners:
 - Incident/change approver:
 ~~~
 
-### 19.1. Diễn tập rollback
+### 19.1. Rollback rehearsals
 
-Đừng đợi production có sự cố mới kiểm tra rollback. Diễn tập trong staging:
+Never wait for a production outage to test rollback. Rehearse in staging:
 
 - Deploy release N.
-- Chạy migration theo kế hoạch.
-- Tạo dữ liệu đại diện.
-- Thực hiện rollback image/config.
-- Xác minh dữ liệu còn nguyên và ứng dụng cũ hoạt động.
-- Thử tình huống migration contract để xác nhận rollback bị chặn đúng cách.
-- Đo thời gian thao tác và kiểm tra RTO.
-- Ghi các bước thiếu, quyền thiếu và dependency bị bỏ sót.
+- Run planned migrations.
+- Generate representative data.
+- Execute image/config rollback.
+- Verify data remains intact and the old app works.
+- Test a contract migration scenario to confirm rollback is blocked properly.
+- Time operations and verify RTO.
+- Note missing steps, missing permissions, and overlooked dependencies.
 
-Diễn tập cần dùng dữ liệu giả lập hoặc bản sao đã khử định danh. Không thực hiện migration phá hủy trên production chỉ để kiểm tra khả năng rollback.
+Rehearsals must use synthetic or anonymized copies. Never run destructive migrations in production merely to test rollback.
 
-## 20. Những sai lầm thường gặp
+## 20. Common mistakes
 
-**Chỉ đổi image tag về bản cũ.** Image cũ có thể không tương thích với schema, event hoặc file format mới. Kiểm tra dữ liệu trước khi chạy.
+**Just changing the image tag back.** Old images may fail against new schemas, events, or file formats. Check data before running.
 
-**Dùng latest làm rollback target.** Tag có thể đã được cập nhật. Ghi và dùng digest của artifact cụ thể.
+**Using latest as a rollback target.** Tags may have moved. Record and use exact artifact digests.
 
-**Rollback image nhưng giữ config mới mà không kiểm tra.** Config key, secret, endpoint hoặc semantics có thể không tương thích. Khôi phục config revision phù hợp và xác minh secret còn hợp lệ.
+**Rolling back images while keeping new configs unchecked.** Config keys, secrets, endpoints, or semantics may clash. Restore matching config revisions and verify active secrets.
 
-**Restore database để sửa mọi lỗi release.** Có thể làm mất giao dịch hợp lệ. Chỉ restore khi dữ liệu cần phục hồi và đã tính RPO/PITR.
+**Restoring the database to fix every release bug.** Risks wiping legitimate transactions. Restore only when data needs recovery and RPO/PITR are evaluated.
 
-**Chạy migration down một cách tự động.** Migration ngược có thể không đảo được dữ liệu hoặc có thể xóa dữ liệu mới. Phân tích tác động và thử trên bản sao.
+**Running down-migrations automatically.** Reverse migrations may fail to invert transforms or delete new data. Analyze impact and test on copies first.
 
-**Drop cột ngay sau khi deploy.** Điều này đóng rollback window và có thể làm binary cũ không chạy được. Hoãn contract tới khi không còn consumer cũ.
+**Dropping columns right after deploy.** Closes the rollback window and breaks old binaries. Defer contract until zero old consumers remain.
 
-**Cho rằng snapshot volume luôn nhất quán.** Database có thể cần backup native, WAL hoặc quiesce. Thử restore và kiểm tra integrity.
+**Assuming volume snapshots are always consistent.** Databases may need native backups, WAL, or quiescing. Test restores and verify integrity.
 
-**Bỏ qua queue và side effect bên ngoài.** Message đã publish hoặc payment đã thực hiện không biến mất khi database được restore. Cần reconciliation hoặc compensating action.
+**Ignoring queues and external side effects.** Published messages or processed payments do not vanish when databases restore. Plan reconciliation or compensating actions.
 
-**Không kiểm tra dữ liệu sau rollback.** Container Running không chứng minh dữ liệu đúng. Kiểm tra invariant và luồng nghiệp vụ.
+**Skipping data checks after rollback.** Running containers do not prove data accuracy. Check invariants and business flows.
 
-**Không lưu image/config revision trước deploy.** Không biết chính xác trạng thái cần khôi phục. Lưu manifest và metadata bất biến.
+**Failing to save pre-deploy image/config revisions.** Leaves teams guessing what state to restore. Save immutable manifests and metadata.
 
-**Không diễn tập rollback.** Quy trình có thể thiếu quyền, artifact hoặc thời gian. Kiểm thử trong staging và cập nhật runbook.
+**Never rehearsing rollbacks.** Workflows often miss permissions, artifacts, or time budgets. Practice in staging and update runbooks.
 
-## 21. Bài thực hành: rollback image trong khi giữ nguyên dữ liệu
+## 21. Lab: rolling back an image while preserving data
 
-Bài lab mô phỏng hai phiên bản API tương thích với cùng schema để minh họa rollback image mà không restore database. Có thể dùng một service thử nghiệm đơn giản và một volume riêng.
+This lab simulates two schema-compatible API versions sharing one volume to demonstrate image rollback without database restoration.
 
-### 21.1. Chuẩn bị hai image version
+### 21.1. Prepare two image versions
 
-Giả sử có hai image:
+Suppose two images exist:
 
 ~~~text
 registry.example.com/lab/catalog-api:1.0
 registry.example.com/lab/catalog-api:1.1
 ~~~
 
-Trong môi trường thật, lấy digest của từng image và ghi lại. Không dùng tag thay đổi để làm bằng chứng về artifact.
+In real environments, record each image's digest. Never use mutable tags as sole artifact evidence.
 
-### 21.2. Chuẩn bị dữ liệu bền vững
+### 21.2. Prepare persistent data
 
-Tạo volume lab:
+Create a lab volume:
 
 ~~~bash
 docker volume create catalog-lab-data
 ~~~
 
-Khởi chạy service với volume:
+Start the service with the volume:
 
 ~~~bash
 docker run -d \
@@ -959,11 +959,11 @@ docker run -d \
   registry.example.com/lab/catalog-api:1.0
 ~~~
 
-Ghi một bản ghi kiểm thử theo API hoặc công cụ của ứng dụng. Xác nhận dữ liệu nằm trong volume và còn sau khi container bị recreate.
+Write a test record via the API or app tool. Confirm data lives in the volume and survives container recreation.
 
-### 21.3. Triển khai image mới
+### 21.3. Deploy the new image
 
-Sau khi kiểm tra release 1.1 tương thích schema và data format, recreate container bằng image 1.1 nhưng giữ volume.
+After confirming release 1.1 is schema- and format-compatible, recreate the container with image 1.1 while keeping the volume:
 
 ~~~bash
 docker rm -f catalog-lab
@@ -974,11 +974,11 @@ docker run -d \
   registry.example.com/lab/catalog-api:1.1
 ~~~
 
-Trong production, dùng deployment manifest có version control thay vì chạy thủ công. Lệnh trên chỉ minh họa việc thay image trong lab.
+In production, use version-controlled deployment manifests instead of manual commands. These commands illustrate image replacement in the lab.
 
-### 21.4. Kiểm tra và rollback image
+### 21.4. Verify and roll back the image
 
-Nếu release 1.1 có lỗi nhưng chưa thay đổi format dữ liệu, quay lại 1.0 và giữ volume:
+If release 1.1 has a bug without altering data formats, revert to 1.0 while keeping the volume:
 
 ~~~bash
 docker rm -f catalog-lab
@@ -989,40 +989,40 @@ docker run -d \
   registry.example.com/lab/catalog-api:1.0
 ~~~
 
-Xác minh bản ghi kiểm thử vẫn đọc được và ứng dụng cũ hoạt động. Nếu image 1.1 đã nâng cấp data format, không thực hiện bước này cho đến khi kiểm tra tương thích hoặc có kế hoạch chuyển đổi ngược.
+Verify the test record stays readable and the old app works. If image 1.1 upgraded the data format, do not run this step until checking compatibility or preparing a reverse converter.
 
-### 21.5. Dọn lab
+### 21.5. Clean up lab
 
 ~~~bash
 docker rm -f catalog-lab
 docker volume rm catalog-lab-data
 ~~~
 
-Chỉ xóa volume lab sau khi xác nhận không còn dữ liệu cần giữ. Không dùng tên volume production trong bài thực hành.
+Delete the lab volume only after confirming no data must be kept. Never use production volume names in lab exercises.
 
-## 22. Checklist rollback image, cấu hình và dữ liệu
+## 22. Image, config, and data rollback checklist
 
-- [ ] Đã xác định release hiện tại và release mục tiêu.
-- [ ] Đã ghi image digest, platform và source revision.
-- [ ] Đã lưu config revision và secret reference/version.
-- [ ] Đã dừng rollout và lưu logs, events, metrics.
-- [ ] Đã xác định migration đã chạy và trạng thái schema.
-- [ ] Đã kiểm tra image cũ có đọc được schema hiện tại.
-- [ ] Đã kiểm tra volume data format và metadata version.
-- [ ] Đã kiểm tra message queue, event schema và consumer compatibility.
-- [ ] Đã xác định side effect ở hệ thống bên ngoài.
-- [ ] Đã phân biệt rollback app/config với data restore.
-- [ ] Đã xác định RPO, RTO và rollback window.
-- [ ] Backup/snapshot có nguồn, thời điểm và kết quả restore test.
-- [ ] Đã tính dữ liệu hợp lệ có thể mất nếu PITR/restore.
-- [ ] Đã chọn rollback hay roll-forward với lý do có bằng chứng.
-- [ ] Đã có tiêu chí thành công, điều kiện dừng và rollback lần hai.
-- [ ] Đã xác minh health, logs, metrics và chức năng nghiệp vụ sau thao tác.
-- [ ] Đã kiểm tra dữ liệu và invariant sau phục hồi.
-- [ ] Đã ghi kết quả, người chịu trách nhiệm và thời điểm đóng rollback window.
+- [ ] Identified current release and target release.
+- [ ] Recorded image digest, platform, and source revision.
+- [ ] Saved config revision and secret references/versions.
+- [ ] Paused rollout and preserved logs, events, and metrics.
+- [ ] Identified executed migrations and schema state.
+- [ ] Verified old image can read current schema.
+- [ ] Checked volume data formats and metadata versions.
+- [ ] Checked message queues, event schemas, and consumer compatibility.
+- [ ] Identified external system side effects.
+- [ ] Distinguished app/config rollback from data restoration.
+- [ ] Determined RPO, RTO, and rollback window.
+- [ ] Verified backup/snapshot source, timestamp, and restore test results.
+- [ ] Accounted for valid transactions potentially lost under PITR/restore.
+- [ ] Chose rollback or roll-forward with evidence-backed rationale.
+- [ ] Defined success criteria, stop conditions, and secondary fallback.
+- [ ] Verified health, logs, metrics, and business functions post-operation.
+- [ ] Verified data and invariants post-recovery.
+- [ ] Recorded outcome, accountable owner, and rollback window closure time.
 
-## 23. Kết luận
+## 23. Conclusion
 
-Rollback image và cấu hình thường có thể thực hiện bằng cách triển khai lại artifact và revision đã lưu, nhưng dữ liệu có vòng đời riêng. Khi release mới đã thay đổi schema, format file, event hoặc trạng thái hệ thống ngoài, binary cũ có thể không còn tương thích. Vì vậy, cần xác định image digest, config revision, migration history và dữ liệu đã được ghi trước khi quyết định rollback.
+Image and configuration rollbacks usually execute by redeploying stored artifacts and revisions, whereas data follows an independent lifecycle. Once a new release modifies schemas, file formats, events, or external system states, old binaries may lose compatibility. Therefore, determine the image digest, config revision, migration history, and written data before executing a rollback.
 
-Thiết kế migration theo expand-contract, duy trì tương thích trong rollback window, giữ artifact bất biến và diễn tập quy trình trong staging giúp giảm rủi ro. Nếu dữ liệu đã vượt qua ranh giới tương thích, roll-forward bằng bản sửa phù hợp thường an toàn hơn việc ép chạy binary cũ. Chỉ restore dữ liệu khi có nhu cầu rõ ràng, đã xác minh backup và đã tính RPO, RTO cùng các giao dịch có thể mất. Một rollback hoàn tất khi cả ứng dụng, cấu hình và dữ liệu đều được xác minh ở trạng thái nhất quán, không chỉ khi container khởi động thành công.
+Using expand-contract migrations, preserving compatibility across the rollback window, keeping immutable artifacts, and rehearsing in staging reduce risk. When data has crossed compatibility boundaries, rolling forward with a suitable patch is usually safer than forcing old binaries to run. Restore data only when clearly necessary, using verified backups and explicit accounting for RPO, RTO, and lost transactions. A rollback finishes only when the application, configuration, and data are all verified consistent—not merely when containers start up cleanly.

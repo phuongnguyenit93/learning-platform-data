@@ -1,132 +1,132 @@
-# Đánh giá trách nhiệm vận hành còn lại khi dùng managed Kubernetes
+# Assessing Residual Operational Responsibilities in Managed Kubernetes
 
-> **Chương:** Vận hành control plane
+> **Chapter:** Control plane operations
 >
-> **Phạm vi:** Đánh giá mô hình phân chia trách nhiệm khi triển khai Kubernetes trên dịch vụ managed của nhà cung cấp cloud. Trọng tâm là trách nhiệm của đội platform, bảo mật và đội ứng dụng đối với API Kubernetes, cấu hình cluster, node, Pod, Deployment, Service, networking, lưu trữ, scheduling, RBAC, autoscaling, observability, nâng cấp và khôi phục sự cố theo nguyên tắc trạng thái mong muốn.
+> **Scope:** Evaluating the shared responsibility model when running Kubernetes on a cloud provider's managed service. Focuses on platform, security, and application team duties across the Kubernetes API, cluster config, nodes, Pods, Deployments, Services, networking, storage, scheduling, RBAC, autoscaling, observability, upgrades, and incident recovery under desired-state principles.
 
-## 1. Managed Kubernetes giảm phần việc nào, giữ lại phần việc nào?
+## 1. What does managed Kubernetes offload, and what remains?
 
-Khi tự vận hành Kubernetes, một tổ chức thường phải cài đặt, duy trì và bảo vệ nhiều thành phần của **control plane**: API server, etcd, scheduler, controller-manager, chứng chỉ, cấu hình HA, quy trình cập nhật phiên bản và khôi phục thành phần quản lý cluster.
+When self-managing Kubernetes, an organization typically installs, maintains, and secures core **control plane** components: API server, etcd, scheduler, controller-manager, certificates, HA setup, version upgrades, and control plane recovery.
 
-Với **managed Kubernetes**, nhà cung cấp nhận vận hành một phần hoặc phần lớn control plane. Các ví dụ phổ biến gồm dịch vụ Kubernetes được quản lý trên các nền tảng cloud; **cam kết và phạm vi thực tế tùy nhà cung cấp, phiên bản, loại cluster và chế độ vận hành**. Việc control plane do nhà cung cấp quản lý không tự động làm cho workload, dữ liệu hoặc toàn hệ thống có khả dụng và bảo mật theo yêu cầu doanh nghiệp.
+With **managed Kubernetes**, the provider operates part or most of the control plane. Common examples include managed Kubernetes offerings on cloud platforms; **actual SLAs and scope vary by provider, version, cluster tier, and operating mode**. Provider-managed control planes do not automatically make workloads, data, or the overall system highly available or secure to enterprise standards.
 
-Hai tình huống minh họa:
+Two illustrative situations:
 
-- **API server của cluster sẵn sàng**, nhưng Deployment checkout có các Pod liên tục **OOMKilled**, hoặc Service không có EndpointSlice khỏe. Nhà cung cấp có thể hoàn thành nghĩa vụ control plane, trong khi người dùng vẫn không đặt được hàng.
-- **Ứng dụng đang phục vụ trên các Pod hiện hữu**, nhưng Kubernetes API tạm không thể truy cập. Một số request ứng dụng có thể vẫn thành công qua datapath hiện hữu, song thay đổi Deployment, scheduling Pod mới, nhiều thao tác của controller và quy trình tự phục hồi có thể bị ảnh hưởng.
+- **The cluster's API server is ready**, yet the `checkout` Deployment's Pods repeatedly hit **OOMKilled**, or its Service lacks healthy EndpointSlices. The provider may be fulfilling its control plane obligation while users still cannot place orders.
+- **Applications continue serving on existing Pods**, while the Kubernetes API becomes temporarily unreachable. Some user requests may still succeed across existing datapaths, yet Deployment edits, new Pod scheduling, controller loops, and self-healing are impacted.
 
-**Kết luận vận hành:** phải phân biệt **khả dụng của API/control plane**, **khả dụng của hạ tầng thực thi workload** và **chất lượng dịch vụ mà người dùng nhận được**. Đây là ba nhóm SLI khác nhau; không nhóm nào bảo đảm hoàn toàn hai nhóm còn lại.
+**Operational conclusion:** separate **API/control plane availability**, **workload execution infrastructure availability**, and **user-perceived service quality**. These are three distinct SLI groups; none guarantees the other two.
 
-### Sơ đồ trách nhiệm
+### Responsibility diagram
 
 ~~~mermaid
 flowchart TB
-    P["Nhà cung cấp managed Kubernetes"] --> CP["Control plane được quản lý<br/>API server, etcd và control-plane components"]
-    C["Đội platform / cluster owner"] --> CFG["Cluster configuration, phiên bản, node pools,<br/>identity, add-ons, policies, capacity"]
-    S["Đội security"] --> SEC["Access review, security baselines,<br/>key management, audit và ứng phó"]
-    A["Đội ứng dụng"] --> W["Images, Pods, Deployments, Services,<br/>probes, SLO, dữ liệu và runbooks"]
+    P["Managed Kubernetes provider"] --> CP["Managed control plane<br/>API server, etcd, and control-plane components"]
+    C["Platform / cluster owner team"] --> CFG["Cluster configuration, versions, node pools,<br/>identity, add-ons, policies, capacity"]
+    S["Security team"] --> SEC["Access reviews, security baselines,<br/>key management, audit, and response"]
+    A["Application team"] --> W["Images, Pods, Deployments, Services,<br/>probes, SLOs, data, and runbooks"]
     CP --> K["Kubernetes API / desired state"]
     CFG --> K
     SEC --> K
-    K --> DP["Data plane: node, runtime, CNI, CSI"]
+    K --> DP["Data plane: nodes, runtime, CNI, CSI"]
     W --> DP
-    DP --> U["Dịch vụ người dùng"]
+    DP --> U["End-user service"]
 ~~~
 
-Sơ đồ biểu diễn trách nhiệm **logic**, không có nghĩa nhà cung cấp không vận hành data plane trong mọi mô hình. Một số dịch vụ quản lý cả worker nodes hoặc hạn chế cách người dùng cấu hình hạ tầng. Vì vậy phải kiểm tra **sản phẩm và chế độ cluster cụ thể** trước khi chốt quyền sở hữu.
+This diagram shows **logical** responsibilities; it does not mean providers never operate the data plane. Some services also manage worker nodes or restrict infrastructure knobs. Always verify the **specific product and cluster mode** before locking down ownership.
 
-## 2. Các mô hình managed Kubernetes và vì sao không có một ma trận chung
+## 2. Managed Kubernetes modes and why no single matrix fits all
 
-Tên “managed Kubernetes” bao phủ nhiều mức độ quản lý:
+"Managed Kubernetes" spans several management levels:
 
-| Mô hình | Nhà cung cấp thường vận hành | Đội dùng cluster vẫn phải xác định |
+| Model | Provider typically operates | Cluster team must still define |
 | --- | --- | --- |
-| **Managed control plane + worker node do khách hàng quản lý** | Control plane, dịch vụ API và các thành phần điều khiển theo hợp đồng | Node OS, runtime, patch/lifecycle, node pool, Kubernetes add-ons, workload, network và storage |
-| **Managed control plane + managed node group/pool** | Control plane và một phần quy trình provision/replace/upgrade node | Chính sách nâng cấp, capacity, node configuration được phép, workloads, quotas, disruption, bảo mật |
-| **Autopilot/automatic/serverless Pod mode** | Nhiều phần node provisioning, placement hoặc runtime mà khách hàng không trực tiếp truy cập | Resource requests, cấu hình Pod, image, quyền, workload health, network/data, cost, SLO và giới hạn sản phẩm |
-| **Cluster được triển khai qua nền tảng nội bộ** | Đội platform nội bộ đứng giữa nhà cung cấp và nhóm ứng dụng | Ranh giới support/platform ownership, manifest, CI/CD, alert routing, backup và quy trình escalation |
+| **Managed control plane + customer-managed worker nodes** | Control plane, API endpoint, and control components per contract | Node OS, runtime, patching/lifecycle, node pools, Kubernetes add-ons, workloads, networking, and storage |
+| **Managed control plane + managed node groups/pools** | Control plane and parts of node provisioning/replacement/upgrades | Upgrade policies, capacity, allowed node configs, workloads, quotas, disruptions, security |
+| **Autopilot/automatic/serverless Pod mode** | Most node provisioning, placement, and runtime hidden from direct customer access | Resource requests, Pod specs, images, permissions, workload health, networking/data, cost, SLOs, and product limits |
+| **Clusters delivered via internal platform** | Internal platform team sits between provider and app teams | Support/platform ownership boundaries, manifests, CI/CD, alert routing, backups, and escalation paths |
 
-**Khác nhau giữa “managed” và “fully automatic”:** một node pool do dịch vụ managed quản lý có thể vẫn đòi hỏi đội khách hàng chọn thời điểm nâng cấp, cấu hình node image hoặc thiết lập bảo trì. Ngược lại, chế độ tự động có thể che khuất node và không cho thực thi các lệnh host-level. Không chuyển nguyên xi runbook node tự quản sang chế độ không cho truy cập node.
+**Difference between "managed" and "fully automatic":** a managed node pool may still require the customer team to trigger upgrades, pick node images, or set maintenance windows. Conversely, automatic modes may abstract nodes away and disallow host-level commands. Never copy self-managed node runbooks verbatim into environments prohibiting node access.
 
-### Câu hỏi bắt buộc khi chọn một dịch vụ
+### Mandatory questions when adopting a service
 
-1. Ai sở hữu, vá lỗi và giám sát **control plane**, bao gồm etcd, scheduler và API server?
-2. Ai chọn **Kubernetes minor version** và phê duyệt thời điểm nâng cấp? Khi nào nhà cung cấp có thể tự nâng cấp hoặc dừng hỗ trợ?
-3. Ai triển khai, nâng cấp và debug **CNI, CSI, CoreDNS, metrics-server, ingress controller, admission controllers**?
-4. Ai quản lý **node OS/image, runtime, cấu hình kubelet, IP capacity và node autoscaling**?
-5. Ai cấu hình **cloud IAM, Kubernetes RBAC, pod/workload identity, network policies, secrets và encryption keys**?
-6. Ai sao lưu và kiểm thử khôi phục **Kubernetes object state, application data, PV/PVC và dịch vụ phụ thuộc**?
-7. Nhà cung cấp cung cấp **log/metric/audit** nào, trong thời hạn bao lâu, ai có quyền đọc và ai phải bật/định tuyến?
-8. Khi API lỗi, Pod Pending hoặc vùng sẵn sàng bị mất, **đội nào nhận page đầu tiên, đội nào có quyền sửa, khi nào escalation tới support provider**?
+1. Who owns, patches, and monitors the **control plane**, including etcd, scheduler, and API server?
+2. Who selects **Kubernetes minor versions** and approves upgrade timing? When can the provider auto-upgrade or end support?
+3. Who deploys, upgrades, and debugs **CNI, CSI, CoreDNS, metrics-server, ingress controllers, and admission controllers**?
+4. Who manages **node OS/images, runtime, kubelet configs, IP capacity, and node autoscaling**?
+5. Who configures **cloud IAM, Kubernetes RBAC, pod/workload identity, network policies, secrets, and encryption keys**?
+6. Who backs up and restore-tests **Kubernetes object state, application data, PVs/PVCs, and external dependencies**?
+7. Which **logs/metrics/audits** does the provider supply, with what retention, who can read them, and who enables/routes them?
+8. When the API fails, Pods stall Pending, or an AZ drops, **which team gets paged first, who has fix authority, and when do you escalate to provider support**?
 
-Nếu câu trả lời chưa rõ, một dự án chưa hoàn thành việc đánh giá trách nhiệm vận hành dù cụm Kubernetes đã tạo thành công.
+If these answers remain unclear, a project has not finished its operational responsibility review even if the cluster provisioned cleanly.
 
-## 3. Ma trận trách nhiệm thực tế
+## 3. Practical responsibility matrix
 
-Các ký hiệu bên dưới chỉ là cách phân công **đề xuất để bắt đầu thảo luận**:
+Labels below serve as a **starting proposal for discussion**:
 
-- **NCC:** nhà cung cấp managed Kubernetes.
-- **Platform:** đội vận hành hạ tầng/cluster phía khách hàng.
-- **Security:** đội quản trị bảo mật và danh tính.
-- **App:** đội phát triển/vận hành dịch vụ.
+- **Provider:** managed Kubernetes vendor.
+- **Platform:** customer-side infrastructure/cluster operations team.
+- **Security:** identity and security governance team.
+- **App:** service development/operations team.
 
-Không dùng bảng này thay cho **hợp đồng dịch vụ, tài liệu chính thức của sản phẩm hoặc quy trình nội bộ**. Với từng dòng, cần điền **người chịu trách nhiệm cuối cùng, người thực hiện, bằng chứng kiểm tra và đường escalations**.
+Never treat this table as a substitute for **service contracts, official product documentation, or internal processes**. For each row, explicitly assign **Accountable, Responsible, verification evidence, and escalation paths**.
 
-| Hoạt động | Phần nhà cung cấp thường đảm nhận | Phần khách hàng phải sở hữu hoặc xác nhận |
+| Activity | What provider typically handles | What customer must own or verify |
 | --- | --- | --- |
-| API server/etcd control plane | Vận hành HA, patch, giám sát và khắc phục nền tảng theo cam kết | Chọn cấu hình/endpoint, giám sát từ góc nhìn người dùng, lập đường support; quản lý yêu cầu truy cập API |
-| Scheduler/controller-manager | Chạy và duy trì các thành phần được quản lý | Khai báo requests, affinity, taints, topology, replica và controller của ứng dụng |
-| Kubernetes version | Công bố lịch hỗ trợ, cung cấp cơ chế upgrade và xử lý thành phần do provider quản lý | Lập kế hoạch nâng cấp, kiểm tra API deprecation, add-on và application compatibility |
-| Node pools và runtime | Có thể provision, thay và vá node trong managed node mode | Cấu hình capacity, maintenance windows, labels/taints, budgets, quan sát sự cố node theo mô hình |
-| CNI / cloud networking | Cung cấp integration nền tảng và có thể quản lý một số addon | Thiết kế subnet/IP, routing, egress, firewall, NetworkPolicy, private access và quota |
-| CSI / persistent storage | Cung cấp disk/file/object service, driver hoặc addon theo gói | StorageClass, PVC, permissions, topology, mã hóa, snapshots, backup dữ liệu và failover |
-| IAM và Kubernetes RBAC | Xác thực nền tảng và dịch vụ identity cloud được cung cấp | Ánh xạ người dùng/nhóm, role bindings, least privilege, access review, thu hồi quyền |
-| Secrets / keys | Có thể cung cấp KMS, encryption-at-rest và tích hợp | Phân loại secrets, policy truy cập, luân chuyển key/credential, secret distribution, dữ liệu trong app |
-| Workload | Cung cấp môi trường điều phối đã công bố | Image, manifest, probes, resources, autoscaling, rollout, patch, SLO, dependency |
-| Backup/DR | Có thể đảm bảo khôi phục nội bộ control plane như một phần dịch vụ | Thiết kế và thử backup/restore dữ liệu ứng dụng, Kubernetes objects, cấu hình GitOps và DR |
-| Observability | Cung cấp một phần logs/metrics/API hoặc tích hợp | Bật thu thập, lưu giữ, dashboard, alert, tracing, runbook và phản ứng |
-| Incident | Khắc phục lỗi của phần managed, cung cấp support | Triage, đánh giá tác động, mitigation workload, cung cấp chứng cứ và phối hợp |
+| API server/etcd control plane | HA operations, patching, monitoring, and platform recovery per SLA | Choosing configs/endpoints, user-perspective monitoring, support path; managing API access controls |
+| Scheduler/controller-manager | Running and maintaining managed components | Declaring requests, affinities, taints, topology, replicas, and application controllers |
+| Kubernetes versions | Publishing support calendars, upgrade mechanisms, and upgrading managed parts | Planning upgrades, auditing deprecated APIs, add-on and application compatibility |
+| Node pools & runtime | May provision, replace, and patch nodes in managed node modes | Capacity sizing, maintenance windows, labels/taints, disruption budgets, model-appropriate node monitoring |
+| CNI / cloud networking | Platform integrations and optionally certain managed add-ons | Subnets/IP sizing, routing, egress, firewalls, NetworkPolicies, private access, and quotas |
+| CSI / persistent storage | Disk/file/object services, drivers, or packaged add-ons | StorageClasses, PVCs, permissions, topology, encryption, snapshots, data backups, and failover |
+| IAM & Kubernetes RBAC | Platform authentication and cloud identity services | Mapping users/groups, role bindings, least privilege, access reviews, revocations |
+| Secrets / keys | May supply KMS, encryption-at-rest, and integrations | Secret classification, access policy, key/credential rotation, secret distribution, app data handling |
+| Workloads | Orchestration environment as documented | Images, manifests, probes, resources, autoscaling, rollouts, patching, SLOs, dependencies |
+| Backup/DR | May maintain internal control plane recovery as part of the service | Designing and testing backup/restore for app data, Kubernetes objects, GitOps configs, and DR |
+| Observability | Exposes selected logs/metrics/APIs or integrations | Enabling collection, retention, dashboards, alerts, tracing, runbooks, and response |
+| Incidents | Fixing managed component outages, providing support | Triage, blast-radius assessment, workload mitigation, gathering evidence, and coordination |
 
-Từ bảng tổng quát, hãy tạo **RACI riêng** cho cluster thật: **Responsible** (người làm), **Accountable** (người chịu trách nhiệm), **Consulted** (người tư vấn), **Informed** (người cần biết). Một hoạt động phải có **Accountable** rõ ràng; việc “nhà cung cấp hỗ trợ” không tự biến họ thành người chịu trách nhiệm cho SLO ứng dụng.
+From this general table, build a **cluster-specific RACI**: **Responsible**, **Accountable**, **Consulted**, **Informed**. Every row needs a single clear **Accountable** owner; "provider support exists" never makes the vendor Accountable for your application's SLOs.
 
-### Ví dụ RACI rút gọn cho checkout-api
+### Abbreviated RACI example for checkout-api
 
-| Quyết định / hành động | NCC | Platform | Security | App |
+| Decision / action | Provider | Platform | Security | App |
 | --- | --- | --- | --- | --- |
-| Chọn thời điểm nâng cấp Kubernetes trong phạm vi cho phép | Consulted | **Accountable / Responsible** | Consulted | Consulted |
-| Kiểm tra CRD, webhook, API manifest trước nâng cấp | Informed | **Accountable** | Consulted | **Responsible** phần ứng dụng |
-| Quyền người dùng cluster và quyền Pod gọi cloud API | Informed | Responsible cấu hình nền tảng | **Accountable** chính sách | Consulted |
-| Khắc phục Pod OOMKilled do code hoặc resource sizing | Informed | Consulted về capacity | Informed | **Accountable / Responsible** |
-| API server managed outage | **Responsible** phần provider | **Accountable** điều phối incident phía khách hàng | Informed | Responsible kiểm tra ảnh hưởng dịch vụ |
-| Backup dữ liệu checkout database | Tùy dịch vụ DB | Consulted hạ tầng | Consulted policy | **Accountable** dữ liệu và phục hồi |
+| Choosing Kubernetes upgrade window within allowed schedule | Consulted | **Accountable / Responsible** | Consulted | Consulted |
+| Checking CRDs, webhooks, API manifests before upgrade | Informed | **Accountable** | Consulted | **Responsible** for app parts |
+| Cluster user permissions and Pod cloud-API identity | Informed | Responsible for platform config | **Accountable** for policy | Consulted |
+| Fixing OOMKilled Pods due to code or sizing | Informed | Consulted on capacity | Informed | **Accountable / Responsible** |
+| Managed API server outage | **Responsible** for provider side | **Accountable** for customer incident coordination | Informed | Responsible for checking service impact |
+| Backing up checkout database data | Depends on DB service | Consulted on infra | Consulted on policy | **Accountable** for data & recovery |
 
-RACI trên là **mẫu minh họa**, cần điều chỉnh theo tổ chức. “Accountable điều phối incident phía khách hàng” không có nghĩa khách hàng có quyền sửa control plane của provider. Với support ticket, lưu **ID vụ việc, thời điểm escalation và tình trạng cam kết**.
+This RACI is an **illustrative template** to tailor to your organization. "Accountable for customer incident coordination" does not grant permission to repair the provider's control plane. For support tickets, record **ticket IDs, escalation timestamps, and SLA status**.
 
-## 4. Trách nhiệm về định danh, RBAC và bảo mật cluster
+## 4. Identity, RBAC, and cluster security responsibilities
 
-Managed control plane không quyết định giúp ai có quyền thay đổi Deployment, đọc Secret, tạo ClusterRoleBinding hoặc truy cập private registry. Các quyết định đó cần chính sách rõ ràng từ đội sử dụng cluster.
+A managed control plane does not decide who may edit Deployments, read Secrets, create ClusterRoleBindings, or pull from private registries. Those decisions require explicit policies from the cluster-owning teams.
 
-### Các lớp quyền khác nhau
+### Distinct permission layers
 
-1. **Cloud IAM:** ai có thể tạo/xóa cluster, đổi node pool, xem log, gọi API nhà cung cấp hoặc lấy thông tin endpoint.
-2. **Xác thực Kubernetes API:** danh tính người dùng/service gọi API được xác minh thông qua cấu hình managed cluster.
-3. **Kubernetes RBAC:** danh tính sau xác thực được phép thao tác trên API resources nào, trong namespace nào.
-4. **Workload identity:** Pod/ServiceAccount lấy quyền truy cập cloud API bằng cơ chế được nền tảng hỗ trợ.
-5. **Network/data access:** dù có RBAC, ứng dụng còn phải chịu NetworkPolicy, firewall, database credentials và quyền filesystem/storage.
+1. **Cloud IAM:** who can create/delete clusters, alter node pools, view provider logs, call cloud APIs, or retrieve endpoint credentials.
+2. **Kubernetes API authentication:** how caller identities are verified through managed cluster auth integrations.
+3. **Kubernetes RBAC:** which API resources and namespaces an authenticated identity may access.
+4. **Workload identity:** how Pods/ServiceAccounts obtain cloud API permissions via platform-supported mechanisms.
+5. **Network/data access:** even with RBAC, apps remain governed by NetworkPolicies, firewalls, database credentials, and filesystem/storage rights.
 
-**Đừng đồng nhất Cloud IAM với Kubernetes RBAC.** Có quyền xem cluster trong cloud console không đồng nghĩa có quyền đọc mọi Secret qua API. Ngược lại, role binding rộng trong Kubernetes có thể cho phép tác động nghiêm trọng ngay cả khi người đó không có quyền quản trị hạ tầng cloud.
+**Never conflate Cloud IAM with Kubernetes RBAC.** Having read access to a cluster in the cloud console does not guarantee Kubernetes RBAC to read Secrets via the API. Conversely, broad Kubernetes role bindings can enable severe impact even for someone lacking cloud infrastructure admin privileges.
 
-### Nguyên tắc tối thiểu
+### Least-privilege principles
 
-- Không cấp mặc định **cluster-admin** cho tất cả developer hoặc pipeline.
-- Dùng **role binding theo nhóm và namespace**, review định kỳ và bỏ quyền không còn cần.
-- Phân tách tài khoản người dùng, controller automation và workload ServiceAccount.
-- Sử dụng workload identity hoặc short-lived credentials theo khả năng platform; hạn chế khóa cloud dài hạn nhúng trong Secret.
-- Bảo vệ Kubernetes Secrets bằng **RBAC, encryption at rest và kiểm soát nguồn truy cập**. Secret dạng Kubernetes không nên được coi là mã hóa đầu cuối mặc định cho ứng dụng; base64 trong YAML không phải mã hóa.
-- Thiết lập **audit log** cho thao tác nhạy cảm theo nhu cầu và chính sách retention; quyền xem audit log cũng cần kiểm soát.
-- Rà soát **admission policies**, Pod Security Admission hoặc hệ thống policy engine nếu có; không ngầm hiểu provider đã bật mọi chính sách.
+- Never grant **cluster-admin** by default to all developers or pipelines.
+- Use **group- and namespace-scoped role bindings**, review periodically, and remove stale permissions.
+- Separate human operator accounts, controller automation, and workload ServiceAccounts.
+- Use workload identity or short-lived credentials per platform capabilities; avoid embedding long-lived cloud keys in Secrets.
+- Protect Kubernetes Secrets with **RBAC, encryption at rest, and access controls**. Plain Kubernetes Secrets are not end-to-end encrypted by default for applications; base64 in YAML is encoding, not encryption.
+- Enable **audit logs** for sensitive operations per requirements and retention policies; protect audit log access as well.
+- Audit **admission policies**, Pod Security Admission, or policy engines; never assume the provider enables every policy automatically.
 
-Ví dụ kiểm tra quyền từ kubeconfig hiện tại:
+Example permission checks from current kubeconfig:
 
 ~~~bash
 kubectl auth can-i get deployments -n shop
@@ -135,9 +135,9 @@ kubectl auth can-i get secrets -n shop
 kubectl auth can-i create clusterrolebindings
 ~~~
 
-Các lệnh này là **truy vấn đánh giá quyền**, không tự thực hiện thao tác thay đổi resource. Kết quả chỉ áp dụng cho **danh tính/context hiện tại**, không chứng minh rằng mọi người dùng khác đều có cùng quyền.
+These are **permission-evaluation queries**, not mutating actions. Results reflect only the **current identity/context**, not all users.
 
-Ví dụ ServiceAccount cho một Pod không cần gọi Kubernetes API:
+Example ServiceAccount for a Pod that does not need to call the Kubernetes API:
 
 ~~~yaml
 apiVersion: v1
@@ -148,68 +148,68 @@ metadata:
 automountServiceAccountToken: false
 ~~~
 
-Cấu hình này giảm việc tự gắn Kubernetes API token vào Pod sử dụng ServiceAccount đó nếu không có override tương ứng. Nó không thay thế NetworkPolicy, cloud IAM, registry credentials hay kiểm soát Secret. Nếu ứng dụng cần token để gọi API Kubernetes, phải cấp lại theo quyền tối thiểu và cơ chế token phù hợp thay vì sao chép token vĩnh viễn.
+This suppresses automatic mounting of Kubernetes API tokens into Pods using that ServiceAccount unless overridden. It does not replace NetworkPolicies, cloud IAM, registry credentials, or Secret controls. If an app does need API access, grant least-privilege RBAC with proper short-lived token mechanisms rather than copying permanent tokens.
 
-## 5. Network, Service và lưu trữ vẫn cần thiết kế
+## 5. Networking, Services, and storage still require design
 
 ### 5.1. Networking
 
-Dù control plane được quản lý, đội platform/app vẫn phải xác định:
+Even with a managed control plane, platform/app teams must still plan:
 
-- **Pod CIDR, Service CIDR, subnet IP capacity** và khả năng scale node/Pod theo giới hạn của mạng cloud.
-- **Ingress/Gateway/LoadBalancer**: miền lỗi, health checks, TLS, WAF, public/private exposure và khả năng chịu lỗi zone.
-- **Service/EndpointSlice**: selector, readiness, port, network policies và kiểm tra đường Pod → Service → Pod.
-- **Egress**: SNAT/NAT gateway/proxy, DNS, route, firewall, external allowlist và chi phí liên vùng.
-- **CNI add-ons**: phiên bản, chính sách cập nhật và khả năng thực thi NetworkPolicy.
-- **Khôi phục sau node/zone outage**: phương án route traffic tới backend khỏe, đủ capacity và không bị phụ thuộc gateway một điểm lỗi.
+- **Pod CIDR, Service CIDR, subnet IP capacity**, and node/Pod scaling headroom under cloud network limits.
+- **Ingress/Gateway/LoadBalancer**: failure domains, health checks, TLS, WAF, public/private exposure, and zone fault tolerance.
+- **Service/EndpointSlice**: selectors, readiness, ports, network policies, and Pod → Service → Pod path verification.
+- **Egress**: SNAT/NAT gateways/proxies, DNS, routes, firewalls, external allowlists, and cross-AZ/region costs.
+- **CNI add-ons**: versions, upgrade policies, and NetworkPolicy enforcement capabilities.
+- **Recovery after node/zone outages**: routing traffic to healthy backends with sufficient capacity and avoiding single-gateway SPOFs.
 
-Một Pod Running với Service không có endpoint Ready hoặc NetworkPolicy chặn lưu lượng vẫn có thể khiến người dùng nhận 503/timeout. Đó thường là trách nhiệm của chủ workload và platform, trừ khi chứng cứ cho thấy lỗi ở phần mạng do nhà cung cấp quản lý.
+A Running Pod behind a Service with no Ready endpoints or blocked by NetworkPolicy will still return 503/timeouts to users. That is normally workload/platform responsibility unless evidence points to provider-managed networking.
 
-### 5.2. Storage và dữ liệu
+### 5.2. Storage and data
 
-**etcd của control plane** và **dữ liệu trong PersistentVolume/DB** là hai lớp khác nhau. Provider có thể sao lưu etcd nội bộ cho khả năng phục hồi dịch vụ managed nhưng điều đó **không mặc nhiên cung cấp chức năng khôi phục chọn lọc Deployment, ConfigMap hoặc database của khách hàng tại thời điểm mong muốn**.
+**Control plane etcd** and **PersistentVolume/DB data** are two separate layers. Providers may back up etcd internally for managed service recovery, yet that **does not automatically let customers restore individual Deployments, ConfigMaps, or databases at arbitrary points in time**.
 
-Những điểm đội sử dụng phải sở hữu:
+Customer teams must own:
 
-- Chọn **StorageClass** phù hợp, access mode, volume binding, encryption, snapshot capability và retention.
-- Xác định **RPO** (mức mất dữ liệu chấp nhận) và **RTO** (thời gian phục hồi mục tiêu) cho mỗi hệ thống quan trọng.
-- Kiểm tra replication/quorum của stateful service, ràng buộc volume theo zone và khả năng failover.
-- Sao lưu **cả Kubernetes configuration lẫn application data**; manifest GitOps chỉ giúp khôi phục định nghĩa tài nguyên, không khôi phục dữ liệu nằm trong PVC hoặc DB.
-- Kiểm thử phục hồi độc lập vào môi trường cách ly, xác nhận tính toàn vẹn và quyền truy cập sau restore.
+- Choosing appropriate **StorageClasses**, access modes, volume binding, encryption, snapshot capabilities, and retention.
+- Defining **RPO** (acceptable data loss) and **RTO** (target recovery time) for every critical system.
+- Verifying stateful service replication/quorum, zone-bound volume constraints, and failover behavior.
+- Backing up **both Kubernetes configurations and application data**; GitOps manifests restore resource definitions, not data inside PVCs or databases.
+- Testing restores independently in isolated environments, confirming data integrity and post-restore access permissions.
 
-Ví dụ, một StatefulSet ba replica trải ba zone sẽ không tự có HA dữ liệu nếu cả ba replica cùng đọc/ghi một volume chỉ có mặt ở một zone hoặc nếu replication của ứng dụng chưa cấu hình đúng.
+For example, a three-replica StatefulSet spread across three zones will not automatically achieve data HA if all replicas rely on a single-zone volume or application replication is misconfigured.
 
-### 5.3. Node pools và scheduling
+### 5.3. Node pools and scheduling
 
-Ở mô hình khách hàng vẫn quản lý node/pool, cần chịu trách nhiệm:
+Where customers still manage nodes/pools, they remain responsible for:
 
-- Chọn loại máy, node OS/image, capacity, zone placement và hạn mức tài nguyên.
-- CPU/memory/ephemeral-storage requests, taints/tolerations, topology spread và Pod anti-affinity.
-- Bảo đảm capacity cho **rolling update, Pod surge, HPA scale-up và mất một node/zone**.
-- Theo dõi DiskPressure, MemoryPressure, container runtime, image pull, inode và log growth.
-- Lập kế hoạch node patch/drain cùng PodDisruptionBudget và khả năng thay Pod.
+- Selecting machine types, node OS/images, capacity, zone distribution, and quotas.
+- CPU/memory/ephemeral-storage requests, taints/tolerations, topology spread, and Pod anti-affinity.
+- Reserving capacity for **rolling updates, Pod surge, HPA scale-up, and losing one node/zone**.
+- Monitoring `DiskPressure`, `MemoryPressure`, container runtime, image pulls, inodes, and log growth.
+- Planning node patching/draining alongside PodDisruptionBudgets and Pod replacement headroom.
 
-Ngay cả với node managed, **workload compatibility, probes, disruption tolerance và capacity mục tiêu** vẫn là trách nhiệm cần phân công phía khách hàng. Đọc mô hình cụ thể để biết ai thực thi bản vá OS, khi nào node bị recycle và có lựa chọn trì hoãn hay không.
+Even with managed nodes, **workload compatibility, probes, disruption tolerance, and target capacity** remain customer responsibilities. Read the exact product mode to see who applies OS patches, when nodes recycle, and whether deferrals exist.
 
-## 6. Trách nhiệm với desired state, Deployment, scheduling và autoscaling
+## 6. Responsibilities for desired state, Deployments, scheduling, and autoscaling
 
-Control plane vận hành cơ chế **reconciliation**, nhưng không xác định hộ trạng thái mong muốn tốt hay xấu. Nếu Deployment yêu cầu **replicas: 1** cho một API quan trọng, controller có thể duy trì đúng một Pod như khai báo mà dịch vụ vẫn không chịu được mất node.
+The control plane runs **reconciliation**, yet cannot tell whether your declared desired state is good or bad. If a critical API Deployment declares **replicas: 1**, controllers faithfully maintain that single Pod while the service still cannot survive a node loss.
 
-### Ai sở hữu từng quyết định?
+### Who owns each decision?
 
-| Cơ chế Kubernetes | Điều nền tảng cung cấp | Điều đội sử dụng cần định nghĩa |
+| Kubernetes mechanism | What the platform provides | What the customer team must define |
 | --- | --- | --- |
-| **Deployment / ReplicaSet** | Controller duy trì Pod theo spec | Số replicas, rollout strategy, image, probes, resources |
-| **Service / EndpointSlice** | API và các controller liên quan | Selector, ports, readiness, routing và kiểm tra reachability |
-| **Scheduler** | Lập lịch Pod trên node hợp lệ | Requests, limits, affinities, topology, taints, quota và capacity |
-| **HPA** | Cơ chế scale theo metric được cung cấp | min/max replicas, target metrics, bảo đảm nguồn metric và giới hạn capacity |
-| **Cluster/node autoscaler** | Cơ chế tạo/bớt node nếu tích hợp có sẵn | Node pool setup, quota, IP, scale boundaries, placement, disruption |
-| **PDB** | API hạn chế eviction tự nguyện qua Eviction API | Mức minAvailable/maxUnavailable và khả năng vận hành node maintenance |
-| **RBAC/Admission** | Các API kiểm soát truy cập/cấu hình | Role, policy, governance, validation và kiểm thử thay đổi |
+| **Deployment / ReplicaSet** | Controller maintaining Pods per spec | Replica counts, rollout strategy, images, probes, resources |
+| **Service / EndpointSlice** | API and supporting controllers | Selectors, ports, readiness, routing, and reachability checks |
+| **Scheduler** | Schedules Pods onto eligible nodes | Requests, limits, affinities, topology, taints, quotas, and capacity |
+| **HPA** | Scales replicas from provided metrics | Min/max replicas, target metrics, reliable metric sources, and capacity bounds |
+| **Cluster/node autoscaler** | Adds/removes nodes if integrated | Node pool setup, quotas, IPs, scale bounds, placement, disruptions |
+| **PDB** | API limiting voluntary evictions via Eviction API | `minAvailable`/`maxUnavailable` values compatible with node maintenance |
+| **RBAC/Admission** | Access and configuration control APIs | Roles, policies, governance, validation, and change testing |
 
-**HPA không sửa thiết kế thiếu năng lực một zone** nếu node pool không thể scale, và PDB không ngăn sự cố vật lý làm mất node. Việc thay đổi replica count qua autoscaling phải được kiểm chứng với **SLO và capacity thực**, không chỉ với trạng thái controller.
+**HPA cannot fix insufficient capacity in a zone** if node pools cannot scale, and PDBs cannot stop physical failures from taking down nodes. Scaling replica counts via autoscaling must be verified against **real capacity and SLOs**, not just controller status.
 
-### Ví dụ Deployment tối thiểu có chính sách khả dụng
+### Minimal Deployment example with availability policy
 
 ~~~yaml
 apiVersion: apps/v1
@@ -259,156 +259,156 @@ spec:
             timeoutSeconds: 2
 ~~~
 
-Đây là **đoạn minh họa**, không phải cấu hình production hoàn chỉnh. Ảnh container, probes, tài nguyên và số replica phải được đo thực tế; nên pin image bằng digest. **ScheduleAnyway** chỉ ưu tiên cân bằng zone, không bảo đảm luôn có Pod ở mỗi zone. **maxUnavailable: 0** không thể ngăn mất Pod do node/zone chết, đồng thời **maxSurge: 1** cần capacity cho Pod mới khi rollout.
+This is an **illustrative snippet**, not a complete production config. Container images, probes, resource specs, and replicas must be measured in practice; prefer pinning images by digest. **`ScheduleAnyway`** only prefers zone balance and does not guarantee Pods in every zone. **`maxUnavailable: 0`** cannot prevent Pod loss from node/zone failures, while **`maxSurge: 1`** requires spare capacity for new Pods during rollouts.
 
-## 7. Lifecycle và nâng cấp Kubernetes: trách nhiệm thường bị bỏ quên
+## 7. Lifecycle and Kubernetes upgrades: an often-overlooked duty
 
-Một cluster managed không tự làm cho manifest ứng dụng, CRD hay webhook tương thích mãi với phiên bản mới. Những thay đổi ở **Kubernetes API, controller behavior, admission webhooks, CNI/CSI add-ons, node runtime** có thể ảnh hưởng workload trong lần nâng cấp.
+A managed cluster does not automatically keep application manifests, CRDs, or webhooks compatible with newer Kubernetes releases. Changes in **Kubernetes APIs, controller behaviors, admission webhooks, CNI/CSI add-ons, and node runtimes** can break workloads during upgrades.
 
-### Quy trình nâng cấp có chủ sở hữu
+### Owned upgrade workflow
 
 ~~~mermaid
 flowchart LR
-    A["Provider công bố phiên bản và phạm vi hỗ trợ"] --> B["Platform lập lịch và đánh giá rủi ro"]
-    B --> C["App + Security rà API/CRD/webhook/add-ons"]
-    C --> D["Kiểm thử trên staging tương đồng"]
-    D --> E["Phê duyệt và chuẩn bị rollback/mitigation"]
-    E --> F["Nâng cấp theo quy trình dịch vụ"]
-    F --> G["Kiểm tra API, nodes, controllers, workloads"]
-    G --> H["Xác minh SLO và đóng thay đổi"]
+    A["Provider publishes version and support scope"] --> B["Platform schedules and assesses risk"]
+    B --> C["App + Security audit APIs/CRDs/webhooks/add-ons"]
+    C --> D["Test in comparable staging"]
+    D --> E["Approve and prepare rollback/mitigation"]
+    E --> F["Upgrade via service workflow"]
+    F --> G["Verify API, nodes, controllers, workloads"]
+    G --> H["Confirm SLOs and close change"]
 ~~~
 
-**Việc cần làm trước mỗi đợt nâng cấp:**
+**Checklist before every upgrade:**
 
-1. Xác minh **phiên bản hiện tại, phiên bản đích, thứ tự nâng cấp control plane/node** theo tài liệu provider; không giả định có thể bỏ qua nhiều minor version.
-2. Kiểm tra **API đã deprecated/removed**, ví dụ manifest Helm, GitOps, operators, CRDs, custom controllers hoặc webhook dùng API cũ.
-3. Xem **version compatibility** của CoreDNS, CNI/CSI, metrics-server, ingress, policy engines, service mesh và CRD.
-4. Rà soát **admission webhooks**: timeout, certificate, endpoint readiness, failurePolicy; webhook lỗi có thể làm những thao tác API bị từ chối hoặc kéo dài.
-5. Kiểm thử **node rotation/drain**, PDB, topology spread, rollout maxSurge, volume detach/attach và thời gian Pod khởi động.
-6. Chuẩn bị backup/restore phù hợp và phương án **mitigation** nếu workload gặp lỗi; đừng mặc định control plane upgrade có thể rollback trực tiếp.
-7. Theo dõi SLI của API và ứng dụng trong cửa sổ nâng cấp, ghi lại event và thời điểm thay đổi.
+1. Confirm **current version, target version, and control plane/node upgrade order** per provider docs; never assume you can skip minor versions.
+2. Scan for **deprecated/removed APIs** across Helm manifests, GitOps repos, operators, CRDs, custom controllers, and webhooks.
+3. Verify **version compatibility** for CoreDNS, CNI/CSI, metrics-server, ingress, policy engines, service meshes, and CRDs.
+4. Review **admission webhooks**: timeouts, certificates, endpoint readiness, and `failurePolicy`; broken webhooks can reject or stall API calls.
+5. Test **node rotation/drain**, PDBs, topology spread, rollout `maxSurge`, volume detach/attach, and Pod startup times.
+6. Prepare backups/restores and **mitigation** plans if workloads fail; never assume a control plane upgrade can roll back directly.
+7. Watch API and application SLIs throughout the upgrade window, logging events and change timestamps.
 
-Một số nhà cung cấp áp dụng **tự động nâng cấp, lịch hỗ trợ bắt buộc hoặc giới hạn downgrade**. Phải tìm thông tin từ tài liệu/hợp đồng chính thức cho cluster cụ thể, đặc biệt trước thay đổi không thể đảo ngược.
+Some providers enforce **auto-upgrades, mandatory support windows, or downgrade restrictions**. Check official documentation/contracts for the specific cluster, especially before irreversible changes.
 
-### Admission webhook là phần ứng dụng có thể ảnh hưởng control plane
+### Admission webhooks are user-side extensions that can impact the control plane
 
-Giả sử một ValidatingWebhookConfiguration do nhóm platform triển khai và khai báo **failurePolicy: Fail**. Khi webhook backend không sẵn sàng, API server có thể từ chối những thao tác phù hợp rule của webhook. API server managed vẫn khỏe, nhưng việc tạo Pod/Deployment của khách hàng có thể bị chặn.
+Suppose a `ValidatingWebhookConfiguration` deployed by the platform team sets **`failurePolicy: Fail`**. When the webhook backend becomes unavailable, the API server rejects matching mutations. The managed API server itself is healthy, yet customer Pod/Deployment creation is blocked.
 
-Cần xác định:
+Clarify:
 
-- Ai sở hữu Deployment/Service/Certificate của webhook?
-- Webhook có **replicas, PDB, topology, readiness, timeouts** và monitoring phù hợp?
-- Những loại request nào sẽ bị chặn nếu webhook chết?
-- Ai có quyền thực hiện thủ tục **break-glass** đã phê duyệt để khôi phục thao tác tạo resource?
+- Who owns the webhook's Deployment, Service, and Certificates?
+- Does the webhook have adequate **replicas, PDBs, topology spread, readiness, timeouts**, and monitoring?
+- Which request types get blocked if the webhook goes down?
+- Who holds authority to run an approved **break-glass** procedure to restore resource creation?
 
-**Không thay failurePolicy thành Ignore hàng loạt trong sự cố** nếu chưa hiểu tác động bảo mật. Đây là quyết định rủi ro cần owner và log phê duyệt.
+**Never flip `failurePolicy` to `Ignore` across the board during an incident** without understanding security consequences. That is a risk decision requiring an accountable owner and approval audit trail.
 
-## 8. Observability: đo control plane và dịch vụ ở hai lớp
+## 8. Observability: measuring control plane and service at two layers
 
-Nhà cung cấp có thể cung cấp metrics, logs, audit logs hoặc health status cho control plane; phạm vi và mức chi tiết có thể khác nhau giữa các dịch vụ. Khách hàng phải xác nhận **cái gì thực sự có thể quan sát** và dữ liệu nào cần tự thu thập.
+Providers may offer metrics, logs, audit logs, or health statuses for the control plane; depth and detail vary by service. Customers must verify **what is actually observable** and what they must collect themselves.
 
-| Lớp | Tín hiệu nên quan sát | Tác động và hành động |
+| Layer | Signals to watch | Impact and action |
 | --- | --- | --- |
-| **API server** | Tỷ lệ lỗi request, latency, request throttling/429, endpoint reachability | Ảnh hưởng thao tác quản trị, controller và reconciliation |
-| **Controller/scheduler** | Pod Pending, FailedScheduling, Deployment not progressing, reconciliation delays | Thực tế workload không đạt desired state |
-| **Node/data plane** | Node Ready, pressure, runtime errors, allocatable/request, CNI/DNS/CSI | Pod không khởi động, network/storage lỗi |
-| **Workload** | Ready/available replicas, restart, OOMKilled, saturation, rollout events | Backend có phục vụ được hay không |
-| **Người dùng** | 5xx/gRPC error, success rate, latency, synthetic probe và nghiệp vụ | SLI/SLO thực của dịch vụ |
-| **Bảo mật/kiểm soát** | Audit log truy cập API, thay đổi role/policy, thất bại admission | Thay đổi rủi ro và bằng chứng điều tra |
+| **API server** | Request error rate, latency, throttling/429s, endpoint reachability | Affects admin actions, controllers, and reconciliation |
+| **Controller/scheduler** | Pending Pods, `FailedScheduling`, non-progressing Deployments, reconciliation delays | Workloads fail to reach desired state |
+| **Node/data plane** | Node Ready, pressures, runtime errors, allocatable/requests, CNI/DNS/CSI | Pods fail to start, network/storage errors |
+| **Workload** | Ready/available replicas, restarts, OOMKilled, saturation, rollout events | Whether backends can serve traffic |
+| **User experience** | 5xx/gRPC errors, success rate, latency, synthetic probes, business KPIs | True service SLIs/SLOs |
+| **Security/governance** | API audit logs, role/policy edits, admission failures | Risk changes and investigation evidence |
 
-### Không nhầm hai loại SLA/SLO
+### Do not confuse the two SLA/SLO types
 
-- **SLA control plane của provider** là cam kết được định nghĩa trong hợp đồng dịch vụ. Nó có thể đo API endpoint hoặc các điều kiện riêng; phải đọc cách đo, loại trừ và vùng áp dụng.
-- **SLO của checkout-api** đo khả năng hoàn tất giao dịch, 5xx, latency hoặc nghiệp vụ từ phía người dùng.
+- **Provider control plane SLA** is a contractual commitment. It may measure API endpoint availability under specific conditions; read definitions, exclusions, and regional terms carefully.
+- **`checkout-api` SLO** measures transaction completion, 5xx rates, latency, and business behavior experienced by users.
 
-Control plane SLA đạt không chứng minh checkout-api đáp ứng SLO. Ngược lại, API server tạm gián đoạn không nhất thiết làm mọi Pod đang phục vụ bị chết ngay; nhưng nếu node mới cần được schedule, Pod cần được thay hoặc cấu hình cần cập nhật, rủi ro có thể tăng nhanh.
+The control plane meeting SLA does not prove `checkout-api` meets its SLO. Conversely, brief API server downtime does not immediately kill serving Pods; yet if new nodes must schedule, Pods must be replaced, or configs updated, risk climbs rapidly.
 
-### Khi provider không expose metric nội bộ
+### When the provider does not expose internal metrics
 
-Không tự suy luận rằng có thể scrape trực tiếp toàn bộ API server, etcd hoặc scheduler metrics. Trong managed Kubernetes, một số endpoint nội bộ bị khóa hoặc không được expose. Có thể dùng các tín hiệu được cấp phép:
+Do not assume you can scrape all API server, etcd, or scheduler metrics directly. In managed Kubernetes, internal endpoints are often locked down or unexposed. Use authorized signals instead:
 
-- Metrics hoặc health check có sẵn trên dịch vụ cloud.
-- Kiểm tra API từ một nguồn tin cậy ngoài cluster theo tần suất thích hợp.
-- Kubernetes events và trạng thái Pod/Deployment/HPA/Pending.
-- Provider status/support ticket và log được cấu hình bật.
-- Synthetic check của ứng dụng để xác định tác động khách hàng.
+- Metrics and health checks provided via the cloud service.
+- External API probes from a trusted source at controlled intervals.
+- Kubernetes events and Pod/Deployment/HPA/Pending statuses.
+- Provider status pages/support tickets and enabled logs.
+- Application synthetic checks to measure customer impact.
 
-Đánh dấu **No data** rõ ràng; đừng hiển thị No data thành 100% khỏe mạnh. Các cảnh báo phải có **on-call, severity, runbook và đường escalation** riêng cho lớp platform và ứng dụng.
+Surface **No data** explicitly; never display missing data as 100% healthy. Alerts need dedicated **on-call rotations, severities, runbooks, and escalation paths** for platform vs. application layers.
 
-### Lệnh kiểm tra chỉ đọc
+### Read-only inspection commands
 
 ~~~bash
-# Xác định context và khả năng truy cập Kubernetes API
+# Check context and Kubernetes API reachability
 kubectl config current-context
 kubectl cluster-info
 kubectl get --raw /version
 
-# Trạng thái workload và node
+# Workload and node status
 kubectl get nodes -o wide
 kubectl get pods -A -o wide
 kubectl get deployments -A
 kubectl get events -A --sort-by=.lastTimestamp
 ~~~
 
-Lệnh **kubectl get --raw /version** và một số lệnh ở scope toàn cluster có thể bị RBAC chặn; bản thân lỗi authorization không chứng minh API server down. Tránh ghi kubeconfig hoặc token vào log/ticket; chỉ lưu thông tin chẩn đoán tối thiểu và đã che dữ liệu nhạy cảm.
+`kubectl get --raw /version` and cluster-wide queries may be blocked by RBAC; an authorization denial does not mean the API server is down. Avoid pasting kubeconfigs or tokens into logs/tickets; capture only minimal, redacted diagnostic info.
 
-## 9. Backup, khôi phục và disaster recovery (DR)
+## 9. Backups, recovery, and disaster recovery (DR)
 
-Sai lầm dễ gặp: “managed control plane có backup etcd nên chúng ta không cần backup nữa”. Sao lưu nội bộ của provider có thể nhằm phục hồi **dịch vụ do provider vận hành**, không tương đương bản sao backup mà khách hàng có thể tải, chọn mốc thời gian hoặc dùng để phục hồi từng tài nguyên.
+Common fallacy: "the managed control plane backs up etcd, so we don't need backups." Provider-internal backups usually serve **provider service recovery**, not customer-downloadable, point-in-time, per-resource restoration.
 
-### Ba lớp cần bảo vệ
+### Three layers to protect
 
-| Lớp | Ví dụ | Cơ chế phục hồi cần có |
+| Layer | Examples | Required recovery mechanism |
 | --- | --- | --- |
-| **Cluster definition** | Terraform/IaC, policies, node pool cấu hình, cluster addons | Mã cấu hình được version hóa, quyền tạo cluster, quy trình tạo lại môi trường |
-| **Kubernetes application state** | Namespace, Deployment, Service, ConfigMap, CRD/CRs, RBAC, GitOps manifests | Khôi phục từ Git/IaC/backup Kubernetes với thứ tự CRD và controller hợp lệ |
-| **Persistent business data** | Database, queue data, PVC snapshots, object storage | Backup nhất quán, replication/failover, kiểm thử restore và xác nhận RPO/RTO |
+| **Cluster definition** | Terraform/IaC, policies, node pool configs, cluster add-ons | Versioned config code, cluster provisioning permissions, environment rebuild runbooks |
+| **Kubernetes application state** | Namespaces, Deployments, Services, ConfigMaps, CRDs/CRs, RBAC, GitOps manifests | Restore from Git/IaC/Kubernetes backups respecting CRD and controller ordering |
+| **Persistent business data** | Databases, queue data, PVC snapshots, object storage | Consistent backups, replication/failover, restore testing, and RPO/RTO validation |
 
-Một backup lưu dưới cùng cluster/region/account có thể không giúp khi sự cố vùng rộng hoặc tài khoản bị xâm phạm. Cần đánh giá **vị trí lưu, quyền xóa, immutability, encryption keys và thủ tục khôi phục trong tình huống mất quyền truy cập cluster**.
+Backups stored inside the same cluster/region/account may fail during regional outages or account compromises. Evaluate **storage isolation, deletion permissions, immutability, encryption keys, and recovery steps when original cluster access is lost**.
 
-### RPO/RTO minh họa
+### Illustrative RPO/RTO
 
-Giả sử dịch vụ checkout có yêu cầu:
+Suppose checkout requires:
 
-- **RPO = 5 phút**: khôi phục dữ liệu với mức mất mát tối đa mục tiêu là 5 phút.
-- **RTO = 30 phút**: khôi phục chức năng thiết yếu trong 30 phút.
+- **RPO = 5 minutes**: target maximum data loss of 5 minutes.
+- **RTO = 30 minutes**: target restoration of essential functions within 30 minutes.
 
-Muốn đáp ứng, đội vận hành phải chứng minh được:
+To meet these, operations must demonstrate:
 
-1. Dữ liệu được sao chép/backup đủ thường xuyên và phục hồi thành công, gồm transaction consistency.
-2. Cluster hoặc vùng dự phòng có thể truy cập image, secrets, config và dependencies.
-3. Tài nguyên cloud, DNS, LB, route và quota cho failover đã có kế hoạch.
-4. Giữa việc phát hiện, ra quyết định và phục hồi có thời gian phù hợp RTO.
-5. Bài diễn tập đo được **thời điểm bắt đầu sự cố, điểm dữ liệu phục hồi, thời điểm giao dịch hoạt động lại**.
+1. Data replicates/backs up frequently enough and restores cleanly with transaction consistency.
+2. Standby clusters or regions can access container images, secrets, configs, and dependencies.
+3. Cloud resources, DNS, LBs, routing, and quotas for failover are planned ahead.
+4. Detection, decision-making, and recovery steps fit inside the 30-minute RTO.
+5. Drills measure **incident start, recovery data point, and time transactions resume**.
 
-Chỉ có manifest Deployment trong Git không chứng minh RPO; chỉ có backup DB không chứng minh RTO. **Khôi phục control plane nội bộ của provider** cũng không tự khôi phục dữ liệu nghiệp vụ.
+Deployment manifests in Git alone do not prove RPO; database backups alone do not prove RTO. **Provider internal control plane recovery** also does not restore business data.
 
-## 10. Runbook: khi control plane managed có dấu hiệu không ổn định
+## 10. Runbook: when a managed control plane shows instability
 
-### Kịch bản A — Không thể truy cập Kubernetes API
+### Scenario A — Kubernetes API unreachable
 
-**Triệu chứng:** nhiều người quản trị hoặc automation nhận timeout/5xx khi gọi API; Pod đang chạy có thể tiếp tục phục vụ.
+**Symptoms:** multiple operators or automation pipelines hit timeouts/5xx calling the API; running Pods may keep serving.
 
-1. Xác nhận phạm vi lỗi từ **nhiều client hoặc mạng** và phân biệt DNS/private endpoint/VPN/IAM với tình trạng API thực.
-2. Ghi **timestamp, cluster identifier theo quy định tổ chức, endpoint loại private/public, mã lỗi, độ trễ, request ID nếu được cung cấp**; che token và thông tin nhạy cảm.
-3. Kiểm tra dashboard/status của provider và cloud control plane logs/metrics nếu có quyền.
-4. Đánh giá SLI ứng dụng ngay: 5xx, latency, số Pod Ready từ nguồn observability vẫn hoạt động. Không giả định app đã ngừng chỉ vì kubectl timeout.
-5. Nếu chứng cứ chỉ về provider-managed API, mở support ticket đúng mức ưu tiên, kèm các quan sát đủ để nhà cung cấp điều tra.
-6. Trong lúc chờ xử lý, giới hạn các thay đổi không cần thiết có thể làm tăng phụ thuộc vào API. Đội ứng dụng tập trung mitigation ở những lớp còn thao tác được theo runbook.
-7. Khi API phục hồi, kiểm tra reconciliation backlog, Pending Pod, rollout, HPA, controllers và resource drift trước khi tuyên bố incident đóng.
+1. Confirm failure scope across **multiple clients or networks**, separating DNS/private endpoints/VPN/IAM from actual API health.
+2. Record **timestamps, cluster identifier per org policy, private/public endpoint type, error codes, latency, and request IDs if provided**; redact tokens and sensitive data.
+3. Check provider status dashboards and cloud control plane logs/metrics if authorized.
+4. Assess app SLIs immediately: 5xx, latency, Ready Pods via still-working observability. Never assume apps are down just because `kubectl` times out.
+5. If evidence points to the provider-managed API, open a prioritized support ticket with sufficient observations.
+6. Meanwhile, pause unnecessary changes that depend on the API. App teams focus on mitigations in layers still controllable per runbooks.
+7. Once the API recovers, check reconciliation backlogs, Pending Pods, rollouts, HPAs, controllers, and resource drift before closing the incident.
 
-**Không tự chạy lệnh can thiệp vào etcd hoặc static pods control plane của provider**, vì khách hàng thường không sở hữu hoặc không có đường truy cập an toàn tới các thành phần đó.
+**Never run commands targeting provider etcd or control plane static Pods**, because customers lack ownership and safe access to those components.
 
-### Kịch bản B — API khỏe nhưng rollout không hoàn thành
+### Scenario B — API healthy yet rollouts do not finish
 
-**Triệu chứng:** cluster-info hoạt động; Deployment checkout chưa đạt Available, Pod Pending hoặc ImagePullBackOff.
+**Symptoms:** `cluster-info` works; the `checkout` Deployment never reaches Available, with Pods Pending or `ImagePullBackOff`.
 
-1. Kiểm tra rollout, Pod events, node conditions, requests/limits và các constraints.
-2. Phân loại **scheduler capacity**, registry/image pull, CNI/DNS, CSI volume, readiness, PodDisruptionBudget hoặc admission webhook.
-3. Đối chiếu những addon mà đội platform tự cài với phần do provider quản lý.
-4. Sửa trong **manifest, node pool hoặc addon config thuộc quyền sở hữu**. Không escalation sang provider chỉ với mô tả “Kubernetes không chạy Pod” khi chưa có bằng chứng.
-5. Nếu log/runtime cho thấy lỗi node image hoặc thành phần managed, phối hợp support provider và cung cấp version, node pool, timestamp, event.
-6. Theo dõi số Available, error rate và latency của checkout sau mitigation; tránh chỉ nhìn rollout status.
+1. Inspect rollout status, Pod events, node conditions, requests/limits, and scheduling constraints.
+2. Categorize into **scheduler capacity**, registry/image pulls, CNI/DNS, CSI volumes, readiness, PodDisruptionBudgets, or admission webhooks.
+3. Separate platform-installed add-ons from provider-managed components.
+4. Fix within **owned manifests, node pools, or add-on configs**. Never escalate to the provider merely saying "Kubernetes won't run Pods" without evidence.
+5. If logs/runtime point to node images or managed components, coordinate with provider support supplying versions, node pools, timestamps, and events.
+6. Monitor checkout Available count, error rate, and latency post-mitigation rather than stopping at `rollout status`.
 
 ~~~bash
 kubectl -n shop get deployment checkout-api
@@ -419,35 +419,35 @@ kubectl -n shop get events --sort-by=.lastTimestamp
 kubectl get nodes -o wide
 ~~~
 
-### Kịch bản C — Nâng cấp control plane xong nhưng Pod mới không tạo được
+### Scenario C — Control plane upgraded, now new Pods fail creation
 
-**Triệu chứng:** API hoạt động, nhưng tạo mới Pod hoặc cập nhật resources bị từ chối; workload cũ vẫn còn chạy.
+**Symptoms:** API works, yet creating new Pods or updating resources is rejected while existing workloads keep running.
 
-1. Thu một **mẫu thông báo lỗi create/update**, kiểm tra HTTP code và Kubernetes Status reason.
-2. Đối chiếu với **CRD, admission webhooks, removed APIs, RBAC và policy** mới.
-3. Kiểm tra webhook Service có endpoint Ready, certificate còn hiệu lực, timeout và failurePolicy.
-4. Kiểm tra API/resource phiên bản ứng dụng đang dùng có được phục vụ nữa không; rà soát operators/addons.
-5. Nếu một webhook khách hàng gây chặn và có sự cố nghiêm trọng, áp dụng runbook **break-glass được phê duyệt** với audit, phạm vi tối thiểu và rollback; không xóa hàng loạt admission control.
-6. Kiểm chứng tạo/cập nhật một resource **an toàn trong staging hoặc namespace test**, rồi quan sát controller reconciliation và ứng dụng.
+1. Capture a **sample create/update error**, noting HTTP status and Kubernetes Status reason.
+2. Check against **CRDs, admission webhooks, removed APIs, RBAC, and new policies**.
+3. Verify webhook Services have Ready endpoints, valid certificates, appropriate timeouts, and check `failurePolicy`.
+4. Verify API/resource versions used by apps are still served; review operators/add-ons.
+5. If a customer-owned webhook blocks critical operations during a severe outage, follow an **approved break-glass runbook** with auditing, minimal scope, and rollback; never mass-delete admission controls.
+6. Test creating/updating a **safe resource in staging or a test namespace**, then observe controller reconciliation and applications.
 
-### Kịch bản D — Mất một zone
+### Scenario D — Zone outage
 
-**Triệu chứng:** nhiều node NotReady, Service mất endpoint và latency tăng sau sự cố hạ tầng.
+**Symptoms:** multiple nodes go `NotReady`, Services lose endpoints, and latency climbs after an infrastructure event.
 
-- Xác nhận pod placement theo node/zone, số replica Ready còn lại và traffic có chuyển sang zone khỏe không.
-- Kiểm tra capacity còn lại, autoscaler, quotas/IP và Pod topology constraints.
-- Xác minh dữ liệu, volume và dependency có thiết kế multi-zone thực; đừng nhầm với mỗi việc Pod chạy ở nhiều zone.
-- Đối chiếu event provider và mở ticket nếu hạ tầng managed có vấn đề.
-- Khôi phục bằng quy trình ứng dụng/platform đã phê duyệt; kiểm tra SLI xuyên suốt.
-- Sau sự cố, đo lại **N−1 zone capacity**, RTO và nhu cầu cân bằng lại Pod.
+- Check Pod placement across nodes/zones, remaining Ready replicas, and whether traffic shifts to healthy zones.
+- Check remaining capacity, autoscalers, IP/resource quotas, and Pod topology constraints.
+- Verify data, volumes, and dependencies are truly multi-zone rather than merely running Pods across zones.
+- Cross-check provider events and file a ticket if managed infrastructure is impaired.
+- Recover using approved app/platform procedures; monitor SLIs throughout.
+- Afterward, reassess **N−1 zone capacity**, RTO, and Pod rebalancing needs.
 
-## 11. Bài thực hành: lập bản đồ shared responsibility cho một cluster
+## 11. Practice exercise: mapping shared responsibility for a cluster
 
-Bài lab được thiết kế thiên về **kiểm tra chỉ đọc và ra quyết định**. Có thể thực hiện với cluster staging hoặc thông tin được phép truy cập. Không cần thay đổi control plane, quyền truy cập hay dịch vụ production.
+This lab focuses on **read-only inspection and decision-making**. Perform it against a staging cluster or authorized information without altering the control plane, permissions, or production services.
 
-### Phần A — Thu thập inventory kỹ thuật
+### Part A — Collect technical inventory
 
-Chỉ dùng context đã được cấp phép:
+Use only an authorized context:
 
 ~~~bash
 kubectl config current-context
@@ -463,11 +463,11 @@ kubectl get horizontalpodautoscalers -A
 kubectl get poddisruptionbudgets -A
 ~~~
 
-**Ghi nhận:** tên dịch vụ managed và mode cluster theo thông tin platform cung cấp; Kubernetes version; cách tạo node pool; số node/zone; các namespace hệ thống; add-ons và controller đang dùng; Service/Ingress/StorageClass/HPA/PDB chủ chốt.
+**Record:** managed service name and cluster mode per platform docs; Kubernetes version; how node pools are provisioned; node/zone counts; system namespaces; active add-ons and controllers; key Services/Ingresses/StorageClasses/HPAs/PDBs.
 
-Không suy ra từ **node name** hoặc nhãn trong Pod rằng provider chắc chắn đang quản lý addon đó. Đối chiếu với tài liệu của cluster và nguồn sở hữu nội bộ. Một số lệnh cần quyền đọc toàn cluster; nếu không được phép, ghi nhận **RBAC limitation**, không xin quyền admin chỉ để hoàn thành lab.
+Do not infer solely from **node names** or Pod labels that the provider manages a given add-on. Verify against cluster documentation and internal ownership records. Some cluster-wide commands require broader RBAC; if denied, record **RBAC limitation** rather than requesting admin privileges just to complete the lab.
 
-### Phần B — Inventory các thành phần mở rộng
+### Part B — Inventory extension components
 
 ~~~bash
 kubectl get apiservices
@@ -478,20 +478,20 @@ kubectl get nodes -L topology.kubernetes.io/zone
 kubectl get networkpolicies -A
 ~~~
 
-Từ kết quả, điền:
+From results, fill in:
 
-| Thành phần | Ai cài? | Ai nâng cấp? | Ai nhận cảnh báo? | Khi lỗi sẽ ảnh hưởng gì? |
+| Component | Who installs? | Who upgrades? | Who receives alerts? | What breaks if it fails? |
 | --- | --- | --- | --- | --- |
-| CNI / NetworkPolicy engine | Chưa xác minh | Chưa xác minh | Chưa xác minh | Pod networking, Service và egress |
-| DNS/CoreDNS hoặc DNS addon | Chưa xác minh | Chưa xác minh | Chưa xác minh | Service discovery, API bên ngoài |
-| CSI driver | Chưa xác minh | Chưa xác minh | Chưa xác minh | Volume attach, mount, PVC |
-| Ingress/Gateway controller | Chưa xác minh | Chưa xác minh | Chưa xác minh | Đường request người dùng |
-| Admission webhook/policy engine | Chưa xác minh | Chưa xác minh | Chưa xác minh | Có thể chặn tạo/cập nhật API objects |
-| Metrics/observability | Chưa xác minh | Chưa xác minh | Chưa xác minh | Giám sát và autoscaling |
+| CNI / NetworkPolicy engine | Unverified | Unverified | Unverified | Pod networking, Services, and egress |
+| DNS/CoreDNS or DNS add-on | Unverified | Unverified | Unverified | Service discovery, external lookups |
+| CSI driver | Unverified | Unverified | Unverified | Volume attach, mount, PVCs |
+| Ingress/Gateway controller | Unverified | Unverified | Unverified | User request path |
+| Admission webhook/policy engine | Unverified | Unverified | Unverified | May block API object creation/updates |
+| Metrics/observability | Unverified | Unverified | Unverified | Monitoring and autoscaling |
 
-Bất kỳ ô **“Chưa xác minh”** nào là **hành động tiếp theo**, không phải kết luận phần đó do provider chịu trách nhiệm.
+Any **"Unverified"** cell is an **action item**, not proof that the provider owns it.
 
-### Phần C — Kiểm tra ranh giới quyền
+### Part C — Verify permission boundaries
 
 ~~~bash
 kubectl auth can-i list pods -A
@@ -501,104 +501,104 @@ kubectl auth can-i update validatingwebhookconfigurations
 kubectl auth can-i delete nodes
 ~~~
 
-Ghi rõ **context và danh tính kiểm tra**, kết quả yes/no cùng owner của quyền. Không tiến hành hành động create/delete thật. Nếu một quyền nhạy cảm trả **yes** trái với chính sách mong muốn, mở đề xuất review RBAC theo quy trình bảo mật; không sửa role binding ngay trên production chỉ để hoàn thành bài thực hành.
+Record the **checked context and identity**, yes/no outcomes, and permission owner. Do not perform real create/delete actions. If a sensitive permission returns **yes** against policy, open an RBAC review proposal via security workflows; never edit production role bindings just for a lab.
 
-### Phần D — Lập RACI và luồng incident
+### Part D — Build RACI and incident flow
 
-Cho mỗi scenario sau, điền **Accountable, Responsible, điểm nhận cảnh báo, công cụ kiểm tra, SLA/SLO và phương án escalation**:
+For each scenario below, fill in **Accountable, Responsible, alert receiver, diagnostic tools, SLA/SLO, and escalation path**:
 
-| Scenario | Người phải được xác định | Bằng chứng tối thiểu |
+| Scenario | Roles to identify | Minimum evidence |
 | --- | --- | --- |
-| API endpoint timeout trên nhiều mạng | Provider support + Platform on-call | Mốc thời gian, response/error, provider metric/status |
-| Pod Pending do thiếu node IP/capacity | Platform + workload owner | FailedScheduling, node allocatable, subnet/IP quota |
-| Deployment mới bị admission webhook chặn | Chủ webhook/policy + Platform + App | API error, webhook health/config, upgrade timeline |
-| HPA không scale như kỳ vọng | App + Platform metrics/autoscaler owner | HPA conditions, metric source, requests và quota |
-| PVC không mount được | CSI/storage owner + App | PVC events, PV topology, provider storage errors |
-| Dịch vụ checkout trả 503 trong lúc API vẫn khỏe | App + Platform theo dấu hiệu | HTTP SLI, EndpointSlice, Pod Ready, networking |
-| Khôi phục cluster sau thảm họa | Platform + App + Security | IaC, backup, restore drill, RPO/RTO |
+| API endpoint times out across multiple networks | Provider support + Platform on-call | Timestamps, responses/errors, provider metrics/status |
+| Pods Pending due to insufficient node IPs/capacity | Platform + workload owner | `FailedScheduling`, node allocatable, subnet/IP quotas |
+| New Deployment blocked by admission webhook | Webhook/policy owner + Platform + App | API error, webhook health/config, upgrade timeline |
+| HPA fails to scale as expected | App + Platform metrics/autoscaler owner | HPA conditions, metric sources, requests and quotas |
+| PVC fails to mount | CSI/storage owner + App | PVC events, PV topology, provider storage errors |
+| Checkout service returns 503 while API stays healthy | App + Platform per signals | HTTP SLIs, EndpointSlice, Pod Ready, networking |
+| Cluster disaster recovery | Platform + App + Security | IaC, backups, restore drills, RPO/RTO |
 
-**Sản phẩm cuối của lab:** một bảng trách nhiệm có owner cụ thể, runbook escalation, danh sách khoảng trống cần xử lý và kế hoạch kiểm chứng khôi phục. Bài lab thành công khi người trực có thể biết **ai thực sự làm được việc cần làm** ngay lúc incident, thay vì chỉ biết dịch vụ dùng managed Kubernetes.
+**Final lab deliverable:** a responsibility matrix with concrete owners, escalation runbooks, gap remediation list, and recovery verification plan. The lab succeeds when on-call engineers immediately know **who can actually fix what** during an incident, rather than just knowing the cluster uses managed Kubernetes.
 
-## 12. Mẫu đánh giá readiness khi đưa cluster managed vào production
+## 12. Production readiness checklist for a managed cluster
 
-Sử dụng bảng này như một checklist review giữa platform, ứng dụng, bảo mật và chủ sở hữu kinh doanh. Các ô thiếu bằng chứng phải có người xử lý trước khi hệ thống nhận lưu lượng quan trọng.
+Use this table as a review checklist across platform, application, security, and business owners. Missing evidence must be resolved before taking critical traffic.
 
-| Nhóm kiểm tra | Câu hỏi nghiệm thu | Bằng chứng |
+| Check area | Acceptance question | Evidence |
 | --- | --- | --- |
-| **Hợp đồng dịch vụ** | Control plane SLA, support tier, vùng triển khai và maintenance policy đã hiểu đúng? | Tài liệu hợp đồng, support contact, decision record |
-| **Ownership** | Mỗi addon, node pool, webhook, storage driver và platform policy có owner? | RACI, on-call rota, repo cấu hình, runbook |
-| **Identity/RBAC** | Quyền admin, người dùng, CI/CD, ServiceAccount đã được review? | RoleBinding inventory, access review, audit |
-| **Network/Storage** | Ingress, egress, DNS, CNI, CSI, encryption và data durability có thử? | Kết quả test, policy, diagram, backup/restore |
-| **Workload** | Probe, replicas, PDB, HPA, resource sizing, rollout và rollback đã kiểm chứng? | Manifest, load test, rollout test và SLO |
-| **Upgrade** | Có lịch/version matrix, deprecation scan, addon/webhook test và staging? | Upgrade plan, checklists, change approvals |
-| **Backup/DR** | RPO/RTO được đo bằng restore drill, kể cả PV/DB và cluster config? | Backup report, drill log, thời gian phục hồi |
-| **Monitoring** | Phân biệt control-plane outage với user-impacting incident? | Dashboard, alert routing, synthetic checks |
-| **Security** | Secrets/keys, admission, network policies, audit retention có phân công? | Policy, KMS config, audit controls |
-| **Incident** | Có đường từ app on-call đến platform và provider support? | Runbook, escalation contacts, diễn tập incident |
-| **Capacity/cost** | Có dự phòng zone/node, IP quota, scale limits và ngân sách? | Capacity model, quota checks, cost review |
+| **Service contract** | Are control plane SLA, support tier, deployment regions, and maintenance policies understood? | Contract docs, support contacts, decision records |
+| **Ownership** | Does every add-on, node pool, webhook, storage driver, and platform policy have an owner? | RACI, on-call rotas, config repos, runbooks |
+| **Identity/RBAC** | Have admin, user, CI/CD, and ServiceAccount permissions been reviewed? | RoleBinding inventory, access reviews, audit |
+| **Network/Storage** | Have ingress, egress, DNS, CNI, CSI, encryption, and data durability been tested? | Test results, policies, diagrams, backup/restore |
+| **Workload** | Are probes, replicas, PDBs, HPA, resource sizing, rollouts, and rollbacks verified? | Manifests, load tests, rollout tests, SLOs |
+| **Upgrade** | Are schedules/version matrices, deprecation scans, add-on/webhook tests, and staging ready? | Upgrade plans, checklists, change approvals |
+| **Backup/DR** | Are RPO/RTO measured via restore drills, including PVs/DBs and cluster config? | Backup reports, drill logs, recovery timings |
+| **Monitoring** | Can alerts distinguish control-plane outages from user-impacting incidents? | Dashboards, alert routing, synthetic checks |
+| **Security** | Are Secrets/keys, admission, network policies, and audit retention assigned? | Policies, KMS config, audit controls |
+| **Incident** | Is there a path from app on-call to platform and provider support? | Runbooks, escalation contacts, incident drills |
+| **Capacity/cost** | Are zone/node headroom, IP quotas, scale limits, and budgets planned? | Capacity model, quota checks, cost reviews |
 
-### Chỉ số chất lượng vận hành đáng theo dõi
+### Operational quality metrics worth tracking
 
-- **Thời gian phát hiện** mất API so với thời gian phát hiện lỗi giao dịch người dùng.
-- **Số incident phải chuyển đội vì không rõ owner** hoặc thiếu quyền cần thiết.
-- **Tỷ lệ nâng cấp thành công** sau kiểm tra API/CRD/webhook/addon compatibility.
-- **Thời gian hồi phục** của Deployment/Service sau mất node hoặc zone.
-- **Tỷ lệ backup được thử restore**, không chỉ tỷ lệ job backup báo thành công.
-- **Số workload không có SLO, readiness hoặc runbook** tại thời điểm chuyển production.
-- **Số quyền cluster-admin và credentials dài hạn còn tồn tại** sau mỗi kỳ access review.
+- **Time to detect** API loss vs. time to detect user transaction failures.
+- **Incidents reassigned due to unclear ownership** or missing required permissions.
+- **Upgrade success rate** after API/CRD/webhook/add-on compatibility checks.
+- **Recovery time** of Deployments/Services after node or zone loss.
+- **Percentage of backups restore-tested**, not merely backup job success rates.
+- **Workloads lacking SLOs, readiness probes, or runbooks** upon entering production.
+- **Remaining `cluster-admin` grants and long-lived credentials** after each access review.
 
-Các chỉ số này không thay thế SLI dịch vụ; chúng giúp phát hiện rủi ro vận hành mà managed control plane không tự giải quyết.
+These metrics do not replace service SLIs; they expose operational risks that a managed control plane does not solve on its own.
 
-## 13. Case study: control plane khỏe, người dùng vẫn không checkout được
+## 13. Case study: control plane healthy, users still cannot check out
 
-Một tổ chức chuyển checkout-api từ Kubernetes tự quản sang managed Kubernetes. Đội dự án cho rằng provider chịu trách nhiệm “Kubernetes hoạt động”, nên không tạo owner cho CNI addon, admission webhook và lịch nâng cấp. Sau lần nâng cấp cluster:
+An organization migrated `checkout-api` from self-managed Kubernetes to managed Kubernetes. Assuming the provider owned "keeping Kubernetes working," the project assigned no owner for the CNI add-on, admission webhooks, or upgrade schedule. After a cluster upgrade:
 
-1. API server vẫn nhận request, provider status không báo gián đoạn control plane.
-2. Một admission webhook do đội khách hàng cài không đạt Ready do cấu hình certificate và phiên bản dependency lỗi.
-3. Với **failurePolicy: Fail**, webhook chặn những thao tác tạo mới Pod trong phạm vi rule của nó.
-4. Deployment rollout bị kẹt; một số Pod cũ tiếp tục chạy nhưng số endpoint Ready giảm vì lỗi khác xảy ra đồng thời.
-5. Checkout HTTP 503 tăng. HPA muốn tăng replica nhưng không tạo được Pod mới.
-6. Đội ứng dụng mở ticket cho provider vì nghĩ managed Kubernetes phải chịu toàn bộ lỗi tạo Pod; trong khi chủ webhook không có on-call trực.
+1. The API server kept accepting requests, and provider status showed no control plane outage.
+2. A customer-installed admission webhook failed readiness due to a certificate issue and dependency version mismatch.
+3. With **`failurePolicy: Fail`**, the webhook blocked new Pod creation matching its rules.
+4. A Deployment rollout stalled; some older Pods kept running, while Ready endpoints dropped due to a concurrent error.
+5. Checkout HTTP 503s spiked. HPA attempted to scale up replicas, yet no new Pods could be created.
+6. The app team opened a ticket with the provider thinking managed Kubernetes owned Pod creation; meanwhile, the webhook had no on-call owner.
 
-**Điều cần rút ra từ chứng cứ:**
+**Lessons from the evidence:**
 
-- Nhà cung cấp có thể đang hoàn thành trách nhiệm **API/control plane health**.
-- Cấu hình webhook và quan hệ phụ thuộc của nó là **rủi ro của phần mở rộng do khách hàng vận hành**, trừ khi hợp đồng sản phẩm chỉ rõ khác.
-- Incident cần owner webhook/platform và chủ ứng dụng phối hợp: khôi phục webhook, xử lý thay đổi có kiểm soát, xác minh Pod Ready, EndpointSlice và SLO checkout.
-- Trước nâng cấp tiếp theo, tổ chức phải có **addon ownership inventory, admission compatibility check, staging rollout và break-glass runbook**.
-- Nếu provider thực sự gây ra lỗi của phần managed, bằng chứng vẫn cần đầy đủ để escalation và xác định phạm vi trách nhiệm theo hợp đồng.
+- The provider may have been meeting its **API/control plane health** responsibility.
+- Webhook configuration and its dependencies are **risks of customer-operated extensions** unless contracts explicitly state otherwise.
+- Resolving the incident required webhook/platform owners and the app team coordinating: restoring the webhook, applying controlled changes, and verifying Pod readiness, EndpointSlices, and checkout SLOs.
+- Before the next upgrade, the organization needed an **add-on ownership inventory, admission compatibility checks, staging rollouts, and a break-glass runbook**.
+- Even if a provider genuinely caused a managed-layer failure, complete evidence is still necessary for escalation and contractual attribution.
 
-Tình huống này minh họa lý do **“API server khỏe” không phải tiêu chí cuối cùng của thành công vận hành**, và vì sao kiểm tra trách nhiệm cần đi sâu đến những extension do đội mình triển khai.
+This scenario shows why **"API server healthy" is never the final measure of operational success**, and why ownership reviews must cover every extension deployed by your own teams.
 
-## 14. Những sai lầm thường gặp
+## 14. Common pitfalls
 
-| Nhận định sai | Vấn đề phát sinh | Cách đánh giá đúng |
+| Misconception | Resulting problem | Accurate assessment |
 | --- | --- | --- |
-| Managed nghĩa là nhà cung cấp xử lý mọi incident Kubernetes | Không rõ người sửa RBAC, CNI, workload, PVC và addon | Lập RACI theo sản phẩm và mode cluster |
-| SLA control plane đồng nghĩa SLO checkout | App có thể 503 khi API vẫn sẵn sàng | Theo dõi SLI API và người dùng riêng |
-| Managed Kubernetes tự backup mọi dữ liệu ứng dụng | Mất PV/DB hoặc Kubernetes objects không khôi phục được | Thiết kế backup/restore có RPO/RTO riêng |
-| Không cần quản trị RBAC vì đã dùng cloud IAM | Quyền quá rộng hoặc ServiceAccount bị lạm dụng | Review các lớp IAM, Kubernetes RBAC và workload identity |
-| Nhà cung cấp nâng cấp nên app chắc chắn tương thích | Deprecated API/webhook/addon có thể chặn rollout | Staging, kiểm tra version matrix và upgrade plan |
-| HPA đảm bảo chịu lỗi zone | Thiếu node/IP, Pod Pending hoặc dependency chết | Dự phòng capacity N−1 và thử failover |
-| Một Pod Running chứng minh dịch vụ hoạt động | Pod không Ready, Service endpoint lỗi hoặc HTTP 5xx | Kiểm tra readiness, EndpointSlice và SLO |
-| Không cần theo dõi API vì provider theo dõi | Khó phát hiện ảnh hưởng tới controller/pipeline của mình | Dùng provider telemetry và kiểm tra từ phía khách hàng |
-| Một ticket support là đủ để kết thúc điều tra | Sự cố có thể nằm trong phần khách hàng quản lý | Triage nhiều tầng, chỉ escalates khi có chứng cứ phù hợp |
-| Mọi addon đều do provider quản lý | Addon do platform cài có thể hỏng sau upgrade | Kiểm tra owner, cách cài, phiên bản và lifecycle từng addon |
-| Có GitOps manifest là đủ DR | Dữ liệu, keys, DNS, capacity không tự quay lại | Thử restore đầy đủ cả config và persistent data |
-| Luôn rollback Kubernetes version được | Nhiều upgrade không có đường downgrade đơn giản | Đọc giới hạn chính thức, chuẩn bị mitigation và restore |
+| Managed means provider handles every Kubernetes incident | Unclear who fixes RBAC, CNI, workloads, PVCs, and add-ons | Build a product- and mode-specific RACI |
+| Control plane SLA equals checkout SLO | Apps can return 503 while API stays available | Track API and user-facing SLIs separately |
+| Managed Kubernetes automatically backs up all app data | PVs/DBs or Kubernetes objects cannot be restored | Design dedicated backup/restore with RPO/RTO |
+| Cloud IAM removes the need for RBAC governance | Overly broad privileges or abused ServiceAccounts | Review IAM, Kubernetes RBAC, and workload identity |
+| Provider upgrades guarantee apps stay compatible | Deprecated APIs/webhooks/add-ons break rollouts | Use staging, version matrices, and upgrade plans |
+| HPA guarantees zone fault tolerance | Exhausted nodes/IPs, Pending Pods, or dead dependencies | Reserve N−1 capacity and test failovers |
+| Running Pods prove the service works | Unready Pods, broken Service endpoints, or HTTP 5xx | Check readiness, EndpointSlices, and SLOs |
+| No need to monitor the API since provider monitors it | Slow to notice impacts on your controllers/pipelines | Combine provider telemetry with client-side checks |
+| Opening a support ticket ends investigation | Root cause may sit in customer-managed components | Triage across layers; escalate with proper evidence |
+| Provider manages every add-on | Platform-installed add-ons break after upgrades | Track owners, install method, versions, and lifecycles |
+| GitOps manifests alone suffice for DR | Persistent data, keys, DNS, and capacity do not self-restore | Test full restores of both config and persistent data |
+| Kubernetes versions can always roll back | Many upgrades lack simple downgrades | Read official limits; prepare mitigations and restores |
 
-## 15. Checklist trước khi bàn giao vận hành
+## 15. Pre-handover operational checklist
 
-Trước khi gắn nhãn một cluster managed Kubernetes là “đã sẵn sàng”, người chịu trách nhiệm phải trả lời được:
+Before declaring a managed Kubernetes cluster "production-ready," accountable owners must be able to answer:
 
-1. **Ranh giới:** phần nào provider vận hành và phần nào đội mình vận hành trong đúng chế độ dịch vụ đã chọn?
-2. **Quyền:** ai tạo/sửa cluster, node pools, RBAC, admission policy và workload; có break-glass theo quy trình chưa?
-3. **Vòng đời:** ai phê duyệt version upgrade, addon compatibility, maintenance, node rotation và deprecation fixes?
-4. **Dịch vụ:** Pod, Deployment, Service, autoscaling, probes, topology, quota và rollout đáp ứng SLO không?
-5. **Dữ liệu:** cluster state, PVC, DB, secrets/keys và cấu hình IaC có backup, bảo vệ và restore drill chưa?
-6. **Quan sát:** ai nhận alert API server, node/CNI/CSI, workload và HTTP SLI; có dữ liệu đúng thời điểm không?
-7. **Khắc phục:** có runbook và escalation từ app → platform → provider support, với owner cụ thể và phương án giảm tác động?
-8. **Phục hồi:** đã thử kịch bản mất node/zone, webhook lỗi, API không truy cập được và sự cố egress/storage chưa?
-9. **Bằng chứng:** quyết định ownership, giới hạn sản phẩm, kiểm tra cuối và kết quả diễn tập có được lưu lại để review?
+1. **Boundaries:** which parts does the provider operate and which does our team operate under the chosen service mode?
+2. **Permissions:** who creates/edits clusters, node pools, RBAC, admission policies, and workloads; is a documented break-glass process in place?
+3. **Lifecycle:** who approves version upgrades, add-on compatibility, maintenance, node rotation, and deprecation fixes?
+4. **Services:** do Pods, Deployments, Services, autoscaling, probes, topology, quotas, and rollouts meet SLOs?
+5. **Data:** are cluster state, PVCs, DBs, secrets/keys, and IaC configs backed up, secured, and restore-drilled?
+6. **Observability:** who receives alerts for API server, nodes/CNI/CSI, workloads, and HTTP SLIs with timely data?
+7. **Remediation:** do runbooks and escalation paths exist from app → platform → provider support with clear owners and mitigations?
+8. **Resilience:** have node/zone outages, webhook failures, API unreachability, and egress/storage incidents been rehearsed?
+9. **Evidence:** are ownership decisions, product limits, final checks, and drill outcomes recorded for review?
 
-**Nguyên tắc cốt lõi:** Managed Kubernetes giúp giảm gánh nặng vận hành control plane theo phạm vi dịch vụ cam kết, nhưng **không chuyển giao trách nhiệm cuối cùng về dữ liệu, cấu hình workload và trải nghiệm người dùng**. Một cluster được vận hành tốt phải có owner, quyền, metric, quy trình thay đổi và cơ chế khôi phục rõ ràng ở mọi lớp, đồng thời tiếp tục đưa workload về trạng thái mong muốn theo cách an toàn khi có gián đoạn.
+**Core principle:** Managed Kubernetes reduces control plane operational burden within contractual bounds, yet **never transfers final accountability for data, workload configuration, or user experience**. A well-run cluster has clear owners, permissions, metrics, change workflows, and verified recovery across every layer while safely driving workloads back to desired state during disruptions.

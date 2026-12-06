@@ -1,72 +1,72 @@
-# Theo dõi tiến độ rollout và hiểu giới hạn của progress deadline
+# Monitoring Rollout Progress and Understanding Progress Deadline Limits
 
-Trong module `DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY`, Kubernetes Deployment quản lý việc đưa Pod template mới vào chạy và thay dần các Pod của ReplicaSet cũ. Khi rollout, nhóm vận hành cần biết controller đã tạo ReplicaSet mới chưa, Pod mới có schedule và Ready không, số replica cũ đã giảm đến đâu và phiên bản mới đã thực sự phục vụ traffic chưa.
+In module `DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY`, Kubernetes Deployment manages running a new Pod template and gradually replacing Pods of the old ReplicaSet. During a rollout, operations teams need to know whether the controller has created a new ReplicaSet, whether new Pods have scheduled and become Ready, how far old replicas have scaled down, and whether the new version is actually serving traffic.
 
-`progressDeadlineSeconds` giúp phát hiện một Deployment không có tiến triển trong khoảng thời gian quy định. Tuy nhiên, đây không phải thời hạn tối đa cho toàn bộ lần phát hành, không phải request timeout và cũng không tự động rollback khi hết hạn. Nó chỉ là một tín hiệu trạng thái để controller đánh dấu rollout bị stalled; người vận hành hoặc hệ thống delivery phải phân tích nguyên nhân và quyết định bước tiếp theo.
+`progressDeadlineSeconds` helps detect when a Deployment has made no progress within a specified duration. However, it is not a maximum duration limit for the entire release, not a request timeout, and does not trigger an automatic rollback upon expiration. It is simply a status signal allowing the controller to mark the rollout as stalled; operators or the delivery system must analyze the root cause and decide the next step.
 
-Bài học này hướng dẫn đọc trạng thái rollout, hiểu thế nào được tính là progress, chọn progress deadline phù hợp với startup và health check, phân biệt deadline của controller với timeout của lệnh CLI, chẩn đoán Deployment bị stalled và xác minh kết quả theo từng chiến lược Recreate, Rolling Update, Blue-Green và Canary.
+This lesson guides reading rollout status, understanding what counts as progress, choosing a progress deadline aligned with startup and health checks, distinguishing controller deadlines from CLI command timeouts, diagnosing stalled Deployments, and verifying results across Recreate, Rolling Update, Blue-Green, and Canary strategies.
 
-## 1. Deployment rollout diễn ra như thế nào?
+## 1. How Does a Deployment Rollout Proceed?
 
-Một Deployment quản lý ReplicaSet; ReplicaSet quản lý số lượng Pod theo Pod template. Khi thay đổi Pod template, Deployment controller tạo ReplicaSet mới và điều chỉnh số replica giữa ReplicaSet mới với các ReplicaSet cũ theo rollout strategy.
+A Deployment manages ReplicaSets; a ReplicaSet manages the Pod count for a Pod template. When the Pod template changes, the Deployment controller creates a new ReplicaSet and adjusts replica counts between the new ReplicaSet and old ReplicaSets according to the rollout strategy.
 
-Với Rolling Update, quá trình thường gồm:
+With Rolling Update, the process typically includes:
 
-1. Người dùng hoặc GitOps controller cập nhật Pod template, ví dụ image digest, environment hoặc cấu hình.
-2. `metadata.generation` của Deployment tăng lên; controller quan sát generation mới.
-3. Deployment controller tạo ReplicaSet mới cho Pod template mới.
-4. ReplicaSet mới tạo Pod; scheduler tìm node phù hợp và kubelet kéo image, khởi động container.
-5. Startup probe, readiness probe và các điều kiện khác quyết định Pod có thể nhận traffic hay chưa.
-6. Deployment controller tăng replica mới và giảm replica cũ theo `maxSurge`/`maxUnavailable`.
-7. Khi số replica mới đạt yêu cầu và đủ điều kiện Available, rollout hoàn tất.
+1. A user or GitOps controller updates the Pod template—for instance, image digest, environment variables, or configuration.
+2. The Deployment's `metadata.generation` increments; the controller observes the new generation.
+3. The Deployment controller creates a new ReplicaSet for the new Pod template.
+4. The new ReplicaSet creates Pods; the scheduler finds suitable nodes and kubelet pulls images and starts containers.
+5. Startup probes, readiness probes, and other conditions determine whether Pods can accept traffic.
+6. The Deployment controller scales up new replicas and scales down old replicas according to `maxSurge`/`maxUnavailable`.
+7. When new replicas reach the desired count and meet the Available condition, the rollout completes.
 
 ```mermaid
 flowchart TD
-    A[Pod template được cập nhật] --> B[Deployment controller quan sát generation mới]
-    B --> C[Tạo ReplicaSet mới]
-    C --> D[Pod mới được tạo và schedule]
-    D --> E[Image pull và container startup]
+    A[Pod template updated] --> B[Deployment controller observes new generation]
+    B --> C[Create new ReplicaSet]
+    C --> D[New Pods created and scheduled]
+    D --> E[Image pull and container startup]
     E --> F[Startup / Readiness checks]
-    F --> G{Pod mới Ready và Available?}
-    G -->|Chưa| H[Điều tra pending, crash hoặc probe]
+    F --> G{New Pods Ready and Available?}
+    G -->|No| H[Investigate pending, crash, or probe]
     H --> F
-    G -->|Có| I[Tăng replica mới, giảm replica cũ theo strategy]
-    I --> J{Đạt desired replicas?}
-    J -->|Chưa| D
-    J -->|Rồi| K[Rollout hoàn tất]
+    G -->|Yes| I[Scale up new replicas, scale down old replicas per strategy]
+    I --> J{Desired replicas reached?}
+    J -->|No| D
+    J -->|Yes| K[Rollout complete]
 ```
 
-Recreate có thứ tự khác: Deployment scale ReplicaSet cũ về 0 trước rồi mới đưa ReplicaSet mới lên. Dù strategy khác nhau, trạng thái Pod, ReplicaSet, health và condition của Deployment vẫn cần được theo dõi.
+Recreate follows a different order: the Deployment scales the old ReplicaSet down to 0 first before bringing up the new ReplicaSet. Despite differing strategies, Pod status, ReplicaSets, health, and Deployment conditions still need to be monitored.
 
-## 2. Thế nào được tính là rollout có tiến triển?
+## 2. What Counts as Rollout Progress?
 
-Deployment controller xem một số thay đổi trạng thái là tiến triển, chẳng hạn:
+The Deployment controller treats certain state transitions as progress, such as:
 
-- Deployment tạo ReplicaSet mới.
-- ReplicaSet mới được scale up.
-- ReplicaSet cũ được scale down.
-- Replica mới trở nên Ready/Available và số lượng replica sẵn sàng tăng.
+- The Deployment creates a new ReplicaSet.
+- The new ReplicaSet scales up.
+- Old ReplicaSets scale down.
+- New replicas become Ready/Available and the available replica count increases.
 
-Điểm cần hiểu là controller theo dõi tiến triển của rollout ở cấp Deployment/ReplicaSet/Pod. Nó không đo trực tiếp chất lượng nghiệp vụ của request, tỷ lệ chuyển traffic ở ingress, tính đúng đắn của dữ liệu hay việc khách hàng có hoàn tất giao dịch hay không.
+The key point is that the controller tracks rollout progress at the Deployment/ReplicaSet/Pod level. It does not directly measure business quality of requests, ingress traffic shift percentages, data correctness, or whether customers complete transactions.
 
-Ví dụ, Pod mới có thể liên tục được tạo và chuyển sang Ready, nên Deployment có tiến triển theo góc nhìn controller. Nhưng phiên bản mới vẫn có thể trả lỗi 500 cho một route cụ thể hoặc ghi dữ liệu sai. Ngược lại, một Pod Pending do thiếu tài nguyên có thể khiến rollout không tiến triển dù ứng dụng cũ vẫn phục vụ tốt.
+For example, new Pods might be continually created and transition to Ready, so from the controller's perspective the Deployment is making progress. Yet the new version could still return HTTP 500 on a specific route or write corrupt data. Conversely, a Pending Pod due to resource scarcity can halt rollout progress even while the old application continues serving fine.
 
-Vì vậy, cần kết hợp:
+Therefore, combine:
 
-- **Deployment progress:** ReplicaSet, replica count, condition và deadline.
-- **Pod health:** scheduling, container state, startup/readiness/liveness probe.
-- **Traffic health:** request thực tế theo version, route và region.
-- **Business health:** giao dịch, dữ liệu, queue và các chỉ số nghiệp vụ.
+- **Deployment progress:** ReplicaSets, replica counts, conditions, and deadlines.
+- **Pod health:** scheduling, container state, startup/readiness/liveness probes.
+- **Traffic health:** live requests broken down by version, route, and region.
+- **Business health:** transactions, data, queues, and business metrics.
 
-## 3. `progressDeadlineSeconds` có ý nghĩa gì?
+## 3. What Does `progressDeadlineSeconds` Mean?
 
-`spec.progressDeadlineSeconds` là khoảng thời gian tối đa Deployment được phép không có tiến triển trước khi controller đánh dấu rollout là stalled. Giá trị mặc định của Kubernetes là 600 giây (10 phút) nếu không khai báo.
+`spec.progressDeadlineSeconds` is the maximum duration a Deployment is allowed to go without progress before the controller marks the rollout as stalled. Kubernetes defaults to 600 seconds (10 minutes) if omitted.
 
-Giá trị này phải là số dương và không được nhỏ hơn `minReadySeconds`. Khi chọn deadline, cần tính đến thời gian Pod phải duy trì Ready để được xem là Available. Mỗi khi controller ghi nhận một bước tiến triển mới, mốc theo dõi khoảng không tiến triển được cập nhật; vì vậy deadline không phải đồng hồ đếm tổng thời gian kể từ lúc bắt đầu release.
+This value must be a positive integer and must not be smaller than `minReadySeconds`. When choosing a deadline, account for the time a Pod must stay Ready to count as Available. Whenever the controller records a new progress step, the stall-tracking clock resets; thus, the deadline is not a countdown of total elapsed time since the release began.
 
-Khi không có tiến triển trong khoảng này, Deployment nhận condition với reason `ProgressDeadlineExceeded`. Đây là tín hiệu để người vận hành điều tra; Kubernetes Deployment controller tiếp tục xử lý Deployment và retry theo trạng thái hiện tại.
+When no progress occurs within this period, the Deployment receives a condition with reason `ProgressDeadlineExceeded`. This is a signal for operators to investigate; the Kubernetes Deployment controller continues reconciling the Deployment and retrying based on current state.
 
-Ví dụ cấu hình:
+Example configuration:
 
 ```yaml
 apiVersion: apps/v1
@@ -119,11 +119,11 @@ spec:
             failureThreshold: 3
 ```
 
-Trong ví dụ, startup probe cho phép thời gian khởi tạo xấp xỉ `36 × 5 = 180` giây. Progress deadline 600 giây tạo thêm thời gian cho scheduling, rollout và các bước tiến triển khác. Đây là ví dụ cấu hình; cần điều chỉnh theo startup distribution, số replica, capacity và SLO của service.
+In this example, the startup probe allows roughly `36 × 5 = 180` seconds for initialization. A 600-second progress deadline provides extra buffer for scheduling, rollout, and other progress steps. This is a sample configuration; adjust it according to startup distribution, replica count, capacity, and service SLOs.
 
-### 3.1. Khi deadline bị vượt
+### 3.1. When the Deadline Is Exceeded
 
-Khi Deployment không tiến triển trong thời gian đã cấu hình, condition có thể cho biết:
+When a Deployment makes no progress within the configured period, the condition may report:
 
 ```text
 Type:    Progressing
@@ -131,368 +131,368 @@ Reason:  ProgressDeadlineExceeded
 Message: Deployment has timed out progressing.
 ```
 
-Thông điệp cụ thể phụ thuộc phiên bản Kubernetes và trạng thái rollout. Cần đọc toàn bộ condition, ReplicaSet, Pod và Events để xác định nguyên nhân.
+Exact messages vary by Kubernetes version and rollout state. Read full conditions, ReplicaSets, Pods, and Events to pinpoint the cause.
 
-Các điểm quan trọng:
+Key points:
 
-- `ProgressDeadlineExceeded` không tự động xóa ReplicaSet mới.
-- Kubernetes không tự động chạy `kubectl rollout undo`.
-- Controller vẫn tiếp tục reconcile và có thể ghi nhận tiến triển sau khi nguyên nhân được khắc phục.
-- Pipeline/automation có thể dùng condition này làm tín hiệu Fail/Hold/Incident, nhưng phải có logic riêng để quyết định rollback.
-- Nếu Deployment đang pause, controller không đánh giá progress theo cách thông thường trong thời gian pause; cần xem trạng thái pause trước khi diễn giải deadline.
+- `ProgressDeadlineExceeded` does not automatically delete the new ReplicaSet.
+- Kubernetes does not automatically run `kubectl rollout undo`.
+- The controller keeps reconciling and can record progress once the root cause is resolved.
+- Pipelines/automation can use this condition as a Fail/Hold/Incident signal, but require separate logic to decide on rollback.
+- If the Deployment is paused, the controller does not evaluate progress normally during the pause; check pause status before interpreting the deadline.
 
-### 3.2. Deadline không phải tổng thời gian rollout
+### 3.2. Deadline Is Not Total Rollout Duration
 
-Một nhầm lẫn phổ biến là đặt `progressDeadlineSeconds: 600` rồi cho rằng toàn bộ rollout phải hoàn tất trong 10 phút. Ý nghĩa thực tế là giới hạn khoảng thời gian không có tiến triển.
+A common misconception is setting `progressDeadlineSeconds: 600` and assuming the entire rollout must finish within 10 minutes. Its real meaning is capping the duration spent with zero progress.
 
-Nếu mỗi batch Pod tiếp tục tiến triển đều đặn, một rollout có thể kéo dài hơn 10 phút mà không bị xem là stalled. Ngược lại, nếu Pod mới không schedule hoặc không Ready và không có tiến triển trong khoảng 10 phút, Deployment có thể bị đánh dấu stalled dù tổng thời gian từ lúc bắt đầu chưa phải vấn đề duy nhất.
+If each batch of Pods continues progressing steadily, a rollout can run longer than 10 minutes without being flagged as stalled. Conversely, if new Pods fail to schedule or stay unready with zero progress for 10 minutes, the Deployment may be marked stalled even if total elapsed time wasn't the sole concern.
 
-Muốn giới hạn tổng thời gian của pipeline/release, cần thêm timeout ở hệ thống CI/CD hoặc delivery controller. Timeout đó độc lập với `progressDeadlineSeconds`.
+To cap total pipeline/release execution time, add a timeout in the CI/CD system or delivery controller. That timeout is independent of `progressDeadlineSeconds`.
 
-## 4. Phân biệt các loại timeout và thời gian liên quan
+## 4. Distinguishing Related Timeouts and Durations
 
-| Cơ chế | Phạm vi | Hết thời gian thì sao? |
+| Mechanism | Scope | What happens when it expires? |
 |---|---|---|
-| `progressDeadlineSeconds` | Khoảng không có tiến triển của một Deployment | Deployment condition báo `ProgressDeadlineExceeded`; không tự rollback |
-| `kubectl rollout status --timeout` | Thời gian client CLI chờ rollout status | Lệnh CLI dừng và trả lỗi timeout; không thay đổi Deployment spec |
-| CI/CD job timeout | Thời gian pipeline chờ bước deploy/analysis | Job có thể fail/cancel; hành động trên cluster phụ thuộc pipeline logic |
-| `startupProbe` budget | Thời gian container được phép hoàn tất startup | Container bị restart nếu startup probe thất bại liên tiếp đủ ngưỡng |
-| `readinessProbe` | Kiểm tra khả năng nhận traffic | Pod chuyển NotReady khi thất bại đủ ngưỡng; không tự restart container |
-| `livenessProbe` | Kiểm tra process có thể tiếp tục hoạt động không | Container bị restart khi thất bại đủ ngưỡng |
-| `minReadySeconds` | Thời gian Pod phải duy trì Ready trước khi được tính Available | Làm chậm thời điểm replica được tính Available |
-| `terminationGracePeriodSeconds` | Thời gian tiến trình được phép shutdown | Hết hạn, container có thể bị kết thúc cưỡng bức |
+| `progressDeadlineSeconds` | Window of zero progress for a Deployment | Deployment condition reports `ProgressDeadlineExceeded`; no auto-rollback |
+| `kubectl rollout status --timeout` | Duration CLI client waits for rollout status | CLI command exits with timeout error; Deployment spec unchanged |
+| CI/CD job timeout | Duration pipeline waits for deploy/analysis step | Job may fail/cancel; cluster actions depend on pipeline logic |
+| `startupProbe` budget | Time allowed for container to finish startup | Container restarts if startup probe fails consecutively past threshold |
+| `readinessProbe` | Checks ability to accept traffic | Pod transitions to NotReady on threshold failures; container is not restarted |
+| `livenessProbe` | Checks whether process can continue operating | Container restarts on threshold failures |
+| `minReadySeconds` | Time Pod must stay Ready before counting Available | Delays when replicas count as Available |
+| `terminationGracePeriodSeconds` | Time allowed for process shutdown | Upon expiration, container may be forcibly terminated |
 
-Ví dụ:
+Example:
 
 ```bash
 kubectl rollout status deployment/checkout-api --timeout=8m
 ```
 
-Lệnh trên chỉ đợi tối đa 8 phút cho client hiện tại. Nếu lệnh timeout, Deployment vẫn có thể tiếp tục chạy trong cluster. `progressDeadlineSeconds` vẫn được điều khiển bởi spec của Deployment.
+This command only waits up to 8 minutes for the current CLI invocation. If the command times out, the Deployment can still keep running in the cluster. `progressDeadlineSeconds` remains governed by the Deployment spec.
 
-## 5. Các trường status cần đọc
+## 5. Status Fields to Read
 
-Khi xem `kubectl get deployment`, không chỉ nhìn cột `READY`. Cần đối chiếu desired state, observed state và condition.
+When inspecting `kubectl get deployment`, do not look solely at the `READY` column. Cross-check desired state, observed state, and conditions.
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| `metadata.generation` | Generation mới nhất của spec do người dùng/controller cập nhật |
-| `status.observedGeneration` | Generation mà Deployment controller đã quan sát/xử lý |
-| `status.replicas` | Tổng số replica hiện tại thuộc Deployment |
-| `status.updatedReplicas` | Số replica đang dùng Pod template mới nhất |
-| `status.readyReplicas` | Số replica đang Ready |
-| `status.availableReplicas` | Số replica được tính Available theo readiness và `minReadySeconds` |
-| `status.unavailableReplicas` | Số replica chưa Available so với trạng thái mong muốn |
-| `status.conditions` | Các condition như Progressing, Available và ReplicaFailure |
+| `metadata.generation` | Latest spec generation updated by user/controller |
+| `status.observedGeneration` | Generation that the Deployment controller has observed/processed |
+| `status.replicas` | Total current replicas belonging to the Deployment |
+| `status.updatedReplicas` | Replicas running the latest Pod template |
+| `status.readyReplicas` | Replicas currently Ready |
+| `status.availableReplicas` | Replicas counted Available per readiness and `minReadySeconds` |
+| `status.unavailableReplicas` | Replicas not yet Available relative to desired state |
+| `status.conditions` | Conditions such as Progressing, Available, and ReplicaFailure |
 
-Một số cách đọc condition:
+Common condition interpretations:
 
-| Condition/reason | Ý nghĩa thực tế |
+| Condition/reason | Practical meaning |
 |---|---|
-| `Progressing=True`, `NewReplicaSetAvailable` | Deployment đã hoàn tất rollout theo tiêu chí controller |
-| `Progressing=True`, `ReplicaSetUpdated` hoặc reason tiến triển tương ứng | Controller đang ghi nhận rollout có tiến triển |
-| `ProgressDeadlineExceeded` | Không có tiến triển trong deadline đã cấu hình |
-| `Available=True`, `MinimumReplicasAvailable` | Đủ số replica Available tối thiểu theo yêu cầu Deployment |
-| `ReplicaFailure=True`, `FailedCreate` | ReplicaSet không tạo được Pod, thường cần xem Events/quota/admission |
+| `Progressing=True`, `NewReplicaSetAvailable` | Deployment completed the rollout by controller criteria |
+| `Progressing=True`, `ReplicaSetUpdated` or corresponding progress reason | Controller is recording active rollout progress |
+| `ProgressDeadlineExceeded` | No progress within the configured deadline |
+| `Available=True`, `MinimumReplicasAvailable` | Minimum required Available replicas met per Deployment spec |
+| `ReplicaFailure=True`, `FailedCreate` | ReplicaSet failed to create Pods; usually inspect Events/quotas/admission |
 
-Condition có thể tồn tại đồng thời và message cụ thể thay đổi theo tình huống. `Available=True` không có nghĩa mọi replica mới đã sẵn sàng; Deployment có thể vẫn còn một phần capacity cũ phục vụ traffic.
+Conditions can coexist and exact messages vary by situation. `Available=True` does not guarantee all new replicas are ready; the Deployment might still have partial old capacity serving traffic.
 
-### 5.1. So sánh generation để tránh đọc trạng thái cũ
+### 5.1. Compare Generations to Avoid Reading Stale Status
 
-Nếu `metadata.generation` lớn hơn `status.observedGeneration`, controller chưa xử lý xong spec mới nhất. Không nên kết luận rollout bị treo chỉ dựa trên status cũ trong khoảng ngắn sau khi cập nhật.
+If `metadata.generation` is greater than `status.observedGeneration`, the controller has not finished processing the latest spec. Do not conclude a rollout is hung based on stale status immediately after an update.
 
-Khi observed generation đã bắt kịp, tiếp tục đọc replica counts, conditions và events. Một Deployment có observed generation mới nhưng `updatedReplicas` không tăng có thể đang mắc ở scheduling, image pull, admission hoặc việc tạo Pod.
+Once `observedGeneration` catches up, proceed to inspect replica counts, conditions, and events. A Deployment with updated `observedGeneration` whose `updatedReplicas` does not rise may be stuck on scheduling, image pulls, admission, or Pod creation.
 
-## 6. Những tham số ảnh hưởng tốc độ rollout
+## 6. Parameters Affecting Rollout Speed
 
-### 6.1. `maxSurge` và `maxUnavailable`
+### 6.1. `maxSurge` and `maxUnavailable`
 
-Với Rolling Update:
+For Rolling Update:
 
-- `maxSurge` giới hạn số Pod có thể vượt quá desired replicas trong quá trình rollout.
-- `maxUnavailable` giới hạn số Pod có thể không Available so với desired replicas trong quá trình rollout.
-- Nếu khai báo phần trăm, `maxSurge` được làm tròn lên và `maxUnavailable` được làm tròn xuống.
-- Không thể đặt cả `maxSurge` và `maxUnavailable` bằng 0.
+- `maxSurge` limits how many Pods can exceed desired replicas during rollout.
+- `maxUnavailable` limits how many Pods can be non-Available relative to desired replicas during rollout.
+- If expressed as percentages, `maxSurge` rounds up and `maxUnavailable` rounds down.
+- Both `maxSurge` and `maxUnavailable` cannot be 0.
 
-Ví dụ Deployment có 4 replicas, `maxSurge: 1` và `maxUnavailable: 0`: controller có thể tạo thêm một Pod mới nhưng không chủ động giảm số Pod Available dưới desired count theo giới hạn strategy. Nếu cluster không còn CPU/memory hoặc quota cho Pod surge, Pod mới có thể Pending và rollout không tiến triển.
+For example, a Deployment with 4 replicas, `maxSurge: 1`, and `maxUnavailable: 0`: the controller can create one extra new Pod, but will not proactively drop Available Pods below the desired count per strategy limits. If the cluster lacks CPU/memory or quota for the surge Pod, the new Pod may sit Pending and the rollout makes no progress.
 
 ### 6.2. `minReadySeconds`
 
-`minReadySeconds` là thời gian Pod phải duy trì trạng thái Ready liên tục trước khi Deployment tính Pod đó là Available. Giá trị mặc định là 0.
+`minReadySeconds` is the time a Pod must maintain continuous Ready status before the Deployment counts it as Available. Default is 0.
 
-Đặt giá trị lớn hơn 0 có thể giúp tránh coi một Pod vừa Ready trong vài giây rồi crash là đã ổn định. Tuy nhiên, nó làm chậm thời điểm tăng `availableReplicas` và có thể kéo dài rollout. Cần đưa khoảng này vào kế hoạch tiến độ và deadline.
+Setting a value > 0 helps avoid treating a Pod that stays Ready for a few seconds and crashes as stable. However, it delays increments to `availableReplicas` and can lengthen the rollout. Factor this interval into progress planning and deadlines.
 
 ### 6.3. `revisionHistoryLimit`
 
-`revisionHistoryLimit` quy định số ReplicaSet revision cũ được giữ lại để phục vụ rollout history/rollback. Nó không làm rollout nhanh hơn và không thay thế backup dữ liệu. Nếu đặt quá thấp, nhóm có thể không còn revision mong muốn để `kubectl rollout undo`; nếu đặt cao, cần cân nhắc số lượng ReplicaSet cũ được lưu.
+`revisionHistoryLimit` specifies how many old ReplicaSet revisions are kept for rollout history/rollback. It does not speed up rollouts and does not replace data backups. Setting it too low can leave the team without the desired revision for `kubectl rollout undo`; setting it high requires accounting for the retained old ReplicaSets.
 
-### 6.4. Replica count và tài nguyên cluster
+### 6.4. Replica Count and Cluster Resources
 
-Số replicas, resource requests/limits, node capacity, quota, topology spread, affinity, taints/tolerations và volume attachment đều ảnh hưởng thời gian Pod mới được schedule. `progressDeadlineSeconds` không tự tạo thêm tài nguyên và không giải quyết thiếu capacity.
+Replica counts, resource requests/limits, node capacity, quotas, topology spread, affinity, taints/tolerations, and volume attachments all affect how quickly new Pods schedule. `progressDeadlineSeconds` does not conjure resources and cannot resolve capacity shortages.
 
-Nếu rollout thường xuyên Pending do thiếu tài nguyên, cần điều chỉnh capacity, surge strategy hoặc lịch triển khai; tăng deadline chỉ làm hệ thống chờ lâu hơn trước khi báo stalled.
+If rollouts routinely stay Pending due to insufficient resources, adjust capacity, surge strategy, or deployment scheduling; raising the deadline merely makes the system wait longer before reporting stalled.
 
-## 7. Tính deadline theo thời gian tiến triển thực tế
+## 7. Calculating the Deadline from Real Progress Intervals
 
-Vì `progressDeadlineSeconds` đo khoảng không có tiến triển, hãy ước lượng khoảng thời gian dài nhất hợp lý để một bước tiến triển xảy ra, không chỉ cộng thời gian toàn bộ rollout.
+Since `progressDeadlineSeconds` measures intervals without progress, estimate the longest reasonable interval for a single progress step to complete—not simply the total rollout time.
 
-Với Pod đầu tiên của ReplicaSet mới, các thành phần có thể gồm:
+For the first Pod of a new ReplicaSet, components may include:
 
-- Thời gian controller và scheduler xử lý Pod.
-- Thời gian kéo image nếu node chưa cache image.
-- Thời gian init container và container startup.
-- Thời gian startup probe cho phép ứng dụng khởi tạo.
-- Thời gian readiness probe xác nhận Pod nhận traffic được.
-- Thời gian `minReadySeconds` trước khi replica được tính Available, nếu tiêu chí progress/availability cần chờ.
+- Controller and scheduler processing time.
+- Image pull time if the node does not have the image cached.
+- Init container and container startup time.
+- Startup probe time allowing application initialization.
+- Readiness probe time confirming the Pod can serve traffic.
+- `minReadySeconds` stability time before counting the replica Available, if progress/availability criteria wait on it.
 
-Một cách lập kế hoạch bảo thủ:
+A conservative planning approach:
 
 \[
 T_{first\ progress}=T_{schedule}+T_{image}+T_{init}+T_{startup}+T_{readiness}+T_{stability}
 \]
 
-Sau đó cộng biên dự phòng cho biến động hạ tầng và chọn `progressDeadlineSeconds` lớn hơn khoảng này. Công thức chỉ là mô hình ước lượng; không phải mọi thành phần luôn diễn ra tuần tự hoặc đều cần thiết trong mọi lần rollout.
+Then add margin for infrastructure variance and choose `progressDeadlineSeconds` larger than that total. This formula is an estimation model; not every component always runs strictly sequentially or applies to every rollout.
 
-Ví dụ:
+Example:
 
-| Thành phần | Ngân sách dự kiến |
+| Component | Expected budget |
 |---|---:|
-| Scheduling và admission | 20 giây |
-| Image pull | 45 giây |
-| Init container | 30 giây |
-| Application startup | 120 giây |
-| Readiness và xác nhận ổn định | 25 giây |
-| Tổng ước lượng | 240 giây |
+| Scheduling and admission | 20 seconds |
+| Image pull | 45 seconds |
+| Init container | 30 seconds |
+| Application startup | 120 seconds |
+| Readiness and stability confirmation | 25 seconds |
+| Total estimate | 240 seconds |
 
-Nếu cold start p99 khoảng 4 phút và node đôi khi phải kéo image, deadline 5–6 phút có thể là điểm bắt đầu để kiểm thử. Với service khởi động 20 giây, đặt deadline 30 phút có thể làm chậm cảnh báo khi Pod không thể schedule. Cần đo p95/p99 startup và quan sát deadline exceeded qua nhiều lần phát hành.
+If p99 cold start is around 4 minutes and nodes sometimes pull images, a 5–6 minute deadline is a reasonable starting point to test. For a service booting in 20 seconds, a 30-minute deadline delays alerting when Pods cannot schedule. Measure p95/p99 startup and monitor deadline-exceeded occurrences across multiple releases.
 
-Không đặt deadline quá sát startup budget. Một lần probe timeout, image pull chậm hoặc node pressure có thể khiến rollout bị đánh dấu stalled dù ứng dụng chỉ cần thêm ít thời gian hợp lệ.
+Do not set the deadline too tightly against the startup budget. A single probe timeout, slow image pull, or node pressure can cause the rollout to be flagged stalled even when the application just needs slightly more valid time.
 
-## 8. Đọc rollout bằng kubectl
+## 8. Reading Rollout Status with `kubectl`
 
-Các lệnh thường dùng:
+Common commands:
 
 ```bash
-# Theo dõi rollout; timeout ở đây chỉ thuộc client CLI
+# Watch rollout; timeout here belongs solely to the CLI client
 kubectl rollout status deployment/checkout-api --timeout=8m
 
-# Xem trạng thái và replica counts
+# View status and replica counts
 kubectl get deployment checkout-api -o wide
 
-# Xem condition, strategy, events và ReplicaSet liên quan
+# View conditions, strategy, events, and related ReplicaSets
 kubectl describe deployment checkout-api
 
-# Xem các ReplicaSet của service
+# View ReplicaSets for the service
 kubectl get rs -l app=checkout-api -o wide
 
-# Xem Pod, node, readiness và trạng thái container
+# View Pods, nodes, readiness, and container states
 kubectl get pods -l app=checkout-api -o wide
 
-# Xem lịch sử revision
+# View revision history
 kubectl rollout history deployment/checkout-api
 
-# Xem events mới nhất trong namespace
+# View latest events in namespace
 kubectl get events --sort-by=.lastTimestamp
 ```
 
-Để theo dõi một revision cụ thể, có thể dùng:
+To watch a specific revision, use:
 
 ```bash
 kubectl rollout status deployment/checkout-api --revision=7 --timeout=8m
 ```
 
-Nếu rollout mới bắt đầu trong lúc đang theo dõi mà không pin revision, `kubectl rollout status` có thể theo dõi rollout mới nhất thay vì rollout ban đầu. Dùng `--revision` khi cần kiểm tra một revision cụ thể.
+If a new rollout begins while watching without pinning a revision, `kubectl rollout status` may switch to tracking the newest rollout instead of the original one. Use `--revision` when checking a specific revision.
 
-### 8.1. Xem điều kiện và replica count dạng YAML
+### 8.1. Viewing Conditions and Replica Counts as YAML
 
 ```bash
 kubectl get deployment checkout-api -o yaml
 ```
 
-Tập trung vào:
+Focus on:
 
-- `metadata.generation` và `status.observedGeneration`.
+- `metadata.generation` and `status.observedGeneration`.
 - `status.updatedReplicas`, `readyReplicas`, `availableReplicas`, `unavailableReplicas`.
-- `status.conditions[].type`, `status`, `reason`, `message`, `lastUpdateTime` và `lastTransitionTime`.
-- `spec.progressDeadlineSeconds`, `minReadySeconds` và `strategy`.
+- `status.conditions[].type`, `status`, `reason`, `message`, `lastUpdateTime`, and `lastTransitionTime`.
+- `spec.progressDeadlineSeconds`, `minReadySeconds`, and `strategy`.
 
-### 8.2. Lưu change cause và revision history
+### 8.2. Recording Change Cause and Revision History
 
-Revision history có ích hơn khi mỗi lần cập nhật có change cause dễ hiểu. Tùy cách triển khai, có thể ghi annotation:
+Revision history is more useful when each update carries an intelligible change cause. Depending on deployment tooling, you can annotate:
 
 ```bash
 kubectl annotate deployment/checkout-api \
   kubernetes.io/change-cause="Deploy checkout-api v2.4.1; change CHG-2048"
 ```
 
-Annotation chỉ là metadata hỗ trợ người vận hành; nó không thay thế release record chứa artifact digest, commit, analysis và quyết định traffic. Tránh ghi secret hoặc thông tin nhạy cảm vào annotation.
+Annotations are solely operator-facing metadata; they do not replace a release record containing artifact digests, commits, analyses, and traffic decisions. Avoid writing secrets or sensitive data into annotations.
 
-## 9. Chẩn đoán Deployment bị stalled theo giai đoạn
+## 9. Diagnosing Stalled Deployments by Stage
 
-Khi thấy `ProgressDeadlineExceeded`, đừng chỉ tăng deadline ngay. Tìm bước gần nhất đã tiến triển và bước tiếp theo đang bị chặn.
+When encountering `ProgressDeadlineExceeded`, do not immediately bump the deadline. Find the last completed progress step and the next step that is blocked.
 
-| Dấu hiệu | Nguyên nhân có thể | Kiểm tra tiếp |
+| Symptom | Possible cause | Check next |
 |---|---|---|
-| Không tạo ReplicaSet mới | Selector/template lỗi, admission/policy hoặc controller chưa quan sát generation | `describe deployment`, conditions, controller events và manifest |
-| ReplicaSet mới tồn tại nhưng không tạo được Pod | Quota, admission webhook, service account hoặc cấu hình Pod không hợp lệ | `describe rs`, namespace events, quota và webhook |
-| Pod Pending | Thiếu CPU/memory, node selector/affinity, taint/toleration, PVC chưa bind | `describe pod`, scheduler events, node capacity và storage |
-| `ImagePullBackOff` | Image/tag/digest sai, registry auth hoặc network | Pod events, image reference, imagePullSecrets và registry |
-| `CrashLoopBackOff` | App crash, config/secret thiếu, command lỗi hoặc dependency startup | Container logs, previous logs, config reference và startup probe |
-| Startup probe fail | Startup budget thấp, app khởi động lỗi hoặc endpoint sai | Startup histogram, probe path/port, logs và dependency |
-| Readiness probe fail | App chưa nhận request được, route/pool chưa sẵn sàng hoặc endpoint health sai | Readiness endpoint, dependency cần thiết, EndpointSlice và logs |
-| Pod Ready rồi lại NotReady | Flapping, CPU pressure, GC pause, dependency chập chờn | Probe latency, restart count, resource saturation và readiness transitions |
-| Pod mới Available nhưng rollout không hoàn tất | Replica cũ chưa giảm, desired replicas thay đổi, rollout khác bắt đầu hoặc controller đang chờ | ReplicaSet counts, HPA events, strategy và rollout revision |
-| Rollout chậm khi scale down | Request dài, `preStop`, termination grace hoặc volume detach | Pod termination timeline, in-flight request và node/storage events |
+| No new ReplicaSet created | Invalid selector/template, admission/policy block, or controller hasn't observed generation | `describe deployment`, conditions, controller events, and manifest |
+| New ReplicaSet exists but cannot create Pods | Quota, admission webhook, service account, or invalid Pod config | `describe rs`, namespace events, quota, and webhooks |
+| Pod Pending | Insufficient CPU/memory, node selector/affinity, taint/toleration, unbound PVC | `describe pod`, scheduler events, node capacity, and storage |
+| `ImagePullBackOff` | Wrong image/tag/digest, registry auth, or network issue | Pod events, image reference, `imagePullSecrets`, and registry |
+| `CrashLoopBackOff` | App crash, missing config/secret, bad command, or failing dependency startup | Container logs, previous logs, config references, and startup probe |
+| Startup probe failing | Startup budget too low, app failing to boot, or wrong endpoint | Startup histogram, probe path/port, logs, and dependencies |
+| Readiness probe failing | App cannot accept requests, route/pool unready, or wrong health endpoint | Readiness endpoint, mandatory dependencies, EndpointSlice, and logs |
+| Pod Ready then back to NotReady | Flapping, CPU pressure, GC pauses, unstable dependency | Probe latency, restart count, resource saturation, and readiness transitions |
+| New Pods Available yet rollout incomplete | Old replicas haven't scaled down, desired replicas changed, another rollout started, or controller waiting | ReplicaSet counts, HPA events, strategy, and rollout revision |
+| Rollout slow during scale-down | Long requests, `preStop`, termination grace, or volume detach | Pod termination timeline, in-flight requests, and node/storage events |
 
-### 9.1. Pod Pending do thiếu capacity
+### 9.1. Pod Pending Due to Insufficient Capacity
 
-Với `maxSurge: 1`, Kubernetes cần thêm capacity để tạo Pod mới trước khi giảm Pod cũ. Nếu cluster đã đầy, Pod mới Pending. Tăng `progressDeadlineSeconds` không làm scheduler tìm được CPU/memory.
+With `maxSurge: 1`, Kubernetes needs extra capacity to create a new Pod before removing an old Pod. If the cluster is full, new Pods stay Pending. Increasing `progressDeadlineSeconds` does not help the scheduler find CPU/memory.
 
-Các lựa chọn có thể cân nhắc:
+Options to consider:
 
-- Bổ sung node/capacity hoặc điều chỉnh autoscaler.
-- Xem lại resource requests nếu đang khai báo quá cao so với nhu cầu đo được.
-- Điều chỉnh `maxSurge`/`maxUnavailable` nếu SLO cho phép.
-- Chọn thời điểm rollout khi cluster ít tải hơn.
-- Kiểm tra affinity, topology spread và quota có đang loại bỏ node phù hợp không.
+- Add nodes/capacity or tune the autoscaler.
+- Review resource requests if over-provisioned compared to measured usage.
+- Adjust `maxSurge`/`maxUnavailable` if SLOs allow.
+- Schedule rollouts during lower cluster load.
+- Check whether affinity, topology spread, or quotas are excluding suitable nodes.
 
-Không giảm request resource một cách tùy tiện chỉ để Pod schedule được; điều đó có thể tạo CPU throttling hoặc OOM khi nhận traffic.
+Do not arbitrarily cut resource requests just to get Pods scheduled; doing so can trigger CPU throttling or OOM under live traffic.
 
-### 9.2. Readiness không đạt
+### 9.2. Readiness Failing
 
-Pod có thể chạy container nhưng không Ready. Kiểm tra endpoint readiness có trả đúng trạng thái không, dependency nào là thiết yếu, connection pool đã tạo chưa và startup probe có hoàn tất không.
+A Pod may have running containers yet remain NotReady. Check whether the readiness endpoint returns proper status, which dependencies are essential, whether connection pools opened, and whether the startup probe succeeded.
 
-Readiness probe không nên gọi hàng loạt dependency tùy chọn. Nếu một dịch vụ phụ bị lỗi làm mọi Pod NotReady, toàn bộ traffic có thể bị dồn sang nơi khác và tạo cascading failure. Hãy phân biệt readiness của khả năng phục vụ với health của mọi dependency.
+Readiness probes should not query a long list of optional dependencies. If a minor auxiliary service fails and marks every Pod NotReady, traffic can concentrate elsewhere and trigger cascading failures. Distinguish serving-capability readiness from the health of every dependency.
 
-### 9.3. Liveness restart loop
+### 9.3. Liveness Restart Loops
 
-Liveness thất bại sẽ restart container. Nếu liveness phụ thuộc database hoặc API ngoài, outage dependency có thể làm tất cả Pod restart đồng loạt. Kiểm tra `lastState`, restart count, container logs và probe failure events. Liveness nên phát hiện process không thể tự phục hồi; readiness dùng để điều khiển traffic khi instance tạm thời không thể phục vụ.
+Liveness failures restart containers. If liveness depends on external databases or APIs, a dependency outage can restart all Pods at once. Inspect `lastState`, restart counts, container logs, and probe failure events. Liveness should detect unrecoverable hung processes; readiness controls traffic when an instance temporarily cannot serve.
 
-## 10. `kubectl rollout status` và pipeline timeout không giống nhau
+## 10. `kubectl rollout status` and Pipeline Timeouts Are Not Identical
 
-Một pipeline có thể có ba mốc độc lập:
+A pipeline may have three independent timers:
 
-1. `progressDeadlineSeconds` trong Deployment: phát hiện không có progress.
-2. `kubectl rollout status --timeout`: giới hạn thời gian một lệnh CLI chờ.
-3. Job timeout của CI/CD: giới hạn thời gian pipeline step/job được phép chạy.
+1. `progressDeadlineSeconds` on the Deployment: detects lack of progress.
+2. `kubectl rollout status --timeout`: limits how long a single CLI invocation waits.
+3. CI/CD job timeout: limits how long the pipeline step/job may run.
 
-Ví dụ, Deployment có progress deadline 10 phút, lệnh CLI timeout 5 phút và CI job timeout 15 phút. Sau 5 phút, lệnh CLI có thể thoát dù Deployment vẫn tiếp tục tiến triển. Pipeline có thể retry hoặc tiếp tục kiểm tra theo policy; không được mặc định rằng CLI timeout đồng nghĩa rollout đã thất bại trong cluster.
+For example, a Deployment has a 10-minute progress deadline, the CLI command timeout is 5 minutes, and the CI job timeout is 15 minutes. After 5 minutes, the CLI command can exit while the Deployment keeps progressing inside the cluster. The pipeline can retry or keep checking per policy; never assume a CLI timeout means the rollout failed in the cluster.
 
-Ngược lại, Deployment có thể báo `ProgressDeadlineExceeded` trước khi CI job hết thời gian. Pipeline nên đọc condition và thực hiện policy Hold/Fail/Incident thay vì chỉ đợi đến job timeout.
+Conversely, the Deployment can report `ProgressDeadlineExceeded` before the CI job times out. Pipelines should inspect conditions and apply Hold/Fail/Incident policies rather than waiting blindly for the job timeout.
 
-Một pipeline robust cần:
+A robust pipeline should:
 
-- Theo dõi đúng Deployment/revision và cluster/namespace.
-- Đọc `observedGeneration` trước khi đánh giá trạng thái.
-- Xử lý `ProgressDeadlineExceeded` như một tín hiệu cần phân tích.
-- Có timeout tổng của release riêng.
-- Không tự động rollback nếu chưa kiểm tra tính tương thích dữ liệu và side effect.
-- Ghi lại artifact digest, config revision, analysis evidence và quyết định.
+- Track the exact Deployment/revision and cluster/namespace.
+- Read `observedGeneration` before evaluating status.
+- Treat `ProgressDeadlineExceeded` as a signal requiring investigation.
+- Enforce a separate overall release timeout.
+- Never auto-rollback without verifying data compatibility and side effects.
+- Record artifact digest, config revision, analysis evidence, and decision.
 
-## 11. Progress deadline trong từng chiến lược triển khai
+## 11. Progress Deadlines Across Deployment Strategies
 
-`progressDeadlineSeconds` thuộc một Deployment cụ thể. Nó không tự quản lý toàn bộ quy trình nhiều Deployment hoặc bước chuyển traffic ở tầng khác.
+`progressDeadlineSeconds` belongs to a specific Deployment. It does not manage multi-Deployment workflows or traffic-switching steps at higher layers.
 
-| Chiến lược | Cách hiểu progress | Giới hạn cần nhớ |
+| Strategy | How progress is interpreted | Limits to remember |
 |---|---|---|
-| Recreate | Deployment scale workload cũ xuống rồi tạo/đưa ReplicaSet mới lên | Có thể có khoảng không có Pod Available; deadline không đo downtime khách hàng trực tiếp |
-| Rolling Update | ReplicaSet mới scale up, Pod mới Ready/Available và ReplicaSet cũ scale down | Deadline không đảm bảo request theo version mới có chất lượng tốt |
-| Blue-Green | Thường có hai Deployment riêng; mỗi Deployment có progress deadline riêng | Deployment Green hoàn tất không có nghĩa route đã chuyển; switch traffic là bước khác |
-| Canary | Có thể dùng Deployment riêng cho canary hoặc công cụ progressive delivery | Deadline của Deployment không đánh giá analysis window, sample size hay quyết định tăng weight |
+| Recreate | Deployment scales down old workload then brings up new ReplicaSet | There may be a gap with zero Available Pods; deadline does not directly measure user downtime |
+| Rolling Update | New ReplicaSet scales up, new Pods become Ready/Available, old ReplicaSet scales down | Deadline does not guarantee new-version requests have good quality |
+| Blue-Green | Typically two separate Deployments; each Deployment has its own progress deadline | Green Deployment completing does not mean routes shifted; traffic switch is a separate step |
+| Canary | May use a separate Deployment for canary or progressive delivery tools | Deployment deadline does not evaluate analysis windows, sample sizes, or weight increments |
 
-Với Blue-Green, một Deployment Green có thể hoàn tất rollout nhưng load balancer vẫn route 100% về Blue. Với Canary, Pod canary có thể Ready nhưng metric theo version chưa đủ mẫu. Cần một release controller ghi nhận cả trạng thái Kubernetes lẫn traffic/analysis.
+With Blue-Green, a Green Deployment can finish its rollout while the load balancer still routes 100% to Blue. With Canary, canary Pods can be Ready while per-version metrics still lack sufficient samples. You need a release controller tracking both Kubernetes status and traffic/analysis.
 
-## 12. Health check và tiến độ rollout không đồng nghĩa
+## 12. Health Checks and Rollout Progress Are Not Synonymous
 
-Readiness probe quyết định Pod có thể nhận traffic. `minReadySeconds` quyết định Pod phải duy trì Ready bao lâu mới được tính Available. Deployment rollout status dùng trạng thái replica và condition để đánh giá hoàn tất.
+Readiness probes decide whether Pods can receive traffic. `minReadySeconds` decides how long Pods must stay Ready to count as Available. Deployment rollout status uses replica states and conditions to judge completion.
 
-Nhưng health check có giới hạn:
+However, health checks have limits:
 
-- Endpoint `/readyz` có thể trả 200 trong khi một route nghiệp vụ lỗi.
-- Pod có thể Ready nhưng kết nối đến dependency bị suy giảm sau đó.
-- Readiness không chứng minh dữ liệu ghi ra đúng hoặc không có duplicate side effect.
-- Deployment có thể hoàn tất dù error rate theo version cao nếu probe không phát hiện.
-- Probe có thể quá nhạy và khiến Pod flapping dù ứng dụng vẫn phục vụ phần lớn request.
+- `/readyz` can return 200 while a business route throws errors.
+- Pods can be Ready while dependency connections degrade shortly afterward.
+- Readiness does not prove output data is accurate or free of duplicate side effects.
+- A Deployment can complete despite high per-version error rates if probes do not detect them.
+- Overly sensitive probes can cause Pods to flap even while the app handles most requests.
 
-Vì vậy, kết hợp progress status với request error rate, latency, saturation, trace và chỉ số nghiệp vụ. Với Canary, phân tách stable/candidate bằng version label và kiểm tra freshness/sample adequacy trước khi promote.
+Therefore, pair progress status with request error rates, latency, saturation, traces, and business metrics. For Canary, split stable/candidate by version labels and check freshness/sample adequacy before promoting.
 
-## 13. Rollback khi progress deadline bị vượt
+## 13. Rolling Back When the Progress Deadline Is Exceeded
 
-`ProgressDeadlineExceeded` là tín hiệu rollout bị stalled, không phải quyết định rollback tự động. Trước khi quay về revision cũ, kiểm tra:
+`ProgressDeadlineExceeded` signals a stalled rollout, not an automatic rollback decision. Before reverting to an old revision, check:
 
-- Phiên bản cũ có đọc được schema và dữ liệu mà phiên bản mới đã ghi không?
-- Message/event mới có tương thích với consumer cũ không?
-- Session, token, signing key và credential có còn tương thích không?
-- Side effect bên ngoài đã xảy ra có cần reconciliation hoặc compensation không?
-- Rollback có đáp ứng RTO/RPO và không làm mất write hợp lệ không?
+- Can the old version read the schema and data written by the new version?
+- Are newly emitted messages/events compatible with old consumers?
+- Are sessions, tokens, signing keys, and credentials still compatible?
+- Do external side effects that already occurred need reconciliation or compensation?
+- Does rollback meet RTO/RPO without losing valid writes?
 
-Nếu rollback an toàn, có thể dùng runbook đã kiểm thử:
+If rollback is safe, follow a tested runbook:
 
 ```bash
-# Xem revision history
+# View revision history
 kubectl rollout history deployment/checkout-api
 
-# Xem chi tiết một revision
+# Inspect details of a specific revision
 kubectl rollout history deployment/checkout-api --revision=6
 
-# Quay về revision đã chọn sau khi xác minh tương thích
+# Revert to the chosen revision after verifying compatibility
 kubectl rollout undo deployment/checkout-api --to-revision=6
 
-# Theo dõi rollout phục hồi
+# Monitor recovery rollout
 kubectl rollout status deployment/checkout-api --timeout=8m
 ```
 
-`kubectl rollout undo` thay Pod template của Deployment về revision trước; nó không tự hoàn tác database migration, message đã publish, thanh toán hoặc thay đổi ở hệ thống bên ngoài.
+`kubectl rollout undo` reverts the Deployment's Pod template to a previous revision; it does not undo database migrations, published messages, payments, or external system changes.
 
-Nếu rollback không an toàn, dừng promote và giới hạn blast radius. Có thể tắt feature flag nếu tương thích dữ liệu, giữ traffic ở mức hiện tại, sửa config, phát hành hotfix hoặc migration forward. Ghi decision và evidence thay vì chỉ sửa tag image.
+If rollback is unsafe, halt promotion and contain blast radius. You can toggle feature flags if data-compatible, hold traffic at current exposure, fix configuration, ship a hotfix, or migrate forward. Record the decision and evidence rather than merely changing image tags.
 
-## 14. Ví dụ thực hành: rollout checkout-api bị stalled
+## 14. Practical Example: Stalled `checkout-api` Rollout
 
-Giả sử `checkout-api` có 4 replicas, Rolling Update với `maxSurge: 1`, `maxUnavailable: 0`, `minReadySeconds: 10` và `progressDeadlineSeconds: 420`. Bản mới dùng image digest mới và cần khoảng 2 phút để khởi động khi cache lạnh.
+Suppose `checkout-api` has 4 replicas, Rolling Update with `maxSurge: 1`, `maxUnavailable: 0`, `minReadySeconds: 10`, and `progressDeadlineSeconds: 420`. The new version uses a new image digest and takes about 2 minutes to start with a cold cache.
 
-**Bước 1 — Theo dõi trạng thái.** Pipeline chạy `kubectl rollout status` và quan sát Deployment. Sau vài phút, `updatedReplicas` vẫn bằng 0; `metadata.generation` đã lớn hơn `status.observedGeneration` trong một khoảng ngắn.
+**Step 1 — Monitor status.** The pipeline runs `kubectl rollout status` and watches the Deployment. After a few minutes, `updatedReplicas` remains 0; `metadata.generation` briefly exceeded `status.observedGeneration`.
 
-**Bước 2 — Kiểm tra ReplicaSet và Pod.** Khi controller đã quan sát generation mới, ReplicaSet mới xuất hiện nhưng Pod Pending. `kubectl describe pod` cho thấy scheduler không tìm được node đủ memory theo resource request.
+**Step 2 — Inspect ReplicaSets and Pods.** Once the controller observed the new generation, the new ReplicaSet appeared, but its Pod is Pending. `kubectl describe pod` shows the scheduler could not find a node with enough memory per resource requests.
 
-**Bước 3 — Phân biệt nguyên nhân.** Đây là vấn đề capacity/scheduling, không phải startup probe hay lỗi ứng dụng. Progress deadline chưa giúp tạo thêm tài nguyên; tăng deadline chỉ kéo dài thời gian chờ.
+**Step 3 — Distinguish the root cause.** This is a capacity/scheduling issue, not a startup probe or application bug. The progress deadline cannot create resources; increasing the deadline only prolongs waiting.
 
-**Bước 4 — Khắc phục có kiểm soát.** Nhóm bổ sung node capacity hoặc điều chỉnh rollout window theo chính sách. Giữ `maxUnavailable: 0` để không chủ động giảm capacity hiện tại. Pod mới được schedule, image pull và khởi động.
+**Step 4 — Controlled remediation.** The team adds node capacity or adjusts the rollout window per policy. Keep `maxUnavailable: 0` so current serving capacity isn't actively reduced. The new Pod schedules, pulls the image, and starts up.
 
-**Bước 5 — Xác minh tiến triển.** Startup probe thành công, readiness đạt, Pod duy trì Ready đủ `minReadySeconds`, `availableReplicas` tăng và ReplicaSet cũ giảm dần. Theo dõi condition để xác nhận Deployment hoàn tất.
+**Step 5 — Verify progress.** The startup probe succeeds, readiness passes, the Pod remains Ready for `minReadySeconds`, `availableReplicas` rises, and the old ReplicaSet scales down gradually. Watch conditions to confirm Deployment completion.
 
-**Bước 6 — Kiểm tra ứng dụng.** Dù rollout hoàn tất, nhóm tiếp tục so sánh 5xx, p95/p99, saturation và payment reconciliation theo version. Nếu metric nghiệp vụ xấu, dừng mở rộng hoặc rollback theo compatibility runbook.
+**Step 6 — Verify application health.** Even after rollout completion, the team continues comparing 5xx, p95/p99, saturation, and payment reconciliation by version. If business metrics degrade, halt further expansion or roll back per the compatibility runbook.
 
-Nếu Pod Pending kéo dài vượt 420 giây và condition báo `ProgressDeadlineExceeded`, controller không tự rollback. Pipeline tạo incident/decision Hold, lưu events và artifact/config revision, rồi thực hiện bước phục hồi sau khi xác định nguyên nhân.
+If Pods remained Pending past 420 seconds and conditions reported `ProgressDeadlineExceeded`, the controller would not auto-rollback. The pipeline would create an incident/Hold decision, archive events and artifact/config revisions, and execute recovery after identifying the cause.
 
-## 15. Checklist theo dõi rollout và progress deadline
+## 15. Checklist for Monitoring Rollouts and Progress Deadlines
 
-### Trước khi rollout
+### Before Rollout
 
-- [ ] Xác định Deployment, namespace, cluster, artifact digest và revision.
-- [ ] Đo startup p95/p99, image pull, init container và readiness duration.
-- [ ] Chọn `progressDeadlineSeconds` có dự phòng cho khoảng không tiến triển hợp lệ.
-- [ ] Kiểm tra `maxSurge`, `maxUnavailable`, `minReadySeconds` và capacity.
-- [ ] Health endpoint đúng mục tiêu; readiness/liveness không tạo dependency cascade.
-- [ ] Có timeout tổng ở CI/CD riêng với progress deadline.
+- [ ] Identify Deployment, namespace, cluster, artifact digest, and revision.
+- [ ] Measure p95/p99 startup, image pull, init container, and readiness durations.
+- [ ] Choose `progressDeadlineSeconds` with buffer for valid zero-progress intervals.
+- [ ] Check `maxSurge`, `maxUnavailable`, `minReadySeconds`, and capacity.
+- [ ] Health endpoints match intent; readiness/liveness do not trigger dependency cascades.
+- [ ] Overall CI/CD timeout is configured independently of the progress deadline.
 
-### Trong khi rollout
+### During Rollout
 
-- [ ] Theo dõi `metadata.generation` và `status.observedGeneration`.
-- [ ] Theo dõi `updatedReplicas`, `readyReplicas`, `availableReplicas` và `unavailableReplicas`.
-- [ ] Đọc condition Progressing, Available, ReplicaFailure và Events.
-- [ ] Kiểm tra ReplicaSet/Pod theo từng revision khi tiến độ dừng.
-- [ ] Phân biệt Pending, ImagePullBackOff, CrashLoopBackOff và readiness failure.
-- [ ] So sánh desired traffic với observed traffic nếu có routing ngoài Deployment.
-- [ ] Theo dõi metric ứng dụng và nghiệp vụ theo version.
+- [ ] Track `metadata.generation` and `status.observedGeneration`.
+- [ ] Track `updatedReplicas`, `readyReplicas`, `availableReplicas`, and `unavailableReplicas`.
+- [ ] Read Progressing, Available, ReplicaFailure conditions and Events.
+- [ ] Inspect ReplicaSets/Pods by revision when progress stalls.
+- [ ] Distinguish Pending, `ImagePullBackOff`, `CrashLoopBackOff`, and readiness failures.
+- [ ] Compare desired traffic against observed traffic when external routing is involved.
+- [ ] Monitor application and business metrics by version.
 
-### Khi deadline bị vượt
+### When Deadline Is Exceeded
 
-- [ ] Xác định lần progress cuối và giai đoạn đang bị chặn.
-- [ ] Kiểm tra scheduling, quota, image registry, init container, probe và dependency.
-- [ ] Không giả định `ProgressDeadlineExceeded` tự rollback.
-- [ ] Không nhầm CLI timeout hoặc CI job timeout với controller deadline.
-- [ ] Đánh giá database/message/session/key/side-effect compatibility trước rollback.
-- [ ] Nếu rollback không an toàn, containment và roll-forward theo runbook.
-- [ ] Ghi release decision, evidence, owner và bước xác minh sau phục hồi.
+- [ ] Identify the last progress step and the stage currently blocked.
+- [ ] Check scheduling, quotas, image registry, init containers, probes, and dependencies.
+- [ ] Do not assume `ProgressDeadlineExceeded` triggers auto-rollback.
+- [ ] Do not confuse CLI timeouts or CI job timeouts with controller deadlines.
+- [ ] Evaluate database/message/session/key/side-effect compatibility before rolling back.
+- [ ] If rollback is unsafe, contain and roll forward per runbook.
+- [ ] Record the release decision, evidence, owner, and post-recovery verification steps.
 
-`progressDeadlineSeconds` là bộ phát hiện Deployment không có tiến triển, không phải công tắc tự rollback hay giới hạn tổng thời gian của toàn bộ release. Hãy đọc condition cùng generation, replica counts, Pod events và health check để tìm đúng giai đoạn bị chặn; sau đó kết hợp metric ứng dụng và khả năng tương thích dữ liệu trước khi chọn tiếp tục, giữ rollout, rollback hoặc roll-forward.
+`progressDeadlineSeconds` is a detector for a Deployment making no progress, not an auto-rollback switch or a cap on total release time. Read conditions alongside generation, replica counts, Pod events, and health checks to locate the exact blocked stage; then combine application metrics and data compatibility before choosing to proceed, hold, roll back, or roll forward.

@@ -1,48 +1,48 @@
-# Nhận diện giới hạn của depends_on trong bảo đảm hệ thống luôn sẵn sàng
+# Recognizing the Limits of `depends_on` in Guaranteeing Continuous System Availability
 
-Khi một ứng dụng Docker Compose gồm `api`, `db` và `worker` thỉnh thoảng gặp lỗi kết nối sau khi đã khởi động thành công, phản ứng thường gặp là thêm `depends_on` hoặc chuyển sang `condition: service_healthy`. Điều đó có thể **giảm lỗi chạy trước khi dependency sẵn sàng ở giai đoạn startup**, nhưng không bảo đảm database, broker hoặc API sẽ luôn khả dụng trong suốt vòng đời hệ thống.
+When a Docker Compose application comprising `api`, `db`, and `worker` occasionally suffers connection errors after starting up successfully, a common instinct is to add `depends_on` or switch to `condition: service_healthy`. That can **reduce premature startup errors before a dependency is ready**, yet it does not guarantee the database, broker, or API will remain available throughout the system's lifecycle.
 
-Giả sử `api` đã start sau khi `db` healthy. Mười phút sau, `db` khởi động lại, hết tài nguyên, mất network hoặc bắt đầu từ chối kết nối. Docker Compose **không tự biến quan hệ `depends_on` thành một cơ chế giám sát liên tục, tự động dừng toàn bộ client, phục hồi dependency và nối lại tất cả kết nối**. Bảo đảm về *thứ tự/điều kiện khởi động* khác với bảo đảm về *độ sẵn sàng liên tục*.
+Suppose `api` started after `db` became healthy. Ten minutes later, `db` restarts, runs out of resources, drops off the network, or starts rejecting connections. Docker Compose **does not automatically turn `depends_on` into a continuous monitor that stops all clients, heals the dependency, and re-establishes every connection**. Guarantees about *startup order/conditions* differ from guarantees about *continuous availability*.
 
-Bài thuộc chương **Phụ thuộc và thứ tự chạy** của module **DEVOPS_DOCKER_COMPOSE**. Mục tiêu là nhận ra chính xác những gì `depends_on` làm và không làm; sử dụng healthcheck đúng phạm vi; kiểm chứng hành vi khi dependency chuyển `unhealthy`, dừng hoặc bị recreate; rồi bổ sung retry, reconnect, timeout, kiểm thử sự cố và quy trình vận hành phù hợp cho stack phát triển/kiểm thử tích hợp nhiều service, network, volume, biến môi trường và secrets.
+This lesson belongs to the **Dependencies and Startup Order** chapter of the **DEVOPS_DOCKER_COMPOSE** module. The goal is to recognize precisely what `depends_on` does and does not do; use healthchecks within their proper scope; verify behavior when a dependency turns `unhealthy`, stops, or is recreated; and then add retries, reconnects, timeouts, failure testing, and operational workflows appropriate for dev/integration-testing stacks spanning multiple services, networks, volumes, environment variables, and secrets.
 
-## 1. Phân biệt startup ordering với continuous availability
+## 1. Distinguishing Startup Ordering from Continuous Availability
 
-Khi khởi động một Compose project, có hai câu hỏi hoàn toàn khác nhau:
+When bringing up a Compose project, there are two completely separate questions:
 
-1. **Khi nào được khởi động service phụ thuộc?** Ví dụ, chỉ tạo/chạy `api` khi `db` đã healthy.
-2. **Chuyện gì xảy ra nếu dependency hỏng sau đó?** Ví dụ, `db` mất kết nối trong 20 giây, quay lại với IP mới hoặc healthcheck bắt đầu thất bại.
+1. **When may a dependent service start?** For example, create/run `api` only after `db` is healthy.
+2. **What happens if the dependency fails later?** For example, `db` loses connectivity for 20 seconds, comes back with a new IP, or starts failing its healthcheck.
 
-`depends_on` chủ yếu giải quyết **câu hỏi thứ nhất** trong những thao tác do Compose điều phối. Đối với câu hỏi thứ hai, ứng dụng và hệ thống vận hành cần cơ chế khác.
+`depends_on` primarily answers **the first question** during Compose-orchestrated operations. For the second question, the application and operational tooling need different mechanisms.
 
 ```text
-TRONG GIAI ĐOẠN STARTUP                     KHI HỆ THỐNG ĐÃ CHẠY
+DURING STARTUP PHASE                     ONCE THE SYSTEM IS RUNNING
 
  db: created                              db healthy ───► db unhealthy
         │                                       │              │
  db: started                                    │              │
-        │                                       │          api vẫn có thể
- db: healthy ── depends_on gate ──► api start   │          đang chạy
+        │                                       │          api can still
+ db: healthy ── depends_on gate ──► api start   │          be running
                                                         │
                                                 app retry / reconnect
                                                 alert / recovery / failover
 ```
 
-| Cơ chế | Đảm nhiệm | Không tự bảo đảm |
+| Mechanism | Responsibility | Does Not Guarantee |
 | --- | --- | --- |
-| `depends_on: [db]` | Ràng buộc startup/shutdown theo quan hệ; dạng ngắn tương ứng điều kiện `service_started` | DB đã sẵn sàng nhận truy vấn, chưa kể sự cố về sau. |
-| `depends_on.db.condition: service_healthy` | Đợi `db` có healthcheck và đạt trạng thái healthy trước khi start dependent trong thao tác được điều phối | Tự giám sát liên tục để restart `api` mỗi lần `db` unhealthy. |
-| `depends_on.migration.condition: service_completed_successfully` | Chờ job hoàn thành thành công trước khi khởi động service phía sau | Job sẽ được chạy lại mỗi lần cơ sở dữ liệu hỏng hoặc schema thay đổi. |
-| `healthcheck` | Cung cấp tín hiệu trạng thái health của container dựa trên một phép thử được định nghĩa | Tự sửa ứng dụng, đảm bảo mọi API/transaction hoạt động hoặc tự động restart container unhealthy theo mặc định. |
-| `restart: unless-stopped` ở cấp service | Yêu cầu Docker Engine restart container theo policy khi tiến trình/container dừng trong các tình huống áp dụng | Sửa lỗi mạng khi tiến trình vẫn chạy hoặc luôn tái khởi động các client bị ảnh hưởng. |
-| Retry/reconnect trong ứng dụng | Cho phép phục hồi khi dependency mất kết nối tạm thời | Loại bỏ mọi lỗi, bảo đảm vô hạn request đều thành công. |
-| Giám sát/alerting, backup, failover | Phát hiện và xử lý sự cố lâu dài ngoài một lần startup | Được Compose cung cấp tự động chỉ nhờ `depends_on`. |
+| `depends_on: [db]` | Enforces startup/shutdown ordering by relationship; short syntax corresponds to `service_started` | That DB is ready for queries, let alone resilient to later failures. |
+| `depends_on.db.condition: service_healthy` | Waits for `db` to have a healthcheck and reach healthy before starting dependents during orchestrated actions | Continuous monitoring to restart `api` whenever `db` turns unhealthy. |
+| `depends_on.migration.condition: service_completed_successfully` | Waits for job to complete successfully before starting downstream services | That the job will re-run whenever the database breaks or schema drifts. |
+| `healthcheck` | Supplies container health status based on a defined probe | Fixing the app, proving all APIs/transactions work, or auto-restarting unhealthy containers by default. |
+| Service-level `restart: unless-stopped` | Tells Docker Engine to restart the container per policy when its process/container exits under applicable cases | Fixing network errors while the process keeps running or always restarting affected clients. |
+| Application retry/reconnect | Enables recovery when dependencies drop temporarily | Eliminating all errors or guaranteeing infinite requests succeed. |
+| Monitoring/alerting, backups, failover | Detects and handles long-lived outages beyond a single startup | Provided automatically by Compose via `depends_on` alone. |
 
-**Kết luận trọng tâm:** `depends_on` là *cơ chế điều phối điều kiện ban đầu*, không phải một SLA, load balancer, circuit breaker hay bộ điều phối tự phục hồi liên tục.
+**Core takeaway:** `depends_on` is an *initial condition orchestration mechanism*, not an SLA, load balancer, circuit breaker, or continuous self-healing controller.
 
-## 2. Ba điều kiện `depends_on` và giới hạn của từng điều kiện
+## 2. Three `depends_on` Conditions and Each One's Limits
 
-### 2.1. `service_started`: đã start không có nghĩa sẵn sàng
+### 2.1. `service_started`: Started Does Not Mean Ready
 
 ```yaml
 services:
@@ -59,18 +59,18 @@ services:
       POSTGRES_PASSWORD: "local-demo-only"
 ```
 
-Đây là dạng dài của ràng buộc khởi động cơ bản. `db` được start trước `api`, nhưng lần khởi động đầu của PostgreSQL có thể vẫn đang khởi tạo cluster và chưa lắng nghe cổng kết nối. Một ứng dụng thử DB ngay một lần rồi thoát có thể fail, **dù thứ tự Compose hoàn toàn đúng**.
+This is the long form of the basic startup constraint. `db` starts before `api`, yet on PostgreSQL's initial boot it may still be initializing its cluster and not listening on its port yet. An app that tries the DB once and exits can fail, **even though Compose ordering was completely accurate**.
 
-Dạng ngắn:
+Short syntax:
 
 ```yaml
 depends_on:
   - db
 ```
 
-cũng không tự đợi database healthy. Chọn dạng ngắn khi dependent chỉ cần container kia đã được start, hoặc khi ứng dụng đủ khả năng chờ/retry mà không yêu cầu điều kiện health ban đầu.
+likewise does not wait for the database to become healthy. Choose short syntax when the dependent only needs the other container started, or when the application can wait/retry on its own without an initial health condition.
 
-### 2.2. `service_healthy`: chờ một tín hiệu, không phải bảo đảm vĩnh viễn
+### 2.2. `service_healthy`: Waits on One Signal, Not an Eternal Promise
 
 ```yaml
 services:
@@ -93,18 +93,18 @@ services:
       start_period: 10s
 ```
 
-Compose đợi `db` được Docker đánh giá healthy **khi thực hiện thao tác khởi tạo service phụ thuộc**. Điều này cải thiện khả năng startup so với chỉ `service_started`. Nhưng vẫn có giới hạn:
+Compose waits for Docker to evaluate `db` as healthy **when performing dependent service startup**. This improves startup reliability over `service_started` alone, yet still has limits:
 
-- `pg_isready` chủ yếu kiểm tra PostgreSQL có chấp nhận kết nối hay chưa; nó không bảo đảm tài khoản `api` có quyền, mật khẩu đúng, schema đã migrate hay mọi truy vấn đều thành công.
-- DB có thể healthy đúng lúc Compose kiểm tra, rồi lỗi ngay khi API thực hiện request đầu tiên: đây là **race condition / time-of-check versus time-of-use**.
-- Nếu DB chuyển sang unhealthy sau khi API start, Compose không tự động áp dụng lại quy tắc `depends_on` như một vòng giám sát liên tục.
-- Một dependency có thể healthy tại localhost trong container nhưng bị caller chặn bởi network, sai hostname/port, TLS hoặc secrets; healthcheck local chưa chứng minh **đường kết nối từ API tới DB** hoạt động.
+- `pg_isready` primarily checks whether PostgreSQL accepts connections; it does not guarantee the `api` account has privileges, the password is right, schemas migrated, or all queries succeed.
+- The DB can be healthy when Compose checks it, and fail right as the API makes its first request: a **race condition / time-of-check versus time-of-use**.
+- If the DB turns unhealthy after the API starts, Compose does not re-evaluate `depends_on` as a continuous monitoring loop.
+- A dependency can be healthy on localhost inside its container while blocked from callers by networks, wrong hostnames/ports, TLS, or secrets; a local healthcheck does not prove **the API-to-DB connection path** works.
 
-Không dùng `condition: service_healthy` cho service không khai báo healthcheck phù hợp rồi trông chờ Compose tự đoán readiness. Kiểm tra kết quả thực tế qua `docker compose ps` và logs của dependency.
+Never use `condition: service_healthy` on a service without an appropriate healthcheck expecting Compose to guess readiness. Verify real outcomes with `docker compose ps` and dependency logs.
 
-### 2.3. `service_completed_successfully`: chờ one-shot job, không giữ dịch vụ luôn khỏe
+### 2.3. `service_completed_successfully`: Waits on a One-Shot Job, Does Not Keep Services Healthy
 
-Một job migration chạy xong rồi exit `0` có thể là điều kiện để `api` start:
+A migration job that finishes and exits `0` can serve as a startup condition for `api`:
 
 ```yaml
 services:
@@ -121,42 +121,42 @@ services:
     restart: "no"
 ```
 
-Compose đợi job `migrate` hoàn thành thành công trong lần điều phối liên quan. Khi schema bị thay đổi bởi thao tác khác sau đó, `depends_on` **không tự biến job này thành một bộ giám sát schema liên tục**. Cần quản lý version và chạy migration theo pipeline có kiểm soát.
+Compose waits for `migrate` to complete successfully during the relevant orchestration run. If the schema is altered later by another action, `depends_on` **does not turn this job into a continuous schema watcher**. Manage versions and run migrations through a controlled pipeline.
 
-`service_completed_successfully` không phù hợp để chờ một server chạy vô hạn; một process server bình thường không bao giờ exit `0` trong lúc nó đang cung cấp dịch vụ. Hãy phân biệt **job hữu hạn** với **service sống lâu**.
+`service_completed_successfully` is unsuitable for waiting on a continuously running server; a normal server process never exits `0` while serving. Distinguish **finite jobs** from **long-running services**.
 
-## 3. Trạng thái container, healthcheck và hành vi ứng dụng khác nhau
+## 3. Container Status, Healthchecks, and Application Behavior Differ
 
-Một container có thể `running` mà ứng dụng chưa ready hoặc không xử lý được một loại request cụ thể. Ngược lại, một phép thử healthcheck quá nghiêm có thể đánh dấu `unhealthy` trong lúc một phần dịch vụ vẫn trả lời được.
+A container can be `running` while the app is not ready or cannot handle a specific request type. Conversely, an overly strict healthcheck can mark a container `unhealthy` while parts of the service still respond.
 
-| Trạng thái/quan sát | Kết luận hợp lệ | Điều chưa thể kết luận |
+| State / Observation | Valid Conclusion | What Cannot Be Concluded Yet |
 | --- | --- | --- |
-| Container `running` | PID 1 chưa thoát, container đang chạy | HTTP, DB, queue hoặc mọi dependency đã sẵn sàng. |
-| Healthcheck `starting` | Docker chưa kết luận healthy/unhealthy theo cấu hình probe | Chắc chắn sẽ khỏe sau một khoảng cố định. |
-| Healthcheck `healthy` | Những lần probe gần đây đáp ứng điều kiện của healthcheck | Toàn bộ thao tác nghiệp vụ, quyền và network caller đều đúng. |
-| Healthcheck `unhealthy` | Probe liên tiếp thất bại theo ngưỡng cấu hình | Tiến trình chính chắc chắn đã chết hay mọi endpoint đều không truy cập được. |
-| `docker compose up -d` trả mã `0` | Lệnh triển khai đã hoàn tất theo ngữ nghĩa CLI và tùy chọn đang dùng | Hệ thống sẽ luôn phục vụ request sau đó. |
-| Smoke test API thành công một lần | Đường đi được thử đã hoạt động ở thời điểm đó | Không có downtime trong tương lai. |
+| Container `running` | PID 1 has not exited; container is running | HTTP, DB, queues, or all dependencies are ready. |
+| Healthcheck `starting` | Docker has not reached healthy/unhealthy verdict per probe config | Guaranteed to turn healthy after a fixed time. |
+| Healthcheck `healthy` | Recent probes satisfied the healthcheck condition | All business operations, permissions, and caller networking work. |
+| Healthcheck `unhealthy` | Consecutive probes failed per configured threshold | Main process is dead or every endpoint is unreachable. |
+| `docker compose up -d` returns `0` | Deployment command completed per CLI semantics and chosen flags | System will keep serving future requests forever. |
+| API smoke test passes once | Tested path worked at that point in time | Zero future downtime. |
 
-### Healthcheck phải đo đúng thứ cần biết
+### Healthchecks Must Measure What You Need to Know
 
-Ví dụ, database có thể vượt probe `pg_isready` nhưng bảng nghiệp vụ chưa được tạo. Một API có thể trả `200` tại `/health` dù connection pool DB đang cạn. Cũng có hệ thống chủ động coi API **degraded nhưng còn phục vụ được** là healthy ở một mức, trong khi endpoint readiness nghiêm ngặt hơn.
+For example, a database may pass `pg_isready` while business tables do not exist yet. An API may return `200` on `/health` even when its DB connection pool is exhausted. Some systems deliberately treat an API as **degraded yet servable** at one level while enforcing stricter readiness probes separately.
 
-Thiết kế healthcheck cần trả lời cụ thể:
+Healthcheck design should answer specifically:
 
-1. **Mục tiêu**: kiểm tra process sống (liveness), sẵn sàng nhận request (readiness) hay một luồng nghiệp vụ quan trọng?
-2. **Phạm vi**: probe kiểm tra localhost hay thực sự kiểm tra từ network caller?
-3. **Tần suất và timeout**: `interval`, `timeout`, `retries`, `start_period` có phù hợp thời gian khởi động và độ trễ bình thường không?
-4. **Mức tác động**: probe có phải request an toàn, nhẹ và không gây ghi dữ liệu? Một healthcheck nặng có thể làm hệ thống tệ hơn khi quá tải.
-5. **Tính độc lập**: probe của API có bắt DB/worker phải healthy mọi lúc và vô tình tạo vòng chờ readiness không?
+1. **Purpose:** checking process liveness, request readiness, or a critical business workflow?
+2. **Scope:** does the probe check localhost or actually test from the caller network?
+3. **Frequency and timeouts:** do `interval`, `timeout`, `retries`, and `start_period` match startup duration and normal latency?
+4. **Impact:** is the probe safe, lightweight, and read-only? Heavy healthchecks can worsen overload incidents.
+5. **Independence:** does the API's probe require DB/worker to be healthy at all times, accidentally creating a readiness cycle?
 
-Healthcheck chỉ cung cấp tín hiệu để con người/công cụ điều phối sử dụng. **Docker Engine không mặc định restart container chỉ vì nó có trạng thái `unhealthy`.** Container có thể tiếp tục chạy, xử lý một số request hoặc liên tục trả lỗi cho tới khi có cơ chế phục hồi khác.
+Healthchecks only emit a signal for humans or orchestrators. **Docker Engine does not restart containers by default simply because they enter `unhealthy` state.** A container can keep running, serve partial traffic, or continuously return errors until another recovery mechanism acts.
 
-## 4. Đừng nhầm ba kiểu “restart”
+## 4. Do Not Confuse Three Kinds of "Restart"
 
-Từ `restart` xuất hiện ở nhiều nơi nhưng có ngữ nghĩa khác:
+The word `restart` appears in multiple places with different semantics:
 
-### 4.1. `services.api.restart`: chính sách restart do Engine áp dụng
+### 4.1. `services.api.restart`: Engine-Enforced Container Restart Policy
 
 ```yaml
 services:
@@ -166,9 +166,9 @@ services:
     restart: unless-stopped
 ```
 
-`restart: unless-stopped` là policy dành cho container: khi tiến trình thoát và thỏa điều kiện policy, Docker Engine có thể khởi động lại container. Nhưng nếu API vẫn chạy trong một vòng lặp và mọi request DB đều lỗi, policy không tự sửa connection pool hay ép restart chỉ vì DB unhealthy.
+`restart: unless-stopped` is a container policy: when the process exits and policy conditions hold, Docker Engine may restart the container. Yet if the API keeps running in a loop while every DB request fails, the policy does not fix the connection pool or force a restart just because the DB is unhealthy.
 
-### 4.2. `depends_on.db.restart: true`: phụ thuộc được cập nhật do Compose điều phối
+### 4.2. `depends_on.db.restart: true`: Compose-Orchestrated Dependency Updates
 
 ```yaml
 services:
@@ -191,35 +191,35 @@ services:
       retries: 8
 ```
 
-Ở Compose V2 hỗ trợ tính năng, `depends_on.db.restart: true` có thể khiến Compose restart `api` sau một thao tác **cập nhật/restart dependency có chủ đích do Compose điều phối**. Đây không phải chính sách restart của Docker Engine và **không áp dụng cho các lần Docker Engine tự restart DB do crash**.
+In Compose V2 versions supporting it, `depends_on.db.restart: true` can make Compose restart `api` after an **intentional Compose-orchestrated dependency update or restart**. This is not a Docker Engine restart policy and **does not apply when Docker Engine auto-restarts DB after a crash**.
 
-Ngay cả khi API được restart nhờ thao tác Compose tường minh, điều đó cũng **không chứng minh** API đã khôi phục mọi request hoặc dữ liệu. Cần probe, logs và smoke test thực tế. Khả năng hỗ trợ và chi tiết hành vi nên được xác minh theo phiên bản `docker compose version` đang sử dụng.
+Even when API restarts from an explicit Compose operation, that **does not prove** API has recovered all requests or data. Verify with probes, logs, and smoke tests. Verify feature support and exact behavior against your `docker compose version`.
 
-### 4.3. `docker compose restart api`: restart chính container API
+### 4.3. `docker compose restart api`: Restarting the API Container Itself
 
-`docker compose restart api` dừng rồi khởi động lại container hiện tại. Nó không tự đọc lại mọi thay đổi `environment`, mounts, networks hoặc image trong YAML để thay config container. Nếu sửa cấu hình Compose và cần áp dụng, dùng `docker compose up -d api` để Compose xác định có recreate hay không; `--force-recreate` nếu cần tạo mới một cách tường minh.
+`docker compose restart api` stops and starts the existing container again. It does not automatically re-read changes to `environment`, mounts, networks, or images in YAML to update the container's configuration. When editing Compose configuration and applying changes, run `docker compose up -d api` so Compose evaluates recreation, or `--force-recreate` when explicitly forcing a new container.
 
-| Tình huống | Kỳ vọng từ `depends_on` | Cần làm thêm |
+| Scenario | What to Expect from `depends_on` | What Else Is Needed |
 | --- | --- | --- |
-| Lần đầu `up`, DB chưa healthy | API có `condition: service_healthy` được chờ trong thao tác Compose | Healthcheck DB phải thực sự kiểm tra readiness. |
-| DB mất mạng sau khi API đã chạy | Không có cơ chế tái thực thi toàn bộ điều kiện dependency liên tục | Retry/reconnect, timeout, alert và phục hồi DB. |
-| DB `unhealthy` nhưng process còn chạy | Không tự restart API hay DB theo mặc định chỉ vì health status | Điều tra probe, logs, saturation và tác động nghiệp vụ. |
-| Engine tự restart DB do crash | `depends_on.restart: true` không tự bảo đảm restart API | Client chịu lỗi ngắn hạn và kết nối lại. |
-| Người vận hành thay image/config DB qua Compose | Có thể có restart dependent theo `depends_on.restart: true` nếu hỗ trợ và áp dụng | Xác minh hành vi với phiên bản CLI, kiểm tra API sau triển khai. |
-| API environment thay đổi trên host | `depends_on` không đưa biến mới vào container cũ | Recreate API sau khi xem `config`. |
+| First `up`, DB not healthy yet | API with `condition: service_healthy` waits during Compose operation | DB healthcheck must genuinely test readiness. |
+| DB loses network after API started | No continuous re-execution of all dependency conditions | Retry/reconnect, timeouts, alerts, and DB recovery. |
+| DB `unhealthy` while process keeps running | Neither API nor DB auto-restarts by default solely from health status | Investigate probe, logs, saturation, and business impact. |
+| Engine auto-restarts DB after crash | `depends_on.restart: true` does not guarantee API restarts | Client tolerates short faults and reconnects. |
+| Operator updates DB image/config via Compose | Dependent may restart per `depends_on.restart: true` if supported and applicable | Verify CLI version behavior; test API post-deploy. |
+| API environment changes on host | `depends_on` does not inject new variables into existing containers | Recreate API after reviewing `config`. |
 
-## 5. Phòng lab: backend unhealthy không đồng nghĩa client bị dừng
+## 5. Lab: Unhealthy Backend Does Not Automatically Stop Client
 
-Lab này minh họa rõ hai sự kiện **sau startup**:
+This lab cleanly demonstrates two **post-startup** events:
 
-- Tệp dấu hiệu readiness bị xóa khiến `backend` chuyển sang `unhealthy`, **trong khi HTTP server vẫn trả `200`**. Client vẫn có thể hoạt động.
-- Container backend bị dừng thật khiến client gặp lỗi kết nối. Khi backend khởi động lại, client có retry nên tự phục hồi, **không cần `depends_on` liên tục kiểm tra để restart client**.
+- Deleting a readiness marker file causes `backend` to turn `unhealthy` **while its HTTP server continues returning `200`**. The client keeps working.
+- Actually stopping the backend container causes the client to hit connection errors. Once the backend starts back up, the retrying client self-recovers **without `depends_on` continuously watching or restarting the client**.
 
-Bài lab chỉ dùng image `python:3.12-alpine`, Python standard library, hai service Compose và default network. Không publish port, không yêu cầu Dockerfile, registry riêng, secret hay volume. Có thể cần pull image lần đầu; cần Docker Engine/Desktop và Docker Compose V2 hỗ trợ `depends_on.condition: service_healthy`.
+The lab uses only `python:3.12-alpine`, Python's standard library, two Compose services, and the default network. No published ports, custom Dockerfiles, private registries, secrets, or volumes are needed. First-time image pull may be required; needs Docker Engine/Desktop and Docker Compose V2 supporting `depends_on.condition: service_healthy`.
 
-### Bước 1 — Tạo tệp `compose.yaml`
+### Step 1 — Create `compose.yaml`
 
-Trong thư mục thực hành riêng, tạo đúng một tệp `compose.yaml`:
+In a dedicated practice directory, create a single `compose.yaml` file:
 
 ```yaml
 services:
@@ -268,18 +268,18 @@ services:
             time.sleep(2)
 ```
 
-Ý nghĩa:
+Meaning:
 
-1. `backend` đợi vài giây rồi tạo `/tmp/ready.flag` và khởi động Python HTTP server trên `0.0.0.0:8000`.
-2. Healthcheck backend kiểm tra **cả tệp dấu hiệu** và **một request HTTP từ localhost trong backend**. Xóa dấu hiệu sẽ làm healthcheck fail ngay cả khi HTTP vẫn trả lời.
-3. `client` đợi backend healthy ở lần `up` ban đầu, sau đó gọi `http://backend:8000/` theo tên service và **cổng nội bộ**.
-4. `client` có vòng lặp với timeout và xử lý lỗi. Nó **không exit khi một request lỗi**; ở lần thử tiếp theo, kết nối được mở lại.
-5. Không dùng `depends_on.backend.restart: true` trong lab để quan sát rõ rằng thao tác dừng/start backend không tự thay container client.
-6. Không khai báo `ports` vì hai container trao đổi trên default network, không phải từ host. Không khai báo named volume vì `/tmp/ready.flag` là dữ liệu thử nghiệm tạm.
+1. `backend` waits a few seconds, creates `/tmp/ready.flag`, and starts Python's HTTP server on `0.0.0.0:8000`.
+2. Backend's healthcheck verifies **both the marker file** and **an HTTP request to localhost inside backend**. Deleting the marker fails the healthcheck even while HTTP keeps answering.
+3. `client` waits for backend healthy during initial `up`, then calls `http://backend:8000/` via service name and **internal port**.
+4. `client` runs a loop with timeouts and error handling. It **does not exit when a request fails**; on the next iteration, a new connection is opened.
+5. `depends_on.backend.restart: true` is omitted in the lab to clearly observe that stopping/starting backend does not replace the client container.
+6. No `ports` are declared because the two containers talk on the default network, not from the host. No named volume is declared because `/tmp/ready.flag` is temporary test data.
 
-Lệnh `python -u` khiến log được flush liên tục để dễ quan sát. Trong dự án thật, log cần gắn request ID/correlation ID và giới hạn thông tin nhạy cảm; lab không có secrets.
+`python -u` flushes logs continuously for easier observation. In real projects, logs should carry request/correlation IDs and avoid sensitive data; the lab uses no secrets.
 
-### Bước 2 — Kiểm tra cấu hình và dựng stack
+### Step 2 — Validate Config and Bring Up the Stack
 
 ```bash
 docker context show
@@ -290,32 +290,32 @@ docker compose -p depends-runtime-lab -f compose.yaml up -d
 docker compose -p depends-runtime-lab -f compose.yaml ps -a
 ```
 
-Kỳ vọng lúc đầu backend khởi động sau bước `sleep` và đạt healthy; Compose đợi điều kiện trước khi start client. Dùng:
+Initially backend boots after its `sleep` and becomes healthy; Compose waits for the condition before starting client. Run:
 
 ```bash
 docker compose -p depends-runtime-lab -f compose.yaml logs --tail=25 backend client
 docker compose -p depends-runtime-lab -f compose.yaml ps -q client
 ```
 
-Ghi lại **container ID của client**. Log client sẽ xuất hiện những dòng giống:
+Record the **client container ID**. Client logs show lines like:
 
 ```text
 2026-...+00:00 OK HTTP 200
 2026-...+00:00 OK HTTP 200
 ```
 
-Timestamp chỉ minh họa, không phải kết quả chính xác về thời điểm. Nếu client chưa chạy, kiểm tra trạng thái/healthcheck của backend và logs; không sửa `depends_on` thành dạng ngắn chỉ để vượt một healthcheck đang lỗi.
+Timestamps are illustrative, not exact timing values. If client has not started yet, check backend's status/healthcheck and logs; never downgrade `depends_on` to short syntax just to bypass a failing healthcheck.
 
-### Bước 3 — Ép healthcheck thất bại nhưng giữ HTTP còn chạy
+### Step 3 — Force Healthcheck Failure While Keeping HTTP Alive
 
-Khi backend đã healthy, **xóa chỉ tệp marker trong container lab**:
+Once backend is healthy, **delete only the marker file inside the lab container**:
 
 ```bash
 docker compose -p depends-runtime-lab -f compose.yaml exec -T backend \
   sh -c 'rm -f /tmp/ready.flag'
 ```
 
-Sau đủ các chu kỳ probe để trạng thái được cập nhật, xem:
+After enough probe intervals for the status to update, inspect:
 
 ```bash
 docker compose -p depends-runtime-lab -f compose.yaml ps
@@ -325,15 +325,15 @@ docker compose -p depends-runtime-lab -f compose.yaml exec -T client \
   python -c "import urllib.request; print(urllib.request.urlopen('http://backend:8000/', timeout=2).status)"
 ```
 
-Kết quả chủ đạo:
+Key observations:
 
-- `backend` có thể chuyển sang `unhealthy` **theo định nghĩa healthcheck** vì `/tmp/ready.flag` đã mất.
-- `client` vẫn `running` và tiếp tục nhận `HTTP 200` từ backend, vì Python server không bị dừng. Container ID của client không đổi.
-- `depends_on.condition: service_healthy` **không tự đóng băng client đang chạy** khi healthcheck backend đổi trạng thái.
+- `backend` transitions to `unhealthy` **per the healthcheck definition** because `/tmp/ready.flag` is gone.
+- `client` stays `running` and keeps receiving `HTTP 200` from backend because the Python server was never stopped. Client's container ID does not change.
+- `depends_on.condition: service_healthy` **does not freeze a running client** when the backend's healthcheck status changes.
 
-Đây là ví dụ cố ý tạo sự khác biệt giữa **health signal** và **khả năng phục vụ request cụ thể**. Trong sản phẩm thật, healthcheck phải mô tả mức readiness phù hợp với hợp đồng dịch vụ; không dùng marker vô nghĩa làm healthcheck production.
+This intentionally highlights the gap between a **health signal** and **ability to serve specific requests**. In real products, healthchecks must express readiness matching the service contract; never use meaningless marker files as production healthchecks.
 
-Khôi phục dấu hiệu cho lần thử tiếp:
+Restore the marker for the next step:
 
 ```bash
 docker compose -p depends-runtime-lab -f compose.yaml exec -T backend \
@@ -342,9 +342,9 @@ docker compose -p depends-runtime-lab -f compose.yaml exec -T backend \
 docker compose -p depends-runtime-lab -f compose.yaml ps
 ```
 
-Sau các lần probe thành công, backend sẽ trở lại healthy. Compose không cần recreate client chỉ vì trạng thái health có thay đổi.
+After passing probes, backend turns healthy again. Compose does not need to recreate client just because health status changed.
 
-### Bước 4 — Dừng backend thật: client phải tự đối mặt lỗi mạng
+### Step 4 — Actually Stop Backend: Client Must Face Network Errors Itself
 
 ```bash
 docker compose -p depends-runtime-lab -f compose.yaml stop backend
@@ -353,11 +353,11 @@ docker compose -p depends-runtime-lab -f compose.yaml logs --tail=25 client
 docker compose -p depends-runtime-lab -f compose.yaml ps -q client
 ```
 
-Khi backend bị stop, các lần gọi mới từ client thường tạo dòng `ERROR` — loại lỗi cụ thể có thể là DNS lookup failure, connection refused hoặc timeout tùy thời điểm và môi trường. **Đừng yêu cầu một thông báo lỗi duy nhất**: điều quan trọng là request tới backend không thành công, trong khi container client **vẫn running** và ID giữ nguyên.
+When backend is stopped, new client attempts produce `ERROR` lines—the exact error may be DNS lookup failure, connection refused, or timeout depending on timing and environment. **Do not insist on one specific error string**: what matters is that requests to backend fail while the client container **stays running** with the same ID.
 
-Ở bước này, `depends_on` không restart backend, không tự chọn một backend mới và không khởi động lại client. Vòng lặp Python của client mới là thứ **giữ tiến trình chạy và thử lại** thay vì thoát ở lỗi đầu tiên.
+At this point, `depends_on` does not restart backend, pick another backend, or restart client. The client's Python loop is what **keeps the process alive and retrying** instead of crashing on the first error.
 
-### Bước 5 — Khởi động lại backend, quan sát client phục hồi
+### Step 5 — Start Backend Again and Watch Client Recover
 
 ```bash
 docker compose -p depends-runtime-lab -f compose.yaml start backend
@@ -366,96 +366,96 @@ docker compose -p depends-runtime-lab -f compose.yaml logs --tail=35 client
 docker compose -p depends-runtime-lab -f compose.yaml ps -q client
 ```
 
-Khi backend hoạt động lại và HTTP server lắng nghe, những lần thử mới của client sẽ chuyển từ `ERROR` trở lại `OK HTTP 200`. Lệnh `start backend` **không tạo container backend mới** theo nghĩa recreate; nó khởi động container đã tồn tại. Client cũng không cần bị restart để hồi phục do mã thử nghiệm chủ động mở request mới và xử lý lỗi.
+Once backend runs again and the HTTP server listens, new client attempts shift from `ERROR` back to `OK HTTP 200`. `start backend` **does not recreate** a brand-new backend container; it starts the existing container. Client recovers without restarting either because the test code actively opens fresh requests and handles errors.
 
-So sánh ID client đã ghi trước/sau dừng và khởi động lại backend. Nếu ID thay đổi, hãy xem có thao tác khác (ví dụ `up --force-recreate` hoặc policy của runtime) đã tác động ngoài quy trình lab hay không.
+Compare the client ID recorded before and after stopping and restarting backend. If the ID changed, check whether another operation (such as `up --force-recreate` or runtime policy) acted outside the lab procedure.
 
-### Bước 6 — Dọn môi trường
+### Step 6 — Clean Up the Environment
 
 ```bash
 docker compose -p depends-runtime-lab -f compose.yaml down
 ```
 
-Lab không dùng named volume nên không có dữ liệu cần giữ trong Docker volume. Trong stack thật, không dùng `down --volumes` hoặc xóa database chỉ để chữa lỗi readiness; cần sao lưu và xác nhận tác động trước các lệnh xóa dữ liệu.
+The lab uses no named volumes, so no Docker volume data needs preserving. In real stacks, never run `down --volumes` or delete databases just to fix readiness bugs; back up and confirm impact before running destructive commands.
 
-## 6. Khi nào startup dependency vẫn cần thiết?
+## 6. When Are Startup Dependencies Still Needed?
 
-Không nên hiểu giới hạn của `depends_on` là “bỏ hết `depends_on`”. Nó có giá trị rõ ràng khi ta cần **trật tự khởi động có điều kiện**:
+Do not misinterpret the limits of `depends_on` as "drop `depends_on` altogether." It provides clear value when **conditional startup ordering** is needed:
 
-| Tình huống | Cấu hình phù hợp | Vì sao vẫn cần cơ chế khác? |
+| Situation | Appropriate Configuration | Why Another Mechanism Is Still Needed |
 | --- | --- | --- |
-| API cần DB chấp nhận kết nối lần đầu | `condition: service_healthy` với healthcheck DB đúng | Sau startup, DB vẫn có thể mất mạng; cần retry/reconnect. |
-| Worker cần broker đã ready | `condition: service_healthy`, nếu broker có healthcheck hợp lý | Queue có thể mất leader hoặc kết nối bị cắt sau đó. |
-| API chỉ dùng schema sau migration | `service_completed_successfully` cho job migration | Migration cần versioning/idempotency, và schema có thể bị thay đổi độc lập. |
-| Web frontend có thể phục vụ asset ngay cả khi API chậm | Có thể không cần chặn web vào API; thiết kế degraded UI | Browser cần xử lý lỗi API, timeout/retry phù hợp. |
-| Sidecar chỉ cần service chính đã start | `service_started` nếu đúng yêu cầu | Sidecar phải chịu được service chính restart. |
-| Công cụ debug tùy chọn | Cân nhắc profiles/`required: false` nếu CLI hỗ trợ | Phụ thuộc không bắt buộc không phải một bảo đảm availability. |
+| API needs DB accepting connections initially | `condition: service_healthy` with accurate DB healthcheck | After startup, DB can still drop off network; needs retries/reconnects. |
+| Worker needs broker ready | `condition: service_healthy` if broker has a sensible healthcheck | Queue can lose leader or drop connections later. |
+| API requires migrated schema | `service_completed_successfully` on migration job | Migrations need versioning/idempotency, and schema can change independently. |
+| Web frontend can serve assets even if API is slow | May not need to block web on API; design degraded UI | Browser needs API error handling and proper timeouts/retries. |
+| Sidecar only needs main service started | `service_started` if matching requirements | Sidecar must tolerate main service restarts. |
+| Optional debug utility | Consider profiles/`required: false` if CLI supports it | Optional dependencies are not availability guarantees. |
 
-Lỗi phổ biến là lạm dụng `depends_on` để khai báo **tất cả quan hệ gọi nhau**. Hai service có thể cần liên lạc hai chiều ở runtime nhưng không cần chờ nhau healthy trước khi start. Ép chúng chờ lẫn nhau có thể tạo vòng phụ thuộc hoặc vòng chờ readiness.
+A common mistake is abusing `depends_on` to declare **every mutual call relationship**. Two services may communicate bidirectionally at runtime without needing to wait for each other to be healthy before starting. Forcing them to wait on each other creates dependency cycles or readiness deadlocks.
 
-### Tránh healthcheck phụ thuộc chéo tạo deadlock
+### Avoiding Cross-Dependency Healthcheck Deadlocks
 
 ```text
-api healthcheck chỉ pass khi gọi được worker
-worker chỉ được start khi api healthy
+api healthcheck only passes if it reaches worker
+worker only starts when api is healthy
                │
                ▼
-       Cả hai chờ nhau, không service nào tiến lên
+       Both wait on each other; neither progresses
 ```
 
-Giải pháp thường là giữ healthcheck đo khả năng cốt lõi của **chính service**, cho service start với mức chức năng phù hợp, rồi retry đối tác còn thiếu. Nếu một dependency thực sự bắt buộc để phục vụ request, tách rõ startup gate cho dependency đó và giữ ứng dụng có khả năng hồi phục sau khi gate đã qua.
+The solution is usually keeping healthchecks focused on **the service's own core capability**, letting services start at an appropriate functional level, and retrying missing peers. If a dependency is genuinely mandatory to serve requests, define a clean startup gate for that dependency while keeping the application resilient once past the gate.
 
-## 7. Thiết kế client chịu lỗi dependency sau startup
+## 7. Designing Clients That Tolerate Post-Startup Dependency Failures
 
-Trong sản phẩm thật, một client kết nối DB/API/broker phải có kế hoạch rõ ràng cho mất kết nối tạm thời; lab ở trên chỉ minh họa mức tối thiểu.
+In real products, a client connecting to a DB/API/broker must have a clear plan for temporary disconnections; the lab above shows only the bare minimum.
 
-### 7.1. Timeout tường minh, retry có giới hạn
+### 7.1. Explicit Timeouts and Bounded Retries
 
-Một request có thể treo quá lâu nếu không đặt timeout; ngược lại, retry vô hạn có thể khiến API giữ request tới khi caller bỏ cuộc. Chọn **connect timeout**, **read/operation timeout** và tổng ngân sách retry theo yêu cầu của nghiệp vụ.
+A request can hang indefinitely without timeouts; conversely, infinite retries can pin API threads until callers give up. Choose **connect timeouts**, **read/operation timeouts**, and total retry budgets matching business requirements.
 
 ```text
-Request tới dependency
-  ├─ Thành công → trả kết quả
-  └─ Lỗi
-      ├─ Không được retry (auth sai, validation sai, xung đột logic...) → báo lỗi
-      └─ Có thể hồi phục (timeout, mất kết nối tạm, 503...)
-          ├─ Còn ngân sách thời gian/lần thử → đợi backoff + jitter → retry
-          └─ Hết ngân sách → trả lỗi có kiểm soát, ghi metric/log
+Request to dependency
+  ├─ Success → return result
+  └─ Error
+      ├─ Non-retryable (bad auth, validation error, logic conflict...) → return error
+      └─ Recoverable (timeout, transient disconnect, 503...)
+          ├─ Time/attempt budget left → wait backoff + jitter → retry
+          └─ Budget exhausted → return controlled error, record metrics/logs
 ```
 
-Không retry mù mọi lệnh **ghi dữ liệu không idempotent**: ví dụ thanh toán hoặc tạo đơn hàng có thể đã thành công ở server nhưng response bị timeout. Retry cần idempotency key, transaction hoặc cơ chế chống xử lý trùng tùy nghiệp vụ.
+Never blindly retry **non-idempotent writes**: for example, a payment or order creation may have succeeded on the server while the response timed out. Retries require idempotency keys, transactions, or duplicate-prevention logic matching the domain.
 
-### 7.2. Reconnect, DNS và pool kết nối
+### 7.2. Reconnects, DNS, and Connection Pools
 
-Khi một container `db` hoặc `api` được recreate, IP Docker có thể thay đổi. Ứng dụng nên kết nối qua **tên service** trên network chung, ví dụ `db:5432`, không hard-code IP container. Nhưng tên DNS đúng cũng chưa đủ nếu connection pool giữ các socket đã chết. Cần cơ chế:
+When a `db` or `api` container is recreated, its Docker IP can change. Applications should connect by **service name** on the shared network, such as `db:5432`, without hardcoding container IPs. Yet valid DNS names alone are not enough if a connection pool holds dead sockets. You need:
 
-- Kiểm tra và loại bỏ connection không còn hợp lệ khỏi pool.
-- Mở kết nối mới sau lỗi và phân giải lại tên theo chính sách runtime/DNS phù hợp.
-- Giới hạn số request đồng thời, tránh tất cả replica reconnect cùng lúc khi dependency phục hồi.
-- Phân biệt lỗi tạm thời với lỗi cấu hình sai như password, certificate hoặc schema không tương thích.
+- Detecting and evicting invalid connections from the pool.
+- Opening new connections after errors and re-resolving names per runtime/DNS policy.
+- Limiting concurrent requests so all replicas do not reconnect simultaneously when a dependency recovers.
+- Separating transient faults from misconfigurations like wrong passwords, certificates, or incompatible schemas.
 
-Không lấy việc `nslookup db` thành công trong một container làm bằng chứng connection pool của tiến trình đang chạy đã có thể sử dụng DB.
+Never take `nslookup db` succeeding inside a container as proof that the running process's connection pool can currently use the DB.
 
-### 7.3. Backoff, jitter, circuit breaker và degraded mode
+### 7.3. Backoff, Jitter, Circuit Breakers, and Degraded Mode
 
-Backoff tăng dần và một lượng jitter nhỏ giúp hạn chế hiện tượng hàng trăm client cùng thử lại theo nhịp. Circuit breaker có thể tạm dừng các request tới dependency đang lỗi dồn dập để hệ thống phục hồi. Degraded mode cho phép một số chức năng tiếp tục hoạt động khi dependency không thiết yếu bị hỏng.
+Exponential backoff and small jitter prevent hundreds of clients from retrying in lockstep. Circuit breakers can pause requests to a failing dependency temporarily to let it recover. Degraded mode allows non-critical features to keep operating when non-essential dependencies fail.
 
-Những cơ chế này phải được thiết kế theo nghiệp vụ:
+These mechanisms must fit business requirements:
 
-- API đọc dữ liệu có thể trả một bản cache còn giá trị trong giới hạn đã chấp nhận.
-- Worker có thể tạm dừng lấy job mới, retry hoặc đưa job không xử lý được vào dead-letter queue.
-- Đối với giao dịch không được phép mất, cần cơ chế xác nhận, deduplication và lưu trạng thái trước khi thử lại.
-- Không dùng circuit breaker để lặng lẽ nuốt lỗi mà không có metric/alert.
+- A read API may serve still-valid cached data within acceptable staleness limits.
+- A worker may pause polling jobs, retry, or route unprocessable jobs to a dead-letter queue.
+- For transactions that must not be lost, use confirmations, deduplication, and persisted state before retrying.
+- Never let a circuit breaker silently swallow errors without metrics/alerts.
 
-Compose không tự cung cấp các chính sách này chỉ từ một cạnh `depends_on`.
+Compose does not provide any of these policies automatically from a `depends_on` edge.
 
-### 7.4. Readiness của caller cần độc lập với hành vi restart của Docker
+### 7.4. Caller Readiness Must Be Independent of Docker Restart Behavior
 
-Ứng dụng có thể trả `503 Service Unavailable` trên endpoint nghiệp vụ hoặc readiness probe khi dependency thiết yếu mất, trong khi vẫn giữ process sống để retry. Trong Docker Compose local, điều này có thể làm container được gắn nhãn unhealthy nhưng **không tự chuyển traffic như một orchestrator có load balancing/readiness routing**. Một reverse proxy hoặc hệ thống điều phối thực tế phải được cấu hình để biết trạng thái upstream và loại bỏ endpoint không phục vụ được, nếu đó là yêu cầu kiến trúc.
+An application can return `503 Service Unavailable` on business endpoints or readiness probes when an essential dependency drops while keeping the process alive to retry. In local Docker Compose, that may mark the container unhealthy yet **does not automatically shift traffic away like an orchestrator with load-balanced readiness routing**. A reverse proxy or real orchestration layer must be configured to observe upstream state and drop unservable endpoints if the architecture requires it.
 
-## 8. Đánh giá tính sẵn sàng ở nhiều lớp, không chỉ healthcheck
+## 8. Evaluating Availability Across Layers, Not Just Healthchecks
 
-Một hệ thống nhiều container cần phân biệt:
+A multi-container system must distinguish:
 
 ```text
 Docker process          Container running?
@@ -464,127 +464,127 @@ Docker process          Container running?
 Container probe         Docker healthcheck healthy?
   │
   ▼
-Service listener        Port/API trả lời?
+Service listener        Port/API responding?
   │
   ▼
-Dependency handshake    DB/broker/auth có kết nối hợp lệ?
+Dependency handshake    DB/broker/auth connection valid?
   │
   ▼
-Nghiệp vụ               Request thật có thành công?
+Business logic          Real requests succeed?
   │
   ▼
-Vận hành lâu dài        Tỷ lệ lỗi, latency, mất dữ liệu, recovery?
+Long-term operations    Error rate, latency, data loss, recovery?
 ```
 
-Nếu chỉ nhìn `docker compose ps`, bạn có thể bỏ qua một API đang trả lỗi 500 liên tục dù container running. Nếu chỉ gọi health endpoint trả 200, bạn có thể bỏ qua migration schema hoặc kết nối database thiếu quyền.
+Looking only at `docker compose ps`, you can miss an API returning continuous 500s while its container stays running. Calling a `/health` endpoint returning 200 can still miss schema migrations or missing database permissions.
 
-Một bộ quan sát tối thiểu cho stack dev/integration:
+A minimal observability set for dev/integration stacks:
 
-1. **Container state:** `docker compose ps -a` và exit code khi service dừng.
-2. **Healthcheck:** trạng thái `starting/healthy/unhealthy`, history của probe và log tương ứng.
-3. **Ứng dụng:** structured logs, request errors, kết nối database và queue.
-4. **Smoke test qua network thật:** từ container caller gọi đúng tên service và cổng container, thay vì chỉ thử localhost bên backend.
-5. **Recovery test:** dừng/restart dependency, đo xem caller có hồi phục mà không cần reset toàn bộ stack hay không.
-6. **Dữ liệu:** kiểm tra transaction, idempotency và named volume/backup nếu sự cố có thể ảnh hưởng trạng thái bền vững.
+1. **Container state:** `docker compose ps -a` and exit codes when services stop.
+2. **Healthchecks:** `starting/healthy/unhealthy` statuses, probe history, and corresponding logs.
+3. **Application:** structured logs, request errors, database and queue connections.
+4. **Smoke tests over real network:** call service names and container ports from a caller container rather than only curling localhost inside the backend.
+5. **Recovery tests:** stop/restart dependencies and verify callers recover without resetting the whole stack.
+6. **Data:** check transactions, idempotency, and named volumes/backups when outages can affect persistent state.
 
-Đối với hệ thống production, uptime/SLO cần được đo theo request thực tế và người dùng cuối, cùng với cảnh báo và quy trình on-call. Một file Compose không thể biến các thuộc tính vận hành này thành cam kết chỉ bằng khai báo startup dependencies.
+For production systems, uptime/SLOs must be measured against real requests and end users alongside alerting and on-call runbooks. A Compose file cannot turn operational properties into guarantees simply by declaring startup dependencies.
 
-## 9. Quy trình kiểm tra sau sự cố và các trường hợp dễ hiểu sai
+## 9. Post-Incident Verification Workflow and Common Misconceptions
 
-| Triệu chứng | Điều thường bị hiểu sai | Kiểm tra/hành động thích hợp |
+| Symptom | Common Misconception | Appropriate Check / Action |
 | --- | --- | --- |
-| API start sau DB healthy nhưng sau đó lỗi kết nối | “`depends_on` phải giữ DB luôn khỏe” | Kiểm tra DB logs, mạng, pool; thêm retry/reconnect trong ứng dụng. |
-| DB unhealthy, API vẫn running | “Compose hỏng vì không stop API” | Đây không phải hành vi mặc định của `depends_on`; đánh giá health và hành vi API thực tế. |
-| DB healthcheck healthy nhưng API không đăng nhập được | “Healthy nghĩa là mọi credential đúng” | Healthcheck DB có thể chỉ test listener; thử handshake bằng account/quyền của API. |
-| Engine tự restart DB, API không restart | “`depends_on.restart: true` là cascade restart tự động” | Trường này không bao gồm Engine-triggered restarts; cần reconnect. |
-| API có `restart: always` nhưng vẫn trả 500 | “Restart policy phải sửa được mọi lỗi” | Process còn sống nên policy không phát huy; chẩn đoán app và dependency. |
-| Sau `docker compose restart`, env vẫn cũ | “Restart sẽ đọc lại YAML/`.env`” | Recreate bằng `up -d` khi thay runtime config. |
-| `healthcheck` luôn fail dù endpoint nghiệp vụ trả 200 | Probe sai path, quyền, timeout hoặc tiêu chí quá chặt | Thử chính command của probe và logs, sửa tiêu chí readiness. |
-| `docker compose up -d` thành công nhưng test API fail | Startup xong chưa chứng minh end-to-end correctness | Chạy smoke test và kiểm tra logs/probes. |
-| Client dùng IP backend cũ sau recreate | DNS/service discovery và socket cache không được xử lý | Dùng service name, loại bỏ connection cũ, reconnect với timeout. |
-| Client tăng retry liên tục khiến backend quá tải | Không có backoff/jitter, quá nhiều replica reconnect cùng lúc | Giới hạn retry, concurrency, circuit breaker và observability. |
-| Chặn startup API theo worker healthy và worker chờ API | Vòng phụ thuộc / vòng readiness | Phá cạnh không cần thiết, đưa dependency vào runtime retry hoặc tách bootstrap. |
-| Migration job exit 0 nhưng schema đổi sai về sau | “`service_completed_successfully` đảm bảo schema mãi đúng” | Quản lý migration version, quyền, backup và test schema trên mỗi release. |
+| API started after DB healthy yet hits connection errors later | "`depends_on` must keep DB always healthy" | Inspect DB logs, network, pool; add app retry/reconnect. |
+| DB unhealthy, API stays running | "Compose broke because it didn't stop API" | Not default `depends_on` behavior; inspect health and actual API handling. |
+| DB healthcheck healthy yet API fails login | "Healthy means all credentials work" | DB healthcheck may only check listener; test handshake with API account/privileges. |
+| Engine auto-restarts DB, API doesn't restart | "`depends_on.restart: true` is automatic restart cascade" | Does not cover Engine-triggered restarts; needs reconnect. |
+| API has `restart: always` yet returns 500s | "Restart policy should fix all errors" | Process is still alive so policy does not trigger; debug app and dependency. |
+| After `docker compose restart`, env stays stale | "Restart re-reads YAML/`.env`" | Recreate via `up -d` when changing runtime config. |
+| `healthcheck` keeps failing even though business endpoint returns 200 | Wrong probe path, permissions, timeout, or overly strict criteria | Run exact probe command and check logs, adjust readiness criteria. |
+| `docker compose up -d` succeeds yet API tests fail | Startup completion proves end-to-end correctness | Run smoke tests and inspect logs/probes. |
+| Client uses old backend IP after recreate | Unhandled DNS/service discovery and socket caching | Use service name, evict old connections, reconnect with timeouts. |
+| Client retries tightly and overloads backend | Missing backoff/jitter; replicas reconnect in lockstep | Bound retries, concurrency, circuit breakers, and observability. |
+| Blocking API startup on worker healthy and worker on API | Dependency cycle / readiness cycle | Drop unneeded edge, move dependency to runtime retries, or split bootstrap. |
+| Migration exits 0 yet schema breaks later | "`service_completed_successfully` guarantees schema forever" | Manage migration versions, privileges, backups, and schema tests per release. |
 
-### Lệnh chẩn đoán dành cho lab
+### Diagnostic Commands for the Lab
 
 ```bash
-# Cấu hình mong muốn (không chứng minh runtime luôn ready)
+# Desired configuration (does not prove runtime stays ready)
 docker compose -p depends-runtime-lab -f compose.yaml config --quiet
 docker compose -p depends-runtime-lab -f compose.yaml config
 
-# Tình trạng containers và log sau sự cố
+# Container states and logs after an outage
 docker compose -p depends-runtime-lab -f compose.yaml ps -a
 docker compose -p depends-runtime-lab -f compose.yaml logs --tail=50 backend client
 
-# ID container backend (thay CONTAINER_ID bằng giá trị thực)
+# Backend container ID (replace CONTAINER_ID with actual value)
 docker compose -p depends-runtime-lab -f compose.yaml ps -q backend
 docker inspect CONTAINER_ID --format '{{json .State.Health}}'
 ```
 
-`docker inspect ... .State.Health` cung cấp tình trạng probe của container có healthcheck và lịch sử gần đây, **không thay một phép thử nghiệp vụ end-to-end**. Nếu probe/log chứa URL nội bộ, token hoặc mật khẩu, không đưa nguyên output vào CI artifact/ticket công khai.
+`docker inspect ... .State.Health` shows probe status and recent history for containers with healthchecks, **without replacing end-to-end business tests**. If probes/logs contain internal URLs, tokens, or passwords, never upload raw output to CI artifacts or public tickets.
 
-Lệnh `docker compose up -d --wait` (khi bản Compose hỗ trợ) có thể chờ các service được chọn đạt trạng thái running/healthy trong một giới hạn do CLI hỗ trợ. Nhưng `--wait` cũng là **một bước đồng bộ tại thời điểm triển khai**, không phải subscription giám sát hoặc bảo đảm availability liên tục. Sau khi lệnh kết thúc, vẫn cần giám sát và phục hồi.
+`docker compose up -d --wait` (when supported by Compose) waits for selected services to reach running/healthy within CLI-supported limits. Yet `--wait` is also a **one-time deployment synchronization step**, not a monitoring subscription or continuous availability guarantee. After the command finishes, monitoring and recovery are still required.
 
-## 10. Kế hoạch kiểm thử availability cho môi trường phát triển và CI
+## 10. Availability Testing Plan for Development and CI
 
-Kiểm thử mỗi service start thành công chưa đủ cho một stack tích hợp. Một quy trình có chủ đích nên gồm hai pha:
+Checking that each service starts successfully is not enough for an integrated stack. An intentional process should have two phases:
 
-### Pha A — Startup correctness
+### Phase A — Startup Correctness
 
-1. Dùng đúng Compose project name, Docker context và tập `-f`/profiles.
-2. Chạy `docker compose ... config --quiet` để bắt lỗi YAML/nội suy.
-3. Khởi động các service với điều kiện `depends_on` đúng: `service_started`, `service_healthy` hoặc `service_completed_successfully` theo nhu cầu.
-4. Xem `ps -a`, healthcheck, logs và kết quả one-shot jobs.
-5. Chạy smoke test qua network thật; xác nhận API/DB/broker đáp ứng thao tác cần thiết.
+1. Use the right Compose project name, Docker context, and `-f`/profile set.
+2. Run `docker compose ... config --quiet` to catch YAML/interpolation errors.
+3. Start services with the right `depends_on` conditions: `service_started`, `service_healthy`, or `service_completed_successfully` as needed.
+4. Inspect `ps -a`, healthchecks, logs, and one-shot job results.
+5. Run smoke tests across the real network; confirm API/DB/broker serve required operations.
 
-### Pha B — Recovery correctness
+### Phase B — Recovery Correctness
 
-1. Ghi nhận container ID của caller và trạng thái baseline.
-2. Tạo một sự cố có kiểm soát trên **đúng project thử nghiệm**: stop/restart backend, làm healthcheck fail hoặc tạm làm backend không sẵn sàng.
-3. Xác nhận caller **không chỉ phụ thuộc vào thứ tự startup**: log lỗi có giới hạn, tiếp tục sống hoặc fail theo đúng chính sách, không tạo retry storm.
-4. Khôi phục backend, đo việc caller reconnect và request thực tế thành công trở lại.
-5. Xác nhận không mất hoặc xử lý trùng dữ liệu, nhất là queue và transaction.
-6. Dọn resource trong đúng project, giữ dữ liệu/volume khi cần điều tra; không prune toàn daemon.
+1. Record the caller's container ID and baseline state.
+2. Inject a controlled fault on the **right test project**: stop/restart backend, fail a healthcheck, or make backend temporarily unavailable.
+3. Confirm the caller **does not rely solely on startup order**: logs bounded errors, stays alive or fails per policy, avoids retry storms.
+4. Restore backend; measure caller reconnection and verify real requests succeed again.
+5. Verify zero lost or duplicated data, especially on queues and transactions.
+6. Clean up resources in the exact project, preserving data/volumes when needed for investigation; never prune the whole daemon.
 
-### Tài liệu hóa kỳ vọng thay vì đoán
+### Document Expectations Instead of Guessing
 
-| Điều kiện | Kỳ vọng thử nghiệm | Minh chứng |
+| Condition | Expected Test Outcome | Evidence |
 | --- | --- | --- |
-| DB chưa ready lúc `up` | API chỉ start sau health gate nếu đã khai báo | Timeline status/log và healthcheck. |
-| DB unhealthy sau `up` | API không tự biến mất chỉ vì một health status | Container ID và `ps`. |
-| Backend thật sự bị stop | Client báo lỗi trong khoảng sự cố, không treo vô hạn | Timeout và log request lỗi. |
-| Backend quay lại | Client kết nối lại trong ngân sách phục hồi mong muốn | HTTP/DB smoke test, metric latency/retry. |
-| Backend được recreate, IP thay đổi | Client dùng tên service và làm mới connection | Quan sát request thành công sau recreate. |
-| Job migration thất bại | Không cho API chạy với trạng thái schema không xác nhận | Exit code migration, kiểm tra pipeline/dependency. |
-| Cấu hình env thay đổi | Container được recreate để nhận config mới khi cần | `config`, ID container, biến runtime không nhạy cảm. |
+| DB not ready during `up` | API starts only after health gate if declared | Status/log timeline and healthcheck. |
+| DB unhealthy after `up` | API does not vanish solely from a health status change | Container ID and `ps`. |
+| Backend actually stopped | Client reports errors during outage without hanging indefinitely | Timeouts and error request logs. |
+| Backend returns | Client reconnects within desired recovery budget | HTTP/DB smoke test, latency/retry metrics. |
+| Backend recreated, IP changes | Client uses service name and refreshes connections | Observe succeeding requests after recreate. |
+| Migration job fails | API blocked from running against unverified schema | Migration exit code, pipeline/dependency check. |
+| Env config changes | Container recreated to pick up new config when needed | `config`, container ID, non-sensitive runtime vars. |
 
-Giá trị thời gian phục hồi, số lần retry và timeout nên được đặt theo yêu cầu thực tế và kiểm thử tải, không mặc định một con số phù hợp mọi hệ thống. Docker Compose phục vụ tốt dev và kiểm thử tích hợp nhưng **không thay thế mọi tính năng tự phục hồi/high availability của một nền tảng orchestration chuyên dụng**.
+Recovery times, retry counts, and timeouts should be chosen from real requirements and load tests, not assumed to fit every system universally. Docker Compose serves development and integration testing well, yet **does not replace the self-healing/high-availability capabilities of a dedicated orchestration platform**.
 
-## 11. Checklist và câu hỏi tự kiểm tra
+## 11. Checklist and Self-Check Questions
 
-- [ ] Biết `depends_on` chỉ áp dụng các ràng buộc khởi động/shutdown trong thao tác Compose, không bảo đảm liên tục mọi dependency healthy.
-- [ ] Phân biệt `service_started`, `service_healthy` và `service_completed_successfully` theo điều kiện startup thực sự cần.
-- [ ] Hiểu `running`, `healthy` và thành công của một request nghiệp vụ là ba bằng chứng khác nhau.
-- [ ] Không giả định container unhealthy sẽ được Docker restart tự động.
-- [ ] Phân biệt `services.<name>.restart`, `depends_on.<dependency>.restart` và lệnh `docker compose restart`.
-- [ ] Thiết kế healthcheck có ý nghĩa và không tạo vòng chờ readiness giữa các service.
-- [ ] Có timeout, retry có giới hạn và backoff/jitter, tránh retry không an toàn của thao tác ghi dữ liệu.
-- [ ] Biết ứng dụng cần reconnect, làm mới DNS/connection pool khi backend bị recreate.
-- [ ] Kiểm thử cả sự cố **sau startup**, không chỉ kiểm tra `docker compose up -d` trả về thành công.
-- [ ] Biết kiểm tra container state, probe, logs và smoke test từ container gọi tới backend.
-- [ ] Không xóa named volume, mở public port hoặc thay secrets tùy tiện để sửa lỗi liên kết phụ thuộc.
+- [ ] I know `depends_on` only enforces startup/shutdown constraints during Compose actions, without continuously keeping dependencies healthy.
+- [ ] I distinguish `service_started`, `service_healthy`, and `service_completed_successfully` based on real startup requirements.
+- [ ] I understand `running`, `healthy`, and a passing business request are three distinct forms of evidence.
+- [ ] I do not assume an unhealthy container is automatically restarted by Docker.
+- [ ] I distinguish `services.<name>.restart`, `depends_on.<dependency>.restart`, and the `docker compose restart` command.
+- [ ] I design meaningful healthchecks without creating readiness cycles across services.
+- [ ] I implement timeouts, bounded retries, and backoff/jitter, avoiding unsafe retries on write operations.
+- [ ] I know applications need reconnects and DNS/connection-pool refreshes when backends are recreated.
+- [ ] I test failures **after startup**, not just whether `docker compose up -d` returned successfully.
+- [ ] I inspect container state, probes, logs, and smoke tests from caller containers to backends.
+- [ ] I do not delete named volumes, expose public ports, or swap secrets carelessly to fix dependency wiring bugs.
 
-**Câu hỏi 1:** `api` được start sau khi `db` healthy, nhưng sau đó DB bị dừng. Compose có tự động dừng API không? **Không theo mặc định**. Quan hệ `depends_on` không phải bộ giám sát availability liên tục; API phải chịu lỗi kết nối hoặc có chính sách fail phù hợp.
+**Question 1:** `api` starts after `db` is healthy, and later DB stops. Does Compose automatically stop API? **Not by default**. `depends_on` is not a continuous availability monitor; API must handle connection failures or apply an appropriate failure policy.
 
-**Câu hỏi 2:** Backend chuyển `unhealthy` nhưng vẫn trả HTTP `200` cho client. Điều này có mâu thuẫn không? **Không nhất thiết**. Probe có thể kiểm tra một tiêu chí khác với request cụ thể; cần xem định nghĩa healthcheck và ý nghĩa của readiness.
+**Question 2:** Backend turns `unhealthy` yet still returns HTTP `200` to client. Is this a contradiction? **Not necessarily**. The probe may test a different criterion than a specific request; review the healthcheck definition and readiness meaning.
 
-**Câu hỏi 3:** Cấu hình `depends_on.db.restart: true` có bảo đảm API restart khi DB container bị Docker Engine tự restart vì crash không? **Không**. Nó liên quan các cập nhật/restart được Compose điều phối theo khả năng của CLI, không bao gồm mọi sự cố runtime.
+**Question 3:** Does `depends_on.db.restart: true` guarantee API restarts when the DB container is auto-restarted by Docker Engine after a crash? **No**. It applies to Compose-orchestrated updates/restarts per CLI support, not every runtime failure.
 
-**Câu hỏi 4:** Vì sao một API có restart policy `always` vẫn có thể trả lỗi 500 liên tục khi DB không kết nối được? **Vì process API có thể vẫn đang chạy**, nên Docker không có lý do áp dụng restart policy; cần xử lý dependency ở lớp ứng dụng và giám sát.
+**Question 4:** Why can an API with `restart: always` keep returning 500 errors endlessly when unable to reach the DB? **Because the API process may remain alive**, giving Docker no reason to invoke the restart policy; handle dependencies at the application and monitoring layers.
 
-**Câu hỏi 5:** Có nên tự động retry một request tạo đơn hàng sau timeout mà không có idempotency key không? **Không nên retry mù**. Server có thể đã tạo đơn thành công trước khi response bị mất, khiến retry tạo dữ liệu trùng.
+**Question 5:** Should you automatically retry an order-creation request after a timeout without an idempotency key? **Never retry blindly**. The server may have already created the order before the response dropped, making retries create duplicate data.
 
-**Câu hỏi 6:** Sau khi `docker compose up -d --wait` kết thúc thành công, có thể kết luận cả stack sẽ luôn sẵn sàng không? **Không**. Đó chỉ là kiểm tra trạng thái ở thời điểm triển khai; cần smoke test, metrics, cảnh báo và thử phục hồi từ lỗi thực tế.
+**Question 6:** After `docker compose up -d --wait` exits successfully, can you conclude the whole stack will stay available forever? **No**. That is only a deployment-time status check; you need smoke tests, metrics, alerts, and real failure-recovery testing.
 
-**Kết luận:** `depends_on` giúp Compose **đợi đúng điều kiện để bắt đầu**, không làm các dependency trở nên bất tử và không thay ứng dụng quản lý kết nối trong suốt vòng đời. Để stack nhiều container vận hành đáng tin cậy, hãy kết hợp một đồ thị khởi động không có chu trình, healthcheck đúng vai trò, timeout/retry/reconnect an toàn, kiểm thử gián đoạn sau startup và quy trình quan sát/khôi phục. Đây mới là cách đánh giá tính sẵn sàng thực tế thay vì suy luận từ một lần `up` thành công.
+**Conclusion:** `depends_on` helps Compose **wait for the right conditions to begin**, without making dependencies immortal or relieving applications from managing connections throughout their lifecycle. For multi-container stacks to run reliably, combine an acyclic startup graph, role-accurate healthchecks, safe timeouts/retries/reconnects, post-startup disruption testing, and proper observation/recovery workflows. That is how to evaluate true readiness rather than inferring it from one successful `up`.
